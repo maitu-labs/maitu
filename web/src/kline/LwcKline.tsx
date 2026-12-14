@@ -14,12 +14,13 @@ import { klineUpdateMode, rafThrottle, tradeFocusBounds, type KlineData, type Kl
 import { ChartAttribution } from '../charts/ChartAttribution'
 import { priceOverlays } from './priceOverlays'
 
-type Legend = { date: string; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
+type Legend = { date: string; closeOnly?: boolean; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
 
 function legendAt(d: KlineData, i: number): Legend {
+  const closeOnly = !!d.closeOnly?.[i]
   return {
-    date: d.dates[i],
-    o: d.open?.[i] ?? undefined, h: d.high?.[i] ?? undefined, l: d.low?.[i] ?? undefined, c: d.close[i],
+    date: d.dates[i], closeOnly,
+    o: closeOnly ? undefined : d.open?.[i] ?? undefined, h: closeOnly ? undefined : d.high?.[i] ?? undefined, l: closeOnly ? undefined : d.low?.[i] ?? undefined, c: d.close[i],
     v: d.volume?.[i] ?? undefined,
     lines: d.lines.map((x) => ({ name: x.name, color: x.color, v: x.data[i] })),
     pane: [
@@ -331,6 +332,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         <div className="flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--line)] bg-[var(--bg-subtle)]/60 px-3 py-1 text-xs mono">
           <span className="font-medium text-[var(--ink)]">{legend.date}</span>
           <span className="muted">{data.title}</span>
+          {legend.closeOnly && <span className="muted" title="本地日线这一天只有收盘价，没有开高低与成交量；数据健康页可一键补齐">开高低缺失（只有收盘价）</span>}
           {legend.o !== undefined && (
             <span className="text-[var(--ink-2)]">
               开 <strong className="text-[var(--ink)]">{fmt(legend.o, data.digits)}</strong>{' '}

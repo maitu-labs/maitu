@@ -115,6 +115,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/jobs/crosscheck", s.auth(s.startCrossCheck))
 	api.HandleFunc("POST /api/jobs/gapfill", s.auth(s.startGapFill))
 	api.HandleFunc("POST /api/jobs/ext-backfill", s.auth(s.startExtBackfill))
+	api.HandleFunc("POST /api/jobs/ohlc-backfill", s.auth(s.startOHLCBackfill))
 	api.HandleFunc("GET /api/securities/search", s.auth(s.searchSecurities))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/series", s.auth(s.securitySeries))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/quote", s.auth(s.securityQuote))

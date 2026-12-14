@@ -95,6 +95,7 @@ const (
 	HealthDomainQuotes      = "realtime.quotes"
 	HealthDomainCrypto      = "crypto.klines"
 	HealthDomainValuation   = "stocks.valuation"
+	HealthDomainOHLC        = "stocks.ohlc"
 )
 
 // 数据域分组（前端按组展示）。
@@ -646,4 +647,71 @@ func ValuationHealthDomain(in ValuationHealthInput) HealthDomain {
 		d.Status, d.Detail = HealthOK, detail
 	}
 	return d
+}
+
+// OHLCHealthInput 是“日线开高低与成交量”数据域的输入。
+type OHLCHealthInput struct {
+	Summary   store.OHLCGapSummary
+	Last      *OHLCBackfillResult // 最近一次补齐；nil 表示没跑过
+	HasSource bool
+	Names     map[string]string // 代码 → 名称（示例里用）
+}
+
+// OHLCHealthDomain 找出“只有收盘价”的日线：有收盘价，没有开高低与成交量，K 线上画不出蜡烛和量柱。
+// 最近一次补齐后数据源也给不出的（个别日子数据源没有、已退市等）只在说明里提一句，不再算问题。
+func OHLCHealthDomain(in OHLCHealthInput) HealthDomain {
+	d := HealthDomain{Domain: HealthDomainOHLC, Label: "日线开高低与成交量", Group: HealthGroupStocks,
+		Affects: []string{"看盘 K 线的蜡烛与成交量（日 K、周 K、月 K）", "技术指标（KDJ、BOLL 等要用高低价）", "选股（振幅、成交额）"}}
+	sum := in.Summary
+	if sum.Bars == 0 {
+		d.Status, d.Detail = HealthIdle, "还没有日线"
+		return d
+	}
+	var remaining []store.OHLCGapCount
+	rest, accepted, acceptedBars := 0, 0, 0
+	for _, c := range sum.Codes {
+		if in.Last != nil {
+			if known, ok := in.Last.Unfillable[c.Code]; ok && c.Missing <= known {
+				accepted++
+				acceptedBars += c.Missing
+				continue
+			}
+		}
+		remaining = append(remaining, c)
+		rest += c.Missing
+	}
+	d.Coverage = ratio(sum.Bars-sum.Missing(), sum.Bars)
+	if len(remaining) == 0 {
+		d.Status, d.Detail = HealthOK, fmt.Sprintf("%d 根日线都有开高低与成交量", sum.Bars-acceptedBars)
+		if accepted > 0 {
+			d.Detail += fmt.Sprintf("；另有 %d 只证券共 %d 根日线数据源也没有开高低（多为个别日子数据源没有这根 K 线），K 线上这些日子只画收盘价", accepted, acceptedBars)
+		}
+		return d
+	}
+	var sample []string
+	for _, c := range remaining[:min(3, len(remaining))] {
+		label := c.Code
+		if name := in.Names[c.Code]; name != "" {
+			label = name + " " + c.Code
+		}
+		sample = append(sample, fmt.Sprintf("%s（%d 根）", label, c.Missing))
+	}
+	d.Status = HealthPartial
+	d.Detail = fmt.Sprintf("%d 只证券共 %d 根日线只有收盘价（没有开高低和成交量），K 线上这些日子画不出蜡烛和量柱；缺得最多的：%s",
+		len(remaining), rest, strings.Join(sample, "、"))
+	if in.HasSource {
+		d.Fix = &HealthFix{Action: "sync.ohlc", Label: "补齐开高低", Estimate: ohlcFixEstimate(len(remaining))}
+	} else {
+		d.Detail += "；配置个股数据源（通达信 tdx）后可一键补齐"
+	}
+	return d
+}
+
+// ohlcFixEstimate：实测（2026-12，主实例数据副本）4 路并发合计约每秒 1 只（通达信整段历史）。
+func ohlcFixEstimate(codes int) string {
+	minutes := (codes + 59) / 60
+	if minutes <= 1 {
+		return "约 1 分钟（后台进行）"
+	}
+	return fmt.Sprintf("约 %d 分钟（后台进行）", minutes)
 }

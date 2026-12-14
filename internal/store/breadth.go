@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,24 +101,32 @@ func (s *Store) StockList(ctx context.Context) ([]StockInfo, error) {
 }
 
 func (s *Store) SaveStockBars(ctx context.Context, source string, bars map[string][]ds.StockBar) error {
-	return s.saveStockBars(ctx, source, bars, ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`)
+	return s.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, nil)
 }
 
 // InsertStockBarsKeepExisting 只插入本地尚无的 (code, d) 日线，已有行（含其除权 mult）一律保留（P10-A1 盘后包）。
 func (s *Store) InsertStockBarsKeepExisting(ctx context.Context, source string, bars map[string][]ds.StockBar) error {
-	return s.saveStockBars(ctx, source, bars, ` ON CONFLICT(code,d) DO NOTHING`)
+	return s.saveStockBatch(ctx, map[string]map[string][]ds.StockBar{source: bars}, nil, ` ON CONFLICT(code,d) DO NOTHING`)
 }
 
-func (s *Store) saveStockBars(ctx context.Context, source string, bars map[string][]ds.StockBar, conflict string) error {
-	if len(bars) == 0 {
-		return nil
-	}
-	type barRow struct {
-		code  string
-		d     int
-		close float64
-		mult  float64
-	}
+const stockBarUpsert = ` ON CONFLICT(code,d) DO UPDATE SET close=excluded.close, mult=excluded.mult, source=excluded.source`
+
+// SaveStockBatch 在同一个 DuckDB 事务里写入日线（来源 → 代码 → 日线）与同一批拉取顺带记下的扩展字段
+// （开高低、成交、估值），再推进 stock_list.last_date。两者分开提交时，中途取消或进程重启会留下
+// “有收盘价、没有开高低”的日线：之后的增量同步只回看最近 15 天，历史 K 线就永远画不出蜡烛。
+func (s *Store) SaveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar, ext map[string][]ds.StockExt) error {
+	return s.saveStockBatch(ctx, bySource, ext, stockBarUpsert)
+}
+
+type barRow struct {
+	code  string
+	d     int
+	close float64
+	mult  float64
+}
+
+// flattenStockBars 去重（同一天以后出现的为准）并记下每只的最后日期。
+func flattenStockBars(bars map[string][]ds.StockBar) ([]barRow, map[string]int) {
 	lastByCode := make(map[string]int, len(bars))
 	var flat []barRow
 	for code, bs := range bars {
@@ -137,34 +147,68 @@ func (s *Store) saveStockBars(ctx context.Context, source string, bars map[strin
 			lastByCode[code] = last
 		}
 	}
+	return flat, lastByCode
+}
 
-	if len(flat) > 0 {
-		s.duckWriteMu.Lock()
-		dtx, err := s.duck.BeginTx(ctx, nil)
-		if err != nil {
-			s.duckWriteMu.Unlock()
-			return err
+func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar, ext map[string][]ds.StockExt, conflict string) error {
+	type sourceRows struct {
+		source string
+		flat   []barRow
+		last   map[string]int
+	}
+	var batches []sourceRows
+	for _, source := range slices.Sorted(maps.Keys(bySource)) {
+		flat, last := flattenStockBars(bySource[source])
+		if len(flat) > 0 {
+			batches = append(batches, sourceRows{source, flat, last})
 		}
-		rows := make([][]any, len(flat))
-		for i, r := range flat {
-			rows[i] = []any{r.code, r.d, r.close, r.mult, source}
+	}
+	extRows := flattenStockExt(ext)
+	if len(batches) == 0 && len(extRows) == 0 {
+		return nil
+	}
+
+	s.duckWriteMu.Lock()
+	dtx, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		s.duckWriteMu.Unlock()
+		return err
+	}
+	// 先写日线再写扩展：扩展的高低价防御修正会联表 stock_bar.close。
+	for _, b := range batches {
+		rows := make([][]any, len(b.flat))
+		for i, r := range b.flat {
+			rows[i] = []any{r.code, r.d, r.close, r.mult, b.source}
 		}
 		if err := bulkUpsert(ctx, dtx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, conflict, 5, rows, 600); err != nil {
 			dtx.Rollback()
 			s.duckWriteMu.Unlock()
 			return err
 		}
-		err = dtx.Commit()
+	}
+	if err := upsertStockExtTx(ctx, dtx, extRows, false); err != nil {
+		dtx.Rollback()
 		s.duckWriteMu.Unlock()
-		if err != nil {
+		return err
+	}
+	err = dtx.Commit()
+	s.duckWriteMu.Unlock()
+	if err != nil {
+		return err
+	}
+	for _, b := range batches {
+		if err := s.advanceStockLastDates(ctx, b.source, b.last); err != nil {
 			return err
 		}
 	}
+	return s.bumpScreenerDataVersion(ctx)
+}
 
+// advanceStockLastDates 推进 SQLite 里的日期索引（供下次增量续传）。DuckDB 已提交：即使请求同时取消也要写完。
+func (s *Store) advanceStockLastDates(ctx context.Context, source string, lastByCode map[string]int) error {
 	if len(lastByCode) == 0 {
 		return nil
 	}
-	// DuckDB 已提交。即使请求同时取消，也写完 SQLite 的日期索引，供下次增量续传。
 	ctx, finishMetadata := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer finishMetadata()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -182,10 +226,7 @@ func (s *Store) saveStockBars(ctx context.Context, source string, bars map[strin
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return s.bumpScreenerDataVersion(ctx)
+	return tx.Commit()
 }
 
 func (s *Store) StockBars(ctx context.Context, code, after string) ([]ds.StockBar, error) {

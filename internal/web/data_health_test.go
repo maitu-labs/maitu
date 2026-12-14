@@ -251,3 +251,28 @@ func TestDataHealthSuspectRulesEndToEnd(t *testing.T) {
 		t.Fatalf("coverage drop should be described: %+v", stocks)
 	}
 }
+
+// 数据健康页能发现“只有收盘价”的日线（看盘页 K 线画不出蜡烛与量柱），并说明缺在哪几只。
+func TestDataHealthReportsCloseOnlyBars(t *testing.T) {
+	now := time.Date(2026, 12, 14, 20, 0, 0, 0, ds.Shanghai)
+	h, st, _ := newHealthServer(t, now)
+	ctx := t.Context()
+	bars := map[string][]ds.StockBar{
+		"002594": {{Date: "2026-09-17", Close: 85, Mult: 1}, {Date: "2026-09-18", Close: 84.3, Mult: 1}},
+		"600519": {{Date: "2026-09-18", Close: 1500, Mult: 1}},
+	}
+	if err := st.SaveStockBars(ctx, "tdx", bars); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {{Date: "2026-09-18", Open: 1490, High: 1510, Low: 1480, Volume: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	res := getHealth(t, h, testAdminCookies(t, h))
+	d := healthDomain(t, res, job.HealthDomainOHLC)
+	if d.Status != job.HealthPartial || !strings.Contains(d.Detail, "1 只证券共 2 根日线只有收盘价") || !strings.Contains(d.Detail, "002594") {
+		t.Fatalf("close-only bars: %+v", d)
+	}
+	if d.Coverage == nil || *d.Coverage > 0.34 || d.Fix != nil { // 没有配置个股数据源：说明怎么补，不给按钮
+		t.Fatalf("coverage / fix: %+v", d)
+	}
+}

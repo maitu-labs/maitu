@@ -11,20 +11,56 @@ import (
 	ds "market-thermometer/internal/datasource"
 )
 
-// collectExt 保存个股数据源在拉取日线时顺带记下的扩展字段（OHLC、成交、估值），不额外请求。
-func (r *Runner) collectExt(ctx context.Context) error {
+// takeExt 取走个股数据源在拉取日线时顺带记下的扩展字段（OHLC、成交、估值，不额外请求），连同上次保存失败放回的。
+// 调用方须把它与同批日线一起交给 store.SaveStockBatch；保存失败时用 keepExt 放回。
+func (r *Runner) takeExt(ctx context.Context) map[string][]ds.StockExt {
+	r.extMu.Lock()
+	out := r.extPending
+	r.extPending = nil
+	r.extMu.Unlock()
 	for _, s := range append(slices.Clone(r.runtime(ctx).stocks), r.runtime(ctx).funds...) {
 		ec, ok := s.(ds.ExtCollector)
 		if !ok {
 			continue
 		}
-		if ext := ec.TakeExt(); len(ext) > 0 {
-			if err := r.store.SaveStockExt(ctx, ext); err != nil {
-				return err
+		for code, rows := range ec.TakeExt() {
+			if out == nil {
+				out = map[string][]ds.StockExt{}
 			}
+			out[code] = append(out[code], rows...)
 		}
 	}
-	// 股本变迁（估值原料）：tdx 拉日线时已顺带查过除权除息表，不额外请求。
+	return out
+}
+
+// keepExt 把没能落盘的扩展字段放回，下次 takeExt 时一起提交。
+func (r *Runner) keepExt(ext map[string][]ds.StockExt) {
+	if len(ext) == 0 {
+		return
+	}
+	r.extMu.Lock()
+	defer r.extMu.Unlock()
+	if r.extPending == nil {
+		r.extPending = map[string][]ds.StockExt{}
+	}
+	for code, rows := range ext {
+		// 放回的在前：之后再拉到的同一天以后出现的为准（store 端按此去重）。
+		r.extPending[code] = append(slices.Clone(rows), r.extPending[code]...)
+	}
+}
+
+// saveStockBatch 把一批日线与同批拉到的扩展字段在同一个事务里落盘，再保存顺带拿到的股本变迁。
+func (r *Runner) saveStockBatch(ctx context.Context, bySource map[string]map[string][]ds.StockBar) error {
+	ext := r.takeExt(ctx)
+	if err := r.store.SaveStockBatch(ctx, bySource, ext); err != nil {
+		r.keepExt(ext)
+		return err
+	}
+	return r.collectShares(ctx)
+}
+
+// collectShares 保存股本变迁（估值原料）：tdx 拉日线时已顺带查过除权除息表，不额外请求。
+func (r *Runner) collectShares(ctx context.Context) error {
 	for _, s := range r.runtime(ctx).stocks {
 		if sc, ok := s.(ds.ShareCollector); ok {
 			if shares := sc.TakeShares(); len(shares) > 0 {
@@ -137,7 +173,7 @@ func (r *Runner) extSource(ctx context.Context) (ds.StockSource, error) {
 
 func (r *Runner) extBackfill(ctx context.Context, src ds.StockSource, from string) error {
 	ec := src.(ds.ExtCollector)
-	_ = ec.TakeExt() // 丢弃之前残留的
+	r.keepExt(ec.TakeExt()) // 之前残留的（例如日线保存失败后没取走的）放回待保存，不丢弃
 	list, err := r.store.StockList(ctx)
 	if err != nil {
 		return err

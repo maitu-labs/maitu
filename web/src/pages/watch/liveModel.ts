@@ -142,6 +142,15 @@ export function mergeBars(history: LiveBar[], live: LiveBar[]): LiveBar[] {
 export type DailyRow = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null }
 export type PeriodBar = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null }
 
+/**
+ * 哪几根只有收盘价（本地日线缺开高低与成交量）：图上照样画收盘价一横占位，图例不把收盘价冒充成开高低。
+ * 全都有开高低时返回 undefined。
+ */
+export function closeOnlyFlags(rows: { o: number | null; h: number | null; l: number | null }[]): boolean[] | undefined {
+  const flags = rows.map((r) => r.o === null || r.h === null || r.l === null)
+  return flags.some(Boolean) ? flags : undefined
+}
+
 /** 周 K 的分组键：ISO 周（周一为一周开始），用该周周一的日期表示。 */
 export function weekKey(date: string): string {
   const [y, m, d] = date.split('-').map(Number)

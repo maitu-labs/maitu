@@ -137,3 +137,39 @@ func TestDefaultGateIsSharedTencentKline(t *testing.T) {
 		t.Fatal("tencent source must default to ds.TencentKline")
 	}
 }
+
+// 备用源也要带上开高低与成交量（成交量换算为股），否则回退写入的日线在 K 线上画不出蜡烛。
+func TestBarsCollectOHLCV(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(fixture))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		r.URL.Scheme, r.URL.Host = u.Scheme, u.Host
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	now := func() time.Time { return time.Date(2025, 7, 20, 20, 0, 0, 0, ds.Shanghai) }
+	s := &Source{http: client, now: now, gate: &ds.Pacer{Name: "test", Cooldown: time.Minute}}
+	bars, err := s.Bars(context.Background(), "600000", "2025-07-01", "2025-07-18")
+	if err != nil || len(bars) != 2 {
+		t.Fatalf("bars: %+v %v", bars, err)
+	}
+	var _ ds.ExtCollector = s
+	ext := s.TakeExt()["600000"]
+	if len(ext) != len(bars) {
+		t.Fatalf("ext must align with bars: %+v", ext)
+	}
+	want := ds.StockExt{Date: "2025-07-16", Open: 13.54, High: 13.6, Low: 13.26, Volume: 814269 * 100}
+	if ext[1] != want {
+		t.Fatalf("ext[1] = %+v, want %+v", ext[1], want)
+	}
+	if again := s.TakeExt(); again != nil {
+		t.Fatalf("TakeExt should clear: %+v", again)
+	}
+	// 科创板成交量本来就是股，不再乘 100。
+	raw, _ := parseKline([]byte(fixture), "sh600000")
+	if _, e := toBarsExt(raw, "688981"); e[0].Volume != 766732 {
+		t.Fatalf("688 volume: %+v", e[0])
+	}
+}

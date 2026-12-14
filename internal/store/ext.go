@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"strings"
 
 	ds "market-thermometer/internal/datasource"
 )
@@ -64,15 +63,50 @@ func stockExtBounds() (string, string) {
 }
 
 // SaveStockExt 写入扩展字段（DuckDB 列式表，同一天已有时覆盖，估值/市值为空保留原值）。
+// 只写扩展、不动日线；与日线同批拉到的扩展字段请用 SaveStockBatch 一起提交。
 func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) error {
-	if len(ext) == 0 {
+	return s.saveStockExt(ctx, ext, false)
+}
+
+// FillStockExtOHLC 只补“只有收盘价”的日子：本地有这一天的日线、扩展表里还没有开高低的才写，
+// 已有开高低的不覆盖（盘后包写的精确成交量比日线接口按手取整的更准），本地没有日线的日子不写。
+// 估值列沿用已有值。供补齐任务使用。
+func (s *Store) FillStockExtOHLC(ctx context.Context, ext map[string][]ds.StockExt) error {
+	return s.saveStockExt(ctx, ext, true)
+}
+
+func (s *Store) saveStockExt(ctx context.Context, ext map[string][]ds.StockExt, fillOnly bool) error {
+	flat := flattenStockExt(ext)
+	if len(flat) == 0 {
 		return nil
 	}
-	type extRow struct {
-		code string
-		d    int
-		e    ds.StockExt
+	s.duckWriteMu.Lock()
+	tx, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		s.duckWriteMu.Unlock()
+		return err
 	}
+	if err := upsertStockExtTx(ctx, tx, flat, fillOnly); err != nil {
+		tx.Rollback()
+		s.duckWriteMu.Unlock()
+		return err
+	}
+	err = tx.Commit()
+	s.duckWriteMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.bumpScreenerDataVersion(ctx)
+}
+
+type extRow struct {
+	code string
+	d    int
+	e    ds.StockExt
+}
+
+// flattenStockExt 展平并去重（同一只同一天以后出现的为准）。
+func flattenStockExt(ext map[string][]ds.StockExt) []extRow {
 	var flat []extRow
 	for code, rows := range ext {
 		seen := make(map[int]int, len(rows))
@@ -87,49 +121,58 @@ func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) 
 			}
 		}
 	}
+	return flat
+}
+
+// positiveOrNil：来源不提供的成交额（例如腾讯日线）记为 NULL，不写 0，也不覆盖已有值。
+func positiveOrNil(v float64) any {
+	if v > 0 {
+		return v
+	}
+	return nil
+}
+
+// upsertStockExtTx 在调用方的 DuckDB 事务里写入扩展字段：先批量写进临时表，再用一条语句联表 stock_bar
+// （高低价防御修正要用收盘价）写入。逐块（每块几百行）联表时每条语句都要扫一遍千万行的日线，
+// 一批 100 只、几十万行要好几分钟。
+// fillOnly 时只写本地有日线、且还没有开高低的日子（见 FillStockExtOHLC）。
+func upsertStockExtTx(ctx context.Context, tx *sql.Tx, flat []extRow, fillOnly bool) error {
 	if len(flat) == 0 {
 		return nil
 	}
-
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
-
-	tx, err := s.duck.BeginTx(ctx, nil)
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS ext_stage (code TEXT, d INTEGER, open DOUBLE, high DOUBLE, low DOUBLE,
+		volume DOUBLE, amount DOUBLE, pe_ttm DOUBLE, pb DOUBLE, total_mv DOUBLE, float_mv DOUBLE)`); err != nil {
 		return err
 	}
-	defer tx.Rollback()
-
-	const chunk = 300
+	if _, err := tx.ExecContext(ctx, `DELETE FROM ext_stage`); err != nil {
+		return err
+	}
+	rows := make([][]any, len(flat))
+	for i, r := range flat {
+		rows[i] = []any{r.code, r.d, r.e.Open, r.e.High, r.e.Low, r.e.Volume, positiveOrNil(r.e.Amount),
+			np(r.e.PETTM), np(r.e.PB), np(r.e.TotalMV), np(r.e.FloatMV)}
+	}
+	// 字面量写入（只有代码、日期与数字）：DuckDB 绑定几十万个参数要几分钟。
+	if err := bulkInsertLiteral(ctx, tx, `INSERT INTO ext_stage(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv) VALUES `, rows, 0); err != nil {
+		return err
+	}
 	high, low := stockExtBounds()
-	for i := 0; i < len(flat); i += chunk {
-		part := flat[i:min(i+chunk, len(flat))]
-		var sb strings.Builder
-		sb.WriteString(`WITH e(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv) AS (VALUES `)
-		args := make([]any, 0, len(part)*11)
-		for j, r := range part {
-			if j > 0 {
-				sb.WriteByte(',')
-			}
-			sb.WriteString(`(?,?,?,?,?,?,?,?,?,?,?)`)
-			args = append(args, r.code, r.d, r.e.Open, r.e.High, r.e.Low, r.e.Volume, r.e.Amount,
-				np(r.e.PETTM), np(r.e.PB), np(r.e.TotalMV), np(r.e.FloatMV))
-		}
-		sb.WriteString(`) INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)
-			SELECT e.code,e.d,e.open,` + high + `,` + low + `,e.volume,e.amount,e.pe_ttm,e.pb,e.total_mv,e.float_mv
-			FROM e LEFT JOIN stock_bar b ON b.code=e.code AND b.d=e.d WHERE TRUE
-			ON CONFLICT(code,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
-			volume=excluded.volume, amount=excluded.amount,
-			pe_ttm=COALESCE(excluded.pe_ttm, stock_daily_ext.pe_ttm), pb=COALESCE(excluded.pb, stock_daily_ext.pb),
-			total_mv=COALESCE(excluded.total_mv, stock_daily_ext.total_mv), float_mv=COALESCE(excluded.float_mv, stock_daily_ext.float_mv)`)
-		if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
-			return err
-		}
+	from := `ext_stage e LEFT JOIN stock_bar b ON b.code=e.code AND b.d=e.d WHERE TRUE`
+	if fillOnly {
+		from = `ext_stage e JOIN stock_bar b ON b.code=e.code AND b.d=e.d
+		WHERE NOT EXISTS (SELECT 1 FROM stock_daily_ext x WHERE x.code=e.code AND x.d=e.d AND x.high>0)`
 	}
-	if err := tx.Commit(); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)
+		SELECT e.code,e.d,e.open,`+high+`,`+low+`,e.volume,e.amount,e.pe_ttm,e.pb,e.total_mv,e.float_mv
+		FROM `+from+`
+		ON CONFLICT(code,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
+		volume=excluded.volume, amount=COALESCE(excluded.amount, stock_daily_ext.amount),
+		pe_ttm=COALESCE(excluded.pe_ttm, stock_daily_ext.pe_ttm), pb=COALESCE(excluded.pb, stock_daily_ext.pb),
+		total_mv=COALESCE(excluded.total_mv, stock_daily_ext.total_mv), float_mv=COALESCE(excluded.float_mv, stock_daily_ext.float_mv)`); err != nil {
 		return err
 	}
-	return s.bumpScreenerDataVersion(ctx)
+	_, err := tx.ExecContext(ctx, `DELETE FROM ext_stage`)
+	return err
 }
 
 func (s *Store) StockExt(ctx context.Context, code string) ([]ds.StockExt, error) {
