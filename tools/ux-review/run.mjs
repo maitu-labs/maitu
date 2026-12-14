@@ -4,7 +4,9 @@
 // 环境变量：
 //   PLAYWRIGHT_DIR   必填，playwright 的临时安装目录（其中有 node_modules/playwright），不进仓库依赖
 //   MT_BASE_URL      必填，被评审实例的地址（经 SSH 隧道转发到本机的地址）
-//   MT_PASSWORD      必填，登录口令；只在内存中使用，不写入任何输出
+//   MT_PASSWORD      登录口令；只在内存中使用，不写入任何输出（与 MT_SESSION 二选一）
+//   MT_SESSION       已登录的会话（mt_session cookie 的值）。在共享主实例上评审时用它：口令只经管道喂给 curl 换会话，
+//                    不进本进程的环境变量；给了它就不再登录
 //   MT_SETUP_TOKEN   可选，空库实例首次初始化口令时使用（同样不落盘）
 //   UX_OUT_DIR       输出目录（默认系统临时目录下的 mt-ux-review-<时间>）
 //   UX_SCENARIOS     要跑的场景，逗号分隔（默认 S1–S19，UX_FRESH=1 时默认只跑 S7）
@@ -41,7 +43,8 @@ function required(name) {
 
 const PLAYWRIGHT_DIR = resolve(required('PLAYWRIGHT_DIR'))
 const BASE = required('MT_BASE_URL').replace(/\/+$/, '')
-const PASSWORD = required('MT_PASSWORD')
+const SESSION = env.MT_SESSION || ''
+const PASSWORD = SESSION ? '' : required('MT_PASSWORD')
 const FRESH = env.UX_FRESH === '1'
 const ALLOW_WRITE = env.UX_ALLOW_WRITE === '1'
 const [VW, VH] = (env.UX_VIEWPORT || '1440x900').split('x').map(Number)
@@ -313,6 +316,14 @@ class Session {
 // 登录（每次运行只登录一次，会话只保存在内存里）
 // ---------------------------------------------------------------------------
 async function login(context) {
+  if (SESSION) {
+    const url = new URL(BASE)
+    await context.addCookies([{ name: 'mt_session', value: SESSION, domain: url.hostname, path: '/', secure: url.protocol === 'https:', httpOnly: true, sameSite: 'Lax' }])
+    const res = await context.request.get(`${BASE}/api/auth/status`)
+    const status = res.ok() ? await res.json() : {}
+    if (status.authenticated !== true) throw new Error('MT_SESSION 无效或已过期，请重新用 curl 换一个会话')
+    return
+  }
   const status = await (await context.request.get(`${BASE}/api/auth/status`)).json()
   if (!status.initialized) {
     if (!FRESH) throw new Error('实例尚未初始化口令；空库实例请设置 UX_FRESH=1 与 MT_SETUP_TOKEN')

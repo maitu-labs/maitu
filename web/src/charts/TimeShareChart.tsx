@@ -89,7 +89,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       crosshair: { mode: CrosshairMode.Magnet },
       leftPriceScale: { visible: true, borderColor: grid, scaleMargins: { top: 0.06, bottom: 0.04 } },
       rightPriceScale: { visible: true, borderColor: grid, scaleMargins: { top: 0.06, bottom: 0.04 } },
-      timeScale: { borderColor: grid, timeVisible: true, secondsVisible: false, fixLeftEdge: true, fixRightEdge: true, lockVisibleTimeRangeOnResize: true },
+      timeScale: { borderColor: grid, timeVisible: true, secondsVisible: false, lockVisibleTimeRangeOnResize: true },
       handleScroll: false,
       handleScale: false,
       localization: { locale: 'zh-CN' },
@@ -172,7 +172,6 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
         avg.setData(pts.map((x) => x.avg))
         pct.setData(pts.map((x) => x.pct))
         vol.setData(pts.map((x) => x.vol))
-        chartRef.current?.timeScale().fitContent()
       } else {
         for (const i of changed) {
           const x = point(slots[i])
@@ -189,6 +188,9 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       pct.setData(pts.map((x) => x.pct))
       vol.setData(pts.map((x) => x.vol))
     }
+    // 横轴固定为全部分钟槽（盘中实测发现：fixRightEdge 与 fitContent 都只按有值的点算右边界，
+    // 开盘半小时的分时会被挤到最右侧一小段；改为显式把可见范围设成第一个到最后一个分钟槽）
+    chartRef.current?.timeScale().setVisibleLogicalRange({ from: 0, to: Math.max(1, slots.length - 1) })
     renderedRef.current = { key, sigs }
     if (baseLineRef.current) price.removePriceLine(baseLineRef.current)
     baseLineRef.current = basePreClose > 0
