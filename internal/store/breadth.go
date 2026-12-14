@@ -186,7 +186,7 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 			return err
 		}
 	}
-	if err := upsertStockExtTx(ctx, dtx, extRows); err != nil {
+	if err := upsertStockExtTx(ctx, dtx, extRows, false); err != nil {
 		dtx.Rollback()
 		s.duckWriteMu.Unlock()
 		return err

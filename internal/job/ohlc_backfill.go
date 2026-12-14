@@ -22,7 +22,7 @@ const ohlcBackfillKind = "ohlc-backfill"
 // SettingOHLCBackfill 记下最近一次补齐的结果（OHLCBackfillResult）。
 const SettingOHLCBackfill = "ohlc_backfill_result"
 
-// OHLCBackfillResult 是最近一次补齐的结果。数据源也给不出开高低的证券（多为已退市）记在 Unfillable，
+// OHLCBackfillResult 是最近一次补齐的结果。数据源也给不出开高低的（个别日子数据源没有这根 K 线、已退市等）记在 Unfillable，
 // 数据健康页不再反复提示修复；之后缺得更多（例如又写进了残缺行）会重新提示。
 type OHLCBackfillResult struct {
 	At         string         `json:"at"`
@@ -76,7 +76,7 @@ func (r *Runner) finishOHLCBackfill(ctx context.Context, id int64) *Status {
 	default:
 		detail = fmt.Sprintf("补齐 %d 根日线的开高低与成交量", res.Filled)
 		if n := len(res.Unfillable); n > 0 {
-			detail += fmt.Sprintf("；%d 只数据源也没有（多为已退市）", n)
+			detail += fmt.Sprintf("；%d 只有个别日子数据源也没有", n)
 		}
 		if res.Failed > 0 {
 			state = "partial"
@@ -141,7 +141,7 @@ func (r *Runner) ohlcBackfill(ctx context.Context) (OHLCBackfillResult, error) {
 		if len(ext) == 0 {
 			return nil
 		}
-		if err := r.store.SaveStockExt(ctx, ext); err != nil {
+		if err := r.store.FillStockExtOHLC(ctx, ext); err != nil {
 			r.keepExt(ext)
 			return err
 		}
@@ -193,7 +193,7 @@ func (r *Runner) ohlcBackfill(ctx context.Context) (OHLCBackfillResult, error) {
 		}
 	}
 	res.Filled, res.Failed = before-left, len(failed)
-	r.logf("✓ 补齐开高低：%d 只证券，补齐 %d 根；%d 只数据源也没有开高低（多为已退市），已记下不再提示；%d 只请求失败（下次重试）",
+	r.logf("✓ 补齐开高低：%d 只证券，补齐 %d 根；%d 只有个别日子数据源也没有（多为备用源多出的日子或已退市），已记下不再提示；%d 只请求失败（下次重试）",
 		len(gaps), res.Filled, len(res.Unfillable), len(failed))
 	if len(res.Unfillable) > 0 {
 		sample := slices.Sorted(maps.Keys(res.Unfillable))

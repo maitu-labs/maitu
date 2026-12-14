@@ -658,7 +658,7 @@ type OHLCHealthInput struct {
 }
 
 // OHLCHealthDomain 找出“只有收盘价”的日线：有收盘价，没有开高低与成交量，K 线上画不出蜡烛和量柱。
-// 最近一次补齐后数据源也给不出的（多为已退市）只在说明里提一句，不再算问题。
+// 最近一次补齐后数据源也给不出的（个别日子数据源没有、已退市等）只在说明里提一句，不再算问题。
 func OHLCHealthDomain(in OHLCHealthInput) HealthDomain {
 	d := HealthDomain{Domain: HealthDomainOHLC, Label: "日线开高低与成交量", Group: HealthGroupStocks,
 		Affects: []string{"看盘 K 线的蜡烛与成交量（日 K、周 K、月 K）", "技术指标（KDJ、BOLL 等要用高低价）", "选股（振幅、成交额）"}}
@@ -684,7 +684,7 @@ func OHLCHealthDomain(in OHLCHealthInput) HealthDomain {
 	if len(remaining) == 0 {
 		d.Status, d.Detail = HealthOK, fmt.Sprintf("%d 根日线都有开高低与成交量", sum.Bars-acceptedBars)
 		if accepted > 0 {
-			d.Detail += fmt.Sprintf("；另有 %d 只证券共 %d 根日线数据源也没有开高低（多为已退市），K 线上这些日子画不出蜡烛", accepted, acceptedBars)
+			d.Detail += fmt.Sprintf("；另有 %d 只证券共 %d 根日线数据源也没有开高低（多为个别日子数据源没有这根 K 线），K 线上这些日子只画收盘价", accepted, acceptedBars)
 		}
 		return d
 	}

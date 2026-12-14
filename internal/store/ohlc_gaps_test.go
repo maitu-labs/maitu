@@ -132,7 +132,7 @@ func TestBulkInsertLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := upsertStockExtTx(ctx, tx, flat); err != nil {
+	if err := upsertStockExtTx(ctx, tx, flat, false); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
 	}
@@ -155,5 +155,38 @@ func TestBulkInsertLiteral(t *testing.T) {
 		if err := bulkInsertLiteral(ctx, tx, `INSERT INTO ext_stage(code) VALUES `, [][]any{{bad}}, 0); err == nil {
 			t.Fatalf("%#v should be rejected", bad)
 		}
+	}
+}
+
+// 补齐只写缺开高低、且本地有日线的日子：已有的开高低（盘后包的精确成交量）不覆盖，估值保留。
+func TestFillStockExtOHLC(t *testing.T) {
+	ctx := context.Background()
+	st := openOHLCStore(t)
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"002594": {{Date: "2026-09-17", Close: 85, Mult: 1}, {Date: "2026-09-18", Close: 84.3, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"002594": {{Date: "2026-09-18", Open: 85, High: 85.5, Low: 84, Volume: 29992468}}}); err != nil {
+		t.Fatal(err)
+	}
+	mv := 6.7e11
+	if _, err := st.SaveValuation(ctx, map[string][]valuation.Row{"002594": {{D: 20260917, TotalMV: &mv, FloatMV: &mv}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FillStockExtOHLC(ctx, map[string][]ds.StockExt{"002594": {
+		{Date: "2026-09-16", Open: 86, High: 86, Low: 86, Volume: 1}, // 本地没有这天的日线
+		{Date: "2026-09-17", Open: 84, High: 86, Low: 83.5, Volume: 26147900},
+		{Date: "2026-09-18", Open: 1, High: 1, Low: 1, Volume: 29992500},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	e, err := st.StockExt(ctx, "002594")
+	if err != nil || len(e) != 2 {
+		t.Fatalf("ext: %+v %v", e, err)
+	}
+	if e[0].Open != 84 || e[0].High != 86 || e[0].Volume != 26147900 || e[0].TotalMV == nil || *e[0].TotalMV != mv {
+		t.Fatalf("filled row (valuation kept): %+v", e[0])
+	}
+	if e[1].Open != 85 || e[1].Volume != 29992468 {
+		t.Fatalf("existing OHLC must not be overwritten: %+v", e[1])
 	}
 }

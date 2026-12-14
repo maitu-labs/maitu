@@ -61,7 +61,8 @@ func TestOHLCBackfillFillsCloseOnlyBars(t *testing.T) {
 	// 数据源的收盘价与本地略有出入：补齐不得覆盖本地收盘价。
 	remote := map[string][]ds.StockBar{
 		"002594": {{Date: "2026-09-16", Close: 86.01, Mult: 1}, {Date: "2026-09-17", Close: 85, Mult: 1}, {Date: "2026-09-18", Close: 84.3, Mult: 1}},
-		"300750": local["300750"],
+		// 数据源多出本地没有的一天：不写（不制造没有日线的扩展行）
+		"300750": append(append([]ds.StockBar{}, local["300750"]...), ds.StockBar{Date: "2026-09-21", Close: 255, Mult: 1}),
 	}
 	src := &extStocks{srcStocks: srcStocks{name: "tdx", bars: remote}, noValuation: true}
 	r.SetStocks([]ds.StockSource{src}, 4)
@@ -76,6 +77,12 @@ func TestOHLCBackfillFillsCloseOnlyBars(t *testing.T) {
 	e, err := st.StockExt(ctx, "002594")
 	if err != nil || len(e) != 3 || e[0].High <= 0 || e[0].Volume != 1 || e[0].PETTM == nil || *e[0].PETTM != pe || e[0].TotalMV == nil {
 		t.Fatalf("002594 ext after backfill (valuation must be kept): %+v %v", e, err)
+	}
+	if e[2].Open != 85 || e[2].High != 85.5 || e[2].Low != 84 { // 已有开高低的日子不覆盖
+		t.Fatalf("existing OHLC overwritten: %+v", e[2])
+	}
+	if e, _ := st.StockExt(ctx, "300750"); len(e) != 2 || e[0].Date != "2026-09-17" {
+		t.Fatalf("ext written for a day without a local bar: %+v", e)
 	}
 	if bars, _ := st.StockBars(ctx, "002594", ""); bars[0].Close != 86 {
 		t.Fatalf("stock_bar close must not change: %+v", bars)
