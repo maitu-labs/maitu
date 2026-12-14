@@ -179,14 +179,17 @@ export function extractPage(args) {
   const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
   const inView = (b) => b.right > b.left && b.bottom > b.top && b.bottom > 0 && b.top < vh && b.right > 0 && b.left < vw
   const protectedSel = ['[data-notify-avoid]', '[data-ux-block="cloud-legend"]', 'main [role="switch"]']
-  // 首页宽屏的通知一律是右上角一行：视口高时右下角卡片会盖住第三行的“重要资讯”，也算挡住（主人截图，main-85b1fd1）。
-  if (vw >= 1024) protectedSel.push('[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]', '[data-ux-block="data-status"]', '[data-ux-block="important-news"]')
+  if (vw >= 1024) protectedSel.push('[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]', '[data-ux-block="data-status"]')
+  // 首页宽屏的通知应是右上角一行：视口高时右下角浮出的卡片会盖住第三行的“重要资讯”，也算挡住（主人截图，main-85b1fd1）。
+  // 只对右下角的卡片和小条判；右上角一行（data-notify-placement="top"）是约定的样式，页面滚到下面时压住的是哪块内容都一样。
+  const floatOnlySel = vw >= 1024 ? ['[data-ux-block="important-news"]'] : []
   const notices = Array.from(document.querySelectorAll('[data-ux-block="notification"],[data-ux-block="notification-collapsed"]')).filter(isVisible)
   const notifyOverlap = []
   for (const n of notices) {
     const nb = box(n)
     if (!inView(nb)) continue
-    for (const p of Array.from(document.querySelectorAll(protectedSel.join(','))).filter(isVisible)) {
+    const sel = n.closest('[data-notify-placement="top"]') ? protectedSel : [...protectedSel, ...floatOnlySel]
+    for (const p of Array.from(document.querySelectorAll(sel.join(','))).filter(isVisible)) {
       const pb = box(p)
       if (!inView(pb) || !(nb.left < pb.right && pb.left < nb.right && nb.top < pb.bottom && pb.top < nb.bottom)) continue
       // 只压住区块顶部标题栏一角（相交部分在区块顶部 30px 以内，例如首页右上角的一行紧凑通知）不算挡住关键内容
