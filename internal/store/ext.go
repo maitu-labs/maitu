@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"strings"
 
 	ds "market-thermometer/internal/datasource"
 )
@@ -122,35 +121,40 @@ func positiveOrNil(v float64) any {
 	return nil
 }
 
-// upsertStockExtTx 在调用方的 DuckDB 事务里写入扩展字段。
+// upsertStockExtTx 在调用方的 DuckDB 事务里写入扩展字段：先批量写进临时表，再用一条语句联表 stock_bar
+// （高低价防御修正要用收盘价）写入。逐块（每块几百行）联表时每条语句都要扫一遍千万行的日线，
+// 一批 100 只、几十万行要好几分钟。
 func upsertStockExtTx(ctx context.Context, tx *sql.Tx, flat []extRow) error {
-	const chunk = 300
-	high, low := stockExtBounds()
-	for i := 0; i < len(flat); i += chunk {
-		part := flat[i:min(i+chunk, len(flat))]
-		var sb strings.Builder
-		sb.WriteString(`WITH e(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv) AS (VALUES `)
-		args := make([]any, 0, len(part)*11)
-		for j, r := range part {
-			if j > 0 {
-				sb.WriteByte(',')
-			}
-			sb.WriteString(`(?,?,?,?,?,?,?,?,?,?,?)`)
-			args = append(args, r.code, r.d, r.e.Open, r.e.High, r.e.Low, r.e.Volume, positiveOrNil(r.e.Amount),
-				np(r.e.PETTM), np(r.e.PB), np(r.e.TotalMV), np(r.e.FloatMV))
-		}
-		sb.WriteString(`) INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)
-			SELECT e.code,e.d,e.open,` + high + `,` + low + `,e.volume,e.amount,e.pe_ttm,e.pb,e.total_mv,e.float_mv
-			FROM e LEFT JOIN stock_bar b ON b.code=e.code AND b.d=e.d WHERE TRUE
-			ON CONFLICT(code,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
-			volume=excluded.volume, amount=COALESCE(excluded.amount, stock_daily_ext.amount),
-			pe_ttm=COALESCE(excluded.pe_ttm, stock_daily_ext.pe_ttm), pb=COALESCE(excluded.pb, stock_daily_ext.pb),
-			total_mv=COALESCE(excluded.total_mv, stock_daily_ext.total_mv), float_mv=COALESCE(excluded.float_mv, stock_daily_ext.float_mv)`)
-		if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
-			return err
-		}
+	if len(flat) == 0 {
+		return nil
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS ext_stage (code TEXT, d INTEGER, open DOUBLE, high DOUBLE, low DOUBLE,
+		volume DOUBLE, amount DOUBLE, pe_ttm DOUBLE, pb DOUBLE, total_mv DOUBLE, float_mv DOUBLE)`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM ext_stage`); err != nil {
+		return err
+	}
+	rows := make([][]any, len(flat))
+	for i, r := range flat {
+		rows[i] = []any{r.code, r.d, r.e.Open, r.e.High, r.e.Low, r.e.Volume, positiveOrNil(r.e.Amount),
+			np(r.e.PETTM), np(r.e.PB), np(r.e.TotalMV), np(r.e.FloatMV)}
+	}
+	if err := bulkUpsert(ctx, tx, `INSERT INTO ext_stage(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv) VALUES `, ``, 11, rows, duckBulkChunk); err != nil {
+		return err
+	}
+	high, low := stockExtBounds()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)
+		SELECT e.code,e.d,e.open,`+high+`,`+low+`,e.volume,e.amount,e.pe_ttm,e.pb,e.total_mv,e.float_mv
+		FROM ext_stage e LEFT JOIN stock_bar b ON b.code=e.code AND b.d=e.d WHERE TRUE
+		ON CONFLICT(code,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
+		volume=excluded.volume, amount=COALESCE(excluded.amount, stock_daily_ext.amount),
+		pe_ttm=COALESCE(excluded.pe_ttm, stock_daily_ext.pe_ttm), pb=COALESCE(excluded.pb, stock_daily_ext.pb),
+		total_mv=COALESCE(excluded.total_mv, stock_daily_ext.total_mv), float_mv=COALESCE(excluded.float_mv, stock_daily_ext.float_mv)`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM ext_stage`)
+	return err
 }
 
 func (s *Store) StockExt(ctx context.Context, code string) ([]ds.StockExt, error) {
