@@ -23,6 +23,7 @@ import { useTickFeed } from './feeds'
 import { engineCode, hasDepth, hasRealtime } from './liveModel'
 import { QuickOrder, useSimAccount } from './QuickOrder'
 import { QuoteHeader, type HeaderExtra } from './QuoteHeader'
+import { middleClickClose } from './tabMiddleClick'
 import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { WatchList, type WatchGroup } from './WatchList'
 import { closeTab, initialPeriod, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
@@ -375,7 +376,8 @@ export default function WatchPage() {
               {tabs.map((t) => {
                 const on = !!sec && tabKey(t) === tabKey(sec)
                 return (
-                  <a key={tabKey(t)} className="wtab" href={quoteHash(t)} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}`}>
+                  <a key={tabKey(t)} className="wtab" href={quoteHash(t)} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
+                    {...middleClickClose(() => close(tabKey(t)))}>
                     <span>{t.name || '名称同步中'}</span><span className="mono text-[11px] text-[var(--ink-3)]">{t.code}</span>
                     <button type="button" className="x" aria-label={`关闭 ${t.name || t.code}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); close(tabKey(t)) }}><X className="h-3 w-3" /></button>
                   </a>
