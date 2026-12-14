@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/plugin"
+	"market-thermometer/internal/store"
 )
 
 // 数据健康中心（V4，方案 11.3）：GET /api/data/health 按数据域返回状态、覆盖率、影响范围、最近错误与修复动作；
@@ -42,7 +43,13 @@ type dataHealthCache struct {
 	// 覆盖率骤降检查要按日期数全市场日线（SQLite 回退下要扫全表），只在日线有变化时重算。
 	dayKey    string
 	dayCounts map[string]int
+	// “只有收盘价”的日线要按代码数全表（两次分组计数），10 分钟或任务状态变化时重算。
+	ohlcKey string
+	ohlcAt  time.Time
+	ohlc    store.OHLCGapSummary
 }
+
+const ohlcHealthTTL = 10 * time.Minute
 
 func (s *Server) invalidateDataHealth() {
 	s.dataHealth.mu.Lock()
@@ -119,7 +126,7 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	}
 
 	// 3. 证券与日线
-	domains = append(domains, s.nameHealth(ctx), stock, s.fundamentalHealth(ctx, now, hasStocks), s.valuationHealth(ctx, expected, stock))
+	domains = append(domains, s.nameHealth(ctx), stock, s.ohlcHealth(ctx, now, hasStocks), s.fundamentalHealth(ctx, now, hasStocks), s.valuationHealth(ctx, expected, stock))
 
 	// 4. 指数、板块
 	domains = append(domains, s.indexHealth(ctx, now, false, expected), s.indexHealth(ctx, now, true, expected), s.boardHealth(ctx, now))
@@ -272,6 +279,46 @@ func (s *Server) stockHealth(ctx context.Context, expected string, hasStocks boo
 	if d.Status != job.HealthOK && d.Status != job.HealthDisabled {
 		d.LastError = job.DomainError(ctx, s.store, d.Domain, "")
 	}
+	return d
+}
+
+// ohlcHealth：日线里“只有收盘价、没有开高低与成交量”的部分（K 线画不出蜡烛）。
+func (s *Server) ohlcHealth(ctx context.Context, now time.Time, hasStocks bool) job.HealthDomain {
+	key := s.dataHealthKey(ctx)
+	s.dataHealth.mu.Lock()
+	sum, fresh := s.dataHealth.ohlc, s.dataHealth.ohlcKey == key && now.Sub(s.dataHealth.ohlcAt) < ohlcHealthTTL
+	s.dataHealth.mu.Unlock()
+	if !fresh {
+		var err error
+		if sum, err = s.store.StockOHLCGapSummary(ctx); err != nil {
+			return readFailure(job.HealthDomainOHLC, "日线开高低与成交量", job.HealthGroupStocks, err)
+		}
+		s.dataHealth.mu.Lock()
+		s.dataHealth.ohlc, s.dataHealth.ohlcKey, s.dataHealth.ohlcAt = sum, key, now
+		s.dataHealth.mu.Unlock()
+	}
+	in := job.OHLCHealthInput{Summary: sum, HasSource: hasStocks}
+	var last job.OHLCBackfillResult
+	if ok, err := s.store.LoadJSON(ctx, job.SettingOHLCBackfill, &last); err == nil && ok {
+		in.Last = &last
+	}
+	var items []store.Security
+	for _, c := range sum.Codes[:min(len(sum.Codes), 20)] {
+		kind := store.SecStock
+		if ds.KindOf(c.Code) == ds.KindFund {
+			kind = store.SecFund
+		}
+		items = append(items, store.Security{Kind: kind, Code: c.Code})
+	}
+	if len(items) > 0 {
+		names := s.secNames(ctx, items)
+		in.Names = make(map[string]string, len(items))
+		for _, it := range items {
+			in.Names[it.Code] = names[it.Kind+":"+it.Code]
+		}
+	}
+	d := job.OHLCHealthDomain(in)
+	d.Source = s.stockSource
 	return d
 }
 
@@ -560,6 +607,8 @@ func syncingDomains(kind string) []string {
 		return []string{job.HealthDomainValuation, job.HealthDomainFundamental}
 	case "crosscheck", "gapfill", "crosscheck-repair":
 		return []string{job.HealthDomainStocks}
+	case "ohlc-backfill":
+		return []string{job.HealthDomainOHLC}
 	case "cn-index-warmup":
 		return []string{job.HealthDomainCNIndices}
 	case "global-index-warmup":
@@ -777,6 +826,8 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartBreadth(true) })
 	case "sync.names":
 		st, err = s.startOrQueue(d.Domain, s.runner.StartNames)
+	case "sync.ohlc":
+		st, err = s.startOrQueue(d.Domain, s.runner.StartOHLCBackfill)
 	case "sync.valuation":
 		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartValuation(false) })
 	case "sync.fundamentals":

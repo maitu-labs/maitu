@@ -119,6 +119,53 @@ func cmdImportBars(args []string) error {
 	return nil
 }
 
+// cmdOHLCBackfill 补齐只有收盘价、没有开高低与成交量的日线（与数据健康页“补齐开高低”同一任务）。
+// 需要独占数据库：服务在运行时请改用数据健康页或 POST /api/jobs/ohlc-backfill。
+func cmdOHLCBackfill(args []string) error {
+	fs := flag.NewFlagSet("ohlc-backfill", flag.ExitOnError)
+	a, err := setup(fs, args)
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	done := make(chan struct{})
+	go printJobLog(a, done)
+	st, err := a.runner.RunOHLCBackfill(ctx)
+	close(done)
+	if err != nil {
+		return err
+	}
+	for _, line := range st.Log[max(0, len(st.Log)-2):] {
+		fmt.Println(line)
+	}
+	if st.State != "done" {
+		return fmt.Errorf("结束状态：%s", st.State)
+	}
+	return nil
+}
+
+// printJobLog 每秒把当前任务的新日志打印到标准输出，直到 done 关闭。
+func printJobLog(a *app, done <-chan struct{}) {
+	printed := 0
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			if st := a.runner.Current(); st != nil {
+				for ; printed < len(st.Log); printed++ {
+					fmt.Println(st.Log[printed])
+				}
+			}
+		}
+	}
+}
+
 func cmdExtBackfill(args []string) error {
 	fs := flag.NewFlagSet("ext-backfill", flag.ExitOnError)
 	from := fs.String("from", job.ExtBackfillFrom, "回填起点")

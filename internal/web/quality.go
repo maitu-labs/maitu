@@ -43,6 +43,23 @@ func (s *Server) startExtBackfill(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// startOHLCBackfill 补齐只有收盘价、没有开高低与成交量的日线（数据健康页“补齐开高低”同一任务）。
+func (s *Server) startOHLCBackfill(w http.ResponseWriter, r *http.Request) {
+	st, err := s.runner.StartOHLCBackfill()
+	switch {
+	case errors.Is(err, job.ErrBusy):
+		writeInternal(w, http.StatusConflict, err)
+	case errors.Is(err, job.ErrNoStockSource):
+		writeErr(w, http.StatusBadRequest, "没有配置个股数据源，无法补齐")
+	case err != nil:
+		writeInternal(w, http.StatusBadRequest, err)
+	default:
+		s.invalidateDataHealth()
+		s.audit(r.Context(), "job.ohlc-backfill", "", nil)
+		writeJSON(w, http.StatusAccepted, st)
+	}
+}
+
 // startGapFill 用指定数据源补齐这些股票的缺口（通常来自交叉核对中“本地缺、来源有”的差异）。
 func (s *Server) startGapFill(w http.ResponseWriter, r *http.Request) {
 	var req struct {

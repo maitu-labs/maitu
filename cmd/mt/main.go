@@ -6,6 +6,7 @@
 //	mt score  [-db data/mt.db]           按生效参数重算全部得分
 //	mt import-bars [-db data/mt.db] [-source 名称] 文件.csv  导入日线（code,date,close[,mult]）
 //	mt ext-backfill [-db data/mt.db] [-from 2015-01-01]  回填 A 股 OHLC、成交、估值
+//	mt ohlc-backfill [-db data/mt.db]                 补齐只有收盘价的日线（向个股数据源重拉开高低与成交量）
 //	mt valuation [-db data/mt.db] [-full]           补齐个股估值（通达信股本与财报 × 本地日线推算市值、PE、PB）
 //	mt gapfill [-db data/mt.db] -source tencent 代码…    用数据源补齐个股日线缺口
 //	mt hashpw                            从标准输入读口令，输出 bcrypt 哈希
@@ -51,6 +52,8 @@ func main() {
 		err = cmdImportBars(os.Args[2:])
 	case "ext-backfill":
 		err = cmdExtBackfill(os.Args[2:])
+	case "ohlc-backfill":
+		err = cmdOHLCBackfill(os.Args[2:])
 	case "valuation":
 		err = cmdValuation(os.Args[2:])
 	case "polymarket":
@@ -98,7 +101,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "脉图投研 Market Terminal (mt) — 本地多市场量化投研与模拟交易终端")
-	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|tdx|calendar|mcp|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|valuation|hashpw|healthcheck|doctor|probe|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
+	fmt.Fprintln(os.Stderr, "用法: mt serve|sync|breadth|score|config|plugin|crypto|news|tdx|calendar|mcp|polymarket|pmbook|pmeval|gapfill|import-bars|ext-backfill|ohlc-backfill|valuation|hashpw|healthcheck|doctor|probe|version [-db data/mt.db] [-listen 127.0.0.1:8080]")
 	os.Exit(2)
 }
 
