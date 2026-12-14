@@ -176,6 +176,9 @@ test('close-only days are flagged so the legend does not pass the close off as o
   assert.deepEqual(closeOnlyFlags(rows), [true, false])
   assert.equal(closeOnlyFlags(rows.slice(1)), undefined)
   // 周 K：整周都没有开高低才算只有收盘价
-  const weeks = aggregateDaily([{ date: '2026-09-14', o: null, h: null, l: null, c: 86, v: null }, ...rows], 'week')
-  assert.deepEqual(closeOnlyFlags(weeks), [false])
+  const weeks = aggregateDaily([
+    { date: '2026-09-08', o: null, h: null, l: null, c: 87, v: null },
+    { date: '2026-09-14', o: null, h: null, l: null, c: 86, v: null }, ...rows,
+  ], 'week')
+  assert.deepEqual(closeOnlyFlags(weeks), [true, false])
 })
