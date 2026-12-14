@@ -278,7 +278,10 @@ export function shouldDockNotices(stack: Box, avoid: Box[], viewport: { width: n
  * 卡片盖住的是第三行的“重要资讯”等面板，以前因此仍弹出大卡片（主人截图，main-85b1fd1）。
  */
 export type NoticePlacement = 'float' | 'top' | 'bell'
-export function noticePlacement(docked: boolean, page: string, viewportWidth: number): NoticePlacement {
-  if (page === 'overview' && viewportWidth >= NOTIFY_WIDE_PX) return 'top'
+/** 首页往下滚超过这么多像素，右上角一行（钉在页面顶部）就藏到吸顶顶栏下面了。 */
+export const NOTIFY_TOP_SCROLL_PX = 30
+/** scrollY：页面滚动位置。一行提示钉在页面顶部，滚下去就看不到了，这时改为收进铃铛（红点立即出现），滚回顶部再出现。 */
+export function noticePlacement(docked: boolean, page: string, viewportWidth: number, scrollY = 0): NoticePlacement {
+  if (page === 'overview' && viewportWidth >= NOTIFY_WIDE_PX) return scrollY > NOTIFY_TOP_SCROLL_PX ? 'bell' : 'top'
   return docked ? 'bell' : 'float'
 }
