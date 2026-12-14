@@ -194,7 +194,8 @@ v4 P0 按方案 11.4 加了下面几项（同样在 `checks.mjs`，单测在同�
 |---|---|
 | `PLAYWRIGHT_DIR` | 必填。Playwright 临时安装目录 |
 | `MT_BASE_URL` | 必填。被评审实例地址（本机转发地址） |
-| `MT_PASSWORD` | 必填。登录口令；脚本每次运行只登录一次，会话只在内存里 |
+| `MT_PASSWORD` | 登录口令；脚本每次运行只登录一次，会话只在内存里（与 `MT_SESSION` 二选一） |
+| `MT_SESSION` | 已登录会话（`mt_session` cookie 的值）。**在共享主实例上用它**：口令只经管道喂给 curl 换会话，例如把服务端读出的口令用 `jq -Rc '{password:.}'` 包成 JSON 再 `curl --data-binary @- -c -` 登录，从输出里取 cookie；口令不进评审进程的环境变量。只支持 `run.mjs` |
 | `MT_SETUP_TOKEN` | 空库实例首次初始化口令时用 |
 | `UX_OUT_DIR` | 输出目录，默认系统临时目录下 `mt-ux-review-<时间>` |
 | `UX_SCENARIOS` | 例如 `S1,S5`；默认 S1–S19（`UX_FRESH=1` 时默认只跑 S7） |
