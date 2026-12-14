@@ -64,15 +64,39 @@ func stockExtBounds() (string, string) {
 }
 
 // SaveStockExt 写入扩展字段（DuckDB 列式表，同一天已有时覆盖，估值/市值为空保留原值）。
+// 只写扩展、不动日线；与日线同批拉到的扩展字段请用 SaveStockBatch 一起提交。
 func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) error {
-	if len(ext) == 0 {
+	flat := flattenStockExt(ext)
+	if len(flat) == 0 {
 		return nil
 	}
-	type extRow struct {
-		code string
-		d    int
-		e    ds.StockExt
+	s.duckWriteMu.Lock()
+	tx, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		s.duckWriteMu.Unlock()
+		return err
 	}
+	if err := upsertStockExtTx(ctx, tx, flat); err != nil {
+		tx.Rollback()
+		s.duckWriteMu.Unlock()
+		return err
+	}
+	err = tx.Commit()
+	s.duckWriteMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.bumpScreenerDataVersion(ctx)
+}
+
+type extRow struct {
+	code string
+	d    int
+	e    ds.StockExt
+}
+
+// flattenStockExt 展平并去重（同一只同一天以后出现的为准）。
+func flattenStockExt(ext map[string][]ds.StockExt) []extRow {
 	var flat []extRow
 	for code, rows := range ext {
 		seen := make(map[int]int, len(rows))
@@ -87,19 +111,19 @@ func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) 
 			}
 		}
 	}
-	if len(flat) == 0 {
-		return nil
+	return flat
+}
+
+// positiveOrNil：来源不提供的成交额（例如腾讯日线）记为 NULL，不写 0，也不覆盖已有值。
+func positiveOrNil(v float64) any {
+	if v > 0 {
+		return v
 	}
+	return nil
+}
 
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
-
-	tx, err := s.duck.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
+// upsertStockExtTx 在调用方的 DuckDB 事务里写入扩展字段。
+func upsertStockExtTx(ctx context.Context, tx *sql.Tx, flat []extRow) error {
 	const chunk = 300
 	high, low := stockExtBounds()
 	for i := 0; i < len(flat); i += chunk {
@@ -112,24 +136,21 @@ func (s *Store) SaveStockExt(ctx context.Context, ext map[string][]ds.StockExt) 
 				sb.WriteByte(',')
 			}
 			sb.WriteString(`(?,?,?,?,?,?,?,?,?,?,?)`)
-			args = append(args, r.code, r.d, r.e.Open, r.e.High, r.e.Low, r.e.Volume, r.e.Amount,
+			args = append(args, r.code, r.d, r.e.Open, r.e.High, r.e.Low, r.e.Volume, positiveOrNil(r.e.Amount),
 				np(r.e.PETTM), np(r.e.PB), np(r.e.TotalMV), np(r.e.FloatMV))
 		}
 		sb.WriteString(`) INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)
 			SELECT e.code,e.d,e.open,` + high + `,` + low + `,e.volume,e.amount,e.pe_ttm,e.pb,e.total_mv,e.float_mv
 			FROM e LEFT JOIN stock_bar b ON b.code=e.code AND b.d=e.d WHERE TRUE
 			ON CONFLICT(code,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
-			volume=excluded.volume, amount=excluded.amount,
+			volume=excluded.volume, amount=COALESCE(excluded.amount, stock_daily_ext.amount),
 			pe_ttm=COALESCE(excluded.pe_ttm, stock_daily_ext.pe_ttm), pb=COALESCE(excluded.pb, stock_daily_ext.pb),
 			total_mv=COALESCE(excluded.total_mv, stock_daily_ext.total_mv), float_mv=COALESCE(excluded.float_mv, stock_daily_ext.float_mv)`)
 		if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return s.bumpScreenerDataVersion(ctx)
+	return nil
 }
 
 func (s *Store) StockExt(ctx context.Context, code string) ([]ds.StockExt, error) {

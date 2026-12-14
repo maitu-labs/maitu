@@ -76,6 +76,10 @@ type Runner struct {
 	onFastSync           []func()
 	strategyWatcher      *StrategyWatcher
 	strategyIndexRetry   map[string]time.Time
+
+	// extMu / extPending：已从数据源取走、但还没落盘的扩展字段（保存失败时放回，下次一起提交，不丢开高低）。
+	extMu      sync.Mutex
+	extPending map[string][]ds.StockExt
 }
 
 // OnDailySync registers a callback that queues work after daily sync and simulated matching finish.

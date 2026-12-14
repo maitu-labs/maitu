@@ -458,6 +458,13 @@ func (r *Runner) gapFill(ctx context.Context, src ds.StockSource, codes []string
 		case exRight:
 			r.logf("%s：缺口期间有除权，跳过（需人工处理）", code)
 		default:
+			// 先存同批拉到的开高低与成交，再插日线：不留下“只有收盘价”的日线。
+			if ext := r.takeExt(ctx); len(ext) > 0 {
+				if err := r.store.SaveStockExt(ctx, ext); err != nil {
+					r.keepExt(ext)
+					return total, err
+				}
+			}
 			n, err := r.store.InsertMissingBars(ctx, code, src.Name(), add)
 			if err != nil {
 				return total, err

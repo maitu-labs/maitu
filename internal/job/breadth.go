@@ -73,11 +73,11 @@ func (r *Runner) FetchStockRange(ctx context.Context, code, kind, from, to strin
 		}
 		if len(bars) > 0 {
 			saveCtx := context.WithoutCancel(ctx)
-			if err := r.store.SaveStockBars(saveCtx, s.Name(), map[string][]ds.StockBar{code: bars}); err != nil {
+			// 日线与开高低同一个事务提交：不会留下“只有收盘价”的日线。
+			if err := r.saveStockBatch(saveCtx, map[string]map[string][]ds.StockBar{s.Name(): {code: bars}}); err != nil {
 				return 0, err
 			}
 			defer r.stocksUpdated()
-			_ = r.collectExt(saveCtx)
 			r.collectNames(saveCtx)
 		}
 		return len(bars), nil
@@ -344,14 +344,13 @@ func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTa
 		if err := saveCtx.Err(); err != nil {
 			return err
 		}
-		for src, b := range batch {
-			if err := r.store.SaveStockBars(saveCtx, src, b); err != nil {
-				return err
-			}
-			*changed = true
-		}
-		if err := r.collectExt(saveCtx); err != nil {
+		// 日线与同批拉到的开高低、成交在同一个事务里提交：分开提交时，取消或重启落在两次提交之间
+		// 会留下“只有收盘价”的历史日线，而之后的增量同步只回看最近 15 天，再也补不回来。
+		if err := r.saveStockBatch(saveCtx, batch); err != nil {
 			return err
+		}
+		if len(batch) > 0 {
+			*changed = true
 		}
 		batch, pending = map[string]map[string][]ds.StockBar{}, 0
 		return nil
