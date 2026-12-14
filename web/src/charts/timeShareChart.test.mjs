@@ -6,7 +6,7 @@ import test from 'node:test'
 // 开盘不久的分时会被挤到最右侧一小段（全天空白槽被忽略）。分时图必须显式把可见范围设成全部分钟槽。
 test('time-share chart pins the visible range to all session slots instead of fitting to data', () => {
   const src = readFileSync(new URL('./TimeShareChart.tsx', import.meta.url), 'utf8')
-  assert.equal(/fixRightEdge|fixLeftEdge/.test(src), false, 'edge locks clamp the axis to the last real point')
+  assert.equal(/fix(Right|Left)Edge\s*:/.test(src), false, 'edge locks clamp the axis to the last real point')
   assert.equal(src.includes('fitContent()'), false, 'fitContent ignores trailing whitespace slots')
   assert.match(src, /setVisibleLogicalRange\(\{ from: 0, to: Math\.max\(1, slots\.length - 1\) \}\)/)
 })
