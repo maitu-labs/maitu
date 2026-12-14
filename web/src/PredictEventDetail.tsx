@@ -216,7 +216,8 @@ export default function EventDetail({ slug }: { slug: string }) {
       },
       dataZoom: [
         { type: 'inside' },
-        { type: 'slider', height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink } },
+        // 拖动手柄时两端的标签：ECharts 默认按浏览器时区格式化，这里也按北京时间。
+        { type: 'slider', height: 18, bottom: 8, borderColor: chartTheme.css('--line'), textStyle: { color: ink }, labelFormatter: (v: number) => bjDateTime(v, { year: false }) },
       ],
       series: [
         {

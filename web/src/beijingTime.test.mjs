@@ -83,3 +83,20 @@ test('no source formats instants with the browser time zone', () => {
   }
   assert.deepEqual(offenders, [], `用 fmt.ts 的 bjClock / bjDateTime 按北京时间显示：\n${offenders.join('\n')}`)
 })
+
+// ECharts 的时间轴（type: 'time'）刻度、tooltip 标题和 dataZoom 滑块标签默认都按浏览器时区格式化：
+// 用到时间轴的文件要给刻度配 bjAxisLabel，给 slider 配 labelFormatter（部署后复核发现滑块标签仍是本地时区）。
+test('ECharts time axes format ticks and dataZoom slider labels in Beijing time', () => {
+  const offenders = []
+  for (const file of sources(SRC)) {
+    const src = readFileSync(file, 'utf8')
+    if (!/type: 'time'/.test(src)) continue
+    const name = relative(SRC, file)
+    const visibleAxis = src.split('\n').some((l) => /type: 'time'/.test(l) && !/show: false/.test(l))
+    if (visibleAxis && !src.includes('bjAxisLabel')) offenders.push(`${name}: visible time axis without bjAxisLabel`)
+    src.split('\n').forEach((line, i) => {
+      if (/type: 'slider'/.test(line) && !line.includes('labelFormatter')) offenders.push(`${name}:${i + 1}: slider dataZoom without labelFormatter`)
+    })
+  }
+  assert.deepEqual(offenders, [], offenders.join('\n'))
+})
