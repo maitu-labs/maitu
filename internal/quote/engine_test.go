@@ -295,6 +295,51 @@ func TestEngineDedupe(t *testing.T) {
 	}
 }
 
+// 焦点证券每轮都确认一次（行情没变也按焦点频率补推，只带新的收到时间），看盘页“N 秒前”不超过焦点间隔；
+// 列表证券仍按 3 秒保活。
+func TestEngineFocusKeepAliveFollowsFocusCadence(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	h.both(moutai, 1500, 1000)
+	h.both(pingan, 10, 1000)
+	h.engine.SetInterest([]Key{pingan}, []Key{moutai})
+	h.pollFocus()
+	h.pollList()
+	h.rec.take()
+	var lastRecv int64
+	for i := range 3 {
+		h.clock.set(h.clock.now().Add(1500 * time.Millisecond))
+		h.pollFocus()
+		h.pollList()
+		evs := h.rec.take()
+		var focusQ *Quote
+		listPushed := false
+		for _, ev := range evs {
+			if ev.event == EventMinute || ev.event == EventBar {
+				t.Fatalf("round %d: keepalive must not drive synthesis: %+v", i, ev)
+			}
+			if q, ok := ev.data.(Quote); ok {
+				switch q.Code {
+				case moutai.Code:
+					focusQ = &q
+				case pingan.Code:
+					listPushed = true
+				}
+			}
+		}
+		if focusQ == nil {
+			t.Fatalf("round %d: the focus quote must be re-confirmed every 1.5s even when unchanged", i)
+		}
+		if focusQ.RecvAt <= lastRecv {
+			t.Fatalf("round %d: keepalive must carry a newer recvAt: %d <= %d", i, focusQ.RecvAt, lastRecv)
+		}
+		lastRecv = focusQ.RecvAt
+		// 列表证券仍按 3 秒保活：只在第 2 轮（距上次 3 秒）补推
+		if listPushed != (i == 1) {
+			t.Fatalf("round %d: list keepalive stays at 3s, pushed=%t", i, listPushed)
+		}
+	}
+}
+
 // 非交易时段：只取首帧，优先带交易所时间的源；失败按 1、3、10 秒退避，成功后不再请求。
 func TestEngineClosedFirstFrameBackoff(t *testing.T) {
 	h := newHarness(t, "20:00:00")

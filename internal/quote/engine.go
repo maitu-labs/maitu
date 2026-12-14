@@ -17,7 +17,7 @@ type Config struct {
 	CalibrateEvery time.Duration // 分时校准，默认 60 秒（30–300 秒）
 	MaxFocus       int           // 同时服务的焦点证券上限，默认 4（1–8）
 	MaxList        int           // 列表快照证券上限，默认 240（每 80 只一批）
-	KeepAlive      time.Duration // 行情没变时最长多久补推一次（只更新收到时间，前端“N 秒前”不会误显示为延迟），默认 3 秒
+	KeepAlive      time.Duration // 行情没变时最长多久补推一次（只更新收到时间，前端“N 秒前”不会误显示为延迟），默认 3 秒；焦点证券按焦点频率补推（见 pollKeys）
 }
 
 // DefaultConfig 是 V9a 实测给出的默认频率。
@@ -322,7 +322,7 @@ func (e *Engine) Quotes(ctx context.Context, keys []Key, maxAge time.Duration) (
 	e.mu.Unlock()
 	if len(missing) > 0 {
 		trading := e.trading(now)
-		got, _ := e.fetch(ctx, LaneList, missing, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading) })
+		got, _ := e.fetch(ctx, LaneList, missing, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading, e.cfg.KeepAlive) })
 		e.mu.Lock()
 		for k, q := range got {
 			if last, ok := e.last[k]; ok {
@@ -453,7 +453,13 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 		}
 	}
 	cycleStart := time.Now()
-	result, primaryOK := e.fetch(ctx, lane, keys, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading) })
+	// 焦点证券每轮（1.5 秒）都确认一次：行情没变也补推（只带新的收到时间），看盘页“N 秒前”表示服务端最近一次确认的时间，
+	// 不会在两笔交易所快照（约 3 秒一笔）之间涨到 3 秒以上而误显示成延迟。列表证券仍按 KeepAlive（3 秒）补推。
+	keepAlive := e.cfg.KeepAlive
+	if lane == LaneFocus {
+		keepAlive = min(keepAlive, every)
+	}
+	result, primaryOK := e.fetch(ctx, lane, keys, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading, keepAlive) })
 	if ctx.Err() != nil {
 		return every
 	}
@@ -612,7 +618,7 @@ func sameSnapshot(prev, q Quote) bool {
 
 // ingest 去重并推送快照，同时驱动焦点证券的分时与 K 线合成。快照的 RecvAt 是这批的收到时间；
 // feed 按每笔自己的来源标注：首选源为 live，其他为 backup，非交易时段为 closed。
-func (e *Engine) ingest(quotes map[Key]Quote, trading bool) {
+func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.Duration) {
 	now := e.now()
 	preferred := e.sel.preferred()
 	type pending struct {
@@ -643,7 +649,7 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool) {
 			q.Feed = "backup"
 		}
 		prev, had := e.last[k]
-		keepAlive := now.Sub(e.lastPub[k]) >= e.cfg.KeepAlive
+		keepAlive := now.Sub(e.lastPub[k]) >= keepAliveEvery
 		if had && !keepAlive && trading && (sameContent(prev, q) || sameSnapshot(prev, q) ||
 			(prev.Source != q.Source && q.Volume < prev.Volume-100)) {
 			continue // 没变、换源后的同一笔、或落后于已推送的那笔（另一个源慢了）：不推
