@@ -16,8 +16,8 @@ import { ErrorState } from './ui/StateViews'
 import { HelpTip } from './ui/HelpTip'
 
 const DAYS_OPTIONS = [1, 7, 30]
-// 时间轴刻度按北京时间（ECharts 默认跟浏览器时区）。
-const axisTime = { type: 'time' as const, axisLabel: { fontSize: 10, formatter: (v: number) => bjAxisLabel(v, true) } }
+// 时间轴刻度按北京时间（ECharts 默认跟浏览器时区）；1 天视图只标钟点，多天视图非整日刻度带日期。
+const axisTime = (multiDay: boolean) => ({ type: 'time' as const, axisLabel: { fontSize: 10, formatter: (v: number) => bjAxisLabel(v, multiDay) } })
 const grid = { left: 48, right: 48, top: 18, bottom: 24 }
 
 // DerivativesBadges：只把 status==='triggered' 的信号渲染成徽标（杠杆过热红 / 冰点蓝），hover 显示 reasons 纯文本。
@@ -117,7 +117,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
 
   const fundingOption = useMemo<EChartsOption>(() => ({
     animation: false, grid,
-    xAxis: axisTime,
+    xAxis: axisTime(days > 1),
     yAxis: [
       { type: 'value', name: '单期 %', axisLabel: { fontSize: 10, formatter: (v: number) => `${v.toFixed(3)}` }, splitLine: { show: true } },
       { type: 'value', name: '年化 %', axisLabel: { fontSize: 10 }, splitLine: { show: false } },
@@ -133,11 +133,11 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       { type: 'bar', name: '单期费率', data: funding.map(p => ({ value: [p.t, p.rate * 100], itemStyle: { color: p.rate >= 0 ? colors.up : colors.down } })) },
       { type: 'line', name: '年化', yAxisIndex: 1, symbol: 'none', connectNulls: false, data: funding.map(p => [p.t, p.annualized == null ? null : p.annualized * 100]) },
     ],
-  }), [funding, colors])
+  }), [funding, colors, days])
 
   const oiOption = useMemo<EChartsOption>(() => ({
     animation: false, grid,
-    xAxis: axisTime,
+    xAxis: axisTime(days > 1),
     yAxis: [
       { type: 'value', name: '持仓 USD', axisLabel: { fontSize: 10, formatter: (v: number) => fmtUsdAbbr(v) }, splitLine: { show: true } },
       { type: 'value', name: '价格', axisLabel: { fontSize: 10 }, splitLine: { show: false } },
@@ -153,11 +153,11 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       { type: 'line', name: '持仓量 USD', symbol: 'none', data: oi.map(p => [p.t, p.oiUsd]) },
       { type: 'line', name: '永续价格', yAxisIndex: 1, symbol: 'none', connectNulls: false, data: oi.map(p => [p.t, p.price]) },
     ],
-  }), [oi])
+  }), [oi, days])
 
   const basisOption = useMemo<EChartsOption>(() => ({
     animation: false, grid,
-    xAxis: axisTime,
+    xAxis: axisTime(days > 1),
     yAxis: { type: 'value', name: '基差 %', axisLabel: { fontSize: 10 }, splitLine: { show: true } },
     tooltip: { trigger: 'axis', formatter: (params: unknown) => {
       const arr = params as { value: [number, number] }[]
@@ -170,11 +170,11 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       type: 'line', name: '基差率', symbol: 'none', data: basis.map(p => [p.t, p.basisPct * 100]),
       markLine: { silent: true, symbol: 'none', label: { show: false }, data: [{ yAxis: 0 }], lineStyle: { type: 'dashed', color: cssVar('--ink-3') } },
     }],
-  }), [basis])
+  }), [basis, days])
 
   const lsrOption = useMemo<EChartsOption>(() => ({
     animation: false, grid,
-    xAxis: axisTime,
+    xAxis: axisTime(days > 1),
     yAxis: { type: 'value', name: '多空比', axisLabel: { fontSize: 10 }, splitLine: { show: true } },
     tooltip: { trigger: 'axis', formatter: (params: unknown) => {
       const arr = params as { value: [number, number] }[]
@@ -186,7 +186,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       return s
     } },
     series: [{ type: 'line', name: '多空账户比', symbol: 'none', data: lsr.map(p => [p.t, p.ratio]) }],
-  }), [lsr])
+  }), [lsr, days])
 
   if (!perpOk) {
     return <section className="panel px-4 py-3 text-xs text-[var(--ink-2)]" aria-label="合约指标">

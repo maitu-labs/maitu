@@ -203,6 +203,8 @@ export default function EventDetail({ slug }: { slug: string }) {
         type: 'time',
         axisLine: { lineStyle: { color: line } },
         axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => bjAxisLabel(v, true) },
+        // tooltip 标题取自 axisPointer 标签，ECharts 默认按浏览器时区格式化，这里也按北京时间。
+        axisPointer: { label: { formatter: (p: { value: unknown }) => bjDateTime(Number(p.value), { year: false, seconds: false }) } },
       },
       yAxis: {
         type: 'value',
