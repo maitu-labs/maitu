@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
 import { api, type NewsItem } from '../api'
+import { bjClock } from '../fmt'
 import { pageHref } from '../navigationModel'
 import { newsHeadline } from '../newsLogic'
 import { useNews, type NotificationRecord } from '../newsStore'
@@ -92,7 +93,7 @@ export function NewsBell() {
 }
 
 function HistoryRow({ record, onPick }: { record: NotificationRecord; onPick: (item?: NewsItem) => void }) {
-  const time = new Date(record.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  const time = bjClock(record.at, false)
   if (!record.item) {
     const items = record.merged ?? []
     return (

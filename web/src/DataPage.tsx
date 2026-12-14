@@ -1,5 +1,5 @@
 import { refreshCurrentJob, useJobFinishedTransition, useSharedJob } from './hooks/jobStatus'
-import { fmtNumber } from './fmt'
+import { bjClock, bjDateTime, fmtNumber } from './fmt'
 import { JOB_TEXT, jobETA, jobLogView, jobPhaseLabel } from './jobLabels'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check, Database, Download, RefreshCw, Settings2 } from 'lucide-react'
@@ -65,7 +65,7 @@ function DomainCard({ domain, fixing, note, onFix }: {
         <details className="text-xs">
           <summary className="muted cursor-pointer">原始错误</summary>
           <code className="mono mt-1 block break-all text-[11px]">{domain.lastError.raw}</code>
-          {domain.lastError.at && <span className="muted">{new Date(domain.lastError.at).toLocaleString('zh-CN', { hour12: false })}</span>}
+          {domain.lastError.at && <span className="muted">{bjDateTime(domain.lastError.at)}</span>}
         </details>
       )}
       {domain.fix && (
@@ -400,7 +400,7 @@ export default function DataPage() {
               {currentJobLabel && ` · ${currentJobLabel}`}
               {jobETA(job) && ` · 本阶段剩余 ${jobETA(job)}`}
             </span>
-            {job.startedAt && <time className="muted small" dateTime={job.startedAt}>开始于 {new Date(job.startedAt).toLocaleTimeString('zh-CN')}</time>}
+            {job.startedAt && <time className="muted small" dateTime={job.startedAt}>开始于 {bjClock(job.startedAt)}</time>}
             {job.cancelable && job.state === 'running' && <button type="button" className="btn" disabled={canceling} onClick={() => void cancelCurrentJob(job.id)}>{canceling ? '正在取消…' : '取消任务'}</button>}
           </div>
           <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={job.total} aria-valuenow={job.done}>

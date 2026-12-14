@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Plus, Send, Trash2 } from 'lucide-react'
 import { api, type AppConfig, type NotifyChannel, type NotifyKind, type NotifyState } from '../api'
+import { bjDateTime } from '../fmt'
 import { useConfigPatch } from '../hooks/useConfigPatch'
 import { readNewsPush } from '../newsLogic'
 import { NotifySettings } from '../pages/news/NotifySettings'
@@ -229,7 +230,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
               <tbody>
                 {state.logs.map((l) => (
                   <tr key={l.key}>
-                    <td className="mono nowrap">{new Date(l.sentAt).toLocaleString('zh-CN', { hour12: false })}</td>
+                    <td className="mono nowrap">{bjDateTime(l.sentAt)}</td>
                     <td>{l.title}</td>
                     <td className="muted small">{l.result}</td>
                   </tr>

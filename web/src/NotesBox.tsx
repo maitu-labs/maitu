@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NotebookPen, Plus, Trash2 } from 'lucide-react'
 import { api, type ResearchNote } from './api'
+import { bjDateTime } from './fmt'
 import { useConfirm, useToast } from './ui/Feedback'
 import { ErrorState, EmptyState } from './ui/StateViews'
 
@@ -121,7 +122,7 @@ export function NotesBox({ target, label }: { target: string; label?: string }) 
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="mono text-[11px] text-[var(--ink-3)]">
-                    {new Date(n.updatedAt).toLocaleString('zh-CN', { hour12: false })}
+                    {bjDateTime(n.updatedAt)}
                   </span>
                   <button
                     className="btn btn-ghost text-xs"

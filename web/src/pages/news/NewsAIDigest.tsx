@@ -1,5 +1,6 @@
 import { Sparkles } from 'lucide-react'
 import type { NewsAIResp, NewsItemWithAI } from '../../api/types'
+import { bjClock } from '../../fmt'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { securityNewsHref } from '../../notifyRules'
@@ -20,7 +21,7 @@ export function NewsAIDigest({ item, ai }: { item: NewsItemWithAI; ai: NewsAIRes
       <div className="news-ai-head">
         <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden />
         <strong data-insight-mode={view.mode}>{view.mode === 'ai' ? 'AI 摘要' : '规则摘要'}</strong>
-        <span className="muted">{view.mode === 'ai' ? `生成于 ${new Date(view.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}` : `规则分类：${view.category}`}</span>
+        <span className="muted">{view.mode === 'ai' ? `生成于 ${bjClock(view.at, false)}` : `规则分类：${view.category}`}</span>
         <HelpTip helpKey="news-ai-digest" label="AI 摘要与影响判断" className="ml-auto" />
       </div>
       <p className="news-ai-summary">{view.summary || '这条资讯没有可摘要的文字。'}</p>

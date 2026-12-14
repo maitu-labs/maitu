@@ -1,4 +1,4 @@
-import { fmtNumber } from './fmt'
+import { bjDateTime, fmtNumber } from './fmt'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { api, ApiError, type JobStatus, type QualityReport } from './api'
@@ -226,7 +226,7 @@ export function QualityDetails({ job, onJob }: { job: JobStatus | null; onJob: (
               <strong>多数据源交叉核对</strong>
               <span className="muted">
                 {cc
-                  ? `${new Date(cc.at).toLocaleString('zh-CN', { hour12: false })} 抽样 ${cc.codes.length} 只股票对比结果`
+                  ? `${bjDateTime(cc.at)} 抽样 ${cc.codes.length} 只股票对比结果`
                   : '尚未运行抽样核对，点击右上角「多源抽样交叉核对」可验证多个数据源一致性。'}
               </span>
             </div>

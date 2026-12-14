@@ -1,4 +1,4 @@
-import { fmtNumber, usdMoney } from './fmt'
+import { bjDateTime, fmtNumber, usdMoney } from './fmt'
 import { escapeHtml } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
@@ -55,11 +55,7 @@ function studentTUnitCDF(z: number, df: number) {
   const p = Math.min(1, Math.max(0, 0.5 + (z >= 0 ? area : -area)))
   return p
 }
-const pad = (n: number) => String(n).padStart(2, '0')
-function hms(iso: string) {
-  const d = new Date(iso)
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
+const hms = (t: string | number) => bjDateTime(t, { year: false })
 const STATUS: Record<PMOrder['status'], string> = { filled: '成交', partial: '部分成交', rejected: '拒单' }
 
 const inputCls =
@@ -890,7 +886,7 @@ export function ShadowPanel({ s }: { s: PMShadowStatus }) {
           <tbody>
             {sigs.slice(0, 100).map((x) => (
               <tr key={x.id}>
-                <td className="mono small nowrap text-[var(--ink-2)]">{hms(new Date(x.t).toISOString())}</td>
+                <td className="mono small nowrap text-[var(--ink-2)]">{hms(x.t)}</td>
                 <td>
                   <a className="link" href={`#/predict/${x.slug}`}>
                     {x.slug}

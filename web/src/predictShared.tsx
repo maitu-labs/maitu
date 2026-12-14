@@ -1,4 +1,4 @@
-import { fmtNumber } from './fmt'
+import { bjDateTime, fmtNumber } from './fmt'
 import type { PMEvent, PMMarket, BookSnap, PricePoint } from './api'
 import { SpinnerBlock } from './ui/StateViews'
 
@@ -6,7 +6,7 @@ export const pad = (n: number) => String(n).padStart(2, '0')
 export function when(iso: string | number) {
   const d = typeof iso === 'number' ? new Date(iso * 1000) : new Date(iso)
   if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '—'
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return bjDateTime(d, { year: false, seconds: false })
 }
 export const usd = (x: number) => (x >= 1e6 ? `$${fmtNumber(x / 1e6,2)}M` : x >= 1e3 ? `$${fmtNumber(x / 1e3,1)}K` : `$${fmtNumber(x,0)}`)
 export const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`

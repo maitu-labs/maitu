@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { X } from 'lucide-react'
 import type { NewsItem } from '../api'
+import { bjClock } from '../fmt'
 import { api } from '../api'
 import { newsHeadline } from '../newsLogic'
 import { useNews } from '../newsStore'
@@ -59,7 +60,7 @@ function levelClass(importance: number) {
 }
 
 function hm(ts: number) {
-  return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  return bjClock(ts, false)
 }
 
 export function NotificationCenter() {
