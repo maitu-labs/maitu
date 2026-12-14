@@ -105,7 +105,7 @@ func (r *Runner) ohlcBackfill(ctx context.Context) (OHLCBackfillResult, error) {
 	r.logf("补齐开高低：%d 只证券共 %d 根日线只有收盘价，逐只从 %s 重拉缺失区间（只写开高低与成交量，不改收盘价与除权）",
 		len(gaps), before, r.stockNames(ctx))
 	r.fallbacks.Store(0)
-	r.update(func(s *Status) { s.Phase, s.Total, s.Done, s.Current = "stocks", len(gaps), 0, "ohlc" })
+	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(gaps), 0, "ohlc" }) // 不设 phase：任务条按任务类型显示“补齐日线开高低与成交量”
 
 	jobs := make(chan store.OHLCGap, len(gaps))
 	for _, g := range gaps {
