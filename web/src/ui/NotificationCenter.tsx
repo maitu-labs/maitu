@@ -305,6 +305,7 @@ export function NotificationCenter() {
   if (toasts.length === 0 || placement === 'bell') return null
   if (placement === 'top') {
     // 首页宽屏：右上角顶栏下方一行（级别 + 标题），宽度只压住市场带最右一格的标题栏一角；点一下直达，30 秒后收进铃铛。
+    // 钉在页面顶部（notify.css 里 absolute），往下滚时随内容离开。
     // 收起的不在这里出小条（铃铛上有红点和条数）。
     if (shown.length === 0) return null
     return (

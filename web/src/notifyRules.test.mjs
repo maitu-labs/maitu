@@ -185,4 +185,6 @@ test('home page shows a compact top-right notice instead of only the bell', asyn
   assert.match(center, /data-notify-placement="top"/)
   const css = readFileSync(new URL('./ui/notify.css', import.meta.url), 'utf8')
   assert.match(css, /\.notify-stack\.notify-top \{ top: 54px; bottom: auto; right: 16px; width: min\(320px/)
+  // 钉在页面顶部而不是视口：页面往下滚时这一行随内容离开，不压住数据状态、重要资讯等区块的正文。
+  assert.match(css, /\.notify-stack\.notify-top \{[^}]*position: absolute;[^}]*z-index: 29;/)
 })
