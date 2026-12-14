@@ -11,7 +11,7 @@ import { hashHref } from './stateViewsModel'
 import {
   RESTORE_WINDOW_MS, foldAfterOpen, revealOnPush, TOAST_AUTO_HIDE_MS, categoryLabel, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
   pickExpanded, planNotify, rememberSeen, securityNewsHref, sourceCount, toastSticky,
-  NOTIFY_AVOID_SELECTORS, NOTIFY_AVOID_WIDE_SELECTORS, NOTIFY_WIDE_PX, URGENT_FOLD_MS, noticePlacement, notifyStackBox, shouldDockNotices, type Box,
+  NOTIFY_AVOID_SELECTORS, NOTIFY_AVOID_WIDE_SELECTORS, NOTIFY_TOP_SCROLL_PX, NOTIFY_WIDE_PX, URGENT_FOLD_MS, noticePlacement, notifyStackBox, shouldDockNotices, type Box,
 } from '../notifyRules'
 import { SecName } from './SecName'
 import './notify.css'
@@ -227,9 +227,11 @@ export function NotificationCenter() {
   const stackRef = useRef<HTMLElement>(null)
   const lastHeight = useRef(0)
   const [docked, setDocked] = useState(false)
-  // 首页宽屏会挡住时改在右上角出一行（noticePlacement）：要知道当前页面与视口宽度。
+  // 首页宽屏一律在右上角出一行（noticePlacement）：要知道当前页面与视口宽度。
   const [page, setPage] = useState(() => (typeof location === 'undefined' ? '' : resolveHash(location.hash).page))
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window === 'undefined' ? 0 : window.innerWidth))
+  // 首页一行提示钉在页面顶部：滚下去后看不到，改为收进铃铛（只记“滚没滚过门槛”，滚动时不反复重画）。
+  const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
     const onHash = () => setPage(resolveHash(location.hash).page)
     window.addEventListener('hashchange', onHash)
@@ -240,6 +242,7 @@ export function NotificationCenter() {
     if (typeof window === 'undefined' || count === 0) { setDocked(false); return }
     const viewport = { width: window.innerWidth, height: window.innerHeight }
     setViewportWidth(viewport.width)
+    setScrolled(window.scrollY > NOTIFY_TOP_SCROLL_PX)
     // 只量右下角的那一组（右上角的紧凑提示不参与判断，否则会在两处之间来回跳）。
     const el = stackRef.current
     let stack: Box
@@ -275,7 +278,7 @@ export function NotificationCenter() {
 
   const { expanded: shown, overflow } = pickExpanded(toasts.filter(toast => !hidden.has(toast.key)), expandAll ? MAX_TOASTS : 1,
     toast => (toast.item?.codes ?? []).some(code => /^\d{6}$/.test(code)))
-  const placement = noticePlacement(docked, page, viewportWidth)
+  const placement = noticePlacement(docked, page, viewportWidth, scrolled ? NOTIFY_TOP_SCROLL_PX + 1 : 0)
   const folded = placement === 'bell' ? toasts : [...toasts.filter(toast => hidden.has(toast.key)), ...overflow]
   const urgent = folded.filter(toast => toast.sticky && toast.items.some(item => item.importance >= 3)).length
   // 顶栏铃铛：收起（或没浮出来）的通知条数与紧急条数，紧急的给出最新一条的标题（铃铛的提示文字）。
@@ -305,6 +308,7 @@ export function NotificationCenter() {
   if (toasts.length === 0 || placement === 'bell') return null
   if (placement === 'top') {
     // 首页宽屏：右上角顶栏下方一行（级别 + 标题），宽度只压住市场带最右一格的标题栏一角；点一下直达，30 秒后收进铃铛。
+    // 钉在页面顶部（notify.css 里 absolute），往下滚时随内容离开。
     // 收起的不在这里出小条（铃铛上有红点和条数）。
     if (shown.length === 0) return null
     return (

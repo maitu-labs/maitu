@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTheme } from '../../theme'
-import { bandOf, headText, hitTest, layoutCloud, tileLabel, tileOf, type CloudData, type CloudHit, type CloudLayout, type Rect } from './cloudModel'
+import { bandOf, COMPACT_FONT_MAX, headText, hitTest, layoutCloud, TILE_FONT_MAX, tileLabel, tileOf, type CloudData, type CloudHit, type CloudLayout, type Rect } from './cloudModel'
 
 // v4 P6 云图画布（方案 7.1、2.1 修法 3）：Canvas 绘制 5,000 格，自写 squarify 布局，不注册 ECharts Treemap（ECharts 保持单分块）。
 // 两层画布：底层画全部格子与文字（数据、主题、尺寸、放大、图例筛选变化时才重画）；上层只画悬停框与搜索定位的闪烁，
@@ -28,7 +28,7 @@ function colorsOf(p: Palette, pct: number | null): { fill: string; ink: string }
   return b < 0 ? { fill: p.halt, ink: p.haltInk } : { fill: p.bands[b], ink: p.inks[b] }
 }
 
-/** 文字按实际宽度截断（标题行用；格子里的名字用 fitName 的估算，省掉 5,000 次 measureText）。 */
+/** 文字按实际宽度截断（标题行用；格子里的名字按 tileLabel 的估算只写全名或代码，省掉 5,000 次 measureText）。 */
 function clipText(ctx: CanvasRenderingContext2D, text: string, width: number): string {
   if (ctx.measureText(text).width <= width) return text
   const chars = [...text]
@@ -132,13 +132,15 @@ export function CloudMap({ data, zoom = null, compact = false, band = null, acti
             ctx.stroke()
             ctx.restore()
           }
-          const lab = tileLabel(c.w - 1, c.h - 1, st.name, st.pct, st.price)
-          if (lab && (!compact || lab.size <= 14)) {
+          // 小图字号上限低一些（仍是越大的格子字越大）；以前小图把字号 >14 的标签整个丢掉，最大的几格反而没名字。
+          const lab = tileLabel(c.w - 1, c.h - 1, st.name, st.pct, st.price, { maxSize: compact ? COMPACT_FONT_MAX : TILE_FONT_MAX, code: st.code })
+          if (lab) {
             ctx.fillStyle = ink
             const lh = lab.size * 1.12
             const top = c.y + (c.h - 1) / 2 - ((lab.lines.length - 1) * lh) / 2
             lab.lines.forEach((line, i) => {
-              ctx.font = `${i === 0 ? 600 : 500} ${i === 0 ? lab.size : Math.max(10, Math.round(lab.size * 0.82))}px ${FONT}`
+              const isName = i < lab.nameLines
+              ctx.font = `${isName ? 600 : 500} ${isName ? lab.size : lab.sub}px ${FONT}`
               ctx.fillText(line, c.x + (c.w - 1) / 2, top + i * lh)
             })
           }

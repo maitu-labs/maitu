@@ -112,7 +112,8 @@
   @keyframes notify-pulse { 50% { opacity: 0.35; } }
   /* v4 P18 补充：首页宽屏会挡住首屏四块时，右上角顶栏下方一行紧凑提示（级别 + 标题），高约 30px、宽 320px，
      只压住市场带最右一格标题栏的一角，不盖关键数字。 */
-  .notify-stack.notify-top { top: 54px; bottom: auto; right: 16px; width: min(320px, calc(100vw - 32px)); }
+  /* 首页右上角一行：钉在页面顶部（absolute，不是 fixed），往下滚时随内容离开，不压住下面各块的正文；从吸顶顶栏（z 30）下面滑走。 */
+  .notify-stack.notify-top { top: 54px; bottom: auto; right: 16px; width: min(320px, calc(100vw - 32px)); position: absolute; z-index: 29; }
   .notify-top .notify-card { padding: 5px 28px 5px 10px; }
   .notify-top .notify-meta, .notify-top .notify-secs, .notify-top .notify-list { display: none; }
   .notify-top .notify-title { -webkit-line-clamp: 1; font-size: 12px; line-height: 1.45; }

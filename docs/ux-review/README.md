@@ -106,7 +106,7 @@ v4 P0 按方案 11.4 加了下面几项（同样在 `checks.mjs`，单测在同�
 | 设置页保存按钮 | 设置页每个分组里，可见且文字含“保存”的按钮 ≤1 个（“保存后立即生效”这类说明文字不算） | P2 |
 | 英文原生文件框 | 可见、有尺寸、不透明且没用 `sr-only` 隐藏的 `input[type=file]`（浏览器会画出 “Choose File / No file chosen”），任何页面都检查 | P2 |
 | 外壳请求与首屏 API | 每次导航（`goto` 或点击）期间发出的请求：外壳请求（`bootstrap`、`news/counts`，以及 bootstrap 覆盖清单里的外壳回落请求：`auth/status`、`modules`、`market/status`、`jobs/current`、`data/health`、铃铛的两条 `news`、`alerts/watch-status`、`alerts/logs?limit=1`、`pm`，按路径 + 排序后的查询参数精确匹配，与 `web/src/api/bootstrap.ts` 的 `BOOTSTRAP_COVERED` 一致，重复的都计入）>1 个；首页首屏 API（不含 `/api/stream` 与 AI 流）>6 个。v4 P17 起，页面自己的请求即使落在外壳路径上（资讯页的 `/api/news` 列表、看盘的 `/api/alerts/logs?limit=50`、数据健康的 `/api/config`、模拟盘的 `/api/news?codes=`）也不算外壳，单独记“页面自身请求”；P17 之前的报告按路径计数，外壳数偏高 1–2 个 | P2 |
-| 悬浮通知遮挡（v4 P18） | 展开的通知卡片（`data-ux-block="notification"`）或“还有 N 条通知”小条（`notification-collapsed`）与下列区域在视口内相交：宽屏（≥1024）的首页首屏四块、设置页开关（`main [role=switch]`）、云图图例（`cloud-legend`）、标了 `data-notify-avoid` 的区域（资讯详情的关联证券）。只压住区块顶部 30px 内的标题栏一角不算（首页右上角的一行紧凑通知）。汇总表“通知遮挡”一列 | P2 |
+| 悬浮通知遮挡（v4 P18） | 展开的通知卡片（`data-ux-block="notification"`）或“还有 N 条通知”小条（`notification-collapsed`）与下列区域在视口内相交：宽屏（≥1024）的首页首屏四块、“重要资讯”（`important-news`，只对右下角浮出的卡片和小条判：视口高时它们会落在这一栏上；右上角一行不判）、设置页开关（`main [role=switch]`）、云图图例（`cloud-legend`）、标了 `data-notify-avoid` 的区域（资讯详情的关联证券）。只压住区块顶部 30px 内的标题栏一角不算（首页右上角的一行紧凑通知）。汇总表“通知遮挡”一列 | P2 |
 
 ## 6. 页面标记约定（`data-ux-block`）
 

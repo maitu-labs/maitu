@@ -324,30 +324,89 @@ export function tileOf(layout: CloudLayout, code: string): (Rect & { sector: str
 
 // ---------- 格子上的文字 ----------
 
-export type TileLabel = { lines: string[]; size: number }
-
 /**
- * 个股格写什么：大格“名称 / 涨跌 / 现价”，中格“名称 / 涨跌”，小格只写名称，再小只上色不写字。
- * 字号随格子大小变化（10–40px），名称按宽度截断，不写半个字。
+ * lines 依次是：名称（nameLines 行，窄高格可折成两行）、涨跌、现价；名称行用 size（加粗），其余用 sub。
+ * 只写完整名称或证券代码，不写截断的半截名字（“中国人寿”截成“中国”谁也认不出，复评：大格无名、半截名）。
  */
-export function tileLabel(w: number, h: number, name: string, pct: number | null, price: number | null): TileLabel | null {
-  const len = Math.max(2, [...name].length)
-  const size = Math.max(10, Math.min(40, Math.floor(Math.min((w - 4) / (len * 1.05), h / 3.4))))
-  if (w < 22 || h < 13) return null
-  const pctLine = pctText(pct)
-  if (size >= 13 && h >= size * 3.4 && w >= 56 && price != null) return { lines: [name, pctLine, priceText(price)], size }
-  if (h >= size * 2.3 && w >= 36) return { lines: [fitName(name, w, size), pctLine], size }
-  const small = Math.max(10, Math.min(size, Math.floor(h * 0.7)))
-  const fitted = fitName(name, w, small)
-  return fitted ? { lines: [fitted], size: small } : null
+export type TileLabel = { lines: string[]; size: number; sub: number; nameLines: number }
+
+export type TileLabelOptions = {
+  /** 字号上限（默认 40；首页小图传小一些，但仍是越大的格子字越大）。 */
+  maxSize?: number
+  /** 名称放不下时退而写代码（6 位数字比名称窄）；不给就不写字。 */
+  code?: string
 }
 
-/** 按宽度截断名称（每个汉字约 1 个字号宽）；一个字都放不下返回空串。 */
-export function fitName(name: string, w: number, size: number): string {
+export const TILE_FONT_MIN = 10
+export const TILE_FONT_MAX = 40
+/** 首页小图的字号上限。 */
+export const COMPACT_FONT_MAX = 24
+
+const WIDE_CHAR = /[⺀-鿿豈-﫿＀-￯]/u
+
+/** 一段文字约占几个字号宽（汉字与全角约 1.05，数字、字母约 0.62，% 约 0.9）。估算不量字，省掉 5,000 次 measureText。 */
+export function textEm(text: string): number {
+  let em = 0
+  for (const ch of text) em += WIDE_CHAR.test(ch) ? 1.05 : ch === '%' ? 0.9 : 0.62
+  return em
+}
+
+/** 第二、三行（涨跌、现价）的字号。 */
+export function subSize(size: number): number {
+  return Math.max(TILE_FONT_MIN, Math.round(size * 0.82))
+}
+
+/** 名称折成两行（前半行多一个字）；一个字的名称不折。 */
+export function splitName(name: string): [string, string] | null {
   const chars = [...name]
-  const room = Math.floor((w - 4) / (size * 1.02))
-  if (room <= 0) return ''
-  return chars.length <= room ? name : chars.slice(0, room).join('')
+  if (chars.length < 2) return null
+  const cut = Math.ceil(chars.length / 2)
+  return [chars.slice(0, cut).join(''), chars.slice(cut).join('')]
+}
+
+/** 这组行在 w×h 里最大能用多大字号（名称行 nameLines 行用 size，其余用 subSize）；放不下 min 返回 0。 */
+function bestSize(w: number, h: number, nameLines: string[], subLines: string[], max: number, min = TILE_FONT_MIN): number {
+  const n = nameLines.length + subLines.length
+  const nameEm = Math.max(...nameLines.map(textEm))
+  const subEm = subLines.length ? Math.max(...subLines.map(textEm)) : 0
+  // 行高 1.12 倍字号，上下再留 0.15 倍。
+  let size = Math.floor(Math.min(max, (w - 4) / nameEm, h / (n * 1.12 + 0.3)))
+  while (size >= min && subEm * subSize(size) > w - 4) size--
+  return size >= min ? size : 0
+}
+
+/**
+ * 个股格写什么，按顺序取第一个放得下的：大格“名称 / 涨跌 / 现价”（字号 ≥13），中格“名称 / 涨跌”，再小只写名称，
+ * 窄高格把名称折成两行，名称怎么都放不下时写代码，再小只上色不写字。字号随格子大小变化（10 – maxSize），越大的格子字越大。
+ */
+export function tileLabel(w: number, h: number, name: string, pct: number | null, price: number | null, opts: TileLabelOptions = {}): TileLabel | null {
+  if (w < 22 || h < 13) return null
+  const max = Math.max(TILE_FONT_MIN, Math.min(TILE_FONT_MAX, opts.maxSize ?? TILE_FONT_MAX))
+  const label = (nameLines: string[], subLines: string[], size: number): TileLabel =>
+    ({ lines: [...nameLines, ...subLines], size, sub: subSize(size), nameLines: nameLines.length })
+  const pctLine = pctText(pct)
+  if (name) {
+    if (price != null && w >= 56) {
+      const s3 = bestSize(w, h, [name], [pctLine, priceText(price)], max, 13)
+      if (s3) return label([name], [pctLine, priceText(price)], s3)
+    }
+    const s2 = bestSize(w, h, [name], [pctLine], max)
+    if (s2) return label([name], [pctLine], s2)
+    const s1 = bestSize(w, h, [name], [], max)
+    if (s1) return label([name], [], s1)
+    const halves = [...name].length >= 3 ? splitName(name) : null
+    if (halves) {
+      const sw2 = bestSize(w, h, halves, [pctLine], max)
+      if (sw2) return label(halves, [pctLine], sw2)
+      const sw = bestSize(w, h, halves, [], max)
+      if (sw) return label(halves, [], sw)
+    }
+  }
+  if (opts.code) {
+    const sc = bestSize(w, h, [opts.code], [], max)
+    if (sc) return label([opts.code], [], sc)
+  }
+  return null
 }
 
 // ---------- 格式化 ----------

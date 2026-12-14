@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudKey, cloudStatus, decodeCloud, fitName, headText, hitTest,
+  BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudKey, cloudStatus, decodeCloud, headText, hitTest,
   layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeUnavailableText, searchStocks, sectorMembers,
-  sizeNote, sortMembers, sparkPaths, tileLabel, tileOf, tooltipPosition,
+  sizeNote, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipPosition,
 } from './cloudModel.ts'
 
 const FIELDS = ['code', 'name', 'pct', 'price', 'amount', 'mv', 'floatMv', 'amp']
@@ -156,8 +156,79 @@ test('tileLabel: big tiles show name, change and price; small ones only colour',
   assert.ok(small === null || small.lines.length === 1)
   assert.equal(tileLabel(12, 10, '平安银行', 0, 10), null)
   assert.ok(tileLabel(400, 300, '工商银行', 0.001, 7.7).size <= 40)
-  assert.equal(fitName('中国平安保险', 30, 12), '中国')
-  assert.equal(fitName('中', 2, 12), '')
+})
+
+// 主人报告（main-85b1fd1）：首页小图里银行最大的几格（工商、建设、农业、中国银行）没有名称，小格反而有；很多格子只写“中国”“中”。
+// 根因：① 小图把字号算出来 >14 的标签整个丢掉（格子越大字号越大，于是越大越没字）；② 名称按宽度硬截断成前几个字。
+test('tileLabel: the biggest tiles always get a name, the font grows with the tile, capped not dropped', () => {
+  // 截图里银行大格约 93×77 CSS 像素：以前算出 21px，被小图丢掉。
+  const big = tileLabel(93, 77, '工商银行', -0.0112, 7.21, { maxSize: 24, code: '601398' })
+  assert.ok(big, '大格必须有标签')
+  assert.equal(big.lines[0], '工商银行')
+  assert.ok(big.size > 14, '大格字号大于以前的 14px 门槛')
+  // 封顶而不是丢弃：再大的格子也有名称，字号不超过上限。
+  for (const [w, h] of [[160, 140], [300, 260], [600, 500]]) {
+    const lab = tileLabel(w, h, '建设银行', -0.01, 9.1, { maxSize: 24, code: '601939' })
+    assert.equal(lab.lines[0], '建设银行')
+    assert.equal(lab.size, 24)
+  }
+  // 越大的格子字越大（不封顶时）。
+  const sizes = [[60, 40], [90, 70], [140, 110], [220, 180], [400, 300]].map(([w, h]) => tileLabel(w, h, '农业银行', 0.003, 5.2).size)
+  for (let i = 1; i < sizes.length; i++) assert.ok(sizes[i] >= sizes[i - 1], `字号随格子单调变大：${sizes}`)
+  assert.ok(sizes.at(-1) > sizes[0])
+  // 名称、涨跌、现价都在格子宽度内（按估算宽度）。
+  for (const [w, h] of [[40, 30], [56, 50], [93, 77], [200, 140]]) {
+    const lab = tileLabel(w, h, '中国银行', -0.0123, 5.67, { code: '601988' })
+    if (!lab) continue
+    lab.lines.forEach((line, i) => {
+      const px = textEm(line) * (i < lab.nameLines ? lab.size : lab.sub)
+      assert.ok(px <= w - 4 + 1e-9, `${w}×${h} 第 ${i + 1} 行“${line}”估算 ${px.toFixed(1)}px 超出`)
+    })
+    assert.ok(lab.lines.length * lab.size * 1.12 <= h, `${w}×${h} 行高超出`)
+  }
+})
+
+test('tileLabel: never a truncated name — full name, a wrapped full name, the code, or nothing', () => {
+  const names = ['中国人寿', '中国平安', '中国神华', '华', '五粮液', '宁德时代', '中芯国际', '工业富联', 'TCL科技', '贵州茅台', '招商银行', '东方财富信息', '中国船舶重工集团']
+  let wrapped = 0
+  let coded = 0
+  for (const name of names) {
+    for (let w = 16; w <= 220; w += 7) {
+      for (let h = 10; h <= 160; h += 6) {
+        const lab = tileLabel(w, h, name, -0.0059, 12.3, { maxSize: 24, code: '600000' })
+        if (!lab) continue
+        const head = lab.lines.slice(0, lab.nameLines).join('')
+        assert.ok(head === name || head === '600000', `${w}×${h} ${name} 写成了“${head}”`)
+        if (lab.nameLines === 2) wrapped++
+        if (head === '600000') coded++
+      }
+    }
+  }
+  assert.ok(wrapped > 0, '窄高格会把名称折成两行')
+  assert.ok(coded > 0, '名称放不下时写代码')
+  // 名称放不下、代码也放不下：不写字（悬停仍有完整名称 + 代码）。
+  assert.equal(tileLabel(24, 14, '中国船舶重工集团', 0.01, 3, { code: '600150' }), null)
+  // 窄格写代码，不写“中国”。
+  assert.deepEqual(tileLabel(46, 16, '中国船舶重工集团', 0.01, 3, { code: '600150' })?.lines, ['600150'])
+  assert.deepEqual(splitName('中国人寿'), ['中国', '人寿'])
+  assert.deepEqual(splitName('五粮液'), ['五粮', '液'])
+  assert.equal(splitName('华'), null)
+})
+
+test('tileLabel: names with an exchange prefix are stripped before drawing and still fit', () => {
+  const d = decodeCloud({
+    size: 'mv', fields: FIELDS, plainNames: { '601988': '中国银行' },
+    groups: [{ code: 'bank', name: '银行', pct: -0.01, children: [{ code: 'bank2', name: '国有大型银行', pct: -0.01, stocks: [
+      ['601988', 'XD中国银', -0.0112, 5.6, 1e9, 1.6e12, 1.2e12, 0.02],
+      ['601398', 'XD工商银', -0.0112, 7.2, 2e9, 2.5e12, 1.9e12, 0.02],
+      ['601939', 'N', 0.01, 9.1, 1e9, 2.2e12, 2e12, 0.02],
+    ] }] }],
+  })
+  assert.equal(d.stocks.get('601988').name, '中国银行', '能找回原简称时用原简称')
+  assert.equal(d.stocks.get('601398').name, '工商银', '找不回时去掉前缀')
+  assert.equal(d.stocks.get('601939').name, 'N', '只有前缀字母、后面没有汉字的不当前缀')
+  assert.equal(tileLabel(93, 77, d.stocks.get('601988').name, -0.0112, 5.6, { maxSize: 24 }).lines[0], '中国银行')
+  assert.equal(tileLabel(93, 77, '', -0.0112, 5.6, { maxSize: 24, code: '601988' }).lines[0], '601988', '名称为空时写代码')
 })
 
 test('formatters: signs, halted, money units', () => {
