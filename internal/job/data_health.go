@@ -707,9 +707,9 @@ func OHLCHealthDomain(in OHLCHealthInput) HealthDomain {
 	return d
 }
 
-// ohlcFixEstimate：通达信整段历史约 1 秒一只，补齐任务 4 路并发。
+// ohlcFixEstimate：实测（2026-12，主实例数据副本）4 路并发合计约每秒 1 只（通达信整段历史）。
 func ohlcFixEstimate(codes int) string {
-	minutes := (codes/4 + 59) / 60
+	minutes := (codes + 59) / 60
 	if minutes <= 1 {
 		return "约 1 分钟（后台进行）"
 	}
