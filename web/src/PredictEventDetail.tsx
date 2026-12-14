@@ -3,7 +3,7 @@ import { escapeHtml, markPointNameTooltip } from './ui/escapeHtml'
 import { startVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowLeft, ExternalLink, Star } from 'lucide-react'
 import { api, type Book, type BookSnap, type PMEvent, type PMMarket, type PMSignal, type PricePoint } from './api'
-import { fmtNumber } from './fmt'
+import { bjAxisLabel, bjDateTime, fmtNumber } from './fmt'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { OrderTicket } from './PMSim'
@@ -202,7 +202,7 @@ export default function EventDetail({ slug }: { slug: string }) {
       xAxis: {
         type: 'time',
         axisLine: { lineStyle: { color: line } },
-        axisLabel: { color: ink, fontSize: 11 },
+        axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => bjAxisLabel(v, true) },
       },
       yAxis: {
         type: 'value',
@@ -371,7 +371,7 @@ export default function EventDetail({ slug }: { slug: string }) {
           {ev && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-2)]">
               <span className={`tag ${ev.closed ? 'tag-muted' : 'tag-ok'}`}>
-                {ev.closed ? '已结束' : `截止 ${new Date(ev.end).toLocaleString('zh-CN')}`}
+                {ev.closed ? '已结束' : `截止 ${bjDateTime(ev.end)}`}
               </span>
               <span className="mono">成交额 {usd(ev.volume)}</span>
               <span>·</span>

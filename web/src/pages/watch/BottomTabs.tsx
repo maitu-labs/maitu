@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type CalendarEvent, type NewsItem, type PriceAlertLog, type SecuritySeries, type StockFundamentals, type TdxCapitalFlow, type TrackRecord } from '../../api'
 import { NotesBox } from '../../NotesBox'
+import { bjClock, bjDateTime } from '../../fmt'
 import QuoteResearchExt from '../../QuoteResearchExt'
 import { useLatest } from '../../hooks/useLatest'
 import { beijingTimeLabel, flowAmount, flowSignClass } from '../../tdxView'
@@ -152,7 +153,7 @@ function EventsTab({ events, alerts }: { events: CalendarEvent[] | null; alerts:
       <p className="wconcl"><b>{concl}</b></p>
       <ul className="wlist">
         {todays.map((e) => <li key={`t${e.id}`}><span className="tag tag-warn mr-1">今天</span>{e.title}{e.source ? <span className="muted"> · {eventSourceLabel(e)}</span> : null}</li>)}
-        {todayAlerts.map((a) => <li key={`a${a.id}`}><span className="t">{new Date(a.triggeredAt).toLocaleTimeString('zh-CN', { hour12: false })}</span>价格告警：{a.message}</li>)}
+        {todayAlerts.map((a) => <li key={`a${a.id}`}><span className="t">{bjClock(a.triggeredAt)}</span>价格告警：{a.message}</li>)}
         {upcoming.map((e) => <li key={`u${e.id}`}><span className="t">{eventDate(e)}</span>{e.title}</li>)}
       </ul>
     </div>
@@ -181,7 +182,7 @@ function NewsTab({ code, kind, news, focus }: { code: string; kind: string; news
             <li key={item.id} ref={focused ? focusRef : undefined} data-ux-block={focused ? 'focused-news' : undefined}
               className={`${focused ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
               {focused && <span className="tag tag-warn mr-1">刚才的通知</span>}
-              <span className="t">{new Date(item.ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</span>
+              <span className="t">{bjDateTime(item.ts, { year: false, seconds: false })}</span>
               {item.importance >= 2 && <span className="tag tag-hot mr-1">重要</span>}
               {safeExternalURL(item.url ?? '') ? <a href={safeExternalURL(item.url ?? '')} target="_blank" rel="noopener noreferrer">{item.title}</a> : item.title}
             </li>

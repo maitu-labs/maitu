@@ -1,4 +1,4 @@
-import { fmtNumber } from './fmt'
+import { bjClock, fmtNumber } from './fmt'
 import { useCallback, useEffect, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { Check, Fish, Plus, RefreshCw, Scale, ShieldCheck, Trash2, X } from 'lucide-react'
@@ -251,7 +251,7 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
                 const leftSec = Math.max(0, Math.round((p.expiresAt - Date.now()) / 1000))
                 return (
                   <tr key={p.id}>
-                    <td className="mono small nowrap">{new Date(p.createdAt).toLocaleTimeString('zh-CN', { hour12: false })}</td>
+                    <td className="mono small nowrap">{bjClock(p.createdAt)}</td>
                     <td className="mono small">
                       <a href={`#/predict/${p.slug}`} className="text-[var(--accent)] no-underline hover:underline">
                         {p.slug}
@@ -322,7 +322,7 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
             <div className="flex flex-wrap items-center gap-3 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-2 text-xs text-[var(--ink-2)] mono">
               <span>
                 已扫描 {arb.scannedEvents} 个活跃事件、{arb.scannedTokens} 个盘口 · 试算 {arb.targetShares} 份 · 时间{' '}
-                {new Date(arb.at).toLocaleTimeString('zh-CN', { hour12: false })}
+                {bjClock(arb.at)}
               </span>
               {(arb.positiveCount ?? 0) > 0 && <span className="tag tag-ok">当前 {arb.positiveCount} 个扣费正套利</span>}
               {arb.discover && <span className="tag tag-muted">含全站 Top25 NegRisk</span>}
@@ -395,7 +395,7 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
                     <tbody>
                       {arb.history.slice(0, 15).map((h, i) => (
                         <tr key={`${h.at}-${h.slug}-${i}`}>
-                          <td className="mono small nowrap">{new Date(h.at).toLocaleTimeString('zh-CN', { hour12: false })}</td>
+                          <td className="mono small nowrap">{bjClock(h.at)}</td>
                           <td>
                             <span className="tag tag-ok">{h.kind === 'negrisk' ? '多结果' : '二元'}</span>
                           </td>
@@ -498,7 +498,7 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
             <tbody>
               {trades.map((tr, i) => (
                 <tr key={`${tr.txHash || tr.timestamp}-${i}`}>
-                  <td className="mono small nowrap">{new Date(tr.timestamp * 1000).toLocaleTimeString('zh-CN', { hour12: false })}</td>
+                  <td className="mono small nowrap">{bjClock(tr.timestamp * 1000)}</td>
                   <td className="mono small nowrap" title={tr.wallet}>
                     {tr.whaleLabel ? (
                       <span className="tag tag-ok">{tr.whaleLabel}</span>

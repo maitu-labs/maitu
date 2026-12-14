@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { api, type NewsItem } from '../../api'
+import { bjClock } from '../../fmt'
 import { pageHref } from '../../navigationModel'
 import { newsHeadline } from '../../newsLogic'
 import { useNews } from '../../newsStore'
@@ -65,7 +66,7 @@ export function ImportantNewsRail({ initial }: { initial?: NewsItem[] } = {}) {
 
 function RailRow({ item }: { item: NewsItem }) {
   const codes = item.codes.filter(code => /^\d{6}$/.test(code)).slice(0, 2)
-  const time = new Date(item.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  const time = bjClock(item.ts, false)
   return (
     <li className={`text-xs ${item.read ? 'opacity-70' : ''}`}>
       <div className="flex items-start gap-2">

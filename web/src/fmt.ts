@@ -42,11 +42,54 @@ export function bigNum(value: number | null | undefined, digits = 1): string {
 export function isFiniteNum(value: Num): value is number { return value != null && Number.isFinite(value) }
 
 // v4 P18（复评 P2-7）：加密页的时间与顶栏时钟、Polymarket 页一致，一律按北京时间显示（不用 toISOString 的 UTC，也不跟浏览器时区）。
-const SH_PARTS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+// 全站口径：时刻一律按北京时间显示。不要对 Date 直接用 toLocaleTimeString / toLocaleString / getHours 等，
+// 它们跟浏览器时区走：不在东八区的浏览器（或无头浏览器）会把 22:31 显示成 06:31。统一用下面的 bjClock / bjDateTime。
+const SH_PARTS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
+/** 时刻输入：毫秒时间戳、带时区的时间串（RFC3339，如 …Z 或 …+08:00）或 Date。 */
+export type TimeInput = number | string | Date
+
+type ShParts = { year: string; month: string; day: string; hour: string; minute: string; second: string }
+
+function shParts(t: TimeInput | null | undefined): ShParts | null {
+  if (t == null || t === '') return null
+  const d = t instanceof Date ? t : new Date(t)
+  if (!Number.isFinite(d.getTime())) return null
+  const p = Object.fromEntries(SH_PARTS.formatToParts(d).map((x) => [x.type, x.value]))
+  return { year: p.year, month: p.month, day: p.day, hour: p.hour === '24' ? '00' : p.hour, minute: p.minute, second: p.second }
+}
+
+/** 北京时间钟点：“HH:MM:SS”（seconds=false 时“HH:MM”）；无效输入返回 '—'。 */
+export function bjClock(t: TimeInput | null | undefined, seconds = true): string {
+  const p = shParts(t)
+  if (!p) return '—'
+  return seconds ? `${p.hour}:${p.minute}:${p.second}` : `${p.hour}:${p.minute}`
+}
+
+/** 北京时间日期时间：默认“YYYY-MM-DD HH:MM:SS”；year=false 去掉年份（“MM-DD …”），seconds=false 去掉秒；无效输入返回 '—'。 */
+export function bjDateTime(t: TimeInput | null | undefined, opts: { year?: boolean; seconds?: boolean } = {}): string {
+  const p = shParts(t)
+  if (!p) return '—'
+  const date = opts.year === false ? `${p.month}-${p.day}` : `${p.year}-${p.month}-${p.day}`
+  return `${date} ${opts.seconds === false ? `${p.hour}:${p.minute}` : `${p.hour}:${p.minute}:${p.second}`}`
+}
+
+/** 北京时间日期“YYYY-MM-DD”；无效输入返回 '—'。 */
+export function bjDate(t: TimeInput | null | undefined): string {
+  const p = shParts(t)
+  return p ? `${p.year}-${p.month}-${p.day}` : '—'
+}
+
+/** ECharts 时间轴刻度（北京时间）：整点零分的日界显示“MM-DD”，其余显示“HH:MM”（withDate 时“MM-DD HH:MM”，用于跨多日的轴）。 */
+export function bjAxisLabel(t: TimeInput, withDate = false): string {
+  const p = shParts(t)
+  if (!p) return ''
+  if (p.hour === '00' && p.minute === '00') return `${p.month}-${p.day}`
+  return withDate ? `${p.month}-${p.day} ${p.hour}:${p.minute}` : `${p.hour}:${p.minute}`
+}
+
 /** 毫秒时间戳 → 北京时间“YYYY-MM-DD HH:MM”（dateOnly 时只要日期）。 */
 export function beijingStamp(ms: number, dateOnly = false): string {
   if (!Number.isFinite(ms)) return '—'
-  const p = Object.fromEntries(SH_PARTS.formatToParts(new Date(ms)).map((x) => [x.type, x.value]))
-  const date = `${p.year}-${p.month}-${p.day}`
-  return dateOnly ? date : `${date} ${p.hour === '24' ? '00' : p.hour}:${p.minute}`
+  return dateOnly ? bjDate(ms) : bjDateTime(ms, { seconds: false })
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, Search, Settings2 } from 'lucide-react'
 import { api, type NewsAIResp, type NewsItemWithAI } from '../../api'
+import { bjClock, bjDateTime } from '../../fmt'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { queryCache, useQuery } from '../../hooks/useQuery'
 import { resolveHash } from '../../navigationModel'
@@ -80,7 +81,7 @@ function levelTag(importance: number) {
 }
 
 function hm(ts: number) {
-  return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  return bjClock(ts, false)
 }
 
 export default function NewsPage() {
@@ -407,7 +408,7 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
     <div className="news-detail-body">
       <div className="news-detail-meta">
         <strong>详情</strong>
-        <span className="mono">{new Date(item.ts).toLocaleString('zh-CN', { hour12: false })}</span>
+        <span className="mono">{bjDateTime(item.ts)}</span>
         <span>{item.mine ? '与我相关 · ' : ''}{categoryLabel(item.category)}</span>
         <span>{sources.length} 个来源</span>
         <HelpTip helpKey="news-detail" label="资讯详情" className="ml-auto" />

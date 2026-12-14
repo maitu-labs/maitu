@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, ApiError, type PluginInfo, type PluginSource } from './api'
+import { bjDateTime } from './fmt'
 import { useConfirm, useToast } from './ui/Feedback'
 import { Modal } from './ui/Modal'
 import { pageHref } from './navigationModel'
@@ -545,7 +546,7 @@ export default function Plugins() {
                     <div className="truncate text-xs mono text-[var(--ink-2)]">{s.url}</div>
                     {s.updatedAt && (
                       <div className="text-[11px] text-[var(--ink-3)]">
-                        上次同步：{new Date(s.updatedAt).toLocaleString('zh-CN', { hour12: false })}
+                        上次同步：{bjDateTime(s.updatedAt)}
                       </div>
                     )}
                   </div>

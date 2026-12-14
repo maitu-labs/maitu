@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ExternalLink, Plus, Search, Trash2 } from 'lucide-react'
 import { api, type ResearchNote } from './api'
+import { bjDateTime } from './fmt'
 import { useConfirm, useToast } from './ui/Feedback'
 import { EmptyState } from './ui/StateViews'
 import { targetCategory, targetLink, type NoteCategory } from './notesTargets'
@@ -241,7 +242,7 @@ export default function NotesPage() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="mono text-[11px] text-[var(--ink-3)]">
-                        {new Date(n.updatedAt).toLocaleString('zh-CN', { hour12: false })}
+                        {bjDateTime(n.updatedAt)}
                       </span>
                       <button
                         className="btn btn-ghost text-xs"

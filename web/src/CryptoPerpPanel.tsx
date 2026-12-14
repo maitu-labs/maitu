@@ -4,7 +4,7 @@ import { api, type CryptoDerivatives, type CryptoLiqSummary, type CryptoLiquidat
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { useLiveStream } from './hooks/useLiveStream'
 import { marketPalette, type Market } from './marketPalette'
-import { fmtNumber } from './fmt'
+import { bjAxisLabel, fmtNumber } from './fmt'
 import {
   basisIncomplete, chartTimeLabel, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
@@ -16,7 +16,8 @@ import { ErrorState } from './ui/StateViews'
 import { HelpTip } from './ui/HelpTip'
 
 const DAYS_OPTIONS = [1, 7, 30]
-const axisTime = { type: 'time' as const, axisLabel: { fontSize: 10 } }
+// 时间轴刻度按北京时间（ECharts 默认跟浏览器时区）。
+const axisTime = { type: 'time' as const, axisLabel: { fontSize: 10, formatter: (v: number) => bjAxisLabel(v, true) } }
 const grid = { left: 48, right: 48, top: 18, bottom: 24 }
 
 // DerivativesBadges：只把 status==='triggered' 的信号渲染成徽标（杠杆过热红 / 冰点蓝），hover 显示 reasons 纯文本。

@@ -1,4 +1,4 @@
-import { fmtNumber, pct, signedPct, usdMoney } from './fmt'
+import { bjDateTime, fmtNumber, pct, signedPct, usdMoney } from './fmt'
 import { KpiStrip } from './ui/KpiStrip'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FlaskConical, Play } from 'lucide-react'
@@ -144,11 +144,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
     const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
     // 盈亏方向用 USD 市场涨跌色（绿盈红亏），不借用成功 / 错误色。
     const color = chartTheme.css(rep.replay.netPnl >= 0 ? '--us-up' : '--us-down')
-    const pad = (n: number) => String(n).padStart(2, '0')
-    const fmt = (ms: number) => {
-      const d = new Date(ms)
-      return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-    }
+    const fmt = (ms: number) => bjDateTime(ms, { year: false, seconds: false })
     return {
       animation: false,
       tooltip: {
@@ -516,7 +512,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
                 <tbody>
                   {rep.replay.trades.map((tr) => (
                     <tr key={`${tr.id}-${tr.t}`}>
-                      <td className="mono nowrap small">{new Date(tr.t).toLocaleString('zh-CN', { hour12: false }).slice(5)}</td>
+                      <td className="mono nowrap small">{bjDateTime(tr.t, { year: false })}</td>
                       <td className="mono small">
                         <a href={`#/predict/${tr.slug}`} className="text-[var(--accent)] no-underline hover:underline">
                           {tr.slug}

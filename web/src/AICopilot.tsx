@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Download, MessageSquarePlus, NotebookPen, Sparkles, Trash2 } from 'lucide-react'
 import { api, type AISessionInfo } from './api'
+import { bjDateTime } from './fmt'
 import { AI_CAPABILITIES, PRESET_CARDS, conversationMarkdown, noteTarget } from './aiChat'
 import { useAIConfigState } from './ui/useAIConfig'
 import { AIComposer, AIMessages, AINotConfiguredHint, saveAINote } from './ui/AIChatView'
@@ -83,7 +84,7 @@ export default function AICopilot() {
     }
   }
   const finished = chat.messages.filter((m) => !m.streaming && !m.error && !m.stopped && m.content)
-  const exportMarkdown = () => downloadText(`ai-${chat.sessionId ?? 'chat'}.md`, conversationMarkdown(title, finished, new Date().toLocaleString('zh-CN')))
+  const exportMarkdown = () => downloadText(`ai-${chat.sessionId ?? 'chat'}.md`, conversationMarkdown(title, finished, `${bjDateTime(Date.now())}（北京时间）`))
   const saveConversation = async () => {
     try {
       await saveAINote(`AI 对话：${title}`, conversationMarkdown(title, finished), noteTarget(current?.context))

@@ -3,7 +3,7 @@ import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { Activity, FlaskConical, Layers, Radio, RefreshCw, Scale, Search, Star, Wallet, X } from 'lucide-react'
 import { api, type PMAccountView, type PMEvent, type PMState } from './api'
 import { EventRow, PanelFallback, usd, when } from './predictShared'
-import { fmtNumber } from './fmt'
+import { bjDateTime, fmtNumber } from './fmt'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useStreamStatus } from './hooks/streamHub'
 import { PredictSetup, PredictSyncProblem } from './PredictSetup'
@@ -402,7 +402,7 @@ export default function Home() {
               <span className="text-xs text-[var(--ink-2)]">点击任意系列行筛选下方事件列表</span>
               {state.status.lastRun && (
                 <span className="mono ml-auto text-xs text-[var(--ink-3)]">
-                  上次同步 {new Date(state.status.lastRun).toLocaleString('zh-CN')}
+                  上次同步 {bjDateTime(state.status.lastRun)}
                 </span>
               )}
             </div>

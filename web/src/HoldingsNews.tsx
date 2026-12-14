@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Newspaper } from 'lucide-react'
 import { api, type NewsItem } from './api'
+import { bjDateTime } from './fmt'
 import { newsCodeKind, safeExternalURL } from './newsLogic'
 
 // 持仓关键新闻 / 公告：复用 /api/news?codes=…&minImportance=1，只读本地新闻库。
@@ -37,7 +38,7 @@ export default function HoldingsNews({ codes, names = {}, title = '持仓关键�
             return (
               <li key={item.id} className="border-b border-[var(--line)] pb-1.5 text-xs">
                 <div className="flex items-start gap-2">
-                  <time className="mono shrink-0 text-[var(--ink-3)]">{new Date(item.ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</time>
+                  <time className="mono shrink-0 text-[var(--ink-3)]">{bjDateTime(item.ts, { year: false, seconds: false })}</time>
                   {item.importance >= 3 ? <span className="tag tag-bad">突发</span> : item.importance === 2 ? <span className="tag tag-warn">重要</span> : null}
                   <span className="min-w-0 flex-1" title={item.content || item.title}>{item.title}</span>
                 </div>

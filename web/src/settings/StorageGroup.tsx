@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Download, HardDriveDownload, PackagePlus, Sparkles, Trash2 } from 'lucide-react'
 import { api, ApiError, type AppConfigResp, type EngineStats } from '../api'
-import { fmtNumber } from '../fmt'
+import { bjDateTime, fmtNumber } from '../fmt'
 import { useConfirm, useToast } from '../ui/Feedback'
 import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow } from '../ui/SettingRow'
@@ -196,7 +196,7 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
                   {snapshots.map((sn) => (
                     <tr key={sn.name}>
                       <td className="mono" title={Object.entries(sn.tables ?? {}).map(([k, v]) => `${k}: ${v.toLocaleString('zh-CN')} 行`).join('\n')}>{sn.name}</td>
-                      <td className="mono muted">{sn.createdAt.slice(0, 16).replace('T', ' ')}</td>
+                      <td className="mono muted">{bjDateTime(sn.createdAt, { seconds: false })}</td>
                       <td className="num mono">{formatBytes(sn.bytes)}</td>
                       <td className="num nowrap">
                         <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={!!busy} onClick={() => { void importSnapshot(sn.name) }}><HardDriveDownload className="h-3 w-3" aria-hidden />{busy === `import:${sn.name}` ? '导入中…' : '导入'}</button>
