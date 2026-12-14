@@ -23,6 +23,7 @@ import { useTickFeed } from './feeds'
 import { engineCode, hasDepth, hasRealtime } from './liveModel'
 import { QuickOrder, useSimAccount } from './QuickOrder'
 import { QuoteHeader, type HeaderExtra } from './QuoteHeader'
+import { middleClickClose } from './tabMiddleClick'
 import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { WatchList, type WatchGroup } from './WatchList'
 import { closeTab, initialPeriod, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
@@ -184,8 +185,14 @@ export default function WatchPage() {
   const name = sec ? cleanSecName(sec.code, snap?.name || sec.name) : ''
 
   // 标签页：当前标的总在里面；名称拿到后回写
+  // 关掉激活标签时 sec 会先随 tabs 重算、hash 稍后才切到相邻标签，这一拍不能把刚关掉的标的又加回去
+  const closingKey = useRef('')
   useEffect(() => {
     if (!sec) return
+    if (closingKey.current) {
+      if (closingKey.current === tabKey(sec)) return
+      closingKey.current = ''
+    }
     setTabs((prev) => {
       const next = openTab(prev, { kind: sec.kind, code: sec.code, name })
       if (next !== prev) writeStorage(TABS_KEY, JSON.stringify(next))
@@ -196,7 +203,10 @@ export default function WatchPage() {
     const r = closeTab(tabs, key, sec ? tabKey(sec) : '')
     setTabs(r.tabs)
     writeStorage(TABS_KEY, JSON.stringify(r.tabs))
-    if (r.next && (!sec || tabKey(r.next) !== tabKey(sec))) location.hash = quoteHash(r.next)
+    if (r.next && (!sec || tabKey(r.next) !== tabKey(sec))) {
+      if (sec && tabKey(sec) === key) closingKey.current = key
+      location.hash = quoteHash(r.next)
+    }
   }
 
   // 周期
@@ -375,7 +385,8 @@ export default function WatchPage() {
               {tabs.map((t) => {
                 const on = !!sec && tabKey(t) === tabKey(sec)
                 return (
-                  <a key={tabKey(t)} className="wtab" href={quoteHash(t)} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}`}>
+                  <a key={tabKey(t)} className="wtab" href={quoteHash(t)} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
+                    {...middleClickClose(() => close(tabKey(t)))}>
                     <span>{t.name || '名称同步中'}</span><span className="mono text-[11px] text-[var(--ink-3)]">{t.code}</span>
                     <button type="button" className="x" aria-label={`关闭 ${t.name || t.code}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); close(tabKey(t)) }}><X className="h-3 w-3" /></button>
                   </a>
