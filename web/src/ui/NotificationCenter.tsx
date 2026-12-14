@@ -227,7 +227,7 @@ export function NotificationCenter() {
   const stackRef = useRef<HTMLElement>(null)
   const lastHeight = useRef(0)
   const [docked, setDocked] = useState(false)
-  // 首页宽屏会挡住时改在右上角出一行（noticePlacement）：要知道当前页面与视口宽度。
+  // 首页宽屏一律在右上角出一行（noticePlacement）：要知道当前页面与视口宽度。
   const [page, setPage] = useState(() => (typeof location === 'undefined' ? '' : resolveHash(location.hash).page))
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window === 'undefined' ? 0 : window.innerWidth))
   useEffect(() => {

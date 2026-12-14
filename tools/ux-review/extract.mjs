@@ -172,14 +172,15 @@ export function extractPage(args) {
   })
 
   // 5. v4 P18（复评 P2-1）：悬浮通知（展开的卡片与“还有 N 条通知”小条）有没有盖住不能挡的区域。
-  // 与应用里的规则（web/src/notifyRules.ts）各写一份：宽屏的首页首屏四块、设置页开关、云图图例、资讯详情的关联证券、
+  // 与应用里的规则（web/src/notifyRules.ts）各写一份：宽屏的首页首屏四块与重要资讯、设置页开关、云图图例、资讯详情的关联证券、
   // 以及标了 data-notify-avoid 的区域。只算露在视口里的部分；只压住区块顶部 30px 内的标题栏一角不算（v4 P18 补充）。
   const vw = window.innerWidth
   const vh = window.innerHeight
   const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
   const inView = (b) => b.right > b.left && b.bottom > b.top && b.bottom > 0 && b.top < vh && b.right > 0 && b.left < vw
   const protectedSel = ['[data-notify-avoid]', '[data-ux-block="cloud-legend"]', 'main [role="switch"]']
-  if (vw >= 1024) protectedSel.push('[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]', '[data-ux-block="data-status"]')
+  // 首页宽屏的通知一律是右上角一行：视口高时右下角卡片会盖住第三行的“重要资讯”，也算挡住（主人截图，main-85b1fd1）。
+  if (vw >= 1024) protectedSel.push('[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]', '[data-ux-block="data-status"]', '[data-ux-block="important-news"]')
   const notices = Array.from(document.querySelectorAll('[data-ux-block="notification"],[data-ux-block="notification-collapsed"]')).filter(isVisible)
   const notifyOverlap = []
   for (const n of notices) {
