@@ -170,8 +170,15 @@ test('news detail marks its related securities as an area notices must not cover
 // v4 P18 补充：首页宽屏会挡住首屏四块时，紧急通知改在右上角出一行（不是只亮铃铛）；其他页面会挡内容时仍收进铃铛；窄屏照常在底部一行。
 test('home page shows a compact top-right notice instead of only the bell', async () => {
   const { noticePlacement } = await import('./notifyRules.ts')
-  assert.equal(noticePlacement(false, 'overview', 1440), 'float')
+  assert.equal(noticePlacement(false, 'overview', 1440), 'top', '首页宽屏不挡首屏四块时也是一行（视口高时卡片会盖住第三行的重要资讯）')
+  assert.equal(noticePlacement(false, 'overview', 2560), 'top')
+  assert.equal(noticePlacement(false, 'overview', 1690), 'top')
   assert.equal(noticePlacement(true, 'overview', 1440), 'top')
+  assert.equal(noticePlacement(false, 'overview', 390), 'float', '窄屏首页照常在底部一行')
+  // 一行提示钉在页面顶部：往下滚后看不到，改为收进铃铛（红点立即出现）；滚回顶部再出现。
+  assert.equal(noticePlacement(false, 'overview', 1920, 600), 'bell')
+  assert.equal(noticePlacement(false, 'overview', 1920, 20), 'top')
+  assert.equal(noticePlacement(false, 'watch', 1920, 600), 'float', '其他页面不看滚动位置')
   assert.equal(noticePlacement(true, 'overview', 1280), 'top')
   assert.equal(noticePlacement(true, 'overview', 390), 'bell', '窄屏不会因首屏四块而 dock')
   assert.equal(noticePlacement(true, 'settings', 1440), 'bell')
@@ -182,4 +189,6 @@ test('home page shows a compact top-right notice instead of only the bell', asyn
   assert.match(center, /data-notify-placement="top"/)
   const css = readFileSync(new URL('./ui/notify.css', import.meta.url), 'utf8')
   assert.match(css, /\.notify-stack\.notify-top \{ top: 54px; bottom: auto; right: 16px; width: min\(320px/)
+  // 钉在页面顶部而不是视口：页面往下滚时这一行随内容离开，不压住数据状态、重要资讯等区块的正文。
+  assert.match(css, /\.notify-stack\.notify-top \{[^}]*position: absolute;[^}]*z-index: 29;/)
 })
