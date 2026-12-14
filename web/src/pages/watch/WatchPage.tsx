@@ -185,8 +185,14 @@ export default function WatchPage() {
   const name = sec ? cleanSecName(sec.code, snap?.name || sec.name) : ''
 
   // 标签页：当前标的总在里面；名称拿到后回写
+  // 关掉激活标签时 sec 会先随 tabs 重算、hash 稍后才切到相邻标签，这一拍不能把刚关掉的标的又加回去
+  const closingKey = useRef('')
   useEffect(() => {
     if (!sec) return
+    if (closingKey.current) {
+      if (closingKey.current === tabKey(sec)) return
+      closingKey.current = ''
+    }
     setTabs((prev) => {
       const next = openTab(prev, { kind: sec.kind, code: sec.code, name })
       if (next !== prev) writeStorage(TABS_KEY, JSON.stringify(next))
@@ -197,7 +203,10 @@ export default function WatchPage() {
     const r = closeTab(tabs, key, sec ? tabKey(sec) : '')
     setTabs(r.tabs)
     writeStorage(TABS_KEY, JSON.stringify(r.tabs))
-    if (r.next && (!sec || tabKey(r.next) !== tabKey(sec))) location.hash = quoteHash(r.next)
+    if (r.next && (!sec || tabKey(r.next) !== tabKey(sec))) {
+      if (sec && tabKey(sec) === key) closingKey.current = key
+      location.hash = quoteHash(r.next)
+    }
   }
 
   // 周期
