@@ -12,7 +12,7 @@ import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
 import { useBarFeed, useMinuteFeed } from './feeds'
 import {
-  aggregateDaily, applyBarEvent, daysFromMinuteBars, mergeBars, withLiveDaily,
+  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, mergeBars, withLiveDaily,
   type BarEvent, type DailyRow, type LiveBar,
 } from './liveModel'
 import { PERIODS, isDailyPeriod, isMinutePeriod, priceDigits, type WatchPeriod } from './watchModel'
@@ -246,7 +246,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, trad
     const base = {
       dates: rows.map((r) => r.date), close: rows.map((r) => r.c),
       open: ohlc ? rows.map((r) => r.o ?? r.c) : null, high: ohlc ? rows.map((r) => r.h ?? r.c) : null, low: ohlc ? rows.map((r) => r.l ?? r.c) : null,
-      volume: ohlc ? rows.map((r) => r.v) : null, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
+      volume: ohlc ? rows.map((r) => r.v) : null, closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
       title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）${live ? ' · 当前这根实时' : ''}`, digits: priceDigits(data.kind),
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical, period === '1d' ? benchmark : undefined)

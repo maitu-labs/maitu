@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  aggregateDaily, applyBarEvent, engineCode, hasDepth, hasRealtime, mergeBars, mergeMinute, mergeTicks, minuteSlotTime,
+  aggregateDaily, applyBarEvent, closeOnlyFlags, engineCode, hasDepth, hasRealtime, mergeBars, mergeMinute, mergeTicks, minuteSlotTime,
   sessionSlots, symmetricSpan, tickSideTotals, weekKey, withLiveDaily,
 } from './liveModel.ts'
 
@@ -166,4 +166,16 @@ test('five-day view groups 1-minute bars by day, chains previous closes and keep
   const first = daysFromMinuteBars(bars.slice(1, 3), () => 9.5)
   assert.equal(first[0].preClose, 9.5)
   assert.equal(daysFromMinuteBars(bars.slice(1, 3), () => 0)[0].preClose, 10)
+})
+
+test('close-only days are flagged so the legend does not pass the close off as open/high/low', () => {
+  const rows = [
+    { date: '2026-09-17', o: null, h: null, l: null, c: 85, v: null },
+    { date: '2026-09-18', o: 85, h: 85.5, l: 84, c: 84.3, v: 9e6 },
+  ]
+  assert.deepEqual(closeOnlyFlags(rows), [true, false])
+  assert.equal(closeOnlyFlags(rows.slice(1)), undefined)
+  // 周 K：整周都没有开高低才算只有收盘价
+  const weeks = aggregateDaily([{ date: '2026-09-14', o: null, h: null, l: null, c: 86, v: null }, ...rows], 'week')
+  assert.deepEqual(closeOnlyFlags(weeks), [false])
 })

@@ -31,6 +31,8 @@ export type KlineData = {
   high: Num[] | null
   low: Num[] | null
   volume: Num[] | null // 股
+  /** 这一根只有收盘价（本地缺开高低）：开高低按收盘价占位画一横，图例显示“开高低缺失”，不编造数值 */
+  closeOnly?: boolean[]
   lines: KlineLine[] // 均线等叠加线
   band?: KlineBand
   pane?: KlinePane
