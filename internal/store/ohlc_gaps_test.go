@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -116,5 +117,43 @@ func TestStockOHLCGaps(t *testing.T) {
 	}
 	if gaps, err := st.StockOHLCGaps(ctx, []string{"600519"}); err != nil || len(gaps) != 0 {
 		t.Fatalf("filtered gaps: %+v %v", gaps, err)
+	}
+}
+
+// 字面量批量写入：数字原样往返，NaN 记 NULL，带引号等字符的字符串直接拒绝（不拼进 SQL）。
+func TestBulkInsertLiteral(t *testing.T) {
+	ctx := context.Background()
+	st := openOHLCStore(t)
+	flat := []extRow{
+		{code: "002594", d: 20260918, e: ds.StockExt{Open: 84.3, High: 1.0 / 3, Low: 1e-7, Volume: 7.676e7, Amount: 5.93e9}},
+		{code: "002594", d: 20260917, e: ds.StockExt{Open: math.NaN(), High: 85, Low: 84, Volume: 1}},
+	}
+	tx, err := st.duck.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := upsertStockExtTx(ctx, tx, flat); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	e, err := st.StockExt(ctx, "002594")
+	if err != nil || len(e) != 2 || e[1].Open != 84.3 || e[1].Volume != 7.676e7 || e[1].Amount != 5.93e9 || e[0].Open != 0 {
+		t.Fatalf("round trip: %+v %v", e, err)
+	}
+	if e[1].Low != 1e-7 {
+		t.Fatalf("low lost precision: %v", e[1].Low)
+	}
+	tx, err = st.duck.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, bad := range []any{"x'); DROP TABLE stock_bar; --", "a b", true, float32(1)} {
+		if err := bulkInsertLiteral(ctx, tx, `INSERT INTO ext_stage(code) VALUES `, [][]any{{bad}}, 0); err == nil {
+			t.Fatalf("%#v should be rejected", bad)
+		}
 	}
 }

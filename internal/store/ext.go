@@ -140,7 +140,8 @@ func upsertStockExtTx(ctx context.Context, tx *sql.Tx, flat []extRow) error {
 		rows[i] = []any{r.code, r.d, r.e.Open, r.e.High, r.e.Low, r.e.Volume, positiveOrNil(r.e.Amount),
 			np(r.e.PETTM), np(r.e.PB), np(r.e.TotalMV), np(r.e.FloatMV)}
 	}
-	if err := bulkUpsert(ctx, tx, `INSERT INTO ext_stage(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv) VALUES `, ``, 11, rows, duckBulkChunk); err != nil {
+	// 字面量写入（只有代码、日期与数字）：DuckDB 绑定几十万个参数要几分钟。
+	if err := bulkInsertLiteral(ctx, tx, `INSERT INTO ext_stage(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv) VALUES `, rows, 0); err != nil {
 		return err
 	}
 	high, low := stockExtBounds()
