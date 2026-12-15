@@ -1,0 +1,151 @@
+package backtest
+
+import (
+	"math"
+	"math/rand"
+	"testing"
+	"time"
+
+	"market-thermometer/internal/indicator/readbar"
+)
+
+// setupFixture：第 1 根分数从 60 上穿到 75（信号），之后的 K 线由 path 给出（开、高、低、收）。ATR = 1，入场 10 → R = 1.5。
+func setupFixture(path [][4]float64) ([]readbar.Bar, []readbar.Point) {
+	t0 := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	bars := []readbar.Bar{{Date: t0.Format(time.DateOnly), Open: 9.5, High: 10, Low: 9.4, Close: 9.8}, {Date: t0.AddDate(0, 0, 1).Format(time.DateOnly), Open: 9.8, High: 10.1, Low: 9.7, Close: 10}}
+	for i, p := range path {
+		bars = append(bars, readbar.Bar{Date: t0.AddDate(0, 0, 2+i).Format(time.DateOnly), Open: p[0], High: p[1], Low: p[2], Close: p[3]})
+	}
+	atr := 1.0
+	pts := make([]readbar.Point, len(bars))
+	for i := range pts {
+		pts[i] = readbar.Point{Regime: readbar.RegimeRange, Score: readbar.Score{Total: 60, Complete: true}}
+		pts[i].Ind.ATR = &atr
+	}
+	pts[1].Score.Total = 75
+	return bars, pts
+}
+
+var noCost = SetupOptions{Commission: -1, Slippage: -1, RandomP: -1}
+
+func one(t *testing.T, path [][4]float64, opt SetupOptions) SetupTrade {
+	t.Helper()
+	bars, pts := setupFixture(path)
+	res := SimulateSetups("600000", bars, pts, opt, nil)
+	if len(res.Trades) != 1 {
+		t.Fatalf("trades = %+v", res.Trades)
+	}
+	return res.Trades[0]
+}
+
+func TestSetupStopGapAndT1T2(t *testing.T) {
+	// 入场 10（第 2 根开盘），止损 8.5，目标 1 = 12.25，目标 2 = 14.5。
+	// 入场当天跌破止损也卖不了（T+1）；次日低开到 8 → 按开盘价 8 止损。
+	tr := one(t, [][4]float64{{10, 10.2, 8.2, 8.6}, {8, 8.4, 7.9, 8.1}}, noCost)
+	if tr.Outcome != "stop" || math.Abs(tr.RetPct-(-20)) > 1e-9 || math.Abs(tr.RetR-(-20.0/15)) > 1e-9 || tr.Hold != 1 || tr.Threshold != 70 {
+		t.Fatalf("gap stop = %+v", tr)
+	}
+	// 次日碰到目标 1（一半），第三天碰到目标 2：(12.25 + 14.5)/2 / 10 − 1 = 33.75%。
+	tr = one(t, [][4]float64{{10, 10.5, 9.8, 10.2}, {10.3, 12.5, 10.2, 12}, {12, 15, 11.9, 14.8}}, noCost)
+	if tr.Outcome != "t1_t2" || math.Abs(tr.RetPct-33.75) > 1e-9 || math.Abs(tr.RetR-2.25) > 1e-9 {
+		t.Fatalf("t1 then t2 = %+v", tr)
+	}
+	// 同一根同时碰到止损和目标：按止损算。
+	tr = one(t, [][4]float64{{10, 10.5, 9.8, 10.2}, {10, 12.5, 8.4, 9}}, noCost)
+	if tr.Outcome != "stop" || math.Abs(tr.RetPct-(-15)) > 1e-9 {
+		t.Fatalf("both in one bar = %+v", tr)
+	}
+	// 目标 1 后回落到止损：一半 12.25、一半 8.5。
+	tr = one(t, [][4]float64{{10, 10.5, 9.8, 10.2}, {10.3, 12.5, 10.2, 12}, {12, 12.1, 8.4, 8.6}}, noCost)
+	if tr.Outcome != "t1_stop" || math.Abs(tr.RetPct-3.75) > 1e-9 {
+		t.Fatalf("t1 then stop = %+v", tr)
+	}
+}
+
+func TestSetupTimeoutLimitsAndCosts(t *testing.T) {
+	flat := [][4]float64{}
+	for i := 0; i < 25; i++ {
+		flat = append(flat, [4]float64{10, 10.3, 9.9, 10.1})
+	}
+	tr := one(t, flat, SetupOptions{MaxHold: 20, Commission: -1, Slippage: -1, RandomP: -1})
+	if tr.Outcome != "timeout" || tr.Hold != 20 || math.Abs(tr.RetPct-1) > 1e-9 {
+		t.Fatalf("timeout = %+v", tr)
+	}
+	// 入场日开盘涨停：买不进。
+	bars, pts := setupFixture(flat)
+	bars[2].OpenLimitUp = true
+	res := SimulateSetups("600000", bars, pts, noCost, nil)
+	if len(res.Trades) != 0 || res.LimitBlocked[70] != 1 {
+		t.Fatalf("limit-up entry should be blocked: %+v", res)
+	}
+	// 全天封跌停卖不出，顺延到下一根按开盘价止损。
+	bars, pts = setupFixture([][4]float64{{10, 10.2, 9.9, 10}, {9, 9, 9, 9}, {8.2, 8.4, 8.0, 8.1}})
+	bars[3].Low = 8 // 封死跌停那天就算碰到止损也卖不出
+	bars[3].LockedLimitDown = true
+	res = SimulateSetups("600000", bars, pts, noCost, nil)
+	if len(res.Trades) != 1 {
+		t.Fatalf("trades = %+v", res.Trades)
+	}
+	if tr := res.Trades[0]; tr.Exit != bars[4].Date || math.Abs(tr.RetPct-(-18)) > 1e-9 {
+		t.Fatalf("locked limit-down should defer the sale: %+v", tr)
+	}
+	// 费用：买卖各万 2.5 佣金 + 万 5 滑点，卖出印花税 0.1%（2024 年）。
+	tr = one(t, flat, SetupOptions{MaxHold: 20, RandomP: -1})
+	entry := 10 * 1.0005
+	want := (10.1*0.9995*(1-0.00025-0.0005)/(entry*1.00025) - 1) * 100
+	if math.Abs(tr.RetPct-want) > 1e-9 {
+		t.Fatalf("costs = %v, want %v", tr.RetPct, want)
+	}
+	// 期末没离场的不计入。
+	bars, pts = setupFixture(flat[:5])
+	if res := SimulateSetups("600000", bars, pts, noCost, nil); len(res.Trades) != 0 {
+		t.Fatalf("unfinished trade should be dropped: %+v", res.Trades)
+	}
+}
+
+func TestSetupFiltersAndRandomBaseline(t *testing.T) {
+	flat := [][4]float64{}
+	for i := 0; i < 25; i++ {
+		flat = append(flat, [4]float64{10, 10.3, 9.9, 10.1})
+	}
+	bars, pts := setupFixture(flat)
+	pts[1].Regime = readbar.RegimeTrendDown
+	if res := SimulateSetups("600000", bars, pts, noCost, nil); len(res.Trades) != 0 {
+		t.Fatal("下降趋势不出信号")
+	}
+	pts[1].Regime = readbar.RegimeHighVol
+	if res := SimulateSetups("600000", bars, pts, noCost, nil); len(res.Trades) != 0 {
+		t.Fatal("高波动不出信号")
+	}
+	pts[1].Regime, pts[0].Score.Complete = readbar.RegimeRange, false
+	if res := SimulateSetups("600000", bars, pts, noCost, nil); len(res.Trades) != 0 {
+		t.Fatal("前一根分数不完整不算上穿")
+	}
+	pts[0].Score.Complete = true
+	res := SimulateSetups("600000", bars, pts, SetupOptions{Thresholds: []int{65, 70, 80}, Commission: -1, Slippage: -1, RandomP: 1}, rand.New(rand.NewSource(1)))
+	if len(res.Trades) != 2 || res.Trades[0].Threshold != 65 || res.Trades[1].Threshold != 70 {
+		t.Fatalf("多阈值：%+v", res.Trades)
+	}
+	if len(res.Random) == 0 || !res.Random[0].Random || res.FirstDate != bars[1].Date {
+		t.Fatalf("随机基线：%+v", res)
+	}
+}
+
+func TestSummarizeAndWelch(t *testing.T) {
+	trades := []SetupTrade{{RetR: 2, RetPct: 6, Exit: "2024-01-03", Hold: 3}, {RetR: -1, RetPct: -3, Exit: "2024-01-02", Hold: 1}, {RetR: -1, RetPct: -3, Exit: "2024-01-04", Hold: 2}}
+	s := SummarizeSetups(trades)
+	if s.Trades != 3 || math.Abs(s.AvgR) > 1e-9 || math.Abs(s.WinRate-100.0/3) > 1e-9 || s.ProfitFactor != 1 || s.MaxDDR != 1 || s.MedianR != -1 || s.AvgHold != 2 {
+		t.Fatalf("stats = %+v", s)
+	}
+	if SummarizeSetups(nil).Trades != 0 {
+		t.Fatal("empty")
+	}
+	a := SetupStats{Trades: 100, AvgR: 0.2, StdR: 1}
+	b := SetupStats{Trades: 100, AvgR: 0, StdR: 1}
+	if tv := WelchT(a, b); math.Abs(tv-0.2/math.Sqrt(0.02)) > 1e-9 {
+		t.Fatalf("welch = %v", tv)
+	}
+	if StampTax("2008-01-01") != 0.003 || StampTax("2020-01-01") != 0.001 || StampTax("2024-01-01") != 0.0005 {
+		t.Fatal("stamp tax")
+	}
+}

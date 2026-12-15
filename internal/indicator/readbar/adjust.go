@@ -69,7 +69,8 @@ func Adjust(days []RawDay, limitRate float64, digits int) []Bar {
 			f = 1
 		}
 		b := Bar{Date: d.Date, Close: qfq}
-		if o, h, l, good := RepairOHLC(d.Open, d.High, d.Low, d.Close, qfq); good {
+		o, h, l, good := RepairOHLC(d.Open, d.High, d.Low, d.Close, qfq)
+		if good {
 			b.Open, b.High, b.Low = o*f, h*f, l*f
 		}
 		if d.Volume > 0 {
@@ -81,6 +82,10 @@ func Adjust(days []RawDay, limitRate float64, digits int) []Bar {
 			cu := math.Round(d.Close * scale)
 			b.LimitUp = cu >= math.Round(up*scale)
 			b.LimitDown = cu <= math.Round(down*scale)
+			if good {
+				b.OpenLimitUp = math.Round(o*scale) >= math.Round(up*scale)
+				b.LockedLimitDown = math.Round(h*scale) <= math.Round(down*scale)
+			}
 		}
 		out = append(out, b)
 	}
