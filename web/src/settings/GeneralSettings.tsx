@@ -8,6 +8,7 @@ import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow, SwitchRow } from '../ui/SettingRow'
 import { settingText } from './settingsIndex'
 import { useInstant } from './useInstant'
+import { RiskMapSettings } from './RiskMapSettings'
 
 /** 通用：界面偏好只存在本浏览器，改了立即生效，提示里可以撤销。 */
 export function GeneralSettings() {
@@ -29,6 +30,7 @@ export function GeneralSettings() {
   }
 
   return (
+    <>
     <SettingGroup title="界面" description="只保存在这个浏览器，换一台电脑或浏览器要重新设置。">
       <SettingRow settingKey="ui.theme" title={themeText.title} description={themeText.desc}
         control={<Segmented aria-label={themeText.title} value={preference} onChange={changeTheme}
@@ -39,5 +41,7 @@ export function GeneralSettings() {
       <SwitchRow settingKey="ui.cryptoPalette" title={paletteText.title} description={paletteText.desc} checked={cryptoPalette === 'cn'}
         onChange={(next) => { void instant({ label: paletteText.title, value: next, previous: cryptoPalette === 'cn', apply: async (v) => setCryptoPalette(v ? 'cn' : 'us') }) }} />
     </SettingGroup>
+    <RiskMapSettings />
+    </>
   )
 }

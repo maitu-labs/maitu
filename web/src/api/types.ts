@@ -1149,8 +1149,24 @@ export type ReadbarReading = {
   recent: { candles: ReadbarCandle[]; bull: number; bear: number; flat: number; unknown: number; changePct: number | null }
   bars: number
 }
+/** 风险地图参数（设置页可调）。 */
+export type RiskSettings = { account: number; riskPct: number; atrMult: number; target1R: number; target2R: number }
+/** 风险地图（只做多；价格为不复权价）。 */
+export type RiskMap = {
+  entry: number; atr: number; stop: number; risk: number; target1: number; target2: number
+  shares: number; riskAmount: number; positionValue: number; positionPct: number; cappedByCash: boolean
+  limitUp: number; limitDown: number; stopBelowLimit: boolean; target1AboveLimit: boolean; target2AboveLimit: boolean
+  settings: RiskSettings
+}
+/** 规则结论：可买 / 观望 / 放弃；评分没通过回测时最多观望。 */
+export type PlanDecision = { decision: 'LONG' | 'WAIT' | 'SKIP'; label: string; confidence: number; blocks: string[]; missing: string[] }
 export type SecurityReadbar = {
   code: string; kind: string; name: string; asOf: string
+  risk: RiskMap | null
+  plan: PlanDecision
+  /** pending：评分尚未经回测验证；failed：未通过；passed：通过（才会出“可买”）。 */
+  scoreStatus: 'pending' | 'failed' | 'passed'
+  scoreStatusText: string
   /** 交易时段：今天这根还没收盘，读的是上一交易日。 */
   pending: boolean
   /** 最近一根日 K 明显早于最新交易日（停牌或本地未同步）。 */

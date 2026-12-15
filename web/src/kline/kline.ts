@@ -24,6 +24,8 @@ export type KlineMarker = {
 }
 
 /** 已按当前复权方式换算好的价格数据，与日期一一对应。 */
+export type KlinePriceLevel = { price: number; title: string; tone: 'entry' | 'stop' | 'target' }
+
 export type KlineData = {
   dates: string[]
   close: number[]
@@ -38,6 +40,8 @@ export type KlineData = {
   pane?: KlinePane
   tradeFocus?: KlineTradeFocus
   markers?: KlineMarker[] // 模拟盘成交买卖点等事件标记
+  /** 水平价位线（风险地图的入场、止损、目标）；只有 LWC 渲染器画。 */
+  priceLevels?: KlinePriceLevel[]
   title: string // 主序列名，如 “K 线（前复权）”
   /** 日内 K 线的 Unix 秒（UTC），tz 为显示时相对 UTC 的秒数。 */
   times?: number[]

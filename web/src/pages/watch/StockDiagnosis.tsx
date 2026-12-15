@@ -14,6 +14,7 @@ import { stockDiagnoseRequest, useAIWorkflow } from '../../ui/AIWorkflowButtons'
 import { Modal } from '../../ui/Modal'
 import { ErrorState } from '../../ui/StateViews'
 import { diagSections } from './stockAIModel'
+import { RiskMapCard } from './RiskMapCard'
 
 /** 纯展示（单测直接渲染）。 */
 export function StockDiagnosisView({ insight, error, busy = false, basisOpen = false, onToggleBasis, onRegenerate, onRetry, onFollowUp, now }: {
@@ -120,6 +121,7 @@ function StockDiagnosisDialog({ code, name, onClose, onFollowUp }: { code: strin
       description="把估值、财报、资金筹码、K 线结构与近期事件放在一张卡里；每个数字都能悬停看原值与来源。不构成投资建议。">
       <StockDiagnosisView insight={insight} error={error} busy={busy} basisOpen={basisOpen} onToggleBasis={() => setBasisOpen((v) => !v)}
         onRegenerate={() => void regenerate()} onRetry={() => void load()} onFollowUp={onFollowUp} />
+      <div className="mt-3"><RiskMapCard kind="stock" code={code} /></div>
     </Modal>
   )
 }

@@ -16,6 +16,9 @@ import {
   type BarEvent, type DailyRow, type LiveBar,
 } from './liveModel'
 import { PERIODS, isDailyPeriod, isMinutePeriod, priceDigits, type WatchPeriod } from './watchModel'
+import { readStorage, writeStorage } from '../../safeStorage'
+import { riskLevels, type PriceLevel } from './planModel'
+import { useReadbar } from './RiskMapCard'
 
 export type AdjustMode = 'qfq' | 'hfq' | 'none'
 export type Fill = { side: 'buy' | 'sell'; fillDate: string; fillPrice: number; qty: number; accountName: string }
@@ -169,6 +172,8 @@ function MinuteKlinePanel({ sec, period, technical }: { sec: Sec; period: '1m' |
 
 // ---------------- 日 / 周 / 月 K ----------------
 
+const RISK_LINES_KEY = 'mt-watch-risk-lines'
+
 type DailyProps = {
   sec: Sec
   period: '1d' | '1w' | '1M'
@@ -184,6 +189,8 @@ type DailyProps = {
   onVisibleRange?: (range: { from: string; to: string } | null) => void
   onCrosshairDate?: (date: string | null) => void
   realtime: boolean
+  /** 风险地图价位线（只在日 K、非后复权时画）。 */
+  levels?: PriceLevel[]
 }
 
 function adjustedPrices(data: SecuritySeries, mode: AdjustMode): number[] {
@@ -195,7 +202,7 @@ function adjustedPrices(data: SecuritySeries, mode: AdjustMode): number[] {
   return data.adjusted.map((x) => x * k)
 }
 
-function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, tradeFocus, benchmark, onReachLeft, loadingMore, onVisibleRange, onCrosshairDate, realtime }: DailyProps) {
+function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, tradeFocus, benchmark, onReachLeft, loadingMore, onVisibleRange, onCrosshairDate, realtime, levels }: DailyProps) {
   const chartTheme = useChartTheme()
   const snap = useQuoteSnap(realtime ? quoteKey(sec.kind, sec.ecode) : null)
   const [barLive, setBarLive] = useState<LiveBar | null>(null)
@@ -248,9 +255,10 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, trad
       open: ohlc ? rows.map((r) => r.o ?? r.c) : null, high: ohlc ? rows.map((r) => r.h ?? r.c) : null, low: ohlc ? rows.map((r) => r.l ?? r.c) : null,
       volume: ohlc ? rows.map((r) => r.v) : null, closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
       title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）${live ? ' · 当前这根实时' : ''}`, digits: priceDigits(data.kind),
+      priceLevels: period === '1d' && mode !== 'hfq' && levels?.length ? levels : undefined,
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical, period === '1d' ? benchmark : undefined)
-  }, [data, mode, live, period, fills, news, tradeFocus, technical, benchmark, chartTheme])
+  }, [data, mode, live, period, fills, news, tradeFocus, technical, benchmark, chartTheme, levels])
   if (!kline) return <Message>本地还没有这只证券的日线（首次打开会自动向行情源补齐）。</Message>
   return (
     <div className="wchart">
@@ -283,6 +291,11 @@ export function ChartPanel(props: {
 }) {
   const { sec, period, periods, data } = props
   const [technical, setTechnical] = useTechnicalSettings()
+  const [riskLines, setRiskLines] = useState(() => readStorage(RISK_LINES_KEY) === '1')
+  const riskEligible = period === '1d' && (sec.kind === 'stock' || sec.kind === 'fund') && props.mode !== 'hfq'
+  const readbar = useReadbar(sec.kind, sec.code, riskLines && riskEligible)
+  const levels = useMemo(() => (riskLines && riskEligible ? riskLevels(readbar.data?.risk) : []), [riskLines, riskEligible, readbar.data])
+  const toggleRiskLines = () => setRiskLines((on) => { writeStorage(RISK_LINES_KEY, on ? '0' : '1'); return !on })
   const [benchmark, setBenchmark] = useState<{ from: string; closes: Record<string, number> } | null>(null)
   const compareFrom = technical.relative && period === '1d' && data && data.kind !== 'ofund' && !(data.kind === 'index' && data.code === '000300') ? data.dates[0] : undefined
   useEffect(() => {
@@ -302,7 +315,7 @@ export function ChartPanel(props: {
   else if (!data) body = <Message>{props.dataError ? `日线加载失败：${props.dataError}` : '正在加载日线…'}</Message>
   else body = <DailyKlinePanel sec={sec} period={period} data={data} mode={props.mode} technical={technical} fills={props.fills} news={props.news}
     tradeFocus={props.tradeFocus} benchmark={compareFrom && benchmark?.from === compareFrom ? benchmark.closes : undefined}
-    onReachLeft={props.onReachLeft} loadingMore={props.loadingMore} onVisibleRange={props.onVisibleRange} onCrosshairDate={props.onCrosshairDate} realtime={props.realtime} />
+    onReachLeft={props.onReachLeft} loadingMore={props.loadingMore} onVisibleRange={props.onVisibleRange} onCrosshairDate={props.onCrosshairDate} realtime={props.realtime} levels={levels} />
   return (
     <>
       <div className="wtools" data-ux-block="chart-tools">
@@ -318,6 +331,10 @@ export function ChartPanel(props: {
               <option key={id} value={id}>{label}</option>
             ))}
           </select>
+        )}
+        {period === '1d' && (sec.kind === 'stock' || sec.kind === 'fund') && (
+          <button type="button" className={`wtool-btn ${riskLines && riskEligible ? 'on' : ''}`} aria-pressed={riskLines} disabled={props.mode === 'hfq'}
+            title={props.mode === 'hfq' ? '后复权价与真实价位不在同一刻度，切到前复权或不复权后再画风险线' : '在日 K 上画风险地图的入场、止损与两个目标价位'} onClick={toggleRiskLines}>风险线</button>
         )}
         {(period === 'ts' || period === '5d') && <span className="hint">F5 切换分时 / K 线 · ↑↓ 切换自选 · 直接敲代码搜索</span>}
       </div>
