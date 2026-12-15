@@ -1122,6 +1122,44 @@ export type Watchworthy = { sufficient: boolean; reason?: string; items: Watchwo
 
 // ---- v4 P2：AI 解读（事实包 + 引用核对 + 规则回退）与用量 ----
 export type AIInsightFact = { id: string; label: string; value: number; unit: string; text?: string; asOf?: string; source?: string }
+
+/** K 线读盘（GET /api/securities/{kind}/{code}/readbar）：只用已收盘日 K、前复权；缺数据的字段为 null。 */
+export type ReadbarCandle = {
+  date: string; open: number | null; high: number | null; low: number | null; close: number; volume: number | null
+  direction?: 'bull' | 'bear' | 'flat'
+  bodyPct: number | null; upperWickPct: number | null; lowerWickPct: number | null; closePosPct: number | null
+  rangeAtr: number | null; rangePct: number | null; changePct: number | null; gapPct: number | null
+  prevHigh: number | null; prevLow: number | null; closedAbovePrevHigh: boolean | null; closedBelowPrevLow: boolean | null
+  pattern?: string; relVol: number | null; limitUp?: boolean; limitDown?: boolean; oneWord?: boolean
+}
+export type ReadbarLevel = { price: number; date: string }
+export type ReadbarFactor = { key: string; name: string; score: number; max: number; reasons: string[]; missing?: boolean }
+export type ReadbarReading = {
+  candle: ReadbarCandle
+  indicators: {
+    emaFast: number | null; emaMid: number | null; emaSlow: number | null; stack?: string; slowSlope?: string
+    rsi: number | null; macdHist: number | null; macdHistRising: boolean | null
+    diPlus: number | null; diMinus: number | null; adx: number | null; atr: number | null; atrPct: number | null
+    htfBias: string; htfClose: number | null; htfEma: number | null; htfWeek?: string
+  }
+  structure: { bias?: string; event: string; swingHigh: ReadbarLevel | null; swingLow: ReadbarLevel | null; prevSwingHigh: ReadbarLevel | null; prevSwingLow: ReadbarLevel | null }
+  regime?: string
+  score: { total: number; factors: ReadbarFactor[]; complete: boolean }
+  setup: boolean
+  recent: { candles: ReadbarCandle[]; bull: number; bear: number; flat: number; unknown: number; changePct: number | null }
+  bars: number
+}
+export type SecurityReadbar = {
+  code: string; kind: string; name: string; asOf: string
+  /** 交易时段：今天这根还没收盘，读的是上一交易日。 */
+  pending: boolean
+  /** 最近一根日 K 明显早于最新交易日（停牌或本地未同步）。 */
+  stale: boolean
+  reading: ReadbarReading | null
+  facts: AIInsightFact[]; notes: string[]
+  /** 规则摘要，每个数字带 [F#]。 */
+  lines: string[]
+}
 export type AIInsight = {
   kind: string; subject: string; label: string
   /** ai：核对过的 AI 解读；rule：规则摘要（没配模型、超额度、核对作废或生成中）。 */

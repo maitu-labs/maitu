@@ -2,8 +2,8 @@
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法）。
 import type { AIInsight, AIInsightFact } from '../../api/types'
 
-/** 诊断的 5 个小节（与后端 insight_stock.go 的 stockDiagSections 一致；结论单独显示）。 */
-export const DIAG_SECTIONS = ['估值位置', '财报与分红', '资金与筹码', '近期事件', '风险'] as const
+/** 诊断的 6 个小节（与后端 insight_stock.go 的 stockDiagSections 一致；结论单独显示）。 */
+export const DIAG_SECTIONS = ['估值位置', '财报与分红', '资金与筹码', 'K 线与结构', '近期事件', '风险'] as const
 
 export type DiagSection = { title: string; text: string | null; asOf: string }
 
@@ -21,7 +21,7 @@ export function sectionAsOf(facts: AIInsightFact[], title: string): string {
 }
 
 /**
- * 把诊断要点拆成 5 个小节：按“估值位置：”等前缀归位（兼容半角冒号与模型多写的空格）；
+ * 把诊断要点拆成 6 个小节：按“估值位置：”等前缀归位（兼容半角冒号与模型多写的空格）；
  * 模型漏写的小节 text 为 null（界面写“这一节没有写出来”），对不上任何小节的要点放进 extra。
  */
 export function diagSections(insight: Pick<AIInsight, 'points' | 'facts'>): { sections: DiagSection[]; extra: string[] } {

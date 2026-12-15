@@ -38,7 +38,8 @@ test('diag sections map points by prefix and date each section from its own fact
   assert.equal(sections[0].asOf, '2026-12-10') // 取本节事实里最新的日期
   assert.equal(sections[1].asOf, '2026-09-30')
   assert.equal(sections[2].asOf, '2026-12-10') // 带时刻的只取到日
-  assert.equal(sections[4].asOf, '')
+  assert.equal(sections[3].asOf, '') // K 线与结构：本例没有读盘事实
+  assert.equal(sections[5].asOf, '')
   assert.deepEqual(extra, [])
   assert.equal(sectionAsOf(facts, '风险'), '')
 })
@@ -46,7 +47,7 @@ test('diag sections map points by prefix and date each section from its own fact
 test('AI output with half-width colons, missing sections and stray points', () => {
   const { sections, extra } = diagSections(insight({ points: ['风险: 负债率不高[F3]', '估值位置 ：偏贵[F2]', '另外一条补充'] }))
   assert.equal(sections[0].text, '偏贵[F2]')
-  assert.equal(sections[4].text, '负债率不高[F3]')
+  assert.equal(sections[5].text, '负债率不高[F3]')
   assert.equal(sections[1].text, null)
   assert.deepEqual(extra, ['另外一条补充'])
   assert.equal(factShortLabel('估值位置｜PE(TTM)'), 'PE(TTM)')
@@ -71,7 +72,7 @@ test('trading session and refresh cadence for “今天发生了什么”', () =
 
 const render = (props) => ReactDOMServer.renderToStaticMarkup(React.createElement(StockDiagnosisView, { now: new Date('2026-12-11T15:30:00+08:00'), ...props }))
 
-test('rule-mode diagnosis shows five dated sections, the rule badge and a configure link', () => {
+test('rule-mode diagnosis shows six dated sections, the rule badge and a configure link', () => {
   const html = render({ insight: insight() })
   assert.match(html, /data-ux-block="stock-diag"/)
   assert.match(html, /data-insight-mode="rule"/)

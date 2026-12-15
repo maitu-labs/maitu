@@ -1,5 +1,5 @@
 // v4 P9：个股 AI 诊断（方案 7.3、8.4）。看盘头部“AI 诊断”按钮打开结构化卡片：一句话结论 + 估值位置、财报与分红、
-// 资金与筹码、近期事件、风险 5 节，每节注明数据日期；数字带 [F#] 引用，悬停看原值与来源。
+// 资金与筹码、K 线与结构、近期事件、风险 6 节，每节注明数据日期；数字带 [F#] 引用，悬停看原值与来源。
 // 服务端先组好个股事实包一次性交给模型；同一数据日缓存，再次打开直接读缓存（前端走 P1 共享查询缓存）；右上角“重新生成”计入当日额度。
 // 没配模型时是规则版（估值分位、财报增速、事件列表，不写结论句）。“在对话中追问”打开对话版体检（同一份事实包）。
 import { useState } from 'react'
@@ -117,7 +117,7 @@ function StockDiagnosisDialog({ code, name, onClose, onFollowUp }: { code: strin
   const [basisOpen, setBasisOpen] = useState(false)
   return (
     <Modal title={`${insight?.configured ? 'AI 诊断' : '个股诊断'} · ${[name, code].filter(Boolean).join(' ')}`} onClose={onClose} size="3xl" icon={<Stethoscope className="h-4 w-4 text-[var(--accent)]" aria-hidden />}
-      description="把估值、财报、资金筹码与近期事件放在一张卡里；每个数字都能悬停看原值与来源。不构成投资建议。">
+      description="把估值、财报、资金筹码、K 线结构与近期事件放在一张卡里；每个数字都能悬停看原值与来源。不构成投资建议。">
       <StockDiagnosisView insight={insight} error={error} busy={busy} basisOpen={basisOpen} onToggleBasis={() => setBasisOpen((v) => !v)}
         onRegenerate={() => void regenerate()} onRetry={() => void load()} onFollowUp={onFollowUp} />
     </Modal>
@@ -131,7 +131,7 @@ export function StockDiagnosisButton({ code, name, className = '' }: { code: str
   return (
     <>
       <button type="button" className={`btn inline-flex items-center gap-1 ${className}`} onClick={() => setOpen(true)}
-        title="估值位置、财报与分红、资金与筹码、近期事件、风险，一张卡看全；同一交易日再次打开直接读缓存">
+        title="估值位置、财报与分红、资金与筹码、K 线与结构、近期事件、风险，一张卡看全；同一交易日再次打开直接读缓存">
         <Stethoscope className="h-3.5 w-3.5" aria-hidden />个股诊断
       </button>
       {open && <StockDiagnosisDialog code={code} name={name} onClose={() => setOpen(false)}

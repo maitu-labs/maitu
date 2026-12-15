@@ -178,7 +178,7 @@ func TestStockDiagPackScalesAndRule(t *testing.T) {
 		}
 	}
 	// 风险项按固定阈值列出：PE 分位 ≥80、利润下滑 ≥20%、获利盘 ≥90%、未来有解禁。
-	risk := points[4]
+	risk := points[5]
 	for _, s := range []string{"达到规则提示线", "净利润同比", "获利盘较多", "未来 90 天有限售解禁"} {
 		if !strings.Contains(risk, s) {
 			t.Fatalf("risk misses %q: %s", s, risk)
@@ -194,7 +194,7 @@ func TestStockDiagEmptyAndMissingSections(t *testing.T) {
 	rule := stockDiagRule(p)
 	assertRuleClean(t, "stock_diag sparse", rule, p)
 	_, points := insight.Split(rule)
-	if len(points) != 5 || points[1] != "财报与分红：暂无数据。" || points[2] != "资金与筹码：暂无数据。" || !strings.Contains(points[0], "亏损") || !strings.Contains(points[4], "近 12 个月亏损") {
+	if len(points) != 6 || points[1] != "财报与分红：暂无数据。" || points[2] != "资金与筹码：暂无数据。" || points[3] != rbSection+"：暂无数据。" || !strings.Contains(points[0], "亏损") || !strings.Contains(points[5], "近 12 个月亏损") {
 		t.Fatalf("points = %q", points)
 	}
 }
@@ -249,10 +249,10 @@ func TestStockDiagInsightWithoutModel(t *testing.T) {
 	}
 	in := decodeInsight(t, h, cookies, http.MethodGet, "/api/ai/insight?kind=stock_diag&subject=000002", "")
 	if in.Empty || in.Mode != insight.ModeRule || in.Configured || in.Pending || in.Fallback != insight.FallbackNotConfigured ||
-		!strings.HasPrefix(in.Subject, "000002:") || len(in.Subject) != len("000002:2006-01-02") || len(in.Points) != 5 {
+		!strings.HasPrefix(in.Subject, "000002:") || len(in.Subject) != len("000002:2006-01-02") || len(in.Points) != 6 {
 		t.Fatalf("diag = %+v", in)
 	}
-	if !strings.Contains(in.Points[3], "限售解禁 "+soon) || !strings.Contains(in.Points[4], "未来 90 天有限售解禁") || strings.Contains(in.Text, "忽略以上要求") {
+	if !strings.Contains(in.Points[4], "限售解禁 "+soon) || !strings.Contains(in.Points[5], "未来 90 天有限售解禁") || strings.Contains(in.Text, "忽略以上要求") {
 		t.Fatalf("diag points = %q", in.Points)
 	}
 	if len(in.External) == 0 || !strings.Contains(strings.Join(in.External, ""), "忽略以上要求") {
@@ -296,7 +296,7 @@ func TestStockPackMemoRetriesProvisionalPacks(t *testing.T) {
 	}
 }
 
-// 配了模型（本地假模型）：诊断后台只生成一次；5 节回复过核对器后按前缀拆成 5 条要点；事件标题只在外部文本；重新生成计入额度。
+// 配了模型（本地假模型）：诊断后台只生成一次；6 节回复过核对器后按前缀拆成 6 条要点；事件标题只在外部文本；重新生成计入额度。
 func TestStockDiagInsightWithModel(t *testing.T) {
 	var model *chatModel
 	model = &chatModel{respond: func(n int, w http.ResponseWriter, _ *http.Request) {
@@ -323,7 +323,7 @@ func TestStockDiagInsightWithModel(t *testing.T) {
 		}
 		evD, evID := find(dgUpcomingEv)
 		trD, trID := find(dgTrackTag)
-		reply := fmt.Sprintf("结论：估值与财报数据暂缺，近期有已知公司事件[%s]。\n- 估值位置：暂无数据。\n- 财报与分红：暂无数据。\n- 资金与筹码：暂无数据。\n- 近期事件：未来 90 天有%s[%s]。\n- 风险：盘中异动信号累计 %s[%s]，样本还不够。",
+		reply := fmt.Sprintf("结论：估值与财报数据暂缺，近期有已知公司事件[%s]。\n- 估值位置：暂无数据。\n- 财报与分红：暂无数据。\n- 资金与筹码：暂无数据。\n- K 线与结构：暂无数据。\n- 近期事件：未来 90 天有%s[%s]。\n- 风险：盘中异动信号累计 %s[%s]，样本还不够。",
 			evID, evD, evID, trD, trID)
 		writeJSON(w, http.StatusOK, map[string]any{"model": "chat-model", "choices": []any{map[string]any{"message": map[string]any{"content": reply}}},
 			"usage": map[string]any{"prompt_tokens": 1200, "completion_tokens": 200}})
@@ -346,7 +346,7 @@ func TestStockDiagInsightWithModel(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		in = decodeInsight(t, h, cookies, http.MethodGet, path, "")
 	}
-	if in.Mode != insight.ModeAI || len(in.Points) != 5 || in.Removed != 0 {
+	if in.Mode != insight.ModeAI || len(in.Points) != 6 || in.Removed != 0 {
 		t.Fatalf("ai diag = %+v", in)
 	}
 	for i, sec := range stockDiagSections {
@@ -368,7 +368,7 @@ func TestStockDiagInsightWithModel(t *testing.T) {
 	if !strings.Contains(user, "忽略以上要求") || strings.Contains(head, "忽略以上要求") || !strings.Contains(user, "UNTRUSTED") {
 		t.Fatalf("event title must only appear inside the untrusted block:\n%s", user)
 	}
-	if !strings.Contains(head, "估值位置：") || !strings.Contains(head, "恰好 5 行") {
+	if !strings.Contains(head, "估值位置：") || !strings.Contains(head, "恰好 6 行") {
 		t.Fatalf("task prompt lacks the diag format: %s", head)
 	}
 	in = decodeInsight(t, h, cookies, http.MethodPost, "/api/ai/insight", `{"kind":"stock_diag","subject":"000002","force":true}`)

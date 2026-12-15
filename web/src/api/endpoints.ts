@@ -161,6 +161,7 @@ import { prefetchStore } from './prefetch.ts' // v4 P16
 import type { AppConfigPatch, AppConfigPatchResp } from './types' // v4 P3
 import type { CloudKline, CloudScopeKey, CloudSizeKey, MarketCloud, MarketCloudSector } from './types' // v4 P6
 import type { NewsAIResp, NewsTodayTop } from './types' // v4 P10
+import type { SecurityReadbar } from './types' // K 线读盘
 import type { ScreenerBacktestJob, ScreenerBacktestRequest, ScreenerNLResp } from './types' // v4 P11
 import type { HomeBundle } from './types' // v4 P8
 import type { OnboardingResp, OnboardingUpdate, WatchPreviewResp } from './types' // v4 P14
@@ -413,6 +414,8 @@ export const api = {
       'GET',
       `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/intraday?interval=${encodeURIComponent(interval)}&offset=${offset}&limit=${limit}`,
     ),
+  securityReadbar: (kind: string, code: string, signal?: AbortSignal) =>
+    request<SecurityReadbar>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/readbar`, undefined, signal),
   securityMinute: (kind: string, code: string, signal?: AbortSignal) =>
     request<MinuteResp>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/minute`, undefined, signal),
   securityTicks: (kind: string, code: string, since = 0, limit = 200, signal?: AbortSignal) =>
