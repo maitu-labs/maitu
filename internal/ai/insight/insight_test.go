@@ -351,6 +351,10 @@ func TestSplitHeadlineAndPoints(t *testing.T) {
 	if h != "涨多跌少。" || strings.Join(p, "|") != "第一条|第二条|第三条" {
 		t.Fatalf("split = %q %q", h, p)
 	}
+	_, many := Split("结论：x\n- 1\n- 2\n- 3\n- 4\n- 5\n- 6\n- 7\n- 8\n- 9")
+	if len(many) != maxPoints || many[5] != "6" {
+		t.Fatalf("split keeps up to %d points: %q", maxPoints, many)
+	}
 	if got := normalizeOutput("### **结论：** 涨[F1]\r\n\n- **要点**"); got != "结论： 涨[F1]\n- 要点" {
 		t.Fatalf("normalize = %q", got)
 	}
