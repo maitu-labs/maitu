@@ -459,6 +459,9 @@ func normalizeOutput(text string) string {
 	return strings.Join(lines, "\n")
 }
 
+// maxPoints 是一段解读最多保留的要点数（个股诊断 6 节、交易计划 8 节）。
+const maxPoints = 8
+
 // Split 把“结论：…\n- …”拆成结论与要点（规则版与 AI 版共用）。
 func Split(text string) (string, []string) {
 	headline := ""
@@ -472,7 +475,7 @@ func Split(text string) (string, []string) {
 			headline = strings.TrimSpace(headlinePrefix.ReplaceAllString(line, ""))
 			continue
 		}
-		if p := strings.TrimSpace(pointPrefix.ReplaceAllString(line, "")); p != "" && len(points) < 5 {
+		if p := strings.TrimSpace(pointPrefix.ReplaceAllString(line, "")); p != "" && len(points) < maxPoints {
 			points = append(points, p)
 		}
 	}
