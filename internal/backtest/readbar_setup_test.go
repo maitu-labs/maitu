@@ -103,6 +103,26 @@ func TestSetupTimeoutLimitsAndCosts(t *testing.T) {
 	}
 }
 
+// 同一只股票上一笔没离场时，新的上穿忽略；离场后再上穿可以重新入场。
+func TestSetupIgnoresSignalsWhileOpen(t *testing.T) {
+	flat := [][4]float64{}
+	for i := 0; i < 50; i++ {
+		flat = append(flat, [4]float64{10, 10.3, 9.9, 10.1})
+	}
+	bars, pts := setupFixture(flat)
+	// 第 5 根再上穿一次（持仓中，忽略）；第 25 根（第一笔第 22 根超时离场之后）再上穿一次（入场）。
+	pts[4].Score.Total, pts[5].Score.Total = 60, 75
+	pts[24].Score.Total, pts[25].Score.Total = 60, 75
+	res := SimulateSetups("600000", bars, pts, SetupOptions{MaxHold: 3, Commission: -1, Slippage: -1, RandomP: -1, NoStampTax: true}, nil)
+	if len(res.Trades) != 3 {
+		t.Fatalf("MaxHold 3：第 1、5 根各一笔不重叠，第 25 根一笔，trades = %+v", res.Trades)
+	}
+	res = SimulateSetups("600000", bars, pts, SetupOptions{MaxHold: 20, Commission: -1, Slippage: -1, RandomP: -1, NoStampTax: true}, nil)
+	if len(res.Trades) != 2 || res.Trades[1].Signal != bars[25].Date {
+		t.Fatalf("持仓中的上穿应忽略：%+v", res.Trades)
+	}
+}
+
 func TestSetupFiltersAndRandomBaseline(t *testing.T) {
 	flat := [][4]float64{}
 	for i := 0; i < 25; i++ {
@@ -136,6 +156,11 @@ func TestSummarizeAndWelch(t *testing.T) {
 	s := SummarizeSetups(trades)
 	if s.Trades != 3 || math.Abs(s.AvgR) > 1e-9 || math.Abs(s.WinRate-100.0/3) > 1e-9 || s.ProfitFactor != 1 || s.MaxDDR != 1 || s.MedianR != -1 || s.AvgHold != 2 {
 		t.Fatalf("stats = %+v", s)
+	}
+	// 月度等权组合：1 月三笔平均 0%，2 月一笔 +10%，3 月一笔 −20%：净值 1 → 1.1 → 0.88，最大回撤 20%。
+	port := SummarizeSetups([]SetupTrade{{RetPct: 6, Exit: "2024-01-03"}, {RetPct: -3, Exit: "2024-01-02"}, {RetPct: -3, Exit: "2024-01-04"}, {RetPct: 10, Exit: "2024-02-05"}, {RetPct: -20, Exit: "2024-03-05"}})
+	if math.Abs(port.PortMaxDD-20) > 1e-9 || port.PortCAGR >= 0 {
+		t.Fatalf("monthly portfolio = %+v", port)
 	}
 	if SummarizeSetups(nil).Trades != 0 {
 		t.Fatal("empty")

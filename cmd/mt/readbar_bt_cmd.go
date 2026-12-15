@@ -19,6 +19,7 @@ import (
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/indicator/readbar"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
@@ -167,15 +168,33 @@ feed:
 		return ctx.Err()
 	}
 
-	idx, _, err := a.store.IndexBars(ctx, "000300", first, last)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "沪深 300 日线读取失败：%v\n", err)
-	}
-	dates, closes := make([]string, 0, len(idx)), make([]float64, 0, len(idx))
-	for _, b := range idx {
-		if b.Close > 0 {
-			dates, closes = append(dates, b.Date), append(closes, b.Close)
+	// 沪深 300 收盘：与信号战绩同源（温度计指标库，按数据源路由），没有时退回本地指数日线。
+	var dates []string
+	var closes []float64
+	if cov, err := a.store.Coverage(ctx); err == nil {
+		var route []string
+		if a.hub != nil {
+			route = a.hub.Snapshot().Route(ds.CNHS300Close)
 		}
+		if pts, _, err := job.LoadMetricRange(ctx, a.store, ds.CNHS300Close, route, cov, first, last); err == nil {
+			for _, p := range pts {
+				if p.Value > 0 {
+					dates, closes = append(dates, p.Date), append(closes, p.Value)
+				}
+			}
+		}
+	}
+	if len(dates) == 0 {
+		if idx, _, err := a.store.IndexBars(ctx, "000300", first, last); err == nil {
+			for _, b := range idx {
+				if b.Close > 0 {
+					dates, closes = append(dates, b.Date), append(closes, b.Close)
+				}
+			}
+		}
+	}
+	if len(dates) == 0 {
+		fmt.Fprintln(os.Stderr, "没有读到沪深 300 收盘，基准对照为空")
 	}
 	list2 := make([]backtest.SetupVariant, 0, len(variants))
 	for _, e := range exitList {

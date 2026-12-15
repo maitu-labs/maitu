@@ -13,6 +13,8 @@ package backtest
 //     其余在目标 2 / 止损 / 持有满 MaxHold 根后收盘离场；也可全部在目标 1 或目标 2 离场（敏感性检查）。
 //   - 费用：买卖各收佣金（默认万 2.5）与滑点（默认万 5），卖出收印花税（2008-04-24 前 0.3%，此后 0.1%，2023-08-28 起 0.05%）。
 //   - 随机入场基线：在同一批股票、同样的行情状态过滤下按固定概率随机抽日子，用同一套入场与离场规则。
+//   - 同一只股票上一笔还没离场时，新的设置忽略（参考规格“与仍开着的跟踪单同向的设置会被忽略，一波行情只出一次信号”）；
+//     离场当天收盘出现的设置可以重新入场。随机入场每笔独立，不做这个过滤。
 //   - 期末还没离场（数据不够 MaxHold 根）的交易不计入统计。
 
 import (
@@ -127,6 +129,7 @@ func SimulateSetups(code string, bars []readbar.Bar, pts []readbar.Point, opt Se
 	o := opt.norm()
 	res := SetupSimResult{LimitBlocked: map[int]int{}}
 	n := min(len(bars), len(pts))
+	busy := map[int]int{} // 阈值 → 上一笔离场的 K 线下标（还没离场为 n）
 	for i := 1; i < n; i++ {
 		cur, prev := pts[i].Score, pts[i-1].Score
 		if cur.Complete {
@@ -139,12 +142,15 @@ func SimulateSetups(code string, bars []readbar.Bar, pts []readbar.Point, opt Se
 			continue
 		}
 		for _, th := range o.Thresholds {
-			if !prev.Complete || cur.Total < th || prev.Total >= th {
+			if !prev.Complete || cur.Total < th || prev.Total >= th || i < busy[th] {
 				continue
 			}
-			tr, blocked, ok := simulateOne(code, bars, pts, i, o)
+			tr, exitIdx, blocked, ok := simulateOne(code, bars, pts, i, o)
 			if blocked {
 				res.LimitBlocked[th]++
+			}
+			if exitIdx > 0 {
+				busy[th] = exitIdx
 			}
 			if ok {
 				tr.Threshold = th
@@ -152,7 +158,7 @@ func SimulateSetups(code string, bars []readbar.Bar, pts []readbar.Point, opt Se
 			}
 		}
 		if rng != nil && o.RandomP > 0 && rng.Float64() < o.RandomP {
-			if tr, _, ok := simulateOne(code, bars, pts, i, o); ok {
+			if tr, _, _, ok := simulateOne(code, bars, pts, i, o); ok {
 				tr.Random = true
 				res.Random = append(res.Random, tr)
 			}
@@ -170,25 +176,27 @@ func dayGap(a, b string) int {
 	return int(tb.Sub(ta).Hours() / 24)
 }
 
-// simulateOne 模拟第 i 根收盘发出信号的一笔交易。返回交易、是否因涨停买不进、是否形成了一笔已完成的交易。
-func simulateOne(code string, bars []readbar.Bar, pts []readbar.Point, i int, o SetupOptions) (SetupTrade, bool, bool) {
+// simulateOne 模拟第 i 根收盘发出信号的一笔交易。返回交易、离场 K 线下标（入场了但期末还没离场为 len(bars)，
+// 没有入场为 0）、是否因涨停买不进、是否形成了一笔已完成的交易。
+func simulateOne(code string, bars []readbar.Bar, pts []readbar.Point, i int, o SetupOptions) (SetupTrade, int, bool, bool) {
 	tr := SetupTrade{Code: code, Signal: bars[i].Date, Regime: pts[i].Regime, Score: pts[i].Score.Total}
 	j := i + 1
 	if j >= len(bars) || pts[i].Ind.ATR == nil {
-		return tr, false, false
+		return tr, 0, false, false
 	}
 	eb := bars[j]
 	if !(eb.Open > 0 && eb.High > 0 && eb.Low > 0) || dayGap(bars[i].Date, eb.Date) > 10 {
-		return tr, false, false
+		return tr, 0, false, false
 	}
 	if eb.OpenLimitUp {
-		return tr, true, false
+		return tr, 0, true, false
 	}
 	entry := eb.Open * (1 + o.Slippage)
 	r := o.ATRMult * *pts[i].Ind.ATR
 	if !(r > 0) || r >= entry {
-		return tr, false, false
+		return tr, 0, false, false
 	}
+	exitIdx := len(bars)
 	stop, t1, t2 := entry-r, entry+o.T1R*r, entry+o.T2R*r
 	tr.Entry, tr.EntryPx, tr.RiskPct = eb.Date, entry, r/entry*100
 	remaining := 1.0
@@ -222,7 +230,7 @@ func simulateOne(code string, bars []readbar.Bar, pts []readbar.Point, i int, o 
 			if hitT1 {
 				tr.Outcome = "t1_stop"
 			}
-			tr.Exit = b.Date
+			tr.Exit, exitIdx = b.Date, k
 			break
 		}
 		if o.Exit != SetupExitT2 && !hitT1 && hi >= t1 {
@@ -233,13 +241,13 @@ func simulateOne(code string, bars []readbar.Bar, pts []readbar.Point, i int, o 
 			sell(frac, math.Max(op, t1), b.Date)
 			hitT1 = true
 			if remaining <= 1e-9 {
-				tr.Outcome, tr.Exit = "t1", b.Date
+				tr.Outcome, tr.Exit, exitIdx = "t1", b.Date, k
 				break
 			}
 		}
 		if hi >= t2 && remaining > 1e-9 && (o.Exit != SetupExitT1) {
 			sell(remaining, math.Max(op, t2), b.Date)
-			tr.Outcome, tr.Exit = "t2", b.Date
+			tr.Outcome, tr.Exit, exitIdx = "t2", b.Date, k
 			if hitT1 {
 				tr.Outcome = "t1_t2"
 			}
@@ -247,7 +255,7 @@ func simulateOne(code string, bars []readbar.Bar, pts []readbar.Point, i int, o 
 		}
 		if k-j >= o.MaxHold {
 			sell(remaining, cl, b.Date)
-			tr.Outcome, tr.Exit = "timeout", b.Date
+			tr.Outcome, tr.Exit, exitIdx = "timeout", b.Date, k
 			if hitT1 {
 				tr.Outcome = "t1_timeout"
 			}
@@ -255,12 +263,12 @@ func simulateOne(code string, bars []readbar.Bar, pts []readbar.Point, i int, o 
 		}
 	}
 	if tr.Exit == "" {
-		return tr, false, false // 期末还没离场
+		return tr, exitIdx, false, false // 期末还没离场
 	}
 	cost := entry * (1 + o.Commission)
 	tr.RetPct = ((proceeds-fees)/cost - 1) * 100
 	tr.RetR = tr.RetPct / tr.RiskPct
-	return tr, false, true
+	return tr, exitIdx, false, true
 }
 
 // SetupStats 是一组交易的统计。
@@ -276,6 +284,9 @@ type SetupStats struct {
 	MaxDDR       float64 `json:"maxDDR"` // 按离场日顺序累加 R 的最大回撤（R）
 	ProfitFactor float64 `json:"profitFactor"`
 	AvgHold      float64 `json:"avgHold"`
+	// 月度等权组合：每个离场月份取当月全部交易的平均收益复利，近似“每个信号等额参与、满仓滚动”的组合。
+	PortCAGR  float64 `json:"portCagr"`  // 年化，%
+	PortMaxDD float64 `json:"portMaxDD"` // 最大回撤，%
 }
 
 // SummarizeSetups 统计一组交易。
@@ -321,7 +332,42 @@ func SummarizeSetups(trades []SetupTrade) SetupStats {
 		peak = math.Max(peak, cum)
 		s.MaxDDR = math.Max(s.MaxDDR, peak-cum)
 	}
+	s.PortCAGR, s.PortMaxDD = monthlyPortfolio(sorted)
 	return s
+}
+
+// monthlyPortfolio 按离场月份等权复利（sorted 已按离场日升序）。没有交易的月份视为空仓。
+func monthlyPortfolio(sorted []SetupTrade) (cagr, maxDD float64) {
+	if len(sorted) == 0 || len(sorted[0].Exit) < 7 {
+		return 0, 0
+	}
+	equity, peak := 1.0, 1.0
+	month, sum, cnt := "", 0.0, 0
+	flush := func() {
+		if cnt > 0 {
+			equity *= 1 + sum/float64(cnt)/100
+			peak = math.Max(peak, equity)
+			maxDD = math.Max(maxDD, 1-equity/peak)
+		}
+	}
+	for _, t := range sorted {
+		if m := t.Exit[:7]; m != month {
+			flush()
+			month, sum, cnt = m, 0, 0
+		}
+		sum += t.RetPct
+		cnt++
+	}
+	flush()
+	first, err1 := time.Parse("2006-01", sorted[0].Exit[:7])
+	last, err2 := time.Parse("2006-01", sorted[len(sorted)-1].Exit[:7])
+	if err1 == nil && err2 == nil {
+		years := (last.Sub(first).Hours()/24 + 30) / 365.25
+		if years > 0 && equity > 0 {
+			cagr = (math.Pow(equity, 1/years) - 1) * 100
+		}
+	}
+	return cagr, maxDD * 100
 }
 
 func setupMedian(xs []float64) float64 {

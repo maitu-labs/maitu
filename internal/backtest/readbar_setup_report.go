@@ -266,10 +266,10 @@ func (r SetupReport) Markdown() string {
 	var b strings.Builder
 	row := func(g SetupGroup) string {
 		s := g.Stats
-		return fmt.Sprintf("| %s | %d | %.1f%% | %+.3f | %+.2f%% | %+.2f%% | %.1f | %.2f | %d | %+.3f | %.2f | %+.2f%% |\n",
-			g.Name, s.Trades, s.WinRate, s.AvgR, s.AvgPct, s.MedianPct, s.MaxDDR, s.ProfitFactor, g.Random.Trades, g.Random.AvgR, g.TVsRandom, g.AvgExcessPct)
+		return fmt.Sprintf("| %s | %d | %.1f%% | %+.3f | %+.2f%% | %+.2f%% | %.2f | %+.1f%% / %.1f%% | %d | %+.3f | %+.2f%% | %.2f | %+.2f%% |\n",
+			g.Name, s.Trades, s.WinRate, s.AvgR, s.AvgPct, s.MedianPct, s.ProfitFactor, s.PortCAGR, s.PortMaxDD, g.Random.Trades, g.Random.AvgR, g.Random.AvgPct, g.TVsRandom, g.AvgExcessPct)
 	}
-	head := "| 分组 | 交易数 | 胜率 | 平均 R | 平均收益 | 收益中位数 | 最大回撤（R） | 盈亏比 | 随机笔数 | 随机平均 R | t（对随机） | 相对沪深300 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+	head := "| 分组 | 交易数 | 胜率 | 平均 R | 平均收益 | 收益中位数 | 盈亏比 | 月度等权组合 年化 / 最大回撤 | 随机笔数 | 随机平均 R | 随机平均收益 | t（对随机） | 相对沪深300 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
 	fmt.Fprintf(&b, "数据：%d 只 A 股（含已退市），%s 至 %s；样本外从 %s 开始。主方案：阈值 %d，离场方式 %s。\n\n", r.Stocks, r.From, r.To, r.Cutoff, r.Main.Threshold, r.Main.Exit)
 	b.WriteString("### 主方案\n\n" + head)
 	for _, g := range []SetupGroup{r.Overall, r.InSample, r.OutSample} {
