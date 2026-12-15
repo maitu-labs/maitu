@@ -355,3 +355,35 @@ func TestSplitHeadlineAndPoints(t *testing.T) {
 		t.Fatalf("normalize = %q", got)
 	}
 }
+
+// Kind.Validate：数字核对通过但越界的 AI 输出整段作废，退回规则版并写明原因；通过时照常是 AI 版。
+func TestValidateRejectsOutOfBoundsOutput(t *testing.T) {
+	model := &fakeModel{configured: true, reply: goodReply}
+	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	d := &demo{up: 3120}
+	k := d.kind(0)
+	k.Validate = func(_ *facts.Pack, text string) string {
+		if strings.Contains(text, "外部消息") {
+			return "AI 结论越界，已改用规则摘要"
+		}
+		return ""
+	}
+	svc := New(st, model)
+	if err := svc.Register(k); err != nil {
+		t.Fatal(err)
+	}
+	in, err := svc.Generate(t.Context(), "demo", "cn", false)
+	if err != nil || in.Mode != ModeRule || in.Fallback != "AI 结论越界，已改用规则摘要" {
+		t.Fatalf("validate reject = %+v %v", in, err)
+	}
+	model.mu.Lock()
+	model.reply = "结论：上涨 3,120 家[F1]，成交 1.71 万亿元[F3]。\n- 上证指数 +2.09%[F2]。"
+	model.mu.Unlock()
+	if in, err := svc.Generate(t.Context(), "demo", "cn", true); err != nil || in.Mode != ModeAI {
+		t.Fatalf("validate pass = %+v %v", in, err)
+	}
+}
