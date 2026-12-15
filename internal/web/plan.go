@@ -69,10 +69,10 @@ var planBlockText = map[string]string{
 	"limit_up_board":    "最近一根是一字涨停，按收盘价买不进",
 	"score_incomplete":  "五因子评分有缺项（暖机不足或缺开高低、成交量）",
 	"below_threshold":   "五因子分数还没到阈值",
-	"not_fresh_cross":   "分数已在阈值上方，但不是当天上穿；回测验证的是上穿当天入场",
+	"not_fresh_cross":   "分数已在阈值上方，但不是当天上穿",
 	"structure_bearish": "摆动高点、低点同步降低，结构没有配合",
 	"score_unverified":  "评分尚未经回测验证，仅作描述",
-	"score_failed":      "评分未通过回测，仅作描述",
+	"score_failed":      "评分未通过回测，仅作描述，不作为买入信号",
 }
 
 // planDecision 是规则结论（接口与事实包共用）。
@@ -124,6 +124,14 @@ func decidePlan(rb *stockReadbar, status string) planDecision {
 	}
 	if len(d.Blocks) > 0 {
 		d.Decision = planSkip
+		return finish()
+	}
+	if status == scoreStatusFailed {
+		// 评分没通过回测：分数上穿与否不再是买入条件，不写“还没到阈值 / 等上穿”这类像待触发信号的话。
+		d.Blocks = append(d.Blocks, "score_failed")
+		if rb.Risk == nil || r.Regime == "" {
+			d.Blocks = append(d.Blocks, "no_data")
+		}
 		return finish()
 	}
 	switch {
@@ -399,6 +407,11 @@ func stockPlanRule(p *facts.Pack) string {
 
 	next := ""
 	switch {
+	case strings.Contains(missing.Text, "未通过回测"):
+		next = "评分不作为买入信号；价位与仓位只供你自己下单时参考，先看下一根日 K 能否守住参考入场价"
+		if okE {
+			next += " " + yuan(entry)
+		}
 	case strings.Contains(missing.Text, "高波动"):
 		next = "等波动回落、行情不再是高波动后再看"
 	case strings.Contains(missing.Text, "下降趋势"):

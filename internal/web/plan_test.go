@@ -40,6 +40,14 @@ func TestDecidePlan(t *testing.T) {
 	if d := decidePlan(setup, scoreStatusFailed); d.Decision != planWait || d.Blocks[0] != "score_failed" || !strings.Contains(d.Missing[0], "未通过回测") {
 		t.Fatalf("评分未通过：%+v", d)
 	}
+	// 评分未通过时不再把“没到阈值 / 不是当天上穿”写成待触发条件。
+	if d := decidePlan(planFixture(55, true, false, readbar.RegimeRange, 20, 15, 10, 0, 10), scoreStatusFailed); len(d.Blocks) != 1 || d.Blocks[0] != "score_failed" {
+		t.Fatalf("未通过时只写未通过：%+v", d)
+	}
+	// 高波动等放弃条件照常。
+	if d := decidePlan(planFixture(85, true, true, readbar.RegimeHighVol, 20, 20, 20, 15, 10), scoreStatusFailed); d.Decision != planSkip {
+		t.Fatalf("未通过 + 高波动仍是放弃：%+v", d)
+	}
 	if d := decidePlan(setup, scoreStatusPassed); d.Decision != planLong || d.Label != "可买" || len(d.Blocks) != 0 {
 		t.Fatalf("达标且当天上穿应为可买：%+v", d)
 	}
@@ -115,6 +123,9 @@ func TestStockPlanRuleOnRealSeries(t *testing.T) {
 		}
 		if status == scoreStatusPending && !strings.Contains(rule, "评分尚未经回测验证") {
 			t.Fatalf("pending 应写明尚未验证：\n%s", rule)
+		}
+		if status == scoreStatusFailed && (!strings.Contains(rule, "未通过回测") || strings.Contains(rule, "上穿阈值")) {
+			t.Fatalf("failed 应写明未通过、不写等上穿：\n%s", rule)
 		}
 	}
 	// 止损跌破跌停价、目标超出涨停价时写涨跌停提示。
