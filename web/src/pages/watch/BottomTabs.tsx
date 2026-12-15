@@ -1,4 +1,4 @@
-// V10 中部底部页签：概况 / 财务 / 估值 / 今日事件 / 资讯公告 / 资金流 / 筹码 / 研报与互动 / 我的笔记 / 信号战绩。
+// V10 中部底部页签：概况 / K 线读盘 / 财务 / 估值 / 今日事件 / 资讯公告 / 资金流 / 筹码 / 研报与互动 / 我的笔记 / 信号战绩。
 // 每个页签第一行是结论；只在打开时请求；没有数据时写“缺什么 · 怎么补”，不用 0 或“—”占位。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type CalendarEvent, type NewsItem, type PriceAlertLog, type SecuritySeries, type StockFundamentals, type TdxCapitalFlow, type TrackRecord } from '../../api'
@@ -12,17 +12,18 @@ import { eventSourceLabel } from '../../eventCalendarView'
 import { HelpTip } from '../../ui/HelpTip'
 import { liveText } from '../../ui/trackRecordModel'
 import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
+import { ReadbarTab } from './tabs/ReadbarTab'
 import type { Fill } from './ChartPanel'
 import { priceDigits } from './watchModel'
 import type { echarts } from '../../echarts'
 
-export type BottomKey = 'overview' | 'finance' | 'valuation' | 'events' | 'news' | 'flow' | 'chips' | 'research' | 'notes' | 'track'
+export type BottomKey = 'overview' | 'readbar' | 'finance' | 'valuation' | 'events' | 'news' | 'flow' | 'chips' | 'research' | 'notes' | 'track'
 
 /** 页签的帮助键（help/watch.ts）。 */
 export const tabHelpKey = (key: BottomKey): string => `watch-tab-${key}`
 
-const TABS: { key: BottomKey; label: string; stockOnly?: boolean }[] = [
-  { key: 'overview', label: '概况' }, { key: 'finance', label: '财务', stockOnly: true }, { key: 'valuation', label: '估值' },
+const TABS: { key: BottomKey; label: string; stockOnly?: boolean; fundOrStock?: boolean }[] = [
+  { key: 'overview', label: '概况' }, { key: 'readbar', label: 'K 线读盘', fundOrStock: true }, { key: 'finance', label: '财务', stockOnly: true }, { key: 'valuation', label: '估值' },
   { key: 'events', label: '今日事件' }, { key: 'news', label: '资讯公告' }, { key: 'flow', label: '资金流', stockOnly: true },
   { key: 'chips', label: '筹码', stockOnly: true }, { key: 'research', label: '研报与互动', stockOnly: true }, { key: 'notes', label: '我的笔记' },
   { key: 'track', label: '信号战绩' },
@@ -283,7 +284,7 @@ export function BottomTabs(props: {
 }) {
   const { sec, tab } = props
   const isStock = sec.kind === 'stock'
-  const tabs = TABS.filter((t) => !t.stockOnly || isStock)
+  const tabs = TABS.filter((t) => (!t.stockOnly || isStock) && (!t.fundOrStock || isStock || sec.kind === 'fund'))
   const active = tabs.some((t) => t.key === tab) ? tab : 'overview'
   const { events, alerts } = useEvents(sec)
   const today = shanghaiToday()
@@ -291,6 +292,7 @@ export function BottomTabs(props: {
   const counts: Partial<Record<BottomKey, number>> = { events: eventCount || undefined, news: props.news.length || undefined }
   let body: React.ReactNode
   switch (active) {
+    case 'readbar': body = <ReadbarTab kind={sec.kind} code={sec.code} />; break
     case 'finance': body = <FinanceTab code={sec.code} />; break
     case 'valuation': body = <ValuationTab model={props.valuation} setValTab={props.setValTab} valWin={props.valWin} setValWin={props.setValWin} follow={props.follow} setFollow={props.setFollow} onChartReady={props.onValuationChart} />; break
     case 'events': body = <EventsTab events={events} alerts={alerts} />; break

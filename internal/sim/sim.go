@@ -325,6 +325,9 @@ func round(x float64, digits int) float64 {
 	return math.Round(x*f) / f
 }
 
+// PriceLimitRate 返回证券当日涨跌幅限制（0.1 / 0.2 / 0.3 / 0.05），看盘读盘与风险地图用它标涨跌停。
+func PriceLimitRate(code, name string) float64 { return priceLimitRate(code, name) }
+
 func priceLimitRate(code, name string) float64 {
 	name = strings.TrimSpace(strings.ToUpper(name))
 	// 板块幅度优先于简称中的 ST，创业板、科创板和北交所的 ST 仍按板块规则。
