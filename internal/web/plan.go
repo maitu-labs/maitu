@@ -34,8 +34,9 @@ const (
 	scoreStatusPassed  = "passed"
 )
 
-// readbarScoreStatus 是当前状态；回测结论见 docs/ux-review 下的报告。
-const readbarScoreStatus = scoreStatusPending
+// readbarScoreStatus 是当前状态：2026-12-15 全历史回测未达标（样本外翻负、按月配对不如随机入场），
+// 见 docs/ux-review/2026-12-15-astra-readbar.md。分数只作描述，结论不出“可买”。
+const readbarScoreStatus = scoreStatusFailed
 
 // readbarThreshold 是“分数上穿阈值”的阈值（与 readbar 默认一致）。
 const readbarThreshold = 70
