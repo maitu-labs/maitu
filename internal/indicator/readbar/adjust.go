@@ -38,6 +38,11 @@ func RepairOHLC(o, h, l, c, qfqClose float64) (float64, float64, float64, bool) 
 // 开高低按当日复权系数同比例换算，成交量反向换算（送转后的股数和之前可比）。
 // limitRate 是板块涨跌幅（0.1 / 0.2 / 0.3 / 0.05，≤0 不判断涨跌停），digits 是价格小数位（股票 2、场内基金 3）。
 func Adjust(days []RawDay, limitRate float64, digits int) []Bar {
+	return AdjustWith(days, func(string) float64 { return limitRate }, digits)
+}
+
+// AdjustWith 同 Adjust，但涨跌幅按日期给出（例如创业板 2020-08-24 前是 10%）；rate 返回 ≤0 时当天不判断涨跌停。
+func AdjustWith(days []RawDay, rate func(date string) float64, digits int) []Bar {
 	n := len(days)
 	out := make([]Bar, 0, n)
 	if n == 0 {
@@ -76,7 +81,7 @@ func Adjust(days []RawDay, limitRate float64, digits int) []Bar {
 		if d.Volume > 0 {
 			b.Volume = d.Volume / f
 		}
-		if limitRate > 0 && i > 0 && days[i-1].Close > 0 {
+		if limitRate := rate(d.Date); limitRate > 0 && i > 0 && days[i-1].Close > 0 {
 			up, down := LimitPrices(days[i-1].Close, d.Mult, limitRate, digits)
 			scale := math.Pow10(digits)
 			cu := math.Round(d.Close * scale)

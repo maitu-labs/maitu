@@ -34,7 +34,8 @@ func cmdReadbarBacktest(args []string) error {
 	thresholds := fs.String("thresholds", "65,70,75", "阈值列表（小范围稳健性检查），主方案取 70")
 	exits := fs.String("exits", "split,t1,t2", "离场方式列表：split（一半目标 1、其余目标 2）、t1、t2")
 	maxHold := fs.Int("maxhold", 20, "最多持有根数，到期收盘离场")
-	randomP := fs.Float64("random-p", 0.004, "随机入场基线的抽样概率")
+	randomP := fs.Float64("random-p", 0.02, "随机入场基线的抽样概率")
+	skipOpen := fs.Bool("skip-open", false, "同一只股票上一笔没离场时忽略新的设置（默认每次上穿都算，与看盘页口径一致）")
 	workers := fs.Int("workers", runtime.NumCPU(), "并发股票数")
 	limit := fs.Int("limit", 0, "只跑前 N 只（调试用，0 为全部）")
 	a, err := setup(fs, args)
@@ -95,7 +96,7 @@ func cmdReadbarBacktest(args []string) error {
 		}
 	}
 	first, last := "", ""
-	done, failed := 0, 0
+	done, failed, used := 0, 0, 0
 	start := time.Now()
 	jobs := make(chan string)
 	var wg sync.WaitGroup
@@ -121,7 +122,7 @@ func cmdReadbarBacktest(args []string) error {
 				local := map[key]backtest.SetupSimResult{}
 				for _, e := range exitList {
 					// 同一离场方式下各阈值共用一次模拟；随机基线每个离场方式用同一个种子，抽到的日子相同。
-					res := backtest.SimulateSetups(code, bars, pts, backtest.SetupOptions{Thresholds: ths, Exit: e, MaxHold: *maxHold, RandomP: *randomP}, rand.New(rand.NewSource(seed)))
+					res := backtest.SimulateSetups(code, bars, pts, backtest.SetupOptions{Thresholds: ths, Exit: e, MaxHold: *maxHold, RandomP: *randomP, SkipWhileOpen: *skipOpen}, rand.New(rand.NewSource(seed)))
 					for _, th := range ths {
 						local[key{th, e}] = res
 					}
@@ -147,6 +148,7 @@ func cmdReadbarBacktest(args []string) error {
 					break
 				}
 				done++
+				used++
 				if done%500 == 0 {
 					fmt.Fprintf(os.Stderr, "已完成 %d / %d 只，用时 %v\n", done, len(codes), time.Since(start).Round(time.Second))
 				}
@@ -203,7 +205,8 @@ feed:
 		}
 	}
 	main := backtest.SetupVariantID{Threshold: 70, Exit: backtest.SetupExitSplit}
-	report := backtest.BuildSetupReport(list2, main, done-failed, first, last, dates, closes, time.Now())
+	report := backtest.BuildSetupReport(list2, main, used, first, last, dates, closes, time.Now())
+	report.SkipWhileOpen = *skipOpen
 	raw, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
@@ -247,5 +250,5 @@ func loadBacktestBars(ctx context.Context, st *store.Store, code, name string) (
 		}
 		days = append(days, d)
 	}
-	return readbar.Adjust(days, sim.PriceLimitRate(code, name), 2), nil
+	return readbar.AdjustWith(days, func(date string) float64 { return sim.PriceLimitRateOn(code, name, date) }, 2), nil
 }

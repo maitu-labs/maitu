@@ -13,8 +13,8 @@ package backtest
 //     其余在目标 2 / 止损 / 持有满 MaxHold 根后收盘离场；也可全部在目标 1 或目标 2 离场（敏感性检查）。
 //   - 费用：买卖各收佣金（默认万 2.5）与滑点（默认万 5），卖出收印花税（2008-04-24 前 0.3%，此后 0.1%，2023-08-28 起 0.05%）。
 //   - 随机入场基线：在同一批股票、同样的行情状态过滤下按固定概率随机抽日子，用同一套入场与离场规则。
-//   - 同一只股票上一笔还没离场时，新的设置忽略（参考规格“与仍开着的跟踪单同向的设置会被忽略，一波行情只出一次信号”）；
-//     离场当天收盘出现的设置可以重新入场。随机入场每笔独立，不做这个过滤。
+//   - 默认每次上穿都算一笔（与看盘页 readbar.Series 的 Setup 口径一致，它不记仓位）。SkipWhileOpen 时，同一只股票上一笔
+//     还没离场的新设置忽略（参考规格“与仍开着的跟踪单同向的设置会被忽略”），随机入场同样处理；离场当天收盘出现的设置可以重新入场。
 //   - 期末还没离场（数据不够 MaxHold 根）的交易不计入统计。
 
 import (
@@ -44,6 +44,8 @@ type SetupOptions struct {
 	Slippage   float64 // 单边滑点，默认 0.0005
 	RandomP    float64 // 每个合格日子被抽为随机入场的概率，默认 0.004；≤0 不抽
 	NoStampTax bool    // 不收印花税（只用于单测核对价位）
+	// SkipWhileOpen：同一只股票上一笔没离场时忽略新的设置（随机入场同样处理）。
+	SkipWhileOpen bool
 }
 
 func (o SetupOptions) norm() SetupOptions {
@@ -130,6 +132,7 @@ func SimulateSetups(code string, bars []readbar.Bar, pts []readbar.Point, opt Se
 	res := SetupSimResult{LimitBlocked: map[int]int{}}
 	n := min(len(bars), len(pts))
 	busy := map[int]int{} // 阈值 → 上一笔离场的 K 线下标（还没离场为 n）
+	randomBusy := 0
 	for i := 1; i < n; i++ {
 		cur, prev := pts[i].Score, pts[i-1].Score
 		if cur.Complete {
@@ -142,7 +145,7 @@ func SimulateSetups(code string, bars []readbar.Bar, pts []readbar.Point, opt Se
 			continue
 		}
 		for _, th := range o.Thresholds {
-			if !prev.Complete || cur.Total < th || prev.Total >= th || i < busy[th] {
+			if !prev.Complete || cur.Total < th || prev.Total >= th || (o.SkipWhileOpen && i < busy[th]) {
 				continue
 			}
 			tr, exitIdx, blocked, ok := simulateOne(code, bars, pts, i, o)
@@ -157,8 +160,12 @@ func SimulateSetups(code string, bars []readbar.Bar, pts []readbar.Point, opt Se
 				res.Trades = append(res.Trades, tr)
 			}
 		}
-		if rng != nil && o.RandomP > 0 && rng.Float64() < o.RandomP {
-			if tr, _, _, ok := simulateOne(code, bars, pts, i, o); ok {
+		if rng != nil && o.RandomP > 0 && rng.Float64() < o.RandomP && !(o.SkipWhileOpen && i < randomBusy) {
+			tr, exitIdx, _, ok := simulateOne(code, bars, pts, i, o)
+			if exitIdx > 0 {
+				randomBusy = exitIdx
+			}
+			if ok {
 				tr.Random = true
 				res.Random = append(res.Random, tr)
 			}

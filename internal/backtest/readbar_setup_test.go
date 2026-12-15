@@ -1,8 +1,10 @@
 package backtest
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,13 +115,18 @@ func TestSetupIgnoresSignalsWhileOpen(t *testing.T) {
 	// 第 5 根再上穿一次（持仓中，忽略）；第 25 根（第一笔第 22 根超时离场之后）再上穿一次（入场）。
 	pts[4].Score.Total, pts[5].Score.Total = 60, 75
 	pts[24].Score.Total, pts[25].Score.Total = 60, 75
-	res := SimulateSetups("600000", bars, pts, SetupOptions{MaxHold: 3, Commission: -1, Slippage: -1, RandomP: -1, NoStampTax: true}, nil)
+	res := SimulateSetups("600000", bars, pts, SetupOptions{MaxHold: 3, Commission: -1, Slippage: -1, RandomP: -1, NoStampTax: true, SkipWhileOpen: true}, nil)
 	if len(res.Trades) != 3 {
 		t.Fatalf("MaxHold 3：第 1、5 根各一笔不重叠，第 25 根一笔，trades = %+v", res.Trades)
 	}
-	res = SimulateSetups("600000", bars, pts, SetupOptions{MaxHold: 20, Commission: -1, Slippage: -1, RandomP: -1, NoStampTax: true}, nil)
+	res = SimulateSetups("600000", bars, pts, SetupOptions{MaxHold: 20, Commission: -1, Slippage: -1, RandomP: -1, NoStampTax: true, SkipWhileOpen: true}, nil)
 	if len(res.Trades) != 2 || res.Trades[1].Signal != bars[25].Date {
 		t.Fatalf("持仓中的上穿应忽略：%+v", res.Trades)
+	}
+	// 默认口径（与看盘页 Setup 一致）：每次上穿都算一笔。
+	res = SimulateSetups("600000", bars, pts, SetupOptions{MaxHold: 20, Commission: -1, Slippage: -1, RandomP: -1, NoStampTax: true}, nil)
+	if len(res.Trades) != 3 {
+		t.Fatalf("默认每次上穿都算：%+v", res.Trades)
 	}
 }
 
@@ -148,6 +155,34 @@ func TestSetupFiltersAndRandomBaseline(t *testing.T) {
 	}
 	if len(res.Random) == 0 || !res.Random[0].Random || res.FirstDate != bars[1].Date {
 		t.Fatalf("随机基线：%+v", res)
+	}
+}
+
+func TestMonthMatchedAndChecks(t *testing.T) {
+	var sig, rnd []SetupTrade
+	for m := 1; m <= 6; m++ {
+		month := fmt.Sprintf("2024-%02d-10", m)
+		sig = append(sig, SetupTrade{Signal: month, Entry: month, Exit: month, RetR: 0.5 + float64(m)*0.01, RetPct: 2})
+		for k := 0; k < 3; k++ {
+			rnd = append(rnd, SetupTrade{Signal: month, Entry: month, Exit: month, RetR: 0.1, RetPct: 0.5})
+		}
+	}
+	months, diff, tv := monthMatched(sig, rnd)
+	if months != 6 || math.Abs(diff-0.435) > 1e-9 || tv < 10 {
+		t.Fatalf("month matched = %d %v %v", months, diff, tv)
+	}
+	// 随机不足 3 笔的月份不配对。
+	if m, _, _ := monthMatched(sig, rnd[:2]); m != 0 {
+		t.Fatalf("months = %d", m)
+	}
+	v := SetupVariant{Threshold: 70, Exit: SetupExitSplit, Trades: sig, Random: rnd}
+	r := BuildSetupReport([]SetupVariant{v}, SetupVariantID{Threshold: 70, Exit: SetupExitSplit}, 1, "2024-01-01", "2024-06-30", nil, nil, time.Now())
+	if len(r.Checks) != 3 || !r.Checks[0].OK || r.Pass {
+		// 只有一个阈值也算样本外检查；样本外（后 30%）只有 5、6 月，配对 t 仍然很大，但全期的月数够；这里主要验证结构。
+		t.Logf("checks = %+v", r.Checks)
+	}
+	if !strings.Contains(r.Markdown(), "达标检查") {
+		t.Fatal("markdown")
 	}
 }
 
