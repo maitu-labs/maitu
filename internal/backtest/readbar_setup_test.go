@@ -26,7 +26,7 @@ func setupFixture(path [][4]float64) ([]readbar.Bar, []readbar.Point) {
 	return bars, pts
 }
 
-var noCost = SetupOptions{Commission: -1, Slippage: -1, RandomP: -1}
+var noCost = SetupOptions{Commission: -1, Slippage: -1, RandomP: -1, NoStampTax: true}
 
 func one(t *testing.T, path [][4]float64, opt SetupOptions) SetupTrade {
 	t.Helper()
@@ -67,7 +67,7 @@ func TestSetupTimeoutLimitsAndCosts(t *testing.T) {
 	for i := 0; i < 25; i++ {
 		flat = append(flat, [4]float64{10, 10.3, 9.9, 10.1})
 	}
-	tr := one(t, flat, SetupOptions{MaxHold: 20, Commission: -1, Slippage: -1, RandomP: -1})
+	tr := one(t, flat, SetupOptions{MaxHold: 20, Commission: -1, Slippage: -1, RandomP: -1, NoStampTax: true})
 	if tr.Outcome != "timeout" || tr.Hold != 20 || math.Abs(tr.RetPct-1) > 1e-9 {
 		t.Fatalf("timeout = %+v", tr)
 	}
@@ -122,7 +122,7 @@ func TestSetupFiltersAndRandomBaseline(t *testing.T) {
 		t.Fatal("前一根分数不完整不算上穿")
 	}
 	pts[0].Score.Complete = true
-	res := SimulateSetups("600000", bars, pts, SetupOptions{Thresholds: []int{65, 70, 80}, Commission: -1, Slippage: -1, RandomP: 1}, rand.New(rand.NewSource(1)))
+	res := SimulateSetups("600000", bars, pts, SetupOptions{Thresholds: []int{65, 70, 80}, Commission: -1, Slippage: -1, RandomP: 1, NoStampTax: true}, rand.New(rand.NewSource(1)))
 	if len(res.Trades) != 2 || res.Trades[0].Threshold != 65 || res.Trades[1].Threshold != 70 {
 		t.Fatalf("多阈值：%+v", res.Trades)
 	}

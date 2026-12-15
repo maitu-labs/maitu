@@ -41,6 +41,7 @@ type SetupOptions struct {
 	Commission float64 // 单边佣金率，默认 0.00025
 	Slippage   float64 // 单边滑点，默认 0.0005
 	RandomP    float64 // 每个合格日子被抽为随机入场的概率，默认 0.004；≤0 不抽
+	NoStampTax bool    // 不收印花税（只用于单测核对价位）
 }
 
 func (o SetupOptions) norm() SetupOptions {
@@ -198,7 +199,11 @@ func simulateOne(code string, bars []readbar.Bar, pts []readbar.Point, i int, o 
 		px *= 1 - o.Slippage
 		v := frac * px
 		proceeds += v
-		fees += v * (o.Commission + StampTax(date))
+		tax := StampTax(date)
+		if o.NoStampTax {
+			tax = 0
+		}
+		fees += v * (o.Commission + tax)
 		remaining -= frac
 	}
 	for k := j + 1; k < len(bars); k++ {
