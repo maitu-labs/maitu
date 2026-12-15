@@ -30,7 +30,7 @@ export function ReadbarView({ data, error }: { data: SecurityReadbar | null; err
             五因子 <b>{data.reading.score.total}</b><span className="muted"> / 100{data.reading.score.complete ? '' : '（有缺项）'}</span>
           </span>
           {chips.map((c) => (
-            <span key={c.key} className={`rscore-chip ${c.tone}`} title={c.tip} tabIndex={0} aria-label={c.tip}>
+            <span key={c.key} className={`rscore-chip ${c.tone}`} data-tip={c.tip} tabIndex={0} aria-label={c.tip}>
               {c.name}<b>{c.score}</b>
             </span>
           ))}
