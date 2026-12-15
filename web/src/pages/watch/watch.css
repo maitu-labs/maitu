@@ -86,6 +86,14 @@
   .wtool-btn { height: 24px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--ink-2); font-size: 12px; cursor: pointer; }
   .wtool-btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
   .wtool-btn:disabled { cursor: not-allowed; opacity: 0.5; }
+  .rscore { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .rscore-total b { font-family: var(--font-mono); font-size: 14px; }
+  .rscore-chip { display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink-2); cursor: help; }
+  .rscore-chip b { font-family: var(--font-mono); font-weight: 600; }
+  .rscore-chip.high b { color: var(--ok); }
+  .rscore-chip.mid b { color: var(--ink); }
+  .rscore-chip.low b { color: var(--ink-3); }
+  .rscore-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .qo-risk { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
   .qo-risk button { align-self: flex-start; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--accent); font-size: 12px; cursor: pointer; }
   .qo-risk button:disabled { color: var(--ink-3); cursor: not-allowed; }
