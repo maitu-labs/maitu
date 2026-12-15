@@ -328,6 +328,24 @@ func round(x float64, digits int) float64 {
 // PriceLimitRate 返回证券当日涨跌幅限制（0.1 / 0.2 / 0.3 / 0.05），看盘读盘与风险地图用它标涨跌停。
 func PriceLimitRate(code, name string) float64 { return priceLimitRate(code, name) }
 
+// ChiNextRegistrationDate 是创业板改革并试点注册制、涨跌幅放宽到 20% 的首个交易日。
+const ChiNextRegistrationDate = "2020-08-24"
+
+// PriceLimitRateOn 是按日期的涨跌幅限制（回测与读盘历史 K 线用）：创业板在 2020-08-24 之前是 10%（ST 5%）。
+// ST 状态只能按现在的简称判断（历史上戴帽摘帽的日期不在本地库里）。
+func PriceLimitRateOn(code, name, date string) float64 {
+	if (strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301")) && date != "" && date < ChiNextRegistrationDate {
+		n := strings.TrimSpace(strings.ToUpper(name))
+		for _, prefix := range []string{"ST", "*ST", "SST", "S*ST"} {
+			if strings.HasPrefix(n, prefix) {
+				return .05
+			}
+		}
+		return .10
+	}
+	return priceLimitRate(code, name)
+}
+
 func priceLimitRate(code, name string) float64 {
 	name = strings.TrimSpace(strings.ToUpper(name))
 	// 板块幅度优先于简称中的 ST，创业板、科创板和北交所的 ST 仍按板块规则。

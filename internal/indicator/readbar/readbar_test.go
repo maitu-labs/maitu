@@ -378,8 +378,11 @@ func TestAdjustAndLimits(t *testing.T) {
 	if math.Abs(bars[0].Close-5) > 1e-9 || math.Abs(bars[0].Volume-2000) > 1e-6 || math.Abs(bars[0].High-5.05) > 1e-9 {
 		t.Fatalf("前复权换算错：%+v", bars[0])
 	}
-	if !bars[1].LimitUp || bars[1].LimitDown {
+	if !bars[1].LimitUp || bars[1].LimitDown || !bars[1].OpenLimitUp || bars[1].LockedLimitDown {
 		t.Fatalf("一字涨停没标出：%+v", bars[1])
+	}
+	if bars[4].OpenLimitUp || bars[4].LockedLimitDown {
+		t.Fatalf("跌停但盘中有成交，不算封死：%+v", bars[4])
 	}
 	if bars[2].LimitUp || bars[2].LimitDown {
 		t.Fatalf("除权日 5.5 相对除权前收 5.5 不是涨跌停：%+v", bars[2])

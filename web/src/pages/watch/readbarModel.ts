@@ -1,7 +1,7 @@
 // K 线读盘页签的纯函数（形态与状态中文名、最近 5 根的表格行）。单测见 readbarModel.test.mjs。
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法）。
 // 枚举与中文名和后端 internal/indicator/readbar/labels.go 一致；规则参照 GPT-6.3 Astra 指标规格（MIT）。
-import type { ReadbarCandle, SecurityReadbar } from '../../api/types'
+import type { ReadbarCandle, ReadbarReading, SecurityReadbar } from '../../api/types'
 
 const PATTERN: Record<string, string> = {
   FLAT: '一字线', BULLISH_ENGULFING: '阳包阴', BEARISH_ENGULFING: '阴包阳', DOJI: '十字星', HAMMER: '锤头线',
@@ -44,6 +44,17 @@ export function recentRows(candles: ReadbarCandle[] | null | undefined): RecentR
       note: notes.join('、'),
     }
   })
+}
+
+export type ScoreChip = { key: string; name: string; score: number; max: number; tone: 'high' | 'mid' | 'low'; tip: string; missing: boolean }
+
+/** 五因子评分的小格（悬停看每项得分与原因）。 */
+export function scoreChips(score: ReadbarReading['score'] | null | undefined): ScoreChip[] {
+  return (score?.factors ?? []).map((f) => ({
+    key: f.key, name: f.name, score: f.score, max: f.max, missing: !!f.missing,
+    tone: f.score >= 14 ? 'high' : f.score >= 8 ? 'mid' : 'low',
+    tip: `${f.name} ${f.score}/${f.max}：${(f.reasons ?? []).join('；')}${f.missing ? '（有输入缺失）' : ''}`,
+  }))
 }
 
 /** 读盘页签头部的说明：读的是哪一天、今天盘中是否未收盘、数据是否陈旧。 */

@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
-import { patternLabel, readbarAsOfText, recentRows, regimeLabel } from './readbarModel.ts'
+import { patternLabel, readbarAsOfText, recentRows, regimeLabel, scoreChips } from './readbarModel.ts'
 
 const { ReadbarView } = await import('./tabs/ReadbarTab.tsx')
 
@@ -35,6 +35,17 @@ test('recent rows go newest first and leave missing cells empty instead of 0', (
   assert.deepEqual([rows[1].dir, rows[1].closePos, rows[1].relVol, rows[1].pattern, rows[1].change], ['', '', '', '', '−1.23%'])
   assert.equal(rows[1].note, '缺开高低')
   assert.deepEqual(recentRows(null), [])
+})
+
+test('score chips carry each factor score and reasons for the hover', () => {
+  const chips = scoreChips({ total: 52, complete: false, factors: [
+    { key: 'trend', name: '趋势', score: 20, max: 20, reasons: ['EMA20 在 EMA50 上方 +7', '收盘在 EMA20 上方 +6'] },
+    { key: 'volume', name: '量能', score: 6, max: 20, reasons: ['阳线，但相对成交量缺失，按低于均量计 +6'], missing: true },
+  ] })
+  assert.deepEqual(chips.map((c) => c.tone), ['high', 'low'])
+  assert.equal(chips[0].tip, '趋势 20/20：EMA20 在 EMA50 上方 +7；收盘在 EMA20 上方 +6')
+  assert.match(chips[1].tip, /（有输入缺失）$/)
+  assert.deepEqual(scoreChips(null), [])
 })
 
 test('as-of text says which day was read and whether today is still open', () => {

@@ -270,3 +270,22 @@ func TestSTBeijingBoardKeepsThirtyPercentLimit(t *testing.T) {
 		t.Fatal("ST北交所 should retain the 30% board limit")
 	}
 }
+
+func TestPriceLimitRateOnChiNextHistory(t *testing.T) {
+	for _, c := range []struct {
+		code, name, date string
+		want             float64
+	}{
+		{"300750", "宁德时代", "2020-08-21", 0.10},
+		{"300750", "宁德时代", "2020-08-24", 0.20},
+		{"300001", "*ST 某某", "2019-01-02", 0.05},
+		{"300001", "*ST 某某", "2024-01-02", 0.20},
+		{"600519", "贵州茅台", "2010-01-04", 0.10},
+		{"688981", "中芯国际", "2021-01-04", 0.20},
+		{"600000", "ST 某某", "2015-01-05", 0.05},
+	} {
+		if got := PriceLimitRateOn(c.code, c.name, c.date); got != c.want {
+			t.Fatalf("PriceLimitRateOn(%s,%s,%s) = %v, want %v", c.code, c.name, c.date, got, c.want)
+		}
+	}
+}

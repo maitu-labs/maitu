@@ -4,7 +4,7 @@
 import type { SecurityReadbar } from '../../../api'
 import { CitedText } from '../../../ui/AIInsight'
 import { factMap } from '../../../ui/aiInsightModel'
-import { readbarAsOfText, recentRows } from '../readbarModel'
+import { readbarAsOfText, recentRows, scoreChips } from '../readbarModel'
 import { RiskMapCard, useReadbar } from '../RiskMapCard'
 
 /** 纯展示（单测直接渲染）。 */
@@ -16,12 +16,26 @@ export function ReadbarView({ data, error }: { data: SecurityReadbar | null; err
   }
   const facts = factMap(data.facts)
   const rows = recentRows(data.reading.recent.candles)
+  const chips = scoreChips(data.reading.score)
   const [head, ...rest] = data.lines
   return (
     <div data-ux-block="readbar">
       <p className="wconcl"><b><CitedText text={head} facts={facts} /></b>（{readbarAsOfText(data)}）</p>
       {rest.length > 0 && (
         <ul className="wlist">{rest.map((line, i) => <li key={i}><CitedText text={line} facts={facts} /></li>)}</ul>
+      )}
+      {chips.length === 5 && (
+        <div className="wpad rscore" data-ux-block="readbar-score">
+          <span className="rscore-total" title="趋势、动量、力度、量能、大周期（周线）各 0–20 分，合计 0–100；规则参照 Astra 指标规格">
+            五因子 <b>{data.reading.score.total}</b><span className="muted"> / 100{data.reading.score.complete ? '' : '（有缺项）'}</span>
+          </span>
+          {chips.map((c) => (
+            <span key={c.key} className={`rscore-chip ${c.tone}`} data-tip={c.tip} tabIndex={0} aria-label={c.tip}>
+              {c.name}<b>{c.score}</b>
+            </span>
+          ))}
+          {data.scoreStatusText && <span className="muted">{data.scoreStatusText}</span>}
+        </div>
       )}
       {rows.length > 0 && (
         <div className="wpad">

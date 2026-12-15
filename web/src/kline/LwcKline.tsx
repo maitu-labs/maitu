@@ -333,9 +333,9 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     const color = { entry: cssVar('--ink-3'), stop: cssVar('--warn'), target: cssVar('--accent') }
     const lines = levels.map((l) => series.createPriceLine({ price: l.price, color: color[l.tone], lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: l.title }))
     return () => {
-      for (const line of lines) {
-        try { series.removePriceLine(line) } catch { /* 图表已重建 */ }
-      }
+      // 图表已经销毁或重建（换股票、换主题）时价位线随图表一起没了；对已销毁的序列 removePriceLine 会在下一帧抛 “Object is disposed”。
+      if (mainRef.current !== series) return
+      for (const line of lines) series.removePriceLine(line)
     }
   }, [chartKey, levelsKey])
 

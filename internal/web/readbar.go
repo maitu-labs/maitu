@@ -71,7 +71,11 @@ func (s *Server) loadReadbarBars(ctx context.Context, kind, code, name string) (
 		}
 		days = append(days, d)
 	}
-	return readbar.Adjust(days, rate, digits), rate, digits, nil
+	limitOn := func(date string) float64 { return sim.PriceLimitRateOn(code, name, date) }
+	if kind == store.SecFund {
+		limitOn = func(string) float64 { return 0.1 }
+	}
+	return readbar.AdjustWith(days, limitOn, digits), rate, digits, nil
 }
 
 // stockReadbar 计算读盘结果；本地没有日线时 Reading 为 nil。

@@ -27,6 +27,10 @@ type Bar struct {
 	// LimitUp / LimitDown：收盘价触及涨停 / 跌停（调用方按不复权价与板块涨跌幅判断）。
 	LimitUp   bool `json:"limitUp,omitempty"`
 	LimitDown bool `json:"limitDown,omitempty"`
+	// OpenLimitUp：开盘价就在涨停价（含一字涨停），按开盘价买不进；LockedLimitDown：最高价不高于跌停价（全天封在跌停），
+	// 卖不出。只有回测用，由 Adjust 按不复权价判断。
+	OpenLimitUp     bool `json:"-"`
+	LockedLimitDown bool `json:"-"`
 }
 
 func (b Bar) hasOHLC() bool { return b.Open > 0 && b.High > 0 && b.Low > 0 && b.Close > 0 }
