@@ -324,6 +324,21 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     }
   }, [data, chartKey, digits])
 
+  // 3. 水平价位线（风险地图）：与数据更新分开，开关或价位变化时只重画这几条线。
+  const levelsKey = JSON.stringify(data.priceLevels ?? [])
+  useEffect(() => {
+    const series = mainRef.current
+    const levels = JSON.parse(levelsKey) as NonNullable<KlineData['priceLevels']>
+    if (!series || levels.length === 0) return
+    const color = { entry: cssVar('--ink-3'), stop: cssVar('--warn'), target: cssVar('--accent') }
+    const lines = levels.map((l) => series.createPriceLine({ price: l.price, color: color[l.tone], lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: l.title }))
+    return () => {
+      for (const line of lines) {
+        try { series.removePriceLine(line) } catch { /* 图表已重建 */ }
+      }
+    }
+  }, [chartKey, levelsKey])
+
   const barH = 30
   return (
     <div className="flex flex-col" style={fill ? { flex: '1 1 auto', minHeight: 0 } : { height }}>

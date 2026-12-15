@@ -25,7 +25,7 @@ export const SETTINGS_TAB_LABEL: Record<SettingsTab, string> = {
 
 /** 每组一句话：这一组管什么（左侧导航的悬停说明与分组标题下的灰字）。 */
 export const SETTINGS_TAB_HINT: Record<SettingsTab, string> = {
-  general: '界面密度、主题和加密货币的涨跌配色，只保存在这个浏览器。',
+  general: '界面密度、主题和加密货币的涨跌配色（只保存在这个浏览器），以及风险地图的账户规模与每笔风险。',
   notify: '收盘后推给你的消息、哪些资讯弹出来、免打扰，以及接收推送的机器人。',
   data: '每天几点自动同步、从哪些来源采集资讯、历史数据从哪天开始回填，以及加密行情来源。',
   network: '海外出站代理、访问地址与端口、允许的主机名。改错会打不开页面，所以要点“保存”。',

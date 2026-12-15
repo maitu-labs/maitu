@@ -180,6 +180,7 @@ export function auditPhrase(entry: AuditLike): string {
     case 'ai.test': return `测试了 AI 连接：${d.ok === true ? `成功${num(d.latencyMs) != null ? `，用时 ${num(d.latencyMs)} 毫秒` : ''}` : '没有连通'}`
     case 'ai.insight.regenerate': return '让 AI 重新生成了一条解读'
     case 'ai.insight.limits': return '调整了 AI 各位置的每日次数上限'
+    case 'riskmap.settings': return '调整了风险地图参数（账户规模、每笔风险、止损与目标倍数）'
     case 'auth.setup': return '首次设置了登录口令'
     case 'auth.password': return '修改了登录密码'
     case 'storage.compact': return `整理了数据库空间${num(d.savedBytes) ? `，释放 ${bytesText(num(d.savedBytes))}` : ''}`

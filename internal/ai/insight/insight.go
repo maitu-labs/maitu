@@ -67,6 +67,9 @@ type Kind struct {
 	Build func(ctx context.Context, subject string) (*facts.Pack, error)
 	// Rule 是规则模板（纯函数）：输出“结论：…”一行加若干“- …”要点，数字带 [F#] 引用。
 	Rule func(p *facts.Pack) string
+	// Validate（可选）在数字核对通过后检查 AI 输出有没有越界（例如结论超出规则允许的范围）；
+	// 返回非空串时整段作废、退回规则版，返回值作为退回原因展示给用户。
+	Validate func(p *facts.Pack, text string) string
 }
 
 // Store 是解读缓存与用量计数（*store.Store 实现）。
@@ -378,6 +381,11 @@ func (s *Service) callModel(ctx context.Context, k Kind, subject string, pack *f
 		if cited.Voided {
 			fallback = FallbackVoided
 			log.Printf("ai insight %s/%s: 核对作废（删除 %d/%d 句），退回规则版", k.Name, subject, len(cited.Removed), cited.Sentences)
+		} else if k.Validate != nil {
+			if reason := k.Validate(pack, cited.Text); reason != "" {
+				fallback = reason
+				log.Printf("ai insight %s/%s: 输出越界（%s），退回规则版", k.Name, subject, reason)
+			}
 		}
 	}
 	if fallback != "" {

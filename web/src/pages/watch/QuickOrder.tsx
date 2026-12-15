@@ -6,6 +6,8 @@ import { readStorage, writeStorage } from '../../safeStorage'
 import { useToast } from '../../ui/Feedback'
 import { HelpTip } from '../../ui/HelpTip'
 import { quickQty, yuanText } from './watchModel'
+import { riskQty } from './planModel'
+import { useReadbar } from './RiskMapCard'
 
 const ACCOUNT_KEY = 'mt-watch-sim-account'
 const FRACTIONS: [number, string][] = [[0.25, '1/4'], [0.5, '1/2'], [0.75, '3/4'], [1, '全部']]
@@ -64,6 +66,8 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
   const [error, setError] = useState('')
   useEffect(() => { setQty(''); setError('') }, [sec.code, side])
   const tradable = sec.kind === 'stock' || sec.kind === 'fund'
+  // 风险地图（与 K 线读盘页签共用缓存）：只在展开、可交易且有模拟盘账户时读。
+  const risk = useReadbar(sec.kind, sec.code, open && tradable && sim.status === 'ready').data?.risk ?? null
   const head = (
     <div className="panel-head border-b border-[var(--line)]">
       <span className="inline-flex items-center gap-1"><strong>快捷下单</strong><HelpTip helpKey="quick-order" label="快捷下单" /></span>
@@ -130,6 +134,20 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
             <button key={label} type="button" onClick={() => setQty(String(quickQty({ side, fraction: f, cash, price, position: held, lot })))}>{label}</button>
           ))}
         </div>
+        {side === 'buy' && risk && (() => {
+          const ref = price > 0 ? price : risk.entry
+          const perShare = ref - risk.stop
+          const d = sec.kind === 'fund' ? 3 : 2
+          const suggested = riskQty({ equity: view.state.equity, cash, price: ref, risk: perShare, riskPct: risk.settings.riskPct, lot })
+          return (
+            <div className="qo-risk" title="风险地图：按账户净值 × 每笔风险% ÷（现价 − 止损价）算股数，整手向下取整；下单仍经核心风控校验">
+              <span className="muted">风险地图 · 止损 {risk.stop.toFixed(d)} · 目标 {risk.target1.toFixed(d)} / {risk.target2.toFixed(d)}</span>
+              {perShare > 0
+                ? <button type="button" disabled={suggested <= 0} onClick={() => setQty(String(suggested))}>{suggested > 0 ? `按每笔风险 ${risk.settings.riskPct}% 填 ${suggested.toLocaleString('zh-CN')} 股` : '按风险算不够一手'}</button>
+                : <span className="text-[var(--warn)]">现价已在止损价下方</span>}
+            </div>
+          )
+        })()}
         <div className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} 股{n > 0 && price > 0 ? ` · 预计 ${yuanText(est)}` : ''}</div>
         {usage && <Usage label="单标的占比" used={posPct} cap={usage.maxPositionPct} unit="pct" />}
         {usage && side === 'buy' && <Usage label="今日买入" used={usage.dailyBuy} cap={usage.maxDailyBuy} unit="yuan" />}

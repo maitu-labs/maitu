@@ -1,0 +1,95 @@
+import '../../test/registerTsx.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import React from 'react'
+import ReactDOMServer from 'react-dom/server'
+import { decisionTone, decisionWord, limitWarnings, planModeText, planSections, riskLevels, riskQty, riskRows } from './planModel.ts'
+
+const { RiskMapView } = await import('./RiskMapCard.tsx')
+
+const risk = (patch = {}) => ({
+  entry: 10, atr: 0.4, stop: 9.4, risk: 0.6, target1: 10.9, target2: 11.8,
+  shares: 1600, riskAmount: 960, positionValue: 16000, positionPct: 16, cappedByCash: false,
+  limitUp: 11, limitDown: 9, stopBelowLimit: false, target1AboveLimit: false, target2AboveLimit: true,
+  settings: { account: 100000, riskPct: 1, atrMult: 1.5, target1R: 1.5, target2R: 3 },
+  ...patch,
+})
+
+test('plan points split by section prefix; unknown points go to extra', () => {
+  const { sections, extra } = planSections(['价位：参考入场 10 元[F1]。', '理由: 趋势 20 分[F2]。', ' 下一步 ：看下一根。', '随便写的'])
+  assert.deepEqual(sections.map((s) => s.title), ['价位', '理由', '下一步'])
+  assert.equal(sections[1].text, '趋势 20 分[F2]。')
+  assert.deepEqual(extra, ['随便写的'])
+  assert.deepEqual(planSections(null), { sections: [], extra: [] })
+})
+
+test('decision word is the earliest of 可买 / 观望 / 放弃', () => {
+  assert.equal(decisionWord('观望（置信度 55 分[F1]）：暂不可买'), '观望')
+  assert.equal(decisionWord('放弃：高波动'), '放弃')
+  assert.equal(decisionWord('还行'), '')
+  assert.equal(decisionTone('可买'), 'ok')
+  assert.equal(decisionTone('观望'), 'warn')
+  assert.equal(decisionTone('放弃'), 'muted')
+})
+
+test('risk rows, limit warnings and chart levels', () => {
+  const rows = riskRows(risk())
+  assert.deepEqual(rows.map((r) => r.label), ['参考入场', '止损', '第一目标', '第二目标', '每股风险', '仓位'])
+  assert.equal(rows[1].value, '9.40（−6.0%）')
+  assert.equal(rows[3].tone, 'warn') // 第二目标高于涨停价
+  assert.equal(rows[5].value, '1,600 股')
+  assert.match(rows[5].hint, /占账户 16\.0%/)
+  assert.equal(riskRows(risk({ shares: 0 }))[5].value, '不够一手')
+  assert.deepEqual(riskRows(null), [])
+  assert.deepEqual(limitWarnings(risk()), ['第二目标高于下一交易日涨停价 11.00：一个交易日内到不了'])
+  assert.equal(limitWarnings(risk({ stopBelowLimit: true, target1AboveLimit: true })).length, 2)
+  assert.deepEqual(limitWarnings(risk({ limitUp: 0 })), [])
+  assert.deepEqual(riskLevels(risk()).map((l) => `${l.title}:${l.price}`), ['入场:10', '止损:9.4', '目标1:10.9', '目标2:11.8'])
+  assert.deepEqual(riskLevels(null), [])
+})
+
+test('risk-based quantity: whole lots, capped by cash, zero when not enough', () => {
+  assert.equal(riskQty({ equity: 100000, cash: 100000, price: 10, risk: 0.6, riskPct: 1 }), 1600)
+  assert.equal(riskQty({ equity: 100000, cash: 5000, price: 10, risk: 0.6, riskPct: 1 }), 500)
+  assert.equal(riskQty({ equity: 10000, cash: 10000, price: 1500, risk: 120, riskPct: 1 }), 0)
+  assert.equal(riskQty({ equity: 100000, cash: 100000, price: 10, risk: 0, riskPct: 1 }), 0)
+  assert.equal(planModeText({ mode: 'ai', model: 'm1' }), 'AI · m1')
+  assert.equal(planModeText({ mode: 'rule' }), '规则版')
+})
+
+const readbar = (patch = {}) => ({
+  code: '600519', kind: 'stock', name: '贵州茅台', asOf: '2026-12-11', pending: false, stale: false,
+  reading: { candle: {}, recent: { candles: [] } }, facts: [], notes: [], lines: ['x'],
+  risk: risk(), plan: { decision: 'WAIT', label: '观望', confidence: 55, blocks: ['score_unverified'], missing: ['评分尚未经回测验证，仅作描述'] },
+  scoreStatus: 'pending', scoreStatusText: '评分尚未经回测验证，仅作描述',
+  ...patch,
+})
+
+const plan = {
+  kind: 'stock_plan', subject: '600519:2026-12-11:abc', label: '风险地图与交易计划', mode: 'rule',
+  headline: '观望（置信度 55 分[F1]）：评分尚未经回测验证，仅作描述[F2]。',
+  points: ['价位：参考入场 10 元[F3]。', '理由：趋势 20 分[F4]。', '顾虑：<b>量能</b>只有 6 分[F5]。', '下一步：看下一根日 K。'],
+  text: '', cites: [], facts: [{ id: 'F1', label: '交易计划｜置信度', value: 55, unit: '分' }], notes: [], external: [],
+  configured: false, pending: false, fallback: '还没有配置 AI 模型', factsHash: 'h',
+}
+
+test('risk map view shows decision, numbers, warnings and the unverified note; escapes text', () => {
+  const html = ReactDOMServer.renderToStaticMarkup(React.createElement(RiskMapView, { data: readbar(), plan, kind: 'stock' }))
+  assert.match(html, /data-ux-block="risk-map"/)
+  assert.match(html, /data-decision="观望"/)
+  assert.match(html, /评分尚未经回测验证，仅作描述：结论最多是“观望”/)
+  assert.match(html, /9\.40（−6\.0%）/)
+  assert.match(html, /1,600 股/)
+  assert.match(html, /第二目标高于下一交易日涨停价/)
+  assert.match(html, /理由/)
+  assert.doesNotMatch(html, /<b>量能<\/b>/)
+  assert.doesNotMatch(html, /可买/)
+  assert.match(html, /规则版/)
+})
+
+test('risk map view without ATR and without data', () => {
+  const r = (props) => ReactDOMServer.renderToStaticMarkup(React.createElement(RiskMapView, { kind: 'stock', plan: null, ...props }))
+  assert.equal(r({ data: null }), '')
+  assert.match(r({ data: readbar({ risk: null }) }), /算不出 ATR/)
+  assert.match(r({ data: readbar({ scoreStatusText: '' , plan: { decision: 'LONG', label: '可买', confidence: 85, blocks: [], missing: [] } }) }), /data-decision="可买"/)
+})

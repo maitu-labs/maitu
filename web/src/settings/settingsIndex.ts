@@ -19,6 +19,10 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'ui.density', group: 'general', title: '界面密度', desc: '紧凑档把表格行高从 42px 收到 32px，适合大屏多看几行。', keywords: '紧凑 舒适 行高 density' },
   { key: 'ui.theme', group: 'general', title: '主题', desc: '深色、浅色或跟随系统；顶栏的月亮按钮也能切换。', keywords: '深色 浅色 暗色 亮色 跟随系统 dark light theme 夜间' },
   { key: 'ui.cryptoPalette', group: 'general', title: '加密货币也用红涨绿跌', desc: '关掉时加密货币按国际习惯绿涨红跌；A 股始终红涨绿跌。', keywords: '颜色 配色 红绿 涨跌色' },
+  { key: 'riskMap.account', group: 'general', title: '账户规模', desc: '风险地图按它算仓位；快捷下单改用模拟盘账户的净值。', keywords: '风险地图 仓位 资金 本金 账户' },
+  { key: 'riskMap.riskPct', group: 'general', title: '每笔风险', desc: '一笔交易触发止损时最多亏账户的百分之几，默认 1%。', keywords: '风险地图 止损 亏损 仓位 风控 risk' },
+  { key: 'riskMap.atrMult', group: 'general', title: '止损距离', desc: '止损价 = 参考入场价减几倍 ATR，默认 1.5 倍。', keywords: '风险地图 止损 ATR 波动' },
+  { key: 'riskMap.targets', group: 'general', title: '两个目标', desc: '第一、第二目标 = 入场价加每股风险（R）的几倍，默认 1.5R 与 3R。', keywords: '风险地图 目标 止盈 盈亏比 R' },
 
   // ---- 通知 ----
   { key: 'notify.signals', group: 'notify', title: '盘后择时信号提醒', desc: '每个交易日收盘同步完成后，出现底部观察区、顶部警戒区、正式买卖信号或估值档切换时推送到机器人。', keywords: '信号 推送 提醒 买卖点' },

@@ -83,6 +83,12 @@
   .wtools .seg button { height: 24px; padding: 0 7px; font-size: 12px; }
   .wtools select { height: 24px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--ink-2); font-size: 12px; }
   .wtools .hint { margin-left: auto; color: var(--ink-3); font-size: 11px; white-space: nowrap; }
+  .wtool-btn { height: 24px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--ink-2); font-size: 12px; cursor: pointer; }
+  .wtool-btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .wtool-btn:disabled { cursor: not-allowed; opacity: 0.5; }
+  .qo-risk { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+  .qo-risk button { align-self: flex-start; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--accent); font-size: 12px; cursor: pointer; }
+  .qo-risk button:disabled { color: var(--ink-3); cursor: not-allowed; }
   .wchart { position: relative; display: flex; flex: 1; min-height: 150px; flex-direction: column; } /* v4 P9：报价头下多了“今天发生了什么”一行，矮屏下图表收缩而不是压到底部页签 */
   .wchart-legend { display: flex; min-height: 26px; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 3px 12px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .wchart-legend i { display: inline-block; width: 12px; height: 2px; margin-right: 5px; vertical-align: middle; border-radius: 1px; }
@@ -163,13 +169,35 @@
   .sdiag-head .k { flex: none; color: var(--accent); font-weight: 600; }
   .sdiag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .sdiag-sec { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
-  .sdiag-sec:last-child { grid-column: 1 / -1; }
+  .sdiag-sec:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .sdiag-sec h4 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 600; }
   .sdiag-sec h4 .d { color: var(--ink-3); font-size: 11px; font-weight: 400; }
   .sdiag-sec p { margin: 0; color: var(--ink-2); line-height: 1.65; }
   .sdiag-extra { margin: 0; padding-left: 18px; color: var(--ink-2); list-style: disc; }
   .sdiag-note { margin: 0; color: var(--ink-3); font-size: 11px; }
   .sdiag-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--ink-3); font-size: 12px; }
+
+  /* 风险地图卡（诊断弹窗与 K 线读盘页签共用） */
+  .rmap { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 13px; }
+  .rmap-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; }
+  .rmap-title { margin: 0; color: var(--ink); font-size: 13px; font-weight: 600; }
+  .rmap-badge { padding: 1px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .rmap-badge.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+  .rmap-badge.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+  .rmap-badge.muted { background: var(--panel-2); color: var(--ink-3); }
+  .rmap-status { margin: 0; padding: 4px 8px; border-left: 2px solid var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); color: var(--ink-2); font-size: 12px; }
+  .rmap-headline { margin: 0; color: var(--ink); line-height: 1.6; }
+  .rmap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 14px; margin: 0; }
+  .rmap-grid > div { display: flex; min-width: 0; justify-content: space-between; gap: 8px; }
+  .rmap-grid dt { color: var(--ink-3); white-space: nowrap; }
+  .rmap-grid dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rmap-grid dd.up { color: var(--cn-up); }
+  .rmap-grid dd.down { color: var(--cn-down); }
+  .rmap-grid dd.warn { color: var(--warn); }
+  .rmap-warn { margin: 0; padding-left: 18px; color: var(--warn); font-size: 12px; list-style: disc; }
+  .rmap-sec { display: flex; gap: 8px; margin: 0; color: var(--ink-2); line-height: 1.6; }
+  .rmap-sec .k { flex: none; min-width: 4.5em; color: var(--ink-3); }
+  .rmap-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink-3); font-size: 11px; }
 
   /* v4 P9：底部页签的 ⓘ 与列表汇总行 */
   .wbottom-bar { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
@@ -198,6 +226,7 @@
     .qstats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .qhead-act { margin-left: 0; }
     .sdiag-grid { grid-template-columns: minmax(0, 1fr); }
+    .rmap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .qtoday-text { white-space: normal; }
     .wbottom { height: auto; min-height: 220px; }
     .wbottom-body { max-height: 420px; }

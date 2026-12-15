@@ -33,20 +33,27 @@ type stockReadbar struct {
 	Pending bool             `json:"pending"` // 交易时段：今天这根还没收盘，不参与读盘
 	Stale   bool             `json:"stale"`   // 最近一根日 K 早于最新定稿交易日 5 个自然日以上（停牌或本地未同步）
 	Reading *readbar.Reading `json:"reading"`
+	// Risk 是按设置页参数算出的风险地图（ATR 缺失时为 nil）。
+	Risk *readbar.RiskMap `json:"risk"`
 	// Series 是全部日 K 的逐根结果（风险地图、评分走势用）；接口不返回。
 	bars   []readbar.Bar
 	points []readbar.Point
 }
 
 // loadReadbarBars 读本地日线与扩展字段，裁掉未定稿的日 K，换算成前复权读盘输入。
-func (s *Server) loadReadbarBars(ctx context.Context, kind, code, name string) ([]readbar.Bar, error) {
+// 返回读盘输入、板块涨跌幅与价格小数位。
+func (s *Server) loadReadbarBars(ctx context.Context, kind, code, name string) ([]readbar.Bar, float64, int, error) {
+	rate, digits := sim.PriceLimitRate(code, name), 2
+	if kind == store.SecFund {
+		rate, digits = 0.1, 3
+	}
 	bars, err := s.store.StockBars(ctx, code, "")
 	if err != nil {
-		return nil, err
+		return nil, rate, digits, err
 	}
 	ext, err := s.store.StockExt(ctx, code)
 	if err != nil {
-		return nil, err
+		return nil, rate, digits, err
 	}
 	byDate := make(map[string]ds.StockExt, len(ext))
 	for _, e := range ext {
@@ -64,17 +71,13 @@ func (s *Server) loadReadbarBars(ctx context.Context, kind, code, name string) (
 		}
 		days = append(days, d)
 	}
-	rate, digits := sim.PriceLimitRate(code, name), 2
-	if kind == store.SecFund {
-		rate, digits = 0.1, 3
-	}
-	return readbar.Adjust(days, rate, digits), nil
+	return readbar.Adjust(days, rate, digits), rate, digits, nil
 }
 
 // stockReadbar 计算读盘结果；本地没有日线时 Reading 为 nil。
 func (s *Server) stockReadbar(ctx context.Context, kind, code string) (*stockReadbar, error) {
 	name := s.securityName(ctx, code)
-	bars, err := s.loadReadbarBars(ctx, kind, code, name)
+	bars, rate, digits, err := s.loadReadbarBars(ctx, kind, code, name)
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +90,10 @@ func (s *Server) stockReadbar(ctx context.Context, kind, code string) (*stockRea
 	out.bars, out.points = bars, pts
 	out.Reading = readbar.ReadAt(bars, pts, len(pts)-1, readbar.Options{})
 	out.AsOf = bars[len(bars)-1].Date
+	if atr := out.Reading.Ind.ATR; atr != nil {
+		settings, _ := s.store.RiskMapSettings(ctx)
+		out.Risk = readbar.BuildRisk(bars[len(bars)-1].Close, *atr, rate, digits, settings)
+	}
 	out.Pending = isCNTradingSession(now) && out.AsOf < now.Format(time.DateOnly)
 	if t, err := time.ParseInLocation(time.DateOnly, out.AsOf, ds.Shanghai); err == nil {
 		if lf, err := time.ParseInLocation(time.DateOnly, ds.LatestFinalDate(now), ds.Shanghai); err == nil && lf.Sub(t) > 5*24*time.Hour {
@@ -113,9 +120,11 @@ func (s *Server) securityReadbar(w http.ResponseWriter, r *http.Request) {
 	p := facts.NewPack("readbar", code)
 	p.AsOf = rb.AsOf
 	addReadbarFacts(p, rbPrefixToday, rb, true)
+	dec := decidePlan(rb, readbarScoreStatus)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code": rb.Code, "kind": rb.Kind, "name": rb.Name, "asOf": rb.AsOf, "pending": rb.Pending, "stale": rb.Stale,
 		"reading": rb.Reading, "facts": p.Facts, "notes": nonNilStrings(p.Notes), "lines": readbarLines(p, rbPrefixToday, true),
+		"risk": rb.Risk, "plan": dec, "scoreStatus": readbarScoreStatus, "scoreStatusText": scoreStatusText(readbarScoreStatus),
 	})
 }
 
