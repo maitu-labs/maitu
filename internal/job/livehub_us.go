@@ -19,6 +19,7 @@ const (
 	usPollMin          = 3 * time.Second
 	usPollMax          = 300 * time.Second
 	usPollBackoffMax   = 2 * time.Minute
+	usPollIdleMax      = 60 * time.Second
 )
 
 // IsUSQuoteTopic 判断是否为美股报价主题，返回代码。
@@ -129,6 +130,10 @@ func (h *LiveQuoteHub) pollUS(ctx context.Context, wake <-chan struct{}) {
 			}
 		}
 		wait := interval
+		if !trading {
+			// 休市时插件建议 300 秒；空转最多等 60 秒，开盘后页面最晚 1 分钟开始动
+			wait = min(wait, usPollIdleMax)
+		}
 		for range min(failures, 5) {
 			wait = min(wait*2, usPollBackoffMax)
 		}

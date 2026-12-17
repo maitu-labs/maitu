@@ -54,3 +54,47 @@ func TestUSWatchIsolatedFromAShare(t *testing.T) {
 		t.Fatal("美股自选的备份校验不对")
 	}
 }
+
+// U2：本地美股清单搜索（两种引擎都要能跑）：代码完全相同排最前，其次代码前缀，再是名称；% 与 _ 按字面匹配；不含退市。
+func TestSearchIntlSecurities(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Now()
+	rows := []IntlSecurity{
+		{Market: "US", Symbol: "AAPL", NameCN: "苹果", NameEN: "Apple Inc.", Type: "stock"},
+		{Market: "US", Symbol: "AAP", NameEN: "Advance Auto Parts Inc.", Type: "stock"},
+		{Market: "US", Symbol: "APLE", NameEN: "Apple Hospitality REIT", Type: "stock"},
+		{Market: "US", Symbol: "PINE", NameCN: "苹果园", NameEN: "Pine 100% Fund", Type: "etf"},
+		{Market: "US", Symbol: "OLDA", NameCN: "苹果旧股", Type: "stock", Delisted: true},
+	}
+	if _, err := s.UpsertIntlSecurities(ctx, rows, now); err != nil {
+		t.Fatal(err)
+	}
+	codes := func(q string) []string {
+		got, err := s.SearchIntlSecurities(ctx, "US", q, 10)
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		out := []string{}
+		for _, it := range got {
+			out = append(out, it.Symbol)
+		}
+		return out
+	}
+	if got := codes("aap"); !slices.Equal(got, []string{"AAP", "AAPL"}) {
+		t.Fatalf("aap = %v，想要代码完全相同的 AAP 在前", got)
+	}
+	if got := codes("apple"); !slices.Equal(got, []string{"AAPL", "APLE"}) {
+		t.Fatalf("apple = %v，英文名不分大小写", got)
+	}
+	if got := codes("苹果"); !slices.Equal(got, []string{"AAPL", "PINE"}) {
+		t.Fatalf("苹果 = %v，中文名包含、不含退市", got)
+	}
+	if got := codes("%"); !slices.Equal(got, []string{"PINE"}) {
+		t.Fatalf("%% 应按字面匹配：%v", got)
+	}
+	if got := codes("_"); len(got) != 0 {
+		t.Fatalf("_ 应按字面匹配：%v", got)
+	}
+	if got := codes("  "); len(got) != 0 {
+		t.Fatalf("空查询：%v", got)
+	}
+}

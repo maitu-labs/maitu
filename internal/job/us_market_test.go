@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -172,10 +173,21 @@ func TestUSMarketSyncDefersDuringSessionAndRetries(t *testing.T) {
 	if u.Status(ctx).SyncError == "" {
 		t.Fatal("失败应写进状态")
 	}
-	// 个别失败：算完成，记下没取到的
+	// 个别失败（插件限流、超时）：也不写完成标记，下一拍只补没取到的，已经是最新的不再请求
 	src.failBars = map[string]bool{"SOX": true}
+	if did := u.RunOnce(ctx); slices.Contains(did, "bars") {
+		t.Fatalf("有没取到的不应标记完成：%v", did)
+	}
+	src.failBars = map[string]bool{}
+	src.barReqs = nil
 	if did := u.RunOnce(ctx); !slices.Contains(did, "bars") {
-		t.Fatalf("个别失败应算完成：%v", did)
+		t.Fatalf("补齐后应标记完成：%v", did)
+	}
+	if len(src.barReqs) != 1 || !strings.HasPrefix(src.barReqs[0], "SOX|") {
+		t.Fatalf("只应补没取到的 SOX：%v", src.barReqs)
+	}
+	if done, _ := st.Setting(ctx, settingUSBarsDone); done != "2026-12-18" {
+		t.Fatalf("完成标记 = %q", done)
 	}
 }
 

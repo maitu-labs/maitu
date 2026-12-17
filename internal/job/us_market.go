@@ -309,13 +309,10 @@ func (u *USMarket) RunOnce(ctx context.Context) []string {
 		switch {
 		case err != nil:
 			errs = append(errs, "日线："+err.Error())
-		case len(failed) == len(syms) && len(syms) > 0:
-			errs = append(errs, "日线：全部没取到，稍后重试")
+		case len(failed) > 0:
+			// 有没取到的（插件限流、超时、上游不可用）不写完成标记：下一拍再跑，已经是最新的会跳过，只补没取到的
+			errs = append(errs, fmt.Sprintf("日线：%d 只没取到（%s），稍后重试", len(failed), strings.Join(failed[:min(5, len(failed))], "、")))
 		default:
-			// 个别代码插件不认（例如退市）不必整轮重试：记下来，算完成
-			if len(failed) > 0 {
-				errs = append(errs, fmt.Sprintf("日线：%d 只没取到（%s）", len(failed), strings.Join(failed[:min(5, len(failed))], "、")))
-			}
 			_ = u.st.SetSetting(ctx, settingUSBarsDone, final)
 			did = append(did, "bars")
 		}
@@ -408,23 +405,31 @@ func (u *USMarket) SyncSymbols(ctx context.Context) ([]string, error) {
 }
 
 // SyncBars 逐只增量拉日线（不复权，日期为美东当地日期）与拆股分红，写入 intl_bar / intl_action；返回没取到的代码。
+// 本地已经到最近一个开市日的跳过（不发请求）；真正去取的两只之间隔 15 秒（每只两次调用：日线与公司行动），
+// 让插件对上游保持每分钟个位数请求。
 func (u *USMarket) SyncBars(ctx context.Context, src ds.MarketSource, name string, symbols []string, final string) ([]string, error) {
 	var failed []string
 	pace := u.pace
 	if pace <= 0 {
-		pace = 300 * time.Millisecond
+		pace = 15 * time.Second
 	}
-	for i, sym := range symbols {
+	want := u.lastOpenDay(ctx, final)
+	fetched := 0
+	for _, sym := range symbols {
 		if ctx.Err() != nil {
 			return failed, ctx.Err()
 		}
-		if i > 0 {
+		if last, err := u.st.IntlLastBarDate(ctx, USMarketID, sym); err == nil && last != "" && last >= want {
+			continue
+		}
+		if fetched > 0 {
 			select {
 			case <-ctx.Done():
 				return failed, ctx.Err()
 			case <-time.After(pace):
 			}
 		}
+		fetched++
 		if err := u.fetchBars(ctx, src, name, sym, final); err != nil {
 			if errors.Is(err, ds.ErrNotSupported) {
 				return failed, fmt.Errorf("插件 %s 不提供美股日线", name)
