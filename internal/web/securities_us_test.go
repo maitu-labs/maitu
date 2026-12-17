@@ -7,6 +7,8 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
 )
 
 func TestSecurityUSPluginMissing(t *testing.T) {
@@ -69,10 +71,36 @@ func TestUSSessionToday(t *testing.T) {
 		// 感恩节休市
 		{time.Date(2026, 11, 26, 23, 0, 0, 0, bj), "2026-11-26", false, false, "", ""},
 	}
+	rules := func(date string) market.Day { d, _ := market.NYSEDay(date); return d }
 	for _, c := range cases {
-		got := usSessionToday(c.now)
+		got := usSessionToday(c.now, rules)
 		if got.Date != c.date || got.Open != c.open || got.EarlyClose != c.early || got.OpenAt != c.openAt || got.CloseAt != c.closeAt {
 			t.Fatalf("%s：%+v", c.now, got)
 		}
+	}
+}
+
+// market_calendar 里的记录（例如手动补的临时休市）优先于 NYSE 规则。
+func TestUSMarketDayPrefersCalendarTable(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	if d := srv.usMarketDay(ctx, "2026-12-17"); !d.Open || d.EarlyClose {
+		t.Fatalf("没有表记录时按规则：%+v", d)
+	}
+	if err := st.UpsertMarketCalendar(ctx, "US", []store.MarketDay{
+		{Date: "2026-12-17", Open: false, Reason: "临时休市"},
+		{Date: "2026-12-18", Open: true, EarlyClose: "13:00", Reason: "提前收盘"},
+	}, "manual", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if d := srv.usMarketDay(ctx, "2026-12-17"); d.Open || d.Reason != "临时休市" {
+		t.Fatalf("表记录应优先：%+v", d)
+	}
+	if d := srv.usMarketDay(ctx, "2026-12-18"); !d.Open || !d.EarlyClose {
+		t.Fatalf("提前收盘应来自表：%+v", d)
+	}
+	got := usSessionToday(time.Date(2026, 12, 18, 23, 0, 0, 0, ds.Shanghai), func(date string) market.Day { return srv.usMarketDay(ctx, date) })
+	if got.CloseAt != "2026-12-19 02:00" {
+		t.Fatalf("提前收盘 13:00 = 北京次日 02:00：%+v", got)
 	}
 }

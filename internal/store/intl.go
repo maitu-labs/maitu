@@ -94,40 +94,53 @@ func (s *Store) UpsertIntlSecurities(ctx context.Context, items []IntlSecurity, 
 		return 0, err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO intl_security(market,symbol,exchange,name_cn,name_en,sec_type,currency,lot,delisted,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(market,symbol) DO UPDATE SET exchange=excluded.exchange,
-		name_cn=CASE WHEN excluded.name_cn<>'' THEN excluded.name_cn ELSE intl_security.name_cn END,
-		name_en=CASE WHEN excluded.name_en<>'' THEN excluded.name_en ELSE intl_security.name_en END,
-		sec_type=excluded.sec_type, currency=excluded.currency, lot=excluded.lot, delisted=excluded.delisted, updated_at=excluded.updated_at`)
-	if err != nil {
-		return 0, err
-	}
-	defer stmt.Close()
 	stamp := ts(now)
-	// 同一批里重复的代码只保留最后一条（DuckDB 同一事务内反复 upsert 同一行没有必要）。
+	// 同一批里重复的代码只保留最后一条：多行 VALUES 的一条 upsert 里不能出现同一主键两次（DuckDB 会报错）。
 	last := make(map[string]int, len(items))
 	for i, it := range items {
 		if checkIntlKey(it.Market, it.Symbol) == nil {
 			last[it.Market+"\x00"+it.Symbol] = i
 		}
 	}
-	n := 0
+	rows := make([][]any, 0, len(last))
 	for i, it := range items {
 		if j, ok := last[it.Market+"\x00"+it.Symbol]; !ok || j != i {
 			continue
 		}
-		lot := it.Lot
-		if lot < 1 {
-			lot = 1
-		}
-		if _, err := stmt.ExecContext(ctx, it.Market, it.Symbol, strings.TrimSpace(it.Exchange), strings.TrimSpace(it.NameCN), strings.TrimSpace(it.NameEN),
-			strings.TrimSpace(it.Type), strings.ToUpper(strings.TrimSpace(it.Currency)), lot, boolInt(it.Delisted), stamp); err != nil {
-			return n, err
-		}
-		n++
+		rows = append(rows, []any{it.Market, it.Symbol, strings.TrimSpace(it.Exchange), strings.TrimSpace(it.NameCN), strings.TrimSpace(it.NameEN),
+			strings.TrimSpace(it.Type), strings.ToUpper(strings.TrimSpace(it.Currency)), max(it.Lot, 1), boolInt(it.Delisted), stamp})
 	}
-	return n, tx.Commit()
+	if err := execChunked(ctx, tx, `INSERT INTO intl_security(market,symbol,exchange,name_cn,name_en,sec_type,currency,lot,delisted,updated_at) VALUES `,
+		` ON CONFLICT(market,symbol) DO UPDATE SET exchange=excluded.exchange,
+		name_cn=CASE WHEN excluded.name_cn<>'' THEN excluded.name_cn ELSE intl_security.name_cn END,
+		name_en=CASE WHEN excluded.name_en<>'' THEN excluded.name_en ELSE intl_security.name_en END,
+		sec_type=excluded.sec_type, currency=excluded.currency, lot=excluded.lot, delisted=excluded.delisted, updated_at=excluded.updated_at`,
+		10, rows); err != nil {
+		return 0, err
+	}
+	return len(rows), tx.Commit()
+}
+
+// intlChunk 是多行 VALUES 每条语句的行数（与 UpsertIndexBars 同量级，参数个数远低于 SQLite 上限）。
+const intlChunk = 400
+
+// execChunked 把 rows 按 intlChunk 行一条语句写入：prefix 以 "VALUES " 结尾，suffix 是 ON CONFLICT 子句。
+// 一次一行地执行会在全局分析库写锁下做上万次往返，批量清单（约一万只）时明显拖慢其他写入。
+func execChunked(ctx context.Context, tx *sql.Tx, prefix, suffix string, ncols int, rows [][]any) error {
+	ph := "(" + strings.TrimSuffix(strings.Repeat("?,", ncols), ",") + ")"
+	for start := 0; start < len(rows); start += intlChunk {
+		end := min(start+intlChunk, len(rows))
+		parts := make([]string, 0, end-start)
+		args := make([]any, 0, (end-start)*ncols)
+		for _, r := range rows[start:end] {
+			parts = append(parts, ph)
+			args = append(args, r...)
+		}
+		if _, err := tx.ExecContext(ctx, prefix+strings.Join(parts, ",")+suffix, args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const intlSecurityCols = `market,symbol,exchange,name_cn,name_en,sec_type,currency,lot,delisted,updated_at`
@@ -196,13 +209,7 @@ func (s *Store) UpsertIntlBars(ctx context.Context, market, symbol, source strin
 		return 0, err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO intl_bar(market,symbol,d,open,high,low,close,volume,amount,source) VALUES(?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(market,symbol,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low, close=excluded.close,
-		volume=excluded.volume, amount=excluded.amount, source=excluded.source`)
-	if err != nil {
-		return 0, err
-	}
-	defer stmt.Close()
+	rows := make([][]any, 0, len(valid))
 	for _, b := range valid {
 		var open, high, low any
 		if finitePos(b.High) && finitePos(b.Low) && b.High >= b.Low {
@@ -214,9 +221,12 @@ func (s *Store) UpsertIntlBars(ctx context.Context, market, symbol, source strin
 			}
 			high, low = math.Max(b.High, math.Max(o, b.Close)), math.Min(b.Low, math.Min(o, b.Close))
 		}
-		if _, err := stmt.ExecContext(ctx, market, symbol, b.Date, open, high, low, b.Close, nullNonNeg(b.Volume), nullNonNeg(b.Amount), source); err != nil {
-			return 0, err
-		}
+		rows = append(rows, []any{market, symbol, b.Date, open, high, low, b.Close, nullNonNeg(b.Volume), nullNonNeg(b.Amount), source})
+	}
+	if err := execChunked(ctx, tx, `INSERT INTO intl_bar(market,symbol,d,open,high,low,close,volume,amount,source) VALUES `,
+		` ON CONFLICT(market,symbol,d) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low, close=excluded.close,
+		volume=excluded.volume, amount=excluded.amount, source=excluded.source`, 10, rows); err != nil {
+		return 0, err
 	}
 	return len(valid), tx.Commit()
 }

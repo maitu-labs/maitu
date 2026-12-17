@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"math"
 	"path/filepath"
 	"testing"
@@ -40,6 +41,18 @@ func TestIntlTablesRoundTrip(t *testing.T) {
 	list, err := s.IntlSecurities(ctx, "US")
 	if err != nil || len(list) != 2 || list[0].Symbol != "AAPL" || list[1].Symbol != "BRK.B" {
 		t.Fatalf("securities = %+v err=%v", list, err)
+	}
+	// 批量清单跨多条多行 VALUES 语句（每条 400 行）；同一批重复代码只保留最后一条
+	bulk := make([]IntlSecurity, 0, 902)
+	for i := 0; i < 901; i++ {
+		bulk = append(bulk, IntlSecurity{Market: "XX", Symbol: fmt.Sprintf("Z%04d", i), Exchange: "NYSE", NameEN: "Old", Type: "stock", Currency: "USD"})
+	}
+	bulk = append(bulk, IntlSecurity{Market: "XX", Symbol: "Z0000", Exchange: "NASDAQ", NameEN: "New", Type: "etf", Currency: "USD"})
+	if n, err := s.UpsertIntlSecurities(ctx, bulk, now); err != nil || n != 901 {
+		t.Fatalf("bulk upsert n=%d err=%v", n, err)
+	}
+	if all, err := s.IntlSecurities(ctx, "XX"); err != nil || len(all) != 901 || all[0].Exchange != "NASDAQ" || all[0].NameEN != "New" || all[0].Type != "etf" {
+		t.Fatalf("bulk = %d %+v err=%v", len(all), all[0], err)
 	}
 
 	bars := []IntlBar{
@@ -152,5 +165,19 @@ func TestMarketCalendarStore(t *testing.T) {
 	}
 	if err := s.UpsertMarketCalendar(ctx, "US", days, "", now); err == nil {
 		t.Fatal("缺少来源应报错")
+	}
+}
+
+// 方案 8.8：资讯“与我相关”按代码把 news_code 与 stock_watch 求交集（newsMineSQL）。news_code 只收 6 位数字代码，
+// 美股代码（字母打头）永远不会进去，所以自选里的 us 类别不会误匹配 A 股资讯；这里把这条前提钉住。
+func TestNewsCodesNeverContainUSSymbols(t *testing.T) {
+	got := canonicalNewsCodes([]string{"AAPL", "BRK.B", "QQQ", "sh600519", "000858", "US600519"})
+	if len(got) != 2 || got[0] != "600519" || got[1] != "000858" {
+		t.Fatalf("news_code 只应收 6 位 A 股代码：%v", got)
+	}
+	for _, c := range got {
+		if IsIntlSymbol(c) {
+			t.Fatalf("%s 不应同时是美股代码", c)
+		}
 	}
 }

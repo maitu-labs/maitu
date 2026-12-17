@@ -8,6 +8,7 @@ package web
 //   - 接入插件后（U2），同一路由返回名称、报价等，state 改为 ready。
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"strings"
@@ -41,14 +42,23 @@ type usSessionView struct {
 	CloseAt    string `json:"closeAt,omitempty"` // 北京时间
 }
 
-// usSessionToday 返回美东“今天”的开市情况与北京时间的开收盘时刻。
-func usSessionToday(now time.Time) usSessionView {
-	m := &market.USMeta
-	date := m.LocalDate(now)
+// usMarketDay 返回美东当地日期 date 的开市情况：market_calendar 里有记录（插件同步或手动补的临时休市）以表为准，
+// 否则按 NYSE 规则生成（market.NYSEDay）。
+func (s *Server) usMarketDay(ctx context.Context, date string) market.Day {
+	if row, ok, err := s.store.MarketCalendarDay(ctx, market.USMeta.ID, date); err == nil && ok {
+		return market.Day{Date: date, Open: row.Open, EarlyClose: row.Open && row.EarlyClose != "", Reason: row.Reason}
+	}
 	day, err := market.NYSEDay(date)
 	if err != nil {
-		return usSessionView{Date: date}
+		return market.Day{Date: date}
 	}
+	return day
+}
+
+// usSessionToday 返回美东“今天”的开市情况与北京时间的开收盘时刻；dayOf 是日历（见 usMarketDay）。
+func usSessionToday(now time.Time, dayOf func(date string) market.Day) usSessionView {
+	m := &market.USMeta
+	day := dayOf(m.LocalDate(now))
 	out := usSessionView{Date: day.Date, Open: day.Open, EarlyClose: day.EarlyClose, Reason: day.Reason}
 	if ivs := m.SessionsOn(day); len(ivs) > 0 {
 		out.OpenAt = ivs[0].Open.In(ds.Shanghai).Format("2006-01-02 15:04")
@@ -83,6 +93,6 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 			"sameDaySell": m.SameDaySell,
 			"notes":       m.Notes,
 		},
-		"today": usSessionToday(s.now()),
+		"today": usSessionToday(s.now(), func(date string) market.Day { return s.usMarketDay(r.Context(), date) }),
 	})
 }
