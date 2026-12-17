@@ -46,12 +46,16 @@ type situationItem struct {
 	BoardText  string         `json:"boardText,omitempty"`  // 几天几板（第三方文本）
 	BoardCount *int64         `json:"boardCount,omitempty"` // 连板数
 	SealAmount *float64       `json:"sealAmount,omitempty"` // 封单额（元）
-	ChangePct  *float64       `json:"changePct,omitempty"`  // %
-	Reason     string         `json:"reason,omitempty"`     // 涨停 / 跌停原因（第三方文本）
-	Anomaly    string         `json:"anomaly,omitempty"`    // 异动原因（第三方文本）
-	Unusual    string         `json:"unusual,omitempty"`    // 通达信异动白话（最新一条）
-	Dir        int            `json:"dir,omitempty"`        // 异动方向：1 偏多、-1 偏空
-	sortTime   string
+	// T2b：封单峰值（元，数据源给了才有）；ST、未开板新股只在为真时给出（帮助判断这个涨停有没有参考价值）。
+	MaxSealAmount *float64 `json:"maxSealAmount,omitempty"`
+	ST            bool     `json:"st,omitempty"`
+	IsNew         bool     `json:"isNew,omitempty"`
+	ChangePct     *float64 `json:"changePct,omitempty"` // %
+	Reason        string   `json:"reason,omitempty"`    // 涨停 / 跌停原因（第三方文本）
+	Anomaly       string   `json:"anomaly,omitempty"`   // 异动原因（第三方文本）
+	Unusual       string   `json:"unusual,omitempty"`   // 通达信异动白话（最新一条）
+	Dir           int      `json:"dir,omitempty"`       // 异动方向：1 偏多、-1 偏空
+	sortTime      string
 }
 
 type situationsSummary struct {
@@ -60,6 +64,12 @@ type situationsSummary struct {
 	LimitDown  *int `json:"limitDown,omitempty"`
 	MaxBoard   *int `json:"maxBoard,omitempty"`
 	Unusual    *int `json:"unusual,omitempty"` // 合并进来的通达信异动股票数
+	// T2b：涨停统计（数据源给了才有，缺的项不给，不补 0）。封板率优先用数据源给的，没有时用涨停数 ÷ 触及涨停家数。
+	SealRate       *float64 `json:"sealRate,omitempty"`       // 0–1
+	Promotion2     *float64 `json:"promotion2,omitempty"`     // 二板晋级率 0–1（首板 → 二板）
+	Promotion3     *float64 `json:"promotion3,omitempty"`     // 三板晋级率
+	Promotion4     *float64 `json:"promotion4,omitempty"`     // 四板晋级率
+	Promotion5Plus *float64 `json:"promotion5Plus,omitempty"` // 五板及以上晋级率
 }
 
 type situationsResponse struct {
@@ -159,9 +169,12 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 		resp.Summary.LimitDown = intPtr(out.counts[store.LimitKindDown])
 	}
 	maxBoard := out.maxBoard
-	if maxBoard == 0 {
-		if st, ok, _ := s.store.LimitStatsOn(ctx, day); ok && st.MaxBoard != nil {
-			maxBoard = int(*st.MaxBoard)
+	if st, ok := s.datasets.DatasetAvailable(job.DatasetStats); ok && st.Date == day {
+		if stats, ok, _ := s.store.LimitStatsOn(ctx, day); ok {
+			if maxBoard == 0 && stats.MaxBoard != nil {
+				maxBoard = int(*stats.MaxBoard)
+			}
+			applyLimitStats(&resp.Summary, stats)
 		}
 	}
 	if maxBoard > 0 {
@@ -194,6 +207,22 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 	resp.AsOf = asOfText(up.AsOf, up.SyncedAt)
 	resp.Attribution = datasetAttribution(up.Provider)
 	return resp, nil
+}
+
+// applyLimitStats 把涨停统计里有值的项写进摘要（缺的不写）。
+func applyLimitStats(sum *situationsSummary, st store.LimitStats) {
+	valid := func(p *float64) *float64 {
+		if p == nil || *p < 0 || *p > 1 {
+			return nil
+		}
+		return p
+	}
+	sum.SealRate = valid(st.SealRate)
+	if sum.SealRate == nil && st.LimitUp != nil && st.TouchedLimitUp != nil && *st.TouchedLimitUp > 0 && *st.LimitUp <= *st.TouchedLimitUp {
+		r := float64(*st.LimitUp) / float64(*st.TouchedLimitUp)
+		sum.SealRate = &r
+	}
+	sum.Promotion2, sum.Promotion3, sum.Promotion4, sum.Promotion5Plus = valid(st.Promotion2), valid(st.Promotion3), valid(st.Promotion4), valid(st.Promotion5Plus)
 }
 
 // situationsInput 是合并的原料：池子行、通达信异动（UnusualOK 为 false 时没有）、当日异动原因、自选与持仓。
@@ -234,7 +263,7 @@ func buildSituations(in situationsInput) situationsBuilt {
 		switch row.Kind {
 		case store.LimitKindUp:
 			tag.Text = "涨停"
-			it.BoardText, it.BoardCount, it.SealAmount = row.BoardText, row.BoardCount, row.SealAmount
+			it.BoardText, it.BoardCount, it.SealAmount, it.MaxSealAmount = row.BoardText, row.BoardCount, row.SealAmount, row.MaxSealAmount
 			if row.BoardCount != nil {
 				out.maxBoard = max(out.maxBoard, int(*row.BoardCount))
 			}
@@ -261,6 +290,8 @@ func buildSituations(in situationsInput) situationsBuilt {
 		if it.ChangePct == nil {
 			it.ChangePct = row.ChangePct
 		}
+		it.ST = it.ST || row.IsST != nil && *row.IsST
+		it.IsNew = it.IsNew || row.IsNew != nil && *row.IsNew
 		it.sortTime = max(it.sortTime, row.FirstTime)
 	}
 	if in.UnusualOK {
