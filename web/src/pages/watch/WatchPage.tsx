@@ -25,6 +25,8 @@ import { QuickOrder, useSimAccount } from './QuickOrder'
 import { QuoteHeader, type HeaderExtra } from './QuoteHeader'
 import { middleClickClose } from './tabMiddleClick'
 import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
+import { usCodeFromHash } from './usTarget'
+import { USSecurityPage } from './USSecurityPage'
 import { WatchList, type WatchGroup } from './WatchList'
 import { closeTab, initialPeriod, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
 
@@ -122,7 +124,21 @@ function useDailySeries(target: Target | null) {
   return { data, error, loadOlder, loadingMore }
 }
 
+/**
+ * 看盘页入口：美股（us 类别，方案 M1）在进入 A 股看盘逻辑之前分流到独立页面；其余路由原样交给 A 股看盘（CNWatchPage）。
+ * A 股的 fromHash / isQuoteTarget 不变，美股代码不会进入 A 股的自选、行情订阅与日线请求。
+ */
 export default function WatchPage() {
+  const [usCode, setUSCode] = useState(() => usCodeFromHash(location.hash))
+  useEffect(() => {
+    const on = () => setUSCode(usCodeFromHash(location.hash))
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+  return usCode === null ? <CNWatchPage /> : <USSecurityPage code={usCode} />
+}
+
+function CNWatchPage() {
   const toast = useToast()
   const [target, setTarget] = useState<Target | null>(fromHash)
   const [focusNews, setFocusNews] = useState(focusNewsId)

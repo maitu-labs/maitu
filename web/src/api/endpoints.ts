@@ -1,4 +1,5 @@
 import type {
+  USSecurityStatus,
   AblationResp,
   MinuteResp,
   StockFundamentals,
@@ -375,6 +376,8 @@ export const api = {
   startExtBackfill: () => request<JobStatus>('POST', '/api/jobs/ext-backfill'),
   startGapFill: (source: string, codes: string[]) => request<JobStatus>('POST', '/api/jobs/gapfill', { source, codes }),
   searchSecurities: (q: string, signal?: AbortSignal) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}`, undefined, signal),
+  /** 方案 M1：美股类别（us）的状态；插件未接入时返回“还没有安装美股插件”。 */
+  securityUS: (code: string, signal?: AbortSignal) => request<USSecurityStatus>('GET', `/api/securities/us/${encodeURIComponent(code)}`, undefined, signal),
   priceAlerts: () => requestList<PriceAlert>('/api/alerts'),
   alertWatchStatuses: () => requestList<AlertWatchStatus>('/api/alerts/watch-status'),
   savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),

@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/ai/facts"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/indicator/readbar"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
@@ -96,7 +97,9 @@ func (s *Server) stockReadbar(ctx context.Context, kind, code string) (*stockRea
 	out.AsOf = bars[len(bars)-1].Date
 	if atr := out.Reading.Ind.ATR; atr != nil {
 		settings, _ := s.store.RiskMapSettings(ctx)
-		out.Risk = readbar.BuildRisk(bars[len(bars)-1].Close, *atr, rate, digits, settings)
+		// 一手股数与涨跌停按市场取（方案 8.6）：这里只有 A 股证券，规则来自 market.CNMeta，结果与原先逐位一致。
+		rules := readbar.MarketRules{LotSize: market.CNMeta.LotSize, LimitRate: rate, Digits: digits}
+		out.Risk = readbar.BuildRiskFor(bars[len(bars)-1].Close, *atr, rules, settings)
 	}
 	out.Pending = isCNTradingSession(now) && out.AsOf < now.Format(time.DateOnly)
 	if t, err := time.ParseInLocation(time.DateOnly, out.AsOf, ds.Shanghai); err == nil {
