@@ -32,6 +32,8 @@ func (s *Store) migrateStockWatch() error {
 	return nil
 }
 
+// StockWatched 返回 A 股自选（stock、fund、ofund）。美股自选（kind=us）不在这里：选股、广度、因子、首页“我的今天”、
+// 资讯、提醒、AI 等 A 股调用方都读它，美股代码一律不进；美股自选见 IntlWatched。
 func (s *Store) StockWatched(ctx context.Context) ([]StockWatch, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT w.kind, w.code,
 		CASE WHEN w.kind='ofund' THEN COALESCE(f.name,'') ELSE COALESCE(n.name,'') END,
@@ -39,6 +41,7 @@ func (s *Store) StockWatched(ctx context.Context) ([]StockWatch, error) {
 		FROM stock_watch w
 		LEFT JOIN security_name n ON n.code=w.code AND w.kind<>'ofund'
 		LEFT JOIN fund_info f ON f.code=w.code AND w.kind='ofund'
+		WHERE w.kind<>'us'
 		ORDER BY w.added_at DESC`)
 	if err != nil {
 		return nil, err
@@ -104,4 +107,23 @@ func (s *Store) UnwatchStock(ctx context.Context, kind, code string) error {
 		_, _ = s.db.ExecContext(ctx, `DELETE FROM fund_watch WHERE code=?`, code)
 	}
 	return nil
+}
+
+// IntlWatched 返回某个海外证券类别（目前只有美股 us）的自选，按加入时间倒序。名称在分析库的 intl_security 里，
+// 不能跨库 JOIN，由调用方补；这里 Name 为空。
+func (s *Store) IntlWatched(ctx context.Context, kind string) ([]StockWatch, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, code, added_at FROM stock_watch WHERE kind=? ORDER BY added_at DESC`, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StockWatch{}
+	for rows.Next() {
+		var w StockWatch
+		if err := rows.Scan(&w.Kind, &w.Code, &w.AddedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
 }

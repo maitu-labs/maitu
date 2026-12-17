@@ -1,0 +1,56 @@
+package store
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+// U2：美股自选存在 stock_watch（kind=us），但 A 股的读路径一律看不到它：
+// StockWatched（选股、广度、因子、我的今天、提醒、AI 等的来源）、补名、资讯“与我相关”的证券数。
+func TestUSWatchIsolatedFromAShare(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Now()
+	if err := s.WatchStock(ctx, SecStock, "600519", now); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.StockWatched(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeMissing, _ := s.MissingNameCodes(ctx, 100)
+	beforeUniverse, _ := s.NewsMineUniverse(ctx)
+	for i, code := range []string{"AAPL", "BRK.B", "SPX"} {
+		if err := s.WatchStock(ctx, SecUS, code, now.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := s.StockWatched(ctx)
+	if err != nil || len(after) != len(before) || after[0].Code != "600519" {
+		t.Fatalf("加了美股自选后 StockWatched 变了：%+v err=%v", after, err)
+	}
+	for _, w := range after {
+		if w.Kind == SecUS {
+			t.Fatalf("StockWatched 不应返回美股：%+v", w)
+		}
+	}
+	if missing, _ := s.MissingNameCodes(ctx, 100); !slices.Equal(missing, beforeMissing) || slices.Contains(missing, "AAPL") {
+		t.Fatalf("A 股补名不应包含美股代码：%v", missing)
+	}
+	if n, _ := s.NewsMineUniverse(ctx); n != beforeUniverse {
+		t.Fatalf("资讯“与我相关”的证券数不应计入美股：%d → %d", beforeUniverse, n)
+	}
+	us, err := s.IntlWatched(ctx, SecUS)
+	if err != nil || len(us) != 3 || us[0].Code != "SPX" || us[2].Code != "AAPL" || us[0].Kind != SecUS {
+		t.Fatalf("IntlWatched = %+v err=%v", us, err)
+	}
+	if err := s.UnwatchStock(ctx, SecUS, "SPX"); err != nil {
+		t.Fatal(err)
+	}
+	if us, _ := s.IntlWatched(ctx, SecUS); len(us) != 2 {
+		t.Fatalf("移出后应剩 2 只：%+v", us)
+	}
+	// 备份恢复：美股自选按美股代码校验，不让整份备份因为它被拒
+	if !validWorkspaceWatch(SecUS, "BRK.B") || validWorkspaceWatch(SecUS, "600519") || validWorkspaceWatch(SecUS, "aapl") {
+		t.Fatal("美股自选的备份校验不对")
+	}
+}
