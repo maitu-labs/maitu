@@ -1,4 +1,6 @@
 import type {
+  Situations,
+  StockSituations,
   USSecurityStatus, USStatus, USDaily, USIntraday, USHit, USWatchItem, USOvernight,
   AblationResp,
   MinuteResp,
@@ -657,4 +659,8 @@ export const api = {
   // ---- v4 P18：首页云图小图只取每个二级行业面积最大的前 N 只（复评 P2-5）----
   marketCloudTop: (top: number, signal?: AbortSignal) =>
     request<MarketCloud>('GET', `/api/market/cloud?scope=all&size=mv&top=${top}`, undefined, signal),
+  // ---- T2：专题数据集（涨停池、异动原因）；没装或没配提供方插件时 available=false ----
+  homeSituations: (signal?: AbortSignal) => request<Situations>('GET', '/api/home/situations', undefined, signal),
+  stockSituations: (code: string, signal?: AbortSignal) =>
+    request<StockSituations>('GET', `/api/securities/stock/${encodeURIComponent(code)}/situations`, undefined, signal),
 }

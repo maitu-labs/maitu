@@ -1,0 +1,89 @@
+// T2 首页“今天哪些股票有情况”的纯函数（单测覆盖）。数据来自 /api/home/situations；
+// reason / anomaly / boardText 是第三方文本，这里只拼进纯文本，由 React 转义渲染。
+import type { Situations, SituationItem, StockSituations } from '../../api/types'
+import type { KlineMarker } from '../../kline/kline'
+import { moneyText } from './todayModel.ts'
+
+/** 是否用新卡片替换原来的“盘中异动”：接口可用且至少有一行。 */
+export function situationsReady(d: Situations | null | undefined): d is Situations {
+  return !!d && d.available && (d.items ?? []).length > 0
+}
+
+/** 第一行结论：“涨停 56 · 炸板 12 · 跌停 3 · 最高 5 板”；摘要里缺省的项（没有这类数据）不写，不用 0 冒充。 */
+export function situationsConclusion(d: Situations): string {
+  const s = d.summary ?? {}
+  const parts: string[] = []
+  if (s.limitUp != null) parts.push(`涨停 ${s.limitUp}`)
+  if (s.limitBreak != null) parts.push(`炸板 ${s.limitBreak}`)
+  if (s.limitDown != null) parts.push(`跌停 ${s.limitDown}`)
+  if (s.maxBoard != null && s.maxBoard > 1) parts.push(`最高 ${s.maxBoard} 板`)
+  if (s.unusual) parts.push(`另有异动 ${s.unusual} 只`)
+  const head = d.today ? '' : `${(d.day ?? '').slice(5)} 收盘：`
+  return head + parts.join(' · ')
+}
+
+/** 第二行（行内）：几天几板 · 封单 1.2 亿 · 原因。只有实际给出的项才写。 */
+export function situationDetail(it: SituationItem): string {
+  const parts: string[] = []
+  if (it.boardText) parts.push(it.boardText)
+  if (it.sealAmount != null && it.sealAmount > 0) parts.push(`封单 ${moneyText(it.sealAmount)}`)
+  const why = it.reason || it.anomaly || it.unusual
+  if (why) parts.push(why)
+  return parts.join(' · ')
+}
+
+/** 悬停全文：原因、异动原因、通达信异动各一行。 */
+export function situationTitle(it: SituationItem): string {
+  return [it.reason && `原因：${it.reason}`, it.anomaly && it.anomaly !== it.reason && `异动原因：${it.anomaly}`, it.unusual && `盘中异动：${it.unusual}`]
+    .filter(Boolean).join('\n')
+}
+
+export const SITUATION_TAG_CLASS: Record<string, string> = { up: 'tag-up', down: 'tag-down', break: 'tag-warn', unusual: 'tag-info' }
+
+const COLLAPSED_QUOTA: Record<string, number> = { up: 4, down: 2, break: 1, unusual: 1 }
+
+/** 收起时显示哪几行：自选和持仓先，再按类别配额（涨停 4、跌停 2、炸板 1、异动 1），不够再按原顺序补；保持原顺序。 */
+export function collapsedSituations(items: SituationItem[], n: number): SituationItem[] {
+  if (items.length <= n) return items
+  const picked = new Set<number>()
+  items.forEach((it, i) => { if (it.mine && picked.size < n) picked.add(i) })
+  const used: Record<string, number> = {}
+  items.forEach((it, i) => {
+    if (picked.size >= n || picked.has(i) || (used[it.kind] ?? 0) >= (COLLAPSED_QUOTA[it.kind] ?? 0)) return
+    used[it.kind] = (used[it.kind] ?? 0) + 1
+    picked.add(i)
+  })
+  items.forEach((_, i) => { if (picked.size < n) picked.add(i) })
+  return items.filter((_, i) => picked.has(i))
+}
+
+/** “我的”筛选。 */
+export function filterSituations(items: SituationItem[], mineOnly: boolean): SituationItem[] {
+  return mineOnly ? items.filter((it) => it.mine) : items
+}
+
+// ---- 看盘页：个股近 30 天的涨跌停与异动原因 ----
+
+export type StockSituationLine = { date: string; label: string; text: string }
+
+/** 按日期倒序合并池子与异动原因：“12-16 涨停 3天2板” + 原因（第三方文本）。同一天的池子与异动原因各一行。 */
+export function stockSituationLines(d: StockSituations | null | undefined): StockSituationLine[] {
+  if (!d?.available) return []
+  const out: StockSituationLine[] = []
+  for (const p of d.pools) out.push({ date: p.date, label: [p.text, p.boardText].filter(Boolean).join(' '), text: p.reason ?? '' })
+  for (const a of d.anomalies) out.push({ date: a.date, label: ['异动', a.time?.slice(0, 5), a.tag].filter(Boolean).join(' '), text: a.reason })
+  return out.sort((x, y) => (x.date === y.date ? 0 : x.date < y.date ? 1 : -1))
+}
+
+/** K 线标记：每天一个（涨停 / 跌停 / 炸板优先，其次异动）。原因全文放 detail：只有 ECharts K 线的提示框会显示（转义渲染），LWC K 线只画 text。 */
+export function stockSituationMarkers(d: StockSituations | null | undefined): KlineMarker[] {
+  const byDate = new Map<string, { text: string; details: string[] }>()
+  for (const line of stockSituationLines(d)) {
+    const cur = byDate.get(line.date) ?? { text: '', details: [] }
+    const head = line.label.split(' ')[0]
+    if (!cur.text || (cur.text === '异动' && head !== '异动')) cur.text = head
+    if (cur.details.length < 4) cur.details.push(`${line.label}${line.text ? `：${line.text}` : ''}`)
+    byDate.set(line.date, cur)
+  }
+  return [...byDate].map(([date, v]) => ({ date, side: 'sell' as const, text: v.text, detail: `${date} ${v.details.join('；')}` }))
+}

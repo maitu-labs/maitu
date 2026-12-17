@@ -12,6 +12,8 @@ import { AIDiagnoseStockButton } from '../../ui/AIWorkflowButtons'
 import { Term } from '../../ui/Term'
 import { StockDiagnosisButton } from './StockDiagnosis'
 import { StockToday } from './StockToday'
+import { StockSituationsLine } from './StockSituationsLine'
+import type { StockSituations } from '../../api/types'
 import { cleanSecName, NAME_PENDING } from '../../ui/secNameModel'
 import { flashDir, headerMetrics, priceDigits, rangePosition, statusView } from './watchModel'
 
@@ -48,7 +50,7 @@ const QuoteStatus = memo(function QuoteStatus({ snap, realtime }: { snap: QuoteS
   )
 })
 
-export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch, onQuickOrder, fills }: {
+export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch, onQuickOrder, fills, situations }: {
   sec: { kind: string; code: string; name: string }
   snap: QuoteSnap | undefined
   realtime: boolean
@@ -57,6 +59,8 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
   onToggleWatch: () => void
   onQuickOrder?: () => void
   fills: number
+  /** T2：近 30 天的涨跌停与异动原因（专题数据插件）；不可用时不显示。 */
+  situations?: StockSituations | null
 }) {
   const d = priceDigits(sec.kind)
   const name = cleanSecName(sec.code, snap?.name || sec.name)
@@ -132,6 +136,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
         <div className="qnote">{SECURITY_KIND_TEXT[sec.kind] ?? ''}只有日线：最近收盘 {extra.lastClose.date}。</div>
       ) : null}
       {sec.kind === 'stock' && <StockToday code={sec.code} />}
+      {sec.kind === 'stock' && <StockSituationsLine data={situations ?? null} />}
     </>
   )
 }

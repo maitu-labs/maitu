@@ -222,6 +222,21 @@
 - 新增数据集或字段由宿主改 `dataset.go` 并重新生成 `datasets.json`；只追加可选字段才向后兼容。
 - 第三方文本（涨停原因、异动原因）进模型前放进不可信分隔块，前端照旧按纯文本渲染。
 
+**宿主怎么调用（T2，`internal/job/ths_sync.go`）**
+
+| 数据集 | 调用方式 | 频率 |
+|---|---|---|
+| `cn.limit_up_pool` / `cn.limit_down_pool` / `cn.limit_break_pool` / `cn.limit_ladder` / `cn.limit_stats` | `{dataset, date}`，`date` 为要显示的交易日（交易日 09:25 前与休市日为上一交易日），按 `nextCursor` 翻页 | 盘中每 5 分钟；收盘后（15:05 起）取一次定稿；盘外失败 30 分钟后再试 |
+| `cn.anomaly_reason`（全市场） | `{dataset, date}`，只在 `date` 是当天时调用 | 同上 |
+| `cn.anomaly_reason`（个股区间） | `{dataset, from, to, params: {code}}`，近 30 天 | 打开看盘页时后台补取，同一只 6 小时内一次 |
+| `cn.board_list` | `{dataset, params: {category}}`，`category` 依次为 `concept`、`industry` | 每天最多一次，只在盘外 |
+| `cn.board_members` | `{dataset, params: {boardId}}` | 跟在板块列表后，每 6 秒一个板块；开盘时中止，收盘后重来 |
+
+- 页面上显示与否只看本进程里的同步结果：提供方已挂载、没有报 `-32001`、这个数据集没有报 `-32002` / `-32004`，并且已经成功同步过一次。库里的旧数据不算数；重启后在第一次同步成功前一律不显示。
+- `-32001` 未配置：整个提供方的模块都不显示（首页照旧显示“盘中异动”卡片），2 分钟后再试（插件在本地直接返回，不请求上游）。`-32002` / `-32004`：只隐藏对应的数据集。`-32029` / `-32003`：保留上次结果，这一轮停下。
+- 同一个插件同时 `provides` 了 `dataset_source` 与 `stock_source`、又不在 `stocks.sources` 里时，它的日线只作**参考源**：参与数据健康的多源交叉核对（结果标“参考源”），一键补缺只插入本地缺的交易日并记来源，两边数值不一致只提示、不覆盖。
+- 署名：提供方是 `ths-finance` 时写“数据由同花顺金融数据 API 提供”，其余写“数据由插件「名称」提供”，由后端给出，前端不写死。
+
 ## 9. 示例
 
 - `examples/plugins/csv_source`：v1 指标源（Python）。

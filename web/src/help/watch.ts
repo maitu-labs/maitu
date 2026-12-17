@@ -145,6 +145,15 @@ export const WATCH_HELP: Record<string, HelpEntry> = {
     track: '这里只摆事实、不给方向判断，不进战绩；这只股票上各类信号的战绩在下方“信号战绩”页签。',
     terms: ['industry', 'unusualMove'],
   },
+  'stock-situations': {
+    title: '异动原因',
+    what: '报价头下方一行：这只股票近 30 天上过涨停、跌停、炸板的日子（几天几板、原因）和异动原因，日 K 上对应的日子有标记。',
+    aim: 'buy',
+    helps: '看到大涨大跌时直接知道市场给的说法，再对照公告和行业判断是不是自己关心的逻辑。',
+    source: '安装并配置专题数据插件后才出现，提供方写在这一行下面；原因来自第三方，只作参考，不保证准确。',
+    track: '这里只摆事实，不进战绩。',
+    terms: ['limitUp', 'unusualMove'],
+  },
   'stock-diag': {
     title: '个股诊断',
     what: '一张卡看全一只股票：一句话结论，加估值位置、财报与分红、资金与筹码、K 线与结构、近期事件、风险 6 节，每节写数据日期。',

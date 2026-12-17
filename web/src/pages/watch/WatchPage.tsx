@@ -6,6 +6,7 @@ import './watch.css'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
+import type { StockSituations } from '../../api/types'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type FeedItem } from '../../hooks/quoteStore'
 import { useUIModules } from '../../hooks/useUIModules'
 import { useUSMarket } from '../../hooks/useUSMarket'
@@ -344,11 +345,15 @@ function CNWatchPage() {
   // 模拟盘成交、关联资讯
   const [fills, setFills] = useState<Fill[]>([])
   const [news, setNews] = useState<NewsItem[]>([])
+  // T2：近 30 天的涨跌停与异动原因（专题数据插件；不可用时 available=false，什么都不显示）。
+  const [situations, setSituations] = useState<StockSituations | null>(null)
   useEffect(() => {
     let alive = true
     setFills([])
     setNews([])
+    setSituations(null)
     if (!sec || (sec.kind !== 'stock' && sec.kind !== 'fund')) return
+    if (sec.kind === 'stock') api.stockSituations(sec.code).then((r) => { if (alive) setSituations(r) }, () => {})
     api.securityFills(sec.kind, sec.code).then((r) => { if (alive) setFills(r) }, () => {})
     api.securityNews(sec.kind, sec.code).then((r) => { if (alive) setNews(r) }, () => {})
     return () => { alive = false }
@@ -450,10 +455,10 @@ function CNWatchPage() {
             {sec ? (
               <>
                 <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} watched={isWatched}
-                  onToggleWatch={toggleWatch} fills={fills.length}
+                  onToggleWatch={toggleWatch} fills={fills.length} situations={situations}
                   onQuickOrder={() => { toggleQuick(true); window.setTimeout(() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50) }} />
                 <ChartPanel sec={sec} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}
-                  fills={fills} news={news} tradeFocus={target?.tradeFocus} onReachLeft={loadOlder} loadingMore={loadingMore}
+                  fills={fills} news={news} situations={situations} tradeFocus={target?.tradeFocus} onReachLeft={loadOlder} loadingMore={loadingMore}
                   onVisibleRange={valLink.onVisibleRange} onCrosshairDate={valLink.onCrosshairDate} dataError={dataError} />
               </>
             ) : (

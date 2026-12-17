@@ -86,6 +86,15 @@ export const TODAY_HELP: Record<string, HelpEntry> = {
     track: '这里只是行情，不涉及信号，没有战绩。',
     terms: ['volumeRatio', 'turnoverRate'],
   },
+  situations: {
+    title: '今天哪些股票有情况',
+    what: '今天涨停、炸板、跌停的股票和盘中异动按股票合在一起：几天几板、封单多少、涨停或异动的原因；自选和持仓相关的排在前面。',
+    aim: 'time',
+    helps: '一眼看出今天短线情绪有多热（涨停多少、最高几板），自己的股票为什么涨跌，不用再去别处查原因。',
+    source: '安装并配置专题数据插件后才出现，盘中约每 5 分钟同步一次；卡片底部写明数据提供方与数据时间。原因来自第三方，只作参考。',
+    track: '这里只是事实罗列，不是买卖信号，没有战绩。',
+    terms: ['limitUp', 'unusualMove'],
+  },
   unusual: {
     title: '盘中异动',
     what: '刚刚发生急涨、急跌、大单买卖或放量的股票，和自己相关的排在前面。',
@@ -136,6 +145,6 @@ export const TODAY_PAGES: Record<string, PageHelpEntry> = {
       '下方的盘中异动、涨跌榜、值得关注帮你发现机会；收盘后看“今日复盘”。',
       '数据状态有黄色或红色时，先点“修复”再相信上面的结论。',
     ],
-    blocks: ['market-strip', 'today-brief', 'my-day', 'cloud-compact', 'position', 'data-status', 'rank', 'unusual', 'watchworthy', 'week-events', 'brief'],
+    blocks: ['market-strip', 'today-brief', 'my-day', 'cloud-compact', 'position', 'data-status', 'rank', 'unusual', 'situations', 'watchworthy', 'week-events', 'brief'],
   },
 }
