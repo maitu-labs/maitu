@@ -1,0 +1,152 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
+
+func openThsStore(t *testing.T) *Store {
+	t.Helper()
+	st, err := Open(filepath.Join(t.TempDir(), "ths.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+func f64(v float64) *float64 { return &v }
+func i64(v int64) *int64     { return &v }
+
+// T2：迁移幂等。
+func TestThsMigrationIdempotent(t *testing.T) {
+	st := openThsStore(t)
+	if err := st.migrateThs(); err != nil {
+		t.Fatalf("重复迁移：%v", err)
+	}
+}
+
+// T2：涨停池按天按类整体替换；可选字段缺失读出为 nil（不补 0）；别的日期、别的类别不受影响。
+func TestLimitPoolReplaceAndNulls(t *testing.T) {
+	st := openThsStore(t)
+	ctx := context.Background()
+	day := "2026-12-17"
+	first := []LimitPoolRow{
+		{Date: day, Code: "600001", Name: "甲", Reason: "机器人", FirstTime: "09:31", SealAmount: f64(1.2e8), BoardText: "3天2板", BoardCount: i64(2)},
+		{Date: day, Code: "600002", Name: "乙"},
+		{Date: "2026-12-16", Code: "600003"}, // 日期不符，忽略
+		{Date: day, Code: "600001"},          // 重复代码，忽略
+	}
+	if err := st.ReplaceLimitPool(ctx, day, LimitKindUp, "ths-finance", first, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceLimitPool(ctx, day, LimitKindBreak, "ths-finance", []LimitPoolRow{{Date: day, Code: "600009", OpenCount: i64(3)}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.LimitPool(ctx, day, LimitKindUp)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("涨停池：%v %+v", err, got)
+	}
+	by := map[string]LimitPoolRow{}
+	for _, r := range got {
+		by[r.Code] = r
+	}
+	if b := by["600002"]; b.SealAmount != nil || b.BoardCount != nil || b.ChangePct != nil || b.Reason != "" {
+		t.Fatalf("缺失字段应为空：%+v", b)
+	}
+	if a := by["600001"]; a.SealAmount == nil || *a.SealAmount != 1.2e8 || a.BoardCount == nil || *a.BoardCount != 2 || a.Reason != "机器人" {
+		t.Fatalf("已有字段应保留：%+v", a)
+	}
+	// 盘中开板的股票离开涨停池：整体替换后不再出现。
+	if err := st.ReplaceLimitPool(ctx, day, LimitKindUp, "ths-finance", []LimitPoolRow{{Date: day, Code: "600002"}}, 2); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = st.LimitPool(ctx, day)
+	if len(got) != 2 {
+		t.Fatalf("替换后应剩涨停 1 + 炸板 1：%+v", got)
+	}
+	hist, err := st.LimitPoolForStock(ctx, "600009", "2026-12-01")
+	if err != nil || len(hist) != 1 || hist[0].Kind != LimitKindBreak || hist[0].OpenCount == nil || *hist[0].OpenCount != 3 {
+		t.Fatalf("个股历史：%v %+v", err, hist)
+	}
+}
+
+func TestLimitStatsUpsert(t *testing.T) {
+	st := openThsStore(t)
+	ctx := context.Background()
+	if _, ok, err := st.LimitStatsOn(ctx, "2026-12-17"); err != nil || ok {
+		t.Fatalf("没有数据时 ok=false：%v %v", ok, err)
+	}
+	if err := st.UpsertLimitStats(ctx, []LimitStats{{Date: "2026-12-17", LimitUp: i64(56), MaxBoard: i64(5), Source: "x", UpdatedAt: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	s, ok, err := st.LimitStatsOn(ctx, "2026-12-17")
+	if err != nil || !ok || s.LimitUp == nil || *s.LimitUp != 56 || s.LimitDown != nil || s.SealRate != nil {
+		t.Fatalf("统计：%v %+v", err, s)
+	}
+}
+
+// T2：当日异动原因整体替换；个股区间拉取只追加不删除。
+func TestAnomalyReplaceAndUpsert(t *testing.T) {
+	st := openThsStore(t)
+	ctx := context.Background()
+	day := "2026-12-17"
+	if err := st.ReplaceAnomaliesOn(ctx, day, "ths-finance", []Anomaly{
+		{Date: day, Code: "600001", Time: "10:01", Tag: "拉升", Reason: "订单超预期"},
+		{Date: day, Code: "600002", Reason: "无时间也能存"},
+		{Date: day, Code: "600003", Reason: ""}, // 没有原因，忽略
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertAnomalies(ctx, "ths-finance", []Anomaly{{Date: "2026-12-15", Code: "600001", Reason: "旧原因"}}, 2); err != nil {
+		t.Fatal(err)
+	}
+	on, err := st.AnomaliesOn(ctx, day, nil)
+	if err != nil || len(on) != 2 {
+		t.Fatalf("当日：%v %+v", err, on)
+	}
+	if err := st.ReplaceAnomaliesOn(ctx, day, "ths-finance", []Anomaly{{Date: day, Code: "600001", Time: "10:01", Tag: "拉升", Reason: "新原因"}}, 3); err != nil {
+		t.Fatal(err)
+	}
+	mine, err := st.AnomaliesOn(ctx, day, []string{"600001", "600002"})
+	if err != nil || len(mine) != 1 || mine[0].Reason != "新原因" {
+		t.Fatalf("替换后：%v %+v", err, mine)
+	}
+	hist, err := st.AnomaliesForStock(ctx, "600001", "2026-12-01", 10)
+	if err != nil || len(hist) != 2 || hist[0].Date != day {
+		t.Fatalf("个股：%v %+v", err, hist)
+	}
+}
+
+func TestThsBoardsReplace(t *testing.T) {
+	st := openThsStore(t)
+	ctx := context.Background()
+	if err := st.ReplaceThsBoards(ctx, "ths-finance", []ThsBoard{{ID: "B1", Name: "机器人", Category: "concept"}, {ID: "B2", Name: "白酒", Category: "industry"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceThsBoardMembers(ctx, "B1", []ThsBoardMember{{Code: "600001", Name: "甲"}, {Code: "600002"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceThsBoardMembers(ctx, "B2", []ThsBoardMember{{Code: "600001"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	concepts, err := st.ThsBoards(ctx, "concept")
+	if err != nil || len(concepts) != 1 || concepts[0].Members != 2 {
+		t.Fatalf("概念：%v %+v", err, concepts)
+	}
+	of, err := st.ThsStockBoards(ctx, "600001", "")
+	if err != nil || len(of) != 2 {
+		t.Fatalf("个股所属：%v %+v", err, of)
+	}
+	// 新列表里没有 B2：连同成分一起删除。
+	if err := st.ReplaceThsBoards(ctx, "ths-finance", []ThsBoard{{ID: "B1", Name: "机器人", Category: "concept"}}, 2); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := st.ThsBoardMembers(ctx, "B2"); len(m) != 0 {
+		t.Fatalf("下市板块成分应删除：%+v", m)
+	}
+	if m, _ := st.ThsBoardMembers(ctx, "B1"); len(m) != 2 {
+		t.Fatalf("保留板块成分不动：%+v", m)
+	}
+}
