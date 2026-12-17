@@ -503,6 +503,8 @@ export type PluginInfo = {
   versions?: PluginVersionOption[]
   incompatible?: string
   lastError?: string
+  /** 插件还不能工作、要先填设置时的白话说明（例如同花顺没填 Key）；有它时 state 为“待填写设置”。 */
+  setup?: string
 }
 
 export type PluginsCatalogResp = {

@@ -121,6 +121,8 @@ type MarketItem struct {
 	Versions        []VersionOption `json:"versions,omitempty"`
 	Incompatible    string          `json:"incompatible,omitempty"` // 没有任何可安装版本时的原因
 	LastError       string          `json:"lastError,omitempty"`
+	// Setup：插件还不能工作、要先填设置时的白话说明（必填项为空，或插件报告未配置）；为空表示不需要。
+	Setup string `json:"setup,omitempty"`
 }
 
 type Manager struct {
@@ -139,6 +141,9 @@ type Manager struct {
 
 	errMu   sync.Mutex
 	lastErr map[string]string // 插件 ID → 最近一次安装 / 升级 / 回滚失败的原因（只在内存里）
+	// setup：安装 / 升级时健康检查报告 not_configured 的说明（插件 ID → 说明，只在内存里）。
+	// 装好后插件按需懒启动，进程还没跑过时插件中心靠它提示“填写设置后启用”，而不是显示“已就绪”。
+	setup map[string]string
 }
 
 func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, proxyFn func() string) *Manager {
@@ -154,10 +159,19 @@ func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, pro
 		officialURL:  OfficialRegistryURL,
 		officialKeys: OfficialPublicKeys(),
 		lastErr:      map[string]string{},
+		setup:        map[string]string{},
 	}
 	m.probe = func(ctx context.Context, rec store.InstalledPluginRecord) error {
 		spec, cfg := m.processSpec(rec)
-		return probeHealth(ctx, spec, cfg)
+		res, err := probeHealthReport(ctx, spec, cfg)
+		if err == nil {
+			var fields []plugin.Field
+			if mf, merr := readManifest(rec.InstallDir); merr == nil {
+				fields = mf.Config
+			}
+			m.setSetupHint(rec.ID, notConfiguredHint(res, fields, rec.Config))
+		}
+		return err
 	}
 	return m
 }
@@ -176,6 +190,22 @@ func (m *Manager) getLastErr(id string) string {
 	m.errMu.Lock()
 	defer m.errMu.Unlock()
 	return m.lastErr[id]
+}
+
+func (m *Manager) setSetupHint(id, hint string) {
+	m.errMu.Lock()
+	defer m.errMu.Unlock()
+	if hint == "" {
+		delete(m.setup, id)
+	} else {
+		m.setup[id] = hint
+	}
+}
+
+func (m *Manager) getSetupHint(id string) string {
+	m.errMu.Lock()
+	defer m.errMu.Unlock()
+	return m.setup[id]
 }
 
 func (m *Manager) SetReloadHook(fn func(ctx context.Context) error) {
@@ -928,6 +958,7 @@ func (m *Manager) Uninstall(ctx context.Context, pluginID string) error {
 		return err
 	}
 	m.setLastErr(pluginID, nil)
+	m.setSetupHint(pluginID, "")
 	if m.onReload != nil {
 		_ = m.onReload(ctx)
 	}
@@ -962,6 +993,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, enabled boo
 	if err := m.store.SaveInstalledPlugin(ctx, rec, time.Now()); err != nil {
 		return err
 	}
+	m.setSetupHint(pluginID, "") // 改了配置：下次握手由插件重新报告是否已配置
 
 	runCfg := map[string]string{}
 	for k, v := range merged {
@@ -1115,6 +1147,11 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 				item.State = "运行中"
 			default:
 				item.State = "已就绪"
+			}
+			// 需要先填设置（例如同花顺没填 Key）：不显示“运行中 / 已就绪”，卡片上写清缺什么、去哪里填。
+			if hint := setupHint(mf.Config, rec.Config, st, m.getSetupHint(id)); hint != "" && !st.Disabled {
+				item.State = "待填写设置"
+				item.Setup = hint
 			}
 			if mf.Kind == plugin.KindNotifier {
 				cnt := 0

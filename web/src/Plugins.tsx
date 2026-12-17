@@ -401,7 +401,7 @@ export default function Plugins() {
                         </div>
 
                         {p.installed ? (
-                          <span className={`tag shrink-0 ${p.enabled ? 'tag-ok' : 'tag-muted'}`}>
+                          <span className={`tag shrink-0 ${!p.enabled ? 'tag-muted' : p.setup ? 'tag-warn' : 'tag-ok'}`}>
                             {p.enabled ? p.state || '已启用' : '已停用'}
                           </span>
                         ) : (
@@ -441,6 +441,14 @@ export default function Plugins() {
                           }`}
                         >
                           {tRes.error ? `连接异常：${tRes.error}` : tRes.text}
+                        </div>
+                      )}
+                      {p.installed && p.enabled && p.setup && (
+                        <div className="flex items-start justify-between gap-2 rounded-lg border border-[var(--warn)]/30 bg-[var(--warn)]/10 px-3 py-1.5 text-xs text-[var(--ink)]" data-ux-block="plugin-setup">
+                          <span className="min-w-0">{p.setup.replace(/[。.]\s*$/, '')}。没填好之前，这个插件提供的模块都不显示。</span>
+                          {p.editable && (p.config ?? []).length > 0 && (
+                            <button type="button" className="btn btn-ghost h-6 shrink-0 px-2 text-xs" onClick={() => setConfigModal(p)}>去填写</button>
+                          )}
                         </div>
                       )}
                       {p.lastError && (
