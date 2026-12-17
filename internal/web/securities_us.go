@@ -3,8 +3,9 @@ package web
 // 证券类别 us（美股）的路由骨架（方案 M1 / 8.7）：GET /api/securities/us/{code}。
 //
 //   - 美股自成一路：不走 A 股的 6 位代码校验（reFundCode 等保持不变），也不进 A 股的选股、广度、因子快照；
-//   - 美股数据由外部插件 us-market 提供（协议 v2 market_source）。插件未接入前，这里只返回“未安装美股插件”的白话状态
-//     和市场规则（交易时段、今天是否开市），不返回任何价格字段，前端不会显示一屏 0；
+//   - 美股数据由外部插件 us-market 提供（协议 v2 market_source）。页面接入（U2）之前，这里只返回白话状态
+//     （没装插件：“还没有安装美股插件”；已装：“看盘页还在接入中”）和市场规则（交易时段、今天是否开市），
+//     不返回任何价格字段，前端不会显示一屏 0；
 //   - 接入插件后（U2），同一路由返回名称、报价等，state 改为 ready。
 
 import (
@@ -28,10 +29,28 @@ func normalizeUSCode(raw string) (string, bool) {
 	return code, reUSCode.MatchString(code)
 }
 
-// usMarketState 是美股数据的接入状态。
+// 美股数据的接入状态。
 const (
-	usStatePluginMissing = "plugin_missing"
+	usStatePluginMissing   = "plugin_missing"   // 没有任何 market_source 声明提供 US
+	usStatePluginInstalled = "plugin_installed" // 已挂载提供 US 的 market_source，看盘接入在 U2
 )
+
+// usMarketSource 返回已挂载、声明提供美股（markets 含 US）的 market_source 名称；没有时返回空串。
+// 只读清单与协商结果（ext 插件的 Markets() 不发起请求），不调用任何数据方法。
+func usMarketSource() string {
+	for _, name := range ds.RegisteredMarkets() {
+		src, err := ds.BuildMarket(name, ds.Env{})
+		if err != nil || src == nil {
+			continue
+		}
+		for _, mk := range src.Markets() {
+			if strings.EqualFold(mk, market.USMeta.ID) {
+				return name
+			}
+		}
+	}
+	return ""
+}
 
 type usSessionView struct {
 	Date       string `json:"date"` // 美东当地日期
@@ -75,14 +94,20 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := &market.USMeta
+	state, title := usStatePluginMissing, "还没有安装美股插件"
+	message := "美股的报价、K 线和读盘由“美股行情”插件提供。到“系统 → 插件”页安装后，这里会显示 " + code + " 的名称、报价和走势。"
+	if src := usMarketSource(); src != "" {
+		state, title = usStatePluginInstalled, "美股插件已安装，看盘页还在接入中"
+		message = "已检测到提供美股数据的插件（" + src + "）。美股报价、K 线和读盘的页面接入完成后，这里会显示 " + code + " 的名称、报价和走势。"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"kind":      m.Kind,
 		"code":      code,
 		"market":    m.ID,
-		"state":     usStatePluginMissing,
+		"state":     state,
 		"available": false,
-		"title":     "还没有安装美股插件",
-		"message":   "美股的报价、K 线和读盘由“美股行情”插件提供。到“系统 → 插件”页安装后，这里会显示 " + code + " 的名称、报价和走势。",
+		"title":     title,
+		"message":   message,
 		"rules": map[string]any{
 			"name":        m.Name,
 			"currency":    m.Currency,
