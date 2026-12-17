@@ -1,6 +1,7 @@
 package pmarket
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,6 +20,7 @@ func TestMarketInstallsV2MarketSource(t *testing.T) {
 	}
 	defer st.Close()
 	mgr := NewManager(st, dir, nil, nil)
+	mgr.probe = func(context.Context, store.InstalledPluginRecord) error { return nil } // python 入口只是占位，不真正启动
 	ctx := t.Context()
 	fixture := filepath.Join(dir, "fixture")
 	if err := os.Mkdir(fixture, 0o755); err != nil {
@@ -38,7 +40,7 @@ func TestMarketInstallsV2MarketSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	const id = "market_source/us_local"
-	if _, err := mgr.Install(ctx, src.ID, id); err != nil {
+	if _, err := mgr.Install(ctx, InstallRequest{SourceID: src.ID, PluginID: id, AllowUnsigned: true}); err != nil {
 		t.Fatalf("install v2 market_source: %v", err)
 	}
 	defer ext.Uninstall(id)
