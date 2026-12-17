@@ -38,7 +38,7 @@ ssh -L 8080:127.0.0.1:8080 <user>@<server>
 
 - `-trust-proxy`（或环境变量 `MT_TRUST_PROXY=true`）：登录限速按访客 IP 计数，必须在反代之后才开。只有来源属于 `-trusted-proxies` 的请求，才按 `Cf-Connecting-IP` → `X-Real-IP` 的顺序取访客 IP，并采信 `X-Forwarded-Proto`；`X-Forwarded-For` 一律不采信。反代要设置 `X-Real-IP`（见第 2 节）或是 Cloudflare Tunnel（见第 2.1 节）。直接暴露端口时不要开，否则客户端可以伪造 IP 绕过限速。
 - `-trusted-proxies`（或环境变量 `MT_TRUSTED_PROXIES`）：可信反代的来源网段，逗号分隔的 CIDR 或 IP，默认 `127.0.0.1/32,::1/128`（只认同机直接监听回环的反代）。Docker 端口映射进容器的请求来源是 docker 网关，需要填该网络的网段，见第 2.1 节。命令行参数优先于环境变量，环境变量为空视为未设置。
-- `-schedule=false`：关闭内置的每日任务（交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止，完成后推送）。只有在别处负责同步时才关。
+- `-schedule=false`：关闭内置的每日任务（交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止，完成后推送），也关闭美股插件的后台同步（日历、清单、日线），只在看盘页打开某只美股时按需补它的日线。只有在别处负责同步时才关。
 - `-news=auto|on|off`：新闻采集默认跟随 `-schedule`。副本或开发服务使用 `-schedule=false -news=on` 才会轮询新闻源，`-news=off` 强制关闭新闻请求。
 - `-log <path>`：日志写入文件（按 20MB 轮转，保留 5 份），为空时输出到容器标准错误。
 - `MT_ALLOWED_HOSTS`：反代域名，逗号分隔。IP 字面量与 `localhost` 自动允许；域名必须加入，否则同源校验会拒绝请求。

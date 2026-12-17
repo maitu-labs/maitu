@@ -102,6 +102,7 @@ type Server struct {
 	usIntraday           usIntradayCache
 	usSearchMu           sync.Mutex
 	usSearchCache        map[string]usSearchEntry
+	usSplitChecked       map[string]time.Time // 除权当天向插件确认拆股的时间（代码|美东日期），同一天 10 分钟最多一次
 	funding              fundingMonitor
 	cryptoFetchGroup     singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
 	priceAlerts          *job.AlertEngine

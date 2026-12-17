@@ -3,8 +3,11 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,8 +37,9 @@ type usDailyView struct {
 }
 
 type usSplit struct {
-	Date  string  `json:"date"`
-	Ratio float64 `json:"ratio"` // 新股数 / 旧股数
+	Date      string  `json:"date"`
+	Ratio     float64 `json:"ratio"`               // 新股数 / 旧股数
+	Estimated bool    `json:"estimated,omitempty"` // 当天的拆股插件还没给出，比例按行情源的昨收推算
 }
 
 // adjustSplits 按拆股做前复权：除权日之前的价格除以比例、成交量乘以比例（最新价格不变）。缺失的开高低（0）保持 0。
@@ -93,6 +97,17 @@ func (s *Server) securityUSDaily(w http.ResponseWriter, r *http.Request) {
 	}
 	actions, _ := s.store.IntlActions(ctx, job.USMarketID, code)
 	bars, view.Splits = adjustSplits(bars, actions)
+	// 除权当天：本地日线只到前一天，拆股记录要等收盘后同步才有。盘中的实时价已经是拆股后的价格，
+	// 这里把历史前复权的基准对齐到当天（与之后同步回来的口径相同），收盘前后都不出现假跳空。
+	if sp, ok := s.usPendingSplit(ctx, code, bars); ok {
+		bars, _ = adjustSplits(bars, []store.IntlAction{{ExDate: sp.Date, SplitRatio: sp.Ratio}})
+		view.Splits = append(view.Splits, sp)
+		note := fmt.Sprintf("美东 %s 拆股（%s），历史已按它前复权，与盘中价对齐", sp.Date, splitText(sp.Ratio))
+		if sp.Estimated {
+			note += "；插件还没给出这次拆股，比例按行情源的昨收推算，收盘同步后以插件为准"
+		}
+		view.Note = strings.TrimPrefix(view.Note+"；"+note, "；")
+	}
 	for _, b := range bars {
 		view.Dates = append(view.Dates, b.Date)
 		view.Open = append(view.Open, b.Open)
@@ -102,6 +117,93 @@ func (s *Server) securityUSDaily(w http.ResponseWriter, r *http.Request) {
 		view.Volume = append(view.Volume, b.Volume)
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// splitText 把拆股比例写成白话：1 拆 4、10 合 1（比例取两位小数）。
+func splitText(r float64) string {
+	f := func(x float64) string { return strconv.FormatFloat(math.Round(x*100)/100, 'f', -1, 64) }
+	if r >= 1 {
+		return "1 拆 " + f(r)
+	}
+	return f(1/r) + " 合 1"
+}
+
+// pendingSplitRatio 判断本地还不知道的当天拆股：本地日线最后一根（已按已知拆股前复权）在 lastDate、收 lastClose，
+// 报价是其后的交易日 q.Date、昨收 q.PrevClose（行情源已按拆股调整）。只有 lastDate 正好是 q.Date 的上一个开市日时才比较
+// （隔了几天的话，昨收与本地收盘本来就不同）；两者相差超过 10% 视为拆股（常见最小的 5 拆 4 也有 25%），返回 lastClose / prevClose。
+func pendingSplitRatio(lastDate string, lastClose float64, q job.USQuote, prevOpen string) (float64, bool) {
+	if q.Date <= lastDate || lastDate != prevOpen || !(q.PrevClose > 0) || !(lastClose > 0) {
+		return 0, false
+	}
+	r := lastClose / q.PrevClose
+	if r > 1.1 || r < 0.9 {
+		return r, true
+	}
+	return 0, false
+}
+
+// usPrevOpenDay 返回美东日期 date 之前最近的开市日（最多回看 10 天）。
+func (s *Server) usPrevOpenDay(ctx context.Context, date string) string {
+	d, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return ""
+	}
+	for range 10 {
+		d = d.AddDate(0, 0, -1)
+		if key := d.Format(time.DateOnly); s.us.Day(ctx, key).Open {
+			return key
+		}
+	}
+	return ""
+}
+
+// usPendingSplit 找当天本地还没有的拆股：先用报价的昨收与本地最后一根比（不额外请求插件）；对不上时再问一次插件的
+// corporate.actions（同一只同一天 10 分钟最多一次），插件给了就用插件的比例并落库，没给就用推算的比例（只用于这次显示）。
+func (s *Server) usPendingSplit(ctx context.Context, code string, bars []store.IntlBar) (usSplit, bool) {
+	if len(bars) == 0 {
+		return usSplit{}, false
+	}
+	last := bars[len(bars)-1]
+	qctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	quotes, _, _ := s.us.Quotes(qctx, []string{code})
+	cancel()
+	q, ok := quotes[code]
+	if !ok {
+		return usSplit{}, false
+	}
+	ratio, ok := pendingSplitRatio(last.Date, last.Close, q, s.usPrevOpenDay(ctx, q.Date))
+	if !ok {
+		return usSplit{}, false
+	}
+	out := usSplit{Date: q.Date, Ratio: ratio, Estimated: true}
+	key := code + "|" + q.Date
+	s.usSearchMu.Lock()
+	if s.usSplitChecked == nil {
+		s.usSplitChecked = map[string]time.Time{}
+	}
+	at, checked := s.usSplitChecked[key]
+	recent := checked && s.now().Sub(at) < 10*time.Minute
+	if !recent {
+		s.usSplitChecked[key] = s.now()
+	}
+	s.usSearchMu.Unlock()
+	src, name, installed := s.us.Source()
+	if recent || !installed {
+		return out, true
+	}
+	actx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	actions, err := src.Actions(actx, job.USMarketID, code, last.Date)
+	cancel()
+	if err != nil {
+		return out, true
+	}
+	for _, a := range actions {
+		if a.Split > 0 && a.ExDate > last.Date && a.ExDate <= q.Date {
+			_, _ = s.store.UpsertIntlActions(ctx, job.USMarketID, code, "plugin:"+name, []store.IntlAction{{ExDate: a.ExDate, SplitRatio: a.Split}})
+			return usSplit{Date: a.ExDate, Ratio: a.Split}, true
+		}
+	}
+	return out, true
 }
 
 // ---- 分钟 K ----

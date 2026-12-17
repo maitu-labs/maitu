@@ -200,9 +200,11 @@ func cmdServe(args []string) error {
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
 	a.runner.Go(webSrv.RunPriceAlerts)
-	// 美股日历、清单（每个美东日期一次）与日线（美东收盘定稿后）。不受 -schedule 控制：没装美股插件时什么都不做，
-	// 装了插件就是用户要看美股，预览实例的 -schedule=false 只为不去碰 A 股上游。
-	a.runner.Go(usMarket.Run)
+	// 美股日历、清单（每个美东日期一次）与日线（美东收盘定稿后）的后台同步，和 A 股同步一样受 -schedule 控制：
+	// -schedule=false（预览实例等）时不主动请求上游，只在看盘页打开某只美股时按需补它的日线（同一只 10 分钟最多一次）。
+	if *schedule {
+		a.runner.Go(usMarket.Run)
+	}
 	if *schedule {
 		a.runner.Go(names.Run) // 名称不足时立即拉取、每个交易日盘前刷新，并处理接口发来的补名请求
 	} else {

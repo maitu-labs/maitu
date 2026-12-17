@@ -3,9 +3,11 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -300,3 +302,129 @@ func TestUSOvernightCard(t *testing.T) {
 		t.Fatalf("A 股开盘后不显示：%s", w.Body)
 	}
 }
+
+// webSplitDayUS 模拟除权当天盘中：本地日线只到前一天（拆股前的价格），报价已是拆股后的价格，昨收按拆股调整过。
+// confirm 表示插件的 corporate.actions 能否按“从本地最后一根起”查到当天的拆股（日线同步那次的远期回看里查不到）。
+type webSplitDayUS struct {
+	webFakeUS
+	confirm     bool
+	mu          sync.Mutex
+	actionCalls int
+}
+
+func (*webSplitDayUS) Name() string { return "fake-us-split" }
+
+func (*webSplitDayUS) Quotes(_ context.Context, _ string, symbols []string) (ds.QuoteSnapshot, error) {
+	ts := time.Date(2026, 12, 17, 15, 0, 0, 0, time.UTC).UnixMilli() // 美东 12-17 10:00 盘中
+	var items []ds.Quote
+	for _, s := range symbols {
+		items = append(items, ds.Quote{Symbol: s, Price: 121.5, PrevClose: 120.89, Open: 120.5, High: 122, Low: 120.1, TS: ts, Session: "regular"})
+	}
+	return ds.QuoteSnapshot{PollHintSec: 15, Items: items}, nil
+}
+
+func (*webSplitDayUS) DailyBars(context.Context, string, string, string, string, string) ([]ds.MarketDailyBar, error) {
+	return []ds.MarketDailyBar{
+		{Date: "2026-12-15", Open: 1180, High: 1200, Low: 1175, Close: 1195, Volume: 100},
+		{Date: "2026-12-16", Open: 1200, High: 1220, Low: 1190, Close: 1208.9, Volume: 100},
+	}, nil
+}
+
+func (f *webSplitDayUS) Actions(_ context.Context, _, _, from string) ([]ds.CorporateAction, error) {
+	f.mu.Lock()
+	f.actionCalls++
+	f.mu.Unlock()
+	if f.confirm && from >= "2026-12-16" {
+		return []ds.CorporateAction{{ExDate: "2026-12-17", Split: 10}}, nil
+	}
+	return nil, nil
+}
+
+func usDaily(t *testing.T, h http.Handler, cookies []*http.Cookie) usDailyView {
+	t.Helper()
+	w := do(h, http.MethodGet, "/api/securities/us/NVDA/daily", "", cookies, "")
+	var v usDailyView
+	if err := json.Unmarshal(w.Body.Bytes(), &v); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("daily: %d %s", w.Code, w.Body)
+	}
+	return v
+}
+
+// 除权当天盘中、插件还没给出拆股：历史按报价昨收推算的比例前复权，最后一根与昨收对齐，盘中价接上去不出现假暴跌。
+// 同一天 10 分钟内只向插件确认一次。
+func TestUSDailySplitDayEstimated(t *testing.T) {
+	_, h, _ := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	f := &webSplitDayUS{}
+	ds.UpsertMarket(f.Name(), func(ds.Env) (ds.MarketSource, error) { return f, nil })
+	t.Cleanup(func() { ds.UnregisterMarket(f.Name()) })
+	v := usDaily(t, h, cookies)
+	if len(v.Dates) != 2 || !usNear(v.Close[1], 120.89) || !usNear(v.Close[0], 1195*120.89/1208.9) || v.Volume[1] < 999 {
+		t.Fatalf("历史应对齐到当天的拆股：%+v", v)
+	}
+	if len(v.Splits) != 1 || !v.Splits[0].Estimated || v.Splits[0].Date != "2026-12-17" || math.Abs(v.Splits[0].Ratio-10) > 0.001 || !strings.Contains(v.Note, "推算") {
+		t.Fatalf("splits=%+v note=%q", v.Splits, v.Note)
+	}
+	// 盘中价 121.5 接在对齐后的昨收 120.89 后面，涨跌只有 +0.5%，不是 −90%
+	if chg := 121.5/v.Close[1] - 1; chg < 0 || chg > 0.01 {
+		t.Fatalf("盘中最后一根与历史不同口径：%.4f", chg)
+	}
+	usDaily(t, h, cookies)
+	f.mu.Lock()
+	calls := f.actionCalls
+	f.mu.Unlock()
+	if calls != 2 { // 一次是按需补日线，一次是确认当天拆股；第二次打开不再问插件
+		t.Fatalf("向插件确认拆股应克制：%d 次", calls)
+	}
+}
+
+// 插件已经能查到当天的拆股：用插件的比例并落库；之后（含收盘同步后）读出的口径与盘中相同，前后不出现假跳空。
+func TestUSDailySplitDayConfirmedByPlugin(t *testing.T) {
+	_, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	f := &webSplitDayUS{confirm: true}
+	ds.UpsertMarket(f.Name(), func(ds.Env) (ds.MarketSource, error) { return f, nil })
+	t.Cleanup(func() { ds.UnregisterMarket(f.Name()) })
+	first := usDaily(t, h, cookies)
+	if len(first.Splits) != 1 || first.Splits[0].Estimated || first.Splits[0].Ratio != 10 || !usNear(first.Close[1], 120.89) {
+		t.Fatalf("应用插件给的拆股：%+v", first)
+	}
+	if acts, _ := st.IntlActions(t.Context(), "US", "NVDA"); len(acts) != 1 || acts[0].ExDate != "2026-12-17" || acts[0].SplitRatio != 10 {
+		t.Fatalf("插件给的拆股应落库：%+v", acts)
+	}
+	second := usDaily(t, h, cookies)
+	if !slices.Equal(first.Close, second.Close) || len(second.Splits) != 1 || second.Splits[0].Estimated {
+		t.Fatalf("落库后口径应与盘中一致：%+v vs %+v", first.Close, second.Close)
+	}
+}
+
+func TestPendingSplitRatio(t *testing.T) {
+	q := func(date string, prev float64) job.USQuote { return job.USQuote{Date: date, PrevClose: prev} }
+	cases := []struct {
+		name      string
+		lastDate  string
+		lastClose float64
+		q         job.USQuote
+		prevOpen  string
+		want      float64
+	}{
+		{"一拆十", "2026-12-16", 1208.9, q("2026-12-17", 120.89), "2026-12-16", 10},
+		{"十合一", "2026-12-16", 0.5, q("2026-12-17", 5), "2026-12-16", 0.1},
+		{"五拆四", "2026-12-16", 125, q("2026-12-17", 100), "2026-12-16", 1.25},
+		{"正常交易日", "2026-12-16", 100, q("2026-12-17", 100.3), "2026-12-16", 0},
+		{"本地落后好几天", "2026-12-10", 120, q("2026-12-17", 100), "2026-12-16", 0},
+		{"收盘同步后同一天", "2026-12-17", 121, q("2026-12-17", 120.89), "2026-12-16", 0},
+		{"没有昨收", "2026-12-16", 100, q("2026-12-17", 0), "2026-12-16", 0},
+	}
+	for _, c := range cases {
+		r, ok := pendingSplitRatio(c.lastDate, c.lastClose, c.q, c.prevOpen)
+		if ok != (c.want != 0) || (ok && math.Abs(r-c.want) > 1e-9) {
+			t.Errorf("%s：r=%v ok=%v，想要 %v", c.name, r, ok, c.want)
+		}
+	}
+	if splitText(10) != "1 拆 10" || splitText(0.1) != "10 合 1" || splitText(1.25) != "1 拆 1.25" {
+		t.Fatalf("splitText: %s / %s", splitText(10), splitText(0.1))
+	}
+}
+
+func usNear(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
