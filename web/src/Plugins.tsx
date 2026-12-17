@@ -866,13 +866,23 @@ function PluginConfigModal({ plugin: p, onClose, onSaved }: { plugin: PluginInfo
               {f.label}
               {f.required && <span className="bad-text"> *</span>}
             </span>
-            <input
-              type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
-              autoComplete="off"
-              value={values[f.key] ?? ''}
-              placeholder={f.secret && p.values?.[f.key] ? `已设置（${p.values[f.key]}），留空保持不变` : ''}
-              onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
-            />
+            {f.type === 'bool' ? (
+              // 开关项：留空表示用插件默认值（写在说明里），否则存 true / false。
+              <select value={values[f.key] ?? ''} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}>
+                <option value="">默认（见下方说明）</option>
+                <option value="true">开启</option>
+                <option value="false">关闭</option>
+                {!['', 'true', 'false'].includes(values[f.key] ?? '') && <option value={values[f.key]}>{values[f.key]}</option>}
+              </select>
+            ) : (
+              <input
+                type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
+                autoComplete="off"
+                value={values[f.key] ?? ''}
+                placeholder={f.secret && p.values?.[f.key] ? `已设置（${p.values[f.key]}），留空保持不变` : ''}
+                onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+              />
+            )}
             {f.help && <small className="muted">{f.help}</small>}
           </label>
         ))}
