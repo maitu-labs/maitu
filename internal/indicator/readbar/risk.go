@@ -4,8 +4,9 @@ import "math"
 
 // 风险地图（参考 GPT-6.3 Astra 指标规格第 7 节，MIT License，见 readbar.go 包注释）：只做多。
 // 入场 = 信号棒收盘价；止损 = 入场 − ATRMult × ATR；风险 R = 入场 − 止损；目标 1 / 2 = 入场 + Target1R / Target2R × R。
-// A 股化：价格按最小价位取整；仓位 = 账户 × 每笔风险% ÷ R，按 100 股一手向下取整，且不超过账户能买的手数；
-// 用入场价当前收算出下一交易日的涨跌停价，止损低于跌停价、目标高于涨停价时给出提示。
+// 按市场取规则（MarketRules）：价格按最小价位取整；仓位 = 账户 × 每笔风险% ÷ R，按最小买入单位（A 股 100 股一手、
+// 美股 1 股）向下取整，且不超过账户能买的数量；有涨跌停的市场用入场价当前收算出下一交易日的涨跌停价，
+// 止损低于跌停价、目标高于涨停价时给出提示；美股没有涨跌停，不给这些提示。
 
 // RiskSettings 是风险地图参数（设置页可调，零值用默认）。
 type RiskSettings struct {
@@ -44,6 +45,18 @@ func (s RiskSettings) Normalize() RiskSettings {
 // LotSize 是 A 股一手的股数。
 const LotSize = 100
 
+// MarketRules 是风险地图按市场取的规则（方案 8.6）：A 股一手 100 股、按板块判断涨跌停；美股 1 股、没有涨跌停。
+type MarketRules struct {
+	LotSize   int     // 最小买入单位（股）；≤0 按 1 股
+	LimitRate float64 // 涨跌幅；≤0 不判断涨跌停
+	Digits    int     // 价格小数位
+}
+
+// CNRules 返回 A 股规则：一手 100 股，limitRate 是板块涨跌幅。
+func CNRules(limitRate float64, digits int) MarketRules {
+	return MarketRules{LotSize: LotSize, LimitRate: limitRate, Digits: digits}
+}
+
 // RiskMap 是一笔只做多计划的价位与仓位。
 type RiskMap struct {
 	Entry   float64 `json:"entry"`
@@ -72,10 +85,16 @@ func roundTo(v float64, digits int) float64 {
 	return math.Round(v*s) / s
 }
 
-// BuildRisk 计算风险地图。entry 是不复权收盘价（即前复权序列的最后一根），atr 用同一口径；
+// BuildRisk 计算 A 股风险地图（一手 100 股）。entry 是不复权收盘价（即前复权序列的最后一根），atr 用同一口径；
 // limitRate ≤ 0 时不判断涨跌停；digits 是价格小数位。ATR 缺失、止损不在 0 与入场价之间时返回 nil。
 func BuildRisk(entry, atr, limitRate float64, digits int, s RiskSettings) *RiskMap {
+	return BuildRiskFor(entry, atr, CNRules(limitRate, digits), s)
+}
+
+// BuildRiskFor 按市场规则计算风险地图：仓位按 r.LotSize 向下取整，r.LimitRate ≤ 0 时不给涨跌停价与提示。
+func BuildRiskFor(entry, atr float64, r MarketRules, s RiskSettings) *RiskMap {
 	s = s.Normalize()
+	lot, limitRate, digits := max(r.LotSize, 1), r.LimitRate, r.Digits
 	if !(entry > 0) || !ok(atr) || !(atr > 0) {
 		return nil
 	}
@@ -86,8 +105,8 @@ func BuildRisk(entry, atr, limitRate float64, digits int, s RiskSettings) *RiskM
 	}
 	m := &RiskMap{Entry: entry, ATR: atr, Stop: stop, Risk: risk, Settings: s,
 		Target1: roundTo(entry+s.Target1R*risk, digits), Target2: roundTo(entry+s.Target2R*risk, digits)}
-	byRisk := int(math.Floor(s.Account*s.RiskPct/100/risk/LotSize)) * LotSize
-	byCash := int(math.Floor(s.Account/entry/LotSize)) * LotSize
+	byRisk := int(math.Floor(s.Account*s.RiskPct/100/risk/float64(lot))) * lot
+	byCash := int(math.Floor(s.Account/entry/float64(lot))) * lot
 	m.Shares = byRisk
 	if byCash < byRisk {
 		m.Shares, m.CappedByCash = byCash, true
