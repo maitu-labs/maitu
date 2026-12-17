@@ -1,6 +1,7 @@
 // T2 首页“今天哪些股票有情况”的纯函数（单测覆盖）。数据来自 /api/home/situations；
 // reason / anomaly / boardText 是第三方文本，这里只拼进纯文本，由 React 转义渲染。
-import type { Situations, SituationItem } from '../../api/types'
+import type { Situations, SituationItem, StockSituations } from '../../api/types'
+import type { KlineMarker } from '../../kline/kline'
 import { moneyText } from './todayModel.ts'
 
 /** 是否用新卡片替换原来的“盘中异动”：接口可用且至少有一行。 */
@@ -42,4 +43,30 @@ export const SITUATION_TAG_CLASS: Record<string, string> = { up: 'tag-up', down:
 /** “我的”筛选。 */
 export function filterSituations(items: SituationItem[], mineOnly: boolean): SituationItem[] {
   return mineOnly ? items.filter((it) => it.mine) : items
+}
+
+// ---- 看盘页：个股近 30 天的涨跌停与异动原因 ----
+
+export type StockSituationLine = { date: string; label: string; text: string }
+
+/** 按日期倒序合并池子与异动原因：“12-16 涨停 3天2板” + 原因（第三方文本）。同一天的池子与异动原因各一行。 */
+export function stockSituationLines(d: StockSituations | null | undefined): StockSituationLine[] {
+  if (!d?.available) return []
+  const out: StockSituationLine[] = []
+  for (const p of d.pools) out.push({ date: p.date, label: [p.text, p.boardText].filter(Boolean).join(' '), text: p.reason ?? '' })
+  for (const a of d.anomalies) out.push({ date: a.date, label: ['异动', a.time?.slice(0, 5), a.tag].filter(Boolean).join(' '), text: a.reason })
+  return out.sort((x, y) => (x.date === y.date ? 0 : x.date < y.date ? 1 : -1))
+}
+
+/** K 线标记：每天一个（涨停 / 跌停 / 炸板优先，其次异动），悬停全文在 detail（ECharts 提示框转义渲染）。 */
+export function stockSituationMarkers(d: StockSituations | null | undefined): KlineMarker[] {
+  const byDate = new Map<string, { text: string; details: string[] }>()
+  for (const line of stockSituationLines(d)) {
+    const cur = byDate.get(line.date) ?? { text: '', details: [] }
+    const head = line.label.split(' ')[0]
+    if (!cur.text || (cur.text === '异动' && head !== '异动')) cur.text = head
+    if (cur.details.length < 4) cur.details.push(`${line.label}${line.text ? `：${line.text}` : ''}`)
+    byDate.set(line.date, cur)
+  }
+  return [...byDate].map(([date, v]) => ({ date, side: 'sell' as const, text: v.text, detail: `${date} ${v.details.join('；')}` }))
 }

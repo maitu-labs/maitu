@@ -19,6 +19,8 @@ import { PERIODS, isDailyPeriod, isMinutePeriod, priceDigits, type WatchPeriod }
 import { readStorage, writeStorage } from '../../safeStorage'
 import { riskLevels, type PriceLevel } from './planModel'
 import { useReadbar } from './RiskMapCard'
+import type { StockSituations } from '../../api/types'
+import { stockSituationMarkers } from '../today/situationsModel'
 
 export type AdjustMode = 'qfq' | 'hfq' | 'none'
 export type Fill = { side: 'buy' | 'sell'; fillDate: string; fillPrice: number; qty: number; accountName: string }
@@ -182,6 +184,7 @@ type DailyProps = {
   technical: ReturnType<typeof useTechnicalSettings>[0]
   fills: Fill[]
   news: NewsItem[]
+  situations?: StockSituations | null
   tradeFocus?: KlineTradeFocus
   benchmark?: Record<string, number>
   onReachLeft?: () => void
@@ -202,7 +205,7 @@ function adjustedPrices(data: SecuritySeries, mode: AdjustMode): number[] {
   return data.adjusted.map((x) => x * k)
 }
 
-function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, tradeFocus, benchmark, onReachLeft, loadingMore, onVisibleRange, onCrosshairDate, realtime, levels }: DailyProps) {
+function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situations, tradeFocus, benchmark, onReachLeft, loadingMore, onVisibleRange, onCrosshairDate, realtime, levels }: DailyProps) {
   const chartTheme = useChartTheme()
   const snap = useQuoteSnap(realtime ? quoteKey(sec.kind, sec.ecode) : null)
   const [barLive, setBarLive] = useState<LiveBar | null>(null)
@@ -247,6 +250,9 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, trad
         if (list.length < 5) { list.push(item); byDate.set(date, list) }
       }
       for (const [date, list] of byDate) markers.push({ date, side: 'sell', text: `新闻 ${list.length}`, detail: list.map((it) => it.title).join('；') })
+      // T2：涨停 / 跌停 / 炸板与异动原因（专题数据插件）；原因在 detail，提示框转义渲染。
+      const dateSet = new Set(dates)
+      for (const m of stockSituationMarkers(situations)) if (dateSet.has(m.date)) markers.push(m)
     }
     const modeText = data.kind === 'ofund' ? (mode === 'none' ? '单位净值' : '累计净值') : mode === 'qfq' ? '前复权' : mode === 'hfq' ? '后复权' : '不复权'
     const label = period === '1d' ? '日 K' : period === '1w' ? '周 K' : '月 K'
@@ -258,7 +264,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, trad
       priceLevels: period === '1d' && mode !== 'hfq' && levels?.length ? levels : undefined,
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical, period === '1d' ? benchmark : undefined)
-  }, [data, mode, live, period, fills, news, tradeFocus, technical, benchmark, chartTheme, levels])
+  }, [data, mode, live, period, fills, news, situations, tradeFocus, technical, benchmark, chartTheme, levels])
   if (!kline) return <Message>本地还没有这只证券的日线（首次打开会自动向行情源补齐）。</Message>
   return (
     <div className="wchart">
@@ -282,6 +288,7 @@ export function ChartPanel(props: {
   onMode: (m: AdjustMode) => void
   fills: Fill[]
   news: NewsItem[]
+  situations?: StockSituations | null
   tradeFocus?: KlineTradeFocus
   onReachLeft?: () => void
   loadingMore?: boolean
@@ -313,7 +320,7 @@ export function ChartPanel(props: {
   else if (period === '5d') body = <FiveDayPanel sec={sec} daily={data} />
   else if (isMinutePeriod(period)) body = <MinuteKlinePanel sec={sec} period={period} technical={technical} />
   else if (!data) body = <Message>{props.dataError ? `日线加载失败：${props.dataError}` : '正在加载日线…'}</Message>
-  else body = <DailyKlinePanel sec={sec} period={period} data={data} mode={props.mode} technical={technical} fills={props.fills} news={props.news}
+  else body = <DailyKlinePanel sec={sec} period={period} data={data} mode={props.mode} technical={technical} fills={props.fills} news={props.news} situations={props.situations}
     tradeFocus={props.tradeFocus} benchmark={compareFrom && benchmark?.from === compareFrom ? benchmark.closes : undefined}
     onReachLeft={props.onReachLeft} loadingMore={props.loadingMore} onVisibleRange={props.onVisibleRange} onCrosshairDate={props.onCrosshairDate} realtime={props.realtime} levels={levels} />
   return (

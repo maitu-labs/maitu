@@ -30,3 +30,21 @@ test('mine filter', () => {
   assert.deepEqual(filterSituations(items, true).map((i) => i.code), ['1'])
   assert.equal(filterSituations(items, false).length, 2)
 })
+
+test('stock situation lines and markers', async () => {
+  const { stockSituationLines, stockSituationMarkers } = await import('./situationsModel.ts')
+  assert.deepEqual(stockSituationLines({ available: false, pools: [], anomalies: [] }), [])
+  const d = {
+    available: true,
+    pools: [{ date: '2026-12-15', kind: 'up', text: '涨停', boardText: '首板', reason: '<img>机器人' }],
+    anomalies: [{ date: '2026-12-16', code: '600001', time: '10:05:00', reason: '订单' }, { date: '2026-12-15', code: '600001', reason: '同日异动' }],
+  }
+  const lines = stockSituationLines(d)
+  assert.equal(lines[0].date, '2026-12-16')
+  assert.equal(lines[0].label, '异动 10:05')
+  const marks = stockSituationMarkers(d)
+  const m15 = marks.find((m) => m.date === '2026-12-15')
+  assert.equal(m15.text, '涨停') // 同一天涨停优先于异动
+  assert.match(m15.detail, /涨停 首板：<img>机器人/)
+  assert.equal(marks.find((m) => m.date === '2026-12-16').text, '异动')
+})
