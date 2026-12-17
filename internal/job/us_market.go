@@ -516,18 +516,23 @@ func (u *USMarket) fetchBars(ctx context.Context, src ds.MarketSource, name, sym
 	if err != nil {
 		return err
 	}
+	// 拆股与日线要一起落库：先取公司行动，取不到（插件出错）就整只不写，免得新的不复权日线配上缺了拆股的记录，
+	// 前复权后在除权日出现一根假暴跌。插件不提供公司行动时照常只写日线。
+	actions, err := src.Actions(cctx, USMarketID, sym, from)
+	if err != nil && !errors.Is(err, ds.ErrNotSupported) {
+		return fmt.Errorf("公司行动取不到：%w", err)
+	}
+	if err == nil {
+		if _, err := u.st.UpsertIntlActions(ctx, USMarketID, sym, "plugin:"+name, mergeActions(actions)); err != nil {
+			return err
+		}
+	}
 	rows := make([]store.IntlBar, 0, len(bars))
 	for _, b := range bars {
 		rows = append(rows, store.IntlBar{Date: b.Date, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume, Amount: b.Amount})
 	}
-	if _, err := u.st.UpsertIntlBars(ctx, USMarketID, sym, "plugin:"+name, rows); err != nil {
-		return err
-	}
-	actions, err := src.Actions(cctx, USMarketID, sym, from)
-	if err == nil {
-		_, _ = u.st.UpsertIntlActions(ctx, USMarketID, sym, "plugin:"+name, mergeActions(actions))
-	}
-	return nil
+	_, err = u.st.UpsertIntlBars(ctx, USMarketID, sym, "plugin:"+name, rows)
+	return err
 }
 
 // EnsureBars 按需补一只证券的日线（看盘页打开不在同步清单里的代码时）：本地最后一根早于美东定稿日才去取，

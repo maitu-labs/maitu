@@ -24,6 +24,7 @@ type fakeUSSource struct {
 	failBars  map[string]bool
 	hint      int
 	session   string
+	failActs  bool
 }
 
 func (f *fakeUSSource) Name() string      { return "fake-us" }
@@ -73,6 +74,9 @@ func (f *fakeUSSource) DailyBars(_ context.Context, _, symbol, from, to, adjust 
 }
 
 func (f *fakeUSSource) Actions(context.Context, string, string, string) ([]ds.CorporateAction, error) {
+	if f.failActs {
+		return nil, context.DeadlineExceeded
+	}
 	return []ds.CorporateAction{{ExDate: "2026-11-10", CashDiv: 0.26}}, nil
 }
 
@@ -364,4 +368,25 @@ type failingCalendar struct{ *fakeUSSource }
 
 func (f *failingCalendar) Calendar(context.Context, string, string, string) ([]ds.MarketDay, error) {
 	return nil, context.DeadlineExceeded
+}
+
+// 拆股与日线一起落库：公司行动取不到时整只不写日线（下一轮重试），免得新日线配上缺了拆股的记录、前复权后出现假暴跌。
+func TestUSFetchBarsNeedsActions(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai)
+	u, src, st := newUSTest(t, now)
+	ctx := t.Context()
+	src.failActs = true
+	if err := u.fetchBars(ctx, src, "fake-us", "NVDA", "2026-12-17"); err == nil {
+		t.Fatal("公司行动取不到应报错")
+	}
+	if last, _ := st.IntlLastBarDate(ctx, "US", "NVDA"); last != "" {
+		t.Fatalf("公司行动取不到时不应写日线：%q", last)
+	}
+	src.failActs = false
+	if err := u.fetchBars(ctx, src, "fake-us", "NVDA", "2026-12-17"); err != nil {
+		t.Fatal(err)
+	}
+	if last, _ := st.IntlLastBarDate(ctx, "US", "NVDA"); last != "2026-12-17" {
+		t.Fatalf("重试后应写入：%q", last)
+	}
 }
