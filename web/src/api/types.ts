@@ -776,7 +776,7 @@ export type NewsNotifyConfigDTO = { thresholds: Record<string, number>; mineBoos
 export type USSecurityStatus = {
   kind: 'us'; code: string; market: string; state: 'plugin_missing' | string; available: boolean; title: string; message: string
   rules: { name: string; currency: string; tz: string; session: string; lotSize: number; priceLimit: boolean; sameDaySell: boolean; notes?: string[] }
-  today: { date: string; open: boolean; earlyClose: boolean; reason?: string; openAt?: string; closeAt?: string }
+  today: { date: string; open: boolean; earlyClose?: string; reason?: string; openAt?: string; closeAt?: string }
 }
 
 export type SecuritySeries = {

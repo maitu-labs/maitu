@@ -55,7 +55,7 @@ func usMarketSource() string {
 type usSessionView struct {
 	Date       string `json:"date"` // 美东当地日期
 	Open       bool   `json:"open"`
-	EarlyClose bool   `json:"earlyClose"`
+	EarlyClose string `json:"earlyClose,omitempty"` // 提前收盘的美东钟点 HH:MM，正常收盘为空
 	Reason     string `json:"reason,omitempty"`
 	OpenAt     string `json:"openAt,omitempty"`  // 北京时间 "2006-01-02 15:04"
 	CloseAt    string `json:"closeAt,omitempty"` // 北京时间
@@ -65,7 +65,7 @@ type usSessionView struct {
 // 否则按 NYSE 规则生成（market.NYSEDay）。
 func (s *Server) usMarketDay(ctx context.Context, date string) market.Day {
 	if row, ok, err := s.store.MarketCalendarDay(ctx, market.USMeta.ID, date); err == nil && ok {
-		return market.Day{Date: date, Open: row.Open, EarlyClose: row.Open && row.EarlyClose != "", Reason: row.Reason}
+		return row.MarketDay
 	}
 	day, err := market.NYSEDay(date)
 	if err != nil {
@@ -78,7 +78,7 @@ func (s *Server) usMarketDay(ctx context.Context, date string) market.Day {
 func usSessionToday(now time.Time, dayOf func(date string) market.Day) usSessionView {
 	m := &market.USMeta
 	day := dayOf(m.LocalDate(now))
-	out := usSessionView{Date: day.Date, Open: day.Open, EarlyClose: day.EarlyClose, Reason: day.Reason}
+	out := usSessionView{Date: day.Date, Open: day.Open, EarlyClose: day.EarlyClose, Reason: day.Note}
 	if ivs := m.SessionsOn(day); len(ivs) > 0 {
 		out.OpenAt = ivs[0].Open.In(ds.Shanghai).Format("2006-01-02 15:04")
 		out.CloseAt = ivs[len(ivs)-1].Close.In(ds.Shanghai).Format("2006-01-02 15:04")

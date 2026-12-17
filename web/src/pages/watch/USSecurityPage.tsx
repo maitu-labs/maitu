@@ -69,5 +69,5 @@ export function USSecurityPage({ code }: { code: string }) {
 function todayText(t: USSecurityStatus['today']): string {
   if (!t.open) return `休市${t.reason ? `（${t.reason}）` : ''}`
   const range = t.openAt && t.closeAt ? `，北京时间 ${t.openAt.slice(5)} 开盘、${t.closeAt.slice(5)} 收盘` : ''
-  return `${t.earlyClose ? `提前收盘${t.reason ? `（${t.reason}）` : ''}` : '开市'}${range}`
+  return `${t.earlyClose ? `美东 ${t.earlyClose} 提前收盘${t.reason ? `（${t.reason}）` : ''}` : '开市'}${range}`
 }

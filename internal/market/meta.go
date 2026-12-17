@@ -1,6 +1,7 @@
 package market
 
 import (
+	"fmt"
 	"time"
 	_ "time/tzdata" // 美股按 IANA America/New_York 换算夏令时；主程序已内置，这里保证单测与插件 SDK 同口径
 
@@ -15,6 +16,21 @@ import (
 type Clock struct{ H, M int }
 
 func (c Clock) minutes() int { return c.H*60 + c.M }
+
+// String 返回 HH:MM。
+func (c Clock) String() string { return fmt.Sprintf("%02d:%02d", c.H, c.M) }
+
+// ParseClock 解析 HH:MM（00:00–23:59，必须两位数）。
+func ParseClock(s string) (Clock, bool) {
+	if len(s) != 5 {
+		return Clock{}, false
+	}
+	t, err := time.Parse("15:04", s)
+	if err != nil {
+		return Clock{}, false
+	}
+	return Clock{t.Hour(), t.Minute()}, true
+}
 
 // Session 是一段交易时段 [Open, Close]，钟点按交易所当地时间。
 type Session struct {
@@ -52,7 +68,8 @@ type Meta struct {
 	Regular []Session `json:"regular"`
 	// Extended 是盘前、盘后时段（只用于展示说明，首批不轮询）；没有时为空。
 	Extended []Session `json:"extended,omitempty"`
-	// EarlyClose 是提前收盘日的收盘钟点（美股 13:00）；没有提前收盘制度时为零值。
+	// EarlyClose 是规则日历里提前收盘日的默认钟点（美股 13:00）；没有提前收盘制度时为零值。
+	// 实际收盘以当天日历的 Day.EarlyClose 为准（插件同步或手动补录可能给出别的钟点），见 SessionsOn。
 	EarlyClose Clock `json:"earlyClose"`
 	// QuoteWindows 是行情轮询窗口（含集合竞价与收盘缓冲），与 quote.InSession、datasource.InCNTradingSession 同口径。
 	QuoteWindows []Session `json:"quoteWindows"`
@@ -207,8 +224,20 @@ type Interval struct {
 	Close time.Time `json:"close"`
 }
 
+// earlyCloseOn 返回这一天的提前收盘钟点：以当天日历给的钟点（Day.EarlyClose，插件或手动补录）为准，
+// 钟点不合法时回落到规则默认值（Meta.EarlyClose）；没有提前收盘返回 false。
+func (m *Meta) earlyCloseOn(day Day) (Clock, bool) {
+	if day.EarlyClose == "" {
+		return Clock{}, false
+	}
+	if c, ok := ParseClock(day.EarlyClose); ok {
+		return c, true
+	}
+	return m.EarlyClose, m.EarlyClose != (Clock{})
+}
+
 // SessionsOn 返回当地日期 date 的常规交易时段（绝对时间，夏令时由时区库换算）。
-// day 来自该市场的日历：休市返回 nil；提前收盘时最后一段收在 EarlyClose。
+// day 来自该市场的日历：休市返回 nil；提前收盘时最后一段收在当天的实际钟点（见 earlyCloseOn）。
 func (m *Meta) SessionsOn(day Day) []Interval {
 	if !day.Open {
 		return nil
@@ -223,8 +252,8 @@ func (m *Meta) SessionsOn(day Day) []Interval {
 	out := make([]Interval, 0, len(m.Regular))
 	for _, s := range m.Regular {
 		iv := Interval{Open: at(s.Open), Close: at(s.Close)}
-		if day.EarlyClose && m.EarlyClose != (Clock{}) {
-			ec := at(m.EarlyClose)
+		if c, early := m.earlyCloseOn(day); early {
+			ec := at(c)
 			if !iv.Open.Before(ec) {
 				continue
 			}
