@@ -21,8 +21,6 @@ func TestPluginHealthDomain(t *testing.T) {
 		detail string
 	}{
 		{"never started", ext.Status{}, job.HealthIdle, "还没有运行"},
-		{"not configured", ext.Status{Protocol: 2, NotConfigured: "未填写 API Key"}, job.HealthDisabled, "填写 Key 后启用"},
-		{"not configured via health", ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthNotConfigured}, CheckedAt: checked}}, job.HealthDisabled, "填写 Key 后启用"},
 		{"negotiated v1", ext.Status{Protocol: 1}, job.HealthIdle, "协议 v1"},
 		{"cooldown", ext.Status{Protocol: 2, CooldownUntil: "2026-12-17T07:00:00Z", CooldownReason: "上游限流"}, job.HealthPartial, "冷却中：上游限流，15:00 后再试"},
 		{"ok", ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthOK, Message: "正常"}, CheckedAt: checked}}, job.HealthOK, "正常"},
@@ -31,7 +29,7 @@ func TestPluginHealthDomain(t *testing.T) {
 		{"check failed", ext.Status{Protocol: 2, Health: &ext.HealthState{Error: "插件没有实现 health.check", CheckedAt: checked}}, job.HealthPartial, "健康检查失败"},
 	}
 	for _, c := range cases {
-		d, ok := pluginHealthDomain(v2, c.st)
+		d, ok := pluginHealthDomain(v2, c.st, false)
 		if !ok || d.Status != c.status || !strings.Contains(d.Detail, c.detail) {
 			t.Errorf("%s: got %v %q %q", c.name, ok, d.Status, d.Detail)
 		}
@@ -39,15 +37,29 @@ func TestPluginHealthDomain(t *testing.T) {
 			t.Errorf("%s: domain %+v", c.name, d)
 		}
 	}
-	if d, _ := pluginHealthDomain(v2, ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthOK}, CheckedAt: checked}}); d.Latest != "2026-12-17 14:40" {
+	if d, _ := pluginHealthDomain(v2, ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthOK}, CheckedAt: checked}}, false); d.Latest != "2026-12-17 14:40" {
 		t.Errorf("latest should be Beijing time: %q", d.Latest)
 	}
-	if _, ok := pluginHealthDomain(v2, ext.Status{Disabled: true}); ok {
+	if _, ok := pluginHealthDomain(v2, ext.Status{Disabled: true}, false); ok {
 		t.Error("disabled plugin shown")
 	}
 	v1 := plugin.Manifest{Name: "csv_source", Kind: plugin.KindMetric, Version: "0.1.0"}
-	if _, ok := pluginHealthDomain(v1, ext.Status{Protocol: 1}); ok {
+	if _, ok := pluginHealthDomain(v1, ext.Status{Protocol: 1}, false); ok {
 		t.Error("v1 plugin shown")
+	}
+	// T2b：没配置（必填项空着，或插件报了未配置）一律不显示；配好之后未授权、限流、出错照常显示（上面的用例）。
+	for name, c := range map[string]struct {
+		st      ext.Status
+		missing bool
+	}{
+		"missing required, never started": {ext.Status{}, true},
+		"missing required, running":       {ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthOK}, CheckedAt: checked}}, true},
+		"reported not configured":         {ext.Status{Protocol: 2, NotConfigured: "未填写 API Key"}, false},
+		"health not configured":           {ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthNotConfigured}, CheckedAt: checked}}, false},
+	} {
+		if d, ok := pluginHealthDomain(v2, c.st, c.missing); ok {
+			t.Errorf("%s: 没配置的插件不应出现在数据健康页：%+v", name, d)
+		}
 	}
 	if job.HealthSeverity(job.HealthDisabled) != 0 {
 		t.Error("not_configured must not count as a problem")
