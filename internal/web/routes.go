@@ -207,6 +207,7 @@ func (s *Server) registerPluginRoutes(api *http.ServeMux) {
 	api.HandleFunc("PUT /api/plugins/{kind}/{name}", s.auth(s.savePlugin))
 	api.HandleFunc("DELETE /api/plugins/{kind}/{name}", s.auth(s.uninstallPlugin))
 	api.HandleFunc("POST /api/plugins/{kind}/{name}/test", s.auth(s.testPlugin))
+	api.HandleFunc("POST /api/plugins/{kind}/{name}/rollback", s.auth(s.rollbackPlugin))
 	api.HandleFunc("POST /api/plugins/sources", s.auth(s.addPluginSource))
 	api.HandleFunc("POST /api/plugins/sources/refresh", s.auth(s.refreshPluginSources))
 	api.HandleFunc("DELETE /api/plugins/sources/{id}", s.auth(s.removePluginSource))

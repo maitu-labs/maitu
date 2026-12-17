@@ -451,7 +451,19 @@ export type PluginSource = {
   url: string
   builtin: boolean
   updatedAt?: string
+  /** 第三方源固定的 minisign 公钥（不是机密）。 */
+  pubkey?: string
+  /** 验签公钥的 keyID（官方源为内置公钥）。 */
+  keyId?: string
+  /** 当前缓存的索引是否经过验签。 */
+  signed?: boolean
+  serial?: number
 }
+
+/** 插件来源的签名状态：官方源 / 第三方固定公钥 / 未签名 / 本机目录。 */
+export type PluginSignature = 'official' | 'pinned' | 'unsigned' | 'local'
+
+export type PluginVersionOption = { version: string; releasedAt?: string; compatible: boolean; reason?: string }
 
 export type PluginInfo = {
   id: string
@@ -484,6 +496,11 @@ export type PluginInfo = {
   config?: NotifyField[]
   values?: Record<string, string>
   process?: { running: boolean; disabled: boolean; pid?: number; starts: number; lastError?: string; stderr: string[]; command: string[]; dir: string }
+  signature?: PluginSignature
+  previousVersion?: string
+  versions?: PluginVersionOption[]
+  incompatible?: string
+  lastError?: string
 }
 
 export type PluginsCatalogResp = {
