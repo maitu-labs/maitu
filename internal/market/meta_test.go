@@ -148,3 +148,57 @@ func TestUSEarlyCloseAndLocalDate(t *testing.T) {
 		t.Fatal("轮询窗口应随夏令时切换：6 月北京 21:30 开盘，12 月 21:30 还没开盘")
 	}
 }
+
+// U2：提前收盘按当天日历的实际钟点换算，不再一律按 13:00。
+func TestUSEarlyCloseUsesActualClock(t *testing.T) {
+	m := &market.USMeta
+	cases := []struct {
+		early string
+		want  time.Time // 北京时间
+	}{
+		{"13:00", time.Date(2026, 11, 28, 2, 0, 0, 0, ds.Shanghai)},
+		{"12:00", time.Date(2026, 11, 28, 1, 0, 0, 0, ds.Shanghai)},  // 插件或手动补录给了别的钟点
+		{"14:30", time.Date(2026, 11, 28, 3, 30, 0, 0, ds.Shanghai)}, // 不一定早于规则默认
+		{"bad", time.Date(2026, 11, 28, 2, 0, 0, 0, ds.Shanghai)},    // 钟点不合法：回落到规则 13:00
+	}
+	for _, c := range cases {
+		ivs := m.SessionsOn(market.Day{Date: "2026-11-27", Open: true, EarlyClose: c.early})
+		if len(ivs) != 1 || !ivs[0].Close.Equal(c.want) {
+			t.Errorf("earlyClose=%q：收盘 = %v，想要北京 %s", c.early, ivs, c.want)
+		}
+	}
+	// 夏令时的提前收盘：2026-07-02 不是规则日，但日历给了 13:00 → 北京 7 月 3 日 01:00
+	ivs := m.SessionsOn(market.Day{Date: "2026-07-02", Open: true, EarlyClose: "13:00"})
+	if len(ivs) != 1 || !ivs[0].Close.Equal(time.Date(2026, 7, 3, 1, 0, 0, 0, ds.Shanghai)) {
+		t.Fatalf("夏令时提前收盘 = %v", ivs)
+	}
+	if c, ok := market.ParseClock("9:30"); ok {
+		t.Fatalf("ParseClock 应要求两位数：%v", c)
+	}
+	if c, ok := market.ParseClock("09:30"); !ok || c.String() != "09:30" {
+		t.Fatalf("ParseClock(09:30) = %v %v", c, ok)
+	}
+}
+
+// U2：插件的 market.meta 只核对、不改宿主规则；宿主规则写成协议形状后与自己核对没有差异。
+func TestPluginMetaMapping(t *testing.T) {
+	us := &market.USMeta
+	if diffs := market.CheckPluginMeta(us, us.Protocol()); diffs != nil {
+		t.Fatalf("宿主规则与自己核对应无差异：%v", diffs)
+	}
+	if diffs := market.CheckPluginMeta(&market.CNMeta, market.CNMeta.Protocol()); diffs != nil {
+		t.Fatalf("A 股规则与自己核对应无差异：%v", diffs)
+	}
+	// U1 插件的写法：多给盘前盘后、绿涨红跌惯例、带数据授权说明，都不算差异。
+	plug := ds.MarketMeta{Market: "US", Timezone: "America/New_York", Currency: "USD", LotSize: 1, LimitRule: "none", SameDayExit: true,
+		ColorConvention: "green_up", DataLicense: "非交易所授权数据",
+		Sessions: []ds.MarketSession{{Name: "pre", Open: "04:00", Close: "09:30"}, {Name: "regular", Open: "09:30", Close: "16:00"}, {Name: "post", Open: "16:00", Close: "20:00"}}}
+	if diffs := market.CheckPluginMeta(us, plug); diffs != nil {
+		t.Fatalf("U1 口径不应有差异：%v", diffs)
+	}
+	plug.Timezone, plug.LotSize, plug.LimitRule = "Asia/Shanghai", 100, "percent"
+	plug.Sessions = []ds.MarketSession{{Name: "regular", Open: "09:30", Close: "15:00"}}
+	if diffs := market.CheckPluginMeta(us, plug); len(diffs) != 4 {
+		t.Fatalf("应报出时区、时段、一手、涨跌停 4 处差异：%v", diffs)
+	}
+}

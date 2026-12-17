@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 // 方案 M1：intl_* 三张表在两种引擎（CGO=1 DuckDB / CGO=0 SQLite 回退）下都能建表、写入、读出；重复 Open 幂等、数据保留。
@@ -124,31 +126,44 @@ func TestIntlTablesRoundTrip(t *testing.T) {
 
 func TestMarketCalendarStore(t *testing.T) {
 	s, ctx, now := openTemp(t), t.Context(), time.Now()
-	days := []MarketDay{
-		{Date: "2026-11-26", Open: false, Reason: "感恩节"},
-		{Date: "2026-11-27", Open: true, EarlyClose: "13:00", Reason: "感恩节次日"},
+	days := []ds.MarketDay{
+		{Date: "2026-11-26", Open: false, Note: "感恩节"},
+		{Date: "2026-11-27", Open: true, EarlyClose: "13:00", Note: "感恩节次日"},
 		{Date: "2026-11-30", Open: true},
 	}
 	if err := s.UpsertMarketCalendar(ctx, "us", days, "rules", now); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.MarketCalendarDays(ctx, "US", "2026-11-01", "2026-11-30")
-	if err != nil || len(got) != 3 || got[0].Open || got[0].Reason != "感恩节" || got[1].EarlyClose != "13:00" || got[2].EarlyClose != "" || got[2].Source != "rules" {
+	if err != nil || len(got) != 3 || got[0].Open || got[0].Note != "感恩节" || got[1].EarlyClose != "13:00" || got[2].EarlyClose != "" || got[2].Source != "rules" {
 		t.Fatalf("days = %+v err=%v", got, err)
 	}
 	// 手动补临时休市：覆盖规则生成的那天
-	if err := s.UpsertMarketCalendar(ctx, "US", []MarketDay{{Date: "2026-11-30", Open: false, Reason: "临时休市"}}, "manual", now); err != nil {
+	if err := s.UpsertMarketCalendar(ctx, "US", []ds.MarketDay{{Date: "2026-11-30", Open: false, Note: "临时休市"}}, "manual", now); err != nil {
 		t.Fatal(err)
 	}
 	d, ok, err := s.MarketCalendarDay(ctx, "US", "2026-11-30")
 	if err != nil || !ok || d.Open || d.Source != "manual" {
 		t.Fatalf("day = %+v ok=%v err=%v", d, ok, err)
 	}
+	// U2：规则或插件同步不覆盖手动补录的行；手动写入可以再改它
+	if err := s.UpsertMarketCalendar(ctx, "US", []ds.MarketDay{{Date: "2026-11-30", Open: true}}, "rules", now); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, _ := s.MarketCalendarDay(ctx, "US", "2026-11-30"); d.Open || d.Source != MarketCalendarManual || d.Note != "临时休市" {
+		t.Fatalf("规则同步冲掉了手动补录：%+v", d)
+	}
+	if err := s.UpsertMarketCalendar(ctx, "US", []ds.MarketDay{{Date: "2026-11-30", Open: true, EarlyClose: "12:00"}}, MarketCalendarManual, now); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, _ := s.MarketCalendarDay(ctx, "US", "2026-11-30"); !d.Open || d.EarlyClose != "12:00" {
+		t.Fatalf("手动写入应能改手动行：%+v", d)
+	}
 	if _, ok, err := s.MarketCalendarDay(ctx, "US", "2026-12-01"); err != nil || ok {
 		t.Fatalf("没有记录应 found=false：ok=%v err=%v", ok, err)
 	}
 	// 整批校验：任一行不合法整批拒写；A 股不走这张表
-	for name, bad := range map[string][]MarketDay{
+	for name, bad := range map[string][]ds.MarketDay{
 		"非法日期":    {{Date: "2026-12-01", Open: true}, {Date: "2026-12-32", Open: true}},
 		"非法钟点":    {{Date: "2026-12-24", Open: true, EarlyClose: "25:00"}},
 		"休市却提前收盘": {{Date: "2026-12-25", Open: false, EarlyClose: "13:00"}},

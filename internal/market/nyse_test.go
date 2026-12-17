@@ -57,7 +57,10 @@ func TestNYSECalendarMatchesOfficial2020To2027(t *testing.T) {
 			if !d.Open && !weekend(dt) {
 				closed = append(closed, d.Date)
 			}
-			if d.EarlyClose {
+			if d.EarlyClose != "" {
+				if d.EarlyClose != "13:00" {
+					t.Fatalf("%s 提前收盘钟点 = %q，规则日历应为 13:00", d.Date, d.EarlyClose)
+				}
 				if !d.Open {
 					t.Fatalf("%s 休市却标了提前收盘", d.Date)
 				}
@@ -97,7 +100,7 @@ func TestNYSEDaySpotChecks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d.Open != c.open || d.EarlyClose != c.early || d.Reason != c.reason {
+		if d.Open != c.open || (d.EarlyClose != "") != c.early || d.Note != c.reason {
 			t.Errorf("NYSEDay(%s) = %+v，想要 open=%v early=%v reason=%q", c.date, d, c.open, c.early, c.reason)
 		}
 	}

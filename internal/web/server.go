@@ -64,6 +64,7 @@ type Options struct {
 	Research     *job.ResearchData   // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
 	Init         *job.Initializer    // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
 	Boards       *job.TDXBoardSyncer // V4 行业板块同步（数据健康中心一键修复）；为 nil 时板块只读、不提供修复
+	US           *job.USMarket       // U2 美股数据服务（插件 market_source 提供数据）；为 nil 时按需创建一个不跑同步的实例
 	AI           *ai.Runtime         // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
 	Config       *config.Config      // 启动时生效的完整配置（只读回退）
 	ConfigSource string              // 配置来源：db | default | imported
@@ -97,6 +98,10 @@ type Server struct {
 	marketBreadth        marketBreadthCache
 	radarState           radarState
 	liveQuotes           *job.LiveQuoteHub
+	us                   *job.USMarket
+	usIntraday           usIntradayCache
+	usSearchMu           sync.Mutex
+	usSearchCache        map[string]usSearchEntry
 	funding              fundingMonitor
 	cryptoFetchGroup     singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
 	priceAlerts          *job.AlertEngine
@@ -171,6 +176,12 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.liveQuotes.SetStockBatch(func(ctx context.Context, requests []job.StockQuoteRequest) (map[string]any, error) {
 		return srv.loadSecurityQuotes(ctx, requests)
 	})
+	srv.us = opt.US
+	if srv.us == nil {
+		srv.us = job.NewUSMarket(st, ds.Env{Now: time.Now})
+	}
+	srv.liveQuotes.SetUSMarket(srv.us)
+	srv.usIntraday.items = map[string]usIntradayEntry{}
 	if opt.Quote != nil {
 		srv.quoteEngine = opt.Quote
 		opt.Quote.SetNames(srv.quoteNames)

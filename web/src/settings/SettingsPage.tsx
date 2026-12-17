@@ -14,7 +14,8 @@ import { GeneralSettings } from './GeneralSettings'
 import { NetworkGroup } from './NetworkGroup'
 import { NotifyGroup } from './NotifyGroup'
 import { SecurityGroup } from './SecurityGroup'
-import { searchSettings, type SettingItem } from './settingsIndex'
+import { searchSettings, visibleSettingItems, type SettingItem } from './settingsIndex'
+import { useUSMarket } from '../hooks/useUSMarket'
 import { StorageGroup } from './StorageGroup'
 import './controls.css'
 import './settings.css'
@@ -158,7 +159,8 @@ function SettingsSearch({ onPick }: { onPick: (item: SettingItem) => void }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
-  const results = searchSettings(query, 10)
+  const { installed: usInstalled } = useUSMarket()
+  const results = searchSettings(query, 10, visibleSettingItems({ usMarket: usInstalled }))
   const pick = (item: SettingItem | undefined) => {
     if (!item) return
     onPick(item)

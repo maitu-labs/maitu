@@ -21,6 +21,7 @@ import { InsufficientState, LoadingState } from '../../ui/StateViews'
 import { RankPanel, UnusualPanel, WatchworthyPanel, WeekEventsPanel } from './LowerPanels'
 import { MarketStrip } from './MarketStrip'
 import { MyDayPanel } from './MyDayPanel'
+import { OvernightUSCard } from './OvernightUSCard'
 import { SituationsPanel } from './SituationsPanel'
 import { situationsReady } from './situationsModel'
 import { DataStatusPanel, PositionPanel } from './PositionPanel'
@@ -232,6 +233,7 @@ export default function TodayPage() {
       <MarketStrip data={market ?? (snapAllowed && marketSnap ? marketSnap.market : null)} today={today}
         snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} />
       <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={status ? PHASE_TITLE[phase] : '今日'} fallback={conclusion} note={note || undefined} />
+      <OvernightUSCard />
       <div className="today-r2">
         <MyDayPanel data={myday} error={mydayError} onRetry={() => void loadMyDay()} suggested={suggested} today={today} />
         {primed && cloudFix ? <section className="panel today-cloud" aria-label="行业云图" data-ux-block="cloud-compact">

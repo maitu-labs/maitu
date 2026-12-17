@@ -33,6 +33,7 @@ export const BOOTSTRAP_COVERED: string[] = [
   '/api/alerts/watch-status',
   '/api/alerts/logs?limit=1',
   '/api/pm',
+  '/api/us/status',
 ]
 const COVERED_PREFIXES = ['/api/news/counts']
 

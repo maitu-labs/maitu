@@ -1,8 +1,9 @@
-// 方案 M1：看盘页的美股（us 类别）占位页。插件未接入时只说明“还没有安装美股插件”和美股规则，
-// 不画图表、不显示任何价格（不出现一屏 0）；接入插件后（U2）这里换成真正的美股看盘。
+// 方案 M1 / U2：看盘页的美股（us 类别）入口。装了美股插件（state=ready）时换成美股看盘（USWatchView）；
+// 没装时只说明“还没有安装美股插件”和美股规则，不画图表、不显示任何价格（不出现一屏 0）。
 import { useEffect, useState } from 'react'
 import { api, type USSecurityStatus } from '../../api'
 import { EmptyState, ErrorState, LoadingState } from '../../ui/StateViews'
+import { USWatchView } from './USWatchView'
 
 export function USSecurityPage({ code }: { code: string }) {
   const [status, setStatus] = useState<USSecurityStatus | null>(null)
@@ -18,6 +19,9 @@ export function USSecurityPage({ code }: { code: string }) {
   }, [code, attempt])
   // 站内切换代码（hashchange）时组件不重建：只认与当前代码一致的结果，避免上一只的状态残留在“代码不对”下面。
   const current = code !== '' && status?.code === code ? status : null
+  // 已装插件：站内切换代码时先留着上一只（新代码的状态回来后再换），不整页闪成“正在读取”。
+  const ready = code !== '' && status?.state === 'ready' ? status : null
+  if (ready) return <USWatchView code={ready.code} initial={ready} />
 
   return (
     <div className="page">
@@ -69,5 +73,5 @@ export function USSecurityPage({ code }: { code: string }) {
 function todayText(t: USSecurityStatus['today']): string {
   if (!t.open) return `休市${t.reason ? `（${t.reason}）` : ''}`
   const range = t.openAt && t.closeAt ? `，北京时间 ${t.openAt.slice(5)} 开盘、${t.closeAt.slice(5)} 收盘` : ''
-  return `${t.earlyClose ? `提前收盘${t.reason ? `（${t.reason}）` : ''}` : '开市'}${range}`
+  return `${t.earlyClose ? `美东 ${t.earlyClose} 提前收盘${t.reason ? `（${t.reason}）` : ''}` : '开市'}${range}`
 }

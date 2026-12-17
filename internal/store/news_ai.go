@@ -166,6 +166,6 @@ func (s *Store) SaveNewsAIDigest(ctx context.Context, id string, d NewsAIDigest,
 // NewsMineUniverse 返回“与我相关”的证券数（自选股与各组合持仓去重），用于空状态给下一步。
 func (s *Store) NewsMineUniverse(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT code FROM stock_watch UNION SELECT code FROM portfolio_item)`).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT code FROM stock_watch WHERE kind<>'us' UNION SELECT code FROM portfolio_item)`).Scan(&n)
 	return n, err
 }

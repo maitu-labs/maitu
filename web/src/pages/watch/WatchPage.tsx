@@ -9,6 +9,7 @@ import { api, type NewsItem, type SecurityHit, type SecuritySeries } from '../..
 import type { StockSituations } from '../../api/types'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type FeedItem } from '../../hooks/quoteStore'
 import { useUIModules } from '../../hooks/useUIModules'
+import { useUSMarket } from '../../hooks/useUSMarket'
 import { resolveHash } from '../../navigationModel'
 import { rememberPaletteVisit } from '../../paletteRoutes'
 import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type RecentSec } from '../../quoteTargets'
@@ -26,7 +27,7 @@ import { QuickOrder, useSimAccount } from './QuickOrder'
 import { QuoteHeader, type HeaderExtra } from './QuoteHeader'
 import { middleClickClose } from './tabMiddleClick'
 import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
-import { usCodeFromHash } from './usTarget'
+import { lastUSCode, usCodeFromHash } from './usTarget'
 import { USSecurityPage } from './USSecurityPage'
 import { WatchList, type WatchGroup } from './WatchList'
 import { closeTab, initialPeriod, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
@@ -267,15 +268,26 @@ function CNWatchPage() {
 
   // 搜索（标签栏右侧）
   const [q, setQ] = useState('')
-  const [hits, setHits] = useState<SecurityHit[]>([])
+  // 装了美股插件时，搜索结果在 A 股之后附上美股（kind=us，打开美股看盘）；没装时只搜 A 股。
+  const { installed: usInstalled } = useUSMarket()
+  const [hits, setHits] = useState<(SecurityHit | (Omit<SecurityHit, 'kind'> & { kind: 'us' }))[]>([])
   const [hitIdx, setHitIdx] = useState(0)
   const [hitPos, setHitPos] = useState<{ left: number; top: number } | null>(null)
   useEffect(() => {
     if (!q.trim()) { setHits([]); return }
     const ctrl = new AbortController()
-    const t = window.setTimeout(() => api.searchSecurities(q, ctrl.signal).then((r) => { setHits(r.items.slice(0, 12)); setHitIdx(0) }, () => {}), 150)
+    const t = window.setTimeout(() => {
+      const cn = api.searchSecurities(q, ctrl.signal).then((r) => r.items, () => [] as SecurityHit[])
+      const us = usInstalled ? api.usSearch(q, ctrl.signal).then((r) => (r.items ?? []).map((h) => ({ kind: 'us' as const, code: h.code, name: h.name, type: h.type, hasData: true })), () => []) : Promise.resolve([])
+      void Promise.all([cn, us]).then(([a, b]) => {
+        if (ctrl.signal.aborted) return
+        const usShown = b.slice(0, Math.max(4, 12 - a.length))
+        setHits([...a.slice(0, 12 - usShown.length), ...usShown])
+        setHitIdx(0)
+      })
+    }, 150)
     return () => { window.clearTimeout(t); ctrl.abort() }
-  }, [q])
+  }, [q, usInstalled])
   useLayoutEffect(() => {
     const el = searchRef.current
     if (!el || !hits.length) { setHitPos(null); return }
@@ -413,9 +425,10 @@ function CNWatchPage() {
                   </a>
                 )
               })}
+              {usInstalled && <a className="wtab" href={quoteHash({ kind: 'us', code: lastUSCode() })} title="美股看盘（由美股插件提供）"><span className="tag tag-us">美股</span></a>}
               <div className="wtabs-search">
                 <Search className="ico" aria-hidden />
-                <input ref={searchRef} value={q} placeholder="代码 / 名称 / 拼音，回车打开" aria-label="搜索并打开证券"
+                <input ref={searchRef} value={q} placeholder={usInstalled ? '代码 / 名称 / 拼音，含美股' : '代码 / 名称 / 拼音，回车打开'} aria-label="搜索并打开证券"
                   onChange={(e) => setQ(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') { setQ(''); setHits([]); e.currentTarget.blur() }
@@ -432,7 +445,7 @@ function CNWatchPage() {
                   <li key={`${h.kind}:${h.code}`}>
                     <a href={quoteHash(h)} aria-selected={i === hitIdx} onClick={(e) => { e.preventDefault(); openHit(h) }}>
                       <span className="min-w-0 truncate">{h.name || '名称同步中'} <span className="mono text-[var(--ink-3)]">{h.code}</span></span>
-                      <span className="tag tag-muted">{h.kind === 'stock' ? '股票' : h.kind === 'fund' ? '场内基金' : '场外基金'}</span>
+                      <span className={`tag ${h.kind === 'us' ? 'tag-us' : 'tag-muted'}`}>{h.kind === 'us' ? '美股' : h.kind === 'stock' ? '股票' : h.kind === 'fund' ? '场内基金' : '场外基金'}</span>
                     </a>
                   </li>
                 ))}

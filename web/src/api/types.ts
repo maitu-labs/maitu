@@ -774,12 +774,34 @@ export type NewsCount = { total: number; unread: number; important: number; urge
 export type NewsCounts = { windowStart: number; all: NewsCount; mine: NewsCount; categories: Record<string, NewsCount>; notableSince: number }
 export type NewsNotifyConfigDTO = { thresholds: Record<string, number>; mineBoost?: boolean | null; perMinute: number; quietStart: string; quietEnd: string }
 
-/** GET /api/securities/us/{code}：美股类别骨架（方案 M1）。插件未接入时 state 为 plugin_missing、available 为 false，不含任何价格字段。 */
+/** GET /api/securities/us/{code}：美股（方案 M1 / U2）。没装插件时 state 为 plugin_missing、available 为 false，不含任何价格字段；
+ * 装了插件时 state 为 ready，带名称、报价（取不到时为 quoteError，不给 0）与数据角标。 */
 export type USSecurityStatus = {
-  kind: 'us'; code: string; market: string; state: 'plugin_missing' | string; available: boolean; title: string; message: string
-  rules: { name: string; currency: string; tz: string; session: string; lotSize: number; priceLimit: boolean; sameDaySell: boolean; notes?: string[] }
-  today: { date: string; open: boolean; earlyClose: boolean; reason?: string; openAt?: string; closeAt?: string }
+  kind: 'us'; code: string; market: string; state: 'plugin_missing' | 'ready' | string; available: boolean; title?: string; message?: string
+  rules: { name: string; currency: string; symbol?: string; tz: string; session: string; lotSize: number; priceLimit: boolean; sameDaySell: boolean; notes?: string[] }
+  today: USSessionToday
+  source?: string; security?: USSecurityInfo; watched?: boolean; quote?: USQuote; quoteError?: string; pollHintSec?: number; badge?: USBadge
+  /** 插件自己的数据授权说明、最近一次同步的问题、插件规则与宿主不一致之处（页面“数据”一栏显示）。 */
+  dataLicense?: string; syncError?: string; metaDiffs?: string[]
 }
+export type USSessionToday = { date: string; open: boolean; earlyClose?: string; reason?: string; openAt?: string; closeAt?: string; trading?: boolean }
+export type USSecurityInfo = { code: string; name: string; nameEn: string; type?: string; exchange?: string }
+/** 美股报价（推流事件 us_quote 与接口共用）：ts 为成交时间 Unix 毫秒，date 为美东日期；session=closed 时是最近一次常规时段的价格。 */
+export type USQuote = {
+  symbol: string; price: number; prevClose?: number; change: number; pct: number; open?: number; high?: number; low?: number; volume?: number
+  ts: number; date: string; delayed: boolean; delaySec?: number; session?: string; source?: string
+}
+export type USBadge = { kind: 'license' | 'delayed'; text: string; title: string }
+/** GET /api/us/status：installed=false 时前端隐藏全部美股入口。 */
+export type USStatus = { installed: boolean; source?: string; dataLicense?: string; lastSync?: string; syncError?: string; metaDiffs?: string[]; today?: USSessionToday }
+/** 美股日 K：日期为美东当地日期，价格按拆股前复权。 */
+export type USDaily = { code: string; dates: string[]; open: number[]; high: number[]; low: number[]; close: number[]; volume: number[]; adjusted: string; splits?: { date: string; ratio: number }[]; note?: string }
+export type USIntradayBar = { t: number; o: number; h: number; l: number; c: number; v: number }
+export type USIntraday = { code: string; period: string; bars: USIntradayBar[]; sessions: { open: number; close: number }[]; trading: boolean; date: string }
+export type USHit = USSecurityInfo & { kind: 'us' }
+export type USWatchItem = { kind: 'us'; code: string; name: string; nameEn: string; type?: string; addedAt: string }
+export type USOvernightItem = { code: string; name: string; type?: string; close: number; prevClose: number; pct: number; date: string }
+export type USOvernight = { show: boolean; installed: boolean; date?: string; closeAt?: string; dataLicense?: string; dataNote?: string; error?: string; groups?: { key: string; label: string; items: USOvernightItem[] }[] }
 
 export type SecuritySeries = {
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]

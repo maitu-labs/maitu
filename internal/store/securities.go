@@ -48,6 +48,9 @@ const (
 	SecStock = "stock"
 	SecFund  = "fund"
 	SecOFund = "ofund"
+	// SecUS 是美股（方案 8.7）：自选同样存在 stock_watch（kind=us），但 A 股的读路径（StockWatched 等）一律排除它，
+	// 美股自选只经 IntlWatched 读，保证美股代码不进 A 股的选股、广度、因子、资讯匹配与补名。
+	SecUS = "us"
 )
 
 // truncatedNameBytes 是通达信证券名称字段的长度（GBK 字节）：名称正好占满时多半被截断（如“沪深300ETF华泰柏瑞”→“沪深300ETF华泰柏”）。
@@ -303,7 +306,7 @@ func (s *Store) queryNames(ctx context.Context, query string, codes []string, ea
 func (s *Store) MissingNameCodes(ctx context.Context, limit int) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT code FROM (
-			SELECT w.code FROM stock_watch w WHERE w.kind<>'ofund'
+			SELECT w.code FROM stock_watch w WHERE w.kind NOT IN ('ofund','us')
 			UNION
 			SELECT l.code FROM stock_list l WHERE l.delisted=0
 		) c WHERE NOT EXISTS (SELECT 1 FROM security_name n WHERE n.code=c.code AND n.name<>'')

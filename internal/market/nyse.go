@@ -3,15 +3,17 @@ package market
 import (
 	"fmt"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
-// Day 是某市场日历中的一天（日期为交易所当地日期）。
-type Day struct {
-	Date       string `json:"date"`       // YYYY-MM-DD，交易所当地日期
-	Open       bool   `json:"open"`       // 是否开市
-	EarlyClose bool   `json:"earlyClose"` // 提前收盘（美股 13:00）
-	Reason     string `json:"reason,omitempty"`
-}
+// Day 是某市场日历中的一天，与插件协议 market.calendar 的一天（ds.MarketDay）是同一个类型：
+// 宿主规则日历、插件日历、market_calendar 表（store.MarketDay 内嵌它）共用一份口径。
+//   - Date：交易所当地日期 YYYY-MM-DD（不换算成北京日期）；
+//   - Open：是否开市；
+//   - EarlyClose：提前收盘的当地钟点 HH:MM（美股规则日历为 "13:00"），正常收盘为空；
+//   - Note：白话原因（节日名、提前收盘原因）。
+type Day = ds.MarketDay
 
 // NYSE 日历规则（NYSE Rule 7.2 与历年官方公告）：
 //   - 元旦 1 月 1 日：逢周日顺延到周一；逢周六不补休（年末结算，前一个周五照常交易）。
@@ -131,13 +133,13 @@ func nyseDay(d time.Time, holidays, early map[string]string) Day {
 	day := Day{Date: key, Open: true}
 	switch {
 	case weekend(d):
-		day.Open, day.Reason = false, "周末"
+		day.Open, day.Note = false, "周末"
 	case nyseSpecialClosures[key] != "":
-		day.Open, day.Reason = false, nyseSpecialClosures[key]
+		day.Open, day.Note = false, nyseSpecialClosures[key]
 	case holidays[key] != "":
-		day.Open, day.Reason = false, holidays[key]
+		day.Open, day.Note = false, holidays[key]
 	case early[key] != "":
-		day.EarlyClose, day.Reason = true, early[key]
+		day.EarlyClose, day.Note = USMeta.EarlyClose.String(), early[key]
 	}
 	return day
 }

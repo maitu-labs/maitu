@@ -24,6 +24,7 @@ const (
 	maxEngineQuoteKeys   = 80 // V9b 行情引擎：单连接快照证券上限（一次批量请求 80 只）
 	maxEngineFocusKeys   = 4  // V9b 行情引擎：单连接焦点证券上限（bar / minute / tick 主题，1.5 秒快照 + 逐笔）
 	maxDynamicTopics     = 64 // 行情 + 加密动态主题总上限（加密主题已受配置白名单约束）
+	maxUSQuoteTopics     = 80 // U2 美股报价主题上限（us:quote:{代码}，合批轮询，不占加密等动态主题的名额）
 	pmTickInterval       = 2500 * time.Millisecond
 )
 
@@ -248,7 +249,7 @@ func (s *Server) planStreamTopics(raw []string) (streamPlan, string) {
 	symbols := s.opt.Crypto.Symbols()
 	cryptoConfigured := s.opt.Crypto.Configured()
 	plan := streamPlan{topics: topics, hubTopics: make([]string, 0, len(topics))}
-	quoteCount, dynamicCount := 0, 0
+	quoteCount, dynamicCount, usCount := 0, 0, 0
 	quoteKeys, focusKeys := map[quote.Key]bool{}, map[quote.Key]bool{}
 	for _, topic := range topics {
 		if isFixedStreamTopic(topic) {
@@ -263,6 +264,17 @@ func (s *Server) planStreamTopics(raw []string) (streamPlan, string) {
 			if topic == jobsStreamTopic {
 				plan.jobs = true
 			}
+			continue
+		}
+		if sym, us := job.IsUSQuoteTopic(topic); us {
+			// 美股报价（U2）：只有装了美股插件才放行，代码必须是统一写法；不进 A 股行情引擎、不占 A 股名额。
+			if code, ok := normalizeUSCode(sym); !ok || code != sym || !s.usInstalled() {
+				return streamPlan{}, "无效的行情主题"
+			}
+			if usCount++; usCount > maxUSQuoteTopics {
+				return streamPlan{}, fmt.Sprintf("最多同时订阅 %d 只美股的报价", maxUSQuoteTopics)
+			}
+			plan.hubTopics = append(plan.hubTopics, topic)
 			continue
 		}
 		isQuote, ok := s.validStreamTopic(topic, cryptoConfigured, symbols)

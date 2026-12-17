@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/config"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/cninfo"
 	"market-thermometer/internal/datasource/events"
 	"market-thermometer/internal/datasource/research"
@@ -146,6 +147,8 @@ func cmdServe(args []string) error {
 	initializer := job.NewInitializer(a.runner)
 	initializer.SetAuto(*schedule)
 	names := job.NewNameKeeper(a.runner, a.store)
+	// U2 美股：数据由插件（market_source，markets 含 US）提供；没装插件时同步循环什么都不做。
+	usMarket := job.NewUSMarket(a.store, ds.Env{Now: time.Now})
 	quoteEngine := newQuoteEngine(a.cfg.Realtime, func(ctx context.Context, date string) bool {
 		open, err := a.store.IsTradingDay(ctx, date)
 		return err != nil || open // 查日历失败按交易日处理（宁可多轮询，不能盘中停推）
@@ -180,6 +183,7 @@ func cmdServe(args []string) error {
 		Events:             eventSyncer,
 		Init:               initializer,
 		Boards:             a.tdxBoardsIfScheduled(*schedule),
+		US:                 usMarket,
 		Research: job.NewResearchData(a.store, job.LiveResearchSources{
 			Client: research.New(directHTTP(20 * time.Second)), Cninfo: cninfo.New(directHTTP(20 * time.Second)),
 		}),
@@ -196,6 +200,9 @@ func cmdServe(args []string) error {
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
 	a.runner.Go(webSrv.RunPriceAlerts)
+	// 美股日历、清单（每个美东日期一次）与日线（美东收盘定稿后）。不受 -schedule 控制：没装美股插件时什么都不做，
+	// 装了插件就是用户要看美股，预览实例的 -schedule=false 只为不去碰 A 股上游。
+	a.runner.Go(usMarket.Run)
 	if *schedule {
 		a.runner.Go(names.Run) // 名称不足时立即拉取、每个交易日盘前刷新，并处理接口发来的补名请求
 	} else {

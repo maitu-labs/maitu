@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 // market_calendar（mt.db）：非 A 股市场的交易日历（方案 8.6 / 8.8）。A 股继续用 trade_calendar，不迁移、不改表。
@@ -27,13 +29,11 @@ func (s *Store) migrateMarketCalendar() error {
 	return err
 }
 
-// MarketDay 是 market_calendar 的一行。
+// MarketDay 是 market_calendar 的一行：日历口径与插件协议、宿主规则日历是同一个类型（ds.MarketDay，即 market.Day；
+// EarlyClose 为提前收盘的当地钟点 HH:MM，Note 为白话原因，库里存在 reason 列），另加来源。
 type MarketDay struct {
-	Date       string `json:"date"`
-	Open       bool   `json:"open"`
-	EarlyClose string `json:"earlyClose,omitempty"` // 提前收盘钟点（当地），正常为空
-	Reason     string `json:"reason,omitempty"`
-	Source     string `json:"source"`
+	ds.MarketDay
+	Source string `json:"source"`
 }
 
 var (
@@ -42,8 +42,15 @@ var (
 	marketCalMax = 50 * 366
 )
 
-// UpsertMarketCalendar 写入一个市场的日历（同一市场同一天以最后写入为准）。先整体校验，任一行不合法整批拒写。
-func (s *Store) UpsertMarketCalendar(ctx context.Context, market string, days []MarketDay, source string, now time.Time) error {
+// market_calendar 的来源。
+const (
+	MarketCalendarRules  = "rules"  // 宿主按规则生成（market.NYSECalendar）
+	MarketCalendarManual = "manual" // 手动补录的临时休市、特殊收盘；规则与插件同步都不覆盖它
+)
+
+// UpsertMarketCalendar 写入一个市场的日历（同一市场同一天以最后写入为准，但手动补录（source=manual）的行只有手动写入能覆盖）。
+// 先整体校验，任一行不合法整批拒写。
+func (s *Store) UpsertMarketCalendar(ctx context.Context, market string, days []ds.MarketDay, source string, now time.Time) error {
 	market = strings.ToUpper(strings.TrimSpace(market))
 	if !reMarketID.MatchString(market) || market == "CN" {
 		return fmt.Errorf("market_calendar: 非法市场 %q（A 股用 trade_calendar）", market)
@@ -72,7 +79,8 @@ func (s *Store) UpsertMarketCalendar(ctx context.Context, market string, days []
 	defer tx.Rollback()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO market_calendar(market,date,is_open,early_close,reason,source,updated_at) VALUES(?,?,?,?,?,?,?)
 		ON CONFLICT(market,date) DO UPDATE SET is_open=excluded.is_open, early_close=excluded.early_close, reason=excluded.reason,
-		source=excluded.source, updated_at=excluded.updated_at`)
+		source=excluded.source, updated_at=excluded.updated_at
+		WHERE market_calendar.source<>'manual' OR excluded.source='manual'`)
 	if err != nil {
 		return err
 	}
@@ -83,7 +91,7 @@ func (s *Store) UpsertMarketCalendar(ctx context.Context, market string, days []
 		if d.EarlyClose != "" {
 			early = d.EarlyClose
 		}
-		if _, err := stmt.ExecContext(ctx, market, d.Date, boolInt(d.Open), early, d.Reason, source, stamp); err != nil {
+		if _, err := stmt.ExecContext(ctx, market, d.Date, boolInt(d.Open), early, d.Note, source, stamp); err != nil {
 			return err
 		}
 	}
@@ -102,7 +110,7 @@ func (s *Store) MarketCalendarDays(ctx context.Context, market, from, to string)
 	for rows.Next() {
 		var d MarketDay
 		var open int
-		if err := rows.Scan(&d.Date, &open, &d.EarlyClose, &d.Reason, &d.Source); err != nil {
+		if err := rows.Scan(&d.Date, &open, &d.EarlyClose, &d.Note, &d.Source); err != nil {
 			return nil, err
 		}
 		d.Open = open != 0
@@ -116,7 +124,7 @@ func (s *Store) MarketCalendarDay(ctx context.Context, market, date string) (Mar
 	var d MarketDay
 	var open int
 	err := s.readDB.QueryRowContext(ctx, `SELECT date,is_open,COALESCE(early_close,''),reason,source FROM market_calendar WHERE market=? AND date=?`,
-		strings.ToUpper(market), date).Scan(&d.Date, &open, &d.EarlyClose, &d.Reason, &d.Source)
+		strings.ToUpper(market), date).Scan(&d.Date, &open, &d.EarlyClose, &d.Note, &d.Source)
 	if err == sql.ErrNoRows {
 		return MarketDay{}, false, nil
 	}

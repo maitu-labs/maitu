@@ -203,6 +203,9 @@ func (m *workspaceMerge) params(items []WorkspaceParams) error {
 }
 
 func validWorkspaceWatch(kind, code string) bool {
+	if kind == SecUS {
+		return IsIntlSymbol(code) // 美股自选随备份导出，恢复时按美股代码校验
+	}
 	return (kind == SecStock || kind == SecFund || kind == SecOFund) && alertCNCode.MatchString(code)
 }
 

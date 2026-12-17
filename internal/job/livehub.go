@@ -103,6 +103,10 @@ type LiveQuoteHub struct {
 	// engine：V9b 行情引擎；设置后 A 股主题（quote / bar / minute / tick）全部委托给它。
 	engine          QuoteEngine
 	engineSyncTimer *time.Timer
+	// 美股报价（U2，livehub_us.go）：主题 us:quote:{代码} 由独立轮询器供数，与 A 股行情互不相干。
+	us       *USMarket
+	usCancel context.CancelFunc
+	usWake   chan struct{}
 }
 
 func (h *LiveQuoteHub) SetStockBatch(batch func(context.Context, []StockQuoteRequest) (map[string]any, error)) {
@@ -140,6 +144,8 @@ func (h *LiveQuoteHub) Subscribe(topics ...string) (<-chan LiveEvent, func()) {
 			if h.engine != nil && isEngineTopic(topic) {
 				engineChanged = true
 				h.seedEngineTopicLocked(topic, t)
+			} else if _, us := IsUSQuoteTopic(topic); us {
+				h.ensureUSPollerLocked()
 			} else if !isQuoteTopic(topic) {
 				h.wg.Go(func() { h.pollTopic(ctx, topic, t) })
 			} else {
@@ -203,6 +209,8 @@ func (h *LiveQuoteHub) unsubscribe(topics []string, client chan LiveEvent) {
 
 			if h.engine != nil && isEngineTopic(topic) {
 				h.scheduleEngineSyncLocked()
+			} else if _, us := IsUSQuoteTopic(topic); us {
+				h.stopUSPollerIfIdleLocked()
 			} else if isQuoteTopic(topic) && h.noQuoteTopicsLocked() && h.quoteCancel != nil {
 				h.scheduleQuoteIdleStopLocked()
 			}

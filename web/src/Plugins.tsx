@@ -27,6 +27,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { Modal } from './ui/Modal'
 import { pageHref } from './navigationModel'
 import { EmptyState, ErrorState } from './ui/StateViews'
+import { invalidateUSStatus } from './hooks/useUSMarket'
 import { HelpTip } from './ui/HelpTip'
 import { defaultVersion, needsUnsignedConfirm, signatureBadge, sourceTrustText, versionLabel } from './pluginTrustModel'
 
@@ -94,6 +95,7 @@ export default function Plugins() {
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false))
+    invalidateUSStatus() // 装、卸、启停插件后美股入口随之出现或消失
   }, [])
 
   useEffect(() => {
