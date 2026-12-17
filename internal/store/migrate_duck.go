@@ -201,6 +201,46 @@ CREATE TABLE IF NOT EXISTS crypto_lsr (
   PRIMARY KEY (venue, symbol, period, t)
 );
 
+-- 方案 M1：非 A 股市场（美股，以后港股复用）的证券主表、日线与公司行动。表名不带市场，market 列区分；
+-- d / ex_date 是交易所当地日期 YYYY-MM-DD（不换算成北京日期）；布尔用 INTEGER 0/1，两种引擎同口径。
+CREATE TABLE IF NOT EXISTS intl_security (
+  market     TEXT NOT NULL,
+  symbol     TEXT NOT NULL,
+  exchange   TEXT NOT NULL,
+  name_cn    TEXT NOT NULL,
+  name_en    TEXT NOT NULL,
+  sec_type   TEXT NOT NULL,
+  currency   TEXT NOT NULL,
+  lot        INTEGER NOT NULL,
+  delisted   INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (market, symbol)
+);
+
+CREATE TABLE IF NOT EXISTS intl_bar (
+  market TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  d      TEXT NOT NULL,
+  open   DOUBLE,
+  high   DOUBLE,
+  low    DOUBLE,
+  close  DOUBLE NOT NULL,
+  volume DOUBLE,
+  amount DOUBLE,
+  source TEXT NOT NULL,
+  PRIMARY KEY (market, symbol, d)
+);
+
+CREATE TABLE IF NOT EXISTS intl_action (
+  market      TEXT NOT NULL,
+  symbol      TEXT NOT NULL,
+  ex_date     TEXT NOT NULL,
+  split_ratio DOUBLE,
+  cash_div    DOUBLE,
+  source      TEXT NOT NULL,
+  PRIMARY KEY (market, symbol, ex_date)
+);
+
 CREATE TABLE IF NOT EXISTS pm_price (
   token TEXT NOT NULL,
   t     BIGINT NOT NULL,
