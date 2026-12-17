@@ -297,6 +297,8 @@ func isPluginActive(kind plugin.Kind, name string) bool {
 }
 
 // activePluginsOfKind 返回当前所有已安装且处于启用状态的某类插件名称列表（优先保留 preferred 顺序，其后追加新安装的同类型插件）。
+// 只自动追加主类型为该类的插件：协议 v2 插件以 provides 声明的其他角色（如同花顺的 stock_source 只做交叉校验）
+// 不自动进入该类的主链路，需要时按名字引用（isPluginActive 经 ext.Get 能解析角色 ID）。
 func activePluginsOfKind(kind plugin.Kind, preferred []string) []string {
 	var out []string
 	seen := map[string]bool{}

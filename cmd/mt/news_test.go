@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"testing"
 
 	"market-thermometer/internal/config"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/plugin"
 )
 
 func TestBuildNewsSourcesDisabledDoesNotCreateHTTPSources(t *testing.T) {
@@ -115,5 +118,46 @@ func TestNewsRuntimeKeyIncludesSourceAndProxySettings(t *testing.T) {
 	cfg.HTTPProxy = "http://127.0.0.1:7890"
 	if base == newsRuntimeKey(cfg, true, "auto") {
 		t.Fatal("proxy change was not reflected in runtime key")
+	}
+}
+
+type fakePluginNews struct{}
+
+func (fakePluginNews) Name() string { return "plugin_news_test" }
+func (fakePluginNews) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	return nil, "", nil
+}
+
+func TestBuildNewsSourcesIncludesExternalNewsPlugin(t *testing.T) {
+	cfg := config.Default()
+	cfg.News.Enabled = true
+	cfg.News.Sources = []string{"eastmoney_101"}
+	a := &app{cfg: cfg}
+	before := newsRuntimeKey(cfg, true, "auto")
+	m := plugin.Manifest{Name: "plugin_news_test", Kind: plugin.KindNews, Version: "0.1.0"}
+	if err := plugin.Upsert(m); err != nil {
+		t.Fatal(err)
+	}
+	defer plugin.Unregister(m.ID())
+	ds.UpsertNews("plugin_news_test", func(ds.Env) (ds.NewsSource, error) { return fakePluginNews{}, nil })
+	defer ds.UnregisterNews("plugin_news_test")
+	if before == newsRuntimeKey(cfg, true, "auto") {
+		t.Fatal("installing a news plugin must change the runtime key so Reload rebinds sources")
+	}
+	names := func() []string {
+		var out []string
+		for _, s := range a.buildNewsSources(cfg) {
+			out = append(out, s.Name())
+		}
+		return out
+	}
+	// 设置页只列内置源：已安装并启用的新闻插件自动加入。
+	if got := names(); len(got) != 2 || got[0] != "eastmoney_101" || got[1] != "plugin_news_test" {
+		t.Fatalf("auto-appended sources %v", got)
+	}
+	// 写进 news.sources 时按配置顺序，且不重复。
+	cfg.News.Sources = []string{"plugin_news_test", "eastmoney_101"}
+	if got := names(); len(got) != 2 || got[0] != "plugin_news_test" || got[1] != "eastmoney_101" {
+		t.Fatalf("configured sources %v", got)
 	}
 }

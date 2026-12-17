@@ -137,6 +137,9 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 		domains = append(domains, d)
 	}
 
+	// 6. 外部插件（协议 v2 的 health.check 与版本不兼容提示）
+	domains = append(domains, pluginHealthDomains()...)
+
 	s.markSyncing(ctx, &res, domains)
 	for i := range domains {
 		if domains[i].Affects == nil {

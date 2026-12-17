@@ -201,6 +201,7 @@ func cmdServe(args []string) error {
 		a.runner.Go(names.RunFill)
 	}
 	a.runner.Go(func(ctx context.Context) { job.RunSourceHealthFlush(ctx, a.store, job.SourceHealthFlushInterval) })
+	a.runner.Go(func(ctx context.Context) { ext.RunHealthChecks(ctx, time.Minute) }) // 插件协议 v2：health.check
 	a.runner.Go(initializer.Run)
 	if *schedule {
 		a.runner.Go(webSrv.RunIndexWarmup)
