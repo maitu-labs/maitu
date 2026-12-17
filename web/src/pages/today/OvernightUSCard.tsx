@@ -9,7 +9,7 @@ import { marketPalette, useUSStockPalette } from '../../marketPalette'
 import { quoteHash } from '../../quoteTargets'
 import { HelpTip } from '../../ui/HelpTip'
 import { cleanSecName } from '../../ui/secNameModel'
-import { fmtSignedPct, toneOf, usDisplayName } from '../watch/usWatchModel'
+import { fmtSignedPct, fmtUSPrice, toneOf, usDisplayName } from '../watch/usWatchModel'
 import { overnightSummary } from './overnightModel'
 
 export function OvernightUSCard() {
@@ -42,7 +42,7 @@ export function OvernightUSCard() {
           <div key={g.key} className="today-us-group">
             <span className="k">{g.label}</span>
             {g.items.map((it) => (
-              <a key={it.code} href={quoteHash({ kind: 'us', code: it.code })} title={`${it.name || it.code} ${it.code}：收 ${it.close} · 美东 ${it.date}`}>
+              <a key={it.code} href={quoteHash({ kind: 'us', code: it.code })} title={`${it.name || it.code} ${it.code}：收 ${fmtUSPrice(it.close)} · 美东 ${it.date}`}>
                 <span className="n">{it.name || it.code}</span>
                 <span className={`mono ${tone(it.pct)}`}>{fmtSignedPct(it.pct)}</span>
               </a>

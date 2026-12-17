@@ -72,7 +72,10 @@ export function USWatchView({ code, initial }: { code: string; initial: USSecuri
   const nameEn = info?.nameEn && info.nameEn !== info.name ? cleanSecName(code, info.nameEn, 'us') : ''
   const status = usQuoteStatus(quote)
   const badge = initial.badge
-  const liveBadge = quote?.delayed ? { kind: 'delayed', text: '延迟', title: '插件比对发现这个源落后，报价可能不是最新的' } : badge
+  // 角标跟着实时报价走：插件标记延迟时写“延迟约 N 分钟”（与接口口径一致），否则是数据授权说明
+  const liveBadge = quote?.delayed
+    ? { kind: 'delayed', text: quote.delaySec && quote.delaySec >= 60 ? `延迟约 ${Math.floor(quote.delaySec / 60)} 分钟` : '延迟', title: '插件比对发现这个源落后，报价可能不是最新的' }
+    : badge?.kind === 'license' ? badge : { kind: 'license', text: '非交易所授权数据', title: badge?.title ?? '' }
 
   // 自选开关
   const [watchBusy, setWatchBusy] = useState(false)
