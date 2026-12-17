@@ -550,7 +550,7 @@ func (s *Server) riskMapSettingsPut(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in, 1<<12) {
 		return
 	}
-	for _, v := range []float64{in.Account, in.RiskPct, in.ATRMult, in.Target1R, in.Target2R} {
+	for _, v := range []float64{in.Account, in.AccountUSD, in.RiskPct, in.ATRMult, in.Target1R, in.Target2R} {
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 			writeErr(w, http.StatusBadRequest, "风险地图参数须为正数")
 			return
@@ -566,7 +566,7 @@ func (s *Server) riskMapSettingsPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), "riskmap.settings", "risk_map", map[string]any{
-		"account": saved.Account, "riskPct": saved.RiskPct, "atrMult": saved.ATRMult, "target1R": saved.Target1R, "target2R": saved.Target2R,
+		"account": saved.Account, "accountUsd": saved.AccountUSD, "riskPct": saved.RiskPct, "atrMult": saved.ATRMult, "target1R": saved.Target1R, "target2R": saved.Target2R,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"settings": saved, "defaults": readbar.DefaultRiskSettings()})
 }

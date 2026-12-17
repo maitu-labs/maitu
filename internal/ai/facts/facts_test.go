@@ -182,3 +182,21 @@ func TestForbiddenDoesNotFlagNeutralWording(t *testing.T) {
 		}
 	}
 }
+
+// 美股价格（美元）：按数值核对，不参与人民币金额换算；写错的数字照样删掉。
+func TestCiteUSDPrices(t *testing.T) {
+	p := NewPack("readbar", "NVDA")
+	id := p.Add("K 线｜收盘价", 187.5, UnitUSD, "2026-12-16", "test")
+	low := p.Add("K 线｜最近摆动低点", 0.5123, UnitUSD, "2026-12-01", "test")
+	ok := "收盘 187.5 美元[" + id + "]，摆动低点 0.5123 美元[" + low + "]。"
+	if res := Cite(ok, p, Options{}); res.Voided || len(res.Removed) != 0 {
+		t.Fatalf("USD prices should pass: %+v", res.Removed)
+	}
+	bad := "收盘 187.5 美元[" + id + "]。收盘 190 美元[" + id + "]。"
+	if res := Cite(bad, p, Options{}); len(res.Removed) != 1 {
+		t.Fatalf("wrong USD price should be removed: %+v", res)
+	}
+	if got := (Fact{Value: 187.5, Unit: UnitUSD}).Display(); got != "187.5 美元" {
+		t.Fatalf("display = %q", got)
+	}
+}

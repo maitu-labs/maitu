@@ -10,16 +10,18 @@ import "math"
 
 // RiskSettings 是风险地图参数（设置页可调，零值用默认）。
 type RiskSettings struct {
-	Account  float64 `json:"account"`  // 账户规模（元），默认 10 万
-	RiskPct  float64 `json:"riskPct"`  // 每笔风险占账户的百分比，默认 1
-	ATRMult  float64 `json:"atrMult"`  // 止损距离 = 几倍 ATR，默认 1.5
-	Target1R float64 `json:"target1R"` // 目标 1 = 几倍 R，默认 1.5
-	Target2R float64 `json:"target2R"` // 目标 2 = 几倍 R，默认 3
+	Account float64 `json:"account"` // 账户规模（元），默认 10 万
+	// AccountUSD 是美股账户规模（美元），默认 1 万；美股风险地图按它算仓位（美股不和人民币资产合并，不换汇）。
+	AccountUSD float64 `json:"accountUsd"`
+	RiskPct    float64 `json:"riskPct"`  // 每笔风险占账户的百分比，默认 1
+	ATRMult    float64 `json:"atrMult"`  // 止损距离 = 几倍 ATR，默认 1.5
+	Target1R   float64 `json:"target1R"` // 目标 1 = 几倍 R，默认 1.5
+	Target2R   float64 `json:"target2R"` // 目标 2 = 几倍 R，默认 3
 }
 
-// DefaultRiskSettings 是默认参数（与参考规格一致，账户 10 万元、每笔风险 1%）。
+// DefaultRiskSettings 是默认参数（与参考规格一致，账户 10 万元、美股账户 1 万美元、每笔风险 1%）。
 func DefaultRiskSettings() RiskSettings {
-	return RiskSettings{Account: 100000, RiskPct: 1, ATRMult: 1.5, Target1R: 1.5, Target2R: 3}
+	return RiskSettings{Account: 100000, AccountUSD: 10000, RiskPct: 1, ATRMult: 1.5, Target1R: 1.5, Target2R: 3}
 }
 
 // Normalize 把参数夹到合理范围：缺省或非法时用默认值。
@@ -32,6 +34,7 @@ func (s RiskSettings) Normalize() RiskSettings {
 		return math.Min(hi, math.Max(lo, v))
 	}
 	s.Account = clamp(s.Account, 1000, 1e10, d.Account)
+	s.AccountUSD = clamp(s.AccountUSD, 1000, 1e9, d.AccountUSD)
 	s.RiskPct = clamp(s.RiskPct, 0.1, 10, d.RiskPct)
 	s.ATRMult = clamp(s.ATRMult, 0.5, 5, d.ATRMult)
 	s.Target1R = clamp(s.Target1R, 0.5, 10, d.Target1R)
@@ -55,6 +58,13 @@ type MarketRules struct {
 // CNRules 返回 A 股规则：一手 100 股，limitRate 是板块涨跌幅。
 func CNRules(limitRate float64, digits int) MarketRules {
 	return MarketRules{LotSize: LotSize, LimitRate: limitRate, Digits: digits}
+}
+
+// ForUS 返回按美股账户（美元）算仓位的参数：Account 换成 AccountUSD，其余不变。
+func (s RiskSettings) ForUS() RiskSettings {
+	s = s.Normalize()
+	s.Account = s.AccountUSD
+	return s
 }
 
 // RiskMap 是一笔只做多计划的价位与仓位。
