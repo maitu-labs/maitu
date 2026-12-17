@@ -728,6 +728,15 @@ export const SCENARIOS = [
             await h.page.waitForTimeout(600)
             await h.shot(`us-${code}-score`, { keepScroll: true })
           }
+          // 风险地图卡：股票与 ETF 按美股规则给（1 股起买、没有涨跌停、美元），指数不给。
+          const risk = readbar.locator('[data-ux-block="risk-map"]').first()
+          if (await risk.count()) {
+            await risk.scrollIntoViewIfNeeded().catch(() => {})
+            await h.page.waitForTimeout(600)
+            const riskText = (await risk.innerText().catch(() => '')).replace(/\s+/g, ' ')
+            h.note(`${code} 风险地图：有；${/1 股|美元/.test(riskText) ? '写了美股规则（1 股 / 美元）' : '没看到美股规则字样'}；${/100 股|一手|涨停价/.test(riskText) ? '出现 A 股字样' : '没有 A 股字样'}；${BUY_WORDS.test(riskText) ? '有买入字样' : '没有“可买”'}`)
+            await h.shot(`us-${code}-risk`, { keepScroll: true })
+          } else h.note(`${code} 风险地图：没有${/指数/.test(text) ? '（读盘里写了指数不能直接买卖）' : ''}`)
           await h.check(`${code} 读盘区块`, readbar)
         } else h.note(`${code}：没有读盘区块`)
         if (i === 0) {
