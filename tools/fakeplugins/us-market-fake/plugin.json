@@ -1,0 +1,19 @@
+{
+  "name": "us-market-fake",
+  "kind": "market_source",
+  "version": "0.1.0",
+  "label": "美股行情（假数据，仅验收用）",
+  "author": "market-thermometer",
+  "category": "custom",
+  "runtime": "binary",
+  "entry": "plugin",
+  "description": "按代码和时间生成确定性的假美股数据，不访问任何网络；只用于验收与体验评审，不要在正式环境安装。",
+  "protocolVersion": 2,
+  "provides": ["market_source"],
+  "markets": ["US"],
+  "maxBatch": 50,
+  "capabilities": ["meta", "calendar", "securities", "search", "quotes", "bars.daily", "bars.intraday", "actions"],
+  "config": [
+    { "key": "delayed", "label": "标记为延迟的代码", "help": "逗号分隔，例如 TSLA；常规时段这些代码的报价带 delayed=true，用来验收“延迟”角标", "type": "text" }
+  ]
+}

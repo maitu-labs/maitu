@@ -310,6 +310,7 @@ func (s *Server) usWatchAdd(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.usEnsureInfo(r.Context(), code) // 自选列表里显示名称，不等每日清单同步
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "code": code})
 }
 

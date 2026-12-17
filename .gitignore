@@ -20,3 +20,7 @@ internal/webui/dist/*
 web/node_modules/
 web/*.tsbuildinfo
 /mt-dev.exe
+
+# 验收用假插件的构建产物
+/tools/fakeplugins/*/plugin
+/tools/fakeplugins/*/plugin.exe

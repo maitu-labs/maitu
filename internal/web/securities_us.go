@@ -181,7 +181,7 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out["state"], out["source"] = usStateReady, st.Source
-	info := s.usInfos(ctx, []string{code})[code]
+	info := s.usEnsureInfo(ctx, code)
 	out["security"] = info
 	watched, _ := s.store.IntlWatched(ctx, store.SecUS)
 	out["watched"] = false
@@ -228,4 +228,31 @@ func usErrText(err error, fallback string) string {
 func (s *Server) usInstalled() bool {
 	_, _, ok := s.us.Source()
 	return ok
+}
+
+// usEnsureInfo 返回一只美股的名称；清单里还没有（每日清单同步之前、或不在清单里的代码）时问一次插件的 securities.search，
+// 代码完全相同的结果补进清单。插件不提供搜索或取不到时只带代码（前端显示“名称同步中”）。
+func (s *Server) usEnsureInfo(ctx context.Context, code string) usSecurityInfo {
+	if info := s.usInfos(ctx, []string{code})[code]; info.Name != "" {
+		return info
+	}
+	src, _, ok := s.us.Source()
+	if !ok {
+		return usSecurityInfo{Code: code}
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	found, err := src.SearchSecurities(cctx, job.USMarketID, code, 5)
+	cancel()
+	if err != nil {
+		return usSecurityInfo{Code: code}
+	}
+	for _, f := range found {
+		if f.Symbol != code {
+			continue
+		}
+		sec := store.IntlSecurity{Market: job.USMarketID, Symbol: code, Exchange: f.Exchange, NameCN: f.NameCn, NameEN: f.NameEn, Type: f.Type, Currency: f.Currency, Lot: f.Lot}
+		_, _ = s.store.UpsertIntlSecurities(ctx, []store.IntlSecurity{sec}, s.now())
+		return usInfoFrom(sec)
+	}
+	return usSecurityInfo{Code: code}
 }
