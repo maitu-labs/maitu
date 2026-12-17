@@ -741,6 +741,13 @@ func rowI(r ds.DatasetRow, k string) *int64 {
 }
 
 // limitRows：行日期一律用请求的交易日（插件给错日期的行丢弃）。
+func rowB(r ds.DatasetRow, k string) *bool {
+	if v, ok := r[k].(bool); ok {
+		return &v
+	}
+	return nil
+}
+
 func limitRows(rows []ds.DatasetRow, day string) []store.LimitPoolRow {
 	out := make([]store.LimitPoolRow, 0, len(rows))
 	for _, r := range rows {
@@ -752,6 +759,7 @@ func limitRows(rows []ds.DatasetRow, day string) []store.LimitPoolRow {
 			FirstTime: rowStr(r, "firstTime"), LastTime: rowStr(r, "lastTime"), SealAmount: rowF(r, "sealAmount"),
 			BoardText: rowStr(r, "boardText"), BoardCount: rowI(r, "boardCount"), OpenCount: rowI(r, "openCount"),
 			ChangePct: rowF(r, "changePct"), Price: rowF(r, "price"), Amount: rowF(r, "amount"), Turnover: rowF(r, "turnover"), FloatMv: rowF(r, "floatMv"),
+			MaxSealAmount: rowF(r, "maxSealAmount"), IsST: rowB(r, "isSt"), IsNew: rowB(r, "isNew"), SealNextDay: rowB(r, "sealNextDay"),
 		})
 	}
 	return out
@@ -763,6 +771,8 @@ func statsRows(rows []ds.DatasetRow, provider string, at int64) []store.LimitSta
 		out = append(out, store.LimitStats{
 			Date: rowStr(r, "date"), LimitUp: rowI(r, "limitUp"), LimitDown: rowI(r, "limitDown"), LimitBreak: rowI(r, "limitBreak"),
 			SealRate: rowF(r, "sealRate"), PromotionRate: rowF(r, "promotionRate"), MaxBoard: rowI(r, "maxBoard"), Source: provider, UpdatedAt: at,
+			TouchedLimitUp: rowI(r, "touchedLimitUp"), Promotion2: rowF(r, "promotion2"), Promotion3: rowF(r, "promotion3"),
+			Promotion4: rowF(r, "promotion4"), Promotion5Plus: rowF(r, "promotion5Plus"),
 		})
 	}
 	return out
@@ -772,7 +782,8 @@ func statsRows(rows []ds.DatasetRow, provider string, at int64) []store.LimitSta
 func anomalyRows(rows []ds.DatasetRow, day string) []store.Anomaly {
 	out := make([]store.Anomaly, 0, len(rows))
 	for _, r := range rows {
-		a := store.Anomaly{Date: rowStr(r, "date"), Code: rowStr(r, "code"), Name: rowStr(r, "name"), Time: rowStr(r, "time"), Tag: rowStr(r, "tag"), Reason: rowStr(r, "reason")}
+		a := store.Anomaly{Date: rowStr(r, "date"), Code: rowStr(r, "code"), Name: rowStr(r, "name"), Time: rowStr(r, "time"), Tag: rowStr(r, "tag"), Reason: rowStr(r, "reason"),
+			Keywords: rowStr(r, "keywords"), SourceID: rowStr(r, "sourceId")}
 		if day != "" && a.Date != day {
 			continue
 		}
