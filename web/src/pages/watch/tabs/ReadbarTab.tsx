@@ -56,7 +56,7 @@ export function ReadbarView({ data, error }: { data: SecurityReadbar | null; err
         </div>
       )}
       {data.notes.length > 0 && <div className="wpad pt-0 muted">{data.notes.join('；')}</div>}
-      <div className="wpad pt-0 muted">只用已收盘的日 K（前复权）；形态、摆动结构与行情状态的规则参照开源 GPT-6.3 Astra 指标规格改写，只描述形状与位置，不构成买卖建议。</div>
+      <div className="wpad pt-0 muted">{data.market === 'US' ? '只用已收盘的日 K（美东日期，按拆股前复权，分红不调价）' : '只用已收盘的日 K（前复权）'}；形态、摆动结构与行情状态的规则参照开源 GPT-6.3 Astra 指标规格改写，只描述形状与位置，不构成买卖建议。</div>
     </div>
   )
 }
@@ -66,7 +66,8 @@ export function ReadbarTab({ kind, code }: { kind: string; code: string }) {
   return (
     <>
       <ReadbarView data={data} error={error} />
-      {data?.reading && <div className="wpad pt-0"><RiskMapCard kind={kind} code={code} /></div>}
+      {data?.reading && data.tradable !== false && <div className="wpad pt-0"><RiskMapCard kind={kind} code={code} /></div>}
+      {data?.reading && data.tradable === false && <div className="wpad pt-0 muted">指数不能直接买卖，不给风险地图；要算止损和仓位，看跟踪它的 ETF（如 SPY、QQQ）。</div>}
     </>
   )
 }
