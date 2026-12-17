@@ -189,6 +189,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"ai-insight", st.migrateAIInsight}, // v4 P2 AI 解读缓存与按位置的每日上限
 		{"plugins", st.migratePlugins},
 		{"trade-calendar", st.migrateTradeCalendar},
+		{"market-calendar", st.migrateMarketCalendar}, // 方案 M1：非 A 股市场日历（美股等）
 		{"source-health", st.migrateSourceHealth},
 		{"news", st.migrateNews},
 		{"tdx-boards", st.migrateBoards},
