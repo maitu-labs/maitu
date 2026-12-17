@@ -34,7 +34,7 @@ export function OvernightUSCard() {
         <HelpTip helpKey="overnight-us" label="隔夜美股" />
         <span className="muted text-xs">美东 {data.date?.slice(5)} 收盘{data.closeAt ? `（北京 ${data.closeAt.slice(5)}）` : ''}</span>
         {summary && <span className="today-us-sum">{summary}</span>}
-        <span className="tag tag-muted ml-auto" title="免费公开源，非交易所授权">{data.dataLicense ?? '非交易所授权数据'}</span>
+        <span className="tag tag-muted ml-auto" title={data.dataNote ? `插件说明：${data.dataNote}` : '免费公开源，非交易所授权'}>{data.dataLicense ?? '非交易所授权数据'}</span>
         <a className="text-xs text-[var(--accent)]" href={quoteHash({ kind: 'us', code: 'QQQ' })}>美股看盘 →</a>
       </div>
       <div className="today-us-groups">

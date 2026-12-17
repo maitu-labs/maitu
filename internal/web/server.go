@@ -100,6 +100,8 @@ type Server struct {
 	liveQuotes           *job.LiveQuoteHub
 	us                   *job.USMarket
 	usIntraday           usIntradayCache
+	usSearchMu           sync.Mutex
+	usSearchCache        map[string]usSearchEntry
 	funding              fundingMonitor
 	cryptoFetchGroup     singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
 	priceAlerts          *job.AlertEngine

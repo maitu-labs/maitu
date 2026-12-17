@@ -19,6 +19,7 @@ func TestUSWatchIsolatedFromAShare(t *testing.T) {
 	}
 	beforeMissing, _ := s.MissingNameCodes(ctx, 100)
 	beforeUniverse, _ := s.NewsMineUniverse(ctx)
+	beforeCount, _ := s.StockWatchCount(ctx)
 	for i, code := range []string{"AAPL", "BRK.B", "SPX"} {
 		if err := s.WatchStock(ctx, SecUS, code, now.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatal(err)
@@ -38,6 +39,9 @@ func TestUSWatchIsolatedFromAShare(t *testing.T) {
 	}
 	if n, _ := s.NewsMineUniverse(ctx); n != beforeUniverse {
 		t.Fatalf("资讯“与我相关”的证券数不应计入美股：%d → %d", beforeUniverse, n)
+	}
+	if n, _ := s.StockWatchCount(ctx); n != beforeCount {
+		t.Fatalf("上手引导的自选数不应计入美股：%d → %d", beforeCount, n)
 	}
 	us, err := s.IntlWatched(ctx, SecUS)
 	if err != nil || len(us) != 3 || us[0].Code != "SPX" || us[2].Code != "AAPL" || us[0].Kind != SecUS {

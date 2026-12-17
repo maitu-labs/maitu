@@ -60,10 +60,10 @@ func (s *Store) SaveOnboarding(ctx context.Context, v Onboarding, now time.Time)
 	return err
 }
 
-// StockWatchCount 返回自选（股票、场内基金、场外基金）数量。
+// StockWatchCount 返回 A 股自选（股票、场内基金、场外基金）数量；美股自选（kind=us）不算，上手引导只看 A 股自选。
 func (s *Store) StockWatchCount(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM stock_watch`).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM stock_watch WHERE kind<>'us'`).Scan(&n)
 	return n, err
 }
 

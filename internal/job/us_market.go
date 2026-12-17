@@ -49,6 +49,7 @@ const (
 	usQuoteCacheClosed    = 60 * time.Second
 	usEnsureRetry         = 10 * time.Minute
 	usSyncRetry           = 10 * time.Minute // 同步失败后的退避
+	usBarsMaxRounds       = 3                // 同一定稿日日线同步最多失败几轮，之后照常写完成
 )
 
 // USQuote 是宿主对外（推流、接口）的一条美股报价：插件报价加上涨跌、名称由调用方补。
@@ -118,6 +119,8 @@ type USMarket struct {
 	syncErr     string
 	syncRunning bool
 	metaLoading bool
+	barFinal    string // 日线同步失败轮数所属的定稿日
+	barFails    int
 	retryAt     time.Time // 上一轮有失败时，到这个时间之前不再试（每分钟检查，但失败后退避 10 分钟）
 }
 
@@ -316,9 +319,14 @@ func (u *USMarket) RunOnce(ctx context.Context) []string {
 		switch {
 		case err != nil:
 			errs = append(errs, "日线："+err.Error())
-		case len(failed) > 0:
-			// 有没取到的（插件限流、超时、上游不可用）不写完成标记：下一拍再跑，已经是最新的会跳过，只补没取到的
+		case len(failed) > 0 && u.barRetry(final) < usBarsMaxRounds:
+			// 有没取到的（插件限流、超时、上游不可用）先不写完成标记：退避后再跑，已经是最新的会跳过，只补没取到的
 			errs = append(errs, fmt.Sprintf("日线：%d 只没取到（%s），稍后重试", len(failed), strings.Join(failed[:min(5, len(failed))], "、")))
+		case len(failed) > 0:
+			// 重试几轮仍取不到（例如插件不认的代码）：照常写完成，没取到的留在同步状态里，下一个定稿日再试
+			errs = append(errs, fmt.Sprintf("日线：%d 只重试 %d 轮仍没取到（%s），下一个交易日再试", len(failed), usBarsMaxRounds, strings.Join(failed[:min(5, len(failed))], "、")))
+			_ = u.st.SetSetting(ctx, settingUSBarsDone, final)
+			did = append(did, "bars")
 		default:
 			_ = u.st.SetSetting(ctx, settingUSBarsDone, final)
 			did = append(did, "bars")
@@ -348,20 +356,33 @@ func (u *USMarket) SyncCalendar(ctx context.Context, src ds.MarketSource, name s
 	if err != nil {
 		return err
 	}
-	if err := u.st.UpsertMarketCalendar(ctx, USMarketID, rules, store.MarketCalendarRules, u.now()); err != nil {
-		return err
-	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	u.applyMeta(cctx, src, name)
+	// 先取插件日历再写：插件这次取不到时什么都不写，免得规则把上次插件给的临时休市、特殊收盘盖掉
 	days, err := src.Calendar(cctx, USMarketID, from, to)
-	if errors.Is(err, ds.ErrNotSupported) {
-		return nil
-	}
-	if err != nil {
+	pluginCal := err == nil
+	if err != nil && !errors.Is(err, ds.ErrNotSupported) {
 		return err
 	}
+	if err := u.st.UpsertMarketCalendar(ctx, USMarketID, rules, store.MarketCalendarRules, u.now()); err != nil {
+		return err
+	}
+	if !pluginCal {
+		return nil
+	}
 	return u.st.UpsertMarketCalendar(ctx, USMarketID, days, "plugin:"+name, u.now())
+}
+
+// barRetry 记一轮日线同步失败，返回同一定稿日已失败的轮数（含这一轮）。
+func (u *USMarket) barRetry(final string) int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.barFinal != final {
+		u.barFinal, u.barFails = final, 0
+	}
+	u.barFails++
+	return u.barFails
 }
 
 // applyMeta 读插件的 market.meta：记下数据授权说明，并与宿主规则逐项核对（以宿主为准，只记差异）。

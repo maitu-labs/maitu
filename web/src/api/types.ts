@@ -781,6 +781,8 @@ export type USSecurityStatus = {
   rules: { name: string; currency: string; symbol?: string; tz: string; session: string; lotSize: number; priceLimit: boolean; sameDaySell: boolean; notes?: string[] }
   today: USSessionToday
   source?: string; security?: USSecurityInfo; watched?: boolean; quote?: USQuote; quoteError?: string; pollHintSec?: number; badge?: USBadge
+  /** 插件自己的数据授权说明、最近一次同步的问题、插件规则与宿主不一致之处（页面“数据”一栏显示）。 */
+  dataLicense?: string; syncError?: string; metaDiffs?: string[]
 }
 export type USSessionToday = { date: string; open: boolean; earlyClose?: string; reason?: string; openAt?: string; closeAt?: string; trading?: boolean }
 export type USSecurityInfo = { code: string; name: string; nameEn: string; type?: string; exchange?: string }
@@ -799,7 +801,7 @@ export type USIntraday = { code: string; period: string; bars: USIntradayBar[]; 
 export type USHit = USSecurityInfo & { kind: 'us' }
 export type USWatchItem = { kind: 'us'; code: string; name: string; nameEn: string; type?: string; addedAt: string }
 export type USOvernightItem = { code: string; name: string; type?: string; close: number; prevClose: number; pct: number; date: string }
-export type USOvernight = { show: boolean; installed: boolean; date?: string; closeAt?: string; dataLicense?: string; error?: string; groups?: { key: string; label: string; items: USOvernightItem[] }[] }
+export type USOvernight = { show: boolean; installed: boolean; date?: string; closeAt?: string; dataLicense?: string; dataNote?: string; error?: string; groups?: { key: string; label: string; items: USOvernightItem[] }[] }
 
 export type SecuritySeries = {
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]

@@ -235,10 +235,9 @@ func (s *Server) usSearch(w http.ResponseWriter, r *http.Request) {
 		seen[sec.Symbol] = true
 		items = append(items, usHit{Kind: store.SecUS, usSecurityInfo: usInfoFrom(sec)})
 	}
-	if len(items) < 8 {
-		cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		found, err := src.SearchSecurities(cctx, job.USMarketID, q, 12)
-		cancel()
+	// 纯数字是 A 股代码，不问插件；插件结果按查询词缓存 5 分钟（空结果也缓存）：插件进程串行处理请求，别让搜索挤占盘中报价
+	if len(items) < 8 && !isDigits(q) {
+		found, err := s.usPluginSearch(ctx, src, q)
 		if err == nil {
 			var fresh []store.IntlSecurity
 			for _, f := range found {
@@ -259,6 +258,45 @@ func (s *Server) usSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "installed": true})
+}
+
+func isDigits(q string) bool {
+	for _, r := range q {
+		if r < 0 || r > 9 {
+			return false
+		}
+	}
+	return q != ""
+}
+
+type usSearchEntry struct {
+	at    time.Time
+	items []ds.Security
+}
+
+// usPluginSearch 调插件的 securities.search，按查询词（大写）缓存 5 分钟；出错不缓存。
+func (s *Server) usPluginSearch(ctx context.Context, src ds.MarketSource, q string) ([]ds.Security, error) {
+	key := strings.ToUpper(q)
+	now := s.now()
+	s.usSearchMu.Lock()
+	if e, ok := s.usSearchCache[key]; ok && now.Sub(e.at) < 5*time.Minute && now.Sub(e.at) >= 0 {
+		s.usSearchMu.Unlock()
+		return e.items, nil
+	}
+	s.usSearchMu.Unlock()
+	cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	found, err := src.SearchSecurities(cctx, job.USMarketID, q, 12)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	s.usSearchMu.Lock()
+	if s.usSearchCache == nil || len(s.usSearchCache) > 500 {
+		s.usSearchCache = map[string]usSearchEntry{}
+	}
+	s.usSearchCache[key] = usSearchEntry{at: now, items: found}
+	s.usSearchMu.Unlock()
+	return found, nil
 }
 
 // ---- 自选 ----
@@ -306,11 +344,21 @@ func (s *Server) usWatchAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "还没有安装美股插件")
 		return
 	}
+	// 插件清单、搜索或报价里至少有一处认得这只，才加进自选（免得一只插件不认的代码让日线同步天天重试）
+	info := s.usEnsureInfo(r.Context(), code)
+	if info.Name == "" && info.Type == "" {
+		qctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		quotes, _, _ := s.us.Quotes(qctx, []string{code})
+		cancel()
+		if _, ok := quotes[code]; !ok {
+			writeErr(w, http.StatusNotFound, "美股插件里找不到 "+code+"，请检查代码")
+			return
+		}
+	}
 	if err := s.store.WatchStock(r.Context(), store.SecUS, code, s.now()); err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.usEnsureInfo(r.Context(), code) // 自选列表里显示名称，不等每日清单同步
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "code": code})
 }
 
@@ -389,8 +437,11 @@ func (s *Server) usOvernight(w http.ResponseWriter, r *http.Request) {
 	}
 	watched, _ := s.store.IntlWatched(ctx, store.SecUS)
 	var watch []string
+	defaults := job.USOvernightSymbols()
 	for _, it := range watched {
-		watch = append(watch, it.Code)
+		if !slices.Contains(defaults, it.Code) { // 已经在指数、中概股、ETF 里的不再重复列
+			watch = append(watch, it.Code)
+		}
 	}
 	groups := []usOvernightGroup{
 		{Key: "index", Label: "主要指数", Items: nil},
@@ -428,13 +479,10 @@ func (s *Server) usOvernight(w http.ResponseWriter, r *http.Request) {
 	}
 	groups = slices.DeleteFunc(groups, func(g usOvernightGroup) bool { return len(g.Items) == 0 })
 	st := s.us.Status(ctx)
-	license := st.DataLicense
-	if license == "" {
-		license = usDataLicenseDefault
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"show": true, "installed": true, "date": date,
-		"closeAt": closeAt.In(ds.Shanghai).Format("2006-01-02 15:04"), "groups": groups, "dataLicense": license,
+		"closeAt": closeAt.In(ds.Shanghai).Format("2006-01-02 15:04"), "groups": groups,
+		"dataLicense": usDataLicenseDefault, "dataNote": st.DataLicense,
 	})
 }
 

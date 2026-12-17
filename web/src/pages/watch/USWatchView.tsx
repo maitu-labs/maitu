@@ -332,7 +332,11 @@ function USRulesPanel({ status }: { status: USSecurityStatus }) {
           </>
         ) : null}
         <dt className="text-[var(--ink-3)]">数据</dt>
-        <dd className="m-0">由插件「{status.source}」提供；{status.badge?.title ?? '免费公开源，非交易所授权'}。读盘与风险地图的美股规则另行接入。</dd>
+        <dd className="m-0 grid gap-1">
+          <span>由插件「{status.source}」提供；{status.badge?.title ?? '免费公开源，非交易所授权'}。读盘与风险地图的美股规则另行接入。</span>
+          {status.syncError && <span className="text-[var(--warn)]">最近一次同步：{status.syncError}</span>}
+          {status.metaDiffs?.length ? <span className="text-[var(--ink-3)]">插件的市场规则与本机不一致（以本机为准）：{status.metaDiffs.join('；')}</span> : null}
+        </dd>
       </dl>
     </section>
   )

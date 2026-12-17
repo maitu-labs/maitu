@@ -142,9 +142,11 @@ func (s *Server) usInfos(ctx context.Context, codes []string) map[string]usSecur
 }
 
 // usBadge 是报价旁的数据角标：插件标记延迟时显示“延迟”，其余显示数据授权说明（“非交易所授权数据”）。
+// 角标正常时固定写“非交易所授权数据”（插件给的说明可能很长），插件自己的授权说明放进悬停提示。
 func usBadge(q *job.USQuote, license string) map[string]any {
-	if license == "" {
-		license = usDataLicenseDefault
+	title := "免费公开源，非交易所授权；常规时段接近实时，插件持续比对各源"
+	if license != "" && license != usDataLicenseDefault {
+		title = "插件说明：" + license + "。" + title
 	}
 	if q != nil && q.Delayed {
 		text := "延迟"
@@ -153,7 +155,7 @@ func usBadge(q *job.USQuote, license string) map[string]any {
 		}
 		return map[string]any{"kind": "delayed", "text": text, "title": "插件比对发现这个源落后，报价可能不是最新的"}
 	}
-	return map[string]any{"kind": "license", "text": license, "title": "免费公开源，非交易所授权；常规时段接近实时，插件持续比对各源"}
+	return map[string]any{"kind": "license", "text": usDataLicenseDefault, "title": title}
 }
 
 // securityUS：GET /api/securities/us/{code}。已装插件时返回名称、报价（取不到时写原因，不返回 0）、角标与今天的开市情况。
@@ -206,6 +208,16 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 		out["pollHintSec"] = hint
 	}
 	out["badge"] = usBadge(q, st.DataLicense)
+	// 插件的授权说明、同步问题、规则差异：页面右侧“数据”一栏显示，不藏在接口里
+	if st.DataLicense != "" {
+		out["dataLicense"] = st.DataLicense
+	}
+	if st.SyncError != "" {
+		out["syncError"] = st.SyncError
+	}
+	if len(st.MetaDiffs) > 0 {
+		out["metaDiffs"] = st.MetaDiffs
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

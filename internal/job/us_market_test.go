@@ -318,3 +318,50 @@ func TestMergeActionsSameDay(t *testing.T) {
 		t.Fatalf("同一天的拆股与分红应合成一行：%+v", got)
 	}
 }
+
+// 插件永远取不到的代码（例如自选里一只插件不认的）：同一定稿日重试 3 轮后照常写完成，没取到的留在同步状态里。
+func TestUSMarketBarsGiveUpAfterRounds(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai)
+	u, src, st := newUSTest(t, now)
+	u.now = func() time.Time { return now }
+	ctx := t.Context()
+	src.failBars["SOX"] = true
+	for round := 1; round <= 2; round++ {
+		if did := u.RunOnce(ctx); slices.Contains(did, "bars") {
+			t.Fatalf("第 %d 轮不应写完成：%v", round, did)
+		}
+		now = now.Add(11 * time.Minute)
+	}
+	if did := u.RunOnce(ctx); !slices.Contains(did, "bars") {
+		t.Fatalf("第 3 轮应照常写完成：%v", did)
+	}
+	if done, _ := st.Setting(ctx, settingUSBarsDone); done != "2026-12-17" {
+		t.Fatalf("完成标记 = %q", done)
+	}
+	if e := u.Status(ctx).SyncError; !strings.Contains(e, "SOX") {
+		t.Fatalf("没取到的应留在同步状态里：%q", e)
+	}
+}
+
+// 插件日历这次取不到时什么都不写：不让规则把上次插件给的特殊收盘盖掉。
+func TestUSMarketCalendarKeepsPluginDaysWhenPluginFails(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai)
+	u, src, _ := newUSTest(t, now)
+	ctx := t.Context()
+	if err := u.SyncCalendar(ctx, src, "fake-us"); err != nil {
+		t.Fatal(err)
+	}
+	failing := &failingCalendar{fakeUSSource: src}
+	if err := u.SyncCalendar(ctx, failing, "fake-us"); err == nil {
+		t.Fatal("插件日历失败应报错")
+	}
+	if d := u.Day(ctx, "2026-12-24"); d.EarlyClose != "12:00" {
+		t.Fatalf("插件给的 12:00 被规则盖掉了：%+v", d)
+	}
+}
+
+type failingCalendar struct{ *fakeUSSource }
+
+func (f *failingCalendar) Calendar(context.Context, string, string, string) ([]ds.MarketDay, error) {
+	return nil, context.DeadlineExceeded
+}

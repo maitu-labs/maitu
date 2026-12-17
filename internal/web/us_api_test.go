@@ -162,6 +162,10 @@ func TestUSWatchSearchAndIsolation(t *testing.T) {
 	if w := do(h, http.MethodPost, "/api/us/watch", `{"code":"600519"}`, cookies, "http://mt.local"); w.Code != http.StatusBadRequest {
 		t.Fatalf("A 股代码不能进美股自选：%d", w.Code)
 	}
+	// 插件清单、搜索、报价都不认得的代码不加（免得日线同步天天重试）
+	if w := do(h, http.MethodPost, "/api/us/watch", `{"code":"ZZZZ"}`, cookies, "http://mt.local"); w.Code != http.StatusNotFound {
+		t.Fatalf("插件不认得的代码应 404：%d %s", w.Code, w.Body)
+	}
 	w := do(h, http.MethodGet, "/api/us/watch", "", cookies, "")
 	if body := usDecode(t, w.Body.String()); len(body["items"].([]any)) != 1 {
 		t.Fatalf("watch list: %s", w.Body)
@@ -180,6 +184,11 @@ func TestUSWatchSearchAndIsolation(t *testing.T) {
 	}
 	if _, ok, _ := st.IntlSecurity(t.Context(), "US", "BABA"); !ok {
 		t.Fatal("插件搜索结果应补进清单")
+	}
+	// 纯数字是 A 股代码：不问插件（假插件对任何查询都会回 BABA）
+	w = do(h, http.MethodGet, "/api/us/search?q=600519", "", cookies, "")
+	if body := usDecode(t, w.Body.String()); len(body["items"].([]any)) != 0 {
+		t.Fatalf("纯数字不应问插件：%s", w.Body)
 	}
 	if w := do(h, http.MethodDelete, "/api/us/watch/BRK.B", "", cookies, "http://mt.local"); w.Code != http.StatusOK {
 		t.Fatalf("delete: %d", w.Code)
@@ -261,9 +270,14 @@ func TestUSOvernightWindow(t *testing.T) {
 }
 
 func TestUSOvernightCard(t *testing.T) {
-	srv, h, _ := newTestServerWithStore(t)
+	srv, h, st := newTestServerWithStore(t)
 	cookies := testAdminCookies(t, h)
 	mountFakeUS(t, webFakeUS{})
+	for _, code := range []string{"QQQ", "AAPL"} { // QQQ 已在 ETF 组里，自选组不再重复列
+		if err := st.WatchStock(t.Context(), store.SecUS, code, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	srv.now = func() time.Time { return time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai) }
 	w := do(h, http.MethodGet, "/api/us/overnight", "", cookies, "")
 	body := usDecode(t, w.Body.String())
@@ -271,8 +285,14 @@ func TestUSOvernightCard(t *testing.T) {
 		t.Fatalf("overnight: %s", w.Body)
 	}
 	groups := body["groups"].([]any)
-	if len(groups) != 3 || groups[0].(map[string]any)["key"] != "index" || len(groups[0].(map[string]any)["items"].([]any)) != len(job.USOvernightIndices) {
-		t.Fatalf("没有自选美股时不出现空的自选分组：%s", w.Body)
+	if len(groups) != 4 || groups[0].(map[string]any)["key"] != "index" || len(groups[0].(map[string]any)["items"].([]any)) != len(job.USOvernightIndices) {
+		t.Fatalf("分组：%s", w.Body)
+	}
+	if watch := groups[3].(map[string]any); watch["key"] != "watch" || len(watch["items"].([]any)) != 1 {
+		t.Fatalf("自选组只列不在默认标的里的 AAPL：%s", w.Body)
+	}
+	if body["dataLicense"] != usDataLicenseDefault {
+		t.Fatalf("角标固定写非交易所授权数据：%v", body["dataLicense"])
 	}
 	srv.now = func() time.Time { return time.Date(2026, 12, 18, 10, 0, 0, 0, ds.Shanghai) }
 	w = do(h, http.MethodGet, "/api/us/overnight", "", cookies, "")
