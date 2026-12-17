@@ -358,7 +358,7 @@ func (s *Store) IntlSecuritiesBySymbols(ctx context.Context, market string, symb
 	return out, nil
 }
 
-// SearchIntlSecurities 在本地证券主表里按代码、中文名、英文名模糊搜索（不含已退市），代码完全相同的排最前、代码前缀其次。
+// SearchIntlSecurities 在本地证券主表里按代码、中文名、英文名模糊搜索（不含已退市）：代码或中文名完全相同的排最前，代码或中文名前缀其次。
 // 只用两种引擎都支持的写法（UPPER / LOWER / LIKE / CASE）。
 func (s *Store) SearchIntlSecurities(ctx context.Context, market, q string, limit int) ([]IntlSecurity, error) {
 	q = strings.TrimSpace(q)
@@ -372,9 +372,9 @@ func (s *Store) SearchIntlSecurities(ctx context.Context, market, q string, limi
 	upper, lower := strings.ToUpper(q), strings.ToLower(q)
 	rows, err := s.duck.QueryContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security
 		WHERE market=? AND delisted=0 AND (UPPER(symbol) LIKE ? ESCAPE '\' OR name_cn LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE ? ESCAPE '\')
-		ORDER BY CASE WHEN UPPER(symbol)=? THEN 0 WHEN UPPER(symbol) LIKE ? ESCAPE '\' THEN 1 ELSE 2 END, LENGTH(symbol), symbol
+		ORDER BY CASE WHEN UPPER(symbol)=? OR name_cn=? THEN 0 WHEN UPPER(symbol) LIKE ? ESCAPE '\' OR name_cn LIKE ? ESCAPE '\' THEN 1 ELSE 2 END, LENGTH(symbol), symbol
 		LIMIT ?`,
-		market, esc(upper)+"%", "%"+esc(q)+"%", "%"+esc(lower)+"%", upper, esc(upper)+"%", limit)
+		market, esc(upper)+"%", "%"+esc(q)+"%", "%"+esc(lower)+"%", upper, q, esc(upper)+"%", esc(q)+"%", limit)
 	if err != nil {
 		return nil, err
 	}

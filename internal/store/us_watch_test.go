@@ -68,6 +68,7 @@ func TestSearchIntlSecurities(t *testing.T) {
 		{Market: "US", Symbol: "APLE", NameEN: "Apple Hospitality REIT", Type: "stock"},
 		{Market: "US", Symbol: "PINE", NameCN: "苹果园", NameEN: "Pine 100% Fund", Type: "etf"},
 		{Market: "US", Symbol: "OLDA", NameCN: "苹果旧股", Type: "stock", Delisted: true},
+		{Market: "US", Symbol: "AAPB", NameCN: "2倍做多苹果ETF", Type: "etf"},
 	}
 	if _, err := s.UpsertIntlSecurities(ctx, rows, now); err != nil {
 		t.Fatal(err)
@@ -83,14 +84,14 @@ func TestSearchIntlSecurities(t *testing.T) {
 		}
 		return out
 	}
-	if got := codes("aap"); !slices.Equal(got, []string{"AAP", "AAPL"}) {
+	if got := codes("aap"); !slices.Equal(got, []string{"AAP", "AAPB", "AAPL"}) {
 		t.Fatalf("aap = %v，想要代码完全相同的 AAP 在前", got)
 	}
 	if got := codes("apple"); !slices.Equal(got, []string{"AAPL", "APLE"}) {
 		t.Fatalf("apple = %v，英文名不分大小写", got)
 	}
-	if got := codes("苹果"); !slices.Equal(got, []string{"AAPL", "PINE"}) {
-		t.Fatalf("苹果 = %v，中文名包含、不含退市", got)
+	if got := codes("苹果"); !slices.Equal(got, []string{"AAPL", "PINE", "AAPB"}) {
+		t.Fatalf("苹果 = %v，中文名完全相同的在前、前缀其次、包含最后，不含退市", got)
 	}
 	if got := codes("%"); !slices.Equal(got, []string{"PINE"}) {
 		t.Fatalf("%% 应按字面匹配：%v", got)
