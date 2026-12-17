@@ -103,6 +103,7 @@ func (m *Manager) verifyRegistry(src store.PluginSourceRecord, raw, sig []byte, 
 		return RegistryIndex{}, false, err
 	}
 	signed := false
+	var trusted string
 	if required {
 		if len(keys) == 0 {
 			return RegistryIndex{}, false, errors.New("主程序没有内置官方公钥，无法验证官方插件源")
@@ -110,7 +111,7 @@ func (m *Manager) verifyRegistry(src store.PluginSourceRecord, raw, sig []byte, 
 		if sigErr != nil || len(sig) == 0 {
 			return RegistryIndex{}, false, errors.New("该插件源要求签名，但没有取到 registry.json.minisig，已拒绝并保留上一次的索引")
 		}
-		if _, _, err := VerifyMinisign(keys, raw, sig); err != nil {
+		if _, trusted, err = VerifyMinisign(keys, raw, sig); err != nil {
 			return RegistryIndex{}, false, fmt.Errorf("插件源索引%s，已拒绝并保留上一次的索引", strings.TrimPrefix(err.Error(), "签名"))
 		}
 		signed = true
@@ -118,6 +119,11 @@ func (m *Manager) verifyRegistry(src store.PluginSourceRecord, raw, sig []byte, 
 	idx, err := parseRegistry(raw)
 	if err != nil {
 		return RegistryIndex{}, false, err
+	}
+	if signed {
+		if err := checkTrustedComment(trusted, idx); err != nil {
+			return RegistryIndex{}, false, err
+		}
 	}
 	if signed && idx.Serial < src.Serial {
 		return RegistryIndex{}, false, fmt.Errorf("插件源索引的 serial %d 比上次见过的 %d 更旧，疑似有人用旧索引做降级，已拒绝", idx.Serial, src.Serial)
@@ -196,4 +202,28 @@ func firstVersion(opts []VersionOption) string {
 		return opts[0].Version
 	}
 	return ""
+}
+
+// checkTrustedComment 核对签名里的 trusted comment（受全局签名保护）与索引是否一致。
+// 官方插件仓库的格式为 `schema:2 id:official serial:N updatedAt:<RFC3339> file:registry.json`；
+// 出现 serial 时必须等于索引里的 serial，出现 file 时必须是 registry.json（防止拿同一把钥匙签的其他文件冒充索引）。
+// 没写这些键的第三方签名照常放行。
+func checkTrustedComment(comment string, idx RegistryIndex) error {
+	for _, tok := range strings.Fields(comment) {
+		k, v, ok := strings.Cut(tok, ":")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "serial":
+			if v != fmt.Sprint(idx.Serial) {
+				return fmt.Errorf("签名里的 serial %s 与索引里的 %d 不一致，已拒绝", v, idx.Serial)
+			}
+		case "file":
+			if v != "registry.json" {
+				return fmt.Errorf("签名针对的文件是 %s，不是 registry.json，已拒绝", v)
+			}
+		}
+	}
+	return nil
 }

@@ -777,3 +777,33 @@ func TestProbeHealthRunsPluginProcess(t *testing.T) {
 		t.Fatal("probe passed for a missing executable")
 	}
 }
+
+func TestTrustedCommentMustMatchIndex(t *testing.T) {
+	idx := RegistryIndex{Serial: 7}
+	for comment, ok := range map[string]bool{
+		"schema:2 id:official serial:7 updatedAt:2026-12-17T08:00:00Z file:registry.json": true,
+		"serial:7":                             true,
+		"timestamp:1 file:registry.json":       true,
+		"任意说明":                                 true,
+		"schema:2 serial:6 file:registry.json": false,
+		"serial:7 file:plugin.zip":             false,
+	} {
+		if err := checkTrustedComment(comment, idx); (err == nil) != ok {
+			t.Fatalf("%q: ok=%v err=%v", comment, ok, err)
+		}
+	}
+	// 端到端：签名注释里的 serial 与索引不符时刷新被拒绝。
+	h := newFakeHost(t)
+	mgr, _, _ := newP3Manager(t, h)
+	pub, signer := testMinisignKey(t)
+	mgr.officialURL = h.url("/registry.json")
+	mgr.officialKeys = []MinisignPublicKey{pub}
+	if err := mgr.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	raw := publish(t, h, &signer, 4, "demo_tc", nil)
+	h.put("/registry.json.minisig", signer.sign(raw, "schema:2 id:official serial:5 file:registry.json"))
+	if _, err := mgr.RefreshSource(t.Context(), OfficialSourceID); err == nil || !strings.Contains(err.Error(), "serial") {
+		t.Fatalf("mismatched trusted comment accepted: %v", err)
+	}
+}
