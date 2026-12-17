@@ -12,6 +12,7 @@ package backtest
 //     全天封在跌停（最高价不高于跌停价）卖不出，顺延；目标价跳空高开按开盘价。默认一半在目标 1 了结、
 //     其余在目标 2 / 止损 / 持有满 MaxHold 根后收盘离场；也可全部在目标 1 或目标 2 离场（敏感性检查）。
 //   - 费用：买卖各收佣金（默认万 2.5）与滑点（默认万 5），卖出收印花税（2008-04-24 前 0.3%，此后 0.1%，2023-08-28 起 0.05%）。
+//     美股（方案 U3）：佣金传负数表示 0，SellTax 换成卖出监管费率，SameDayExit 从入场当天起检查止损与目标（当天可卖）。
 //   - 随机入场基线：在同一批股票、同样的行情状态过滤下按固定概率随机抽日子，用同一套入场与离场规则。
 //   - 默认每次上穿都算一笔（与看盘页 readbar.Series 的 Setup 口径一致，它不记仓位）。SkipWhileOpen 时，同一只股票上一笔
 //     还没离场的新设置忽略（参考规格“与仍开着的跟踪单同向的设置会被忽略”），随机入场同样处理；离场当天收盘出现的设置可以重新入场。
@@ -40,10 +41,14 @@ type SetupOptions struct {
 	T1R, T2R   float64 // 1.5 / 3
 	MaxHold    int     // 持有满多少根后收盘离场，默认 20
 	Exit       string  // split | t1 | t2
-	Commission float64 // 单边佣金率，默认 0.00025
-	Slippage   float64 // 单边滑点，默认 0.0005
+	Commission float64 // 单边佣金率，默认 0.00025；负数表示 0
+	Slippage   float64 // 单边滑点，默认 0.0005；负数表示 0
 	RandomP    float64 // 每个合格日子被抽为随机入场的概率，默认 0.004；≤0 不抽
 	NoStampTax bool    // 不收印花税（只用于单测核对价位）
+	// SellTax 返回某天卖出时按成交金额收的税费率；nil 时用 A 股印花税（StampTax）。美股传卖出监管费率。
+	SellTax func(date string) float64
+	// SameDayExit：入场当天就可以卖（美股）。从入场那根起检查止损与目标；false 时按 A 股 T+1 从次日起。
+	SameDayExit bool
 	// SkipWhileOpen：同一只股票上一笔没离场时忽略新的设置（随机入场同样处理）。
 	SkipWhileOpen bool
 }
@@ -214,14 +219,22 @@ func simulateOne(code string, bars []readbar.Bar, pts []readbar.Point, i int, o 
 		px *= 1 - o.Slippage
 		v := frac * px
 		proceeds += v
-		tax := StampTax(date)
-		if o.NoStampTax {
-			tax = 0
+		tax := 0.0
+		switch {
+		case o.NoStampTax:
+		case o.SellTax != nil:
+			tax = o.SellTax(date)
+		default:
+			tax = StampTax(date)
 		}
 		fees += v * (o.Commission + tax)
 		remaining -= frac
 	}
-	for k := j + 1; k < len(bars); k++ {
+	first := j + 1
+	if o.SameDayExit {
+		first = j
+	}
+	for k := first; k < len(bars); k++ {
 		b := bars[k]
 		op, hi, lo, cl := b.Open, b.High, b.Low, b.Close
 		if !(op > 0 && hi > 0 && lo > 0) {
@@ -400,4 +413,27 @@ func WelchT(a, b SetupStats) float64 {
 		return 0
 	}
 	return (a.AvgR - b.AvgR) / se
+}
+
+// usualSplitRatios 是常见的拆股、缩股比例（新股数 / 旧股数，用于“漏了拆股记录”的检查）。
+var usualSplitRatios = []float64{2, 3, 1.5, 4, 5, 10, 20, 1.0 / 2, 1.0 / 3, 2.0 / 3, 1.0 / 4, 1.0 / 5, 1.0 / 10, 1.0 / 20}
+
+// SuspectSplits 找前复权之后仍像“漏了拆股记录”的跳变：某天收盘相对前一天收盘的比例落在常见拆股比例
+// （1/2、1/3、2/3、1/4、1/5、1/10、1/20 及其倒数）的 2% 以内。返回这些日期（美股回测按事先写定的规则整只剔除）。
+func SuspectSplits(bars []readbar.Bar) []string {
+	var out []string
+	for i := 1; i < len(bars); i++ {
+		prev, cur := bars[i-1].Close, bars[i].Close
+		if !(prev > 0 && cur > 0) {
+			continue
+		}
+		x := cur / prev
+		for _, r := range usualSplitRatios {
+			if math.Abs(x/r-1) <= 0.02 {
+				out = append(out, bars[i].Date)
+				break
+			}
+		}
+	}
+	return out
 }

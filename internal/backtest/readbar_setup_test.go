@@ -176,7 +176,7 @@ func TestMonthMatchedAndChecks(t *testing.T) {
 		t.Fatalf("months = %d", m)
 	}
 	v := SetupVariant{Threshold: 70, Exit: SetupExitSplit, Trades: sig, Random: rnd}
-	r := BuildSetupReport([]SetupVariant{v}, SetupVariantID{Threshold: 70, Exit: SetupExitSplit}, 1, "2024-01-01", "2024-06-30", nil, nil, time.Now())
+	r := BuildSetupReport([]SetupVariant{v}, SetupVariantID{Threshold: 70, Exit: SetupExitSplit}, 1, "2024-01-01", "2024-06-30", SetupReportConfig{Market: "CN"}, time.Now())
 	if len(r.Checks) != 3 || !r.Checks[0].OK || r.Pass {
 		// 只有一个阈值也算样本外检查；样本外（后 30%）只有 5、6 月，配对 t 仍然很大，但全期的月数够；这里主要验证结构。
 		t.Logf("checks = %+v", r.Checks)
@@ -207,5 +207,118 @@ func TestSummarizeAndWelch(t *testing.T) {
 	}
 	if StampTax("2008-01-01") != 0.003 || StampTax("2020-01-01") != 0.001 || StampTax("2024-01-01") != 0.0005 {
 		t.Fatal("stamp tax")
+	}
+}
+
+// 美股口径：零佣金、卖出监管费、当天可卖（入场当天就检查止损与目标）。
+func TestSetupUSSameDayExitAndCosts(t *testing.T) {
+	usNoCost := SetupOptions{Commission: -1, Slippage: -1, RandomP: -1, SellTax: func(string) float64 { return 0 }, SameDayExit: true}
+	// 入场 10，止损 8.5：入场当天最低 8.2 → 当天按止损价 8.5 卖出（A 股要等次日）。
+	tr := one(t, [][4]float64{{10, 10.2, 8.2, 8.6}, {8, 8.4, 7.9, 8.1}}, usNoCost)
+	if tr.Outcome != "stop" || tr.Exit != tr.Entry || tr.Hold != 0 || math.Abs(tr.RetPct-(-15)) > 1e-9 {
+		t.Fatalf("same-day stop = %+v", tr)
+	}
+	// 同一组 K 线按 A 股 T+1：次日低开 8 才止损。
+	if cn := one(t, [][4]float64{{10, 10.2, 8.2, 8.6}, {8, 8.4, 7.9, 8.1}}, noCost); cn.Hold != 1 || math.Abs(cn.RetPct-(-20)) > 1e-9 {
+		t.Fatalf("T+1 stop = %+v", cn)
+	}
+	// 入场当天冲到目标 1（12.25）：一半当天了结。
+	tr = one(t, [][4]float64{{10, 12.5, 9.9, 12}, {12, 15, 11.9, 14.8}}, usNoCost)
+	if tr.Outcome != "t1_t2" || math.Abs(tr.RetPct-33.75) > 1e-9 {
+		t.Fatalf("same-day t1 = %+v", tr)
+	}
+	// 持满 20 根：从入场那根算起第 20 根收盘离场。
+	flat := [][4]float64{}
+	for i := 0; i < 25; i++ {
+		flat = append(flat, [4]float64{10, 10.3, 9.9, 10.1})
+	}
+	tr = one(t, flat, usNoCost)
+	if tr.Outcome != "timeout" || tr.Hold != 20 {
+		t.Fatalf("timeout = %+v", tr)
+	}
+	// 费用：零佣金，买卖各万 5 滑点，卖出按 0.3 个基点收监管费，不收印花税。
+	tr = one(t, flat, SetupOptions{Commission: -1, RandomP: -1, SellTax: func(string) float64 { return 0.00003 }, SameDayExit: true})
+	entry := 10 * 1.0005
+	want := (10.1*0.9995*(1-0.00003)/entry - 1) * 100
+	if math.Abs(tr.RetPct-want) > 1e-9 {
+		t.Fatalf("us costs = %v, want %v", tr.RetPct, want)
+	}
+}
+
+func TestSuspectSplits(t *testing.T) {
+	mk := func(closes ...float64) []readbar.Bar {
+		out := make([]readbar.Bar, len(closes))
+		for i, c := range closes {
+			out[i] = readbar.Bar{Date: fmt.Sprintf("2024-01-%02d", i+1), Close: c}
+		}
+		return out
+	}
+	if got := SuspectSplits(mk(100, 101, 99, 103)); len(got) != 0 {
+		t.Fatalf("normal days flagged: %v", got)
+	}
+	// 1 拆 2 没有记录：收盘从 200 掉到 100.5；缩股 1 合 10：从 2 涨到 20.2。
+	if got := SuspectSplits(mk(200, 100.5, 101, 2, 20.2)); len(got) != 2 || got[0] != "2024-01-02" || got[1] != "2024-01-05" {
+		t.Fatalf("suspect = %v", got)
+	}
+	// 跌 40%（不在常见比例附近）不算。
+	if got := SuspectSplits(mk(100, 60)); len(got) != 0 {
+		t.Fatalf("-40%% flagged: %v", got)
+	}
+}
+
+// 美股报告：两个基准、第 4 条“跑赢基准”，不写“涨停买不进”。
+func TestSetupReportUSBenches(t *testing.T) {
+	var sig, rnd []SetupTrade
+	for m := 1; m <= 12; m++ {
+		for d := 0; d < 3; d++ {
+			day := fmt.Sprintf("2024-%02d-%02d", m, 3+d)
+			exit := fmt.Sprintf("2024-%02d-%02d", m, 20+d)
+			sig = append(sig, SetupTrade{Code: "AAPL", Threshold: 70, Signal: day, Entry: day, Exit: exit, RetR: 1 + float64(d)*0.1, RetPct: 5, Regime: readbar.RegimeRange})
+			rnd = append(rnd, SetupTrade{Code: "AAPL", Signal: day, Entry: day, Exit: exit, RetR: float64(d) * 0.05, RetPct: 1, Random: true, Regime: readbar.RegimeRange})
+		}
+	}
+	bench := func(name string, daily float64) SetupBench {
+		b := SetupBench{Name: name}
+		px := 100.0
+		for d := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC); d.Year() == 2024; d = d.AddDate(0, 0, 1) {
+			b.Dates, b.Closes = append(b.Dates, d.Format(time.DateOnly)), append(b.Closes, px)
+			px *= 1 + daily
+		}
+		return b
+	}
+	v := SetupVariant{Threshold: 70, Exit: SetupExitSplit, Trades: sig, Random: rnd}
+	cfg := SetupReportConfig{Market: "US", RequireBench: true, Universe: "美股（测试）", Benches: []SetupBench{bench("SPY", 0.001), bench("QQQ", 0.01)}}
+	r := BuildSetupReport([]SetupVariant{v}, SetupVariantID{Threshold: 70, Exit: SetupExitSplit}, 1, "2024-01-01", "2024-12-31", cfg, time.Now())
+	if len(r.Checks) != 4 || len(r.Overall.Excess) != 2 || len(r.Bench) != 6 || r.Bench[3].Name != "QQQ" || r.Bench[3].Period != "全期" {
+		t.Fatalf("report = %+v", r)
+	}
+	// SPY 每天 +0.1%：持有约 17 天约 +1.7%，每笔 +5% 跑赢；QQQ 每天 +1%：约 +18%，跑输 → 第 4 条不达标。
+	if spy := float64(r.Overall.Excess[0]); !(spy > 0) {
+		t.Fatalf("excess vs SPY = %v", spy)
+	}
+	if qqq := float64(r.Overall.Excess[1]); !(qqq < 0) {
+		t.Fatalf("excess vs QQQ = %v", qqq)
+	}
+	if c := r.Checks[3]; c.OK || !strings.Contains(c.Note, "相对 QQQ") {
+		t.Fatalf("bench check = %+v", c)
+	}
+	if r.Pass {
+		t.Fatal("must not pass when QQQ beats the trades")
+	}
+	r.AddStress("加压", sig)
+	md := r.Markdown()
+	for _, want := range []string{"相对SPY（同持有期）", "相对QQQ（同持有期）", "美股（测试）", "成本加压", "跑赢基准"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("markdown missing %q", want)
+		}
+	}
+	if strings.Contains(md, "涨停买不进") {
+		t.Fatal("US report must not mention limit-up")
+	}
+	// A 股报告不加第 4 条，表头仍是“相对沪深300”。
+	cn := BuildSetupReport([]SetupVariant{v}, SetupVariantID{Threshold: 70, Exit: SetupExitSplit}, 1, "2024-01-01", "2024-12-31",
+		SetupReportConfig{Market: "CN", Benches: []SetupBench{{Name: "沪深300", Dates: cfg.Benches[0].Dates, Closes: cfg.Benches[0].Closes}}}, time.Now())
+	if len(cn.Checks) != 3 || !strings.Contains(cn.Markdown(), "相对沪深300（同持有期）") || !strings.Contains(cn.Markdown(), "涨停买不进") {
+		t.Fatalf("cn report = %+v", cn.Checks)
 	}
 }
