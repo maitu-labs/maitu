@@ -103,6 +103,7 @@ func intPtr(n int) *int { return &n }
 
 // homeSituations GET /api/home/situations
 func (s *Server) homeSituations(w http.ResponseWriter, r *http.Request) {
+	s.datasets.Wake()
 	resp, err := s.loadSituations(r.Context())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -345,6 +346,7 @@ type stockSituationsResponse struct {
 
 // securitySituations GET /api/securities/stock/{code}/situations
 func (s *Server) securitySituations(w http.ResponseWriter, r *http.Request) {
+	s.datasets.Wake()
 	off := stockSituationsResponse{Pools: []stockSituationDay{}, Anomalies: []store.Anomaly{}}
 	code := r.PathValue("code")
 	if r.PathValue("kind") != store.SecStock || !validCode6(code) {

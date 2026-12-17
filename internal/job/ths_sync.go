@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -100,6 +101,10 @@ type DatasetSync struct {
 	day     func(ctx context.Context, now time.Time) string // 当前应显示的交易日
 	trading func(ctx context.Context, date string) (bool, error)
 
+	// lazy 为 true（-schedule=false）时，后台循环在有人打开首页或看盘页之前什么也不做（Wake 之后才开始）。
+	lazy  bool
+	awake atomic.Bool
+
 	runMu   sync.Mutex // 串行化按天的同步轮次
 	boardMu sync.Mutex // 串行化板块同步（耗时长，单独一把锁，不挡按天的轮次）
 
@@ -136,6 +141,16 @@ func NewDatasetSync(st *store.Store) *DatasetSync {
 	}
 	d.day = d.displayDay
 	return d
+}
+
+// SetLazy 设为懒启动：后台循环等到第一次 Wake 才开始同步（不启用定时任务时用）。
+func (d *DatasetSync) SetLazy(lazy bool) { d.lazy = lazy }
+
+// Wake 标记有人在看依赖专题数据的页面；懒启动模式下从此开始同步。
+func (d *DatasetSync) Wake() {
+	if d != nil {
+		d.awake.Store(true)
+	}
 }
 
 // SetClock 替换时钟（测试用）。
@@ -183,7 +198,7 @@ func (d *DatasetSync) Run(ctx context.Context) {
 
 // Step 判断这一刻要不要同步，要的话跑一轮（测试直接调用）。
 func (d *DatasetSync) Step(ctx context.Context) {
-	if len(d.sources()) == 0 {
+	if len(d.sources()) == 0 || d.lazy && !d.awake.Load() {
 		return
 	}
 	now := d.now()

@@ -346,3 +346,19 @@ func TestDatasetSyncStockHistory(t *testing.T) {
 		t.Fatalf("别的股票不存：%+v", other)
 	}
 }
+
+// 不启用定时任务时懒启动：Wake 之前 Step 什么也不做。
+func TestDatasetSyncLazyUntilWake(t *testing.T) {
+	h := newTHSHarness(t)
+	ctx := context.Background()
+	h.d.SetLazy(true)
+	h.d.Step(ctx)
+	if len(h.src.requests) != 0 {
+		t.Fatalf("Wake 之前不请求：%+v", h.src.requests)
+	}
+	h.d.Wake()
+	h.d.Step(ctx)
+	if _, ok := h.d.DatasetAvailable(DatasetLimitUp); !ok {
+		t.Fatal("Wake 之后开始同步")
+	}
+}
