@@ -12,11 +12,12 @@ export function USSecurityPage({ code }: { code: string }) {
   useEffect(() => {
     if (!code) return
     const ctrl = new AbortController()
-    setStatus(null)
     setError(null)
     api.securityUS(code, ctrl.signal).then(setStatus, (e: unknown) => { if (!ctrl.signal.aborted) setError(e) })
     return () => ctrl.abort()
   }, [code, attempt])
+  // 站内切换代码（hashchange）时组件不重建：只认与当前代码一致的结果，避免上一只的状态残留在“代码不对”下面。
+  const current = code !== '' && status?.code === code ? status : null
 
   return (
     <div className="page">
@@ -29,30 +30,30 @@ export function USSecurityPage({ code }: { code: string }) {
           <EmptyState title="这个美股代码不对" hint="美股代码是字母，例如 AAPL、NVDA、BRK.B。" action={{ label: '返回看盘', href: '#/watch' }} />
         )}
         {code && error != null && <ErrorState title="美股状态读取失败" error={error} onRetry={() => setAttempt((n) => n + 1)} />}
-        {code && error == null && !status && <LoadingState label="正在读取美股状态…" />}
-        {status && (
+        {code && error == null && !current && <LoadingState label="正在读取美股状态…" />}
+        {current && (
           <>
             <EmptyState
-              title={status.title}
-              hint={status.message}
+              title={current.title}
+              hint={current.message}
               action={{ label: '去插件页', href: '#/system/plugins' }}
               secondary={{ label: '返回看盘', href: '#/watch' }}
             />
             <dl className="m-0 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
               <dt className="text-[var(--ink-3)]">交易时段</dt>
-              <dd className="m-0">{status.rules.session}</dd>
-              <dt className="text-[var(--ink-3)]">今天（美东 {status.today.date}）</dt>
-              <dd className="m-0">{todayText(status.today)}</dd>
+              <dd className="m-0">{current.rules.session}</dd>
+              <dt className="text-[var(--ink-3)]">今天（美东 {current.today.date}）</dt>
+              <dd className="m-0">{todayText(current.today)}</dd>
               <dt className="text-[var(--ink-3)]">交易规则</dt>
               <dd className="m-0">
-                {`${status.rules.lotSize} 股起买；${status.rules.priceLimit ? '有涨跌停' : '没有涨跌停'}；${status.rules.sameDaySell ? '当天买入当天可卖' : '当天买入次日才能卖'}；价格单位 ${status.rules.currency}`}
+                {`${current.rules.lotSize} 股起买；${current.rules.priceLimit ? '有涨跌停' : '没有涨跌停'}；${current.rules.sameDaySell ? '当天买入当天可卖' : '当天买入次日才能卖'}；价格单位 ${current.rules.currency}`}
               </dd>
-              {status.rules.notes?.length ? (
+              {current.rules.notes?.length ? (
                 <>
                   <dt className="text-[var(--ink-3)]">提醒</dt>
                   <dd className="m-0">
                     <ul className="m-0 grid gap-1 pl-4">
-                      {status.rules.notes.map((n) => <li key={n}>{n}</li>)}
+                      {current.rules.notes.map((n) => <li key={n}>{n}</li>)}
                     </ul>
                   </dd>
                 </>
