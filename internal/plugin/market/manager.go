@@ -134,7 +134,6 @@ type Manager struct {
 
 	officialURL  string              // 官方源索引地址（测试可替换）
 	officialKeys []MinisignPublicKey // 官方源信任公钥（测试可替换）
-	hostVersion  string              // 主程序版本，用于按 minHostVersion 过滤
 	// probe 在切换到新版本之前启动插件做一次健康检查；测试可替换。
 	probe func(ctx context.Context, rec store.InstalledPluginRecord) error
 
@@ -154,7 +153,6 @@ func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, pro
 		proxyAddr:    proxyFn,
 		officialURL:  OfficialRegistryURL,
 		officialKeys: OfficialPublicKeys(),
-		hostVersion:  "dev",
 		lastErr:      map[string]string{},
 	}
 	m.probe = func(ctx context.Context, rec store.InstalledPluginRecord) error {
@@ -162,13 +160,6 @@ func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, pro
 		return probeHealth(ctx, spec, cfg)
 	}
 	return m
-}
-
-// SetHostVersion 设置主程序版本（cmd/mt 启动时传入编译注入的 main.version）。
-func (m *Manager) SetHostVersion(v string) {
-	if v = strings.TrimSpace(v); v != "" {
-		m.hostVersion = v
-	}
 }
 
 func (m *Manager) setLastErr(id string, err error) {
@@ -613,7 +604,7 @@ func (m *Manager) Install(ctx context.Context, req InstallRequest) (InstallResul
 func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRecord, entry RegistryEntry, ver RegistryVersion, triggerReload bool) (InstallResult, error) {
 	id := entry.NormalizedID()
 	kind, name, _ := strings.Cut(id, "/")
-	if err := (plugin.Manifest{Kind: plugin.Kind(kind), Name: name, Version: "registry"}).Validate(); err != nil {
+	if err := plugin.ValidateID(plugin.Kind(kind), name); err != nil {
 		return InstallResult{}, fmt.Errorf("插件 ID 不合法：%w", err)
 	}
 	if builtin, ok := plugin.Get(plugin.Kind(kind), name); ok && builtin.Builtin {
@@ -705,6 +696,10 @@ func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRec
 	}
 	if !local && ver.Version != "" && mf.Version != ver.Version {
 		return InstallResult{}, fmt.Errorf("插件包版本 %s 与索引 %s 不一致，已拒绝安装", mf.Version, ver.Version)
+	}
+	// 清单自己声明的协议版本与 minHostVersion 也要满足（索引可能没写或写错），不满足就不动当前版本。
+	if err := mf.CheckHost(); err != nil {
+		return InstallResult{}, err
 	}
 	rt := entry.Runtime
 	if rt == "" {
@@ -854,6 +849,9 @@ func (m *Manager) rollback(ctx context.Context, pluginID string) (InstallResult,
 	}
 	if mf.ID() != pluginID {
 		return InstallResult{}, fmt.Errorf("上一个版本的清单 ID %q 与 %q 不一致", mf.ID(), pluginID)
+	}
+	if err := mf.CheckHost(); err != nil {
+		return InstallResult{}, err
 	}
 	cmd, err := resolveCommand(cur.PreviousDir, cur.Runtime, mf.Entry)
 	if err != nil {

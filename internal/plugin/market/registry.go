@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"market-thermometer/internal/plugin/ext"
+	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/store"
 )
 
@@ -136,11 +136,11 @@ func platformKey() string { return runtime.GOOS + "/" + runtime.GOARCH }
 
 // checkCompat 返回该版本装不了的白话原因；能装时返回空串。
 func (m *Manager) checkCompat(v RegistryVersion, local bool) string {
-	if v.ProtocolVersion > ext.ProtocolVersion {
-		return fmt.Sprintf("需要插件协议 v%d，当前主程序只支持到 v%d，请先升级主程序", v.ProtocolVersion, ext.ProtocolVersion)
+	if v.ProtocolVersion > plugin.MaxProtocol {
+		return fmt.Sprintf("需要插件协议 v%d，当前主程序只支持到 v%d，请先升级主程序", v.ProtocolVersion, plugin.MaxProtocol)
 	}
-	if !hostSatisfies(m.hostVersion, v.MinHostVersion) {
-		return fmt.Sprintf("需要先把主程序升级到 %s 或更新版本（当前 %s）", v.MinHostVersion, m.hostVersion)
+	if host := plugin.HostVersion(); !plugin.HostSatisfies(host, v.MinHostVersion) {
+		return fmt.Sprintf("需要先把主程序升级到 %s 或更新版本（当前 %s）", strings.TrimPrefix(v.MinHostVersion, "v"), host)
 	}
 	if !local {
 		if dl, ok := v.Downloads[platformKey()]; !ok || dl.URL == "" {
@@ -226,4 +226,20 @@ func checkTrustedComment(comment string, idx RegistryIndex) error {
 		}
 	}
 	return nil
+}
+
+// compareVersions 比较两个插件版本号：都是语义化版本时按语义化规则（plugin.ParseVersion），
+// 只有一边是语义化版本时它更大，都不是时按字符串比较。
+func compareVersions(a, b string) int {
+	va, okA := plugin.ParseVersion(a)
+	vb, okB := plugin.ParseVersion(b)
+	switch {
+	case okA && okB:
+		return va.Compare(vb)
+	case okA:
+		return 1
+	case okB:
+		return -1
+	}
+	return strings.Compare(a, b)
 }

@@ -97,11 +97,3 @@ func (b *BrokerClient) Orders(ctx context.Context, since string) ([]BrokerOrder,
 	}
 	return res.Orders, nil
 }
-
-func unwrapRPC(err error) error {
-	var re *rpcError
-	if errors.As(err, &re) {
-		return fmt.Errorf("%s", re.Message)
-	}
-	return err
-}

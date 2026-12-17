@@ -58,4 +58,4 @@
 
 ## 交易插件接口
 
-只设计、不实现，见 `docs/plugin-protocol.md` §5。
+只设计、不实现，见 `docs/plugin-protocol.md` §8.2。

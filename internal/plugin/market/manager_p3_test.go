@@ -399,7 +399,9 @@ func TestVersionedInstallUpgradeRollback(t *testing.T) {
 	pub, signer := testMinisignKey(t)
 	mgr.officialURL = h.url("/registry.json")
 	mgr.officialKeys = []MinisignPublicKey{pub}
-	mgr.SetHostVersion("v1.5.0")
+	prevHost := plugin.HostVersion()
+	plugin.SetHostVersion("v1.5.0")
+	t.Cleanup(func() { plugin.SetHostVersion(prevHost) })
 	var failVersion string
 	var probed []string
 	mgr.probe = func(_ context.Context, rec store.InstalledPluginRecord) error {
@@ -674,21 +676,13 @@ func TestVersionDirNameAndPrune(t *testing.T) {
 	}
 }
 
-func TestSemverAndRegistryNormalization(t *testing.T) {
+func TestCompareVersionsAndRegistryNormalization(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
 		want int
 	}{{"1.10.0", "1.9.0", 1}, {"v1.0.0", "1.0.0", 0}, {"1.0.0-rc.1", "1.0.0", -1}, {"1.0.0-rc.2", "1.0.0-rc.10", -1}, {"1.0.0", "registry", 1}} {
 		if got := compareVersions(c.a, c.b); got != c.want {
 			t.Fatalf("compareVersions(%s,%s) = %d", c.a, c.b, got)
-		}
-	}
-	for _, c := range []struct {
-		host, min string
-		want      bool
-	}{{"dev", "9.0.0", true}, {"main-abc1234", "9.0.0", true}, {"v1.2.0", "1.3.0", false}, {"v1.3.0", "1.3.0", true}, {"1.0.0", "", true}, {"1.0.0", "bogus", false}} {
-		if got := hostSatisfies(c.host, c.min); got != c.want {
-			t.Fatalf("hostSatisfies(%s,%s) = %v", c.host, c.min, got)
 		}
 	}
 	idx, err := parseRegistry([]byte(`{"schema":1,"plugins":[{"name":"a","kind":"strategy","version":"0.2.0","protocolVersion":1,"downloads":{"linux/arm64":{"url":"https://x/a.zip","sha256":"00"}}}]}`))

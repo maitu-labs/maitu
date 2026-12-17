@@ -89,6 +89,21 @@ func RecordSourceEmpty(rawURL string) {
 	sourceHealth.pending[host] = sourceHealth.pending[host].Merge(d)
 }
 
+// MergeSourceHealth 并入一段调用方已经算好的增量（如外部插件 health.check 上报的上游统计，主机名前缀 plugin:<插件名>/），
+// 和 RecordSourceHealth 一样进入本进程累计与待写库队列。LastAt 为零时取当前时间。
+func MergeSourceHealth(d SourceHealth) {
+	if d.Host == "" {
+		return
+	}
+	if d.LastAt.IsZero() {
+		d.LastAt = time.Now()
+	}
+	sourceHealth.Lock()
+	defer sourceHealth.Unlock()
+	sourceHealth.items[d.Host] = sourceHealth.items[d.Host].Merge(d)
+	sourceHealth.pending[d.Host] = sourceHealth.pending[d.Host].Merge(d)
+}
+
 func sortedHealth(m map[string]SourceHealth) []SourceHealth {
 	out := make([]SourceHealth, 0, len(m))
 	for _, item := range m {

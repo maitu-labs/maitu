@@ -11,6 +11,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	newsds "market-thermometer/internal/datasource/news"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/plugin"
 )
 
 // applyRuntimeNews 按当前 scheduleOn/newsMode 绑定新闻源。
@@ -72,6 +73,7 @@ func newsRuntimeKey(cfg *config.Config, scheduleOn bool, mode string) string {
 		fmt.Sprintf("%t", cfg.News.Proxy),
 		cfg.HTTPProxy,
 		fmt.Sprintf("%t", scheduleOn), mode,
+		strings.Join(activePluginsOfKind(plugin.KindNews, nil), ","), // 安装、卸载、启停外部新闻插件后热重载要重新绑定
 	}, "|")
 }
 
@@ -93,12 +95,32 @@ func (a *app) buildNewsSources(cfg *config.Config) []ds.NewsSource {
 		byName["tdx_unusual"] = job.NewTDXUnusualNewsSource(a.store, a.tdxMonitor)
 	}
 	selected := make([]ds.NewsSource, 0, len(cfg.News.Sources))
+	picked := map[string]bool{}
+	addPlugin := func(name string) bool {
+		if picked[name] || !isPluginActive(plugin.KindNews, name) {
+			return false
+		}
+		source, err := ds.BuildNews(name, ds.Env{Now: time.Now})
+		if err != nil {
+			return false
+		}
+		picked[name] = true
+		selected = append(selected, source)
+		return true
+	}
 	for _, name := range cfg.News.Sources {
 		if source, ok := byName[name]; ok {
-			selected = append(selected, source)
-		} else {
-			log.Printf("未知新闻源 %q，已跳过", name)
+			if !picked[name] {
+				picked[name] = true
+				selected = append(selected, source)
+			}
+		} else if !addPlugin(name) { // 外部新闻插件（news_source），内置同名源优先
+			log.Printf("未知或已停用的新闻源 %q，已跳过", name)
 		}
+	}
+	// 已安装并启用的外部新闻插件自动加入（设置页只列内置源；在插件页停用即可不再轮询）。
+	for _, name := range activePluginsOfKind(plugin.KindNews, nil) {
+		addPlugin(name)
 	}
 	return selected
 }
