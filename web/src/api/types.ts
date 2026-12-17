@@ -431,6 +431,8 @@ export type QDiff = { code: string; src: string; date: string; kind: string; loc
 export type CrossSource = {
   source: string; codes: number; compared: number; close: number; mult: number
   onlySource: number; onlyLocal: number; recent: number; errors?: string[]; skipped?: string
+  /** T2：参考源（专题数据插件附带的日线，只核对与补缺，不参与日常同步）。 */
+  reference?: boolean
 }
 export type QualityReport = {
   calendarLast: string

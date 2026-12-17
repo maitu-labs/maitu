@@ -249,7 +249,7 @@ export function QualityDetails({ job, onJob }: { job: JobStatus | null; onJob: (
                     <tbody>
                       {(cc.sources ?? []).map((s) => (
                         <tr key={s.source}>
-                          <td>{SOURCE_NAMES[s.source] ?? s.source}</td>
+                          <td>{SOURCE_NAMES[s.source] ?? s.source}{s.reference && <span className="tag tag-muted ml-1" title="插件附带的日线，只用来核对与补缺：补缺只插入本地缺的交易日，数值不一致只提示、不覆盖">参考源</span>}</td>
                           <td className="num mono">{s.codes}</td>
                           <td className="num mono">{s.compared.toLocaleString('zh-CN')}</td>
                           <td className={`num mono ${s.close ? 'bad-text' : ''}`}>{s.close}</td>
