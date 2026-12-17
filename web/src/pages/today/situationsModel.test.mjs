@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { filterSituations, situationDetail, situationsConclusion, situationsReady, situationTitle } from './situationsModel.ts'
+
+const base = { available: true, day: '2026-12-16', today: true, items: [{ code: '600001', name: '甲', kind: 'up', tags: [] }] }
+
+test('situationsReady only when available with rows', () => {
+  assert.equal(situationsReady(null), false)
+  assert.equal(situationsReady({ available: false, items: [] }), false)
+  assert.equal(situationsReady({ ...base, items: [] }), false)
+  assert.equal(situationsReady(base), true)
+})
+
+test('conclusion skips missing counts instead of writing 0', () => {
+  assert.equal(situationsConclusion({ ...base, summary: { limitUp: 56, limitBreak: 12, limitDown: 3, maxBoard: 5 } }), '涨停 56 · 炸板 12 · 跌停 3 · 最高 5 板')
+  // 跌停池未授权：不写“跌停 0”。
+  assert.equal(situationsConclusion({ ...base, summary: { limitUp: 8 } }), '涨停 8')
+  assert.equal(situationsConclusion({ ...base, today: false, summary: { limitUp: 8, maxBoard: 1 } }), '12-16 收盘：涨停 8')
+})
+
+test('detail and title are plain text with only given parts', () => {
+  const it = { code: '600001', name: '甲', kind: 'up', tags: [], boardText: '3天2板', sealAmount: 1.2e8, reason: '<b>机器人</b>' }
+  assert.equal(situationDetail(it), '3天2板 · 封单 1 亿 · <b>机器人</b>')
+  assert.equal(situationDetail({ code: '600002', name: '乙', kind: 'break', tags: [] }), '')
+  assert.equal(situationTitle({ ...it, anomaly: '订单', unusual: '快速拉升' }), '原因：<b>机器人</b>\n异动原因：订单\n盘中异动：快速拉升')
+})
+
+test('mine filter', () => {
+  const items = [{ code: '1', mine: true }, { code: '2' }]
+  assert.deepEqual(filterSituations(items, true).map((i) => i.code), ['1'])
+  assert.equal(filterSituations(items, false).length, 2)
+})
