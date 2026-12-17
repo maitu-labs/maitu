@@ -46,6 +46,11 @@
 - **全站副驾与四大场景**：独立 `#/research/ai` 对话工作台（研究 → AI 工作台）（会话持久化、工具轨迹折叠、安全无 HTML 注入渲染、导出与一键存研究笔记）+ 顶栏上下文抽屉 + 四大业务场景一键入口（看盘**AI 深度体检**、模拟盘/组合**AI 复盘医生**、回测**AI 过拟合挑刺**、调仓提案**规则+AI 排雷检查**）。
 - **标准 MCP Server（`mt mcp`）**：直接复用同一套 16 个只读工具，通过 stdio JSON-RPC 2.0 供 Claude Code、Antigravity、Cursor 等外部 AI 客户端接入。
 
+### 7. 可选插件：美股与同花顺金融数据
+- **外部插件与官方插件源**：插件是独立子进程，经 stdio JSON-RPC 2.0（协议 v1 / v2）只返回数据，不打开任何数据库文件。主程序内置[官方插件源](https://github.com/mistquay/market-thermometer-plugins)，索引带 minisign（Ed25519）签名、安装包逐个核对 SHA256；按版本目录安装，新版本先过健康检查才切换，可一键回滚，不会自动升级。默认不装任何插件，**没装时相关入口一个都不出现**。在「系统 → 插件」里安装。
+- **美股行情（`us-market`）**：美股看盘（报价、分时、5 分钟、日 K）、自选、中英文搜索，首页“隔夜美股”卡（美股收盘后到 A 股开盘前，看主要指数、中概股和纳指 ETF 的收盘涨跌）；K 线读盘与风险地图按美股规则（1 股起买、没有涨跌停、美元）。数据来自 Yahoo、腾讯、东财等免费公开接口，**不是交易所授权数据**，插件持续三方比对、发现变慢就降级。五因子评分在美股上单独回测没有达标（[报告](docs/ux-review/2026-12-18-us-readbar.md)），页面**只作描述，不出买入信号**；美股不进选股、云图和模拟盘。
+- **同花顺金融数据（`ths-finance`）**：要自己用同花顺账号申请 Key，填在插件设置里（不填时插件不发任何请求，同花顺模块整块隐藏）。填好后首页“今天哪些股票有情况”合并涨停、炸板、跌停与异动原因，看盘页显示个股近 30 天的异动原因；日线只作参考源做交叉核对与补缺，不覆盖主源。真 Key 下的权限、更新时间与限流还在核实中。
+
 ---
 
 ## 系统架构
@@ -60,7 +65,7 @@ flowchart TB
         AI["AI Agent & MCP Server<br/>(多轮 Tool Calling · 16 个只读工具)"]
         Engine["投研计算核心<br/>(温度计 / 选股 / CYQ / 四大回测 / 组合 / 核心风控)"]
         Jobs["调度与实时总线<br/>(LiveQuoteHub / NewsHub / AlertEngine / Sync)"]
-        PluginHost["插件宿主<br/>(内置 Go 源 + stdio JSON-RPC 2.0 外部插件池)"]
+        PluginHost["插件宿主<br/>(内置 Go 源 + stdio JSON-RPC 2.0 外部插件：美股、同花顺等)"]
     end
 
     subgraph Storage["三库冷热分层（零 CGO 模式分析库回退纯 Go SQLite）"]
@@ -199,15 +204,16 @@ pnpm --dir web build
 ## 文档索引
 
 - [架构与温度计模型设计](docs/design.md) — 估值层 ERP、四维择时模型与历史回测基线
-- [部署与运维指南](docs/deploy.md) — Docker Compose（推荐）、Caddy HTTPS 反代、备份与二进制 + systemd 备选方式
+- [部署与运维指南](docs/deploy.md) — Docker Compose（推荐）、Caddy HTTPS 反代、备份与二进制 + systemd 备选方式；第 9 节是插件的安装、升级、回滚、签名与排障
 - [A 股模拟盘口径说明](docs/sim.md) — 撮合规则、除权折算、成本与核心风控
 - [个股估值口径](docs/valuation.md) — 总市值、PE(TTM)、PB、股息率的免费数据来源、点时口径与实测误差
 - [A 股盘中行情引擎](docs/quote-engine.md) — 通达信主腾讯备、焦点 1.5 秒、分时与当前 K 服务端合成、逐笔增量、SSE 主题与节流、配置与实测
-- [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议与 Python 示例（见 `examples/plugins/`）
+- [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议 v1 / v2：握手、错误码、`health.check`、`market_source` 与 `dataset_source`；方法与字段以 [JSON Schema](docs/plugin-protocol/schema/README.md) 为准。官方插件、Go SDK 与插件模板在 [market-thermometer-plugins](https://github.com/mistquay/market-thermometer-plugins)
 - [外部数据导入格式](docs/import.md) — 自定义 CSV 日线与事件导入说明
 - [Polymarket 模块文档](docs/polymarket.md) — 盘口采集、公允定价、评估回放与套利监控
 - [交易时段实时链路实测](docs/realtime-probe.md) — 行情源耗时、批量上限、快照新鲜度与 SSE 推送延迟，行情引擎选源与定频的依据
 - [平台演进路线图](docs/roadmap.md) — 核心与插件边界、交易安全红线与各阶段演进记录
+- [产品体验评审](docs/ux-review/README.md) — 评审人设、评分维度、场景 S1–S25 与历次报告
 
 ---
 

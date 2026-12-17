@@ -9,16 +9,17 @@
 //                    不进本进程的环境变量；给了它就不再登录
 //   MT_SETUP_TOKEN   可选，空库实例首次初始化口令时使用（同样不落盘）
 //   UX_OUT_DIR       输出目录（默认系统临时目录下的 mt-ux-review-<时间>）
-//   UX_SCENARIOS     要跑的场景，逗号分隔（默认 S1–S19，UX_FRESH=1 时默认只跑 S7）
+//   UX_SCENARIOS     要跑的场景，逗号分隔（默认 S1–S25，UX_FRESH=1 时默认只跑 S7）
 //   UX_THEMES        dark,light（默认两套都跑）
 //   UX_VIEWPORT      1440x900（默认）
 //   UX_CODE          看盘场景用的证券代码（默认 600519）
 //   UX_FRESH         1 表示被评审实例是空库新部署（S7）
 //   UX_S7_MINUTES    S7 观察时长，默认 5
-//   UX_ALLOW_WRITE   1 时才执行会写入的步骤（一键修复、模拟盘调仓）；默认只读
+//   UX_ALLOW_WRITE   1 时才执行会写入的步骤（一键修复、模拟盘调仓、S23/S24 插件安装升级回滚，后者还要 MT_PASSWORD）；默认只读
 //   UX_HEADED        1 时显示浏览器窗口
 //   UX_TARGET_LABEL  被评审版本的说明（例如镜像标签 main-86fc8a3），写进报告开头；不要写地址
 //   UX_PERF_JSON     perf.mjs 输出的 perf.json 路径；S18 用它对照方案 10.4 的目标值
+//   UX_US_CODES      S20 美股看盘要看的代码，逗号分隔（默认 QQQ,SPX）
 import { createRequire } from 'node:module'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -78,6 +79,8 @@ class Session {
     this.code = CODE
     this.fresh = FRESH
     this.allowWrite = ALLOW_WRITE
+    // 插件安装、升级、回滚要再输一次管理员口令（S23、S24）；只在临时容器上用 MT_PASSWORD 登录时有值，用 MT_SESSION 时为空。
+    this.password = ALLOW_WRITE ? PASSWORD : ''
     this.s7Minutes = S7_MINUTES
     this.viewport = { width: VW, height: VH }
     this.perf = PERF
@@ -241,13 +244,14 @@ class Session {
     await this.settle(15000)
   }
 
-  async shot(name, { fullPage = false, locator } = {}) {
+  // keepScroll：保留当前滚动位置（先把某处滚进视口再截整屏时用）。
+  async shot(name, { fullPage = false, locator, keepScroll = false } = {}) {
     this.seq += 1
     const file = `${this.scenario.id}-${this.theme}-${String(this.seq).padStart(2, '0')}-${name}.png`
     const path = join(OUT, file)
     if (locator) await locator.screenshot({ path }).catch(async () => this.page.screenshot({ path }))
     else {
-      if (!fullPage) await this.page.evaluate(() => window.scrollTo(0, 0))
+      if (!fullPage && !keepScroll) await this.page.evaluate(() => window.scrollTo(0, 0))
       await this.page.screenshot({ path, fullPage })
     }
     this.shots.push(file)

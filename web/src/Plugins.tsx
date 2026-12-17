@@ -401,7 +401,7 @@ export default function Plugins() {
                         </div>
 
                         {p.installed ? (
-                          <span className={`tag shrink-0 ${p.enabled ? 'tag-ok' : 'tag-muted'}`}>
+                          <span className={`tag shrink-0 ${!p.enabled ? 'tag-muted' : p.setup ? 'tag-warn' : 'tag-ok'}`}>
                             {p.enabled ? p.state || '已启用' : '已停用'}
                           </span>
                         ) : (
@@ -441,6 +441,14 @@ export default function Plugins() {
                           }`}
                         >
                           {tRes.error ? `连接异常：${tRes.error}` : tRes.text}
+                        </div>
+                      )}
+                      {p.installed && p.enabled && p.setup && (
+                        <div className="flex items-start justify-between gap-2 rounded-lg border border-[var(--warn)]/30 bg-[var(--warn)]/10 px-3 py-1.5 text-xs text-[var(--ink)]" data-ux-block="plugin-setup">
+                          <span className="min-w-0">{p.setup.replace(/[。.]\s*$/, '')}。没填好之前，这个插件提供的模块都不显示。</span>
+                          {p.editable && (p.config ?? []).length > 0 && (
+                            <button type="button" className="btn btn-ghost h-6 shrink-0 px-2 text-xs" onClick={() => setConfigModal(p)}>去填写</button>
+                          )}
                         </div>
                       )}
                       {p.lastError && (
@@ -858,13 +866,23 @@ function PluginConfigModal({ plugin: p, onClose, onSaved }: { plugin: PluginInfo
               {f.label}
               {f.required && <span className="bad-text"> *</span>}
             </span>
-            <input
-              type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
-              autoComplete="off"
-              value={values[f.key] ?? ''}
-              placeholder={f.secret && p.values?.[f.key] ? `已设置（${p.values[f.key]}），留空保持不变` : ''}
-              onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
-            />
+            {f.type === 'bool' ? (
+              // 开关项：留空表示用插件默认值（写在说明里），否则存 true / false。
+              <select value={values[f.key] ?? ''} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}>
+                <option value="">默认（见下方说明）</option>
+                <option value="true">开启</option>
+                <option value="false">关闭</option>
+                {!['', 'true', 'false'].includes(values[f.key] ?? '') && <option value={values[f.key]}>{values[f.key]}</option>}
+              </select>
+            ) : (
+              <input
+                type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
+                autoComplete="off"
+                value={values[f.key] ?? ''}
+                placeholder={f.secret && p.values?.[f.key] ? `已设置（${p.values[f.key]}），留空保持不变` : ''}
+                onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+              />
+            )}
             {f.help && <small className="muted">{f.help}</small>}
           </label>
         ))}

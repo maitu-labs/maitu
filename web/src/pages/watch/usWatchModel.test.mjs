@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus } from './usWatchModel.ts'
+import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usSourceLabel } from './usWatchModel.ts'
 
 test('分钟 K 悬停：北京时间为主，附美东时间；夏令时按时区库换算，不写死时差', () => {
   // 冬令时：北京 12-18 22:31 = 美东 12-18 09:31
@@ -53,4 +53,12 @@ test('报价状态：盘中写北京与美东时间，收盘后写已收盘与�
   assert.deepEqual(usQuoteStatus({ ts: Date.UTC(2026, 11, 18, 14, 31), session: 'regular' }), { tone: 'live', text: '盘中 · 北京 22:31 · 美东 09:31' })
   assert.deepEqual(usQuoteStatus({ ts: Date.UTC(2026, 11, 17, 20, 59), session: 'closed', date: '2026-12-17' }), { tone: 'idle', text: '已收盘 · 美东 12-17' })
   assert.deepEqual(usQuoteStatus(null), { tone: 'idle', text: '' })
+})
+
+test('报价来源写中文或品牌名，认不出的原样显示', () => {
+  assert.equal(usSourceLabel('yahoo'), 'Yahoo')
+  assert.equal(usSourceLabel('tencent'), '腾讯')
+  assert.equal(usSourceLabel('EastMoney'), '东财')
+  assert.equal(usSourceLabel('polygon'), 'polygon')
+  assert.equal(usSourceLabel(undefined), '')
 })

@@ -1,4 +1,4 @@
-// 产品体验评审：场景 S1–S10（v3 V0）与 S11–S19（v4 P0）的操作脚本。
+// 产品体验评审：场景 S1–S10（v3 V0）、S11–S19（v4 P0）与 S20–S25（Z1：插件、美股、同花顺）的操作脚本。
 // 每个场景只通过 h（run.mjs 里的 Session）操作页面：goto / click / shot / check / firstScreen / note / find。
 // 定位优先用 data-ux-block 标记（新界面约定，见 docs/ux-review/README.md 第 6 节），其次按现有界面的文字兜底，
 // 因此同一份脚本既能评审当前 main，也能评审 V7/V8 之后的新界面。
@@ -23,6 +23,16 @@ const PALETTE_QUERIES = [
   { q: '回测这只', expect: /回测/, want: '动作，回测当前个股' },
   { q: '问 AI 这只为什么跌', expect: /问\s*AI|AI/, want: '问 AI，带当前页面上下文打开抽屉' },
 ]
+// 插件、美股、同花顺场景（Z1）用到的定位与常量
+const US_HASH = (code) => `#/watch?kind=us&code=${encodeURIComponent(code)}`
+const US_TAB = ['.wtabs a:has(.tag-us)', 'a[title*="美股看盘"]']
+const OVERNIGHT = ['[data-ux-block="overnight-us"]', 'section[aria-label="隔夜美股"]']
+const SITUATIONS = ['[data-ux-block="situations"]', 'section[aria-label="今天哪些股票有情况"]']
+const PLUGIN_MARKET = ['[data-ux-block="plugin-market"]']
+const PALETTE_INPUT = ['dialog[aria-label="投研命令面板"] [role=combobox]', '[role=dialog] [role=combobox]', 'dialog[open] input']
+// 读盘区块里“只作描述”的说法（U3：美股五因子未通过回测），以及不该出现的买入字样。
+const DESCRIBE_ONLY = /仅作描述|未通过回测|尚未经回测验证/
+const BUY_WORDS = /可买|买入信号/
 
 export const SCENARIOS = [
   {
@@ -674,7 +684,345 @@ export const SCENARIOS = [
       h.clue('H', `${hits}/${PALETTE_QUERIES.length} 项 1 次搜索命中`)
     },
   },
+  // ---- Z1：插件、美股、同花顺 ----
+  {
+    id: 'S20',
+    dims: ['A', 'B', 'C', 'E'],
+    title: '美股看盘：一只 ETF 和一个指数的报价、K 线与读盘',
+    phase: 'any',
+    pass: '看盘页签 1 次点击进美股；报价旁写明数据来源性质（非交易所授权）；读盘区块写明“评分未通过回测，仅作描述”，不出现“可买”；指数不给风险地图',
+    async run(h) {
+      const status = await h.apiJSON('/api/us/status')
+      if (status?.installed !== true) {
+        h.markStatus('not-live', '美股插件没有安装（/api/us/status installed=false），美股看盘场景不适用，见 S22')
+        return
+      }
+      await h.goto(`#/watch?code=${h.code}`)
+      const tab = await h.find(US_TAB, { timeout: 4000 })
+      if (tab) await h.click(tab, '点看盘页签上的“美股”')
+      else h.note('看盘页签上没有“美股”入口')
+      const codes = (process.env.UX_US_CODES || 'QQQ,SPX').split(',').map((s) => s.trim()).filter(Boolean)
+      for (const [i, code] of codes.entries()) {
+        await h.goto(US_HASH(code))
+        const root = await h.find(['[data-ux-block="us-watch"]'], { timeout: 8000 })
+        if (!root) { h.note(`${code}：没有打开美股看盘页`); await h.shot(`us-${code}-missing`); continue }
+        await h.waitLoaded(root, 20000)
+        await h.shot(`us-${code}`)
+        const quote = await h.blockText('us-quote')
+        h.note(`${code} 报价头：「${(quote ?? '未标记').slice(0, 120)}」`)
+        h.note(`${code}：数据来源角标${(await h.textVisible(/非交易所授权/)) ? '可见' : '首屏不可见'}`)
+        const readbar = await h.find(['[data-ux-block="us-readbar"]'], { timeout: 4000 })
+        if (readbar) {
+          await h.waitLoaded(readbar, 20000)
+          await readbar.scrollIntoViewIfNeeded().catch(() => {})
+          await h.page.waitForTimeout(800)
+          await h.shot(`us-${code}-readbar`, { locator: readbar })
+          const text = (await readbar.innerText().catch(() => '')).replace(/\s+/g, ' ')
+          h.note(`${code} 读盘：${DESCRIBE_ONLY.test(text) ? '写明“仅作描述”' : '没有写“仅作描述”'}；${BUY_WORDS.test(text) ? `出现买入字样「${text.match(BUY_WORDS)[0]}」` : '没有“可买”'}`)
+          h.note(`${code} 读盘摘要：${text.slice(0, 160)}`)
+          // 读盘区块内部可滚动：把“仅作描述”那一处（五因子、风险地图）滚进视口再截一张整屏。
+          const flag = readbar.getByText(DESCRIBE_ONLY).first()
+          if (await flag.count()) {
+            h.note(`${code}：“仅作描述”${(await flag.isVisible().catch(() => false)) && (await flag.boundingBox().then((b) => b && b.y + b.height <= h.viewport.height).catch(() => false)) ? '不滚动可见' : '要在读盘区块里往下滚才看到'}`)
+            await flag.scrollIntoViewIfNeeded().catch(() => {})
+            await h.page.waitForTimeout(600)
+            await h.shot(`us-${code}-score`, { keepScroll: true })
+          }
+          // 风险地图卡：股票与 ETF 按美股规则给（1 股起买、没有涨跌停、美元），指数不给。
+          const risk = readbar.locator('[data-ux-block="risk-map"]').first()
+          if (await risk.count()) {
+            await risk.scrollIntoViewIfNeeded().catch(() => {})
+            await h.page.waitForTimeout(600)
+            const riskText = (await risk.innerText().catch(() => '')).replace(/\s+/g, ' ')
+            h.note(`${code} 风险地图：有；${/1 股|美元/.test(riskText) ? '写了美股规则（1 股 / 美元）' : '没看到美股规则字样'}；${/100 股|一手|涨停价/.test(riskText) ? '出现 A 股字样' : '没有 A 股字样'}；${BUY_WORDS.test(riskText) ? '有买入字样' : '没有“可买”'}`)
+            await h.shot(`us-${code}-risk`, { keepScroll: true })
+          } else h.note(`${code} 风险地图：没有${/指数/.test(text) ? '（读盘里写了指数不能直接买卖）' : ''}`)
+          await h.check(`${code} 读盘区块`, readbar)
+        } else h.note(`${code}：没有读盘区块`)
+        if (i === 0) {
+          const daily = await h.find(['[data-ux-block="chart-tools"] [role=tab]:has-text("日 K")', '[data-ux-block="chart-tools"] button:has-text("日 K")'], { timeout: 3000 })
+          if (daily) {
+            await h.click(daily, `${code} 切到日 K`)
+            await h.page.waitForTimeout(1500)
+            await h.shot(`us-${code}-daily`)
+          }
+        }
+        await h.check(`${code} 美股看盘页`)
+      }
+    },
+  },
+  {
+    id: 'S21',
+    dims: ['A', 'B', 'C', 'D'],
+    title: '开盘前看隔夜美股：主要指数、中概股和纳指 ETF 怎么收的',
+    phase: 'pre',
+    pass: '首页不滚动看到“隔夜美股”卡，写明美东收盘日与数据性质；点任一项 1 次到美股看盘页',
+    async run(h) {
+      const status = await h.apiJSON('/api/us/status')
+      if (status?.installed !== true) {
+        h.markStatus('not-live', '美股插件没有安装，隔夜美股卡不显示是预期行为，见 S22')
+        return
+      }
+      const overnight = await h.apiJSON('/api/us/overnight')
+      await h.goto('#/today')
+      const card = await h.find(OVERNIGHT, { timeout: 8000 })
+      if (!card) {
+        await h.shot('today')
+        if (overnight?.show === false) h.markStatus('not-observed', '不在隔夜美股卡的显示时段（美股收盘后到 A 股 09:30 开盘前），需在北京时间早上复跑')
+        else h.note(`接口 show=${overnight?.show}，但首页没有“隔夜美股”卡`)
+        return
+      }
+      const box = await card.boundingBox()
+      h.note(`隔夜美股卡顶部在首屏 y=${Math.round(box?.y ?? -1)}（视口高 ${h.viewport.height}）${box && box.y + 24 <= h.viewport.height ? '，不滚动可见' : '，要滚动才看到'}`)
+      await h.shot('first-screen')
+      await h.shot('overnight', { locator: card })
+      const text = (await card.innerText().catch(() => '')).replace(/\s+/g, ' ')
+      h.note(`卡片文字：${text.slice(0, 200)}`)
+      h.note(`美东收盘日${/美东\s*\d{2}-\d{2}\s*收盘/.test(text) ? '已写明' : '没写'}；数据性质${/非交易所授权/.test(text) ? '已写明' : '没写'}`)
+      await h.check('隔夜美股卡', card)
+      const item = card.locator('a[href*="kind=us"]').nth(1)
+      if (await item.count()) {
+        const label = (await item.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+        await h.click(item, `点隔夜美股卡里的「${label}」`)
+        const root = await h.find(['[data-ux-block="us-watch"]'], { timeout: 8000 })
+        h.note(`点击后${root ? '进入美股看盘页' : '没有进入美股看盘页'}（${h.clicks} 次点击）`)
+        await h.shot('target')
+      }
+    },
+  },
+  {
+    id: 'S22',
+    dims: ['B', 'H'],
+    title: '没装插件时，美股和同花顺的入口完全不出现（装上后才出现）',
+    phase: 'any',
+    pass: '没装美股插件时看盘页签、看盘搜索、⌘K、首页、设置里都没有美股；同花顺没装或没填 Key 时首页仍是“盘中异动”，数据健康页没有同花顺一行；装上美股插件后同一组入口出现',
+    async run(h) {
+      const plugins = await h.apiJSON('/api/plugins')
+      const item = (name) => (plugins?.items ?? []).find((p) => p.name === name)
+      const us = item('us-market')
+      const ths = item('ths-finance')
+      const usOn = (await h.apiJSON('/api/us/status'))?.installed === true
+      h.note(`当前状态：美股插件${us?.installed ? `已装 v${us.version}${us.enabled ? '' : '（已停用）'}` : '没装'}（/api/us/status installed=${usOn}）；同花顺插件${ths?.installed ? `已装 v${ths.version}` : '没装'}`)
+      const expect = (label, seen, want) => h.note(`${label}：${seen ? '出现' : '没有'}${seen === want ? '（符合预期）' : '（不符合预期）'}`)
+      // 1. 看盘页签与看盘搜索
+      await h.goto(`#/watch?code=${h.code}`)
+      expect('看盘页签“美股”', !!(await h.find(US_TAB, { timeout: 2500 })), usOn)
+      const search = await h.find(['.wtabs input', 'input[aria-label*="搜索"]'], { timeout: 2000 })
+      if (search) {
+        await search.fill('AAPL')
+        await h.page.waitForTimeout(1800)
+        expect('看盘搜索“AAPL”的美股结果', await h.page.locator('.wtabs-hits .tag-us, [role=listbox] .tag-us').first().isVisible().catch(() => false), usOn)
+        await h.shot('watch-search')
+        await search.fill('')
+      }
+      // 2. ⌘K
+      await h.page.keyboard.press('Control+k')
+      let input = await h.find(PALETTE_INPUT, { timeout: 4000 })
+      if (!input) { await h.page.keyboard.press('Control+k'); input = await h.find(PALETTE_INPUT, { timeout: 4000 }) }
+      if (input) {
+        await input.fill('苹果')
+        await h.page.waitForTimeout(2000)
+        const options = (await h.page.locator('[role=dialog] [role=option], dialog[open] [role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' '))
+        expect('⌘K 搜“苹果”的美股结果', options.some((o) => /美股|AAPL/.test(o)), usOn)
+        await h.shot('palette')
+        await h.page.keyboard.press('Escape')
+      } else h.note('Ctrl+K 没有打开命令面板')
+      // 3. 美股深链：没装时不能是空页、0 或静默跳走
+      const landed = await h.goto('#/watch?kind=us&code=AAPL')
+      const usRoot = await h.find(['[data-ux-block="us-watch"]'], { timeout: 6000 })
+      const main = (await h.page.locator('main').innerText().catch(() => '')).replace(/\s+/g, ' ')
+      h.note(`美股深链 #/watch?kind=us&code=AAPL：落在 ${landed}，${usRoot ? '打开了美股看盘页' : `没有美股看盘页；页面写的是：${main.slice(0, 120)}`}`)
+      await h.shot('us-deeplink')
+      await h.check('美股深链落地页')
+      // 4. 首页：隔夜美股卡（只在早上显示，这里只核对“没装时不出现”）、同花顺卡与盘中异动
+      await h.goto('#/today')
+      await h.scrollThrough()
+      const overnight = !!(await h.find(OVERNIGHT, { timeout: 1500 }))
+      if (!usOn) expect('首页“隔夜美股”卡', overnight, false)
+      else h.note(`首页“隔夜美股”卡：${overnight ? '出现' : '没有（不在显示时段时正常）'}`)
+      const situations = await h.apiJSON('/api/home/situations')
+      const sitSeen = !!(await h.find(SITUATIONS, { timeout: 1500 }))
+      h.note(`首页“今天哪些股票有情况”（同花顺）：${sitSeen ? '出现' : '没有'}；接口 available=${situations?.available ?? '—'}`)
+      h.note(`首页“盘中异动”：${(await h.find(UNUSUAL, { timeout: 1500 })) ? '出现' : '没有'}`)
+      await h.shot('today', { fullPage: true })
+      // 5. 设置“通用”页签：美股配色与美股账户规模
+      await h.goto('#/system/settings?tab=general')
+      await h.scrollThrough()
+      const settingsText = (await h.page.locator('main').innerText().catch(() => ''))
+      // 只认美股插件带来的两项设置；资讯分类“海外：美股、港股、海外央行”不算美股入口。
+      expect('设置里的“美股也用红涨绿跌”/“美股账户规模”', /美股也用红涨绿跌|美股账户规模/.test(settingsText), usOn)
+      await h.shot('settings', { fullPage: true })
+      // 6. 数据健康：同花顺一行只在已配置时出现
+      await h.goto('#/system/data')
+      await h.scrollThrough()
+      const dataText = (await h.page.locator('main').innerText().catch(() => ''))
+      h.note(`数据健康页：${/同花顺/.test(dataText) ? '有“同花顺”字样' : '没有“同花顺”'}；${/美股/.test(dataText) ? '有“美股”字样' : '没有“美股”'}；接口里同花顺一行${await pluginHealthRow(h, 'ths-finance')}、美股一行${await pluginHealthRow(h, 'us-market')}`)
+      await h.shot('data-health', { fullPage: true })
+      await h.check('数据健康页')
+    },
+  },
+  {
+    id: 'S23',
+    dims: ['A', 'B', 'C', 'D'],
+    title: '在插件页安装美股插件旧版本、升级、再回滚（临时容器）',
+    phase: 'any',
+    write: true,
+    pass: '检查更新后能看到官方源与签名状态；安装、升级、回滚各一次对话框完成，卡片上看得到当前版本和“回滚到 vX”；失败时说清原因',
+    async run(h) {
+      if (!h.allowWrite || !h.password) {
+        h.markStatus('not-observed', '写入步骤（安装、升级、回滚）只在临时容器上用 UX_ALLOW_WRITE=1 和 MT_PASSWORD 运行')
+        return
+      }
+      const label = '美股行情'
+      await h.goto('#/system/plugins')
+      const refresh = await h.find(['button:has-text("检查更新")'], { timeout: 4000 })
+      if (refresh) await h.click(refresh, '点“检查更新”')
+      await h.page.waitForTimeout(2000)
+      await h.shot('catalog')
+      const card = () => h.page.locator('[data-ux-block="plugin-market"] .panel').filter({ hasText: label }).first()
+      const cardText = async () => (await card().innerText().catch(() => '')).replace(/\s+/g, ' ')
+      h.note(`卡片：${(await cardText()).slice(0, 160)}`)
+      // 已装（例如上一轮主题留下的）先卸载，顺便覆盖卸载流程。
+      const uninstall = card().locator(`button[aria-label="卸载插件「${label}」"]`)
+      if (await uninstall.count()) {
+        await h.click(uninstall, '点“卸载”')
+        const ok = await h.find(['[role=dialog] button:has-text("确认卸载")', 'dialog[open] button:has-text("确认卸载")'], { timeout: 3000 })
+        if (ok) { await h.shot('uninstall-confirm'); await h.click(ok, '确认卸载') }
+        await h.page.waitForTimeout(2000)
+        await h.shot('uninstalled')
+        h.note(`卸载后卡片：${(await cardText()).slice(0, 120)}`)
+      }
+      const submit = async (action, pick) => {
+        const dialog = h.page.locator('dialog[open]').filter({ has: h.page.locator('#plugin-install-title') })
+        if (!(await dialog.count())) return h.note(`${action}：没有弹出对话框`)
+        if (pick) await dialog.locator('select').selectOption(pick).catch(() => h.note(`${action}：版本 ${pick} 选不了`))
+        await dialog.locator('input[type=password]').fill(h.password)
+        await h.shot(`${action}-dialog`)
+        const t0 = Date.now()
+        await dialog.locator('button[type=submit]').click()
+        h.clicks += 1
+        await h.page.waitForFunction(() => !document.querySelector('dialog[open] #plugin-install-title'), null, { timeout: 120000 }).catch(() => {})
+        await h.settle()
+        h.note(`${action}：用时 ${Math.round((Date.now() - t0) / 100) / 10} 秒；对话框${(await dialog.count()) ? `还在（${((await dialog.innerText().catch(() => '')).replace(/\s+/g, ' ')).slice(0, 120)}）` : '已关闭'}`)
+        await h.shot(`${action}-done`)
+        h.note(`${action}后卡片：${(await cardText()).slice(0, 200)}`)
+      }
+      const installBtn = card().locator('button:has-text("安装 v")')
+      if (!(await installBtn.count())) return h.note('卡片上没有“安装”按钮')
+      await h.click(installBtn, '点“安装”')
+      await submit('安装旧版本', '0.1.0')
+      const upgrade = card().locator('button:has-text("升级 v")')
+      if (await upgrade.count()) { await h.click(upgrade, '点“升级”'); await submit('升级') } else h.note('没有“升级”按钮')
+      const rollback = card().locator('button:has-text("回滚到 v")')
+      if (await rollback.count()) { await h.click(rollback, '点“回滚到 v…”'); await submit('回滚') } else h.note('没有“回滚”按钮')
+      const status = await h.apiJSON('/api/plugins')
+      const p = (status?.items ?? []).find((x) => x.name === 'us-market')
+      h.note(`接口核对：installed=${p?.installed} version=${p?.version} previousVersion=${p?.previousVersion ?? '—'} state=${p?.state ?? '—'}`)
+      await h.check('插件页')
+    },
+  },
+  {
+    id: 'S24',
+    dims: ['A', 'B', 'C'],
+    title: '同花顺插件已装、还没填 Key：哪里提示、哪里不出现',
+    phase: 'any',
+    write: true,
+    pass: '插件卡片写清“填写 Key 后启用”及去哪里填；首页、看盘、数据健康不出现同花顺的空块或 0；没有原始错误串',
+    async run(h) {
+      const label = '同花顺金融数据'
+      let p = ((await h.apiJSON('/api/plugins'))?.items ?? []).find((x) => x.name === 'ths-finance')
+      await h.goto('#/system/plugins')
+      const card = () => h.page.locator('[data-ux-block="plugin-market"] .panel').filter({ hasText: label }).first()
+      if (!p?.installed) {
+        if (!h.allowWrite || !h.password) {
+          h.markStatus('not-observed', '同花顺插件没有安装；安装步骤只在临时容器上用 UX_ALLOW_WRITE=1 运行')
+          return
+        }
+        const btn = card().locator('button:has-text("安装 v")')
+        if (!(await btn.count())) return h.note('同花顺卡片上没有“安装”按钮（先点“检查更新”）')
+        await h.click(btn, '点“安装”')
+        const dialog = h.page.locator('dialog[open]').filter({ has: h.page.locator('#plugin-install-title') })
+        await dialog.locator('input[type=password]').fill(h.password)
+        await dialog.locator('button[type=submit]').click()
+        h.clicks += 1
+        await h.page.waitForFunction(() => !document.querySelector('dialog[open] #plugin-install-title'), null, { timeout: 120000 }).catch(() => {})
+        await h.settle()
+        const left = await dialog.count()
+        h.note(`安装（不填 Key）：${left ? `没有成功：${((await dialog.innerText().catch(() => '')).replace(/\s+/g, ' ')).slice(0, 160)}` : '对话框已关闭'}`)
+        if (left) { await h.shot('install-failed'); await h.page.keyboard.press('Escape') }
+        p = ((await h.apiJSON('/api/plugins'))?.items ?? []).find((x) => x.name === 'ths-finance')
+      }
+      await card().scrollIntoViewIfNeeded().catch(() => {})
+      await h.shot('card', { locator: card() })
+      h.note(`卡片：${((await card().innerText().catch(() => '')).replace(/\s+/g, ' ')).slice(0, 220)}`)
+      h.note(`接口：installed=${p?.installed} enabled=${p?.enabled} state=${p?.state ?? '—'} process=${JSON.stringify(p?.process ? { notConfigured: p.process.notConfigured, health: p.process.health?.status } : null)}`)
+      const cfg = card().locator('button:has-text("配置")')
+      if (await cfg.count()) {
+        await h.click(cfg, '点“配置”')
+        await h.shot('config')
+        const dlg = (await h.page.locator('[role=dialog], dialog[open]').last().innerText().catch(() => '')).replace(/\s+/g, ' ')
+        h.note(`配置对话框：${dlg.slice(0, 200)}`)
+        await h.page.keyboard.press('Escape')
+      }
+      await h.check('插件页（同花顺未配置）')
+      await h.goto('#/today')
+      await h.scrollThrough()
+      h.note(`首页：“今天哪些股票有情况”${(await h.find(SITUATIONS, { timeout: 1500 })) ? '出现' : '没有'}；“盘中异动”${(await h.find(UNUSUAL, { timeout: 1500 })) ? '出现' : '没有'}`)
+      await h.shot('today', { fullPage: true })
+      await h.check('首页（同花顺未配置）')
+      await h.goto(`#/watch?code=${h.code}`)
+      const watchText = (await h.page.locator('main').innerText().catch(() => ''))
+      h.note(`看盘页：${/同花顺/.test(watchText) ? '有“同花顺”字样' : '没有“同花顺”'}`)
+      await h.shot('watch')
+      await h.goto('#/system/data')
+      await h.scrollThrough()
+      const dataText = (await h.page.locator('main').innerText().catch(() => ''))
+      h.note(`数据健康页：${/同花顺/.test(dataText) ? '有“同花顺”字样' : '没有“同花顺”'}；接口里同花顺一行${await pluginHealthRow(h, 'ths-finance')}`)
+      await h.shot('data-health', { fullPage: true })
+      await h.check('数据健康页（同花顺未配置）')
+    },
+  },
+  {
+    id: 'S25',
+    dims: ['A', 'B', 'C', 'E'],
+    title: '同花顺首页卡：今天哪些股票有情况（装了同花顺插件并有数据时）',
+    phase: 'any',
+    pass: '首页不滚动或滚一屏内看到卡片；每只股票有名称和代码、涨停/炸板/跌停/异动标签与原因；底部写明“数据由同花顺金融数据 API 提供 · 数据时间”；点股票 1 次到看盘页',
+    async run(h) {
+      const sit = await h.apiJSON('/api/home/situations')
+      await h.goto('#/today')
+      const card = await h.find(SITUATIONS, { timeout: 8000, scroll: true })
+      if (!card) {
+        h.markStatus('not-observed', `首页没有“今天哪些股票有情况”卡片（接口 available=${sit?.available ?? '—'}）：同花顺插件没装、没填 Key 或还没同步成功`)
+        return
+      }
+      // 相对页面顶部的位置（find 时整页滚动过，boundingBox 是相对视口的）。
+      const top = await card.evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY)).catch(() => -1)
+      h.note(`卡片顶部在页面 y=${top}（视口高 ${h.viewport.height}）${top >= 0 && top + 24 <= h.viewport.height ? '，不滚动可见' : top >= 0 && top <= h.viewport.height * 2 ? '，往下滚一屏内' : ''}`)
+      await card.scrollIntoViewIfNeeded()
+      await h.shot('situations', { locator: card })
+      await h.shot('page', { keepScroll: true })
+      const text = (await card.innerText().catch(() => '')).replace(/\s+/g, ' ')
+      h.note(`卡片文字：${text.slice(0, 240)}`)
+      h.note(`署名：${/数据由同花顺金融数据 API 提供/.test(text) ? '有' : '没有'}；数据时间：${/数据时间/.test(text) ? '有' : '没有'}`)
+      await h.check('同花顺首页卡', card)
+      const link = card.locator(SEC_LINK).first()
+      if (await link.count()) {
+        await h.click(link, '点卡片里的第一只股票')
+        await h.shot('target')
+        const watchText = (await h.page.locator('main').innerText().catch(() => ''))
+        h.note(`落地页：${/同花顺/.test(watchText) ? '有同花顺异动原因或板块' : '没有同花顺字样'}`)
+      }
+    },
+  },
 ]
+
+// 数据健康接口里某个插件那一行（页面上正常的行折叠在“其余 N 项正常”里，看不到文字，所以按接口核对）。
+async function pluginHealthRow(h, name) {
+  const health = await h.apiJSON('/api/data/health')
+  const row = (health?.domains ?? []).find((d) => String(d.domain ?? '').endsWith(`/${name}`))
+  return row ? `有（${row.label}：${row.status}）` : '没有'
+}
 
 function escapeRe(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

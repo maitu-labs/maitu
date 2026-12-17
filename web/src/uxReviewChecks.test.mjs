@@ -187,9 +187,9 @@ test('runPageChecks 汇总一页，报告草稿不含实例地址', () => {
 // v4 P0：场景 S11–S19、维度 H / I 与方案 11.4 的自动检查。夹具取自主实例 main-86fc8a3 的真实文本。
 // ---------------------------------------------------------------------------
 
-test('场景清单：S1–S19 齐全，每个场景都标了适用维度，H、I 有场景覆盖', () => {
+test('场景清单：S1–S25 齐全，每个场景都标了适用维度，H、I 有场景覆盖', () => {
   const ids = SCENARIOS.map((s) => s.id)
-  assert.deepEqual(ids, Array.from({ length: 19 }, (_, i) => `S${i + 1}`))
+  assert.deepEqual(ids, Array.from({ length: 25 }, (_, i) => `S${i + 1}`))
   for (const s of SCENARIOS) {
     assert.ok(s.dims?.length, `${s.id} 没有适用维度`)
     assert.ok(s.dims.every((d) => 'ABCDEFGHI'.includes(d)), `${s.id} 维度非法`)

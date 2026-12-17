@@ -221,7 +221,8 @@ type guardState struct {
 	downStreak     int // 连续 -32003 次数
 }
 
-// resetProtocolState 在改配置时调用：清掉冷却状态与协商结果（进程会重启并重新握手，填了 Key 后能力可能变多），
+// resetProtocolState 在改配置时调用：清掉冷却状态、协商结果和最近一次健康检查（进程会重启并重新握手，
+// 填了 Key 后能力可能变多；旧的“not_configured”健康结果不能让插件页和数据健康页继续当成没配置），
 // 并记下要从状态文字里抹掉的密钥值。
 func (p *Process) resetProtocolState(cfg map[string]string) {
 	secrets := map[string]string{}
@@ -234,6 +235,7 @@ func (p *Process) resetProtocolState(cfg map[string]string) {
 	defer p.guardMu.Unlock()
 	p.guard = guardState{}
 	p.nego = negotiated{}
+	p.health.last = nil
 	p.secrets = secrets
 }
 

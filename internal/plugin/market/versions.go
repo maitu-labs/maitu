@@ -188,9 +188,15 @@ type healthResult struct {
 // 或返回任何 JSON-RPC 业务错误（v1 插件没有 health.check，第三方插件回的“方法不存在”错误码也不统一），都算通过；
 // 起不来、initialize 失败、超时、崩溃或自报 down 算不通过。P1 合入后可对声明 protocolVersion 2 的插件收紧。
 func probeHealth(ctx context.Context, spec ext.Spec, cfg map[string]string) error {
+	_, err := probeHealthReport(ctx, spec, cfg)
+	return err
+}
+
+// probeHealthReport 同 probeHealth，另外返回插件自报的状态（用于记住“需要先填设置”）。
+func probeHealthReport(ctx context.Context, spec ext.Spec, cfg map[string]string) (healthResult, error) {
 	p, err := ext.Load(spec)
 	if err != nil {
-		return err
+		return healthResult{}, err
 	}
 	defer p.Close()
 	p.SetConfig(cfg)
@@ -198,12 +204,15 @@ func probeHealth(ctx context.Context, spec ext.Spec, cfg map[string]string) erro
 	defer cancel()
 	var res healthResult
 	err = p.Call(cctx, "health.check", nil, &res)
-	if _, ok := ext.ErrorCode(err); ok && p.Status().Running {
+	if code, ok := ext.ErrorCode(err); ok && p.Status().Running {
 		// 业务错误不会结束进程；initialize 失败时宿主会先停掉进程，所以“仍在运行”说明握手已经成功。
-		return nil
+		if code == ext.CodeNotConfigured {
+			return healthResult{Status: "not_configured"}, nil
+		}
+		return healthResult{}, nil
 	}
 	if err != nil {
-		return err
+		return healthResult{}, err
 	}
 	switch strings.ToLower(strings.TrimSpace(res.Status)) {
 	case "down":
@@ -211,10 +220,60 @@ func probeHealth(ctx context.Context, spec ext.Spec, cfg map[string]string) erro
 		if msg == "" {
 			msg = "插件自报状态为 down"
 		}
-		return fmt.Errorf("插件自检不通过：%s", truncateRunes(msg, 200))
+		return res, fmt.Errorf("插件自检不通过：%s", truncateRunes(msg, 200))
 	default:
-		return nil
+		return res, nil
 	}
+}
+
+// defaultSetupHint 是插件报告“未配置”但没写说明时的提示。
+const defaultSetupHint = "插件还没有配置好：点“配置”填写必填项后启用"
+
+// notConfiguredHint：安装时健康检查报告 not_configured 时的说明（抹掉密钥配置值并截断），其余状态返回空串。
+func notConfiguredHint(res healthResult, fields []plugin.Field, cfg map[string]string) string {
+	if !strings.EqualFold(strings.TrimSpace(res.Status), "not_configured") {
+		return ""
+	}
+	msg := strings.TrimSpace(res.Message)
+	for _, f := range fields {
+		if v := cfg[f.Key]; f.Secret && v != "" {
+			msg = strings.ReplaceAll(msg, v, plugin.MaskPrefix)
+		}
+	}
+	if msg == "" {
+		return defaultSetupHint
+	}
+	return truncateRunes(msg, 200)
+}
+
+// setupHint 决定插件中心是否提示“填写设置后启用”：插件报告的未配置说明优先；其次是清单里的必填项还空着；
+// 进程还没跑过（没有健康检查结果）时用安装时记住的说明。推送渠道插件的必填项填在每个机器人上，不在插件记录里，不判。
+func setupHint(kind plugin.Kind, fields []plugin.Field, cfg map[string]string, st ext.Status, remembered string) string {
+	if kind == plugin.KindNotifier {
+		return ""
+	}
+	if st.NotConfigured != "" {
+		return st.NotConfigured
+	}
+	if h := st.Health; h != nil && strings.EqualFold(h.Status, "not_configured") {
+		if msg := strings.TrimSpace(h.Message); msg != "" {
+			return msg
+		}
+		return defaultSetupHint
+	}
+	var missing []string
+	for _, f := range fields {
+		if f.Required && strings.TrimSpace(cfg[f.Key]) == "" {
+			missing = append(missing, "「"+f.Label+"」")
+		}
+	}
+	if len(missing) > 0 {
+		return "点“配置”填写" + strings.Join(missing, "、") + "后启用"
+	}
+	if st.Health == nil {
+		return remembered
+	}
+	return ""
 }
 
 func truncateRunes(s string, n int) string {

@@ -22,6 +22,15 @@ export function usDisplayName(code: string, name?: string): string {
   return (name ?? '').trim() || DEFAULT_NAMES.get(code) || ''
 }
 
+// 插件报价的上游（us-market 的 source 字段）在页面上的写法；认不出的原样显示。
+const US_SOURCE_LABEL: Record<string, string> = { yahoo: 'Yahoo', tencent: '腾讯', eastmoney: '东财' }
+
+/** 报价来源的显示名：yahoo → Yahoo、tencent → 腾讯、eastmoney → 东财。 */
+export function usSourceLabel(source: string | undefined | null): string {
+  const s = (source ?? '').trim()
+  return US_SOURCE_LABEL[s.toLowerCase()] ?? s
+}
+
 /** 价格小数位：≥1 美元 2 位，<1 美元 4 位（与后端 market.USMeta.PriceDigits 一致）。 */
 export function usDigits(price: number): number {
   return price > 0 && price < 1 ? 4 : 2
