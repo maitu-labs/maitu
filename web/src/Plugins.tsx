@@ -205,7 +205,9 @@ export default function Plugins() {
       toast.success('已检查更新：插件源索引已同步并验签')
       load()
     } catch (e) {
+      // 部分插件源失败（例如官方源尚未发布）时，其余源已经更新，照样刷新列表。
       toast.error(e instanceof ApiError ? e.message : String(e))
+      load()
     } finally {
       setRefreshingSrc(false)
     }

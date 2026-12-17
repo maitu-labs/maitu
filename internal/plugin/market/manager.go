@@ -278,6 +278,16 @@ func (m *Manager) AddSource(ctx context.Context, name, rawURL, pubkey string) (s
 	if rawURL == m.officialURL {
 		return store.PluginSourceRecord{}, errors.New("官方插件源已内置，不用再添加")
 	}
+	// 同一地址再加一次会覆盖已有记录：不填公钥就绕过了已固定的公钥，填别的公钥就换掉了它。一律要求先移除。
+	srcs, err := m.store.ListPluginSources(ctx)
+	if err != nil {
+		return store.PluginSourceRecord{}, err
+	}
+	for _, s := range srcs {
+		if s.ID == sourceIDFor(rawURL) || s.URL == rawURL {
+			return store.PluginSourceRecord{}, errors.New("该插件源已经添加过；要更换公钥请先移除再添加")
+		}
+	}
 	pin := ""
 	if strings.TrimSpace(pubkey) != "" {
 		k, err := ParseMinisignPublicKey(pubkey)
@@ -302,9 +312,13 @@ func (m *Manager) AddLocalSource(ctx context.Context, name, dir string) (store.P
 	return m.addSource(ctx, name, path, "")
 }
 
-func (m *Manager) addSource(ctx context.Context, name, rawURL, pubkey string) (store.PluginSourceRecord, error) {
+func sourceIDFor(rawURL string) string {
 	h := sha256.Sum256([]byte(rawURL))
-	id := "src-" + hex.EncodeToString(h[:4])
+	return "src-" + hex.EncodeToString(h[:4])
+}
+
+func (m *Manager) addSource(ctx context.Context, name, rawURL, pubkey string) (store.PluginSourceRecord, error) {
+	id := sourceIDFor(rawURL)
 	rec := store.PluginSourceRecord{
 		ID:      id,
 		Name:    strings.TrimSpace(name),
@@ -792,8 +806,24 @@ func (m *Manager) Rollback(ctx context.Context, pluginID string) (InstallResult,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	res, err := m.rollback(ctx, pluginID)
+	res.Signature = m.installedSignature(ctx, pluginID)
 	m.setLastErr(pluginID, err)
 	return res, err
+}
+
+// installedSignature 返回已安装插件来源的签名状态（回滚审计用）。
+func (m *Manager) installedSignature(ctx context.Context, pluginID string) string {
+	rec, ok, err := m.store.GetInstalledPlugin(ctx, pluginID)
+	if err != nil || !ok {
+		return ""
+	}
+	srcs, _ := m.store.ListPluginSources(ctx)
+	for _, s := range srcs {
+		if s.ID == rec.SourceID {
+			return m.signatureState(s)
+		}
+	}
+	return SigLocal
 }
 
 func (m *Manager) rollback(ctx context.Context, pluginID string) (InstallResult, error) {

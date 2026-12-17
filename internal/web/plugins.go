@@ -156,11 +156,11 @@ func (s *Server) rollbackPlugin(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	res, err := s.opt.PluginManager.Rollback(ctx, id)
 	if err != nil {
-		s.audit(r.Context(), "plugin.rollback.failed", id, map[string]any{"from": res.Previous, "error": err.Error()})
+		s.audit(r.Context(), "plugin.rollback.failed", id, map[string]any{"from": res.Previous, "signature": res.Signature, "error": err.Error()})
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
-	s.audit(r.Context(), "plugin.rollback", id, map[string]any{"from": res.Previous, "to": res.Record.Version})
+	s.audit(r.Context(), "plugin.rollback", id, map[string]any{"from": res.Previous, "to": res.Record.Version, "signature": res.Signature})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": res.Record, "previous": res.Previous})
 }
 

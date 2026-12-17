@@ -183,15 +183,10 @@ type healthResult struct {
 	Message string `json:"message"`
 }
 
-// 插件协议错误码：方法不存在（v1 插件没有 health.check）与未配置（例如还没填 Key）。
-const (
-	rpcMethodNotFound = -32601
-	rpcNotConfigured  = -32001
-)
-
 // probeHealth 用一个不挂到任何注册表的临时进程启动插件并调用一次 health.check，结束后关掉它。
-// 判定：进程能启动并完成 initialize，且 health.check 返回 ok / degraded / not_configured，
-// 或返回“方法不存在”（v1 插件）、“未配置”错误码，视为通过；起不来、超时、崩溃或返回 down 视为不通过。
+// 判定：进程能启动并完成 initialize 即基本合格——health.check 返回 ok / degraded / not_configured，
+// 或返回任何 JSON-RPC 业务错误（v1 插件没有 health.check，第三方插件回的“方法不存在”错误码也不统一），都算通过；
+// 起不来、initialize 失败、超时、崩溃或自报 down 算不通过。P1 合入后可对声明 protocolVersion 2 的插件收紧。
 func probeHealth(ctx context.Context, spec ext.Spec, cfg map[string]string) error {
 	p, err := ext.Load(spec)
 	if err != nil {
@@ -203,11 +198,9 @@ func probeHealth(ctx context.Context, spec ext.Spec, cfg map[string]string) erro
 	defer cancel()
 	var res healthResult
 	err = p.Call(cctx, "health.check", nil, &res)
-	if code, ok := ext.ErrorCode(err); ok {
-		if code == rpcMethodNotFound || code == rpcNotConfigured {
-			return nil
-		}
-		return err
+	if _, ok := ext.ErrorCode(err); ok && p.Status().Running {
+		// 业务错误不会结束进程；initialize 失败时宿主会先停掉进程，所以“仍在运行”说明握手已经成功。
+		return nil
 	}
 	if err != nil {
 		return err

@@ -335,6 +335,12 @@ func TestThirdPartySourcePinnedKeyAndUnsignedConfirm(t *testing.T) {
 	if err != nil || !src.Signed || src.Serial != 3 || src.PubKey != signer.pubLine() || src.KeyID == "" {
 		t.Fatalf("pinned source: %+v %v", src, err)
 	}
+	// 同一地址再加一次（不填公钥或换公钥）不能覆盖已固定的公钥。
+	for _, pk := range []string{"", other.pubLine()} {
+		if _, err := mgr.AddSource(ctx, "重复", h.url("/registry.json"), pk); err == nil || !strings.Contains(err.Error(), "已经添加过") {
+			t.Fatalf("re-adding the same source with key %q: %v", pk, err)
+		}
+	}
 	// 刷新时保存的记录不带公钥，也不能冲掉已固定的公钥。
 	if err := st.SavePluginSource(ctx, store.PluginSourceRecord{ID: src.ID, Name: src.Name, URL: src.URL}); err != nil {
 		t.Fatal(err)
@@ -731,7 +737,11 @@ func TestHelperP3Plugin(t *testing.T) {
 			}
 			_ = json.Unmarshal(req.Params, &p)
 			mode = p.Config["health"]
-			resp["result"] = map[string]any{}
+			if mode == "initfail" {
+				resp["error"] = map[string]any{"code": -32000, "message": "初始化失败：缺少依赖"}
+			} else {
+				resp["result"] = map[string]any{}
+			}
 		case "health.check":
 			switch mode {
 			case "crash":
@@ -740,6 +750,8 @@ func TestHelperP3Plugin(t *testing.T) {
 				resp["error"] = map[string]any{"code": -32601, "message": "method not found"}
 			case "notconfigured":
 				resp["error"] = map[string]any{"code": -32001, "message": "未配置"}
+			case "internal":
+				resp["error"] = map[string]any{"code": -32603, "message": "插件内部错误"}
 			case "upstream":
 				resp["error"] = map[string]any{"code": -32003, "message": "上游不可用"}
 			default:
@@ -765,7 +777,8 @@ func TestProbeHealthRunsPluginProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := ext.Spec{Dir: dir, Command: []string{os.Args[0], "-test.run=^TestHelperP3Plugin$"}, Timeout: 10 * time.Second, Env: []string{"GO_P3_HELPER=1"}}
-	for mode, pass := range map[string]bool{"ok": true, "degraded": true, "not_configured": true, "missing": true, "notconfigured": true, "down": false, "upstream": false, "crash": false} {
+	// 任何业务错误码都说明进程已经起来并完成握手，算通过；initialize 失败、崩溃、自报 down 不通过。
+	for mode, pass := range map[string]bool{"ok": true, "degraded": true, "not_configured": true, "missing": true, "notconfigured": true, "upstream": true, "internal": true, "down": false, "crash": false, "initfail": false} {
 		err := probeHealth(t.Context(), spec, map[string]string{"health": mode})
 		if (err == nil) != pass {
 			t.Fatalf("mode %s: pass=%v err=%v", mode, pass, err)
