@@ -351,7 +351,7 @@ func (s *Server) securitySituations(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, off)
 		return
 	}
-	resp, err := s.loadStockSituations(r.Context(), code)
+	resp, err := s.loadStockSituations(r.Context(), code, true)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
@@ -359,7 +359,8 @@ func (s *Server) securitySituations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) loadStockSituations(ctx context.Context, code string) (stockSituationsResponse, error) {
+// loadStockSituations 读个股近 30 天的池子与异动原因；fetch 为 true 时（看盘页打开）在后台补取区间异动原因。
+func (s *Server) loadStockSituations(ctx context.Context, code string, fetch bool) (stockSituationsResponse, error) {
 	resp := stockSituationsResponse{Code: code, Pools: []stockSituationDay{}, Anomalies: []store.Anomaly{}}
 	from := s.now().In(ds.Shanghai).AddDate(0, 0, -30).Format(time.DateOnly)
 	provider := ""
@@ -385,7 +386,9 @@ func (s *Server) loadStockSituations(ctx context.Context, code string) (stockSit
 	}
 	if st, ok := s.datasets.DatasetAvailable(job.DatasetAnomaly); ok {
 		provider = firstNonEmpty(provider, st.Provider)
-		s.datasets.RequestStockHistory(code)
+		if fetch {
+			s.datasets.RequestStockHistory(code)
+		}
 		list, err := s.store.AnomaliesForStock(ctx, code, from, 30)
 		if err != nil {
 			return resp, err
@@ -410,4 +413,39 @@ func validCode6(code string) bool {
 		}
 	}
 	return true
+}
+
+// stockSituationTexts 把个股的池子与异动原因写成外部文本行（第三方文本，只进 facts.Pack.External，
+// 进模型前包不可信分隔块；不进事实文本与一句话摘要）。since 非空时只要这天及以后的；最多 max 行。
+func (s *Server) stockSituationTexts(ctx context.Context, code, since string, max int) []string {
+	res, err := s.loadStockSituations(ctx, code, false)
+	if err != nil || !res.Available {
+		return nil
+	}
+	var out []string
+	for i := len(res.Pools) - 1; i >= 0 && len(out) < max; i-- { // 池子按日期升序，倒着取最近的
+		p := res.Pools[i]
+		if p.Date < since || p.Reason == "" && p.BoardText == "" {
+			continue
+		}
+		line := p.Text + " " + p.Date
+		if p.BoardText != "" {
+			line += "（" + p.BoardText + "）"
+		}
+		if p.Reason != "" {
+			line += "：" + p.Reason
+		}
+		out = append(out, clipRunes(line, 120))
+	}
+	for _, a := range res.Anomalies { // 已按日期倒序
+		if len(out) >= max || a.Date < since {
+			break
+		}
+		line := "异动原因 " + a.Date
+		if a.Time != "" {
+			line += " " + shortClock(a.Time)
+		}
+		out = append(out, clipRunes(line+"："+a.Reason, 120))
+	}
+	return out
 }

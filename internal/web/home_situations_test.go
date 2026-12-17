@@ -171,3 +171,39 @@ func TestHomeSituationsMergedAndMineFirst(t *testing.T) {
 		t.Fatalf("卸载后隐藏：%s", raw)
 	}
 }
+
+// T2：涨停原因、异动原因只进外部文本（诊断事实包）与工具输出的不可信分隔块。
+func TestSituationsReachAIOnlyAsUntrusted(t *testing.T) {
+	srv, _, _ := newTestServerWithStore(t)
+	ctx := context.Background()
+	dsync := installFakeSituations(t, srv, &fakeSituationSource{})
+	dsync.Round(ctx)
+	lines := srv.stockSituationTexts(ctx, "600001", "2026-12-01", 6)
+	if len(lines) != 1 || !strings.Contains(lines[0], "涨停 2026-12-16（3天2板）：<b>机器人</b>") {
+		t.Fatalf("外部文本行：%q", lines)
+	}
+	p := stockDiagPackFrom(stockDiagInput{Code: "600001", Day: "2026-12-16", Row: &store.ScreenerRow{Date: "2026-12-16"}, Situations: lines})
+	found := false
+	for _, e := range p.External {
+		found = found || strings.Contains(e, "机器人")
+	}
+	for _, f := range p.Facts {
+		if strings.Contains(f.Text, "机器人") || strings.Contains(f.Label, "机器人") {
+			t.Fatalf("第三方文本不进事实：%+v", f)
+		}
+	}
+	if !found {
+		t.Fatalf("诊断外部文本里有涨停原因：%q", p.External)
+	}
+	out, err := aiToolBackend{s: srv}.StockNewsEvents(ctx, "600001", 30, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	if !strings.Contains(string(b), `"limitPools"`) || !strings.Contains(string(b), "UNTRUSTED") {
+		t.Fatalf("工具输出带涨停池且包不可信分隔块：%s", b)
+	}
+	if strings.Contains(strings.ReplaceAll(string(b), "<<<UNTRUSTED", ""), `"reason":"<b>`) {
+		t.Fatalf("原因不能裸露：%s", b)
+	}
+}

@@ -242,6 +242,7 @@ type stockTodayInput struct {
 	Flow         *stockFlow
 	FlowNote     string
 	Readbar      *stockReadbar // 已收盘日 K 的读盘；为 nil 时不写
+	Situations   []string      // T2：当天的涨跌停与异动原因（专题数据插件，第三方文本，只进外部文本）
 }
 
 // 事实标签（规则模板按标签查找）。
@@ -412,6 +413,7 @@ func (s *Server) gatherStockToday(ctx context.Context, code string) stockTodayIn
 	default:
 		in.Flow = &stockFlow{MainNet: flow.Flow.TodayMainNetIn, FiveDayMainNet: flow.Flow.FiveDayMainNetIn, AsOf: time.UnixMilli(flow.AsOf).In(ds.Shanghai).Format("2006-01-02 15:04")}
 	}
+	in.Situations = s.stockSituationTexts(ctx, code, now.AddDate(0, 0, -3).Format(time.DateOnly), 4)
 	return in
 }
 
@@ -496,6 +498,7 @@ func stockTodayPack(in stockTodayInput) *facts.Pack {
 		p.Note(in.FlowNote)
 	}
 	addReadbarFacts(p, rbPrefixToday, in.Readbar, false)
+	p.External = append(p.External, in.Situations...)
 	return p
 }
 
@@ -688,6 +691,7 @@ type stockDiagInput struct {
 	Notes         int
 	NotesOK       bool
 	Readbar       *stockReadbar // 已收盘日 K 的读盘
+	Situations    []string      // T2：近 30 天的涨跌停与异动原因（专题数据插件，第三方文本，只进外部文本）
 }
 
 var stockEventLabel = map[string]string{
@@ -813,6 +817,7 @@ func (s *Server) gatherStockDiag(ctx context.Context, code string) stockDiagInpu
 		// 资金流按“最近交易日”口径标日期（数据日），不用取数时刻：周末取到的仍是周五的资金流。
 		in.Flow = &stockFlow{MainNet: flow.Flow.TodayMainNetIn, FiveDayMainNet: flow.Flow.FiveDayMainNetIn, AsOf: in.Day}
 	}
+	in.Situations = s.stockSituationTexts(ctx, code, now.AddDate(0, 0, -30).Format(time.DateOnly), 6)
 	return in
 }
 
@@ -1010,6 +1015,7 @@ func stockDiagPackFrom(in stockDiagInput) *facts.Pack {
 			p.External = append(p.External, n.Kind+" "+n.Time+"："+n.Title)
 		}
 	}
+	p.External = append(p.External, in.Situations...) // T2：涨跌停与异动原因（第三方文本）
 	// 事件：事实文本只写我们自己的类型名与日期；原标题进外部文本。
 	evText := func(list []stockDiagEvent, max int) string {
 		sorted := append([]stockDiagEvent(nil), list...)
