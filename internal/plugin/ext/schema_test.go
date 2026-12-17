@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -161,5 +162,51 @@ func checkExamples(t *testing.T, file string, targets map[string]func() any) {
 		for _, ex := range examples {
 			decodeStrict(t, file+"#"+name, ex, mk())
 		}
+	}
+}
+
+// collectPatterns 递归取出 Schema 中全部 pattern。
+func collectPatterns(v any, out *[]string) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, child := range x {
+			if s, ok := child.(string); ok && k == "pattern" {
+				*out = append(*out, s)
+				continue
+			}
+			collectPatterns(child, out)
+		}
+	case []any:
+		for _, child := range x {
+			collectPatterns(child, out)
+		}
+	}
+}
+
+// Schema 的 pattern 要能被 Go（RE2）和 JSON Schema 常用的 ECMA-262 实现同时编译：不用 \uXXXX 这类只有 ECMA 认的写法。
+func TestSchemaPatternsCompileInGo(t *testing.T) {
+	entries, err := os.ReadDir(schemaDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patterns []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".json") {
+			collectPatterns(readSchema(t, e.Name()), &patterns)
+		}
+	}
+	if len(patterns) < 10 {
+		t.Fatalf("only %d patterns found", len(patterns))
+	}
+	for _, p := range patterns {
+		if _, err := regexp.Compile(p); err != nil {
+			t.Errorf("pattern %q 无法用 Go regexp 编译：%v", p, err)
+		}
+		if strings.Contains(p, `\u`) {
+			t.Errorf("pattern %q 使用了 \\u 转义，Go regexp 不支持，请改用 \\x", p)
+		}
+	}
+	if !slices.Contains(patterns, symbolRE.String()) {
+		t.Errorf("宿主代码校验 %q 与 Schema 不一致", symbolRE.String())
 	}
 }

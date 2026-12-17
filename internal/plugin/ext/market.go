@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	symbolRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.\-_^=]{0,31}$`)
+	symbolRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$`) // 与 market_source.schema.json 一致
 	currencyRE = regexp.MustCompile(`^[A-Z]{3}$`)
 	hhmmRE     = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 )
