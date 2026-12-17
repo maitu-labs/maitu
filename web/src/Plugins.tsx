@@ -29,7 +29,7 @@ import { pageHref } from './navigationModel'
 import { EmptyState, ErrorState } from './ui/StateViews'
 import { invalidateUSStatus } from './hooks/useUSMarket'
 import { HelpTip } from './ui/HelpTip'
-import { defaultVersion, needsUnsignedConfirm, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel'
+import { defaultVersion, needsUnsignedConfirm, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel'
 
 type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -367,6 +367,7 @@ export default function Plugins() {
                 const sig = signatureBadge(p.signature)
                 const otherVersions = (p.versions ?? []).filter((v) => v.compatible && v.version !== p.version).length > 0
                 const verActs = versionActions(p)
+                const stateTag = pluginStateTag(p)
 
                 return (
                   <article
@@ -402,8 +403,8 @@ export default function Plugins() {
                         </div>
 
                         {p.installed ? (
-                          <span className={`tag shrink-0 ${!p.enabled ? 'tag-muted' : p.setup ? 'tag-warn' : 'tag-ok'}`}>
-                            {p.enabled ? p.state || '已启用' : '已停用'}
+                          <span className={`tag shrink-0 ${stateTag.cls}`} title={stateTag.title}>
+                            {stateTag.text}
                           </span>
                         ) : (
                           <span className="tag tag-muted shrink-0">未安装</span>

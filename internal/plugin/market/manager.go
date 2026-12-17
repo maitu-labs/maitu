@@ -146,6 +146,9 @@ type Manager struct {
 	// setup：安装 / 升级时健康检查报告 not_configured 的说明（插件 ID → 说明，只在内存里）。
 	// 装好后插件按需懒启动，进程还没跑过时插件中心靠它提示“填写设置后启用”，而不是显示“已就绪”。
 	setup map[string]string
+	// checked：安装 / 升级 / 回滚时的健康检查通过过（插件 ID，只在内存里；改配置或卸载时清掉）。
+	// 进程还没跑过时，靠它区分“已就绪”和“未检查”。
+	checked map[string]bool
 }
 
 func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, proxyFn func() string) *Manager {
@@ -162,6 +165,7 @@ func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, pro
 		officialKeys: OfficialPublicKeys(),
 		lastErr:      map[string]string{},
 		setup:        map[string]string{},
+		checked:      map[string]bool{},
 	}
 	m.probe = func(ctx context.Context, rec store.InstalledPluginRecord) error {
 		spec, cfg := m.processSpec(rec)
@@ -202,6 +206,22 @@ func (m *Manager) setSetupHint(id, hint string) {
 	} else {
 		m.setup[id] = hint
 	}
+}
+
+func (m *Manager) setChecked(id string, ok bool) {
+	m.errMu.Lock()
+	defer m.errMu.Unlock()
+	if ok {
+		m.checked[id] = true
+	} else {
+		delete(m.checked, id)
+	}
+}
+
+func (m *Manager) isChecked(id string) bool {
+	m.errMu.Lock()
+	defer m.errMu.Unlock()
+	return m.checked[id]
 }
 
 func (m *Manager) getSetupHint(id string) string {
@@ -825,10 +845,11 @@ func (m *Manager) switchTo(ctx context.Context, rec, old store.InstalledPluginRe
 		}
 		return err
 	}
+	m.setChecked(rec.ID, m.probe != nil)
 	return nil
 }
 
-// Rollback 回滚到上一个版本（上一个版本变成新的回滚目标，再点一次即回到原版本）。同样先做健康检查再切换。
+// Rollback 回滚到上一个版本（上一个版本变成新的回滚目标）。同样先做健康检查再切换。
 func (m *Manager) Rollback(ctx context.Context, pluginID string) (InstallResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -961,6 +982,7 @@ func (m *Manager) Uninstall(ctx context.Context, pluginID string) error {
 	}
 	m.setLastErr(pluginID, nil)
 	m.setSetupHint(pluginID, "")
+	m.setChecked(pluginID, false)
 	if m.onReload != nil {
 		_ = m.onReload(ctx)
 	}
@@ -996,6 +1018,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, enabled boo
 		return err
 	}
 	m.setSetupHint(pluginID, "") // 改了配置：下次握手由插件重新报告是否已配置
+	m.setChecked(pluginID, false)
 
 	runCfg := map[string]string{}
 	for k, v := range merged {
@@ -1141,16 +1164,7 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 			item.Process = &st
 			item.Enabled = !st.Disabled
 			item.Values = plugin.Mask(mf.Config, rec.Config)
-			switch {
-			case st.Disabled:
-				item.State = "已停用"
-			case st.LastError != "":
-				item.State = "运行异常"
-			case st.Running:
-				item.State = "运行中"
-			default:
-				item.State = "已就绪"
-			}
+			item.State = ProcessState(st, m.isChecked(id))
 			// 需要先填设置（例如同花顺没填 Key）：不显示“运行中 / 已就绪”，卡片上写清缺什么、去哪里填。
 			if hint := setupHint(mf.Kind, mf.Config, rec.Config, st, m.getSetupHint(id)); hint != "" && !st.Disabled {
 				item.State = "待填写设置"

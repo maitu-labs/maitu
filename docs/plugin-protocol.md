@@ -94,7 +94,7 @@
 - v2 插件回 `{}`、`null` 或 `protocolVersion: 1` 的，宿主按 v1 处理（不调用 `health.check`，不做 §5 的错误码处理），并在插件日志里记一行。回报宿主不认识的版本（如 3）视为初始化失败。
 - `capabilities` 省略时沿用清单；`markets` 只能是清单 `markets` 的子集，多出来的忽略并记日志。
 - `config` 中以 `_` 开头的键由宿主注入（如 `_http_proxy`），插件可按需使用。
-- 协商结果在插件接口返回的进程状态 `process` 里（`protocol`、`capabilities`、`markets`，以及 §5、§6 的 `notConfigured`、`unauthorized`、`cooldownUntil`、`cooldownReason`、`health`）。插件页据此提示：插件报告未配置（`-32001` 或 `health.check` 自报 `not_configured`）、必填项为空，或安装时的健康检查报告未配置时，卡片状态写“待填写设置”并附插件给的说明和“去填写”按钮；数据健康页按插件显示一行。改配置后宿主清掉协商结果，下次调用重新握手。
+- 协商结果在插件接口返回的进程状态 `process` 里（`protocol`、`capabilities`、`markets`，以及 §5、§6 的 `notConfigured`、`unauthorized`、`cooldownUntil`、`cooldownReason`、`health`）。插件页据此提示：插件报告未配置（`-32001` 或 `health.check` 自报 `not_configured`）、必填项为空，或安装时的健康检查报告未配置时，卡片状态写“待填写设置”并附插件给的说明和“去填写”按钮；数据健康页按插件显示一行。改配置后宿主清掉协商结果，下次调用重新握手。重启或改配置之后插件还没跑过、也没有通过安装时的健康检查时，卡片状态写“未检查”（中性色），不写“已就绪”。
 
 ### 4.2 `minHostVersion`
 

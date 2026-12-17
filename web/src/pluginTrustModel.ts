@@ -70,3 +70,16 @@ export function versionActions(p: { uninstallable?: boolean; previousVersion?: s
   }
   return { rollback, upgrade }
 }
+
+/**
+ * 已装插件卡片右上角状态标签的颜色与说明。只有确认能用（运行中 / 已就绪）才是绿色；
+ * “未检查”（重启或改配置后还没用到过）是中性色，“待填写设置”是黄色，“运行异常”是红色。
+ */
+export function pluginStateTag(p: { enabled: boolean; state?: string; setup?: string }): { text: string; cls: string; title?: string } {
+  if (!p.enabled) return { text: '已停用', cls: 'tag-muted' }
+  const text = p.state || '已启用'
+  if (p.setup) return { text, cls: 'tag-warn' }
+  if (text === '未检查') return { text, cls: 'tag-muted', title: '插件按需启动：重启或改配置之后还没用到过，第一次用到时（例如打开首页）才检查能不能用' }
+  if (text === '运行异常') return { text, cls: 'tag-bad' }
+  return { text, cls: 'tag-ok' }
+}

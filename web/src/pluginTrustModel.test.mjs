@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaultVersion, needsUnsignedConfirm, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel.ts'
+import { defaultVersion, needsUnsignedConfirm, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel.ts'
 
 test('signature badges: official / pinned are ok, unsigned warns, unknown shows nothing', () => {
   assert.equal(signatureBadge('official')?.text, '官方签名')
@@ -71,4 +71,16 @@ test('version actions: one button per target version; after a rollback only offe
   assert.equal(versionActions({ uninstallable: false, previousVersion: '0.1.0' }).rollback, null)
   assert.equal(versionActions({ uninstallable: true }).rollback, null)
   assert.equal(versionActions({ updateAvailable: true }).upgrade, null)
+})
+
+test('plugin state tag: only confirmed states are green; unchecked is neutral', () => {
+  assert.deepEqual(pluginStateTag({ enabled: false, state: '已停用' }), { text: '已停用', cls: 'tag-muted' })
+  assert.equal(pluginStateTag({ enabled: true, state: '已就绪' }).cls, 'tag-ok')
+  assert.equal(pluginStateTag({ enabled: true, state: '运行中' }).cls, 'tag-ok')
+  const unchecked = pluginStateTag({ enabled: true, state: '未检查' })
+  assert.equal(unchecked.cls, 'tag-muted')
+  assert.match(unchecked.title ?? '', /第一次用到时/)
+  assert.equal(pluginStateTag({ enabled: true, state: '待填写设置', setup: '填写 Key 后启用' }).cls, 'tag-warn')
+  assert.equal(pluginStateTag({ enabled: true, state: '运行异常' }).cls, 'tag-bad')
+  assert.equal(pluginStateTag({ enabled: true, state: '' }).text, '已启用')
 })
