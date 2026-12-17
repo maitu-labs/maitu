@@ -76,6 +76,7 @@ type Process struct {
 	nego    negotiated
 	guard   guardState
 	health  healthState
+	secrets map[string]string // 密钥配置值，用于从状态文字里抹掉
 }
 
 // 每个 worker 独占一套 stdio；借出时只能处理一个请求。
@@ -157,7 +158,7 @@ func (p *Process) SetConfig(cfg map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.config = maps.Clone(cfg)
-	p.resetGuard() // 改了配置（如填了 Key）：清掉“未配置 / 未授权 / 冷却”状态，下次调用重新尝试
+	p.resetProtocolState(cfg) // 改了配置（如填了 Key）：清掉“未配置 / 未授权 / 冷却”与协商结果，下次调用重新握手
 	p.infoMu.Lock()
 	for _, worker := range p.workers {
 		worker.starts = nil // 主动重启不计入崩溃重启次数

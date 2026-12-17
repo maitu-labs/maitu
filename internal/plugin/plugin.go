@@ -134,6 +134,19 @@ func (m Manifest) Batch() int {
 	return m.MaxBatch
 }
 
+// ValidateID 只校验插件 ID 的名称与类型（还没拿到完整清单时用，如插件市场按索引条目安装）。
+// 不检查协议 v2 字段：market_source / dataset_source 的条目在拿到 plugin.json 之前也能通过。
+func ValidateID(kind Kind, name string) error {
+	var errs []error
+	if !validName(name) {
+		errs = append(errs, fmt.Errorf("name %q 须为 1–40 个小写字母、数字、- 或 _", name))
+	}
+	if _, ok := KindLabel[kind]; !ok {
+		errs = append(errs, fmt.Errorf("未知的插件类型 %q", kind))
+	}
+	return errors.Join(errs...)
+}
+
 func (m Manifest) Validate() error {
 	var errs []error
 	if !validName(m.Name) {

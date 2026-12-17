@@ -77,6 +77,17 @@ func TestManifestV2Invalid(t *testing.T) {
 	}
 }
 
+func TestValidateIDAcceptsV2Kinds(t *testing.T) {
+	for _, k := range []Kind{KindMarket, KindDataset, KindStock} {
+		if err := ValidateID(k, "us-market"); err != nil {
+			t.Errorf("%s: %v", k, err)
+		}
+	}
+	if err := ValidateID("nope", "Bad Name"); err == nil || !strings.Contains(err.Error(), "name") || !strings.Contains(err.Error(), "类型") {
+		t.Fatalf("invalid id accepted: %v", err)
+	}
+}
+
 func TestParseAndCompareVersions(t *testing.T) {
 	for _, s := range []string{"dev", "main-8bffea8", "nightly-20261217-8bffea8", "sha-8bffea8", "1.9", ""} {
 		if _, ok := ParseVersion(s); ok {

@@ -159,6 +159,8 @@ func TestHelperV2Process(t *testing.T) {
 				{"id": "n1", "ts": 1797500000000, "title": "重复"},
 				{"id": "n2", "ts": 1797500000000, "title": "第二条", "url": "https://example.com/a"},
 			}, "nextCursor": "c2"})
+		case "broker.place":
+			fail(CodeUpstreamDown, "柜台不可用", nil)
 		case "shutdown":
 			ok(map[string]any{})
 			os.Exit(0)
@@ -676,5 +678,41 @@ func TestNewsSourceAdapter(t *testing.T) {
 	}
 	if _, err := cleanNews("x", make([]newsWire, maxNewsItems+1), time.Now()); err == nil {
 		t.Fatal("news item cap not enforced")
+	}
+}
+
+// 改配置（如填了 Key）后重新握手：能力按新的协商结果判断，状态文字里抹掉密钥。
+func TestV2SetConfigRenegotiatesAndScrubsSecrets(t *testing.T) {
+	manifest := `{"name":"v2_reneg","kind":"market_source","version":"0.1.0","protocolVersion":2,"markets":["US"],
+		"config":[{"key":"api_key","label":"Key","secret":true},{"key":"caps"}]}`
+	p := loadV2(t, manifest, map[string]string{"caps": "meta"})
+	s := &marketSource{p: p}
+	if _, err := s.Quotes(t.Context(), "US", []string{"AAPL"}); !errors.Is(err, ds.ErrNotSupported) {
+		t.Fatalf("meta-only plugin: %v", err)
+	}
+	const key = "sk-test-0123456789"
+	p.SetConfig(map[string]string{"api_key": key, "caps": "meta,quotes"})
+	if _, err := s.Quotes(t.Context(), "US", []string{"AAPL"}); err != nil {
+		t.Fatalf("capability added after reconfigure not used: %v", err)
+	}
+	// 插件把 Key 写进了错误说明：插件页状态里要抹掉。
+	_ = p.Call(t.Context(), "fail", map[string]any{"code": CodeRateLimited, "upstream": "api?token=" + key}, nil)
+	p.logStderr("debug key=" + key)
+	st := p.Status()
+	if strings.Contains(st.CooldownReason, key) || strings.Contains(strings.Join(st.Stderr, "\n"), key) || st.CooldownReason == "" {
+		t.Fatalf("secret leaked in status: %q %v", st.CooldownReason, st.Stderr)
+	}
+}
+
+func TestBrokerPlaceIsNotRetried(t *testing.T) {
+	saved := upstreamBackoff
+	upstreamBackoff = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	defer func() { upstreamBackoff = saved }()
+	p := loadV2(t, `{"name":"v2_broker","kind":"broker","version":"0.1.0","protocolVersion":2}`, nil)
+	if err := p.Call(t.Context(), "broker.place", map[string]any{}, nil); !errors.Is(err, ErrUpstreamDown) {
+		t.Fatalf("want upstream down, got %v", err)
+	}
+	if n := pluginCalls(t, p); n != 1 {
+		t.Fatalf("broker.place was retried: plugin saw %d attempts", n)
 	}
 }

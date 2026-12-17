@@ -432,7 +432,7 @@ func (m *Manager) Install(ctx context.Context, sourceID, pluginID string) (store
 func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRecord, entry RegistryEntry, triggerReload bool) (store.InstalledPluginRecord, error) {
 	id := entry.NormalizedID()
 	kind, name, _ := strings.Cut(id, "/")
-	if err := (plugin.Manifest{Kind: plugin.Kind(kind), Name: name, Version: "registry"}).Validate(); err != nil {
+	if err := plugin.ValidateID(plugin.Kind(kind), name); err != nil {
 		return store.InstalledPluginRecord{}, fmt.Errorf("插件 ID 不合法：%w", err)
 	}
 	if builtin, ok := plugin.Get(plugin.Kind(kind), name); ok && builtin.Builtin {

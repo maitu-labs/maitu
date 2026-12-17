@@ -221,10 +221,28 @@ type guardState struct {
 	downStreak     int // 连续 -32003 次数
 }
 
-func (p *Process) resetGuard() {
+// resetProtocolState 在改配置时调用：清掉冷却状态与协商结果（进程会重启并重新握手，填了 Key 后能力可能变多），
+// 并记下要从状态文字里抹掉的密钥值。
+func (p *Process) resetProtocolState(cfg map[string]string) {
+	secrets := map[string]string{}
+	for _, f := range p.manifest.Config {
+		if v := cfg[f.Key]; f.Secret && v != "" {
+			secrets[f.Key] = v
+		}
+	}
 	p.guardMu.Lock()
 	defer p.guardMu.Unlock()
 	p.guard = guardState{}
+	p.nego = negotiated{}
+	p.secrets = secrets
+}
+
+// scrub 从插件写的文字（日志、错误、健康说明）里抹掉密钥配置值。调用方持有 guardMu。
+func (p *Process) scrub(s string) string {
+	if s == "" || len(p.secrets) == 0 {
+		return s
+	}
+	return plugin.Scrub(p.manifest.Config, p.secrets, errors.New(s)).Error()
 }
 
 // guardBypass：这些方法不受冷却影响（插件要能随时报告自己的状态）。
@@ -251,7 +269,8 @@ func (p *Process) callScoped(ctx context.Context, scope, method string, params, 
 		if !errors.As(err, &re) || !p.isV2() {
 			return err
 		}
-		if retry := p.guardRecord(method, scope, re); !retry || attempt >= len(upstreamBackoff) {
+		// 下单不自动重试（即使有 client_order_id 幂等，也交给调用方决定）。
+		if retry := p.guardRecord(method, scope, re); !retry || attempt >= len(upstreamBackoff) || method == "broker.place" {
 			return err
 		}
 		timer := time.NewTimer(upstreamBackoff[attempt])
@@ -361,21 +380,30 @@ func (p *Process) fillProtocolStatus(st *Status) {
 	}
 	g := p.guard
 	now := clock()
-	st.NotConfigured = g.notConfigured
+	st.NotConfigured = p.scrub(g.notConfigured)
 	for _, u := range g.unauthorized {
-		if now.Before(u.until) && !slices.Contains(st.Unauthorized, u.label) {
-			st.Unauthorized = append(st.Unauthorized, u.label)
+		if label := p.scrub(u.label); now.Before(u.until) && !slices.Contains(st.Unauthorized, label) {
+			st.Unauthorized = append(st.Unauthorized, label)
 		}
 	}
 	sort.Strings(st.Unauthorized)
 	if now.Before(g.cooldownUntil) {
 		st.CooldownUntil = g.cooldownUntil.UTC().Format(time.RFC3339)
-		st.CooldownReason = g.cooldownReason
+		st.CooldownReason = p.scrub(g.cooldownReason)
 	}
 	if p.health.last != nil {
 		h := *p.health.last
-		h.Unauthorized = slices.Clone(h.Unauthorized)
+		h.Message, h.Error = p.scrub(h.Message), p.scrub(h.Error)
+		h.Unauthorized = make([]string, 0, len(p.health.last.Unauthorized))
+		for _, u := range p.health.last.Unauthorized {
+			h.Unauthorized = append(h.Unauthorized, p.scrub(u))
+		}
 		h.Upstreams = slices.Clone(h.Upstreams)
 		st.Health = &h
+	}
+	// 插件自己写的日志与错误同样抹掉密钥（插件把 Key 打进 stderr 时不会出现在插件页）。
+	st.LastError = p.scrub(st.LastError)
+	for i, line := range st.Stderr {
+		st.Stderr[i] = p.scrub(line)
 	}
 }
