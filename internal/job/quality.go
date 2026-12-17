@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/quality"
 	"market-thermometer/internal/store"
 )
@@ -182,6 +184,9 @@ type CrossSource struct {
 	Recent     int      `json:"recent"`     // 近期差异（可能是临时值）
 	Errors     []string `json:"errors,omitempty"`
 	Skipped    string   `json:"skipped,omitempty"`
+	// Reference（T2）：参考源——同时提供专题数据集的个股数据源插件（如 ths-finance），不在 stocks.sources 主顺序里，
+	// 只用来交叉核对与补缺（补缺只插入本地缺的交易日并记来源，不覆盖已有数据）。
+	Reference bool `json:"reference,omitempty"`
 }
 
 // CrossCheckResult 是一次交叉核对的结果。
@@ -238,20 +243,28 @@ func (r *Runner) crossCheck(ctx context.Context, codes []string) error {
 	}
 	res := CrossCheckResult{At: now, From: from, RecentFrom: cal[max(0, len(cal)-recentTradingDays)], Codes: codes}
 	r.logf("交叉核对：%d 只股票，%s 起，以本地数据为基准；%s 及以后的差异视为近期（可能是临时值）", len(codes), from, res.RecentFrom)
-	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes)*len(r.runtime(ctx).stocks), 0, "crosscheck" })
+	refs := r.referenceStockSources(ctx)
+	sources := append(slices.Clone(r.runtime(ctx).stocks), refs...)
+	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes)*len(sources), 0, "crosscheck" })
 
-	for _, src := range r.runtime(ctx).stocks {
-		cs := CrossSource{Source: src.Name()}
+	for i, src := range sources {
+		ref := i >= len(sources)-len(refs)
+		cs := CrossSource{Source: src.Name(), Reference: ref}
 		fails := 0
+		hidden := false
 		for _, code := range codes {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			r.update(func(s *Status) { s.Done++ })
-			if cs.Skipped != "" {
+			if cs.Skipped != "" || hidden {
 				continue
 			}
 			sb, err := src.Bars(ctx, code, from, "")
+			if ref && (errors.Is(err, ext.ErrNotConfigured) || errors.Is(err, ext.ErrUnauthorized)) {
+				hidden = true // 参考源没配 Key 或没授权：整条不出现，不写“0 只 / 连续失败”
+				continue
+			}
 			if err != nil {
 				fails++
 				cs.Errors = append(cs.Errors, fmt.Sprintf("%s：%v", code, err))
@@ -295,6 +308,9 @@ func (r *Runner) crossCheck(ctx context.Context, codes []string) error {
 				}
 			}
 		}
+		if ref && (hidden || cs.Codes == 0 && len(cs.Errors) == 0) {
+			continue // 参考源未配置、未授权或本地缓存还没就绪：不出现在核对结果里
+		}
 		r.logf("✓ %s：比对 %d 只、%d 根日线；收盘价不一致 %d、除权乘数不一致 %d、来源有本地缺 %d、本地有来源缺 %d；近期差异 %d",
 			cs.Source, cs.Codes, cs.Compared, cs.Close, cs.Mult, cs.OnlySource, cs.OnlyLocal, cs.Recent)
 		res.Sources = append(res.Sources, cs)
@@ -335,7 +351,7 @@ func (r *Runner) sampleStocks(ctx context.Context, now time.Time) ([]string, err
 func (r *Runner) StartRepairCrossCheck(source string, gapCodes, recheck []string) (*Status, error) {
 	ctx := r.withRuntime(context.Background())
 	var src ds.StockSource
-	for _, s := range r.runtime(ctx).stocks {
+	for _, s := range append(slices.Clone(r.runtime(ctx).stocks), r.referenceStockSources(ctx)...) {
 		if s.Name() == source {
 			src = s
 		}
@@ -382,7 +398,7 @@ func (r *Runner) StartRepairCrossCheck(source string, gapCodes, recheck []string
 func (r *Runner) StartGapFill(source string, codes []string) (*Status, error) {
 	ctx := r.withRuntime(context.Background())
 	var src ds.StockSource
-	for _, s := range r.runtime(ctx).stocks {
+	for _, s := range append(slices.Clone(r.runtime(ctx).stocks), r.referenceStockSources(ctx)...) {
 		if s.Name() == source {
 			src = s
 		}
@@ -475,4 +491,30 @@ func (r *Runner) gapFill(ctx context.Context, src ds.StockSource, codes []string
 	}
 	r.logf("补缺口：共补入 %d 根日线", total)
 	return total, nil
+}
+
+// referenceStockSources（T2）返回参考个股数据源：已挂载、同时提供专题数据集（同一个插件 provides dataset_source 与
+// stock_source，如同花顺 ths-finance）、但不在 stocks.sources 主顺序里的个股数据源。它们不参与日常同步，
+// 只用于多源交叉核对与补缺。
+func (r *Runner) referenceStockSources(ctx context.Context) []ds.StockSource {
+	inRuntime := map[string]bool{}
+	for _, s := range r.runtime(ctx).stocks {
+		inRuntime[s.Name()] = true
+	}
+	datasets := map[string]bool{}
+	for _, name := range ds.RegisteredDatasets() {
+		datasets[name] = true
+	}
+	var out []ds.StockSource
+	names := ds.RegisteredStocks()
+	sort.Strings(names)
+	for _, name := range names {
+		if inRuntime[name] || !datasets[name] {
+			continue
+		}
+		if src, err := ds.BuildStock(name, ds.Env{Now: r.now}); err == nil {
+			out = append(out, src)
+		}
+	}
+	return out
 }
