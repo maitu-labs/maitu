@@ -1149,7 +1149,7 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 				item.State = "已就绪"
 			}
 			// 需要先填设置（例如同花顺没填 Key）：不显示“运行中 / 已就绪”，卡片上写清缺什么、去哪里填。
-			if hint := setupHint(mf.Config, rec.Config, st, m.getSetupHint(id)); hint != "" && !st.Disabled {
+			if hint := setupHint(mf.Kind, mf.Config, rec.Config, st, m.getSetupHint(id)); hint != "" && !st.Disabled {
 				item.State = "待填写设置"
 				item.Setup = hint
 			}

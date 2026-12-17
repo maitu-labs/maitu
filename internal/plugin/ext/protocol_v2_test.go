@@ -682,6 +682,23 @@ func TestNewsSourceAdapter(t *testing.T) {
 }
 
 // 改配置（如填了 Key）后重新握手：能力按新的协商结果判断，状态文字里抹掉密钥。
+// Z1：填了 Key（改配置）之后，上一次的健康检查结果（例如 not_configured）不能留着，
+// 否则插件页一直写“待填写设置”、数据健康页一直不显示这一行，要等下一次检查。
+func TestV2SetConfigClearsLastHealth(t *testing.T) {
+	fakeClock(t)
+	p := loadV2(t, v2Manifest(fmt.Sprintf("v2_cfghealth_%d", time.Now().UnixNano()%100000), ""), nil)
+	if err := p.Call(t.Context(), "ok", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, checked := p.CheckHealth(t.Context()); !checked || p.Status().Health == nil {
+		t.Fatal("health not recorded")
+	}
+	p.SetConfig(map[string]string{"mode": "y"})
+	if h := p.Status().Health; h != nil {
+		t.Fatalf("stale health kept after reconfigure: %+v", *h)
+	}
+}
+
 func TestV2SetConfigRenegotiatesAndScrubsSecrets(t *testing.T) {
 	manifest := `{"name":"v2_reneg","kind":"market_source","version":"0.1.0","protocolVersion":2,"markets":["US"],
 		"config":[{"key":"api_key","label":"Key","secret":true},{"key":"caps"}]}`

@@ -247,8 +247,11 @@ func notConfiguredHint(res healthResult, fields []plugin.Field, cfg map[string]s
 }
 
 // setupHint 决定插件中心是否提示“填写设置后启用”：插件报告的未配置说明优先；其次是清单里的必填项还空着；
-// 进程还没跑过（没有健康检查结果）时用安装时记住的说明。
-func setupHint(fields []plugin.Field, cfg map[string]string, st ext.Status, remembered string) string {
+// 进程还没跑过（没有健康检查结果）时用安装时记住的说明。推送渠道插件的必填项填在每个机器人上，不在插件记录里，不判。
+func setupHint(kind plugin.Kind, fields []plugin.Field, cfg map[string]string, st ext.Status, remembered string) string {
+	if kind == plugin.KindNotifier {
+		return ""
+	}
 	if st.NotConfigured != "" {
 		return st.NotConfigured
 	}

@@ -30,9 +30,13 @@ func TestSetupHint(t *testing.T) {
 		{"都配好了", map[string]string{"api_key": "k"}, ext.Status{Health: okHealth}, "", ""},
 	}
 	for _, c := range cases {
-		if got := setupHint(fields, c.cfg, c.st, c.remembered); got != c.want {
+		if got := setupHint(plugin.KindDataset, fields, c.cfg, c.st, c.remembered); got != c.want {
 			t.Fatalf("%s：得到 %q，想要 %q", c.name, got, c.want)
 		}
+	}
+	// 推送渠道的必填项填在每个机器人上，插件记录里永远是空的，不能因此显示“待填写设置”。
+	if got := setupHint(plugin.KindNotifier, fields, map[string]string{}, ext.Status{}, ""); got != "" {
+		t.Fatalf("notifier 不该提示待填写设置：%q", got)
 	}
 }
 
