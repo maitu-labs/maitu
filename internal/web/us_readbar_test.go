@@ -136,6 +136,11 @@ func TestUSReadbarEndpoint(t *testing.T) {
 	if idx.Tradable || idx.Risk != nil || idx.Reading == nil {
 		t.Fatalf("指数不应有风险地图：%+v", idx)
 	}
+	// 指数的价位是点数，不写美元。
+	if lines := strings.Join(idx.Lines, ""); strings.Contains(lines, "美元") || !strings.Contains(lines, " 点") {
+		t.Fatalf("指数读盘应写点：%q", idx.Lines)
+	}
+	assertRuleClean(t, "us index readbar", strings.Join(idx.Lines, "\n"), &facts.Pack{Kind: "readbar", Facts: idx.Facts})
 
 	for _, bad := range []string{"/api/securities/us/600519/readbar", "/api/securities/us/%5EGSPC/readbar"} {
 		if w := do(h, http.MethodGet, bad, "", cookies, ""); w.Code != http.StatusBadRequest {

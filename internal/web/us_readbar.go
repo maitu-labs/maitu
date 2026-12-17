@@ -6,7 +6,7 @@ package web
 //     常规时段里今天这根还没收盘，读的是上一交易日（Pending）。
 //   - 美股没有涨跌停：不标涨跌停、一字板，风险地图不给涨跌停价与提示。
 //   - 风险地图 1 股起买，最小价位按价格分档（≥1 美元 0.01、<1 美元 0.0001），价格与账户都是美元（设置页“美股账户规模”）。
-//     指数不能直接买卖，不给风险地图。
+//     指数不能直接买卖，不给风险地图；指数的价位写“点”。
 //   - 五因子评分在美股上单独回测（docs/ux-review/2026-12-18-us-readbar.md），不沿用 A 股结论；未达标，只作描述。
 
 import (
@@ -32,6 +32,9 @@ func (s *Server) usReadbar(ctx context.Context, code string) (*stockReadbar, err
 	m := &market.USMeta
 	out := &stockReadbar{Code: code, Kind: m.Kind, Name: info.Name, Market: m.ID, Currency: m.Currency,
 		Tradable: info.Type != "index", unit: facts.UnitUSD, digits: 2}
+	if !out.Tradable {
+		out.unit = facts.UnitPoint // 指数是点数，不是美元
+	}
 	ectx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	_ = s.us.EnsureBars(ectx, code) // 补不上就用本地已有的；一根都没有时下面返回空读盘
 	cancel()
