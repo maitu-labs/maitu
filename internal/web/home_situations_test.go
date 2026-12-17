@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
@@ -205,5 +206,49 @@ func TestSituationsReachAIOnlyAsUntrusted(t *testing.T) {
 	}
 	if strings.Contains(strings.ReplaceAll(string(b), "<<<UNTRUSTED", ""), `"reason":"<b>`) {
 		t.Fatalf("原因不能裸露：%s", b)
+	}
+}
+
+// T2：涨停很多的日子，炸板、跌停和只有异动的股票也要列出来；通达信异动并进已在池子里的股票。
+func TestBuildSituationsMergesUnusualAndCapsPerKind(t *testing.T) {
+	var rows []store.LimitPoolRow
+	for i := 0; i < 60; i++ {
+		rows = append(rows, store.LimitPoolRow{Date: "2026-12-16", Kind: store.LimitKindUp, Code: fmt.Sprintf("600%03d", i), FirstTime: "10:00"})
+	}
+	rows = append(rows,
+		store.LimitPoolRow{Date: "2026-12-16", Kind: store.LimitKindBreak, Code: "000100"},
+		store.LimitPoolRow{Date: "2026-12-16", Kind: store.LimitKindDown, Code: "000200"},
+		store.LimitPoolRow{Date: "2026-12-16", Kind: store.LimitKindUp, Code: "000300"}, // 自选
+	)
+	unusual := []job.UnusualItem{
+		{Unusual: tdx.Unusual{Code: "600001", Time: "10:01:00"}, Text: "封涨停", Dir: 1},
+		{Unusual: tdx.Unusual{Code: "300001", Time: "10:05:00"}, Text: "快速拉升", Dir: 1},
+		{Unusual: tdx.Unusual{Code: "300001", Time: "10:07:00"}, Text: "大单买入", Dir: 1},
+	}
+	out := buildSituations(situationsInput{Rows: rows, Unusual: unusual, UnusualOK: true, Mine: map[string]bool{"000300": true},
+		Anomalies: []store.Anomaly{{Code: "300001", Reason: "新", Time: "10:08"}, {Code: "300001", Reason: "旧", Time: "09:00"}}})
+	if out.counts[store.LimitKindUp] != 61 || out.unusualOnly != 1 || len(out.items) != 64 {
+		t.Fatalf("计数：%+v 共 %d 只", out.counts, len(out.items))
+	}
+	if out.items[0].Code != "000300" {
+		t.Fatalf("自选在最前：%+v", out.items[0])
+	}
+	by := map[string]situationItem{}
+	for _, it := range out.items {
+		by[it.Code] = it
+	}
+	if u := by["600001"]; len(u.Tags) != 2 || u.Tags[1].Kind != "unusual" || u.Unusual != "封涨停" || u.Kind != store.LimitKindUp {
+		t.Fatalf("池子里的股票只加一个异动标签：%+v", u)
+	}
+	if u := by["300001"]; u.Kind != "unusual" || u.Tags[0].Text != "异动 ×2" || u.Unusual != "大单买入" || u.Anomaly != "新" {
+		t.Fatalf("只有异动的股票：%+v", u)
+	}
+	capped := capSituations(out.items)
+	kinds := map[string]int{}
+	for _, it := range capped {
+		kinds[it.Kind]++
+	}
+	if kinds[store.LimitKindUp] != 21 || kinds[store.LimitKindBreak] != 1 || kinds[store.LimitKindDown] != 1 || kinds["unusual"] != 1 {
+		t.Fatalf("按类别截断后炸板、跌停、异动都在（涨停 20 只 + 自选 1 只）：%v", kinds)
 	}
 }

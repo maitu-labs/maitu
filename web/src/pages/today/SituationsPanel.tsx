@@ -5,7 +5,7 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { quoteHash } from '../../quoteTargets'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
-import { filterSituations, SITUATION_TAG_CLASS, situationDetail, situationsConclusion, situationsReady, situationTitle } from './situationsModel'
+import { collapsedSituations, filterSituations, SITUATION_TAG_CLASS, situationDetail, situationsConclusion, situationsReady, situationTitle } from './situationsModel'
 import { pctText, toneOf } from './todayModel'
 
 const COLLAPSED = 8
@@ -30,7 +30,7 @@ export function SituationsPanel({ initial, live, onUnavailable }: { initial: Sit
   }, [onUnavailable])
   useVisibilityPoll(() => load(), live ? 60_000 : null)
   const all = filterSituations(data.items, mineOnly)
-  const items = expanded ? all : all.slice(0, COLLAPSED)
+  const items = expanded ? all : collapsedSituations(all, COLLAPSED)
   const mineN = data.mineCount ?? 0
   return (
     <section className="panel" aria-label="今天哪些股票有情况" data-ux-block="situations">

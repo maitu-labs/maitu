@@ -22,7 +22,7 @@ import (
 // 署名文字由这里给出，前端不写死提供方名称。
 
 const (
-	situationsLimit   = 40 // 返回的股票数上限（前端默认显示前若干行，可展开）
+	situationsLimit   = 44 // 各类上限之和（自选和持仓另算），见 situationCaps
 	situationsUnusual = 200
 )
 
@@ -123,23 +123,103 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 	day := up.Date
 	resp := &situationsResponse{Day: day, Today: day == s.now().In(ds.Shanghai).Format(time.DateOnly), Items: []situationItem{}}
 	kinds := []string{store.LimitKindUp}
-	pools := map[string]job.DatasetStatus{job.DatasetLimitUp: up}
+	pools := map[string]bool{job.DatasetLimitUp: true}
 	for id, kind := range map[string]string{job.DatasetLimitBreak: store.LimitKindBreak, job.DatasetLimitDown: store.LimitKindDown} {
 		if st, ok := s.datasets.DatasetAvailable(id); ok && st.Date == day {
 			kinds = append(kinds, kind)
-			pools[id] = st
+			pools[id] = true
 		}
 	}
 	rows, err := s.store.LimitPool(ctx, day, kinds...)
 	if err != nil {
 		return nil, err
 	}
-	mine := s.mineStockCodes(ctx)
+	if len(rows) == 0 {
+		return off, nil // 当天一行都没有：不显示空卡
+	}
+	in := situationsInput{Rows: rows, Mine: s.mineStockCodes(ctx)}
+	// 通达信盘中异动（同一交易日才合并）。
+	if resp.Today && s.tdxMonitor != nil {
+		if res := s.tdxMonitor.Unusual(ctx, situationsUnusual, in.Mine, false); res.Available && !res.Warming && res.Day == day {
+			in.Unusual, in.UnusualOK = res.Items, true
+		}
+	}
+	// 当日异动原因（第三方文本）。
+	if st, ok := s.datasets.DatasetAvailable(job.DatasetAnomaly); ok && st.Date == day {
+		if list, err := s.store.AnomaliesOn(ctx, day, nil); err == nil {
+			in.Anomalies = list
+		}
+	}
+	out := buildSituations(in)
+	resp.Summary.LimitUp = intPtr(out.counts[store.LimitKindUp])
+	if pools[job.DatasetLimitBreak] {
+		resp.Summary.LimitBreak = intPtr(out.counts[store.LimitKindBreak])
+	}
+	if pools[job.DatasetLimitDown] {
+		resp.Summary.LimitDown = intPtr(out.counts[store.LimitKindDown])
+	}
+	maxBoard := out.maxBoard
+	if maxBoard == 0 {
+		if st, ok, _ := s.store.LimitStatsOn(ctx, day); ok && st.MaxBoard != nil {
+			maxBoard = int(*st.MaxBoard)
+		}
+	}
+	if maxBoard > 0 {
+		resp.Summary.MaxBoard = intPtr(maxBoard)
+	}
+	if in.UnusualOK {
+		resp.Summary.Unusual = intPtr(out.unusualOnly)
+	}
+	list := out.items
+	var missing []store.Security
+	for _, it := range list {
+		if it.Name == "" {
+			missing = append(missing, store.Security{Kind: store.SecStock, Code: it.Code})
+		}
+		if it.Mine {
+			resp.MineCount++
+		}
+	}
+	if len(missing) > 0 {
+		names := s.secNames(ctx, missing)
+		for i := range list {
+			if list[i].Name == "" {
+				list[i].Name = names[store.SecStock+":"+list[i].Code]
+			}
+		}
+	}
+	resp.Total = len(list)
+	resp.Items = capSituations(list)
+	resp.Available = true
+	resp.AsOf = asOfText(up.AsOf, up.SyncedAt)
+	resp.Attribution = datasetAttribution(up.Provider)
+	return resp, nil
+}
+
+// situationsInput 是合并的原料：池子行、通达信异动（UnusualOK 为 false 时没有）、当日异动原因、自选与持仓。
+type situationsInput struct {
+	Rows      []store.LimitPoolRow
+	Unusual   []job.UnusualItem
+	UnusualOK bool
+	Anomalies []store.Anomaly // 按时间倒序
+	Mine      map[string]bool
+}
+
+type situationsBuilt struct {
+	items       []situationItem // 已排序
+	counts      map[string]int  // 各池行数
+	maxBoard    int
+	unusualOnly int // 只有异动、不在池子里的股票数
+}
+
+// buildSituations 按股票合并池子与通达信异动并排序（纯函数，单测覆盖）。
+func buildSituations(in situationsInput) situationsBuilt {
+	out := situationsBuilt{counts: map[string]int{}}
 	items := map[string]*situationItem{}
 	get := func(code, name string) *situationItem {
 		it := items[code]
 		if it == nil {
-			it = &situationItem{Code: code, Name: name, Mine: mine[code], Tags: []situationTag{}}
+			it = &situationItem{Code: code, Name: name, Mine: in.Mine[code], Tags: []situationTag{}}
 			items[code] = it
 		}
 		if it.Name == "" {
@@ -147,10 +227,8 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 		}
 		return it
 	}
-	counts := map[string]int{}
-	maxBoard := 0
-	for _, row := range rows {
-		counts[row.Kind]++
+	for _, row := range in.Rows {
+		out.counts[row.Kind]++
 		it := get(row.Code, row.Name)
 		tag := situationTag{Kind: row.Kind, Time: shortClock(row.FirstTime)}
 		switch row.Kind {
@@ -158,7 +236,7 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 			tag.Text = "涨停"
 			it.BoardText, it.BoardCount, it.SealAmount = row.BoardText, row.BoardCount, row.SealAmount
 			if row.BoardCount != nil {
-				maxBoard = max(maxBoard, int(*row.BoardCount))
+				out.maxBoard = max(out.maxBoard, int(*row.BoardCount))
 			}
 		case store.LimitKindBreak:
 			tag.Text = "炸板"
@@ -170,6 +248,8 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 			if row.SealAmount != nil && it.SealAmount == nil {
 				it.SealAmount = row.SealAmount
 			}
+		default:
+			continue
 		}
 		if tag.Time != "" {
 			tag.Text += " " + tag.Time
@@ -183,110 +263,72 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 		}
 		it.sortTime = max(it.sortTime, row.FirstTime)
 	}
-	if len(rows) == 0 {
-		return off, nil // 当天一行都没有：不显示空卡
-	}
-	resp.Summary.LimitUp = intPtr(counts[store.LimitKindUp])
-	if _, ok := pools[job.DatasetLimitBreak]; ok {
-		resp.Summary.LimitBreak = intPtr(counts[store.LimitKindBreak])
-	}
-	if _, ok := pools[job.DatasetLimitDown]; ok {
-		resp.Summary.LimitDown = intPtr(counts[store.LimitKindDown])
-	}
-	if maxBoard == 0 {
-		if st, ok, _ := s.store.LimitStatsOn(ctx, day); ok && st.MaxBoard != nil {
-			maxBoard = int(*st.MaxBoard)
+	if in.UnusualOK {
+		type agg struct {
+			n      int
+			latest job.UnusualItem
 		}
-	}
-	if maxBoard > 0 {
-		resp.Summary.MaxBoard = intPtr(maxBoard)
-	}
-	// 通达信盘中异动（同一交易日）：按股票合并，已在池子里的只加一个标签。
-	if resp.Today && s.tdxMonitor != nil {
-		res := s.tdxMonitor.Unusual(ctx, situationsUnusual, mine, false)
-		if res.Available && !res.Warming && res.Day == day {
-			type agg struct {
-				n      int
-				latest job.UnusualItem
+		by := map[string]*agg{}
+		var order []string
+		for _, u := range in.Unusual {
+			a := by[u.Code]
+			if a == nil {
+				a = &agg{latest: u}
+				by[u.Code] = a
+				order = append(order, u.Code)
 			}
-			by := map[string]*agg{}
-			var order []string
-			for _, u := range res.Items {
-				a := by[u.Code]
-				if a == nil {
-					a = &agg{latest: u}
-					by[u.Code] = a
-					order = append(order, u.Code)
-				}
-				a.n++
-				if u.Time > a.latest.Time {
-					a.latest = u
-				}
-			}
-			extra := 0
-			for _, code := range order {
-				a := by[code]
-				_, inPool := items[code]
-				if !inPool {
-					extra++
-				}
-				it := get(code, "")
-				text := "异动"
-				if a.n > 1 {
-					text = "异动 ×" + strconv.Itoa(a.n)
-				}
-				it.Tags = append(it.Tags, situationTag{Kind: "unusual", Text: text, Time: shortClock(a.latest.Time)})
-				it.Unusual = strings.TrimSpace(firstNonEmpty(a.latest.Text, a.latest.Desc))
-				it.Dir = a.latest.Dir
-				it.sortTime = max(it.sortTime, a.latest.Time)
-			}
-			resp.Summary.Unusual = intPtr(extra)
-		}
-	}
-	// 当日异动原因（第三方文本）。
-	if st, ok := s.datasets.DatasetAvailable(job.DatasetAnomaly); ok && st.Date == day {
-		codes := make([]string, 0, len(items))
-		for code := range items {
-			codes = append(codes, code)
-		}
-		if list, err := s.store.AnomaliesOn(ctx, day, codes); err == nil {
-			for _, a := range list { // 按时间倒序：每只取最新一条
-				if it := items[a.Code]; it != nil && it.Anomaly == "" {
-					it.Anomaly = a.Reason
-				}
+			a.n++
+			if u.Time > a.latest.Time {
+				a.latest = u
 			}
 		}
+		for _, code := range order {
+			a := by[code]
+			if _, inPool := items[code]; !inPool {
+				out.unusualOnly++
+			}
+			it := get(code, "")
+			text := "异动"
+			if a.n > 1 {
+				text = "异动 ×" + strconv.Itoa(a.n)
+			}
+			it.Tags = append(it.Tags, situationTag{Kind: "unusual", Text: text, Time: shortClock(a.latest.Time)})
+			it.Unusual = strings.TrimSpace(firstNonEmpty(a.latest.Text, a.latest.Desc))
+			it.Dir = a.latest.Dir
+			it.sortTime = max(it.sortTime, a.latest.Time)
+		}
 	}
-	list := make([]situationItem, 0, len(items))
-	var missing []store.Security
+	for _, a := range in.Anomalies { // 按时间倒序：每只取最新一条
+		if it := items[a.Code]; it != nil && it.Anomaly == "" {
+			it.Anomaly = a.Reason
+		}
+	}
+	out.items = make([]situationItem, 0, len(items))
 	for _, it := range items {
 		it.Kind = situationKind(it.Tags)
-		if it.Name == "" {
-			missing = append(missing, store.Security{Kind: store.SecStock, Code: it.Code})
-		}
-		if it.Mine {
-			resp.MineCount++
-		}
-		list = append(list, *it)
+		out.items = append(out.items, *it)
 	}
-	if len(missing) > 0 {
-		names := s.secNames(ctx, missing)
-		for i := range list {
-			if list[i].Name == "" {
-				list[i].Name = names[store.SecStock+":"+list[i].Code]
+	sortSituations(out.items)
+	return out
+}
+
+// situationCaps 是接口每类最多返回的股票数（自选和持仓不限）：涨停多的日子里炸板、跌停和异动也能列出来。
+var situationCaps = map[string]int{store.LimitKindUp: 20, store.LimitKindDown: 8, store.LimitKindBreak: 8, "unusual": 8}
+
+// capSituations 按类别截断（保持原有顺序）。
+func capSituations(list []situationItem) []situationItem {
+	n := map[string]int{}
+	out := make([]situationItem, 0, min(len(list), situationsLimit))
+	for _, it := range list {
+		if !it.Mine {
+			if n[it.Kind] >= situationCaps[it.Kind] {
+				continue
 			}
+			n[it.Kind]++
 		}
+		out = append(out, it)
 	}
-	sortSituations(list)
-	resp.Total = len(list)
-	if len(list) > situationsLimit {
-		list = list[:situationsLimit]
-	}
-	resp.Items = list
-	resp.Available = true
-	resp.AsOf = asOfText(up.AsOf, up.SyncedAt)
-	resp.Attribution = datasetAttribution(up.Provider)
-	return resp, nil
+	return out
 }
 
 var situationRank = map[string]int{store.LimitKindUp: 0, store.LimitKindDown: 1, store.LimitKindBreak: 2, "unusual": 3}

@@ -40,6 +40,23 @@ export function situationTitle(it: SituationItem): string {
 
 export const SITUATION_TAG_CLASS: Record<string, string> = { up: 'tag-up', down: 'tag-down', break: 'tag-warn', unusual: 'tag-info' }
 
+const COLLAPSED_QUOTA: Record<string, number> = { up: 4, down: 2, break: 1, unusual: 1 }
+
+/** 收起时显示哪几行：自选和持仓先，再按类别配额（涨停 4、跌停 2、炸板 1、异动 1），不够再按原顺序补；保持原顺序。 */
+export function collapsedSituations(items: SituationItem[], n: number): SituationItem[] {
+  if (items.length <= n) return items
+  const picked = new Set<number>()
+  items.forEach((it, i) => { if (it.mine && picked.size < n) picked.add(i) })
+  const used: Record<string, number> = {}
+  items.forEach((it, i) => {
+    if (picked.size >= n || picked.has(i) || (used[it.kind] ?? 0) >= (COLLAPSED_QUOTA[it.kind] ?? 0)) return
+    used[it.kind] = (used[it.kind] ?? 0) + 1
+    picked.add(i)
+  })
+  items.forEach((_, i) => { if (picked.size < n) picked.add(i) })
+  return items.filter((_, i) => picked.has(i))
+}
+
 /** “我的”筛选。 */
 export function filterSituations(items: SituationItem[], mineOnly: boolean): SituationItem[] {
   return mineOnly ? items.filter((it) => it.mine) : items
@@ -58,7 +75,7 @@ export function stockSituationLines(d: StockSituations | null | undefined): Stoc
   return out.sort((x, y) => (x.date === y.date ? 0 : x.date < y.date ? 1 : -1))
 }
 
-/** K 线标记：每天一个（涨停 / 跌停 / 炸板优先，其次异动），悬停全文在 detail（ECharts 提示框转义渲染）。 */
+/** K 线标记：每天一个（涨停 / 跌停 / 炸板优先，其次异动）。原因全文放 detail：只有 ECharts K 线的提示框会显示（转义渲染），LWC K 线只画 text。 */
 export function stockSituationMarkers(d: StockSituations | null | undefined): KlineMarker[] {
   const byDate = new Map<string, { text: string; details: string[] }>()
   for (const line of stockSituationLines(d)) {

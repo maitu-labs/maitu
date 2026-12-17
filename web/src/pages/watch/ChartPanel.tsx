@@ -250,7 +250,8 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
         if (list.length < 5) { list.push(item); byDate.set(date, list) }
       }
       for (const [date, list] of byDate) markers.push({ date, side: 'sell', text: `新闻 ${list.length}`, detail: list.map((it) => it.title).join('；') })
-      // T2：涨停 / 跌停 / 炸板与异动原因（专题数据插件）；原因在 detail，提示框转义渲染。
+      // T2：涨停 / 跌停 / 炸板与异动原因（专题数据插件）。看盘页的 LWC K 线只画标记文字，原因看报价头下的“异动原因”一行；
+      // detail 只在 ECharts K 线的提示框里出现（转义渲染）。
       const dateSet = new Set(dates)
       for (const m of stockSituationMarkers(situations)) if (dateSet.has(m.date)) markers.push(m)
     }

@@ -48,3 +48,16 @@ test('stock situation lines and markers', async () => {
   assert.match(m15.detail, /涨停 首板：<img>机器人/)
   assert.equal(marks.find((m) => m.date === '2026-12-16').text, '异动')
 })
+
+test('collapsed view mixes kinds so breaks and limit-downs show on busy days', async () => {
+  const { collapsedSituations } = await import('./situationsModel.ts')
+  const items = [
+    { code: 'm', kind: 'down', mine: true },
+    ...Array.from({ length: 20 }, (_, i) => ({ code: `u${i}`, kind: 'up' })),
+    { code: 'd1', kind: 'down' }, { code: 'd2', kind: 'down' }, { code: 'd3', kind: 'down' },
+    { code: 'b1', kind: 'break' }, { code: 'x1', kind: 'unusual' },
+  ]
+  const got = collapsedSituations(items, 8).map((it) => it.code)
+  assert.deepEqual(got, ['m', 'u0', 'u1', 'u2', 'u3', 'd1', 'd2', 'b1'])
+  assert.equal(collapsedSituations(items.slice(0, 3), 8).length, 3)
+})
