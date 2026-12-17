@@ -217,7 +217,7 @@
 | `dataset.list` | `{}` | `{datasets: [{id, history}]}`，`history` 为 `none`（只有当前值）/ `date`（可按交易日查历史）/ `range`（可按区间查） |
 | `dataset.fetch` | `{dataset, date?, from?, to?, cursor?, params?}` | `{rows: [...], nextCursor?, asOf?}` |
 
-- **数据集名与行结构由宿主定义**，见 [`datasets.json`](plugin-protocol/schema/datasets.json)（由 `internal/datasource/dataset.go` 生成）。目前有：`cn.limit_up_pool`（涨停池）、`cn.limit_down_pool`（跌停池）、`cn.limit_break_pool`（炸板池）、`cn.limit_ladder`（连板天梯）、`cn.limit_stats`（涨停强度与晋级统计）、`cn.anomaly_reason`（异动原因）、`cn.board_list`（板块列表）、`cn.board_members`（板块成分）。
+- **数据集名与行结构由宿主定义**，见 [`datasets.json`](plugin-protocol/schema/datasets.json)（由 `internal/datasource/dataset.go` 生成）。目前有：`cn.limit_up_pool`（涨停池）、`cn.limit_down_pool`（跌停池）、`cn.limit_break_pool`（炸板池）、`cn.limit_ladder`（连板天梯）、`cn.limit_stats`（涨停强度与晋级统计）、`cn.anomaly_reason`（异动原因）、`cn.board_list`（板块列表）、`cn.board_members`（板块成分）、`cn.financials`（财务报表主要科目，每行一个代码一个报告期）、`cn.financial_indicators`（财务指标，百分比按百分数）。
 - 插件不能自造表或字段：宿主不认识的数据集不调用也不展示；行里多出来的字段丢弃；缺必填字段或类型不对（日期、时间、6 位代码、整数、有限数）时整页拒绝；字符串按字段上限截断；单页行数有上限。
 - 新增数据集或字段由宿主改 `dataset.go` 并重新生成 `datasets.json`；只追加可选字段才向后兼容。
 - 第三方文本（涨停原因、异动原因）进模型前放进不可信分隔块，前端照旧按纯文本渲染。
