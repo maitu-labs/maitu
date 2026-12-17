@@ -117,6 +117,7 @@ type USMarket struct {
 	metaSource  string
 	syncErr     string
 	syncRunning bool
+	metaLoading bool
 	retryAt     time.Time // 上一轮有失败时，到这个时间之前不再试（每分钟检查，但失败后退避 10 分钟）
 }
 
@@ -136,8 +137,9 @@ func (u *USMarket) Source() (ds.MarketSource, string, bool) {
 }
 
 // Status 返回接入状态（不调用插件）。
+// 插件的数据授权说明与规则核对结果在内存里：重启后（或换了插件）第一次查状态时在后台读一次 market.meta，不拖慢这次请求。
 func (u *USMarket) Status(ctx context.Context) USMarketStatus {
-	_, name, ok := u.Source()
+	src, name, ok := u.Source()
 	if !ok {
 		return USMarketStatus{}
 	}
@@ -145,6 +147,9 @@ func (u *USMarket) Status(ctx context.Context) USMarketStatus {
 	u.mu.Lock()
 	if u.metaSource == name {
 		st.DataLicense, st.MetaDiffs = u.license, slices.Clone(u.metaDiffs)
+	} else if !u.metaLoading {
+		u.metaLoading = true
+		go u.loadMeta(src, name)
 	}
 	st.SyncError = u.syncErr
 	u.mu.Unlock()
@@ -348,17 +353,7 @@ func (u *USMarket) SyncCalendar(ctx context.Context, src ds.MarketSource, name s
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if meta, err := src.Meta(cctx, USMarketID); err == nil {
-		diffs := market.CheckPluginMeta(m, meta)
-		u.mu.Lock()
-		u.license, u.metaDiffs, u.metaSource = meta.DataLicense, diffs, name
-		u.mu.Unlock()
-		if len(diffs) > 0 {
-			u.logf("美股插件 %s 的市场规则与宿主不一致（以宿主为准）：%s", name, strings.Join(diffs, "；"))
-		}
-	} else if !errors.Is(err, ds.ErrNotSupported) {
-		u.logf("美股插件 %s 的 market.meta 读取失败：%v", name, err)
-	}
+	u.applyMeta(cctx, src, name)
 	days, err := src.Calendar(cctx, USMarketID, from, to)
 	if errors.Is(err, ds.ErrNotSupported) {
 		return nil
@@ -367,6 +362,36 @@ func (u *USMarket) SyncCalendar(ctx context.Context, src ds.MarketSource, name s
 		return err
 	}
 	return u.st.UpsertMarketCalendar(ctx, USMarketID, days, "plugin:"+name, u.now())
+}
+
+// applyMeta 读插件的 market.meta：记下数据授权说明，并与宿主规则逐项核对（以宿主为准，只记差异）。
+func (u *USMarket) applyMeta(ctx context.Context, src ds.MarketSource, name string) {
+	meta, err := src.Meta(ctx, USMarketID)
+	if err != nil {
+		if !errors.Is(err, ds.ErrNotSupported) {
+			u.logf("美股插件 %s 的 market.meta 读取失败：%v", name, err)
+		}
+		u.mu.Lock()
+		u.metaSource = name // 不支持或失败：本次进程内不再反复读，等下一次日历同步
+		u.mu.Unlock()
+		return
+	}
+	diffs := market.CheckPluginMeta(&market.USMeta, meta)
+	u.mu.Lock()
+	u.license, u.metaDiffs, u.metaSource = meta.DataLicense, diffs, name
+	u.mu.Unlock()
+	if len(diffs) > 0 {
+		u.logf("美股插件 %s 的市场规则与宿主不一致（以宿主为准）：%s", name, strings.Join(diffs, "；"))
+	}
+}
+
+func (u *USMarket) loadMeta(src ds.MarketSource, name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	u.applyMeta(ctx, src, name)
+	u.mu.Lock()
+	u.metaLoading = false
+	u.mu.Unlock()
 }
 
 // SyncSecurities 翻完插件的 securities.list 写入 intl_security；代码不合法（不是统一写法）的行跳过。

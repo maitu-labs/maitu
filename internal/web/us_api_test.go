@@ -24,6 +24,11 @@ func (webFakeUS) Name() string      { return "fake-us-web" }
 func (webFakeUS) Markets() []string { return []string{"US"} }
 func (webFakeUS) MaxBatch() int     { return 50 }
 
+func (webFakeUS) Meta(context.Context, string) (ds.MarketMeta, error) {
+	return ds.MarketMeta{Market: "US", Timezone: "America/New_York", Currency: "USD", LotSize: 1, LimitRule: "none", SameDayExit: true,
+		Sessions: []ds.MarketSession{{Name: "regular", Open: "09:30", Close: "16:00"}}}, nil
+}
+
 func (f webFakeUS) Quotes(_ context.Context, _ string, symbols []string) (ds.QuoteSnapshot, error) {
 	ts := time.Date(2026, 12, 17, 20, 59, 0, 0, time.UTC).UnixMilli() // 美东 12-17 15:59
 	var items []ds.Quote
