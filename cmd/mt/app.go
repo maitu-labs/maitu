@@ -276,6 +276,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		a.pmBook.OnTick(a.shadow.Tick)
 	}
 
+	a.pmgr.SetHostVersion(version)
 	a.pmgr.SetReloadHook(a.Reload)
 	return a, nil
 }

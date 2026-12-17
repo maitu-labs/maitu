@@ -38,6 +38,7 @@ type RegistryIndex struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	UpdatedAt   string          `json:"updatedAt"`
+	Serial      int64           `json:"serial,omitempty"` // v2：每次发布递增，宿主拒绝更旧的索引（防回放）
 	Plugins     []RegistryEntry `json:"plugins"`
 }
 
@@ -61,7 +62,19 @@ type RegistryEntry struct {
 	Runtime     string                  `json:"runtime"` // go | python | binary
 	Path        string                  `json:"path,omitempty"`
 	Description string                  `json:"description,omitempty"`
-	Downloads   map[string]DownloadSpec `json:"downloads,omitempty"` // "windows/amd64" -> spec
+	Downloads   map[string]DownloadSpec `json:"downloads,omitempty"` // "windows/amd64" -> spec（schema 1）
+	// MinHostVersion / ProtocolVersion：schema 1 平铺写法；schema 2 写在 versions 里（版本级缺省沿用插件级）。
+	MinHostVersion  string            `json:"minHostVersion,omitempty"`
+	ProtocolVersion int               `json:"protocolVersion,omitempty"`
+	Versions        []RegistryVersion `json:"versions,omitempty"` // schema 2：最近若干个版本，供升级与回滚
+}
+
+// VersionOption 是插件页“安装指定版本”下拉里的一项。
+type VersionOption struct {
+	Version    string `json:"version"`
+	ReleasedAt string `json:"releasedAt,omitempty"`
+	Compatible bool   `json:"compatible"`
+	Reason     string `json:"reason,omitempty"` // 装不了的白话原因
 }
 
 func (e *RegistryEntry) NormalizedID() string {
@@ -102,6 +115,12 @@ type MarketItem struct {
 	Config          []plugin.Field     `json:"config,omitempty"`
 	Values          map[string]string  `json:"values,omitempty"`
 	Process         *ext.Status        `json:"process,omitempty"`
+	// P3：来源签名状态（official / pinned / unsigned / local）、可回滚的上一个版本、可安装版本列表与最近一次安装失败原因。
+	Signature       string          `json:"signature,omitempty"`
+	PreviousVersion string          `json:"previousVersion,omitempty"`
+	Versions        []VersionOption `json:"versions,omitempty"`
+	Incompatible    string          `json:"incompatible,omitempty"` // 没有任何可安装版本时的原因
+	LastError       string          `json:"lastError,omitempty"`
 }
 
 type Manager struct {
@@ -112,19 +131,60 @@ type Manager struct {
 	httpClient func() *http.Client
 	proxyAddr  func() string
 	onReload   func(ctx context.Context) error
+
+	officialURL  string              // 官方源索引地址（测试可替换）
+	officialKeys []MinisignPublicKey // 官方源信任公钥（测试可替换）
+	hostVersion  string              // 主程序版本，用于按 minHostVersion 过滤
+	// probe 在切换到新版本之前启动插件做一次健康检查；测试可替换。
+	probe func(ctx context.Context, rec store.InstalledPluginRecord) error
+
+	errMu   sync.Mutex
+	lastErr map[string]string // 插件 ID → 最近一次安装 / 升级 / 回滚失败的原因（只在内存里）
 }
 
 func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, proxyFn func() string) *Manager {
 	if dataDir == "" || dataDir == "." || dataDir == ":memory:" {
 		dataDir = "data"
 	}
-	return &Manager{
-		store:      st,
-		baseDir:    filepath.Join(dataDir, "plugins"),
-		cacheDir:   filepath.Join(dataDir, "plugin-cache"),
-		httpClient: httpFn,
-		proxyAddr:  proxyFn,
+	m := &Manager{
+		store:        st,
+		baseDir:      filepath.Join(dataDir, "plugins"),
+		cacheDir:     filepath.Join(dataDir, "plugin-cache"),
+		httpClient:   httpFn,
+		proxyAddr:    proxyFn,
+		officialURL:  OfficialRegistryURL,
+		officialKeys: OfficialPublicKeys(),
+		hostVersion:  "dev",
+		lastErr:      map[string]string{},
 	}
+	m.probe = func(ctx context.Context, rec store.InstalledPluginRecord) error {
+		spec, cfg := m.processSpec(rec)
+		return probeHealth(ctx, spec, cfg)
+	}
+	return m
+}
+
+// SetHostVersion 设置主程序版本（cmd/mt 启动时传入编译注入的 main.version）。
+func (m *Manager) SetHostVersion(v string) {
+	if v = strings.TrimSpace(v); v != "" {
+		m.hostVersion = v
+	}
+}
+
+func (m *Manager) setLastErr(id string, err error) {
+	m.errMu.Lock()
+	defer m.errMu.Unlock()
+	if err == nil {
+		delete(m.lastErr, id)
+	} else {
+		m.lastErr[id] = err.Error()
+	}
+}
+
+func (m *Manager) getLastErr(id string) string {
+	m.errMu.Lock()
+	defer m.errMu.Unlock()
+	return m.lastErr[id]
 }
 
 func (m *Manager) SetReloadHook(fn func(ctx context.Context) error) {
@@ -141,7 +201,10 @@ func (m *Manager) Init(ctx context.Context) error {
 	if err := os.MkdirAll(m.cacheDir, 0o755); err != nil {
 		return err
 	}
-	if err := m.store.DeleteBuiltinPluginSource(ctx, "official", retiredDefaultSource); err != nil {
+	if err := m.store.DeleteBuiltinPluginSource(ctx, OfficialSourceID, retiredDefaultSource); err != nil {
+		return err
+	}
+	if err := m.ensureOfficialSource(ctx); err != nil {
 		return err
 	}
 	installed, err := m.store.ListInstalledPlugins(ctx)
@@ -155,11 +218,39 @@ func (m *Manager) Init(ctx context.Context) error {
 			log.Printf("pmarket: 内置源优先，跳过外部插件 %s", rec.ID)
 			continue
 		}
+		// P3：旧版单版本目录迁到按版本存放；失败时按旧目录继续挂载（兼容读取）。
+		if migrated, merr := m.migrateLegacyDir(ctx, rec); merr != nil {
+			log.Printf("pmarket: 插件 %s 仍按旧目录挂载：%v", rec.ID, merr)
+		} else {
+			rec = migrated
+		}
 		if err := m.mountInstalled(rec); err != nil {
 			log.Printf("pmarket: 挂载已安装插件 %s 失败: %v", rec.ID, err)
 		}
 	}
 	return nil
+}
+
+// ensureOfficialSource 登记内置官方源（不可删除）。只登记、不联网：索引在管理员点“检查更新”时才拉取。
+// 地址与内置值不一致时（旧版本留下的记录）改回内置地址，并清空旧缓存。
+func (m *Manager) ensureOfficialSource(ctx context.Context) error {
+	srcs, err := m.store.ListPluginSources(ctx)
+	if err != nil {
+		return err
+	}
+	for _, s := range srcs {
+		if s.ID != OfficialSourceID {
+			continue
+		}
+		if s.URL == m.officialURL && s.Builtin {
+			return nil
+		}
+		if err := m.store.ResetPluginSourceCache(ctx, s.ID); err != nil {
+			return err
+		}
+		break
+	}
+	return m.store.SavePluginSource(ctx, store.PluginSourceRecord{ID: OfficialSourceID, Name: OfficialSourceName, URL: m.officialURL, Builtin: true})
 }
 
 func isLocalDir(u string) bool {
@@ -178,13 +269,24 @@ func validateHTTPS(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// AddSource 新增一个 HTTPS Git 仓库或 HTTPS 插件索引。
-func (m *Manager) AddSource(ctx context.Context, name, rawURL string) (store.PluginSourceRecord, error) {
+// AddSource 新增一个 HTTPS Git 仓库或 HTTPS 插件索引。pubkey 可选：填了就固定下来，之后该源的索引必须由它签名。
+func (m *Manager) AddSource(ctx context.Context, name, rawURL, pubkey string) (store.PluginSourceRecord, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if _, err := validateHTTPS(rawURL); err != nil {
 		return store.PluginSourceRecord{}, err
 	}
-	return m.addSource(ctx, name, rawURL)
+	if rawURL == m.officialURL {
+		return store.PluginSourceRecord{}, errors.New("官方插件源已内置，不用再添加")
+	}
+	pin := ""
+	if strings.TrimSpace(pubkey) != "" {
+		k, err := ParseMinisignPublicKey(pubkey)
+		if err != nil {
+			return store.PluginSourceRecord{}, fmt.Errorf("公钥无效：%w", err)
+		}
+		pin = encodeMinisignPublicKey(k)
+	}
+	return m.addSource(ctx, name, rawURL, pin)
 }
 
 // AddLocalSource 供 CLI 登记由管理员明确指定的本地插件目录。
@@ -197,10 +299,10 @@ func (m *Manager) AddLocalSource(ctx context.Context, name, dir string) (store.P
 	if err != nil {
 		return store.PluginSourceRecord{}, err
 	}
-	return m.addSource(ctx, name, path)
+	return m.addSource(ctx, name, path, "")
 }
 
-func (m *Manager) addSource(ctx context.Context, name, rawURL string) (store.PluginSourceRecord, error) {
+func (m *Manager) addSource(ctx context.Context, name, rawURL, pubkey string) (store.PluginSourceRecord, error) {
 	h := sha256.Sum256([]byte(rawURL))
 	id := "src-" + hex.EncodeToString(h[:4])
 	rec := store.PluginSourceRecord{
@@ -208,8 +310,9 @@ func (m *Manager) addSource(ctx context.Context, name, rawURL string) (store.Plu
 		Name:    strings.TrimSpace(name),
 		URL:     rawURL,
 		Builtin: false,
+		PubKey:  pubkey,
 	}
-	idx, rawBytes, err := m.fetchRegistry(ctx, rec)
+	idx, rawBytes, signed, err := m.fetchRegistry(ctx, rec)
 	if err != nil {
 		return rec, fmt.Errorf("无法读取插件源索引 registry.json：%w", err)
 	}
@@ -220,16 +323,39 @@ func (m *Manager) addSource(ctx context.Context, name, rawURL string) (store.Plu
 		rec.Name = id
 	}
 	rec.CachedJSON = string(rawBytes)
+	rec.Signed = signed
+	if signed {
+		rec.Serial = idx.Serial
+	}
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	if err := m.store.SavePluginSource(ctx, rec); err != nil {
 		return rec, err
 	}
+	m.decorateSource(&rec)
 	return rec, nil
 }
 
+// decorateSource 补上只用于展示的字段（公钥 keyID）。
+func (m *Manager) decorateSource(s *store.PluginSourceRecord) {
+	switch {
+	case m.isOfficial(*s):
+		if len(m.officialKeys) > 0 {
+			ids := make([]string, 0, len(m.officialKeys))
+			for _, k := range m.officialKeys {
+				ids = append(ids, k.KeyIDHex())
+			}
+			s.KeyID = strings.Join(ids, ", ")
+		}
+	case s.PubKey != "":
+		if k, err := ParseMinisignPublicKey(s.PubKey); err == nil {
+			s.KeyID = k.KeyIDHex()
+		}
+	}
+}
+
 func (m *Manager) RemoveSource(ctx context.Context, id string) error {
-	if id == "official" {
-		return errors.New("官方插件源不可删除（可修改地址或刷新）")
+	if id == OfficialSourceID {
+		return errors.New("官方插件源不可删除")
 	}
 	_ = os.RemoveAll(filepath.Join(m.cacheDir, "sources", safeDirName(id)))
 	return m.store.DeletePluginSource(ctx, id)
@@ -264,11 +390,15 @@ func (m *Manager) RefreshSource(ctx context.Context, id string) (RegistryIndex, 
 	if target == nil {
 		return RegistryIndex{}, fmt.Errorf("插件源 %q 不存在", id)
 	}
-	idx, rawBytes, err := m.fetchRegistry(ctx, *target)
+	idx, rawBytes, signed, err := m.fetchRegistry(ctx, *target)
 	if err != nil {
 		return RegistryIndex{}, err
 	}
 	target.CachedJSON = string(rawBytes)
+	target.Signed = signed
+	if signed {
+		target.Serial = idx.Serial
+	}
 	target.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	if target.Name == "" && idx.Name != "" {
 		target.Name = idx.Name
@@ -276,36 +406,45 @@ func (m *Manager) RefreshSource(ctx context.Context, id string) (RegistryIndex, 
 	return idx, m.store.SavePluginSource(ctx, *target)
 }
 
-func (m *Manager) fetchRegistry(ctx context.Context, src store.PluginSourceRecord) (RegistryIndex, []byte, error) {
-	var raw []byte
-	var err error
+// fetchRegistry 拉取 registry.json 与同目录的 registry.json.minisig，并按该源的信任设置验签、检查 serial。
+// 返回的 raw 就是验过签的那份字节，调用方原样写进缓存。
+func (m *Manager) fetchRegistry(ctx context.Context, src store.PluginSourceRecord) (RegistryIndex, []byte, bool, error) {
+	var raw, sig []byte
+	var err, sigErr error
 	u := strings.TrimSpace(src.URL)
 
 	if isLocalDir(u) {
 		raw, err = os.ReadFile(filepath.Join(u, "registry.json"))
+		sig, sigErr = os.ReadFile(filepath.Join(u, "registry.json.minisig"))
 	} else {
 		parsed, parseErr := validateHTTPS(u)
 		if parseErr != nil {
-			return RegistryIndex{}, nil, parseErr
+			return RegistryIndex{}, nil, false, parseErr
 		}
 		if strings.HasSuffix(strings.ToLower(parsed.Path), "/registry.json") {
 			raw, err = m.httpGet(ctx, u)
+			if err == nil {
+				if _, required, _ := m.trustKeys(src); required {
+					sig, sigErr = m.httpGet(ctx, u+".minisig")
+				}
+			}
 		} else {
 			repoDir, gerr := m.syncGitRepo(ctx, src.ID, u)
 			if gerr != nil {
-				return RegistryIndex{}, nil, gerr
+				return RegistryIndex{}, nil, false, gerr
 			}
 			raw, err = os.ReadFile(filepath.Join(repoDir, "registry.json"))
+			sig, sigErr = os.ReadFile(filepath.Join(repoDir, "registry.json.minisig"))
 		}
 	}
 	if err != nil {
-		return RegistryIndex{}, nil, err
+		return RegistryIndex{}, nil, false, err
 	}
-	var idx RegistryIndex
-	if err := json.Unmarshal(raw, &idx); err != nil {
-		return RegistryIndex{}, nil, fmt.Errorf("registry.json 解析失败: %w", err)
+	idx, signed, err := m.verifyRegistry(src, raw, sig, sigErr)
+	if err != nil {
+		return RegistryIndex{}, nil, false, err
 	}
-	return idx, raw, nil
+	return idx, raw, signed, nil
 }
 
 func (m *Manager) syncGitRepo(ctx context.Context, sourceID, repoURL string) (string, error) {
@@ -383,20 +522,36 @@ func (m *Manager) httpGet(ctx context.Context, targetURL string) ([]byte, error)
 	return io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 }
 
+// InstallRequest 描述一次安装 / 升级 / 安装指定版本。
+type InstallRequest struct {
+	SourceID      string // 为空时在全部插件源里找
+	PluginID      string // kind/name
+	Version       string // 为空时安装最新的可安装版本
+	AllowUnsigned bool   // 来源未签名时须由管理员二次确认
+}
+
+// InstallResult 是安装结果：Previous 为切换前的版本（全新安装时为空）。
+type InstallResult struct {
+	Record    store.InstalledPluginRecord
+	Previous  string
+	Signature string
+}
+
 // Install 从指定插件源安装或在线升级一个插件，并在成功后热重载运行时。
-func (m *Manager) Install(ctx context.Context, sourceID, pluginID string) (store.InstalledPluginRecord, error) {
+// 新版本装到独立的版本目录，健康检查通过后才切换；不通过就留在当前版本。不做自动升级。
+func (m *Manager) Install(ctx context.Context, req InstallRequest) (InstallResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	srcs, err := m.store.ListPluginSources(ctx)
 	if err != nil {
-		return store.InstalledPluginRecord{}, err
+		return InstallResult{}, err
 	}
 	var chosenSrc *store.PluginSourceRecord
 	var chosenEntry *RegistryEntry
 	for i := range srcs {
 		s := &srcs[i]
-		if sourceID != "" && s.ID != sourceID {
+		if req.SourceID != "" && s.ID != req.SourceID {
 			continue
 		}
 		if s.CachedJSON == "" {
@@ -413,7 +568,7 @@ func (m *Manager) Install(ctx context.Context, sourceID, pluginID string) (store
 			continue
 		}
 		for j := range idx.Plugins {
-			if idx.Plugins[j].NormalizedID() == pluginID {
+			if idx.Plugins[j].NormalizedID() == req.PluginID {
 				chosenSrc = s
 				chosenEntry = &idx.Plugins[j]
 				break
@@ -424,63 +579,84 @@ func (m *Manager) Install(ctx context.Context, sourceID, pluginID string) (store
 		}
 	}
 	if chosenSrc == nil || chosenEntry == nil {
-		return store.InstalledPluginRecord{}, fmt.Errorf("在插件源中未找到插件 %q", pluginID)
+		return InstallResult{}, fmt.Errorf("在插件源中未找到插件 %q", req.PluginID)
 	}
-	return m.installInternal(ctx, *chosenSrc, *chosenEntry, true)
+	sigState := m.signatureState(*chosenSrc)
+	if (sigState == SigUnsigned || sigState == SigLocal) && !req.AllowUnsigned {
+		return InstallResult{Signature: sigState}, ErrUnsignedNeedsConfirm
+	}
+	ver, err := m.pickVersion(*chosenEntry, req.Version, isLocalDir(chosenSrc.URL))
+	if err != nil {
+		m.setLastErr(req.PluginID, err)
+		return InstallResult{Signature: sigState}, err
+	}
+	res, err := m.installInternal(ctx, *chosenSrc, *chosenEntry, ver, true)
+	res.Signature = sigState
+	m.setLastErr(req.PluginID, err)
+	return res, err
 }
 
-func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRecord, entry RegistryEntry, triggerReload bool) (store.InstalledPluginRecord, error) {
+func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRecord, entry RegistryEntry, ver RegistryVersion, triggerReload bool) (InstallResult, error) {
 	id := entry.NormalizedID()
 	kind, name, _ := strings.Cut(id, "/")
 	if err := (plugin.Manifest{Kind: plugin.Kind(kind), Name: name, Version: "registry"}).Validate(); err != nil {
-		return store.InstalledPluginRecord{}, fmt.Errorf("插件 ID 不合法：%w", err)
+		return InstallResult{}, fmt.Errorf("插件 ID 不合法：%w", err)
 	}
 	if builtin, ok := plugin.Get(plugin.Kind(kind), name); ok && builtin.Builtin {
-		return store.InstalledPluginRecord{}, fmt.Errorf("插件 %s 与内置插件重名", id)
+		return InstallResult{}, fmt.Errorf("插件 %s 与内置插件重名", id)
 	}
 	existing, hasExisting, err := m.store.GetInstalledPlugin(ctx, id)
 	if err != nil {
-		return store.InstalledPluginRecord{}, err
+		return InstallResult{}, err
 	}
 	local := isLocalDir(src.URL)
 	if !local {
 		if _, err := validateHTTPS(src.URL); err != nil {
-			return store.InstalledPluginRecord{}, err
+			return InstallResult{}, err
 		}
 	}
-
-	installDir, err := filepath.Abs(filepath.Join(m.baseDir, safeDirName(id)))
+	root, err := m.pluginRoot(id)
 	if err != nil {
-		return store.InstalledPluginRecord{}, err
+		return InstallResult{}, err
 	}
-	stageDir := installDir + ".staging"
+	if hasExisting && samePath(existing.InstallDir, root) {
+		// 旧版单版本目录启动时没能迁移（例如 Windows 下文件被占用）：先停进程再迁一次，迁不动就不升级，免得新旧文件混在一起。
+		if p := ext.Get(id); p != nil {
+			p.Close()
+		}
+		migrated, merr := m.migrateLegacyDir(ctx, existing)
+		if merr != nil || samePath(migrated.InstallDir, root) {
+			return InstallResult{}, fmt.Errorf("旧插件目录无法迁移到按版本存放的布局，已取消升级：%v", merr)
+		}
+		existing = migrated
+		_ = m.mountInstalled(existing)
+	}
+
+	stageDir := root + ".staging"
 	_ = os.RemoveAll(stageDir)
 	if err := os.MkdirAll(stageDir, 0o755); err != nil {
-		return store.InstalledPluginRecord{}, err
+		return InstallResult{}, err
 	}
 	defer os.RemoveAll(stageDir)
 
-	var cmdArgs []string
-	platKey := runtime.GOOS + "/" + runtime.GOARCH
-
-	if dl, hasDL := entry.Downloads[platKey]; hasDL && dl.URL != "" {
-		// 1. 优先使用预编译二进制压缩包或单文件下载
+	if dl, hasDL := ver.Downloads[platformKey()]; hasDL && dl.URL != "" {
+		// 1. 优先使用预编译二进制压缩包（SHA256 来自验过签的索引）
 		if err := m.downloadAndExtract(ctx, dl, stageDir); err != nil {
-			return store.InstalledPluginRecord{}, err
+			return InstallResult{}, err
 		}
 	} else {
 		if !local {
-			return store.InstalledPluginRecord{}, errors.New("远程插件必须提供当前平台的 HTTPS 安装包和 SHA256 校验和")
+			return InstallResult{}, errors.New("远程插件必须提供当前平台的 HTTPS 安装包和 SHA256 校验和")
 		}
 		// 2. 从 CLI 登记的本地目录复制插件源码并构建。
 		repoRoot := src.URL
 		subPath := filepath.FromSlash(strings.TrimPrefix(entry.Path, "/"))
 		srcPluginDir := filepath.Join(repoRoot, subPath)
 		if !isSubPath(repoRoot, srcPluginDir) {
-			return store.InstalledPluginRecord{}, errors.New("插件源路径不合法（越界访问）")
+			return InstallResult{}, errors.New("插件源路径不合法（越界访问）")
 		}
 		if err := copyDir(srcPluginDir, stageDir); err != nil {
-			return store.InstalledPluginRecord{}, fmt.Errorf("复制插件文件失败: %w", err)
+			return InstallResult{}, fmt.Errorf("复制插件文件失败: %w", err)
 		}
 		if entry.Runtime == "go" {
 			binName := "plugin"
@@ -489,7 +665,7 @@ func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRec
 			}
 			outBin := filepath.Join(stageDir, binName)
 			if err := buildGoPlugin(ctx, repoRoot, srcPluginDir, outBin); err != nil {
-				return store.InstalledPluginRecord{}, err
+				return InstallResult{}, err
 			}
 			// 编译完成后移除安装目录中的 .go 源码文件，避免在主仓根目录执行 go vet/test ./... 时误扫描无 go.mod 的插件运行目录
 			if entries, rerr := os.ReadDir(stageDir); rerr == nil {
@@ -502,65 +678,81 @@ func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRec
 		}
 	}
 
-	// 读取并校验清单 plugin.json
-	mfBytes, err := os.ReadFile(filepath.Join(stageDir, "plugin.json"))
+	// 读取并校验清单 plugin.json：ID、类型、版本都要与索引一致。
+	mf, err := readManifest(stageDir)
 	if err != nil {
-		return store.InstalledPluginRecord{}, fmt.Errorf("插件包缺少 plugin.json: %w", err)
-	}
-	var mf plugin.Manifest
-	if err := json.Unmarshal(mfBytes, &mf); err != nil {
-		return store.InstalledPluginRecord{}, fmt.Errorf("plugin.json 格式错误: %w", err)
-	}
-	if err := mf.Validate(); err != nil {
-		return store.InstalledPluginRecord{}, err
+		return InstallResult{}, err
 	}
 	if mf.ID() != id {
-		return store.InstalledPluginRecord{}, fmt.Errorf("插件清单 ID %q 与索引 %q 不一致", mf.ID(), id)
+		return InstallResult{}, fmt.Errorf("插件清单 ID %q 与索引 %q 不一致", mf.ID(), id)
+	}
+	if entry.Kind != "" && mf.Kind != entry.Kind {
+		return InstallResult{}, fmt.Errorf("插件清单类型 %q 与索引 %q 不一致", mf.Kind, entry.Kind)
+	}
+	if !local && ver.Version != "" && mf.Version != ver.Version {
+		return InstallResult{}, fmt.Errorf("插件包版本 %s 与索引 %s 不一致，已拒绝安装", mf.Version, ver.Version)
 	}
 	rt := entry.Runtime
 	if rt == "" {
 		rt = mf.Runtime
 	}
-	if _, err := resolveCommand(stageDir, rt, mf.Entry); err != nil {
-		return store.InstalledPluginRecord{}, err
-	}
-
-	// 切换到正式安装目录
-	if oldProc := ext.Get(id); oldProc != nil {
-		oldProc.Close()
-	}
-	_ = os.RemoveAll(installDir)
-	if err := os.Rename(stageDir, installDir); err != nil {
-		return store.InstalledPluginRecord{}, fmt.Errorf("落盘插件目录失败: %w", err)
-	}
-
-	cmdArgs, err = resolveCommand(installDir, rt, mf.Entry)
+	stageCmd, err := resolveCommand(stageDir, rt, mf.Entry)
 	if err != nil {
-		return store.InstalledPluginRecord{}, err
+		return InstallResult{}, err
+	}
+	if rt != "python" {
+		// 入口必须可执行：不依赖 zip 里的权限位或文件名猜测。
+		_ = os.Chmod(stageCmd[0], 0o755)
+		if !local && runtime.GOOS == "linux" {
+			if err := checkStaticELFFile(stageCmd[0], runtime.GOARCH); err != nil {
+				return InstallResult{}, err
+			}
+		}
+	}
+
+	// 落到独立的版本目录（不动当前版本和回滚目标）。
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return InstallResult{}, err
+	}
+	versionDir := newVersionDir(root, mf.Version, existing.InstallDir, existing.PreviousDir)
+	_ = os.RemoveAll(versionDir)
+	if err := os.Rename(stageDir, versionDir); err != nil {
+		return InstallResult{}, fmt.Errorf("落盘插件目录失败: %w", err)
+	}
+	cmdArgs, err := resolveCommand(versionDir, rt, mf.Entry)
+	if err != nil {
+		_ = os.RemoveAll(versionDir)
+		return InstallResult{}, err
 	}
 
 	rec := store.InstalledPluginRecord{
 		ID:          mf.ID(),
 		SourceID:    src.ID,
 		Version:     mf.Version,
-		InstallDir:  installDir,
+		InstallDir:  versionDir,
 		Runtime:     rt,
 		Command:     cmdArgs,
 		Enabled:     true,
 		Config:      map[string]string{},
 		InstalledAt: existing.InstalledAt,
 	}
+	res := InstallResult{}
 	if hasExisting {
 		rec.Enabled = existing.Enabled
 		rec.Config = existing.Config
+		rec.PreviousVersion = existing.Version
+		rec.PreviousDir = existing.InstallDir
+		res.Previous = existing.Version
 	}
-
-	if err := m.mountInstalled(rec); err != nil {
-		return rec, err
+	if err := m.switchTo(ctx, rec, existing, hasExisting); err != nil {
+		_ = os.RemoveAll(versionDir)
+		if hasExisting {
+			return res, fmt.Errorf("新版本 %s 没有通过检查，仍使用 %s：%w", mf.Version, existing.Version, err)
+		}
+		return res, fmt.Errorf("插件 %s 没有通过检查，未安装：%w", mf.Version, err)
 	}
-	if err := m.store.SaveInstalledPlugin(ctx, rec, time.Now()); err != nil {
-		return rec, err
-	}
+	res.Record = rec
+	pruneVersions(root, rec.InstallDir, rec.PreviousDir)
 	// 若插件声明了侧边栏 UI 模块（如 crypto / predict）且当前处于启用状态，自动点亮对应侧栏模块
 	if mf.UIModule != "" && rec.Enabled {
 		_ = m.store.SaveUIModules(ctx, map[string]bool{mf.UIModule: true})
@@ -568,41 +760,124 @@ func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRec
 	if triggerReload && m.onReload != nil {
 		_ = m.onReload(ctx)
 	}
-	return rec, nil
+	return res, nil
 }
 
-func (m *Manager) mountInstalled(rec store.InstalledPluginRecord) error {
-	var env []string
-	if m.proxyAddr != nil {
-		if p := m.proxyAddr(); p != "" {
-			env = append(env, "MT_HTTP_PROXY="+p)
+// switchTo 先对目标版本做健康检查，通过后挂载并写库；挂载失败时恢复到原来的版本。
+func (m *Manager) switchTo(ctx context.Context, rec, old store.InstalledPluginRecord, hasOld bool) error {
+	if m.probe != nil {
+		if err := m.probe(ctx, rec); err != nil {
+			return fmt.Errorf("健康检查未通过：%w", err)
 		}
 	}
-	proc, err := ext.InstallOrReplace(ext.Spec{
-		ExpectedID: rec.ID,
-		Dir:        rec.InstallDir,
-		Command:    rec.Command,
-		Timeout:    60 * time.Second,
-		Env:        env,
-	})
-	if err != nil {
+	if err := m.mountInstalled(rec); err != nil {
+		if hasOld {
+			if rerr := m.mountInstalled(old); rerr != nil {
+				log.Printf("pmarket: 恢复插件 %s 的版本 %s 失败: %v", old.ID, old.Version, rerr)
+			}
+		}
 		return err
 	}
+	if err := m.store.SaveInstalledPlugin(ctx, rec, time.Now()); err != nil {
+		if hasOld {
+			_ = m.mountInstalled(old)
+		}
+		return err
+	}
+	return nil
+}
+
+// Rollback 回滚到上一个版本（上一个版本变成新的回滚目标，再点一次即回到原版本）。同样先做健康检查再切换。
+func (m *Manager) Rollback(ctx context.Context, pluginID string) (InstallResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	res, err := m.rollback(ctx, pluginID)
+	m.setLastErr(pluginID, err)
+	return res, err
+}
+
+func (m *Manager) rollback(ctx context.Context, pluginID string) (InstallResult, error) {
+	cur, exists, err := m.store.GetInstalledPlugin(ctx, pluginID)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	if !exists {
+		return InstallResult{}, fmt.Errorf("插件 %q 尚未安装", pluginID)
+	}
+	kind, name, _ := strings.Cut(pluginID, "/")
+	if builtin, ok := plugin.Get(plugin.Kind(kind), name); ok && builtin.Builtin {
+		return InstallResult{}, fmt.Errorf("插件 %s 与内置插件重名", pluginID)
+	}
+	root, err := m.pluginRoot(pluginID)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	if cur.PreviousDir == "" || !isSubPath(root, cur.PreviousDir) || samePath(cur.PreviousDir, root) {
+		return InstallResult{}, errors.New("没有可回滚的上一个版本")
+	}
+	if _, err := os.Stat(cur.PreviousDir); err != nil {
+		return InstallResult{}, fmt.Errorf("上一个版本 %s 的目录已不存在，无法回滚", cur.PreviousVersion)
+	}
+	mf, err := readManifest(cur.PreviousDir)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	if mf.ID() != pluginID {
+		return InstallResult{}, fmt.Errorf("上一个版本的清单 ID %q 与 %q 不一致", mf.ID(), pluginID)
+	}
+	cmd, err := resolveCommand(cur.PreviousDir, cur.Runtime, mf.Entry)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	next := cur
+	next.Version = mf.Version
+	next.InstallDir = cur.PreviousDir
+	next.Command = cmd
+	next.PreviousVersion = cur.Version
+	next.PreviousDir = cur.InstallDir
+	if err := m.switchTo(ctx, next, cur, true); err != nil {
+		return InstallResult{Previous: cur.Version}, fmt.Errorf("回滚到 %s 没有通过检查，仍使用 %s：%w", mf.Version, cur.Version, err)
+	}
+	if m.onReload != nil {
+		_ = m.onReload(ctx)
+	}
+	return InstallResult{Record: next, Previous: cur.Version}, nil
+}
+
+// processSpec 返回已安装插件的进程配置与下发配置（挂载与健康检查共用）。
+func (m *Manager) processSpec(rec store.InstalledPluginRecord) (ext.Spec, map[string]string) {
+	var env []string
 	cfg := map[string]string{}
 	for k, v := range rec.Config {
 		cfg[k] = v
 	}
 	if m.proxyAddr != nil {
 		if p := m.proxyAddr(); p != "" {
+			env = append(env, "MT_HTTP_PROXY="+p)
 			cfg["_http_proxy"] = p
 		}
+	}
+	return ext.Spec{
+		ExpectedID: rec.ID,
+		Dir:        rec.InstallDir,
+		Command:    rec.Command,
+		Timeout:    60 * time.Second,
+		Env:        env,
+	}, cfg
+}
+
+func (m *Manager) mountInstalled(rec store.InstalledPluginRecord) error {
+	spec, cfg := m.processSpec(rec)
+	proc, err := ext.InstallOrReplace(spec)
+	if err != nil {
+		return err
 	}
 	proc.SetConfig(cfg)
 	proc.SetEnabled(rec.Enabled)
 	return nil
 }
 
-// Uninstall 彻底卸载插件：停止进程、注销能力、删除本地目录与数据库记录，并触发运行时热重载。
+// Uninstall 彻底卸载插件：停止进程、注销能力、删除本地目录（含全部旧版本）与数据库记录，并触发运行时热重载。
 func (m *Manager) Uninstall(ctx context.Context, pluginID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -615,12 +890,16 @@ func (m *Manager) Uninstall(ctx context.Context, pluginID string) error {
 		return fmt.Errorf("插件 %q 尚未安装", pluginID)
 	}
 	ext.Uninstall(pluginID)
-	if rec.InstallDir != "" && isSubPath(m.baseDir, rec.InstallDir) {
+	if root, rerr := m.pluginRoot(pluginID); rerr == nil && isSubPath(m.baseDir, root) && !samePath(root, m.baseDir) {
+		_ = os.RemoveAll(root)
+	}
+	if rec.InstallDir != "" && isSubPath(m.baseDir, rec.InstallDir) && !samePath(rec.InstallDir, m.baseDir) {
 		_ = os.RemoveAll(rec.InstallDir)
 	}
 	if err := m.store.DeleteInstalledPlugin(ctx, pluginID); err != nil {
 		return err
 	}
+	m.setLastErr(pluginID, nil)
 	if m.onReload != nil {
 		_ = m.onReload(ctx)
 	}
@@ -693,29 +972,30 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 	for _, r := range installed {
 		instMap[r.ID] = r
 	}
-	srcNames := map[string]string{}
-	regMap := map[string]struct {
-		srcID   string
-		srcName string
-		entry   RegistryEntry
-	}{}
-	for _, s := range srcs {
-		srcNames[s.ID] = s.Name
+	type regRef struct {
+		src   store.PluginSourceRecord
+		entry RegistryEntry
+	}
+	srcByID := map[string]store.PluginSourceRecord{}
+	regMap := map[string]regRef{}
+	regBySrc := map[string]regRef{} // 源 ID + "\x00" + 插件 ID
+	for i := range srcs {
+		m.decorateSource(&srcs[i])
+		s := srcs[i]
+		srcByID[s.ID] = s
 		if s.CachedJSON == "" {
 			continue
 		}
-		var idx RegistryIndex
-		if json.Unmarshal([]byte(s.CachedJSON), &idx) != nil {
+		idx, err := parseRegistry([]byte(s.CachedJSON))
+		if err != nil {
 			continue
 		}
 		for _, e := range idx.Plugins {
 			id := e.NormalizedID()
-			if _, exists := regMap[id]; !exists || s.ID == "official" {
-				regMap[id] = struct {
-					srcID   string
-					srcName string
-					entry   RegistryEntry
-				}{srcID: s.ID, srcName: s.Name, entry: e}
+			ref := regRef{src: s, entry: e}
+			regBySrc[s.ID+"\x00"+id] = ref
+			if _, exists := regMap[id]; !exists || m.isOfficial(s) {
+				regMap[id] = ref
 			}
 		}
 	}
@@ -732,14 +1012,17 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 			if isManaged {
 				out = append(out, MarketItem{
 					ID: id, Name: mf.Name, Kind: mf.Kind, KindLabel: plugin.KindLabel[mf.Kind], Label: mf.Label,
-					SourceID: rec.SourceID, SourceName: srcNames[rec.SourceID], Runtime: rec.Runtime,
+					SourceID: rec.SourceID, SourceName: srcByID[rec.SourceID].Name, Runtime: rec.Runtime,
 					Installed: true, Version: rec.Version, State: "与内置插件重名，未挂载", Uninstallable: true,
 				})
 			}
 			continue
 		}
 		seen[id] = true
-		reg, inReg := regMap[id]
+		reg, inReg := regBySrc[rec.SourceID+"\x00"+id]
+		if !inReg {
+			reg, inReg = regMap[id]
+		}
 
 		item := MarketItem{
 			ID:            id,
@@ -755,8 +1038,8 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 			Tags:          mf.Tags,
 			Recommended:   mf.Recommended,
 			Runtime:       orStr(rec.Runtime, mf.Runtime, "binary"),
-			SourceID:      orStr(rec.SourceID, reg.srcID, "local"),
-			SourceName:    orStr(srcNames[rec.SourceID], reg.srcName, "本地目录"),
+			SourceID:      orStr(rec.SourceID, reg.src.ID, "local"),
+			SourceName:    orStr(srcByID[rec.SourceID].Name, reg.src.Name, "本地目录"),
 			Installed:     true,
 			Version:       mf.Version,
 			Editable:      isManaged,
@@ -765,10 +1048,21 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 			Capabilities:  mf.Capabilities,
 			Config:        mf.Config,
 			Values:        map[string]string{},
+			Signature:     SigLocal,
+		}
+		if isManaged {
+			if s, ok := srcByID[rec.SourceID]; ok {
+				item.Signature = m.signatureState(s)
+			}
+			item.PreviousVersion = rec.PreviousVersion
+			item.LastError = m.getLastErr(id)
 		}
 		if inReg {
-			item.LatestVersion = reg.entry.Version
-			item.UpdateAvailable = reg.entry.Version != "" && reg.entry.Version != mf.Version
+			// 只在“可安装版本里最新的那个”比当前版本新时提示升级；不自动升级。
+			opts, latest, _ := m.versionOptions(reg.entry, isLocalDir(reg.src.URL))
+			item.Versions = opts
+			item.LatestVersion = latest
+			item.UpdateAvailable = isManaged && latest != "" && compareVersions(latest, mf.Version) > 0
 			if item.Category == "" {
 				item.Category = reg.entry.Category
 			}
@@ -810,12 +1104,36 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 		out = append(out, item)
 	}
 
-	// 2. 插件源中尚未安装的可用插件
+	// 2. 有安装记录但没有挂载成功的插件（例如清单损坏）：照样列出来，方便回滚或卸载。
+	for id, rec := range instMap {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		kind, name, _ := strings.Cut(id, "/")
+		item := MarketItem{
+			ID: id, Name: name, Kind: plugin.Kind(kind), KindLabel: plugin.KindLabel[plugin.Kind(kind)], Label: name,
+			Runtime: orStr(rec.Runtime, "binary"), SourceID: rec.SourceID, SourceName: srcByID[rec.SourceID].Name,
+			Installed: true, Version: rec.Version, State: "未挂载", Uninstallable: true, Values: map[string]string{},
+			Signature: SigLocal, PreviousVersion: rec.PreviousVersion, LastError: m.getLastErr(id),
+		}
+		if s, ok := srcByID[rec.SourceID]; ok {
+			item.Signature = m.signatureState(s)
+		}
+		if reg, ok := regMap[id]; ok {
+			item.Label = orStr(reg.entry.Label, name)
+			item.Description = reg.entry.Description
+		}
+		out = append(out, item)
+	}
+
+	// 3. 插件源中尚未安装的可用插件
 	for id, rg := range regMap {
 		if seen[id] {
 			continue
 		}
 		e := rg.entry
+		opts, latest, reason := m.versionOptions(e, isLocalDir(rg.src.URL))
 		out = append(out, MarketItem{
 			ID:            id,
 			Name:          e.Name,
@@ -830,13 +1148,17 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 			Tags:          e.Tags,
 			Recommended:   e.Recommended,
 			Runtime:       orStr(e.Runtime, "binary"),
-			SourceID:      rg.srcID,
-			SourceName:    rg.srcName,
+			SourceID:      rg.src.ID,
+			SourceName:    rg.src.Name,
 			Installed:     false,
-			Version:       e.Version,
-			LatestVersion: e.Version,
+			Version:       orStr(latest, firstVersion(opts), e.Version),
+			LatestVersion: latest,
 			State:         "未安装",
 			Values:        map[string]string{},
+			Signature:     m.signatureState(rg.src),
+			Versions:      opts,
+			Incompatible:  reason,
+			LastError:     m.getLastErr(id),
 		})
 	}
 

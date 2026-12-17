@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -95,9 +96,11 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		SourceID string `json:"sourceId"`
-		ID       string `json:"id"`
-		Password string `json:"password"`
+		SourceID      string `json:"sourceId"`
+		ID            string `json:"id"`
+		Version       string `json:"version"`
+		AllowUnsigned bool   `json:"allowUnsigned"`
+		Password      string `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
 		writeErr(w, http.StatusBadRequest, "请指定要安装的插件 ID")
@@ -108,13 +111,57 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
-	rec, err := s.opt.PluginManager.Install(ctx, req.SourceID, req.ID)
+	res, err := s.opt.PluginManager.Install(ctx, pmarket.InstallRequest{
+		SourceID: req.SourceID, PluginID: req.ID, Version: req.Version, AllowUnsigned: req.AllowUnsigned,
+	})
+	if errors.Is(err, pmarket.ErrUnsignedNeedsConfirm) {
+		// 未签名的源：服务端强制要求二次确认，不只靠前端弹窗。
+		writeJSON(w, http.StatusConflict, map[string]any{"code": http.StatusConflict, "error": err.Error(), "needConfirmUnsigned": true})
+		return
+	}
+	action := "plugin.install"
+	if res.Previous != "" {
+		action = "plugin.upgrade"
+	}
+	detail := map[string]any{"sourceId": req.SourceID, "requestedVersion": req.Version, "signature": res.Signature, "previous": res.Previous}
 	if err != nil {
+		detail["error"] = err.Error()
+		s.audit(r.Context(), action+".failed", req.ID, detail)
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
-	s.audit(r.Context(), "plugin.install", rec.ID, map[string]any{"sourceId": rec.SourceID, "version": rec.Version})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": rec})
+	detail["sourceId"], detail["version"] = res.Record.SourceID, res.Record.Version
+	if res.Signature == pmarket.SigUnsigned || res.Signature == pmarket.SigLocal {
+		detail["unsignedConfirmed"] = true
+	}
+	s.audit(r.Context(), action, res.Record.ID, detail)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": res.Record, "previous": res.Previous})
+}
+
+// rollbackPlugin 回滚到上一个版本（同样先做健康检查再切换），需要再次输入管理员口令。
+func (s *Server) rollbackPlugin(w http.ResponseWriter, r *http.Request) {
+	if s.opt.PluginManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, "插件市场管理器未启用")
+		return
+	}
+	id := r.PathValue("kind") + "/" + r.PathValue("name")
+	var req struct {
+		Password string `json:"password"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !s.verifyAdminPassword(w, r, req.Password, reauthPrompt) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	res, err := s.opt.PluginManager.Rollback(ctx, id)
+	if err != nil {
+		s.audit(r.Context(), "plugin.rollback.failed", id, map[string]any{"from": res.Previous, "error": err.Error()})
+		writeInternal(w, http.StatusBadRequest, err)
+		return
+	}
+	s.audit(r.Context(), "plugin.rollback", id, map[string]any{"from": res.Previous, "to": res.Record.Version})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": res.Record, "previous": res.Previous})
 }
 
 func (s *Server) uninstallPlugin(w http.ResponseWriter, r *http.Request) {
@@ -188,6 +235,7 @@ func (s *Server) addPluginSource(w http.ResponseWriter, r *http.Request) {
 		Name     string `json:"name"`
 		URL      string `json:"url"`
 		Password string `json:"password"`
+		PubKey   string `json:"pubkey"` // 可选：第三方源的 minisign 公钥，填了就固定下来
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.URL) == "" {
 		writeErr(w, http.StatusBadRequest, "请填写插件源地址（Git 仓库地址或 registry.json 地址）")
@@ -199,12 +247,12 @@ func (s *Server) addPluginSource(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	src, err := s.opt.PluginManager.AddSource(ctx, req.Name, req.URL)
+	src, err := s.opt.PluginManager.AddSource(ctx, req.Name, req.URL, req.PubKey)
 	if err != nil {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
-	s.audit(r.Context(), "plugin.source.add", src.ID, map[string]any{"name": src.Name, "url": src.URL})
+	s.audit(r.Context(), "plugin.source.add", src.ID, map[string]any{"name": src.Name, "url": src.URL, "keyId": src.KeyID, "signed": src.Signed})
 	writeJSON(w, http.StatusOK, src)
 }
 

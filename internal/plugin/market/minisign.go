@@ -153,3 +153,9 @@ func VerifyMinisign(keys []MinisignPublicKey, data, sigFile []byte) (MinisignPub
 	}
 	return MinisignPublicKey{}, "", errors.New("签名所用密钥不在信任列表里")
 }
+
+// encodeMinisignPublicKey 返回公钥的标准 base64 行（与 .pub 文件第二行一致）。
+func encodeMinisignPublicKey(k MinisignPublicKey) string {
+	raw := append([]byte("Ed"), k.KeyID[:]...)
+	return base64.StdEncoding.EncodeToString(append(raw, k.Key...))
+}

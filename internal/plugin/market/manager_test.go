@@ -3,6 +3,8 @@ package pmarket
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +39,7 @@ func TestMarketRejectsInsecureSourcesAndUnsignedDownloads(t *testing.T) {
 	}))
 	defer secure.Close()
 	mgr := NewManager(st, dir, secure.Client, nil)
-	if _, err := mgr.AddSource(t.Context(), "test", plain.URL+"/registry.json"); err == nil {
+	if _, err := mgr.AddSource(t.Context(), "test", plain.URL+"/registry.json", ""); err == nil {
 		t.Error("accepted a registry without HTTPS")
 	}
 	if err := mgr.downloadAndExtract(t.Context(), DownloadSpec{URL: secure.URL}, dir); err == nil {
@@ -60,7 +62,7 @@ func TestMarketRejectsMismatchedManifestBeforeInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgr := NewManager(st, dir, nil, nil)
-	_, err = mgr.installInternal(t.Context(), store.PluginSourceRecord{URL: fixture}, RegistryEntry{ID: "strategy/expected", Runtime: "binary"}, false)
+	_, err = mgr.installInternal(t.Context(), store.PluginSourceRecord{URL: fixture}, RegistryEntry{ID: "strategy/expected", Runtime: "binary"}, RegistryVersion{}, false)
 	if err == nil || !strings.Contains(err.Error(), "ID") {
 		t.Fatalf("expected manifest ID rejection, got %v", err)
 	}
@@ -74,6 +76,7 @@ func TestMarketLifecycleWithLocalSource(t *testing.T) {
 	}
 	defer st.Close()
 	mgr := NewManager(st, dir, nil, nil)
+	mgr.probe = func(context.Context, store.InstalledPluginRecord) error { return nil } // python 入口只是占位，不真正启动
 	ctx := t.Context()
 	fixture := filepath.Join(dir, "fixture")
 	if err := os.Mkdir(fixture, 0o755); err != nil {
@@ -91,7 +94,7 @@ func TestMarketLifecycleWithLocalSource(t *testing.T) {
 	if err := st.SavePluginSource(ctx, store.PluginSourceRecord{ID: "official", URL: retiredDefaultSource, Builtin: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.AddSource(ctx, "local", fixture); err == nil {
+	if _, err := mgr.AddSource(ctx, "local", fixture, ""); err == nil {
 		t.Fatal("web source accepted a local directory")
 	}
 	src, err := mgr.AddLocalSource(ctx, "local", fixture)
@@ -102,11 +105,15 @@ func TestMarketLifecycleWithLocalSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, srcs, err := mgr.Catalog(ctx)
-	if err != nil || len(srcs) != 1 || srcs[0].ID != src.ID || len(items) != 1 || items[0].Installed {
-		t.Fatalf("expected only the manually added source and its uninstalled plugin: %+v %+v %v", srcs, items, err)
+	if err != nil || len(srcs) != 2 || srcs[0].ID != OfficialSourceID || !srcs[0].Builtin || srcs[0].URL != OfficialRegistryURL || srcs[1].ID != src.ID || len(items) != 1 || items[0].Installed {
+		t.Fatalf("expected the built-in official source, the manually added source and its uninstalled plugin: %+v %+v %v", srcs, items, err)
 	}
 	const id = "strategy/demo_local"
-	rec, err := mgr.Install(ctx, src.ID, id)
+	if _, err := mgr.Install(ctx, InstallRequest{SourceID: src.ID, PluginID: id}); !errors.Is(err, ErrUnsignedNeedsConfirm) {
+		t.Fatalf("unsigned local source installed without confirmation: %v", err)
+	}
+	res, err := mgr.Install(ctx, InstallRequest{SourceID: src.ID, PluginID: id, AllowUnsigned: true})
+	rec := res.Record
 	if err != nil || !rec.Enabled || rec.Version != "1" {
 		t.Fatalf("install: %+v %v", rec, err)
 	}
