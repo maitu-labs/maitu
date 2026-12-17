@@ -836,8 +836,8 @@ export const SCENARIOS = [
       h.note(`首页“今天哪些股票有情况”（同花顺）：${sitSeen ? '出现' : '没有'}；接口 available=${situations?.available ?? '—'}`)
       h.note(`首页“盘中异动”：${(await h.find(UNUSUAL, { timeout: 1500 })) ? '出现' : '没有'}`)
       await h.shot('today', { fullPage: true })
-      // 5. 设置：美股配色与美股账户规模
-      await h.goto('#/system/settings')
+      // 5. 设置“通用”页签：美股配色与美股账户规模
+      await h.goto('#/system/settings?tab=general')
       await h.scrollThrough()
       const settingsText = (await h.page.locator('main').innerText().catch(() => ''))
       // 只认美股插件带来的两项设置；资讯分类“海外：美股、港股、海外央行”不算美股入口。
@@ -847,7 +847,7 @@ export const SCENARIOS = [
       await h.goto('#/system/data')
       await h.scrollThrough()
       const dataText = (await h.page.locator('main').innerText().catch(() => ''))
-      h.note(`数据健康页：${/同花顺/.test(dataText) ? '有“同花顺”字样' : '没有“同花顺”'}；${/美股/.test(dataText) ? '有“美股”字样' : '没有“美股”'}`)
+      h.note(`数据健康页：${/同花顺/.test(dataText) ? '有“同花顺”字样' : '没有“同花顺”'}；${/美股/.test(dataText) ? '有“美股”字样' : '没有“美股”'}；接口里同花顺一行${await pluginHealthRow(h, 'ths-finance')}、美股一行${await pluginHealthRow(h, 'us-market')}`)
       await h.shot('data-health', { fullPage: true })
       await h.check('数据健康页')
     },
@@ -968,7 +968,7 @@ export const SCENARIOS = [
       await h.goto('#/system/data')
       await h.scrollThrough()
       const dataText = (await h.page.locator('main').innerText().catch(() => ''))
-      h.note(`数据健康页：${/同花顺/.test(dataText) ? '有“同花顺”字样' : '没有“同花顺”'}`)
+      h.note(`数据健康页：${/同花顺/.test(dataText) ? '有“同花顺”字样' : '没有“同花顺”'}；接口里同花顺一行${await pluginHealthRow(h, 'ths-finance')}`)
       await h.shot('data-health', { fullPage: true })
       await h.check('数据健康页（同花顺未配置）')
     },
@@ -1007,6 +1007,13 @@ export const SCENARIOS = [
     },
   },
 ]
+
+// 数据健康接口里某个插件那一行（页面上正常的行折叠在“其余 N 项正常”里，看不到文字，所以按接口核对）。
+async function pluginHealthRow(h, name) {
+  const health = await h.apiJSON('/api/data/health')
+  const row = (health?.domains ?? []).find((d) => String(d.domain ?? '').endsWith(`/${name}`))
+  return row ? `有（${row.label}：${row.status}）` : '没有'
+}
 
 function escapeRe(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
