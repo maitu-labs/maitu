@@ -262,7 +262,7 @@ func (s *Server) usSearch(w http.ResponseWriter, r *http.Request) {
 
 func isDigits(q string) bool {
 	for _, r := range q {
-		if r < 0 || r > 9 {
+		if r < '0' || r > '9' {
 			return false
 		}
 	}
