@@ -18,7 +18,7 @@ import { useToast } from '../../ui/Feedback'
 import { HelpTip } from '../../ui/HelpTip'
 import { cleanSecName, NAME_PENDING } from '../../ui/secNameModel'
 import {
-  bjEtLabel, fmtSignedPct, fmtUSPrice, mergeQuoteIntoBars, mergeQuoteIntoDaily, toneOf, US_CHINA, US_ETFS, US_INDICES, usDigits, usDisplayName, usQuoteStatus, type USBar, type USRef,
+  bjEtLabel, fmtSignedPct, fmtUSPrice, mergeQuoteIntoBars, mergeQuoteIntoDaily, toneOf, US_CHINA, US_ETFS, US_INDICES, usDigits, usDisplayName, usQuoteStatus, usSourceLabel, type USBar, type USRef,
 } from './usWatchModel'
 import { rememberUSCode } from './usTarget'
 import { ReadbarTab } from './tabs/ReadbarTab'
@@ -224,8 +224,8 @@ export function USWatchView({ code, initial }: { code: string; initial: USSecuri
                 <div><span className="k">最高</span><span className="v">{fmtUSPrice(quote.high)}</span></div>
                 <div><span className="k">最低</span><span className="v">{fmtUSPrice(quote.low)}</span></div>
                 <div><span className="k">昨收</span><span className="v">{fmtUSPrice(quote.prevClose)}</span></div>
-                <div><span className="k">成交量</span><span className="v">{quote.volume && !isIndex ? `${(quote.volume / 1e4).toFixed(0)} 万股` : ''}</span></div>
-                <div><span className="k">来源</span><span className="v" title="插件内部的上游">{quote.source || initial.source || ''}</span></div>
+                <div><span className="k">成交量</span><span className="v" title={isIndex ? '指数没有成交量，看对应 ETF（如 SPY、QQQ）' : undefined}>{isIndex ? '—' : quote.volume ? `${(quote.volume / 1e4).toFixed(0)} 万股` : ''}</span></div>
+                <div><span className="k">来源</span><span className="v" title="插件内部的上游">{usSourceLabel(quote.source) || initial.source || ''}</span></div>
               </div>
             ) : null}
 
