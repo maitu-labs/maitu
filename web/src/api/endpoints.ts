@@ -502,16 +502,18 @@ export const api = {
   previewSimStrategy: (id: number, body: SimStrategyInput) => request<SimStrategyPreview>('POST', `/api/sim/accounts/${id}/from-strategy`, body),
   confirmSimStrategy: (id: number, body: SimStrategyInput, confirm: string) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/from-strategy`, { ...body, confirm }),
   pluginsCatalog: () => request<PluginsCatalogResp>('GET', '/api/plugins'),
-  installPlugin: (sourceId: string, id: string, password: string) =>
-    request<{ ok: boolean }>('POST', '/api/plugins/install', { sourceId, id, password }),
+  installPlugin: (sourceId: string, id: string, password: string, opts: { version?: string; allowUnsigned?: boolean } = {}) =>
+    request<{ ok: boolean; previous?: string }>('POST', '/api/plugins/install', { sourceId, id, password, version: opts.version ?? '', allowUnsigned: !!opts.allowUnsigned }),
+  rollbackPlugin: (kind: string, name: string, password: string) =>
+    request<{ ok: boolean; previous?: string }>('POST', `/api/plugins/${encodeURIComponent(kind)}/${encodeURIComponent(name)}/rollback`, { password }),
   uninstallPlugin: (kind: string, name: string) =>
     request<{ ok: boolean }>('DELETE', `/api/plugins/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`),
   savePlugin: (kind: string, name: string, body: { enabled: boolean; config: Record<string, string> }) =>
     request<{ ok: boolean }>('PUT', `/api/plugins/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, body),
   testPlugin: (kind: string, name: string) =>
     request<{ target: string; count: number; elapsedMs: number; last?: unknown; error?: string }>('POST', `/api/plugins/${kind}/${name}/test`),
-  addPluginSource: (name: string, url: string, password: string) =>
-    request<PluginSource>('POST', '/api/plugins/sources', { name, url, password }),
+  addPluginSource: (name: string, url: string, password: string, pubkey = '') =>
+    request<PluginSource>('POST', '/api/plugins/sources', { name, url, password, pubkey }),
   refreshPluginSources: (id = '') =>
     request<{ ok: boolean }>('POST', '/api/plugins/sources/refresh', { id }),
   removePluginSource: (id: string) =>

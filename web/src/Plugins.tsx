@@ -8,11 +8,14 @@ import {
   Download,
   FolderGit2,
   Globe,
+  History,
+  Layers,
   Play,
   Plus,
   Power,
   RefreshCw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Terminal,
   Trash2,
@@ -25,9 +28,13 @@ import { Modal } from './ui/Modal'
 import { pageHref } from './navigationModel'
 import { EmptyState, ErrorState } from './ui/StateViews'
 import { HelpTip } from './ui/HelpTip'
+import { defaultVersion, needsUnsignedConfirm, signatureBadge, sourceTrustText, versionLabel } from './pluginTrustModel'
 
 type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
+// 安装对话框的用途：安装 / 升级 / 安装指定版本 / 回滚到上一个版本。
+type InstallMode = 'install' | 'version' | 'rollback'
+type InstallTarget = { plugin: PluginInfo; mode: InstallMode }
 
 const CATEGORY_FILTER = [
   { key: 'all', label: '全部插件' },
@@ -56,7 +63,7 @@ export default function Plugins() {
   const [error, setError] = useState('')
   const [tests, setTests] = useState<Record<string, TestResult>>({})
   const [configModal, setConfigModal] = useState<PluginInfo | null>(null)
-  const [installModal, setInstallModal] = useState<PluginInfo | null>(null)
+  const [installModal, setInstallModal] = useState<InstallTarget | null>(null)
   const [logModal, setLogModal] = useState<PluginInfo | null>(null)
 
   // 新增插件源表单
@@ -69,6 +76,7 @@ export default function Plugins() {
     window.setTimeout(() => { srcURLInput.current?.scrollIntoView({ block: 'center' }); srcURLInput.current?.focus() }, 60)
   }, [])
   const [srcPassword, setSrcPassword] = useState('')
+  const [srcPubkey, setSrcPubkey] = useState('')
   const [addingSrc, setAddingSrc] = useState(false)
 
   const confirm = useConfirm()
@@ -97,16 +105,27 @@ export default function Plugins() {
     window.dispatchEvent(new CustomEvent('mt-modules-changed', { detail: next }))
   }
 
-  const install = async (p: PluginInfo, password: string) => {
+  const install = async (target: InstallTarget, password: string, opts: { version?: string; allowUnsigned?: boolean }) => {
+    const p = target.plugin
     setBusyId(p.id)
     setError('')
     try {
-      await api.installPlugin(p.sourceId ?? '', p.id, password)
-      toast.success(`${p.installed ? '已更新' : '已安装并启用'}插件「${p.label}」`)
+      if (target.mode === 'rollback') {
+        await api.rollbackPlugin(p.kind, p.name, password)
+        toast.success(`已把「${p.label}」回滚到 v${p.previousVersion}`)
+      } else {
+        await api.installPlugin(p.sourceId ?? '', p.id, password, opts)
+        const ver = opts.version ? ` v${opts.version}` : ''
+        toast.success(`${p.installed ? '已切换' : '已安装并启用'}插件「${p.label}」${ver}`)
+      }
       const latestMods = await api.uiModules().catch(() => modules)
       notifyModulesChanged(latestMods)
       setInstallModal(null)
       load()
+    } catch (e) {
+      // 失败原因（例如健康检查未通过、留在旧版本）也会显示在插件卡片上。
+      load()
+      throw e
     } finally {
       setBusyId('')
     }
@@ -166,9 +185,10 @@ export default function Plugins() {
     setAddingSrc(true)
     setError('')
     try {
-      const s = await api.addPluginSource(srcName.trim(), srcURL.trim(), password)
+      const s = await api.addPluginSource(srcName.trim(), srcURL.trim(), password, srcPubkey.trim())
       setSrcName('')
       setSrcURL('')
+      setSrcPubkey('')
       toast.success(`已添加插件源「${s.name}」`)
       load()
     } catch (e) {
@@ -182,7 +202,7 @@ export default function Plugins() {
     setRefreshingSrc(true)
     try {
       await api.refreshPluginSources(id)
-      toast.success('插件源索引已同步最新')
+      toast.success('已检查更新：插件源索引已同步并验签')
       load()
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : String(e))
@@ -249,14 +269,14 @@ export default function Plugins() {
             <span className="tag tag-ok">全插件子进程解耦架构</span>
           </div>
           <p className="sub mt-1">
-            管理独立进程插件。远程源使用 HTTPS，安装包须提供 SHA256 校验和。
+            管理独立进程插件。官方插件源的索引经过签名校验，安装包须提供 SHA256 校验和；新版本先通过健康检查才切换，可随时回滚。不会自动升级。
             功能模块开关（显示或隐藏回测、模拟盘、加密、Polymarket 等页面）已移到 <a href={pageHref('settings', { tab: 'account' })}>系统设置 → 账户</a>。
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button type="button" className="btn" disabled={refreshingSrc} onClick={() => refreshSources()}>
             <RefreshCw className={`h-3.5 w-3.5 ${refreshingSrc ? 'animate-spin' : ''}`} />
-            {refreshingSrc ? '同步索引中…' : '刷新插件源'}
+            {refreshingSrc ? '检查中…' : '检查更新'}
           </button>
         </div>
       </div>
@@ -332,7 +352,7 @@ export default function Plugins() {
               ? sources.length === 0
                 // v4 P16（方案 2.7）：说清为什么是 0、下一步做什么。
                 ? <EmptyState className="panel" title="还没有添加插件源，所以这里是空的" hint="A 股行情、估值、资讯、Polymarket 等核心数据源都已内置，不装插件也能用。插件市场里的插件来自插件源（一个带 registry.json 的 Git 仓库或网址）：添加插件源后，这里会列出它提供的新闻源、策略等插件。" action={{ label: '去添加插件源', onClick: openAddSource }} />
-                : <EmptyState className="panel" title="插件源里还没有可安装的插件" hint="已添加的插件源目前没有列出插件；可以在插件源管理里点“同步更新”，或换一个插件源。核心数据源已内置，不装插件也能用。" action={{ label: '去插件源管理', onClick: () => setTab('sources') }} />
+                : <EmptyState className="panel" title="插件源里还没有可安装的插件" hint="官方插件源默认不装任何东西；点右上角“检查更新”拉取并验签官方索引，或在插件源管理里添加第三方源。核心数据源已内置，不装插件也能用。" action={{ label: '检查更新', onClick: () => { void refreshSources() } }} />
               : <EmptyState className="panel" title="没有匹配的插件" hint="换个关键词，或看全部分类。" action={{ label: '清除筛选', onClick: () => { setQ(''); setCat('all') } }} />
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -340,6 +360,8 @@ export default function Plugins() {
                 const rt = RUNTIME_BADGE[p.runtime ?? 'binary'] ?? RUNTIME_BADGE.binary
                 const isBusy = busyId === p.id
                 const tRes = tests[p.id]
+                const sig = signatureBadge(p.signature)
+                const otherVersions = (p.versions ?? []).filter((v) => v.compatible && v.version !== p.version).length > 0
 
                 return (
                   <article
@@ -391,6 +413,12 @@ export default function Plugins() {
                       {/* 运行时与能力标签 */}
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className={`tag ${rt.cls}`}>{rt.text}</span>
+                        {sig && (
+                          <span className={`tag ${sig.cls}`} title={sig.title}>
+                            <ShieldCheck className="h-3 w-3" />
+                            {sig.text}
+                          </span>
+                        )}
                         {p.recommended && <span className="tag tag-ok">官方推荐</span>}
                         {(p.tags ?? []).slice(0, 3).map((tg) => (
                           <span key={tg} className="tag tag-muted">
@@ -411,6 +439,16 @@ export default function Plugins() {
                           {tRes.error ? `连接异常：${tRes.error}` : tRes.text}
                         </div>
                       )}
+                      {p.lastError && (
+                        <div className="rounded-lg border border-[var(--warn)]/30 bg-[var(--warn)]/10 px-3 py-1.5 text-xs text-[var(--warn)]">
+                          上次安装或回滚没有成功：{p.lastError}
+                        </div>
+                      )}
+                      {!p.installed && p.incompatible && (
+                        <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--ink-2)]">
+                          暂时装不了：{p.incompatible}
+                        </div>
+                      )}
                       {p.process?.lastError && (
                         <div className="rounded-lg border border-[var(--bad)]/30 bg-[var(--bad)]/10 px-3 py-1.5 text-xs text-[var(--bad)]">
                           最近错误：{p.process.lastError}
@@ -424,11 +462,11 @@ export default function Plugins() {
                         <button
                           type="button"
                           className="btn btn-primary w-full justify-center"
-                          disabled={isBusy}
-                          onClick={() => setInstallModal(p)}
+                          disabled={isBusy || !!p.incompatible}
+                          onClick={() => setInstallModal({ plugin: p, mode: 'install' })}
                         >
                           <Download className="h-3.5 w-3.5" />
-                          {isBusy ? '正在编译安装…' : '一键安装并启用'}
+                          {isBusy ? '正在安装并自检…' : `安装 v${p.latestVersion || p.version}`}
                         </button>
                       ) : (
                         <>
@@ -487,12 +525,36 @@ export default function Plugins() {
                           </div>
 
                           <div className="flex items-center gap-1">
+                            {p.uninstallable && p.previousVersion && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost h-8 px-2.5 text-xs"
+                                disabled={isBusy}
+                                title="回滚到上一个版本（同样先做健康检查再切换）"
+                                onClick={() => setInstallModal({ plugin: p, mode: 'rollback' })}
+                              >
+                                <History className="h-3.5 w-3.5" />
+                                回滚到 v{p.previousVersion}
+                              </button>
+                            )}
+                            {p.uninstallable && otherVersions && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost h-8 px-2 text-xs"
+                                disabled={isBusy}
+                                title="安装指定版本"
+                                aria-label={`为「${p.label}」安装指定版本`}
+                                onClick={() => setInstallModal({ plugin: p, mode: 'version' })}
+                              >
+                                <Layers className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                             {p.updateAvailable && (
                               <button
                                 type="button"
                                 className="btn btn-primary h-8 px-2.5 text-xs"
                                 disabled={isBusy}
-                                onClick={() => setInstallModal(p)}
+                                onClick={() => setInstallModal({ plugin: p, mode: 'install' })}
                               >
                                 <ArrowUpCircle className="h-3.5 w-3.5" />
                                 升级 v{p.latestVersion}
@@ -530,7 +592,7 @@ export default function Plugins() {
               <FolderGit2 className="h-4 w-4 text-[var(--accent)]" />
               <strong>已配置的插件市场源</strong>
               <HelpTip helpKey="plugin-sources" label="插件源" />
-              <span className="muted text-xs">只要仓库根目录包含符合 Registry v1 规范的 registry.json，无论是官方还是第三方源均可直接挂载</span>
+              <span className="muted text-xs">官方插件源内置、不可删除，索引必须通过签名校验；第三方源是带 registry.json 的 Git 仓库或网址，可以固定对方的公钥</span>
             </div>
             <div className="divide-y divide-[var(--line)]">
               {sources.length === 0 && (
@@ -544,6 +606,17 @@ export default function Plugins() {
                       {s.builtin ? <span className="tag tag-ok">官方源</span> : <span className="tag tag-muted">第三方源</span>}
                     </div>
                     <div className="truncate text-xs mono text-[var(--ink-2)]">{s.url}</div>
+                    {(() => {
+                      const trust = sourceTrustText(s)
+                      return (
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <span className={`tag ${trust.cls}`}>
+                            <ShieldCheck className="h-3 w-3" />
+                            {trust.text}
+                          </span>
+                        </div>
+                      )
+                    })()}
                     {s.updatedAt && (
                       <div className="text-[11px] text-[var(--ink-3)]">
                         上次同步：{bjDateTime(s.updatedAt)}
@@ -572,7 +645,7 @@ export default function Plugins() {
               <Plus className="h-4 w-4 text-[var(--accent)]" />
               <strong>添加 HTTPS 插件源</strong>
             </div>
-            <div className="grid grid-cols-1 gap-3.5 p-5 md:grid-cols-[200px_1fr_200px_auto] md:items-end">
+            <div className="grid grid-cols-1 gap-3.5 p-5 md:grid-cols-[200px_1fr_1fr_200px_auto] md:items-end">
               <label className="field">
                 <span>源名称（可选）</span>
                 <input value={srcName} onChange={(e) => setSrcName(e.target.value)} placeholder="如：社区量化插件源" />
@@ -586,6 +659,10 @@ export default function Plugins() {
                   onChange={(e) => setSrcURL(e.target.value)}
                   placeholder="https://github.com/your-org/mt-plugins.git"
                 />
+              </label>
+              <label className="field">
+                <span>对方的 minisign 公钥（可选，填了就固定下来）</span>
+                <input className="mono" value={srcPubkey} onChange={(e) => setSrcPubkey(e.target.value)} placeholder="RW… 留空则为未签名源" />
               </label>
               <label className="field">
                 <span>重新输入管理员口令</span>
@@ -602,10 +679,11 @@ export default function Plugins() {
 
       {installModal && (
         <InstallPluginDialog
-          plugin={installModal}
-          busy={busyId === installModal.id}
+          plugin={installModal.plugin}
+          mode={installModal.mode}
+          busy={busyId === installModal.plugin.id}
           onClose={() => setInstallModal(null)}
-          onInstall={(password) => install(installModal, password)}
+          onInstall={(password, opts) => install(installModal, password, opts)}
         />
       )}
       {configModal && (
@@ -647,16 +725,22 @@ export default function Plugins() {
   )
 }
 
-function InstallPluginDialog({ plugin, busy, onClose, onInstall }: {
+function InstallPluginDialog({ plugin, mode, busy, onClose, onInstall }: {
   plugin: PluginInfo
+  mode: InstallMode
   busy: boolean
   onClose: () => void
-  onInstall: (password: string) => Promise<void>
+  onInstall: (password: string, opts: { version?: string; allowUnsigned?: boolean }) => Promise<void>
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
-  const action = plugin.installed ? '更新' : '安装'
+  const [version, setVersion] = useState(() => (mode === 'version' ? '' : defaultVersion(plugin.versions, plugin.latestVersion)))
+  const [askUnsigned, setAskUnsigned] = useState(() => mode !== 'rollback' && needsUnsignedConfirm(plugin.signature))
+  const [allowUnsigned, setAllowUnsigned] = useState(false)
+  const action = mode === 'rollback' ? '回滚' : mode === 'version' ? '安装指定版本' : plugin.installed ? '升级' : '安装'
+  const versions = plugin.versions ?? []
+  const canSubmit = !busy && !!password && (mode === 'rollback' || !askUnsigned || allowUnsigned) && (mode !== 'version' || !!version)
 
   useEffect(() => {
     const element = dialog.current
@@ -672,18 +756,43 @@ function InstallPluginDialog({ plugin, busy, onClose, onInstall }: {
       onCancel={(e) => { e.preventDefault(); if (!busy) onClose() }}
     >
       <h2 id="plugin-install-title" className="text-base font-semibold">{action}「{plugin.label}」</h2>
+      <p className="mt-2 text-xs leading-relaxed text-[var(--ink-2)]">
+        {mode === 'rollback'
+          ? `从 v${plugin.version} 切回 v${plugin.previousVersion}。切换前会先启动旧版本做一次健康检查，不通过就保持现状。`
+          : '新版本装到独立目录，先启动做一次健康检查，通过后才切换；不通过会留在当前版本，并在卡片上显示原因。'}
+      </p>
       <form className="mt-4 space-y-3" onSubmit={async (e) => {
         e.preventDefault()
-        if (busy || !password) return
+        if (!canSubmit) return
         setError('')
         const submitted = password
         setPassword('')
         try {
-          await onInstall(submitted)
+          await onInstall(submitted, { version: mode === 'rollback' ? undefined : version || undefined, allowUnsigned })
         } catch (e) {
+          if (e instanceof ApiError && e.status === 409) setAskUnsigned(true)
           setError(e instanceof ApiError ? e.message : String(e))
         }
       }}>
+        {mode !== 'rollback' && versions.length > 0 && (
+          <label className="field">
+            <span>版本</span>
+            <select value={version} disabled={busy} onChange={(e) => setVersion(e.target.value)}>
+              {mode === 'version' && <option value="">选择要安装的版本…</option>}
+              {versions.map((v) => (
+                <option key={v.version} value={v.version} disabled={!v.compatible || (plugin.installed && v.version === plugin.version)}>
+                  {versionLabel(v, plugin.installed ? plugin.version : undefined)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {askUnsigned && (
+          <label className="flex items-start gap-2 rounded-lg border border-[var(--warn)]/30 bg-[var(--warn)]/10 p-3 text-xs text-[var(--ink)]">
+            <input type="checkbox" className="mt-0.5" checked={allowUnsigned} disabled={busy} onChange={(e) => setAllowUnsigned(e.target.checked)} />
+            <span>这个插件来自未签名的插件源，无法确认安装包没有被篡改。我确认信任这个来源，仍要安装未签名插件（会写进操作记录）。</span>
+          </label>
+        )}
         <label className="field">
           <span>重新输入管理员口令</span>
           <input type="password" autoComplete="current-password" value={password} disabled={busy} required onChange={(e) => setPassword(e.target.value)} />
@@ -691,7 +800,7 @@ function InstallPluginDialog({ plugin, busy, onClose, onInstall }: {
         {error && <ErrorState error={error} />}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
-          <button type="submit" className="btn btn-primary" disabled={busy || !password}>{busy ? `${action}中…` : `确认${action}`}</button>
+          <button type="submit" className="btn btn-primary" disabled={!canSubmit}>{busy ? `${action}中…` : `确认${action}`}</button>
         </div>
       </form>
     </dialog>
