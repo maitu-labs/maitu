@@ -1,39 +1,44 @@
 # 外部进程插件协议（v1 / v2）与插件源规范
 
-> 2026-12-17 更新。外部插件是独立的子进程，通过**标准输入输出上按行分隔的 JSON-RPC 2.0** 与宿主通信。
+> 2026-12-18 更新。外部插件是独立的子进程，通过**标准输入输出上按行分隔的 JSON-RPC 2.0** 与宿主通信。
 > 协议有两个版本：**v1**（现有插件，清单不写 `protocolVersion`）和 **v2**（清单写 `protocolVersion: 2`）。v1 插件不用改一行就能继续用；v2 能力全部是“声明了才调用”。
-> 机器可读的 JSON Schema 在 [`plugin-protocol/schema/`](plugin-protocol/schema/README.md)，主仓库测试会把 Schema 的示例解码进宿主的 Go 结构体，防止文档与代码脱节。
+> **方法、参数与返回值以 JSON Schema 为准**：[`plugin-protocol/schema/`](plugin-protocol/schema/README.md)。主仓库测试会把 Schema 的示例解码进宿主的 Go 结构体（不允许未知字段），插件仓库 CI 比对两边 Schema 的哈希；本文只写 Schema 表达不了的约定（握手、错误码怎么处理、宿主怎么调用、口径）。
+> 安装、升级、回滚、签名与排障见 [deploy.md 第 9 节](deploy.md#9-插件)。
 
 ## 0. 现状与运行环境
 
-- 本仓库只带单文件 Python SDK：`examples/plugins/sdk/mtplugin.py`，示例在 `examples/plugins/`（`csv_source`、`baostock_source`、`py_strategy`）。官方插件仓库 `mistquay/market-thermometer-plugins`（含 Go SDK）在建设中。
-- 官方镜像是 distroless（没有 shell、Python、Go）：镜像里**只能运行静态编译的二进制插件**（`CGO_ENABLED=0`）。`runtime: python` 只适合本机运行。
+- 官方插件在 [`mistquay/market-thermometer-plugins`](https://github.com/mistquay/market-thermometer-plugins)：Go SDK（`sdk/go/mtplugin`，处理握手、错误码、`health.check`、限速）、与本仓库逐字节一致的 Schema（`sdk/schema/`）、新插件模板，以及官方插件 `us-market`（美股行情，`market_source`）、`ths-finance`（同花顺金融数据，`dataset_source` + `stock_source`，要自己申请 Key）、`hello`（联调示例）。写新插件请从那里的模板开始。
+- 官方插件源 `https://mistquay.github.io/market-thermometer-plugins/registry.json` 内置在主程序里，索引带 minisign 签名（见 §1）。默认不装任何插件。
+- 本仓库只带单文件 Python SDK `examples/plugins/sdk/mtplugin.py` 和几个 v1 示例（见 §9），用于本机开发。
+- 官方镜像是 distroless（没有 shell、Python、Go）：镜像里**只能运行静态编译的二进制插件**（`CGO_ENABLED=0`）。`runtime: python` 只适合本机运行，官方源不收 Python 插件。
 - 插件只返回数据，入库一律由宿主做。插件**不得**打开 `data/mt.db`、`data/market.duckdb`、`data/tick.duckdb`；自己的缓存只能放在 `data/plugin-cache/<插件名>/`。
 - 内置优先：与内置插件同名（任一角色）的外部插件不能安装，已安装的也不挂载。
 
-## 1. 插件源 `registry.json`（Schema v1）
+## 1. 插件源 `registry.json`
 
-在 Web「插件与模块 → 插件源管理」添加 HTTPS 地址（`…/registry.json` 或 Git 仓库），或用 CLI 登记本地目录：
+插件源在 Web「系统 → 插件 → 插件源管理」里添加（HTTPS 的 `…/registry.json` 或 Git 仓库），本机目录用 CLI 登记：`mt plugin add-source [-name 名称] <目录>`。官方插件源内置、不可删除。
 
-```json
-{
-  "schema": 1,
-  "id": "official",
-  "name": "示例插件源",
-  "updatedAt": "2026-12-17T00:00:00Z",
-  "plugins": [
-    {
-      "id": "market_source/us-market", "name": "us-market", "kind": "market_source", "version": "0.1.0",
-      "label": "美股行情", "runtime": "binary",
-      "downloads": { "linux/arm64": { "url": "https://.../us-market_0.1.0_linux_arm64.zip", "sha256": "..." } }
-    }
-  ]
-}
-```
+- **格式**：官方源用 schema 2，完整定义见插件仓库的 [`sdk/schema/registry.schema.json`](https://github.com/mistquay/market-thermometer-plugins/blob/main/sdk/schema/registry.schema.json)。每个插件有 `versions`（从新到旧，官方源最多保留 5 个，每个版本带 `protocolVersion`、`minHostVersion` 和各平台的 `url` + `sha256`），同时平铺最新版本的 `version`、`downloads`；索引带递增的 `serial`。主程序也认只有平铺 `version` + `downloads` 的 schema 1（视为只有一个版本），不认识更高的 schema 时拒绝并提示升级主程序。
 
-- 远程插件源必须为当前平台提供 HTTPS 安装包和 `sha256`，宿主校验后解压到 `data/plugins/`。
-- 只有 CLI 登记的本地插件源可以不带安装包：`runtime: "go"` 现场 `CGO_ENABLED=0 go build`，`runtime: "python"` 用 `python -I main.py` 启动。
-- 主程序版本低于清单 `minHostVersion` 的插件不允许安装（见 §4）。签名、版本化安装与回滚见插件市场相关文档。
+  ```json
+  {
+    "schema": 2, "id": "official", "name": "market-thermometer 官方插件源", "serial": 6, "updatedAt": "2026-12-17T21:32:55Z",
+    "plugins": [{
+      "id": "market_source/us-market", "name": "us-market", "kind": "market_source", "label": "美股行情",
+      "runtime": "binary", "protocolVersion": 2,
+      "versions": [
+        {"version": "0.1.1", "protocolVersion": 2, "minHostVersion": "0.1.0", "releasedAt": "…",
+         "downloads": {"linux/arm64": {"url": "https://github.com/…/us-market_0.1.1_linux_arm64.zip", "sha256": "…"}}},
+        {"version": "0.1.0", "…": "…"}
+      ],
+      "version": "0.1.1", "downloads": {"…": "…"}
+    }]
+  }
+  ```
+
+- **签名**：索引旁边放 `registry.json.minisig`（minisign，Ed25519）。官方源用主程序内置的公钥验签；第三方源添加时可以填公钥，填了就固定下来按同样规则验签，不填的是“未签名源”，安装时要二次确认。验签失败或 `serial` 比上次见过的小时拒绝新索引、保留上一次的。签名、换钥与排障见 [deploy.md 9.1、9.4](deploy.md#91-官方插件源)。
+- **安装包**：远程插件源必须为当前平台提供 HTTPS 安装包（zip：二进制 `plugin` / `plugin.exe` + `plugin.json`）和 `sha256`。宿主校验哈希、核对包内 `plugin.json` 的 ID、类型、版本与索引一致、检查协议版本与 `minHostVersion`（见 §4.2）、Linux 下检查是静态链接的 ELF，再用临时进程做一次 `health.check`，通过才挂载。安装目录按版本存放：`data/plugins/<类型>__<名称>/<版本>/`，可回滚到上一个版本（见 deploy.md 9.2）。
+- 只有 CLI 登记的本地插件源可以不带安装包：`runtime: "binary"` 直接复制目录里的 `plugin` 可执行文件，`runtime: "go"` 现场 `CGO_ENABLED=0 go build`，`runtime: "python"` 用 `python -I main.py` 启动。本地源没有签名，按“未签名源”处理。
 
 ## 2. 清单 `plugin.json`
 
@@ -59,7 +64,7 @@
 | `runtime`、`entry` | v1 | `binary` / `go` / `python`；`entry` 为脚本入口 |
 | `metrics` | v1 | `metric_source` 提供的指标 |
 | `capabilities` | v1 | 能力名。v2 插件只有声明了的能力才会被调用（可在 `initialize` 回包里改写） |
-| `config` | v1 | 配置字段；`secret: true` 的值在页面、日志、错误信息里打码 |
+| `config` | v1 | 配置字段；`secret: true` 的值在页面、日志、错误信息里打码；`required: true` 的项为空时插件页显示“待填写设置”，启用时也会校验 |
 | `env` | v1 | 允许从宿主继承的环境变量名，不能以 `MT_` 开头 |
 | `protocolVersion` | **v2** | 缺省 1。写 2 时宿主发 v2 握手 |
 | `minHostVersion` | **v2** | 最低主程序版本（语义化版本，可带 `v`）。缺省不限 |
@@ -89,7 +94,7 @@
 - v2 插件回 `{}`、`null` 或 `protocolVersion: 1` 的，宿主按 v1 处理（不调用 `health.check`，不做 §5 的错误码处理），并在插件日志里记一行。回报宿主不认识的版本（如 3）视为初始化失败。
 - `capabilities` 省略时沿用清单；`markets` 只能是清单 `markets` 的子集，多出来的忽略并记日志。
 - `config` 中以 `_` 开头的键由宿主注入（如 `_http_proxy`），插件可按需使用。
-- 协商结果在插件接口返回的进程状态 `process` 里（`protocol`、`capabilities`、`markets`，以及 §5、§6 的 `notConfigured`、`unauthorized`、`cooldownUntil`、`cooldownReason`、`health`）。插件页的展示随插件中心改版补上；数据健康页已经按插件显示。改配置后宿主清掉协商结果，下次调用重新握手。
+- 协商结果在插件接口返回的进程状态 `process` 里（`protocol`、`capabilities`、`markets`，以及 §5、§6 的 `notConfigured`、`unauthorized`、`cooldownUntil`、`cooldownReason`、`health`）。插件页据此提示：插件报告未配置（`-32001` 或 `health.check` 自报 `not_configured`）、必填项为空，或安装时的健康检查报告未配置时，卡片状态写“待填写设置”并附插件给的说明和“去填写”按钮；数据健康页按插件显示一行。改配置后宿主清掉协商结果，下次调用重新握手。
 
 ### 4.2 `minHostVersion`
 
@@ -138,17 +143,23 @@
 - 按角色查找插件时可以用任一角色 ID（如 `stock_source/ths-finance`）。插件中心只显示一张卡片（主类型）。
 - 只有主类型会自动进入该类的主链路（例如自动追加到个股日线源列表）；`provides` 里的其他角色要按名字引用，不会被自动排进去。同花顺的 `stock_source` 角色只做交叉校验，就靠这一条。
 
-## 8. 方法表
+## 8. 方法
 
-### 8.1 通用
+方法名、参数与返回值以 Schema 为准：每个方法在对应文件的 `$defs` 里有 `<方法名>.params` / `<方法名>.result`，并带示例。下面只列方法在哪个文件里、宿主什么时候调用，以及 Schema 表达不了的口径。
 
-| 方法 | 版本 | 参数 | 返回 |
-|---|---|---|---|
-| `initialize` | v1/v2 | 见 §4.1 | 见 §4.1 |
-| `shutdown` | v1/v2 | `null` | `{}` |
-| `health.check` | v2 | `{}` | 见 §6 |
+### 8.1 通用（所有插件）
 
-### 8.2 v1 类型（字段以宿主代码为准）
+| 方法 | 版本 | Schema |
+|---|---|---|
+| `initialize` | v1/v2 | [`lifecycle.schema.json`](plugin-protocol/schema/lifecycle.schema.json)（`initializeParams` / `initializeResult`），协商规则见 §4.1 |
+| `shutdown` | v1/v2 | [`lifecycle.schema.json`](plugin-protocol/schema/lifecycle.schema.json) |
+| `health.check` | v2 | [`lifecycle.schema.json`](plugin-protocol/schema/lifecycle.schema.json)，宿主怎么用见 §6 |
+| 请求、响应、错误码 | v1/v2 | [`rpc.schema.json`](plugin-protocol/schema/rpc.schema.json)，处理见 §5 |
+| 清单 `plugin.json` | v1/v2 | [`manifest.schema.json`](plugin-protocol/schema/manifest.schema.json)，见 §2 |
+
+### 8.2 v1 类型
+
+v1 类型（除 `news_source` 外）没有 Schema，字段以宿主代码 `internal/plugin/ext/adapters.go`、`broker.go` 为准；下表只是索引，新插件请优先用 v2 类型。
 
 | 类型 | 方法 | 参数 | 返回 |
 |---|---|---|---|
@@ -169,7 +180,7 @@
 | `prediction_source` | `pm.books` | `{tokens}` | `{books: [...]}` |
 | `prediction_source` | `pm.topActive` | `{limit}` | `{events: [...]}` |
 | `prediction_source` | `pm.recentTrades` | `{user, condId, limit}` | `{trades: [...]}` |
-| `news_source` | `news.fetch` | `{cursor?}` | `{items: [{id, ts, title, content, url, codes, tags, importance, market}], nextCursor?}` |
+| `news_source` | `news.fetch` | 见 [`news_source.schema.json`](plugin-protocol/schema/news_source.schema.json) | 同左 |
 | `notifier` | `notify.send` | `{config, proxy, title, lines, markdown, text}` | `{}` |
 | `broker` | `broker.account` / `broker.place` / `broker.cancel` / `broker.orders` | 见 `internal/plugin/ext/broker.go` | 资金持仓、订单 |
 | `strategy` | `strategy.run` | `{bars: [{date, close, high, low, volume}], settings: {window: 20}}` | `{positions: [{date, weight, reason}]}` |
@@ -185,21 +196,21 @@
 
 ### 8.3 `market_source`（v2：美股、港股等非 A 股市场）
 
-不复用 `stock_source`：`stock_source` 的语义是“6 位代码 + 收盘价 + 除权乘数 + 进 A 股全市场同步”，海外代码混进去会污染选股、广度与因子快照。参数与返回的完整定义见 [`market_source.schema.json`](plugin-protocol/schema/market_source.schema.json)。
+不复用 `stock_source`：`stock_source` 的语义是“6 位代码 + 收盘价 + 除权乘数 + 进 A 股全市场同步”，海外代码混进去会污染选股、广度与因子快照。方法与能力名（清单 `capabilities` 里声明了才调用）：
 
-| 方法 | 能力名 | 参数 | 返回 |
-|---|---|---|---|
-| `market.meta` | `meta` | `{market}` | `{market, timezone, currency, sessions: [{name, open, close}], lotSize, priceTicks: [{below?, tick}], limitRule, limitPct?, sameDayExit, colorConvention, note?, dataLicense?}` |
-| `market.calendar` | `calendar` | `{market, from, to}` | `{days: [{date, open, earlyClose?, note?}]}` |
-| `securities.list` | `securities` | `{market, cursor?}` | `{items: [security], nextCursor?}` |
-| `securities.search` | `search` | `{market, q, limit}` | `{items: [security]}` |
-| `quotes.snapshot` | `quotes` | `{market, symbols}`（≤ `maxBatch`） | `{asOf, pollHintSec?, items: [{symbol, price, prevClose, open, high, low, volume, amount, ts, delayed, delaySec, session, source}]}` |
-| `bars.daily` | `bars.daily` | `{market, symbol, from, to, adjust}` | `{bars: [{date, o, h, l, c, v, amount?}]}` |
-| `bars.intraday` | `bars.intraday` | `{market, symbol, period, from, to}` | `{bars: [{t, o, h, l, c, v, amount?}]}` |
-| `corporate.actions` | `actions` | `{market, symbol, from}` | `{items: [{exDate, split?, cashDiv?}]}` |
-| `fundamentals.snapshot` | `fundamentals` | `{market, symbols}`（≤ `maxBatch`） | `{items: [{symbol, marketCap, peTtm, pb, dividendYield, asOf}]}` |
+| 方法 | 能力名 | 宿主什么时候调用 |
+|---|---|---|
+| `market.meta` | `meta` | 同步日历时读一次：记下数据授权说明，并与宿主内置的市场规则逐项核对（以宿主为准，只记差异） |
+| `market.calendar` | `calendar` | 同步交易日历（含临时休市、提前收盘）；看盘页“今天与规则”、隔夜美股卡的显示时段都用它 |
+| `securities.list` | `securities` | 同步标的清单到本地（分页），搜索先查本地 |
+| `securities.search` | `search` | 本地清单搜不够时补查（看盘页与 ⌘K 搜索） |
+| `quotes.snapshot` | `quotes` | 行情引擎按 `pollHintSec` 轮询自选与看盘页的报价，经实时推流送到页面 |
+| `bars.daily` | `bars.daily` | 日 K、读盘与回测用的日线：宿主取不复权日线，美东 17:00 之后才把当天这根定稿入库 |
+| `bars.intraday` | `bars.intraday` | 看盘页分时与 5 分钟 K，按需请求、不入库 |
+| `corporate.actions` | `actions` | 跟日线一起取，拆股记成除权乘数，读盘与回测按拆股前复权 |
+| `fundamentals.snapshot` | `fundamentals` | 宿主暂不调用（预留给美股估值） |
 
-`security`：`{symbol, exchange, nameCn, nameEn, type, currency, lot, delisted}`，`type` 为 `stock` | `etf` | `index` | `adr` | `fund` | `other`。
+参数与返回见 [`market_source.schema.json`](plugin-protocol/schema/market_source.schema.json)。`us-market` 的上游路由、延迟判断与代码换算见插件仓库的 [`plugins/us-market/README.md`](https://github.com/mistquay/market-thermometer-plugins/blob/main/plugins/us-market/README.md)。
 
 口径与校验：
 
@@ -212,10 +223,7 @@
 
 ### 8.4 `dataset_source`（v2：宿主定义结构的专题数据集）
 
-| 方法 | 参数 | 返回 |
-|---|---|---|
-| `dataset.list` | `{}` | `{datasets: [{id, history}]}`，`history` 为 `none`（只有当前值）/ `date`（可按交易日查历史）/ `range`（可按区间查） |
-| `dataset.fetch` | `{dataset, date?, from?, to?, cursor?, params?}` | `{rows: [...], nextCursor?, asOf?}` |
+两个方法：`dataset.list`（插件支持哪些数据集，以及能不能查历史）与 `dataset.fetch`（按数据集、日期或区间、游标取一页行），参数与返回见 [`dataset_source.schema.json`](plugin-protocol/schema/dataset_source.schema.json)。
 
 - **数据集名与行结构由宿主定义**，见 [`datasets.json`](plugin-protocol/schema/datasets.json)（由 `internal/datasource/dataset.go` 生成）。目前有：`cn.limit_up_pool`（涨停池）、`cn.limit_down_pool`（跌停池）、`cn.limit_break_pool`（炸板池）、`cn.limit_ladder`（连板天梯）、`cn.limit_stats`（涨停强度与晋级统计）、`cn.anomaly_reason`（异动原因）、`cn.board_list`（板块列表）、`cn.board_members`（板块成分）、`cn.financials`（财务报表主要科目，每行一个代码一个报告期）、`cn.financial_indicators`（财务指标，百分比按百分数）。
 - 插件不能自造表或字段：宿主不认识的数据集不调用也不展示；行里多出来的字段丢弃；缺必填字段或类型不对（日期、时间、6 位代码、整数、有限数）时整页拒绝；字符串按字段上限截断；单页行数有上限。
