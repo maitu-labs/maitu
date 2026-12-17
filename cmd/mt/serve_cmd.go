@@ -175,6 +175,7 @@ func cmdServe(args []string) error {
 		ConfigSource:       a.cfgSource,
 		News:               a.news,
 		TDXMonitor:         a.tdxMonitor,
+		Datasets:           a.datasets,
 		Names:              names,
 		Events:             eventSyncer,
 		Init:               initializer,
@@ -203,6 +204,10 @@ func cmdServe(args []string) error {
 	a.runner.Go(func(ctx context.Context) { job.RunSourceHealthFlush(ctx, a.store, job.SourceHealthFlushInterval) })
 	a.runner.Go(func(ctx context.Context) { ext.RunHealthChecks(ctx, time.Minute) }) // 插件协议 v2：health.check
 	a.runner.Go(initializer.Run)
+	// T2：专题数据集（涨停池、异动原因、板块）同步；没有安装提供方插件时什么也不做。
+	// 不启用定时任务时懒启动：有人打开首页第三行或看盘页之后才开始。
+	a.datasets.SetLazy(!*schedule)
+	a.runner.Go(a.datasets.Run)
 	if *schedule {
 		a.runner.Go(webSrv.RunIndexWarmup)
 		// V2：盘中异动后台采集（交易时段每 20 秒增量；未启用定时任务时由首次请求懒启动）。

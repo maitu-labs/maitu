@@ -431,6 +431,8 @@ export type QDiff = { code: string; src: string; date: string; kind: string; loc
 export type CrossSource = {
   source: string; codes: number; compared: number; close: number; mult: number
   onlySource: number; onlyLocal: number; recent: number; errors?: string[]; skipped?: string
+  /** T2：参考源（专题数据插件附带的日线，只核对与补缺，不参与日常同步）。 */
+  reference?: boolean
 }
 export type QualityReport = {
   calendarLast: string
@@ -1362,6 +1364,7 @@ export type HomeBundle = {
     unusual: HomeBundleItem<TdxUnusualResp>
     watchworthy: HomeBundleItem<Watchworthy>
     news: HomeBundleItem<NewsItem[]>
+    situations: HomeBundleItem<Situations>
   }>
 }
 
@@ -1387,3 +1390,47 @@ export type OnboardingResp = import('../onboarding/onboardingModel').OnboardingS
 export type OnboardingUpdate = { mark?: string[]; collapsed?: boolean; dismissed?: boolean; whatsNewSeen?: string }
 export type WatchPreviewItem = { kind: 'stock' | 'fund'; code: string; name: string; watched?: boolean }
 export type WatchPreviewResp = { items: WatchPreviewItem[]; skipped: { token: string; reason: string }[]; truncated: boolean }
+
+// ---- T2：专题数据集（涨停池、异动原因；首个提供方是同花顺金融数据插件）----
+/**
+ * GET /api/home/situations：今天哪些股票有情况。available=false 时其余字段缺省，首页照旧显示“盘中异动”卡片。
+ * reason（涨停原因）、anomaly（异动原因）、boardText（几天几板）是第三方文本，只能纯文本渲染。
+ * attribution 是署名，由后端给出；摘要里缺省的项表示没有这类数据（未授权或没同步），不是 0。
+ */
+export type SituationTag = { kind: 'up' | 'break' | 'down' | 'unusual'; text: string; time?: string }
+export type SituationItem = {
+  code: string
+  name: string
+  mine?: boolean
+  kind: SituationTag['kind']
+  tags: SituationTag[]
+  boardText?: string
+  boardCount?: number
+  sealAmount?: number
+  changePct?: number
+  reason?: string
+  anomaly?: string
+  unusual?: string
+  dir?: number
+}
+export type Situations = {
+  available: boolean
+  /** 有专题数据插件、但还没同步过：稍后再取一次（这时什么都不显示）。 */
+  pending?: boolean
+  day?: string
+  today?: boolean
+  asOf?: string
+  summary?: { limitUp?: number; limitBreak?: number; limitDown?: number; maxBoard?: number; unusual?: number }
+  mineCount?: number
+  total?: number
+  items: SituationItem[]
+  attribution?: string
+}
+/** GET /api/securities/stock/{code}/situations：个股近 30 天上过的池子与异动原因（第三方文本）。 */
+export type StockSituations = {
+  available: boolean
+  code?: string
+  pools: { date: string; kind: 'up' | 'break' | 'down'; text: string; boardText?: string; sealAmount?: number; reason?: string }[]
+  anomalies: { date: string; code: string; time?: string; tag?: string; name?: string; reason: string }[]
+  attribution?: string
+}

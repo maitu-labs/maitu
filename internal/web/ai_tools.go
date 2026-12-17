@@ -201,6 +201,16 @@ func (b aiToolBackend) StockProfile(ctx context.Context, code string, withFlow b
 		}
 		out["concepts"] = lastN(names, 15)
 	}
+	// T2：装了专题数据插件且板块同步成功时，附上第二套概念口径（板块名是第三方文本，清洗后只当标签用）。
+	if _, ok := s.datasets.DatasetAvailable(job.DatasetBoardMembs); ok {
+		if boards, err := s.store.ThsStockBoards(ctx, code, "concept"); err == nil && len(boards) > 0 {
+			names := make([]string, 0, len(boards))
+			for _, b := range boards {
+				names = append(names, tools.SanitizeUntrustedText(b.Name, 20))
+			}
+			out["thirdPartyConcepts"] = lastN(names, 15)
+		}
+	}
 	if fins, err := s.store.FundamentalsForStock(ctx, code); err == nil && len(fins) > 0 {
 		out["fundamentals"] = lastN(fins, 4)
 	}
@@ -291,6 +301,7 @@ func (b aiToolBackend) StockNewsEvents(ctx context.Context, code string, days, l
 	}
 	out["events"] = lastN(list, 30)
 	out["eventTypes"] = "earnings_forecast 业绩预告 / lockup 限售解禁 / holder_trade 股东增减持 / buyback 回购 / institution_survey 机构调研 / dividend 分红"
+	addAISituations(ctx, s, code, out)
 	return out, nil
 }
 
@@ -641,4 +652,35 @@ func (s *Server) aiToolsList(w http.ResponseWriter, r *http.Request) {
 		"args":       []string{"mcp", "-db", dbPath},
 		"note":       "mt mcp 以 stdio 运行、只读；与正在运行的 mt serve 共用同一数据库时可能因 DuckDB 独占锁无法启动，可改用数据库副本。",
 	})
+}
+
+// addAISituations（T2）：装了专题数据插件时附上近 30 天上过的涨跌停池与异动原因；原因与几天几板是第三方文本，包不可信分隔块。
+func addAISituations(ctx context.Context, s *Server, code string, out map[string]any) {
+	res, err := s.loadStockSituations(ctx, code, false)
+	if err != nil || !res.Available {
+		return
+	}
+	type pool struct {
+		Date      string          `json:"date"`
+		Kind      string          `json:"kind"`
+		BoardText tools.Untrusted `json:"boardText,omitempty"`
+		Reason    tools.Untrusted `json:"reason,omitempty"`
+	}
+	type anomaly struct {
+		Date   string          `json:"date"`
+		Time   string          `json:"time,omitempty"`
+		Tag    tools.Untrusted `json:"tag,omitempty"`
+		Reason tools.Untrusted `json:"reason"`
+	}
+	pools := make([]pool, 0, len(res.Pools))
+	for _, p := range res.Pools {
+		pools = append(pools, pool{Date: p.Date, Kind: p.Kind, BoardText: tools.Untrusted(p.BoardText), Reason: tools.Untrusted(p.Reason)})
+	}
+	anomalies := make([]anomaly, 0, len(res.Anomalies))
+	for _, a := range res.Anomalies {
+		anomalies = append(anomalies, anomaly{Date: a.Date, Time: a.Time, Tag: tools.Untrusted(a.Tag), Reason: tools.Untrusted(a.Reason)})
+	}
+	out["limitPools"] = lastN(pools, 20)
+	out["anomalyReasons"] = anomalies
+	out["situationsNote"] = "kind：up 涨停 / down 跌停 / break 炸板；" + res.Attribution + "，原因来自第三方，只作参考"
 }
