@@ -152,7 +152,7 @@ stocks:
 - 实测（2026-11-26）：全量同步 7,820 只股票和场内基金用时约 9 分钟，没有被断开；与 stockdb 重叠的日线收盘价和除权乘数一致。
 - 服务器上**没有已退市股票的历史**，也没有 PE / PB（tdx 能提供扩展字段中的开高低收，但不含估值）。要让市场广度不带幸存者偏差，第一次部署时从本机拷一份库上去，之后只做增量。注意本机库与服务器的引擎必须一致（见第 3 节）。
 - 通达信协议是逆向得来的，数据没有使用授权，服务器地址也可能变化。自用没问题；对外商用应换成有授权的付费源。
-- `http_proxy` 只给 Telegram 用，大陆服务器直连不了 `api.telegram.org`。可以填海外 HTTP 代理，或者不用 Telegram 渠道。A 股数据源一律直连。
+- `http_proxy` 只用于需要出境的请求（Telegram、加密行情、Polymarket、AI、插件下载等，插件见第 9 节），大陆服务器直连不了 `api.telegram.org`。可以填海外 HTTP 代理，或者不用 Telegram 渠道。A 股数据源一律直连。
 
 ## 6. 升级
 
@@ -276,3 +276,61 @@ journalctl -u mt -f        # 调度、推送的日志都在这里（“调度：
 scp mt server:/tmp/mt.new
 ssh server 'sudo install -o mt -g mt -m 755 /tmp/mt.new /opt/mt/mt && sudo systemctl restart mt'
 ```
+
+## 9. 插件
+
+美股行情（`us-market`）、同花顺金融数据（`ths-finance`）等功能以外部插件提供，不装不影响核心功能。插件是独立的子进程，只通过协议返回数据，不打开 `mt.db`、`market.duckdb`、`tick.duckdb`；协议见 [plugin-protocol.md](plugin-protocol.md)。插件页在“系统 → 插件”。
+
+### 9.1 官方插件源
+
+- 主程序内置官方源 `https://mistquay.github.io/market-thermometer-plugins/registry.json`（插件仓库 [market-thermometer-plugins](https://github.com/mistquay/market-thermometer-plugins) 的 GitHub Pages），不可删除。
+- 启动时只登记、不联网，索引在管理员点插件页的 **“检查更新”** 时才拉取。新部署或升级主程序后，先点一次“检查更新”，才能看到官方源的新插件和新版本。
+- **签名**：索引 `registry.json` 带 minisign（Ed25519）签名 `registry.json.minisig`，主程序用内置公钥验签（`internal/plugin/market/trust.go`，最多同时内置 2 把，方便换钥）。验签失败、取不到签名、`serial` 比上次见过的小（疑似拿旧索引做降级）时都拒绝，并保留上一次验签通过的索引。索引里每个安装包都带 SHA256，安装时逐个核对。
+- **换钥**：当前内置的是测试密钥，主人之后换成自己的正式密钥。生成密钥、配置插件仓库 Secret、手工验签、换钥顺序都见插件仓库 README 的[“签名密钥与仓库配置”](https://github.com/mistquay/market-thermometer-plugins#签名密钥与仓库配置)。要点是先发一版同时内置新旧两把公钥的主程序，再让插件仓库改用新私钥重签，最后删掉旧公钥。顺序反了，已部署的主程序会拒绝新索引（见 9.4）。
+- **第三方插件源**：在插件页添加，可以填对方的 minisign 公钥（填了就固定下来，之后按同样规则验签）。不填的是“未签名源”，安装时要二次确认，并写进操作记录。
+- **联网**：需要能访问 `mistquay.github.io`（索引）、`github.com` 和 `release-assets.githubusercontent.com`（Release 里的安装包，下载时会跳转过去）。配置了出站代理 `http_proxy`（第 5 节）时，插件源索引和安装包的下载也走这个代理，代理地址还会通过 `MT_HTTP_PROXY` 传给插件；A 股数据源仍然直连。
+
+### 9.2 安装、升级、回滚、卸载
+
+| 操作 | 插件页入口 | 说明 |
+|---|---|---|
+| 安装 | 插件卡片“安装” | 需要再输一次管理员口令。依次是：下载当前平台的压缩包 → 核对 SHA256 → 核对包内 `plugin.json` 的 ID、类型、版本与索引一致 → 检查协议版本与 `minHostVersion` → Linux 下检查是静态链接的 ELF → 用临时进程调用 `initialize` 和 `health.check` → 通过后才挂载、写库。任何一步失败都不留下安装记录 |
+| 升级 | 有新版本时卡片显示“升级” | 新版本装到单独的版本目录，健康检查通过才切换并停掉旧进程；不通过时继续用旧版本，并提示原因。插件配置随升级保留。主程序不会自动升级插件 |
+| 安装指定版本 | 卡片上的版本按钮 | 从索引保留的历史版本里选（官方源每个插件保留最近 5 个版本），检查同上 |
+| 回滚 | “回滚到 vX.Y.Z” | 切回上一个版本，同样先做健康检查；再点一次回到原版本。需要再输一次管理员口令 |
+| 卸载 | “卸载” | 停止子进程，删除该插件的目录（含全部旧版本）和安装记录；已入库的数据保留，之后可以重新安装 |
+
+- 目录：`data/plugins/<类型>__<名称>/<版本>/`，例如 `data/plugins/market_source__us-market/0.1.0/`。除当前版本和回滚目标外，最多再留 1 个旧版本，更早的自动清理。插件自己的缓存只能写 `data/plugin-cache/<插件>/`。
+- 重启或换容器后，主程序按 `mt.db` 里的安装记录自动挂载已安装的插件，不联网。插件按需懒启动：第一次用到时才起进程，之后每分钟做一次 `health.check`，结果显示在数据健康页的“插件：…”一行。
+- 安装、升级、回滚、卸载、改配置都写审计日志（`plugin.install`、`plugin.upgrade`、`plugin.rollback`、`plugin.uninstall`、`plugin.config`，失败时带 `.failed` 后缀和原因）。
+- 应急：插件出问题时直接卸载，核心功能不受影响。
+
+### 9.3 数据卷要求
+
+插件是数据目录里的可执行文件，由 `mt` 进程以子进程方式启动（Docker 里是 UID `65532`）。所以：
+
+- **数据目录所在的文件系统不能带 `noexec`**。用 `findmnt -T <数据目录> -o TARGET,OPTIONS` 检查。不要用 `noexec` 的 tmpfs 或网络盘单独挂 `data/plugins`；systemd 部署（第 8 节）不要给数据目录加 `NoExecPaths=`。
+- 数据目录属于 `65532:65532`（见第 1 节），插件目录由主程序自己创建。
+- 官方镜像是 distroless（没有 shell、Python 和动态库），只能运行 `CGO_ENABLED=0` 静态编译的插件。`runtime: python` 的插件和依赖动态库的程序在镜像里跑不了，安装时会被拒绝。
+- 备份：`deploy/backup.sh` 的冷备包含 `plugins/`，不含 `plugin-cache/`（缓存可以重建）。按第 3 节只备份数据库时，把 `data/plugins/` 一起备份；恢复后如果缺了插件目录，插件无法挂载，在插件页卸载后重新安装即可（插件配置需要重新填写）。
+
+实测（2026-12-17，测试机，`main-673d007` 的 DuckDB 镜像，主实例数据副本，`-schedule=false`）：
+
+- 数据目录 bind 挂载、文件系统不带 `noexec` 时：`us-market` 0.1.0 安装 → 健康检查与报价、搜索调用正常 → 卸载 → 重新安装；`hello` 0.1.0 → 0.1.1 升级 → 回滚到 0.1.0，配置保留。`docker restart` 和删掉容器后用同一数据目录重建，两个插件都自动挂载。
+- 演练前后对比 `mt.db`：配置、自选、模拟盘、参数集、插件源、历史得分都没有变化。
+- 把 `data/plugins` 改挂成 `noexec` 的 tmpfs 后，安装报 `fork/exec …/plugin: permission denied`，被拒绝，没有留下安装记录。
+
+### 9.4 排障
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 插件页看不到官方源的新插件或新版本 | 索引只在点“检查更新”时拉取 | 点“检查更新”。刚发版时 Pages 部署要几分钟 |
+| “插件源索引……已拒绝并保留上一次的索引” | 签名不对：索引被改、下载不完整，或插件仓库已经换钥但主程序还没内置新公钥 | 先升级主程序。不要为了绕过而把官方源换成未签名源 |
+| “没有取到 registry.json.minisig” | 网络不通，或 Pages 正在部署 | 稍后再点“检查更新”，确认能访问 `mistquay.github.io` |
+| “serial … 比上次见过的 … 更旧” | CDN 缓存了旧索引，或有人回放旧索引 | 过几分钟再检查；持续出现时核对插件仓库的 `pages` 工作流 |
+| “需要插件协议 vN”“需要先升级主程序” | 插件声明的协议版本或 `minHostVersion` 高于当前主程序 | 升级主程序，或安装旧一些的插件版本 |
+| 安装报 `fork/exec …/plugin: permission denied` | 数据卷带 `noexec` | 去掉 `noexec`（见 9.3） |
+| 安装报“动态链接”“依赖动态库”“不是 Linux ELF”“架构不符” | 插件不是 `CGO_ENABLED=0` 静态编译，或平台不对 | 换用官方源的版本；自己写的插件按 [plugin-protocol.md](plugin-protocol.md) 静态编译 |
+| “新版本 x 没有通过检查，仍使用 y” | 新版本健康检查失败 | 旧版本照常工作；看提示里的原因，等插件发修复版本 |
+| 数据健康页显示“插件还没有运行” | 插件懒启动，还没有页面用到它 | 正常，用到时自动启动 |
+| 插件状态异常 | 子进程崩溃、上游接口不可用或没有填 Key | 插件卡片显示最近的错误输出；需要 Key 的插件在“设置”里填写；仍不行就卸载 |
