@@ -1,5 +1,5 @@
 import type {
-  USSecurityStatus,
+  USSecurityStatus, USStatus, USDaily, USIntraday, USHit, USWatchItem, USOvernight,
   AblationResp,
   MinuteResp,
   StockFundamentals,
@@ -378,6 +378,15 @@ export const api = {
   searchSecurities: (q: string, signal?: AbortSignal) => request<{ items: SecurityHit[]; names: number }>('GET', `/api/securities/search?q=${encodeURIComponent(q)}`, undefined, signal),
   /** 方案 M1：美股类别（us）的状态；插件未接入时返回“还没有安装美股插件”。 */
   securityUS: (code: string, signal?: AbortSignal) => request<USSecurityStatus>('GET', `/api/securities/us/${encodeURIComponent(code)}`, undefined, signal),
+  // 美股（方案 U2）：数据由美股插件提供；usStatus.installed=false 时前端隐藏全部美股入口。
+  usStatus: (signal?: AbortSignal) => request<USStatus>('GET', '/api/us/status', undefined, signal),
+  usDaily: (code: string, signal?: AbortSignal) => request<USDaily>('GET', `/api/securities/us/${encodeURIComponent(code)}/daily`, undefined, signal),
+  usIntraday: (code: string, period: string, signal?: AbortSignal) => request<USIntraday>('GET', `/api/securities/us/${encodeURIComponent(code)}/intraday?period=${encodeURIComponent(period)}`, undefined, signal),
+  usSearch: (q: string, signal?: AbortSignal) => request<{ items: USHit[]; installed?: boolean }>('GET', `/api/us/search?q=${encodeURIComponent(q)}`, undefined, signal),
+  usWatch: (signal?: AbortSignal) => request<{ items: USWatchItem[]; installed: boolean }>('GET', '/api/us/watch', undefined, signal),
+  usWatchAdd: (code: string) => request<{ ok: boolean; code: string }>('POST', '/api/us/watch', { code }),
+  usWatchRemove: (code: string) => request<{ ok: boolean }>('DELETE', `/api/us/watch/${encodeURIComponent(code)}`),
+  usOvernight: (signal?: AbortSignal) => request<USOvernight>('GET', '/api/us/overnight', undefined, signal),
   priceAlerts: () => requestList<PriceAlert>('/api/alerts'),
   alertWatchStatuses: () => requestList<AlertWatchStatus>('/api/alerts/watch-status'),
   savePriceAlert: (data: PriceAlertInput, id?: number) => request<PriceAlert>(id ? 'PUT' : 'POST', id ? `/api/alerts/${id}` : '/api/alerts', data),

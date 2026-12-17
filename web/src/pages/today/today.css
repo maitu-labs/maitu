@@ -33,6 +33,17 @@
   .breadth-bar { display: flex; height: 6px; margin: 5px 0 4px; overflow: hidden; border-radius: 3px; background: var(--line); }
   .breadth-bar > span { display: block; height: 100%; }
 
+  /* 1.6 隔夜美股（U2）：只在美股收盘后到 A 股开盘前出现，一行标题 + 各分组涨跌 */
+  .today-us { padding: 6px 10px; }
+  .today-us-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .today-us-sum { color: var(--ink); font-size: 13px; }
+  .today-us-groups { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 4px; }
+  .today-us-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 12px; }
+  .today-us-group .k { color: var(--ink-3); }
+  .today-us-group a { display: inline-flex; align-items: baseline; gap: 4px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+  .today-us-group a:hover .n { color: var(--accent); }
+  .today-us-group .mono { font-variant-numeric: tabular-nums; }
+
   /* 1.5 今日一句话（v4 P8）：一行结论，展开看要点与依据 */
   .today-brief { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 5px 10px; }
   .today-brief-row { display: flex; align-items: center; gap: 8px; min-width: 0; }

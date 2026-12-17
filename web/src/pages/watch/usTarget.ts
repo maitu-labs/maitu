@@ -17,3 +17,18 @@ export function usCodeFromHash(hash: string): string | null {
   if (params.get('kind') !== 'us') return null
   return normalizeUSCode(params.get('code') ?? '')
 }
+
+const LAST_US_KEY = 'mt-us-watch-last'
+
+/** 上次看的美股（A 股看盘页的“美股”入口打开它）；没有时打开 QQQ（纳指 100 ETF，隔夜方向一眼可见）。 */
+export function lastUSCode(): string {
+  try {
+    return normalizeUSCode(localStorage.getItem(LAST_US_KEY) ?? '') || 'QQQ'
+  } catch {
+    return 'QQQ'
+  }
+}
+
+export function rememberUSCode(code: string) {
+  try { localStorage.setItem(LAST_US_KEY, code) } catch { /* storage is optional */ }
+}

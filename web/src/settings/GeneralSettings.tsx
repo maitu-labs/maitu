@@ -1,4 +1,5 @@
-import { setCryptoPalette, useCryptoPalette } from '../marketPalette'
+import { setCryptoPalette, setUSStockPalette, useCryptoPalette, useUSStockPalette } from '../marketPalette'
+import { useUSMarket } from '../hooks/useUSMarket'
 import { setDensity, useDensity } from '../density'
 import { DENSITIES, DENSITY_LABEL, type Density } from '../densityMode'
 import { useTheme } from '../theme'
@@ -15,10 +16,13 @@ export function GeneralSettings() {
   const density = useDensity()
   const { preference, setPreference } = useTheme()
   const cryptoPalette = useCryptoPalette()
+  const usPalette = useUSStockPalette()
+  const { installed: usInstalled } = useUSMarket()
   const instant = useInstant()
   const densityText = settingText('ui.density')
   const themeText = settingText('ui.theme')
   const paletteText = settingText('ui.cryptoPalette')
+  const usPaletteText = settingText('ui.usStockPalette')
 
   const changeDensity = (next: Density) => {
     const previous = density
@@ -40,6 +44,9 @@ export function GeneralSettings() {
           options={DENSITIES.map((d) => ({ value: d, label: DENSITY_LABEL[d] }))} />} />
       <SwitchRow settingKey="ui.cryptoPalette" title={paletteText.title} description={paletteText.desc} checked={cryptoPalette === 'cn'}
         onChange={(next) => { void instant({ label: paletteText.title, value: next, previous: cryptoPalette === 'cn', apply: async (v) => setCryptoPalette(v ? 'cn' : 'us') }) }} />
+      {/* 方案 U2：只有装了美股插件才出现美股配色开关 */}
+      {usInstalled && <SwitchRow settingKey="ui.usStockPalette" title={usPaletteText.title} description={usPaletteText.desc} checked={usPalette === 'cn'}
+        onChange={(next) => { void instant({ label: usPaletteText.title, value: next, previous: usPalette === 'cn', apply: async (v) => setUSStockPalette(v ? 'cn' : 'us') }) }} />}
     </SettingGroup>
     <RiskMapSettings />
     </>

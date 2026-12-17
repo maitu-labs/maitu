@@ -12,11 +12,14 @@ export type SettingItem = {
   desc: string
   /** 额外的搜索词（同义词、英文、拼音首字母），不显示。 */
   keywords?: string
+  /** 只有满足条件才出现（页面上这一行、设置搜索、⌘K 都不出现）：usMarket = 装了美股插件（方案 U2）。 */
+  requires?: 'usMarket'
 }
 
 const BASE_ITEMS: SettingItem[] = [
   // ---- 通用 ----
   { key: 'ui.density', group: 'general', title: '界面密度', desc: '紧凑档把表格行高从 42px 收到 32px，适合大屏多看几行。', keywords: '紧凑 舒适 行高 density' },
+  { key: 'ui.usStockPalette', group: 'general', title: '美股也用红涨绿跌', desc: '关掉时美股按国际习惯绿涨红跌；A 股始终红涨绿跌，加密货币另有开关。', keywords: '美股 颜色 配色 红绿 涨跌色', requires: 'usMarket' },
   { key: 'ui.theme', group: 'general', title: '主题', desc: '深色、浅色或跟随系统；顶栏的月亮按钮也能切换。', keywords: '深色 浅色 暗色 亮色 跟随系统 dark light theme 夜间' },
   { key: 'ui.cryptoPalette', group: 'general', title: '加密货币也用红涨绿跌', desc: '关掉时加密货币按国际习惯绿涨红跌；A 股始终红涨绿跌。', keywords: '颜色 配色 红绿 涨跌色' },
   { key: 'riskMap.account', group: 'general', title: '账户规模', desc: '风险地图按它算仓位；快捷下单改用模拟盘账户的净值。', keywords: '风险地图 仓位 资金 本金 账户' },
@@ -98,6 +101,11 @@ export const SETTING_ITEMS: readonly SettingItem[] = [...BASE_ITEMS, ...MODULE_I
 
 const BY_KEY = new Map(SETTING_ITEMS.map((item) => [item.key, item]))
 
+/** 当前可见的设置项：带 requires 的只有条件满足时才出现（例如没装美股插件时不出现美股配色）。 */
+export function visibleSettingItems(ctx: { usMarket: boolean }): SettingItem[] {
+  return SETTING_ITEMS.filter((item) => item.requires !== 'usMarket' || ctx.usMarket)
+}
+
 export function settingItem(key: string): SettingItem | undefined {
   return BY_KEY.get(key)
 }
@@ -126,12 +134,12 @@ const norm = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim()
  * 搜设置项：按空格拆词，每个词都要命中（标题、说明、分组名、搜索词任一处）。
  * 排序：标题以查询开头 > 标题包含 > 搜索词或分组名包含 > 只有说明包含；同分按注册表顺序。
  */
-export function searchSettings(query: string, limit = 12): SettingItem[] {
+export function searchSettings(query: string, limit = 12, items: readonly SettingItem[] = SETTING_ITEMS): SettingItem[] {
   const q = norm(query)
   if (!q) return []
   const words = q.split(' ')
   const scored: { item: SettingItem; score: number; order: number }[] = []
-  SETTING_ITEMS.forEach((item, order) => {
+  items.forEach((item, order) => {
     const title = norm(item.title)
     const extra = norm(`${item.keywords ?? ''} ${SETTINGS_TAB_LABEL[item.group]} ${item.key}`)
     const desc = norm(item.desc)

@@ -10,13 +10,15 @@ import {
   type PaletteEntry, type PaletteTarget,
 } from './paletteActions'
 import { useAIConfigState } from './ui/useAIConfig'
+import { useUSMarket } from './hooks/useUSMarket'
+import { visibleSettingItems } from './settings/settingsIndex'
 import { useConfirm, useToast } from './ui/Feedback'
 
 export type NavItem = { path: string; label: string; group: string; keywords?: string }
 /** App 提供的快捷指令（同步、简报、主题等），归入“动作”组。 */
 export type PaletteAction = { key: string; title: string; search: string; run: () => void }
 
-const kinds: Record<string, string> = { stock: '股票', fund: '场内 ETF', ofund: '场外基金', index: '指数', crypto: '加密交易对' }
+const kinds: Record<string, string> = { stock: '股票', fund: '场内 ETF', ofund: '场外基金', index: '指数', crypto: '加密交易对', us: '美股' }
 const coinNames: Record<string, string> = { BTC: '比特币 Bitcoin', ETH: '以太坊 Ethereum', SOL: '索拉纳 Solana', XRP: '瑞波币 Ripple' }
 
 /** 当前页面上的证券（看盘页的股票、加密页的交易对），作为“加自选”“回测这只”等动作的对象。 */
@@ -115,6 +117,20 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     return () => { request.abort(); window.clearTimeout(timer) }
   }, [securityQuery])
 
+  // 方案 U2：装了美股插件时，证券组附上美股（打开美股看盘）；没装时不搜、不出现。
+  const { installed: usInstalled } = useUSMarket()
+  const [usMatches, setUSMatches] = useState<{ term: string; hits: { code: string; name: string; kind: 'us' }[] }>({ term: '', hits: [] })
+  useEffect(() => {
+    if (!securityQuery || !usInstalled) return
+    const request = new AbortController()
+    const timer = window.setTimeout(() => {
+      api.usSearch(securityQuery, request.signal).then(({ items }) => {
+        if (!request.signal.aborted) setUSMatches({ term: securityQuery, hits: (items ?? []).map((h) => ({ code: h.code, name: h.name, kind: 'us' as const })) })
+      }, () => { if (!request.signal.aborted) setUSMatches({ term: securityQuery, hits: [] }) })
+    }, 200)
+    return () => { request.abort(); window.clearTimeout(timer) }
+  }, [securityQuery, usInstalled])
+
   const env = useMemo(() => ({ pages: new Set(items.map((item) => item.path)) }), [items])
 
   const commands = useMemo((): PaletteEntry[] => {
@@ -155,6 +171,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
           return has(code, name) ? [{ code, name, kind: 'crypto' }] : []
         }),
         ...local,
+        ...(usInstalled && usMatches.term === securityQuery ? usMatches.hits.slice(0, 6) : []),
       ]
       securitiesByKind.sort((a, b) => Number(normalizeQuery(b.code) === securityQuery) - Number(normalizeQuery(a.code) === securityQuery))
       securities.push(...securitiesByKind.slice(0, 14).map((sec): PaletteEntry => ({
@@ -178,10 +195,10 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       证券: securities,
       动作: [...actionItems.values()].slice(0, 8),
       页面: [...pages, ...strategies].sort((a, b) => a.score - b.score).slice(0, 10),
-      设置项: settingEntries(query),
+      设置项: settingEntries(query, visibleSettingItems({ usMarket: usInstalled })),
       '问 AI': [ask],
     }, query)
-  }, [actions, backtestEnabled, config, env, items, library, matches, q, query, recent, securityQuery, symbols, target])
+  }, [actions, backtestEnabled, config, env, items, library, matches, q, query, recent, securityQuery, symbols, target, usInstalled, usMatches])
 
   const active = Math.max(0, commands.findIndex(item => item.key === activeKey))
   const activeID = commands.length > 0 ? idFor(active) : undefined
