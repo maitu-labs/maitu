@@ -76,8 +76,55 @@ CREATE INDEX IF NOT EXISTS ths_board_member_code ON ths_board_member(code);
 `
 
 func (s *Store) migrateThs() error {
-	_, err := s.db.Exec(thsSchema)
-	return err
+	if _, err := s.db.Exec(thsSchema); err != nil {
+		return err
+	}
+	// T2b：#87 追加的可选字段，只加列（幂等）；缺失时为 NULL / 空串，不补 0。
+	for _, c := range []struct{ table, col, ddl string }{
+		{"cn_limit_pool", "max_seal_amount", "REAL"},
+		{"cn_limit_pool", "is_st", "INTEGER"},
+		{"cn_limit_pool", "is_new", "INTEGER"},
+		{"cn_limit_pool", "seal_next_day", "INTEGER"},
+		{"cn_limit_stats", "touched_limit_up", "INTEGER"},
+		{"cn_limit_stats", "promotion2", "REAL"},
+		{"cn_limit_stats", "promotion3", "REAL"},
+		{"cn_limit_stats", "promotion4", "REAL"},
+		{"cn_limit_stats", "promotion5_plus", "REAL"},
+		{"cn_anomaly", "keywords", "TEXT NOT NULL DEFAULT ''"},
+		{"cn_anomaly", "source_id", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := s.addColumnIfMissing(c.table, c.col, c.ddl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addColumnIfMissing 给 mt.db 的表加一列（已有时什么也不做）。
+func (s *Store) addColumnIfMissing(table, col, ddl string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	has := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		has = has || name == col
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || has {
+		return err
+	}
+	if _, err := s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + ddl); err != nil {
+		return fmt.Errorf("%s 加列 %s: %w", table, col, err)
+	}
+	return nil
 }
 
 // 涨跌停池的类别（cn_limit_pool.kind）。
@@ -106,8 +153,13 @@ type LimitPoolRow struct {
 	Amount     *float64 `json:"amount,omitempty"`   // 元
 	Turnover   *float64 `json:"turnover,omitempty"` // %
 	FloatMv    *float64 `json:"floatMv,omitempty"`  // 元
-	Source     string   `json:"source"`
-	UpdatedAt  int64    `json:"updatedAt"`
+	// T2b（#87 可选字段）
+	MaxSealAmount *float64 `json:"maxSealAmount,omitempty"` // 峰值封单额（元）
+	IsST          *bool    `json:"isSt,omitempty"`
+	IsNew         *bool    `json:"isNew,omitempty"`       // 未开板新股
+	SealNextDay   *bool    `json:"sealNextDay,omitempty"` // 连板天梯：次一交易日是否继续封板
+	Source        string   `json:"source"`
+	UpdatedAt     int64    `json:"updatedAt"`
 }
 
 // ReplaceLimitPool 用一次完整拉取的结果整体替换某天某类的池子（盘中股票会进出涨停池，只追加会留下已经开板的）。
@@ -129,28 +181,31 @@ func (s *Store) ReplaceLimitPool(ctx context.Context, date, kind, source string,
 		}
 		seen[r.Code] = true
 		vals = append(vals, []any{date, kind, r.Code, r.Name, r.Reason, r.FirstTime, r.LastTime, nullF(r.SealAmount), r.BoardText,
-			nullI(r.BoardCount), nullI(r.OpenCount), nullF(r.ChangePct), nullF(r.Price), nullF(r.Amount), nullF(r.Turnover), nullF(r.FloatMv), source, at})
+			nullI(r.BoardCount), nullI(r.OpenCount), nullF(r.ChangePct), nullF(r.Price), nullF(r.Amount), nullF(r.Turnover), nullF(r.FloatMv), source, at,
+			nullF(r.MaxSealAmount), nullB(r.IsST), nullB(r.IsNew), nullB(r.SealNextDay)})
 	}
 	if err := bulkUpsert(ctx, tx, `INSERT INTO cn_limit_pool(date,kind,code,name,reason,first_time,last_time,seal_amount,board_text,board_cnt,open_cnt,
-		change_pct,price,amount,turnover,float_mv,source,updated_at) VALUES `, ``, 18, vals, sqliteBulkChunk); err != nil {
+		change_pct,price,amount,turnover,float_mv,source,updated_at,max_seal_amount,is_st,is_new,seal_next_day) VALUES `, ``, 22, vals, sqliteBulkChunk); err != nil {
 		return fmt.Errorf("cn_limit_pool: %w", err)
 	}
 	return tx.Commit()
 }
 
-const limitPoolCols = `date,kind,code,name,reason,first_time,last_time,seal_amount,board_text,board_cnt,open_cnt,change_pct,price,amount,turnover,float_mv,source,updated_at`
+const limitPoolCols = `date,kind,code,name,reason,first_time,last_time,seal_amount,board_text,board_cnt,open_cnt,change_pct,price,amount,turnover,float_mv,source,updated_at,
+	max_seal_amount,is_st,is_new,seal_next_day`
 
 func scanLimitPool(rows *sql.Rows) ([]LimitPoolRow, error) {
 	defer rows.Close()
 	out := []LimitPoolRow{}
 	for rows.Next() {
 		var r LimitPoolRow
-		var seal, chg, price, amount, turnover, fmv sql.NullFloat64
-		var boards, opens sql.NullInt64
+		var seal, chg, price, amount, turnover, fmv, maxSeal sql.NullFloat64
+		var boards, opens, st, isNew, next sql.NullInt64
 		if err := rows.Scan(&r.Date, &r.Kind, &r.Code, &r.Name, &r.Reason, &r.FirstTime, &r.LastTime, &seal, &r.BoardText, &boards, &opens,
-			&chg, &price, &amount, &turnover, &fmv, &r.Source, &r.UpdatedAt); err != nil {
+			&chg, &price, &amount, &turnover, &fmv, &r.Source, &r.UpdatedAt, &maxSeal, &st, &isNew, &next); err != nil {
 			return nil, err
 		}
+		r.MaxSealAmount, r.IsST, r.IsNew, r.SealNextDay = ptrF(maxSeal), ptrB(st), ptrB(isNew), ptrB(next)
 		r.SealAmount, r.ChangePct, r.Price, r.Amount, r.Turnover, r.FloatMv = ptrF(seal), ptrF(chg), ptrF(price), ptrF(amount), ptrF(turnover), ptrF(fmv)
 		r.BoardCount, r.OpenCount = ptrI(boards), ptrI(opens)
 		out = append(out, r)
@@ -193,8 +248,14 @@ type LimitStats struct {
 	SealRate      *float64 `json:"sealRate,omitempty"`      // 0–1
 	PromotionRate *float64 `json:"promotionRate,omitempty"` // 0–1
 	MaxBoard      *int64   `json:"maxBoard,omitempty"`
-	Source        string   `json:"source"`
-	UpdatedAt     int64    `json:"updatedAt"`
+	// T2b（#87 可选字段）
+	TouchedLimitUp *int64   `json:"touchedLimitUp,omitempty"` // 触及涨停家数（封板率的分母）
+	Promotion2     *float64 `json:"promotion2,omitempty"`     // 二板晋级率（0–1）
+	Promotion3     *float64 `json:"promotion3,omitempty"`
+	Promotion4     *float64 `json:"promotion4,omitempty"`
+	Promotion5Plus *float64 `json:"promotion5Plus,omitempty"`
+	Source         string   `json:"source"`
+	UpdatedAt      int64    `json:"updatedAt"`
 }
 
 // UpsertLimitStats 写入（覆盖）若干天的统计。
@@ -209,12 +270,16 @@ func (s *Store) UpsertLimitStats(ctx context.Context, rows []LimitStats) error {
 	defer tx.Rollback()
 	vals := make([][]any, 0, len(rows))
 	for _, r := range rows {
-		vals = append(vals, []any{r.Date, nullI(r.LimitUp), nullI(r.LimitDown), nullI(r.LimitBreak), nullF(r.SealRate), nullF(r.PromotionRate), nullI(r.MaxBoard), r.Source, r.UpdatedAt})
+		vals = append(vals, []any{r.Date, nullI(r.LimitUp), nullI(r.LimitDown), nullI(r.LimitBreak), nullF(r.SealRate), nullF(r.PromotionRate), nullI(r.MaxBoard), r.Source, r.UpdatedAt,
+			nullI(r.TouchedLimitUp), nullF(r.Promotion2), nullF(r.Promotion3), nullF(r.Promotion4), nullF(r.Promotion5Plus)})
 	}
-	if err := bulkUpsert(ctx, tx, `INSERT INTO cn_limit_stats(date,limit_up,limit_down,limit_break,seal_rate,promotion_rate,max_board,source,updated_at) VALUES `,
+	if err := bulkUpsert(ctx, tx, `INSERT INTO cn_limit_stats(date,limit_up,limit_down,limit_break,seal_rate,promotion_rate,max_board,source,updated_at,
+		touched_limit_up,promotion2,promotion3,promotion4,promotion5_plus) VALUES `,
 		` ON CONFLICT(date) DO UPDATE SET limit_up=excluded.limit_up, limit_down=excluded.limit_down, limit_break=excluded.limit_break,
-		seal_rate=excluded.seal_rate, promotion_rate=excluded.promotion_rate, max_board=excluded.max_board, source=excluded.source, updated_at=excluded.updated_at`,
-		9, vals, sqliteBulkChunk); err != nil {
+		seal_rate=excluded.seal_rate, promotion_rate=excluded.promotion_rate, max_board=excluded.max_board, source=excluded.source, updated_at=excluded.updated_at,
+		touched_limit_up=excluded.touched_limit_up, promotion2=excluded.promotion2, promotion3=excluded.promotion3, promotion4=excluded.promotion4,
+		promotion5_plus=excluded.promotion5_plus`,
+		14, vals, sqliteBulkChunk); err != nil {
 		return fmt.Errorf("cn_limit_stats: %w", err)
 	}
 	return tx.Commit()
@@ -223,10 +288,11 @@ func (s *Store) UpsertLimitStats(ctx context.Context, rows []LimitStats) error {
 // LimitStatsOn 返回某天的统计；没有时 ok 为 false。
 func (s *Store) LimitStatsOn(ctx context.Context, date string) (LimitStats, bool, error) {
 	var r LimitStats
-	var up, down, brk, maxB sql.NullInt64
-	var seal, promo sql.NullFloat64
-	err := s.readDB.QueryRowContext(ctx, `SELECT date,limit_up,limit_down,limit_break,seal_rate,promotion_rate,max_board,source,updated_at
-		FROM cn_limit_stats WHERE date=?`, date).Scan(&r.Date, &up, &down, &brk, &seal, &promo, &maxB, &r.Source, &r.UpdatedAt)
+	var up, down, brk, maxB, touched sql.NullInt64
+	var seal, promo, p2, p3, p4, p5 sql.NullFloat64
+	err := s.readDB.QueryRowContext(ctx, `SELECT date,limit_up,limit_down,limit_break,seal_rate,promotion_rate,max_board,source,updated_at,
+		touched_limit_up,promotion2,promotion3,promotion4,promotion5_plus
+		FROM cn_limit_stats WHERE date=?`, date).Scan(&r.Date, &up, &down, &brk, &seal, &promo, &maxB, &r.Source, &r.UpdatedAt, &touched, &p2, &p3, &p4, &p5)
 	if err == sql.ErrNoRows {
 		return LimitStats{}, false, nil
 	}
@@ -235,6 +301,7 @@ func (s *Store) LimitStatsOn(ctx context.Context, date string) (LimitStats, bool
 	}
 	r.LimitUp, r.LimitDown, r.LimitBreak, r.MaxBoard = ptrI(up), ptrI(down), ptrI(brk), ptrI(maxB)
 	r.SealRate, r.PromotionRate = ptrF(seal), ptrF(promo)
+	r.TouchedLimitUp, r.Promotion2, r.Promotion3, r.Promotion4, r.Promotion5Plus = ptrI(touched), ptrF(p2), ptrF(p3), ptrF(p4), ptrF(p5)
 	return r, true, nil
 }
 
@@ -246,6 +313,8 @@ type Anomaly struct {
 	Tag       string `json:"tag,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Reason    string `json:"reason"`
+	Keywords  string `json:"keywords,omitempty"` // 第三方文本，顿号分隔（T2b，只入库）
+	SourceID  string `json:"sourceId,omitempty"` // 来源记录 ID（T2b，只入库）
 	Source    string `json:"source"`
 	UpdatedAt int64  `json:"updatedAt"`
 }
@@ -259,12 +328,15 @@ func anomalyVals(rows []Anomaly, source string, at int64) [][]any {
 			continue
 		}
 		seen[key] = true
-		vals = append(vals, []any{r.Date, r.Code, r.Time, r.Tag, r.Name, r.Reason, source, at})
+		vals = append(vals, []any{r.Date, r.Code, r.Time, r.Tag, r.Name, r.Reason, source, at, r.Keywords, r.SourceID})
 	}
 	return vals
 }
 
-const anomalyUpsert = ` ON CONFLICT(date,code,time,tag) DO UPDATE SET name=excluded.name, reason=excluded.reason, source=excluded.source, updated_at=excluded.updated_at`
+const anomalyUpsert = ` ON CONFLICT(date,code,time,tag) DO UPDATE SET name=excluded.name, reason=excluded.reason, source=excluded.source, updated_at=excluded.updated_at,
+	keywords=excluded.keywords, source_id=excluded.source_id`
+
+const anomalyInsert = `INSERT INTO cn_anomaly(date,code,time,tag,name,reason,source,updated_at,keywords,source_id) VALUES `
 
 // ReplaceAnomaliesOn 用当日全市场的一次完整拉取整体替换这一天的异动原因（单事务）。
 func (s *Store) ReplaceAnomaliesOn(ctx context.Context, date, source string, rows []Anomaly, at int64) error {
@@ -282,7 +354,7 @@ func (s *Store) ReplaceAnomaliesOn(ctx context.Context, date, source string, row
 			kept = append(kept, r)
 		}
 	}
-	if err := bulkUpsert(ctx, tx, `INSERT INTO cn_anomaly(date,code,time,tag,name,reason,source,updated_at) VALUES `, anomalyUpsert, 8, anomalyVals(kept, source, at), sqliteBulkChunk); err != nil {
+	if err := bulkUpsert(ctx, tx, anomalyInsert, anomalyUpsert, 10, anomalyVals(kept, source, at), sqliteBulkChunk); err != nil {
 		return fmt.Errorf("cn_anomaly: %w", err)
 	}
 	return tx.Commit()
@@ -299,7 +371,7 @@ func (s *Store) UpsertAnomalies(ctx context.Context, source string, rows []Anoma
 		return err
 	}
 	defer tx.Rollback()
-	if err := bulkUpsert(ctx, tx, `INSERT INTO cn_anomaly(date,code,time,tag,name,reason,source,updated_at) VALUES `, anomalyUpsert, 8, vals, sqliteBulkChunk); err != nil {
+	if err := bulkUpsert(ctx, tx, anomalyInsert, anomalyUpsert, 10, vals, sqliteBulkChunk); err != nil {
 		return fmt.Errorf("cn_anomaly: %w", err)
 	}
 	return tx.Commit()
@@ -310,7 +382,7 @@ func scanAnomalies(rows *sql.Rows) ([]Anomaly, error) {
 	out := []Anomaly{}
 	for rows.Next() {
 		var a Anomaly
-		if err := rows.Scan(&a.Date, &a.Code, &a.Time, &a.Tag, &a.Name, &a.Reason, &a.Source, &a.UpdatedAt); err != nil {
+		if err := rows.Scan(&a.Date, &a.Code, &a.Time, &a.Tag, &a.Name, &a.Reason, &a.Source, &a.UpdatedAt, &a.Keywords, &a.SourceID); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -320,7 +392,7 @@ func scanAnomalies(rows *sql.Rows) ([]Anomaly, error) {
 
 // AnomaliesOn 返回某个交易日的异动原因（codes 为空取全部），按时间倒序。
 func (s *Store) AnomaliesOn(ctx context.Context, date string, codes []string) ([]Anomaly, error) {
-	q := `SELECT date,code,time,tag,name,reason,source,updated_at FROM cn_anomaly WHERE date=?`
+	q := `SELECT date,code,time,tag,name,reason,source,updated_at,keywords,source_id FROM cn_anomaly WHERE date=?`
 	args := []any{date}
 	if len(codes) > 0 {
 		q += ` AND code IN (` + strings.TrimSuffix(strings.Repeat("?,", len(codes)), ",") + `)`
@@ -340,7 +412,7 @@ func (s *Store) AnomaliesForStock(ctx context.Context, code, from string, limit 
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.readDB.QueryContext(ctx, `SELECT date,code,time,tag,name,reason,source,updated_at FROM cn_anomaly
+	rows, err := s.readDB.QueryContext(ctx, `SELECT date,code,time,tag,name,reason,source,updated_at,keywords,source_id FROM cn_anomaly
 		WHERE code=? AND date>=? ORDER BY date DESC, time DESC LIMIT ?`, code, from, limit)
 	if err != nil {
 		return nil, err
@@ -514,4 +586,22 @@ func ptrI(v sql.NullInt64) *int64 {
 	}
 	x := v.Int64
 	return &x
+}
+
+func nullB(p *bool) any {
+	if p == nil {
+		return nil
+	}
+	if *p {
+		return 1
+	}
+	return 0
+}
+
+func ptrB(v sql.NullInt64) *bool {
+	if !v.Valid {
+		return nil
+	}
+	b := v.Int64 != 0
+	return &b
 }

@@ -25,7 +25,7 @@ func pluginHealthDomains() []job.HealthDomain {
 	ext.RefreshHealthAsync()
 	var out []job.HealthDomain
 	for _, ph := range ext.HealthSnapshot() {
-		if d, ok := pluginHealthDomain(ph.Manifest, ph.Status); ok {
+		if d, ok := pluginHealthDomain(ph.Manifest, ph.Status, len(ph.MissingRequired) > 0); ok {
 			out = append(out, d)
 		}
 	}
@@ -38,8 +38,13 @@ func pluginHealthDomains() []job.HealthDomain {
 	return out
 }
 
-func pluginHealthDomain(m plugin.Manifest, st ext.Status) (job.HealthDomain, bool) {
-	if m.Protocol() < plugin.ProtocolV2 || st.Disabled {
+// pluginHealthDomain 返回插件在数据健康页的一行。没配置的插件（必填项还空着，或插件自己报了未配置）不显示：
+// 和“没填 Key 时整块隐藏”一致，填 Key 的入口在插件页。配置好之后正常、未授权、限流、出错都显示。
+func pluginHealthDomain(m plugin.Manifest, st ext.Status, missingRequired bool) (job.HealthDomain, bool) {
+	if m.Protocol() < plugin.ProtocolV2 || st.Disabled || missingRequired {
+		return job.HealthDomain{}, false
+	}
+	if st.NotConfigured != "" || st.Health != nil && st.Health.Error == "" && st.Health.Status == ext.HealthNotConfigured {
 		return job.HealthDomain{}, false
 	}
 	d := job.HealthDomain{Domain: "plugin:" + m.ID(), Label: "插件：" + orLabel(m.Label, m.Name), Group: job.HealthGroupOther,
@@ -54,12 +59,6 @@ func pluginHealthDomain(m plugin.Manifest, st ext.Status) (job.HealthDomain, boo
 		d.Latest = h.CheckedAt.In(ds.Shanghai).Format("2006-01-02 15:04")
 	}
 	switch {
-	case st.NotConfigured != "" || h != nil && h.Error == "" && h.Status == ext.HealthNotConfigured:
-		d.Status, d.Detail = job.HealthDisabled, "填写 Key 后启用"
-		if msg := firstNonEmpty(st.NotConfigured, healthMessage(h)); msg != "" && msg != d.Detail {
-			d.Detail += "（" + msg + "）"
-		}
-		return d, true
 	case st.Protocol == 0:
 		d.Status, d.Detail = job.HealthIdle, "插件还没有运行，第一次使用时启动，之后每分钟检查一次"
 	case st.Protocol < plugin.ProtocolV2:
@@ -98,13 +97,6 @@ func pluginHealthDomain(m plugin.Manifest, st ext.Status) (job.HealthDomain, boo
 		d.Detail += sep + "未获授权：" + strings.Join(list, "、")
 	}
 	return d, true
-}
-
-func healthMessage(h *ext.HealthState) string {
-	if h == nil {
-		return ""
-	}
-	return h.Message
 }
 
 func orLabel(label, fallback string) string {

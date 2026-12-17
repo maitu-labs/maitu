@@ -1429,6 +1429,11 @@ export type SituationItem = {
   boardText?: string
   boardCount?: number
   sealAmount?: number
+  /** 封单峰值（元），数据源给了才有。 */
+  maxSealAmount?: number
+  /** ST、未开板新股：只在为真时给出。 */
+  st?: boolean
+  isNew?: boolean
   changePct?: number
   reason?: string
   anomaly?: string
@@ -1442,7 +1447,11 @@ export type Situations = {
   day?: string
   today?: boolean
   asOf?: string
-  summary?: { limitUp?: number; limitBreak?: number; limitDown?: number; maxBoard?: number; unusual?: number }
+  summary?: {
+    limitUp?: number; limitBreak?: number; limitDown?: number; maxBoard?: number; unusual?: number
+    /** 封板率与各档晋级率（0–1），缺的项表示数据源没给，不是 0。 */
+    sealRate?: number; promotion2?: number; promotion3?: number; promotion4?: number; promotion5Plus?: number
+  }
   mineCount?: number
   total?: number
   items: SituationItem[]
