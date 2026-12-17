@@ -224,13 +224,10 @@ func TestAdjustSplitsNoSplit(t *testing.T) {
 
 // 隔夜美股小卡的显示窗口：最近一次美股收盘起，到其后第一个 A 股交易日 09:30 前（北京时间）。
 func TestUSOvernightWindow(t *testing.T) {
-	srv, _, st := newTestServerWithStore(t)
+	srv, _, _ := newTestServerWithStore(t)
 	ctx := t.Context()
 	bj := ds.Shanghai
-	// A 股日历：12-19、12-20 周末；2027-01-01 元旦休市
-	if _, err := st.ApplyOfficialCalendar(ctx, []store.CalendarDay{{Date: "2026-12-31", Open: true}, {Date: "2027-01-01", Open: false}, {Date: "2027-01-04", Open: true}}, store.CalendarSourceOfficial, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	// A 股日历：12-19、12-20 周末；2027-01-01 元旦休市（内置休市表）
 	cases := []struct {
 		now  time.Time
 		show bool
