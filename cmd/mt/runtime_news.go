@@ -72,6 +72,7 @@ func newsRuntimeKey(cfg *config.Config, scheduleOn bool, mode string) string {
 		fmt.Sprintf("%t", cfg.News.Proxy),
 		cfg.HTTPProxy,
 		fmt.Sprintf("%t", scheduleOn), mode,
+		strings.Join(ds.RegisteredNews(), ","), // 安装或卸载外部新闻插件后热重载要重新绑定
 	}, "|")
 }
 
@@ -96,6 +97,8 @@ func (a *app) buildNewsSources(cfg *config.Config) []ds.NewsSource {
 	for _, name := range cfg.News.Sources {
 		if source, ok := byName[name]; ok {
 			selected = append(selected, source)
+		} else if source, err := ds.BuildNews(name, ds.Env{Now: time.Now}); err == nil {
+			selected = append(selected, source) // 外部新闻插件（news_source），内置同名源优先
 		} else {
 			log.Printf("未知新闻源 %q，已跳过", name)
 		}

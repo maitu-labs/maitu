@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"testing"
 
 	"market-thermometer/internal/config"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
 )
 
@@ -115,5 +117,32 @@ func TestNewsRuntimeKeyIncludesSourceAndProxySettings(t *testing.T) {
 	cfg.HTTPProxy = "http://127.0.0.1:7890"
 	if base == newsRuntimeKey(cfg, true, "auto") {
 		t.Fatal("proxy change was not reflected in runtime key")
+	}
+}
+
+type fakePluginNews struct{}
+
+func (fakePluginNews) Name() string { return "plugin_news_test" }
+func (fakePluginNews) Fetch(context.Context, string) ([]ds.NewsItem, string, error) {
+	return nil, "", nil
+}
+
+func TestBuildNewsSourcesIncludesExternalNewsPlugin(t *testing.T) {
+	cfg := config.Default()
+	cfg.News.Enabled = true
+	cfg.News.Sources = []string{"plugin_news_test", "eastmoney_101"}
+	a := &app{cfg: cfg}
+	before := newsRuntimeKey(cfg, true, "auto")
+	ds.UpsertNews("plugin_news_test", func(ds.Env) (ds.NewsSource, error) { return fakePluginNews{}, nil })
+	defer ds.UnregisterNews("plugin_news_test")
+	if before == newsRuntimeKey(cfg, true, "auto") {
+		t.Fatal("installing a news plugin must change the runtime key so Reload rebinds sources")
+	}
+	var names []string
+	for _, s := range a.buildNewsSources(cfg) {
+		names = append(names, s.Name())
+	}
+	if len(names) != 2 || names[0] != "plugin_news_test" || names[1] != "eastmoney_101" {
+		t.Fatalf("sources %v", names)
 	}
 }

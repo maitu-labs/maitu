@@ -297,6 +297,7 @@ func isPluginActive(kind plugin.Kind, name string) bool {
 }
 
 // activePluginsOfKind 返回当前所有已安装且处于启用状态的某类插件名称列表（优先保留 preferred 顺序，其后追加新安装的同类型插件）。
+// 协议 v2 插件以 provides 声明的其他角色也算该类插件。
 func activePluginsOfKind(kind plugin.Kind, preferred []string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -307,7 +308,7 @@ func activePluginsOfKind(kind plugin.Kind, preferred []string) []string {
 		}
 	}
 	for _, mf := range plugin.All() {
-		if mf.Kind == kind && !mf.Builtin && !seen[mf.Name] && isPluginActive(kind, mf.Name) {
+		if mf.HasRole(kind) && !mf.Builtin && !seen[mf.Name] && isPluginActive(kind, mf.Name) { // 含 provides 中的其他角色
 			seen[mf.Name] = true
 			out = append(out, mf.Name)
 		}
