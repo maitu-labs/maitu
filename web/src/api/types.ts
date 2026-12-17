@@ -1198,7 +1198,9 @@ export type ReadbarReading = {
   bars: number
 }
 /** 风险地图参数（设置页可调）。 */
-export type RiskSettings = { account: number; riskPct: number; atrMult: number; target1R: number; target2R: number }
+export type RiskSettings = { account: number; riskPct: number; atrMult: number; target1R: number; target2R: number
+  /** 美股账户规模（美元）：美股风险地图按它算仓位，与人民币账户分开。 */
+  accountUsd: number }
 /** 风险地图（只做多；价格为不复权价）。 */
 export type RiskMap = {
   entry: number; atr: number; stop: number; risk: number; target1: number; target2: number
@@ -1210,6 +1212,10 @@ export type RiskMap = {
 export type PlanDecision = { decision: 'LONG' | 'WAIT' | 'SKIP'; label: string; confidence: number; blocks: string[]; missing: string[] }
 export type SecurityReadbar = {
   code: string; kind: string; name: string; asOf: string
+  /** 市场（CN / US）与价格币种（CNY / USD）。 */
+  market?: string; currency?: string
+  /** false：不能直接买卖（美股指数），不给风险地图。 */
+  tradable?: boolean
   risk: RiskMap | null
   plan: PlanDecision
   /** pending：评分尚未经回测验证；failed：未通过；passed：通过（才会出“可买”）。 */

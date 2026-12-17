@@ -7,7 +7,8 @@ import { queryCache, useQuery } from '../../hooks/useQuery'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { CitedText } from '../../ui/AIInsight'
 import { factMap, fallbackNote, shouldPoll } from '../../ui/aiInsightModel'
-import { decisionTone, decisionWord, limitWarnings, planModeText, planSections, riskRows } from './planModel'
+import { decisionTone, decisionWord, limitWarnings, planModeText, planSections, riskFootText, riskRows, riskUnit } from './planModel'
+import { usDigits } from './usWatchModel'
 import { priceDigits } from './watchModel'
 
 /** 纯展示（单测直接渲染）。 */
@@ -19,8 +20,10 @@ export function RiskMapView({ data, plan, kind, busy = false, onRegenerate }: {
   onRegenerate?: () => void
 }) {
   if (!data) return null
-  const digits = priceDigits(kind)
-  const rows = riskRows(data.risk, digits)
+  const isUS = data.currency === 'USD'
+  const digits = isUS ? usDigits(data.risk?.entry ?? 0) : priceDigits(kind)
+  const unit = riskUnit(data.currency)
+  const rows = riskRows(data.risk, digits, unit)
   if (!data.reading || rows.length === 0) {
     return (
       <section className="rmap" data-ux-block="risk-map" aria-label="风险地图">
@@ -60,8 +63,8 @@ export function RiskMapView({ data, plan, kind, busy = false, onRegenerate }: {
       ))}
       {extra.map((p, i) => <p key={i} className="rmap-sec"><span className="k">补充</span><span><CitedText text={p} facts={facts} /></span></p>)}
       <footer className="rmap-foot">
-        <span>按账户 {Math.round(data.risk!.settings.account).toLocaleString('zh-CN')} 元、每笔风险 {data.risk!.settings.riskPct}%、止损 {data.risk!.settings.atrMult} 倍 ATR 计算，100 股一手向下取整</span>
-        <a href="#/system/settings?tab=general&item=riskMap.account" className="text-[var(--accent)] underline-offset-2 hover:underline">调整参数</a>
+        <span>{riskFootText(data.risk!, unit)}{isUS ? '；美股没有涨跌停，价格单位美元' : ''}</span>
+        <a href={`#/system/settings?tab=general&item=${isUS ? 'riskMap.accountUsd' : 'riskMap.account'}`} className="text-[var(--accent)] underline-offset-2 hover:underline">调整参数</a>
         {note && <span>{note}</span>}
       </footer>
     </section>

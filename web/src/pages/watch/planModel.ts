@@ -41,8 +41,19 @@ const pctFrom = (price: number, entry: number) => {
 
 export type RiskRow = { label: string; value: string; hint: string; tone?: 'up' | 'down' | 'warn' }
 
-/** 风险地图的价位与仓位表。digits 是价格小数位。 */
-export function riskRows(risk: RiskMap | null | undefined, digits = 2): RiskRow[] {
+/** 风险地图的金额单位与最小买入单位：A 股元、100 股一手；美股美元、1 股起买。 */
+export type RiskUnit = { money: string; lot: number }
+export const riskUnit = (currency?: string): RiskUnit => (currency === 'USD' ? { money: '美元', lot: 1 } : { money: '元', lot: 100 })
+
+/** 风险地图卡底部的计算口径。 */
+export function riskFootText(risk: RiskMap, unit: RiskUnit = riskUnit()): string {
+  const s = risk.settings
+  const lot = unit.lot === 1 ? '1 股起买，按股向下取整' : `${unit.lot} 股一手向下取整`
+  return `按账户 ${Math.round(s.account).toLocaleString('zh-CN')} ${unit.money}、每笔风险 ${s.riskPct}%、止损 ${s.atrMult} 倍 ATR 计算，${lot}`
+}
+
+/** 风险地图的价位与仓位表。digits 是价格小数位，unit 是金额单位与最小买入单位。 */
+export function riskRows(risk: RiskMap | null | undefined, digits = 2, unit: RiskUnit = riskUnit()): RiskRow[] {
   if (!risk) return []
   const p = (v: number) => v.toFixed(digits)
   const rows: RiskRow[] = [
@@ -55,10 +66,11 @@ export function riskRows(risk: RiskMap | null | undefined, digits = 2): RiskRow[
   if (risk.shares > 0) {
     rows.push({
       label: '仓位', value: `${risk.shares.toLocaleString('zh-CN')} 股`,
-      hint: `占账户 ${risk.positionPct.toFixed(1)}%，触发止损约亏 ${Math.round(risk.riskAmount).toLocaleString('zh-CN')} 元${risk.cappedByCash ? '（按风险算的股数超过账户能买的，已按账户截断）' : ''}`,
+      hint: `占账户 ${risk.positionPct.toFixed(1)}%，触发止损约亏 ${Math.round(risk.riskAmount).toLocaleString('zh-CN')} ${unit.money}${risk.cappedByCash ? '（按风险算的股数超过账户能买的，已按账户截断）' : ''}`,
     })
   } else {
-    rows.push({ label: '仓位', value: '不够一手', hint: `按账户 ${Math.round(risk.settings.account).toLocaleString('zh-CN')} 元、每笔风险 ${risk.settings.riskPct}% 算不够 100 股`, tone: 'warn' })
+    const short = unit.lot === 1 ? '不够 1 股' : '不够一手'
+    rows.push({ label: '仓位', value: short, hint: `按账户 ${Math.round(risk.settings.account).toLocaleString('zh-CN')} ${unit.money}、每笔风险 ${risk.settings.riskPct}% 算不够 ${unit.lot} 股`, tone: 'warn' })
   }
   return rows
 }

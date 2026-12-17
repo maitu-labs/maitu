@@ -2,6 +2,7 @@
 // 看盘页的风险地图卡、K 线图风险线与快捷下单都按它算；改了即时生效，提示里可撤销。
 import { useEffect, useState } from 'react'
 import { api, type RiskSettings } from '../api'
+import { useUSMarket } from '../hooks/useUSMarket'
 import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow } from '../ui/SettingRow'
 import { settingText } from './settingsIndex'
@@ -34,6 +35,7 @@ export function RiskMapSettings() {
   const [settings, setSettings] = useState<RiskSettings | null>(null)
   const [error, setError] = useState('')
   const instant = useInstant()
+  const { installed: usInstalled } = useUSMarket()
   useEffect(() => {
     let alive = true
     api.riskMapSettings().then((r) => { if (alive) setSettings(r.settings) }, (e: Error) => { if (alive) setError(e.message) })
@@ -51,12 +53,17 @@ export function RiskMapSettings() {
   }
   const t = (key: string) => settingText(key)
   return (
-    <SettingGroup title="风险地图" description="保存在服务器：看盘页的风险地图、K 线图风险线与快捷下单都按这些参数算止损、目标与仓位（只做多，100 股一手向下取整）。">
+    <SettingGroup title="风险地图" description={`保存在服务器：看盘页的风险地图、K 线图风险线与快捷下单都按这些参数算止损、目标与仓位（只做多，A 股 100 股一手向下取整${usInstalled ? '，美股 1 股起买' : ''}）。`}>
       {error && <p className="text-xs text-[var(--bad)]" role="alert">风险地图参数读不到：{error}</p>}
       {settings && (
         <>
           <SettingRow settingKey="riskMap.account" title={t('riskMap.account').title} description={t('riskMap.account').desc} htmlFor="risk-account"
             control={<NumberInput id="risk-account" value={settings.account} step={10000} min={1000} max={1e10} suffix="元" onCommit={(v) => save('account', '账户规模', v, ' 元')} />} />
+          {/* 方案 U3：只有装了美股插件才出现美股账户规模（美元，不和人民币账户合并） */}
+          {usInstalled && (
+            <SettingRow settingKey="riskMap.accountUsd" title={t('riskMap.accountUsd').title} description={t('riskMap.accountUsd').desc} htmlFor="risk-account-usd"
+              control={<NumberInput id="risk-account-usd" value={settings.accountUsd} step={1000} min={1000} max={1e9} suffix="美元" onCommit={(v) => save('accountUsd', '美股账户规模', v, ' 美元')} />} />
+          )}
           <SettingRow settingKey="riskMap.riskPct" title={t('riskMap.riskPct').title} description={t('riskMap.riskPct').desc} htmlFor="risk-pct"
             control={<NumberInput id="risk-pct" value={settings.riskPct} step={0.1} min={0.1} max={10} suffix="%" onCommit={(v) => save('riskPct', '每笔风险', v, '%')} />} />
           <SettingRow settingKey="riskMap.atrMult" title={t('riskMap.atrMult').title} description={t('riskMap.atrMult').desc} htmlFor="risk-atr"

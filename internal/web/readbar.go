@@ -25,20 +25,53 @@ import (
 
 const readbarSrc = "本地日线（前复权，只用已收盘的日 K）"
 
+// money 把价格事实写成“10.85 元[F3]”或“187.5 美元[F3]”（单位取事实自己的）。
+func money(f facts.Fact) string {
+	unit := f.Unit
+	if unit == "" {
+		unit = facts.UnitYuan
+	}
+	return trimNum(f.Value) + " " + unit + cite(f)
+}
+
 // stockReadbar 是一只证券最后一根已收盘日 K 的读盘结果。
 type stockReadbar struct {
-	Code    string           `json:"code"`
-	Kind    string           `json:"kind"`
-	Name    string           `json:"name"`
-	AsOf    string           `json:"asOf"`    // 读盘所用日 K 的日期
-	Pending bool             `json:"pending"` // 交易时段：今天这根还没收盘，不参与读盘
-	Stale   bool             `json:"stale"`   // 最近一根日 K 早于最新定稿交易日 5 个自然日以上（停牌或本地未同步）
-	Reading *readbar.Reading `json:"reading"`
+	Code     string `json:"code"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Market   string `json:"market"`   // CN / US
+	Currency string `json:"currency"` // CNY / USD
+	// Tradable 为 false 时不给风险地图（美股指数不能直接买卖）。
+	Tradable bool             `json:"tradable"`
+	AsOf     string           `json:"asOf"`    // 读盘所用日 K 的日期
+	Pending  bool             `json:"pending"` // 交易时段：今天这根还没收盘，不参与读盘
+	Stale    bool             `json:"stale"`   // 最近一根日 K 早于最新定稿交易日 5 个自然日以上（停牌或本地未同步）
+	Reading  *readbar.Reading `json:"reading"`
 	// Risk 是按设置页参数算出的风险地图（ATR 缺失时为 nil）。
 	Risk *readbar.RiskMap `json:"risk"`
 	// Series 是全部日 K 的逐根结果（风险地图、评分走势用）；接口不返回。
 	bars   []readbar.Bar
 	points []readbar.Point
+	// unit 是事实包里价格的单位（元 / 美元），digits 是价格保留的小数位。
+	unit   string
+	digits int
+}
+
+// priceUnit 返回价格单位（A 股“元”，美股“美元”）。
+func (rb *stockReadbar) priceUnit() string {
+	if rb == nil || rb.unit == "" {
+		return facts.UnitYuan
+	}
+	return rb.unit
+}
+
+// roundPrice 按价格小数位取整（A 股 2 位；美股 1 美元以下 4 位）。
+func (rb *stockReadbar) roundPrice(v float64) float64 {
+	if rb == nil || rb.digits <= 2 {
+		return round2(v)
+	}
+	k := math.Pow10(rb.digits)
+	return math.Round(v*k) / k
 }
 
 // loadReadbarBars 读本地日线与扩展字段，裁掉未定稿的日 K，换算成前复权读盘输入。
@@ -86,7 +119,7 @@ func (s *Server) stockReadbar(ctx context.Context, kind, code string) (*stockRea
 	if err != nil {
 		return nil, err
 	}
-	out := &stockReadbar{Code: code, Kind: kind, Name: name}
+	out := &stockReadbar{Code: code, Kind: kind, Name: name, Market: market.CNMeta.ID, Currency: market.CNMeta.Currency, Tradable: true, unit: facts.UnitYuan, digits: 2}
 	if len(bars) == 0 {
 		return out, nil
 	}
@@ -113,25 +146,47 @@ func (s *Server) stockReadbar(ctx context.Context, kind, code string) (*stockRea
 // securityReadbar 是 GET /api/securities/{kind}/{code}/readbar：读盘结果 + 事实包 + 规则句（每个数字带 [F#]）。
 func (s *Server) securityReadbar(w http.ResponseWriter, r *http.Request) {
 	kind, code := r.PathValue("kind"), r.PathValue("code")
-	if (kind != store.SecStock && kind != store.SecFund) || !reFundCode.MatchString(code) {
-		writeErr(w, http.StatusBadRequest, "仅支持 6 位股票或场内基金代码")
+	var (
+		rb     *stockReadbar
+		err    error
+		status = readbarScoreStatus
+	)
+	switch {
+	case kind == market.USMeta.Kind:
+		us, ok := normalizeUSCode(code)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "美股代码应为字母，如 AAPL、BRK.B")
+			return
+		}
+		if !s.usInstalled() {
+			writeErr(w, http.StatusNotFound, "还没有安装提供美股数据的插件")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+		defer cancel()
+		rb, err = s.usReadbar(ctx, us)
+		status = usReadbarScoreStatus
+	case (kind == store.SecStock || kind == store.SecFund) && reFundCode.MatchString(code):
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		rb, err = s.stockReadbar(ctx, kind, code)
+	default:
+		writeErr(w, http.StatusBadRequest, "仅支持 6 位股票或场内基金代码，或美股代码")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	rb, err := s.stockReadbar(ctx, kind, code)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	p := facts.NewPack("readbar", code)
+	p := facts.NewPack("readbar", rb.Code)
 	p.AsOf = rb.AsOf
 	addReadbarFacts(p, rbPrefixToday, rb, true)
-	dec := decidePlan(rb, readbarScoreStatus)
+	dec := decidePlan(rb, status)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"code": rb.Code, "kind": rb.Kind, "name": rb.Name, "asOf": rb.AsOf, "pending": rb.Pending, "stale": rb.Stale,
+		"code": rb.Code, "kind": rb.Kind, "name": rb.Name, "market": rb.Market, "currency": rb.Currency, "tradable": rb.Tradable,
+		"asOf": rb.AsOf, "pending": rb.Pending, "stale": rb.Stale,
 		"reading": rb.Reading, "facts": p.Facts, "notes": nonNilStrings(p.Notes), "lines": readbarLines(p, rbPrefixToday, true),
-		"risk": rb.Risk, "plan": dec, "scoreStatus": readbarScoreStatus, "scoreStatusText": scoreStatusText(readbarScoreStatus),
+		"risk": rb.Risk, "plan": dec, "scoreStatus": status, "scoreStatusText": scoreStatusText(status),
 	})
 }
 
@@ -202,26 +257,30 @@ func addReadbarFacts(p *facts.Pack, prefix string, rb *stockReadbar, full bool) 
 	if rb.Stale {
 		p.Note("最近一根日 K 是 " + day + "（之后停牌或本地日线未同步），K 线读盘按这一天写")
 	}
+	src := readbarSrc
+	if rb.Market == market.USMeta.ID {
+		src = usReadbarSrc
+	}
 	add := func(label string, v *float64, round func(float64) float64, unit string) {
 		if v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) {
-			p.Add(prefix+label, round(*v), unit, day, readbarSrc)
+			p.Add(prefix+label, round(*v), unit, day, src)
 		}
 	}
 	price := func(label string, v float64, asOf string) {
 		if v > 0 {
-			p.Add(prefix+label, round2(v), facts.UnitYuan, asOf, readbarSrc)
+			p.Add(prefix+label, rb.roundPrice(v), rb.priceUnit(), asOf, src)
 		}
 	}
-	p.AddText(prefix+rbDate, day, day, readbarSrc)
+	p.AddText(prefix+rbDate, day, day, src)
 	limitBoard := c.OneWord && (c.LimitUp || c.LimitDown) // 一字涨跌停：只写涨跌停，不再写“平盘”“一字线”与零振幅
 	switch {
 	case c.Direction == "":
 		p.Note(day + " 这根日 K 缺开高低，只能看收盘价，K 线形态与影线暂缺")
 	case !limitBoard:
-		p.AddText(prefix+rbDir, readbar.DirectionName(c.Direction), day, readbarSrc)
+		p.AddText(prefix+rbDir, readbar.DirectionName(c.Direction), day, src)
 	}
 	if name := readbar.PatternName(c.Pattern); name != "" && c.Pattern != readbar.PatternNone && !limitBoard {
-		p.AddText(prefix+rbPattern, name, day, readbarSrc+"，形态规则参照 Astra 规格")
+		p.AddText(prefix+rbPattern, name, day, src+"，形态规则参照 Astra 规格")
 	}
 	switch {
 	case c.LimitUp && c.OneWord:
@@ -251,7 +310,7 @@ func addReadbarFacts(p *facts.Pack, prefix string, rb *stockReadbar, full bool) 
 	}
 	st := r.Structure
 	if name := readbar.StructureEventName(st.Event); name != "" {
-		p.AddText(prefix+rbEvent, name, day, readbarSrc+"，摆动点左右各 5 根确认")
+		p.AddText(prefix+rbEvent, name, day, src+"，摆动点左右各 5 根确认")
 	}
 	if st.SwingHigh != nil && (full || st.Event == readbar.BreakUp) {
 		price(rbSwingHigh, st.SwingHigh.Price, st.SwingHigh.Date)
@@ -260,18 +319,18 @@ func addReadbarFacts(p *facts.Pack, prefix string, rb *stockReadbar, full bool) 
 		price(rbSwingLow, st.SwingLow.Price, st.SwingLow.Date)
 	}
 	if rc := r.Recent; len(rc.Candles) == 5 && rc.Unknown == 0 {
-		p.Add(prefix+rbBull5, float64(rc.Bull), "根", day, readbarSrc)
-		p.Add(prefix+rbBear5, float64(rc.Bear), "根", day, readbarSrc)
+		p.Add(prefix+rbBull5, float64(rc.Bull), "根", day, src)
+		p.Add(prefix+rbBear5, float64(rc.Bear), "根", day, src)
 		add(rbChg5, rc.ChangePct, round2, facts.UnitPct)
 	}
 	if !full {
 		return
 	}
 	if name := readbar.StructureBiasName(st.Bias); name != "" {
-		p.AddText(prefix+rbBias, name, day, readbarSrc+"，摆动点左右各 5 根确认")
+		p.AddText(prefix+rbBias, name, day, src+"，摆动点左右各 5 根确认")
 	}
 	if name := readbar.RegimeName(r.Regime); name != "" {
-		p.AddText(prefix+rbRegime, name, day, readbarSrc+"，ATR 百分位 ≥ 90 为高波动；收盘与 200 日 EMA 及其斜率、ADX ≥ 20 定趋势")
+		p.AddText(prefix+rbRegime, name, day, src+"，ATR 百分位 ≥ 90 为高波动；收盘与 200 日 EMA 及其斜率、ADX ≥ 20 定趋势")
 		add(rbADX, r.Ind.ADX, round1, facts.UnitNone)
 		add(rbATRPct, r.Ind.ATRPct, func(v float64) float64 { return math.Round(v) }, unitPctile)
 	}
@@ -365,9 +424,9 @@ func readbarParts(p *facts.Pack, prefix string, full bool) []string {
 		lo, okL := get(rbPrevLow)
 		switch {
 		case okH && cl.Value > hi.Value:
-			lv = append(lv, "收盘 "+trimNum(cl.Value)+" 元"+cite(cl)+"，高于前一日最高价 "+trimNum(hi.Value)+" 元"+cite(hi))
+			lv = append(lv, "收盘 "+money(cl)+"，高于前一日最高价 "+money(hi))
 		case okL && cl.Value < lo.Value:
-			lv = append(lv, "收盘 "+trimNum(cl.Value)+" 元"+cite(cl)+"，低于前一日最低价 "+trimNum(lo.Value)+" 元"+cite(lo))
+			lv = append(lv, "收盘 "+money(cl)+"，低于前一日最低价 "+money(lo))
 		}
 	}
 	if ev, ok := get(rbEvent); ok {
@@ -377,7 +436,7 @@ func readbarParts(p *facts.Pack, prefix string, full bool) []string {
 		}
 		s := ev.Text + cite(ev)
 		if okL {
-			s += " " + trimNum(lvl.Value) + " 元" + cite(lvl) + "（" + lvl.AsOf + " 的摆动点）"
+			s += " " + money(lvl) + "（" + lvl.AsOf + " 的摆动点）"
 		}
 		lv = append(lv, s)
 	}
@@ -405,10 +464,10 @@ func readbarParts(p *facts.Pack, prefix string, full bool) []string {
 	if f, ok := get(rbBias); ok {
 		s := f.Text + cite(f)
 		if hi, ok := get(rbSwingHigh); ok {
-			s += "，最近摆动高点 " + trimNum(hi.Value) + " 元" + cite(hi)
+			s += "，最近摆动高点 " + money(hi)
 		}
 		if lo, ok := get(rbSwingLow); ok {
-			s += "、摆动低点 " + trimNum(lo.Value) + " 元" + cite(lo)
+			s += "、摆动低点 " + money(lo)
 		}
 		ctx = append(ctx, s)
 	}

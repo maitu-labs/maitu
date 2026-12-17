@@ -21,6 +21,7 @@ import {
   bjEtLabel, fmtSignedPct, fmtUSPrice, mergeQuoteIntoBars, mergeQuoteIntoDaily, toneOf, US_CHINA, US_ETFS, US_INDICES, usDigits, usDisplayName, usQuoteStatus, type USBar, type USRef,
 } from './usWatchModel'
 import { rememberUSCode } from './usTarget'
+import { ReadbarTab } from './tabs/ReadbarTab'
 
 type Period = '1m' | '5m' | '1d'
 const PERIODS: { id: Period; label: string }[] = [{ id: '1m', label: '分时（1 分）' }, { id: '5m', label: '5 分（五日）' }, { id: '1d', label: '日 K' }]
@@ -242,6 +243,16 @@ export function USWatchView({ code, initial }: { code: string; initial: USSecuri
               ? <USDailyChart code={code} quote={quote} technical={technical} palette={palette} />
               : <USIntradayChart code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />}
           </div>
+          {/* 方案 U3：美股 K 线读盘与风险地图（1 股起买、没有涨跌停、美元）；五因子在美股单独回测，未达标只作描述 */}
+          <section className="panel wbottom" aria-label="美股 K 线读盘" data-ux-block="us-readbar">
+            <div className="wbottom-bar">
+              <div className="wbottom-tabs" role="tablist" aria-label="美股详情页签">
+                <button type="button" role="tab" aria-selected>K 线读盘</button>
+              </div>
+              <HelpTip helpKey="us-readbar" label="美股 K 线读盘" className="wbottom-help" />
+            </div>
+            <div className="wbottom-body" role="tabpanel"><ReadbarTab kind="us" code={code} /></div>
+          </section>
         </section>
 
         <aside className="watch-col">
@@ -337,7 +348,7 @@ function USRulesPanel({ status }: { status: USSecurityStatus }) {
         ) : null}
         <dt className="text-[var(--ink-3)]">数据</dt>
         <dd className="m-0 grid gap-1">
-          <span>由插件「{status.source}」提供；{status.badge?.title ?? '免费公开源，非交易所授权'}。读盘与风险地图的美股规则另行接入。</span>
+          <span>由插件「{status.source}」提供；{status.badge?.title ?? '免费公开源，非交易所授权'}。下方 K 线读盘与风险地图按美股规则：1 股起买、没有涨跌停、价格单位美元。</span>
           {status.syncError && <span className="text-[var(--warn)]">最近一次同步：{status.syncError}</span>}
           {status.metaDiffs?.length ? <span className="text-[var(--ink-3)]">插件的市场规则与本机不一致（以本机为准）：{status.metaDiffs.join('；')}</span> : null}
         </dd>

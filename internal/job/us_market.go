@@ -113,7 +113,8 @@ type USMarket struct {
 
 	mu          sync.Mutex
 	quotes      map[string]usCachedQuote
-	ensured     map[string]ensureState // 按需补日线的最近一次尝试（时间与结果）
+	ensured     map[string]ensureState   // 按需补日线的最近一次尝试（时间与结果）
+	inflight    map[string]chan struct{} // 正在补日线的代码：同时来的请求等它补完，不读到补之前的旧数据
 	license     string
 	metaDiffs   []string
 	metaSource  string
@@ -127,7 +128,8 @@ type USMarket struct {
 
 // NewUSMarket 创建美股数据服务。env 用于构造插件适配器（外部插件不使用其中的 HTTP 客户端）。
 func NewUSMarket(st *store.Store, env ds.Env) *USMarket {
-	u := &USMarket{st: st, env: env, now: time.Now, logf: log.Printf, quotes: map[string]usCachedQuote{}, ensured: map[string]ensureState{}}
+	u := &USMarket{st: st, env: env, now: time.Now, logf: log.Printf, quotes: map[string]usCachedQuote{}, ensured: map[string]ensureState{},
+		inflight: map[string]chan struct{}{}}
 	u.source = func() (ds.MarketSource, string, bool) { return ds.MarketSourceFor(USMarketID, u.env) }
 	return u
 }
@@ -547,7 +549,8 @@ type ensureState struct {
 
 // EnsureBars 按需补一只证券的日线（看盘页打开不在同步清单里的代码时）：本地最后一根早于美东定稿日才去取。
 // 取成功后同一只 10 分钟内不再取；取失败（例如插件正忙于清单同步而超时）1 分钟后可以再试，
-// 等待期间返回上一次的失败原因，页面写清“没补上”的原因，而不是显示一张空图。插件没装时返回 ErrUSNotInstalled。
+// 等待期间返回上一次的失败原因，页面写清“没补上”的原因，而不是显示一张空图。正在取的时候同时来的调用
+// （看盘页日 K 与读盘同时打开）等这次取完、返回它的结果，不会先返回去读补之前的旧日线。插件没装时返回 ErrUSNotInstalled。
 func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 	src, name, ok := u.Source()
 	if !ok {
@@ -562,6 +565,17 @@ func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 		return nil
 	}
 	u.mu.Lock()
+	if ch, busy := u.inflight[sym]; busy {
+		u.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		return u.ensured[sym].err
+	}
 	if st, tried := u.ensured[sym]; tried {
 		wait := usEnsureRetry
 		if st.err != nil {
@@ -572,12 +586,16 @@ func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 			return st.err
 		}
 	}
-	u.ensured[sym] = ensureState{at: u.now(), err: ErrUSEnsuring} // 同一只正在取时，别的请求直接得到“正在补”
+	u.ensured[sym] = ensureState{at: u.now(), err: ErrUSEnsuring}
+	ch := make(chan struct{})
+	u.inflight[sym] = ch
 	u.mu.Unlock()
 	err = u.fetchBars(ctx, src, name, sym, final)
 	u.mu.Lock()
 	u.ensured[sym] = ensureState{at: u.now(), err: err}
+	delete(u.inflight, sym)
 	u.mu.Unlock()
+	close(ch)
 	return err
 }
 

@@ -21,6 +21,7 @@ import (
 // Unit=UnitYuan 时 1.71e12 表示 1.71 万亿元。
 const (
 	UnitYuan     = "元"
+	UnitUSD      = "美元" // 美股价格（不参与金额换算：核对时按数值比较）
 	UnitWanYuan  = "万元"
 	UnitYiYuan   = "亿元"
 	UnitPct      = "%"   // 百分比数值（2.09 = 2.09%）
@@ -59,6 +60,11 @@ func (f Fact) Display() string {
 		return Money(f.Value * 1e4)
 	case UnitYiYuan:
 		return Money(f.Value * 1e8)
+	case UnitUSD:
+		if math.Abs(f.Value) < 1 {
+			return trimFloat(f.Value, 4) + " " + UnitUSD
+		}
+		return trimFloat(f.Value, 2) + " " + UnitUSD
 	case UnitPct:
 		return Pct(f.Value)
 	case UnitPP:

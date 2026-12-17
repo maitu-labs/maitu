@@ -48,8 +48,9 @@ func TestSecurityUSPluginMissing(t *testing.T) {
 			t.Fatalf("%s 应 400：%d %s", path, w.Code, w.Body)
 		}
 	}
-	if w := do(h, http.MethodGet, "/api/securities/us/AAPL/readbar", "", cookies, ""); w.Code != http.StatusBadRequest {
-		t.Fatalf("A 股读盘路由对 us 类别仍应拒绝：%d %s", w.Code, w.Body)
+	// 方案 U3：美股读盘走同一路由，没装插件时 404，不给任何读盘数据。
+	if w := do(h, http.MethodGet, "/api/securities/us/AAPL/readbar", "", cookies, ""); w.Code != http.StatusNotFound {
+		t.Fatalf("没装插件时美股读盘应 404：%d %s", w.Code, w.Body)
 	}
 }
 

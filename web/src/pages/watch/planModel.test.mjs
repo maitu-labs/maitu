@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
-import { decisionTone, decisionWord, limitWarnings, planModeText, planSections, riskLevels, riskQty, riskRows } from './planModel.ts'
+import { decisionTone, decisionWord, limitWarnings, planModeText, planSections, riskFootText, riskLevels, riskQty, riskRows, riskUnit } from './planModel.ts'
 
 const { RiskMapView } = await import('./RiskMapCard.tsx')
 
@@ -92,4 +92,31 @@ test('risk map view without ATR and without data', () => {
   assert.equal(r({ data: null }), '')
   assert.match(r({ data: readbar({ risk: null }) }), /算不出 ATR/)
   assert.match(r({ data: readbar({ scoreStatusText: '' , plan: { decision: 'LONG', label: '可买', confidence: 85, blocks: [], missing: [] } }) }), /data-decision="可买"/)
+})
+
+// 方案 U3：美股风险地图（美元、1 股起买、没有涨跌停）。
+test('US risk rows use dollars and single-share lots', () => {
+  const us = risk({ entry: 187.5, atr: 3, stop: 183, risk: 4.5, target1: 194.25, target2: 201, shares: 22, riskAmount: 99, positionValue: 4125, positionPct: 41.25,
+    limitUp: 0, limitDown: 0, target2AboveLimit: false, settings: { account: 10000, accountUsd: 10000, riskPct: 1, atrMult: 1.5, target1R: 1.5, target2R: 3 } })
+  const unit = riskUnit('USD')
+  assert.deepEqual(unit, { money: '美元', lot: 1 })
+  assert.deepEqual(riskUnit('CNY'), { money: '元', lot: 100 })
+  const rows = riskRows(us, 2, unit)
+  assert.equal(rows[5].value, '22 股')
+  assert.match(rows[5].hint, /约亏 99 美元/)
+  assert.equal(riskRows({ ...us, shares: 0 }, 2, unit)[5].value, '不够 1 股')
+  assert.deepEqual(limitWarnings(us), [])
+  assert.equal(riskFootText(us, unit), '按账户 10,000 美元、每笔风险 1%、止损 1.5 倍 ATR 计算，1 股起买，按股向下取整')
+  assert.equal(riskFootText(risk()), '按账户 100,000 元、每笔风险 1%、止损 1.5 倍 ATR 计算，100 股一手向下取整')
+  // 卡片：美元口径、调整参数指向美股账户规模、没有涨跌停提示。
+  const data = { code: 'NVDA', kind: 'us', name: '英伟达', market: 'US', currency: 'USD', tradable: true, asOf: '2026-12-16', risk: us,
+    plan: { decision: 'WAIT', label: '观望', confidence: 60, blocks: ['score_unverified'], missing: ['评分尚未经回测验证，仅作描述'] },
+    scoreStatus: 'pending', scoreStatusText: '评分尚未经回测验证，仅作描述', pending: false, stale: false,
+    reading: { candle: {}, score: { total: 60, factors: [], complete: true } }, facts: [], notes: [], lines: ['阳线'] }
+  const html = ReactDOMServer.renderToStaticMarkup(React.createElement(RiskMapView, { data, plan: null, kind: 'us' }))
+  assert.match(html, /10,000 美元/)
+  assert.match(html, /riskMap\.accountUsd/)
+  assert.match(html, /没有涨跌停/)
+  assert.doesNotMatch(html, /100 股一手/)
+  assert.doesNotMatch(html, /可买/)
 })

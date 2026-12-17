@@ -25,6 +25,7 @@ type fakeUSSource struct {
 	hint      int
 	session   string
 	failActs  bool
+	gate      chan struct{}      // 非 nil 时 DailyBars 等它关闭再返回（模拟慢请求）
 	vols      map[string]float64 // 设了就按它返回 [from, to] 内各日的日线（成交量取这里的值），模拟上游当天成交量逐步补齐
 }
 
@@ -67,7 +68,11 @@ func (f *fakeUSSource) Quotes(_ context.Context, _ string, symbols []string) (ds
 func (f *fakeUSSource) DailyBars(_ context.Context, _, symbol, from, to, adjust string) ([]ds.MarketDailyBar, error) {
 	f.mu.Lock()
 	f.barReqs = append(f.barReqs, symbol+"|"+from+"|"+to)
+	gate := f.gate
 	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
 	if f.failBars[symbol] {
 		return nil, context.DeadlineExceeded
 	}
@@ -399,6 +404,45 @@ func TestUSFetchBarsNeedsActions(t *testing.T) {
 	}
 	if last, _ := st.IntlLastBarDate(ctx, "US", "NVDA"); last != "2026-12-17" {
 		t.Fatalf("重试后应写入：%q", last)
+	}
+}
+
+// 看盘页日 K 与读盘同时打开：第二个调用等第一个补完再返回，读到的是补完之后的日线；只向插件请求一次。
+func TestUSEnsureBarsWaitsForInflight(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai)
+	u, src, st := newUSTest(t, now)
+	ctx := t.Context()
+	src.gate = make(chan struct{})
+	first := make(chan error, 1)
+	go func() { first <- u.EnsureBars(ctx, "NVDA") }()
+	for { // 等第一个调用进入插件请求
+		src.mu.Lock()
+		n := len(src.barReqs)
+		src.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	second := make(chan error, 1)
+	go func() { second <- u.EnsureBars(ctx, "NVDA") }()
+	select {
+	case err := <-second:
+		t.Fatalf("第二个调用不应在补完之前返回：%v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(src.gate)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if last, _ := st.IntlLastBarDate(ctx, "US", "NVDA"); last != "2026-12-17" {
+		t.Fatalf("第二个调用返回时应已补完：%q", last)
+	}
+	if len(src.barReqs) != 1 {
+		t.Fatalf("只应请求一次：%v", src.barReqs)
 	}
 }
 
