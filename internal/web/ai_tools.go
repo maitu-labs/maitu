@@ -201,6 +201,16 @@ func (b aiToolBackend) StockProfile(ctx context.Context, code string, withFlow b
 		}
 		out["concepts"] = lastN(names, 15)
 	}
+	// T2：装了专题数据插件且板块同步成功时，附上第二套概念口径（板块名是第三方文本，清洗后只当标签用）。
+	if _, ok := s.datasets.DatasetAvailable(job.DatasetBoardMembs); ok {
+		if boards, err := s.store.ThsStockBoards(ctx, code, "concept"); err == nil && len(boards) > 0 {
+			names := make([]string, 0, len(boards))
+			for _, b := range boards {
+				names = append(names, tools.SanitizeUntrustedText(b.Name, 20))
+			}
+			out["thirdPartyConcepts"] = lastN(names, 15)
+		}
+	}
 	if fins, err := s.store.FundamentalsForStock(ctx, code); err == nil && len(fins) > 0 {
 		out["fundamentals"] = lastN(fins, 4)
 	}
