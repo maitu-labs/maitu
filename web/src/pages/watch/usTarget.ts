@@ -1,0 +1,19 @@
+// 方案 M1：看盘页的美股（us 类别）路由识别。纯函数，node --test 行为测试见 usTarget.test.mjs。
+// 美股自成一路：A 股的 fromHash / isQuoteTarget（6 位代码）不变，us 类别在进入 A 股看盘逻辑之前被分流出去。
+import { resolveHash } from '../../navigationModel.ts'
+import { normalizeUSCode } from '../../quoteTargets.ts'
+
+/**
+ * 从看盘页 hash 里取美股代码：#/watch?kind=us&code=AAPL、#/watch/us/AAPL（旧 #/quote… 同样由 resolveHash 解析）。
+ * 不是美股返回 null；是美股但代码不合法返回空串（页面显示“代码不对”，不落到 A 股看盘）。
+ */
+export function usCodeFromHash(hash: string): string | null {
+  const route = resolveHash(hash)
+  if (route.page !== 'quote') return null
+  const [first = '', second = ''] = route.rest
+  if (first === 'us') return route.rest.length === 2 ? normalizeUSCode(second) : ''
+  if (route.rest.length) return null
+  const params = new URLSearchParams(route.query)
+  if (params.get('kind') !== 'us') return null
+  return normalizeUSCode(params.get('code') ?? '')
+}

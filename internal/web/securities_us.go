@@ -72,7 +72,7 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 		"state":     usStatePluginMissing,
 		"available": false,
 		"title":     "还没有安装美股插件",
-		"message":   "美股的报价、K 线和读盘由“美股行情”插件提供。到“插件与模块”安装后，这里会显示 " + code + " 的名称、报价和走势。",
+		"message":   "美股的报价、K 线和读盘由“美股行情”插件提供。到“系统 → 插件”页安装后，这里会显示 " + code + " 的名称、报价和走势。",
 		"rules": map[string]any{
 			"name":        m.Name,
 			"currency":    m.Currency,

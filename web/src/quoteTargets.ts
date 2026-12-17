@@ -4,9 +4,24 @@ export type RecentSec = { kind: string; code: string; name: string }
 
 const RECENT_KEY = 'mt-recent-securities'
 
+/** A 股看盘目标（6 位代码；指数另含 global:XXX）。美股不在这里：美股走独立的 us 类别（见 isUSTarget），A 股链路不混入美股代码。 */
 export function isQuoteTarget(kind: string, code: string) {
   if (kind === 'index') return /^(?:\d{6}|global:[A-Z0-9]+)$/.test(code)
   return (kind === 'stock' || kind === 'fund' || kind === 'ofund') && /^\d{6}$/.test(code)
+}
+
+/** 美股统一代码：大写字母打头，最多 10 位字母数字，可带一个点号类股后缀（BRK.B）。与后端 reUSCode 同口径。 */
+const US_CODE = /^[A-Z][A-Z0-9]{0,9}(?:\.[A-Z0-9]{1,4})?$/
+
+/** 把用户输入换成美股统一写法：去空白、转大写、类股分隔符 - / 统一为点号；不合法返回空串。 */
+export function normalizeUSCode(raw: string): string {
+  const code = raw.trim().toUpperCase().replace(/[-/]/g, '.')
+  return US_CODE.test(code) ? code : ''
+}
+
+/** 证券类别 us（美股）的看盘目标。 */
+export function isUSTarget(kind: string, code: string) {
+  return kind === 'us' && US_CODE.test(code)
 }
 
 export function quoteHash({ kind, code }: Pick<RecentSec, 'kind' | 'code'>) {

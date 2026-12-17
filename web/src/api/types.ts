@@ -755,6 +755,13 @@ export type NewsCount = { total: number; unread: number; important: number; urge
 export type NewsCounts = { windowStart: number; all: NewsCount; mine: NewsCount; categories: Record<string, NewsCount>; notableSince: number }
 export type NewsNotifyConfigDTO = { thresholds: Record<string, number>; mineBoost?: boolean | null; perMinute: number; quietStart: string; quietEnd: string }
 
+/** GET /api/securities/us/{code}：美股类别骨架（方案 M1）。插件未接入时 state 为 plugin_missing、available 为 false，不含任何价格字段。 */
+export type USSecurityStatus = {
+  kind: 'us'; code: string; market: string; state: 'plugin_missing' | string; available: boolean; title: string; message: string
+  rules: { name: string; currency: string; tz: string; session: string; lotSize: number; priceLimit: boolean; sameDaySell: boolean; notes?: string[] }
+  today: { date: string; open: boolean; earlyClose: boolean; reason?: string; openAt?: string; closeAt?: string }
+}
+
 export type SecuritySeries = {
   kind: string; code: string; name: string; dates: string[]; close: number[]; adjusted: number[]
   hasMore?: boolean; needsRefresh?: boolean
