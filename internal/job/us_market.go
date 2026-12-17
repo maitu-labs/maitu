@@ -112,7 +112,8 @@ type USMarket struct {
 
 	mu          sync.Mutex
 	quotes      map[string]usCachedQuote
-	ensured     map[string]time.Time // 按需补日线的最近尝试时间
+	ensured     map[string]time.Time     // 按需补日线的最近尝试时间
+	inflight    map[string]chan struct{} // 正在补日线的代码：同时来的请求等它补完再读，不读到补之前的旧数据
 	license     string
 	metaDiffs   []string
 	metaSource  string
@@ -126,7 +127,8 @@ type USMarket struct {
 
 // NewUSMarket 创建美股数据服务。env 用于构造插件适配器（外部插件不使用其中的 HTTP 客户端）。
 func NewUSMarket(st *store.Store, env ds.Env) *USMarket {
-	u := &USMarket{st: st, env: env, now: time.Now, logf: log.Printf, quotes: map[string]usCachedQuote{}, ensured: map[string]time.Time{}}
+	u := &USMarket{st: st, env: env, now: time.Now, logf: log.Printf, quotes: map[string]usCachedQuote{}, ensured: map[string]time.Time{},
+		inflight: map[string]chan struct{}{}}
 	u.source = func() (ds.MarketSource, string, bool) { return ds.MarketSourceFor(USMarketID, u.env) }
 	return u
 }
@@ -536,7 +538,8 @@ func (u *USMarket) fetchBars(ctx context.Context, src ds.MarketSource, name, sym
 }
 
 // EnsureBars 按需补一只证券的日线（看盘页打开不在同步清单里的代码时）：本地最后一根早于美东定稿日才去取，
-// 同一只 10 分钟内最多尝试一次。插件没装时返回 ErrUSNotInstalled。
+// 同一只 10 分钟内最多尝试一次；正在补的时候同时来的调用（看盘页日 K 与读盘同时打开）等这次补完再返回，
+// 不会先返回、读到补之前的旧日线。插件没装时返回 ErrUSNotInstalled。
 func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 	src, name, ok := u.Source()
 	if !ok {
@@ -551,12 +554,29 @@ func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 		return nil
 	}
 	u.mu.Lock()
+	if ch, busy := u.inflight[sym]; busy {
+		u.mu.Unlock()
+		select {
+		case <-ch:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if at, tried := u.ensured[sym]; tried && u.now().Sub(at) < usEnsureRetry {
 		u.mu.Unlock()
 		return nil
 	}
 	u.ensured[sym] = u.now()
+	ch := make(chan struct{})
+	u.inflight[sym] = ch
 	u.mu.Unlock()
+	defer func() {
+		u.mu.Lock()
+		delete(u.inflight, sym)
+		u.mu.Unlock()
+		close(ch)
+	}()
 	return u.fetchBars(ctx, src, name, sym, final)
 }
 
