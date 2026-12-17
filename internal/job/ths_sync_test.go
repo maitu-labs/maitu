@@ -287,6 +287,9 @@ func TestDatasetSyncScheduleAndDisplayDay(t *testing.T) {
 	}
 	h.src.set(func(f *fakeDatasetSource) { f.requests = nil })
 	h.d.Round(ctx)
+	if st, ok := h.d.DatasetAvailable(DatasetAnomaly); !ok || st.Date != thsTestDay {
+		t.Fatalf("盘前保留上次的当日异动原因状态：%+v %v", st, ok)
+	}
 	for _, req := range h.src.requests {
 		if req.Dataset == DatasetAnomaly {
 			t.Fatalf("显示日不是今天时不取全市场异动原因：%+v", req)
@@ -366,5 +369,28 @@ func TestDatasetSyncLazyUntilWake(t *testing.T) {
 	h.d.Step(ctx)
 	if _, ok := h.d.DatasetAvailable(DatasetLimitUp); !ok {
 		t.Fatal("Wake 之后开始同步")
+	}
+}
+
+// 服务在盘前启动、还没取过当天全市场异动原因：异动原因记为可用但没有当天数据，看盘页的个股区间照常可取；
+// 个股区间返回未授权时隐藏异动原因。
+func TestDatasetSyncAnomalyBeforeOpen(t *testing.T) {
+	h := newTHSHarness(t)
+	ctx := context.Background()
+	h.open = false
+	h.now = time.Date(2026, 12, 17, 8, 0, 0, 0, ds.Shanghai)
+	h.d.Round(ctx)
+	st, ok := h.d.DatasetAvailable(DatasetAnomaly)
+	if !ok || st.Date != "" {
+		t.Fatalf("没有当天数据但可用：%+v %v", st, ok)
+	}
+	h.src.set(func(f *fakeDatasetSource) {
+		f.errs[DatasetAnomaly] = fmt.Errorf("未获授权：%w", ext.ErrUnauthorized)
+	})
+	if !h.d.fetchStockHistory(ctx, "600001") {
+		t.Fatal("未授权时 6 小时内不再试")
+	}
+	if _, ok := h.d.DatasetAvailable(DatasetAnomaly); ok {
+		t.Fatal("个股区间未授权时隐藏异动原因")
 	}
 }

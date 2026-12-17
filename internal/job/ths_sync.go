@@ -421,8 +421,17 @@ func (d *DatasetSync) Round(ctx context.Context) {
 		d.finishRound(wrote, failed, now)
 		return
 	}
-	// 全市场异动原因只有“当天”：显示日不是今天（盘前、休市）时不取，保留上次结果。
-	if day == today {
+	// 全市场异动原因只有“当天”：显示日不是今天（盘前、休市）时不取，保留上次结果；从没取过时记为可用但没有当天的数据
+	// （Date 为空：首页不合并，看盘页的个股区间异动原因照常可取）。
+	if day != today {
+		if src, provider := d.providerFor(ctx, DatasetAnomaly); src != nil {
+			d.mu.Lock()
+			if _, ok := d.status[DatasetAnomaly]; !ok {
+				d.status[DatasetAnomaly] = DatasetStatus{ID: DatasetAnomaly, Provider: provider, Status: DatasetOK, SyncedAt: now}
+			}
+			d.mu.Unlock()
+		}
+	} else {
 		run(DatasetAnomaly, func(src ds.DatasetSource, provider string) (int, int64, error) {
 			rows, asOf, err := fetchAll(ctx, src, ds.DatasetRequest{Dataset: DatasetAnomaly, Date: day})
 			if err != nil {
@@ -668,7 +677,8 @@ func (d *DatasetSync) fetchStockHistory(ctx context.Context, code string) bool {
 	rows, _, err := fetchAll(ctx, src, req)
 	if err != nil {
 		if st, _ := classify(err); st != DatasetFailed {
-			return true // 不支持或未授权：6 小时内不再试
+			d.recordFailure(DatasetAnomaly, provider, st, err, d.now()) // 未授权、不支持、未配置：隐藏异动原因
+			return true                                                 // 6 小时内不再试
 		}
 		return false
 	}
