@@ -173,11 +173,18 @@ func TestUSMarketSyncDefersDuringSessionAndRetries(t *testing.T) {
 	if u.Status(ctx).SyncError == "" {
 		t.Fatal("失败应写进状态")
 	}
+	// 失败后退避 10 分钟：每分钟的检查不会立刻重试
+	src.failBars = map[string]bool{}
+	if did := u.RunOnce(ctx); did != nil {
+		t.Fatalf("退避期内不应重试：%v", did)
+	}
 	// 个别失败（插件限流、超时）：也不写完成标记，下一拍只补没取到的，已经是最新的不再请求
+	now = now.Add(11 * time.Minute)
 	src.failBars = map[string]bool{"SOX": true}
 	if did := u.RunOnce(ctx); slices.Contains(did, "bars") {
 		t.Fatalf("有没取到的不应标记完成：%v", did)
 	}
+	now = now.Add(11 * time.Minute)
 	src.failBars = map[string]bool{}
 	src.barReqs = nil
 	if did := u.RunOnce(ctx); !slices.Contains(did, "bars") {

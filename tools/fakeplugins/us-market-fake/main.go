@@ -81,8 +81,8 @@ func price(s sec, t time.Time) float64 {
 	h := hash(s.Symbol)
 	ph := func(k uint) float64 { return float64((h>>(k*8))&0xff) / 255 * 2 * math.Pi }
 	x := float64(t.Unix())
-	minute := t.Unix() / 60
-	noise := (float64(hash(s.Symbol, fmt.Sprint(minute))%2001) - 1000) / 1000 * 0.0006
+	tick := t.Unix() / 10
+	noise := (float64(hash(s.Symbol, fmt.Sprint(tick))%2001) - 1000) / 1000 * 0.0007
 	lr := 0.12*math.Sin(x/(86400*41)+ph(0)) + 0.04*math.Sin(x/(86400*6.7)+ph(1)) + 0.008*math.Sin(x/5400+ph(2)) + 0.003*math.Sin(x/700+ph(3)) + noise
 	p := s.Base * math.Exp(lr)
 	if p >= 1 {
@@ -95,8 +95,8 @@ func volumeAt(s sec, t time.Time) float64 {
 	if s.Type == "index" {
 		return 0
 	}
-	base := 2e7 / math.Max(s.Base, 1) * 10
-	return math.Round(base / 390 * (1 + 0.6*math.Abs(math.Sin(float64(t.Unix())/1300))))
+	perMinute := 1.2e10 / math.Max(s.Base, 1) / 390
+	return math.Round(perMinute / 6 * (1 + 0.6*math.Abs(math.Sin(float64(t.Unix())/1300))))
 }
 
 func dayOf(date string) market.Day {
@@ -134,10 +134,10 @@ func lastClosed(now time.Time, skip int) (open, close time.Time, date string) {
 
 type ohlc struct{ o, h, l, c, v float64 }
 
-// span 采样 [from, to) 每分钟，得到开高低收量。
+// span 采样 [from, to)（每 10 秒一个点，成交量按 10 秒累加），得到开高低收量。
 func span(s sec, from, to time.Time) ohlc {
 	out := ohlc{o: price(s, from), h: 0, l: math.MaxFloat64}
-	for t := from; t.Before(to); t = t.Add(time.Minute) {
+	for t := from; t.Before(to); t = t.Add(10 * time.Second) {
 		p := price(s, t)
 		out.h, out.l, out.c = math.Max(out.h, p), math.Min(out.l, p), p
 		out.v += volumeAt(s, t)

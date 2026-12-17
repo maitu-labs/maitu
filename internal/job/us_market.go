@@ -48,6 +48,7 @@ const (
 	usQuoteCacheRegular   = 3 * time.Second
 	usQuoteCacheClosed    = 60 * time.Second
 	usEnsureRetry         = 10 * time.Minute
+	usSyncRetry           = 10 * time.Minute // 同步失败后的退避
 )
 
 // USQuote 是宿主对外（推流、接口）的一条美股报价：插件报价加上涨跌、名称由调用方补。
@@ -103,7 +104,7 @@ type USMarket struct {
 	env  ds.Env
 	now  func() time.Time
 	logf func(string, ...any)
-	// every 是同步循环的检查间隔（零值 10 分钟）；pace 是逐只拉日线之间的间隔（零值 300 毫秒）。
+	// every 是同步循环的检查间隔（零值 1 分钟，装上插件后很快做第一次同步）；pace 是逐只拉日线之间的间隔（零值 15 秒）。
 	every, pace time.Duration
 	// source 可在测试中替换；默认取已挂载、声明提供 US 的 market_source。
 	source func() (ds.MarketSource, string, bool)
@@ -116,6 +117,7 @@ type USMarket struct {
 	metaSource  string
 	syncErr     string
 	syncRunning bool
+	retryAt     time.Time // 上一轮有失败时，到这个时间之前不再试（每分钟检查，但失败后退避 10 分钟）
 }
 
 // NewUSMarket 创建美股数据服务。env 用于构造插件适配器（外部插件不使用其中的 HTTP 客户端）。
@@ -238,13 +240,13 @@ var ErrUSNotInstalled = errors.New("还没有安装美股插件")
 
 // ---- 同步 ----
 
-// Run 每 10 分钟检查一次：日历与清单每个美东日期同步一次；日线在美东收盘定稿（16:30）后同步一次（北京时间早上）。
+// Run 每分钟检查一次（只读几个设置项，到点才真正同步）：日历与清单每个美东日期同步一次；日线在美东收盘定稿（16:30）后同步一次（北京时间早上）。
 // 没装插件时什么都不做；同步排在美股常规时段之外（插件进程同一时间只处理一个请求，别堵住盘中报价），
 // 但从没同步过的（刚装上插件）立即做一次。
 func (u *USMarket) Run(ctx context.Context) {
 	every := u.every
 	if every <= 0 {
-		every = 10 * time.Minute
+		every = time.Minute
 	}
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -265,7 +267,7 @@ func (u *USMarket) RunOnce(ctx context.Context) []string {
 		return nil
 	}
 	u.mu.Lock()
-	if u.syncRunning {
+	if u.syncRunning || u.now().Before(u.retryAt) {
 		u.mu.Unlock()
 		return nil
 	}
@@ -319,6 +321,10 @@ func (u *USMarket) RunOnce(ctx context.Context) []string {
 	}
 	u.mu.Lock()
 	u.syncErr = strings.Join(errs, "；")
+	u.retryAt = time.Time{}
+	if len(errs) > 0 {
+		u.retryAt = now.Add(usSyncRetry)
+	}
 	u.mu.Unlock()
 	if len(errs) > 0 {
 		u.logf("美股同步（插件 %s）：%s", name, strings.Join(errs, "；"))
