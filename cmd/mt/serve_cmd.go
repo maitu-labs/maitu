@@ -175,6 +175,7 @@ func cmdServe(args []string) error {
 		ConfigSource:       a.cfgSource,
 		News:               a.news,
 		TDXMonitor:         a.tdxMonitor,
+		Datasets:           a.datasets,
 		Names:              names,
 		Events:             eventSyncer,
 		Init:               initializer,
@@ -207,6 +208,8 @@ func cmdServe(args []string) error {
 		a.runner.Go(webSrv.RunIndexWarmup)
 		// V2：盘中异动后台采集（交易时段每 20 秒增量；未启用定时任务时由首次请求懒启动）。
 		a.runner.Go(a.tdxMonitor.RunUnusualCollector)
+		// T2：专题数据集（涨停池、异动原因、板块）同步；没有安装提供方插件时什么也不做。
+		a.runner.Go(a.datasets.Run)
 		// V8：首页全市场扫描（交易时段每 60 秒；未启用定时任务时由首页第一次请求懒启动）。
 		a.runner.Go(webSrv.RunHome)
 	}

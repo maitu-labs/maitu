@@ -57,6 +57,7 @@ type Options struct {
 	News               *job.NewsHub                // 实时新闻采集与 SSE 发布器
 	TDXMonitor         *job.TDXMonitor             // T2 资金流/异动/涨跌排行按需监控；为 nil 时接口返回 available:false
 	Names              *job.NameKeeper             // V1 证券名称后台补名；为 nil 时缺名称只返回空 name
+	Datasets           *job.DatasetSync            // T2 专题数据集（涨停池、异动原因）同步；为 nil 时相关模块一律不显示
 	// Quote 是 V9b 行情引擎（通达信主、腾讯备）；为 nil 时沿用旧的腾讯批量轮询。Server 负责关闭它。
 	Quote        *quote.Engine
 	Events       *job.EventSyncer    // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
@@ -103,6 +104,7 @@ type Server struct {
 	intraday             *tdxIntradayPool
 	quoteEngine          *quote.Engine // V9b 行情引擎（可为 nil）
 	tdxMonitor           *job.TDXMonitor
+	datasets             *job.DatasetSync
 	names                *job.NameKeeper
 	indexHistoryMu       sync.Mutex
 	temperatureLabMu     sync.Mutex // 温度计实验室同一时间只跑一个任务（按实例隔离，测试互不干扰）
@@ -158,6 +160,10 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		srv.tdxMonitor.SetUnusualHook(job.NewUnusualSignalRecorder(st, srv.mineStockCodes).Record)
 	}
 	srv.names = opt.Names
+	srv.datasets = opt.Datasets
+	if srv.datasets != nil {
+		srv.datasets.SetOnSync(srv.home.myday.invalidate)
+	}
 	srv.home.market = job.NewHomeMarket(st)
 	srv.liveQuotes = job.NewLiveQuoteHub(opt.Crypto, func(ctx context.Context, kind, code string) (any, error) {
 		return srv.loadSecurityQuote(ctx, kind, code)

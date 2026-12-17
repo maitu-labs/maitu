@@ -54,6 +54,7 @@ type app struct {
 	news       *job.NewsHub
 	tdxBoards  *job.TDXBoardSyncer
 	tdxMonitor *job.TDXMonitor
+	datasets   *job.DatasetSync
 	ai         *ai.Runtime // P10-B1 投研模型运行时配置，热重载时更新
 }
 
@@ -193,6 +194,7 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 		pm:         job.NewPMSyncer(st, nil, nil, 30, 10*time.Minute),
 		tdxBoards:  job.NewTDXBoardSyncer(st),
 		tdxMonitor: job.NewTDXMonitor(st),
+		datasets:   job.NewDatasetSync(st),
 		ai:         ai.NewRuntime(),
 	}
 	a.ai.Apply(cfg.AI, cfg.HTTPProxy)
