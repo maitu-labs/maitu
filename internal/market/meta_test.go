@@ -134,15 +134,21 @@ func TestUSEarlyCloseAndLocalDate(t *testing.T) {
 	if m.InRegularSession(bjMorning, market.Day{Date: "2026-12-18", Open: true}) {
 		t.Fatal("日历日期与当地日期不符时不应判为交易时段")
 	}
-	if got := m.LatestFinalDate(time.Date(2026, 12, 18, 5, 0, 0, 0, ds.Shanghai)); got != "2026-12-16" {
-		t.Fatalf("美东 16:00 收盘、16:30 前未定稿：LatestFinalDate = %s", got)
+	// 美东 16:00 收盘，当天成交量收盘后约 30 分钟才补齐：17:00 前都不算定稿
+	for _, bj := range []time.Time{time.Date(2026, 12, 18, 5, 0, 0, 0, ds.Shanghai), time.Date(2026, 12, 18, 5, 30, 0, 0, ds.Shanghai), time.Date(2026, 12, 18, 5, 59, 0, 0, ds.Shanghai)} {
+		if got := m.LatestFinalDate(bj); got != "2026-12-16" {
+			t.Fatalf("北京 %s（美东 17:00 前）不应定稿：LatestFinalDate = %s", bj.Format("15:04"), got)
+		}
 	}
-	if got := m.LatestFinalDate(time.Date(2026, 12, 18, 5, 30, 0, 0, ds.Shanghai)); got != "2026-12-17" {
-		t.Fatalf("美东 16:30 后定稿：LatestFinalDate = %s", got)
+	if got := m.LatestFinalDate(time.Date(2026, 12, 18, 6, 0, 0, 0, ds.Shanghai)); got != "2026-12-17" {
+		t.Fatalf("美东 17:00 后定稿：LatestFinalDate = %s", got)
 	}
-	// 夏令时：北京 04:30 = 美东 16:30
-	if got := m.LatestFinalDate(time.Date(2026, 6, 18, 4, 30, 0, 0, ds.Shanghai)); got != "2026-06-17" {
-		t.Fatalf("夏令时定稿：LatestFinalDate = %s", got)
+	// 夏令时：北京 04:30 = 美东 16:30 还没定稿，北京 05:00 = 美东 17:00 定稿
+	if got := m.LatestFinalDate(time.Date(2026, 6, 18, 4, 30, 0, 0, ds.Shanghai)); got != "2026-06-16" {
+		t.Fatalf("夏令时 16:30 不应定稿：LatestFinalDate = %s", got)
+	}
+	if got := m.LatestFinalDate(time.Date(2026, 6, 18, 5, 0, 0, 0, ds.Shanghai)); got != "2026-06-17" {
+		t.Fatalf("夏令时 17:00 定稿：LatestFinalDate = %s", got)
 	}
 	if !m.InQuoteWindow(time.Date(2026, 6, 17, 21, 30, 0, 0, ds.Shanghai)) || m.InQuoteWindow(time.Date(2026, 12, 17, 21, 30, 0, 0, ds.Shanghai)) {
 		t.Fatal("轮询窗口应随夏令时切换：6 月北京 21:30 开盘，12 月 21:30 还没开盘")
