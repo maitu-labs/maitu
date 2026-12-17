@@ -109,8 +109,8 @@ func TestUSReadbarEndpoint(t *testing.T) {
 	if byRisk := int(math.Floor(10000 * 0.01 / r.Risk)); r.Shares != min(byRisk, int(math.Floor(10000/r.Entry))) {
 		t.Fatalf("美股仓位应按 1 股取整：%+v", r)
 	}
-	// 回测结论出来之前只作描述，不出“可买”。
-	if out.Status != scoreStatusPending || out.Text == "" || out.Plan.Decision == planLong {
+	// 美股回测未达标：文案与 A 股一致，只作描述，不出“可买”。
+	if out.Status != scoreStatusFailed || out.Text != "评分未通过回测，仅作描述" || out.Plan.Decision == planLong {
 		t.Fatalf("score status = %q %q plan %+v", out.Status, out.Text, out.Plan)
 	}
 
