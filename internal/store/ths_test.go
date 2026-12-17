@@ -150,3 +150,68 @@ func TestThsBoardsReplace(t *testing.T) {
 		t.Fatalf("保留板块成分不动：%+v", m)
 	}
 }
+
+func bp(v bool) *bool { return &v }
+
+// T2b：#87 的可选字段入库；缺失时读出为 nil（不补 0、不补 false）。
+func TestThsOptionalFields(t *testing.T) {
+	st := openThsStore(t)
+	ctx := context.Background()
+	day := "2026-12-17"
+	if err := st.ReplaceLimitPool(ctx, day, LimitKindUp, "ths-finance", []LimitPoolRow{
+		{Date: day, Code: "600001", MaxSealAmount: f64(5e8), IsST: bp(false), IsNew: bp(true)},
+		{Date: day, Code: "600002"},
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceLimitPool(ctx, day, LimitKindLadder, "ths-finance", []LimitPoolRow{{Date: day, Code: "600001", SealNextDay: bp(true)}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := st.LimitPool(ctx, day)
+	by := map[string]LimitPoolRow{}
+	for _, r := range pool {
+		by[r.Kind+r.Code] = r
+	}
+	a := by[LimitKindUp+"600001"]
+	if a.MaxSealAmount == nil || *a.MaxSealAmount != 5e8 || a.IsST == nil || *a.IsST || a.IsNew == nil || !*a.IsNew {
+		t.Fatalf("可选字段：%+v", a)
+	}
+	if b := by[LimitKindUp+"600002"]; b.MaxSealAmount != nil || b.IsST != nil || b.IsNew != nil {
+		t.Fatalf("缺失为 nil：%+v", b)
+	}
+	if l := by[LimitKindLadder+"600001"]; l.SealNextDay == nil || !*l.SealNextDay {
+		t.Fatalf("连板天梯 sealNextDay：%+v", l)
+	}
+	if err := st.UpsertLimitStats(ctx, []LimitStats{{Date: day, TouchedLimitUp: i64(70), Promotion2: f64(0.35), Promotion5Plus: f64(0.1), Source: "x", UpdatedAt: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	s, ok, err := st.LimitStatsOn(ctx, day)
+	if err != nil || !ok || s.TouchedLimitUp == nil || *s.TouchedLimitUp != 70 || s.Promotion2 == nil || *s.Promotion2 != 0.35 || s.Promotion3 != nil || s.Promotion5Plus == nil {
+		t.Fatalf("涨停统计可选字段：%v %+v", err, s)
+	}
+	if err := st.ReplaceAnomaliesOn(ctx, day, "ths-finance", []Anomaly{{Date: day, Code: "600001", Reason: "r", Keywords: "机器人、减速器", SourceID: "abc"}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	an, _ := st.AnomaliesForStock(ctx, "600001", day, 5)
+	if len(an) != 1 || an[0].Keywords != "机器人、减速器" || an[0].SourceID != "abc" {
+		t.Fatalf("异动原因可选字段：%+v", an)
+	}
+}
+
+// T2b：已经按旧表结构建过表的库，升级后补上新列，旧行的新列为 NULL。
+func TestThsMigrationAddsColumns(t *testing.T) {
+	st := openThsStore(t)
+	ctx := context.Background()
+	if _, err := st.db.Exec(`DROP TABLE cn_limit_stats; CREATE TABLE cn_limit_stats (date TEXT PRIMARY KEY, limit_up INTEGER, limit_down INTEGER,
+		limit_break INTEGER, seal_rate REAL, promotion_rate REAL, max_board INTEGER, source TEXT NOT NULL, updated_at INTEGER NOT NULL);
+		INSERT INTO cn_limit_stats(date,limit_up,source,updated_at) VALUES('2026-12-16',8,'x',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.migrateThs(); err != nil {
+		t.Fatal(err)
+	}
+	s, ok, err := st.LimitStatsOn(ctx, "2026-12-16")
+	if err != nil || !ok || *s.LimitUp != 8 || s.TouchedLimitUp != nil || s.Promotion2 != nil {
+		t.Fatalf("旧行升级后：%v %+v", err, s)
+	}
+}
