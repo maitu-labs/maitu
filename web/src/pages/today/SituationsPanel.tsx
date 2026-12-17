@@ -5,7 +5,7 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { quoteHash } from '../../quoteTargets'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
-import { collapsedSituations, filterSituations, SITUATION_TAG_CLASS, situationDetail, situationsConclusion, situationsReady, situationTitle } from './situationsModel'
+import { collapsedSituations, filterSituations, SITUATION_TAG_CLASS, situationDetail, situationsConclusion, situationsRates, situationsReady, situationTitle } from './situationsModel'
 import { pctText, toneOf } from './todayModel'
 
 const COLLAPSED = 8
@@ -32,6 +32,7 @@ export function SituationsPanel({ initial, live, onUnavailable }: { initial: Sit
   const all = filterSituations(data.items, mineOnly)
   const items = expanded ? all : collapsedSituations(all, COLLAPSED)
   const mineN = data.mineCount ?? 0
+  const rates = situationsRates(data)
   return (
     <section className="panel" aria-label="今天哪些股票有情况" data-ux-block="situations">
       <div className="panel-head border-b border-[var(--line)]">
@@ -43,6 +44,7 @@ export function SituationsPanel({ initial, live, onUnavailable }: { initial: Sit
         </div>
       </div>
       <p className="today-concl">{situationsConclusion(data)}{mineN > 0 ? <>；<b>{mineN} 只与你有关</b>，排在前面</> : ''}。</p>
+      {rates && <p className="muted m-0 border-b border-[var(--line)] px-3 py-1.5 text-xs" title="封板率：触及涨停后封住的比例；晋级率：昨天 N−1 板的股票今天晋级到 N 板的比例">{rates}</p>}
       {items.length === 0
         ? <p className="muted m-0 p-3 text-xs">你的自选和持仓今天没有上涨停、跌停或炸板，也没有盘中异动。</p>
         : <ul className="today-mini">{items.map((it) => {
@@ -52,6 +54,8 @@ export function SituationsPanel({ initial, live, onUnavailable }: { initial: Sit
               <div className="flex min-w-0 items-baseline gap-1.5">
                 <SecName code={it.code} name={it.name} href={quoteHash({ kind: 'stock', code: it.code })} />
                 {it.mine && <span className="tag tag-info shrink-0">我的</span>}
+                {it.st && <span className="tag tag-warn shrink-0" title="ST 股涨跌幅限制 5%">ST</span>}
+                {it.isNew && <span className="tag tag-muted shrink-0" title="上市后还没开过板的新股，涨停不代表资金认可">新股</span>}
               </div>
               {it.changePct != null ? <span className={`mono ${toneOf(it.changePct)}`}>{pctText(it.changePct / 100)}</span> : <span />}
               <div className="col-span-2 flex min-w-0 flex-wrap items-baseline gap-1">

@@ -256,6 +256,21 @@ func RefreshHealthAsync() {
 type PluginHealth struct {
 	Manifest plugin.Manifest
 	Status   Status
+	// MissingRequired 是清单里标了 required、但实例配置里还是空的字段（如没填的 API Key）。插件还没运行过、
+	// 没来得及报 -32001 时，宿主靠它判断“没配置”。
+	MissingRequired []string
+}
+
+// MissingRequired 返回清单里必填、但当前配置为空的字段名。
+func (p *Process) MissingRequired() []string {
+	cfg := p.Config()
+	var out []string
+	for _, f := range p.manifest.Config {
+		if f.Required && strings.TrimSpace(cfg[f.Key]) == "" {
+			out = append(out, f.Key)
+		}
+	}
+	return out
 }
 
 // HealthSnapshot 返回全部已挂载外部插件的清单与状态（含协商结果、冷却与最近一次 health.check）。
@@ -263,7 +278,7 @@ func HealthSnapshot() []PluginHealth {
 	procs := snapshotProcs()
 	out := make([]PluginHealth, 0, len(procs))
 	for _, p := range procs {
-		out = append(out, PluginHealth{Manifest: p.manifest, Status: p.Status()})
+		out = append(out, PluginHealth{Manifest: p.manifest, Status: p.Status(), MissingRequired: p.MissingRequired()})
 	}
 	slices.SortFunc(out, func(a, b PluginHealth) int { return strings.Compare(a.Manifest.ID(), b.Manifest.ID()) })
 	return out

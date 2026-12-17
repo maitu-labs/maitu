@@ -22,11 +22,34 @@ export function situationsConclusion(d: Situations): string {
   return head + parts.join(' · ')
 }
 
-/** 第二行（行内）：几天几板 · 封单 1.2 亿 · 原因。只有实际给出的项才写。 */
+/** 封板率与晋级率一行：“封板率 75% · 晋级率 二板 35% · 三板 20%”；数据源没给的项不写，全都没有时为空串。 */
+export function situationsRates(d: Situations): string {
+  const s = d.summary ?? {}
+  const pct = (x: number) => `${Math.round(x * 100)}%`
+  const parts: string[] = []
+  if (s.sealRate != null) parts.push(`封板率 ${pct(s.sealRate)}`)
+  const promo = ([['二板', s.promotion2], ['三板', s.promotion3], ['四板', s.promotion4], ['五板+', s.promotion5Plus]] as const)
+    .filter(([, v]) => v != null).map(([k, v]) => `${k} ${pct(v as number)}`)
+  if (promo.length) parts.push(`晋级率 ${promo.join(' · ')}`)
+  return parts.join('；')
+}
+
+/** 封单：“封单 1 亿（峰值 4 亿）”；只有峰值时“封单峰值 4 亿”；都没有时为空串。 */
+export function sealText(it: SituationItem): string {
+  const now = it.sealAmount != null && it.sealAmount > 0 ? it.sealAmount : null
+  const peak = it.maxSealAmount != null && it.maxSealAmount > 0 ? it.maxSealAmount : null
+  if (now != null && peak != null && peak > now * 1.05) return `封单 ${moneyText(now)}（峰值 ${moneyText(peak)}）`
+  if (now != null) return `封单 ${moneyText(now)}`
+  if (peak != null) return `封单峰值 ${moneyText(peak)}`
+  return ''
+}
+
+/** 第二行（行内）：几天几板 · 封单 1.2 亿（峰值 3 亿） · 原因。只有实际给出的项才写。 */
 export function situationDetail(it: SituationItem): string {
   const parts: string[] = []
   if (it.boardText) parts.push(it.boardText)
-  if (it.sealAmount != null && it.sealAmount > 0) parts.push(`封单 ${moneyText(it.sealAmount)}`)
+  const seal = sealText(it)
+  if (seal) parts.push(seal)
   const why = it.reason || it.anomaly || it.unusual
   if (why) parts.push(why)
   return parts.join(' · ')

@@ -75,15 +75,16 @@ func newFakeTHS() *fakeDatasetSource {
 	}
 	f.rows = map[string][]ds.DatasetRow{
 		DatasetLimitUp: {
-			{"date": thsTestDay, "code": "600001", "name": "甲", "reason": "机器人", "firstTime": "09:31", "sealAmount": 1.2e8, "boardText": "3天2板", "boardCount": int64(2)},
+			{"date": thsTestDay, "code": "600001", "name": "甲", "reason": "机器人", "firstTime": "09:31", "sealAmount": 1.2e8, "boardText": "3天2板", "boardCount": int64(2),
+				"maxSealAmount": 3e8, "isSt": false, "isNew": true},
 			{"date": thsTestDay, "code": "600002", "name": "乙"},
 			{"date": "2026-12-15", "code": "600003"}, // 日期不符，丢弃
 		},
 		DatasetLimitDown:  {{"date": thsTestDay, "code": "600004", "name": "丁"}},
 		DatasetLimitBreak: {{"date": thsTestDay, "code": "600005", "openCount": int64(3)}},
-		DatasetLadder:     {{"date": thsTestDay, "code": "600001", "boardCount": int64(2)}},
-		DatasetStats:      {{"date": thsTestDay, "limitUp": int64(2), "maxBoard": int64(2)}},
-		DatasetAnomaly:    {{"date": thsTestDay, "code": "600006", "time": "10:01", "tag": "拉升", "reason": "订单超预期"}},
+		DatasetLadder:     {{"date": thsTestDay, "code": "600001", "boardCount": int64(2), "sealNextDay": true}},
+		DatasetStats:      {{"date": thsTestDay, "limitUp": int64(2), "maxBoard": int64(2), "touchedLimitUp": int64(3), "promotion2": 0.4}},
+		DatasetAnomaly:    {{"date": thsTestDay, "code": "600006", "time": "10:01", "tag": "拉升", "reason": "订单超预期", "keywords": "订单、业绩", "sourceId": "s1"}},
 		DatasetBoardList:  {{"boardId": "886042.TI", "name": "机器人", "category": "concept"}},
 		DatasetBoardMembs: {{"boardId": "886042.TI", "code": "600001", "name": "甲"}, {"boardId": "886042.TI", "code": "600002"}},
 	}
@@ -157,14 +158,21 @@ func TestDatasetSyncRoundStoresAndGates(t *testing.T) {
 		t.Fatalf("各池行数（翻页取全、丢弃错日期）：%v", kinds)
 	}
 	for _, r := range pool {
-		if r.Code == "600002" && (r.SealAmount != nil || r.BoardCount != nil) {
+		if r.Code == "600002" && (r.SealAmount != nil || r.BoardCount != nil || r.MaxSealAmount != nil || r.IsNew != nil) {
 			t.Fatalf("缺失字段不补 0：%+v", r)
 		}
+		if r.Code == "600001" && r.Kind == store.LimitKindUp && (r.MaxSealAmount == nil || *r.MaxSealAmount != 3e8 || r.IsNew == nil || !*r.IsNew || r.IsST == nil || *r.IsST) {
+			t.Fatalf("可选字段入库：%+v", r)
+		}
+		if r.Kind == store.LimitKindLadder && (r.SealNextDay == nil || !*r.SealNextDay) {
+			t.Fatalf("连板天梯 sealNextDay：%+v", r)
+		}
 	}
-	if s, ok, _ := h.st.LimitStatsOn(ctx, thsTestDay); !ok || s.MaxBoard == nil || *s.MaxBoard != 2 || s.Source != "ths-finance" {
+	if s, ok, _ := h.st.LimitStatsOn(ctx, thsTestDay); !ok || s.MaxBoard == nil || *s.MaxBoard != 2 || s.Source != "ths-finance" ||
+		s.TouchedLimitUp == nil || *s.TouchedLimitUp != 3 || s.Promotion2 == nil || *s.Promotion2 != 0.4 || s.Promotion3 != nil {
 		t.Fatalf("涨停统计：%+v", s)
 	}
-	if a, _ := h.st.AnomaliesOn(ctx, thsTestDay, nil); len(a) != 1 || a[0].Reason != "订单超预期" {
+	if a, _ := h.st.AnomaliesOn(ctx, thsTestDay, nil); len(a) != 1 || a[0].Reason != "订单超预期" || a[0].Keywords != "订单、业绩" || a[0].SourceID != "s1" {
 		t.Fatalf("当日异动原因：%+v", a)
 	}
 	st, ok := h.d.DatasetAvailable(DatasetLimitUp)

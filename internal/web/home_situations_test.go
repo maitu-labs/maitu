@@ -48,8 +48,9 @@ func (f *fakeSituationSource) Fetch(_ context.Context, req ds.DatasetRequest) (d
 	switch req.Dataset {
 	case job.DatasetLimitUp:
 		rows = []ds.DatasetRow{
-			{"date": day, "code": "600001", "name": "甲股份", "reason": "<b>机器人</b>", "firstTime": "09:31:05", "sealAmount": 1.2e8, "boardText": "3天2板", "boardCount": int64(2)},
-			{"date": day, "code": "600002", "reason": "首板"}, // 没有名称：用本地名称补
+			{"date": day, "code": "600001", "name": "甲股份", "reason": "<b>机器人</b>", "firstTime": "09:31:05", "sealAmount": 1.2e8, "boardText": "3天2板", "boardCount": int64(2),
+				"maxSealAmount": 4e8, "isSt": false, "isNew": false},
+			{"date": day, "code": "600002", "reason": "首板", "isSt": true}, // 没有名称：用本地名称补
 			{"date": day, "code": "600003", "name": "丙", "boardCount": int64(5)},
 		}
 	case job.DatasetLimitBreak:
@@ -58,6 +59,8 @@ func (f *fakeSituationSource) Fetch(_ context.Context, req ds.DatasetRequest) (d
 		rows = []ds.DatasetRow{{"date": day, "code": "600005", "name": "戊", "firstTime": "13:30"}}
 	case job.DatasetAnomaly:
 		rows = []ds.DatasetRow{{"date": day, "code": "600004", "time": "10:05", "reason": "资金分歧"}}
+	case job.DatasetStats:
+		rows = []ds.DatasetRow{{"date": day, "limitUp": int64(3), "touchedLimitUp": int64(4), "promotion2": 0.35, "promotion4": 0.2}}
 	}
 	return ds.DatasetPage{Rows: rows, AsOf: 1797500000000}, nil
 }
@@ -138,6 +141,11 @@ func TestHomeSituationsMergedAndMineFirst(t *testing.T) {
 	if *resp.Summary.LimitUp != 3 || *resp.Summary.LimitBreak != 1 || *resp.Summary.LimitDown != 1 || *resp.Summary.MaxBoard != 5 {
 		t.Fatalf("摘要：%+v", resp.Summary)
 	}
+	// T2b：封板率没给时用涨停数 ÷ 触及涨停家数；晋级率只给有值的档位。
+	sum := resp.Summary
+	if sum.SealRate == nil || *sum.SealRate != 0.75 || sum.Promotion2 == nil || *sum.Promotion2 != 0.35 || sum.Promotion3 != nil || sum.Promotion4 == nil || sum.Promotion5Plus != nil {
+		t.Fatalf("涨停统计摘要：%+v", sum)
+	}
 	if resp.Items[0].Code != "600005" || !resp.Items[0].Mine || resp.MineCount != 1 {
 		t.Fatalf("自选排在最前：%+v", resp.Items[0])
 	}
@@ -151,8 +159,11 @@ func TestHomeSituationsMergedAndMineFirst(t *testing.T) {
 	if a := by["600001"]; a.Reason != "<b>机器人</b>" || a.BoardText != "3天2板" || a.SealAmount == nil || a.Tags[0].Text != "涨停 09:31" {
 		t.Fatalf("涨停原因原样给出（前端纯文本渲染）、几天几板、封单：%+v", a)
 	}
-	if b := by["600002"]; b.Name != "乙科技" || b.SealAmount != nil {
-		t.Fatalf("没名称时用本地名称补，缺失字段不补 0：%+v", b)
+	if b := by["600002"]; b.Name != "乙科技" || b.SealAmount != nil || b.MaxSealAmount != nil || !b.ST {
+		t.Fatalf("没名称时用本地名称补，缺失字段不补 0，ST 标出：%+v", b)
+	}
+	if a := by["600001"]; a.MaxSealAmount == nil || *a.MaxSealAmount != 4e8 || a.ST || a.IsNew {
+		t.Fatalf("封单峰值：%+v", a)
 	}
 	if d := by["600004"]; d.Kind != store.LimitKindBreak || d.Tags[0].Text != "炸板 3 次 10:02" || d.Anomaly != "资金分歧" {
 		t.Fatalf("炸板与异动原因：%+v", d)

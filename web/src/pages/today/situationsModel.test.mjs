@@ -61,3 +61,16 @@ test('collapsed view mixes kinds so breaks and limit-downs show on busy days', a
   assert.deepEqual(got, ['m', 'u0', 'u1', 'u2', 'u3', 'd1', 'd2', 'b1'])
   assert.equal(collapsedSituations(items.slice(0, 3), 8).length, 3)
 })
+
+test('rates line and seal peak only show what the source gave', async () => {
+  const { situationsRates, sealText, situationDetail } = await import('./situationsModel.ts')
+  const base = { available: true, items: [] }
+  assert.equal(situationsRates({ ...base, summary: { limitUp: 3 } }), '')
+  assert.equal(situationsRates({ ...base, summary: { sealRate: 0.75, promotion2: 0.35, promotion4: 0.2 } }), '封板率 75%；晋级率 二板 35% · 四板 20%')
+  assert.equal(situationsRates({ ...base, summary: { promotion5Plus: 0 } }), '晋级率 五板+ 0%') // 真 0 照写
+  assert.equal(sealText({ sealAmount: 1e8, maxSealAmount: 4e8 }), '封单 1 亿（峰值 4 亿）')
+  assert.equal(sealText({ sealAmount: 1e8, maxSealAmount: 1.02e8 }), '封单 1 亿')
+  assert.equal(sealText({ maxSealAmount: 4e8 }), '封单峰值 4 亿')
+  assert.equal(sealText({}), '')
+  assert.equal(situationDetail({ code: '1', name: 'a', kind: 'up', tags: [], boardText: '首板', sealAmount: 1e8, maxSealAmount: 4e8 }), '首板 · 封单 1 亿（峰值 4 亿）')
+})
