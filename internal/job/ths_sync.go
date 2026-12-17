@@ -274,7 +274,11 @@ func (d *DatasetSync) providerFor(ctx context.Context, id string) (ds.DatasetSou
 func (d *DatasetSync) refreshLists(ctx context.Context) {
 	names := d.sources()
 	d.mu.Lock()
-	fresh := d.lists != nil && d.now().Sub(d.listedAt) < dsListEvery && sameKeys(d.lists, names)
+	ttl := dsListEvery
+	if len(d.notConfigured) > 0 {
+		ttl = dsConfigEvery // 有提供方未配置：填好 Key 后尽快重新列出数据集
+	}
+	fresh := d.lists != nil && d.now().Sub(d.listedAt) < ttl && sameKeys(d.lists, names)
 	d.mu.Unlock()
 	if fresh {
 		return
@@ -301,6 +305,20 @@ func (d *DatasetSync) refreshLists(ctx context.Context) {
 	d.mu.Lock()
 	d.lists, d.listedAt, d.notConfigured = lists, d.now(), notConf
 	d.mu.Unlock()
+}
+
+// firstNotConfigured 返回一个仍挂载、但报了未配置的提供方。
+func (d *DatasetSync) firstNotConfigured() (string, string, bool) {
+	names := d.sources()
+	sort.Strings(names)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, name := range names {
+		if msg, ok := d.notConfigured[name]; ok {
+			return name, msg, true
+		}
+	}
+	return "", "", false
 }
 
 func sameKeys(m map[string][]ds.DatasetInfo, names []string) bool {
@@ -370,7 +388,12 @@ func (d *DatasetSync) Round(ctx context.Context) {
 	run := func(id string, fetch func(src ds.DatasetSource, provider string) (int, int64, error)) bool {
 		src, provider := d.providerFor(ctx, id)
 		if src == nil {
-			// 没有提供方声明这个数据集（或提供方未配置、列不出数据集）：记为不支持，页面不显示、也不再等。
+			// 提供方未配置（连数据集都列不出）：记为未配置，这一轮停下，2 分钟后再看（填好 Key 后很快就能取到）。
+			if name, msg, nc := d.firstNotConfigured(); nc {
+				d.setStatus(DatasetStatus{ID: id, Provider: name, Status: DatasetNotConfigured, SyncedAt: now, Error: msg})
+				return false
+			}
+			// 没有提供方声明这个数据集：记为不支持，页面不显示、也不再等。
 			d.setStatus(DatasetStatus{ID: id, Status: DatasetUnsupported, SyncedAt: now})
 			return true
 		}

@@ -394,3 +394,26 @@ func TestDatasetSyncAnomalyBeforeOpen(t *testing.T) {
 		t.Fatal("个股区间未授权时隐藏异动原因")
 	}
 }
+
+// 插件连数据集都列不出（没填 Key）：记为未配置、2 分钟后再看；填好 Key 后下一轮就能取到（不用等 30 分钟）。
+func TestDatasetSyncListNotConfiguredThenKeyFilled(t *testing.T) {
+	h := newTHSHarness(t)
+	ctx := context.Background()
+	h.src.set(func(f *fakeDatasetSource) { f.listErr = fmt.Errorf("填写 Key 后启用：%w", ext.ErrNotConfigured) })
+	h.d.Round(ctx)
+	if st := h.d.Snapshot().Datasets[DatasetLimitUp]; st.Status != DatasetNotConfigured || st.Provider != "ths-finance" {
+		t.Fatalf("列不出数据集时记为未配置：%+v", st)
+	}
+	if len(h.src.requests) != 0 || h.d.Pending(DatasetLimitUp) {
+		t.Fatalf("未配置时不拉取、也不算等待中：%+v", h.src.requests)
+	}
+	h.src.set(func(f *fakeDatasetSource) { f.listErr = nil })
+	h.now = h.now.Add(dsConfigEvery)
+	if !h.d.dueRound(ctx, h.now) {
+		t.Fatal("2 分钟后再看")
+	}
+	h.d.Round(ctx)
+	if _, ok := h.d.DatasetAvailable(DatasetLimitUp); !ok {
+		t.Fatal("填好 Key 后下一轮就可用")
+	}
+}
