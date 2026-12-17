@@ -155,7 +155,7 @@ export function USWatchView({ code, initial }: { code: string; initial: USSecuri
                 })}
               </ul>
             ) : <div className="wl-empty">{group.empty}</div>}
-            <div className="wl-foot">{badge?.text ?? '非交易所授权数据'} · 美元</div>
+            <div className="wl-foot">{badge?.kind === 'license' ? badge.text : '非交易所授权数据'} · 美元</div>
           </section>
         </aside>
 
@@ -230,7 +230,8 @@ export function USWatchView({ code, initial }: { code: string; initial: USSecuri
                   <button key={p.id} type="button" role="tab" aria-selected={p.id === period} className={p.id === period ? 'on' : ''} onClick={() => setPeriod(p.id)}>{p.label}</button>
                 ))}
               </div>
-              <TechnicalControls settings={technical} onChange={setTechnical} relative={period === '1d'} />
+              {/* relative（对比沪深300）是 A 股基准，美股不提供 */}
+              <TechnicalControls settings={technical} onChange={setTechnical} relative={false} />
               <span className="hint">{period === '1d' ? '日期为美东当地日期 · 按拆股前复权' : '横轴北京时间，悬停看美东时间'}</span>
             </div>
             {period === '1d'
