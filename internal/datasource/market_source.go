@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -230,4 +231,38 @@ func ListAllSecurities(ctx context.Context, src MarketSource, market string) ([]
 		cursor = next
 	}
 	return out, fmt.Errorf("%s 的证券清单超过 %d 页，已截断", market, MaxSecurityPages)
+}
+
+// BatchLimiter 是 market_source 可选实现的接口：一次批量请求（quotes.snapshot、fundamentals.snapshot）最多几只。
+// 外部插件按清单的 maxBatch 实现；没实现时调用方按 DefaultMarketBatch 分批。
+type BatchLimiter interface {
+	MaxBatch() int
+}
+
+// DefaultMarketBatch 是没有声明 maxBatch 时的分批大小（与插件清单的默认值同量级、偏保守）。
+const DefaultMarketBatch = 20
+
+// MarketBatch 返回 src 一次批量请求的上限（至少 1）。
+func MarketBatch(src MarketSource) int {
+	if b, ok := src.(BatchLimiter); ok && b.MaxBatch() > 0 {
+		return b.MaxBatch()
+	}
+	return DefaultMarketBatch
+}
+
+// MarketSourceFor 返回已挂载、声明提供 market（如 US，大小写不敏感）的第一个 market_source（按名称排序，结果稳定）。
+// 只读清单与协商结果，不调用任何数据方法；没有时 ok 为 false。
+func MarketSourceFor(market string, env Env) (src MarketSource, name string, ok bool) {
+	for _, n := range RegisteredMarkets() {
+		s, err := BuildMarket(n, env)
+		if err != nil || s == nil {
+			continue
+		}
+		for _, mk := range s.Markets() {
+			if strings.EqualFold(mk, market) {
+				return s, n, true
+			}
+		}
+	}
+	return nil, "", false
 }

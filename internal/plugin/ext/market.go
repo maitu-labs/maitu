@@ -499,3 +499,6 @@ func validDate(s string) bool {
 	_, err := time.Parse(time.DateOnly, s)
 	return err == nil
 }
+
+// MaxBatch 是清单声明的 maxBatch（ds.BatchLimiter）：宿主按它给 quotes.snapshot、fundamentals.snapshot 分批。
+func (s *marketSource) MaxBatch() int { return s.p.manifest.Batch() }

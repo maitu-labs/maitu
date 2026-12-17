@@ -1,0 +1,294 @@
+package job
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
+)
+
+// fakeUSSource 是内存里的假 market_source（U1 的口径：指数不带 ^、maxBatch、session=closed）。
+type fakeUSSource struct {
+	ds.MarketSource
+	mu        sync.Mutex
+	batch     int
+	quoteReqs [][]string
+	barReqs   []string // symbol|from|to
+	noCal     bool
+	failBars  map[string]bool
+	hint      int
+	session   string
+}
+
+func (f *fakeUSSource) Name() string      { return "fake-us" }
+func (f *fakeUSSource) Markets() []string { return []string{"US"} }
+func (f *fakeUSSource) MaxBatch() int     { return f.batch }
+
+func (f *fakeUSSource) Meta(context.Context, string) (ds.MarketMeta, error) {
+	return ds.MarketMeta{Market: "US", Timezone: "America/New_York", Currency: "USD", LotSize: 1, LimitRule: "none", SameDayExit: true,
+		ColorConvention: "green_up", DataLicense: "非交易所授权数据",
+		Sessions: []ds.MarketSession{{Name: "regular", Open: "09:30", Close: "16:00"}}}, nil
+}
+
+func (f *fakeUSSource) Calendar(_ context.Context, _, from, to string) ([]ds.MarketDay, error) {
+	if f.noCal {
+		return nil, ds.ErrNotSupported
+	}
+	// 插件说 12 月 24 日 12:00 提前收盘（和规则的 13:00 不同），以插件为准
+	return []ds.MarketDay{{Date: "2026-12-24", Open: true, EarlyClose: "12:00", Note: "平安夜"}}, nil
+}
+
+func (f *fakeUSSource) ListSecurities(_ context.Context, _, cursor string) ([]ds.Security, string, error) {
+	if cursor == "" {
+		return []ds.Security{{Symbol: "AAPL", NameCn: "苹果", NameEn: "Apple Inc.", Type: "stock", Exchange: "NASDAQ"}, {Symbol: "^BAD", Type: "index"}}, "p2", nil
+	}
+	return []ds.Security{{Symbol: "SPX", NameCn: "标普500", Type: "index", Exchange: "INDEX"}}, "", nil
+}
+
+func (f *fakeUSSource) Quotes(_ context.Context, _ string, symbols []string) (ds.QuoteSnapshot, error) {
+	f.mu.Lock()
+	f.quoteReqs = append(f.quoteReqs, slices.Clone(symbols))
+	f.mu.Unlock()
+	items := make([]ds.Quote, 0, len(symbols))
+	for i, s := range symbols {
+		items = append(items, ds.Quote{Symbol: s, Price: 110 + float64(i), PrevClose: 100, TS: time.Date(2026, 12, 17, 20, 59, 0, 0, time.UTC).UnixMilli(), Session: f.session})
+	}
+	return ds.QuoteSnapshot{PollHintSec: f.hint, Items: items}, nil
+}
+
+func (f *fakeUSSource) DailyBars(_ context.Context, _, symbol, from, to, adjust string) ([]ds.MarketDailyBar, error) {
+	f.mu.Lock()
+	f.barReqs = append(f.barReqs, symbol+"|"+from+"|"+to)
+	f.mu.Unlock()
+	if f.failBars[symbol] {
+		return nil, context.DeadlineExceeded
+	}
+	return []ds.MarketDailyBar{{Date: "2026-12-16", Open: 10, High: 11, Low: 9, Close: 10.5, Volume: 100}, {Date: to, Open: 10.5, High: 12, Low: 10, Close: 11, Volume: 100}}, nil
+}
+
+func (f *fakeUSSource) Actions(context.Context, string, string, string) ([]ds.CorporateAction, error) {
+	return []ds.CorporateAction{{ExDate: "2026-11-10", CashDiv: 0.26}}, nil
+}
+
+func newUSTest(t *testing.T, now time.Time) (*USMarket, *fakeUSSource, *store.Store) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "us.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	src := &fakeUSSource{batch: 2, hint: 15, session: "closed", failBars: map[string]bool{}}
+	u := NewUSMarket(st, ds.Env{})
+	u.now = func() time.Time { return now }
+	u.pace = time.Millisecond
+	u.logf = t.Logf
+	u.source = func() (ds.MarketSource, string, bool) { return src, "fake-us", true }
+	return u, src, st
+}
+
+func TestUSMarketSyncOnce(t *testing.T) {
+	// 北京 2026-12-18 08:00 = 美东 12-17 19:00：已定稿 12-17，不在交易时段
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai)
+	u, src, st := newUSTest(t, now)
+	ctx := t.Context()
+	if err := st.WatchStock(ctx, store.SecUS, "TSLA", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMarketCalendar(ctx, "US", []ds.MarketDay{{Date: "2026-12-31", Open: false, Note: "临时休市"}}, store.MarketCalendarManual, now); err != nil {
+		t.Fatal(err)
+	}
+	did := u.RunOnce(ctx)
+	if !slices.Equal(did, []string{"calendar", "list:2", "bars"}) {
+		t.Fatalf("第一轮应同步日历、清单、日线：%v", did)
+	}
+	// 日历：规则 + 插件覆盖（实际钟点 12:00）+ 手动补录不被覆盖
+	if d := u.Day(ctx, "2026-12-24"); !d.Open || d.EarlyClose != "12:00" {
+		t.Fatalf("插件日历应覆盖规则：%+v", d)
+	}
+	if d := u.Day(ctx, "2026-12-25"); d.Open || d.Note != "圣诞节" {
+		t.Fatalf("规则日历：%+v", d)
+	}
+	if d := u.Day(ctx, "2026-12-31"); d.Open || d.Note != "临时休市" {
+		t.Fatalf("手动补录被覆盖：%+v", d)
+	}
+	if st := u.Status(ctx); !st.Installed || st.DataLicense != "非交易所授权数据" || st.MetaDiffs != nil || st.LastSync != "2026-12-17" {
+		t.Fatalf("状态 = %+v", st)
+	}
+	// 清单：不合法代码跳过
+	if _, ok, _ := st.IntlSecurity(ctx, "US", "SPX"); !ok {
+		t.Fatal("指数应入清单")
+	}
+	// 日线：自选在前，再是小卡默认标的；日期按美东定稿日 12-17，不换算成北京 12-18
+	if len(src.barReqs) != 1+len(USOvernightSymbols()) || src.barReqs[0] != "TSLA|2023-12-13|2026-12-17" {
+		t.Fatalf("日线请求 = %v", src.barReqs[:min(3, len(src.barReqs))])
+	}
+	if last, _ := st.IntlLastBarDate(ctx, "US", "TSLA"); last != "2026-12-17" {
+		t.Fatalf("最后一根应是美东 12-17：%q", last)
+	}
+	if acts, _ := st.IntlActions(ctx, "US", "TSLA"); len(acts) != 1 {
+		t.Fatalf("分红应入库：%+v", acts)
+	}
+	// A 股表不受影响
+	if bars, _ := st.StockBars(ctx, "TSLA", ""); len(bars) != 0 {
+		t.Fatalf("stock_bar 不应出现美股：%+v", bars)
+	}
+	// 同一天不重复同步
+	if did := u.RunOnce(ctx); did != nil {
+		t.Fatalf("同一天第二轮不应再同步：%v", did)
+	}
+}
+
+func TestUSMarketSyncDefersDuringSessionAndRetries(t *testing.T) {
+	// 北京 12-17 23:00 = 美东 10:00 盘中
+	now := time.Date(2026, 12, 17, 23, 0, 0, 0, ds.Shanghai)
+	u, src, st := newUSTest(t, now)
+	ctx := t.Context()
+	// 从没同步过：刚装上插件，盘中也立即做一次
+	if did := u.RunOnce(ctx); len(did) != 3 {
+		t.Fatalf("首次应立即同步：%v", did)
+	}
+	// 第二天盘中：已有记录，排到盘后
+	now = now.Add(24 * time.Hour)
+	u.now = func() time.Time { return now }
+	if did := u.RunOnce(ctx); did != nil {
+		t.Fatalf("盘中不应再同步：%v", did)
+	}
+	// 全部日线失败：不算完成，下轮重试
+	now = time.Date(2026, 12, 19, 8, 0, 0, 0, ds.Shanghai)
+	for _, s := range USOvernightSymbols() {
+		src.failBars[s] = true
+	}
+	if did := u.RunOnce(ctx); slices.Contains(did, "bars") {
+		t.Fatalf("全部失败不应标记完成：%v", did)
+	}
+	if done, _ := st.Setting(ctx, settingUSBarsDone); done != "2026-12-16" {
+		t.Fatalf("完成标记不应前移：%q", done)
+	}
+	if u.Status(ctx).SyncError == "" {
+		t.Fatal("失败应写进状态")
+	}
+	// 个别失败：算完成，记下没取到的
+	src.failBars = map[string]bool{"SOX": true}
+	if did := u.RunOnce(ctx); !slices.Contains(did, "bars") {
+		t.Fatalf("个别失败应算完成：%v", did)
+	}
+}
+
+func TestUSMarketWithoutCalendarCapabilityUsesRules(t *testing.T) {
+	u, src, _ := newUSTest(t, time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai))
+	src.noCal = true
+	u.RunOnce(t.Context())
+	if d := u.Day(t.Context(), "2026-12-24"); !d.Open || d.EarlyClose != "13:00" {
+		t.Fatalf("没有插件日历时按规则 13:00：%+v", d)
+	}
+}
+
+func TestUSMarketQuotesBatchAndCache(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai)
+	u, src, _ := newUSTest(t, now)
+	u.now = func() time.Time { return now }
+	ctx := t.Context()
+	got, hint, err := u.Quotes(ctx, []string{"AAPL", "NVDA", "TSLA", "AAPL", "QQQ", "SPX"})
+	if err != nil || len(got) != 5 || hint != 15 {
+		t.Fatalf("got=%v hint=%d err=%v", got, hint, err)
+	}
+	if len(src.quoteReqs) != 3 || len(src.quoteReqs[0]) != 2 {
+		t.Fatalf("应按 maxBatch=2 分 3 批：%v", src.quoteReqs)
+	}
+	q := got["AAPL"]
+	if q.Change != 10 || q.Pct != 10 || q.Date != "2026-12-17" || q.Session != "closed" {
+		t.Fatalf("报价换算：%+v", q)
+	}
+	// 休市时缓存 60 秒
+	if _, _, err := u.Quotes(ctx, []string{"AAPL", "SPX"}); err != nil || len(src.quoteReqs) != 3 {
+		t.Fatalf("应命中缓存：%v %v", src.quoteReqs, err)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, _, err := u.Quotes(ctx, []string{"AAPL"}); err != nil || len(src.quoteReqs) != 4 {
+		t.Fatalf("过期后应重新取：%v", src.quoteReqs)
+	}
+	u.source = func() (ds.MarketSource, string, bool) { return nil, "", false }
+	if _, _, err := u.Quotes(ctx, []string{"AAPL"}); err != ErrUSNotInstalled {
+		t.Fatalf("没装插件：%v", err)
+	}
+}
+
+func TestUSMarketLastSession(t *testing.T) {
+	u, _, _ := newUSTest(t, time.Now())
+	ctx := t.Context()
+	cases := []struct {
+		now   time.Time
+		date  string
+		close time.Time
+	}{
+		// 周六早上：上一场是美东周五（12-18），北京 12-19 05:00 收盘
+		{time.Date(2026, 12, 19, 9, 0, 0, 0, ds.Shanghai), "2026-12-18", time.Date(2026, 12, 19, 5, 0, 0, 0, ds.Shanghai)},
+		// 盘中：上一场是前一天
+		{time.Date(2026, 12, 17, 23, 0, 0, 0, ds.Shanghai), "2026-12-16", time.Date(2026, 12, 17, 5, 0, 0, 0, ds.Shanghai)},
+		// 感恩节次日 13:00 提前收盘 = 北京 02:00
+		{time.Date(2026, 11, 28, 3, 0, 0, 0, ds.Shanghai), "2026-11-27", time.Date(2026, 11, 28, 2, 0, 0, 0, ds.Shanghai)},
+		// 夏令时：北京 04:00 收盘
+		{time.Date(2026, 6, 18, 4, 30, 0, 0, ds.Shanghai), "2026-06-17", time.Date(2026, 6, 18, 4, 0, 0, 0, ds.Shanghai)},
+	}
+	for _, c := range cases {
+		date, closeAt, ok := u.LastSession(ctx, c.now)
+		if !ok || date != c.date || !closeAt.Equal(c.close) {
+			t.Errorf("%s：%s %s %v", c.now, date, closeAt.In(ds.Shanghai), ok)
+		}
+	}
+}
+
+func TestUSQuoteTopicPolling(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai) // 休市：只给新主题补一帧
+	u, src, _ := newUSTest(t, now)
+	var aCalls int
+	h := NewLiveQuoteHub(nil, func(context.Context, string, string) (any, error) { aCalls++; return nil, nil }, func() bool { return true })
+	t.Cleanup(h.Close)
+	h.SetUSMarket(u)
+	ch, stop := h.Subscribe("us:quote:AAPL", "us:quote:NVDA")
+	seen := map[string]bool{}
+	timeout := time.After(5 * time.Second)
+	for len(seen) < 2 {
+		select {
+		case ev := <-ch:
+			if ev.Type != USQuoteEvent {
+				t.Fatalf("事件类型 %s", ev.Type)
+			}
+			seen[ev.Data.(USQuote).Symbol] = true
+		case <-timeout:
+			t.Fatalf("没收到美股报价：%v", seen)
+		}
+	}
+	// 新订阅的主题立即补首帧（不等 300 秒）
+	ch2, stop2 := h.Subscribe("us:quote:TSLA")
+	select {
+	case ev := <-ch2:
+		if ev.Data.(USQuote).Symbol != "TSLA" {
+			t.Fatalf("首帧 = %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("新主题没有首帧")
+	}
+	stop()
+	stop2()
+	h.mu.Lock()
+	running := h.usCancel != nil
+	h.mu.Unlock()
+	if running {
+		t.Fatal("最后一个美股主题退订后应停止轮询")
+	}
+	if aCalls != 0 {
+		t.Fatal("美股主题不应触发 A 股报价轮询")
+	}
+	src.mu.Lock()
+	calls := len(src.quoteReqs)
+	src.mu.Unlock()
+	if calls == 0 {
+		t.Fatal("应调用插件 quotes.snapshot")
+	}
+}

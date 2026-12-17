@@ -1,0 +1,535 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+
+	"strings"
+	"sync"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
+)
+
+// 宿主美股接入（方案 U2）：美股数据由外部插件（协议 v2 market_source，声明 markets 含 US）提供，宿主只负责
+//   - 同步：交易日历（market_calendar）、证券清单（intl_security）、自选与“隔夜美股”标的的日线（intl_bar、intl_action）；
+//   - 报价：批量 quotes.snapshot（按插件 maxBatch 分批、短缓存），供推流、看盘页与首页小卡共用；
+//   - 隔离：美股只写 intl_* 与 market_calendar，从不碰 A 股的 stock_bar / stock_list / 因子快照。
+// 日线日期一律是美东当地日期（market.USMeta.LocalDate / LatestFinalDate），不换算成北京日期。
+
+// USMarketID 是美股的市场 ID（插件 markets 与 intl_* 表的 market 列）。
+const USMarketID = "US"
+
+// 隔夜美股小卡与同步默认覆盖的标的（U1 的写法：指数不带 ^，type=index）。
+var (
+	USOvernightIndices = []string{"SPX", "NDX", "DJI", "IXIC", "SOX"}
+	USOvernightChina   = []string{"BABA", "PDD", "JD", "BIDU", "NIO", "BILI"}
+	USOvernightETFs    = []string{"QQQ", "SPY", "SOXX", "KWEB"}
+)
+
+// USOvernightSymbols 返回小卡默认标的（指数、中概股、ETF，去重保序）。
+func USOvernightSymbols() []string {
+	return slices.Concat(USOvernightIndices, USOvernightChina, USOvernightETFs)
+}
+
+const (
+	settingUSCalendarDone = "us.sync.calendar.done" // 已同步日历的美东日期
+	settingUSListDone     = "us.sync.list.done"     // 已同步清单的美东日期
+	settingUSBarsDone     = "us.sync.bars.done"     // 已同步日线的美东定稿日期
+	usBarsHistoryDays     = 1100                    // 首次同步回看约 3 年（自然日）
+	usBarsOverlapDays     = 7                       // 增量同步向前重叠几天，覆盖插件对最近几根的修正
+	usCalendarBackDays    = 30
+	usCalendarAheadDays   = 400 // 加上回看不超过协议上限 1200 天
+	usQuoteCacheRegular   = 3 * time.Second
+	usQuoteCacheClosed    = 60 * time.Second
+	usEnsureRetry         = 10 * time.Minute
+)
+
+// USQuote 是宿主对外（推流、接口）的一条美股报价：插件报价加上涨跌、名称由调用方补。
+type USQuote struct {
+	Symbol    string  `json:"symbol"`
+	Price     float64 `json:"price"`
+	PrevClose float64 `json:"prevClose,omitempty"`
+	Change    float64 `json:"change"`
+	Pct       float64 `json:"pct"`
+	Open      float64 `json:"open,omitempty"`
+	High      float64 `json:"high,omitempty"`
+	Low       float64 `json:"low,omitempty"`
+	Volume    float64 `json:"volume,omitempty"`
+	TS        int64   `json:"ts"`   // 成交时间 Unix 毫秒
+	Date      string  `json:"date"` // 成交时间对应的美东日期
+	Delayed   bool    `json:"delayed"`
+	DelaySec  int     `json:"delaySec,omitempty"`
+	Session   string  `json:"session,omitempty"` // regular | closed（U1：盘前盘后与休市都是最近一次常规时段的价格，标 closed）
+	Source    string  `json:"source,omitempty"`
+}
+
+func usQuoteFrom(q ds.Quote) USQuote {
+	out := USQuote{Symbol: q.Symbol, Price: q.Price, PrevClose: q.PrevClose, Open: q.Open, High: q.High, Low: q.Low, Volume: q.Volume,
+		TS: q.TS, Delayed: q.Delayed, DelaySec: q.DelaySec, Session: q.Session, Source: q.Source}
+	if q.TS > 0 {
+		out.Date = market.USMeta.LocalDate(time.UnixMilli(q.TS))
+	}
+	if q.PrevClose > 0 {
+		out.Change = q.Price - q.PrevClose
+		out.Pct = out.Change / q.PrevClose * 100
+	}
+	return out
+}
+
+type usCachedQuote struct {
+	q  USQuote
+	at time.Time
+}
+
+// USMarketStatus 是美股插件的接入状态（页面据此决定显示还是隐藏美股入口）。
+type USMarketStatus struct {
+	Installed   bool     `json:"installed"`
+	Source      string   `json:"source,omitempty"`      // 插件名
+	DataLicense string   `json:"dataLicense,omitempty"` // 插件 market.meta 的数据授权说明
+	MetaDiffs   []string `json:"metaDiffs,omitempty"`   // 插件规则与宿主不一致之处（只提示，宿主规则为准）
+	LastSync    string   `json:"lastSync,omitempty"`    // 最近一次日线同步完成的美东定稿日期
+	SyncError   string   `json:"syncError,omitempty"`
+}
+
+// USMarket 是宿主侧的美股数据服务。
+type USMarket struct {
+	st   *store.Store
+	env  ds.Env
+	now  func() time.Time
+	logf func(string, ...any)
+	// every 是同步循环的检查间隔（零值 10 分钟）；pace 是逐只拉日线之间的间隔（零值 300 毫秒）。
+	every, pace time.Duration
+	// source 可在测试中替换；默认取已挂载、声明提供 US 的 market_source。
+	source func() (ds.MarketSource, string, bool)
+
+	mu          sync.Mutex
+	quotes      map[string]usCachedQuote
+	ensured     map[string]time.Time // 按需补日线的最近尝试时间
+	license     string
+	metaDiffs   []string
+	metaSource  string
+	syncErr     string
+	syncRunning bool
+}
+
+// NewUSMarket 创建美股数据服务。env 用于构造插件适配器（外部插件不使用其中的 HTTP 客户端）。
+func NewUSMarket(st *store.Store, env ds.Env) *USMarket {
+	u := &USMarket{st: st, env: env, now: time.Now, logf: log.Printf, quotes: map[string]usCachedQuote{}, ensured: map[string]time.Time{}}
+	u.source = func() (ds.MarketSource, string, bool) { return ds.MarketSourceFor(USMarketID, u.env) }
+	return u
+}
+
+// Source 返回提供美股数据的插件；没装时 ok 为 false。
+func (u *USMarket) Source() (ds.MarketSource, string, bool) {
+	if u == nil {
+		return nil, "", false
+	}
+	return u.source()
+}
+
+// Status 返回接入状态（不调用插件）。
+func (u *USMarket) Status(ctx context.Context) USMarketStatus {
+	_, name, ok := u.Source()
+	if !ok {
+		return USMarketStatus{}
+	}
+	st := USMarketStatus{Installed: true, Source: name}
+	u.mu.Lock()
+	if u.metaSource == name {
+		st.DataLicense, st.MetaDiffs = u.license, slices.Clone(u.metaDiffs)
+	}
+	st.SyncError = u.syncErr
+	u.mu.Unlock()
+	if u.st != nil {
+		st.LastSync, _ = u.st.Setting(ctx, settingUSBarsDone)
+	}
+	return st
+}
+
+// Day 返回美东当地日期 date 的开市情况：market_calendar 有记录（插件同步、手动补录）以表为准，否则按 NYSE 规则。
+func (u *USMarket) Day(ctx context.Context, date string) market.Day {
+	if u != nil && u.st != nil {
+		if row, ok, err := u.st.MarketCalendarDay(ctx, USMarketID, date); err == nil && ok {
+			return row.MarketDay
+		}
+	}
+	day, err := market.NYSEDay(date)
+	if err != nil {
+		return market.Day{Date: date}
+	}
+	return day
+}
+
+// InRegularSession 判断 t 是否在美股常规交易时段内（按当天日历，含提前收盘的实际钟点）。
+func (u *USMarket) InRegularSession(ctx context.Context, t time.Time) bool {
+	m := &market.USMeta
+	return m.InRegularSession(t, u.Day(ctx, m.LocalDate(t)))
+}
+
+// ---- 报价 ----
+
+// Quotes 批量取报价：按插件 maxBatch 分批；短缓存（常规时段 3 秒、其余 60 秒），推流、看盘页与首页共用一份。
+// 插件没返回的代码不出现在结果里；pollHint 是插件建议的轮询间隔（秒，取各批最大值，0 表示没给）。
+func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQuote, int, error) {
+	src, _, ok := u.Source()
+	if !ok {
+		return nil, 0, ErrUSNotInstalled
+	}
+	now := u.now()
+	ttl := usQuoteCacheClosed
+	if u.InRegularSession(ctx, now) {
+		ttl = usQuoteCacheRegular
+	}
+	out := make(map[string]USQuote, len(symbols))
+	var missing []string
+	u.mu.Lock()
+	for _, sym := range symbols {
+		if c, hit := u.quotes[sym]; hit && now.Sub(c.at) < ttl {
+			out[sym] = c.q
+		} else if !slices.Contains(missing, sym) {
+			missing = append(missing, sym)
+		}
+	}
+	u.mu.Unlock()
+	hint := 0
+	batch := ds.MarketBatch(src)
+	var firstErr error
+	for start := 0; start < len(missing); start += batch {
+		chunk := missing[start:min(start+batch, len(missing))]
+		cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		snap, err := src.Quotes(cctx, USMarketID, chunk)
+		cancel()
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		hint = max(hint, snap.PollHintSec)
+		u.mu.Lock()
+		for _, q := range snap.Items {
+			uq := usQuoteFrom(q)
+			out[q.Symbol] = uq
+			u.quotes[q.Symbol] = usCachedQuote{q: uq, at: now}
+		}
+		if len(u.quotes) > 2000 { // 只是防御：清掉过期项
+			for k, c := range u.quotes {
+				if now.Sub(c.at) > usQuoteCacheClosed {
+					delete(u.quotes, k)
+				}
+			}
+		}
+		u.mu.Unlock()
+	}
+	if len(out) == 0 && firstErr != nil {
+		return nil, hint, firstErr
+	}
+	return out, hint, nil
+}
+
+// ErrUSNotInstalled 表示没有安装提供美股数据的插件。
+var ErrUSNotInstalled = errors.New("还没有安装美股插件")
+
+// ---- 同步 ----
+
+// Run 每 10 分钟检查一次：日历与清单每个美东日期同步一次；日线在美东收盘定稿（16:30）后同步一次（北京时间早上）。
+// 没装插件时什么都不做；同步排在美股常规时段之外（插件进程同一时间只处理一个请求，别堵住盘中报价），
+// 但从没同步过的（刚装上插件）立即做一次。
+func (u *USMarket) Run(ctx context.Context) {
+	every := u.every
+	if every <= 0 {
+		every = 10 * time.Minute
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		u.RunOnce(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// RunOnce 做一轮该做的同步，返回本轮做了哪些（测试与日志用）。
+func (u *USMarket) RunOnce(ctx context.Context) []string {
+	src, name, ok := u.Source()
+	if !ok || u.st == nil {
+		return nil
+	}
+	u.mu.Lock()
+	if u.syncRunning {
+		u.mu.Unlock()
+		return nil
+	}
+	u.syncRunning = true
+	u.mu.Unlock()
+	defer func() { u.mu.Lock(); u.syncRunning = false; u.mu.Unlock() }()
+
+	m := &market.USMeta
+	now := u.now()
+	today := m.LocalDate(now)
+	final := m.LatestFinalDate(now)
+	inSession := u.InRegularSession(ctx, now)
+	var did []string
+	var errs []string
+	due := func(key, want string) bool {
+		done, _ := u.st.Setting(ctx, key)
+		return done != want && (done == "" || !inSession)
+	}
+	if due(settingUSCalendarDone, today) {
+		if err := u.SyncCalendar(ctx, src, name); err != nil {
+			errs = append(errs, "日历："+err.Error())
+		} else {
+			_ = u.st.SetSetting(ctx, settingUSCalendarDone, today)
+			did = append(did, "calendar")
+		}
+	}
+	if due(settingUSListDone, today) {
+		if n, err := u.SyncSecurities(ctx, src); err != nil {
+			errs = append(errs, "清单："+err.Error())
+		} else {
+			_ = u.st.SetSetting(ctx, settingUSListDone, today)
+			did = append(did, fmt.Sprintf("list:%d", n))
+		}
+	}
+	if due(settingUSBarsDone, final) {
+		syms, err := u.SyncSymbols(ctx)
+		var failed []string
+		if err == nil {
+			failed, err = u.SyncBars(ctx, src, name, syms, final)
+		}
+		switch {
+		case err != nil:
+			errs = append(errs, "日线："+err.Error())
+		case len(failed) == len(syms) && len(syms) > 0:
+			errs = append(errs, "日线：全部没取到，稍后重试")
+		default:
+			// 个别代码插件不认（例如退市）不必整轮重试：记下来，算完成
+			if len(failed) > 0 {
+				errs = append(errs, fmt.Sprintf("日线：%d 只没取到（%s）", len(failed), strings.Join(failed[:min(5, len(failed))], "、")))
+			}
+			_ = u.st.SetSetting(ctx, settingUSBarsDone, final)
+			did = append(did, "bars")
+		}
+	}
+	u.mu.Lock()
+	u.syncErr = strings.Join(errs, "；")
+	u.mu.Unlock()
+	if len(errs) > 0 {
+		u.logf("美股同步（插件 %s）：%s", name, strings.Join(errs, "；"))
+	}
+	return did
+}
+
+// SyncCalendar 写美股日历：先按 NYSE 规则写 [今天−30, 今天+400]，再用插件的 market.calendar 覆盖（插件没有日历能力时只用规则）；
+// 手动补录的行两者都不覆盖。顺带核对插件的 market.meta，记下数据授权说明与口径差异。
+func (u *USMarket) SyncCalendar(ctx context.Context, src ds.MarketSource, name string) error {
+	m := &market.USMeta
+	now := u.now().In(m.Location())
+	from := now.AddDate(0, 0, -usCalendarBackDays).Format(time.DateOnly)
+	to := now.AddDate(0, 0, usCalendarAheadDays).Format(time.DateOnly)
+	rules, err := market.NYSECalendar(from, to)
+	if err != nil {
+		return err
+	}
+	if err := u.st.UpsertMarketCalendar(ctx, USMarketID, rules, store.MarketCalendarRules, u.now()); err != nil {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if meta, err := src.Meta(cctx, USMarketID); err == nil {
+		diffs := market.CheckPluginMeta(m, meta)
+		u.mu.Lock()
+		u.license, u.metaDiffs, u.metaSource = meta.DataLicense, diffs, name
+		u.mu.Unlock()
+		if len(diffs) > 0 {
+			u.logf("美股插件 %s 的市场规则与宿主不一致（以宿主为准）：%s", name, strings.Join(diffs, "；"))
+		}
+	} else if !errors.Is(err, ds.ErrNotSupported) {
+		u.logf("美股插件 %s 的 market.meta 读取失败：%v", name, err)
+	}
+	days, err := src.Calendar(cctx, USMarketID, from, to)
+	if errors.Is(err, ds.ErrNotSupported) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return u.st.UpsertMarketCalendar(ctx, USMarketID, days, "plugin:"+name, u.now())
+}
+
+// SyncSecurities 翻完插件的 securities.list 写入 intl_security；代码不合法（不是统一写法）的行跳过。
+func (u *USMarket) SyncSecurities(ctx context.Context, src ds.MarketSource) (int, error) {
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	items, err := ds.ListAllSecurities(cctx, src, USMarketID)
+	if errors.Is(err, ds.ErrNotSupported) {
+		return 0, nil
+	}
+	if err != nil && len(items) == 0 {
+		return 0, err
+	}
+	rows := make([]store.IntlSecurity, 0, len(items))
+	for _, it := range items {
+		sym := strings.ToUpper(strings.TrimSpace(it.Symbol))
+		if !store.IsIntlSymbol(sym) {
+			continue
+		}
+		rows = append(rows, store.IntlSecurity{Market: USMarketID, Symbol: sym, Exchange: it.Exchange, NameCN: it.NameCn, NameEN: it.NameEn,
+			Type: it.Type, Currency: it.Currency, Lot: it.Lot, Delisted: it.Delisted})
+	}
+	return u.st.UpsertIntlSecurities(ctx, rows, u.now())
+}
+
+// SyncSymbols 返回日线同步覆盖的标的：美股自选 + 隔夜小卡的指数、中概股、ETF（去重，自选在前）。
+func (u *USMarket) SyncSymbols(ctx context.Context) ([]string, error) {
+	watched, err := u.st.IntlWatched(ctx, store.SecUS)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(watched)+16)
+	for _, w := range watched {
+		out = append(out, w.Code)
+	}
+	for _, s := range USOvernightSymbols() {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// SyncBars 逐只增量拉日线（不复权，日期为美东当地日期）与拆股分红，写入 intl_bar / intl_action；返回没取到的代码。
+func (u *USMarket) SyncBars(ctx context.Context, src ds.MarketSource, name string, symbols []string, final string) ([]string, error) {
+	var failed []string
+	pace := u.pace
+	if pace <= 0 {
+		pace = 300 * time.Millisecond
+	}
+	for i, sym := range symbols {
+		if ctx.Err() != nil {
+			return failed, ctx.Err()
+		}
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return failed, ctx.Err()
+			case <-time.After(pace):
+			}
+		}
+		if err := u.fetchBars(ctx, src, name, sym, final); err != nil {
+			if errors.Is(err, ds.ErrNotSupported) {
+				return failed, fmt.Errorf("插件 %s 不提供美股日线", name)
+			}
+			failed = append(failed, sym)
+		}
+	}
+	return failed, nil
+}
+
+func (u *USMarket) fetchBars(ctx context.Context, src ds.MarketSource, name, sym, final string) error {
+	last, err := u.st.IntlLastBarDate(ctx, USMarketID, sym)
+	if err != nil {
+		return err
+	}
+	finalDay, err := time.Parse(time.DateOnly, final)
+	if err != nil {
+		return err
+	}
+	from := finalDay.AddDate(0, 0, -usBarsHistoryDays).Format(time.DateOnly)
+	if last != "" {
+		if t, err := time.Parse(time.DateOnly, last); err == nil {
+			from = t.AddDate(0, 0, -usBarsOverlapDays).Format(time.DateOnly)
+		}
+	}
+	if from > final {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	bars, err := src.DailyBars(cctx, USMarketID, sym, from, final, "none")
+	if err != nil {
+		return err
+	}
+	rows := make([]store.IntlBar, 0, len(bars))
+	for _, b := range bars {
+		rows = append(rows, store.IntlBar{Date: b.Date, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume, Amount: b.Amount})
+	}
+	if _, err := u.st.UpsertIntlBars(ctx, USMarketID, sym, "plugin:"+name, rows); err != nil {
+		return err
+	}
+	actions, err := src.Actions(cctx, USMarketID, sym, from)
+	if err == nil {
+		acts := make([]store.IntlAction, 0, len(actions))
+		for _, a := range actions {
+			acts = append(acts, store.IntlAction{ExDate: a.ExDate, SplitRatio: a.Split, CashDiv: a.CashDiv})
+		}
+		_, _ = u.st.UpsertIntlActions(ctx, USMarketID, sym, "plugin:"+name, acts)
+	}
+	return nil
+}
+
+// EnsureBars 按需补一只证券的日线（看盘页打开不在同步清单里的代码时）：本地最后一根早于美东定稿日才去取，
+// 同一只 10 分钟内最多尝试一次。插件没装时返回 ErrUSNotInstalled。
+func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
+	src, name, ok := u.Source()
+	if !ok {
+		return ErrUSNotInstalled
+	}
+	final := market.USMeta.LatestFinalDate(u.now())
+	last, err := u.st.IntlLastBarDate(ctx, USMarketID, sym)
+	if err != nil {
+		return err
+	}
+	if last != "" && last >= u.lastOpenDay(ctx, final) {
+		return nil
+	}
+	u.mu.Lock()
+	if at, tried := u.ensured[sym]; tried && u.now().Sub(at) < usEnsureRetry {
+		u.mu.Unlock()
+		return nil
+	}
+	u.ensured[sym] = u.now()
+	u.mu.Unlock()
+	return u.fetchBars(ctx, src, name, sym, final)
+}
+
+// lastOpenDay 返回不晚于 date 的最近一个开市日（最多回看 10 天，找不到返回 date）。
+func (u *USMarket) lastOpenDay(ctx context.Context, date string) string {
+	d, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return date
+	}
+	for range 10 {
+		key := d.Format(time.DateOnly)
+		if u.Day(ctx, key).Open {
+			return key
+		}
+		d = d.AddDate(0, 0, -1)
+	}
+	return date
+}
+
+// LastSession 返回不晚于 now 的最近一次已经收盘的美股常规时段（美东日期与北京时间收盘时刻），最多回看 10 天。
+func (u *USMarket) LastSession(ctx context.Context, now time.Time) (date string, closeAt time.Time, ok bool) {
+	m := &market.USMeta
+	d := now.In(m.Location())
+	for range 10 {
+		day := u.Day(ctx, d.Format(time.DateOnly))
+		if ivs := m.SessionsOn(day); len(ivs) > 0 {
+			if c := ivs[len(ivs)-1].Close; !c.After(now) {
+				return day.Date, c, true
+			}
+		}
+		d = d.AddDate(0, 0, -1)
+	}
+	return "", time.Time{}, false
+}

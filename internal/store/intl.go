@@ -318,3 +318,74 @@ func (s *Store) IntlActions(ctx context.Context, market, symbol string) ([]IntlA
 	}
 	return out, rows.Err()
 }
+
+// IntlLastBarDate 返回一只证券本地日线的最后日期（交易所当地日期）；没有日线时返回空串。
+func (s *Store) IntlLastBarDate(ctx context.Context, market, symbol string) (string, error) {
+	var d sql.NullString
+	if err := s.duck.QueryRowContext(ctx, `SELECT MAX(d) FROM intl_bar WHERE market=? AND symbol=?`, market, symbol).Scan(&d); err != nil {
+		return "", err
+	}
+	return d.String, nil
+}
+
+// IntlSecuritiesBySymbols 按代码批量读证券主表（补名称、交易所用）；没有记录的代码不出现在结果里。
+func (s *Store) IntlSecuritiesBySymbols(ctx context.Context, market string, symbols []string) (map[string]IntlSecurity, error) {
+	out := make(map[string]IntlSecurity, len(symbols))
+	for start := 0; start < len(symbols); start += intlChunk {
+		chunk := symbols[start:min(start+intlChunk, len(symbols))]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, market)
+		for _, sym := range chunk {
+			args = append(args, sym)
+		}
+		rows, err := s.duck.QueryContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security WHERE market=? AND symbol IN (`+
+			strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			it, err := scanIntlSecurity(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[it.Symbol] = it
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// SearchIntlSecurities 在本地证券主表里按代码、中文名、英文名模糊搜索（不含已退市），代码完全相同的排最前、代码前缀其次。
+// 只用两种引擎都支持的写法（UPPER / LOWER / LIKE / CASE）。
+func (s *Store) SearchIntlSecurities(ctx context.Context, market, q string, limit int) ([]IntlSecurity, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return []IntlSecurity{}, nil
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace
+	upper, lower := strings.ToUpper(q), strings.ToLower(q)
+	rows, err := s.duck.QueryContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security
+		WHERE market=? AND delisted=0 AND (UPPER(symbol) LIKE ? ESCAPE '\' OR name_cn LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE ? ESCAPE '\')
+		ORDER BY CASE WHEN UPPER(symbol)=? THEN 0 WHEN UPPER(symbol) LIKE ? ESCAPE '\' THEN 1 ELSE 2 END, LENGTH(symbol), symbol
+		LIMIT ?`,
+		market, esc(upper)+"%", "%"+esc(q)+"%", "%"+esc(lower)+"%", upper, esc(upper)+"%", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IntlSecurity{}
+	for rows.Next() {
+		it, err := scanIntlSecurity(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
