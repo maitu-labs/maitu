@@ -114,11 +114,13 @@ var USMeta = Meta{
 	Extended:     []Session{{Clock{4, 0}, Clock{9, 30}}, {Clock{16, 0}, Clock{20, 0}}},
 	EarlyClose:   Clock{13, 0},
 	QuoteWindows: []Session{{Clock{9, 30}, Clock{16, 5}}},
-	FinalAfter:   Clock{16, 30},
-	LotSize:      1,
-	Limit:        LimitRuleNone,
-	SameDaySell:  true,
-	Palette:      PaletteRedUp,
+	// 美东 17:00 才算当天日线定稿：Yahoo、腾讯收盘后约 30 分钟才补齐当天成交量（U1 实测，收盘后 2 分钟 AAPL 只有最终量的 89%），
+	// 留 1 小时余量；之后每次同步还会重取最近 7 天并覆盖，个别源更晚修正也会在下一个交易日补上。
+	FinalAfter:  Clock{17, 0},
+	LotSize:     1,
+	Limit:       LimitRuleNone,
+	SameDaySell: true,
+	Palette:     PaletteRedUp,
 	Notes: []string{
 		"美股没有涨跌停；个股有涨跌幅熔断（LULD），短时暂停交易后恢复",
 		"标普 500 指数日内下跌 7%、13% 暂停交易 15 分钟，下跌 20% 当天休市",
