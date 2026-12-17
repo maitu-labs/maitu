@@ -16,7 +16,7 @@ func rawRows(t *testing.T, s string) []map[string]json.RawMessage {
 }
 
 func TestDatasetSchemasDefined(t *testing.T) {
-	for _, id := range []string{"cn.limit_up_pool", "cn.limit_down_pool", "cn.limit_break_pool", "cn.limit_ladder", "cn.limit_stats", "cn.anomaly_reason", "cn.board_list", "cn.board_members"} {
+	for _, id := range []string{"cn.limit_up_pool", "cn.limit_down_pool", "cn.limit_break_pool", "cn.limit_ladder", "cn.limit_stats", "cn.anomaly_reason", "cn.board_list", "cn.board_members", "cn.financials", "cn.financial_indicators"} {
 		s, ok := DatasetSchemaOf(id)
 		if !ok || s.MaxRows <= 0 || len(s.Fields) == 0 {
 			t.Errorf("dataset %s: %+v", id, s)
@@ -70,6 +70,28 @@ func TestDatasetCleanRows(t *testing.T) {
 		if _, err := pool.CleanRows(rawRows(t, "["+bad.row+"]")); err == nil || !strings.Contains(err.Error(), bad.want) || !strings.Contains(err.Error(), "第 1 行") {
 			t.Errorf("%s: want %q, got %v", bad.row, bad.want, err)
 		}
+	}
+	// 同花顺插件追加的可选字段：布尔值按布尔校验，缺省时不出现。
+	rows, err = pool.CleanRows(rawRows(t, `[{"date":"2026-12-17","code":"600519","isSt":false,"maxSealAmount":2.5e8},{"date":"2026-12-17","code":"000001"}]`))
+	if err != nil || rows[0]["isSt"] != false || rows[0]["maxSealAmount"] != 2.5e8 {
+		t.Fatalf("optional fields: %v %v", rows, err)
+	}
+	if _, has := rows[1]["isNew"]; has {
+		t.Fatal("missing optional bool must stay absent, not false")
+	}
+	if _, err := pool.CleanRows(rawRows(t, `[{"date":"2026-12-17","code":"600519","isNew":"yes"}]`)); err == nil || !strings.Contains(err.Error(), "布尔") {
+		t.Fatalf("bool type not enforced: %v", err)
+	}
+	fin, _ := DatasetSchemaOf("cn.financials")
+	rows, err = fin.CleanRows(rawRows(t, `[{"code":"600519","periodEnd":"2024-12-31","period":"annual","fiscalYear":2024,"revenue":174144000000,"basicEps":68.5,"cash":null}]`))
+	if err != nil || rows[0]["fiscalYear"] != int64(2024) || rows[0]["basicEps"] != 68.5 {
+		t.Fatalf("financials: %v %v", rows, err)
+	}
+	if _, has := rows[0]["cash"]; has {
+		t.Fatal("null 科目必须保持缺失，不能补 0")
+	}
+	if _, err := fin.CleanRows(rawRows(t, `[{"code":"600519"}]`)); err == nil || !strings.Contains(err.Error(), "periodEnd") {
+		t.Fatalf("periodEnd must be required: %v", err)
 	}
 	many := make([]map[string]json.RawMessage, pool.MaxRows+1)
 	if _, err := pool.CleanRows(many); err == nil {
