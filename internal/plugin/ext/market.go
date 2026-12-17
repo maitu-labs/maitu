@@ -43,8 +43,11 @@ type marketSource struct {
 func (s *marketSource) Name() string      { return s.p.manifest.Name }
 func (s *marketSource) Markets() []string { return s.p.Markets() }
 
-// prepare 校验市场与能力。
-func (s *marketSource) prepare(market, capability string) error {
+// prepare 校验市场与能力（按协商后的结果：插件还没启动过时先完成握手）。
+func (s *marketSource) prepare(ctx context.Context, market, capability string) error {
+	if err := s.p.ensureNegotiated(ctx); err != nil {
+		return unwrapRPC(err)
+	}
 	if !slices.Contains(s.p.Markets(), market) {
 		return fmt.Errorf("插件 %s 不提供市场 %q", s.Name(), truncate(market, 10))
 	}
@@ -55,7 +58,7 @@ func (s *marketSource) prepare(market, capability string) error {
 }
 
 func (s *marketSource) call(ctx context.Context, market, capability, method string, params, result any) error {
-	if err := s.prepare(market, capability); err != nil {
+	if err := s.prepare(ctx, market, capability); err != nil {
 		return err
 	}
 	if err := s.p.Call(ctx, method, params, result); err != nil {
@@ -262,7 +265,7 @@ func (s *marketSource) requestSymbols(symbols []string) ([]string, error) {
 }
 
 func (s *marketSource) Quotes(ctx context.Context, market string, symbols []string) (ds.QuoteSnapshot, error) {
-	if err := s.prepare(market, ds.MarketCapQuotes); err != nil {
+	if err := s.prepare(ctx, market, ds.MarketCapQuotes); err != nil {
 		return ds.QuoteSnapshot{}, err
 	}
 	req, err := s.requestSymbols(symbols)
@@ -439,7 +442,7 @@ func (s *marketSource) Actions(ctx context.Context, market, symbol, from string)
 }
 
 func (s *marketSource) Fundamentals(ctx context.Context, market string, symbols []string) ([]ds.MarketFundamental, error) {
-	if err := s.prepare(market, ds.MarketCapFundamentals); err != nil {
+	if err := s.prepare(ctx, market, ds.MarketCapFundamentals); err != nil {
 		return nil, err
 	}
 	req, err := s.requestSymbols(symbols)

@@ -124,6 +124,33 @@ func (p *Process) setNegotiated(n negotiated) {
 	p.nego = n
 }
 
+// ensureNegotiated 确保插件至少完成过一次握手，以便按协商后的能力与市场判断要不要调用。
+// 已经握手过时什么都不做；否则像普通调用一样借一个进程并启动它。
+func (p *Process) ensureNegotiated(ctx context.Context) error {
+	p.guardMu.Lock()
+	done := p.nego.done
+	p.guardMu.Unlock()
+	if done {
+		return nil
+	}
+	worker, err := p.borrow(ctx)
+	if err != nil {
+		return err
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	defer p.release(worker)
+	if p.disabled {
+		return ErrDisabled
+	}
+	if worker.cmd != nil {
+		return nil
+	}
+	worker.launched = time.Time{}
+	defer func() { worker.launched = time.Time{} }()
+	return worker.start(ctx)
+}
+
 // Protocol 返回协商后的协议版本；插件还没启动过时返回清单声明的版本。
 func (p *Process) Protocol() int {
 	p.guardMu.Lock()
