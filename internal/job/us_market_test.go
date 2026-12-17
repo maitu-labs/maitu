@@ -25,7 +25,8 @@ type fakeUSSource struct {
 	hint      int
 	session   string
 	failActs  bool
-	gate      chan struct{} // 非 nil 时 DailyBars 等它关闭再返回（模拟慢请求）
+	gate      chan struct{}      // 非 nil 时 DailyBars 等它关闭再返回（模拟慢请求）
+	vols      map[string]float64 // 设了就按它返回 [from, to] 内各日的日线（成交量取这里的值），模拟上游当天成交量逐步补齐
 }
 
 func (f *fakeUSSource) Name() string      { return "fake-us" }
@@ -74,6 +75,16 @@ func (f *fakeUSSource) DailyBars(_ context.Context, _, symbol, from, to, adjust 
 	}
 	if f.failBars[symbol] {
 		return nil, context.DeadlineExceeded
+	}
+	if f.vols != nil {
+		var out []ds.MarketDailyBar
+		for d, v := range f.vols {
+			if d >= from && d <= to {
+				out = append(out, ds.MarketDailyBar{Date: d, Open: 10, High: 11, Low: 9, Close: 10.5, Volume: v})
+			}
+		}
+		slices.SortFunc(out, func(a, b ds.MarketDailyBar) int { return strings.Compare(a.Date, b.Date) })
+		return out, nil
 	}
 	return []ds.MarketDailyBar{{Date: "2026-12-16", Open: 10, High: 11, Low: 9, Close: 10.5, Volume: 100}, {Date: to, Open: 10.5, High: 12, Low: 10, Close: 11, Volume: 100}}, nil
 }
@@ -467,5 +478,52 @@ func TestUSEnsureBarsSurfacesFailure(t *testing.T) {
 	defer src.mu.Unlock()
 	if len(src.barReqs) != n {
 		t.Fatal("已是最新时不应再取")
+	}
+}
+
+// 当天日线的成交量收盘后约 30 分钟才补齐：美东 17:00 前的同步不取当天那根；定稿后取到的若仍被上游修正，
+// 下一个交易日的同步会重取最近 7 天并覆盖。
+func TestUSDailyVolumeSettles(t *testing.T) {
+	// 北京 12-18 05:45 = 美东 12-17 16:45：已收盘，但当天成交量可能还不全
+	now := time.Date(2026, 12, 18, 5, 45, 0, 0, ds.Shanghai)
+	u, src, st := newUSTest(t, now)
+	u.now = func() time.Time { return now }
+	ctx := t.Context()
+	if err := st.WatchStock(ctx, store.SecUS, "AAPL", now); err != nil {
+		t.Fatal(err)
+	}
+	src.vols = map[string]float64{"2026-12-15": 6.0e7, "2026-12-16": 5.9e7, "2026-12-17": 5.47e7}
+	bars := func() map[string]float64 {
+		rows, err := st.IntlBars(ctx, "US", "AAPL", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]float64{}
+		for _, b := range rows {
+			out[b.Date] = b.Volume
+		}
+		return out
+	}
+	u.RunOnce(ctx)
+	if v, ok := bars()["2026-12-17"]; ok {
+		t.Fatalf("美东 17:00 前不应写入当天日线（成交量未补齐）：%v", v)
+	}
+	if done, _ := st.Setting(ctx, settingUSBarsDone); done != "2026-12-16" {
+		t.Fatalf("17:00 前只同步到前一个交易日：%q", done)
+	}
+	// 美东 17:05 定稿后同步：取到当天这根
+	now = time.Date(2026, 12, 18, 6, 5, 0, 0, ds.Shanghai)
+	src.vols["2026-12-17"] = 6.1e7
+	u.RunOnce(ctx)
+	if v := bars()["2026-12-17"]; v != 6.1e7 {
+		t.Fatalf("定稿后应写入当天日线：%v", v)
+	}
+	// 上游之后又修正了当天的量：下一个交易日的同步重取最近几天并覆盖
+	src.vols["2026-12-17"] = 6.164e7
+	src.vols["2026-12-18"] = 5.0e7
+	now = time.Date(2026, 12, 19, 6, 5, 0, 0, ds.Shanghai)
+	u.RunOnce(ctx)
+	if got := bars(); got["2026-12-17"] != 6.164e7 || got["2026-12-18"] != 5.0e7 {
+		t.Fatalf("下一个交易日的同步应覆盖前几天：%v", got)
 	}
 }
