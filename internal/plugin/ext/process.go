@@ -31,8 +31,9 @@ import (
 	"market-thermometer/internal/plugin"
 )
 
-// ProtocolVersion 是当前协议版本，随 initialize 发给插件。
-const ProtocolVersion = 1
+// ProtocolVersion 是发给 v1 插件的协议版本（清单没写 protocolVersion 的插件照旧收到 protocol: 1）。
+// 清单写了 protocolVersion: 2 的插件收到 protocol: 2 与 hostVersion，见 negotiate。
+const ProtocolVersion = plugin.ProtocolV1
 
 const (
 	maxLine        = 32 << 20 // 单条消息上限 32MB
@@ -69,6 +70,12 @@ type Process struct {
 	infoMu sync.Mutex // 管理页查询不等待执行中的请求
 	info   Status
 	stderr []string
+
+	// 协议 v2：握手协商结果与标准错误码引起的冷却状态（见 protocol.go），由 guardMu 保护。
+	guardMu sync.Mutex
+	nego    negotiated
+	guard   guardState
+	health  healthState
 }
 
 // 每个 worker 独占一套 stdio；借出时只能处理一个请求。
@@ -150,6 +157,7 @@ func (p *Process) SetConfig(cfg map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.config = maps.Clone(cfg)
+	p.resetGuard() // 改了配置（如填了 Key）：清掉“未配置 / 未授权 / 冷却”状态，下次调用重新尝试
 	p.infoMu.Lock()
 	for _, worker := range p.workers {
 		worker.starts = nil // 主动重启不计入崩溃重启次数
@@ -160,18 +168,14 @@ func (p *Process) SetConfig(cfg map[string]string) {
 	}
 }
 
-// rpcError 是插件返回的业务错误。
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func (e *rpcError) Error() string {
-	return fmt.Sprintf("插件返回错误 %d：%s", e.Code, truncate(e.Message, 500))
-}
-
 // Call 调用插件方法，result 为 nil 时忽略返回值。业务错误（插件返回 error）不会导致重启。
+// 协商为 v2 的插件按标准错误码处理：冷却期内直接返回错误，上游不可用时退避重试（见 protocol.go）。
 func (p *Process) Call(ctx context.Context, method string, params, result any) error {
+	return p.callScoped(ctx, method, method, params, result)
+}
+
+// callOnce 借一个 worker 发一次请求，不做 v2 错误码处理。
+func (p *Process) callOnce(ctx context.Context, method string, params, result any) error {
 	worker, err := p.borrow(ctx)
 	if err != nil {
 		return err
@@ -382,8 +386,7 @@ func (p *processWorker) start(ctx context.Context) error {
 		_ = stderr.Close()
 	}
 	p.lines, p.done, p.exited = lines, done, exited
-	init := map[string]any{"protocol": ProtocolVersion, "config": orEmpty(p.config)}
-	if err := p.roundTrip(ctx, "initialize", init, nil); err != nil {
+	if err := p.initialize(ctx); err != nil {
 		p.stop()
 		return fmt.Errorf("插件 %s 初始化失败：%w", p.manifest.Name, err)
 	}
@@ -518,6 +521,10 @@ func (p *processWorker) roundTrip(ctx context.Context, method string, params, re
 			if resp.Error != nil {
 				return resp.Error
 			}
+			if raw, ok := result.(*json.RawMessage); ok {
+				*raw = append(json.RawMessage(nil), resp.Result...) // 原样交给调用方解析（v2 握手回包可能为空）
+				return nil
+			}
 			if result != nil {
 				if err := json.Unmarshal(resp.Result, result); err != nil {
 					return fmt.Errorf("%s 返回格式错误：%w", method, err)
@@ -598,6 +605,16 @@ type Status struct {
 	Stderr    []string `json:"stderr"`
 	Command   []string `json:"command"`
 	Dir       string   `json:"dir"`
+
+	// 协议 v2（插件从未启动过时 Protocol 为 0）。
+	Protocol       int          `json:"protocol,omitempty"`       // 协商后的协议版本
+	Capabilities   []string     `json:"capabilities,omitempty"`   // 协商后的能力
+	Markets        []string     `json:"markets,omitempty"`        // 协商后的市场
+	NotConfigured  string       `json:"notConfigured,omitempty"`  // 插件报告“未配置”时的说明（-32001）
+	Unauthorized   []string     `json:"unauthorized,omitempty"`   // 未获授权的能力或数据集（-32002，24 小时后再试）
+	CooldownUntil  string       `json:"cooldownUntil,omitempty"`  // 限流或上游不可用导致的冷却到期时间（RFC3339）
+	CooldownReason string       `json:"cooldownReason,omitempty"` // 冷却原因
+	Health         *HealthState `json:"health,omitempty"`         // 最近一次 health.check
 }
 
 func (p *Process) Status() Status {
@@ -622,6 +639,7 @@ func (p *Process) Status() Status {
 	st.Running = st.Workers > 0
 	st.Command, st.Dir = append([]string(nil), p.spec.Command...), p.spec.Dir
 	st.Stderr = append([]string{}, p.stderr...)
+	p.fillProtocolStatus(&st)
 	return st
 }
 

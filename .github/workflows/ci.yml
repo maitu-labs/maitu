@@ -93,12 +93,16 @@ jobs:
       - name: Verify python plugin tests ran
         shell: bash
         run: |
-          go test -count=1 -v -run '^(TestPythonStrategyExample|TestPythonExample|TestExternalBrokerPlugin|TestStockBatchRPCAndLegacyFallback)$' ./internal/plugin/ext | tee "$RUNNER_TEMP/py.log"
+          go test -count=1 -v -run '^(TestPythonStrategyExample|TestPythonExample|TestPythonBaostockExampleV1|TestExternalBrokerPlugin|TestStockBatchRPCAndLegacyFallback)$' ./internal/plugin/ext | tee "$RUNNER_TEMP/py.log"
           if grep -q -- '--- SKIP' "$RUNNER_TEMP/py.log"; then
             echo "::error::Python 插件测试被跳过"
             exit 1
           fi
-          test "$(grep -c -- '--- PASS' "$RUNNER_TEMP/py.log")" -eq 4
+          test "$(grep -c -- '--- PASS' "$RUNNER_TEMP/py.log")" -eq 5
+
+      # 示例插件自带的离线自测（注入假 baostock 模块，不联网）：协议 v1 示例不改代码照常工作。
+      - name: Example plugin selftest (baostock_source)
+        run: python examples/plugins/baostock_source/selftest.py
 
   # ─────────────────────────────────────────────────────────────────
   # 前端：typecheck → test → lint → build

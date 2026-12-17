@@ -208,3 +208,26 @@ func BuildMarket(name string, env Env) (MarketSource, error) {
 	}
 	return f(env)
 }
+
+// MaxSecurityPages 是 ListAllSecurities 最多翻的页数。
+const MaxSecurityPages = 50
+
+// ListAllSecurities 翻完 securities.list 的全部分页：最多 MaxSecurityPages 页，游标重复或为空即停止。
+func ListAllSecurities(ctx context.Context, src MarketSource, market string) ([]Security, error) {
+	var out []Security
+	seen := map[string]bool{}
+	cursor := ""
+	for range MaxSecurityPages {
+		items, next, err := src.ListSecurities(ctx, market, cursor)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, items...)
+		if next == "" || seen[next] {
+			return out, nil
+		}
+		seen[next] = true
+		cursor = next
+	}
+	return out, fmt.Errorf("%s 的证券清单超过 %d 页，已截断", market, MaxSecurityPages)
+}

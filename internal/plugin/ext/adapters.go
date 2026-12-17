@@ -18,15 +18,26 @@ import (
 	"market-thermometer/internal/plugin"
 )
 
-// 外部进程插件宿主桥接（协议 v2）：支持全部核心插件类型（指标源、个股日线源、场外基金源、加密行情源、预测市场源、消息推送、交易通道），
-// 并支持运行时动态热安装、热升级与卸载。
+// 外部进程插件宿主桥接：支持全部核心插件类型（指标源、个股日线源、场外基金源、加密行情源、预测市场源、新闻源、消息推送、
+// 交易通道、策略），以及协议 v2 的海外市场包（market_source）与专题数据集（dataset_source）；
+// 一个插件可通过清单 provides 以多种角色挂载（同一进程），并支持运行时动态热安装、热升级与卸载。
 
 const maxPoints = 500_000
 
 var (
-	mu    sync.Mutex
-	procs = map[string]*Process{}
+	mu     sync.Mutex
+	procs  = map[string]*Process{} // 主 ID（kind/name）→ 进程
+	owners = map[string]string{}   // 每个角色 ID（role/name）→ 主 ID，含主角色自己
+	// incompatible 记录因主程序版本或协议版本不兼容而没有挂载的已安装插件（ID → 白话原因），供数据健康页提示。
+	incompatible = map[string]Incompatible{}
 )
+
+// Incompatible 是一个因版本不兼容而没有挂载的插件。
+type Incompatible struct {
+	ID     string
+	Label  string
+	Reason string
+}
 
 // Install 安装（或热替换）一个独立进程插件并桥接到对应业务注册表。
 func Install(spec Spec) (*Process, error) {
@@ -46,15 +57,74 @@ func install(spec Spec, replace bool) (*Process, error) {
 	m := p.manifest
 	mu.Lock()
 	defer mu.Unlock()
+	if err := m.CheckHost(); err != nil {
+		incompatible[m.ID()] = Incompatible{ID: m.ID(), Label: m.Label, Reason: err.Error()}
+		return nil, err
+	}
+	delete(incompatible, m.ID())
 	if previous, dup := plugin.Get(m.Kind, m.Name); dup && (previous.Builtin || !replace) {
 		return nil, fmt.Errorf("插件 %s 与已有插件重名", m.ID())
 	}
+	roles := m.Roles()
+	// 先校验全部角色，再登记任何一个：避免挂了一半。
+	for _, role := range roles {
+		roleID := string(role) + "/" + m.Name
+		if role != m.Kind {
+			if previous, dup := plugin.Get(role, m.Name); dup && previous.Builtin {
+				return nil, fmt.Errorf("插件 %s 的角色 %s 与内置插件 %s 重名", m.ID(), role, roleID)
+			}
+		}
+		if owner, ok := owners[roleID]; ok && owner != m.ID() {
+			return nil, fmt.Errorf("插件 %s 的角色 %s 已由插件 %s 提供", m.ID(), roleID, owner)
+		}
+		if err := checkRole(role, m); err != nil {
+			return nil, err
+		}
+	}
+	if err := plugin.Upsert(m); err != nil {
+		return nil, err
+	}
+	old := procs[m.ID()]
+	if old != nil {
+		// 升级时去掉了的角色要注销。
+		for _, role := range old.manifest.Roles() {
+			if !slices.Contains(roles, role) {
+				unmountRole(role, old.manifest)
+				delete(owners, string(role)+"/"+m.Name)
+			}
+		}
+	}
+	for _, role := range roles {
+		mountRole(role, p)
+		owners[string(role)+"/"+m.Name] = m.ID()
+	}
+	if old != nil {
+		old.Close()
+	}
+	procs[m.ID()] = p
+	return p, nil
+}
 
-	switch m.Kind {
+// checkRole 校验插件能否以 role 角色挂载（不改任何注册表）。
+func checkRole(role plugin.Kind, m plugin.Manifest) error {
+	switch role {
 	case plugin.KindMetric:
 		if len(m.Metrics) == 0 {
-			return nil, fmt.Errorf("指标数据源插件 %s 未声明 metrics", m.Name)
+			return fmt.Errorf("指标数据源插件 %s 未声明 metrics", m.Name)
 		}
+	case plugin.KindStock, plugin.KindFund, plugin.KindCrypto, plugin.KindPrediction, plugin.KindNotifier,
+		plugin.KindBroker, plugin.KindStrategy, plugin.KindNews, plugin.KindMarket, plugin.KindDataset:
+	default:
+		return fmt.Errorf("暂不支持外部 %s 类型的插件（%s）", plugin.KindLabel[role], m.Name)
+	}
+	return nil
+}
+
+// mountRole 把插件以 role 角色登记到对应业务注册表（调用方已用 checkRole 校验过）。
+func mountRole(role plugin.Kind, p *Process) {
+	m := p.manifest
+	switch role {
+	case plugin.KindMetric:
 		for _, d := range m.Metrics {
 			if _, ok := ds.Lookup(ds.MetricID(d.ID)); !ok {
 				ds.Define(ds.Metric{
@@ -89,6 +159,21 @@ func install(spec Spec, replace bool) (*Process, error) {
 			return &predictionSource{p: p}, nil
 		})
 
+	case plugin.KindNews:
+		ds.UpsertNews(m.Name, func(env ds.Env) (ds.NewsSource, error) {
+			return &newsSource{p: p}, nil
+		})
+
+	case plugin.KindMarket:
+		ds.UpsertMarket(m.Name, func(env ds.Env) (ds.MarketSource, error) {
+			return &marketSource{p: p}, nil
+		})
+
+	case plugin.KindDataset:
+		ds.UpsertDataset(m.Name, func(env ds.Env) (ds.DatasetSource, error) {
+			return &datasetSource{p: p}, nil
+		})
+
 	case plugin.KindNotifier:
 		notify.Upsert(notify.Kind{
 			Name: m.Name, Label: m.Label, Fields: m.Config, External: true,
@@ -98,53 +183,84 @@ func install(spec Spec, replace bool) (*Process, error) {
 		})
 
 	case plugin.KindBroker, plugin.KindStrategy:
-		// 交易通道与策略由宿主按名称调用。
-	default:
-		return nil, fmt.Errorf("暂不支持外部 %s 类型的插件（%s）", plugin.KindLabel[m.Kind], m.Name)
+		// 交易通道与策略由宿主按名称调用（Get 会解析角色 ID）。
 	}
-
-	if err := plugin.Upsert(m); err != nil {
-		return nil, err
-	}
-
-	if old := procs[m.ID()]; old != nil {
-		old.Close()
-	}
-	procs[m.ID()] = p
-	return p, nil
 }
 
-// Uninstall 停止插件进程并从全部注册表中移除。
+func unmountRole(role plugin.Kind, m plugin.Manifest) {
+	switch role {
+	case plugin.KindMetric:
+		ds.Unregister(m.Name)
+	case plugin.KindStock:
+		ds.UnregisterStock(m.Name)
+	case plugin.KindFund:
+		ds.UnregisterFund(m.Name)
+	case plugin.KindCrypto:
+		ds.UnregisterKline(m.Name)
+	case plugin.KindPrediction:
+		ds.UnregisterPrediction(m.Name)
+	case plugin.KindNews:
+		ds.UnregisterNews(m.Name)
+	case plugin.KindMarket:
+		ds.UnregisterMarket(m.Name)
+	case plugin.KindDataset:
+		ds.UnregisterDataset(m.Name)
+	case plugin.KindNotifier:
+		notify.Unregister(m.Name)
+	}
+}
+
+// Uninstall 停止插件进程并从全部注册表（全部角色）中移除。
 func Uninstall(id string) {
 	mu.Lock()
 	defer mu.Unlock()
+	delete(incompatible, id)
 	p := procs[id]
 	delete(procs, id)
 	if p != nil {
 		m := p.manifest
 		p.Close()
-		switch m.Kind {
-		case plugin.KindMetric:
-			ds.Unregister(m.Name)
-		case plugin.KindStock:
-			ds.UnregisterStock(m.Name)
-		case plugin.KindFund:
-			ds.UnregisterFund(m.Name)
-		case plugin.KindCrypto:
-			ds.UnregisterKline(m.Name)
-		case plugin.KindPrediction:
-			ds.UnregisterPrediction(m.Name)
-		case plugin.KindNotifier:
-			notify.Unregister(m.Name)
+		for _, role := range m.Roles() {
+			unmountRole(role, m)
+			delete(owners, string(role)+"/"+m.Name)
 		}
 		plugin.Unregister(id)
 	}
 }
 
+// Get 按 ID 返回插件进程；ID 可以是主 ID，也可以是 provides 中其他角色的 ID（如 stock_source/ths-finance）。
 func Get(id string) *Process {
 	mu.Lock()
 	defer mu.Unlock()
-	return procs[id]
+	if p := procs[id]; p != nil {
+		return p
+	}
+	if owner, ok := owners[id]; ok {
+		return procs[owner]
+	}
+	return nil
+}
+
+// IncompatiblePlugins 返回因版本不兼容而没有挂载的已安装插件。
+func IncompatiblePlugins() []Incompatible {
+	mu.Lock()
+	defer mu.Unlock()
+	out := make([]Incompatible, 0, len(incompatible))
+	for _, v := range incompatible {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func snapshotProcs() []*Process {
+	mu.Lock()
+	defer mu.Unlock()
+	out := make([]*Process, 0, len(procs))
+	for _, p := range procs {
+		out = append(out, p)
+	}
+	return out
 }
 
 func CloseAll() {
