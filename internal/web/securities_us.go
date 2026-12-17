@@ -1,22 +1,26 @@
 package web
 
-// 证券类别 us（美股）的路由骨架（方案 M1 / 8.7）：GET /api/securities/us/{code}。
+// 证券类别 us（美股，方案 M1 / U2 / 8.7）：
 //
 //   - 美股自成一路：不走 A 股的 6 位代码校验（reFundCode 等保持不变），也不进 A 股的选股、广度、因子快照；
-//   - 美股数据由外部插件 us-market 提供（协议 v2 market_source）。页面接入（U2）之前，这里只返回白话状态
-//     （没装插件：“还没有安装美股插件”；已装：“看盘页还在接入中”）和市场规则（交易时段、今天是否开市），
-//     不返回任何价格字段，前端不会显示一屏 0；
-//   - 接入插件后（U2），同一路由返回名称、报价等，state 改为 ready。
+//   - 数据由外部插件（协议 v2 market_source，markets 含 US）提供，宿主只存 intl_* 与 market_calendar（job.USMarket）；
+//   - 没装插件时：GET /api/us/status 返回 installed=false，前端隐藏全部美股入口；直接打开美股地址只显示“还没有安装美股插件”，
+//     不返回任何价格字段，不出现一屏 0；
+//   - 日线日期一律是美东当地日期；分钟 K 与报价时间是 Unix 毫秒，前端按北京时间显示、悬停附美东时间。
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
 )
 
 // reUSCode 是美股统一代码：大写字母打头，最多 10 位字母数字，可带一个点号类股后缀（BRK.B）。与 store.IsIntlSymbol 同口径。
@@ -31,26 +35,12 @@ func normalizeUSCode(raw string) (string, bool) {
 
 // 美股数据的接入状态。
 const (
-	usStatePluginMissing   = "plugin_missing"   // 没有任何 market_source 声明提供 US
-	usStatePluginInstalled = "plugin_installed" // 已挂载提供 US 的 market_source，看盘接入在 U2
+	usStatePluginMissing = "plugin_missing" // 没有任何 market_source 声明提供 US
+	usStateReady         = "ready"          // 已挂载提供 US 的 market_source
 )
 
-// usMarketSource 返回已挂载、声明提供美股（markets 含 US）的 market_source 名称；没有时返回空串。
-// 只读清单与协商结果（ext 插件的 Markets() 不发起请求），不调用任何数据方法。
-func usMarketSource() string {
-	for _, name := range ds.RegisteredMarkets() {
-		src, err := ds.BuildMarket(name, ds.Env{})
-		if err != nil || src == nil {
-			continue
-		}
-		for _, mk := range src.Markets() {
-			if strings.EqualFold(mk, market.USMeta.ID) {
-				return name
-			}
-		}
-	}
-	return ""
-}
+// usDataLicenseDefault 是插件没给数据授权说明时的默认角标文字（方案 U2：正常显示“非交易所授权数据”）。
+const usDataLicenseDefault = "非交易所授权数据"
 
 type usSessionView struct {
 	Date       string `json:"date"` // 美东当地日期
@@ -59,26 +49,20 @@ type usSessionView struct {
 	Reason     string `json:"reason,omitempty"`
 	OpenAt     string `json:"openAt,omitempty"`  // 北京时间 "2006-01-02 15:04"
 	CloseAt    string `json:"closeAt,omitempty"` // 北京时间
+	Trading    bool   `json:"trading"`           // 现在是否在常规交易时段
 }
 
 // usMarketDay 返回美东当地日期 date 的开市情况：market_calendar 里有记录（插件同步或手动补的临时休市）以表为准，
 // 否则按 NYSE 规则生成（market.NYSEDay）。
 func (s *Server) usMarketDay(ctx context.Context, date string) market.Day {
-	if row, ok, err := s.store.MarketCalendarDay(ctx, market.USMeta.ID, date); err == nil && ok {
-		return row.MarketDay
-	}
-	day, err := market.NYSEDay(date)
-	if err != nil {
-		return market.Day{Date: date}
-	}
-	return day
+	return s.us.Day(ctx, date)
 }
 
 // usSessionToday 返回美东“今天”的开市情况与北京时间的开收盘时刻；dayOf 是日历（见 usMarketDay）。
 func usSessionToday(now time.Time, dayOf func(date string) market.Day) usSessionView {
 	m := &market.USMeta
 	day := dayOf(m.LocalDate(now))
-	out := usSessionView{Date: day.Date, Open: day.Open, EarlyClose: day.EarlyClose, Reason: day.Note}
+	out := usSessionView{Date: day.Date, Open: day.Open, EarlyClose: day.EarlyClose, Reason: day.Note, Trading: m.InRegularSession(now, day)}
 	if ivs := m.SessionsOn(day); len(ivs) > 0 {
 		out.OpenAt = ivs[0].Open.In(ds.Shanghai).Format("2006-01-02 15:04")
 		out.CloseAt = ivs[len(ivs)-1].Close.In(ds.Shanghai).Format("2006-01-02 15:04")
@@ -86,7 +70,93 @@ func usSessionToday(now time.Time, dayOf func(date string) market.Day) usSession
 	return out
 }
 
-// securityUS：GET /api/securities/us/{code}。
+func (s *Server) usToday(ctx context.Context) usSessionView {
+	return usSessionToday(s.now(), func(date string) market.Day { return s.usMarketDay(ctx, date) })
+}
+
+func usRules() map[string]any {
+	m := &market.USMeta
+	return map[string]any{
+		"name":        m.Name,
+		"currency":    m.Currency,
+		"symbol":      m.Symbol,
+		"tz":          m.TZ,
+		"session":     "美东 09:30–16:00（北京时间夏令时 21:30–次日 04:00，冬令时 22:30–次日 05:00）",
+		"lotSize":     m.LotSize,
+		"priceLimit":  m.HasPriceLimit(),
+		"sameDaySell": m.SameDaySell,
+		"notes":       m.Notes,
+	}
+}
+
+// usStatus：GET /api/us/status。前端据 installed 决定显示还是隐藏全部美股入口（导航、自选分组、命令面板、首页小卡、配色设置）。
+func (s *Server) usStatus(w http.ResponseWriter, r *http.Request) {
+	st := s.us.Status(r.Context())
+	out := map[string]any{"installed": st.Installed}
+	if st.Installed {
+		license := st.DataLicense
+		if license == "" {
+			license = usDataLicenseDefault
+		}
+		out["source"], out["dataLicense"], out["lastSync"] = st.Source, license, st.LastSync
+		if len(st.MetaDiffs) > 0 {
+			out["metaDiffs"] = st.MetaDiffs
+		}
+		if st.SyncError != "" {
+			out["syncError"] = st.SyncError
+		}
+		out["today"] = s.usToday(r.Context())
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// usSecurityInfo 是一只美股的名称与类型（来自 intl_security；清单还没同步时为空，前端显示“名称同步中”）。
+type usSecurityInfo struct {
+	Code     string `json:"code"`
+	Name     string `json:"name"`   // 中文名，没有时为英文名
+	NameEn   string `json:"nameEn"` // 英文名
+	Type     string `json:"type,omitempty"`
+	Exchange string `json:"exchange,omitempty"`
+}
+
+func usInfoFrom(sec store.IntlSecurity) usSecurityInfo {
+	name := sec.NameCN
+	if name == "" {
+		name = sec.NameEN
+	}
+	return usSecurityInfo{Code: sec.Symbol, Name: name, NameEn: sec.NameEN, Type: sec.Type, Exchange: sec.Exchange}
+}
+
+// usInfos 批量补名称；没有记录的代码只带代码。
+func (s *Server) usInfos(ctx context.Context, codes []string) map[string]usSecurityInfo {
+	out := make(map[string]usSecurityInfo, len(codes))
+	secs, _ := s.store.IntlSecuritiesBySymbols(ctx, job.USMarketID, codes)
+	for _, c := range codes {
+		if sec, ok := secs[c]; ok {
+			out[c] = usInfoFrom(sec)
+		} else {
+			out[c] = usSecurityInfo{Code: c}
+		}
+	}
+	return out
+}
+
+// usBadge 是报价旁的数据角标：插件标记延迟时显示“延迟”，其余显示数据授权说明（“非交易所授权数据”）。
+func usBadge(q *job.USQuote, license string) map[string]any {
+	if license == "" {
+		license = usDataLicenseDefault
+	}
+	if q != nil && q.Delayed {
+		text := "延迟"
+		if q.DelaySec >= 60 {
+			text = "延迟约 " + strconv.Itoa(q.DelaySec/60) + " 分钟"
+		}
+		return map[string]any{"kind": "delayed", "text": text, "title": "插件比对发现这个源落后，报价可能不是最新的"}
+	}
+	return map[string]any{"kind": "license", "text": license, "title": "免费公开源，非交易所授权；常规时段接近实时，插件持续比对各源"}
+}
+
+// securityUS：GET /api/securities/us/{code}。已装插件时返回名称、报价（取不到时写原因，不返回 0）、角标与今天的开市情况。
 func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 	code, ok := normalizeUSCode(r.PathValue("code"))
 	if !ok {
@@ -94,30 +164,68 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := &market.USMeta
-	state, title := usStatePluginMissing, "还没有安装美股插件"
-	message := "美股的报价、K 线和读盘由“美股行情”插件提供。到“系统 → 插件”页安装后，这里会显示 " + code + " 的名称、报价和走势。"
-	if src := usMarketSource(); src != "" {
-		state, title = usStatePluginInstalled, "美股插件已安装，看盘页还在接入中"
-		message = "已检测到提供美股数据的插件（" + src + "）。美股报价、K 线和读盘的页面接入完成后，这里会显示 " + code + " 的名称、报价和走势。"
+	ctx := r.Context()
+	out := map[string]any{
+		"kind":   m.Kind,
+		"code":   code,
+		"market": m.ID,
+		"rules":  usRules(),
+		"today":  s.usToday(ctx),
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"kind":      m.Kind,
-		"code":      code,
-		"market":    m.ID,
-		"state":     state,
-		"available": false,
-		"title":     title,
-		"message":   message,
-		"rules": map[string]any{
-			"name":        m.Name,
-			"currency":    m.Currency,
-			"tz":          m.TZ,
-			"session":     "美东 09:30–16:00（北京时间夏令时 21:30–次日 04:00，冬令时 22:30–次日 05:00）",
-			"lotSize":     m.LotSize,
-			"priceLimit":  m.HasPriceLimit(),
-			"sameDaySell": m.SameDaySell,
-			"notes":       m.Notes,
-		},
-		"today": usSessionToday(s.now(), func(date string) market.Day { return s.usMarketDay(r.Context(), date) }),
-	})
+	st := s.us.Status(ctx)
+	if !st.Installed {
+		out["state"], out["available"] = usStatePluginMissing, false
+		out["title"] = "还没有安装美股插件"
+		out["message"] = "美股的报价、K 线和读盘由“美股行情”插件提供。到“系统 → 插件”页安装后，这里会显示 " + code + " 的名称、报价和走势。"
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	out["state"], out["source"] = usStateReady, st.Source
+	info := s.usInfos(ctx, []string{code})[code]
+	out["security"] = info
+	watched, _ := s.store.IntlWatched(ctx, store.SecUS)
+	out["watched"] = false
+	for _, w := range watched {
+		if w.Code == code {
+			out["watched"] = true
+		}
+	}
+	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	quotes, hint, err := s.us.Quotes(qctx, []string{code})
+	cancel()
+	var q *job.USQuote
+	if v, ok := quotes[code]; ok {
+		q = &v
+		out["quote"] = v
+		out["available"] = true
+	} else {
+		out["available"] = false
+		out["quoteError"] = usErrText(err, "插件没有返回 "+code+" 的报价（代码可能不存在或已退市）")
+	}
+	if hint > 0 {
+		out["pollHintSec"] = hint
+	}
+	out["badge"] = usBadge(q, st.DataLicense)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// usErrText 把插件错误换成白话；err 为空时用 fallback。
+func usErrText(err error, fallback string) string {
+	switch {
+	case err == nil:
+		return fallback
+	case errors.Is(err, job.ErrUSNotInstalled):
+		return "还没有安装美股插件"
+	case errors.Is(err, ds.ErrNotSupported):
+		return "美股插件不提供这项数据"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "美股插件响应超时，稍后重试"
+	}
+	return "美股插件暂时取不到：" + err.Error()
+}
+
+// usInstalled 判断是否装了提供美股数据的插件（只读挂载清单）。
+func (s *Server) usInstalled() bool {
+	_, _, ok := s.us.Source()
+	return ok
 }

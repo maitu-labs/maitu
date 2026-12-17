@@ -292,3 +292,10 @@ func TestUSQuoteTopicPolling(t *testing.T) {
 		t.Fatal("应调用插件 quotes.snapshot")
 	}
 }
+
+func TestMergeActionsSameDay(t *testing.T) {
+	got := mergeActions([]ds.CorporateAction{{ExDate: "2024-06-10", Split: 10}, {ExDate: "2024-06-10", CashDiv: 0.01}, {ExDate: "2024-03-05", CashDiv: 0.04}})
+	if len(got) != 2 || got[0].SplitRatio != 10 || got[0].CashDiv != 0.01 || got[1].ExDate != "2024-03-05" || got[1].SplitRatio != 0 {
+		t.Fatalf("同一天的拆股与分红应合成一行：%+v", got)
+	}
+}

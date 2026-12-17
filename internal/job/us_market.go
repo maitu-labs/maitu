@@ -468,11 +468,7 @@ func (u *USMarket) fetchBars(ctx context.Context, src ds.MarketSource, name, sym
 	}
 	actions, err := src.Actions(cctx, USMarketID, sym, from)
 	if err == nil {
-		acts := make([]store.IntlAction, 0, len(actions))
-		for _, a := range actions {
-			acts = append(acts, store.IntlAction{ExDate: a.ExDate, SplitRatio: a.Split, CashDiv: a.CashDiv})
-		}
-		_, _ = u.st.UpsertIntlActions(ctx, USMarketID, sym, "plugin:"+name, acts)
+		_, _ = u.st.UpsertIntlActions(ctx, USMarketID, sym, "plugin:"+name, mergeActions(actions))
 	}
 	return nil
 }
@@ -532,4 +528,29 @@ func (u *USMarket) LastSession(ctx context.Context, now time.Time) (date string,
 		d = d.AddDate(0, 0, -1)
 	}
 	return "", time.Time{}, false
+}
+
+// mergeActions 把同一除权日的拆股与分红合成一行（插件按两条返回，intl_action 以除权日为主键）。
+func mergeActions(actions []ds.CorporateAction) []store.IntlAction {
+	byDate := map[string]*store.IntlAction{}
+	var order []string
+	for _, a := range actions {
+		row := byDate[a.ExDate]
+		if row == nil {
+			row = &store.IntlAction{ExDate: a.ExDate}
+			byDate[a.ExDate] = row
+			order = append(order, a.ExDate)
+		}
+		if a.Split > 0 {
+			row.SplitRatio = a.Split
+		}
+		if a.CashDiv > 0 {
+			row.CashDiv += a.CashDiv
+		}
+	}
+	out := make([]store.IntlAction, 0, len(order))
+	for _, d := range order {
+		out = append(out, *byDate[d])
+	}
+	return out
 }
