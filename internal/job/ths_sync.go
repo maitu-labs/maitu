@@ -138,6 +138,9 @@ func NewDatasetSync(st *store.Store) *DatasetSync {
 	return d
 }
 
+// SetClock 替换时钟（测试用）。
+func (d *DatasetSync) SetClock(now func() time.Time) { d.now = now }
+
 // SetOnSync 设置一轮同步写入新数据后的回调。
 func (d *DatasetSync) SetOnSync(fn func()) {
 	d.mu.Lock()

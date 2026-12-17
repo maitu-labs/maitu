@@ -283,6 +283,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerCryptoRoutes(api)
 	s.registerNewsRoutes(api)
 	s.registerTDXRoutes(api)
+	s.registerDatasetRoutes(api) // T2 专题数据集（涨停池、异动原因）
 	s.registerAdminRoutes(api)
 	s.registerMCPRoutes(api)
 	api.HandleFunc("GET /api/auth/me", s.auth(func(w http.ResponseWriter, r *http.Request) {

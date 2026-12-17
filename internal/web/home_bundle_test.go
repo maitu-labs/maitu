@@ -64,8 +64,11 @@ func TestHomeBundle(t *testing.T) {
 	// 第三行：涨跌榜、异动、值得关注、重要资讯（测试里通达信不可用时这两项写原因或报错，值得关注照常返回）。
 	lower := getJSON(t, h, cookies, "/api/home/bundle?part=lower").(map[string]any)
 	litems, _ := lower["items"].(map[string]any)
-	if len(litems) != 4 {
-		t.Fatalf("第三行四项：%v", litems)
+	if len(litems) != 5 {
+		t.Fatalf("第三行五项（含 T2 今天哪些股票有情况）：%v", litems)
+	}
+	if sit, _ := litems["situations"].(map[string]any)["data"].(map[string]any); sit["available"] != false {
+		t.Fatalf("没装专题数据插件时不可用：%v", sit)
 	}
 	for name, path := range map[string]string{"rank": "/api/tdx/top-board?type=rise&limit=8", "unusual": "/api/tdx/unusual?limit=8&mine=1", "watchworthy": "/api/home/watchworthy",
 		"news": "/api/news?category=all&collapse=cluster&limit=5&minImportance=2"} {

@@ -63,6 +63,7 @@ func (s *Server) homeBundleLowerSources() []homeBundleSource {
 		{"unusual", "/api/tdx/unusual?limit=8&mine=1", s.tdxUnusual},
 		{"watchworthy", "/api/home/watchworthy", s.homeWatchworthy},
 		{"news", "/api/news?category=all&collapse=cluster&limit=5&minImportance=2", s.news},
+		{"situations", "/api/home/situations", s.homeSituations}, // T2：装了专题数据插件时替换盘中异动卡
 	}
 }
 
