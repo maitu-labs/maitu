@@ -1,0 +1,78 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+)
+
+func TestSecurityUSPluginMissing(t *testing.T) {
+	h := newTestServer(t)
+	cookies := testAdminCookies(t, h)
+	if w := do(h, http.MethodGet, "/api/securities/us/AAPL", "", nil, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("未登录应 401：%d", w.Code)
+	}
+	w := do(h, http.MethodGet, "/api/securities/us/AAPL", "", cookies, "")
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("us AAPL: %d %s (%v)", w.Code, w.Body, err)
+	}
+	if body["kind"] != "us" || body["code"] != "AAPL" || body["state"] != "plugin_missing" || body["available"] != false || body["title"] != "还没有安装美股插件" {
+		t.Fatalf("状态不符：%v", body)
+	}
+	// 插件未接入时不返回任何价格字段（前端不会显示一屏 0）
+	for _, k := range []string{"price", "close", "quote", "bars", "change"} {
+		if _, ok := body[k]; ok {
+			t.Fatalf("未安装插件时不应返回 %s：%v", k, body)
+		}
+	}
+	rules, _ := body["rules"].(map[string]any)
+	if rules["lotSize"] != float64(1) || rules["priceLimit"] != false || rules["currency"] != "USD" {
+		t.Fatalf("美股规则不符：%v", rules)
+	}
+
+	// 小写与 - 分隔的类股写法统一成 BRK.B
+	for _, raw := range []string{"brk.b", "BRK-B"} {
+		w := do(h, http.MethodGet, "/api/securities/us/"+raw, "", cookies, "")
+		if err := json.Unmarshal(w.Body.Bytes(), &body); w.Code != http.StatusOK || err != nil || body["code"] != "BRK.B" {
+			t.Fatalf("%s：%d %s", raw, w.Code, w.Body)
+		}
+	}
+	// A 股 6 位代码不是美股代码；A 股路由不受影响（us 走子路由仍按原逻辑拒绝）
+	for _, path := range []string{"/api/securities/us/600519", "/api/securities/us/A_B", "/api/securities/us/TOOLONGSYMBOL1"} {
+		if w := do(h, http.MethodGet, path, "", cookies, ""); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s 应 400：%d %s", path, w.Code, w.Body)
+		}
+	}
+	if w := do(h, http.MethodGet, "/api/securities/us/AAPL/readbar", "", cookies, ""); w.Code != http.StatusBadRequest {
+		t.Fatalf("A 股读盘路由对 us 类别仍应拒绝：%d %s", w.Code, w.Body)
+	}
+}
+
+func TestUSSessionToday(t *testing.T) {
+	bj := ds.Shanghai
+	cases := []struct {
+		now             time.Time
+		date            string
+		open, early     bool
+		openAt, closeAt string
+	}{
+		// 冬令时：北京 22:30 开盘、次日 05:00 收盘；北京 12 月 18 日 04:00 仍是美东 12 月 17 日
+		{time.Date(2026, 12, 18, 4, 0, 0, 0, bj), "2026-12-17", true, false, "2026-12-17 22:30", "2026-12-18 05:00"},
+		// 夏令时：北京 21:30 开盘、次日 04:00 收盘
+		{time.Date(2026, 6, 17, 22, 0, 0, 0, bj), "2026-06-17", true, false, "2026-06-17 21:30", "2026-06-18 04:00"},
+		// 感恩节次日 13:00 提前收盘 = 北京次日 02:00
+		{time.Date(2026, 11, 27, 23, 0, 0, 0, bj), "2026-11-27", true, true, "2026-11-27 22:30", "2026-11-28 02:00"},
+		// 感恩节休市
+		{time.Date(2026, 11, 26, 23, 0, 0, 0, bj), "2026-11-26", false, false, "", ""},
+	}
+	for _, c := range cases {
+		got := usSessionToday(c.now)
+		if got.Date != c.date || got.Open != c.open || got.EarlyClose != c.early || got.OpenAt != c.openAt || got.CloseAt != c.closeAt {
+			t.Fatalf("%s：%+v", c.now, got)
+		}
+	}
+}

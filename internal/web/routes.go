@@ -117,6 +117,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/jobs/ext-backfill", s.auth(s.startExtBackfill))
 	api.HandleFunc("POST /api/jobs/ohlc-backfill", s.auth(s.startOHLCBackfill))
 	api.HandleFunc("GET /api/securities/search", s.auth(s.searchSecurities))
+	api.HandleFunc("GET /api/securities/us/{code}", s.auth(s.securityUS)) // 方案 M1：美股类别骨架（插件未接入时返回白话状态）
 	api.HandleFunc("GET /api/securities/{kind}/{code}/series", s.auth(s.securitySeries))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/quote", s.auth(s.securityQuote))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/intraday", s.auth(s.securityIntraday))
