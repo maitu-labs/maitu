@@ -226,6 +226,8 @@ func usErrText(err error, fallback string) string {
 	switch {
 	case err == nil:
 		return fallback
+	case errors.Is(err, job.ErrUSEnsuring):
+		return err.Error()
 	case errors.Is(err, job.ErrUSNotInstalled):
 		return "还没有安装美股插件"
 	case errors.Is(err, ds.ErrNotSupported):
