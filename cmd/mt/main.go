@@ -26,6 +26,7 @@ import (
 
 	_ "market-thermometer/internal/datasource/binance" // X2：注册内置币安源（现货镜像降级 + 永续），与 okx 一样优先于同名外部插件
 	_ "market-thermometer/internal/derived/ma200"
+	"market-thermometer/internal/plugin"
 	_ "market-thermometer/internal/strategy/thermometer"
 )
 
@@ -37,6 +38,7 @@ var (
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
+	plugin.SetHostVersion(version) // 插件协议 v2：握手下发 hostVersion，并按 minHostVersion 校验
 	if len(os.Args) < 2 {
 		usage()
 	}
