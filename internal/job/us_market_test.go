@@ -390,3 +390,38 @@ func TestUSFetchBarsNeedsActions(t *testing.T) {
 		t.Fatalf("重试后应写入：%q", last)
 	}
 }
+
+// 按需补日线失败：等待期间返回上一次的失败原因（页面不显示空图），1 分钟后可以再试；成功后 10 分钟内不再取。
+func TestUSEnsureBarsSurfacesFailure(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, ds.Shanghai)
+	u, src, st := newUSTest(t, now)
+	u.now = func() time.Time { return now }
+	ctx := t.Context()
+	src.failBars["NVDA"] = true
+	if err := u.EnsureBars(ctx, "NVDA"); err == nil {
+		t.Fatal("第一次取失败应报错")
+	}
+	src.failBars = map[string]bool{}
+	if err := u.EnsureBars(ctx, "NVDA"); err == nil {
+		t.Fatal("等待期间应返回上一次的失败原因，而不是 nil")
+	}
+	now = now.Add(61 * time.Second)
+	if err := u.EnsureBars(ctx, "NVDA"); err != nil {
+		t.Fatalf("1 分钟后应重试成功：%v", err)
+	}
+	if last, _ := st.IntlLastBarDate(ctx, "US", "NVDA"); last != "2026-12-17" {
+		t.Fatalf("重试后应写入：%q", last)
+	}
+	src.mu.Lock()
+	n := len(src.barReqs)
+	src.mu.Unlock()
+	now = now.Add(5 * time.Minute)
+	if err := u.EnsureBars(ctx, "NVDA"); err != nil {
+		t.Fatal(err)
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if len(src.barReqs) != n {
+		t.Fatal("已是最新时不应再取")
+	}
+}
