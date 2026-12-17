@@ -135,7 +135,13 @@ func TestDatasetSyncRoundStoresAndGates(t *testing.T) {
 			t.Fatalf("同步前一律隐藏：%s", id)
 		}
 	}
+	if !h.d.Pending(DatasetLimitUp) {
+		t.Fatal("有插件、还没同步过时 pending")
+	}
 	h.d.Round(ctx)
+	if h.d.Pending(DatasetLimitUp) {
+		t.Fatal("同步过就不再 pending")
+	}
 	if h.syncs != 1 {
 		t.Fatalf("写入新数据后回调一次：%d", h.syncs)
 	}

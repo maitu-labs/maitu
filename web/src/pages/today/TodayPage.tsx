@@ -215,6 +215,9 @@ export default function TodayPage() {
 
   // T2：装了专题数据插件且同步成功时，“今天哪些股票有情况”替换“盘中异动”；否则照旧（不出现提供方名称、空表或 0）。
   const dropSituations = useCallback(() => setLower((l) => (l ? { ...l, situations: undefined } : l)), [])
+  // 插件刚装好或服务刚启动、还没同步过（pending）时每 30 秒再取一次，同步好了就换成新卡片；没装插件时不轮询。
+  useVisibilityPoll(() => api.homeSituations().then((d) => setLower((l) => (l ? { ...l, situations: d } : l)), () => {}),
+    lower?.situations?.pending && !situationsReady(lower.situations) ? 30_000 : null)
   const phase = todayPhase(status, !!health?.initializing)
   const today = status?.date ?? ''
   const suggested = overview?.position ? overview.position.weight : null

@@ -64,12 +64,13 @@ type situationsSummary struct {
 
 type situationsResponse struct {
 	Available   bool              `json:"available"`
+	Pending     bool              `json:"pending,omitempty"` // 有插件但还没同步过：前端稍后再取一次（不显示任何东西）
 	Day         string            `json:"day,omitempty"`
 	Today       bool              `json:"today,omitempty"`
 	AsOf        string            `json:"asOf,omitempty"` // 数据时间（北京时间 MM-DD HH:MM）
 	Summary     situationsSummary `json:"summary"`
-	MineCount   int               `json:"mineCount"`
-	Total       int               `json:"total"`
+	MineCount   int               `json:"mineCount,omitempty"`
+	Total       int               `json:"total,omitempty"`
 	Items       []situationItem   `json:"items"`
 	Attribution string            `json:"attribution,omitempty"`
 }
@@ -116,6 +117,7 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 	off := &situationsResponse{Items: []situationItem{}}
 	up, ok := s.datasets.DatasetAvailable(job.DatasetLimitUp)
 	if !ok {
+		off.Pending = s.datasets.Pending(job.DatasetLimitUp)
 		return off, nil
 	}
 	day := up.Date

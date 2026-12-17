@@ -1415,6 +1415,8 @@ export type SituationItem = {
 }
 export type Situations = {
   available: boolean
+  /** 有专题数据插件、但还没同步过：稍后再取一次（这时什么都不显示）。 */
+  pending?: boolean
   day?: string
   today?: boolean
   asOf?: string

@@ -370,7 +370,8 @@ func (d *DatasetSync) Round(ctx context.Context) {
 	run := func(id string, fetch func(src ds.DatasetSource, provider string) (int, int64, error)) bool {
 		src, provider := d.providerFor(ctx, id)
 		if src == nil {
-			d.forget(id)
+			// 没有提供方声明这个数据集（或提供方未配置、列不出数据集）：记为不支持，页面不显示、也不再等。
+			d.setStatus(DatasetStatus{ID: id, Status: DatasetUnsupported, SyncedAt: now})
 			return true
 		}
 		// 不预先拦“未配置”：插件侧会直接在本地返回 -32001（不请求上游），填好 Key 后下一轮就能取到。
@@ -488,6 +489,17 @@ func (d *DatasetSync) DatasetAvailable(id string) (DatasetStatus, bool) {
 		return DatasetStatus{}, false
 	}
 	return st, true
+}
+
+// Pending 表示有专题数据插件挂载、但这个数据集还没同步过（刚启动或懒启动刚被唤醒），页面可以稍后再取。
+func (d *DatasetSync) Pending(id string) bool {
+	if d == nil || len(d.sources()) == 0 {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, ok := d.status[id]
+	return !ok
 }
 
 // Snapshot 返回整体状态（数据健康页用）。
