@@ -500,6 +500,8 @@ export type PluginInfo = {
   process?: { running: boolean; disabled: boolean; pid?: number; starts: number; lastError?: string; stderr: string[]; command: string[]; dir: string }
   signature?: PluginSignature
   previousVersion?: string
+  /** 上一个版本比当前版本新（刚回滚过）：卡片只给“升级”，没有可升级版本时写“切回”。 */
+  previousNewer?: boolean
   versions?: PluginVersionOption[]
   incompatible?: string
   lastError?: string

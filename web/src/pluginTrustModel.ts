@@ -48,3 +48,25 @@ export function sourceTrustText(s: { builtin: boolean; signed?: boolean; pubkey?
   }
   return { text: '未签名：安装其中的插件需要再次确认', cls: 'tag-warn' }
 }
+
+export type VersionActions = {
+  /** 回滚按钮：目标版本与动词（上一个版本更旧时“回滚”，更新时“切回”）；不该出现时为 null。 */
+  rollback: { version: string; verb: '回滚' | '切回' } | null
+  /** 升级按钮的目标版本；没有可升级版本时为 null。 */
+  upgrade: string | null
+}
+
+/**
+ * 已装插件卡片上的版本操作：同一个目标版本只给一个按钮。
+ * 刚回滚过时上一个版本比当前新：有可升级版本就只给“升级”（不再同时出现“回滚到更新的版本”）；
+ * 插件源里没有可升级版本（例如已下架、插件源连不上）时，才给“切回”，它是回到原版本的唯一入口。
+ */
+export function versionActions(p: { uninstallable?: boolean; previousVersion?: string; previousNewer?: boolean; updateAvailable?: boolean; latestVersion?: string }): VersionActions {
+  const upgrade = p.updateAvailable && p.latestVersion ? p.latestVersion : null
+  let rollback: VersionActions['rollback'] = null
+  if (p.uninstallable && p.previousVersion) {
+    if (!p.previousNewer) rollback = { version: p.previousVersion, verb: '回滚' }
+    else if (!upgrade) rollback = { version: p.previousVersion, verb: '切回' }
+  }
+  return { rollback, upgrade }
+}

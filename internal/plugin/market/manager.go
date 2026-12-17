@@ -116,11 +116,13 @@ type MarketItem struct {
 	Values          map[string]string  `json:"values,omitempty"`
 	Process         *ext.Status        `json:"process,omitempty"`
 	// P3：来源签名状态（official / pinned / unsigned / local）、可回滚的上一个版本、可安装版本列表与最近一次安装失败原因。
-	Signature       string          `json:"signature,omitempty"`
-	PreviousVersion string          `json:"previousVersion,omitempty"`
-	Versions        []VersionOption `json:"versions,omitempty"`
-	Incompatible    string          `json:"incompatible,omitempty"` // 没有任何可安装版本时的原因
-	LastError       string          `json:"lastError,omitempty"`
+	Signature       string `json:"signature,omitempty"`
+	PreviousVersion string `json:"previousVersion,omitempty"`
+	// PreviousNewer：上一个版本比当前版本新（刚回滚过）。这时插件页优先给“升级”，没有可升级版本时才写“切回”。
+	PreviousNewer bool            `json:"previousNewer,omitempty"`
+	Versions      []VersionOption `json:"versions,omitempty"`
+	Incompatible  string          `json:"incompatible,omitempty"` // 没有任何可安装版本时的原因
+	LastError     string          `json:"lastError,omitempty"`
 	// Setup：插件还不能工作、要先填设置时的白话说明（必填项为空，或插件报告未配置）；为空表示不需要。
 	Setup string `json:"setup,omitempty"`
 }
@@ -1115,6 +1117,7 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 				item.Signature = m.signatureState(s)
 			}
 			item.PreviousVersion = rec.PreviousVersion
+			item.PreviousNewer = previousNewer(rec.PreviousVersion, mf.Version)
 			item.LastError = m.getLastErr(id)
 		}
 		if inReg {
@@ -1181,6 +1184,7 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 			Runtime: orStr(rec.Runtime, "binary"), SourceID: rec.SourceID, SourceName: srcByID[rec.SourceID].Name,
 			Installed: true, Version: rec.Version, State: "未挂载", Uninstallable: true, Values: map[string]string{},
 			Signature: SigLocal, PreviousVersion: rec.PreviousVersion, LastError: m.getLastErr(id),
+			PreviousNewer: previousNewer(rec.PreviousVersion, rec.Version),
 		}
 		if s, ok := srcByID[rec.SourceID]; ok {
 			item.Signature = m.signatureState(s)

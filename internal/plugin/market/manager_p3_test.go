@@ -493,7 +493,7 @@ func TestVersionedInstallUpgradeRollback(t *testing.T) {
 	if p := ext.Get(id); p == nil || !samePath(p.Status().Dir, filepath.Join(root, "1.1.0")) {
 		t.Fatal("not switched to 1.1.0")
 	}
-	if item := findItem(t, mgr, id); item.UpdateAvailable || item.PreviousVersion != "1.0.0" || item.LastError != "" {
+	if item := findItem(t, mgr, id); item.UpdateAvailable || item.PreviousVersion != "1.0.0" || item.PreviousNewer || item.LastError != "" {
 		t.Fatalf("catalog after upgrade: %+v", item)
 	}
 
@@ -513,6 +513,10 @@ func TestVersionedInstallUpgradeRollback(t *testing.T) {
 	}
 	if p := ext.Get(id); p == nil || !samePath(p.Status().Dir, filepath.Join(root, "1.0.0")) {
 		t.Fatal("rollback did not switch the process")
+	}
+	// Z2：回滚后上一个版本比当前新，插件页据此只给“升级”，不再同时给“回滚到更新的版本”。
+	if item := findItem(t, mgr, id); !item.UpdateAvailable || item.LatestVersion != "1.1.0" || item.PreviousVersion != "1.1.0" || !item.PreviousNewer {
+		t.Fatalf("catalog after rollback: %+v", item)
 	}
 	if res, err = mgr.Rollback(ctx, id); err != nil || res.Record.Version != "1.1.0" {
 		t.Fatalf("roll forward: %+v %v", res, err)

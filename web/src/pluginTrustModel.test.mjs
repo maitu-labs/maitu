@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaultVersion, needsUnsignedConfirm, signatureBadge, sourceTrustText, versionLabel } from './pluginTrustModel.ts'
+import { defaultVersion, needsUnsignedConfirm, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel.ts'
 
 test('signature badges: official / pinned are ok, unsigned warns, unknown shows nothing', () => {
   assert.equal(signatureBadge('official')?.text, '官方签名')
@@ -42,4 +42,33 @@ test('source trust text: official waits for the first sync, pinned shows the key
   assert.match(sourceTrustText({ builtin: true, updatedAt: '2026-12-17T08:00:00Z', keyId: 'FE15898B30F1F254', serial: 3 }).text, /FE15898B30F1F254.*#3/)
   assert.equal(sourceTrustText({ builtin: false, pubkey: 'RW...', keyId: 'AB', signed: true }).cls, 'tag-ok')
   assert.equal(sourceTrustText({ builtin: false }).cls, 'tag-warn')
+})
+
+test('version actions: one button per target version; after a rollback only offer the upgrade', () => {
+  // 升级过：上一个版本更旧，可以回滚；没有更新的版本。
+  assert.deepEqual(versionActions({ uninstallable: true, previousVersion: '0.1.0', updateAvailable: false, latestVersion: '0.1.1' }), {
+    rollback: { version: '0.1.0', verb: '回滚' },
+    upgrade: null,
+  })
+  // 刚回滚过：上一个版本就是最新版，只留“升级”。
+  assert.deepEqual(versionActions({ uninstallable: true, previousVersion: '0.1.1', previousNewer: true, updateAvailable: true, latestVersion: '0.1.1' }), {
+    rollback: null,
+    upgrade: '0.1.1',
+  })
+  // 回滚后又出了更新的版本：升级到最新版，不给“切回”中间版本。
+  assert.deepEqual(versionActions({ uninstallable: true, previousVersion: '0.1.1', previousNewer: true, updateAvailable: true, latestVersion: '0.1.2' }).rollback, null)
+  // 回滚后插件源里没有可升级版本：“切回”是回到原版本的唯一入口。
+  assert.deepEqual(versionActions({ uninstallable: true, previousVersion: '0.1.1', previousNewer: true }), {
+    rollback: { version: '0.1.1', verb: '切回' },
+    upgrade: null,
+  })
+  // 上一个版本更旧、同时有更新的版本：两个按钮去不同版本，都留着。
+  assert.deepEqual(versionActions({ uninstallable: true, previousVersion: '0.1.0', updateAvailable: true, latestVersion: '0.1.2' }), {
+    rollback: { version: '0.1.0', verb: '回滚' },
+    upgrade: '0.1.2',
+  })
+  // 不能卸载的（本机目录登记的）插件、没有上一个版本：不给回滚。
+  assert.equal(versionActions({ uninstallable: false, previousVersion: '0.1.0' }).rollback, null)
+  assert.equal(versionActions({ uninstallable: true }).rollback, null)
+  assert.equal(versionActions({ updateAvailable: true }).upgrade, null)
 })
