@@ -4,7 +4,7 @@
 
 ## 用途
 
-可选、零核心侵入的示例：演示外部 Python 插件如何遵循 `docs/plugin-protocol.md`（Protocol v2，按行 JSON-RPC 2.0）
+可选、零核心侵入的示例：演示外部 Python 插件如何遵循 `docs/plugin-protocol.md`（协议 v1，按行 JSON-RPC 2.0）
 按需接入 [baostock](http://baostock.com)，为需要**全 A 历史点时**数据的用户提供：
 
 | 能力 | 方法 | 说明 |

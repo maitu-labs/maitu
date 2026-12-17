@@ -27,6 +27,7 @@ func TestHelperProcess(t *testing.T) {
 	in := bufio.NewScanner(os.Stdin)
 	cfg := map[string]string{}
 	perfCalls := 0
+	var initParams json.RawMessage
 	for in.Scan() {
 		var req struct {
 			ID     int64           `json:"id"`
@@ -51,6 +52,7 @@ func TestHelperProcess(t *testing.T) {
 			}
 			_ = json.Unmarshal(req.Params, &p)
 			cfg = p.Config
+			initParams = req.Params
 			fmt.Fprintln(os.Stderr, "initialized with mode="+cfg["mode"])
 			reply(map[string]any{}, "")
 		case "radar.perf":
@@ -88,6 +90,8 @@ func TestHelperProcess(t *testing.T) {
 				continue
 			}
 			reply(map[string]any{"pid": gc.Process.Pid}, "")
+		case "init.echo": // 回显宿主发来的 initialize 参数，用于检查 v1 握手逐字节不变
+			reply(initParams, "")
 		case "env.test":
 			_, inherited := os.LookupEnv("PLUGIN_TEST_UNLISTED")
 			reply(map[string]any{"inherited": inherited}, "")

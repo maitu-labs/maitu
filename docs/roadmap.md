@@ -28,7 +28,7 @@
 | 派生指标 / 因子 | 输入本地数据，输出时间序列 | 市场广度 `breadth_ma200`（`internal/derived`） |
 | 策略 / 信号 | 输入指标，输出信号与目标仓位 | 市场温度计 `thermometer`（`internal/strategy`） |
 | 通知 | `Send(message)` | 钉钉、飞书、企业微信、Telegram；外部插件可扩展 |
-| 交易通道 | 下单、撤单、查持仓与资金、成交回报 | 只设计接口（`docs/plugin-protocol.md` §5），未实现 |
+| 交易通道 | 下单、撤单、查持仓与资金、成交回报 | 只设计接口（`docs/plugin-protocol.md` §8.2），未实现 |
 | 页面扩展 | 声明菜单项与前端组件 | 无 |
 
 ### 1.3 插件形态（分阶段）
