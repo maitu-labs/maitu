@@ -276,6 +276,23 @@ func setupHint(kind plugin.Kind, fields []plugin.Field, cfg map[string]string, s
 	return ""
 }
 
+// ProcessState 是插件卡片上的运行状态。插件按需懒启动：重启或改配置之后还没跑过、
+// 也没有通过安装时的健康检查（checked）时，写“未检查”，不能说“已就绪”。
+func ProcessState(st ext.Status, checked bool) string {
+	switch {
+	case st.Disabled:
+		return "已停用"
+	case st.LastError != "":
+		return "运行异常"
+	case st.Running:
+		return "运行中"
+	case st.Protocol == 0 && st.Health == nil && !checked:
+		return "未检查"
+	default:
+		return "已就绪"
+	}
+}
+
 func truncateRunes(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n]) + "…"

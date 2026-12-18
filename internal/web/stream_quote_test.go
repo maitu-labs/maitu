@@ -140,8 +140,21 @@ func TestStreamEngineTopicsDeltaAndThrottle(t *testing.T) {
 		t.Fatalf("latest delta: %v", delta)
 	}
 
-	st := srv.quoteEngine.Status()
-	if st.Push.Samples < 2 {
+	// 服务端先写出帧、再记推送延迟：客户端读到最后一帧时，服务端可能还没来得及记这一笔（race 下更明显）。
+	// 所以不在读到帧的瞬间断言，而是等到样本数满足为止；正常情况下立即满足，超时只用来兜住真坏掉的情况。
+	if st := waitPushSamples(srv, 2, 5*time.Second); st.Push.Samples < 2 {
 		t.Fatalf("push latency must be observed: %+v", st.Push)
+	}
+}
+
+// waitPushSamples 等到行情引擎记到至少 n 笔推送延迟样本，或超时，返回最后一次的状态。
+func waitPushSamples(srv *Server, n int, timeout time.Duration) quote.Status {
+	deadline := time.Now().Add(timeout)
+	for {
+		st := srv.quoteEngine.Status()
+		if st.Push.Samples >= n || time.Now().After(deadline) {
+			return st
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

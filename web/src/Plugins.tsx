@@ -29,7 +29,7 @@ import { pageHref } from './navigationModel'
 import { EmptyState, ErrorState } from './ui/StateViews'
 import { invalidateUSStatus } from './hooks/useUSMarket'
 import { HelpTip } from './ui/HelpTip'
-import { defaultVersion, needsUnsignedConfirm, signatureBadge, sourceTrustText, versionLabel } from './pluginTrustModel'
+import { defaultVersion, needsUnsignedConfirm, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel'
 
 type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -114,7 +114,7 @@ export default function Plugins() {
     try {
       if (target.mode === 'rollback') {
         await api.rollbackPlugin(p.kind, p.name, password)
-        toast.success(`已把「${p.label}」回滚到 v${p.previousVersion}`)
+        toast.success(`已把「${p.label}」${versionActions(p).rollback?.verb ?? '回滚'}到 v${p.previousVersion}`)
       } else {
         await api.installPlugin(p.sourceId ?? '', p.id, password, opts)
         const ver = opts.version ? ` v${opts.version}` : ''
@@ -366,6 +366,8 @@ export default function Plugins() {
                 const tRes = tests[p.id]
                 const sig = signatureBadge(p.signature)
                 const otherVersions = (p.versions ?? []).filter((v) => v.compatible && v.version !== p.version).length > 0
+                const verActs = versionActions(p)
+                const stateTag = pluginStateTag(p)
 
                 return (
                   <article
@@ -401,8 +403,8 @@ export default function Plugins() {
                         </div>
 
                         {p.installed ? (
-                          <span className={`tag shrink-0 ${!p.enabled ? 'tag-muted' : p.setup ? 'tag-warn' : 'tag-ok'}`}>
-                            {p.enabled ? p.state || '已启用' : '已停用'}
+                          <span className={`tag shrink-0 ${stateTag.cls}`} title={stateTag.title}>
+                            {stateTag.text}
                           </span>
                         ) : (
                           <span className="tag tag-muted shrink-0">未安装</span>
@@ -537,16 +539,16 @@ export default function Plugins() {
                           </div>
 
                           <div className="flex items-center gap-1">
-                            {p.uninstallable && p.previousVersion && (
+                            {verActs.rollback && (
                               <button
                                 type="button"
                                 className="btn btn-ghost h-8 px-2.5 text-xs"
                                 disabled={isBusy}
-                                title="回滚到上一个版本（同样先做健康检查再切换）"
+                                title={`${verActs.rollback.verb}到上一个版本（同样先做健康检查再切换）`}
                                 onClick={() => setInstallModal({ plugin: p, mode: 'rollback' })}
                               >
                                 <History className="h-3.5 w-3.5" />
-                                回滚到 v{p.previousVersion}
+                                {verActs.rollback.verb}到 v{verActs.rollback.version}
                               </button>
                             )}
                             {p.uninstallable && otherVersions && (
@@ -561,7 +563,7 @@ export default function Plugins() {
                                 <Layers className="h-3.5 w-3.5" />
                               </button>
                             )}
-                            {p.updateAvailable && (
+                            {verActs.upgrade && (
                               <button
                                 type="button"
                                 className="btn btn-primary h-8 px-2.5 text-xs"
@@ -569,7 +571,7 @@ export default function Plugins() {
                                 onClick={() => setInstallModal({ plugin: p, mode: 'install' })}
                               >
                                 <ArrowUpCircle className="h-3.5 w-3.5" />
-                                升级 v{p.latestVersion}
+                                升级 v{verActs.upgrade}
                               </button>
                             )}
                             {p.uninstallable && (
@@ -750,7 +752,7 @@ function InstallPluginDialog({ plugin, mode, busy, onClose, onInstall }: {
   const [version, setVersion] = useState(() => (mode === 'version' ? '' : defaultVersion(plugin.versions, plugin.latestVersion)))
   const [askUnsigned, setAskUnsigned] = useState(() => mode !== 'rollback' && needsUnsignedConfirm(plugin.signature))
   const [allowUnsigned, setAllowUnsigned] = useState(false)
-  const action = mode === 'rollback' ? '回滚' : mode === 'version' ? '安装指定版本' : plugin.installed ? '升级' : '安装'
+  const action = mode === 'rollback' ? (versionActions(plugin).rollback?.verb ?? '回滚') : mode === 'version' ? '安装指定版本' : plugin.installed ? '升级' : '安装'
   const versions = plugin.versions ?? []
   const canSubmit = !busy && !!password && (mode === 'rollback' || !askUnsigned || allowUnsigned) && (mode !== 'version' || !!version)
 
@@ -770,7 +772,7 @@ function InstallPluginDialog({ plugin, mode, busy, onClose, onInstall }: {
       <h2 id="plugin-install-title" className="text-base font-semibold">{action}「{plugin.label}」</h2>
       <p className="mt-2 text-xs leading-relaxed text-[var(--ink-2)]">
         {mode === 'rollback'
-          ? `从 v${plugin.version} 切回 v${plugin.previousVersion}。切换前会先启动旧版本做一次健康检查，不通过就保持现状。`
+          ? `从 v${plugin.version} 切回 v${plugin.previousVersion}。切换前会先启动 v${plugin.previousVersion} 做一次健康检查，不通过就保持现状。`
           : '新版本装到独立目录，先启动做一次健康检查，通过后才切换；不通过会留在当前版本，并在卡片上显示原因。'}
       </p>
       <form className="mt-4 space-y-3" onSubmit={async (e) => {

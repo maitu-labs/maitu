@@ -74,11 +74,7 @@ func (s *Server) plugins(w http.ResponseWriter, r *http.Request) {
 			it.Process = &st
 			it.Enabled = !st.Disabled
 			it.Values = plugin.Mask(m.Config, p.Config())
-			if st.Disabled {
-				it.State = "已停用"
-			} else if st.Running {
-				it.State = "运行中"
-			}
+			it.State = pmarket.ProcessState(st, false)
 		}
 		it.Testable = it.Enabled && (m.Kind == plugin.KindMetric || m.Kind == plugin.KindStock || m.Kind == plugin.KindFund || m.Kind == plugin.KindCrypto || m.Kind == plugin.KindPrediction)
 		items = append(items, it)

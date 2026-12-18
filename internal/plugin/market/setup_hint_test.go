@@ -72,3 +72,27 @@ func TestProbeHealthReportNotConfigured(t *testing.T) {
 		}
 	}
 }
+
+// Z2：插件按需懒启动，重启或改配置之后还没跑过、也没通过安装时的健康检查，卡片写“未检查”，不能是绿色“已就绪”。
+func TestProcessState(t *testing.T) {
+	okHealth := &ext.HealthState{HealthReport: ext.HealthReport{Status: "ok"}}
+	cases := []struct {
+		name    string
+		st      ext.Status
+		checked bool
+		want    string
+	}{
+		{"重启后还没跑过", ext.Status{}, false, "未检查"},
+		{"安装时健康检查通过、还没跑过", ext.Status{}, true, "已就绪"},
+		{"跑过一次（握手完成）后进程已退出", ext.Status{Protocol: 1}, false, "已就绪"},
+		{"有过 health.check", ext.Status{Health: okHealth}, false, "已就绪"},
+		{"正在运行", ext.Status{Running: true}, false, "运行中"},
+		{"运行出错", ext.Status{LastError: "boom"}, false, "运行异常"},
+		{"已停用优先", ext.Status{Disabled: true, Running: true}, true, "已停用"},
+	}
+	for _, c := range cases {
+		if got := ProcessState(c.st, c.checked); got != c.want {
+			t.Fatalf("%s：得到 %q，想要 %q", c.name, got, c.want)
+		}
+	}
+}

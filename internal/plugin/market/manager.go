@@ -116,11 +116,13 @@ type MarketItem struct {
 	Values          map[string]string  `json:"values,omitempty"`
 	Process         *ext.Status        `json:"process,omitempty"`
 	// P3：来源签名状态（official / pinned / unsigned / local）、可回滚的上一个版本、可安装版本列表与最近一次安装失败原因。
-	Signature       string          `json:"signature,omitempty"`
-	PreviousVersion string          `json:"previousVersion,omitempty"`
-	Versions        []VersionOption `json:"versions,omitempty"`
-	Incompatible    string          `json:"incompatible,omitempty"` // 没有任何可安装版本时的原因
-	LastError       string          `json:"lastError,omitempty"`
+	Signature       string `json:"signature,omitempty"`
+	PreviousVersion string `json:"previousVersion,omitempty"`
+	// PreviousNewer：上一个版本比当前版本新（刚回滚过）。这时插件页优先给“升级”，没有可升级版本时才写“切回”。
+	PreviousNewer bool            `json:"previousNewer,omitempty"`
+	Versions      []VersionOption `json:"versions,omitempty"`
+	Incompatible  string          `json:"incompatible,omitempty"` // 没有任何可安装版本时的原因
+	LastError     string          `json:"lastError,omitempty"`
 	// Setup：插件还不能工作、要先填设置时的白话说明（必填项为空，或插件报告未配置）；为空表示不需要。
 	Setup string `json:"setup,omitempty"`
 }
@@ -144,6 +146,9 @@ type Manager struct {
 	// setup：安装 / 升级时健康检查报告 not_configured 的说明（插件 ID → 说明，只在内存里）。
 	// 装好后插件按需懒启动，进程还没跑过时插件中心靠它提示“填写设置后启用”，而不是显示“已就绪”。
 	setup map[string]string
+	// checked：安装 / 升级 / 回滚时的健康检查通过过（插件 ID，只在内存里；改配置或卸载时清掉）。
+	// 进程还没跑过时，靠它区分“已就绪”和“未检查”。
+	checked map[string]bool
 }
 
 func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, proxyFn func() string) *Manager {
@@ -160,6 +165,7 @@ func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, pro
 		officialKeys: OfficialPublicKeys(),
 		lastErr:      map[string]string{},
 		setup:        map[string]string{},
+		checked:      map[string]bool{},
 	}
 	m.probe = func(ctx context.Context, rec store.InstalledPluginRecord) error {
 		spec, cfg := m.processSpec(rec)
@@ -200,6 +206,22 @@ func (m *Manager) setSetupHint(id, hint string) {
 	} else {
 		m.setup[id] = hint
 	}
+}
+
+func (m *Manager) setChecked(id string, ok bool) {
+	m.errMu.Lock()
+	defer m.errMu.Unlock()
+	if ok {
+		m.checked[id] = true
+	} else {
+		delete(m.checked, id)
+	}
+}
+
+func (m *Manager) isChecked(id string) bool {
+	m.errMu.Lock()
+	defer m.errMu.Unlock()
+	return m.checked[id]
 }
 
 func (m *Manager) getSetupHint(id string) string {
@@ -823,10 +845,11 @@ func (m *Manager) switchTo(ctx context.Context, rec, old store.InstalledPluginRe
 		}
 		return err
 	}
+	m.setChecked(rec.ID, m.probe != nil)
 	return nil
 }
 
-// Rollback 回滚到上一个版本（上一个版本变成新的回滚目标，再点一次即回到原版本）。同样先做健康检查再切换。
+// Rollback 回滚到上一个版本（上一个版本变成新的回滚目标）。同样先做健康检查再切换。
 func (m *Manager) Rollback(ctx context.Context, pluginID string) (InstallResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -959,6 +982,7 @@ func (m *Manager) Uninstall(ctx context.Context, pluginID string) error {
 	}
 	m.setLastErr(pluginID, nil)
 	m.setSetupHint(pluginID, "")
+	m.setChecked(pluginID, false)
 	if m.onReload != nil {
 		_ = m.onReload(ctx)
 	}
@@ -994,6 +1018,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, enabled boo
 		return err
 	}
 	m.setSetupHint(pluginID, "") // 改了配置：下次握手由插件重新报告是否已配置
+	m.setChecked(pluginID, false)
 
 	runCfg := map[string]string{}
 	for k, v := range merged {
@@ -1115,6 +1140,7 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 				item.Signature = m.signatureState(s)
 			}
 			item.PreviousVersion = rec.PreviousVersion
+			item.PreviousNewer = previousNewer(rec.PreviousVersion, mf.Version)
 			item.LastError = m.getLastErr(id)
 		}
 		if inReg {
@@ -1138,16 +1164,7 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 			item.Process = &st
 			item.Enabled = !st.Disabled
 			item.Values = plugin.Mask(mf.Config, rec.Config)
-			switch {
-			case st.Disabled:
-				item.State = "已停用"
-			case st.LastError != "":
-				item.State = "运行异常"
-			case st.Running:
-				item.State = "运行中"
-			default:
-				item.State = "已就绪"
-			}
+			item.State = ProcessState(st, m.isChecked(id))
 			// 需要先填设置（例如同花顺没填 Key）：不显示“运行中 / 已就绪”，卡片上写清缺什么、去哪里填。
 			if hint := setupHint(mf.Kind, mf.Config, rec.Config, st, m.getSetupHint(id)); hint != "" && !st.Disabled {
 				item.State = "待填写设置"
@@ -1181,6 +1198,7 @@ func (m *Manager) Catalog(ctx context.Context) ([]MarketItem, []store.PluginSour
 			Runtime: orStr(rec.Runtime, "binary"), SourceID: rec.SourceID, SourceName: srcByID[rec.SourceID].Name,
 			Installed: true, Version: rec.Version, State: "未挂载", Uninstallable: true, Values: map[string]string{},
 			Signature: SigLocal, PreviousVersion: rec.PreviousVersion, LastError: m.getLastErr(id),
+			PreviousNewer: previousNewer(rec.PreviousVersion, rec.Version),
 		}
 		if s, ok := srcByID[rec.SourceID]; ok {
 			item.Signature = m.signatureState(s)

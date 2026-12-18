@@ -228,6 +228,11 @@ func checkTrustedComment(comment string, idx RegistryIndex) error {
 	return nil
 }
 
+// previousNewer 判断回滚目标是否比当前版本新（刚回滚过时如此）。
+func previousNewer(previous, current string) bool {
+	return previous != "" && compareVersions(previous, current) > 0
+}
+
 // compareVersions 比较两个插件版本号：都是语义化版本时按语义化规则（plugin.ParseVersion），
 // 只有一边是语义化版本时它更大，都不是时按字符串比较。
 func compareVersions(a, b string) int {
