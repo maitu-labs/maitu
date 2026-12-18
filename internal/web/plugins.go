@@ -110,6 +110,7 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 	res, err := s.opt.PluginManager.Install(ctx, pmarket.InstallRequest{
 		SourceID: req.SourceID, PluginID: req.ID, Version: req.Version, AllowUnsigned: req.AllowUnsigned,
 	})
+	err = s.opt.PluginManager.ScrubErr(ctx, req.ID, err) // 错误会回给前端、写进审计：抹掉配置里的密钥值
 	if errors.Is(err, pmarket.ErrUnsignedNeedsConfirm) {
 		// 未签名的源：服务端强制要求二次确认，不只靠前端弹窗。
 		writeJSON(w, http.StatusConflict, map[string]any{"code": http.StatusConflict, "error": err.Error(), "needConfirmUnsigned": true})
@@ -131,7 +132,8 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 		detail["unsignedConfirmed"] = true
 	}
 	s.audit(r.Context(), action, res.Record.ID, detail)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": res.Record, "previous": res.Previous})
+	// 安装记录里有插件配置（含 API Key 等密钥）：响应只给打码后的（T3 实测原样带回过明文 Key）。
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": pmarket.MaskRecord(res.Record), "previous": res.Previous})
 }
 
 // rollbackPlugin 回滚到上一个版本（同样先做健康检查再切换），需要再次输入管理员口令。
@@ -151,13 +153,14 @@ func (s *Server) rollbackPlugin(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	res, err := s.opt.PluginManager.Rollback(ctx, id)
+	err = s.opt.PluginManager.ScrubErr(ctx, id, err)
 	if err != nil {
 		s.audit(r.Context(), "plugin.rollback.failed", id, map[string]any{"from": res.Previous, "signature": res.Signature, "error": err.Error()})
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
 	s.audit(r.Context(), "plugin.rollback", id, map[string]any{"from": res.Previous, "to": res.Record.Version, "signature": res.Signature})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": res.Record, "previous": res.Previous})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": pmarket.MaskRecord(res.Record), "previous": res.Previous})
 }
 
 func (s *Server) uninstallPlugin(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +170,7 @@ func (s *Server) uninstallPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("kind") + "/" + r.PathValue("name")
 	if err := s.opt.PluginManager.Uninstall(r.Context(), id); err != nil {
-		writeInternal(w, http.StatusBadRequest, err)
+		writeInternal(w, http.StatusBadRequest, s.opt.PluginManager.ScrubErr(r.Context(), id, err))
 		return
 	}
 	s.audit(r.Context(), "plugin.uninstall", id, nil)
@@ -186,7 +189,7 @@ func (s *Server) savePlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.opt.PluginManager != nil {
 		if err := s.opt.PluginManager.UpdateConfig(r.Context(), id, req.Enabled, req.Config); err != nil {
-			writeInternal(w, http.StatusBadRequest, err)
+			writeInternal(w, http.StatusBadRequest, s.opt.PluginManager.ScrubErr(r.Context(), id, err))
 			return
 		}
 		s.audit(r.Context(), "plugin.config", id, map[string]any{"enabled": req.Enabled})
@@ -407,6 +410,9 @@ func (s *Server) testPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	res["elapsedMs"] = time.Since(began).Milliseconds()
 	if err != nil {
+		if s.opt.PluginManager != nil {
+			err = s.opt.PluginManager.ScrubErr(ctx, m.ID(), err)
+		}
 		res["error"] = err.Error()
 	}
 	writeJSON(w, http.StatusOK, res)
