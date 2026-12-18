@@ -260,8 +260,27 @@ func TestDatasetSyncRateLimitKeepsLastGood(t *testing.T) {
 	if !ok || st.Date != thsTestDay || st.Error == "" {
 		t.Fatalf("限流时保留上次结果并记下错误：%+v %v", st, ok)
 	}
-	if h.d.dueRound(ctx, h.now.Add(time.Minute)) || !h.d.dueRound(ctx, h.now.Add(dsRetryEvery)) {
-		t.Fatal("失败后按重试间隔（30 分钟）再试")
+	// 盘中：上游临时失败后照常 5 分钟一轮（T3 实测上游 504 几分钟就恢复，不能让首页卡停 30 分钟）。
+	if h.d.dueRound(ctx, h.now.Add(time.Minute)) || !h.d.dueRound(ctx, h.now.Add(dsSessionEvery)) {
+		t.Fatal("盘中失败后 5 分钟再试")
+	}
+	// 盘外：失败后按重试间隔（30 分钟）再试。
+	h.open = false
+	if h.d.dueRound(ctx, h.now.Add(dsOffEvery)) || !h.d.dueRound(ctx, h.now.Add(dsRetryEvery)) {
+		t.Fatal("盘外失败后按重试间隔（30 分钟）再试")
+	}
+}
+
+// 涨停池本身未授权时盘中也不按 5 分钟重试，按 30 分钟（宿主另有 24 小时的未授权记忆，不打上游）。
+func TestDatasetSyncUnauthorizedLimitUpRetriesSlowly(t *testing.T) {
+	h := newTHSHarness(t)
+	ctx := context.Background()
+	h.src.set(func(f *fakeDatasetSource) {
+		f.errs[DatasetLimitUp] = fmt.Errorf("未获授权：涨停池：%w", ext.ErrUnauthorized)
+	})
+	h.d.Round(ctx)
+	if h.d.dueRound(ctx, h.now.Add(dsSessionEvery)) || !h.d.dueRound(ctx, h.now.Add(dsRetryEvery)) {
+		t.Fatal("涨停池未授权：30 分钟后再试")
 	}
 }
 
@@ -362,6 +381,81 @@ func TestDatasetSyncStockHistory(t *testing.T) {
 	if other, _ := h.st.AnomaliesForStock(ctx, "600010", "2026-12-01", 10); len(other) != 0 {
 		t.Fatalf("别的股票不存：%+v", other)
 	}
+}
+
+// 打开看盘页时后台补取：刚开始或还在进行时返回 true（看盘页过几秒再取一次），补取完成后 6 小时内返回 false。
+func TestDatasetSyncRequestStockHistoryPending(t *testing.T) {
+	h := newTHSHarness(t)
+	ctx := context.Background()
+	if h.d.RequestStockHistory("600009") {
+		t.Fatal("还没同步过（异动原因不可用）时不补取")
+	}
+	h.d.Round(ctx)
+	h.src.set(func(f *fakeDatasetSource) {
+		f.rows[DatasetAnomaly] = []ds.DatasetRow{{"date": "2026-12-10", "code": "600009", "reason": "旧原因"}}
+	})
+	if !h.d.RequestStockHistory("600009") {
+		t.Fatal("开始补取：pending")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		h.d.mu.Lock()
+		_, done := h.d.stockMemo["600009"]
+		h.d.mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("后台补取没有完成")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if h.d.RequestStockHistory("600009") {
+		t.Fatal("补取完成后 6 小时内不再补取，也不再 pending")
+	}
+	if got, _ := h.st.AnomaliesForStock(ctx, "600009", "2026-12-01", 10); len(got) != 1 {
+		t.Fatalf("补取的结果进库：%+v", got)
+	}
+}
+
+// 补取失败后 2 分钟内不再发起（看盘页按 pending 轮询，不能每次都打上游），过了再试。
+func TestDatasetSyncStockHistoryFailureBacksOff(t *testing.T) {
+	h := newTHSHarness(t)
+	ctx := context.Background()
+	h.d.Round(ctx)
+	h.src.set(func(f *fakeDatasetSource) {
+		f.errs[DatasetAnomaly] = fmt.Errorf("上游 504：%w", ext.ErrUpstreamDown)
+		f.requests = nil
+	})
+	if !h.d.RequestStockHistory("600011") {
+		t.Fatal("第一次：开始补取")
+	}
+	waitStock := func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			h.d.mu.Lock()
+			busy := h.d.stockFlight["600011"]
+			h.d.mu.Unlock()
+			if !busy {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("补取没有结束")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitStock()
+	n := len(h.src.requests)
+	if h.d.RequestStockHistory("600011") || len(h.src.requests) != n {
+		t.Fatal("失败后 2 分钟内不再发起，也不再 pending")
+	}
+	h.now = h.now.Add(dsStockFailTTL)
+	h.src.set(func(f *fakeDatasetSource) { delete(f.errs, DatasetAnomaly) })
+	if !h.d.RequestStockHistory("600011") {
+		t.Fatal("过了 2 分钟再试")
+	}
+	waitStock()
 }
 
 // 不启用定时任务时懒启动：Wake 之前 Step 什么也不做。

@@ -83,6 +83,9 @@ type situationsResponse struct {
 	Total       int               `json:"total,omitempty"`
 	Items       []situationItem   `json:"items"`
 	Attribution string            `json:"attribution,omitempty"`
+	// Lagging：最近一次更新没取到（上游限流、504、超时），页面显示的是数据时间那一刻的结果。
+	// T3 实测：上游连续 504 时首页卡停在旧数据上，只看“数据时间”察觉不到。
+	Lagging bool `json:"lagging,omitempty"`
 }
 
 // datasetAttribution 是署名：同花顺金融数据插件用官方要求的写法，其他提供方写插件名。
@@ -206,7 +209,24 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 	resp.Available = true
 	resp.AsOf = asOfText(up.AsOf, up.SyncedAt)
 	resp.Attribution = datasetAttribution(up.Provider)
+	resp.Lagging = s.situationsLagging(up)
+
 	return resp, nil
+}
+
+// situationsLagging：卡片用到的数据集（涨停 / 炸板 / 跌停池、涨停统计、当日异动原因）里，有任何一个最近一次同步失败、
+// 正在显示上次的结果。失败时同步器保留上次成功的状态并记下错误（见 job.DatasetSync.recordFailure）；
+// 一轮里前面的成功、后面的失败时（T3 实测 09:54:59 那轮卡在炸板池），也要标出来。
+func (s *Server) situationsLagging(up job.DatasetStatus) bool {
+	if up.Error != "" {
+		return true
+	}
+	for _, id := range []string{job.DatasetLimitBreak, job.DatasetLimitDown, job.DatasetStats, job.DatasetAnomaly} {
+		if st, ok := s.datasets.DatasetAvailable(id); ok && st.Error != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // applyLimitStats 把涨停统计里有值的项写进摘要（缺的不写）。
@@ -417,6 +437,8 @@ type stockSituationsResponse struct {
 	Pools       []stockSituationDay `json:"pools"`
 	Anomalies   []store.Anomaly     `json:"anomalies"`
 	Attribution string              `json:"attribution,omitempty"`
+	// Pending：后台正在补取这只股票近 30 天的异动原因，看盘页过几秒再取（次数有限）。
+	Pending bool `json:"pending,omitempty"`
 }
 
 // securitySituations GET /api/securities/stock/{code}/situations
@@ -464,7 +486,7 @@ func (s *Server) loadStockSituations(ctx context.Context, code string, fetch boo
 	if st, ok := s.datasets.DatasetAvailable(job.DatasetAnomaly); ok {
 		provider = firstNonEmpty(provider, st.Provider)
 		if fetch {
-			s.datasets.RequestStockHistory(code)
+			resp.Pending = s.datasets.RequestStockHistory(code)
 		}
 		list, err := s.store.AnomaliesForStock(ctx, code, from, 30)
 		if err != nil {
@@ -473,7 +495,7 @@ func (s *Server) loadStockSituations(ctx context.Context, code string, fetch boo
 		resp.Anomalies = list
 	}
 	if len(resp.Pools) == 0 && len(resp.Anomalies) == 0 {
-		return stockSituationsResponse{Pools: []stockSituationDay{}, Anomalies: []store.Anomaly{}}, nil
+		return stockSituationsResponse{Pools: []stockSituationDay{}, Anomalies: []store.Anomaly{}, Pending: resp.Pending}, nil
 	}
 	resp.Available = true
 	resp.Attribution = datasetAttribution(provider)

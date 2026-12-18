@@ -189,6 +189,12 @@ func (p *Process) callOnce(ctx context.Context, method string, params, result an
 	if err != nil && !errors.As(err, &re) {
 		p.setInfo(func(s *Status) { s.LastError = err.Error() })
 	}
+	if re != nil {
+		// 插件返回的错误文字会进同步状态、交叉核对结果、宿主日志和接口响应：先抹掉密钥配置值（T3 排查补上）。
+		p.guardMu.Lock()
+		re.Message = p.scrub(re.Message)
+		p.guardMu.Unlock()
+	}
 	return err
 }
 

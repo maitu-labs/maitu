@@ -1466,6 +1466,8 @@ export type Situations = {
   total?: number
   items: SituationItem[]
   attribution?: string
+  /** 最近一次更新没取到：显示的是数据时间那一刻的结果 */
+  lagging?: boolean
 }
 /** GET /api/securities/stock/{code}/situations：个股近 30 天上过的池子与异动原因（第三方文本）。 */
 export type StockSituations = {
@@ -1474,4 +1476,6 @@ export type StockSituations = {
   pools: { date: string; kind: 'up' | 'break' | 'down'; text: string; boardText?: string; sealAmount?: number; reason?: string }[]
   anomalies: { date: string; code: string; time?: string; tag?: string; name?: string; reason: string }[]
   attribution?: string
+  /** 后台正在补取近 30 天的异动原因：过几秒再取一次 */
+  pending?: boolean
 }

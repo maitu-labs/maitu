@@ -49,7 +49,7 @@ const (
 const (
 	dsSessionEvery   = 5 * time.Minute  // 盘中每 5 分钟一轮
 	dsOffEvery       = 10 * time.Minute // 盘外（午休、收盘后还没取到定稿）的间隔
-	dsRetryEvery     = 30 * time.Minute // 失败、未授权、不支持时的重试间隔
+	dsRetryEvery     = 30 * time.Minute // 未授权、不支持时的重试间隔；盘外失败后的重试间隔（盘中失败照常 5 分钟一轮）
 	dsConfigEvery    = 2 * time.Minute  // 未配置时的复查间隔（插件本地直接返回，不请求上游）
 	dsListEvery      = 10 * time.Minute // 重新读取插件声明的数据集
 	dsBoardEvery     = 24 * time.Hour   // 板块与成分每天最多一次
@@ -60,6 +60,9 @@ const (
 	dsStockMemoTTL   = 6 * time.Hour // 个股异动原因区间拉取的记忆时长
 	dsStockHistDays  = 30
 	dsStockMemoLimit = 500
+	// 补取失败后多久内不再发起：看盘页会按 pending 轮询，失败不记的话每次轮询都会再发一轮请求，
+	// 上游出错时一只股票就可能凑满宿主的“连续 5 次不可用”，让整个插件冷却 10 分钟。
+	dsStockFailTTL = 2 * time.Minute
 )
 
 var limitDatasets = map[string]string{
@@ -119,6 +122,7 @@ type DatasetSync struct {
 	boardsBusy    bool
 	stockMemo     map[string]time.Time
 	stockFlight   map[string]bool
+	stockFail     map[string]time.Time // 补取失败的时刻：短时间内不再发起（见 dsStockFailTTL）
 }
 
 // NewDatasetSync 创建同步器（不启动；Run 在后台循环）。
@@ -129,7 +133,7 @@ func NewDatasetSync(st *store.Store) *DatasetSync {
 		build:   func(name string) (ds.DatasetSource, error) { return ds.BuildDataset(name, ds.Env{}) },
 		gap:     dsBoardGap,
 		status:  map[string]DatasetStatus{}, notConfigured: map[string]string{},
-		stockMemo: map[string]time.Time{}, stockFlight: map[string]bool{},
+		stockMemo: map[string]time.Time{}, stockFlight: map[string]bool{}, stockFail: map[string]time.Time{},
 	}
 	d.trading = st.IsTradingDay
 	d.session = func(ctx context.Context, now time.Time) bool {
@@ -222,10 +226,14 @@ func (d *DatasetSync) dueRound(ctx context.Context, now time.Time) bool {
 	switch {
 	case ok && st.Status == DatasetNotConfigured:
 		gap = dsConfigEvery
-	case ok && st.Status != DatasetOK, !lastFail.Before(last):
+	case ok && (st.Status == DatasetUnauthorized || st.Status == DatasetUnsupported):
 		gap = dsRetryEvery
 	case d.session(ctx, now):
+		// 盘中临时失败（限流、上游 504、超时）后也按 5 分钟节奏再试：T3 实测（2026-12-18）同花顺上游 09:55 前后连续返回 504，
+		// 按 30 分钟重试时首页卡在盘中停在旧数据上 30 分钟。冷却期内插件和宿主都在本地直接返回，不会多打上游。
 		gap = dsSessionEvery
+	case ok && st.Status != DatasetOK, !lastFail.Before(last):
+		gap = dsRetryEvery
 	case ok && st.Date == d.day(ctx, now) && st.Final:
 		return false // 盘外且显示日已有收盘后的版本
 	}
@@ -658,18 +666,28 @@ func (d *DatasetSync) syncBoards(ctx context.Context) {
 }
 
 // RequestStockHistory 在后台补取一只股票近 30 天的异动原因（打开看盘页时调用；同一只 6 小时内只取一次）。
-func (d *DatasetSync) RequestStockHistory(code string) {
+// 返回 true 表示这只股票的补取刚开始或还在进行（结果稍后才进库）：看盘页据此过几秒再取，
+// 免得第一次打开时看不到异动原因（T3 实测：补取要翻 10 段左右，用时 7–20 秒）。
+func (d *DatasetSync) RequestStockHistory(code string) bool {
 	if d == nil {
-		return
+		return false
 	}
 	if _, ok := d.DatasetAvailable(DatasetAnomaly); !ok {
-		return
+		return false
 	}
 	now := d.now()
 	d.mu.Lock()
-	if at, ok := d.stockMemo[code]; (ok && now.Sub(at) < dsStockMemoTTL) || d.stockFlight[code] {
+	if d.stockFlight[code] {
 		d.mu.Unlock()
-		return
+		return true
+	}
+	if at, ok := d.stockMemo[code]; ok && now.Sub(at) < dsStockMemoTTL {
+		d.mu.Unlock()
+		return false
+	}
+	if at, ok := d.stockFail[code]; ok && now.Sub(at) < dsStockFailTTL {
+		d.mu.Unlock()
+		return false
 	}
 	if len(d.stockMemo) >= dsStockMemoLimit {
 		d.stockMemo = map[string]time.Time{}
@@ -684,9 +702,16 @@ func (d *DatasetSync) RequestStockHistory(code string) {
 		delete(d.stockFlight, code)
 		if ok {
 			d.stockMemo[code] = d.now()
+			delete(d.stockFail, code)
+		} else {
+			if len(d.stockFail) >= dsStockMemoLimit {
+				d.stockFail = map[string]time.Time{}
+			}
+			d.stockFail[code] = d.now()
 		}
 		d.mu.Unlock()
 	}()
+	return true
 }
 
 func (d *DatasetSync) fetchStockHistory(ctx context.Context, code string) bool {

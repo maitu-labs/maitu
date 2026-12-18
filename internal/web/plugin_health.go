@@ -2,6 +2,7 @@ package web
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,9 +77,10 @@ func pluginHealthDomain(m plugin.Manifest, st ext.Status, missingRequired bool) 
 	case h.Status == ext.HealthOK:
 		d.Status, d.Detail = job.HealthOK, h.Message
 	case h.Status == ext.HealthDegraded:
-		d.Status, d.Detail = job.HealthPartial, firstNonEmpty(h.Message, "部分上游异常")
+		d.Status, d.Detail = job.HealthPartial, joinDetail(upstreamFailures(h.Upstreams), firstNonEmpty(h.Message, "部分上游异常"))
 	default: // down
-		d.Status, d.Detail = job.HealthMissing, firstNonEmpty(h.Message, "上游全部不可用")
+		// T3 实测：插件的说明文字（如“数据由……提供；日线缓存……”）说不出上游哪里坏了，先写最近一次失败的上游与状态码。
+		d.Status, d.Detail = job.HealthMissing, joinDetail("上游全部不可用"+prefixed("：", upstreamFailures(h.Upstreams)), h.Message)
 	}
 	if len(st.Unauthorized) > 0 || h != nil && len(h.Unauthorized) > 0 {
 		var list []string
@@ -97,6 +99,45 @@ func pluginHealthDomain(m plugin.Manifest, st ext.Status, missingRequired bool) 
 		d.Detail += sep + "未获授权：" + strings.Join(list, "、")
 	}
 	return d, true
+}
+
+// upstreamFailures 列出最近一次请求失败的上游：“fuyao.aicubes.cn 最近一次 HTTP 504（09:56）”，连不上时写“连不上”。
+func upstreamFailures(ups []ext.HealthUpstream) string {
+	var parts []string
+	for _, u := range ups {
+		if u.LastAt == nil || u.LastStatus > 0 && u.LastStatus < 400 {
+			continue
+		}
+		what := "连不上"
+		switch {
+		case u.LastStatus == 429:
+			what = "被限流（HTTP 429）"
+		case u.LastStatus > 0:
+			what = " HTTP " + strconv.Itoa(u.LastStatus)
+		}
+		parts = append(parts, u.Host+" 最近一次"+what+"（"+u.LastAt.In(ds.Shanghai).Format("15:04")+"）")
+		if len(parts) == 3 {
+			break
+		}
+	}
+	return strings.Join(parts, "，")
+}
+
+func prefixed(prefix, s string) string {
+	if s == "" {
+		return ""
+	}
+	return prefix + s
+}
+
+func joinDetail(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, "；")
 }
 
 func orLabel(label, fallback string) string {

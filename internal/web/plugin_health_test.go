@@ -26,6 +26,12 @@ func TestPluginHealthDomain(t *testing.T) {
 		{"ok", ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthOK, Message: "正常"}, CheckedAt: checked}}, job.HealthOK, "正常"},
 		{"degraded + unauthorized", ext.Status{Protocol: 2, Unauthorized: []string{"涨停池"}, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthDegraded, Unauthorized: []string{"竞价快照"}}, CheckedAt: checked}}, job.HealthPartial, "未获授权：涨停池、竞价快照"},
 		{"down", ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthDown}, CheckedAt: checked}}, job.HealthMissing, "上游全部不可用"},
+		{"down with upstream 504", ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthDown, Message: "数据由同花顺金融数据 API 提供",
+			Upstreams: []ext.HealthUpstream{{Host: "fuyao.aicubes.cn", Requests: 2, Failures: 2, LastStatus: 504, LastAt: &checked}}}, CheckedAt: checked}},
+			job.HealthMissing, "上游全部不可用：fuyao.aicubes.cn 最近一次 HTTP 504（14:40）；数据由同花顺金融数据 API 提供"},
+		{"down, cannot connect", ext.Status{Protocol: 2, Health: &ext.HealthState{HealthReport: ext.HealthReport{Status: ext.HealthDown,
+			Upstreams: []ext.HealthUpstream{{Host: "a.example", LastStatus: 0, LastAt: &checked}, {Host: "b.example", LastStatus: 200, LastAt: &checked}}}, CheckedAt: checked}},
+			job.HealthMissing, "上游全部不可用：a.example 最近一次连不上（14:40）"},
 		{"check failed", ext.Status{Protocol: 2, Health: &ext.HealthState{Error: "插件没有实现 health.check", CheckedAt: checked}}, job.HealthPartial, "健康检查失败"},
 	}
 	for _, c := range cases {

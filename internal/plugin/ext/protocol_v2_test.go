@@ -86,7 +86,11 @@ func TestHelperV2Process(t *testing.T) {
 					data[k] = v
 				}
 			}
-			fail(code, "模拟错误", data)
+			msg := "模拟错误"
+			if m, set := params["message"].(string); set {
+				msg = m
+			}
+			fail(code, msg, data)
 		case "health.check":
 			healthN++
 			if cfg["mode"] == "badhealth" {
@@ -718,6 +722,12 @@ func TestV2SetConfigRenegotiatesAndScrubsSecrets(t *testing.T) {
 	st := p.Status()
 	if strings.Contains(st.CooldownReason, key) || strings.Contains(strings.Join(st.Stderr, "\n"), key) || st.CooldownReason == "" {
 		t.Fatalf("secret leaked in status: %q %v", st.CooldownReason, st.Stderr)
+	}
+	// 插件返回的错误文字（会进同步状态、交叉核对结果、宿主日志和接口响应）同样抹掉。
+	p.SetConfig(map[string]string{"api_key": key, "caps": "meta,quotes"})
+	err := p.Call(t.Context(), "fail", map[string]any{"code": -32000, "message": "上游拒绝 key=" + key}, nil)
+	if err == nil || strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "上游拒绝") {
+		t.Fatalf("secret leaked in rpc error: %v", err)
 	}
 }
 

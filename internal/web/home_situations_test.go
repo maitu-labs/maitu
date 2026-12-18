@@ -19,8 +19,9 @@ import (
 
 // fakeSituationSource 是测试用的 dataset_source：行日期跟随请求的交易日。
 type fakeSituationSource struct {
-	mu  sync.Mutex
-	err error
+	mu       sync.Mutex
+	err      error
+	failOnly string // 非空时 err 只作用于这个数据集
 }
 
 func (f *fakeSituationSource) Name() string { return "ths-finance" }
@@ -36,6 +37,9 @@ func (f *fakeSituationSource) Datasets(context.Context) ([]ds.DatasetInfo, error
 func (f *fakeSituationSource) Fetch(_ context.Context, req ds.DatasetRequest) (ds.DatasetPage, error) {
 	f.mu.Lock()
 	err := f.err
+	if f.failOnly != "" && f.failOnly != req.Dataset {
+		err = nil
+	}
 	f.mu.Unlock()
 	if err != nil {
 		return ds.DatasetPage{}, err
@@ -185,6 +189,93 @@ func TestHomeSituationsMergedAndMineFirst(t *testing.T) {
 }
 
 // T2：涨停原因、异动原因只进外部文本（诊断事实包）与工具输出的不可信分隔块。
+// 上游临时不可用：保留上次的数据并标出 lagging（T3 实测上游连续 504 时首页卡停在旧数据上，只看数据时间察觉不到）；恢复后去掉。
+func TestHomeSituationsLaggingAfterUpstreamFailure(t *testing.T) {
+	srv, h, _ := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	src := &fakeSituationSource{}
+	dsync := installFakeSituations(t, srv, src)
+	ctx := context.Background()
+	dsync.Round(ctx)
+	var resp situationsResponse
+	if err := json.Unmarshal([]byte(getRaw(t, h, cookies, "/api/home/situations")), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Available || resp.Lagging {
+		t.Fatalf("正常同步：%+v", resp)
+	}
+	src.mu.Lock()
+	src.err = fmt.Errorf("同花顺接口暂时不可用（HTTP 504）：%w", ext.ErrUpstreamDown)
+	src.mu.Unlock()
+	dsync.Round(ctx)
+	resp = situationsResponse{}
+	if err := json.Unmarshal([]byte(getRaw(t, h, cookies, "/api/home/situations")), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Available || !resp.Lagging || len(resp.Items) == 0 {
+		t.Fatalf("上游失败时保留上次的数据并标出 lagging：%+v", resp)
+	}
+	src.mu.Lock()
+	src.err = nil
+	src.mu.Unlock()
+	dsync.Round(ctx)
+	resp = situationsResponse{}
+	if err := json.Unmarshal([]byte(getRaw(t, h, cookies, "/api/home/situations")), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Lagging {
+		t.Fatalf("恢复后不再 lagging：%+v", resp)
+	}
+	// 只有炸板池失败（涨停池、跌停池这一轮都成功了）：同样标出。
+	src.mu.Lock()
+	src.failOnly = job.DatasetLimitBreak
+	src.err = fmt.Errorf("同花顺接口暂时不可用（HTTP 504）：%w", ext.ErrUpstreamDown)
+	src.mu.Unlock()
+	dsync.Round(ctx)
+	resp = situationsResponse{}
+	if err := json.Unmarshal([]byte(getRaw(t, h, cookies, "/api/home/situations")), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Lagging || !resp.Available {
+		t.Fatalf("只有炸板池失败时也要标出 lagging：%+v", resp)
+	}
+}
+
+// 第一次打开个股：后台补取近 30 天异动原因时返回 pending，前端过几秒再取一次；补取完成后不再 pending。
+// 没有任何数据时也只带 pending，不出现提供方名称。
+func TestStockSituationsPendingWhileFetching(t *testing.T) {
+	srv, h, _ := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	dsync := installFakeSituations(t, srv, &fakeSituationSource{})
+	dsync.Round(context.Background())
+	var first stockSituationsResponse
+	raw := getRaw(t, h, cookies, "/api/securities/stock/600009/situations")
+	if err := json.Unmarshal([]byte(raw), &first); err != nil {
+		t.Fatal(err)
+	}
+	if !first.Pending {
+		t.Fatalf("第一次打开时后台开始补取：%s", raw)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var r stockSituationsResponse
+		raw = getRaw(t, h, cookies, "/api/securities/stock/600009/situations")
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			t.Fatal(err)
+		}
+		if !r.Pending {
+			if strings.Contains(raw, "同花顺") && !r.Available {
+				t.Fatalf("没有数据时不出现提供方名称：%s", raw)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("补取完成后不再 pending：%s", raw)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestSituationsReachAIOnlyAsUntrusted(t *testing.T) {
 	srv, _, _ := newTestServerWithStore(t)
 	ctx := context.Background()

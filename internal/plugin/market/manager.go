@@ -183,6 +183,7 @@ func NewManager(st *store.Store, dataDir string, httpFn func() *http.Client, pro
 }
 
 func (m *Manager) setLastErr(id string, err error) {
+	err = m.ScrubErr(context.Background(), id, err) // 会显示在插件页：抹掉配置里的密钥值
 	m.errMu.Lock()
 	defer m.errMu.Unlock()
 	if err == nil {

@@ -45,6 +45,9 @@ const PERIOD_KEY = 'mt-watch-period'
 const KLINE_KEY = 'mt-watch-kline-period'
 const GROUP_KEY = 'mt-watch-group'
 const LIST_TOPIC_CAP = 70 // 单连接最多 80 只快照证券（V9b），留出焦点与标签页
+// 首次打开个股时宿主在后台补取近 30 天异动原因（约 10 段请求，T3 实测 7–20 秒）：还在补取就每 5 秒再取一次，最多 7 次（约 35 秒）。
+const SITUATIONS_RETRY_MS = 5000
+const SITUATIONS_RETRY_MAX = 7
 
 type Target = { kind: string; code: string; tradeFocus?: KlineTradeFocus }
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
@@ -353,10 +356,20 @@ function CNWatchPage() {
     setNews([])
     setSituations(null)
     if (!sec || (sec.kind !== 'stock' && sec.kind !== 'fund')) return
-    if (sec.kind === 'stock') api.stockSituations(sec.code).then((r) => { if (alive) setSituations(r) }, () => {})
+    let retry: ReturnType<typeof setTimeout> | undefined
+    if (sec.kind === 'stock') {
+      const code = sec.code
+      const load = (left: number) => api.stockSituations(code).then((r) => {
+        if (!alive) return
+        setSituations(r)
+        // 后台正在补取近 30 天的异动原因（第一次打开这只股票时）：过几秒再取，次数有限。
+        if (r.pending && left > 0) retry = setTimeout(() => { void load(left - 1) }, SITUATIONS_RETRY_MS)
+      }, () => {})
+      void load(SITUATIONS_RETRY_MAX)
+    }
     api.securityFills(sec.kind, sec.code).then((r) => { if (alive) setFills(r) }, () => {})
     api.securityNews(sec.kind, sec.code).then((r) => { if (alive) setNews(r) }, () => {})
-    return () => { alive = false }
+    return () => { alive = false; if (retry) clearTimeout(retry) }
   }, [sec?.kind, sec?.code]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 估值通道与“跟随日 K”
