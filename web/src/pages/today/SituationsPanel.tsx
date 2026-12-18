@@ -73,6 +73,7 @@ export function SituationsPanel({ initial, live, onUnavailable }: { initial: Sit
       <p className="muted m-0 border-t border-[var(--line)] px-3 py-2 text-[11px]">
         {data.attribution}{data.asOf ? ` · 数据时间 ${data.asOf}` : ''}
         {(data.total ?? 0) > data.items.length ? ` · 只列出前 ${data.items.length} 只` : ''}
+        {data.lagging && <span className="text-[var(--warn)]"> · 最近一次更新没取到，先显示上次的数据</span>}
       </p>
     </section>
   )

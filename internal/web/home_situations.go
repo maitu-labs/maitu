@@ -83,6 +83,9 @@ type situationsResponse struct {
 	Total       int               `json:"total,omitempty"`
 	Items       []situationItem   `json:"items"`
 	Attribution string            `json:"attribution,omitempty"`
+	// Lagging：最近一次更新没取到（上游限流、504、超时），页面显示的是数据时间那一刻的结果。
+	// T3 实测：上游连续 504 时首页卡停在旧数据上，只看“数据时间”察觉不到。
+	Lagging bool `json:"lagging,omitempty"`
 }
 
 // datasetAttribution 是署名：同花顺金融数据插件用官方要求的写法，其他提供方写插件名。
@@ -206,6 +209,7 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 	resp.Available = true
 	resp.AsOf = asOfText(up.AsOf, up.SyncedAt)
 	resp.Attribution = datasetAttribution(up.Provider)
+	resp.Lagging = up.Error != "" // 失败时保留上次成功的状态并记下错误（见 job.DatasetSync.recordFailure）
 	return resp, nil
 }
 

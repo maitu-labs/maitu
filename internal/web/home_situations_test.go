@@ -185,6 +185,45 @@ func TestHomeSituationsMergedAndMineFirst(t *testing.T) {
 }
 
 // T2：涨停原因、异动原因只进外部文本（诊断事实包）与工具输出的不可信分隔块。
+// 上游临时不可用：保留上次的数据并标出 lagging（T3 实测上游连续 504 时首页卡停在旧数据上，只看数据时间察觉不到）；恢复后去掉。
+func TestHomeSituationsLaggingAfterUpstreamFailure(t *testing.T) {
+	srv, h, _ := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	src := &fakeSituationSource{}
+	dsync := installFakeSituations(t, srv, src)
+	ctx := context.Background()
+	dsync.Round(ctx)
+	var resp situationsResponse
+	if err := json.Unmarshal([]byte(getRaw(t, h, cookies, "/api/home/situations")), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Available || resp.Lagging {
+		t.Fatalf("正常同步：%+v", resp)
+	}
+	src.mu.Lock()
+	src.err = fmt.Errorf("同花顺接口暂时不可用（HTTP 504）：%w", ext.ErrUpstreamDown)
+	src.mu.Unlock()
+	dsync.Round(ctx)
+	resp = situationsResponse{}
+	if err := json.Unmarshal([]byte(getRaw(t, h, cookies, "/api/home/situations")), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Available || !resp.Lagging || len(resp.Items) == 0 {
+		t.Fatalf("上游失败时保留上次的数据并标出 lagging：%+v", resp)
+	}
+	src.mu.Lock()
+	src.err = nil
+	src.mu.Unlock()
+	dsync.Round(ctx)
+	resp = situationsResponse{}
+	if err := json.Unmarshal([]byte(getRaw(t, h, cookies, "/api/home/situations")), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Lagging {
+		t.Fatalf("恢复后不再 lagging：%+v", resp)
+	}
+}
+
 // 第一次打开个股：后台补取近 30 天异动原因时返回 pending，前端过几秒再取一次；补取完成后不再 pending。
 // 没有任何数据时也只带 pending，不出现提供方名称。
 func TestStockSituationsPendingWhileFetching(t *testing.T) {
