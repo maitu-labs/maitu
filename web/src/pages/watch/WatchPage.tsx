@@ -45,9 +45,9 @@ const PERIOD_KEY = 'mt-watch-period'
 const KLINE_KEY = 'mt-watch-kline-period'
 const GROUP_KEY = 'mt-watch-group'
 const LIST_TOPIC_CAP = 70 // 单连接最多 80 只快照证券（V9b），留出焦点与标签页
-// 首次打开个股时宿主在后台补取近 30 天异动原因（约 10 段请求，T3 实测 7–20 秒）：还在补取就每 5 秒再取一次，最多 4 次。
+// 首次打开个股时宿主在后台补取近 30 天异动原因（约 10 段请求，T3 实测 7–20 秒）：还在补取就每 5 秒再取一次，最多 7 次（约 35 秒）。
 const SITUATIONS_RETRY_MS = 5000
-const SITUATIONS_RETRY_MAX = 4
+const SITUATIONS_RETRY_MAX = 7
 
 type Target = { kind: string; code: string; tradeFocus?: KlineTradeFocus }
 const datePattern = /^\d{4}-\d{2}-\d{2}$/

@@ -418,6 +418,46 @@ func TestDatasetSyncRequestStockHistoryPending(t *testing.T) {
 	}
 }
 
+// 补取失败后 2 分钟内不再发起（看盘页按 pending 轮询，不能每次都打上游），过了再试。
+func TestDatasetSyncStockHistoryFailureBacksOff(t *testing.T) {
+	h := newTHSHarness(t)
+	ctx := context.Background()
+	h.d.Round(ctx)
+	h.src.set(func(f *fakeDatasetSource) {
+		f.errs[DatasetAnomaly] = fmt.Errorf("上游 504：%w", ext.ErrUpstreamDown)
+		f.requests = nil
+	})
+	if !h.d.RequestStockHistory("600011") {
+		t.Fatal("第一次：开始补取")
+	}
+	waitStock := func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			h.d.mu.Lock()
+			busy := h.d.stockFlight["600011"]
+			h.d.mu.Unlock()
+			if !busy {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("补取没有结束")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitStock()
+	n := len(h.src.requests)
+	if h.d.RequestStockHistory("600011") || len(h.src.requests) != n {
+		t.Fatal("失败后 2 分钟内不再发起，也不再 pending")
+	}
+	h.now = h.now.Add(dsStockFailTTL)
+	h.src.set(func(f *fakeDatasetSource) { delete(f.errs, DatasetAnomaly) })
+	if !h.d.RequestStockHistory("600011") {
+		t.Fatal("过了 2 分钟再试")
+	}
+	waitStock()
+}
+
 // 不启用定时任务时懒启动：Wake 之前 Step 什么也不做。
 func TestDatasetSyncLazyUntilWake(t *testing.T) {
 	h := newTHSHarness(t)
