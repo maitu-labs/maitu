@@ -49,7 +49,7 @@ const (
 const (
 	dsSessionEvery   = 5 * time.Minute  // 盘中每 5 分钟一轮
 	dsOffEvery       = 10 * time.Minute // 盘外（午休、收盘后还没取到定稿）的间隔
-	dsRetryEvery     = 30 * time.Minute // 失败、未授权、不支持时的重试间隔
+	dsRetryEvery     = 30 * time.Minute // 未授权、不支持时的重试间隔；盘外失败后的重试间隔（盘中失败照常 5 分钟一轮）
 	dsConfigEvery    = 2 * time.Minute  // 未配置时的复查间隔（插件本地直接返回，不请求上游）
 	dsListEvery      = 10 * time.Minute // 重新读取插件声明的数据集
 	dsBoardEvery     = 24 * time.Hour   // 板块与成分每天最多一次
@@ -222,10 +222,14 @@ func (d *DatasetSync) dueRound(ctx context.Context, now time.Time) bool {
 	switch {
 	case ok && st.Status == DatasetNotConfigured:
 		gap = dsConfigEvery
-	case ok && st.Status != DatasetOK, !lastFail.Before(last):
+	case ok && (st.Status == DatasetUnauthorized || st.Status == DatasetUnsupported):
 		gap = dsRetryEvery
 	case d.session(ctx, now):
+		// 盘中临时失败（限流、上游 504、超时）后也按 5 分钟节奏再试：T3 实测（2026-12-18）同花顺上游 09:55 前后连续返回 504，
+		// 按 30 分钟重试时首页卡在盘中停在旧数据上 30 分钟。冷却期内插件和宿主都在本地直接返回，不会多打上游。
 		gap = dsSessionEvery
+	case ok && st.Status != DatasetOK, !lastFail.Before(last):
+		gap = dsRetryEvery
 	case ok && st.Date == d.day(ctx, now) && st.Final:
 		return false // 盘外且显示日已有收盘后的版本
 	}

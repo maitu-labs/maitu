@@ -260,8 +260,27 @@ func TestDatasetSyncRateLimitKeepsLastGood(t *testing.T) {
 	if !ok || st.Date != thsTestDay || st.Error == "" {
 		t.Fatalf("限流时保留上次结果并记下错误：%+v %v", st, ok)
 	}
-	if h.d.dueRound(ctx, h.now.Add(time.Minute)) || !h.d.dueRound(ctx, h.now.Add(dsRetryEvery)) {
-		t.Fatal("失败后按重试间隔（30 分钟）再试")
+	// 盘中：上游临时失败后照常 5 分钟一轮（T3 实测上游 504 几分钟就恢复，不能让首页卡停 30 分钟）。
+	if h.d.dueRound(ctx, h.now.Add(time.Minute)) || !h.d.dueRound(ctx, h.now.Add(dsSessionEvery)) {
+		t.Fatal("盘中失败后 5 分钟再试")
+	}
+	// 盘外：失败后按重试间隔（30 分钟）再试。
+	h.open = false
+	if h.d.dueRound(ctx, h.now.Add(dsOffEvery)) || !h.d.dueRound(ctx, h.now.Add(dsRetryEvery)) {
+		t.Fatal("盘外失败后按重试间隔（30 分钟）再试")
+	}
+}
+
+// 涨停池本身未授权时盘中也不按 5 分钟重试，按 30 分钟（宿主另有 24 小时的未授权记忆，不打上游）。
+func TestDatasetSyncUnauthorizedLimitUpRetriesSlowly(t *testing.T) {
+	h := newTHSHarness(t)
+	ctx := context.Background()
+	h.src.set(func(f *fakeDatasetSource) {
+		f.errs[DatasetLimitUp] = fmt.Errorf("未获授权：涨停池：%w", ext.ErrUnauthorized)
+	})
+	h.d.Round(ctx)
+	if h.d.dueRound(ctx, h.now.Add(dsSessionEvery)) || !h.d.dueRound(ctx, h.now.Add(dsRetryEvery)) {
+		t.Fatal("涨停池未授权：30 分钟后再试")
 	}
 }
 
