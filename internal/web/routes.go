@@ -113,6 +113,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/jobs/funds", s.auth(s.startFunds))
 	api.HandleFunc("GET /api/quality", s.auth(s.quality))
 	api.HandleFunc("POST /api/jobs/crosscheck", s.auth(s.startCrossCheck))
+	api.HandleFunc("POST /api/jobs/ohlc-fill", s.auth(s.startOHLCFillPoints))
 	api.HandleFunc("POST /api/jobs/gapfill", s.auth(s.startGapFill))
 	api.HandleFunc("POST /api/jobs/ext-backfill", s.auth(s.startExtBackfill))
 	api.HandleFunc("POST /api/jobs/ohlc-backfill", s.auth(s.startOHLCBackfill))
