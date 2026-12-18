@@ -19,8 +19,9 @@ import (
 
 // fakeSituationSource 是测试用的 dataset_source：行日期跟随请求的交易日。
 type fakeSituationSource struct {
-	mu  sync.Mutex
-	err error
+	mu       sync.Mutex
+	err      error
+	failOnly string // 非空时 err 只作用于这个数据集
 }
 
 func (f *fakeSituationSource) Name() string { return "ths-finance" }
@@ -36,6 +37,9 @@ func (f *fakeSituationSource) Datasets(context.Context) ([]ds.DatasetInfo, error
 func (f *fakeSituationSource) Fetch(_ context.Context, req ds.DatasetRequest) (ds.DatasetPage, error) {
 	f.mu.Lock()
 	err := f.err
+	if f.failOnly != "" && f.failOnly != req.Dataset {
+		err = nil
+	}
 	f.mu.Unlock()
 	if err != nil {
 		return ds.DatasetPage{}, err
@@ -221,6 +225,19 @@ func TestHomeSituationsLaggingAfterUpstreamFailure(t *testing.T) {
 	}
 	if resp.Lagging {
 		t.Fatalf("恢复后不再 lagging：%+v", resp)
+	}
+	// 只有炸板池失败（涨停池、跌停池这一轮都成功了）：同样标出。
+	src.mu.Lock()
+	src.failOnly = job.DatasetLimitBreak
+	src.err = fmt.Errorf("同花顺接口暂时不可用（HTTP 504）：%w", ext.ErrUpstreamDown)
+	src.mu.Unlock()
+	dsync.Round(ctx)
+	resp = situationsResponse{}
+	if err := json.Unmarshal([]byte(getRaw(t, h, cookies, "/api/home/situations")), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Lagging || !resp.Available {
+		t.Fatalf("只有炸板池失败时也要标出 lagging：%+v", resp)
 	}
 }
 

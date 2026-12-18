@@ -209,8 +209,24 @@ func (s *Server) loadSituations(ctx context.Context) (*situationsResponse, error
 	resp.Available = true
 	resp.AsOf = asOfText(up.AsOf, up.SyncedAt)
 	resp.Attribution = datasetAttribution(up.Provider)
-	resp.Lagging = up.Error != "" // 失败时保留上次成功的状态并记下错误（见 job.DatasetSync.recordFailure）
+	resp.Lagging = s.situationsLagging(up)
+
 	return resp, nil
+}
+
+// situationsLagging：卡片用到的数据集（涨停 / 炸板 / 跌停池、涨停统计、当日异动原因）里，有任何一个最近一次同步失败、
+// 正在显示上次的结果。失败时同步器保留上次成功的状态并记下错误（见 job.DatasetSync.recordFailure）；
+// 一轮里前面的成功、后面的失败时（T3 实测 09:54:59 那轮卡在炸板池），也要标出来。
+func (s *Server) situationsLagging(up job.DatasetStatus) bool {
+	if up.Error != "" {
+		return true
+	}
+	for _, id := range []string{job.DatasetLimitBreak, job.DatasetLimitDown, job.DatasetStats, job.DatasetAnomaly} {
+		if st, ok := s.datasets.DatasetAvailable(id); ok && st.Error != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // applyLimitStats 把涨停统计里有值的项写进摘要（缺的不写）。
