@@ -132,8 +132,13 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 		detail["unsignedConfirmed"] = true
 	}
 	s.audit(r.Context(), action, res.Record.ID, detail)
-	// 安装记录里有插件配置（含 API Key 等密钥）：响应只给打码后的（T3 实测原样带回过明文 Key）。
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": pmarket.MaskRecord(res.Record), "previous": res.Previous})
+	writeJSON(w, http.StatusOK, pluginInstallResponse(res))
+}
+
+// pluginInstallResponse 是安装 / 升级 / 回滚接口的响应。安装记录里有插件配置（含 API Key 等密钥），
+// 只给打码后的（T3 实测：原来原样带回了明文 Key）。
+func pluginInstallResponse(res pmarket.InstallResult) map[string]any {
+	return map[string]any{"ok": true, "installed": pmarket.MaskRecord(res.Record), "previous": res.Previous}
 }
 
 // rollbackPlugin 回滚到上一个版本（同样先做健康检查再切换），需要再次输入管理员口令。
@@ -160,7 +165,7 @@ func (s *Server) rollbackPlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), "plugin.rollback", id, map[string]any{"from": res.Previous, "to": res.Record.Version, "signature": res.Signature})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": pmarket.MaskRecord(res.Record), "previous": res.Previous})
+	writeJSON(w, http.StatusOK, pluginInstallResponse(res))
 }
 
 func (s *Server) uninstallPlugin(w http.ResponseWriter, r *http.Request) {

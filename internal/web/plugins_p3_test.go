@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	pmarket "market-thermometer/internal/plugin/market"
+	"market-thermometer/internal/store"
 )
 
 // P3：回滚与安装一样要再次输入管理员口令；插件目录里带内置官方源。
@@ -41,5 +43,21 @@ func TestPluginRollbackRequiresPasswordAndOfficialSourceListed(t *testing.T) {
 	// 官方源不能删除。
 	if w := do(h, http.MethodDelete, "/api/plugins/sources/official", "", ck, "http://localhost"); w.Code != http.StatusBadRequest {
 		t.Fatalf("delete official source = %d %s", w.Code, w.Body)
+	}
+}
+
+// T3：安装 / 升级 / 回滚的响应不能带出插件配置里的密钥（原来原样带回了明文 API Key）。
+func TestPluginInstallResponseMasksSecrets(t *testing.T) {
+	const secret = "sk-test-0123456789abcdefSECRET"
+	res := pmarket.InstallResult{Previous: "0.1.0", Record: store.InstalledPluginRecord{
+		ID: "dataset_source/ths-finance", Version: "0.1.1", Config: map[string]string{"api_key": secret, "rate_per_sec": "2"}}}
+	w := httptest.NewRecorder()
+	writeJSON(w, http.StatusOK, pluginInstallResponse(res))
+	body := w.Body.String()
+	if strings.Contains(body, secret) || strings.Contains(body, "0123456789") || !strings.Contains(body, `"previous":"0.1.0"`) {
+		t.Fatalf("install response leaked the secret or lost fields: %s", body)
+	}
+	if res.Record.Config["api_key"] != secret {
+		t.Fatal("response masking must not modify the stored record")
 	}
 }
