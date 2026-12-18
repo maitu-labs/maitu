@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
@@ -87,13 +88,27 @@ func (s *Server) startGapFill(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// startCrossCheck 启动交叉核对；codes 为空时随机抽样。
+// startCrossCheck 启动交叉核对；codes 为空时随机抽样。给了 points（代码 + 日期，最多 50 个）时改为指定日期核对，
+// 不受 365 天窗口限制，结果另存（见 job.SettingCrossCheckPoints），不覆盖日常核对的结果。
 func (s *Server) startCrossCheck(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Codes []string `json:"codes"`
+		Codes  []string         `json:"codes"`
+		Points []job.CrossPoint `json:"points"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if len(req.Points) > 0 {
+		if len(req.Codes) > 0 {
+			writeErr(w, http.StatusBadRequest, "codes 与 points 只能给一种")
+			return
+		}
+		if _, err := job.ValidCrossPoints(req.Points); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJobStart(w, func() (*job.Status, error) { return s.runner.StartCrossCheckPoints(req.Points) })
 		return
 	}
 	if len(req.Codes) > 50 {
@@ -114,6 +129,39 @@ func (s *Server) startCrossCheck(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusBadRequest, err)
 	case err != nil:
 		writeInternal(w, http.StatusInternalServerError, err)
+	default:
+		writeJSON(w, http.StatusAccepted, st)
+	}
+}
+
+// startOHLCFillPoints 用参考数据源（如同花顺）按点补开高低：只补本地只有收盘价、且来源收盘价一致、开高低自洽的日子，
+// 不改收盘价与除权，已有开高低的不覆盖。
+func (s *Server) startOHLCFillPoints(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Source string           `json:"source"`
+		Points []job.CrossPoint `json:"points"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Source) == "" {
+		writeErr(w, http.StatusBadRequest, "须提供 source 与 points")
+		return
+	}
+	if _, err := job.ValidCrossPoints(req.Points); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJobStart(w, func() (*job.Status, error) { return s.runner.StartOHLCFillPoints(req.Source, req.Points) })
+}
+
+// writeJobStart 启动后台任务并按常见错误回状态码。
+func writeJobStart(w http.ResponseWriter, start func() (*job.Status, error)) {
+	st, err := start()
+	switch {
+	case errors.Is(err, job.ErrBusy):
+		writeInternal(w, http.StatusConflict, err)
+	case errors.Is(err, job.ErrNoStockSource):
+		writeInternal(w, http.StatusBadRequest, err)
+	case err != nil:
+		writeInternal(w, http.StatusBadRequest, err)
 	default:
 		writeJSON(w, http.StatusAccepted, st)
 	}
