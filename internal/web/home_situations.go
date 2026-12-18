@@ -417,6 +417,8 @@ type stockSituationsResponse struct {
 	Pools       []stockSituationDay `json:"pools"`
 	Anomalies   []store.Anomaly     `json:"anomalies"`
 	Attribution string              `json:"attribution,omitempty"`
+	// Pending：后台正在补取这只股票近 30 天的异动原因，看盘页过几秒再取（次数有限）。
+	Pending bool `json:"pending,omitempty"`
 }
 
 // securitySituations GET /api/securities/stock/{code}/situations
@@ -464,7 +466,7 @@ func (s *Server) loadStockSituations(ctx context.Context, code string, fetch boo
 	if st, ok := s.datasets.DatasetAvailable(job.DatasetAnomaly); ok {
 		provider = firstNonEmpty(provider, st.Provider)
 		if fetch {
-			s.datasets.RequestStockHistory(code)
+			resp.Pending = s.datasets.RequestStockHistory(code)
 		}
 		list, err := s.store.AnomaliesForStock(ctx, code, from, 30)
 		if err != nil {
@@ -473,7 +475,7 @@ func (s *Server) loadStockSituations(ctx context.Context, code string, fetch boo
 		resp.Anomalies = list
 	}
 	if len(resp.Pools) == 0 && len(resp.Anomalies) == 0 {
-		return stockSituationsResponse{Pools: []stockSituationDay{}, Anomalies: []store.Anomaly{}}, nil
+		return stockSituationsResponse{Pools: []stockSituationDay{}, Anomalies: []store.Anomaly{}, Pending: resp.Pending}, nil
 	}
 	resp.Available = true
 	resp.Attribution = datasetAttribution(provider)

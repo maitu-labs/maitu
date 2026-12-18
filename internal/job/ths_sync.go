@@ -662,18 +662,24 @@ func (d *DatasetSync) syncBoards(ctx context.Context) {
 }
 
 // RequestStockHistory 在后台补取一只股票近 30 天的异动原因（打开看盘页时调用；同一只 6 小时内只取一次）。
-func (d *DatasetSync) RequestStockHistory(code string) {
+// 返回 true 表示这只股票的补取刚开始或还在进行（结果稍后才进库）：看盘页据此过几秒再取，
+// 免得第一次打开时看不到异动原因（T3 实测：补取要翻 10 段左右，用时 7–20 秒）。
+func (d *DatasetSync) RequestStockHistory(code string) bool {
 	if d == nil {
-		return
+		return false
 	}
 	if _, ok := d.DatasetAvailable(DatasetAnomaly); !ok {
-		return
+		return false
 	}
 	now := d.now()
 	d.mu.Lock()
-	if at, ok := d.stockMemo[code]; (ok && now.Sub(at) < dsStockMemoTTL) || d.stockFlight[code] {
+	if d.stockFlight[code] {
 		d.mu.Unlock()
-		return
+		return true
+	}
+	if at, ok := d.stockMemo[code]; ok && now.Sub(at) < dsStockMemoTTL {
+		d.mu.Unlock()
+		return false
 	}
 	if len(d.stockMemo) >= dsStockMemoLimit {
 		d.stockMemo = map[string]time.Time{}
@@ -691,6 +697,7 @@ func (d *DatasetSync) RequestStockHistory(code string) {
 		}
 		d.mu.Unlock()
 	}()
+	return true
 }
 
 func (d *DatasetSync) fetchStockHistory(ctx context.Context, code string) bool {

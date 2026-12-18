@@ -185,6 +185,41 @@ func TestHomeSituationsMergedAndMineFirst(t *testing.T) {
 }
 
 // T2：涨停原因、异动原因只进外部文本（诊断事实包）与工具输出的不可信分隔块。
+// 第一次打开个股：后台补取近 30 天异动原因时返回 pending，前端过几秒再取一次；补取完成后不再 pending。
+// 没有任何数据时也只带 pending，不出现提供方名称。
+func TestStockSituationsPendingWhileFetching(t *testing.T) {
+	srv, h, _ := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	dsync := installFakeSituations(t, srv, &fakeSituationSource{})
+	dsync.Round(context.Background())
+	var first stockSituationsResponse
+	raw := getRaw(t, h, cookies, "/api/securities/stock/600009/situations")
+	if err := json.Unmarshal([]byte(raw), &first); err != nil {
+		t.Fatal(err)
+	}
+	if !first.Pending {
+		t.Fatalf("第一次打开时后台开始补取：%s", raw)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var r stockSituationsResponse
+		raw = getRaw(t, h, cookies, "/api/securities/stock/600009/situations")
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			t.Fatal(err)
+		}
+		if !r.Pending {
+			if strings.Contains(raw, "同花顺") && !r.Available {
+				t.Fatalf("没有数据时不出现提供方名称：%s", raw)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("补取完成后不再 pending：%s", raw)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestSituationsReachAIOnlyAsUntrusted(t *testing.T) {
 	srv, _, _ := newTestServerWithStore(t)
 	ctx := context.Background()

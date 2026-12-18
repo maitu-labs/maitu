@@ -383,6 +383,41 @@ func TestDatasetSyncStockHistory(t *testing.T) {
 	}
 }
 
+// 打开看盘页时后台补取：刚开始或还在进行时返回 true（看盘页过几秒再取一次），补取完成后 6 小时内返回 false。
+func TestDatasetSyncRequestStockHistoryPending(t *testing.T) {
+	h := newTHSHarness(t)
+	ctx := context.Background()
+	if h.d.RequestStockHistory("600009") {
+		t.Fatal("还没同步过（异动原因不可用）时不补取")
+	}
+	h.d.Round(ctx)
+	h.src.set(func(f *fakeDatasetSource) {
+		f.rows[DatasetAnomaly] = []ds.DatasetRow{{"date": "2026-12-10", "code": "600009", "reason": "旧原因"}}
+	})
+	if !h.d.RequestStockHistory("600009") {
+		t.Fatal("开始补取：pending")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		h.d.mu.Lock()
+		_, done := h.d.stockMemo["600009"]
+		h.d.mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("后台补取没有完成")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if h.d.RequestStockHistory("600009") {
+		t.Fatal("补取完成后 6 小时内不再补取，也不再 pending")
+	}
+	if got, _ := h.st.AnomaliesForStock(ctx, "600009", "2026-12-01", 10); len(got) != 1 {
+		t.Fatalf("补取的结果进库：%+v", got)
+	}
+}
+
 // 不启用定时任务时懒启动：Wake 之前 Step 什么也不做。
 func TestDatasetSyncLazyUntilWake(t *testing.T) {
 	h := newTHSHarness(t)

@@ -1474,4 +1474,6 @@ export type StockSituations = {
   pools: { date: string; kind: 'up' | 'break' | 'down'; text: string; boardText?: string; sealAmount?: number; reason?: string }[]
   anomalies: { date: string; code: string; time?: string; tag?: string; name?: string; reason: string }[]
   attribution?: string
+  /** 后台正在补取近 30 天的异动原因：过几秒再取一次 */
+  pending?: boolean
 }
