@@ -8,8 +8,7 @@
     "kind": "rule",
     "target": {
       "kind": "index",
-      "code": "000905",
-      "name": "中证500"
+      "code": "000905"
     },
     "buyLogic": "and",
     "buyRules": [

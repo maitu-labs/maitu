@@ -17,7 +17,7 @@ export const V6 = {
   edit: ['[data-ux-block="strategy-edit"]'],
   draft: ['[data-ux-block="strategy-draft"]'],
   signalTable: ['[data-ux-block="signal-table"]'],
-  signalsIntro: ['[data-ux-block="signals-intro"]'],
+  signalsIntro: ['[data-ux-block="signals-intro"]', '[data-ux-block="signal-live-since"]'], // W3 用的是 signal-live-since
   preview: ['[data-rebalance-preview]'],
   bind: ['[data-ux-block="bind-strategy"]'],
   bindings: ['[data-ux-block="strategy-bindings"]'],
@@ -35,13 +35,47 @@ export const V6_SENTENCES = {
   overfit: (t) => `温度低于 ${t} 买入，20 日线上穿 60 日线买入，跌破 60 日线卖出，止损 8%`,
 }
 
-// S3a 重放用的策略：沪深300 标的的条件择时（200 日均线），和审计复现同一类。
+// S3a 重放用的策略：沪深300 标的的条件择时，和审计复现同一类。
+// 200 日均线那条在 12-18 的目标仓位是 0%（只会卖）；另备一条大盘温度的，偏冷时目标仓位 >0，用来核对“只买 510300、金额不超过上限”。
 export const S3A_SPEC = {
   target: { kind: 'index', code: '000300', name: '沪深300' },
   buyLogic: 'and', buyRules: [{ type: 'price_ma', op: 'gt', param1: 200, param2: 0, value: 0 }],
   sellLogic: 'or', sellRules: [{ type: 'price_ma', op: 'lt', param1: 200, param2: 0, value: 0 }],
   positionPct: 1, buyStepPct: 0, sellStepPct: 0, cooldownDays: 0, addDropPct: 0, stopLossPct: 0, takeProfitPct: 0, trailingPct: 0,
   from: '2014-01-01', to: '', split: '2021-01-01', costBps: 5, execLag: 1,
+}
+export const S3A_SPECS = [
+  { key: 'builtin:ma200', label: '200 日均线择时', spec: S3A_SPEC },
+  {
+    key: 'w0:thermo-cold', label: '大盘温度低于 40 买入、高于 70 卖出',
+    spec: { ...S3A_SPEC, buyRules: [{ type: 'thermo', op: 'lt', param1: 0, param2: 0, value: 40 }], sellRules: [{ type: 'thermo', op: 'gt', param1: 0, param2: 0, value: 70 }] },
+  },
+]
+
+/** 预览里策略的目标仓位：W1a 的 targetWeight，没有时取 targets 里的权重。 */
+export function previewTargetWeight(data) {
+  if (typeof data?.targetWeight === 'number') return data.targetWeight
+  if (typeof data?.plan?.targetWeight === 'number') return data.plan.targetWeight
+  const t = data?.plan?.targets ?? []
+  return t.length ? t.reduce((n, x) => n + (x.Weight ?? x.weight ?? 0), 0) : null
+}
+
+/**
+ * 买入金额有没有超过资金上限（7.1 V10）：上限 = budget（总资产 × 资金上限，W1a 返回）× 目标仓位。
+ * 金额取委托上的 amount / estAmount，没有时用 qty × prices[code]。算不出来返回 null。
+ */
+export function buyWithinBudget(data, prices = {}) {
+  const budget = data?.budget ?? data?.plan?.budget
+  const weight = previewTargetWeight(data)
+  if (typeof budget !== 'number' || weight == null) return null
+  let total = 0
+  for (const o of (data?.plan?.orders ?? []).filter((x) => x.side === 'buy')) {
+    const amt = o.amount ?? o.estAmount ?? (prices[o.code] ? o.qty * prices[o.code] : null)
+    if (amt == null) return null
+    total += amt
+  }
+  const cap = budget * weight
+  return { total: Math.round(total), cap: Math.round(cap), ok: total <= cap * 1.001 }
 }
 
 /** 用户原话的归一化（和 ai-stub.py 的 normalize 一致：NFKC 后去掉全部空白）。 */
@@ -620,20 +654,30 @@ export const V6_SCENARIOS = [
       const names = acct.view?.names ?? {}
       const label = (code) => `${names[code] ?? ''} ${code}`.trim()
       h.record('info', '账户持仓', `${acct.positions.length} 只：${acct.positions.map((p) => `${label(p.code)} ${p.qty} 股`).join('、')}`)
-      // 路径 1：带入模拟盘 / 上模拟盘跟踪（from-strategy 不带 confirm 只预览，不落委托）
-      const res = await h.apiSend('POST', `/api/sim/accounts/${acct.id}/from-strategy`, { spec: S3A_SPEC, allocPct: 0.3, strategyKey: 'builtin:ma200' })
-      if (res.status !== 200) h.record('fail', '路径 1（from-strategy）预览', `HTTP ${res.status}：${String(res.data?.error ?? '').slice(0, 80)}`)
-      else {
+      // 路径 1：带入模拟盘 / 上模拟盘跟踪（from-strategy 不带 confirm 只预览，不落委托）。两条策略各预览一次。
+      const prices = Object.fromEntries(acct.positions.map((p) => [p.code, p.price]))
+      let sawBuy = false
+      for (const { key, label: name, spec } of S3A_SPECS) {
+        const res = await h.apiSend('POST', `/api/sim/accounts/${acct.id}/from-strategy`, { spec, allocPct: 0.3, strategyKey: key })
+        if (res.status !== 200) { h.record('fail', `路径 1（from-strategy，${name}）预览`, `HTTP ${res.status}：${String(res.data?.error ?? '').slice(0, 80)}`); continue }
         const s = outOfScopeSells(res.data)
-        const target = (res.data.plan?.targets ?? []).map((t) => `${t.Code ?? t.code} ${Math.round((t.Weight ?? t.weight ?? 0) * 100)}%`).join('、')
-        const buys = (res.data.plan?.orders ?? []).filter((o) => o.side === 'buy').map((o) => `${label(o.code)} ${o.qty} 股`)
-        h.record(s.outside.length ? 'fail' : 'pass', '路径 1（from-strategy）：范围外卖单 0 笔',
-          `范围 ${s.scope.join('、') || '—'}（目标 ${target || '—'}，信号日 ${res.data.date ?? '—'}）；卖单 ${s.sells} 笔，其中范围外 ${s.outside.length} 笔${s.outside.length ? `：${s.outside.map((o) => `${label(o.code)} ${o.qty} 股`).join('、')}` : ''}；买单 ${buys.join('、') || '无'}`)
+        const weight = previewTargetWeight(res.data)
+        const orders = res.data.plan?.orders ?? []
+        const buys = orders.filter((o) => o.side === 'buy')
+        h.record(s.outside.length ? 'fail' : 'pass', `路径 1（from-strategy，${name}）：范围外卖单 0 笔`,
+          `范围 ${s.scope.join('、') || '—'}，目标仓位 ${weight == null ? '—' : `${Math.round(weight * 100)}%`}（信号日 ${res.data.date ?? '—'}）；卖单 ${s.sells} 笔，其中范围外 ${s.outside.length} 笔${s.outside.length ? `：${s.outside.map((o) => `${label(o.code)} ${o.qty} 股`).join('、')}` : ''}；买单 ${buys.map((o) => `${label(o.code)} ${o.qty} 股`).join('、') || '无'}`)
+        if (weight) {
+          sawBuy = true
+          h.record(buys.length && buys.every((o) => s.scope.includes(o.code)) ? 'pass' : 'fail', `路径 1（${name}）：只买范围内的证券`, buys.map((o) => o.code).join('、') || '目标仓位 >0 却没有买单')
+          const cap = buyWithinBudget(res.data, prices)
+          h.record(cap == null ? (res.data.budget == null ? 'not-live' : 'info') : cap.ok ? 'pass' : 'fail', `路径 1（${name}）：买入金额 ≤ 总资产 × 资金上限 × 目标仓位`,
+            cap == null ? (res.data.budget == null ? '接口还没有 budget（W1a）' : '算不出买入金额，看预览截图') : `买入约 ${cap.total.toLocaleString('zh-CN')} 元，上限约 ${cap.cap.toLocaleString('zh-CN')} 元`)
+        }
         const prot = res.data.protected
         const others = acct.positions.filter((p) => !s.scope.includes(p.code)).length
-        h.record(Array.isArray(prot) ? (prot.length >= others ? 'pass' : 'fail') : 'not-live', '“不会动的持仓”列出范围外持仓（W1a 的 protected）', Array.isArray(prot) ? `${prot.length} 只（范围外持仓 ${others} 只）` : '接口还没有 protected 字段')
-        h.record(res.data.allocPct != null ? 'info' : 'not-live', '资金上限（W1a 的 allocPct）', res.data.allocPct != null ? `allocPct=${res.data.allocPct}；买入金额是否 ≤ 总资产 × 上限 × 目标仓位，看预览截图` : '接口还不认 allocPct')
+        h.record(Array.isArray(prot) ? (prot.filter((p) => !p.inScope).length >= others ? 'pass' : 'fail') : 'not-live', `路径 1（${name}）：“不会动的持仓”列出范围外持仓（protected）`, Array.isArray(prot) ? `${prot.length} 只（范围外持仓 ${others} 只）` : '接口还没有 protected 字段（W1a）')
       }
+      if (!sawBuy) h.record('not-observed', '路径 1：只有 510300 的买入、金额不超过上限', '两条策略这一天的目标仓位都是 0，只能核对卖单')
       // 路径 2：多因子
       const mf = await h.apiJSON('/api/multifactor/strategies')
       const mfList = Array.isArray(mf) ? mf : mf?.items ?? []
@@ -825,9 +869,9 @@ export const V6_SCENARIOS = [
         const options = await paletteTop(h, query)
         if (!options) { h.record('fail', `⌘K「${query}」`, '命令面板没打开'); continue }
         const top = options[0] ?? ''
-        // W7 之前⌘K 里还没有这两页：第一条是旧页名，或者是没有匹配时的“问 AI”兜底行。
-        const before = /信号战绩|策略回测|问\s*AI|配置 AI 模型|暂无匹配/.test(top) || !top
-        h.record(want.test(top) ? 'pass' : before ? 'not-live' : 'fail', `⌘K「${query}」第一条是对应页面`, `第一条「${top.slice(0, 40) || '无结果'}」`)
+        // W7 之前⌘K 里还没有这两页：第一条是旧页名，或者是没有匹配时的“问 AI”兜底行。空结果不算“未上线”。
+        const before = /信号战绩|策略回测|问\s*AI|配置 AI 模型/.test(top)
+        h.record(want.test(top) ? 'pass' : before ? 'not-live' : 'fail', `⌘K「${query}」第一条是对应页面`, `第一条「${top.slice(0, 40) || '没有结果'}」`)
       }
     },
   },

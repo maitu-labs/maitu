@@ -658,9 +658,9 @@ V1–V14 和 v6 检查优先按下面的标记定位，找不到才退回现状�
 | `strategy-check` | 体检卡；每项 `[data-check-item="trades\|oos\|perturb\|cost\|sanity"]` 带 `data-status="pass\|caution\|fail"` | V6、V7、V9 | W4b |
 | `conclusion` | 回测结论条（已有约定，草稿页和编辑页沿用） | V6、S9 | W4b、W6 |
 | `signal-table`（已有） | 信号表现表；回测数字带 `data-evidence="backtest"`、上线数字带 `data-evidence="live"`；表头分组行写“历史回测”“上线以来” | V2、U7、7.2 第 1 条 | W3 |
-| `signals-intro` | 信号表现顶部“本机从 mm-dd 开始记录 … 首批约 mm-dd 到期”一句 | V2 | W3 |
+| `signals-intro` 或 `signal-live-since` | 信号表现顶部“本机从 mm-dd 开始记录 … 首批约 mm-dd 到期”一句（W3 用的是 `signal-live-since`，两个都认） | V2 | W3 |
 | `track-record`（已有） | 战绩徽章；v6 文字“回测超额 +x% · 上线 n/30” | S5、S6、U6 | W3 |
-| `data-rebalance-preview`（属性） | 统一调仓预览根元素；`[data-preview-source]` 来源行、`[data-preview-protected]` 不会动的持仓、`[data-preview-out-of-target]` 目标之外的持仓块、每条委托 `[data-preview-order]` 带 `data-side="buy\|sell"` 与 `data-code`；可选 `data-other-holdings="<范围外持仓只数>"` | 7.2 第 5 条、V10、V11、V14 | W1a |
+| `data-rebalance-preview`（属性） | 统一调仓预览根元素；`[data-preview-source]` 来源行、`[data-preview-protected]` 不会动的持仓、`[data-preview-out-of-target]` 目标之外的持仓块（W1a 的 `RebalancePreview` 用 `data-rebalance-source` / `data-rebalance-out-of-target`，也认；都没有时按“来自策略”“不会动的持仓”“目标之外的持仓”文字认）、每条委托 `[data-preview-order]` 带 `data-side="buy\|sell"` 与 `data-code`；可选 `data-other-holdings="<范围外持仓只数>"` | 7.2 第 5 条、V10、V11、V14 | W1a |
 | `bind-strategy` | 绑定对话框；方式选项 `[data-mode="track\|proposal\|auto_sim"]`，不可选时 `disabled` 或 `aria-disabled="true"`，原因写在选项的父元素里 | V9、V11 | W1b |
 | `strategy-bindings` | “策略跟踪”分段的绑定列表；每行 `[data-binding="<key>"]` | V11、CENSUS | W1b |
 | `portfolio-tabs` | 持仓页分段控件（也认 `nav.workspace-subnav[data-subnav]`） | V12 | W5 |

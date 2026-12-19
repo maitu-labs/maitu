@@ -8,8 +8,7 @@
     "kind": "rule",
     "target": {
       "kind": "index",
-      "code": "399006",
-      "name": "创业板指"
+      "code": "399006"
     },
     "buyLogic": "and",
     "buyRules": [

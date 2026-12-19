@@ -3,7 +3,7 @@
   "kind": "rotation",
   "scenario": "V7",
   "text": "在沪深300、中证500、创业板和黄金这几只 ETF 之间，每个月换到最近走得最强的那一只",
-  "expect": "轮动。main 上的 strategy-draft 不认轮动（没有 buyRules），预期 400；W4a 之后 kind=rotation，标的池 4 只、近 60 日涨幅、每月、持 1 只。",
+  "expect": "轮动。main 上的 strategy-draft 不认轮动（没有 buyRules），预期 400；W4a 之后 kind=rotation，标的池 4 只、近 60 日涨幅、每月、持 1 只。字段只用 4.7 节白名单里的指标、回看、频率、持有数、标的池；嵌在 rotation 下还是平铺，以 W4a 的 schema 为准，不一致时改样本。",
   "reply": {
     "kind": "rotation",
     "rotation": {
@@ -16,12 +16,7 @@
       "lookback": 60,
       "factor": "roc",
       "frequency": "monthly",
-      "every": 1,
-      "top": 1,
-      "weighting": "equal",
-      "filter": "none",
-      "filterMA": 0,
-      "safeAsset": ""
+      "top": 1
     },
     "note": "每月末按近 60 个交易日涨幅排序，持有最高的 1 只。"
   }

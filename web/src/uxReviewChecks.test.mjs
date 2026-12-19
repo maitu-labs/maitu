@@ -837,3 +837,14 @@ test('v6 回放桩：--match 按归一化原话命中样本，修改请求里同
   assert.notEqual(refuse.status, 0)
   assert.match(refuse.stderr, /不允许监听全部网卡/)
 })
+
+test('v6 V10 资金上限：买入金额 ≤ budget × 目标仓位；没有 budget 或算不出金额时返回 null', async () => {
+  const { buyWithinBudget, previewTargetWeight } = await import('../../tools/ux-review/scenarios-v6.mjs')
+  const plan = { targets: [{ Code: '510300', Weight: 1 }], orders: [{ code: '510300', side: 'buy', qty: 60000 }] }
+  assert.equal(previewTargetWeight({ plan }), 1)
+  assert.equal(previewTargetWeight({ targetWeight: 0.5, plan }), 0.5)
+  assert.deepEqual(buyWithinBudget({ budget: 300000, targetWeight: 1, plan }, { 510300: 4.6 }), { total: 276000, cap: 300000, ok: true })
+  assert.equal(buyWithinBudget({ budget: 300000, targetWeight: 0.5, plan }, { 510300: 4.6 }).ok, false)
+  assert.equal(buyWithinBudget({ plan }, { 510300: 4.6 }), null)
+  assert.equal(buyWithinBudget({ budget: 300000, plan }, {}), null)
+})

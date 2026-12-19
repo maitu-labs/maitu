@@ -690,9 +690,9 @@ export function extractV6(args) {
     const t = clean(p.innerText)
     const other = p.getAttribute('data-other-holdings')
     return {
-      source: !!p.querySelector('[data-preview-source]') || /来自策略|来源[:：]/.test(t),
-      protectedRow: !!p.querySelector('[data-preview-protected]') || /不会动的持仓/.test(t),
-      outOfTarget: !!p.querySelector('[data-preview-out-of-target]') || /目标之外的持仓/.test(t),
+      source: !!p.querySelector('[data-preview-source],[data-rebalance-source]') || /来自策略|来源[:：]/.test(t),
+      protectedRow: !!p.querySelector('[data-preview-protected],[data-rebalance-protected]') || /不会动的持仓/.test(t),
+      outOfTarget: !!p.querySelector('[data-preview-out-of-target],[data-rebalance-out-of-target]') || /目标之外的持仓/.test(t),
       otherHoldings: other == null || other === '' ? null : Number(other),
       sells: p.querySelectorAll('[data-preview-order][data-side="sell"]').length,
       buys: p.querySelectorAll('[data-preview-order][data-side="buy"]').length,
