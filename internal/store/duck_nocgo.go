@@ -11,7 +11,7 @@ import (
 
 const AnalyticalEngine = "sqlite-fallback"
 
-func openAnalyticalDB(path string) (*sql.DB, error) {
+func openAnalyticalDB(path string, _ int) (*sql.DB, error) {
 	dsn := path
 	if dsn == "" {
 		dsn = ":memory:"

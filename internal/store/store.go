@@ -125,12 +125,12 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 			return nil, err
 		}
 	}
-	duck, err := openAnalyticalDB(duckPath)
+	duck, err := openAnalyticalDB(duckPath, duckMarketMemoryPct)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open analytical db (%s): %w", AnalyticalEngine, err)
 	}
-	tick, err := openAnalyticalDB(tickPath)
+	tick, err := openAnalyticalDB(tickPath, duckTickMemoryPct)
 	if err != nil {
 		duck.Close()
 		db.Close()

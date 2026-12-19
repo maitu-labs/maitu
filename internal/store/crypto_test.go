@@ -12,7 +12,7 @@ func TestCryptoBarVenueMarketMigrationIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	metaPath := filepath.Join(t.TempDir(), "mt.db")
 	duckPath := DefaultDuckPath(metaPath)
-	duck, err := openAnalyticalDB(duckPath)
+	duck, err := openAnalyticalDB(duckPath, duckMarketMemoryPct)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -177,7 +177,7 @@ func importSQLiteFallbackBackup(path, bak string) error {
 		return err
 	}
 	defer src.Close()
-	dst, err := openAnalyticalDB(tmp)
+	dst, err := openAnalyticalDB(tmp, duckMarketMemoryPct)
 	if err != nil {
 		return err
 	}

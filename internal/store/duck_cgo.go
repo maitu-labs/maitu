@@ -9,7 +9,6 @@ import "C"
 
 import (
 	"database/sql"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +18,8 @@ import (
 
 const AnalyticalEngine = "duckdb"
 
-func openAnalyticalDB(path string) (*sql.DB, error) {
+// memPct 是容器内存限制里分给这个库的比例（见 duck_memory.go）。
+func openAnalyticalDB(path string, memPct int) (*sql.DB, error) {
 	dsn := ""
 	if path != "" && path != ":memory:" && !strings.HasPrefix(path, "file::memory:") {
 		if dir := filepath.Dir(path); dir != "" && dir != "." {
@@ -28,8 +28,8 @@ func openAnalyticalDB(path string) (*sql.DB, error) {
 			}
 		}
 		dsn = filepath.ToSlash(path)
-		if limit := duckMemoryLimit(); limit != "" {
-			dsn += "?memory_limit=" + url.QueryEscape(limit) // 见 duck_memory.go：跟随容器内存限制
+		if opts := duckDSNOptions(memPct); len(opts) > 0 {
+			dsn += "?" + opts.Encode() // 见 duck_memory.go：跟随容器的内存与 CPU 限制
 		}
 	}
 	db, err := sql.Open("duckdb", dsn)
