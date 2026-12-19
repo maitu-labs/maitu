@@ -15,7 +15,7 @@ const THRESHOLD_SEG = THRESHOLD_OPTIONS.map((o) => ({ value: String(o.value), la
 const thresholdLabel = (v: number) => THRESHOLD_OPTIONS.find((o) => o.value === v)?.label ?? String(v)
 /**
  * 级别说明（v5 W11，方案 D2c）：原来常驻在设置下面的一段小字收进“资讯弹出阈值”的 ⓘ；
- * 弹出位置按 v5 外壳改写（顶栏下方一行，收起后在消息中心的“资讯”标签里），不再提右下角和铃铛。
+ * 弹出位置按 v5 外壳改写（顶栏下方一行，收起后在消息中心的“资讯”标签里），不再用 v4 的弹出位置描述。
  */
 const LEVEL_NOTE = '级别：紧急 = 可能当天大幅影响价格（降准、停牌、重大事故），在顶栏下方弹出一行，随后收进消息中心；重要 = 值得当天看（回购、业绩预告）；一般 = 只进资讯页和消息中心。同一事件只弹一次；页面在后台时不弹，回到前台后汇总成一条。'
 
