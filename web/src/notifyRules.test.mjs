@@ -162,9 +162,10 @@ test('news detail marks its related securities as an area notices must not cover
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('./pages/news/NewsPage.tsx', import.meta.url), 'utf8')
   assert.match(src, /className="news-detail-secs" data-notify-avoid/)
+  // v5 W2（方案 5.2）：紧急资讯改为顶栏下方的单行条，占位在顶栏与页面之间（不是浮层），3 秒后收进消息中心。
   const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
-  assert.match(center, /URGENT_FOLD_MS/)
-  assert.match(center, /shouldDockNotices/)
+  assert.match(center, /NOTIFY_BAR_MS/)
+  assert.match(center, /data-notify-placement="bar"/)
 })
 
 // v4 P18 补充：首页宽屏会挡住首屏四块时，紧急通知改在右上角出一行（不是只亮铃铛）；其他页面会挡内容时仍收进铃铛；窄屏照常在底部一行。
@@ -184,11 +185,14 @@ test('home page shows a compact top-right notice instead of only the bell', asyn
   assert.equal(noticePlacement(true, 'settings', 1440), 'bell')
   assert.equal(noticePlacement(true, 'cloud', 1440), 'bell')
   assert.equal(noticePlacement(false, 'watch', 390), 'float')
+  // v5 W2（方案 5.2）：外壳不再按 noticePlacement 摆放，所有页面统一是顶栏正下方偏右的 34px 单行条，
+  // 吸顶在顶栏下面、占位在顶栏与页面之间，所以不会和市场带、逐笔成交相交（7.2 第 7 项）。
   const { readFileSync } = await import('node:fs')
   const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
-  assert.match(center, /data-notify-placement="top"/)
-  const css = readFileSync(new URL('./ui/notify.css', import.meta.url), 'utf8')
-  assert.match(css, /\.notify-stack\.notify-top \{ top: 54px; bottom: auto; right: 16px; width: min\(320px/)
-  // 钉在页面顶部而不是视口：页面往下滚时这一行随内容离开，不压住数据状态、重要资讯等区块的正文。
-  assert.match(css, /\.notify-stack\.notify-top \{[^}]*position: absolute;[^}]*z-index: 29;/)
+  assert.match(center, /className="notify-bar-row"[^>]*data-notify-placement="bar"/)
+  assert.doesNotMatch(center, /position: 'fixed'|notify-stack/, 'no floating card stack any more')
+  const css = readFileSync(new URL('./ui/shell.css', import.meta.url), 'utf8')
+  assert.match(css, /\.notify-bar-row \{[^}]*position: sticky;[^}]*top: 48px;/)
+  assert.match(css, /\.notify-bar \{[^}]*height: 34px;/)
+  assert.match(css, /animation: notify-bar-timer 3s linear forwards;/)
 })
