@@ -320,4 +320,15 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/onboarding/watch-preview", s.auth(s.onboardingWatchPreview))
 	// v5-W5：加密交易所现货交易对清单（币安 exchangeInfo、OKX instruments，缓存 24 小时，按 24h 成交额排序；只读，见 crypto_symbols.go）。
 	api.HandleFunc("GET /api/crypto/symbols", s.auth(s.cryptoSymbols))
+	// v6-W2：策略注册表（一个信封、四种引擎；内置策略只在代码里，见 strategies.go、docs/strategy.md）。
+	api.HandleFunc("GET /api/strategies", s.auth(s.listStrategies))
+	api.HandleFunc("POST /api/strategies", s.auth(s.createStrategy))
+	api.HandleFunc("POST /api/strategies/compare", s.auth(s.compareStrategies))
+	api.HandleFunc("GET /api/strategies/{key}", s.auth(s.getStrategy))
+	api.HandleFunc("PUT /api/strategies/{key}", s.auth(s.updateStrategy))
+	api.HandleFunc("DELETE /api/strategies/{key}", s.auth(s.deleteStrategy))
+	api.HandleFunc("POST /api/strategies/{key}/copy", s.auth(s.copyStrategy))
+	api.HandleFunc("PATCH /api/strategies/{key}/pref", s.auth(s.setStrategyPref))
+	api.HandleFunc("GET /api/strategies/{key}/versions", s.auth(s.strategyVersions))
+	api.HandleFunc("POST /api/strategies/{key}/activate", s.auth(s.activateStrategy))
 }
