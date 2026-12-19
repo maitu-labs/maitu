@@ -255,14 +255,62 @@ func MarketBatch(src MarketSource) int {
 func MarketSourceFor(market string, env Env) (src MarketSource, name string, ok bool) {
 	for _, n := range RegisteredMarkets() {
 		s, err := BuildMarket(n, env)
-		if err != nil || s == nil {
+		if err != nil || s == nil || IsDisabled(s) {
 			continue
 		}
-		for _, mk := range s.Markets() {
-			if strings.EqualFold(mk, market) {
-				return s, n, true
-			}
+		if providesMarket(s, market) {
+			return s, n, true
 		}
 	}
 	return nil, "", false
+}
+
+func providesMarket(s MarketSource, market string) bool {
+	for _, mk := range s.Markets() {
+		if strings.EqualFold(mk, market) {
+			return true
+		}
+	}
+	return false
+}
+
+// Disabler 由可以在 Web 上停用的数据源（外部插件的适配器）实现。停用的插件仍挂在注册表里（重新启用不必重装），
+// 但它的每次调用都会失败；宿主按“没有在运行”处理：按市场或数据集找提供方时跳过它，入口随之隐藏。
+type Disabler interface {
+	Disabled() bool
+}
+
+// IsDisabled 判断数据源是否已在 Web 上停用；没实现 Disabler 的内置数据源总是启用的。
+func IsDisabled(src any) bool {
+	d, ok := src.(Disabler)
+	return ok && d.Disabled()
+}
+
+// 某个市场的 market_source 状态（MarketSourceState 的返回值）。
+const (
+	MarketSourceReady    = "ready"    // 有启用的插件提供这个市场
+	MarketSourceDisabled = "disabled" // 装了提供这个市场的插件，但都已停用
+	MarketSourceMissing  = "missing"  // 没有任何插件声明提供这个市场
+)
+
+// MarketSourceState 返回某个市场的数据源状态和插件名：有启用的就是 ready（与 MarketSourceFor 选中的同一个）；
+// 只有停用的是 disabled（名称取第一个停用的）；都没有是 missing（名称为空）。
+func MarketSourceState(market string, env Env) (name, state string) {
+	disabled := ""
+	for _, n := range RegisteredMarkets() {
+		s, err := BuildMarket(n, env)
+		if err != nil || s == nil || !providesMarket(s, market) {
+			continue
+		}
+		if !IsDisabled(s) {
+			return n, MarketSourceReady
+		}
+		if disabled == "" {
+			disabled = n
+		}
+	}
+	if disabled != "" {
+		return disabled, MarketSourceDisabled
+	}
+	return "", MarketSourceMissing
 }

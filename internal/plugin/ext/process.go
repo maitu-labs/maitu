@@ -248,6 +248,14 @@ func (p *Process) SetEnabled(on bool) {
 	p.setInfo(func(s *Status) { s.Disabled = !on })
 }
 
+// Disabled 报告插件是否已在 Web 上停用（停用后调用都返回 ErrDisabled）。读状态快照（infoMu），
+// 不碰 p.mu：启停时 p.mu 要等执行中的请求结束，按市场找数据源的每个请求都会问这里，不能被它卡住。
+func (p *Process) Disabled() bool {
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	return p.info.Disabled
+}
+
 // Config 返回当前下发给插件的配置。
 func (p *Process) Config() map[string]string {
 	p.mu.RLock()

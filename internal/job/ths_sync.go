@@ -129,7 +129,7 @@ type DatasetSync struct {
 func NewDatasetSync(st *store.Store) *DatasetSync {
 	d := &DatasetSync{
 		store: st, now: time.Now, logf: log.Printf,
-		sources: ds.RegisteredDatasets,
+		sources: ds.EnabledDatasets, // 停用的插件（如同花顺）按没装处理
 		build:   func(name string) (ds.DatasetSource, error) { return ds.BuildDataset(name, ds.Env{}) },
 		gap:     dsBoardGap,
 		status:  map[string]DatasetStatus{}, notConfigured: map[string]string{},
