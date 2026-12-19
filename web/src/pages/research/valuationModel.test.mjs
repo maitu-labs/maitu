@@ -34,10 +34,10 @@ test('when today’s temperature is missing it falls back to the previous day: 3
   assert.match(temperatureFallback(last, prev).title, /^今日有指标尚未发布/)
   assert.equal(temperatureFallback({ date: '2026-12-18', tS: 40 }, prev), null, '今天算出来了就不用回落')
   assert.equal(temperatureFallback(last, { date: '2026-12-17', tS: null }), null, '上一交易日也没有时不编数')
-  // 和首页“今日”的仓位卡同一口径：同一个数、同一个日期。
+  // 和首页“今日”的仓位卡同一句：同一个数、同一个日期、同样写“今日缺数据”。
   const { temperatureFallback: homeFallback } = await import('../today/todayModel.ts')
   const home = homeFallback(prev, { reason: '', missing: ['融资买入额'], fix: { action: 'sync-core', label: '' } })
-  assert.ok(home.text.includes(label.value) && home.text.includes(label.date), `首页 ${home.text} 与估值页 ${label.value}（${label.date}）一致`)
+  assert.equal(home.text, `温度 ${label.value}（${label.note}）`, "首页与估值页同一句：33.9°（12-17，今日缺数据）")
 
   assert.equal(scoreDayFor({ date: 'd', tS: 50 }, prev).tS, 50)
   assert.equal(scoreDayFor(last, prev), prev)
