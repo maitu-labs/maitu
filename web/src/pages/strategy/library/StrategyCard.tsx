@@ -53,7 +53,8 @@ export function StrategyCard({ item, actions }: { item: StrategyItem; actions: C
       </div>
       <p className="strat-card-summary" title={item.summary}>
         {target && <SecName code={target.code} name={target.name} className="mr-1.5" />}
-        {item.summary}
+        {/* 白话规则本来就以标的名开头时（如“沪深300 收盘价高于…”），名称 + 代码替换掉开头那个名字，不重复写 */}
+        {target && item.summary.startsWith(target.name) ? item.summary.slice(target.name.length).trimStart() : item.summary}
       </p>
       <div className="strat-card-bt">
         <div className="strat-card-label">{backtestSpan(bt?.available ? bt : null)}</div>

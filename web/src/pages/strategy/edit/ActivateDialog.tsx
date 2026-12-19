@@ -49,7 +49,7 @@ export function ActivateDialog({ strategyKey, name, onClose, onDone }: {
       {error && <p className="error m-0 mb-2" role="alert">{error}</p>}
       {!impacts && !error && <p className="m-0 text-sm text-[var(--ink-2)]" aria-live="polite">正在读取影响清单…</p>}
       {impacts && (
-        <ol className="m-0 grid gap-2 pl-5 text-sm" data-ux-block="activate-impacts">
+        <ol className="m-0 grid list-decimal gap-2 pl-5 text-sm" data-ux-block="activate-impacts">
           {impacts.map((it) => (
             <li key={it.id}>
               {it.text}

@@ -988,13 +988,14 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
                   tone: 'down',
                   sub: `估值档持仓 ${strategyLacksData(valBase, runInsufficient) ? '算不出' : valBase ? signedPct(valBase.maxDD) : '—'} · 买入持有 ${holdBase ? signedPct(holdBase.maxDD) : '—'}`,
                 },
-                {
+                // 本策略就是估值档持仓时不再拿它和自己比
+                ...(currentLine === 'valuation' ? [] : [{
                   key: 'valuation',
                   label: '估值档持仓收益',
                   value: strategyLacksData(valBase, runInsufficient) ? '算不出' : valBase ? signedPct(valBase.totalRet) : '—',
                   tone: strategyLacksData(valBase, runInsufficient) ? 'warn' : toneOf(valBase?.totalRet),
                   sub: strategyLacksData(valBase, runInsufficient) ? '缺估值数据，无法对比' : valBase ? `${focusStrat.totalRet >= valBase.totalRet ? '超额' : '相差'} ${signedPct(focusStrat.totalRet - valBase.totalRet)}` : '',
-                },
+                }]),
                 {
                   key: 'benchmark',
                   label: `${r?.benchmarkName ?? '沪深300价格指数'}基准`,
