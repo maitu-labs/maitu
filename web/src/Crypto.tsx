@@ -31,7 +31,7 @@ import {
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue'
-import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, splitPair, takeCryptoBackfill, undoFollow } from './cryptoListModel'
+import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, priceDigits, splitPair, takeCryptoBackfill, undoFollow } from './cryptoListModel'
 import { isPageHash, pageHref } from './navigationModel'
 import './crypto.css'
 
@@ -51,7 +51,6 @@ type BottomTab = 'perp' | 'archive'
 function label(ms: number, daily: boolean) {
   return beijingStamp(ms, daily)
 }
-const digitsFor = (p: number) => (p >= 100 ? 2 : p >= 1 ? 4 : 6)
 const baseOf = (sym: string) => splitPair(sym)?.base ?? sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
 const hashSymbol = () => new URLSearchParams(location.hash.split('?')[1]).get('symbol') ?? ''
 // X3：URL 同时携带 venue/market，切换品种时保留选择。
@@ -575,7 +574,7 @@ export default function Crypto() {
       low: bars.map((b) => b.l),
       volume: bars.map((b) => knownVolume(b.v)),
       title: `${pairLabel(symbol)} ${IV_TEXT[interval] ?? interval}${market === 'perp' ? ' · 永续' : ''}`,
-      digits: digitsFor(close[close.length - 1]),
+      digits: priceDigits(close[close.length - 1]), // 与报价头、左栏同一套小数位（cryptoListModel.priceDigits）
       volUnit: baseOf(symbol),
     }, technical, undefined, palette)
   }, [bars, interval, symbol, market, chartTheme, technical, palette])

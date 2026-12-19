@@ -24,16 +24,26 @@ export function pairLabel(symbol: string): string {
 /** 计价币是不是美元类（价格前加 $）。 */
 const usdQuote = (quote: string | undefined) => quote === 'USDT' || quote === 'USDC' || quote === 'USD'
 
-/** 价格小数位：≥100 两位，≥1 四位，否则六位（BTC 计价的小数价再多两位）。 */
-export function priceDigits(price: number, quote?: string): number {
-  const base = price >= 100 ? 2 : price >= 1 ? 4 : 6
-  return usdQuote(quote) || !quote ? base : Math.max(base, 8)
+/**
+ * 价格小数位（v5 F2，复评 P2-2）：报价头、左栏列表、24h 关键位、K 线坐标与 OHLC 读数都用这一个函数，小数位一致。
+ * ≥100 两位，≥1 四位；<1 按量级保留 5 位有效数字（0.5 → 0.50000，0.05123 → 0.051230，0.00001234 → 0.000012340），最多 10 位。
+ * 低价币（DOGE、SHIB 等）因此能看出最后几位的跳动，不会被写成“$0.05”。
+ */
+export function priceDigits(price: number): number {
+  if (!Number.isFinite(price) || price <= 0) return 2
+  if (price >= 100) return 2
+  if (price >= 1) return 4
+  // 第一位有效数字在小数点后第几位：0.5 → 1，0.05 → 2，0.00001234 → 5（减一个极小量，避免 0.1 这类整数量级被算多一位）。
+  const lead = Math.ceil(-Math.log10(price) - 1e-9)
+  return Math.min(10, lead + 4)
 }
 
-/** 价格文字：美元类计价加 $，其他计价后缀计价币；缺失为空串（调用方显示带原因的“—”）。 */
+/** 价格文字：美元类计价加 $，其他计价后缀计价币；小数位见 priceDigits；缺失为空串（调用方显示带原因的“—”）。 */
 export function fmtPairPrice(price: number | null | undefined, quote?: string): string {
   if (price == null || !Number.isFinite(price) || price <= 0) return ''
-  const text = price.toLocaleString('en-US', { minimumFractionDigits: Math.min(2, priceDigits(price, quote)), maximumFractionDigits: priceDigits(price, quote) })
+  // 小数位固定（不去掉末尾的 0）：同一个交易对的价格位数不随跳价变化，列表、报价头和 OHLC 对得上。
+  const digits = priceDigits(price)
+  const text = price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
   return usdQuote(quote) || !quote ? `$${text}` : `${text} ${quote}`
 }
 

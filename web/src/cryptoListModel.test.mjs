@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  chartState, fmtPairPrice, fmtTurnover, followAdd, followMove, followRemove, keyLevels, normalizeQuery, pairLabel, pairQuote,
+  chartState, fmtPairPrice, fmtTurnover, followAdd, followMove, followRemove, keyLevels, normalizeQuery, pairLabel, pairQuote, priceDigits,
   isPeggedStable, quickAddCandidates, splitPair, submitTarget, undoFollow, CRYPTO_BACKFILL_KEY, markCryptoBackfill, takeCryptoBackfill,
 } from './cryptoListModel.ts'
 
@@ -19,10 +19,29 @@ test('pairs split on the same quote suffixes as the backend', () => {
   assert.equal(pairLabel('WEIRD'), 'WEIRD')
 })
 
+// v5 F2（复评 P2-2）：低价币按量级保留 5 位有效数字，DOGE 0.05 不再写成“$0.05”；小数位固定，看得出跳动。
+test('price digits follow the price magnitude (5 significant digits below 1)', () => {
+  assert.equal(priceDigits(91234.5), 2)
+  assert.equal(priceDigits(150), 2)
+  assert.equal(priceDigits(2.5), 4)
+  assert.equal(priceDigits(0.5), 5)
+  assert.equal(priceDigits(0.1), 5)
+  assert.equal(priceDigits(0.0999), 6)
+  assert.equal(priceDigits(0.05), 6)
+  assert.equal(priceDigits(0.00001234), 9)
+  assert.equal(priceDigits(1e-12), 10, 'capped')
+  assert.equal(priceDigits(0), 2)
+  assert.equal(priceDigits(Number.NaN), 2)
+  assert.equal(fmtPairPrice(0.05, 'USDT'), '$0.050000')
+  assert.equal(fmtPairPrice(0.050123, 'USDT'), '$0.050123')
+  assert.equal(fmtPairPrice(0.00001234, 'USDT'), '$0.000012340')
+})
+
 test('prices and turnover format from interface values only', () => {
   assert.equal(fmtPairPrice(91234.567, 'USDT'), '$91,234.57')
-  assert.equal(fmtPairPrice(0.123456, 'USDT'), '$0.123456')
-  assert.equal(fmtPairPrice(0.0331, 'BTC'), '0.0331 BTC')
+  assert.equal(fmtPairPrice(0.123456, 'USDT'), '$0.12346')
+  assert.equal(fmtPairPrice(0.0331, 'BTC'), '0.033100 BTC')
+  assert.equal(fmtPairPrice(2.1, 'USDT'), '$2.1000', 'fixed digits: trailing zeros kept')
   assert.equal(fmtPairPrice(null, 'USDT'), '')
   assert.equal(fmtPairPrice(0, 'USDT'), '')
   assert.equal(fmtTurnover(1.2346e9, 'USDT'), '12.35 亿 USDT')
