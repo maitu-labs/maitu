@@ -18,8 +18,8 @@ import (
 
 const AnalyticalEngine = "duckdb"
 
-// memPct 是容器内存限制里分给这个库的比例（见 duck_memory.go）。
-func openAnalyticalDB(path string, memPct int) (*sql.DB, error) {
+// which 决定按哪个库的份额设 memory_limit（见 duck_memory.go）。
+func openAnalyticalDB(path string, which analyticalDB) (*sql.DB, error) {
 	dsn := ""
 	if path != "" && path != ":memory:" && !strings.HasPrefix(path, "file::memory:") {
 		if dir := filepath.Dir(path); dir != "" && dir != "." {
@@ -28,7 +28,7 @@ func openAnalyticalDB(path string, memPct int) (*sql.DB, error) {
 			}
 		}
 		dsn = filepath.ToSlash(path)
-		if opts := duckDSNOptions(memPct); len(opts) > 0 {
+		if opts := duckDSNOptions(which); len(opts) > 0 {
 			dsn += "?" + opts.Encode() // 见 duck_memory.go：跟随容器的内存与 CPU 限制
 		}
 	}
@@ -45,4 +45,13 @@ func openAnalyticalDB(path string, memPct int) (*sql.DB, error) {
 		db.SetMaxIdleConns(2)
 	}
 	return db, nil
+}
+
+// analyticalSettings 读回 DuckDB 实际生效的 memory_limit 与 threads，供启动日志打印（排查时不用猜）。
+func analyticalSettings(db *sql.DB) string {
+	var limit, threads string
+	if err := db.QueryRow(`SELECT current_setting('memory_limit'), CAST(current_setting('threads') AS VARCHAR)`).Scan(&limit, &threads); err != nil {
+		return "读取设置失败：" + err.Error()
+	}
+	return "memory_limit=" + limit + " threads=" + threads
 }

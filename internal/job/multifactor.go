@@ -14,19 +14,17 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// multiFactorQueueBelow：容器内存限制低于它时，多因子回测全进程同一时刻只跑一次（网页回测、策略对比、卡片摘要、
+// multiFactorSlots：容器内存限制低于 store.SmallContainerMemory（3GB）时，多因子回测全进程同一时刻只跑一次（网页回测、策略对比、卡片摘要、
 // 选股回测、AI 工具都经过 RunMultiFactorBacktest）。每次回测要逐期从 DuckDB 读全市场截面，并发时内存叠加、还互相抢 CPU。
 // 实测（2026-12-19，主实例数据副本，2GB / 1 CPU 容器）：编辑页同时发“回测 + 对比”两次多因子，要么 DuckDB 报
 // Out of Memory（memory_limit 用满），要么两次都拖过 170 秒超时；排队后先到的一次约 82 秒完成，后到的接着跑。
 // 不限内存或更大的容器（主实例 4GB）不排队、行为不变：那里预设回测、选股回测等后台任务单次可达 10 分钟，
 // 排队会让网页上的回测等到超时。
-const multiFactorQueueBelow = 3 << 30
-
 // multiFactorSlots 为 nil 时不排队。
 var multiFactorSlots = newMultiFactorSlots(store.ContainerMemoryLimit())
 
 func newMultiFactorSlots(containerLimit int64) chan struct{} {
-	if containerLimit > 0 && containerLimit < multiFactorQueueBelow {
+	if containerLimit > 0 && containerLimit < store.SmallContainerMemory {
 		return make(chan struct{}, 1)
 	}
 	return nil
@@ -52,7 +50,7 @@ func acquireMultiFactorSlot(ctx context.Context, slots chan struct{}) (func(), e
 	}
 }
 
-// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。小内存容器里同一时刻只跑一次（见 multiFactorQueueBelow）。
+// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。小内存容器里同一时刻只跑一次（见 multiFactorSlots）。
 func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.MultiFactorSpec) (backtest.MultiFactorResult, error) {
 	if err := spec.Validate(); err != nil {
 		return backtest.MultiFactorResult{}, err

@@ -11,29 +11,42 @@ func TestDuckMemoryLimitFromCgroup(t *testing.T) {
 			t.Fatalf("%q → %d, want %d", raw, got, want)
 		}
 	}
-	if got := memoryLimitFor(4<<30, duckMarketMemoryPct); got != "1843MB" {
+	if got := memoryLimitFor(4<<30, duckMarketMemoryPct, duckMarketMinMB); got != "1843MB" {
 		t.Fatalf("4GB container, market: %s", got)
 	}
-	if got := memoryLimitFor(2<<30, duckTickMemoryPct); got != "204MB" {
+	if got := memoryLimitFor(2<<30, duckTickSmallMemoryPct, duckTickMinMB); got != "204MB" {
 		t.Fatalf("2GB container, tick: %s", got)
 	}
-	if got := memoryLimitFor(128<<20, duckMarketMemoryPct); got != "128MB" {
-		t.Fatalf("floor: %s", got)
+	// 下限：行情库 256MB（再小跑不了全市场查询），盘口库 128MB。
+	if got := memoryLimitFor(256<<20, duckMarketMemoryPct, duckMarketMinMB); got != "256MB" {
+		t.Fatalf("market floor: %s", got)
+	}
+	if got := memoryLimitFor(256<<20, duckTickSmallMemoryPct, duckTickMinMB); got != "128MB" {
+		t.Fatalf("tick floor: %s", got)
 	}
 	t.Setenv("MT_DUCKDB_MEMORY_LIMIT", "2GB")
-	if got := duckMemoryLimit(duckTickMemoryPct); got != "2GB" {
+	if got := duckMemoryLimit(tickDB); got != "2GB" {
 		t.Fatalf("env override: %s", got)
 	}
 }
 
-// 两个 DuckDB 库的份额加起来要给 Go 与 SQLite 留出四成以上：原来各 45%，2GB 容器里只剩约 200MB。
-// 行情库不低于原来的 45%：降到 40% 时，两次多因子并发实测 DuckDB 报 Out of Memory。
-func TestDuckMemorySharesLeaveRoomForGo(t *testing.T) {
-	if total := duckMarketMemoryPct + duckTickMemoryPct; total > 60 {
-		t.Fatalf("market + tick = %d%%, want ≤ 60%%", total)
+// 份额：不低于 3GB 的容器（主实例 4GB）两个库都是原来的 45%，与合入前完全一致；
+// 小内存容器（< 3GB）里盘口库收紧到 10%，两个库合计不超过 60%，给 Go 与 SQLite 留出四成以上
+// （原来各 45%、合计 90%，2GB 容器里只剩约 200MB）。行情库任何时候都不低于 45%：降到 40% 时两次多因子并发实测报 Out of Memory。
+func TestDuckMemorySharesByContainerSize(t *testing.T) {
+	for _, limit := range []int64{3 << 30, 4 << 30, 16 << 30} {
+		market, _ := marketDB.memoryShare(limit)
+		tick, _ := tickDB.memoryShare(limit)
+		if market != 45 || tick != 45 {
+			t.Fatalf("%dGB container: market %d%%, tick %d%%, want both 45%% (unchanged)", limit>>30, market, tick)
+		}
 	}
-	if duckMarketMemoryPct < 45 {
-		t.Fatalf("market share %d%% < 45%%", duckMarketMemoryPct)
+	for _, limit := range []int64{1 << 30, 2 << 30, 3<<30 - 1} {
+		market, _ := marketDB.memoryShare(limit)
+		tick, _ := tickDB.memoryShare(limit)
+		if market+tick > 60 || market < 45 {
+			t.Fatalf("small container %d bytes: market %d%% + tick %d%%", limit, market, tick)
+		}
 	}
 }
 
@@ -70,7 +83,7 @@ func TestDuckDSNOptionsFollowContainerLimits(t *testing.T) {
 	t.Setenv("MT_DUCKDB_THREADS", "")
 	// docker run --memory 2g --cpus 1（cgroup v2）
 	fakeCgroup(t, map[string]string{cgroupLimitFiles[0]: "2147483648\n", cgroupCPUMax: "100000 100000\n"})
-	market, tick := duckDSNOptions(duckMarketMemoryPct), duckDSNOptions(duckTickMemoryPct)
+	market, tick := duckDSNOptions(marketDB), duckDSNOptions(tickDB)
 	if market.Get("memory_limit") != "921MB" || tick.Get("memory_limit") != "204MB" {
 		t.Fatalf("memory_limit: market %q, tick %q", market.Get("memory_limit"), tick.Get("memory_limit"))
 	}
@@ -83,20 +96,26 @@ func TestDuckDSNOptionsFollowContainerLimits(t *testing.T) {
 
 	// 不限内存、不限 CPU（测试机主实例没有 --cpus）：什么都不加，沿用 DuckDB 默认。
 	fakeCgroup(t, map[string]string{cgroupLimitFiles[0]: "max\n", cgroupCPUMax: "max 100000\n"})
-	if opts := duckDSNOptions(duckMarketMemoryPct); len(opts) != 0 {
+	if opts := duckDSNOptions(marketDB); len(opts) != 0 {
 		t.Fatalf("no limits: %v", opts)
+	}
+
+	// 主实例：--memory 4g、不限 CPU。两个库都是 1843MB、不设线程数，与合入前完全一致。
+	fakeCgroup(t, map[string]string{cgroupLimitFiles[0]: "4294967296\n", cgroupCPUMax: "max 100000\n"})
+	if m, k := duckDSNOptions(marketDB), duckDSNOptions(tickDB); m.Encode() != "memory_limit=1843MB" || k.Encode() != "memory_limit=1843MB" {
+		t.Fatalf("4GB main instance: market %q, tick %q", m.Encode(), k.Encode())
 	}
 
 	// cgroup v1
 	fakeCgroup(t, map[string]string{cgroupLimitFiles[1]: "4294967296", cgroupCPUQuotaV1: "200000\n", cgroupCPUPeriodV1: "100000\n"})
-	if opts := duckDSNOptions(duckMarketMemoryPct); opts.Get("memory_limit") != "1843MB" || opts.Get("threads") != "2" {
+	if opts := duckDSNOptions(marketDB); opts.Get("memory_limit") != "1843MB" || opts.Get("threads") != "2" {
 		t.Fatalf("cgroup v1: %v", opts)
 	}
 
 	// 环境变量优先
 	t.Setenv("MT_DUCKDB_MEMORY_LIMIT", "1GB")
 	t.Setenv("MT_DUCKDB_THREADS", "3")
-	if opts := duckDSNOptions(duckTickMemoryPct); opts.Get("memory_limit") != "1GB" || opts.Get("threads") != "3" {
+	if opts := duckDSNOptions(tickDB); opts.Get("memory_limit") != "1GB" || opts.Get("threads") != "3" {
 		t.Fatalf("env override: %v", opts)
 	}
 	t.Setenv("MT_DUCKDB_THREADS", "0")

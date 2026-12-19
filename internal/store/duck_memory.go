@@ -11,19 +11,54 @@ import (
 // DuckDB 默认按“本机总内存的 80%”设内存上限、按本机核数开线程，看不到容器的内存与 CPU 限制：测试机 23GB 内存、容器限 4GB 时，
 // 因子研究（11 年全市场日线的窗口计算）实测把容器顶到 4GB 被系统杀掉（2026-12-11）。
 // 有容器内存限制时按比例给 DuckDB 设上限（其余留给 Go 进程与 SQLite），超出时 DuckDB 落盘到临时目录而不是撑爆容器。
-// market.duckdb 与 tick.duckdb 是两个独立的 DuckDB 实例，各自的上限要加起来算：原来各给 45%、合计 90%，
-// 2GB 容器里只剩 200MB 给 Go 和 SQLite（2026-12-19）。现在行情库仍是 45%（再低时两次多因子并发实测会报 Out of Memory，多因子另有排队，
-// 见 job.multiFactorSlots），盘口库（Polymarket 盘口，平时很小）降到 10%，合计 55%。
+// market.duckdb 与 tick.duckdb 是两个独立的 DuckDB 实例，各自的上限要加起来算：两个库各 45%、合计 90%，
+// 2GB 容器里只剩约 200MB 给 Go 和 SQLite（2026-12-19）。所以小内存容器（< 3GB，评审、预览容器）里盘口库只取 10%，
+// 合计 55%；不低于 3GB 的容器（主实例 4GB）两个库仍各 45%，与原来一致——盘口库在主实例上有持续写入和整表清理，
+// 没有实测依据不去动它。行情库不低于 45%：降到 40% 时，2GB 容器里两次多因子并发实测 DuckDB 报 Out of Memory。
 // 有容器 CPU 限制时线程数跟随限制（向上取整）：每个线程都有自己的哈希表与排序缓冲，--cpus 1 的容器开 4 个线程只多占内存。
-// MT_DUCKDB_MEMORY_LIMIT（如 2GB，两个库都用这个值）与 MT_DUCKDB_THREADS 可以直接指定。
+// MT_DUCKDB_MEMORY_LIMIT（如 2GB，两个库都用这个值）与 MT_DUCKDB_THREADS 可以直接指定。启动日志打印两个库最终的设置。
+
+// SmallContainerMemory：容器内存限制低于它时按“小内存容器”收紧（盘口库份额、多因子回测排队，见 job.multiFactorSlots）。
+const SmallContainerMemory = 3 << 30
+
+// analyticalDB 区分两个 DuckDB 库：份额与下限不同。
+type analyticalDB int
 
 const (
-	// duckMarketMemoryPct、duckTickMemoryPct 是容器内存限制里分给行情库、盘口库的比例。
+	marketDB analyticalDB = iota // market.duckdb：全市场日线、财报、因子截面
+	tickDB                       // tick.duckdb：Polymarket 盘口与现货快照
+)
+
+func (db analyticalDB) String() string {
+	if db == tickDB {
+		return "盘口库"
+	}
+	return "行情库"
+}
+
+const (
+	// duckMarketMemoryPct 是容器内存限制里分给行情库的比例。
 	duckMarketMemoryPct = 45
-	duckTickMemoryPct   = 10
+	// duckTickMemoryPct 是盘口库的比例；小内存容器里用 duckTickSmallMemoryPct。
+	duckTickMemoryPct      = 45
+	duckTickSmallMemoryPct = 10
+	// duckMarketMinMB、duckTickMinMB 是按比例换算后的下限：行情库再小就跑不了全市场查询。
+	duckMarketMinMB = 256
+	duckTickMinMB   = 128
 	// duckThreadsMaximum 是按 CPU 限制换算出的线程数上限。
 	duckThreadsMaximum = 64
 )
+
+// memoryShare 返回这个库在给定容器内存限制下的份额（百分比）与下限（MB）。
+func (db analyticalDB) memoryShare(containerLimit int64) (int, int64) {
+	if db == tickDB {
+		if containerLimit < SmallContainerMemory {
+			return duckTickSmallMemoryPct, duckTickMinMB
+		}
+		return duckTickMemoryPct, duckTickMinMB
+	}
+	return duckMarketMemoryPct, duckMarketMinMB
+}
 
 // cgroupLimitFiles：cgroup v2 与 v1 的内存限制文件。
 var cgroupLimitFiles = []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}
@@ -37,9 +72,9 @@ var (
 )
 
 // duckDSNOptions 返回打开 DuckDB 文件时附加的配置（memory_limit、threads）；没有容器限制也没设环境变量时为空。
-func duckDSNOptions(memPct int) url.Values {
+func duckDSNOptions(db analyticalDB) url.Values {
 	opts := url.Values{}
-	if limit := duckMemoryLimit(memPct); limit != "" {
+	if limit := duckMemoryLimit(db); limit != "" {
 		opts.Set("memory_limit", limit)
 	}
 	if threads := duckThreads(); threads > 0 {
@@ -49,12 +84,13 @@ func duckDSNOptions(memPct int) url.Values {
 }
 
 // duckMemoryLimit 返回要设置的 DuckDB memory_limit（空串表示沿用 DuckDB 默认）。
-func duckMemoryLimit(pct int) string {
+func duckMemoryLimit(db analyticalDB) string {
 	if v := strings.TrimSpace(os.Getenv("MT_DUCKDB_MEMORY_LIMIT")); v != "" {
 		return v
 	}
 	if limit := ContainerMemoryLimit(); limit > 0 {
-		return memoryLimitFor(limit, pct)
+		pct, floorMB := db.memoryShare(limit)
+		return memoryLimitFor(limit, pct, floorMB)
 	}
 	return ""
 }
@@ -84,10 +120,10 @@ func parseCgroupMemoryLimit(raw string) int64 {
 	return n
 }
 
-// memoryLimitFor 把容器内存限制按 pct 换算成 DuckDB 的 memory_limit（MB，至少 128MB）。
-func memoryLimitFor(limit int64, pct int) string {
+// memoryLimitFor 把容器内存限制按 pct 换算成 DuckDB 的 memory_limit（MB，不低于 floorMB）。
+func memoryLimitFor(limit int64, pct int, floorMB int64) string {
 	mb := limit * int64(pct) / 100 / (1 << 20)
-	return fmt.Sprintf("%dMB", max(mb, 128))
+	return fmt.Sprintf("%dMB", max(mb, floorMB))
 }
 
 // duckThreads 返回 DuckDB 线程数：MT_DUCKDB_THREADS 优先，其次是容器 CPU 限制（向上取整）；都没有时返回 0（沿用默认）。
