@@ -43,7 +43,7 @@
   .us-chart-note { padding: 3px 12px; border-bottom: 1px solid var(--line); color: var(--warn); font-size: var(--text-xs); }
 
   /* ---- 下方面板 ---- */
-  .us-btabs { display: flex; gap: 2px; }
+  .us-btabs { display: flex; align-items: center; gap: 2px; }
   .us-btabs button { height: 28px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-2); font: inherit; font-size: var(--text-sm); cursor: pointer; }
   .us-btabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--ink); font-weight: 600; }
   .us-pad { margin: 0; padding: 8px 12px; }
@@ -86,7 +86,8 @@
   .us-rules-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0 0 8px; font-size: var(--text-base); line-height: 1.6; }
   .us-rules-dl dt { color: var(--ink-3); }
   .us-rules-dl dd { margin: 0; color: var(--ink); }
-  .us-rules-dl ul { display: grid; gap: 2px; margin: 0; padding-left: 18px; }
+  .us-rules-dl ul { display: grid; gap: 2px; margin: 0; padding-left: 16px; list-style: disc; }
+  .us-rules-dl li { padding-left: 0; }
   .page-help[data-ux-block="us-rules"] p { margin: 0 0 6px; color: var(--ink-2); font-size: var(--text-base); line-height: 1.65; }
   .us-warn { color: var(--warn); }
 }

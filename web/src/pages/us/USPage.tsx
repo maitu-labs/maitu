@@ -12,16 +12,25 @@ import { usPageCode } from './usPageRoute'
 import '../watch/watch.css' // 风险地图（RiskMapCard，A 股看盘的组件）用到的样式只在这份文件里；直接打开 #/us 时也要加载
 import './us.css'
 
-/** 看盘页根元素到视口底部的高度：顶部偏移 + main 的下内边距（16px），与 A 股看盘页一致。 */
+/**
+ * 看盘页根元素到视口底部的高度：顶部偏移 + main 的下内边距（取实际值，没有时按 16px），与 A 股看盘页一致。
+ * 上方的内容（顶栏、横幅、通知条）出现或消失时顶部偏移会变，所以页面尺寸变化时都重算一次，不只在挂载和窗口缩放时算。
+ */
 function useTerminalHost() {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const set = () => el.style.setProperty('--term-host-top', `${Math.round(el.getBoundingClientRect().top + window.scrollY) + 16}px`)
+    const set = () => {
+      const pad = el.parentElement ? parseFloat(getComputedStyle(el.parentElement).paddingBottom) : NaN
+      const top = Math.round(el.getBoundingClientRect().top + window.scrollY + (Number.isFinite(pad) ? pad : 16))
+      if (el.style.getPropertyValue('--term-host-top') !== `${top}px`) el.style.setProperty('--term-host-top', `${top}px`)
+    }
     set()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(set)
+    observer?.observe(document.body)
     window.addEventListener('resize', set)
-    return () => window.removeEventListener('resize', set)
+    return () => { observer?.disconnect(); window.removeEventListener('resize', set) }
   }, [])
   return ref
 }

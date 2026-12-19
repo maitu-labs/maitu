@@ -18,6 +18,7 @@ import { FlashCell } from '../../ui/FlashCell'
 import { MarketList, type MarketListRow } from '../../ui/MarketList'
 import { SecName } from '../../ui/SecName'
 import { cleanSecName } from '../../ui/secNameModel'
+import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip } from '../../ui/Term'
 import { TerminalLayout } from '../../ui/TerminalLayout'
 import { US_CHINA, US_ETFS, US_INDICES, usDigits, usQuoteStatus, usSourceLabel, type USRef } from '../watch/usWatchModel'
@@ -231,6 +232,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
       {US_BOTTOM_TABS.map((t) => (
         <button key={t.key} type="button" role="tab" aria-selected={t.key === bottomTab} onClick={() => setBottomTab(t.key)}>{t.label}</button>
       ))}
+      {bottomTab === 'readbar' && <HelpTip helpKey="us-readbar" label="美股 K 线读盘" />}
     </div>
   )
   const bottom = (

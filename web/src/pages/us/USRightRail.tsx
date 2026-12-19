@@ -5,6 +5,7 @@ import { Info } from 'lucide-react'
 import type { USOvernight, USQuote, USSecurityStatus } from '../../api'
 import { pageHref } from '../../navigationModel'
 import { FlashCell } from '../../ui/FlashCell'
+import { HelpTip } from '../../ui/HelpTip'
 import { Panel } from '../../ui/Panel'
 import { SecName } from '../../ui/SecName'
 import { US_CHINA, US_INDICES, type USRef } from '../watch/usWatchModel'
@@ -37,11 +38,13 @@ function Board({ title, refs, groupKey, helpKey, quotes, overnight, active, tone
   active: string; tone: Tone; palette: 'cn' | 'us'; showCount?: boolean
 }) {
   const rows = usRows(refs, quotes, overnightItems(overnight, groupKey))
-  const meta = usBoardMeta(refs.map((r) => quotes[r.code]), overnight?.show ? overnight.date : undefined)
+  // 元信息只写一样：核心指数写时间（“美东 12-18 收盘”），热门中概写涨跌家数（时间和上一张卡相同，不重复，也免得 268px 里折行）
   const count = showCount ? upDownCount(rows) : null
+  const meta = count && count.known > 0
+    ? <span className="us-updown mono"><span className={tone(1)}>{count.up} 涨</span> <span className={tone(-1)}>{count.down} 跌</span></span>
+    : usBoardMeta(refs.map((r) => quotes[r.code]), overnight?.show ? overnight.date : undefined)
   return (
-    <Panel title={title} meta={meta} helpKey={helpKey} data-ux-block={helpKey} className="us-card"
-      actions={count && count.known > 0 ? <span className="us-updown mono"><span className={tone(1)}>{count.up} 涨</span> <span className={tone(-1)}>{count.down} 跌</span></span> : undefined}>
+    <Panel title={title} meta={meta} helpKey={helpKey} data-ux-block={helpKey} className="us-card">
       <BoardRows rows={rows} active={active} tone={tone} palette={palette} />
     </Panel>
   )
@@ -59,7 +62,7 @@ export function USRightRail({ status, quotes, overnight, active, tone, palette, 
       <Board title="热门中概" refs={US_CHINA} groupKey="china" helpKey="us-china" quotes={quotes} overnight={overnight} active={active} tone={tone} palette={palette} showCount />
       <section className="us-session" data-ux-block="us-session" aria-label="美股交易时段">
         <div className="us-session-line">
-          <strong>常规时段</strong>
+          <span className="inline-flex items-center gap-1"><strong>常规时段</strong><HelpTip helpKey="us-session" label="美股交易时段" /></span>
           {session && <span className="mono">{session}</span>}
         </div>
         <div className="us-session-line">
