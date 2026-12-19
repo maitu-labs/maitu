@@ -603,3 +603,31 @@ test('裸代码旧口径：带 data-sec 的 MarketList 行（A 股、美股、�
   assert.equal(findBareCodes([{ ...inner, sec: { attr: 'a:600519', row: false, text: '600519', name: '' } }]).bare.length, 1)
   assert.equal(secCoversOccurrence({ ...inner, sec: { attr: 'us:BABA', row: false, text: 'Alibaba BABA', name: '' } }), true)
 })
+
+// v5 F2（复评 P2-11、P2-12、S18）：评审脚本按 v5 的标记判断，不再按 v4 的旧标记误报“未上线 / 0 个引用”。
+test('F2：perf.mjs / switch.mjs 支持 MT_SESSION 登录（与 run.mjs 一致），缺登录信息时报出来', async () => {
+  const { missingAuthEnv } = await import('../../tools/ux-review/perf.mjs')
+  const base = { PLAYWRIGHT_DIR: '/tmp/pw', MT_BASE_URL: 'https://example.invalid' }
+  assert.deepEqual(missingAuthEnv({ ...base, MT_SESSION: 's' }), [])
+  assert.deepEqual(missingAuthEnv({ ...base, MT_PASSWORD: 'p' }), [])
+  assert.deepEqual(missingAuthEnv(base), ['MT_SESSION 或 MT_PASSWORD'])
+  assert.deepEqual(missingAuthEnv({}), ['PLAYWRIGHT_DIR', 'MT_BASE_URL', 'MT_SESSION 或 MT_PASSWORD'])
+})
+
+test('F2：v5 场景标记——引用认 data-evidence、加密入口叫“加密”、美股授权说明、涨停连板标签、仓位大字、我的栏原因按数据排除', async () => {
+  const { readFileSync } = await import('node:fs')
+  const scenarios = readFileSync(new URL('../../tools/ux-review/scenarios.mjs', import.meta.url), 'utf8')
+  assert.match(scenarios, /const AI_CITES = 'main \[data-evidence\], /, 'S16：EvidenceText 的淡虚线数字算引用')
+  assert.match(scenarios, /\[\.\.\.NAV_LINK\('加密'\), \.\.\.NAV_LINK\('加密与预测'\)\]/, 'S17：顶栏“加密”')
+  assert.match(scenarios, /const US_LICENSE = \/非交易所授权\|数据授权说明\//, 'S20、S21：v5 的来源标签')
+  assert.match(scenarios, /const US_HASH = \(code\) => `#\/us\?code=/, 'S20：美股页 #/us')
+  assert.match(scenarios, /#today-tab-limit/, 'S25：先点“涨停连板”标签')
+  assert.match(scenarios, /\[data-ux-block="position"\] \.advice-num/, 'S7：仓位建议卡的大字')
+  const extract = readFileSync(new URL('../../tools/ux-review/extract.mjs', import.meta.url), 'utf8')
+  assert.match(extract, /'\[data-ux-block="my-day"\] \.reasons',/, 'P2-12：我的栏原因徽章不算小字')
+  assert.match(extract, /querySelectorAll\('\[data-evidence\],\[data-cite\]/, 'AI 卡片的引用计数也认 data-evidence')
+  // 页面这一侧：原因徽章确实在 my-day 区块的 .reasons 里。
+  const myday = readFileSync(new URL('./pages/today/MyDayPanel.tsx', import.meta.url), 'utf8')
+  assert.match(myday, /data-ux-block="my-day"/)
+  assert.match(myday, /<div className="reasons">/)
+})

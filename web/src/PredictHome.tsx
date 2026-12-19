@@ -9,7 +9,7 @@ import { useStreamStatus } from './hooks/streamHub'
 import { PredictSetup, PredictSyncProblem } from './PredictSetup'
 import { PM_FIRST_SYNC_REFRESH_MS, pmFirstSyncing, pmSyncProblem } from './predictSetupModel'
 import { HelpTip } from './ui/HelpTip'
-import { PageHelp } from './ui/PageHelp'
+import { PageHeader } from './ui/PageHeader'
 
 // P9-B4：各 Tab 的重量级面板按需懒加载。
 const ShadowPanel = lazy(() => import('./PMSim').then((m) => ({ default: m.ShadowPanel })))
@@ -114,11 +114,7 @@ export default function Home() {
   if (state && !state.configured) {
     return (
       <div className="page">
-        <div className="page-head">
-          <div>
-            <h1 className="flex items-center gap-2">Polymarket 预测市场 <PageHelp page="predict" /></h1>
-          </div>
-        </div>
+        <PageHeader title="Polymarket 预测市场" page="predict" />
         <PredictSetup state={state} onChanged={load} />
       </div>
     )
@@ -129,19 +125,17 @@ export default function Home() {
   const simEquity = simSummary ? simSummary.accounts.reduce((a, x) => a + x.equity, 0) : 0
   const simCashInit = simSummary ? simSummary.accounts.reduce((a, x) => a + x.account.cash, 0) : 0
   const simPnl = simEquity - simCashInit
+  // 没有模拟账户（且没有熔断要提示）时，权益卡换成一行入口。
+  const noSimAccount = !!simSummary && simSummary.accounts.length === 0 && !simSummary.globalHalt
   const book = state?.configured ? state.book : null
   const shadow = state?.configured ? state.shadow : null
   const activeEvals = (shadow?.evals ?? []).filter((e) => e.ok).length
 
   return (
     <div className="page">
-      {/* 顶部标题 + 悬浮搜索 + 同步按钮 */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="m-0 flex items-center gap-2">Polymarket 预测市场 <PageHelp page="predict" /></h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
+      {/* 顶部标题（ⓘ 悬停一句、点击打开帮助抽屉，v5 D2d：不再有独立的“这页怎么用”按钮）+ 悬浮搜索 + 同步按钮 */}
+      <PageHeader title="Polymarket 预测市场" page="predict" actions={
+        <>
           <div ref={searchRef} className="relative w-64 sm:w-80">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
             <input
@@ -198,8 +192,8 @@ export default function Home() {
               {state.status.running ? '同步中…' : '立即同步'}
             </button>
           )}
-        </div>
-      </div>
+        </>
+      } />
 
       {error && (
         <div className="error" role="alert">
@@ -209,9 +203,10 @@ export default function Home() {
 
       {syncProblem && state?.configured && <PredictSyncProblem problem={syncProblem} state={state} onChanged={load} />}
 
-      {/* 顶部 4 卡实时遥测条 */}
+      {/* 顶部实时遥测条（4 卡）。还没有模拟账户时不画“$0.00 · 0 个模拟账户”的空卡（方案 4.4：没有意义的 0 计数卡删掉），
+          改为卡片下方的一行入口。 */}
       {state?.configured && (
-        <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
+        <div className={`grid grid-cols-2 gap-3.5 ${noSimAccount ? 'xl:grid-cols-3' : 'xl:grid-cols-4'}`}>
           <div className="panel p-4">
             <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
               <span>盘口采集</span>
@@ -257,7 +252,7 @@ export default function Home() {
             </div>
           </button>
 
-          <button
+          {!noSimAccount && <button
             type="button"
             onClick={() => openLab('sim')}
             className="panel p-4 text-left transition-colors hover:border-[var(--line-strong)]"
@@ -281,7 +276,7 @@ export default function Home() {
             <div className="mt-1 text-xs text-[var(--ink-3)]">
               {simSummary ? `${simSummary.accounts.length} 个模拟账户 · 点击管理` : '加载中…'}
             </div>
-          </button>
+          </button>}
 
           <div className="panel p-4">
             <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
@@ -299,6 +294,11 @@ export default function Home() {
             </div>
           </div>
         </div>
+      )}
+      {state?.configured && noSimAccount && (
+        <button type="button" className="btn btn-ghost h-7 self-start px-2 text-xs" onClick={() => openLab('sim')} data-pm-sim-entry="">
+          <Wallet className="h-3.5 w-3.5" aria-hidden />还没有 Polymarket 模拟账户 · 新建一个 →
+        </button>
       )}
 
       {/* 3 个清晰工作区 Tab */}

@@ -1368,6 +1368,12 @@ body:has(.mobile-drawer[open]) { overflow: hidden; }
   .mt-data-banner > svg { color: var(--warn); }
   .mt-data-banner-text { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
   .mt-data-banner-note { min-width: 0; overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+  /* “修复全部”后没有启动的项：横幅下面逐行“名称 原因 [下一步]”（复评 P2-5）。 */
+  .mt-data-banner.has-fails { flex-wrap: wrap; }
+  .mt-data-banner-fails { display: grid; flex-basis: 100%; gap: 2px; margin: 0; padding: 0 0 2px 22px; list-style: none; }
+  .mt-data-banner-fails > li { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+  .mt-data-banner-fails b { flex: none; font-weight: 500; }
+  .mt-data-banner-why { min-width: 0; color: var(--ink-2); }
 
   /* SecName（方案 4.4）：XD / XR / DR / N / C 前缀是小标签；窄列两行模式。 */
   .sec-prefix {

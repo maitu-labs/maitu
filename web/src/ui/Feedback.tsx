@@ -146,9 +146,9 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
      <ToastHostCtx.Provider value={registerHost}>
       {children}
 
-      {/* 右上角 Toast 轻提示堆叠；有模态弹窗打开时渲染进最上层弹窗（见 useToastHost） */}
+      {/* 右上角 Toast 轻提示堆叠；有模态弹窗打开时渲染进最上层弹窗（见 useToastHost）；消息中心打开时让到它左边（ui/shell.css） */}
       {portalInto(hosts.at(-1), <div
-        className="pointer-events-none fixed top-16 right-4 left-4 z-[60] flex flex-col gap-2 sm:left-auto sm:w-96 sm:max-w-sm"
+        className="mt-toast-stack pointer-events-none fixed top-16 right-4 left-4 z-[60] flex flex-col gap-2 sm:left-auto sm:w-96 sm:max-w-sm"
         aria-live="polite"
         aria-relevant="additions"
       >
