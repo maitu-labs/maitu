@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { ChevronLeft, Search } from 'lucide-react'
+import { ChevronLeft, CircleHelp, Search } from 'lucide-react'
 import { api } from '../../api'
 import type { CloudScopeKey, CloudSizeKey, HomeIndexQuote, HomeMarket, MarketCloud } from '../../api/types'
 import { queryCache, useQuery } from '../../hooks/useQuery'
@@ -7,12 +7,12 @@ import { pageHref, resolveHash } from '../../navigationModel'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { readScreenerSession, writeScreenerSession } from '../../screenerFilters'
 import { useToast } from '../../ui/Feedback'
+import { HelpDrawer } from '../../ui/HelpDrawer'
 import { HelpTip } from '../../ui/HelpTip'
-import { PageHelp } from '../../ui/PageHelp'
 import { EmptyState, ErrorState, InsufficientState, Spinner } from '../../ui/StateViews'
 import { CloudMap } from './CloudMap'
 import { CloudSidebar } from './CloudSidebar'
-import { CloudTooltip, prefetchCloudTooltip, preloadKlineRenderer } from './CloudTooltip'
+import { CloudTooltip, preloadKlineRenderer } from './CloudTooltip'
 import {
   BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudCodeParam, cloudCompactKey, cloudKey, cloudPollMs, cloudQueryKey, deepLinkAction, locateTarget, cloudStatus, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
   type CloudHit, type KeyState, type SortKey,
@@ -66,6 +66,7 @@ export default function CloudPage() {
   const [query, setQuery] = useState('')
   const [flash, setFlash] = useState<{ code: string; key: number } | null>(null)
   const [fixing, setFixing] = useState(false)
+  const [pageHelp, setPageHelp] = useState(false)
   const hoverTimer = useRef(0)
   const tipBox = useRef<HTMLDivElement>(null)
   const mouse = useRef({ x: 0, y: 0 })
@@ -117,12 +118,9 @@ export default function CloudPage() {
       setTip(null)
       return
     }
-    hoverTimer.current = window.setTimeout(() => {
-      const st = decoded?.stocks.get(code)
-      if (st) prefetchCloudTooltip(code, st.l2, data?.asOf ?? '')
-      setTip(code)
-    }, HOVER_DELAY)
-  }, [decoded, data?.asOf])
+    // v5 W6：悬停浮窗默认紧凑，日 K 与迷你分时等固定（Space）后才取，悬停时不再预取。
+    hoverTimer.current = window.setTimeout(() => setTip(code), HOVER_DELAY)
+  }, [])
   useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
   // 首屏画完后预取日 K 渲染器分块（浮窗第一次出现时不再等它下载）。
   useEffect(() => {
@@ -272,7 +270,6 @@ export default function CloudPage() {
           ) : (
             <h1 className="cloud-title">云图 · {title}</h1>
           )}
-          <span className="hidden text-[11px] text-[var(--ink-3)] xl:inline">面积 = {size === 'amount' ? '成交额' : size === 'float' ? '流通市值' : '总市值'} · 颜色 = 涨跌</span>
           <div className="ml-auto flex items-center gap-1.5">
             <div className={`cloud-search ${searching ? 'is-open' : ''}`}>
               <Search size={13} aria-hidden />
@@ -291,8 +288,13 @@ export default function CloudPage() {
                 </ul>
               )}
             </div>
-            <PageHelp page="cloud" />
             <HelpTip helpKey="cloud-map" label="云图" />
+            {/* v5 D2d：“这页怎么用”收成一个图标，点开右侧帮助抽屉（L3）。面积与颜色的口径在 ⓘ 里。 */}
+            <button type="button" className="btn btn-ghost h-7 w-7 justify-center px-0" data-page-help="cloud" aria-haspopup="dialog"
+              aria-label="这页怎么用" title="这页怎么用" onClick={() => setPageHelp(true)}>
+              <CircleHelp size={14} aria-hidden="true" />
+            </button>
+            {pageHelp && <HelpDrawer page="cloud" onClose={() => setPageHelp(false)} />}
           </div>
         </header>
         {data?.note && <p className="cloud-banner" role="status">{data.note}</p>}
@@ -327,8 +329,10 @@ export default function CloudPage() {
           ))}
           <span className="text-[11px] text-[var(--ink-3)]">涨</span>
           <span className="cloud-chip halt" title="停牌或今天没有成交">停牌</span>
-          {decoded && decoded.approx > 0 && <span className="cloud-chip hatch" title="缺所选口径的数值，面积按成交额折算">斜纹 = 面积按成交额折算</span>}
+          {decoded && decoded.approx > 0 && <span className="cloud-chip hatch" title="缺所选口径的数值，面积按成交额折算">斜纹</span>}
           {band != null && <button type="button" className="btn btn-ghost h-6 px-2 text-[11px]" onClick={() => setBand(null)}>显示全部</button>}
+          {/* v5 W6（方案 6.9）：分档、停牌、斜纹的说明都在图例的 ⓘ 里。 */}
+          <HelpTip helpKey="cloud-legend" label="云图图例" />
         </footer>
         {decoded && <CloudTable data={decoded} zoom={zoom} />}
       </section>
