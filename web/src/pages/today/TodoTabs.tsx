@@ -12,7 +12,7 @@ export function TodoTabs({ tabs, render }: { tabs: TodoTab[]; render: (key: Todo
   const active = tabs.some((t) => t.key === picked) ? picked : tabs[0]?.key ?? 'news'
   const helpKey = active === 'news' ? 'important-news' : active === 'watch' ? 'watchworthy' : active === 'brief' ? 'brief' : ''
   return (
-    <section className="panel today-todo-tabs" aria-label="今天该看什么" data-ux-block="todo-tabs">
+    <section className="panel today-todo-tabs" aria-label="今天该看什么" data-today-todo="">
       <div className="panel-head border-b border-[var(--line)]">
         <div className="today-tabs" role="tablist" aria-label="今天该看什么" onKeyDown={(e) => onTabListKeyDown(e)}>
           {tabs.map((t) => (

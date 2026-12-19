@@ -68,6 +68,16 @@ export const TODAY_HELP: Record<string, HelpEntry> = {
     trackPage: 'sim',
     terms: ['simAccount', 'riskQuota'],
   },
+  // v5 W6：首页的“数据状态”卡已由顶部数据横幅（data-banner）替代；条目保留给仍引用这个区块名的地方（如悬浮通知的避让规则）。
+  'data-status': {
+    title: '数据状态',
+    what: '首页原来的数据清单卡片，v5 起改为顶部的数据横幅：只在有数据过期或缺失时出现，列出待修复的项，带“修复全部”和“详情”。',
+    aim: 'risk',
+    helps: '建议和信号都依赖这些数据；某一项旧了，相关结论就要打折扣，先修复再相信上面的结论。',
+    source: '数据健康检查，每次同步后更新；和顶栏状态胶囊是同一份数据。',
+    track: '不涉及信号，没有战绩。',
+    trackPage: 'data',
+  },
   rank: {
     title: '涨跌榜',
     what: '云图下面默认折叠的一行，标题旁写涨停、跌停家数和炸板率；点开看今天涨幅、跌幅、量比、换手排在前面的股票，可以切换榜单。',
