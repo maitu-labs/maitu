@@ -377,8 +377,8 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
       paramsActions={<button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy} onClick={() => void run(spec)}><Play size={13} />{busy ? '回测中…' : '运行回测'}</button>}
       params={<>
       <section className="grid gap-2" aria-label="自定义策略工具栏">
-        <div className="flex flex-wrap items-center gap-2">
-          {templates.length > 0 && <select aria-label="快捷模板" value="" onChange={(e) => {
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
+          {templates.length > 0 && <select aria-label="快捷模板" className="min-w-0" value="" onChange={(e) => {
             const tpl = templates.find(item => item.id === e.target.value)
             if (!tpl) return
             const next = { ...copySpec(tpl.spec), execLag: 1 }

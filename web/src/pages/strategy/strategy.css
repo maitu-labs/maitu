@@ -106,3 +106,22 @@
 .bt-chip button { border: 0; background: transparent; padding: 2px; color: var(--ink-3); cursor: pointer; line-height: 0; border-radius: 999px; }
 .bt-chip button:hover { color: var(--bad); }
 .bt-factor-row { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem auto; align-items: center; gap: 6px; font-size: 12px; }
+/* 参数栏里的输入框与下拉：和全站表单一样的描边与底色（这些表单不再套 .field）。 */
+.bt-form input:not([type="checkbox"]):not([type="radio"]),
+.bt-form-2 input:not([type="checkbox"]):not([type="radio"]),
+.bt-form select,
+.bt-form-2 select,
+.bt-workbench-params-body > section > .relative > input {
+  height: 30px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+.bt-form input:focus, .bt-form-2 input:focus, .bt-form select:focus, .bt-form-2 select:focus { outline: none; border-color: var(--accent); }
+.bt-form-2 label.field-check, .bt-form label.field-check { display: flex; align-items: center; gap: 6px; }

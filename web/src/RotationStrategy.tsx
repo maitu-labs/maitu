@@ -164,8 +164,8 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
   return <BacktestWorkbench workbench="rotation" paramsTitle="轮动条件" open={rulesOpen} onOpenChange={setRulesOpen} summary={summary} paramsActions={run1}
     params={<>
       <section className="grid gap-2" aria-label="轮动策略工具栏">
-        <div className="flex flex-wrap items-center gap-2">
-          <select aria-label="快捷模板" value="" disabled={!!busy} onChange={(e) => {
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
+          <select aria-label="快捷模板" className="min-w-0" value="" disabled={!!busy} onChange={(e) => {
             const item = templates.find(t => t.name === e.target.value)
             if (item) { applySpec(item.spec, item.name); void run(item.spec) }
           }}><option value="">选择模板</option>{templates.map(item => <option key={item.name}>{item.name}</option>)}</select>
