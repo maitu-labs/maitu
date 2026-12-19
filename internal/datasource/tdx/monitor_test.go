@@ -55,3 +55,10 @@ func TestQuoteAddrOrderRotates(t *testing.T) {
 		}
 	}
 }
+
+func TestFiveDayMainNetIsSuperPlusLarge(t *testing.T) {
+	// 600519 实测（2026-12-18 收盘后）：超大 −1.12 亿、大单 −9.03 亿；“主力买入 − 卖出”只有 −0.05 亿，对不上。
+	if got := fiveDayMainNet(-112217088, -902851456); got != -1015068544 {
+		t.Fatalf("五日主力净额应等于超大单 + 大单：%v", got)
+	}
+}

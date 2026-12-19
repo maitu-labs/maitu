@@ -620,6 +620,9 @@ func codeMarket(code string) string {
 	return "sz"
 }
 
+// CanonicalNewsCodes 是资讯关联代码的规范写法（去 sh/sz/bj 前缀，只留 6 位数字，去重），与入库时同一规则。
+func CanonicalNewsCodes(codes []string) []string { return canonicalNewsCodes(codes) }
+
 func canonicalNewsCodes(codes []string) []string {
 	out := make([]string, 0, len(codes))
 	for _, code := range codes {
