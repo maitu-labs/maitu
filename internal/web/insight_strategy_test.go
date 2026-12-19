@@ -10,27 +10,27 @@ import (
 	"market-thermometer/internal/backtest"
 )
 
-// stratSampleTrack：仓位建议回测跑输、一个选股方案回测跑赢但上线样本不够、资讯上线后跑输，其余样本不足。
+// stratSampleTrack：仓位建议、一个选股方案回测跑赢；择时、另一个选股方案回测跑输；资讯上线满 30 次到期且跑输，其余还在积累。
 func stratSampleTrack() trackOverviewResponse {
-	row := func(label, tier, reason string) trackOverviewRow {
-		return trackOverviewRow{Label: label, Tier: tier, TierReason: reason}
+	row := func(label, verdict string, excess *float64, of string, annual bool) trackOverviewRow {
+		r := trackOverviewRow{Label: label, Backtest: trackOverviewBacktest{Verdict: verdict}, Live: trackOverviewLive{MinSamples: 30, Verdict: "collecting"}}
+		if excess != nil {
+			r.Backtest = trackOverviewBacktest{Available: true, AvgExcess: excess, Baseline: of, Annual: annual, Verdict: verdict, From: "2014-01-02", To: "2026-12-10"}
+		}
+		return r
 	}
-	pos := row("仓位建议", tierAvoid, "回测跑输基线")
-	pos.Backtest = trackOverviewStats{Available: true, Excess: f64(-0.026), ExcessOf: "年化，对买入持有", From: "2014-01-02", To: "2026-12-10"}
-	pos.LiveCount = 18
-	timing := row("择时信号", tierWatch, "还没有足够样本")
-	low := row("估值在自己 5 年低位", tierWatch, "回测跑赢，上线样本还不够")
-	low.Backtest = trackOverviewStats{Available: true, Excess: f64(0.031), ExcessOf: "年化，对沪深300"}
-	low.LiveCount = 6
-	big := row("大盘价值", tierAvoid, "回测跑输基线")
-	big.Backtest = trackOverviewStats{Available: true, Excess: f64(-0.012), ExcessOf: "年化，对沪深300"}
-	news := row("重要资讯", tierAvoid, "上线以来平均跑输")
-	news.Sufficient, news.LiveCount = true, 240
-	news.Live = trackOverviewStats{Available: true, Excess: f64(-0.004), ExcessOf: "20 日平均超额"}
-	alert := row("价格告警", tierWatch, "还没有足够样本")
-	rows := []trackOverviewRow{pos, timing, low, big, news, alert}
-	counts := map[string]int{tierTrust: 0, tierWatch: 3, tierAvoid: 3}
-	return trackOverviewResponse{Horizon: 20, MinSamples: 30, Rows: rows, Counts: counts}
+	pos := row("仓位建议", btWin, f64(0.019), "买入持有", true)
+	pos.Live.Recorded = 7
+	timing := row("择时信号", btLose, f64(-0.022), "随机买入", false)
+	low := row("估值在自己 5 年低位", btWin, f64(0.031), "沪深300", true)
+	low.Backtest.Approx = true
+	low.Live.Recorded = 6
+	big := row("大盘价值", btLose, f64(-0.012), "沪深300", true)
+	news := row("重要资讯", btNone, nil, "", false)
+	news.Live = trackOverviewLive{Recorded: 260, Matured: 240, MinSamples: 30, Verdict: "lose", AvgExcess: f64(-0.004), ExcessOf: "20 日平均超额"}
+	alert := row("价格告警", btNone, nil, "", false)
+	return trackOverviewResponse{Horizon: 20, MinSamples: 30, LiveSince: "2026-12-10", FirstDue: "2027-01-08",
+		Rows: []trackOverviewRow{pos, timing, low, big, news, alert}}
 }
 
 // 规则版自己的数字必须能通过引用核对器（与 AI 版同一把尺子）。
@@ -46,39 +46,54 @@ func TestTrackOverviewRuleTemplate(t *testing.T) {
 	p := trackOverviewFacts(stratSampleTrack(), "2026-12-11")
 	text := trackOverviewRule(p)
 	for _, want := range []string{
-		"结论：6 类信号[F1]里值得信 0 类[F2]、待观察 3 类[F3]、不建议参考 3 类[F4]。",
-		"- 唯一跑赢基线的是「估值在自己 5 年低位」（回测超额 +3.1 个百分点[",
-		"上线样本还不够）。",
-		"- 跑输基线的：「仓位建议」（回测超额 −2.6 个百分点[",
-		"「大盘价值」（回测超额 −1.2 个百分点[",
-		"「重要资讯」（上线后超额 −0.4 个百分点[",
-		"满 30 次[F6]到期才给上线比率，目前够数的有 1 类[F5]",
-		"还在累计的里面最多的是「仓位建议」，已累计 18 次[",
+		"结论：6 类信号[F1]里回测跑赢 2 类[F2]、回测跑输 2 类[F3]、没有回测 2 类[F4]。",
+		"- 回测跑赢的：「估值在自己 5 年低位」（年化，对沪深300，近似回测 +3.1 个百分点[",
+		"「仓位建议」（年化，对买入持有 +1.9 个百分点[",
+		"- 回测跑输的：「择时信号」（对随机买入 −2.2 个百分点[",
+		"「大盘价值」（年化，对沪深300 −1.2 个百分点[",
+		"满 30 次到期[F6]才给结论，目前攒够的有 1 类[F5]：「重要资讯」跑输（平均 −0.4 个百分点[",
+		"还在积累的里面记录最多的是「仓位建议」，已记录 7 次[",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("rule text missing %q:\n%s", want, text)
 		}
 	}
-	// 跑输按差得最多的排在前面。
-	if strings.Index(text, "「仓位建议」（回测超额") > strings.Index(text, "「大盘价值」（回测超额") {
-		t.Fatalf("lagging rows not sorted by gap:\n%s", text)
+	// 回测跑赢按超额从大到小、跑输按差得最多的排在前面。
+	if strings.Index(text, "「估值在自己 5 年低位」") > strings.Index(text, "「仓位建议」（") ||
+		strings.Index(text, "「择时信号」（") > strings.Index(text, "「大盘价值」（") {
+		t.Fatalf("rows not sorted by excess:\n%s", text)
+	}
+	// 方案 4.6、6.4：不再提合成分档。
+	for _, gone := range []string{"值得信", "待观察", "不建议参考", "分档"} {
+		if strings.Contains(text, gone) {
+			t.Fatalf("rule text still mentions %q:\n%s", gone, text)
+		}
+	}
+	for _, f := range p.Facts {
+		if strings.Contains(f.Label+f.Text, "分档") {
+			t.Fatalf("fact pack still carries tiers: %+v", f)
+		}
 	}
 	stratAssertCitesClean(t, text, p)
 }
 
-func TestTrackOverviewRuleNothingBeatsBaseline(t *testing.T) {
+func TestTrackOverviewRuleNoBacktestNoLive(t *testing.T) {
 	data := stratSampleTrack()
-	data.Rows[2].Backtest = trackOverviewStats{Note: "还没算过"}
-	text := trackOverviewRule(trackOverviewFacts(data, "2026-12-11"))
-	if !strings.Contains(text, "- 目前没有一类信号在回测或上线后跑赢基线") {
-		t.Fatalf("rule text = %s", text)
+	for i := range data.Rows {
+		data.Rows[i].Backtest = trackOverviewBacktest{Verdict: btNone, Note: "历史数据补齐后计算"}
+		data.Rows[i].Live = trackOverviewLive{MinSamples: 30, Verdict: "collecting"}
 	}
-	// 回测跑赢但上线后跑输的信号不能说成“跑赢基线”。
-	data.Rows[4].Backtest = trackOverviewStats{Available: true, Excess: f64(0.02), ExcessOf: "年化"}
-	text = trackOverviewRule(trackOverviewFacts(data, "2026-12-11"))
-	if strings.Contains(text, "跑赢基线的是「重要资讯」") || !strings.Contains(text, "「重要资讯」（上线后超额 −0.4 个百分点") {
-		t.Fatalf("mixed row = %s", text)
+	p := trackOverviewFacts(data, "2026-12-11")
+	text := trackOverviewRule(p)
+	for _, want := range []string{"没有回测 6 类", "暂时没有回测可看", "目前还没有一类攒够", "只有回测可看"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("rule text missing %q:\n%s", want, text)
+		}
 	}
+	if strings.Contains(text, "记录最多") {
+		t.Fatalf("nothing recorded yet:\n%s", text)
+	}
+	stratAssertCitesClean(t, text, p)
 }
 
 func TestTrackOverviewFactsEmpty(t *testing.T) {

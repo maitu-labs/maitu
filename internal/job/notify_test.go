@@ -176,3 +176,81 @@ func TestMoney(t *testing.T) {
 		}
 	}
 }
+
+// v6-W3（方案 0.5 C1）：正式底部 / 顶部信号的推送末尾附一行回测与上线表现；“择时信号”一行的推送开关关掉后，
+// 观察、警戒与正式信号都不推，估值档切换照推；总开关仍然管着这一行。
+func TestDispatchTimingTrackLineAndRowSwitch(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	friday18 := time.Date(2026, 11, 20, 18, 0, 0, 0, ds.Shanghai)
+	p := NewPusher(st, notify.Env{}, market.CN)
+	p.now = func() time.Time { return friday18 }
+	var asked []string
+	p.SetTrackLine(func(_ context.Context, typ string) string {
+		asked = append(asked, typ)
+		return "回测 20 次，20 日平均跑输随机买入 2.2%；上线到期 0/30"
+	})
+	takeFake()
+	ev := func(date, typ string, observe bool) engine.Event {
+		return engine.Event{Date: date, Type: typ, Reason: "r", Close: 3950, TS: 25, V: 40, Tier: engine.TierFair, Observe: observe}
+	}
+	seedScores(t, st, 5, nil)
+	if _, err := st.SaveNotifyChannel(ctx, store.NotifyChannel{Kind: "fake", Name: "测试", Config: map[string]string{}, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SetSignals(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	// 默认（没写过开关）推送：正式顶部信号附表现行，进入警戒区不附
+	seedScores(t, st, 6, []engine.Event{ev("2026-11-20", engine.EvSellPeak, false), ev("2026-11-20", engine.EvArmedTop, false)})
+	if rep, err := p.Dispatch(ctx); err != nil || len(rep.Sent) != 2 {
+		t.Fatalf("default on: %+v %v", rep, err)
+	}
+	for _, m := range takeFake() {
+		body := m.Markdown()
+		withLine := strings.Contains(body, "**这类信号**：回测 20 次，20 日平均跑输随机买入 2.2%；上线到期 0/30")
+		if strings.Contains(m.Title, "顶部信号") != withLine {
+			t.Fatalf("track line on %q: %s", m.Title, body)
+		}
+		if withLine && strings.Index(body, "这类信号") > strings.Index(body, disclaimer) {
+			t.Fatalf("track line must come before the disclaimer: %s", body)
+		}
+	}
+	if len(asked) != 1 || asked[0] != engine.EvSellPeak {
+		t.Fatalf("track line asked for %v", asked)
+	}
+	// 关掉择时一行：下一天的底部信号不推，估值档切换照推
+	if ok, err := SetTrackPush(ctx, st, store.SignalTiming, false); err != nil || !ok {
+		t.Fatalf("set track push: %v %v", ok, err)
+	}
+	if on, configurable, _ := TrackPushEnabled(ctx, st, store.SignalTiming); on || !configurable {
+		t.Fatalf("timing push = %v %v", on, configurable)
+	}
+	if ok, _ := SetTrackPush(ctx, st, store.SignalPosition, false); ok {
+		t.Fatal("position row has no push switch")
+	}
+	seedScores(t, st, 7, []engine.Event{ev("2026-11-23", engine.EvBuyDip, false), ev("2026-11-23", engine.EvTierChange, false)})
+	p.now = func() time.Time { return time.Date(2026, 11, 23, 18, 0, 0, 0, ds.Shanghai) }
+	rep, err := p.Dispatch(ctx)
+	got := takeFake()
+	if err != nil || len(rep.Sent) != 1 || len(got) != 1 || !strings.Contains(got[0].Title, "估值档切换") {
+		t.Fatalf("row off: %+v %v %+v", rep, err, got)
+	}
+	// 再打开：最新交易日上还没推过的底部信号（这次是观察级）照常推，但观察级不附表现行；估值档切换已推过、不重发
+	if _, err := SetTrackPush(ctx, st, store.SignalTiming, true); err != nil {
+		t.Fatal(err)
+	}
+	seedScores(t, st, 7, []engine.Event{ev("2026-11-23", engine.EvBuyDip, true), ev("2026-11-23", engine.EvTierChange, false)})
+	asked = nil
+	if rep, err := p.Dispatch(ctx); err != nil || len(rep.Sent) != 1 {
+		t.Fatalf("row back on: %+v %v", rep, err)
+	}
+	got = takeFake()
+	if len(got) != 1 || strings.Contains(got[0].Markdown(), "这类信号") || len(asked) != 0 {
+		t.Fatalf("observe-level buy dip must not carry the line: %+v asked=%v", got, asked)
+	}
+}

@@ -320,4 +320,6 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/onboarding/watch-preview", s.auth(s.onboardingWatchPreview))
 	// v5-W5：加密交易所现货交易对清单（币安 exchangeInfo、OKX instruments，缓存 24 小时，按 24h 成交额排序；只读，见 crypto_symbols.go）。
 	api.HandleFunc("GET /api/crypto/symbols", s.auth(s.cryptoSymbols))
+	// v6-W3：信号表现每行的推送开关（存进现有通知设置 meta 表，不新建表；目前只有择时信号一行可配置，见 track_overview.go）。
+	api.HandleFunc("PUT /api/track-record/push", s.auth(s.trackPushPut))
 }

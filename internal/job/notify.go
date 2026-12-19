@@ -34,7 +34,40 @@ const (
 	// SettingScheduleStart / SettingScheduleDeadline：A 股每日调度窗口（北京时间 HH:MM，默认 17:30 / 22:00）。
 	SettingScheduleStart    = "schedule.start"
 	SettingScheduleDeadline = "schedule.deadline"
+	// SettingPushTiming：v6-W3（方案 0.5 C1）“信号表现”表里择时信号一行的推送开关。默认推送，只有显式写 "off" 才不推；
+	// 仍受信号推送总开关（SettingSignals）管：总开关关着时这一行开着也不推。
+	SettingPushTiming = "notify.track.timing"
 )
+
+// timingPushEvents 是“择时信号”一行的推送开关管的事件（温度计状态机的观察、警戒与正式信号）；估值档切换不受它管。
+var timingPushEvents = map[string]bool{
+	engine.EvArmedBottom: true, engine.EvArmedTop: true, engine.EvBuyDip: true, engine.EvSellPeak: true,
+}
+
+// TrackPushEnabled 读“信号表现”某一行的推送开关；不可配置的行返回 configurable=false。
+func TrackPushEnabled(ctx context.Context, st *store.Store, kind string) (enabled, configurable bool, err error) {
+	if kind != store.SignalTiming {
+		return false, false, nil
+	}
+	v, err := st.Setting(ctx, SettingPushTiming)
+	return v != "off", true, err
+}
+
+// SetTrackPush 设置“信号表现”某一行的推送开关；不可配置的行返回 false。
+func SetTrackPush(ctx context.Context, st *store.Store, kind string, on bool) (bool, error) {
+	if kind != store.SignalTiming {
+		return false, nil
+	}
+	v := "off"
+	if on {
+		v = "on"
+	}
+	return true, st.SetSetting(ctx, SettingPushTiming, v)
+}
+
+// TrackLineFunc 返回推送末尾的表现行（方案 0.5 C1），例如“回测 20 次，20 日平均跑输随机买入 2.2%；上线到期 0/30”。
+// 返回空串表示不附（读取失败等）；不能因为它让推送失败。
+type TrackLineFunc func(ctx context.Context, eventType string) string
 
 // pushEvents 是需要推送的强提醒事件（设计文档 §7）。
 var pushEvents = map[string]bool{
@@ -49,6 +82,7 @@ type Pusher struct {
 	env   notify.Env
 	mkt   market.Market
 	now   func() time.Time
+	track TrackLineFunc
 }
 
 func NewPusher(st *store.Store, env notify.Env, mkt market.Market) *Pusher {
@@ -63,6 +97,30 @@ func (p *Pusher) SetEnv(env notify.Env) {
 	p.mu.Lock()
 	p.env = env
 	p.mu.Unlock()
+}
+
+// SetTrackLine 挂上推送末尾战绩行的生成函数（Web 服务用它复用信号表现页的回测缓存）；nil 表示不附。
+func (p *Pusher) SetTrackLine(fn TrackLineFunc) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.track = fn
+	p.mu.Unlock()
+}
+
+// trackLine 只给正式底部 / 顶部信号附战绩：观察级信号、观察警戒事件不计入战绩，附上会误导。
+func (p *Pusher) trackLine(ctx context.Context, e storedEvent) string {
+	if e.Observe || (e.Type != engine.EvBuyDip && e.Type != engine.EvSellPeak) {
+		return ""
+	}
+	p.mu.RLock()
+	fn := p.track
+	p.mu.RUnlock()
+	if fn == nil {
+		return ""
+	}
+	return fn(ctx, e.Type)
 }
 
 func (p *Pusher) getEnv() notify.Env {
@@ -229,9 +287,22 @@ func (p *Pusher) Dispatch(ctx context.Context) (PushReport, error) {
 		if err != nil {
 			return rep, err
 		}
+		timingOn, _, err := TrackPushEnabled(ctx, p.store, store.SignalTiming)
+		if err != nil {
+			return rep, err
+		}
 		for _, e := range events {
 			if e.Date == last && e.Date > since && pushEvents[e.Type] {
-				msgs = append(msgs, keyed{fmt.Sprintf("event:%s:%s:%s", p.mkt.ID, e.Date, e.Type), eventMessage(e, day, version)})
+				if timingPushEvents[e.Type] && !timingOn {
+					continue // “信号表现”里择时信号一行的推送关了
+				}
+				key := fmt.Sprintf("event:%s:%s:%s", p.mkt.ID, e.Date, e.Type)
+				if sent, err := p.store.NotifySent(ctx, key); err != nil {
+					return rep, err
+				} else if sent {
+					continue // 已推送过：不必再算战绩行
+				}
+				msgs = append(msgs, keyed{key, eventMessage(e, day, version, p.trackLine(ctx, e))})
 			}
 		}
 	}
@@ -373,7 +444,8 @@ var (
 
 const disclaimer = "以上为指标的客观描述，不构成投资建议。"
 
-func eventMessage(e storedEvent, d engine.Day, version string) notify.Message {
+// eventMessage 组一条信号推送；track 非空时在免责声明前附一行回测与上线表现（方案 0.5 C1）。
+func eventMessage(e storedEvent, d engine.Day, version, track string) notify.Message {
 	title := fmt.Sprintf("%s【脉图投研 · %s】%s", eventIcon[e.Type], eventText[e.Type], e.Date)
 	reason := e.Reason
 	if e.Type == engine.EvTierChange {
@@ -393,6 +465,9 @@ func eventMessage(e storedEvent, d engine.Day, version string) notify.Message {
 	}
 	if d.Degraded {
 		lines = append(lines, "⚠ 当日有维度缺数，数据不完整。")
+	}
+	if track != "" {
+		lines = append(lines, "**这类信号**："+track)
 	}
 	lines = append(lines, disclaimer+"参数版本 "+version+"。")
 	return notify.Message{Title: title, Lines: lines}

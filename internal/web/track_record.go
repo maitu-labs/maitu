@@ -170,6 +170,10 @@ func (s *Server) trackRecord(w http.ResponseWriter, r *http.Request) {
 	resp := trackRecordResponse{Kind: kind, Subject: subject, Horizon: horizon, Live: live, Sufficient: sufficient, MinSamples: job.TrackMinSamples}
 	resp.Backtest, resp.Reason = s.trackBacktestFor(r.Context(), kind, subject, horizon)
 	resp.Verdict = trackVerdict(resp.Backtest, live, sufficient)
+	// v6-W3（评审第 1 条）：择时上线的平均超额减去和回测同一个随机买入基线，与信号表现表同一口径。
+	if kind == store.SignalTiming && resp.Backtest != nil {
+		resp.Live = job.TrackLiveAgainst(live, resp.Backtest.BaseRet)
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

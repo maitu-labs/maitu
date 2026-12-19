@@ -15,34 +15,33 @@ import (
 	"market-thermometer/internal/job"
 )
 
-// v4 P12：策略与战绩的 AI 解读位置（方案 7.6、8.4）。
-//   - track_overview（subject=看几个交易日：5 / 20 / 60）：“AI 解读这张表”，规则版按分档统计、跑赢 / 跑输基线、
-//     上线样本情况写三四句话；分档本身来自 trackTier 规则，AI 只解释、不改分档。
+// v4 P12：策略与信号表现的 AI 解读位置（方案 7.6、8.4）。
+//   - track_overview（subject=看几个交易日：5 / 20 / 60）：“AI 解读这张表”。v6-W3（方案 4.6）起按两段结构写：
+//     回测跑赢 / 跑输各几类、上线以来满 30 次到期的有几类、还在积累的最多的是哪一类；不再提合成分档。
 //   - backtest_explain（subject=温度计回测里的策略名）：回测结论卡下的“为什么赚 / 亏”，事实包是线上生效参数、
-//     回测页默认设置下的回测（与信号战绩同一份），加按年收益与贡献最大的 3 次调仓（backtest.Decompose）。
+//     回测页默认设置下的回测（与信号表现同一份），加按年收益与贡献最大的 3 次调仓（backtest.Decompose）。
 // 两个位置共用“回测 / 战绩解释”的每日上限（InsightLimitBacktestNote，各自计数）。
 
 const (
-	trackTierSep   = "｜"
-	trackCountAll  = "信号类数"
-	trackSuffTypes = "上线样本已够的信号类数"
-	trackMinLabel  = "上线战绩起算样本"
-	trackBtExcess  = "回测超额"
-	trackLvExcess  = "上线后超额"
-	trackLiveCount = "上线已累计"
-	trackTierText  = "分档"
+	trackSep        = "｜"
+	trackCountAll   = "信号类数"
+	trackBtWinAll   = "回测跑赢的信号类数"
+	trackBtLoseAll  = "回测跑输的信号类数"
+	trackBtNoneAll  = "没有回测的信号类数"
+	trackLiveDone   = "上线以来到期样本已满的信号类数"
+	trackMinLabel   = "上线结论起算的到期样本"
+	trackBtExcess   = "回测超额"
+	trackLvExcess   = "上线以来平均超额"
+	trackLvRecorded = "上线已记录"
+	trackLvMatured  = "上线已到期"
 )
-
-var trackTierCountLabel = map[string]string{tierTrust: "值得信的信号类数", tierWatch: "待观察的信号类数", tierAvoid: "不建议参考的信号类数"}
-
-var trackTierName = map[string]string{tierTrust: "值得信", tierWatch: "待观察", tierAvoid: "不建议参考"}
 
 func init() {
 	registerInsightKind(func(s *Server) insight.Kind {
 		return insight.Kind{
-			Name: "track_overview", Label: "信号战绩解读", DailyLimit: InsightLimitBacktestNote, Refresh: 0,
-			Instruction: "解读这张信号战绩表：先说各档各有几类，再点名哪类信号跑赢了基线、哪类跑输、上线样本够不够；" +
-				"分档是固定规则给的，只解释不改动；不要评价现在该不该买卖。",
+			Name: "track_overview", Label: "信号表现解读", DailyLimit: InsightLimitBacktestNote, Refresh: 0,
+			Instruction: "解读这张信号表现表：回测（用过去的数据算）和上线以来（本机开始记录后的真实表现）分开说，不要把两者合成一个评级；" +
+				"先说回测跑赢、跑输各几类，再说上线以来哪些已经攒够到期样本、哪些还在积累；上线样本没攒够时不要下结论；不要评价现在该不该买卖。",
 			Subject: trackOverviewSubject,
 			Build:   s.trackOverviewPack,
 			Rule:    trackOverviewRule,
@@ -66,12 +65,12 @@ func trackOverviewSubject(v string) (string, error) {
 	}
 	h, err := strconv.Atoi(v)
 	if err != nil || !job.ValidTrackHorizon(h) {
-		return "", errors.New("信号战绩解读的 subject 须为 1 / 5 / 20 / 60（看几个交易日后的表现）")
+		return "", errors.New("信号表现解读的 subject 须为 1 / 5 / 20 / 60（看几个交易日后的表现）")
 	}
 	return strconv.Itoa(h), nil
 }
 
-// trackOverviewPack 组“AI 解读这张表”的事实包：分档计数、各信号的回测 / 上线超额、上线已累计次数与分档原因。只读。
+// trackOverviewPack 组“AI 解读这张表”的事实包：回测与上线两段各自的计数和每行的数字。只读。
 func (s *Server) trackOverviewPack(ctx context.Context, subject string) (*facts.Pack, error) {
 	horizon, _ := strconv.Atoi(subject)
 	data, err := s.buildTrackOverview(ctx, horizon)
@@ -81,56 +80,79 @@ func (s *Server) trackOverviewPack(ctx context.Context, subject string) (*facts.
 	return trackOverviewFacts(data, s.now().In(ds.Shanghai).Format(time.DateOnly)), nil
 }
 
-// trackOverviewFacts 把总览转成事实包（纯函数，单测覆盖）。
+// trackOverviewFacts 把总表转成事实包（纯函数，单测覆盖）。回测和上线分开记，不放分档。
 func trackOverviewFacts(data trackOverviewResponse, asOf string) *facts.Pack {
 	p := facts.NewPack("track_overview", strconv.Itoa(data.Horizon))
 	p.AsOf = asOf
-	const src = "信号战绩总览（按固定分档规则）"
+	const src = "信号表现总表"
 	if len(data.Rows) == 0 {
 		p.Empty, p.Reason = true, "还没有可统计的信号"
 		return p
 	}
-	p.Add(trackCountAll, float64(len(data.Rows)), "类", asOf, src)
-	for _, tier := range []string{tierTrust, tierWatch, tierAvoid} {
-		p.Add(trackTierCountLabel[tier], float64(data.Counts[tier]), "类", asOf, src)
-	}
-	sufficient := 0
+	var win, lose, none, done int
 	for _, row := range data.Rows {
-		if row.Sufficient {
-			sufficient++
+		switch row.Backtest.Verdict {
+		case btWin:
+			win++
+		case btLose:
+			lose++
+		default:
+			none++
+		}
+		if row.Live.Verdict == job.TrackLiveWin || row.Live.Verdict == job.TrackLiveLose {
+			done++
 		}
 	}
-	p.Add(trackSuffTypes, float64(sufficient), "类", asOf, src)
-	p.Add(trackMinLabel, float64(data.MinSamples), facts.UnitTimes, asOf, "满这么多次到期才给上线比率")
-	p.Note("看信号发出后 " + strconv.Itoa(data.Horizon) + " 个交易日的表现；回测是过去的成绩，上线是开始记录以来的真实跟踪")
+	p.Add(trackCountAll, float64(len(data.Rows)), "类", asOf, src)
+	p.Add(trackBtWinAll, float64(win), "类", asOf, src)
+	p.Add(trackBtLoseAll, float64(lose), "类", asOf, src)
+	p.Add(trackBtNoneAll, float64(none), "类", asOf, src)
+	p.Add(trackLiveDone, float64(done), "类", asOf, src)
+	p.Add(trackMinLabel, float64(data.MinSamples), facts.UnitTimes, asOf, "满这么多次到期才给上线结论")
+	note := "看信号发出后 " + strconv.Itoa(data.Horizon) + " 个交易日的表现；回测是用过去的数据算的，上线是本机开始记录以来的真实表现，两者分开看"
+	if data.LiveSince != "" {
+		note += "；本机从 " + data.LiveSince + " 开始记录"
+	}
+	if data.FirstDue != "" && !data.AnyMatured {
+		note += "，第一批样本约 " + data.FirstDue + " 到期"
+	}
+	p.Note(note)
 	for _, row := range data.Rows {
 		name := "「" + row.Label + "」"
-		p.AddText(name+trackTierSep+trackTierText, trackTierName[row.Tier]+"："+row.TierReason, asOf, src)
-		if bt := row.Backtest; bt.Available && bt.Excess != nil {
+		if bt := row.Backtest; bt.Available && bt.AvgExcess != nil {
 			span := ""
 			if bt.From != "" && bt.To != "" {
 				span = "，" + bt.From + " 至 " + bt.To
 			}
-			p.Add(name+trackTierSep+trackBtExcess+"（"+bt.ExcessOf+"）", pct2(*bt.Excess), facts.UnitPP, asOf, "回测"+span)
+			of := "对" + bt.Baseline
+			if bt.Annual {
+				of = "年化，" + of
+			}
+			if bt.Approx {
+				of += "，近似回测"
+			}
+			p.Add(name+trackSep+trackBtExcess+"（"+of+"）", pct2(*bt.AvgExcess), facts.UnitPP, asOf, "回测"+span)
 		}
-		if lv := row.Live; lv.Available && lv.Excess != nil {
-			p.Add(name+trackTierSep+trackLvExcess+"（"+lv.ExcessOf+"）", pct2(*lv.Excess), facts.UnitPP, asOf, "上线以来真实跟踪")
+		lv := row.Live
+		if lv.Verdict == job.TrackLiveWin || lv.Verdict == job.TrackLiveLose {
+			if lv.AvgExcess != nil {
+				p.Add(name+trackSep+trackLvExcess, pct2(*lv.AvgExcess), facts.UnitPP, asOf, "上线以来："+lv.ExcessOf)
+			}
 		}
-		if row.LiveCount > 0 {
-			p.Add(name+trackTierSep+trackLiveCount, float64(row.LiveCount), facts.UnitTimes, asOf, "信号日志（含未到期）")
+		if lv.Recorded > 0 {
+			p.Add(name+trackSep+trackLvRecorded, float64(lv.Recorded), facts.UnitTimes, asOf, "信号日志（含未到期）")
+			p.Add(name+trackSep+trackLvMatured, float64(lv.Matured), facts.UnitTimes, asOf, "已满前瞻期并评估")
 		}
 	}
 	return p
 }
 
 type trackFactRow struct {
-	name                  string
-	tier, reason          string
-	bt, live, count       *facts.Fact
-	btOf, liveOf          string
-	beatsBase, lagsBase   bool
-	worstEdge             float64
-	sufficientLiveSamples bool
+	name                string
+	bt, live            *facts.Fact
+	btOf                string
+	recorded, matured   *facts.Fact
+	liveWin, liveLosing bool
 }
 
 // trackRows 从事实包里按“名称｜字段”还原每一行（规则模板只读事实包，不读接口）。
@@ -140,7 +162,7 @@ func trackRows(p *facts.Pack) ([]*trackFactRow, map[string]facts.Fact) {
 	plain := map[string]facts.Fact{}
 	for i := range p.Facts {
 		f := p.Facts[i]
-		name, field, ok := strings.Cut(f.Label, trackTierSep)
+		name, field, ok := strings.Cut(f.Label, trackSep)
 		if !ok {
 			plain[f.Label] = f
 			continue
@@ -152,29 +174,15 @@ func trackRows(p *facts.Pack) ([]*trackFactRow, map[string]facts.Fact) {
 			order = append(order, row)
 		}
 		switch {
-		case field == trackTierText:
-			tier, reason, _ := strings.Cut(f.Text, "：")
-			row.tier, row.reason = tier, reason
 		case strings.HasPrefix(field, trackBtExcess):
 			row.bt, row.btOf = &f, strings.TrimSuffix(strings.TrimPrefix(field, trackBtExcess+"（"), "）")
-		case strings.HasPrefix(field, trackLvExcess):
-			row.live, row.liveOf = &f, strings.TrimSuffix(strings.TrimPrefix(field, trackLvExcess+"（"), "）")
-		case field == trackLiveCount:
-			row.count = &f
-		}
-	}
-	for _, row := range order {
-		row.worstEdge = 0
-		if row.bt != nil {
-			row.beatsBase = row.beatsBase || row.bt.Value > 0
-			row.lagsBase = row.lagsBase || row.bt.Value < 0
-			row.worstEdge = min(row.worstEdge, row.bt.Value)
-		}
-		if row.live != nil {
-			row.sufficientLiveSamples = true
-			row.beatsBase = row.beatsBase || row.live.Value > 0
-			row.lagsBase = row.lagsBase || row.live.Value < 0
-			row.worstEdge = min(row.worstEdge, row.live.Value)
+		case field == trackLvExcess:
+			row.live = &f
+			row.liveWin, row.liveLosing = f.Value >= 0, f.Value < 0
+		case field == trackLvRecorded:
+			row.recorded = &f
+		case field == trackLvMatured:
+			row.matured = &f
 		}
 	}
 	return order, plain
@@ -184,103 +192,97 @@ func stratCite(f facts.Fact) string { return "[" + f.ID + "]" }
 
 func stratPP(v float64) string { return facts.Signed(v, 1) + " 个百分点" }
 
-// trackOverviewRule 是“AI 解读这张表”的规则模板（纯函数，单测覆盖）。
+// trackOverviewRule 是“AI 解读这张表”的规则模板（纯函数，单测覆盖）：回测一句、上线一句，不出现分档。
 func trackOverviewRule(p *facts.Pack) string {
 	rows, plain := trackRows(p)
 	all, ok := plain[trackCountAll]
 	if !ok {
 		return "结论：还没有可统计的信号。"
 	}
-	var head strings.Builder
-	head.WriteString("结论：" + facts.Count(all.Value) + " 类信号" + stratCite(all) + "里")
+	head := "结论：" + facts.Count(all.Value) + " 类信号" + stratCite(all) + "里"
 	var parts []string
-	for _, tier := range []string{tierTrust, tierWatch, tierAvoid} {
-		if f, ok := plain[trackTierCountLabel[tier]]; ok {
-			parts = append(parts, trackTierName[tier]+" "+facts.Count(f.Value)+" 类"+stratCite(f))
+	for _, item := range []struct{ label, text string }{{trackBtWinAll, "回测跑赢"}, {trackBtLoseAll, "回测跑输"}, {trackBtNoneAll, "没有回测"}} {
+		if f, ok := plain[item.label]; ok && f.Value > 0 {
+			parts = append(parts, item.text+" "+facts.Count(f.Value)+" 类"+stratCite(f))
 		}
 	}
-	head.WriteString(strings.Join(parts, "、") + "。")
-	lines := []string{head.String()}
+	line := head + strings.Join(parts, "、") + "。"
+	lines := []string{line}
 
-	// 跑赢基线：回测或上线（样本够时）超额为正。
-	var beat []string
+	// 回测跑赢 / 跑输：按超额排，各最多点名 3 类。
+	var beat, lag []*trackFactRow
 	for _, row := range rows {
-		if !row.beatsBase || row.lagsBase {
+		if row.bt == nil {
 			continue
 		}
-		var why []string
-		if row.bt != nil && row.bt.Value > 0 {
-			why = append(why, "回测超额 "+stratPP(row.bt.Value)+stratCite(*row.bt))
-		}
-		if row.live != nil && row.live.Value > 0 {
-			why = append(why, "上线后超额 "+stratPP(row.live.Value)+stratCite(*row.live))
-		}
-		if row.live == nil {
-			why = append(why, "上线样本还不够")
-		}
-		beat = append(beat, row.name+"（"+strings.Join(why, "，")+"）")
-	}
-	switch len(beat) {
-	case 0:
-		lines = append(lines, "- 目前没有一类信号在回测或上线后跑赢基线，照着做不一定比简单办法强。")
-	case 1:
-		lines = append(lines, "- 唯一跑赢基线的是"+beat[0]+"。")
-	default:
-		if len(beat) > 4 {
-			beat = append(beat[:4], "等 "+strconv.Itoa(len(beat))+" 类")
-		}
-		lines = append(lines, "- 跑赢基线的："+strings.Join(beat, "、")+"。")
-	}
-
-	// 跑输基线：按差得最多的排，最多点名 3 类。
-	var lag []*trackFactRow
-	for _, row := range rows {
-		if row.lagsBase {
+		if row.bt.Value >= 0 {
+			beat = append(beat, row)
+		} else {
 			lag = append(lag, row)
 		}
 	}
-	sort.SliceStable(lag, func(i, j int) bool { return lag[i].worstEdge < lag[j].worstEdge })
-	if len(lag) > 0 {
+	sort.SliceStable(beat, func(i, j int) bool { return beat[i].bt.Value > beat[j].bt.Value })
+	sort.SliceStable(lag, func(i, j int) bool { return lag[i].bt.Value < lag[j].bt.Value })
+	name := func(list []*trackFactRow) string {
 		var names []string
-		for _, row := range lag[:min(3, len(lag))] {
-			f := row.bt
-			label := "回测超额 "
-			if f == nil || (row.live != nil && row.live.Value < f.Value) {
-				f, label = row.live, "上线后超额 "
-			}
-			names = append(names, row.name+"（"+label+stratPP(f.Value)+stratCite(*f)+"）")
+		for _, row := range list[:min(3, len(list))] {
+			names = append(names, row.name+"（"+row.btOf+" "+stratPP(row.bt.Value)+stratCite(*row.bt)+"）")
 		}
-		line := "- 跑输基线的：" + strings.Join(names, "、")
-		if len(lag) > 3 {
-			line += "等"
+		out := strings.Join(names, "、")
+		if len(list) > 3 {
+			out += "等"
 		}
-		lines = append(lines, line+"，分档里标为“不建议参考”。")
+		return out
+	}
+	if len(beat) > 0 {
+		lines = append(lines, "- 回测跑赢的："+name(beat)+"。")
+	}
+	if len(lag) > 0 {
+		lines = append(lines, "- 回测跑输的："+name(lag)+"。")
+	}
+	if len(beat) == 0 && len(lag) == 0 {
+		lines = append(lines, "- 回测：历史数据还没补齐，或这些信号没有历史回放，暂时没有回测可看。")
 	}
 
-	// 上线样本。
-	if suff, ok := plain[trackSuffTypes]; ok {
-		minN, okMin := plain[trackMinLabel]
-		line := "- 上线样本："
-		if okMin {
-			line += "满 " + facts.Count(minN.Value) + " 次" + stratCite(minN) + "到期才给上线比率，"
-		}
-		if suff.Value == 0 {
-			line += "目前还没有一类够数" + stratCite(suff)
-		} else {
-			line += "目前够数的有 " + facts.Count(suff.Value) + " 类" + stratCite(suff)
-		}
-		var most *trackFactRow
+	// 上线以来：满起算样本的给结论，其余只说进度。
+	minN, okMin := plain[trackMinLabel]
+	done, okDone := plain[trackLiveDone]
+	live := "- 上线以来："
+	if okMin {
+		live += "满 " + facts.Count(minN.Value) + " 次到期" + stratCite(minN) + "才给结论，"
+	}
+	if okDone && done.Value > 0 {
+		live += "目前攒够的有 " + facts.Count(done.Value) + " 类" + stratCite(done)
+		var verdicts []string
 		for _, row := range rows {
-			if row.count != nil && !row.sufficientLiveSamples && (most == nil || row.count.Value > most.count.Value) {
-				most = row
+			if row.live != nil {
+				word := "跑赢"
+				if row.liveLosing {
+					word = "跑输"
+				}
+				verdicts = append(verdicts, row.name+word+"（平均 "+stratPP(row.live.Value)+stratCite(*row.live)+"）")
 			}
 		}
-		if most != nil {
-			line += "；还在累计的里面最多的是" + most.name + "，已累计 " + facts.Count(most.count.Value) + " 次" + stratCite(*most.count)
+		if len(verdicts) > 0 {
+			live += "：" + strings.Join(verdicts[:min(3, len(verdicts))], "、")
 		}
-		lines = append(lines, line+"。")
+	} else if okDone {
+		live += "目前还没有一类攒够" + stratCite(done)
 	}
-	lines = append(lines, "- 用法：值得信的多参考；待观察的先看着、别重仓依赖；不建议参考的照着做大概率不如简单办法。")
+	var most *trackFactRow
+	for _, row := range rows {
+		if row.recorded != nil && row.live == nil && (most == nil || row.recorded.Value > most.recorded.Value) {
+			most = row
+		}
+	}
+	if most != nil {
+		live += "；还在积累的里面记录最多的是" + most.name + "，已记录 " + facts.Count(most.recorded.Value) + " 次" + stratCite(*most.recorded)
+		if most.matured != nil {
+			live += "、到期 " + facts.Count(most.matured.Value) + " 次" + stratCite(*most.matured)
+		}
+	}
+	lines = append(lines, live+"。")
+	lines = append(lines, "- 读法：回测是用过去的数据算的，上线是本机开始记录以来的真实表现；上线样本攒够之前，只有回测可看。")
 	return strings.Join(lines, "\n")
 }
 
