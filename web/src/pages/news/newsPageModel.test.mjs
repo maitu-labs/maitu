@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changeText, groupByTime, newsRouteHash, parseNewsRoute, stepSelection } from './newsPageModel.ts'
+import { changeText, groupByTime, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection } from './newsPageModel.ts'
 
 test('parseNewsRoute reads filters and falls back to mine or all', () => {
   assert.deepEqual(parseNewsRoute([], '', true), { category: 'mine', level: 0, unread: false, q: '', sources: [], id: '' })
@@ -80,4 +80,15 @@ test('news list cache key follows the request filters, not the paging cursor', a
   assert.notEqual(newsListCacheKey(base), newsListCacheKey({ ...base, unread: true }))
   assert.notEqual(newsListCacheKey(base), newsListCacheKey({ ...base, q: '宁德' }))
   assert.match(newsListCacheKey(base), /^news-list:/)
+})
+
+test('news tab: only tab=calendar opens the calendar, and each tab has its own address', () => {
+  assert.equal(parseNewsTab('tab=calendar'), 'calendar')
+  assert.equal(parseNewsTab('category=mine&tab=calendar'), 'calendar')
+  assert.equal(parseNewsTab(''), 'news')
+  assert.equal(parseNewsTab('tab=bogus'), 'news')
+  assert.equal(newsTabHash('calendar'), '#/news?tab=calendar')
+  assert.equal(newsTabHash('news'), '#/news')
+  // 资讯分段改写地址时不带 tab（停留在资讯）。
+  assert.doesNotMatch(newsRouteHash(parseNewsRoute([], 'tab=calendar&category=all', false)), /tab=/)
 })
