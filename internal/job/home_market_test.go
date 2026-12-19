@@ -278,3 +278,24 @@ func TestLoadCurvesDropsHolidayCurves(t *testing.T) {
 		t.Fatalf("周六的曲线应丢掉，周五留作上一交易日：%+v", h.curves)
 	}
 }
+
+// 周末重启：保存的周五（今天）与周四（上一条）都留着，周六看周五较周四仍有曲线可用（以前重启时把周四挤掉了）。
+func TestLoadCurvesKeepsBothTradingDaysAcrossRestart(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "curves2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	saved := amountCurves{Today: amountCurve{Day: "2026-12-11", Points: []AmountPoint{{Minute: 15 * 60, Amount: 1.35e12}}},
+		Prev: amountCurve{Day: "2026-12-10", Points: []AmountPoint{{Minute: 15 * 60, Amount: 1.2e12}}}}
+	raw, _ := json.Marshal(saved)
+	if err := st.SetSetting(t.Context(), homeCurveSetting, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHomeMarket(st)
+	h.now = func() time.Time { return time.Date(2026, 12, 12, 14, 47, 0, 0, ds.Shanghai) }
+	h.loadCurves(t.Context())
+	if _, total, day, _, full := h.AmountCompare("2026-12-11", h.now()); day != "2026-12-10" || total != 1.2e12 || !full {
+		t.Fatalf("周六重启后周五较周四：%v %v %v", total, day, full)
+	}
+}

@@ -542,11 +542,9 @@ func (h *HomeMarket) loadCurves(ctx context.Context) {
 			*cur = amountCurve{}
 		}
 	}
-	today := h.now().In(ds.Shanghai).Format(time.DateOnly)
-	if c.Today.Day != "" && c.Today.Day != today {
-		// 进程重启跨了日：保存的“今天”已是上一交易日。
-		c.Prev, c.Today = c.Today, amountCurve{}
-	}
+	// 进程重启跨了日也原样保留两条：AmountCompare 按数据所属交易日挑“早于它的最近一条”，不靠位置；
+	// 以前在这里把保存的“今天”挪成上一条，周末重启就把周四的曲线丢了，周六只能拿周五和自己比。
+	// 新交易日第一次记曲线时 recordCurveLocked 照常换日。
 	if c.Today.Day == "" && c.Prev.Day == "" {
 		return
 	}
