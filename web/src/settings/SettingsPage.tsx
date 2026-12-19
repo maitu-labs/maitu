@@ -7,7 +7,9 @@ import { ModuleSwitches } from '../ModuleSwitches'
 import { isSettingsHash, parseSettingsItem, parseSettingsTab, settingsTabHash, SETTINGS_TAB_HINT, SETTINGS_TAB_LABEL, SETTINGS_TABS, type SettingsTab } from '../settingsTab'
 import { onTabListKeyDown } from '../ui/tabKeys'
 import { LoadingState } from '../ui/StateViews'
-import { PageHelp } from '../ui/PageHelp'
+import { PageHeader } from '../ui/PageHeader'
+import { useToast } from '../ui/Feedback'
+import { firstChangeHint } from './instantChange'
 import { AuditGroup } from './AuditGroup'
 import { DataSyncGroup } from './DataSyncGroup'
 import { GeneralSettings } from './GeneralSettings'
@@ -68,13 +70,17 @@ export default function SettingsPage() {
   useEffect(loadConfig, [loadConfig])
 
   // 即时生效与显式保存后，都把服务端返回的最新配置写回共享快照，避免别的分组拿旧快照整份保存时把它改回去。
-  const onConfig = useCallback((config: AppConfig) => setCfgResp((r) => (r ? { ...r, config } : r)), [])
+  // 第一次在设置页改东西时弹一次说明（以后不再弹）：改了就生效、5 秒内可撤销、哪三处要点“保存”。
+  const toast = useToast()
+  const hintOnce = useCallback(() => firstChangeHint((text) => toast.info(text)), [toast])
+  const onConfig = useCallback((config: AppConfig) => { setCfgResp((r) => (r ? { ...r, config } : r)); hintOnce() }, [hintOnce])
   const onSaved = useCallback((r: AppConfigSaveResp) => onConfig(r.config), [onConfig])
   const onAISaved = useCallback((r: AIConfigResp) => {
     setCfgResp((cur) => (cur ? { ...cur, config: withSavedAI(cur.config, r), aiStatus: r.status } : cur))
     setAuditKey((k) => k + 1)
-  }, [])
-  const onAudit = useCallback(() => setAuditKey((k) => k + 1), [])
+    hintOnce()
+  }, [hintOnce])
+  const onAudit = useCallback(() => { setAuditKey((k) => k + 1); hintOnce() }, [hintOnce])
 
   // 搜索或 ?item= 定位：分组渲染出来后滚到那一行并闪一下。
   useEffect(() => {
@@ -104,10 +110,8 @@ export default function SettingsPage() {
   return (
     <div className="page settings-page">
       <div className="settings-head">
-        <div>
-          <h1 className="m-0 flex items-center gap-2">系统设置<PageHelp page="settings" /></h1>
-          <p className="sub mt-1">开关和选项改了就生效，提示里 5 秒内可以撤销；只有网络、AI 密钥和登录密码需要点“保存”。</p>
-        </div>
+        {/* v5 W10（D2c）：顶部常驻的“改了就生效”提示改成第一次修改时弹一次（firstChangeHint）。 */}
+        <PageHeader title="系统设置" page="settings" />
         <SettingsSearch onPick={(item) => goTo(item.group, item.key)} />
       </div>
 
@@ -137,7 +141,6 @@ export default function SettingsPage() {
         <div className="settings-content" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`} ref={contentRef}>
           <div className="settings-group-intro">
             <h2>{SETTINGS_TAB_LABEL[tab]}</h2>
-            <p>{SETTINGS_TAB_HINT[tab]}</p>
           </div>
           {tab === 'general' && <GeneralSettings />}
           {tab === 'notify' && <NotifyGroup config={config} onConfig={onConfig} onAudit={onAudit} />}
