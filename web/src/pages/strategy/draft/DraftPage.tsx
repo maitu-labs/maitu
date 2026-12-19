@@ -330,7 +330,7 @@ export default function DraftPage() {
                   <button type="button" className="btn btn-sm inline-flex items-center gap-1 ml-auto" onClick={review}><Sparkles size={13} aria-hidden="true" />AI 挑刺</button>
                 )}
               </div>
-              <table className="draft-versions">
+              <table className="table draft-versions">
                 <thead>
                   <tr><th>版本</th><th>改了什么</th><th data-evidence="backtest">回测年化</th><th>样本外年化</th><th>最大回撤</th><th>交易</th><th>体检</th><th aria-label="操作" /></tr>
                 </thead>

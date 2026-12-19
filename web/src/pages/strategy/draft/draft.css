@@ -28,7 +28,7 @@
 .draft-evidence { color: var(--ink-2); }
 .draft-chart-ph { height: 260px; }
 .draft-versions { width: 100%; border-collapse: collapse; font-size: 0.8125rem; margin-top: 6px; }
-.draft-versions th, .draft-versions td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.draft-versions th, .draft-versions td { text-align: left; white-space: nowrap; }
 .draft-versions td.draft-change { white-space: normal; min-width: 8em; }
 .draft-versions tr[aria-current] td { background: var(--accent-soft); }
 .draft-bench-row td { color: var(--ink-2); }
