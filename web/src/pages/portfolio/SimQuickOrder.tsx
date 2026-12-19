@@ -5,6 +5,7 @@ import { useToast } from '../../ui/Feedback'
 import { simOrderPlacedMessage } from '../../simOrderNotice'
 import { rebalanceProblem } from '../../simHoldings'
 import { SecName } from '../../ui/SecName'
+import { HelpTip } from '../../ui/HelpTip'
 
 /** 地址里的预填：#/portfolio?code=600519&name=贵州茅台（看盘页、选股页“模拟下单”跳过来）。 */
 export function parseSimQuery() {
@@ -83,6 +84,7 @@ export default function SimQuickOrder({ accountId, onPlaced }: { accountId: numb
     <section ref={secRef} className="panel" aria-label="快捷模拟下单" data-ux-block="sim-quick-order">
       <div className="panel-head">
         <strong>快捷模拟下单</strong>
+        <HelpTip helpKey="sim-quick-order" label="快捷模拟下单" />
         {code && <span className="tag tag-cold mono">{code} {selectedName}</span>}
         <span className="muted ml-auto text-xs">下一交易日收盘成交</span>
       </div>

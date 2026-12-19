@@ -39,7 +39,7 @@ export function AssetStrip({ view }: { view: SimView }) {
   return (
     <section className="panel ph-assets" aria-label="资产" data-ux-block="sim-assets">
       <div className="ph-asset">
-        <div className="ph-asset-k"><span>总资产</span><span className="mono">初始 {money(a.cash)}</span></div>
+        <div className="ph-asset-k"><span className="inline-flex items-center gap-1">总资产<HelpTip helpKey="sim-assets" label="资产条" /></span><span className="mono">初始 {money(a.cash)}</span></div>
         <div className="ph-asset-v mono">{money(s.equity)}</div>
         <div className="ph-asset-sub mono">持仓 {money(sum.value)} · 可用现金 {money(s.cash)}</div>
       </div>
@@ -64,7 +64,7 @@ export function AssetStrip({ view }: { view: SimView }) {
         <div className="ph-asset-k"><span>最大回撤 · 运行</span><span className="mono">{days} 日</span></div>
         <div className={`ph-asset-v mono ${st && st.maxDD < -0.0005 ? 'down' : ''}`}>{st ? signedPct(st.maxDD, 2) : '—'}</div>
         <div className="ph-asset-sub mono">
-          {annualOk ? `年化 ${signedPct(st!.cagr!, 1)}${st?.sharpe != null ? ` · 夏普 ${fmtNumber(st.sharpe, 2)}` : ''}` : sampleProgress(days, MIN_ANNUAL_DAYS)} · 成交 {st?.filledOrders ?? 0} 笔 · 费 {money(s.fees)}
+          {annualOk ? `年化 ${signedPct(st!.cagr!, 1)}${st?.sharpe != null ? ` · 夏普 ${fmtNumber(st.sharpe, 2)}` : ''}` : sampleProgress(days, MIN_ANNUAL_DAYS)} · 费 {money(s.fees)}
         </div>
       </div>
     </section>

@@ -130,9 +130,10 @@ export default function Sim() {
   const segment = <PortfolioSegment current={tab} />
   return (
     <div className="page">
-      <PageHeader title="持仓" page="sim"
-        badge={<>{segment}{view && !creating && <AccountBar view={view} accounts={accounts} onSelect={(id) => { setCreating(false); setSelected(id) }} onRefresh={loadView} onDelete={remove} />}</>}
+      {/* 页头：标题 + 分段 + 页面 ⓘ 在左；账户（名称 + 自己的 ⓘ + 起止日期）与“模拟调仓 ▾”“新建 ▾”在右，两个 ⓘ 不挨着。 */}
+      <PageHeader title="持仓" page="sim" badge={segment}
         actions={accounts.length > 0 && <>
+          {view && !creating && <AccountBar view={view} accounts={accounts} onSelect={(id) => { setCreating(false); setSelected(id) }} onRefresh={loadView} onDelete={remove} />}
           <RebalanceMenu disabled={!view} onPick={(mode) => { setCreating(false); setDrawer(mode) }} />
           <NewMenu disabled={creating} onAccount={() => setCreating(true)} />
         </>} />

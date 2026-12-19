@@ -1,7 +1,7 @@
 /* v6 W5（方案 6.5）：持仓页分层的页面样式。本轮不改 styles.css，样式写在这里，由 Sim.tsx 引入。颜色一律取 CSS 变量。 */
 @layer components {
   /* 页头：分段 + 账户选择（同一行，账户名旁只有一个 ⓘ）。 */
-  .ph-account { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; font-size: 12px; color: var(--ink-2); min-width: 0; }
+  .ph-account { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 12px; color: var(--ink-2); min-width: 0; }
   .ph-account select { height: 26px; max-width: 220px; padding: 0 6px; font-size: 12px; }
   .ph-account .ph-account-name { color: var(--ink); font-weight: 600; white-space: nowrap; }
   .ph-account .btn { height: 26px; padding: 0 6px; }
