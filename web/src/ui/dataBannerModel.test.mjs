@@ -85,8 +85,12 @@ test('runFixQueue keeps the HTTP status; fixNext picks retry / setting / plugins
   assert.deepEqual(results.map((r) => r.status), [409, 503, 400, undefined])
   assert.deepEqual(fixNext(results[0]), { kind: 'retry' })
   assert.deepEqual(fixNext(results[1]), { kind: 'setting', key: 'module.crypto' })
-  assert.deepEqual(fixNext(results[2]), { kind: 'setting' })
+  assert.deepEqual(fixNext(results[2]), { kind: 'details' }, 'data source config is not a settings-page switch')
   assert.deepEqual(fixNext(results[3]), { kind: 'retry' }, 'network failure: try again')
+  // 设置页里打不开的（启动参数关掉资讯、没有后台任务）只给“看详情”；服务正在重启给“重试”。
+  assert.deepEqual(fixNext({ domain: 'news.sources', label: 'n', ok: false, text: '资讯抓取已关闭（启动参数 -news=off），开启后才能立即拉取', status: 503 }), { kind: 'details' })
+  assert.deepEqual(fixNext({ domain: 'indices.cn', label: 'i', ok: false, text: '这台实例没有启用后台任务，无法补齐指数', status: 503 }), { kind: 'details' })
+  assert.deepEqual(fixNext({ domain: 'boards.industry', label: 'b', ok: false, text: '服务正在关闭或重启，稍后再点一次', status: 503 }), { kind: 'retry' })
   assert.deepEqual(fixNext({ domain: 'plugin:ths-finance', label: 'p', ok: false, text: 'x', status: 503 }), { kind: 'plugins' })
   assert.deepEqual(fixNext({ domain: 'stocks.crosscheck', label: 'c', ok: false, text: '这项修复在当前运行模式下不可用', status: 503 }), { kind: 'details' })
   assert.equal(fixNext({ domain: 'a', label: 'a', ok: true, text: '已开始' }), null)

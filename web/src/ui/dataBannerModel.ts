@@ -47,13 +47,13 @@ export type FixError = Error & { status?: number }
 
 /**
  * 没有启动的那一项，下一步做什么（复评 P2-5：不能只写“没有启动”）：
- * - retry：后台正被别的同步任务占用（409）或网络没通，等一会儿再点“重试”；
- * - setting：功能没开或没配置数据源（加密模块、资讯源、个股/估值数据源），去设置页对应那一行（key 为设置项键，可空）；
+ * - retry：后台正被别的同步任务占用（409）、请求太频繁（429）、网络没通，或服务正在重启（503 且原因写“正在关闭”），等一会儿再点“重试”；
+ * - setting：能在设置页直接打开的功能没开（目前只有加密行情模块），去设置页对应那一行（key 为设置项键）；
  * - plugins：插件提供的数据，去插件页启用或填 Key；
- * - details：其余情况（运行模式不支持等），看数据健康页的详情。
+ * - details：其余情况（启动参数关掉的功能、没配置数据源、运行模式不支持等，设置页里改不了），看数据健康页的详情。
  * 原因文字一律用后端给的 text，这里只按状态码和数据域决定按钮。
  */
-export type FixNext = { kind: 'retry' } | { kind: 'setting'; key?: string } | { kind: 'plugins' } | { kind: 'details' }
+export type FixNext = { kind: 'retry' } | { kind: 'setting'; key: string } | { kind: 'plugins' } | { kind: 'details' }
 
 /** 数据域 → 它的开关在设置页的哪一行（只列能从横幅直接去开的几项）。 */
 const SETTING_OF_DOMAIN: Record<string, string> = {
@@ -64,10 +64,10 @@ export function fixNext(result: FixResult): FixNext | null {
   if (result.ok) return null
   if (result.domain.startsWith('plugin:')) return { kind: 'plugins' }
   if (result.status === 409 || result.status == null || result.status === 0 || result.status === 429) return { kind: 'retry' }
-  if (result.status === 400 || result.status === 503) {
+  if (result.status === 503) {
+    if (/正在关闭|正在重启/.test(result.text)) return { kind: 'retry' }
     const key = SETTING_OF_DOMAIN[result.domain]
     if (key) return { kind: 'setting', key }
-    if (/配置|数据源|开启|启用/.test(result.text)) return { kind: 'setting' }
   }
   return { kind: 'details' }
 }

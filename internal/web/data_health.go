@@ -775,7 +775,7 @@ func (e fixUnavailableError) Is(target error) bool { return target == errFixUnav
 // 常见的“没有启动”原因（复评 P2-5）。
 var (
 	errFixShuttingDown = fixUnavailableError{"服务正在关闭或重启，稍后再点一次"}
-	errFixNoBoards     = fixUnavailableError{"这台实例没有启用板块同步，到系统设置检查板块数据源"}
+	errFixNoBoards     = fixUnavailableError{"这台实例没有启用板块同步（没有配置通达信板块数据源）"}
 	errFixNewsOff      = fixUnavailableError{"资讯抓取已关闭（启动参数 -news=off），开启后才能立即拉取"}
 	errFixCryptoOff    = fixUnavailableError{"加密行情模块没有开启或没有关注的交易对，到设置里开启后再同步"}
 	errFixNoWarmup     = fixUnavailableError{"这台实例没有启用后台任务，无法补齐指数"}

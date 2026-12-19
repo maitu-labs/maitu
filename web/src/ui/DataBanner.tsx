@@ -77,7 +77,7 @@ function NextStep({ next, domain, retrying, onRetry, detailsHref }: { next: FixN
     case 'retry':
       return onRetry ? <button type="button" className={cls} disabled={retrying} onClick={() => onRetry(domain)}>{retrying ? '重试中…' : '重试'}</button> : null
     case 'setting':
-      return <a className={cls} href={hashHref(next.key ? settingHref(next.key) : pageHref('settings'))}>去设置开启</a>
+      return <a className={cls} href={hashHref(settingHref(next.key))}>去设置开启</a>
     case 'plugins':
       return <a className={cls} href={hashHref(pageHref('plugins'))}>去插件页启用</a>
     default:
