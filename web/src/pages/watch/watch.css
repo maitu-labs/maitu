@@ -14,7 +14,9 @@
   .wright { display: flex; flex: 1; min-height: 0; flex-direction: column; }
   .wright > .panel { flex-shrink: 0; }
   .wright > .panel + .panel { border-top: 1px solid var(--line); }
-  .wright > [data-ux-block="ticks"] { flex: 1 1 auto; min-height: 120px; }
+  /* 逐笔至少留 120px（约 5 行）：矮屏（1280×800）展开快捷下单时不再被压成 0 高、两个标题叠在一起，
+     放不下时整个右栏滚动（.term-right 是滚动容器）。不能给这一节加 Tailwind 的 min-h-0，否则会盖掉这里的最小高度。 */
+  .wright > [data-ux-block="ticks"] { flex: 1 1 auto; min-height: 120px; overflow: hidden; }
   .watch-meta { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
 
   /* 价格闪烁（600ms）；尊重减少动态效果 */

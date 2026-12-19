@@ -87,3 +87,15 @@ test('left list: OTC funds show NAV and date; empty categories give one next ste
   const off = render(h(WatchList, listProps({ groups: noFunds, cat: 'fund', current: null, funds: funds({ watched: [], configured: false }) })))
   assert.match(off, /场外基金数据源未启用/)
 })
+
+// v5 F2（复评 P2-1）：1280×800 下展开快捷下单时，逐笔成交不能被压成 0 高、和快捷下单的标题叠在一起。
+// 最小高度写在 watch.css（components 层），逐笔这一节不能再带 Tailwind 的 min-h-0（utilities 层会盖掉它）。
+test('ticks panel keeps a minimum height in the right rail (no min-h-0 override)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const panels = readFileSync(new URL('./DepthPanels.tsx', import.meta.url), 'utf8')
+  const section = panels.match(/<section className="([^"]*)" aria-label="逐笔成交"/)
+  assert.ok(section, 'ticks section found')
+  assert.doesNotMatch(section[1], /\bmin-h-0\b/)
+  const css = readFileSync(new URL('./watch.css', import.meta.url), 'utf8')
+  assert.match(css, /\.wright > \[data-ux-block="ticks"\] \{[^}]*min-height: 120px/)
+})
