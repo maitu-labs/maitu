@@ -27,6 +27,9 @@
   /* 左：MarketList 外层（分类、两行行项、● 与汇总行由共享组件画，这里只补看盘自己的部分） */
   .wl-side { display: flex; height: 100%; min-height: 0; flex-direction: column; }
   .wl-side > .mlist { flex: 1; min-height: 0; }
+  /* 6 个分类在 240px 里放得下：均分宽度、收窄内边距（不改共享组件，只在看盘页收紧） */
+  .wl-side .mlist-tabs { gap: 0; padding: 6px 4px; }
+  .wl-side .mlist-tabs button { flex: 1 1 0; justify-content: center; padding: 0 2px; }
   .wl-side .wait { color: var(--ink-3); font-size: 11px; font-weight: 400; }
   .wl-side .empty { padding: 16px 12px; font-size: 12px; }
   .wl-fund { display: grid; gap: 4px; padding: 6px 8px 0; }

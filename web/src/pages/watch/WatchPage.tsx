@@ -18,7 +18,7 @@ import { isQuoteTarget, quoteHash, readRecentSecurities, rememberSecurity, type 
 import { useValuationLink } from '../../quoteValuationLink'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { useToast } from '../../ui/Feedback'
-import { cleanSecName, secLabel } from '../../ui/secNameModel'
+import { cleanSecName, secLabel, splitSecPrefix } from '../../ui/secNameModel'
 import { TerminalLayout } from '../../ui/TerminalLayout'
 import type { KlineTradeFocus } from '../../kline/kline'
 import { useBottomPanel } from './BottomTabs'
@@ -150,6 +150,13 @@ export default function WatchPage() {
     return () => window.removeEventListener('hashchange', on)
   }, [])
   return usCode === null ? <CNWatchPage /> : <USSecurityPage code={usCode} />
+}
+
+/** 证券标签上的名称：XD 等前缀拆成小标签（方案 4.4），名称不截断。 */
+function TabName({ name }: { name: string }) {
+  if (!name) return <span>名称同步中</span>
+  const { prefix, name: shown } = splitSecPrefix(name)
+  return <span>{prefix && <span className="sec-prefix" data-ux-block="sec-prefix">{prefix}</span>}{shown}</span>
 }
 
 /** 父元素定高（与美股、加密三栏同一算法）：高度 max(560px, 100vh − 自身顶部 − 16px)，顶部偏移写进 --term-host-top，窗口变化时重算。 */
@@ -477,7 +484,7 @@ function CNWatchPage() {
           return (
             <a key={tabKey(t)} className="wtab" href={quoteHash(t)} aria-current={on ? 'page' : undefined} title={`${t.name || t.code} ${t.code}（中键关闭）`}
               {...middleClickClose(() => close(tabKey(t)))}>
-              <span>{t.name || '名称同步中'}</span><span className="mono text-[11px] text-[var(--ink-3)]">{t.code}</span>
+              <TabName name={t.name} /><span className="mono text-[11px] text-[var(--ink-3)]">{t.code}</span>
               <button type="button" className="x" aria-label={`关闭 ${t.name || t.code}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); close(tabKey(t)) }}><X className="h-3 w-3" /></button>
             </a>
           )
