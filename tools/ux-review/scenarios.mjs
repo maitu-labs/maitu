@@ -1,17 +1,28 @@
 // 产品体验评审：场景 S1–S10（v3 V0）、S11–S19（v4 P0）、S20–S25（Z1：插件、美股、同花顺）、
-// U1–U13 与全站普查 CENSUS（v5 W0，方案 7.1 节）的操作脚本。
+// U1–U13 与全站普查 CENSUS（v5 W0，方案 7.1 节）的操作脚本；V1–V14（v6 W0）在 scenarios-v6.mjs。
+// v6 W0 重写了 S5、S9、U7（目标页面被 v6 换掉），更新了 S6、U6 对战绩徽章文字的判断与 S10 的旧入口。
 // 每个场景只通过 h（run.mjs 里的 Session）操作页面：goto / click / shot / check / firstScreen / note / find。
 // 定位优先用 data-ux-block 标记（新界面约定，见 docs/ux-review/README.md 第 6 节），其次按现有界面的文字兜底，
 // 因此同一份脚本既能评审当前 main，也能评审 V7/V8 之后的新界面。
 // 默认只读：不下模拟单、不点修复与同步按钮、不改配置；需要写入的步骤只在 UX_ALLOW_WRITE=1 时执行。
 
 import { formatFIds, marketPhase } from './checks.mjs'
+import { V6_SCENARIOS, recordV6Gates } from './scenarios-v6.mjs'
 
 const UNUSUAL = ['[data-ux-block="unusual"]', 'section:has-text("盘中异动")', '.panel:has-text("盘中异动")']
 const NEWS_BELL = ['[data-ux-block="news-bell"]', 'header button:has-text("资讯")', 'header button:has-text("快讯")', 'header button[aria-label*="通知"]']
 const HEALTH_DOT = ['[data-ux-block="health-dot"]', 'header [aria-label*="数据状态"]', 'header [aria-label*="数据健康"]']
 const POSITION = ['[data-ux-block="position"]', 'section[aria-label="市场概况"]', 'section:has-text("仓位")']
-const TRACK_RECORD = /战绩|跑输|跑赢|基线|回测年化|上线以来/
+const TRACK_RECORD = /战绩|跑输|跑赢|基线|回测年化|回测超额|上线以来/
+
+/** 战绩徽章的文字口径：v6（W3）写“回测超额 … · 上线 n/30”；v5 只写“超额 … · 上线 n/30”（超额其实是回测数字）。 */
+export function badgeWording(text) {
+  const t = String(text ?? '').replace(/\s+/g, ' ')
+  if (/回测超额/.test(t) && /上线\s*\d+\s*\/\s*\d+/.test(t)) return 'v6'
+  if (/超额/.test(t) && /上线/.test(t)) return 'v5'
+  return /战绩|回测|上线/.test(t) ? 'other' : 'none'
+}
+const BADGE_NOTE = { v6: '写“回测超额 … · 上线 n/30”（v6 口径）', v5: '还是 v5 文字“超额 … · 上线 n/30”，超额是回测数字却没写“回测”（v6 W3 改）', other: '有战绩文字但不是徽章口径', none: '没有战绩徽章' }
 const PRESET = ['[data-ux-block="preset"]', 'section:has-text("选股方案") button[aria-pressed]']
 const RUN_BACKTEST = ['[data-ux-block="run-backtest"]', 'button:has-text("运行回测")', 'button:has-text("开始回测")']
 const SEC_LINK = 'a[href*="#/quote"],a[href*="#/watch"]'
@@ -20,7 +31,8 @@ const NAV_LINK = (label) => [`[data-ux-block="top-nav"] a:has-text("${label}")`,
 const CLOUD_ROOT = ['[data-ux-block="cloud"]', '[data-ux-block="cloud-map"]']
 // 可核对的引用：v5（D2a）是 EvidenceText 的淡虚线数字与 ※（[data-evidence]，aria-describedby 指向 role=tooltip，悬停“来源 · 原值 · 时间”），
 // 不一定在 ai-insight 卡片里（今日速览、个股“今天发生了什么”）；v4 是 AIInsight 的引用小按钮。
-const AI_CITES = 'main [data-evidence], :is([data-ux-block="ai-insight"]) :is([data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby])'
+// v6 W0：data-evidence="backtest" / "live" 是信号表现等页的来源标签（方案 7.2 第 1 条），不算引用。
+const AI_CITES = 'main [data-evidence]:not([data-evidence="backtest"]):not([data-evidence="live"]), :is([data-ux-block="ai-insight"]) :is([data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby])'
 const AI_VERDICT = { cited: '带引用', rule: '规则摘要', unmarked: '未标注' }
 const NL_SCREEN = '市值 100 亿以上、股息率 3% 以上、近 20 天没怎么跌的银行股'
 const PALETTE_QUERIES = [
@@ -172,15 +184,19 @@ const V4_SCENARIOS = [
     dims: ['A', 'B', 'C', 'E'],
     title: '判断首页的仓位建议该不该信',
     phase: 'any',
-    pass: '不离开首页就能看到回测与上线战绩，以及和基线的对比',
+    pass: '不离开首页就能看到回测与上线战绩，以及和基线的对比；徽章把回测数字写成“回测超额 …”，和“上线 n/30”分开（v6 6.4 节）',
     async run(h) {
       await h.goto('#/today')
       const block = await h.find(POSITION, { timeout: 10000 })
       if (!block) return h.note('首页找不到仓位建议')
       await h.shot('position', { locator: block })
-      const marked = await h.find(['[data-ux-block="track-record"]'], { timeout: 1000 })
+      const chip = block.locator('[data-ux-block="track-record"]').first()
+      const chipText = (await chip.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
       const nearby = await block.innerText().catch(() => '')
-      h.note(`战绩条：${marked ? 'data-ux-block=track-record 可见' : TRACK_RECORD.test(nearby) ? '仓位区块里有战绩相关文字' : '仓位区块旁没有战绩与基线对比'}`)
+      if (chipText) h.note(`战绩徽章「${chipText}」：${BADGE_NOTE[badgeWording(chipText)]}`)
+      else h.note(`战绩徽章：${TRACK_RECORD.test(nearby) ? '没有 data-ux-block=track-record，仓位区块里有战绩相关文字' : '仓位区块旁没有战绩与基线对比'}`)
+      const tip = chipText ? ((await chip.getAttribute('title').catch(() => '')) || '') : ''
+      if (tip) h.note(`徽章悬停：${tip.replace(/\s+/g, ' ').slice(0, 120)}`)
       h.note(`仓位区块文字：${nearby.replace(/\s+/g, ' ').slice(0, 160)}`)
     },
   },
@@ -197,7 +213,8 @@ const V4_SCENARIOS = [
         h.note('找不到选股方案入口')
       } else {
         const cardText = await preset.innerText().catch(() => '')
-        h.note(`第一个方案：「${cardText.replace(/\s+/g, ' ').slice(0, 60)}」，${TRACK_RECORD.test(cardText) ? '带战绩' : '没有战绩'}`)
+        const chipText = (await preset.locator('[data-ux-block="track-record"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+        h.note(`第一个方案：「${cardText.replace(/\s+/g, ' ').slice(0, 60)}」，${TRACK_RECORD.test(cardText) ? '带战绩' : '没有战绩'}${chipText ? `；徽章「${chipText}」${BADGE_NOTE[badgeWording(chipText)]}` : ''}`)
         await h.click(preset, '点开第一个选股方案')
       }
       await h.shot('result')
@@ -290,12 +307,28 @@ const V4_SCENARIOS = [
     dims: ['A', 'B', 'C', 'F'],
     title: '回测一个策略并读懂结论',
     phase: 'any',
-    pass: '结果第一行是白话结论',
+    pass: '结果第一行是白话结论，讲的是当前打开的这条策略（v6：从策略库打开首页在用的那条）',
     async run(h) {
-      await h.goto('#/strategy')
-      const run = await h.find(RUN_BACKTEST, { timeout: 10000 })
-      if (!run) return h.note('找不到运行回测按钮')
-      await h.click(run, '点运行回测')
+      // v6：策略库 → 打开首页在用的温度计策略 → 编辑页的结论条。策略库没上线时按 v5 的回测页评审。
+      const landed = await h.goto('#/strategy/library')
+      const lib = await h.find(['[data-ux-block="strategy-library"]'], { timeout: 3000 })
+      if (lib) {
+        const card = h.page.locator('[data-strategy-card][data-home="true"], [data-strategy-card]:has-text("首页在用")').first()
+        const open = card.locator('[data-action="open"], a:has-text("打开"), button:has-text("打开")').first()
+        if (await open.isVisible().catch(() => false)) await h.click(open, '打开首页在用的那条策略')
+        else {
+          h.note('策略库里没找到首页在用的那条（data-home="true"），改开 builtin:thermo-valuation')
+          await h.goto('#/strategy/edit?key=builtin%3Athermo-valuation')
+        }
+        const name = (await h.page.locator('[data-ux-block="strategy-edit"] [data-strategy-name], [data-ux-block="strategy-edit"] h1, [data-ux-block="strategy-edit"] h2').first().innerText().catch(() => '')).trim()
+        h.note(`编辑页：${name || '（没读到策略名）'}`)
+      } else {
+        h.markStatus('not-live', `策略库（v6 W6；打开 #/strategy/library 落在 ${landed}），按 v5 的回测页评审`)
+        await h.goto('#/strategy/backtest')
+      }
+      const run = await h.find(RUN_BACKTEST, { timeout: lib ? 4000 : 10000 })
+      if (run) await h.click(run, '点运行回测')
+      else h.note('没有运行回测按钮（v6 编辑页打开时自动回测）')
       await h.page.waitForFunction(() => !/计算中…/.test(document.body.innerText), null, { timeout: 120000 }).catch(() => h.note('回测 120 秒内没有算完'))
       await h.settle()
       const conclusion = await h.blockText('conclusion')
@@ -314,14 +347,15 @@ const V4_SCENARIOS = [
     async run(h) {
       await h.goto('#/portfolio')
       await h.shot('portfolio')
-      await h.goto('#/sim')
+      // v5 起旧地址 #/sim 跳到 #/portfolio；v6 保留 #/portfolio/sim 书签（v6 5.2 节）。
+      await h.goto('#/portfolio/sim')
       await h.shot('sim')
       const bars = await h.page.locator('[data-ux-block="risk-quota"], [role=progressbar], progress').count()
       h.note(`风控额度进度条：${bars ? `${bars} 个` : '没有'}`)
       await h.check('模拟盘')
       if (!h.allowWrite) h.note('只读模式：未执行下单步骤（UX_ALLOW_WRITE=1 时才会尝试“按建议调仓”）')
       else {
-        const rebalance = await h.find(['[data-ux-block="rebalance"]', 'a:has-text("模拟盘调仓")', 'button:has-text("按建议调仓")'], { timeout: 5000 })
+        const rebalance = await h.find(['[data-ux-block="rebalance-menu"]', '[data-ux-block="rebalance"]', 'main button:has-text("模拟调仓")', 'main button:has-text("调仓")'], { timeout: 5000 })
         if (!rebalance) return h.note('找不到“按建议调仓”入口')
         await h.click(rebalance, '按建议调仓')
         await h.shot('rebalance')
@@ -1428,7 +1462,11 @@ const V5_SCENARIOS = [
       if (!n) { h.record('fail', '方案标签', '没有 data-ux-block=preset'); return }
       const chips = await presets.evaluateAll((els) => els.map((el) => el.querySelectorAll('[data-ux-block="track-record"]').length))
       const words = await presets.evaluateAll((els) => els.map((el) => (el.innerText.match(/回测|上线|年化|超额|样本/g) ?? []).length))
-      h.record(chips.every((c) => c <= 1) && words.every((c) => c <= 2) ? 'pass' : 'fail', '每个方案只显示一个战绩徽章', `${n} 个方案；战绩组件 ${chips.join('/')} 个；战绩字样 ${words.join('/')} 处`)
+      // v6 W3 的徽章是“回测超额 +x% · 上线 n/30”，一个徽章本身就有 3 个战绩字样（回测、超额、上线）。
+      h.record(chips.every((c) => c <= 1) && words.every((c) => c <= 3) ? 'pass' : 'fail', '每个方案只显示一个战绩徽章', `${n} 个方案；战绩组件 ${chips.join('/')} 个；战绩字样 ${words.join('/')} 处`)
+      const badge = (await presets.first().locator('[data-ux-block="track-record"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      const wording = badgeWording(badge)
+      h.record(wording === 'v6' ? 'pass' : wording === 'v5' ? 'not-live' : 'info', '徽章把回测数字写成“回测超额”（v6 W3）', badge ? `「${badge}」：${BADGE_NOTE[wording]}` : '第一个方案没有徽章')
       await h.click(presets.first(), '点第一个方案')
       const table = await h.find(['[data-ux-block="screener-result"] table', 'main table'], { timeout: 8000 })
       if (!table) h.record('fail', '结果表在首屏', '没有结果表')
@@ -1446,30 +1484,37 @@ const V5_SCENARIOS = [
   {
     id: 'U7', suite: 'v5',
     dims: ['A', 'B', 'E', 'F'],
-    title: '复盘战绩',
+    title: '复盘战绩（v6 起是“信号表现”）',
     phase: 'post',
-    pass: '战绩表一格一个值；“样本不足”显示为进度；表头吸顶；“怎么用”只在 L3 抽屉里',
+    pass: '回测和上线分两组列，一格一个来源；上线没攒够写“积累中 n/30”，不写“样本不足”；表头吸顶；“怎么用”只在 L3 抽屉里；没有“值得信 / 待观察 / 不建议参考”',
     async run(h) {
+      // v6 W0 重写：v5 的“信号战绩”一格只放一个值（有回测取回测）；v6 W3 改成“历史回测 ｜ 上线以来”两组列（6.4 节）。
       await h.goto('#/strategy/signals')
       await h.shot('signals')
       const table = await h.find(['[data-ux-block="signal-table"] table', 'main table'], { timeout: 8000 })
-      if (!table) { h.record('fail', '战绩表', '没有表格'); return }
+      if (!table) { h.record('fail', '信号表', '没有表格'); return }
       const stats = await table.evaluate((t) => {
         const cells = Array.from(t.querySelectorAll('tbody td'))
-        const two = cells.filter((td) => /回测/.test(td.innerText) && /上线/.test(td.innerText)).length
+        const tagged = t.querySelectorAll('[data-evidence="backtest"],[data-evidence="live"]').length
+        const mixed = cells.filter((td) => (td.querySelector('[data-evidence="backtest"]') && td.querySelector('[data-evidence="live"]')) || (/回测/.test(td.innerText) && /上线/.test(td.innerText))).length
         const sticky = Array.from(t.querySelectorAll('thead th, thead')).some((el) => getComputedStyle(el).position === 'sticky')
-        return { cells: cells.length, two, sticky }
+        const head = (t.tHead ? t.tHead.innerText : '').replace(/\s+/g, ' ')
+        return { cells: cells.length, tagged, mixed, sticky, head }
       })
-      h.record(stats.two ? 'fail' : 'pass', '一格一个值', `${stats.cells} 格里 ${stats.two} 格同时写“回测”和“上线”`)
+      const twoGroups = /历史回测/.test(stats.head) && /上线以来/.test(stats.head)
+      if (!stats.tagged && !twoGroups) h.record('not-live', '回测、上线分两组列（v6 W3）', `表头「${stats.head.slice(0, 80)}」`)
+      else h.record(twoGroups ? 'pass' : 'fail', '回测、上线分两组列', `表头「${stats.head.slice(0, 80)}」；带来源标签的数字 ${stats.tagged} 个`)
+      h.record(stats.mixed ? 'fail' : 'pass', '一格一个来源', `${stats.cells} 格里 ${stats.mixed} 格同时有回测和上线`)
       const main = await h.page.locator('main').innerText().catch(() => '')
       const insufficient = (main.match(/样本不足/g) ?? []).length
-      const progress = (main.match(/\b\d{1,2}\s*\/\s*30\b/g) ?? []).length
-      h.record(insufficient ? 'fail' : 'pass', '“样本不足”显示为进度', `“样本不足”${insufficient} 处；“n/30”进度 ${progress} 处`)
+      const progress = (main.match(/积累中\s*\d{1,3}\s*\/\s*30|\b\d{1,3}\s*\/\s*30\b/g) ?? []).length
+      h.record(insufficient ? 'fail' : 'pass', '没攒够写“积累中 n/30”，不写“样本不足”', `“样本不足”${insufficient} 处；“n/30”进度 ${progress} 处`)
       h.record(stats.sticky ? 'pass' : 'fail', '表头吸顶', stats.sticky ? '表头 position: sticky' : '表头不吸顶')
       const howto = await h.textVisible(/怎么用这张表|怎么用/)
       h.record(howto ? 'fail' : 'pass', '“怎么用”只在 L3 抽屉里', howto ? '页面上常驻“怎么用”说明' : '页面上没有常驻')
-      const result = await h.check('信号战绩')
-      recordV5Gates(h, result, '信号战绩')
+      const result = await h.check('信号表现')
+      recordV5Gates(h, result, '信号表现')
+      recordV6Gates(h, result, '信号表现')
     },
   },
   {
@@ -1698,7 +1743,11 @@ const V5_SCENARIOS = [
         const landed = await h.goto(page.hash)
         const base = page.hash.split('?')[0]
         if (!(landed === base || landed.startsWith(`${base}/`) || landed.startsWith(`${base}?`))) {
-          h.record(page.v5 ? 'not-live' : 'fail', page.label, `打开 ${page.hash}，实际落在 ${landed || '（空）'}`)
+          h.record(page.v5 || page.v6 ? 'not-live' : page.legacy ? 'info' : 'fail', page.label, `打开 ${page.hash}，实际落在 ${landed || '（空）'}${page.legacy ? '（旧地址已跳转）' : ''}`)
+          continue
+        }
+        if (page.root && !(await h.find([page.root], { timeout: 3000 }))) {
+          h.record('not-live', page.label, `打开 ${page.hash}，没有 ${page.root}`)
           continue
         }
         if (page.wait) {
@@ -1716,7 +1765,10 @@ const V5_SCENARIOS = [
   },
 ]
 
-/** 全站普查的页面（v5 新路由标 v5: true：没上线时记“未上线”）。module：对应模块关闭时跳过。 */
+/**
+ * 全站普查的页面。v5 新路由标 v5: true、v6 新页面标 v6: true：没上线时记“未上线”（v6 页面另用 root 判断，
+ * 因为 #/portfolio?tab=… 在分段上线前也会停在原地址）；legacy: true 的旧地址被跳走时只记“观测”。module：对应模块关闭时跳过。
+ */
 export const CENSUS_PAGES = [
   { key: 'today', label: '今日', hash: '#/today' },
   { key: 'watch', label: 'A 股看盘', hash: '#/watch/stock/600519' },
@@ -1727,9 +1779,12 @@ export const CENSUS_PAGES = [
   { key: 'screener', label: '选股', hash: '#/screener' },
   { key: 'news', label: '资讯', hash: '#/news' },
   { key: 'calendar', label: '事件日历', hash: '#/news?tab=calendar' }, // v5 W11：旧地址 #/portfolio/calendar 跳到这里
-  { key: 'signals', label: '信号战绩', hash: '#/strategy/signals' },
-  { key: 'backtest', label: '策略回测', hash: '#/strategy/backtest' },
-  { key: 'portfolio', label: '持仓与模拟盘', hash: '#/portfolio' },
+  { key: 'signals', label: '信号表现', hash: '#/strategy/signals' }, // v6 W3 改名（v5 叫“信号战绩”）
+  { key: 'library', label: '策略库', hash: '#/strategy/library', v6: true, root: '[data-ux-block="strategy-library"]' },
+  { key: 'backtest', label: '策略回测（v5 旧页）', hash: '#/strategy/backtest', legacy: true }, // v6 W7 起跳到策略库
+  { key: 'portfolio', label: '持仓', hash: '#/portfolio' },
+  { key: 'follow', label: '持仓 · 策略跟踪', hash: '#/portfolio?tab=follow', v6: true, root: '[data-ux-block="strategy-bindings"]' },
+  { key: 'review', label: '持仓 · 复盘', hash: '#/portfolio?tab=review', v6: true, root: '[data-ux-block="review-curve"]' },
   { key: 'plans', label: '目标组合与定投', hash: '#/portfolio/plans' },
   { key: 'valuation', label: '估值与温度计', hash: '#/research/valuation' },
   { key: 'history', label: '估值与历史', hash: '#/research/valuation?tab=history' }, // v5 W11：旧地址 #/research/history 跳到这里
@@ -1753,14 +1808,20 @@ export function moduleOn(modules, key) {
   return true
 }
 
-export const SCENARIOS = [...V4_SCENARIOS, ...V5_SCENARIOS]
+export const SCENARIOS = [...V4_SCENARIOS, ...V5_SCENARIOS, ...V6_SCENARIOS]
 
-/** UX_SCENARIOS 的解析：逗号分隔的场景号；v4 = S1–S25，v5 = U1–U13 + CENSUS，all = 全部。 */
+const SUITES = { v4: V4_SCENARIOS, v5: V5_SCENARIOS, v6: V6_SCENARIOS }
+
+/**
+ * UX_SCENARIOS 的解析：逗号分隔。整套用小写 v4 / v5 / v6（或 suite:v6），all 表示全部：
+ * v4 = S1–S25，v5 = U1–U13 + CENSUS，v6 = V1–V14。场景号不分大小写，但大写的 V4、V5、V6 是单个场景（v6 W0 起），
+ * 所以 “V4,V5” 跑的是场景 V4 和 V5，不是两整套。
+ */
 export function resolveScenarioIds(spec) {
   const out = []
   for (const raw of String(spec ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
-    const key = raw.toLowerCase()
-    const ids = key === 'v4' ? V4_SCENARIOS.map((s) => s.id) : key === 'v5' ? V5_SCENARIOS.map((s) => s.id) : key === 'all' ? SCENARIOS.map((s) => s.id) : [raw.toUpperCase()]
+    const suite = /^suite:/i.test(raw) ? raw.slice(6).toLowerCase() : SUITES[raw] ? raw : ''
+    const ids = suite && SUITES[suite] ? SUITES[suite].map((s) => s.id) : raw.toLowerCase() === 'all' ? SCENARIOS.map((s) => s.id) : [raw.toUpperCase()]
     for (const id of ids) if (!out.includes(id)) out.push(id)
   }
   return out

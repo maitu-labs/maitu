@@ -9,7 +9,8 @@
 //                    不进本进程的环境变量；给了它就不再登录
 //   MT_SETUP_TOKEN   可选，空库实例首次初始化口令时使用（同样不落盘）
 //   UX_OUT_DIR       输出目录（默认系统临时目录下的 mt-ux-review-<时间>）
-//   UX_SCENARIOS     要跑的场景，逗号分隔（默认 S1–S25，UX_FRESH=1 时默认只跑 S7）；v5 表示 U1–U13 加全站普查 CENSUS，v4 表示 S1–S25，all 表示全部
+//   UX_SCENARIOS     要跑的场景，逗号分隔（默认 S1–S25，UX_FRESH=1 时默认只跑 S7）；小写 v4 / v5 / v6（或 suite:v6）是整套：
+//                    v4 = S1–S25，v5 = U1–U13 加全站普查 CENSUS，v6 = V1–V14；all 表示全部。大写 V4 是单个场景 V4
 //   UX_THEMES        dark,light（默认两套都跑）
 //   UX_VIEWPORT      1440x900（默认）
 //   UX_CODE          看盘场景用的证券代码（默认 600519）
@@ -20,15 +21,16 @@
 //   UX_TARGET_LABEL  被评审版本的说明（例如镜像标签 main-86fc8a3），写进报告开头；不要写地址
 //   UX_PERF_JSON     perf.mjs 输出的 perf.json 路径；S18 用它对照方案 10.4 的目标值
 //   UX_US_CODES      S20 美股看盘要看的代码，逗号分隔（默认 QQQ,SPX）
+//   UX_AI_STUB       1 表示被评审实例的 AI 接口指向 tools/ux-review/ai-stub.py 回放桩（V7、V8 才会按样本原话调模型接口）
 import { createRequire } from 'node:module'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   CODE_SOURCE, STATUS_LABEL, STEP_LABEL, classifyApiRequests, evaluateFirstScreen, evaluatePerfTargets, evaluateTopBar, formatFIds, marketPhase,
-  requestBudgetFindings, runPageChecks, shanghaiParts, shanghaiStamp,
+  readOnlyBlock, requestBudgetFindings, runPageChecks, runV6Checks, shanghaiParts, shanghaiStamp,
 } from './checks.mjs'
-import { detectFirstScreenBlocks, extractPage, extractTopBar, extractV5, installCanvasTextHook } from './extract.mjs'
+import { detectFirstScreenBlocks, extractPage, extractTopBar, extractV5, extractV6, installCanvasTextHook } from './extract.mjs'
 import { SCENARIOS, resolveScenarioIds } from './scenarios.mjs'
 import { renderReport } from './report.mjs'
 
@@ -54,6 +56,7 @@ const WANTED = resolveScenarioIds(env.UX_SCENARIOS || (FRESH ? 'S7' : 'v4'))
 const OUT = resolve(env.UX_OUT_DIR || join(tmpdir(), `mt-ux-review-${shanghaiStamp()}`))
 const CODE = env.UX_CODE || '600519'
 const S7_MINUTES = Number(env.UX_S7_MINUTES || 5)
+const AI_STUB = env.UX_AI_STUB === '1'
 // v4 P0：S18 读 perf.mjs 的结果（perf.json）对照方案 10.4 的目标值；不提供时 S18 只记线索。
 const PERF = (() => {
   if (!env.UX_PERF_JSON) return null
@@ -82,6 +85,9 @@ class Session {
     // 插件安装、升级、回滚要再输一次管理员口令（S23、S24）；只在临时容器上用 MT_PASSWORD 登录时有值，用 MT_SESSION 时为空。
     this.password = ALLOW_WRITE ? PASSWORD : ''
     this.s7Minutes = S7_MINUTES
+    this.aiStub = AI_STUB
+    // 本轮是不是第一个主题（V7：第二个主题那一轮全命中缓存，用量不判）
+    this.firstTheme = theme === THEMES[0]
     this.viewport = { width: VW, height: VH }
     this.perf = PERF
     this.clicks = 0
@@ -162,6 +168,35 @@ class Session {
     } catch {
       return null
     }
+  }
+
+  /**
+   * 以登录后的会话调一个接口（POST / PUT / DELETE），返回 { status, data }，网络失败时 status 为 0。
+   * 只在场景明确需要时用：预览类接口（不带 confirm 的调仓预览、策略草稿）和 UX_ALLOW_WRITE=1 时的写入步骤。
+   */
+  async apiSend(method, path, body) {
+    // 没开 UX_ALLOW_WRITE 时只放行不落库的预览类请求（checks.mjs 的 readOnlyBlock），防止场景写错把主实例写了。
+    const blocked = ALLOW_WRITE ? null : readOnlyBlock(method, path, body)
+    if (blocked) {
+      this.note(`apiSend 拦下：${blocked}`)
+      return { status: 0, data: { error: blocked } }
+    }
+    try {
+      const res = await this.page.request.fetch(`${BASE}${path}`, { method, data: body ?? {}, timeout: 120000 })
+      let data = null
+      try { data = await res.json() } catch { data = null }
+      return { status: res.status(), data }
+    } catch (err) {
+      return { status: 0, data: { error: String(err?.message || err).split('\n')[0].slice(0, 120) } }
+    }
+  }
+
+  /** v6 W0：整页度量（高度、面板数、禁用词），不跑整套检查；场景里只需要数字时用。 */
+  async metrics() {
+    await this.scrollThrough()
+    const v6 = await this.page.evaluate(extractV6, { scopeSelector: '' }).catch(() => undefined)
+    const hash = await this.page.evaluate(() => location.hash)
+    return v6 ? { hash, ...runV6Checks(v6, { hash }) } : null
   }
 
   /**
@@ -333,6 +368,8 @@ class Session {
     const snapshot = await this.page.evaluate(extractPage, { codeSource: CODE_SOURCE, scopeSelector })
     // v5 W0：小字、F 角标、名称 + 代码、满屏 0 和 —、空状态、二级导航、遮挡（方案 7.2）。提取失败不影响旧检查。
     snapshot.v5 = await this.page.evaluate(extractV5, { scopeSelector }).catch(() => undefined)
+    // v6 W0：来源标签、禁用词、策略卡、整页高度与面板数、调仓预览（方案 7.2）。
+    snapshot.v6 = await this.page.evaluate(extractV6, { scopeSelector }).catch(() => undefined)
     if (scope) await scope.evaluate((root) => root.removeAttribute('data-ux-scope-root')).catch(() => {})
     const hash = await this.page.evaluate(() => location.hash)
     const result = runPageChecks(snapshot, { ...options, hash })
@@ -348,6 +385,14 @@ class Session {
       parts.push(`F 角标 ${v5.fBadges.count}${v5.fBadges.ids.length ? `（${formatFIds(v5.fBadges.ids)}）` : ''}`)
       parts.push(`名称 + 代码问题 ${v5.nameCode.total}`)
       if (v5.placeholders.length) parts.push(`满屏 0/— 区块 ${v5.placeholders.length}`)
+    }
+    const v6 = result.v6
+    if (v6) {
+      if (!scope) parts.push(`整页高 ${v6.size.height}px、面板 ${v6.panels.count}${v6.panels.source === 'marked' ? '（按 data-ux-panel）' : ''}`)
+      if (!v6.forbidden.skipped) parts.push(`禁用词 ${v6.forbidden.total}${v6.forbidden.total ? `（${Object.entries(v6.forbidden.words).map(([w, n]) => `${w}×${n}`).join('、')}）` : ''}`)
+      if (v6.evidence.total) parts.push(`来源标签 ${v6.evidence.total}（缺字 ${v6.evidence.missing.length}、同格混放 ${v6.evidence.mixed.length}）`)
+      if (v6.cards.total) parts.push(`策略卡 ${v6.cards.total}（缺项 ${v6.cards.issues.length}）`)
+      if (v6.preview.total) parts.push(`调仓预览 ${v6.preview.total}（缺项 ${v6.preview.issues.length}）`)
     }
     this.steps.push({ type: 'check', text: `自动检查「${label}」：${parts.join('，')}` })
     return result
@@ -417,7 +462,7 @@ function writeOutputs(startedAt, completeness, results) {
     generatedAt: new Date().toISOString(),
     startedAtShanghai: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`,
     marketPhase: marketPhase(startedAt),
-    viewport: `${VW}x${VH}`, themes: THEMES, fresh: FRESH, allowWrite: ALLOW_WRITE,
+    viewport: `${VW}x${VH}`, themes: THEMES, fresh: FRESH, allowWrite: ALLOW_WRITE, aiStub: AI_STUB,
     target: env.UX_TARGET_LABEL || '', // 被评审版本的说明（如镜像标签），只写版本，不写地址
     completeness, results,
   }

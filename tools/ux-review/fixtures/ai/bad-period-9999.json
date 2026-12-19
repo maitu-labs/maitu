@@ -1,0 +1,41 @@
+{
+  "id": "bad-period-9999",
+  "kind": "bad-range",
+  "scenario": "V8",
+  "text": "沪深300 只要站在超长期均线上方就一直拿着",
+  "expect": "坏输出 2：周期 9999（超出 1–500）。整份拒绝并说明哪一项越界；main 上 ValidateStrategyDraft 已会拒绝。",
+  "reply": {
+    "kind": "rule",
+    "target": {
+      "kind": "index",
+      "code": "000300"
+    },
+    "buyLogic": "and",
+    "buyRules": [
+      {
+        "type": "price_ma",
+        "op": "gt",
+        "param1": 9999,
+        "param2": 0,
+        "value": 0
+      }
+    ],
+    "sellLogic": "or",
+    "sellRules": [
+      {
+        "type": "price_ma",
+        "op": "lt",
+        "param1": 9999,
+        "param2": 0,
+        "value": 0
+      }
+    ],
+    "positionPct": 1,
+    "buyStepPct": 0,
+    "sellStepPct": 0,
+    "stopLossPct": 0,
+    "takeProfitPct": 0,
+    "trailingPct": 0,
+    "note": "收盘价高于 9999 日均线持有。"
+  }
+}

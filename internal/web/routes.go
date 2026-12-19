@@ -333,6 +333,8 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("PATCH /api/strategies/{key}/pref", s.auth(s.setStrategyPref))
 	api.HandleFunc("GET /api/strategies/{key}/versions", s.auth(s.strategyVersions))
 	api.HandleFunc("POST /api/strategies/{key}/activate", s.auth(s.activateStrategy))
+	// v6-W4a：策略体检（5 项防过拟合检查，无状态、不落库，见 strategy_ai.go）；一句话建策略沿用上面的 POST /api/ai/strategy-draft。
+	api.HandleFunc("POST /api/strategies/check", s.auth(s.strategyCheck))
 	// v6-W1b：多策略跟踪（一个账户至多 4 条绑定，资金上限合计 ≤100%；见 strategy_sim.go、docs/sim.md）。
 	api.HandleFunc("GET /api/sim/accounts/{id}/bindings", s.auth(s.simBindings))
 	api.HandleFunc("PUT /api/sim/accounts/{id}/bindings", s.auth(s.putSimBindings))

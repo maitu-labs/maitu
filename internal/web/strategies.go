@@ -1098,6 +1098,10 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	if err != nil || it.env.SpecVersion != j.specVersion {
 		return // 已删除或已改过：下一次列表会按新版本排队
 	}
+	// v6-W4a：排队期间数据日期已经前进的旧任务不再写入，免得把新日期的摘要和体检覆盖回旧日期。
+	if cur, err := s.store.StrategyDataDate(ctx); err == nil && cur != j.dataDate {
+		return
+	}
 	summary, err := s.strategyBacktestSummary(ctx, it)
 	if ctx.Err() != nil {
 		return
@@ -1107,7 +1111,13 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	}
 	summary.DataTo, summary.ComputedAt = j.dataDate, s.now().UTC().Format(time.RFC3339)
 	b, _ := json.Marshal(summary)
-	if err := s.store.SaveStrategyBacktestStat(ctx, j.key, j.specVersion, j.dataDate, b, s.now()); err != nil && ctx.Err() == nil {
+	// v6-W4a：同一个任务里把体检也算了，和回测摘要按同一个数据日期一起写入（体检一次 0.1–0.3 秒）。
+	// 温度计、多因子、插件策略得到的是结构化的 unsupported；体检出错时这一项留空，不影响回测摘要。
+	check := s.strategyStatCheck(ctx, it, j.dataDate)
+	if ctx.Err() != nil {
+		return
+	}
+	if err := s.store.SaveStrategyStat(ctx, j.key, j.specVersion, j.dataDate, b, check, s.now()); err != nil && ctx.Err() == nil {
 		log.Printf("web: strategy stat %s: %v", j.key, err)
 	}
 }
