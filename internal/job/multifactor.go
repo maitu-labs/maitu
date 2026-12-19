@@ -14,11 +14,32 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。
+// multiFactorSlots 让全进程同一时刻只跑一次多因子回测（网页回测、策略对比、卡片摘要、选股回测、AI 工具都经过这里）。
+// 每次回测要逐期从 DuckDB 读全市场截面，并发时内存叠加、还互相抢 CPU。实测（2026-12-19，主实例数据副本，
+// 2GB / 1 CPU 容器）：编辑页同时发“回测 + 对比”两次多因子，要么 DuckDB 报 Out of Memory（memory_limit 用满），
+// 要么两次都拖过 170 秒超时；排队后先到的一次约 85 秒完成，后到的接着跑。
+var multiFactorSlots = make(chan struct{}, 1)
+
+// acquireMultiFactorSlot 排队等待多因子回测的执行权；请求取消或超时时立即放弃排队。
+func acquireMultiFactorSlot(ctx context.Context) (func(), error) {
+	select {
+	case multiFactorSlots <- struct{}{}:
+		return func() { <-multiFactorSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。同一时刻只跑一次，其余排队（见 multiFactorSlots）。
 func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.MultiFactorSpec) (backtest.MultiFactorResult, error) {
 	if err := spec.Validate(); err != nil {
 		return backtest.MultiFactorResult{}, err
 	}
+	release, err := acquireMultiFactorSlot(ctx)
+	if err != nil {
+		return backtest.MultiFactorResult{}, err
+	}
+	defer release()
 	cal, bench, err := r.multiFactorCalendar(ctx)
 	if err != nil {
 		return backtest.MultiFactorResult{}, err
