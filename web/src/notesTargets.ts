@@ -5,7 +5,8 @@ import { pageHref } from './navigationModel.ts'
 export type NoteCategory = 'all' | 'security' | 'pm' | 'portfolio' | 'general'
 
 export function targetCategory(target: string): Exclude<NoteCategory, 'all'> {
-  if (target.startsWith('stock:') || target.startsWith('fund:') || target.startsWith('ofund:')) return 'security'
+  // v5 W11：美股页（#/us）下方面板写的笔记绑定 us:<代码>，和 A 股一样算“证券”。
+  if (target.startsWith('stock:') || target.startsWith('fund:') || target.startsWith('ofund:') || target.startsWith('us:')) return 'security'
   if (target.startsWith('pm:')) return 'pm'
   if (target.startsWith('portfolio:')) return 'portfolio'
   return 'general'
@@ -19,6 +20,11 @@ export function targetLink(target: string): { href: string; label: string } | nu
     const code = target.slice(prefix.length)
     if (!code) return null
     return { href: pageHref('quote', { kind: prefix.slice(0, -1), code }), label: `${label} ${code}` }
+  }
+  if (target.startsWith('us:')) {
+    const code = target.slice(3)
+    if (!code) return null
+    return { href: pageHref('us', { code }), label: `美股 ${code}` }
   }
   if (target.startsWith('pm:')) {
     const slug = target.slice(3)
