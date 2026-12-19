@@ -154,7 +154,7 @@ function V5Gallery() {
           <SecName code="AAPL" name="Apple Inc. - Common Stock" kind="us" />
           <div className="w-28"><SecName code="600519" name="贵州茅台" layout="stack" /></div>
         </Panel>
-        <Panel title="战绩徽章（TrackRecordChip）" meta="紧凑 / 完整" bodyClassName="grid gap-2 p-3">
+        <Panel title="战绩徽章（TrackRecordChip）" meta="紧凑 / 完整" bodyClassName="grid justify-items-start gap-2 p-3">
           <TrackRecordChipView data={DEMO_TRACK} compact />
           <TrackRecordChipView data={DEMO_TRACK} />
         </Panel>
