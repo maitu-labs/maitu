@@ -10,7 +10,7 @@ type Props = {
   subject?: string
   /** 前瞻期（交易日），默认 20 */
   horizon?: 1 | 5 | 20 | 60
-  /** v5 紧凑形态：一行“超额 +10.5% · 上线 7/30”，完整战绩在悬停里（每个方案只放一个徽章时用）。 */
+  /** 紧凑形态：一行“回测超额 +10.5% · 上线 7/30”（v6 加“回测”二字），完整战绩在悬停里（每个方案只放一个徽章时用）。 */
   compact?: boolean
   className?: string
 }
@@ -21,7 +21,7 @@ const TONE_CLASS = {
   muted: 'border-[var(--line)] text-[var(--ink-3)]',
 } as const
 
-/** v5 紧凑战绩徽章：“超额 +10.5% · 上线 7/30”；样本没攒够时带一条细进度条；悬停（title）看完整战绩。 */
+/** 紧凑战绩徽章：“回测超额 +10.5% · 上线 7/30”；样本没攒够时带一条细进度条；悬停（title）看完整战绩。 */
 function CompactChip({ data, now, className }: { data: TrackRecord; now: Date; className: string }) {
   const view = compactTrackView(data, now)
   return (

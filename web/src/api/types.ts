@@ -1495,3 +1495,29 @@ export type CryptoSymbolItem = {
 }
 /** symbolsAt / tickersAt 为 UTC 毫秒（tickersAt 为 0 表示 24h 行情没取到）；stale 表示刷新失败、用的是旧缓存。 */
 export type CryptoSymbolsResp = { venue: string; total: number; symbolsAt: number; tickersAt: number; stale: boolean; items: CryptoSymbolItem[] }
+
+// ---- v6-W3：信号表现（GET /api/track-record/overview 的两段结构，方案 4.6）。旧字段 tier / tierReason / counts 保留一个版本，新页面不读 ----
+export type SignalGroup = 'market' | 'strategy' | 'screener' | 'event'
+/** 回测段：比率为 null 表示不适用或算不出；*Of 是悬停里的口径。verdict：win 跑赢 / lose 跑输 / none 没有回测。 */
+export type SignalBacktest = {
+  available: boolean; from?: string; to?: string; unit?: string; n: number
+  hitRate: number | null; avgExcess: number | null; maxDD: number | null
+  baseline?: string; annual: boolean; approx: boolean; verdict: 'win' | 'lose' | 'none'
+  sampleOf?: string; hitOf?: string; excessOf?: string; maxDDOf?: string; note?: string
+}
+/** 上线段：到期样本不足 minSamples 时比率为 null。firstDue 是最早一条记录的预计到期日（未来日历按工作日估算）。 */
+export type SignalLive = {
+  since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string
+  hitRate: number | null; avgExcess: number | null; maxDD: number | null
+  observed: number; versioned: boolean; verdict: 'collecting' | 'win' | 'lose' | 'none'
+  hitOf?: string; excessOf?: string; maxDDOf?: string
+}
+/** 推送开关：master 是信号推送总开关（关着时这一行开着也不推）。 */
+export type SignalPush = { enabled: boolean; configurable: boolean; master: boolean }
+export type SignalRow = {
+  key: string; kind: TrackRecordKind; subject: string; label: string; desc: string; group: SignalGroup
+  backtest: SignalBacktest; live: SignalLive; push: SignalPush
+}
+export type SignalOverview = {
+  horizon: number; minSamples: number; liveSince?: string; firstDue?: string; anyMatured: boolean; rows: SignalRow[]
+}

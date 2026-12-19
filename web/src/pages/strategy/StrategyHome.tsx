@@ -1,94 +1,117 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { FlaskConical, Play } from 'lucide-react'
-import { api } from '../../api'
-import type { TrackOverview } from '../../api/types'
-import { pageHref } from '../../navigationModel'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { BellOff, BellRing } from 'lucide-react'
+import type { SignalOverview, SignalRow } from '../../api/types'
+import { signalApi } from '../../api/endpoints'
 import Signals from '../../Signals'
 import { AIInsightCard } from '../../ui/AIInsight'
 import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip, Term } from '../../ui/Term'
 import { PageHeader } from '../../ui/PageHeader'
 import { Panel } from '../../ui/Panel'
-import { TrackRecordChipView } from '../../ui/TrackRecordChip'
 import {
-  emptyRowText, GROUP_LABEL, METRIC_COLUMNS, oneValueCell, overviewHeadline, pendingRowText, positionVerdictText, rowTrackRecord, sortRows,
-  TIER_META, TIER_ORDER, tierExplain, type OverviewCell,
+  backtestEmptyText, backtestExcessCell, backtestHitCell, backtestSamplesCell, backtestVerdictCell, GROUP_LABEL, headlineText, liveCollectingCell,
+  liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, positionNoteText, pushHint, shortDate, sortRows, type SignalCell,
 } from './trackOverviewModel'
-import { BACKTEST_WORKBENCHES } from './workbenches'
 import './strategy.css'
 
 const HORIZONS = [5, 20, 60] as const
 
-const TONE_TEXT: Record<NonNullable<OverviewCell['tone']>, string> = {
+const TONE_TEXT: Record<NonNullable<SignalCell['tone']>, string> = {
   up: 'up', down: 'down', warn: 'text-[var(--warn)]', muted: 'text-[var(--ink-3)]',
 }
 
-const TIER_CLASS = { ok: 'tag-ok', warn: 'tag-warn', muted: 'tag-muted' } as const
+const COLS = 9
+
+/** 一格：值放在 L1 悬停里写口径；evidence 标明是回测还是上线（方案 7.2 第 1 项）。 */
+function Cell({ cell, evidence, num = false, colSpan }: { cell: SignalCell | null; evidence: 'backtest' | 'live'; num?: boolean; colSpan?: number }) {
+  if (!cell) return <td colSpan={colSpan} />
+  return (
+    <td colSpan={colSpan} className={`align-top ${num ? 'num' : ''} ${cell.tone ? TONE_TEXT[cell.tone] : ''}`}>
+      <HoverTip tip={<span className="whitespace-pre-line">{cell.tip}</span>} data-evidence={evidence} className={num ? 'mono' : ''}>{cell.text}</HoverTip>
+      {cell.sub && <div className="track-sub">{cell.sub}</div>}
+    </td>
+  )
+}
+
+function PushToggle({ row, onChange }: { row: SignalRow; onChange: (row: SignalRow, enabled: boolean) => void }) {
+  if (!row.push.configurable) return null
+  const on = row.push.enabled
+  const Icon = on ? BellRing : BellOff
+  return (
+    <button type="button" className={`btn btn-ghost h-7 gap-1 px-2 text-xs ${on && row.push.master ? '' : 'text-[var(--ink-3)]'}`} aria-pressed={on}
+      title={pushHint(row)} onClick={() => onChange(row, !on)}>
+      <Icon className="h-3.5 w-3.5" aria-hidden="true" />{on ? '开' : '关'}
+    </button>
+  )
+}
 
 /**
- * v5 W8（方案 6.6、U7）：信号战绩表。每格只放一个值（有回测取回测，没有回测取上线跟踪），口径和另一边的数进悬停；
- * 上线跟踪合成每行一个紧凑战绩徽章（“超额 +10.5% · 上线 7/30”，样本没攒够时是进度）；表头贴着顶栏吸顶（strategy.css）。
+ * v6-W3（方案 6.4）：信号表现表。表头分“历史回测”“上线以来”两组，没有一格同时出现两种来源；
+ * 每个数字悬停写口径（对比谁、样本怎么数）。上线不满 30 个到期样本时平均超额和结论合成一格“积累中”。
  */
-function OverviewTable({ data }: { data: TrackOverview }) {
+function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: SignalRow, enabled: boolean) => void }) {
   const rows = sortRows(data.rows)
-  const minSamples = data.minSamples
+  const h = data.horizon
   let lastGroup = ''
   return (
     <div className="track-table-wrap" data-ux-block="signal-table">
       <table className="table static track-overview">
         <thead>
           <tr>
-            <th>信号</th>
-            <th>分档</th>
-            {METRIC_COLUMNS.map((col) => <th key={col.key} className="num"><Term k={col.term}>{col.label}</Term></th>)}
-            <th><Term k="liveTrack">战绩</Term></th>
+            <th rowSpan={2} scope="col">信号</th>
+            <th colSpan={4} scope="colgroup" className="track-colgroup" data-col="backtest">历史回测（用过去的数据算）</th>
+            <th colSpan={3} scope="colgroup" className="track-colgroup" data-col="live">
+              {data.liveSince ? `上线以来（本机 ${shortDate(data.liveSince)} 起）` : '上线以来（本机还没有记录）'}
+            </th>
+            <th rowSpan={2} scope="col">推送</th>
+          </tr>
+          <tr>
+            <th className="num" data-col="backtest"><Term k="sampleSize">样本</Term><span className="sr-only">（回测）</span></th>
+            <th className="num" data-col="backtest"><Term k="hitRate">命中率</Term><span className="sr-only">（回测）</span></th>
+            <th className="num" data-col="backtest"><Term k="excess">平均超额</Term><span className="sr-only">（回测）</span></th>
+            <th data-col="backtest">结论<span className="sr-only">（回测）</span></th>
+            <th className="num" data-col="live"><Term k="liveTrack">记录 / 到期</Term><span className="sr-only">（上线）</span></th>
+            <th className="num" data-col="live">平均超额<span className="sr-only">（上线）</span></th>
+            <th data-col="live">结论<span className="sr-only">（上线）</span></th>
           </tr>
         </thead>
         <tbody>
-          {rows.flatMap((row) => {
-            const out = []
-            if (row.group !== lastGroup) {
-              lastGroup = row.group
-              out.push(
-                <tr key={`group-${row.group}`} className="track-group">
-                  <th colSpan={METRIC_COLUMNS.length + 3} scope="colgroup" className="text-xs font-semibold text-[var(--ink-2)]">{GROUP_LABEL[row.group]}</th>
-                </tr>,
-              )
-            }
-            const tier = TIER_META[row.tier]
-            const cells = METRIC_COLUMNS.map((col) => ({ key: col.key, cell: oneValueCell(row, col.fn, minSamples) }))
-            out.push(
-              <tr key={`${row.kind}-${row.subject}`} data-tier={row.tier}>
-                <td className="align-top">
-                  {row.desc
-                    ? <HoverTip tip={row.desc} className="font-medium text-[var(--ink)]">{row.label}</HoverTip>
-                    : <span className="font-medium text-[var(--ink)]">{row.label}</span>}
-                </td>
-                <td className="align-top">
-                  <span className={`tag ${TIER_CLASS[tier.tone]}`} title={tier.hint}>{tier.label}</span>
-                  {/* v4 P12：分档原因（固定分档规则，不是 AI）。v5 起原因收进“为什么”，格子里只留分档。 */}
-                  <details className="tier-why mt-1 max-w-[16rem] text-[11px] leading-snug text-[var(--ink-3)]">
-                    <summary className="cursor-pointer select-none text-[var(--accent)]">为什么</summary>
-                    <p className="m-0 mt-1 text-[var(--ink-2)]">{row.tierReason}</p>
-                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--ink-2)]">
-                      {tierExplain(row, minSamples).map((line) => <li key={line}>{line}</li>)}
-                    </ul>
-                  </details>
-                </td>
-                {cells.every((c) => !c.cell)
-                  ? <td colSpan={METRIC_COLUMNS.length} className="align-top text-xs text-[var(--ink-3)]" title={emptyRowText(row)}>{pendingRowText(row)}</td>
-                  : cells.map(({ key, cell }) => (
-                    <td key={key} className={`num align-top ${cell?.tone ? TONE_TEXT[cell.tone] : ''}`} title={cell?.title} data-side={cell?.side}>
-                      <span className="mono">{cell?.text}</span>
-                      {cell?.side === 'live' && <span className="track-side-tag">上线</span>}
-                    </td>
-                  ))}
-                <td className="align-top">
-                  <TrackRecordChipView compact data={rowTrackRecord(row, data.horizon, minSamples)} />
-                </td>
-              </tr>,
+          {rows.map((row) => {
+            const head = row.group !== lastGroup
+            lastGroup = row.group
+            const bt = row.backtest
+            return (
+              <Fragment key={row.key}>
+                {head && (
+                  <tr className="track-group">
+                    <th colSpan={COLS} scope="colgroup" className="text-xs font-semibold text-[var(--ink-2)]">{GROUP_LABEL[row.group]}</th>
+                  </tr>
+                )}
+                <tr data-row={row.key} data-backtest={bt.verdict} data-live={row.live.verdict}>
+                  <td className="align-top">
+                    {row.desc
+                      ? <HoverTip tip={row.desc} className="font-medium text-[var(--ink)]">{row.label}</HoverTip>
+                      : <span className="font-medium text-[var(--ink)]">{row.label}</span>}
+                  </td>
+                  {bt.available
+                    ? <>
+                      <Cell cell={backtestSamplesCell(row)} evidence="backtest" num />
+                      <Cell cell={backtestHitCell(row)} evidence="backtest" num />
+                      <Cell cell={backtestExcessCell(row)} evidence="backtest" num />
+                      <Cell cell={backtestVerdictCell(row)} evidence="backtest" />
+                    </>
+                    : <td colSpan={4} className="align-top text-xs text-[var(--ink-3)]">{backtestEmptyText(row)}</td>}
+                  <Cell cell={liveRecordCell(row, h)} evidence="live" num />
+                  {liveSettled(row)
+                    ? <>
+                      <Cell cell={liveExcessCell(row)} evidence="live" num />
+                      <Cell cell={liveVerdictCell(row)} evidence="live" />
+                    </>
+                    : <Cell cell={liveCollectingCell(row, h)} evidence="live" colSpan={2} />}
+                  <td className="align-top"><PushToggle row={row} onChange={onPush} /></td>
+                </tr>
+              </Fragment>
             )
-            return out
           })}
         </tbody>
       </table>
@@ -96,42 +119,33 @@ function OverviewTable({ data }: { data: TrackOverview }) {
   )
 }
 
-function BacktestEntry() {
-  return (
-    <Panel title={<span className="flex items-center gap-1.5"><FlaskConical className="h-4 w-4 text-[var(--accent)]" />回测一个策略</span>}
-      aria-label="回测入口" data-ux-block="backtest-entry" helpKey="backtest-entry"
-      actions={<a className="btn btn-primary no-underline" data-ux-block="run-backtest" href={pageHref('backtest')}><Play className="h-4 w-4" />运行回测</a>}>
-      <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3 xl:grid-cols-6">
-        {BACKTEST_WORKBENCHES.map((wb) => (
-          <a key={wb.key} href={pageHref('backtest', wb.key === 'thermo' ? undefined : { workbench: wb.key })} title={wb.desc}
-            className="rounded-md border border-[var(--line)] px-3 py-2 text-sm font-medium text-[var(--ink)] no-underline hover:border-[var(--accent)]">
-            {wb.label}
-          </a>
-        ))}
-      </div>
-    </Panel>
-  )
-}
-
-/** 策略 · 信号战绩（#/strategy/signals）：战绩总览表在首屏；其下是回测入口与择时信号。读表说明在标题 ⓘ 的帮助抽屉里（L3）。 */
+/** 策略 · 信号表现（#/strategy/signals）：两段表在首屏；其下是“AI 解读这张表”和默认折叠的择时信号明细。读表说明在 ⓘ 里（L3）。 */
 export default function StrategyHome() {
   const [horizon, setHorizon] = useState<(typeof HORIZONS)[number]>(20)
-  const [data, setData] = useState<TrackOverview | null>(null)
+  const [data, setData] = useState<SignalOverview | null>(null)
   const [error, setError] = useState('')
+  const [pushError, setPushError] = useState('')
 
   const load = useCallback((h: number) => {
     setError('')
     setData(null)
-    api.trackOverview(h).then(setData, (e: Error) => setError(e.message))
+    signalApi.overview(h).then(setData, (e: Error) => setError(e.message))
   }, [])
   useEffect(() => { load(horizon) }, [load, horizon])
 
-  const position = useMemo(() => data?.rows.find((row) => row.kind === 'position'), [data])
-  const positionText = data ? positionVerdictText(data) : ''
+  const onPush = useCallback((row: SignalRow, enabled: boolean) => {
+    setPushError('')
+    signalApi.setPush(row.key, enabled).then(
+      (res) => setData((cur) => cur && { ...cur, rows: cur.rows.map((r) => (r.kind === row.kind ? { ...r, push: res.push } : r)) }),
+      (e: Error) => setPushError(e.message),
+    )
+  }, [])
+
+  const positionText = useMemo(() => (data ? positionNoteText(data) : ''), [data])
 
   return (
     <div className="page">
-      <PageHeader title="信号战绩" page="signals" actions={
+      <PageHeader title="信号表现" page="signals" actions={
         <div className="seg" role="group" aria-label="看几个交易日后的表现">
           {HORIZONS.map((h) => (
             <button key={h} type="button" className={h === horizon ? 'on' : ''} aria-pressed={h === horizon} onClick={() => setHorizon(h)}>{h} 日</button>
@@ -139,33 +153,25 @@ export default function StrategyHome() {
         </div>
       } />
 
-      {positionText && (
-        <div role="note" data-ux-block="position-verdict"
-          className={`rounded-md border px-3 py-2 text-sm ${position?.tier === 'avoid' ? 'border-[var(--warn)] text-[var(--warn)]' : 'border-[var(--line)] text-[var(--ink-2)]'}`}>
-          {positionText}
-          <HelpTip helpKey="position-verdict" label="仓位建议靠不靠谱" className="ml-1 align-middle" />
-          {position?.backtest.available && <a className="ml-2 text-xs no-underline" href={pageHref('backtest')}>看回测明细 →</a>}
-        </div>
+      {data && (
+        <p role="note" className="m-0 text-sm text-[var(--ink-2)]" data-ux-block="signal-headline">
+          {headlineText(data)}
+          <HelpTip helpKey="signal-live-since" label="上线以来怎么算" className="ml-1 align-middle" />
+        </p>
       )}
 
-      <Panel title="信号战绩总览" meta={`看 ${horizon} 日后`} className="track-panel" aria-label="信号战绩总览" data-ux-block="track-overview" helpKey="track-overview"
-        conclusion={data ? <span data-ux-block="conclusion-overview">{overviewHeadline(data)}</span> : undefined}
-        actions={<span className="flex flex-wrap gap-1.5 text-xs">
-          {TIER_ORDER.map((tier) => (
-            <span key={tier} className={`tag ${TIER_CLASS[TIER_META[tier].tone]}`} title={TIER_META[tier].hint}>{TIER_META[tier].label}</span>
-          ))}
-        </span>}
+      <Panel title="各类信号" meta={`看 ${horizon} 日后`} className="track-panel" aria-label="信号表现" data-ux-block="track-overview" helpKey="signal-overview"
+        conclusion={positionText ? <span data-ux-block="position-verdict">{positionText}</span> : undefined}
         error={error || undefined} onRetry={() => load(horizon)}
-        loading={!error && !data} loadingLabel="正在汇总信号战绩…">
-        {data && <OverviewTable data={data} />}
+        loading={!error && !data} loadingLabel="正在汇总信号表现…">
+        {data && <OverviewTable data={data} onPush={onPush} />}
+        {pushError && <p role="alert" className="m-0 px-3 py-2 text-xs text-[var(--warn)]">推送开关没改成：{pushError}</p>}
       </Panel>
 
-      {/* v4 P12：没配模型时是规则摘要；v5 起数字走 EvidenceText（淡虚线 + 悬停出处，“依据”开关里看证据表），不再显示角标。 */}
+      {/* 没配模型时是规则摘要（基于两段结构，不提分档）；数字走 EvidenceText。 */}
       <AIInsightCard kind="track_overview" subject={String(horizon)} title="AI 解读这张表" ruleTitle="这张表说明了什么" />
 
-      <BacktestEntry />
-
-      <Signals />
+      <Signals collapsed />
     </div>
   )
 }
