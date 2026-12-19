@@ -1,36 +1,39 @@
 @import "tailwindcss";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/* V12 视觉 token（方案 12.1）：变量名不变，取值按目标表微调。
-   --ink-3 目标值（深 #687286 / 浅 #7b8699）在 --bg 上达不到 WCAG AA 4.5:1，取同色相里最接近且达标的值（colorContrast.test.mjs）。
-   语义色两两分开：--bad（品红）≠ --cn-up（上涨红），--ok（青）≠ --cn-down（下跌绿）。--accent 只用于交互，不用于数据。 */
+/* v5 视觉 token（v5 方案 4.1，方向 A“锐度交易台”）：变量名不变，只改取值；新增 --up / --down 两个别名（见下方 :root）。
+   方案原值有几处达不到 WCAG AA 4.5:1 或和“上涨红”分不开，取同色相里最接近且达标的值（colorContrast.test.mjs、ui/controlsContrast.test.mjs）：
+   深色 --ink-3 #6D7A91→#79859a、--bad #E11D48→#e8417a（同时与 --cn-up 拉开 RGB 距离 ≥25）；
+   浅色 --ink-3 #64748B→#617187、--cn-up #D92332→#d82332、--cn-down #058555→#058052、--ok #0D9488→#0b7d73。
+   语义色两两分开：--bad（品红）≠ --cn-up（上涨红），--ok（青）≠ --cn-down（下跌绿）。--accent 只用于交互，不用于数据。
+   --us-up / --us-down 给“绿涨红跌”开关用（美股、加密可选），取值跟着新的涨跌色走。 */
 :root,
 :root[data-theme="dark"] {
-  --bg: #0b0e14;
-  --bg-subtle: #0e121a;
-  --bg-elevated: #171c26;
-  --panel: #11151d;
-  --panel-2: #171c26;
-  --ink: #e7eaf0;
-  --ink-2: #a2abbb;
-  --ink-3: #7a8599;
+  --bg: #090c11;
+  --bg-subtle: #0c1017;
+  --bg-elevated: #161d2a;
+  --panel: #10151e;
+  --panel-2: #161d2a;
+  --ink: #edf1f7;
+  --ink-2: #9aa6ba;
+  --ink-3: #79859a;
   --signal-buy: #4f8cff;
-  --line: #1e2531;
-  --line-strong: #2a3342;
+  --line: #1e2635;
+  --line-strong: #2c364a;
   --accent: #3b82f6;
   --accent-soft: rgba(59, 130, 246, 0.14);
   --accent-ink: #ffffff;
   --ok: #2dd4bf;
-  --warn: #f5a524;
-  --bad: #e0457b;
-  --danger: #e0457b;
-  --cn-up: #f0444b;
-  --cn-down: #16b36b;
+  --warn: #f59e0b;
+  --bad: #e8417a;
+  --danger: #e8417a;
+  --cn-up: #f24957;
+  --cn-down: #16b978;
   /* 价格闪烁底色（方案 12.5） */
-  --up-soft: rgba(240, 68, 75, 0.22);
-  --down-soft: rgba(22, 179, 107, 0.22);
-  --us-up: #16b36b;
-  --us-down: #f0444b;
+  --up-soft: rgba(242, 73, 87, 0.14);
+  --down-soft: rgba(22, 185, 120, 0.14);
+  --us-up: #16b978;
+  --us-down: #f24957;
   --radius: 8px;
   --radius-sm: 6px;
   /* 深色模式下面板不用阴影（方案 12.3），层次靠 1px 边框与底色 */
@@ -41,9 +44,9 @@
   --t-cold-1: #60a5fa;
   --t-neutral: #94a3b8;
   --t-hot-1: #fb923c;
-  --t-hot-2: #f0444b;
+  --t-hot-2: #f24957;
   --t-cold-bg: rgba(56, 189, 248, 0.10);
-  --t-hot-bg: rgba(240, 68, 75, 0.10);
+  --t-hot-bg: rgba(242, 73, 87, 0.10);
   --dim-1: #a78bfa;
   --dim-2: #2dd4bf;
   --dim-4: #fbbf24;
@@ -58,9 +61,9 @@
   --ma250: #e5e7eb;
   --avg-line: #d28e05;
   --heat-flat: #343b4a;
-  --chart-grid: #1e2531;
-  --tooltip-bg: rgba(17, 21, 29, 0.96);
-  --tooltip-border: #2a3342;
+  --chart-grid: #1e2635;
+  --tooltip-bg: rgba(16, 21, 30, 0.96);
+  --tooltip-border: #2c364a;
   /* v4 P6 云图涨跌 7 档（≤−4、−4~−2、−2~−0.5、±0.5、0.5~2、2~4、≥4，红涨绿跌）：底色 --cloud-bN，格内文字 --cloud-iN，
      每档文字对底色 ≥4.5:1、相邻两档 RGB 距离 ≥20（colorContrast.test.mjs）；停牌 / 无成交为中性灰 --cloud-halt。 */
   --cloud-b0: #0a8040;
@@ -79,35 +82,35 @@
   --cloud-i6: #ffffff;
   --cloud-halt: #262b34;
   --cloud-halt-ink: #c9ced8;
-  --cloud-gap: #0b0e14;
+  --cloud-gap: #090c11;
 }
 
 :root[data-theme="light"] {
-  --bg: #f4f6f9;
+  --bg: #f1f4f8;
   --bg-subtle: #f8fafc;
-  --bg-elevated: #f4f6f9;
+  --bg-elevated: #f6f8fb;
   --panel: #ffffff;
-  --panel-2: #f8fafc;
+  --panel-2: #f6f8fb;
   --ink: #0f172a;
   --ink-2: #475569;
-  --ink-3: #64708a;
+  --ink-3: #617187;
   --signal-buy: #2563eb;
-  --line: #e5e9f0;
-  --line-strong: #d3d9e3;
+  --line: #e2e7f0;
+  --line-strong: #cbd5e1;
   --accent: #2563eb;
   --accent-soft: rgba(37, 99, 235, 0.09);
   --accent-ink: #ffffff;
-  --ok: #0f766e;
+  --ok: #0b7d73;
   --warn: #b45309;
   /* 错误色偏品红，与“上涨红”区分；两者在 --bg 上都 ≥ 4.5:1（colorContrast.test.mjs） */
   --bad: #be123c;
   --danger: #be123c;
-  --cn-up: #d4202a;
-  --cn-down: #047857;
-  --up-soft: rgba(212, 32, 42, 0.14);
-  --down-soft: rgba(4, 120, 87, 0.14);
-  --us-up: #047857;
-  --us-down: #d4202a;
+  --cn-up: #d82332;
+  --cn-down: #058052;
+  --up-soft: rgba(216, 35, 50, 0.10);
+  --down-soft: rgba(5, 128, 82, 0.10);
+  --us-up: #058052;
+  --us-down: #d82332;
   --radius: 8px;
   --radius-sm: 6px;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
@@ -117,9 +120,9 @@
   --t-cold-1: #3b82f6;
   --t-neutral: #64748b;
   --t-hot-1: #ea580c;
-  --t-hot-2: #d4202a;
+  --t-hot-2: #d82332;
   --t-cold-bg: rgba(2, 132, 199, 0.08);
-  --t-hot-bg: rgba(212, 32, 42, 0.08);
+  --t-hot-bg: rgba(216, 35, 50, 0.08);
   --dim-1: #7c3aed;
   --dim-2: #0d9488;
   --dim-4: #d97706;
@@ -132,9 +135,9 @@
   --ma250: #1f2937;
   --avg-line: #b07400;
   --heat-flat: #d5dbe4;
-  --chart-grid: #e5e9f0;
+  --chart-grid: #e2e7f0;
   --tooltip-bg: rgba(255, 255, 255, 0.97);
-  --tooltip-border: #d3d9e3;
+  --tooltip-border: #cbd5e1;
   /* v4 P6 云图 7 档（浅色）：中间三档用浅底深字，两端用深底白字。 */
   --cloud-b0: #08773a;
   --cloud-b1: #2f8455;
@@ -152,19 +155,28 @@
   --cloud-i6: #ffffff;
   --cloud-halt: #b4bac4;
   --cloud-halt-ink: #1f2633;
-  --cloud-gap: #f4f6f9;
+  --cloud-gap: #f1f4f8;
 }
 
-/* 字号只用 6 级（方案 12.2）：11 辅助 · 12 表格与标签 · 13 正文与面板标题 · 16 KPI 带数值 · 20 关键数字 · 28 看盘现价。
-   Tailwind 的 text-xs…text-2xl 映射到这 6 级（html 仍是 14px，rem 间距不变）；字重只用 400 / 500 / 600，font-bold 收为 600。 */
+/* 字号只用 6 级（v5 方案 4.2，T1–T6）：T6 11/14 代码与时间 · T5 12/16 次级数值与按钮 · T4 13/18 正文与表格 · T3 15/20 标题与指数 ·
+   T2 20/24 KPI · T1 28/32 看盘现价。Tailwind 的 text-xs…text-3xl 映射到这 6 级（html 仍是 14px，rem 间距不变）；
+   --text-2xl 保留为 --text-xl 的别名（不删，旧代码照常可用）；字重只用 400 / 500 / 600，font-bold 收为 600。
+   T6 禁止用来写长段说明。价格、涨跌、成交量、代码、时间一律等宽数字（.mono / tabular-nums）。 */
 @theme {
   --text-xs: 11px;
+  --text-xs--line-height: 14px;
   --text-sm: 12px;
+  --text-sm--line-height: 16px;
   --text-base: 13px;
-  --text-lg: 16px;
+  --text-base--line-height: 18px;
+  --text-lg: 15px;
+  --text-lg--line-height: 20px;
   --text-xl: 20px;
-  --text-2xl: 20px;
+  --text-xl--line-height: 24px;
+  --text-2xl: var(--text-xl);
+  --text-2xl--line-height: var(--text-xl--line-height);
   --text-3xl: 28px;
+  --text-3xl--line-height: 32px;
   --font-weight-bold: 600;
   --font-weight-extrabold: 600;
 }
@@ -173,14 +185,26 @@
   /* WP-9 字体栈：Inter / JetBrains Mono 自托管（public/fonts，仅 latin 子集），中文继续走系统字体 */
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
-  /* 界面密度：默认舒适（决策 D10）；表格行高与字号由这两个变量推导（方案 12.3：舒适 36px、紧凑 30px） */
-  --density-row: 36px;
+  /* 涨跌色别名（v5 方案 4.1）：新代码写 var(--up) / var(--down)，和 --cn-up / --cn-down 是同一个颜色。 */
+  --up: var(--cn-up);
+  --down: var(--cn-down);
+  /* 动效（v5 方案 4.3）：切换 120–150ms，不弹跳；跳价闪烁 300ms。 */
+  --ease-out-quick: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+  --dur-flash: 300ms;
+  /* 界面密度：默认舒适（决策 D10）；表格行高与字号由 --density-row / --density-font 推导。
+     v5 方案 4.3：舒适 表格 34 · 看盘左栏 46 · 面板内边距 12；紧凑 28 · 38 · 8。 */
+  --density-row: 34px;
   --density-font: 13px;
+  --density-list-row: 46px;
+  --density-pad: 12px;
 }
 
 :root[data-density="compact"] {
-  --density-row: 30px;
+  --density-row: 28px;
   --density-font: 12px;
+  --density-list-row: 38px;
+  --density-pad: 8px;
 }
 
 /* 自托管字体：可变字重 woff2，font-display: swap 保证首屏不被字体阻塞。
