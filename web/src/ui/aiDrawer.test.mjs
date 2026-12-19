@@ -1,7 +1,7 @@
 import '../test/registerTsx.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
 
@@ -47,5 +47,5 @@ test('the drawer has its own fullscreen mode and history sessions instead of lin
   assert.match(src, /event\.key !== 'Escape'[\s\S]*event\.preventDefault\(\)[\s\S]*setFull\(false\)/, 'Esc 先退出全屏')
   assert.match(src, /closest\('dialog\[open\]\[role="alertdialog"\]'\)[\s\S]*preventDefault\(\)[\s\S]*dispatchEvent\(new Event\('cancel'/, '确认框里的 Esc 只关确认框，不连带关掉抽屉和全屏')
   assert.doesNotMatch(src, /AINotConfiguredHint|AI_CAPABILITIES/)
-  assert.doesNotMatch(read('../AICopilot.tsx'), /AI_CAPABILITIES/, '原 AI 工作台也不再展示能力卡')
+  assert.ok(!existsSync(new URL('../AICopilot.tsx', import.meta.url)), 'v5 W11：原 AI 工作台页已删除，旧地址打开抽屉全屏')
 })

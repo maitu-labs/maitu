@@ -6,8 +6,8 @@ import { cryptoHash, readPaletteVisits, rememberPaletteVisit, strategyHash, type
 import { pageHref, resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
-  actionEntries, arrangePalette, askAIEntry, askAIQuestion, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, pageEntryScore, paletteMarkets,
-  PALETTE_MARKET_LABEL, settingEntries, tryChips, type PaletteEntry, type PaletteMarket, type PaletteTarget,
+  actionEntries, arrangePalette, askAIEntry, askAIQuestion, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, pageEntryScore,
+  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, settingEntries, tryChips, type PaletteEntry, type PaletteMarket, type PaletteTarget,
 } from './paletteActions'
 import './ui/shell.css'
 import { useAIConfigState } from './ui/useAIConfig'
@@ -21,6 +21,7 @@ export type PaletteAction = { key: string; title: string; search: string; run: (
 
 const kinds: Record<string, string> = { stock: '股票', fund: '场内 ETF', ofund: '场外基金', index: '指数', crypto: '加密交易对', us: '美股' }
 const coinNames: Record<string, string> = { BTC: '比特币 Bitcoin', ETH: '以太坊 Ethereum', SOL: '索拉纳 Solana', XRP: '瑞波币 Ripple' }
+const coinName = (symbol: string) => coinNames[symbol.replace(/(USDT|USDC|FDUSD|USD)$/, '')] ?? ''
 
 /** 当前页面上的证券（看盘页的股票、加密页的交易对），作为“加自选”“回测这只”等动作的对象。 */
 function pageTarget(): PaletteTarget | undefined {
@@ -175,7 +176,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       const securitiesByKind = filterByMarket([
         ...library.indices.filter(index => has(index.code, index.name)).map(index => ({ ...index, kind: 'index' })),
         ...symbols.flatMap(code => {
-          const name = coinNames[code.replace(/(USDT|USDC|FDUSD|USD)$/, '')] ?? ''
+          const name = coinName(code)
           return has(code, name) ? [{ code, name, kind: 'crypto' }] : []
         }),
         ...local,
@@ -202,7 +203,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     return arrangePalette({
       证券: securities,
       动作: [...actionItems.values()].slice(0, 8),
-      页面: [...pages, ...strategies].sort((a, b) => a.score - b.score).slice(0, 10),
+      页面: [...pages, ...pageShortcutEntries(query, env.pages), ...strategies].sort((a, b) => a.score - b.score).slice(0, 10),
       设置项: settingEntries(query, visibleSettingItems({ usMarket: usInstalled })),
       '问 AI': [ask],
     }, query)

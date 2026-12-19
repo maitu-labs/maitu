@@ -109,14 +109,6 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
     source: '入口随功能模块与插件变化：美股在美股插件可用时显示，加密在加密或 Polymarket 模块打开时显示。',
     track: '不涉及信号，没有战绩。',
   },
-  'top-nav-more': {
-    title: '更多',
-    what: '旧版顶栏放不下时的“更多”下拉。v5 顶栏文字更短，1280 宽度下所有入口都直接平铺，不再折叠。',
-    aim: 'time',
-    helps: '常用入口都在顶栏上，点一次就到。',
-    source: '按窗口宽度排版。',
-    track: '不涉及信号，没有战绩。',
-  },
   'ai-insight': {
     title: 'AI 解读',
     what: '页面上的一段解读：一句结论加几条要点。每个数字后的 F1、F2 小标是依据编号，悬停或点按能看到原值、日期和来源；“依据”展开整份数据。',

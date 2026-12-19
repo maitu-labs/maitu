@@ -52,11 +52,11 @@ export default function SimHoldingEvents({ codes, names }: { codes: string[]; na
         {data?.syncAvailable && key && <button type="button" className="btn btn-ghost px-2" disabled={syncing} onClick={() => void sync()} title="联网同步自选与持仓的公司事件" aria-label="同步自选与持仓事件">
           <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
         </button>}
-        <a className="btn btn-ghost nowrap no-underline" href={pageHref('calendar')}>全部事件</a>
+        <a className="btn btn-ghost nowrap no-underline" href={pageHref('news', { tab: 'calendar' })}>全部事件</a>
       </div>
       {notice && <p className="muted m-0 px-3 pt-2 text-xs" role="status">{notice}</p>}
       {error ? <ErrorState error={error} onRetry={load} /> : !data ? <LoadingState rows={2} label="正在读取持仓事件…" /> : !key ? (
-        <EmptyState className="py-4" title="空仓，没有需要盯的公司事件" hint="买入后，这里会列出持仓的财报、分红、解禁和增减持。" action={{ label: '看全部事件', href: '#/portfolio/calendar' }} />
+        <EmptyState className="py-4" title="空仓，没有需要盯的公司事件" hint="买入后，这里会列出持仓的财报、分红、解禁和增减持。" action={{ label: '看全部事件', href: '#/news?tab=calendar' }} />
       ) : view.rows.length === 0 ? (
         data.syncedAt
           ? <EmptyState className="py-4" title={`持仓 ${key.split(',').length} 只近期没有公司事件`} hint={`已查最近 30 天到未来 90 天；事件库更新于 ${bjDateTime(data.syncedAt, { seconds: false })}。`} action={syncButton ?? null} />

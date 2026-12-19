@@ -1,4 +1,4 @@
-// 组合与模拟盘（持仓与模拟盘、目标组合与定投、事件日历）的帮助条目与“这页怎么用”。键与 data-ux-block 一致，见 ./registry.ts。
+// 持仓（模拟盘、目标组合与定投；v5 W7/W11 起事件日历是资讯页的“日历”标签）的帮助条目与“这页怎么用”。键与 data-ux-block 一致，见 ./registry.ts。
 import type { HelpEntry, PageHelpEntry } from './registry'
 
 const SIM_SOURCE = '委托在下一个交易日按收盘价撮合（含 5 个基点滑点、佣金与卖出印花税），当日买入的数量当日不可卖（T+1）；所有委托先经核心风控检查。'
@@ -65,7 +65,7 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     helps: '提前知道限售解禁和财报日，避免被事件影响时才发现。',
     source: '事件日历，每天收盘后同步。',
     track: '不涉及信号，没有战绩。',
-    trackPage: 'calendar',
+    trackPage: 'news',
   },
   'risk-quota': {
     title: '风控额度',
@@ -134,15 +134,5 @@ export const PORTFOLIO_PAGES: Record<string, PageHelpEntry> = {
       '行业 Brinson 归因告诉你超额收益来自“选对了行业”还是“行业里选对了股票”。',
     ],
     blocks: ['plan-settings', 'plan-nav', 'plan-holdings'],
-  },
-  calendar: {
-    title: '事件日历',
-    summary: '把自选和持仓的财报、除权除息、解禁等事件按日期排好，提前为持仓做准备。',
-    steps: [
-      '这里只列自选和组合持仓的标的；没有事件时点“同步最新事件”或导入 CSV。',
-      '重点看解禁和财报：大比例解禁前后股价常有波动。',
-      '点股票名称直接去看盘页。',
-    ],
-    blocks: ['calendar-events'],
   },
 }

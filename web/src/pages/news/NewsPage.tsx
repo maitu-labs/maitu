@@ -113,7 +113,7 @@ export default function NewsPage() {
     <div className="page news-page" data-letter-hotkeys={tab === 'news' ? '' : undefined}>
       <PageHeader title="资讯" page="news" badge={tabs} />
       {tab === 'calendar'
-        ? <Suspense fallback={<LoadingState rows={4} label="正在打开日历" className="p-3" />}><EventCalendar embedded /></Suspense>
+        ? <Suspense fallback={<LoadingState rows={4} label="正在打开日历" className="p-3" />}><EventCalendar /></Suspense>
         : <NewsFeed />}
     </div>
   )

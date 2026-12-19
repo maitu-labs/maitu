@@ -11,9 +11,9 @@ import type { Overview as OverviewData } from './api'
 import { AlertCenter } from './PriceAlerts'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { useConfirm, useToast } from './ui/Feedback'
-import { AI_ASK_EVENT } from './aiChat'
+import { AI_ASK_EVENT, openAIFullscreen } from './aiChat'
 import type { AlertTarget } from './api'
-import { PAGE_META, breadcrumbGroup, disabledModuleOf, isPageEnabled, pageHref, resolveHash, topNavItems } from './navigationModel'
+import { PAGE_META, breadcrumbGroup, disabledModuleOf, isPageEnabled, pageHref, resolveHash, topNavItems, type RouteEffect } from './navigationModel'
 import { defaultModules, withModuleDefaults } from './moduleCatalog'
 import { QUERY_KEYS, queryCache, useQuery } from './hooks/useQuery'
 import { fetchUIModules, MODULES_STALE_MS } from './hooks/useUIModules'
@@ -40,12 +40,9 @@ import { usePrefetch } from './hooks/usePrefetch'
 const TodayPage = lazy(() => import('./pages/today/TodayPage'))
 const CloudPage = lazy(() => import('./pages/cloud/CloudPage')) // v4 P6
 const ValuationPage = lazy(() => import('./pages/research/ValuationPage'))
-const History = lazy(() => import('./History'))
 const DataPage = lazy(() => import('./DataPage'))
 const StrategyHome = lazy(() => import('./pages/strategy/StrategyHome'))
 const Backtest = lazy(() => import('./Backtest'))
-const TemperatureLab = lazy(() => import('./TemperatureLab'))
-const Funds = lazy(() => import('./Funds'))
 const Settings = lazy(() => import('./Settings'))
 const Plugins = lazy(() => import('./Plugins'))
 const Portfolio = lazy(() => import('./Portfolio'))
@@ -56,12 +53,8 @@ const Sim = lazy(() => import('./Sim'))
 const NotesPage = lazy(() => import('./NotesPage'))
 const Crypto = lazy(() => import('./Crypto'))
 const Predict = lazy(() => import('./Predict'))
-const EventCalendar = lazy(() => import('./EventCalendar'))
-const AICopilot = lazy(() => import('./AICopilot'))
 const NewsPage = lazy(() => import('./pages/news/NewsPage'))
-const ResearchHome = lazy(() => import('./pages/research/ResearchHome'))
 const FactorsPage = lazy(() => import('./pages/research/FactorsPage'))
-const ComboPage = lazy(() => import('./pages/research/ComboPage'))
 // P10-C1：AI 副驾抽屉只在打开时加载。
 const AIDrawer = lazy(() => import('./ui/AIDrawer'))
 // P9-B4：命令面板只在打开时加载。
@@ -82,27 +75,18 @@ type PageDef = {
 const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'moduleKey'>> = {
   overview: { keywords: 'today dashboard my day 今日 首页 市场 我的今天 行业热力 仓位建议', el: () => <TodayPage /> },
   cloud: { keywords: 'cloud treemap heatmap industry sector 云图 大盘云图 热力图 行业 板块 涨跌 资金 沪深300 中证A500', el: () => <CloudPage /> }, // v4 P6
-  quote: { keywords: 'watch kline stock 自选 股票 看盘 图表 实时 K线', el: () => <Quote /> },
-  funds: { keywords: 'funds etf 基金 净值 场外', el: () => <Funds /> },
+  quote: { keywords: 'watch kline stock funds 自选 股票 看盘 图表 实时 K线 场外基金 基金 净值', el: () => <Quote /> },
   us: { keywords: 'us usa stock nasdaq 美股 美国 纳斯达克 纳指 标普 中概 美股看盘', el: () => <USPage /> },
-  news: { keywords: 'news flash 资讯 快讯 公告 新闻', el: () => <NewsPage /> },
+  news: { keywords: 'news flash calendar event 资讯 快讯 公告 新闻 事件日历 财报 分红 解禁', el: () => <NewsPage /> },
   screener: { keywords: 'screener filter 选股 筛选 估值', el: () => <Screener /> },
-  backtest: { keywords: 'strategy backtest robust ablation 回测 策略 战绩', el: () => <Backtest /> },
+  backtest: { keywords: 'strategy backtest robust ablation temperature lab combo 回测 策略 战绩 参数网格 温度计实验室 多策略 母组合', el: () => <Backtest /> },
   signals: { keywords: 'signals events track record 择时 信号 战绩 值得信', el: () => <StrategyHome /> },
   portfolio: { keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   sim: { keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
-  calendar: { keywords: 'calendar event 财报 分红 解禁 事件', el: () => <EventCalendar /> },
-  research: { keywords: 'research home tools 研究 首页 工具', el: () => <ResearchHome /> },
-  valuation: { keywords: 'research valuation radar temperature breadth 估值 雷达 温度计 广度 算法推导 盘后简报 研究', el: () => <ValuationPage /> },
-  history: { keywords: 'research history chart valuation 研究 估值 历史', el: () => <History /> },
-  'temperature-lab': { keywords: 'research temperature lab 参数 热力图 研究', el: () => <TemperatureLab /> },
+  valuation: { keywords: 'research valuation radar temperature breadth history 估值 雷达 温度计 广度 算法推导 盘后简报 研究 估值与历史 股债利差', el: () => <ValuationPage /> },
   factors: { keywords: 'research factor ic 因子 研究 选股', el: () => <FactorsPage /> },
-  combo: { keywords: 'research combo multi strategy 多策略 母组合 组合回测 研究', el: () => <ComboPage /> },
-  ai: { keywords: 'research ai copilot chat llm 副驾 对话 问答 大模型 研究', el: () => <AICopilot /> },
   notes: { keywords: 'research notes 笔记 复盘 研究', el: () => <NotesPage /> },
-  crypto: { keywords: 'markets global btc eth binance okx 比特币 加密与预测 加密', el: () => <Crypto /> },
-  // v4 P5：永续与资金费率先复用加密页的永续视图（地址带 market=perp），tab 化在 P15。
-  perp: { keywords: 'markets perp perpetual funding rate open interest 永续 合约 资金费率 持仓量 多空比 加密与预测', el: () => <Crypto /> },
+  crypto: { keywords: 'markets global btc eth binance okx perp perpetual funding rate 比特币 加密与预测 加密 永续 合约 资金费率', el: () => <Crypto /> },
   predict: { keywords: 'markets global polymarket prediction market 预测 盘口 套利 加密与预测', el: () => <Predict /> },
   data: { keywords: 'system sync metrics quality health 数据 同步 健康 诊断 缺口 修复', el: () => <DataPage /> },
   plugins: { keywords: 'system plugins store market 插件 商店 模块', el: () => <Plugins /> },
@@ -117,9 +101,25 @@ const ALL_PAGES: PageDef[] = PAGE_META.map((meta) => ({
   moduleKey: meta.moduleKey,
 }))
 
+function replaceHash(hash: string) {
+  if (hash === location.hash) return
+  try { history.replaceState(history.state, '', hash) } catch { /* 个别嵌入环境禁止改写历史，页面照常渲染 */ }
+}
+
+// v5 W11：上一次落定的规范地址（旧 AI 工作台地址“留在当前页并打开问 AI 全屏”要回到它），以及等登录后再执行的跳转动作。
+let lastRouteHash = ''
+let pendingRouteEffect: RouteEffect | null = null
+
 /** 当前 hash 对应的页面；旧路由与只写了一级的路由就地改写成规范路由（replaceState：不新增历史、不触发 hashchange）。 */
 function syncRoute(modules: Record<string, boolean>): string {
   const route = resolveHash(location.hash)
+  if (route.effect) {
+    // 旧 AI 工作台（#/research/ai?session=N）：留在上一页（冷启动时落今日），登录后打开“问 AI”抽屉的全屏。
+    pendingRouteEffect = route.effect
+    replaceHash(lastRouteHash || route.canonical)
+    // 改写历史被禁止时地址还是旧的：直接按今日渲染，不再递归。
+    return resolveHash(location.hash).effect ? route.page : syncRoute(modules)
+  }
   let canonical = route.canonical
   let page = route.page
   // #/strategy、#/portfolio 这类只写一级的地址：默认页关闭时改去该一级导航第一个启用的子页（与点顶栏一致）。
@@ -130,9 +130,8 @@ function syncRoute(modules: Record<string, boolean>): string {
       canonical = pageHref(page, route.query)
     }
   }
-  if (canonical !== location.hash) {
-    try { history.replaceState(history.state, '', canonical) } catch { /* 个别嵌入环境禁止改写历史，页面照常渲染 */ }
-  }
+  replaceHash(canonical)
+  lastRouteHash = canonical
   return page
 }
 
@@ -153,6 +152,7 @@ export default function App() {
   const setModules = useCallback((next: Record<string, boolean>) => queryCache.set(QUERY_KEYS.modules, next), [])
   const modulesRef = useRef(modules)
   const [path, setPath] = useState(() => syncRoute(modulesRef.current))
+  const [routeEffectSeq, setRouteEffectSeq] = useState(0)
   const [mobileOpen, setMobileOpen] = useState(false)
   const mobileDrawer = useRef<HTMLDialogElement>(null)
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -185,6 +185,7 @@ export default function App() {
     )
     const onHash = () => {
       const next = syncRoute(modulesRef.current)
+      if (pendingRouteEffect) setRouteEffectSeq((seq) => seq + 1)
       setPath((previous) => {
         if (previous !== next) window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
         return next
@@ -200,6 +201,14 @@ export default function App() {
   useEffect(() => {
     if (modulesLoaded) setPath(syncRoute(modules))
   }, [modules, modulesLoaded])
+
+  // v5 W11：旧地址要求的动作在登录后执行（AIButton 在顶栏里，子组件的事件监听先于这里挂好）。
+  useEffect(() => {
+    if (auth !== 'in' || !pendingRouteEffect) return
+    const effect = pendingRouteEffect
+    pendingRouteEffect = null
+    if (effect.type === 'ai-fullscreen') openAIFullscreen(effect.session)
+  }, [auth, routeEffectSeq])
 
   // WP-8 U14：标签页标题跟随当前页面。
   useEffect(() => { document.title = pageTitle(path, auth === 'in') }, [auth, path])

@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntry, filterByMarket, matchScore, nextPaletteMarket, pageEntryScore,
-  PAGE_ALIASES, paletteMarkets, SECTION_ORDER, securityMarket, settingEntries, settingEntryHref, tryChips,
+  PAGE_ALIASES, PAGE_SHORTCUTS, pageShortcutEntries, paletteMarkets, SECTION_ORDER, securityMarket, settingEntries, settingEntryHref, tryChips,
 } from './paletteActions.ts'
-import { PAGE_META } from './navigationModel.ts'
+import { MERGED_ROUTES, PAGE_META, resolveHash } from './navigationModel.ts'
 
 const allPages = new Set(PAGE_META.map((p) => p.path))
 const env = (extra = {}) => ({ pages: allPages, ...extra })
@@ -154,11 +154,14 @@ test('U4：输入“美股”时第一条是美股页（页面名称或别名命
 })
 
 test('页面别名：加密、日历、参数网格、持仓都能一步找到页面', () => {
-  const first = (q) => arrangePalette({ 页面: pageEntries(q), 动作: actionEntries(q, env()), 设置项: settingEntries(q) }, q)[0]
+  const first = (q) => arrangePalette({ 页面: [...pageEntries(q), ...pageShortcutEntries(q, allPages)], 动作: actionEntries(q, env()), 设置项: settingEntries(q) }, q)[0]
   assert.equal(first('加密').key, 'page:crypto')
   assert.equal(first('crypto').key, 'page:crypto')
-  assert.equal(first('日历').key, 'page:calendar')
-  assert.equal(first('参数网格').key, 'page:temperature-lab')
+  // v5 W11：日历、参数网格是合并后的去处，直达新位置的标签或工作台。
+  assert.equal(first('日历').key, 'shortcut:calendar')
+  assert.equal(first('日历').effect.href, '#/news?tab=calendar')
+  assert.equal(first('参数网格').key, 'shortcut:lab')
+  assert.equal(first('参数网格').effect.href, '#/strategy/backtest?workbench=lab')
   assert.equal(first('持仓').key, 'page:sim')
   assert.equal(first('A股').key, 'page:quote')
   for (const [path, aliases] of Object.entries(PAGE_ALIASES)) {
@@ -197,6 +200,30 @@ test('空输入的试搜芯片按可用市场显示，只是搜索词', () => {
   assert.deepEqual(tryChips({ us: false, crypto: true }), ['600519', 'BTC'])
   assert.deepEqual(tryChips({ us: true, crypto: false }), ['美股', 'BABA', '600519'])
   assert.deepEqual(tryChips({ us: false, crypto: false }), ['600519'])
+})
+
+test('v5 W11：被合并页面的去处在页面组里一步可达，链接与旧地址的跳转落在同一处', () => {
+  const href = (q) => pageShortcutEntries(q, allPages).find((e) => e.score === -1)?.effect.href
+  assert.equal(href('事件日历'), '#/news?tab=calendar')
+  assert.equal(href('温度计实验室'), '#/strategy/backtest?workbench=lab')
+  assert.equal(href('母组合'), '#/strategy/backtest?workbench=combo')
+  assert.equal(href('估值与历史'), '#/research/valuation?tab=history')
+  assert.equal(href('场外基金'), '#/watch?cat=fund&sub=otc')
+  assert.equal(href('永续'), '#/markets/crypto')
+  // 和 MERGED_ROUTES 的跳转一一对应：快捷项的链接就是旧地址跳转后的规范地址。
+  const fromOld = { calendar: '#/portfolio/calendar', lab: '#/research/temperature-lab', combo: '#/research/combo', history: '#/research/history', otc: '#/watch/funds', perp: '#/markets/perp' }
+  for (const item of PAGE_SHORTCUTS) {
+    const entry = pageShortcutEntries(item.title, allPages).find((e) => e.key === `shortcut:${item.key}`)
+    assert.ok(entry, item.key)
+    assert.equal(entry.effect.href, resolveHash(fromOld[item.key]).canonical, item.key)
+    assert.ok(allPages.has(item.page))
+  }
+  assert.equal(Object.keys(fromOld).length, Object.keys(MERGED_ROUTES).length - 1, 'every merged route except the AI workbench (an action) has a shortcut')
+  // 落地页没启用（不在导航里）时不出；空输入不出。
+  assert.deepEqual(pageShortcutEntries('日历', new Set(['overview'])), [])
+  assert.deepEqual(pageShortcutEntries('', allPages), [])
+  // 前缀只是普通命中，不置顶。
+  assert.ok(pageShortcutEntries('日', allPages).every((e) => e.score >= 0))
 })
 
 test('预留：没关注的加密交易对结果类型是“加入关注并打开”，不是写接口动作注册表的一部分', () => {

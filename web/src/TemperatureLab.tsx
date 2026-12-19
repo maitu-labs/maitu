@@ -5,7 +5,6 @@ import { useToast } from './ui/Feedback'
 import EChart, { type EChartsOption } from './EChart'
 import { EmptyState, LoadingState, ErrorState } from './ui/StateViews'
 import { BacktestWorkbench } from './BacktestWorkbench'
-import { PageHeader } from './ui/PageHeader'
 
 // V16：参数名与白话解释；v5 起解释只在悬停里（L1），未运行时不再只剩一张表单。
 const PARAM_LABEL: Record<string, string> = { baseCheap: '便宜底仓', baseFair: '合理底仓', baseExpensive: '昂贵底仓', step: '加减仓步长', cheapBelow: '便宜阈值', expensiveAbove: '昂贵阈值', emaSpan: '平滑窗口' }
@@ -21,8 +20,8 @@ const PARAM_HINT: Record<string, string> = {
 
 const input = 'h-8 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]'
 
-/** embedded：嵌在策略回测页里（不再画页面外壳）；单独打开旧地址 #/research/temperature-lab 时为 false（W11 之前保留）。 */
-export default function TemperatureLab({ embedded = false }: { embedded?: boolean }) {
+/** 策略回测页的“参数网格”工作台（v5 W8）。v5 W11 起旧地址 #/research/temperature-lab 跳到 #/strategy/backtest?workbench=lab，不再单独成页。 */
+export default function TemperatureLab() {
   const [values, setValues] = useState({ baseCheap: '0.6,0.8', baseFair: '0.4,0.5', baseExpensive: '0.2', step: '0.1,0.2', cheapBelow: '25,30', expensiveAbove: '70,75', emaSpan: '3,5' })
   const [result, setResult] = useState<TemperatureLabResp>()
   const [busy, setBusy] = useState(false)
@@ -97,10 +96,5 @@ export default function TemperatureLab({ embedded = false }: { embedded?: boolea
     {result && <section className="panel overflow-hidden"><div className="panel-head"><strong>样本外候选排序</strong><span className="muted text-xs">共 {result.count} 组 · {result.windows ?? 0} 个滚动窗（训练 {result.trainMonths ?? 36} 个月 / 测试 {result.testMonths ?? 12} 个月） · 当前生效 {result.activeVersion}</span></div><div className="grid grid-cols-1 gap-2 border-b border-[var(--line)] bg-[var(--bg-subtle)] p-3 text-xs sm:grid-cols-3"><span>当前生效样本外夏普 <strong className="mono">{fmtNumber(result.activeOutSharpe, 2)}</strong></span><span>当前生效样本外收益 <strong className="mono">{fmtNumber((result.activeOutReturn ?? 0) * 100, 1)}%</strong></span><span>当前生效样本外回撤 <strong className="mono">{fmtNumber((result.activeOutDrawdown ?? 0) * 100, 1)}%</strong></span></div>{(result.inertDims ?? []).length ? <div className="border-b border-[var(--line)] px-3 py-2 text-xs text-[var(--ink-2)]">以下维度在本样本内对结果无影响：{(result.inertDims ?? []).join('、')}</div> : null}<div className="table-scroll"><table className="table static"><thead><tr><th>排名</th><th>参数版本</th><th className="num">样本外夏普</th><th className="num">样本外收益</th><th className="num">最大回撤</th><th className="num">稳定性惩罚</th><th className="num">综合分</th><th>操作</th></tr></thead><tbody>{(result.candidates ?? []).map((candidate, index) => { const expanded = expandedVersion === candidate.version; const equivalent = (candidate.equivalentCount ?? 0) > 1; return <Fragment key={candidate.version}><tr><td>{index + 1}</td><td className="mono">{candidate.version}{equivalent && <button type="button" className="btn btn-ghost ml-2 h-7 px-2 text-xs" onClick={() => setExpandedVersion(expanded ? null : candidate.version)}>{expanded ? '收起' : `等价参数 ${candidate.equivalentCount} 组`}</button>}</td><td className="num mono">{fmtNumber(candidate.outSharpe, 2)}</td><td className="num mono">{fmtNumber(candidate.outReturn * 100, 1)}%</td><td className="num mono">{fmtNumber(candidate.outDrawdown * 100, 1)}%</td><td className="num mono">{fmtNumber(candidate.stabilityPenalty, 2)}</td><td className="num mono font-semibold">{fmtNumber(candidate.score, 2)}</td><td><button type="button" className="btn btn-ghost h-7 px-2 text-xs" onClick={() => savePending(candidate.params)}>生成待确认参数集</button></td></tr>{expanded && (candidate.equivalentParams ?? []).map((params, equivalentIndex) => { const values = params as Record<string, unknown>; return <tr key={`${candidate.version}-${equivalentIndex}`}><td></td><td colSpan={7} className="text-xs text-[var(--ink-2)]">{(candidate.equivalentVersions ?? [])[equivalentIndex] ?? candidate.version}：<span className="mono">低估线 {fmtNumber(Number(values.cheapBelow), 2)} · 昂贵线 {fmtNumber(Number(values.expensiveAbove), 2)} · EMA {fmtNumber(Number(values.emaSpan), 0)} · 底仓 {JSON.stringify(values.position ?? {})}</span></td></tr> })}</Fragment> })}</tbody></table></div></section>}
     {result && (heatmap || oosChart) && <section className="grid gap-3 lg:grid-cols-2"><div className="panel overflow-hidden"><div className="panel-head"><strong>参数二维热力图</strong><span className="muted text-xs">便宜底仓 × 合理底仓，颜色为样本外综合分</span></div>{heatmap && <div className="p-2"><EChart option={heatmap} height={300} /></div>}</div><div className="panel overflow-hidden"><div className="panel-head"><strong>样本外拼接曲线</strong><span className="muted text-xs">按滚动测试窗连接，避免把训练区间成绩混入{lastCompleteTestTo && ` · 最后一个完整测试窗截至 ${lastCompleteTestTo}`}</span></div>{oosChart && <div className="p-2"><EChart option={oosChart} height={300} /></div>}</div></section>}
   </BacktestWorkbench>
-  if (embedded) return workbench
-  return <div className="page">
-    <PageHeader title="温度计模型研究实验室" page="temperature-lab" />
-    {lastCompleteTestTo && <p className="m-0 text-xs text-[var(--ink-3)]">最后一个完整测试窗截至 {lastCompleteTestTo}</p>}
-    {workbench}
-  </div>
+  return workbench
 }

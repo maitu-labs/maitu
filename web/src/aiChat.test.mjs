@@ -64,13 +64,13 @@ test('研究笔记归属、导出 Markdown 与工具轨迹规范化', () => {
   assert.deepEqual(normalizeToolCalls(null), [])
 })
 
-test('v4 P13：永续页带交易对上下文，抽屉标签写可读页面名而不是页面键', async () => {
+test('v4 P13：加密页带交易对上下文（旧永续地址跳到加密页），抽屉标签写可读页面名而不是页面键', async () => {
   const { aiContextLabel, aiConfigState } = await import('./aiChat.ts')
-  assert.deepEqual(aiPageContext('#/markets/perp?market=perp&symbol=btcusdt'), { page: 'perp', symbol: 'BTCUSDT' })
-  assert.equal(aiContextLabel({ page: 'perp', symbol: 'BTCUSDT' }), '永续与资金费率 · BTCUSDT')
+  assert.deepEqual(aiPageContext('#/markets/perp?market=perp&symbol=btcusdt'), { page: 'crypto', symbol: 'BTCUSDT' })
+  assert.equal(aiContextLabel({ page: 'crypto', symbol: 'BTCUSDT' }), '加密行情 · BTCUSDT')
   assert.equal(aiContextLabel({ page: 'quote', kind: 'stock', code: '600519' }), '自选与看盘 · 股票 600519')
   assert.equal(aiContextLabel({ page: 'not-a-page' }), '')
-  assert.match(quickPrompts({ page: 'perp', symbol: 'BTCUSDT' })[0], /BTCUSDT/)
+  assert.match(quickPrompts({ page: 'crypto', symbol: 'BTCUSDT' })[0], /BTCUSDT/)
   assert.equal(aiConfigState(undefined, undefined), 'loading')
   assert.equal(aiConfigState({ effectiveConfigured: false }, undefined), 'no')
   assert.equal(aiConfigState({ effectiveConfigured: true }, new Error('x')), 'yes')

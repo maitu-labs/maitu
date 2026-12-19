@@ -1,68 +1,9 @@
-// 研究区（研究首页、估值与温度计、因子研究、母组合、AI 工作台、笔记）的帮助条目与“这页怎么用”。
+// 研究区（v5 W11 起“研究 ▾”3 项：估值与温度计、因子研究、研究笔记）的帮助条目与“这页怎么用”。
 // 加密与预测（v4 P5 起独立一级导航）的条目在 ./markets.ts。
 // 键与 data-ux-block 一致，见 ./registry.ts。
 import type { HelpEntry, PageHelpEntry } from './registry'
 
 export const RESEARCH_HELP: Record<string, HelpEntry> = {
-  'research-home': {
-    title: '研究首页',
-    what: '研究区的目录：估值与温度计、因子研究、母组合、AI 工作台、研究笔记等工具，每个都写了它帮你做什么。',
-    aim: 'time',
-    helps: '想深入研究某个问题时，从这里找到对应的工具，不用在菜单里一个个点开试。',
-    source: '工具列表随功能模块开关变化。',
-    track: '各工具里的信号各自带战绩。',
-  },
-  'research-summary': {
-    title: '研究区概况',
-    what: '研究首页标题下的一行：几个研究工具可用，哪些还没启用。',
-    aim: 'time',
-    helps: '知道还有哪些工具没开启，需要时去系统设置的“功能模块”打开。',
-    source: '功能模块开关。',
-    track: '不涉及信号，没有战绩。',
-  },
-  'research-group': {
-    title: '研究工具分组',
-    what: '研究首页按用途分组的工具卡片：估值与周期、模型与验证、AI 与笔记。',
-    aim: 'time',
-    helps: '按你要回答的问题找工具，而不是按功能名猜。',
-    source: '工具列表随功能模块开关变化。',
-    track: '不涉及信号，没有战绩。',
-  },
-  'global-markets': {
-    title: '全球市场',
-    what: '加密行情、Polymarket 等默认关闭的全球市场工具分组。',
-    aim: 'time',
-    helps: '只关注 A 股时可以不开；需要看加密或预测市场时在这里一键启用。',
-    source: '工具列表随功能模块开关变化。',
-    track: '不涉及信号，没有战绩。',
-  },
-  'research-card': {
-    title: '研究工具卡片',
-    what: '一个研究工具：名称、一句话说明它帮你买得更好、卖得更好、少亏钱还是省时间。',
-    aim: 'time',
-    helps: '看说明决定要不要点进去，未开启的工具卡片上可以直接启用。',
-    source: '工具列表随功能模块开关变化。',
-    track: '工具里的信号各自带战绩。',
-  },
-  'module-enable': {
-    title: '启用模块',
-    what: '未开启工具卡片上的按钮：一键打开对应的功能模块。',
-    aim: 'time',
-    helps: '不用跑到系统设置里找开关；不想用了随时可以在“功能模块”里关掉。',
-    source: '写入功能模块开关，立即生效。',
-    track: '不涉及信号，没有战绩。',
-    trackPage: 'settings',
-  },
-  'combo-research': {
-    title: '多策略母组合',
-    what: '把几套策略（温度计、ETF 轮动、自定义因子等）按比例合成一个母组合，回测整体表现。',
-    aim: 'risk',
-    helps: '几套相关性低的策略合在一起，回撤通常比单押一套小；在这里先验证合起来是否真的更稳。',
-    source: '本地日线与估值库，回测在本机计算。',
-    track: '母组合回测结果在本页；单个策略的上线后表现在信号战绩。',
-    trackPage: 'signals',
-    terms: ['maxDD', 'sharpe', 'vol'],
-  },
   'factor-research': {
     title: '因子研究',
     what: '检验每个选股因子（低估值、高 ROE、动量等）在 A 股历史上是否真的有效：按因子分组后各组的收益差。',
@@ -209,16 +150,6 @@ export const RESEARCH_HELP: Record<string, HelpEntry> = {
 }
 
 export const RESEARCH_PAGES: Record<string, PageHelpEntry> = {
-  research: {
-    title: '研究首页',
-    summary: '研究工具的目录：按你要回答的问题找到对应工具。',
-    steps: [
-      '按分组找工具：判断市场贵不贵看“估值与温度计”，找有效指标看“因子研究”。',
-      '每张卡片写了它帮你做什么；未开启的可以直接点“启用”。',
-      '有问题想问 AI，去“AI 工作台”，它只能读本地数据，不能下单。',
-    ],
-    blocks: ['research-group', 'research-card'],
-  },
   valuation: {
     title: '估值与温度计',
     summary: '看市场整体贵不贵：首页仓位建议的依据，包括宽基估值比价、市场广度、温度计四维、历史走势、盘后简报和算法推导。',
@@ -231,26 +162,6 @@ export const RESEARCH_PAGES: Record<string, PageHelpEntry> = {
     ],
     blocks: [],
   },
-  history: {
-    title: '估值与历史',
-    summary: '沪深300、市场温度与估值三图联动缩放，回看历史上冷热和贵贱的位置；下方还有市场风格罗盘。',
-    steps: [
-      '拖动或缩放时间范围，三张图一起动。',
-      '蓝区是冰点 / 便宜，红区是过热 / 昂贵：对照这些时点之后指数怎么走，体会温度计的含义。',
-      '看风格罗盘：最近是大盘还是小盘、价值还是成长占优。',
-    ],
-    blocks: ['style-compass'],
-  },
-  'temperature-lab': {
-    title: '温度计实验室',
-    summary: '用参数网格检验温度计的阈值是不是碰巧调好的，并比较候选参数的样本外成绩。',
-    steps: [
-      '点“运行参数网格”，默认 64 组参数各跑一遍回测。',
-      '按样本外成绩看当前参数排第几；排名靠后说明可能过拟合。',
-      '觉得某组更好可以保存为待确认参数集，确认后才生效。',
-    ],
-    blocks: ['lab-empty'],
-  },
   factors: {
     title: '因子研究',
     summary: '检验选股因子在 A 股历史上是否真的有效。',
@@ -260,22 +171,6 @@ export const RESEARCH_PAGES: Record<string, PageHelpEntry> = {
       '在选股页把权重放在有效的因子上。',
     ],
     blocks: ['factor-research', 'factor-conclusion'],
-  },
-  combo: {
-    title: '多策略母组合',
-    summary: '把几套策略按比例合成母组合并回测，看合起来是否更稳。',
-    steps: ['选择要组合的策略并设定权重。', '运行回测，对比母组合与单个策略的收益和回撤。'],
-    blocks: ['combo-research'],
-  },
-  ai: {
-    title: 'AI 工作台',
-    summary: '用自然语言问本地数据，例如个股情况、复盘、回测结果。AI 只能读数据，不能下单或改设置。',
-    steps: [
-      '没配置模型时先到系统设置的“AI”里填服务商、模型和密钥。',
-      '直接提问；对话会保存在左侧，可以回来接着问。顶栏“问 AI”抽屉的“全屏”和“历史会话”是同一份会话。',
-      'AI 回答里的数字都来自本地数据；不确定的地方以页面上的原始数据为准。',
-    ],
-    blocks: ['ai-insight'],
   },
   notes: {
     title: '研究笔记',

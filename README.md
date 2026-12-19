@@ -43,7 +43,7 @@
   - `query_screener` / `get_portfolio_and_sim` / `get_crypto_derivatives` / `get_macro_snapshot`
   - `run_custom_backtest_preview` / `run_multifactor_preview` / `search_research_notes`
   - `get_track_record` / `get_market_cloud_summary` / `get_unusual_moves` / `get_market_news` / `get_data_health`（v4：信号战绩、行业云图摘要、盘中异动、全市场重要资讯、数据健康）
-- **全站副驾与四大场景**：独立 `#/research/ai` 对话工作台（研究 → AI 工作台）（会话持久化、工具轨迹折叠、安全无 HTML 注入渲染、导出与一键存研究笔记）+ 顶栏上下文抽屉 + 四大业务场景一键入口（看盘**AI 深度体检**、模拟盘/组合**AI 复盘医生**、回测**AI 过拟合挑刺**、调仓提案**规则+AI 排雷检查**）。
+- **全站副驾与四大场景**：顶栏「问 AI」抽屉与全屏模式（左栏历史会话；旧地址 `#/research/ai` 自动打开全屏）（会话持久化、工具轨迹折叠、安全无 HTML 注入渲染、导出与一键存研究笔记）+ 顶栏上下文抽屉 + 四大业务场景一键入口（看盘**AI 深度体检**、模拟盘/组合**AI 复盘医生**、回测**AI 过拟合挑刺**、调仓提案**规则+AI 排雷检查**）。
 - **标准 MCP Server（`mt mcp`）**：直接复用同一套 16 个只读工具，通过 stdio JSON-RPC 2.0 供 Claude Code、Antigravity、Cursor 等外部 AI 客户端接入。
 
 ### 7. 可选插件：美股与同花顺金融数据

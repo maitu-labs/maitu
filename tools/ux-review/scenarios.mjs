@@ -1688,13 +1688,13 @@ export const CENSUS_PAGES = [
   { key: 'cloud', label: '云图', hash: '#/cloud' },
   { key: 'screener', label: '选股', hash: '#/screener' },
   { key: 'news', label: '资讯', hash: '#/news' },
-  { key: 'calendar', label: '事件日历', hash: '#/portfolio/calendar' },
+  { key: 'calendar', label: '事件日历', hash: '#/news?tab=calendar' }, // v5 W11：旧地址 #/portfolio/calendar 跳到这里
   { key: 'signals', label: '信号战绩', hash: '#/strategy/signals' },
   { key: 'backtest', label: '策略回测', hash: '#/strategy/backtest' },
   { key: 'portfolio', label: '持仓与模拟盘', hash: '#/portfolio' },
   { key: 'plans', label: '目标组合与定投', hash: '#/portfolio/plans' },
   { key: 'valuation', label: '估值与温度计', hash: '#/research/valuation' },
-  { key: 'history', label: '估值与历史', hash: '#/research/history' },
+  { key: 'history', label: '估值与历史', hash: '#/research/valuation?tab=history' }, // v5 W11：旧地址 #/research/history 跳到这里
   { key: 'factors', label: '因子研究', hash: '#/research/factors', wait: '因子研究计算中' },
   { key: 'notes', label: '研究笔记', hash: '#/research/notes' },
   { key: 'data', label: '数据健康', hash: '#/system/data', wait: '正在检查各项数据' },
