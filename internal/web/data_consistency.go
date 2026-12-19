@@ -21,7 +21,8 @@ import (
 //   - 放量倍数：休市时段（收盘后、休市日、开盘前）同一交易日的倍数不该随时钟变；
 //   - K 线成交量为 0：已收盘的加密 K 线、个股日线有成交额或开盘价却没有量；
 //   - 分时根数：最近一个已收盘交易日的 1 分钟线够不够一整段（A 股 240 根，美股常规时段 390 根、提前收盘 210 根）。
-// 数据健康在请求路径上（60 秒缓存），这里只读内存与本地库；要扫大表或联网的两项在后台刷新、结果留在内存里。
+// 数据健康在请求路径上（60 秒缓存），这里只读内存与本地库；要扫大表或联网的两项在后台刷新、结果留在内存里，
+// 下一次健康重算时带出。
 
 const (
 	consistencyScanTTL     = 10 * time.Minute
@@ -83,7 +84,8 @@ func (s *Server) consistencyDomains(ctx context.Context, now time.Time) []job.He
 	return out
 }
 
-// refreshConsistency 按 TTL 在后台重跑扫表与分时根数检查，完成后让数据健康缓存失效。
+// refreshConsistency 按 TTL 在后台重跑扫表与分时根数检查；结果在数据健康下一次重算（最多 60 秒）时出现，
+// 不为此打断健康结果的缓存。
 func (s *Server) refreshConsistency(now time.Time) {
 	c := &s.consistency
 	c.mu.Lock()
@@ -95,7 +97,6 @@ func (s *Server) refreshConsistency(now time.Time) {
 			c.mu.Lock()
 			c.scan, c.scanAt, c.scanRunning = res, now, false
 			c.mu.Unlock()
-			s.invalidateDataHealth()
 		}) {
 			c.scanRunning = false
 		}
@@ -113,7 +114,6 @@ func (s *Server) refreshConsistency(now time.Time) {
 			}
 			c.barsAt, c.barsRunning = now, false
 			c.mu.Unlock()
-			s.invalidateDataHealth()
 		}) {
 			c.barsRunning = false
 		}

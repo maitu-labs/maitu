@@ -616,15 +616,22 @@ func TestSchedulerWaitsForInitCorePhase(t *testing.T) {
 }
 
 func TestGlobalIndicesRefreshDailyWhenLagging(t *testing.T) {
-	clock := at("2026-12-19", "05:30") // 周六清晨：美股周五已收盘，应有日期是 12-18
+	clock := at("2026-12-19", "05:30") // 周六清晨
 	s, _ := newTestScheduler(t, &clock)
 	ctx := t.Context()
 	st := s.runner.store
 	calls := 0
 	var result error
 	s.firstGlobals = func(context.Context) error { calls++; return result }
-	if got := GlobalIndexExpected(clock); got != "2026-12-18" {
-		t.Fatalf("应有日期：%s", got)
+	// 应有日期按 UTC 前一天：北京时间周六 08:00（UTC 零点）以后才要求到周五 12-18，之前是周四。
+	if got := GlobalIndexExpected(clock); got != "2026-12-17" {
+		t.Fatalf("周六 05:30 的应有日期：%s", got)
+	}
+	if got := GlobalIndexExpected(at("2026-12-19", "08:30")); got != "2026-12-18" {
+		t.Fatalf("周六 08:30 的应有日期：%s", got)
+	}
+	if got := GlobalIndexExpected(at("2026-12-21", "07:00")); got != "2026-12-18" {
+		t.Fatalf("周一清晨仍看周五：%s", got)
 	}
 	s.tickGlobalIndices(ctx, clock)
 	if calls != 0 {
