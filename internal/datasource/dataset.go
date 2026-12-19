@@ -374,13 +374,15 @@ func RegisteredDatasets() []string {
 }
 
 // EnabledDatasets 返回已挂载且没有在 Web 上停用的 dataset_source 名称（排序后）。停用的插件（如同花顺）按没装处理：
-// 不参与专题数据同步、不进数据健康页、也不作为参考个股数据源。
+// 不参与专题数据同步、不进数据健康页、也不作为参考个股数据源。只排除能确认已停用的；构造失败的照旧算挂载
+// （和 RegisteredDatasets 一样，由调用方在真正使用时报错）。
 func EnabledDatasets() []string {
 	var out []string
 	for _, n := range RegisteredDatasets() {
-		if src, err := BuildDataset(n, Env{}); err == nil && src != nil && !IsDisabled(src) {
-			out = append(out, n)
+		if src, err := BuildDataset(n, Env{}); err == nil && IsDisabled(src) {
+			continue
 		}
+		out = append(out, n)
 	}
 	return out
 }

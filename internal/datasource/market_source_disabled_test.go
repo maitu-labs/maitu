@@ -70,8 +70,10 @@ func TestEnabledDatasetsSkipsDisabledPlugins(t *testing.T) {
 		UpsertDataset(f.name, func(Env) (DatasetSource, error) { return f, nil })
 		t.Cleanup(func() { UnregisterDataset(f.name) })
 	}
+	UpsertDataset("w4-ds-broken", func(Env) (DatasetSource, error) { return nil, context.Canceled })
+	t.Cleanup(func() { UnregisterDataset("w4-ds-broken") })
 	got := EnabledDatasets()
-	if !slices.Contains(got, "w4-ds-on") || slices.Contains(got, "w4-ds-off") {
+	if !slices.Contains(got, "w4-ds-on") || slices.Contains(got, "w4-ds-off") || !slices.Contains(got, "w4-ds-broken") {
 		t.Fatalf("EnabledDatasets = %v", got)
 	}
 	if !slices.Contains(RegisteredDatasets(), "w4-ds-off") {
