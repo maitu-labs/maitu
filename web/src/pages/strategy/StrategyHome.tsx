@@ -154,7 +154,7 @@ export default function StrategyHome() {
       } />
 
       {data && (
-        <p role="note" className="m-0 text-sm text-[var(--ink-2)]" data-ux-block="signal-headline">
+        <p role="note" className="m-0 text-sm text-[var(--ink-2)]" data-ux-block="signal-live-since">
           {headlineText(data)}
           <HelpTip helpKey="signal-live-since" label="上线以来怎么算" className="ml-1 align-middle" />
         </p>

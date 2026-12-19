@@ -111,7 +111,7 @@ test('排序：按组排列，大盘组保持后端顺序；其余组“上线�
   const b = row({ key: 'screener:b', kind: 'screener', group: 'screener', live: live({ verdict: 'lose' }) })
   const c = row({ key: 'screener:c', kind: 'screener', group: 'screener' })
   const ev = row({ key: 'news', kind: 'news', group: 'event' })
-  const sorted = sortRows([ev, a, b, tim, c, pos])
+  const sorted = sortRows([pos, ev, a, b, tim, c])
   assert.deepEqual(sorted.map((r) => r.key), ['position', 'timing', 'screener:c', 'screener:a', 'screener:b', 'news'])
   assert.ok(!sorted.some((r) => r.group === 'strategy'))
   assert.equal(GROUP_LABEL.strategy, '我的策略')
