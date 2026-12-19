@@ -11,6 +11,30 @@ export const VALUATION_TABS = [
 
 export type ValuationTab = (typeof VALUATION_TABS)[number]['key']
 
+type Day = { date: string; tS: number | null }
+
+/**
+ * 最新交易日的温度没算出来（缺当天指标）时，温度沿用上一交易日，和首页同一口径：“33.9°（12-17）”；
+ * 缺什么写进悬停说明，警告本身只在页面顶部的横幅出现一次。上一交易日也没有温度时返回 null。
+ */
+export function temperatureFallback(last: Day | undefined, prev: Day | undefined, missing?: readonly string[]): { value: string; date: string; title: string } | null {
+  if (!last || last.tS != null || prev?.tS == null || !Number.isFinite(prev.tS) || !prev.date) return null
+  const reason = missing?.length ? `今日缺${missing.join('、')}` : '今日有指标尚未发布'
+  return { value: `${prev.tS.toFixed(1)}°`, date: prev.date.slice(5), title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
+}
+
+/** 温度表盘与四维体检用哪一天：最新交易日算出来了用它，没算出来时用上一交易日（标明日期）；都没有时 null。 */
+export function scoreDayFor<T extends Day>(last: T | undefined, prev: T | undefined): T | null {
+  if (last?.tS != null) return last
+  if (prev?.tS != null) return prev
+  return null
+}
+
+/** 算法推导里温度算不出时的一行原因：“今日缺数据（缺全市场流通市值、融资买入额）”；后端没列缺项时用整句原因。 */
+export function modelMissingReason(missing: readonly string[] | undefined, fallback: string): string {
+  return missing?.length ? `今日缺数据（缺${missing.join('、')}）` : fallback
+}
+
 /** 从 hash 的查询串读页内标签、简报日期与修订号；未知标签回落到默认的“估值雷达与市场广度”。 */
 export function readValuationRoute(hash: string): { tab: ValuationTab; date: string; revision: string } {
   const query = new URLSearchParams(hash.split('?')[1] ?? '')

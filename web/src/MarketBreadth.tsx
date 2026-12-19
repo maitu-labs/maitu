@@ -5,6 +5,7 @@ import { BREADTH_IMPACT, FULL_MARKET_BACKFILL, missingSummary, splitByData, THEM
 import { InsufficientState, ErrorState, LoadingState } from './ui/StateViews'
 import { isInsufficient } from './ui/stateViewsModel'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
+import { HelpTip } from './ui/HelpTip'
 
 const buckets: Record<string, { text: string; color: string }> = {
   limitUp: { text: '涨停', color: 'var(--cn-up)' },
@@ -29,10 +30,11 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
   // 没有本地日线的主题 ETF 不再逐行显示“—”，合并成一句汇总。
   const themes = splitByData(data?.themes ?? [], (item) => Boolean(item.date))
   const breadthInsufficient = isInsufficient(data)
-  return <section className="panel overflow-hidden" aria-labelledby="market-breadth-title">
+  return <section className="panel overflow-hidden" aria-labelledby="market-breadth-title" data-ux-block="market-breadth">
     <div className="panel-head flex-wrap border-b border-[var(--line)]">
       <h2 id="market-breadth-title" className="m-0 text-sm font-semibold">市场赚钱效应与主题 ETF 热度</h2>
-      {data?.asOf && <span className="muted ml-auto text-xs">本地收盘日线 · 截至 <time dateTime={data.asOf}>{data.asOf}</time></span>}
+      <HelpTip helpKey="market-breadth" label="市场赚钱效应与主题 ETF 热度" />
+      {data?.asOf && <span className="muted ml-auto text-xs mono">截至 <time dateTime={data.asOf}>{data.asOf}</time></span>}
     </div>
     {error ? <ErrorState error={error} className="mx-4 my-3" /> : !data ? <LoadingState inline label="正在汇总本地日线…" className="px-3 py-3" /> : (
       <div className="grid divide-y divide-[var(--line)] xl:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] xl:divide-x xl:divide-y-0">
@@ -66,7 +68,6 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
                 </li>
               })}
             </ul>}
-            <p className="muted mb-0">涨跌停按主板 10%、创业板和科创板 20%、北交所 30% 近似计算。</p>
           </div>
           <div>
             <h3 className="m-0 text-base font-semibold">站上均线</h3>
