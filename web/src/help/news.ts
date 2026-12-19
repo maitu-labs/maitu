@@ -126,7 +126,7 @@ export const NEWS_PAGES: Record<string, PageHelpEntry> = {
       '右侧默认显示列表第一条；用 J / K 在列表里上下切换，M 标记已读，/ 聚焦搜索。',
       '值得跟踪的消息记一条笔记或为关联股票设告警；读过的按 M 标为已读。',
       '详情下方看“同类事件之后发生了什么”，判断这类消息过去是否真的影响股价。',
-      '页头切到“日历”看自选和持仓今天以后的财报、解禁、分红等事件，按周折叠；地址 #/news?tab=calendar 可以直接打开。',
+      '页头切到“日历”看自选和持仓今天以后的财报、解禁、分红等事件，按周折叠，也可以切到全市场；地址 #/news?tab=calendar 可以直接打开。',
     ],
     blocks: ['news-today-top', 'news-kpis', 'news-filters', 'news-list', 'news-detail', 'news-ai-digest', 'news-track-record', 'calendar-events', 'calendar-import'],
     shortcuts: [

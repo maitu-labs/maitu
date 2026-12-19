@@ -90,3 +90,15 @@ export function groupByWeek(items: CalendarEvent[], today: string): CalendarWeek
   if (groups.length > 0 && !groups.some((g) => g.open)) groups[0].open = true
   return groups
 }
+
+/** 日历范围：自选 + 持仓（默认，接口不带参数）、全市场（接口 scope=market，今天起最多 500 条）。 */
+export type CalendarRange = 'mine' | 'market'
+export const CALENDAR_RANGES: readonly { value: CalendarRange; label: string }[] = [
+  { value: 'mine', label: '自选 + 持仓' },
+  { value: 'market', label: '全市场' },
+]
+
+/** 面板元信息（“范围 + 时间”，不超过 12 个字）：如“12 条 · 今天起”“前 500 条 · 今天起”“30 条 · 近 30 天起”。 */
+export function calendarMeta({ count, includePast = false, truncated = false }: { count: number; includePast?: boolean; truncated?: boolean }): string {
+  return `${truncated ? '前 ' : ''}${count} 条 · ${includePast ? '近 30 天起' : '今天起'}`
+}

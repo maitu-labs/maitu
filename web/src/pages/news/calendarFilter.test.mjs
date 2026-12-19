@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bjToday, calendarEvents, eventDay, groupByWeek, isPredictionEvent, weekStart } from './calendarFilter.ts'
+import { metaLength } from '../../ui/stateViewsModel.ts'
+import { CALENDAR_RANGES, bjToday, calendarEvents, calendarMeta, eventDay, groupByWeek, isPredictionEvent, weekStart } from './calendarFilter.ts'
 
 const items = [
   { id: 1, code: '600519', type: 'lockup', title: '限售解禁', date: '2027-01-05' },
@@ -66,4 +67,12 @@ test('groupByWeek labels last week when past events are included', () => {
   assert.equal(weeks[0].label, '11-30 – 12-06')
   assert.equal(weeks[0].open, false)
   assert.equal(groupByWeek([{ id: 1, title: 'x', date: '2026-12-08' }], '2026-12-18')[0].label, '上周 · 12-07 – 12-13')
+})
+
+test('calendar ranges default to watchlist + holdings and meta stays within 12 characters', () => {
+  assert.deepEqual(CALENDAR_RANGES.map((r) => r.value), ['mine', 'market'])
+  assert.equal(calendarMeta({ count: 12 }), '12 条 · 今天起')
+  assert.equal(calendarMeta({ count: 30, includePast: true }), '30 条 · 近 30 天起')
+  assert.equal(calendarMeta({ count: 500, truncated: true }), '前 500 条 · 今天起')
+  for (const meta of [calendarMeta({ count: 500, truncated: true }), calendarMeta({ count: 500, includePast: true })]) assert.ok(metaLength(meta) <= 12, meta) // 与 Panel 的副标题计数同一口径
 })

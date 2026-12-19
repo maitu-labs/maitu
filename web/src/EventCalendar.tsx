@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { api, type CalendarEvent, type EventSyncReport } from './api'
 import { SYNC_SCOPES, eventSourceLabel, eventTypeLabel, eventTypeOptions, filterEvents, syncSummary } from './eventCalendarView'
-import { bjToday, calendarEvents, eventDay, groupByWeek } from './pages/news/calendarFilter'
+import { CALENDAR_RANGES, bjToday, calendarEvents, calendarMeta, eventDay, groupByWeek, type CalendarRange } from './pages/news/calendarFilter'
 import { SecName } from './ui/SecName'
 import { Panel } from './ui/Panel'
 import { PageHeader } from './ui/PageHeader'
@@ -14,6 +14,7 @@ import './pages/news/news.css'
  * 事件日历（v5 W7，方案 6.5）：资讯页的“日历”标签（embedded），W11 之前 #/portfolio/calendar 也仍挂这个组件。
  * 默认“自选 + 持仓 · 今天以后”：接口不带 codes 时只返回自选、组合与模拟盘持仓的公司事件；
  * 预测市场事件和今天以前的事件由 pages/news/calendarFilter.ts 过滤掉，按自然周分组，本周和下周默认展开。
+ * 范围可切到“全市场”（scope=market：今天起的全市场公司事件，接口最多返回 500 条，只读本地已同步的事件）。
  */
 export default function EventCalendar({ embedded = false }: { embedded?: boolean }) {
   const [items, setItems] = useState<CalendarEvent[]>([])
@@ -27,9 +28,19 @@ export default function EventCalendar({ embedded = false }: { embedded?: boolean
   const [scope, setScope] = useState<'watchlist' | 'market'>('watchlist')
   const [filter, setFilter] = useState('all')
   const [includePast, setIncludePast] = useState(false)
+  const [range, setRange] = useState<CalendarRange>('mine')
+  const [truncated, setTruncated] = useState(false)
+  const generation = useRef(0)
   const [report, setReport] = useState<EventSyncReport | null>(null)
   const [today] = useState(() => bjToday(Date.now()))
-  const load = useCallback(() => api.eventCalendar().then((result) => { setItems(result.items ?? []); setSyncAvailable(Boolean(result.syncAvailable)); setLoadError(''); setLoaded(true) }, (e: Error) => { setLoadError(e.message); setLoaded(true) }), [])
+  const load = useCallback(() => {
+    const gen = ++generation.current
+    const request = range === 'market' ? api.eventCalendarMarket() : api.eventCalendar()
+    return request.then((result) => {
+      if (gen !== generation.current) return
+      setItems(result.items ?? []); setSyncAvailable(Boolean(result.syncAvailable)); setTruncated('truncated' in result && Boolean(result.truncated)); setLoadError(''); setLoaded(true)
+    }, (e: Error) => { if (gen === generation.current) { setLoadError(e.message); setLoaded(true) } })
+  }, [range])
   useEffect(() => { void load() }, [load])
   const importCSV = async (file?: File) => {
     if (!file) return
@@ -44,18 +55,27 @@ export default function EventCalendar({ embedded = false }: { embedded?: boolean
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setSyncing(false) }
   }
-  // 先按默认范围过滤（不含预测市场、默认今天以后），类型下拉和条数都按过滤后的列表算。
-  const base = useMemo(() => calendarEvents(items, { today, includePast }), [items, today, includePast])
+  const switchRange = (next: CalendarRange) => {
+    if (next === range) return
+    setRange(next); setItems([]); setLoaded(false); setLoadError(''); setFilter('all'); setIncludePast(false)
+    setScope(next === 'market' ? 'market' : 'watchlist')
+  }
+  // 先按默认范围过滤（不含预测市场、默认今天以后），类型下拉和条数都按过滤后的列表算。全市场接口本来就从今天起。
+  const past = includePast && range === 'mine'
+  const base = useMemo(() => calendarEvents(items, { today, includePast: past }), [items, today, past])
   const options = useMemo(() => eventTypeOptions(base), [base])
   const visible = useMemo(() => filterEvents(base, filter), [base, filter])
   const weeks = useMemo(() => groupByWeek(visible, today), [visible, today])
   const failedKinds = (report?.kinds ?? []).filter((k) => k.error)
 
   const tools = <div className="news-cal-tools">
-    <div className="seg" role="group" aria-label="时间范围">
+    <div className="seg" role="group" aria-label="范围" data-calendar-range={range}>
+      {CALENDAR_RANGES.map((r) => <button key={r.value} type="button" className={range === r.value ? 'on' : ''} aria-pressed={range === r.value} onClick={() => switchRange(r.value)}>{r.label}</button>)}
+    </div>
+    {range === 'mine' && <div className="seg" role="group" aria-label="时间范围">
       <button type="button" className={includePast ? '' : 'on'} aria-pressed={!includePast} onClick={() => setIncludePast(false)}>今天以后</button>
       <button type="button" className={includePast ? 'on' : ''} aria-pressed={includePast} onClick={() => setIncludePast(true)}>含近 30 天</button>
-    </div>
+    </div>}
     <div className="news-cal-actions">
       {syncAvailable && <>
         <label className="sr-only" htmlFor="event-sync-scope">同步范围</label>
@@ -76,11 +96,13 @@ export default function EventCalendar({ embedded = false }: { embedded?: boolean
     {error && <ErrorState error={error} />}
     {notice && <p className="muted text-xs" role="status">{notice}</p>}
     {failedKinds.length > 0 && <p className="muted text-xs">失败子源：{failedKinds.map((k) => `${k.label}（${k.error}）`).join('；')}。其余子源结果已保存。</p>}
-    <Panel title={embedded ? '自选与持仓事件' : '事件列表'} meta={loaded ? `${visible.length} 条 · ${includePast ? '近 30 天起' : '今天起'}` : undefined}
+    <Panel title={range === 'market' ? '全市场事件' : embedded ? '自选与持仓事件' : '事件列表'} meta={loaded ? calendarMeta({ count: visible.length, includePast: past, truncated }) : undefined}
       data-ux-block="calendar-events" helpKey="calendar-events" loading={!loaded} loadingLabel="正在读取事件…" error={items.length === 0 ? loadError : ''} onRetry={() => void load()}
       actions={base.length > 0 && <><label className="sr-only" htmlFor="event-type-filter">事件类型</label><select id="event-type-filter" className="input h-7" value={filter} onChange={(e) => setFilter(e.target.value)}>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></>}
       empty={visible.length === 0 && (base.length === 0
-        ? (includePast
+        ? range === 'market'
+          ? { title: '全市场今天以后没有已同步的事件', action: syncAvailable ? { label: '同步全市场事件', onClick: () => void sync() } : { label: '看自选与持仓', onClick: () => switchRange('mine') } }
+          : (includePast
           ? { title: '自选和持仓近期没有事件', action: syncAvailable ? { label: '同步最新事件', onClick: () => void sync() } : { label: '去 A 股看盘加自选', href: '#/watch' } }
           : { title: '自选和持仓今天以后没有事件', action: { label: '看近 30 天', onClick: () => setIncludePast(true) } })
         : { title: '当前类型下没有事件', action: { label: '看全部类型', onClick: () => setFilter('all') } })}>
