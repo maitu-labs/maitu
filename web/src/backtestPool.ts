@@ -18,13 +18,26 @@ export function removeFromPool(pool: readonly string[], code: string): string[] 
   return pool.filter((x) => x !== code)
 }
 
-/** 名称查询结果里取这只代码的名称（只认场内的股票、基金；查不到返回空串，界面写“名称未知”，不在前端编名字）。 */
+/**
+ * 名称查询结果里取这只代码的名称。轮动回测只认宽基指数和场内基金（internal/job/rotation.go：先按宽基指数，再按场内基金，
+ * 其余报错），所以这里只取场内基金（kind=fund）的名称；查不到返回空串，界面写“名称未知”，不在前端编名字。
+ */
 export function pickSecurityName(items: readonly SecurityHit[] | undefined, code: string): string {
-  const hit = (items ?? []).find((x) => x.code === code && (x.kind === 'fund' || x.kind === 'stock'))
+  const hit = (items ?? []).find((x) => x.code === code && x.kind === 'fund')
   return hit?.name?.trim() ?? ''
 }
 
-/** 图表图例与持仓表里的标的名：有名称写“名称 代码”，没有只写代码；cash 写“现金”。 */
+/**
+ * 标的池里一只代码显示的名称，和后端认标的的先后一致：宽基指数（策略库接口给的指数清单）优先，再用场内基金名称。
+ * 返回 undefined 表示还在查；空串表示查不到（或不是 6 位代码），界面写“名称未知”。
+ */
+export function poolName(code: string, indexNames: Readonly<Record<string, string>>, fundNames: Readonly<Record<string, string>>): string | undefined {
+  if (indexNames[code]) return indexNames[code]
+  if (!/^\d{6}$/.test(code)) return ''
+  return fundNames[code]
+}
+
+/** 图表图例与持仓表里的标的名：有名称写“名称 代码”，没有只写代码；cash 写“现金”。names 是已合并好的“代码 → 名称”。 */
 export function poolLabel(code: string, names: Readonly<Record<string, string>>): string {
   if (code === 'cash') return '现金'
   const name = names[code]

@@ -469,7 +469,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
             </label>
             <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
               <span>起点</span>
-              <DateField
+              <DateField allowEmpty
                 value={spec.from}
                 onCommit={(from) => setSpec((s) => ({ ...s, from }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]"
@@ -477,7 +477,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
             </label>
             <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]" title="之前为样本内，之后为样本外盲考区间">
               <span>样本外分界</span>
-              <DateField
+              <DateField allowEmpty
                 value={spec.split}
                 onCommit={(split) => setSpec((s) => ({ ...s, split }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]"

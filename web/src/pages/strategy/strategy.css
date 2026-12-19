@@ -28,6 +28,7 @@
 @media (max-width: 1023px) {
   .track-panel .track-table-wrap { overflow-x: auto; }
   .track-overview { min-width: 760px; }
+  .track-overview thead th { top: 0; }
 }
 
 /* ---- 策略回测工作台：统一“左参数（可收起）+ 右结果” ---- */

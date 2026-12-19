@@ -170,7 +170,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
       )}
       <section className="grid gap-2 text-xs" aria-label="多因子方案参数">
         <div className="bt-form-2">
-          <label>起始日<DateField value={spec.from} onCommit={(from) => patch({ from })} /></label>
+          <label>起始日<DateField allowEmpty value={spec.from} onCommit={(from) => patch({ from })} /></label>
           <label>结束日<DateField allowEmpty placeholder="留空到最新" value={spec.to} onCommit={(to) => patch({ to })} /></label>
           <label>调仓频率
             <select value={spec.rebalance} onChange={(e) => patch({ rebalance: e.target.value as MultiFactorSpec['rebalance'] })}>

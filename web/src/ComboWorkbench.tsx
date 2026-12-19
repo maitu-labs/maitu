@@ -73,7 +73,7 @@ export default function ComboWorkbench() {
           <label className="col-span-2" title="逆波动率使用最近 60 个共同交易日收益，至少积累 20 个收益样本后生效"><span>配置与再平衡</span><select value={rebalance} onChange={e => setRebalance(e.target.value as ComboRun['rebalance'])}>{rebalanceModes.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
           <label><span>起始日</span><DateField allowEmpty placeholder="留空自动" value={period.from} onCommit={from => setPeriod({ ...period, from })} /></label>
           <label><span>结束日</span><DateField allowEmpty placeholder="留空到最新" value={period.to} onCommit={to => setPeriod({ ...period, to })} /></label>
-          <label title="之前为样本内，之后为样本外"><span>样本外起始</span><DateField value={period.split} onCommit={split => setPeriod({ ...period, split })} /></label>
+          <label title="之前为样本内，之后为样本外"><span>样本外起始</span><DateField allowEmpty value={period.split} onCommit={split => setPeriod({ ...period, split })} /></label>
           <label title="母组合再平衡按双边成交额收取；同时作为温度计子策略自身的交易成本"><span>交易成本</span><span className="bt-unit"><input type="number" min={0} max={200} step={1} value={period.costBps ?? 0} onChange={e => setPeriod({ ...period, costBps: Math.min(200, Math.max(0, e.target.valueAsNumber || 0)) })} /><span>bp</span></span></label>
         </div>
       </fieldset>

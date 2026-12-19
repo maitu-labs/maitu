@@ -1000,7 +1000,7 @@ export default function Backtest() {
                 <div className="text-[11px] font-semibold text-[var(--ink-2)]">常用</div>
                 <label className="field-inline">
                   <span>回测起点</span>
-                  <DateField value={from} onCommit={setFrom} aria-label="回测起点" />
+                  <DateField allowEmpty value={from} onCommit={setFrom} aria-label="回测起点" />
                 </label>
                 <label className="field-inline" title="单边换手交易成本（基点，10 bp = 万分之十 = 0.1%）">
                   <span>交易费率</span>
@@ -1038,7 +1038,7 @@ export default function Backtest() {
                     </label>}
                     <label className="field-inline" title="分界线之前为「样本内」（调参参考区间），分界线之后为「样本外」（盲考验证区间，防过拟合）">
                       <span><Term k="outSample">样本外</Term>分界</span>
-                      <DateField value={split} onCommit={setSplit} aria-label="样本外分界" />
+                      <DateField allowEmpty value={split} onCommit={setSplit} aria-label="样本外分界" />
                     </label>
                     <label className="field-inline">
                       <span>择时成交口径</span>

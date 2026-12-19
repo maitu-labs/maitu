@@ -8,6 +8,7 @@ import { useChartTheme } from './hooks/useChartTheme'
 import { ErrorState, LoadingState, EmptyState } from './ui/StateViews'
 import { zeroSignalReason } from './pages/strategy/trackOverviewModel'
 import { HelpTip } from './ui/HelpTip'
+import { Panel } from './ui/Panel'
 
 const FILTERS = [
   { key: 'signal', label: '正式买卖信号', types: ['BUY_DIP', 'SELL_PEAK'] },
@@ -87,26 +88,20 @@ export default function Signals() {
       </section>
 
       {option && (
-        <section className="panel">
-          <div className="panel-head">
-            <strong>历史买卖信号分布</strong>
-            <span className="muted text-xs" title="▲ 底部买入信号 · ▼ 顶部减仓信号；空心代表高估区的轻仓观察信号">▲ 买入 · ▼ 减仓</span>
-          </div>
+        <Panel title="历史买卖信号分布" meta={<span title="▲ 底部买入信号 · ▼ 顶部减仓信号；空心代表高估区的轻仓观察信号">▲ 买入 · ▼ 减仓</span>}>
           <EChart option={option} height={320} />
-        </section>
+        </Panel>
       )}
 
-      <section className="panel overflow-hidden">
-        <div className="panel-head border-b border-[var(--line)]">
-          <strong>信号与阶段变动明细</strong>
-          <div className="seg" role="group" aria-label="事件筛选" style={{ marginLeft: 'auto' }}>
-            {FILTERS.map((f) => (
-              <button key={f.key} className={f.key === filter ? 'on' : ''} aria-pressed={f.key === filter} onClick={() => setFilter(f.key)}>
-                {f.label}
-              </button>
-            ))}
-          </div>
+      <Panel title="信号与阶段变动明细" actions={
+        <div className="seg" role="group" aria-label="事件筛选">
+          {FILTERS.map((f) => (
+            <button key={f.key} className={f.key === filter ? 'on' : ''} aria-pressed={f.key === filter} onClick={() => setFilter(f.key)}>
+              {f.label}
+            </button>
+          ))}
         </div>
+      }>
         {shown.length === 0 ? (
           <EmptyState title="没有符合筛选条件的记录。" action={filter !== 'all' ? { label: '看全部记录', onClick: () => setFilter('all') } : null} />
         ) : (
@@ -140,7 +135,7 @@ export default function Signals() {
             </table>
           </div>
         )}
-      </section>
+      </Panel>
     </section>
   )
 }

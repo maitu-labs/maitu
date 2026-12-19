@@ -22,7 +22,7 @@ import { ErrorState } from './ui/StateViews'
 import { BacktestWorkbench } from './BacktestWorkbench'
 import { DateField } from './ui/TimeDateField'
 import { SecName } from './ui/SecName'
-import { addToPool, pickSecurityName, poolLabel, removeFromPool, splitCodes } from './backtestPool'
+import { addToPool, pickSecurityName, poolLabel, poolName, removeFromPool, splitCodes } from './backtestPool'
 
 const defaults: RotationSpec = {
   universe: ['510300', '159915', '588000'], lookback: 20, factor: 'roc', frequency: 'weekly', every: 5,
@@ -44,7 +44,8 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
   const [pool, setPool] = useState<string[]>(() => [...spec.universe])
   const [poolQ, setPoolQ] = useState('')
   const [poolHits, setPoolHits] = useState<SecurityHit[]>([])
-  const [names, setNames] = useState<Record<string, string>>({})
+  const [fundNames, setFundNames] = useState<Record<string, string>>({})
+  const [indexNames, setIndexNames] = useState<Record<string, string>>({})
   const [result, setResult] = useState<(Sufficiency & RotationResult) | null>(null)
   const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
   const [rulesOpen, setRulesOpen] = useState(true)
@@ -69,33 +70,39 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
   const requested = useRef(new Set<string>())
   useEffect(() => {
     for (const code of [...pool, safeCode]) {
-      if (!/^\d{6}$/.test(code) || requested.current.has(code)) continue
+      if (!/^\d{6}$/.test(code) || indexNames[code] || requested.current.has(code)) continue
       requested.current.add(code)
       api.searchSecurities(code).then(
-        (r) => setNames((cur) => ({ ...cur, [code]: pickSecurityName(r.items, code) })),
-        () => setNames((cur) => ({ ...cur, [code]: '' })),
+        (r) => setFundNames((cur) => ({ ...cur, [code]: pickSecurityName(r.items, code) })),
+        () => setFundNames((cur) => ({ ...cur, [code]: '' })),
       )
     }
-  }, [pool, safeCode])
+  }, [pool, safeCode, indexNames])
   // 加标的：输入 6 位代码回车直接加；输入名称时列出场内股票 / ETF 候选。
   useEffect(() => {
     const q = poolQ.trim()
     if (!q || /^\d{6}([,，、\s]+\d{6})*$/.test(q)) { setPoolHits([]); return }
     let alive = true
     const timer = window.setTimeout(() => {
-      api.searchSecurities(q).then((r) => { if (alive) setPoolHits(r.items.filter((x) => x.kind === 'fund' || x.kind === 'stock').slice(0, 8)) }, () => {})
+      api.searchSecurities(q).then((r) => { if (alive) setPoolHits(r.items.filter((x) => x.kind === 'fund').slice(0, 8)) }, () => {})
     }, 200)
     return () => { alive = false; window.clearTimeout(timer) }
   }, [poolQ])
+  // 合并后的“代码 → 名称”（宽基指数优先）；值为 undefined 表示还在查，空串表示名称未知。
+  const nameOf = (code: string) => poolName(code, indexNames, fundNames)
+  const names = useMemo<Record<string, string>>(() => Object.fromEntries([...pool, safeCode, ...Object.keys(result?.weights ?? {})].filter(Boolean)
+    .map((code) => [code, poolName(code, indexNames, fundNames) ?? ''])), [pool, safeCode, result, indexNames, fundNames])
   const addCodes = (codes: string[], hits: SecurityHit[] = []) => {
     for (const h of hits) requested.current.add(h.code)
-    if (hits.length) setNames((cur) => ({ ...cur, ...Object.fromEntries(hits.map((h) => [h.code, h.name])) }))
+    if (hits.length) setFundNames((cur) => ({ ...cur, ...Object.fromEntries(hits.map((h) => [h.code, h.name])) }))
     setPool((cur) => addToPool(cur, codes))
     setPoolQ('')
     setPoolHits([])
   }
   const update = <K extends keyof RotationSpec>(key: K, value: RotationSpec[K]) => setSpec((prev) => ({ ...prev, [key]: value }))
   const loadSaved = useCallback(() => api.customStrategies().then(res => {
+    // 宽基指数的名称来自策略库接口的指数清单（与后端认标的的清单同一份），轮动标的池按它优先显示名称。
+    setIndexNames(Object.fromEntries((res.indices ?? []).filter((x) => !x.code.startsWith('global:')).map((x) => [x.code, x.name])))
     const items = res.items.filter(item => item.spec.rotation)
     setSaved(items)
     return items
@@ -187,7 +194,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
         <ul className="bt-chips" aria-label="标的池">
           {pool.map((code) => (
             <li key={code} className="bt-chip">
-              {names[code] === '' ? <span className="mono" title="按代码查不到名称（可能已退市或代码有误）">{code}<span className="ml-1 text-[var(--ink-3)]">名称未知</span></span> : <SecName code={code} name={names[code]} />}
+              {nameOf(code) === '' ? <span className="mono" title="按代码查不到宽基指数或场内基金的名称（轮动只支持这两类，代码可能有误）">{code}<span className="ml-1 text-[var(--ink-3)]">名称未知</span></span> : <SecName code={code} name={nameOf(code)} />}
               <button type="button" aria-label={`移出标的池：${poolLabel(code, names)}`} title="移出标的池" onClick={() => setPool((cur) => removeFromPool(cur, code))}><X size={12} /></button>
             </li>
           ))}
@@ -225,13 +232,13 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
         <label title="单边交易成本（基点，5 bp = 万 5）">单边成本<span className="bt-unit"><input type="number" min={0} max={200} value={spec.costBps} onChange={(e) => update('costBps', +e.target.value)} /><span>bp</span></span></label>
         <label>避险过滤<select value={spec.filter} onChange={(e) => update('filter', e.target.value as RotationSpec['filter'])}><option value="none">关闭</option><option value="positive">动量非负</option><option value="ma">站上均线</option></select></label>
         <label>避险 ETF<input placeholder="留空持现金" value={spec.safeAsset} onChange={(e) => update('safeAsset', e.target.value)} />
-          {safeCode && (names[safeCode] ? <SecName className="text-[11px]" code={safeCode} name={names[safeCode]} /> : names[safeCode] === '' ? <span className="text-[11px] text-[var(--ink-3)]">名称未知</span> : null)}</label>
+          {safeCode && (nameOf(safeCode) ? <SecName className="text-[11px]" code={safeCode} name={nameOf(safeCode)} /> : nameOf(safeCode) === '' ? <span className="text-[11px] text-[var(--ink-3)]">名称未知</span> : null)}</label>
         {spec.filter === 'ma' && <label>避险均线<span className="bt-unit"><input type="number" min={2} value={spec.filterMA} onChange={(e) => update('filterMA', +e.target.value)} /><span>日</span></span></label>}
       </section>
       <section className="bt-form-2" aria-label="回测区间">
-        <label>起始日期<DateField value={spec.from} onCommit={(v) => update('from', v)} /></label>
+        <label>起始日期<DateField allowEmpty value={spec.from} onCommit={(v) => update('from', v)} /></label>
         <label>结束日期<DateField allowEmpty placeholder="留空到最新" value={spec.to} onCommit={(v) => update('to', v)} /></label>
-        <label title="之前为样本内，之后为样本外盲考区间">样本外起始<DateField value={spec.split} onCommit={(v) => update('split', v)} /></label>
+        <label title="之前为样本内，之后为样本外盲考区间">样本外起始<DateField allowEmpty value={spec.split} onCommit={(v) => update('split', v)} /></label>
       </section>
     </>}>
       {error && <ErrorState error={error} />}
