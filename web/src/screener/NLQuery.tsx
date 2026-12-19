@@ -111,8 +111,7 @@ export default function NLQuery({ current, onApply }: Props) {
   const badge = resp ? (resp.mode === 'ai' ? `AI 解析${resp.model ? ` · ${resp.model}` : ''}` : '规则解析') : ''
 
   return (
-    <Panel title="一句话选股" helpKey="nl-screener" data-ux-block="nl-screener" aria-label="一句话选股"
-      subtitle="说出你想找什么样的股票，先变成条件给你确认，再筛选">
+    <Panel title="一句话选股" helpKey="nl-screener" data-ux-block="nl-screener" aria-label="一句话选股">
       <form className="flex flex-wrap items-center gap-2 px-4 py-3" onSubmit={parse}>
         <label className="sr-only" htmlFor="screener-nl-input">用一句话描述你想找的股票</label>
         <input id="screener-nl-input" className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none"

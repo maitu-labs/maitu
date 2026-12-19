@@ -117,3 +117,11 @@ export function summaryTiles(s: MultiFactorSummary | undefined): [string, string
     ['年化单边换手', `${num(s.annualTurnover)} 倍`], ['累计交易成本', pct(s.totalCost)],
   ]
 }
+
+/**
+ * v5 W8（方案 6.6、评审 2.3）：权重表单只列非 0 的因子（加上主人刚加、还没填数的），其余收进“+ 加因子”，不再一排 0。
+ * 只影响显示：请求里的权重照旧经 cleanWeights 去掉 0。顺序与 MF_FACTORS 一致。
+ */
+export function visibleFactorKeys(weights: Record<string, number> | undefined, extra: readonly string[] = []): string[] {
+  return MF_FACTORS.map(([key]) => key).filter((key) => Number(weights?.[key]) > 0 || extra.includes(key))
+}
