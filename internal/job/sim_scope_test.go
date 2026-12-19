@@ -272,6 +272,10 @@ func TestUpgradedFollowAccountOwnsOldHoldings(t *testing.T) {
 	if got := v.Holdings[key]; len(got) != 1 || got["600000"] != 4800 || len(v.Holdings) != 1 {
 		t.Fatalf("名下持仓应等于旧持仓 600000 4800 股：%v", v.Holdings)
 	}
+	owners, err := HoldingOwners(ctx, r.store, v)
+	if err != nil || len(owners) != 1 || len(owners["600000"]) != 1 || owners["600000"][0] != (HoldingOwner{StrategyKey: key, StrategyName: strategy.Name, Qty: 4800}) {
+		t.Fatalf("持仓接口的名下拆分应与调仓同一口径，手工的 600519 不出现：%+v %v", owners, err)
+	}
 
 	// 目标不变：下一次跟随 0 笔委托
 	r.followSimAccounts(ctx, now)

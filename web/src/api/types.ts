@@ -1528,3 +1528,6 @@ export type SimStrategyScopedPreview = RebalanceScopeInfo & {
 export type SimRebalanceScopedBody = { portfolioId?: number; strategyCode?: string; useThermometer?: boolean; followAdvice?: boolean; confirmSellOthers?: boolean }
 /** /rebalance 的响应：原有字段加范围信息（目标组合两种方式带 outOfTarget）。 */
 export type SimPlanScoped = SimPlan & RebalanceScopeInfo & { plan: SimPlan['plan'] & { prices?: Record<string, number> } }
+/** GET /api/sim/accounts/{id} 的 owned：证券代码 → 各策略名下的数量（与调仓同一口径）；持仓数量减去合计为手工部分，没有条目的持仓全部是手工。 */
+export type SimHoldingOwner = { strategyKey: string; strategyName: string; qty: number }
+export type SimHoldingOwners = Record<string, SimHoldingOwner[]>

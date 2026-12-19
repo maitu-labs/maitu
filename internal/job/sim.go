@@ -214,6 +214,43 @@ func loadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Marke
 	return v, prices, nil
 }
 
+// HoldingOwner 是一只持仓里归某条策略名下的数量；持仓数量减去各策略名下合计就是手工部分。
+type HoldingOwner struct {
+	StrategyKey  string  `json:"strategyKey"`
+	StrategyName string  `json:"strategyName"`
+	Qty          float64 `json:"qty"`
+}
+
+// HoldingOwners 按策略拆分每只持仓的名下数量（code → 各策略名下），与调仓用的名下数量同一口径
+// （sim.StrategyHoldings 回放，不超过当前持仓）；没有策略名下部分的持仓不出现在结果里（全部算手工）。
+func HoldingOwners(ctx context.Context, st *store.Store, v *SimView) (map[string][]HoldingOwner, error) {
+	out := map[string][]HoldingOwner{}
+	if len(v.Holdings) == 0 {
+		return out, nil
+	}
+	held := map[string]float64{}
+	for _, ps := range v.State.Positions {
+		held[ps.Code] = ps.Qty
+	}
+	keys := make([]string, 0, len(v.Holdings))
+	for key := range v.Holdings {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	names, err := StrategyKeyNames(ctx, st, keys)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		for code, qty := range v.Holdings[key] {
+			if q := math.Min(qty, held[code]); q > 1e-9 {
+				out[code] = append(out[code], HoldingOwner{StrategyKey: key, StrategyName: names[key], Qty: q})
+			}
+		}
+	}
+	return out, nil
+}
+
 // StrategyKeyNames 把委托上的策略 key 换成名称：cs:<id> 取已保存策略，mf:<id> 取多因子方案；
 // 已删除或暂不认识的 key 写“已删除的策略”，界面仍能看出这笔委托来自策略。
 func StrategyKeyNames(ctx context.Context, st *store.Store, keys []string) (map[string]string, error) {

@@ -104,10 +104,17 @@ func (s *Server) simAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	// 风控额度占用随账户视图一起返回：下单后一次刷新同时更新持仓与进度条，数字与提交时的 sim.Checkers 同口径。
 	usage := sim.NewRiskUsage(rules, v.State, v.Orders, now.In(ds.Shanghai).Format("2006-01-02"), prices)
+	// v6-W1a：每只持仓按策略拆分的名下数量（与调仓同一口径），其余算手工。
+	owned, err := job.HoldingOwners(r.Context(), s.store, v)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		*job.SimView
-		RiskUsage sim.RiskUsage `json:"riskUsage"`
-	}{v, usage})
+		RiskUsage sim.RiskUsage                 `json:"riskUsage"`
+		Owned     map[string][]job.HoldingOwner `json:"owned"`
+	}{v, usage, owned})
 }
 
 func (s *Server) simErr(w http.ResponseWriter, err error) bool {

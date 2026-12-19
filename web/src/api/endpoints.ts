@@ -691,6 +691,9 @@ export const api = {
     request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/from-strategy`, { ...body, confirm }),
   planSimRebalanceScoped: (id: number, body: import('./types').SimRebalanceScopedBody) =>
     request<import('./types').SimPlanScoped>('POST', `/api/sim/accounts/${id}/rebalance`, body),
+  /** 账户视图加 owned（每只持仓按策略拆分的名下数量）。 */
+  simAccountOwned: (id: number, signal?: AbortSignal) =>
+    request<import('./types').SimView & { owned: import('./types').SimHoldingOwners }>('GET', `/api/sim/accounts/${id}`, undefined, signal),
 }
 
 // v5-W5：/api/crypto/symbols 的查询串（只带有值的参数）。
