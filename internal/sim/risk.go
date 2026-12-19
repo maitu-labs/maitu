@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 )
 
 // CheckInput 是风控检查的输入：委托、账户状态、按最新收盘价估算的价格与待成交委托占用。
@@ -259,7 +260,12 @@ func rebalanceScoped(st State, targets []Target, prices map[string]float64, p Pa
 		t, ok := want[ps.Code]
 		if !ok || t.Weight == 0 {
 			if q := sellableQty(owned, owned, ps.Qty, lot); q > 0 {
-				sells = append(sells, Order{Code: ps.Code, Kind: ps.Kind, Side: Sell, Qty: q, Note: "策略目标为 0，卖出名下持仓"})
+				note := "策略目标为 0，卖出名下持仓"
+				if rest := round(owned-q, 4); rest > 0 {
+					// 名下是零股、又没占满整个持仓：零股不能单独卖，留在名下（宁可少卖），写明免得以为没清干净是出错
+					note += fmt.Sprintf("（剩余 %s 股不足一手，未卖出）", strconv.FormatFloat(rest, 'f', -1, 64))
+				}
+				sells = append(sells, Order{Code: ps.Code, Kind: ps.Kind, Side: Sell, Qty: q, Note: note})
 			}
 			continue
 		}

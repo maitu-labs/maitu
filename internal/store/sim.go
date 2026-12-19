@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
+	"strconv"
 	"time"
 
 	"market-thermometer/internal/sim"
@@ -51,7 +53,66 @@ func (s *Store) migrateSim() error {
 			return err
 		}
 	}
-	return s.migrateSimFollow()
+	if err := s.migrateSimFollow(); err != nil {
+		return err
+	}
+	return s.BackfillSimStrategyKeys(context.Background())
+}
+
+// BackfillSimStrategyKeys 把升级前由跟随提案提交的委托归到对应策略名下（可重复执行，只更新标记为空的行）。
+//
+// 升级前的委托没有 strategy_key，跟随策略买入的持仓会算成手工：策略转空仓时一股不卖、看多时又再买一份。
+// SubmitSimProposal 在同一个事务里用同一个时间写提案的 resolved_at 和委托的 created_at，所以按
+// “同一账户、提案已提交、resolved_at = created_at、委托来源 strategy、代码在提案的委托清单里”对回提案，
+// 写 cs:<提案的 strategy_id>。对回的是“当时哪条策略下的单”，换过跟随策略的账户也对。
+// 一次性“带入模拟盘”的历史委托没有提案，保持手工。
+func (s *Store) BackfillSimStrategyKeys(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT o.id, o.code, p.strategy_id, p.plan_json FROM sim_order o
+		JOIN sim_proposal p ON p.account_id=o.account_id AND p.status='submitted' AND p.resolved_at=o.created_at
+		WHERE o.source='strategy' AND o.strategy_key='' ORDER BY o.id`)
+	if err != nil {
+		return err
+	}
+	type match struct {
+		id  int64
+		key string
+	}
+	var matches []match
+	for rows.Next() {
+		var id, strategyID int64
+		var code, planJSON string
+		if err := rows.Scan(&id, &code, &strategyID, &planJSON); err != nil {
+			rows.Close()
+			return err
+		}
+		var plan struct {
+			Orders []sim.Order `json:"orders"`
+		}
+		if json.Unmarshal([]byte(planJSON), &plan) != nil || !slices.ContainsFunc(plan.Orders, func(o sim.Order) bool { return o.Code == code }) {
+			continue // 同一秒里别的来源的委托：不在这份提案的清单里，不认领
+		}
+		matches = append(matches, match{id, "cs:" + strconv.FormatInt(strategyID, 10)})
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, m := range matches {
+		if _, err := tx.ExecContext(ctx, `UPDATE sim_order SET strategy_key=? WHERE id=? AND strategy_key=''`, m.key, m.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 const simAccountColumns = `id, name, cash, start_date, params_json, note, created_at, follow_strategy_id, follow_mode`

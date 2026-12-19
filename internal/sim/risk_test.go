@@ -3,6 +3,7 @@ package sim
 import (
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	ds "market-thermometer/internal/datasource"
@@ -85,6 +86,11 @@ func TestRebalanceScope(t *testing.T) {
 			targets: []Target{{Code: "600000", Kind: "stock", Weight: 0}},
 			scope:   Scope{Codes: []string{"600000"}, Owned: map[string]float64{"600000": 1330}, AllocPct: 0.3},
 			want:    []want{{"600000", Sell, 1300}},
+			check: func(t *testing.T, orders []Order) {
+				if !strings.Contains(orders[0].Note, "剩余 30 股不足一手，未卖出") {
+					t.Fatalf("清仓剩零股时应写明：%q", orders[0].Note)
+				}
+			},
 		},
 		{
 			name:    "送转后名下就是全部持仓：零股一并卖出",

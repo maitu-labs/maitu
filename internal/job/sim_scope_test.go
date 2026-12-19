@@ -224,3 +224,75 @@ func TestS3aMultiFactorOnlyTradesOwnedAndPicks(t *testing.T) {
 		t.Fatalf("应按资金上限买入本期目标：%+v", p.Plan)
 	}
 }
+
+// 方案 v6 评审必须改第 1 项：升级前已经在跟随的账户，旧持仓由迁移回填到策略名下。
+// 回填后：名下持仓等于旧持仓；目标不变时跟随 0 笔委托（不重复买）；目标变成 0 时只卖这笔旧持仓，不动别的。
+func TestUpgradedFollowAccountOwnsOldHoldings(t *testing.T) {
+	r, now, strategyID := simFollowFixture(t)
+	ctx := t.Context()
+	if err := r.store.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600519": {{Date: "2026-11-30", Close: 50, Mult: 1}, {Date: "2026-12-01", Close: 50, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	account := createFollowAccount(t, r, now, strategyID, store.SimFollowProposal, 0)
+	strategy, err := r.simFollowStrategy(ctx, strategyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 升级前：11-29 收盘后的跟随提案被批准，委托不带 strategy_key（11-30 成交）；另有一笔手工持仓。
+	before := now.Add(-48 * time.Hour)
+	plan, _ := json.Marshal(RebalancePlan{Orders: []sim.Order{{Code: "600000", Kind: ds.KindStock, Side: sim.Buy, Qty: 4800}}})
+	proposal, err := r.store.SaveSimProposal(ctx, store.SimProposal{AccountID: account, StrategyID: strategyID, SignalDate: "2026-11-27", Plan: plan,
+		Mode: store.SimFollowProposal, Status: "pending"}, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := []sim.Order{{Code: "600000", Kind: ds.KindStock, Side: sim.Buy, Qty: 4800, PlacedDate: "2026-11-29", Source: "strategy"}}
+	if _, err := r.store.SubmitSimProposal(ctx, account, proposal.ID, strategy.SpecJSON, old, before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.InsertSimOrders(ctx, account, []sim.Order{{Code: "600519", Kind: ds.KindStock, Side: sim.Buy, Qty: 100, PlacedDate: "2026-11-29", Source: "manual"}}, before); err != nil {
+		t.Fatal(err)
+	}
+	// 没回填时名下为 0：看多会再买一份（这正是要修的问题）
+	unfixed, _, err := r.planFromStrategy(ctx, account, strategy.Spec, followRef(strategy), now)
+	if err != nil || len(unfixed.Orders) != 1 || unfixed.Orders[0].Side != sim.Buy {
+		t.Fatalf("回填前应会重复买入（用来证明测试有效）：%+v %v", unfixed, err)
+	}
+
+	for range 2 { // 迁移可重复执行
+		if err := r.store.BackfillSimStrategyKeys(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, _, err := LoadSim(ctx, r.store, r.runtime(ctx).hub, r.mkt, account, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := CustomStrategyKey(strategyID)
+	if got := v.Holdings[key]; len(got) != 1 || got["600000"] != 4800 || len(v.Holdings) != 1 {
+		t.Fatalf("名下持仓应等于旧持仓 600000 4800 股：%v", v.Holdings)
+	}
+
+	// 目标不变：下一次跟随 0 笔委托
+	r.followSimAccounts(ctx, now)
+	proposals, err := r.store.SimProposals(ctx, account)
+	if err != nil || len(proposals) == 0 || proposals[0].SignalDate != "2026-12-01" || proposals[0].Status != "no_orders" {
+		t.Fatalf("目标不变时应生成无需调仓的提案：%+v %v", proposals, err)
+	}
+
+	// 目标变成 0：只卖名下的 600000 4800 股，手工的 600519 不动
+	strategy.Spec.BuyRules = []backtest.CustomRule{{Type: "roc", Op: "lt", Param1: 1, Value: -100}}
+	if _, err := r.store.SaveCustomStrategy(ctx, strategy, now); err != nil {
+		t.Fatal(err)
+	}
+	exit, _, err := r.planFromStrategy(ctx, account, strategy.Spec, followRef(strategy), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(exit.Orders) != 1 || exit.Orders[0].Code != "600000" || exit.Orders[0].Side != sim.Sell || exit.Orders[0].Qty != 4800 {
+		t.Fatalf("目标为 0 时应只卖出旧持仓：%+v", exit.Orders)
+	}
+	if len(exit.Protected) != 1 || exit.Protected[0].Code != "600519" {
+		t.Fatalf("手工持仓应列为不会动：%+v", exit.Protected)
+	}
+}
