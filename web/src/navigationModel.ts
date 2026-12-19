@@ -351,10 +351,8 @@ export function resolveHash(hash: string): ResolvedRoute {
   segments = portfolioCompat(segments, query)
   const us = usCompat(segments, query)
   if (us) ({ segments, query } = us)
-  // 多策略母组合只在研究区（V14 后续）：回测页旧链接 ?workbench=combo 改去 #/research/combo。
-  if (segments[0] === 'strategy' && (segments.length === 1 || segments[1] === 'backtest') && /(^|&)workbench=combo(&|$)/.test(query)) {
-    return resolveHash('#/research/combo')
-  }
+  // v5 W8（方案 5.3）：多策略母组合回到策略回测，是第 6 个工作台（?workbench=combo），不再改去 #/research/combo。
+  // 旧页面 #/research/combo 在 W11 改成跳转之前原样保留。
   for (const route of ROUTES) {
     if (route.segments.length > segments.length) continue
     if (route.exact && route.segments.length !== segments.length) continue
