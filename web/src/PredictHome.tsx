@@ -1,8 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { Activity, FlaskConical, Layers, Radio, RefreshCw, Scale, Search, Star, Wallet, X } from 'lucide-react'
+import { Activity, ChevronRight, FlaskConical, Layers, Radio, RefreshCw, Scale, Search, Star, Wallet, X } from 'lucide-react'
 import { api, type PMAccountView, type PMEvent, type PMState } from './api'
-import { EventRow, PanelFallback, usd, when } from './predictShared'
+import { EventRow, PanelFallback, eventHref, usd, when } from './predictShared'
 import { bjDateTime, fmtNumber } from './fmt'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useStreamStatus } from './hooks/streamHub'
@@ -25,7 +25,9 @@ type PMTick = {
   pendingProposals?: number
   arbPositive?: number
 }
-type HomeTab = 'markets' | 'shadow' | 'eval' | 'arb' | 'sim'
+type HomeTab = 'markets' | 'lab'
+/** v5 W5：“策略实验”标签里的 4 个折叠区（原来是 4 个平级标签，评审：和主人买卖 A 股关系弱，合成一个）。 */
+type LabSection = 'shadow' | 'eval' | 'arb' | 'sim'
 export default function Home() {
   const [state, setState] = useState<PMState | null>(null)
   const [simSummary, setSimSummary] = useState<{ accounts: PMAccountView[]; globalHalt: boolean } | null>(null)
@@ -33,6 +35,9 @@ export default function Home() {
   const [pendingProposals, setPendingProposals] = useState(0)
   const [arbPositive, setArbPositive] = useState(0)
   const [tab, setTab] = useState<HomeTab>('markets')
+  // 默认全部折叠（公式、参数和日志都在里面），点开哪个才加载哪个面板。
+  const [lab, setLab] = useState<Record<LabSection, boolean>>({ shadow: false, eval: false, arb: false, sim: false })
+  const openLab = (section: LabSection) => { setTab('lab'); setLab((cur) => ({ ...cur, [section]: true })) }
   const [series, setSeries] = useState('')
   const [upcoming, setUpcoming] = useState<PMEvent[]>([])
   const [recent, setRecent] = useState<PMEvent[]>([])
@@ -112,7 +117,6 @@ export default function Home() {
         <div className="page-head">
           <div>
             <h1 className="flex items-center gap-2">Polymarket 预测市场 <PageHelp page="predict" /></h1>
-            <p className="sub">全球预测事件的概率跟踪：BTC、ETH 短期涨跌盘的价格与结算结果，只读公共行情。</p>
           </div>
         </div>
         <PredictSetup state={state} onChanged={load} />
@@ -135,7 +139,6 @@ export default function Home() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="m-0 flex items-center gap-2">Polymarket 预测市场 <PageHelp page="predict" /></h1>
-          <p className="sub mt-1">短期涨跌盘行情、盘口快照采集、公允概率影子策略与二元结果模拟盘。</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -169,7 +172,7 @@ export default function Home() {
                 {hits.map((e) => (
                   <li key={e.id}>
                     <a
-                      href={`#/predict/${e.slug}`}
+                      href={`#/markets/predict/${encodeURIComponent(e.slug)}`}
                       onClick={() => setHits(null)}
                       className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm text-[var(--ink)] no-underline hover:bg-[var(--panel-2)]"
                     >
@@ -238,7 +241,7 @@ export default function Home() {
 
           <button
             type="button"
-            onClick={() => setTab('shadow')}
+            onClick={() => openLab('shadow')}
             className="panel p-4 text-left transition-colors hover:border-[var(--line-strong)]"
           >
             <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
@@ -256,7 +259,7 @@ export default function Home() {
 
           <button
             type="button"
-            onClick={() => setTab('sim')}
+            onClick={() => openLab('sim')}
             className="panel p-4 text-left transition-colors hover:border-[var(--line-strong)]"
           >
             <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
@@ -311,51 +314,18 @@ export default function Home() {
           市场与事件
           {state?.configured && <span className="tag tag-muted">{state.stats.length} 系列</span>}
         </button>
-        {shadow && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'shadow'}
-            className={`tab-btn ${tab === 'shadow' ? 'on' : ''}`}
-            onClick={() => setTab('shadow')}
-          >
-            <Activity className="h-4 w-4" />
-            影子策略监控
-            <span className="tag tag-cold">{activeEvals} 进行中</span>
-          </button>
-        )}
         <button
           type="button"
           role="tab"
-          aria-selected={tab === 'eval'}
-          className={`tab-btn ${tab === 'eval' ? 'on' : ''}`}
-          onClick={() => setTab('eval')}
+          aria-selected={tab === 'lab'}
+          className={`tab-btn ${tab === 'lab' ? 'on' : ''}`}
+          onClick={() => setTab('lab')}
+          data-ux-block="predict-lab-tab"
         >
           <FlaskConical className="h-4 w-4" />
-          信号评估与回放
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'arb'}
-          className={`tab-btn ${tab === 'arb' ? 'on' : ''}`}
-          onClick={() => setTab('arb')}
-        >
-          <Scale className="h-4 w-4" />
-          套利与人工审批
+          策略实验
           {pendingProposals > 0 && <span className="tag tag-warn">{pendingProposals} 待批</span>}
           {arbPositive > 0 && <span className="tag tag-ok">{arbPositive} 套利</span>}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'sim'}
-          className={`tab-btn ${tab === 'sim' ? 'on' : ''}`}
-          onClick={() => setTab('sim')}
-        >
-          <Wallet className="h-4 w-4" />
-          模拟盘与风控
-          {simSummary && <span className="tag tag-muted">{simSummary.accounts.length}</span>}
         </button>
         {sseLive && (
           <span className="ml-auto hidden items-center gap-1.5 px-2 text-[11px] font-medium text-[var(--ok)] sm:inline-flex" title="SSE 实时推送已连接（每 2.5s 自动刷新）">
@@ -380,12 +350,14 @@ export default function Home() {
                   {state.watched.map((e) => (
                     <tr
                       key={e.slug}
+                      tabIndex={0}
                       onClick={() => {
-                        location.hash = `#/predict/${e.slug}`
+                        location.hash = eventHref(e.slug)
                       }}
+                      onKeyDown={(ev) => { if (ev.key === 'Enter') location.hash = eventHref(e.slug) }}
                     >
-                      <td className="font-medium">{e.title}</td>
-                      <td className="muted nowrap text-xs">{e.closed ? '已结束' : `截止 ${when(e.end)}`}</td>
+                      <td className="font-medium"><a href={`#/markets/predict/${encodeURIComponent(e.slug)}`} tabIndex={-1} className="text-[var(--ink)] no-underline hover:text-[var(--accent)] hover:underline" onClick={(ev) => ev.stopPropagation()}>{e.title}</a></td>
+                      <td className="muted nowrap text-xs">{e.closed ? '已结束' : `截止 ${when(e.end)} 北京`}</td>
                       <td className="num mono text-xs">{e.volume ? usd(e.volume) : ''}</td>
                     </tr>
                   ))}
@@ -399,7 +371,6 @@ export default function Home() {
             <div className="panel-head border-b border-[var(--line)]">
               <strong className="text-sm font-semibold">涨跌盘系列</strong>
               <HelpTip helpKey="predict-series" label="涨跌盘系列" />
-              <span className="text-xs text-[var(--ink-2)]">点击任意系列行筛选下方事件列表</span>
               {state.status.lastRun && (
                 <span className="mono ml-auto text-xs text-[var(--ink-3)]">
                   上次同步 {bjDateTime(state.status.lastRun)}
@@ -460,7 +431,7 @@ export default function Home() {
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>计价区间</th>
+                      <th title="北京时间">计价区间（北京）</th>
                       <th>Up 价</th>
                       <th className="num">成交额</th>
                     </tr>
@@ -491,7 +462,7 @@ export default function Home() {
                   <table className="table">
                     <thead>
                       <tr>
-                        <th>计价区间</th>
+                        <th title="北京时间">计价区间（北京）</th>
                         <th>结果</th>
                         <th className="num">成交额</th>
                       </tr>
@@ -509,20 +480,48 @@ export default function Home() {
         </>
       )}
 
-      {/* Tab 2: 影子策略 */}
-      {state?.configured && tab === 'shadow' && shadow && <Suspense fallback={<PanelFallback />}><ShadowPanel s={shadow} /></Suspense>}
-
-      {/* Tab 3: 信号评估与回放 */}
-      {state?.configured && tab === 'eval' && <Suspense fallback={<PanelFallback />}><EvalPanel seriesList={state.series} /></Suspense>}
-
-      {/* Tab 4: 套利与审批 */}
-      {state?.configured && tab === 'arb' && <Suspense fallback={<PanelFallback />}><ArbAndQueuePanel accounts={simSummary?.accounts ?? []} /></Suspense>}
-
-      {/* Tab 5: 模拟盘与风控 */}
-      {state?.configured && tab === 'sim' && <Suspense fallback={<PanelFallback />}><SimPanel /></Suspense>}
+      {/* v5 W5：策略实验——影子策略、信号评估、套利审批、模拟盘合成一个标签，各自折叠，点开才加载（公式与参数默认收起）。 */}
+      {state?.configured && tab === 'lab' && (
+        <div className="grid gap-3" data-ux-block="predict-lab">
+          {shadow && (
+            <LabSection id="shadow" open={lab.shadow} onToggle={(v) => setLab((cur) => ({ ...cur, shadow: v }))} icon={<Activity className="h-4 w-4" />}
+              title="影子策略监控" badge={<span className="tag tag-cold">{activeEvals} 进行中</span>}>
+              <ShadowPanel s={shadow} />
+            </LabSection>
+          )}
+          <LabSection id="eval" open={lab.eval} onToggle={(v) => setLab((cur) => ({ ...cur, eval: v }))} icon={<FlaskConical className="h-4 w-4" />} title="信号评估与回放">
+            <EvalPanel seriesList={state.series} />
+          </LabSection>
+          <LabSection id="arb" open={lab.arb} onToggle={(v) => setLab((cur) => ({ ...cur, arb: v }))} icon={<Scale className="h-4 w-4" />} title="套利与人工审批"
+            badge={<>{pendingProposals > 0 && <span className="tag tag-warn">{pendingProposals} 待批</span>}{arbPositive > 0 && <span className="tag tag-ok">{arbPositive} 套利</span>}</>}>
+            <ArbAndQueuePanel accounts={simSummary?.accounts ?? []} />
+          </LabSection>
+          <LabSection id="sim" open={lab.sim} onToggle={(v) => setLab((cur) => ({ ...cur, sim: v }))} icon={<Wallet className="h-4 w-4" />} title="模拟盘与风控"
+            badge={simSummary ? <span className="tag tag-muted">{simSummary.accounts.length} 个账户</span> : undefined}>
+            <SimPanel />
+          </LabSection>
+        </div>
+      )}
     </div>
   )
 }
 
 
 
+
+/** 策略实验里的一个折叠区：收起时只有一行标题，展开时才挂载（懒加载）里面的面板。 */
+function LabSection({ id, open, onToggle, icon, title, badge, children }: {
+  id: string; open: boolean; onToggle: (open: boolean) => void; icon: ReactNode; title: string; badge?: ReactNode; children: ReactNode
+}) {
+  return (
+    <details className="panel overflow-hidden" open={open} onToggle={(e) => onToggle(e.currentTarget.open)} data-lab={id}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold text-[var(--ink)] [&::-webkit-details-marker]:hidden">
+        <ChevronRight className={`h-4 w-4 text-[var(--ink-3)] transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden="true" />
+        {icon}
+        {title}
+        {badge}
+      </summary>
+      {open && <div className="border-t border-[var(--line)] p-3"><Suspense fallback={<PanelFallback />}>{children}</Suspense></div>}
+    </details>
+  )
+}
