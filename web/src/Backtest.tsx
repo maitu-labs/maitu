@@ -44,7 +44,7 @@ import type { WorkbenchEdit } from './pages/strategy/edit/editModel'
 /** unit：输入框后缀单位（v5：参数的括号说明改成后缀或悬停）。 */
 type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean; rule?: boolean; unit?: string }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
-type TabKey = 'equity' | 'visuals' | 'signals' | 'robust' | 'ablation'
+type TabKey = 'equity' | 'breakdown' | 'visuals' | 'signals' | 'robust' | 'ablation'
 
 /** v6-W6（方案 4.2、6.2，D4）：参数预设（原来的 3 个“风格”）。选了就把底仓、步长和两个开关填进当前参数，只在用户副本里出现。 */
 const BEGINNER_PRESETS: { id: string; label: string; desc: string; apply: (base: FullParams) => FullParams }[] = [
@@ -819,21 +819,14 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
 
           {edit.compare}
 
-          {/* v4 P12：结论下方“收益从哪来”（规则拆解）+ AI 在同一份拆解上解释原因 */}
-          {res && r && r.days > 0 && focusStrat && !strategyLacksData(focusStrat, runInsufficient) && res.breakdown?.[focusStrat.name] && (
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-              <BacktestBreakdown breakdown={res.breakdown[focusStrat.name]} strategyLabel={`「${STRAT_META[focusStrat.name]?.short ?? focusStrat.label}」`} />
-              {/* 解读卡只在“首页在用的参数 + 默认设置”时出现（数字和信号表现同一份）；其余情况的说明在“收益从哪来”的 ⓘ 里。 */}
-              {matchesTrackConfig(r.config, !!active && res.paramsVersion === active.version)
-                && <AIInsightCard kind="backtest_explain" subject={focusStrat.name} title="AI 解释：这段收益为什么是这样" ruleTitle="收益拆解：这段收益为什么是这样" />}
-            </div>
-          )}
-
-          <div className="tabs-bar" role="tablist" aria-label="回测结果视图" onKeyDown={(e) => onTabListKeyDown(e, false)}>
+          {/* v6-W6（Fable 评审，页高 ≤1500px）：“收益从哪来”收成一个标签；导出按钮和标签放同一行。 */}
+          <div className="flex flex-wrap items-end justify-between gap-2">
+          <div className="tabs-bar min-w-0 flex-1" role="tablist" aria-label="回测结果视图" onKeyDown={(e) => onTabListKeyDown(e, false)}>
             <button type="button" role="tab" aria-selected={tab === 'equity'} tabIndex={tab === 'equity' ? 0 : -1} className={`tab-btn ${tab === 'equity' ? 'on' : ''}`} onClick={() => setTab('equity')}>
               <TrendingUp className="h-4 w-4" />
               买卖点与仓位
             </button>
+            <button type="button" role="tab" aria-selected={tab === 'breakdown'} tabIndex={tab === 'breakdown' ? 0 : -1} className={`tab-btn ${tab === 'breakdown' ? 'on' : ''}`} onClick={() => setTab('breakdown')}>收益从哪来</button>
             <button type="button" role="tab" aria-selected={tab === 'visuals'} tabIndex={tab === 'visuals' ? 0 : -1} className={`tab-btn ${tab === 'visuals' ? 'on' : ''}`} onClick={() => setTab('visuals')}>专业图表</button>
             <button type="button" role="tab" aria-selected={tab === 'signals'} tabIndex={tab === 'signals' ? 0 : -1} className={`tab-btn ${tab === 'signals' ? 'on' : ''}`} onClick={() => setTab('signals')}>
               <FlaskConical className="h-4 w-4" />
@@ -858,6 +851,8 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
               维度贡献拆解
             </button>
           </div>
+          {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
+          </div>
 
           {!busy && (noData || (r && r.days === 0)) && <InsufficientState className="panel"
             title="没有可回测的温度数据"
@@ -872,7 +867,19 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
             impact="受影响的策略收益、回撤会显示成 0 或明显失真，不能据此判断策略好坏"
             remedy="在「数据同步」补齐缺失的指标（或把回测起点往前调），再重新运行回测"
             action={{ label: '去数据同步', href: '#/data' }} />}
-          {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
+          {/* “收益从哪来”（规则拆解）+ AI 在同一份拆解上解释原因（v4 P12；v6-W6 收进标签）。 */}
+          {tab === 'breakdown' && res && r && r.days > 0 && focusStrat && (
+            !strategyLacksData(focusStrat, runInsufficient) && res.breakdown?.[focusStrat.name]
+              ? (
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+                  <BacktestBreakdown breakdown={res.breakdown[focusStrat.name]} strategyLabel={`「${STRAT_META[focusStrat.name]?.short ?? focusStrat.label}」`} />
+                  {/* 解读卡只在“首页在用的参数 + 默认设置”时出现（数字和信号表现同一份）；其余情况的说明在“收益从哪来”的 ⓘ 里。 */}
+                  {matchesTrackConfig(r.config, !!active && res.paramsVersion === active.version)
+                    && <AIInsightCard kind="backtest_explain" subject={focusStrat.name} title="AI 解释：这段收益为什么是这样" ruleTitle="收益拆解：这段收益为什么是这样" />}
+                </div>
+              )
+              : <p className="panel m-0 p-3 text-sm text-[var(--ink-2)]">这条线缺数据，拆不出收益来源。</p>
+          )}
 
           {/* v6-W6（Fable 评审）：对比只留上面的“对比”面板；原“策略收益对比”表和净值图删掉。这里是这条策略的买卖点、仓位，
               以及原表里其余的指标（同一套参数下另外两种持仓规则可以切过来看）。 */}
@@ -912,7 +919,7 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
                   )}
               {inspector && (
                 <div className="border-t border-[var(--line)] p-3">
-                  <EChart option={inspector.option} height={inspector.hasPos ? 360 : 280} />
+                  <EChart option={inspector.option} height={inspector.hasPos ? 300 : 240} />
                 </div>
               )}
             </section>

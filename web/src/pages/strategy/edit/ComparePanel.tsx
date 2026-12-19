@@ -127,7 +127,7 @@ export function ComparePanel({ self, dirty, enabled = true }: { self: StrategyIt
       {busy && <p className="m-0 text-xs text-[var(--ink-3)]" aria-live="polite">正在用各自的引擎回测并对齐…</p>}
       {res && keys.length > 0 && (
         <>
-          {option && <EChart option={option} height={260} />}
+          {option && <EChart option={option} height={220} />}
           <div className="table-scroll">
             <table className="table static">
               <thead>
