@@ -81,6 +81,8 @@
 .strat-card-empty { color: var(--ink-3); }
 .strat-card-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-3); font-size: 12px; }
 .strat-card-foot b { color: var(--ink-2); font-weight: 600; }
+/* 体检原因用 13px（不是“小字”），太长时省略，悬停看全文 */
+.strat-card-reason { color: var(--ink-2); font-size: 13px; }
 .strat-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
 
 /* 折叠行、已隐藏入口：一行文字按钮 */

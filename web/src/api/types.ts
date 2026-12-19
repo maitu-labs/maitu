@@ -1584,7 +1584,12 @@ export type StrategyBacktestSummary = {
 }
 export type StrategyBinding = { accountId: number; accountName: string; allocPct: number; mode: string }
 /** 体检摘要（W4a）：只读 status；没体检过为 null。 */
-export type StrategyCheckSummary = { status?: 'pass' | 'caution' | 'fail' | 'none' | 'unsupported'; items?: unknown[] } | null
+export type StrategyCheckSummary = {
+  status?: 'pass' | 'caution' | 'fail' | 'none' | 'unsupported'
+  /** 未通过 / 谨慎时的一句白话原因（服务端给出，前端不拼）。 */
+  reason?: string
+  items?: unknown[]
+} | null
 /** 上线摘要（W1b / W3）：未接入前为 null。 */
 export type StrategyLiveSummary = {
   tracking?: boolean

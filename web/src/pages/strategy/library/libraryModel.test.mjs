@@ -66,8 +66,10 @@ test('卡片文字：回测区间、空态原因、交易画像，不写 0 冒�
 })
 
 test('体检与上线两格：没有数据写“未体检”“未跟踪”，不足 30 写积累中', () => {
-  assert.deepEqual(checkText(null), { text: '未体检', status: 'none' })
+  assert.deepEqual(checkText(null), { text: '未体检', status: 'none', reason: '' })
   assert.equal(checkText({ status: 'fail' }).text, '未通过')
+  assert.equal(checkText({ status: 'fail', reason: '相邻参数一半掉到跑输' }).reason, '相邻参数一半掉到跑输')
+  assert.equal(checkText({ status: 'pass', reason: '不该显示' }).reason, '')
   assert.equal(liveText(null), '未跟踪')
   assert.equal(liveText({ tracking: false }), '未跟踪')
   assert.equal(liveText({ tracking: true, matured: 3, minSamples: 30, verdict: 'collecting' }), '积累中 3/30')
