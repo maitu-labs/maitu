@@ -13,9 +13,9 @@ test('every page belongs to exactly one workspace and all 22 routes are declared
   assert.equal(PAGE_META.length, 22)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
-  // v6-W3：策略页的 4 个占位路由（standalone）不进工作区分段，只从链接进入。
+  // v6-W3：策略页的占位路由（standalone）不进工作区分段，只从链接进入；v6-W6 起策略库进分段并成为默认落点。
   const standalone = PAGE_META.filter((page) => page.standalone).map((page) => page.path)
-  assert.deepEqual(standalone, ['library', 'strategy-edit', 'strategy-new', 'strategy-tools'])
+  assert.deepEqual(standalone, ['strategy-edit', 'strategy-new', 'strategy-tools'])
   assert.deepEqual([...declared].sort(), PAGE_META.filter((page) => !page.standalone).map((page) => page.path).sort())
   for (const page of PAGE_META) {
     if (page.standalone) {
@@ -79,7 +79,7 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/screener': ['screener', '#/screener'],
     '#/backtest': ['backtest', '#/strategy/backtest'],
     '#/signals': ['signals', '#/strategy/signals'],
-    '#/strategy': ['signals', '#/strategy/signals'],
+    '#/strategy': ['library', '#/strategy/library'],
     '#/history': ['valuation', '#/research/valuation?tab=history'],
     '#/temperature-lab': ['backtest', '#/strategy/backtest?workbench=lab'],
     '#/notes': ['notes', '#/research/notes'],
@@ -243,7 +243,7 @@ test('breadcrumbs, highlight and subnav share one source', () => {
 test('sub pages filter by module switches', () => {
   const paths = (key, modules = allOn) => visibleSubpages(key, modules).map((page) => page.path)
   assert.deepEqual(paths('watch'), ['quote'], 'v5 W11: OTC funds live in the watch list, A股 has a single page')
-  assert.deepEqual(paths('strategy'), ['signals', 'backtest'], 'V14: track record overview first')
+  assert.deepEqual(paths('strategy'), ['library', 'signals', 'backtest'], 'v6-W6: the strategy library first')
   assert.deepEqual(paths('strategy', allOff), ['signals'])
   assert.deepEqual(paths('portfolio'), ['sim', 'portfolio'])
   assert.deepEqual(paths('portfolio', { ...allOn, portfolio: false }), ['sim'], 'sim stays reachable when portfolio is off')
@@ -263,7 +263,7 @@ test('v5 W2: single-page workspaces render no sub navigation (plan 7.2 item 8)',
   const subnav = (path, modules = allOn) => subnavPages(path, modules).map((page) => page.path)
   for (const path of ['overview', 'cloud', 'news', 'screener', 'us']) assert.deepEqual(subnav(path), [], `${path} has a single page`)
   assert.deepEqual(subnav('quote'), [], 'v5 W11: OTC funds merged, the A股 page starts right under the top bar')
-  assert.deepEqual(subnav('backtest'), ['signals', 'backtest'])
+  assert.deepEqual(subnav('backtest'), ['library', 'signals', 'backtest'])
   assert.deepEqual(subnav('signals', allOff), [], 'backtest off: the strategy workspace has one page left')
   // v5 W11b：“加密行情 ｜ Polymarket”画在页内（加密页左栏顶部、Polymarket 页头），外壳不再给加密工作区画二级导航。
   assert.deepEqual(subnav('crypto'), [])
@@ -330,7 +330,7 @@ test('the nine core first-level entries stay visible even when their modules are
   assert.deepEqual(off.portfolio.items, [])
   assert.equal(off.strategy.entry, 'signals', 'backtest off: strategy still lands on the track record overview')
   const on = Object.fromEntries(topNavItems(allOn).map((item) => [item.key, item]))
-  assert.equal(on.strategy.entry, 'signals')
+  assert.equal(on.strategy.entry, 'library', 'v6-W6: strategy lands on the library')
   assert.equal(on.portfolio.entry, 'sim', 'V15: #/portfolio lands on holdings and the paper account')
   assert.equal(topNavItems({ ...allOn, sim: false }).find((item) => item.key === 'portfolio').entry, 'portfolio')
   assert.equal(topNavItems({ ...allOn, portfolio: false }).find((item) => item.key === 'portfolio').entry, 'sim')
@@ -344,7 +344,8 @@ test('every first-level page is one click away; menus and sub pages two', () => 
   }
   for (const page of PAGE_META) assert.ok(clicksToReach(page.path, allOn) <= 2, `${page.path} needs ${clicksToReach(page.path, allOn)} clicks`)
   for (const page of PAGE_META.filter((item) => !item.moduleKey && !item.navGate)) assert.ok(clicksToReach(page.path, allOff) <= 2, `${page.path} always reachable`)
-  for (const path of ['overview', 'cloud', 'quote', 'news', 'screener', 'signals', 'sim']) assert.equal(clicksToReach(path, allOn), 1, path)
+  for (const path of ['overview', 'cloud', 'quote', 'news', 'screener', 'library', 'sim']) assert.equal(clicksToReach(path, allOn), 1, path)
+  assert.equal(clicksToReach('signals', allOn), 2)
   assert.equal(clicksToReach('portfolio', allOn), 2)
   assert.equal(clicksToReach('backtest', allOn), 2)
   assert.equal(clicksToReach('signals', allOff), 1)
@@ -495,7 +496,7 @@ test('v5 W11: navigation is at most two levels and the research menu has 3 items
   assert.deepEqual(subnavPages('factors', allOn).map((page) => page.path), ['valuation', 'factors', 'notes'])
 })
 
-test('v6-W3：策略页的 4 个占位路由能打开、带查询参数，不进分段，默认落点和分段名按批次 0 的约定', () => {
+test('v6-W3/W6：策略页的 4 个新路由能打开、带查询参数；策略库进分段并是默认落点，其余三个不进分段', () => {
   const cases = {
     '#/strategy/library': ['library', '#/strategy/library'],
     '#/strategy/edit?key=cs:7': ['strategy-edit', '#/strategy/edit?key=cs:7'],
@@ -508,12 +509,13 @@ test('v6-W3：策略页的 4 个占位路由能打开、带查询参数，不进
     assert.equal(resolved.canonical, canonical, hash)
     assert.equal(activeWorkspaceKey(page), 'strategy')
     assert.equal(breadcrumbGroup(page), '策略')
-    // 在占位页上，页头分段仍是“信号表现 ｜ 策略回测”
-    assert.deepEqual(subnavPages(page, allOn).map((p) => p.path), ['signals', 'backtest'])
+    // 批次 1：页头分段是“策略库 ｜ 信号表现 ｜ 策略回测”（旧入口的隐藏在 W7）
+    assert.deepEqual(subnavPages(page, allOn).map((p) => p.path), ['library', 'signals', 'backtest'])
   }
-  // 默认落点暂不改（W6 改成策略库），分段改名“信号表现”
-  assert.equal(resolveHash('#/strategy').page, 'signals')
-  assert.equal(topNavItems(allOn).find((item) => item.key === 'strategy').entry, 'signals')
+  // v6-W6：默认落点改成策略库；回测模块关掉时仍落在信号表现
+  assert.equal(resolveHash('#/strategy').page, 'library')
+  assert.equal(topNavItems(allOn).find((item) => item.key === 'strategy').entry, 'library')
+  assert.equal(topNavItems(allOff).find((item) => item.key === 'strategy').entry, 'signals')
   assert.equal(PAGE_META.find((p) => p.path === 'signals').label, '信号表现')
   assert.equal(pageHref('library'), '#/strategy/library')
 })

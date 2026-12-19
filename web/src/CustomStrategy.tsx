@@ -3,14 +3,13 @@ import { markPointNameTooltip } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ResearchReportActions from './ResearchReport'
 import { strategyReport } from './researchReports'
-import { Layers, Play, Plus, Save, Search, ShieldCheck, Trash2, TrendingDown, TrendingUp } from 'lucide-react'
+import { Layers, Play, Plus, Search, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react'
 import {
   api,
   type CustomBacktestResult,
   type CustomMetrics,
   type CustomSpec,
   type CustomStrategyItem,
-  type CustomStrategyTemplate,
   type SecurityHit,
   type StrategyIndex,
   type Sufficiency,
@@ -24,11 +23,8 @@ import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
 import { useLatest } from './hooks/useLatest'
 import { useChartTheme } from './hooks/useChartTheme'
-import { useConfirm, useToast } from './ui/Feedback'
-import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
-import StrategyRebalance from './StrategyRebalance'
+import StrategyWatch from './StrategyWatch'
 import StrategyDiagnostics, { StrategyYearly } from './StrategyDiagnostics'
-import StrategyDraft from './StrategyDraft'
 import TradeDetails from './TradeDetails'
 
 import type { BacktestTarget } from './backtestRoute'
@@ -39,13 +35,15 @@ import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { ErrorState } from './ui/StateViews'
 import { BacktestWorkbench } from './BacktestWorkbench'
 import { DateField } from './ui/TimeDateField'
-export default function CustomStrategy({ initialStrategyId, initialTarget }: { initialStrategyId?: number; initialTarget?: BacktestTarget }) {
-  const [spec, setSpec] = useState<CustomSpec>(DEFAULT_SPEC)
-  const [editingId, setEditingId] = useState<number | undefined>(undefined)
-  const [stratName, setStratName] = useState('越跌越买 · 分批建仓')
-  const [stratDesc, setStratDesc] = useState('')
+import type { WorkbenchEdit } from './pages/strategy/edit/editModel'
+
+/**
+ * 条件择时工作台。v6-W6（方案 6.2）：套在策略编辑页的统一页头里：模板下拉、已保存下拉、名称与保存按钮、
+ * “用自然语言创建策略草稿”折叠块、“带入模拟盘调仓”都移走了（策略库、页头承担）；内置策略参数区只读。回测请求和默认值不变。
+ */
+export default function CustomStrategy({ edit, initialTarget, customId }: { edit: WorkbenchEdit<CustomSpec>; initialTarget?: BacktestTarget; customId?: number }) {
+  const [spec, setSpec] = useState<CustomSpec>(() => (edit.spec ? copySpec(edit.spec) : DEFAULT_SPEC))
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
-  const [templates, setTemplates] = useState<CustomStrategyTemplate[]>([])
   const [plugins, setPlugins] = useState<{name: string; label: string}[]>([])
   const [indices, setIndices] = useState<StrategyIndex[]>([{ code: '000300', name: '沪深300' }])
   const [result, setResult] = useState<CustomBacktestResult | null>(null)
@@ -53,7 +51,6 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
   const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
   const [elapsedMs, setElapsedMs] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [rulesOpen, setRulesOpen] = useState(true)
 
@@ -63,8 +60,6 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
   const [openSec, setOpenSec] = useState(false)
   const secBoxRef = useRef<HTMLDivElement>(null)
   const chartTheme = useChartTheme()
-  const toast = useToast()
-  const confirm = useConfirm()
   const libraryRequest = useLatest()
   const backtestRequest = useLatest()
   const searchRequest = useLatest()
@@ -76,7 +71,6 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         if (!task.current()) return null
         const items = (r.items ?? []).filter(item => !item.spec.rotation)
         setSaved(items)
-        setTemplates(r.templates ?? [])
         setPlugins(r.plugins ?? [])
         if (r.indices?.length) setIndices(r.indices)
         return items
@@ -111,19 +105,16 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
     }
   }, [backtestRequest])
 
-  const applySaved = useCallback((item: CustomStrategyItem) => {
-    const next = copySpec(item.spec)
-    setSpec(next)
-    setEditingId(item.id)
-    setStratName(item.name)
-    setStratDesc(item.description)
-    void run(next)
-  }, [run])
+  // 页头的保存按当前 spec 提交：每次改动都报给编辑页。
+  const { onSpec } = edit
+  useEffect(() => { onSpec(spec) }, [spec, onSpec])
 
+  const initialSpec = useRef(edit.spec)
   useEffect(() => {
     let active = true
-    const library = loadLibrary()
-    if (!initialStrategyId && initialTarget) {
+    void loadLibrary()
+    if (initialSpec.current) void run(copySpec(initialSpec.current))
+    else if (initialTarget) {
       // v4 P12：?target=stock:600519 预填标的（P13 命令面板“回测这只”）；先查名称，查不到就用代码，照常回测。
       const { kind, code } = initialTarget
       const withTarget = (name: string) => {
@@ -136,15 +127,9 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         (r) => withTarget(r.items.find((x) => x.code === code && x.kind === kind)?.name || code),
         () => withTarget(code),
       )
-    } else if (!initialStrategyId) void run(DEFAULT_SPEC)
-    else void library.then(items => {
-      if (!active || items === null) return
-      const item = items.find(row => row.id === initialStrategyId)
-      if (item) applySaved(item)
-      else setError('该自定义策略已不存在。')
-    })
+    } else void run(DEFAULT_SPEC)
     return () => { active = false }
-  }, [applySaved, initialStrategyId, initialTarget, loadLibrary, run])
+  }, [initialTarget, loadLibrary, run])
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -175,30 +160,6 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
   }, [secQ, searchRequest])
 
   const isPhased = (spec.buyStepPct ?? 0) > 0 && (spec.buyStepPct ?? 0) < spec.positionPct
-
-  const saveCurrent = async (asNew: boolean) => {
-    const name = stratName.trim()
-    if (!name) {
-      toast.error('请先输入策略名称')
-      return
-    }
-    setSaving(true)
-    try {
-      const r = await api.saveCustomStrategy({
-        id: asNew ? undefined : editingId,
-        name,
-        description: stratDesc.trim(),
-        spec,
-      })
-      setEditingId(r.id)
-      loadLibrary()
-      toast.success(asNew || !editingId ? `已保存策略「${name}」` : `已更新策略「${name}」`)
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
-    } finally {
-      setSaving(false)
-    }
-  }
 
   const benchmarkName = result?.spec.benchmark ? indices.find(({ code }) => code === result.spec.benchmark)?.name ?? result.spec.benchmark : ''
 
@@ -243,7 +204,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
       ],
       series: [
         {
-          name: stratName.trim() || '自定义策略',
+          name: edit.subject,
           type: 'line',
           data: result.equity,
           showSymbol: false,
@@ -290,7 +251,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         },
       ],
     }
-  }, [result, spec.split, stratName, chartTheme, benchmarkName])
+  }, [result, spec.split, edit.subject, chartTheme, benchmarkName])
 
   const signalOption = useMemo<EChartsOption | null>(() => {
     if (!result || result.dates.length === 0) return null
@@ -363,7 +324,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
   }, [result])
 
   const trades = result?.trades ?? []
-  const savedItem = saved.find(item => item.id === editingId)
+  const savedItem = customId ? saved.find(item => item.id === customId) : undefined
   const rulesSummary = [
     `${spec.target.name || spec.target.code} (${spec.target.code})`,
     spec.plugin ? `策略插件 ${plugins.find(plugin => plugin.name === spec.plugin)?.label ?? spec.plugin}` : `买入 ${describeRules(spec.buyRules, spec.buyLogic, 'buy') || '未设条件'}`,
@@ -376,38 +337,9 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
     <BacktestWorkbench workbench="custom" paramsTitle="规则与参数" open={rulesOpen} onOpenChange={setRulesOpen} summary={rulesSummary}
       paramsActions={<button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy} onClick={() => void run(spec)}><Play size={13} />{busy ? '回测中…' : '运行回测'}</button>}
       params={<>
-      <section className="grid gap-2" aria-label="自定义策略工具栏">
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
-          {templates.length > 0 && <select aria-label="快捷模板" className="min-w-0" value="" onChange={(e) => {
-            const tpl = templates.find(item => item.id === e.target.value)
-            if (!tpl) return
-            const next = { ...copySpec(tpl.spec), execLag: 1 }
-            setSpec(next); setEditingId(undefined); setStratName(tpl.name); setStratDesc(tpl.description)
-            void run(next)
-          }}><option value="">选择模板</option>{templates.map(tpl => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}</select>}
-          <select aria-label="已保存策略" className="min-w-0 flex-1" value={editingId ?? ''} onChange={(e) => {
-            const item = saved.find(it => String(it.id) === e.target.value)
-            if (item) applySaved(item)
-          }}><option value="" disabled>已保存策略</option>{saved.map(it => <option key={it.id} value={it.id}>{it.name}{strategySignalLabel(it) ? ` · ${strategySignalLabel(it)}` : ''}</option>)}</select>
-          <button type="button" className="btn" disabled={busy} onClick={() => {
-            setSpec(structuredClone(DEFAULT_SPEC)); setEditingId(undefined); setStratName(''); setStratDesc(''); setRulesOpen(true); setResult(null)
-          }}><Plus size={14} />新建</button>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input aria-label="策略名称" value={stratName} maxLength={40} placeholder="策略名称" onChange={(e) => setStratName(e.target.value)} className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2 text-xs" />
-          <button type="button" className="btn" disabled={busy || saving || !stratName.trim()} onClick={() => void saveCurrent(!editingId)}><Save size={14} />{editingId ? '更新' : '保存'}</button>
-          {savedItem && <>
-            <button type="button" className="btn" disabled={busy || saving || !stratName.trim()} onClick={() => void saveCurrent(true)}>另存为</button>
-            <button type="button" className="btn btn-ghost" disabled={busy} aria-label="删除当前策略" onClick={async () => {
-              if (!await confirm({ title: `删除策略「${savedItem.name}」`, message: '删除后不可恢复，确认删除？', confirmText: '确认删除', danger: true })) return
-              try { await api.deleteCustomStrategy(savedItem.id); setEditingId(undefined); loadLibrary(); toast.success('已删除策略') }
-              catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
-            }}><Trash2 size={14} /></button>
-          </>}
-        </div>
-      </section>
       <div className="grid gap-3">
         {savedItem && <StrategyWatch key={savedItem.id} item={savedItem} onChanged={loadLibrary} />}
+        <fieldset disabled={edit.readOnly} className="m-0 grid min-w-0 gap-3 border-0 p-0">
         <section className="grid gap-2 text-xs" aria-label="回测标的与区间">
           <div className="flex flex-wrap items-center gap-2">
             <span className="bt-form-title w-full">回测标的</span>
@@ -754,11 +686,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         </>}
       </section>
 
-      <StrategyDraft base={spec} onApply={(draft) => {
-        setSpec((current) => ({ ...current, ...draft, plugin: undefined, pluginSettings: undefined }))
-        setResult(null)
-        setEditingId(undefined)
-      }} />
+        </fieldset>
       </div>
       </>}>
 
@@ -773,7 +701,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
           })} actions={<AIBacktestReviewButton kind="custom" className="btn-ghost h-7 px-2 text-xs" report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} metrics={{ summary: result.summary, inSample: result.inSample, outSample: result.outSample }} />} />
           <BacktestSufficiencyNotice value={sufficiency} />
           <ResearchReportActions report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} />
-          <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: result.spec }} />
+          {edit.compare}
           <StrategyYearly years={result.yearly ?? []} />
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
@@ -798,7 +726,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
           </div>
           {!!result.ohlcFallbackDays && <p className="muted text-xs">{result.ohlcFallbackDays} 个交易日缺少指数高低价，ATR 使用收盘价估算。</p>}
           {resultTab === 'visuals' ? <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity}
-            position={result.position} trades={trades} label={stratName.trim() || '自定义策略'} /> : <>
+            position={result.position} trades={trades} label={edit.subject} /> : <>
           {equityOption && (
             <section className="panel overflow-hidden">
               <div className="panel-head border-b border-[var(--line)]">
@@ -872,7 +800,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
           </>}
         </div>
       )}
-      <div hidden={!rulesOpen}>{!spec.plugin && <StrategyDiagnostics spec={spec} saved={saved} />}</div>
+      <div hidden={!rulesOpen}>{!spec.plugin && <StrategyDiagnostics spec={spec} />}</div>
     </BacktestWorkbench>
   )
 }

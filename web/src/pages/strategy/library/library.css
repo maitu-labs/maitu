@@ -1,0 +1,148 @@
+/* v6-W6：策略库、策略编辑页、高级工具页的样式（方案 6.1、6.2）。本轮不改 styles.css，颜色一律取 CSS 变量。 */
+
+/* ---- 小下拉菜单（卡片 ⋯、+ 新建 ▾、高级工具 ▾） ---- */
+.strat-menu { position: relative; display: inline-flex; }
+.strat-menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 40;
+  min-width: 148px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+}
+.strat-menu-list a,
+.strat-menu-list button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.strat-menu-list a:hover,
+.strat-menu-list button:hover:not(:disabled) { background: var(--panel-2); }
+.strat-menu-list button:disabled { color: var(--ink-3); cursor: not-allowed; }
+.strat-menu-list .is-danger { color: var(--bad); }
+
+/* ---- 一句话输入框 ---- */
+.strat-nl { display: grid; gap: 8px; padding: 12px; }
+.strat-nl-row { display: flex; gap: 8px; }
+.strat-nl-row input { flex: 1; min-width: 0; height: 36px; font-size: 14px; }
+.strat-nl-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
+.strat-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.strat-chip:hover { border-color: var(--accent); color: var(--accent); }
+.strat-nl-mode { margin-left: auto; }
+
+/* ---- 筛选行 ---- */
+.strat-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.strat-sort select { height: 32px; }
+
+/* ---- 策略卡 ---- */
+.strat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.strat-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: visible; }
+.strat-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.strat-card-name { margin: 0; font-size: 14px; font-weight: 600; }
+.strat-card-name a { color: var(--ink); text-decoration: none; }
+.strat-card-name a:hover { color: var(--accent); }
+.strat-card-summary {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.strat-card-bt { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; }
+.strat-card-label { color: var(--ink-3); font-size: 12px; }
+.strat-card-nums { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--ink-2); }
+.strat-card-nums b { font-weight: 600; }
+.strat-card-sub { color: var(--ink-3); font-size: 12px; }
+.strat-card-empty { color: var(--ink-3); }
+.strat-card-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-3); font-size: 12px; }
+.strat-card-foot b { color: var(--ink-2); font-weight: 600; }
+.strat-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+
+/* 折叠行、已隐藏入口：一行文字按钮 */
+.strat-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+.strat-fold:hover { color: var(--accent); }
+
+/* ---- 编辑页页头 ---- */
+.strat-edit-head { display: grid; gap: 8px; padding: 12px; }
+.strat-edit-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.strat-edit-title h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.strat-edit-title input { height: 32px; min-width: 220px; font-size: 15px; }
+.strat-edit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.strat-edit-facts { display: grid; gap: 4px; margin: 0; font-size: 13px; color: var(--ink-2); }
+.strat-edit-facts > div { display: flex; gap: 8px; }
+.strat-edit-facts dt { flex: none; width: 4.5em; color: var(--ink-3); }
+.strat-edit-facts dd { margin: 0; min-width: 0; }
+.strat-edit-facts code { font-size: 12px; }
+.strat-edit-note { margin: 0; font-size: 13px; color: var(--warn); }
+
+/* ---- 对比 ---- */
+.strat-compare { display: grid; gap: 8px; padding: 12px; }
+.strat-compare-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.strat-compare-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+}
+.strat-compare-chip button { display: inline-flex; padding: 2px; border: 0; background: transparent; color: var(--ink-3); cursor: pointer; }
+.strat-compare-chip button:hover { color: var(--bad); }
+.strat-compare-dot { width: 8px; height: 8px; border-radius: 999px; }
+.strat-compare-bench { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
+.strat-compare-bench select { height: 28px; font-size: 12px; }
+.strat-pick { display: grid; gap: 2px; max-height: 360px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.strat-pick button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.strat-pick button:hover { background: var(--panel-2); }
+.strat-pick button[aria-selected="true"] { color: var(--accent); }
