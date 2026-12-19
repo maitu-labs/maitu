@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudKey, cloudStatus, decodeCloud, headText, hitTest,
-  layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeUnavailableText, searchStocks, sectorMembers,
-  sizeNote, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipPosition,
+  BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudKey, cloudStatus, compactAsOf, decodeCloud, headText, hitTest,
+  layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeFixAction, scopeUnavailableText, searchStocks, sectorMembers,
+  sideStatus, sizeNote, sizeNoteShort, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipPosition,
 } from './cloudModel.ts'
 
 const FIELDS = ['code', 'name', 'pct', 'price', 'amount', 'mv', 'floatMv', 'amp']
@@ -440,4 +440,36 @@ test('cloud deep links wait for the full map instead of the top-12 placeholder',
   const { readFileSync } = await import('node:fs')
   const page = readFileSync(new URL('./CloudPage.tsx', import.meta.url), 'utf8')
   assert.match(page, /if \(!linked \|\| data\?\.scope !== scope \|\| partial\) return/)
+})
+
+test('v5 W6: compact cloud head shows only time and state (≤12 chars), full refresh text goes to the hover', () => {
+  assert.equal(compactAsOf({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00' }), '14:32')
+  assert.equal(compactAsOf({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00' }), '15:00 收盘')
+  assert.equal(compactAsOf({ phase: 'closed', asOf: '2026-12-11T14:58:00+08:00' }), '14:58 收盘')
+  assert.equal(compactAsOf({ phase: 'offhours', asOf: '2026-12-10T23:01:00+08:00' }), '最近收盘')
+  assert.equal(compactAsOf({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00', stale: true }), '14:32 未更新')
+  assert.equal(compactAsOf({ phase: 'trading' }), '')
+  assert.equal(compactAsOf(null), '')
+})
+
+test('v5 W6 (6.9): the sidebar keeps one status tag; the full refresh text goes to its hover', () => {
+  assert.deepEqual(sideStatus({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00' }), { text: '盘中 14:32', warn: false })
+  assert.deepEqual(sideStatus({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00' }), { text: '已收盘', warn: false })
+  assert.deepEqual(sideStatus({ phase: 'offhours', asOf: '2026-12-10T23:01:00+08:00' }), { text: '休市', warn: false })
+  assert.deepEqual(sideStatus({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00', stale: true }), { text: '14:32 未更新', warn: true })
+  assert.deepEqual(sideStatus({ phase: 'trading' }), { text: '', warn: false })
+})
+
+test('v5 W6 (6.9): the size note becomes a short label with the full note on hover', () => {
+  assert.equal(sizeNoteShort({ approx: 361, hidden: 0 }), '折算 361 只')
+  assert.equal(sizeNoteShort({ approx: 2, hidden: 1 }), '折算 2 只 · 未画 1 只')
+  assert.equal(sizeNoteShort({ approx: 0, hidden: 3 }), '未画 3 只')
+  assert.equal(sizeNoteShort({ approx: 0, hidden: 0 }), '')
+})
+
+test('v5 W6 (6.9): an unavailable scope says why and offers one action', () => {
+  assert.deepEqual(scopeFixAction({ key: 'mine', available: false }), { label: '去看盘页加自选', page: 'quote' })
+  assert.deepEqual(scopeFixAction({ key: 'hs300', available: false }), { label: '去数据健康', page: 'data' })
+  assert.equal(scopeFixAction({ key: 'bj', available: false }), null)
+  assert.equal(scopeFixAction({ key: 'mine', available: true }), null)
 })

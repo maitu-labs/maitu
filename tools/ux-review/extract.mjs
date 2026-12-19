@@ -38,6 +38,27 @@ export function extractPage(args) {
     return clean(head ? head.textContent : box.className).slice(0, 40)
   }
 
+  // 代码所在的最小元素（从 el 往下找含这个代码的最深子元素）。
+  const innermost = (el, code) => {
+    let node = el
+    let descended = true
+    while (descended) {
+      descended = false
+      for (const child of Array.from(node.children)) {
+        if ((child.textContent || '').includes(code)) { node = child; descended = true; break }
+      }
+    }
+    return node
+  }
+  // v5 W0 修正：证券行带 data-sec（行本身，或代码所在元素的祖先）时，记下它的值、文本和名称元素的文字。
+  // 判定在 checks.mjs 的 secCoversOccurrence：这类出现只按 v5 的 data-sec 口径判（7.2 第 4 条），旧口径裸代码跳过。
+  const secOf = (row, inner) => {
+    const host = row && row.hasAttribute && row.hasAttribute('data-sec') ? row : inner && inner.closest ? inner.closest('[data-sec]') : null
+    if (!host) return null
+    const nameEl = host.querySelector('.sec-name, .mlist-name, [data-sec-name]')
+    return { attr: host.getAttribute('data-sec') || '', row: host === row, text: clean(host.innerText).slice(0, 80), name: nameEl ? clean(nameEl.innerText) : '' }
+  }
+
   const tables = []
   const codeOccurrences = []
 
@@ -78,7 +99,7 @@ export function extractPage(args) {
         if (!codes.length) return
         const inCodeColumn = !headers.length || (headers[i] && CODE_COL.test(headers[i])) || !!cellEl.querySelector(SEC_LINK)
         if (!inCodeColumn) return
-        for (const code of codes) codeOccurrences.push({ where: `表格「${where}」`, code, context: text, nameCells, rowText })
+        for (const code of codes) codeOccurrences.push({ where: `表格「${where}」`, code, context: text, nameCells, rowText, sec: secOf(rowEl, innermost(cellEl, code)) })
       })
     }
     tables.push({ where, headers, rows })
@@ -95,26 +116,19 @@ export function extractPage(args) {
     const isLink = el.matches(SEC_LINK)
     for (const code of codes) {
       // 代码所在的最小元素及其父级短文本作为上下文，避免把同一行里的描述文字当成名称。
-      let node = el
-      let descended = true
-      while (descended) {
-        descended = false
-        for (const child of Array.from(node.children)) {
-          if ((child.textContent || '').includes(code)) { node = child; descended = true; break }
-        }
-      }
+      const node = innermost(el, code)
       const parent = node === el ? el : node.parentElement || el
       const parentText = clean(parent.innerText)
       const context = isLink ? clean((el.parentElement && clean(el.parentElement.innerText).length <= 60 ? el.parentElement : el).innerText)
         : parentText.length <= 60 ? parentText : clean(node.innerText)
-      codeOccurrences.push({ where: `${isLink ? '链接' : '列表'}「${whereOf(el)}」`, code, context, nameCells: [], rowText: text })
+      codeOccurrences.push({ where: `${isLink ? '链接' : '列表'}「${whereOf(el)}」`, code, context, nameCells: [], rowText: text, sec: secOf(el, node) })
     }
   }
 
   // 3. 标题
   for (const el of Array.from(root.querySelectorAll('h1,h2,h3,[role=heading]')).filter(isVisible)) {
     const text = clean(el.innerText)
-    for (const code of codesIn(text)) codeOccurrences.push({ where: `标题「${whereOf(el)}」`, code, context: text, nameCells: [], rowText: text })
+    for (const code of codesIn(text)) codeOccurrences.push({ where: `标题「${whereOf(el)}」`, code, context: text, nameCells: [], rowText: text, sec: secOf(el, innermost(el, code)) })
   }
 
   // 4. v4 P0：帮助条目、AI 卡片、保存按钮与原生文件框（判定在 checks.mjs）。
