@@ -41,6 +41,16 @@ func (s *Store) migrateSim() error {
 			}
 		}
 	}
+	// v6：按策略生成的委托记下策略 key（cs:<id>、mf:<id> 等），策略名下的持仓由它回放得出；历史行留空（算作手工）。
+	var present int
+	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('sim_order') WHERE name='strategy_key'`).Scan(&present); err != nil {
+		return err
+	}
+	if present == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE sim_order ADD COLUMN strategy_key TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	return s.migrateSimFollow()
 }
 
@@ -128,7 +138,7 @@ func (s *Store) DeleteSimAccount(ctx context.Context, id int64) error {
 
 // SimOrders 返回账户的全部委托（按 ID 升序）。
 func (s *Store) SimOrders(ctx context.Context, accountID int64) ([]sim.Order, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, code, kind, side, qty, placed_date, source, note, status, fill_date, fill_price, amount, fee, reason, review_tags, review_note
+	rows, err := s.db.QueryContext(ctx, `SELECT id, code, kind, side, qty, placed_date, source, note, status, fill_date, fill_price, amount, fee, reason, review_tags, review_note, strategy_key
 		FROM sim_order WHERE account_id=? ORDER BY id`, accountID)
 	if err != nil {
 		return nil, err
@@ -138,7 +148,7 @@ func (s *Store) SimOrders(ctx context.Context, accountID int64) ([]sim.Order, er
 	for rows.Next() {
 		var o sim.Order
 		if err := rows.Scan(&o.ID, &o.Code, &o.Kind, &o.Side, &o.Qty, &o.PlacedDate, &o.Source, &o.Note, &o.Status,
-			&o.FillDate, &o.FillPrice, &o.Amount, &o.Fee, &o.Reason, &o.ReviewTags, &o.ReviewNote); err != nil {
+			&o.FillDate, &o.FillPrice, &o.Amount, &o.Fee, &o.Reason, &o.ReviewTags, &o.ReviewNote, &o.StrategyKey); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
@@ -185,8 +195,8 @@ func (s *Store) LockSimOrders() func() {
 func insertSimOrders(ctx context.Context, tx *sql.Tx, accountID int64, orders []sim.Order, now time.Time) ([]int64, error) {
 	ids := make([]int64, 0, len(orders))
 	for _, o := range orders {
-		r, err := tx.ExecContext(ctx, `INSERT INTO sim_order(account_id,code,kind,side,qty,placed_date,source,note,status,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, accountID, o.Code, o.Kind, o.Side, o.Qty, o.PlacedDate, o.Source, o.Note, sim.StatusPending, ts(now), ts(now))
+		r, err := tx.ExecContext(ctx, `INSERT INTO sim_order(account_id,code,kind,side,qty,placed_date,source,note,status,strategy_key,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, accountID, o.Code, o.Kind, o.Side, o.Qty, o.PlacedDate, o.Source, o.Note, sim.StatusPending, o.StrategyKey, ts(now), ts(now))
 		if err != nil {
 			return nil, err
 		}

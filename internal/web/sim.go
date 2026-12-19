@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -191,6 +193,8 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 		UseThermometer bool   `json:"useThermometer"`
 		// FollowAdvice：首页“按建议调仓”。有持仓时把现有持仓等比例缩放到建议总仓位，空仓时用 StrategyCode（默认 510300）承接。
 		FollowAdvice bool `json:"followAdvice"`
+		// ConfirmSellOthers：目标组合（含单只代理 ETF）方式下同时卖出目标之外的持仓。不带时这些持仓不动，只列在 outOfTarget 里。
+		ConfirmSellOthers bool `json:"confirmSellOthers"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
@@ -199,6 +203,8 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 	var targets []sim.Target
 	var note string
 	var pos *job.StrategyPosition
+	// 范围（方案 v6 §4.5）：只有“按首页建议”覆盖全部持仓；目标组合和代理 ETF 只动目标里的证券。
+	opt := job.PlanOptions{Mode: job.PlanPortfolio, SellOthers: req.ConfirmSellOthers}
 	// 提交时的委托来源：只按组合权重调仓、以及人工预览后确认的“按建议调仓”记为 rebalance，其余跟温度计仓位的记为 strategy。
 	source := "strategy"
 	switch {
@@ -229,6 +235,7 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 			note = "按建议仓位 " + pct + " 等比例调整现有持仓"
 		}
 		source = "rebalance"
+		opt = job.PlanOptions{Mode: job.PlanAll}
 	case req.PortfolioID > 0:
 		p, err := s.store.Portfolio(r.Context(), req.PortfolioID)
 		if err != nil {
@@ -271,26 +278,14 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "须指定组合或策略代理证券")
 		return
 	}
-	plan, err := job.PlanRebalance(r.Context(), s.store, s.hub, market.CN, id, targets, note, s.now())
+	plan, err := job.PlanRebalance(r.Context(), s.store, s.hub, market.CN, id, targets, note, s.now(), opt)
 	if s.simErr(w, err) {
 		return
 	}
 	if plan.Orders == nil {
 		plan.Orders = []sim.Order{}
 	}
-	secs := make([]store.Security, 0, len(plan.Orders)*2)
-	for _, o := range plan.Orders {
-		secs = append(secs, store.Security{Kind: store.SecStock, Code: o.Code}, store.Security{Kind: store.SecFund, Code: o.Code})
-	}
-	rawNames := s.secNames(r.Context(), secs)
-	names := map[string]string{}
-	for _, o := range plan.Orders {
-		if n := rawNames["stock:"+o.Code]; n != "" {
-			names[o.Code] = n
-		} else if n := rawNames["fund:"+o.Code]; n != "" {
-			names[o.Code] = n
-		}
-	}
+	names := s.planNames(r.Context(), plan)
 	// 逐笔预检风控（与提交同一套 sim.Checkers），预览里就告诉用户哪笔会被拒、为什么；提交时仍会完整重新校验。
 	checks := []string{}
 	if len(plan.Orders) > 0 {
@@ -298,7 +293,37 @@ func (s *Server) planSimRebalance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"plan": plan, "strategy": pos, "names": names, "checks": checks, "source": source})
+	resp := planResponse(plan)
+	resp["plan"], resp["strategy"], resp["names"], resp["checks"], resp["source"] = plan, pos, names, checks, source
+	if opt.Mode == job.PlanPortfolio && resp["outOfTarget"] == nil {
+		resp["outOfTarget"] = []job.PlanHolding{}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// planNames 返回预览里出现的证券简称：委托、不会动的持仓、目标之外的持仓（股票与场内基金都查）。
+func (s *Server) planNames(ctx context.Context, plan *job.RebalancePlan) map[string]string {
+	var codes []string
+	for _, o := range plan.Orders {
+		codes = append(codes, o.Code)
+	}
+	for _, h := range append(slices.Clone(plan.Protected), plan.OutOfTarget...) {
+		codes = append(codes, h.Code)
+	}
+	secs := make([]store.Security, 0, len(codes)*2)
+	for _, c := range codes {
+		secs = append(secs, store.Security{Kind: store.SecStock, Code: c}, store.Security{Kind: store.SecFund, Code: c})
+	}
+	rawNames := s.secNames(ctx, secs)
+	names := map[string]string{}
+	for _, c := range codes {
+		if n := rawNames["stock:"+c]; n != "" {
+			names[c] = n
+		} else if n := rawNames["fund:"+c]; n != "" {
+			names[c] = n
+		}
+	}
+	return names
 }
 
 // simRisk 返回模拟盘全局风控规则（含熔断状态）。

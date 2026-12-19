@@ -120,7 +120,7 @@ func TestCryptoCustomBacktestRejectsAShareRulesAndSimFollow(t *testing.T) {
 	if err := validateFollowTarget(cryptoSpec("", "")); !errors.Is(err, ErrCryptoNotTradable) {
 		t.Fatalf("follow target: %v", err)
 	}
-	if _, _, err := r.planFromStrategy(ctx, 1, cryptoSpec("", ""), now); !errors.Is(err, ErrCryptoNotTradable) {
+	if _, _, err := r.planFromStrategy(ctx, 1, cryptoSpec("", ""), StrategyRef{AllocPct: 1}, now); !errors.Is(err, ErrCryptoNotTradable) {
 		t.Fatalf("plan from strategy: %v", err)
 	}
 }
