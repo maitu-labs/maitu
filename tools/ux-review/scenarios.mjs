@@ -357,7 +357,8 @@ const V4_SCENARIOS = [
       await h.shot('tooltip')
       await h.check('悬停浮窗', tip)
       const text = async () => (await tip.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
-      h.note(`浮窗：日 K ${/日K|日 K|MA5|均线/.test(await text()) ? '可见' : '不可见'}；子行业 ${/子行业|所属/.test(await text()) ? '可见' : '不可见'}`)
+      // v5 W6（方案 6.9）：浮窗默认紧凑，按 Space 固定后才展开日 K；日 K 在固定之后再看（见下）。
+      h.note(`紧凑浮窗：子行业 ${/子行业|所属/.test(await text()) ? '可见' : '不可见'}`)
       const sortBefore = (await tip.getAttribute('data-sort')) ?? (await text())
       await h.page.keyboard.press('s')
       await h.page.waitForTimeout(500)
@@ -374,6 +375,10 @@ const V4_SCENARIOS = [
       const label = async () => (await tip.getAttribute('aria-label').catch(() => null)) ?? ''
       const stillSame = (await tip.isVisible().catch(() => false)) && (pinnedAttr != null ? pinnedAttr === 'true' && (await label()) === pinnedLabel : (await text()) === pinnedText)
       h.note(`按 Space 固定后移开鼠标：浮窗${stillSame ? '保持不变（已固定）' : '跟着变了或消失（没有固定）'}`)
+      // 固定后展开的日 K 异步加载：最多等 2 秒。
+      const klineRe = /日K|日 K|MA5|均线/
+      const klineShown = await tip.locator('canvas, svg').first().waitFor({ state: 'visible', timeout: 2000 }).then(() => true).catch(() => false)
+      h.note(`固定后展开的浮窗：日 K ${klineShown || klineRe.test(await text()) ? '可见' : '不可见'}`)
       await h.shot('pinned')
       await h.press('Enter', '进看盘')
       const landed = await h.page.evaluate(() => location.hash)

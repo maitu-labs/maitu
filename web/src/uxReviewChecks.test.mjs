@@ -159,15 +159,15 @@ test('原始错误串：现状异动超时原文与 NaN、undefined', () => {
   assert.deepEqual(findRawErrors('Nanjing 银行'), [])
 })
 
-test('首屏四块：全部露出才算通过，顶部必须落在视口内', () => {
+test('首屏三块：全部露出才算通过，顶部必须落在视口内（v5 没有数据状态卡）', () => {
   const ok = { found: true, top: 120, bottom: 300, via: 'data-ux-block' }
-  const all = { 'market-strip': ok, 'my-day': ok, position: ok, 'data-status': ok }
+  const all = { 'market-strip': ok, 'my-day': ok, position: ok }
   assert.equal(evaluateFirstScreen(all, 900).pass, true)
-  const below = { ...all, 'data-status': { found: true, top: 890, bottom: 960, via: 'data-ux-block' } }
-  assert.deepEqual(evaluateFirstScreen(below, 900).missing, ['数据状态'])
-  // 现状首页：只找得到“模型目标仓位”。
+  const below = { ...all, position: { found: true, top: 890, bottom: 960, via: 'data-ux-block' } }
+  assert.deepEqual(evaluateFirstScreen(below, 900).missing, ['仓位建议'])
+  // 只找得到“模型目标仓位”。
   const current = { position: { found: true, top: 130, bottom: 210, via: 'text:模型目标仓位' } }
-  assert.deepEqual(evaluateFirstScreen(current, 900).missing, ['市场带', '我的今天', '数据状态'])
+  assert.deepEqual(evaluateFirstScreen(current, 900).missing, ['市场带', '我的今天'])
 })
 
 test('marketPhase 按北京时间判断盘前、盘中、午休、盘后与周末', () => {
