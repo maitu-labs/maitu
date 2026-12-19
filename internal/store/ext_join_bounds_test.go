@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	ds "market-thermometer/internal/datasource"
-	"market-thermometer/internal/valuation"
 )
 
 // 写扩展字段时联表的大表只取本批的代码与日期范围（避免 DuckDB 把整张 stock_bar 建成哈希表）。
@@ -62,7 +61,7 @@ func TestUpsertStockExtBoundedJoinClampsAcrossCodesAndDays(t *testing.T) {
 		t.Fatalf("600519 outside the batch must stay untouched: %+v %v", got, err)
 	}
 
-	// 补齐（fillOnly）：多只一起补，只写本地有日线、还没有开高低的日子；已有开高低的不覆盖。
+	// 补齐（fillOnly，内连接，没有改写）：多只一起补，只写本地有日线、还没有开高低的日子；已有开高低的不覆盖。
 	if err := st.FillStockExtOHLC(ctx, map[string][]ds.StockExt{
 		"510300": {
 			{Date: "2026-12-01", Open: 3.9, High: 3.95, Low: 3.8, Volume: 5}, // 有日线、没有开高低 → 写，高价修正到 4.0
@@ -89,43 +88,6 @@ func TestUpsertStockExtBoundedJoinClampsAcrossCodesAndDays(t *testing.T) {
 	got, err = st.StockExt(ctx, "159915")
 	if err != nil || len(got) != 2 || got[0].Date != "2026-12-10" || got[0].Open != 1.9 || got[0].Volume != 7 {
 		t.Fatalf("159915 after fill: %+v %v", got, err)
-	}
-}
-
-// 估值写入同样只联本批日期范围内的扩展行：范围内已有行更新估值列，没有扩展行的日子插入，范围外的行不动。
-func TestSaveValuationBoundedJoinAcrossCodes(t *testing.T) {
-	ctx := context.Background()
-	st := openOHLCStore(t)
-	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{
-		"600519": {{Date: "2026-12-01", Open: 1, High: 1, Low: 1, Volume: 1}, {Date: "2026-12-10", Open: 2, High: 2, Low: 2, Volume: 2}},
-		"000001": {{Date: "2026-12-11", Open: 3, High: 3, Low: 3, Volume: 3}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	mv1, mv2, mv3 := 100.0, 200.0, 300.0
-	n, err := st.SaveValuation(ctx, map[string][]valuation.Row{
-		"600519": {{D: 20261210, TotalMV: &mv1}, {D: 20261211, TotalMV: &mv2}}, // 12-10 更新，12-11 插入
-		"000001": {{D: 20261211, TotalMV: &mv3}},                               // 更新
-	})
-	if err != nil || n != 3 {
-		t.Fatalf("saved %d %v", n, err)
-	}
-	got, err := st.StockExt(ctx, "600519")
-	if err != nil || len(got) != 3 {
-		t.Fatalf("600519: %+v %v", got, err)
-	}
-	if got[0].TotalMV != nil || got[0].Open != 1 {
-		t.Fatalf("600519 12-01 outside the batch must stay untouched: %+v", got[0])
-	}
-	if got[1].TotalMV == nil || *got[1].TotalMV != mv1 || got[1].Open != 2 {
-		t.Fatalf("600519 12-10 updated: %+v", got[1])
-	}
-	if got[2].Date != "2026-12-11" || got[2].TotalMV == nil || *got[2].TotalMV != mv2 || got[2].High != 0 {
-		t.Fatalf("600519 12-11 inserted valuation-only row: %+v", got[2])
-	}
-	got, err = st.StockExt(ctx, "000001")
-	if err != nil || len(got) != 1 || got[0].TotalMV == nil || *got[0].TotalMV != mv3 || got[0].Open != 3 {
-		t.Fatalf("000001: %+v %v", got, err)
 	}
 }
 

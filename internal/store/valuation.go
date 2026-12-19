@@ -363,14 +363,9 @@ func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from ma
 // 返回写入的行数。
 func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.Row) (int64, error) {
 	values := make([][]any, 0, 1024)
-	lo, hi := 0, 0
 	for code, list := range rows {
 		for _, r := range list {
 			values = append(values, []any{code, r.D, np(r.PETTM), np(r.PB), np(r.TotalMV), np(r.FloatMV)})
-			if lo == 0 || r.D < lo {
-				lo = r.D
-			}
-			hi = max(hi, r.D)
 		}
 	}
 	if len(values) == 0 {
@@ -387,10 +382,8 @@ func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.R
 		if err := bulkUpsert(ctx, tx, `INSERT INTO valuation_stage(code,d,pe,pb,tmv,fmv) VALUES `, ``, 6, values, duckBulkChunk); err != nil {
 			return err
 		}
-		// 大表一侧都按本批日期范围（和代码）过滤后再联：不然 DuckDB 会把整张 stock_daily_ext 建成哈希表，
-		// 见 upsertStockExtTx 的实测说明。
 		res, err := tx.ExecContext(ctx, `UPDATE stock_daily_ext SET pe_ttm=v.pe, pb=v.pb, total_mv=v.tmv, float_mv=v.fmv
-			FROM valuation_stage v WHERE stock_daily_ext.code=v.code AND stock_daily_ext.d=v.d AND stock_daily_ext.d BETWEEN ? AND ?`, lo, hi)
+			FROM valuation_stage v WHERE stock_daily_ext.code=v.code AND stock_daily_ext.d=v.d`)
 		if err != nil {
 			return err
 		}
@@ -398,9 +391,7 @@ func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.R
 		// 日线来源不带扩展字段（没有扩展行）的日子：只写估值，开高低与成交留空（读取时按“没有 OHLC”处理）。
 		res, err = tx.ExecContext(ctx, `INSERT INTO stock_daily_ext(code,d,pe_ttm,pb,total_mv,float_mv)
 			SELECT v.code, v.d, v.pe, v.pb, v.tmv, v.fmv FROM valuation_stage v
-			LEFT JOIN (SELECT code, d FROM stock_daily_ext WHERE d BETWEEN ? AND ? AND code IN (SELECT code FROM valuation_stage)) e
-			  ON e.code=v.code AND e.d=v.d
-			WHERE v.tmv IS NOT NULL AND e.code IS NULL`, lo, hi)
+			WHERE v.tmv IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stock_daily_ext e WHERE e.code=v.code AND e.d=v.d)`)
 		if err != nil {
 			return err
 		}

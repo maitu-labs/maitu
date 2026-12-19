@@ -157,20 +157,18 @@ func upsertStockExtTx(ctx context.Context, tx *sql.Tx, flat []extRow, fillOnly b
 		return err
 	}
 	high, low := stockExtBounds()
-	// 联表的大表（stock_bar、stock_daily_ext 各约 1,800 万行）先按本批的代码与日期范围过滤再联：DuckDB 不会把
-	// 临时表一侧的条件推到大表上，直接 LEFT JOIN 会把整张 stock_bar 建成哈希表。实测（2026-12-19，主实例数据副本）：
-	// 一只 ETF 补几天日线，这一条语句 8 秒、内存峰值 1.9GB（memory_limit 900MB 也压不住），2GB 容器里被系统杀掉；
-	// 加过滤后 0.5 秒、几十 MB。
+	// LEFT JOIN 的 stock_bar（约 1,800 万行）先按本批的代码与日期范围过滤再联：DuckDB 把 LEFT JOIN 的右表建成哈希表，
+	// 临时表一侧又没有可推到大表上的条件，直接联会把整张 stock_bar 建成哈希表。实测（2026-12-19，主实例数据副本，
+	// memory_limit 819MB、1 线程）：一只 ETF 补几天日线或全市场一天 7,382 行，这一条语句都要 7–8 秒、内存峰值 1.5–1.9GB，
+	// 2GB 容器被系统杀掉；加过滤后 0.5 秒、100MB 以内。fillOnly 是内连接（DuckDB 会把小的临时表当哈希表），实测不受影响。
 	lo, hi := extRowsDateRange(flat)
-	bars := `(SELECT code, d, close FROM stock_bar WHERE d BETWEEN ? AND ? AND code IN (SELECT code FROM ext_stage)) b`
-	from := `ext_stage e LEFT JOIN ` + bars + ` ON b.code=e.code AND b.d=e.d WHERE TRUE`
+	from := `ext_stage e LEFT JOIN (SELECT code, d, close FROM stock_bar WHERE d BETWEEN ? AND ? AND code IN (SELECT code FROM ext_stage)) b
+		ON b.code=e.code AND b.d=e.d WHERE TRUE`
 	args := []any{lo, hi}
 	if fillOnly {
-		from = `ext_stage e JOIN ` + bars + ` ON b.code=e.code AND b.d=e.d
-		LEFT JOIN (SELECT code, d FROM stock_daily_ext WHERE high>0 AND d BETWEEN ? AND ? AND code IN (SELECT code FROM ext_stage)) x
-		  ON x.code=e.code AND x.d=e.d
-		WHERE x.code IS NULL`
-		args = append(args, lo, hi)
+		from = `ext_stage e JOIN stock_bar b ON b.code=e.code AND b.d=e.d
+		WHERE NOT EXISTS (SELECT 1 FROM stock_daily_ext x WHERE x.code=e.code AND x.d=e.d AND x.high>0)`
+		args = nil
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv)
 		SELECT e.code,e.d,e.open,`+high+`,`+low+`,e.volume,e.amount,e.pe_ttm,e.pb,e.total_mv,e.float_mv
