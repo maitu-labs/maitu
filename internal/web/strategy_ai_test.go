@@ -534,3 +534,25 @@ func TestBacktestReviewAsksForSuggestions(t *testing.T) {
 		t.Fatalf("system = %s", system)
 	}
 }
+
+// 数据截止日取已收盘的最近一个交易日：周六、周一开盘前都退到上周五。
+func TestDraftDataToIsTradingDay(t *testing.T) {
+	_, st := newTestServerStore(t)
+	at := func(s string) time.Time {
+		v, err := time.ParseInLocation("2006-01-02 15:04", s, ds.Shanghai)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for when, want := range map[string]string{
+		"2026-12-19 10:00": "2026-12-18", // 周六
+		"2026-12-21 09:00": "2026-12-18", // 周一开盘前（15:30 前算前一天：周日）
+		"2026-12-18 16:00": "2026-12-18", // 周五收盘后
+		"2026-12-18 10:00": "2026-12-17", // 周五盘中
+	} {
+		if got := draftDataTo(t.Context(), st, at(when)); got != want {
+			t.Errorf("%s: dataTo = %s, want %s", when, got, want)
+		}
+	}
+}

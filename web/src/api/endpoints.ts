@@ -694,6 +694,17 @@ export const api = {
   /** 账户视图加 owned（每只持仓按策略拆分的名下数量）。 */
   simAccountOwned: (id: number, signal?: AbortSignal) =>
     request<import('./types').SimView & { owned: import('./types').SimHoldingOwners }>('GET', `/api/sim/accounts/${id}`, undefined, signal),
+  // ---- v6-W1b：多策略跟踪（绑定列表、整体替换、立即试算；提案带策略名称）----
+  simBindings: (id: number, signal?: AbortSignal) =>
+    request<import('./types').SimBindingsResp>('GET', `/api/sim/accounts/${id}/bindings`, undefined, signal),
+  putSimBindings: (id: number, bindings: import('./types').SimBindingInput[]) =>
+    request<import('./types').SimBindingsResp>('PUT', `/api/sim/accounts/${id}/bindings`, { bindings }),
+  previewSimBinding: (id: number, key: string) =>
+    request<import('./types').SimBindingPreview>('POST', `/api/sim/accounts/${id}/bindings/${encodeURIComponent(key)}/preview`),
+  simProposalsV6: (id: number, signal?: AbortSignal) =>
+    requestList<import('./types').SimProposalV6>(`/api/sim/accounts/${id}/proposals`, signal),
+  bindableStrategies: (signal?: AbortSignal) =>
+    request<{ items: import('./types').SimBindableStrategy[] }>('GET', '/api/strategies', undefined, signal),
 }
 
 // v5-W5：/api/crypto/symbols 的查询串（只带有值的参数）。
@@ -712,4 +723,16 @@ export const signalApi = {
   overview: (horizon = 20) => request<import('./types').SignalOverview>('GET', `/api/track-record/overview?horizon=${horizon}`),
   setPush: (key: string, enabled: boolean) =>
     request<{ key: string; push: import('./types').SignalPush }>('PUT', '/api/track-record/push', { key, enabled }),
+}
+
+// ---- v6-W4b：一句话建策略页（方案 6.3）。保存走 W2 的 POST /api/strategies；带 key 的体检由服务端按库里版本重算并落库 ----
+export const draftApi = {
+  draft: (body: { text: string; base?: import('./types').CustomSpec | import('./types').RotationSpec; mode: 'auto' | 'rules' }, signal?: AbortSignal) =>
+    request<import('./types').StrategyDraftResp>('POST', '/api/ai/strategy-draft', body, signal),
+  check: (body: import('./types').StrategyCheckBody, signal?: AbortSignal) =>
+    request<import('./types').StrategyCheckResult>('POST', '/api/strategies/check', body, signal),
+  save: (body: import('./types').StrategyDraftSaveBody) => request<{ key: string }>('POST', '/api/strategies', body),
+  /** 同一条草稿再存：PUT 到第一次保存得到的 key，spec 变了时 W2 留一版，note 是这一版改了什么。 */
+  saveVersion: (key: string, body: { name: string; spec: import('./types').CustomSpec | import('./types').RotationSpec; note: string }) =>
+    request<{ key: string }>('PUT', `/api/strategies/${encodeURIComponent(key)}`, body),
 }

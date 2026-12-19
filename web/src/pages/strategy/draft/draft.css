@@ -1,0 +1,45 @@
+/* v6-W4b：一句话建策略页（pages/strategy/draft/DraftPage.tsx）。 */
+.draft-back { display: inline-flex; align-items: center; gap: 4px; font-size: 0.875rem; color: var(--ink-2); width: fit-content; }
+.draft-head-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 0.875rem; }
+.draft-mode { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; color: var(--ink); }
+.draft-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; }
+@media (max-width: 1100px) { .draft-grid { grid-template-columns: minmax(0, 1fr); } }
+.draft-left, .draft-right { display: grid; gap: 10px; min-width: 0; }
+.draft-input { display: grid; gap: 8px; }
+.draft-input textarea { width: 100%; resize: vertical; min-height: 64px; }
+.draft-input-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.draft-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.draft-chips .mt-chip { font-size: 0.8125rem; }
+.draft-rules { display: grid; gap: 10px; }
+.draft-rule-group { display: grid; gap: 6px; }
+.draft-unrecognized {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; font-size: 0.875rem;
+  color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.draft-unrec-item { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--ink); }
+.draft-warnings { margin: 0; padding-left: 1.2em; font-size: 0.875rem; color: var(--ink-2); }
+.draft-ai-note { display: flex; gap: 8px; align-items: baseline; font-size: 0.875rem; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.draft-ai-tag { flex: none; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; font-size: 0.75rem; color: var(--ink-2); }
+.draft-pool-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-size: 0.8125rem; }
+.draft-pool-x { border: 0; background: none; color: var(--ink-3); cursor: pointer; padding: 0 2px; }
+.draft-refine { display: flex; gap: 8px; }
+.draft-refine input { flex: 1; min-width: 0; }
+.draft-conclusion { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; font-size: 0.875rem; }
+.draft-evidence { color: var(--ink-2); }
+.draft-chart-ph { height: 260px; }
+.draft-versions { width: 100%; border-collapse: collapse; font-size: 0.8125rem; margin-top: 6px; }
+.draft-versions th, .draft-versions td { text-align: left; white-space: nowrap; }
+.draft-versions td.draft-change { white-space: normal; min-width: 8em; }
+.draft-versions tr[aria-current] td { background: var(--accent-soft); }
+.draft-bench-row td { color: var(--ink-2); }
+/* 保存栏吸底：调完不用滚到页尾再存。 */
+.draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; position: sticky; bottom: 0; z-index: 5; box-shadow: 0 -6px 16px color-mix(in srgb, var(--ink) 8%, transparent); }
+.draft-name { display: inline-flex; align-items: center; gap: 6px; font-size: 0.875rem; }
+.draft-name input { width: 22em; max-width: 60vw; }
+/* 生成以后句式示例收成一行（横向滚动），不再把规则片往下推。 */
+.draft-chips-compact { flex-wrap: nowrap; overflow-x: auto; align-items: center; padding-bottom: 2px; scrollbar-width: thin; }
+.draft-chips-compact .mt-chip { flex: none; }
+.draft-chips-label { flex: none; font-size: 0.8125rem; color: var(--ink-2); }
+/* 规则片里的周期、阈值放得下三位数加上下箭头（RuleRow 自带的 w-13 只够两位）；1280 宽同样适用。 */
+.draft-rules input[type="number"] { width: 5.25rem; }
+.draft-manual > summary { color: var(--ink-2); }

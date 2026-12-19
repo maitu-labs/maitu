@@ -106,15 +106,31 @@ func (r *Runner) ConfirmMultiFactor(ctx context.Context, accountID int64, spec b
 }
 
 func (r *Runner) planMultiFactor(ctx context.Context, accountID int64, spec backtest.MultiFactorSpec, ref StrategyRef, now time.Time) (*MultiFactorProposal, error) {
+	t, picks, universe, err := r.mfTarget(ctx, spec, now)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := r.planTarget(ctx, accountID, t, ref, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(plan.Orders) > maxSimBatch {
+		return nil, fmt.Errorf("调仓需要 %d 笔委托，超过单批上限 %d 笔，请减少持股数量或先手动清理旧持仓", len(plan.Orders), maxSimBatch)
+	}
+	return &MultiFactorProposal{Plan: plan, Date: t.Date, Picks: picks, Universe: universe}, nil
+}
+
+// mfTarget 用最新已收盘交易日的截面选股，得出多因子方案的目标：范围是归它名下的持仓加本期目标。
+func (r *Runner) mfTarget(ctx context.Context, spec backtest.MultiFactorSpec, now time.Time) (strategyTarget, []backtest.MFPick, int, error) {
 	if spec.From == "" {
 		spec.From = "2000-01-01" // 预览只用最新截面，区间仅为通过校验
 	}
 	if err := spec.Validate(); err != nil {
-		return nil, err
+		return strategyTarget{}, nil, 0, err
 	}
 	cal, _, err := r.multiFactorCalendar(ctx)
 	if err != nil {
-		return nil, err
+		return strategyTarget{}, nil, 0, err
 	}
 	final := ds.LatestFinalDate(now)
 	date := ""
@@ -125,31 +141,60 @@ func (r *Runner) planMultiFactor(ctx context.Context, accountID int64, spec back
 		}
 	}
 	if date == "" {
-		return nil, errors.New("本地还没有已收盘的交易日")
+		return strategyTarget{}, nil, 0, errors.New("本地还没有已收盘的交易日")
 	}
 	// 与回测同一入口：方案带选股筛选条件时，按最新截面同口径过滤股票池
 	cross, err := backtest.MultiFactorCross(ctx, r.store.MultiFactorSource(date, date), spec, date)
 	if err != nil {
-		return nil, err
+		return strategyTarget{}, nil, 0, err
 	}
 	picks, universe, _ := backtest.SelectMultiFactor(cross, spec)
 	if len(picks) == 0 {
-		return nil, fmt.Errorf("%s 没有符合条件的股票，请放宽过滤条件或先同步行情", date)
+		return strategyTarget{}, nil, 0, fmt.Errorf("%s 没有符合条件的股票，请放宽过滤条件或先同步行情", date)
 	}
 	targets := make([]sim.Target, 0, len(picks))
 	for _, p := range picks {
 		targets = append(targets, sim.Target{Code: p.Code, Weight: p.Weight})
 	}
-	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, targets, fmt.Sprintf("按多因子方案最新截面（%s）调仓", date), now,
-		PlanOptions{Mode: PlanStrategy, OwnedInScope: true, StrategyKey: ref.Key, StrategyName: ref.Name, AllocPct: ref.AllocPct})
+	return strategyTarget{Date: date, Targets: targets, OwnedScope: true, Note: fmt.Sprintf("按多因子方案最新截面（%s）调仓", date)}, picks, universe, nil
+}
+
+// mfDecisionDay 判断 day 是不是多因子方案的调仓决策日（与回测 multiFactorDecisions 同口径：每月 / 每周最后一个交易日；
+// 双周取 ISO 偶数周的最后一个交易日）。下一个交易日按本地交易日历判断，未来日历没有同步时按工作日与内置休市日估算。
+// 收盘跟随只在决策日出提案、记信号，避免每天按最新截面换股，和回测的调仓节奏不一致。
+func (r *Runner) mfDecisionDay(ctx context.Context, spec backtest.MultiFactorSpec, day string) (bool, error) {
+	d, err := time.Parse(time.DateOnly, day)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	if plan.Orders == nil {
-		plan.Orders = []sim.Order{}
+	next := ""
+	for i := 1; i <= 20 && next == ""; i++ {
+		c := d.AddDate(0, 0, i).Format(time.DateOnly)
+		open, err := r.store.IsTradingDay(ctx, c)
+		if err != nil {
+			return false, err
+		}
+		if open {
+			next = c
+		}
 	}
-	if len(plan.Orders) > maxSimBatch {
-		return nil, fmt.Errorf("调仓需要 %d 笔委托，超过单批上限 %d 笔，请减少持股数量或先手动清理旧持仓", len(plan.Orders), maxSimBatch)
+	if next == "" {
+		return false, nil
 	}
-	return &MultiFactorProposal{Plan: plan, Date: date, Picks: picks, Universe: universe}, nil
+	key := func(s string) string {
+		if spec.Rebalance == "" || spec.Rebalance == "monthly" {
+			return s[:7]
+		}
+		t, _ := time.Parse(time.DateOnly, s)
+		y, w := t.ISOWeek()
+		return fmt.Sprintf("%d-%02d", y, w)
+	}
+	if key(day) == key(next) {
+		return false, nil
+	}
+	if spec.Rebalance == "biweekly" {
+		_, w := d.ISOWeek()
+		return w%2 == 0, nil
+	}
+	return true, nil
 }

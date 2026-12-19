@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/strategy/registry"
 )
 
 // v6-W3 信号表现（方案 4.6、6.4）：“策略 · 信号表现”页的总表，每类信号一行，回测和上线分成两段、各写各的结论：
@@ -270,6 +273,13 @@ func (s *Server) buildTrackOverview(ctx context.Context, horizon int) (trackOver
 		}
 		rows = append(rows, row)
 	}
+
+	// v6-W1b：我的策略（绑在模拟盘上的策略，含“只记录”），每条一行。
+	mine, err := s.strategyOverviewRows(ctx, cal, horizon)
+	if err != nil {
+		return trackOverviewResponse{}, err
+	}
+	rows = append(rows, mine...)
 
 	resp := trackOverviewResponse{Horizon: horizon, MinSamples: job.TrackMinSamples, Rows: rows,
 		Counts: map[string]int{tierTrust: 0, tierWatch: 0, tierAvoid: 0}}
@@ -536,4 +546,82 @@ func timingPushLine(bt *trackBacktest, live job.TrackLive, horizon int) string {
 		}
 	}
 	return head + "；" + tail
+}
+
+// ---- v6-W1b：信号表现的“我的策略”组 ----
+
+// strategyOverviewRows 给每条绑在模拟盘上的策略（任意账户、任意方式）一行：回测段取策略库的回测摘要缓存（strategy_stat，
+// 年化相对标的买入持有），上线段统计这条策略当前版本的 strategy 信号（目标仓位变化，超额相对满仓持有标的自身）。
+func (s *Server) strategyOverviewRows(ctx context.Context, cal *job.TrackCalendar, horizon int) ([]trackOverviewRow, error) {
+	bindings, err := s.store.AllSimBindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accounts := map[string]int{}
+	var keys []string
+	for _, b := range bindings {
+		if accounts[b.StrategyKey] == 0 {
+			keys = append(keys, b.StrategyKey)
+		}
+		accounts[b.StrategyKey]++
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	stats, err := s.store.StrategyStats(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	h := strconv.Itoa(horizon)
+	var rows []trackOverviewRow
+	for _, key := range keys {
+		def, err := job.ResolveStrategy(ctx, s.store, key, s.now())
+		if errors.Is(err, job.ErrStrategyGone) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		row := trackOverviewRow{Kind: store.SignalStrategy, Subject: key, Label: def.Name, Group: "strategy",
+			Desc: registry.KindLabel(def.Kind) + " · 在 " + strconv.Itoa(accounts[key]) + " 个模拟账户跟踪"}
+		row.Backtest = trackOverviewBacktest{Verdict: btNone, Note: "回测摘要还没算出来，打开策略库后会在后台计算"}
+		for _, st := range stats[key] {
+			var bt registry.BacktestSummary
+			if st.SpecVersion != def.SpecVersion || string(st.Backtest) == "null" || json.Unmarshal(st.Backtest, &bt) != nil {
+				continue
+			}
+			if !bt.Available || bt.CAGR == nil || bt.BenchCAGR == nil {
+				row.Backtest.Note = "历史数据不够，算不出回测"
+				if bt.Reason != "" {
+					row.Backtest.Note = bt.Reason
+				}
+				break
+			}
+			ex := *bt.CAGR - *bt.BenchCAGR
+			row.Backtest = trackOverviewBacktest{Available: true, From: bt.From, To: bt.To, Unit: "次", AvgExcess: &ex, MaxDD: bt.MaxDD,
+				Baseline: "标的买入持有", Annual: true, Verdict: backtestVerdict(&ex),
+				ExcessOf: "回测年化收益减去标的买入持有的年化收益", MaxDDOf: "回测全区间的最大回撤", SampleOf: "回测全区间完整买卖的轮数"}
+			if bt.Trades != nil {
+				row.Backtest.N = *bt.Trades
+			}
+			break
+		}
+		if err := s.fillTrackLive(ctx, cal, &row, def.SpecVersion, horizon, nil); err != nil {
+			return nil, err
+		}
+		row.Key = store.SignalStrategy + ":" + key
+		row.Push = trackOverviewPush{} // 策略的推送跟着模拟盘提案走，这里不单独配置
+		row.Live.HitOf = "目标仓位高于 / 低于 50% 时，之后 " + h + " 个交易日标的同向的比例"
+		switch def.Kind {
+		case registry.KindRotation:
+			row.Live.HitOf = "之后 " + h + " 个交易日跑赢标的池等权的比例"
+			row.Live.ExcessOf = "按新的目标持有 " + h + " 个交易日的收益，减去标的池等权持有的收益（平均）"
+		case registry.KindMultiFactor:
+			row.Live.HitOf = "之后 " + h + " 个交易日跑赢沪深300 的比例"
+			row.Live.ExcessOf = "按新的目标持有 " + h + " 个交易日的收益，减去沪深300 的收益（平均）"
+		default:
+			row.Live.ExcessOf = "按新的目标仓位持有标的 " + h + " 个交易日的收益，减去满仓持有标的自身的收益（平均）；转满仓的信号超额恒为 0，不计入超额，只计命中率"
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }

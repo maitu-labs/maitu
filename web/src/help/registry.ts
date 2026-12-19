@@ -113,3 +113,35 @@ import { SIGNALS_HELP, SIGNALS_PAGES } from './signals.ts'
 HELP_GROUPS.signals = SIGNALS_HELP
 Object.assign(HELP, SIGNALS_HELP)
 Object.assign(PAGE_HELP, SIGNALS_PAGES)
+
+// ---- v6-W1b：持仓页“策略跟踪”分段（SimFollow.tsx）与“上模拟盘跟踪”对话框（ui/BindStrategyDialog.tsx）----
+const SIM_TRACKING_SOURCE = '模拟盘委托与持仓、各策略最近一个收盘的目标；每个交易日收盘同步后评估一次（约 15:30）。'
+HELP_GROUPS.simTracking = {
+  'strategy-bindings': {
+    title: '策略跟踪',
+    what: '这个模拟账户跟踪的策略，每条一行：资金上限、方式、最近一次收盘的目标仓位、名下市值、下次评估时间和上线以来的表现；下面是提案历史。',
+    aim: 'time',
+    helps: '每条策略只动自己范围内、归它名下的持仓，目标市值 = 总资产 × 资金上限 × 目标仓位；“立即试算”周末也能看会怎么调，只预览不下单。',
+    source: SIM_TRACKING_SOURCE,
+    track: '每条策略的上线记录在信号表现页“我的策略”一组。',
+    trackPage: 'signals',
+    terms: ['liveTrack', 'riskQuota'],
+  },
+  'bind-strategy': {
+    title: '上模拟盘跟踪',
+    what: '把一条策略绑到模拟账户：选资金上限（默认 30%）和方式——只记录、提案审批或自动模拟。',
+    aim: 'risk',
+    helps: 'AI 生成的策略、体检未通过或还没体检的策略不能选“自动模拟”，原因写在选项旁；没把握时先用“只记录”或“提案审批”攒上线记录。',
+    source: SIM_TRACKING_SOURCE,
+    track: '绑上以后在信号表现页“我的策略”一组看上线记录。',
+    trackPage: 'signals',
+    terms: ['liveTrack'],
+  },
+}
+Object.assign(HELP, HELP_GROUPS.simTracking)
+
+// ---- v6-W4b：一句话建策略页（help/draft.ts）。#/strategy/new 的“这页怎么用”以这里为准（signals.ts 里的占位已删） ----
+import { DRAFT_HELP, DRAFT_PAGES } from './draft.ts'
+HELP_GROUPS.draft = DRAFT_HELP
+Object.assign(HELP, DRAFT_HELP)
+Object.assign(PAGE_HELP, DRAFT_PAGES)

@@ -1557,3 +1557,111 @@ export type SimPlanScoped = SimPlan & RebalanceScopeInfo & { plan: SimPlan['plan
 /** GET /api/sim/accounts/{id} 的 owned：证券代码 → 各策略名下的数量（与调仓同一口径）；持仓数量减去合计为手工部分，没有条目的持仓全部是手工。 */
 export type SimHoldingOwner = { strategyKey: string; strategyName: string; qty: number }
 export type SimHoldingOwners = Record<string, SimHoldingOwner[]>
+
+// v6-W1b：多策略跟踪（一个账户至多 4 条绑定，资金上限合计 ≤100%；方式：只记录 / 提案审批 / 自动模拟）。
+export type SimBindingMode = 'track' | 'proposal' | 'auto_sim'
+/** 体检结论：none 为当前版本还没有体检；温度计、多因子为 unsupported（不拦自动模拟）。 */
+export type SimCheckStatus = 'pass' | 'caution' | 'fail' | 'unsupported' | 'none'
+/** 策略的上线记录摘要（按当前版本统计，超额相对满仓持有标的自身）。 */
+export type SimStrategyLive = {
+  tracking: boolean; since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string; horizon: number
+  hitRate: number | null; avgExcess: number | null; verdict: 'none' | 'collecting' | 'win' | 'lose' | 'unknown'
+}
+/** 最近一次收盘评估的目标（权重相对资金上限）。 */
+export type SimTrackState = { date: string; specVersion: string; weight: number; targets: { Code: string; Kind: string; Weight: number }[] }
+export type SimBindingInfo = {
+  id: number; accountId: number; strategyKey: string; allocPct: number; mode: SimBindingMode; createdAt: string; updatedAt: string
+  /** 从旧单策略跟随迁来、资金上限沿用 100% 还没改过。 */
+  migrated?: boolean
+  strategyName: string; kind: string; kindLabel: string; source: string; specVersion?: string; checkStatus: SimCheckStatus
+  /** 非空时这条策略不能选“自动模拟”（原因）。 */
+  autoBlocked?: string
+  gone?: boolean
+  ownedValue: number; ownedCodes: number
+  target: SimTrackState | null
+  nextEvalAt: string
+  live: SimStrategyLive
+}
+export type SimBindingsResp = { bindings: SimBindingInfo[]; max: number; allocUsed: number; nextEvalAt: string }
+export type SimBindingInput = { strategyKey: string; allocPct: number; mode: SimBindingMode }
+/** 立即试算：按最近一个收盘算一次调仓清单，只预览，不生成提案、不下单。 */
+export type SimBindingPreview = RebalanceScopeInfo & {
+  plan: SimPlan['plan'] & { prices?: Record<string, number> } & RebalanceScopeInfo
+  date: string; nextEvalAt: string; checks: string[]; names: Record<string, string>
+  checkStatus: SimCheckStatus; autoBlocked?: string; mode: SimBindingMode
+}
+/** 提案（v6）：带策略 key、名称、出提案时的体检结论与下一次评估时间。 */
+export type SimProposalV6 = Omit<SimProposal, 'mode' | 'plan'> & {
+  mode: SimBindingMode; strategyKey: string; strategyName: string; nextEvalAt: string; specVersion?: string; checkStatus?: SimCheckStatus
+  plan: SimPlan['plan'] & RebalanceScopeInfo & { prices?: Record<string, number> }
+}
+/** 绑定对话框用的策略清单（GET /api/strategies 的子集字段）。 */
+export type SimBindableStrategy = {
+  key: string; kind: string; kindLabel: string; source: 'builtin' | 'user' | 'ai'; name: string; summary: string
+  target: { kind: string; code?: string; name: string; codes?: string[] } | null
+  copyable: boolean; hidden: boolean
+  check: { status?: SimCheckStatus } | null
+  bindings: { accountId: number; accountName: string; allocPct: number; mode: string }[]
+}
+
+// ---- v6-W4b：一句话建策略与体检（POST /api/ai/strategy-draft {text, base?, mode}、POST /api/strategies/check，后端 internal/web/strategy_ai.go）。
+// 比率都是小数；没有的数字为 null。名称避开 W6 的 Strategy* 类型（#130 合入后再对齐）。----
+export type StrategyDraftIgnored = { text: string; reason: string }
+export type StrategyDraftResp = {
+  kind: 'rule' | 'rotation'
+  /** rule → CustomSpec，rotation → RotationSpec。 */
+  spec: CustomSpec | RotationSpec
+  /** 服务端从 spec 确定性生成的白话说明。 */
+  summary: string
+  via: 'rules' | 'model' | 'cache'
+  ignored: StrategyDraftIgnored[]
+  warnings: string[]
+  /** 模型对自己做法的说明：不可信文本，只能纯文本显示，不参与计算。 */
+  note?: string
+  /** spec 已通过校验、可以直接回测；否则 missing 写明还缺什么。 */
+  complete: boolean
+  missing?: string
+  /** 为什么没用模型（没配、额度用完、模型失败、输出不合格）。 */
+  fallback?: string
+  model?: string
+  configured: boolean
+  generatedAt: string
+  dataTo: string
+}
+export type StrategyCheckStatus = 'pass' | 'caution' | 'fail'
+export type StrategyCheckItem = {
+  id: 'trades' | 'oos' | 'perturb' | 'cost' | 'sanity' | string
+  label: string
+  status: StrategyCheckStatus
+  value: number | null
+  unit: string
+  threshold: string
+  detail: string
+  /** 谨慎、未通过时的一句话原因。 */
+  reason?: string
+}
+export type StrategyCheckBacktest = {
+  from: string; to: string; split: string
+  cagr: number; benchCagr: number; oosCagr: number | null; oosBenchCagr: number | null
+  maxDD: number; benchMaxDD: number; trades: number; oosTrades: number; unit: string; exposure: number
+}
+export type StrategyCheckResult = {
+  status: StrategyCheckStatus | 'unsupported' | 'none'
+  /** status=unsupported 时：为什么不做体检。 */
+  reason?: string
+  /** 总评的一句话原因（第一项未通过或谨慎的）。 */
+  headline?: string
+  items: StrategyCheckItem[]
+  hints: { id: string; text: string }[]
+  backtest: StrategyCheckBacktest | null
+  runs?: number
+  key?: string
+  specVersion?: string
+  persisted?: boolean
+  elapsedMs?: number
+}
+export type StrategyCheckBody = { kind: 'rule' | 'rotation'; spec: CustomSpec | RotationSpec; attempt?: number; origin?: { type: 'ai'; dataTo?: string } } | { key: string }
+export type StrategyDraftSaveBody = {
+  kind: 'rule' | 'rotation'; name: string; spec: CustomSpec | RotationSpec
+  origin?: { type?: 'ai'; text?: string; model?: string; generatedAt?: string; dataTo?: string }
+}
