@@ -14,7 +14,7 @@ import './us.css'
 
 /**
  * 看盘页根元素到视口底部的高度：顶部偏移 + main 的下内边距（取实际值，没有时按 16px），与 A 股看盘页一致。
- * 上方的内容（顶栏、横幅、通知条）出现或消失时顶部偏移会变，所以页面尺寸变化时都重算一次，不只在挂载和窗口缩放时算。
+ * 上方的内容（顶栏、横幅、通知条）变高变矮或出现消失时顶部偏移会变，所以这些元素尺寸变化时都重算一次，不只在挂载和窗口缩放时算。
  */
 function useTerminalHost() {
   const ref = useRef<HTMLDivElement>(null)
@@ -27,8 +27,13 @@ function useTerminalHost() {
       if (el.style.getPropertyValue('--term-host-top') !== `${top}px`) el.style.setProperty('--term-host-top', `${top}px`)
     }
     set()
+    // 盯住页面上方的元素（顶栏等，即各级祖先之前的兄弟元素）和 body：顶栏首屏常常先高后矮（实测先 88px 再 48px），
+    // 这时 main 的尺寸不变、只是位置上移，只看 body 或窗口尺寸捕捉不到。
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(set)
     observer?.observe(document.body)
+    for (let node: Element | null = el; node && node !== document.body; node = node.parentElement) {
+      for (let sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) observer?.observe(sib)
+    }
     window.addEventListener('resize', set)
     return () => { observer?.disconnect(); window.removeEventListener('resize', set) }
   }, [])

@@ -191,7 +191,11 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
                 )}
             </div>
           ) : (
-            <div className="us-qhead-px"><span className="us-status" data-tone="warn"><span className="dot" aria-hidden="true" />{initial.quoteError || '正在取报价…'}</span></div>
+            <div className="us-qhead-px">
+              <span className="us-status" data-tone="warn"><span className="dot" aria-hidden="true" />{initial.quoteError || '正在取报价…'}</span>
+              {/* 取不到报价时给一个动作：插件停用、上游断开都在插件页处理（停用的插件目前仍报“已安装”，见 PR 说明） */}
+              {initial.quoteError && <a className="us-link-btn" href="#/system/plugins">去插件页</a>}
+            </div>
           )}
         </div>
         <div className="us-qhead-act">
