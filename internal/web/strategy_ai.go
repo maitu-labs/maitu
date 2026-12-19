@@ -945,10 +945,7 @@ func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		saved, kind = it, it.env.Kind
 		spec = it.specJSON()
-		opts = backtest.CheckOptions{}
-		if o := it.env.Origin; o != nil && o.Type == "ai" {
-			opts.AIOrigin, opts.AIDataTo = true, o.DataTo
-		}
+		opts = checkOptionsFor(it)
 	} else if req.Origin != nil && req.Origin.Type == "ai" {
 		opts.AIOrigin = true
 		if _, err := time.Parse(time.DateOnly, req.Origin.DataTo); err == nil {
@@ -989,15 +986,40 @@ func (s *Server) saveStrategyCheck(ctx context.Context, it *resolvedStrategy, re
 	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(struct {
+	return s.store.SaveStrategyCheckStat(ctx, it.env.Key, it.env.SpecVersion, dataDate, s.checkStatJSON(res, dataDate), s.now())
+}
+
+// checkStatJSON 是落库的体检结果：CheckResult 加数据日期与计算时间。
+func (s *Server) checkStatJSON(res backtest.CheckResult, dataDate string) json.RawMessage {
+	b, _ := json.Marshal(struct {
 		backtest.CheckResult
 		DataTo     string `json:"dataTo"`
 		ComputedAt string `json:"computedAt"`
 	}{res, dataDate, s.now().UTC().Format(time.RFC3339)})
-	if err != nil {
-		return err
+	return b
+}
+
+// checkOptionsFor 是库里策略的体检上下文：来历是 AI 时提示“真正的样本外从生成时的数据截止日之后算起”。
+func checkOptionsFor(it *resolvedStrategy) backtest.CheckOptions {
+	var opts backtest.CheckOptions
+	if o := it.env.Origin; o != nil && o.Type == "ai" {
+		opts.AIOrigin, opts.AIDataTo = true, o.DataTo
 	}
-	return s.store.SaveStrategyCheckStat(ctx, it.env.Key, it.env.SpecVersion, dataDate, b, s.now())
+	return opts
+}
+
+// strategyStatCheck 给卡片摘要任务用：按库里这条策略的当前版本体检，返回要落库的 JSON；体检出错时返回 nil（这一项留空）。
+func (s *Server) strategyStatCheck(ctx context.Context, it *resolvedStrategy, dataDate string) json.RawMessage {
+	cctx, cancel := context.WithTimeout(ctx, strategyCheckTimeout)
+	defer cancel()
+	res, _, err := s.runStrategyCheck(cctx, it.env.Kind, it.specJSON(), checkOptionsFor(it))
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("web: strategy check %s: %v", it.env.Key, err)
+		}
+		return nil
+	}
+	return s.checkStatJSON(res, dataDate)
 }
 
 // checkInputStatus 标记“请求本身不对”的错误（回 400 并直接给出原因）；其余错误回 400 并按 writeInternal 脱敏。

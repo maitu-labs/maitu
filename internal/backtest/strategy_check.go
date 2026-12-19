@@ -31,7 +31,7 @@ const (
 	CheckPerturbPassShare    = 0.8
 	CheckPerturbCautionShare = 0.6
 	CheckPerturbMaxCAGRDrop  = 0.03 // 最差一组年化比原参数低不超过 3 个百分点
-	CheckPerturbSmallGroups  = 5    //    组数少于 5 时不看比例：全守住通过、1 组掉档谨慎、2 组以上未通过
+	CheckPerturbSmallGroups  = 5    //    组数少于 5 时不看比例：全守住通过；有掉档但最差一组低不超过 3 个百分点谨慎
 	CheckCostMultiplier      = 2.0  // ④ 成本和滑点翻倍
 	CheckCostFloorBps        = 10.0 //    原成本为 0 时按 10bp 算“翻倍后”（默认万 5 的两倍）
 	CheckExposureMin         = 0.05 // ⑤ 持仓时间占比 5%–95%
@@ -55,7 +55,7 @@ const (
 var CheckThresholds = map[string]string{
 	checkItemTrades:  "通过：全区间完整买卖 ≥ 10 轮且样本外 ≥ 3 轮（轮动：调仓 ≥ 24 次）；谨慎：6–9 轮（轮动 12–23 次）；未通过：< 6 轮或样本外 0 轮",
 	checkItemOOS:     "通过：样本外年化 ≥ 基准；谨慎：年化低于基准但最大回撤比基准小三成以上；未通过：年化低于基准，回撤也没有明显改善",
-	checkItemPerturb: "全区间分三档：跑赢（年化 ≥ 基准）、少赚但更稳（年化低于基准，但为正且最大回撤比基准小三成以上）、跑输（其余）。每个数值参数单独 ±20%（整数至少 ±1），买卖共用的同一个数一起动，最多 24 组。通过：≥ 80% 的组没有掉到跑输档，且最差一组年化比原参数低不超过 3 个百分点；谨慎：60%–80%；未通过：< 60% 或最差一组低 3 个百分点以上。组数少于 5 时：全部守住通过、1 组掉档谨慎、2 组以上未通过。原参数本身跑输时只看最差一组：低不超过 3 个百分点谨慎，超过未通过",
+	checkItemPerturb: "全区间分三档：跑赢（年化 ≥ 基准）、少赚但更稳（年化低于基准，但为正且最大回撤比基准小三成以上）、跑输（其余）。每个数值参数单独 ±20%（整数至少 ±1），买卖共用的同一个数一起动，最多 24 组。通过：≥ 80% 的组没有掉到跑输档，且最差一组年化比原参数低不超过 3 个百分点；谨慎：60%–80%；未通过：< 60% 或最差一组低 3 个百分点以上。组数少于 5 时：全部守住通过；有掉档但最差一组低不超过 3 个百分点谨慎，超过未通过。原参数本身跑输时只看最差一组：低不超过 3 个百分点谨慎，超过未通过",
 	checkItemCost:    "成本和滑点翻倍，全区间按同样三档。通过：翻倍后仍跑赢；谨慎：原成本跑赢、翻倍后不再跑赢，或原成本就是少赚但更稳、翻倍后没掉到跑输，或成本已到上限、实际没能翻倍；未通过：原成本就跑输，或原成本少赚但更稳、翻倍后掉到跑输",
 	checkItemSanity:  "通过：持仓时间占比 5%–95%、买入条件历史上触发过、止损幅度不小于标的日波动中位数的 2 倍；谨慎：有一项不满足；未通过：买入条件从未触发或持仓占比 > 99%",
 }
@@ -71,6 +71,7 @@ type CheckItem struct {
 	Unit      string   `json:"unit"`   // 轮 | 次 | pp | % | 空
 	Threshold string   `json:"threshold"`
 	Detail    string   `json:"detail"`
+	Reason    string   `json:"reason,omitempty"` // 谨慎、未通过时的一句话原因（卡片在标签后显示）
 }
 
 // CheckHint 是不算进总评的提示。
@@ -100,6 +101,7 @@ type CheckBacktest struct {
 type CheckResult struct {
 	Status   string         `json:"status"`
 	Reason   string         `json:"reason,omitempty"`
+	Headline string         `json:"headline,omitempty"` // 总评的一句话原因，如“交易次数：只有 3 轮买卖，样本太少”；全部通过为空
 	Items    []CheckItem    `json:"items"`
 	Hints    []CheckHint    `json:"hints"`
 	Backtest *CheckBacktest `json:"backtest"`
@@ -120,38 +122,48 @@ func CheckUnsupported(reason string) CheckResult {
 
 // ---- 评级（纯函数，测试逐项锁住） ----
 
-func gradeTrades(total, oos int, rotation bool) (string, string) {
+// 每个 grade 函数返回 (状态, 完整说明, 一句话原因)。原因只在谨慎和未通过时有，给策略卡片在标签后面直接显示
+// （例如“未通过体检 · 只有 3 轮买卖，样本太少”）；完整说明给体检卡展开看。
+
+func gradeTrades(total, oos int, rotation bool) (string, string, string) {
 	if rotation {
+		detail := fmt.Sprintf("全区间调仓 %d 次、样本外 %d 次，样本太少，结果没有意义", total, oos)
 		switch {
-		case total < CheckRebalancesCaution || oos == 0:
-			return CheckStatusFail, fmt.Sprintf("全区间调仓 %d 次、样本外 %d 次，样本太少，结果没有意义", total, oos)
+		case total < CheckRebalancesCaution:
+			return CheckStatusFail, detail, fmt.Sprintf("只调仓 %d 次，样本太少", total)
+		case oos == 0:
+			return CheckStatusFail, detail, "样本外一次调仓都没有"
 		case total < CheckRebalancesPass:
-			return CheckStatusCaution, fmt.Sprintf("全区间调仓 %d 次，样本偏少", total)
+			return CheckStatusCaution, fmt.Sprintf("全区间调仓 %d 次，样本偏少", total), fmt.Sprintf("只调仓 %d 次，样本偏少", total)
 		}
-		return CheckStatusPass, fmt.Sprintf("全区间调仓 %d 次，其中样本外 %d 次", total, oos)
+		return CheckStatusPass, fmt.Sprintf("全区间调仓 %d 次，其中样本外 %d 次", total, oos), ""
 	}
+	detail := fmt.Sprintf("全区间完整买卖 %d 轮、样本外 %d 轮，样本太少，胜率没有意义", total, oos)
 	switch {
-	case total < CheckTradesCaution || oos == 0:
-		return CheckStatusFail, fmt.Sprintf("全区间完整买卖 %d 轮、样本外 %d 轮，样本太少，胜率没有意义", total, oos)
+	case total < CheckTradesCaution:
+		return CheckStatusFail, detail, fmt.Sprintf("只有 %d 轮买卖，样本太少", total)
+	case oos == 0:
+		return CheckStatusFail, detail, "样本外没有一轮完整买卖"
 	case total < CheckTradesPass || oos < CheckTradesOOSPass:
-		return CheckStatusCaution, fmt.Sprintf("全区间完整买卖 %d 轮、样本外 %d 轮，样本偏少", total, oos)
+		return CheckStatusCaution, fmt.Sprintf("全区间完整买卖 %d 轮、样本外 %d 轮，样本偏少", total, oos), fmt.Sprintf("%d 轮买卖、样本外 %d 轮，样本偏少", total, oos)
 	}
-	return CheckStatusPass, fmt.Sprintf("全区间完整买卖 %d 轮，其中样本外 %d 轮", total, oos)
+	return CheckStatusPass, fmt.Sprintf("全区间完整买卖 %d 轮，其中样本外 %d 轮", total, oos), ""
 }
 
-func gradeOOS(out *CustomMetrics) (string, string) {
+func gradeOOS(out *CustomMetrics) (string, string, string) {
 	if out == nil || out.Days < 2 {
-		return CheckStatusFail, "样本外区间没有行情，无法检验"
+		return CheckStatusFail, "样本外区间没有行情，无法检验", "样本外没有行情"
 	}
 	excess := (out.CAGR - out.BenchCAGR) * checkPP
 	if out.CAGR >= out.BenchCAGR {
-		return CheckStatusPass, fmt.Sprintf("样本外年化 %s，基准 %s，多 %.1f 个百分点", pctText(out.CAGR), pctText(out.BenchCAGR), excess)
+		return CheckStatusPass, fmt.Sprintf("样本外年化 %s，基准 %s，多 %.1f 个百分点", pctText(out.CAGR), pctText(out.BenchCAGR), excess), ""
 	}
 	// 回撤是负数：策略回撤绝对值 ≤ 基准的 70% 才算“小三成以上”。
 	if out.BenchMaxDD < 0 && -out.MaxDD <= -out.BenchMaxDD*(1-CheckOOSDrawdownImprove) {
-		return CheckStatusCaution, fmt.Sprintf("样本外年化比基准少 %.1f 个百分点，但最大回撤 %s 比基准 %s 小三成以上（少赚但更稳）", -excess, pctText(out.MaxDD), pctText(out.BenchMaxDD))
+		return CheckStatusCaution, fmt.Sprintf("样本外年化比基准少 %.1f 个百分点，但最大回撤 %s 比基准 %s 小三成以上（少赚但更稳）", -excess, pctText(out.MaxDD), pctText(out.BenchMaxDD)),
+			fmt.Sprintf("样本外少赚 %.1f 个百分点，但回撤更小", -excess)
 	}
-	return CheckStatusFail, fmt.Sprintf("样本外年化比基准少 %.1f 个百分点，回撤也没有明显改善", -excess)
+	return CheckStatusFail, fmt.Sprintf("样本外年化比基准少 %.1f 个百分点，回撤也没有明显改善", -excess), fmt.Sprintf("样本外跑输基准 %.1f 个百分点", -excess)
 }
 
 // 全区间三档（③④ 共用）。
@@ -185,58 +197,59 @@ func tierText(m CustomMetrics) string {
 }
 
 // gradePerturb：held 是没有掉到跑输档的组数，worstDrop 是最差一组年化比原参数低多少（小数）。
-func gradePerturb(baseTier string, held, groups int, worstDrop float64) (string, string) {
+func gradePerturb(baseTier string, held, groups int, worstDrop float64) (string, string, string) {
 	if groups == 0 {
-		return CheckStatusCaution, "没有可以扰动的数值参数"
+		return CheckStatusCaution, "没有可以扰动的数值参数", "没有可以扰动的数值参数"
 	}
 	drop := max(0, worstDrop) * checkPP
+	tooFar := worstDrop > CheckPerturbMaxCAGRDrop
+	farReason := fmt.Sprintf("相邻参数年化最多低 %.1f 个百分点", drop)
 	if baseTier == tierLose {
 		text := fmt.Sprintf("原参数没有跑赢基准，见成本加倍一项；%d 组相邻参数里最差一组年化比原参数低 %.1f 个百分点", groups, drop)
-		if worstDrop > CheckPerturbMaxCAGRDrop {
-			return CheckStatusFail, text
+		if tooFar {
+			return CheckStatusFail, text, farReason
 		}
-		return CheckStatusCaution, text
+		return CheckStatusCaution, text, "原参数没有跑赢基准"
 	}
+	dropped := groups - held
 	text := fmt.Sprintf("%d 组里 %d 组没有掉到跑输档，最差一组年化比原参数低 %.1f 个百分点", groups, held, drop)
-	fail := text + "。换个相邻参数就不行了"
-	if worstDrop > CheckPerturbMaxCAGRDrop {
-		return CheckStatusFail, fail
+	if tooFar {
+		return CheckStatusFail, text + "。换个相邻参数就不行了", farReason
 	}
 	if groups < CheckPerturbSmallGroups {
-		switch groups - held {
-		case 0:
-			return CheckStatusPass, text
-		case 1:
-			return CheckStatusCaution, text
+		// 组数少（通常只有一两个数值参数）撑不起“未通过”：没超过 3 个百分点的掉档只记谨慎。
+		if dropped == 0 {
+			return CheckStatusPass, text, ""
 		}
-		return CheckStatusFail, fail
+		return CheckStatusCaution, fmt.Sprintf("%d 组里 %d 组不再跑赢基准，最差一组年化低 %.1f 个百分点", groups, dropped, drop),
+			fmt.Sprintf("相邻参数有 %d 组不再跑赢基准", dropped)
 	}
 	share := float64(held) / float64(groups)
 	switch {
 	case share < CheckPerturbCautionShare:
-		return CheckStatusFail, fail
+		return CheckStatusFail, text + "。换个相邻参数就不行了", fmt.Sprintf("相邻参数 %d 组里 %d 组掉到跑输", groups, dropped)
 	case share < CheckPerturbPassShare:
-		return CheckStatusCaution, text
+		return CheckStatusCaution, text, fmt.Sprintf("相邻参数 %d 组里 %d 组掉到跑输", groups, dropped)
 	}
-	return CheckStatusPass, text
+	return CheckStatusPass, text, ""
 }
 
 // gradeCost：orig 是原成本的全区间结果，doubled 是成本翻倍后的；capped 表示成本已到上限、实际没能翻倍。
-func gradeCost(orig, doubled CustomMetrics, capped bool) (string, string) {
+func gradeCost(orig, doubled CustomMetrics, capped bool) (string, string, string) {
 	o, d := fullTier(orig), fullTier(doubled)
 	switch {
 	case o == tierLose:
-		return CheckStatusFail, "原成本下全区间就跑输基准：" + tierText(orig)
+		return CheckStatusFail, "原成本下全区间就跑输基准：" + tierText(orig), "全区间跑输基准"
 	case o == tierSteady && d == tierLose:
-		return CheckStatusFail, "原成本是少赚但更稳，成本翻倍后掉到跑输：" + tierText(doubled)
+		return CheckStatusFail, "原成本是少赚但更稳，成本翻倍后掉到跑输：" + tierText(doubled), "成本翻倍后跑输基准"
 	case d == tierWin && capped:
-		return CheckStatusCaution, "成本已到上限，没能真正翻倍；按上限算" + tierText(doubled)
+		return CheckStatusCaution, "成本已到上限，没能真正翻倍；按上限算" + tierText(doubled), "成本已到上限，没能真正翻倍"
 	case d == tierWin:
-		return CheckStatusPass, "成本翻倍后" + tierText(doubled)
+		return CheckStatusPass, "成本翻倍后" + tierText(doubled), ""
 	case o == tierWin:
-		return CheckStatusCaution, "原成本跑赢基准，成本翻倍后不再跑赢：" + tierText(doubled)
+		return CheckStatusCaution, "原成本跑赢基准，成本翻倍后不再跑赢：" + tierText(doubled), "成本翻倍后不再跑赢基准"
 	}
-	return CheckStatusCaution, "原成本" + tierText(orig) + "；成本翻倍后" + tierText(doubled)
+	return CheckStatusCaution, "原成本" + tierText(orig) + "；成本翻倍后" + tierText(doubled), "少赚但更稳：年化低于基准，回撤小三成以上"
 }
 
 // sanityFacts 是常识检查的输入。StopLossNeed 为 0 表示没设止损或无法计算波动。
@@ -248,30 +261,44 @@ type sanityFacts struct {
 	Rotation     bool
 }
 
-func gradeSanity(f sanityFacts) (string, string) {
+func gradeSanity(f sanityFacts) (string, string, string) {
 	if !f.Triggered {
 		if f.Rotation {
-			return CheckStatusFail, "回测区间内一次调仓都没有发生"
+			return CheckStatusFail, "回测区间内一次调仓都没有发生", "一次调仓都没有发生"
 		}
-		return CheckStatusFail, "买入条件在回测区间内从未触发"
+		return CheckStatusFail, "买入条件在回测区间内从未触发", "买入条件从未触发"
 	}
 	if !f.Rotation && f.Exposure > CheckExposureBuyAndHold {
-		return CheckStatusFail, fmt.Sprintf("持仓时间占比 %s，等于买入持有", pctText(f.Exposure))
+		return CheckStatusFail, fmt.Sprintf("持仓时间占比 %s，等于买入持有", pctText(f.Exposure)), "几乎一直持仓，等于买入持有"
 	}
-	var issues []string
+	var issues, reasons []string
 	if !f.Rotation && (f.Exposure < CheckExposureMin || f.Exposure > CheckExposureMax) {
 		issues = append(issues, fmt.Sprintf("持仓时间占比 %s，不在 5%%–95%% 之间", pctText(f.Exposure)))
+		reasons = append(reasons, "持仓时间占比 "+pctText(f.Exposure))
 	}
 	if f.StopLossPct > 0 && f.StopLossNeed > 0 && f.StopLossPct < f.StopLossNeed {
 		issues = append(issues, fmt.Sprintf("止损 %s 小于日波动中位数的 2 倍（%.1f%%），容易被正常波动打掉", strconv.FormatFloat(f.StopLossPct, 'f', -1, 64)+"%", f.StopLossNeed))
+		reasons = append(reasons, "止损太紧，容易被正常波动打掉")
 	}
 	if len(issues) > 0 {
-		return CheckStatusCaution, joinCN(issues)
+		return CheckStatusCaution, joinCN(issues), reasons[0]
 	}
 	if f.Rotation {
-		return CheckStatusPass, "调仓按计划发生，没有明显不合常理的设置"
+		return CheckStatusPass, "调仓按计划发生，没有明显不合常理的设置", ""
 	}
-	return CheckStatusPass, fmt.Sprintf("持仓时间占比 %s，买入条件触发过，止损设置合理", pctText(f.Exposure))
+	return CheckStatusPass, fmt.Sprintf("持仓时间占比 %s，买入条件触发过，止损设置合理", pctText(f.Exposure)), ""
+}
+
+// checkHeadline 是总评的一句话原因：第一项未通过的原因，没有未通过时取第一项谨慎的；全部通过为空。
+func checkHeadline(items []CheckItem) string {
+	for _, want := range []string{CheckStatusFail, CheckStatusCaution} {
+		for _, it := range items {
+			if it.Status == want && it.Reason != "" {
+				return it.Label + "：" + it.Reason
+			}
+		}
+	}
+	return ""
 }
 
 // overallStatus：有一项未通过就是未通过；没有未通过但有谨慎就是谨慎；全部通过才是通过。
@@ -303,8 +330,8 @@ func checkHints(opts CheckOptions) []CheckHint {
 	return hints
 }
 
-func newCheckItem(id, status, detail string, value *float64, unit string) CheckItem {
-	return CheckItem{ID: id, Label: checkLabels[id], Status: status, Value: value, Unit: unit, Threshold: CheckThresholds[id], Detail: detail}
+func newCheckItem(id, status, detail, reason string, value *float64, unit string) CheckItem {
+	return CheckItem{ID: id, Label: checkLabels[id], Status: status, Value: value, Unit: unit, Threshold: CheckThresholds[id], Detail: detail, Reason: reason}
 }
 
 func pctText(v float64) string { return strconv.FormatFloat(math.Round(v*1000)/10, 'f', -1, 64) + "%" }
@@ -356,15 +383,15 @@ func CheckCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, 
 		}
 	}
 	var items []CheckItem
-	status, detail := gradeTrades(closed, oos, false)
-	items = append(items, newCheckItem(checkItemTrades, status, detail, new(float64(closed)), "轮"))
+	status, detail, reason := gradeTrades(closed, oos, false)
+	items = append(items, newCheckItem(checkItemTrades, status, detail, reason, new(float64(closed)), "轮"))
 
-	status, detail = gradeOOS(base.OutSample)
+	status, detail, reason = gradeOOS(base.OutSample)
 	var oosValue *float64
 	if base.OutSample != nil && base.OutSample.Days >= 2 {
 		oosValue = new(math.Round((base.OutSample.CAGR-base.OutSample.BenchCAGR)*1000) / 10)
 	}
-	items = append(items, newCheckItem(checkItemOOS, status, detail, oosValue, "pp"))
+	items = append(items, newCheckItem(checkItemOOS, status, detail, reason, oosValue, "pp"))
 
 	variants := customPerturbations(spec)
 	var vm []CustomMetrics
@@ -390,15 +417,15 @@ func CheckCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, 
 	if spec.StopLossPct > 0 {
 		facts.StopLossNeed = CheckStopLossVolMultiple * medianAbsDailyMove(pts, base.From, base.To)
 	}
-	status, detail = gradeSanity(facts)
-	items = append(items, newCheckItem(checkItemSanity, status, detail, new(math.Round(base.Summary.Exposure*1000)/10), "%"))
+	status, detail, reason = gradeSanity(facts)
+	items = append(items, newCheckItem(checkItemSanity, status, detail, reason, new(math.Round(base.Summary.Exposure*1000)/10), "%"))
 
 	bt := &CheckBacktest{From: base.From, To: base.To, Split: spec.Split, CAGR: base.Summary.CAGR, BenchCAGR: base.Summary.BenchCAGR,
 		MaxDD: base.Summary.MaxDD, BenchMaxDD: base.Summary.BenchMaxDD, Trades: closed, OOSTrades: oos, Unit: "轮", Exposure: base.Summary.Exposure}
 	if base.OutSample != nil && base.OutSample.Days >= 2 {
 		bt.OOSCAGR, bt.OOSBenchCAGR = new(base.OutSample.CAGR), new(base.OutSample.BenchCAGR)
 	}
-	return CheckResult{Status: overallStatus(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: runs}, nil
+	return CheckResult{Status: overallStatus(items), Headline: checkHeadline(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: runs}, nil
 }
 
 // 成本上限（bp）：条件择时引擎不限，按 400 封顶；轮动校验只接受 200 以内。
@@ -427,13 +454,13 @@ func perturbItem(base CustomMetrics, variants []CustomMetrics) CheckItem {
 			worst = d
 		}
 	}
-	status, detail := gradePerturb(fullTier(base), held, len(variants), worst)
-	return newCheckItem(checkItemPerturb, status, detail, shareValue(held, len(variants)), "%")
+	status, detail, reason := gradePerturb(fullTier(base), held, len(variants), worst)
+	return newCheckItem(checkItemPerturb, status, detail, reason, shareValue(held, len(variants)), "%")
 }
 
 func costItem(orig, doubled CustomMetrics, capped bool) CheckItem {
-	status, detail := gradeCost(orig, doubled, capped)
-	return newCheckItem(checkItemCost, status, detail, new(math.Round((doubled.CAGR-doubled.BenchCAGR)*1000)/10), "pp")
+	status, detail, reason := gradeCost(orig, doubled, capped)
+	return newCheckItem(checkItemCost, status, detail, reason, new(math.Round((doubled.CAGR-doubled.BenchCAGR)*1000)/10), "pp")
 }
 
 func shareValue(beats, groups int) *float64 {
@@ -625,15 +652,15 @@ func CheckRotation(ctx context.Context, universe map[string][]CustomSeriesPoint,
 	}
 	total := base.Rebalances
 	var items []CheckItem
-	status, detail := gradeTrades(total, oos, true)
-	items = append(items, newCheckItem(checkItemTrades, status, detail, new(float64(total)), "次"))
+	status, detail, reason := gradeTrades(total, oos, true)
+	items = append(items, newCheckItem(checkItemTrades, status, detail, reason, new(float64(total)), "次"))
 
-	status, detail = gradeOOS(base.OutSample)
+	status, detail, reason = gradeOOS(base.OutSample)
 	var oosValue *float64
 	if base.OutSample != nil && base.OutSample.Days >= 2 {
 		oosValue = new(math.Round((base.OutSample.CAGR-base.OutSample.BenchCAGR)*1000) / 10)
 	}
-	items = append(items, newCheckItem(checkItemOOS, status, detail, oosValue, "pp"))
+	items = append(items, newCheckItem(checkItemOOS, status, detail, reason, oosValue, "pp"))
 
 	variants := rotationPerturbations(spec)
 	var vm []CustomMetrics
@@ -655,15 +682,15 @@ func CheckRotation(ctx context.Context, universe map[string][]CustomSeriesPoint,
 	}
 	items = append(items, costItem(base.Summary, dres.Summary, capped))
 
-	status, detail = gradeSanity(sanityFacts{Exposure: base.Summary.Exposure, Triggered: total > 0, Rotation: true})
-	items = append(items, newCheckItem(checkItemSanity, status, detail, nil, ""))
+	status, detail, reason = gradeSanity(sanityFacts{Exposure: base.Summary.Exposure, Triggered: total > 0, Rotation: true})
+	items = append(items, newCheckItem(checkItemSanity, status, detail, reason, nil, ""))
 
 	bt := &CheckBacktest{From: base.Summary.From, To: base.Summary.To, Split: spec.Split, CAGR: base.Summary.CAGR, BenchCAGR: base.Summary.BenchCAGR,
 		MaxDD: base.Summary.MaxDD, BenchMaxDD: base.Summary.BenchMaxDD, Trades: total, OOSTrades: oos, Unit: "次", Exposure: base.Summary.Exposure}
 	if base.OutSample != nil && base.OutSample.Days >= 2 {
 		bt.OOSCAGR, bt.OOSBenchCAGR = new(base.OutSample.CAGR), new(base.OutSample.BenchCAGR)
 	}
-	return CheckResult{Status: overallStatus(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: runs}, nil
+	return CheckResult{Status: overallStatus(items), Headline: checkHeadline(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: runs}, nil
 }
 
 // rotationPerturbations 扰动回看周期、持有数、固定调仓间隔、避险均线；不合法的变体（如持有数超出标的池）跳过。

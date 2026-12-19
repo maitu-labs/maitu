@@ -439,6 +439,88 @@ func TestStrategyCheckPersistsForSavedStrategy(t *testing.T) {
 	}
 }
 
+// 卡片摘要任务把体检和回测摘要按同一个数据日期一起写入：数据日期前进、任务重跑后，策略详情里的 check 仍有值。
+func TestStrategyStatJobKeepsCheckAcrossDataDates(t *testing.T) {
+	h, cookies, st, srv := newChatServer(t, "", nil)
+	ctx := t.Context()
+	seedIndexBars(t, st, "000905")
+	hs300 := func(date string) {
+		if err := st.UpsertIndexBars(ctx, "000300", "test", []ds.IndexDailyBar{{Date: date, Close: 4000}}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hs300("2025-01-02")
+	spec := map[string]any{"target": map[string]any{"kind": "index", "code": "000905", "name": "中证500"}, "buyLogic": "and", "sellLogic": "or", "from": "2014-01-01", "to": "2024-12-31", "costBps": 5, "execLag": 1,
+		"buyRules": []any{map[string]any{"type": "ma_cross", "op": "cross_up", "param1": 10, "param2": 30}}, "sellRules": []any{map[string]any{"type": "ma_cross", "op": "cross_down", "param1": 10, "param2": 30}}}
+	raw, _ := json.Marshal(map[string]any{"kind": "rule", "name": "跨数据日体检", "spec": spec})
+	rec := do(h, http.MethodPost, "/api/strategies", string(raw), cookies, "http://mt.local")
+	var created struct {
+		Key      string `json:"key"`
+		Strategy struct {
+			SpecVersion string `json:"specVersion"`
+		} `json:"strategy"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Key == "" {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	run := func() string {
+		date, err := st.StrategyDataDate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.computeStrategyStat(ctx, strategyStatJob{key: created.Key, specVersion: created.Strategy.SpecVersion, dataDate: date})
+		return date
+	}
+	stored := func(date string) backtest.CheckResult {
+		stats, err := st.StrategyStats(ctx, []string{created.Key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range stats[created.Key] {
+			if row.SpecVersion == created.Strategy.SpecVersion && row.DataTo == date {
+				var res backtest.CheckResult
+				if json.Unmarshal(row.Check, &res) == nil && res.Status != "" {
+					return res
+				}
+			}
+		}
+		t.Fatalf("no stored check for %s on %s: %+v", created.Key, date, stats[created.Key])
+		return backtest.CheckResult{}
+	}
+	// 等新建时排进后台队列的那次摘要任务跑完，再推进数据日期。
+	idle := func() {
+		q := srv.strategyStatQueue()
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			q.mu.Lock()
+			busy := q.running || len(q.pending) > 0
+			q.mu.Unlock()
+			if !busy {
+				return
+			}
+		}
+		t.Fatal("strategy stat queue did not go idle")
+	}
+	idle()
+	d1 := run()
+	first := stored(d1)
+	hs300("2025-01-03") // 收盘同步后数据日期前进一天
+	// 数据日期前进后，排队中的旧日期任务不再写入。
+	srv.computeStrategyStat(ctx, strategyStatJob{key: created.Key, specVersion: created.Strategy.SpecVersion, dataDate: d1})
+	d2 := run()
+	idle()
+	if d2 == d1 {
+		t.Fatalf("data date did not move: %s", d1)
+	}
+	second := stored(d2)
+	if second.Status != first.Status || len(second.Items) != 5 {
+		t.Fatalf("check after data date moved = %+v", second)
+	}
+	rec = do(h, http.MethodGet, "/api/strategies/"+created.Key, "", cookies, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"check":{"status":"`+second.Status+`"`) {
+		t.Fatalf("strategy detail = %d %.400s", rec.Code, rec.Body)
+	}
+}
+
 func TestBacktestReviewAsksForSuggestions(t *testing.T) {
 	model := &chatModel{respond: func(n int, w http.ResponseWriter, r *http.Request) { sseWrite(w, deltaChunk("评审完成")) }}
 	srv := model.start(t)

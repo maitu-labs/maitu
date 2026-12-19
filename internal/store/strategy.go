@@ -752,6 +752,21 @@ func (s *Store) SaveStrategyCheckStat(ctx context.Context, key, specVersion, dat
 	return err
 }
 
+// SaveStrategyStat 同时写入回测摘要与体检结果（卡片摘要任务按同一个数据日期一起算，v6-W4a）：
+// 数据日期前进后任务重算，两份结果一起更新，体检不会因为回测摘要刷新而丢失。
+func (s *Store) SaveStrategyStat(ctx context.Context, key, specVersion, dataTo string, backtest, check json.RawMessage, now time.Time) error {
+	if len(backtest) == 0 {
+		backtest = json.RawMessage("null")
+	}
+	if len(check) == 0 {
+		check = json.RawMessage("null")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(key,spec_version) DO UPDATE SET backtest_json=excluded.backtest_json, check_json=excluded.check_json,
+		data_to=excluded.data_to, computed_at=excluded.computed_at`, key, specVersion, dataTo, string(backtest), string(check), ts(now))
+	return err
+}
+
 // StrategyDataDate 是卡片摘要缓存的数据日期：全市场日线与沪深300 指数日线里较新的一天。日期变了，缓存就失效。
 func (s *Store) StrategyDataDate(ctx context.Context) (string, error) {
 	stats, err := s.StockStats(ctx)

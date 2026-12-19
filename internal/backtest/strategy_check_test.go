@@ -46,7 +46,13 @@ func TestCheckGrades(t *testing.T) {
 			has    string
 		}{name, got[0], got[1], want, has})
 	}
-	g := func(a, b string) [2]string { return [2]string{a, b} }
+	// 谨慎和未通过必须带一句话原因（卡片显示），通过时不带。
+	g := func(status, detail, reason string) [2]string {
+		if (status == CheckStatusPass) != (reason == "") {
+			t.Errorf("status %s reason %q (detail %q)", status, reason, detail)
+		}
+		return [2]string{status, detail}
+	}
 	// ① 交易次数
 	add("trades pass", g(gradeTrades(12, 4, false)), CheckStatusPass, "12 轮")
 	add("trades caution", g(gradeTrades(8, 2, false)), CheckStatusCaution, "偏少")
@@ -66,9 +72,10 @@ func TestCheckGrades(t *testing.T) {
 	add("perturb fail drop", g(gradePerturb(tierWin, 24, 24, .05)), CheckStatusFail, "换个相邻参数就不行了")
 	// 组数少于 5：全守住通过、1 组掉档谨慎、2 组以上未通过；3 个百分点照旧。
 	add("perturb small pass", g(gradePerturb(tierWin, 2, 2, .02)), CheckStatusPass, "2 组里 2 组")
-	add("perturb small caution", g(gradePerturb(tierSteady, 3, 4, .01)), CheckStatusCaution, "")
-	add("perturb small fail", g(gradePerturb(tierWin, 2, 4, .01)), CheckStatusFail, "换个相邻参数就不行了")
-	add("perturb small fail drop", g(gradePerturb(tierWin, 2, 2, .04)), CheckStatusFail, "")
+	// 组数少于 5：有掉档但最差一组低不超过 3 个百分点只记谨慎（200 日均线这类只有一个参数的策略），超过才未通过。
+	add("perturb small caution", g(gradePerturb(tierSteady, 3, 4, .01)), CheckStatusCaution, "4 组里 1 组不再跑赢基准")
+	add("perturb small all dropped caution", g(gradePerturb(tierWin, 0, 2, .02)), CheckStatusCaution, "2 组里 2 组不再跑赢基准，最差一组年化低 2.0 个百分点")
+	add("perturb small fail drop", g(gradePerturb(tierWin, 1, 2, .04)), CheckStatusFail, "换个相邻参数就不行了")
 	// 原参数本身跑输：只看最差降幅。
 	add("perturb base loses caution", g(gradePerturb(tierLose, 0, 10, .02)), CheckStatusCaution, "原参数没有跑赢基准，见成本加倍一项")
 	add("perturb base loses fail", g(gradePerturb(tierLose, 10, 10, .031)), CheckStatusFail, "原参数没有跑赢基准")
@@ -112,6 +119,11 @@ func TestCheckGrades(t *testing.T) {
 		if got := fullTier(tc.m); got != tc.want {
 			t.Errorf("tier %+v = %s, want %s", tc.m, got, tc.want)
 		}
+	}
+	// 总评的一句话原因：先取未通过项，再取谨慎项。
+	head := checkHeadline([]CheckItem{{Label: "参数扰动", Status: CheckStatusCaution, Reason: "相邻参数有 2 组不再跑赢基准"}, {Label: "交易次数", Status: CheckStatusFail, Reason: "只有 3 轮买卖，样本太少"}})
+	if head != "交易次数：只有 3 轮买卖，样本太少" || checkHeadline([]CheckItem{{Status: CheckStatusPass}}) != "" {
+		t.Fatalf("headline = %q", head)
 	}
 	if s := overallStatus([]CheckItem{{Status: CheckStatusPass}, {Status: CheckStatusCaution}}); s != CheckStatusCaution {
 		t.Fatalf("overall caution = %s", s)
@@ -234,6 +246,9 @@ func TestCheckCustomEndToEnd(t *testing.T) {
 	}
 	if res.Status != CheckStatusFail || res.Items[0].Status != CheckStatusFail || res.Items[4].Status != CheckStatusFail || !strings.Contains(res.Items[0].Detail, "胜率没有意义") {
 		t.Fatalf("never triggered = %+v", res.Items)
+	}
+	if res.Headline != "交易次数：只有 0 轮买卖，样本太少" || res.Items[4].Reason != "买入条件从未触发" {
+		t.Fatalf("never triggered headline = %q, sanity reason = %q", res.Headline, res.Items[4].Reason)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

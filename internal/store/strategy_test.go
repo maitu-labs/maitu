@@ -238,6 +238,32 @@ func TestStrategyStatCacheKeepsCheckOnlyForSameDataDate(t *testing.T) {
 	}
 }
 
+// v6-W4a：卡片摘要任务把回测摘要和体检一起写入，数据日期前进后两份结果一起换成新日期的，体检不会被置空。
+func TestSaveStrategyStatWritesBacktestAndCheckTogether(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Now()
+	if err := s.SaveStrategyStat(ctx, "cs:1", "v1", "2026-12-18", json.RawMessage(`{"available":true}`), json.RawMessage(`{"status":"caution"}`), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveStrategyStat(ctx, "cs:1", "v1", "2026-12-21", json.RawMessage(`{"available":true,"cagr":0.05}`), json.RawMessage(`{"status":"pass"}`), now); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := s.StrategyStats(ctx, []string{"cs:1"})
+	if err != nil || len(stats["cs:1"]) != 1 {
+		t.Fatalf("stats = %+v %v", stats, err)
+	}
+	if st := stats["cs:1"][0]; st.DataTo != "2026-12-21" || string(st.Check) != `{"status":"pass"}` || string(st.Backtest) != `{"available":true,"cagr":0.05}` {
+		t.Fatalf("数据日期前进后回测与体检一起更新：%+v", st)
+	}
+	// 体检算不出来时（nil）写 null，不影响回测摘要。
+	if err := s.SaveStrategyStat(ctx, "cs:1", "v1", "2026-12-22", json.RawMessage(`{"available":true}`), nil, now); err != nil {
+		t.Fatal(err)
+	}
+	stats, _ = s.StrategyStats(ctx, []string{"cs:1"})
+	if st := stats["cs:1"][0]; string(st.Check) != "null" || string(st.Backtest) != `{"available":true}` {
+		t.Fatalf("体检留空：%+v", st)
+	}
+}
+
 // TestStrategyRegistryMigrationIsRepeatable 是 7.2 节“迁移”：在一份带旧数据（1 条自定义策略、1 个开着跟随的账户、1 条待批提案）
 // 的库上启动两次，结果一致，旧提案仍能批准（spec_json 一个字节都不改）。
 func TestStrategyRegistryMigrationIsRepeatable(t *testing.T) {
