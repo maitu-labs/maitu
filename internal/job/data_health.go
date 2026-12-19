@@ -101,6 +101,7 @@ const (
 	HealthDomainVolumeDrift  = "consistency.volume"
 	HealthDomainZeroVolume   = "consistency.zero-volume"
 	HealthDomainIntradayBars = "consistency.intraday"
+	HealthDomainAmountPair   = "consistency.amount"
 )
 
 // 数据域分组（前端按组展示）。
