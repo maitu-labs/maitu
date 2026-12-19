@@ -182,6 +182,7 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     source: '影响清单由服务端给出。',
     track: '切换后在“信号表现”的仓位、择时两行看新版本的记录。',
     trackPage: 'signals',
+    terms: ['homeActive'],
   },
   'strategy-live': {
     title: '上线记录',

@@ -25,7 +25,7 @@ export const GLOSSARY = {
   baseline: '基线：一个简单到不用动脑的办法（例如只看估值、买入持有）。复杂规则跑不赢它，就不值得用。',
   benchmark: '基准：拿来比较的对照指数，例如沪深300。跑赢基准才说明选得好，而不只是赶上了大盘。',
   sampleSize: '样本量：这个信号一共出现过多少次。次数太少时命中率和收益都不可靠，界面会写“样本不足”。',
-  liveTrack: '上线后跟踪：信号上线之后真实发生的表现，和回测分开统计。回测好看、上线后变差，要以上线后为准。',
+  liveTrack: '上线以来：信号在本机上线之后真实发生的表现，和回测分开统计。满 30 个到期样本才给结论；回测好看、上线后变差，要以上线为准。',
   signal: '信号：系统按固定规则给出的提示（例如“偏贵，降仓”）。每条信号都会记下来，之后统计它准不准。',
   // ---- 今日与大盘 ----
   temperature: '市场温度：把估值、情绪、资金等几项指标合成 0–100 的一个数。越高越“热”（偏贵），越低越“冷”（偏便宜）。',
@@ -34,7 +34,7 @@ export const GLOSSARY = {
   breadth: '市场广度：上涨和下跌的股票各有多少。指数涨但多数股票跌，说明只是少数大票在撑。',
   turnoverValue: '成交额：当天全部成交的金额。放量（比平时多）说明参与的人多，缩量说明观望的人多。',
   limitUp: '涨停 / 跌停：A 股单日涨跌幅有上限（主板 10%，创业板与科创板 20%，北交所 30%），到顶就叫涨停或跌停。',
-  positionAdvice: '仓位建议：按温度等规则算出“股票占总资金多少比例合适”。它只是规则的结论，旁边的战绩条告诉你它过去靠不靠谱。',
+  positionAdvice: '仓位建议：按温度等规则算出“股票占总资金多少比例合适”。它只是规则的结论，旁边的徽章写它的回测和上线表现。',
   unusualMove: '盘中异动：短时间内急涨、急跌、放量或大单的股票。只是提醒你去看，不代表该买该卖。',
   industryHeat: '行业热力：按行业汇总的涨跌幅，红色越深涨得越多、绿色越深跌得越多。',
   // ---- 看盘 ----
@@ -93,6 +93,11 @@ export const GLOSSARY = {
   factorIr: 'IR：Rank IC 的稳定程度，越高说明效果越稳。',
   factorQuintile: '五分位：按因子从差到好分成 5 组（Q5 最好），看各组持有 20 个交易日的平均收益。',
   factorDecay: '衰减：选出后第 1–12 个月的 Rank IC，看效果能持续多久。',
+  // v6-W7：策略库、体检、模拟盘跟踪的术语（方案 5.3）
+  strategyCheck: '体检：5 项防过拟合检查（交易次数、样本外、参数扰动、成本加倍、常识）。有一项未通过就不能开自动模拟。',
+  allocPct: '资金上限：一条策略在这个模拟账户里最多能用总资产的几成。目标市值 = 总资产 × 资金上限 × 目标仓位。',
+  rebalanceScope: '调仓范围：一次按策略调仓能动哪些证券。范围外的持仓不会被卖，范围内也只卖归这条策略名下的数量。',
+  homeActive: '首页在用：首页仓位建议、按首页建议调仓和收盘推送用的那条大盘择时策略（那套温度计参数）。',
 } as const
 
 export type GlossaryKey = keyof typeof GLOSSARY
@@ -106,7 +111,7 @@ export const TERM_LABELS: Partial<Record<GlossaryKey, string>> = {
   totalRet: '累计收益', cagr: '年化收益', maxDD: '最大回撤', sharpe: '夏普比率', sortino: '下跌风险比（Sortino）', calmar: '收益回撤比（Calmar）',
   infoRatio: '超额稳定度（信息比率）', turnover: '累计换手', exposure: '平均仓位', switches: '调仓次数', excess: '超额', hitRate: '命中率',
   winRate: '胜率', profitFactor: '盈亏比', vol: '年化波动', outSample: '样本外', baseline: '基线', benchmark: '基准',
-  sampleSize: '样本量', liveTrack: '上线后跟踪', signal: '信号',
+  sampleSize: '样本量', liveTrack: '上线以来', signal: '信号',
   temperature: '市场温度', erp: '股债利差', valuationPct: '估值分位', breadth: '市场广度', turnoverValue: '成交额', limitUp: '涨停 / 跌停',
   positionAdvice: '仓位建议', unusualMove: '盘中异动', industryHeat: '行业热力',
   volumeRatio: '量比', turnoverRate: '换手率', amplitude: '振幅', outerInner: '外盘 / 内盘', orderRatio: '委比', orderBook: '五档盘口',
@@ -121,6 +126,8 @@ export const TERM_LABELS: Partial<Record<GlossaryKey, string>> = {
   longShortRatio: '多空比', dataStale: '数据过期', secPrefix: 'XD / XR / DR',
   // v5-W9
   rankIc: 'Rank IC', factorIr: 'IR', factorQuintile: '五分位', factorDecay: '衰减',
+  // v6-W7
+  strategyCheck: '体检', allocPct: '资金上限', rebalanceScope: '调仓范围', homeActive: '首页在用',
 }
 
 export function termLabel(k: GlossaryKey): string {
@@ -156,4 +163,6 @@ export const LABEL_TERMS: Record<string, GlossaryKey> = {
   多周期共振: 'resonance', 共振: 'resonance', 基差: 'basis', 多空比: 'longShortRatio',
   // v5-W9
   'Rank IC': 'rankIc',
+  // v6-W7
+  体检: 'strategyCheck', 资金上限: 'allocPct', 调仓范围: 'rebalanceScope', 首页在用: 'homeActive',
 }

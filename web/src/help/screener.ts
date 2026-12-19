@@ -8,7 +8,7 @@ export const SCREENER_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '不用自己从几十个指标里拼条件；先挑战绩靠谱的方案，再在候选里结合看盘判断。候选不等于买入建议。',
     source: '日线、估值与财报每日收盘后同步；方案在每个调仓日重算。回测近 3 年、每月换成前 10 只，上线后每天收盘记录前 10 只并跟踪。',
-    track: '标签上的战绩徽章（悬停看完整战绩）；完整回测与上线后表现在信号战绩页。自己收藏的条件没有战绩。',
+    track: '标签上的战绩徽章（悬停看完整战绩）；完整回测与上线后表现在信号表现页。自己收藏的条件没有战绩。',
     trackPage: 'signals',
     terms: ['screenerPreset', 'peTTM', 'pb', 'roe', 'dividendYield', 'pct5y', 'excess', 'liveTrack'],
   },

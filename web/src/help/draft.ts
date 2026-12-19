@@ -86,6 +86,7 @@ export const DRAFT_HELP: Record<string, HelpEntry> = {
     source: '服务端用同一份本地日线确定性计算，约 26 次回测，不用模型。',
     track: '保存后每个数据日随策略库卡片一起重算；上线以来的表现在信号表现。',
     trackPage: 'signals',
+    terms: ['strategyCheck', 'outSample'],
   },
   'draft-versions': {
     title: '版本对比',

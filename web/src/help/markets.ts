@@ -157,7 +157,7 @@ export const MARKETS_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '看市场长期给 Up 的定价是否偏高或偏低；点一行切换下方的事件列表。',
     source: 'Polymarket 公共接口，后台每 10 分钟同步一次。',
-    track: '这里是历史结算统计，不是信号；影子策略的信号战绩在“信号评估与回放”。',
+    track: '这里是历史结算统计，不是信号；影子策略的信号表现见“信号评估与回放”。',
   },
   'predict-events': {
     title: '进行中 / 即将开始',
@@ -165,7 +165,7 @@ export const MARKETS_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: 'Up 价格就是市场认为上涨的概率；点一行（或 Tab 到行上按回车）进入详情看盘口与价格走势。',
     source: 'Polymarket 公共接口，同步后存在本地。',
-    track: '不涉及信号；影子策略的信号战绩在“信号评估与回放”。',
+    track: '不涉及信号；影子策略的信号表现见“信号评估与回放”。',
   },
   'predict-recent': {
     title: '最近结算',
@@ -181,7 +181,7 @@ export const MARKETS_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '这些是研究工具，和买卖 A 股关系不大，平时收起来；想看哪块点开哪块，点开才加载。',
     source: '本地盘口快照、影子策略信号与模拟盘记录。',
-    track: '影子策略的信号战绩在“信号评估与回放”里。',
+    track: '影子策略的信号表现见“信号评估与回放”里。',
   },
   'predict-lab': {
     title: '策略实验',
@@ -189,7 +189,7 @@ export const MARKETS_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '默认全部收起，标题旁的数字（待批、套利、账户数）告诉你哪块有新情况。',
     source: '本地盘口快照、影子策略信号与模拟盘记录。',
-    track: '影子策略的信号战绩在“信号评估与回放”里；模拟盘只用模拟资金。',
+    track: '影子策略的信号表现见“信号评估与回放”里；模拟盘只用模拟资金。',
   },
   'predict-book-closed': {
     title: '市场已关闭',
