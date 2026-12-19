@@ -54,28 +54,11 @@ export const SIGNALS_PAGES: Record<string, PageHelpEntry> = {
     ],
     blocks: ['signal-overview', 'signal-live-since', 'signal-push', 'timing-signals'],
   },
-  library: {
-    title: '策略库（建设中）',
-    summary: '以后内置的、你建的、AI 生成的策略都在这一张列表里；现在先放原来的回测入口。',
-    steps: ['点一个工作台进入原来的回测页。', '想看各类信号的回测与上线表现，去“信号表现”。'],
-    blocks: ['strategy-shell', 'backtest-entry'],
-  },
-  'strategy-edit': {
-    title: '策略编辑（建设中）',
-    summary: '以后打开一条策略就到这里编辑参数、回测和体检；现在先跳到对应的回测工作台。',
-    steps: ['点页面上的链接进入对应的回测工作台。', '回测细节和保存仍在原来的工作台里完成。'],
-    blocks: ['strategy-shell'],
-  },
+  // v6-W6：策略库、策略编辑、高级工具三页的“这页怎么用”移到 help/strategy.ts（正式内容），这里只留一句话建策略（W4b）。
   'strategy-new': {
     title: '一句话建策略（建设中）',
     summary: '用一句话描述策略，生成规则草稿；现在先用原来的策略草稿。',
     steps: ['在输入框里用一句话描述买卖条件，生成规则草稿。', '草稿要到自定义回测里跑一遍再决定用不用。'],
-    blocks: ['strategy-shell'],
-  },
-  'strategy-tools': {
-    title: '高级工具（建设中）',
-    summary: '参数网格和母组合以后收在这里；现在先链接到原来的工作台。',
-    steps: ['参数网格：批量试多组温度计参数，按样本外成绩排序。', '母组合：把几个策略按权重拼成一个组合一起回测。'],
     blocks: ['strategy-shell'],
   },
 }
