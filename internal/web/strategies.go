@@ -511,11 +511,33 @@ func parseMultiFactorSpec(raw json.RawMessage) (backtest.MultiFactorSpec, error)
 }
 
 // parseThermoSpec 以 base 为底合并 spec（只提交改动的字段即可）并校验。
+//
+// engine.Params 里有两个 omitempty 字段的空值是有含义的：position.rule 为空 = 分层持仓，valuationMode 为空 = ERP。
+// 完整序列化出来的参数（比如复制、或把 GET 到的 spec 改完再提交）缺这两个键表示“空”，不能从合并底继承（与 #121 同一类问题）。
+// 判断“完整”：position 对象里带 baseCheap 就视为完整的仓位参数，缺 rule 即分层；顶层带 valuationWindow 就视为完整参数，
+// 缺 valuationMode 即 ERP。只提交个别字段（如 {"cheapBelow":25}）时这两个字段沿用合并底。
 func parseThermoSpec(raw json.RawMessage, base engine.Params) (engine.Params, error) {
 	p := base
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return p, specErr("温度计参数格式无效")
+		}
+		var probe struct {
+			ValuationMode   *string `json:"valuationMode"`
+			ValuationWindow *int    `json:"valuationWindow"`
+			Position        *struct {
+				BaseCheap *float64 `json:"baseCheap"`
+				Rule      *string  `json:"rule"`
+			} `json:"position"`
+		}
+		if err := json.Unmarshal(raw, &probe); err != nil {
+			return p, specErr("温度计参数格式无效")
+		}
+		if probe.ValuationWindow != nil && probe.ValuationMode == nil {
+			p.ValuationMode = ""
+		}
+		if probe.Position != nil && probe.Position.BaseCheap != nil && probe.Position.Rule == nil {
+			p.Position.Rule = engine.PositionRuleLayered
 		}
 	}
 	if err := p.Validate(); err != nil {
@@ -826,7 +848,20 @@ func (s *Server) copyStrategy(w http.ResponseWriter, r *http.Request) {
 		// 保留生成时的原话与模型，便于追溯；来历类型记为 copy。
 		origin.Text, origin.Model, origin.GeneratedAt, origin.DataTo = it.env.Origin.Text, it.env.Origin.Model, it.env.Origin.GeneratedAt, it.env.Origin.DataTo
 	}
-	newKey, err := s.createStrategyOf(r.Context(), it.env.Kind, name, it.env.Description, it.specJSON(), origin, source)
+	var newKey string
+	if it.env.Kind == registry.KindThermo {
+		// 温度计副本直接用源策略的参数，不经任何合并：副本与原策略逐字段相同，回测也相同。
+		p := *it.params
+		if err := p.Validate(); err != nil {
+			s.writeStrategyWriteErr(w, specErr("%s", err.Error()))
+			return
+		}
+		var sid string
+		sid, err = s.store.CreateThermoStrategy(r.Context(), name, p, originJSON(origin), s.now())
+		newKey = registry.KeyPrefixThermo + sid
+	} else {
+		newKey, err = s.createStrategyOf(r.Context(), it.env.Kind, name, it.env.Description, it.specJSON(), origin, source)
+	}
 	if err != nil {
 		s.writeStrategyWriteErr(w, err)
 		return
