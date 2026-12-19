@@ -158,8 +158,8 @@ func upsertStockExtTx(ctx context.Context, tx *sql.Tx, flat []extRow, fillOnly b
 	}
 	high, low := stockExtBounds()
 	// LEFT JOIN 的 stock_bar（约 1,800 万行）先按本批的代码与日期范围过滤再联：DuckDB 把 LEFT JOIN 的右表建成哈希表，
-	// 临时表一侧又没有可推到大表上的条件，直接联会把整张 stock_bar 建成哈希表。实测（2026-12-19，主实例数据副本，
-	// memory_limit 819MB、1 线程）：一只 ETF 补几天日线或全市场一天 7,382 行，这一条语句都要 7–8 秒、内存峰值 1.5–1.9GB，
+	// 临时表一侧又没有可推到大表上的条件，直接联会把整张 stock_bar 建成哈希表。实测（2026-12-19，主实例数据副本，DuckDB 1.4.5，
+	// memory_limit 819–900MB）：一只 ETF 补 14 天或全市场一天 7,382 行，这一条语句都要 7–8 秒、内存峰值 1.5–1.9GB，
 	// 2GB 容器被系统杀掉；加过滤后 0.5 秒、100MB 以内。fillOnly 是内连接（DuckDB 会把小的临时表当哈希表），实测不受影响。
 	lo, hi := extRowsDateRange(flat)
 	from := `ext_stage e LEFT JOIN (SELECT code, d, close FROM stock_bar WHERE d BETWEEN ? AND ? AND code IN (SELECT code FROM ext_stage)) b

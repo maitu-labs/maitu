@@ -14,28 +14,50 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// multiFactorSlots 让全进程同一时刻只跑一次多因子回测（网页回测、策略对比、卡片摘要、选股回测、AI 工具都经过这里）。
-// 每次回测要逐期从 DuckDB 读全市场截面，并发时内存叠加、还互相抢 CPU。实测（2026-12-19，主实例数据副本，
-// 2GB / 1 CPU 容器）：编辑页同时发“回测 + 对比”两次多因子，要么 DuckDB 报 Out of Memory（memory_limit 用满），
-// 要么两次都拖过 170 秒超时；排队后先到的一次约 85 秒完成，后到的接着跑。
-var multiFactorSlots = make(chan struct{}, 1)
+// multiFactorQueueBelow：容器内存限制低于它时，多因子回测全进程同一时刻只跑一次（网页回测、策略对比、卡片摘要、
+// 选股回测、AI 工具都经过 RunMultiFactorBacktest）。每次回测要逐期从 DuckDB 读全市场截面，并发时内存叠加、还互相抢 CPU。
+// 实测（2026-12-19，主实例数据副本，2GB / 1 CPU 容器）：编辑页同时发“回测 + 对比”两次多因子，要么 DuckDB 报
+// Out of Memory（memory_limit 用满），要么两次都拖过 170 秒超时；排队后先到的一次约 82 秒完成，后到的接着跑。
+// 不限内存或更大的容器（主实例 4GB）不排队、行为不变：那里预设回测、选股回测等后台任务单次可达 10 分钟，
+// 排队会让网页上的回测等到超时。
+const multiFactorQueueBelow = 3 << 30
 
-// acquireMultiFactorSlot 排队等待多因子回测的执行权；请求取消或超时时立即放弃排队。
-func acquireMultiFactorSlot(ctx context.Context) (func(), error) {
+// multiFactorSlots 为 nil 时不排队。
+var multiFactorSlots = newMultiFactorSlots(store.ContainerMemoryLimit())
+
+func newMultiFactorSlots(containerLimit int64) chan struct{} {
+	if containerLimit > 0 && containerLimit < multiFactorQueueBelow {
+		return make(chan struct{}, 1)
+	}
+	return nil
+}
+
+// ErrMultiFactorBusy：排队等到请求超时仍没轮到（前面还有一次多因子回测在跑），不是本次回测本身太慢。
+var ErrMultiFactorBusy = errors.New("前面还有一次多因子回测在跑（小内存部署同一时刻只跑一次），排队超时，请稍后再试")
+
+// acquireMultiFactorSlot 排队等待多因子回测的执行权；slots 为 nil 时直接放行。请求取消时立即放弃排队；
+// 等到超时返回 ErrMultiFactorBusy。
+func acquireMultiFactorSlot(ctx context.Context, slots chan struct{}) (func(), error) {
+	if slots == nil {
+		return func() {}, nil
+	}
 	select {
-	case multiFactorSlots <- struct{}{}:
-		return func() { <-multiFactorSlots }, nil
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
 	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, ErrMultiFactorBusy
+		}
 		return nil, ctx.Err()
 	}
 }
 
-// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。同一时刻只跑一次，其余排队（见 multiFactorSlots）。
+// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。小内存容器里同一时刻只跑一次（见 multiFactorQueueBelow）。
 func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.MultiFactorSpec) (backtest.MultiFactorResult, error) {
 	if err := spec.Validate(); err != nil {
 		return backtest.MultiFactorResult{}, err
 	}
-	release, err := acquireMultiFactorSlot(ctx)
+	release, err := acquireMultiFactorSlot(ctx, multiFactorSlots)
 	if err != nil {
 		return backtest.MultiFactorResult{}, err
 	}

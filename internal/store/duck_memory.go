@@ -53,14 +53,22 @@ func duckMemoryLimit(pct int) string {
 	if v := strings.TrimSpace(os.Getenv("MT_DUCKDB_MEMORY_LIMIT")); v != "" {
 		return v
 	}
+	if limit := ContainerMemoryLimit(); limit > 0 {
+		return memoryLimitFor(limit, pct)
+	}
+	return ""
+}
+
+// ContainerMemoryLimit 返回容器（cgroup v2 / v1）的内存限制字节数；不限或读不到时返回 0。
+func ContainerMemoryLimit() int64 {
 	for _, path := range cgroupLimitFiles {
 		if raw, err := readCgroupFile(path); err == nil {
 			if limit := parseCgroupMemoryLimit(string(raw)); limit > 0 {
-				return memoryLimitFor(limit, pct)
+				return limit
 			}
 		}
 	}
-	return ""
+	return 0
 }
 
 // parseCgroupMemoryLimit 解析 cgroup 内存限制（字节）；"max" 或大得离谱（v1 不限时约 2^63）返回 0。

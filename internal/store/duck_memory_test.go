@@ -104,3 +104,18 @@ func TestDuckDSNOptionsFollowContainerLimits(t *testing.T) {
 		t.Fatalf("invalid MT_DUCKDB_THREADS should fall back to default, got %d", got)
 	}
 }
+
+func TestContainerMemoryLimit(t *testing.T) {
+	fakeCgroup(t, map[string]string{cgroupLimitFiles[0]: "2147483648\n"})
+	if got := ContainerMemoryLimit(); got != 2<<30 {
+		t.Fatalf("cgroup v2: %d", got)
+	}
+	fakeCgroup(t, map[string]string{cgroupLimitFiles[0]: "max\n"})
+	if got := ContainerMemoryLimit(); got != 0 {
+		t.Fatalf("unlimited: %d", got)
+	}
+	fakeCgroup(t, map[string]string{})
+	if got := ContainerMemoryLimit(); got != 0 {
+		t.Fatalf("no cgroup files: %d", got)
+	}
+}

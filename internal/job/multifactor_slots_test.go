@@ -9,9 +9,27 @@ import (
 	"market-thermometer/internal/backtest"
 )
 
-// 多因子回测全进程同一时刻只跑一次：第二个请求排队；排队中的请求取消或超时立即放弃，不占位；前一个结束后排队的接着跑。
+// 只有小内存容器（< 3GB）排队；不限内存或更大的容器（主实例 4GB）不排队，行为不变。
+func TestNewMultiFactorSlotsFollowsContainerLimit(t *testing.T) {
+	if s := newMultiFactorSlots(2 << 30); s == nil || cap(s) != 1 {
+		t.Fatalf("2GB container should queue with 1 slot, got %v", s)
+	}
+	for _, limit := range []int64{0, 3 << 30, 4 << 30} {
+		if s := newMultiFactorSlots(limit); s != nil {
+			t.Fatalf("limit %d should not queue", limit)
+		}
+	}
+	release, err := acquireMultiFactorSlot(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
+// 排队：第二个请求等前一个结束；排队中取消（切走页面）立即放弃；排队等到超时返回 ErrMultiFactorBusy（不是“回测太慢”）。
 func TestMultiFactorSlotsQueueAndCancel(t *testing.T) {
-	release, err := acquireMultiFactorSlot(context.Background())
+	slots := newMultiFactorSlots(2 << 30)
+	release, err := acquireMultiFactorSlot(context.Background(), slots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,23 +40,20 @@ func TestMultiFactorSlotsQueueAndCancel(t *testing.T) {
 		}
 	}()
 
-	// 排队中超时：返回超时错误，不占位
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, err := acquireMultiFactorSlot(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("queued request should give up on deadline, got %v", err)
+	if _, err := acquireMultiFactorSlot(ctx, slots); !errors.Is(err, ErrMultiFactorBusy) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queue timeout should report busy, got %v", err)
 	}
-	// 排队中取消（用户切走页面）
 	canceled, cancelNow := context.WithCancel(context.Background())
 	cancelNow()
-	if _, err := acquireMultiFactorSlot(canceled); !errors.Is(err, context.Canceled) {
+	if _, err := acquireMultiFactorSlot(canceled, slots); !errors.Is(err, context.Canceled) {
 		t.Fatalf("queued request should give up on cancel, got %v", err)
 	}
 
-	// 前一个结束后，排队的请求拿到执行权
 	got := make(chan error, 1)
 	go func() {
-		next, err := acquireMultiFactorSlot(context.Background())
+		next, err := acquireMultiFactorSlot(context.Background(), slots)
 		if err == nil {
 			next()
 		}
@@ -61,18 +76,20 @@ func TestMultiFactorSlotsQueueAndCancel(t *testing.T) {
 	}
 }
 
-// 校验失败的参数不排队（不占执行权，也不等别人）。
+// 校验失败的参数不排队：即使执行权被占着，也立即返回校验错误。
 func TestRunMultiFactorBacktestValidatesBeforeQueueing(t *testing.T) {
-	release, err := acquireMultiFactorSlot(context.Background())
+	prev := multiFactorSlots
+	multiFactorSlots = newMultiFactorSlots(2 << 30)
+	t.Cleanup(func() { multiFactorSlots = prev })
+	release, err := acquireMultiFactorSlot(context.Background(), multiFactorSlots)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	r := &Runner{}
-	_, err = r.RunMultiFactorBacktest(ctx, backtest.MultiFactorSpec{From: "2021-13-45"})
-	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+	_, err = (&Runner{}).RunMultiFactorBacktest(ctx, backtest.MultiFactorSpec{From: "2021-13-45"})
+	if err == nil || errors.Is(err, ErrMultiFactorBusy) {
 		t.Fatalf("invalid spec should fail validation immediately, got %v", err)
 	}
 }
