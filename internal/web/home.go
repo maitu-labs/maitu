@@ -288,18 +288,15 @@ type prevAmountCache struct {
 	val prevAmount
 }
 
-// lastTradingDayOnOrBefore 往前找最近一个交易日（最多 15 天；周末直接跳过，交易日历读失败时按工作日）。
+// lastTradingDayOnOrBefore 往前找最近一个交易日（只读：交易日历已知行优先，缺失日按工作日与内置休市日推断，不写库——
+// 首页对比也会被 AI 只读工具调用）。
 func (s *Server) lastTradingDayOnOrBefore(ctx context.Context, day time.Time) (time.Time, bool) {
-	for i := 0; i < 15; i++ {
-		d := day.AddDate(0, 0, -i)
-		if wd := d.Weekday(); wd == time.Saturday || wd == time.Sunday {
-			continue
-		}
-		if open, err := s.store.IsTradingDay(ctx, d.Format(time.DateOnly)); err != nil || open {
-			return d, true
-		}
+	d, err := s.store.PrevTradingDay(ctx, day.AddDate(0, 0, 1).Format(time.DateOnly))
+	if err != nil {
+		return time.Time{}, false
 	}
-	return time.Time{}, false
+	t, err := time.ParseInLocation(time.DateOnly, d, ds.Shanghai)
+	return t, err == nil
 }
 
 // prevDayAmount：扫描日（YYYY-MM-DD）的数据所属交易日之前最近一个交易日的沪深 A 股全天成交额（本地 stock_daily_ext）。
