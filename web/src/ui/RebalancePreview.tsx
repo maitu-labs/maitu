@@ -72,24 +72,22 @@ export function RebalancePreview({ orders, info, names, prices, checks, note, da
       </div>
       {info.buyOnly && <div className="notice" role="note">未保存的策略只会买入、不会卖出，保存后才能按策略管理仓位。</div>}
       {orders.length > 0 ? (
-        <div className="table-scroll"><table className="table static">
-          <thead><tr><th>证券</th><th>方向</th><th className="num">数量（股 / 份）</th><th className="num">估算金额（元）</th><th>风控预检</th></tr></thead>
-          <tbody>
-            {orders.map((o, i) => {
-              const price = prices?.[o.code]
-              const reason = checks?.[i] ?? ''
-              return (
-                <tr key={`${o.code}-${o.side}-${i}`}>
-                  <td><SecName code={o.code} name={names?.[o.code]} href={`#/watch/${o.code}`} /></td>
-                  <td><span className={`tag ${o.side === 'buy' ? 'tag-up' : 'tag-down'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span></td>
-                  <td className="num mono">{qtyText(o.qty)}</td>
-                  <td className="num mono">{price ? `约 ${money(o.qty * price, 0)}` : <span className="muted">缺最新价</span>}</td>
-                  <td>{checks ? (reason ? <span className="text-[var(--bad)]">不通过：{reason}</span> : <span className="text-[var(--ok)]">通过</span>) : <span className="muted">提交时检查</span>}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table></div>
+        // 委托清单用可换行的行而不是宽表：同一组件既放在回测结果区（宽），也放在策略参数栏（窄）。
+        <ul className="grid gap-1" aria-label="模拟委托清单" data-rebalance-orders>
+          {orders.map((o, i) => {
+            const price = prices?.[o.code]
+            const reason = checks?.[i] ?? ''
+            return (
+              <li key={`${o.code}-${o.side}-${i}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg border border-[var(--line)] px-2.5 py-1.5">
+                <span className={`tag ${o.side === 'buy' ? 'tag-up' : 'tag-down'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span>
+                <SecName className="text-[var(--ink)]" code={o.code} name={names?.[o.code]} href={`#/watch/${o.code}`} />
+                <span className="mono">{qtyText(o.qty)} 股</span>
+                <span className="mono">{price ? `约 ${money(o.qty * price, 0)} 元` : <span className="muted">缺最新价，金额以成交为准</span>}</span>
+                <span>{checks ? (reason ? <span className="text-[var(--bad)]">风控预检不通过：{reason}</span> : <span className="text-[var(--ok)]">风控预检通过</span>) : <span className="muted">提交时做风控检查</span>}</span>
+              </li>
+            )
+          })}
+        </ul>
       ) : <span>当前持仓无需调整（差额不足一手或资金不够一手）。</span>}
       {untouched.length > 0 && (
         <details data-rebalance-protected>
