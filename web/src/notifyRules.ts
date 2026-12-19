@@ -19,7 +19,7 @@ export const CATEGORY_HINT: Record<NotifyRowKey, string> = {
   announcement: '全市场公告；与我相关的另算',
   industry: '行业政策、板块与产业链',
   overseas: '美股、港股、海外央行',
-  crypto: '研究区模块，默认不弹',
+  crypto: '币圈快讯与交易所公告',
   market: '其余盘面与市场快讯',
 }
 

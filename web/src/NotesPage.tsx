@@ -3,8 +3,9 @@ import { ExternalLink, Plus, Search, Trash2 } from 'lucide-react'
 import { api, type ResearchNote } from './api'
 import { bjDateTime } from './fmt'
 import { useConfirm, useToast } from './ui/Feedback'
-import { EmptyState } from './ui/StateViews'
-import { targetCategory, targetLink, type NoteCategory } from './notesTargets'
+import { EmptyState, ErrorState } from './ui/StateViews'
+import { PageHeader } from './ui/PageHeader'
+import { NOTE_TEMPLATE, targetCategory, targetLink, type NoteCategory } from './notesTargets'
 
 type Category = NoteCategory
 
@@ -15,11 +16,12 @@ export default function NotesPage() {
   const [tag, setTag] = useState('')
   const [editing, setEditing] = useState<{ id: number; target: string; title: string; content: string; tags: string } | null>(null)
   const [error, setError] = useState('')
+  const [loaded, setLoaded] = useState(false)
   const confirm = useConfirm()
   const toast = useToast()
 
   const load = useCallback(() => {
-    api.notes('', 300).then(setNotes, (e: Error) => setError(e.message))
+    api.notes('', 300).then((list) => { setNotes(list); setLoaded(true) }, (e: Error) => setError(e.message))
   }, [])
 
   useEffect(() => {
@@ -87,32 +89,18 @@ export default function NotesPage() {
     }, (e: Error) => setError(e.message))
   }
 
+  const newNote = () => setEditing({ id: 0, target: 'general', title: '', content: '', tags: '' })
+  const fromTemplate = () => setEditing({ id: 0, ...NOTE_TEMPLATE })
+  // v5 W9：还没有笔记时只给空状态（一行标题 + 写第一条 + 用模板写），不摆一排用不上的检索和分类。
+  const empty = loaded && notes.length === 0
+
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>研究笔记</h1>
-          <p className="sub">
-            汇总全站绑定到个股、场内基金、组合、Polymarket 事件及通用复盘的投研记录，支持全文检索、标签过滤与一键回跳标的。
-            <span className="mono muted"> · 共 {notes.length} 条</span>
-          </p>
-        </div>
-        <div className="actions">
-          <button
-            className="btn btn-primary"
-            onClick={() => setEditing({ id: 0, target: 'general', title: '', content: '', tags: '' })}
-          >
-            <Plus className="h-4 w-4" />
-            新建笔记
-          </button>
-        </div>
-      </div>
+      <PageHeader title="研究笔记" page="notes"
+        badge={notes.length > 0 ? <span className="tag tag-muted mono">共 {notes.length} 条</span> : undefined}
+        actions={<button type="button" className="btn btn-primary" onClick={newNote}><Plus className="h-4 w-4" />新建笔记</button>} />
 
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorState title="研究笔记读取或保存失败" error={error} onRetry={() => { setError(''); load() }} />}
 
       {editing && (
         <section className="panel flex flex-col gap-3 p-4">
@@ -155,7 +143,7 @@ export default function NotesPage() {
       )}
 
       {/* 检索与过滤条 */}
-      <section className="panel flex flex-col gap-3 p-4">
+      {!empty && <section className="panel flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-[220px] flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
@@ -199,14 +187,14 @@ export default function NotesPage() {
             ))}
           </div>
         )}
-      </section>
+      </section>}
 
       {/* 笔记列表 */}
-      <section className="panel overflow-hidden">
+      {(loaded || notes.length > 0) && <section className="panel overflow-hidden">
         {filtered.length === 0 ? (
           notes.length === 0
-            ? <EmptyState title="还没有研究笔记" hint="记下买入理由、要盯的指标和卖出条件，复盘时对照着看；也可以在看盘页、Polymarket 详情页边看边记。" action={{ label: '写第一条笔记', onClick: () => setEditing({ id: 0, target: 'general', title: '', content: '', tags: '' }) }} />
-            : <EmptyState title="没有符合条件的笔记" hint="换个关键词或标签，或看全部分类。" action={{ label: '清除筛选', onClick: () => { setQ(''); setCat('all'); setTag('') } }} />
+            ? <EmptyState title="还没有研究笔记" hint="记下买入理由和卖出条件，复盘时对照着看。" action={{ label: '写第一条笔记', onClick: newNote }} secondary={{ label: '用模板写', onClick: fromTemplate }} />
+            : <EmptyState title="没有符合条件的笔记" action={{ label: '清除筛选', onClick: () => { setQ(''); setCat('all'); setTag('') } }} />
         ) : (
           <div className="divide-y divide-[var(--line)]">
             {filtered.map((n) => {
@@ -261,7 +249,7 @@ export default function NotesPage() {
             })}
           </div>
         )}
-      </section>
+      </section>}
     </div>
   )
 }

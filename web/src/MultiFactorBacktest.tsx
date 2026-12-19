@@ -12,11 +12,13 @@ import { useFullMarketBackfill } from './useFullMarketBackfill'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
 import { useConfirm, useToast } from './ui/Feedback'
-import { MF_FACTORS, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight } from './multiFactor'
+import { MF_FACTORS, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight, visibleFactorKeys } from './multiFactor'
 import { describeScreen, screenUsesCurrentState, withoutScreenKeys } from './multiFactorScreen'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { multiFactorReport } from './researchReports'
 import { ErrorState } from './ui/StateViews'
+import { BacktestWorkbench } from './BacktestWorkbench'
+import { DateField } from './ui/TimeDateField'
 
 // P9-C4 多股多因子截面回测工作台：本地全市场复权日线 + 估值 / 财报 / 分红 + 通达信主行业，
 // 决策日 T 选股、T+1 收盘调仓，严格无未来函数；方案可保存并在模拟盘生成当期调仓提案。
@@ -65,6 +67,11 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
 
   const patch = (p: Partial<MultiFactorSpec>) => setSpec((s) => ({ ...s, ...p }))
   const setWeight = (key: string, value: number) => setSpec((s) => ({ ...s, weights: { ...s.weights, [key]: Math.min(100, Math.max(0, value || 0)) } }))
+  // v5 W8：只列非 0 的因子；改过或刚加的因子即使是 0 也留着（正在填），点 × 才移走（权重归 0）。
+  const [extraFactors, setExtraFactors] = useState<string[]>([])
+  const touchFactor = (key: string) => setExtraFactors((cur) => (cur.includes(key) ? cur : [...cur, key]))
+  const shownFactors = visibleFactorKeys(spec.weights, extraFactors)
+  const hiddenFactors = MF_FACTORS.filter(([key]) => !shownFactors.includes(key))
 
   const run = async () => {
     const weights = cleanWeights(spec.weights)
@@ -136,13 +143,16 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
   }, [result, chart])
 
   const weightSum = totalWeight(cleanWeights(spec.weights))
+  const runLabel = busy ? '回测中…' : '运行回测'
   return (
-    <div className="space-y-4">
+    <BacktestWorkbench workbench="multifactor" paramsTitle="多因子方案参数"
+      paramsActions={<button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy} title={busy ? (spec.screen ? '每期另建选股截面，较慢' : '逐期截面计算，约 0.3 秒 / 期') : undefined} onClick={() => void run()}><Play size={13} />{runLabel}</button>}
+      params={<>
       {prefill && carried.length > 0 && (
         <p className="m-0 text-xs text-[var(--ink-2)]" role="note">来自选股：已带入{carried.join('、')}</p>
       )}
       {screenChips.length > 0 && (
-        <section className="panel space-y-1.5 p-3 text-xs" aria-label="选股条件">
+        <section className="space-y-1.5 text-xs" aria-label="选股条件">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong className="text-[var(--ink)]">选股条件（{screenChips.length} 项，逐期应用）</strong>
             <button type="button" className="btn" onClick={() => setScreen(undefined)}>清除全部条件</button>
@@ -158,55 +168,70 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
           </ul>
         </section>
       )}
-      <section className="panel space-y-3 p-3 text-xs" aria-label="多因子方案参数">
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="field"><span>起始日</span><input type="date" value={spec.from} onChange={(e) => patch({ from: e.target.value })} /></label>
-          <label className="field"><span>结束日（可选）</span><input type="date" value={spec.to} onChange={(e) => patch({ to: e.target.value })} /></label>
-          <label className="field"><span>调仓频率</span>
+      <section className="grid gap-2 text-xs" aria-label="多因子方案参数">
+        <div className="bt-form-2">
+          <label>起始日<DateField allowEmpty value={spec.from} onCommit={(from) => patch({ from })} /></label>
+          <label>结束日<DateField allowEmpty placeholder="留空到最新" value={spec.to} onCommit={(to) => patch({ to })} /></label>
+          <label>调仓频率
             <select value={spec.rebalance} onChange={(e) => patch({ rebalance: e.target.value as MultiFactorSpec['rebalance'] })}>
               <option value="monthly">每月</option><option value="biweekly">每两周</option><option value="weekly">每周</option>
             </select>
           </label>
-          <label className="field"><span>持股数量</span><input type="number" min={3} max={50} value={spec.topN} onChange={(e) => patch({ topN: Math.trunc(e.target.valueAsNumber || 10) })} /></label>
-          <label className="field"><span>加权方式</span>
+          <label>持股数量<span className="bt-unit"><input type="number" min={3} max={50} value={spec.topN} onChange={(e) => patch({ topN: Math.trunc(e.target.valueAsNumber || 10) })} /><span>只</span></span></label>
+          <label>加权方式
             <select value={spec.weighting} onChange={(e) => patch({ weighting: e.target.value === 'inv_vol' ? 'inv_vol' : 'equal' })}>
               <option value="equal">等权</option><option value="inv_vol">逆波动率</option>
             </select>
           </label>
-          <label className="field"><span>日均成交额 ≥（万元）</span><input type="number" min={0} step={500} value={spec.minAvgAmount} onChange={(e) => patch({ minAvgAmount: Math.max(0, e.target.valueAsNumber || 0) })} /></label>
-          <label className="field"><span>单行业最多（只，0 不限）</span><input type="number" min={0} max={50} value={spec.maxPerIndustry} onChange={(e) => patch({ maxPerIndustry: Math.max(0, Math.trunc(e.target.valueAsNumber || 0)) })} /></label>
-          <label className="field"><span>佣金+滑点（bp，单边）</span><input type="number" min={0} max={200} value={spec.costBps} onChange={(e) => patch({ costBps: Math.max(0, e.target.valueAsNumber || 0) })} /></label>
-          <label className="field"><span>印花税（bp，卖出）</span><input type="number" min={0} max={100} value={spec.stampDutyBps} onChange={(e) => patch({ stampDutyBps: Math.max(0, e.target.valueAsNumber || 0) })} /></label>
-          <label className="field-check"><input type="checkbox" checked={spec.excludeST} onChange={(e) => patch({ excludeST: e.target.checked })} />剔除 ST / 退市整理</label>
+          <label title="近 20 日日均成交额下限">日均成交额 ≥<span className="bt-unit"><input type="number" min={0} step={500} value={spec.minAvgAmount} onChange={(e) => patch({ minAvgAmount: Math.max(0, e.target.valueAsNumber || 0) })} /><span>万元</span></span></label>
+          <label title="0 表示不限">单行业最多<span className="bt-unit"><input type="number" min={0} max={50} value={spec.maxPerIndustry} onChange={(e) => patch({ maxPerIndustry: Math.max(0, Math.trunc(e.target.valueAsNumber || 0)) })} /><span>只</span></span></label>
+          <label title="佣金 + 滑点，单边">交易成本<span className="bt-unit"><input type="number" min={0} max={200} value={spec.costBps} onChange={(e) => patch({ costBps: Math.max(0, e.target.valueAsNumber || 0) })} /><span>bp</span></span></label>
+          <label title="只在卖出时收">印花税<span className="bt-unit"><input type="number" min={0} max={100} value={spec.stampDutyBps} onChange={(e) => patch({ stampDutyBps: Math.max(0, e.target.valueAsNumber || 0) })} /><span>bp</span></span></label>
+          <label className="field-check self-end"><input type="checkbox" checked={spec.excludeST} onChange={(e) => patch({ excludeST: e.target.checked })} />剔除 ST / 退市整理</label>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="font-semibold text-[var(--ink-2)]">因子权重（合计 {weightSum}）：</span>
-          {MF_FACTORS.map(([key, label]) => (
-            <label key={key} className="inline-flex items-center gap-1.5">
+      </section>
+      <section className="grid gap-2 text-xs" aria-label="因子权重">
+        <span className="bt-form-title">因子权重（合计 {weightSum}）</span>
+        {shownFactors.map((key) => {
+          const label = MF_FACTORS.find(([k]) => k === key)?.[1] ?? key
+          return (
+            <div key={key} className="bt-factor-row">
               <span>{label}</span>
-              <input aria-label={`${label}权重`} type="number" min={0} max={100} step={5} className="input h-7 w-16 mono" value={spec.weights[key] ?? 0} onChange={(e) => setWeight(key, e.target.valueAsNumber)} />
-            </label>
-          ))}
-        </div>
+              <input aria-label={`${label}权重`} type="number" min={0} max={100} step={5} className="input h-7 mono" value={spec.weights[key] ?? 0}
+                onChange={(e) => { touchFactor(key); setWeight(key, e.target.valueAsNumber) }} />
+              <button type="button" className="btn btn-ghost h-7 px-1.5" aria-label={`去掉因子：${label}`} title="去掉这个因子（权重归 0）"
+                onClick={() => { setWeight(key, 0); setExtraFactors((cur) => cur.filter((k) => k !== key)) }}><X size={12} /></button>
+            </div>
+          )
+        })}
+        {hiddenFactors.length > 0 && (
+          <select aria-label="加因子" value="" onChange={(e) => { if (e.target.value) touchFactor(e.target.value) }}>
+            <option value="">+ 加因子</option>
+            {hiddenFactors.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        )}
+      </section>
+      <section className="grid gap-2 text-xs" aria-label="保存方案">
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run()}><Play size={14} />{busy ? (spec.screen ? '回测中…（每期另建选股截面，较慢）' : '回测中…（逐期截面计算，约 0.3 秒 / 期）') : '运行回测'}</button>
-          <input className="input h-8 w-44" placeholder="方案名称" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
+          <input className="input h-8 min-w-0 flex-1" placeholder="方案名称" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
           <button type="button" className="btn" onClick={() => void save()}><Save size={14} />{currentId ? '更新方案' : '保存方案'}</button>
-          <span className="muted">决策日 T 只用 T 收盘及以前数据（财报须早于 T 发布），T+1 收盘按复权价调仓；股票池含已退市股票。</span>
         </div>
         {saved.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="muted">已保存：</span>
             {saved.map((item) => (
               <span key={item.id} className={`tag ${item.id === currentId ? 'tag-ok' : 'tag-muted'} inline-flex items-center gap-1`}>
-                <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-inherit" onClick={() => { setSpec({ ...defaultMultiFactorSpec(), ...item.spec, weights: Object.fromEntries(Object.entries(item.spec.weights).map(([k, v]) => [k, Math.round(v * 100)])) }); setName(item.name); setCurrentId(item.id) }}>{item.name}</button>
+                <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-inherit" onClick={() => { setExtraFactors([]); setSpec({ ...defaultMultiFactorSpec(), ...item.spec, weights: Object.fromEntries(Object.entries(item.spec.weights).map(([k, v]) => [k, Math.round(v * 100)])) }); setName(item.name); setCurrentId(item.id) }}>{item.name}</button>
                 <button type="button" aria-label={`删除${item.name}`} className="cursor-pointer border-0 bg-transparent p-0 text-inherit" onClick={() => void remove(item)}><Trash2 size={12} /></button>
               </span>
             ))}
           </div>
         )}
-        {error && <ErrorState error={error} />}
       </section>
+      </>}>
+      <p className="m-0 text-xs text-[var(--ink-3)]" title="决策日 T 只用 T 收盘及以前数据（财报须早于 T 发布），T+1 收盘按复权价调仓；股票池含已退市股票。">无未来函数：T 日选股、T+1 收盘调仓，含已退市股票</p>
+      {error && <ErrorState error={error} />}
+      {!result && !error && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">{busy ? '正在逐期计算截面并调仓…' : '在左栏设好区间和因子权重后点“运行回测”。'}</div>}
 
       {result && (
         <>
@@ -265,6 +290,6 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
           </section>
         </>
       )}
-    </div>
+    </BacktestWorkbench>
   )
 }

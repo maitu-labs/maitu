@@ -31,3 +31,11 @@ test('security and Polymarket notes use the new canonical routes', () => {
   assert.equal(targetLink('market'), null)
   assert.equal(targetLink('stock:'), null)
 })
+
+test('v5 W9: the empty-state template only has headings for the owner to fill, no numbers', async () => {
+  const { NOTE_TEMPLATE } = await import('./notesTargets.ts')
+  assert.equal(NOTE_TEMPLATE.target, 'general')
+  assert.match(NOTE_TEMPLATE.content, /买入理由/)
+  assert.match(NOTE_TEMPLATE.content, /卖出条件/)
+  assert.doesNotMatch(NOTE_TEMPLATE.content, /\d/)
+})

@@ -79,3 +79,26 @@ func TestCNIntradayProbeSkipsTheTradingDay(t *testing.T) {
 		}
 	}
 }
+
+func TestAmountDomain(t *testing.T) {
+	if d := amountDomain(nil, 0, 0); d.Status != job.HealthIdle {
+		t.Fatalf("还没有扫描：%+v", d)
+	}
+	ok := homeAmount{Today: 1.35e12, DataDay: "2026-12-18", PrevDay: "2026-12-17", PrevTotal: 1.2e12, Final: true}
+	if d := amountDomain(&ok, 1.21e12, 1.34e12); d.Status != job.HealthOK || !strings.Contains(d.Detail, "2026-12-18 全天较 2026-12-17 全天 +12.5%") {
+		t.Fatalf("周五全天较周四全天：%+v", d)
+	}
+	// 主实例 12-19 的情形：基准日就是数据日自己。
+	self := homeAmount{Today: 1.3465e12, DataDay: "2026-12-18", PrevDay: "2026-12-18", PrevTotal: 1.3465e12, Final: true}
+	if d := amountDomain(&self, 0, 0); d.Status != job.HealthSuspect || !strings.Contains(d.Detail, "在和自己比") {
+		t.Fatalf("和自己比要标出来：%+v", d)
+	}
+	// 同一天两个来源差 10%。
+	if d := amountDomain(&ok, 0, 1.2e12); d.Status != job.HealthSuspect || !strings.Contains(d.Detail, "全市场扫描 13500 亿、本地日线 12000 亿") {
+		t.Fatalf("扫描与日线对不上：%+v", d)
+	}
+	live := homeAmount{Today: 1e12, DataDay: "2026-12-21", PrevDay: "2026-12-18", PrevTotal: 1.35e12, PrevSame: 0.9e12, Comparable: true}
+	if d := amountDomain(&live, 0, 0); d.Status != job.HealthOK || !strings.Contains(d.Detail, "同一时刻 +11.1%") {
+		t.Fatalf("盘中同一时刻：%+v", d)
+	}
+}

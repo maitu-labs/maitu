@@ -151,15 +151,25 @@ export function aiConfigState(data: { effectiveConfigured?: boolean } | undefine
   return error ? 'error' : 'loading'
 }
 
-/** 配置后能做什么（未配置时 AI 工作台的说明卡，不可点击）。 */
-export const AI_CAPABILITIES: { title: string; text: string }[] = [
-  { title: '看懂今天的市场', text: '问“今天大盘温度和宽基估值在什么位置”，副驾查本地数据后先给结论、再列依据和日期。' },
-  { title: '查一只股票', text: '在看盘页问“这只最近有什么公告和解禁”，自动带上当前股票，回答里的数字都能在页面上核对。' },
-  { title: '按条件选股', text: '一句话描述条件（低估值、高股息、行业），副驾调用选股器给出名单与主要风险。' },
-  { title: '复盘组合与模拟盘', text: '分析持仓集中度、行业归因与近期风险事件；只读，不会替你下单或改设置。' },
-  { title: '加密与宏观', text: '资金费率、持仓量是否过热，社融、利率数据对估值的含义。' },
-  { title: '回顾研究笔记', text: '检索你写过的笔记，整理观点和待验证的事项。' },
-]
+/**
+ * v5 W9（方案 6.7）：没配模型时只显示一行“配置后可以问这些问题”加 3 个示例（不再展示 6 张能力卡）。
+ * 示例按当前页面给出，最多 3 条。
+ */
+export function aiSetupExamples(ctx: AIPageContext | null | undefined): string[] {
+  return quickPrompts(ctx).slice(0, 3)
+}
+
+/** 历史会话列表里的时间：今天写“今天 14:30”，今年写“12-17 14:30”，更早写“2025-12-17”（北京时间）。 */
+export function aiSessionWhen(iso: string, now: number = Date.now()): string {
+  const t = Date.parse(iso)
+  if (!Number.isFinite(t)) return ''
+  const bj = (ms: number) => new Date(ms + 8 * 3600_000).toISOString()
+  const at = bj(t)
+  const today = bj(now)
+  if (at.slice(0, 10) === today.slice(0, 10)) return `今天 ${at.slice(11, 16)}`
+  if (at.slice(0, 4) === today.slice(0, 4)) return `${at.slice(5, 10)} ${at.slice(11, 16)}`
+  return at.slice(0, 10)
+}
 
 // ---- v4 P13：从任意位置打开 AI 抽屉（⌘K“问 AI”、术语举例等）----
 
@@ -169,6 +179,27 @@ export const AI_ASK_EVENT = 'mt-ask-ai'
 export function openAIDrawer(question = ''): void {
   if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return
   window.dispatchEvent(new CustomEvent(AI_ASK_EVENT, { detail: { question } }))
+}
+
+/**
+ * v5 W9：问 AI 抽屉的全屏模式（替代原 AI 工作台页）。从别处打开全屏（例如 W11 把旧地址 #/research/ai 跳到当前页）：
+ * 调 openAIFullscreen(会话号)。抽屉是懒加载的，所以先把请求记在 sessionStorage，抽屉挂载后或收到事件时取走。
+ */
+export const AI_FULLSCREEN_EVENT = 'mt-ai-fullscreen'
+export const AI_FULLSCREEN_PENDING_KEY = 'mt-ai-fullscreen-pending'
+
+export function openAIFullscreen(sessionId?: number): void {
+  if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return
+  try { window.sessionStorage.setItem(AI_FULLSCREEN_PENDING_KEY, sessionId && sessionId > 0 ? String(sessionId) : '0') } catch { /* 隐私模式下忽略 */ }
+  openAIDrawer()
+  window.dispatchEvent(new CustomEvent(AI_FULLSCREEN_EVENT))
+}
+
+/** 解析全屏请求：null 表示没有请求；0 表示全屏但不指定会话；正整数是要打开的会话号。 */
+export function parseFullscreenRequest(raw: string | null | undefined): number | null {
+  if (raw == null || raw === '') return null
+  const id = Number(raw)
+  return Number.isInteger(id) && id >= 0 ? id : null
 }
 
 /** 抽屉当前会话（sessionStorage，刷新页面后接着聊）。 */

@@ -84,3 +84,21 @@ test('plugin state tag: only confirmed states are green; unchecked is neutral', 
   assert.equal(pluginStateTag({ enabled: true, state: '运行异常' }).cls, 'tag-bad')
   assert.equal(pluginStateTag({ enabled: true, state: '' }).text, '已启用')
 })
+
+test('v5 W10: plugin card “打开 …” button comes from a static map; unmapped plugins get none', async () => {
+  const { pluginEntry, pluginShortName } = await import('./pluginTrustModel.ts')
+  const us = { id: 'market_source/us-market', name: 'us-market', installed: true, enabled: true }
+  assert.deepEqual(pluginEntry(us), { href: '#/us', label: '打开美股看盘' })
+  assert.equal(pluginShortName({ id: 'market_source/us-market' }), 'us-market')
+  assert.deepEqual(pluginEntry({ id: 'market_source/us-market', installed: true, enabled: true }), { href: '#/us', label: '打开美股看盘' }, 'name falls back to the id')
+  assert.equal(pluginEntry({ ...us, installed: false }), null, 'not installed')
+  assert.equal(pluginEntry({ ...us, enabled: false }), null, 'disabled')
+  assert.equal(pluginEntry({ ...us, setup: '先填 Key' }), null, 'settings still missing: the page would be empty')
+  assert.deepEqual(pluginEntry({ id: 'crypto_source/okx', installed: true, enabled: true, uiModule: 'crypto' }), { href: '#/markets/crypto', label: '打开加密行情' })
+  assert.equal(pluginEntry({ id: 'stock_source/ths-finance', name: 'ths-finance', installed: true, enabled: true }), null)
+  assert.equal(pluginEntry({ id: 'news_source/x', installed: true, enabled: true, uiModule: 'unknown' }), null)
+  for (const entry of [pluginEntry(us), pluginEntry({ id: 'p', installed: true, enabled: true, uiModule: 'predict' })]) {
+    assert.match(entry.label, /^打开/, 'U9 looks for a main button starting with 打开')
+    assert.match(entry.href, /^#\//)
+  }
+})

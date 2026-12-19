@@ -6,7 +6,7 @@ const NEWS_SOURCE = '免费公开来源（东方财富、新浪 7×24、财联�
 export const NEWS_HELP: Record<string, HelpEntry> = {
   'news-kpis': {
     title: '资讯概况',
-    what: '页面顶部的几个数：24 小时资讯条数（同一事件已合并）、与我相关（含未读）、重要与紧急条数、本次已弹出的通知、最新一条的时间。',
+    what: '页面顶部的几个数：24 小时资讯条数（同一事件多个来源已合并成一条）、与我相关（含未读）、重要与紧急条数、当前列表最新一条的时间。',
     aim: 'time',
     helps: '先看“与我相关”有几条没读，有就先处理它们。',
     source: NEWS_SOURCE,
@@ -95,6 +95,15 @@ export const NEWS_HELP: Record<string, HelpEntry> = {
     trackPage: 'signals',
     terms: ['excess', 'sampleSize', 'liveTrack'],
   },
+  // v5 W7：资讯页“日历”标签（原事件日历）的 CSV 导入说明（从页面上的常驻小字收进按钮旁的 ⓘ）。
+  'calendar-import': {
+    title: '导入事件 CSV',
+    what: '把自己整理的事件导入日历。每行 5 列 kind,code,type,date,title：kind 写 stock 或 fund，日期 YYYY-MM-DD，如 stock,600519,年报,2027-01-20,年报披露。',
+    aim: 'risk',
+    helps: '免费数据源没有覆盖的事件（股东大会、自己关心的发布会）也能和公司事件排在同一张日历里。',
+    source: '导入的事件存进本地数据库，来源列显示“CSV 导入”；同一标的、类型、日期和标题重复导入只保留一条。',
+    track: '不涉及信号，没有战绩。',
+  },
   'important-news': {
     title: '重要资讯',
     what: '今天最重要的几条资讯（宏观、政策、你持仓的公告），按重要度排序。',
@@ -112,14 +121,14 @@ export const NEWS_PAGES: Record<string, PageHelpEntry> = {
     title: '资讯',
     summary: '集中看快讯、公告与宏观消息，和你的自选持仓相关的排在前面。',
     steps: [
-      '先看顶部“今天与你有关的 3 件事”，再在左侧选“与我相关”，把和自选、持仓有关的消息看完。',
+      '先看顶部“今天与你有关的 3 件事”，再在左侧选“与我相关”，把和自选、持仓有关的消息看完；同一事件多个来源已合并成一条。',
       '详情顶部是一句话摘要：配置 AI 后是 AI 摘要（带影响对象、方向和原文依据），没配置时是原文前 60 字的规则摘要。',
-      '用 J / K 在列表里上下切换，右侧看详情和涉及股票的行情。',
+      '右侧默认显示列表第一条；用 J / K 在列表里上下切换，M 标记已读，/ 聚焦搜索。',
       '值得跟踪的消息记一条笔记或为关联股票设告警；读过的按 M 标为已读。',
       '详情下方看“同类事件之后发生了什么”，判断这类消息过去是否真的影响股价。',
-      '觉得弹窗太多或太少，到系统设置的“通知”里调阈值与免打扰时段。',
+      '页头切到“日历”看自选和持仓今天以后的财报、解禁、分红等事件，按周折叠，也可以切到全市场；地址 #/news?tab=calendar 可以直接打开。',
     ],
-    blocks: ['news-today-top', 'news-kpis', 'news-filters', 'news-list', 'news-detail', 'news-ai-digest', 'news-track-record'],
+    blocks: ['news-today-top', 'news-kpis', 'news-filters', 'news-list', 'news-detail', 'news-ai-digest', 'news-track-record', 'calendar-events', 'calendar-import'],
     shortcuts: [
       { keys: ['J'], desc: '下一条资讯' },
       { keys: ['K'], desc: '上一条资讯' },
