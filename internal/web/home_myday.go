@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/events"
+	"market-thermometer/internal/indicator/readbar"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/sim"
@@ -86,9 +88,12 @@ type mydaySec struct {
 }
 
 type mydayBase struct {
+	kind    string
 	closes  []float64 // 前复权到最近一根日线的收盘（升序，最多 60 根）
 	lastDay string
-	amounts []float64 // 最近 20 个交易日成交额（元）
+	amounts []float64 // 今天以前最近 20 个交易日的成交额（元），盘中“同一时段”比较用
+	// days 是最近约 130 天的不复权日线与扩展字段（与 K 线读盘同一输入），收盘后与休市日按 K 线读盘口径算放量。
+	days []readbar.RawDay
 }
 
 type mydayCache struct {
@@ -101,6 +106,30 @@ type mydayCache struct {
 	mineAt   time.Time
 	baseDay  string
 	base     map[string]mydayBase
+	// volFP 记下休市时段（收盘后、休市日、开盘前）每只证券的放量倍数；同一交易日的倍数变了说明数值随时钟漂移，
+	// 数据健康“数值一致性”据此报警。
+	volFP mydayVolumePrint
+}
+
+// mydayVolumePrint：同一个已收盘交易日的放量倍数指纹。
+type mydayVolumePrint struct {
+	day    string
+	ratios map[string]float64
+	drifts []volumeDrift
+}
+
+type volumeDrift struct {
+	Code     string  `json:"code"`
+	Day      string  `json:"day"`
+	From, To float64 `json:"-"`
+	At       string  `json:"at"`
+}
+
+// invalidateBase：每日同步写入新日线后，下一次重新读日线基准（否则收盘当天读到的基准缺当天这根）。
+func (c *mydayCache) invalidateBase(string) {
+	c.mu.Lock()
+	c.base, c.baseDay, c.resp = nil, "", nil
+	c.mu.Unlock()
 }
 
 func (c *mydayCache) invalidate() {
@@ -198,12 +227,10 @@ func (s *Server) mydayBaseFor(ctx context.Context, mine []mydaySec) map[string]m
 	c.mu.Unlock()
 	after := s.now().In(ds.Shanghai).AddDate(0, 0, -130).Format(time.DateOnly)
 	out := map[string]mydayBase{}
-	codes := make([]string, 0, len(mine))
 	for _, m := range mine {
-		codes = append(codes, m.Code)
 		bars, err := s.store.StockBars(ctx, m.Code, after)
 		if err != nil || len(bars) == 0 {
-			out[m.Code] = mydayBase{}
+			out[m.Code] = mydayBase{kind: m.Kind}
 			continue
 		}
 		// 不复权收盘 + 除权乘数：前复权到最后一根 qfq_t = Close_t ÷ Π_{k>t} Mult_k，均线才不会被除权缺口拉偏。
@@ -218,17 +245,19 @@ func (s *Server) mydayBaseFor(ctx context.Context, mine []mydaySec) map[string]m
 		if len(closes) > 60 {
 			closes = closes[len(closes)-60:]
 		}
-		out[m.Code] = mydayBase{closes: closes, lastDay: bars[len(bars)-1].Date}
-	}
-	if amounts, err := s.store.RecentStockAmounts(ctx, codes, s.now().In(ds.Shanghai).AddDate(0, 0, -45).Format(time.DateOnly)); err == nil {
-		for code, xs := range amounts {
-			b := out[code]
-			if len(xs) > 20 {
-				xs = xs[len(xs)-20:]
+		b := mydayBase{kind: m.Kind, closes: closes, lastDay: bars[len(bars)-1].Date}
+		if ext, err := s.store.StockExtAfter(ctx, m.Code, after); err == nil {
+			b.days = readbarRawDays(bars, ext, "9999-12-31")
+			for _, e := range ext {
+				if e.Date < day {
+					b.amounts = append(b.amounts, e.Amount)
+				}
 			}
-			b.amounts = xs
-			out[code] = b
+			if len(b.amounts) > 20 {
+				b.amounts = b.amounts[len(b.amounts)-20:]
+			}
 		}
+		out[m.Code] = b
 	}
 	c.mu.Lock()
 	c.base, c.baseDay = out, day
@@ -291,6 +320,15 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 	industryOf := s.mydayIndustries(ctx, snap)
 	reasons := s.mydayReasons(ctx, codes, mineCodes, local, resp.Sources)
 
+	vmode := volumeModeAt(local, func(date string) bool {
+		open, err := s.store.IsTradingDay(ctx, date)
+		if err != nil {
+			t, _ := time.Parse(time.DateOnly, date)
+			return t.Weekday() != time.Saturday && t.Weekday() != time.Sunday
+		}
+		return open
+	})
+	closedRatios := map[string]float64{}
 	var value, pnl, prevValue float64
 	held := 0
 	quotedHold := true
@@ -329,7 +367,11 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		row.Reasons = append(row.Reasons, moveReasons(m.Code, row.Name, price, pre)...)
 		row.Reasons = append(row.Reasons, reasons[m.Code]...)
 		row.Reasons = append(row.Reasons, maReasons(base[m.Code], price, pre)...)
-		row.Reasons = append(row.Reasons, volumeReason(base[m.Code], quotes[m.Kind+":"+m.Code].Amount, sessionFraction(local))...)
+		vr, ratio, ok := base[m.Code].volume(m.Code, vmode, quotes[m.Kind+":"+m.Code])
+		row.Reasons = append(row.Reasons, vr...)
+		if ok && !vmode.Intraday {
+			closedRatios[m.Code] = ratio
+		}
 		sortReasons(row.Reasons)
 		for _, rs := range row.Reasons {
 			row.Sev = max(row.Sev, rs.Sev)
@@ -349,6 +391,9 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		}
 	}
 	resp.Counts["mine"] = len(mine)
+	if !vmode.Intraday {
+		s.recordVolumePrint(vmode.Closed, closedRatios, local)
+	}
 	sortMyDayRows(resp.Rows)
 	h := mydayHoldings{Accounts: accounts, Count: held}
 	switch {
@@ -658,7 +703,8 @@ func maReasons(b mydayBase, price, pre float64) []mydayReason {
 	return out
 }
 
-// sessionFraction 是今天已经过去的连续竞价时间占全天（240 分钟）的比例；开盘前 15 分钟之内为 0（不判放量）。
+// sessionFraction 是今天已经过去的连续竞价时间占全天（240 分钟）的比例；开盘后 15 分钟之内为 0（不判盘中放量）。
+// 午间休市（11:30–13:00）停在 120/240，15:00 以后为 1。只看时分，调用方负责判断今天是不是交易日。
 func sessionFraction(local time.Time) float64 {
 	m := local.Hour()*60 + local.Minute()
 	var done int
@@ -680,20 +726,124 @@ func sessionFraction(local time.Time) float64 {
 	return float64(done) / 240
 }
 
-// volumeReason：成交额是近 20 日同一时段平均的 2 倍以上（按已交易时间折算）。
-func volumeReason(b mydayBase, amount, frac float64) []mydayReason {
-	if frac <= 0 || amount <= 0 || len(b.amounts) < 10 {
-		return nil
+// volumeMode 决定首页“放量”看哪一天、怎么比。
+type volumeMode struct {
+	Intraday bool    // 盘中：今天截至现在的成交额 ÷（近 20 日平均成交额 × Frac）
+	Day      string  // 今天（北京时间）
+	Frac     float64 // 盘中已交易时间比例
+	Closed   string  // 最近一个已收盘的交易日：收盘后、休市日、开盘前与开盘 15 分钟内都看这一天，口径与 K 线读盘相同
+}
+
+// volumeModeAt：交易日 09:45–15:00 为盘中（午休按 11:30 计）；交易日 15:00 以后看今天全天；
+// 休市日、开盘前与开盘后 15 分钟内看上一个交易日全天。只取决于日期与交易日历，休市时段反复刷新结果不变。
+func volumeModeAt(local time.Time, isOpen func(date string) bool) volumeMode {
+	today := local.Format(time.DateOnly)
+	m := volumeMode{Day: today}
+	open := isOpen(today)
+	if open && local.Hour() >= 15 {
+		m.Closed = today
+		return m
+	}
+	if open {
+		if frac := sessionFraction(local); frac > 0 {
+			m.Intraday, m.Frac = true, frac
+		}
+	}
+	m.Closed = prevOpenDay(today, isOpen)
+	return m
+}
+
+// prevOpenDay 是 date 之前最近的交易日（最多回看 30 天，找不到时按工作日）。
+func prevOpenDay(date string, isOpen func(string) bool) string {
+	t, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return ""
+	}
+	for i := 1; i <= 30; i++ {
+		d := t.AddDate(0, 0, -i).Format(time.DateOnly)
+		if isOpen(d) {
+			return d
+		}
+	}
+	d := t.AddDate(0, 0, -1)
+	for d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+		d = d.AddDate(0, 0, -1)
+	}
+	return d.Format(time.DateOnly)
+}
+
+// volume 返回放量原因与倍数（ok=false 表示算不出）。
+//   - 盘中且报价是今天的：成交额是近 20 日同一时段平均的几倍（按已交易时间折算）。
+//   - 其余：最近一个已收盘交易日的全天成交量 ÷ 20 日均量（含当日，前复权），与 K 线读盘的“成交量是 20 日均量的 X 倍”同一算法；
+//     本地日线还没同步到那天时，用当天收盘后的报价补上这一根。
+func (b mydayBase) volume(code string, mode volumeMode, q LiveQuote) ([]mydayReason, float64, bool) {
+	if mode.Intraday && q.Date == mode.Day {
+		ratio, ok := intradayVolumeRatio(b.amounts, q.Amount, mode.Frac)
+		if !ok {
+			return nil, 0, false
+		}
+		return volumeReasonText(ratio, "成交额是近 20 日同一时段平均的倍数（按已交易时间折算）"), ratio, true
+	}
+	day := mode.Closed
+	ratio, ok := closedVolumeRatio(b.kind, code, b.days, day, q)
+	if !ok {
+		return nil, 0, false
+	}
+	label := day
+	if len(day) == 10 {
+		label = day[5:]
+	}
+	return volumeReasonText(ratio, fmt.Sprintf("%s 全天成交量是 20 日均量（含当日）的 %.2f 倍，与 K 线读盘同一口径", label, ratio)), ratio, true
+}
+
+// intradayVolumeRatio：今天截至现在的成交额 ÷（近 20 日平均成交额 × 已交易时间比例）。
+func intradayVolumeRatio(amounts []float64, amount, frac float64) (float64, bool) {
+	if frac <= 0 || amount <= 0 || len(amounts) < 10 {
+		return 0, false
 	}
 	sum := 0.0
-	for _, a := range b.amounts {
+	for _, a := range amounts {
 		sum += a
 	}
-	avg := sum / float64(len(b.amounts))
+	avg := sum / float64(len(amounts))
 	if avg <= 0 {
-		return nil
+		return 0, false
 	}
-	ratio := amount / (avg * frac)
+	return amount / (avg * frac), true
+}
+
+// closedVolumeRatio 用 K 线读盘的同一套输入与算法（readbar.AdjustWith + Series 的 RelVol）算 day 这一根的量比。
+func closedVolumeRatio(kind, code string, days []readbar.RawDay, day string, q LiveQuote) (float64, bool) {
+	if day == "" {
+		return 0, false
+	}
+	n := 0
+	for n < len(days) && days[n].Date <= day {
+		n++
+	}
+	in := slices.Clone(days[:n])
+	if n == 0 || in[n-1].Date != day {
+		// 本地还没有这一根：收盘后报价就是当天全天的量（报价日期必须对得上）。
+		if q.Date != day || !(q.Volume > 0) || !(q.Price > 0) {
+			return 0, false
+		}
+		in = append(in, readbar.RawDay{Date: day, Open: q.Open, High: q.High, Low: q.Low, Close: q.Price, Volume: q.Volume})
+	}
+	_, digits, limitOn := readbarLimits(kind, code, "")
+	bars := readbar.AdjustWith(in, limitOn, digits)
+	if len(bars) == 0 || bars[len(bars)-1].Date != day {
+		return 0, false
+	}
+	pts := readbar.Series(bars, readbar.Options{})
+	rv := pts[len(pts)-1].Candle.RelVol
+	if rv == nil || !(*rv > 0) {
+		return 0, false
+	}
+	return *rv, true
+}
+
+// volumeReasonText：2 倍以上算“放量”，3 倍以上升为“需要看”。
+func volumeReasonText(ratio float64, detail string) []mydayReason {
 	if ratio < 2 {
 		return nil
 	}
@@ -701,7 +851,35 @@ func volumeReason(b mydayBase, amount, frac float64) []mydayReason {
 	if ratio >= 3 {
 		sev = 2
 	}
-	return []mydayReason{{Kind: "volume", Tone: "warn", Text: fmt.Sprintf("放量 %.1f 倍", ratio), Detail: "成交额是近 20 日同一时段平均的倍数", Sev: sev}}
+	return []mydayReason{{Kind: "volume", Tone: "warn", Text: fmt.Sprintf("放量 %.1f 倍", ratio), Detail: detail, Sev: sev}}
+}
+
+// recordVolumePrint 记下休市时段的放量倍数；同一个已收盘交易日里倍数变化超过 2% 记为“随时钟漂移”（最多留 20 条）。
+func (s *Server) recordVolumePrint(day string, ratios map[string]float64, local time.Time) {
+	c := &s.home.myday
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fp := &c.volFP
+	if fp.day != day {
+		*fp = mydayVolumePrint{day: day, ratios: map[string]float64{}}
+	}
+	for code, r := range ratios {
+		prev, ok := fp.ratios[code]
+		if ok && prev > 0 && math.Abs(r/prev-1) > 0.02 {
+			fp.drifts = append(fp.drifts, volumeDrift{Code: code, Day: day, From: prev, To: r, At: local.Format("01-02 15:04")})
+			if len(fp.drifts) > 20 {
+				fp.drifts = fp.drifts[len(fp.drifts)-20:]
+			}
+		}
+		fp.ratios[code] = r
+	}
+}
+
+// volumePrint 返回当前指纹的交易日、已记录的证券数与漂移记录（数据健康用）。
+func (c *mydayCache) volumePrint() (string, int, []volumeDrift) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.volFP.day, len(c.volFP.ratios), slices.Clone(c.volFP.drifts)
 }
 
 func sortReasons(rs []mydayReason) {

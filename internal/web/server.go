@@ -206,6 +206,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		job.RegisterFactorRankSync(runner, st)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)
+		runner.OnDailySync(srv.home.myday.invalidateBase)
 		runner.OnFastSync(srv.indexWarmup.QueueRadar)
 	}
 	srv.pmSim = opt.PMSim
