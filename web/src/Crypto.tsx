@@ -633,10 +633,7 @@ export default function Crypto() {
   const notice = venueNotice
 
   // 交易所与现货 / 永续放在左栏顶部（低频切换；评审 4.4），图表工具条只留周期与指标，保持一行。
-  // v5 W11b：“加密行情 ｜ Polymarket”分段放在左栏最上面（不再占页面顶部一整行），三栏和 A股、美股从同一个 y 开始。
   const venueControls = state?.configured ? (
-    <>
-    <WorkspaceSegment path="crypto" className="crypto-ws-seg" />
     <div className="crypto-venue" data-ux-block="crypto-venue">
       <div className="seg" role="group" aria-label="交易所">
         {venueOptions(state.venues).map((v) => (
@@ -649,7 +646,6 @@ export default function Crypto() {
           title={perpOk ? undefined : '永续没开或这个币不在永续品种里：在右栏“资金费率”里开启'} onClick={() => selectMarket('perp')}>永续</button>
       </div>
     </div>
-    </>
   ) : null
 
   const main = (
@@ -794,10 +790,11 @@ export default function Crypto() {
   return (
     <div ref={host} className="crypto-host" data-ux-block="crypto">
       <TerminalLayout storageKey="crypto" leftLabel="加密交易对" rightLabel="共振与资金费率" bottomLabel="资料"
+        // v5 W11b：“加密行情 ｜ Polymarket”分段放在左栏最上面（不再占页面顶部一整行），三栏和 A股、美股从同一个 y 开始。
         left={state?.configured
-          ? <CryptoMarketList symbols={symbols} active={symbol} ticks={ticks} snapshots={snapshots} followedItems={followedItems} venue={venue}
+          ? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" /><CryptoMarketList symbols={symbols} active={symbol} ticks={ticks} snapshots={snapshots} followedItems={followedItems} venue={venue}
             listError={itemsError} palette={palette} controls={venueControls} onSelect={selectSymbol} onFollow={(s) => { void follow(s) }} onUnfollow={(s) => { void unfollow(s) }}
-            onReorder={(id, target) => { void reorder(id, target) }} />
+            onReorder={(id, target) => { void reorder(id, target) }} /></>
           : undefined}
         main={main}
         right={state?.configured && symbol

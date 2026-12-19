@@ -12,8 +12,9 @@ test('v5 W11b: the crypto workspace segment lives inside the pages, not as a she
   assert.match(seg, /data-ux-block="workspace-segment"/)
   assert.doesNotMatch(seg, /data-subnav/, 'not a shell sub navigation')
   const crypto = read('../Crypto.tsx')
-  // 已配置时放在左栏（CryptoMarketList 的 controls）最上面；没配置时放在页头。
-  assert.match(crypto, /const venueControls = state\?\.configured \? \(\s*<>\s*<WorkspaceSegment path="crypto"/)
+  // 已配置时放在左栏最上面（交易对列表之前）；没配置时放在页头。
+  assert.match(crypto, /left=\{state\?\.configured\s*\? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" \/><CryptoMarketList/)
+  assert.match(read('../crypto.css'), /\.crypto-host \.term-left > \.mlist \{ flex: 1 1 0; height: auto; \}/, 'the list fills the rest of the column')
   assert.match(crypto, /<h1[^\n]*加密行情[^\n]*<\/h1>\s*<WorkspaceSegment path="crypto" \/>/)
   assert.match(read('../Predict.tsx'), /<WorkspaceSegment path="predict" className="mb-3" \/>/)
 })

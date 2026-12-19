@@ -11,7 +11,9 @@
   .crypto-list { display: flex; flex: 1; flex-direction: column; height: 100%; min-height: 0; }
   .crypto-host .mlist-footer .mt-quickstart { justify-content: flex-start; }
   /* v5 W11b：左栏最上面的“加密行情 ｜ Polymarket”页内分段（原来是页面顶部单独一行二级导航）。 */
-  .crypto-ws-seg { padding: 6px 8px 0; }
+  .crypto-ws-seg { flex: none; padding: 8px 8px 0; }
+  /* 分段在列表上面：列表改为占满剩下的高度（MarketList 自己是 height: 100%）。 */
+  .crypto-host .term-left > .mlist { flex: 1 1 0; height: auto; }
   .crypto-venue { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
   .crypto-venue .seg { padding: 2px; }
   .crypto-venue .seg button { height: 22px; padding: 0 7px; }
