@@ -1,6 +1,6 @@
 import { money } from './fmt'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Plus, RefreshCw, Trash2, Wallet } from 'lucide-react'
+import { MoreHorizontal, Plus, RefreshCw, Trash2, Wallet } from 'lucide-react'
 import { api, ApiError, type SimAccount, type SimParams, type SimView } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useLatest } from './hooks/useLatest'
@@ -263,9 +263,31 @@ function AccountBar({ view, accounts, onSelect, onRefresh, onDelete }: { view: S
       <AccountPick accounts={accounts} account={a} onSelect={onSelect} />
       <HelpTip helpKey="sim-account" label="模拟账户" />
       <HoverTip tip={`账户参数：${simParamsText(a.params, view.cutoff)}`} className="muted mono text-xs" data-term="sim-params">{a.start} 起 · 回放到 {view.state.asOf || a.start}</HoverTip>
-      <button type="button" className="btn btn-ghost" onClick={onRefresh} aria-label="刷新账户" title="刷新"><RefreshCw className="h-3.5 w-3.5" /></button>
-      <button type="button" className="btn btn-ghost text-[var(--bad)]" onClick={onDelete} aria-label="删除账户" title="删除账户"><Trash2 className="h-3.5 w-3.5" /></button>
+      <AccountMenu onRefresh={onRefresh} onDelete={onDelete} />
     </span>
+  )
+}
+
+/** 账户的低频操作（刷新、删除）收进一个“⋯”（评审 #122 第 5 条）；删除仍有确认框。 */
+function AccountMenu({ onRefresh, onDelete }: { onRefresh: () => void; onDelete: () => void }) {
+  const ref = useRef<HTMLDetailsElement>(null)
+  const close = () => { if (ref.current) ref.current.open = false }
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      const el = ref.current
+      if (el?.open && !el.contains(e.target as Node)) el.open = false
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [])
+  return (
+    <details ref={ref} className="relative">
+      <summary className="btn btn-ghost list-none" aria-label="账户操作" title="账户操作"><MoreHorizontal className="h-3.5 w-3.5" /></summary>
+      <div className="absolute right-0 z-30 mt-1 grid min-w-32 gap-0.5 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-1 shadow-[var(--shadow-md)]" role="menu">
+        <button type="button" role="menuitem" className="btn btn-ghost justify-start" onClick={() => { close(); onRefresh() }}><RefreshCw className="h-3.5 w-3.5" />刷新</button>
+        <button type="button" role="menuitem" className="btn btn-ghost justify-start text-[var(--bad)]" onClick={() => { close(); onDelete() }}><Trash2 className="h-3.5 w-3.5" />删除账户</button>
+      </div>
+    </details>
   )
 }
 

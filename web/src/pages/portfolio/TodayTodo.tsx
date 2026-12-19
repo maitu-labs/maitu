@@ -8,7 +8,7 @@ import { pageHref } from '../../navigationModel'
 import { safeExternalURL } from '../../newsLogic'
 import { eventTypeLabel, syncSummary } from '../../eventCalendarView'
 import { holdingEventsView } from '../../simHoldings'
-import { holdingFeed, proposalTitle, todayTodo, type SourcedProposal } from './portfolioModel'
+import { NOTHING_TODO, holdingFeed, proposalTitle, todayTodo, type SourcedProposal } from './portfolioModel'
 import { ProposalDrawer } from './RebalanceDrawer'
 
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
@@ -17,8 +17,11 @@ const FEED_LIMIT = 5
 type Events = { items: CalendarEvent[]; syncedAt: string; syncAvailable: boolean }
 
 /**
- * v6 W5（方案 6.5）：右栏“今日待办”——待审批提案、待成交委托、持仓动态（原“持仓事件”和“持仓关键新闻 / 公告”两整块合成，最多 5 条）。
- * 三样都没有时只写一行“今天没有要处理的事”，不画空卡片。新闻是不可信文本：纯文本渲染，外链只放行 http/https。
+ * v6 W5（方案 6.5，评审 #122 第 1 条）：右栏“今日待办”。
+ * - 第一段是待办，只算待审批提案和待成交委托；两样都没有时第一行写“今天没有要处理的事”。
+ * - 第二段“持仓动态”（原“持仓事件”和“持仓关键新闻 / 公告”两整块合成）：今天及以后的事件 + 最近 3 个交易日的公告新闻，最多 5 条；
+ *   筛完为空时不渲染这一段，只留“全部 → 资讯页”。
+ * 新闻是不可信文本：纯文本渲染，外链只放行 http/https。
  */
 export default function TodayTodo({ view, onChanged, onError }: { view: SimView; onChanged: () => void; onError: (message: string) => void }) {
   const accountId = view.account.id
@@ -80,7 +83,8 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
   }
 
   const feed = useMemo(() => {
-    const rows = holdingEventsView(events?.items ?? [], new Date(), FEED_LIMIT).rows
+    // 只取今天及以后的事件（holdingFeed 里再按日期筛一次）；新闻只放最近 3 个交易日的。
+    const rows = holdingEventsView(events?.items ?? [], new Date(), 50).upcoming
     return holdingFeed(
       rows.map((e) => ({ id: e.id, date: String(e.date), code: String(e.code), name: e.name, kind: e.kind, tag: eventTypeLabel(e), title: e.title, past: e.past })),
       news.map((n) => ({ id: n.id, ts: n.ts, title: n.title, codes: n.codes, importance: n.importance, url: n.url, names: n.names })),
@@ -112,7 +116,6 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
     }
   }
 
-  const nothing = todo.proposals.length === 0 && todo.pendingOrders.length === 0 && feed.length === 0
   const neverSynced = !!events?.syncAvailable && !events.syncedAt && !!eventCodes
   return (
     <section className="panel" aria-label="今日待办" data-ux-block="today-todo">
@@ -125,8 +128,8 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
         </button>}
       </div>
       {notice && <p className="muted m-0 px-3 pb-1 text-xs" role="status">{notice}</p>}
-      {nothing ? (
-        <p className="ph-todo-none m-0">今天没有要处理的事{neverSynced ? ' · 持仓公司事件还没同步过' : ''}</p>
+      {todo.empty ? (
+        <p className="ph-todo-none m-0" data-todo-none="">{NOTHING_TODO}</p>
       ) : <>
         {todo.proposals.length > 0 && <>
           <div className="ph-todo-h">待审批提案 {todo.proposals.length}</div>
@@ -154,8 +157,9 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
             {todo.pendingOrders.length > 3 && <li><a href={pageHref('sim', 'tab=review')}>还有 {todo.pendingOrders.length - 3} 笔，看交易记录 →</a></li>}
           </ul>
         </>}
-        {feed.length > 0 && <>
-          <div className="ph-todo-h flex items-baseline">持仓动态<a className="ml-auto font-normal" href={pageHref('news')}>全部 → 资讯页</a></div>
+      </>}
+      {feed.length > 0 ? <>
+          <div className="ph-todo-h ph-todo-feed flex items-baseline">持仓动态<a className="ml-auto font-normal" href={pageHref('news')}>全部 → 资讯页</a></div>
           <ul className="ph-todo-list" data-ux-block="holding-events">
             {feed.map((item) => {
               const url = safeExternalURL(item.url ?? '')
@@ -171,8 +175,12 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
               )
             })}
           </ul>
-        </>}
-      </>}
+        </> : (
+        <div className="ph-todo-h ph-todo-feed flex items-baseline font-normal">
+          {neverSynced && <span className="muted">持仓公司事件还没同步过</span>}
+          <a className="ml-auto" href={pageHref('news')}>全部 → 资讯页</a>
+        </div>
+      )}
       {preview && <ProposalDrawer
         title={`调仓提案 · ${proposalTitle(preview, strategyNames)}`}
         source={<>来自{proposalTitle(preview, strategyNames)} · 信号日 {preview.signalDate} · {preview.plan.orders.length} 笔</>}

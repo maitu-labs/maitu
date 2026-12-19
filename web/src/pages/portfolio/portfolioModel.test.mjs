@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  confirmRebalanceText, groupHoldingsBySource, holdingFeed, holdingSources, orderSourceLabel, outOfTargetHoldings, parsePortfolioTab,
+  NOTHING_TODO, confirmRebalanceText, groupHoldingsBySource, recentTradingStart, holdingFeed, holdingSources, orderSourceLabel, outOfTargetHoldings, parsePortfolioTab,
   portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, untouchedHoldings, untouchedText,
 } from './portfolioModel.ts'
 import { holdingRows } from '../../simHoldings.ts'
@@ -92,36 +92,63 @@ test('today todo: pending proposals in proposal mode, pending orders oldest firs
   const todo = todayTodo(proposals, orders)
   assert.deepEqual(todo.proposals.map((p) => p.id), [2, 1])
   assert.deepEqual(todo.pendingOrders.map((o) => o.id), [8, 9])
-  assert.deepEqual(todayTodo(null, undefined), { proposals: [], pendingOrders: [] })
+  assert.deepEqual(todayTodo(null, undefined), { proposals: [], pendingOrders: [], empty: true })
+  assert.equal(todo.empty, false)
   assert.equal(proposalTitle(proposals[0], { 3: '均线择时' }), '策略「均线择时」')
   assert.equal(proposalTitle({ ...proposals[0], strategyName: '轮动' }), '策略「轮动」')
   assert.equal(proposalTitle(proposals[0]), '策略「策略 #3」')
 })
 
-test('holding feed: events first, then held-code news newest first, max 5, no duplicate titles', () => {
+// 2026-12-19 是周六（北京时间上午）。
+const NOW = new Date('2026-12-19T02:00:00Z')
+const ts = (d) => Date.parse(`${d}T10:00:00+08:00`)
+
+test('recent 3 trading days skip weekends; a weekday today counts as one', () => {
+  assert.equal(recentTradingStart(NOW, 3), '2026-12-16', '周六：周三、周四、周五')
+  assert.equal(recentTradingStart(new Date('2026-12-21T02:00:00Z'), 3), '2026-12-17', '周一：周四、周五、周一')
+  assert.equal(recentTradingStart(new Date('2026-12-17T02:00:00Z'), 1), '2026-12-17')
+})
+
+test('feed: today-and-later events first (nearest first), then held-code news from the last 3 trading days, max 5, no duplicate titles', () => {
   const events = [
-    { id: 1, date: '2026-12-22', code: '000333', tag: '分红', title: '美的集团 10 派 30', past: false },
-    { id: 2, date: '2026-12-15', code: '000651', tag: '机构调研', title: '2 家机构调研', past: true },
+    { id: 1, date: '2026-12-29', code: '000651', tag: '解禁', title: '格力解禁', past: false },
+    { id: 2, date: '2026-12-22', code: '000333', tag: '分红', title: '美的集团 10 派 30', past: false },
+    { id: 3, date: '2026-12-19', code: '000333', tag: '财报', title: '今天的事件', past: false },
   ]
-  const ts = (d) => Date.parse(`${d}T10:00:00+08:00`)
   const news = [
-    { id: 'a', ts: ts('2026-12-17'), title: '旧闻', codes: ['sz000333'], importance: 1 },
+    { id: 'a', ts: ts('2026-12-17'), title: '周四新闻', codes: ['sz000333'], importance: 1 },
     { id: 'b', ts: ts('2026-12-18'), title: '格力公告回购', codes: ['sz000651'], importance: 2, url: 'https://example.com/b' },
-    { id: 'c', ts: ts('2026-12-19'), title: '与持仓无关', codes: ['600000'], importance: 3 },
+    { id: 'c', ts: ts('2026-12-18'), title: '与持仓无关', codes: ['600000'], importance: 3 },
     { id: 'd', ts: ts('2026-12-16'), title: '美的集团 10 派 30', codes: ['000333'], importance: 1 },
-    { id: 'e', ts: ts('2026-12-15'), title: '再旧', codes: ['000333'], importance: 1 },
-    { id: 'f', ts: ts('2026-12-14'), title: '最旧', codes: ['000333'], importance: 1 },
+    { id: 'e', ts: ts('2026-12-16'), title: '周三新闻', codes: ['000333'], importance: 1 },
   ]
-  const feed = holdingFeed(events, news, ['000333', '000651'], names)
-  assert.deepEqual(feed.map((f) => f.title), ['美的集团 10 派 30', '2 家机构调研', '格力公告回购', '旧闻', '再旧'])
-  assert.deepEqual(feed.map((f) => f.type), ['event', 'event', 'news', 'news', 'news'])
-  assert.equal(feed[0].name, '美的集团')
-  assert.equal(feed[0].date, '12-22')
-  assert.equal(feed[1].tone, 'muted')
-  assert.equal(feed[2].date, '12-18')
-  assert.equal(feed[2].code, '000651')
-  assert.equal(feed[2].tag, '重要')
+  const feed = holdingFeed(events, news, ['000333', '000651'], names, 5, NOW)
+  assert.deepEqual(feed.map((f) => f.title), ['今天的事件', '美的集团 10 派 30', '格力解禁', '格力公告回购', '周四新闻'])
+  assert.deepEqual(feed.map((f) => f.type), ['event', 'event', 'event', 'news', 'news'])
+  assert.equal(feed[1].name, '美的集团')
+  assert.equal(feed[1].date, '12-22')
+  assert.equal(feed[3].date, '12-18')
+  assert.equal(feed[3].code, '000651')
+  assert.equal(feed[3].tag, '重要')
+  assert.deepEqual(holdingFeed(events, news, ['000333', '000651'], names, 10, NOW).map((f) => f.title).slice(-1), ['周三新闻'], '3 个交易日的第一天（周三）还在')
   assert.equal(holdingFeed([], [], []).length, 0)
+})
+
+test('feed: past events and news older than 3 trading days are left out; an all-old feed is empty', () => {
+  const events = [
+    { id: 1, date: '2026-12-15', code: '002594', tag: '机构调研', title: '比亚迪 机构调研', past: true },
+    { id: 2, date: '2026-12-18', code: '000333', tag: '分红', title: '昨天除息', past: false }, // 早于今天，即使没标 past 也不放
+  ]
+  const news = [{ id: 'x', ts: ts('2026-12-15'), title: '周二旧闻', codes: ['000333'], importance: 2 }]
+  assert.deepEqual(holdingFeed(events, news, ['000333', '002594'], names, 5, NOW), [])
+})
+
+test('todo counts only pending proposals and pending orders: a feed alone still says “nothing to do”', () => {
+  const todo = todayTodo([{ id: 1, strategyId: 3, signalDate: '2026-12-18', mode: 'proposal', status: 'dismissed', plan: { targets: [], orders: [], note: '' } }], [order({ code: '510300' })])
+  const feed = holdingFeed([{ id: 9, date: '2026-12-22', code: '000333', tag: '分红', title: '美的分红', past: false }], [], ['000333'], names, 5, NOW)
+  assert.equal(feed.length, 1, '有持仓动态')
+  assert.equal(todo.empty, true, '但没有待办')
+  assert.equal(NOTHING_TODO, '今天没有要处理的事')
 })
 
 test('out-of-target holdings: from the backend field when present (W1a), else derived from sell orders outside targets', () => {

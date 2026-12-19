@@ -44,6 +44,11 @@
   .ph-todo-list > li:first-child { border-top: 0; }
   .ph-todo-h { padding: 6px 12px 2px; font-size: 12px; color: var(--ink-2); font-weight: 600; }
   .ph-todo-none { padding: 10px 12px; font-size: 13px; color: var(--ink-2); }
+  /* 第二段“持仓动态”和上面的待办用一条线分开（它不是待办）。 */
+  .ph-todo-feed { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+  /* 复盘医生面板标题行右侧的“AI 复盘医生”按钮（AIInsightCard 没有操作区插槽，按标题行位置叠放）。 */
+  .ph-doctor { position: relative; }
+  .ph-doctor-action { position: absolute; top: 10px; right: 12px; }
 
   /* 快捷模拟下单（右栏窄版）。 */
   .ph-quick { display: grid; gap: 8px; padding: 8px 12px 12px; }

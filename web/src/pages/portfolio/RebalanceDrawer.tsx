@@ -134,7 +134,8 @@ export function RebalanceDrawer({ accountId, mode, positions, names, onClose, on
   const planOrders = plan?.plan.orders ?? []
   const rejected = planRejections(plan)
   const untouched = untouchedHoldings(planOrders, positions, { ...names, ...plan?.names }, outside.items.map((h) => h.code))
-  const includesOthers = outside.items.length > 0 && (outside.legacy || sellOthers)
+  // 按钮只在勾选了“同时卖出”后才写“含卖出 N 只”；旧接口下没勾选时按钮不可点，文字仍是“确认提交 N 笔模拟委托”（评审 #122 第 3 条）。
+  const includesOthers = outside.items.length > 0 && sellOthers
   const blockedByOthers = outside.legacy && !sellOthers
   const sp = plan?.strategy
   const portfolioName = portfolios?.find((p) => p.id === pid)?.name ?? ''

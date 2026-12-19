@@ -34,10 +34,11 @@ export default function ReviewTab({ view, reload, onError }: { view: SimView; re
   return (
     <>
       <NavPanel view={view} />
-      <div className="grid gap-1.5" data-ux-block="review-doctor">
-        {/* v4 P16（方案 7.7）：“复盘医生”结论卡：持仓风险、集中度与排雷规则一句话，没配模型时是规则摘要；数字的出处在“依据”里。 */}
+      <div className="ph-doctor" data-ux-block="review-doctor">
+        {/* v4 P16（方案 7.7）：“复盘医生”结论卡：持仓风险、集中度与排雷规则一句话，没配模型时是规则摘要；数字的出处在“依据”里。
+            “AI 复盘医生”按钮放在这张卡标题行的右侧（评审 #122 第 6 条），不再单独悬在两块之间。 */}
         <AIInsightCard kind="portfolio_doctor" subject={String(a.id)} title="复盘医生：持仓风险一句话" />
-        <div className="flex justify-end"><AIDiagnosePortfolioButton accountId={a.id} className="btn-ghost" /></div>
+        <span className="ph-doctor-action"><AIDiagnosePortfolioButton accountId={a.id} className="btn-ghost" /></span>
       </div>
       <AttributionChart view={view} />
       <Orders key={a.id} orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />

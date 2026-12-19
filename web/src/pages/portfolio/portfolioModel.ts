@@ -126,12 +126,17 @@ export type SourcedProposal = SimProposal & { strategyKey?: string; strategyName
 
 export type TodayTodo = { proposals: SourcedProposal[]; pendingOrders: SimOrder[]; empty: boolean }
 
-/** 待审批提案（提案审批模式、状态待确认，最新的在前）与待成交委托（先提交的在前）。 */
-export function todayTodo(proposals: SourcedProposal[] | null | undefined, orders: SimOrder[] | null | undefined): Omit<TodayTodo, 'empty'> {
-  return {
-    proposals: (proposals ?? []).filter((p) => p.mode === 'proposal' && p.status === 'pending').sort((a, b) => b.signalDate.localeCompare(a.signalDate) || b.id - a.id),
-    pendingOrders: (orders ?? []).filter((o) => o.status === 'pending').sort((a, b) => a.placedDate.localeCompare(b.placedDate) || a.id - b.id),
-  }
+/** 两样都没有时卡片第一行写的话（不管下面有没有持仓动态）。 */
+export const NOTHING_TODO = '今天没有要处理的事'
+
+/**
+ * 今日待办只算两样（v6 评审 #122 必须改第 1 条）：待审批提案（提案审批模式、状态待确认，最新的在前）与待成交委托（先提交的在前）。
+ * 持仓动态不是待办，单独放在卡片第二段，不影响 empty。
+ */
+export function todayTodo(proposals: SourcedProposal[] | null | undefined, orders: SimOrder[] | null | undefined): TodayTodo {
+  const pending = (proposals ?? []).filter((p) => p.mode === 'proposal' && p.status === 'pending').sort((a, b) => b.signalDate.localeCompare(a.signalDate) || b.id - a.id)
+  const pendingOrders = (orders ?? []).filter((o) => o.status === 'pending').sort((a, b) => a.placedDate.localeCompare(b.placedDate) || a.id - b.id)
+  return { proposals: pending, pendingOrders, empty: pending.length === 0 && pendingOrders.length === 0 }
 }
 
 export function proposalTitle(p: SourcedProposal, names: Record<number, string> = {}): string {
@@ -161,10 +166,27 @@ const bjDay = (ts: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia
 const plainCode = (code: string) => code.replace(/^(sh|sz|bj)/i, '')
 
 /**
- * 持仓动态（v6 删“持仓事件”“持仓关键新闻 / 公告”两整块，合成右栏一张卡）：事件优先（未来的在前），其次公告新闻（新的在前），
- * 最多 limit 条，同一标题只留一条。新闻只取关联到持仓的。
+ * “最近 n 个交易日”的起始日（北京时间 YYYY-MM-DD）：从今天往回数 n 个工作日（今天是工作日就算 1 个）。
+ * 前端没有交易日历，节假日按工作日算，只会多放进一两天的旧闻，不会漏掉近期的。
  */
-export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterable<string>, names: Record<string, string> = {}, limit = 5): FeedItem[] {
+export function recentTradingStart(now: Date, n = 3): string {
+  let day = new Date(Date.parse(`${bjDay(now.getTime())}T12:00:00+08:00`))
+  let left = n
+  for (let i = 0; i < 20; i++) {
+    const dow = new Date(day.getTime() + 8 * 3600 * 1000).getUTCDay()
+    if (dow !== 0 && dow !== 6 && --left === 0) break
+    day = new Date(day.getTime() - 86400000)
+  }
+  return bjDay(day.getTime())
+}
+
+/**
+ * 持仓动态（卡片第二段，不算待办）：只放值得现在看的——今天及以后的事件（按日期从近到远），
+ * 加最近 newsDays 个交易日内关联持仓的公告新闻（新的在前）；更早的不放。最多 limit 条，同一标题只留一条。
+ */
+export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterable<string>, names: Record<string, string> = {}, limit = 5, now: Date = new Date(), newsDays = 3): FeedItem[] {
+  const today = bjDay(now.getTime())
+  const newsFrom = recentTradingStart(now, newsDays)
   const heldSet = new Set(held)
   const out: FeedItem[] = []
   const seen = new Set<string>()
@@ -174,10 +196,11 @@ export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterabl
     seen.add(key)
     out.push(item)
   }
-  for (const e of events) {
+  const upcoming = events.filter((e) => !e.past && e.date >= today).sort((a, b) => a.date.localeCompare(b.date) || a.code.localeCompare(b.code))
+  for (const e of upcoming) {
     push({ id: `e:${e.id}`, type: 'event', date: e.date.slice(5), code: e.code, name: e.name || names[e.code] || '', kind: e.kind, tag: e.tag, tone: e.past ? 'muted' : 'cold', title: e.title })
   }
-  for (const n of [...news].sort((a, b) => b.ts - a.ts)) {
+  for (const n of [...news].filter((x) => bjDay(x.ts) >= newsFrom).sort((a, b) => b.ts - a.ts)) {
     const code = [...new Set(n.codes.map(plainCode))].find((c) => heldSet.has(c)) ?? ''
     if (!code) continue
     push({
