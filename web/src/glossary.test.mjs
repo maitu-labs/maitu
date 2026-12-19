@@ -3,9 +3,10 @@ import test from 'node:test'
 import { GLOSSARY, LABEL_TERMS, TERM_LABELS, glossary, termDefinition, termLabel } from './glossary.ts'
 
 // v4 方案第 9 节：术语表从 17 条回测指标扩到约 60 条，覆盖首页、看盘、选股、云图、战绩。
+// v5（方案 8.2）：批次 1 的页面包会把括号注释挪进术语表，上限放宽到 160。
 test('glossary covers about 60 terms across the product', () => {
   const n = Object.keys(GLOSSARY).length
-  assert.ok(n >= 55 && n <= 80, `glossary has ${n} terms`)
+  assert.ok(n >= 55 && n <= 160, `glossary has ${n} terms`)
   for (const k of ['erp', 'valuationPct', 'temperature', 'volumeRatio', 'turnoverRate', 'outerInner', 'orderRatio', 'peTTM', 'pb', 'pct5y', 'roe', 'dividendYield', 'floatMv', 'amplitude', 'hitRate', 'excess', 'outSample']) {
     assert.ok(k in GLOSSARY, `missing ${k}`)
   }
@@ -45,4 +46,13 @@ test('termDefinition never repeats the term name (“股债利差：股债利差
     assert.ok(!text.startsWith(name), `${k}: definition repeats its name`)
     assert.ok(name.length <= 24, `${k}: name too long`)
   }
+})
+
+test('v5-W1 terms: US market rules, crypto derivatives and name prefixes are explained', () => {
+  for (const k of ['luld', 'pdt', 'circuitBreaker', 'extendedHours', 'resonance', 'basis', 'longShortRatio', 'dataStale', 'secPrefix']) {
+    assert.ok(k in GLOSSARY, `missing ${k}`)
+  }
+  assert.equal(LABEL_TERMS.LULD, 'luld')
+  assert.equal(LABEL_TERMS['多空比'], 'longShortRatio')
+  assert.equal(termDefinition('luld').name, 'LULD 涨跌幅限制')
 })

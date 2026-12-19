@@ -157,3 +157,29 @@ test('settings time and date inputs do not use the browser-locale native pickers
   assert.match(markup, /placeholder="YYYY-MM-DD"/)
   assert.doesNotMatch(markup, /type="(time|date)"/)
 })
+
+test('v5: the gallery shows every new shared component (screenshot source for W1)', async () => {
+  const { ControlsGallery } = await import('./ControlsGallery.tsx')
+  const markup = html(h(ControlsGallery))
+  const needles = {
+    PageHeader: 'class="mt-page-header"',
+    DataBanner: 'data-ux-block="data-banner"',
+    EvidenceText: 'data-evidence="F1"',
+    TermSource: 'class="mt-tip-value mono">1.71 万亿元',
+    MissingValue: 'mt-missing-value',
+    FlashCell: 'class="mt-flash mono px-1"',
+    SecNamePrefix: 'data-ux-block="sec-prefix"',
+    SecNameStack: 'sec-stack',
+    TrackCompact: 'data-compact=""',
+    MissingBlock: 'data-missing=""',
+    EmptyState: 'data-empty=""',
+    EmptyQuickStart: 'data-quickstart=""',
+    PanelMeta: 'data-panel-meta=""',
+    TerminalLayout: 'data-ux-block="terminal"',
+    TerminalBottom: 'data-ux-block="terminal-bottom"',
+    MarketList: 'data-ux-block="market-list"',
+    MarketFlag: 'data-flag=""',
+  }
+  for (const [name, needle] of Object.entries(needles)) assert.ok(markup.includes(needle), `gallery is missing ${name} (${needle})`)
+  assert.doesNotMatch(markup, />F\d+</, 'no visible F chips in the evidence sample')
+})

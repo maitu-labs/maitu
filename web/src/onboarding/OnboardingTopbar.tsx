@@ -1,12 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { CircleHelp, ListChecks } from 'lucide-react'
-import { hasUnreadWhatsNew } from '../help/whatsNew'
 import { isHelpHotkey } from '../ui/controlsModel'
-import { onboardingPlacement, onboardingProgress } from './onboardingModel'
 import { LEGACY_GUIDE_EVENT, OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT, updateOnboarding, useOnboarding, useOnboardingTracker } from './useOnboarding'
 import './onboarding.css'
 
-// v4 P14：顶栏的“上手 n/m”与 ?（帮助与新功能，有没看过的新功能时带小点）。清单面板与帮助弹窗按需加载。
+// v4 P14：上手清单面板与帮助弹窗（按需加载）。
+// v5 W2（方案 5.2）：顶栏的“上手 n/m”和 ? 按钮收进系统菜单 ⚙（ui/TopNav.tsx 的 SystemMenu，进度条与“有新功能”提示在那里）；
+// 这个组件不再画按钮，只常驻挂载：? 热键、⌘K、设置页与首页上手条发的打开事件、页面访问打勾都靠它。
 const OnboardingPanel = lazy(() => import('./OnboardingPanel'))
 const HelpCenter = lazy(() => import('./HelpCenter'))
 
@@ -19,11 +18,10 @@ function isEditable(target: EventTarget | null): boolean {
 
 export function OnboardingTopbar({ path }: { path: string }) {
   const { data: state } = useOnboarding(true)
-  const placement = onboardingPlacement(state)
-  const progress = onboardingProgress(state)
   const [panel, setPanel] = useState<OpenOnboardingDetail | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
-  const chipRef = useRef<HTMLButtonElement>(null)
+  // 清单面板的锚点（点它不算点外面、关闭后焦点回到它）：系统菜单的 ⚙ 按钮。
+  const anchorRef = useRef<HTMLElement | null>(null)
   const dismissed = state?.dismissed === true
   const dismissedRef = useRef(dismissed)
   useEffect(() => { dismissedRef.current = dismissed }, [dismissed])
@@ -33,6 +31,7 @@ export function OnboardingTopbar({ path }: { path: string }) {
   const openPanel = useCallback((detail: OpenOnboardingDetail = {}) => {
     // 从 ? 帮助、⌘K 或设置页重新打开已隐藏的清单：恢复显示（首页上手条一并展开）。
     if (dismissedRef.current) void updateOnboarding({ dismissed: false }).catch(() => undefined)
+    anchorRef.current = document.querySelector<HTMLElement>('[data-ux-block="system-menu"]')
     setHelpOpen(false)
     setPanel(detail)
   }, [])
@@ -63,30 +62,14 @@ export function OnboardingTopbar({ path }: { path: string }) {
     }
   }, [openPanel])
 
-  const unread = state ? hasUnreadWhatsNew(state.whatsNewSeen) : false
   const closePanel = useCallback(() => setPanel(null), [])
   const closeHelp = useCallback(() => setHelpOpen(false), [])
 
   return (
     <>
-      {placement !== 'hidden' && (
-        <button ref={chipRef} type="button" className="topbar-btn onb-chip" data-ux-block="onboarding-chip"
-          aria-label={`上手清单：已完成 ${progress.done}/${progress.total}`} aria-expanded={panel !== null}
-          title="上手清单：每天看哪里、每个功能怎么帮你买卖" onClick={() => (panel ? setPanel(null) : openPanel())}>
-          <ListChecks className="h-3.5 w-3.5" aria-hidden />
-          <span className="hidden min-[1440px]:inline">上手</span>
-          <span className="onb-chip-count">{progress.done}/{progress.total}</span>
-        </button>
-      )}
-      <button type="button" className="topbar-btn w-8 justify-center px-0" data-ux-block="help-center"
-        aria-label={unread ? '帮助与新功能（有没看过的新功能）' : '帮助与新功能'} title="帮助、快捷键与新功能（?）"
-        onClick={() => { setPanel(null); setHelpOpen(true) }}>
-        <CircleHelp className="h-4 w-4" aria-hidden />
-        {unread && <span className="onb-dot" aria-hidden />}
-      </button>
       {panel && state && (
         <Suspense fallback={null}>
-          <OnboardingPanel state={state} openPaste={panel.paste === true} anchor={chipRef} onClose={closePanel} />
+          <OnboardingPanel state={state} openPaste={panel.paste === true} anchor={anchorRef} onClose={closePanel} />
         </Suspense>
       )}
       {helpOpen && (

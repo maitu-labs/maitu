@@ -145,3 +145,39 @@ export function lacksData<T>(rows: readonly T[], accessors: readonly ((row: T) =
   }
   return numericColumns > 0
 }
+
+// ---- v5 Panel 的 meta（方案 4.5：区块副标题只写“范围 + 时间”，不超过 12 个字）----
+
+/** 区块副标题（Panel 的 meta）最多几个字。 */
+export const PANEL_META_MAX = 12
+
+type NodeLike = { props?: { children?: unknown } } | string | number | boolean | null | undefined | NodeLike[]
+
+/** 取 React 节点里的纯文本（字符串、数字、数组、元素的 children），给字数检查用。 */
+export function nodeText(node: unknown): string {
+  if (node == null || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(nodeText).join('')
+  if (typeof node === 'object' && 'props' in (node as object)) return nodeText((node as { props?: { children?: NodeLike } }).props?.children)
+  return ''
+}
+
+/**
+ * 按“字”数：一个汉字算 1 个字，一串连续的字母数字（“12-18”“PE(TTM)”里的“PE”、“3.5%”）算 1 个字，空格与标点不算。
+ * 例：“自选 9 · 持仓 5 · 12-18 收盘”= 自选(2) 9(1) 持仓(2) 5(1) 12-18(1) 收盘(2) = 9 个字。
+ */
+export function metaLength(text: string): number {
+  const han = text.match(/\p{Script=Han}/gu)?.length ?? 0
+  const words = text.match(/[A-Za-z0-9][A-Za-z0-9.,:%/+\-−]*/g)?.length ?? 0
+  return han + words
+}
+
+/** 副标题超过上限时返回告警文字（开发环境在控制台提示），否则返回空串。 */
+export function metaWarning(meta: unknown, title?: unknown): string {
+  const text = nodeText(meta).trim()
+  if (!text) return ''
+  const n = metaLength(text)
+  if (n <= PANEL_META_MAX) return ''
+  const name = nodeText(title).trim()
+  return `[Panel] ${name ? `“${name}”的` : ''}副标题有 ${n} 个字（上限 ${PANEL_META_MAX}）：“${text}”。只写“范围 + 时间”，其余说明收进 ⓘ（v5 方案 4.5）。`
+}

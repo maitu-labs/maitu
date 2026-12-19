@@ -121,3 +121,24 @@ test('market cloud bands are defined per theme, readable and distinguishable', a
     assert.ok(tokens['cloud-gap'], `${theme} theme defines --cloud-gap`)
   }
 })
+
+// v5 方案 4.1：--up / --down 是 --cn-up / --cn-down 的别名（新代码用短名）；“绿涨红跌”开关用的 --us-up / --us-down 保持和 A 股相反。
+test('v5 up/down aliases point at the A-share colors, and the us palette stays inverted', async () => {
+  const styles = await readFile(new URL('./styles.css', import.meta.url), 'utf8')
+  assert.match(styles, /--up:\s*var\(--cn-up\);/)
+  assert.match(styles, /--down:\s*var\(--cn-down\);/)
+  for (const theme of ['dark', 'light']) {
+    const tokens = await themeTokens(theme)
+    assert.equal(tokens['us-up'], tokens['cn-down'], `${theme}: --us-up is the down green`)
+    assert.equal(tokens['us-down'], tokens['cn-up'], `${theme}: --us-down is the up red`)
+  }
+})
+
+// v5 方案 4.1：面板与抬升层（悬停行、输入框、表头）上的三级文字和警告色同样达到 AA；跳价闪烁的软底色上正文仍可读。
+test('v5 tokens stay readable on the elevated layer and under the flash tint', async () => {
+  for (const theme of ['dark', 'light']) {
+    const tokens = await themeTokens(theme)
+    assertReadable(tokens, 'warn', 'panel-2', theme)
+    assertReadable(tokens, 'ink-3', 'panel-2', theme)
+  }
+})

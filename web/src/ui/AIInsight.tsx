@@ -1,136 +1,28 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { ChevronDown, RotateCw, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { RotateCw, Sparkles } from 'lucide-react'
 import { api } from '../api'
 import type { AIInsight, AIInsightFact } from '../api/types'
 import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
-import { SafeInline } from './SafeMarkdown'
 import { ErrorState } from './StateViews'
 import { HelpTip } from './HelpTip'
-import { placePopover } from './controlsModel'
-import { factMap, factValue, fallbackNote, insightBadge, shouldPoll, splitCites, insightTitle } from './aiInsightModel'
+import { EvidenceBasis, EvidenceInline, EvidenceToggle } from './EvidenceText'
+import { factMap, fallbackNote, insightBadge, shouldPoll, insightTitle } from './aiInsightModel'
 
-// v4 P2：统一的 AI 解读卡（方案 8.3）。结论 + 要点；每个 [F#] 引用渲染成可聚焦的小标，悬停或点按显示原值、日期与来源；
+// v4 P2：统一的 AI 解读卡（方案 8.3）。结论 + 要点；v5 起 [F#] 引用走 EvidenceText：前面的数字加淡虚线，悬停或聚焦显示原值、日期与来源，不再显示角标；
 // “规则摘要 / AI 解读 · 模型 · 生成于 14:32”；“依据”展开整份事实包；“重新生成”（计入当日额度）；没配模型时给“去配置”。
 // 外部文本与模型输出一律按纯文本或安全行内 Markdown 渲染，不使用 dangerouslySetInnerHTML。
 
-// v4 P16：引用浮层原来是一直排版在小标下方的 absolute 元素（只是不可见），小标靠右时在 390 宽度会把页面撑出横向滚动。
-// 改为：关着时 hidden（不占版面，屏幕阅读器仍可经 aria-describedby 读到）；打开时挂到 body（或所在的弹窗）里，
-// 用 fixed 定位并夹在视口内（与 ⓘ 浮层同一套 placePopover）。
-function CiteChip({ id, fact }: { id: string; fact?: AIInsightFact }) {
-  const tipId = useId()
-  const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
-  const [host, setHost] = useState<HTMLElement | null>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const tipRef = useRef<HTMLSpanElement>(null)
-
-  useLayoutEffect(() => {
-    if (!open) return
-    const place = () => {
-      const anchor = buttonRef.current?.getBoundingClientRect()
-      const tip = tipRef.current
-      if (!anchor || !tip) return
-      const at = placePopover(anchor, { width: tip.offsetWidth, height: tip.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }, 6, 8)
-      setPos({ top: at.top, left: at.left })
-    }
-    place()
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-    return () => {
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-    }
-  }, [open])
-
-  const show = () => {
-    if (open) return
-    setHost(buttonRef.current?.closest<HTMLElement>('dialog[open]') ?? null)
-    setPos(null)
-    setOpen(true)
-  }
-  const hide = () => { setOpen(false); setPos(null) }
-  const body = fact ? (
-    <>
-      <span className="block text-[var(--ink-3)]">{fact.label}</span>
-      <span className="mono block text-[13px] font-semibold text-[var(--ink)]">{factValue(fact)}</span>
-      <span className="mt-1 block text-[var(--ink-3)]">{[fact.asOf, fact.source].filter(Boolean).join(' · ')}</span>
-    </>
-  ) : (
-    <span className="block">找不到这条依据</span>
-  )
-  return (
-    <span className="relative inline-block align-baseline" onMouseEnter={show} onMouseLeave={hide}>
-      <button ref={buttonRef} type="button" aria-describedby={tipId} aria-label={fact ? `依据 ${id}：${fact.label} ${factValue(fact)}` : `依据 ${id}`}
-        onFocus={show} onBlur={hide} onClick={show} onKeyDown={(event) => { if (event.key === 'Escape' && open) { event.stopPropagation(); hide() } }}
-        className="mx-0.5 rounded bg-[var(--accent-soft)] px-1 py-px align-[1px] text-[10px] leading-none font-semibold text-[var(--accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
-        {id}
-      </button>
-      {open && typeof document !== 'undefined'
-        ? createPortal(
-          <span ref={tipRef} role="tooltip" id={tipId}
-            className="pointer-events-none fixed z-[70] block w-60 max-w-[calc(100vw-1rem)] rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-2.5 text-left text-xs leading-snug font-normal text-[var(--ink-2)] shadow-lg"
-            style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, visibility: pos ? 'visible' : 'hidden' }}>
-            {body}
-          </span>,
-          host ?? document.body,
-        )
-        : <span role="tooltip" id={tipId} hidden>{body}</span>}
-    </span>
-  )
-}
-
+/**
+ * 带 [F#] 引用的一段文字（v5 起走 EvidenceText：数字淡虚线 + 悬停出处，正文不再显示 F 角标）。
+ * 保留旧的导出名与参数，今日页、看盘页等直接引用它的页面不用改就会去掉角标。
+ */
 export function CitedText({ text, facts }: { text: string; facts: Map<string, AIInsightFact> }) {
-  return (
-    <>
-      {splitCites(text).map((seg, i) => seg.type === 'text'
-        ? <SafeInline key={i} text={seg.text} />
-        : seg.ids.map((id) => <CiteChip key={`${i}-${id}`} id={id} fact={facts.get(id)} />))}
-    </>
-  )
+  return <EvidenceInline text={text} facts={facts} />
 }
 
+/** “依据”展开后的证据表（v5 起由 EvidenceText 的 EvidenceBasis 渲染，保留旧导出名）。 */
 export function Basis({ insight }: { insight: AIInsight }) {
-  return (
-    <div className="mt-3 space-y-2 border-t border-[var(--line)] pt-3 text-xs text-[var(--ink-2)]">
-      <table className="table w-full">
-        <thead>
-          <tr className="text-left text-[var(--ink-3)]">
-            <th className="w-12 font-medium whitespace-nowrap">编号</th>
-            <th className="font-medium">事实</th>
-            <th className="text-right font-medium">原值</th>
-            <th className="hidden font-medium sm:table-cell">日期 · 来源</th>
-          </tr>
-        </thead>
-        <tbody>
-          {insight.facts.map((f) => (
-            <tr key={f.id} className={`border-t border-[var(--line)] ${insight.cites.includes(f.id) ? '' : 'text-[var(--ink-3)]'}`}>
-              <td className="mono">{f.id}</td>
-              <td>{f.label}</td>
-              <td className="mono text-right whitespace-nowrap">{factValue(f)}</td>
-              <td className="hidden text-[var(--ink-3)] sm:table-cell">{[f.asOf, f.source].filter(Boolean).join(' · ')}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {insight.notes.length > 0 && (
-        <ul className="list-disc space-y-0.5 pl-4 text-[var(--ink-3)]">
-          {insight.notes.map((n, i) => <li key={i}>{n}</li>)}
-        </ul>
-      )}
-      {insight.external.length > 0 && (
-        <div>
-          <div className="text-[var(--ink-3)]">外部资讯（未经核实，只作参考）</div>
-          <ul className="list-disc space-y-0.5 pl-4">{insight.external.map((n, i) => <li key={i}>{n}</li>)}</ul>
-        </div>
-      )}
-      <p className="text-[var(--ink-3)]">
-        {insight.mode === 'ai'
-          ? `AI 解读里的每个数字都已和上表核对${insight.removed ? `，核对时删掉了 ${insight.removed} 句对不上的话` : ''}。不构成投资建议。`
-          : '规则摘要由上表数字按固定模板生成。不构成投资建议。'}
-      </p>
-    </div>
-  )
+  return <EvidenceBasis facts={insight.facts} cites={insight.cites} notes={insight.notes} external={insight.external} mode={insight.mode} removed={insight.removed} />
 }
 
 export type AIInsightViewProps = {
@@ -197,9 +89,7 @@ export function AIInsightView({ title: aiTitle, ruleTitle, insight, error, busy 
               <a href="#/system/settings?tab=ai" className="text-[var(--accent)] underline-offset-2 hover:underline">配置 AI 后可得到更完整的解读 →</a>
             )}
             <span className="ml-auto flex items-center gap-1.5">
-              <button type="button" className="btn btn-ghost h-7 gap-1 px-2 text-xs" aria-expanded={basisOpen} onClick={onToggleBasis}>
-                依据<ChevronDown className={`h-3.5 w-3.5 transition-transform ${basisOpen ? 'rotate-180' : ''}`} aria-hidden />
-              </button>
+              <EvidenceToggle open={basisOpen} onToggle={onToggleBasis} />
               {insight.configured && (
                 <button type="button" className="btn btn-ghost h-7 gap-1 px-2 text-xs" disabled={busy || insight.pending} onClick={onRegenerate} title="重新生成会计入当日 AI 额度">
                   <RotateCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} aria-hidden />重新生成

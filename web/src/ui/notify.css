@@ -1,73 +1,8 @@
-/* V11 分级悬浮通知：右下角，不遮挡顶部市场带；颜色全部取主题 token（深浅色自动切换）。 */
+/* V11 资讯通知 → v5 W2：悬浮卡片改为顶栏下方的单行条（样式在 ui/shell.css 的 .notify-bar）。这里只留两处共用的小件，颜色全部取主题 token。 */
 /* 放进 components 层：与 styles.css 同层，Tailwind 工具类仍可覆盖。本文件可能先于 styles.css 打包，先声明与 Tailwind 相同的层顺序。 */
 @layer theme, base, components, utilities;
 @layer components {
-  .notify-stack {
-    position: fixed;
-    right: 16px;
-    bottom: 16px;
-    z-index: 60;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    width: min(360px, calc(100vw - 32px));
-    pointer-events: none;
-  }
-  .notify-card {
-    position: relative;
-    overflow: hidden;
-    padding: 10px 30px 10px 12px;
-    border: 1px solid var(--line-strong);
-    border-left-width: 3px;
-    border-radius: var(--radius);
-    background: var(--panel);
-    box-shadow: var(--shadow-md);
-    color: var(--ink);
-    font-size: 12px;
-    cursor: pointer;
-    pointer-events: auto;
-    animation: notify-in 0.18s ease-out;
-  }
-  .notify-card.notify-urgent { border-left-color: var(--bad); }
-  .notify-card.notify-important { border-left-color: var(--warn); }
-  .notify-card.notify-general { border-left-color: var(--accent); }
-  .notify-pill {
-    align-self: flex-end;
-    padding: 6px 12px;
-    border: 1px solid var(--line-strong);
-    border-left-width: 3px;
-    border-radius: var(--radius);
-    background: var(--panel);
-    box-shadow: var(--shadow-md);
-    color: var(--ink);
-    font-size: 12px;
-    pointer-events: auto;
-  }
-  .notify-pill.notify-urgent { border-left-color: var(--bad); }
-  .notify-pill.notify-important { border-left-color: var(--warn); }
-  .notify-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 8px;
-    margin-bottom: 4px;
-    color: var(--ink-3);
-    font-size: 11px;
-  }
-  .notify-title {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    overflow: hidden;
-    color: var(--ink);
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1.45;
-    text-decoration: none;
-  }
-  .notify-title:hover { text-decoration: underline; }
-  .notify-secs { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; }
-  .notify-list { margin: 6px 0 0; padding: 0; list-style: none; color: var(--ink-2); font-size: 11px; }
+  /* 单行条右侧的关闭按钮 */
   .notify-close {
     position: absolute;
     top: 6px;
@@ -81,23 +16,7 @@
     color: var(--ink-3);
   }
   .notify-close:hover { color: var(--ink); background: var(--panel-2); }
-  .notify-timer {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 2px;
-    width: 100%;
-    background: currentColor;
-    color: var(--warn);
-    transform-origin: left;
-    animation: notify-timer 8s linear forwards;
-  }
-  .notify-general .notify-timer { color: var(--accent); }
-  .notify-timer.paused { animation-play-state: paused; }
-  /* v4 P18（复评 P2-1）：紧急通知 30 秒后收进“还有 N 条通知”，底边的进度条按 30 秒走。 */
-  .notify-timer.notify-timer-urgent { color: var(--bad); animation-duration: 30s; }
-  .notify-inline-tag { display: none; }
-  /* 顶栏铃铛：收起（或为了不挡内容没浮出来）的紧急通知 */
+  /* 消息中心铃铛：收起（3 秒到点或正在输入时没弹出来）的紧急资讯 */
   .notify-bell-urgent {
     position: absolute;
     left: 3px;
@@ -110,32 +29,7 @@
     animation: notify-pulse 1.6s ease-in-out infinite;
   }
   @keyframes notify-pulse { 50% { opacity: 0.35; } }
-  /* v4 P18 补充：首页宽屏会挡住首屏四块时，右上角顶栏下方一行紧凑提示（级别 + 标题），高约 30px、宽 320px，
-     只压住市场带最右一格标题栏的一角，不盖关键数字。 */
-  /* 首页右上角一行：钉在页面顶部（absolute，不是 fixed），往下滚时随内容离开，不压住下面各块的正文；从吸顶顶栏（z 30）下面滑走。 */
-  .notify-stack.notify-top { top: 54px; bottom: auto; right: 16px; width: min(320px, calc(100vw - 32px)); position: absolute; z-index: 29; }
-  .notify-top .notify-card { padding: 5px 28px 5px 10px; }
-  .notify-top .notify-meta, .notify-top .notify-secs, .notify-top .notify-list { display: none; }
-  .notify-top .notify-title { -webkit-line-clamp: 1; font-size: 12px; line-height: 1.45; }
-  .notify-top .notify-inline-tag { display: inline; color: var(--ink-2); font-weight: 600; }
-  .notify-top .notify-card.notify-urgent .notify-inline-tag { color: var(--bad); }
-  .notify-top .notify-close { top: 3px; }
-  /* 窄屏：通知只占一行（级别 + 标题），点它进详情；关联证券、来源等在详情里看。 */
-  @media (max-width: 639px) {
-    .notify-stack { right: 8px; bottom: 8px; width: calc(100vw - 16px); gap: 4px; }
-    .notify-card { padding: 7px 28px 7px 10px; }
-    .notify-card .notify-meta, .notify-card .notify-secs, .notify-card .notify-list { display: none; }
-    .notify-title { -webkit-line-clamp: 1; font-size: 12px; line-height: 1.4; }
-    .notify-inline-tag { display: inline; color: var(--ink-2); font-weight: 600; }
-    .notify-urgent .notify-inline-tag { color: var(--bad); }
-    .notify-close { top: 4px; }
-    .notify-pill { padding: 4px 10px; font-size: 11px; }
-  }
-  @keyframes notify-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-  @keyframes notify-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
   @media (prefers-reduced-motion: reduce) {
-    .notify-card { animation: none; }
-    .notify-timer { animation: none; }
     .notify-bell-urgent { animation: none; }
   }
 }

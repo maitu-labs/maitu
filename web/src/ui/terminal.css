@@ -1,0 +1,210 @@
+/* v5 W1：看盘三栏骨架（ui/TerminalLayout）、左栏通用列表（ui/MarketList）与跳价闪烁（ui/FlashCell）。
+   方案 4.3、4.6、5.5：左 240 / 中 1fr / 右 268，外边距 8px，栏之间 1px 分割线贴合；下方面板 216↔440。
+   只用主题 token。由 styles.css 顶部 @import 引入（组件里不 import css，方便 node --test 直接渲染组件）。 */
+
+@layer components {
+  .term {
+    --term-gap: 1px;
+    height: 100%;
+    min-height: 0;
+    padding: 8px;
+  }
+  .term-grid {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--term-left) minmax(0, 1fr) var(--term-right);
+    gap: 0 var(--term-gap);
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--line);
+  }
+  .term.no-left .term-grid { grid-template-columns: minmax(0, 1fr) var(--term-right); }
+  .term.no-right .term-grid { grid-template-columns: var(--term-left) minmax(0, 1fr); }
+  .term.no-left.no-right .term-grid { grid-template-columns: minmax(0, 1fr); }
+  .term-left, .term-center, .term-right { min-width: 0; min-height: 0; background: var(--panel); }
+  .term-left { display: flex; flex-direction: column; overflow: hidden; }
+  .term-right { overflow-y: auto; }
+  .term-center { display: flex; flex-direction: column; overflow: hidden; }
+  .term-main { flex: 1 1 auto; min-height: 0; overflow: auto; }
+
+  /* 分隔条：在下方面板顶边，可见的是面板的 1px 上边框，可点的区域 7px；悬停或键盘聚焦时整条高亮。 */
+  .term-split {
+    position: absolute;
+    top: -4px;
+    right: 0;
+    left: 0;
+    height: 7px;
+    z-index: 2;
+    cursor: row-resize;
+    touch-action: none;
+  }
+  .term-split::before {
+    content: "";
+    position: absolute;
+    inset: 3px 0;
+    background: transparent;
+    transition: background-color var(--dur-fast) var(--ease-out-quick);
+  }
+  .term-split::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 50%;
+    width: 32px;
+    height: 3px;
+    margin-left: -16px;
+    border-radius: 999px;
+    background: var(--line-strong);
+  }
+  .term-split:hover::before, .term-split:focus-visible::before { background: var(--accent); }
+  .term-split:focus-visible { outline: none; }
+  .term-bottom { position: relative; display: flex; flex: none; flex-direction: column; height: var(--term-bottom); min-height: 0; border-top: 1px solid var(--line); }
+  .term-bottom-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
+  .term-bottom-bar { flex: 1; min-width: 0; overflow-x: auto; }
+  .term-bottom-body { flex: 1; min-height: 0; overflow: auto; }
+
+  .term-icon-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .term-icon-btn:hover { border-color: var(--line-strong); color: var(--ink); background: var(--panel-2); }
+
+  /* 右栏折叠：只在窄窗口（≤1366px，1280 档）生效；宽窗口始终三栏。 */
+  .term-rail, .term-right-tools { display: none; }
+  @media (max-width: 1366px) {
+    .term-right-tools { display: flex; justify-content: flex-end; padding: 6px 8px 0; }
+    /* 折叠后：第三列是 28px 窄轨，右栏改成绝对定位的抽屉（不占网格列）。 */
+    .term.is-right-collapsed .term-grid { grid-template-columns: var(--term-left) minmax(0, 1fr) 28px; }
+    .term.is-right-collapsed.no-left .term-grid { grid-template-columns: minmax(0, 1fr) 28px; }
+    .term.is-right-collapsed .term-rail {
+      display: flex;
+      justify-content: center;
+      padding-top: 8px;
+      background: var(--panel);
+    }
+    .term.is-right-collapsed .term-rail .term-icon-btn { flex-direction: column; height: auto; padding: 6px 2px; border: 0; }
+    .term-rail-label { writing-mode: vertical-rl; letter-spacing: 2px; }
+    .term.is-right-collapsed .term-right {
+      position: absolute;
+      top: 0;
+      right: 29px;
+      bottom: 0;
+      z-index: 20;
+      width: var(--term-right);
+      border-left: 1px solid var(--line-strong);
+      box-shadow: var(--shadow-md);
+      transform: translateX(calc(100% + 29px));
+      visibility: hidden;
+      transition: transform 150ms var(--ease-out-quick), visibility 0s linear 150ms;
+    }
+    .term.is-right-collapsed.is-right-peek .term-right { transform: none; visibility: visible; transition: transform 150ms var(--ease-out-quick); }
+  }
+
+  /* ---- MarketList：看盘左栏 ---- */
+  .mlist { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .mlist-search { display: flex; flex: none; align-items: center; gap: 6px; margin: 8px 8px 0; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--ink-3); }
+  .mlist-search:focus-within { border-color: var(--accent); }
+  .mlist-input { flex: 1; min-width: 0; height: 28px; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; }
+  .mlist-input::placeholder { color: var(--ink-3); }
+  .mlist-tabs { display: flex; flex: none; gap: 2px; overflow-x: auto; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .mlist-tabs button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    height: 24px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease-out-quick), color var(--dur-fast) var(--ease-out-quick);
+  }
+  .mlist-tabs button:hover { color: var(--ink); background: var(--panel-2); }
+  .mlist-tabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+  .mlist-count { color: var(--ink-3); font-family: var(--font-mono); font-size: 11px; }
+  .mlist-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .mlist-note { margin: 0; padding: 12px; color: var(--ink-3); font-size: 12px; }
+  .mlist-rows { margin: 0; padding: 0; list-style: none; }
+  .mlist-item { position: relative; display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
+  .mlist-item.is-active { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+  .mlist-item.is-dragging { opacity: 0.5; }
+  .mlist-item.is-over { box-shadow: inset 0 2px 0 var(--accent); }
+  .mlist-item:hover:not(.is-active) { background: var(--panel-2); }
+  .mlist-grip { position: absolute; top: 50%; left: 1px; margin-top: -6px; color: var(--ink-3); opacity: 0; cursor: grab; }
+  .mlist-item:hover .mlist-grip { opacity: 1; }
+  .mlist-row {
+    display: grid;
+    flex: 1;
+    align-content: center;
+    gap: 1px;
+    min-width: 0;
+    min-height: var(--density-list-row);
+    padding: 4px 26px 4px 12px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .mlist-row:focus-visible { outline-offset: -2px; }
+  .mlist-l1, .mlist-l2 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+  .mlist-name { display: inline-flex; align-items: baseline; min-width: 0; overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+  .mlist-price { flex: none; color: var(--ink); font-size: 13px; line-height: 18px; }
+  .mlist-code { min-width: 0; overflow: hidden; color: var(--ink-3); font-size: 11px; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
+  .mlist-change { flex: none; font-size: 11px; line-height: 14px; }
+  .mlist-change:not(.up):not(.down):not(.us-up):not(.us-down) { color: var(--ink-3); }
+  .mlist-flag { position: absolute; top: 6px; right: 8px; color: var(--warn); font-size: 9px; line-height: 1; text-decoration: none; }
+  .mlist-flag.is-accent { color: var(--accent); }
+  .mlist-star {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+    opacity: 0;
+  }
+  .mlist-item:hover .mlist-star, .mlist-star:focus-visible, .mlist-star.is-on { opacity: 1; }
+  .mlist-star.is-on { color: var(--warn); }
+  .mlist-footer { flex: none; padding: 6px 12px; border-top: 1px solid var(--line); background: var(--panel-2); color: var(--ink-2); font-size: 12px; }
+
+  /* ---- 跳价闪烁：只闪背景，不改行高列宽 ---- */
+  .mt-flash { border-radius: 2px; }
+  .mt-flash-up { animation: mt-flash-up var(--dur-flash) var(--ease-out-quick); }
+  .mt-flash-down { animation: mt-flash-down var(--dur-flash) var(--ease-out-quick); }
+}
+
+@keyframes mt-flash-up { from { background-color: var(--up-soft); } to { background-color: transparent; } }
+@keyframes mt-flash-down { from { background-color: var(--down-soft); } to { background-color: transparent; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mt-flash-up, .mt-flash-down { animation: none; }
+  .term.is-right-collapsed .term-right { transition: none; }
+}

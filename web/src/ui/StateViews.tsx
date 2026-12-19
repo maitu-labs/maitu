@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
-import { AlertTriangle, Clock, Hourglass, RotateCw } from 'lucide-react'
+import { AlertTriangle, CircleSlash, Clock, Hourglass, RotateCw } from 'lucide-react'
 import { cx, hashHref, plainError, type HashHref } from './stateViewsModel'
+import { HoverTip } from './Term'
 
 // 全站统一的 5 种数据状态（方案 11.4）：Loading（加载）、Empty（真的没有内容）、Insufficient（数据不够算出结论）、
 // Stale（有数据但过期，不阻断内容）、Error（请求失败）。外观沿用现有 .empty / .error / .notice / 骨架屏样式（token 不变）。
@@ -53,12 +54,16 @@ export type EmptyStateProps = {
   className?: string
 }
 
-/** 空状态：说明为什么是空的，并给出下一步（例如“去数据同步”）；action 必填，没有下一步时传 null。 */
+/**
+ * 空状态：说明为什么是空的，并给出下一步（例如“去数据同步”）；action 必填，没有下一步时传 null。
+ * v5（方案 4.5）：一行标题 + 一个主按钮，可以再加一个带真实数据的快捷入口（EmptyQuickStart）；整体高度不超过 160px，
+ * hint 最多两行（超出的部分省略，不写三行说明）。data-empty 供体验评审脚本检查高度。
+ */
 export function EmptyState({ title, hint, action, secondary, className = '' }: EmptyStateProps) {
   return (
-    <div className={cx('empty grid justify-items-center gap-2', className)} role="status">
+    <div className={cx('empty grid justify-items-center gap-2', className)} role="status" data-empty="">
       <strong className="text-sm font-semibold text-[var(--ink)]">{title}</strong>
-      {hint && <p className="m-0 max-w-xl">{hint}</p>}
+      {hint && <p className="m-0 line-clamp-2 max-w-xl" title={typeof hint === 'string' ? hint : undefined}>{hint}</p>}
       {(action || secondary) && (
         <div className="mt-2 flex flex-wrap justify-center gap-2">
           {action && <StateActionButton action={action} />}
@@ -67,6 +72,33 @@ export function EmptyState({ title, hint, action, secondary, className = '' }: E
       )}
     </div>
   )
+}
+
+export type MissingBlockProps = {
+  /** 一行原因（来自接口的 reason；例如“东财超时，12-16 后未更新”）。 */
+  reason: ReactNode
+  /** 修复或跳转动作；确实没有可做的事时传 null。 */
+  action: StateAction | null
+  className?: string
+}
+
+/**
+ * v5 整块缺数据（方案 4.4）：一行原因 + 一个修复或跳转动作，替代满屏的“—”或 0。
+ */
+export function MissingBlock({ reason, action, className = '' }: MissingBlockProps) {
+  return (
+    <div className={cx('mt-missing', className)} role="status" data-missing="">
+      <CircleSlash className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">{reason}</span>
+      {action && <StateActionButton action={action} primary={false} />}
+    </div>
+  )
+}
+
+/** 单个格子缺失时的“—”：带 L1 悬停说明原因（接口的 reason；没有时写“暂无数据”），不用 0 冒充。 */
+export function MissingValue({ reason }: { reason?: string | null }) {
+  const why = reason?.trim() || '暂无数据'
+  return <HoverTip tip={why} className="mt-missing-value" data-term="missing"><span aria-hidden="true">—</span><span className="sr-only">缺失</span></HoverTip>
 }
 
 export type ErrorStateProps = {
