@@ -1,6 +1,8 @@
 // 全站术语的白话解释（方案第 4 节“专业术语第一次出现时给一句白话解释”、v4 第 9 节“术语表扩到全站”）。
 // 用法：<Term k="sharpe">夏普</Term>，悬停或键盘聚焦看解释；HelpTip 的“相关术语”也从这里取。纯数据，可在 Node 里测试。
 // 其他包需要新术语时在 PR 里追加条目，不改已有条目（v4 方案 12.2）。
+// v5：批次 1 的页面包在 GLOSSARY、TERM_LABELS、LABEL_TERMS 末尾各自追加，用 // v5-W<n> 注释块隔开（方案 8.2）。
+// 新条目尽量短（L1 悬停提示不超过 28 个字为宜），页面上的括号注释挪进这里，用 <Term k="…"> 悬停显示。
 
 export const GLOSSARY = {
   // ---- 回测与战绩 ----
@@ -73,6 +75,16 @@ export const GLOSSARY = {
   // ---- 加密与预测 ----
   fundingRate: '资金费率：永续合约多空双方定期互付的费用。为正时做多的人付钱给做空的人，说明看多的人更多。',
   openInterest: '持仓量：还没有平仓的合约总量。价格涨同时持仓量增加，说明有新资金在追。',
+  // v5-W1：美股规则、加密衍生品与看盘标记（供页面包把括号注释挪进 L1）
+  luld: 'LULD 涨跌幅限制：美股个股几分钟内涨跌过快，会暂停交易 5 分钟。',
+  pdt: 'PDT 日内交易规则：美股保证金账户 5 个交易日内日内交易满 4 次且资产不足 2.5 万美元，会被限制交易。',
+  circuitBreaker: '熔断：标普 500 当天跌 7%、13%、20% 时，美股全市场暂停交易。',
+  extendedHours: '盘前盘后：美股常规时段以外的交易时间，成交少，价格容易大起大落。',
+  resonance: '多周期共振：15 分钟、1 小时、4 小时、日线的方向是否一致，越一致越可信。',
+  basis: '基差：永续合约价格减现货价格。为正说明合约比现货贵，看多的人多。',
+  longShortRatio: '多空比：持多仓的账户数 ÷ 持空仓的账户数，偏高说明看多的人多。',
+  dataStale: '数据过期：这个数字停在之前的某一天，还没跟上最新交易日。',
+  secPrefix: 'XD / XR / DR：名称前的除息、除权、除权除息标记，当天股价按分红送转调整。',
 } as const
 
 export type GlossaryKey = keyof typeof GLOSSARY
@@ -95,6 +107,9 @@ export const TERM_LABELS: Partial<Record<GlossaryKey, string>> = {
   industry: '行业分类', factor: '因子', screenerPreset: '选股方案', rebalanceDay: '调仓日',
   simAccount: '模拟盘', riskQuota: '风控额度', tPlusOne: 'T+1', boardLot: '一手', slippage: '滑点', brinson: 'Brinson 归因',
   newsImportance: '重要度', mineRelated: '与我相关', fundingRate: '资金费率', openInterest: '持仓量',
+  // v5-W1
+  luld: 'LULD', pdt: 'PDT', circuitBreaker: '熔断', extendedHours: '盘前盘后', resonance: '多周期共振', basis: '基差',
+  longShortRatio: '多空比', dataStale: '数据过期', secPrefix: 'XD / XR / DR',
 }
 
 export function termLabel(k: GlossaryKey): string {
@@ -125,4 +140,7 @@ export const LABEL_TERMS: Record<string, GlossaryKey> = {
   量比: 'volumeRatio', 换手: 'turnoverRate', 换手率: 'turnoverRate', 振幅: 'amplitude', 外盘: 'outerInner', 内盘: 'outerInner', 委比: 'orderRatio', 昨收: 'prevClose',
   'PE(TTM)': 'peTTM', 市盈率: 'peTTM', PB: 'pb', 市净率: 'pb', '5年分位': 'pct5y', '5 年分位': 'pct5y', ROE: 'roe', 股息率: 'dividendYield',
   总市值: 'totalMv', 流通市值: 'floatMv', 资金费率: 'fundingRate', 持仓量: 'openInterest',
+  // v5-W1
+  LULD: 'luld', PDT: 'pdt', 熔断: 'circuitBreaker', 盘前: 'extendedHours', 盘后: 'extendedHours', 盘前盘后: 'extendedHours',
+  多周期共振: 'resonance', 共振: 'resonance', 基差: 'basis', 多空比: 'longShortRatio',
 }
