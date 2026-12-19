@@ -281,3 +281,15 @@ test('v5 W10: consecutive identical operations collapse into one row', () => {
   assert.equal(groupAudits([install(2), { ...install(1), target: 'stock_source/ths-finance' }]).length, 2)
   assert.deepEqual(groupAudits([]), [])
 })
+
+test('v5 W11：通知设置的每一行（含 7 个分类阈值行）都是“一句说明 + ⓘ”，下面不再常驻一段级别说明', async () => {
+  const src = await readFile(join(SRC, 'pages/news/NotifySettings.tsx'), 'utf8')
+  assert.match(src, /settingKey=\{`news\.notify\.thresholds\.\$\{key\}`\}[\s\S]*?description=\{<Desc text=\{CATEGORY_HINT\[key\]\} more=/, 'threshold rows carry an ⓘ')
+  for (const key of ['news.notify.thresholds"', 'news.notify.mineBoost"', 'news.notify.perMinute"']) {
+    const at = src.indexOf(`settingKey="${key}`)
+    assert.ok(at > 0, key)
+    assert.match(src.slice(at, at + 260), /description=\{<Desc /, `${key} uses Desc`)
+  }
+  assert.doesNotMatch(src, /className="setting-note"/)
+  assert.doesNotMatch(src, /右下角|铃铛/, 'v5: notices drop under the top bar and fold into the message center')
+})
