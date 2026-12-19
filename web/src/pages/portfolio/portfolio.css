@@ -1,0 +1,67 @@
+/* v6 W5（方案 6.5）：持仓页分层的页面样式。本轮不改 styles.css，样式写在这里，由 Sim.tsx 引入。颜色一律取 CSS 变量。 */
+@layer components {
+  /* 页头：分段 + 账户选择（同一行，账户名旁只有一个 ⓘ）。 */
+  .ph-account { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 12px; color: var(--ink-2); min-width: 0; }
+  .ph-account select { height: 26px; max-width: 220px; padding: 0 6px; font-size: 12px; }
+  .ph-account .ph-account-name { color: var(--ink); font-weight: 600; white-space: nowrap; }
+  .ph-account .btn { height: 26px; padding: 0 6px; }
+
+  /* 资产条：一张面板四格。 */
+  .ph-assets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ph-asset { padding: 10px 14px; min-width: 0; }
+  .ph-asset + .ph-asset { border-left: 1px solid var(--line); }
+  .ph-asset-k { font-size: 12px; color: var(--ink-2); display: flex; justify-content: space-between; gap: 8px; }
+  .ph-asset-v { margin-top: 2px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; white-space: nowrap; }
+  .ph-asset-v small { font-size: 13px; font-weight: 600; margin-left: 6px; }
+  .ph-asset-sub { margin-top: 2px; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 1023px) {
+    .ph-assets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ph-asset:nth-child(3) { border-left: 0; }
+    .ph-asset:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  }
+
+  /* 风控一行。 */
+  .ph-risk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 40px; padding: 4px 12px; font-size: 12px; }
+  .ph-risk-row .btn { height: 26px; padding: 0 10px; font-size: 12px; }
+  .ph-risk-meters { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+  .ph-mini-quota { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .ph-mini-bar { display: inline-block; width: 36px; height: 4px; border-radius: 999px; overflow: hidden; background: var(--line); }
+  .ph-mini-bar > span { display: block; height: 100%; border-radius: 999px; }
+
+  /* 首屏两栏：持仓表 + 右栏（今日待办、快捷下单）。 */
+  .ph-main { display: grid; gap: 12px; align-items: start; }
+  @media (min-width: 1200px) { .ph-main { grid-template-columns: minmax(0, 1fr) 360px; } }
+  .ph-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+
+  /* 持仓表的来源分组小标题行。 */
+  .ph-group-row th { background: var(--panel-2); font-weight: 500; font-size: 12px; color: var(--ink-2); text-align: left; }
+  .ph-source { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+  .ph-source.is-strategy { color: var(--accent); }
+
+  /* 今日待办。 */
+  .ph-todo-list { list-style: none; margin: 0; padding: 0; }
+  .ph-todo-list > li { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; font-size: 12px; border-top: 1px solid var(--line); }
+  .ph-todo-list > li:first-child { border-top: 0; }
+  .ph-todo-h { padding: 6px 12px 2px; font-size: 12px; color: var(--ink-2); font-weight: 600; }
+  .ph-todo-none { padding: 10px 12px; font-size: 13px; color: var(--ink-2); }
+  /* 第二段“持仓动态”和上面的待办用一条线分开（它不是待办）。 */
+  .ph-todo-feed { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+  /* 复盘医生面板标题行右侧的“AI 复盘医生”按钮（AIInsightCard 没有操作区插槽，按标题行位置叠放）。 */
+  .ph-doctor { position: relative; }
+  .ph-doctor-action { position: absolute; top: 10px; right: 12px; }
+
+  /* 快捷模拟下单（右栏窄版）。 */
+  .ph-quick { display: grid; gap: 8px; padding: 8px 12px 12px; }
+  .ph-quick-row { display: flex; gap: 8px; }
+  .ph-quick-row > * { min-width: 0; }
+  .ph-quick-row .btn { flex: 1; justify-content: center; }
+
+  /* 调仓预览抽屉。 */
+  .ph-preview-source { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); font-size: 12px; color: var(--ink-2); }
+  .ph-outside { padding: 8px 12px; border: 1px solid var(--warn); border-radius: var(--radius); font-size: 12px; }
+  .ph-untouched { font-size: 12px; color: var(--ink-2); }
+  .ph-untouched summary { cursor: pointer; }
+
+  /* 复盘分段的交易记录：限高滚动。 */
+  .ph-orders-scroll { max-height: 520px; overflow: auto; }
+}
