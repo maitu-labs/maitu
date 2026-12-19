@@ -342,7 +342,7 @@ export default function App() {
             data-ux-block="search"
           >
             <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" aria-hidden />
-            <span className="hidden truncate xl:inline">代码 / 名称 / 美股 / 币种</span>
+            <span className="hidden truncate xl:inline">代码 / 名称 / 美股</span>
             <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1 text-[11px] text-[var(--ink-3)] xl:inline">Ctrl K</kbd>
           </button>
           <div className="shell-utils" data-ux-block="topbar-utils">
