@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"market-thermometer/internal/job"
@@ -47,7 +48,28 @@ func (s *Server) simProposals(w http.ResponseWriter, r *http.Request) {
 	if s.simErr(w, err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	// v6-W1b：每份提案带策略名称（任意 key）与下一次收盘评估时间；旧字段照旧。
+	var keys []string
+	for _, p := range items {
+		if p.StrategyKey != "" && !slices.Contains(keys, p.StrategyKey) {
+			keys = append(keys, p.StrategyKey)
+		}
+	}
+	names, err := job.StrategyKeyNames(r.Context(), s.store, keys)
+	if s.simErr(w, err) {
+		return
+	}
+	next := job.NextEvalAt(r.Context(), s.store, s.now())
+	type proposalView struct {
+		store.SimProposal
+		StrategyName string `json:"strategyName"`
+		NextEvalAt   string `json:"nextEvalAt"`
+	}
+	out := make([]proposalView, 0, len(items))
+	for _, p := range items {
+		out = append(out, proposalView{SimProposal: p, StrategyName: names[p.StrategyKey], NextEvalAt: next})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) approveSimProposal(w http.ResponseWriter, r *http.Request) {

@@ -116,6 +116,9 @@ func TestTrackOverviewEndpoint(t *testing.T) {
 		}
 	}
 	for _, kind := range append(store.SignalKinds, store.SignalNewsAI) {
+		if kind == store.SignalStrategy {
+			continue // v6-W1b：“我的策略”每条绑定的策略一行，没有跟踪的策略时没有这一组
+		}
 		if !kinds[kind] {
 			t.Fatalf("missing kind %s", kind)
 		}

@@ -30,6 +30,19 @@ type WorkspaceBackup struct {
 	Notes         []WorkspaceNote      `json:"notes"`
 	// v6-W2：已隐藏的内置策略（builtin:*）。用户策略的隐藏状态跟着各自的条目走（id 换机后会变）。
 	HiddenBuiltins []string `json:"hiddenBuiltins,omitempty"`
+	// v6-W1b：模拟盘的策略跟踪绑定。账户本身不在备份里，恢复时只挂到同名的现有账户上；策略按可移植的引用找回
+	// （内置按 key，自定义 / 轮动按名称 + spec，温度计按名称；多因子方案不在备份里，跳过）。
+	SimBindings []WorkspaceBinding `json:"simBindings,omitempty"`
+}
+
+// WorkspaceBinding 是一条可移植的策略跟踪绑定。
+type WorkspaceBinding struct {
+	AccountName  string               `json:"accountName"`
+	StrategyKey  string               `json:"strategyKey"` // 导出时的 key（只有 builtin:* 能原样恢复）
+	StrategyName string               `json:"strategyName,omitempty"`
+	Spec         *backtest.CustomSpec `json:"spec,omitempty"` // cs:*：按名称 + spec 找回恢复后的 id
+	AllocPct     float64              `json:"allocPct"`
+	Mode         string               `json:"mode"`
 }
 
 type WorkspaceStrategy struct {
@@ -242,6 +255,29 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 	})
 	if err != nil {
 		return out, err
+	}
+	out.SimBindings, err = workspaceRows(ctx, tx, `SELECT a.name, b.strategy_key, b.alloc_pct, b.mode,
+		COALESCE((SELECT c.name FROM custom_strategy c WHERE 'cs:'||c.id=b.strategy_key), (SELECT t.name FROM strategy_thermo t WHERE 'thermo:'||t.sid=b.strategy_key), ''),
+		COALESCE((SELECT c.spec_json FROM custom_strategy c WHERE 'cs:'||c.id=b.strategy_key), '')
+		FROM sim_binding b JOIN sim_account a ON a.id=b.account_id ORDER BY b.account_id, b.id`, func(row scanner) (WorkspaceBinding, error) {
+		var v WorkspaceBinding
+		var spec string
+		if err := row.Scan(&v.AccountName, &v.StrategyKey, &v.AllocPct, &v.Mode, &v.StrategyName, &spec); err != nil {
+			return v, err
+		}
+		if spec != "" {
+			v.Spec = &backtest.CustomSpec{}
+			if err := json.Unmarshal([]byte(spec), v.Spec); err != nil {
+				return v, err
+			}
+		}
+		return v, nil
+	})
+	if err != nil {
+		return out, err
+	}
+	if len(out.SimBindings) == 0 {
+		out.SimBindings = nil
 	}
 	out.Notes, err = workspaceRows(ctx, tx, `SELECT target,title,content,tags,created_at,updated_at FROM research_note ORDER BY id`, func(row scanner) (WorkspaceNote, error) {
 		var v WorkspaceNote

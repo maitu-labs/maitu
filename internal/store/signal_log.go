@@ -56,10 +56,11 @@ const (
 	SignalScreener = "screener" // 选股预设每日前 N 只
 	SignalNews     = "news"     // 重要度 ≥2 且有关联证券的资讯簇
 	SignalUnusual  = "unusual"  // 自选、持仓的盘中异动
+	SignalStrategy = "strategy" // v6-W1b：跟踪中的策略目标仓位变化（subject 为策略 key，params_version 为 spec_version）
 )
 
 // SignalKinds 是全部信号类别（接口校验与总览用）。
-var SignalKinds = []string{SignalPosition, SignalTiming, SignalAlert, SignalScreener, SignalNews, SignalUnusual}
+var SignalKinds = []string{SignalPosition, SignalTiming, SignalAlert, SignalScreener, SignalNews, SignalUnusual, SignalStrategy}
 
 // 信号来源：live 为上线后点时留档；backtest 预留给历史回放写入（目前回测部分即时计算，不落表）。
 const (

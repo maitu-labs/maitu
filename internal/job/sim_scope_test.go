@@ -300,3 +300,43 @@ func TestUpgradedFollowAccountOwnsOldHoldings(t *testing.T) {
 		t.Fatalf("手工持仓应列为不会动：%+v", exit.Protected)
 	}
 }
+
+// V10 在多绑定下重跑（W1b）：同一账户绑两条策略，其中一条的标的正是账户里手工持有的个股；
+// 两份提案都没有范围外卖单，手工持有的个股在目标为 0 时也不卖。
+func TestS3aMultipleBindingsKeepUnrelatedHoldings(t *testing.T) {
+	r, now, item := s3aFixture(t)
+	ctx := t.Context()
+	account := s3aAccount(t, r, now, "多绑定")
+	exit, err := r.store.SaveCustomStrategy(ctx, store.CustomStrategyItem{Name: "美的从不买入", Spec: backtest.CustomSpec{
+		Target: backtest.CustomTarget{Kind: "stock", Code: "000333"}, From: "2026-11-27", PositionPct: 1,
+		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "lt", Param1: 1, Value: -100}}, StopLossPct: 10,
+	}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SetSimBindings(ctx, account, []SimBindingInput{
+		{StrategyKey: CustomStrategyKey(item.ID), AllocPct: 0.3, Mode: store.SimFollowProposal},
+		{StrategyKey: CustomStrategyKey(exit), AllocPct: 0.3, Mode: store.SimFollowProposal},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	r.followSimAccounts(ctx, now)
+	proposals, err := r.store.SimProposals(ctx, account)
+	if err != nil || len(proposals) != 2 {
+		t.Fatalf("两份提案：%+v %v", proposals, err)
+	}
+	for _, p := range proposals {
+		var plan RebalancePlan
+		if err := json.Unmarshal(p.Plan, &plan); err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range plan.Orders {
+			if o.Side == sim.Sell {
+				t.Fatalf("%s 的提案里出现卖单：%+v", p.StrategyKey, o)
+			}
+		}
+		if p.StrategyKey == CustomStrategyKey(exit) && (p.Status != "no_orders" || len(plan.Orders) != 0) {
+			t.Fatalf("目标为 0、名下为 0：不动手工持有的 000333：%+v", p)
+		}
+	}
+}
