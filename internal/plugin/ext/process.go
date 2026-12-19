@@ -186,8 +186,14 @@ func (p *Process) callOnce(ctx context.Context, method string, params, result an
 	defer p.release(worker)
 	err = worker.call(ctx, method, params, result)
 	var re *rpcError
-	if err != nil && !errors.As(err, &re) {
-		p.setInfo(func(s *Status) { s.LastError = err.Error() })
+	switch {
+	case err == nil || errors.As(err, &re):
+		// 插件正常应答（含业务错误）：进程已恢复，清掉之前的进程级错误（v5 终审 P1-1）。
+		p.clearLastError()
+	case callerGone(ctx, err):
+		// 调用方取消或调用方自己的期限到了（例如切页时浏览器取消请求）：不是插件出错，不记 LastError。
+	default:
+		p.setInfo(func(s *Status) { s.LastError, s.LastErrorAt = err.Error(), clock().UTC().Format(time.RFC3339) })
 	}
 	if re != nil {
 		// 插件返回的错误文字会进同步状态、交叉核对结果、宿主日志和接口响应：先抹掉密钥配置值（T3 排查补上）。
@@ -196,6 +202,22 @@ func (p *Process) callOnce(ctx context.Context, method string, params, result an
 		p.guardMu.Unlock()
 	}
 	return err
+}
+
+// callerGone 判断这次失败是否只是因为调用方的 ctx 已经结束（取消或调用方期限到）。
+// 插件自身超时返回的错误也包着 context.DeadlineExceeded（来自宿主内部的计时），但那时调用方的 ctx 还没结束，照常记错。
+func callerGone(ctx context.Context, err error) bool {
+	cerr := ctx.Err()
+	return cerr != nil && errors.Is(err, cerr)
+}
+
+// clearLastError 在插件正常应答后清掉最近一次进程级错误。
+func (p *Process) clearLastError() {
+	p.infoMu.Lock()
+	defer p.infoMu.Unlock()
+	if p.info.LastError != "" {
+		p.info.LastError, p.info.LastErrorAt = "", ""
+	}
 }
 
 func (p *Process) borrow(ctx context.Context) (*processWorker, error) {
@@ -610,16 +632,17 @@ func (p *Process) logStderr(line string) {
 
 // Status 是插件进程的运行状态。
 type Status struct {
-	Running   bool     `json:"running"`
-	Workers   int      `json:"workers"` // 当前活跃的子进程数
-	PoolSize  int      `json:"poolSize"`
-	Disabled  bool     `json:"disabled"`
-	PID       int      `json:"pid,omitempty"`
-	Starts    int      `json:"starts"` // 最近 10 分钟内的启动次数
-	LastError string   `json:"lastError,omitempty"`
-	Stderr    []string `json:"stderr"`
-	Command   []string `json:"command"`
-	Dir       string   `json:"dir"`
+	Running     bool     `json:"running"`
+	Workers     int      `json:"workers"` // 当前活跃的子进程数
+	PoolSize    int      `json:"poolSize"`
+	Disabled    bool     `json:"disabled"`
+	PID         int      `json:"pid,omitempty"`
+	Starts      int      `json:"starts"`                // 最近 10 分钟内的启动次数
+	LastError   string   `json:"lastError,omitempty"`   // 最近一次进程级错误（超时、崩溃、协议错误、启动失败）；调用方取消不记，插件之后正常应答即清空
+	LastErrorAt string   `json:"lastErrorAt,omitempty"` // LastError 的时间（RFC3339，UTC）
+	Stderr      []string `json:"stderr"`
+	Command     []string `json:"command"`
+	Dir         string   `json:"dir"`
 
 	// 协议 v2（插件从未启动过时 Protocol 为 0）。
 	Protocol       int          `json:"protocol,omitempty"`       // 协商后的协议版本

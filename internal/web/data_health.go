@@ -389,13 +389,17 @@ func (s *Server) fundamentalHealth(ctx context.Context, now time.Time, hasStocks
 	return d
 }
 
+// indexHealthNote 是指数两行的口径（数据健康页 L1 悬停，≤28 字）：这里看的是收盘后入库的日线，
+// 和看盘页、估值页盘中用的实时快照不是同一条链路，两边日期可能不同（v5 终审 P2-10）。
+const indexHealthNote = "看本地指数日线库（收盘后入库），不是看盘页的实时快照"
+
 func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, expected string) job.HealthDomain {
 	d := job.HealthDomain{Domain: job.HealthDomainCNIndices, Label: "境内宽基指数", Group: job.HealthGroupOther, Expected: expected,
-		Affects: []string{"指数走势", "风格罗盘", "估值雷达"}}
+		Affects: []string{"指数走势", "风格罗盘", "估值雷达"}, Note: indexHealthNote}
 	action := "sync.cn-indices"
 	if global {
 		d = job.HealthDomain{Domain: job.HealthDomainGlobal, Label: "海外与宏观指数", Group: job.HealthGroupOther,
-			Expected: job.GlobalIndexExpected(now), Affects: []string{"全球市场走势"}}
+			Expected: job.GlobalIndexExpected(now), Affects: []string{"全球市场走势"}, Note: indexHealthNote}
 		action = "sync.global-indices"
 	}
 	dates, err := s.store.LatestIndexDates(ctx)
@@ -410,9 +414,12 @@ func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, ex
 		}
 		total++
 		last := dates[def.Code]
-		if last == "" && def.Code == "000300" {
-			// 沪深300 的策略指数日线直接复用核心指标“沪深300 收盘价”（见 job.strategyIndexBars），index_bar 里本来就没有
-			last, _ = s.store.LastDate(ctx, ds.CNHS300Close)
+		if def.Code == "000300" {
+			// 沪深300 的指数日线是 index_bar 与核心指标“沪深300 收盘价”合并读（见 job.loadStrategyIndex 的 withLegacyHS300Closes），
+			// 合并后已到最新时不再补 index_bar，所以 index_bar 里的 000300 会停在核心指标落后的那天。按合并后的最新日期算，
+			// 与数据新鲜度（data_freshness.go）同一口径（v5 终审 P2-10：此前只在 index_bar 没有 000300 时才看核心指标）。
+			core, _ := s.store.LastDate(ctx, ds.CNHS300Close)
+			last = max(last, core)
 		}
 		if last != "" {
 			covered++

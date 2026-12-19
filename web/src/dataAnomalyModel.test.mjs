@@ -36,6 +36,13 @@ test('row keeps the plain reason in the cell and the raw error for the hover onl
   assert.equal(row.raw, 'context deadline exceeded')
   assert.equal(row.affects, '温度计、杠杆')
   assert.deepEqual(row.fix, { label: '重拉', estimate: '约 1 分钟' })
+  assert.equal(row.note, undefined)
+})
+
+test('scope note from the API goes with the row for the label hover (v5 P2-10)', () => {
+  const row = anomalyRow(d('indices.cn', 'partial', { label: '境内宽基指数', note: '看本地指数日线库（收盘后入库），不是看盘页的实时快照' }))
+  assert.match(row.note ?? '', /日线库/)
+  assert.equal(row.label, '境内宽基指数')
 })
 
 test('a syncing row shows progress instead of a fix button', () => {
