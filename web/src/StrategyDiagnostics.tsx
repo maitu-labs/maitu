@@ -38,7 +38,8 @@ function axesFor(spec: CustomSpec): ScanOption[] {
   return options
 }
 
-export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec; saved: CustomStrategyItem[] }) {
+/** v6-W6：saved 不传时不显示“已保存策略对比”（编辑页的对比栏用 /api/strategies/compare 承担）。 */
+export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec; saved?: CustomStrategyItem[] }) {
   const options = axesFor(spec)
   const [x, setX] = useState<ScanOption>()
   const [y, setY] = useState<ScanOption>()
@@ -83,7 +84,7 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
     setBusy('compare')
     setError('')
     try {
-      const chosen = saved.filter((item) => ids.includes(item.id))
+      const chosen = (saved ?? []).filter((item) => ids.includes(item.id))
       setCompared(await Promise.all(chosen.map(async (item) => ({ id: item.id, name: item.name, result: (await api.runCustomBacktest(item.spec)).result }))))
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy('') }
@@ -116,6 +117,7 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
       </tbody></table></div>
     </div>}
     <WalkForwardDiagnostics spec={spec} axis={effectiveX} axisLabel={effectiveX.label} candidates={xValues} />
+    {saved && <>
     <h3 className="mt-5 text-base font-semibold">已保存策略对比</h3>
     <div className="flex flex-wrap items-center gap-3 text-xs">
       {saved.length < 2 && <span className="muted">保存至少两条策略后可对比。</span>}
@@ -128,6 +130,7 @@ export default function StrategyDiagnostics({ spec, saved }: { spec: CustomSpec;
         return { name, type: 'line', showSymbol: false, data: calendar.map((date) => byDate.get(date) ?? null) }
       }) }} />
       <div className="table-scroll"><table className="table static"><thead><tr><th>策略</th><th>实际区间</th><th className="num">收益</th><th className="num">夏普</th><th className="num">最大回撤</th></tr></thead><tbody>{compared.map(({ id, name, result }) => <tr key={id}><th scope="row">{name}</th><td className="mono whitespace-nowrap">{result.from} 至 {result.to}</td><td className="num"><Delta value={result.summary.totalRet} digits={1} /></td><td className="num">{fmtNumber(result.summary.sharpe,2)}</td><td className="num">{pct(result.summary.maxDD)}</td></tr>)}</tbody></table></div>
+    </>}
     </>}
   </section>
 }

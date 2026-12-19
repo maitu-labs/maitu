@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { PanelLeftClose, PanelLeftOpen, SlidersHorizontal } from 'lucide-react'
 import type { Workbench } from './backtestRoute'
+// v6-W6：工作台也会在策略编辑页、高级工具页里单独出现，骨架样式由组件自己引入（原来只有回测页引入）。
+import './pages/strategy/strategy.css'
 
 export type BacktestWorkbenchProps = {
   /** 工作台键（thermo / custom / rotation / multifactor / lab / combo），写进 data-workbench 供截图与评审脚本定位。 */

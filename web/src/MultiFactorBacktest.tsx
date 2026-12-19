@@ -1,7 +1,7 @@
 import { pct, signedPct } from './fmt'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Play, Save, Trash2, X } from 'lucide-react'
-import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type MultiFactorStrategy, type Sufficiency } from './api'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Play, X } from 'lucide-react'
+import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type Sufficiency } from './api'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
 import { backtestConclusion } from './backtestConclusion'
 import { BacktestConclusion } from './ui/BacktestConclusion'
@@ -11,7 +11,6 @@ import { FULL_MARKET_BACKFILL } from './insufficientCopy'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
-import { useConfirm, useToast } from './ui/Feedback'
 import { MF_FACTORS, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight, visibleFactorKeys } from './multiFactor'
 import { describeScreen, screenUsesCurrentState, withoutScreenKeys } from './multiFactorScreen'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
@@ -19,6 +18,7 @@ import { multiFactorReport } from './researchReports'
 import { ErrorState } from './ui/StateViews'
 import { BacktestWorkbench } from './BacktestWorkbench'
 import { DateField } from './ui/TimeDateField'
+import type { WorkbenchEdit } from './pages/strategy/edit/editModel'
 
 // P9-C4 多股多因子截面回测工作台：本地全市场复权日线 + 估值 / 财报 / 分红 + 通达信主行业，
 // 决策日 T 选股、T+1 收盘调仓，严格无未来函数；方案可保存并在模拟盘生成当期调仓提案。
@@ -33,26 +33,29 @@ function blockedText(r: MultiFactorRebalance) {
   ].filter(Boolean)
   return parts.length ? parts.join('；') : '—'
 }
-export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<MultiFactorSpec> }) {
+/** 接口里存的权重是归一化后的小数，界面上按百分数编辑（与原来“已保存”方案载入时同一换算）。 */
+function fromSaved(spec: MultiFactorSpec): MultiFactorSpec {
+  return { ...defaultMultiFactorSpec(), ...spec, weights: Object.fromEntries(Object.entries(spec.weights ?? {}).map(([k, v]) => [k, Math.round(v * 100)])) }
+}
+
+/**
+ * 多因子工作台。v6-W6（方案 6.2）：套在策略编辑页的统一页头里：方案名称、保存与“已保存”标签移到页头和策略库。回测请求和默认值不变。
+ */
+export default function MultiFactorBacktest({ edit, prefill }: { edit: WorkbenchEdit<MultiFactorSpec>; prefill?: Partial<MultiFactorSpec> }) {
   const carried = carriedFromScreener(prefill)
-  const [spec, setSpec] = useState<MultiFactorSpec>(() => ({ ...defaultMultiFactorSpec(), ...prefill }))
+  const [spec, setSpec] = useState<MultiFactorSpec>(() => (edit.spec ? fromSaved(edit.spec) : { ...defaultMultiFactorSpec(), ...prefill }))
   const [result, setResult] = useState<MultiFactorResult | null>(null)
   const [sufficiency, setSufficiency] = useState<Sufficiency>()
   const backfill = useFullMarketBackfill()
   const [elapsed, setElapsed] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState<MultiFactorStrategy[]>([])
-  const [name, setName] = useState('')
-  const [currentId, setCurrentId] = useState<number | undefined>()
   const [openRebalance, setOpenRebalance] = useState<string>('')
   const abort = useRef<AbortController | null>(null)
-  const confirm = useConfirm()
-  const toast = useToast()
-
-  const loadSaved = useCallback(() => api.multiFactorStrategies().then((r) => setSaved(r.items), () => setSaved([])), [])
-  useEffect(() => { void loadSaved() }, [loadSaved])
   useEffect(() => () => abort.current?.abort(), [])
+  // 页头的保存按当前 spec（权重去掉 0）提交：每次改动都报给编辑页。
+  const { onSpec } = edit
+  useEffect(() => { onSpec({ ...spec, weights: cleanWeights(spec.weights) }) }, [spec, onSpec])
   // 选股条件里的行业 / 板块是代码，展示时换成名称（未同步板块时原样显示代码）
   const needBoardNames = Boolean(spec.screen?.industry || spec.screen?.board)
   const [boardNames, setBoardNames] = useState<Record<string, string>>({})
@@ -90,31 +93,6 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
       if (!ctrl.signal.aborted) setError(e instanceof ApiError ? e.message : String(e))
     } finally {
       if (abort.current === ctrl) setBusy(false)
-    }
-  }
-
-  const save = async () => {
-    const nm = name.trim()
-    if (!nm) { setError('请填写方案名称'); return }
-    try {
-      const item = await api.saveMultiFactorStrategy({ id: currentId, name: nm, spec: { ...spec, weights: cleanWeights(spec.weights) } })
-      setCurrentId(item.id)
-      toast.success(`已保存多因子方案「${item.name}」，可在模拟盘生成调仓提案`)
-      await loadSaved()
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e))
-    }
-  }
-
-  const remove = async (item: MultiFactorStrategy) => {
-    const ok = await confirm({ title: '删除多因子方案', message: `删除方案「${item.name}」？`, confirmText: '删除', danger: true })
-    if (!ok) return
-    try {
-      await api.deleteMultiFactorStrategy(item.id)
-      if (currentId === item.id) setCurrentId(undefined)
-      await loadSaved()
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e))
     }
   }
 
@@ -211,23 +189,6 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
           </select>
         )}
       </section>
-      <section className="grid gap-2 text-xs" aria-label="保存方案">
-        <div className="flex flex-wrap items-center gap-2">
-          <input className="input h-8 min-w-0 flex-1" placeholder="方案名称" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
-          <button type="button" className="btn" onClick={() => void save()}><Save size={14} />{currentId ? '更新方案' : '保存方案'}</button>
-        </div>
-        {saved.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="muted">已保存：</span>
-            {saved.map((item) => (
-              <span key={item.id} className={`tag ${item.id === currentId ? 'tag-ok' : 'tag-muted'} inline-flex items-center gap-1`}>
-                <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-inherit" onClick={() => { setExtraFactors([]); setSpec({ ...defaultMultiFactorSpec(), ...item.spec, weights: Object.fromEntries(Object.entries(item.spec.weights).map(([k, v]) => [k, Math.round(v * 100)])) }); setName(item.name); setCurrentId(item.id) }}>{item.name}</button>
-                <button type="button" aria-label={`删除${item.name}`} className="cursor-pointer border-0 bg-transparent p-0 text-inherit" onClick={() => void remove(item)}><Trash2 size={12} /></button>
-              </span>
-            ))}
-          </div>
-        )}
-      </section>
       </>}>
       <p className="m-0 text-xs text-[var(--ink-3)]" title="决策日 T 只用 T 收盘及以前数据（财报须早于 T 发布），T+1 收盘按复权价调仓；股票池含已退市股票。">无未来函数：T 日选股、T+1 收盘调仓，含已退市股票</p>
       {error && <ErrorState error={error} />}
@@ -236,7 +197,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
       {result && (
         <>
           <BacktestConclusion conclusion={backtestConclusion({
-            subject: '这个选股组合', from: result.dates[0], to: result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
+            subject: edit.subject, from: result.dates[0], to: result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
             base: { label: '沪深300', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
           })} actions={<AIBacktestReviewButton kind="multifactor" className="btn-ghost h-7 px-2 text-xs" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />} />
           <BacktestSufficiencyNotice value={sufficiency}
@@ -244,6 +205,7 @@ export default function MultiFactorBacktest({ prefill }: { prefill?: Partial<Mul
             eta={FULL_MARKET_BACKFILL.eta}
             action={backfill.action} />
           {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
+          {edit.compare}
           <section className="panel space-y-2 p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <strong>净值对比沪深300</strong>

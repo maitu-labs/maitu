@@ -69,7 +69,8 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'cloud', label: '云图', pages: ['cloud'], display: 'primary' },
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
   { key: 'news', label: '资讯', pages: ['news'], display: 'primary' },
-  { key: 'strategy', label: '策略', pages: ['signals', 'backtest'], display: 'primary' },
+  // v6-W6（方案 5.1，批次 1）：“策略”默认落在策略库；旧的“策略回测”分段先留着，隐藏与跳转在 W7。
+  { key: 'strategy', label: '策略', pages: ['library', 'signals', 'backtest'], display: 'primary' },
   { key: 'portfolio', label: '持仓', pages: ['sim', 'portfolio'], display: 'primary', ownSegments: true },
   { key: 'research', label: '研究', pages: ['valuation', 'factors', 'notes'], display: 'menu' },
   { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
@@ -92,7 +93,7 @@ export const PAGE_META: PageMeta[] = [
   { path: 'signals', route: 'strategy/signals', label: '信号表现', workspace: 'strategy' },
   // v6-W3（方案 5.1、8.2）：策略页新路由的壳。批次 0 只开地址和占位页，不进分段、不改“策略”的默认落点；
   // 策略库、编辑页由 W6 换成正式页面，一句话建策略由 W4b 换成草稿页，旧入口的隐藏与跳转在 W7。
-  { path: 'library', route: 'strategy/library', label: '策略库', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
+  { path: 'library', route: 'strategy/library', label: '策略库', workspace: 'strategy', moduleKey: 'backtest' },
   { path: 'strategy-edit', route: 'strategy/edit', label: '策略编辑', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
   { path: 'strategy-new', route: 'strategy/new', label: '一句话建策略', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
   { path: 'strategy-tools', route: 'strategy/tools', label: '高级工具', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
@@ -124,6 +125,7 @@ export const LEGACY_ROUTES: Record<string, string> = {
   funds: 'watch/funds',
   backtest: 'strategy/backtest',
   signals: 'strategy/signals',
+  library: 'strategy/library', // v6-W6：策略库进了分段，页面键也能当短地址（与其他分段页一致）
   sim: 'portfolio',
   calendar: 'portfolio/calendar',
   valuation: 'research/valuation',

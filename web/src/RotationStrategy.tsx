@@ -1,6 +1,6 @@
 import { fmtNumber } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Play, Plus, Save, Trash2, X } from 'lucide-react'
+import { Play, X } from 'lucide-react'
 import { api, type CustomStrategyItem, type RotationResult, type RotationSpec, type SecurityHit, type Sufficiency } from './api'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
 import { backtestConclusion } from './backtestConclusion'
@@ -11,9 +11,7 @@ import { isInsufficient } from './ui/stateViewsModel'
 import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
 import { useChartTheme } from './hooks/useChartTheme'
-import { useConfirm, useToast } from './ui/Feedback'
-import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
-import StrategyRebalance from './StrategyRebalance'
+import StrategyWatch from './StrategyWatch'
 import { RotationDiagnostics } from './StrategyDiagnostics'
 import TradeDetails from './TradeDetails'
 import ResearchReportActions from './ResearchReport'
@@ -23,21 +21,21 @@ import { BacktestWorkbench } from './BacktestWorkbench'
 import { DateField } from './ui/TimeDateField'
 import { SecName } from './ui/SecName'
 import { addToPool, pickSecurityName, poolLabel, poolName, removeFromPool, splitCodes } from './backtestPool'
+import type { WorkbenchEdit } from './pages/strategy/edit/editModel'
 
 const defaults: RotationSpec = {
   universe: ['510300', '159915', '588000'], lookback: 20, factor: 'roc', frequency: 'weekly', every: 5,
   top: 1, weighting: 'equal', filter: 'positive', filterMA: 60, safeAsset: '511010',
   costBps: 5, from: '2018-01-01', to: '', split: '2023-01-01',
 }
-const templates: { name: string; spec: RotationSpec }[] = [
-  { name: '大小盘动量轮动', spec: defaults },
-  { name: '股债金全天候动量', spec: { ...defaults, universe: ['510300', '511010', '518880'], safeAsset: '', factor: 'sharpe', weighting: 'inverse_vol', frequency: 'monthly', top: 2 } },
-  { name: '红利＋成长双轮驱动', spec: { ...defaults, universe: ['510880', '159915', '588000'], factor: 'slope_r2', filter: 'ma', top: 2 } },
-]
 const percent = (value: number) => `${fmtNumber(value * 100,1)}%`
 
-export default function RotationStrategy({ initialPool, initialStrategyId }: { initialPool?: string[]; initialStrategyId?: number }) {
-  const [spec, setSpec] = useState<RotationSpec>(() => initialPool
+/**
+ * 轮动工作台。v6-W6（方案 6.2）：套在策略编辑页的统一页头里：模板下拉、已保存下拉、名称与保存按钮、“带入模拟盘调仓”移走了
+ * （3 个模板现在是策略库里的内置策略）；内置策略参数区只读。回测请求和默认值不变。
+ */
+export default function RotationStrategy({ edit, initialPool, customId }: { edit: WorkbenchEdit<RotationSpec>; initialPool?: string[]; customId?: number }) {
+  const [spec, setSpec] = useState<RotationSpec>(() => edit.spec ? { ...defaults, ...edit.spec } : initialPool
     ? { ...defaults, universe: initialPool, safeAsset: initialPool.includes(defaults.safeAsset) ? '' : defaults.safeAsset }
     : defaults)
   // v5 W8：标的池是代码数组（芯片显示名称 + 代码），请求里的 universe 不变。
@@ -50,21 +48,14 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
   const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
   const [rulesOpen, setRulesOpen] = useState(true)
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
-  const [selected, setSelected] = useState<number | undefined>()
-  const [name, setName] = useState(initialPool ? '风格轮动' : templates[0].name)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
-  const toast = useToast()
   const chartTheme = useChartTheme()
-  const confirm = useConfirm()
 
-  const applySpec = useCallback((value: RotationSpec, label: string, id?: number) => {
-    setSpec(value)
-    setPool([...value.universe])
-    setName(label)
-    setSelected(id)
-  }, [])
-  const inputSpec = () => ({ ...spec, universe: pool, safeAsset: spec.safeAsset.trim() })
+  const inputSpec = useCallback(() => ({ ...spec, universe: pool, safeAsset: spec.safeAsset.trim() }), [spec, pool])
+  // 页头的保存按当前 spec（标的池合进 universe）提交：每次改动都报给编辑页。
+  const { onSpec } = edit
+  useEffect(() => { onSpec(inputSpec()) }, [inputSpec, onSpec])
   // 标的池与避险 ETF 的名称：逐只按代码查一次（已查过的不再查；查不到记空串，界面写“名称未知”）。
   const safeCode = spec.safeAsset.trim()
   const requested = useRef(new Set<string>())
@@ -109,41 +100,25 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
   }), [])
   useEffect(() => {
     let active = true
-    void loadSaved().then(items => {
-      if (!active || !initialStrategyId) return
-      const item = items.find(row => row.id === initialStrategyId)
-      if (item?.spec.rotation) applySpec(item.spec.rotation, item.name, item.id)
-      else setError('该轮动策略已不存在或无法读取。')
-    }, (err: Error) => { if (active) setError(err.message) })
+    void loadSaved().catch((err: Error) => { if (active) setError(err.message) })
     return () => { active = false }
-  }, [applySpec, initialStrategyId, loadSaved])
+  }, [loadSaved])
 
   const run = async (value: RotationSpec) => {
     setBusy('run')
     setError('')
     try { setResult(await api.rotationBacktest(value)) }
     catch (err) { setError(err instanceof Error ? err.message : String(err)) }
-    finally { setBusy('') }
+    finally { setBusy(''); edit.onSettled?.() } // 对比面板等工作台回测回来再算
   }
-  const save = async () => {
-    setBusy('save')
-    setError('')
-    try {
-      const res = await api.saveCustomStrategy({ id: selected, name, spec: { rotation: inputSpec() } })
-      setSelected(res.id)
-      await loadSaved()
-      toast.success('轮动策略已保存')
-    } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
-    finally { setBusy('') }
-  }
-  const remove = async () => {
-    if (!selected || !await confirm({ title: '删除轮动策略', message: `删除「${name}」？`, confirmText: '删除', danger: true })) return
-    setBusy('delete')
-    setError('')
-    try { await api.deleteCustomStrategy(selected); setSelected(undefined); await loadSaved() }
-    catch (err) { setError(err instanceof Error ? err.message : String(err)) }
-    finally { setBusy('') }
-  }
+  // 打开已有策略时直接回测一次（新建时等用户填好再点）。
+  const initialSpec = useRef(edit.spec ? { ...defaults, ...edit.spec } : undefined)
+  useEffect(() => {
+    const first = initialSpec.current
+    if (!first) return
+    initialSpec.current = undefined // 只在打开时跑一次
+    void run({ ...first, safeAsset: first.safeAsset.trim() })
+  })
 
   const legend = useMemo(() => ({ type: 'scroll', top: 2, left: 8, right: 12, textStyle: { color: chartTheme.css('--ink-2') }, pageTextStyle: { color: chartTheme.css('--ink-2') } }), [chartTheme])
   const chart = useMemo<EChartsOption>(() => result ? {
@@ -162,7 +137,7 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
     })),
   } : {}, [result, legend, names])
   const invested = useMemo(() => result?.weights.cash?.map(cash => Math.max(0, Math.min(1, 1 - cash))), [result])
-  const savedItem = saved.find(item => item.id === selected)
+  const savedItem = customId ? saved.find(item => item.id === customId) : undefined
   const summary = [pool.length ? pool.map((code) => poolLabel(code, names)).join('、') : '标的池为空', `${spec.lookback} 日${{ roc: '涨幅', sharpe: '动量／波动率', slope_r2: '趋势斜率 × R²' }[spec.factor]}`,
     spec.frequency === 'days' ? `每 ${spec.every} 个交易日调仓` : spec.frequency === 'weekly' ? '每周调仓' : '每月调仓',
     `前 ${spec.top} 只，${spec.weighting === 'equal' ? '等权' : '逆波动率'}`, spec.safeAsset ? `避险 ${poolLabel(spec.safeAsset.trim(), names)}` : '无合格标的时持现金'].join(' · ')
@@ -170,25 +145,8 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
   const run1 = <button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={!!busy} onClick={() => void run(inputSpec())}><Play size={13} />{busy === 'run' ? '回测中…' : '运行回测'}</button>
   return <BacktestWorkbench workbench="rotation" paramsTitle="轮动条件" open={rulesOpen} onOpenChange={setRulesOpen} summary={summary} paramsActions={run1}
     params={<>
-      <section className="grid gap-2" aria-label="轮动策略工具栏">
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
-          <select aria-label="快捷模板" className="min-w-0" value="" disabled={!!busy} onChange={(e) => {
-            const item = templates.find(t => t.name === e.target.value)
-            if (item) { applySpec(item.spec, item.name); void run(item.spec) }
-          }}><option value="">选择模板</option>{templates.map(item => <option key={item.name}>{item.name}</option>)}</select>
-          <select aria-label="已保存策略" className="min-w-0 flex-1" value={selected ?? ''} disabled={!!busy} onChange={(e) => {
-            const item = saved.find(row => String(row.id) === e.target.value)
-            if (item?.spec.rotation) applySpec(item.spec.rotation, item.name, item.id)
-          }}><option value="" disabled>已保存策略</option>{saved.map(item => <option key={item.id} value={item.id}>{item.name}{strategySignalLabel(item) ? ` · ${strategySignalLabel(item)}` : ''}</option>)}</select>
-          <button type="button" className="btn" disabled={!!busy} onClick={() => { applySpec(structuredClone(defaults), ''); setResult(null); setRulesOpen(true) }}><Plus size={14} />新建</button>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input aria-label="策略名称" value={name} placeholder="策略名称" maxLength={40} onChange={(e) => setName(e.target.value)} className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2 text-xs" />
-          <button type="button" className="btn" disabled={!!busy || !name.trim()} onClick={save}><Save size={14} />{selected ? '更新' : '保存'}</button>
-          {selected && <button type="button" className="btn btn-ghost" aria-label="删除当前策略" disabled={!!busy} onClick={remove}><Trash2 size={14} /></button>}
-        </div>
-      </section>
       {savedItem && <StrategyWatch key={savedItem.id} item={savedItem} onChanged={() => { void loadSaved().catch((err: Error) => setError(err.message)) }} />}
+      <fieldset disabled={edit.readOnly} className="m-0 grid min-w-0 gap-3 border-0 p-0">
       <section className="grid gap-2 text-xs" aria-label="标的池">
         <span className="bt-form-title">标的池（{pool.length} 只）</span>
         <ul className="bt-chips" aria-label="标的池">
@@ -240,23 +198,24 @@ export default function RotationStrategy({ initialPool, initialStrategyId }: { i
         <label>结束日期<DateField allowEmpty placeholder="留空到最新" value={spec.to} onCommit={(v) => update('to', v)} /></label>
         <label title="之前为样本内，之后为样本外盲考区间">样本外起始<DateField allowEmpty value={spec.split} onCommit={(v) => update('split', v)} /></label>
       </section>
+      </fieldset>
     </>}>
       {error && <ErrorState error={error} />}
-      {!result && <div className="panel p-5" aria-live="polite">{busy === 'run' ? '正在读取日线并计算轮动表现…' : '选择一套模板，或填写轮动条件后运行。'}</div>}
+      {!result && <div className="panel p-5" aria-live="polite">{busy === 'run' ? '正在读取日线并计算轮动表现…' : '填好轮动条件后点“运行回测”。'}</div>}
       {result && <>
         <BacktestConclusion conclusion={backtestConclusion({
-          subject: '这个轮动策略', from: result.summary.from || result.dates[0], to: result.summary.to || result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
+          subject: edit.subject, from: result.summary.from || result.dates[0], to: result.summary.to || result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
           base: { label: '等权买入持有这几只', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(result),
         })} />
         <BacktestSufficiencyNotice value={result} />
         <ResearchReportActions report={strategyReport('轮动策略回测报告', `轮动标的 ${result.spec.universe.map((code) => poolLabel(code, names)).join('、')}`, result)} />
+        {edit.compare}
         <div className="tabs-bar" role="tablist" aria-label="轮动回测结果">
           <button type="button" role="tab" aria-selected={resultTab === 'summary'} className={`tab-btn ${resultTab === 'summary' ? 'on' : ''}`} onClick={() => setResultTab('summary')}>回测明细</button>
           <button type="button" role="tab" aria-selected={resultTab === 'visuals'} className={`tab-btn ${resultTab === 'visuals' ? 'on' : ''}`} onClick={() => setResultTab('visuals')}>专业图表</button>
         </div>
         {resultTab === 'visuals' ? <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity} position={invested} label="轮动净值" /> : <>
         <Panel title="轮动净值" meta={`调仓 ${result.rebalances} 次`} actions={<span className="text-xs text-[var(--ink-3)]" title="收盘评分，下一交易日成交">累计换手 {percent(result.turnover)}{result.limitBlocked ? ` · 涨跌停未成交 ${result.limitBlocked} 次` : ''}</span>} bodyClassName="grid gap-3 p-3">
-          <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: { rotation: result.spec } }} />
           <EChart option={chart} height={300} />
           <div className="table-scroll"><table className="table static"><thead><tr><th>区间</th><th className="num">轮动收益</th><th className="num">基准收益</th><th className="num">最大回撤</th><th className="num">夏普</th></tr></thead><tbody>
             {([['全样本', result.summary], ['样本内', result.inSample], ['样本外', result.outSample]] as const).map(([label, row]) => row && <tr key={label}><th scope="row">{label}</th><td className="num"><Delta value={row.totalRet} digits={1} /></td><td className="num"><Delta value={row.benchRet} digits={1} /></td><td className="num">{percent(row.maxDD)}</td><td className="num">{fmtNumber(row.sharpe,2)}</td></tr>)}

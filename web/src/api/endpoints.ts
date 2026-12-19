@@ -725,6 +725,30 @@ export const signalApi = {
     request<{ key: string; push: import('./types').SignalPush }>('PUT', '/api/track-record/push', { key, enabled }),
 }
 
+// ---- v6-W6：策略注册表（方案 4.4）。新页面只用这一组；旧接口 /api/custom-strategies 等行为不变 ----
+const strategyPath = (key: string) => `/api/strategies/${encodeURIComponent(key)}`
+/**
+ * 保存时的 spec：温度计参数在服务端是“合并到已存参数上”的，缺 position.rule / valuationMode 键会继承旧值（#121、#132 同一类），
+ * 所以按 explicitThermoParams 显式写出空规则与默认估值锚；其他 kind 原样提交。
+ */
+export function strategySpecBody(kind: import('./types').StrategyKind, spec: unknown): unknown {
+  return kind === 'thermo' ? explicitThermoParams(spec as FullParams) : spec
+}
+export const strategyApi = {
+  list: (hidden = false, signal?: AbortSignal) =>
+    request<import('./types').StrategyListResp>('GET', `/api/strategies${hidden ? '?hidden=1' : ''}`, undefined, signal),
+  get: (key: string, signal?: AbortSignal) => request<import('./types').StrategyItem>('GET', strategyPath(key), undefined, signal),
+  create: (body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('POST', '/api/strategies', body),
+  update: (key: string, body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('PUT', strategyPath(key), body),
+  remove: (key: string) => request<{ ok: boolean }>('DELETE', strategyPath(key)),
+  copy: (key: string, name?: string) => request<import('./types').StrategyWriteResp>('POST', `${strategyPath(key)}/copy`, name ? { name } : {}),
+  setHidden: (key: string, hidden: boolean) => request<{ key: string; hidden: boolean }>('PATCH', `${strategyPath(key)}/pref`, { hidden }),
+  /** 不带 confirm 只返回影响清单；confirm=true 才设为首页在用。 */
+  activate: (key: string, confirm = false) => request<import('./types').StrategyActivateResp>('POST', `${strategyPath(key)}/activate`, confirm ? { confirm: true } : {}),
+  compare: (body: import('./types').StrategyCompareBody, signal?: AbortSignal) =>
+    request<import('./types').StrategyCompareResp>('POST', '/api/strategies/compare', body, signal),
+}
+
 // ---- v6-W4b：一句话建策略页（方案 6.3）。保存走 W2 的 POST /api/strategies；带 key 的体检由服务端按库里版本重算并落库 ----
 export const draftApi = {
   draft: (body: { text: string; base?: import('./types').CustomSpec | import('./types').RotationSpec; mode: 'auto' | 'rules' }, signal?: AbortSignal) =>

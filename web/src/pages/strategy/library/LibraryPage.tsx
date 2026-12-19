@@ -1,102 +1,173 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { FlaskConical, Play } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { ChevronDown, ChevronRight, Plus, Wand2 } from 'lucide-react'
+import { strategyApi } from '../../../api/endpoints'
+import type { StrategyItem, StrategyListResp } from '../../../api/types'
 import { pageHref } from '../../../navigationModel'
+import { useAIConfigState } from '../../../ui/useAIConfig'
+import { useConfirm, useToast } from '../../../ui/Feedback'
 import { PageHeader } from '../../../ui/PageHeader'
-import { Panel } from '../../../ui/Panel'
-import { BACKTEST_WORKBENCHES } from '../workbenches'
-import '../strategy.css'
+import { ErrorState } from '../../../ui/StateViews'
+import { ActivateDialog } from '../edit/ActivateDialog'
+import { Menu } from './Menu'
+import { StrategyCard, type CardActions } from './StrategyCard'
+import {
+  FILTER_LABEL, SORT_LABEL, filterCounts, filterItems, hiddenLabel, sortItems, splitFolded, type LibraryFilter, type LibrarySort,
+} from './libraryModel'
+import './library.css'
 
-// v6-W3（方案 8.2）：策略页路由壳的占位页。批次 0 只开地址：
-//   - #/strategy/library：先放原来信号战绩页上“回测一个策略”那一块（合入后归 W6，换成策略库）；
-//   - #/strategy/edit?key=…、#/strategy/tools?tool=…：先指回原来的回测工作台（W6 换成编辑页与高级工具页）。
-// 这里不造任何数字，只给入口。
+// v6-W6（方案 6.1、附录 C）：#/strategy/library 策略库。首屏只有三样：一句话输入框、筛选行、策略卡；没有说明段落。
+// 数字全部来自 GET /api/strategies；摘要还在后台计算时卡片写“正在后台计算”，并每隔几秒重取一次。
 
-/** 原来信号战绩页上的“回测一个策略”：6 个工作台的入口。 */
-export function BacktestEntry() {
+/** 句式示例：点一下填进输入框（AI 建策略页由 W4b 承接 #/strategy/new?text=…）。 */
+const EXAMPLES = ['站上 120 日均线买入，跌破卖出', '大盘温度低于 30 买入，高于 70 卖出', '每月持有涨幅最高的 1 只 ETF']
+const POLL_MS = 5000
+const POLL_MAX = 24
+
+function NlBox() {
+  const [text, setText] = useState('')
+  const ai = useAIConfigState()
+  const go = (value: string) => {
+    const q = value.trim()
+    location.hash = pageHref('strategy-new', q ? { text: q } : undefined).slice(1)
+  }
+  const submit = (e: FormEvent) => { e.preventDefault(); go(text) }
   return (
-    <Panel title={<span className="flex items-center gap-1.5"><FlaskConical className="h-4 w-4 text-[var(--accent)]" />回测一个策略</span>}
-      aria-label="回测入口" data-ux-block="backtest-entry" helpKey="backtest-entry"
-      actions={<a className="btn btn-primary no-underline" data-ux-block="run-backtest" href={pageHref('backtest')}><Play className="h-4 w-4" />运行回测</a>}>
-      <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3 xl:grid-cols-6">
-        {BACKTEST_WORKBENCHES.map((wb) => (
-          <a key={wb.key} href={pageHref('backtest', wb.key === 'thermo' ? undefined : { workbench: wb.key })} title={wb.desc}
-            className="rounded-md border border-[var(--line)] px-3 py-2 text-sm font-medium text-[var(--ink)] no-underline hover:border-[var(--accent)]">
-            {wb.label}
-          </a>
-        ))}
+    <form className="panel strat-nl" data-ux-block="strategy-nl" onSubmit={submit}>
+      <div className="strat-nl-row">
+        <input aria-label="用一句话描述你的策略" placeholder="用一句话描述你的策略，例如：沪深300 站上 120 日均线买入，跌破卖出，止损 8%"
+          value={text} maxLength={500} onChange={(e) => setText(e.target.value)} />
+        <button type="submit" className="btn btn-primary"><Wand2 className="h-4 w-4" />生成并回测</button>
       </div>
-    </Panel>
+      <div className="strat-nl-foot">
+        <span>试试：</span>
+        {EXAMPLES.map((ex) => <button key={ex} type="button" className="strat-chip" onClick={() => setText(ex)}>{ex}</button>)}
+        <span className="strat-nl-mode">
+          {ai === 'yes' ? '由模型生成，服务端校验' : ai === 'no' ? <>本地规则解析（未配置模型）· <a href="#/system/settings?tab=ai">去配置</a></> : null}
+        </span>
+      </div>
+    </form>
   )
 }
 
-/** 当前 hash 的查询参数（随 hashchange 更新）。 */
-function useHashParams(): URLSearchParams {
-  const read = () => new URLSearchParams(location.hash.split('?')[1] ?? '')
-  const [params, setParams] = useState(read)
-  useEffect(() => {
-    const onChange = () => setParams(read())
-    window.addEventListener('hashchange', onChange)
-    return () => window.removeEventListener('hashchange', onChange)
-  }, [])
-  return params
-}
-
-/** 策略 key（方案 4.1：builtin:<slug>、cs:<id>、mf:<id>、thermo:<sid>）→ 现在承接它的回测工作台（页面键 + 查询参数，交给 pageHref）。 */
-export function workbenchForKey(key: string): { page: string; query?: Record<string, string> } {
-  const [kind, id = ''] = key.split(':', 2)
-  if (kind === 'cs' && /^\d+$/.test(id)) return { page: 'backtest', query: { workbench: 'custom', strategy: id } }
-  if (kind === 'mf') return { page: 'backtest', query: { workbench: 'multifactor' } }
-  if (kind === 'thermo' || (kind === 'builtin' && id.startsWith('thermo-'))) return { page: 'backtest' }
-  if (kind === 'builtin') return { page: 'backtest', query: { workbench: 'custom' } }
-  return { page: 'library' }
-}
-
-function ShellNote({ children }: { children: ReactNode }) {
-  return <p role="note" className="m-0 text-sm text-[var(--ink-2)]" data-ux-block="strategy-shell">{children}</p>
-}
-
-/** #/strategy/library（占位）：策略库上线前先放原来的回测入口。 */
 export default function LibraryPage() {
-  return (
-    <div className="page">
-      <PageHeader title="策略库" page="library" />
-      <ShellNote>策略库正在建设中，先从下面的工作台回测；各类信号的回测与上线表现在<a className="ml-1" href={pageHref('signals')}>信号表现</a>。</ShellNote>
-      <BacktestEntry />
-    </div>
-  )
-}
+  const [data, setData] = useState<StrategyListResp | null>(null)
+  const [error, setError] = useState('')
+  const [filter, setFilter] = useState<LibraryFilter>('all')
+  const [sort, setSort] = useState<LibrarySort>('default')
+  const [expanded, setExpanded] = useState(false)
+  const [showHidden, setShowHidden] = useState(false)
+  const [activating, setActivating] = useState<StrategyItem | null>(null)
+  const [polls, setPolls] = useState(0)
+  const toast = useToast()
+  const confirm = useConfirm()
 
-/** #/strategy/edit?key=…（占位）：编辑页上线前先指回承接这条策略的回测工作台。 */
-export function EditPlaceholder() {
-  const key = useHashParams().get('key') ?? ''
-  const target = workbenchForKey(key)
-  return (
-    <div className="page">
-      <PageHeader title="策略编辑" page="strategy-edit" />
-      <ShellNote>
-        策略编辑页正在建设中。{key ? '这条策略现在在原来的回测工作台里打开：' : '没有指定要打开哪条策略：'}
-        <a className="ml-1" href={pageHref(target.page, target.query)}>{key ? '去回测工作台' : '回策略库'}</a>
-      </ShellNote>
-    </div>
-  )
-}
+  const load = useCallback(() => strategyApi.list(true).then(
+    (r) => { setData(r); setError('') },
+    (e: Error) => setError(e.message),
+  ), [])
+  useEffect(() => { void load() }, [load])
 
-/** #/strategy/tools?tool=lab|combo（占位）：高级工具页上线前先链接到原来的参数网格、母组合工作台。 */
-export function ToolsPlaceholder() {
-  const tool = useHashParams().get('tool')
-  const tools = BACKTEST_WORKBENCHES.filter((wb) => wb.key === 'lab' || wb.key === 'combo')
+  const all = useMemo(() => data?.items ?? [], [data])
+  const pending = all.some((it) => it.pending)
+  // 摘要在后台排队计算：有 pending 的就隔几秒重取（最多约 2 分钟），新装用户不会一直看到空卡。
+  useEffect(() => {
+    if (!pending || polls >= POLL_MAX) return
+    const t = window.setTimeout(() => { setPolls((n) => n + 1); void load() }, POLL_MS)
+    return () => window.clearTimeout(t)
+  }, [pending, polls, load])
+
+  const visible = useMemo(() => all.filter((it) => !it.hidden), [all])
+  const hidden = useMemo(() => all.filter((it) => it.hidden), [all])
+  const counts = filterCounts(visible)
+  const sorted = sortItems(filterItems(visible, filter), sort)
+  const { shown, folded } = splitFolded(sorted, filter, expanded)
+
+  const actions: CardActions = {
+    onCopy: async (item) => {
+      try {
+        const r = await strategyApi.copy(item.key)
+        location.hash = pageHref('strategy-edit', { key: r.key }).slice(1)
+      } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
+    },
+    onHide: async (item, next) => {
+      try {
+        await strategyApi.setHidden(item.key, next)
+        toast.success(next ? `已隐藏「${item.name}」，可在“已隐藏”里恢复` : `已恢复「${item.name}」`)
+        await load()
+      } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
+    },
+    onDelete: async (item) => {
+      if (!await confirm({ title: `删除策略「${item.name}」`, message: '删除后不可恢复。开着跟随、还有名下持仓或待成交委托的策略不能删。', confirmText: '确认删除', danger: true })) return
+      try {
+        await strategyApi.remove(item.key)
+        toast.success(`已删除「${item.name}」`)
+        await load()
+      } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) } // 409 的白话原因原样显示
+    },
+    onActivate: (item) => setActivating(item),
+  }
+
   return (
-    <div className="page">
-      <PageHeader title="高级工具" page="strategy-tools" />
-      <ShellNote>高级工具页正在建设中，参数网格和母组合仍在原来的回测页里：</ShellNote>
-      <div className="flex flex-wrap gap-2">
-        {tools.map((wb) => (
-          <a key={wb.key} href={pageHref('backtest', { workbench: wb.key })} title={wb.desc} aria-current={tool === wb.key ? 'page' : undefined}
-            className={`rounded-md border px-3 py-2 text-sm font-medium no-underline ${tool === wb.key ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--line)] text-[var(--ink)]'}`}>
-            {wb.label}
-          </a>
-        ))}
+    <div className="page" data-ux-block="strategy-library">
+      <PageHeader title="策略库" page="library" actions={<div className="flex items-center gap-2">
+        <Menu label={<>高级工具<ChevronDown className="h-3.5 w-3.5" /></>} className="btn h-8 px-2.5"
+          items={[
+            { key: 'lab', label: '参数网格', title: '批量试多组温度计参数，按样本外成绩排序', href: pageHref('strategy-tools', { tool: 'lab' }) },
+            { key: 'combo', label: '母组合', title: '把几个策略按权重拼成一个组合一起回测', href: pageHref('strategy-tools', { tool: 'combo' }) },
+          ]} />
+        <Menu label={<><Plus className="h-4 w-4" />新建<ChevronDown className="h-3.5 w-3.5" /></>} className="btn btn-primary h-8 px-2.5"
+          items={[
+            { key: 'rule', label: '条件择时', title: '单只指数、股票或 ETF 的买卖条件', href: pageHref('strategy-new', { kind: 'rule' }) },
+            { key: 'rotation', label: '轮动', title: '在几只 ETF 或指数之间按动量轮换', href: pageHref('strategy-new', { kind: 'rotation' }) },
+            { key: 'multifactor', label: '多因子', title: '全市场多因子打分选股、定期调仓', href: pageHref('strategy-edit', { kind: 'multifactor' }) },
+          ]} />
+      </div>} />
+      <NlBox />
+      <div className="strat-filters" data-ux-block="strategy-filters">
+        <div className="seg" role="group" aria-label="按来源筛选">
+          {(Object.keys(FILTER_LABEL) as LibraryFilter[]).map((key) => (
+            <button key={key} type="button" className={filter === key ? 'on' : ''} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+              {FILTER_LABEL[key]} <span className="mono">{counts[key]}</span>
+            </button>
+          ))}
+        </div>
+        <label className="strat-sort">
+          <span className="sr-only">排序</span>
+          <select value={sort} onChange={(e) => setSort(e.target.value as LibrarySort)} aria-label="排序">
+            {(Object.keys(SORT_LABEL) as LibrarySort[]).map((key) => <option key={key} value={key}>{SORT_LABEL[key]}</option>)}
+          </select>
+        </label>
       </div>
+      {error && <ErrorState error={error} onRetry={() => void load()} />}
+      {!data && !error && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">正在读取策略库…</div>}
+      {data && shown.length === 0 && folded.length === 0 && (
+        <div className="panel p-5 text-sm text-[var(--ink-2)]">
+          {filter === 'ai' ? '还没有 AI 生成的策略：在上面的输入框里用一句话描述一个。' : filter === 'user' ? '还没有你自己的策略：复制一条内置策略改参数，或用上面的输入框生成一条。' : '这个分组里没有策略。'}
+        </div>
+      )}
+      <div className="strat-grid">
+        {shown.map((it) => <StrategyCard key={it.key} item={it} actions={actions} />)}
+      </div>
+      {folded.length > 0 && (
+        <button type="button" className="strat-fold" aria-expanded={false} onClick={() => setExpanded(true)}>
+          <ChevronRight className="h-4 w-4" />另有 {folded.length} 条内置模板策略（{folded.map((it) => it.name).slice(0, 3).join('、')} 等）· 展开
+        </button>
+      )}
+      {expanded && (filter === 'all' || filter === 'builtin') && (
+        <button type="button" className="strat-fold" aria-expanded onClick={() => setExpanded(false)}>
+          <ChevronDown className="h-4 w-4" />收起内置模板策略
+        </button>
+      )}
+      {hidden.length > 0 && (
+        <div className="grid gap-3">
+          <button type="button" className="strat-fold" data-ux-block="strategy-hidden" aria-expanded={showHidden} onClick={() => setShowHidden((v) => !v)}>
+            {showHidden ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{hiddenLabel(hidden.length)} · {showHidden ? '收起' : '查看'}
+          </button>
+          {showHidden && <div className="strat-grid">{hidden.map((it) => <StrategyCard key={it.key} item={it} actions={actions} />)}</div>}
+        </div>
+      )}
+      {activating && <ActivateDialog strategyKey={activating.key} name={activating.name} onClose={() => setActivating(null)}
+        onDone={() => { setActivating(null); void load() }} />}
     </div>
   )
 }
