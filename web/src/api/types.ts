@@ -1557,3 +1557,111 @@ export type SimPlanScoped = SimPlan & RebalanceScopeInfo & { plan: SimPlan['plan
 /** GET /api/sim/accounts/{id} 的 owned：证券代码 → 各策略名下的数量（与调仓同一口径）；持仓数量减去合计为手工部分，没有条目的持仓全部是手工。 */
 export type SimHoldingOwner = { strategyKey: string; strategyName: string; qty: number }
 export type SimHoldingOwners = Record<string, SimHoldingOwner[]>
+
+// ---- v6-W6：策略注册表（GET/POST/PUT/DELETE /api/strategies…，方案 4.1、4.4；后端 internal/strategy/registry）。
+// 比率都是小数（0.05 = 5%）；没算出来的字段为 null，不是 0。check / live 由 W4a、W1b 填，这里只按状态读。----
+export type StrategyKind = 'thermo' | 'rule' | 'rotation' | 'multifactor'
+export type StrategySource = 'builtin' | 'user' | 'ai'
+export type StrategyTarget = { kind: string; code?: string; name: string; codes?: string[] }
+export type StrategyOrigin = { type?: 'template' | 'copy' | 'ai'; from?: string; text?: string; model?: string; generatedAt?: string; dataTo?: string }
+export type StrategyBacktestSummary = {
+  available: boolean
+  reason?: string
+  from?: string
+  to?: string
+  split?: string
+  cagr: number | null
+  benchCagr: number | null
+  oosCagr: number | null
+  oosBenchCagr: number | null
+  maxDD: number | null
+  trades: number | null
+  /** 年化单边换手（成交额 / 净值）。 */
+  turnover: number | null
+  benchmark?: string
+  dataTo?: string
+  computedAt?: string
+}
+export type StrategyBinding = { accountId: number; accountName: string; allocPct: number; mode: string }
+/** 体检摘要（W4a）：只读 status；没体检过为 null。 */
+export type StrategyCheckSummary = { status?: 'pass' | 'caution' | 'fail' | 'none' | 'unsupported'; items?: unknown[] } | null
+/** 上线摘要（W1b / W3）：未接入前为 null。 */
+export type StrategyLiveSummary = {
+  tracking?: boolean
+  since?: string
+  recorded?: number
+  matured?: number
+  minSamples?: number
+  firstDue?: string
+  avgExcess?: number | null
+  verdict?: 'collecting' | 'win' | 'lose' | 'none'
+} | null
+export type StrategyItem = {
+  key: string
+  kind: StrategyKind
+  kindLabel: string
+  source: StrategySource
+  name: string
+  /** 服务端从 spec 确定性生成的一句白话。 */
+  summary: string
+  description?: string
+  formula?: string
+  /** 成交与成本口径，如“下一交易日收盘成交 · 单边万 5”。 */
+  execution?: string
+  target: StrategyTarget | null
+  /** 只有单条接口返回：thermo → FullParams，rule → CustomSpec，rotation → RotationSpec，multifactor → MultiFactorSpec。 */
+  spec?: unknown
+  specVersion: string
+  uses: string[]
+  editable: boolean
+  copyable: boolean
+  homeable: boolean
+  hidden: boolean
+  home: boolean
+  homeStale: boolean
+  origin: StrategyOrigin | null
+  backtest: StrategyBacktestSummary | null
+  check: StrategyCheckSummary
+  live: StrategyLiveSummary
+  bindings: StrategyBinding[]
+  pending?: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+export type StrategyListResp = { items: StrategyItem[]; hiddenCount: number; dataDate: string; homeVersion: string }
+export type StrategyWriteBody = { kind?: StrategyKind; name?: string; description?: string; spec?: unknown; note?: string; origin?: StrategyOrigin }
+export type StrategyWriteResp = { key: string; strategy: StrategyItem }
+export type StrategyImpact = { id: string; text: string; items?: string[] }
+export type StrategyActivateResp = {
+  key: string
+  name: string
+  version: string
+  homeVersion: string
+  alreadyHome: boolean
+  impacts: StrategyImpact[]
+  activated: boolean
+}
+export type StrategyCompareBody = { keys: string[]; benchmark?: string; from?: string; to?: string; costBps?: number; execLag?: number }
+export type StrategyCompareSeries = {
+  key?: string
+  name: string
+  kind?: string
+  ownFrom?: string
+  ownTo?: string
+  equity: number[]
+  totalRet: number | null
+  cagr: number | null
+  maxDD: number | null
+  /** 相对基准的年化超额。 */
+  excess: number | null
+  error?: string
+}
+export type StrategyCompareResp = {
+  from: string
+  to: string
+  dates: string[]
+  series: StrategyCompareSeries[]
+  benchmark: StrategyCompareSeries | null
+  benchmarkLabel: string
+  note?: string
+}

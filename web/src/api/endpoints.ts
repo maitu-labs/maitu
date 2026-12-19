@@ -713,3 +713,20 @@ export const signalApi = {
   setPush: (key: string, enabled: boolean) =>
     request<{ key: string; push: import('./types').SignalPush }>('PUT', '/api/track-record/push', { key, enabled }),
 }
+
+// ---- v6-W6：策略注册表（方案 4.4）。新页面只用这一组；旧接口 /api/custom-strategies 等行为不变 ----
+const strategyPath = (key: string) => `/api/strategies/${encodeURIComponent(key)}`
+export const strategyApi = {
+  list: (hidden = false, signal?: AbortSignal) =>
+    request<import('./types').StrategyListResp>('GET', `/api/strategies${hidden ? '?hidden=1' : ''}`, undefined, signal),
+  get: (key: string, signal?: AbortSignal) => request<import('./types').StrategyItem>('GET', strategyPath(key), undefined, signal),
+  create: (body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('POST', '/api/strategies', body),
+  update: (key: string, body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('PUT', strategyPath(key), body),
+  remove: (key: string) => request<{ ok: boolean }>('DELETE', strategyPath(key)),
+  copy: (key: string, name?: string) => request<import('./types').StrategyWriteResp>('POST', `${strategyPath(key)}/copy`, name ? { name } : {}),
+  setHidden: (key: string, hidden: boolean) => request<{ key: string; hidden: boolean }>('PATCH', `${strategyPath(key)}/pref`, { hidden }),
+  /** 不带 confirm 只返回影响清单；confirm=true 才设为首页在用。 */
+  activate: (key: string, confirm = false) => request<import('./types').StrategyActivateResp>('POST', `${strategyPath(key)}/activate`, confirm ? { confirm: true } : {}),
+  compare: (body: import('./types').StrategyCompareBody, signal?: AbortSignal) =>
+    request<import('./types').StrategyCompareResp>('POST', '/api/strategies/compare', body, signal),
+}
