@@ -96,7 +96,7 @@ test('every help entry answers the five questions in plain Chinese', () => {
 })
 
 // 现有 25 个路由页都有“这页怎么用”（新页面由对应页面包补，例如 P6 的 help/cloud.ts）。
-const CURRENT_PAGES = ['overview', 'cloud', 'quote', 'funds', 'news', 'screener', 'backtest', 'signals', 'sim', 'portfolio', 'calendar', 'research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'perp', 'predict', 'data', 'plugins', 'settings']
+const CURRENT_PAGES = ['overview', 'cloud', 'quote', 'us', 'funds', 'news', 'screener', 'backtest', 'signals', 'sim', 'portfolio', 'calendar', 'research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'perp', 'predict', 'data', 'plugins', 'settings']
 
 test('every current page has a “how to use this page” entry whose blocks exist', () => {
   for (const path of CURRENT_PAGES) {

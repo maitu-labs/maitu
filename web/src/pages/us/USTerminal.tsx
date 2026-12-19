@@ -1,0 +1,252 @@
+// v5 W4：美股看盘三栏（方案 5.5、6.3；设计稿 04 只借样子）。和 A 股看盘共用 TerminalLayout + MarketList：
+//   左：自选 / 指数 / 中概 / ETF（/api/us/watch；分类代码与宿主同步、首页“隔夜美股”同一组）；搜索走 /api/us/search，★ 直接加入自选。
+//   中：报价头（字段按插件报价的有无显示）+ 分时 / 5 分 / 日 K；下方：K 线读盘 / 笔记。
+//   右：核心指数 + 热门中概（实时报价优先，没有时用 /api/us/overnight 的收盘）+ 两行交易时段条；规则在 L3 抽屉。
+// 实时：一条推流连接订阅焦点证券、左栏当前分类、右栏两组的 us:quote:{代码}；断线时焦点证券 15 秒 REST 兜底。
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Info, Star } from 'lucide-react'
+import { api, type USHit, type USOvernight, type USQuote, type USSecurityStatus, type USWatchItem } from '../../api'
+import { useLiveStream } from '../../hooks/useLiveStream'
+import { TechnicalControls, useTechnicalSettings } from '../../kline/TechnicalControls'
+import { marketPalette, useUSStockPalette } from '../../marketPalette'
+import { normalizeUSCode } from '../../quoteTargets'
+import { NotesBox } from '../../NotesBox'
+import { readStorage, writeStorage } from '../../safeStorage'
+import { EmptyQuickStart } from '../../ui/EmptyQuickStart'
+import { useToast } from '../../ui/Feedback'
+import { FlashCell } from '../../ui/FlashCell'
+import { MarketList, type MarketListRow } from '../../ui/MarketList'
+import { SecName } from '../../ui/SecName'
+import { cleanSecName } from '../../ui/secNameModel'
+import { HoverTip } from '../../ui/Term'
+import { TerminalLayout } from '../../ui/TerminalLayout'
+import { US_CHINA, US_ETFS, US_INDICES, usDigits, usQuoteStatus, usSourceLabel, type USRef } from '../watch/usWatchModel'
+import { rememberUSCode } from '../watch/usTarget'
+import { parseUSPeriod, US_PERIODS, USChart, type USPeriod } from './USCharts'
+import { USReadbar } from './USReadbar'
+import { toneClass, USRightRail } from './USRightRail'
+import { USRulesDrawer } from './USRulesDrawer'
+import {
+  fmtSignedChange, fmtSignedPct, fmtUSPrice, overnightItems, parseUSBottomTab, parseUSGroup, pickUSGroup, US_BOTTOM_TABS, US_GROUPS,
+  usQuoteStats, usQuoteTopics, usRefName, usRows, type USBottomTab, type USGroupKey,
+} from './usPageModel'
+import { usPageHref } from './usPageRoute'
+
+const PERIOD_KEY = 'mt-us-watch-period'
+const GROUP_KEY = 'mt-us-watch-group'
+const BOTTOM_KEY = 'mt-us-bottom-tab'
+const TYPE_LABEL: Record<string, string> = { index: '指数', etf: 'ETF', stock: '美股' }
+const RAIL_CODES = [...US_INDICES, ...US_CHINA].map((r) => r.code)
+
+const openUS = (code: string) => { location.hash = usPageHref(code) }
+
+export function USTerminal({ code, initial }: { code: string; initial: USSecurityStatus }) {
+  const toast = useToast()
+  const palette = useUSStockPalette()
+  const tone = toneClass(marketPalette(palette))
+
+  // 美股自选（kind=us，与 A 股自选分开存取）
+  const [watch, setWatch] = useState<USWatchItem[] | null>(null)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    api.usWatch(ctrl.signal).then((r) => setWatch(r.items ?? []), () => { if (!ctrl.signal.aborted) setWatch([]) })
+    return () => ctrl.abort()
+  }, [])
+  const watched = useMemo(() => new Set((watch ?? []).map((w) => w.code)), [watch])
+
+  // 隔夜收盘（只在美股收盘到 A 股开盘之间 show=true）：右栏和左栏在实时报价到来前先用它
+  const [overnight, setOvernight] = useState<USOvernight | null>(null)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    api.usOvernight(ctrl.signal).then(setOvernight, () => {})
+    return () => ctrl.abort()
+  }, [])
+
+  // 左栏分类
+  const [storedGroup, setStoredGroup] = useState<USGroupKey | null>(() => parseUSGroup(readStorage(GROUP_KEY)))
+  const group = pickUSGroup(storedGroup, watch ? watch.length : null)
+  const pickGroup = (key: string) => { const g = parseUSGroup(key); if (g) { setStoredGroup(g); writeStorage(GROUP_KEY, g) } }
+  const groupRefs = useMemo<USRef[]>(() => (group === 'watch'
+    ? (watch ?? []).map((w) => ({ code: w.code, name: w.name || w.nameEn }))
+    : US_GROUPS.find((g) => g.key === group)?.items ?? []), [group, watch])
+
+  // 搜索（只搜美股）：有输入时左栏列出搜索结果，★ 直接加入自选，点行打开
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<USHit[] | null>(null)
+  useEffect(() => {
+    if (!q.trim()) { setHits(null); return }
+    const ctrl = new AbortController()
+    setHits(null)
+    const t = window.setTimeout(() => api.usSearch(q, ctrl.signal).then((r) => setHits((r.items ?? []).slice(0, 12)), () => { if (!ctrl.signal.aborted) setHits([]) }), 200)
+    return () => { window.clearTimeout(t); ctrl.abort() }
+  }, [q])
+  const searching = q.trim() !== ''
+
+  // 实时报价：一条推流连接里的 us:quote:{代码}
+  const [quotes, setQuotes] = useState<Record<string, USQuote>>(() => (initial.quote ? { [code]: initial.quote } : {}))
+  useEffect(() => { if (initial.quote) setQuotes((prev) => ({ ...prev, [code]: initial.quote! })) }, [code, initial.quote])
+  const topics = useMemo(() => usQuoteTopics(code, groupRefs.map((r) => r.code), RAIL_CODES), [code, groupRefs])
+  useLiveStream<{ us_quote: USQuote }>(topics, {
+    us_quote: (u) => setQuotes((prev) => (prev[u.symbol]?.ts === u.ts && prev[u.symbol]?.price === u.price ? prev : { ...prev, [u.symbol]: u })),
+  }, async () => {
+    const r = await api.securityUS(code)
+    return r.quote ? { us_quote: r.quote } : {}
+  }, { fallbackMs: 15_000 })
+  const quote = quotes[code] ?? null
+  useEffect(() => { rememberUSCode(code) }, [code])
+
+  // 自选增删
+  const [busy, setBusy] = useState('')
+  const setWatched = useCallback((c: string, name: string, on: boolean) => {
+    if (busy) return
+    setBusy(c)
+    const label = `${name || c} ${c}`
+    ;(on ? api.usWatchAdd(c) : api.usWatchRemove(c)).then(() => {
+      setWatch((prev) => (on ? [{ kind: 'us', code: c, name, nameEn: '', addedAt: '' }, ...(prev ?? []).filter((w) => w.code !== c)] : (prev ?? []).filter((w) => w.code !== c)))
+      toast.success(on ? `已将 ${label} 加入美股自选` : `已将 ${label} 移出美股自选`)
+    }, (e: Error) => toast.error(e.message)).finally(() => setBusy(''))
+  }, [busy, toast])
+
+  // 左栏行
+  const rows = useMemo<MarketListRow[]>(() => {
+    if (searching) {
+      return (hits ?? []).map((h) => ({
+        id: h.code, code: h.code, name: h.name || h.nameEn, kind: 'us', starred: watched.has(h.code),
+        changeText: <span className="us-type">{TYPE_LABEL[h.type ?? ''] ?? '美股'}</span>,
+      }))
+    }
+    return usRows(groupRefs, quotes, overnightItems(overnight, group)).map((r) => ({
+      id: r.code, code: r.code, name: r.name, kind: 'us', change: r.pct, starred: watched.has(r.code),
+      price: r.price ? <FlashCell value={r.value} palette={palette}>{r.price}</FlashCell> : <span className="us-wait">取价中</span>,
+      changeText: r.pct == null ? '' : undefined,
+    }))
+  }, [searching, hits, groupRefs, quotes, overnight, group, watched, palette])
+
+  const quickAdd = [...US_CHINA, ...US_ETFS].filter((r) => !watched.has(r.code)).map((r) => {
+    const name = usRefName(r.code, r.name)
+    return { key: r.code, label: `${name} ${r.code}`, onClick: () => setWatched(r.code, name, true), disabled: busy !== '' }
+  })
+  const listEmpty = searching
+    ? <p className="mlist-note" role="status">没有找到“{q.trim()}”。美股代码是字母（如 AAPL），也可以输中英文名。</p>
+    : group === 'watch'
+      ? <div className="us-watch-empty"><p className="mlist-note">还没有美股自选</p><EmptyQuickStart items={quickAdd} /></div>
+      : null
+
+  const left = (
+    <MarketList market="us" palette={palette} aria-label="美股列表" rows={rows} activeId={code}
+      loading={searching ? hits === null : group === 'watch' && watch === null}
+      onSelect={(row) => { if (searching) setQ(''); openUS(row.code) }}
+      onStar={(row) => setWatched(row.code, cleanSecName(row.code, row.name, 'us'), !watched.has(row.code))}
+      tabs={US_GROUPS.map((g) => ({ key: g.key, label: g.label, count: g.key === 'watch' ? watch?.length : undefined }))}
+      tab={group} onTabChange={(k) => { setQ(''); pickGroup(k) }}
+      search={{
+        value: q, onChange: setQ, placeholder: '美股代码 / 中英文名', label: '搜索美股（★ 加入自选）',
+        onSubmit: (v) => { const first = hits?.[0]?.code ?? normalizeUSCode(v); if (first) { setQ(''); openUS(first) } },
+      }}
+      empty={listEmpty} footer={<span>价格单位：美元</span>} />
+  )
+
+  // 报价头
+  const info = initial.security
+  const isIndex = info?.type === 'index' // 指数是点数，不写 $、没有成交量
+  const name = usRefName(code, info?.name, info?.nameEn)
+  const nameEn = info?.nameEn && info.nameEn !== info.name ? cleanSecName(code, info.nameEn, 'us') : ''
+  const status = usQuoteStatus(quote)
+  const stats = usQuoteStats(quote, isIndex)
+  const price = quote?.price
+  const digits = usDigits(price ?? 0)
+  const isWatched = watch ? watched.has(code) : initial.watched ?? false
+  const srcLabel = usSourceLabel(quote?.source) || initial.source || ''
+  const license = initial.badge?.kind === 'license' ? initial.badge : null
+  const [rulesOpen, setRulesOpen] = useState(false)
+
+  // 周期与图表
+  const [period, setPeriodState] = useState<USPeriod>(() => parseUSPeriod(readStorage(PERIOD_KEY)))
+  const setPeriod = (p: USPeriod) => { setPeriodState(p); writeStorage(PERIOD_KEY, p) }
+  const [technical, setTechnical] = useTechnicalSettings()
+  const trading = !!initial.today.trading || quote?.session === 'regular'
+
+  const main = (
+    // data-ux-block=us-watch：沿用旧看盘视图的标记，体验评审 v4 场景（S21、S22）据此认出美股看盘页。
+    <div className="us-main" data-ux-block="us-watch">
+      <header className="us-qhead" data-ux-block="us-quote">
+        <div className="us-qhead-l">
+          <div className="us-qhead-name">
+            <SecName code={code} name={name} kind="us" className="us-qname" />
+            {nameEn && <span className="us-name-en" title="英文名">{nameEn}</span>}
+            {info?.type && TYPE_LABEL[info.type] && info.type !== 'stock' && <span className="tag tag-muted">{TYPE_LABEL[info.type]}</span>}
+          </div>
+          {price ? (
+            <div className="us-qhead-px">
+              <FlashCell value={price} palette={palette} className={`us-price mono ${tone(quote?.change)}`}>{isIndex ? '' : '$'}{fmtUSPrice(price)}</FlashCell>
+              {quote?.prevClose ? <span className={`us-chg mono ${tone(quote.change)}`}>{fmtSignedChange(quote.change, digits)} {fmtSignedPct(quote.pct)}</span> : null}
+              {status.text && <span className="us-status" data-tone={status.tone}><span className="dot" aria-hidden="true" />{status.text}</span>}
+              {quote?.delayed
+                ? <HoverTip tip="插件比对发现这个源落后，报价可能不是最新的" className="tag tag-warn">{quote.delaySec && quote.delaySec >= 60 ? `延迟约 ${Math.floor(quote.delaySec / 60)} 分钟` : '延迟'}</HoverTip>
+                : srcLabel && (
+                  <HoverTip tip={`${license?.text ?? '非交易所授权数据'}${license?.title ? `：${license.title}` : ''}`} className="us-src">
+                    {srcLabel}<Info size={11} aria-hidden="true" /><span className="sr-only">数据授权说明</span>
+                  </HoverTip>
+                )}
+            </div>
+          ) : (
+            <div className="us-qhead-px"><span className="us-status" data-tone="warn"><span className="dot" aria-hidden="true" />{initial.quoteError || '正在取报价…'}</span></div>
+          )}
+        </div>
+        <div className="us-qhead-act">
+          <button type="button" className={`btn ${isWatched ? 'btn-ghost' : 'btn-primary'}`} onClick={() => setWatched(code, name, !isWatched)} disabled={busy !== ''} aria-pressed={isWatched}>
+            <Star className="h-3.5 w-3.5" aria-hidden fill={isWatched ? 'currentColor' : 'none'} />{isWatched ? '已自选' : '加自选'}
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => setRulesOpen(true)} aria-haspopup="dialog">
+            交易规则<Info className="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden />
+          </button>
+        </div>
+      </header>
+      {stats.length > 0 && (
+        <dl className="us-stats">
+          {stats.map((s) => <div key={s.key}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
+        </dl>
+      )}
+      <div className="us-tools" data-ux-block="chart-tools">
+        <div className="seg" role="tablist" aria-label="图表周期">
+          {US_PERIODS.map((p) => (
+            <button key={p.id} type="button" role="tab" aria-selected={p.id === period} className={p.id === period ? 'on' : ''} onClick={() => setPeriod(p.id)}>{p.label}</button>
+          ))}
+        </div>
+        {/* relative（对比沪深300）是 A 股基准，美股不提供 */}
+        <TechnicalControls settings={technical} onChange={setTechnical} relative={false} />
+        {period === '1d'
+          ? <HoverTip tip="日 K 的日期是美东当地日期，按拆股前复权（分红不调价）" className="us-tz">美东日期</HoverTip>
+          : <HoverTip tip="横轴是北京时间，悬停 K 线看对应的美东时间" className="us-tz">北京时间</HoverTip>}
+      </div>
+      <USChart code={code} period={period} quote={quote} trading={trading} technical={technical} palette={palette} />
+    </div>
+  )
+
+  // 下方面板：K 线读盘 / 笔记（美股没有个股资讯接口，资讯标签不放）
+  const [bottomTab, setBottomTabState] = useState<USBottomTab>(() => parseUSBottomTab(readStorage(BOTTOM_KEY)))
+  const setBottomTab = (t: USBottomTab) => { setBottomTabState(t); writeStorage(BOTTOM_KEY, t) }
+  const bottomBar = (
+    <div className="us-btabs" role="tablist" aria-label="美股资料">
+      {US_BOTTOM_TABS.map((t) => (
+        <button key={t.key} type="button" role="tab" aria-selected={t.key === bottomTab} onClick={() => setBottomTab(t.key)}>{t.label}</button>
+      ))}
+    </div>
+  )
+  const bottom = (
+    <div role="tabpanel" aria-label={US_BOTTOM_TABS.find((t) => t.key === bottomTab)?.label}>
+      {bottomTab === 'readbar'
+        ? <USReadbar code={code} tone={tone} digits={digits} />
+        : <div className="us-pad"><NotesBox target={`us:${code}`} label={`${name || code} ${code}`} /></div>}
+    </div>
+  )
+
+  return (
+    <>
+      <TerminalLayout storageKey="us" left={left} main={main} bottom={bottom} bottomBar={bottomBar}
+        right={<USRightRail status={initial} quotes={quotes} overnight={overnight} active={code} tone={tone} palette={palette} onOpenRules={() => setRulesOpen(true)} />}
+        leftLabel="美股列表" rightLabel="指数与时段" bottomLabel="美股资料" />
+      {rulesOpen && <USRulesDrawer status={initial} onClose={() => setRulesOpen(false)} />}
+    </>
+  )
+}
