@@ -83,3 +83,15 @@ test('v5：XD、XR、DR、N、C 前缀拆成小标签；ST 不拆；窄列两行
   assert.equal(secMarket('fund'), 'a')
   assert.equal(secMarket('us'), 'us')
 })
+
+test('SecShortName：只有名称（不带代码），交易所临时前缀拆成小标签（看盘左栏“贡献”一行，v5 P2-6）', async () => {
+  const { SecShortName } = await import('./SecName.tsx')
+  const short = (props) => ReactDOMServer.renderToStaticMarkup(React.createElement(SecShortName, props))
+  const out = short({ code: '600519', name: 'XD贵州茅台', className: 'n' })
+  assert.match(out, /data-ux-block="sec-prefix"[^>]*>XD</)
+  assert.match(out, /class="sec-name truncate">贵州茅台</)
+  assert.match(out, /class="sec [^"]* n"/)
+  assert.doesNotMatch(out, /600519/)
+  assert.match(short({ code: '600519', name: '' }), />600519</)
+  assert.doesNotMatch(short({ code: '000001', name: '平安银行' }), /sec-prefix/)
+})
