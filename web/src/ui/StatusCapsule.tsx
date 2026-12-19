@@ -48,7 +48,7 @@ export function StatusCapsule() {
   })
   const close = () => setOpen(false)
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className="relative" data-ux-block="status-capsule">
       <button type="button" className="status-capsule" aria-haspopup="dialog" aria-expanded={open} aria-label={view.label} title={view.label}
         data-ux-block="health-dot" data-status={feed.health?.status ?? (feed.failed ? 'missing' : 'pending')} onClick={() => setOpen((value) => !value)}>
         <span className={`status-dot ${status?.live ? 'live' : 'idle'}`} aria-hidden />

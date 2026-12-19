@@ -12,5 +12,6 @@ export default function USPage() {
     window.addEventListener('hashchange', on)
     return () => window.removeEventListener('hashchange', on)
   }, [])
-  return <USSecurityPage code={code} />
+  // data-ux-block=us-page：v5 自动检查的标记约定（docs/ux-review/README.md 第 6 节）。
+  return <div data-ux-block="us-page"><USSecurityPage code={code} /></div>
 }
