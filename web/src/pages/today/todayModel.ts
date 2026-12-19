@@ -281,3 +281,138 @@ export function temperatureDimsNote(missing: string[]): string {
 export function rowSummary(row: MyDayRowV4): string {
   return row.summary?.trim() ?? ''
 }
+
+// ---- v5 W6：今日页三栏（方案 6.1）----
+
+/** “我的”栏的标签：异动（今天有情况的）｜持仓｜全部。 */
+export type MyDayTab = 'flagged' | 'hold' | 'all'
+
+/** 有情况的排前面（接口已按严重度排好，这里只做稳定分组）。 */
+function flaggedFirst(rows: MyDayRow[]): MyDayRow[] {
+  return [...rows.filter(isFlagged), ...rows.filter((r) => !isFlagged(r))]
+}
+
+/**
+ * 某个标签下显示哪些行：
+ * - 异动：只显示有情况的；其余的只计数（“其余 N 只无变化”），展开后接在后面；
+ * - 持仓：全部持仓，有情况的在前；
+ * - 全部：自选和持仓全部，有情况的在前。
+ */
+export function myDayTabRows(rows: MyDayRow[], tab: MyDayTab, showQuiet = false): { rows: MyDayRow[]; quiet: number } {
+  if (tab === 'hold') return { rows: flaggedFirst(rows.filter((r) => r.group === 'hold')), quiet: 0 }
+  if (tab === 'all') return { rows: flaggedFirst(rows), quiet: 0 }
+  const flagged = rows.filter(isFlagged)
+  const quiet = rows.filter((r) => !isFlagged(r))
+  return { rows: showQuiet ? [...flagged, ...quiet] : flagged, quiet: quiet.length }
+}
+
+/** 三个标签上的数字（异动 N、持仓 N、全部 N）。 */
+export function myDayTabCounts(rows: MyDayRow[]): Record<MyDayTab, number> {
+  return { flagged: rows.filter(isFlagged).length, hold: rows.filter((r) => r.group === 'hold').length, all: rows.length }
+}
+
+/** 默认标签：今天有情况就看“异动”，一只都没有时看“全部”。 */
+export function defaultMyDayTab(rows: MyDayRow[]): MyDayTab {
+  return rows.some(isFlagged) ? 'flagged' : 'all'
+}
+
+export type WeekEvent = { key: string; code: string; kind: MyDayRow['kind']; name: string; text: string; detail: string; date: string; sev: number; tone: string }
+
+const addDays = (day: string, n: number): string => {
+  const t = Date.parse(`${day}T00:00:00Z`)
+  return Number.isFinite(t) ? new Date(t + n * 86400_000).toISOString().slice(0, 10) : ''
+}
+
+/**
+ * 事件原因的日期（接口写成“今天 / 明天 / 12-20 + 事件名”）→ YYYY-MM-DD，只用来排序；跨年时 MM-DD 小于今天的算明年。
+ * 认不出时返回空串（排在最后）。
+ */
+export function eventDate(text: string, today: string): string {
+  const when = text.trim().split(/\s+/)[0] ?? ''
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) return ''
+  if (when === '今天') return today
+  if (when === '明天') return addDays(today, 1)
+  if (!/^\d{2}-\d{2}$/.test(when)) return ''
+  const year = Number(today.slice(0, 4))
+  return `${when < today.slice(5) ? year + 1 : year}-${when}`
+}
+
+/**
+ * 本周与我相关的事件：直接取“我的今天”接口里的事件原因（后端已按今天起 7 天、解禁 / 回购 / 业绩预告等筛好），
+ * 不另发请求；按日期排序，同一只股票同一句只留一条。
+ */
+export function weekEvents(rows: MyDayRow[], today: string): WeekEvent[] {
+  const seen = new Set<string>()
+  const out: WeekEvent[] = []
+  for (const r of rows) {
+    for (const reason of r.reasons) {
+      if (reason.kind !== 'event') continue
+      const key = `${r.kind}:${r.code}|${reason.text}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ key, code: r.code, kind: r.kind, name: r.name, text: reason.text, detail: reason.detail ?? '', date: eventDate(reason.text, today), sev: reason.sev, tone: reason.tone })
+    }
+  }
+  return out.sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999') || b.sev - a.sev)
+}
+
+export type WatchGroup = { preset: string; label: string; items: Watchworthy['items'] }
+
+/** 值得关注按方案分组（每个方案只放一个战绩徽章，行里只留名称、代码、涨跌）；保持接口给的先后顺序。 */
+export function watchGroups(items: Watchworthy['items'] | null | undefined): WatchGroup[] {
+  const groups = new Map<string, WatchGroup>()
+  for (const it of items ?? []) {
+    let g = groups.get(it.preset)
+    if (!g) { g = { preset: it.preset, label: it.presetLabel, items: [] }; groups.set(it.preset, g) }
+    g.items.push(it)
+  }
+  return [...groups.values()]
+}
+
+/** 值得关注一个方案的紧凑战绩：“超额 +4.1% · 上线 +1.2%（12 次）”；悬停看完整的 watchTrackText。 */
+export function watchTrackShort(item: Watchworthy['items'][number]): string {
+  const t = item.track
+  const live = t.liveExcess != null ? ` · 上线 ${pctText(t.liveExcess, 1)}（${t.liveN} 次）` : ''
+  return `超额 ${pctText(t.excessCAGR, 1)}${live}`
+}
+
+export type TodoTabKey = 'news' | 'watch' | 'limit' | 'brief'
+export type TodoTab = { key: TodoTabKey; label: string }
+
+/**
+ * 右栏“该做什么”的标签：重要资讯 ｜ 值得关注 ｜ 涨停连板（装了专题数据插件且同步好时；否则是盘中异动）；
+ * 收盘后（已收盘、休市）再加“今日复盘”。异动模块在设置里关掉时不出第三个标签。
+ */
+export function todoTabs({ situations, unusual, phase }: { situations: boolean; unusual: boolean; phase: TodayPhase }): TodoTab[] {
+  const tabs: TodoTab[] = [{ key: 'news', label: '重要资讯' }, { key: 'watch', label: '值得关注' }]
+  if (unusual) tabs.push({ key: 'limit', label: situations ? '涨停连板' : '盘中异动' })
+  if (phase === 'post' || phase === 'holiday') tabs.push({ key: 'brief', label: '今日复盘' })
+  return tabs
+}
+
+/** 隔夜美股一行的悬停：每个分组的代码与涨跌（整行只有一个链接，逐个看在美股页）。 */
+export function overnightTitle(groups: { label: string; items: { code: string; name: string; pct: number }[] }[]): string {
+  return groups.map((g) => `${g.label}：${g.items.map((it) => `${it.name || it.code} ${pctText(it.pct / 100)}`).join('、')}`).join('\n')
+}
+
+/**
+ * v5 W6：指数带“沪深成交额”下面的一行（短形式，键 值）：“放量 +8.6%”“缩量 −3.1%”；完整的比较口径放在悬停里（amountCompare 的原句）。
+ * 只有上一交易日全天、还不能比时写“昨全天 1.10 万亿”；什么都没有时为空。
+ */
+export function amountCompareShort(amount: HomeAmountV4 | null | undefined): { text: string; title: string; tone: Tone } {
+  const full = amountCompare(amount)
+  if (!full.text || !amount) return { text: '', title: '', tone: 'flat' }
+  const base = amount.comparable && amount.prevSame && amount.prevSame > 0 ? amount.prevSame : amount.final && amount.prevTotal ? amount.prevTotal : 0
+  if (base > 0) {
+    const r = amount.today / base - 1
+    return { text: `${r >= 0 ? '放量' : '缩量'} ${pctText(r, 1)}`, title: full.text, tone: full.tone }
+  }
+  return { text: `昨全天 ${moneyText(amount.prevTotal)}`, title: full.text, tone: 'flat' }
+}
+
+/** 涨跌榜折叠行的标题（键 值）：“涨停 68 · 跌停 7 · 炸板率 18%”。 */
+export function limitBrief(b: HomeBreadth | null | undefined): string {
+  if (!b) return ''
+  const rate = brokenRate(b)
+  return `涨停 ${countText(b.limitUp)} · 跌停 ${countText(b.limitDown)}${rate == null ? '' : ` · 炸板率 ${Math.round(rate * 100)}%`}`
+}
