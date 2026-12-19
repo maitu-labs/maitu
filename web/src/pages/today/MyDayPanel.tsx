@@ -66,7 +66,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         <div>
           <div className="k">仓位 / 建议</div>
           {h?.stockWeight != null
-            ? <div className="v" title={gap.text || '模拟盘股票市值 ÷ 账户总资产'}>{Math.round(h.stockWeight * 100)}%{suggested != null && <span className="xs text-[var(--ink-3)]"> / {Math.round(suggested * 100)}%</span>}{gap.short && <span className={`xs ml-1 ${gap.warn ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}`}>{gap.short}</span>}</div>
+            ? <div className="v" title={gap.text || '模拟盘股票市值 ÷ 账户总资产'}>{Math.round(h.stockWeight * 100)}%{suggested != null && <span className="xs text-[var(--ink-3)]"> / {Math.round(suggested * 100)}%</span>}{gap.short && <span className={`xs block ${gap.warn ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}`}>{gap.short}</span>}</div>
             : <div className="v v-note" title={suggested != null ? '开模拟盘后对比实际仓位' : '估值数据不全，建议仓位暂时给不出'}>{suggested != null ? `建议 ${Math.round(suggested * 100)}%` : '暂无建议'}</div>}
         </div>
       </div>
@@ -107,12 +107,13 @@ function MyDayItem({ row }: { row: MyDayRowV4 }) {
       </div>
       <span className={`num mono ${tone}`}>{priceText(row.price) || <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>}</span>
       <span className={`num mono ${tone}`}>{pctText(row.pct)}</span>
-      <div className="reasons">
+      {reasons.length > 0 && <div className="reasons">
+        {/* 资讯原因的文字就是资讯标题（接口给的），按资讯条目标记（data-ux-block="news-item"），点开是那条资讯。 */}
         {reasons.map((r, i) => r.href
-          ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{r.text}</a>
-          : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`}>{r.text}</span>)}
+          ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)} data-ux-block={r.kind === 'news' ? 'news-item' : undefined}>{r.text}</a>
+          : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`} data-ux-block={r.kind === 'news' ? 'news-item' : undefined}>{r.text}</span>)}
         {row.reasons.length > reasons.length && <span className="tag tag-muted">+{row.reasons.length - reasons.length}</span>}
-      </div>
+      </div>}
     </li>
   )
 }

@@ -11,7 +11,7 @@ import { SecName } from '../../ui/SecName'
 import { Term } from '../../ui/Term'
 import { hashHref } from '../../ui/stateViewsModel'
 import { LoadingState, MissingBlock } from '../../ui/StateViews'
-import { limitConclusion, pctText, priceText, toneOf, watchGroups, watchTrackShort, watchTrackText, type WeekEvent } from './todayModel'
+import { limitBrief, pctText, priceText, toneOf, watchGroups, watchTrackShort, watchTrackText, type WeekEvent } from './todayModel'
 
 const RANKS = [
   { type: 'rise', label: '涨幅', unit: 'pct' },
@@ -56,7 +56,7 @@ export function RankPanel({ breadth, live, initial }: { breadth: HomeBreadth | u
           <strong>涨跌榜</strong>
         </button>
         <HelpTip helpKey="rank" label="涨跌榜" />
-        {breadth && <span className="muted text-xs mono">{limitConclusion(breadth)}</span>}
+        {breadth && <span className="muted text-xs mono">{limitBrief(breadth)}</span>}
         {open && (
           <div className="ml-auto seg" role="group" aria-label="榜单">
             {RANKS.map((r) => <button key={r.type} type="button" aria-pressed={type === r.type} onClick={() => setType(r.type)}>{r.label}</button>)}

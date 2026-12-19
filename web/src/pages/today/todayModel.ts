@@ -394,3 +394,25 @@ export function todoTabs({ situations, unusual, phase }: { situations: boolean; 
 export function overnightTitle(groups: { label: string; items: { code: string; name: string; pct: number }[] }[]): string {
   return groups.map((g) => `${g.label}：${g.items.map((it) => `${it.name || it.code} ${pctText(it.pct / 100)}`).join('、')}`).join('\n')
 }
+
+/**
+ * v5 W6：指数带“沪深成交额”下面的一行（短形式，键 值）：“放量 +8.6%”“缩量 −3.1%”；完整的比较口径放在悬停里（amountCompare 的原句）。
+ * 只有上一交易日全天、还不能比时写“昨全天 1.10 万亿”；什么都没有时为空。
+ */
+export function amountCompareShort(amount: HomeAmountV4 | null | undefined): { text: string; title: string; tone: Tone } {
+  const full = amountCompare(amount)
+  if (!full.text || !amount) return { text: '', title: '', tone: 'flat' }
+  const base = amount.comparable && amount.prevSame && amount.prevSame > 0 ? amount.prevSame : amount.final && amount.prevTotal ? amount.prevTotal : 0
+  if (base > 0) {
+    const r = amount.today / base - 1
+    return { text: `${r >= 0 ? '放量' : '缩量'} ${pctText(r, 1)}`, title: full.text, tone: full.tone }
+  }
+  return { text: `昨全天 ${moneyText(amount.prevTotal)}`, title: full.text, tone: 'flat' }
+}
+
+/** 涨跌榜折叠行的标题（键 值）：“涨停 68 · 跌停 7 · 炸板率 18%”。 */
+export function limitBrief(b: HomeBreadth | null | undefined): string {
+  if (!b) return ''
+  const rate = brokenRate(b)
+  return `涨停 ${countText(b.limitUp)} · 跌停 ${countText(b.limitDown)}${rate == null ? '' : ` · 炸板率 ${Math.round(rate * 100)}%`}`
+}

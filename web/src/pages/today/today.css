@@ -102,25 +102,26 @@
   .myday-kpis .v-note { color: var(--ink-3); font-family: var(--font-sans); font-size: 12px; font-weight: 400; line-height: 22px; }
   .myday-body { flex: 1; min-height: 0; overflow-y: auto; }
   .myday-list { margin: 0; padding: 0; list-style: none; }
+  /* 一行：名称 代码 · 价 · 涨跌；有原因时第二行是原因徽章（窄栏也不截断名称）。 */
   .myday-list > li {
     display: grid;
-    grid-template-columns: 4px minmax(0, 1.25fr) 64px 64px minmax(0, 1.5fr);
+    grid-template-columns: 4px minmax(0, 1fr) 76px 68px;
     align-items: center;
-    gap: 8px;
+    gap: 3px 8px;
     min-height: 34px;
-    padding: 4px 12px 4px 0;
+    padding: 5px 12px 5px 0;
     border-bottom: 1px solid var(--line);
     font-size: 12px;
   }
   .myday-list > li:not([data-flagged]) { color: var(--ink-2); }
-  .myday-list .sev { align-self: stretch; border-radius: 0 2px 2px 0; background: transparent; }
+  .myday-list .sev { grid-row: 1 / span 2; align-self: stretch; border-radius: 0 2px 2px 0; background: transparent; }
   .myday-list .sev.s3 { background: var(--bad); }
   .myday-list .sev.s2 { background: var(--warn); }
   .myday-list .sev.s1 { background: var(--line-strong); }
-  .myday-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .myday-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13px; }
   .myday-name > .tag { flex-shrink: 0; padding: 0 4px; font-size: 10px; line-height: 15px; }
   .myday-list .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .myday-list .reasons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; min-width: 0; }
+  .myday-list .reasons { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
   .myday-list .reasons .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* 3.2 市场：云图小图撑满，涨跌榜默认折叠在下面 */
@@ -185,7 +186,6 @@
     .today-mine .myday-body { max-height: 60vh; }
     .today-market > .today-cloud { min-height: 320px; }
     .myday-list > li { grid-template-columns: 4px minmax(0, 1fr) auto auto; }
-    .myday-list .reasons { grid-column: 2 / -1; justify-content: flex-start; }
     .today-brief-more { margin-left: 0; }
     .myday-kpis .v { font-size: 13px; }
   }

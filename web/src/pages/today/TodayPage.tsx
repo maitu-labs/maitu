@@ -259,7 +259,8 @@ export default function TodayPage() {
           <TodoTabs tabs={tabs} render={renderTab} />
         </div>
       </div>
-      <p className="disclaimer">指标只客观反映市场在历史中的冷热与估值位置，候选与战绩都是历史统计，不构成买卖建议。</p>
+      {/* 合规声明（常驻白名单）只留一句，完整说明在悬停里。 */}
+      <p className="disclaimer" title="指标只客观反映市场在历史中的冷热与估值位置，候选与战绩都是历史统计，不构成买卖建议。">不构成投资建议</p>
     </div>
   )
 }
