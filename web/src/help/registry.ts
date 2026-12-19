@@ -15,6 +15,8 @@ import { RESEARCH_HELP, RESEARCH_PAGES } from './research.ts'
 import { SYSTEM_HELP, SYSTEM_PAGES } from './system.ts'
 import { CLOUD_HELP, CLOUD_PAGES } from './cloud.ts' // v4 P6
 import { MARKETS_HELP, MARKETS_PAGES } from './markets.ts' // v4 P15
+import { UI_HELP } from './ui.ts' // v5 W1：共享组件自带的区块（DataBanner）
+import { US_HELP, US_PAGES } from './us.ts' // v5 W1 预先注册，W4 填写美股页的条目
 
 import type { HelpAim } from './aims'
 export type { HelpAim } from './aims'
@@ -65,6 +67,8 @@ export const HELP_GROUPS: Record<string, Record<string, HelpEntry>> = {
   system: SYSTEM_HELP,
   cloud: CLOUD_HELP,
   markets: MARKETS_HELP,
+  ui: UI_HELP,
+  us: US_HELP,
 }
 
 export const HELP: Record<string, HelpEntry> = Object.assign({}, ...Object.values(HELP_GROUPS))
@@ -72,6 +76,7 @@ export const HELP: Record<string, HelpEntry> = Object.assign({}, ...Object.value
 /** 页面键（navigationModel 的 PAGE_META.path）→ “这页怎么用”。 */
 export const PAGE_HELP: Record<string, PageHelpEntry> = {
   ...TODAY_PAGES, ...WATCH_PAGES, ...NEWS_PAGES, ...SCREENER_PAGES, ...STRATEGY_PAGES, ...PORTFOLIO_PAGES, ...RESEARCH_PAGES, ...SYSTEM_PAGES, ...CLOUD_PAGES, ...MARKETS_PAGES,
+  ...US_PAGES,
 }
 
 /** 任何页面都能用的快捷键（? 面板第一组）。 */

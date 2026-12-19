@@ -1292,3 +1292,96 @@ body:has(.mobile-drawer[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .mt-tip, .mt-drawer { animation: none; }
 }
+
+/* v5 W1：面板元信息、缺失值、空状态快捷芯片、战绩徽章、数据横幅（方案 4.4–4.6）。 */
+@layer components {
+  .empty[data-empty] { padding: 20px 16px; }
+  .mt-missing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 8px 12px;
+    color: var(--ink-2);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .mt-missing > svg { color: var(--ink-3); }
+  .mt-missing .btn { height: 24px; padding: 0 8px; font-size: 12px; }
+  .mt-missing-value { color: var(--ink-3); text-decoration-color: color-mix(in srgb, var(--ink-3) 60%, transparent); }
+
+  .mt-quickstart { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px; font-size: 12px; }
+  .mt-quickstart-label { color: var(--ink-3); }
+  .mt-quickstart ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .mt-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--panel-2);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: border-color var(--dur-fast) var(--ease-out-quick), background-color var(--dur-fast) var(--ease-out-quick);
+  }
+  .mt-chip:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); text-decoration: none; }
+  .mt-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+  .mt-chip > svg { color: var(--ink-3); }
+
+  .mt-track-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid;
+    border-radius: 999px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: help;
+  }
+  .mt-track-progress { position: relative; display: inline-block; width: 28px; height: 4px; overflow: hidden; border-radius: 999px; background: var(--line-strong); }
+  .mt-track-progress > span { position: absolute; inset: 0 auto 0 0; background: currentColor; }
+
+  .mt-data-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 4px 8px 4px 12px;
+    border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+    color: var(--ink);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .mt-data-banner > svg { color: var(--warn); }
+  .mt-data-banner-text { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .mt-data-banner-note { min-width: 0; overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+
+  /* SecName（方案 4.4）：XD / XR / DR / N / C 前缀是小标签；窄列两行模式。 */
+  .sec-prefix {
+    align-self: center;
+    flex: none;
+    margin-right: 2px;
+    padding: 0 3px;
+    border: 1px solid var(--line-strong);
+    border-radius: 3px;
+    color: var(--ink-3);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 14px;
+  }
+  .sec .sec-code { flex: none; }
+  .sec-stack { gap: 1px; line-height: 1.25; }
+  .sec-stack .sec-line { display: inline-flex; align-items: baseline; min-width: 0; }
+  .sec-stack .sec-code { color: var(--ink-3); font-size: 11px; line-height: 14px; }
+}
