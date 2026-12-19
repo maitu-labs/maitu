@@ -45,6 +45,7 @@ test('the drawer has its own fullscreen mode and history sessions instead of lin
   assert.match(src, /role="dialog"/, '全屏层是对话框：外壳的“点外面关闭”会放过它')
   assert.match(src, /addEventListener\('keydown', onKey, true\)/, 'Esc 在捕获阶段处理：焦点还在抽屉按钮上时也只退出全屏')
   assert.match(src, /event\.key !== 'Escape'[\s\S]*event\.preventDefault\(\)[\s\S]*setFull\(false\)/, 'Esc 先退出全屏')
+  assert.match(src, /closest\('dialog\[open\]\[role="alertdialog"\]'\)[\s\S]*preventDefault\(\)[\s\S]*dispatchEvent\(new Event\('cancel'/, '确认框里的 Esc 只关确认框，不连带关掉抽屉和全屏')
   assert.doesNotMatch(src, /AINotConfiguredHint|AI_CAPABILITIES/)
   assert.doesNotMatch(read('../AICopilot.tsx'), /AI_CAPABILITIES/, '原 AI 工作台也不再展示能力卡')
 })

@@ -93,13 +93,23 @@ export default function AIDrawer({ onClose, open = true, ask }: { onClose: () =>
     wasFull.current = full
   }, [open, config, full, view])
 
-  // Esc 先退出全屏（不关抽屉）。在 window 捕获阶段处理并 preventDefault：外壳在冒泡阶段的 Esc 监听看到 defaultPrevented 就不再关抽屉，
-  // 不管焦点此刻在全屏层里还是还在抽屉的按钮上。确认框等原生 dialog 里的 Esc 交给它们自己处理。
+  // Esc 的层次：确认框 → 全屏 → 抽屉。都在 window 捕获阶段处理并 preventDefault：外壳在冒泡阶段的 Esc 监听看到 defaultPrevented
+  // 就不再关抽屉，不管焦点此刻在全屏层里还是还在抽屉的按钮上。
+  //   - 焦点在共享确认框（删除会话等，role="alertdialog" 的原生 dialog）里：只关确认框——拦下默认动作，再给它派一个 cancel 事件，
+  //     走它自己的“取消”逻辑；不然外壳会把整个抽屉（连同全屏）一起关掉。
+  //   - 全屏时：退出全屏。其他原生 dialog（如命令面板）里的 Esc 不管。
   useEffect(() => {
-    if (!open || !full) return
+    if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (event.target instanceof Element && event.target.closest('dialog[open]')) return
+      const target = event.target instanceof Element ? event.target : null
+      const confirmBox = target?.closest('dialog[open][role="alertdialog"]')
+      if (confirmBox) {
+        event.preventDefault()
+        confirmBox.dispatchEvent(new Event('cancel', { cancelable: true }))
+        return
+      }
+      if (!full || target?.closest('dialog[open]')) return
       event.preventDefault()
       setFull(false)
     }
