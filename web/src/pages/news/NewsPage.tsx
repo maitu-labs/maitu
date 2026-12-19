@@ -106,7 +106,7 @@ export default function NewsPage() {
   const tab = useNewsTab()
   const tabs = (
     <nav className="seg news-tabs" aria-label="资讯分段" data-news-tabs="">
-      {TABS.map(t => <a key={t.key} href={newsTabHash(t.key)} aria-current={tab === t.key ? 'page' : undefined}>{t.label}</a>)}
+      {TABS.map(t => <a key={t.key} href={hashHref(newsTabHash(t.key))} aria-current={tab === t.key ? 'page' : undefined}>{t.label}</a>)}
     </nav>
   )
   return (

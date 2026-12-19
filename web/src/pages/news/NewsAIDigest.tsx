@@ -2,6 +2,7 @@ import { Sparkles } from 'lucide-react'
 import type { NewsAIResp, NewsItemWithAI } from '../../api/types'
 import { bjClock } from '../../fmt'
 import { HelpTip } from '../../ui/HelpTip'
+import { hashHref } from '../../ui/stateViewsModel'
 import { SecName } from '../../ui/SecName'
 import { securityNewsHref } from '../../notifyRules'
 import { aiStatusTag, digestView, horizonLine, trackShort } from './newsAIModel'
@@ -25,7 +26,7 @@ export function NewsAIDigest({ item, ai }: { item: NewsItemWithAI; ai: NewsAIRes
         <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden />
         <strong data-insight-mode={view.mode}>{view.mode === 'ai' ? 'AI 摘要' : '规则摘要'}</strong>
         <span className="muted">{view.mode === 'ai' ? `生成于 ${bjClock(view.at, false)}` : `规则分类：${view.category}`}</span>
-        {tag ? (tag.href ? <a className="tag tag-muted no-underline" href={tag.href} title={tag.title}>{tag.label}</a> : <span className="tag tag-muted" title={tag.title}>{tag.label}</span>)
+        {tag ? (tag.href ? <a className="tag tag-muted no-underline" href={hashHref(tag.href)} title={tag.title}>{tag.label}</a> : <span className="tag tag-muted" title={tag.title}>{tag.label}</span>)
           : view.mode === 'rule' && view.note && <span className="tag tag-muted" title={view.note}>未做 AI 摘要</span>}
         <HelpTip helpKey="news-ai-digest" label="AI 摘要与影响判断" className="ml-auto" />
       </div>

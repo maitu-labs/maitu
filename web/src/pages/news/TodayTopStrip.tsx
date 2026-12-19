@@ -24,7 +24,7 @@ export function TodayTopStrip({ ai, onOpen }: { ai: NewsAIResp | null; onOpen: (
       <header className="news-top-head">
         <strong>今天与你有关的 3 件事</strong>
         {data && <span className="muted mono text-[11px]">共 {data.total} 件</span>}
-        {tag && data && data.items.length > 0 && (tag.href ? <a className="tag tag-muted no-underline" href={tag.href} title={tag.title}>{tag.label}</a> : <span className="tag tag-muted" title={tag.title}>{tag.label}</span>)}
+        {tag && data && data.items.length > 0 && (tag.href ? <a className="tag tag-muted no-underline" href={hashHref(tag.href)} title={tag.title}>{tag.label}</a> : <span className="tag tag-muted" title={tag.title}>{tag.label}</span>)}
         <HelpTip helpKey="news-today-top" label="今天与你有关的 3 件事" className="ml-auto" />
       </header>
       {!data ? (
