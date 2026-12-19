@@ -66,12 +66,6 @@ export const SIGNALS_PAGES: Record<string, PageHelpEntry> = {
     steps: ['点页面上的链接进入对应的回测工作台。', '回测细节和保存仍在原来的工作台里完成。'],
     blocks: ['strategy-shell'],
   },
-  'strategy-new': {
-    title: '一句话建策略（建设中）',
-    summary: '用一句话描述策略，生成规则草稿；现在先用原来的策略草稿。',
-    steps: ['在输入框里用一句话描述买卖条件，生成规则草稿。', '草稿要到自定义回测里跑一遍再决定用不用。'],
-    blocks: ['strategy-shell'],
-  },
   'strategy-tools': {
     title: '高级工具（建设中）',
     summary: '参数网格和母组合以后收在这里；现在先链接到原来的工作台。',

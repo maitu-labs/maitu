@@ -713,3 +713,12 @@ export const signalApi = {
   setPush: (key: string, enabled: boolean) =>
     request<{ key: string; push: import('./types').SignalPush }>('PUT', '/api/track-record/push', { key, enabled }),
 }
+
+// ---- v6-W4b：一句话建策略页（方案 6.3）。保存走 W2 的 POST /api/strategies；带 key 的体检由服务端按库里版本重算并落库 ----
+export const draftApi = {
+  draft: (body: { text: string; base?: import('./types').CustomSpec | import('./types').RotationSpec; mode: 'auto' | 'rules' }, signal?: AbortSignal) =>
+    request<import('./types').StrategyDraftResp>('POST', '/api/ai/strategy-draft', body, signal),
+  check: (body: import('./types').StrategyCheckBody, signal?: AbortSignal) =>
+    request<import('./types').StrategyCheckResult>('POST', '/api/strategies/check', body, signal),
+  save: (body: import('./types').StrategyDraftSaveBody) => request<{ key: string }>('POST', '/api/strategies', body),
+}

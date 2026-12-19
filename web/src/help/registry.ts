@@ -113,3 +113,9 @@ import { SIGNALS_HELP, SIGNALS_PAGES } from './signals.ts'
 HELP_GROUPS.signals = SIGNALS_HELP
 Object.assign(HELP, SIGNALS_HELP)
 Object.assign(PAGE_HELP, SIGNALS_PAGES)
+
+// ---- v6-W4b：一句话建策略页（help/draft.ts）。#/strategy/new 的“这页怎么用”以这里为准（signals.ts 里的占位已删） ----
+import { DRAFT_HELP, DRAFT_PAGES } from './draft.ts'
+HELP_GROUPS.draft = DRAFT_HELP
+Object.assign(HELP, DRAFT_HELP)
+Object.assign(PAGE_HELP, DRAFT_PAGES)

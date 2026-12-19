@@ -1,0 +1,207 @@
+// v6-W4b：一句话建策略页（方案 6.3）的纯逻辑：句式芯片、版本、改动说明、来源、文案。页面组件只负责渲染和请求。
+import type {
+  CustomRule, CustomSpec, RotationSpec, StrategyCheckResult, StrategyDraftResp, StrategyDraftSaveBody,
+} from '../../../api/types'
+
+/** 句式芯片（方案 4.7；W4a 的规则解析器有测试保证每一句都能完整识别）。方括号处可改。 */
+export const DRAFT_CHIPS = [
+  '【沪深300】站上【120】日均线买入，跌破卖出',
+  '大盘温度低于【30】买入，高于【70】卖出',
+  '【20】日均线上穿【60】日均线买入，下穿卖出，止损【8】%',
+  '估值分位低于【30】买入，高于【70】卖出',
+  'RSI14 低于【30】买入，高于【70】卖出，移动止盈【10】%',
+  '从【510300、510500、159915、518880】里每月持有近【60】日涨幅最高的【1】只',
+] as const
+
+/** 规则片改动后多久再回测（方案 8.3 风险：自动重算太频繁）。 */
+export const EDIT_DEBOUNCE_MS = 600
+/** 版本表最多保留本次会话的几个版本（方案 6.3）。 */
+export const MAX_VERSIONS = 8
+export const MAX_TEXT = 500
+export const MAX_NAME = 40
+
+export type DraftKind = 'rule' | 'rotation'
+export type DraftSpec = CustomSpec | RotationSpec
+/** 这一版从哪来：规则解析、模型（或命中缓存）、手动改规则片。 */
+export type DraftVia = 'rules' | 'model' | 'cache' | 'edit'
+export type VersionStage = 'incomplete' | 'running' | 'checking' | 'done' | 'error'
+
+export type DraftVersion = {
+  id: number
+  kind: DraftKind
+  spec: DraftSpec
+  summary: string
+  via: DraftVia
+  /** 这一条链上有没有走过模型（复制、手改之后仍算 AI 来源，方案 4.7）。 */
+  ai: boolean
+  model?: string
+  /** 改了什么（第一版写“生成”）。 */
+  change: string
+  stage: VersionStage
+  check?: StrategyCheckResult
+  error?: string
+  /** 生成这一版时接口返回的提示（没识别的片段、退回原因、AI 说明……）；手改出来的版本没有。 */
+  resp?: StrategyDraftResp
+}
+
+export const isRotation = (spec: DraftSpec): spec is RotationSpec => Array.isArray((spec as RotationSpec).universe)
+
+/** 当前版本该显示哪种解析方式：手改的版本跟着它的来源走。 */
+export function versionVia(v: DraftVersion | undefined): DraftVia | null {
+  if (!v) return null
+  if (v.via === 'edit') return v.ai ? 'model' : 'rules'
+  return v.via
+}
+
+/** 页头的解析方式：只写“本地规则解析”或“模型：名称”，不混别的字（评审脚本按“模型 / AI”判断走没走模型）。 */
+export function modeText(via: DraftVia | null, model: string | undefined, configured: boolean, configuredModel?: string): string {
+  if (via === 'model' || via === 'cache') return `模型：${model || configuredModel || '已配置'}`
+  if (via === 'rules') return '本地规则解析'
+  return configured ? `模型：${configuredModel || '已配置'}` : '本地规则解析'
+}
+
+export const CHECK_STATUS_TEXT: Record<string, string> = { pass: '通过', caution: '谨慎', fail: '未通过', unsupported: '不做体检', none: '未体检' }
+
+const pct = (v: number | null | undefined, digits = 1) => (v == null || !Number.isFinite(v) ? '—' : `${(v * 100).toFixed(digits)}%`)
+const signedPP = (v: number) => `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}pp`
+
+/** 版本表一行的数字（取自体检返回的回测摘要，一次计算、前端不另算）。 */
+export function versionCells(v: DraftVersion) {
+  const bt = v.check?.backtest
+  if (!bt) return null
+  return {
+    cagr: pct(bt.cagr),
+    oos: bt.oosCagr == null ? '—' : pct(bt.oosCagr),
+    maxDD: pct(bt.maxDD),
+    trades: `${bt.trades} ${bt.unit || '轮'}`,
+    check: CHECK_STATUS_TEXT[v.check?.status ?? 'none'] ?? '未体检',
+  }
+}
+
+/** 结论条：全区间年化与基准、样本外、最大回撤、交易次数。超额用原始小数相减，不拿四舍五入后的字符串算。 */
+export function conclusionParts(check: StrategyCheckResult | undefined) {
+  const bt = check?.backtest
+  if (!bt) return null
+  const excess = bt.cagr - bt.benchCagr
+  return {
+    range: `${bt.from} ~ ${bt.to}`,
+    cagr: pct(bt.cagr),
+    bench: pct(bt.benchCagr),
+    excess: signedPP(excess),
+    beat: excess >= 0,
+    oos: bt.oosCagr == null || bt.oosBenchCagr == null ? null : { cagr: pct(bt.oosCagr), bench: pct(bt.oosBenchCagr), split: bt.split },
+    maxDD: pct(bt.maxDD),
+    benchMaxDD: pct(bt.benchMaxDD),
+    trades: `${bt.trades} ${bt.unit || '轮'}`,
+  }
+}
+
+const OP_TEXT: Record<string, string> = { gt: '>', gte: '≥', lt: '<', lte: '≤', cross_up: '上穿', cross_down: '下穿' }
+const TYPE_TEXT: Record<string, string> = {
+  ma_cross: '均线交叉', price_ma: '收盘价与均线', rsi: 'RSI', macd: 'MACD', boll: '布林带', roc: '涨跌幅', bias: '乖离率', kdj: 'KDJ',
+  drawdown: '回撤', breakout: '通道突破', vol_ratio: '量比', atr_pct: 'ATR 波动', thermo: '大盘温度', valuation: '估值分位', pe: 'PE', pb: 'PB',
+  roe: 'ROE', div_yield: '股息率', profit_yoy: '净利润同比', debt_ratio: '资产负债率',
+}
+
+/** 一条规则的短写（改动说明用）。 */
+export function ruleShort(r: CustomRule): string {
+  const name = TYPE_TEXT[r.type] ?? r.type
+  const op = OP_TEXT[r.op] ?? r.op
+  if (r.type === 'ma_cross') return `${r.param1 ?? 20} 日线${op} ${r.param2 ?? 60} 日线`
+  if (r.type === 'price_ma') return `收盘价${op} ${r.param1 ?? 200} 日线`
+  if (r.type === 'macd') return `MACD ${op}`
+  const period = r.param1 ? `${r.param1}` : ''
+  return `${name}${period} ${op} ${r.value ?? 0}`
+}
+
+const num = (v: number | undefined) => (v == null ? 0 : v)
+const pctText = (v: number | undefined) => `${num(v)}%`
+const shareText = (v: number | undefined) => `${Math.round(num(v) * 100)}%`
+
+/** 两版之间改了什么（前端按差异生成，例如“止损 8% → 10%”）；没有变化返回空数组。 */
+export function specDiff(prev: DraftSpec, next: DraftSpec): string[] {
+  if (isRotation(prev) !== isRotation(next)) return [isRotation(next) ? '改成轮动' : '改成条件择时']
+  const out: string[] = []
+  const field = (label: string, a: string, b: string) => { if (a !== b) out.push(`${label} ${a} → ${b}`) }
+  if (isRotation(prev) && isRotation(next)) {
+    field('标的池', prev.universe.join('、'), next.universe.join('、'))
+    field('回看', `${prev.lookback} 日`, `${next.lookback} 日`)
+    field('排名指标', prev.factor, next.factor)
+    field('调仓', prev.frequency === 'days' ? `每 ${prev.every} 日` : prev.frequency, next.frequency === 'days' ? `每 ${next.every} 日` : next.frequency)
+    field('持有', `${prev.top} 只`, `${next.top} 只`)
+    field('权重', prev.weighting, next.weighting)
+    field('避险', prev.filter === 'ma' ? `均线 ${prev.filterMA}` : prev.filter, next.filter === 'ma' ? `均线 ${next.filterMA}` : next.filter)
+    return out
+  }
+  const a = prev as CustomSpec, b = next as CustomSpec
+  field('标的', a.target.name || a.target.code, b.target.name || b.target.code)
+  const rules = (label: string, x: CustomRule[], y: CustomRule[], lx: string, ly: string) => {
+    const sx = x.map(ruleShort).join(lx === 'or' ? ' 或 ' : ' 且 ') || '无'
+    const sy = y.map(ruleShort).join(ly === 'or' ? ' 或 ' : ' 且 ') || '无'
+    if (sx !== sy) out.push(`${label} ${sx} → ${sy}`)
+  }
+  rules('买入', a.buyRules, b.buyRules, a.buyLogic, b.buyLogic)
+  rules('卖出', a.sellRules, b.sellRules, a.sellLogic, b.sellLogic)
+  field('止损', pctText(a.stopLossPct), pctText(b.stopLossPct))
+  field('止盈', pctText(a.takeProfitPct), pctText(b.takeProfitPct))
+  field('移动止盈', pctText(a.trailingPct), pctText(b.trailingPct))
+  field('最大仓位', shareText(a.positionPct || 1), shareText(b.positionPct || 1))
+  field('每次加仓', shareText(a.buyStepPct), shareText(b.buyStepPct))
+  field('每次减仓', shareText(a.sellStepPct), shareText(b.sellStepPct))
+  field('冷却', `${num(a.cooldownDays)} 日`, `${num(b.cooldownDays)} 日`)
+  field('逢跌补仓', pctText(a.addDropPct), pctText(b.addDropPct))
+  return out
+}
+
+/** 改动说明的展示文字：最多列 2 处，其余写“等 n 处”。 */
+export function changeText(diff: string[]): string {
+  if (!diff.length) return '没有改动'
+  return diff.length <= 2 ? diff.join('；') : `${diff.slice(0, 2).join('；')} 等 ${diff.length} 处`
+}
+
+/** 新加一版：超过上限时丢掉最早的。 */
+export function pushVersion(list: DraftVersion[], v: DraftVersion): DraftVersion[] {
+  const next = [...list, v]
+  return next.length > MAX_VERSIONS ? next.slice(next.length - MAX_VERSIONS) : next
+}
+
+/** 从生成接口的返回建一版。base 是修改时的上一版（没有则为第一版）。 */
+export function versionFromDraft(id: number, resp: StrategyDraftResp, base: DraftVersion | null): DraftVersion {
+  const viaModel = resp.via === 'model' || resp.via === 'cache'
+  return {
+    id, kind: resp.kind, spec: resp.spec, summary: resp.summary, via: resp.via,
+    ai: viaModel || !!base?.ai, model: viaModel ? resp.model : base?.model,
+    change: base ? changeText(specDiff(base.spec, resp.spec)) : '生成',
+    stage: resp.complete ? 'running' : 'incomplete',
+    resp,
+  }
+}
+
+/** 默认名称：取白话说明，去掉句号，最多 40 字。 */
+export function autoName(summary: string): string {
+  const s = summary.replace(/[。．.]+$/, '').trim() || '我的策略'
+  return [...s].length > MAX_NAME ? `${[...s].slice(0, MAX_NAME - 1).join('')}…` : s
+}
+
+/** 保存请求：走过模型的标 AI 来源（origin 记下原话、模型名、生成日、数据截止日）；纯规则解析的不带 type，来源是“我的”。 */
+export function saveBody(v: DraftVersion, name: string, text: string, meta: { generatedAt?: string; dataTo?: string }): StrategyDraftSaveBody {
+  const origin: StrategyDraftSaveBody['origin'] = { text: [...text].slice(0, MAX_TEXT).join(''), generatedAt: meta.generatedAt, dataTo: meta.dataTo }
+  if (v.ai) Object.assign(origin, { type: 'ai' as const, model: v.model })
+  return { kind: v.kind, name: [...name.trim()].slice(0, MAX_NAME).join(''), spec: v.spec, origin }
+}
+
+/** 页面忙碌时的状态字（评审脚本靠“生成中 / 计算中 / 体检中”判断有没有算完，静态文案里不要出现这几个词）。 */
+export function busyText(busy: 'generating' | 'refining' | null, current: DraftVersion | undefined, editPending: boolean): string {
+  if (busy === 'generating') return '生成中…'
+  if (busy === 'refining') return '生成中…（在当前版本上修改）'
+  if (editPending || current?.stage === 'running') return '计算中…'
+  if (current?.stage === 'checking') return '体检中…'
+  return ''
+}
+
+/** 读路由里的 text / kind（#/strategy/new?text=…&kind=rule|rotation）。 */
+export function parseDraftQuery(query: string): { text: string; kind: DraftKind | null } {
+  const q = new URLSearchParams(query)
+  const kind = q.get('kind')
+  return { text: (q.get('text') ?? '').slice(0, MAX_TEXT), kind: kind === 'rule' || kind === 'rotation' ? kind : null }
+}
