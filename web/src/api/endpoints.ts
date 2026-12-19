@@ -273,6 +273,22 @@ function requestList<T>(path: string, signal?: AbortSignal): ApiListPromise<T> {
   return requestListData<T>(path, signal) as ApiListPromise<T>
 }
 
+/**
+ * 温度计回测、稳健性与消融接口把请求里的参数合并到“生效参数”上（只提交改动的字段即可）。
+ * 后端有两个字段为空时不进 JSON：position.rule（空 = 分层持仓）与 valuationMode（空 = 股债利差）。
+ * 预览一套没有这两个字段的参数（例如旧的“方案C+昂贵卖顶”方案、三个内置风格模板、取消“仓位只看估值”）时，
+ * 缺省字段会被生效参数的值顶替，回测实际跑的是生效方案，看起来“切不过去”。这里显式补上空值，按所见即所得回测。
+ */
+export function explicitThermoParams(params: FullParams | null): FullParams | undefined {
+  if (!params) return undefined
+  const position = params.position && typeof params.position === 'object' ? params.position as Record<string, unknown> : null
+  return {
+    ...params,
+    valuationMode: params.valuationMode ?? 'erp',
+    ...(position ? { position: { ...position, rule: typeof position.rule === 'string' ? position.rule : '' } } : {}),
+  }
+}
+
 // ---- 加密货币与预测市场 ----
 
 export const api = {
@@ -341,11 +357,11 @@ export const api = {
   deleteParams: (version: string) =>
     request<{ ok: boolean }>('DELETE', `/api/params/${encodeURIComponent(version)}`),
   backtest: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
-    request<BacktestResp>('POST', '/api/backtest', { params: params ?? undefined, config }, signal),
+    request<BacktestResp>('POST', '/api/backtest', { params: explicitThermoParams(params), config }, signal),
   robust: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
-    request<RobustResp>('POST', '/api/backtest/robust', { params: params ?? undefined, config }, signal),
+    request<RobustResp>('POST', '/api/backtest/robust', { params: explicitThermoParams(params), config }, signal),
   ablation: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
-    request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }, signal),
+    request<AblationResp>('POST', '/api/backtest/ablation', { params: explicitThermoParams(params), config }, signal),
   temperatureLab: (body: Record<string, unknown>, signal?: AbortSignal) => request<TemperatureLabResp>('POST', '/api/backtest/temperature-lab', body, signal),
   factorResearch: (from = '', to = '') => request<FactorResearchResp>('GET', `/api/screener/factor-research?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   customStrategies: (signal?: AbortSignal) =>
