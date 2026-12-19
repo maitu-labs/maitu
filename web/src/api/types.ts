@@ -1521,3 +1521,39 @@ export type SignalRow = {
 export type SignalOverview = {
   horizon: number; minSamples: number; liveSince?: string; firstDue?: string; anyMatured: boolean; rows: SignalRow[]
 }
+
+// v6-W1a：调仓范围与资金上限（方案 v6 §4.5）。按策略生成的调仓只动范围内、归策略名下的持仓。
+/** 预览里列出的一只持仓；inScope=true 表示在策略范围内但不归它（例如手工买的那部分）。 */
+export type RebalanceHolding = { code: string; name: string; qty: number; value: number; inScope?: boolean }
+/** 调仓预览的范围信息（from-strategy / from-multifactor / rebalance 响应顶层都带）。 */
+export type RebalanceScopeInfo = {
+  scope?: { codes: string[] }
+  /** 资金上限（占账户总资产，0–1）。 */
+  allocPct?: number
+  /** 总资产 × 资金上限（元）。 */
+  budget?: number
+  /** 策略目标仓位（相对资金上限）。 */
+  targetWeight?: number
+  strategyKey?: string
+  strategyName?: string
+  /** 未保存的回测策略：只买不卖。 */
+  buyOnly?: boolean
+  /** 这次调仓不会动的持仓。 */
+  protected?: RebalanceHolding[]
+  /** 目标组合之外的持仓：不带 confirmSellOthers 时不卖。 */
+  outOfTarget?: RebalanceHolding[]
+}
+export type SimStrategyScopedInput = SimStrategyInput & { allocPct?: number; strategyKey?: string }
+export type SimStrategyScopedPreview = RebalanceScopeInfo & {
+  plan: SimPlan['plan'] & { prices?: Record<string, number> }
+  date: string
+  confirm: string
+  names?: Record<string, string>
+}
+/** /api/sim/accounts/{id}/rebalance 的请求：目标组合与代理 ETF 方式下，confirmSellOthers=true 才卖目标之外的持仓。 */
+export type SimRebalanceScopedBody = { portfolioId?: number; strategyCode?: string; useThermometer?: boolean; followAdvice?: boolean; confirmSellOthers?: boolean }
+/** /rebalance 的响应：原有字段加范围信息（目标组合两种方式带 outOfTarget）。 */
+export type SimPlanScoped = SimPlan & RebalanceScopeInfo & { plan: SimPlan['plan'] & { prices?: Record<string, number> } }
+/** GET /api/sim/accounts/{id} 的 owned：证券代码 → 各策略名下的数量（与调仓同一口径）；持仓数量减去合计为手工部分，没有条目的持仓全部是手工。 */
+export type SimHoldingOwner = { strategyKey: string; strategyName: string; qty: number }
+export type SimHoldingOwners = Record<string, SimHoldingOwner[]>

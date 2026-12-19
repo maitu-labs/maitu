@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,8 @@ type SimView struct {
 	Bench   []float64         `json:"bench"` // 与 State.Curve 对齐的沪深300 收盘价
 	Names   map[string]string `json:"names"`
 	Cutoff  string            `json:"cutoff"` // 撮合只用到这一天（不含）之前的日线
+	// Holdings 是各策略名下的持股数（策略 key → 证券 → 股数），由带策略标记的已成交委托回放得出，未和当前持仓取小。
+	Holdings map[string]map[string]float64 `json:"-"`
 }
 
 // simInputs 读取回放所需的本地数据：交易日历与基准（沪深300）、委托涉及证券的日线。
@@ -169,7 +172,7 @@ func loadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Marke
 	if updated == nil {
 		updated = []sim.Order{} // JSON 输出 [] 而不是 null
 	}
-	v := &SimView{Account: acc, State: state, Orders: updated, Cutoff: cutoff, Bench: []float64{}}
+	v := &SimView{Account: acc, State: state, Orders: updated, Cutoff: cutoff, Bench: []float64{}, Holdings: sim.StrategyHoldings(in, updated)}
 	for _, p := range state.Curve {
 		v.Bench = append(v.Bench, benchAt[p.Date])
 	}
@@ -191,7 +194,96 @@ func loadSim(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Marke
 		_, code, _ := strings.Cut(k, ":")
 		v.Names[code] = n
 	}
+	var keys []string
+	for _, o := range updated {
+		if o.StrategyKey != "" && !slices.Contains(keys, o.StrategyKey) {
+			keys = append(keys, o.StrategyKey)
+		}
+	}
+	if len(keys) > 0 {
+		strategyNames, err := StrategyKeyNames(ctx, st, keys)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i := range v.Orders {
+			if k := v.Orders[i].StrategyKey; k != "" {
+				v.Orders[i].StrategyName = strategyNames[k]
+			}
+		}
+	}
 	return v, prices, nil
+}
+
+// HoldingOwner 是一只持仓里归某条策略名下的数量；持仓数量减去各策略名下合计就是手工部分。
+type HoldingOwner struct {
+	StrategyKey  string  `json:"strategyKey"`
+	StrategyName string  `json:"strategyName"`
+	Qty          float64 `json:"qty"`
+}
+
+// HoldingOwners 按策略拆分每只持仓的名下数量（code → 各策略名下），与调仓用的名下数量同一口径
+// （sim.StrategyHoldings 回放，不超过当前持仓）；没有策略名下部分的持仓不出现在结果里（全部算手工）。
+func HoldingOwners(ctx context.Context, st *store.Store, v *SimView) (map[string][]HoldingOwner, error) {
+	out := map[string][]HoldingOwner{}
+	if len(v.Holdings) == 0 {
+		return out, nil
+	}
+	held := map[string]float64{}
+	for _, ps := range v.State.Positions {
+		held[ps.Code] = ps.Qty
+	}
+	keys := make([]string, 0, len(v.Holdings))
+	for key := range v.Holdings {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	names, err := StrategyKeyNames(ctx, st, keys)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		for code, qty := range v.Holdings[key] {
+			if q := math.Min(qty, held[code]); q > 1e-9 {
+				out[code] = append(out[code], HoldingOwner{StrategyKey: key, StrategyName: names[key], Qty: q})
+			}
+		}
+	}
+	return out, nil
+}
+
+// StrategyKeyNames 把委托上的策略 key 换成名称：cs:<id> 取已保存策略，mf:<id> 取多因子方案；
+// 已删除或暂不认识的 key 写“已删除的策略”，界面仍能看出这笔委托来自策略。
+func StrategyKeyNames(ctx context.Context, st *store.Store, keys []string) (map[string]string, error) {
+	out := make(map[string]string, len(keys))
+	var custom map[int64]string
+	for _, key := range keys {
+		kind, raw, _ := strings.Cut(key, ":")
+		id, _ := strconv.ParseInt(raw, 10, 64)
+		switch kind {
+		case "cs":
+			if custom == nil {
+				items, err := st.ListCustomStrategies(ctx)
+				if err != nil {
+					return nil, err
+				}
+				custom = make(map[int64]string, len(items))
+				for _, it := range items {
+					custom[it.ID] = it.Name
+				}
+			}
+			out[key] = custom[id]
+		case "mf":
+			item, err := st.MultiFactorStrategy(ctx, id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			out[key] = item.Name
+		}
+		if out[key] == "" {
+			out[key] = "已删除的策略"
+		}
+	}
+	return out, nil
 }
 
 // settleSims 回放全部模拟账户，保存撮合结果（每日同步后调用）。
@@ -214,10 +306,16 @@ func (r *Runner) settleSims(ctx context.Context) {
 func PlaceSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]int64, error) {
 	unlock := st.LockSimOrders()
 	defer unlock()
-	return placeSimOrders(ctx, st, hub, mkt, id, orders, source, now, 0, "")
+	// 手工与页面确认的委托不带策略标记：策略名下的数量只能由服务端按策略生成的委托记下，客户端不能自报。
+	return placeSimOrders(ctx, st, hub, mkt, id, orders, source, now, 0, "", "")
 }
 
-func placeSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time, proposalID int64, strategyVersion string) ([]int64, error) {
+// placeSimOrders 校验并提交；strategyKey 非空时给每笔委托记下策略（策略名下的持仓据此回放）。
+func placeSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time, proposalID int64, strategyVersion, strategyKey string) ([]int64, error) {
+	orders = slices.Clone(orders)
+	for i := range orders {
+		orders[i].StrategyKey, orders[i].StrategyName = strategyKey, ""
+	}
 	if err := validateSimOrders(ctx, st, hub, mkt, id, orders, source, now); err != nil {
 		if errors.Is(err, ErrSimRiskRejected) {
 			// 风控拦截一律留痕（含熔断期间被拒的跟单与买入），写失败不影响拒绝结果。
@@ -324,7 +422,7 @@ func PreviewSimOrderChecks(ctx context.Context, st *store.Store, hub *ds.Hub, mk
 }
 
 // AdviceTargets 把“按建议仓位调仓”换成调仓目标：有持仓时按现有持仓的市值比例整体缩放到建议总仓位，
-// 不替用户换股（sim.Rebalance 会卖掉目标里没有的持仓，所以不能只给一只代理 ETF）；空仓时由代理 ETF 承接建议仓位。
+// 不替用户换股（这条路径不限范围，sim.Rebalance 会卖掉目标里没有的持仓，所以不能只给一只代理 ETF）；空仓时由代理 ETF 承接建议仓位。
 func AdviceTargets(st sim.State, weight float64, proxy string) []sim.Target {
 	weight = math.Max(0, math.Min(1, weight))
 	total := 0.0
@@ -384,22 +482,83 @@ func sideText(s string) string {
 	return "卖出"
 }
 
-// RebalancePlan 是调仓预览：目标与生成的委托（未提交）。
+// RebalancePlan 是调仓预览：目标与生成的委托（未提交），以及这次调仓的范围与资金上限（方案 v6 §4.5）。
 type RebalancePlan struct {
 	Targets []sim.Target `json:"targets"`
 	Orders  []sim.Order  `json:"orders"`
 	Note    string       `json:"note"`
+
+	Scope        *PlanScope `json:"scope,omitempty"`        // 范围；没有表示不限（只有“按首页建议”）
+	AllocPct     float64    `json:"allocPct,omitempty"`     // 资金上限（占总资产）
+	Budget       float64    `json:"budget,omitempty"`       // 总资产 × 资金上限
+	TargetWeight float64    `json:"targetWeight,omitempty"` // 策略目标仓位（目标权重合计，相对资金上限）
+	StrategyKey  string     `json:"strategyKey,omitempty"`
+	StrategyName string     `json:"strategyName,omitempty"`
+	// BuyOnly：没有策略标记（未保存的回测策略），只会买入、不会卖出。
+	BuyOnly bool `json:"buyOnly,omitempty"`
+	// Protected 是这次调仓不会动的持仓：范围外的整只持仓，以及范围内不归本策略的部分（InScope=true，例如手工买的）。
+	Protected []PlanHolding `json:"protected,omitempty"`
+	// OutOfTarget 是目标组合之外的持仓：不带 confirmSellOthers 时不卖；带了则已并入委托清单。
+	OutOfTarget []PlanHolding `json:"outOfTarget,omitempty"`
+	// Prices 是委托证券的最新收盘价（预览估算金额用；实际成交价以撮合日收盘价为准）。
+	Prices map[string]float64 `json:"prices,omitempty"`
 }
 
+// PlanScope 是调仓范围（证券代码）。
+type PlanScope struct {
+	Codes []string `json:"codes"`
+}
+
+// PlanHolding 是预览里列出的一只持仓。
+type PlanHolding struct {
+	Code    string  `json:"code"`
+	Name    string  `json:"name"`
+	Qty     float64 `json:"qty"`
+	Value   float64 `json:"value"`
+	InScope bool    `json:"inScope,omitempty"`
+}
+
+// Confirmation 是预览的确认码：账户、日期与预览内容（不含证券简称，简称后台补全时不应让确认失效）一致才能提交。
 func (p *RebalancePlan) Confirmation(id int64, date string) string {
-	encoded, _ := json.Marshal(p)
+	c := *p
+	c.Protected = stripHoldingNames(p.Protected)
+	c.OutOfTarget = stripHoldingNames(p.OutOfTarget)
+	encoded, _ := json.Marshal(&c)
 	prefix := []byte(strconv.FormatInt(id, 10) + "/" + date + "/")
 	digest := sha256.Sum256(append(prefix, encoded...))
 	return hex.EncodeToString(digest[:])
 }
 
+func stripHoldingNames(list []PlanHolding) []PlanHolding {
+	out := slices.Clone(list)
+	for i := range out {
+		out[i].Name = ""
+	}
+	return out
+}
+
+// 调仓预览的三种范围。
+const (
+	PlanAll       = ""          // 不限范围：目标之外的持仓全部卖出（只有“按首页建议调整总仓位”）
+	PlanPortfolio = "portfolio" // 目标组合、代理 ETF：范围 = 目标；目标之外的持仓列入 OutOfTarget，SellOthers 时才卖
+	PlanStrategy  = "strategy"  // 按策略：范围 + 名下数量 + 资金上限
+)
+
+// PlanOptions 描述一次调仓的范围与资金上限。零值为 PlanAll。
+type PlanOptions struct {
+	Mode string
+	// SellOthers：目标组合方式下同时卖出目标之外的持仓（用户在预览里勾选确认）。
+	SellOthers bool
+	// 以下只用于 PlanStrategy。
+	Codes        []string // 范围（目标代码总在范围内）
+	OwnedInScope bool     // 名下的全部持仓都纳入范围（多因子：换掉的旧持仓要卖）
+	StrategyKey  string   // 空表示没有策略标记：只买不卖
+	StrategyName string
+	AllocPct     float64 // 资金上限 (0, 1]
+}
+
 // PlanRebalance 按目标权重生成调仓委托预览。
-func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, targets []sim.Target, note string, now time.Time) (*RebalancePlan, error) {
+func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, targets []sim.Target, note string, now time.Time, opt PlanOptions) (*RebalancePlan, error) {
 	var codes []string
 	for i := range targets {
 		targets[i].Kind = simSecurityKind(targets[i].Code)
@@ -418,11 +577,75 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 			return nil, errors.New("还有待成交的委托，等它们成交或撤单后再调仓")
 		}
 	}
-	orders, err := sim.Rebalance(v.State, targets, prices, v.Account.Params)
-	if err != nil {
+	plan := &RebalancePlan{Targets: targets, Note: note}
+	scope := sim.Scope{}
+	switch opt.Mode {
+	case PlanAll:
+	case PlanPortfolio:
+		for _, ps := range v.State.Positions {
+			if !slices.Contains(codes, ps.Code) {
+				plan.OutOfTarget = append(plan.OutOfTarget, PlanHolding{Code: ps.Code, Name: v.Names[ps.Code], Qty: ps.Qty, Value: ps.Value})
+			}
+		}
+		if !opt.SellOthers {
+			scope.Codes = slices.Clone(codes)
+			plan.Scope = &PlanScope{Codes: scope.Codes}
+		}
+	case PlanStrategy:
+		if !(opt.AllocPct > 0 && opt.AllocPct <= 1) {
+			return nil, errors.New("资金上限须在 1%–100% 之间")
+		}
+		scope.AllocPct, scope.Codes = opt.AllocPct, slices.Clone(opt.Codes)
+		if opt.StrategyKey == "" {
+			scope.BuyOnly = true
+		} else {
+			scope.Owned = map[string]float64{}
+			for code, qty := range v.Holdings[opt.StrategyKey] {
+				scope.Owned[code] = qty
+				if opt.OwnedInScope && !slices.Contains(scope.Codes, code) {
+					scope.Codes = append(scope.Codes, code)
+				}
+			}
+		}
+		for _, code := range codes {
+			if !slices.Contains(scope.Codes, code) {
+				scope.Codes = append(scope.Codes, code)
+			}
+		}
+		slices.Sort(scope.Codes)
+		if scope.Codes == nil {
+			scope.Codes = []string{}
+		}
+		plan.Scope = &PlanScope{Codes: scope.Codes}
+		plan.AllocPct, plan.Budget = opt.AllocPct, math.Round(v.State.Equity*opt.AllocPct*100)/100
+		plan.StrategyKey, plan.StrategyName, plan.BuyOnly = opt.StrategyKey, opt.StrategyName, scope.BuyOnly
+		for _, t := range targets {
+			plan.TargetWeight += t.Weight
+		}
+		for _, ps := range v.State.Positions {
+			if !scope.Contains(ps.Code) {
+				plan.Protected = append(plan.Protected, PlanHolding{Code: ps.Code, Name: v.Names[ps.Code], Qty: ps.Qty, Value: ps.Value})
+			} else if !scope.BuyOnly {
+				if rest := ps.Qty - scope.OwnedQty(ps.Code, ps.Qty); rest > 1e-6 {
+					plan.Protected = append(plan.Protected, PlanHolding{Code: ps.Code, Name: v.Names[ps.Code], Qty: rest, Value: math.Round(rest*ps.Price*100) / 100, InScope: true})
+				}
+			}
+		}
+	default:
+		return nil, fmt.Errorf("未知的调仓范围 %q", opt.Mode)
+	}
+	if plan.Orders, err = sim.Rebalance(v.State, targets, prices, v.Account.Params, scope); err != nil {
 		return nil, err
 	}
-	return &RebalancePlan{Targets: targets, Orders: orders, Note: note}, nil
+	for _, o := range plan.Orders {
+		if prices[o.Code] > 0 {
+			if plan.Prices == nil {
+				plan.Prices = map[string]float64{}
+			}
+			plan.Prices[o.Code] = prices[o.Code]
+		}
+	}
+	return plan, nil
 }
 
 // PortfolioTargets 把组合的权重归一化为调仓目标（场外基金不支持）。

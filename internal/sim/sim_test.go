@@ -131,7 +131,7 @@ func TestRebalanceAndChecks(t *testing.T) {
 		{Code: "600001", Kind: "stock", Qty: 2050, Price: 10, Value: 20500},
 	}}
 	prices := map[string]float64{"600000": 10, "600001": 10, "510300": 4}
-	orders, err := Rebalance(st, []Target{{Code: "600000", Kind: "stock", Weight: 0.1}, {Code: "510300", Kind: "fund", Weight: 0.5}}, prices, p)
+	orders, err := Rebalance(st, []Target{{Code: "600000", Kind: "stock", Weight: 0.1}, {Code: "510300", Kind: "fund", Weight: 0.5}}, prices, p, Scope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestRebalanceAndChecks(t *testing.T) {
 	if orders[1].Code != "600001" || orders[1].Qty != 2050 || orders[0].Qty != 2000 || orders[2].Qty != 12400 {
 		t.Fatalf("qty: %+v", orders)
 	}
-	if _, err := Rebalance(st, []Target{{Code: "600000", Weight: 0.7}, {Code: "510300", Weight: 0.5}}, prices, p); err == nil {
+	if _, err := Rebalance(st, []Target{{Code: "600000", Weight: 0.7}, {Code: "510300", Weight: 0.5}}, prices, p, Scope{}); err == nil {
 		t.Fatal("weights over 100% accepted")
 	}
 

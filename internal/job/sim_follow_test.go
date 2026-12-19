@@ -108,7 +108,7 @@ func TestPlanFromStrategyUsesLatestSignalWithExecutionLag(t *testing.T) {
 	plan, date, err := r.planFromStrategy(t.Context(), account, backtest.CustomSpec{
 		Target: backtest.CustomTarget{Kind: "stock", Code: "600000"}, From: "2026-11-30", PositionPct: .5,
 		ExecLag: 1, BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 10,
-	}, now)
+	}, StrategyRef{AllocPct: 1}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

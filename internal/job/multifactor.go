@@ -52,8 +52,9 @@ type MultiFactorProposal struct {
 const maxSimBatch = 100
 
 // PlanMultiFactor 用最新已收盘交易日的截面选股，生成把模拟账户调到目标持仓的委托预览，并预先做一次核心风控校验。
-func (r *Runner) PlanMultiFactor(ctx context.Context, accountID int64, spec backtest.MultiFactorSpec, now time.Time) (*MultiFactorProposal, error) {
-	p, err := r.planMultiFactor(ctx, accountID, spec, now)
+// ref.Key 为 mf:<id>：范围是归它名下的持仓加本期目标，资金上限按 ref.AllocPct。
+func (r *Runner) PlanMultiFactor(ctx context.Context, accountID int64, spec backtest.MultiFactorSpec, ref StrategyRef, now time.Time) (*MultiFactorProposal, error) {
+	p, err := r.planMultiFactor(ctx, accountID, spec, ref, now)
 	if err != nil {
 		return nil, err
 	}
@@ -66,10 +67,10 @@ func (r *Runner) PlanMultiFactor(ctx context.Context, accountID int64, spec back
 }
 
 // ConfirmMultiFactor 重新计算预览并核对确认码，一致后经核心风控（含熔断）提交委托。
-func (r *Runner) ConfirmMultiFactor(ctx context.Context, accountID int64, spec backtest.MultiFactorSpec, token string, now time.Time) ([]int64, string, error) {
+func (r *Runner) ConfirmMultiFactor(ctx context.Context, accountID int64, spec backtest.MultiFactorSpec, ref StrategyRef, token string, now time.Time) ([]int64, string, error) {
 	unlock := r.store.LockSimOrders()
 	defer unlock()
-	p, err := r.planMultiFactor(ctx, accountID, spec, now)
+	p, err := r.planMultiFactor(ctx, accountID, spec, ref, now)
 	if err != nil {
 		return nil, "", err
 	}
@@ -79,11 +80,11 @@ func (r *Runner) ConfirmMultiFactor(ctx context.Context, accountID int64, spec b
 	if len(p.Plan.Orders) == 0 {
 		return []int64{}, p.Date, nil
 	}
-	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, p.Plan.Orders, "strategy", now, 0, "")
+	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, p.Plan.Orders, "strategy", now, 0, "", ref.Key)
 	return ids, p.Date, err
 }
 
-func (r *Runner) planMultiFactor(ctx context.Context, accountID int64, spec backtest.MultiFactorSpec, now time.Time) (*MultiFactorProposal, error) {
+func (r *Runner) planMultiFactor(ctx context.Context, accountID int64, spec backtest.MultiFactorSpec, ref StrategyRef, now time.Time) (*MultiFactorProposal, error) {
 	if spec.From == "" {
 		spec.From = "2000-01-01" // 预览只用最新截面，区间仅为通过校验
 	}
@@ -118,7 +119,8 @@ func (r *Runner) planMultiFactor(ctx context.Context, accountID int64, spec back
 	for _, p := range picks {
 		targets = append(targets, sim.Target{Code: p.Code, Weight: p.Weight})
 	}
-	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, targets, fmt.Sprintf("按多因子方案最新截面（%s）调仓", date), now)
+	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, targets, fmt.Sprintf("按多因子方案最新截面（%s）调仓", date), now,
+		PlanOptions{Mode: PlanStrategy, OwnedInScope: true, StrategyKey: ref.Key, StrategyName: ref.Name, AllocPct: ref.AllocPct})
 	if err != nil {
 		return nil, err
 	}

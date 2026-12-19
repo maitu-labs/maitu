@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
 )
 
@@ -97,9 +98,17 @@ func (s *Server) simFromMultiFactor(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		StrategyID int64  `json:"strategyId"`
 		Confirm    string `json:"confirm"`
+		// AllocPct 是资金上限（0–1，缺省 0.3）。StrategyKey 只作回显：能卖哪些持仓由服务端按 mf:<id> 决定。
+		AllocPct    *float64 `json:"allocPct"`
+		StrategyKey string   `json:"strategyKey"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil || req.StrategyID <= 0 {
 		writeErr(w, http.StatusBadRequest, "请选择一个已保存的多因子方案")
+		return
+	}
+	alloc, ok := allocPctParam(req.AllocPct)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "资金上限须在 1%–100% 之间")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 170*time.Second)
@@ -113,20 +122,30 @@ func (s *Server) simFromMultiFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
+	ref := job.StrategyRef{Key: job.MultiFactorKey(item.ID), Name: item.Name, AllocPct: alloc}
 	if req.Confirm == "" {
-		p, err := s.runner.PlanMultiFactor(ctx, id, item.Spec, now)
+		p, err := s.runner.PlanMultiFactor(ctx, id, item.Spec, ref, now)
 		if s.simErr(w, err) {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"plan": p.Plan, "date": p.Date, "picks": p.Picks, "universe": p.Universe,
-			"confirm": p.Plan.Confirmation(id, p.Date), "names": pickNames(p.Picks)})
+		names := s.planNames(ctx, p.Plan)
+		for code, name := range pickNames(p.Picks) {
+			if name != "" {
+				names[code] = name
+			}
+		}
+		resp := planResponse(p.Plan)
+		resp["plan"], resp["date"], resp["picks"], resp["universe"] = p.Plan, p.Date, p.Picks, p.Universe
+		resp["confirm"], resp["names"] = p.Plan.Confirmation(id, p.Date), names
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	ids, date, err := s.runner.ConfirmMultiFactor(ctx, id, item.Spec, req.Confirm, now)
+	ids, date, err := s.runner.ConfirmMultiFactor(ctx, id, item.Spec, ref, req.Confirm, now)
 	if s.simErr(w, err) {
 		return
 	}
-	s.audit(ctx, "sim.order", strconv.FormatInt(id, 10), map[string]any{"source": "multifactor", "count": len(ids), "multifactorId": req.StrategyID, "signalDate": date})
+	s.audit(ctx, "sim.order", strconv.FormatInt(id, 10), map[string]any{"source": "multifactor", "count": len(ids), "multifactorId": req.StrategyID,
+		"strategyKey": ref.Key, "allocPct": alloc, "signalDate": date})
 	writeJSON(w, http.StatusOK, map[string]any{"ids": ids, "date": date})
 }
 
