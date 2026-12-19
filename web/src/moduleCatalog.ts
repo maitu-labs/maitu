@@ -15,8 +15,8 @@ export type ModuleDef = {
 }
 
 export const MODULE_DEFS: ModuleDef[] = [
-  { key: 'backtest', label: '策略回测', guideLabel: '策略回测与验证', badge: '进阶投研', kind: 'sidebar', defaultOn: true,
-    desc: '验证不同温度与估值参数在历史牛熊中的真实净值、回撤与胜率。', guideDesc: '对比温度计、分层持仓与买入持有的历史收益和回撤' },
+  { key: 'backtest', label: '策略库与回测', guideLabel: '策略库与回测验证', badge: '进阶投研', kind: 'sidebar', defaultOn: true,
+    desc: '策略库、一句话建策略与体检：在历史牛熊里验证策略的净值、回撤与交易次数。', guideDesc: '对比内置策略、你的策略与基准的历史收益和回撤' },
   { key: 'portfolio', label: '组合与定投', guideLabel: '基金/ETF 组合与定投', badge: '进阶投研', kind: 'sidebar', defaultOn: false,
     desc: '创建多只股票/ETF/场外基金组合，模拟定期再平衡与月度定投回报，并查看事件日历。', guideDesc: '跟踪多资产组合净值、再平衡与每月定投回报' },
   { key: 'sim', label: '模拟交易', guideLabel: 'A 股模拟交易', badge: '进阶投研', kind: 'sidebar', defaultOn: false,
@@ -65,13 +65,13 @@ export const MODULE_PRESETS: ModulePreset[] = [
   {
     key: 'ashare',
     label: 'A 股择时与选股',
-    desc: '温度计择时 + 选股看盘：保留策略回测与温度计实验室、模拟交易、研究笔记和首页盘中卡片，隐藏组合定投与加密/预测模块。',
+    desc: '温度计择时 + 选股看盘：保留策略库（含参数网格）、模拟交易、研究笔记和首页盘中卡片，隐藏组合定投与加密/预测模块。',
     modules: { backtest: true, portfolio: false, sim: true, notes: true, crypto: false, predict: false, tdxUnusual: true, tdxTopBoard: true },
   },
   {
     key: 'quant',
     label: '全市场量化',
-    desc: '全市场多因子与组合研究：开启策略回测、组合与定投（组合优化与归因）、模拟交易跟单和研究笔记，隐藏首页盘中卡片与加密/预测模块。',
+    desc: '全市场多因子与组合研究：开启策略库与回测、组合与定投（组合优化与归因）、模拟交易跟单和研究笔记，隐藏首页盘中卡片与加密/预测模块。',
     modules: { backtest: true, portfolio: true, sim: true, notes: true, crypto: false, predict: false, tdxUnusual: false, tdxTopBoard: false },
   },
   {

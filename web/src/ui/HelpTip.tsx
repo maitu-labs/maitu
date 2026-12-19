@@ -14,7 +14,7 @@ const HOVER_OPEN_MS = 120
 /** 鼠标从 ⓘ 移到浮层上的宽限时间。 */
 const HOVER_CLOSE_MS = 150
 
-/** 一条帮助的内容卡片：这块是什么 · 怎么帮你买卖（四问）· 数据从哪来 · 战绩在哪看 · 相关术语。 */
+/** 一条帮助的内容卡片：这块是什么 · 怎么帮你买卖（四问）· 数据从哪来 · 表现在哪看 · 相关术语。 */
 export function HelpCard({ entry, headingId }: { entry: HelpEntry; headingId?: string }) {
   return (
     <div className="help-card">
@@ -27,7 +27,7 @@ export function HelpCard({ entry, headingId }: { entry: HelpEntry; headingId?: s
         <div><dt>怎么帮你买卖</dt><dd>{entry.helps}</dd></div>
         <div><dt>数据从哪来、多久更新</dt><dd>{entry.source}</dd></div>
         <div>
-          <dt>战绩在哪看</dt>
+          <dt>表现在哪看</dt>
           <dd>{entry.track}{entry.trackPage && <> <a href={pageHref(entry.trackPage)}>去看 →</a></>}</dd>
         </div>
         {entry.terms && entry.terms.length > 0 && (
@@ -54,7 +54,7 @@ export type HelpTipProps = {
 
 /**
  * 面板标题旁的 ⓘ（v4 方案第 9 节②；v5 L2，方案 4.5）：14px 淡灰图标常显（D2b）；悬停出现说明，点击固定。
- * 说明是“这块是什么、怎么帮你买卖、数据从哪来、战绩在哪看、相关术语”，区块口径、图例、来源与原来的副标题都收在这里。
+ * 说明是“这块是什么、怎么帮你买卖、数据从哪来、表现在哪看、相关术语”，区块口径、图例、来源与原来的副标题都收在这里。
  * 非模态浮层，宽 ≤320px、高度有上限（不盖住超过 1/4 屏）：Esc 或点外面关闭并把焦点还给按钮；浮层挂在 body 上，不被面板的 overflow 裁掉。
  * 帮助内容第一次打开时才加载（ui/helpLoader）。
  */

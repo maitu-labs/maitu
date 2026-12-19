@@ -33,7 +33,7 @@ export type HelpEntry = {
   helps: string
   /** 数据从哪来、多久更新一次。 */
   source: string
-  /** 战绩在哪看：没有信号或建议的区块写“不涉及”的理由；有页面时给 trackPage（页面键，经 pageHref 生成链接）。 */
+  /** 表现在哪看：没有信号或建议的区块写“不涉及”的理由；有页面时给 trackPage（页面键，经 pageHref 生成链接）。 */
   track: string
   trackPage?: string
   /** 相关术语（glossary 键）。 */

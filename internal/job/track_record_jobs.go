@@ -118,17 +118,17 @@ func (t *TrackRecorder) Run(ctx context.Context) {
 func (t *TrackRecorder) Tick(ctx context.Context) {
 	st := t.runner.store
 	if n, err := t.recordScreener(ctx); err != nil {
-		t.logf("信号战绩：选股预设留档失败：%v", err)
+		t.logf("信号表现：选股预设留档失败：%v", err)
 	} else if n > 0 {
-		t.logf("信号战绩：记录 %d 个选股预设的前 %d 只", n, trackScreenerTopN)
+		t.logf("信号表现：记录 %d 个选股预设的前 %d 只", n, trackScreenerTopN)
 	}
 	if n, err := EvaluateTrackRecord(ctx, st, t.runner.runtime(ctx).hub, t.now()); err != nil {
-		t.logf("信号战绩：评估失败：%v", err)
+		t.logf("信号表现：评估失败：%v", err)
 	} else if n > 0 {
-		t.logf("信号战绩：评估 %d 条到期结果", n)
+		t.logf("信号表现：评估 %d 条到期结果", n)
 	}
 	if err := t.refreshPresetBacktests(ctx); err != nil && ctx.Err() == nil {
-		t.logf("信号战绩：选股预设回测失败：%v", err)
+		t.logf("信号表现：选股预设回测失败：%v", err)
 	}
 }
 
@@ -348,7 +348,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 				reason = "回测超过 10 分钟仍未完成"
 			}
 			res = backtest.MultiFactorResult{Warnings: []string{reason}}
-			t.logf("信号战绩：选股预设 %s 回测失败：%v", p.ID, err)
+			t.logf("信号表现：选股预设 %s 回测失败：%v", p.ID, err)
 		}
 		eligible, _ := backtest.EligiblePeriods(res)
 		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
@@ -364,7 +364,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err := st.SetSetting(ctx, settingTrackBacktestPre+store.SignalScreener+"."+p.ID, string(raw)); err != nil {
 			return err
 		}
-		t.logf("信号战绩：选股预设 %s 回测完成（%s ~ %s）", p.ID, summary.From, summary.To)
+		t.logf("信号表现：选股预设 %s 回测完成（%s ~ %s）", p.ID, summary.From, summary.To)
 		return nil // 每轮只算一个
 	}
 	return nil
