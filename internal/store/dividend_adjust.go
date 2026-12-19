@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -91,6 +92,9 @@ func (c *CorpActions) shareFactor(code string, ev shareEvent) float64 {
 }
 
 // CashTTM 返回 (date-1年, date] 内按目标日股本口径折算后的每股现金分红合计。
+// 同一笔分红的下一年同期（除权日相隔 ≥ cashTTMCycleDays 天）也落在窗口里时，只算较新的那笔：
+// 除权日每年前后差一两天，按自然年窗口会把一年两次分红的公司（如茅台 2025-12-19、2026-06-26、2026-12-18）
+// 在 12 月算成三次，股息率虚高一半。
 func (c *CorpActions) CashTTM(code, date string) float64 {
 	at, err := time.Parse(time.DateOnly, date)
 	if err != nil {
@@ -99,10 +103,16 @@ func (c *CorpActions) CashTTM(code, date string) float64 {
 	c.ensureSorted()
 	target := dateInt(date)
 	start := dateInt(at.AddDate(-1, 0, 0).Format(time.DateOnly))
+	var in []exDividend
+	for _, div := range c.cash[code] {
+		if div.ex > start && div.ex <= target {
+			in = append(in, div)
+		}
+	}
 	total := 0.0
 	events := c.events[code]
-	for _, div := range c.cash[code] {
-		if div.ex <= start || div.ex > target {
+	for i, div := range in {
+		if superseded(div, in[i+1:]) {
 			continue
 		}
 		factor := 1.0
@@ -114,6 +124,24 @@ func (c *CorpActions) CashTTM(code, date string) float64 {
 		total += div.cash / factor
 	}
 	return total
+}
+
+// cashTTMCycleDays：两笔分红的除权日相隔这么多天以上，视为同一分红的下一年同期。
+const cashTTMCycleDays = 335
+
+// superseded：later（除权日升序）里有没有 div 的下一年同期。
+func superseded(div exDividend, later []exDividend) bool {
+	from, err := time.Parse("20060102", strconv.Itoa(div.ex))
+	if err != nil {
+		return false
+	}
+	for _, next := range later {
+		to, err := time.Parse("20060102", strconv.Itoa(next.ex))
+		if err == nil && to.Sub(from) >= cashTTMCycleDays*24*time.Hour {
+			return true
+		}
+	}
+	return false
 }
 
 // loadCorpActions 读取 [fromD, toD] 区间的除权事件与现金分红（仅 mult≠1 的交易日）。
