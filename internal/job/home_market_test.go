@@ -2,12 +2,15 @@ package job
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tdx"
+	"market-thermometer/internal/store"
 )
 
 type fakeScanClient struct {
@@ -173,13 +176,55 @@ func TestAmountCurveCompare(t *testing.T) {
 	if h.curves.Prev.Day != "2026-12-10" || h.curves.Today.Day != "2026-12-11" {
 		t.Fatalf("换日：prev %s today %s", h.curves.Prev.Day, h.curves.Today.Day)
 	}
-	same, total, day, ok := h.AmountCompare(day2("10:02"))
+	same, total, day, ok := h.AmountCompare("2026-12-11", day2("10:02"))
 	if !ok || same != 3e11 || total != 9e11 || day != "2026-12-10" {
 		t.Fatalf("同时对比：%v %v %v %v", same, total, day, ok)
 	}
 	// 上一交易日那段时间没有扫描（相隔超过 10 分钟）就不比。
-	if _, _, _, ok := h.AmountCompare(day2("14:00")); ok {
+	if _, _, _, ok := h.AmountCompare("2026-12-11", day2("14:00")); ok {
 		t.Fatal("14:00 离上一交易日最近的点（10:00）太远，不应给出同时对比")
+	}
+}
+
+// v5：周末快照的数据是周五（2026-12-11）收盘：只能和周四的曲线比，不能拿周五自己的曲线比（以前是“今天 = 周五全天、上一交易日 = 周五”）。
+func TestAmountCompareNeverUsesTheDataDayItself(t *testing.T) {
+	h := NewHomeMarket(nil)
+	pts := func(total float64) []AmountPoint {
+		return []AmountPoint{{Minute: 10 * 60, Amount: total / 3}, {Minute: 13*60 + 36, Amount: total * 0.7}, {Minute: 15 * 60, Amount: total}}
+	}
+	h.curves = amountCurves{Today: amountCurve{Day: "2026-12-11", Points: pts(1.35e12)}, Prev: amountCurve{Day: "2026-12-10", Points: pts(1.2e12)}}
+	sat := time.Date(2026, 12, 12, 13, 36, 0, 0, ds.Shanghai)
+	if same, total, day, _ := h.AmountCompare("2026-12-11", sat); day != "2026-12-10" || total != 1.2e12 || same != 1.2e12*0.7 {
+		t.Fatalf("周六看周五：基准应是周四：%v %v %v", same, total, day)
+	}
+	// 周末重启：保存的“今天”（周五）挪成了上一条曲线，早于周五的曲线没有了：不给对比，由调用方用日线兜底。
+	h.curves = amountCurves{Prev: amountCurve{Day: "2026-12-11", Points: pts(1.35e12)}}
+	if _, total, day, ok := h.AmountCompare("2026-12-11", sat); day != "" || total != 0 || ok {
+		t.Fatalf("只有周五自己的曲线时不能拿来比：%v %v %v", total, day, ok)
+	}
+	// 周一盘中：数据日是周一，周五的曲线就是上一交易日。
+	mon := time.Date(2026, 12, 14, 13, 36, 0, 0, ds.Shanghai)
+	if same, _, day, ok := h.AmountCompare("2026-12-14", mon); !ok || day != "2026-12-11" || same != 1.35e12*0.7 {
+		t.Fatalf("周一和周五同一时刻比：%v %v %v", same, day, ok)
+	}
+}
+
+// 休市日的扫描（数据是上一交易日收盘）不记成当天的成交曲线。
+func TestHomeMarketHolidayScanDoesNotRecordCurve(t *testing.T) {
+	h := NewHomeMarket(nil)
+	h.gap = 0
+	h.logf = func(string, ...any) {}
+	h.now = func() time.Time { return time.Date(2026, 12, 12, 13, 36, 0, 0, ds.Shanghai) } // 周六
+	h.curves = amountCurves{Today: amountCurve{Day: "2026-12-11", Points: []AmountPoint{{Minute: 15 * 60, Amount: 1.35e12}}}}
+	h.SetNewClient(func() tdx.MarketScanClient {
+		return &fakeScanClient{pages: [][]tdx.ListQuote{{{Market: tdx.MarketSH, Code: "600000", Price: 10.1, PreClose: 10, Amount: 1.35e12}}}}
+	})
+	h.ScanNow(context.Background())
+	if st := h.Status(); st.Snapshot == nil {
+		t.Fatalf("周六也要有快照（周五收盘）：%+v", st)
+	}
+	if h.curves.Today.Day != "2026-12-11" || h.curves.Prev.Day != "" {
+		t.Fatalf("周六的扫描不应换日、不应记曲线：%+v", h.curves)
 	}
 }
 
@@ -210,5 +255,26 @@ func TestHomeMarketScanBeforeOpenKeepsPreviousSnapshot(t *testing.T) {
 	h.ScanNow(context.Background())
 	if st := h.Status(); st.Snapshot == prev || st.NoTrades || st.Snapshot.Breadth.Up != 1 {
 		t.Fatalf("有成交后换成新快照：%+v", st)
+	}
+}
+
+// 旧版本在周六记过一条“周六”曲线（数据其实是周五的）：重启加载时丢掉，周一不会拿“周六”当上一交易日。
+func TestLoadCurvesDropsHolidayCurves(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "curves.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	saved := amountCurves{Today: amountCurve{Day: "2026-12-12", Points: []AmountPoint{{Minute: 13*60 + 36, Amount: 1.35e12}}},
+		Prev: amountCurve{Day: "2026-12-11", Points: []AmountPoint{{Minute: 15 * 60, Amount: 1.35e12}}}}
+	raw, _ := json.Marshal(saved)
+	if err := st.SetSetting(t.Context(), homeCurveSetting, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHomeMarket(st)
+	h.now = func() time.Time { return time.Date(2026, 12, 14, 9, 0, 0, 0, ds.Shanghai) }
+	h.loadCurves(t.Context())
+	if h.curves.Today.Day != "" || h.curves.Prev.Day != "2026-12-11" {
+		t.Fatalf("周六的曲线应丢掉，周五留作上一交易日：%+v", h.curves)
 	}
 }

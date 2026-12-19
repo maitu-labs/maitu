@@ -123,26 +123,74 @@ func rfc3339OrEmpty(t time.Time) string {
 	return t.In(ds.Shanghai).Format(time.RFC3339)
 }
 
-// homeBreadthView 是一轮全市场扫描的对外视图（家数、涨跌停、成交额与较上一交易日同时）。
+// homeAmount 是沪深成交额与上一交易日的对比。今日页指数带、今日速览、云图左栏与云图一句话、AI 首页解读共用这一份，
+// 口径只有一种（v5：以前指数带与今日速览各取各的，休市日一个写“放量 +36.3%”、一个写“全天放量 0.00%”）：
+//   - 盘中（Comparable）：今天截至扫描时刻 ÷ 上一交易日同一时刻；
+//   - 收盘后与休市日（Final）：数据所属交易日全天 ÷ 它的上一交易日全天（周六看周五较周四）；
+//   - 盘中没有可比曲线时只给上一交易日全天（PrevTotal），不拿半天和全天比放量缩量。
+//
+// 上一交易日优先用分钟成交曲线，曲线不是“数据日的上一交易日”时用本地日线兜底（Daily）。
+type homeAmount struct {
+	Today      float64
+	DataDay    string // 快照数据所属的交易日（休市日是此前最近一个交易日）
+	PrevDay    string
+	PrevTotal  float64
+	PrevSame   float64
+	Comparable bool
+	Final      bool
+	Daily      bool
+}
+
+// Change 是放量 / 缩量的比例（小数）；没有可比基准时 ok=false。
+func (a homeAmount) Change() (float64, bool) {
+	switch {
+	case a.Today <= 0:
+		return 0, false
+	case a.Comparable && a.PrevSame > 0:
+		return a.Today/a.PrevSame - 1, true
+	case a.Final && a.PrevTotal > 0:
+		return a.Today/a.PrevTotal - 1, true
+	}
+	return 0, false
+}
+
+func (s *Server) homeAmountFor(snap *job.HomeMarketSnapshot) homeAmount {
+	b := snap.Breadth
+	pa := s.prevDayAmount(snap.Day)
+	a := homeAmount{Today: b.AmountSH + b.AmountSZ, DataDay: pa.dataDay, Final: s.scanFinal(snap)}
+	if a.DataDay == "" {
+		a.DataDay = snap.Day
+	}
+	same, total, day, ok := s.home.market.AmountCompare(a.DataDay, snap.AsOf)
+	switch {
+	case day != "" && day < a.DataDay && (pa.prevDay == "" || day == pa.prevDay):
+		a.PrevDay, a.PrevTotal = day, total
+		if ok && same > 0 && !a.Final {
+			a.PrevSame, a.Comparable = same, true
+		}
+	case pa.total > 0:
+		// v4 P8：还没有上一交易日的分钟成交曲线（部署后第一天、周末重启）时，用本地日线的上一交易日全天成交额兜底。
+		a.PrevDay, a.PrevTotal, a.Daily = pa.prevDay, pa.total, true
+	}
+	return a
+}
+
+// homeBreadthView 是一轮全市场扫描的对外视图（家数、涨跌停、成交额与较上一交易日）。
 func (s *Server) homeBreadthView(snap *job.HomeMarketSnapshot) map[string]any {
 	b := snap.Breadth
-	amount := map[string]any{"today": b.AmountSH + b.AmountSZ, "sh": b.AmountSH, "sz": b.AmountSZ, "bj": b.AmountBJ, "comparable": false}
-	if same, total, day, ok := s.home.market.AmountCompare(snap.AsOf); day != "" {
-		amount["prevDay"] = day
-		amount["prevTotal"] = total
-		if ok && same > 0 {
-			amount["prevSame"] = same
-			amount["comparable"] = true
-		}
-	} else if pa := s.prevDayAmount(snap.Day); pa.total > 0 {
-		// v4 P8：还没有上一交易日的分钟成交曲线（部署后第一天、周末重启）时，用本地日线的上一交易日全天成交额兜底：
-		// 盘中写“上一交易日全天 X”，收盘后再比“较上一交易日全天”；不拿半天的成交和全天比放量缩量。
-		amount["prevDay"] = pa.prevDay
-		amount["prevTotal"] = pa.total
+	a := s.homeAmountFor(snap)
+	amount := map[string]any{"today": a.Today, "sh": b.AmountSH, "sz": b.AmountSZ, "bj": b.AmountBJ, "comparable": a.Comparable, "dataDay": a.DataDay}
+	if a.PrevDay != "" {
+		amount["prevDay"], amount["prevTotal"] = a.PrevDay, a.PrevTotal
+	}
+	if a.Comparable {
+		amount["prevSame"] = a.PrevSame
+	}
+	if a.Daily {
 		amount["prevSource"] = "daily"
 	}
-	if s.scanFinal(snap) {
-		amount["final"] = true // 这一轮扫描在收盘之后：今天的成交额已是全天
+	if a.Final {
+		amount["final"] = true // 今天的成交额已是全天（收盘后或休市日）
 	}
 	return map[string]any{
 		"breadth": b, "amount": amount, "asOf": rfc3339OrEmpty(snap.AsOf), "day": snap.Day, "pages": snap.Pages,

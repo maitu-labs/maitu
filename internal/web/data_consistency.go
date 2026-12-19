@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,7 +77,7 @@ func (s *Server) consistencyDomains(ctx context.Context, now time.Time) []job.He
 	scan, scanAt := s.consistency.scan, s.consistency.scanAt
 	bars, barsAt := s.consistency.bars, s.consistency.barsAt
 	s.consistency.mu.Unlock()
-	out := []job.HealthDomain{s.overseasConsistency(ctx, now), s.volumeConsistency(ctx)}
+	out := []job.HealthDomain{s.overseasConsistency(ctx, now), s.amountConsistency(ctx), s.volumeConsistency(ctx)}
 	out = append(out, zeroVolumeDomain(scan, scanAt))
 	if s.intradayProbe != nil {
 		out = append(out, intradayDomain(bars, barsAt))
@@ -265,6 +266,83 @@ func compareOverseas(name string, idx []ds.IndexDailyBar, us []store.IntlBar, ex
 	}
 	return latest, "", false, true
 }
+
+// amountSourceTolerance：同一天沪深成交额，全市场扫描（或分钟曲线）与本地日线相差超过它算不一致。
+const amountSourceTolerance = 0.03
+
+// amountConsistency：今日页指数带、今日速览与云图共用的“成交额较上一交易日”（homeAmountFor）。
+// 检查基准日是不是数据日之前的交易日（不和自己比），并把同一天的成交额与本地日线对比（两个来源）。
+func (s *Server) amountConsistency(ctx context.Context) job.HealthDomain {
+	snap := s.home.market.Status().Snapshot
+	if snap == nil {
+		return amountDomain(nil, 0, 0)
+	}
+	a := s.homeAmountFor(snap)
+	var prevDaily, dataDaily float64
+	if a.PrevDay != "" && !a.Daily {
+		prevDaily = s.stockAmountOn(ctx, a.PrevDay)
+	}
+	if a.Final {
+		dataDaily = s.stockAmountOn(ctx, a.DataDay)
+	}
+	return amountDomain(&a, prevDaily, dataDaily)
+}
+
+// amountDomain：prevDaily / dataDaily 是本地日线里基准日、数据日的全天成交额（没有或不需要比时为 0）。
+func amountDomain(a *homeAmount, prevDaily, dataDaily float64) job.HealthDomain {
+	d := job.HealthDomain{Domain: job.HealthDomainAmountPair, Label: "成交额较上一交易日", Group: job.HealthGroupConsistency,
+		Affects: []string{"今日页指数带", "今日速览", "云图"}}
+	if a == nil {
+		d.Status, d.Detail = job.HealthIdle, "首页全市场扫描还没有结果"
+		return d
+	}
+	d.Latest = a.DataDay
+	if a.PrevDay == "" {
+		d.Status, d.Detail = job.HealthIdle, "还没有上一交易日的成交额，暂时比不了"
+		return d
+	}
+	var issues []string
+	if a.PrevDay >= a.DataDay {
+		issues = append(issues, fmt.Sprintf("基准日 %s 不早于数据日 %s（在和自己比）", a.PrevDay, a.DataDay))
+	}
+	if prevDaily > 0 && math.Abs(a.PrevTotal/prevDaily-1) > amountSourceTolerance {
+		issues = append(issues, fmt.Sprintf("%s 全天成交额：分钟曲线 %s、本地日线 %s，差 %.1f%%", a.PrevDay, yuanYi(a.PrevTotal), yuanYi(prevDaily), (a.PrevTotal/prevDaily-1)*100))
+	}
+	if dataDaily > 0 && math.Abs(a.Today/dataDaily-1) > amountSourceTolerance {
+		issues = append(issues, fmt.Sprintf("%s 全天成交额：全市场扫描 %s、本地日线 %s，差 %.1f%%", a.DataDay, yuanYi(a.Today), yuanYi(dataDaily), (a.Today/dataDaily-1)*100))
+	}
+	if len(issues) > 0 {
+		d.Status, d.Detail = job.HealthSuspect, strings.Join(issues, "；")
+		return d
+	}
+	d.Status = job.HealthOK
+	r, ok := a.Change()
+	switch {
+	case !ok:
+		d.Detail = fmt.Sprintf("盘中还没有可比的分钟曲线，只给上一交易日 %s 全天 %s", a.PrevDay, yuanYi(a.PrevTotal))
+	case a.Comparable:
+		d.Detail = fmt.Sprintf("%s 截至扫描时刻较 %s 同一时刻 %+.1f%%；指数带、今日速览与云图同一口径", a.DataDay, a.PrevDay, r*100)
+	default:
+		d.Detail = fmt.Sprintf("%s 全天较 %s 全天 %+.1f%%；指数带、今日速览与云图同一口径", a.DataDay, a.PrevDay, r*100)
+	}
+	return d
+}
+
+// stockAmountOn 是本地日线里某一天的沪深 A 股全天成交额（没有那一天时为 0）。
+func (s *Server) stockAmountOn(ctx context.Context, day string) float64 {
+	t, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return 0
+	}
+	before, _ := strconv.Atoi(t.AddDate(0, 0, 1).Format("20060102"))
+	total, d, err := s.store.PrevDayStockAmount(ctx, before)
+	if err != nil || formatDayInt(d) != day {
+		return 0
+	}
+	return total
+}
+
+func yuanYi(v float64) string { return fmt.Sprintf("%.0f 亿", v/1e8) }
 
 // volumeConsistency：首页“放量”倍数在休市时段是否随时钟变化（见 recordVolumePrint）。
 func (s *Server) volumeConsistency(ctx context.Context) job.HealthDomain {

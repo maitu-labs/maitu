@@ -677,17 +677,18 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 // cloudAmountCompare 是云图左栏“较昨日同时”（沪深两市）。没有上一交易日的分钟曲线时与今日页市场带（homeBreadthView）
 // 同一兜底：用本地日线的上一交易日全天，收盘后（final）才比全天，盘中只写上一交易日全天，不拿半天和全天比放量缩量。
 func (s *Server) cloudAmountCompare(snap *job.HomeMarketSnapshot) map[string]any {
-	today := snap.Breadth.AmountSH + snap.Breadth.AmountSZ
-	cmp := map[string]any{"basis": "沪深两市", "today": math.Round(today), "comparable": false}
-	if same, total, day, ok := s.home.market.AmountCompare(snap.AsOf); day != "" {
-		cmp["prevDay"], cmp["prevTotal"] = day, math.Round(total)
-		if ok && same > 0 {
-			cmp["prevSame"], cmp["delta"], cmp["comparable"] = math.Round(same), math.Round(today-same), true
-		}
-	} else if pa := s.prevDayAmount(snap.Day); pa.total > 0 {
-		cmp["prevDay"], cmp["prevTotal"], cmp["prevSource"] = pa.prevDay, math.Round(pa.total), "daily"
+	a := s.homeAmountFor(snap)
+	cmp := map[string]any{"basis": "沪深两市", "today": math.Round(a.Today), "comparable": a.Comparable}
+	if a.PrevDay != "" {
+		cmp["prevDay"], cmp["prevTotal"] = a.PrevDay, math.Round(a.PrevTotal)
 	}
-	if s.scanFinal(snap) {
+	if a.Comparable {
+		cmp["prevSame"], cmp["delta"] = math.Round(a.PrevSame), math.Round(a.Today-a.PrevSame)
+	}
+	if a.Daily {
+		cmp["prevSource"] = "daily"
+	}
+	if a.Final {
 		cmp["final"] = true
 	}
 	return cmp
