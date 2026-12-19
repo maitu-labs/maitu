@@ -132,3 +132,11 @@ test('v5 W10: 持仓页按钮文字带“模拟”，顺序是资产卡 → 持�
   assert.deepEqual([...order].sort((a, b) => a - b), order, '资产卡 → 持仓 → 复盘医生 → 调仓')
   assert.doesNotMatch(src, /<p className="sub/, '页面标题下不再有介绍句')
 })
+
+test('v5 W10: a funds shortage that mentions pending buys is a risk rejection, not “orders queued”', async () => {
+  const { rebalanceProblem } = await import('./simHoldings.ts')
+  const p = rebalanceProblem('模拟委托未通过风控：第 1 笔（买入 600519 1000000）：可用资金不足：约需 1400000000.00 元，可用 656223.33 元（已扣除待成交买单）')
+  assert.equal(p.kind, 'risk')
+  assert.match(p.detail, /可用资金不足/)
+  assert.equal(rebalanceProblem('还有待成交的委托，等它们成交或撤单后再调仓').kind, 'pending')
+})

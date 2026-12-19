@@ -53,7 +53,11 @@ export type RebalanceProblem = { kind: 'pending' | 'valuation' | 'nodata' | 'ris
  */
 export function rebalanceProblem(message: string): RebalanceProblem {
   const text = String(message ?? '').trim()
-  if (text.includes('待成交')) {
+  // 风控拒绝放在最前：资金不足的原因里也带“待成交买单”字样（risk.go），不能被当成“还有委托在排队”。
+  if (text.includes('未通过风控')) {
+    return { kind: 'risk', title: '被核心风控拦下，整批没有提交', detail: text.replace(/^模拟委托未通过风控：?/, '') }
+  }
+  if (text.includes('还有待成交')) {
     return { kind: 'pending', title: '还有委托在排队，暂时不能按建议调仓', detail: '委托在下一个交易日收盘成交；等它们成交，或在下方“委托”里撤单后再调仓。' }
   }
   if (text.includes('估值档未知') || text.includes('还没有得分数据')) {
@@ -61,9 +65,6 @@ export function rebalanceProblem(message: string): RebalanceProblem {
   }
   if (text.includes('本地没有')) {
     return { kind: 'nodata', title: '缺少日线，无法估算调仓数量', detail: `${text}。在数据健康中心补齐后再试。` }
-  }
-  if (text.includes('未通过风控')) {
-    return { kind: 'risk', title: '被核心风控拦下，整批没有提交', detail: text.replace(/^模拟委托未通过风控：?/, '') }
   }
   return { kind: 'other', title: '调仓没有完成', detail: text }
 }

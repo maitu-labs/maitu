@@ -321,6 +321,7 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
           <HoverTip tip={simParamsText(a.params, view.cutoff)} className="inline-flex items-center no-underline text-[var(--ink-3)]">
             <Info className="h-3.5 w-3.5" aria-label="账户参数" />
           </HoverTip>
+          <HelpTip helpKey="sim-account" label="模拟账户" />
           <span className="muted mono text-xs">{a.start} 起 · 回放到 {s.asOf || a.start}</span>
           <span style={{ flex: 1 }} />
           <AIDiagnosePortfolioButton accountId={a.id} className="btn-ghost" />

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { anomalyBadge, anomalyGap, anomalyRow, anomalySections, shortDate } from './dataAnomalyModel.ts'
+import { anomalyBadge, anomalyGap, anomalyReason, anomalyRow, anomalySections, shortDate } from './dataAnomalyModel.ts'
 import { groupDomains } from './dataHealthModel.ts'
 
 const d = (domain, status, extra = {}) => ({ domain, label: domain, group: '核心指标', status, coverage: null, affects: [], ...extra })
@@ -82,4 +82,16 @@ test('data page: first screen is the anomaly table; logs and maintenance tools a
   }
   assert.doesNotMatch(src, /<p className="sub/, 'no page subtitle (L0)')
   assert.doesNotMatch(src, /dangerouslySetInnerHTML/)
+})
+
+test('reason drops the clause that repeats the dates already in the gap column', () => {
+  const dom = d('cap', 'stale', { latest: '2026-12-16', expected: '2026-12-18', detail: '最新数据停在 2026-12-16，应有 2026-12-18（落后 2 个交易日）', lastError: { plain: '东方财富：长时间无响应（超时）' } })
+  const gap = anomalyGap(dom)
+  assert.equal(anomalyReason(dom, gap), '东方财富：长时间无响应（超时）')
+  // 只有日期那一句时保留原文，原因列不空。
+  const only = d('cap', 'stale', { latest: '2026-12-16', expected: '2026-12-18', detail: '最新数据停在 2026-12-16' })
+  assert.equal(anomalyReason(only, anomalyGap(only)), '最新数据停在 2026-12-16')
+  // 缺口不是“停在”时（最新日期正常、只是覆盖不全），原因原样保留。
+  const partial = d('idx', 'partial', { latest: '2026-12-18', expected: '2026-12-18', coverage: 0.875, detail: '7 / 8 个指数已更新到 2026-12-18；落后：沪深300（停在 2026-12-16）' })
+  assert.equal(anomalyReason(partial, anomalyGap(partial)), partial.detail)
 })

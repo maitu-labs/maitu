@@ -3,6 +3,8 @@ import { Newspaper } from 'lucide-react'
 import { api, type NewsItem } from './api'
 import { bjDateTime } from './fmt'
 import { newsCodeKind, safeExternalURL } from './newsLogic'
+import { SecName } from './ui/SecName'
+import { HoverTip } from './ui/Term'
 
 // 持仓关键新闻 / 公告：复用 /api/news?codes=…&minImportance=1，只读本地新闻库。
 // 新闻是不可信文本：一律纯文本渲染（不使用 innerHTML），外链只放行 http/https，代码点击跳转看盘。
@@ -27,8 +29,7 @@ export default function HoldingsNews({ codes, names = {}, title = '持仓关键�
     <section className="panel space-y-2 p-3" aria-label={title}>
       <div className="flex flex-wrap items-center gap-2">
         <Newspaper className="h-4 w-4 text-[var(--accent)]" />
-        <strong>{title}</strong>
-        <span className="muted small">近期关联持仓、重要度 ≥1 的新闻与公告（本地新闻库）</span>
+        <strong><HoverTip tip="近期关联持仓、重要度 ≥1 的新闻与公告（本地新闻库）">{title}</HoverTip></strong>
       </div>
       {error && <div className="error text-xs" role="alert">新闻加载失败：{error}</div>}
       {loading && items.length === 0 ? <div className="muted small">加载中…</div> : items.length === 0 && !error ? <div className="muted small">持仓暂无关联的重要新闻或公告</div> : (
@@ -44,7 +45,7 @@ export default function HoldingsNews({ codes, names = {}, title = '持仓关键�
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[var(--ink-3)]">
                   {[...new Set(item.codes.map((c) => c.replace(/^(sh|sz|bj)/i, '')))].filter((c) => held.has(c)).map((c) => (
-                    <a key={c} className="mono text-[var(--accent)]" href={`#/quote?kind=${newsCodeKind(c)}&code=${c}`}>{c}{names[c] ? ` ${names[c]}` : ''}</a>
+                    <SecName key={c} code={c} name={names[c]} href={`#/quote?kind=${newsCodeKind(c)}&code=${c}`} />
                   ))}
                   {url && <a className="text-[var(--accent)]" href={url} target="_blank" rel="noopener noreferrer">查看来源</a>}
                 </div>

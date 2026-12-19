@@ -43,7 +43,19 @@ export function anomalyGap(domain: Pick<DataHealthDomain, 'latest' | 'expected' 
   return parts.join(' · ')
 }
 
+/**
+ * 原因：缺口一列已经写了“停在 X（应有 Y）”时，去掉原因里重复说日期的那一段（后端说明常以“最新数据停在 …”开头），
+ * 只留为什么（例如“东方财富：长时间无响应（超时）”）。去完为空时保留原文，不让原因列空着。
+ */
+export function anomalyReason(domain: DataHealthDomain, gap: string): string {
+  const reason = domainReason(domain)
+  if (!gap.startsWith('停在') || !domain.latest) return reason
+  const kept = reason.split(/[；;]/).map((s) => s.trim()).filter((s) => s && !s.includes(domain.latest!))
+  return kept.length ? kept.join('；') : reason
+}
+
 export function anomalyRow(domain: DataHealthDomain): AnomalyRow {
+  const gap = anomalyGap(domain)
   return {
     key: domain.domain,
     label: domain.label,
@@ -51,8 +63,8 @@ export function anomalyRow(domain: DataHealthDomain): AnomalyRow {
     status: domain.syncing ? '补齐中' : HEALTH_STATUS_TEXT[domain.status],
     tone: domain.syncing ? 'muted' : healthTone(domain.status),
     syncing: !!domain.syncing,
-    gap: anomalyGap(domain),
-    reason: domainReason(domain),
+    gap,
+    reason: anomalyReason(domain, gap),
     raw: domain.lastError?.raw || undefined,
     rawAt: domain.lastError?.at || undefined,
     affects: (domain.affects ?? []).join('、'),
