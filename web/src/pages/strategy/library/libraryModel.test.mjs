@@ -1,0 +1,80 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  CORE_BUILTIN_KEYS, backtestEmptyText, backtestSpan, checkText, filterCounts, filterItems, isTemplateBuiltin, liveText, pctText,
+  sortItems, splitFolded, tradeProfile,
+} from './libraryModel.ts'
+
+const bt = (patch = {}) => ({
+  available: true, from: '2014-01-02', to: '2026-12-18', cagr: 0.05, benchCagr: 0.04, oosCagr: 0.03, oosBenchCagr: 0.02, maxDD: -0.2, trades: 12, turnover: 1.24, ...patch,
+})
+const item = (key, patch = {}) => ({
+  key, kind: 'rule', kindLabel: '条件择时', source: key.startsWith('builtin:') ? 'builtin' : 'user', name: key, summary: '', target: null,
+  specVersion: 'x', uses: [], editable: false, copyable: true, homeable: false, hidden: false, home: false, homeStale: false, origin: null,
+  backtest: null, check: null, live: null, bindings: [], ...patch,
+})
+
+const BUILTINS = [
+  'builtin:thermo-valuation', 'builtin:thermo-layered', 'builtin:thermo-signal', 'builtin:ma200',
+  'builtin:phased-dip', 'builtin:turtle-breakout', 'builtin:dual-ma', 'builtin:a', 'builtin:b', 'builtin:c', 'builtin:rot-1', 'builtin:rot-2', 'builtin:rot-3',
+].map((key) => item(key))
+
+test('附录 C：默认只摊开 4 条核心内置，其余 9 条模板类内置折叠成一行，我的与 AI 不折叠', () => {
+  assert.equal(CORE_BUILTIN_KEYS.length, 4)
+  const all = [item('cs:1'), item('cs:2', { source: 'ai' }), ...BUILTINS]
+  const { shown, folded } = splitFolded(all, 'all', false)
+  assert.deepEqual(shown.map((x) => x.key), ['cs:1', 'cs:2', ...CORE_BUILTIN_KEYS])
+  assert.equal(folded.length, 9)
+  assert.ok(folded.every(isTemplateBuiltin))
+  assert.equal(splitFolded(all, 'all', true).folded.length, 0, '展开后全部摊开')
+  assert.equal(splitFolded(filterItems(all, 'builtin'), 'builtin', false).folded.length, 9)
+  assert.equal(splitFolded(filterItems(all, 'user'), 'user', false).folded.length, 0)
+})
+
+test('筛选计数按来源', () => {
+  const all = [item('cs:1'), item('cs:2', { source: 'ai' }), item('mf:3'), ...BUILTINS]
+  assert.deepEqual(filterCounts(all), { all: 16, user: 2, ai: 1, builtin: 13 })
+  assert.deepEqual(filterItems(all, 'ai').map((x) => x.key), ['cs:2'])
+})
+
+test('默认顺序：首页在用 → 有绑定 → 我的 → AI → 内置；内置保持接口顺序', () => {
+  const all = [
+    item('builtin:ma200'), item('builtin:thermo-valuation'), item('cs:9', { source: 'ai' }), item('cs:1'),
+    item('cs:2', { bindings: [{ accountId: 1, accountName: 'A', allocPct: 0.3, mode: 'track' }] }), item('thermo:x', { home: true, kind: 'thermo' }),
+  ]
+  assert.deepEqual(sortItems(all, 'default').map((x) => x.key), ['thermo:x', 'cs:2', 'cs:1', 'cs:9', 'builtin:ma200', 'builtin:thermo-valuation'])
+})
+
+test('按样本外年化从高到低、按回撤从浅到深；没有数字的沉底', () => {
+  const all = [item('a', { backtest: bt({ oosCagr: 0.01, maxDD: -0.3 }) }), item('b'), item('c', { backtest: bt({ oosCagr: 0.08, maxDD: -0.1 }) })]
+  assert.deepEqual(sortItems(all, 'oos').map((x) => x.key), ['c', 'a', 'b'])
+  assert.deepEqual(sortItems(all, 'maxdd').map((x) => x.key), ['c', 'a', 'b'])
+})
+
+test('卡片文字：回测区间、空态原因、交易画像，不写 0 冒充没有的数', () => {
+  assert.equal(backtestSpan(bt()), '回测 2014–2026')
+  assert.equal(backtestSpan(null), '回测')
+  assert.equal(backtestEmptyText({ backtest: bt() }), null)
+  assert.equal(backtestEmptyText({ backtest: null }), '尚未回测 · 打开后自动计算')
+  assert.equal(backtestEmptyText({ backtest: null, pending: true }), '尚未回测 · 正在后台计算')
+  assert.equal(backtestEmptyText({ backtest: bt({ available: false, reason: '缺估值数据' }) }), '算不出：缺估值数据')
+  assert.equal(tradeProfile(bt()), '调仓 12 次 · 年换手 1.2 倍')
+  assert.equal(tradeProfile(bt({ trades: null, turnover: null })), '')
+  assert.equal(pctText(0.0512), '+5.1%')
+  assert.equal(pctText(-0.2), '−20.0%')
+  assert.equal(pctText(null), '')
+})
+
+test('体检与上线两格：没有数据写“未体检”“未跟踪”，不足 30 写积累中', () => {
+  assert.deepEqual(checkText(null), { text: '未体检', status: 'none', reason: '', tip: '' })
+  assert.equal(checkText({ status: 'fail' }).text, '未通过')
+  assert.equal(checkText({ status: 'fail', headline: '交易次数：只有 3 轮买卖，样本太少' }).reason, '交易次数：只有 3 轮买卖，样本太少')
+  assert.equal(checkText({ status: 'caution', items: [{ id: 'trades', status: 'pass' }, { id: 'perturb', status: 'caution', reason: '相邻参数一半掉到跑输' }] }).reason, '相邻参数一半掉到跑输')
+  assert.equal(checkText({ status: 'pass', headline: '不该显示' }).reason, '')
+  assert.deepEqual(checkText({ status: 'unsupported', reason: '大盘择时本轮不做体检' }), { text: '不适用', status: 'unsupported', reason: '', tip: '大盘择时本轮不做体检' })
+  assert.equal(liveText(null), '未跟踪')
+  assert.equal(liveText({ tracking: false }), '未跟踪')
+  assert.equal(liveText({ tracking: true, matured: 3, minSamples: 30, verdict: 'collecting' }), '积累中 3/30')
+  assert.equal(liveText({ tracking: true, matured: 31, minSamples: 30, verdict: 'win' }), '跑赢')
+  assert.equal(liveText({ tracking: true, matured: 31, minSamples: 30, verdict: 'lose' }), '跑输')
+})

@@ -1,7 +1,8 @@
 import { fmtNumber, signedPct } from './fmt'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Play, Plus, X } from 'lucide-react'
-import { api, type ComboMetrics, type ComboResult, type ComboRun, type CustomStrategyItem, type Sufficiency } from './api'
+import { api, type ComboMetrics, type ComboResult, type ComboRun, type StrategyItem, type Sufficiency } from './api'
+import { strategyApi } from './api/endpoints'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
 import { backtestConclusion } from './backtestConclusion'
 import { BacktestConclusion } from './ui/BacktestConclusion'
@@ -14,10 +15,13 @@ import { ErrorState } from './ui/StateViews'
 import { BacktestWorkbench } from './BacktestWorkbench'
 import { DateField } from './ui/TimeDateField'
 
+// 温度计子策略按首页在用的那套参数算（后端 combo 的口径）；200 日均线与买入持有基准沿用后端的线。
 const thermo = [
-  ['layered', '估值底仓＋温度计加减仓'], ['thermometer', '温度计信号持仓'], ['valuation', '估值档持仓'],
-  ['ma200', '200 日均线择时'], ['hold', '沪深300 买入持有'],
+  ['valuation', '估值档持仓'], ['layered', '估值底仓 + 温度计加减仓'], ['thermometer', '温度计信号持仓'],
+  ['ma200', '200 日均线择时'], ['hold', '沪深300 买入持有（基准）'],
 ] as const
+/** v6-W6（方案 6.2 末条）：子策略列表从 /api/strategies 取；母组合接口只认已保存的条件择时与轮动（cs:<id>）。 */
+const savedComboId = (item: StrategyItem) => (/^cs:\d+$/.test(item.key) ? Number(item.key.slice(3)) : null)
 const rebalanceModes: [ComboRun['rebalance'], string][] = [
   ['fixed_monthly', '固定权重 · 每月'], ['fixed_quarterly', '固定权重 · 每季'],
   ['inverse_vol_monthly', '逆波动率 · 每月'], ['inverse_vol_quarterly', '逆波动率 · 每季'],
@@ -25,7 +29,7 @@ const rebalanceModes: [ComboRun['rebalance'], string][] = [
 const metricNumber = (value: number | null) => value == null ? '—' : fmtNumber(value,2)
 
 export default function ComboWorkbench() {
-  const [saved, setSaved] = useState<CustomStrategyItem[]>([])
+  const [saved, setSaved] = useState<StrategyItem[]>([])
   const [rows, setRows] = useState([{ key: 'temp:layered', weight: 50 }, { key: 'temp:ma200', weight: 50 }])
   const [period, setPeriod] = useState<ComboRun['period']>({ from: '', to: '', split: '2021-01-01', costBps: 0 })
   const [rebalance, setRebalance] = useState<ComboRun['rebalance']>('fixed_monthly')
@@ -34,7 +38,7 @@ export default function ComboWorkbench() {
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
-    api.customStrategies().then(({ items }) => { if (active) setSaved(items) }, (err: Error) => { if (active) setError(err.message) })
+    strategyApi.list(false).then(({ items }) => { if (active) setSaved(items.filter((item) => savedComboId(item) !== null)) }, (err: Error) => { if (active) setError(err.message) })
     return () => { active = false }
   }, [])
 
@@ -62,8 +66,8 @@ export default function ComboWorkbench() {
         {rows.map((row, i) => <div className="grid items-end gap-2 grid-cols-[minmax(0,1fr)_4.5rem_auto]" key={i}>
           <label className="field min-w-0"><span>子策略 {i + 1}</span><select required value={row.key} onChange={e => setRows(rows.map((item, index) => index === i ? { ...item, key: e.target.value } : item))}>
             <option value="">选择子策略</option>
-            <optgroup label="大盘温度策略">{thermo.map(([key, label]) => <option key={key} value={`temp:${key}`} disabled={rows.some((r, j) => j !== i && r.key === `temp:${key}`)}>{label}</option>)}</optgroup>
-            {saved.length > 0 && <optgroup label="已保存策略">{saved.map(item => <option key={item.id} value={`saved:${item.id}`} disabled={rows.some((r, j) => j !== i && r.key === `saved:${item.id}`)}>{item.name} · {item.spec.rotation ? '轮动' : '自定义'}</option>)}</optgroup>}
+            <optgroup label="大盘择时（首页在用的参数）">{thermo.map(([key, label]) => <option key={key} value={`temp:${key}`} disabled={rows.some((r, j) => j !== i && r.key === `temp:${key}`)}>{label}</option>)}</optgroup>
+            {saved.length > 0 && <optgroup label="策略库里的我的 / AI 策略">{saved.map(item => <option key={item.key} value={`saved:${savedComboId(item)}`} disabled={rows.some((r, j) => j !== i && r.key === `saved:${savedComboId(item)}`)}>{item.name} · {item.kindLabel}</option>)}</optgroup>}
           </select></label>
           <label className="field" title="按比例归一化"><span>权重</span><input aria-label={`初始权重 ${i + 1}`} type="number" min="0" step="any" required value={Number.isFinite(row.weight) ? row.weight : ''} onChange={e => setRows(rows.map((item, index) => index === i ? { ...item, weight: e.target.valueAsNumber } : item))} /></label>
           <button type="button" aria-label={`移除子策略 ${i + 1}`} className="btn btn-ghost" disabled={rows.length <= 2} onClick={() => setRows(rows.filter((_, index) => index !== i))}><X size={15} /></button>

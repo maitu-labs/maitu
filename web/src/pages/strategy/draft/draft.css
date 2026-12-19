@@ -40,6 +40,4 @@
 .draft-chips-compact { flex-wrap: nowrap; overflow-x: auto; align-items: center; padding-bottom: 2px; scrollbar-width: thin; }
 .draft-chips-compact .mt-chip { flex: none; }
 .draft-chips-label { flex: none; font-size: 0.8125rem; color: var(--ink-2); }
-/* 规则片里的周期、阈值放得下三位数加上下箭头（RuleRow 自带的 w-13 只够两位）；1280 宽同样适用。 */
-.draft-rules input[type="number"] { width: 5.25rem; }
 .draft-manual > summary { color: var(--ink-2); }

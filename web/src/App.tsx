@@ -44,8 +44,9 @@ const DataPage = lazy(() => import('./DataPage'))
 const StrategyHome = lazy(() => import('./pages/strategy/StrategyHome'))
 // v6-W3：策略页新路由的占位页（库、编辑、一句话建策略、高级工具；W6 / W4b 换成正式页面）。
 const LibraryPage = lazy(() => import('./pages/strategy/library/LibraryPage'))
-const StrategyEditShell = lazy(() => import('./pages/strategy/library/LibraryPage').then((m) => ({ default: m.EditPlaceholder })))
-const StrategyToolsShell = lazy(() => import('./pages/strategy/library/LibraryPage').then((m) => ({ default: m.ToolsPlaceholder })))
+// v6-W6：策略编辑页与高级工具页（方案 6.2）。
+const StrategyEditPage = lazy(() => import('./pages/strategy/edit/EditPage'))
+const StrategyToolsPage = lazy(() => import('./pages/strategy/edit/ToolsPage'))
 const DraftPage = lazy(() => import('./pages/strategy/draft/DraftPage'))
 const Backtest = lazy(() => import('./Backtest'))
 const Settings = lazy(() => import('./Settings'))
@@ -86,10 +87,10 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   screener: { keywords: 'screener filter 选股 筛选 估值', el: () => <Screener /> },
   backtest: { keywords: 'strategy backtest robust ablation temperature lab combo 回测 策略 战绩 参数网格 温度计实验室 多策略 母组合', el: () => <Backtest /> },
   signals: { keywords: 'signals events track record 择时 信号 战绩 信号表现 回测 上线', el: () => <StrategyHome /> },
-  library: { keywords: 'strategy library 策略库 策略', el: () => <LibraryPage /> },
-  'strategy-edit': { keywords: 'strategy edit 策略编辑', el: () => <StrategyEditShell /> },
+  library: { keywords: 'strategy library 策略库 策略 我的策略 回测 内置策略', el: () => <LibraryPage /> },
+  'strategy-edit': { keywords: 'strategy edit 策略编辑', el: () => <StrategyEditPage /> },
   'strategy-new': { keywords: 'strategy new draft 一句话建策略 策略草稿', el: () => <DraftPage /> },
-  'strategy-tools': { keywords: 'strategy tools lab combo 高级工具 参数网格 母组合', el: () => <StrategyToolsShell /> },
+  'strategy-tools': { keywords: 'strategy tools lab combo 高级工具 参数网格 母组合', el: () => <StrategyToolsPage /> },
   portfolio: { keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   sim: { keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
   valuation: { keywords: 'research valuation radar temperature breadth history 估值 雷达 温度计 广度 算法推导 盘后简报 研究 估值与历史 股债利差', el: () => <ValuationPage /> },
