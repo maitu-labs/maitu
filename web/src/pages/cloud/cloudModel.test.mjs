@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudKey, cloudStatus, decodeCloud, headText, hitTest,
+  BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudKey, cloudStatus, compactAsOf, decodeCloud, headText, hitTest,
   layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeUnavailableText, searchStocks, sectorMembers,
   sizeNote, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipPosition,
 } from './cloudModel.ts'
@@ -440,4 +440,14 @@ test('cloud deep links wait for the full map instead of the top-12 placeholder',
   const { readFileSync } = await import('node:fs')
   const page = readFileSync(new URL('./CloudPage.tsx', import.meta.url), 'utf8')
   assert.match(page, /if \(!linked \|\| data\?\.scope !== scope \|\| partial\) return/)
+})
+
+test('v5 W6: compact cloud head shows only time and state (≤12 chars), full refresh text goes to the hover', () => {
+  assert.equal(compactAsOf({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00' }), '14:32')
+  assert.equal(compactAsOf({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00' }), '15:00 收盘')
+  assert.equal(compactAsOf({ phase: 'closed', asOf: '2026-12-11T14:58:00+08:00' }), '14:58 收盘')
+  assert.equal(compactAsOf({ phase: 'offhours', asOf: '2026-12-10T23:01:00+08:00' }), '最近收盘')
+  assert.equal(compactAsOf({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00', stale: true }), '14:32 未更新')
+  assert.equal(compactAsOf({ phase: 'trading' }), '')
+  assert.equal(compactAsOf(null), '')
 })

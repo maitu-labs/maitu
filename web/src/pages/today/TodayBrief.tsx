@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronDown, RotateCw, Sparkles } from 'lucide-react'
+import { ChevronDown, CircleHelp, RotateCw, Sparkles } from 'lucide-react'
 import { api } from '../../api'
 import type { AIInsight } from '../../api/types'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { Basis, CitedText } from '../../ui/AIInsight'
 import { factMap, fallbackNote, insightBadge, shouldPoll } from '../../ui/aiInsightModel'
+import { HelpDrawer } from '../../ui/HelpDrawer'
 import { HelpTip } from '../../ui/HelpTip'
-import { PageHelp } from '../../ui/PageHelp'
 import { TODAY_BRIEF_KIND } from './todayModel'
 
 /**
- * v4 P8：首页“今日一句话”（方案 7.2 第 1 条）。市场带下方一行：时段标签 + 一句结论（每个数字带可悬停的出处）+ “规则摘要 / AI 解读”；
+ * v5 W6（方案 6.1）：“今日速览”一行（和隔夜美股并排）：时段标签 + 一句结论（数字淡虚线、悬停看出处，正文没有 F 角标）+ “规则摘要 / AI 解读”；
+ * 结论放不下时截断，悬停看全文；时段说明（午休、休市、初始化中）放在时段标签的悬停里，不占正文。
+ * v4 P8：首页“今日一句话”（方案 7.2 第 1 条）。
  * 点“展开”看 3 条要点与依据。盘前写昨日回顾与今天要先看的事，盘中写现在市场在做什么，盘后写今天发生了什么、仓位有没有变。
  * 首屏数据来自 /api/home/bundle（initial）；后台还在生成 AI 版时每 4 秒看一次。没配模型时显示规则摘要并给“去配置”。
  * 解读还没准备好或取不到时退回 fallback（市场带的一句话），不留空。外部文本只按纯文本渲染。
@@ -21,13 +23,14 @@ export function TodayBrief({ initial, phaseTitle, fallback, note }: {
   phaseTitle: string
   /** 解读不可用时的一句话（市场带的家数与成交额）。 */
   fallback: string
-  /** 时段说明（午休、初始化中、休市）。 */
+  /** 时段说明（午休、初始化中、休市）：放在时段标签的悬停里。 */
   note?: string
 }) {
   const [insight, setInsight] = useState<AIInsight | null>(initial ?? null)
   const [error, setError] = useState<unknown>(null)
   const [open, setOpen] = useState(false)
   const [basis, setBasis] = useState(false)
+  const [pageHelp, setPageHelp] = useState(false)
   const [busy, setBusy] = useState(false)
   const [polls, setPolls] = useState(0)
   const seq = useRef(0)
@@ -72,17 +75,16 @@ export function TodayBrief({ initial, phaseTitle, fallback, note }: {
   const usable = !!insight && !insight.empty && !!insight.headline
   const why = insight ? fallbackNote(insight) : ''
   return (
-    <section className="today-brief" data-ux-block="ai-insight" aria-label="今日一句话" aria-busy={initial === undefined}>
+    <section className={`today-line today-brief ${open ? 'is-open' : ''}`} data-ux-block="ai-insight" aria-label="今日速览" aria-busy={initial === undefined}>
       <div className="today-brief-row">
-        <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden />
-        <span className="tag tag-muted shrink-0">{phaseTitle}</span>
-        <p className="today-brief-head" role="status">
+        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden />
+        <span className="today-line-tag" title={note || undefined}>{phaseTitle}</span>
+        <p className="today-brief-head" role="status" title={usable && !open ? `${insight!.headline.replace(/\s*\[F\d+[^\]]*\]/g, '')}${insight!.points.length ? '\n点“展开”看要点与依据' : ''}` : undefined}>
           {usable ? <CitedText text={insight!.headline} facts={facts} />
             : insight?.empty ? <>{fallback ? <b>{fallback}。</b> : null}<span className="text-[var(--ink-3)]"> {insight.reason}</span></>
               : fallback ? <b>{fallback}。</b>
                 : initial === undefined ? <span className="text-[var(--ink-3)]">正在汇总今天的市场与你的股票…</span>
                   : <span className="text-[var(--ink-3)]">{error ? '今日一句话暂时取不到，稍后自动重试' : '正在扫描全市场行情…'}</span>}
-          {note && <span className="text-[var(--ink-3)]"> {note}</span>}
         </p>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {insight && !insight.empty && (
@@ -97,8 +99,12 @@ export function TodayBrief({ initial, phaseTitle, fallback, note }: {
               {open ? '收起' : '展开'}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
             </button>
           )}
-          {/* v4 P18（复评 P2-13）：今日页也有“这页怎么用”；放在已有的一行里，不增加首屏高度。 */}
-          <PageHelp page="overview" />
+          {/* v5 D2d：今日页没有可见标题，“这页怎么用”收成一个图标，点开右侧帮助抽屉（L3）。 */}
+          <button type="button" className="btn btn-ghost h-7 w-7 justify-center px-0" data-page-help="overview" aria-haspopup="dialog"
+            aria-label="这页怎么用" title="这页怎么用" onClick={() => setPageHelp(true)}>
+            <CircleHelp className="h-3.5 w-3.5" aria-hidden />
+          </button>
+          {pageHelp && <HelpDrawer page="overview" onClose={() => setPageHelp(false)} />}
         </span>
       </div>
       {usable && open && (

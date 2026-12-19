@@ -533,6 +533,19 @@ export function refreshText(data: Pick<MarketCloud, 'phase' | 'asOf' | 'day' | '
   return '非交易时段 · 最近一个交易日收盘定格'
 }
 
+/**
+ * v5 W6：首页小图面板头的“时间”（不超过 12 个字，只写时间与状态；完整的 refreshText 放在悬停里）：
+ * 盘中“14:32”，收盘后“15:00 收盘”，非交易时段“最近收盘”，最近一轮失败“14:32 未更新”。
+ */
+export function compactAsOf(data: Pick<MarketCloud, 'phase' | 'asOf' | 'stale'> | null | undefined): string {
+  if (!data?.asOf) return ''
+  const t = hhmm(data.asOf)
+  if (data.stale) return `${t} 未更新`
+  if (data.phase === 'trading') return t
+  if (data.phase === 'closed') return `${t && t < '15:00' ? t : '15:00'} 收盘`
+  return '最近收盘'
+}
+
 export type CloudStatus =
   | { kind: 'ok' }
   | { kind: 'scanning'; text: string }
