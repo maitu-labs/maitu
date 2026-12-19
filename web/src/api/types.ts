@@ -1604,3 +1604,64 @@ export type SimBindableStrategy = {
   bindings: { accountId: number; accountName: string; allocPct: number; mode: string }[]
 }
 
+// ---- v6-W4b：一句话建策略与体检（POST /api/ai/strategy-draft {text, base?, mode}、POST /api/strategies/check，后端 internal/web/strategy_ai.go）。
+// 比率都是小数；没有的数字为 null。名称避开 W6 的 Strategy* 类型（#130 合入后再对齐）。----
+export type StrategyDraftIgnored = { text: string; reason: string }
+export type StrategyDraftResp = {
+  kind: 'rule' | 'rotation'
+  /** rule → CustomSpec，rotation → RotationSpec。 */
+  spec: CustomSpec | RotationSpec
+  /** 服务端从 spec 确定性生成的白话说明。 */
+  summary: string
+  via: 'rules' | 'model' | 'cache'
+  ignored: StrategyDraftIgnored[]
+  warnings: string[]
+  /** 模型对自己做法的说明：不可信文本，只能纯文本显示，不参与计算。 */
+  note?: string
+  /** spec 已通过校验、可以直接回测；否则 missing 写明还缺什么。 */
+  complete: boolean
+  missing?: string
+  /** 为什么没用模型（没配、额度用完、模型失败、输出不合格）。 */
+  fallback?: string
+  model?: string
+  configured: boolean
+  generatedAt: string
+  dataTo: string
+}
+export type StrategyCheckStatus = 'pass' | 'caution' | 'fail'
+export type StrategyCheckItem = {
+  id: 'trades' | 'oos' | 'perturb' | 'cost' | 'sanity' | string
+  label: string
+  status: StrategyCheckStatus
+  value: number | null
+  unit: string
+  threshold: string
+  detail: string
+  /** 谨慎、未通过时的一句话原因。 */
+  reason?: string
+}
+export type StrategyCheckBacktest = {
+  from: string; to: string; split: string
+  cagr: number; benchCagr: number; oosCagr: number | null; oosBenchCagr: number | null
+  maxDD: number; benchMaxDD: number; trades: number; oosTrades: number; unit: string; exposure: number
+}
+export type StrategyCheckResult = {
+  status: StrategyCheckStatus | 'unsupported' | 'none'
+  /** status=unsupported 时：为什么不做体检。 */
+  reason?: string
+  /** 总评的一句话原因（第一项未通过或谨慎的）。 */
+  headline?: string
+  items: StrategyCheckItem[]
+  hints: { id: string; text: string }[]
+  backtest: StrategyCheckBacktest | null
+  runs?: number
+  key?: string
+  specVersion?: string
+  persisted?: boolean
+  elapsedMs?: number
+}
+export type StrategyCheckBody = { kind: 'rule' | 'rotation'; spec: CustomSpec | RotationSpec; attempt?: number; origin?: { type: 'ai'; dataTo?: string } } | { key: string }
+export type StrategyDraftSaveBody = {
+  kind: 'rule' | 'rotation'; name: string; spec: CustomSpec | RotationSpec
+  origin?: { type?: 'ai'; text?: string; model?: string; generatedAt?: string; dataTo?: string }
+}

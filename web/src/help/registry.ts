@@ -139,3 +139,9 @@ HELP_GROUPS.simTracking = {
   },
 }
 Object.assign(HELP, HELP_GROUPS.simTracking)
+
+// ---- v6-W4b：一句话建策略页（help/draft.ts）。#/strategy/new 的“这页怎么用”以这里为准（signals.ts 里的占位已删） ----
+import { DRAFT_HELP, DRAFT_PAGES } from './draft.ts'
+HELP_GROUPS.draft = DRAFT_HELP
+Object.assign(HELP, DRAFT_HELP)
+Object.assign(PAGE_HELP, DRAFT_PAGES)

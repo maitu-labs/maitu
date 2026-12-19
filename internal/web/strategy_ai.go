@@ -164,6 +164,21 @@ type strategyDraftResult struct {
 	DataTo      string `json:"dataTo"` // 生成时能看到的数据截止日（保存时写进 origin）
 }
 
+// draftDataTo 是生成时能看到的数据截止日：已收盘定稿的最近一个交易日（周末、节假日退到前一个交易日）。
+// LatestFinalDate 只按 15:30 切日，周六会给出周六本身，不能当“数据截止日”写进 origin 和体检提示。
+func draftDataTo(ctx context.Context, st *store.Store, now time.Time) string {
+	day := ds.LatestFinalDate(now)
+	if st == nil {
+		return day
+	}
+	if open, err := st.IsTradingDay(ctx, day); err == nil && !open {
+		if prev, err := st.PrevTradingDay(ctx, day); err == nil && prev != "" {
+			return prev
+		}
+	}
+	return day
+}
+
 // draftBase 是“在这一版上修改”的当前 spec。
 type draftBase struct {
 	Kind     string
@@ -204,7 +219,7 @@ func decodeDraftBase(raw json.RawMessage) (*draftBase, error) {
 // buildStrategyDraft：规则解析 → （需要且允许时）模型 → 校验；模型任何一步不合格都退回规则解析的结果。
 func (s *Server) buildStrategyDraft(ctx context.Context, text string, base *draftBase, mode string) strategyDraftResult {
 	now := s.now().In(ds.Shanghai)
-	res := strategyDraftResult{Via: "rules", Ignored: []backtest.DraftIgnored{}, Warnings: []string{}, GeneratedAt: now.Format(time.DateOnly), DataTo: ds.LatestFinalDate(now)}
+	res := strategyDraftResult{Via: "rules", Ignored: []backtest.DraftIgnored{}, Warnings: []string{}, GeneratedAt: now.Format(time.DateOnly), DataTo: draftDataTo(ctx, s.store, now)}
 	if s.ai != nil {
 		res.Configured = s.ai.Status().EffectiveConfigured
 	}
