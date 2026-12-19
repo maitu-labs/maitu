@@ -56,7 +56,7 @@ export function DataBannerView({ health, when = 'any', progress, summary, result
         <a className="btn btn-ghost h-6 px-2 text-xs" href={hashHref(detailsHref)}>详情</a>
       </span>
       {fails.length > 0 && (
-        <ul className="mt-data-banner-fails" data-ux-block="data-banner-fails" aria-label="没有启动的修复">
+        <ul className="mt-data-banner-fails" aria-label="没有启动的修复">
           {fails.map(({ result, next }) => (
             <li key={result.domain}>
               <b>{result.label}</b>

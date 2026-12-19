@@ -296,7 +296,7 @@ export default function Home() {
         </div>
       )}
       {state?.configured && noSimAccount && (
-        <button type="button" className="btn btn-ghost h-7 self-start px-2 text-xs" onClick={() => openLab('sim')} data-ux-block="predict-sim-entry">
+        <button type="button" className="btn btn-ghost h-7 self-start px-2 text-xs" onClick={() => openLab('sim')} data-pm-sim-entry="">
           <Wallet className="h-3.5 w-3.5" aria-hidden />还没有 Polymarket 模拟账户 · 新建一个 →
         </button>
       )}

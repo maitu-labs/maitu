@@ -221,7 +221,9 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	if opt.Static != nil {
 		// v5 F2（复评 P2-8）：先算一次数据健康放进缓存。部署后第一次打开页面时，bootstrap 的“数据健康”一项直接给缓存，
 		// 不再因为现算超过每项 600ms 的限时而让外壳回落单独请求（复评在部署 3 分钟后测到外壳 5–13 个）。
-		srv.goBackground(func(ctx context.Context) { srv.cachedDataHealth(ctx) })
+		if runner != nil {
+			srv.goBackground(func(ctx context.Context) { srv.cachedDataHealth(ctx) })
+		}
 		srv.goBackground(func(ctx context.Context) {
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()

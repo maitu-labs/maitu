@@ -12,7 +12,7 @@ test('P2-3 Polymarket：标题用 PageHeader 的 ⓘ，没有独立的“这页�
   assert.equal((s.match(/<PageHeader title="Polymarket 预测市场" page="predict"/g) ?? []).length, 2, '未配置与已配置两处都用 PageHeader')
   assert.match(s, /const noSimAccount = !!simSummary && simSummary\.accounts\.length === 0/)
   assert.match(s, /\{!noSimAccount && <button/, '没有账户时不画“$0.00 · 0 个模拟账户”的卡')
-  assert.match(s, /noSimAccount && \([\s\S]{0,200}data-ux-block="predict-sim-entry"/, '换成一行入口')
+  assert.match(s, /noSimAccount && \([\s\S]{0,200}data-pm-sim-entry=""/, '换成一行入口')
 })
 
 test('P2-4 持仓：账户名旁只有一个 ⓘ，费率参数放在起止日期的悬停里', () => {
