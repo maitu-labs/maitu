@@ -1,12 +1,18 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
 )
 
 func (s *Server) simFromStrategy(w http.ResponseWriter, r *http.Request) {
@@ -101,4 +107,97 @@ func planResponse(plan *job.RebalancePlan) map[string]any {
 		resp["outOfTarget"] = plan.OutOfTarget
 	}
 	return resp
+}
+
+// ---------- v6-W1b 多策略跟踪 ----------
+
+type simBindingsResponse struct {
+	Bindings   []job.BindingInfo `json:"bindings"`
+	Max        int               `json:"max"`
+	AllocUsed  float64           `json:"allocUsed"` // 已分配的资金上限合计
+	NextEvalAt string            `json:"nextEvalAt"`
+}
+
+func (s *Server) writeSimBindings(w http.ResponseWriter, r *http.Request, id int64) {
+	list, err := s.runner.SimBindingsView(r.Context(), id, s.now())
+	if s.simErr(w, err) {
+		return
+	}
+	resp := simBindingsResponse{Bindings: list, Max: store.SimBindingMax, NextEvalAt: job.NextEvalAt(r.Context(), s.store, s.now())}
+	for _, b := range list {
+		resp.AllocUsed += b.AllocPct
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// GET /api/sim/accounts/{id}/bindings：账户跟踪的策略（资金上限、方式、名下市值、最近一次评估的目标、下次评估时间、上线表现、体检）。
+func (s *Server) simBindings(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeErr(w, http.StatusNotFound, "账户不存在")
+		return
+	}
+	if _, err := s.store.SimAccount(r.Context(), id); s.simErr(w, err) {
+		return
+	}
+	s.writeSimBindings(w, r, id)
+}
+
+// PUT /api/sim/accounts/{id}/bindings：{bindings:[{strategyKey, allocPct, mode}]} 整体替换。至多 4 条、资金上限合计 ≤100%；
+// AI 来源、体检未通过或当前版本未体检的策略不能新设为“自动模拟”（400 并写明原因）。
+func (s *Server) putSimBindings(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeErr(w, http.StatusNotFound, "账户不存在")
+		return
+	}
+	var req struct {
+		Bindings []job.SimBindingInput `json:"bindings"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil || req.Bindings == nil {
+		writeErr(w, http.StatusBadRequest, "策略跟踪设置格式无效")
+		return
+	}
+	for i := range req.Bindings {
+		req.Bindings[i].StrategyKey = strings.TrimSpace(req.Bindings[i].StrategyKey)
+	}
+	list, err := s.runner.SetSimBindings(r.Context(), id, req.Bindings, s.now())
+	if s.simErr(w, err) {
+		return
+	}
+	detail := make([]map[string]any, 0, len(list))
+	for _, b := range list {
+		detail = append(detail, map[string]any{"strategyKey": b.StrategyKey, "allocPct": b.AllocPct, "mode": b.Mode})
+	}
+	s.audit(r.Context(), "sim.binding.update", strconv.FormatInt(id, 10), map[string]any{"bindings": detail})
+	s.writeSimBindings(w, r, id)
+}
+
+// POST /api/sim/accounts/{id}/bindings/{key}/preview：立即试算。按最近一个收盘算一次调仓清单，只预览：不生成提案、不记信号、不下单。
+func (s *Server) previewSimBinding(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeErr(w, http.StatusNotFound, "账户不存在")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 170*time.Second)
+	defer cancel()
+	p, err := s.runner.PreviewSimBinding(ctx, id, r.PathValue("key"), s.now())
+	if errors.Is(err, job.ErrValuationUnknown) {
+		writeInternal(w, http.StatusConflict, err)
+		return
+	}
+	if s.simErr(w, err) {
+		return
+	}
+	checks := []string{}
+	if len(p.Plan.Orders) > 0 {
+		if checks, err = job.PreviewSimOrderChecks(ctx, s.store, s.hub, market.CN, id, p.Plan.Orders, "strategy", s.now()); s.simErr(w, err) {
+			return
+		}
+	}
+	resp := planResponse(p.Plan)
+	resp["plan"], resp["date"], resp["nextEvalAt"], resp["checks"], resp["names"] = p.Plan, p.Date, p.NextEvalAt, checks, s.planNames(ctx, p.Plan)
+	resp["checkStatus"], resp["autoBlocked"], resp["mode"] = p.CheckStatus, p.AutoBlocked, p.Mode
+	writeJSON(w, http.StatusOK, resp)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,21 +14,33 @@ import (
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/engine"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/strategy/registry"
 )
 
+// v6-W1b 多策略跟踪：一个账户可以绑定至多 4 条策略（任意引擎），每条一个资金上限和一种方式
+// （只记录 / 提案审批 / 自动模拟）。收盘同步后按绑定逐条出提案；所有委托仍经 sim.Checkers。
+
+// SetSimFollow 是旧接口 PUT /follow 的兼容层：用一条 cs:<id> 绑定（资金上限 100%）替换账户的全部绑定。
 func (r *Runner) SetSimFollow(ctx context.Context, accountID, strategyID int64, mode string, now time.Time) error {
 	switch mode {
 	case store.SimFollowOff:
 		strategyID = 0
 	case store.SimFollowProposal, store.SimFollowAuto:
-		strategy, err := r.simFollowStrategy(ctx, strategyID)
+		def, err := r.ResolveStrategy(ctx, CustomStrategyKey(strategyID), now)
 		if err != nil {
 			return err
 		}
-		if err := validateFollowTarget(strategy.Spec); err != nil {
+		if err := bindable(def); err != nil {
 			return err
+		}
+		if mode == store.SimFollowAuto {
+			if reason := AutoSimBlock(def); reason != "" {
+				return fmt.Errorf("%w：%s", store.ErrSimBindingInvalid, reason)
+			}
 		}
 	default:
 		return fmt.Errorf("跟随模式须为关闭、提案审批或自动模拟")
@@ -69,14 +82,396 @@ func (r *Runner) simFollowStrategy(ctx context.Context, id int64) (store.CustomS
 	return store.CustomStrategyItem{}, fmt.Errorf("所选跟随策略不存在")
 }
 
+// ---------- 策略解析（只读） ----------
+
+// ErrStrategyGone 表示绑定的策略已不存在（被删除）。
+var ErrStrategyGone = errors.New("策略不存在或已删除")
+
+// 体检结论（W4a 写进 strategy_stat.check_json；none 表示当前版本还没有体检）。
+const (
+	CheckPass        = "pass"
+	CheckCaution     = "caution"
+	CheckFail        = "fail"
+	CheckUnsupported = "unsupported"
+	CheckNone        = "none"
+)
+
+// StrategyDef 是按 key 解析出的可执行策略。与 /api/strategies 的信封同一口径（key、kind、source、specVersion），
+// 但只取跑引擎需要的定义；web 层的解析在 internal/web/strategies.go，这里不依赖它。
+type StrategyDef struct {
+	Key         string
+	Kind        string
+	Name        string
+	Source      string
+	SpecVersion string
+	Check       string               // 当前版本的体检结论
+	Custom      *backtest.CustomSpec // rule；rotation 时 Rotation 非空
+	MF          *backtest.MultiFactorSpec
+	Params      *engine.Params // thermo
+	Reference   bool           // 只作参照的内置策略（温度计信号持仓），不能上模拟盘
+}
+
+// ResolveStrategy 按 key 解析策略（builtin:<slug> / cs:<id> / mf:<id> / thermo:<sid>）。
+func (r *Runner) ResolveStrategy(ctx context.Context, key string, now time.Time) (StrategyDef, error) {
+	return ResolveStrategy(ctx, r.store, key, now)
+}
+
+// ResolveStrategy 见 Runner.ResolveStrategy。
+func ResolveStrategy(ctx context.Context, st *store.Store, key string, now time.Time) (StrategyDef, error) {
+	pk, err := registry.ParseKey(key)
+	if err != nil {
+		return StrategyDef{}, ErrStrategyGone
+	}
+	home, err := st.ActiveParams(ctx, now)
+	if err != nil {
+		return StrategyDef{}, err
+	}
+	def := StrategyDef{Key: key, Source: registry.SourceUser}
+	var hash string
+	switch pk.Prefix {
+	case registry.KeyPrefixBuiltin:
+		b, ok := registry.LookupBuiltin(key)
+		if !ok {
+			return StrategyDef{}, ErrStrategyGone
+		}
+		def.Kind, def.Name, def.Source = b.Kind, b.Name, registry.SourceBuiltin
+		switch b.Kind {
+		case registry.KindThermo:
+			p := *b.Params
+			def.Params, hash, def.Reference = &p, p.Version(), b.Line == registry.LineSignal
+		case registry.KindRule:
+			spec := *b.Custom
+			def.Custom, hash = &spec, store.CustomSpecVersion(spec)
+		case registry.KindRotation:
+			rot := *b.Rotation
+			def.Custom = &backtest.CustomSpec{Rotation: &rot}
+			hash = store.CustomSpecVersion(*def.Custom)
+		}
+	case registry.KeyPrefixCustom:
+		items, err := st.ListCustomStrategies(ctx)
+		if err != nil {
+			return StrategyDef{}, err
+		}
+		i := slices.IndexFunc(items, func(it store.CustomStrategyItem) bool { return it.ID == pk.ID })
+		if i < 0 {
+			return StrategyDef{}, ErrStrategyGone
+		}
+		metas, err := st.CustomStrategyMetas(ctx)
+		if err != nil {
+			return StrategyDef{}, err
+		}
+		spec := items[i].Spec
+		def.Name, def.Custom, hash = items[i].Name, &spec, store.CustomSpecVersion(spec)
+		def.Kind = registry.KindRule
+		if spec.Rotation != nil {
+			def.Kind = registry.KindRotation
+		}
+		if metas[pk.ID].Source == registry.SourceAI {
+			def.Source = registry.SourceAI
+		}
+	case registry.KeyPrefixMF:
+		item, err := st.MultiFactorStrategy(ctx, pk.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return StrategyDef{}, ErrStrategyGone
+		} else if err != nil {
+			return StrategyDef{}, err
+		}
+		metas, err := st.MultiFactorMetas(ctx)
+		if err != nil {
+			return StrategyDef{}, err
+		}
+		spec := item.Spec
+		def.Kind, def.Name, def.MF, hash = registry.KindMultiFactor, item.Name, &spec, store.MultiFactorSpecVersion(spec)
+		if metas[pk.ID].Source == registry.SourceAI {
+			def.Source = registry.SourceAI
+		}
+	case registry.KeyPrefixThermo:
+		list, err := st.ThermoStrategies(ctx)
+		if err != nil {
+			return StrategyDef{}, err
+		}
+		i := slices.IndexFunc(list, func(t store.ThermoStrategy) bool { return t.SID == pk.Slug })
+		if i < 0 {
+			return StrategyDef{}, ErrStrategyGone
+		}
+		p := list[i].Params
+		def.Kind, def.Name, def.Params, hash = registry.KindThermo, list[i].Name, &p, list[i].Version
+	default:
+		return StrategyDef{}, ErrStrategyGone
+	}
+	var rule *backtest.CustomSpec
+	if def.Kind == registry.KindRule {
+		rule = def.Custom
+	}
+	def.SpecVersion = registry.SpecVersion(def.Kind, hash, registry.Uses(def.Kind, rule), home.Version())
+	if def.Check, err = strategyCheckStatus(ctx, st, def); err != nil {
+		return StrategyDef{}, err
+	}
+	return def, nil
+}
+
+// strategyCheckStatus 读当前版本的体检结论（strategy_stat.check_json，W4a 写入）。温度计和多因子不做体检（附录 C：unsupported 不拦自动模拟）；
+// 用了外部插件的条件择时也不能体检，按“未体检”处理。
+func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef) (string, error) {
+	if def.Kind == registry.KindThermo || def.Kind == registry.KindMultiFactor {
+		return CheckUnsupported, nil
+	}
+	stats, err := st.StrategyStats(ctx, []string{def.Key})
+	if err != nil {
+		return "", err
+	}
+	for _, s := range stats[def.Key] {
+		if s.SpecVersion != def.SpecVersion || len(s.Check) == 0 || string(s.Check) == "null" {
+			continue
+		}
+		var c struct {
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(s.Check, &c) == nil {
+			switch c.Status {
+			case CheckPass, CheckCaution, CheckFail:
+				return c.Status, nil
+			}
+		}
+	}
+	return CheckNone, nil
+}
+
+// AutoSimBlock 返回这条策略不能“自动模拟”的原因（空串表示可以）。绑定时和收盘时用同一个函数（方案 D7、0.5 C3、附录 C）。
+func AutoSimBlock(def StrategyDef) string {
+	switch {
+	case def.Source == registry.SourceAI:
+		return "AI 生成的策略（含它的副本）在 v6 只开放“只记录”和“提案审批”"
+	case def.Kind == registry.KindThermo || def.Kind == registry.KindMultiFactor:
+		return ""
+	case def.Check == CheckFail:
+		return "这条策略体检未通过，不能无人值守地自动下单"
+	case def.Check == CheckPass || def.Check == CheckCaution:
+		return ""
+	}
+	return "这条策略的当前版本还没有体检，请先在策略页做一次体检"
+}
+
+// bindable 校验策略能否上模拟盘（与模拟盘交易标的无关的策略、参照用策略、加密标的、未映射的指数都不行）。
+func bindable(def StrategyDef) error {
+	if def.Reference {
+		return fmt.Errorf("%w：「%s」只作参照，不能上模拟盘", store.ErrSimBindingInvalid, def.Name)
+	}
+	if def.Custom != nil {
+		if def.Custom.Plugin != "" {
+			return fmt.Errorf("%w：用了外部插件的策略暂不能上模拟盘", store.ErrSimBindingInvalid)
+		}
+		if err := validateFollowTarget(*def.Custom); err != nil {
+			return fmt.Errorf("%w：%w", store.ErrSimBindingInvalid, err)
+		}
+	}
+	return nil
+}
+
+// thermoProxy 是温度计类策略在模拟盘上的标的（沪深300 ETF）。
+const thermoProxy = "510300"
+
+// strategyTargetOf 计算一条策略在最近一个收盘的目标。
+func (r *Runner) strategyTargetOf(ctx context.Context, def StrategyDef, now time.Time) (strategyTarget, error) {
+	switch def.Kind {
+	case registry.KindRule, registry.KindRotation:
+		return r.customTarget(ctx, *def.Custom)
+	case registry.KindMultiFactor:
+		t, _, _, err := r.mfTarget(ctx, *def.MF, now)
+		return t, err
+	case registry.KindThermo:
+		res, _, err := Run(ctx, r.store, r.runtime(ctx).hub, r.mkt, *def.Params)
+		if err != nil {
+			return strategyTarget{}, err
+		}
+		if len(res.Days) == 0 {
+			return strategyTarget{}, errors.New("还没有得分数据")
+		}
+		advice, ok := engine.CurrentAdvice(res.Days, res.Events, def.Params.Position)
+		if !ok {
+			return strategyTarget{}, ErrValuationUnknown
+		}
+		date := res.Days[len(res.Days)-1].Date
+		return strategyTarget{Date: date, Targets: []sim.Target{{Code: thermoProxy, Weight: advice.Weight}}, Scope: []string{thermoProxy},
+			Note: fmt.Sprintf("按大盘择时策略的目标仓位 %.0f%% 调仓（%s）", advice.Weight*100, date)}, nil
+	}
+	return strategyTarget{}, fmt.Errorf("不支持的策略类型 %s", def.Kind)
+}
+
+// ---------- 绑定 ----------
+
+// SimBindingInput 是设置绑定的一条请求。
+type SimBindingInput struct {
+	StrategyKey string  `json:"strategyKey"`
+	AllocPct    float64 `json:"allocPct"`
+	Mode        string  `json:"mode"`
+}
+
+// SetSimBindings 整体替换账户的绑定：每条都要能上模拟盘；请求“自动模拟”的策略必须通过 AutoSimBlock（新加或改成自动模拟时检查）。
+func (r *Runner) SetSimBindings(ctx context.Context, accountID int64, in []SimBindingInput, now time.Time) ([]store.SimBinding, error) {
+	old, err := r.store.SimBindings(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]store.SimBinding, 0, len(in))
+	for _, b := range in {
+		def, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
+		if err != nil {
+			if errors.Is(err, ErrStrategyGone) {
+				return nil, fmt.Errorf("%w：%s 不存在或已删除", store.ErrSimBindingInvalid, b.StrategyKey)
+			}
+			return nil, err
+		}
+		if err := bindable(def); err != nil {
+			return nil, err
+		}
+		if b.Mode == store.SimFollowAuto {
+			wasAuto := slices.ContainsFunc(old, func(o store.SimBinding) bool { return o.StrategyKey == b.StrategyKey && o.Mode == store.SimFollowAuto })
+			if reason := AutoSimBlock(def); reason != "" && !wasAuto {
+				return nil, fmt.Errorf("%w：「%s」不能选“自动模拟”：%s", store.ErrSimBindingInvalid, def.Name, reason)
+			}
+		}
+		list = append(list, store.SimBinding{StrategyKey: b.StrategyKey, AllocPct: math.Round(b.AllocPct*10000) / 10000, Mode: b.Mode})
+	}
+	return r.store.ReplaceSimBindings(ctx, accountID, list, now)
+}
+
+// BindingInfo 是“策略跟踪”分段里的一行。
+type BindingInfo struct {
+	store.SimBinding
+	StrategyName string `json:"strategyName"`
+	Kind         string `json:"kind"`
+	KindLabel    string `json:"kindLabel"`
+	Source       string `json:"source"`
+	SpecVersion  string `json:"specVersion,omitempty"`
+	CheckStatus  string `json:"checkStatus"`
+	// AutoBlocked 非空时这条策略不能选“自动模拟”（写明原因）；已经是自动模拟的，收盘时当天改出提案。
+	AutoBlocked string `json:"autoBlocked,omitempty"`
+	Gone        bool   `json:"gone,omitempty"` // 策略已被删除
+	// 名下持仓：按策略回放的数量 × 最新收盘价（与调仓同一口径）。
+	OwnedValue float64 `json:"ownedValue"`
+	OwnedCodes int     `json:"ownedCodes"`
+	// 最近一次收盘评估的目标（没有评估过为 nil）。
+	Target     *TrackState `json:"target"`
+	NextEvalAt string      `json:"nextEvalAt"`
+	// Live 是这条策略按当前版本的上线记录（20 日口径）。
+	Live StrategyLive `json:"live"`
+}
+
+// SimBindingsView 列出账户的绑定。
+func (r *Runner) SimBindingsView(ctx context.Context, accountID int64, now time.Time) ([]BindingInfo, error) {
+	list, err := r.store.SimBindings(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BindingInfo, 0, len(list))
+	if len(list) == 0 {
+		return out, nil
+	}
+	v, err := PreviewSim(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, now)
+	if err != nil {
+		return nil, err
+	}
+	price := map[string]float64{}
+	held := map[string]float64{}
+	for _, ps := range v.State.Positions {
+		price[ps.Code], held[ps.Code] = ps.Price, ps.Qty
+	}
+	next := NextEvalAt(ctx, r.store, now)
+	cal := NewTrackCalendar(r.store)
+	for _, b := range list {
+		info := BindingInfo{SimBinding: b, NextEvalAt: next, StrategyName: b.StrategyKey}
+		def, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
+		switch {
+		case errors.Is(err, ErrStrategyGone):
+			info.Gone, info.StrategyName = true, "已删除的策略"
+		case err != nil:
+			return nil, err
+		default:
+			info.StrategyName, info.Kind, info.KindLabel, info.Source = def.Name, def.Kind, registry.KindLabel(def.Kind), def.Source
+			info.SpecVersion, info.CheckStatus, info.AutoBlocked = def.SpecVersion, def.Check, AutoSimBlock(def)
+			if info.Live, err = LiveStrategyRecord(ctx, r.store, cal, def.Key, def.SpecVersion, true, TrackDefaultHorizon); err != nil {
+				return nil, err
+			}
+		}
+		for code, qty := range v.Holdings[b.StrategyKey] {
+			if q := math.Min(qty, held[code]); q > 1e-9 {
+				info.OwnedValue += q * price[code]
+				info.OwnedCodes++
+			}
+		}
+		info.OwnedValue = math.Round(info.OwnedValue*100) / 100
+		if state, ok, err := loadTrackState(ctx, r.store, b.StrategyKey); err != nil {
+			return nil, err
+		} else if ok && (def.SpecVersion == "" || state.SpecVersion == def.SpecVersion) {
+			info.Target = &state
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// NextEvalAt 是下一次收盘评估的大致时刻（北京时间 15:30，收盘同步后）：今天是交易日且还没到 15:30 就是今天，否则是下一个交易日。
+func NextEvalAt(ctx context.Context, st *store.Store, now time.Time) string {
+	local := now.In(ds.Shanghai)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 15, 30, 0, 0, ds.Shanghai)
+	if !local.Before(day) {
+		day = day.AddDate(0, 0, 1)
+	}
+	for i := 0; i < 20; i++ {
+		if open, err := st.IsTradingDay(ctx, day.Format(time.DateOnly)); err == nil && open {
+			return day.Format(time.RFC3339)
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	return ""
+}
+
+// BindingPreview 是“立即试算”的结果：按最近一个收盘算一次调仓清单，只预览，不生成提案、不记信号。
+type BindingPreview struct {
+	Plan        *RebalancePlan `json:"plan"`
+	Date        string         `json:"date"`
+	NextEvalAt  string         `json:"nextEvalAt"`
+	CheckStatus string         `json:"checkStatus"`
+	AutoBlocked string         `json:"autoBlocked,omitempty"`
+	Mode        string         `json:"mode"`
+}
+
+// PreviewSimBinding 立即试算一条绑定（周末也能算：用最近一个已收盘交易日）。
+func (r *Runner) PreviewSimBinding(ctx context.Context, accountID int64, key string, now time.Time) (*BindingPreview, error) {
+	list, err := r.store.SimBindings(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(list, func(b store.SimBinding) bool { return b.StrategyKey == key })
+	if i < 0 {
+		return nil, fmt.Errorf("%w：账户没有跟踪这条策略", store.ErrSimBindingInvalid)
+	}
+	def, err := r.ResolveStrategy(ctx, key, now)
+	if err != nil {
+		return nil, err
+	}
+	t, err := r.strategyTargetOf(ctx, def, now)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := r.planTarget(ctx, accountID, t, StrategyRef{Key: key, Name: def.Name, AllocPct: list[i].AllocPct}, now)
+	if err != nil {
+		return nil, err
+	}
+	return &BindingPreview{Plan: plan, Date: t.Date, NextEvalAt: NextEvalAt(ctx, r.store, now), CheckStatus: def.Check, AutoBlocked: AutoSimBlock(def), Mode: list[i].Mode}, nil
+}
+
+// ---------- 收盘跟随 ----------
+
 func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 	local := now.In(ds.Shanghai)
 	day := local.Format(time.DateOnly)
 	if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday || day != ds.LatestFinalDate(now) {
 		return
 	}
-	accounts, err := r.store.SimAccounts(ctx)
-	if err != nil || !slices.ContainsFunc(accounts, func(a store.SimAccount) bool { return a.FollowMode != store.SimFollowOff }) {
+	bindings, err := r.store.AllSimBindings(ctx)
+	if err != nil || len(bindings) == 0 {
 		return
 	}
 	// 已有当日指数正式收盘才运行，避免节假日或同步失败时使用旧信号。
@@ -84,35 +479,73 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 	if err != nil || len(closes) == 0 || closes[len(closes)-1].Date != day {
 		return
 	}
+	accounts, err := r.store.SimAccounts(ctx)
+	if err != nil {
+		return
+	}
+	names := map[int64]string{}
 	for _, a := range accounts {
+		names[a.ID] = a.Name
+	}
+	// 每条策略只解析、计算一次目标，记一次信号；再按绑定逐条出提案。
+	type evaluated struct {
+		def StrategyDef
+		t   strategyTarget
+		ok  bool
+	}
+	done := map[string]evaluated{}
+	for _, b := range bindings {
 		if ctx.Err() != nil {
 			return
 		}
-		if a.FollowMode != store.SimFollowProposal && a.FollowMode != store.SimFollowAuto {
+		ev, seen := done[b.StrategyKey]
+		if !seen {
+			ev = evaluated{}
+			def, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
+			if err == nil {
+				ev.def = def
+				var t strategyTarget
+				if t, err = r.strategyTargetOf(ctx, def, now); err == nil && t.Date == day {
+					ev.t, ev.ok = t, true
+					if def.Kind == registry.KindMultiFactor {
+						// 多因子只在调仓决策日出提案、记信号，和回测的调仓节奏一致。
+						if decide, derr := r.mfDecisionDay(ctx, *def.MF, day); derr != nil || !decide {
+							ev.ok = false
+						}
+					}
+					if ev.ok {
+						RecordStrategySignal(ctx, r.store, def, t, now)
+					}
+				}
+			}
+			if err != nil && !errors.Is(err, ErrValuationUnknown) {
+				r.logf("✗ 策略 %s 收盘评估：%v", b.StrategyKey, err)
+			}
+			done[b.StrategyKey] = ev
+		}
+		if !ev.ok || (b.Mode != store.SimFollowProposal && b.Mode != store.SimFollowAuto) {
 			continue
 		}
-		if err := r.followSimAccount(ctx, a, day, now); err != nil && !errors.Is(err, store.ErrSimProposalChanged) {
-			r.logf("✗ 模拟账户 %s 跟随：%v", a.Name, err)
+		if err := r.followBinding(ctx, b, ev.def, ev.t, day, now); err != nil && !errors.Is(err, store.ErrSimProposalChanged) {
+			r.logf("✗ 模拟账户 %s 跟踪 %s：%v", names[b.AccountID], ev.def.Name, err)
 		}
 	}
 }
 
-func (r *Runner) followSimAccount(ctx context.Context, account store.SimAccount, day string, now time.Time) error {
+// followBinding 为一条绑定出当天的提案；自动模拟的绑定在策略满足条件时直接经核心风控提交。
+// 自动模拟但策略不满足条件（AI 来源、体检未通过或未体检）的，当天改出提案并写明原因，不自动下单。
+func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def StrategyDef, t strategyTarget, day string, now time.Time) error {
 	unlock := r.store.LockSimOrders()
 	defer unlock()
-	proposal, err := r.store.DailySimProposal(ctx, account.ID, account.FollowStrategyID, day)
+	proposal, err := r.store.DailySimProposal(ctx, b.AccountID, b.StrategyKey, day)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if proposal.ID != 0 && (proposal.Mode != store.SimFollowAuto || proposal.Status != "pending") {
 		return nil
 	}
-	strategy, err := r.simFollowStrategy(ctx, account.FollowStrategyID)
+	plan, err := r.planTarget(ctx, b.AccountID, t, StrategyRef{Key: b.StrategyKey, Name: def.Name, AllocPct: b.AllocPct}, now)
 	if err != nil {
-		return err
-	}
-	plan, date, err := r.planFromStrategy(ctx, account.ID, strategy.Spec, followRef(strategy), now)
-	if err != nil || date != day {
 		return err
 	}
 	if proposal.ID == 0 {
@@ -120,12 +553,18 @@ func (r *Runner) followSimAccount(ctx context.Context, account store.SimAccount,
 		if err != nil {
 			return err
 		}
+		mode, reason := b.Mode, ""
+		if mode == store.SimFollowAuto {
+			if block := AutoSimBlock(def); block != "" {
+				mode, reason = store.SimFollowProposal, block+"；今天改为提案审批，需要你确认"
+			}
+		}
 		status := "pending"
 		if len(plan.Orders) == 0 {
 			status = "no_orders"
 		}
-		proposal, err = r.store.SaveSimProposal(ctx, store.SimProposal{AccountID: account.ID, StrategyID: strategy.ID,
-			SignalDate: day, Plan: encoded, Mode: account.FollowMode, Status: status}, now)
+		proposal, err = r.store.SaveSimProposal(ctx, store.SimProposal{AccountID: b.AccountID, StrategyKey: b.StrategyKey, SignalDate: day, Plan: encoded,
+			Mode: mode, Status: status, Reason: reason, SpecVersion: def.SpecVersion, CheckStatus: def.Check}, now)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -137,17 +576,17 @@ func (r *Runner) followSimAccount(ctx context.Context, account store.SimAccount,
 		return nil
 	}
 	if !sameSimProposal(plan, proposal) {
-		return r.store.ResolveSimProposal(ctx, account.ID, proposal.ID, "superseded", "账户或策略调仓目标已变化", now)
+		return r.store.ResolveSimProposal(ctx, b.AccountID, proposal.ID, "superseded", "账户或策略调仓目标已变化", now)
 	}
-	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, account.ID, plan.Orders, "strategy", now, proposal.ID, strategy.SpecJSON, CustomStrategyKey(strategy.ID))
+	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, b.AccountID, plan.Orders, "strategy", now, proposal.ID, def.SpecVersion, b.StrategyKey)
 	if errors.Is(err, ErrSimRiskRejected) {
 		return errors.Join(err, r.store.RejectAutoSimProposal(ctx, proposal, err.Error(), now))
 	}
 	if err != nil {
 		return err
 	}
-	return r.store.AddAudit(ctx, "strategy", "sim.follow.submit", strconv.FormatInt(account.ID, 10),
-		map[string]any{"strategyId": strategy.ID, "signalDate": day, "proposalId": proposal.ID, "count": len(ids)}, now)
+	return r.store.AddAudit(ctx, "strategy", "sim.follow.submit", strconv.FormatInt(b.AccountID, 10),
+		map[string]any{"strategyKey": b.StrategyKey, "signalDate": day, "proposalId": proposal.ID, "count": len(ids)}, now)
 }
 
 func sameSimProposal(plan *RebalancePlan, proposal store.SimProposal) bool {
@@ -155,6 +594,7 @@ func sameSimProposal(plan *RebalancePlan, proposal store.SimProposal) bool {
 	return json.Unmarshal(proposal.Plan, &saved) == nil && slices.Equal(saved.Orders, plan.Orders) && slices.Equal(saved.Targets, plan.Targets)
 }
 
+// ApproveSimProposal 批准一份待确认的提案：按提案的策略重新计算，信号日、策略版本和委托清单都没变才经核心风控提交。
 func (r *Runner) ApproveSimProposal(ctx context.Context, accountID, id int64, now time.Time) ([]int64, error) {
 	unlock := r.store.LockSimOrders()
 	defer unlock()
@@ -165,25 +605,45 @@ func (r *Runner) ApproveSimProposal(ctx context.Context, accountID, id int64, no
 	if proposal.Mode != store.SimFollowProposal || proposal.Status != "pending" {
 		return nil, store.ErrSimProposalChanged
 	}
-	strategy, err := r.simFollowStrategy(ctx, proposal.StrategyID)
+	list, err := r.store.SimBindings(ctx, accountID)
 	if err != nil {
 		return nil, err
 	}
-	plan, date, err := r.planFromStrategy(ctx, accountID, strategy.Spec, followRef(strategy), now)
-	if err != nil {
-		return nil, err
-	}
-	if date != proposal.SignalDate || !sameSimProposal(plan, proposal) {
+	i := slices.IndexFunc(list, func(b store.SimBinding) bool { return b.StrategyKey == proposal.StrategyKey })
+	if i < 0 {
 		return nil, store.ErrSimProposalChanged
 	}
-	return placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, plan.Orders, "strategy", now, id, strategy.SpecJSON, CustomStrategyKey(strategy.ID))
+	def, err := r.ResolveStrategy(ctx, proposal.StrategyKey, now)
+	if errors.Is(err, ErrStrategyGone) {
+		return nil, store.ErrSimProposalChanged
+	} else if err != nil {
+		return nil, err
+	}
+	if proposal.SpecVersion != "" && proposal.SpecVersion != def.SpecVersion {
+		return nil, store.ErrSimProposalChanged
+	}
+	t, err := r.strategyTargetOf(ctx, def, now)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := r.planTarget(ctx, accountID, t, StrategyRef{Key: proposal.StrategyKey, Name: def.Name, AllocPct: list[i].AllocPct}, now)
+	if err != nil {
+		return nil, err
+	}
+	if t.Date != proposal.SignalDate || !sameSimProposal(plan, proposal) {
+		return nil, store.ErrSimProposalChanged
+	}
+	if len(plan.Orders) == 0 {
+		return nil, store.ErrSimProposalChanged
+	}
+	return placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, plan.Orders, "strategy", now, id, def.SpecVersion, proposal.StrategyKey)
 }
 
 // CustomStrategyKey 是已保存的自定义 / 轮动策略在委托上的标记（与策略注册表的 key 约定一致）。
-func CustomStrategyKey(id int64) string { return "cs:" + strconv.FormatInt(id, 10) }
+func CustomStrategyKey(id int64) string { return registry.KeyPrefixCustom + strconv.FormatInt(id, 10) }
 
 // MultiFactorKey 是多因子方案在委托上的标记。
-func MultiFactorKey(id int64) string { return "mf:" + strconv.FormatInt(id, 10) }
+func MultiFactorKey(id int64) string { return registry.KeyPrefixMF + strconv.FormatInt(id, 10) }
 
 // followRef：单策略跟随沿用“整个账户跟随”的资金规模（资金上限 100%），但同样只动策略范围内、归它名下的持仓。
 func followRef(strategy store.CustomStrategyItem) StrategyRef {

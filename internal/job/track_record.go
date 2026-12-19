@@ -324,6 +324,7 @@ type trackSpec struct {
 	directional bool     // 是否计命中率
 	excess      bool     // 是否有超额
 	vsHold      bool     // 超额 = 收益 − 满仓沪深300（仓位建议）
+	vsSubject   bool     // v6-W1b 我的策略：超额 = 收益 − 满仓持有标的自身（与策略库“相对标的买入持有”同一口径）
 
 	// v4 P10 资讯 AI 方向判断（news_ai）用：
 	board       string   // 标的是这个行业板块的等权成分（codes 由 evaluateBatch 按成分抽样填入）
@@ -366,6 +367,18 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 			return trackSpec{}, false
 		}
 		return trackSpec{exposure: *p.Weight, neutral: 0.5, directional: true, excess: true, vsHold: true}, true
+	case store.SignalStrategy:
+		// 策略目标仓位变化：按新的目标仓位持有标的（篮子等权），超额相对满仓持有同一篮子；仓位高于 / 低于 50% 时看标的是否同向。
+		var codes []string
+		for _, c := range p.Codes {
+			if isAShareCode(c) {
+				codes = append(codes, c)
+			}
+		}
+		if p.Weight == nil || len(codes) == 0 {
+			return trackSpec{}, false
+		}
+		return trackSpec{codes: codes, exposure: *p.Weight, neutral: 0.5, directional: true, vsSubject: true}, true
 	case store.SignalTiming:
 		if p.Side == 0 {
 			return trackSpec{}, false
@@ -530,6 +543,9 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 
 	o := store.SignalOutcome{EntryDate: entry, ExitDate: exit, Ret: spec.exposure * subjectRet}
 	switch {
+	case spec.vsSubject:
+		v := o.Ret - subjectRet
+		o.Excess = &v
 	case spec.vsHold:
 		v := o.Ret - benchRet
 		o.Excess = &v

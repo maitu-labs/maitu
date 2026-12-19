@@ -20,6 +20,7 @@ import (
 	"market-thermometer/internal/perf"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/strategy/registry"
 )
 
 // SimStats 是模拟账户的绩效统计指标。
@@ -251,7 +252,7 @@ func HoldingOwners(ctx context.Context, st *store.Store, v *SimView) (map[string
 	return out, nil
 }
 
-// StrategyKeyNames 把委托上的策略 key 换成名称：cs:<id> 取已保存策略，mf:<id> 取多因子方案；
+// StrategyKeyNames 把委托上的策略 key 换成名称：cs:<id> 取已保存策略，mf:<id> 取多因子方案，builtin、thermo 取注册表；
 // 已删除或暂不认识的 key 写“已删除的策略”，界面仍能看出这笔委托来自策略。
 func StrategyKeyNames(ctx context.Context, st *store.Store, keys []string) (map[string]string, error) {
 	out := make(map[string]string, len(keys))
@@ -278,6 +279,20 @@ func StrategyKeyNames(ctx context.Context, st *store.Store, keys []string) (map[
 				return nil, err
 			}
 			out[key] = item.Name
+		case "builtin":
+			if b, ok := registry.LookupBuiltin(key); ok {
+				out[key] = b.Name
+			}
+		case "thermo":
+			list, err := st.ThermoStrategies(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, t := range list {
+				if t.SID == raw {
+					out[key] = t.Name
+				}
+			}
 		}
 		if out[key] == "" {
 			out[key] = "已删除的策略"
@@ -502,6 +517,8 @@ type RebalancePlan struct {
 	OutOfTarget []PlanHolding `json:"outOfTarget,omitempty"`
 	// Prices 是委托证券的最新收盘价（预览估算金额用；实际成交价以撮合日收盘价为准）。
 	Prices map[string]float64 `json:"prices,omitempty"`
+	// ReservedCash 是同账户里别的策略或手工待成交买单预计占用的现金（按策略调仓时从可用资金里扣掉）。
+	ReservedCash float64 `json:"reservedCash,omitempty"`
 }
 
 // PlanScope 是调仓范围（证券代码）。
@@ -571,14 +588,23 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 	if err != nil {
 		return nil, err
 	}
-	// 待成交委托会让预览失真：要求先等它们成交或撤单
-	for _, o := range v.Orders {
-		if o.Status == sim.StatusPending {
-			return nil, errors.New("还有待成交的委托，等它们成交或撤单后再调仓")
-		}
-	}
 	plan := &RebalancePlan{Targets: targets, Note: note}
 	scope := sim.Scope{}
+	// 待成交委托会让预览失真：要求先等它们成交或撤单。按策略调仓只看这条策略自己的、以及范围内未标记的待成交委托；
+	// 同账户别的策略的待成交买单不挡，但它们预计占用的现金从可用资金里扣掉（与提交时 BasicChecker 扣待成交买单同口径）。
+	for _, o := range v.Orders {
+		if o.Status != sim.StatusPending {
+			continue
+		}
+		if opt.Mode != PlanStrategy || (opt.StrategyKey != "" && o.StrategyKey == opt.StrategyKey) ||
+			(o.StrategyKey == "" && (slices.Contains(opt.Codes, o.Code) || slices.Contains(codes, o.Code))) {
+			return nil, errors.New("还有待成交的委托，等它们成交或撤单后再调仓")
+		}
+		if o.Side == sim.Buy && prices[o.Code] > 0 {
+			plan.ReservedCash += sim.EstimateCost(o, prices[o.Code], v.Account.Params)
+		}
+	}
+	scope.ReservedCash = plan.ReservedCash
 	switch opt.Mode {
 	case PlanAll:
 	case PlanPortfolio:
