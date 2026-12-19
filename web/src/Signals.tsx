@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Radio } from 'lucide-react'
+import { ChevronRight, Radio } from 'lucide-react'
 import { api, type ScoreSeries, type SignalsResp } from './api'
 import EChart from './EChart'
 import { asMarkers, priceWithSignals } from './charts'
@@ -28,22 +28,30 @@ const TYPE_CLASS: Record<string, string> = {
 }
 
 /**
- * 择时信号（V14 起并入“策略与战绩”页，作为其中一节，不再是独立页面）。
+ * 择时信号明细（V14 起并入“策略”的信号页，作为其中一节，不再是独立页面）。
+ * v6-W3（方案 6.4）：collapsed 时默认折叠成一行“当前阶段：xx · 展开历史”，展开后才加载历史分布图要的全量得分。
  * 正式信号为 0 时说明原因：缺数据的“降级日”状态机不武装、不触发（engine/signal.go），不能让用户以为模型从不发信号。
  */
-export default function Signals() {
+export default function Signals({ collapsed = false }: { collapsed?: boolean }) {
+  const [open, setOpen] = useState(!collapsed)
   const [data, setData] = useState<SignalsResp | null>(null)
   const [prices, setPrices] = useState<ScoreSeries | null>(null)
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['key']>('signal')
   const [error, setError] = useState('')
+  // 重试计数：得分在展开后才加载，失败后点“重试”要连同得分一起重新拉（v6 评审第 4 条）。
+  const [attempt, setAttempt] = useState(0)
   const chartTheme = useChartTheme()
 
   const load = useCallback(() => {
     setError('')
     api.signals().then(setData, (e: Error) => setError(e.message))
-    api.scores().then(setPrices, (e: Error) => setError(e.message))
   }, [])
+  const retry = useCallback(() => { setAttempt((n) => n + 1); load() }, [load])
   useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (!open || prices) return
+    api.scores().then(setPrices, (e: Error) => setError(e.message))
+  }, [open, prices, attempt])
 
   const shown = useMemo(() => {
     const f = FILTERS.find((x) => x.key === filter)!
@@ -59,15 +67,32 @@ export default function Signals() {
     return priceWithSignals(prices.dates.slice(idx), prices.series.close.slice(idx), asMarkers(data.events))
   }, [prices, data, chartTheme])
 
-  if (error) return <section id="timing-signals" aria-label="择时信号"><ErrorState title="择时信号加载失败" error={error} onRetry={load} /></section>
-  if (!data) return <section id="timing-signals" aria-label="择时信号"><LoadingState rows={2} label="正在加载择时信号…" /></section>
+  if (error) return <section id="timing-signals" aria-label="择时信号"><ErrorState title="择时信号加载失败" error={error} onRetry={retry} /></section>
+  if (!data) return <section id="timing-signals" aria-label="择时信号"><LoadingState rows={collapsed ? 1 : 2} label="正在加载择时信号…" /></section>
   const nSignals = data.events.filter((e) => e.type === 'BUY_DIP' || e.type === 'SELL_PEAK').length
   const degradedDays = data.events.filter((e) => e.type === 'DATA_DEGRADED').length
+  const phase = PHASE_TEXT[data.phase] ?? '平稳观望'
+
+  if (!open) {
+    return (
+      <section id="timing-signals" aria-label="择时信号" data-ux-block="timing-signals" data-help-key="timing-signals" data-collapsed="">
+        <button type="button" className="panel flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm" aria-expanded={false} onClick={() => setOpen(true)}>
+          <Radio className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+          <span className="font-semibold text-[var(--ink)]">择时信号明细</span>
+          <span className="text-[var(--ink-2)]">当前阶段：<strong className="text-[var(--ink)]">{phase}</strong></span>
+          <span className="ml-auto flex items-center gap-1 text-xs text-[var(--accent)]">展开历史<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></span>
+        </button>
+      </section>
+    )
+  }
 
   return (
     <section id="timing-signals" aria-label="择时信号" className="flex flex-col gap-3" data-ux-block="timing-signals" data-help-key="timing-signals">
       {/* v5 W8：标题下的介绍句（两步确认的原理）和“流程”说明框收进 ⓘ（help/strategy.ts 的 timing-signals）。 */}
-      <h2 className="m-0 flex items-center gap-1 text-base font-semibold">择时信号<HelpTip helpKey="timing-signals" label="择时信号" /></h2>
+      <h2 className="m-0 flex items-center gap-1 text-base font-semibold">
+        择时信号<HelpTip helpKey="timing-signals" label="择时信号" />
+        {collapsed && <button type="button" className="btn btn-ghost ml-auto h-7 px-2 text-xs font-normal" aria-expanded onClick={() => setOpen(false)}>收起</button>}
+      </h2>
 
       {/* 通俗化当前状态解释卡 */}
       <section className="panel flex flex-col gap-3 p-4">
@@ -75,7 +100,7 @@ export default function Signals() {
           <div className="flex items-center gap-2">
             <Radio className="h-4 w-4 text-[var(--accent)]" />
             <span className="text-xs font-semibold text-[var(--ink-2)]">当前所处阶段：</span>
-            <strong className="text-base text-[var(--ink)]">{PHASE_TEXT[data.phase] ?? '平稳观望'}</strong>
+            <strong className="text-base text-[var(--ink)]">{phase}</strong>
             <span className="tag tag-muted mono">历史正式买卖信号 {nSignals} 次</span>
           </div>
           <p className="m-0 text-xs leading-relaxed text-[var(--ink-2)]">
