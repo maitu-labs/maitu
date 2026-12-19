@@ -160,14 +160,14 @@ func TestTrackOverviewTimingFormalOnlyAndFirstDue(t *testing.T) {
 	if timing == nil {
 		t.Fatal("no timing row")
 	}
-	// 只算 12-03 那条正式底部信号：5 个交易日后是 12-10（周四）
-	if lv := timing.Live; lv.Recorded != 1 || lv.Observed != 2 || lv.Since != "2026-12-03" || lv.FirstDue != "2026-12-10" || lv.Verdict != job.TrackLiveCollecting {
+	// 只算 12-03 那条正式底部信号：17:00 发出，12-04 入场（和评估侧同一规则），5 个交易日后是 12-11（周五）
+	if lv := timing.Live; lv.Recorded != 1 || lv.Observed != 2 || lv.Since != "2026-12-03" || lv.FirstDue != "2026-12-11" || lv.Verdict != job.TrackLiveCollecting {
 		t.Fatalf("timing live = %+v", lv)
 	}
 	if timing.LiveCount != 1 {
 		t.Fatalf("legacy liveCount = %d", timing.LiveCount)
 	}
-	if resp.LiveSince != "2026-12-01" || resp.FirstDue != "2026-12-10" || resp.AnyMatured {
+	if resp.LiveSince != "2026-12-01" || resp.FirstDue != "2026-12-11" || resp.AnyMatured {
 		t.Fatalf("top level = since %q due %q matured %v", resp.LiveSince, resp.FirstDue, resp.AnyMatured)
 	}
 	// 单条战绩接口（首页徽章用）同一口径
@@ -214,10 +214,16 @@ func TestTimingPushLine(t *testing.T) {
 	if got := timingPushLine(lag, job.TrackLive{N: 0}, 20); got != "回测 20 次，20 日平均跑输随机买入 2.2%；上线到期 0/30" {
 		t.Fatalf("lagging = %q", got)
 	}
-	beat := &trackBacktest{Signals: 18, Excess: 0.031}
+	// 上线满 30 个到期样本：和回测同一口径，方向化收益减去同一个随机买入基线（评审第 1 条）
+	base := 0.004
+	beat := &trackBacktest{Signals: 18, Excess: 0.031, BaseRet: &base}
 	ret := 0.012
-	if got := timingPushLine(beat, job.TrackLive{N: 32, AvgRet: &ret}, 20); got != "回测 18 次，20 日平均跑赢随机买入 3.1%；上线 32 次，20 日平均方向化收益 +1.2%" {
+	live := job.TrackLiveAgainst(job.TrackLive{N: 32, AvgRet: &ret}, beat.BaseRet)
+	if got := timingPushLine(beat, live, 20); got != "回测 18 次，20 日平均跑赢随机买入 3.1%；上线 32 次，20 日平均跑赢随机买入 0.8%" {
 		t.Fatalf("beating = %q", got)
+	}
+	if got := timingPushLine(nil, job.TrackLive{N: 32, AvgRet: &ret}, 20); got != "暂无回测；上线 32 次，暂无随机买入基线可比" {
+		t.Fatalf("no base = %q", got)
 	}
 	if got := timingPushLine(nil, job.TrackLive{N: 3}, 20); got != "暂无回测；上线到期 3/30" {
 		t.Fatalf("no backtest = %q", got)
@@ -300,4 +306,56 @@ func TestPresetBacktestCarriesReplayableSpec(t *testing.T) {
 		bt.Spec.Screen == nil || bt.Spec.Screen.PEMax == nil || *bt.Spec.Screen.PEMax != 15 {
 		t.Fatalf("backtest = %+v spec = %+v", bt, bt.Spec)
 	}
+}
+
+// v6-W3（评审第 1 条）：择时行满 30 个到期样本后，上线一段和回测同一口径——平均超额 = 方向化收益 − 随机买入基线；
+// 回测不可用（基线拿不到）时不给跑赢 / 跑输，结论 unknown，平均超额留空。
+func TestTrackOverviewTimingLiveAgainstRandomBuy(t *testing.T) {
+	ret := 0.012
+	raw := job.TrackLive{Count: 30, N: 30, AvgRet: &ret}
+	base := 0.015
+	lv := liveOverviewStats(job.TrackLiveAgainst(raw, &base), true, 20, store.SignalTiming)
+	if lv.AvgExcess == nil || !near(*lv.AvgExcess, -0.003) || lv.Verdict != job.TrackLiveLose || !strings.Contains(lv.ExcessOf, "减去任意一天买入的平均收益") {
+		t.Fatalf("timing live vs base = %+v", lv)
+	}
+	if lv := liveOverviewStats(raw, true, 20, store.SignalTiming); lv.AvgExcess != nil || lv.Verdict != job.TrackLiveUnknown {
+		t.Fatalf("timing live without base = %+v", lv)
+	}
+
+	// 接口：空库没有温度计历史（回测不可用），30 个到期的正式择时样本 → unknown，不拿方向化收益冒充超额
+	h, st := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	ctx := t.Context()
+	p, err := st.ActiveParams(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outcomes []store.SignalOutcome
+	for i := 0; i < job.TrackMinSamples; i++ {
+		payload, _ := json.Marshal(map[string]any{"type": engine.EvSellPeak, "side": -1, "observe": false})
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalTiming, Subject: "CN", EmittedAt: time.Date(2026, 10, 9, 9, 0, 0, 0, time.UTC),
+			TradeDate: "2026-10-09", ParamsVersion: p.Version(), DedupKey: "t30:" + strconv.Itoa(i), Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcomes = append(outcomes, store.SignalOutcome{SignalID: id, Horizon: 20, EntryDate: "2026-10-12", ExitDate: "2026-11-09", Ret: 0.01, MaxDD: -0.02})
+	}
+	if err := st.SaveSignalOutcomes(ctx, outcomes, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/track-record/overview", "", ck, "")
+	var resp trackOverviewResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("overview: %d %s (%v)", w.Code, w.Body, err)
+	}
+	for _, row := range resp.Rows {
+		if row.Kind != store.SignalTiming {
+			continue
+		}
+		if row.Live.Matured != 30 || row.Live.Verdict != job.TrackLiveUnknown || row.Live.AvgExcess != nil || !resp.AnyMatured {
+			t.Fatalf("timing row without base = %+v", row.Live)
+		}
+		return
+	}
+	t.Fatal("no timing row")
 }

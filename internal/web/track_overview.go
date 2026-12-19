@@ -238,8 +238,10 @@ func (s *Server) buildTrackOverview(ctx context.Context, horizon int) (trackOver
 	timRow := trackOverviewRow{Kind: store.SignalTiming, Subject: market.CN.ID, Label: "择时信号", Group: "market",
 		Desc: "温度计的正式底部 / 顶部信号（设计上每年 1–3 次）"}
 	timRow.Backtest = timingOverviewStats(res, reason, horizon)
+	// 择时上线一段减去和回测同一个随机买入基线（回测的 BaseRate），同一行两列才是同一口径（v6 评审第 1 条）。
+	timingBase := timingBaseRate(res, reason, horizon)
 	for _, row := range []*trackOverviewRow{&posRow, &timRow} {
-		if err := s.fillTrackLive(ctx, cal, row, version, horizon); err != nil {
+		if err := s.fillTrackLive(ctx, cal, row, version, horizon, timingBase); err != nil {
 			return trackOverviewResponse{}, err
 		}
 		rows = append(rows, *row)
@@ -253,7 +255,7 @@ func (s *Server) buildTrackOverview(ctx context.Context, horizon int) (trackOver
 		row := trackOverviewRow{Kind: store.SignalScreener, Subject: preset.ID, Label: preset.Label, Group: "screener",
 			Desc: "每天收盘后按这个方案选出的前几只"}
 		row.Backtest = s.presetOverviewStats(ctx, preset)
-		if err := s.fillTrackLive(ctx, cal, &row, "", horizon); err != nil {
+		if err := s.fillTrackLive(ctx, cal, &row, "", horizon, nil); err != nil {
 			return trackOverviewResponse{}, err
 		}
 		rows = append(rows, row)
@@ -263,7 +265,7 @@ func (s *Server) buildTrackOverview(ctx context.Context, horizon int) (trackOver
 	for _, ev := range trackOverviewEvents {
 		row := trackOverviewRow{Kind: ev.kind, Label: ev.label, Desc: ev.desc, Group: "event",
 			Backtest: trackOverviewBacktest{Verdict: btNone, Note: "没有历史回放，只看上线以来"}}
-		if err := s.fillTrackLive(ctx, cal, &row, "", horizon); err != nil {
+		if err := s.fillTrackLive(ctx, cal, &row, "", horizon, nil); err != nil {
 			return trackOverviewResponse{}, err
 		}
 		rows = append(rows, row)
@@ -286,8 +288,8 @@ func (s *Server) buildTrackOverview(ctx context.Context, horizon int) (trackOver
 	return resp, nil
 }
 
-// fillTrackLive 补 key、上线段、推送开关与旧字段（verdict、分档）。
-func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row *trackOverviewRow, version string, horizon int) error {
+// fillTrackLive 补 key、上线段、推送开关与旧字段（verdict、分档）。timingBase 是择时行上线超额要减去的随机买入基线（其余行传 nil）。
+func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row *trackOverviewRow, version string, horizon int, timingBase *float64) error {
 	row.Key = row.Kind
 	if row.Subject != "" && row.Group == "screener" {
 		row.Key = row.Kind + ":" + row.Subject
@@ -296,15 +298,19 @@ func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row 
 	if err != nil {
 		return err
 	}
-	row.Live = liveOverviewStats(live, sufficient, horizon, row.Kind)
+	compared := live
+	if row.Kind == store.SignalTiming {
+		compared = job.TrackLiveAgainst(live, timingBase)
+	}
+	row.Live = liveOverviewStats(compared, sufficient, horizon, row.Kind)
 	row.Live.Versioned = version != ""
-	if row.Live.FirstDue, err = cal.FirstDue(ctx, live.Since, horizon); err != nil {
+	if row.Live.FirstDue, err = cal.FirstDue(ctx, live.FirstEmitted, horizon); err != nil {
 		return err
 	}
 	if row.Push, err = s.trackPush(ctx, row.Kind); err != nil {
 		return err
 	}
-	// 旧字段：值照旧（verdict 以回测为准，分档按 v5 规则）。
+	// 旧字段：值照旧（verdict 以回测为准，分档按 v5 规则；用未减基线的 live，和改动前一致）。
 	row.LiveCount, row.Since, row.Sufficient = live.Count, live.Since, sufficient
 	var btExcess *float64
 	var bt *trackBacktest
@@ -327,20 +333,27 @@ func liveOverviewStats(live job.TrackLive, sufficient bool, horizon int, kind st
 		out.HitOf = "建议仓位高于 / 低于 50% 时，之后 " + h + " 个交易日沪深300 同向的比例"
 		out.ExcessOf = "按建议仓位持有 " + h + " 个交易日的收益，减去满仓沪深300 的收益（平均）"
 	case store.SignalTiming:
-		out.ExcessOf = "正式底部、顶部信号之后 " + h + " 个交易日的方向化收益（平均；标的就是沪深300，没有超额）"
+		out.ExcessOf = "正式底部、顶部信号之后 " + h + " 个交易日的方向化收益，减去任意一天买入的平均收益（和回测同一个随机买入基线）"
 	default:
 		out.ExcessOf = h + " 个交易日后相对沪深300（或所属行业）的超额（平均）"
 	}
 	if !sufficient {
 		return out
 	}
-	out.HitRate, out.MaxDD = live.HitRate, live.MaxDD
-	if live.AvgExcess != nil {
-		out.AvgExcess = live.AvgExcess
-	} else {
-		out.AvgExcess = live.AvgRet
-	}
+	// 只给和基准可比的超额：择时信号的方向化收益要先减去随机买入基线（TrackLiveAgainst），基线不可用时留空、结论 unknown。
+	out.HitRate, out.MaxDD, out.AvgExcess = live.HitRate, live.MaxDD, live.AvgExcess
 	return out
+}
+
+// timingBaseRate 是择时回测在该期限的随机买入基线（任意一天买入的平均前瞻收益）；回测不可用时为 nil。
+func timingBaseRate(res backtest.Result, reason string, horizon int) *float64 {
+	if reason != "" {
+		return nil
+	}
+	if bt, _ := timingBacktest(res, horizon); bt != nil {
+		return bt.BaseRet
+	}
+	return nil
 }
 
 func backtestVerdict(excess *float64) string {
@@ -493,10 +506,14 @@ func (s *Server) pushTrackLine(ctx context.Context, eventType string) string {
 	if reason == "" {
 		bt, _ = timingBacktest(res, horizon)
 	}
+	if bt != nil {
+		live = job.TrackLiveAgainst(live, bt.BaseRet) // 和表里同一口径：减去随机买入基线
+	}
 	return timingPushLine(bt, live, horizon)
 }
 
 // timingPushLine 组推送末尾的一行：“回测 20 次，20 日平均跑输随机买入 2.2%；上线到期 0/30”。只做客观描述。
+// 上线满 30 个到期样本后和回测同一口径：平均超额 = 方向化收益 − 随机买入基线（live 先经 TrackLiveAgainst）。
 func timingPushLine(bt *trackBacktest, live job.TrackLive, horizon int) string {
 	h := strconv.Itoa(horizon)
 	head := "暂无回测"
@@ -509,12 +526,13 @@ func timingPushLine(bt *trackBacktest, live job.TrackLive, horizon int) string {
 	}
 	tail := fmt.Sprintf("上线到期 %d/%d", live.N, job.TrackMinSamples)
 	if live.N >= job.TrackMinSamples {
-		edge := live.AvgExcess
-		if edge == nil {
-			edge = live.AvgRet
-		}
-		if edge != nil {
-			tail = fmt.Sprintf("上线 %d 次，%s 日平均方向化收益 %+.1f%%", live.N, h, *edge*100)
+		tail = fmt.Sprintf("上线 %d 次，暂无随机买入基线可比", live.N)
+		if edge := live.AvgExcess; edge != nil {
+			word := "跑赢"
+			if *edge < 0 {
+				word = "跑输"
+			}
+			tail = fmt.Sprintf("上线 %d 次，%s 日平均%s随机买入 %.1f%%", live.N, h, word, math.Abs(*edge*100))
 		}
 	}
 	return head + "；" + tail

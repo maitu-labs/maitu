@@ -442,7 +442,7 @@ func TestLiveTrackRecordTimingCountsFormalSignalsOnly(t *testing.T) {
 	if err != nil || sufficient {
 		t.Fatalf("live = %+v sufficient=%v err=%v", live, sufficient, err)
 	}
-	if live.Count != 1 || live.Observed != 2 || live.Since != "2026-12-03" || TrackLiveVerdict(live) != TrackLiveCollecting {
+	if live.Count != 1 || live.Observed != 2 || live.Since != "2026-12-03" || !live.FirstEmitted.Equal(shAt("2026-12-03", "17:00")) || TrackLiveVerdict(live) != TrackLiveCollecting {
 		t.Fatalf("timing live = %+v", live)
 	}
 	// 别的参数版本不计；其他类别不过滤 payload
@@ -491,31 +491,85 @@ func TestLiveTrackRecordVerdictAfterThirtyMatured(t *testing.T) {
 	if !near(*live.AvgExcess, -0.005) || !near(*live.HitRate, 1.0/3) || TrackLiveVerdict(live) != TrackLiveLose {
 		t.Fatalf("verdict: %+v %s", live, TrackLiveVerdict(live))
 	}
+	// 没有超额（择时只有方向化收益）时不拿收益冒充超额：结论 unknown
 	up := 0.003
-	if v := TrackLiveVerdict(TrackLive{N: 30, AvgRet: &up}); v != TrackLiveWin {
+	if v := TrackLiveVerdict(TrackLive{N: 30, AvgRet: &up}); v != TrackLiveUnknown {
 		t.Fatalf("return-only verdict = %s", v)
 	}
 }
 
-// v6-W3：首批到期日按交易日往后数 horizon 天（库里没有的日子按工作日与内置休市日估算）。
+// v6-W3（评审第 3 条）：首批到期日和评估侧同一条入场规则——交易日 15:00 前发出的当日入场，15:00 及以后或非交易日的下一交易日入场，
+// 再往后数 horizon 个交易日（库里没有的日子按工作日与内置休市日估算）。
 func TestTrackCalendarFirstDue(t *testing.T) {
 	st := openTrackStore(t)
 	cal := NewTrackCalendar(st)
 	ctx := context.Background()
 	cases := []struct {
-		since   string
+		emitted time.Time
 		horizon int
 		want    string
 	}{
-		{"2026-12-10", 5, "2026-12-17"},  // 周四 → 下周四
-		{"2026-12-10", 20, "2027-01-08"}, // 跨元旦（2027-01-01 休市）
-		{"2026-12-31", 1, "2027-01-04"},  // 元旦和周末都跳过
-		{"", 20, ""},
-		{"bad", 20, ""},
+		{shAt("2026-12-10", "17:00"), 5, "2026-12-18"},  // 周四收盘后 → 周五入场 → 下周五
+		{shAt("2026-12-10", "10:00"), 5, "2026-12-17"},  // 周四盘中 → 当日入场 → 下周四
+		{shAt("2026-12-10", "17:00"), 20, "2027-01-11"}, // 跨元旦（2027-01-01 休市）
+		{shAt("2026-12-31", "17:00"), 1, "2027-01-05"},  // 元旦和周末都跳过：01-04 入场，01-05 到期
+		{shAt("2026-12-12", "10:00"), 1, "2026-12-15"},  // 周六发出 → 周一入场 → 周二
+		{time.Time{}, 20, ""},
 	}
 	for _, c := range cases {
-		if got, err := cal.FirstDue(ctx, c.since, c.horizon); err != nil || got != c.want {
-			t.Errorf("FirstDue(%s, %d) = %q, %v; want %q", c.since, c.horizon, got, err, c.want)
+		if got, err := cal.FirstDue(ctx, c.emitted, c.horizon); err != nil || got != c.want {
+			t.Errorf("FirstDue(%s, %d) = %q, %v; want %q", c.emitted, c.horizon, got, err, c.want)
 		}
+	}
+	// 和评估侧 entryIndex 一致：入场日之后第 horizon 个交易日
+	calDays := []string{"2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"}
+	if e := entryIndex(calDays, shAt("2026-12-10", "17:00")); calDays[e+5] != "2026-12-18" {
+		t.Fatalf("entryIndex disagrees: %s", calDays[e+5])
+	}
+}
+
+// v6-W3（评审第 1 条）：满 30 个到期的择时样本——上线一段只有方向化收益，减去和回测同一个随机买入基线后才给跑赢 / 跑输。
+func TestLiveTrackRecordTimingThirtyMaturedAgainstBase(t *testing.T) {
+	st := openTrackStore(t)
+	ctx := context.Background()
+	var outcomes []store.SignalOutcome
+	for i := 0; i < TrackMinSamples; i++ {
+		payload, _ := json.Marshal(map[string]any{"type": engine.EvBuyDip, "side": 1, "observe": false})
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalTiming, Subject: "CN", EmittedAt: shAt("2026-10-09", "17:00"),
+			TradeDate: "2026-10-09", ParamsVersion: "v1", DedupKey: "timing:" + strconv.Itoa(i), Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hit := true
+		outcomes = append(outcomes, store.SignalOutcome{SignalID: id, Horizon: 20, EntryDate: "2026-10-12", ExitDate: "2026-11-09", Ret: 0.012, Hit: &hit, MaxDD: -0.01})
+	}
+	if err := st.SaveSignalOutcomes(ctx, outcomes, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	live, sufficient, err := LiveTrackRecord(ctx, st, store.SignalTiming, "CN", "v1", 20)
+	if err != nil || !sufficient || live.N != 30 || live.AvgRet == nil || !near(*live.AvgRet, 0.012) || live.AvgExcess != nil {
+		t.Fatalf("timing live = %+v %v %v", live, sufficient, err)
+	}
+	// 方向化收益为正，但没有基线时不能说“跑赢”
+	if v := TrackLiveVerdict(live); v != TrackLiveUnknown {
+		t.Fatalf("without base = %s", v)
+	}
+	if got := TrackLiveAgainst(live, nil); got.AvgExcess != nil {
+		t.Fatalf("nil base must not invent excess: %+v", got)
+	}
+	// 随机买入平均 +1.5%：方向化 +1.2% 其实跑输 0.3 个百分点
+	base := 0.015
+	lag := TrackLiveAgainst(live, &base)
+	if lag.AvgExcess == nil || !near(*lag.AvgExcess, -0.003) || TrackLiveVerdict(lag) != TrackLiveLose {
+		t.Fatalf("against +1.5%% = %+v %s", lag, TrackLiveVerdict(lag))
+	}
+	low := 0.004
+	if win := TrackLiveAgainst(live, &low); win.AvgExcess == nil || !near(*win.AvgExcess, 0.008) || TrackLiveVerdict(win) != TrackLiveWin {
+		t.Fatalf("against +0.4%% = %+v", win)
+	}
+	// 已有超额的信号不被改写
+	ex := 0.02
+	if got := TrackLiveAgainst(TrackLive{N: 30, AvgRet: &ex, AvgExcess: &ex}, &base); *got.AvgExcess != ex {
+		t.Fatalf("excess rewritten: %v", *got.AvgExcess)
 	}
 }

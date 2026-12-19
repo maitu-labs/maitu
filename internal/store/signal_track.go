@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+	"time"
 )
 
 // v6-W3（方案 4.6）：信号表现按口径过滤后的上线统计。signal_log 只追加、不改历史行，口径只能在汇总时按 payload 过滤：
@@ -77,4 +78,19 @@ func (s *Store) SignalLogSince(ctx context.Context) (string, error) {
 	var since sql.NullString
 	err := s.readDB.QueryRowContext(ctx, `SELECT MIN(trade_date) FROM signal_log WHERE source=?`, SignalSourceLive).Scan(&since)
 	return since.String, err
+}
+
+// EarliestSignalEmitted 返回按同一口径（source=live、未被替代、version 与 filter 过滤）计入样本的最早一条信号的发出时刻；
+// 没有记录时 ok=false。首批到期日按它和评估侧同一条入场规则推算（15:00 及以后发出的从下一交易日起算）。
+func (s *Store) EarliestSignalEmitted(ctx context.Context, kind, subject, version string, filter SignalFilter) (time.Time, bool, error) {
+	extra, extraArgs := filter.sql()
+	var first sql.NullString
+	err := s.readDB.QueryRowContext(ctx, `SELECT MIN(s.emitted_at) FROM signal_log s
+		WHERE s.source=? AND s.kind=? AND (?='' OR s.subject=?) AND (?='' OR s.params_version=?) AND `+signalActive+extra,
+		append([]any{SignalSourceLive, kind, subject, subject, version, version}, extraArgs...)...).Scan(&first)
+	if err != nil || !first.Valid {
+		return time.Time{}, false, err
+	}
+	t, err := time.Parse(time.RFC3339, first.String)
+	return t, err == nil, err
 }

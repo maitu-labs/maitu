@@ -16,7 +16,8 @@ func trackRecordTool(b Backend) Tool {
 	return Tool{
 		Name: "get_track_record",
 		Description: "信号表现（只读）：仓位建议、择时信号、各选股方案、价格告警、重要资讯、自选异动等信号分两段给出——" +
-			"backtest 是历史回测（样本数、命中率、平均超额、最大回撤、跑赢 / 跑输基准），live 是本机上线以来（已记录、已到期、预计首批到期日、满 30 次到期后的命中率与平均超额）。" +
+			"backtest 是历史回测（样本数、命中率、平均超额、最大回撤、跑赢 / 跑输基准），live 是本机上线以来（已记录、已到期、预计首批到期日、满 30 次到期后的命中率与平均超额）；" +
+			"择时信号两段的超额都是方向化收益减去任意一天买入的平均收益。" +
 			"两段分开看，不要合成一个评级；live.verdict=collecting（积累中）时不能据此下结论。",
 		Timeout:    90 * time.Second,
 		Parameters: schema(`{"type":"object","properties":{"kind":{"type":"string","enum":["position","timing","screener","alert","news","unusual"],"description":"只看某类信号，默认全部"},"horizon":{"type":"integer","enum":[1,5,20,60],"description":"评估持有期（交易日），默认 20"}},"additionalProperties":false}`),

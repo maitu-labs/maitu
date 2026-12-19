@@ -749,6 +749,8 @@ type TrackLive struct {
 	MaxDD     *float64 `json:"maxDD"`
 	// Observed：v6-W3 择时信号另记的观察、警戒事件次数（进入观察 / 警戒区、观察级底部信号），不计入 Count 与比率。
 	Observed int `json:"observed,omitempty"`
+	// FirstEmitted：计入样本的最早一条信号的发出时刻（推算首批到期日用，不输出）。
+	FirstEmitted time.Time `json:"-"`
 }
 
 // trackTimingFormal 是择时信号上线样本的口径（方案 4.6 第 1 条）：只算正式底部 / 顶部信号，与回测同口径。
@@ -757,7 +759,7 @@ var trackTimingFormal = store.SignalFilter{Types: []string{engine.EvBuyDip, engi
 
 // LiveTrackRecord 汇总上线战绩。
 // version 非空时只统计该参数版本发出的信号（仓位与择时按生效参数统计，与回测同一套规则）。
-// 择时信号只统计正式底部 / 顶部信号，其余择时事件计入 Observed。
+// 择时信号只统计正式底部 / 顶部信号，其余择时事件计入 Observed；择时没有超额，要和回测同口径时用 TrackLiveAgainst 减去随机买入基线。
 func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, version string, horizon int) (TrackLive, bool, error) {
 	var filter store.SignalFilter
 	if kind == store.SignalTiming {
@@ -768,6 +770,11 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 		return TrackLive{}, false, err
 	}
 	live := TrackLive{Count: stats.Count, N: stats.N, Since: stats.Since, Horizon: horizon}
+	if stats.Count > 0 {
+		if live.FirstEmitted, _, err = st.EarliestSignalEmitted(ctx, kind, subject, version, filter); err != nil {
+			return TrackLive{}, false, err
+		}
+	}
 	if kind == store.SignalTiming {
 		all, err := st.SignalStats(ctx, kind, subject, version, horizon)
 		if err != nil {
@@ -785,27 +792,35 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 	return live, sufficient, nil
 }
 
-// 上线结论（方案 4.6）：只有 4 种，界面写“未跟踪 / 积累中 / 跑赢 / 跑输”。
+// TrackLiveAgainst 给没有超额的信号（择时：标的就是沪深300）补上相对基线的平均超额：方向化平均收益减去 base。
+// 择时信号的回测超额是“方向化收益 − 任意一天买入的平均收益”，上线一段用同一个 base（回测的 BaseRate）才是同一口径（v6 评审第 1 条）。
+// base 为 nil（回测不可用）时不补，TrackLiveVerdict 给 unknown。
+func TrackLiveAgainst(live TrackLive, base *float64) TrackLive {
+	if live.AvgExcess == nil && live.AvgRet != nil && base != nil {
+		v := *live.AvgRet - *base
+		live.AvgExcess = &v
+	}
+	return live
+}
+
+// 上线结论（方案 4.6）：界面写“未跟踪 / 积累中 / 跑赢 / 跑输”；样本够了但没有可比的超额（择时信号的回测基线暂不可用）时写“算不出”。
 const (
 	TrackLiveNone       = "none"       // 没有在跟踪（v6 W1b 的“我的策略”未开跟踪时）
 	TrackLiveCollecting = "collecting" // 到期样本不足 TrackMinSamples
 	TrackLiveWin        = "win"
 	TrackLiveLose       = "lose"
+	TrackLiveUnknown    = "unknown" // 样本够了，但没有和基准可比的超额
 )
 
-// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负（没有超额的信号按平均收益）给跑赢 / 跑输。
+// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负给跑赢 / 跑输；没有超额为 unknown
+// （不拿方向化收益冒充超额，见 TrackLiveAgainst）。
 func TrackLiveVerdict(live TrackLive) string {
-	if live.N < TrackMinSamples {
-		return TrackLiveCollecting
-	}
-	edge := live.AvgExcess
-	if edge == nil {
-		edge = live.AvgRet
-	}
 	switch {
-	case edge == nil:
+	case live.N < TrackMinSamples:
 		return TrackLiveCollecting
-	case *edge >= 0:
+	case live.AvgExcess == nil:
+		return TrackLiveUnknown
+	case *live.AvgExcess >= 0:
 		return TrackLiveWin
 	default:
 		return TrackLiveLose
@@ -834,14 +849,27 @@ func (c *TrackCalendar) open(ctx context.Context, date string) (bool, error) {
 	return v, nil
 }
 
-// FirstDue 是最早一条记录的预计到期日（方案 4.6）：它的交易日之后再数 horizon 个交易日。
-// 未来的交易日历没有同步时按工作日与内置休市日估算，界面写“约”。since 为空或不可解析时返回空。
-func (c *TrackCalendar) FirstDue(ctx context.Context, since string, horizon int) (string, error) {
-	day, err := time.Parse(time.DateOnly, since)
-	if err != nil || horizon <= 0 {
+// FirstDue 是最早一条记录的预计到期日（方案 4.6，v6 评审第 3 条）：入场日用和评估侧 entryIndex 同一条规则——
+// 交易日 15:00 前发出的当日入场，15:00 及以后或非交易日发出的下一交易日入场——再往后数 horizon 个交易日。
+// 未来的交易日历没有同步时按工作日与内置休市日估算，界面写“约”。emitted 为零值时返回空。
+func (c *TrackCalendar) FirstDue(ctx context.Context, emitted time.Time, horizon int) (string, error) {
+	if emitted.IsZero() || horizon <= 0 {
 		return "", nil
 	}
-	for counted, i := 0, 0; i < horizon*3+30; i++ {
+	local := emitted.In(ds.Shanghai)
+	day, err := time.Parse(time.DateOnly, local.Format(time.DateOnly))
+	if err != nil {
+		return "", nil
+	}
+	open, err := c.open(ctx, day.Format(time.DateOnly))
+	if err != nil {
+		return "", err
+	}
+	need := horizon // 当日入场：之后第 horizon 个交易日到期
+	if !open || local.Hour() >= trackEntryCutoffHour {
+		need = horizon + 1 // 下一交易日入场：入场日本身先占一个
+	}
+	for counted, i := 0, 0; i < need*3+30; i++ {
 		day = day.AddDate(0, 0, 1)
 		date := day.Format(time.DateOnly)
 		open, err := c.open(ctx, date)
@@ -849,7 +877,7 @@ func (c *TrackCalendar) FirstDue(ctx context.Context, since string, horizon int)
 			return "", err
 		}
 		if open {
-			if counted++; counted == horizon {
+			if counted++; counted == need {
 				return date, nil
 			}
 		}

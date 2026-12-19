@@ -91,8 +91,9 @@ func (b aiToolBackend) TrackRecord(ctx context.Context, kind string, horizon int
 	out := map[string]any{
 		"horizonDays": resp.Horizon, "minSamples": resp.MinSamples, "rows": rows,
 		"note": "backtest 是用过去的数据算的回测，live 是本机开始记录以来的上线表现，两段分开看、不要合成一个评级。" +
-			"backtest.verdict：win 跑赢 / lose 跑输 / none 没有回测；live.verdict：collecting 积累中（到期样本不足 minSamples，不能据此下结论）/ win / lose / none 未跟踪。" +
-			"择时信号的上线样本只算正式底部、顶部信号；百分比字段单位为 %",
+			"backtest.verdict：win 跑赢 / lose 跑输 / none 没有回测；live.verdict：collecting 积累中（到期样本不足 minSamples，不能据此下结论）/ win / lose / " +
+			"unknown 样本够了但没有可比的超额 / none 未跟踪。择时信号的上线样本只算正式底部、顶部信号，上线平均超额和回测一样是方向化收益减去任意一天买入的平均收益（同一个随机买入基线）；" +
+			"百分比字段单位为 %",
 	}
 	if resp.LiveSince != "" {
 		out["liveSince"] = resp.LiveSince
