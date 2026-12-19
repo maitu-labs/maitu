@@ -86,6 +86,10 @@ type Order struct {
 	Reason     string  `json:"reason,omitempty"`     // 拒绝 / 过期原因
 	ReviewTags string  `json:"reviewTags,omitempty"` // 逗号分隔
 	ReviewNote string  `json:"reviewNote,omitempty"`
+	// StrategyKey 是生成这笔委托的策略（cs:<id>、mf:<id> 等），手工与无策略的调仓为空；
+	// 策略名下的持仓由带这个标记的已成交委托回放得出（StrategyHoldings）。
+	StrategyKey  string `json:"strategyKey,omitempty"`
+	StrategyName string `json:"strategyName,omitempty"` // 只在读取时按 StrategyKey 填写，不入库
 }
 
 // Position 是一只证券的持仓。

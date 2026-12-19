@@ -84,7 +84,7 @@ func TestSimFlow(t *testing.T) {
 	if _, err := PortfolioTargets(p); err == nil {
 		t.Fatal("ofund target accepted")
 	}
-	plan, err := PlanRebalance(ctx, st, hub, market.CN, id, []sim.Target{{Code: "600000", Weight: 0.5}}, "", at("2026-01-09"))
+	plan, err := PlanRebalance(ctx, st, hub, market.CN, id, []sim.Target{{Code: "600000", Weight: 0.5}}, "", at("2026-01-09"), PlanOptions{})
 	if err != nil || len(plan.Orders) != 1 || plan.Orders[0].Side != sim.Buy || plan.Orders[0].Qty != 2800 {
 		t.Fatalf("plan: %+v %v", plan, err)
 	}
