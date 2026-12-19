@@ -26,6 +26,11 @@ export type PageMeta = {
   defaultQuery?: Record<string, string>
   /** v5 W2：只影响导航可见性的开关键（例如美股插件 usMarket）；与 moduleKey 不同，深链不显示“未启用”。 */
   navGate?: string
+  /**
+   * v6-W3（方案 5.1）：不进工作区分段、只从链接进入的页面（策略编辑页、一句话建策略等）。不列在 WorkspaceMeta.pages 里，
+   * 不参与顶栏入口和点击次数；面包屑与高亮仍归所属工作区。
+   */
+  standalone?: boolean
 }
 
 /**
@@ -70,7 +75,7 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
 ]
 
-// 全部 18 个路由页（v4 P6 新增云图；V4 把“数据同步”与“健康诊断”合并为“数据健康”；v5 W2 新增美股 #/us；
+// 全部 22 个路由页（v6-W3 新增策略页的 4 个占位路由，不进分段；v4 P6 新增云图；V4 把“数据同步”与“健康诊断”合并为“数据健康”；v5 W2 新增美股 #/us；
 // v5 W11 删去已合并的 8 页：场外基金、事件日历、研究首页、估值与历史、温度计实验室、多策略母组合、AI 工作台、永续与资金费率）。
 export const PAGE_META: PageMeta[] = [
   { path: 'overview', route: 'today', label: '今日', workspace: 'today' },
@@ -83,7 +88,14 @@ export const PAGE_META: PageMeta[] = [
   { path: 'screener', route: 'screener', label: '选股', workspace: 'screener' },
   { path: 'backtest', route: 'strategy/backtest', label: '策略回测', workspace: 'strategy', moduleKey: 'backtest' },
   // V14：信号战绩总览是“策略与战绩”的第一屏，择时信号并入这一页（页面键沿用 signals，旧链接不变）。
-  { path: 'signals', route: 'strategy/signals', label: '信号战绩', workspace: 'strategy' },
+  // v6-W3：页面改名“信号表现”（方案 6.4），地址与页面键不变。
+  { path: 'signals', route: 'strategy/signals', label: '信号表现', workspace: 'strategy' },
+  // v6-W3（方案 5.1、8.2）：策略页新路由的壳。批次 0 只开地址和占位页，不进分段、不改“策略”的默认落点；
+  // 策略库、编辑页由 W6 换成正式页面，一句话建策略由 W4b 换成草稿页，旧入口的隐藏与跳转在 W7。
+  { path: 'library', route: 'strategy/library', label: '策略库', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
+  { path: 'strategy-edit', route: 'strategy/edit', label: '策略编辑', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
+  { path: 'strategy-new', route: 'strategy/new', label: '一句话建策略', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
+  { path: 'strategy-tools', route: 'strategy/tools', label: '高级工具', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
   // V15：组合与模拟盘合并，#/portfolio 落在持仓与模拟盘（持仓、风控额度、持仓事件、按建议调仓）；目标组合与定投移到 #/portfolio/plans。
   { path: 'sim', route: 'portfolio', label: '持仓与模拟盘', workspace: 'portfolio', moduleKey: 'sim' },
   { path: 'portfolio', route: 'portfolio/plans', label: '目标组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },

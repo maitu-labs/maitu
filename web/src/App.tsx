@@ -13,7 +13,7 @@ import { rememberPaletteVisit } from './paletteRoutes'
 import { useConfirm, useToast } from './ui/Feedback'
 import { AI_ASK_EVENT, openAIFullscreen } from './aiChat'
 import type { AlertTarget } from './api'
-import { PAGE_META, breadcrumbGroup, disabledModuleOf, isPageEnabled, pageHref, resolveHash, topNavItems, type RouteEffect } from './navigationModel'
+import { PAGE_META, breadcrumbGroup, disabledModuleOf, isPageEnabled, pageHref, pageMeta, resolveHash, topNavItems, type RouteEffect } from './navigationModel'
 import { defaultModules, withModuleDefaults } from './moduleCatalog'
 import { QUERY_KEYS, queryCache, useQuery } from './hooks/useQuery'
 import { fetchUIModules, MODULES_STALE_MS } from './hooks/useUIModules'
@@ -42,6 +42,11 @@ const CloudPage = lazy(() => import('./pages/cloud/CloudPage')) // v4 P6
 const ValuationPage = lazy(() => import('./pages/research/ValuationPage'))
 const DataPage = lazy(() => import('./DataPage'))
 const StrategyHome = lazy(() => import('./pages/strategy/StrategyHome'))
+// v6-W3：策略页新路由的占位页（库、编辑、一句话建策略、高级工具；W6 / W4b 换成正式页面）。
+const LibraryPage = lazy(() => import('./pages/strategy/library/LibraryPage'))
+const StrategyEditShell = lazy(() => import('./pages/strategy/library/LibraryPage').then((m) => ({ default: m.EditPlaceholder })))
+const StrategyToolsShell = lazy(() => import('./pages/strategy/library/LibraryPage').then((m) => ({ default: m.ToolsPlaceholder })))
+const DraftPage = lazy(() => import('./pages/strategy/draft/DraftPage'))
 const Backtest = lazy(() => import('./Backtest'))
 const Settings = lazy(() => import('./Settings'))
 const Plugins = lazy(() => import('./Plugins'))
@@ -80,7 +85,11 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   news: { keywords: 'news flash calendar event 资讯 快讯 公告 新闻 事件日历 财报 分红 解禁', el: () => <NewsPage /> },
   screener: { keywords: 'screener filter 选股 筛选 估值', el: () => <Screener /> },
   backtest: { keywords: 'strategy backtest robust ablation temperature lab combo 回测 策略 战绩 参数网格 温度计实验室 多策略 母组合', el: () => <Backtest /> },
-  signals: { keywords: 'signals events track record 择时 信号 战绩 值得信', el: () => <StrategyHome /> },
+  signals: { keywords: 'signals events track record 择时 信号 战绩 信号表现 回测 上线', el: () => <StrategyHome /> },
+  library: { keywords: 'strategy library 策略库 策略', el: () => <LibraryPage /> },
+  'strategy-edit': { keywords: 'strategy edit 策略编辑', el: () => <StrategyEditShell /> },
+  'strategy-new': { keywords: 'strategy new draft 一句话建策略 策略草稿', el: () => <DraftPage /> },
+  'strategy-tools': { keywords: 'strategy tools lab combo 高级工具 参数网格 母组合', el: () => <StrategyToolsShell /> },
   portfolio: { keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   sim: { keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
   valuation: { keywords: 'research valuation radar temperature breadth history 估值 雷达 温度计 广度 算法推导 盘后简报 研究 估值与历史 股债利差', el: () => <ValuationPage /> },
@@ -251,7 +260,8 @@ export default function App() {
   const prefetchPages = useMemo(() => topNavItems(navModules).map((item) => item.entry), [navModules])
   usePrefetch({ enabled: auth === 'in', path, pages: prefetchPages })
   const cmdItems = useMemo(
-    () => ALL_PAGES.filter((p) => isPageEnabled(p.path, navModules)),
+    // v6-W3：策略页的占位路由（standalone）先不进命令面板，W7 统一加“策略库”等入口。
+    () => ALL_PAGES.filter((p) => isPageEnabled(p.path, navModules) && !pageMeta(p.path)?.standalone),
     [navModules],
   )
 

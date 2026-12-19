@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, type SimJournalGroup, type SimJournalStats, type SimOrder } from './api'
 import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
-import { ErrorState, EmptyState } from './ui/StateViews'
+import { ErrorState } from './ui/StateViews'
 
 const quickTags = ['按计划执行', '信号触发', '追高', '恐慌止损', '过早止盈']
 const splitTags = (value: string) => [...new Set(value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))]
@@ -57,10 +57,12 @@ export function SimJournalPanel({ accountId, orders }: { accountId: number; orde
     return () => { active = false }
   }, [accountId, orders])
 
-  return <section className="panel">
+  // v6 W5（方案 6.5）：“复盘”分段里行为统计只在有卖出成交后出现；没有卖出时整块不画（不留空卡片）。
+  if (error) return <section className="panel" aria-label="行为复盘统计" data-ux-block="review-journal"><div className="panel-head"><strong>行为复盘统计</strong></div><ErrorState error={error} /></section>
+  if (!data || !hasSales(data)) return null
+  return <section className="panel" aria-label="行为复盘统计" data-ux-block="review-journal">
     <div className="panel-head"><strong>行为复盘统计</strong><span className="muted small">盈亏以卖出成交的已实现净额计算</span></div>
-    {error && <ErrorState error={error} />}
-    {!data ? <div className="empty">{orders.some(o => o.status === 'filled') ? '正在读取成交统计…' : '有成交后即可开始复盘。'}</div> : !hasSales(data) ? <EmptyState title="还没有卖出成交" hint="复盘统计按卖出的已实现盈亏计算，第一笔卖出成交后出现。" action={null} /> : <div className="grid gap-4 px-4 pb-4">
+    <div className="grid gap-4 px-4 pb-4">
       <div><h3>复盘标签</h3>{data.tags.length ? <JournalTable rows={data.tags} label="标签" /> : <div className="muted">在成交行添加复盘标签后查看统计。</div>}</div>
       <div><h3>持有交易日</h3><JournalTable rows={data.holds} label="交易日" /></div>
       {data.months.length > 0 && <div><h3>月度已实现盈亏（元）</h3><EChart height={210} option={{
@@ -68,7 +70,7 @@ export function SimJournalPanel({ accountId, orders }: { accountId: number; orde
         tooltip: { trigger: 'axis' }, xAxis: { type: 'category', data: data.months.map(row => row.label) }, yAxis: { type: 'value' },
         series: [{ name: '已实现盈亏', type: 'bar', barMaxWidth: 38, data: data.months.map(row => ({ value: +fmtNumber(row.pnl,2), itemStyle: { color: cssVar(row.pnl >= 0 ? '--cn-up' : '--cn-down') } })) }],
       }} /></div>}
-    </div>}
+    </div>
   </section>
 }
 
