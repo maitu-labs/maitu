@@ -1120,6 +1120,13 @@ function recordV5Gates(h, result, what) {
   h.record(fb.pass ? 'pass' : 'fail', `${what}：可见 F 角标为 0`, fb.count ? `${fb.count} 个（${formatFIds(fb.ids)}）@ ${fb.where.join('、')}` : '0 个')
 }
 
+/** /api/home/my-day 里 event 类原因（本周我的事件）的条数；接口读不到返回 null。 */
+export function myDayEventCount(myDay) {
+  if (!myDay) return null
+  const rows = Array.isArray(myDay.rows) ? myDay.rows : []
+  return rows.reduce((n, row) => n + (row?.reasons ?? []).filter((r) => r?.kind === 'event').length, 0)
+}
+
 async function usInstalled(h) {
   const status = await h.apiJSON('/api/us/status')
   return status?.installed === true
@@ -1158,18 +1165,24 @@ const V5_SCENARIOS = [
         const card = await h.find(['[data-ux-block="data-status"]'], { timeout: 1000 })
         h.record('not-live', '数据异常横幅（W1 DataBanner，W6 挂上）', `接口异常 ${anomalies ?? '未知'} 项；现状${card ? '是常驻的“数据状态”卡' : '没有横幅也没有数据状态卡'}`)
       }
-      // 3–5. 有情况的自选和持仓、本周我的事件、重要资讯前 3 条
+      // 3–5. 有情况的自选和持仓、本周我的事件、重要资讯前 3 条。
+      // 本周事件（W6 约定）：/api/home/my-day 里有 event 类原因时 week-events 必须在首屏；没有事件时整块不渲染也算通过。
+      const events = myDayEventCount(await h.apiJSON('/api/home/my-day'))
       for (const [label, sels] of [['有情况的自选和持仓（我的今天）', ['[data-ux-block="my-day"]']], ['本周我的事件', ['[data-ux-block="week-events"]']], ['重要资讯', ['[data-ux-block="important-news"]']]]) {
         // 首屏找不到时整页滚一遍再找（下方区块可能是滚到才挂载），用来报告它在哪。
         const block = (await h.find(sels, { timeout: 2500 })) ?? (await h.find(sels, { timeout: 2500, scroll: true }))
-        if (!block) { h.record('fail', `${label}在首屏`, '整页都没有这一块'); continue }
+        if (label === '本周我的事件' && events === 0) {
+          h.record(block ? 'info' : 'pass', '本周我的事件', `接口里本周没有事件（event 类原因 0 条）；${block ? '页面上仍有这一块' : '这一块不渲染'}`)
+          continue
+        }
+        if (!block) { h.record('fail', `${label}在首屏`, `整页都没有这一块${label === '本周我的事件' ? `（接口里 event 类原因 ${events ?? '未知'} 条）` : ''}`); continue }
         const at = await inFirstScreen(h, block)
         if (label === '重要资讯') {
           const visible = await block.locator('[data-ux-block="news-item"], li').evaluateAll((els, vh) => els.filter((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom <= vh }).length, h.viewport.height).catch(() => 0)
           h.record(at.ok && visible >= 3 ? 'pass' : 'fail', '重要资讯前 3 条在首屏', `顶部 y=${at.top}；首屏内露出 ${visible} 条`)
           continue
         }
-        h.record(at.ok ? 'pass' : 'fail', `${label}在首屏`, `顶部 y=${at.top}`)
+        h.record(at.ok ? 'pass' : 'fail', `${label}在首屏`, `顶部 y=${at.top}${label === '本周我的事件' ? `；接口里 event 类原因 ${events ?? '未知'} 条` : ''}`)
       }
       // 6–7. 首屏小字与 F 角标（check 会整页滚动一遍，所以放在首屏定位之后）
       const result = await h.check('今日页整页')

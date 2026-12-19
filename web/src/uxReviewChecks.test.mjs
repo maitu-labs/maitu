@@ -561,3 +561,15 @@ test('runPageChecks 带 v5 快照时汇总 7.2 节检查；报告输出每页小
   const old = renderReport({ ...run, results: [{ ...run.results[0], id: 'S1', checks: [{ label: '首页', bareCodes: [], zeroWalls: [], rawErrors: [] }], v5Steps: undefined, topBars: undefined }] })
   assert.doesNotMatch(old, /v5 自动检查/)
 })
+
+test('U1 本周事件：按 /api/home/my-day 里 event 类原因计数（W6 约定：没有事件时整块不渲染也算通过）', async () => {
+  const { myDayEventCount } = await import('../../tools/ux-review/scenarios.mjs')
+  assert.equal(myDayEventCount(null), null)
+  assert.equal(myDayEventCount({ rows: [], holdings: { count: 5 } }), 0)
+  const myDay = { rows: [
+    { code: '600519', reasons: [{ kind: 'event', text: '周三除权除息' }, { kind: 'move', text: '涨 2%' }] },
+    { code: '000858', reasons: [{ kind: 'news', text: '资讯' }] },
+    { code: '510300', reasons: [{ kind: 'event', text: '周五分红' }] },
+  ], holdings: {} }
+  assert.equal(myDayEventCount(myDay), 2)
+})
