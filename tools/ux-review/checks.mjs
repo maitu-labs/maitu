@@ -506,7 +506,9 @@ export function runPageChecks(snapshot, options = {}) {
     ? evaluateSettingsGroup({ group: options.settingsGroup, saveButtons: ux.saveButtons, fileInputs: ux.fileInputs })
     : evaluateSettingsGroup({ fileInputs: ux.fileInputs }) // 原生文件框在任何页面都算
   const notifyOverlap = findNotifyOverlap(ux.notifyOverlap)
-  return { bareCodes: bare, pendingNames: pending, zeroWalls, zeroRows, rawErrors, rawJson, help, aiCards, aiUnmarked, settings, notifyOverlap, saveButtons: (ux.saveButtons ?? []).length }
+  // v5 W0：snapshot.v5（extractV5）存在时加 7.2 节的检查；旧快照没有这一项，结果里也就没有 v5。
+  const v5 = snapshot?.v5 ? runV5Checks(snapshot.v5, { hash: options.hash ?? '', bareCodes: bare }) : undefined
+  return { bareCodes: bare, pendingNames: pending, zeroWalls, zeroRows, rawErrors, rawJson, help, aiCards, aiUnmarked, settings, notifyOverlap, saveButtons: (ux.saveButtons ?? []).length, ...(v5 ? { v5 } : {}) }
 }
 
 /**
@@ -525,11 +527,264 @@ export function findNotifyOverlap(list) {
   return out
 }
 
+// ---------------------------------------------------------------------------
+// v5 W0：方案 7.2 节的 8 项自动检查（提取在 extract.mjs 的 extractV5 / extractTopBar）。
+// ---------------------------------------------------------------------------
+
+/**
+ * 小字口径（报告里原样写出）：
+ * - 文本块：同一个块级祖先（display 不是 inline / contents）下的直接文字合成一个块；只算可见文字。
+ * - 小字：块里至少一半的字是字号 ≤12px（按 12.5px 判，容忍亚像素），且块长度（去空白）≥12 字。
+ * - raw：只按上面两条数，和截图 README 的脚本统计（今日 71、信号战绩 66、持仓 44、数据健康 86）同一口径，只作对照。
+ * - 解释性小字（filtered，7.2 节第 1 条的门槛口径）：再排除表格（含表头）与 role=grid/row/cell、证券名（data-sec、.sec、
+ *   指向看盘的链接）、按钮与标签页等控件、提示浮层、pre/code、资讯条目与详情、悬浮通知、AI / 规则摘要的正文；
+ *   剩下的文字里汉字少于 4 个且英文单词少于 3 个的块，或“键 值”数据行（每段汉字 ≤4 个且数字不少于汉字段数），
+ *   按“数据”算（如“12-18 15:00 · 1.35 万亿”“涨停 64 · 跌停 28 · 炸板率 32%”），不计入。
+ * - 首屏：滚动条在顶部时块的顶部在视口内（top < 视口高，bottom > 0）。
+ */
+export const SMALL_TEXT = { minLen: 12, smallShare: 0.5, minHan: 4, minWords: 3, limit: 12, dataHealthLimit: 10 }
+// 常驻白名单（方案 4.5）：数据异常、合规与授权、模拟与风控、时间与单位。只统计“其中有几条像白名单”，不从计数里减掉。
+const WHITELIST_TEXT = /不构成投资建议|非交易所授权|仅供参考|过期|缺失|缺数据|估算|滞后|模拟|风控|休市|已收盘|最后更新|数据时间|截至/
+
+export function isDataLikeText(text) {
+  const s = String(text ?? '')
+  const han = (s.match(/\p{Script=Han}/gu) ?? []).length
+  const words = (s.match(/[A-Za-z]{2,}/g) ?? []).length
+  if (han < SMALL_TEXT.minHan && words < SMALL_TEXT.minWords) return true
+  // “键 值”数据行：每段汉字不超过 4 个，且数字不少于汉字段数（如“涨停 64 · 跌停 28 · 炸板率 32%”“美东 12-18 收盘（北京 12-19 05:00）”）。
+  const segments = s.match(/\p{Script=Han}+/gu) ?? []
+  const numbers = s.match(/\d+(?:[.:\-/]\d+)*/g) ?? []
+  return segments.length > 0 && segments.every((seg) => seg.length <= 4) && numbers.length >= segments.length
+}
+
+/** 页面的小字上限：数据健康页 10，其余 12（7.2 节第 1 条）。 */
+export function smallTextLimit(hash = '') {
+  return /^#\/system\/data(?:$|[/?])/.test(String(hash)) ? SMALL_TEXT.dataHealthLimit : SMALL_TEXT.limit
+}
+
+/**
+ * blocks: extractV5 的 smallText（每块 raw/rawLen/rawSmall 与 text/len/small、top/bottom）。
+ * 返回 { raw: { page, firstScreen }, page, firstScreen, whitelist, limit, pass, items }。
+ * items 是首屏的解释性小字（最多 40 条），报告里列样本。
+ */
+export function countSmallText(blocks, { viewportHeight = 900, limit = SMALL_TEXT.limit } = {}) {
+  const isRaw = (b) => b.rawLen >= SMALL_TEXT.minLen && b.rawSmall / b.rawLen >= SMALL_TEXT.smallShare
+  const isExplain = (b) => b.len >= SMALL_TEXT.minLen && b.small / b.len >= SMALL_TEXT.smallShare && !isDataLikeText(b.text)
+  const first = (b) => b.top < viewportHeight && b.bottom > 0
+  const raw = (blocks ?? []).filter(isRaw)
+  const explain = (blocks ?? []).filter(isExplain)
+  const firstExplain = explain.filter(first)
+  return {
+    raw: { page: raw.length, firstScreen: raw.filter(first).length },
+    page: explain.length,
+    firstScreen: firstExplain.length,
+    whitelist: firstExplain.filter((b) => WHITELIST_TEXT.test(b.text)).length,
+    limit,
+    pass: firstExplain.length <= limit,
+    items: firstExplain.slice(0, 40).map((b) => ({ where: b.where ?? '', text: truncate(b.text, 60) })),
+  }
+}
+
+const fNum = (id) => Number(String(id).replace(/\D/g, '')) || 0
+
+/** F 角标（7.2 节第 2 条）：list 为 extractV5 的 fBadges。正文里可见的应为 0。 */
+export function summarizeFBadges(list, { viewportHeight = 900 } = {}) {
+  const items = list ?? []
+  const ids = Array.from(new Set(items.map((b) => b.id))).sort((a, b) => fNum(a) - fNum(b))
+  const where = Array.from(new Set(items.map((b) => b.where).filter(Boolean)))
+  return {
+    count: items.length,
+    firstScreen: items.filter((b) => b.top < viewportHeight).length,
+    ids, where,
+    plainText: items.filter((b) => b.kind === 'text').length,
+    pass: items.length === 0,
+  }
+}
+
+/** “F1, F2, F5”这种列表；连续编号合成区间（F1–F9）。 */
+export function formatFIds(ids) {
+  const nums = Array.from(new Set((ids ?? []).map(fNum))).sort((a, b) => a - b)
+  const parts = []
+  for (let i = 0; i < nums.length; i++) {
+    let j = i
+    while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++
+    parts.push(j - i >= 2 ? `F${nums[i]}–F${nums[j]}` : nums.slice(i, j + 1).map((n) => `F${n}`).join('、'))
+    i = j
+  }
+  return parts.join('、')
+}
+
+/** data-sec 的值："a:600519"、"us:AAPL"、"crypto:BTCUSDT"，或只有代码。 */
+export function parseSecAttr(attr) {
+  const s = String(attr ?? '').trim()
+  const i = s.indexOf(':')
+  return i > 0 ? { kind: s.slice(0, i).toLowerCase(), code: s.slice(i + 1) } : { kind: '', code: s }
+}
+
+const alnum = (s) => String(s ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '')
+
+/**
+ * 证券行（7.2 节第 4 条）：有代码就要有名称，有名称就要有代码。加密没有中文名时只显示交易对，不算缺名称。
+ * rows: extractV5 的 secRows；source 为 data-sec（v5 约定）或 sec-class（现状 SecName）。
+ */
+export function evaluateSecRows(rows, source = 'data-sec') {
+  const missingName = []
+  const missingCode = []
+  for (const row of rows ?? []) {
+    const text = String(row.text ?? '')
+    if (isPendingName(text)) continue
+    const { kind: attrKind, code: attrCode } = parseSecAttr(row.attr)
+    const kind = (row.kind || attrKind || '').toLowerCase()
+    let code = attrCode
+    if (!code) code = findCodes(text)[0] ?? ''
+    const hasCode = code ? alnum(text).includes(alnum(code)) || (kind === 'crypto' && alnum(text).includes(alnum(code).replace(/(USDT|USDC|USD|BTC|ETH)$/, ''))) : false
+    let hasName = hasNameToken(text, code)
+    if (!hasName && kind === 'us') hasName = /[A-Za-z]{3,}/.test(text.split(code).join(' ').replace(/\b(?:NASDAQ|NYSE|ETF|US)\b/gi, ' '))
+    if (!hasName && kind === 'crypto') hasName = true
+    const sample = { where: row.where ?? '', code: code || '—', sample: truncate(text, 60) }
+    if (code && hasCode && !hasName) missingName.push(sample)
+    else if (hasName && !hasCode) missingCode.push(sample)
+  }
+  return { source, total: (rows ?? []).length, missingName, missingCode }
+}
+
+const CANVAS_CODE = /^(?:sh|sz|bj|SH|SZ|BJ)?(\d{6})(?:\.(?:SH|SZ|BJ|sh|sz|bj))?$/
+
+/**
+ * 图表坐标轴只写代码（7.2 节第 4 条的图表部分，例：持仓收益归因的纵轴）。charts: extractV5 的 canvasCharts。
+ * 一个代码标签附近（上下 18px、左右 160px）有带汉字的标签就算有名称（两行标签“贵州茅台 / 600519”）。
+ * 为了不把数值轴当代码：同一张图里至少 2 个代码标签，或者这个代码在页面文字里也出现过，才判。
+ */
+export function findCanvasBareCodes(charts) {
+  const out = []
+  for (const chart of charts ?? []) {
+    const labels = chart.labels ?? []
+    const codes = labels.filter((l) => CANVAS_CODE.test(l.text) && VALID_FIRST_DIGIT.test(l.text.match(CANVAS_CODE)[1]))
+    const han = labels.filter((l) => /\p{Script=Han}{2,}/u.test(l.text))
+    const bare = codes.filter((l) => (codes.length >= 2 || l.inPage) && !han.some((h) => Math.abs(h.y - l.y) <= 18 && Math.abs(h.x - l.x) <= 160))
+    if (bare.length) out.push({ where: chart.where ?? '', codes: Array.from(new Set(bare.map((l) => l.text.match(CANVAS_CODE)[1]))) })
+  }
+  return out
+}
+
+/** 值格子：在 classifyCell 之外，把“—°”“—%”“--”这类带单位的占位也算占位。 */
+export function classifyValueCell(raw) {
+  const kind = classifyCell(raw)
+  if (kind !== 'text') return kind
+  return /^[—–\-－]{1,2}\s*[%°‰]?$/.test(String(raw ?? '').replace(/\s+/g, '')) ? 'placeholder' : 'text'
+}
+
+/**
+ * 满屏 0 和 —（7.2 节第 5 条）：同一个区块里“—”或 0 的格子超过 6 个且占值格子一半以上。
+ * leaves：按文档顺序的短叶子文本；containers：[{ where, key, from, to }]，叶子区间。
+ * 嵌套的区块只报最里面那一个。
+ */
+export function findPlaceholderBlocks(leaves, containers, { minBad = 7, threshold = 0.5 } = {}) {
+  const kinds = (leaves ?? []).map(classifyValueCell)
+  const flagged = []
+  for (const c of containers ?? []) {
+    let bad = 0
+    let num = 0
+    for (let i = c.from; i < c.to; i++) {
+      if (kinds[i] === 'zero' || kinds[i] === 'placeholder') bad += 1
+      else if (kinds[i] === 'number') num += 1
+    }
+    if (bad >= minBad && bad / (bad + num) > threshold) flagged.push({ where: c.where ?? '', key: c.key ?? '', from: c.from, to: c.to, bad, values: bad + num })
+  }
+  return flagged.filter((a, i) => !flagged.some((b, j) => j !== i && a.from <= b.from && b.to <= a.to && (b.to - b.from < a.to - a.from || j > i)))
+    .map(({ where, key, bad, values }) => ({ where, key, bad, values }))
+}
+
+/** 空状态高度（7.2 节第 6 条）：≤160px。 */
+export function evaluateEmptyStates(list, { max = 160 } = {}) {
+  return (list ?? []).filter((e) => e.height > max).map((e) => ({ where: e.where ?? '', height: e.height, text: truncate(e.text, 40) }))
+}
+
+/** 二级导航（7.2 节第 8 条）：只有一页的工作区不该出现二级导航条。 */
+export function evaluateSubnav(subnavs) {
+  return (subnavs ?? []).filter((s) => (s.items ?? []).length <= 1).map((s) => ({ label: s.label ?? '', items: s.items ?? [] }))
+}
+
+/** 紧急资讯遮挡（7.2 节第 7 条）：没有通知条出现时记“未观察”。 */
+export function evaluateOcclusion(occlusion) {
+  const o = occlusion ?? {}
+  const seen = new Set()
+  const hits = (o.hits ?? []).filter((h) => { const k = `${h.notice}|${h.covered}`; if (seen.has(k)) return false; seen.add(k); return true })
+  return { observed: (o.notices ?? 0) > 0, bar: !!o.bar, hits, guarded: o.guarded ?? [] }
+}
+
+/** v5 顶栏（方案 5.1、5.2）。可选项：美股插件在运行时显示“美股”，加密模块开启时显示“加密”。 */
+export const V5_TOPBAR = { nav: ['今日', 'A股', '美股', '加密', '云图', '选股', '资讯', '策略', '持仓', '研究'], optional: ['美股', '加密'], controls: 5 }
+
+/** 一级导航换行：有一项的顶部比最高那一项低出它自身高度的一半以上（几个像素的错位不算）。 */
+export function isWrapped(boxes) {
+  const list = (boxes ?? []).filter((b) => b && b.height > 0)
+  if (list.length < 2) return false
+  const top = Math.min(...list.map((b) => b.top))
+  return list.some((b) => b.top - top > b.height / 2)
+}
+
+const navKey = (s) => String(s ?? '').replace(/\s+/g, '').replace(/[▾▼*]/g, '')
+
+/**
+ * 顶栏控件计数（7.2 节第 3 条）。bar: extractTopBar 的输出；options: { us, crypto } 为对应入口应否出现。
+ * 返回 { pass, nav, expectedNav, missing, extra, controls, expectedControls, overflow, folded, wrapped, width }。
+ */
+export function evaluateTopBar(bar, { us = true, crypto = true } = {}) {
+  if (!bar?.found) return { pass: false, found: false, findings: ['没有找到顶栏'] }
+  const expected = V5_TOPBAR.nav.filter((label) => (label === '美股' ? us : label === '加密' ? crypto : true))
+  const nav = (bar.navItems ?? []).map(navKey)
+  const wrapped = bar.wrapped ?? isWrapped(bar.navBoxes)
+  // 现状 1440 以下把后几项折进“更多 ▾”（top-nav-more）；导航里出现“更多”也算折叠。
+  const folded = !!bar.folded || nav.includes('更多')
+  const missing = expected.filter((label) => !nav.includes(navKey(label)))
+  const extra = (bar.navItems ?? []).filter((label) => navKey(label) !== '更多' && !expected.map(navKey).includes(navKey(label)))
+  const findings = []
+  if (missing.length) findings.push(`顶栏缺：${missing.join('、')}`)
+  if (extra.length) findings.push(`顶栏多出：${extra.join('、')}`)
+  if ((bar.controls ?? []).length !== V5_TOPBAR.controls) findings.push(`右侧控件 ${(bar.controls ?? []).length} 个（目标 ${V5_TOPBAR.controls} 个）`)
+  if (bar.overflow) findings.push(`${bar.viewportWidth} 宽度下顶栏横向溢出`)
+  if (folded) findings.push(`${bar.viewportWidth} 宽度下一级导航折进了“更多”`)
+  if (wrapped) findings.push(`${bar.viewportWidth} 宽度下一级导航换行`)
+  // W2 的标记（market-group、topbar-utils）还没上线时，计数按现状结构量，结论里记“未上线”。
+  const markers = bar.markers ?? {}
+  const notLive = ['marketGroup', 'utils'].filter((k) => markers[k] === false).map((k) => (k === 'utils' ? 'topbar-utils' : 'market-group'))
+  return {
+    pass: findings.length === 0, found: true, width: bar.viewportWidth, notLive,
+    nav: bar.navItems ?? [], expectedNav: expected, missing, extra,
+    controls: bar.controls ?? [], expectedControls: V5_TOPBAR.controls,
+    overflow: !!bar.overflow, folded, wrapped: !!wrapped, findings,
+  }
+}
+
+/** 汇总 v5 的页面检查（runPageChecks 在 snapshot.v5 存在时调用）。 */
+export function runV5Checks(v5, { hash = '', bareCodes = [] } = {}) {
+  const vh = v5?.viewport?.height ?? 900
+  const smallText = countSmallText(v5?.smallText, { viewportHeight: vh, limit: smallTextLimit(hash) })
+  const fBadges = summarizeFBadges(v5?.fBadges, { viewportHeight: vh })
+  const secRows = evaluateSecRows(v5?.secRows, v5?.secSource)
+  const canvasBare = findCanvasBareCodes(v5?.canvasCharts)
+  const nameCode = {
+    secSource: secRows.source, secRows: secRows.total, missingName: secRows.missingName, missingCode: secRows.missingCode,
+    canvas: canvasBare, canvasHook: !!v5?.canvasHook, charts: (v5?.canvasCharts ?? []).length,
+    total: secRows.missingName.length + secRows.missingCode.length + canvasBare.reduce((n, c) => n + c.codes.length, 0) + (bareCodes?.length ?? 0),
+  }
+  return {
+    smallText, fBadges, nameCode,
+    placeholders: findPlaceholderBlocks(v5?.leaves, v5?.containers),
+    emptyTall: evaluateEmptyStates(v5?.empties), emptySource: v5?.emptySource ?? '', empties: (v5?.empties ?? []).length,
+    subnavSingle: evaluateSubnav(v5?.subnavs), subnavs: (v5?.subnavs ?? []).length, subnavSource: v5?.subnavSource ?? '',
+    occlusion: evaluateOcclusion(v5?.occlusion),
+  }
+}
+
 /** 自动检查发现对应的问题级别（README 第 5 节）。 */
 export function autoFindingSeverity(kind) {
   return {
     rawError: 'P1', bareCode: 'P1', zeroWall: 'P1', firstScreen: 'P0', pendingName: 'P2', zeroRow: 'P2',
     aiUnmarked: 'P1', rawJson: 'P2', helpMissing: 'P2', multiSave: 'P2', nativeFile: 'P2', shellRequests: 'P2', firstScreenApi: 'P2', notifyOverlap: 'P2',
+    // v5 W0（方案 7.2）
+    smallText: 'P1', fBadge: 'P1', nameCode: 'P1', placeholderBlock: 'P1', occlusion: 'P1', topBar: 'P2', emptyTall: 'P2', subnavSingle: 'P2',
   }[kind] ?? 'P2'
 }
 
@@ -540,6 +795,8 @@ export const DIMENSIONS = {
 
 /** 场景状态：脚本能判断的“不能评”原因（报告里替代分数）。 */
 export const STATUS_LABEL = { 'not-live': '页面尚未上线', 'no-model': '未配置模型', 'not-observed': '未观察' }
+/** v5 场景每一步的状态：未上线的步骤记“未上线”，不让场景失败（方案 8.3 W0）。 */
+export const STEP_LABEL = { pass: '通过', fail: '未通过', 'not-live': '未上线', 'not-observed': '未观察', info: '观测' }
 
 function truncate(text, max) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim()
