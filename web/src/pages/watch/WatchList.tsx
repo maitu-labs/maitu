@@ -142,11 +142,12 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
   const latest = useRef({ items, current, onOpen })
   latest.current = { items, current, onOpen }
   // ↑↓ 切换并打开：焦点在输入框、下拉、对话框、分隔条（↑↓ 调面板高度）里时不抢键；MarketList 自己处理过的键（defaultPrevented）不再处理。
+  // 分类、周期、页签这些标签栏只用 ←→，点过之后焦点留在那里 ↑↓ 仍然切股票（和旧版一致）。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
       const t = e.target as HTMLElement | null
-      if (t && (t.isContentEditable || t.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], dialog, [role="listbox"], [role="separator"], [role="tablist"], [role="slider"]'))) return
+      if (t && (t.isContentEditable || t.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], dialog, [role="listbox"], [role="separator"], [role="slider"]'))) return
       const { items: list, current: cur, onOpen: open } = latest.current
       if (!list.length) return
       e.preventDefault()

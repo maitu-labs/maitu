@@ -379,10 +379,11 @@ function CNWatchPage() {
   const openItem = useCallback((it: { kind: string; code: string }) => { location.hash = quoteHash(it) }, [])
   useEffect(() => {
     if (!pendingFirst || groupLoading) return
-    setPendingFirst(false)
     const first = firstToOpen(group.items, sec)
     if (first) openItem(first)
-    else if (!sec) openRemembered() // 深链的分类是空的：退回上次看的
+    // 深链的分类是空的：退回上次看的；自选还没读到时先等着（读到后 openRemembered 变化会再跑一次）。
+    else if (!sec && !openRemembered()) return
+    setPendingFirst(false)
   }, [pendingFirst, groupLoading, group, sec, openItem, openRemembered])
 
   // 行情订阅：可见分组 + 标签页（3 秒一批）；焦点证券 1.5 秒并 3 秒 REST 兜底
@@ -467,6 +468,7 @@ function CNWatchPage() {
     setWatchBusy(true)
     const op = isWatched ? api.unwatchStock(item.kind, item.code) : api.watchStock(item.kind, item.code)
     op.then(() => {
+      if (item.kind === 'ofund') funds.reload() // 场外基金的“基金”分类读 /api/funds，星标改的是同一份清单
       setWatched((prev) => isWatched ? (prev ?? []).filter((it) => it.kind !== item.kind || it.code !== item.code) : [item, ...(prev ?? [])])
       toast.success(isWatched ? `已将 ${secLabel(item.code, name)} 移出自选` : `已将 ${secLabel(item.code, name)} 加入自选`)
     }, (e: Error) => toast.error(e.message)).finally(() => setWatchBusy(false))

@@ -17,6 +17,8 @@ export type OtcFunds = {
   remove: (code: string) => Promise<boolean>
   sync: () => void
   search: (q: string) => Promise<FundInfo[]>
+  /** 重读清单（报价头的星标加删场外基金后调用）。 */
+  reload: () => void
 }
 
 const message = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e))
@@ -53,5 +55,5 @@ export function useOtcFunds(): OtcFunds {
   }, [setJob])
   const search = useCallback((q: string) => api.searchFunds(q), [])
 
-  return { watched, infoCount, configured, error, running: job?.state === 'running', add, remove, sync, search }
+  return { watched, infoCount, configured, error, running: job?.state === 'running', add, remove, sync, search, reload: load }
 }

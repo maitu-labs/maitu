@@ -2,7 +2,7 @@
 // - 指数：成分涨跌前 5 / 后 5 + 涨跌家数。复用云图的范围接口（同一个查询缓存键，和云图页共用一份数据）；
 //   指数对不上云图范围（如中证 500）或接口不可用时，不渲染这张卡（右栏整列收起），不画空表。
 // - 场外基金：净值、净值日期、本地条数，以及“同步净值”“移出”（取数与场外基金页相同）。
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api, type MarketCloud, type WatchedFund } from '../../api'
 import { fmtNumber } from '../../fmt'
 import { useQuery } from '../../hooks/useQuery'
@@ -24,10 +24,15 @@ export function useIndexMembers(code: string | null): { data: IndexMembers | nul
   const q = useQuery<MarketCloud>(scope ? cloudQueryKey(scope, 'mv') : null, () => api.marketCloud(scope ?? 'all', 'mv'), { staleMs: 30_000, intervalMs: poll })
   const cloud = scope ? q.data ?? null : null
   useEffect(() => { setPoll(cloudPollMs(cloud)) }, [cloud])
+  // 解码整个范围（上千只）只在数据变了时做一次。
+  const data = useMemo<IndexMembers | null>(() => {
+    if (!code || !cloud) return null
+    const view = scopeForIndex(code, cloud.scopes)
+    const board = view ? memberBoard(cloud) : null
+    return view && board ? { scopeName: view.name, board, refresh: refreshText(cloud) } : null
+  }, [code, cloud])
   if (!code || !scope || !cloud) return { data: null, loading: !!scope && q.loading }
-  const view = scopeForIndex(code, cloud.scopes)
-  const board = view ? memberBoard(cloud) : null
-  return { data: view && board ? { scopeName: view.name, board, refresh: refreshText(cloud) } : null, loading: false }
+  return { data, loading: false }
 }
 
 function MemberList({ rows }: { rows: MemberRow[] }) {

@@ -9,7 +9,7 @@
   .wterm-host { height: max(560px, calc(100vh - var(--term-host-top, 120px))); min-height: 0; }
   .wterm-host > .term { padding: 0; }
   /* 三栏里的面板贴合 1px 分割线：去掉卡片的边框、圆角与阴影。 */
-  .wterm-host .term-right .panel, .wterm-host .term-main .panel { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+  .wright > .panel { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
   .wterm-host .term-right { display: flex; flex-direction: column; }
   .wright { display: flex; flex: 1; min-height: 0; flex-direction: column; }
   .wright > .panel { flex-shrink: 0; }

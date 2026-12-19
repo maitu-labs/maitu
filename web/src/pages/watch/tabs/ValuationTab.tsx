@@ -116,8 +116,8 @@ export function ValuationTab({ model, setValTab, valWin, setValWin, follow, setF
   kind?: string
 }) {
   if (!model) {
-    return kind === 'index' || kind === 'ofund'
-      ? <MissingBlock className="m-3" reason={kind === 'index' ? '指数的估值分位在估值页' : '场外基金没有估值分位'} action={kind === 'index' ? { label: '去估值页', href: hashHref(pageHref('valuation')) } : null} />
+    return kind !== 'stock'
+      ? <MissingBlock className="m-3" reason={kind === 'index' ? '指数的估值分位在估值页' : '基金没有 PE / PB 估值分位'} action={kind === 'index' ? { label: '去估值页', href: hashHref(pageHref('valuation')) } : null} />
       : <MissingBlock className="m-3" reason="没有历史估值：回填日线扩展数据后才有 PE / PB 分位" action={{ label: '去数据健康补齐', href: hashHref(pageHref('data')) }} />
   }
   const { pe, pb } = model
