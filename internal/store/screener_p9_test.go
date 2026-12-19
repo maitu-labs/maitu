@@ -233,3 +233,24 @@ func TestScreenerForwardReturnsUseMarketCalendarAndKeepDelisted(t *testing.T) {
 		t.Fatalf("截面后仅 42 个交易日：ret20=%v ret120=%v", late[0].Ret20Fwd, late[0].Ret120Fwd)
 	}
 }
+
+func TestCorpActionsCashTTMCountsNextYearSamePayoutOnce(t *testing.T) {
+	c := NewCorpActions()
+	// 茅台式一年两次分红：除权日每年差一两天，12-18 时自然年窗口里会落进 2025-12-19、2026-06-26、2026-12-18 三笔。
+	c.AddDividend("M", "2025-06-26", 27.673)
+	c.AddDividend("M", "2025-12-19", 23.957)
+	c.AddDividend("M", "2026-06-26", 28.02423)
+	c.AddDividend("M", "2026-12-18", 25.6)
+	if got, want := c.CashTTM("M", "2026-12-18"), 28.02423+25.6; math.Abs(got-want) > 1e-9 {
+		t.Fatalf("2025-12-19 已被下一年同期取代：CashTTM = %v, want %v", got, want)
+	}
+	if got, want := c.CashTTM("M", "2026-12-17"), 23.957+28.02423; math.Abs(got-want) > 1e-9 {
+		t.Fatalf("新一笔除权前：CashTTM = %v, want %v", got, want)
+	}
+	// 一年一次、除权日提前两天：窗口里两笔只算新的。
+	c.AddDividend("A", "2025-06-20", 1)
+	c.AddDividend("A", "2026-06-18", 1.2)
+	if got := c.CashTTM("A", "2026-06-18"); math.Abs(got-1.2) > 1e-9 {
+		t.Fatalf("年度分红不应翻倍：%v", got)
+	}
+}

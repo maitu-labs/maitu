@@ -4,7 +4,7 @@ import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { ArrowDownRight, ArrowUpRight, Power, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import { api, ApiError, type CryptoBackfillStatus, type CryptoKlineMeta, type CryptoState, type CryptoTick, type CryptoUnavailable, type Kline } from './api'
 import { useChartTheme } from './hooks/useChartTheme'
-import { RENDERERS, useKlineRenderer, type KlineData } from './kline/kline'
+import { RENDERERS, knownVolume, useKlineRenderer, type KlineData } from './kline/kline'
 import { useToast } from './ui/Feedback'
 import { useLiveStream } from './hooks/useLiveStream'
 import { STREAM_STATUS_TEXT, useStreamStatus } from './hooks/streamHub'
@@ -283,7 +283,8 @@ export default function Crypto() {
         return [...prev.slice(0, -1), { ...last, c: tick.price, h: Math.max(last.h, tick.price), l: Math.min(last.l, tick.price) }]
       }
       const open = bucket - last.t === duration ? last.c : tick.price
-      return [...prev, { t: bucket, o: open, h: Math.max(open, tick.price), l: Math.min(open, tick.price), c: tick.price, v: 0, q: 0 }]
+      // 实时价拼出来的这根还没收盘，交易所没给量：量记为 NaN（图上不画、图例不显示），收盘后补拉的真实 K 线会替换它。
+      return [...prev, { t: bucket, o: open, h: Math.max(open, tick.price), l: Math.min(open, tick.price), c: tick.price, v: Number.NaN, q: Number.NaN }]
     })
   }
   const applyMinute = (event: CryptoBar) => {
@@ -449,7 +450,7 @@ export default function Crypto() {
       open: bars.map((b) => b.o),
       high: bars.map((b) => b.h),
       low: bars.map((b) => b.l),
-      volume: bars.map((b) => b.v),
+      volume: bars.map((b) => knownVolume(b.v)),
       title: `${symbol} ${IV_TEXT[interval] ?? interval}${market === 'perp' ? ' · 永续' : ''}`,
       digits: digitsFor(close[close.length - 1]),
       volUnit: baseOf(symbol),

@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { klineTooltipPrice, klineTooltipVol, klineVisibleRange, tradeFocusBounds } from './kline.ts'
+import { initialVisibleFrom, klineTooltipPrice, klineTooltipVol, klineVisibleRange, knownVolume, tradeFocusBounds } from './kline.ts'
+
+test('initialVisibleFrom shows the latest 250 bars by default and a whole US 1-minute session when asked', () => {
+  assert.equal(initialVisibleFrom(1000), 750)
+  assert.equal(initialVisibleFrom(100), 0)
+  // 美股 1 分钟常规时段 390 根：默认只显示后 250 根（北京时间 00:50 以后），整段显示从 0 开始。
+  assert.equal(initialVisibleFrom(390), 140)
+  assert.equal(initialVisibleFrom(390, 390), 0)
+})
+
+test('knownVolume hides the volume of a live bar built from price ticks', () => {
+  assert.equal(knownVolume(12.5), 12.5)
+  assert.equal(knownVolume(0), 0)
+  assert.equal(knownVolume(Number.NaN), null)
+})
 
 test('tradeFocusBounds returns inclusive dates and handles missing ranges', () => {
   const data = { dates: ['2026-01-01', '2026-01-02', '2026-01-03'], tradeFocus: { from: '2026-01-02', to: '2026-01-03', open: false } }

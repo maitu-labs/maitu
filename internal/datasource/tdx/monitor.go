@@ -27,8 +27,13 @@ var (
 )
 
 // CapitalFlow 是单只标的当日与五日资金流向（单位：元，gotdx MACCapitalFlow 口径）。
-// 当日列序为主力流入/流出、散户流入/流出；五日列序为主力买入/卖出、超大/大/中/小单净额。
-// 净额由流入减流出（或买入减卖出）推算。
+// 当日列序为主力流入/流出、散户流入/流出；五日列序为“主力买入/卖出”、超大/大/中/小单净额。
+//
+// 两套分类口径不同（v5-D 实测核对）：
+//   - 当日只有“主力 / 散户”两分（主力净额 + 散户净额 ≈ 0），没有按单笔金额分档的数据，今日主力净额 = 流入 − 流出。
+//   - 五日的超大/大/中/小单四档净额合计 ≈ 0，按单笔金额分档；五日“主力买入/卖出”两列语义没有文档（gotdx 也标“待确认”），
+//     买入 − 卖出与四档对不上（600519：−0.05 亿 vs 超大 + 大 −10.1 亿，东财五日主力 −10.7 亿）。
+//     所以五日主力净额按行情软件的通行口径取“超大单 + 大单”，与下面四档同一套分类，两列原值只保留不展示。
 type CapitalFlow struct {
 	TodayMainIn      float64 // 当日主力流入（元）
 	TodayMainOut     float64 // 当日主力流出（元）
@@ -38,7 +43,7 @@ type CapitalFlow struct {
 	TodayRetailNetIn float64 // 当日散户净流入（元）
 	FiveDayMainBuy   float64 // 五日主力买入（元）
 	FiveDayMainSell  float64 // 五日主力卖出（元）
-	FiveDayMainNetIn float64 // 五日主力净流入（元）
+	FiveDayMainNetIn float64 // 五日主力净流入（元）= 五日超大单 + 五日大单
 	FiveDaySuperNet  float64 // 五日超大单净额（元）
 	FiveDayLargeNet  float64 // 五日大单净额（元）
 	FiveDayMediumNet float64 // 五日中单净额（元）
@@ -221,13 +226,16 @@ func (m *monitorClient) CapitalFlow(code string) (CapitalFlow, error) {
 		TodayRetailNetIn: reply.TodayRetailNetIn,
 		FiveDayMainBuy:   reply.FiveDayMainBuy,
 		FiveDayMainSell:  reply.FiveDayMainSell,
-		FiveDayMainNetIn: reply.FiveDayMainNetIn,
+		FiveDayMainNetIn: fiveDayMainNet(reply.FiveDaySuperNet, reply.FiveDayLargeNet),
 		FiveDaySuperNet:  reply.FiveDaySuperNet,
 		FiveDayLargeNet:  reply.FiveDayLargeNet,
 		FiveDayMediumNet: reply.FiveDayMediumNet,
 		FiveDaySmallNet:  reply.FiveDaySmallNet,
 	}, nil
 }
+
+// fiveDayMainNet：五日主力净额 = 超大单净额 + 大单净额（与四档同一套按单笔金额的分类）。
+func fiveDayMainNet(super, large float64) float64 { return super + large }
 
 func (m *monitorClient) Unusual(market uint8, start, count uint32) ([]Unusual, error) {
 	m.mu.Lock()

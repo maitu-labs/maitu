@@ -91,23 +91,26 @@ type Server struct {
 	startedAt      time.Time
 	allowedHosts   map[string]bool
 
-	pmSim                *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
-	stockSource          string       // 个股数据源名称，仅用于展示
-	screenerCache        screenerCache
-	boardIndex           boardIndex
-	marketBreadth        marketBreadthCache
-	radarState           radarState
-	liveQuotes           *job.LiveQuoteHub
-	us                   *job.USMarket
-	usIntraday           usIntradayCache
-	usSearchMu           sync.Mutex
-	usSearchCache        map[string]usSearchEntry
-	usSplitChecked       map[string]time.Time // 除权当天向插件确认拆股的时间（代码|美东日期），同一天 10 分钟最多一次
-	funding              fundingMonitor
-	cryptoFetchGroup     singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
-	priceAlerts          *job.AlertEngine
-	indexWarmup          *job.IndexWarmup
-	intraday             *tdxIntradayPool
+	pmSim            *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
+	stockSource      string       // 个股数据源名称，仅用于展示
+	screenerCache    screenerCache
+	boardIndex       boardIndex
+	marketBreadth    marketBreadthCache
+	radarState       radarState
+	liveQuotes       *job.LiveQuoteHub
+	us               *job.USMarket
+	usIntraday       usIntradayCache
+	usSearchMu       sync.Mutex
+	usSearchCache    map[string]usSearchEntry
+	usSplitChecked   map[string]time.Time // 除权当天向插件确认拆股的时间（代码|美东日期），同一天 10 分钟最多一次
+	funding          fundingMonitor
+	cryptoFetchGroup singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
+	priceAlerts      *job.AlertEngine
+	indexWarmup      *job.IndexWarmup
+	intraday         *tdxIntradayPool
+	// consistency 是数据健康“数值一致性”的后台检查结果；intradayProbe 联网核对分时根数（只在正式运行时设置，测试可替换）。
+	consistency          consistencyState
+	intradayProbe        func(ctx context.Context, now time.Time) []intradayCount
 	quoteEngine          *quote.Engine // V9b 行情引擎（可为 nil）
 	tdxMonitor           *job.TDXMonitor
 	datasets             *job.DatasetSync
@@ -206,10 +209,14 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		job.RegisterFactorRankSync(runner, st)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)
+		runner.OnDailySync(srv.home.myday.invalidateBase)
 		runner.OnFastSync(srv.indexWarmup.QueueRadar)
 	}
 	srv.pmSim = opt.PMSim
 	srv.initHome()
+	if opt.Static != nil {
+		srv.intradayProbe = srv.probeIntradayCounts
+	}
 	// 在服务启动后后台构建一次当前选股与广度快照，首屏直接读取内存结果。
 	if opt.Static != nil {
 		srv.goBackground(func(ctx context.Context) {
