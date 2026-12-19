@@ -107,3 +107,9 @@ export function searchHelp(query: string, limit = 20): { key: string; entry: Hel
   }
   return hits.sort((a, b) => a.score - b.score).slice(0, limit).map(({ key, entry }) => ({ key, entry }))
 }
+
+// ---- v6-W3：信号表现与策略路由壳占位页（help/signals.ts）。键不与其他分组重复；signals 页的“这页怎么用”以这里为准 ----
+import { SIGNALS_HELP, SIGNALS_PAGES } from './signals.ts'
+HELP_GROUPS.signals = SIGNALS_HELP
+Object.assign(HELP, SIGNALS_HELP)
+Object.assign(PAGE_HELP, SIGNALS_PAGES)

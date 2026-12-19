@@ -19,14 +19,21 @@ test('选股：方案是一行标签，每个标签只挂一个紧凑战绩徽�
   assert.doesNotMatch(s, /type="date"/, '日期统一用 DateField（YYYY-MM-DD）')
 })
 
-test('战绩：表格带 signal-table 标记，页面不再常驻“怎么用这张表”', () => {
+test('信号表现：表格带 signal-table 标记，表头分“历史回测”“上线以来”两组，页面不再常驻“怎么用这张表”，也没有回测入口和分档', () => {
   const s = src('./pages/strategy/StrategyHome.tsx')
   assert.match(s, /data-ux-block="signal-table"/)
   assert.match(s, /data-ux-block="track-overview"/)
   assert.doesNotMatch(s, /怎么用/)
-  assert.match(s, /<PageHeader title="信号战绩" page="signals"/)
+  // v6-W3（方案 6.4）：页面改名“信号表现”；两组列各自的数字带 data-evidence；“回测一个策略”挪到策略库占位页；择时明细默认折叠。
+  assert.match(s, /<PageHeader title="信号表现" page="signals"/)
+  assert.match(s, /历史回测（用过去的数据算）/)
+  assert.match(s, /上线以来/)
+  assert.match(s, /evidence="backtest"/)
+  assert.match(s, /evidence="live"/)
+  assert.match(s, /<Signals collapsed \/>/)
+  assert.doesNotMatch(s, /BacktestEntry|TIER_META|值得信|待观察|不建议参考/)
   const css = src('./pages/strategy/strategy.css')
-  assert.match(css, /\.track-overview thead th \{[^}]*position: sticky/)
+  assert.match(css, /\.track-overview thead \{[^}]*position: sticky/)
 })
 
 test('回测：6 个工作台都套同一个“左参数 + 右结果”骨架，日期统一用 DateField，参网格与母组合懒加载', () => {
