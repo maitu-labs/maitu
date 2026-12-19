@@ -78,12 +78,12 @@ export function amountCompare(amount: HomeAmountV4 | null | undefined): { text: 
   if (!amount) return { text: '', tone: 'flat' }
   if (amount.comparable && amount.prevSame && amount.prevSame > 0) {
     const r = amount.today / amount.prevSame - 1
-    return { text: `比上一交易日同时 ${r >= 0 ? '多' : '少'} ${Math.abs(r * 100).toFixed(1)}%`, tone: toneOf(r) }
+    return { text: `比上一交易日同时 ${r >= 0 ? '多' : '少'} ${Math.abs(r * 100).toFixed(2)}%`, tone: toneOf(r) }
   }
   if (amount.prevTotal && amount.prevTotal > 0) {
     if (amount.final && amount.today > 0) {
       const r = amount.today / amount.prevTotal - 1
-      return { text: `比上一交易日全天 ${r >= 0 ? '多' : '少'} ${Math.abs(r * 100).toFixed(1)}%`, tone: toneOf(r) }
+      return { text: `比上一交易日全天 ${r >= 0 ? '多' : '少'} ${Math.abs(r * 100).toFixed(2)}%`, tone: toneOf(r) }
     }
     return { text: `上一交易日全天 ${moneyText(amount.prevTotal)}`, tone: 'flat' }
   }
@@ -244,7 +244,7 @@ export function blockedRemedy(blocked: DataBlocked | undefined, now: Date = new 
 export function temperatureFallback(prev: DayScore | undefined, blocked: DataBlocked | undefined): { text: string; title: string } | null {
   const reason = blocked?.missing?.length ? `今日缺${blocked.missing.join('、')}` : '今日有指标尚未发布'
   if (prev?.tS == null || !prev.date) return null
-  return { text: `温度 ${prev.tS.toFixed(1)}°（${prev.date.slice(5)}）`, title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
+  return { text: `温度 ${prev.tS.toFixed(1)}°（${prev.date.slice(5)}，今日缺数据）`, title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
 }
 
 // ---- v4 P8 ----
@@ -396,7 +396,7 @@ export function overnightTitle(groups: { label: string; items: { code: string; n
 }
 
 /**
- * v5 W6：指数带“沪深成交额”下面的一行（短形式，键 值）：“放量 +8.6%”“缩量 −3.1%”；完整的比较口径放在悬停里（amountCompare 的原句）。
+ * v5 W6：指数带“沪深成交额”下面的一行（短形式，键 值）：“放量 +8.61%”“缩量 −3.12%”（两位小数，与今日速览一致）；完整的比较口径放在悬停里（amountCompare 的原句）。
  * 只有上一交易日全天、还不能比时写“昨全天 1.10 万亿”；什么都没有时为空。
  */
 export function amountCompareShort(amount: HomeAmountV4 | null | undefined): { text: string; title: string; tone: Tone } {
@@ -405,7 +405,8 @@ export function amountCompareShort(amount: HomeAmountV4 | null | undefined): { t
   const base = amount.comparable && amount.prevSame && amount.prevSame > 0 ? amount.prevSame : amount.final && amount.prevTotal ? amount.prevTotal : 0
   if (base > 0) {
     const r = amount.today / base - 1
-    return { text: `${r >= 0 ? '放量' : '缩量'} ${pctText(r, 1)}`, title: full.text, tone: full.tone }
+    // 两位小数：与今日速览（事实包百分比统一两位）同一写法，同一屏不会出现“−0.4%”和“0.35%”。
+    return { text: `${r >= 0 ? '放量' : '缩量'} ${pctText(r, 2)}`, title: full.text, tone: full.tone }
   }
   return { text: `昨全天 ${moneyText(amount.prevTotal)}`, title: full.text, tone: 'flat' }
 }

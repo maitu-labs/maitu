@@ -64,3 +64,12 @@ test('sufficient results lead with a one-sentence conclusion and chart, the raw 
   assert.ok(markup.indexOf('<table') > detailsAt, '原表折叠在明细里')
   assert.match(markup, /五分位组合月均收益/)
 })
+
+test('v5 W9: column abbreviations explain themselves on hover; the long paragraph above the table is gone', () => {
+  const dividend = { ...zeroFactor('dividend', '红利'), months: 130, rankIc: 0.052, ir: 0.6, hitRate: 0.7, quintiles: [0.002, 0.004, 0.005, 0.007, 0.009], sampleCount: 480000 }
+  const markup = html(h(FactorResearchPanel, { research: { ...base, samples: 480000, sufficient: true, factors: [dividend] } }))
+  assert.match(markup, /data-term="rankIc"/)
+  assert.match(markup, /data-term="factorIr"/)
+  assert.doesNotMatch(markup, /IR：Rank IC 的稳定程度，越高越稳。换手：/, '明细上方不再常驻一段说明')
+  assert.match(markup, /data-help-key|help-tip-btn/, '面板标题旁有 ⓘ')
+})

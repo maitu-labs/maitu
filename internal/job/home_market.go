@@ -168,11 +168,26 @@ func (h *HomeMarket) Status() HomeMarketStatus {
 	return HomeMarketStatus{Snapshot: h.snap, LastError: h.lastErr, LastTry: h.lastTry, Scanning: h.scanning, NoTrades: h.noTrades}
 }
 
-// AmountCompare 返回今天截至 asOf 的沪深成交额与上一交易日同一时刻的成交额（没有可比曲线时 ok=false）。
-func (h *HomeMarket) AmountCompare(asOf time.Time) (prevSame, prevTotal float64, prevDay string, ok bool) {
+// AmountCompare 在早于 dataDay（快照数据所属的交易日）的最近一条分钟成交曲线上，取 asOf 同一时刻的累计成交额与全天成交额。
+// 没有早于 dataDay 的曲线时 day 为空；同一时刻没有点时 ok=false。
+//
+// v5：以前固定取“上一条”曲线。周末重启后上一条就是周五自己，周六看到的是“周五全天 ÷ 周五同一时刻”
+// （指数带放量 +36.3%）与“周五全天 ÷ 周五全天”（今日速览放量 0.00%）。现在按数据所属交易日挑，永远不和自己比。
+// fullDay 报告那条曲线是否扫到了收盘（最后一点在 15:00 及以后）：没扫到收盘时 prevTotal 只是半天，不能当全天用。
+func (h *HomeMarket) AmountCompare(dataDay string, asOf time.Time) (prevSame, prevTotal float64, prevDay string, ok, fullDay bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return compareCurve(h.curves.Prev, minuteOf(asOf))
+	var prev amountCurve
+	for _, c := range []amountCurve{h.curves.Today, h.curves.Prev} {
+		if c.Day != "" && c.Day < dataDay && len(c.Points) > 0 && c.Day > prev.Day {
+			prev = c
+		}
+	}
+	for _, p := range prev.Points {
+		fullDay = fullDay || p.Minute >= 15*60
+	}
+	prevSame, prevTotal, prevDay, ok = compareCurve(prev, minuteOf(asOf))
+	return prevSame, prevTotal, prevDay, ok, fullDay
 }
 
 // Start 在后台启动扫描循环（只启动一次；未启用定时任务时由首页的第一次请求懒启动）。
@@ -301,10 +316,12 @@ func (h *HomeMarket) scanOnce(ctx context.Context) {
 	}
 	h.noTrades = false
 	h.snap = snap
+	persist := false
 	if h.tradingDay(ctx, snap.AsOf.In(ds.Shanghai)) {
 		h.minutes.Record(snap.Day, snap.AsOf, snap.Stocks)
+		// 休市日扫到的是最近一个交易日的收盘：不记成“今天”的成交曲线（否则会把它挪成上一交易日，周一拿周五和“周六”比）。
+		persist = h.recordCurveLocked(snap)
 	}
-	persist := h.recordCurveLocked(snap)
 	curves := h.curves
 	hooks := append([]func(*HomeMarketSnapshot){}, h.onSnap...)
 	h.mu.Unlock()
@@ -519,10 +536,17 @@ func (h *HomeMarket) loadCurves(ctx context.Context) {
 	if json.Unmarshal([]byte(raw), &c) != nil {
 		return
 	}
-	today := h.now().In(ds.Shanghai).Format(time.DateOnly)
-	if c.Today.Day != "" && c.Today.Day != today {
-		// 进程重启跨了日：保存的“今天”已是上一交易日。
-		c.Prev, c.Today = c.Today, amountCurve{}
+	// 旧版本在休市日也记过曲线（数据其实是上一交易日的）：休市日的曲线丢掉。
+	for _, cur := range []*amountCurve{&c.Today, &c.Prev} {
+		if d, err := time.ParseInLocation(time.DateOnly, cur.Day, ds.Shanghai); err != nil || !h.tradingDay(ctx, d) {
+			*cur = amountCurve{}
+		}
+	}
+	// 进程重启跨了日也原样保留两条：AmountCompare 按数据所属交易日挑“早于它的最近一条”，不靠位置；
+	// 以前在这里把保存的“今天”挪成上一条，周末重启就把周四的曲线丢了，周六只能拿周五和自己比。
+	// 新交易日第一次记曲线时 recordCurveLocked 照常换日。
+	if c.Today.Day == "" && c.Prev.Day == "" {
+		return
 	}
 	h.curves = c
 }
@@ -548,6 +572,13 @@ func compareCurve(prev amountCurve, minute int) (same, total float64, day string
 		return 0, total, prev.Day, false
 	}
 	return pts[i].Amount, total, prev.Day, true
+}
+
+// SeedAmountCurves 直接设置“今天”与“上一条”分钟成交曲线（测试注入，不落盘）。
+func (h *HomeMarket) SeedAmountCurves(todayDay string, today []AmountPoint, prevDay string, prev []AmountPoint) {
+	h.mu.Lock()
+	h.curves = amountCurves{Today: amountCurve{Day: todayDay, Points: today}, Prev: amountCurve{Day: prevDay, Points: prev}}
+	h.mu.Unlock()
 }
 
 // SetNewClient 替换扫描客户端构造函数（测试注入假实现，不联网）。

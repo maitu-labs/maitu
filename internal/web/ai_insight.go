@@ -307,8 +307,10 @@ func (s *Server) marketBriefPack(ctx context.Context, subject string) (*facts.Pa
 	amount := b.AmountSH + b.AmountSZ
 	if amount > 0 {
 		p.Add(briefAmount, amount, facts.UnitYuan, asOf, scan)
-		if same, _, _, ok := s.home.market.AmountCompare(snap.AsOf); ok && same > 0 && !st.NoTrades {
-			p.Add(briefAmountChg, (amount/same-1)*100, facts.UnitPct, asOf, scan+"（与上一交易日同一时刻比）")
+		if a := s.homeAmountFor(snap); a.Comparable && !st.NoTrades {
+			if r, ok := a.Change(); ok {
+				p.Add(briefAmountChg, r*100, facts.UnitPct, asOf, scan+"（与上一交易日同一时刻比）")
+			}
 		}
 	}
 	maxAge := time.Minute

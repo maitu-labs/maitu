@@ -4,6 +4,7 @@ import { api, type ResearchNote } from './api'
 import { bjDateTime } from './fmt'
 import { useConfirm, useToast } from './ui/Feedback'
 import { ErrorState, EmptyState } from './ui/StateViews'
+import { NOTE_TEMPLATE } from './notesTargets'
 
 /** 可复用的研究笔记卡片，可绑定到个股、基金、组合或 Polymarket 事件。 */
 export function NotesBox({ target, label }: { target: string; label?: string }) {
@@ -101,7 +102,8 @@ export function NotesBox({ target, label }: { target: string; label?: string }) 
       )}
 
       {notes.length === 0 && !editing ? (
-        <EmptyState title="还没有研究笔记" hint="记下买入理由、要盯的指标和卖出条件，复盘时对照着看。" action={{ label: '写第一条笔记', onClick: () => setEditing({ id: 0, title: '', content: '', tags: '' }) }} />
+        <EmptyState title="还没有研究笔记" hint="记下买入理由和卖出条件，复盘时对照着看。" action={{ label: '写第一条笔记', onClick: () => setEditing({ id: 0, title: '', content: '', tags: '' }) }}
+          secondary={{ label: '用模板写', onClick: () => setEditing({ id: 0, title: '', content: NOTE_TEMPLATE.content, tags: NOTE_TEMPLATE.tags }) }} />
       ) : (
         <div className="divide-y divide-[var(--line)]">
           {notes.map((n) => (
