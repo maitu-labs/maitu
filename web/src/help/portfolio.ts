@@ -144,16 +144,6 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     source: '同一个模拟账户的数据，分段只是换个角度看。',
     track: '账户收益在资产条和“复盘”分段。',
   },
-  'rebalance-menu': {
-    title: '模拟调仓 ▾',
-    what: '页头的调仓菜单：按首页建议调整总仓位、按目标组合调仓、按目标组合 × 建议仓位；三项都先打开同一个预览。',
-    aim: 'time',
-    helps: '想整体调仓时从这里进，先看清单和风控预检，确认后才下模拟单。',
-    source: '模拟盘持仓、最新收盘价、首页仓位建议与目标组合。',
-    track: '仓位建议的战绩在信号表现页。',
-    trackPage: 'signals',
-    terms: ['positionAdvice'],
-  },
   'review-doctor': {
     title: '复盘医生',
     what: '持仓风险一句话：集中度、收益对照和排雷结果；没配模型时是规则摘要，数字出处在“依据”里。下面的“AI 复盘医生”打开逐项分析。',
@@ -216,7 +206,7 @@ export const PORTFOLIO_PAGES: Record<string, PageHelpEntry> = {
       '要整体调仓时点页头“模拟调仓 ▾”，选按首页建议、按目标组合或目标组合 × 建议仓位，预览通过风控后再确认。',
       '“策略跟踪”管策略跟随与多因子提案；“复盘”看净值与超额、复盘医生、收益归因和交易记录。建了目标组合后会出现“目标组合”分段。',
     ],
-    blocks: ['portfolio-tabs', 'sim-account', 'asset-bar', 'risk-line', 'holdings', 'today-todo', 'sim-quick-order', 'rebalance-menu', 'rebalance-panel', 'review-curve', 'review-doctor', 'review-attribution', 'review-orders', 'review-journal'],
+    blocks: ['portfolio-tabs', 'sim-account', 'asset-bar', 'risk-line', 'holdings', 'today-todo', 'sim-quick-order', 'rebalance-panel', 'review-curve', 'review-doctor', 'review-attribution', 'review-orders', 'review-journal'],
   },
   portfolio: {
     title: '目标组合与定投',

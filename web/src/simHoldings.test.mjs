@@ -151,7 +151,7 @@ test('v6 W5: 持仓页的评审标记与 W0 的 README 第 6 节一致', async (
   const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8')
   const all = ['./PortfolioSegment.tsx', './Sim.tsx', './SimJournal.tsx', './pages/portfolio/HoldingsTab.tsx', './pages/portfolio/TodayTodo.tsx',
     './pages/portfolio/SimQuickOrder.tsx', './pages/portfolio/ReviewTab.tsx', './pages/portfolio/RebalanceDrawer.tsx'].map(read).join('\n')
-  for (const key of ['portfolio-tabs', 'asset-bar', 'holdings', 'today-todo', 'quick-order', 'rebalance-menu', 'rebalance', 'review-curve', 'review-doctor', 'review-attribution', 'review-orders', 'review-journal']) {
+  for (const key of ['portfolio-tabs', 'asset-bar', 'holdings', 'today-todo', 'quick-order', 'rebalance', 'review-curve', 'review-doctor', 'review-attribution', 'review-orders', 'review-journal']) {
     assert.match(all, new RegExp(`data-ux-block="${key}"`), key)
   }
   const drawer = read('./pages/portfolio/RebalanceDrawer.tsx')
