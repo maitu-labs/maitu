@@ -311,7 +311,10 @@ type MultiFactorStrategy struct {
 func (s *Store) migrateMultiFactor() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS multifactor_strategy (
 		id INTEGER PRIMARY KEY, name TEXT NOT NULL, spec_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.migrateMultiFactorRegistry() // v6-W2：加列 source、origin_json（见 strategy.go）
 }
 
 // MultiFactorStrategies 返回全部多因子方案（按 ID 倒序）。

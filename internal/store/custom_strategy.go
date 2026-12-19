@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"market-thermometer/internal/backtest"
@@ -29,6 +30,11 @@ func (s *Store) migrateCustomStrategy() error {
 		{"last_signal_date", "TEXT NOT NULL DEFAULT ''"},
 		{"last_signal_side", "TEXT NOT NULL DEFAULT ''"},
 		{"last_signal_summary", "TEXT NOT NULL DEFAULT ''"},
+		// v6-W2 策略注册表：来源、生成来历、spec 版本、只记录不下单（docs/strategy.md）
+		{"source", "TEXT NOT NULL DEFAULT 'user'"},
+		{"origin_json", "TEXT NOT NULL DEFAULT '{}'"},
+		{"spec_version", "TEXT NOT NULL DEFAULT ''"},
+		{"track_only", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var present int
 		if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('custom_strategy') WHERE name=?`, col.name).Scan(&present); err != nil {
@@ -45,7 +51,10 @@ func (s *Store) migrateCustomStrategy() error {
 		date TEXT NOT NULL, side TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL,
 		PRIMARY KEY(strategy_id, date, side)
 	)`)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.migrateStrategyRegistry()
 }
 
 // CustomStrategyItem 是一条已保存的自定义可视化策略。
@@ -123,29 +132,53 @@ func (s *Store) RecordCustomStrategySignal(ctx context.Context, id int64, date, 
 	return true, nil
 }
 
+// SaveCustomStrategy 新建或修改一条规则 / 轮动策略（旧接口 /api/custom-strategies 与 v6 的 /api/strategies 共用）。
+// spec 变了就更新 spec_version 并在 strategy_version 里留一版。
 func (s *Store) SaveCustomStrategy(ctx context.Context, it CustomStrategyItem, now time.Time) (int64, error) {
+	return s.SaveCustomStrategyNote(ctx, it, "", now)
+}
+
+// SaveCustomStrategyNote 同 SaveCustomStrategy，note 写进新版本的备注。
+func (s *Store) SaveCustomStrategyNote(ctx context.Context, it CustomStrategyItem, note string, now time.Time) (int64, error) {
 	b, err := json.Marshal(it.Spec)
 	if err != nil {
 		return 0, err
 	}
 	nowStr := ts(now)
-	if it.ID > 0 {
-		res, err := s.db.ExecContext(ctx, `UPDATE custom_strategy SET name=?, description=?, spec_json=?, updated_at=? WHERE id=?`,
-			it.Name, it.Description, string(b), nowStr, it.ID)
+	version := CustomSpecVersion(it.Spec)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	id := it.ID
+	if id > 0 {
+		res, err := tx.ExecContext(ctx, `UPDATE custom_strategy SET name=?, description=?, spec_json=?, spec_version=?, updated_at=? WHERE id=?`,
+			it.Name, it.Description, string(b), version, nowStr, id)
 		if err != nil {
 			return 0, err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return 0, sql.ErrNoRows
 		}
-		return it.ID, nil
+	} else {
+		res, err := tx.ExecContext(ctx, `INSERT INTO custom_strategy(name, description, spec_json, spec_version, created_at, updated_at) VALUES(?,?,?,?,?,?)`,
+			it.Name, it.Description, string(b), version, nowStr, nowStr)
+		if err != nil {
+			return 0, err
+		}
+		if id, err = res.LastInsertId(); err != nil {
+			return 0, err
+		}
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO custom_strategy(name, description, spec_json, created_at, updated_at) VALUES(?,?,?,?,?)`,
-		it.Name, it.Description, string(b), nowStr, nowStr)
-	if err != nil {
+	var origin string
+	if err := tx.QueryRowContext(ctx, `SELECT origin_json FROM custom_strategy WHERE id=?`, id).Scan(&origin); err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	if _, err := appendStrategyVersion(ctx, tx, StrategyKeyCustom+strconv.FormatInt(id, 10), version, string(b), note, normalizeOrigin(json.RawMessage(origin)), now); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }
 
 func (s *Store) DeleteCustomStrategy(ctx context.Context, id int64) error {
@@ -165,6 +198,9 @@ func (s *Store) DeleteCustomStrategy(ctx context.Context, id int64) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sim_proposal SET status='superseded',reason='跟随策略已删除',resolved_at=? WHERE strategy_id=? AND status='pending'`, ts(time.Now()), id); err != nil {
+		return err
+	}
+	if err := deleteStrategyCacheTx(ctx, tx, StrategyKeyCustom+strconv.FormatInt(id, 10)); err != nil {
 		return err
 	}
 	return tx.Commit()

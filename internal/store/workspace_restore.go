@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,7 +93,9 @@ func (s *Store) RestoreWorkspace(ctx context.Context, backup WorkspaceBackup, se
 		out.Groups[group] = WorkspaceCount{}
 		switch group {
 		case "strategies":
-			err = m.strategies(group, backup.Strategies)
+			if err = m.strategies(group, backup.Strategies); err == nil {
+				err = m.hiddenBuiltins(backup.HiddenBuiltins)
+			}
 		case "rotations":
 			err = m.strategies(group, backup.Rotations)
 		case "params":
@@ -172,11 +176,100 @@ func (m *workspaceMerge) strategies(group string, items []WorkspaceStrategy) err
 		if err != nil {
 			return err
 		}
-		if err := m.insert(group, `INSERT INTO custom_strategy(name,description,spec_json,created_at,updated_at,watch_enabled)
-			SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM custom_strategy WHERE name=? AND description=? AND spec_json=?)`,
-			v.Name, v.Description, string(spec), ts(m.now), ts(m.now), v.WatchEnabled, v.Name, v.Description, string(spec)); err != nil {
+		source := v.Source
+		if source != StrategySourceAI {
+			source = StrategySourceUser
+		}
+		origin := "{}"
+		if len(v.Origin) <= 4096 {
+			origin = normalizeOrigin(v.Origin)
+		}
+		version := CustomSpecVersion(v.Spec)
+		r, err := m.tx.ExecContext(m.ctx, `INSERT INTO custom_strategy(name,description,spec_json,created_at,updated_at,watch_enabled,source,origin_json,spec_version,track_only)
+			SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM custom_strategy WHERE name=? AND description=? AND spec_json=?)`,
+			v.Name, v.Description, string(spec), ts(m.now), ts(m.now), v.WatchEnabled, source, origin, version, v.TrackOnly, v.Name, v.Description, string(spec))
+		if err != nil {
 			return err
 		}
+		n, err := r.RowsAffected()
+		if err != nil {
+			return err
+		}
+		m.count(group, n > 0, false)
+		if n == 0 {
+			continue
+		}
+		id, err := r.LastInsertId()
+		if err != nil {
+			return err
+		}
+		key := StrategyKeyCustom + strconv.FormatInt(id, 10)
+		if _, err := appendStrategyVersion(m.ctx, m.tx, key, version, string(spec), "", origin, m.now); err != nil {
+			return err
+		}
+		if v.Hidden {
+			if err := m.hide(key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (m *workspaceMerge) hide(key string) error {
+	_, err := m.tx.ExecContext(m.ctx, `INSERT INTO strategy_pref(key,hidden,updated_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hidden=1, updated_at=excluded.updated_at`, key, ts(m.now))
+	return err
+}
+
+var workspaceBuiltinKey = regexp.MustCompile(`^builtin:[a-z0-9-]{1,40}$`)
+
+// hiddenBuiltins 恢复内置策略的隐藏状态（随“单标的策略”一起恢复，不单独计数）。
+func (m *workspaceMerge) hiddenBuiltins(keys []string) error {
+	if len(keys) > 100 {
+		return invalidWorkspace("备份中的隐藏策略过多")
+	}
+	for _, key := range keys {
+		if !workspaceBuiltinKey.MatchString(key) {
+			return invalidWorkspace("备份中的隐藏策略标识无效")
+		}
+		if err := m.hide(key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// thermoStrategy 给恢复的参数集重建温度计策略身份（参数集已被某条策略占用或是内置默认值时什么也不做）。
+func (m *workspaceMerge) thermoStrategy(v WorkspaceParams, params string) error {
+	version := v.Params.Version()
+	if isBuiltinThermoVersion(version) {
+		return nil
+	}
+	var used int
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT (SELECT COUNT(*) FROM strategy_thermo WHERE version=?) +
+		(SELECT COUNT(*) FROM strategy_version v JOIN strategy_thermo t ON v.key='thermo:'||t.sid WHERE v.spec_version=?)`, version, version).Scan(&used); err != nil || used > 0 {
+		return err
+	}
+	name := strings.TrimSpace(v.Strategy)
+	if !validWorkspaceName(name, 40) {
+		name = v.Name
+	}
+	sid := version
+	var taken int
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT COUNT(*) FROM strategy_thermo WHERE sid=?`, sid).Scan(&taken); err != nil {
+		return err
+	}
+	if taken > 0 {
+		sid = newStrategySID()
+	}
+	if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO strategy_thermo(sid,name,version,created_at,updated_at) VALUES(?,?,?,?,?)`, sid, name, version, ts(m.now), ts(m.now)); err != nil {
+		return err
+	}
+	if _, err := appendStrategyVersion(m.ctx, m.tx, StrategyKeyThermo+sid, version, params, "", "{}", m.now); err != nil {
+		return err
+	}
+	if v.Hidden {
+		return m.hide(StrategyKeyThermo + sid)
 	}
 	return nil
 }
@@ -196,6 +289,9 @@ func (m *workspaceMerge) params(items []WorkspaceParams) error {
 		}
 		if err := m.insert("params", `INSERT INTO param_set(version,name,params_json,is_active,created_at) VALUES(?,?,?,0,?) ON CONFLICT(version) DO NOTHING`,
 			v.Params.Version(), v.Name, string(params), ts(m.now)); err != nil {
+			return err
+		}
+		if err := m.thermoStrategy(v, string(params)); err != nil {
 			return err
 		}
 	}
