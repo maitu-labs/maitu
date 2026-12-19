@@ -7,6 +7,7 @@ import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow } from '../ui/SettingRow'
 import { Switch } from '../ui/Switch'
 import { settingText } from './settingsIndex'
+import { Desc } from './SettingInfo'
 
 export function formatBytes(n?: number) {
   if (!n || n <= 0) return '0 MB'
@@ -153,7 +154,7 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
   return (
     <>
       {error && <p className="error m-0" role="alert">{error}</p>}
-      <SettingGroup title={overview.title} description={overview.desc}>
+      <SettingGroup title={overview.title} description={<Desc text={overview.desc} more={overview.more} />}>
         <div className="storage-dbs" data-setting-key="storage.overview">
           {dbs.map((db) => (
             <div key={db.key} className="storage-db" title={`存储引擎与文件：${db.tech}`}>
@@ -165,8 +166,8 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
         </div>
       </SettingGroup>
 
-      <SettingGroup title="备份与快照" description="换电脑或重装前先备份；快照只含行情历史，个人数据用上面的备份。">
-        <SettingRow settingKey="storage.backupMeta" title={backup.title} description={backup.desc}
+      <SettingGroup title="备份与快照">
+        <SettingRow settingKey="storage.backupMeta" title={backup.title} description={<Desc text={backup.desc} more={backup.more} />}
           control={<button type="button" className="btn h-8 px-3 text-xs" aria-expanded={backupOpen} onClick={() => setBackupOpen((v) => !v)}><Download className="h-3.5 w-3.5" aria-hidden />备份…</button>}>
           {backupOpen && (
             <form className="setting-inline pt-1 text-xs" onSubmit={(e) => { e.preventDefault(); void downloadBackup() }}>
@@ -181,9 +182,9 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
             </form>
           )}
         </SettingRow>
-        <SettingRow settingKey="storage.compact" title={compactText.title} description={compactText.desc}
+        <SettingRow settingKey="storage.compact" title={compactText.title} description={<Desc text={compactText.desc} more={compactText.more} />}
           control={<button type="button" className="btn h-8 px-3 text-xs" disabled={!!busy} onClick={() => { void compact() }}><Sparkles className="h-3.5 w-3.5" aria-hidden />{busy === 'compact' ? '整理中…' : '开始整理'}</button>} />
-        <SettingRow settingKey="storage.snapshot" title={snapshot.title} description={<>{snapshot.desc}保存在 <code className="mono" title="Parquet 列式压缩格式">data/snapshots/</code>。</>}
+        <SettingRow settingKey="storage.snapshot" title={snapshot.title} description={<Desc text={snapshot.desc} more={`${snapshot.more ?? ''}只含行情历史，个人数据用上面的备份；保存在 data/snapshots/（Parquet 列式压缩）。`} />}
           control={<span className="setting-inline">
             <input className="setting-input w-40" placeholder="备注（英文，可不填）" aria-label="快照备注" value={snapLabel} onChange={(e) => setSnapLabel(e.target.value.replace(/[^A-Za-z0-9._-]/g, ''))} />
             <button type="button" className="btn h-8 px-3 text-xs" disabled={!!busy} onClick={() => { void exportSnapshot() }}><PackagePlus className="h-3.5 w-3.5" aria-hidden />{busy === 'export' ? '正在导出…' : '导出快照'}</button>
@@ -211,15 +212,15 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
         </SettingRow>
       </SettingGroup>
 
-      <SettingGroup title="危险操作" danger description="会删除数据，删除后不能恢复；每一项都会再确认一次。">
-        <SettingRow settingKey="storage.pruneTick" title={prune.title} description={prune.desc}
+      <SettingGroup title="危险操作" danger>
+        <SettingRow settingKey="storage.pruneTick" title={prune.title} description={<Desc text={prune.desc} more={prune.more} />}
           control={<>
             <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" disabled={!!busy} onClick={() => { void pruneTick(30) }}>30 天前</button>
             <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" disabled={!!busy} onClick={() => { void pruneTick(7) }}>7 天前</button>
             <button type="button" className="btn h-8 border-[var(--bad)] px-2.5 text-xs text-[var(--bad)]" disabled={!!busy} onClick={() => { void pruneTick(0) }}>全部清空…</button>
           </>} />
         <SettingRow settingKey="storage.migrationBackups" title={migration.title}
-          description={migrationBackups.length ? `${migration.desc}现在有 ${migrationBackups.length} 个，共 ${formatBytes(migrationBackups.reduce((sum, b) => sum + b.bytes, 0))}。` : `${migration.desc}现在没有。`}
+          description={<Desc text={migrationBackups.length ? `现有 ${migrationBackups.length} 个，共 ${formatBytes(migrationBackups.reduce((sum, b) => sum + b.bytes, 0))}` : '现在没有旧备份'} more={`${migration.desc}；${migration.more ?? ''}`} />}
           control={<button type="button" className="btn h-8 border-[var(--bad)] px-2.5 text-xs text-[var(--bad)]" disabled={!!busy || migrationBackups.length === 0} onClick={() => { void cleanupBackups() }}>
             <Trash2 className="h-3.5 w-3.5" aria-hidden />{busy === 'backups' ? '清理中…' : '清理…'}
           </button>} />

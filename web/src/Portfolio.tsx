@@ -21,6 +21,8 @@ import { KpiStrip } from './ui/KpiStrip'
 import { replaceHashQuery } from './hashRoute'
 import { SecName } from './ui/SecName'
 import { isPageHash } from './navigationModel'
+import { PageHeader } from './ui/PageHeader'
+import { PortfolioSegment } from './PortfolioSegment'
 
 const KIND_TEXT = SECURITY_KIND_TEXT
 
@@ -118,15 +120,9 @@ export default function Portfolio() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>组合</h1>
-          <p className="sub">按目标权重在起始日买入后持有（不再平衡），只用本地数据分析收益、回撤、贡献与相关性；基准为沪深300。</p>
-        </div>
-        <div className="actions">
-          <button className="btn btn-primary" onClick={() => setDraft(blank())} disabled={!!draft}>新建组合</button>
-        </div>
-      </div>
+      {/* v5 W10（方案 5.1、D4）：目标组合是持仓页的一个分段；口径说明进标题旁 ⓘ。 */}
+      <PageHeader title="目标组合" page="portfolio" badge={loaded && <PortfolioSegment current="portfolio" portfolios={list.length} />}
+        actions={<button className="btn btn-primary" onClick={() => setDraft(blank())} disabled={!!draft}>新建组合</button>} />
       {error && <ErrorState error={error} />}
 
       {/* 还没有组合时右侧已有带“新建组合”的空状态，左侧列表不再重复一块“还没有组合” */}

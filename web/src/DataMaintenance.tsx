@@ -5,6 +5,7 @@ import { useInstant } from './settings/useInstant'
 import { Segmented } from './ui/Segmented'
 import { SettingRow, SwitchRow } from './ui/SettingRow'
 import { ErrorState, LoadingState } from './ui/StateViews'
+import { Desc } from './settings/SettingInfo'
 
 type BoolKey = 'prewarmIndices' | 'weeklyFundamentals' | 'firstBackfill'
 const ROWS: BoolKey[] = ['prewarmIndices', 'weeklyFundamentals', 'firstBackfill']
@@ -45,10 +46,10 @@ export function DataMaintenance({ onChanged }: { onChanged?: () => void } = {}) 
     <div>
       {ROWS.map((key) => {
         const text = settingText(`maint.${key}`)
-        return <SwitchRow key={key} settingKey={`maint.${key}`} title={text.title} description={text.desc} checked={settings[key]} busy={busy === key}
+        return <SwitchRow key={key} settingKey={`maint.${key}`} title={text.title} description={<Desc text={text.desc} more={text.more} />} checked={settings[key]} busy={busy === key}
           onChange={(next) => { void change(key, next, text.title) }} />
       })}
-      <SettingRow settingKey="maint.fullStocksMode" title={mode.title} description={mode.desc}
+      <SettingRow settingKey="maint.fullStocksMode" title={mode.title} description={<Desc text={mode.desc} more={mode.more} />}
         control={<Segmented aria-label={mode.title} value={settings.fullStocksMode} disabled={busy === 'fullStocksMode'}
           options={[{ value: 'delayed', label: MODE_TEXT.delayed }, { value: 'manual', label: MODE_TEXT.manual }]}
           onChange={(v) => { void change('fullStocksMode', v, mode.title, `“${MODE_TEXT[v]}”`) }} />} />
