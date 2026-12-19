@@ -153,14 +153,20 @@ func gradeOOS(out *CustomMetrics) (string, string) {
 	return CheckStatusFail, fmt.Sprintf("样本外年化比基准少 %.1f 个百分点，回撤也没有明显改善", -excess)
 }
 
-func gradePerturb(beats, groups int, worstDrop float64) (string, string) {
+func gradePerturb(beats, groups int, worstDrop float64, baseBeats bool) (string, string) {
 	if groups == 0 {
 		return CheckStatusCaution, "没有可以扰动的数值参数"
 	}
 	share := float64(beats) / float64(groups)
 	text := fmt.Sprintf("%d 组里 %d 组仍跑赢基准，最差一组年化比原参数低 %.1f 个百分点", groups, beats, max(0, worstDrop)*checkPP)
+	if !baseBeats {
+		text = fmt.Sprintf("原参数本身就跑输基准；%d 组相邻参数里 %d 组跑赢基准，最差一组年化比原参数低 %.1f 个百分点", groups, beats, max(0, worstDrop)*checkPP)
+	}
 	switch {
 	case share < CheckPerturbCautionShare || worstDrop > CheckPerturbMaxCAGRDrop:
+		if !baseBeats {
+			return CheckStatusFail, text
+		}
 		return CheckStatusFail, text + "。换个相邻参数就不行了"
 	case share < CheckPerturbPassShare:
 		return CheckStatusCaution, text
@@ -323,7 +329,7 @@ func CheckCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, 
 	if len(variants) == 0 {
 		worst = 0
 	}
-	status, detail = gradePerturb(beats, len(variants), worst)
+	status, detail = gradePerturb(beats, len(variants), worst, beatsBench(base.Summary))
 	items = append(items, newCheckItem(checkItemPerturb, status, detail, shareValue(beats, len(variants)), "%"))
 
 	doubled := spec
@@ -372,36 +378,65 @@ type perturbParam struct {
 }
 
 // customPerturbations 逐个数值参数生成 ±20% 的变体（整数至少 ±1），最多 CheckPerturbMaxGroups 组。
+// 买入、卖出里同一类规则的同一个数（如 200 日均线择时的“200”、双均线的 20 和 60）算一个参数，一起扰动：
+// 只动一边会变成“买 160 日线、卖 200 日线”这种结构不同的策略，不是“相邻参数”。
 func customPerturbations(spec CustomSpec) []CustomSpec {
-	var params []perturbParam
-	addRules := func(buy bool, n int) {
-		for i := range n {
-			rules := func(s *CustomSpec) []CustomRule {
-				if buy {
-					return s.BuyRules
-				}
-				return s.SellRules
-			}
-			r := rules(&spec)[i]
+	type ref struct {
+		buy bool
+		i   int
+	}
+	type slot struct {
+		field   string // param1 | param2 | value
+		integer bool
+		value   float64
+		refs    []ref
+	}
+	var slots []*slot
+	index := map[string]*slot{}
+	add := func(buy bool, i int, r CustomRule, field string, value float64, integer bool) {
+		key := r.Type + "|" + field + "|" + strconv.FormatFloat(value, 'g', -1, 64)
+		if sl, ok := index[key]; ok {
+			sl.refs = append(sl.refs, ref{buy, i})
+			return
+		}
+		sl := &slot{field: field, integer: integer, value: value, refs: []ref{{buy, i}}}
+		index[key] = sl
+		slots = append(slots, sl)
+	}
+	for side, rules := range [][]CustomRule{spec.BuyRules, spec.SellRules} {
+		for i, r := range rules {
 			if DraftPeriodRules[r.Type] && r.Param1 > 0 {
-				params = append(params, perturbParam{int: true,
-					get: func(s *CustomSpec) float64 { return float64(rules(s)[i].Param1) },
-					set: func(s *CustomSpec, v float64) { rules(s)[i].Param1 = int(v) }})
+				add(side == 0, i, r, "param1", float64(r.Param1), true)
 			}
 			if r.Type == "ma_cross" && r.Param2 > 0 {
-				params = append(params, perturbParam{int: true,
-					get: func(s *CustomSpec) float64 { return float64(rules(s)[i].Param2) },
-					set: func(s *CustomSpec, v float64) { rules(s)[i].Param2 = int(v) }})
+				add(side == 0, i, r, "param2", float64(r.Param2), true)
 			}
 			if draftValueRules[r.Type] && !(r.Type == "kdj" && (r.Op == "cross_up" || r.Op == "cross_down")) {
-				params = append(params, perturbParam{
-					get: func(s *CustomSpec) float64 { return rules(s)[i].Value },
-					set: func(s *CustomSpec, v float64) { rules(s)[i].Value = v }})
+				add(side == 0, i, r, "value", r.Value, false)
 			}
 		}
 	}
-	addRules(true, len(spec.BuyRules))
-	addRules(false, len(spec.SellRules))
+	var params []perturbParam
+	for _, sl := range slots {
+		params = append(params, perturbParam{int: sl.integer,
+			get: func(*CustomSpec) float64 { return sl.value },
+			set: func(s *CustomSpec, v float64) {
+				for _, rf := range sl.refs {
+					rules := s.SellRules
+					if rf.buy {
+						rules = s.BuyRules
+					}
+					switch sl.field {
+					case "param1":
+						rules[rf.i].Param1 = int(v)
+					case "param2":
+						rules[rf.i].Param2 = int(v)
+					default:
+						rules[rf.i].Value = v
+					}
+				}
+			}})
+	}
 	for _, f := range []struct {
 		get func(*CustomSpec) float64
 		set func(*CustomSpec, float64)
@@ -527,7 +562,7 @@ func CheckRotation(ctx context.Context, universe map[string][]CustomSeriesPoint,
 	if len(variants) == 0 {
 		worst = 0
 	}
-	status, detail = gradePerturb(beats, len(variants), worst)
+	status, detail = gradePerturb(beats, len(variants), worst, beatsBench(base.Summary))
 	items = append(items, newCheckItem(checkItemPerturb, status, detail, shareValue(beats, len(variants)), "%"))
 
 	doubled := spec

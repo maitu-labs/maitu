@@ -775,7 +775,29 @@ func plainGroup(rules []CustomRule, logic string) string {
 	if logic == "or" {
 		sep = "，或"
 	}
-	return strings.Join(parts, sep)
+	var b strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			b.WriteString(sep)
+			if p != "" && p[0] >= '0' && p[0] <= '9' {
+				b.WriteString(" ")
+			}
+		}
+		b.WriteString(p)
+	}
+	return b.String()
+}
+
+// plainWhen 在条件后接“时”：以数字或 % 结尾时空一格（“温度低于 30 时”），否则直接接（“站上 120 日均线时”）。
+func plainWhen(cond string) string {
+	if cond == "" {
+		return ""
+	}
+	last := cond[len(cond)-1]
+	if last >= '0' && last <= '9' || last == '%' {
+		return cond + " 时"
+	}
+	return cond + "时"
 }
 
 // SummarizeCustomSpec 生成条件择时策略的一句白话说明。
@@ -792,11 +814,13 @@ func SummarizeCustomSpec(s CustomSpec) string {
 	}
 	b.WriteString("：")
 	if len(s.BuyRules) > 0 {
-		b.WriteString(plainGroup(s.BuyRules, s.BuyLogic) + "时买入")
+		b.WriteString(plainWhen(plainGroup(s.BuyRules, s.BuyLogic)) + "买入")
+	} else {
+		b.WriteString("还没有买入条件")
 	}
 	var exits []string
 	if len(s.SellRules) > 0 {
-		exits = append(exits, plainGroup(s.SellRules, s.SellLogic)+"时卖出")
+		exits = append(exits, plainWhen(plainGroup(s.SellRules, s.SellLogic))+"卖出")
 	}
 	pct := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) + "%" }
 	if s.StopLossPct > 0 {

@@ -16,7 +16,7 @@ import (
 func seedDraftSecurities(t *testing.T, st *store.Store) {
 	t.Helper()
 	ctx := t.Context()
-	names := map[string]string{"510300": "沪深300ETF", "510500": "中证500ETF", "159915": "创业板ETF", "518880": "黄金ETF", "600519": "贵州茅台"}
+	names := map[string]string{"510300": "沪深300ETF华泰柏瑞", "510310": "沪深300ETF易方达", "510500": "中证500ETF", "159915": "创业板ETF", "518880": "黄金ETF", "600519": "XD贵州茅台"}
 	var list []ds.Stock
 	for code := range names {
 		list = append(list, ds.Stock{Code: code})
@@ -96,8 +96,14 @@ func TestStrategyDraftChipsWithoutModel(t *testing.T) {
 	// 证券简称当标的。
 	out = postDraft(t, h, cookies, map[string]any{"text": "贵州茅台站上 200 日均线买入，跌破卖出，止损 8%", "mode": "rules"})
 	_ = json.Unmarshal(out.Spec, &spec)
-	if spec.Target.Code != "600519" || spec.Target.Kind != "stock" || !out.Complete || !strings.HasPrefix(out.Summary, "贵州茅台 600519") {
+	if spec.Target.Code != "600519" || spec.Target.Kind != "stock" || spec.Target.Name != "贵州茅台" || !out.Complete || !strings.HasPrefix(out.Summary, "贵州茅台 600519") {
 		t.Fatalf("named target = %+v %s", spec.Target, out.Summary)
+	}
+	// 简称开头一致、有多只时取代码最小的一只并说明。
+	out = postDraft(t, h, cookies, map[string]any{"text": "沪深300ETF 站上 60 日线买入，跌破卖出", "mode": "auto"})
+	_ = json.Unmarshal(out.Spec, &spec)
+	if spec.Target.Code != "510300" || out.Via != "rules" || len(out.Ignored) != 0 || !strings.Contains(strings.Join(out.Warnings, ""), "有 2 只，按 沪深300ETF华泰柏瑞 510300") {
+		t.Fatalf("prefix name = %+v %+v", spec.Target, out)
 	}
 }
 
@@ -201,7 +207,7 @@ func TestStrategyDraftModelPath(t *testing.T) {
 	out = postDraft(t, h, cookies, map[string]any{"text": "神秘轮动", "mode": "auto"})
 	var rot backtest.RotationSpec
 	_ = json.Unmarshal(out.Spec, &rot)
-	if out.Kind != "rotation" || len(rot.Universe) != 2 || !strings.Contains(strings.Join(out.Warnings, ""), "999999") || !strings.Contains(out.Summary, "沪深300ETF 510300") {
+	if out.Kind != "rotation" || len(rot.Universe) != 2 || !strings.Contains(strings.Join(out.Warnings, ""), "999999") || !strings.Contains(out.Summary, "沪深300ETF华泰柏瑞 510300") {
 		t.Fatalf("rotation = %+v %+v", out, rot)
 	}
 	// 模型失败：退回规则解析。
@@ -323,7 +329,7 @@ func TestStrategyCheckEndpoint(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("check = %d %s", rec.Code, rec.Body)
 	}
-	if len(res.Items) != 5 || res.Backtest == nil || res.Backtest.Split != backtest.CheckDefaultSplit || res.Runs != 10 || len(res.Hints) != 2 || res.Status == "" {
+	if len(res.Items) != 5 || res.Backtest == nil || res.Backtest.Split != backtest.CheckDefaultSplit || res.Runs != 6 || len(res.Hints) != 2 || res.Status == "" {
 		t.Fatalf("check result = %s", rec.Body)
 	}
 	for kind, reason := range map[string]string{"multifactor": checkReasonMultifactor, "thermo": checkReasonThermo} {

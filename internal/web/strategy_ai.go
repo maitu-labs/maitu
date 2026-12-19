@@ -191,6 +191,7 @@ func (s *Server) buildStrategyDraft(ctx context.Context, text string, base *draf
 	resolver := &storeDraftResolver{ctx: ctx, s: s}
 	parse := parseDraftWithBase(text, base, resolver)
 	s.applyDraftParse(ctx, &res, parse, base)
+	res.Warnings = append(res.Warnings, resolver.notes...)
 	if mode == "auto" && (len(res.Ignored) > 0 || !res.Complete) {
 		out, model, via, fallback := s.draftAskModel(ctx, text, base, resolver)
 		if fallback == "" {
@@ -350,39 +351,70 @@ func (s *Server) finishRotationDraft(ctx context.Context, res *strategyDraftResu
 type storeDraftResolver struct {
 	ctx context.Context
 	s   *Server
+	// notes 是解析时顺带给用户的说明（例如“沪深300ETF 有多只，按 510300”），并入草稿的 warnings。
+	notes []string
 }
 
-func (r *storeDraftResolver) lookup(q string, match func(store.Security) bool) (backtest.CustomTarget, bool) {
+func (r *storeDraftResolver) search(q string) []store.Security {
 	if r.s.store == nil || q == "" {
-		return backtest.CustomTarget{}, false
+		return nil
 	}
 	items, err := r.s.store.SearchSecurities(r.ctx, q, 20)
 	if err != nil {
-		return backtest.CustomTarget{}, false
+		return nil
 	}
+	out := items[:0]
 	for _, x := range items {
-		if (x.Kind == store.SecStock || x.Kind == store.SecFund) && !x.Delisted && match(x) {
-			return backtest.CustomTarget{Kind: x.Kind, Code: x.Code, Name: x.Name}, true
+		if (x.Kind == store.SecStock || x.Kind == store.SecFund) && !x.Delisted {
+			out = append(out, x)
 		}
 	}
-	return backtest.CustomTarget{}, false
+	return out
+}
+
+// draftTarget 用去掉交易所临时前缀（XD、XR、DR、N、C）的简称。
+func draftTarget(x store.Security) backtest.CustomTarget {
+	_, plain := store.SplitExchangeNamePrefix(x.Name)
+	return backtest.CustomTarget{Kind: x.Kind, Code: x.Code, Name: plain}
 }
 
 func (r *storeDraftResolver) ResolveCode(code string) (backtest.CustomTarget, bool) {
 	if !aiCtxCode.MatchString(code) {
 		return backtest.CustomTarget{}, false
 	}
-	return r.lookup(code, func(x store.Security) bool { return x.Code == code })
+	for _, x := range r.search(code) {
+		if x.Code == code {
+			return draftTarget(x), true
+		}
+	}
+	return backtest.CustomTarget{}, false
 }
 
+// ResolveName 先认完整简称；没有时认简称开头一致的（“沪深300ETF”→“沪深300ETF华泰柏瑞”），有多只时取代码最小的一只并说明。
 func (r *storeDraftResolver) ResolveName(name string) (backtest.CustomTarget, bool) {
-	if utf8.RuneCountInString(name) > 20 {
+	if n := utf8.RuneCountInString(name); n < 2 || n > 20 {
 		return backtest.CustomTarget{}, false
 	}
-	return r.lookup(name, func(x store.Security) bool {
+	items := r.search(name)
+	var prefix []store.Security
+	for _, x := range items {
 		_, plain := store.SplitExchangeNamePrefix(x.Name)
-		return strings.EqualFold(x.Name, name) || plain == name
-	})
+		if strings.EqualFold(x.Name, name) || strings.EqualFold(plain, name) {
+			return draftTarget(x), true
+		}
+		if strings.HasPrefix(strings.ToUpper(plain), strings.ToUpper(name)) {
+			prefix = append(prefix, x)
+		}
+	}
+	if len(prefix) == 0 {
+		return backtest.CustomTarget{}, false
+	}
+	slices.SortFunc(prefix, func(a, b store.Security) int { return strings.Compare(a.Code, b.Code) })
+	t := draftTarget(prefix[0])
+	if len(prefix) > 1 {
+		r.notes = append(r.notes, fmt.Sprintf("“%s”有 %d 只，按 %s %s；要换别的在标的里改", name, len(prefix), t.Name, t.Code))
+	}
+	return t, true
 }
 
 // ---- 模型：受限 schema ----

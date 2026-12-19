@@ -60,10 +60,11 @@ func TestCheckGrades(t *testing.T) {
 	add("oos fail", g(gradeOOS(&CustomMetrics{Days: 500, CAGR: .03, BenchCAGR: .05, MaxDD: -.25, BenchMaxDD: -.3})), CheckStatusFail, "没有明显改善")
 	add("oos missing", g(gradeOOS(nil)), CheckStatusFail, "没有行情")
 	// ③ 参数扰动
-	add("perturb pass", g(gradePerturb(20, 24, .02)), CheckStatusPass, "24 组里 20 组")
-	add("perturb caution", g(gradePerturb(16, 24, .01)), CheckStatusCaution, "")
-	add("perturb fail share", g(gradePerturb(10, 24, .01)), CheckStatusFail, "换个相邻参数就不行了")
-	add("perturb fail drop", g(gradePerturb(24, 24, .05)), CheckStatusFail, "换个相邻参数就不行了")
+	add("perturb pass", g(gradePerturb(20, 24, .02, true)), CheckStatusPass, "24 组里 20 组")
+	add("perturb caution", g(gradePerturb(16, 24, .01, true)), CheckStatusCaution, "")
+	add("perturb fail share", g(gradePerturb(10, 24, .01, true)), CheckStatusFail, "换个相邻参数就不行了")
+	add("perturb fail drop", g(gradePerturb(24, 24, .05, true)), CheckStatusFail, "换个相邻参数就不行了")
+	add("perturb base loses", g(gradePerturb(2, 10, 0, false)), CheckStatusFail, "原参数本身就跑输基准")
 	// ④ 成本加倍
 	add("cost pass", g(gradeCost(true, true, .01)), CheckStatusPass, "仍比基准多 1.0")
 	add("cost caution", g(gradeCost(true, false, -.01)), CheckStatusCaution, "对成本敏感")
@@ -103,12 +104,19 @@ func TestPerturbationsBounded(t *testing.T) {
 		SellRules:   []CustomRule{{Type: "ma_cross", Op: "cross_down", Param1: 20, Param2: 60}},
 		StopLossPct: 8}
 	vs := customPerturbations(spec)
-	// 买入 MA20/60 + 温度阈值 + 卖出 MA20/60 + 止损 = 6 个参数 × 2。
-	if len(vs) != 12 {
+	// 买卖共用的 MA20、MA60 各算一个参数 + 温度阈值 + 止损 = 4 个参数 × 2。
+	if len(vs) != 8 {
 		t.Fatalf("variants = %d", len(vs))
 	}
-	if vs[0].BuyRules[0].Param1 != 16 || vs[1].BuyRules[0].Param1 != 24 || vs[4].BuyRules[1].Value != 24 || spec.BuyRules[0].Param1 != 20 {
-		t.Fatalf("variants wrong or base mutated: %+v %+v", vs[0].BuyRules, spec.BuyRules)
+	if vs[0].BuyRules[0].Param1 != 16 || vs[0].SellRules[0].Param1 != 16 || vs[1].BuyRules[0].Param1 != 24 || vs[1].SellRules[0].Param1 != 24 ||
+		vs[2].BuyRules[0].Param2 != 48 || vs[2].SellRules[0].Param2 != 48 || math.Abs(vs[4].BuyRules[1].Value-24) > 1e-9 || math.Abs(vs[6].StopLossPct-6.4) > 1e-9 ||
+		spec.BuyRules[0].Param1 != 20 || spec.SellRules[0].Param1 != 20 {
+		t.Fatalf("variants wrong or base mutated: %+v %+v", vs[0], spec)
+	}
+	// 买卖阈值不同（温度低于 30 买、高于 70 卖）时各算一个参数。
+	thermo := CustomSpec{BuyLogic: "and", SellLogic: "or", BuyRules: []CustomRule{{Type: "thermo", Op: "lt", Value: 30}}, SellRules: []CustomRule{{Type: "thermo", Op: "gt", Value: 70}}}
+	if n := len(customPerturbations(thermo)); n != 4 {
+		t.Fatalf("thermo variants = %d", n)
 	}
 	if got := perturbValues(3, true); len(got) != 2 || got[0] != 2 || got[1] != 4 {
 		t.Fatalf("small int = %v", got)
@@ -117,8 +125,8 @@ func TestPerturbationsBounded(t *testing.T) {
 		t.Fatalf("period 1 = %v", got)
 	}
 	many := CustomSpec{BuyLogic: "and", SellLogic: "or"}
-	for range 12 {
-		many.BuyRules = append(many.BuyRules, CustomRule{Type: "ma_cross", Op: "gt", Param1: 10, Param2: 30})
+	for i := range 12 {
+		many.BuyRules = append(many.BuyRules, CustomRule{Type: "ma_cross", Op: "gt", Param1: 10 + i, Param2: 30 + i})
 	}
 	if n := len(customPerturbations(many)); n != CheckPerturbMaxGroups {
 		t.Fatalf("cap = %d", n)
@@ -157,7 +165,7 @@ func TestCheckCustomEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Items) != 5 || res.Backtest == nil || res.Backtest.Split != CheckDefaultSplit || res.Runs != 1+8+1 {
+	if len(res.Items) != 5 || res.Backtest == nil || res.Backtest.Split != CheckDefaultSplit || res.Runs != 1+4+1 {
 		t.Fatalf("result = %+v", res)
 	}
 	ids := []string{checkItemTrades, checkItemOOS, checkItemPerturb, checkItemCost, checkItemSanity}

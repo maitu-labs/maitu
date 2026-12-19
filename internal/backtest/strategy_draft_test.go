@@ -188,6 +188,14 @@ func TestDraftSummaries(t *testing.T) {
 	if got := SummarizeCustomSpec(spec); got != "沪深300 000300：收盘价站上 120 日均线时买入；收盘价跌破 120 日均线时卖出；亏损 8% 止损。" {
 		t.Fatalf("summary = %s", got)
 	}
+	thermo := CustomSpec{Target: CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"}, BuyLogic: "and", SellLogic: "or",
+		BuyRules: []CustomRule{{Type: "thermo", Op: "lt", Value: 30}, {Type: "ma_cross", Op: "cross_up", Param1: 20, Param2: 60}}, TrailingPct: 10}
+	if got := SummarizeCustomSpec(thermo); got != "沪深300 000300：大盘温度低于 30，且 20 日均线上穿 60 日均线时买入；从持仓最高点回落 10% 止盈。" {
+		t.Fatalf("thermo summary = %s", got)
+	}
+	if got := SummarizeCustomSpec(CustomSpec{StopLossPct: 8}); got != "沪深300 000300：还没有买入条件；亏损 8% 止损。" {
+		t.Fatalf("empty summary = %s", got)
+	}
 	rot := RotationSpec{Universe: []string{"510300", "159915"}, Lookback: 60, Factor: "roc", Frequency: "monthly", Top: 1, Weighting: "equal", Filter: "none"}
 	if got := SummarizeRotationSpec(rot, map[string]string{"510300": "沪深300ETF"}); got != "从 沪深300ETF 510300、159915 里每月持有近 60 日涨幅最高的 1 只。" {
 		t.Fatalf("rotation summary = %s", got)
