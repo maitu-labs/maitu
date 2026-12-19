@@ -41,14 +41,14 @@ function useHashParams(): URLSearchParams {
   return params
 }
 
-/** 策略 key（方案 4.1：builtin:<slug>、cs:<id>、mf:<id>、thermo:<sid>）→ 现在承接它的回测工作台。 */
-export function workbenchHrefForKey(key: string): string {
+/** 策略 key（方案 4.1：builtin:<slug>、cs:<id>、mf:<id>、thermo:<sid>）→ 现在承接它的回测工作台（页面键 + 查询参数，交给 pageHref）。 */
+export function workbenchForKey(key: string): { page: string; query?: Record<string, string> } {
   const [kind, id = ''] = key.split(':', 2)
-  if (kind === 'cs' && /^\d+$/.test(id)) return pageHref('backtest', { workbench: 'custom', strategy: id })
-  if (kind === 'mf') return pageHref('backtest', { workbench: 'multifactor' })
-  if (kind === 'thermo' || (kind === 'builtin' && id.startsWith('thermo-'))) return pageHref('backtest')
-  if (kind === 'builtin') return pageHref('backtest', { workbench: 'custom' })
-  return pageHref('library')
+  if (kind === 'cs' && /^\d+$/.test(id)) return { page: 'backtest', query: { workbench: 'custom', strategy: id } }
+  if (kind === 'mf') return { page: 'backtest', query: { workbench: 'multifactor' } }
+  if (kind === 'thermo' || (kind === 'builtin' && id.startsWith('thermo-'))) return { page: 'backtest' }
+  if (kind === 'builtin') return { page: 'backtest', query: { workbench: 'custom' } }
+  return { page: 'library' }
 }
 
 function ShellNote({ children }: { children: ReactNode }) {
@@ -69,12 +69,13 @@ export default function LibraryPage() {
 /** #/strategy/edit?key=…（占位）：编辑页上线前先指回承接这条策略的回测工作台。 */
 export function EditPlaceholder() {
   const key = useHashParams().get('key') ?? ''
+  const target = workbenchForKey(key)
   return (
     <div className="page">
       <PageHeader title="策略编辑" page="strategy-edit" />
       <ShellNote>
         策略编辑页正在建设中。{key ? '这条策略现在在原来的回测工作台里打开：' : '没有指定要打开哪条策略：'}
-        <a className="ml-1" href={key ? workbenchHrefForKey(key) : pageHref('library')}>{key ? '去回测工作台' : '回策略库'}</a>
+        <a className="ml-1" href={pageHref(target.page, target.query)}>{key ? '去回测工作台' : '回策略库'}</a>
       </ShellNote>
     </div>
   )
