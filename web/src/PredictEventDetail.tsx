@@ -374,13 +374,17 @@ export default function EventDetail({ slug }: { slug: string }) {
           {ev && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-2)]">
               <span className={`tag ${ev.closed ? 'tag-muted' : 'tag-ok'}`}>
-                {ev.closed ? '已结束' : `截止 ${bjDateTime(ev.end)}`}
+                {ev.closed ? '已结束' : `截止 ${bjDateTime(ev.end)} 北京`}
               </span>
+              {/* v5 W5：Polymarket 的事件标题用美东时间（如 9:40PM ET），本页其余时间都是北京时间，两处都标出来。 */}
+              {/\bET\b/.test(ev.title) && <span className="tag tag-muted" title="标题里的时间是 Polymarket 原文的美东时间（ET）">标题为美东时间</span>}
               <span className="mono">成交额 {usd(ev.volume)}</span>
               <span>·</span>
               <span className="mono">24h {usd(ev.volume24h)}</span>
-              <span>·</span>
-              <span className="mono">流动性 {usd(ev.liquidity)}</span>
+              {!ev.closed && <>
+                <span>·</span>
+                <span className="mono">流动性 {usd(ev.liquidity)}</span>
+              </>}
               {ev.negRisk && <span className="tag tag-cold">互斥多结果</span>}
               {ev.series && <span className="tag tag-muted mono">{ev.series}</span>}
               <a
@@ -459,7 +463,7 @@ export default function EventDetail({ slug }: { slug: string }) {
       )}
 
       {m && (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_390px] xl:items-start">
+        <div className={`grid grid-cols-1 gap-4 xl:items-start ${m.closed ? '' : 'xl:grid-cols-[1fr_390px]'}`}>
           <section className="panel overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3.5">
               <div className="flex flex-wrap items-center gap-3">
@@ -472,9 +476,10 @@ export default function EventDetail({ slug }: { slug: string }) {
                   ))}
                 </div>
               </div>
-              {priceSrc && (
-                <span className="tag tag-muted">{priceSrc === 'local' ? '本地数据' : `实时 (${priceSrc})`}</span>
-              )}
+              <span className="flex items-center gap-1.5">
+                <span className="tag tag-muted" title="横轴与悬停时间都是北京时间">横轴 北京时间</span>
+                {priceSrc && <span className="tag tag-muted">{priceSrc === 'local' ? '本地数据' : `实时 (${priceSrc})`}</span>}
+              </span>
             </div>
 
             <div className="p-3">
@@ -482,7 +487,7 @@ export default function EventDetail({ slug }: { slug: string }) {
             </div>
 
             <p className="disclaimer border-t border-[var(--line)] px-5 py-3">
-              计价 {when(m.start)} → {when(m.end)} · 最小单位 {m.tickSize} · 最小下单 {m.minSize}
+              计价 {when(m.start)} → {when(m.end)}（北京时间） · 最小单位 {m.tickSize} · 最小下单 {m.minSize}
               {m.feeRate ? (
                 <>
                   {' '}· 吃单手续费 = 股数 × {m.feeRate} × p(1−p)
@@ -502,6 +507,14 @@ export default function EventDetail({ slug }: { slug: string }) {
             {ev && <OrderTicket slug={ev.slug} m={m} outcome={oi} presetLimit={presetLimit} />}
           </section>
 
+          {/* v5 W5：已关闭的市场没有盘口，订单簿只占一行（评审：“已关闭”的订单簿占了一整块）。 */}
+          {m.closed ? (
+            <div className="panel flex flex-wrap items-center gap-2 px-4 py-2.5 text-sm" data-ux-block="predict-book-closed" role="status">
+              <span className="text-[var(--ink-2)]">市场已关闭</span>
+              <span className="text-[var(--ink-3)]">·</span>
+              {m.winner >= 0 ? <span>结果 <strong className="text-[var(--ink)]">{m.outcomes[m.winner]}</strong></span> : <span className="text-[var(--ink-2)]">待结算</span>}
+            </div>
+          ) : (
           <section className="panel overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3.5">
               <div>
@@ -512,9 +525,7 @@ export default function EventDetail({ slug }: { slug: string }) {
                 <span className="tag tag-muted mono">价差 {cents(bestAsk - bestBid)}</span>
               )}
             </div>
-            {m.closed ? (
-              <div className="empty">市场已关闭</div>
-            ) : !book ? (
+            {!book ? (
               <div className="empty">加载盘口中…</div>
             ) : (
               <>
@@ -568,6 +579,7 @@ export default function EventDetail({ slug }: { slug: string }) {
               </>
             )}
           </section>
+          )}
         </div>
       )}
 
