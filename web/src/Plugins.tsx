@@ -439,7 +439,7 @@ export default function Plugins() {
                               : 'border border-[var(--ok)]/30 bg-[var(--ok)]/10 text-[var(--ok)]'
                           }`}
                         >
-                          {tRes.error ? <TestError error={tRes.error} /> : tRes.text}
+                          {tRes.error ? <PlainErrorText lead="连接异常" error={tRes.error} /> : tRes.text}
                         </div>
                       )}
                       {p.installed && p.enabled && p.setup && (
@@ -452,7 +452,7 @@ export default function Plugins() {
                       )}
                       {p.lastError && (
                         <div className="rounded-lg border border-[var(--warn)]/30 bg-[var(--warn)]/10 px-3 py-1.5 text-xs text-[var(--warn)]">
-                          <HoverTip tip={<SourceTip label="原始错误" value={p.lastError} />}>上次安装或回滚没有成功</HoverTip>
+                          <PlainErrorText lead="上次安装或回滚没有成功" error={p.lastError} />
                         </div>
                       )}
                       {!p.installed && p.incompatible && (
@@ -749,11 +749,14 @@ export default function Plugins() {
   )
 }
 
-/** 测试结果的连接错误：能识别的原始错误串换成白话，原文放进 L1 悬停（v5 终审 P1-1，卡片正文不出现英文原始错误）。 */
-function TestError({ error }: { error: string }) {
+/**
+ * 卡片上的错误一句：能识别的原始错误串（如 context deadline exceeded）换成白话，原文放进 L1 悬停；
+ * 识别不了的（通常已是中文说明）照常写在正文里（v5 终审 P1-1：卡片正文不出现英文原始错误串）。
+ */
+function PlainErrorText({ lead, error }: { lead: string; error: string }) {
   const { message, detail } = plainError(error)
-  if (!detail) return <>连接异常：{message}</>
-  return <HoverTip tip={<SourceTip label="原始错误" value={detail} />}>连接异常：{message}</HoverTip>
+  if (!detail) return <>{lead}：{message}</>
+  return <HoverTip tip={<SourceTip label="原始错误" value={detail} />}>{lead}：{message}</HoverTip>
 }
 
 function InstallPluginDialog({ plugin, mode, busy, onClose, onInstall }: {
