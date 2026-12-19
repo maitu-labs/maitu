@@ -21,6 +21,7 @@ import { CryptoRail } from './CryptoRail'
 import { useConfigPatch } from './hooks/useConfigPatch'
 import { HelpTip } from './ui/HelpTip'
 import { PageHelp } from './ui/PageHelp'
+import { WorkspaceSegment } from './ui/WorkspaceSegment'
 import { TerminalLayout } from './ui/TerminalLayout'
 import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
 import { marketPalette, useCryptoPalette } from './marketPalette'
@@ -594,6 +595,7 @@ export default function Crypto() {
       <div className="page">
         <div className="page-head">
           <h1 className="flex items-center gap-2">加密行情 <PageHelp page="crypto" /></h1>
+          <WorkspaceSegment path="crypto" />
         </div>
         <section className="panel flex flex-col items-center justify-center gap-3 py-10 text-center" data-ux-block="crypto-setup" aria-label="开启加密行情" data-empty="">
           <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">加密行情还没开启 <HelpTip helpKey="crypto-setup" label="开启加密行情" /></div>
@@ -788,10 +790,11 @@ export default function Crypto() {
   return (
     <div ref={host} className="crypto-host" data-ux-block="crypto">
       <TerminalLayout storageKey="crypto" leftLabel="加密交易对" rightLabel="共振与资金费率" bottomLabel="资料"
+        // v5 W11b：“加密行情 ｜ Polymarket”分段放在左栏最上面（不再占页面顶部一整行），三栏和 A股、美股从同一个 y 开始。
         left={state?.configured
-          ? <CryptoMarketList symbols={symbols} active={symbol} ticks={ticks} snapshots={snapshots} followedItems={followedItems} venue={venue}
+          ? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" /><CryptoMarketList symbols={symbols} active={symbol} ticks={ticks} snapshots={snapshots} followedItems={followedItems} venue={venue}
             listError={itemsError} palette={palette} controls={venueControls} onSelect={selectSymbol} onFollow={(s) => { void follow(s) }} onUnfollow={(s) => { void unfollow(s) }}
-            onReorder={(id, target) => { void reorder(id, target) }} />
+            onReorder={(id, target) => { void reorder(id, target) }} /></>
           : undefined}
         main={main}
         right={state?.configured && symbol

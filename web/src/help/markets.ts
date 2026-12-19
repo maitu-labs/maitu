@@ -3,6 +3,15 @@
 import type { HelpEntry, PageHelpEntry } from './registry'
 
 export const MARKETS_HELP: Record<string, HelpEntry> = {
+  // v5 W11b：加密工作区的页内分段（加密页左栏最上面、Polymarket 页最上面）。
+  'workspace-segment': {
+    title: '加密行情 ｜ Polymarket',
+    what: '加密工作区两页之间的切换：加密行情看交易对，Polymarket 看预测市场对 BTC、ETH 短期涨跌的定价。Polymarket 没启用或数据源没配置时只剩加密行情，这里不显示。',
+    aim: 'time',
+    helps: '两页一键来回，不用回到顶栏；加密页的三栏和 A股、美股从同一个高度开始。',
+    source: '页面列表随功能模块开关和 Polymarket 数据源配置变化。',
+    track: '只是切换页面，不涉及信号，没有战绩。',
+  },
   'crypto-setup': {
     title: '开启加密行情',
     what: '加密行情还没开启时的说明与“一键开启”：用内置的币安、OKX 公共行情同步 BTC、ETH 的 K 线。',
@@ -211,7 +220,7 @@ export const MARKETS_PAGES: Record<string, PageHelpEntry> = {
       '右栏看多周期共振、资金费率与 24h 关键位；永续没开时在资金费率卡里一键开启。',
       '下方面板看合约指标与本地归档；代理、同步间隔在“…”里的“交易所与代理”。',
     ],
-    blocks: ['crypto-list', 'crypto-venue', 'crypto-quote', 'crypto-toolbar', 'crypto-resonance', 'crypto-funding', 'crypto-keylevels', 'crypto-perp-panel', 'crypto-archive', 'crypto-more'],
+    blocks: ['workspace-segment', 'crypto-list', 'crypto-venue', 'crypto-quote', 'crypto-toolbar', 'crypto-resonance', 'crypto-funding', 'crypto-keylevels', 'crypto-perp-panel', 'crypto-archive', 'crypto-more'],
   },
   predict: {
     title: 'Polymarket',

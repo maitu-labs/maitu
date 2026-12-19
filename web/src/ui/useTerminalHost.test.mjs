@@ -9,6 +9,10 @@ test('v5 W11: A股, 美股 and 加密 size their three columns with the one shar
   assert.match(hook, /el\.closest\('main'\)/, 'bottom padding comes from the real main element')
   assert.match(hook, /new ResizeObserver\(set\)/)
   assert.match(hook, /previousElementSibling/, 'watches everything above the page (top bar, notice bar, sub navigation)')
+  // v5 W11b：紧急资讯条是条件渲染的新节点，出现或收起时要靠祖先的 childList 变化重算（ResizeObserver 看不到新节点）。
+  assert.match(hook, /new MutationObserver\(\(\) => \{ set\(\); watchSiblings\(\) \}\)/)
+  assert.match(hook, /observe\(node, \{ childList: true \}\)/, 'only direct children of ancestors, not the whole subtree')
+  assert.match(hook, /mutations\?\.disconnect\(\)/)
   for (const [file, host] of [['../pages/watch/WatchPage.tsx', 'wterm-host'], ['../pages/us/USPage.tsx', 'us-host'], ['../Crypto.tsx', 'crypto-host']]) {
     const src = read(file)
     assert.match(src, /import \{ useTerminalHost \} from '[./]+(?:ui\/)?useTerminalHost'/, file)

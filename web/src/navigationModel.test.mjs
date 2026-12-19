@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   LEGACY_ROUTES, MERGED_ROUTES, PAGE_META, SUB_ROUTE_ALIASES, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, clicksToReach, disabledModuleOf,
-  NAV_US_KEY, isPageEnabled, isPageHash, navModules, pageHref, resolveHash, subnavPages, topNavItems, topNavSections, visibleSubpages,
+  NAV_US_KEY, isPageEnabled, isPageHash, navModules, pageHref, resolveHash, segmentPages, subnavPages, topNavItems, topNavSections, visibleSubpages,
 } from './navigationModel.ts'
 import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from './moduleCatalog.ts'
 
@@ -257,12 +257,20 @@ test('v5 W2: single-page workspaces render no sub navigation (plan 7.2 item 8)',
   assert.deepEqual(subnav('quote'), [], 'v5 W11: OTC funds merged, the A股 page starts right under the top bar')
   assert.deepEqual(subnav('backtest'), ['signals', 'backtest'])
   assert.deepEqual(subnav('signals', allOff), [], 'backtest off: the strategy workspace has one page left')
-  assert.deepEqual(subnav('crypto'), ['crypto', 'predict'], '行情 ｜ Polymarket')
-  assert.deepEqual(subnav('crypto', { ...allOn, predict: false }), [])
+  // v5 W11b：“加密行情 ｜ Polymarket”画在页内（加密页左栏顶部、Polymarket 页头），外壳不再给加密工作区画二级导航。
+  assert.deepEqual(subnav('crypto'), [])
+  assert.deepEqual(subnav('predict'), [])
+  assert.deepEqual(segmentPages('crypto', allOn).map((page) => page.path), ['crypto', 'predict'])
+  assert.deepEqual(segmentPages('predict', allOn).map((page) => page.path), ['crypto', 'predict'])
+  assert.deepEqual(segmentPages('crypto', { ...allOn, predict: false }), [], 'only one page left: no segment')
+  assert.deepEqual(segmentPages('crypto', navModules(allOn, false)).map((page) => page.path), [], 'Polymarket without a data source is not listed')
+  assert.deepEqual(segmentPages('sim', allOn).map((page) => page.path), ['sim', 'portfolio'])
+  assert.deepEqual(segmentPages('backtest', allOn).map((page) => page.path), subnav('backtest'), 'other workspaces: same pages as the shell sub navigation')
+  assert.deepEqual(segmentPages('nope', allOn), [])
   // v5 W11：持仓页自己画“模拟盘 ｜ 目标组合”分段（W10 的 PortfolioSegment），外壳不再叠一条二级导航。
   assert.deepEqual(subnav('sim'), [])
   assert.deepEqual(subnav('portfolio'), [])
-  assert.deepEqual(WORKSPACES.filter((ws) => ws.ownSegments).map((ws) => ws.key), ['portfolio'])
+  assert.deepEqual(WORKSPACES.filter((ws) => ws.ownSegments).map((ws) => ws.key), ['markets', 'portfolio'])
   assert.deepEqual(subnav('nope'), [])
 })
 

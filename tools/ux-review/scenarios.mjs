@@ -606,7 +606,8 @@ const V4_SCENARIOS = [
         h.markStatus('not-live', '顶栏“加密与预测”一级入口（P5）')
         h.clue('H', '顶栏没有“加密与预测”；现状在“研究 ▾”菜单里（2 次点击）')
       }
-      const tab = entry ? await h.find(['[role=tab]:has-text("Polymarket")', 'main a:has-text("Polymarket")'], { timeout: 2000 }) : null
+      // v5 W11b：“加密行情 ｜ Polymarket”是页内分段（加密页左栏顶部，data-ux-block=workspace-segment 里的单选按钮）。
+      const tab = entry ? await h.find(['[data-ux-block="workspace-segment"] button:has-text("Polymarket")', '[role=tab]:has-text("Polymarket")', 'main a:has-text("Polymarket")'], { timeout: 2000 }) : null
       if (tab) await h.click(tab, '切到 Polymarket')
       else await h.goto(entry ? '#/markets/predict' : '#/research/predict')
       await h.shot('predict')

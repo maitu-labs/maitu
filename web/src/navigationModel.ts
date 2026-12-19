@@ -58,7 +58,8 @@ export const WORKSPACES: WorkspaceMeta[] = [
   // v5 D1：美股做一级入口，美股插件可用时才显示（NAV_US_KEY）。
   { key: 'us', label: '美股', pages: ['us'], display: 'primary', optional: true, group: 'market' },
   // v4 P5（决策 D2）→ v5 D5：一级入口改叫“加密”，放进市场组；模块都关闭时不显示。
-  { key: 'markets', label: '加密', pages: ['crypto', 'predict'], display: 'primary', optional: true, group: 'market' },
+  // v5 W11b：“加密行情 ｜ Polymarket”分段画在页内（加密页左栏顶部、Polymarket 页头），三栏和 A股、美股从同一个 y 开始。
+  { key: 'markets', label: '加密', pages: ['crypto', 'predict'], display: 'primary', optional: true, group: 'market', ownSegments: true },
   // v4 P6（决策 D1）：大盘云图保留一级入口（v5 D6），放在市场组后面。
   { key: 'cloud', label: '云图', pages: ['cloud'], display: 'primary' },
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
@@ -230,8 +231,17 @@ export function visibleSubpages(workspace: WorkspaceKey, modules: Record<string,
  */
 export function subnavPages(path: string, modules: Record<string, boolean>): PageMeta[] {
   const workspace = activeWorkspaceKey(path)
-  // v5 W11：页面自己画分段的工作区（持仓）不再叠一条二级导航。
+  // v5 W11：页面自己画分段的工作区（持仓、加密）不再叠一条二级导航。
   if (workspace && WORKSPACE_BY_KEY.get(workspace)?.ownSegments) return []
+  return segmentPages(path, modules)
+}
+
+/**
+ * v5 W11b：页内分段要列的子页（不管工作区是不是 ownSegments）：同一工作区里已启用的子页，只有一页时返回空数组（不画分段）。
+ * 加密页、Polymarket 页用它画“加密行情 ｜ Polymarket”。
+ */
+export function segmentPages(path: string, modules: Record<string, boolean>): PageMeta[] {
+  const workspace = activeWorkspaceKey(path)
   const pages = workspace ? visibleSubpages(workspace, modules) : []
   return pages.length > 1 ? pages : []
 }

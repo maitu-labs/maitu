@@ -12,6 +12,8 @@ const FALLBACK_PAD = 16
  * - 下内边距取所在 main 的实际值；
  * - 盯住页面上方的元素（各级祖先之前的兄弟元素，如顶栏、紧急资讯条、二级导航）和 body：顶栏首屏常常先高后矮（实测先 88px 再 48px），
  *   这时 main 的尺寸不变、只是位置上移，只看窗口尺寸捕捉不到。
+ * - v5 W11b：盯住各级祖先的子节点增删。紧急资讯条（notify-bar-row，sticky 占位）是条件渲染的新节点，出现或收起时 ResizeObserver 看不到它，
+ *   外壳根节点又是 min-h-screen，body 尺寸也不变；原来资讯条收起后三栏底部会多空出约 40px。
  */
 export function useTerminalHost<T extends HTMLElement = HTMLDivElement>() {
   const ref = useRef<T>(null)
@@ -26,12 +28,18 @@ export function useTerminalHost<T extends HTMLElement = HTMLDivElement>() {
     }
     set()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(set)
-    observer?.observe(document.body)
-    for (let node: Element | null = el; node && node !== document.body; node = node.parentElement) {
-      for (let sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) observer?.observe(sib)
+    const watchSiblings = () => {
+      for (let node: Element | null = el; node && node !== document.body; node = node.parentElement) {
+        for (let sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) observer?.observe(sib)
+      }
     }
+    observer?.observe(document.body)
+    watchSiblings()
+    // 上方新插入或移除的元素（只看各级祖先的直接子节点，不看整棵子树）：重算一次，并把新元素也盯上。
+    const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { set(); watchSiblings() })
+    for (let node: Element | null = el.parentElement; node && node !== document.documentElement; node = node.parentElement) mutations?.observe(node, { childList: true })
     window.addEventListener('resize', set)
-    return () => { observer?.disconnect(); window.removeEventListener('resize', set) }
+    return () => { observer?.disconnect(); mutations?.disconnect(); window.removeEventListener('resize', set) }
   }, [])
   return ref
 }
