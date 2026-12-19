@@ -33,7 +33,8 @@ export function AssetStrip({ view }: { view: SimView }) {
   const [advice, setAdvice] = useState<number | null>(null)
   useEffect(() => {
     let active = true
-    api.overview().then((o) => { if (active) setAdvice(o.position?.weight ?? null) }, () => { if (active) setAdvice(null) })
+    // 只要首页在用的仓位建议这一个数：recent=1 只带最近 1 个交易日，比默认的 250 天轻得多。
+    api.overviewRecent(1).then((o) => { if (active) setAdvice(o.position?.weight ?? null) }, () => { if (active) setAdvice(null) })
     return () => { active = false }
   }, [])
   return (

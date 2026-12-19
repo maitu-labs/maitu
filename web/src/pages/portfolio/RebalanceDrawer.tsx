@@ -95,7 +95,10 @@ export function RebalanceDrawer({ accountId, mode, positions, names, onClose, on
     api.portfolios().then((l) => { setPortfolios(l); setPid((cur) => cur || l[0]?.id || 0) }, () => setPortfolios([]))
   }, [needsPortfolio])
 
+  // 只认最后一次测算的结果：切组合、改承接 ETF、勾选“同时卖出”时，先发的请求晚到也不会盖掉新清单（来源行与清单始终对得上）。
+  const seq = useRef(0)
   const preview = useCallback(async (withOthers: boolean) => {
+    const my = ++seq.current
     setProblem(null)
     setPlaced('')
     setPlan(null)
@@ -103,19 +106,26 @@ export function RebalanceDrawer({ accountId, mode, positions, names, onClose, on
     try {
       const body: PlanBody & { confirmSellOthers?: boolean } = mode === 'advice' ? { followAdvice: true, strategyCode: proxy }
         : { portfolioId: pid, useThermometer: mode === 'thermo_pf', ...(withOthers ? { confirmSellOthers: true } : {}) }
-      setPlan(await api.planSimRebalance(accountId, body))
+      const next = await api.planSimRebalance(accountId, body)
+      if (my === seq.current) setPlan(next)
     } catch (e) {
-      setProblem(rebalanceProblem(e instanceof ApiError ? e.message : String(e)))
+      if (my === seq.current) setProblem(rebalanceProblem(e instanceof ApiError ? e.message : String(e)))
     } finally {
-      setLoading(false)
+      if (my === seq.current) setLoading(false)
     }
   }, [accountId, mode, pid, proxy])
 
   const canPreview = needsPortfolio ? pid > 0 : /^\d{6}$/.test(proxy)
-  // 打开即测算：按首页建议直接算；目标组合等组合列表读回来、选中第一个后再算。代码框里没填满 6 位时不算。
+  // 打开即测算：按首页建议直接算；目标组合等组合列表读回来、选中第一个后再算。
+  // 输入变了就作废旧清单；代码框里没填满 6 位时不算，也不留上一只 ETF 的清单可确认。
   useEffect(() => {
-    if (!canPreview) return
     setSellOthers(false)
+    if (!canPreview) {
+      seq.current++
+      setPlan(null)
+      setLoading(false)
+      return
+    }
     void preview(false)
   }, [canPreview, preview])
 
@@ -171,11 +181,11 @@ export function RebalanceDrawer({ accountId, mode, positions, names, onClose, on
         </span>
         <AIScreenButton orders={planOrders} />
         <button type="button" className="btn" onClick={onClose}>取消</button>
-        <button type="button" className="btn btn-primary" data-ux-block="confirm-rebalance" disabled={busy || rejected.length > 0 || blockedByOthers} onClick={() => void confirmPlan()}>
+        <button type="button" className="btn btn-primary" data-ux-block="confirm-rebalance" disabled={busy || loading || rejected.length > 0 || blockedByOthers} onClick={() => void confirmPlan()}>
           {busy ? '提交中…' : confirmRebalanceText(planOrders.length, includesOthers ? outside.items.length : 0)}
         </button>
       </> : placed ? <button type="button" className="btn btn-primary" onClick={onClose}>完成</button> : undefined}>
-      <div className="grid gap-3" data-rebalance-preview="" data-ux-block="rebalance-panel">
+      <div className="grid gap-3" data-rebalance-preview="" data-ux-block="rebalance-panel" data-other-holdings={plan ? untouched.length + outside.items.length : undefined}>
         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-2)]">
           <span title={label.hint}>{label.hint}</span>
           <HelpTip helpKey="rebalance-panel" label="模拟调仓" />
@@ -232,7 +242,7 @@ export function PreviewOrders({ orders, names, checks, outside = [] }: { orders:
         {orders.map((o, i) => {
           const reason = checks?.[i] ?? ''
           return (
-            <tr key={i}>
+            <tr key={i} data-preview-order="" data-side={o.side}>
               <td><span className={`tag ${o.side === 'buy' ? 'tag-up' : 'tag-down'}`}>{o.side === 'buy' ? '买入' : '卖出'}</span></td>
               <td><SecName className="text-[var(--ink)]" code={o.code} name={names[o.code]} href={`#/watch/${o.code}`} />{o.side === 'sell' && out.has(o.code) && <span className="tag tag-warn ml-1.5">目标之外</span>}</td>
               <td className="num mono font-semibold">{qtyText(o.qty)}</td>
@@ -248,7 +258,7 @@ export function PreviewOrders({ orders, names, checks, outside = [] }: { orders:
 
 function OutsideBlock({ items, value, legacy, checked, disabled, onChange }: { items: HoldingBrief[]; value: number; legacy: boolean; checked: boolean; disabled: boolean; onChange: (next: boolean) => void }) {
   return (
-    <div className="ph-outside" data-out-of-target="">
+    <div className="ph-outside" data-out-of-target="" data-preview-out-of-target="">
       <div><strong>目标之外的持仓（{items.length} 只，合计 {money(value)} 元）</strong>：{untouchedText(items, 5)}</div>
       <div className="muted mt-1">{legacy ? '这次清单已经包含它们的卖单；不想卖就取消，换“按首页建议”调整总仓位。' : '默认不卖；勾选后才会加进清单。'}</div>
       <label className="mt-1.5 flex items-center gap-2">
@@ -263,9 +273,9 @@ function OutsideBlock({ items, value, legacy, checked, disabled, onChange }: { i
 export function UntouchedLine({ items }: { items: HoldingBrief[] }) {
   if (!items.length) return null
   const text = untouchedText(items)
-  if (items.length <= 3) return <p className="ph-untouched m-0" data-untouched="">不会动的持仓：{text}</p>
+  if (items.length <= 3) return <p className="ph-untouched m-0" data-preview-protected="">不会动的持仓：{text}</p>
   return (
-    <details className="ph-untouched" data-untouched="">
+    <details className="ph-untouched" data-preview-protected="">
       <summary>不会动的持仓：{text}</summary>
       <ul className="m-0 mt-1 grid list-none gap-0.5 p-0">
         {items.map((h) => <li key={h.code}><SecName code={h.code} name={h.name} /> <span className="muted mono">{qtyText(h.qty)} 股 · {money(h.value)}</span></li>)}
@@ -286,7 +296,7 @@ export function ProposalDrawer({ title, source, orders, names, positions, reason
         <button type="button" className="btn btn-ghost" disabled={busy} onClick={onDismiss}>忽略</button>
         <button type="button" className="btn btn-primary" disabled={busy || orders.length === 0} onClick={onApprove}>{busy ? '提交中…' : '批准并提交模拟委托'}</button>
       </>}>
-      <div className="grid gap-3" data-rebalance-preview="">
+      <div className="grid gap-3" data-rebalance-preview="" data-other-holdings={untouchedHoldings(orders, positions, names).length}>
         <div className="ph-preview-source" data-preview-source="">{source}</div>
         {reason && <p className="muted m-0 whitespace-pre-line text-xs">{reason}</p>}
         {error && <div className="error" role="alert" data-ux-block="order-feedback">{error}</div>}

@@ -161,7 +161,7 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
               const url = safeExternalURL(item.url ?? '')
               return (
                 <li key={item.id}>
-                  <span className="mono w-10 shrink-0 tabular-nums text-[var(--ink-3)]">{item.date}</span>
+                  <span className="mono shrink-0 whitespace-nowrap tabular-nums text-[var(--ink-3)]">{item.date}</span>
                   <span className={`tag tag-${item.tone} shrink-0`}>{item.tag}</span>
                   <span className="min-w-0 flex-1">
                     <SecName className="mr-1" code={item.code} name={item.name} kind={item.kind} href={`#/watch/${item.kind || 'stock'}/${item.code}`} />
