@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -25,6 +26,14 @@ func seedDraftSecurities(t *testing.T, st *store.Store) {
 		t.Fatal(err)
 	}
 	if err := st.SaveNames(ctx, names, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// 场外联接基金按代码排在场内 ETF 前面，名称里也含“沪深300ETF”。
+	var feeders []ds.FundInfo
+	for i := range 40 {
+		feeders = append(feeders, ds.FundInfo{Code: fmt.Sprintf("%06d", 1000+i), Name: fmt.Sprintf("基金%d沪深300ETF联接A", i), Type: "指数型-股票"})
+	}
+	if err := st.ReplaceFundInfo(ctx, feeders, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

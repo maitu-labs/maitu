@@ -49,6 +49,7 @@ const (
 	strategyDraftCacheTTL = 24 * time.Hour
 	strategyDraftTimeout  = 30 * time.Second
 	strategyCheckTimeout  = 60 * time.Second
+	draftSearchLimit      = 300
 	// 新草稿的默认回测口径（与“信号表现”的回测口径一致：2014 年起、2021-01-01 分样本外、单边万 5、下一交易日收盘成交）。
 	draftDefaultFrom  = "2014-01-01"
 	draftDefaultSplit = "2021-01-01"
@@ -359,7 +360,8 @@ func (r *storeDraftResolver) search(q string) []store.Security {
 	if r.s.store == nil || q == "" {
 		return nil
 	}
-	items, err := r.s.store.SearchSecurities(r.ctx, q, 20)
+	// 场外基金（“××沪深300ETF联接A”之类）按代码排在前面，窗口要放宽，否则场内证券会被挤出去。
+	items, err := r.s.store.SearchSecurities(r.ctx, q, draftSearchLimit)
 	if err != nil {
 		return nil
 	}
