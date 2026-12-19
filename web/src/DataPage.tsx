@@ -44,6 +44,11 @@ function HealthBadge({ m }: { m: Metric }) {
   return <span className="tag tag-ok">最新</span>
 }
 
+/** 数据项名称；后端给了口径说明（note）时放进 L1 悬停（v5 终审 P2-10：指数行看的是日线库，不是看盘页的实时快照）。 */
+function DomainLabel({ label, note }: { label: string; note?: string }) {
+  return note ? <HoverTip tip={note}>{label}</HoverTip> : <>{label}</>
+}
+
 /**
  * v5 W10（设计稿 06）：异常表。一行一个需要处理的数据域：状态 / 数据项 / 缺口与原因 / 影响 / 操作。
  * 原始错误串放在原因的 L1 悬停里；有多个分组（核心指标、证券与日线、数值一致性…）时按分组切段。
@@ -67,7 +72,7 @@ function AnomalyTable({ sections, fixing, notes, onFix }: {
                 return (
                   <tr key={row.key} data-domain={row.key}>
                     <td className="nowrap"><span className={`tag tag-${row.tone}`}>{row.status}</span></td>
-                    <td className="font-medium text-[var(--ink)]">{row.label}</td>
+                    <td className="font-medium text-[var(--ink)]"><DomainLabel label={row.label} note={row.note} /></td>
                     <td>
                       {row.gap && <span className="mono">{row.gap}</span>}
                       {row.gap && row.reason && <span className="muted"> · </span>}
@@ -394,7 +399,7 @@ export default function DataPage() {
               <tbody>
                 {groups.healthy.map((domain) => (
                   <tr key={domain.domain}>
-                    <td className="font-medium text-[var(--ink)]">{domain.label}</td>
+                    <td className="font-medium text-[var(--ink)]"><DomainLabel label={domain.label} note={domain.note} /></td>
                     <td><span className={`tag tag-${healthTone(domain.status)}`}>{HEALTH_STATUS_TEXT[domain.status]}</span></td>
                     <td className="mono text-xs">{domain.latest ?? ''}</td>
                     <td className="num mono">{coverageText(domain.coverage)}</td>

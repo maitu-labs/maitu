@@ -77,6 +77,7 @@ type HealthDomain struct {
 	Source    string       `json:"source,omitempty"`
 	Affects   []string     `json:"affects"`
 	Detail    string       `json:"detail,omitempty"` // 白话：缺什么、为什么
+	Note      string       `json:"note,omitempty"`   // 口径说明（前端放在数据项名称的 L1 悬停里，≤28 字）
 	LastError *HealthError `json:"lastError,omitempty"`
 	Fix       *HealthFix   `json:"fix,omitempty"`
 	Syncing   bool         `json:"syncing,omitempty"` // 正在由后台任务补齐：不计入总体状态

@@ -497,7 +497,7 @@ export type PluginInfo = {
   capabilities?: string[]
   config?: NotifyField[]
   values?: Record<string, string>
-  process?: { running: boolean; disabled: boolean; pid?: number; starts: number; lastError?: string; stderr: string[]; command: string[]; dir: string }
+  process?: { running: boolean; disabled: boolean; pid?: number; starts: number; lastError?: string; lastErrorAt?: string; stderr: string[]; command: string[]; dir: string }
   signature?: PluginSignature
   previousVersion?: string
   /** 上一个版本比当前版本新（刚回滚过）：卡片只给“升级”，没有可升级版本时写“切回”。 */
@@ -628,6 +628,8 @@ export type DataHealthStatus = 'ok' | 'stale' | 'missing' | 'partial' | 'suspect
 export type DataHealthDomain = {
   domain: string; label: string; group: string; status: DataHealthStatus
   latest?: string; expected?: string; coverage: number | null; source?: string; affects: string[]; detail?: string
+  /** 口径说明（数据项名称的 L1 悬停，例如指数行看的是日线库、不是实时快照）。 */
+  note?: string
   /** 最近一次失败：plain 是白话说明，raw 是脱敏后的原文（默认折叠）。 */
   lastError?: { plain: string; raw?: string; at?: string }
   fix?: { action: string; label: string; estimate?: string }

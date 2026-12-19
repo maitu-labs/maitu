@@ -6,6 +6,8 @@ import { HEALTH_STATUS_TEXT, coverageText, domainReason, healthTone } from './da
 export type AnomalyRow = {
   key: string
   label: string
+  /** 口径说明：只放在数据项名称的 L1 悬停里。 */
+  note?: string
   group: string
   /** 状态列：补齐中 / 已过期 / 缺失 / 不完整 / 可疑。 */
   status: string
@@ -59,6 +61,7 @@ export function anomalyRow(domain: DataHealthDomain): AnomalyRow {
   return {
     key: domain.domain,
     label: domain.label,
+    note: domain.note || undefined,
     group: domain.group || '其他',
     status: domain.syncing ? '补齐中' : HEALTH_STATUS_TEXT[domain.status],
     tone: domain.syncing ? 'muted' : healthTone(domain.status),

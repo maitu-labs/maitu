@@ -118,9 +118,10 @@ func TestSaveNamesRemembersPlainNameAcrossExchangePrefix(t *testing.T) {
 	if err := s.SaveNames(ctx, map[string]string{"601988": "XD中国银", "601328": "XD交通银", "301661": "C猎奇", "000100": "TCL科技", "600001": "XD新名字", "688999": "N新股"}, now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.SecurityNames(ctx, []Security{{Kind: SecStock, Code: "601988"}})
-	if err != nil || got["stock:601988"] != "XD中国银" {
-		t.Fatalf("exchange name kept as is: %v %v", got, err)
+	// v5 终审 P2-6：记得原简称时名称存“前缀 + 原简称”，不再是被截断的“XD中国银”；对不上的照存交易所写法。
+	got, err := s.SecurityNames(ctx, []Security{{Kind: SecStock, Code: "601988"}, {Kind: SecStock, Code: "301661"}, {Kind: SecStock, Code: "600001"}, {Kind: SecStock, Code: "688999"}})
+	if err != nil || got["stock:601988"] != "XD中国银行" || got["stock:301661"] != "C猎奇股份" || got["stock:600001"] != "XD新名字" || got["stock:688999"] != "N新股" {
+		t.Fatalf("prefixed names: %v %v", got, err)
 	}
 	plain, err := s.PlainNames(ctx, []string{"601988", "601328", "301661", "000100", "600001", "688999"})
 	if err != nil {
@@ -137,12 +138,18 @@ func TestSaveNamesRemembersPlainNameAcrossExchangePrefix(t *testing.T) {
 	if plain, _ = s.PlainNames(ctx, []string{"601988"}); plain["601988"] != "中国银行" {
 		t.Fatalf("plain name lost on resave: %v", plain)
 	}
+	if got, _ = s.SecurityNames(ctx, []Security{{Kind: SecStock, Code: "601988"}}); got["stock:601988"] != "XD中国银行" {
+		t.Fatalf("full name lost on resave: %v", got)
+	}
 	// 次日恢复原简称：plain_name 清空
 	if err := s.SaveNames(ctx, map[string]string{"601988": "中国银行"}, now.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if plain, _ = s.PlainNames(ctx, []string{"601988"}); len(plain) != 0 {
 		t.Fatalf("plain name not cleared: %v", plain)
+	}
+	if got, _ = s.SecurityNames(ctx, []Security{{Kind: SecStock, Code: "601988"}}); got["stock:601988"] != "中国银行" {
+		t.Fatalf("name not restored: %v", got)
 	}
 	for name, want := range map[string][2]string{"XD中国银": {"XD", "中国银"}, "C猎奇": {"C", "猎奇"}, "TCL科技": {"", "TCL科技"}, "ST海王": {"", "ST海王"}, "N新股": {"N", "新股"}} {
 		if p, b := SplitExchangeNamePrefix(name); p != want[0] || b != want[1] {
