@@ -1572,7 +1572,11 @@ const V5_SCENARIOS = [
       await h.goto(`#/watch/stock/${h.code}`)
       const inPlace = await h.find(['[data-ux-block="price-alert"]', 'main button:has-text("告警")', 'main button:has-text("提醒")', 'main [aria-label*="告警"]', 'main [aria-label*="价格提醒"]'], { timeout: 3000 })
       h.record(inPlace ? 'pass' : 'fail', '看盘页可以就地设告警', inPlace ? `入口「${((await inPlace.innerText().catch(() => '')) || (await inPlace.getAttribute('aria-label')) || '').replace(/\s+/g, ' ').slice(0, 20)}」` : '看盘页没有告警入口')
-      const alarm = await h.page.locator('header :is(button,a)').evaluateAll((els) => els.filter((el) => el.getClientRects().length && /告警|闹钟|盯盘/.test(`${el.getAttribute('aria-label') ?? ''}${el.getAttribute('title') ?? ''}`) && !el.closest('[data-ux-block="message-center"]')).map((el) => el.getAttribute('aria-label') || el.getAttribute('title')))
+      // 消息中心本身（W2：资讯与告警合在一起）不算单独的闹钟图标。
+      const alarm = await h.page.locator('header :is(button,a)').evaluateAll((els) => els.filter((el) => {
+        const label = `${el.getAttribute('aria-label') ?? ''}${el.getAttribute('title') ?? ''}`
+        return el.getClientRects().length && /告警|闹钟|盯盘/.test(label) && !/^消息中心/.test(label) && !el.closest('[data-ux-block="message-center"]')
+      }).map((el) => el.getAttribute('aria-label') || el.getAttribute('title')))
       h.record(alarm.length ? 'fail' : 'pass', '顶栏没有单独的闹钟图标', alarm.length ? `顶栏有：${alarm.join('、')}` : '没有')
       const alerts = await messageCenterAlerts(h)
       h.record(alerts === 'ok' ? 'pass' : alerts === 'no-tab' ? 'fail' : 'not-live', '触发记录在消息中心“告警”标签（W2）', alerts === 'ok' ? '有告警标签' : alerts === 'no-tab' ? '消息中心没有告警标签' : '顶栏没有消息中心')

@@ -506,6 +506,9 @@ test('顶栏：现状（v4）8 个右侧控件与旧导航名不通过；v5 结�
   const folded = evaluateTopBar({ ...v5, folded: true, overflow: true })
   assert.deepEqual(folded.findings, ['1280 宽度下顶栏横向溢出', '1280 宽度下一级导航折进了“更多”'])
   assert.equal(evaluateTopBar({ found: false }).pass, false)
+  // 市场组胶囊里的项比普通项低 3px（W2 实测），不算换行；掉到第二行才算。
+  assert.equal(evaluateTopBar({ ...v5, navBoxes: [{ top: 10, height: 28 }, { top: 13, height: 22 }, { top: 10, height: 28 }] }).wrapped, false)
+  assert.equal(evaluateTopBar({ ...v5, navBoxes: [{ top: 10, height: 28 }, { top: 44, height: 28 }] }).wrapped, true)
   // W2 的 market-group、topbar-utils 标记没上线时记下来（现状按 .topbar-right 量）。
   assert.deepEqual(evaluateTopBar({ ...v4, markers: { topNav: true, marketGroup: false, utils: false } }).notLive, ['market-group', 'topbar-utils'])
   assert.deepEqual(evaluateTopBar({ ...v5, markers: { topNav: true, marketGroup: true, utils: true } }).notLive, [])

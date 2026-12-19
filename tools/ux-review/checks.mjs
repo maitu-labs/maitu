@@ -716,6 +716,14 @@ export function evaluateOcclusion(occlusion) {
 /** v5 顶栏（方案 5.1、5.2）。可选项：美股插件在运行时显示“美股”，加密模块开启时显示“加密”。 */
 export const V5_TOPBAR = { nav: ['今日', 'A股', '美股', '加密', '云图', '选股', '资讯', '策略', '持仓', '研究'], optional: ['美股', '加密'], controls: 5 }
 
+/** 一级导航换行：有一项的顶部比最高那一项低出它自身高度的一半以上（几个像素的错位不算）。 */
+export function isWrapped(boxes) {
+  const list = (boxes ?? []).filter((b) => b && b.height > 0)
+  if (list.length < 2) return false
+  const top = Math.min(...list.map((b) => b.top))
+  return list.some((b) => b.top - top > b.height / 2)
+}
+
 const navKey = (s) => String(s ?? '').replace(/\s+/g, '').replace(/[▾▼*]/g, '')
 
 /**
@@ -726,6 +734,7 @@ export function evaluateTopBar(bar, { us = true, crypto = true } = {}) {
   if (!bar?.found) return { pass: false, found: false, findings: ['没有找到顶栏'] }
   const expected = V5_TOPBAR.nav.filter((label) => (label === '美股' ? us : label === '加密' ? crypto : true))
   const nav = (bar.navItems ?? []).map(navKey)
+  const wrapped = bar.wrapped ?? isWrapped(bar.navBoxes)
   // 现状 1440 以下把后几项折进“更多 ▾”（top-nav-more）；导航里出现“更多”也算折叠。
   const folded = !!bar.folded || nav.includes('更多')
   const missing = expected.filter((label) => !nav.includes(navKey(label)))
@@ -736,7 +745,7 @@ export function evaluateTopBar(bar, { us = true, crypto = true } = {}) {
   if ((bar.controls ?? []).length !== V5_TOPBAR.controls) findings.push(`右侧控件 ${(bar.controls ?? []).length} 个（目标 ${V5_TOPBAR.controls} 个）`)
   if (bar.overflow) findings.push(`${bar.viewportWidth} 宽度下顶栏横向溢出`)
   if (folded) findings.push(`${bar.viewportWidth} 宽度下一级导航折进了“更多”`)
-  if (bar.wrapped) findings.push(`${bar.viewportWidth} 宽度下一级导航换行`)
+  if (wrapped) findings.push(`${bar.viewportWidth} 宽度下一级导航换行`)
   // W2 的标记（market-group、topbar-utils）还没上线时，计数按现状结构量，结论里记“未上线”。
   const markers = bar.markers ?? {}
   const notLive = ['marketGroup', 'utils'].filter((k) => markers[k] === false).map((k) => (k === 'utils' ? 'topbar-utils' : 'market-group'))
@@ -744,7 +753,7 @@ export function evaluateTopBar(bar, { us = true, crypto = true } = {}) {
     pass: findings.length === 0, found: true, width: bar.viewportWidth, notLive,
     nav: bar.navItems ?? [], expectedNav: expected, missing, extra,
     controls: bar.controls ?? [], expectedControls: V5_TOPBAR.controls,
-    overflow: !!bar.overflow, folded, wrapped: !!bar.wrapped, findings,
+    overflow: !!bar.overflow, folded, wrapped: !!wrapped, findings,
   }
 }
 

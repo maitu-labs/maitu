@@ -407,7 +407,7 @@ export function extractV5(args) {
   //    没有 data-sec 时退回 SecName 的 .sec 元素（现状）。
   const secRows = []
   const secEls = Array.from(root.querySelectorAll('[data-sec]')).filter(isVisible)
-  const secSource = secEls.length ? 'data-sec' : 'sec-class'
+  const secSource = secEls.length ? 'data-sec' : root.querySelector('.sec') ? 'sec-class' : 'none'
   for (const el of (secEls.length ? secEls : Array.from(root.querySelectorAll('.sec')).filter(isVisible)).slice(0, 600)) {
     const attr = el.getAttribute('data-sec') || ''
     const box = docBox(el)
@@ -521,7 +521,8 @@ export function extractTopBar() {
     for (const el of Array.from(navEls).sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))) {
       if (!isVisible(el) || el.closest('[role=menu]')) continue
       const label = clean(el.innerText) || clean(el.getAttribute('aria-label'))
-      if (label) navItems.push({ label: label.replace(/\s*[▾▼]\s*$/, ''), right: Math.round(el.getBoundingClientRect().right), top: Math.round(el.getBoundingClientRect().top) })
+      const r = el.getBoundingClientRect()
+      if (label) navItems.push({ label: label.replace(/\s*[▾▼]\s*$/, ''), right: Math.round(r.right), top: Math.round(r.top), height: Math.round(r.height) })
     }
   }
   const utils = header.querySelector('[data-ux-block="topbar-utils"]')
@@ -541,7 +542,8 @@ export function extractTopBar() {
     controls,
     folded: !!(more && isVisible(more) && more.querySelector('button')),
     overflow: header.scrollWidth > header.clientWidth + 1 || document.documentElement.scrollWidth > vw + 1 || navItems.some((x) => x.right > vw),
-    wrapped: new Set(navItems.map((x) => x.top)).size > 1,
+    // 换行在 checks.mjs 里按位置判（市场组胶囊里的项会比普通项低几个像素，不算换行）。
+    navBoxes: navItems.map((x) => ({ top: x.top, height: x.height })),
     height: Math.round(headerRect.height),
   }
 }
