@@ -263,3 +263,287 @@ export function detectFirstScreenBlocks() {
   }
   return out
 }
+
+// ---------------------------------------------------------------------------
+// v5 W0：方案 7.2 节 8 项检查的页面提取（判定在 checks.mjs）。
+// ---------------------------------------------------------------------------
+
+/**
+ * 画布文字钩子：经 context.addInitScript 在页面脚本之前安装。ECharts 把坐标轴标签画在 canvas 上，DOM 里读不到；
+ * 这里包一层 CanvasRenderingContext2D.fillText，按画布记下每次画的文字与坐标（已乘变换矩阵），整块清屏时清空，
+ * 留下的就是当前一帧画出来的文字。只记录、不改画法；每块画布最多 2000 条。
+ */
+export function installCanvasTextHook() {
+  try {
+    if (window.__uxCanvasText) return
+    const store = new WeakMap()
+    const canvases = new Set()
+    const P = CanvasRenderingContext2D.prototype
+    const fill = P.fillText
+    const clear = P.clearRect
+    P.fillText = function (text, x, y, ...rest) {
+      try {
+        const canvas = this.canvas
+        canvases.add(canvas)
+        const list = store.get(canvas) || []
+        if (list.length < 2000) {
+          const t = this.getTransform()
+          list.push({ text: String(text), x: t.a * x + t.c * y + t.e, y: t.b * x + t.d * y + t.f })
+        }
+        store.set(canvas, list)
+      } catch { /* 记录失败不影响绘制 */ }
+      return fill.call(this, text, x, y, ...rest)
+    }
+    P.clearRect = function (x, y, w, h) {
+      try {
+        const canvas = this.canvas
+        if (x <= 0 && y <= 0 && w >= canvas.width && h >= canvas.height) store.set(canvas, [])
+      } catch { /* 同上 */ }
+      return clear.call(this, x, y, w, h)
+    }
+    window.__uxCanvasText = () => Array.from(canvases).filter((c) => c.isConnected).map((canvas) => ({ canvas, texts: store.get(canvas) || [] }))
+  } catch { /* 没有 canvas 的环境忽略 */ }
+}
+
+/**
+ * v5 提取：小字文本块、F 角标、证券行（名称 + 代码）、画布坐标轴标签、区块里的值格子、空状态高度、二级导航、紧急资讯遮挡。
+ * args: { scopeSelector?: string }。没有 scopeSelector 时只看 main（没有 main 时看 body），顶栏与悬浮通知不算页面内容。
+ * 坐标一律换算成相对页面顶部（加 scrollY），检查时按视口高度判“首屏”。
+ */
+export function extractV5(args) {
+  const scoped = args && args.scopeSelector ? document.querySelector(args.scopeSelector) : null
+  const root = scoped || document.querySelector('main') || document.body
+  const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
+  const isVisible = (el) => {
+    if (!el || !el.getClientRects || el.getClientRects().length === 0) return false
+    const style = getComputedStyle(el)
+    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0.02
+  }
+  const docBox = (el) => {
+    const r = el.getBoundingClientRect()
+    return { top: Math.round(r.top + window.scrollY), bottom: Math.round(r.bottom + window.scrollY), left: Math.round(r.left), right: Math.round(r.right), height: Math.round(r.height), width: Math.round(r.width) }
+  }
+  const whereOf = (el) => {
+    const box = el.closest('[data-ux-block],section,[role=region],[role=dialog],dialog,aside,.panel,article')
+    if (!box) return clean(document.title).slice(0, 40)
+    const label = box.getAttribute('data-ux-block') || box.getAttribute('aria-label')
+    if (label) return clean(label).slice(0, 40)
+    const head = box.querySelector('h1,h2,h3,h4,[role=heading],.panel-head')
+    return clean(head ? head.textContent : box.className).slice(0, 40)
+  }
+
+  // 1. 小字文本块：同一个“块级祖先”（display 不是 inline / contents 的最近祖先）下的直接文字算一个文本块。
+  //    raw：截图 README 的口径（只看可见、字号、长度）；filtered：再排除数据单元格、表格、证券名、控件、资讯与摘要正文。
+  const EXCLUDE = [
+    'table', '[role=table]', '[role=grid]', '[role=row]', '[role=cell]', '[role=gridcell]',
+    '[data-sec]', '.sec', 'a[href*="#/quote"]', 'a[href*="#/watch"]', 'a[href*="#/us"]',
+    'button', '[role=button]', '[role=tab]', '[role=option]', '[role=menuitem]', '[role=switch]', 'select', 'option', 'input', 'textarea', 'label > input',
+    '[role=tooltip]', 'pre', 'code', 'kbd', 'svg', 'canvas',
+    '[data-ux-block="notification"]', '[data-ux-block="notification-collapsed"]',
+    '[data-ux-block="news-item"]', '[data-ux-block="news-detail"]',
+  ].join(',')
+  const blockOf = (el) => {
+    let node = el
+    while (node && node !== document.body) {
+      const display = getComputedStyle(node).display
+      if (display !== 'inline' && display !== 'contents') return node
+      node = node.parentElement
+    }
+    return document.body
+  }
+  const blocks = new Map()
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let node
+  while ((node = walker.nextNode())) {
+    const value = node.nodeValue || ''
+    if (!value.trim()) continue
+    const parent = node.parentElement
+    if (!parent || !isVisible(parent) || parent.closest('script,style,noscript,[hidden],[aria-hidden="true"]')) continue
+    const block = blockOf(parent)
+    let entry = blocks.get(block)
+    if (!entry) { entry = { raw: '', rawSmall: 0, text: '', small: 0 }; blocks.set(block, entry) }
+    const size = parseFloat(getComputedStyle(parent).fontSize) || 16
+    const chars = value.replace(/\s+/g, '').length
+    entry.raw += value
+    if (size <= 12.5) entry.rawSmall += chars
+    // AI / 规则摘要的正文（标题与页脚之外的部分）不算解释性小字。
+    const insight = parent.closest('[data-ux-block="ai-insight"]')
+    if (parent.closest(EXCLUDE) || (insight && !parent.closest('header,footer'))) continue
+    entry.text += value
+    if (size <= 12.5) entry.small += chars
+  }
+  const smallText = []
+  for (const [block, entry] of blocks) {
+    const rawLen = entry.raw.replace(/\s+/g, '').length
+    if (rawLen < 8 || entry.rawSmall / rawLen < 0.5) continue
+    const box = docBox(block)
+    const textLen = entry.text.replace(/\s+/g, '').length
+    smallText.push({
+      where: whereOf(block), raw: clean(entry.raw).slice(0, 120), rawLen, rawSmall: entry.rawSmall,
+      text: clean(entry.text).slice(0, 120), len: textLen, small: entry.small,
+      top: box.top, bottom: box.bottom, left: box.left, right: box.right,
+    })
+  }
+
+  // 2. F 角标：可见、文字正好是 F12 / [F12] 的最小元素（不含“依据”打开后的证据表）；另记正文里漏成纯文字的 [F12]。
+  const fBadges = []
+  for (const el of Array.from(root.querySelectorAll('button,span,sup,a,mark,i,em,b,small'))) {
+    const text = clean(el.textContent)
+    if (!/^\[?F\d{1,3}\]?$/.test(text) || el.closest('table') || !isVisible(el)) continue
+    if (Array.from(el.children).some((child) => clean(child.textContent) === text)) continue
+    const box = docBox(el)
+    fBadges.push({ id: text.replace(/[[\]]/g, ''), where: whereOf(el), top: box.top, kind: 'chip' })
+  }
+  const textWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  while ((node = textWalker.nextNode())) {
+    const parent = node.parentElement
+    if (!parent || parent.closest('table') || !isVisible(parent)) continue
+    for (const m of (node.nodeValue || '').matchAll(/\[(F\d{1,3})\]/g)) {
+      fBadges.push({ id: m[1], where: whereOf(parent), top: docBox(parent).top, kind: 'text' })
+    }
+  }
+
+  // 3. 名称 + 代码：带 data-sec 的证券行（v5 约定，值为 "<市场>:<代码>"，市场取 a / us / crypto，可省略）；
+  //    没有 data-sec 时退回 SecName 的 .sec 元素（现状）。
+  const secRows = []
+  const secEls = Array.from(root.querySelectorAll('[data-sec]')).filter(isVisible)
+  const secSource = secEls.length ? 'data-sec' : root.querySelector('.sec') ? 'sec-class' : 'none'
+  for (const el of (secEls.length ? secEls : Array.from(root.querySelectorAll('.sec')).filter(isVisible)).slice(0, 600)) {
+    const attr = el.getAttribute('data-sec') || ''
+    const box = docBox(el)
+    secRows.push({ attr, kind: el.getAttribute('data-sec-kind') || '', text: clean(el.innerText).slice(0, 80), where: whereOf(el), top: box.top })
+  }
+
+  // 4. 画布坐标轴标签（需要 installCanvasTextHook）：只送代码样子或带汉字的标签，附画布所在区块。
+  const pageText = (root.innerText || '')
+  const canvasCharts = []
+  const hook = typeof window.__uxCanvasText === 'function' ? window.__uxCanvasText() : null
+  for (const { canvas, texts } of hook || []) {
+    if (!root.contains(canvas) || !isVisible(canvas)) continue
+    const labels = []
+    for (const t of texts) {
+      const text = String(t.text || '').trim()
+      if (!text || text.length > 40) continue
+      const codeLike = /^(?:sh|sz|bj|SH|SZ|BJ)?\d{6}(?:\.(?:SH|SZ|BJ|sh|sz|bj))?$/.test(text)
+      if (!codeLike && !/\p{Script=Han}/u.test(text)) continue
+      labels.push({ text, x: Math.round(t.x), y: Math.round(t.y), inPage: codeLike ? pageText.includes(text.replace(/\D/g, '')) : false })
+      if (labels.length >= 400) break
+    }
+    canvasCharts.push({ where: whereOf(canvas), top: docBox(canvas).top, hooked: true, labels })
+  }
+
+  // 5. 区块里的值格子：按文档顺序收集短叶子文本（没有子元素、1–24 字），每个区块记下自己覆盖的连续区间。
+  const leaves = []
+  const leafIndex = new Map()
+  for (const el of Array.from(root.querySelectorAll('*'))) {
+    if (el.children.length && Array.from(el.children).some((c) => !['BR', 'SVG', 'svg', 'WBR'].includes(c.tagName))) continue
+    if (el.closest('svg,script,style,button,[role=button],[role=tab],select,option,[role=tooltip]')) continue
+    const text = clean(el.textContent)
+    if (!text || text.length > 24 || !isVisible(el)) continue
+    leafIndex.set(el, leaves.length)
+    leaves.push(text)
+    if (leaves.length >= 6000) break
+  }
+  const containers = []
+  for (const el of Array.from(root.querySelectorAll('[data-ux-block],section,article,.panel,[role=region]')).filter(isVisible)) {
+    // 叶子按文档顺序编号，一个区块里的叶子正好是一段连续区间。
+    let from = -1
+    let to = -1
+    for (const child of Array.from(el.querySelectorAll('*'))) {
+      const i = leafIndex.get(child)
+      if (i === undefined) continue
+      if (from < 0) from = i
+      to = i + 1
+    }
+    if (from < 0) continue
+    containers.push({ where: whereOf(el), key: el.getAttribute('data-ux-block') || '', from, to, top: docBox(el).top })
+  }
+
+  // 6. 空状态高度：v5 约定 [data-empty]；现状 StateViews 的 EmptyState 是 .empty[role=status]。
+  const emptyMarked = Array.from(root.querySelectorAll('[data-empty]')).filter(isVisible)
+  const emptySource = emptyMarked.length ? 'data-empty' : 'empty-class'
+  const empties = (emptyMarked.length ? emptyMarked : Array.from(root.querySelectorAll('.empty[role=status]')).filter(isVisible))
+    .map((el) => ({ where: whereOf(el), height: Math.round(el.getBoundingClientRect().height), text: clean(el.innerText).slice(0, 60) }))
+
+  // 7. 二级导航：只有一页的工作区不该出现（W2 约定 nav.workspace-subnav[data-subnav]，现状只有 nav.workspace-subnav）。
+  const subnavSource = document.querySelector('[data-subnav]') ? 'data-subnav' : 'class'
+  const subnavs = Array.from(document.querySelectorAll('[data-subnav],nav.workspace-subnav')).filter(isVisible)
+    .map((el) => ({ label: clean(el.getAttribute('aria-label') || ''), items: Array.from(el.querySelectorAll('a,button,[role=tab]')).filter(isVisible).map((a) => clean(a.innerText)).filter(Boolean) }))
+
+  // 8. 紧急资讯遮挡：通知（W2 的单行条是 notification + data-notify-placement="bar"，现状是卡片与“还有 N 条”小条）
+  //    与市场带、逐笔、涨跌家数在视口内是否相交（不留余量）。
+  const vh = window.innerHeight
+  const vw = window.innerWidth
+  const vbox = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
+  const inView = (b) => b.right > b.left && b.bottom > b.top && b.bottom > 0 && b.top < vh && b.right > 0 && b.left < vw
+  const notices = Array.from(document.querySelectorAll('[data-ux-block="notification"],[data-ux-block="notification-collapsed"]')).filter(isVisible)
+  const guarded = Array.from(document.querySelectorAll('[data-ux-block="market-strip"],[data-ux-block="ticks"],[data-ux-block="breadth"]')).filter(isVisible)
+  const occlusion = { notices: notices.length, bar: notices.some((n) => n.getAttribute('data-notify-placement') === 'bar'), guarded: guarded.map((g) => g.getAttribute('data-ux-block')), hits: [] }
+  for (const n of notices) {
+    const nb = vbox(n)
+    if (!inView(nb)) continue
+    for (const g of guarded) {
+      const gb = vbox(g)
+      if (!inView(gb)) continue
+      if (nb.left < gb.right && gb.left < nb.right && nb.top < gb.bottom && gb.top < nb.bottom) {
+        occlusion.hits.push({ notice: n.getAttribute('data-ux-block'), covered: g.getAttribute('data-ux-block') })
+      }
+    }
+  }
+
+  return {
+    viewport: { width: vw, height: vh }, scope: scoped ? 'scope' : root.tagName.toLowerCase(),
+    smallText, fBadges, secRows, secSource, canvasCharts, canvasHook: !!hook, leaves, containers, empties, emptySource, subnavs, subnavSource, occlusion,
+  }
+}
+
+/**
+ * 顶栏控件（方案 5.1、5.2）：一级导航的文字项、右侧控件（不含搜索框）、有没有横向溢出或折进“更多”。
+ * 按 W2 的约定取：一级导航 [data-ux-block=top-nav]、市场组 [data-ux-block=market-group]、右侧 5 个控件的容器
+ * [data-ux-block=topbar-utils]；现状没有后两个标记，右侧控件退回 .topbar-right 的直接子项（display: contents 的往下展开），
+ * 并在 markers 里记下哪些标记还没上线。
+ */
+export function extractTopBar() {
+  const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
+  const isVisible = (el) => {
+    if (!el || !el.getClientRects || el.getClientRects().length === 0) return false
+    const style = getComputedStyle(el)
+    const r = el.getBoundingClientRect()
+    return style.visibility !== 'hidden' && style.display !== 'none' && r.width > 1 && r.height > 1
+  }
+  const header = document.querySelector('header.topbar') || document.querySelector('body > div header, header')
+  if (!header) return { found: false }
+  const nav = header.querySelector('[data-ux-block="top-nav"]') || header.querySelector('nav')
+  const group = header.querySelector('[data-ux-block="market-group"]')
+  const navItems = []
+  const navEls = new Set([...(nav ? Array.from(nav.querySelectorAll('a,button')) : []), ...(group ? Array.from(group.querySelectorAll('a,button')) : [])])
+  if (navEls.size) {
+    for (const el of Array.from(navEls).sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))) {
+      if (!isVisible(el) || el.closest('[role=menu]')) continue
+      const label = clean(el.innerText) || clean(el.getAttribute('aria-label'))
+      const r = el.getBoundingClientRect()
+      if (label) navItems.push({ label: label.replace(/\s*[▾▼]\s*$/, ''), right: Math.round(r.right), top: Math.round(r.top), height: Math.round(r.height) })
+    }
+  }
+  const utils = header.querySelector('[data-ux-block="topbar-utils"]')
+  const rightRoot = utils || header.querySelector('.topbar-right')
+  const flatten = (el) => Array.from(el.children).flatMap((c) => (getComputedStyle(c).display === 'contents' ? flatten(c) : [c]))
+  const controls = rightRoot
+    ? flatten(rightRoot).filter((el) => isVisible(el) && el.getAttribute('data-ux-block') !== 'search' && !el.querySelector('[data-ux-block="search"]'))
+      .map((el) => clean(el.getAttribute('aria-label') || el.getAttribute('title') || el.querySelector('[aria-label]')?.getAttribute('aria-label') || el.innerText).slice(0, 40))
+    : []
+  const more = header.querySelector('[data-ux-block="top-nav-more"]')
+  const vw = window.innerWidth
+  const headerRect = header.getBoundingClientRect()
+  return {
+    found: true, viewportWidth: vw,
+    markers: { topNav: !!header.querySelector('[data-ux-block="top-nav"]'), marketGroup: !!group, utils: !!utils },
+    navItems: navItems.map((x) => x.label),
+    controls,
+    folded: !!(more && isVisible(more) && more.querySelector('button')),
+    overflow: header.scrollWidth > header.clientWidth + 1 || document.documentElement.scrollWidth > vw + 1 || navItems.some((x) => x.right > vw),
+    // 换行在 checks.mjs 里按位置判（市场组胶囊里的项会比普通项低几个像素，不算换行）。
+    navBoxes: navItems.map((x) => ({ top: x.top, height: x.height })),
+    height: Math.round(headerRect.height),
+  }
+}
