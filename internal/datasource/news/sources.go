@@ -194,6 +194,14 @@ func parseJSON(source string, body []byte) ([]ds.NewsItem, string, error) {
 			timestamp = stringValue(fields, "display_time", "eiTime", "notice_date")
 		}
 		item := ds.NewsItem{ID: id, Source: source, Title: cleanText(title), Content: cleanText(content), URL: safeURL(stringValue(fields, "url", "link", "docurl")), TS: parseTimestamp(timestamp), Market: marketForSource(source), FirstSeen: firstSeen}
+		// 新浪 7×24 等没有标题字段的快讯整段正文是“【标题】正文”：标题只留【】里的部分（跨源合并同一事件靠它），
+		// 正文保留全文。
+		if head := ds.NewsHeadline(item.Title); head != "" {
+			if item.Content == "" {
+				item.Content = item.Title
+			}
+			item.Title = head
+		}
 		item.Codes = extractCodes(fields)
 		if source == "eastmoney_notice" && item.URL == "" && len(item.Codes) > 0 {
 			if artCode := stringValue(m, "art_code"); artCode != "" {
@@ -389,7 +397,10 @@ func extractCodes(m map[string]any) []string {
 			} else if strings.Contains(part, ".") {
 				p := strings.SplitN(part, ".", 2)
 				if len(p) == 2 && p[0] != "90" {
-					out = append(out, normalizeCode(p[1], p[0]))
+					// “600418.SH”这类后缀写法拆出来是空串：不收空代码（空串会让跨源聚类误判为“代码不相交”）。
+					if code := normalizeCode(p[1], p[0]); code != "" {
+						out = append(out, code)
+					}
 				}
 			}
 		}

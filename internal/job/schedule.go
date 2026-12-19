@@ -209,6 +209,66 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 	s.tickFirstBackfill(ctx, today)
 }
 
+// settingGlobalDailyTry 记最近一次每日海外指数补齐的尝试时间（RFC3339）。
+const settingGlobalDailyTry = "schedule.global_indices.last_try"
+
+// globalDailyRetry：海外指数补齐失败（例如 Yahoo 限流）后，隔多久再试。
+const globalDailyRetry = 6 * time.Hour
+
+// GlobalIndexExpected 是海外与宏观指数“应该更新到”的日期：UTC 前一天所在的最近一个工作日
+// （美股周五收盘在北京时间周六清晨，周末也应看到周五）。数据健康与每日补齐共用。
+func GlobalIndexExpected(now time.Time) string {
+	t := now.UTC().AddDate(0, 0, -1)
+	for t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
+		t = t.AddDate(0, 0, -1)
+	}
+	return t.Format(time.DateOnly)
+}
+
+// tickGlobalIndices：海外与宏观指数每天补一次。以前只在首次回填和手动“补齐指数”时拉，平时停在原地，
+// 数据健康显示停在几天前，首页隔夜美股（美股插件）却是最新的。北京时间 06:00–17:00 之间（美股已收盘、
+// A 股每日同步之前）发现有指数落后于应有日期就补，失败 6 小时后再试；还没有任何海外指数时留给首次回填。
+func (s *Scheduler) tickGlobalIndices(ctx context.Context, now time.Time) {
+	if s.firstGlobals == nil || now.Hour() < 6 || now.Hour() >= 17 {
+		return
+	}
+	st := s.runner.store
+	if last, err := st.Setting(ctx, settingGlobalDailyTry); err != nil {
+		return
+	} else if t, err := time.Parse(time.RFC3339, last); err == nil && now.Sub(t) < globalDailyRetry {
+		return
+	}
+	if InitInProgress(ctx, st) {
+		return
+	}
+	dates, err := st.LatestIndexDates(ctx)
+	if err != nil {
+		return
+	}
+	expected := GlobalIndexExpected(now)
+	seen, lagging := false, false
+	for _, def := range ds.StrategyIndices() {
+		if def.Global == nil || dates[def.Code] == "" {
+			continue
+		}
+		seen = true
+		lagging = lagging || dates[def.Code] < expected
+	}
+	if !seen || !lagging {
+		return
+	}
+	err = s.firstGlobals(ctx)
+	if errors.Is(err, ErrBusy) || ctx.Err() != nil {
+		return // 别的任务在跑：下一分钟再看
+	}
+	if err := st.SetSetting(ctx, settingGlobalDailyTry, now.Format(time.RFC3339)); err != nil {
+		s.logf("调度：保存海外指数补齐时间失败：%v", err)
+	}
+	if err != nil {
+		s.logf("调度：海外指数补齐未完成：%v", err)
+	}
+}
+
 func (s *Scheduler) tickFirstBackfill(ctx context.Context, today string) {
 	st := s.runner.store
 	flag, err := st.Setting(ctx, SettingFirstBackfill)
@@ -398,6 +458,7 @@ func (s *Scheduler) window(ctx context.Context) (start, deadline time.Duration) 
 
 func (s *Scheduler) tick(ctx context.Context) {
 	now := s.now().In(ds.Shanghai)
+	s.tickGlobalIndices(ctx, now)
 	if wd := now.Weekday(); wd == time.Saturday || wd == time.Sunday {
 		s.tickWeekend(ctx, now)
 		return

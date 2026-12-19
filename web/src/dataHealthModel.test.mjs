@@ -35,6 +35,13 @@ test('core scoring inputs lead even when other data is more severely broken', ()
   assert.deepEqual(groups.problems.map((x) => x.domain), ['沪深300 收盘价', '财报', '海外指数'])
 })
 
+test('numeric consistency problems are listed after feeds and before other data', () => {
+  const groups = groupDomains([d('海外指数', 'stale', { group: '其他' }), d('放量倍数', 'suspect', { group: '数值一致性' }),
+    d('资讯源', 'partial', { group: '资讯与行情' }), d('分时根数', 'idle', { group: '数值一致性' })])
+  assert.deepEqual(groups.problems.map((x) => x.domain), ['资讯源', '放量倍数', '海外指数'])
+  assert.deepEqual(groups.healthy.map((x) => x.domain), ['分时根数'], 'no sample yet is not a problem')
+})
+
 test('top bar dot: stale is yellow, red only when position advice is blocked', () => {
   assert.deepEqual(healthDot(null), { tone: 'pending', label: '数据状态：读取中' })
   assert.equal(healthDot(null, true).tone, 'missing')

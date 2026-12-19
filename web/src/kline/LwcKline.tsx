@@ -10,7 +10,7 @@ import {
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { klineUpdateMode, rafThrottle, tradeFocusBounds, type KlineData, type KlineProps, type KlineShape, type Num } from './kline'
+import { initialVisibleFrom, klineUpdateMode, rafThrottle, tradeFocusBounds, type KlineData, type KlineProps, type KlineShape, type Num } from './kline'
 import { ChartAttribution } from '../charts/ChartAttribution'
 import { priceOverlays } from './priceOverlays'
 
@@ -289,7 +289,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         const focus = tradeFocusBounds(data)
         chart.timeScale().setVisibleLogicalRange(focus
           ? { from: Math.max(0, focus.first - 14), to: Math.min(n + 5, focus.last + 14) }
-          : { from: Math.max(0, n - 250), to: n + 5 })
+          : { from: initialVisibleFrom(n, data.initialBars), to: n + 5 })
         initializedRangeRef.current = true
       } else if (prevRange && prevFirstKey && newFirstKey !== prevFirstKey) {
         // 左侧追加更早历史：平移逻辑视口保持画面不动

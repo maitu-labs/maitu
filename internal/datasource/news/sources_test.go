@@ -156,3 +156,14 @@ func TestParseJin10DataFieldsAndLock(t *testing.T) {
 		t.Fatalf("items=%+v err=%v", items, err)
 	}
 }
+
+func TestSinaBracketHeadlineBecomesTitle(t *testing.T) {
+	body := []byte(`{"result":{"data":{"feed":{"list":[{"id":1,"rich_text":"【中央气象台发布暴雪黄色预警：局地新增积雪深度可达12厘米以上】中央气象台12月19日10时发布暴雪黄色预警","create_time":"2026-12-19 10:07:00"}]}}}}`)
+	items, _, err := parseJSON("sina_724", body)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("sina parse=%+v err=%v", items, err)
+	}
+	if items[0].Title != "中央气象台发布暴雪黄色预警：局地新增积雪深度可达12厘米以上" || !strings.HasPrefix(items[0].Content, "【中央气象台发布暴雪黄色预警") {
+		t.Fatalf("标题只留【】里的部分，正文保留全文：%+v", items[0])
+	}
+}
