@@ -29,7 +29,7 @@ export function EmptyQuickStart({ label = '快捷加入', items, max = 8, classN
   const shown = items.slice(0, Math.max(0, max))
   if (shown.length === 0) return null
   return (
-    <div className={cx('mt-quickstart', className)} data-quickstart="">
+    <div className={cx('mt-quickstart', className)} data-quickstart="" data-empty="">
       <span className="mt-quickstart-label">{label}</span>
       <ul>
         {shown.map((item) => (

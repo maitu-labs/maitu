@@ -30,12 +30,13 @@
   .term-center { display: flex; flex-direction: column; overflow: hidden; }
   .term-main { flex: 1 1 auto; min-height: 0; overflow: auto; }
 
-  /* 分隔条：可见的是 1px 线，可点的区域 7px；键盘聚焦时整条高亮。 */
+  /* 分隔条：在下方面板顶边，可见的是面板的 1px 上边框，可点的区域 7px；悬停或键盘聚焦时整条高亮。 */
   .term-split {
-    position: relative;
-    flex: none;
+    position: absolute;
+    top: -4px;
+    right: 0;
+    left: 0;
     height: 7px;
-    margin: -3px 0;
     z-index: 2;
     cursor: row-resize;
     touch-action: none;
@@ -44,7 +45,7 @@
     content: "";
     position: absolute;
     inset: 3px 0;
-    background: var(--line);
+    background: transparent;
     transition: background-color var(--dur-fast) var(--ease-out-quick);
   }
   .term-split::after {
@@ -60,7 +61,7 @@
   }
   .term-split:hover::before, .term-split:focus-visible::before { background: var(--accent); }
   .term-split:focus-visible { outline: none; }
-  .term-bottom { display: flex; flex: none; flex-direction: column; height: var(--term-bottom); min-height: 0; border-top: 1px solid var(--line); }
+  .term-bottom { position: relative; display: flex; flex: none; flex-direction: column; height: var(--term-bottom); min-height: 0; border-top: 1px solid var(--line); }
   .term-bottom-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
   .term-bottom-bar { flex: 1; min-width: 0; overflow-x: auto; }
   .term-bottom-body { flex: 1; min-height: 0; overflow: auto; }

@@ -2,10 +2,17 @@ import type { ReactNode } from 'react'
 import { EmptyState, ErrorState, InsufficientState, LoadingState, StaleState, type EmptyStateProps, type InsufficientStateProps, type StaleStateProps } from './StateViews'
 import { cx, dataState, metaWarning } from './stateViewsModel'
 import { HelpTip } from './HelpTip'
+import { readStorage } from '../safeStorage'
 
 /** 开发环境下同一句超长副标题只告警一次。 */
 const warnedMeta = new Set<string>()
-const isDev = (): boolean => !!import.meta.env?.DEV
+/** 本机存储 mt-ui-warnings = 1 时，生产构建里也告警（在测试实例上检查页面用）。 */
+export const UI_WARNINGS_KEY = 'mt-ui-warnings'
+let uiWarnings: boolean | undefined
+const isDev = (): boolean => {
+  uiWarnings ??= !!import.meta.env?.DEV || readStorage(UI_WARNINGS_KEY) === '1'
+  return uiWarnings
+}
 
 export type PanelProps = {
   title: ReactNode

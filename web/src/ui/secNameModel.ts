@@ -37,6 +37,20 @@ export function splitSecPrefix(name: string): { prefix: string; name: string } {
   return rest ? { prefix: m[1], name: rest } : { prefix: '', name }
 }
 
+/** 体验评审约定的市场标记（docs/ux-review/README.md 第 6 节“v5 标记约定”）：a（A 股、ETF、基金）、us、crypto。 */
+export type SecMarket = 'a' | 'us' | 'crypto'
+
+/** 证券类别 → 市场标记：us、crypto 原样，其余（stock、fund、index、otc…）都算 A 股。 */
+export function secMarket(kind?: string | null): SecMarket {
+  return kind === 'us' ? 'us' : kind === 'crypto' ? 'crypto' : 'a'
+}
+
+/** data-sec 属性值：“a:600519”“us:AAPL”“crypto:BTCUSDT”（代码原样，加密去掉斜杠）。 */
+export function secAttr(code: string, kind?: string | null): string {
+  const market = secMarket(kind)
+  return `${market}:${market === 'crypto' ? code.replace(/[/\s-]/g, '') : code}`
+}
+
 /** 纯文本形式：“贵州茅台 600519”；缺名时“600519（名称同步中）”。用于 title、toast、aria-label 等。 */
 export function secLabel(code: string, name: string | null | undefined, kind?: string): string {
   const n = cleanSecName(code, name, kind)

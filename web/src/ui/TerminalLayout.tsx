@@ -108,18 +108,18 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
   const vars = { '--term-left': `${LEFT_WIDTH}px`, '--term-right': `${RIGHT_WIDTH}px`, '--term-bottom': `${height}px`, ...style } as CSSProperties
   return (
     <div className={cx('term', !left && 'no-left', !right && 'no-right', !!right && collapsed && 'is-right-collapsed', peek && 'is-right-peek', className)}
-      style={vars} data-terminal={storageKey}>
+      style={vars} data-terminal={storageKey} data-ux-block="terminal">
       <div className="term-grid">
         {left && <aside className="term-left" aria-label={leftLabel}>{left}</aside>}
         <div className="term-center" ref={centerRef}>
           <div className="term-main">{main}</div>
-          {bottom && <>
-            <div className="term-split" role="separator" aria-orientation="horizontal" aria-label={`调整${bottomLabel}面板高度`}
+          {bottom && (
+            <section className="term-bottom" aria-label={bottomLabel} data-ux-block="terminal-bottom">
+              <div className="term-split" role="separator" aria-orientation="horizontal" aria-label={`调整${bottomLabel}面板高度`}
               aria-valuemin={BOTTOM_MIN} aria-valuemax={bottomMax(0)} aria-valuenow={height} tabIndex={0}
               title="拖动调整高度；双击或回车在两档之间切换"
               onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
               onKeyDown={onKeyDown} onDoubleClick={toggle} />
-            <section className="term-bottom" aria-label={bottomLabel}>
               <div className="term-bottom-head">
                 <div className="term-bottom-bar">{bottomBar}</div>
                 <button type="button" className="term-icon-btn" aria-pressed={expanded} onClick={toggle} title={expanded ? '收起到 216px' : '展开到 440px'}>
@@ -129,7 +129,7 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
               </div>
               <div className="term-bottom-body">{bottom}</div>
             </section>
-          </>}
+          )}
         </div>
         {right && <>
           <div className="term-rail" data-term-rail="">

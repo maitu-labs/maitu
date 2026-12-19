@@ -25,6 +25,7 @@ export function HoverTip({ tip, children, className, ...rest }: {
   className?: string
   'data-evidence'?: string
   'data-term'?: string
+  'data-flag'?: string
 }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
@@ -62,7 +63,7 @@ export function HoverTip({ tip, children, className, ...rest }: {
 
   return (
     <span ref={anchor} tabIndex={0} aria-describedby={tipId} className={cx(UNDERLINE, className)}
-      data-evidence={rest['data-evidence']} data-term={rest['data-term']}
+      data-evidence={rest['data-evidence']} data-term={rest['data-term']} data-flag={rest['data-flag']}
       onMouseEnter={() => show(HOVER_DELAY_MS)} onMouseLeave={hide} onFocus={() => show(0)} onBlur={hide}
       onKeyDown={(event) => { if (event.key === 'Escape' && open) { event.stopPropagation(); hide() } }}>
       {children}

@@ -261,7 +261,7 @@ test('v5 Panel: meta replaces subtitle (kept as an alias); over-long meta is cou
 
 test('v5 Panel warns in the console only in development builds', () => {
   const src = readFileSync(new URL('./Panel.tsx', import.meta.url), 'utf8')
-  assert.match(src, /import\.meta\.env\?\.DEV/)
+  assert.match(src, /import\.meta\.env\?\.DEV \|\| readStorage\(UI_WARNINGS_KEY\) === '1'/)
   assert.match(src, /console\.warn\(warning\)/)
   assert.match(src, /warnedMeta\.has\(warning\)/, 'each over-long meta warns once')
 })
@@ -291,7 +291,7 @@ test('v5 EmptyQuickStart only renders caller-provided candidates', async () => {
   assert.equal(html(h(EmptyQuickStart, { items: [] })), '')
   const items = Array.from({ length: 10 }, (_, i) => ({ key: `S${i}`, label: `S${i}`, onClick() {} }))
   const markup = html(h(EmptyQuickStart, { items, label: '成交额前 8' }))
-  assert.match(markup, /data-quickstart=""/)
+  assert.match(markup, /data-quickstart="" data-empty=""/)
   assert.match(markup, /成交额前 8/)
   assert.equal(count(markup, 'class="mt-chip"'), 8)
   assert.match(html(h(EmptyQuickStart, { items: [{ key: 'q', label: 'QQQ', href: '#/us?code=QQQ' }] })), /<a class="mt-chip" href="#\/us\?code=QQQ">/)

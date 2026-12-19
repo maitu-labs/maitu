@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { GripVertical, Search, Star } from 'lucide-react'
-import { cleanSecName, splitSecPrefix } from './secNameModel'
+import { cleanSecName, secAttr, splitSecPrefix, type SecMarket } from './secNameModel'
 import { HoverTip } from './Term'
 import { changeDirection, listKeyIndex, pctText, reorderTarget } from './terminalModel'
 import { cx } from './stateViewsModel'
@@ -12,7 +12,7 @@ export type MarketListRow = {
   code: string
   /** 名称（第一行左侧）；没有时只显示代码（加密没有中文名时就是这样）。 */
   name?: string | null
-  /** 传给名称清洗的类别（us 时英文名取简称）。 */
+  /** 传给名称清洗的类别（us 时英文名取简称）；不传时用列表的 market。 */
   kind?: string
   /** 现价（第一行右侧），调用方已格式化。 */
   price?: ReactNode
@@ -43,6 +43,8 @@ export type MarketListProps = {
   onStar?: (row: MarketListRow) => void
   /** 拖动排序或 Alt + ↑ / ↓：把 id 挪到 target 的位置；不传时不能排序。 */
   onReorder?: (id: string, target: string) => void
+  /** 市场（a / us / crypto），用于名称清洗和体验评审的 data-sec 标记；默认 a。 */
+  market?: SecMarket
   /** 涨跌配色：cn 红涨绿跌（默认），us 绿涨红跌（美股 / 加密的“绿涨红跌”开关）。 */
   palette?: 'cn' | 'us'
   /** 列表上方的内容（例如“快捷加入”芯片）。 */
@@ -62,7 +64,7 @@ export type MarketListProps = {
  * 只负责展示与交互，数据（行、分类、搜索结果）由调用方从各自的接口取来传入；不在这里造数或算涨跌。
  * 键盘：列表里 ↑↓ 切换选中（Home / End 首尾），Alt + ↑↓ 调整顺序（有 onReorder 时）。
  */
-export function MarketList({ rows, activeId, onSelect, tabs, tab, onTabChange, search, onStar, onReorder, palette = 'cn', header, footer, empty, loading, className, ...rest }: MarketListProps) {
+export function MarketList({ rows, activeId, onSelect, tabs, tab, onTabChange, search, onStar, onReorder, market = 'a', palette = 'cn', header, footer, empty, loading, className, ...rest }: MarketListProps) {
   const listRef = useRef<HTMLUListElement>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
@@ -94,7 +96,7 @@ export function MarketList({ rows, activeId, onSelect, tabs, tab, onTabChange, s
   const down = palette === 'us' ? 'us-down' : 'down'
 
   return (
-    <div className={cx('mlist', className)} data-market-list="">
+    <div className={cx('mlist', className)} data-ux-block="market-list">
       {search && (
         <form className="mlist-search" role="search" onSubmit={(event) => { event.preventDefault(); search.onSubmit?.(search.value) }}>
           <Search size={13} aria-hidden="true" />
@@ -127,13 +129,14 @@ export function MarketList({ rows, activeId, onSelect, tabs, tab, onTabChange, s
           : (
             <ul ref={listRef} className="mlist-rows" aria-label={label} onKeyDown={onListKey}>
               {rows.map((row) => {
-                const name = cleanSecName(row.code, row.name, row.kind)
+                const kind = row.kind ?? (market === 'a' ? undefined : market)
+                const name = cleanSecName(row.code, row.name, kind)
                 const { prefix, name: shown } = splitSecPrefix(name)
                 const dir = changeDirection(row.change)
                 const changeNode = row.changeText ?? pctText(row.change)
                 const active = row.id === activeId
                 return (
-                  <li key={row.id} className={cx('mlist-item', active && 'is-active', dragging === row.id && 'is-dragging', over === row.id && dragging !== row.id && 'is-over')}
+                  <li key={row.id} data-sec={secAttr(row.code, kind)} className={cx('mlist-item', active && 'is-active', dragging === row.id && 'is-dragging', over === row.id && dragging !== row.id && 'is-over')}
                     draggable={!!onReorder}
                     onDragStart={onReorder ? (event) => { setDragging(row.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id) } : undefined}
                     onDragOver={onReorder ? (event) => { event.preventDefault(); setOver(row.id) } : undefined}
@@ -141,11 +144,11 @@ export function MarketList({ rows, activeId, onSelect, tabs, tab, onTabChange, s
                     onDrop={onReorder ? (event) => { event.preventDefault(); const id = dragging ?? event.dataTransfer.getData('text/plain'); if (id && id !== row.id) onReorder(id, row.id); setDragging(null); setOver(null) } : undefined}
                     onDragEnd={onReorder ? () => { setDragging(null); setOver(null) } : undefined}>
                     {onReorder && <GripVertical className="mlist-grip" size={12} aria-hidden="true" />}
-                    <button type="button" className="mlist-row" data-row-id={row.id} data-sec={row.code} aria-current={active ? 'true' : undefined}
+                    <button type="button" className="mlist-row" data-row-id={row.id} aria-current={active ? 'true' : undefined}
                       tabIndex={active || (!activeId && row === rows[0]) ? 0 : -1} onClick={() => onSelect(row)}>
                       <span className="mlist-l1">
                         <span className="mlist-name">
-                          {prefix && <span className="sec-prefix">{prefix}</span>}
+                          {prefix && <span className="sec-prefix" data-ux-block="sec-prefix">{prefix}</span>}
                           {name ? shown : <span className="mono">{row.code}</span>}
                         </span>
                         <span className="mlist-price mono">{row.price}</span>
@@ -156,7 +159,7 @@ export function MarketList({ rows, activeId, onSelect, tabs, tab, onTabChange, s
                       </span>
                     </button>
                     {row.flag && (
-                      <HoverTip tip={row.flag.reason} className={cx('mlist-flag', row.flag.tone === 'accent' && 'is-accent')}>
+                      <HoverTip tip={row.flag.reason} className={cx('mlist-flag', row.flag.tone === 'accent' && 'is-accent')} data-flag="">
                         <span aria-hidden="true">●</span><span className="sr-only">有情况</span>
                       </HoverTip>
                     )}
