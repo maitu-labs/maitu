@@ -88,6 +88,11 @@ export const GLOSSARY = {
   longShortRatio: '多空比：持多仓的账户数 ÷ 持空仓的账户数，偏高说明看多的人多。',
   dataStale: '数据过期：这个数字停在之前的某一天，还没跟上最新交易日。',
   secPrefix: 'XD / XR / DR：名称前的除息、除权、除权除息标记，当天股价按分红送转调整。',
+  // v5-W9：因子研究明细表的列名（原表上方的一段说明挪到这里）
+  rankIc: 'Rank IC：因子排名和下个月涨幅排名的相关程度，越大越管用，0.03 以上才算有点用。',
+  factorIr: 'IR：Rank IC 的稳定程度，越高说明效果越稳。',
+  factorQuintile: '五分位：按因子从差到好分成 5 组（Q5 最好），看各组持有 20 个交易日的平均收益。',
+  factorDecay: '衰减：选出后第 1–12 个月的 Rank IC，看效果能持续多久。',
 } as const
 
 export type GlossaryKey = keyof typeof GLOSSARY
@@ -114,6 +119,8 @@ export const TERM_LABELS: Partial<Record<GlossaryKey, string>> = {
   // v5-W1
   luld: 'LULD', pdt: 'PDT', circuitBreaker: '熔断', extendedHours: '盘前盘后', resonance: '多周期共振', basis: '基差',
   longShortRatio: '多空比', dataStale: '数据过期', secPrefix: 'XD / XR / DR',
+  // v5-W9
+  rankIc: 'Rank IC', factorIr: 'IR', factorQuintile: '五分位', factorDecay: '衰减',
 }
 
 export function termLabel(k: GlossaryKey): string {
@@ -147,4 +154,6 @@ export const LABEL_TERMS: Record<string, GlossaryKey> = {
   // v5-W1
   LULD: 'luld', PDT: 'pdt', 熔断: 'circuitBreaker', 盘前: 'extendedHours', 盘后: 'extendedHours', 盘前盘后: 'extendedHours',
   多周期共振: 'resonance', 共振: 'resonance', 基差: 'basis', 多空比: 'longShortRatio',
+  // v5-W9
+  'Rank IC': 'rankIc',
 }

@@ -53,7 +53,11 @@ export type RebalanceProblem = { kind: 'pending' | 'valuation' | 'nodata' | 'ris
  */
 export function rebalanceProblem(message: string): RebalanceProblem {
   const text = String(message ?? '').trim()
-  if (text.includes('待成交')) {
+  // 风控拒绝放在最前：资金不足的原因里也带“待成交买单”字样（risk.go），不能被当成“还有委托在排队”。
+  if (text.includes('未通过风控')) {
+    return { kind: 'risk', title: '被核心风控拦下，整批没有提交', detail: text.replace(/^模拟委托未通过风控：?/, '') }
+  }
+  if (text.includes('还有待成交')) {
     return { kind: 'pending', title: '还有委托在排队，暂时不能按建议调仓', detail: '委托在下一个交易日收盘成交；等它们成交，或在下方“委托”里撤单后再调仓。' }
   }
   if (text.includes('估值档未知') || text.includes('还没有得分数据')) {
@@ -61,9 +65,6 @@ export function rebalanceProblem(message: string): RebalanceProblem {
   }
   if (text.includes('本地没有')) {
     return { kind: 'nodata', title: '缺少日线，无法估算调仓数量', detail: `${text}。在数据健康中心补齐后再试。` }
-  }
-  if (text.includes('未通过风控')) {
-    return { kind: 'risk', title: '被核心风控拦下，整批没有提交', detail: text.replace(/^模拟委托未通过风控：?/, '') }
   }
   return { kind: 'other', title: '调仓没有完成', detail: text }
 }
@@ -91,4 +92,13 @@ export function holdingEventsView(items: CalendarEvent[] | null | undefined, now
   // 没有未来事件时，退而列出时间窗内（最近 30 天）最近发生的 3 件，而不是说“近期没有事件”。
   const recent = dated.filter((item) => item.past && (upcoming.length === 0 || String(item.date) >= weekAgo)).sort((a, b) => String(b.date).localeCompare(String(a.date)))
   return { rows: [...upcoming.slice(0, limit), ...recent.slice(0, upcoming.length ? 2 : 3)], upcoming }
+}
+
+/**
+ * v5 W10（方案 4.4）：持仓收益归因图纵轴的“名称 + 代码”两行标签（ECharts rich 文本，代码用淡色小字）。
+ * 没有名称时只写代码（不在前端补名字）；名称里的花括号与竖线会被 ECharts 当成富文本语法，先去掉。
+ */
+export function attributionAxisLabel(code: string, name?: string | null): string {
+  const clean = (name ?? '').replace(/[{}|]/g, '').trim()
+  return clean ? `${clean}\n{code|${code}}` : code
 }

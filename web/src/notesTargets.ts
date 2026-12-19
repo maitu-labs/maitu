@@ -32,3 +32,13 @@ export function targetLink(target: string): { href: string; label: string } | nu
   }
   return null
 }
+
+/**
+ * v5 W9（方案 2.2 第 14 条）：研究笔记空状态的“用模板写”。模板只是三个小标题，内容由主人自己填，不预填任何行情数字。
+ */
+export const NOTE_TEMPLATE = {
+  title: '',
+  target: 'general',
+  tags: '复盘',
+  content: '买入理由：\n\n要盯的指标：\n\n卖出条件（证伪就走）：\n',
+} as const

@@ -83,3 +83,31 @@ export function pluginStateTag(p: { enabled: boolean; state?: string; setup?: st
   if (text === '运行异常') return { text, cls: 'tag-bad' }
   return { text, cls: 'tag-ok' }
 }
+
+// ---- v5 W10（方案 6.8、D1）：插件卡的“打开 …”主按钮 ----
+// 插件清单里没有“入口”字段，由前端维护一个静态映射：插件名（id 里 “/” 后面那段）→ 路由；
+// 其次按插件启用后点亮的模块（uiModule）映射。没有映射的插件不显示这个按钮。
+
+type PluginEntry = { href: string; label: string }
+
+const ENTRY_BY_NAME: Record<string, PluginEntry> = {
+  'us-market': { href: '#/us', label: '打开美股看盘' },
+}
+
+const ENTRY_BY_MODULE: Record<string, PluginEntry> = {
+  crypto: { href: '#/markets/crypto', label: '打开加密行情' },
+  predict: { href: '#/markets/predict', label: '打开 Polymarket' },
+}
+
+type EntryInput = { id: string; name?: string; uiModule?: string; installed: boolean; enabled: boolean; setup?: string }
+
+/** 插件名：优先 name，其次 id 里 “/” 后面那段（market_source/us-market → us-market）。 */
+export function pluginShortName(p: { id: string; name?: string }): string {
+  return p.name || p.id.slice(p.id.lastIndexOf('/') + 1)
+}
+
+/** 卡片主按钮：已安装、已启用、设置已填好时才给（否则点进去也是空页）。 */
+export function pluginEntry(p: EntryInput): PluginEntry | null {
+  if (!p.installed || !p.enabled || p.setup) return null
+  return ENTRY_BY_NAME[pluginShortName(p)] ?? (p.uiModule ? ENTRY_BY_MODULE[p.uiModule] ?? null : null)
+}

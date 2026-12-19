@@ -148,6 +148,33 @@ const FIX_LABEL: Record<string, string> = {
   'sync.cn-indices': '补齐指数', 'sync.global-indices': '补齐指数', 'sync.core': '重新拉取', 'sync.breadth': '重算市场广度',
   'sync.fundamentals': '同步财报', 'sync.valuation': '补齐估值与财报', 'sync.boards': '重新同步板块', 'news.fetch': '立即拉取资讯',
   'sync.crypto': '同步加密行情', 'sync.stocks': '补齐全市场日线', crosscheck: '重新核对', gapfill: '补齐缺失交易日', 'sync.names': '重新拉取名称',
+  'sync.ohlc': '补齐开高低',
+}
+
+// ---- v5 W10：插件记录里的 target 是插件 id（market_source/us-market），换成中文名 ----
+
+const PLUGIN_NAME: Record<string, string> = { 'us-market': '美股行情', 'ths-finance': '同花顺金融数据' }
+
+/** 插件 id → 显示名：认得的写中文名，其余写 “/” 后面那段（不带类别前缀）。 */
+export function pluginLabel(target: string): string {
+  const name = target.slice(target.lastIndexOf('/') + 1)
+  return PLUGIN_NAME[name] ?? name
+}
+
+const version = (v: unknown) => (str(v) ? ` v${str(v).replace(/^v/, '')}` : '')
+
+function pluginText(action: string, target: string, d: Detail): string {
+  const name = quote(pluginLabel(target))
+  const failed = str(d.error) !== ''
+  switch (action) {
+    case 'plugin.install': return failed ? `安装插件${name}没有成功` : `安装了插件${name}${version(d.requestedVersion)}`
+    case 'plugin.upgrade': return failed ? `升级插件${name}没有成功，仍是${version(d.previous) || '原版本'}` : `升级了插件${name}${str(d.previous) ? `（原来是${version(d.previous)}）` : ''}`
+    case 'plugin.rollback': return `把插件${name}从${version(d.from) || '新版本'}切回了${version(d.to) || '上一个版本'}`
+    case 'plugin.rollback.failed': return `回滚插件${name}没有成功`
+    case 'plugin.uninstall': return `卸载了插件${name}`
+    case 'plugin.config': return `${d.enabled === false ? '停用' : d.enabled === true ? '启用' : '修改'}了插件${name}`
+  }
+  return `操作了插件${name}`
 }
 
 function modulesText(d: Detail): string {
@@ -191,9 +218,8 @@ export function auditPhrase(entry: AuditLike): string {
     case 'storage.import_parquet': return `从快照${quote(target)}导入了行情数据`
     case 'storage.delete_snapshot': return `删除了快照${quote(target)}`
     case 'workspace.import': return '合并导入了投研工作区'
-    case 'plugin.install': return `安装了插件${quote(target)}`
-    case 'plugin.uninstall': return `卸载了插件${quote(target)}`
-    case 'plugin.config': return `${d.enabled === false ? '停用' : d.enabled === true ? '启用' : '修改'}了插件${quote(target)}`
+    case 'plugin.install': case 'plugin.upgrade': case 'plugin.rollback': case 'plugin.rollback.failed': case 'plugin.uninstall': case 'plugin.config':
+      return pluginText(entry.action, target, d)
     case 'plugin.source.add': return `添加了插件源${quote(str(d.name) || target)}`
     case 'plugin.source.remove': return '移除了一个插件源'
     case 'metric.route': return '切换了一项指标的数据来源'
@@ -210,6 +236,14 @@ export function auditPhrase(entry: AuditLike): string {
     case 'sim.follow.approve': return '批准了一批跟单委托'
     case 'sim.follow.dismiss': return '忽略了一批跟单建议'
     case 'sim.follow.submit': return '提交了一批跟单委托'
+    case 'sim.follow.reject': return '拒绝了一批跟单委托'
+    case 'pm.order': case 'pm.auto_order': return '在 Polymarket 模拟盘下了一笔单'
+    case 'pm.halt': return d.on === false ? '恢复了 Polymarket 模拟交易' : '暂停了 Polymarket 模拟交易'
+    case 'pm.exec': return '调整了 Polymarket 自动执行设置'
+    case 'pm.account.params': return '调整了 Polymarket 模拟账户参数'
+    case 'pm.account.delete': return '删除了一个 Polymarket 模拟账户'
+    case 'pm.proposal.approve': return '批准了一条 Polymarket 套利提案'
+    case 'pm.proposal.reject': return '拒绝了一条 Polymarket 套利提案'
     case 'mcp.token.issue': return `签发了远程只读令牌${quote(target)}`
     case 'mcp.token.revoke': return `吊销了远程只读令牌${quote(target)}`
     case 'mcp.call': return '调用了一次只读投研工具'
@@ -228,6 +262,8 @@ export function auditPhrase(entry: AuditLike): string {
   }
   const prefix = entry.action.split('.')[0]
   if (prefix === 'pm') return '在 Polymarket 模拟盘做了一次操作'
+  if (prefix === 'plugin') return pluginText(entry.action, target, d)
+  if (prefix === 'init') return '调整了首次初始化'
   const area = AUDIT_FILTERS.find((f) => f.value === prefix)?.label
   return area ? `做了一次“${area}”相关的操作` : '做了一次系统操作'
 }
@@ -235,4 +271,41 @@ export function auditPhrase(entry: AuditLike): string {
 /** 完整一句：“你在数据健康点了「补齐指数」”。 */
 export function auditSentence(entry: AuditLike): string {
   return `${auditActor(entry.actor)}${auditPhrase(entry)}`
+}
+
+// ---- v5 W10（方案 6.8）：同类连续操作合并成一条 ----
+
+export type AuditGroupRow<T extends AuditLike> = {
+  /** 最新的一条（列表按时间倒序，取第一条）。 */
+  entry: T
+  /** 合并进来的全部记录（含 entry），按原顺序。 */
+  items: T[]
+  count: number
+  /** 最早一条的时间（合并多条时显示“HH:mm 起”）。 */
+  firstAt: string
+}
+
+/**
+ * 把相邻、同一人、同一句话的记录合并（例如 20 分钟里装了 6 次同一个插件）。只合并相邻的，
+ * 中间夹了别的操作就另起一条；相邻两条相隔超过 windowMs（默认 30 分钟）也另起一条。
+ */
+export function groupAudits<T extends AuditLike>(items: readonly T[], windowMs = 30 * 60 * 1000): AuditGroupRow<T>[] {
+  const out: AuditGroupRow<T>[] = []
+  let lastKey = ''
+  let lastAt = NaN
+  for (const item of items) {
+    const key = `${auditActor(item.actor)}|${auditPhrase(item)}`
+    const at = new Date(item.at).getTime()
+    const prev = out[out.length - 1]
+    if (prev && key === lastKey && Number.isFinite(at) && Number.isFinite(lastAt) && Math.abs(lastAt - at) <= windowMs) {
+      prev.items.push(item)
+      prev.count++
+      prev.firstAt = item.at
+    } else {
+      out.push({ entry: item, items: [item], count: 1, firstAt: item.at })
+    }
+    lastKey = key
+    lastAt = at
+  }
+  return out
 }

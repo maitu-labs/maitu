@@ -116,7 +116,7 @@ test('temperature falls back to the previous trading day with date and reason', 
   const { temperatureFallback } = await import('./todayModel.ts')
   const prev = { date: '2026-12-10', tS: 37.64 }
   const blocked = { reason: 'x', missing: ['全市场成交额'], fix: { action: 'sync-core', label: '补齐' } }
-  assert.deepEqual(temperatureFallback(prev, blocked), { text: '温度 37.6°（12-10）', title: '今日缺全市场成交额，先显示上一交易日 2026-12-10 的温度；数据到齐后自动更新' })
+  assert.deepEqual(temperatureFallback(prev, blocked), { text: '温度 37.6°（12-10，今日缺数据）', title: '今日缺全市场成交额，先显示上一交易日 2026-12-10 的温度；数据到齐后自动更新' })
   assert.equal(temperatureFallback({ date: '2026-12-10', tS: null }, blocked), null)
   assert.equal(temperatureFallback(undefined, undefined), null)
 })

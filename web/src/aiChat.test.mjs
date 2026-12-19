@@ -76,3 +76,30 @@ test('v4 P13：永续页带交易对上下文，抽屉标签写可读页面名�
   assert.equal(aiConfigState({ effectiveConfigured: true }, new Error('x')), 'yes')
   assert.equal(aiConfigState(undefined, new Error('x')), 'error')
 })
+
+test('v5 W9: setup examples are at most three page-aware prompts', async () => {
+  const { aiSetupExamples } = await import('./aiChat.ts')
+  assert.equal(aiSetupExamples({}).length, 3)
+  assert.ok(aiSetupExamples({ page: 'quote', code: '600519' }).every((q) => q.includes('600519')))
+  assert.ok(aiSetupExamples({ page: 'sim' }).length <= 3)
+})
+
+test('v5 W9: session times read 今天 / MM-DD / YYYY-MM-DD in Beijing time', async () => {
+  const { aiSessionWhen } = await import('./aiChat.ts')
+  const now = Date.parse('2026-12-18T07:00:00Z') // 北京 15:00
+  assert.equal(aiSessionWhen('2026-12-18T01:30:00Z', now), '今天 09:30')
+  assert.equal(aiSessionWhen('2026-12-17T17:30:00Z', now), '今天 01:30', '按北京时间算日期')
+  assert.equal(aiSessionWhen('2026-12-17T06:30:00Z', now), '12-17 14:30')
+  assert.equal(aiSessionWhen('2025-12-17T06:30:00Z', now), '2025-12-17')
+  assert.equal(aiSessionWhen('bad', now), '')
+})
+
+test('v5 W9: fullscreen requests parse to none / no session / a session id', async () => {
+  const { parseFullscreenRequest } = await import('./aiChat.ts')
+  assert.equal(parseFullscreenRequest(null), null)
+  assert.equal(parseFullscreenRequest(''), null)
+  assert.equal(parseFullscreenRequest('0'), 0)
+  assert.equal(parseFullscreenRequest('42'), 42)
+  assert.equal(parseFullscreenRequest('-1'), null)
+  assert.equal(parseFullscreenRequest('x'), null)
+})

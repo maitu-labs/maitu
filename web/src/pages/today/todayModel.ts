@@ -244,7 +244,7 @@ export function blockedRemedy(blocked: DataBlocked | undefined, now: Date = new 
 export function temperatureFallback(prev: DayScore | undefined, blocked: DataBlocked | undefined): { text: string; title: string } | null {
   const reason = blocked?.missing?.length ? `今日缺${blocked.missing.join('、')}` : '今日有指标尚未发布'
   if (prev?.tS == null || !prev.date) return null
-  return { text: `温度 ${prev.tS.toFixed(1)}°（${prev.date.slice(5)}）`, title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
+  return { text: `温度 ${prev.tS.toFixed(1)}°（${prev.date.slice(5)}，今日缺数据）`, title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
 }
 
 // ---- v4 P8 ----

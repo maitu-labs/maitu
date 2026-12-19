@@ -6,11 +6,11 @@ import { pageHref } from '../../navigationModel'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { hashHref } from '../../ui/stateViewsModel'
-import { isDirectional, todayTopLine, trackShort } from './newsAIModel'
+import { aiStatusTag, isDirectional, todayTopLine, trackShort } from './newsAIModel'
 
 /**
  * v4 P10“今天与你有关的 3 件事”：规则排序（重要度 → 未读 → 有方向判断 → 时间）取前 3 条与自选、持仓有关的资讯，
- * 每条一句话（有 AI 摘要用摘要，没有用标题）。排序不调用模型；方向旁紧跟战绩或“尚无战绩”，不配色。
+ * 每条一句话（有 AI 摘要用摘要，没有用标题）。v5 W7：头部只留件数；AI 没生效的原因改成头部小标签（悬停看原因），排序口径进 ⓘ。排序不调用模型；方向旁紧跟战绩或“尚无战绩”，不配色。
  */
 export function TodayTopStrip({ ai, onOpen }: { ai: NewsAIResp | null; onOpen: (item: NewsItemWithAI) => void }) {
   const query = useQuery<NewsTodayTop>('news-today-top', () => api.newsTodayTop(), { intervalMs: 120_000, staleMs: 30_000 })
@@ -18,19 +18,21 @@ export function TodayTopStrip({ ai, onOpen }: { ai: NewsAIResp | null; onOpen: (
   const failed = !data && !!query.error
 
   const status = ai ?? data?.ai ?? null
+  const tag = aiStatusTag(status)
   return (
     <section className="panel news-top" data-ux-block="news-today-top" data-help-key="news-today-top" aria-label="今天与你有关的 3 件事">
       <header className="news-top-head">
         <strong>今天与你有关的 3 件事</strong>
-        <span className="muted text-[11px]">{data ? `按重要度、没读过的优先 · 今天与你有关的共 ${data.total} 件` : '自选和持仓相关的资讯，按重要度挑 3 件'}</span>
+        {data && <span className="muted mono text-[11px]">共 {data.total} 件</span>}
+        {tag && data && data.items.length > 0 && (tag.href ? <a className="tag tag-muted no-underline" href={hashHref(tag.href)} title={tag.title}>{tag.label}</a> : <span className="tag tag-muted" title={tag.title}>{tag.label}</span>)}
         <HelpTip helpKey="news-today-top" label="今天与你有关的 3 件事" className="ml-auto" />
       </header>
       {!data ? (
         <p className="muted m-0 px-3 pb-2.5 text-xs">{failed ? '暂时读不到，稍后自动重试。' : '正在挑选…'}</p>
       ) : data.watching === 0 ? (
-        <p className="muted m-0 px-3 pb-2.5 text-xs">还没有自选和持仓，这里没法挑出“与你有关”的资讯。<a href={hashHref(pageHref('quote'))}>去自选与看盘添加自选 →</a></p>
+        <p className="muted m-0 px-3 pb-2.5 text-xs">还没有自选和持仓。<a href={hashHref(pageHref('quote'))}>去添加自选 →</a></p>
       ) : data.items.length === 0 ? (
-        <p className="muted m-0 px-3 pb-2.5 text-xs">今天还没有和你的自选、持仓有关的资讯。有新消息会出现在这里，也会出现在左侧“与我相关”。</p>
+        <p className="muted m-0 px-3 pb-2.5 text-xs">今天还没有与你有关的资讯。</p>
       ) : (
         <ol className="news-top-list">
           {data.items.map(item => {
@@ -52,9 +54,6 @@ export function TodayTopStrip({ ai, onOpen }: { ai: NewsAIResp | null; onOpen: (
             )
           })}
         </ol>
-      )}
-      {status && !status.enabled && data && data.items.length > 0 && (
-        <p className="muted m-0 border-t border-[var(--line)] px-3 py-1.5 text-[11px]">{status.reason}</p>
       )}
     </section>
   )

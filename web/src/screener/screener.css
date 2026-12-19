@@ -1,0 +1,28 @@
+/* v5 W8：选股页的方案标签（方案 6.6、U6）。批次 1 不改 styles.css，页面样式写在这里；颜色一律取 CSS 变量。 */
+.screener-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; }
+.screener-presets-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.screener-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  cursor: pointer;
+  transition: border-color 120ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.screener-preset:hover { border-color: var(--ink-3); }
+.screener-preset[data-on] { border-color: var(--accent); background: var(--accent-soft); }
+.screener-preset-name {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.screener-preset[data-on] .screener-preset-name { color: var(--accent); }

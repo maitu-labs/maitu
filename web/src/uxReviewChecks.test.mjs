@@ -39,6 +39,7 @@ import {
   parseSecAttr,
   smallTextLimit,
   summarizeFBadges,
+  secCoversOccurrence,
 } from '../../tools/ux-review/checks.mjs'
 import { BOOTSTRAP_COVERED, canonicalPath } from './api/bootstrap.ts'
 import { renderPerfReport, renderReport } from '../../tools/ux-review/report.mjs'
@@ -575,4 +576,30 @@ test('U1 本周事件：按 /api/home/my-day 里 event 类原因计数（W6 约�
     { code: '510300', reasons: [{ kind: 'event', text: '周五分红' }] },
   ], holdings: {} }
   assert.equal(myDayEventCount(myDay), 2)
+})
+
+test('裸代码旧口径：带 data-sec 的 MarketList 行（A 股、美股、加密）跳过，只按 v5 的 data-sec 口径判', () => {
+  // A 股：左栏第二行 .mlist-l2 只有代码和涨跌幅，旧口径取父元素当上下文会判成裸代码（W3 跑 U2/U3 时发现）。
+  const aRow = { where: '列表「自选」', code: '603191', context: '603191 +3.22%', nameCells: [], rowText: '望变电气 12.19 603191 +3.22%' }
+  assert.equal(findBareCodes([aRow]).bare.length, 1) // 没有 data-sec 信息时按旧口径
+  const aSec = { ...aRow, sec: { attr: 'a:603191', row: true, text: '望变电气 12.19 603191 +3.22%', name: '望变电气' } }
+  assert.equal(secCoversOccurrence(aSec), true)
+  assert.deepEqual(findBareCodes([aSec]), { bare: [], pending: [] })
+  // A 股行没有名称（MarketList 在名称位置显示代码）：旧口径也跳过，由 v5 的证券行检查报“有代码没名称”。
+  const aNoName = { where: '列表「自选」', code: '000858', context: '000858', nameCells: [], rowText: '000858 141.20 +1.00%', sec: { attr: 'a:000858', row: true, text: '000858 141.20 +1.00%', name: '000858' } }
+  assert.deepEqual(findBareCodes([aNoName]).bare, [])
+  assert.deepEqual(evaluateSecRows([{ attr: 'a:000858', text: '000858 141.20 +1.00%' }]).missingName.map((m) => m.code), ['000858'])
+  // 美股：行里的成交量等 6 位整数会被旧口径当成代码；带 data-sec 的行跳过，名称 + 代码按 data-sec 判。
+  const usRow = { where: '列表「美股自选」', code: '230145', context: '量 230145', nameCells: [], rowText: '苹果 AAPL 230.15 量 230145 +1.02%', sec: { attr: 'us:AAPL', row: true, text: '苹果 AAPL 230.15 量 230145 +1.02%', name: '苹果' } }
+  assert.deepEqual(findBareCodes([usRow]).bare, [])
+  assert.deepEqual(evaluateSecRows([{ attr: 'us:AAPL', text: '苹果 AAPL 230.15 +1.02%' }]).missingName, [])
+  // 加密：整数价格（104235）也像 6 位代码；带 data-sec 的交易对行跳过，没有中文名只显示交易对也不算缺名称。
+  const cryptoRow = { where: '列表「已关注」', code: '104235', context: '104235 +1.20%', nameCells: [], rowText: '比特币 BTC/USDT 104235 +1.20%', sec: { attr: 'crypto:BTCUSDT', row: true, text: '比特币 BTC/USDT 104235 +1.20%', name: '比特币' } }
+  assert.deepEqual(findBareCodes([cryptoRow]).bare, [])
+  assert.deepEqual(evaluateSecRows([{ attr: 'crypto:BTCUSDT', text: 'BTC/USDT 104235 +1.20%' }]), { source: 'data-sec', total: 1, missingName: [], missingCode: [] })
+  // 祖先带 data-sec：名称非空才跳过；名称位置只有代码时仍按旧口径报。
+  const inner = { where: '链接「资讯」', code: '600519', context: '600519', nameCells: [], rowText: '贵州茅台 600519' }
+  assert.deepEqual(findBareCodes([{ ...inner, sec: { attr: 'a:600519', row: false, text: '贵州茅台 600519', name: '贵州茅台' } }]).bare, [])
+  assert.equal(findBareCodes([{ ...inner, sec: { attr: 'a:600519', row: false, text: '600519', name: '' } }]).bare.length, 1)
+  assert.equal(secCoversOccurrence({ ...inner, sec: { attr: 'us:BABA', row: false, text: 'Alibaba BABA', name: '' } }), true)
 })
