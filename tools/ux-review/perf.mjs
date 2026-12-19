@@ -40,7 +40,7 @@ export const PERF_PAGES = {
   watch: { label: '看盘', hash: `#/watch/stock/${CODE}`, key: ['[data-ux-block="orderbook"]'] },
   screener: { label: '选股', hash: '#/screener', key: ['[data-ux-block="preset"]'] },
   news: { label: '资讯', hash: '#/news', key: ['[data-ux-block="news-item"]'] },
-  signals: { label: '信号战绩', hash: '#/strategy/signals', key: ['[data-ux-block="track-record"]', 'main table tbody tr'] },
+  signals: { label: '信号表现', hash: '#/strategy/signals', key: ['[data-ux-block="track-record"]', 'main table tbody tr'] },
   cloud: { label: '云图', hash: '#/cloud', key: ['[data-ux-block="cloud-map"]'], optional: true },
 }
 
