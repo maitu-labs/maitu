@@ -6,9 +6,10 @@ import { cryptoHash, readPaletteVisits, rememberPaletteVisit, strategyHash, type
 import { pageHref, resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
-  actionEntries, arrangePalette, askAIEntry, askAIQuestion, matchScore, normalizeQuery, settingEntries,
-  type PaletteEntry, type PaletteTarget,
+  actionEntries, arrangePalette, askAIEntry, askAIQuestion, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, pageEntryScore, paletteMarkets,
+  PALETTE_MARKET_LABEL, settingEntries, tryChips, type PaletteEntry, type PaletteMarket, type PaletteTarget,
 } from './paletteActions'
+import './ui/shell.css'
 import { useAIConfigState } from './ui/useAIConfig'
 import { useUSMarket } from './hooks/useUSMarket'
 import { visibleSettingItems } from './settings/settingsIndex'
@@ -37,6 +38,8 @@ const targetLabel = (t: { code: string; name: string }) => `${t.code} ${t.name}`
 
 /**
  * v4 P13：命令面板分五组——证券、动作、页面、设置项、问 AI（方案 6.3）。
+ * v5 W2（方案 5.4）：页面名称或别名命中时页面置顶（输入“美股”第一条是美股页）；证券按市场过滤，Tab / Shift+Tab 切换；
+ * 空输入时给“试搜”芯片（美股、BABA、600519、BTC，按可用的市场显示）。
  * seed：键盘精灵（V7）在页面上直接敲的字符。面板懒加载期间 App 继续往里追加，挂载时一次性取走写进搜索框。
  * 写操作（加自选）执行前二次确认；“按建议调仓”只打开模拟盘调仓预览；“问 AI”带当前页面上下文打开抽屉。
  */
@@ -132,11 +135,16 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   }, [securityQuery, usInstalled])
 
   const env = useMemo(() => ({ pages: new Set(items.map((item) => item.path)) }), [items])
+  // v5 W2：证券的市场过滤（只有 A 股时不显示）。
+  const markets = useMemo(() => paletteMarkets({ us: usInstalled, crypto: cryptoEnabled }), [usInstalled, cryptoEnabled])
+  const [market, setMarket] = useState<PaletteMarket>('all')
+  const activeMarket: PaletteMarket = markets.includes(market) ? market : 'all'
+  const chips = useMemo(() => tryChips({ us: usInstalled, crypto: cryptoEnabled }), [usInstalled, cryptoEnabled])
 
   const commands = useMemo((): PaletteEntry[] => {
     const belongsToEnabledPage = (href: string) => env.pages.has(resolveHash(href).page)
     const pages: PaletteEntry[] = items.flatMap((item) => {
-      const score = matchScore(query, item.label, `${item.path} ${item.group} ${item.keywords ?? ''}`)
+      const score = pageEntryScore(query, { path: item.path, label: item.label, keywords: `${item.group} ${item.keywords ?? ''}` })
       return score === null ? [] : [{ key: `page:${item.path}`, section: '页面' as const, title: item.label, detail: item.group, effect: { type: 'href' as const, href: pageHref(item.path) }, score }]
     })
     const commandItems: PaletteEntry[] = actions.flatMap((action) => {
@@ -164,7 +172,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     if (securityQuery) {
       const local = matches.term === securityQuery ? matches.hits : []
       const has = (...values: (string | undefined)[]) => values.some(value => value && normalizeQuery(value).includes(securityQuery))
-      const securitiesByKind = [
+      const securitiesByKind = filterByMarket([
         ...library.indices.filter(index => has(index.code, index.name)).map(index => ({ ...index, kind: 'index' })),
         ...symbols.flatMap(code => {
           const name = coinNames[code.replace(/(USDT|USDC|FDUSD|USD)$/, '')] ?? ''
@@ -172,7 +180,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
         }),
         ...local,
         ...(usInstalled && usMatches.term === securityQuery ? usMatches.hits.slice(0, 6) : []),
-      ]
+      ], activeMarket)
       securitiesByKind.sort((a, b) => Number(normalizeQuery(b.code) === securityQuery) - Number(normalizeQuery(a.code) === securityQuery))
       securities.push(...securitiesByKind.slice(0, 14).map((sec): PaletteEntry => ({
         key: `security:${sec.kind}:${sec.code}`, section: '证券', title: `${sec.code} ${sec.name}`.trim(), detail: kinds[sec.kind] ?? sec.kind,
@@ -198,7 +206,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       设置项: settingEntries(query, visibleSettingItems({ usMarket: usInstalled })),
       '问 AI': [ask],
     }, query)
-  }, [actions, backtestEnabled, config, env, items, library, matches, q, query, recent, securityQuery, symbols, target, usInstalled, usMatches])
+  }, [actions, activeMarket, backtestEnabled, config, env, items, library, matches, q, query, recent, securityQuery, symbols, target, usInstalled, usMatches])
 
   const active = Math.max(0, commands.findIndex(item => item.key === activeKey))
   const activeID = commands.length > 0 ? idFor(active) : undefined
@@ -241,12 +249,22 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       case 'command':
         actions.find((action) => action.key === effect.key)?.run()
         break
+      case 'crypto-add':
+        // v5 W2 预留：W11 在这里先把交易对加入关注（PATCH /api/config 的 crypto.symbols，执行前确认）再打开；现在只打开加密页。
+        location.hash = cryptoHash(effect.symbol)
+        break
     }
   }
   const keyboard = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'Tab') {
       event.preventDefault()
+      // v5 W2：搜索框里按 Tab 切换证券的市场过滤（Shift+Tab 反向）；只有 A 股时 Tab 在搜索框与关闭按钮之间切换。
+      if (document.activeElement === input.current && markets.length > 1) {
+        setMarket(nextPaletteMarket(activeMarket, markets, event.shiftKey))
+        setActiveKey('')
+        return
+      }
       if (document.activeElement === input.current) closeButton.current?.focus()
       else input.current?.focus()
     }
@@ -274,6 +292,26 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
         className="w-full border-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none" />
       <button ref={closeButton} type="button" className="btn btn-ghost" aria-label="关闭命令面板" onClick={dismiss}><X size={16} /></button>
     </div>
+    {markets.length > 1 && (
+      <div className="palette-markets" role="group" aria-label="证券市场过滤（Tab 切换）">
+        {markets.map((key) => (
+          <button key={key} type="button" className="palette-chip" aria-pressed={activeMarket === key} tabIndex={-1}
+            onMouseDown={event => event.preventDefault()} onClick={() => { setMarket(key); setActiveKey(''); input.current?.focus() }}>
+            {PALETTE_MARKET_LABEL[key]}
+          </button>
+        ))}
+        <span className="ml-auto">Tab 切换市场</span>
+      </div>
+    )}
+    {!q && chips.length > 0 && (
+      <div className="palette-try" role="group" aria-label="试搜">
+        <span>试搜</span>
+        {chips.map((chip) => (
+          <button key={chip} type="button" className="palette-chip" tabIndex={-1} onMouseDown={event => event.preventDefault()}
+            onClick={() => { setQuery(chip); setActiveKey(''); input.current?.focus() }}>{chip}</button>
+        ))}
+      </div>
+    )}
     <div className="max-h-[min(60dvh,28rem)] overflow-y-auto p-2">
       <ul id={listId} role="listbox" aria-label="命令结果" className="m-0 list-none space-y-0.5 p-0">
         {commands.map((item, index) => <li key={item.key} role="presentation">
@@ -291,6 +329,6 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       </ul>
       {searching && <div className="px-3 py-2 text-xs muted" role="status">正在搜索证券…</div>}
     </div>
-    <div className="border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-[11px] text-[var(--ink-3)]">↑↓ 选择 · Enter 执行 · Esc 关闭 · 输入“问 AI …”直接提问</div>
+    <div className="border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-[11px] text-[var(--ink-3)]">↑↓ 选择 · Enter 执行 · Esc 关闭{markets.length > 1 ? ' · Tab 切换市场' : ''} · 输入“问 AI …”直接提问</div>
   </dialog>
 }
