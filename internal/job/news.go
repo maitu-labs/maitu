@@ -437,18 +437,45 @@ func (h *NewsHub) fanoutChanged(changed []ds.NewsItem) {
 	}
 }
 
+const (
+	// newsClusterWindow：同一事件各来源的发布时间相差不超过它（相对簇里最早、最晚一条）。
+	newsClusterWindow = 10 * time.Minute
+	// newsClusterLookback：最多回看这么久的已有资讯找同一事件（实测同花顺 7×24 最晚的一条晚到约 1.5 小时）。
+	newsClusterLookback = 2 * time.Hour
+)
+
+// newsGroup 是一个资讯簇：标题取第一条，发布时间记最早与最晚，按两端各放宽 newsClusterWindow 判断新条目是否同一事件。
+type newsGroup struct {
+	id, title   string
+	first, last int64
+	codes       []string
+	sources     map[string]bool
+}
+
+func (g *newsGroup) span(ts int64) {
+	g.first, g.last = min(g.first, ts), max(g.last, ts)
+}
+
+func (g newsGroup) near(ts int64) bool {
+	w := newsClusterWindow.Milliseconds()
+	return ts >= g.first-w && ts <= g.last+w
+}
+
 func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.NewsItem {
 	now := h.now()
-	recent, _ := h.store.News(ctx, store.NewsQuery{SinceTS: now.Add(-10 * time.Minute).UnixMilli(), Limit: 500})
+	// 已有的簇按“这批资讯的发布时间”往前看，而不是按现在往前看 10 分钟：有的源晚十几分钟才推送一条
+	// （发布时间早），按现在算就找不到别的源先到的同一事件，只能另起一簇（v5-D：三部门通报 eastmoney_101 晚到 3 分钟）。
+	since := now.Add(-newsClusterWindow).UnixMilli()
+	for _, item := range incoming {
+		if item.TS > 0 && item.TS-newsClusterWindow.Milliseconds() < since {
+			since = item.TS - newsClusterWindow.Milliseconds()
+		}
+	}
+	since = max(since, now.Add(-newsClusterLookback).UnixMilli())
+	recent, _ := h.store.News(ctx, store.NewsQuery{SinceTS: since, Limit: 1000})
 	wscnScored := map[int]bool{}
 	recentIDs := make(map[string]bool, len(recent))
-	groups := []struct {
-		id      string
-		title   string
-		ts      int64
-		codes   []string
-		sources map[string]bool
-	}{}
+	groups := []newsGroup{}
 	for _, item := range recent {
 		if item.Source == "tdx_unusual" {
 			continue // T2：异动新闻不参与跨源聚类与重要度回补
@@ -464,17 +491,13 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		if found >= 0 {
 			groups[found].sources[sourceFamily(item.Source)] = true
 			groups[found].codes = uniqueStrings(append(groups[found].codes, item.Codes...))
+			groups[found].span(item.TS)
 			if isWallstreetcnScoreTwo(item.NewsItem) {
 				wscnScored[found] = true
 			}
 			continue
 		}
-		groups = append(groups, struct {
-			id, title string
-			ts        int64
-			codes     []string
-			sources   map[string]bool
-		}{item.ClusterID, item.Title, item.TS, slices.Clone(item.Codes), map[string]bool{sourceFamily(item.Source): true}})
+		groups = append(groups, newsGroup{id: item.ClusterID, title: item.Title, first: item.TS, last: item.TS, codes: slices.Clone(item.Codes), sources: map[string]bool{sourceFamily(item.Source): true}})
 		if isWallstreetcnScoreTwo(item.NewsItem) {
 			wscnScored[len(groups)-1] = true
 		}
@@ -513,10 +536,12 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 			groupIndexes = append(groupIndexes, -1)
 			continue
 		}
+		// 库里的簇代码是入库时规范过的；新到条目也先按同一规则规范，否则写法不同（带前缀、空串）会被当成“代码不相交”。
+		item.Codes = store.CanonicalNewsCodes(item.Codes)
 		normalized := normalizeNewsTitle(item.Title)
 		groupIndex := -1
 		for i, g := range groups {
-			if abs64(item.TS, g.ts) <= 10*60*1000 && titlesCluster(normalized, normalizeNewsTitle(g.title), item.Codes, g.codes) {
+			if g.near(item.TS) && titlesCluster(normalized, normalizeNewsTitle(g.title), item.Codes, g.codes) {
 				groupIndex = i
 				break
 			}
@@ -524,15 +549,11 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 		if groupIndex < 0 {
 			hash := sha1.Sum([]byte(normalized + ":" + item.Source + ":" + strconv64(item.TS)))
 			groupIndex = len(groups)
-			groups = append(groups, struct {
-				id, title string
-				ts        int64
-				codes     []string
-				sources   map[string]bool
-			}{"news:" + hex.EncodeToString(hash[:8]), item.Title, item.TS, slices.Clone(item.Codes), map[string]bool{sourceFamily(item.Source): true}})
+			groups = append(groups, newsGroup{id: "news:" + hex.EncodeToString(hash[:8]), title: item.Title, first: item.TS, last: item.TS, codes: slices.Clone(item.Codes), sources: map[string]bool{sourceFamily(item.Source): true}})
 		} else {
 			groups[groupIndex].sources[sourceFamily(item.Source)] = true
 			groups[groupIndex].codes = uniqueStrings(append(groups[groupIndex].codes, item.Codes...))
+			groups[groupIndex].span(item.TS)
 		}
 		if isWallstreetcnScoreTwo(item) {
 			if wscnScored[groupIndex] && !recentIDs[item.ID] {
@@ -710,6 +731,9 @@ func defaultNewsKeywords() []string {
 }
 func normalizeNewsTitle(s string) string {
 	s = strings.TrimSpace(s)
+	if head := ds.NewsHeadline(s); head != "" {
+		s = head // 库里已有的“【标题】正文”式旧标题也按【】里的标题比较
+	}
 	runes := []rune(s)
 	for i, r := range runes {
 		prefix := string(runes[:i])

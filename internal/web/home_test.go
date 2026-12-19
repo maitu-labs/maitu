@@ -109,11 +109,12 @@ func TestMyDayReasonRules(t *testing.T) {
 	for i := range amounts {
 		amounts[i] = 1e8
 	}
-	if r := volumeReason(mydayBase{amounts: amounts}, 1.6e8, 0.5); len(r) != 1 || r[0].Sev != 2 {
+	intraday := volumeMode{Intraday: true, Day: "2026-12-18", Frac: 0.5, Closed: "2026-12-17"}
+	if r, _, _ := (mydayBase{amounts: amounts}).volume("600519", intraday, LiveQuote{Date: "2026-12-18", Amount: 1.6e8}); len(r) != 1 || r[0].Sev != 2 {
 		t.Fatalf("半天成交额是全天平均的 1.6 倍 → 同期 3.2 倍：%+v", r)
 	}
-	if r := volumeReason(mydayBase{amounts: amounts}, 1.6e8, 0); len(r) != 0 {
-		t.Fatal("开盘 15 分钟内不判放量")
+	if ratio, ok := intradayVolumeRatio(amounts, 1.6e8, 0); ok {
+		t.Fatalf("开盘 15 分钟内不判放量：%v", ratio)
 	}
 	un := unusualReasons([]job.UnusualItem{
 		{Unusual: tdx.Unusual{Code: "600519", Time: "10:01:00"}, Text: "大单买入", Dir: 1},

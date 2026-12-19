@@ -10,6 +10,8 @@ import { beijingTimeLabel, flowAmount, flowSignClass } from '../../tdxView'
 import { safeExternalURL } from '../../newsLogic'
 import { eventSourceLabel } from '../../eventCalendarView'
 import { HelpTip } from '../../ui/HelpTip'
+import { Term } from '../../ui/Term'
+import type { GlossaryKey } from '../../glossary'
 import { liveText } from '../../ui/trackRecordModel'
 import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { ReadbarTab } from './tabs/ReadbarTab'
@@ -105,7 +107,7 @@ function FinanceTab({ code }: { code: string }) {
     <div>
       <p className="wconcl"><b>最新一期（{r0.reportDate}，{r0.published} 披露）{concl || '主要指标未披露'}</b></p>
       <table className="table static">
-        <thead><tr><th>报告期</th><th>披露日</th><th className="num">ROE</th><th className="num">净利润同比</th><th className="num">营收同比</th><th className="num">股息率 TTM</th><th className="num">资产负债率</th></tr></thead>
+        <thead><tr><th>报告期</th><th>披露日</th><th className="num">ROE</th><th className="num">净利润同比</th><th className="num">营收同比</th><th className="num"><Term k="dividendYieldTtm">股息率 TTM</Term></th><th className="num">资产负债率</th></tr></thead>
         <tbody>{data.reports.map((r) => (
           <tr key={r.reportDate}>
             <td className="mono">{r.reportDate}</td><td className="mono muted">{r.published}</td>
@@ -197,6 +199,9 @@ function NewsTab({ code, kind, news, focus }: { code: string; kind: string; news
 
 // ---------------- 资金流 ----------------
 
+// 主力净额有两套口径（今日两分、五日按单笔金额分档），在标签上用术语提示说明，避免误以为对不上。
+const FLOW_TERMS: Record<string, GlossaryKey> = { 今日主力净额: 'mainNetToday', 五日主力净额: 'mainNetFiveDay' }
+
 function FlowTab({ code }: { code: string }) {
   const [resp, setResp] = useState<TdxCapitalFlow | null>(null)
   const latest = useLatest()
@@ -218,7 +223,7 @@ function FlowTab({ code }: { code: string }) {
   return (
     <div>
       <p className="wconcl"><b>今日主力{f.todayMainNetIn >= 0 ? '净流入' : '净流出'} {flowAmount(Math.abs(f.todayMainNetIn))}，五日主力{f.fiveDayMainNetIn >= 0 ? '净流入' : '净流出'} {flowAmount(Math.abs(f.fiveDayMainNetIn))}</b></p>
-      <div className="wkv wpad">{rows.map(([k, v]) => <div key={k}><span className="k">{k}</span><span className={`v ${flowSignClass(v)}`}>{flowAmount(v)}</span></div>)}</div>
+      <div className="wkv wpad">{rows.map(([k, v]) => <div key={k}><span className="k">{FLOW_TERMS[k] ? <Term k={FLOW_TERMS[k]}>{k}</Term> : k}</span><span className={`v ${flowSignClass(v)}`}>{flowAmount(v)}</span></div>)}</div>
       <div className="wpad pt-0 muted">来源 通达信 · {beijingTimeLabel(resp.asOf)}（北京时间）{resp.cached ? ' · 缓存' : ''}</div>
     </div>
   )
