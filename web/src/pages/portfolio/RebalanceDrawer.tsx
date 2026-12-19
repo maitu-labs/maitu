@@ -39,7 +39,7 @@ export function RebalanceMenu({ disabled, onPick }: { disabled: boolean; onPick:
     return () => document.removeEventListener('mousedown', onDown)
   }, [])
   return (
-    <details ref={ref} className="relative">
+    <details ref={ref} className="relative" data-ux-block="rebalance-menu">
       <summary className={`btn btn-primary list-none ${disabled ? 'pointer-events-none opacity-60' : ''}`} aria-disabled={disabled || undefined} data-ux-block="rebalance"
         title="按规则测算模拟调仓清单（预览确认后才下单）">
         <Scale className="h-4 w-4" />

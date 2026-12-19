@@ -146,6 +146,18 @@ test('v6 W5: 持仓页按钮文字带“模拟”；“持仓”分段是资产�
   assert.doesNotMatch(src, /<p className="sub/, '页面标题下不再有介绍句')
 })
 
+test('v6 W5: 持仓页的评审标记与 W0 的 README 第 6 节一致', async () => {
+  const { readFileSync } = await import('node:fs')
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8')
+  const all = ['./PortfolioSegment.tsx', './Sim.tsx', './SimJournal.tsx', './pages/portfolio/HoldingsTab.tsx', './pages/portfolio/TodayTodo.tsx',
+    './pages/portfolio/SimQuickOrder.tsx', './pages/portfolio/ReviewTab.tsx', './pages/portfolio/RebalanceDrawer.tsx'].map(read).join('\n')
+  for (const key of ['portfolio-tabs', 'asset-bar', 'holdings', 'today-todo', 'quick-order', 'rebalance-menu', 'rebalance', 'review-curve', 'review-doctor', 'review-attribution', 'review-orders', 'review-journal']) {
+    assert.match(all, new RegExp(`data-ux-block="${key}"`), key)
+  }
+  const drawer = read('./pages/portfolio/RebalanceDrawer.tsx')
+  for (const marker of ['data-rebalance-preview', 'data-preview-source', 'data-preview-protected', 'data-preview-out-of-target', 'data-preview-order', 'data-other-holdings']) assert.match(drawer, new RegExp(marker), marker)
+})
+
 test('v5 W10: a funds shortage that mentions pending buys is a risk rejection, not “orders queued”', async () => {
   const { rebalanceProblem } = await import('./simHoldings.ts')
   const p = rebalanceProblem('模拟委托未通过风控：第 1 笔（买入 600519 1000000）：可用资金不足：约需 1400000000.00 元，可用 656223.33 元（已扣除待成交买单）')

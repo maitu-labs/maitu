@@ -115,10 +115,10 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
   const nothing = todo.proposals.length === 0 && todo.pendingOrders.length === 0 && feed.length === 0
   const neverSynced = !!events?.syncAvailable && !events.syncedAt && !!eventCodes
   return (
-    <section className="panel" aria-label="今日待办" data-ux-block="sim-todo">
+    <section className="panel" aria-label="今日待办" data-ux-block="today-todo">
       <div className="panel-head">
         <strong>今日待办</strong>
-        <HelpTip helpKey="sim-todo" label="今日待办" />
+        <HelpTip helpKey="today-todo" label="今日待办" />
         <span style={{ flex: 1 }} />
         {events?.syncAvailable && eventCodes && <button type="button" className="btn btn-ghost px-2" disabled={syncing} onClick={() => void sync()} title="联网同步自选与持仓的公司事件" aria-label="同步自选与持仓事件">
           <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />

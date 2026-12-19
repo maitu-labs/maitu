@@ -58,9 +58,9 @@ export function SimJournalPanel({ accountId, orders }: { accountId: number; orde
   }, [accountId, orders])
 
   // v6 W5（方案 6.5）：“复盘”分段里行为统计只在有卖出成交后出现；没有卖出时整块不画（不留空卡片）。
-  if (error) return <section className="panel" aria-label="行为复盘统计"><div className="panel-head"><strong>行为复盘统计</strong></div><ErrorState error={error} /></section>
+  if (error) return <section className="panel" aria-label="行为复盘统计" data-ux-block="review-journal"><div className="panel-head"><strong>行为复盘统计</strong></div><ErrorState error={error} /></section>
   if (!data || !hasSales(data)) return null
-  return <section className="panel" aria-label="行为复盘统计">
+  return <section className="panel" aria-label="行为复盘统计" data-ux-block="review-journal">
     <div className="panel-head"><strong>行为复盘统计</strong><span className="muted small">盈亏以卖出成交的已实现净额计算</span></div>
     <div className="grid gap-4 px-4 pb-4">
       <div><h3>复盘标签</h3>{data.tags.length ? <JournalTable rows={data.tags} label="标签" /> : <div className="muted">在成交行添加复盘标签后查看统计。</div>}</div>

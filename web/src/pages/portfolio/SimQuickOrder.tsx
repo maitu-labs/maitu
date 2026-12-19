@@ -81,7 +81,7 @@ export default function SimQuickOrder({ accountId, onPlaced }: { accountId: numb
   }
   const ready = !busy && !!code && qty > 0
   return (
-    <section ref={secRef} className="panel" aria-label="快捷模拟下单" data-ux-block="sim-quick-order">
+    <section ref={secRef} className="panel" aria-label="快捷模拟下单" data-ux-block="quick-order">
       <div className="panel-head">
         <strong>快捷模拟下单</strong>
         <HelpTip helpKey="sim-quick-order" label="快捷模拟下单" />

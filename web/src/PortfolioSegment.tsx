@@ -26,9 +26,11 @@ export function PortfolioSegment({ current, portfolios }: { current: SegmentKey 
   })
   if (options.length === 0) return null
   return (
-    <Segmented<SegmentKey> size="sm" aria-label="持仓分段" className="ml-2" value={value}
-      options={options.map((o) => ({ value: o.key, label: o.label }))}
-      onChange={(next) => { if (next !== value) location.hash = next === 'plans' ? pageHref('portfolio') : pageHref('sim', portfolioTabQuery(next)) }} />
+    <span className="ml-2 inline-flex" data-ux-block="portfolio-tabs">
+      <Segmented<SegmentKey> size="sm" aria-label="持仓分段" value={value}
+        options={options.map((o) => ({ value: o.key, label: o.label }))}
+        onChange={(next) => { if (next !== value) location.hash = next === 'plans' ? pageHref('portfolio') : pageHref('sim', portfolioTabQuery(next)) }} />
+    </span>
   )
 }
 

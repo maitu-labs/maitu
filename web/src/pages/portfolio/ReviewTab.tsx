@@ -34,7 +34,7 @@ export default function ReviewTab({ view, reload, onError }: { view: SimView; re
   return (
     <>
       <NavPanel view={view} />
-      <div className="grid gap-1.5">
+      <div className="grid gap-1.5" data-ux-block="review-doctor">
         {/* v4 P16（方案 7.7）：“复盘医生”结论卡：持仓风险、集中度与排雷规则一句话，没配模型时是规则摘要；数字的出处在“依据”里。 */}
         <AIInsightCard kind="portfolio_doctor" subject={String(a.id)} title="复盘医生：持仓风险一句话" />
         <div className="flex justify-end"><AIDiagnosePortfolioButton accountId={a.id} className="btn-ghost" /></div>
@@ -79,10 +79,10 @@ function NavPanel({ view }: { view: SimView }) {
     }
   }, [curve, bench, a.cash, chartTheme])
   return (
-    <section className="panel chart-panel" aria-label="净值与超额" data-ux-block="sim-nav">
+    <section className="panel chart-panel" aria-label="净值与超额" data-ux-block="review-curve">
       <div className="panel-head">
         <strong><HoverTip tip="账户总资产 ÷ 初始资金；沪深300 为价格指数">净值与超额</HoverTip></strong>
-        <HelpTip helpKey="sim-nav" label="净值与超额" />
+        <HelpTip helpKey="review-curve" label="净值与超额" />
         <span className="muted mono text-xs">总收益 {signedPct(ret, 2)}{benchRet != null && ` · 沪深300 ${signedPct(benchRet, 2)}`}{st?.excessRet != null && ` · 超额 ${signedPct(st.excessRet, 2)}`}</span>
       </div>
       {option ? <EChart option={option} height={280} />
@@ -138,10 +138,10 @@ function AttributionChart({ view }: { view: SimView }) {
     }
   }, [result, chartTheme, view.names])
   return (
-    <section className="panel overflow-hidden" aria-label="持仓收益归因" data-ux-block="sim-attribution">
+    <section className="panel overflow-hidden" aria-label="持仓收益归因" data-ux-block="review-attribution">
       <div className="panel-head">
         <strong>收益归因</strong>
-        <HelpTip helpKey="sim-attribution" label="收益归因" />
+        <HelpTip helpKey="review-attribution" label="收益归因" />
         {result?.asOf && <span className="muted text-xs">截至 {result.asOf} · 净盈亏 {signedMoney(result.equity - result.initialCash)} 元</span>}
       </div>
       {error ? <ErrorState error={error} className="m-3" /> : result && option ? (
@@ -182,10 +182,10 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
     { key: 'actions', label: '操作 / 复盘', render: (o) => <div onClick={(e) => e.stopPropagation()}>{o.status === 'pending' && <button className="btn btn-ghost" onClick={() => cancel(o)}>撤单</button>}{o.status === 'filled' && (reviewId === o.id ? <SimReview accountId={accountId} order={o} onClose={() => setReviewId(undefined)} onSaved={onChanged} /> : <><button className="btn btn-ghost" onClick={() => setReviewId(o.id)}>复盘</button>{o.reviewTags && <div className="small">{o.reviewTags.replaceAll(',', ' · ')}</div>}{o.reviewNote && <div className="muted small whitespace-pre-wrap break-words max-w-60">{o.reviewNote}</div>}</>)}</div> },
   ], [accountId, cancel, name, onChanged, reviewId])
   return (
-    <section className="panel" aria-label="交易记录" data-ux-block="sim-orders">
+    <section className="panel" aria-label="交易记录" data-ux-block="review-orders">
       <div className="panel-head">
         <strong><HoverTip tip="委托只新增、不删除；未成交的可以撤单">交易记录</HoverTip></strong>
-        <HelpTip helpKey="sim-orders" label="交易记录" />
+        <HelpTip helpKey="review-orders" label="交易记录" />
         <span className="muted mono text-xs">{orders.length} 笔</span>
       </div>
       {list.length === 0 ? <EmptyState title="还没有委托" hint="所有委托都先经过模拟盘风控检查。" action={null} /> : (

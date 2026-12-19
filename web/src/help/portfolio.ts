@@ -77,7 +77,7 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     terms: ['riskQuota'],
   },
   // v6 W5（方案 6.5）：持仓页分层后的新区块。
-  'sim-assets': {
+  'asset-bar': {
     title: '资产条',
     what: '总资产、总收益与超额、股票仓位与现金、最大回撤与运行天数；首页建议（沪深300）的仓位并排写，不相减。',
     aim: 'risk',
@@ -95,7 +95,7 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     track: '不涉及信号，没有战绩。',
     terms: ['riskQuota'],
   },
-  'sim-todo': {
+  'today-todo': {
     title: '今日待办',
     what: '今天要处理的事：待审批的策略调仓提案、待成交委托（可撤单）、持仓动态；什么都没有时只写一行。',
     aim: 'time',
@@ -112,7 +112,7 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     track: '不涉及信号，没有战绩。',
     terms: ['tPlusOne', 'boardLot'],
   },
-  'sim-nav': {
+  'review-curve': {
     title: '净值与超额',
     what: '账户净值（总资产 ÷ 初始资金）与沪深300 的走势对照，标题里写总收益、沪深300 和超额。',
     aim: 'risk',
@@ -120,7 +120,7 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     source: '本地模拟盘委托逐日回放；沪深300 为价格指数。',
     track: '这就是账户的战绩。',
   },
-  'sim-attribution': {
+  'review-attribution': {
     title: '收益归因',
     what: '每只证券的净盈亏（已实现 + 浮动）横条图，悬停看浮动、已实现、费用、卖出胜率和贡献。',
     aim: 'sell',
@@ -128,13 +128,47 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     source: '本地模拟盘成交回放，按最新收盘价估值。',
     track: '不涉及信号，没有战绩。',
   },
-  'sim-orders': {
+  'review-orders': {
     title: '交易记录',
     what: '本账户的全部委托：状态、成交价、费用、来源（手工 / 调仓 / 策略名）；未成交的可撤单，已成交的可写复盘标签。',
     aim: 'time',
     helps: '回头看每笔是怎么来的、成交在什么价，给每笔写一句复盘。',
     source: SIM_SOURCE,
     track: '复盘标签的统计在本页最下方的行为统计里（有卖出后出现）。',
+  },
+  'portfolio-tabs': {
+    title: '持仓页分段',
+    what: '持仓（盈亏与今天要做的事）、策略跟踪（策略跟随与提案）、复盘（净值、归因、交易记录）、目标组合（建了组合才出现）。',
+    aim: 'time',
+    helps: '先在“持仓”看现在怎样，要管自动跟随的策略去“策略跟踪”，回头总结去“复盘”。',
+    source: '同一个模拟账户的数据，分段只是换个角度看。',
+    track: '账户收益在资产条和“复盘”分段。',
+  },
+  'rebalance-menu': {
+    title: '模拟调仓 ▾',
+    what: '页头的调仓菜单：按首页建议调整总仓位、按目标组合调仓、按目标组合 × 建议仓位；三项都先打开同一个预览。',
+    aim: 'time',
+    helps: '想整体调仓时从这里进，先看清单和风控预检，确认后才下模拟单。',
+    source: '模拟盘持仓、最新收盘价、首页仓位建议与目标组合。',
+    track: '仓位建议的战绩在信号表现页。',
+    trackPage: 'signals',
+    terms: ['positionAdvice'],
+  },
+  'review-doctor': {
+    title: '复盘医生',
+    what: '持仓风险一句话：集中度、收益对照和排雷结果；没配模型时是规则摘要，数字出处在“依据”里。下面的“AI 复盘医生”打开逐项分析。',
+    aim: 'risk',
+    helps: '定期看一眼有没有过度集中或踩雷的持仓，再决定要不要调整。',
+    source: '本地模拟盘持仓、新闻公告与公司事件；配了模型时由模型改写。',
+    track: '不涉及信号，没有战绩。',
+  },
+  'review-journal': {
+    title: '行为统计',
+    what: '按复盘标签、持有天数和月份统计卖出的已实现盈亏与胜率；第一笔卖出成交后才出现。',
+    aim: 'sell',
+    helps: '看清自己哪类操作（追高、按计划、止损）赚钱、哪类亏钱，下次少犯同样的错。',
+    source: '本地模拟盘成交与每笔的复盘标签。',
+    track: '这就是你自己操作的战绩。',
   },
   // v4 P16：目标组合与定投的面板 ⓘ。
   'plan-settings': {
@@ -182,7 +216,7 @@ export const PORTFOLIO_PAGES: Record<string, PageHelpEntry> = {
       '要整体调仓时点页头“模拟调仓 ▾”，选按首页建议、按目标组合或目标组合 × 建议仓位，预览通过风控后再确认。',
       '“策略跟踪”管策略跟随与多因子提案；“复盘”看净值与超额、复盘医生、收益归因和交易记录。建了目标组合后会出现“目标组合”分段。',
     ],
-    blocks: ['sim-account', 'sim-assets', 'risk-line', 'holdings', 'sim-todo', 'sim-quick-order', 'rebalance-panel', 'sim-nav', 'sim-attribution', 'sim-orders'],
+    blocks: ['portfolio-tabs', 'sim-account', 'asset-bar', 'risk-line', 'holdings', 'today-todo', 'sim-quick-order', 'rebalance-menu', 'rebalance-panel', 'review-curve', 'review-doctor', 'review-attribution', 'review-orders', 'review-journal'],
   },
   portfolio: {
     title: '目标组合与定投',

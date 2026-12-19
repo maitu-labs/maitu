@@ -38,9 +38,9 @@ export function AssetStrip({ view }: { view: SimView }) {
     return () => { active = false }
   }, [])
   return (
-    <section className="panel ph-assets" aria-label="资产" data-ux-block="sim-assets">
+    <section className="panel ph-assets" aria-label="资产" data-ux-block="asset-bar">
       <div className="ph-asset">
-        <div className="ph-asset-k"><span className="inline-flex items-center gap-1">总资产<HelpTip helpKey="sim-assets" label="资产条" /></span><span className="mono">初始 {money(a.cash)}</span></div>
+        <div className="ph-asset-k"><span className="inline-flex items-center gap-1">总资产<HelpTip helpKey="asset-bar" label="资产条" /></span><span className="mono">初始 {money(a.cash)}</span></div>
         <div className="ph-asset-v mono">{money(s.equity)}</div>
         <div className="ph-asset-sub mono">持仓 {money(sum.value)} · 可用现金 {money(s.cash)}</div>
       </div>
