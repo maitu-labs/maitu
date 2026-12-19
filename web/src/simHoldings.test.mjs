@@ -128,7 +128,7 @@ test('v6 W5: 持仓页按钮文字带“模拟”；“持仓”分段是资产�
   const review = read('./pages/portfolio/ReviewTab.tsx')
   assert.match(drawer, /data-ux-block="rebalance"[\s\S]{0,200}模拟调仓/, '页头菜单写“模拟调仓”')
   assert.match(drawer, /批准并提交模拟委托/)
-  assert.match(read('./pages/portfolio/portfolioModel.ts'), /笔模拟委托/)
+  assert.match(drawer, /rebalanceConfirmText\(sellOthers, outside\.length\)/, '确认按钮用 RebalancePreview 的文字：“确认模拟调仓（含卖出 N 只目标之外的持仓）”')
   assert.match(quick, />模拟买入</)
   assert.match(quick, />模拟卖出</)
   const at = (text, needle, from = 0) => { const i = text.indexOf(needle, from); assert.ok(i >= 0, needle); return i }
@@ -155,7 +155,10 @@ test('v6 W5: 持仓页的评审标记与 W0 的 README 第 6 节一致', async (
     assert.match(all, new RegExp(`data-ux-block="${key}"`), key)
   }
   const drawer = read('./pages/portfolio/RebalanceDrawer.tsx')
-  for (const marker of ['data-rebalance-preview', 'data-preview-source', 'data-preview-protected', 'data-preview-out-of-target', 'data-preview-order', 'data-other-holdings']) assert.match(drawer, new RegExp(marker), marker)
+  // v6 W5b：抽屉和提案预览的内容都是 W1a 的 ui/RebalancePreview（自带 data-rebalance-preview 与“不会动 / 目标之外”两块），测算走 planSimRebalanceScoped。
+  assert.equal(drawer.match(/<RebalancePreview\b/g)?.length, 2)
+  assert.match(drawer, /api\.planSimRebalanceScoped\(/)
+  assert.doesNotMatch(drawer, /api\.planSimRebalance\(/)
 })
 
 test('v5 W10: a funds shortage that mentions pending buys is a risk rejection, not “orders queued”', async () => {

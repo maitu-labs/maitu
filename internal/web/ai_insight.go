@@ -39,6 +39,8 @@ const (
 	InsightLimitCloudBrief   = 10  // 云图一句话
 	InsightLimitScreenerNL   = 50  // 一句话选股转条件
 	InsightLimitBacktestNote = 20  // 回测 / 战绩解释
+	// v6-W4a：一句话建策略（规则解析和命中缓存不计次）。
+	InsightLimitStrategyDraft = 30
 )
 
 // 估算费用用的单价（元 / 百万 token），按国内 OpenAI 兼容服务公开价量级；以服务商账单为准。

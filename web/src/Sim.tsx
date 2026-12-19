@@ -1,7 +1,7 @@
 import { money } from './fmt'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MoreHorizontal, Plus, RefreshCw, Trash2, Wallet } from 'lucide-react'
-import { api, ApiError, type SimAccount, type SimParams, type SimView } from './api'
+import { api, ApiError, type SimAccount, type SimHoldingOwners, type SimParams, type SimView } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useLatest } from './hooks/useLatest'
 import { SimFollowPanel } from './SimFollow'
@@ -44,7 +44,8 @@ export default function Sim() {
     publishAIContext('sim', selected ? { accountId: selected } : null)
     return () => publishAIContext('sim', null)
   }, [selected])
-  const [viewState, setView] = useState<SimView | null>(null)
+  // 账户视图带 owned（每只持仓按策略拆分的名下数量），持仓表“来源”列直接用它。
+  const [viewState, setView] = useState<(SimView & { owned?: SimHoldingOwners }) | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
   const [tab, setTab] = useState<PortfolioTab>(currentTab)
@@ -65,7 +66,7 @@ export default function Sim() {
     const task = viewRequest.start()
     if (!selected) { setView(null); return }
     setError('')
-    api.simAccount(selected, task.signal).then((view) => {
+    api.simAccountOwned(selected, task.signal).then((view) => {
       if (task.current()) setView(view)
     }, (e: Error) => {
       if (task.current()) { setView(null); setError(e.message) }
@@ -164,7 +165,7 @@ export default function Sim() {
           </div>
         </>
       ) : accounts.length > 0 && !error ? <div className="panel p-4"><LoadingState rows={3} label="正在回放模拟账户…" /></div> : null}
-      {drawer && view && <RebalanceDrawer key={`${view.account.id}-${drawer}`} accountId={view.account.id} mode={drawer} positions={view.state.positions} names={view.names}
+      {drawer && view && <RebalanceDrawer key={`${view.account.id}-${drawer}`} accountId={view.account.id} mode={drawer} empty={!(view.state.positions ?? []).some((p) => p.qty > 0)} names={view.names}
         onClose={() => setDrawer(null)} onPlaced={loadView} />}
     </div>
   )

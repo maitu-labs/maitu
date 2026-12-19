@@ -184,7 +184,7 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
       {preview && <ProposalDrawer
         title={`调仓提案 · ${proposalTitle(preview, strategyNames)}`}
         source={<>来自{proposalTitle(preview, strategyNames)} · 信号日 {preview.signalDate} · {preview.plan.orders.length} 笔</>}
-        orders={preview.plan.orders} names={view.names} positions={positions} reason={preview.reason}
+        proposal={preview} names={view.names}
         busy={busy} error={drawerError} onApprove={() => void resolve(true)} onDismiss={() => void resolve(false)} onClose={() => setPreview(null)} />}
     </section>
   )
