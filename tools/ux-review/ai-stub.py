@@ -26,6 +26,7 @@ import argparse
 import datetime
 import glob
 import hashlib
+import ipaddress
 import json
 import os
 import sys
@@ -232,7 +233,10 @@ def make_handler(args):
             path = self.path.split("?", 1)[0].rstrip("/")
             if not path.endswith("/chat/completions"):
                 return self.send_json(404, {"error": {"message": "not found"}})
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
             if length <= 0 or length > MAX_BODY:
                 return self.send_json(400, {"error": {"message": "bad request"}})
             try:
@@ -298,6 +302,12 @@ def parse_args(argv):
         p.error("必须同时给 --host 和 --port（--host 填 docker 网桥网关地址）")
     if args.host.strip() in ANY_HOSTS:
         p.error("不允许监听全部网卡（%s）：只监听 docker 网桥网关地址" % args.host)
+    try:
+        ip = ipaddress.ip_address(args.host.strip())
+    except ValueError:
+        p.error("--host 须为 IP 地址（docker 网桥网关地址），不收主机名：%s" % args.host)
+    if not (ip.is_private or ip.is_loopback) or ip.is_unspecified:
+        p.error("--host 须为私网或回环地址（docker 网桥网关地址），不监听对外网卡：%s" % args.host)
     if args.record:
         if not args.upstream or not args.upstream_model:
             p.error("录制模式需要 --upstream 和 --upstream-model；密钥放环境变量 AI_STUB_UPSTREAM_KEY")

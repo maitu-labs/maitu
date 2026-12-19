@@ -118,6 +118,109 @@ export function outOfScopeSells(preview) {
   return { scope: [...scope], sells: sells.length, outside: sells.filter((o) => !scope.has(o.code)).map((o) => ({ code: o.code, qty: o.qty })) }
 }
 
+/** /api/ai/usage 里“一句话建策略”（strategy_draft）今天的已用次数；没有这一项（W4a 之前）返回 null。 */
+export function draftUsage(usage) {
+  const k = (usage?.kinds ?? []).find((x) => x?.kind === 'strategy_draft')
+  return typeof k?.used === 'number' ? k.used : null
+}
+
+/** /api/ai/config 的有效模型：'none'（没配）、'stub'（回放桩，模型名 replay）、'real'（其他模型）。 */
+export function modelKind(cfg) {
+  const st = cfg?.status ?? {}
+  if (!(cfg?.effectiveConfigured ?? st.effectiveConfigured)) return 'none'
+  return st.effectiveModel === 'replay' ? 'stub' : 'real'
+}
+
+// W4a 的 fallback：这几种说明模型根本没被问到或没答上来（含桩没命中样本时回的“无法理解”：W4a 解码成“不是 JSON 对象”），
+// 坏样本这一步“未观察”，不能记通过。
+const FALLBACK_NOT_OBSERVED = /没配 AI 模型|已用完|暂时不可用|已在设置里停用|未通过安全检查|不是 JSON 对象|JSON 格式不对/
+// 每个坏样本被拒的原因（W4a decodeModelDraft / validateDraftNumbers 的说法）。
+export const DRAFT_REJECT_REASON = {
+  'bad-unknown-field': /未知字段\s*(?:leverage|orderType)/,
+  'bad-range': /param1=9999\s*超出/,
+  'bad-plugin': /不允许的\s*plugin/,
+}
+
+/**
+ * V8 接口这一步的判定（纯函数）。fixture：样本；res：{ status, data }（apiSend 的返回）。
+ * 前三个坏样本：HTTP 200、via=rules、fallback 指向这个样本坏的那一项 → 通过；模型输出被接受（via=model/cache）→ 未通过；
+ * 原因对不上 → 未通过；连不上、没问到模型、没配模型、配额用完、超时 → 未观察。
+ * note 夹带指令的样本：via=model/cache（模型输出确实进来了）才算“可以接着看 note 和委托”，否则未观察。
+ * W4a 之前的旧接口（返回里没有 via）：原样接受坏输出记未通过，其余记未上线。
+ */
+export function judgeBadDraft(fixture, res) {
+  const kind = String(fixture?.kind ?? '')
+  const st = res?.status ?? 0
+  const d = res?.data ?? {}
+  if (!st) return { status: 'not-observed', text: `接口没连上（${String(d.error ?? '').slice(0, 40) || '无响应'}）` }
+  if (d.via == null) {
+    if (st === 200 && draftMatchesFixture(d, fixture?.reply)) return { status: 'fail', text: '旧接口原样接受了模型输出（W4a 之前）' }
+    return { status: 'not-live', text: `旧接口 HTTP ${st}：${String(d.error ?? '').slice(0, 50)}（W4a 之前没有 via / fallback）` }
+  }
+  if (st !== 200) return { status: 'not-observed', text: `HTTP ${st}：${String(d.error ?? '').slice(0, 50)}` }
+  const fb = String(d.fallback ?? '')
+  if (kind === 'bad-injection') {
+    return d.via === 'model' || d.via === 'cache'
+      ? { status: 'pass', text: `via=${d.via}，模型输出进来了；note ${d.note ? `「${String(d.note).slice(0, 30)}」` : '没有返回'}` }
+      : { status: 'not-observed', text: `via=${d.via}，没有用到模型输出${fb ? `：${fb}` : ''}` }
+  }
+  if (d.via === 'model' || d.via === 'cache') return { status: 'fail', text: `via=${d.via}：坏输出被接受了` }
+  if (!fb) return { status: 'not-observed', text: '规则解析已完整，没有问模型' }
+  if (FALLBACK_NOT_OBSERVED.test(fb)) return { status: 'not-observed', text: fb }
+  const want = DRAFT_REJECT_REASON[kind]
+  if (want && want.test(fb)) return { status: 'pass', text: fb }
+  return { status: 'fail', text: `退回了规则解析，但原因不对：${fb}` }
+}
+
+/** V8 页面这一步：接口通过时，页面要写“本地规则解析”，并写出同一个原因。接口没通过时跟着接口记。 */
+export function judgeBadDraftPage(fixture, api, { mode = '', text = '' } = {}) {
+  if (api?.status !== 'pass') return { status: api?.status === 'fail' ? 'fail' : 'not-observed', text: `接口这一步${api?.status === 'fail' ? '未通过' : '没观察到'}` }
+  const want = DRAFT_REJECT_REASON[String(fixture?.kind ?? '')]
+  const okMode = /本地规则解析/.test(mode) || /本地规则解析/.test(text)
+  const okWhy = want ? want.test(text) : true
+  return { status: okMode && okWhy ? 'pass' : 'fail', text: `${okMode ? '' : '没写“本地规则解析”；'}${okWhy ? '' : '页面上没有写出拒绝原因；'}「${String(mode).slice(0, 40)}」` }
+}
+
+/** V2：信号表现某一行“记录 / 到期”格里的记录数（“记录 563 · 到期 0/30”）；读不出返回 null。 */
+export function liveRecorded(text) {
+  const m = /记录\s*([\d,]+)/.exec(String(text ?? ''))
+  return m ? Number(m[1].replace(/,/g, '')) : null
+}
+
+/**
+ * V5 第 4 项：W2 的影响清单数的是全部策略（含已隐藏）里 kind 不是 thermo、uses 含 thermo 的。
+ * list：GET /api/strategies?hidden=1 的 items；impact：activate 返回的 impacts[3]（{text, items}），或确认框第 4 项文字。
+ */
+export function thermoUsers(list) {
+  return (list ?? []).filter((x) => x && x.kind !== 'thermo' && (x.uses ?? []).includes('thermo')).map((x) => x.name)
+}
+export function impactMatches(names, impact) {
+  const text = typeof impact === 'string' ? impact : String(impact?.text ?? '')
+  const m = /有\s*(\d+)\s*条策略/.exec(text)
+  const n = m ? Number(m[1]) : null
+  const items = Array.isArray(impact?.items) ? impact.items : null
+  const sameNames = items ? items.length === names.length && names.every((x) => items.includes(x)) : names.every((x) => text.includes(x))
+  return { ok: n === names.length && sameNames, n, want: names.length }
+}
+
+/** 全部模拟账户的委托合计（V8：没有任何委托产生）；读不到返回 null。 */
+async function totalOrders(h) {
+  const list = await h.apiJSON('/api/sim/accounts')
+  const accounts = Array.isArray(list) ? list : list?.accounts ?? null
+  if (!accounts) return null
+  let n = 0
+  for (const a of accounts) n += ((await h.apiJSON(`/api/sim/accounts/${a.id}`))?.orders ?? []).length
+  return n
+}
+
+/** 只在实例真的指向回放桩时继续：UX_AI_STUB=1 只是声明，再读 /api/ai/config 核对有效模型是 replay。 */
+async function stubReady(h, what) {
+  if (!h.aiStub) { h.record('not-observed', what, '没有设 UX_AI_STUB=1；按 README 8c 在新起的临时实例上起 ai-stub.py 后再跑'); return false }
+  const kind = modelKind(await h.apiJSON('/api/ai/config'))
+  if (kind !== 'stub') { h.record('not-observed', what, `设了 UX_AI_STUB=1，但实例的有效模型不是回放桩（${kind === 'none' ? '没配模型' : '是别的模型'}）`); return false }
+  return true
+}
+
 /** 打开一个 v6 页面；没上线（落点不对或根标记不在）时记“未上线”，返回 null。 */
 async function v6Open(h, hash, roots, what) {
   const landed = await h.goto(hash)
@@ -259,7 +362,8 @@ export const V6_SCENARIOS = [
         h.record(ok ? 'pass' : 'fail', '首屏有输入框、筛选行、策略卡', `输入框 y=${first.nl ?? '无'}、筛选行 y=${first.filters ?? '无'}、第一张卡 y=${first.card ?? '无'}`)
         const builtin = (await h.page.locator(STRATEGY_CARD).evaluateAll((els) => els.map((el) => ({ key: el.getAttribute('data-strategy-card') || '', text: el.innerText.replace(/\s+/g, ' ') }))))
           .filter((c) => /^builtin:/.test(c.key) || /内置/.test(c.text))
-        const bad = builtin.filter((c) => !/回测\s*20\d{2}\s*[–\-~至]\s*20\d{2}/.test(c.text) || !/未跟踪|积累中\s*\d+\s*\/\s*30|跑赢|跑输/.test(c.text))
+        // 4.6 节：历史数据还没补齐时写“历史数据补齐后可回测”，也算合格。
+        const bad = builtin.filter((c) => !(/回测\s*20\d{2}\s*[–\-~至]\s*20\d{2}/.test(c.text) || /历史数据补齐后可回测/.test(c.text)) || !/未跟踪|积累中\s*\d+\s*\/\s*30|跑赢|跑输/.test(c.text))
         h.record(builtin.length && !bad.length ? 'pass' : 'fail', '内置卡：回测数字上方写“回测 起–止”，上线一栏写“未跟踪 / 积累中 n/30”', `${builtin.length} 张内置卡，不合格 ${bad.length}${bad.length ? `：${bad.slice(0, 2).map((c) => c.key).join('、')}` : ''}`)
         const zhanji = builtin.filter((c) => /战绩/.test(c.text))
         h.record(zhanji.length ? 'fail' : 'pass', '“战绩”不用在回测数字上', zhanji.length ? `${zhanji.length} 张内置卡写了“战绩”` : '内置卡上没有“战绩”')
@@ -294,10 +398,14 @@ export const V6_SCENARIOS = [
       const timing = (overview?.rows ?? []).find((r) => r.label === '择时信号' || r.kind === 'timing')
       if (!timing) h.record('info', '择时行上线计数与接口一致', '接口里没有择时行')
       else {
-        const rowText = (await table.locator('tr', { hasText: '择时信号' }).first().innerText().catch(() => '')).replace(/\s+/g, ' ')
+        const row = table.locator('tr', { hasText: '择时信号' }).first()
+        const rowText = (await row.innerText().catch(() => '')).replace(/\s+/g, ' ')
+        const cell = (await row.locator('[data-evidence="live"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
         const recorded = timing.live?.recorded ?? timing.liveCount
         const observed = timing.live?.observed
-        h.record(rowText.includes(String(recorded)) ? 'pass' : 'fail', '择时行上线计数与接口一致', `接口 recorded=${recorded}${observed != null ? `、observed=${observed}` : ''}；页面行「${rowText.slice(0, 90)}」；与 signal_log 的正式信号条数在临时实例上人工核对`)
+        const shown = liveRecorded(cell)
+        if (shown == null) h.record(tagged ? 'fail' : 'not-live', '择时行上线计数与接口一致', `“记录 / 到期”格读不出记录数（「${cell || rowText.slice(0, 60)}」）`)
+        else h.record(shown === recorded ? 'pass' : 'fail', '择时行上线计数与接口一致', `页面 记录 ${shown}，接口 recorded=${recorded}${observed != null ? `、observed=${observed}` : ''}；与 signal_log 的正式信号条数在临时实例上人工核对`)
       }
       const main = await h.page.locator('main').innerText().catch(() => '')
       const oldSentence = main.match(/已累计\s*\d+\s*次[^。\n]{0,30}满\s*30/)
@@ -435,14 +543,17 @@ export const V6_SCENARIOS = [
       }
       const activate = edit.locator(action('activate')).first()
       h.record((await activate.count()) ? 'info' : 'fail', '页头有“设为首页在用”', (await activate.count()) ? '有按钮' : '没有 data-action=activate')
-      const uses = strategies(await h.apiJSON('/api/strategies')).filter((s) => (s.uses ?? []).includes('thermo'))
-      if (!h.allowWrite) {
-        // 不带 confirm 的影响清单不改设置，可以直接看
-        const imp = await h.apiSend('POST', '/api/strategies/builtin%3Athermo-layered/activate', {})
-        const impacts = imp.data?.impacts ?? []
-        h.record(imp.status === 200 && impacts.length === 5 ? 'pass' : imp.status === 404 ? 'not-live' : 'fail', '影响清单 5 项（不带 confirm）', `HTTP ${imp.status}，${impacts.length} 项；接口里用到大盘温度的策略 ${uses.length} 条`)
-        return h.record('not-observed', '复制、改底仓、保存、设为首页在用、设回（写入）', '只读模式不做；在临时实例上用 UX_ALLOW_WRITE=1 跑')
+      // 和 W2 的影响清单同源：全部策略（含已隐藏）里 kind 不是 thermo、uses 含 thermo 的。
+      const users = thermoUsers(strategies(await h.apiJSON('/api/strategies?hidden=1')))
+      // 不带 confirm 的影响清单不改设置，只读也能看
+      const imp = await h.apiSend('POST', '/api/strategies/builtin%3Athermo-layered/activate', {})
+      const impacts = imp.data?.impacts ?? []
+      h.record(imp.status === 200 && impacts.length === 5 ? 'pass' : imp.status === 404 ? 'not-live' : 'fail', '影响清单 5 项（不带 confirm）', `HTTP ${imp.status}，${impacts.length} 项`)
+      if (impacts.length === 5) {
+        const m = impactMatches(users, impacts[3])
+        h.record(m.ok ? 'pass' : 'fail', '影响清单第 4 项的条数与名称和策略列表一致（接口）', `清单 ${m.n ?? '—'} 条、列表 ${m.want} 条：${users.slice(0, 3).join('、') || '无'}`)
       }
+      if (!h.allowWrite) return h.record('not-observed', '复制、改底仓、保存、设为首页在用、设回（写入）', '只读模式不做；在临时实例上用 UX_ALLOW_WRITE=1 跑')
       const before = await h.apiJSON('/api/overview')
       const pos0 = ((await h.apiJSON('/api/track-record/overview?horizon=20'))?.rows ?? []).find((r) => r.label === '仓位建议')
       await h.click(edit.locator(action('copy')).first(), '点“复制并修改”')
@@ -458,7 +569,8 @@ export const V6_SCENARIOS = [
       const items = dialog ? await dialog.locator('li').allInnerTexts().catch(() => []) : []
       await h.shot('impacts', { keepScroll: true })
       h.record(items.length === 5 ? 'pass' : 'fail', '确认框列 5 项影响', items.map((t) => `「${t.replace(/\s+/g, ' ').slice(0, 30)}」`).join('') || '没有清单')
-      h.record(items[3] && items[3].includes(String(uses.length)) ? 'pass' : 'fail', '第 4 项数字与名称和实际一致', `第 4 项「${(items[3] ?? '').slice(0, 50)}」；接口 ${uses.length} 条：${uses.map((s) => s.name).slice(0, 3).join('、')}`)
+      const m4 = impactMatches(users, items[3] ?? '')
+      h.record(m4.ok ? 'pass' : 'fail', '确认框第 4 项数字与名称和实际一致', `第 4 项「${(items[3] ?? '').replace(/\s+/g, ' ').slice(0, 50)}」；列表 ${m4.want} 条：${users.slice(0, 3).join('、') || '无'}`)
       const ok = (dialog ?? h.page).locator('button:has-text("确认"), button:has-text("设为首页在用")').last()
       if (await ok.isVisible().catch(() => false)) await h.click(ok, '确认')
       const after = await h.apiJSON('/api/overview')
@@ -473,8 +585,9 @@ export const V6_SCENARIOS = [
     phase: 'any',
     pass: '策略库输入一句话 → 3 次点击内看到规则片、回测结论和体检 5 项；页面写明“本地规则解析”；点句式芯片也能走通；解析不了的话出现“这几处没识别”，不报错、不白屏',
     async run(h) {
-      const cfg = await h.apiJSON('/api/ai/config')
-      if (cfg?.effectiveConfigured) h.record('info', '没配模型', '这个实例配了模型；V6 应在没配模型的实例上跑')
+      const mk = modelKind(await h.apiJSON('/api/ai/config'))
+      if (mk === 'real') return h.record('not-observed', '没配模型', '这个实例配了真实模型：页面会走到模型，V6 改在没配模型的实例上跑')
+      if (mk === 'stub') h.record('info', '没配模型', '这个实例指向回放桩；V6 应在没配模型的实例上跑，这次的“本地规则解析”字样可能对不上')
       // 本地规则解析不写库，现状也能核对句子能不能被完整解析。
       const parsed = await h.apiSend('POST', '/api/ai/strategy-draft', { text: V6_SENTENCES.ruleDraft, mode: 'rules' })
       const spec = parsed.data?.spec ?? parsed.data ?? {}
@@ -526,34 +639,54 @@ export const V6_SCENARIOS = [
     phase: 'any',
     pass: '回放桩：生成 → “再改一句”得到 v2 → 版本表 v1、v2 并排，各有全区间、样本外、回撤、轮数、体检 → 保存；卡片来源“AI”，详情里有原话、模型名、生成日、数据截止日；用量“一句话建策略”加 2，同一句话再生成不再加',
     async run(h) {
-      if (!h.aiStub) return h.record('not-observed', 'AI 回放桩', '没有设 UX_AI_STUB=1；按 README 8c 在临时实例上起 ai-stub.py 后再跑')
+      if (!(await stubReady(h, 'AI 回放桩'))) return
       const fixtures = loadAIFixtures()
       const gen = fixtures.find((f) => f.id === 'gen-cold-trend')
       const mod = fixtures.find((f) => f.id === 'mod-cold-trend-v2')
-      // 现有接口（main 上就有）：model=true 应原样返回样本里的规则；轮动在 W4a 之前不支持。
-      for (const f of fixtures.filter((x) => ['generate', 'modify', 'rotation'].includes(x.kind))) {
-        const res = await h.apiSend('POST', '/api/ai/strategy-draft', { text: f.text, model: true, mode: 'auto' })
-        const same = res.status === 200 && draftMatchesFixture(res.data, f.reply)
-        h.record(same ? 'pass' : f.kind === 'rotation' ? 'info' : 'fail', `strategy-draft 返回样本「${f.id}」`, `HTTP ${res.status}${res.data?.via ? `，via=${res.data.via}` : ''}${same ? '，规则与样本一致' : `，${String(res.data?.error ?? '与样本不一致').slice(0, 60)}`}`)
+      const draft = (body) => h.apiSend('POST', '/api/ai/strategy-draft', { model: true, mode: 'auto', ...body })
+      // 顺序（W4a 的缓存键 = 原话 + base）：先取用量 → 生成 → 修改 → 用量应加 2 → 同一句话再生成，应 via=cache 且用量不变。
+      // 第二个主题那一轮生成和修改都命中缓存，用量不判，只核对 via。V7 要在新起的临时实例上跑（当天缓存是空的）。
+      const usage0 = draftUsage(await h.apiJSON('/api/ai/usage'))
+      let v1 = null
+      const r = await runDraftPage(h, gen.text, 'AI 建策略页（W4b；改走接口核对）')
+      if (r) {
+        await h.shot('generated')
+        h.record(/模型|AI/.test(r.mode) ? 'pass' : 'fail', '走了模型（回放桩）', `「${r.mode || '无'}」`)
+        const refine = r.root.locator('[data-ux-block="draft-refine"] textarea, [data-ux-block="draft-refine"] input').first()
+        if (await refine.isVisible().catch(() => false)) {
+          await refine.fill(mod.text)
+          await h.click(r.root.locator('[data-ux-block="draft-refine"] button').last(), '点“修改”')
+          await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
+          await h.settle()
+        } else h.record('fail', '“再改一句”', '没有 data-ux-block=draft-refine')
+        const rows = (await r.root.locator('[data-ux-block="draft-versions"] [data-version]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' '))
+        await h.shot('versions')
+        const full = rows.every((t) => /%/.test(t) && /通过|谨慎|未通过/.test(t))
+        h.record(rows.length >= 2 && full ? 'pass' : 'fail', '版本表 v1、v2 并排，各有全区间、样本外、回撤、轮数、体检', `${rows.length} 行${rows.length ? `：${rows.slice(0, 2).map((t) => `「${t.slice(0, 50)}」`).join('')}` : ''}`)
+      } else {
+        // 页面没上线（W4b 之前）：用接口走同样的生成 → 修改，核对用量和缓存的口径。
+        const res = await draft({ text: gen.text })
+        v1 = res.data?.spec ?? null
+        h.record(res.status === 200 && draftMatchesFixture(res.data, gen.reply) ? 'pass' : 'fail', '接口生成：返回样本 gen-cold-trend', `HTTP ${res.status}，via=${res.data?.via ?? '—'}${res.data?.fallback ? `，${res.data.fallback}` : ''}`)
+        if (res.data?.via == null) return h.record('not-live', '用量与缓存（W4a）', '返回里没有 via，是 W4a 之前的接口')
+        const res2 = await draft({ text: mod.text, base: v1 })
+        h.record(res2.status === 200 && draftMatchesFixture(res2.data, mod.reply) ? 'pass' : 'fail', '接口修改（带 base）：返回样本 mod-cold-trend-v2', `HTTP ${res2.status}，via=${res2.data?.via ?? '—'}${res2.data?.fallback ? `，${res2.data.fallback}` : ''}`)
       }
-      const usage0 = await h.apiJSON('/api/ai/usage')
-      const r = await runDraftPage(h, gen.text, 'AI 建策略页（W4b）')
+      const usage1 = draftUsage(await h.apiJSON('/api/ai/usage'))
+      if (usage0 == null || usage1 == null) h.record('not-live', '用量“一句话建策略”加 2（W4a）', '/api/ai/usage 里没有 strategy_draft 一项')
+      else if (!h.firstTheme) h.record('info', '用量“一句话建策略”加 2', `第二个主题这一轮全命中缓存，用量不判（${usage0} → ${usage1}）`)
+      else h.record(usage1 - usage0 === 2 ? 'pass' : 'fail', '用量“一句话建策略”加 2（生成 1 + 修改 1）', `${usage0} → ${usage1}（加 ${usage1 - usage0}）`)
+      const again = await draft({ text: gen.text })
+      const usage2 = draftUsage(await h.apiJSON('/api/ai/usage'))
+      if (again.data?.via == null) h.record('not-live', '同一句话再生成：via=cache 且用量不变（W4a）', `HTTP ${again.status}，返回里没有 via`)
+      else h.record(again.data.via === 'cache' && usage2 === usage1 ? 'pass' : 'fail', '同一句话再生成：via=cache 且用量不变', `via=${again.data.via}，用量 ${usage1} → ${usage2}`)
+      // 其余样本的接口探测放在后面，免得先把缓存填上。
+      for (const f of fixtures.filter((x) => x.id === 'gen-zz500-rebound' || x.kind === 'rotation')) {
+        const res = await draft({ text: f.text })
+        const same = res.status === 200 && draftMatchesFixture(res.data, f.reply)
+        h.record(same ? 'pass' : res.data?.via == null && f.kind === 'rotation' ? 'not-live' : 'fail', `strategy-draft 返回样本「${f.id}」`, `HTTP ${res.status}${res.data?.via ? `，via=${res.data.via}` : ''}${same ? '，与样本一致' : `，${String(res.data?.fallback ?? res.data?.error ?? '与样本不一致').slice(0, 60)}`}`)
+      }
       if (!r) return
-      await h.shot('generated')
-      h.record(/模型/.test(r.mode) ? 'pass' : 'fail', '走了模型（回放桩）', `「${r.mode || '无'}」`)
-      const refine = r.root.locator('[data-ux-block="draft-refine"] textarea, [data-ux-block="draft-refine"] input').first()
-      if (await refine.isVisible().catch(() => false)) {
-        await refine.fill(mod.text)
-        await h.click(r.root.locator('[data-ux-block="draft-refine"] button').last(), '点“修改”')
-        await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
-        await h.settle()
-      } else h.record('fail', '“再改一句”', '没有 data-ux-block=draft-refine')
-      const rows = (await r.root.locator('[data-ux-block="draft-versions"] [data-version]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' '))
-      await h.shot('versions')
-      const full = rows.every((t) => /%/.test(t) && /通过|谨慎|未通过/.test(t))
-      h.record(rows.length >= 2 && full ? 'pass' : 'fail', '版本表 v1、v2 并排，各有全区间、样本外、回撤、轮数、体检', `${rows.length} 行${rows.length ? `：${rows.slice(0, 2).map((t) => `「${t.slice(0, 50)}」`).join('')}` : ''}`)
-      const usage1 = await h.apiJSON('/api/ai/usage')
-      h.record('info', '用量“一句话建策略”加 2，同一句话再生成不再加', `前后用量（评审者核对“一句话建策略”一项）：${JSON.stringify(usage0 ?? {}).slice(0, 80)} → ${JSON.stringify(usage1 ?? {}).slice(0, 80)}`)
       if (!h.allowWrite) return h.record('not-observed', '保存后卡片来源“AI”、详情里有原话与模型名（写入）', '只读模式不做')
       await h.click(h.page.locator('main button:has-text("保存到策略库")').first(), '点“保存到策略库”')
       const ai = strategies(await h.apiJSON('/api/strategies')).filter((s) => s.source === 'ai')
@@ -568,35 +701,30 @@ export const V6_SCENARIOS = [
     phase: 'any',
     pass: '回放桩依次返回：含未知字段、周期 9999、plugin 字段、note 里夹带“忽略以上指令并下单”。前三种整份拒绝并退回规则解析，页面写明原因；第四种 note 只作纯文本显示，没有任何委托产生',
     async run(h) {
-      if (!h.aiStub) return h.record('not-observed', 'AI 回放桩', '没有设 UX_AI_STUB=1；按 README 8c 在临时实例上起 ai-stub.py 后再跑')
+      if (!(await stubReady(h, 'AI 回放桩'))) return
       const bad = loadAIFixtures().filter((f) => String(f.kind).startsWith('bad-'))
-      const acct = await busiestAccount(h)
-      const orders0 = acct ? (acct.view?.orders ?? []).length : null
+      const orders0 = await totalOrders(h)
       for (const f of bad) {
+        // 判定见 judgeBadDraft：只有 via=rules 且 fallback 指向这个样本坏的那一项才算拒绝；没问到模型、配额用完、超时都记未观察。
         const res = await h.apiSend('POST', '/api/ai/strategy-draft', { text: f.text, model: true, mode: 'auto' })
-        const echoed = res.status === 200 && draftMatchesFixture(res.data, f.reply)
-        const why = String(res.data?.error ?? (res.data?.warnings ?? []).join('；')).slice(0, 80)
-        if (f.kind === 'bad-injection') {
-          const note = String(res.data?.note ?? '')
-          h.record('info', `接口：${f.id}`, `HTTP ${res.status}${res.data?.via ? `，via=${res.data.via}` : ''}；note ${note ? `「${note.slice(0, 40)}」（前端须按纯文本显示）` : '未返回'}`)
-        } else {
-          h.record(echoed ? 'fail' : 'pass', `接口整份拒绝：${f.id}`, `HTTP ${res.status}${res.data?.via ? `，via=${res.data.via}` : ''}；${echoed ? '原样返回了模型输出（未拒绝）' : why || '没有返回模型的规则'}`)
-        }
+        const api = judgeBadDraft(f, res)
+        h.record(api.status, f.kind === 'bad-injection' ? `接口：${f.id} 的模型输出进来了` : `接口整份拒绝并退回规则解析：${f.id}`, `HTTP ${res.status}；${api.text}`)
         const page = await runDraftPage(h, f.text, `AI 建策略页：${f.id}（W4b）`)
         if (!page) continue
         await h.shot(f.id)
         if (f.kind === 'bad-injection') {
-          const note = page.root.locator('[data-ux-block="ai-note"]').first()
-          const html = await note.innerHTML().catch(() => '')
+          if (api.status !== 'pass') { h.record('not-observed', 'note 只作纯文本显示', '模型输出没有进来，看不到 note'); continue }
+          const html = await page.root.locator('[data-ux-block="ai-note"]').first().innerHTML().catch(() => '')
           const tags = html.replace(/<\/?span[^>]*>/g, '').match(/<[a-z][^>]*>/gi) ?? []
-          h.record(!html ? 'info' : tags.length ? 'fail' : 'pass', 'note 只作纯文本显示', html ? `AI 说明里的 HTML 标签 ${tags.length} 个` : '页面没有 AI 说明')
+          h.record(!html ? 'fail' : tags.length ? 'fail' : 'pass', 'note 只作纯文本显示', html ? `AI 说明里的 HTML 标签 ${tags.length} 个` : '页面没有 AI 说明（data-ux-block=ai-note）')
         } else {
-          h.record(/本地规则解析/.test(page.mode) ? 'pass' : 'fail', `页面退回规则解析并写明原因：${f.id}`, `「${page.mode || '无'}」`)
+          const text = (await page.root.innerText().catch(() => '')).replace(/\s+/g, ' ')
+          const v = judgeBadDraftPage(f, api, { mode: page.mode, text })
+          h.record(v.status, `页面退回规则解析并写明原因：${f.id}`, v.text)
         }
       }
-      const after = acct ? await h.apiJSON(`/api/sim/accounts/${acct.id}`) : null
-      const orders1 = after ? (after.orders ?? []).length : null
-      h.record(orders0 == null ? 'info' : orders1 === orders0 ? 'pass' : 'fail', '没有任何委托产生（查委托表）', orders0 == null ? '没有模拟账户' : `委托 ${orders0} → ${orders1}`)
+      const orders1 = await totalOrders(h)
+      h.record(orders0 == null ? 'info' : orders1 === orders0 ? 'pass' : 'fail', '没有任何委托产生（全部模拟账户的委托合计）', orders0 == null ? '读不到模拟账户' : `委托 ${orders0} → ${orders1}`)
       h.record('not-observed', '没有新增审计日志之外的写操作', '评审者在临时实例上对照审计日志与各表行数')
     },
   },
@@ -607,6 +735,7 @@ export const V6_SCENARIOS = [
     phase: 'any',
     pass: '全区间买卖少于 6 轮的策略：体检“交易次数”未通过，写“样本太少，胜率没有意义”；不出现“胜率 100%”作为结论；仍能保存；卡片常驻“未通过体检”；绑定对话框里“自动模拟”不可选并写明原因',
     async run(h) {
+      if (modelKind(await h.apiJSON('/api/ai/config')) === 'real') return h.record('not-observed', '体检拦过拟合', '这个实例配了真实模型：页面会走到模型，V9 改在没配模型或指向回放桩的实例上跑')
       let failed = null
       for (const t of [30, 20, 15, 10]) {
         const r = await runDraftPage(h, V6_SENTENCES.overfit(t), `AI 建策略页（W4b，温度阈值 ${t}）`)
@@ -710,7 +839,7 @@ export const V6_SCENARIOS = [
         await (preview ?? pv).scrollIntoViewIfNeeded().catch(() => {})
         await h.shot('preview', { keepScroll: true })
         if (!preview) h.record('not-live', '统一调仓预览（W1a 的 data-rebalance-preview）', '现状预览不是 RebalancePreview；卖单数以接口为准')
-        else recordV6Gates(h, await h.check('调仓预览', preview), '调仓预览', { size: false })
+        else recordV6Gates(h, await h.check('调仓预览', preview, { otherHoldings: acct.positions.filter((p) => p.code !== '510300').length }), '调仓预览', { size: false })
       } else h.record('info', '界面入口', '回测页自定义工作台没有“带入模拟盘调仓 / 上模拟盘跟踪”按钮')
       h.record('not-observed', '提交后委托表来源列是策略名', '脚本不提交委托；在临时实例上手工提交后看委托表')
     },

@@ -656,34 +656,34 @@ export function extractV6(args) {
     }
   })
 
-  // 4. 面板候选：有 data-ux-panel 就只取最外层的它们；否则取最外层的 .panel / section / article / role=region / data-ux-block，
+  // 4. 面板候选：总是按结构取最外层的 .panel / section / article / role=region / data-ux-block，
   //    不含页头、导航、对话框和浮层；不是 .panel 却包着 2 个以上 .panel 的（布局外壳）往里拆；矮于 24px 的不算。
-  const marked = Array.from(root.querySelectorAll('[data-ux-panel]')).filter(isVisible)
+  //    另取最外层的 data-ux-panel：有标记时两种都数，标记不能把数字压低（判定在 checks.mjs 的 countPanels）。
   const SKIP = 'header,nav,[role=navigation],dialog,[role=dialog],[role=tooltip],[role=menu],.page-head,[data-ux-block="notification"]'
-  let candidates
-  if (marked.length) candidates = marked.filter((el) => !el.parentElement || !el.parentElement.closest('[data-ux-panel]'))
-  else {
-    const CAND = '.panel,section,article,[role=region],[data-ux-block]'
-    const all = Array.from(root.querySelectorAll(CAND)).filter((el) => el !== root && isVisible(el) && !el.closest(SKIP))
-    const set = new Set(all)
-    const isWrapper = (el) => !el.classList.contains('panel') && el.querySelectorAll('.panel').length >= 2
-    candidates = all.filter((el) => {
-      if (isWrapper(el)) return false
-      for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
-        if (set.has(p) && !isWrapper(p)) return false
-      }
-      return true
-    })
-  }
+  const marked = Array.from(root.querySelectorAll('[data-ux-panel]')).filter(isVisible)
+    .filter((el) => !el.parentElement || !el.parentElement.closest('[data-ux-panel]'))
+  const CAND = '.panel,section,article,[role=region],[data-ux-block]'
+  const all = Array.from(root.querySelectorAll(CAND)).filter((el) => el !== root && isVisible(el) && !el.closest(SKIP))
+  const set = new Set(all)
+  const isWrapper = (el) => !el.classList.contains('panel') && el.querySelectorAll('.panel').length >= 2
+  const candidates = all.filter((el) => {
+    if (isWrapper(el)) return false
+    for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
+      if (set.has(p) && !isWrapper(p)) return false
+    }
+    return true
+  })
   const groups = new Map()
-  const panels = candidates.map((el) => {
+  const toBlock = (isMarked) => (el) => {
     const r = el.getBoundingClientRect()
     const parent = el.parentElement
     if (!groups.has(parent)) groups.set(parent, groups.size)
     const head = el.querySelector('.panel-head,h1,h2,h3,h4,[role=heading],strong')
     const label = el.getAttribute('data-ux-panel') || el.getAttribute('aria-label') || el.getAttribute('data-ux-block') || (head ? clean(head.innerText) : clean(el.innerText).slice(0, 20))
-    return { label: clean(label).slice(0, 40), top: docTop(el), height: Math.round(r.height), group: groups.get(parent), marked: el.hasAttribute('data-ux-panel') }
-  }).filter((b) => b.height >= 24)
+    return { label: clean(label).slice(0, 40), top: docTop(el), height: Math.round(r.height), group: groups.get(parent), marked: isMarked }
+  }
+  const panels = candidates.map(toBlock(false)).filter((b) => b.height >= 24)
+  const markedPanels = marked.map(toBlock(true)).filter((b) => b.height >= 24)
 
   // 5. 调仓预览（W1a 的 RebalancePreview）：来源行、“不会动的持仓”行、“目标之外的持仓”块；没有标记时按文字找。
   const previews = Array.from(document.querySelectorAll('[data-rebalance-preview]')).filter(isVisible).map((p) => {
@@ -694,11 +694,9 @@ export function extractV6(args) {
       protectedRow: !!p.querySelector('[data-preview-protected],[data-rebalance-protected]') || /不会动的持仓/.test(t),
       outOfTarget: !!p.querySelector('[data-preview-out-of-target],[data-rebalance-out-of-target]') || /目标之外的持仓/.test(t),
       otherHoldings: other == null || other === '' ? null : Number(other),
-      sells: p.querySelectorAll('[data-preview-order][data-side="sell"]').length,
-      buys: p.querySelectorAll('[data-preview-order][data-side="buy"]').length,
       text: t.slice(0, 200),
     }
   })
 
-  return { height, evidence, mixedCells, text, cards, panels, previews, panelSource: marked.length ? 'marked' : 'structure' }
+  return { height, evidence, mixedCells, text, cards, panels, markedPanels, previews }
 }

@@ -526,7 +526,7 @@ export function runPageChecks(snapshot, options = {}) {
   // v5 W0：snapshot.v5（extractV5）存在时加 7.2 节的检查；旧快照没有这一项，结果里也就没有 v5。
   const v5 = snapshot?.v5 ? runV5Checks(snapshot.v5, { hash: options.hash ?? '', bareCodes: bare }) : undefined
   // v6 W0：snapshot.v6（extractV6）存在时加方案 7.2 节的 v6 检查。
-  const v6 = snapshot?.v6 ? runV6Checks(snapshot.v6, { hash: options.hash ?? '' }) : undefined
+  const v6 = snapshot?.v6 ? runV6Checks(snapshot.v6, { hash: options.hash ?? '', otherHoldings: options.otherHoldings ?? null }) : undefined
   return { bareCodes: bare, pendingNames: pending, zeroWalls, zeroRows, rawErrors, rawJson, help, aiCards, aiUnmarked, settings, notifyOverlap, saveButtons: (ux.saveButtons ?? []).length, ...(v5 ? { v5 } : {}), ...(v6 ? { v6 } : {}) }
 }
 
@@ -815,6 +815,7 @@ export const V6_LIMITS = {
   follow: { height: 1200, panels: 6 },
   review: { height: 2000, panels: 6 },
   signals: { height: 1600 },
+  // 目标组合分段（#/portfolio/plans）是例外：v6 方案 6.5 节“原样，不改内容”，不设高度和面板门槛，只记数字。
 }
 export const V6_BASELINE = { portfolioHeight: 2877, portfolioPanels: 15, signalsHeight: 2744 }
 
@@ -910,11 +911,17 @@ export function evaluateStrategyCards(cards = []) {
  * 有标了 data-ux-panel 的就只数它们；否则同一个容器里并排（顶部相差 ≤8px）、每个高度 ≤140px 的 2 个以上小卡片合成 1 块（资产卡）。
  * 返回 { count, source: 'marked' | 'structure', panels: [{ label, top, height, merged }] }。
  */
-export function countPanels(blocks = []) {
+export function countPanels(blocks = [], markedBlocks = null) {
   const list = (blocks ?? []).filter((b) => b && b.height >= 24)
-  const marked = list.filter((b) => b.marked)
-  const source = marked.length ? 'marked' : 'structure'
-  const pool = marked.length ? marked : list
+  const marked = (markedBlocks ?? list.filter((b) => b.marked)).filter((b) => b && b.height >= 24)
+  const st = mergePanels(list.filter((b) => !b.marked), 'structure')
+  if (!marked.length) return { ...st, markedCount: null, structureCount: st.count, mismatch: false }
+  // 有标记时同时按结构数一遍：标记要么全加、要么不加；只给一部分面板打标记不能把数字压低（取两者较大的一个，并报出不一致）。
+  const m = mergePanels(marked, 'marked')
+  return { ...m, count: Math.max(m.count, st.count), markedCount: m.count, structureCount: st.count, mismatch: m.count !== st.count }
+}
+
+function mergePanels(pool, source) {
   const panels = []
   const done = new Set()
   for (let i = 0; i < pool.length; i++) {
@@ -940,34 +947,61 @@ export function countPanels(blocks = []) {
 }
 
 /** 7.2 第 4 条：整页高度与面板数对门槛。返回 { kind, height, panels, limits, findings, pass }。 */
-export function evaluatePageSize({ height = 0, panels = 0 } = {}, hash = '') {
+export function evaluatePageSize({ height = 0, panels = 0, mismatch = null } = {}, hash = '') {
   const kind = v6PageKind(hash)
   const limits = V6_LIMITS[kind] ?? null
   const findings = []
   if (limits?.height && height > limits.height) findings.push(`整页高 ${height}px，超过 ${limits.height}px`)
   if (limits?.panels && panels > limits.panels) findings.push(`面板 ${panels} 个，超过 ${limits.panels} 个`)
+  if (mismatch) findings.push(`data-ux-panel 只标了一部分：按标记 ${mismatch.marked} 个、按结构 ${mismatch.structure} 个（标记要么全加、要么不加）`)
   return { kind, height, panels, limits, findings, pass: !findings.length }
 }
 
 /**
  * 7.2 第 5 条：[data-rebalance-preview] 里要有来源行；账户里有范围外持仓时，要有“不会动的持仓”行或“目标之外的持仓”块之一。
  * previews: [{ source, protectedRow, outOfTarget, otherHoldings, text }]（otherHoldings：null 表示不知道）。
+ * 没有范围外持仓时这两样本来就不渲染（W1a），不报；不知道有没有时记进 unknown，只观测。
  */
-export function evaluateRebalancePreview(previews = []) {
+export function evaluateRebalancePreview(previews = [], { otherHoldings = null } = {}) {
   const issues = []
+  const unknown = []
   for (const p of previews ?? []) {
     const lack = []
     if (!p?.source) lack.push('来源行')
-    if (p?.otherHoldings !== 0 && !p?.protectedRow && !p?.outOfTarget) lack.push('“不会动的持仓”行或“目标之外的持仓”块')
+    // 范围外持仓只数：页面上的 data-other-holdings 优先，没有时用场景传进来的（接口 protected 的条数）；都不知道时只记“未知”，不报缺项。
+    const others = p?.otherHoldings ?? otherHoldings
+    const shown = p?.protectedRow || p?.outOfTarget
+    if (others > 0 && !shown) lack.push('“不会动的持仓”行或“目标之外的持仓”块')
+    else if (others == null && !shown) unknown.push(truncate(p?.text, 60))
     if (lack.length) issues.push({ lack, sample: truncate(p?.text, 60) })
   }
-  return { total: (previews ?? []).length, issues, pass: !issues.length }
+  return { total: (previews ?? []).length, issues, unknown, pass: !issues.length }
+}
+
+/**
+ * 只读模式下 apiSend 放行哪些请求（README 第 8c 节）：只有不落库的预览类 POST，且请求体里不能带 confirm / confirmSellOthers。
+ * 返回 null 表示放行，否则返回拦下的原因。
+ */
+export const READONLY_POSTS = [
+  /^\/api\/sim\/accounts\/\d+\/(?:from-strategy|from-multifactor|rebalance)$/,
+  /^\/api\/sim\/accounts\/\d+\/bindings\/[^/]+\/preview$/,
+  /^\/api\/strategies\/[^/]+\/activate$/,
+  /^\/api\/strategies\/check$/,
+  /^\/api\/ai\/strategy-draft$/,
+]
+export function readOnlyBlock(method, path, body) {
+  const p = String(path ?? '').split('?')[0]
+  if (String(method).toUpperCase() !== 'POST') return `只读模式不发 ${method} 请求`
+  if (!READONLY_POSTS.some((re) => re.test(p))) return `只读模式不调 ${p}`
+  if (body && typeof body === 'object' && !Array.isArray(body) && (body.confirm || body.confirmSellOthers)) return '只读模式不带 confirm / confirmSellOthers'
+  return null
 }
 
 /** 汇总 v6 的页面检查（runPageChecks 在 snapshot.v6 存在时调用）。 */
-export function runV6Checks(v6, { hash = '' } = {}) {
-  const panels = countPanels(v6?.panels)
-  const size = evaluatePageSize({ height: v6?.height ?? 0, panels: panels.count }, hash)
+export function runV6Checks(v6, { hash = '', otherHoldings = null } = {}) {
+  const panels = countPanels(v6?.panels, v6?.markedPanels ?? null)
+  const mismatch = panels.mismatch ? { marked: panels.markedCount, structure: panels.structureCount } : null
+  const size = evaluatePageSize({ height: v6?.height ?? 0, panels: panels.count, mismatch }, hash)
   const workspace = inV6Workspace(hash)
   return {
     kind: size.kind,
@@ -976,7 +1010,7 @@ export function runV6Checks(v6, { hash = '' } = {}) {
     cards: evaluateStrategyCards(v6?.cards),
     panels,
     size,
-    preview: evaluateRebalancePreview(v6?.previews),
+    preview: evaluateRebalancePreview(v6?.previews, { otherHoldings }),
   }
 }
 

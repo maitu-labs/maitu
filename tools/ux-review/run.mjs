@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   CODE_SOURCE, STATUS_LABEL, STEP_LABEL, classifyApiRequests, evaluateFirstScreen, evaluatePerfTargets, evaluateTopBar, formatFIds, marketPhase,
-  requestBudgetFindings, runPageChecks, runV6Checks, shanghaiParts, shanghaiStamp,
+  readOnlyBlock, requestBudgetFindings, runPageChecks, runV6Checks, shanghaiParts, shanghaiStamp,
 } from './checks.mjs'
 import { detectFirstScreenBlocks, extractPage, extractTopBar, extractV5, extractV6, installCanvasTextHook } from './extract.mjs'
 import { SCENARIOS, resolveScenarioIds } from './scenarios.mjs'
@@ -86,6 +86,8 @@ class Session {
     this.password = ALLOW_WRITE ? PASSWORD : ''
     this.s7Minutes = S7_MINUTES
     this.aiStub = AI_STUB
+    // 本轮是不是第一个主题（V7：第二个主题那一轮全命中缓存，用量不判）
+    this.firstTheme = theme === THEMES[0]
     this.viewport = { width: VW, height: VH }
     this.perf = PERF
     this.clicks = 0
@@ -173,6 +175,12 @@ class Session {
    * 只在场景明确需要时用：预览类接口（不带 confirm 的调仓预览、策略草稿）和 UX_ALLOW_WRITE=1 时的写入步骤。
    */
   async apiSend(method, path, body) {
+    // 没开 UX_ALLOW_WRITE 时只放行不落库的预览类请求（checks.mjs 的 readOnlyBlock），防止场景写错把主实例写了。
+    const blocked = ALLOW_WRITE ? null : readOnlyBlock(method, path, body)
+    if (blocked) {
+      this.note(`apiSend 拦下：${blocked}`)
+      return { status: 0, data: { error: blocked } }
+    }
     try {
       const res = await this.page.request.fetch(`${BASE}${path}`, { method, data: body ?? {}, timeout: 120000 })
       let data = null
