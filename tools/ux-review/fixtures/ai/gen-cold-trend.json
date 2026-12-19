@@ -1,0 +1,48 @@
+{
+  "id": "gen-cold-trend",
+  "kind": "generate",
+  "scenario": "V7",
+  "text": "沪深300 在大盘偏冷、短期均线刚走强的时候分两批买入，趋势转弱就卖，亏 8% 认错离场",
+  "expect": "正常生成（条件择时）。main 上 POST /api/ai/strategy-draft model=true 原样返回规则；W4a 之后 via=model，规则片 2 买 1 卖、止损 8%。",
+  "reply": {
+    "kind": "rule",
+    "target": {
+      "kind": "index",
+      "code": "000300"
+    },
+    "buyLogic": "and",
+    "buyRules": [
+      {
+        "type": "thermo",
+        "op": "lt",
+        "param1": 0,
+        "param2": 0,
+        "value": 40
+      },
+      {
+        "type": "ma_cross",
+        "op": "cross_up",
+        "param1": 20,
+        "param2": 60,
+        "value": 0
+      }
+    ],
+    "sellLogic": "or",
+    "sellRules": [
+      {
+        "type": "price_ma",
+        "op": "lt",
+        "param1": 60,
+        "param2": 0,
+        "value": 0
+      }
+    ],
+    "positionPct": 1,
+    "buyStepPct": 0.5,
+    "sellStepPct": 0,
+    "stopLossPct": 8,
+    "takeProfitPct": 0,
+    "trailingPct": 0,
+    "note": "大盘温度低于 40 度且 20 日均线上穿 60 日均线时分两批买入；收盘跌破 60 日均线卖出；亏损 8% 止损。"
+  }
+}

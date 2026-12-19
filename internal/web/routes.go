@@ -322,4 +322,15 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/crypto/symbols", s.auth(s.cryptoSymbols))
 	// v6-W3：信号表现每行的推送开关（存进现有通知设置 meta 表，不新建表；目前只有择时信号一行可配置，见 track_overview.go）。
 	api.HandleFunc("PUT /api/track-record/push", s.auth(s.trackPushPut))
+	// v6-W2：策略注册表（一个信封、四种引擎；内置策略只在代码里，见 strategies.go、docs/strategy.md）。
+	api.HandleFunc("GET /api/strategies", s.auth(s.listStrategies))
+	api.HandleFunc("POST /api/strategies", s.auth(s.createStrategy))
+	api.HandleFunc("POST /api/strategies/compare", s.auth(s.compareStrategies))
+	api.HandleFunc("GET /api/strategies/{key}", s.auth(s.getStrategy))
+	api.HandleFunc("PUT /api/strategies/{key}", s.auth(s.updateStrategy))
+	api.HandleFunc("DELETE /api/strategies/{key}", s.auth(s.deleteStrategy))
+	api.HandleFunc("POST /api/strategies/{key}/copy", s.auth(s.copyStrategy))
+	api.HandleFunc("PATCH /api/strategies/{key}/pref", s.auth(s.setStrategyPref))
+	api.HandleFunc("GET /api/strategies/{key}/versions", s.auth(s.strategyVersions))
+	api.HandleFunc("POST /api/strategies/{key}/activate", s.auth(s.activateStrategy))
 }
