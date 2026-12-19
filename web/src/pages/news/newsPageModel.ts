@@ -9,6 +9,19 @@ export const LEVEL_OPTIONS: readonly { value: LevelFilter; label: string }[] = [
 
 export type NewsPageState = { category: NewsCategoryFilter; level: LevelFilter; unread: boolean; q: string; sources: string[]; id: string }
 
+/** v5 W7：资讯页的两个分段。日历标签的地址是 #/news?tab=calendar（原事件日历）。 */
+export type NewsTab = 'news' | 'calendar'
+
+/** 从地址的查询串读分段；只认 tab=calendar，其余都是“资讯”。 */
+export function parseNewsTab(query: string): NewsTab {
+  return new URLSearchParams(query).get('tab') === 'calendar' ? 'calendar' : 'news'
+}
+
+/** 分段的地址：资讯是 #/news，日历是 #/news?tab=calendar。 */
+export function newsTabHash(tab: NewsTab): string {
+  return tab === 'calendar' ? '#/news?tab=calendar' : '#/news'
+}
+
 /** 解析资讯页地址：#/news/<id>?category=&level=&unread=1&q=&sources=a,b。未知分类回落到“与我相关”或“全部”。 */
 export function parseNewsRoute(rest: string[], query: string, hasMine: boolean): NewsPageState {
   const params = new URLSearchParams(query)
