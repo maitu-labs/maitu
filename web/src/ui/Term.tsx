@@ -19,10 +19,17 @@ const UNDERLINE = 'cursor-help underline decoration-dotted decoration-[var(--ink
  * 提示框挂在 body（或所在的打开的弹窗）上，fixed 定位并夹在视口内；关着时用 hidden 文本给读屏软件（aria-describedby）。
  * 服务端渲染与 node 测试里只输出锚点和 hidden 文本，不碰 document / location。
  */
-export function HoverTip({ tip, children, className, ...rest }: {
+export function HoverTip({ tip, children, className, focusable = true, tipId: externalTipId, ...rest }: {
   tip: ReactNode
   children: ReactNode
   className?: string
+  /**
+   * v5 W11：包住的内容自己就能聚焦（例如表头的排序按钮）时传 false：外层不再多一个 Tab 停靠点，
+   * 里面的元素获得焦点时照样弹出（focus 事件会冒泡到这里），并由里面的元素用 aria-describedby={tipId} 指向提示。
+   */
+  focusable?: boolean
+  /** 提示框的 id（focusable=false 时由调用方挂到里面可聚焦的元素上）；不传时自动生成。 */
+  tipId?: string
   'data-evidence'?: string
   'data-term'?: string
   'data-flag'?: string
@@ -33,7 +40,8 @@ export function HoverTip({ tip, children, className, ...rest }: {
   const anchor = useRef<HTMLSpanElement>(null)
   const pop = useRef<HTMLSpanElement>(null)
   const timer = useRef(0)
-  const tipId = useId()
+  const ownTipId = useId()
+  const tipId = externalTipId ?? ownTipId
 
   const show = (delay: number) => {
     window.clearTimeout(timer.current)
@@ -62,7 +70,7 @@ export function HoverTip({ tip, children, className, ...rest }: {
   }, [open])
 
   return (
-    <span ref={anchor} tabIndex={0} aria-describedby={tipId} className={cx(UNDERLINE, className)}
+    <span ref={anchor} tabIndex={focusable ? 0 : undefined} aria-describedby={focusable ? tipId : undefined} className={cx(UNDERLINE, className)}
       data-evidence={rest['data-evidence']} data-term={rest['data-term']} data-flag={rest['data-flag']}
       onMouseEnter={() => show(HOVER_DELAY_MS)} onMouseLeave={hide} onFocus={() => show(0)} onBlur={hide}
       onKeyDown={(event) => { if (event.key === 'Escape' && open) { event.stopPropagation(); hide() } }}>
