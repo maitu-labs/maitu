@@ -701,7 +701,12 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
           })} actions={<AIBacktestReviewButton kind="custom" className="btn-ghost h-7 px-2 text-xs" report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} metrics={{ summary: result.summary, inSample: result.inSample, outSample: result.outSample }} />} />
           <BacktestSufficiencyNotice value={sufficiency} />
           <ResearchReportActions report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} />
-          {edit.compare}
+        </div>
+      )}
+      {/* 对比区放在结果块外面：运行回测时结果会先清空，对比区不跟着卸载、不重算（它只认已保存的版本）。 */}
+      {edit.compare}
+      {result && (
+        <div className="space-y-4">
           <StrategyYearly years={result.yearly ?? []} />
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[

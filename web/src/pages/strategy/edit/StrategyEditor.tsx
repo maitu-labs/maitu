@@ -1,10 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Copy, MoreHorizontal, Pencil, Save, Wand2 } from 'lucide-react'
-import { explicitThermoParams, strategyApi } from '../../../api/endpoints'
+import { strategyApi, strategySpecBody } from '../../../api/endpoints'
 import type { CustomSpec, FullParams, MultiFactorSpec, RotationSpec, StrategyItem, StrategyKind } from '../../../api/types'
 import type { BacktestTarget } from '../../../backtestRoute'
 import { pageHref } from '../../../navigationModel'
 import { useConfirm, useToast } from '../../../ui/Feedback'
+import { HelpTip } from '../../../ui/HelpTip'
 import { SecName } from '../../../ui/SecName'
 import { ErrorState } from '../../../ui/StateViews'
 import { Menu, type MenuItem } from '../library/Menu'
@@ -96,7 +97,7 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
     setDirty(specChanged(baseline.current, spec))
   }, [])
 
-  const specBody = (spec: unknown) => (kind === 'thermo' ? explicitThermoParams(spec as FullParams) : spec)
+  const specBody = (spec: unknown) => strategySpecBody(kind!, spec)
   const go = (key: string) => { location.hash = pageHref('strategy-edit', { key }).slice(1) }
 
   const save = async () => {
@@ -130,7 +131,9 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
     const nm = `${name.trim() || item.name}（另存）`.slice(0, 40)
     setSaving(true)
     try {
-      const r = await strategyApi.create({ kind, name: nm, spec: specBody(current.current), origin: { type: 'copy', from: item.key } })
+      // 先走服务端的复制（AI 来源的副本仍记为 AI，来历链不断），再把当前改动写进副本。
+      const r = await strategyApi.copy(item.key, nm)
+      if (dirty) await strategyApi.update(r.key, { spec: specBody(current.current) })
       toast.success(`已另存为「${nm}」`)
       go(r.key)
     } catch (e) {
@@ -216,6 +219,7 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
           <span className="tag tag-muted">{item?.kindLabel ?? { thermo: '大盘择时', rule: '条件择时', rotation: '轮动', multifactor: '多因子' }[kind]}</span>
           <span className={`tag ${item?.source === 'builtin' ? 'tag-muted' : 'tag-cold'}`}>{isNew ? '新建 · 未保存' : SOURCE_TAG[item!.source] ?? item!.source}</span>
           {item && <span className="text-xs text-[var(--ink-3)] mono" title={`版本 ${item.specVersion}`}>版本 {shortVersion(item.specVersion)}</span>}
+          <HelpTip helpKey="strategy-edit" label="策略编辑页" />
           {item?.home && <span className="tag tag-ok">● 首页在用</span>}
           <div className="strat-edit-actions">
             {(dirty || nameDirty) && <span className="text-xs text-[var(--warn)]">有未保存的改动</span>}

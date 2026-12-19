@@ -751,6 +751,11 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
   const ruleIsValuation = (params?.position as { rule?: string } | undefined)?.rule === 'valuation'
   const currentLine = signalLine ? 'thermometer' : ruleIsValuation ? 'valuation' : 'layered'
   const currentStrat = stratOf(currentLine)
+  // 改了持仓规则二选一，图和表默认改画新规则对应的那条线（结论条、“本策略”标记已经跟着变）。
+  useEffect(() => {
+    setVisibleStrats((cur) => (cur.length === 1 && cur[0] === currentLine ? cur : [currentLine]))
+    setSelectedStrat(null)
+  }, [currentLine])
   const focusStrat = activeStratObj ?? currentStrat ?? layered ?? thermo
   const strategyForVisuals = tableStrats.find((strategy) => strategy.name === visualStrategy) ?? focusStrat
   const benchmarkRet = r?.benchmark && r.benchmark.length > 0 ? r.benchmark[r.benchmark.length - 1] - 1 : null
