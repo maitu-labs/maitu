@@ -48,6 +48,28 @@ export function fmtTurnover(value: number | null | undefined, quote = ''): strin
 
 // ---- 关注列表（写回 crypto.symbols）----
 
+/**
+ * v5 W11：⌘K“加入关注并打开”写完关注列表后记下这个交易对（sessionStorage），加密页打开后请求一轮同步开始回填
+ * （和左栏 ★ 加入走同一个同步队列），然后清掉。只是一个“该同步了”的提示，不写任何配置。
+ */
+export const CRYPTO_BACKFILL_KEY = 'mt-crypto-backfill'
+
+export function markCryptoBackfill(symbol: string): void {
+  try { globalThis.sessionStorage?.setItem(CRYPTO_BACKFILL_KEY, symbol) } catch { /* 隐私模式下忽略：加密页照常打开，只是不主动同步 */ }
+}
+
+/** 取走待回填的交易对：只有它已经在关注列表里时才取（读完即删），否则留着等关注列表刷新；没有时返回空串。 */
+export function takeCryptoBackfill(followed: readonly string[]): string {
+  try {
+    const symbol = globalThis.sessionStorage?.getItem(CRYPTO_BACKFILL_KEY) ?? ''
+    if (!symbol || !followed.includes(symbol)) return ''
+    globalThis.sessionStorage?.removeItem(CRYPTO_BACKFILL_KEY)
+    return symbol
+  } catch {
+    return ''
+  }
+}
+
 /** 加入关注：已在列表里时原样返回（不重复）。 */
 export function followAdd(list: readonly string[], symbol: string): string[] {
   return list.includes(symbol) ? [...list] : [...list, symbol]

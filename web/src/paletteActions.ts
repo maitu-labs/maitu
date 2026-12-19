@@ -314,12 +314,37 @@ export function tryChips(available: { us: boolean; crypto: boolean }): string[] 
   ]
 }
 
-/** v5 W2 预留：没关注的加密交易对的结果项（“加入关注并打开”）。由 W11 接入数据源后使用。 */
-export function cryptoAddEntry(symbol: string, name = ''): PaletteEntry {
+/** 没关注的加密交易对的结果项（“加入关注并打开”）。score：交易对或基础币正好是输入时 0，其余 1。 */
+export function cryptoAddEntry(symbol: string, name = '', score = 1): PaletteEntry {
   return {
     key: `crypto-add:${symbol}`, section: '证券', title: `${symbol} ${name}`.trim(), detail: '加密 · 加入关注并打开',
-    effect: { type: 'crypto-add', symbol }, score: 1,
+    effect: { type: 'crypto-add', symbol }, score,
   }
+}
+
+/**
+ * v5 W11（方案 5.4）：/api/crypto/symbols 的搜索结果里还没关注的交易对 → “加入关注并打开”。
+ * 已关注的（接口标了 followed，或已在本地关注列表里）不出：它们在证券组里直接打开。最多 limit 条，保持接口的顺序（按成交额）。
+ */
+export function cryptoAddEntries(
+  query: string,
+  items: readonly { symbol: string; base: string; followed?: boolean }[],
+  followed: readonly string[],
+  nameOf: (symbol: string) => string = () => '',
+  limit = 4,
+): PaletteEntry[] {
+  const q = normalizeQuery(query)
+  if (!q) return []
+  const seen = new Set(followed)
+  const out: PaletteEntry[] = []
+  for (const item of items) {
+    if (out.length >= limit) break
+    if (!item.symbol || item.followed || seen.has(item.symbol)) continue
+    seen.add(item.symbol)
+    const exact = normalizeQuery(item.symbol) === q || normalizeQuery(item.base) === q
+    out.push(cryptoAddEntry(item.symbol, nameOf(item.symbol), exact ? 0 : 1))
+  }
+  return out
 }
 
 // ---- 分组排序 ----

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntry, filterByMarket, matchScore, nextPaletteMarket, pageEntryScore,
+  ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, cryptoAddEntry, filterByMarket, matchScore, nextPaletteMarket, pageEntryScore,
   PAGE_ALIASES, PAGE_SHORTCUTS, pageShortcutEntries, paletteMarkets, SECTION_ORDER, securityMarket, settingEntries, settingEntryHref, tryChips,
 } from './paletteActions.ts'
 import { MERGED_ROUTES, PAGE_META, resolveHash } from './navigationModel.ts'
@@ -224,6 +224,28 @@ test('v5 W11：被合并页面的去处在页面组里一步可达，链接与�
   assert.deepEqual(pageShortcutEntries('', allPages), [])
   // 前缀只是普通命中，不置顶。
   assert.ok(pageShortcutEntries('日', allPages).every((e) => e.score >= 0))
+})
+
+test('v5 W11：⌘K 输入 DOGE 出现没关注的交易对“加入关注并打开”，已关注的不重复', () => {
+  const items = [
+    { symbol: 'DOGEUSDT', base: 'DOGE', followed: false },
+    { symbol: 'DOGEFDUSD', base: 'DOGE', followed: false },
+    { symbol: 'BTCUSDT', base: 'BTC', followed: true },
+    { symbol: 'ETHUSDT', base: 'ETH', followed: false },
+    { symbol: 'DOGEUSDT', base: 'DOGE', followed: false },
+  ]
+  const entries = cryptoAddEntries('doge', items, ['ETHUSDT'], (s) => (s === 'DOGEUSDT' ? '狗狗币' : ''))
+  assert.deepEqual(entries.map((e) => e.key), ['crypto-add:DOGEUSDT', 'crypto-add:DOGEFDUSD'], 'followed (flag or local list) and duplicates are skipped')
+  assert.equal(entries[0].title, 'DOGEUSDT 狗狗币')
+  assert.equal(entries[0].score, 0, 'base equals the query: ranks with exact security hits')
+  assert.deepEqual(entries[0].effect, { type: 'crypto-add', symbol: 'DOGEUSDT' })
+  assert.equal(cryptoAddEntries('dogeusdt', items, [])[0].score, 0)
+  assert.equal(cryptoAddEntries('do', items, [])[0].score, 1)
+  assert.equal(cryptoAddEntries('doge', items, [], undefined, 1).length, 1, 'limit')
+  assert.deepEqual(cryptoAddEntries('', items, []), [])
+  assert.deepEqual(cryptoAddEntries('doge', [], []), [], 'exchange list down: no add results')
+  const list = arrangePalette({ 证券: entries, 页面: pageEntries('doge') }, 'doge')
+  assert.equal(list[0].key, 'crypto-add:DOGEUSDT')
 })
 
 test('预留：没关注的加密交易对结果类型是“加入关注并打开”，不是写接口动作注册表的一部分', () => {

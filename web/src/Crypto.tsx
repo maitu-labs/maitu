@@ -29,7 +29,7 @@ import {
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue'
-import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, splitPair, undoFollow } from './cryptoListModel'
+import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, splitPair, takeCryptoBackfill, undoFollow } from './cryptoListModel'
 import { isPageHash, pageHref } from './navigationModel'
 import './crypto.css'
 
@@ -144,6 +144,7 @@ export default function Crypto() {
   const [snapshots, setSnapshots] = useState<Record<string, CryptoTickerSnapshot>>({})
   // 刚加入的交易对：等它出现在 state.symbols 里再选中（PATCH 之后热重载，loadState 才看得到）。
   const [pendingSelect, setPendingSelect] = useState('')
+  const refreshedFor = useRef('')
 
   const moreRef = useRef(false)
   const loadingMoreRef = useRef(false)
@@ -187,6 +188,12 @@ export default function Crypto() {
     const onHash = () => {
       if (!isPageHash(location.hash, 'crypto')) return
       const requested = hashSymbol()
+      // v5 W11：⌘K 刚把它加入关注（停在本页时打开的），本页的关注列表还是旧的：刷新一次（每个交易对只刷一次），刷新后再选中。
+      if (requested && !state.symbols.includes(requested) && refreshedFor.current !== requested) {
+        refreshedFor.current = requested
+        void loadState()
+        return
+      }
       if (state.symbols.includes(requested)) {
         setSymbol(requested)
         // RQ3：同品种 URL 改 venue/market 也生效（复用永续退回规则）；与 selectionRef 不同才更新状态，
@@ -203,7 +210,7 @@ export default function Crypto() {
     onHash()
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [state])
+  }, [state, loadState])
 
   useEffect(() => {
     if (symbol) rememberPaletteVisit({ href: cryptoHash(symbol), title: pairLabel(symbol), detail: '加密交易对' })
@@ -260,6 +267,12 @@ export default function Crypto() {
   symbolsRef.current = symbols
   const followPatch = useConfigPatch(() => { void loadState() })
   const syncQueue = useCryptoSyncQueue(() => { void loadState() })
+  // v5 W11：⌘K“加入关注并打开”的新交易对还没有历史：关注列表里出现它之后同步一轮开始回填（和左栏 ★ 同一个队列）。
+  const syncRequest = useRef(syncQueue.request)
+  syncRequest.current = syncQueue.request
+  useEffect(() => {
+    if (state?.configured && takeCryptoBackfill(state.symbols)) void syncRequest.current()
+  }, [state])
 
   const follow = async (code: string) => {
     const prev = symbolsRef.current
