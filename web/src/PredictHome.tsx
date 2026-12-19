@@ -172,7 +172,7 @@ export default function Home() {
                 {hits.map((e) => (
                   <li key={e.id}>
                     <a
-                      href={eventHref(e.slug)}
+                      href={`#/markets/predict/${encodeURIComponent(e.slug)}`}
                       onClick={() => setHits(null)}
                       className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm text-[var(--ink)] no-underline hover:bg-[var(--panel-2)]"
                     >
@@ -356,7 +356,7 @@ export default function Home() {
                       }}
                       onKeyDown={(ev) => { if (ev.key === 'Enter') location.hash = eventHref(e.slug) }}
                     >
-                      <td className="font-medium"><a href={eventHref(e.slug)} tabIndex={-1} className="text-[var(--ink)] no-underline hover:text-[var(--accent)] hover:underline" onClick={(ev) => ev.stopPropagation()}>{e.title}</a></td>
+                      <td className="font-medium"><a href={`#/markets/predict/${encodeURIComponent(e.slug)}`} tabIndex={-1} className="text-[var(--ink)] no-underline hover:text-[var(--accent)] hover:underline" onClick={(ev) => ev.stopPropagation()}>{e.title}</a></td>
                       <td className="muted nowrap text-xs">{e.closed ? '已结束' : `截止 ${when(e.end)} 北京`}</td>
                       <td className="num mono text-xs">{e.volume ? usd(e.volume) : ''}</td>
                     </tr>

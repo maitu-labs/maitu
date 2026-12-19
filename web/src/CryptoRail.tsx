@@ -34,7 +34,7 @@ export function CryptoRail({ symbol, intervals, syncing, market, perpEnabled, pe
   const up = market === 'cn' ? 'up' : 'us-up'
   const down = market === 'cn' ? 'down' : 'us-down'
   const dirClass = (d: CryptoDirection) => (d === 'up' ? up : d === 'down' ? down : 'text-[var(--ink-3)]')
-  const alignment = !signals ? '' : !signals.ready ? '本地日线不足' : signals.up === signals.down ? '方向分化' : `${signals.up > signals.down ? '偏多' : '偏空'} ${Math.max(signals.up, signals.down)}/${signals.ready}`
+  const alignment = !signals?.ready ? '' : signals.up === signals.down ? '方向分化' : `${signals.up > signals.down ? '偏多' : '偏空'} ${Math.max(signals.up, signals.down)}/${signals.ready}`
   const perpState = perpViewState(symbol, perpEnabled, perpSymbols)
   const levels = keyLevels(item)
 
@@ -43,16 +43,18 @@ export function CryptoRail({ symbol, intervals, syncing, market, perpEnabled, pe
       <Panel title="多周期共振" meta={alignment} helpKey="crypto-resonance" data-ux-block="crypto-resonance" className={RAIL_PANEL}
         loading={signals === undefined} loadingLabel="读取本地指标…">
         {signals === null && <MissingBlock reason="本地周期指标暂时算不出来" action={null} />}
-        <ul className="crypto-reso">
+        {/* 刚加入的交易对本地还没有 K 线：一行原因，不画四格“—”。 */}
+        {signals && !signals.ready && <MissingBlock reason="本地 K 线还在回填，回填后出现各周期方向" action={null} />}
+        {signals && signals.ready > 0 && <ul className="crypto-reso">
           {signals?.periods.map((p) => (
-            <li key={p.interval} title={p.asOf ? `截至 ${beijingStamp(p.asOf)}（北京时间）` : undefined}>
+            <li key={p.interval} title={p.asOf ? `截至 ${beijingStamp(new Date(p.asOf).getTime())}（北京时间）` : undefined}>
               <span className="crypto-reso-iv">{intervals[p.interval] ?? p.interval}</span>
               <strong className={dirClass(p.trend)}>{dirLabel[p.trend]}</strong>
               <span className="mono">RSI {p.rsi == null ? '—' : Math.round(p.rsi)}</span>
               <span>MACD <span className={dirClass(p.macd)}>{dirLabel[p.macd]}</span></span>
             </li>
           ))}
-        </ul>
+        </ul>}
       </Panel>
 
       <Panel title="资金费率" meta={funding ? venueLabel(funding.source) : undefined} helpKey="crypto-funding" data-ux-block="crypto-funding" className={RAIL_PANEL}

@@ -155,7 +155,7 @@ func TestCryptoSymbolsSortSearchAndCache(t *testing.T) {
 	}
 }
 
-// 刷新失败时用旧数据（stale）且 30 秒内不重复请求；auto 时一家不可用就换下一家；全都取不到返回 502。
+// 刷新失败时用旧数据（stale）且 5 分钟内不重复请求；auto 时一家不可用就换下一家；全都取不到返回 502。
 func TestCryptoSymbolsOutageFallbackAndStale(t *testing.T) {
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	bn := binanceSymbolStub()
@@ -188,9 +188,13 @@ func TestCryptoSymbolsOutageFallbackAndStale(t *testing.T) {
 	if code, _ := getCryptoSymbols(t, s2, "venue=binance"); code != http.StatusBadGateway {
 		t.Fatalf("explicit venue outage → %d", code)
 	}
-	// 30 秒冷却过后恢复。
+	// 5 分钟冷却过后恢复。
 	fresh.down.Store(false)
 	now = now.Add(time.Minute)
+	if code, _ := getCryptoSymbols(t, s2, "venue=binance"); code != http.StatusBadGateway {
+		t.Fatalf("still cooling after 1 minute → %d", code)
+	}
+	now = now.Add(5 * time.Minute)
 	if code, resp := getCryptoSymbols(t, s2, "venue=binance"); code != http.StatusOK || resp.Total != 6 {
 		t.Fatalf("recovered: %d %+v", code, resp)
 	}

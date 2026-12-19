@@ -84,7 +84,12 @@ function useBoxHeight(min = 200) {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => setHeight(Math.max(min, Math.floor(el.clientHeight))))
+    // clientHeight 含上下内边距，减掉后才是图表能用的高度（否则时间轴被裁掉）。
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(el)
+      const pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+      setHeight(Math.max(min, Math.floor(el.clientHeight - pad)))
+    })
     observer.observe(el)
     return () => observer.disconnect()
   }, [min])
@@ -101,6 +106,7 @@ export default function Crypto() {
   const [symbol, setSymbol] = useState('')
   const [interval, setInterval_] = useState('1h')
   const [bars, setBars] = useState<Kline[]>([])
+  const [barsLoading, setBarsLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [ticks, setTicks] = useState<Record<string, CryptoTick>>({})
   const [liveOn, setLiveOn] = useState(true)
@@ -354,9 +360,11 @@ export default function Crypto() {
     setMeta(null)
     setLiveTick(null)
     setUnavailable(null)
+    setBarsLoading(true)
     api.cryptoKlines(symbol, interval, 0, 600, true, venue, market).then(
       (r) => {
         if (!valid || activeKeyRef.current !== reqKey) return
+        setBarsLoading(false)
         setBars(r.klines)
         moreRef.current = r.more
         earliestRef.current = r.klines[0]?.t ?? 0
@@ -364,6 +372,7 @@ export default function Crypto() {
       },
       (e: Error) => {
         if (!valid || activeKeyRef.current !== reqKey) return
+        setBarsLoading(false)
         setError(e.message)
       },
     )
@@ -625,6 +634,8 @@ export default function Crypto() {
   const chartMode = chartState(bars.length, symbol, state?.configured ? state.coverage : [], !!running || syncQueue.queued || pendingSelect === symbol)
   const up = colors.upClass
   const down = colors.downClass
+  // v4 P15：旧永续地址在永续没开时由右栏资金费率卡说明，不再重复提示“已退回现货”。
+  const notice = venueNotice && !(view === 'perp' && !state?.perpEnabled) ? venueNotice : ''
 
   // 交易所与现货 / 永续放在左栏顶部（低频切换；评审 4.4），图表工具条只留周期与指标，保持一行。
   const venueControls = state?.configured ? (
@@ -692,10 +703,10 @@ export default function Crypto() {
         </div>
       )}
 
-      {(error || venueNotice || meta?.fallback || bfRunning) && (
+      {(error || notice || meta?.fallback || bfRunning) && (
         <div className="crypto-notes" role="status">
           {error && <span className="text-[var(--bad)]" role="alert">{error}</span>}
-          {venueNotice && <span>{venueNotice}</span>}
+          {notice && <span>{notice}</span>}
           {meta?.fallback && <span>{fallbackNotice(meta.requestedVenue ?? venue, meta)}</span>}
           {meta?.fallback && bfVenue && bfDays && !bfRunning && (
             <button type="button" className="btn h-6 px-2 text-xs" disabled={backfillBusy} onClick={() => { void startBackfill() }}>{backfillBusy ? '提交中…' : '回填更早历史'}</button>
@@ -723,7 +734,9 @@ export default function Crypto() {
           <div className="empty crypto-chart-empty" style={{ height: chartHeight }} role="status" data-chart-state={chartMode}>
             {!symbol ? '加载中…'
               : chartMode === 'backfilling' ? <><RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />正在回填 {pairLabel(symbol)} 的历史 K 线（后台同步中，几分钟内出现）</>
-                : error ? `${pairLabel(symbol)} 的 K 线没取到` : `正在加载 ${pairLabel(symbol)} ${IV_TEXT[interval] ?? interval} K 线…`}
+                : barsLoading ? `正在加载 ${pairLabel(symbol)} ${IV_TEXT[interval] ?? interval} K 线…`
+                  : <>{error ? `${pairLabel(symbol)} 的 K 线没取到` : `本地还没有 ${pairLabel(symbol)} ${IV_TEXT[interval] ?? interval} K 线`}
+                    <button type="button" className="btn h-7 px-2.5 text-xs" onClick={sync} disabled={busy || !!running}>立即同步</button></>}
           </div>
         )}
       </div>

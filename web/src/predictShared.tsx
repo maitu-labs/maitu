@@ -27,7 +27,7 @@ export const eventHref = (slug: string) => `#/markets/predict/${encodeURICompone
  */
 export function EventRow({ e }: { e: PMEvent }) {
   const m = e.markets[0]
-  const href = eventHref(e.slug)
+  const href = `#/markets/predict/${encodeURIComponent(e.slug)}`
   const open = () => { location.hash = href }
   return <tr data-ux-block="predict-event" tabIndex={0} aria-label={`打开事件 ${e.title}`}
     onClick={(ev) => { if (!(ev.target as HTMLElement).closest('a')) open() }}

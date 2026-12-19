@@ -19,7 +19,8 @@ import (
 // v5 W5：GET /api/crypto/symbols —— 交易所现货交易对清单（币安 exchangeInfo、OKX instruments），
 // 附交易所给的滚动 24h 行情（成交额排序、加密页左栏与右栏“24h 关键位”）。只读公共接口，不需要账户或 API Key。
 //
-//   - 清单缓存 24 小时，24h 行情缓存 2 分钟；刷新失败时继续用旧数据（stale=true），30 秒内不重复请求失败的交易所。
+//   - 清单缓存 24 小时，24h 行情缓存 2 分钟；刷新失败时继续用旧数据（stale=true），5 分钟内不重复请求失败的交易所。
+//   - 每家交易所一次刷新最多 12 秒（境内连不上币安时不拖住整个请求），auto 最坏约 24 秒，低于前端 30 秒的超时。
 //   - venue=auto（默认）按“默认交易所 → 已启用的加密源 → 币安 → OKX”依次尝试，第一家成功的返回；指定 venue 时只取那一家。
 //   - 走加密行情的海外出站代理设置（与资金费率同一份配置：crypto.proxy 打开时经 http_proxy）。
 //   - q 模糊搜索（交易对或基础币，大小写与 - / 空格不敏感）、quote 按计价币过滤（USDT 或 other）、
@@ -28,8 +29,8 @@ import (
 const (
 	cryptoSymbolsTTL      = 24 * time.Hour
 	cryptoTickersTTL      = 2 * time.Minute
-	cryptoSymbolsRetry    = 30 * time.Second
-	cryptoSymbolsTimeout  = 20 * time.Second
+	cryptoSymbolsRetry    = 5 * time.Minute
+	cryptoSymbolsTimeout  = 12 * time.Second
 	cryptoSymbolsLimit    = 50
 	cryptoSymbolsMaxLimit = 500
 )
@@ -147,7 +148,7 @@ func (c *cryptoSymbolCatalog) venue(name string) *cryptoVenueCache {
 }
 
 // load 取一家交易所的清单与 24h 行情：新鲜就直接用缓存；过期就刷新，刷新失败时退回旧数据（stale）。
-// 清单完全取不到时返回错误（错误只冷却 30 秒，不会被缓存 24 小时）。
+// 清单完全取不到时返回错误（错误只冷却 5 分钟，不会被缓存 24 小时）。
 func (c *cryptoSymbolCatalog) load(ctx context.Context, name string, client *http.Client, now time.Time) (*cryptoSymbolSnapshot, error) {
 	f, ok := c.fetchers[name]
 	if !ok {
@@ -157,7 +158,7 @@ func (c *cryptoSymbolCatalog) load(ctx context.Context, name string, client *htt
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	cooling := !v.failedAt.IsZero() && now.Sub(v.failedAt) < cryptoSymbolsRetry
-	// 调用方断开不该让一次刷新半途作废、进而冷却；用脱离取消的上下文，超时由客户端限制。
+	// 调用方断开不该让一次刷新半途作废、进而冷却；用脱离取消的上下文，清单与行情两次请求合计不超过 12 秒。
 	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cryptoSymbolsTimeout)
 	defer cancel()
 	var lastErr error
@@ -195,7 +196,7 @@ func (e cryptoSymbolsError) Error() string { return string(e) }
 
 const (
 	errUnknownCryptoVenue   = cryptoSymbolsError("unknown venue")
-	errCryptoSymbolsCooling = cryptoSymbolsError("刚失败过，稍后再试")
+	errCryptoSymbolsCooling = cryptoSymbolsError("刚失败过，5 分钟后再试")
 )
 
 // cryptoSymbolVenueOrder 是 auto 时的尝试顺序：默认交易所 → 已启用的加密源 → 币安 → OKX（去重，只认 binance / okx）。

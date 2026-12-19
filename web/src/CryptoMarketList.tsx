@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type CryptoSymbolItem, type CryptoTick, type CryptoTickerSnapshot } from './api'
 import { fmtPairPrice, fmtTurnover, normalizeQuery, pairLabel, pairQuote, quickAddCandidates, splitPair, submitTarget } from './cryptoListModel'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
@@ -100,7 +100,13 @@ export function CryptoMarketList({ symbols, active, ticks, snapshots, followedIt
       : tab === 'other' ? (other ?? []).map(itemRow)
         : symbols.map(followedRow)
 
-  const pick = (row: MarketListRow) => (symbols.includes(row.id) ? onSelect(row.id) : onFollow(row.id))
+  // MarketList 的 ↑↓ / Home / End 也会调 onSelect：键盘浏览 USDT 榜或搜索结果时不能顺手把每一行都加进关注，
+  // 所以键盘移到未关注的行只移焦点；点击、★、搜索框回车和快捷加入才加入。
+  const keyNav = useRef(false)
+  const pick = (row: MarketListRow) => {
+    if (symbols.includes(row.id)) onSelect(row.id)
+    else if (!keyNav.current) onFollow(row.id)
+  }
   const star = (row: MarketListRow) => (symbols.includes(row.id) ? onUnfollow(row.id) : onFollow(row.id))
   const submit = () => {
     const target = submitTarget(hits ?? [], query)
@@ -123,7 +129,9 @@ export function CryptoMarketList({ symbols, active, ticks, snapshots, followedIt
       : exchangeTab ? <p className="mlist-note" role="status">正在读取交易所列表…</p> : null
 
   return (
-    <div className="crypto-list" data-ux-block="crypto-list">
+    <div className="crypto-list" data-ux-block="crypto-list"
+      onKeyDownCapture={(e) => { keyNav.current = ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key) }}
+      onPointerDownCapture={() => { keyNav.current = false }}>
       <MarketList
         market="crypto"
         palette={palette === 'us' ? 'us' : 'cn'}
