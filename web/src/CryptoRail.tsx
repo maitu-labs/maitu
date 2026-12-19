@@ -47,7 +47,7 @@ export function CryptoRail({ symbol, intervals, syncing, market, perpEnabled, pe
         {signals && !signals.ready && <MissingBlock reason="本地 K 线还在回填，回填后出现各周期方向" action={null} />}
         {signals && signals.ready > 0 && <ul className="crypto-reso">
           {signals?.periods.map((p) => (
-            <li key={p.interval} title={p.asOf ? `截至 ${beijingStamp(new Date(p.asOf).getTime())}（北京时间）` : undefined}>
+            <li key={p.interval} title={p.trend === 'unavailable' ? '本地 K 线还不够算这个周期（回填后出现）' : p.asOf ? `截至 ${beijingStamp(new Date(p.asOf).getTime())}（北京时间）` : undefined}>
               <span className="crypto-reso-iv">{intervals[p.interval] ?? p.interval}</span>
               <strong className={dirClass(p.trend)}>{dirLabel[p.trend]}</strong>
               <span className="mono">RSI {p.rsi == null ? '—' : Math.round(p.rsi)}</span>
