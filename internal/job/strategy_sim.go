@@ -25,23 +25,37 @@ var ErrCryptoNoWatch = errors.New("加密标的策略暂不支持收盘巡检（
 // ErrCryptoNoCombo：加密策略 7×24 交易、按 365 天年化，与 A 股策略交易日历不同，暂不支持放入母组合。
 var ErrCryptoNoCombo = errors.New("加密标的策略与 A 股策略的交易日历和年化口径不同，暂不支持放入母组合")
 
-func (r *Runner) ConfirmStrategyRebalance(ctx context.Context, id int64, spec backtest.CustomSpec, token string, now time.Time) ([]int64, string, error) {
+// DefaultStrategyAllocPct 是把策略放进模拟盘时缺省的资金上限（占账户总资产）。
+const DefaultStrategyAllocPct = 0.3
+
+// StrategyRef 标明一次按策略生成的调仓归谁、能用多少资金（方案 v6 §4.5）。
+type StrategyRef struct {
+	// Key 由服务端按已保存的策略生成（cs:<id>、mf:<id>），决定能卖哪些持仓；空表示未保存的回测策略，只买不卖。
+	Key      string
+	Name     string
+	AllocPct float64 // 资金上限 (0, 1]
+}
+
+func (r *Runner) ConfirmStrategyRebalance(ctx context.Context, id int64, spec backtest.CustomSpec, ref StrategyRef, token string, now time.Time) ([]int64, string, error) {
 	unlock := r.store.LockSimOrders()
 	defer unlock()
-	plan, date, err := r.planFromStrategy(ctx, id, spec, now)
+	plan, date, err := r.planFromStrategy(ctx, id, spec, ref, now)
 	if err != nil {
 		return nil, "", err
 	}
 	if plan.Confirmation(id, date) != token {
 		return nil, "", store.ErrSimProposalChanged
 	}
-	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, plan.Orders, "strategy", now, 0, "")
+	if len(plan.Orders) == 0 {
+		return []int64{}, date, nil
+	}
+	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, plan.Orders, "strategy", now, 0, "", ref.Key)
 	return ids, date, err
 }
 
 // PlanFromStrategy 计算指定策略的最新目标仓位，并复用普通模拟盘风控校验。
-func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, now time.Time) (*RebalancePlan, string, error) {
-	plan, date, err := r.planFromStrategy(ctx, id, spec, now)
+func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, ref StrategyRef, now time.Time) (*RebalancePlan, string, error) {
+	plan, date, err := r.planFromStrategy(ctx, id, spec, ref, now)
 	if err != nil {
 		return nil, "", err
 	}
@@ -53,13 +67,21 @@ func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.C
 	return plan, date, nil
 }
 
-func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, now time.Time) (*RebalancePlan, string, error) {
+// planFromStrategy 生成按策略调仓的预览：范围是策略自己的标的（单标的或轮动的标的池加避险资产），
+// 只卖归它名下的数量，目标市值 = 总资产 × 资金上限 × 目标仓位。
+func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, ref StrategyRef, now time.Time) (*RebalancePlan, string, error) {
 	if spec.Rotation == nil && spec.Target.IsCrypto() {
 		return nil, "", ErrCryptoNotTradable
 	}
 	var date string
 	var targets []sim.Target
+	var scope []string
 	if spec.Rotation != nil {
+		for _, code := range append(slices.Clone(spec.Rotation.Universe), spec.Rotation.SafeAsset) {
+			if code = strings.TrimSpace(code); code != "" && !slices.Contains(scope, code) {
+				scope = append(scope, code)
+			}
+		}
 		rotation := *spec.Rotation
 		rotation.To = ""
 		result, err := r.RunRotationBacktest(ctx, rotation, false)
@@ -110,11 +132,13 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 			weight = result.PendingTargetWeight
 		}
 		targets = []sim.Target{{Code: code, Weight: weight}}
+		scope = []string{code}
 	}
 	if date == "" {
 		return nil, "", fmt.Errorf("策略尚无目标仓位")
 	}
-	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, targets, "按策略目标仓位调仓（"+date+"）", now)
+	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, targets, "按策略目标仓位调仓（"+date+"）", now,
+		PlanOptions{Mode: PlanStrategy, Codes: scope, StrategyKey: ref.Key, StrategyName: ref.Name, AllocPct: ref.AllocPct})
 	if err != nil {
 		return nil, "", err
 	}

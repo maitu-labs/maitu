@@ -91,7 +91,7 @@ func TestPlanFromStrategyRejectsUnmappedIndex(t *testing.T) {
 	r := &Runner{}
 	_, _, err := r.PlanFromStrategy(t.Context(), 1, backtest.CustomSpec{
 		Target: backtest.CustomTarget{Kind: "index", Code: "399006"},
-	}, time.Time{})
+	}, StrategyRef{AllocPct: DefaultStrategyAllocPct}, time.Time{})
 	if err == nil || !strings.Contains(err.Error(), "399006") || !strings.Contains(err.Error(), "场内 ETF") {
 		t.Fatalf("expected actionable unmapped index error, got %v", err)
 	}

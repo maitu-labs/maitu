@@ -111,7 +111,7 @@ func (r *Runner) followSimAccount(ctx context.Context, account store.SimAccount,
 	if err != nil {
 		return err
 	}
-	plan, date, err := r.planFromStrategy(ctx, account.ID, strategy.Spec, now)
+	plan, date, err := r.planFromStrategy(ctx, account.ID, strategy.Spec, followRef(strategy), now)
 	if err != nil || date != day {
 		return err
 	}
@@ -139,7 +139,7 @@ func (r *Runner) followSimAccount(ctx context.Context, account store.SimAccount,
 	if !sameSimProposal(plan, proposal) {
 		return r.store.ResolveSimProposal(ctx, account.ID, proposal.ID, "superseded", "账户或策略调仓目标已变化", now)
 	}
-	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, account.ID, plan.Orders, "strategy", now, proposal.ID, strategy.SpecJSON)
+	ids, err := placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, account.ID, plan.Orders, "strategy", now, proposal.ID, strategy.SpecJSON, CustomStrategyKey(strategy.ID))
 	if errors.Is(err, ErrSimRiskRejected) {
 		return errors.Join(err, r.store.RejectAutoSimProposal(ctx, proposal, err.Error(), now))
 	}
@@ -169,14 +169,25 @@ func (r *Runner) ApproveSimProposal(ctx context.Context, accountID, id int64, no
 	if err != nil {
 		return nil, err
 	}
-	plan, date, err := r.planFromStrategy(ctx, accountID, strategy.Spec, now)
+	plan, date, err := r.planFromStrategy(ctx, accountID, strategy.Spec, followRef(strategy), now)
 	if err != nil {
 		return nil, err
 	}
 	if date != proposal.SignalDate || !sameSimProposal(plan, proposal) {
 		return nil, store.ErrSimProposalChanged
 	}
-	return placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, plan.Orders, "strategy", now, id, strategy.SpecJSON)
+	return placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, plan.Orders, "strategy", now, id, strategy.SpecJSON, CustomStrategyKey(strategy.ID))
+}
+
+// CustomStrategyKey 是已保存的自定义 / 轮动策略在委托上的标记（与策略注册表的 key 约定一致）。
+func CustomStrategyKey(id int64) string { return "cs:" + strconv.FormatInt(id, 10) }
+
+// MultiFactorKey 是多因子方案在委托上的标记。
+func MultiFactorKey(id int64) string { return "mf:" + strconv.FormatInt(id, 10) }
+
+// followRef：单策略跟随沿用“整个账户跟随”的资金规模（资金上限 100%），但同样只动策略范围内、归它名下的持仓。
+func followRef(strategy store.CustomStrategyItem) StrategyRef {
+	return StrategyRef{Key: CustomStrategyKey(strategy.ID), Name: strategy.Name, AllocPct: 1}
 }
 
 func (r *Runner) DismissSimProposal(ctx context.Context, accountID, id int64, now time.Time) error {
