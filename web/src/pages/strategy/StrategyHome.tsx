@@ -113,7 +113,7 @@ function BacktestEntry() {
   )
 }
 
-/** 策略 · 信号战绩（#/strategy/signals）：战绩总览表在首屏；其下是回测入口与择时信号。“怎么用这张表”在标题 ⓘ 的帮助抽屉里（L3）。 */
+/** 策略 · 信号战绩（#/strategy/signals）：战绩总览表在首屏；其下是回测入口与择时信号。读表说明在标题 ⓘ 的帮助抽屉里（L3）。 */
 export default function StrategyHome() {
   const [horizon, setHorizon] = useState<(typeof HORIZONS)[number]>(20)
   const [data, setData] = useState<TrackOverview | null>(null)
