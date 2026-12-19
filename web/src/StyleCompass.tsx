@@ -16,8 +16,8 @@ export default function StyleCompass() {
     return () => { active = false }
   }, [])
 
-  return <Panel title="市场风格罗盘" subtitle="同日收盘比价 · 按 20 日动量判定占优，60 日方向相反时标为分歧" error={error} loading={!error && !groups} loadingLabel="正在读取本地风格比价…"
-    empty={groups?.length === 0 && { title: '暂无可对齐的指数与 ETF 日线', hint: '在「系统 → 数据健康」补齐宽基指数与 ETF 日线后自动出现。', action: { label: '去数据健康', href: '#/system/data' } }}
+  return <Panel title="市场风格罗盘" helpKey="style-compass" error={error} loading={!error && !groups} loadingLabel="正在读取本地风格比价…"
+    empty={groups?.length === 0 && { title: '暂无可对齐的指数与 ETF 日线', hint: '补齐宽基指数与 ETF 日线后自动出现。', action: { label: '去数据健康', href: '#/system/data' } }}
     bodyClassName="grid gap-3 p-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5" data-ux-block="style-compass">
     {groups?.map(group => <StyleCard key={group.id} group={group} />)}
   </Panel>

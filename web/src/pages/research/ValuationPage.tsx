@@ -1,12 +1,11 @@
 import { bjDate, fmtNumber } from '../../fmt'
 import { escapeHtml } from '../../ui/escapeHtml'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
-  ChevronDown,
   ChevronRight,
   Compass,
   Flame,
@@ -20,13 +19,12 @@ import {
 import { api, type DayScore, type Sufficiency, type MarketBreadth, type ModelHealth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from '../../api'
 import ResearchBrief from '../../ResearchBrief'
 import EChart, { type EChartsOption } from '../../EChart'
-import ERPChart from '../../ERPChart'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_HINT, PHASE_TEXT, TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from '../../temperature'
 import { useChartTheme } from '../../hooks/useChartTheme'
 import MarketBreadthPanel from '../../MarketBreadth'
 import { useLatest } from '../../hooks/useLatest'
 import { useJobFinished } from '../../hooks/useJobFinished'
-import { ErrorState, InsufficientState } from '../../ui/StateViews'
+import { ErrorState, InsufficientState, SpinnerBlock } from '../../ui/StateViews'
 import { isInsufficient } from '../../ui/stateViewsModel'
 import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarMissingSentence, splitRadarRows } from '../../overviewInsufficient'
 import { FULL_MARKET_BACKFILL } from '../../insufficientCopy'
@@ -37,25 +35,15 @@ import { isPageHash, pageHref } from '../../navigationModel'
 import { DataBlockedNotice } from '../../PositionBlocked'
 import { TrackRecordChip } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
+import { VALUATION_TABS, readValuationRoute, type ValuationTab } from './valuationModel'
+
+// v5 W9：原“估值与历史”页的图表并入本页“历史”标签（按需加载，不进估值页首屏分块）。
+const HistoryCharts = lazy(() => import('../../History').then((m) => ({ default: m.HistoryCharts })))
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
-const overviewTabs = [
-  { key: 'market', label: '估值雷达与市场广度' },
-  { key: 'trend', label: '走势与信号' },
-  { key: 'brief', label: '盘后投研简报' },
-  { key: 'model', label: '算法推导' },
-] as const
-type OverviewTab = (typeof overviewTabs)[number]['key']
-
-function readOverviewRoute() {
-  const query = new URLSearchParams(location.hash.split('?')[1])
-  const date = query.get('date') ?? ''
-  return {
-    tab: overviewTabs.find(item => item.key === query.get('tab'))?.key ?? 'market',
-    date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
-    revision: query.get('revision') ?? '',
-  }
-}
+const overviewTabs = VALUATION_TABS
+type OverviewTab = ValuationTab
+const readOverviewRoute = () => readValuationRoute(location.hash)
 
 function GaugeMeter({
   value,
@@ -282,7 +270,6 @@ export default function ValuationPage() {
     setSectionState(tab)
     replaceHashQuery('valuation', { tab: tab === 'market' ? null : tab, date: null, revision: null })
   }, [])
-  const [erpOpen, setERPOpen] = useState(false)
   // V5：面板内“数据不足”的一键操作（补齐核心指标 / 回填全市场日线）。
   const coreFix = useCoreSyncFix()
   const backfill = useFullMarketBackfill()
@@ -662,8 +649,8 @@ export default function ValuationPage() {
             </p>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
               <span className="muted">近 60 个交易日的股债利差</span>
-              <button type="button" className="btn btn-ghost h-7" aria-expanded={erpOpen} aria-controls="overview-erp" onClick={() => setERPOpen(!erpOpen)}>
-                股债性价比 {fmt(d.erp === null ? null : d.erp * 100, 2, '%')}{erpOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <button type="button" className="btn btn-ghost h-7" title="在“历史”标签看股债利差的完整历史" onClick={() => setSection('history')}>
+                股债性价比 {fmt(d.erp === null ? null : d.erp * 100, 2, '%')}<ChevronRight size={13} />
               </button>
             </div>
             {erpPreview ? <EChart option={erpPreview} height={85} /> : <p className="muted m-0 text-xs">近 60 个交易日的股债利差不连续（部分日期缺 PE 或国债收益率），暂不画走势。</p>}
@@ -671,8 +658,6 @@ export default function ValuationPage() {
           </>}
         </section>
       </div>
-
-      {erpOpen && !valuationMissing && <ERPChart id="overview-erp" modelERP={modelERP} />}
 
       <section className="panel overflow-hidden" aria-label="四维市场体检">
         <h2 className="m-0 border-b border-[var(--line)] px-4 py-2 text-base font-semibold">四维市场体检</h2>
@@ -974,6 +959,7 @@ export default function ValuationPage() {
             )}
 
           </>}
+          {section === 'history' && <Suspense fallback={<SpinnerBlock label="正在加载历史图表" />}><HistoryCharts modelERP={modelERP} /></Suspense>}
           {section === 'brief' && <ResearchBrief key={`${route.date}:${route.revision}`} initialDate={route.date} />}
           {section === 'model' && <section className="panel overflow-hidden">
             <div className="panel-head"><strong>生效模型</strong><span className="muted text-xs">{data.paramsName || '默认校准方案'}</span></div>
