@@ -9,8 +9,8 @@ import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from 
 const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true, [NAV_US_KEY]: true }
 const allOff = { backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
-test('every page belongs to exactly one workspace and all 22 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 22)
+test('every page belongs to exactly one workspace and all 21 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 21, 'v6-W7: the old strategy backtest page is gone')
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
   // v6-W3：策略页的占位路由（standalone）不进工作区分段，只从链接进入；v6-W6 起策略库进分段并成为默认落点。

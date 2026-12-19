@@ -223,7 +223,10 @@ test('v5 W11：被合并页面的去处在页面组里一步可达，链接与�
     assert.equal(entry.effect.href, resolveHash(fromOld[item.key]).canonical, item.key)
     assert.ok(allPages.has(item.page))
   }
-  assert.equal(Object.keys(fromOld).length, Object.keys(MERGED_ROUTES).length - 1, 'every merged route except the AI workbench (an action) has a shortcut')
+  // v5 合并跳转（除了 AI 工作台，它是动作）各有一项；v6-W7 起参数网格、母组合的旧地址走 strategyCompat（不在 MERGED_ROUTES 里），
+  // 另加持仓页的“策略跟踪”“复盘”两项。
+  const merged = Object.keys(fromOld).filter((k) => !['lab', 'combo', 'follow', 'review'].includes(k))
+  assert.equal(merged.length, Object.keys(MERGED_ROUTES).length - 1, 'every merged route except the AI workbench (an action) has a shortcut')
   // 落地页没启用（不在导航里）时不出；空输入不出。
   assert.deepEqual(pageShortcutEntries('日历', new Set(['overview'])), [])
   assert.deepEqual(pageShortcutEntries('', allPages), [])

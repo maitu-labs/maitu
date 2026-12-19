@@ -20,7 +20,8 @@ test('v6-W7：编辑页新建时的预填只属于对应的 kind（旧回测地�
   assert.deepEqual(parseEditPrefill(`kind=multifactor&mf=${encodeURIComponent(JSON.stringify({ topN: 20 }))}`, 'multifactor'), { mf: { topN: 20 } })
   assert.equal(parseEditPrefill('kind=multifactor&mf=not-json', 'multifactor'), undefined)
   // 别的 kind 的预填一律忽略
-  assert.equal(parseEditPrefill('target=stock:600519&universe=510300,159915', 'rotation'), undefined)
+  assert.equal(parseEditPrefill('target=stock:600519', 'rotation'), undefined)
+  assert.equal(parseEditPrefill('universe=510300,159915', 'rule'), undefined)
   assert.equal(parseEditPrefill('target=stock:600519', 'multifactor'), undefined)
   assert.equal(parseEditPrefill('target=stock:600519', null), undefined)
 })

@@ -304,7 +304,7 @@ export function strategyEntries(query: string, items: readonly PaletteStrategy[]
   return out.sort((a, b) => a.score - b.score).slice(0, limit)
 }
 
-const DRAFT_PREFIX = /^策略[\s:：]+/
+const DRAFT_PREFIX = /^策略[\s\u3000:：]+/
 
 /**
  * 输入以“策略 ”开头的一句话（例如“策略 沪深300 站上 120 日均线买入”）：第一条是“用这句话生成策略”，打开一句话建策略页并自动生成。
@@ -312,7 +312,8 @@ const DRAFT_PREFIX = /^策略[\s:：]+/
  */
 export function strategyDraftEntry(query: string, env: ActionEnv): PaletteEntry | null {
   if (!has(env, 'library')) return null
-  const raw = query.normalize('NFKC').trim()
+  // 不做 NFKC：原话里的全角标点（“，”）要原样带进草稿页。
+  const raw = query.trim()
   const m = raw.match(DRAFT_PREFIX)
   const text = m ? raw.slice(m[0].length).trim().slice(0, 500) : ''
   if (!text) return null
