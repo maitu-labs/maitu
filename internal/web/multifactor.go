@@ -80,6 +80,9 @@ func (s *Server) deleteMultiFactorStrategy(w http.ResponseWriter, r *http.Reques
 	if err := s.store.DeleteMultiFactorStrategy(r.Context(), id); errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusNotFound, "方案不存在")
 		return
+	} else if inUse := (*store.StrategyInUseError)(nil); errors.As(err, &inUse) {
+		writeErr(w, http.StatusConflict, inUse.Message) // v6-W2：还在模拟盘里管着东西（跟随、待成交委托、名下持仓）不能删
+		return
 	} else if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
