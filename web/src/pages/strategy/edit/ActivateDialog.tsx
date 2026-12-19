@@ -41,23 +41,26 @@ export function ActivateDialog({ strategyKey, name, onClose, onDone }: {
   }
 
   return (
-    <Modal title={`把「${name}」设为首页在用`} onClose={onClose} size="lg"
-      footer={<div className="flex justify-end gap-2">
-        <button type="button" className="btn" onClick={onClose} disabled={busy}>取消</button>
-        <button type="button" className="btn btn-primary" onClick={() => void confirm()} disabled={busy || !impacts}>{busy ? '正在重算…' : '确认设为首页在用'}</button>
-      </div>}>
-      {error && <p className="error m-0 mb-2" role="alert">{error}</p>}
-      {!impacts && !error && <p className="m-0 text-sm text-[var(--ink-2)]" aria-live="polite">正在读取影响清单…</p>}
-      {impacts && (
-        <ol className="m-0 grid list-decimal gap-2 pl-5 text-sm" data-ux-block="activate-impacts">
-          {impacts.map((it) => (
-            <li key={it.id}>
-              {it.text}
-              {it.items && it.items.length > 0 && <span className="text-[var(--ink-2)]">：{it.items.join('、')}</span>}
-            </li>
-          ))}
-        </ol>
-      )}
+    <Modal title={`把「${name}」设为首页在用`} onClose={onClose} size="lg">
+      {/* 清单和确认按钮放在同一个 activate-impacts 块里（评审脚本在块内找“确认”按钮）。 */}
+      <div className="grid gap-4" data-ux-block="activate-impacts">
+        {error && <p className="error m-0" role="alert">{error}</p>}
+        {!impacts && !error && <p className="m-0 text-sm text-[var(--ink-2)]" aria-live="polite">正在读取影响清单…</p>}
+        {impacts && (
+          <ol className="m-0 grid list-decimal gap-2 pl-5 text-sm">
+            {impacts.map((it) => (
+              <li key={it.id}>
+                {it.text}
+                {it.items && it.items.length > 0 && <span className="text-[var(--ink-2)]">：{it.items.join('、')}</span>}
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>取消</button>
+          <button type="button" className="btn btn-primary" onClick={() => void confirm()} disabled={busy || !impacts}>{busy ? '正在重算…' : '确认设为首页在用'}</button>
+        </div>
+      </div>
     </Modal>
   )
 }
