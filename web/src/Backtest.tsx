@@ -1,7 +1,7 @@
 import { fmtNumber, signedPct } from './fmt'
 import { markPointDateNameTooltip } from './ui/escapeHtml'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, Play, RotateCcw, ShieldCheck, Square, TrendingUp, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, FlaskConical, Layers, Play, RotateCcw, ShieldCheck, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestRespWithBreakdown, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { TIER_SHORT, VALUATION_ANCHORS } from './temperature'
@@ -224,6 +224,7 @@ const NOT_STRATEGY = new Set(['hold', 'ma200'])
  */
 export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchEdit<FullParams>; signalLine?: boolean }) {
   const initialSpec = useRef(edit.spec)
+  const { onSettled } = edit
   const initialLine = signalLine ? 'thermometer' : (edit.spec?.position as { rule?: string } | undefined)?.rule === 'valuation' ? 'valuation' : 'layered'
   const [meta, setMeta] = useState<ParamsResp | null>(null)
   const [params, setParams] = useState<FullParams | null>(null)
@@ -234,7 +235,8 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
   const [riskFree, setRiskFree] = useState<RiskFreeMode>('fixed')
   const [cashYield, setCashYield] = useState<'none' | 'fixed' | 'bond10y'>('none')
   const [cashRate, setCashRate] = useState(0.02)
-  const [benchmark, setBenchmark] = useState<'price' | 'total_return'>('price')
+  // v6-W6（Fable 评审）：基准只在“对比”面板里选；这里的回测请求仍按原默认（沪深300 价格指数），不改请求参数。
+  const [benchmark] = useState<'price' | 'total_return'>('price')
   const [res, setRes] = useState<BacktestRespWithBreakdown | null>(null)
   const [ablation, setAblation] = useState<AblationResp | null>(null)
   const [ablationBusy, setAblationBusy] = useState(false)
@@ -244,7 +246,8 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
 
   // 支持多选勾选曲线对比 + 可点击展开/再次点击取消单策略检视；默认只画这条策略自己的持仓规则（基准另画灰色虚线）。
   const [visibleStrats, setVisibleStrats] = useState<string[]>([initialLine])
-  const [selectedStrat, setSelectedStrat] = useState<string | null>(null)
+  // 买卖点与仓位看哪条线：默认就是这条策略自己的持仓规则（v6-W6，Fable 评审：对比只留“对比”面板）。
+  const [selectedStrat, setSelectedStrat] = useState<string | null>(initialLine)
   const [showAdvanced, setShowAdvanced] = useState(false)
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() =>
@@ -255,18 +258,7 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
   const [noData, setNoData] = useState(false)
   const [notice, setNotice] = useState('')
   const [paramsOpen, setParamsOpen] = useState(true)
-  const [shortViewport, setShortViewport] = useState(() => window.matchMedia('(max-height: 790px), (max-width: 767px)').matches)
-  const [comparisonPreference, setComparisonPreference] = useState<boolean | null>(null)
-  const comparisonOpen = comparisonPreference ?? !shortViewport
-  const equityHeight = shortViewport ? 288 : 390
   const chartTheme = useChartTheme()
-
-  useEffect(() => {
-    const media = window.matchMedia('(max-height: 790px), (max-width: 767px)')
-    const resize = () => setShortViewport(media.matches)
-    media.addEventListener('change', resize)
-    return () => media.removeEventListener('change', resize)
-  }, [])
 
   // WP-8 U13：主回测与消融可取消；新一次运行会中止上一次，卸载时自动中止。
   const runRequest = useLatest()
@@ -300,10 +292,13 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
         setNoData(false)
         setError(e instanceof Error ? e.message : String(e))
       } finally {
-        if (task.current()) setBusy(false)
+        if (task.current()) {
+          setBusy(false)
+          onSettled?.() // 对比面板等工作台回测回来再算
+        }
       }
     },
-    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark, runRequest],
+    [from, split, costBps, execLag, riskFree, cashYield, cashRate, benchmark, runRequest, onSettled],
   )
 
   const runAblation = useCallback(
@@ -353,198 +348,9 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
   const r = res?.result
   const runInsufficient = isInsufficient(res)
   const tableStrats = r?.strategies.filter((s) => !NOT_STRATEGY.has(s.name)) ?? []
-  const allStratNames = tableStrats.map((s) => s.name)
-  const allChecked = allStratNames.length > 0 && allStratNames.every((n) => visibleStrats.includes(n))
-
-  const toggleVisible = (stratName: string) => {
-    setVisibleStrats((cur) => {
-      if (cur.includes(stratName)) {
-        return cur.length > 1 ? cur.filter((x) => x !== stratName) : cur
-      }
-      return [...cur, stratName]
-    })
-  }
-
-  const toggleInspect = (stratName: string) => {
-    setSelectedStrat((cur) => (cur === stratName ? null : stratName))
-    // 若点击检视某条未勾选的策略，顺带确保它在图上可见
-    setVisibleStrats((cur) => (cur.includes(stratName) ? cur : [...cur, stratName]))
-  }
-
   const activeStratObj = selectedStrat ? r?.strategies.find((s) => s.name === selectedStrat) ?? null : null
   const activeMeta = STRAT_META[activeStratObj?.name ?? 'layered'] ?? STRAT_META.layered
 
-  // 净值 + 联动回撤双联图：支持任意勾选多条或全部策略清晰同屏对比；未单选检视时所有勾选策略均清晰展示！
-  const equityOption = useMemo<EChartsOption | null>(() => {
-    if (!r || r.dates.length === 0) return null
-    const ink = chartTheme.css('--ink-2')
-    const inkMain = chartTheme.css('--ink')
-    const line = chartTheme.css('--chart-grid') || chartTheme.css('--line')
-    const splitDate = r.dates.find((d) => d >= split)
-    const shownStrategies = r.strategies.filter((s) => visibleStrats.includes(s.name) && !NOT_STRATEGY.has(s.name))
-    const bench = r.strategies.find((s) => s.name === 'hold')
-    const hasInspect = !!activeStratObj
-    const drawdownHeight = Math.round(equityHeight * 0.26)
-
-    const ddOf = (eq: number[]) => {
-      let peak = 0
-      return eq.map((v) => {
-        if (v > peak) peak = v
-        return peak > 0 ? +fmtNumber((v / peak - 1) * 100,2) : 0
-      })
-    }
-
-    return {
-      animation: false,
-      axisPointer: { link: [{ xAxisIndex: 'all' }] },
-      grid: [
-        { left: 52, right: 20, top: 25, bottom: drawdownHeight + 72 },
-        { left: 52, right: 20, height: drawdownHeight, bottom: 40 },
-      ],
-      tooltip: {
-        trigger: 'axis',
-        backgroundColor: chartTheme.css('--tooltip-bg') || chartTheme.css('--panel'),
-        borderColor: chartTheme.css('--tooltip-border') || chartTheme.css('--line-strong'),
-        borderWidth: 1,
-        textStyle: { color: inkMain, fontSize: 12 },
-        valueFormatter: (v: unknown) => (typeof v === 'number' ? fmtNumber(v,2) : String(v)),
-      },
-      legend: { show: false },
-      xAxis: [
-        {
-          type: 'category',
-          data: r.dates,
-          boundaryGap: false,
-          axisLine: { lineStyle: { color: line } },
-          axisTick: { show: false },
-          axisLabel: { show: false },
-        },
-        {
-          type: 'category',
-          gridIndex: 1,
-          data: r.dates,
-          boundaryGap: false,
-          axisLine: { lineStyle: { color: line } },
-          axisTick: { show: false },
-          axisLabel: { color: ink, fontSize: 11, hideOverlap: true },
-        },
-      ],
-      yAxis: [
-        {
-          type: 'value',
-          scale: true,
-          name: '净值',
-          nameGap: 10,
-          nameTextStyle: { color: ink, fontSize: 11 },
-          splitLine: { lineStyle: { color: line, type: 'dashed' } },
-          axisLabel: { color: ink, fontSize: 11 },
-        },
-        {
-          type: 'value',
-          gridIndex: 1,
-          max: 0,
-          name: '回撤%',
-          nameGap: 10,
-          nameTextStyle: { color: ink, fontSize: 11 },
-          splitLine: { lineStyle: { color: line, type: 'dashed' } },
-          axisLabel: { color: ink, fontSize: 11, formatter: (v: number) => `${v}%` },
-        },
-      ],
-      dataZoom: [
-        { type: 'inside', xAxisIndex: [0, 1] },
-        { type: 'slider', xAxisIndex: [0, 1], height: 13, bottom: 6, borderColor: chartTheme.css('--line'), textStyle: { color: ink } },
-      ],
-      series: [
-        ...shownStrategies.map((s, idx) => {
-          const c = chartTheme.css(STRAT_META[s.name]?.colorVar ?? '--ink-2')
-          const isSel = hasInspect ? s.name === activeStratObj!.name : true
-          return {
-            id: `${s.name}-equity`,
-            name: s.label,
-            type: 'line' as const,
-            xAxisIndex: 0,
-            yAxisIndex: 0,
-            data: s.equity,
-            showSymbol: false,
-            z: isSel ? 10 : 3,
-            lineStyle: {
-              width: hasInspect ? (isSel ? 2.8 : 1.4) : s.name === 'layered' ? 2.4 : 1.8,
-              color: c,
-              opacity: hasInspect ? (isSel ? 1 : 0.5) : 0.95,
-            },
-            itemStyle: { color: c },
-            tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `净值 ${fmtNumber(v,3)}` : '—' },
-            markLine:
-              idx === 0 && splitDate
-                ? {
-                    symbol: 'none',
-                    silent: true,
-                    lineStyle: { color: chartTheme.css('--warn'), type: 'dashed', width: 1.2, opacity: 0.8 },
-                    label: {
-                      formatter: `样本外 ${splitDate} →`,
-                      color: chartTheme.css('--warn'),
-                      backgroundColor: chartTheme.css('--panel'),
-                      padding: [2, 6],
-                      borderRadius: 4,
-                      fontSize: 11,
-                      position: 'end' as const,
-                    },
-                    data: [{ xAxis: splitDate }],
-                  }
-                : undefined,
-          }
-        }),
-        ...shownStrategies.map((s) => {
-          const c = chartTheme.css(STRAT_META[s.name]?.colorVar ?? '--ink-2')
-          const isSel = hasInspect ? s.name === activeStratObj!.name : true
-          return {
-            id: `${s.name}-drawdown`,
-            name: s.label,
-            type: 'line' as const,
-            xAxisIndex: 1,
-            yAxisIndex: 1,
-            data: ddOf(s.equity),
-            showSymbol: false,
-            z: isSel ? 10 : 2,
-            lineStyle: {
-              width: hasInspect ? (isSel ? 1.9 : 1.0) : 1.4,
-              color: c,
-              opacity: hasInspect ? (isSel ? 0.95 : 0.35) : 0.85,
-            },
-            itemStyle: { color: c },
-            tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `回撤 ${fmtNumber(v,2)}%` : '—' },
-            areaStyle: hasInspect && isSel ? { color: c, opacity: 0.16 } : !hasInspect && shownStrategies.length === 1 ? { color: c, opacity: 0.14 } : undefined,
-          }
-        }),
-        // 基准不是策略：固定画成灰色虚线（方案 D3），不进策略表、不能取消。
-        ...(bench ? [{
-          id: 'bench-equity',
-          name: `基准 · ${r.benchmarkName ?? '沪深300'} 买入持有`,
-          type: 'line' as const,
-          xAxisIndex: 0,
-          yAxisIndex: 0,
-          data: bench.equity,
-          showSymbol: false,
-          z: 1,
-          lineStyle: { width: 1.3, color: ink, type: 'dashed' as const, opacity: 0.85 },
-          itemStyle: { color: ink },
-          tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `净值 ${fmtNumber(v,3)}` : '—' },
-        }, {
-          id: 'bench-drawdown',
-          name: `基准 · ${r.benchmarkName ?? '沪深300'} 买入持有`,
-          type: 'line' as const,
-          xAxisIndex: 1,
-          yAxisIndex: 1,
-          data: ddOf(bench.equity),
-          showSymbol: false,
-          z: 1,
-          lineStyle: { width: 1, color: ink, type: 'dashed' as const, opacity: 0.6 },
-          itemStyle: { color: ink },
-          tooltip: { valueFormatter: (v: unknown) => typeof v === 'number' ? `回撤 ${fmtNumber(v,2)}%` : '—' },
-        }] : []),
-      ],
-    }
-  }, [r, visibleStrats, activeStratObj, split, chartTheme, equityHeight])
 
   const ablationOption = useMemo<EChartsOption | null>(() => {
     if (!ablation?.rows?.length) return null
@@ -754,7 +560,7 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
   // 改了持仓规则二选一，图和表默认改画新规则对应的那条线（结论条、“本策略”标记已经跟着变）。
   useEffect(() => {
     setVisibleStrats((cur) => (cur.length === 1 && cur[0] === currentLine ? cur : [currentLine]))
-    setSelectedStrat(null)
+    setSelectedStrat(currentLine)
   }, [currentLine])
   const focusStrat = activeStratObj ?? currentStrat ?? layered ?? thermo
   const strategyForVisuals = tableStrats.find((strategy) => strategy.name === visualStrategy) ?? focusStrat
@@ -965,7 +771,6 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
                   <span>交易费率</span>
                   <span className="bt-unit"><input type="number" min={0} max={200} step={5} value={costBps} onChange={(e) => setCostBps(Math.max(0, e.target.valueAsNumber || 0))} /><span>bp</span></span>
                 </label>
-                <label className="field-inline"><span>比较基准</span><select value={benchmark} onChange={(e) => setBenchmark(e.target.value as typeof benchmark)}><option value="price">沪深300价格指数</option><option value="total_return">沪深300全收益指数</option></select></label>
               </div>
 
         </div>}>
@@ -1016,23 +821,18 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
 
           {/* v4 P12：结论下方“收益从哪来”（规则拆解）+ AI 在同一份拆解上解释原因 */}
           {res && r && r.days > 0 && focusStrat && !strategyLacksData(focusStrat, runInsufficient) && res.breakdown?.[focusStrat.name] && (
-            <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
               <BacktestBreakdown breakdown={res.breakdown[focusStrat.name]} strategyLabel={`「${STRAT_META[focusStrat.name]?.short ?? focusStrat.label}」`} />
+              {/* 解读卡只在“首页在用的参数 + 默认设置”时出现（数字和信号表现同一份）；其余情况的说明在“收益从哪来”的 ⓘ 里。 */}
               {matchesTrackConfig(r.config, !!active && res.paramsVersion === active.version)
-                ? <AIInsightCard kind="backtest_explain" subject={focusStrat.name} title="AI 解释：这段收益为什么是这样" ruleTitle="收益拆解：这段收益为什么是这样" />
-                : (
-                  <p className="panel m-0 p-3 text-xs leading-relaxed text-[var(--ink-3)]" role="note">
-                    右侧的解读卡只针对“线上生效参数 + 默认设置”的回测（和信号战绩同一份数据），这样它引用的每个数字都能核对。
-                    当前是试验参数或改了设置：左边的拆解照常按本次结果计算；想看解读，点左栏“还原”并用默认设置重新运行。
-                  </p>
-                )}
+                && <AIInsightCard kind="backtest_explain" subject={focusStrat.name} title="AI 解释：这段收益为什么是这样" ruleTitle="收益拆解：这段收益为什么是这样" />}
             </div>
           )}
 
           <div className="tabs-bar" role="tablist" aria-label="回测结果视图" onKeyDown={(e) => onTabListKeyDown(e, false)}>
             <button type="button" role="tab" aria-selected={tab === 'equity'} tabIndex={tab === 'equity' ? 0 : -1} className={`tab-btn ${tab === 'equity' ? 'on' : ''}`} onClick={() => setTab('equity')}>
               <TrendingUp className="h-4 w-4" />
-              策略净值对比
+              买卖点与仓位
             </button>
             <button type="button" role="tab" aria-selected={tab === 'visuals'} tabIndex={tab === 'visuals' ? 0 : -1} className={`tab-btn ${tab === 'visuals' ? 'on' : ''}`} onClick={() => setTab('visuals')}>专业图表</button>
             <button type="button" role="tab" aria-selected={tab === 'signals'} tabIndex={tab === 'signals' ? 0 : -1} className={`tab-btn ${tab === 'signals' ? 'on' : ''}`} onClick={() => setTab('signals')}>
@@ -1074,206 +874,48 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
             action={{ label: '去数据同步', href: '#/data' }} />}
           {res && r && r.days > 0 && <ResearchReportActions report={temperatureReport(r, visibleStrats, res.paramsVersion)} />}
 
-          {r && r.days > 0 && tab === 'equity' && (
-            <>
-              <section className="panel overflow-hidden" aria-label="策略收益对比">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <strong className="text-sm font-semibold">策略收益对比</strong>
-                    <span className="text-xs text-[var(--ink-2)]">
-                      {r.from} ~ {r.to}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      className="btn btn-ghost h-7 px-2.5 text-xs"
-                      onClick={() => {
-                        setVisibleStrats(allStratNames)
-                        setSelectedStrat(null)
-                      }}
-                    >
-                      <CheckSquare className="h-3.5 w-3.5" />
-                      全选曲线
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost h-7 px-2.5 text-xs"
-                      onClick={() => {
-                        setVisibleStrats([currentLine])
-                        setSelectedStrat(null)
-                      }}
-                    >
-                      只看本策略
-                    </button>
-                    {selectedStrat && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost h-7 px-2.5 text-xs text-[var(--accent)]"
-                        onClick={() => setSelectedStrat(null)}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        取消单策略高亮
-                      </button>
-                    )}
-                    <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" aria-controls="strategy-comparison-table"
-                      aria-expanded={comparisonOpen} onClick={() => setComparisonPreference(!comparisonOpen)}>
-                      {comparisonOpen ? '收起对比表' : '展开对比表'}
-                    </button>
-                  </div>
+          {/* v6-W6（Fable 评审）：对比只留上面的“对比”面板；原“策略收益对比”表和净值图删掉。这里是这条策略的买卖点、仓位，
+              以及原表里其余的指标（同一套参数下另外两种持仓规则可以切过来看）。 */}
+          {r && r.days > 0 && tab === 'equity' && activeStratObj && (
+            <section className="panel overflow-hidden" aria-label="买卖点与仓位">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-2" title={activeMeta.rule}>
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: `var(${activeMeta.colorVar})` }} />
+                  <strong className="text-sm font-semibold">{activeMeta.short} · 买卖点与仓位</strong>
+                  {activeStratObj.name === currentLine && <span className="tag tag-muted px-1.5 py-0 text-[11px]">本策略</span>}
                 </div>
-
-                {comparisonOpen ? <div className="table-scroll" id="strategy-comparison-table">
-                  <table className="table strategy-comparison">
-                    <thead>
-                      <tr>
-                        <th className="w-10 text-center">
-                          <button
-                            type="button"
-                            title={allChecked ? '只看本策略' : '勾选全部持仓规则'}
-                            aria-label={allChecked ? '只看本策略' : '勾选全部持仓规则'}
-                            onClick={() => setVisibleStrats(allChecked ? [currentLine] : allStratNames)}
-                            className="inline-flex items-center justify-center text-[var(--ink-2)] hover:text-[var(--accent)]"
-                          >
-                            {allChecked ? <CheckSquare className="h-4 w-4 text-[var(--accent)]" /> : <Square className="h-4 w-4" />}
-                          </button>
-                        </th>
-                        <th>策略</th>
-                        <th className="num"><Term k="totalRet">总收益</Term></th>
-                        <th className="num"><Term k="cagr">年化收益</Term></th>
-                        <th className="num"><Term k="maxDD">最大回撤</Term></th>
-                        <th className="num"><Term k="sharpe">夏普</Term></th>
-                        <th className="num"><Term k="sortino">下跌风险比</Term></th>
-                        <th className="num"><Term k="calmar">收益回撤比</Term></th>
-                        <th className="num"><Term k="infoRatio">超额稳定度</Term></th>
-                        <th className="num"><Term k="turnover">累计换手</Term></th>
-                        <th className="num"><Term k="exposure">平均仓位</Term></th>
-                        <th className="num"><Term k="switches">调仓次数</Term></th>
-                        <th className="num">买卖点明细</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {tableStrats.map((s) => {
-                        const m = STRAT_META[s.name]
-                        const checked = visibleStrats.includes(s.name)
-                        const isSel = s.name === selectedStrat
-                        return (
-                          <tr
-                            key={s.name}
-                            onClick={() => toggleInspect(s.name)}
-                            className={`${isSel ? 'selected' : ''} ${!checked ? 'opacity-55' : ''}`}
-                          >
-                            <td className="text-center" onClick={(e) => e.stopPropagation()}>
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleVisible(s.name)}
-                                aria-label={`在图表中显示 ${s.label}`}
-                                className="h-4 w-4 cursor-pointer accent-[var(--accent)]"
-                              />
-                            </td>
-                            <td>
-                              <div className="flex items-center gap-2" title={m?.rule}>
-                                <span
-                                  className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                  style={{ background: `var(${m?.colorVar ?? '--ink-2'})` }}
-                                />
-                                <span className={isSel ? 'font-semibold text-[var(--accent)]' : 'font-medium'}>{m?.short ?? s.label}</span>
-                                {s.name === currentLine && <span className="tag tag-muted px-1.5 py-0 text-[11px]">本策略</span>}
-                              </div>
-                            </td>
-                            {strategyLacksData(s, runInsufficient) ? <td colSpan={10} className="text-xs text-[var(--warn)]" title={res?.reason}>缺数据，算不出（整段没有持仓依据，0% 不是真实结果）</td>
-                              : neverTradedReason(s, degradedDays) ? <td colSpan={10} className="text-xs text-[var(--ink-3)]">{neverTradedReason(s, degradedDays)}</td> : <>
-                            <td className={`num mono font-semibold ${dirClass(s.totalRet)}`}>{signedPct(s.totalRet)}</td>
-                            <td className={`num mono ${dirClass(s.cagr)}`}>{signedPct(s.cagr)}</td>
-                            <td className="num mono down">{signedPct(s.maxDD)}</td>
-                            <td className="num mono">{fmtNumber(s.sharpe,2) ?? '—'}</td>
-                            <td className="num mono">{fmtNumber(s.sortino,2) ?? '—'}</td>
-                            <td className="num mono">{fmtNumber(s.calmar,2) ?? '—'}</td>
-                            <td className="num mono">{fmtNumber(s.informationRatio,2) ?? '—'}</td>
-                            <td className="num mono">{signedPct(s.turnover ?? null)}</td>
-                            <td className="num mono">{Math.round(s.exposure * 100)}%</td>
-                            <td className="num mono">{s.switches}</td>
-                            </>}
-                            <td className="num">
-                              <button type="button" className={`inline-flex items-center gap-1 text-xs ${isSel ? 'font-semibold text-[var(--accent)]' : 'text-[var(--ink-2)]'}`}
-                                title={m?.rule} aria-label={`${isSel ? '收起' : '查看'}${s.label}买卖点`} onClick={(e) => { e.stopPropagation(); toggleInspect(s.name) }}>
-                                {isSel ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                                {isSel ? '收起' : '查看'}
-                              </button>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div> : <div className="flex gap-2 overflow-x-auto px-3 py-1.5" role="group" aria-label="图表策略曲线">
-                  {tableStrats.map((s) => {
-                    const checked = visibleStrats.includes(s.name)
-                    const meta = STRAT_META[s.name]
-                    return <button key={s.name} type="button" title={meta?.rule} aria-pressed={checked} onClick={() => toggleVisible(s.name)}
-                      className={`inline-flex shrink-0 items-center gap-1.5 rounded border border-[var(--line)] px-2 py-1 text-xs ${checked ? 'text-[var(--ink)]' : 'text-[var(--ink-3)]'}`}>
-                      <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: `var(${meta?.colorVar ?? '--ink-2'})`, opacity: checked ? 1 : 0.45 }} />
-                      {meta?.short ?? s.label}{s.name === currentLine ? '（本策略）' : ''}
-                    </button>
-                  })}
-                </div>}
-
-                {equityOption && (
-                  <div className="border-t border-[var(--line)] px-2 py-1.5" role="region" aria-label="策略净值与回撤">
-                    <EChart option={equityOption} height={equityHeight} />
+                {tableStrats.length > 1 && (
+                  <div className="seg" role="group" aria-label="同一套参数下的持仓规则">
+                    {tableStrats.map((s) => (
+                      <button key={s.name} type="button" className={s.name === activeStratObj.name ? 'on' : ''} aria-pressed={s.name === activeStratObj.name}
+                        title={STRAT_META[s.name]?.rule} onClick={() => setSelectedStrat(s.name)}>
+                        {STRAT_META[s.name]?.short ?? s.label}
+                      </button>
+                    ))}
                   </div>
                 )}
-              </section>
-
-              {inspector && activeStratObj && (
-                <section className="panel overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className="h-2.5 w-2.5 rounded-full"
-                          style={{ background: `var(${activeMeta.colorVar})` }}
-                        />
-                        <strong className="text-sm font-semibold">
-                          {activeStratObj.label} · 买卖点与仓位变化
-                        </strong>
-                        <span className="tag tag-muted mono">
-                          {activeStratObj.switches} 次调仓 · 平均仓位 {Math.round(activeStratObj.exposure * 100)}%
-                        </span>
-                      </div>
-                      <p className="mt-1 mb-0 text-xs text-[var(--ink-2)]">
-                        {activeMeta.rule}
-                        {activeStratObj.name === 'layered' && '（▲▼ 为温度计加减仓信号，◆ 为估值档底仓切换点）'}
-                        {activeStratObj.name === 'thermometer' && '（▲ 底部买入，▼ 顶部减仓，空心为高估时的观察信号）'}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <div className="seg">
-                        {tableStrats.map((s) => (
-                          <button
-                            key={s.name}
-                            type="button"
-                            className={s.name === activeStratObj.name ? 'on' : ''}
-                            onClick={() => setSelectedStrat(s.name)}
-                          >
-                            {STRAT_META[s.name]?.short ?? s.label}
-                          </button>
-                        ))}
-                      </div>
-                      <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" onClick={() => setSelectedStrat(null)}>
-                        <X className="h-3.5 w-3.5" />
-                        关闭明细
-                      </button>
-                    </div>
-                  </div>
-                  <div className="p-3">
-                    <EChart option={inspector.option} height={inspector.hasPos ? 420 : 320} />
-                  </div>
-                </section>
+              </div>
+              {strategyLacksData(activeStratObj, runInsufficient)
+                ? <p className="m-0 px-4 py-2 text-xs text-[var(--warn)]" title={res?.reason}>缺数据，算不出（整段没有持仓依据，0% 不是真实结果）</p>
+                : neverTradedReason(activeStratObj, degradedDays)
+                  ? <p className="m-0 px-4 py-2 text-xs text-[var(--ink-3)]">{neverTradedReason(activeStratObj, degradedDays)}</p>
+                  : (
+                    <dl className="bt-metric-row" aria-label="回测指标">
+                      <div><dt><Term k="sharpe">夏普</Term></dt><dd className="mono">{fmtNumber(activeStratObj.sharpe, 2) ?? '—'}</dd></div>
+                      <div><dt><Term k="sortino">下跌风险比</Term></dt><dd className="mono">{fmtNumber(activeStratObj.sortino, 2) ?? '—'}</dd></div>
+                      <div><dt><Term k="calmar">收益回撤比</Term></dt><dd className="mono">{fmtNumber(activeStratObj.calmar, 2) ?? '—'}</dd></div>
+                      <div><dt><Term k="infoRatio">超额稳定度</Term></dt><dd className="mono">{fmtNumber(activeStratObj.informationRatio, 2) ?? '—'}</dd></div>
+                      <div><dt><Term k="turnover">累计换手</Term></dt><dd className="mono">{signedPct(activeStratObj.turnover ?? null)}</dd></div>
+                      <div><dt><Term k="exposure">平均仓位</Term></dt><dd className="mono">{Math.round(activeStratObj.exposure * 100)}%</dd></div>
+                      <div><dt><Term k="switches">调仓次数</Term></dt><dd className="mono">{activeStratObj.switches}</dd></div>
+                    </dl>
+                  )}
+              {inspector && (
+                <div className="border-t border-[var(--line)] p-3">
+                  <EChart option={inspector.option} height={inspector.hasPos ? 360 : 280} />
+                </div>
               )}
-            </>
+            </section>
           )}
 
           {r && r.days > 0 && tab === 'visuals' && strategyForVisuals && <BacktestVisuals
@@ -1411,7 +1053,7 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
                                     setParams(next)
                                     setTab('equity')
                                     run(next)
-                                    setNotice(`已载入方案「${row.label}」并重跑回测，未覆盖线上生效参数。`)
+                                    setNotice(`已载入方案「${row.label}」并重跑回测；还没保存，首页在用的参数不变。`)
                                   }}
                                 >
                                   试用

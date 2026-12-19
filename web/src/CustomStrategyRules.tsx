@@ -288,6 +288,7 @@ export function RuleRow({
         ))}
       </select>
 
+      {/* v6-W6：周期、阈值框放得下三位数（200、120）加上下箭头，左栏窄时整行换行。 */}
       {def.p1Label && (
         <label className="inline-flex items-center gap-1 text-[11px] text-[var(--ink-2)]">
           <span>{def.p1Label}</span>
@@ -295,7 +296,7 @@ export function RuleRow({
             type="number"
             min={2}
             max={500}
-            className="h-7 w-13 rounded border border-[var(--line-strong)] bg-[var(--panel)] px-1.5 text-xs mono text-[var(--ink)]"
+            className="h-7 w-[5.25rem] rounded border border-[var(--line-strong)] bg-[var(--panel)] px-1.5 text-xs mono text-[var(--ink)]"
             value={rule.param1 ?? 20}
             onChange={(e) => onChange({ ...rule, param1: Math.max(1, e.target.valueAsNumber || 1) })}
           />
@@ -321,7 +322,7 @@ export function RuleRow({
             type="number"
             min={2}
             max={500}
-            className="h-7 w-13 rounded border border-[var(--line-strong)] bg-[var(--panel)] px-1.5 text-xs mono text-[var(--ink)]"
+            className="h-7 w-[5.25rem] rounded border border-[var(--line-strong)] bg-[var(--panel)] px-1.5 text-xs mono text-[var(--ink)]"
             value={rule.param2 ?? 60}
             onChange={(e) => onChange({ ...rule, param2: Math.max(1, e.target.valueAsNumber || 1) })}
           />
@@ -334,7 +335,7 @@ export function RuleRow({
           <input
             type="number"
             step={def.valStep ?? 1}
-            className="h-7 w-15 rounded border border-[var(--line-strong)] bg-[var(--panel)] px-1.5 text-xs mono text-[var(--ink)]"
+            className="h-7 w-[5.25rem] rounded border border-[var(--line-strong)] bg-[var(--panel)] px-1.5 text-xs mono text-[var(--ink)]"
             value={rule.value ?? 0}
             onChange={(e) => {
               const v = e.target.valueAsNumber

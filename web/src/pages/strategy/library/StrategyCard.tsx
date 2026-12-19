@@ -64,7 +64,8 @@ export function StrategyCard({ item, actions }: { item: StrategyItem; actions: C
             <div className="strat-card-nums">
               <span>年化 <b className={`mono ${toneOf(bt.cagr)}`} data-evidence="backtest">{pctText(bt.cagr) || '算不出'}</b>
                 {bt.benchCagr != null && <span className="strat-card-sub"> · 基准 {pctText(bt.benchCagr)}</span>}</span>
-              {bt.oosCagr != null && <span>样本外 <b className={`mono ${toneOf(bt.oosCagr)}`} data-evidence="backtest">{pctText(bt.oosCagr)}</b></span>}
+              {bt.oosCagr != null && <span>样本外 <b className={`mono ${toneOf(bt.oosCagr)}`} data-evidence="backtest">{pctText(bt.oosCagr)}</b>
+                {bt.oosBenchCagr != null && <span className="strat-card-sub"> · 基准 {pctText(bt.oosBenchCagr)}</span>}</span>}
               {bt.maxDD != null && <span>回撤 <b className="mono down" data-evidence="backtest">{pctText(bt.maxDD)}</b></span>}
             </div>
           )}

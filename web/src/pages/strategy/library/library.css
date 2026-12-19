@@ -148,3 +148,9 @@
 }
 .strat-pick button:hover { background: var(--panel-2); }
 .strat-pick button[aria-selected="true"] { color: var(--accent); }
+
+/* ---- 温度计编辑页“买卖点与仓位”里的一行指标（原“策略收益对比”表的其余列） ---- */
+.bt-metric-row { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 8px 16px; font-size: 13px; }
+.bt-metric-row > div { display: flex; align-items: baseline; gap: 6px; }
+.bt-metric-row dt { color: var(--ink-3); }
+.bt-metric-row dd { margin: 0; color: var(--ink); font-weight: 600; }

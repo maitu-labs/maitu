@@ -35,6 +35,7 @@ import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { ErrorState } from './ui/StateViews'
 import { BacktestWorkbench } from './BacktestWorkbench'
 import { DateField } from './ui/TimeDateField'
+import { SecName } from './ui/SecName'
 import type { WorkbenchEdit } from './pages/strategy/edit/editModel'
 
 /**
@@ -82,6 +83,7 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
     )
   }, [libraryRequest])
 
+  const { onSettled } = edit
   const run = useCallback(async (s: CustomSpec) => {
     const task = backtestRequest.start()
     setBusy(true)
@@ -101,9 +103,12 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
     } catch (e) {
       if (task.current()) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      if (task.current()) setBusy(false)
+      if (task.current()) {
+        setBusy(false)
+        onSettled?.() // 对比面板等工作台回测回来再算
+      }
     }
-  }, [backtestRequest])
+  }, [backtestRequest, onSettled])
 
   // 页头的保存按当前 spec 提交：每次改动都报给编辑页。
   const { onSpec } = edit
@@ -341,6 +346,13 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
         {savedItem && <StrategyWatch key={savedItem.id} item={savedItem} onChanged={loadLibrary} />}
         <fieldset disabled={edit.readOnly} className="m-0 grid min-w-0 gap-3 border-0 p-0">
         <section className="grid gap-2 text-xs" aria-label="回测标的与区间">
+          {/* v6-W6：内置策略只读时标的收成一行；可编辑时加密标的收进“换成加密标的”。 */}
+          {edit.readOnly ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="bt-form-title">回测标的</span>
+              <SecName code={spec.target.code} name={spec.target.name} />
+            </div>
+          ) : <>
           <div className="flex flex-wrap items-center gap-2">
             <span className="bt-form-title w-full">回测标的</span>
             <select aria-label="指数标的" value={spec.target.kind === 'index' ? spec.target.code : ''} onChange={(e) => {
@@ -383,11 +395,17 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
                 </ul>
               )}
             </div>
-            <CryptoTargetPicker current={spec.target} onPick={(target) => setSpec((s) => ({ ...s, target, benchmark: undefined, plugin: undefined }))} />
             <span className="tag tag-cold w-full">
               当前：{spec.target.name || spec.target.code} <span className="mono">{spec.target.code}</span>
             </span>
           </div>
+          <details className="bt-crypto-target" open={spec.target.kind === 'crypto' || undefined}>
+            <summary className="cursor-pointer text-[var(--ink-2)]">换成加密标的</summary>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <CryptoTargetPicker current={spec.target} onPick={(target) => setSpec((s) => ({ ...s, target, benchmark: undefined, plugin: undefined }))} />
+            </div>
+          </details>
+          </>}
           {spec.target.kind === 'crypto' && <p className="m-0 w-full text-[11px] text-[var(--ink-3)]">{CRYPTO_BACKTEST_NOTE}{cryptoRuleIssues(spec).length > 0 && <span className="text-[var(--bad)]"> 当前含不适用的条件：{cryptoRuleIssues(spec).join('、')}，请删除后再回测。</span>}</p>}
 
           <div className="bt-form-title mt-1">区间与成交</div>

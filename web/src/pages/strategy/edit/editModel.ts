@@ -17,6 +17,8 @@ export type WorkbenchEdit<T> = {
   compare?: ReactNode
   /** 结论条和图例里的主语，例如“「200 日均线择时」”。 */
   subject: string
+  /** 工作台的回测（成功或失败）回来以后调一次：对比放在它之后再算，不和工作台回测并行（省内存）。 */
+  onSettled?: () => void
 }
 
 const KINDS: readonly StrategyKind[] = ['thermo', 'rule', 'rotation', 'multifactor']

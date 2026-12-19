@@ -27,7 +27,7 @@ function storeKeys(selfKey: string, keys: string[]) {
  * 数字全部来自接口。基准是灰色虚线，不在对比表里占一行；“+ 加对比”只从策略库里选（已隐藏的不出现）；选择记在本机。
  * compare 只认已保存的版本：当前有未保存的改动时写明“未保存的改动不在这里”。
  */
-export function ComparePanel({ self, dirty }: { self: StrategyItem; dirty: boolean }) {
+export function ComparePanel({ self, dirty, enabled = true }: { self: StrategyItem; dirty: boolean; enabled?: boolean }) {
   const [items, setItems] = useState<StrategyItem[]>([])
   const [loaded, setLoaded] = useState(false)
   const [keys, setKeys] = useState<string[]>([])
@@ -59,6 +59,7 @@ export function ComparePanel({ self, dirty }: { self: StrategyItem; dirty: boole
 
   useEffect(() => {
     if (!loaded || !keys.length) { setRes(null); return }
+    if (!enabled) return // 等工作台回测回来再算
     const task = request.start()
     setBusy(true)
     setError('')
@@ -67,8 +68,10 @@ export function ComparePanel({ self, dirty }: { self: StrategyItem; dirty: boole
       (e: Error) => { if (task.current()) setError(e.message) },
     ).finally(() => { if (task.current()) setBusy(false) })
     return () => request.cancel()
-  }, [loaded, keys, benchmark, self.key, request])
+  }, [loaded, keys, benchmark, self.key, request, enabled])
 
+  // 基准的名字取接口给的那条线的名字（如“沪深300 买入持有”“标的池等权买入持有”），没有时退回接口的说明。
+  const benchName = res?.benchmark?.name || res?.benchmarkLabel || ''
   const option = useMemo<EChartsOption | null>(() => {
     if (!res || res.dates.length < 2) return null
     const series = res.series.filter((s) => !s.error && s.equity.length === res.dates.length)
@@ -85,11 +88,11 @@ export function ComparePanel({ self, dirty }: { self: StrategyItem; dirty: boole
           return { name: s.name, type: 'line' as const, data: s.equity, showSymbol: false, lineStyle: { width: i === 0 ? 2.2 : 1.5, color }, itemStyle: { color } }
         }),
         ...(res.benchmark && res.benchmark.equity.length === res.dates.length
-          ? [{ name: `基准 · ${res.benchmarkLabel}`, type: 'line' as const, data: res.benchmark.equity, showSymbol: false, lineStyle: { width: 1.2, color: chart.ink3, type: 'dashed' as const }, itemStyle: { color: chart.ink3 } }]
+          ? [{ name: `基准：${benchName}`, type: 'line' as const, data: res.benchmark.equity, showSymbol: false, lineStyle: { width: 1.2, color: chart.ink3, type: 'dashed' as const }, itemStyle: { color: chart.ink3 } }]
           : []),
       ],
     }
-  }, [res, chart])
+  }, [res, chart, benchName])
 
   return (
     <section className="panel strat-compare" aria-label="对比">
@@ -113,7 +116,7 @@ export function ComparePanel({ self, dirty }: { self: StrategyItem; dirty: boole
         <label className="strat-compare-bench">
           基准
           <select value={benchmark} onChange={(e) => setBenchmark(e.target.value)} aria-label="对比的基准">
-            <option value="">策略自己的标的</option>
+            <option value="">{self.target?.name ? `${self.target.name} 买入持有` : '策略标的买入持有'}</option>
             {indices.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}
           </select>
         </label>
@@ -157,7 +160,7 @@ export function ComparePanel({ self, dirty }: { self: StrategyItem; dirty: boole
               </tbody>
             </table>
           </div>
-          <p className="m-0 text-xs text-[var(--ink-3)]">基准：{res.benchmarkLabel}（灰色虚线）{res.note ? ` · ${res.note}` : ''}</p>
+          <p className="m-0 text-xs text-[var(--ink-3)]">基准：{benchName}（灰色虚线）{res.note ? ` · ${res.note}` : ''}</p>
         </>
       )}
       {picking && (

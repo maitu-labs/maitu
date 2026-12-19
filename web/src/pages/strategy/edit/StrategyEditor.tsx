@@ -41,7 +41,8 @@ function LiveSection({ item }: { item: StrategyItem }) {
       <div className="flex flex-wrap items-center gap-2">
         <strong>上线记录</strong>
         {!live?.tracking
-          ? <span className="text-[var(--ink-2)]">还没有开始记录 · <a href="#/portfolio?tab=follow">开始只记录</a></span>
+          // “开始只记录”还没接线（W7 接绑定对话框），先只写状态，不做成可点的样子。
+          ? <span className="text-[var(--ink-2)]">还没有开始记录</span>
           : <span className="text-[var(--ink-2)]" data-evidence="live">
             {live.since ? `上线以来（${live.since} 起）` : '上线以来'} · 已记录 {live.recorded ?? 0} · 到期 {live.matured ?? 0}/{live.minSamples || 30}
             {live.firstDue && (live.matured ?? 0) < (live.minSamples || 30) ? ` · 首批约 ${live.firstDue.slice(5)} 到期` : ''}
@@ -66,6 +67,9 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [activating, setActivating] = useState(false)
+  // 工作台第一次回测回来以后才放对比面板去算（两边不并行，省内存；Fable 评审第 6 条）。多因子不自动回测，直接放行。
+  const [benchSettled, setBenchSettled] = useState(false)
+  const onSettled = useCallback(() => setBenchSettled(true), [])
   const baseline = useRef<unknown>(undefined)
   const current = useRef<unknown>(undefined)
   const toast = useToast()
@@ -200,7 +204,8 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
     readOnly,
     onSpec: onSpec as (spec: T) => void,
     subject,
-    compare: item ? <ComparePanel self={item} dirty={dirty} /> : undefined,
+    onSettled,
+    compare: item ? <ComparePanel self={item} dirty={dirty} enabled={benchSettled || kind === 'multifactor'} /> : undefined,
   })
   const workbenchKey = item?.key ?? `new:${kind}`
   const customId = item?.key.startsWith('cs:') ? Number(item.key.slice(3)) : undefined

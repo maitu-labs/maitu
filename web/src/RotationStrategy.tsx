@@ -109,7 +109,7 @@ export default function RotationStrategy({ edit, initialPool, customId }: { edit
     setError('')
     try { setResult(await api.rotationBacktest(value)) }
     catch (err) { setError(err instanceof Error ? err.message : String(err)) }
-    finally { setBusy('') }
+    finally { setBusy(''); edit.onSettled?.() } // 对比面板等工作台回测回来再算
   }
   // 打开已有策略时直接回测一次（新建时等用户填好再点）。
   const initialSpec = useRef(edit.spec ? { ...defaults, ...edit.spec } : undefined)
