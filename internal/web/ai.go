@@ -2,29 +2,17 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
-	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
 
 type briefSection = store.ResearchBriefSection
-
-func decodeModelStrategyDraft(content string) (backtest.StrategyDraft, error) {
-	var draft backtest.StrategyDraft
-	start, end := strings.IndexByte(content, '{'), strings.LastIndexByte(content, '}')
-	if start < 0 || end < start || strings.HasPrefix(content, "[") || json.Unmarshal([]byte(content[start:end+1]), &draft) != nil {
-		return backtest.StrategyDraft{}, fmt.Errorf("模型未返回有效的策略 JSON 结构，请重试或改用本地规则解析")
-	}
-	return draft, backtest.ValidateStrategyDraft(draft)
-}
 
 func (s *Server) buildResearchBrief(ctx context.Context, tradeDate string) (string, []briefSection, error) {
 	now := s.now().In(ds.Shanghai)

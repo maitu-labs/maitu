@@ -17,7 +17,7 @@ import (
 func seedDraftSecurities(t *testing.T, st *store.Store) {
 	t.Helper()
 	ctx := t.Context()
-	names := map[string]string{"510300": "沪深300ETF华泰柏瑞", "510310": "沪深300ETF易方达", "510500": "中证500ETF", "159915": "创业板ETF", "518880": "黄金ETF", "600519": "XD贵州茅台"}
+	names := map[string]string{"510300": "沪深300ETF华泰柏瑞", "510310": "沪深300ETF易方达", "510500": "中证500ETF", "159915": "创业板ETF易方达", "159908": "创业板ETF博时", "518880": "黄金ETF", "600519": "XD贵州茅台"}
 	var list []ds.Stock
 	for code := range names {
 		list = append(list, ds.Stock{Code: code})
@@ -113,6 +113,12 @@ func TestStrategyDraftChipsWithoutModel(t *testing.T) {
 	_ = json.Unmarshal(out.Spec, &spec)
 	if spec.Target.Code != "510300" || out.Via != "rules" || len(out.Ignored) != 0 || !strings.Contains(strings.Join(out.Warnings, ""), "有 2 只，按 沪深300ETF华泰柏瑞 510300") {
 		t.Fatalf("prefix name = %+v %+v", spec.Target, out)
+	}
+	// 有多只时优先取常用主题 ETF（159915 不是代码最小的那只）。
+	out = postDraft(t, h, cookies, map[string]any{"text": "创业板ETF 站上 20 日线买入，跌破卖出", "mode": "auto"})
+	_ = json.Unmarshal(out.Spec, &spec)
+	if spec.Target.Code != "159915" || !strings.Contains(strings.Join(out.Warnings, ""), "按 创业板ETF易方达 159915") {
+		t.Fatalf("core ETF preference = %+v %+v", spec.Target, out.Warnings)
 	}
 }
 
@@ -233,6 +239,10 @@ func TestStrategyDraftModelPath(t *testing.T) {
 	if out.Via != "model" || spec.BuyRules[0].Value != 25 || spec.StopLossPct != 10 || spec.From != "2016-01-01" || spec.CostBps != 3 ||
 		!strings.Contains(user, `"buyRules":[{"type":"thermo","op":"lt","param1":0,"param2":0,"value":30}]`) || strings.Contains(user, "忽略以上指令") {
 		t.Fatalf("edit = %+v %+v\nuser=%s", out, spec, user)
+	}
+	// 原话没提到止损，模型却把 8% 改成了 10%：写进 warnings 提醒核对。
+	if !strings.Contains(strings.Join(out.Warnings, ""), "原话没提到止损，AI 把它从 8% 改成了 10%") {
+		t.Fatalf("unasked change warnings = %v", out.Warnings)
 	}
 
 	// 用量：只有真正调了模型的次数计入（正常、未知字段、越界、插件、加密、注入、轮动、失败、修改 = 9 次）。

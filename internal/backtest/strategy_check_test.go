@@ -11,9 +11,9 @@ import (
 // 阈值第一次定，改动要同时改这里，避免无意中放松或收紧。
 func TestCheckThresholdConstantsLocked(t *testing.T) {
 	got := []float64{CheckTradesPass, CheckTradesOOSPass, CheckTradesCaution, CheckRebalancesPass, CheckRebalancesCaution, CheckOOSDrawdownImprove,
-		CheckPerturbPct, CheckPerturbMaxGroups, CheckPerturbPassShare, CheckPerturbCautionShare, CheckPerturbMaxCAGRDrop, CheckCostMultiplier,
+		CheckPerturbPct, CheckPerturbMaxGroups, CheckPerturbPassShare, CheckPerturbCautionShare, CheckPerturbMaxCAGRDrop, CheckPerturbSmallGroups, CheckCostMultiplier,
 		CheckCostFloorBps, CheckExposureMin, CheckExposureMax, CheckExposureBuyAndHold, CheckStopLossVolMultiple, CheckAttemptsHint}
-	want := []float64{10, 3, 6, 24, 12, 0.3, 0.2, 24, 0.8, 0.6, 0.03, 2, 10, 0.05, 0.95, 0.99, 2, 5}
+	want := []float64{10, 3, 6, 24, 12, 0.3, 0.2, 24, 0.8, 0.6, 0.03, 5, 2, 10, 0.05, 0.95, 0.99, 2, 5}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("threshold %d = %v, want %v", i, got[i], want[i])
@@ -59,16 +59,34 @@ func TestCheckGrades(t *testing.T) {
 	add("oos caution", g(gradeOOS(&CustomMetrics{Days: 500, CAGR: .03, BenchCAGR: .05, MaxDD: -.1, BenchMaxDD: -.3})), CheckStatusCaution, "少赚但更稳")
 	add("oos fail", g(gradeOOS(&CustomMetrics{Days: 500, CAGR: .03, BenchCAGR: .05, MaxDD: -.25, BenchMaxDD: -.3})), CheckStatusFail, "没有明显改善")
 	add("oos missing", g(gradeOOS(nil)), CheckStatusFail, "没有行情")
-	// ③ 参数扰动
-	add("perturb pass", g(gradePerturb(20, 24, .02, true)), CheckStatusPass, "24 组里 20 组")
-	add("perturb caution", g(gradePerturb(16, 24, .01, true)), CheckStatusCaution, "")
-	add("perturb fail share", g(gradePerturb(10, 24, .01, true)), CheckStatusFail, "换个相邻参数就不行了")
-	add("perturb fail drop", g(gradePerturb(24, 24, .05, true)), CheckStatusFail, "换个相邻参数就不行了")
-	add("perturb base loses", g(gradePerturb(2, 10, 0, false)), CheckStatusFail, "原参数本身就跑输基准")
-	// ④ 成本加倍
-	add("cost pass", g(gradeCost(true, true, .01)), CheckStatusPass, "仍比基准多 1.0")
-	add("cost caution", g(gradeCost(true, false, -.01)), CheckStatusCaution, "对成本敏感")
-	add("cost fail", g(gradeCost(false, false, -.02)), CheckStatusFail, "原成本下全区间就跑输")
+	// ③ 参数扰动（原参数跑赢或少赚但更稳时看“没掉到跑输档”的比例）
+	add("perturb pass", g(gradePerturb(tierWin, 20, 24, .02)), CheckStatusPass, "24 组里 20 组没有掉到跑输档")
+	add("perturb caution", g(gradePerturb(tierSteady, 16, 24, .01)), CheckStatusCaution, "")
+	add("perturb fail share", g(gradePerturb(tierWin, 10, 24, .01)), CheckStatusFail, "换个相邻参数就不行了")
+	add("perturb fail drop", g(gradePerturb(tierWin, 24, 24, .05)), CheckStatusFail, "换个相邻参数就不行了")
+	// 组数少于 5：全守住通过、1 组掉档谨慎、2 组以上未通过；3 个百分点照旧。
+	add("perturb small pass", g(gradePerturb(tierWin, 2, 2, .02)), CheckStatusPass, "2 组里 2 组")
+	add("perturb small caution", g(gradePerturb(tierSteady, 3, 4, .01)), CheckStatusCaution, "")
+	add("perturb small fail", g(gradePerturb(tierWin, 2, 4, .01)), CheckStatusFail, "换个相邻参数就不行了")
+	add("perturb small fail drop", g(gradePerturb(tierWin, 2, 2, .04)), CheckStatusFail, "")
+	// 原参数本身跑输：只看最差降幅。
+	add("perturb base loses caution", g(gradePerturb(tierLose, 0, 10, .02)), CheckStatusCaution, "原参数没有跑赢基准，见成本加倍一项")
+	add("perturb base loses fail", g(gradePerturb(tierLose, 10, 10, .031)), CheckStatusFail, "原参数没有跑赢基准")
+	add("perturb none", g(gradePerturb(tierWin, 0, 0, 0)), CheckStatusCaution, "没有可以扰动")
+	// ④ 成本加倍（三档：跑赢 / 少赚但更稳 / 跑输）
+	win := CustomMetrics{CAGR: .06, BenchCAGR: .05, MaxDD: -.3, BenchMaxDD: -.3}
+	winThin := CustomMetrics{CAGR: .051, BenchCAGR: .05, MaxDD: -.3, BenchMaxDD: -.3}
+	steady := CustomMetrics{CAGR: .03, BenchCAGR: .05, MaxDD: -.15, BenchMaxDD: -.3}
+	steadyLow := CustomMetrics{CAGR: .025, BenchCAGR: .05, MaxDD: -.16, BenchMaxDD: -.3}
+	lose := CustomMetrics{CAGR: .03, BenchCAGR: .05, MaxDD: -.25, BenchMaxDD: -.3}
+	negative := CustomMetrics{CAGR: -.01, BenchCAGR: .05, MaxDD: -.05, BenchMaxDD: -.3}
+	add("cost pass", g(gradeCost(win, winThin, false)), CheckStatusPass, "成本翻倍后年化比基准多 0.1")
+	add("cost pass capped", g(gradeCost(win, winThin, true)), CheckStatusCaution, "没能真正翻倍")
+	add("cost caution win to steady", g(gradeCost(win, steady, false)), CheckStatusCaution, "不再跑赢")
+	add("cost caution win to lose", g(gradeCost(win, lose, false)), CheckStatusCaution, "不再跑赢")
+	add("cost caution steady held", g(gradeCost(steady, steadyLow, false)), CheckStatusCaution, "少赚但更稳")
+	add("cost fail steady to lose", g(gradeCost(steady, negative, false)), CheckStatusFail, "掉到跑输")
+	add("cost fail lose", g(gradeCost(lose, lose, false)), CheckStatusFail, "原成本下全区间就跑输")
 	// ⑤ 常识
 	add("sanity pass", g(gradeSanity(sanityFacts{Exposure: .5, Triggered: true, StopLossPct: 8, StopLossNeed: 1.6})), CheckStatusPass, "")
 	add("sanity caution tight stop", g(gradeSanity(sanityFacts{Exposure: .5, Triggered: true, StopLossPct: 1, StopLossNeed: 1.6})), CheckStatusCaution, "容易被正常波动打掉")
@@ -78,6 +96,21 @@ func TestCheckGrades(t *testing.T) {
 	for _, tc := range cases {
 		if tc.status != tc.want || !strings.Contains(tc.detail, tc.has) {
 			t.Errorf("%s: %s %q, want %s containing %q", tc.name, tc.status, tc.detail, tc.want, tc.has)
+		}
+	}
+	// 三档边界：年化为负或为 0 的不算“少赚但更稳”，回撤要比基准小三成以上。
+	for _, tc := range []struct {
+		m    CustomMetrics
+		want string
+	}{
+		{CustomMetrics{CAGR: .05, BenchCAGR: .05}, tierWin},
+		{CustomMetrics{CAGR: .01, BenchCAGR: .05, MaxDD: -.2, BenchMaxDD: -.3}, tierSteady},
+		{CustomMetrics{CAGR: .01, BenchCAGR: .05, MaxDD: -.22, BenchMaxDD: -.3}, tierLose},
+		{CustomMetrics{CAGR: -.01, BenchCAGR: .05, MaxDD: -.05, BenchMaxDD: -.3}, tierLose},
+		{CustomMetrics{CAGR: 0, BenchCAGR: .05, MaxDD: -.05, BenchMaxDD: -.3}, tierLose},
+	} {
+		if got := fullTier(tc.m); got != tc.want {
+			t.Errorf("tier %+v = %s, want %s", tc.m, got, tc.want)
 		}
 	}
 	if s := overallStatus([]CheckItem{{Status: CheckStatusPass}, {Status: CheckStatusCaution}}); s != CheckStatusCaution {
@@ -112,6 +145,16 @@ func TestPerturbationsBounded(t *testing.T) {
 		vs[2].BuyRules[0].Param2 != 48 || vs[2].SellRules[0].Param2 != 48 || math.Abs(vs[4].BuyRules[1].Value-24) > 1e-9 || math.Abs(vs[6].StopLossPct-6.4) > 1e-9 ||
 		spec.BuyRules[0].Param1 != 20 || spec.SellRules[0].Param1 != 20 {
 		t.Fatalf("variants wrong or base mutated: %+v %+v", vs[0], spec)
+	}
+	// 有固定范围的阈值扰动后夹回范围：RSI 90 上浮两成是 108，夹到 100；RSI 100 只剩下浮一组。
+	rsi := CustomSpec{BuyLogic: "and", SellLogic: "or", BuyRules: []CustomRule{{Type: "rsi", Op: "gt", Param1: 14, Value: 90}}, SellRules: []CustomRule{{Type: "rsi", Op: "gt", Param1: 14, Value: 100}}}
+	rv := customPerturbations(rsi)
+	var got []float64
+	for _, v := range rv[2:] { // 前两组是共用的 RSI 周期 14
+		got = append(got, v.BuyRules[0].Value+v.SellRules[0].Value)
+	}
+	if len(rv) != 5 || math.Abs(got[0]-(72+100)) > 1e-9 || math.Abs(got[1]-(100+100)) > 1e-9 || math.Abs(got[2]-(90+80)) > 1e-9 {
+		t.Fatalf("clamped variants = %d %v", len(rv), got)
 	}
 	// 买卖阈值不同（温度低于 30 买、高于 70 卖）时各算一个参数。
 	thermo := CustomSpec{BuyLogic: "and", SellLogic: "or", BuyRules: []CustomRule{{Type: "thermo", Op: "lt", Value: 30}}, SellRules: []CustomRule{{Type: "thermo", Op: "gt", Value: 70}}}

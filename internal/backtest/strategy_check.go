@@ -31,6 +31,7 @@ const (
 	CheckPerturbPassShare    = 0.8
 	CheckPerturbCautionShare = 0.6
 	CheckPerturbMaxCAGRDrop  = 0.03 // 最差一组年化比原参数低不超过 3 个百分点
+	CheckPerturbSmallGroups  = 5    //    组数少于 5 时不看比例：全守住通过、1 组掉档谨慎、2 组以上未通过
 	CheckCostMultiplier      = 2.0  // ④ 成本和滑点翻倍
 	CheckCostFloorBps        = 10.0 //    原成本为 0 时按 10bp 算“翻倍后”（默认万 5 的两倍）
 	CheckExposureMin         = 0.05 // ⑤ 持仓时间占比 5%–95%
@@ -54,8 +55,8 @@ const (
 var CheckThresholds = map[string]string{
 	checkItemTrades:  "通过：全区间完整买卖 ≥ 10 轮且样本外 ≥ 3 轮（轮动：调仓 ≥ 24 次）；谨慎：6–9 轮（轮动 12–23 次）；未通过：< 6 轮或样本外 0 轮",
 	checkItemOOS:     "通过：样本外年化 ≥ 基准；谨慎：年化低于基准但最大回撤比基准小三成以上；未通过：年化低于基准，回撤也没有明显改善",
-	checkItemPerturb: "每个数值参数单独 ±20%（整数至少 ±1），最多 24 组。通过：≥ 80% 的组仍跑赢基准且最差一组年化比原参数低不超过 3 个百分点；谨慎：60%–80%；未通过：< 60% 或最差一组低 3 个百分点以上",
-	checkItemCost:    "成本和滑点翻倍。通过：翻倍后全区间仍跑赢基准；谨慎：翻倍后跑输、原成本跑赢；未通过：原成本就跑输",
+	checkItemPerturb: "全区间分三档：跑赢（年化 ≥ 基准）、少赚但更稳（年化低于基准，但为正且最大回撤比基准小三成以上）、跑输（其余）。每个数值参数单独 ±20%（整数至少 ±1），买卖共用的同一个数一起动，最多 24 组。通过：≥ 80% 的组没有掉到跑输档，且最差一组年化比原参数低不超过 3 个百分点；谨慎：60%–80%；未通过：< 60% 或最差一组低 3 个百分点以上。组数少于 5 时：全部守住通过、1 组掉档谨慎、2 组以上未通过。原参数本身跑输时只看最差一组：低不超过 3 个百分点谨慎，超过未通过",
+	checkItemCost:    "成本和滑点翻倍，全区间按同样三档。通过：翻倍后仍跑赢；谨慎：原成本跑赢、翻倍后不再跑赢，或原成本就是少赚但更稳、翻倍后没掉到跑输，或成本已到上限、实际没能翻倍；未通过：原成本就跑输，或原成本少赚但更稳、翻倍后掉到跑输",
 	checkItemSanity:  "通过：持仓时间占比 5%–95%、买入条件历史上触发过、止损幅度不小于标的日波动中位数的 2 倍；谨慎：有一项不满足；未通过：买入条件从未触发或持仓占比 > 99%",
 }
 
@@ -153,35 +154,89 @@ func gradeOOS(out *CustomMetrics) (string, string) {
 	return CheckStatusFail, fmt.Sprintf("样本外年化比基准少 %.1f 个百分点，回撤也没有明显改善", -excess)
 }
 
-func gradePerturb(beats, groups int, worstDrop float64, baseBeats bool) (string, string) {
+// 全区间三档（③④ 共用）。
+const (
+	tierWin    = "win"    // 跑赢：年化 ≥ 基准
+	tierSteady = "steady" // 少赚但更稳：年化低于基准，但为正且最大回撤比基准小三成以上
+	tierLose   = "lose"   // 跑输：其余
+)
+
+// fullTier 给全区间结果分档。
+func fullTier(m CustomMetrics) string {
+	switch {
+	case m.CAGR >= m.BenchCAGR:
+		return tierWin
+	case m.CAGR > 0 && m.BenchMaxDD < 0 && -m.MaxDD <= -m.BenchMaxDD*(1-CheckOOSDrawdownImprove):
+		return tierSteady
+	}
+	return tierLose
+}
+
+// tierText 用一句话写出某一档的数字。
+func tierText(m CustomMetrics) string {
+	diff := (m.CAGR - m.BenchCAGR) * checkPP
+	switch fullTier(m) {
+	case tierWin:
+		return fmt.Sprintf("年化比基准多 %.1f 个百分点", diff)
+	case tierSteady:
+		return fmt.Sprintf("年化比基准少 %.1f 个百分点，但最大回撤 %s 比基准 %s 小三成以上（少赚但更稳）", -diff, pctText(m.MaxDD), pctText(m.BenchMaxDD))
+	}
+	return fmt.Sprintf("年化比基准少 %.1f 个百分点，回撤也没有明显改善", -diff)
+}
+
+// gradePerturb：held 是没有掉到跑输档的组数，worstDrop 是最差一组年化比原参数低多少（小数）。
+func gradePerturb(baseTier string, held, groups int, worstDrop float64) (string, string) {
 	if groups == 0 {
 		return CheckStatusCaution, "没有可以扰动的数值参数"
 	}
-	share := float64(beats) / float64(groups)
-	text := fmt.Sprintf("%d 组里 %d 组仍跑赢基准，最差一组年化比原参数低 %.1f 个百分点", groups, beats, max(0, worstDrop)*checkPP)
-	if !baseBeats {
-		text = fmt.Sprintf("原参数本身就跑输基准；%d 组相邻参数里 %d 组跑赢基准，最差一组年化比原参数低 %.1f 个百分点", groups, beats, max(0, worstDrop)*checkPP)
-	}
-	switch {
-	case share < CheckPerturbCautionShare || worstDrop > CheckPerturbMaxCAGRDrop:
-		if !baseBeats {
+	drop := max(0, worstDrop) * checkPP
+	if baseTier == tierLose {
+		text := fmt.Sprintf("原参数没有跑赢基准，见成本加倍一项；%d 组相邻参数里最差一组年化比原参数低 %.1f 个百分点", groups, drop)
+		if worstDrop > CheckPerturbMaxCAGRDrop {
 			return CheckStatusFail, text
 		}
-		return CheckStatusFail, text + "。换个相邻参数就不行了"
+		return CheckStatusCaution, text
+	}
+	text := fmt.Sprintf("%d 组里 %d 组没有掉到跑输档，最差一组年化比原参数低 %.1f 个百分点", groups, held, drop)
+	fail := text + "。换个相邻参数就不行了"
+	if worstDrop > CheckPerturbMaxCAGRDrop {
+		return CheckStatusFail, fail
+	}
+	if groups < CheckPerturbSmallGroups {
+		switch groups - held {
+		case 0:
+			return CheckStatusPass, text
+		case 1:
+			return CheckStatusCaution, text
+		}
+		return CheckStatusFail, fail
+	}
+	share := float64(held) / float64(groups)
+	switch {
+	case share < CheckPerturbCautionShare:
+		return CheckStatusFail, fail
 	case share < CheckPerturbPassShare:
 		return CheckStatusCaution, text
 	}
 	return CheckStatusPass, text
 }
 
-func gradeCost(origBeats, doubledBeats bool, doubledExcess float64) (string, string) {
+// gradeCost：orig 是原成本的全区间结果，doubled 是成本翻倍后的；capped 表示成本已到上限、实际没能翻倍。
+func gradeCost(orig, doubled CustomMetrics, capped bool) (string, string) {
+	o, d := fullTier(orig), fullTier(doubled)
 	switch {
-	case !origBeats:
-		return CheckStatusFail, "原成本下全区间就跑输基准"
-	case !doubledBeats:
-		return CheckStatusCaution, fmt.Sprintf("成本翻倍后跑输基准 %.1f 个百分点，收益对成本敏感", -doubledExcess*checkPP)
+	case o == tierLose:
+		return CheckStatusFail, "原成本下全区间就跑输基准：" + tierText(orig)
+	case o == tierSteady && d == tierLose:
+		return CheckStatusFail, "原成本是少赚但更稳，成本翻倍后掉到跑输：" + tierText(doubled)
+	case d == tierWin && capped:
+		return CheckStatusCaution, "成本已到上限，没能真正翻倍；按上限算" + tierText(doubled)
+	case d == tierWin:
+		return CheckStatusPass, "成本翻倍后" + tierText(doubled)
+	case o == tierWin:
+		return CheckStatusCaution, "原成本跑赢基准，成本翻倍后不再跑赢：" + tierText(doubled)
 	}
-	return CheckStatusPass, fmt.Sprintf("成本翻倍后年化仍比基准多 %.1f 个百分点", doubledExcess*checkPP)
+	return CheckStatusCaution, "原成本" + tierText(orig) + "；成本翻倍后" + tierText(doubled)
 }
 
 // sanityFacts 是常识检查的输入。StopLossNeed 为 0 表示没设止损或无法计算波动。
@@ -265,8 +320,6 @@ func joinCN(parts []string) string {
 	return out
 }
 
-func beatsBench(m CustomMetrics) bool { return m.CAGR >= m.BenchCAGR }
-
 // ---- 条件择时 ----
 
 // CheckCustom 对单标的条件择时策略做 5 项体检；pts 是已加载的行情点（与 RunCustom 同一份输入）。
@@ -314,33 +367,24 @@ func CheckCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, 
 	items = append(items, newCheckItem(checkItemOOS, status, detail, oosValue, "pp"))
 
 	variants := customPerturbations(spec)
-	beats := 0
-	worst := math.Inf(-1)
+	var vm []CustomMetrics
 	for _, v := range variants {
 		res, err := run(v)
 		if err != nil {
 			return CheckResult{}, err
 		}
-		if beatsBench(res.Summary) {
-			beats++
-		}
-		worst = max(worst, base.Summary.CAGR-res.Summary.CAGR)
+		vm = append(vm, res.Summary)
 	}
-	if len(variants) == 0 {
-		worst = 0
-	}
-	status, detail = gradePerturb(beats, len(variants), worst, beatsBench(base.Summary))
-	items = append(items, newCheckItem(checkItemPerturb, status, detail, shareValue(beats, len(variants)), "%"))
+	items = append(items, perturbItem(base.Summary, vm))
 
 	doubled := spec
-	doubled.CostBps = doubledCost(spec.CostBps)
+	var capped bool
+	doubled.CostBps, capped = doubledCost(spec.CostBps, checkCostCapCustom)
 	dres, err := run(doubled)
 	if err != nil {
 		return CheckResult{}, err
 	}
-	dExcess := dres.Summary.CAGR - dres.Summary.BenchCAGR
-	status, detail = gradeCost(beatsBench(base.Summary), beatsBench(dres.Summary), dExcess)
-	items = append(items, newCheckItem(checkItemCost, status, detail, new(math.Round(dExcess*1000)/10), "pp"))
+	items = append(items, costItem(base.Summary, dres.Summary, capped))
 
 	facts := sanityFacts{Exposure: base.Summary.Exposure, Triggered: len(base.Trades) > 0, StopLossPct: spec.StopLossPct}
 	if spec.StopLossPct > 0 {
@@ -357,11 +401,39 @@ func CheckCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, 
 	return CheckResult{Status: overallStatus(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: runs}, nil
 }
 
-func doubledCost(bps float64) float64 {
+// 成本上限（bp）：条件择时引擎不限，按 400 封顶；轮动校验只接受 200 以内。
+const (
+	checkCostCapCustom   = 400.0
+	checkCostCapRotation = 200.0
+)
+
+// doubledCost 返回翻倍后的成本，以及是否因为封顶而没能真正翻倍。
+func doubledCost(bps, limit float64) (float64, bool) {
 	if bps <= 0 {
-		return CheckCostFloorBps
+		return CheckCostFloorBps, false
 	}
-	return min(bps*CheckCostMultiplier, 400)
+	want := bps * CheckCostMultiplier
+	return min(want, limit), want > limit
+}
+
+// perturbItem 汇总参数扰动：没有掉到跑输档的组数、最差一组的降幅。
+func perturbItem(base CustomMetrics, variants []CustomMetrics) CheckItem {
+	held, worst := 0, 0.0
+	for i, m := range variants {
+		if fullTier(m) != tierLose {
+			held++
+		}
+		if d := base.CAGR - m.CAGR; i == 0 || d > worst {
+			worst = d
+		}
+	}
+	status, detail := gradePerturb(fullTier(base), held, len(variants), worst)
+	return newCheckItem(checkItemPerturb, status, detail, shareValue(held, len(variants)), "%")
+}
+
+func costItem(orig, doubled CustomMetrics, capped bool) CheckItem {
+	status, detail := gradeCost(orig, doubled, capped)
+	return newCheckItem(checkItemCost, status, detail, new(math.Round((doubled.CAGR-doubled.BenchCAGR)*1000)/10), "pp")
 }
 
 func shareValue(beats, groups int) *float64 {
@@ -372,10 +444,14 @@ func shareValue(beats, groups int) *float64 {
 }
 
 type perturbParam struct {
-	get func(*CustomSpec) float64
-	set func(*CustomSpec, float64)
-	int bool
+	get    func(*CustomSpec) float64
+	set    func(*CustomSpec, float64)
+	int    bool
+	lo, hi float64 // 合法取值范围（hi 为 0 表示不限）
 }
+
+// checkValueBounds 是阈值有固定范围的规则：扰动后夹回范围内（RSI 90 上浮两成不能变成 108）。
+var checkValueBounds = map[string][2]float64{"thermo": {0, 100}, "valuation": {0, 100}, "rsi": {0, 100}}
 
 // customPerturbations 逐个数值参数生成 ±20% 的变体（整数至少 ±1），最多 CheckPerturbMaxGroups 组。
 // 买入、卖出里同一类规则的同一个数（如 200 日均线择时的“200”、双均线的 20 和 60）算一个参数，一起扰动：
@@ -390,6 +466,7 @@ func customPerturbations(spec CustomSpec) []CustomSpec {
 		integer bool
 		value   float64
 		refs    []ref
+		bounds  [2]float64
 	}
 	var slots []*slot
 	index := map[string]*slot{}
@@ -400,6 +477,9 @@ func customPerturbations(spec CustomSpec) []CustomSpec {
 			return
 		}
 		sl := &slot{field: field, integer: integer, value: value, refs: []ref{{buy, i}}}
+		if field == "value" {
+			sl.bounds = checkValueBounds[r.Type]
+		}
 		index[key] = sl
 		slots = append(slots, sl)
 	}
@@ -418,7 +498,7 @@ func customPerturbations(spec CustomSpec) []CustomSpec {
 	}
 	var params []perturbParam
 	for _, sl := range slots {
-		params = append(params, perturbParam{int: sl.integer,
+		params = append(params, perturbParam{int: sl.integer, lo: sl.bounds[0], hi: sl.bounds[1],
 			get: func(*CustomSpec) float64 { return sl.value },
 			set: func(s *CustomSpec, v float64) {
 				for _, rf := range sl.refs {
@@ -452,7 +532,16 @@ func customPerturbations(spec CustomSpec) []CustomSpec {
 	var out []CustomSpec
 	for _, p := range params {
 		v := p.get(&spec)
+		var tried []float64
 		for _, next := range perturbValues(v, p.int) {
+			if p.hi > p.lo {
+				next = min(max(next, p.lo), p.hi)
+			}
+			// 夹完和原值或上一组相同的跳过。
+			if next == v || slices.Contains(tried, next) {
+				continue
+			}
+			tried = append(tried, next)
 			if len(out) >= CheckPerturbMaxGroups {
 				return out
 			}
@@ -547,33 +636,24 @@ func CheckRotation(ctx context.Context, universe map[string][]CustomSeriesPoint,
 	items = append(items, newCheckItem(checkItemOOS, status, detail, oosValue, "pp"))
 
 	variants := rotationPerturbations(spec)
-	beats := 0
-	worst := math.Inf(-1)
+	var vm []CustomMetrics
 	for _, v := range variants {
 		res, err := run(v)
 		if err != nil {
 			return CheckResult{}, err
 		}
-		if beatsBench(res.Summary) {
-			beats++
-		}
-		worst = max(worst, base.Summary.CAGR-res.Summary.CAGR)
+		vm = append(vm, res.Summary)
 	}
-	if len(variants) == 0 {
-		worst = 0
-	}
-	status, detail = gradePerturb(beats, len(variants), worst, beatsBench(base.Summary))
-	items = append(items, newCheckItem(checkItemPerturb, status, detail, shareValue(beats, len(variants)), "%"))
+	items = append(items, perturbItem(base.Summary, vm))
 
 	doubled := spec
-	doubled.CostBps = min(doubledCost(spec.CostBps), 200)
+	var capped bool
+	doubled.CostBps, capped = doubledCost(spec.CostBps, checkCostCapRotation)
 	dres, err := run(doubled)
 	if err != nil {
 		return CheckResult{}, err
 	}
-	dExcess := dres.Summary.CAGR - dres.Summary.BenchCAGR
-	status, detail = gradeCost(beatsBench(base.Summary), beatsBench(dres.Summary), dExcess)
-	items = append(items, newCheckItem(checkItemCost, status, detail, new(math.Round(dExcess*1000)/10), "pp"))
+	items = append(items, costItem(base.Summary, dres.Summary, capped))
 
 	status, detail = gradeSanity(sanityFacts{Exposure: base.Summary.Exposure, Triggered: total > 0, Rotation: true})
 	items = append(items, newCheckItem(checkItemSanity, status, detail, nil, ""))
