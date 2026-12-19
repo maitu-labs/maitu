@@ -14,3 +14,11 @@ test('P2-3 Polymarket：标题用 PageHeader 的 ⓘ，没有独立的“这页�
   assert.match(s, /\{!noSimAccount && <button/, '没有账户时不画“$0.00 · 0 个模拟账户”的卡')
   assert.match(s, /noSimAccount && \([\s\S]{0,200}data-ux-block="predict-sim-entry"/, '换成一行入口')
 })
+
+test('P2-4 持仓：账户名旁只有一个 ⓘ，费率参数放在起止日期的悬停里', () => {
+  const s = src('./Sim.tsx')
+  const head = s.slice(s.indexOf('data-ux-block="sim-account"'), s.indexOf('data-ux-block="sim-account"') + 900)
+  assert.equal((head.match(/<HelpTip\b/g) ?? []).length, 1)
+  assert.doesNotMatch(head, /<Info\b/, '不再有第二个 ⓘ 图标')
+  assert.match(head, /<HoverTip tip=\{`账户参数：\$\{simParamsText\(a\.params, view\.cutoff\)\}`\}/)
+})

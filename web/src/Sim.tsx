@@ -1,6 +1,6 @@
 import { bigNum, fmtNumber, dir, money, pct, signedMoney, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Info, Plus, RefreshCw, Scale, Search, Trash2, Wallet, X } from 'lucide-react'
+import { Plus, RefreshCw, Scale, Search, Trash2, Wallet, X } from 'lucide-react'
 import { api, ApiError, type PortfolioData, type SecurityHit, type SimAccount, type SimOrder, type SimParams, type SimPlan, type SimView } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { TIER_TEXT } from './temperature'
@@ -317,12 +317,9 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
       <section className="panel" aria-label="模拟账户" data-ux-block="sim-account">
         <div className="panel-head">
           <strong>{a.name}</strong>
-          {/* v5 W10（方案 6.8）：费率参数从账户行常驻小字收进账户名旁的 ⓘ。 */}
-          <HoverTip tip={simParamsText(a.params, view.cutoff)} className="inline-flex items-center no-underline text-[var(--ink-3)]">
-            <Info className="h-3.5 w-3.5" aria-label="账户参数" />
-          </HoverTip>
+          {/* 账户名旁只留一个 ⓘ（区块说明，复评 P2-4）；费率参数是这个账户的口径，放在“起止日期”的悬停里（L1，淡虚线）。 */}
           <HelpTip helpKey="sim-account" label="模拟账户" />
-          <span className="muted mono text-xs">{a.start} 起 · 回放到 {s.asOf || a.start}</span>
+          <HoverTip tip={`账户参数：${simParamsText(a.params, view.cutoff)}`} className="muted mono text-xs" data-term="sim-params">{a.start} 起 · 回放到 {s.asOf || a.start}</HoverTip>
           <span style={{ flex: 1 }} />
           <AIDiagnosePortfolioButton accountId={a.id} className="btn-ghost" />
           <button className="btn btn-ghost" onClick={reload}>
