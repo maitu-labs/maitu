@@ -10,6 +10,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/eastmoney"
 	"market-thermometer/internal/datasource/tencent"
 	"market-thermometer/internal/store"
 )
@@ -147,6 +148,9 @@ func (r *Runner) refreshNamesFromListers(ctx context.Context) (bool, error) {
 		if n := r.expandTruncatedNames(ctx, names); n > 0 {
 			r.logf("✓ 证券名称：%d 只被清单截断的名称已换成全称", n)
 		}
+		if n := r.expandPrefixedNames(ctx, names); n > 0 {
+			r.logf("✓ 证券名称：%d 只带交易所临时前缀（XD、N、C 等）的截断名称已换成完整简称", n)
+		}
 		if err := r.store.SaveNames(ctx, names, r.now()); err != nil {
 			return false, err
 		}
@@ -212,6 +216,98 @@ func (r *Runner) expandTruncatedNames(ctx context.Context, names map[string]stri
 		}
 	}
 	return expanded
+}
+
+// prefixedNamesBudget 是一次清单刷新里向东财 F10 补完整简称的总时长上限（东财限速约 1.2–1.6 秒一个请求，
+// 平时每天只有几十只带前缀，一两个请求就够；除权除息集中的月份也不能长时间占着名称刷新）。
+const prefixedNamesBudget = 20 * time.Second
+
+// prefixedNameRetry：东财没给出完整简称的代码，这段时间内不再重复查（清单一天刷新多次）。
+const prefixedNameRetry = 6 * time.Hour
+
+// expandPrefixedNames 处理交易所给简称临时加前缀（XD、XR、DR 除权除息，N、C 新股）时末尾被截掉的名称
+// （“贵州茅台”→“XD贵州茅”）。库里记得原简称、SaveNames 自己能补全的不查；其余（全新空库、新股 N/C 期间）
+// 向东财 F10 公司概况批量查不带前缀的完整简称，换成“前缀 + 完整简称”（前端 SecName 把前缀拆成小标签）。
+// 走东财进程级限速与熔断，总时长有上限；查不到、对不上（完整简称不以截断部分开头）或失败时保留原名。返回换掉的个数。
+func (r *Runner) expandPrefixedNames(ctx context.Context, names map[string]string) int {
+	var codes []string
+	for code, name := range names {
+		if p, _ := store.SplitExchangeNamePrefix(name); p != "" {
+			codes = append(codes, code)
+		}
+	}
+	if len(codes) == 0 {
+		return 0
+	}
+	slices.Sort(codes)
+	items := make([]store.Security, len(codes))
+	for i, c := range codes {
+		items[i] = store.Security{Kind: store.SecStock, Code: c}
+	}
+	have, _ := r.store.SecurityNames(ctx, items)
+	plain, _ := r.store.PlainNames(ctx, codes)
+	now := r.now()
+	var ask []string
+	r.mu.Lock()
+	for _, c := range codes {
+		p, base := store.SplitExchangeNamePrefix(names[c])
+		if storeCanComplete(p, base, have[store.SecStock+":"+c], plain[c]) || now.Before(r.prefixedNameMiss[c]) {
+			continue
+		}
+		ask = append(ask, c)
+	}
+	r.mu.Unlock()
+	if len(ask) == 0 {
+		return 0
+	}
+	fetch := r.shortNames
+	if fetch == nil {
+		client := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: nil}} // 境内接口直连，与腾讯补名一致
+		fetch = func(ctx context.Context, codes []string) (map[string]string, error) {
+			return eastmoney.ShortNames(ctx, client, ds.Eastmoney, codes)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, prefixedNamesBudget)
+	defer cancel()
+	expanded := 0
+	for start := 0; start < len(ask) && ctx.Err() == nil; start += eastmoney.ShortNamesBatch {
+		batch := ask[start:min(start+eastmoney.ShortNamesBatch, len(ask))]
+		got, err := fetch(ctx, batch)
+		if err != nil {
+			r.logf("✗ 证券名称：向东财查带前缀名称的完整简称失败（%d 只，保留原名）：%v", len(ask)-start, err)
+			break
+		}
+		r.mu.Lock()
+		for _, c := range batch {
+			p, base := store.SplitExchangeNamePrefix(names[c])
+			full := strings.TrimSpace(got[c])
+			if fp, _ := store.SplitExchangeNamePrefix(full); fp == "" && len(full) > len(base) && strings.HasPrefix(full, base) {
+				names[c] = p + full
+				expanded++
+				continue
+			}
+			if r.prefixedNameMiss == nil {
+				r.prefixedNameMiss = map[string]time.Time{}
+			}
+			r.prefixedNameMiss[c] = now.Add(prefixedNameRetry)
+		}
+		r.mu.Unlock()
+	}
+	return expanded
+}
+
+// storeCanComplete 判断 SaveNames 自己能否把带前缀的截断名称补全（见 store.SaveNames）：
+// 记得原简称，库里还是不带前缀的原简称，或库里已是同一前缀加更长的写法。
+func storeCanComplete(prefix, base, stored, plain string) bool {
+	longer := func(s string) bool { return len(s) > len(base) && strings.HasPrefix(s, base) }
+	if longer(plain) {
+		return true
+	}
+	sp, rest := store.SplitExchangeNamePrefix(stored)
+	if sp == "" {
+		return longer(stored)
+	}
+	return sp == prefix && longer(rest)
 }
 
 // StartNames 在后台立即取一批证券名称。

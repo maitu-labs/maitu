@@ -157,3 +157,30 @@ func TestSaveNamesRemembersPlainNameAcrossExchangePrefix(t *testing.T) {
 		}
 	}
 }
+
+// v5 终审 P2-6 后续：全新空库或新股 N/C 期间库里没有原简称，补全称任务从东财 F10 换来“XD贵州茅台”存进库后，
+// 同一天行情或清单再给截断的“XD贵州茅”不能把它冲掉；次日恢复原简称时照常改回。
+func TestSaveNamesKeepsFullPrefixedName(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	if err := s.SaveNames(ctx, map[string]string{"600519": "XD贵州茅台", "301661": "N猎奇股份"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveNames(ctx, map[string]string{"600519": "XD贵州茅", "301661": "C猎奇"}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SecurityNames(ctx, []Security{{Kind: SecStock, Code: "600519"}, {Kind: SecStock, Code: "301661"}})
+	if err != nil || got["stock:600519"] != "XD贵州茅台" || got["stock:301661"] != "C猎奇" {
+		t.Fatalf("names = %v %v", got, err)
+	}
+	if plain, _ := s.PlainNames(ctx, []string{"600519", "301661"}); plain["600519"] != "贵州茅台" || plain["301661"] != "" {
+		t.Fatalf("plain = %v", plain)
+	}
+	if err := s.SaveNames(ctx, map[string]string{"600519": "贵州茅台"}, now.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.SecurityNames(ctx, []Security{{Kind: SecStock, Code: "600519"}}); got["stock:600519"] != "贵州茅台" {
+		t.Fatalf("restored = %v", got)
+	}
+}
