@@ -22,7 +22,8 @@ test('三栏宽度与下方面板两档：左 240、右 268；216 ↔ 440', () =
   assert.equal(BOTTOM_EXPANDED, 440)
   assert.equal(toggleBottom(216), 440)
   assert.equal(toggleBottom(440), 216)
-  assert.equal(toggleBottom(300), 216, '比中点高就算展开，切回 216')
+  assert.equal(toggleBottom(350), 216, '比中点（328）高就算展开，切回 216')
+  assert.equal(toggleBottom(300), 440, '比中点低算收起，切到 440')
   assert.equal(toggleBottom(200), 440)
   assert.equal(toggleBottom(216, 380), 380, '容器不够高时展开到能放下的最高')
   assert.equal(isBottomExpanded(BOTTOM_DEFAULT), false)
@@ -112,7 +113,7 @@ test('TerminalLayout renders four slots, a keyboard-operable splitter and the 21
   assert.match(markup, /收起右栏/)
   const bare = html(h(TerminalLayout, { main: 'M' }))
   assert.match(bare, /class="term no-left no-right"/)
-  assert.doesNotMatch(bare, /separator|term-bottom|term-right/)
+  assert.doesNotMatch(bare, /role="separator"|class="term-bottom"|class="term-right"/)
 })
 
 test('terminal.css is pulled in by styles.css (not imported by components) and folds the right rail at ≤1366px', () => {

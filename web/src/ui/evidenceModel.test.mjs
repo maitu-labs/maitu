@@ -20,7 +20,8 @@ test('splitAnchor：数字 + 单位、负号、粗体整对、没有数字时取
   assert.deepEqual(splitAnchor('超额 +2.09 个百分点'), ['超额 ', '+2.09 个百分点', ''])
   assert.deepEqual(splitAnchor('收盘涨 **+2.02%**'), ['收盘涨 ', '**+2.02%**', ''])
   assert.deepEqual(splitAnchor('**资金**流向电子'), ['**资金**', '流向电子', ''])
-  assert.deepEqual(splitAnchor('估值偏贵。'), ['估值', '偏贵', '。'])
+  assert.deepEqual(splitAnchor('估值偏贵。'), ['', '估值偏贵', '。'])
+  assert.deepEqual(splitAnchor('今天的估值明显偏贵。'), ['今天的', '估值明显偏贵', '。'], 'at most 6 characters')
   assert.deepEqual(splitAnchor('处于近 5 年 91.2% 分位'), ['处于近 5 年 91.2% ', '分位', ''])
   assert.deepEqual(splitAnchor('现价 12.5'), ['现价 ', '12.5', ''])
   assert.deepEqual(splitAnchor('。'), ['。', '', ''])
@@ -71,7 +72,7 @@ test('EvidenceText: basis toggle only when there are facts, the table only when 
   assert.match(open, /data-evidence-basis/)
   assert.match(open, /<td class="mono">F1<\/td>/, 'the opened basis table lists the ids (shown on demand)')
   assert.match(open, /规则摘要由上表数字按固定模板生成/)
-  const none = html(h(EvidenceText, { lines: ['没有依据的一句话'], facts: [] }))
+  const none = html(h(EvidenceText, { lines: ['没有出处的一句话'], facts: [] }))
   assert.doesNotMatch(none, /依据/)
 })
 
