@@ -59,12 +59,29 @@ export function classifyCodeOccurrence({ code, context, nameCells = [] }) {
   return 'bare'
 }
 
-/** 汇总：输入 extract 得到的 occurrences，输出裸代码与名称同步中的明细（同一 where+code 去重）。 */
+/**
+ * v5 W0 修正：带 data-sec 的证券行（行本身带，或代码所在元素的祖先带且名称非空）不再按旧口径判裸代码，
+ * 只按 v5 的 data-sec 口径（evaluateSecRows，7.2 第 4 条）判。否则 MarketList 左栏第二行（.mlist-l2 里只有代码和涨跌幅）
+ * 会被旧口径当成裸代码，例如“望变电气 12.19 603191 +3.22%”。
+ * sec: extract.mjs 记下的 { attr, row, text, name }。
+ */
+export function secCoversOccurrence(occ) {
+  const sec = occ?.sec
+  if (!sec) return false
+  if (sec.row) return true
+  const code = parseSecAttr(sec.attr).code || occ.code || ''
+  // 名称元素（.sec-name / .mlist-name）的文字；没有时用整块文字。去掉代码和数值后还剩汉字或字母才算名称非空。
+  const rest = String(sec.name || sec.text || '').split(code).join(' ').replace(/[\d.,:%+\-−\s/（）()·]/g, '')
+  return /[\p{Script=Han}A-Za-z]/u.test(rest)
+}
+
+/** 汇总：输入 extract 得到的 occurrences，输出裸代码与名称同步中的明细（同一 where+code 去重）。带 data-sec 的证券行跳过（见上）。 */
 export function findBareCodes(occurrences) {
   const bare = []
   const pending = []
   const seen = new Set()
   for (const occ of occurrences ?? []) {
+    if (secCoversOccurrence(occ)) continue
     const key = `${occ.where ?? ''}|${occ.code}`
     if (seen.has(key)) continue
     const verdict = classifyCodeOccurrence(occ)
