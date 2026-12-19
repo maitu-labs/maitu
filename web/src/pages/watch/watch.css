@@ -250,6 +250,8 @@
 
   /* “今天发生了什么”展开：要点 + 近 30 天异动原因 */
   .qtoday-card { display: grid; gap: 10px; }
+  /* 中间栏本身会滚动：浮层高度按报价头下方到下方面板之间的空间封顶，超出在浮层里滚，不被下方面板切掉 */
+  .wterm-host .qtoday-card { max-height: min(48vh, 300px); }
   .qtoday-sit h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 600; }
   .qtoday-sit ul { display: grid; gap: 3px; margin: 0 0 4px; padding: 0; color: var(--ink-2); list-style: none; }
 
