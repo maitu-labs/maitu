@@ -765,6 +765,15 @@ func (s *Server) deleteStrategy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	holdings, err := s.store.StrategyHoldings(ctx, key)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(holdings) > 0 {
+		writeErr(w, http.StatusConflict, s.strategyHoldingsMessage(ctx, holdings))
+		return
+	}
 	switch {
 	case it.custom != nil:
 		err = s.store.DeleteCustomStrategy(ctx, it.custom.ID)
@@ -785,6 +794,32 @@ func (s *Server) deleteStrategy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, "strategy.delete", key, map[string]any{"name": it.env.Name})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// strategyHoldingsMessage 写“这条策略在模拟盘还管着 N 只持仓”的白话原因（名称 + 代码，最多列 3 只）。
+func (s *Server) strategyHoldingsMessage(ctx context.Context, holdings []store.StrategyHolding) string {
+	secs := make([]store.Security, len(holdings))
+	accounts := []string{}
+	for i, h := range holdings {
+		secs[i] = store.Security{Kind: h.Kind, Code: h.Code}
+		if name := "「" + h.AccountName + "」"; !slices.Contains(accounts, name) {
+			accounts = append(accounts, name)
+		}
+	}
+	names, _ := s.store.SecurityNames(ctx, secs)
+	var listed []string
+	for i, h := range holdings {
+		if i == 3 {
+			listed = append(listed, fmt.Sprintf("等 %d 只", len(holdings)))
+			break
+		}
+		label := h.Code
+		if name := names[h.Kind+":"+h.Code]; name != "" {
+			label = name + " " + h.Code
+		}
+		listed = append(listed, label)
+	}
+	return fmt.Sprintf("这条策略在模拟盘%s还管着 %d 只持仓（%s），先停止跟踪或把持仓转为手工再删", strings.Join(accounts, "、"), len(holdings), strings.Join(listed, "、"))
 }
 
 // POST /api/strategies/{key}/copy：复制成用户策略（AI 来源的副本仍标为 AI），origin={type:copy, from:key}。返回新 key。

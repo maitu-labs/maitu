@@ -398,3 +398,36 @@ func mustJSON(v any) string {
 	}
 	return string(b)
 }
+
+func TestStrategyHoldingsFromTaggedFilledOrders(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Now()
+	if holdings, err := s.StrategyHoldings(ctx, "cs:1"); err != nil || holdings == nil {
+		t.Fatalf("没有名下持仓时返回空数组：%v %v", holdings, err)
+	}
+	// strategy_key 由 W1a 加列；还没合入时在测试里补上同样的列。
+	if err := s.addColumnIfMissing("sim_order", "strategy_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		t.Fatal(err)
+	}
+	accountID, err := s.CreateSimAccount(ctx, SimAccount{Name: "策略账户", Cash: 1e6, Start: "2026-01-05", Params: sim.DefaultParams()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(code, side, status, key string, qty float64) {
+		t.Helper()
+		if _, err := s.db.Exec(`INSERT INTO sim_order(account_id,code,kind,side,qty,placed_date,source,status,strategy_key,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, accountID, code, SecFund, side, qty, "2026-12-01", "strategy", status, key, ts(now), ts(now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("510300", sim.Buy, sim.StatusFilled, "cs:1", 1000)
+	insert("510300", sim.Sell, sim.StatusFilled, "cs:1", 400)
+	insert("159915", sim.Buy, sim.StatusFilled, "cs:1", 500)
+	insert("159915", sim.Sell, sim.StatusFilled, "cs:1", 500)
+	insert("588000", sim.Buy, sim.StatusPending, "cs:1", 800)
+	insert("511010", sim.Buy, sim.StatusFilled, "", 300)
+	insert("518880", sim.Buy, sim.StatusFilled, "cs:2", 100)
+	holdings, err := s.StrategyHoldings(ctx, "cs:1")
+	if err != nil || len(holdings) != 1 || holdings[0].Code != "510300" || holdings[0].Qty != 600 || holdings[0].AccountName != "策略账户" {
+		t.Fatalf("只算带这个标记、已成交、净持有大于 0 的证券：%+v %v", holdings, err)
+	}
+}

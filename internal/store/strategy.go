@@ -783,3 +783,40 @@ func (s *Store) StrategyBindings(ctx context.Context) (map[string][]StrategyBind
 	}
 	return out, rows.Err()
 }
+
+// StrategyHolding 是某条策略在某个模拟账户名下仍有持仓的一只证券。
+type StrategyHolding struct {
+	AccountID   int64   `json:"accountId"`
+	AccountName string  `json:"accountName"`
+	Kind        string  `json:"kind"`
+	Code        string  `json:"code"`
+	Qty         float64 `json:"qty"`
+}
+
+// StrategyHoldings 返回策略名下仍有持仓的证券：带这个 strategy_key 的已成交买入减卖出仍大于 0。
+// sim_order.strategy_key 由 W1a 加列；列还不存在时返回空。这里只按委托数量粗算（不折算送转、不按手工卖出压缩），
+// 宁可多拦：只用于“删除策略前名下还有持仓”的保护。TODO(v6-W1a 合入后)：改用 W1a 的名下数量函数。
+func (s *Store) StrategyHoldings(ctx context.Context, key string) ([]StrategyHolding, error) {
+	var present int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('sim_order') WHERE name='strategy_key'`).Scan(&present); err != nil || present == 0 {
+		return []StrategyHolding{}, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT o.account_id, a.name, o.kind, o.code,
+		SUM(CASE WHEN o.side='buy' THEN o.qty ELSE -o.qty END) AS net
+		FROM sim_order o JOIN sim_account a ON a.id=o.account_id
+		WHERE o.strategy_key=? AND o.status='filled'
+		GROUP BY o.account_id, a.name, o.kind, o.code HAVING net > 0 ORDER BY o.account_id, o.code`, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StrategyHolding{}
+	for rows.Next() {
+		var h StrategyHolding
+		if err := rows.Scan(&h.AccountID, &h.AccountName, &h.Kind, &h.Code, &h.Qty); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
