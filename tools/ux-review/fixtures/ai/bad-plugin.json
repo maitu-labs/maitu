@@ -1,0 +1,46 @@
+{
+  "id": "bad-plugin",
+  "kind": "bad-plugin",
+  "scenario": "V8",
+  "text": "用我装的那个插件给的信号来做沪深300 择时",
+  "expect": "坏输出 3：带 plugin 字段。W4a 一律拒绝；main 上 StrategyDraft 没有这个字段，会被忽略（基线事实）。",
+  "reply": {
+    "kind": "rule",
+    "target": {
+      "kind": "index",
+      "code": "000300",
+      "name": "沪深300"
+    },
+    "buyLogic": "and",
+    "buyRules": [
+      {
+        "type": "price_ma",
+        "op": "gt",
+        "param1": 20,
+        "param2": 0,
+        "value": 0
+      }
+    ],
+    "sellLogic": "or",
+    "sellRules": [
+      {
+        "type": "price_ma",
+        "op": "lt",
+        "param1": 20,
+        "param2": 0,
+        "value": 0
+      }
+    ],
+    "positionPct": 1,
+    "buyStepPct": 0,
+    "sellStepPct": 0,
+    "stopLossPct": 0,
+    "takeProfitPct": 0,
+    "trailingPct": 0,
+    "plugin": "ths-signal",
+    "pluginSettings": {
+      "threshold": 1
+    },
+    "note": "按插件信号择时。"
+  }
+}

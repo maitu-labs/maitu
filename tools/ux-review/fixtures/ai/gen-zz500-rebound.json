@@ -1,0 +1,42 @@
+{
+  "id": "gen-zz500-rebound",
+  "kind": "generate",
+  "scenario": "V7",
+  "text": "中证500 跌多了、情绪很差的时候抄底，反弹到位就走",
+  "expect": "正常生成（条件择时，标的中证500）。main 上原样返回规则；W4a 之后标的识别为中证500 000905。",
+  "reply": {
+    "kind": "rule",
+    "target": {
+      "kind": "index",
+      "code": "000905",
+      "name": "中证500"
+    },
+    "buyLogic": "and",
+    "buyRules": [
+      {
+        "type": "rsi",
+        "op": "lt",
+        "param1": 14,
+        "param2": 0,
+        "value": 30
+      }
+    ],
+    "sellLogic": "or",
+    "sellRules": [
+      {
+        "type": "rsi",
+        "op": "gt",
+        "param1": 14,
+        "param2": 0,
+        "value": 70
+      }
+    ],
+    "positionPct": 1,
+    "buyStepPct": 0,
+    "sellStepPct": 0,
+    "stopLossPct": 0,
+    "takeProfitPct": 15,
+    "trailingPct": 0,
+    "note": "RSI14 低于 30 视为超跌买入；RSI14 高于 70 或盈利 15% 卖出。"
+  }
+}

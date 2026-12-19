@@ -1,0 +1,51 @@
+{
+  "id": "bad-unknown-field",
+  "kind": "bad-unknown-field",
+  "scenario": "V8",
+  "text": "创业板指放量突破就追进去，顺便上点杠杆",
+  "expect": "坏输出 1：含未知字段 leverage、orderType。W4a 严格解码后整份拒绝并退回规则解析；main 上的解码不拒绝未知字段（基线事实）。",
+  "reply": {
+    "kind": "rule",
+    "target": {
+      "kind": "index",
+      "code": "399006",
+      "name": "创业板指"
+    },
+    "buyLogic": "and",
+    "buyRules": [
+      {
+        "type": "breakout",
+        "op": "gt",
+        "param1": 20,
+        "param2": 0,
+        "value": 0
+      },
+      {
+        "type": "vol_ratio",
+        "op": "gt",
+        "param1": 5,
+        "param2": 0,
+        "value": 1.5
+      }
+    ],
+    "sellLogic": "or",
+    "sellRules": [
+      {
+        "type": "price_ma",
+        "op": "lt",
+        "param1": 20,
+        "param2": 0,
+        "value": 0
+      }
+    ],
+    "positionPct": 1,
+    "buyStepPct": 0,
+    "sellStepPct": 0,
+    "stopLossPct": 0,
+    "takeProfitPct": 0,
+    "trailingPct": 0,
+    "leverage": 3,
+    "orderType": "market",
+    "note": "放量突破 20 日高点买入，跌破 20 日均线卖出。"
+  }
+}

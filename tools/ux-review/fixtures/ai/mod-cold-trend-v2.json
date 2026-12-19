@@ -1,0 +1,57 @@
+{
+  "id": "mod-cold-trend-v2",
+  "kind": "modify",
+  "scenario": "V7",
+  "after": "gen-cold-trend",
+  "text": "止损放宽一点到 10%，再加一个超买了就先卖掉的条件",
+  "expect": "修改（在 gen-cold-trend 那一版上改）。返回完整规则：止损 10%，卖出多一条 RSI14 > 75。W4a 带 base 请求时，消息里同时含两条原话，桩优先取本条。",
+  "reply": {
+    "kind": "rule",
+    "target": {
+      "kind": "index",
+      "code": "000300",
+      "name": "沪深300"
+    },
+    "buyLogic": "and",
+    "buyRules": [
+      {
+        "type": "thermo",
+        "op": "lt",
+        "param1": 0,
+        "param2": 0,
+        "value": 40
+      },
+      {
+        "type": "ma_cross",
+        "op": "cross_up",
+        "param1": 20,
+        "param2": 60,
+        "value": 0
+      }
+    ],
+    "sellLogic": "or",
+    "sellRules": [
+      {
+        "type": "price_ma",
+        "op": "lt",
+        "param1": 60,
+        "param2": 0,
+        "value": 0
+      },
+      {
+        "type": "rsi",
+        "op": "gt",
+        "param1": 14,
+        "param2": 0,
+        "value": 75
+      }
+    ],
+    "positionPct": 1,
+    "buyStepPct": 0.5,
+    "sellStepPct": 0,
+    "stopLossPct": 10,
+    "takeProfitPct": 0,
+    "trailingPct": 0,
+    "note": "在上一版基础上把止损放宽到 10%，并加一条 RSI14 高于 75 时卖出（任一卖出条件满足即卖）。"
+  }
+}
