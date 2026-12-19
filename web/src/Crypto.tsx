@@ -1,5 +1,6 @@
 import { beijingStamp, signedPct } from './fmt'
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTerminalHost } from './ui/useTerminalHost'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { MoreHorizontal, Power, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import {
@@ -58,20 +59,6 @@ const cryptoHashWith = (sym: string, v: string, m: string) => pageHref('crypto',
 
 /** 加密行情一键开启（数据源或品种为空时）：内置币安、OKX，默认 BTC、ETH。 */
 const CRYPTO_ENABLE = { sources: ['binance', 'okx'], symbols: ['BTCUSDT', 'ETHUSDT'] }
-
-/** 三栏定高（与美股页一致，W11 再提成共享 hook）：把自身顶部偏移 + 16px 写进 --term-host-top，高度在 crypto.css 里算。 */
-function useTerminalHost() {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const set = () => el.style.setProperty('--term-host-top', `${Math.round(el.getBoundingClientRect().top + window.scrollY) + 16}px`)
-    set()
-    window.addEventListener('resize', set)
-    return () => window.removeEventListener('resize', set)
-  }, [])
-  return ref
-}
 
 /** 图表高度跟着容器走（下方面板拖高时图表变矮）。 */
 function useBoxHeight(min = 200) {
