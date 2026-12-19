@@ -10,7 +10,7 @@ const html = (props) => ReactDOMServer.renderToStaticMarkup(React.createElement(
 const protectedList = [
   { code: '000333', name: '美的集团', qty: 1000, value: 60000 },
   { code: '000651', name: '格力电器', qty: 1500, value: 60000 },
-  { code: '000858', name: '五粮液', qty: 600, value: 90000 },
+  { code: '000858', name: '五 粮 液', qty: 600, value: 90000 }, // 通达信简称的字间空格要去掉
   { code: '002594', name: '比亚迪', qty: 300, value: 90000 },
 ]
 

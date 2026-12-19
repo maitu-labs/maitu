@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { RebalanceHolding, RebalanceScopeInfo, SimOrderInput } from '../api'
 import { bigNum, money, pct } from '../fmt'
 import { SecName } from './SecName'
+import { cleanSecName } from './secNameModel'
 
 /**
  * 统一的模拟调仓预览（方案 v6 §4.5、§6.5）：三个入口共用（页头“调仓 ▾”、提案“预览”、策略“上模拟盘跟踪”）。
@@ -43,7 +44,7 @@ export function rebalanceSourceText(info: RebalanceScopeInfo, note?: string): st
 
 /** 名称 + 代码；名称缺失时只写代码。 */
 function holdingLabel(h: RebalanceHolding, names?: Record<string, string>): string {
-  const name = h.name || names?.[h.code] || ''
+  const name = cleanSecName(h.code, h.name || names?.[h.code])
   return name ? `${name} ${h.code}` : h.code
 }
 

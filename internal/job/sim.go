@@ -590,7 +590,7 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 				plan.Protected = append(plan.Protected, PlanHolding{Code: ps.Code, Name: v.Names[ps.Code], Qty: ps.Qty, Value: ps.Value})
 			} else if !scope.BuyOnly {
 				if rest := ps.Qty - scope.OwnedQty(ps.Code, ps.Qty); rest > 1e-6 {
-					plan.Protected = append(plan.Protected, PlanHolding{Code: ps.Code, Name: v.Names[ps.Code], Qty: rest, Value: rest * ps.Price, InScope: true})
+					plan.Protected = append(plan.Protected, PlanHolding{Code: ps.Code, Name: v.Names[ps.Code], Qty: rest, Value: math.Round(rest*ps.Price*100) / 100, InScope: true})
 				}
 			}
 		}
