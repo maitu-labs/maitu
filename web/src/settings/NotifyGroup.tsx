@@ -14,6 +14,7 @@ import { EmptyState, ErrorState, LoadingState } from '../ui/StateViews'
 import { settingText } from './settingsIndex'
 import { errorText } from './instantChange'
 import { useInstant } from './useInstant'
+import { Desc } from './SettingInfo'
 
 type AutoKey = 'signals' | 'daily' | 'dailyBrief' | 'dailyBriefModel' | 'weekly' | 'opsAlerts'
 type Draft = { id: number; kind: string; name: string; config: Record<string, string>; masked: Record<string, string>; enabled: boolean }
@@ -137,7 +138,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
 
   const auto = (key: AutoKey, extra?: Partial<Parameters<typeof SwitchRow>[0]>) => {
     const text = settingText(`notify.${key}`)
-    return <SwitchRow settingKey={`notify.${key}`} title={text.title} description={text.desc} checked={!!state[key]} busy={busy === key}
+    return <SwitchRow settingKey={`notify.${key}`} title={text.title} description={<Desc text={text.desc} more={text.more} />} checked={!!state[key]} busy={busy === key}
       onChange={(next) => { void toggleAuto(key, next) }} {...extra} />
   }
   const editingKind = draft ? kindOf(draft.kind) : undefined
@@ -146,10 +147,16 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
 
   return (
     <>
-      <SettingGroup title="收盘后自动推送" description={enabledChannels ? `推到下面已启用的 ${enabledChannels} 个机器人。` : '还没有启用的机器人：先在本页最下面添加一个，再打开需要的推送。'}>
-        {auto('signals', { description: state.signals ? `已开启：自动推送 ${state.since || '开启后'} 起新出现的底部观察区、顶部警戒区、正式买卖信号及估值档切换。` : settingText('notify.signals').desc })}
+      {/* v5 W10（D2c）：分组标题下不写说明；没有机器人时给一个直达“添加机器人”的按钮，不用滚到页底找。 */}
+      <SettingGroup title="收盘后自动推送"
+        actions={enabledChannels
+          ? <span className="tag tag-muted">推到 {enabledChannels} 个机器人</span>
+          : state.kinds.length > 0 && <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => { startAdd(); document.getElementById('notify-channels')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>
+            <Plus className="h-3.5 w-3.5" aria-hidden />先添加机器人
+          </button>}>
+        {auto('signals', state.signals ? { description: <Desc text={`自 ${state.since || '开启后'} 起推送新信号`} more={settingText('notify.signals').more} /> } : undefined)}
         {auto('daily')}
-        <SettingRow title="试发一份收盘简报" description="立即向已启用的机器人发送最新的收盘简报，确认格式和渠道都正常。"
+        <SettingRow title="试发一份收盘简报" description={<Desc text="发一份最新简报确认能收到" more="立即向已启用的机器人发送最新的收盘简报，确认格式和渠道都正常。" />}
           control={<button type="button" className="btn h-8 px-3 text-xs" disabled={dailyBusy || enabledChannels === 0} onClick={() => { void sendDailyPreview() }}>
             <Send className="h-3.5 w-3.5" aria-hidden />{dailyBusy ? '发送中…' : '立即试发'}
           </button>} />
@@ -159,21 +166,21 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
         {auto('opsAlerts')}
       </SettingGroup>
 
-      <SettingGroup title={<span className="inline-flex items-center gap-1">资讯弹出<HelpTip helpKey="notify-settings" label="资讯弹出" /></span>} description="哪些资讯在右下角弹出。改了立即生效，提示里 5 秒内可以撤销。" id="news-notify">
+      <SettingGroup title={<span className="inline-flex items-center gap-1">资讯弹出<HelpTip helpKey="notify-settings" label="资讯弹出" /></span>} id="news-notify">
         <NotifySettings config={config} onConfig={(c) => { onConfig(c); onAudit() }} />
       </SettingGroup>
 
       <SettingGroup title="资讯推送到机器人">
-        <SwitchRow settingKey="news.push.enabled" title={pushText.title} description={`${pushText.desc}同一事件只推一次，每个机器人 10 分钟最多 5 条，超出合并成一条摘要。`}
+        <SwitchRow settingKey="news.push.enabled" title={pushText.title} description={<Desc text={pushText.desc} more={pushText.more} />}
           badge="出厂默认：关" checked={pushOn} disabled={!config} busy={!config} onChange={(next) => { void togglePush(next) }} />
       </SettingGroup>
 
-      <SettingGroup title={channelsText.title} description={channelsText.desc} id="notify-channels"
+      <SettingGroup title={channelsText.title} description={<Desc text={channelsText.desc} more={channelsText.more} />} id="notify-channels"
         actions={state.kinds.length > 0 && <button type="button" className="btn btn-primary h-8 px-3 text-xs" onClick={startAdd} disabled={!!draft}><Plus className="h-3.5 w-3.5" aria-hidden />添加机器人</button>}>
         <div data-setting-key="notify.channels">
           {state.kinds.length === 0 && <p className="setting-note">当前版本没有可用的推送渠道类型。</p>}
           {state.channels.length === 0 && !draft && state.kinds.length > 0 && (
-            <EmptyState title="还没有添加机器人" hint="点右上角“添加机器人”，选平台、填 Webhook 地址就能收到推送。Telegram 会自动走“网络”里的海外出站代理。"
+            <EmptyState title="还没有添加机器人" hint="选平台、填 Webhook 地址就能收到推送。"
               action={{ label: '添加机器人', onClick: startAdd }} />
           )}
           {state.channels.map((c) => {
@@ -181,7 +188,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
             const summary = (kindOf(c.kind)?.fields ?? []).map((f) => `${f.label}：${c.config[f.key] || '—'}`).join(' · ')
             return (
               <SettingRow key={c.id} title={c.name} badge={c.enabled ? '已启用' : '已停用'}
-                description={<>{c.kindLabel}{summary ? ` · ${summary}` : ''}{t && !t.busy && (t.ok ? <span className="ok-text"> · 测试消息已发出</span> : <span className="bad-text"> · {t.error}</span>)}</>}
+                description={<>{summary ? <Desc text={c.kindLabel} more={summary} /> : c.kindLabel}{t && !t.busy && (t.ok ? <span className="ok-text"> · 测试消息已发出</span> : <span className="bad-text"> · <Desc text="发送失败" more={t.error} /></span>)}</>}
                 control={<>
                   <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" disabled={t?.busy} onClick={() => { void test(c) }}><Send className="h-3.5 w-3.5" aria-hidden />{t?.busy ? '发送中…' : '发测试消息'}</button>
                   <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" disabled={!!draft} onClick={() => startEdit(c)}>编辑</button>
@@ -223,7 +230,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
       </SettingGroup>
 
       {state.logs.length > 0 && (
-        <SettingGroup title="最近发送记录" description="推送到机器人的最近几条消息与结果。">
+        <SettingGroup title="最近发送记录">
           <div className="table-scroll">
             <table className="table static">
               <thead><tr><th>时间</th><th>消息</th><th>结果</th></tr></thead>

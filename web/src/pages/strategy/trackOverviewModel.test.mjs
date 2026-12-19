@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { excessCell, hitCell, maxDDCell, overviewHeadline, positionVerdictText, samplesCell, sortRows, TIER_META, zeroSignalReason } from './trackOverviewModel.ts'
+import { excessCell, hitCell, maxDDCell, METRIC_COLUMNS, oneValueCell, overviewHeadline, pendingRowText, positionVerdictText, rowTrackRecord, samplesCell, sortRows, TIER_META, valueSide, zeroSignalReason } from './trackOverviewModel.ts'
+import { compactTrackView } from '../../ui/trackRecordModel.ts'
 
 const none = (note) => ({ samples: 0, sampleOf: '', hitRate: null, excess: null, excessOf: '', maxDD: null, maxDDOf: '', note, available: false })
 
@@ -106,4 +107,65 @@ test('“为什么这样分档”：先写这一行的证据，再写命中的�
   const empty = tierExplain(row({ tier: 'watch', backtest: none('还没算过') }))
   assert.equal(empty[0], '回测：还没算过；上线：还没有记录。')
   assert.match(empty[1], /没有跑输的证据/)
+})
+
+// ---- v5 W8（U7）：一格一个值 + 紧凑战绩徽章 ----
+const liveOK = { samples: 42, sampleOf: '次已到期', hitRate: 0.6, excess: 0.012, excessOf: '20 日平均超额', maxDD: -0.05, maxDDOf: '持有期内最大回撤（平均）', available: true }
+const NOW = new Date('2026-12-18T10:00:00+08:00')
+
+test('有回测时每格只写回测的一个值；上线样本也够时，上线的数进悬停而不是第二行', () => {
+  const r = row({ live: liveOK, liveCount: 50, sufficient: true })
+  assert.equal(valueSide(r), 'backtest')
+  for (const col of METRIC_COLUMNS) {
+    const cell = oneValueCell(r, col.fn, 30)
+    assert.equal(cell.side, 'backtest')
+    assert.ok(!(/回测/.test(cell.text) && /上线/.test(cell.text)), `${col.key}: ${cell.text}`)
+    assert.match(cell.title, /^回测/)
+    assert.match(cell.title, /上线跟踪：/)
+  }
+  assert.equal(oneValueCell(r, excessCell, 30).text, '−2.6%')
+})
+
+test('没有回测、上线样本够了取上线；两边都没有时整行合成一句，不写“样本不足”', () => {
+  const none = (note) => ({ samples: 0, sampleOf: '', hitRate: null, excess: null, excessOf: '', maxDD: null, maxDDOf: '', note, available: false })
+  const ev = row({ kind: 'alert', group: 'event', backtest: none('没有历史回放，战绩从上线开始累计'), live: liveOK, liveCount: 50, sufficient: true })
+  assert.equal(valueSide(ev), 'live')
+  assert.equal(oneValueCell(ev, hitCell, 30).text, '60%')
+  assert.match(oneValueCell(ev, hitCell, 30).title, /^上线跟踪/)
+  const pending = row({ kind: 'news', group: 'event', backtest: none('没有历史回放，战绩从上线开始累计'), live: { ...none('样本不足'), sampleOf: '次已到期' }, liveCount: 6 })
+  assert.equal(valueSide(pending), null)
+  assert.equal(oneValueCell(pending, hitCell, 30), null)
+  for (const r of [pending, { ...pending, kind: 'news_ai' }]) {
+    const text = pendingRowText(r)
+    assert.doesNotMatch(text, /样本不足/)
+    assert.ok(!(/回测/.test(text) && /上线/.test(text)), text)
+  }
+})
+
+test('战绩徽章只搬运接口字段：样本没攒够写进度 n/30，够了写上线超额；平均收益不冒充超额', () => {
+  const r = row({ liveCount: 7 })
+  const rec = rowTrackRecord(r, 20, 30)
+  assert.equal(rec.backtest.excess, -0.0257)
+  assert.equal(rec.backtest.baseline.label, '只看估值')
+  assert.equal(rec.live.count, 7)
+  const view = compactTrackView(rec, NOW)
+  assert.equal(view.text, '超额 −2.6% · 上线 7/30')
+  assert.deepEqual(view.progress, { count: 7, min: 30 })
+  assert.doesNotMatch(view.text, /样本不足/)
+
+  const good = rowTrackRecord(row({ live: liveOK, liveCount: 50, sufficient: true, verdict: 'beats_baseline' }), 20, 30)
+  assert.equal(compactTrackView(good, NOW).text, '超额 −2.6% · 上线超额 +1.2%')
+
+  const ret = rowTrackRecord(row({ live: { ...liveOK, excessOf: '20 日平均收益' }, liveCount: 50, sufficient: true }), 20, 30)
+  assert.equal(ret.live.avgExcess, null)
+  assert.equal(ret.live.avgRet, 0.012)
+  assert.doesNotMatch(compactTrackView(ret, NOW).text, /上线超额/)
+
+  const hold = rowTrackRecord(row({ backtest: { ...row().backtest, excessOf: '年化，对买入持有' } }), 20, 30)
+  assert.equal(hold.backtest.baseline.name, 'hold')
+  const timing = rowTrackRecord(row({ kind: 'timing', backtest: { ...row().backtest, samples: 12, sampleOf: '次信号' } }), 20, 30)
+  assert.equal(timing.backtest.signals, 12)
+  assert.equal(timing.backtest.hitRate, 0.54)
+  const noBt = rowTrackRecord(row({ backtest: { ...row().backtest, available: false } }), 20, 30)
+  assert.equal(noBt.backtest, null)
 })

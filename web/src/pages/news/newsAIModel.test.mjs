@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { NOT_DIGESTED_NOTE, RULE_SUMMARY_CHARS, digestView, horizonLine, ruleDigest, todayTopLine, trackShort } from './newsAIModel.ts'
+import { NOT_DIGESTED_NOTE, RULE_SUMMARY_CHARS, aiStatusTag, digestView, horizonLine, ruleDigest, todayTopLine, trackShort } from './newsAIModel.ts'
 
 const longBody = '中国人民银行决定于 12 月 15 日下调金融机构存款准备金率 0.5 个百分点，释放长期资金约 1 万亿元，以支持实体经济，保持流动性合理充裕，并引导市场利率下行。'
 const digest = { summary: '央行降准 0.5 个百分点', targets: [{ type: 'industry', code: '881155', name: '银行' }], direction: '利好', evidence: '下调金融机构存款准备金率 0.5 个百分点', newsId: 'a:1', at: 1 }
@@ -51,4 +51,12 @@ test('todayTopLine prefers the AI summary and falls back to the headline', () =>
   const on = { configured: true, llmTags: true, enabled: true }
   assert.deepEqual(todayTopLine({ title: '【央行降准】正文', ai: digest }, on), { text: '央行降准 0.5 个百分点', mode: 'ai' })
   assert.deepEqual(todayTopLine({ title: '【央行宣布降准】正文' }, null), { text: '央行宣布降准', mode: 'rule' })
+})
+
+test('aiStatusTag turns the not-enabled reason into a short tag with a settings link', () => {
+  assert.equal(aiStatusTag(null), null)
+  assert.equal(aiStatusTag({ configured: true, llmTags: true, enabled: true }), null)
+  assert.deepEqual(aiStatusTag({ configured: false, llmTags: true, enabled: false, reason: '还没有配置 AI 模型' }), { label: '未配置 AI', title: '还没有配置 AI 模型', href: '#/system/settings?tab=ai' })
+  assert.deepEqual(aiStatusTag({ configured: true, llmTags: false, enabled: false }), { label: 'AI 摘要未开', title: '资讯 AI 摘要没有生效', href: '#/system/settings?tab=ai&item=news.llmTags' })
+  assert.equal(aiStatusTag({ configured: true, llmTags: true, enabled: false, reason: '今日额度已用完' }).href, '')
 })

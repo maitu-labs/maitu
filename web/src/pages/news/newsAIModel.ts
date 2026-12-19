@@ -63,3 +63,15 @@ export function todayTopLine(item: { title?: string; content?: string; category?
   const chars = Array.from(headline)
   return { text: chars.length > RULE_SUMMARY_CHARS ? `${chars.slice(0, RULE_SUMMARY_CHARS).join('')}…` : headline || view.summary, mode: 'rule' }
 }
+
+/**
+ * v5 W7（方案 6.5）：AI 没生效时的原因不再写成一行小字，改成规则摘要块上的一个小标签（悬停看原因，详细说明在 ⓘ）。
+ * 生效时返回 null。href 为空表示没有可直接去的设置项。
+ */
+export function aiStatusTag(status: NewsAIStatus | null | undefined): { label: string; title: string; href: string } | null {
+  if (!status || status.enabled) return null
+  const title = status.reason ?? '资讯 AI 摘要没有生效'
+  if (!status.configured) return { label: '未配置 AI', title, href: '#/system/settings?tab=ai' }
+  if (!status.llmTags) return { label: 'AI 摘要未开', title, href: '#/system/settings?tab=ai&item=news.llmTags' }
+  return { label: 'AI 未生效', title, href: '' }
+}

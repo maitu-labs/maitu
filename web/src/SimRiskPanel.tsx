@@ -89,7 +89,8 @@ export default function SimRiskPanel({ usage, names, onChanged }: { usage?: SimR
         {rules?.halted ? <ShieldAlert className="h-4 w-4 text-[var(--bad)]" /> : <ShieldCheck className="h-4 w-4 text-[var(--ok)]" />}
         <strong>风控额度</strong>
         <HelpTip helpKey="risk-quota" label="风控额度" />
-        <span className="muted small">{usage ? `${usage.date.slice(5)} · ` : ''}与下单时的风控检查同口径，所有下单路径都经过它</span>
+        {/* v5 W10：口径说明（与下单时的风控检查同口径，所有下单路径都经过它）收进 ⓘ，这里只留日期。 */}
+        {usage && <span className="muted mono small">{usage.date.slice(5)}</span>}
         <span className="ml-auto" />
         {rules && !draft && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setDraft(toDraft(rules))}>编辑规则</button>}
         {rules && <button type="button" title="模拟盘全局熔断开关" disabled={busy} onClick={toggleHalt}
@@ -106,7 +107,7 @@ export default function SimRiskPanel({ usage, names, onChanged }: { usage?: SimR
       </div>}
       {bars.length > 0 && <div className="mt-1 grid gap-3">{bars.map((bar) => <QuotaMeter key={bar.key} bar={bar} />)}</div>}
       {!draft && <div className="flex flex-wrap gap-1.5 small">
-        {summary.length ? summary.map((s) => <span key={s} className="tag tag-muted">{s}</span>) : !usage && <span className="muted">未设置额外限额（仍执行资金、可卖数量、整手与单笔上限等基础检查）</span>}
+        {summary.length ? summary.map((s) => <span key={s} className="tag tag-muted">{s}</span>) : !usage && <span className="muted">未设置额外限额</span>}
       </div>}
       {draft && <div className="space-y-2">
         <div className="form-grid">
@@ -154,6 +155,6 @@ function quotaHeadline(bars: QuotaBar[], halted: boolean): { text: string; tone:
   if (full.length) return { text: `${full.map((b) => b.label).join('、')}已到上限，再下单会被拦下`, tone: 'bad' }
   const near = bars.filter((b) => b.tone === 'warn')
   if (near.length) return { text: `${near.map((b) => b.label).join('、')}已用到 80% 以上`, tone: 'warn' }
-  if (bars.every((b) => b.tone === 'none')) return { text: '没有设置额度上限：只做资金、可卖数量、整手等基础检查（可在“编辑规则”里设上限）', tone: 'ok' }
+  if (bars.every((b) => b.tone === 'none')) return { text: '没有设置额度上限，只做基础检查', tone: 'ok' }
   return { text: '今天的风控额度充足', tone: 'ok' }
 }

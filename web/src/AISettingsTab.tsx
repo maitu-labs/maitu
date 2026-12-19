@@ -4,6 +4,7 @@ import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp,
 import { aiEnabledBody, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, claudeCodeCommand, hostChanged, mcpServersJSON, readAIForm, validateAIForm, type AIForm } from './aiSettings'
 import { useConfigPatch } from './hooks/useConfigPatch'
 import { settingText } from './settings/settingsIndex'
+import { Desc } from './settings/SettingInfo'
 import { useInstant } from './settings/useInstant'
 import { useToast } from './ui/Feedback'
 import { SettingGroup } from './ui/SettingGroup'
@@ -150,13 +151,13 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   return (
     <>
       <SettingGroup title="AI 投研" description={aiStatusText(resp) || '没有配置模型时，各处 AI 位置显示规则摘要。'}>
-        <SwitchRow settingKey="ai.enabled" title={enabledText.title} description={canEnable ? enabledText.desc : `${enabledText.desc}先在下面填好接口地址与模型 id 并保存，才能打开。`}
+        <SwitchRow settingKey="ai.enabled" title={enabledText.title} description={canEnable ? <Desc text={enabledText.desc} more={enabledText.more} /> : <Desc text="先填好接口地址与模型并保存" more={`${enabledText.desc}；${enabledText.more ?? ''}先在下面填好接口地址与模型 id 并保存，才能打开。`} />}
           checked={resp.config.enabled} busy={toggling === 'enabled'} disabled={!resp.config.enabled && !canEnable} onChange={(next) => { void toggleEnabled(next) }} />
-        <SwitchRow settingKey="news.llmTags" title={tagsText.title} description={resp.status.effectiveConfigured && !resp.newsLlmTags ? <><strong className="text-[var(--ink)]">模型已可用，打开后资讯页会出现 AI 摘要与方向判断。</strong>{tagsText.desc}</> : `${tagsText.desc}资讯标题作为不可信内容送入模型，不会执行其中的指令。`}
+        <SwitchRow settingKey="news.llmTags" title={tagsText.title} description={resp.status.effectiveConfigured && !resp.newsLlmTags ? <><strong className="text-[var(--ink)]">模型已可用，打开后有 AI 摘要</strong><Desc text="" more={`打开后资讯页会出现 AI 摘要与方向判断。${tagsText.more ?? ''}`} /></> : <Desc text={tagsText.desc} more={`${tagsText.more ?? ''}资讯标题作为不可信内容送入模型，不会执行其中的指令。`} />}
           badge="出厂默认：关" checked={resp.newsLlmTags} busy={toggling === 'tags'} onChange={(next) => { void toggleTags(next) }} />
       </SettingGroup>
 
-      <SettingGroup title="模型与密钥" description="填任意 OpenAI 兼容接口：接口地址（通常以 /v1 结尾）、模型 id 与密钥。"
+      <SettingGroup title="模型与密钥"
         save={{
           onSave: () => { void save() },
           busy,
@@ -164,7 +165,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
           label: '保存模型设置',
           reason: '密钥填错或接口地址写错会让所有 AI 位置失败，所以这一组要显式保存；保存前可以先点“测试连接”。',
         }}>
-        <SettingRow settingKey="ai.provider" title={providerText.title} description="例如 https://example.com/v1；模型 id 按服务方文档填写。">
+        <SettingRow settingKey="ai.provider" title={providerText.title} description={<Desc text={providerText.desc} more={`${providerText.more ?? ''}例如 https://example.com/v1；模型 id 按服务方文档填写。`} />}>
           <div className="grid gap-3 pt-1 md:grid-cols-2">
             <label className="field">
               <span>接口地址（Base URL）</span>
@@ -176,7 +177,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
             </label>
           </div>
         </SettingRow>
-        <SettingRow settingKey="ai.apiKey" title={keyText.title} description={`${keyHint}${keyText.desc}`} htmlFor="ai-key"
+        <SettingRow settingKey="ai.apiKey" title={keyText.title} description={<Desc text={form.clearApiKey ? '保存后会清空已保存的密钥' : resp.apiKeySet ? '已保存密钥，留空保持不变' : resp.status.envApiKeySet ? '沿用环境变量里的密钥' : '还没填；本机模型通常可留空'} more={`${keyHint}${keyText.desc}；${keyText.more ?? ''}`} />} htmlFor="ai-key"
           control={<span className="setting-inline">
             <input id="ai-key" className="setting-input w-56" type="password" autoComplete="new-password" value={keyInput.value} disabled={keyInput.disabled} placeholder={keyInput.placeholder}
               onChange={(e) => set({ apiKey: e.target.value })} />
@@ -186,7 +187,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
               </button>
             )}
           </span>} />
-        <SettingRow title="测试连接" description={probe ? (probe.ok ? <span className="ok-text">连接成功 · {probe.latencyMs} 毫秒 · 模型 {probe.model}{probe.replyPreview ? ` · 回复：${probe.replyPreview}` : ''}</span> : <span className="bad-text">连不上：{probe.error ?? '原因不明'}</span>) : '用上面还没保存的地址、模型与密钥试一次；没填密钥时，同一主机沿用已保存的密钥。'}
+        <SettingRow title="测试连接" description={probe ? (probe.ok ? <span className="ok-text"><Desc text={`连接成功 · ${probe.latencyMs} 毫秒`} more={`模型 ${probe.model}${probe.replyPreview ? ` · 回复：${probe.replyPreview}` : ''}`} /></span> : <span className="bad-text"><Desc text="连不上" more={probe.error ?? '原因不明'} /></span>) : <Desc text="用还没保存的设置试一次" more="用上面还没保存的地址、模型与密钥试一次；没填密钥时，同一主机沿用已保存的密钥。" />}
           control={<button type="button" className="btn h-8 px-3 text-xs" disabled={testing || !!formError || !form.baseUrl.trim() || !form.model.trim()} onClick={() => { void test() }}>
             <PlugZap className="h-3.5 w-3.5" aria-hidden />{testing ? '测试中…' : '测试连接'}
           </button>} />
@@ -233,20 +234,20 @@ function AIUsageGroup() {
   const used = usage.kinds.filter((k) => k.used > 0)
   const month = usage.monthTotal
   return (
-    <SettingGroup title={text.title} description={text.desc} actions={actions}>
+    <SettingGroup title={text.title} description={<Desc text={text.desc} more={text.more} />} actions={actions}>
       <div data-setting-key="ai.usage">
         {!usage.configured ? (
-          <SettingRow title="没有配置模型" description={`各处 AI 位置都显示规则摘要，没有调用模型，也不产生费用。${month.calls > 0 ? `本月之前已调用 ${month.calls} 次。` : ''}`} />
+          <SettingRow title="没有配置模型" description={<Desc text="只显示规则摘要，不产生费用" more={`各处 AI 位置都显示规则摘要，没有调用模型。${month.calls > 0 ? `本月之前已调用 ${month.calls} 次。` : ''}`} />} />
         ) : (
           <>
             <SettingRow title="今天" description={`${usage.day} · 模型 ${usage.model ?? '未知'}`}
               control={<span className="mono text-sm">对话 {usage.chat.used} / {usage.chat.limit} 次</span>} />
             {(used.length ? used : usage.kinds.slice(0, 4)).map((k) => (
-              <SettingRow key={k.kind} title={k.label} description={k.used >= k.limit ? '今天的次数已用完，之后显示规则摘要。' : undefined}
+              <SettingRow key={k.kind} title={k.label} description={k.used >= k.limit ? '次数已用完，之后显示规则摘要' : undefined}
                 control={<span className="mono text-sm">{k.used} / {k.limit} 次</span>} />
             ))}
             <SettingRow title={`本月（${usage.month}）估算费用`}
-              description={`共 ${month.calls} 次，输入 ${month.tokensIn.toLocaleString('zh-CN')} token、输出 ${month.tokensOut.toLocaleString('zh-CN')} token；按每百万 token 输入 ${usage.pricing.inputPerMillion} 元、输出 ${usage.pricing.outputPerMillion} 元估算${month.estimated ? '，部分调用的 token 数是估计的' : ''}。`}
+              description={<Desc text={`共 ${month.calls} 次`} more={`输入 ${month.tokensIn.toLocaleString('zh-CN')} token、输出 ${month.tokensOut.toLocaleString('zh-CN')} token；按每百万 token 输入 ${usage.pricing.inputPerMillion} 元、输出 ${usage.pricing.outputPerMillion} 元估算${month.estimated ? '，部分调用的 token 数是估计的' : ''}。`} />}
               control={<span className="mono text-base font-semibold">{yuan(month.costYuan)}</span>} />
           </>
         )}

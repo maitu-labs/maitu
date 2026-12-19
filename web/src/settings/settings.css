@@ -51,6 +51,7 @@
   .settings-page .audit-list .audit-text { font-size: 13px; line-height: 1.55; color: var(--ink); }
   .settings-page .audit-list details { grid-column: 2; font-size: 12px; color: var(--ink-2); }
   .settings-page .audit-list summary { width: fit-content; cursor: pointer; color: var(--ink-3); }
+  .settings-page .audit-list .audit-repeat { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
   .settings-page .audit-list pre { margin: 6px 0 0; padding: 8px; overflow-x: auto; border-radius: var(--radius-sm); background: var(--bg-subtle); font-size: 11px; white-space: pre-wrap; word-break: break-all; }
 
   /* 搜索或 ?item= 定位到的那一行闪一下 */

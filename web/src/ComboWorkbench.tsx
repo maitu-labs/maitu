@@ -11,6 +11,8 @@ import { useTheme } from './theme'
 import ResearchReportActions from './ResearchReport'
 import { comboReport } from './researchReports'
 import { ErrorState } from './ui/StateViews'
+import { BacktestWorkbench } from './BacktestWorkbench'
+import { DateField } from './ui/TimeDateField'
 
 const thermo = [
   ['layered', '估值底仓＋温度计加减仓'], ['thermometer', '温度计信号持仓'], ['valuation', '估值档持仓'],
@@ -49,38 +51,42 @@ export default function ComboWorkbench() {
     finally { setBusy(false) }
   }
 
-  return <div className="space-y-4">
-    <form className="panel space-y-3 p-4" onSubmit={run}>
-      <div className="flex flex-wrap items-center justify-between gap-2"><strong>母组合配置</strong><button type="submit" className="btn btn-primary" disabled={busy || rows.some(row => !row.key || !Number.isFinite(row.weight))}><Play size={15} />{busy ? '正在回测…' : '运行母组合'}</button></div>
-      <fieldset disabled={busy} className="space-y-2">
-        {rows.map((row, i) => <div className="grid items-end gap-2 grid-cols-[minmax(0,1fr)_minmax(5rem,8rem)_auto]" key={i}>
+  const invalid = rows.some(row => !row.key || !Number.isFinite(row.weight))
+  // v5 W8（方案 5.3、6.6）：母组合是策略回测的第 6 个工作台（#/strategy/backtest?workbench=combo），统一“左参数 + 右结果”。
+  // 运行按钮在参数栏标题上（收起时挪到结果区顶部），用 form 属性提交左栏的表单。日期框按回车只确认日期，不提交表单（避免用到还没确认的旧值）。
+  return <BacktestWorkbench workbench="combo" paramsTitle="母组合配置"
+    paramsActions={<button type="submit" form="combo-workbench-form" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy || invalid}><Play size={13} />{busy ? '正在回测…' : '运行母组合'}</button>}
+    params={<form id="combo-workbench-form" className="grid gap-3" onSubmit={run}
+      onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type === 'text') e.preventDefault() }}>
+      <fieldset disabled={busy} className="grid gap-2">
+        {rows.map((row, i) => <div className="grid items-end gap-2 grid-cols-[minmax(0,1fr)_4.5rem_auto]" key={i}>
           <label className="field min-w-0"><span>子策略 {i + 1}</span><select required value={row.key} onChange={e => setRows(rows.map((item, index) => index === i ? { ...item, key: e.target.value } : item))}>
             <option value="">选择子策略</option>
             <optgroup label="大盘温度策略">{thermo.map(([key, label]) => <option key={key} value={`temp:${key}`} disabled={rows.some((r, j) => j !== i && r.key === `temp:${key}`)}>{label}</option>)}</optgroup>
             {saved.length > 0 && <optgroup label="已保存策略">{saved.map(item => <option key={item.id} value={`saved:${item.id}`} disabled={rows.some((r, j) => j !== i && r.key === `saved:${item.id}`)}>{item.name} · {item.spec.rotation ? '轮动' : '自定义'}</option>)}</optgroup>}
           </select></label>
-          <label className="field"><span>初始权重</span><input aria-label={`初始权重 ${i + 1}`} type="number" min="0" step="any" required value={Number.isFinite(row.weight) ? row.weight : ''} onChange={e => setRows(rows.map((item, index) => index === i ? { ...item, weight: e.target.valueAsNumber } : item))} /></label>
+          <label className="field" title="按比例归一化"><span>权重</span><input aria-label={`初始权重 ${i + 1}`} type="number" min="0" step="any" required value={Number.isFinite(row.weight) ? row.weight : ''} onChange={e => setRows(rows.map((item, index) => index === i ? { ...item, weight: e.target.valueAsNumber } : item))} /></label>
           <button type="button" aria-label={`移除子策略 ${i + 1}`} className="btn btn-ghost" disabled={rows.length <= 2} onClick={() => setRows(rows.filter((_, index) => index !== i))}><X size={15} /></button>
         </div>)}
-        <button type="button" className="btn btn-ghost" disabled={rows.length >= 6} onClick={() => setRows([...rows, { key: '', weight: 25 }])}><Plus size={14} /> 添加子策略</button>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="field"><span>配置与再平衡</span><select value={rebalance} onChange={e => setRebalance(e.target.value as ComboRun['rebalance'])}>{rebalanceModes.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
-          <label className="field"><span>起始日（可选）</span><input type="date" value={period.from} onChange={e => setPeriod({ ...period, from: e.target.value })} /></label>
-          <label className="field"><span>结束日（可选）</span><input type="date" value={period.to} onChange={e => setPeriod({ ...period, to: e.target.value })} /></label>
-          <label className="field"><span>样本外起始日</span><input type="date" value={period.split} onChange={e => setPeriod({ ...period, split: e.target.value })} /></label>
-          <label className="field" title="母组合再平衡按双边成交额收取；同时作为温度计子策略自身的交易成本"><span>交易成本（bp）</span><input type="number" min={0} max={200} step={1} value={period.costBps ?? 0} onChange={e => setPeriod({ ...period, costBps: Math.min(200, Math.max(0, e.target.valueAsNumber || 0)) })} /></label>
+        <button type="button" className="btn btn-ghost justify-self-start" disabled={rows.length >= 6} onClick={() => setRows([...rows, { key: '', weight: 25 }])}><Plus size={14} /> 添加子策略</button>
+        <div className="bt-form-2">
+          <label className="col-span-2" title="逆波动率使用最近 60 个共同交易日收益，至少积累 20 个收益样本后生效"><span>配置与再平衡</span><select value={rebalance} onChange={e => setRebalance(e.target.value as ComboRun['rebalance'])}>{rebalanceModes.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+          <label><span>起始日</span><DateField allowEmpty placeholder="留空自动" value={period.from} onCommit={from => setPeriod({ ...period, from })} /></label>
+          <label><span>结束日</span><DateField allowEmpty placeholder="留空到最新" value={period.to} onCommit={to => setPeriod({ ...period, to })} /></label>
+          <label title="之前为样本内，之后为样本外"><span>样本外起始</span><DateField allowEmpty value={period.split} onCommit={split => setPeriod({ ...period, split })} /></label>
+          <label title="母组合再平衡按双边成交额收取；同时作为温度计子策略自身的交易成本"><span>交易成本</span><span className="bt-unit"><input type="number" min={0} max={200} step={1} value={period.costBps ?? 0} onChange={e => setPeriod({ ...period, costBps: Math.min(200, Math.max(0, e.target.valueAsNumber || 0)) })} /><span>bp</span></span></label>
         </div>
       </fieldset>
-      <p className="muted small">初始权重按比例归一化。逆波动率使用最近 60 个共同交易日收益，至少积累 20 个收益样本后生效。母组合再平衡不另扣费用。</p>
-      {error && <ErrorState error={error} />}
-    </form>
+    </form>}>
+    {error && <ErrorState error={error} />}
+    {!result && !error && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">{busy ? '正在回测母组合…' : '在左栏选好子策略和权重后点“运行母组合”。'}</div>}
     {result && <BacktestConclusion conclusion={backtestConclusion({
       subject: '这个组合', from: result.summary.from || result.dates[0], to: result.summary.to || result.dates.at(-1), cagr: result.summary.cagr, maxDD: result.summary.maxDD,
       insufficient: isInsufficient(result),
     })} />}
     {result && <BacktestSufficiencyNotice value={result} />}
     {result && <ComboReport result={result} />}
-  </div>
+  </BacktestWorkbench>
 }
 
 function ComboReport({ result }: { result: ComboResult }) {

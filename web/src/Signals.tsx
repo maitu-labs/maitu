@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Info, Radio } from 'lucide-react'
+import { Radio } from 'lucide-react'
 import { api, type ScoreSeries, type SignalsResp } from './api'
 import EChart from './EChart'
 import { asMarkers, priceWithSignals } from './charts'
@@ -8,6 +8,7 @@ import { useChartTheme } from './hooks/useChartTheme'
 import { ErrorState, LoadingState, EmptyState } from './ui/StateViews'
 import { zeroSignalReason } from './pages/strategy/trackOverviewModel'
 import { HelpTip } from './ui/HelpTip'
+import { Panel } from './ui/Panel'
 
 const FILTERS = [
   { key: 'signal', label: '正式买卖信号', types: ['BUY_DIP', 'SELL_PEAK'] },
@@ -65,17 +66,11 @@ export default function Signals() {
 
   return (
     <section id="timing-signals" aria-label="择时信号" className="flex flex-col gap-3" data-ux-block="timing-signals" data-help-key="timing-signals">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="m-0 flex items-center gap-1 text-base font-semibold">择时信号<HelpTip helpKey="timing-signals" label="择时信号" /></h2>
-          <p className="sub mt-1">
-            把左侧「冰点/过热观察」与右侧「企稳/回落确认」分成两步，避免下跌途中过早抄底、上涨途中过早卖飞。
-          </p>
-        </div>
-      </div>
+      {/* v5 W8：标题下的介绍句（两步确认的原理）和“流程”说明框收进 ⓘ（help/strategy.ts 的 timing-signals）。 */}
+      <h2 className="m-0 flex items-center gap-1 text-base font-semibold">择时信号<HelpTip helpKey="timing-signals" label="择时信号" /></h2>
 
       {/* 通俗化当前状态解释卡 */}
-      <section className="panel flex flex-col gap-3 p-5 md:flex-row md:items-center md:justify-between">
+      <section className="panel flex flex-col gap-3 p-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <Radio className="h-4 w-4 text-[var(--accent)]" />
@@ -90,33 +85,23 @@ export default function Signals() {
             {zeroSignalReason(degradedDays)}
           </p>}
         </div>
-        <div className="flex shrink-0 items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--ink-2)]">
-          <Info className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-          <span>流程：进入观察/警戒区 → 企稳或拐头确认 → 发出正式信号</span>
-        </div>
       </section>
 
       {option && (
-        <section className="panel">
-          <div className="panel-head">
-            <strong>历史买卖信号分布</strong>
-            <span className="muted">▲ 底部买入信号 · ▼ 顶部减仓信号（空心代表高估区的轻仓观察信号）</span>
-          </div>
+        <Panel title="历史买卖信号分布" meta={<span title="▲ 底部买入信号 · ▼ 顶部减仓信号；空心代表高估区的轻仓观察信号">▲ 买入 · ▼ 减仓</span>}>
           <EChart option={option} height={320} />
-        </section>
+        </Panel>
       )}
 
-      <section className="panel overflow-hidden">
-        <div className="panel-head border-b border-[var(--line)]">
-          <strong>信号与阶段变动明细</strong>
-          <div className="seg" role="group" aria-label="事件筛选" style={{ marginLeft: 'auto' }}>
-            {FILTERS.map((f) => (
-              <button key={f.key} className={f.key === filter ? 'on' : ''} aria-pressed={f.key === filter} onClick={() => setFilter(f.key)}>
-                {f.label}
-              </button>
-            ))}
-          </div>
+      <Panel title="信号与阶段变动明细" actions={
+        <div className="seg" role="group" aria-label="事件筛选">
+          {FILTERS.map((f) => (
+            <button key={f.key} className={f.key === filter ? 'on' : ''} aria-pressed={f.key === filter} onClick={() => setFilter(f.key)}>
+              {f.label}
+            </button>
+          ))}
         </div>
+      }>
         {shown.length === 0 ? (
           <EmptyState title="没有符合筛选条件的记录。" action={filter !== 'all' ? { label: '看全部记录', onClick: () => setFilter('all') } : null} />
         ) : (
@@ -150,7 +135,7 @@ export default function Signals() {
             </table>
           </div>
         )}
-      </section>
+      </Panel>
     </section>
   )
 }
