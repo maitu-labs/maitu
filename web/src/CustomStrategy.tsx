@@ -696,7 +696,7 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
       {result && (
         <div className="space-y-4">
           <BacktestConclusion conclusion={backtestConclusion({
-            from: result.summary.from || result.from, to: result.summary.to || result.to, cagr: result.summary.cagr, maxDD: result.summary.maxDD,
+            subject: edit.subject, from: result.summary.from || result.from, to: result.summary.to || result.to, cagr: result.summary.cagr, maxDD: result.summary.maxDD,
             base: { label: benchmarkName ? `基准${benchmarkName}` : '买入持有', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
           })} actions={<AIBacktestReviewButton kind="custom" className="btn-ghost h-7 px-2 text-xs" report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} metrics={{ summary: result.summary, inSample: result.inSample, outSample: result.outSample }} />} />
           <BacktestSufficiencyNotice value={sufficiency} />
