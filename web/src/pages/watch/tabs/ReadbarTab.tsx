@@ -56,7 +56,8 @@ export function ReadbarView({ data, error }: { data: SecurityReadbar | null; err
         </div>
       )}
       {data.notes.length > 0 && <div className="wpad pt-0 muted">{data.notes.join('；')}</div>}
-      <div className="wpad pt-0 muted">{data.market === 'US' ? '只用已收盘的日 K（美东日期，按拆股前复权，分红不调价）' : '只用已收盘的日 K（前复权）'}；形态、摆动结构与行情状态的规则参照开源 GPT-6.3 Astra 指标规格改写，只描述形状与位置，不构成买卖建议。</div>
+      {/* 规则来源（Astra 指标规格）与口径细节在页签 ⓘ 里（help/watch.ts 的 watch-tab-readbar）；这里只留口径与免责（方案 4.5 常驻白名单）。 */}
+      <div className="wpad pt-0 muted">{data.market === 'US' ? '已收盘日 K · 美东日期 · 拆股前复权' : '已收盘日 K · 前复权'} · 不构成买卖建议</div>
     </div>
   )
 }

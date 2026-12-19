@@ -1,15 +1,20 @@
-// V10 中部底部页签：概况 / K 线读盘 / 财务 / 估值 / 今日事件 / 资讯公告 / 资金流 / 筹码 / 研报与互动 / 我的笔记 / 信号战绩。
-// 每个页签第一行是结论；只在打开时请求；没有数据时写“缺什么 · 怎么补”，不用 0 或“—”占位。
-import { useEffect, useMemo, useRef, useState } from 'react'
+// v5 W3 下方面板（方案 2.2 第 5 条、6.2）：11 个页签合成 8 个，内容一个不丢——
+//   概况 ｜ K 线读盘 ｜ 财务估值（财务 + 估值）｜ 资金筹码（资金流 + 筹码）｜ 资讯事件（今日事件 + 资讯公告）｜ 研报互动 ｜ 笔记 ｜ 战绩。
+// 标签栏放进 TerminalLayout 的 bottomBar，正文放进 bottom；每个页签第一行是结论，只在打开时请求；
+// 没有数据时写一行原因加一个动作（MissingBlock），不用 0 或“—”占位。说明文字收进各页签的 ⓘ（help/watch.ts）。
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type CalendarEvent, type NewsItem, type PriceAlertLog, type SecuritySeries, type StockFundamentals, type TdxCapitalFlow, type TrackRecord } from '../../api'
 import { NotesBox } from '../../NotesBox'
 import { bjClock, bjDateTime } from '../../fmt'
 import QuoteResearchExt from '../../QuoteResearchExt'
 import { useLatest } from '../../hooks/useLatest'
+import { pageHref } from '../../navigationModel'
 import { beijingTimeLabel, flowAmount, flowSignClass } from '../../tdxView'
 import { safeExternalURL } from '../../newsLogic'
 import { eventSourceLabel } from '../../eventCalendarView'
 import { HelpTip } from '../../ui/HelpTip'
+import { MissingBlock } from '../../ui/StateViews'
+import { hashHref } from '../../ui/stateViewsModel'
 import { Term } from '../../ui/Term'
 import type { GlossaryKey } from '../../glossary'
 import { liveText } from '../../ui/trackRecordModel'
@@ -17,23 +22,18 @@ import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './t
 import { ReadbarTab } from './tabs/ReadbarTab'
 import type { Fill } from './ChartPanel'
 import { priceDigits } from './watchModel'
+import { activeBottom, bottomTabsFor, maxDrawdown, type BottomKey } from './watchTerminalModel'
 import type { echarts } from '../../echarts'
 
-export type BottomKey = 'overview' | 'readbar' | 'finance' | 'valuation' | 'events' | 'news' | 'flow' | 'chips' | 'research' | 'notes' | 'track'
+export type { BottomKey } from './watchTerminalModel'
 
 /** 页签的帮助键（help/watch.ts）。 */
 export const tabHelpKey = (key: BottomKey): string => `watch-tab-${key}`
 
-const TABS: { key: BottomKey; label: string; stockOnly?: boolean; fundOrStock?: boolean }[] = [
-  { key: 'overview', label: '概况' }, { key: 'readbar', label: 'K 线读盘', fundOrStock: true }, { key: 'finance', label: '财务', stockOnly: true }, { key: 'valuation', label: '估值' },
-  { key: 'events', label: '今日事件' }, { key: 'news', label: '资讯公告' }, { key: 'flow', label: '资金流', stockOnly: true },
-  { key: 'chips', label: '筹码', stockOnly: true }, { key: 'research', label: '研报与互动', stockOnly: true }, { key: 'notes', label: '我的笔记' },
-  { key: 'track', label: '信号战绩' },
-]
-
 const pctText = (v: number | null | undefined, digits = 2) => (v == null || !Number.isFinite(v) ? '' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(digits)}%`)
 const tone = (v: number | null | undefined) => (v == null ? '' : v > 0 ? 'up' : v < 0 ? 'down' : '')
 const shanghaiToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
+const dataHref = hashHref(pageHref('data'))
 
 // ---------------- 概况 ----------------
 
@@ -43,19 +43,24 @@ function retOver(close: number[], n: number): number | null {
 }
 
 function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; code: string; name: string }; data: SecuritySeries | null; fills: Fill[]; valuation: ValuationModel | null }) {
-  if (!data || !data.dates.length) return <div className="wpad muted">本地还没有这只证券的日线；打开后会自动向行情源补齐，稍候再看。</div>
+  if (!data || !data.dates.length) {
+    return <MissingBlock className="m-3" reason={sec.kind === 'ofund' ? '本地还没有这只基金的净值' : '本地还没有这只证券的日线，正在向行情源补齐'} action={{ label: '去数据健康', href: dataHref }} />
+  }
   const close = data.adjusted.length === data.close.length ? data.adjusted : data.close
   const last = close.length - 1
   const y1 = retOver(close, 250)
   const window = close.slice(-250)
   const hi = Math.max(...window), lo = Math.min(...window)
   const pos = hi > lo ? ((close[last] - lo) / (hi - lo)) * 100 : null
-  const d = priceDigits(sec.kind)
+  const d = sec.kind === 'ofund' ? 4 : priceDigits(sec.kind)
+  // 场外基金沿用场外基金页的“区间最大回撤”（近 1 年，按累计净值）。
+  const mdd = sec.kind === 'ofund' ? maxDrawdown(window) : null
   const rows: [string, string, string][] = [
     ['近 5 日', pctText(retOver(close, 5)), tone(retOver(close, 5))],
     ['近 20 日', pctText(retOver(close, 20)), tone(retOver(close, 20))],
     ['近 60 日', pctText(retOver(close, 60)), tone(retOver(close, 60))],
     ['近 1 年', pctText(y1), tone(y1)],
+    ...(mdd !== null ? [['近 1 年最大回撤', pctText(mdd), 'down'] as [string, string, string]] : []),
     ['52 周最高', data.close.length ? Math.max(...data.close.slice(-250)).toFixed(d) : '', ''],
     ['52 周最低', data.close.length ? Math.min(...data.close.slice(-250)).toFixed(d) : '', ''],
     ['最近收盘', `${data.close[last].toFixed(d)}（${data.dates[last]}）`, ''],
@@ -81,9 +86,9 @@ function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; cod
   )
 }
 
-// ---------------- 财务 ----------------
+// ---------------- 财务（财务估值的上半部分：近 4 期不滚动就能看到） ----------------
 
-function FinanceTab({ code }: { code: string }) {
+function FinanceSection({ code }: { code: string }) {
   const [data, setData] = useState<StockFundamentals | null>(null)
   const [error, setError] = useState('')
   const latest = useLatest()
@@ -93,9 +98,9 @@ function FinanceTab({ code }: { code: string }) {
     setError('')
     api.stockFundamentals(code, task.signal).then((r) => { if (task.current()) setData(r) }, (e: Error) => { if (task.current()) setError(e.message) })
   }, [code, latest])
-  if (error) return <div className="wpad muted">财报读取失败：{error}</div>
-  if (!data) return <div className="wpad muted">正在读取财报…</div>
-  if (!data.reports.length) return <div className="wpad muted">本地还没有这只股票的财报。财报随“东财财报同步”入库（初始化与每周自动同步）；也可以在“系统 · 数据健康”里一键补齐。</div>
+  if (error) return <MissingBlock className="m-3" reason={`财报读取失败：${error}`} action={null} />
+  if (!data) return <div className="wpad muted" role="status">正在读取财报…</div>
+  if (!data.reports.length) return <MissingBlock className="m-3" reason="本地还没有这只股票的财报" action={{ label: '去数据健康补齐', href: dataHref }} />
   const pct = (v: number | null) => (v == null ? '未披露' : `${v.toFixed(1)}%`)
   const r0 = data.reports[0]
   const concl = [
@@ -104,7 +109,7 @@ function FinanceTab({ code }: { code: string }) {
     r0.revenueYoY != null ? `营收同比 ${r0.revenueYoY >= 0 ? '+' : ''}${r0.revenueYoY.toFixed(1)}%` : '',
   ].filter(Boolean).join('，')
   return (
-    <div>
+    <section aria-label="财务">
       <p className="wconcl"><b>最新一期（{r0.reportDate}，{r0.published} 披露）{concl || '主要指标未披露'}</b></p>
       <table className="table static">
         <thead><tr><th>报告期</th><th>披露日</th><th className="num">ROE</th><th className="num">净利润同比</th><th className="num">营收同比</th><th className="num"><Term k="dividendYieldTtm">股息率 TTM</Term></th><th className="num">资产负债率</th></tr></thead>
@@ -119,53 +124,54 @@ function FinanceTab({ code }: { code: string }) {
         ))}</tbody>
       </table>
       {data.dividends.length > 0 && <div className="wpad muted">最近分红：{data.dividends.map((d) => `${d.exDate} 每股 ${d.cashPerShare.toFixed(3)} 元`).join('；')}</div>}
-    </div>
+    </section>
   )
 }
 
-// ---------------- 今日事件 ----------------
+// ---------------- 今日事件（资讯事件的上半部分） ----------------
 
-function useEvents(sec: { kind: string; code: string }) {
+function useEvents(sec: { kind: string; code: string } | null) {
   const [events, setEvents] = useState<CalendarEvent[] | null>(null)
   const [alerts, setAlerts] = useState<PriceAlertLog[]>([])
+  const kind = sec?.kind ?? '', code = sec?.code ?? ''
   useEffect(() => {
     let alive = true
     setEvents(null)
     setAlerts([])
-    if (sec.kind !== 'stock' && sec.kind !== 'fund') { setEvents([]); return }
-    api.holdingEvents([sec.code]).then((r) => { if (alive) setEvents(r.items.filter((e) => !e.code || e.code === sec.code)) }, () => { if (alive) setEvents([]) })
-    api.priceAlertLogs(50).then((items) => { if (alive) setAlerts(items.filter((it) => it.kind === sec.kind && it.code === sec.code).slice(0, 10)) }, () => {})
+    if (kind !== 'stock' && kind !== 'fund') { setEvents([]); return }
+    api.holdingEvents([code]).then((r) => { if (alive) setEvents(r.items.filter((e) => !e.code || e.code === code)) }, () => { if (alive) setEvents([]) })
+    api.priceAlertLogs(50).then((items) => { if (alive) setAlerts(items.filter((it) => it.kind === kind && it.code === code).slice(0, 10)) }, () => {})
     return () => { alive = false }
-  }, [sec.kind, sec.code])
+  }, [kind, code])
   return { events, alerts }
 }
 
 const eventDate = (e: CalendarEvent) => (e.date || e.start || '').slice(0, 10)
 
-function EventsTab({ events, alerts }: { events: CalendarEvent[] | null; alerts: PriceAlertLog[] }) {
+function EventsSection({ events, alerts }: { events: CalendarEvent[] | null; alerts: PriceAlertLog[] }) {
   const today = shanghaiToday()
-  if (events === null) return <div className="wpad muted">正在读取公司事件…</div>
+  if (events === null) return <div className="wpad muted" role="status">正在读取公司事件…</div>
   const todays = events.filter((e) => eventDate(e) === today)
   const upcoming = events.filter((e) => eventDate(e) > today).slice(0, 6)
   const todayAlerts = alerts.filter((a) => new Date(a.triggeredAt + 8 * 3600_000).toISOString().slice(0, 10) === today)
   const concl = todays.length || todayAlerts.length
     ? `今天有 ${todays.length} 个公司事件${todayAlerts.length ? `、触发 ${todayAlerts.length} 次价格告警` : ''}`
-    : `今天没有公司事件或价格告警${upcoming.length ? `；接下来 ${upcoming.length} 个事件见下` : ''}`
+    : `今天没有公司事件或价格告警${upcoming.length ? `；接下来 ${upcoming.length} 个事件` : ''}`
   return (
-    <div>
+    <section aria-label="今日事件">
       <p className="wconcl"><b>{concl}</b></p>
       <ul className="wlist">
         {todays.map((e) => <li key={`t${e.id}`}><span className="tag tag-warn mr-1">今天</span>{e.title}{e.source ? <span className="muted"> · {eventSourceLabel(e)}</span> : null}</li>)}
         {todayAlerts.map((a) => <li key={`a${a.id}`}><span className="t">{bjClock(a.triggeredAt)}</span>价格告警：{a.message}</li>)}
         {upcoming.map((e) => <li key={`u${e.id}`}><span className="t">{eventDate(e)}</span>{e.title}</li>)}
       </ul>
-    </div>
+    </section>
   )
 }
 
-// ---------------- 资讯公告 ----------------
+// ---------------- 资讯公告（资讯事件的下半部分） ----------------
 
-function NewsTab({ code, kind, news, focus }: { code: string; kind: string; news: NewsItem[]; focus: string }) {
+function NewsSection({ code, kind, news, focus }: { code: string; kind: string; news: NewsItem[]; focus: string }) {
   const focusRef = useRef<HTMLLIElement>(null)
   const isFocused = (item: NewsItem) => focus !== '' && (item.id === focus || (item.clusterId !== '' && item.clusterId === focus))
   const ordered = useMemo(() => {
@@ -176,8 +182,8 @@ function NewsTab({ code, kind, news, focus }: { code: string; kind: string; news
   useEffect(() => { if (focus && ordered.length) focusRef.current?.scrollIntoView({ block: 'nearest' }) }, [focus, ordered])
   const important = news.filter((n) => n.importance >= 2).length
   return (
-    <div>
-      <p className="wconcl"><b>{news.length ? `关联资讯 ${news.length} 条，其中重要 ${important} 条` : '近期没有关联资讯'}</b>（资讯为第三方内容，按纯文本显示）</p>
+    <section aria-label="资讯公告">
+      <p className="wconcl"><b>{news.length ? `关联资讯 ${news.length} 条，其中重要 ${important} 条` : '近期没有关联资讯'}</b></p>
       <ul className="wlist">
         {ordered.slice(0, 30).map((item) => {
           const focused = isFocused(item)
@@ -192,17 +198,17 @@ function NewsTab({ code, kind, news, focus }: { code: string; kind: string; news
           )
         })}
       </ul>
-      {kind === 'stock' && <><div className="wpad pb-0 muted">公司公告（巨潮资讯）</div><QuoteResearchExt code={code} keys={['announcements']} /></>}
-    </div>
+      {kind === 'stock' && <><div className="wsub">公司公告（巨潮资讯）</div><QuoteResearchExt code={code} keys={['announcements']} /></>}
+    </section>
   )
 }
 
-// ---------------- 资金流 ----------------
+// ---------------- 资金流（资金筹码的上半部分） ----------------
 
 // 主力净额有两套口径（今日两分、五日按单笔金额分档），在标签上用术语提示说明，避免误以为对不上。
 const FLOW_TERMS: Record<string, GlossaryKey> = { 今日主力净额: 'mainNetToday', 五日主力净额: 'mainNetFiveDay' }
 
-function FlowTab({ code }: { code: string }) {
+function FlowSection({ code }: { code: string }) {
   const [resp, setResp] = useState<TdxCapitalFlow | null>(null)
   const latest = useLatest()
   useEffect(() => {
@@ -213,23 +219,22 @@ function FlowTab({ code }: { code: string }) {
       (e: Error) => { if (task.current()) setResp({ available: false, reason: e.message, code, source: 'tdx-mac', asOf: 0, cached: false }) },
     )
   }, [code, latest])
-  if (!resp) return <div className="wpad muted">正在读取资金流…</div>
-  if (!resp.available || !resp.flow) return <div className="wpad muted">资金流暂不可用：{resp.reason || '通达信没有返回这只股票的资金流'}</div>
+  if (!resp) return <div className="wpad muted" role="status">正在读取资金流…</div>
+  if (!resp.available || !resp.flow) return <MissingBlock className="m-3" reason={`资金流暂不可用：${resp.reason || '通达信没有返回这只股票的资金流'}`} action={null} />
   const f = resp.flow
   const rows = [
     ['今日主力流入', f.todayMainIn], ['今日主力流出', f.todayMainOut], ['今日主力净额', f.todayMainNetIn], ['今日散户净额', f.todayRetailNetIn],
     ['五日主力净额', f.fiveDayMainNetIn], ['五日超大单', f.fiveDaySuperNet], ['五日大单', f.fiveDayLargeNet], ['五日中单', f.fiveDayMediumNet], ['五日小单', f.fiveDaySmallNet],
   ] as const
   return (
-    <div>
-      <p className="wconcl"><b>今日主力{f.todayMainNetIn >= 0 ? '净流入' : '净流出'} {flowAmount(Math.abs(f.todayMainNetIn))}，五日主力{f.fiveDayMainNetIn >= 0 ? '净流入' : '净流出'} {flowAmount(Math.abs(f.fiveDayMainNetIn))}</b></p>
+    <section aria-label="资金流">
+      <p className="wconcl"><b>今日主力{f.todayMainNetIn >= 0 ? '净流入' : '净流出'} {flowAmount(Math.abs(f.todayMainNetIn))}，五日主力{f.fiveDayMainNetIn >= 0 ? '净流入' : '净流出'} {flowAmount(Math.abs(f.fiveDayMainNetIn))}</b> · 通达信 {beijingTimeLabel(resp.asOf)}{resp.cached ? ' · 缓存' : ''}</p>
       <div className="wkv wpad">{rows.map(([k, v]) => <div key={k}><span className="k">{FLOW_TERMS[k] ? <Term k={FLOW_TERMS[k]}>{k}</Term> : k}</span><span className={`v ${flowSignClass(v)}`}>{flowAmount(v)}</span></div>)}</div>
-      <div className="wpad pt-0 muted">来源 通达信 · {beijingTimeLabel(resp.asOf)}（北京时间）{resp.cached ? ' · 缓存' : ''}</div>
-    </div>
+    </section>
   )
 }
 
-// ---------------- 信号战绩 ----------------
+// ---------------- 战绩 ----------------
 
 const TRACK_KINDS: { kind: 'unusual' | 'alert' | 'news'; label: string }[] = [
   { kind: 'unusual', label: '盘中异动' }, { kind: 'alert', label: '价格告警' }, { kind: 'news', label: '重要资讯' },
@@ -243,13 +248,13 @@ function TrackTab({ code }: { code: string }) {
     Promise.all(TRACK_KINDS.map((k) => api.trackRecord(k.kind, code, 5).catch(() => null))).then((r) => { if (alive) setRows(r) })
     return () => { alive = false }
   }, [code])
-  if (!rows) return <div className="wpad muted">正在读取这只股票上的信号战绩…</div>
+  if (!rows) return <div className="wpad muted" role="status">正在读取这只股票上的信号战绩…</div>
   const now = new Date()
   const total = rows.reduce((s, r) => s + (r?.live.count ?? 0), 0)
   const enough = rows.filter((r) => r?.sufficient)
   return (
     <div data-ux-block="track-record">
-      <p className="wconcl"><b>{total === 0 ? '这只股票上还没有记录到信号' : enough.length ? `${enough.length} 类信号样本已够，可参考下表` : `已记录 ${total} 次信号，样本都还不够，暂不下结论`}</b>（每次信号发出时留档，5 个交易日后统计涨跌与超额）</p>
+      <p className="wconcl"><b>{total === 0 ? '这里还没有记录到信号' : enough.length ? `${enough.length} 类信号样本已够，可参考下表` : `已记录 ${total} 次信号，样本都还不够，暂不下结论`}</b></p>
       <ul className="wlist">
         {TRACK_KINDS.map((k, i) => {
           const r = rows[i]
@@ -263,15 +268,14 @@ function TrackTab({ code }: { code: string }) {
           )
         })}
       </ul>
-      <div className="wpad muted">样本少于 {rows.find((r) => r)?.minSamples ?? 30} 次的信号只写累计次数，不给命中率；回测战绩见“策略与战绩”。</div>
     </div>
   )
 }
 
-// ---------------- 页签 ----------------
+// ---------------- 面板 ----------------
 
-export function BottomTabs(props: {
-  sec: { kind: string; code: string; name: string }
+export type BottomPanelProps = {
+  sec: { kind: string; code: string; name: string } | null
   data: SecuritySeries | null
   fills: Fill[]
   news: NewsItem[]
@@ -286,43 +290,46 @@ export function BottomTabs(props: {
   onValuationChart: (chart: echarts.ECharts) => () => void
   tab: BottomKey
   setTab: (t: BottomKey) => void
-}) {
+}
+
+/** 下方面板：返回标签栏（放进 TerminalLayout 的 bottomBar）与正文（bottom）。没有打开证券时两者都为 null。 */
+export function useBottomPanel(props: BottomPanelProps): { bar: ReactNode; body: ReactNode; active: BottomKey } {
   const { sec, tab } = props
-  const isStock = sec.kind === 'stock'
-  const tabs = TABS.filter((t) => (!t.stockOnly || isStock) && (!t.fundOrStock || isStock || sec.kind === 'fund'))
-  const active = tabs.some((t) => t.key === tab) ? tab : 'overview'
   const { events, alerts } = useEvents(sec)
+  const kind = sec?.kind ?? 'stock'
+  const tabs = bottomTabsFor(kind)
+  const active = activeBottom(kind, tab)
+  if (!sec) return { bar: null, body: null, active }
   const today = shanghaiToday()
   const eventCount = (events ?? []).filter((e) => eventDate(e) === today).length
-  const counts: Partial<Record<BottomKey, number>> = { events: eventCount || undefined, news: props.news.length || undefined }
-  let body: React.ReactNode
+  const counts: Partial<Record<BottomKey, number>> = { newsev: eventCount + props.news.length || undefined }
+  const valuation = <ValuationTab model={props.valuation} setValTab={props.setValTab} valWin={props.valWin} setValWin={props.setValWin} follow={props.follow} setFollow={props.setFollow} onChartReady={props.onValuationChart} kind={sec.kind} />
+  let body: ReactNode
   switch (active) {
     case 'readbar': body = <ReadbarTab kind={sec.kind} code={sec.code} />; break
-    case 'finance': body = <FinanceTab code={sec.code} />; break
-    case 'valuation': body = <ValuationTab model={props.valuation} setValTab={props.setValTab} valWin={props.valWin} setValWin={props.setValWin} follow={props.follow} setFollow={props.setFollow} onChartReady={props.onValuationChart} />; break
-    case 'events': body = <EventsTab events={events} alerts={alerts} />; break
-    case 'news': body = <NewsTab code={sec.code} kind={sec.kind} news={props.news} focus={props.focusNews} />; break
-    case 'flow': body = <FlowTab code={sec.code} />; break
-    case 'chips': body = <QuoteResearchExt code={sec.code} keys={['cyq']} />; break
+    case 'finval': body = sec.kind === 'stock' ? <><FinanceSection code={sec.code} />{valuation}</> : valuation; break
+    case 'flowchips': body = <><FlowSection code={sec.code} /><div className="wsub">筹码</div><QuoteResearchExt code={sec.code} keys={['cyq']} /></>; break
+    // 指数没有公司事件，资讯接口也只收个股和基金：一行原因 + 去资讯页，不画两个空列表。
+    case 'newsev': body = sec.kind === 'index' ? <MissingBlock className="m-3" reason="指数没有公司事件和关联资讯，看市场资讯去资讯页" action={{ label: '去资讯页', href: hashHref(pageHref('news')) }} />
+      : <><EventsSection events={events} alerts={alerts} /><NewsSection code={sec.code} kind={sec.kind} news={props.news} focus={props.focusNews} /></>; break
     case 'research': body = <QuoteResearchExt code={sec.code} keys={['reports', 'qa', 'lhb']} />; break
     case 'notes': body = <div className="wpad"><NotesBox target={`${sec.kind}:${sec.code}`} label={`${sec.name || sec.code} ${sec.code}`} /></div>; break
     case 'track': body = <TrackTab code={sec.code} />; break
     default: body = <OverviewTab sec={sec} data={props.data} fills={props.fills} valuation={props.valuation} />
   }
-  return (
-    <section className="panel wbottom" aria-label="个股详情" data-ux-block="detail-tabs">
-      <div className="wbottom-bar">
-        <div className="wbottom-tabs" role="tablist" aria-label="个股详情页签">
-          {tabs.map((t) => (
-            <button key={t.key} type="button" role="tab" aria-selected={t.key === active} onClick={() => props.setTab(t.key)}>
-              {t.label}{counts[t.key] ? <span className="cnt">{counts[t.key]}</span> : null}
-            </button>
-          ))}
-        </div>
-        {/* v4 P9：当前页签的 ⓘ——这个数据怎么帮你买卖（help/watch.ts 的 watch-tab-<页签>） */}
-        <HelpTip helpKey={tabHelpKey(active)} label={`“${tabs.find((t) => t.key === active)?.label ?? ''}”页签`} className="wbottom-help" />
+  const label = tabs.find((t) => t.key === active)?.label ?? ''
+  const bar = (
+    <div className="wbottom-bar" data-ux-block="detail-tabs">
+      <div className="wbottom-tabs" role="tablist" aria-label="个股详情页签">
+        {tabs.map((t) => (
+          <button key={t.key} type="button" role="tab" aria-selected={t.key === active} onClick={() => props.setTab(t.key)}>
+            {t.label}{counts[t.key] ? <span className="cnt">{counts[t.key]}</span> : null}
+          </button>
+        ))}
       </div>
-      <div className="wbottom-body" role="tabpanel">{body}</div>
-    </section>
+      {/* 当前页签的 ⓘ——这个数据怎么帮你买卖（help/watch.ts 的 watch-tab-<页签>） */}
+      <HelpTip helpKey={tabHelpKey(active)} label={`“${label}”页签`} className="wbottom-help" />
+    </div>
   )
+  return { bar, body: <div className="wbottom-body" role="tabpanel" aria-label={label}>{body}</div>, active }
 }

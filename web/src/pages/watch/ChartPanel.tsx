@@ -344,7 +344,6 @@ export function ChartPanel(props: {
           <button type="button" className={`wtool-btn ${riskLines && riskEligible ? 'on' : ''}`} aria-pressed={riskLines} disabled={props.mode === 'hfq'}
             title={props.mode === 'hfq' ? '后复权价与真实价位不在同一刻度，切到前复权或不复权后再画风险线' : '在日 K 上画风险地图的入场、止损与两个目标价位'} onClick={toggleRiskLines}>风险线</button>
         )}
-        {(period === 'ts' || period === '5d') && <span className="hint">F5 切换分时 / K 线 · ↑↓ 切换自选 · 直接敲代码搜索</span>}
       </div>
       {props.tradeFocus && period === '1d' && (
         <div className="qnote">策略交易区间 <span className="mono">{props.tradeFocus.from} 至 {props.tradeFocus.to}</span>（{props.tradeFocus.open ? '回测期末仍持有' : '首次买入至清仓'}）</div>

@@ -6,6 +6,9 @@ import EChart, { type EChartsOption } from '../../../EChart'
 import { fmtNumber } from '../../../fmt'
 import { useChartTheme } from '../../../hooks/useChartTheme'
 import type { echarts } from '../../../echarts'
+import { pageHref } from '../../../navigationModel'
+import { MissingBlock } from '../../../ui/StateViews'
+import { hashHref } from '../../../ui/stateViewsModel'
 
 export type ValTab = 'pe' | 'pb' | 'both'
 export type ValWin = '3y' | '5y' | 'all'
@@ -101,7 +104,7 @@ export function useValuationModel(data: SecuritySeries | null, valTab: ValTab, v
 
 const zone = (pct: number) => (pct <= 25 ? ['tag-cold', '低估机会区'] : pct >= 75 ? ['tag-hot', '高估警戒区'] : ['tag-muted', '合理区间'])
 
-export function ValuationTab({ model, setValTab, valWin, setValWin, follow, setFollow, onChartReady }: {
+export function ValuationTab({ model, setValTab, valWin, setValWin, follow, setFollow, onChartReady, kind = 'stock' }: {
   model: ValuationModel | null
   setValTab: (t: ValTab) => void
   valWin: ValWin
@@ -109,9 +112,13 @@ export function ValuationTab({ model, setValTab, valWin, setValWin, follow, setF
   follow: boolean
   setFollow: (on: boolean) => void
   onChartReady: (chart: echarts.ECharts) => () => void
+  /** 证券类别：指数的估值在估值页，缺数据时给那里的入口。 */
+  kind?: string
 }) {
   if (!model) {
-    return <div className="wpad muted">这只证券没有历史估值（个股回填日线扩展数据后才有 PE / PB 分位；指数估值见“研究 · 估值雷达”）。</div>
+    return kind !== 'stock'
+      ? <MissingBlock className="m-3" reason={kind === 'index' ? '指数的估值分位在估值页' : '基金没有 PE / PB 估值分位'} action={kind === 'index' ? { label: '去估值页', href: hashHref(pageHref('valuation')) } : null} />
+      : <MissingBlock className="m-3" reason="没有历史估值：回填日线扩展数据后才有 PE / PB 分位" action={{ label: '去数据健康补齐', href: hashHref(pageHref('data')) }} />
   }
   const { pe, pb } = model
   const concl = pe

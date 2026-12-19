@@ -1,4 +1,4 @@
-// v4 P9：个股 AI 诊断（方案 7.3、8.4）。看盘头部“AI 诊断”按钮打开结构化卡片：一句话结论 + 估值位置、财报与分红、
+// v4 P9：个股 AI 诊断（方案 7.3、8.4）。看盘头部“个股诊断”按钮打开右侧抽屉里的结构化卡片：一句话结论 + 估值位置、财报与分红、
 // 资金与筹码、K 线与结构、近期事件、风险 6 节，每节注明数据日期；数字带 [F#] 引用，悬停看原值与来源。
 // 服务端先组好个股事实包一次性交给模型；同一数据日缓存，再次打开直接读缓存（前端走 P1 共享查询缓存）；右上角“重新生成”计入当日额度。
 // 没配模型时是规则版（估值分位、财报增速、事件列表，不写结论句）。“在对话中追问”打开对话版体检（同一份事实包）。
@@ -11,10 +11,10 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { Basis, CitedText } from '../../ui/AIInsight'
 import { factMap, fallbackNote, insightBadge, shouldPoll } from '../../ui/aiInsightModel'
 import { stockDiagnoseRequest, useAIWorkflow } from '../../ui/AIWorkflowButtons'
-import { Modal } from '../../ui/Modal'
 import { ErrorState } from '../../ui/StateViews'
 import { diagSections } from './stockAIModel'
 import { RiskMapCard } from './RiskMapCard'
+import { SideDrawer } from './SideDrawer'
 
 /** 纯展示（单测直接渲染）。 */
 export function StockDiagnosisView({ insight, error, busy = false, basisOpen = false, onToggleBasis, onRegenerate, onRetry, onFollowUp, now }: {
@@ -113,31 +113,48 @@ function useStockDiagnosis(code: string) {
   return { insight, error: regenError ?? q.error, busy, load: q.refetch, regenerate }
 }
 
-function StockDiagnosisDialog({ code, name, onClose, onFollowUp }: { code: string; name: string; onClose: () => void; onFollowUp: () => void }) {
+function StockDiagnosisPanel({ code, onFollowUp }: { code: string; onFollowUp: () => void }) {
   const { insight, error, busy, load, regenerate } = useStockDiagnosis(code)
   const [basisOpen, setBasisOpen] = useState(false)
   return (
-    <Modal title={`${insight?.configured ? 'AI 诊断' : '个股诊断'} · ${[name, code].filter(Boolean).join(' ')}`} onClose={onClose} size="3xl" icon={<Stethoscope className="h-4 w-4 text-[var(--accent)]" aria-hidden />}
-      description="把估值、财报、资金筹码、K 线结构与近期事件放在一张卡里；每个数字都能悬停看原值与来源。不构成投资建议。">
-      <StockDiagnosisView insight={insight} error={error} busy={busy} basisOpen={basisOpen} onToggleBasis={() => setBasisOpen((v) => !v)}
-        onRegenerate={() => void regenerate()} onRetry={() => void load()} onFollowUp={onFollowUp} />
-      <div className="mt-3"><RiskMapCard kind="stock" code={code} /></div>
-    </Modal>
+    <StockDiagnosisView insight={insight} error={error} busy={busy} basisOpen={basisOpen} onToggleBasis={() => setBasisOpen((v) => !v)}
+      onRegenerate={() => void regenerate()} onRetry={() => void load()} onFollowUp={onFollowUp} />
   )
 }
 
-/** 看盘头部“个股诊断”按钮（A 股个股）。按钮文字不写 AI：没配模型时打开的是规则摘要（v4 P18，复评 P2-11）；弹窗标题配了模型才写“AI 诊断”。 */
-export function StockDiagnosisButton({ code, name, className = '' }: { code: string; name: string; className?: string }) {
+/**
+ * 看盘头部“个股诊断”按钮：个股与场内基金同名、同形式，都是右侧抽屉（方案 6.2，评审 2.3）。
+ * 按钮文字不写 AI：没配模型时打开的是规则摘要（v4 P18，复评 P2-11）。
+ * 个股：结构化诊断卡（估值、财报、资金筹码、K 线结构、事件、风险）+ 风险地图；
+ * 场内基金：服务端的诊断事实包只覆盖个股，抽屉里是风险地图和“AI 深度体检”（对话版，同一套只读工具）。
+ */
+export function StockDiagnosisButton({ code, name, kind = 'stock', className = '' }: { code: string; name: string; kind?: string; className?: string }) {
   const [open, setOpen] = useState(false)
   const [openWorkflow, workflow] = useAIWorkflow()
+  const followUp = () => { setOpen(false); openWorkflow(stockDiagnoseRequest(code, name, kind)) }
   return (
     <>
-      <button type="button" className={`btn inline-flex items-center gap-1 ${className}`} onClick={() => setOpen(true)}
-        title="估值位置、财报与分红、资金与筹码、K 线与结构、近期事件、风险，一张卡看全；同一交易日再次打开直接读缓存">
+      <button type="button" className={`btn inline-flex items-center gap-1 ${className}`} onClick={() => setOpen(true)} aria-haspopup="dialog"
+        title={kind === 'stock' ? '估值位置、财报与分红、资金与筹码、K 线与结构、近期事件、风险，一张卡看全' : '风险地图与 AI 深度体检'}>
         <Stethoscope className="h-3.5 w-3.5" aria-hidden />个股诊断
       </button>
-      {open && <StockDiagnosisDialog code={code} name={name} onClose={() => setOpen(false)}
-        onFollowUp={() => { setOpen(false); openWorkflow(stockDiagnoseRequest(code, name, 'stock')) }} />}
+      {open && (
+        <SideDrawer className="wdiag-drawer" title={`个股诊断 · ${[name, code].filter(Boolean).join(' ')}`} onClose={() => setOpen(false)}
+          icon={<Stethoscope className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden />}>
+          <div className="grid gap-3">
+            {kind === 'stock'
+              ? <StockDiagnosisPanel code={code} onFollowUp={followUp} />
+              : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className="btn btn-primary" onClick={followUp}>AI 深度体检</button>
+                  <span className="muted text-xs">在对话里调用估值、资金流、公告等只读工具</span>
+                </div>
+              )}
+            <RiskMapCard kind={kind} code={code} />
+            <p className="m-0 text-xs text-[var(--ink-3)]">不构成投资建议</p>
+          </div>
+        </SideDrawer>
+      )}
       {workflow}
     </>
   )
