@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowRight,
   ArrowUpCircle,
   Blocks,
   CheckCircle2,
@@ -29,7 +30,8 @@ import { pageHref } from './navigationModel'
 import { EmptyState, ErrorState } from './ui/StateViews'
 import { invalidateUSStatus } from './hooks/useUSMarket'
 import { HelpTip } from './ui/HelpTip'
-import { defaultVersion, needsUnsignedConfirm, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel'
+import { defaultVersion, needsUnsignedConfirm, pluginEntry, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel'
+import { PageHeader } from './ui/PageHeader'
 
 type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -265,25 +267,14 @@ export default function Plugins() {
 
   return (
     <div className="page">
-      {/* 顶部标题与概览统计 */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0">插件</h1>
-            <span className="tag tag-ok">全插件子进程解耦架构</span>
-          </div>
-          <p className="sub mt-1">
-            管理独立进程插件。官方插件源的索引经过签名校验，安装包须提供 SHA256 校验和；新版本先通过健康检查才切换，可随时回滚。不会自动升级。
-            功能模块开关（显示或隐藏回测、模拟盘、加密、Polymarket 等页面）已移到 <a href={pageHref('settings', { tab: 'account' })}>系统设置 → 账户</a>。
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button type="button" className="btn" disabled={refreshingSrc} onClick={() => refreshSources()}>
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshingSrc ? 'animate-spin' : ''}`} />
-            {refreshingSrc ? '检查中…' : '检查更新'}
-          </button>
-        </div>
-      </div>
+      {/* v5 W10（方案 6.8）：标题下的长句（签名、SHA256、健康检查）收进标题旁 ⓘ；过时的“系统设置 → 账户”说法删掉，模块开关入口在右侧。 */}
+      <PageHeader title="插件" page="plugins" actions={<>
+        <a className="btn btn-ghost no-underline" href={pageHref('settings', { tab: 'modules' })}>功能模块开关</a>
+        <button type="button" className="btn" disabled={refreshingSrc} onClick={() => refreshSources()}>
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshingSrc ? 'animate-spin' : ''}`} />
+          {refreshingSrc ? '检查中…' : '检查更新'}
+        </button>
+      </>} />
 
       {error && (
         <div className="error" role="alert">
@@ -355,8 +346,8 @@ export default function Plugins() {
             items.length === 0
               ? sources.length === 0
                 // v4 P16（方案 2.7）：说清为什么是 0、下一步做什么。
-                ? <EmptyState className="panel" title="还没有添加插件源，所以这里是空的" hint="A 股行情、估值、资讯、Polymarket 等核心数据源都已内置，不装插件也能用。插件市场里的插件来自插件源（一个带 registry.json 的 Git 仓库或网址）：添加插件源后，这里会列出它提供的新闻源、策略等插件。" action={{ label: '去添加插件源', onClick: openAddSource }} />
-                : <EmptyState className="panel" title="插件源里还没有可安装的插件" hint="官方插件源默认不装任何东西；点右上角“检查更新”拉取并验签官方索引，或在插件源管理里添加第三方源。核心数据源已内置，不装插件也能用。" action={{ label: '检查更新', onClick: () => { void refreshSources() } }} />
+                ? <EmptyState className="panel" title="还没有添加插件源，所以这里是空的" hint="核心数据源已内置，不装插件也能用；添加插件源后，这里会列出它提供的插件。" action={{ label: '去添加插件源', onClick: openAddSource }} />
+                : <EmptyState className="panel" title="插件源里还没有可安装的插件" hint="点右上角“检查更新”拉取并验签官方索引，或在插件源管理里添加第三方源。" action={{ label: '检查更新', onClick: () => { void refreshSources() } }} />
               : <EmptyState className="panel" title="没有匹配的插件" hint="换个关键词，或看全部分类。" action={{ label: '清除筛选', onClick: () => { setQ(''); setCat('all') } }} />
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -368,10 +359,13 @@ export default function Plugins() {
                 const otherVersions = (p.versions ?? []).filter((v) => v.compatible && v.version !== p.version).length > 0
                 const verActs = versionActions(p)
                 const stateTag = pluginStateTag(p)
+                const entry = pluginEntry(p)
 
                 return (
                   <article
                     key={p.id}
+                    data-ux-block="plugin-card"
+                    data-plugin={p.id}
                     className={`panel flex flex-col justify-between p-5 transition-colors hover:border-[var(--line-strong)] ${
                       p.installed && !p.enabled ? 'opacity-70' : ''
                     }`}
@@ -470,6 +464,14 @@ export default function Plugins() {
                       )}
                     </div>
 
+                    {/* v5 W10（D1）：装好的插件给一个“打开 …”主按钮，点 1 次直达它提供的页面（静态映射，见 pluginTrustModel.ts）。 */}
+                    {entry && (
+                      <a className="btn btn-primary mt-4 w-full justify-center no-underline" href={entry.href} data-plugin-entry="">
+                        {entry.label}
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                      </a>
+                    )}
+
                     {/* 底部操作栏 */}
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3.5">
                       {!p.installed ? (
@@ -533,7 +535,8 @@ export default function Plugins() {
                                 aria-label={`查看「${p.label}」子进程状态与日志`}
                                 onClick={() => setLogModal(p)}
                               >
-                                <Terminal className="h-3.5 w-3.5" />
+                                <Terminal className="h-3.5 w-3.5" aria-hidden />
+                                日志
                               </button>
                             )}
                           </div>
@@ -560,7 +563,8 @@ export default function Plugins() {
                                 aria-label={`为「${p.label}」安装指定版本`}
                                 onClick={() => setInstallModal({ plugin: p, mode: 'version' })}
                               >
-                                <Layers className="h-3.5 w-3.5" />
+                                <Layers className="h-3.5 w-3.5" aria-hidden />
+                                选版本
                               </button>
                             )}
                             {verActs.upgrade && (
@@ -583,7 +587,8 @@ export default function Plugins() {
                                 aria-label={`卸载插件「${p.label}」`}
                                 onClick={() => uninstall(p)}
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                                卸载
                               </button>
                             )}
                           </div>
@@ -606,7 +611,6 @@ export default function Plugins() {
               <FolderGit2 className="h-4 w-4 text-[var(--accent)]" />
               <strong>已配置的插件市场源</strong>
               <HelpTip helpKey="plugin-sources" label="插件源" />
-              <span className="muted text-xs">官方插件源内置、不可删除，索引必须通过签名校验；第三方源是带 registry.json 的 Git 仓库或网址，可以固定对方的公钥</span>
             </div>
             <div className="divide-y divide-[var(--line)]">
               {sources.length === 0 && (
@@ -659,7 +663,8 @@ export default function Plugins() {
               <Plus className="h-4 w-4 text-[var(--accent)]" />
               <strong>添加 HTTPS 插件源</strong>
             </div>
-            <div className="grid grid-cols-1 gap-3.5 p-5 md:grid-cols-[200px_1fr_1fr_200px_auto] md:items-end">
+            {/* v5 W10（方案 6.8）：源的三项填在第一行，管理员口令和“添加并拉取”单独一行，不再挤在一起。 */}
+            <div className="grid grid-cols-1 gap-3.5 p-5 md:grid-cols-[200px_1fr_1fr] md:items-end">
               <label className="field">
                 <span>源名称（可选）</span>
                 <input value={srcName} onChange={(e) => setSrcName(e.target.value)} placeholder="如：社区量化插件源" />
@@ -678,7 +683,9 @@ export default function Plugins() {
                 <span>对方的 minisign 公钥（可选，填了就固定下来）</span>
                 <input className="mono" value={srcPubkey} onChange={(e) => setSrcPubkey(e.target.value)} placeholder="RW… 留空则为未签名源" />
               </label>
-              <label className="field">
+            </div>
+            <div className="flex flex-wrap items-end gap-3.5 border-t border-[var(--line)] px-5 py-4">
+              <label className="field w-full sm:w-64">
                 <span>重新输入管理员口令</span>
                 <input type="password" autoComplete="current-password" value={srcPassword} onChange={(e) => setSrcPassword(e.target.value)} />
               </label>
