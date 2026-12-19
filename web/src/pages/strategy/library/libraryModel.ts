@@ -115,10 +115,17 @@ export function tradeProfile(bt: Pick<StrategyBacktestSummary, 'trades' | 'turno
 
 const CHECK_TEXT: Record<string, string> = { pass: '通过', caution: '谨慎', fail: '未通过', unsupported: '不适用', none: '未体检' }
 
-/** 体检一格：通过 / 谨慎 / 未通过；没体检过写“未体检”。未通过、谨慎时带服务端给的一句原因（没有就不写）。 */
+/**
+ * 体检一格：通过 / 谨慎 / 未通过；没体检过写“未体检”。未通过、谨慎时带服务端给的一句原因：
+ * 先用总评的 headline，没有就用第一条同档项目的 reason（都是服务端写好的白话，前端不拼）。
+ */
 export function checkText(check: StrategyCheckSummary): { text: string; status: string; reason: string } {
   const status = check?.status ?? 'none'
-  const reason = (status === 'fail' || status === 'caution') ? (check?.reason ?? '').trim() : ''
+  let reason = ''
+  if (status === 'fail' || status === 'caution') {
+    reason = (check?.headline ?? '').trim()
+      || (check?.items?.find((it) => it.status === status && it.reason)?.reason ?? '').trim()
+  }
   return { text: CHECK_TEXT[status] ?? '未体检', status, reason }
 }
 

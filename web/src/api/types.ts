@@ -1586,9 +1586,11 @@ export type StrategyBinding = { accountId: number; accountName: string; allocPct
 /** 体检摘要（W4a）：只读 status；没体检过为 null。 */
 export type StrategyCheckSummary = {
   status?: 'pass' | 'caution' | 'fail' | 'none' | 'unsupported'
-  /** 未通过 / 谨慎时的一句白话原因（服务端给出，前端不拼）。 */
+  /** 总评的一句话原因（谨慎 / 未通过时有，服务端给出，前端不拼），如“交易次数：只有 3 轮买卖，样本太少”。 */
+  headline?: string
+  /** 只在 unsupported 时有：本轮为什么不体检。 */
   reason?: string
-  items?: unknown[]
+  items?: { id: string; label?: string; status?: string; reason?: string }[]
 } | null
 /** 上线摘要（W1b / W3）：未接入前为 null。 */
 export type StrategyLiveSummary = {
