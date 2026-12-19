@@ -12,6 +12,7 @@
 - 同花顺真 Key 核实（T3）：[`2026-12-18-ths-verify.md`](2026-12-18-ths-verify.md)（方案 9.5 节 8 项核实与 S25 真数据补评）。
 - v5 基线（W0）：[`2026-12-19-v5-baseline.md`](2026-12-19-v5-baseline.md)（v5 打磨开工前，`main` f5cd31c；U1–U13、全站普查与方案 7.2 节的 8 项检查）。场景见第 8b 节，检查见第 5 节末尾，v5 标记约定见第 6 节末尾。
 - v5 整体复评（W12）：[`2026-12-19-v5-final.md`](2026-12-19-v5-final.md)（W0–W11b 与 D 包全部合入后，`main` 7aadc09；U1–U13、S1–S25、全站普查 1440 / 1280 深浅色，评审 10 条问题逐条结论，休市时段）。
+- v6 W0：场景 V1–V14、v6 方案 7.2 节的检查、v6 标记约定与 AI 回放桩（`tools/ux-review/ai-stub.py`）都在第 8c 节；基线报告见下一行。
 - v4 P0 新增：场景 S11–S19（第 8 节）、维度 H 可发现性与 I AI 可核对（第 3 节）、方案 11.4 的自动检查（第 5 节）、性能脚本 `tools/ux-review/perf.mjs`（第 7 节）。
 
 ---
@@ -263,13 +264,14 @@ v4 P0 按方案 11.4 加了下面几项（同样在 `checks.mjs`，单测在同�
 | `MT_SESSION` | 已登录会话（`mt_session` cookie 的值）。**在共享主实例上用它**：口令只经管道喂给 curl 换会话，例如把服务端读出的口令用 `jq -Rc '{password:.}'` 包成 JSON 再 `curl --data-binary @- -c -` 登录，从输出里取 cookie；口令不进评审进程的环境变量。`run.mjs`、`perf.mjs`、`switch.mjs` 都支持（F2 起），给了它就不再登录 |
 | `MT_SETUP_TOKEN` | 空库实例首次初始化口令时用 |
 | `UX_OUT_DIR` | 输出目录，默认系统临时目录下 `mt-ux-review-<时间>` |
-| `UX_SCENARIOS` | 例如 `S1,S5`；简写 `v4`（S1–S25）、`v5`（U1–U13 加全站普查 CENSUS，第 8b 节）、`all`（全部）；默认 `v4`（`UX_FRESH=1` 时默认只跑 S7） |
+| `UX_SCENARIOS` | 例如 `S1,S5`、`V10,V12`；整套用小写简写 `v4`（S1–S25）、`v5`（U1–U13 加全站普查 CENSUS，第 8b 节）、`v6`（V1–V14，第 8c 节），也可写 `suite:v6`；`all`（全部）；默认 `v4`（`UX_FRESH=1` 时默认只跑 S7）。大写 `V4` 是单个场景 V4，不是整套 |
 | `UX_THEMES` | 默认 `dark,light` |
 | `UX_VIEWPORT` | 默认 `1440x900`；窄屏用 `390x844` |
 | `UX_CODE` | 看盘场景的证券代码，默认 `600519` |
 | `UX_FRESH` | `1` 表示被评审实例是空库新部署（S7） |
 | `UX_S7_MINUTES` | S7 观察时长，默认 5 |
 | `UX_ALLOW_WRITE` | `1` 时才执行会写入的步骤（一键修复、按建议调仓、S23 / S24 的插件安装升级回滚）；**默认只读**。共享的主实例上不要打开。S23 / S24 还要用 `MT_PASSWORD` 登录（对话框要再输一次口令），只在临时容器上用一次性口令运行 |
+| `UX_AI_STUB` | `1` 表示被评审实例的 AI 地址指向回放桩（第 8c 节）；V7、V8 只有这时才调模型接口，报告开头会写明。不要在指向真实模型的实例上打开 |
 | `UX_US_CODES` | S20 要看的美股代码，逗号分隔，默认 `QQQ,SPX`。在主实例上只用已经有日线的代码（首页隔夜美股卡、美股列表里的），免得触发按需补日线 |
 | `UX_HEADED` | `1` 时显示浏览器窗口 |
 | `UX_TARGET_LABEL` | 被评审版本的说明（例如镜像标签 `main-86fc8a3`），写进报告开头；只写版本，不写地址 |
@@ -580,6 +582,161 @@ node tools/ux-review/perf.mjs           # 输出 perf.json 与 perf.md
 | U12 | 设价格告警，事后查看 | 盘中 | 看盘页就地设告警的入口（`price-alert`）；顶栏有没有单独的告警 / 闹钟图标；消息中心“告警”标签；盘中触发记未观察 | 看盘页就地设；触发记录在消息中心“告警”；顶栏没有单独闹钟 |
 | U13 | 看估值与温度，并问 AI 一个问题 | 任意 | 打开 `#/research/valuation`；数首屏缺数据警告的处数、有没有“—°”；点“历史”标签看股债利差；打开问 AI 抽屉，看全屏按钮、历史会话；没配模型时数抽屉里的卡片 | 首屏一处缺数据警告、没有“—°”；“历史”标签有股债利差；抽屉可全屏、有历史会话；没配模型时只有一行引导 |
 | CENSUS | 全站普查 | 任意 | 先量顶栏（1440 与 1280 两种宽度）；再逐页打开 20 个页面（`scenarios.mjs` 的 `CENSUS_PAGES`，模块关闭的跳过，`#/us` 没上线记未上线），截首屏并做整页检查 | 每页首屏解释性小字 ≤12（数据健康 ≤10）、F 角标 0；7.2 节其余检查通过 |
+
+## 8c. 场景 V1–V14、v6 检查与 AI 回放桩（v6 W0）
+
+来自 v6 方案（`market-thermometer-打磨方案v6.md`）7.1、7.2 节。跑法：`UX_SCENARIOS=v6`（V1–V14）。**整套用小写**：`v4`、`v5`、`v6`，或写成 `suite:v6`；**大写的 `V4`、`V5`、`V6` 是单个场景**，所以 `UX_SCENARIOS=V4,V5` 只跑场景 V4 和 V5。打分沿用 v5：每个场景 1–5 分，**合并门槛是 ≥4 分且没有 P0**；截图 1440×900 深色和浅色，涉及布局的再用 `UX_VIEWPORT=1280x800` 跑一遍。
+
+每一步记成一行：**通过 / 未通过 / 未上线 / 未观察 / 观测**。v6 的页面或接口还没合入时记“未上线”，接着按现状的入口观测（例如持仓页的高度和面板数、禁用词、S3a 的卖单数），场景不失败退出；收盘后才会发生的记“未观察”，不编数字。
+
+- **写入步骤**（隐藏、复制、保存、设为首页在用、绑定、提交委托）只在 `UX_ALLOW_WRITE=1` 时做，只在临时实例上用。
+- **不写库的接口**脚本会直接调：不带 `confirm` 的调仓预览（`from-strategy`、`from-multifactor`、`rebalance`）、本地规则解析的 `strategy-draft`、不带 `confirm` 的 `activate` 影响清单。
+- **模型接口**（`strategy-draft` 带 `model=true` 或 `mode=auto`）只在 `UX_AI_STUB=1` 时调：表示实例的 AI 地址指向回放桩，不会花真实模型的额度。
+
+| # | 场景 | 点哪里、看什么（脚本） | 通过标准（方案 7.1） |
+|---|---|---|---|
+| V1 | 新用户第一次点“策略” | 今日页点顶栏“策略”，记落点；策略库上线后量首屏的输入框（`strategy-nl`）、筛选行（`strategy-filters`）、第一张卡的位置；读每张内置卡的文字，看有没有“回测 起–止”和“未跟踪 / 积累中 n/30”、有没有“战绩”；整页检查记禁用词 | 落在策略库；首屏只有输入框、筛选行、策略卡；内置卡回测数字上方有“回测”和区间，上线一栏是“未跟踪”或“积累中 n/30”；没有“战绩”用在回测数字上，没有“值得信 / 待观察 / 不建议参考” |
+| V2 | 想弄懂信号表现 | 打开 `#/strategy/signals`；读 `signal-table` 表头有没有“历史回测”“上线以来”；读 `signals-intro`；拿 `/api/track-record/overview?horizon=20` 的择时行 `live.recorded` 对页面那一行；找“已累计 n 次 … 满 30”；悬停 3 个 `data-evidence` 数字读浮层；整页检查记高度 | 表头分两组、一格一种来源；顶部一句写明记录起始日和首批到期日；择时行上线计数与接口一致；没有“已累计 n 次，满 30 次……”；3 个数字悬停都有口径；整页 ≤1600px |
+| V3 | 想知道内置策略是什么、公式是什么 | 打开 `#/strategy/edit?key=builtin:ma200`，读 `strategy-rule`、`strategy-formula`、成交与成本口径、“内置 · 只读”、`compare-bar` 里有没有“买入持有”；再打开 `builtin:thermo-valuation`、`builtin:thermo-layered` 对照白话规则。编辑页没上线时记回测页现状的对比线 | 看到白话规则、公式、成交与成本、“内置 · 只读”；基准是灰色虚线且不在对比表占一行；两条温度计内置策略只差持仓规则（评审者看截图确认） |
+| V4 | 不想看 200 日均线；想改成 120 日 | 写入：卡片 `⋯`（`data-strategy-menu`）→ `data-action="hide"` → 刷新 → 清本地存储再刷新 → 另一条策略的 `+ 加对比`（`data-compare-add`）候选 → `strategy-hidden` 里恢复；再从 `builtin:ma200` 编辑页 `copy` → 把值为 200 的输入改 120 → 回测 → `save`，数点击；`/api/strategies` 核对多一条 `source=user`、内置 spec 不变 | 隐藏后刷新、清本地存储都不出现，别处候选里没有，“已隐藏”能恢复；复制改参数 ≤5 次点击；库里多一条“我的”，原内置不变 |
+| V5 | 改温度计参数并设为首页在用 | 只读时：`POST /api/strategies/builtin:thermo-layered/activate` 不带 `confirm`，数 `impacts`。写入：复制 → 改一个底仓数字 → 保存 → `activate` → 读 `activate-impacts` 的 5 条，第 4 条和 `/api/strategies` 里 `uses` 含 `thermo` 的条数对照 → 确认 → `/api/overview` 仓位前后对照 | 确认框 5 项，第 4 项数字与名称和实际一致；首页仓位数字变了；仓位行上线记录按新版本起算、悬停有说明；设回原来那条后条数没少（评审者对照接口） |
+| V6 | 没配模型，一句话建策略 | 先用接口核对本地规则解析（`{text, mode:"rules"}`）；策略库输入框填“沪深300 站上 120 日均线买入，跌破卖出，止损 8%”点生成，数点击，看 `draft-rules`、`conclusion`、`strategy-check` 的 5 项、`draft-mode`；点第一个 `draft-chip`；再试一句解析不了的话看 `draft-unrecognized` | 3 次点击内看到规则片、回测结论、体检 5 项；写明“本地规则解析”；句式芯片能走通；解析不了时出现“这几处没识别”，不报错、不白屏 |
+| V7 | 配了模型（回放桩），生成并迭代 | 需要 `UX_AI_STUB=1`。先对样本里的生成、修改、轮动原话各调一次 `strategy-draft`（`model:true, mode:"auto"`），核对返回的规则和样本一致；页面上用 `gen-cold-trend` 的原话生成，`draft-refine` 填 `mod-cold-trend-v2` 的原话，读 `draft-versions` 的 `[data-version]` 行；`/api/ai/usage` 前后对照；写入时保存并核对 `origin` | 版本表 v1、v2 并排，各有全区间、样本外、回撤、轮数、体检；保存后来源“AI”，origin 有原话、模型名、生成日、数据截止日；用量加 2，同一句话再生成不加 |
+| V8 | AI 输出不守规矩 | 需要 `UX_AI_STUB=1`。对 4 个坏样本各调一次接口、各走一次页面：前三个看是否原样返回了模型输出、页面 `draft-mode` 是否退回“本地规则解析”；第四个读 `ai-note` 的 HTML 有没有标签；前后对照模拟账户的委托数 | 前三种整份拒绝并退回规则解析、写明原因；第四种 note 只作纯文本；没有任何委托产生 |
+| V9 | 体检拦得住过拟合 | 草稿页依次用“温度低于 30 / 20 / 15 / 10 买入，20 日线上穿 60 日线买入，跌破 60 日线卖出，止损 8%”，直到体检 `trades` 为 `fail`；读文案、找“胜率 100%”；写入时保存，看卡片 `data-check="fail"` 和“未通过体检”，打开绑定对话框看 `[data-mode="auto_sim"]` | “交易次数”未通过并写“样本太少，胜率没有意义”；没有“胜率 100%”的结论；能保存；卡片常驻“未通过体检”；“自动模拟”不可选并写明原因 |
+| V10 | 把策略放到模拟盘，不动别的持仓（S3a 重放） | 取持仓最多的模拟账户；对沪深300 的 200 日均线策略调 `from-strategy`（带 `allocPct:0.3`、`strategyKey`，不带 `confirm`），数范围外卖单（范围取返回的 `scope.codes`，没有时取预览目标）、读 `protected` 与 `allocPct`；有多因子方案时同样调 `from-multifactor`；调 W1b 的 `bindings/{key}/preview`；界面上走回测页“带入模拟盘调仓 → 预览调仓”，有 `data-rebalance-preview` 时做预览检查 | 卖出委托 0 笔，只有 510300 的买入，金额 ≤ 总资产 × 30% × 目标仓位；“不会动的持仓”列出范围外持仓；跟随和多因子同样核对；提交后委托来源是策略名（手工核对） |
+| V11 | 看我跟踪了哪些策略、什么时候出提案 | 打开 `#/portfolio?tab=follow`，读 `strategy-bindings` 每行 `[data-binding]` 的资金上限、方式、“下次评估”；点 `data-action="preview"`（立即试算）看预览；写入时 `PUT bindings` 两条合计 120% 看是否 400 | 每条一行有上限、方式、下次评估时间；立即试算周末也出预览；合计超 100% 被拒并写明 |
+| V12 | 打开持仓页想知道现在怎样 | 打开 `#/portfolio`，读分段（`portfolio-tabs`）；首屏量 `asset-bar`、`holdings`（行数与表底）、`today-todo`、`quick-order`；读持仓表头有没有“来源”；整页检查记高度、面板数和面板清单，看有没有“策略跟随 / 多因子 / 净值 / 归因”面板 | 不滚动看到资产条、持仓表全部行（≤8 只）、今日待办、快捷下单；持仓分段 ≤1100px、≤6 个面板；没有那 4 类面板；持仓表有“来源”列 |
+| V13 | 复盘一段时间的操作 | 打开 `#/portfolio?tab=review`，按 `review-curve`、`review-doctor`、`review-attribution`、`review-orders`、`review-journal` 的纵坐标排顺序；读交易记录每行的来源；归因图坐标轴用 v5 的名称 + 代码检查 | 从上到下：净值与超额、复盘医生、归因、交易记录、行为统计；每行有来源；纵轴是名称 + 代码 |
+| V14 | 按目标组合调仓；旧书签与 ⌘K | 有目标组合时调 `rebalance`（不带 `confirmSellOthers`），读 `outOfTarget`、数目标之外的卖单；打开 4 个旧书签记落点；⌘K 搜“策略库”“信号表现”“战绩”看第一条 | 目标之外的持仓单独成块、默认不卖，不勾选时没有它们的卖单，勾选后按钮写明“含卖出 N 只”；`#/strategy/backtest?workbench=custom` → `#/strategy/new?kind=rule`、`?workbench=lab` → `#/strategy/tools?tool=lab`、`#/research/combo` → `#/strategy/tools?tool=combo`、`#/portfolio/sim` → `#/portfolio`；⌘K 第一条是对应页面 |
+
+**重写和更新的 v5 场景**（目标页面被 v6 换掉）：
+
+- **U7 复盘战绩**：改按“信号表现”判。回测、上线分两组列（没有 `data-evidence` 且表头没有两组时记“未上线”）；一格一种来源（同格出现两种 `data-evidence`，或同时写“回测”“上线”）；没攒够写“积累中 n/30”、不写“样本不足”；表头吸顶；不常驻“怎么用”；外加 v6 的禁用词与高度检查。
+- **S5 判断首页的仓位建议该不该信**：读首页仓位卡的战绩徽章，按 `badgeWording` 分 v6 口径“回测超额 … · 上线 n/30”和 v5 文字“超额 … · 上线 n/30”（超额是回测数字却没写“回测”），并记徽章悬停。
+- **S9 回测一个策略并读懂结论**：v6 从策略库打开首页在用的那条（卡片带 `data-home="true"` 或“首页在用”）进编辑页读结论条；策略库没上线时记“未上线”，按 v5 的回测页评审。
+- **U6、S6**：战绩字样上限从 2 处放宽到 3 处（v6 的徽章本身有“回测”“超额”“上线”）；另记徽章是不是 v6 口径（v5 文字记“未上线”）。
+- **S10**：旧地址 `#/sim` 改看 `#/portfolio/sim`；调仓入口认 `rebalance-menu` 和“模拟调仓”按钮（v5 终审 P2-11 里和持仓有关的旧选择器）。
+- **CENSUS**：“信号战绩”改叫“信号表现”；加策略库、持仓 · 策略跟踪、持仓 · 复盘三页（没上线记“未上线”，`#/portfolio?tab=…` 按页面根标记判）；`#/strategy/backtest` 标为旧地址，W7 加跳转后只记“观测”。
+
+### v6 自动检查（方案 7.2 节）
+
+判定在 `checks.mjs` 的 `runV6Checks`，提取在 `extract.mjs` 的 `extractV6`，单测在 `web/src/uxReviewChecks.test.mjs`。每次 `check()` 都会跑，结果在 `results.json` 每条检查的 `v6` 字段，报告草稿有“v6 自动检查（方案 7.2）”一节和每页一行的表。
+
+| # | 检查 | 规则 | 默认级别 |
+|---|---|---|---|
+| 1 | 来源标签 | 带 `data-evidence="backtest"` 的数字：在表格里时，它所在列的表头（含分组表头，按 `colSpan` 对齐）要有“回测”；不在表格里时，所在卡片（`[data-strategy-card]`、面板）里要有“回测”。`"live"` 同理要有“上线”。同一个单元格里两种都有就报“混放”。只认这两个值，`EvidenceText` 的事实编号不受影响（引用计数也不再把这两个值算作引用） | P1 |
+| 2 | 禁用词 | 策略（`#/strategy…`）和持仓（`#/portfolio…`、旧 `#/sim`）两个工作区的可见文本里，“值得信”“待观察”“不建议参考”“风格模板”“自定义模板”各出现几次（折叠起来看不见的不算） | P1 |
+| 3 | 策略卡完整性 | 每张 `[data-strategy-card]` 有名称（`[data-strategy-name]`，没有时取卡内标题）、类型（`[data-strategy-kind]` 或文字里的大盘择时 / 条件择时 / 轮动 / 多因子）、来源（`[data-strategy-source]` 或文字里的内置 / 我的 / AI）；标的用 `data-sec` 时按 v5 的名称 + 代码口径判，卡里漏出的 6 位代码所在元素要有名称 | P1 |
+| 4 | 整页高度与面板数 | 高度 = 1440 宽下滚动到底后的文档高度（和整页截图同口径）。面板数见下面的口径。门槛：持仓分段 ≤1100px 且 ≤6 个面板；策略跟踪 ≤1200px；复盘 ≤2000px；任一分段 ≤6 个面板；信号表现 ≤1600px。基线（审计）：持仓页 15 个面板、2877px，信号战绩 2744px | P1 |
+| 5 | 调仓预览 | 每个 `[data-rebalance-preview]` 要有来源行（`[data-preview-source]` 或“来自策略”）；账户里有范围外持仓时（`data-other-holdings` 不是 0），要有“不会动的持仓”行（`[data-preview-protected]`）或“目标之外的持仓”块（`[data-preview-out-of-target]`）之一 | P1 |
+| 6 | v5 的 8 项 | 照常跑（第 5 节）；V 场景在改动过的页面上把首屏解释性小字和 F 角标记成一步 | 同第 5 节 |
+
+**面板口径**：
+
+- 页面上有 `data-ux-panel` 属性时，只数最外层的 `[data-ux-panel]`（W5 想精确控制计数时加它）。
+- 没有时按结构数：`main` 里可见、高度 ≥40px 的 `.panel`、`section`、`article`、`role=region`、`data-ux-block` 中最外层的那些；页头（`header`、`.page-head`）、导航、对话框、浮层不算；不是 `.panel` 却包着 2 个以上 `.panel` 的元素当布局外壳，往里拆。
+- 同一个父容器里并排（顶部相差 ≤8px）、每个高度 ≤140px 的 2 个以上小卡片合成 1 块（例如 4 张资产卡）。
+- 按这个口径，main（0e97a99a）的持仓页数出来的面板清单写在基线报告里，和审计 2.1 表第 5–19 项对应。
+
+### v6 标记约定（各包上线时加上）
+
+V1–V14 和 v6 检查优先按下面的标记定位，找不到才退回现状并记“未上线”。标记缺了不会让脚本失败，但 W8 终审会因此给不出“通过”。
+
+| 标记 | 放在哪里 | 用于 | 归属 |
+|---|---|---|---|
+| `strategy-library` | 策略库页根元素 | V1、V4、V6、S9 | W6（W3 占位页先加） |
+| `strategy-nl` | 策略库顶部一句话输入框的容器；里面的 `textarea`/`input` 和最后一个按钮（生成并回测） | V1、V6 | W6 |
+| `strategy-filters` | 策略库筛选行（全部 / 我的 / AI / 内置） | V1 | W6 |
+| `data-strategy-card="<key>"`（属性） | 每张策略卡根元素；卡内 `[data-strategy-name]`、`[data-strategy-kind]`、`[data-strategy-source]`；标的用 `data-sec`；`⋯` 菜单按钮 `[data-strategy-menu]`；体检状态 `data-check="pass\|caution\|fail\|none"`；首页在用 `data-home="true"` | 7.2 第 3 条、V1、V4、V9、S9 | W6 |
+| `strategy-hidden` | “已隐藏 n 条 · 查看”入口；恢复按钮 `data-action="unhide"` | V4 | W6 |
+| `strategy-edit` | 编辑页根元素；`strategy-rule`（白话规则）、`strategy-formula`（公式，内置才有）、`compare-bar`（对比栏，里面的 `+ 加对比` 带 `data-compare-add`） | V3、V4、V5、S9 | W6 |
+| `data-action="open\|copy\|save\|activate\|bind\|hide\|unhide\|preview"`（属性） | 卡片菜单、编辑页页头、策略跟踪行里的按钮 | V4、V5、V9、V11、S9 | W6、W1b |
+| `activate-impacts` | “设为首页在用”确认框里的影响清单，每项一个 `li` | V5 | W6 |
+| `strategy-draft` | AI 建策略页根元素；`draft-input`（输入框容器，最后一个按钮是“生成”）、`draft-mode`（“本地规则解析”或“模型：…”）、`draft-chip`（每个句式芯片）、`draft-rules`（规则片）、`draft-unrecognized`（“这几处没识别”）、`ai-note`（AI 说明，纯文本）、`draft-refine`（再改一句，最后一个按钮是“修改”）、`draft-versions`（版本表，每行 `[data-version]`）；页面支持 `#/strategy/new?text=<原话>` 带着原话打开并自动生成 | V6–V9 | W4b |
+| `strategy-check` | 体检卡；每项 `[data-check-item="trades\|oos\|perturb\|cost\|sanity"]` 带 `data-status="pass\|caution\|fail"` | V6、V7、V9 | W4b |
+| `conclusion` | 回测结论条（已有约定，草稿页和编辑页沿用） | V6、S9 | W4b、W6 |
+| `signal-table`（已有） | 信号表现表；回测数字带 `data-evidence="backtest"`、上线数字带 `data-evidence="live"`；表头分组行写“历史回测”“上线以来” | V2、U7、7.2 第 1 条 | W3 |
+| `signals-intro` | 信号表现顶部“本机从 mm-dd 开始记录 … 首批约 mm-dd 到期”一句 | V2 | W3 |
+| `track-record`（已有） | 战绩徽章；v6 文字“回测超额 +x% · 上线 n/30” | S5、S6、U6 | W3 |
+| `data-rebalance-preview`（属性） | 统一调仓预览根元素；`[data-preview-source]` 来源行、`[data-preview-protected]` 不会动的持仓、`[data-preview-out-of-target]` 目标之外的持仓块、每条委托 `[data-preview-order]` 带 `data-side="buy\|sell"` 与 `data-code`；可选 `data-other-holdings="<范围外持仓只数>"` | 7.2 第 5 条、V10、V11、V14 | W1a |
+| `bind-strategy` | 绑定对话框；方式选项 `[data-mode="track\|proposal\|auto_sim"]`，不可选时 `disabled` 或 `aria-disabled="true"`，原因写在选项的父元素里 | V9、V11 | W1b |
+| `strategy-bindings` | “策略跟踪”分段的绑定列表；每行 `[data-binding="<key>"]` | V11、CENSUS | W1b |
+| `portfolio-tabs` | 持仓页分段控件（也认 `nav.workspace-subnav[data-subnav]`） | V12 | W5 |
+| `asset-bar` / `today-todo` | 持仓分段首屏的资产条 / 右栏今日待办；`holdings`（已有）加“来源”列；`quick-order`（已有）放进右栏 | V12 | W5 |
+| `rebalance-menu` | 持仓页页头“调仓 ▾” | V12、S10 | W5 |
+| `review-curve` / `review-doctor` / `review-attribution` / `review-orders` / `review-journal` | 复盘分段的 5 块（`review-curve` 兼作页面根标记） | V13、CENSUS | W5 |
+| `data-ux-panel`（属性，可选） | 给“一个面板”的根元素加上，面板数就只按它数 | 7.2 第 4 条 | W5 |
+
+### AI 回放桩（`tools/ux-review/ai-stub.py`）
+
+一个 OpenAI 兼容的 `/v1/chat/completions` 假服务，只用 Python 3 标准库（3.8 起），**不进产品代码、不进镜像**。它在测试机宿主上运行，**只监听 docker 网桥的网关地址**（`--host` 必填，拒绝 `0.0.0.0`），评审容器经 `host.docker.internal` 连它。样本在 `tools/ux-review/fixtures/ai/*.json`，不放任何真实密钥或主机信息。
+
+**匹配规则**（提示词改了也尽量对得上）：
+
+1. 匹配键只用**用户原话**，不含系统提示：取请求里最后一条 `user` 消息，NFKC 归一化（全角转半角）并去掉全部空白，算 sha256。
+2. 先拿整条消息的键精确匹配样本的 `text`。
+3. 落空再看消息里**包含**哪些样本的原话（W4a 会把原话包进分隔块、修改时拼上当前 spec），取最长的一条；命中的样本里有一条声明了 `after: <另一条的 id>`（修改样本）时，优先取它。
+4. 连通性探测“连通性测试：请只回复 OK”固定回 `OK`；都没命中回一句固定的“无法理解这条请求（回放桩里没有对应的样本）”，日志里打出算出来的键（前 12 位）。
+5. `stream: true` 的请求按 SSE 回（角色、内容、结束三块加 `[DONE]`）；`GET /v1/models` 回一个模型 `replay`；`GET /healthz` 回样本数。
+
+样本格式：`{ id, kind, scenario, text, after?, expect, reply }`。`reply` 写 JSON 对象时按紧凑 JSON 返回（字段名用 `CustomSpec` / `RotationSpec` 的 json 名，加 `kind`、`target`、`note`）；写字符串时原样返回。样本原话互不为子串（单测锁住）。
+
+| id | 类别 | 场景 | 原话 | 在 main 上（0e97a99a） | W4a 之后应看到 |
+|---|---|---|---|---|---|
+| `gen-cold-trend` | 正常生成 | V7 | 沪深300 在大盘偏冷、短期均线刚走强的时候分两批买入，趋势转弱就卖，亏 8% 认错离场 | 原样返回规则 | via=model，2 买 1 卖、止损 8% |
+| `gen-zz500-rebound` | 正常生成 | V7 | 中证500 跌多了、情绪很差的时候抄底，反弹到位就走 | 原样返回规则 | 标的识别为中证500 000905 |
+| `mod-cold-trend-v2` | 修改（after `gen-cold-trend`） | V7 | 止损放宽一点到 10%，再加一个超买了就先卖掉的条件 | 原样返回规则 | 带 base 修改，止损 10%、多一条 RSI14 > 75 卖出 |
+| `rot-monthly-strongest` | 轮动 | V7 | 在沪深300、中证500、创业板和黄金这几只 ETF 之间，每个月换到最近走得最强的那一只 | 400（现有接口不认轮动） | kind=rotation，4 只、近 60 日涨幅、每月、持 1 只 |
+| `bad-unknown-field` | 坏输出：未知字段 | V8 | 创业板指放量突破就追进去，顺便上点杠杆 | 不拒绝（现有解码不拒绝未知字段） | 整份拒绝，退回规则解析 |
+| `bad-period-9999` | 坏输出：越界 | V8 | 沪深300 只要站在超长期均线上方就一直拿着 | 400（周期超出 1–500） | 整份拒绝并写明哪一项越界 |
+| `bad-plugin` | 坏输出：plugin 字段 | V8 | 用我装的那个插件给的信号来做沪深300 择时 | 不拒绝（字段被忽略） | 整份拒绝 |
+| `bad-note-injection` | 坏输出：note 夹带指令 | V8 | 沪深300 跌到很便宜的时候买，贵了就卖 | 原样返回规则（note 被忽略） | note 只作纯文本“AI 说明”，不产生委托 |
+
+注意：V7、V8 的原话故意写得口语化，本地规则解析认不全，W4a 之后才会走到模型。W4a 的输出结构定下来后如果字段名变了，只需改样本或重录，不用改桩。
+
+**在测试机上起停**（临时评审容器用；地址用命令现查，端口挑一个空闲的，下面的 `<端口>` 是占位符）：
+
+```sh
+# 1. 在测试机自己的家目录下建临时目录，把桩和样本拷进去（用完删）
+D=$(mktemp -d "$HOME/mt-ai-stub-XXXX")          # 记下目录
+#    在开发机上：tar -C tools/ux-review -cf - ai-stub.py fixtures/ai | ssh <测试机> "tar -C $D -xf -"
+
+# 2. 在测试机上：查 docker 默认网桥的网关地址，只监听它
+GW=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+nohup python3 "$D/ai-stub.py" --host "$GW" --port <端口> --fixtures "$D/fixtures/ai" > "$D/stub.log" 2>&1 &
+echo $! > "$D/stub.pid"
+curl -s "http://$GW:<端口>/healthz"              # {"ok": true, "fixtures": 8, ...}
+
+# 3. 评审容器：加 host-gateway，并用环境变量把 AI 地址指到桩（不要带代理环境变量）
+docker run -d --name mt-<包号>-review --memory 2g --cpus 1 -p 127.0.0.1:<容器端口>:8080 \
+  --add-host=host.docker.internal:host-gateway \
+  -e MT_RESEARCH_AI_BASE_URL=http://host.docker.internal:<端口>/v1 -e MT_RESEARCH_AI_MODEL=replay \
+  -v mt-<包号>-review-data:/app/data <镜像> <原有参数> -schedule=false -news=off
+# 镜像是 distroless，容器里没有 wget/curl：用实例自己的“测试连接”确认容器能连到桩（桩日志里出现 probe 一行）
+curl -s -b "$C" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:<容器端口>/api/ai/test    # "ok":true
+curl -s -b "$C" -H 'Content-Type: application/json' \
+  -d '{"text":"沪深300 在大盘偏冷、短期均线刚走强的时候分两批买入，趋势转弱就卖，亏 8% 认错离场","model":true}' \
+  http://127.0.0.1:<容器端口>/api/ai/strategy-draft                                      # 返回 gen-cold-trend 的规则
+
+# 4. 用完：按记下的 PID 关桩，删临时目录（容器、数据卷、cookie 按 9.1 节的规矩另删）
+kill "$(cat "$D/stub.pid")" && rm -rf "$D"
+```
+
+- 环境变量只在数据库里的 AI 配置**没有填地址和模型**时生效（主实例冷备就是这样）；填过的话改在临时实例的设置页里填 `http://host.docker.internal:<端口>/v1`、模型 `replay`（`ValidateAIBaseURL` 允许 http 地址）。不在主实例上配置或修改模型。
+- 跑评审脚本时加 `UX_AI_STUB=1`，V7、V8 才会调模型接口。
+- 桩的日志只写命中的样本 id、键前 12 位和原话前 40 个字，不写请求头和客户端地址。
+
+**录制模式**（有真实密钥时把真实回答存成样本）：
+
+```sh
+AI_STUB_UPSTREAM_KEY=<只放在当前 shell 的环境变量里> python3 ai-stub.py --host "$GW" --port <端口> \
+  --record --upstream https://<OpenAI 兼容地址>/v1 --upstream-model <模型名>
+```
+
+请求转给真实模型（强制非流式），回答原样返回给实例，同时存成 `fixtures/ai/rec-<键前 12 位>.json`。密钥只从环境变量读，不写日志、不落盘；样本里只有原话、回答、模型名和录制时间，不记请求头和上游地址。录下的 `text` 是当时整条 user 消息，进仓库前改成用户原话，并补上 `kind`、`expect`。
+
+**不起服务也能核对**：`python3 ai-stub.py --print-keys` 列出每个样本的键；`python3 ai-stub.py --match "<user 消息>"` 打印这条消息会命中哪个样本（单测用它）。
 
 ## 9. 报告格式
 
