@@ -88,6 +88,8 @@ export function conclusionParts(check: StrategyCheckResult | undefined) {
     cagr: pct(bt.cagr),
     bench: pct(bt.benchCagr),
     excess: signedPP(excess),
+    /** 超额的绝对值（个百分点，一位小数），配合 beat 写“多 / 少 x 个百分点”。 */
+    excessPP: Math.abs(excess * 100).toFixed(1),
     beat: excess >= 0,
     oos: bt.oosCagr == null || bt.oosBenchCagr == null ? null : { cagr: pct(bt.oosCagr), bench: pct(bt.oosBenchCagr), split: bt.split },
     maxDD: pct(bt.maxDD),

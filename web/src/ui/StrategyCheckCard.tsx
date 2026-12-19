@@ -14,6 +14,12 @@ function valueText(it: StrategyCheckItem): string {
   return `${it.value} ${it.unit}`.trim()
 }
 
+/** 谨慎、未通过时先写一句话原因，再写完整说明；说明本来就以原因开头时不重复。 */
+export function detailText(it: StrategyCheckItem): string {
+  if (it.status === 'pass' || !it.reason || it.detail.startsWith(it.reason)) return it.detail
+  return `${it.reason}。${it.detail}`
+}
+
 /** 体检卡。check 为 null 表示还没体检；loading 时显示“体检中…”。 */
 export default function StrategyCheckCard({ check, loading = false, error = '', onRetry }: {
   check: StrategyCheckResult | null | undefined
@@ -46,7 +52,7 @@ export default function StrategyCheckCard({ check, loading = false, error = '', 
               <span className={`check-chip check-${it.status}`}>{CHECK_STATUS_LABEL[it.status] ?? it.status}</span>
               <span className="check-row-value mono">{valueText(it)}</span>
               <span className="check-row-detail">
-                {it.status !== 'pass' && it.reason ? `${it.reason}。` : ''}{it.detail}
+                {detailText(it)}
               </span>
               <span className="check-row-tip" title={it.threshold} aria-label={`判定口径：${it.threshold}`} role="img">
                 <Info size={13} aria-hidden="true" />

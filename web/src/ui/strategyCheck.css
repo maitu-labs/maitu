@@ -22,5 +22,6 @@
 @media (max-width: 1360px) {
   .check-row { grid-template-columns: 6.5em auto 1fr auto; }
   .check-row-value { grid-column: 3; }
+  .check-row-tip { grid-column: 4; grid-row: 1; }
   .check-row-detail { grid-column: 1 / -1; }
 }

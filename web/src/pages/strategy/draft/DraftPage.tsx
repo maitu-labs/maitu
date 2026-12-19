@@ -303,10 +303,13 @@ export default function DraftPage() {
             </section>
           )}
           {current && current.stage === 'error' && <p className="m-0 text-sm text-[var(--warn)]" role="alert">{current.error}</p>}
+          {current && current.stage === 'incomplete' && (
+            <section className="panel p-4 text-sm text-[var(--ink-2)]">规则还不完整，回测和体检要等左边至少有一条买入条件，以及卖出条件或止损止盈。</section>
+          )}
           {concl && (
             <section className="panel p-3 draft-conclusion" data-ux-block="conclusion" data-evidence="backtest" aria-label="回测结论">
               <span className="draft-evidence">回测 {concl.range}</span>
-              <span>年化 <b className="mono">{concl.cagr}</b>（基准 {concl.bench}，{concl.beat ? '多' : '少'} {concl.excess.replace(/^[+-]/, '')}）</span>
+              <span>年化 <b className="mono">{concl.cagr}</b>（基准 {concl.bench}，{concl.beat ? '多' : '少'} {concl.excessPP} 个百分点）</span>
               {concl.oos && <span>样本外（{concl.oos.split} 起）<b className="mono">{concl.oos.cagr}</b> / 基准 {concl.oos.bench}</span>}
               <span>最大回撤 <b className="mono">{concl.maxDD}</b>（基准 {concl.benchMaxDD}）</span>
               <span>交易 <b className="mono">{concl.trades}</b></span>

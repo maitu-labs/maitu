@@ -71,6 +71,8 @@ test('numbers come from the check backtest; excess uses raw decimals', () => {
   assert.equal(c.bench, '4.2%')
   assert.equal(c.excess, '+0.0pp')
   assert.equal(c.beat, true)
+  assert.equal(c.excessPP, '0.0')
+  assert.equal(conclusionParts(check()).excessPP, '0.5')
   assert.equal(conclusionParts(undefined), null)
   const cells = versionCells({ id: 1, check: check(), stage: 'done' })
   assert.deepEqual(cells, { cagr: '4.7%', oos: '-4.1%', maxDD: '-35.9%', trades: '31 轮', check: '谨慎' })
