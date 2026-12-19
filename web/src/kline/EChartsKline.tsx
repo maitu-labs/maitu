@@ -6,7 +6,7 @@ import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { echarts } from '../echarts'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { klineTooltipPrice, klineTooltipVol, klineVisibleRange, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
+import { initialVisibleFrom, klineTooltipPrice, klineTooltipVol, klineVisibleRange, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
 
 const replaceSeries = ['series', 'legend']
 
@@ -108,7 +108,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       zoomRef.current = zoom
     } else {
       zoom = focus ? { startValue: Math.max(0, focus.first - 14), endValue: Math.min(n - 1, focus.last + 14) }
-        : { startValue: Math.max(0, n - 250), endValue: Math.max(0, n - 1) }
+        : { startValue: initialVisibleFrom(n, data.initialBars), endValue: Math.max(0, n - 1) }
       zoomRef.current = zoom
     }
     prevFirstRef.current = first

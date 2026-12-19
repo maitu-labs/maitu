@@ -529,3 +529,65 @@ func TestNewsRunLoopRecordsPerSourceReports(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestNewsHubClustersLateAndBracketedSources(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "late.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	t0 := time.UnixMilli(1_797_641_997_000) // 2026-12-19 10:19:57 北京时间，华尔街见闻先到
+	const title = "三部门联合调查组发布“尊界V800事件”调查结果"
+	saved := ds.NewsItem{ID: "wallstreetcn:1", Source: "wallstreetcn", TS: t0.UnixMilli(), FirstSeen: t0.UnixMilli(), Title: title, Codes: []string{"600418"}, ClusterID: "news:w", Market: "cn"}
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{saved}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewNewsHub(st, nil)
+	// 东财晚 14 分钟才推送，发布时间却比见闻早 30 秒：以前按“现在往前 10 分钟”找不到见闻那一簇。
+	h.now = func() time.Time { return t0.Add(14 * time.Minute) }
+	late := ds.NewsItem{ID: "eastmoney_102:1", Source: "eastmoney_102", TS: t0.Add(-30 * time.Second).UnixMilli(), Title: title, Codes: []string{"600418"}, Market: "cn"}
+	// 新浪的旧格式标题（整段“【标题】正文”）。
+	sina := ds.NewsItem{ID: "sina_724:1", Source: "sina_724", TS: t0.Add(-8 * time.Second).UnixMilli(), Title: "【" + title + "】今天，工业和信息化部、中央网信办、市场监管总局联合成立的调查组公布了调查结果。", Market: "cn"}
+	for _, item := range h.prepare(context.Background(), []ds.NewsItem{late, sina}) {
+		if (item.ID == late.ID || item.ID == sina.ID) && item.ClusterID != "news:w" {
+			t.Fatalf("%s 应并进已有的同一事件：%q", item.ID, item.ClusterID)
+		}
+	}
+	// 簇的时间跨度按最早、最晚两端放宽：见闻 t0、第二条 t0+9 分，t0+15 分到的同题仍是同一事件。
+	second := ds.NewsItem{ID: "cls_telegraph:1", Source: "cls_telegraph", TS: t0.Add(9 * time.Minute).UnixMilli(), FirstSeen: t0.Add(9 * time.Minute).UnixMilli(), Title: title, Codes: []string{"600418"}, ClusterID: "news:w", Market: "cn"}
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{second}); err != nil {
+		t.Fatal(err)
+	}
+	h.now = func() time.Time { return t0.Add(16 * time.Minute) }
+	third := ds.NewsItem{ID: "ths_724:1", Source: "ths_724", TS: t0.Add(15 * time.Minute).UnixMilli(), Title: title, Market: "cn"}
+	for _, item := range h.prepare(context.Background(), []ds.NewsItem{third}) {
+		if item.ID == third.ID && item.ClusterID != "news:w" {
+			t.Fatalf("簇的最晚一条之后 10 分钟内仍算同一事件：%q", item.ClusterID)
+		}
+	}
+}
+
+func TestNewsHubClustersAcrossCodeSpellings(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "codes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	t0 := time.UnixMilli(1_797_641_997_000)
+	const title = "三部门联合调查组发布“尊界V800事件”调查结果"
+	saved := ds.NewsItem{ID: "wallstreetcn:1", Source: "wallstreetcn", TS: t0.UnixMilli(), FirstSeen: t0.UnixMilli(), Title: title, Codes: []string{"600418"}, ClusterID: "news:w", Market: "cn"}
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{saved}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewNewsHub(st, nil)
+	h.now = func() time.Time { return t0.Add(time.Minute) }
+	// 带前缀与空串的代码：规范后是同一只，不能判成“代码不相交”另起一簇。
+	for _, codes := range [][]string{{"sh600418"}, {""}, {"", "600418"}} {
+		in := ds.NewsItem{ID: "cls_telegraph:x", Source: "cls_telegraph", TS: t0.Add(41 * time.Second).UnixMilli(), Title: title, Codes: codes, Market: "cn"}
+		for _, item := range h.prepare(context.Background(), []ds.NewsItem{in}) {
+			if item.ID == in.ID && item.ClusterID != "news:w" {
+				t.Fatalf("代码写法 %q 时应并进同一事件：%q", codes, item.ClusterID)
+			}
+		}
+	}
+}

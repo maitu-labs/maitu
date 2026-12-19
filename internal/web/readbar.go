@@ -77,10 +77,7 @@ func (rb *stockReadbar) roundPrice(v float64) float64 {
 // loadReadbarBars 读本地日线与扩展字段，裁掉未定稿的日 K，换算成前复权读盘输入。
 // 返回读盘输入、板块涨跌幅与价格小数位。
 func (s *Server) loadReadbarBars(ctx context.Context, kind, code, name string) ([]readbar.Bar, float64, int, error) {
-	rate, digits := sim.PriceLimitRate(code, name), 2
-	if kind == store.SecFund {
-		rate, digits = 0.1, 3
-	}
+	rate, digits, limitOn := readbarLimits(kind, code, name)
 	bars, err := s.store.StockBars(ctx, code, "")
 	if err != nil {
 		return nil, rate, digits, err
@@ -89,11 +86,25 @@ func (s *Server) loadReadbarBars(ctx context.Context, kind, code, name string) (
 	if err != nil {
 		return nil, rate, digits, err
 	}
+	days := readbarRawDays(bars, ext, ds.LatestFinalDate(s.now()))
+	return readbar.AdjustWith(days, limitOn, digits), rate, digits, nil
+}
+
+// readbarLimits 返回涨跌停幅度、价格小数位与按日期取涨跌停幅度的函数（场内基金统一 10%、3 位小数）。
+func readbarLimits(kind, code, name string) (float64, int, func(string) float64) {
+	if kind == store.SecFund {
+		return 0.1, 3, func(string) float64 { return 0.1 }
+	}
+	return sim.PriceLimitRate(code, name), 2, func(date string) float64 { return sim.PriceLimitRateOn(code, name, date) }
+}
+
+// readbarRawDays 把不复权日线与扩展字段（开高低、成交量）拼成读盘输入，只保留 last 及以前、收盘价有效的日子。
+// K 线读盘与首页“放量”共用这一步，两处的量能口径才一致。
+func readbarRawDays(bars []ds.StockBar, ext []ds.StockExt, last string) []readbar.RawDay {
 	byDate := make(map[string]ds.StockExt, len(ext))
 	for _, e := range ext {
 		byDate[e.Date] = e
 	}
-	last := ds.LatestFinalDate(s.now())
 	days := make([]readbar.RawDay, 0, len(bars))
 	for _, b := range bars {
 		if b.Date > last || !(b.Close > 0) {
@@ -105,11 +116,7 @@ func (s *Server) loadReadbarBars(ctx context.Context, kind, code, name string) (
 		}
 		days = append(days, d)
 	}
-	limitOn := func(date string) float64 { return sim.PriceLimitRateOn(code, name, date) }
-	if kind == store.SecFund {
-		limitOn = func(string) float64 { return 0.1 }
-	}
-	return readbar.AdjustWith(days, limitOn, digits), rate, digits, nil
+	return days
 }
 
 // stockReadbar 计算读盘结果；本地没有日线时 Reading 为 nil。
