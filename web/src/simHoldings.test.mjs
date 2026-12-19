@@ -110,3 +110,25 @@ test('holdingEventsView falls back to the latest past events when nothing is upc
   assert.ok(view.rows.every((r) => r.past))
   assert.equal(view.upcoming.length, 0)
 })
+
+test('v5 W10: 归因图纵轴写名称 + 代码，没有名称时只写代码', async () => {
+  const { attributionAxisLabel } = await import('./simHoldings.ts')
+  assert.equal(attributionAxisLabel('000858', '五粮液'), '五粮液\n{code|000858}')
+  assert.equal(attributionAxisLabel('000651', ''), '000651')
+  assert.equal(attributionAxisLabel('000651', undefined), '000651')
+  assert.equal(attributionAxisLabel('600519', 'X{D}|贵州茅台'), 'XD贵州茅台\n{code|600519}', 'rich-text syntax characters are stripped')
+})
+
+test('v5 W10: 持仓页按钮文字带“模拟”，顺序是资产卡 → 持仓 → 复盘医生 → 调仓', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('./Sim.tsx', import.meta.url), 'utf8')
+  assert.match(src, /按建议模拟调仓/)
+  assert.match(src, /提交模拟委托/)
+  assert.match(src, /笔模拟委托/)
+  const at = (needle) => { const i = src.indexOf(needle); assert.ok(i > 0, needle); return i }
+  const account = src.slice(at('function Account('))
+  const order = ['tiles.map', 'data-ux-block="holdings"', '<AIInsightCard kind="portfolio_doctor"', '<RebalanceForm'].map((n) => account.indexOf(n))
+  assert.ok(order.every((i) => i > 0), 'all four blocks render in Account')
+  assert.deepEqual([...order].sort((a, b) => a - b), order, '资产卡 → 持仓 → 复盘医生 → 调仓')
+  assert.doesNotMatch(src, /<p className="sub/, '页面标题下不再有介绍句')
+})

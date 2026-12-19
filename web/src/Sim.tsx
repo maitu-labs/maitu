@@ -1,6 +1,6 @@
 import { bigNum, fmtNumber, dir, money, pct, signedMoney, signedPct } from './fmt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, RefreshCw, Scale, Search, Trash2, Wallet, X } from 'lucide-react'
+import { Info, Plus, RefreshCw, Scale, Search, Trash2, Wallet, X } from 'lucide-react'
 import { api, ApiError, type PortfolioData, type SecurityHit, type SimAccount, type SimOrder, type SimParams, type SimPlan, type SimView } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { TIER_TEXT } from './temperature'
@@ -25,6 +25,11 @@ import SimHoldingEvents from './SimHoldingEvents'
 import { holdingRows, holdingsSummary, planRejections, rebalancePlacedMessage, rebalanceProblem, type RebalanceProblem } from './simHoldings'
 import { pageHref } from './navigationModel'
 import { replaceHashQuery } from './hashRoute'
+import { PageHeader } from './ui/PageHeader'
+import { HoverTip } from './ui/Term'
+import { PortfolioSegment } from './PortfolioSegment'
+import { useUIModules } from './hooks/useUIModules'
+import { sampleProgress, simParamsText } from './portfolioView'
 
 const STATUS: Record<string, [string, string]> = {
   pending: ['待成交', 'tag-warn'],
@@ -126,25 +131,16 @@ export default function Sim() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>组合与模拟盘</h1>
-          <p className="sub">
-            看持仓盈亏、风控额度和持仓事件；按首页仓位建议一键测算调仓，确认后下单。所有下单都经核心风控检查，委托在下一交易日按收盘价撮合。
-          </p>
-        </div>
-        <div className="actions">
-          {accounts.length > 0 && <button type="button" className="btn btn-primary" data-ux-block="rebalance" disabled={!view} onClick={() => { setCreating(false); setAdviceRequest((n) => n + 1) }}
-            title="按首页的建议仓位测算调仓清单（预览确认后才下单）">
+      {/* v5 W10（方案 6.8）：页面标题下的介绍句收进标题旁 ⓘ（L3 帮助）；“模拟盘 ｜ 目标组合”分段在有目标组合时出现。 */}
+      <PageHeader title="持仓" page="sim" badge={<PortfolioSegment current="sim" />}
+        actions={accounts.length > 0 && <>
+          <button type="button" className="btn btn-primary" data-ux-block="rebalance" disabled={!view} onClick={() => { setCreating(false); setAdviceRequest((n) => n + 1) }}
+            title="按首页的建议仓位测算模拟调仓清单（预览确认后才下单）">
             <Scale className="h-4 w-4" />
-            按建议调仓
-          </button>}
-          {accounts.length > 0 && <button type="button" className="btn" disabled={creating} onClick={() => setCreating(true)}>
-            <Plus className="h-4 w-4" />
-            新建账户
-          </button>}
-        </div>
-      </div>
+            按建议模拟调仓
+          </button>
+          <NewMenu disabled={creating} onAccount={() => setCreating(true)} />
+        </>} />
       {error && <div className="error" role="alert" onClick={() => setError('')}>{error}</div>}
       {accounts.length > 1 && <div className="seg flex-wrap" role="group" aria-label="模拟账户">
         {accounts.map((a) => (
@@ -156,7 +152,7 @@ export default function Sim() {
       {accounts.length === 0 && defaults ? <section className="panel flex min-h-[320px] flex-col items-center justify-center gap-4 p-8 text-center" data-ux-block="sim-empty">
         <Wallet className="h-10 w-10 text-[var(--accent)]" />
         <HelpTip helpKey="sim-empty" label="模拟盘" />
-        <div><h2 className="m-0 text-lg">{adviceRequest ? '先开一个模拟账户，再按建议调仓' : '开始你的模拟盘'}</h2><p className="muted m-0 mt-2 text-sm">用本地行情按下一交易日收盘撮合，检查仓位建议、风控和调仓计划，不涉及真实资金。</p></div>
+        <div><h2 className="m-0 text-lg">{adviceRequest ? '先开一个模拟账户，再按建议模拟调仓' : '开始你的模拟盘'}</h2><p className="muted m-0 mt-2 text-sm">虚拟资金，按下一交易日收盘撮合。</p></div>
         <button type="button" className="btn btn-primary" onClick={createQuickDefault}>{adviceRequest ? '一键开启 100 万模拟盘并测算调仓' : '一键开启 100 万模拟盘'}</button>
       </section> : creating && defaults ? (
         <CreateForm defaults={defaults} onCancel={() => setCreating(false)} onCreated={(id) => { setCreating(false); loadList().then(() => setSelected(id)) }} />
@@ -164,6 +160,30 @@ export default function Sim() {
         <Account view={view} reload={loadView} onDelete={remove} onError={setError} adviceRequest={adviceRequest} consumeAdvice={consumeAdvice} />
       ) : accounts.length > 0 && !error ? <div className="panel p-4"><LoadingState rows={3} label="正在回放模拟账户…" /></div> : null}
     </div>
+  )
+}
+
+/** v5 W10（方案 5.3）：“新建”菜单——模拟账户，或目标组合（没有目标组合时，目标组合只从这里进）。 */
+function NewMenu({ disabled, onAccount }: { disabled: boolean; onAccount: () => void }) {
+  const ref = useRef<HTMLDetailsElement>(null)
+  const { modules } = useUIModules()
+  const close = () => { if (ref.current) ref.current.open = false }
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => { if (ref.current?.open && !ref.current.contains(e.target as Node)) close() }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [])
+  return (
+    <details ref={ref} className="sim-new-menu relative">
+      <summary className={`btn list-none ${disabled ? 'pointer-events-none opacity-60' : ''}`} aria-disabled={disabled || undefined}>
+        <Plus className="h-4 w-4" />
+        新建
+      </summary>
+      <div className="absolute right-0 z-30 mt-1 grid min-w-36 gap-0.5 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-1 shadow-[var(--shadow-md)]" role="menu">
+        <button type="button" role="menuitem" className="btn btn-ghost justify-start" onClick={() => { close(); onAccount() }}>模拟账户</button>
+        {modules?.portfolio !== false && <a role="menuitem" className="btn btn-ghost justify-start no-underline" href={pageHref('portfolio')} onClick={close}>目标组合</a>}
+      </div>
+    </details>
   )
 }
 
@@ -275,7 +295,7 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
     {
       k: '年化 / 夏普',
       v: annualOk && st?.cagr != null ? signedPct(st.cagr, 1) : '待积累',
-      sub: annualOk && st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1)}` : `已运行 ${st?.tradingDays ?? curve.length} 个交易日，满 ${MIN_ANNUAL_DAYS} 个交易日再算年化`,
+      sub: annualOk && st?.sharpe != null ? `夏普 ${fmtNumber(st.sharpe,2)} · 波动 ${pct(st.vol ?? 0, 1)}` : sampleProgress(st?.tradingDays ?? curve.length, MIN_ANNUAL_DAYS),
       cls: annualOk && st?.cagr != null ? simDir(st.cagr) : '',
     },
     {
@@ -291,15 +311,14 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
   const holdingCodes = useMemo(() => [...new Set([...(s.positions ?? []).map((p) => p.code), ...(view.orders ?? []).filter((o) => o.status === 'pending' && o.side === 'buy').map((o) => o.code)])], [s.positions, view.orders])
   return (
     <>
-      <section className="panel">
+      <section className="panel" aria-label="模拟账户" data-ux-block="sim-account">
         <div className="panel-head">
           <strong>{a.name}</strong>
-          <span className="muted text-xs">
-            {a.start} 起 · 回放到 {s.asOf || a.start}（撮合 {view.cutoff} 前日线）· 佣金万 {fmtNumber(a.params.commissionRate * 1e4,1)}、最低 {a.params.minCommission} 元、
-            印花税万 {fmtNumber(a.params.stampDuty * 1e4,1)}、滑点 {a.params.slippageBps} bp
-            {a.params.maxOrderAmount > 0 && `、单笔上限 ${money(a.params.maxOrderAmount)}`}
-            {a.params.checkPriceLimit && '、启用涨跌停约束'}
-          </span>
+          {/* v5 W10（方案 6.8）：费率参数从账户行常驻小字收进账户名旁的 ⓘ。 */}
+          <HoverTip tip={simParamsText(a.params, view.cutoff)} className="inline-flex items-center no-underline text-[var(--ink-3)]">
+            <Info className="h-3.5 w-3.5" aria-label="账户参数" />
+          </HoverTip>
+          <span className="muted mono text-xs">{a.start} 起 · 回放到 {s.asOf || a.start}</span>
           <span style={{ flex: 1 }} />
           <AIDiagnosePortfolioButton accountId={a.id} className="btn-ghost" />
           <button className="btn btn-ghost" onClick={reload}>
@@ -312,9 +331,7 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
           </button>
         </div>
       </section>
-      {/* v4 P16（方案 7.7）：首屏“复盘医生”结论卡：持仓风险、集中度与排雷规则一句话，没配模型时是规则摘要。“AI 复盘”按钮仍可展开完整对话。 */}
-      <AIInsightCard kind="portfolio_doctor" subject={String(a.id)} title="复盘医生：持仓风险一句话" />
-      <RebalanceForm accountId={a.id} onPlaced={reload} adviceRequest={adviceRequest} consumeAdvice={consumeAdvice} />
+      {/* v5 W10（方案 6.8）：顺序改为 资产卡 → 持仓 → 复盘医生（一句话 + 依据）→ 调仓。 */}
       <div className="grid grid-cols-2 gap-3.5 xl:grid-cols-4">
         {tiles.map((t) => (
           <div key={t.k} className="panel p-4">
@@ -354,7 +371,7 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
           ) : pendingBuys ? (
             <EmptyState title={`还没有成交的持仓：${pendingBuys} 笔买单待撮合`} hint="委托在提交后的下一个交易日按收盘价成交，成交结果在再下一个交易日出现。" action={null} />
           ) : (
-            <EmptyState title="空仓" hint="按首页的建议仓位一键测算调仓（先预览，确认后才下单），或在下方手工下单。" action={{ label: '按建议仓位测算调仓', href: '#/portfolio?action=rebalance' }} />
+            <EmptyState title="空仓" hint="先预览，确认后才下单。" action={{ label: '按建议仓位模拟调仓', href: '#/portfolio?action=rebalance' }} />
           )}
         </section>
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3.5">
@@ -362,11 +379,14 @@ function Account({ view, reload, onDelete, onError, adviceRequest, consumeAdvice
           <SimHoldingEvents codes={holdingCodes} names={view.names} />
         </div>
       </div>
+      {/* v4 P16（方案 7.7）：“复盘医生”结论卡：持仓风险、集中度与排雷规则一句话，没配模型时是规则摘要；数字的出处在“依据”里。 */}
+      <AIInsightCard kind="portfolio_doctor" subject={String(a.id)} title="复盘医生：持仓风险一句话" />
+      <RebalanceForm accountId={a.id} onPlaced={reload} adviceRequest={adviceRequest} consumeAdvice={consumeAdvice} />
       <OrderForm accountId={a.id} onPlaced={reload} />
       <Orders key={a.id} orders={view.orders ?? []} name={name} accountId={a.id} onChanged={reload} onError={onError} />
       {option && (
         <section className="panel chart-panel">
-          <div className="panel-head"><strong>净值</strong><span className="muted">账户总资产 ÷ 初始资金，沪深300 为价格指数</span></div>
+          <div className="panel-head"><strong><HoverTip tip="账户总资产 ÷ 初始资金；沪深300 为价格指数">净值</HoverTip></strong></div>
           <EChart option={option} height={300} />
         </section>
       )}
@@ -455,7 +475,7 @@ function OrderForm({ accountId, onPlaced }: { accountId: number; onPlaced: () =>
             已选 {code} {selectedName}
           </span>
         )}
-        <span className="muted">按最新收盘价做风控检查；在下一个交易日收盘成交</span>
+        <span className="muted text-xs">下一交易日收盘成交</span>
       </div>
       <div className="sim-order">
         <div ref={boxRef} className="relative min-w-60 flex-1">
@@ -496,7 +516,7 @@ function OrderForm({ accountId, onPlaced }: { accountId: number; onPlaced: () =>
         </div>
         <input className="pf-weight" type="number" step={100} min={0} value={qty} aria-label="委托股数" title="委托股数（股）" onChange={(e) => setQty(e.target.valueAsNumber || 0)} />
         <input className="sim-note" placeholder="备注（可空）" aria-label="委托备注" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
-        <button type="button" className="btn btn-primary" disabled={busy || !code || qty <= 0} onClick={submit}>提交委托</button>
+        <button type="button" className="btn btn-primary" disabled={busy || !code || qty <= 0} onClick={submit}>提交模拟委托</button>
       </div>
       {feedback && <div className={`${feedback.ok ? 'rounded-lg border border-[var(--ok)] bg-[var(--panel-2)] px-3 py-2 text-sm text-[var(--ink)]' : 'error'} mx-4 mb-3`} role={feedback.ok ? 'status' : 'alert'} data-ux-block="order-feedback">
         <strong>{feedback.title}</strong>{feedback.detail && <div className="mt-1 whitespace-pre-line text-xs">{feedback.detail}</div>}
@@ -602,14 +622,14 @@ function RebalanceForm({ accountId, onPlaced, adviceRequest, consumeAdvice }: { 
     <section ref={rebRef} className="panel" aria-label="按建议调仓" data-ux-block="rebalance-panel">
       <div className="panel-head">
         <Scale className="h-4 w-4 text-[var(--accent)]" />
-        <strong>调仓</strong>
-        <HelpTip helpKey="rebalance-panel" label="调仓" />
-        <span className="muted text-xs">按最新收盘价算出每只应买 / 应卖的整手数量，预览并通过风控预检后才下单</span>
+        <strong>模拟调仓</strong>
+        <HelpTip helpKey="rebalance-panel" label="模拟调仓" />
+        <span className="muted text-xs">预览并通过风控后才下单</span>
       </div>
       <div className="sim-order flex-wrap">
         {/* v4 P16（方案 7.7）：原来一行 9 个按钮（4 种方式 + 4 只 ETF + 代码框），收成“调仓方式 ▾”+ 承接标的 ▾ +“测算调仓清单”。 */}
         <label className="flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
-          调仓方式
+          <HoverTip tip={REBALANCE_MODES.find((m) => m.key === mode)?.hint}>调仓方式</HoverTip>
           <select className="sim-select" aria-label="调仓方式" value={mode} title={REBALANCE_MODES.find((m) => m.key === mode)?.hint}
             onChange={(e) => { setMode(e.target.value as RebalanceMode); setPlan(null); setProblem(null) }}>
             {REBALANCE_MODES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
@@ -641,7 +661,6 @@ function RebalanceForm({ accountId, onPlaced, adviceRequest, consumeAdvice }: { 
           {loading ? '测算中…' : '测算调仓清单'}
         </button>
       </div>
-      <p className="muted m-0 px-4 pb-2 text-xs">{REBALANCE_MODES.find((m) => m.key === mode)?.hint}</p>
       {placed && <div className="mx-4 mb-3 rounded-lg border border-[var(--ok)] bg-[var(--panel-2)] px-3 py-2 text-sm text-[var(--ink)]" role="status" data-ux-block="order-feedback">{placed}。成交后持仓和风控额度会自动更新；也可在下方“委托”里撤单。</div>}
       {problem && <div className={`${problem.kind === 'risk' || problem.kind === 'other' ? 'error' : 'notice'} mx-4 mb-3`} role="alert" data-ux-block="order-feedback">
         <strong>{problem.title}</strong>
@@ -689,7 +708,7 @@ function RebalanceForm({ accountId, onPlaced, adviceRequest, consumeAdvice }: { 
             <AIScreenButton orders={planOrders} />
             <button type="button" className="btn" onClick={() => setPlan(null)}>取消</button>
             <button type="button" className="btn btn-primary" data-ux-block="confirm-rebalance" disabled={busy || rejected.length > 0} onClick={() => void confirmPlan()}>
-              {busy ? '提交中…' : `确认提交 ${planOrders.length} 笔委托`}
+              {busy ? '提交中…' : `确认提交 ${planOrders.length} 笔模拟委托`}
             </button>
           </div>
         </>
@@ -726,8 +745,8 @@ function Orders({ orders, name, accountId, onChanged, onError }: { orders: SimOr
   ], [accountId, cancel, name, onChanged, reviewId])
   return (
     <section className="panel">
-      <div className="panel-head"><strong>委托</strong><span className="muted">{orders.length} 笔；委托只新增、不删除</span></div>
-      {list.length === 0 ? <EmptyState title="还没有委托" hint="在上方手工下单，或按建议仓位测算调仓；所有委托都先经过模拟盘风控检查。" action={null} /> : (<>
+      <div className="panel-head"><strong><HoverTip tip="委托只新增、不删除；未成交的可以撤单">委托</HoverTip></strong><span className="muted mono text-xs">{orders.length} 笔</span></div>
+      {list.length === 0 ? <EmptyState title="还没有委托" hint="所有委托都先经过模拟盘风控检查。" action={null} /> : (<>
         <DataTable rows={list} columns={columns} rowKey={(o) => o.id} storageKey="sim-orders" />
       </>)}
     </section>

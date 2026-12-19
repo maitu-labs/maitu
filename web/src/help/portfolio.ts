@@ -22,6 +22,15 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
     track: '账户整体收益与回撤在本页上方。',
     terms: ['simAccount', 'tPlusOne', 'riskQuota'],
   },
+  // v5 W10：账户行（名称 + ⓘ 费率参数 + 刷新 / 删除）。
+  'sim-account': {
+    title: '模拟账户',
+    what: '当前模拟账户的名称、起始日与回放到哪一天；佣金、印花税、滑点等参数在账户名旁的 ⓘ 里。',
+    aim: 'risk',
+    helps: '确认看的是哪个账户、数据回放到哪天；参数创建后不能改，想换参数就新建一个账户。',
+    source: '本地模拟盘账户与委托记录，按本地日线逐日回放。',
+    track: '账户的收益与回撤就是它的战绩，在资产卡和净值图里。',
+  },
   'order-feedback': {
     title: '委托结果',
     what: '下单或调仓后的结果提示：已提交、已成交，或被风控拒绝的原因。',
@@ -104,16 +113,16 @@ export const PORTFOLIO_HELP: Record<string, HelpEntry> = {
 
 export const PORTFOLIO_PAGES: Record<string, PageHelpEntry> = {
   sim: {
-    title: '持仓与模拟盘',
-    summary: '用虚拟资金练习：委托在下一个交易日按收盘价撮合，费用与 T+1 按真实规则；看持仓与风控额度，照首页建议一键调仓。',
+    title: '持仓（模拟盘）',
+    summary: '看持仓盈亏、风控额度和持仓事件，照首页建议一键模拟调仓；所有下单都经核心风控检查，委托在下一交易日按收盘价撮合。',
     steps: [
-      '没有账户先新建一个，设定初始资金和风控参数。',
-      '先看顶部“复盘医生”一句话：持仓有没有触发排雷规则、是不是过于集中、哪只浮亏最大（没配 AI 时是规则摘要）。',
-      '看持仓的盈亏和仓位占比，以及账户的整体收益与回撤。',
-      '在调仓区选“调仓方式”，点“测算调仓清单”，确认预检全部通过后提交。',
-      '留意风控额度和持仓事件，额度快满或有解禁、财报时谨慎操作。',
+      '没有账户先新建一个，设定初始资金和风控参数；费率等参数在账户名旁的 ⓘ 里。',
+      '先看资产卡和持仓表：盈亏、仓位占比，以及账户的整体收益与回撤。',
+      '再看“复盘医生”一句话：持仓有没有触发排雷规则、是不是过于集中、哪只浮亏最大（没配 AI 时是规则摘要，数字出处在“依据”里）。',
+      '在模拟调仓区选“调仓方式”（悬停看会怎么调），点“测算调仓清单”，确认预检全部通过后提交。',
+      '留意风控额度和持仓事件，额度快满或有解禁、财报时谨慎操作。建了目标组合后，页头会出现“模拟盘 ｜ 目标组合”分段。',
     ],
-    blocks: ['ai-insight', 'holdings', 'risk-quota', 'rebalance-panel', 'holding-events', 'order-feedback'],
+    blocks: ['sim-account', 'holdings', 'risk-quota', 'ai-insight', 'rebalance-panel', 'holding-events', 'order-feedback'],
   },
   portfolio: {
     title: '目标组合与定投',

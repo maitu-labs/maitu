@@ -92,3 +92,12 @@ export function holdingEventsView(items: CalendarEvent[] | null | undefined, now
   const recent = dated.filter((item) => item.past && (upcoming.length === 0 || String(item.date) >= weekAgo)).sort((a, b) => String(b.date).localeCompare(String(a.date)))
   return { rows: [...upcoming.slice(0, limit), ...recent.slice(0, upcoming.length ? 2 : 3)], upcoming }
 }
+
+/**
+ * v5 W10（方案 4.4）：持仓收益归因图纵轴的“名称 + 代码”两行标签（ECharts rich 文本，代码用淡色小字）。
+ * 没有名称时只写代码（不在前端补名字）；名称里的花括号与竖线会被 ECharts 当成富文本语法，先去掉。
+ */
+export function attributionAxisLabel(code: string, name?: string | null): string {
+  const clean = (name ?? '').replace(/[{}|]/g, '').trim()
+  return clean ? `${clean}\n{code|${code}}` : code
+}
