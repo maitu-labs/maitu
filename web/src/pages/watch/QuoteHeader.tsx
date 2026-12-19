@@ -1,6 +1,7 @@
 // V10 报价头：名称 代码 市场标签；现价大字与涨跌；状态“交易中 · 10:42:15 · 1.2 秒前 · 通达信”或“已收盘 15:00:03”；
-// 指标网格（没有数据的指标不显示，网格下说明缺什么；量比、换手等挂术语解释）；操作：自选 / 告警 / 模拟下单 / AI 诊断（v4 P9）；
-// 个股在网格下方显示“今天发生了什么”（v4 P9）。
+// 指标网格（量比、换手等挂术语解释）；操作：自选 / 告警 / 模拟下单 / 个股诊断（v4 P9）；个股在网格下方显示“今天发生了什么”（v4 P9）。
+// v5 W3（方案 4.4、6.2）：名称走 XD 等前缀小标签、不截断；缺的指标显示“—”并悬停说明原因（不再另起一行小字）；
+// 近 30 天的异动原因并进“今天发生了什么”的展开里；个股和场内基金都是“个股诊断”（右侧抽屉）。
 import { memo, useEffect, useRef } from 'react'
 import { Star } from 'lucide-react'
 import { SECURITY_KIND_TEXT } from '../../fmt'
@@ -8,13 +9,12 @@ import { useNow, type QuoteSnap } from '../../hooks/quoteStore'
 import { useStreamStatus } from '../../hooks/streamHub'
 import { SetAlertButton } from '../../PriceAlerts'
 import { StockBoardTags } from '../../StockBoardTags'
-import { AIDiagnoseStockButton } from '../../ui/AIWorkflowButtons'
 import { Term } from '../../ui/Term'
 import { StockDiagnosisButton } from './StockDiagnosis'
 import { StockToday } from './StockToday'
-import { StockSituationsLine } from './StockSituationsLine'
 import type { StockSituations } from '../../api/types'
-import { cleanSecName, NAME_PENDING } from '../../ui/secNameModel'
+import { cleanSecName, NAME_PENDING, splitSecPrefix } from '../../ui/secNameModel'
+import { MissingValue } from '../../ui/StateViews'
 import { flashDir, headerMetrics, priceDigits, rangePosition, statusView } from './watchModel'
 
 export type HeaderExtra = {
@@ -27,6 +27,7 @@ export type HeaderExtra = {
   floatMv?: number | null
 }
 
+const PREFIX_TITLE: Record<string, string> = { XD: '除息日（XD）', XR: '除权日（XR）', DR: '除权除息日（DR）', N: '上市首日（N）', C: '上市后前 5 个交易日（C）' }
 const shanghaiToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
 const sign = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '')
 const MARKET_TAG = (kind: string, code: string) => {
@@ -64,6 +65,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
 }) {
   const d = priceDigits(sec.kind)
   const name = cleanSecName(sec.code, snap?.name || sec.name)
+  const { prefix, name: shown } = splitSecPrefix(name)
   const live = snap && snap.price > 0 ? snap : undefined
   const price = live?.price ?? extra.lastClose?.close ?? 0
   const pre = live ? live.preClose : extra.lastClose?.prev ?? 0
@@ -91,7 +93,8 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
       <div className="qhead" data-ux-block="quote-head">
         <div className="min-w-0">
           <div className="qhead-name">
-            <span className="nm">{name || <span className="muted text-base font-medium">{NAME_PENDING}</span>}</span>
+            {prefix && <span className="sec-prefix" data-ux-block="sec-prefix" title={PREFIX_TITLE[prefix]}>{prefix}</span>}
+            <span className="nm">{shown || <span className="muted text-base font-medium">{NAME_PENDING}</span>}</span>
             <span className="cd">{sec.code}</span>
             <span className="tag tag-muted">{MARKET_TAG(sec.kind, sec.code)}</span>
             {sec.kind === 'stock' && <StockBoardTags code={sec.code} />}
@@ -112,10 +115,9 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
               <Star className={`h-3.5 w-3.5 text-[var(--warn)] ${watched ? 'fill-[var(--warn)]' : ''}`} aria-hidden />{watched ? '已自选' : '加自选'}
             </button>
           )}
-          {tradable && <SetAlertButton target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} className="btn btn-ghost" />}
+          {tradable && <span className="inline-flex" data-ux-block="price-alert"><SetAlertButton target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} className="btn btn-ghost" /></span>}
           {tradable && onQuickOrder && <button type="button" className="btn btn-ghost" onClick={onQuickOrder} title="右侧快捷下单（只下模拟单，经核心风控校验）">模拟下单</button>}
-          {sec.kind === 'stock' && <StockDiagnosisButton code={sec.code} name={name} className="btn btn-ghost" />}
-          {sec.kind === 'fund' && <AIDiagnoseStockButton code={sec.code} name={name} kind={sec.kind} className="btn btn-ghost" />}
+          {tradable && <StockDiagnosisButton code={sec.code} name={name} kind={sec.kind} className="btn btn-ghost" />}
         </div>
       </div>
       {grid ? (
@@ -124,19 +126,20 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
             {grid.metrics.map((m) => (
               <div key={m.label} title={m.hint}><span className="k">{m.term ? <Term k={m.term}>{m.label}</Term> : m.label}</span><span className={`v ${m.tone ?? ''}`}>{m.value}</span></div>
             ))}
+            {grid.missing.map((label) => (
+              <div key={label}><span className="k">{label}</span><span className="v"><MissingValue reason={`${label}需要本地日线扩展数据，数据健康页可补`} /></span></div>
+            ))}
             {pos !== null && (
               <div className="r52" title={`52 周区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（按本地日线）`}>
                 <span className="k">52 周</span><span className="bar52" aria-label={`处于 52 周区间 ${Math.round(pos)}% 位置`}><i style={{ left: `${pos}%` }} /></span>
               </div>
             )}
           </div>
-          {grid.missing.length > 0 && <div className="qnote">{grid.missing.join('、')}需要本地日线扩展数据（数据健康中心可补）；其余指标随实时快照更新。</div>}
         </>
       ) : extra.lastClose ? (
-        <div className="qnote">{SECURITY_KIND_TEXT[sec.kind] ?? ''}只有日线：最近收盘 {extra.lastClose.date}。</div>
+        <div className="qnote">{SECURITY_KIND_TEXT[sec.kind] ?? ''}{sec.kind === 'ofund' ? '按日公布净值' : '只有日线'} · 最近 {extra.lastClose.date}</div>
       ) : null}
-      {sec.kind === 'stock' && <StockToday code={sec.code} />}
-      {sec.kind === 'stock' && <StockSituationsLine data={situations ?? null} />}
+      {sec.kind === 'stock' && <StockToday code={sec.code} situations={situations} />}
     </>
   )
 }

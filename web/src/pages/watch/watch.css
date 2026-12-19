@@ -1,16 +1,20 @@
-/* V10 看盘页（方案第 8 节，原型 quote.html）：左自选列表 | 中 标签页 + 报价头 + 图表 + 底部页签 | 右 五档 + 逐笔 + 快捷下单。
-   1440×900 一屏放下核心内容；≤1100px 单列，图表固定高度。 */
+/* V10 看盘页（方案第 8 节，原型 quote.html）；v5 W3 迁到三栏骨架（ui/TerminalLayout + ui/MarketList，样式在 ui/terminal.css）：
+   左 MarketList | 中 标签页 + 报价头 + 图表 | 下 8 个资料页签（216↔440）| 右 五档 + 逐笔 + 快捷下单（指数：成分涨跌；场外基金：净值卡）。
+   这里只放看盘页自己的内容样式，不改共享组件的样式。 */
 @layer theme, base, components, utilities;
 
 /* 主题 token（--avg-line、--up-soft、--down-soft）统一放在 styles.css。 */
 @layer components {
-  .watch {
-    display: grid;
-    grid-template-columns: 248px minmax(0, 1fr) 292px;
-    gap: 10px;
-    height: max(640px, calc(100vh - var(--watch-top, 150px)));
-  }
-  .watch-col { display: flex; min-width: 0; min-height: 0; flex-direction: column; gap: 10px; }
+  /* 父元素定高（与美股、加密同一算法）：max(560px, 100vh − 自身顶部 − 16px)；三栏骨架不再加外边距。 */
+  .wterm-host { height: max(560px, calc(100vh - var(--term-host-top, 120px))); min-height: 0; }
+  .wterm-host > .term { padding: 0; }
+  /* 三栏里的面板贴合 1px 分割线：去掉卡片的边框、圆角与阴影。 */
+  .wterm-host .term-right .panel, .wterm-host .term-main .panel { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+  .wterm-host .term-right { display: flex; flex-direction: column; }
+  .wright { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+  .wright > .panel { flex-shrink: 0; }
+  .wright > .panel + .panel { border-top: 1px solid var(--line); }
+  .wright > [data-ux-block="ticks"] { flex: 1 1 auto; min-height: 120px; }
   .watch-meta { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
 
   /* 价格闪烁（600ms）；尊重减少动态效果 */
@@ -20,26 +24,20 @@
   .flash-down { animation: watch-flash-down 0.6s ease-out; }
   @media (prefers-reduced-motion: reduce) { .flash-up, .flash-down { animation: none; } }
 
-  /* 左：自选列表 */
-  .wl { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-  .wl-groups { display: flex; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  .wl-groups button { flex: 1; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-2); font-size: 12px; cursor: pointer; white-space: nowrap; }
-  .wl-groups button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-  .wl-groups button:disabled { color: var(--ink-3); cursor: default; opacity: 0.6; }
-  .wl-list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; outline: none; }
-  .wl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; padding: 5px 10px 5px 12px; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; cursor: pointer; }
-  .wl-row:hover { background: var(--panel-2); }
-  .wl-row[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
-  .wl-row .n { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-  .wl-row .c { color: var(--ink-3); font-family: var(--font-mono); font-size: 11px; }
-  .wl-row .p { font-family: var(--font-mono); font-size: 13px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
-  .wl-row .r { font-family: var(--font-mono); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
-  .wl-row .wait { color: var(--ink-3); font-size: 11px; font-weight: 400; }
-  .wl-empty { padding: 14px 12px; color: var(--ink-2); font-size: 12px; line-height: 1.6; }
-  .wl-foot { padding: 5px 10px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 11px; }
+  /* 左：MarketList 外层（分类、两行行项、● 与汇总行由共享组件画，这里只补看盘自己的部分） */
+  .wl-side { display: flex; height: 100%; min-height: 0; flex-direction: column; }
+  .wl-side > .mlist { flex: 1; min-height: 0; }
+  .wl-side .wait { color: var(--ink-3); font-size: 11px; font-weight: 400; }
+  .wl-side .empty { padding: 16px 12px; font-size: 12px; }
+  .wl-fund { display: grid; gap: 4px; padding: 6px 8px 0; }
+  .wl-fund-hits { margin: 0; padding: 2px; list-style: none; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); }
+  .wl-fund-hits li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 6px; font-size: 12px; }
+  .wl-fund-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 4px; }
+  .wl-fund-bar .k { color: var(--ink-3); font-size: 11px; }
+  .wl-fund-err { margin: 0; color: var(--bad); font-size: 12px; }
 
   /* 中：标签页 */
-  .watch-main { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+  .watch-main { display: flex; height: 100%; min-height: 0; flex-direction: column; }
   .wtabs { display: flex; min-height: 32px; align-items: stretch; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--panel-2); }
   .wtab { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 0 6px 0 12px; border-right: 1px solid var(--line); color: var(--ink-2); font-size: 12px; text-decoration: none; white-space: nowrap; }
   .wtab[aria-current="page"] { background: var(--panel); color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
@@ -113,13 +111,13 @@
   .wchart-box > .canvas { position: absolute; inset: 0 4px 0 4px; }
   .wchart-msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--ink-2); font-size: 12px; text-align: center; }
 
-  /* 中：底部页签 */
-  .wbottom { display: flex; height: 212px; flex: none; flex-direction: column; }
-  .wbottom-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 0 6px; border-bottom: 1px solid var(--line); }
+  /* 下方面板：标签栏在 TerminalLayout 的 bottomBar 里（和“展开面板”同一行），正文按 T4 13px（方案 4.2） */
+  .wbottom-tabs { display: flex; gap: 2px; overflow-x: auto; }
   .wbottom-tabs button { flex: none; height: 32px; padding: 0 9px; border: 0; background: transparent; color: var(--ink-2); font-size: 12px; cursor: pointer; white-space: nowrap; }
   .wbottom-tabs button[aria-selected="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
   .wbottom-tabs .cnt { margin-left: 3px; color: var(--ink-3); font-size: 11px; font-weight: 400; }
-  .wbottom-body { flex: 1; min-height: 0; overflow-y: auto; font-size: 12px; }
+  .wbottom-body { font-size: 13px; }
+  .wsub { padding: 6px 12px 2px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12px; font-weight: 600; }
   .wbottom-body .table th, .wbottom-body .table td { padding-top: 5px; padding-bottom: 5px; }
   .wpad { padding: 8px 12px; }
   .wlist { margin: 0; padding: 0; list-style: none; }
@@ -154,7 +152,6 @@
   /* 右：快捷下单 */
   .qo-toggle { display: inline-flex; margin-left: auto; height: 22px; align-items: center; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; color: var(--ink-2); font-size: 11px; cursor: pointer; }
   .qo-sum { border: 0; background: transparent; cursor: pointer; }
-  .watch-col > .panel:not(.flex-1):not(.watch-main):not(.wl) { flex-shrink: 0; }
   .qo { display: grid; gap: 6px; padding: 8px 10px; font-size: 12px; }
   .qo .seg { width: 100%; }
   .qo .seg button { flex: 1; height: 26px; }
@@ -215,10 +212,10 @@
   .rmap-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink-3); font-size: 11px; }
 
   /* v4 P9：底部页签的 ⓘ 与列表汇总行 */
-  .wbottom-bar { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
-  .wbottom-bar .wbottom-tabs { min-width: 0; flex: 1; border-bottom: 0; }
+  .wbottom-bar { display: flex; align-items: center; min-width: 0; }
+  .wbottom-bar .wbottom-tabs { min-width: 0; flex: 1; }
   .wbottom-help { flex: none; margin-right: 6px; }
-  .wl-sum { display: flex; flex-direction: column; gap: 3px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12px; }
+  .wl-sum { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
   .wl-sum .k { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
   .wl-sum-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
   .wl-sum-main b { font-size: 13px; }
@@ -227,24 +224,40 @@
   .wl-sum-top button:hover .n { color: var(--accent); text-decoration: underline; }
   .wl-sum-top .n { overflow: hidden; max-width: 6.5em; text-overflow: ellipsis; white-space: nowrap; }
 
-  @media (max-height: 860px) and (min-width: 1101px) {
-    .wbottom { height: 184px; }
-  }
+  /* 右栏：指数成分涨跌榜（v5 W3，方案 5.5） */
+  .wmem-breadth { display: grid; gap: 3px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+  .wmem-bar { display: flex; height: 5px; overflow: hidden; border-radius: 3px; background: var(--line); }
+  .wmem-bar > span { display: block; height: 100%; }
+  .wmem-bar .up-bg { background: var(--up); }
+  .wmem-bar .down-bg { background: var(--down); }
+  .wmem-bar .flat-bg { background: var(--line-strong); }
+  .wmem-counts { display: flex; gap: 10px; font-size: 12px; }
+  .wmem-sub { padding: 6px 12px 2px; color: var(--ink-3); font-size: 12px; font-weight: 600; }
+  .wmem-list { margin: 0; padding: 0; list-style: none; }
+  .wmem-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 26px; padding: 3px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .wmem-list li:hover { background: var(--panel-2); }
+  .wmem-name { min-width: 0; overflow: hidden; color: var(--ink); text-decoration: none; }
+  .wmem-list .mono { flex: none; font-variant-numeric: tabular-nums; }
+  .wmem-foot { display: flex; justify-content: space-between; gap: 8px; padding: 6px 12px; font-size: 11px; }
+  .wkv-1 { grid-template-columns: minmax(0, 1fr); }
+
+  /* 个股诊断抽屉（W1 帮助抽屉的外观，宽一些放诊断卡） */
+  .wdiag-drawer { width: min(560px, 100vw); }
+  .wdiag-drawer .sdiag-grid { grid-template-columns: minmax(0, 1fr); }
+
+  /* “今天发生了什么”展开：要点 + 近 30 天异动原因 */
+  .qtoday-card { display: grid; gap: 10px; }
+  .qtoday-sit h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 600; }
+  .qtoday-sit ul { display: grid; gap: 3px; margin: 0 0 4px; padding: 0; color: var(--ink-2); list-style: none; }
+
   @media (max-width: 1279px) {
-    .watch { grid-template-columns: 220px minmax(0, 1fr) 260px; }
     .qstats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
   @media (max-width: 1100px) {
-    .watch { height: auto; grid-template-columns: minmax(0, 1fr); }
-    .watch-col.left .wl { max-height: 320px; }
-    .wchart { height: 400px; flex: none; }
     .qstats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .qhead-act { margin-left: 0; }
     .sdiag-grid { grid-template-columns: minmax(0, 1fr); }
     .rmap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .qtoday-text { white-space: normal; }
-    .wbottom { height: auto; min-height: 220px; }
-    .wbottom-body { max-height: 420px; }
-    .ticks { max-height: 260px; }
   }
 }
