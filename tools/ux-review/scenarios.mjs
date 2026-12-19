@@ -1053,10 +1053,11 @@ const V5 = {
   terminalBottom: ['[data-ux-block="terminal-bottom"]', '[data-ux-block="detail-tabs"]'],
   bottomResize: ['[data-ux-block="terminal-bottom"] [role=separator]', '[data-ux-block="bottom-resize"]', 'main [role=separator][aria-orientation="horizontal"]'],
   usPage: ['[data-ux-block="us-page"]'],
-  aiFullscreen: ['[data-ux-block="ai-drawer"] [data-ux-block="ai-fullscreen"]', '[data-ux-block="ai-drawer"] button[aria-label*="全屏"]', '[data-ux-block="ai-drawer"] button:has-text("全屏")'],
+  aiFullscreen: ['[data-ux-block="ai-drawer"] [data-ux-block="ai-fullscreen"]', '[data-ux-block="ai-drawer"] :is(a,button)[aria-label*="全屏"]', '[data-ux-block="ai-drawer"] :is(a,button):has-text("全屏")'],
 }
 const MARKET_LIST_ROWS = '[data-ux-block="market-list"] :is([role=option],li,[data-sec])'
-const PERIOD = /20\d{2}(?:-\d{2}-\d{2}|\s*Q[1-4]|\s*(?:年报|中报|一季报|三季报|半年报))/g
+// 报告期：季末日期、Q1–Q4 或年报 / 中报 / 季报（披露日这类非季末日期不算）。
+const PERIOD = /20\d{2}(?:-(?:03-31|06-30|09-30|12-31)|\s*Q[1-4]|\s*(?:年报|中报|一季报|三季报|半年报))/g
 
 /** 一个元素滚到顶部时是否在首屏（顶部露出至少 24px）。 */
 async function inFirstScreen(h, locator) {
@@ -1495,11 +1496,14 @@ const V5_SCENARIOS = [
       const search = await h.find(['[data-ux-block="settings-search"] input', 'main input[type=search]', 'main input[placeholder*="搜索设置"]'], { timeout: 1500 })
       if (!search) h.record('not-live', '设置项搜索', '设置页没有搜索框（⌘K 可以搜设置项，见 S19）')
       else {
+        // 现状（v4 P7）是带下拉结果的搜索框（combobox → listbox）；也认直接筛掉设置行的做法。
         const before = await h.page.locator('[data-setting-key]').count()
         await search.fill('通知')
         await h.page.waitForTimeout(800)
         const after = await h.page.locator('[data-setting-key]:visible').count()
-        h.record(after > 0 && after <= before ? 'pass' : 'fail', '设置项搜索可用', `搜“通知”：${before} → ${after} 行`)
+        const options = await h.page.locator('[role=listbox] [role=option]:visible').count()
+        h.record(options > 0 || (after > 0 && after < before) ? 'pass' : 'fail', '设置项搜索可用', `搜“通知”：下拉结果 ${options} 条；设置行 ${before} → ${after}`)
+        await h.shot('settings-search')
         await search.fill('')
       }
       const result = await h.check('系统设置')
@@ -1518,10 +1522,15 @@ const V5_SCENARIOS = [
       if (!quick) h.record('fail', '看盘快捷模拟下单', '右栏没有快捷下单')
       else {
         // 收起时先展开（只是界面开合，不下单）；方向切换（买入 / 卖出分段）不算下单按钮。
-        const expand = quick.locator('button[aria-expanded="false"], button.qo-sum').first()
-        if (await expand.isVisible().catch(() => false)) await h.click(expand, '展开快捷下单')
+        // 悬浮通知可能压在这块上面（看盘页右下角的“还有 N 条通知”），直接触发按钮的 click，不靠鼠标坐标。
+        const expand = quick.locator('button[aria-expanded="false"]').filter({ hasText: '展开' }).first()
+        if (await expand.isVisible().catch(() => false)) {
+          await expand.evaluate((el) => el.click()).catch(() => {})
+          await h.page.waitForTimeout(1000)
+          h.note('展开快捷下单（只展开，不下单）')
+        }
         const texts = await quick.locator('button').evaluateAll((els) => els
-          .filter((el) => el.getClientRects().length && !el.closest('.seg,[role=radiogroup]') && !el.hasAttribute('aria-pressed') && !el.hasAttribute('aria-expanded'))
+          .filter((el) => el.getClientRects().length && !el.closest('.seg,[role=radiogroup]') && !el.classList.contains('qo-sum') && !el.hasAttribute('aria-pressed') && !el.hasAttribute('aria-expanded'))
           .map((el) => el.innerText.replace(/\s+/g, ' ').trim()).filter((t) => /买|卖|下单|提交/.test(t)))
         h.record(texts.length && texts.every((t) => /模拟/.test(t)) ? 'pass' : texts.length ? 'fail' : 'info', '下单按钮文字带“模拟”', texts.join('、') || `没有下单按钮（${(await quick.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 60)}）`)
         await h.shot('quick-order', { locator: quick })
@@ -1601,7 +1610,9 @@ const V5_SCENARIOS = [
       if (!drawer) { h.record('fail', '问 AI 抽屉', '点了没有打开'); return }
       await h.shot('ai-drawer')
       const full = await h.find(V5.aiFullscreen, { timeout: 1000 })
-      h.record(full ? 'pass' : 'not-live', '抽屉可以全屏（W9）', full ? '有全屏按钮' : '没有全屏按钮')
+      const fullHref = full ? await full.getAttribute('href').catch(() => null) : null
+      // 现状的“全屏”是跳到 AI 工作台页（#/research/ai）的链接，不是抽屉自己的全屏模式。
+      h.record(full && !fullHref ? 'pass' : full ? 'not-live' : 'not-live', '抽屉可以全屏（W9）', full ? (fullHref ? `“全屏”是跳到 ${fullHref} 的链接，抽屉本身不能全屏` : '有全屏按钮') : '没有全屏按钮')
       const text = (await drawer.innerText().catch(() => '')).replace(/\s+/g, ' ')
       const history = /历史会话|最近对话|历史对话/.test(text)
       h.record(history ? 'pass' : 'not-live', '抽屉里看到历史会话（W9）', history ? '有' : '抽屉里没有历史会话')
