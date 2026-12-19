@@ -17,7 +17,7 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
     aim: 'time',
     helps: '把“查公告、查估值、查资金、查战绩”交给副驾一次问完，回答先给结论再列依据和日期；它只读本地数据，不会下单或改设置。',
     source: '副驾通过只读工具查询本地数据（行情、估值、资讯、战绩、组合与模拟盘），模型用你在“系统设置 · AI”里填的 OpenAI 兼容接口；没配置模型时不能对话。',
-    track: '对话本身不是信号；回答里引用的信号战绩在“策略与战绩”。',
+    track: '对话本身不是信号；回答里引用的信号战绩在顶栏“策略”。',
     trackPage: 'signals',
   },
   'market-status': {
@@ -97,7 +97,7 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
     aim: 'risk',
     helps: '先看它过去准不准，再决定信不信。样本不足或跑输基线时会直接写出来。',
     source: '信号日志与回测结果，每个交易日收盘后更新。',
-    track: '全部信号的战绩在“策略与战绩 → 信号战绩”。',
+    track: '全部信号的战绩在“策略 → 信号战绩”。',
     trackPage: 'signals',
     terms: ['hitRate', 'excess', 'baseline', 'sampleSize', 'liveTrack'],
   },

@@ -64,7 +64,7 @@ export const TODAY_HELP: Record<string, HelpEntry> = {
     aim: 'time',
     helps: '想照着建议调仓时不用自己算股数；所有委托都经过模拟盘风控检查，不动真钱。',
     source: '按最新收盘价估算股数并预留 0.5% 现金；委托在下一个交易日按收盘价撮合（含 5 个基点滑点、佣金与卖出印花税），当日买入的数量当日不可卖（T+1）；所有委托先经核心风控检查。',
-    track: '模拟盘的收益与回撤在“组合与模拟盘”。',
+    track: '模拟盘的收益与回撤在顶栏“持仓”。',
     trackPage: 'sim',
     terms: ['simAccount', 'riskQuota'],
   },
