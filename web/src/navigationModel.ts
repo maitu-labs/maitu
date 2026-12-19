@@ -125,6 +125,7 @@ export const LEGACY_ROUTES: Record<string, string> = {
   funds: 'watch/funds',
   backtest: 'strategy/backtest',
   signals: 'strategy/signals',
+  library: 'strategy/library', // v6-W6：策略库进了分段，页面键也能当短地址（与其他分段页一致）
   sim: 'portfolio',
   calendar: 'portfolio/calendar',
   valuation: 'research/valuation',

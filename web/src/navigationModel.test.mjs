@@ -80,6 +80,7 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/backtest': ['backtest', '#/strategy/backtest'],
     '#/signals': ['signals', '#/strategy/signals'],
     '#/strategy': ['library', '#/strategy/library'],
+    '#/library': ['library', '#/strategy/library'],
     '#/history': ['valuation', '#/research/valuation?tab=history'],
     '#/temperature-lab': ['backtest', '#/strategy/backtest?workbench=lab'],
     '#/notes': ['notes', '#/research/notes'],
