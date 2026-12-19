@@ -33,7 +33,7 @@ test('确认按钮带“模拟”，勾选卖出目标之外时写明只数', ()
 
 test('策略预览：只有范围内委托 + 来源一行 + 不会动的持仓 + 手工部分说明', () => {
   const out = html({
-    orders: [{ code: '510300', side: 'buy', qty: 72700 }],
+    orders: [{ code: '510300', side: 'buy', qty: 72700, note: '调到目标 100.0%（可用资金不足，按可用资金买入）' }],
     info: { strategyName: '沪深300 择时', allocPct: 0.3, budget: 300000, targetWeight: 1,
       protected: [...protectedList, { code: '510300', name: '沪深300ETF', qty: 10000, value: 41000, inScope: true }] },
     names: { 510300: '沪深300ETF' }, prices: { 510300: 4.1 }, onConfirm: () => {},
@@ -43,6 +43,7 @@ test('策略预览：只有范围内委托 + 来源一行 + 不会动的持仓 +
   assert.match(out, /不会动的持仓：美的集团 000333、格力电器 000651、五粮液 000858 等 4 只/)
   assert.match(out, /账户里另有手工持有的 沪深300ETF 510300 10,000 股，不计入本策略/)
   assert.match(out, /约 298,070/)
+  assert.match(out, /可用资金不足，按可用资金买入/, '每笔委托的说明要显示出来')
   assert.match(out, /确认模拟调仓/)
   assert.doesNotMatch(out, /卖出/)
 })

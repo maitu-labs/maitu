@@ -689,6 +689,8 @@ export const api = {
     request<import('./types').SimStrategyScopedPreview>('POST', `/api/sim/accounts/${id}/from-strategy`, body),
   confirmSimStrategyScoped: (id: number, body: import('./types').SimStrategyScopedInput, confirm: string) =>
     request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/from-strategy`, { ...body, confirm }),
+  planSimRebalanceScoped: (id: number, body: import('./types').SimRebalanceScopedBody) =>
+    request<import('./types').SimPlanScoped>('POST', `/api/sim/accounts/${id}/rebalance`, body),
 }
 
 // v5-W5：/api/crypto/symbols 的查询串（只带有值的参数）。

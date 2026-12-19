@@ -150,6 +150,19 @@ func TestRebalanceScope(t *testing.T) {
 				c.check(t, orders)
 			}
 			checkBatchAffordable(t, c.st, orders, p)
+			// 买入总花费不超过（现金 + 本批卖出所得）×（1 − CashBuffer），给次日收盘价上涨留余地
+			avail, spend := c.st.Cash, 0.0
+			for _, o := range orders {
+				_, amount, fee := orderAmounts(o, s3aPrices[o.Code], p)
+				if o.Side == Sell {
+					avail += amount - fee
+				} else {
+					spend += amount + fee
+				}
+			}
+			if spend > avail*(1-CashBuffer)+1e-6 {
+				t.Fatalf("买入花费 %.2f 超过可用资金留缓冲后的 %.2f", spend, avail*(1-CashBuffer))
+			}
 		})
 	}
 }
@@ -194,6 +207,41 @@ func TestRebalanceEmptyScopeKeepsLegacyBehavior(t *testing.T) {
 	}
 }
 
+// 名下数量的压缩是持久的：策略买的被手工卖掉后，手工再买进的不算回策略名下；两条策略按比例压缩。
+func TestStrategyHoldingsClampIsSticky(t *testing.T) {
+	days := []string{"2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"}
+	in := Input{Start: days[0], Calendar: days, Bars: map[string][]ds.StockBar{"510300": {{Date: days[0], Close: 4, Mult: 1}}}}
+	cases := []struct {
+		name   string
+		orders []Order
+		want   map[string]map[string]float64
+	}{
+		{"策略买入后手工全部卖出、再手工买入：名下为 0", []Order{
+			{ID: 1, Code: "510300", Side: Buy, Qty: 20000, Status: StatusFilled, FillDate: days[1], StrategyKey: "cs:1"},
+			{ID: 2, Code: "510300", Side: Sell, Qty: 20000, Status: StatusFilled, FillDate: days[2]},
+			{ID: 3, Code: "510300", Side: Buy, Qty: 10000, Status: StatusFilled, FillDate: days[3]},
+		}, map[string]map[string]float64{}},
+		{"手工 + 策略，手工卖掉一部分：名下取小", []Order{
+			{ID: 1, Code: "510300", Side: Buy, Qty: 10000, Status: StatusFilled, FillDate: days[1]},
+			{ID: 2, Code: "510300", Side: Buy, Qty: 20000, Status: StatusFilled, FillDate: days[1], StrategyKey: "cs:1"},
+			{ID: 3, Code: "510300", Side: Sell, Qty: 15000, Status: StatusFilled, FillDate: days[2]},
+			{ID: 4, Code: "510300", Side: Buy, Qty: 10000, Status: StatusFilled, FillDate: days[3]},
+		}, map[string]map[string]float64{"cs:1": {"510300": 15000}}},
+		{"两条策略同一证券，被手工卖掉时按比例压缩", []Order{
+			{ID: 1, Code: "510300", Side: Buy, Qty: 3000, Status: StatusFilled, FillDate: days[1], StrategyKey: "cs:1"},
+			{ID: 2, Code: "510300", Side: Buy, Qty: 1000, Status: StatusFilled, FillDate: days[1], StrategyKey: "mf:2"},
+			{ID: 3, Code: "510300", Side: Sell, Qty: 2000, Status: StatusFilled, FillDate: days[2]},
+		}, map[string]map[string]float64{"cs:1": {"510300": 1500}, "mf:2": {"510300": 500}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := StrategyHoldings(in, c.orders); !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("holdings = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestStrategyHoldingsReplaysFillsAndSplits(t *testing.T) {
 	days := []string{"2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"}
 	in := Input{Start: days[0], Calendar: days, Bars: map[string][]ds.StockBar{
@@ -207,8 +255,8 @@ func TestStrategyHoldingsReplaysFillsAndSplits(t *testing.T) {
 		{ID: 4, Code: "600000", Side: Buy, Qty: 500, Status: StatusPending, PlacedDate: days[3], StrategyKey: "cs:1"}, // 未成交不算
 		{ID: 5, Code: "600000", Side: Sell, Qty: 300, Status: StatusFilled, FillDate: days[3], StrategyKey: "cs:1"},   // 送转后卖出
 		{ID: 6, Code: "510300", Side: Buy, Qty: 2000, Status: StatusFilled, FillDate: days[3], StrategyKey: "mf:2"},
-		{ID: 7, Code: "510300", Side: Sell, Qty: 5000, Status: StatusFilled, FillDate: days[3], StrategyKey: "mf:3"}, // 卖超不出现负数
-		{ID: 8, Code: "600000", Side: Buy, Qty: 100, Status: StatusFilled, FillDate: days[2], StrategyKey: "cs:1"},   // 除权当日：先除权再成交
+		{ID: 7, Code: "159915", Side: Sell, Qty: 500, Status: StatusFilled, FillDate: days[3], StrategyKey: "mf:3"}, // 卖超不出现负数
+		{ID: 8, Code: "600000", Side: Buy, Qty: 100, Status: StatusFilled, FillDate: days[2], StrategyKey: "cs:1"},  // 除权当日：先除权再成交
 	}
 	got := StrategyHoldings(in, orders)
 	want := map[string]map[string]float64{

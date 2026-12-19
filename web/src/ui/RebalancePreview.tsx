@@ -84,6 +84,7 @@ export function RebalancePreview({ orders, info, names, prices, checks, note, da
                 <span className="mono">{qtyText(o.qty)} 股</span>
                 <span className="mono">{price ? `约 ${money(o.qty * price, 0)} 元` : <span className="muted">缺最新价，金额以成交为准</span>}</span>
                 <span>{checks ? (reason ? <span className="text-[var(--bad)]">风控预检不通过：{reason}</span> : <span className="text-[var(--ok)]">风控预检通过</span>) : <span className="muted">提交时做风控检查</span>}</span>
+                {o.note && <span className="muted">{o.note}</span>}
               </li>
             )
           })}

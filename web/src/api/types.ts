@@ -1524,3 +1524,7 @@ export type SimStrategyScopedPreview = RebalanceScopeInfo & {
   confirm: string
   names?: Record<string, string>
 }
+/** /api/sim/accounts/{id}/rebalance 的请求：目标组合与代理 ETF 方式下，confirmSellOthers=true 才卖目标之外的持仓。 */
+export type SimRebalanceScopedBody = { portfolioId?: number; strategyCode?: string; useThermometer?: boolean; followAdvice?: boolean; confirmSellOthers?: boolean }
+/** /rebalance 的响应：原有字段加范围信息（目标组合两种方式带 outOfTarget）。 */
+export type SimPlanScoped = SimPlan & RebalanceScopeInfo & { plan: SimPlan['plan'] & { prices?: Record<string, number> } }

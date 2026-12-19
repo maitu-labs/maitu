@@ -293,7 +293,8 @@ func rebalanceScoped(st State, targets []Target, prices map[string]float64, p Pa
 	}
 	sort.Slice(sells, func(i, j int) bool { return sells[i].Code < sells[j].Code })
 	sort.Slice(buys, func(i, j int) bool { return buys[i].Code < buys[j].Code })
-	// 买入不超过现金 + 本批卖出所得（扣费用，与提交时 BasicChecker 同口径），不够钱就少买，不去卖范围外的持仓来凑。
+	// 买入不超过现金 + 本批卖出所得（扣费用），再留 CashBuffer 防次日收盘价上涨导致撮合时资金不足；
+	// 不够钱就少买，不去卖范围外的持仓来凑。
 	avail := st.Cash
 	for _, o := range sells {
 		if price := prices[o.Code]; price > 0 {
@@ -301,6 +302,7 @@ func rebalanceScoped(st State, targets []Target, prices map[string]float64, p Pa
 			avail += amount - fee
 		}
 	}
+	avail *= 1 - CashBuffer
 	buys = fitBuys(buys, prices, p, avail)
 	return append(sells, buys...), nil
 }
@@ -340,16 +342,20 @@ func fitBuys(buys []Order, prices map[string]float64, p Params, avail float64) [
 
 // StrategyHoldings 回放各策略名下的持股数（策略 key → 证券 → 股数）：带 StrategyKey 的已成交买入减卖出，
 // 遇到除权（送转、拆股）按当日乘数折算，与 Replay 同一顺序（先除权、再按 ID 处理当日成交）。
-// orders 应是回放后的委托（含刚撮合成交的）。结果没有和当前持仓取小，用 Scope.OwnedQty 时再取小。
+// 同时回放整只证券的持仓（含手工委托）：任何一笔卖出后，各策略名下合计不超过当时的持仓，超出时按比例压缩，
+// 并且压缩是持久的——之后手工再买进的数量不会回到策略名下（拿不准就取小，策略宁可少卖）。
+// orders 应是回放后的委托（含刚撮合成交的）。
 func StrategyHoldings(in Input, orders []Order) map[string]map[string]float64 {
 	byDate := map[string][]Order{}
+	tagged := false
 	for _, o := range orders {
-		if o.Status == StatusFilled && o.StrategyKey != "" {
+		if o.Status == StatusFilled {
 			byDate[o.FillDate] = append(byDate[o.FillDate], o)
+			tagged = tagged || o.StrategyKey != ""
 		}
 	}
 	out := map[string]map[string]float64{}
-	if len(byDate) == 0 {
+	if !tagged {
 		return out
 	}
 	mult := map[string]map[string]float64{}
@@ -363,9 +369,15 @@ func StrategyHoldings(in Input, orders []Order) map[string]map[string]float64 {
 			}
 		}
 	}
+	held := map[string]float64{}
 	for _, d := range in.Calendar {
 		if d < in.Start {
 			continue
+		}
+		for code, q := range held {
+			if m := mult[code][d]; m > 0 {
+				held[code] = q * m
+			}
 		}
 		for _, codes := range out {
 			for code, q := range codes {
@@ -377,15 +389,25 @@ func StrategyHoldings(in Input, orders []Order) map[string]map[string]float64 {
 		fills := byDate[d]
 		sort.Slice(fills, func(i, j int) bool { return fills[i].ID < fills[j].ID })
 		for _, o := range fills {
-			codes := out[o.StrategyKey]
-			if codes == nil {
-				codes = map[string]float64{}
-				out[o.StrategyKey] = codes
-			}
 			if o.Side == Buy {
-				codes[o.Code] += o.Qty
+				held[o.Code] += o.Qty
 			} else {
-				codes[o.Code] = math.Max(0, codes[o.Code]-o.Qty)
+				held[o.Code] = math.Max(0, held[o.Code]-o.Qty)
+			}
+			if o.StrategyKey != "" {
+				codes := out[o.StrategyKey]
+				if codes == nil {
+					codes = map[string]float64{}
+					out[o.StrategyKey] = codes
+				}
+				if o.Side == Buy {
+					codes[o.Code] += o.Qty
+				} else {
+					codes[o.Code] = math.Max(0, codes[o.Code]-o.Qty)
+				}
+			}
+			if o.Side == Sell {
+				clampOwned(out, o.Code, held[o.Code])
 			}
 		}
 	}
@@ -402,4 +424,21 @@ func StrategyHoldings(in Input, orders []Order) map[string]map[string]float64 {
 		}
 	}
 	return out
+}
+
+// clampOwned 让各策略名下的同一证券合计不超过当前持仓，超出时按比例压缩。
+func clampOwned(out map[string]map[string]float64, code string, held float64) {
+	total := 0.0
+	for _, codes := range out {
+		total += codes[code]
+	}
+	if total <= held+1e-9 || total <= 0 {
+		return
+	}
+	f := held / total
+	for _, codes := range out {
+		if q, ok := codes[code]; ok {
+			codes[code] = q * f
+		}
+	}
 }
