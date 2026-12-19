@@ -614,3 +614,55 @@ func TestSchedulerWaitsForInitCorePhase(t *testing.T) {
 		t.Fatalf("daily sync after the gate opened: %d", pr.syncs)
 	}
 }
+
+func TestGlobalIndicesRefreshDailyWhenLagging(t *testing.T) {
+	clock := at("2026-12-19", "05:30") // 周六清晨：美股周五已收盘，应有日期是 12-18
+	s, _ := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	st := s.runner.store
+	calls := 0
+	var result error
+	s.firstGlobals = func(context.Context) error { calls++; return result }
+	if got := GlobalIndexExpected(clock); got != "2026-12-18" {
+		t.Fatalf("应有日期：%s", got)
+	}
+	s.tickGlobalIndices(ctx, clock)
+	if calls != 0 {
+		t.Fatal("还没有任何海外指数时留给首次回填")
+	}
+	if err := st.UpsertIndexBars(ctx, "global:SPX", "yahoo", []ds.IndexDailyBar{{Date: "2026-12-14", Close: 7000}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.tickGlobalIndices(ctx, clock)
+	if calls != 0 {
+		t.Fatal("06:00 以前不补（美股收盘数据可能还没定稿）")
+	}
+	clock = at("2026-12-19", "06:30")
+	result = ErrBusy
+	s.tickGlobalIndices(ctx, clock)
+	if last, _ := st.Setting(ctx, settingGlobalDailyTry); calls != 1 || last != "" {
+		t.Fatalf("别的任务在跑时不记尝试时间，下一分钟再看：%d %q", calls, last)
+	}
+	result = errors.New("Yahoo 限流")
+	s.tickGlobalIndices(ctx, clock)
+	s.tickGlobalIndices(ctx, clock.Add(time.Hour))
+	if calls != 2 {
+		t.Fatalf("失败后 6 小时内不重试：%d", calls)
+	}
+	clock = at("2026-12-19", "12:40")
+	s.tickGlobalIndices(ctx, clock)
+	if calls != 3 {
+		t.Fatalf("6 小时后再试：%d", calls)
+	}
+	s.tickGlobalIndices(ctx, at("2026-12-20", "18:00"))
+	if calls != 3 {
+		t.Fatal("17:00 以后让给 A 股每日同步")
+	}
+	if err := st.UpsertIndexBars(ctx, "global:SPX", "yahoo", []ds.IndexDailyBar{{Date: "2026-12-18", Close: 7300}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.tickGlobalIndices(ctx, at("2026-12-20", "08:00"))
+	if calls != 3 {
+		t.Fatal("已更新到应有日期就不再补")
+	}
+}

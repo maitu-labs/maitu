@@ -392,7 +392,7 @@ func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, ex
 	action := "sync.cn-indices"
 	if global {
 		d = job.HealthDomain{Domain: job.HealthDomainGlobal, Label: "海外与宏观指数", Group: job.HealthGroupOther,
-			Expected: latestWeekday(now.UTC().AddDate(0, 0, -1)).Format(time.DateOnly), Affects: []string{"全球市场走势"}}
+			Expected: job.GlobalIndexExpected(now), Affects: []string{"全球市场走势"}}
 		action = "sync.global-indices"
 	}
 	dates, err := s.store.LatestIndexDates(ctx)
