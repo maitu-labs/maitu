@@ -29,13 +29,13 @@ test('numbers: signed percent with a real minus sign, money in 亿 and 万亿', 
 })
 
 test('amount comparison only claims "same time" when there is a comparable curve', () => {
-  assert.equal(amountCompare({ today: 6.284e11, comparable: true, prevSame: 5.786e11 }).text, '比上一交易日同时 多 8.6%')
+  assert.equal(amountCompare({ today: 6.284e11, comparable: true, prevSame: 5.786e11 }).text, '比上一交易日同时 多 8.61%')
   assert.equal(amountCompare({ today: 6e11, comparable: false, prevTotal: 1.1e12 }).text, '上一交易日全天 1.10 万亿')
   assert.equal(amountCompare({ today: 6e11, comparable: false }).text, '')
   // v4 P8：本地日线兜底的上一交易日全天：盘中只给全天，收盘后（final）才比全天。
   assert.equal(amountCompare({ today: 6e11, comparable: false, prevTotal: 1.1e12, prevSource: 'daily' }).text, '上一交易日全天 1.10 万亿')
-  assert.deepEqual(amountCompare({ today: 1.21e12, comparable: false, prevTotal: 1.1e12, prevSource: 'daily', final: true }), { text: '比上一交易日全天 多 10.0%', tone: 'up' })
-  assert.equal(amountCompare({ today: 1.21e12, comparable: true, prevSame: 1.0e12, prevTotal: 1.1e12, final: true }).text, '比上一交易日同时 多 21.0%')
+  assert.deepEqual(amountCompare({ today: 1.21e12, comparable: false, prevTotal: 1.1e12, prevSource: 'daily', final: true }), { text: '比上一交易日全天 多 10.00%', tone: 'up' })
+  assert.equal(amountCompare({ today: 1.21e12, comparable: true, prevSame: 1.0e12, prevTotal: 1.1e12, final: true }).text, '比上一交易日同时 多 21.00%')
 })
 
 test('market and limit conclusions', () => {
