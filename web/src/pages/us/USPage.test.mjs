@@ -31,6 +31,14 @@ test('v5 W4 risk: without a running US plugin #/us shows one clear empty state w
   assert.doesNotMatch(markup, /data-ux-block="us-security"/)
 })
 
+test('v5 W4: a disabled US plugin gets the same “未运行” empty state, with the server’s “启用” hint', () => {
+  const disabled = { ...missing, state: 'plugin_disabled', title: '美股插件已停用', message: '美股插件「us-market」已安装，但在插件页停用了。到“系统 → 插件”页启用后，这里会显示 QQQ 的名称、报价和走势。' }
+  const markup = html(h(USUnavailable, { code: 'QQQ', status: disabled, error: null, onRetry: () => {} }))
+  assert.match(markup, /美股插件未运行/)
+  assert.match(markup, /在插件页停用了/)
+  assert.match(markup, />去插件页</)
+})
+
 test('v5 W4: the other whole-page states (bad code, load error, loading) never render blank', () => {
   assert.match(html(h(USUnavailable, { code: '', status: null, error: null, onRetry: () => {} })), /这个美股代码不对/)
   assert.match(html(h(USUnavailable, { code: 'QQQ', status: null, error: new Error('网络断了'), onRetry: () => {} })), /美股状态读取失败/)

@@ -373,6 +373,18 @@ func RegisteredDatasets() []string {
 	return out
 }
 
+// EnabledDatasets 返回已挂载且没有在 Web 上停用的 dataset_source 名称（排序后）。停用的插件（如同花顺）按没装处理：
+// 不参与专题数据同步、不进数据健康页、也不作为参考个股数据源。
+func EnabledDatasets() []string {
+	var out []string
+	for _, n := range RegisteredDatasets() {
+		if src, err := BuildDataset(n, Env{}); err == nil && src != nil && !IsDisabled(src) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // BuildDataset 按名称构造 dataset_source。
 func BuildDataset(name string, env Env) (DatasetSource, error) {
 	datasetMu.RLock()

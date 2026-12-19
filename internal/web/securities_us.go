@@ -35,8 +35,9 @@ func normalizeUSCode(raw string) (string, bool) {
 
 // 美股数据的接入状态。
 const (
-	usStatePluginMissing = "plugin_missing" // 没有任何 market_source 声明提供 US
-	usStateReady         = "ready"          // 已挂载提供 US 的 market_source
+	usStatePluginMissing  = "plugin_missing"  // 没有任何 market_source 声明提供 US
+	usStatePluginDisabled = "plugin_disabled" // 装了提供 US 的插件，但已在插件页停用
+	usStateReady          = "ready"           // 已挂载提供 US 的 market_source
 )
 
 // usDataLicenseDefault 是插件没给数据授权说明时的默认角标文字（方案 U2：正常显示“非交易所授权数据”）。
@@ -92,7 +93,10 @@ func usRules() map[string]any {
 // usStatus：GET /api/us/status。前端据 installed 决定显示还是隐藏全部美股入口（导航、自选分组、命令面板、首页小卡、配色设置）。
 func (s *Server) usStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.us.Status(r.Context())
-	out := map[string]any{"installed": st.Installed}
+	out := map[string]any{"installed": st.Installed, "pluginState": st.PluginState}
+	if st.PluginState == ds.MarketSourceDisabled {
+		out["source"] = st.Source // 停用的插件名，前端提示“到插件页启用”
+	}
 	if st.Installed {
 		license := st.DataLicense
 		if license == "" {
@@ -179,6 +183,11 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 		out["state"], out["available"] = usStatePluginMissing, false
 		out["title"] = "还没有安装美股插件"
 		out["message"] = "美股的报价、K 线和读盘由“美股行情”插件提供。到“系统 → 插件”页安装后，这里会显示 " + code + " 的名称、报价和走势。"
+		if st.PluginState == ds.MarketSourceDisabled {
+			out["state"] = usStatePluginDisabled
+			out["title"] = "美股插件已停用"
+			out["message"] = "美股插件「" + st.Source + "」已安装，但在插件页停用了。到“系统 → 插件”页启用后，这里会显示 " + code + " 的名称、报价和走势。"
+		}
 		writeJSON(w, http.StatusOK, out)
 		return
 	}

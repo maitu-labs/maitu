@@ -92,7 +92,10 @@ type usCachedQuote struct {
 
 // USMarketStatus 是美股插件的接入状态（页面据此决定显示还是隐藏美股入口）。
 type USMarketStatus struct {
-	Installed   bool     `json:"installed"`
+	// Installed：有启用的美股插件在提供数据（前端据此显示或隐藏全部美股入口）。停用的插件不算。
+	Installed bool `json:"installed"`
+	// PluginState 区分“没装”和“装了但停用”：ready（同 Installed）/ disabled（装了提供 US 的插件但已停用）/ missing（没装）。
+	PluginState string   `json:"pluginState"`
 	Source      string   `json:"source,omitempty"`      // 插件名
 	DataLicense string   `json:"dataLicense,omitempty"` // 插件 market.meta 的数据授权说明
 	MetaDiffs   []string `json:"metaDiffs,omitempty"`   // 插件规则与宿主不一致之处（只提示，宿主规则为准）
@@ -108,8 +111,10 @@ type USMarket struct {
 	logf func(string, ...any)
 	// every 是同步循环的检查间隔（零值 1 分钟，装上插件后很快做第一次同步）；pace 是逐只拉日线之间的间隔（零值 15 秒）。
 	every, pace time.Duration
-	// source 可在测试中替换；默认取已挂载、声明提供 US 的 market_source。
+	// source 可在测试中替换；默认取已挂载、启用、声明提供 US 的 market_source。
 	source func() (ds.MarketSource, string, bool)
+	// state 可在测试中替换；默认按 ds.MarketSourceState 区分“停用”和“没装”（只在 source 取不到时调用）。
+	state func() (name, state string)
 
 	mu          sync.Mutex
 	quotes      map[string]usCachedQuote
@@ -131,6 +136,7 @@ func NewUSMarket(st *store.Store, env ds.Env) *USMarket {
 	u := &USMarket{st: st, env: env, now: time.Now, logf: log.Printf, quotes: map[string]usCachedQuote{}, ensured: map[string]ensureState{},
 		inflight: map[string]chan struct{}{}}
 	u.source = func() (ds.MarketSource, string, bool) { return ds.MarketSourceFor(USMarketID, u.env) }
+	u.state = func() (string, string) { return ds.MarketSourceState(USMarketID, u.env) }
 	return u
 }
 
@@ -147,9 +153,15 @@ func (u *USMarket) Source() (ds.MarketSource, string, bool) {
 func (u *USMarket) Status(ctx context.Context) USMarketStatus {
 	src, name, ok := u.Source()
 	if !ok {
-		return USMarketStatus{}
+		st := USMarketStatus{PluginState: ds.MarketSourceMissing}
+		if u != nil && u.state != nil {
+			if n, state := u.state(); state == ds.MarketSourceDisabled {
+				st.PluginState, st.Source = state, n
+			}
+		}
+		return st
 	}
-	st := USMarketStatus{Installed: true, Source: name}
+	st := USMarketStatus{Installed: true, PluginState: ds.MarketSourceReady, Source: name}
 	u.mu.Lock()
 	if u.metaSource == name {
 		st.DataLicense, st.MetaDiffs = u.license, slices.Clone(u.metaDiffs)

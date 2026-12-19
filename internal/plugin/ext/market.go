@@ -43,6 +43,9 @@ type marketSource struct {
 func (s *marketSource) Name() string      { return s.p.manifest.Name }
 func (s *marketSource) Markets() []string { return s.p.Markets() }
 
+// Disabled 实现 ds.Disabler：停用的插件按“没有在运行”处理（ds.MarketSourceFor 跳过它，美股入口随之隐藏）。
+func (s *marketSource) Disabled() bool { return s.p.Disabled() }
+
 // prepare 校验市场与能力（按协商后的结果：插件还没启动过时先完成握手）。
 func (s *marketSource) prepare(ctx context.Context, market, capability string) error {
 	if err := s.p.ensureNegotiated(ctx); err != nil {

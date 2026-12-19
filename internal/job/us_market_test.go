@@ -527,3 +527,21 @@ func TestUSDailyVolumeSettles(t *testing.T) {
 		t.Fatalf("下一个交易日的同步应覆盖前几天：%v", got)
 	}
 }
+
+// v5 W4：没有启用的美股插件时 Installed=false；PluginState 区分“装了但停用”和“没装”，前端据此提示去插件页启用。
+func TestUSMarketStatusSaysDisabledVersusMissing(t *testing.T) {
+	u := NewUSMarket(nil, ds.Env{})
+	u.source = func() (ds.MarketSource, string, bool) { return nil, "", false }
+	u.state = func() (string, string) { return "us-market", ds.MarketSourceDisabled }
+	if st := u.Status(t.Context()); st.Installed || st.PluginState != ds.MarketSourceDisabled || st.Source != "us-market" {
+		t.Fatalf("disabled: %+v", st)
+	}
+	u.state = func() (string, string) { return "", ds.MarketSourceMissing }
+	if st := u.Status(t.Context()); st.Installed || st.PluginState != ds.MarketSourceMissing || st.Source != "" {
+		t.Fatalf("missing: %+v", st)
+	}
+	var none *USMarket
+	if st := none.Status(t.Context()); st.Installed || st.PluginState != ds.MarketSourceMissing {
+		t.Fatalf("nil service: %+v", st)
+	}
+}

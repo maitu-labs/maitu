@@ -82,7 +82,7 @@ func TestUSWithoutPluginEverythingHidden(t *testing.T) {
 	srv, h, _ := newTestServerWithStore(t)
 	cookies := testAdminCookies(t, h)
 	w := do(h, http.MethodGet, "/api/us/status", "", cookies, "")
-	if body := usDecode(t, w.Body.String()); w.Code != http.StatusOK || body["installed"] != false || len(body) != 1 {
+	if body := usDecode(t, w.Body.String()); w.Code != http.StatusOK || body["installed"] != false || body["pluginState"] != "missing" || len(body) != 2 {
 		t.Fatalf("status: %d %s", w.Code, w.Body)
 	}
 	w = do(h, http.MethodGet, "/api/securities/us/AAPL", "", cookies, "")
@@ -106,6 +106,37 @@ func TestUSWithoutPluginEverythingHidden(t *testing.T) {
 	}
 }
 
+// v5 W4：装了美股插件但在插件页停用：和没装一样隐藏全部美股入口（installed=false），
+// 但 pluginState=disabled、securities 的 state=plugin_disabled，页面据此提示“到插件页启用”。
+type webDisabledUS struct{ webFakeUS }
+
+func (webDisabledUS) Name() string   { return "fake-us-off" }
+func (webDisabledUS) Disabled() bool { return true }
+
+func TestUSWithDisabledPluginHidesEntriesButSaysDisabled(t *testing.T) {
+	srv, h, _ := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	f := webDisabledUS{}
+	ds.UpsertMarket(f.Name(), func(ds.Env) (ds.MarketSource, error) { return f, nil })
+	t.Cleanup(func() { ds.UnregisterMarket(f.Name()) })
+	w := do(h, http.MethodGet, "/api/us/status", "", cookies, "")
+	body := usDecode(t, w.Body.String())
+	if body["installed"] != false || body["pluginState"] != "disabled" || body["source"] != "fake-us-off" || body["today"] != nil {
+		t.Fatalf("status: %s", w.Body)
+	}
+	w = do(h, http.MethodGet, "/api/securities/us/AAPL", "", cookies, "")
+	body = usDecode(t, w.Body.String())
+	if body["state"] != usStatePluginDisabled || body["available"] != false || body["quote"] != nil || !strings.Contains(body["message"].(string), "启用") {
+		t.Fatalf("停用时应提示到插件页启用、不返回价格：%s", w.Body)
+	}
+	if w := do(h, http.MethodGet, "/api/us/search?q=AAPL", "", cookies, ""); len(usDecode(t, w.Body.String())["items"].([]any)) != 0 {
+		t.Fatalf("停用时搜索不应有美股：%s", w.Body)
+	}
+	if _, msg := srv.planStreamTopics([]string{"us:quote:AAPL"}); msg == "" {
+		t.Fatal("停用时不应放行美股报价主题")
+	}
+}
+
 func TestUSWithPluginSecurityAndBadge(t *testing.T) {
 	srv, h, st := newTestServerWithStore(t)
 	cookies := testAdminCookies(t, h)
@@ -115,7 +146,7 @@ func TestUSWithPluginSecurityAndBadge(t *testing.T) {
 	}
 	w := do(h, http.MethodGet, "/api/us/status", "", cookies, "")
 	body := usDecode(t, w.Body.String())
-	if body["installed"] != true || body["source"] != "fake-us-web" || body["dataLicense"] != usDataLicenseDefault {
+	if body["installed"] != true || body["pluginState"] != "ready" || body["source"] != "fake-us-web" || body["dataLicense"] != usDataLicenseDefault {
 		t.Fatalf("status: %s", w.Body)
 	}
 	w = do(h, http.MethodGet, "/api/securities/us/aapl", "", cookies, "")
