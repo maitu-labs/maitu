@@ -2,6 +2,7 @@ package web
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,8 @@ func TestVolumeModeAtFollowsTradingCalendar(t *testing.T) {
 		{"午休停在半天", "2026-12-21 12:10", true, 0.5, "2026-12-18"},
 		{"午休结束前一分钟", "2026-12-21 12:59", true, 0.5, "2026-12-18"},
 		{"下午", "2026-12-21 14:00", true, 180.0 / 240, "2026-12-18"},
-		{"收盘后看今天全天", "2026-12-21 15:00", false, 0, "2026-12-21"},
+		{"收盘竞价与盘后固定价格交易期间仍按盘中（比例为 1）", "2026-12-21 15:10", true, 1, "2026-12-18"},
+		{"15:30 定稿后看今天全天", "2026-12-21 15:30", false, 0, "2026-12-21"},
 		{"晚上看今天全天", "2026-12-21 22:00", false, 0, "2026-12-21"},
 	}
 	for _, c := range cases {
@@ -101,11 +103,11 @@ func TestClosedVolumeRatioMatchesReadbarAndIgnoresClock(t *testing.T) {
 	}
 	// 本地日线还没同步到周五（周五收盘后）：用当天报价补上这一根，结果与同步后相同。
 	partial := mydayBase{kind: store.SecStock, days: days[:len(days)-1]}
-	if _, ratio, ok := partial.volume("603191", volumeModeAt(shAt(t, "2026-12-18 15:20"), testIsOpen), q); !ok || math.Abs(ratio-want) > 1e-9 {
+	if _, ratio, ok := partial.volume("603191", volumeModeAt(shAt(t, "2026-12-18 15:40"), testIsOpen), q); !ok || math.Abs(ratio-want) > 1e-9 {
 		t.Fatalf("用收盘后报价补当天：%v %v", ratio, ok)
 	}
 	// 报价日期对不上（比如还停在前一天）时不编数。
-	if _, _, ok := partial.volume("603191", volumeModeAt(shAt(t, "2026-12-18 15:20"), testIsOpen), LiveQuote{Date: "2026-12-17", Volume: 2e6, Price: 10}); ok {
+	if _, _, ok := partial.volume("603191", volumeModeAt(shAt(t, "2026-12-18 15:40"), testIsOpen), LiveQuote{Date: "2026-12-17", Volume: 2e6, Price: 10}); ok {
 		t.Fatal("报价日期不是要判断的那天时不应算倍数")
 	}
 	// 茅台情形：全天只有 0.85 倍，休市日不能因为“按已交易时间折算”被放大成 3 倍。
@@ -144,5 +146,22 @@ func TestRecordVolumePrintFlagsDrift(t *testing.T) {
 	s.recordVolumePrint("2026-12-21", map[string]float64{"603191": 3}, local.AddDate(0, 0, 3))
 	if day, n, drifts := s.home.myday.volumePrint(); day != "2026-12-21" || n != 1 || len(drifts) != 0 {
 		t.Fatalf("换了交易日重新记：%s %d %+v", day, n, drifts)
+	}
+}
+
+func TestClosedVolumeRatioQuoteBarCarriesExRightsMult(t *testing.T) {
+	days := volumeDays(2e6)
+	// 周五是除权日：10 送 10，参考价 5，收盘 5，成交量按新股本是 2e6。
+	synced := slices.Clone(days)
+	synced[len(synced)-1].Close, synced[len(synced)-1].Open, synced[len(synced)-1].High, synced[len(synced)-1].Low = 5, 5, 5.1, 4.9
+	synced[len(synced)-1].Mult = 2
+	want, ok := closedVolumeRatio(store.SecStock, "603191", synced, "2026-12-18", LiveQuote{})
+	if !ok {
+		t.Fatal("同步后的日线算不出")
+	}
+	q := LiveQuote{Date: "2026-12-18", Open: 5, High: 5.1, Low: 4.9, Price: 5, PreClose: 5, Volume: 2e6}
+	got, ok := closedVolumeRatio(store.SecStock, "603191", days[:len(days)-1], "2026-12-18", q)
+	if !ok || math.Abs(got-want) > 1e-9 {
+		t.Fatalf("用报价补的除权日这一根应与同步后的日线一致：%v vs %v", got, want)
 	}
 }

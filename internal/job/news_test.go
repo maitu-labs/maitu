@@ -566,3 +566,28 @@ func TestNewsHubClustersLateAndBracketedSources(t *testing.T) {
 		}
 	}
 }
+
+func TestNewsHubClustersAcrossCodeSpellings(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "codes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	t0 := time.UnixMilli(1_797_641_997_000)
+	const title = "三部门联合调查组发布“尊界V800事件”调查结果"
+	saved := ds.NewsItem{ID: "wallstreetcn:1", Source: "wallstreetcn", TS: t0.UnixMilli(), FirstSeen: t0.UnixMilli(), Title: title, Codes: []string{"600418"}, ClusterID: "news:w", Market: "cn"}
+	if _, err := st.SaveNews(context.Background(), []ds.NewsItem{saved}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewNewsHub(st, nil)
+	h.now = func() time.Time { return t0.Add(time.Minute) }
+	// 带前缀与空串的代码：规范后是同一只，不能判成“代码不相交”另起一簇。
+	for _, codes := range [][]string{{"sh600418"}, {""}, {"", "600418"}} {
+		in := ds.NewsItem{ID: "cls_telegraph:x", Source: "cls_telegraph", TS: t0.Add(41 * time.Second).UnixMilli(), Title: title, Codes: codes, Market: "cn"}
+		for _, item := range h.prepare(context.Background(), []ds.NewsItem{in}) {
+			if item.ID == in.ID && item.ClusterID != "news:w" {
+				t.Fatalf("代码写法 %q 时应并进同一事件：%q", codes, item.ClusterID)
+			}
+		}
+	}
+}

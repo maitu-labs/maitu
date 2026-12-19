@@ -13,19 +13,24 @@ import (
 func TestCompareOverseasExplainsWhichSourceLags(t *testing.T) {
 	idx := []ds.IndexDailyBar{{Date: "2026-12-11", Close: 7100}, {Date: "2026-12-14", Close: 7150}}
 	us := []store.IntlBar{{Date: "2026-12-17", Close: 7196.6}, {Date: "2026-12-18", Close: 7301.33}}
-	latest, issue, lags, ok := compareOverseas("标普500", idx, us)
+	latest, issue, lags, ok := compareOverseas("标普500", idx, us, "2026-12-18")
 	if latest != "2026-12-18" || !lags || ok || !strings.Contains(issue, "海外指数日线停在 2026-12-14，美股插件已到 2026-12-18") {
 		t.Fatalf("海外指数落后：%s %q %v %v", latest, issue, lags, ok)
 	}
 	idx = append(idx, ds.IndexDailyBar{Date: "2026-12-18", Close: 7301.33})
-	if _, issue, _, ok := compareOverseas("标普500", idx, us); !ok || issue != "" {
+	// 北京时间周六 05:00–08:00：插件已有 12-18，海外指数应有日期还是 12-17，停在 12-17 不算落后，比较 12-17 两边的收盘价。
+	early := []ds.IndexDailyBar{{Date: "2026-12-17", Close: 7196.6}}
+	if _, issue, lags, ok := compareOverseas("标普500", early, us, "2026-12-17"); !ok || lags || issue != "" {
+		t.Fatalf("还没到海外指数的更新时间：%q", issue)
+	}
+	if _, issue, _, ok := compareOverseas("标普500", idx, us, "2026-12-18"); !ok || issue != "" {
 		t.Fatalf("同一天收盘价一致：%q", issue)
 	}
 	idx[len(idx)-1].Close = 7400
-	if _, issue, lags, ok := compareOverseas("标普500", idx, us); ok || lags || !strings.Contains(issue, "收盘价对不上") {
+	if _, issue, lags, ok := compareOverseas("标普500", idx, us, "2026-12-18"); ok || lags || !strings.Contains(issue, "收盘价对不上") {
 		t.Fatalf("同一天收盘价差 1.4%%：%q", issue)
 	}
-	if _, issue, _, ok := compareOverseas("标普500", nil, us); ok || issue != "" {
+	if _, issue, _, ok := compareOverseas("标普500", nil, us, "2026-12-18"); ok || issue != "" {
 		t.Fatal("一边没有数据时不比")
 	}
 }
@@ -57,5 +62,20 @@ func TestIntradayDomain(t *testing.T) {
 	short := []intradayCount{{Market: "美股", Symbol: "AAPL", Day: "2026-12-18", Got: 240, Want: 390}}
 	if d := intradayDomain(short, at); d.Status != job.HealthSuspect || !strings.Contains(d.Detail, "只有 240 / 390 根") {
 		t.Fatalf("美股分时只有 240 根要标出来：%+v", d)
+	}
+}
+
+func TestCNIntradayProbeSkipsTheTradingDay(t *testing.T) {
+	for now, want := range map[string]bool{
+		"2026-12-21 08:50": true,  // 周一盘前：最新 240 根是上周五整段
+		"2026-12-21 10:00": false, // 盘中
+		"2026-12-21 12:00": false, // 午休：最新 240 根一半是今天的，会误报
+		"2026-12-21 15:10": false, // 收盘竞价回报与盘后交易
+		"2026-12-21 15:40": true,
+		"2026-12-19 12:00": true, // 周六
+	} {
+		if got := cnIntradayProbeAllowed(shAt(t, now), testIsOpen); got != want {
+			t.Errorf("%s：%v，想要 %v", now, got, want)
+		}
 	}
 }

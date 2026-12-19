@@ -212,7 +212,7 @@ func (s *Server) overseasConsistency(ctx context.Context, now time.Time) job.Hea
 		if err != nil {
 			return readFailure(d.Domain, d.Label, d.Group, err)
 		}
-		latest, issue, lags, ok := compareOverseas(pair.name, idx, us)
+		latest, issue, lags, ok := compareOverseas(pair.name, idx, us, job.GlobalIndexExpected(now))
 		d.Latest = max(d.Latest, latest)
 		indexLags = indexLags || lags
 		switch {
@@ -237,13 +237,24 @@ func (s *Server) overseasConsistency(ctx context.Context, now time.Time) job.Hea
 }
 
 // compareOverseas 比较同一指数两个来源的最后一根日线：日期不同时说清谁落后，同一天收盘价差超过 0.3% 算不一致。
-// ok=false 且 issue 为空表示有一边没有数据、没法比。
-func compareOverseas(name string, idx []ds.IndexDailyBar, us []store.IntlBar) (latest, issue string, indexLags, ok bool) {
+// expected 是海外指数应有日期（job.GlobalIndexExpected）：美股收盘后（北京时间 05:00 前后）插件马上有新的一根，
+// 海外指数要到 UTC 零点（北京时间 08:00）以后才该更新，这段时间海外指数已到应有日期就不算落后。
+// 两边最后一天不同时，再比较共同的最后一天收盘价。ok=false 且 issue 为空表示有一边没有数据、没法比。
+func compareOverseas(name string, idx []ds.IndexDailyBar, us []store.IntlBar, expected string) (latest, issue string, indexLags, ok bool) {
 	if len(idx) == 0 || len(us) == 0 {
 		return "", "", false, false
 	}
 	a, b := idx[len(idx)-1], us[len(us)-1]
 	latest = max(a.Date, b.Date)
+	if a.Date < b.Date && a.Date >= expected {
+		// 还没到海外指数的更新时间：比较海外指数最后一天两边的收盘价。
+		for i := len(us) - 1; i >= 0; i-- {
+			if us[i].Date == a.Date {
+				b = us[i]
+				break
+			}
+		}
+	}
 	switch {
 	case a.Date < b.Date:
 		return latest, fmt.Sprintf("%s：海外指数日线停在 %s，美股插件已到 %s", name, a.Date, b.Date), true, false
@@ -312,15 +323,16 @@ func intradayDomain(bars []intradayCount, at time.Time) job.HealthDomain {
 }
 
 // probeIntradayCounts 联网核对参考证券最近一个已收盘交易日的 1 分钟线根数（每 30 分钟最多一次，每个市场一个请求）。
-// A 股交易时段内不查（今天这段还没走完）。
+// A 股交易日 09:15–15:30 不查（今天这段还没走完；午休时最新 240 根里一半是今天的，会误报“不足”）。
 func (s *Server) probeIntradayCounts(ctx context.Context, now time.Time) []intradayCount {
 	var out []intradayCount
-	if s.intraday != nil && !isCNTradingSession(now) {
-		local := now.In(ds.Shanghai)
-		day := volumeModeAt(local, func(date string) bool {
-			open, err := s.store.IsTradingDay(ctx, date)
-			return err == nil && open
-		}).Closed
+	local := now.In(ds.Shanghai)
+	isOpen := func(date string) bool {
+		open, err := s.store.IsTradingDay(ctx, date)
+		return err == nil && open
+	}
+	if s.intraday != nil && cnIntradayProbeAllowed(local, isOpen) {
+		day := volumeModeAt(local, isOpen).Closed
 		c := intradayCount{Market: "A 股", Symbol: cnIntradayProbe, Day: day, Want: 240}
 		bars, _, _, err := s.intraday.fetchTDXIntraday(cnIntradayProbe, types.KLINE_TYPE_1MIN, 0, 240)
 		if err != nil {
@@ -362,3 +374,12 @@ func (s *Server) probeIntradayCounts(ctx context.Context, now time.Time) []intra
 }
 
 type intradaySession struct{ open, close time.Time }
+
+// cnIntradayProbeAllowed：A 股分时根数只在今天这段走完（15:30 以后）或不交易的时候核对。
+func cnIntradayProbeAllowed(local time.Time, isOpen func(string) bool) bool {
+	if !isOpen(local.Format(time.DateOnly)) {
+		return true
+	}
+	m := local.Hour()*60 + local.Minute()
+	return m < 9*60+15 || m >= 15*60+30
+}

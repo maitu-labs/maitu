@@ -397,7 +397,10 @@ func extractCodes(m map[string]any) []string {
 			} else if strings.Contains(part, ".") {
 				p := strings.SplitN(part, ".", 2)
 				if len(p) == 2 && p[0] != "90" {
-					out = append(out, normalizeCode(p[1], p[0]))
+					// “600418.SH”这类后缀写法拆出来是空串：不收空代码（空串会让跨源聚类误判为“代码不相交”）。
+					if code := normalizeCode(p[1], p[0]); code != "" {
+						out = append(out, code)
+					}
 				}
 			}
 		}

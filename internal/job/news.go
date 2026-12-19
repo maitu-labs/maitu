@@ -536,6 +536,8 @@ func (h *NewsHub) prepare(ctx context.Context, incoming []ds.NewsItem) []ds.News
 			groupIndexes = append(groupIndexes, -1)
 			continue
 		}
+		// 库里的簇代码是入库时规范过的；新到条目也先按同一规则规范，否则写法不同（带前缀、空串）会被当成“代码不相交”。
+		item.Codes = store.CanonicalNewsCodes(item.Codes)
 		normalized := normalizeNewsTitle(item.Title)
 		groupIndex := -1
 		for i, g := range groups {

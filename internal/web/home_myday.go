@@ -734,13 +734,14 @@ type volumeMode struct {
 	Closed   string  // 最近一个已收盘的交易日：收盘后、休市日、开盘前与开盘 15 分钟内都看这一天，口径与 K 线读盘相同
 }
 
-// volumeModeAt：交易日 09:45–15:00 为盘中（午休按 11:30 计）；交易日 15:00 以后看今天全天；
+// volumeModeAt：交易日 09:45–15:30 为盘中（午休按 11:30 计，15:00 以后比例为 1；15:00–15:30 还有收盘集合竞价成交回报、
+// 科创板与创业板盘后固定价格交易，量还会动）；交易日 15:30 以后看今天全天（与 K 线读盘的 15:30 定稿同一时刻）；
 // 休市日、开盘前与开盘后 15 分钟内看上一个交易日全天。只取决于日期与交易日历，休市时段反复刷新结果不变。
 func volumeModeAt(local time.Time, isOpen func(date string) bool) volumeMode {
 	today := local.Format(time.DateOnly)
 	m := volumeMode{Day: today}
 	open := isOpen(today)
-	if open && local.Hour() >= 15 {
+	if open && local.Hour()*60+local.Minute() >= 15*60+30 {
 		m.Closed = today
 		return m
 	}
@@ -827,7 +828,14 @@ func closedVolumeRatio(kind, code string, days []readbar.RawDay, day string, q L
 		if q.Date != day || !(q.Volume > 0) || !(q.Price > 0) {
 			return 0, false
 		}
-		in = append(in, readbar.RawDay{Date: day, Open: q.Open, High: q.High, Low: q.Low, Close: q.Price, Volume: q.Volume})
+		// 除权乘数按读盘口径（前一日收盘 ÷ 除权参考价）由报价的昨收推出，除权日补的这一根才与同步后的日线一致。
+		mult := 1.0
+		if n > 0 && q.PreClose > 0 && in[n-1].Close > 0 {
+			if r := in[n-1].Close / q.PreClose; math.Abs(r-1) > 1e-6 {
+				mult = r
+			}
+		}
+		in = append(in, readbar.RawDay{Date: day, Open: q.Open, High: q.High, Low: q.Low, Close: q.Price, Volume: q.Volume, Mult: mult})
 	}
 	_, digits, limitOn := readbarLimits(kind, code, "")
 	bars := readbar.AdjustWith(in, limitOn, digits)
