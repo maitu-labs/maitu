@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Bot, CheckCircle2, Loader2, NotebookPen, Send, Square, User, Wrench, XCircle } from 'lucide-react'
-import { api } from '../api'
-import { toolLabel, type ChatTool } from '../aiChat'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { Bot, CheckCircle2, Loader2, MessageSquarePlus, NotebookPen, Send, Square, Trash2, User, Wrench, XCircle } from 'lucide-react'
+import { api, type AISessionInfo } from '../api'
+import { aiSessionWhen, toolLabel, type ChatTool } from '../aiChat'
+import { useConfirm, useToast } from './Feedback'
 import { AI_MODEL_SETTINGS_HREF } from '../settingsTab'
 import { SafeMarkdown } from './SafeMarkdown'
 import type { ChatMessage } from './useAIChat'
@@ -25,6 +26,89 @@ export function AINotConfiguredHint({ message, compact = false }: { message?: st
       <p className="mt-1">{message || '请先在「系统设置 → AI 投研配置」中填写模型地址和模型名。'}</p>
       <a href={AI_SETTINGS_HREF} className="btn btn-primary mt-2 inline-flex h-7 px-3 text-xs no-underline">前往 AI 投研配置</a>
     </div>
+  )
+}
+
+/**
+ * v5 W9（方案 6.7）：没配模型时的精简引导——一行“配置后可以问这些问题”加 3 个不可点的示例，不再展示能力卡。
+ * 不用卡片和面板（.panel / article），只是一行字加一个短列表。
+ */
+export function AISetupGuide({ examples, pending }: { examples: readonly string[]; pending?: string }) {
+  return (
+    <div className="grid gap-1.5 text-[13px]" role="status" data-ai-setup="">
+      <p className="m-0 flex flex-wrap items-center gap-x-2 text-[var(--ink-2)]">
+        <span>配置 AI 模型后可以问这些问题</span>
+        <a href={AI_SETTINGS_HREF} className="font-medium text-[var(--accent)] hover:underline">去配置 →</a>
+      </p>
+      {pending && <p className="m-0 text-xs text-[var(--ink-3)]">配置好以后可以再问：“{pending}”</p>}
+      <ul className="m-0 grid list-none gap-1 p-0 text-[var(--ink-3)]">
+        {examples.slice(0, 3).map((q) => <li key={q} className="truncate before:mr-1.5 before:content-['·']" title={q}>{q}</li>)}
+      </ul>
+    </div>
+  )
+}
+
+/** 历史会话：读 /api/ai/sessions，删除走 DELETE（只删对话记录，不涉及交易）。 */
+export function useAISessions(enabled = true) {
+  const [sessions, setSessions] = useState<AISessionInfo[] | null>(null)
+  const [error, setError] = useState('')
+  const refresh = useCallback(() => {
+    api.aiSessions().then((r) => { setSessions(r.items ?? []); setError('') }, (err: Error) => setError(err.message))
+  }, [])
+  useEffect(() => { if (enabled) refresh() }, [enabled, refresh])
+  return { sessions, error, refresh }
+}
+
+/**
+ * 历史会话列表（抽屉的“历史会话”视图、全屏左栏、原 AI 工作台共用）：新建对话、点一条打开、删除（先确认）。
+ * 标题是用户自己的提问，按纯文本显示。
+ */
+export function AISessionList({ sessions, error, activeId, onOpen, onNew, onDeleted, className = '' }: {
+  sessions: AISessionInfo[] | null
+  error: string
+  activeId: number | null
+  onOpen: (id: number) => void
+  onNew: () => void
+  onDeleted: (id: number) => void
+  className?: string
+}) {
+  const confirm = useConfirm()
+  const toast = useToast()
+  const remove = async (item: AISessionInfo) => {
+    const ok = await confirm({ title: '删除会话', message: `确认删除「${item.title}」及其全部消息？删除后不可恢复。`, confirmText: '删除', danger: true })
+    if (!ok) return
+    try {
+      await api.deleteAISession(item.id)
+      onDeleted(item.id)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
+  }
+  return (
+    <nav className={`flex min-h-0 flex-col ${className}`} aria-label="历史会话">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold tracking-wider text-[var(--ink-3)]">历史会话</span>
+        <button type="button" className="btn btn-ghost h-7 gap-1 px-2 text-xs" onClick={onNew}>
+          <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />新建对话
+        </button>
+      </div>
+      {error && <div className="text-xs text-[var(--bad)]" role="alert">{error}</div>}
+      {!sessions && !error && <div className="text-xs text-[var(--ink-3)]">正在读取…</div>}
+      {sessions?.length === 0 && <div className="py-2 text-xs text-[var(--ink-3)]" data-empty="">还没有会话，提一个问题就会出现在这里</div>}
+      <ul className="-mx-1 m-0 min-h-0 flex-1 list-none overflow-y-auto p-0">
+        {sessions?.map((item) => (
+          <li key={item.id} className={`group flex items-center gap-1 rounded-lg px-1 ${item.id === activeId ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--panel-2)]'}`}>
+            <button type="button" className="min-w-0 flex-1 py-1.5 pl-1.5 text-left" title={item.title} aria-current={item.id === activeId ? 'true' : undefined} onClick={() => onOpen(item.id)}>
+              <span className="block truncate text-[13px] text-[var(--ink)]">{item.title}</span>
+              <span className="mono block text-[11px] text-[var(--ink-3)]">{aiSessionWhen(item.updatedAt)}</span>
+            </button>
+            <button type="button" className="rounded p-1 text-[var(--ink-3)] opacity-60 hover:text-[var(--bad)] group-hover:opacity-100 focus:opacity-100" aria-label={`删除会话 ${item.title}`} onClick={() => void remove(item)}>
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
   )
 }
 

@@ -159,6 +159,14 @@ export const RESEARCH_HELP: Record<string, HelpEntry> = {
     trackPage: 'signals',
     terms: ['breadth', 'limitUp'],
   },
+  'ai-fullscreen': {
+    title: '问 AI · 全屏',
+    what: '把问 AI 抽屉铺满整屏：左栏是历史会话（新建、打开、删除），右边是对话。取代原来的 AI 工作台页。',
+    aim: 'time',
+    helps: '长对话、回看以前问过的问题时更方便；窄抽屉里点“历史会话”也能切到同一份列表。Esc 退出全屏。',
+    source: '会话保存在本机数据库；AI 只通过只读工具查询本地数据，不会下单或改设置。',
+    track: '不涉及信号，没有战绩。',
+  },
   // v5 W9：估值页“历史”标签（原“估值与历史”页的图表）。
   'valuation-history': {
     title: '历史',
@@ -264,7 +272,7 @@ export const RESEARCH_PAGES: Record<string, PageHelpEntry> = {
     summary: '用自然语言问本地数据，例如个股情况、复盘、回测结果。AI 只能读数据，不能下单或改设置。',
     steps: [
       '没配置模型时先到系统设置的“AI”里填服务商、模型和密钥。',
-      '直接提问；对话会保存在左侧，可以回来接着问。',
+      '直接提问；对话会保存在左侧，可以回来接着问。顶栏“问 AI”抽屉的“全屏”和“历史会话”是同一份会话。',
       'AI 回答里的数字都来自本地数据；不确定的地方以页面上的原始数据为准。',
     ],
     blocks: ['ai-insight'],
