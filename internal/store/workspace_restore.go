@@ -120,10 +120,90 @@ func (s *Store) RestoreWorkspace(ctx context.Context, backup WorkspaceBackup, se
 			return WorkspaceReport{}, err
 		}
 	}
+	// v6-W1b：策略跟踪绑定跟着策略类资产恢复（恢复了策略、轮动或温度计参数中任一类时）。
+	if slices.ContainsFunc(selected, func(g string) bool { return g == "strategies" || g == "rotations" || g == "params" }) {
+		if err := m.simBindings(backup.SimBindings, selected); err != nil {
+			return WorkspaceReport{}, err
+		}
+	}
 	if preview {
 		return out, nil
 	}
 	return out, tx.Commit()
+}
+
+// simBindings 把绑定挂回同名的现有账户：找不到账户或策略的跳过；不超过每账户 4 条、资金上限合计 100%；
+// “自动模拟”一律恢复成“提案审批”（换了机器、数据和体检都要重新确认，不在恢复时开启无人值守下单）。
+func (m *workspaceMerge) simBindings(items []WorkspaceBinding, selected []string) error {
+	for _, v := range items {
+		if !validWorkspaceName(strings.TrimSpace(v.AccountName), 40) || !ValidSimBindingMode(v.Mode) || !(v.AllocPct >= 0.01 && v.AllocPct <= 1) {
+			return invalidWorkspace("备份中的策略跟踪设置无效")
+		}
+		var account int64
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT id FROM sim_account WHERE name=? ORDER BY id LIMIT 1`, strings.TrimSpace(v.AccountName)).Scan(&account); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return err
+		}
+		key := ""
+		switch {
+		case strings.HasPrefix(v.StrategyKey, "builtin:") && slices.Contains(selected, "strategies"):
+			if workspaceBuiltinKey.MatchString(v.StrategyKey) {
+				key = v.StrategyKey
+			}
+		case strings.HasPrefix(v.StrategyKey, "cs:") && v.Spec != nil:
+			group := "strategies"
+			if v.Spec.Rotation != nil {
+				group = "rotations"
+			}
+			if !slices.Contains(selected, group) {
+				continue
+			}
+			if err := backtest.ValidateCustomSpec(v.Spec); err != nil {
+				return invalidWorkspace("备份中有无效的跟踪策略：%s", err)
+			}
+			spec, err := json.Marshal(v.Spec)
+			if err != nil {
+				return err
+			}
+			var id int64
+			err = m.tx.QueryRowContext(m.ctx, `SELECT id FROM custom_strategy WHERE name=? AND spec_json=? ORDER BY id LIMIT 1`, strings.TrimSpace(v.StrategyName), string(spec)).Scan(&id)
+			if err == nil {
+				key = StrategyKeyCustom + strconv.FormatInt(id, 10)
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		case strings.HasPrefix(v.StrategyKey, "thermo:") && slices.Contains(selected, "params"):
+			var sid string
+			err := m.tx.QueryRowContext(m.ctx, `SELECT sid FROM strategy_thermo WHERE name=? ORDER BY created_at LIMIT 1`, strings.TrimSpace(v.StrategyName)).Scan(&sid)
+			if err == nil {
+				key = StrategyKeyThermo + sid
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		if key == "" {
+			continue
+		}
+		var count int
+		var total float64
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT COUNT(*), COALESCE(SUM(alloc_pct),0) FROM sim_binding WHERE account_id=? AND strategy_key<>?`, account, key).Scan(&count, &total); err != nil {
+			return err
+		}
+		if count >= SimBindingMax || total+v.AllocPct > 1+1e-9 {
+			continue
+		}
+		mode := v.Mode
+		if mode == SimFollowAuto {
+			mode = SimFollowProposal
+		}
+		if _, err := m.tx.ExecContext(m.ctx, `INSERT OR IGNORE INTO sim_binding(account_id,strategy_key,alloc_pct,mode,created_at,updated_at) VALUES(?,?,?,?,?,?)`,
+			account, key, v.AllocPct, mode, ts(m.now), ts(m.now)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validWorkspaceName(name string, limit int) bool {

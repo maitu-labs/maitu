@@ -315,6 +315,12 @@ func (r *Runner) SetSimBindings(ctx context.Context, accountID int64, in []SimBi
 	}
 	list := make([]store.SimBinding, 0, len(in))
 	for _, b := range in {
+		list = append(list, store.SimBinding{StrategyKey: b.StrategyKey, AllocPct: math.Round(b.AllocPct*10000) / 10000, Mode: b.Mode})
+	}
+	if err := store.CheckSimBindings(list); err != nil { // 数量、资金上限合计、方式：与策略无关的先查
+		return nil, err
+	}
+	for _, b := range in {
 		def, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
 		if err != nil {
 			if errors.Is(err, ErrStrategyGone) {
@@ -331,7 +337,6 @@ func (r *Runner) SetSimBindings(ctx context.Context, accountID int64, in []SimBi
 				return nil, fmt.Errorf("%w：「%s」不能选“自动模拟”：%s", store.ErrSimBindingInvalid, def.Name, reason)
 			}
 		}
-		list = append(list, store.SimBinding{StrategyKey: b.StrategyKey, AllocPct: math.Round(b.AllocPct*10000) / 10000, Mode: b.Mode})
 	}
 	return r.store.ReplaceSimBindings(ctx, accountID, list, now)
 }
