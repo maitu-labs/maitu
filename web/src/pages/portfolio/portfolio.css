@@ -58,9 +58,6 @@
 
   /* 调仓预览抽屉。 */
   .ph-preview-source { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); font-size: 12px; color: var(--ink-2); }
-  .ph-outside { padding: 8px 12px; border: 1px solid var(--warn); border-radius: var(--radius); font-size: 12px; }
-  .ph-untouched { font-size: 12px; color: var(--ink-2); }
-  .ph-untouched summary { cursor: pointer; }
 
   /* 复盘分段的交易记录：限高滚动。 */
   .ph-orders-scroll { max-height: 520px; overflow: auto; }

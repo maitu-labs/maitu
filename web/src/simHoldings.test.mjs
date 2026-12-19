@@ -155,7 +155,10 @@ test('v6 W5: 持仓页的评审标记与 W0 的 README 第 6 节一致', async (
     assert.match(all, new RegExp(`data-ux-block="${key}"`), key)
   }
   const drawer = read('./pages/portfolio/RebalanceDrawer.tsx')
-  for (const marker of ['data-rebalance-preview', 'data-preview-source', 'data-preview-protected', 'data-preview-out-of-target', 'data-preview-order', 'data-other-holdings']) assert.match(drawer, new RegExp(marker), marker)
+  // v6 W5b：抽屉和提案预览的内容都是 W1a 的 ui/RebalancePreview（自带 data-rebalance-preview 与“不会动 / 目标之外”两块），测算走 planSimRebalanceScoped。
+  assert.equal(drawer.match(/<RebalancePreview\b/g)?.length, 2)
+  assert.match(drawer, /api\.planSimRebalanceScoped\(/)
+  assert.doesNotMatch(drawer, /api\.planSimRebalance\(/)
 })
 
 test('v5 W10: a funds shortage that mentions pending buys is a risk rejection, not “orders queued”', async () => {

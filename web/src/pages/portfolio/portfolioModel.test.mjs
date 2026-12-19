@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  NOTHING_TODO, confirmRebalanceText, groupHoldingsBySource, recentTradingStart, holdingFeed, holdingSources, orderSourceLabel, outOfTargetHoldings, parsePortfolioTab,
-  portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, untouchedHoldings, untouchedText,
+  NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, holdingSources, orderSourceLabel, parsePortfolioTab,
+  planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo,
 } from './portfolioModel.ts'
 import { holdingRows } from '../../simHoldings.ts'
 
@@ -40,37 +40,37 @@ test('order source: strategy name when the order carries one, else 手工 / 调�
   assert.equal(orderSourceLabel({ source: 'strategy', strategyName: ' 均线择时 ' }), '均线择时')
 })
 
-test('holding sources: everything is 手工 before orders carry a strategy key (W1a)', () => {
-  const src = holdingSources(positions, [order({ code: '510300', qty: 30000, source: 'strategy' })])
-  for (const p of positions) {
-    assert.deepEqual(src.get(p.code).map((s) => s.label), ['手工'])
-    assert.equal(src.get(p.code)[0].qty, p.qty)
+test('holding sources: positions with no owned entry are all 手工', () => {
+  for (const owned of [undefined, null, {}]) {
+    const src = holdingSources(positions, owned)
+    for (const p of positions) {
+      assert.deepEqual(src.get(p.code).map((s) => [s.label, s.qty]), [['手工', p.qty]])
+    }
   }
-  assert.equal(sourceText(src.get('510300')), '手工')
+  assert.equal(sourceText(holdingSources(positions, {}).get('510300')), '手工')
   assert.equal(sourceText(undefined), '手工')
 })
 
-test('holding sources: strategy owns its net filled qty, capped at the position; the rest is 手工', () => {
-  const orders = [
-    order({ code: '510300', qty: 25000, strategyKey: 'cs:1', strategyName: '均线择时' }),
-    order({ code: '510300', qty: 5000, side: 'sell', strategyKey: 'cs:1', strategyName: '均线择时' }),
-    order({ code: '510300', qty: 10000, strategyKey: 'cs:1', status: 'pending' }), // 未成交不算
-    order({ code: '000333', qty: 5000, strategyKey: 'cs:2', strategyName: '多因子' }), // 名下超过持仓：最多算到持仓
-  ]
-  const src = holdingSources(positions, orders)
+test('holding sources read the backend owned qty: position minus the strategies is 手工; capped at the position', () => {
+  const owned = {
+    '510300': [{ strategyKey: 'cs:1', strategyName: '均线择时', qty: 20000 }],
+    '000333': [{ strategyKey: 'mf:2', strategyName: '多因子', qty: 800 }, { strategyKey: 'cs:3', strategyName: '', qty: 600 }], // 合计超过持仓 1000：截到持仓
+    '000651': [{ strategyKey: 'cs:1', strategyName: '均线择时', qty: 0 }],
+  }
+  const src = holdingSources(positions, owned)
   const etf = src.get('510300')
   assert.deepEqual(etf.map((p) => [p.label, p.qty]), [['均线择时', 20000], ['手工', 10000]])
   assert.ok(Math.abs(etf[0].value - 122340 * 2 / 3) < 1e-6)
   assert.ok(Math.abs(etf[0].value + etf[1].value - 122340) < 1e-6)
   assert.equal(sourceText(etf), '均线择时 + 手工')
-  assert.deepEqual(src.get('000333').map((p) => [p.label, p.qty]), [['多因子', 1000]])
+  assert.deepEqual(src.get('000333').map((p) => [p.label, p.qty]), [['多因子', 800], ['cs:3', 200]], '没有名字时写 key；合计截到持仓，没有手工部分')
   assert.deepEqual(src.get('000651').map((p) => p.label), ['手工'])
 })
 
 test('group by source: strategies first by value, 手工 last; split rows keep totals', () => {
   const equity = 1000000
   const rows = holdingRows(positions, equity, names)
-  const src = holdingSources(positions, [order({ code: '510300', qty: 20000, strategyKey: 'cs:1', strategyName: '均线择时' })])
+  const src = holdingSources(positions, { '510300': [{ strategyKey: 'cs:1', strategyName: '均线择时', qty: 20000 }] })
   const groups = groupHoldingsBySource(rows, src, equity)
   assert.deepEqual(groups.map((g) => g.label), ['均线择时', '手工'])
   assert.deepEqual(groups[1].rows.map((r) => r.code), ['510300', '000333', '000651'])
@@ -151,35 +151,15 @@ test('todo counts only pending proposals and pending orders: a feed alone still 
   assert.equal(NOTHING_TODO, '今天没有要处理的事')
 })
 
-test('out-of-target holdings: from the backend field when present (W1a), else derived from sell orders outside targets', () => {
-  const plan = {
-    plan: { targets: [{ Code: '510300', Kind: 'fund', Weight: 1 }], orders: [{ code: '000333', side: 'sell', qty: 1000 }, { code: '000651', side: 'sell', qty: 1500 }, { code: '510300', side: 'buy', qty: 100 }], note: '' },
-    strategy: null,
-  }
-  const legacy = outOfTargetHoldings(plan, positions, names)
-  assert.equal(legacy.legacy, true)
-  assert.deepEqual(legacy.items.map((h) => h.code), ['000333', '000651'])
-  assert.equal(legacy.value, 93300 + 59355)
-  const scoped = outOfTargetHoldings({ ...plan, plan: { ...plan.plan, orders: [plan.plan.orders[2]] }, outOfTarget: [{ code: '000333', qty: 1000, value: 93300 }] }, positions, names)
-  assert.equal(scoped.legacy, false)
-  assert.deepEqual(scoped.items, [{ code: '000333', name: '美的集团', qty: 1000, value: 93300 }])
-  assert.deepEqual(outOfTargetHoldings(null, positions), { items: [], value: 0, legacy: false })
-  const none = outOfTargetHoldings({ ...plan, plan: { ...plan.plan, orders: [plan.plan.orders[2]] } }, positions, names)
-  assert.equal(none.items.length, 0)
-  assert.equal(none.legacy, false)
-})
-
-test('untouched holdings and the one-line text', () => {
-  const left = untouchedHoldings([{ code: '510300' }], positions, names)
-  assert.deepEqual(left.map((h) => h.code), ['000333', '000651'])
-  assert.equal(untouchedText(left), '美的集团 000333、格力电器 000651')
-  assert.deepEqual(untouchedHoldings([], positions, names, ['000333']).map((h) => h.code), ['510300', '000651'])
-  const many = [1, 2, 3, 4].map((i) => ({ code: `00000${i}`, name: '', qty: 1, value: 1 }))
-  assert.equal(untouchedText(many), '000001、000002、000003 等 4 只')
-  assert.equal(untouchedText([]), '')
-})
-
-test('confirm button text says 模拟 and how many outside-target holdings it sells', () => {
-  assert.equal(confirmRebalanceText(3, 0), '确认提交 3 笔模拟委托')
-  assert.equal(confirmRebalanceText(5, 2), '确认模拟调仓（含卖出 2 只目标之外的持仓）')
+test('preview scope info: top-level fields first, then the ones inside plan (proposal plan_json); nothing invented', () => {
+  const plan = { targets: [], orders: [], note: '按组合调仓', protected: [{ code: '000333', name: '美的集团', qty: 1000, value: 93300 }], outOfTarget: [{ code: '000651', name: '格力电器', qty: 1500, value: 59355 }] }
+  const fromPlan = planScopeInfo({ plan })
+  assert.deepEqual(fromPlan.protected.map((h) => h.code), ['000333'])
+  assert.deepEqual(fromPlan.outOfTarget.map((h) => h.code), ['000651'])
+  assert.equal(fromPlan.strategyName, undefined)
+  const top = planScopeInfo({ plan: { ...plan, strategyName: '旧名' }, strategyName: '均线择时', allocPct: 0.3, protected: [] })
+  assert.equal(top.strategyName, '均线择时')
+  assert.equal(top.allocPct, 0.3)
+  assert.deepEqual(top.protected, [], '顶层给了空数组就用空数组')
+  assert.deepEqual(planScopeInfo({ plan: { targets: [], orders: [], note: '' } }), {}, '后端没给就不推算')
 })

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, type SimView } from '../../api'
+import { api, type SimHoldingOwners, type SimView } from '../../api'
 import { bigNum, fmtNumber, money, pct, signedMoney, signedPct, dir } from '../../fmt'
 import { holdingRows, holdingsSummary, type HoldingRow } from '../../simHoldings'
 import { sampleProgress } from '../../portfolioView'
@@ -9,7 +9,7 @@ import { HoverTip } from '../../ui/Term'
 import { Segmented } from '../../ui/Segmented'
 import { EmptyState } from '../../ui/StateViews'
 import { readStorage, writeStorage } from '../../safeStorage'
-import { groupHoldingsBySource, holdingSources, sourceText, type SourcedOrder } from './portfolioModel'
+import { groupHoldingsBySource, holdingSources, sourceText } from './portfolioModel'
 
 const simDir = (x: number) => dir(x, 0.005)
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
@@ -76,12 +76,12 @@ type Grouping = 'all' | 'source'
 const GROUPING_KEY = 'mt-sim-holdings-grouping'
 
 /** v6 W5：持仓表加“来源”列（取委托上的策略名，没有就是“手工”），可按来源分组。 */
-export function HoldingsTable({ view, onRebalance }: { view: SimView; onRebalance: () => void }) {
+export function HoldingsTable({ view, onRebalance }: { view: SimView & { owned?: SimHoldingOwners }; onRebalance: () => void }) {
   const { state: s } = view
   const rows = holdingRows(s.positions, s.equity, view.names)
   const sum = holdingsSummary(rows, s.equity, s.cash)
-  const orders = view.orders as SourcedOrder[]
-  const sources = useMemo(() => holdingSources(s.positions, orders), [s.positions, orders])
+  // 来源列读后端返回的名下数量（owned，与调仓同一口径），前端不再按委托重算。
+  const sources = useMemo(() => holdingSources(s.positions, view.owned), [s.positions, view.owned])
   const [grouping, setGrouping] = useState<Grouping>(() => (readStorage(GROUPING_KEY) === 'source' ? 'source' : 'all'))
   const groups = useMemo(() => (grouping === 'source' ? groupHoldingsBySource(rows, sources, s.equity) : null), [grouping, rows, sources, s.equity])
   const pendingBuys = (view.orders ?? []).filter((o) => o.status === 'pending' && o.side === 'buy').length
