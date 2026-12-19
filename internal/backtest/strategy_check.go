@@ -365,10 +365,6 @@ func shareValue(beats, groups int) *float64 {
 	return new(math.Round(float64(beats)/float64(groups)*1000) / 10)
 }
 
-// customPeriodRules 是 Param1 表示周期的规则类型；ma_cross 另有 Param2。
-var customPeriodRules = map[string]bool{"ma_cross": true, "price_ma": true, "rsi": true, "boll": true, "roc": true, "bias": true, "kdj": true,
-	"drawdown": true, "breakout": true, "vol_ratio": true, "atr_pct": true}
-
 type perturbParam struct {
 	get func(*CustomSpec) float64
 	set func(*CustomSpec, float64)
@@ -387,7 +383,7 @@ func customPerturbations(spec CustomSpec) []CustomSpec {
 				return s.SellRules
 			}
 			r := rules(&spec)[i]
-			if customPeriodRules[r.Type] && r.Param1 > 0 {
+			if DraftPeriodRules[r.Type] && r.Param1 > 0 {
 				params = append(params, perturbParam{int: true,
 					get: func(s *CustomSpec) float64 { return float64(rules(s)[i].Param1) },
 					set: func(s *CustomSpec, v float64) { rules(s)[i].Param1 = int(v) }})

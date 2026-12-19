@@ -487,7 +487,7 @@ func decodeModelDraft(content string) (draftModelOut, error) {
 	if err := dec.Decode(&out); err != nil {
 		if strings.Contains(err.Error(), "unknown field") {
 			name := strings.Trim(strings.TrimPrefix(err.Error(), "json: unknown field "), `"`)
-			return draftModelOut{}, errors.New("含未知字段 " + truncateRunes(name, 30))
+			return draftModelOut{}, errors.New("含未知字段 " + draftSafe(name, 30))
 		}
 		return draftModelOut{}, errors.New("字段类型不对")
 	}
@@ -518,12 +518,20 @@ func validateDraftNumbers(out draftModelOut) error {
 		for i, r := range rules {
 			at := fmt.Sprintf("%s[%d]", side, i)
 			if !slices.Contains(backtest.DraftRuleTypes, r.Type) {
-				checks = append(checks, fmt.Errorf("%s.type=%s 不在白名单", at, truncateRunes(r.Type, 20)))
+				checks = append(checks, fmt.Errorf("%s.type=%s 不在白名单", at, draftSafe(r.Type, 20)))
 			}
 			if !slices.Contains(backtest.DraftRuleOps, r.Op) {
-				checks = append(checks, fmt.Errorf("%s.op=%s 不在白名单", at, truncateRunes(r.Op, 20)))
+				checks = append(checks, fmt.Errorf("%s.op=%s 不在白名单", at, draftSafe(r.Op, 20)))
 			}
-			checks = append(checks, inRange(at+".param1", float64(r.Param1), 0, backtest.DraftMaxPeriod), inRange(at+".param2", float64(r.Param2), 0, backtest.DraftMaxPeriod))
+			// 用到周期的规则周期必须是 1–500（0 会被引擎换成默认周期，白话说明就和回测对不上了）。
+			lo1, lo2 := 0.0, 0.0
+			if backtest.DraftPeriodRules[r.Type] {
+				lo1 = 1
+			}
+			if r.Type == "ma_cross" {
+				lo2 = 1
+			}
+			checks = append(checks, inRange(at+".param1", float64(r.Param1), lo1, backtest.DraftMaxPeriod), inRange(at+".param2", float64(r.Param2), lo2, backtest.DraftMaxPeriod))
 			if math.IsNaN(r.Value) || math.IsInf(r.Value, 0) || math.Abs(r.Value) > 1e6 {
 				checks = append(checks, fmt.Errorf("%s.value 不是有效数字", at))
 			}
@@ -583,7 +591,7 @@ func (s *Server) applyModelDraft(ctx context.Context, res *strategyDraftResult, 
 			if t, ok := resolver.ResolveCode(code); ok && t.Kind != "index" && !slices.Contains(universe, t.Code) {
 				universe = append(universe, t.Code)
 			} else if !ok {
-				res.Warnings = append(res.Warnings, "本地证券清单里没有 "+truncateRunes(code, 12)+"，已从标的池去掉")
+				res.Warnings = append(res.Warnings, "本地证券清单里没有 "+draftSafe(code, 12)+"，已从标的池去掉")
 			}
 		}
 		spec.Universe, spec.Lookback, spec.Top = universe, rot.Lookback, rot.Top
@@ -595,7 +603,7 @@ func (s *Server) applyModelDraft(ctx context.Context, res *strategyDraftResult, 
 			if t, ok := resolver.ResolveCode(rot.SafeAsset); ok && t.Kind != "index" {
 				spec.SafeAsset = t.Code
 			} else {
-				res.Warnings = append(res.Warnings, "避险标的 "+truncateRunes(rot.SafeAsset, 12)+" 本地没有，已去掉")
+				res.Warnings = append(res.Warnings, "避险标的 "+draftSafe(rot.SafeAsset, 12)+" 本地没有，已去掉")
 			}
 		}
 		check := spec
@@ -624,14 +632,14 @@ func (s *Server) applyModelDraft(ctx context.Context, res *strategyDraftResult, 
 			spec.Target = target
 		} else {
 			spec.Target = defaultDraftCustom().Target
-			res.Warnings = append(res.Warnings, "认不出标的 "+truncateRunes(t.Code, 12)+"，已退回沪深300 000300")
+			res.Warnings = append(res.Warnings, "认不出标的 "+draftSafe(t.Code, 12)+"，已退回沪深300 000300")
 		}
 	case t.Kind == "stock" || t.Kind == "fund":
 		if target, ok := resolver.ResolveCode(strings.TrimSpace(t.Code)); ok {
 			spec.Target = target
 		} else {
 			spec.Target = defaultDraftCustom().Target
-			res.Warnings = append(res.Warnings, "本地证券清单里没有 "+truncateRunes(t.Code, 12)+"，已退回沪深300 000300")
+			res.Warnings = append(res.Warnings, "本地证券清单里没有 "+draftSafe(t.Code, 12)+"，已退回沪深300 000300")
 		}
 	default:
 		return errors.New("target.kind 不在白名单")
@@ -667,6 +675,14 @@ func (s *Server) applyModelDraft(ctx context.Context, res *strategyDraftResult, 
 	}
 	s.finishCustomDraft(res, spec)
 	return nil
+}
+
+// draftSafe 清洗模型给出的字段名、代码等短文本（去控制字符和隐藏字符、截断），再放进提示和日志。
+func draftSafe(s string, n int) string {
+	if clean := tools.SanitizeUntrustedText(s, n); clean != "" {
+		return clean
+	}
+	return "（空）"
 }
 
 func cmpOr(v, def string) string {

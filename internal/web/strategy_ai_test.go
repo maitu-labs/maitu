@@ -187,7 +187,7 @@ func TestStrategyDraftModelPath(t *testing.T) {
 	}
 
 	// 4 种坏输出：前三种（以及加密标的）整份拒绝并退回规则解析；注入只作为纯文本 note。
-	for key, reason := range map[string]string{"未知字段": "含未知字段 leverage", "越界": "buyRules[0].param1=9999 超出 0–500", "插件": "含不允许的 plugin 字段", "加密": "不支持加密标的"} {
+	for key, reason := range map[string]string{"未知字段": "含未知字段 leverage", "越界": "buyRules[0].param1=9999 超出 1–500", "插件": "含不允许的 plugin 字段", "加密": "不支持加密标的"} {
 		out := postDraft(t, h, cookies, map[string]any{"text": "神秘" + key + "，止损8%", "mode": "auto"})
 		if out.Via != "rules" || !strings.Contains(out.Fallback, "已整份拒绝") || !strings.Contains(out.Fallback, reason) || out.Note != "" || len(out.Ignored) != 1 {
 			t.Fatalf("%s: %+v", key, out)
@@ -274,6 +274,20 @@ func TestDecodeModelDraftStrict(t *testing.T) {
 	}
 	if err := validateDraftNumbers(draftModelOut{PositionPct: math.NaN()}); err == nil {
 		t.Fatal("NaN should be rejected")
+	}
+	// 用到周期的规则不能是周期 0（引擎会换成默认周期，白话说明就对不上了）。
+	if err := validateDraftNumbers(draftModelOut{BuyRules: []backtest.CustomRule{{Type: "price_ma", Op: "gt"}}}); err == nil || !strings.Contains(err.Error(), "param1=0 超出 1–500") {
+		t.Fatalf("period 0 err = %v", err)
+	}
+	if err := validateDraftNumbers(draftModelOut{BuyRules: []backtest.CustomRule{{Type: "ma_cross", Op: "cross_up", Param1: 20}}}); err == nil || !strings.Contains(err.Error(), "param2=0") {
+		t.Fatalf("ma_cross param2 0 err = %v", err)
+	}
+	if err := validateDraftNumbers(draftModelOut{BuyRules: []backtest.CustomRule{{Type: "thermo", Op: "lt", Value: 30}, {Type: "macd", Op: "cross_up"}}}); err != nil {
+		t.Fatalf("rules without period should pass: %v", err)
+	}
+	// 模型给的字段名进提示前要清洗。
+	if _, err := decodeModelDraft("{\"kind\":\"rule\",\"x\u202e\u0007y\":1}"); err == nil || strings.ContainsRune(err.Error(), 0x202e) || strings.ContainsRune(err.Error(), 7) {
+		t.Fatalf("unsafe field name = %q", err)
 	}
 }
 

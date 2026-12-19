@@ -150,6 +150,17 @@ func TestDraftParserReportsUnknownParts(t *testing.T) {
 	if unknown.Target != nil || len(unknown.Ignored) != 1 || unknown.Ignored[0].Reason != draftReasonCode {
 		t.Fatalf("unknown code = %+v", unknown)
 	}
+	// 有认不出的主语时，省略写法不能套成上一条规则：整段算没识别。
+	for _, text := range []string{"RSI低于30买入，MACD柱高于0卖出", "沪深300站上120日均线买入，跌破3000点卖出", "站上60日均线买入，跌破前低卖出"} {
+		got := ParseStrategyText(text, testDraftResolver)
+		if len(got.Draft.SellRules) != 0 || len(got.Ignored) != 1 || len(got.Draft.BuyRules) != 1 {
+			t.Fatalf("%q should not inherit: sell=%+v ignored=%+v", text, got.Draft.SellRules, got.Ignored)
+		}
+	}
+	// 大写后字节长度会变的字符（ı → I）不能让标的识别越界。
+	if got := ParseStrategyText("ıı沪深300站上120日均线买入，跌破卖出", testDraftResolver); got.Target == nil || got.Target.Code != "000300" {
+		t.Fatalf("unicode upper = %+v", got.Target)
+	}
 	// 没说买入还是卖出。
 	if _, err := ParseStrategyDraft("温度低于30"); err == nil || !strings.Contains(err.Error(), "买入或卖出") {
 		t.Fatalf("no side err = %v", err)

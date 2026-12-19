@@ -116,16 +116,43 @@ var draftMetricType = map[string]string{"温度": "thermo", "大盘温度": "the
 var draftValueRules = map[string]bool{"rsi": true, "roc": true, "bias": true, "kdj": true, "drawdown": true, "vol_ratio": true, "atr_pct": true,
 	"thermo": true, "valuation": true, "pe": true, "pb": true, "roe": true, "div_yield": true, "profit_yoy": true, "debt_ratio": true}
 
-// draftIndexAlias 是原话里可以直接写的指数名（策略指数表里的名称加常见简称）。
-func draftIndexAlias() map[string]string {
-	out := map[string]string{"沪深300指数": "000300", "HS300": "000300", "上证综指": "000001", "创业板": "399006", "中证全指": "000985"}
+// DraftPeriodRules 是 Param1 表示周期的规则类型（ma_cross 另有 Param2）；这些规则的周期必须是 1–500。
+var DraftPeriodRules = map[string]bool{"ma_cross": true, "price_ma": true, "rsi": true, "boll": true, "roc": true, "bias": true, "kdj": true,
+	"drawdown": true, "breakout": true, "vol_ratio": true, "atr_pct": true}
+
+type draftAlias struct{ name, code string }
+
+// draftIndexAlias 是原话里可以直接写的指数名（策略指数表里的名称加常见简称），按名称长度降序、再按名称排好，匹配结果与 map 顺序无关。
+func draftIndexAlias() []draftAlias {
+	set := map[string]string{"沪深300指数": "000300", "HS300": "000300", "上证综指": "000001", "创业板": "399006", "中证全指": "000985"}
 	for _, d := range datasource.StrategyIndices() {
-		out[strings.ToUpper(d.Name)] = d.Code
+		set[draftASCIIUpper(d.Name)] = d.Code
 	}
 	for _, d := range datasource.MajorIndices {
-		out[strings.ToUpper(d.Short)] = d.Code
+		set[draftASCIIUpper(d.Short)] = d.Code
 	}
+	out := make([]draftAlias, 0, len(set))
+	for name, code := range set {
+		out = append(out, draftAlias{name, code})
+	}
+	slices.SortFunc(out, func(a, b draftAlias) int {
+		if len(a.name) != len(b.name) {
+			return len(b.name) - len(a.name)
+		}
+		return strings.Compare(a.name, b.name)
+	})
 	return out
+}
+
+// draftASCIIUpper 只把 ASCII 字母转大写：字节长度不变，按它算出的下标可以直接切原文。
+func draftASCIIUpper(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - 'a' + 'A'
+		}
+	}
+	return string(b)
 }
 
 // DraftNormalize 全角转半角、去空白和方括号（句式芯片的可改处用【】标出）。
@@ -172,7 +199,7 @@ func ParseStrategyText(text string, resolver DraftResolver) DraftParse {
 type draftState struct {
 	out      *DraftParse
 	resolver DraftResolver
-	alias    map[string]string
+	alias    []draftAlias
 	last     *CustomRule
 	pending  []CustomRule
 	lastSide string
@@ -243,10 +270,11 @@ func (st *draftState) risk(part string) string {
 
 // target 取出指数名或 6 位代码作为标的（只取第一个），返回剩下的文字。
 func (st *draftState) target(part string) string {
-	upper := strings.ToUpper(part)
-	// 指数名：取最长的命中；后面紧跟 ETF、基金、增强等字样时是基金名，不当指数。
+	upper := draftASCIIUpper(part)
+	// 指数名：取最长的命中（同长取名称序在前的）；后面紧跟 ETF、基金、增强等字样时是基金名，不当指数。
 	bestAt, bestLen, bestCode := -1, 0, ""
-	for name, code := range st.alias {
+	for _, a := range st.alias {
+		name, code := a.name, a.code
 		at := strings.Index(upper, name)
 		if at < 0 || len(name) <= bestLen {
 			continue
@@ -498,7 +526,12 @@ func (st *draftState) rules(part string) ([]CustomRule, string) {
 		threshold(m[1], cmp, m[2])
 		return " "
 	})
-	// 省略主语的写法沿用上一条规则（本子句或前面子句里最后识别的一条）。
+	// 省略主语的写法沿用上一条规则（本子句或前面子句里最后识别的一条）。只有去掉这些省略写法、动作词和虚词后
+	// 什么都不剩时才沿用：“MACD柱高于0卖出”“跌破3000点卖出”里有认不出的主语，整段算没识别，不能套成上一条规则。
+	trial := draftBareCross.ReplaceAllString(draftBareThreshold.ReplaceAllString(part, " "), " ")
+	if draftSqueeze(draftNoise.ReplaceAllString(trial, "")) != "" {
+		return out, strings.TrimSpace(part)
+	}
 	part = draftBareThreshold.ReplaceAllStringFunc(part, func(v string) string {
 		if st.last == nil || !draftValueRules[st.last.Type] {
 			return v
@@ -557,7 +590,7 @@ func parseRotationDraft(norm string, resolver DraftResolver) (DraftParse, bool) 
 		}
 		if code == "" {
 			reason := draftReasonCode
-			if _, isIndex := alias[strings.ToUpper(token)]; isIndex {
+			if slices.ContainsFunc(alias, func(a draftAlias) bool { return a.name == draftASCIIUpper(token) }) {
 				reason = "轮动只支持场内证券代码，指数请换成对应的 ETF"
 			}
 			out.Ignored = append(out.Ignored, DraftIgnored{Text: token, Reason: reason})
