@@ -25,6 +25,20 @@ import {
   summarizePerf,
   zeroWallStats,
   SHELL_API_KEYS,
+  classifyValueCell,
+  countSmallText,
+  evaluateEmptyStates,
+  evaluateOcclusion,
+  evaluateSecRows,
+  evaluateSubnav,
+  evaluateTopBar,
+  findCanvasBareCodes,
+  findPlaceholderBlocks,
+  formatFIds,
+  isDataLikeText,
+  parseSecAttr,
+  smallTextLimit,
+  summarizeFBadges,
 } from '../../tools/ux-review/checks.mjs'
 import { BOOTSTRAP_COVERED, canonicalPath } from './api/bootstrap.ts'
 import { renderPerfReport, renderReport } from '../../tools/ux-review/report.mjs'
@@ -187,9 +201,9 @@ test('runPageChecks 汇总一页，报告草稿不含实例地址', () => {
 // v4 P0：场景 S11–S19、维度 H / I 与方案 11.4 的自动检查。夹具取自主实例 main-86fc8a3 的真实文本。
 // ---------------------------------------------------------------------------
 
-test('场景清单：S1–S25 齐全，每个场景都标了适用维度，H、I 有场景覆盖', () => {
+test('场景清单：S1–S25、U1–U13 与 CENSUS 齐全，每个场景都标了适用维度，H、I 有场景覆盖', () => {
   const ids = SCENARIOS.map((s) => s.id)
-  assert.deepEqual(ids, Array.from({ length: 25 }, (_, i) => `S${i + 1}`))
+  assert.deepEqual(ids, [...Array.from({ length: 25 }, (_, i) => `S${i + 1}`), ...Array.from({ length: 13 }, (_, i) => `U${i + 1}`), 'CENSUS'])
   for (const s of SCENARIOS) {
     assert.ok(s.dims?.length, `${s.id} 没有适用维度`)
     assert.ok(s.dims.every((d) => 'ABCDEFGHI'.includes(d)), `${s.id} 维度非法`)
@@ -358,4 +372,188 @@ test('notification overlap with protected areas is reported', async () => {
   })
   assert.match(md, /\| 通知遮挡 \|/)
   assert.match(md, /\[P2\] 悬浮通知（卡片）盖住「data-status」（首页）/)
+})
+
+// ---------------------------------------------------------------------------
+// v5 W0：U1–U13、全站普查与方案 7.2 节的 8 项检查。夹具取自主实例 main-f5cd31c 的真实页面。
+// ---------------------------------------------------------------------------
+
+test('v5 场景：UX_SCENARIOS 的 v4 / v5 / all 简写，U 场景都有通过标准与 suite 标记', async () => {
+  const { resolveScenarioIds, CENSUS_PAGES, moduleOn } = await import('../../tools/ux-review/scenarios.mjs')
+  assert.equal(resolveScenarioIds('v4').length, 25)
+  assert.deepEqual(resolveScenarioIds('v5'), [...Array.from({ length: 13 }, (_, i) => `U${i + 1}`), 'CENSUS'])
+  assert.deepEqual(resolveScenarioIds('s1, u3,U3'), ['S1', 'U3'])
+  assert.equal(resolveScenarioIds('all').length, SCENARIOS.length)
+  for (const s of SCENARIOS.filter((x) => x.suite === 'v5')) assert.ok(s.pass && s.title, `${s.id} 缺通过标准`)
+  assert.ok(CENSUS_PAGES.some((p) => p.hash === '#/today') && CENSUS_PAGES.some((p) => p.hash === '#/system/data'))
+  assert.equal(moduleOn({ modules: [{ key: 'crypto', enabled: false }] }, 'crypto'), false)
+  assert.equal(moduleOn({ crypto: true }, 'crypto'), true)
+  assert.equal(moduleOn(null, 'crypto'), true)
+})
+
+const block = (text, { small = true, top = 100, raw, excluded = false } = {}) => {
+  const len = text.replace(/\s+/g, '').length
+  const rawText = raw ?? text
+  const rawLen = rawText.replace(/\s+/g, '').length
+  return { where: 'x', raw: rawText, rawLen, rawSmall: small ? rawLen : 0, text: excluded ? '' : text, len: excluded ? 0 : len, small: excluded ? 0 : small ? len : 0, top, bottom: top + 16 }
+}
+
+test('小字计数：README 口径与解释性小字分开数，数据样子的块与排除区域不计，首屏按视口判', () => {
+  const blocks = [
+    block('悬停看名称与涨跌，点个股进看盘'), // 解释性小字，首屏
+    block('仓位按「只看估值」给出：便宜满仓、昂贵空仓'),
+    block('12-18 15:00 · 1.35 万亿 · 沪 +0.52%'), // 数据：汉字少于 4 个
+    block('贵州茅台 600519 1,523.00 +1.2%', { excluded: true }), // 表格或证券名里，README 口径仍计入
+    block('非交易所授权数据，不构成投资建议'), // 像白名单，仍计入
+    block('页面最下面的一段长说明文字在首屏以外', { top: 1500 }),
+    block('标题字号的长文字不算小字的', { small: false }),
+  ]
+  const r = countSmallText(blocks, { viewportHeight: 900 })
+  assert.deepEqual(r.raw, { page: 6, firstScreen: 5 })
+  assert.equal(r.page, 4)
+  assert.equal(r.firstScreen, 3)
+  assert.equal(r.whitelist, 1)
+  assert.equal(r.pass, true)
+  assert.ok(isDataLikeText('12-18 15:00 · 1.35 万亿'))
+  assert.ok(!isDataLikeText('面积 = 总市值 · 颜色 = 涨跌'))
+  assert.ok(isDataLikeText('涨停 64 · 跌停 28 · 炸板率 32%'))
+  assert.ok(isDataLikeText('美东 12-18 收盘（北京 12-19 05:00）'))
+  assert.ok(!isDataLikeText('比上一交易日全天 少 0.4%'))
+  const many = Array.from({ length: 13 }, (_, i) => block(`第 ${i} 条解释性的说明文字很长很长`))
+  assert.equal(countSmallText(many).pass, false)
+  assert.equal(smallTextLimit('#/system/data'), 10)
+  assert.equal(smallTextLimit('#/system/data?tab=x'), 10)
+  assert.equal(smallTextLimit('#/today'), 12)
+})
+
+test('F 角标：今日页一句话里的 F1、F2、F5、F6、F25 能检出，编号排序并合成区间', () => {
+  const list = ['F5', 'F1', 'F25', 'F2', 'F6', 'F1'].map((id, i) => ({ id, where: '今日一句话', top: 200 + i, kind: 'chip' }))
+  const r = summarizeFBadges(list)
+  assert.equal(r.count, 6)
+  assert.deepEqual(r.ids, ['F1', 'F2', 'F5', 'F6', 'F25'])
+  assert.equal(r.pass, false)
+  assert.equal(formatFIds(r.ids), 'F1、F2、F5、F6、F25')
+  assert.equal(formatFIds(['F3', 'F1', 'F2', 'F4', 'F9', 'F10']), 'F1–F4、F9、F10')
+  assert.equal(summarizeFBadges([]).pass, true)
+})
+
+test('名称 + 代码：data-sec 证券行缺名称或缺代码都报；美股认英文名，加密没有中文名不算缺', () => {
+  const rows = [
+    { attr: 'a:600519', text: '贵州茅台 600519' },
+    { attr: 'a:000858', text: '000858' }, // 有代码没名称
+    { attr: 'a:000651', text: '格力电器' }, // 有名称没代码
+    { attr: 'us:AAPL', text: 'Apple Inc. AAPL' },
+    { attr: 'us:BABA', text: '阿里巴巴 BABA' },
+    { attr: 'us:QQQ', text: 'QQQ' }, // 美股只有代码
+    { attr: 'crypto:BTCUSDT', text: 'BTC/USDT' },
+    { attr: 'crypto:ETHUSDT', text: '以太坊 ETH/USDT' },
+    { attr: '', text: '510300（名称同步中）' },
+  ]
+  const r = evaluateSecRows(rows)
+  assert.deepEqual(r.missingName.map((m) => m.code), ['000858', 'QQQ'])
+  assert.deepEqual(r.missingCode.map((m) => m.sample), ['格力电器'])
+  assert.deepEqual(parseSecAttr('us:AAPL'), { kind: 'us', code: 'AAPL' })
+  assert.deepEqual(parseSecAttr('600519'), { kind: '', code: '600519' })
+})
+
+test('名称 + 代码：持仓收益归因的纵轴只写代码能检出；两行标签与数值轴不误报', () => {
+  // 主实例 #/portfolio 的“持仓收益归因”画布：纵轴 5 个代码，横轴是金额。
+  const attribution = {
+    where: '持仓收益归因',
+    labels: ['000333', '510300', '002594', '000651', '000858'].map((text, i) => ({ text, x: 40, y: 20 + i * 26, inPage: true })),
+  }
+  // 云图小图：名称与代码画成上下两行。
+  const cloud = { where: '云图（小图）', labels: [{ text: '贵州茅台', x: 100, y: 50 }, { text: '600519', x: 100, y: 64, inPage: true }, { text: '五粮液', x: 300, y: 50 }, { text: '000858', x: 300, y: 64, inPage: true }] }
+  // 数值轴上碰巧出现的 6 位整数：只有一个，页面上也没有这个“代码”。
+  const value = { where: '成交量', labels: [{ text: '338812', x: 10, y: 10, inPage: false }] }
+  const out = findCanvasBareCodes([attribution, cloud, value])
+  assert.equal(out.length, 1)
+  assert.equal(out[0].where, '持仓收益归因')
+  assert.deepEqual(out[0].codes, ['000333', '510300', '002594', '000651', '000858'])
+})
+
+test('满屏 0 和 —：同一区块超过 6 格且过半才报，嵌套只报最里面一层，—° 算占位', () => {
+  assert.equal(classifyValueCell('—°'), 'placeholder')
+  assert.equal(classifyValueCell('--'), 'placeholder')
+  assert.equal(classifyValueCell('0.0%'), 'zero')
+  assert.equal(classifyValueCell('温度'), 'text')
+  const leaves = ['温度计', '—°', '—', '—', '0', '0.0%', '—', '—', '1.2%', '估值', '12.3', '45.6']
+  const containers = [
+    { where: '估值页', from: 0, to: 12 },
+    { where: '算法推导', from: 0, to: 9 }, // 7 个占位、1 个数值
+    { where: '小卡片', from: 9, to: 12 },
+  ]
+  const out = findPlaceholderBlocks(leaves, containers)
+  assert.deepEqual(out.map((b) => b.where), ['算法推导'])
+  assert.equal(out[0].bad, 7)
+  assert.deepEqual(findPlaceholderBlocks(['—', '—', '1', '2'], [{ where: 'a', from: 0, to: 4 }]), [])
+})
+
+test('顶栏：现状（v4）8 个右侧控件与旧导航名不通过；v5 结构通过；1280 折叠或溢出单独报', () => {
+  const v4 = {
+    found: true, viewportWidth: 1440,
+    navItems: ['今日', '云图', '自选与看盘', '资讯', '选股', '策略与战绩', '组合与模拟盘', '加密与预测', '研究'],
+    controls: ['休市', '数据状态', '资讯通知', '问 AI', '盯盘告警', '上手 4/6', '主题', '系统'],
+  }
+  const r4 = evaluateTopBar(v4, { us: true, crypto: true })
+  assert.equal(r4.pass, false)
+  assert.deepEqual(r4.missing, ['A股', '美股', '加密', '策略', '持仓'])
+  assert.ok(r4.findings.some((f) => /右侧控件 8 个/.test(f)))
+  const v5 = { found: true, viewportWidth: 1280, navItems: ['今日', 'A股', '美股', '加密', '云图', '选股', '资讯', '策略', '持仓', '研究 ▾'], controls: ['休市 10:39 · 4 异常', '问 AI', '消息中心', '主题', '系统'] }
+  assert.equal(evaluateTopBar(v5).pass, true)
+  const noUs = evaluateTopBar({ ...v5, navItems: v5.navItems.filter((x) => x !== '美股') }, { us: false, crypto: true })
+  assert.equal(noUs.pass, true)
+  const folded = evaluateTopBar({ ...v5, folded: true, overflow: true })
+  assert.deepEqual(folded.findings, ['1280 宽度下顶栏横向溢出', '1280 宽度下一级导航折进了“更多”'])
+  assert.equal(evaluateTopBar({ found: false }).pass, false)
+})
+
+test('空状态、二级导航与紧急资讯遮挡', () => {
+  assert.deepEqual(evaluateEmptyStates([{ where: 'a', height: 120, text: '暂无' }, { where: 'b', height: 240, text: '还没有研究笔记' }]).map((e) => e.where), ['b'])
+  assert.deepEqual(evaluateSubnav([{ label: '自选与看盘子页面', items: ['看盘'] }, { label: '策略子页面', items: ['信号战绩', '策略回测'] }]).map((s) => s.label), ['自选与看盘子页面'])
+  assert.deepEqual(evaluateOcclusion({ notices: 0, hits: [] }), { observed: false, hits: [], guarded: [] })
+  const occ = evaluateOcclusion({ notices: 1, guarded: ['ticks'], hits: [{ notice: 'urgent-news', covered: 'ticks' }, { notice: 'urgent-news', covered: 'ticks' }] })
+  assert.equal(occ.observed, true)
+  assert.equal(occ.hits.length, 1)
+})
+
+test('runPageChecks 带 v5 快照时汇总 7.2 节检查；报告输出每页小字与 F 角标，旧结果文件照常渲染', () => {
+  const snapshot = {
+    tables: [], codeOccurrences: [], visibleText: '',
+    v5: {
+      viewport: { width: 1440, height: 900 },
+      smallText: [block('悬停看名称与涨跌，点个股进看盘'), block('面积 = 总市值 · 颜色 = 涨跌 · 斜纹 = 停牌')],
+      fBadges: ['F1', 'F2', 'F5', 'F6', 'F25'].map((id) => ({ id, where: 'ai-insight', top: 120, kind: 'chip' })),
+      secRows: [{ attr: '', text: '贵州茅台 600519' }], secSource: 'sec-class',
+      canvasCharts: [{ where: '持仓收益归因', labels: [{ text: '000858', x: 1, y: 1, inPage: true }, { text: '000651', x: 1, y: 27, inPage: true }] }], canvasHook: true,
+      leaves: [], containers: [], empties: [{ where: 'e', height: 200, text: '空' }], emptySource: 'empty-class', subnavs: [{ label: '看盘子页面', items: ['看盘'] }], occlusion: { notices: 0, hits: [] },
+    },
+  }
+  const result = runPageChecks(snapshot, { hash: '#/today' })
+  assert.equal(result.v5.smallText.firstScreen, 2)
+  assert.equal(result.v5.fBadges.count, 5)
+  assert.equal(result.v5.nameCode.total, 2)
+  assert.equal(result.v5.emptyTall.length, 1)
+  assert.equal(result.v5.subnavSingle.length, 1)
+  assert.equal(runPageChecks({ tables: [], codeOccurrences: [], visibleText: '' }).v5, undefined)
+  const run = {
+    startedAtShanghai: '2026-12-18 20:30', marketPhase: 'post', viewport: '1440x900', themes: ['dark'], fresh: false, allowWrite: false, completeness: null,
+    results: [{
+      id: 'CENSUS', title: '全站普查', phase: 'any', pass: '—', theme: 'dark', clicks: 0, seconds: 1, steps: [], shots: [], firstScreen: null, error: '',
+      checks: [{ label: '今日', hash: '#/today', ...result }],
+      v5Steps: [{ status: 'fail', label: '今日', text: '首屏解释性小字 2/12，F 角标 5' }, { status: 'not-live', label: '美股', text: '打开 #/us，实际落在 #/today' }],
+      topBars: [evaluateTopBar({ found: true, viewportWidth: 1440, navItems: ['今日'], controls: ['a'] })],
+    }],
+  }
+  const md = renderReport(run)
+  assert.match(md, /## v5 自动检查（方案 7\.2）/)
+  assert.match(md, /\| 今日 \| dark \| 2（≤12） \| 2 \|/)
+  assert.match(md, /F1、F2、F5、F6、F25/)
+  assert.match(md, /图表坐标轴只有代码 @ 「持仓收益归因」/)
+  assert.match(md, /\| 未上线 \| 美股 \|/)
+  assert.match(md, /\| CENSUS \| dark \| 0 \| 1 \| 1 \| 0 \| 0 \| 待评 \|/)
+  assert.match(md, /口径：文本块/)
+  assert.doesNotMatch(md, /https?:\/\//)
+  const old = renderReport({ ...run, results: [{ ...run.results[0], id: 'S1', checks: [{ label: '首页', bareCodes: [], zeroWalls: [], rawErrors: [] }], v5Steps: undefined, topBars: undefined }] })
+  assert.doesNotMatch(old, /v5 自动检查/)
 })
