@@ -38,17 +38,20 @@ export default function Signals({ collapsed = false }: { collapsed?: boolean }) 
   const [prices, setPrices] = useState<ScoreSeries | null>(null)
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['key']>('signal')
   const [error, setError] = useState('')
+  // 重试计数：得分在展开后才加载，失败后点“重试”要连同得分一起重新拉（v6 评审第 4 条）。
+  const [attempt, setAttempt] = useState(0)
   const chartTheme = useChartTheme()
 
   const load = useCallback(() => {
     setError('')
     api.signals().then(setData, (e: Error) => setError(e.message))
   }, [])
+  const retry = useCallback(() => { setAttempt((n) => n + 1); load() }, [load])
   useEffect(() => { load() }, [load])
   useEffect(() => {
     if (!open || prices) return
     api.scores().then(setPrices, (e: Error) => setError(e.message))
-  }, [open, prices])
+  }, [open, prices, attempt])
 
   const shown = useMemo(() => {
     const f = FILTERS.find((x) => x.key === filter)!
@@ -64,7 +67,7 @@ export default function Signals({ collapsed = false }: { collapsed?: boolean }) 
     return priceWithSignals(prices.dates.slice(idx), prices.series.close.slice(idx), asMarkers(data.events))
   }, [prices, data, chartTheme])
 
-  if (error) return <section id="timing-signals" aria-label="择时信号"><ErrorState title="择时信号加载失败" error={error} onRetry={load} /></section>
+  if (error) return <section id="timing-signals" aria-label="择时信号"><ErrorState title="择时信号加载失败" error={error} onRetry={retry} /></section>
   if (!data) return <section id="timing-signals" aria-label="择时信号"><LoadingState rows={collapsed ? 1 : 2} label="正在加载择时信号…" /></section>
   const nSignals = data.events.filter((e) => e.type === 'BUY_DIP' || e.type === 'SELL_PEAK').length
   const degradedDays = data.events.filter((e) => e.type === 'DATA_DEGRADED').length

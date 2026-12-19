@@ -77,13 +77,19 @@ export function backtestEmptyText(row: SignalRow): string {
 // ---------- 上线段 ----------
 
 /** “积累中”的悬停：已记录、已满期限、满 30 次给比率、首批约哪天到期；仓位、择时补一句按参数版本统计。 */
+/** 仓位、择时两行按当前参数版本统计（方案 4.6 第 3 条）：上线一段的悬停一直带这句，积累中和有结论时都一样。 */
+function versionLine(row: SignalRow, now: Date): string {
+  return row.live.versioned && row.live.since ? `按当前参数版本统计，自 ${shortDate(row.live.since, now)} 起。` : ''
+}
+
 export function collectingTip(row: SignalRow, horizon: number, now: Date = new Date()): string {
   const lv = row.live
   const lines: string[] = []
   if (lv.recorded === 0) lines.push('上线：还没有记录，收盘后开始自动记录。')
   else lines.push(`上线：已记录 ${group(lv.recorded)} 次，其中 ${group(lv.matured)} 次已满 ${horizon} 个交易日；满 ${lv.minSamples} 次后给出命中率和平均超额。`)
   if (lv.firstDue && lv.matured === 0) lines.push(`首批约 ${shortDate(lv.firstDue, now)} 到期。`)
-  if (lv.versioned && lv.since) lines.push(`按当前参数版本统计，自 ${shortDate(lv.since, now)} 起。`)
+  const version = versionLine(row, now)
+  if (version) lines.push(version)
   return lines.join('\n')
 }
 
@@ -95,15 +101,21 @@ export function liveRecordCell(row: SignalRow, horizon: number, now: Date = new 
   return { text: `记录 ${group(lv.recorded)} · 到期 ${group(lv.matured)}/${lv.minSamples}`, tip: collectingTip(row, horizon, now), sub }
 }
 
-/** 上线是否已有结论（满 minSamples 个到期样本）。没有结论时平均超额和结论合成一格“积累中”。 */
+/** 上线是否已有结论（满 minSamples 个到期样本且和基准可比）。没有结论时平均超额和结论合成一格。 */
 export function liveSettled(row: SignalRow): boolean {
   return row.live.verdict === 'win' || row.live.verdict === 'lose'
 }
 
-/** 积累中的合并格：“积累中”，下一行写首批到期日或还差几个到期样本。 */
+/**
+ * 没有结论时的合并格：积累中写首批到期日或还差几个到期样本；样本够了但没有可比的超额（择时的随机买入基线暂不可用）写“算不出”。
+ */
 export function liveCollectingCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
   const lv = row.live
   if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录' }
+  if (lv.verdict === 'unknown') {
+    const tip = [`上线：${lv.excessOf ?? '平均超额'}`, `已有 ${group(lv.matured)} 个到期样本，但和回测同一个基准暂时拿不到（回测还不可用），先不下结论。`, versionLine(row, now)]
+    return { text: '算不出', tone: 'muted', sub: '基准暂不可用', tip: tip.filter(Boolean).join('\n') }
+  }
   let sub: string | undefined
   if (lv.recorded === 0) sub = '收盘后开始记录'
   else if (lv.matured === 0 && lv.firstDue) sub = `首批约 ${shortDate(lv.firstDue, now)} 到期`
@@ -111,18 +123,21 @@ export function liveCollectingCell(row: SignalRow, horizon: number, now: Date = 
   return { text: '积累中', tone: 'muted', sub, tip: collectingTip(row, horizon, now) }
 }
 
-export function liveExcessCell(row: SignalRow): SignalCell {
+export function liveExcessCell(row: SignalRow, now: Date = new Date()): SignalCell {
   const lv = row.live
-  if (lv.avgExcess == null) return { text: '算不出', tone: 'muted', tip: `上线：${lv.excessOf ?? '平均超额'}` }
+  if (lv.avgExcess == null) return { text: '算不出', tone: 'muted', tip: [`上线：${lv.excessOf ?? '平均超额'}`, versionLine(row, now)].filter(Boolean).join('\n') }
   const lines = [`上线：${lv.excessOf ?? '平均超额'}`, `${group(lv.matured)} 个到期样本`]
   if (lv.hitRate != null) lines.push(`命中率 ${pct(lv.hitRate, 0, false)}（${lv.hitOf ?? '方向对了的比例'}）`)
   if (lv.maxDD != null) lines.push(`${lv.maxDDOf ?? '期间最大回撤'} ${pct(lv.maxDD)}`)
+  const version = versionLine(row, now)
+  if (version) lines.push(version)
   return { text: pct(lv.avgExcess), tone: lv.avgExcess < 0 ? 'down' : 'up', tip: lines.join('\n') }
 }
 
-export function liveVerdictCell(row: SignalRow): SignalCell {
+export function liveVerdictCell(row: SignalRow, now: Date = new Date()): SignalCell {
   const win = row.live.verdict === 'win'
-  return { text: win ? '跑赢' : '跑输', tone: win ? undefined : 'warn', tip: `上线：满 ${row.live.minSamples} 个到期样本后，平均超额${win ? '不低于' : '低于'} 0` }
+  const tip = [`上线：满 ${row.live.minSamples} 个到期样本后，平均超额${win ? '不低于' : '低于'} 0`, versionLine(row, now)].filter(Boolean).join('\n')
+  return { text: win ? '跑赢' : '跑输', tone: win ? undefined : 'warn', tip }
 }
 
 // ---------- 页面文案 ----------
@@ -163,11 +178,13 @@ export function sortRows(rows: SignalRow[]): SignalRow[] {
   })
 }
 
-/** 推送格：可配置的行给开关；总开关关着时开关旁写明（不替用户打开总开关）。 */
+/** 推送格：可配置的行给开关；总开关关着时开关旁写明（不替用户打开总开关）。开关管的是整类择时推送：正式底部、顶部信号和进入观察 / 警戒区都算，估值档切换不受影响。 */
 export function pushHint(row: SignalRow): string {
   if (!row.push.configurable) return ''
   if (!row.push.master) return '信号推送总开关没开（系统设置 → 推送），这里开着也不会推'
-  return row.push.enabled ? '收盘后出现这类信号会推送，末尾附一行回测与上线表现' : '这类信号不推送'
+  return row.push.enabled
+    ? '收盘后出现正式底部、顶部信号或进入观察 / 警戒区时推送，正式信号末尾附一行回测与上线表现；关掉后这些都不推送，估值档切换不受影响'
+    : '正式底部、顶部信号和进入观察 / 警戒区都不推送；估值档切换不受影响'
 }
 
 /** 正式信号为 0 时的白话原因（择时信号明细用）。 */

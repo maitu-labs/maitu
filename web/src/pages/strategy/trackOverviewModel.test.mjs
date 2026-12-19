@@ -88,6 +88,23 @@ test('上线段：满 30 个到期样本后给平均超额和“跑赢 / 跑输�
   const off = row({ live: live({ verdict: 'none' }) })
   assert.equal(liveRecordCell(off, 20, NOW).text, '未跟踪')
   assert.equal(liveCollectingCell(off, 20, NOW).text, '未跟踪')
+
+  // v6 评审第 5 条：仓位、择时两行有结论时悬停也带“按当前参数版本统计”
+  const versioned = row({ live: live({ matured: 40, avgExcess: 0.003, verdict: 'win', versioned: true, since: '2026-12-10' }) })
+  assert.match(liveExcessCell(versioned, NOW).tip, /按当前参数版本统计，自 12-10 起/)
+  assert.match(liveVerdictCell(versioned, NOW).tip, /按当前参数版本统计，自 12-10 起/)
+  assert.doesNotMatch(liveVerdictCell(win, NOW).tip, /参数版本/)
+})
+
+test('上线段：择时满 30 个到期样本但随机买入基线拿不到时写“算不出”，不说跑赢 / 跑输', () => {
+  const timing = row({ kind: 'timing', key: 'timing', live: live({ recorded: 32, matured: 30, verdict: 'unknown', versioned: true, since: '2026-12-10',
+    excessOf: '正式底部、顶部信号之后 20 个交易日的方向化收益，减去任意一天买入的平均收益（和回测同一个随机买入基线）' }) })
+  assert.equal(liveSettled(timing), false)
+  const cell = liveCollectingCell(timing, 20, NOW)
+  assert.deepEqual([cell.text, cell.sub, cell.tone], ['算不出', '基准暂不可用', 'muted'])
+  assert.match(cell.tip, /减去任意一天买入的平均收益/)
+  assert.match(cell.tip, /按当前参数版本统计/)
+  assert.doesNotMatch(cell.text + cell.tip, /跑赢|跑输/)
 })
 
 test('页顶一句写记录起始日和首批到期日；仓位一句带“回测”二字', () => {
@@ -120,8 +137,14 @@ test('排序：按组排列，大盘组保持后端顺序；其余组“上线�
 test('推送开关的提示：总开关没开时写明，不替用户打开', () => {
   assert.equal(pushHint(row()), '')
   assert.match(pushHint(row({ push: { enabled: true, configurable: true, master: false } })), /总开关没开/)
-  assert.match(pushHint(row({ push: { enabled: true, configurable: true, master: true } })), /回测与上线表现/)
-  assert.equal(pushHint(row({ push: { enabled: false, configurable: true, master: true } })), '这类信号不推送')
+  // v6 评审第 2 条：开关也管进入观察 / 警戒的推送，估值档切换不受影响
+  const on = pushHint(row({ push: { enabled: true, configurable: true, master: true } }))
+  assert.match(on, /回测与上线表现/)
+  assert.match(on, /观察 \/ 警戒/)
+  assert.match(on, /估值档切换不受影响/)
+  const offHint = pushHint(row({ push: { enabled: false, configurable: true, master: true } }))
+  assert.match(offHint, /正式底部、顶部信号和进入观察 \/ 警戒区都不推送/)
+  assert.match(offHint, /估值档切换不受影响/)
 })
 
 test('全部文案不出现合成分档的词', () => {
