@@ -694,6 +694,17 @@ export const api = {
   /** 账户视图加 owned（每只持仓按策略拆分的名下数量）。 */
   simAccountOwned: (id: number, signal?: AbortSignal) =>
     request<import('./types').SimView & { owned: import('./types').SimHoldingOwners }>('GET', `/api/sim/accounts/${id}`, undefined, signal),
+  // ---- v6-W1b：多策略跟踪（绑定列表、整体替换、立即试算；提案带策略名称）----
+  simBindings: (id: number, signal?: AbortSignal) =>
+    request<import('./types').SimBindingsResp>('GET', `/api/sim/accounts/${id}/bindings`, undefined, signal),
+  putSimBindings: (id: number, bindings: import('./types').SimBindingInput[]) =>
+    request<import('./types').SimBindingsResp>('PUT', `/api/sim/accounts/${id}/bindings`, { bindings }),
+  previewSimBinding: (id: number, key: string) =>
+    request<import('./types').SimBindingPreview>('POST', `/api/sim/accounts/${id}/bindings/${encodeURIComponent(key)}/preview`),
+  simProposalsV6: (id: number, signal?: AbortSignal) =>
+    requestList<import('./types').SimProposalV6>(`/api/sim/accounts/${id}/proposals`, signal),
+  bindableStrategies: (signal?: AbortSignal) =>
+    request<{ items: import('./types').SimBindableStrategy[] }>('GET', '/api/strategies', undefined, signal),
 }
 
 // v5-W5：/api/crypto/symbols 的查询串（只带有值的参数）。

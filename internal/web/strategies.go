@@ -306,6 +306,19 @@ func (s *Server) loadStrategies(ctx context.Context) ([]*resolvedStrategy, *stra
 			e.Bindings = append(e.Bindings, registry.Binding{AccountID: b.AccountID, AccountName: b.AccountName, AllocPct: b.AllocPct, Mode: b.Mode})
 		}
 	}
+	// v6-W1b：上线记录（按当前版本统计 strategy 信号，20 日口径）。没绑模拟盘、也没有记录时保持 null（界面写“未跟踪”）。
+	cal := job.NewTrackCalendar(s.store)
+	for _, r := range out {
+		live, err := job.LiveStrategyRecord(ctx, s.store, cal, r.env.Key, r.env.SpecVersion, len(r.env.Bindings) > 0, job.TrackDefaultHorizon)
+		if err != nil {
+			return nil, nil, err
+		}
+		if live.Tracking || live.Recorded > 0 {
+			if r.env.Live, err = json.Marshal(live); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 	return out, env, nil
 }
 

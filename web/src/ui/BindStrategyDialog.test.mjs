@@ -1,0 +1,51 @@
+import '../test/registerTsx.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const { autoSimBlockReason, bindBlockReason, bindTargetNote, nextEvalText, BIND_MODES, DEFAULT_BIND_ALLOC } = await import('./BindStrategyDialog.tsx')
+const { bindingLiveText, bindingCheckTag } = await import('../SimFollow.tsx')
+
+const rule = (over = {}) => ({ key: 'cs:1', kind: 'rule', kindLabel: '条件择时', source: 'user', name: '均线', summary: '', target: { kind: 'stock', code: '600000', name: '浦发银行' }, copyable: true, hidden: false, check: null, bindings: [], ...over })
+
+test('“自动模拟”不可选：AI 来源、AI 副本、未体检、体检未通过（V9、方案 D7 / C3）', () => {
+  assert.match(autoSimBlockReason(rule({ source: 'ai' }), 'pass'), /AI 生成/, 'AI 来源即使体检通过也不行')
+  assert.match(autoSimBlockReason(rule({ source: 'ai', kind: 'rotation' }), 'pass'), /AI 生成/, 'AI 副本（来源仍是 ai）')
+  assert.match(autoSimBlockReason(rule(), 'none'), /还没有体检/)
+  assert.match(autoSimBlockReason(rule(), undefined), /还没有体检/)
+  assert.match(autoSimBlockReason(rule(), 'fail'), /体检未通过/)
+  assert.equal(autoSimBlockReason(rule(), 'pass'), '')
+  assert.equal(autoSimBlockReason(rule(), 'caution'), '')
+  assert.equal(autoSimBlockReason(rule({ kind: 'thermo', source: 'builtin' }), 'unsupported'), '', '温度计不体检，不拦')
+  assert.equal(autoSimBlockReason(rule({ kind: 'multifactor' }), undefined), '', '多因子不体检，不拦')
+})
+
+test('不能上模拟盘的策略写明原因', () => {
+  assert.match(bindBlockReason(rule({ key: 'builtin:thermo-signal', kind: 'thermo', source: 'builtin', copyable: false })), /只作参照/)
+  assert.match(bindBlockReason(rule({ target: { kind: 'index', code: '000905', name: '中证500' } })), /场内 ETF/)
+  assert.equal(bindBlockReason(rule({ target: { kind: 'index', code: '000300', name: '沪深300' } })), '')
+  assert.match(bindTargetNote(rule({ target: { kind: 'index', code: '000300', name: '沪深300' } })), /510300/)
+  assert.match(bindTargetNote(rule({ kind: 'thermo', source: 'builtin' })), /510300/)
+})
+
+test('方式三种，资金上限默认 30%，下次评估写到分钟', () => {
+  assert.deepEqual(BIND_MODES.map((m) => m.mode), ['track', 'proposal', 'auto_sim'])
+  assert.equal(DEFAULT_BIND_ALLOC, 30)
+  assert.equal(nextEvalText('2026-12-21T15:30:00+08:00'), '12-21 15:30（收盘同步后）')
+  assert.equal(nextEvalText(''), '')
+})
+
+test('绑定行：上线以来的一句话带“上线”，不写分档；体检标记只对要体检的策略显示', () => {
+  const live = (over) => ({ live: { tracking: true, recorded: 3, matured: 0, minSamples: 30, horizon: 20, hitRate: null, avgExcess: null, verdict: 'collecting', firstDue: '2027-01-15', ...over } })
+  assert.equal(bindingLiveText(live({})), '上线：已记录 3 · 到期 0/30 · 首批约 01-15 到期')
+  assert.match(bindingLiveText(live({ verdict: 'lose', matured: 31, avgExcess: -0.012 })), /^上线以来跑输满仓持有标的 -1\.2%/)
+  assert.equal(bindingLiveText(live({ verdict: 'none', tracking: false })), '上线：未跟踪')
+  assert.match(bindingLiveText({ kind: 'rotation', ...live({ verdict: 'win', matured: 30, avgExcess: 0.01 }) }), /跑赢标的池等权 \+1\.0%/)
+  assert.match(bindingLiveText({ kind: 'multifactor', ...live({ verdict: 'win', matured: 30, avgExcess: 0.01 }) }), /跑赢沪深300/)
+  for (const text of [bindingLiveText(live({})), bindingLiveText(live({ verdict: 'win', matured: 30, avgExcess: 0.01 }))]) {
+    assert.doesNotMatch(text, /值得信|待观察|不建议参考|回测/)
+  }
+  assert.equal(bindingCheckTag({ checkStatus: 'fail' }).text, '未通过体检')
+  assert.equal(bindingCheckTag({ checkStatus: 'none' }).text, '未体检')
+  assert.equal(bindingCheckTag({ checkStatus: 'unsupported' }), null)
+  assert.equal(bindingCheckTag({ checkStatus: 'pass' }), null)
+})

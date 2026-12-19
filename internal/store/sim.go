@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
-	"strconv"
 	"time"
 
 	"market-thermometer/internal/sim"
@@ -67,7 +66,7 @@ func (s *Store) migrateSim() error {
 // 写 cs:<提案的 strategy_id>。对回的是“当时哪条策略下的单”，换过跟随策略的账户也对。
 // 一次性“带入模拟盘”的历史委托没有提案，保持手工。
 func (s *Store) BackfillSimStrategyKeys(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT o.id, o.code, p.strategy_id, p.plan_json FROM sim_order o
+	rows, err := s.db.QueryContext(ctx, `SELECT o.id, o.code, COALESCE(NULLIF(p.strategy_key,''),'cs:'||p.strategy_id), p.plan_json FROM sim_order o
 		JOIN sim_proposal p ON p.account_id=o.account_id AND p.status='submitted' AND p.resolved_at=o.created_at
 		WHERE o.source='strategy' AND o.strategy_key='' ORDER BY o.id`)
 	if err != nil {
@@ -79,9 +78,9 @@ func (s *Store) BackfillSimStrategyKeys(ctx context.Context) error {
 	}
 	var matches []match
 	for rows.Next() {
-		var id, strategyID int64
-		var code, planJSON string
-		if err := rows.Scan(&id, &code, &strategyID, &planJSON); err != nil {
+		var id int64
+		var code, key, planJSON string
+		if err := rows.Scan(&id, &code, &key, &planJSON); err != nil {
 			rows.Close()
 			return err
 		}
@@ -91,7 +90,7 @@ func (s *Store) BackfillSimStrategyKeys(ctx context.Context) error {
 		if json.Unmarshal([]byte(planJSON), &plan) != nil || !slices.ContainsFunc(plan.Orders, func(o sim.Order) bool { return o.Code == code }) {
 			continue // 同一秒里别的来源的委托：不在这份提案的清单里，不认领
 		}
-		matches = append(matches, match{id, "cs:" + strconv.FormatInt(strategyID, 10)})
+		matches = append(matches, match{id, key})
 	}
 	if err := rows.Close(); err != nil {
 		return err
@@ -188,8 +187,10 @@ func (s *Store) DeleteSimAccount(ctx context.Context, id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sim_order WHERE account_id=?`, id); err != nil {
-		return err
+	for _, table := range []string{"sim_order", "sim_proposal", "sim_binding"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE account_id=?`, id); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sim_account WHERE id=?`, id); err != nil {
 		return err

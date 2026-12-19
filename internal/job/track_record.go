@@ -324,6 +324,7 @@ type trackSpec struct {
 	directional bool     // 是否计命中率
 	excess      bool     // 是否有超额
 	vsHold      bool     // 超额 = 收益 − 满仓沪深300（仓位建议）
+	vsSubject   bool     // v6-W1b 我的策略：超额 = 收益 − 满仓持有标的自身（与策略库“相对标的买入持有”同一口径）
 
 	// v4 P10 资讯 AI 方向判断（news_ai）用：
 	board       string   // 标的是这个行业板块的等权成分（codes 由 evaluateBatch 按成分抽样填入）
@@ -341,6 +342,8 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 		Codes      []string `json:"codes"`
 		TargetType string   `json:"targetType"`
 		Bench      string   `json:"bench"`
+		Kind       string   `json:"kind"` // strategy：策略引擎种类
+		Pool       []string `json:"pool"` // strategy（轮动）：标的池
 	}
 	_ = json.Unmarshal(rec.Payload, &p)
 	switch rec.Kind {
@@ -366,6 +369,30 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 			return trackSpec{}, false
 		}
 		return trackSpec{exposure: *p.Weight, neutral: 0.5, directional: true, excess: true, vsHold: true}, true
+	case store.SignalStrategy:
+		// 策略目标仓位变化：按新的目标仓位持有标的（篮子等权），超额相对满仓持有同一篮子；仓位高于 / 低于 50% 时看标的是否同向。
+		var codes []string
+		for _, c := range p.Codes {
+			if isAShareCode(c) {
+				codes = append(codes, c)
+			}
+		}
+		if p.Weight == nil || len(codes) == 0 {
+			return trackSpec{}, false
+		}
+		switch p.Kind {
+		case "rotation": // 相对标的池等权（池子取不到时退回沪深300）
+			var pool []string
+			for _, c := range p.Pool {
+				if isAShareCode(c) {
+					pool = append(pool, c)
+				}
+			}
+			return trackSpec{codes: codes, exposure: *p.Weight, directional: true, excess: true, hitOnExcess: true, benchCodes: pool}, true
+		case "multifactor": // 相对沪深300
+			return trackSpec{codes: codes, exposure: *p.Weight, directional: true, excess: true, hitOnExcess: true}, true
+		}
+		return trackSpec{codes: codes, exposure: *p.Weight, neutral: 0.5, directional: true, vsSubject: true}, true
 	case store.SignalTiming:
 		if p.Side == 0 {
 			return trackSpec{}, false
@@ -530,6 +557,12 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 
 	o := store.SignalOutcome{EntryDate: entry, ExitDate: exit, Ret: spec.exposure * subjectRet}
 	switch {
+	case spec.vsSubject:
+		// 目标是满仓时，按满仓持有标的的收益和基线一模一样，超额恒为 0：不计入平均超额（只计命中率），免得把平均值拉向 0。
+		if spec.exposure < 1-1e-9 {
+			v := o.Ret - subjectRet
+			o.Excess = &v
+		}
 	case spec.vsHold:
 		v := o.Ret - benchRet
 		o.Excess = &v
@@ -812,15 +845,15 @@ const (
 	TrackLiveUnknown    = "unknown" // 样本够了，但没有和基准可比的超额
 )
 
-// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负给跑赢 / 跑输；没有超额为 unknown
+// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负给跑赢 / 跑输，恰好为 0 不算跑赢（unknown）；没有超额为 unknown
 // （不拿方向化收益冒充超额，见 TrackLiveAgainst）。
 func TrackLiveVerdict(live TrackLive) string {
 	switch {
 	case live.N < TrackMinSamples:
 		return TrackLiveCollecting
-	case live.AvgExcess == nil:
+	case live.AvgExcess == nil, *live.AvgExcess == 0:
 		return TrackLiveUnknown
-	case *live.AvgExcess >= 0:
+	case *live.AvgExcess > 0:
 		return TrackLiveWin
 	default:
 		return TrackLiveLose
