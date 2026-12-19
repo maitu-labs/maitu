@@ -88,7 +88,7 @@ export function RebalancePreview({ orders, info, names, prices, checks, note, da
             )
           })}
         </ul>
-      ) : <span>当前持仓无需调整（差额不足一手或资金不够一手）。</span>}
+      ) : <span>{info.buyOnly ? '范围内现有的持仓已不低于目标，不需要买入（未保存的策略不卖出）。' : '当前持仓已接近目标（差额不足一手），不用调仓。'}</span>}
       {untouched.length > 0 && (
         <details data-rebalance-protected>
           <summary className="cursor-pointer">不会动的持仓：{protectedSummary(untouched, names)}</summary>

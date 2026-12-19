@@ -58,5 +58,7 @@ test('目标组合：目标之外的持仓单独成块，默认不卖', () => {
 })
 
 test('未保存的策略：写明只买不卖', () => {
-  assert.match(html({ orders: [], info: { strategyName: '回测中的策略（未保存）', allocPct: 0.3, buyOnly: true } }), /未保存的策略只会买入、不会卖出，保存后才能按策略管理仓位/)
+  const out = html({ orders: [], info: { strategyName: '回测中的策略（未保存）', allocPct: 0.3, buyOnly: true } })
+  assert.match(out, /未保存的策略只会买入、不会卖出，保存后才能按策略管理仓位/)
+  assert.match(out, /范围内现有的持仓已不低于目标，不需要买入/)
 })
