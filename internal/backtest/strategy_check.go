@@ -141,9 +141,9 @@ func gradeTrades(total, oos int, rotation bool) (string, string, string) {
 	detail := fmt.Sprintf("全区间完整买卖 %d 轮、样本外 %d 轮，样本太少，胜率没有意义", total, oos)
 	switch {
 	case total < CheckTradesCaution:
-		return CheckStatusFail, detail, fmt.Sprintf("只有 %d 轮买卖，样本太少", total)
+		return CheckStatusFail, detail, fmt.Sprintf("只有 %d 轮买卖，样本太少，胜率没有意义", total)
 	case oos == 0:
-		return CheckStatusFail, detail, "样本外没有一轮完整买卖"
+		return CheckStatusFail, detail, "样本外没有一轮完整买卖，胜率没有意义"
 	case total < CheckTradesPass || oos < CheckTradesOOSPass:
 		return CheckStatusCaution, fmt.Sprintf("全区间完整买卖 %d 轮、样本外 %d 轮，样本偏少", total, oos), fmt.Sprintf("%d 轮买卖、样本外 %d 轮，样本偏少", total, oos)
 	}

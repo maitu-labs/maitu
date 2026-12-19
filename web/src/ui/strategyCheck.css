@@ -25,3 +25,5 @@
   .check-row-tip { grid-column: 4; grid-row: 1; }
   .check-row-detail { grid-column: 1 / -1; }
 }
+.check-tip { display: grid; gap: 4px; max-width: 26rem; }
+.check-tip-rule { color: var(--ink-2); }

@@ -10,8 +10,8 @@ import StrategyCheckCard from '../../../ui/StrategyCheckCard'
 import type { DraftCurve } from './DraftChart'
 import { RotationEditor, RuleEditor } from './DraftRules'
 import {
-  autoName, busyText, conclusionParts, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
-  pushVersion, saveBody, specDiff, changeText, versionCells, versionFromDraft, versionVia, type DraftSpec, type DraftVersion,
+  autoName, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
+  pushVersion, specDiff, changeText, versionCells, versionFromDraft, versionVia, type DraftSpec, type DraftVersion,
 } from './draftModel'
 import './draft.css'
 
@@ -45,7 +45,9 @@ export default function DraftPage() {
   const [indices, setIndices] = useState<StrategyIndex[]>([{ code: '000300', name: '沪深300' }])
   const [name, setName] = useState('')
   const [nameTouched, setNameTouched] = useState(false)
-  const [saved, setSaved] = useState<{ key: string; versionId: number } | null>(null)
+  // 本条草稿第一次保存后记下 key，之后再存是给同一条策略加一版；重新“生成”才清掉。
+  const [savedKey, setSavedKey] = useState<string | null>(null)
+  const [savedSeq, setSavedSeq] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const nextId = useRef(1)
   const timer = useRef(0)
@@ -82,7 +84,7 @@ export default function DraftPage() {
   }, [])
 
   /** 回测（现有引擎）→ 成功后体检。 */
-  const evaluate = useCallback(async (v: DraftVersion, attempt: number) => {
+  const evaluate = useCallback(async (v: DraftVersion, dataTo: string | undefined) => {
     patchVersion(v.id, { stage: 'running', error: undefined })
     try {
       if (isRotation(v.spec)) {
@@ -99,12 +101,12 @@ export default function DraftPage() {
     }
     patchVersion(v.id, { stage: 'checking' })
     try {
-      const check = await draftApi.check({ kind: v.kind, spec: v.spec, attempt, ...(v.ai ? { origin: { type: 'ai' as const, dataTo: last?.dataTo } } : {}) })
+      const check = await draftApi.check({ kind: v.kind, spec: v.spec, attempt: v.seq, ...(v.ai ? { origin: { type: 'ai' as const, dataTo } } : {}) })
       patchVersion(v.id, { stage: 'done', check })
     } catch (e) {
       patchVersion(v.id, { stage: 'error', error: `体检没有算出来：${errText(e)}` })
     }
-  }, [patchVersion, last?.dataTo])
+  }, [patchVersion])
 
   /** 生成或修改：问 W4a 的接口，新建一版并自动回测、体检。 */
   const generate = useCallback(async (input: string, base: DraftVersion | null) => {
@@ -118,20 +120,20 @@ export default function DraftPage() {
       const resp = await draftApi.draft({ text: t, mode: 'auto', ...(base ? { base: base.spec } : {}) })
       setLast(resp)
       if (!base) setOriginText(t)
-      const v = versionFromDraft(nextId.current++, resp, base)
+      const v = versionFromDraft(nextId.current++, resp, base, base ? nextSeq(versions) : 1)
       setVersions((list) => (base ? pushVersion(list, v) : [v]))
       setCurrentId(v.id)
-      setSaved(null)
-      if (!base) { setCurves({}); setNameTouched(false) }
+      if (!base) { setCurves({}); setNameTouched(false); setSavedKey(null); setSavedSeq(null) }
       if (base) setRefine('')
       setBusy(null)
       if (resp.via !== 'rules') loadUsage()
-      if (resp.complete) await evaluate(v, base ? versions.length + 1 : 1)
+      // 数据截止日直接用这次的返回，不绕状态（状态要到下一次渲染才更新）。
+      if (resp.complete) await evaluate(v, resp.dataTo)
     } catch (e) {
       setGenError(errText(e))
       setBusy(null)
     }
-  }, [busy, evaluate, loadUsage, versions.length])
+  }, [busy, evaluate, loadUsage, versions])
 
   // 从策略库带着原话进来（#/strategy/new?text=…）：自动生成、回测、体检。同一句话只自动跑一次。
   const generateRef = useRef(generate)
@@ -150,12 +152,11 @@ export default function DraftPage() {
     if (!base) return
     const diff = specDiff(base.spec, spec)
     if (!diff.length) return
-    const v: DraftVersion = { id: nextId.current++, kind: base.kind, spec, summary: base.summary, via: 'edit', ai: base.ai, model: base.model, change: changeText(diff), stage: 'running' }
+    const v: DraftVersion = { id: nextId.current++, seq: nextSeq(versions), kind: base.kind, spec, summary: base.summary, via: 'edit', ai: base.ai, model: base.model, change: changeText(diff), stage: 'running' }
     setVersions((list) => pushVersion(list, v))
     setCurrentId(v.id)
-    setSaved(null)
-    void evaluate(v, versions.length + 1)
-  }, [versions, currentId, evaluate])
+    void evaluate(v, last?.dataTo)
+  }, [versions, currentId, evaluate, last?.dataTo])
   const onEdit = (spec: DraftSpec) => {
     setEditSpec(spec)
     window.clearTimeout(timer.current)
@@ -168,17 +169,21 @@ export default function DraftPage() {
 
   const save = async (): Promise<string | null> => {
     if (!current || current.stage === 'incomplete') return null
-    if (saved?.versionId === current.id) return saved.key
+    if (savedKey && savedSeq === current.seq) return savedKey
     const nm = shownName.trim()
     if (!nm) { toast.error('请先填写策略名称'); return null }
     setSaving(true)
     try {
-      const r = await draftApi.save(saveBody(current, nm, originText || text, { generatedAt: last?.generatedAt, dataTo: last?.dataTo }))
-      setSaved({ key: r.key, versionId: current.id })
+      const req = saveRequest(current, nm, originText || text, { generatedAt: last?.generatedAt, dataTo: last?.dataTo }, savedKey)
+      const key = req.method === 'POST' ? (await draftApi.save(req.body)).key : (await draftApi.saveVersion(req.key, req.body), req.key)
+      setSavedKey(key)
+      setSavedSeq(current.seq)
       // 按库里的版本再体检一次并落库，策略库卡片马上能看到体检结果。
-      void draftApi.check({ key: r.key }).catch(() => {})
-      toast.success(`已保存「${nm}」，在策略库的${current.ai ? '“AI”' : '“我的”'}里`)
-      return r.key
+      void draftApi.check({ key }).catch(() => {})
+      toast.success(req.method === 'POST'
+        ? `已保存「${nm}」，在策略库的${current.ai ? '“AI”' : '“我的”'}里`
+        : `已把 v${current.seq} 存为「${nm}」的新一版`)
+      return key
     } catch (e) {
       toast.error(`保存没有成功：${errText(e)}`)
       return null
@@ -186,13 +191,13 @@ export default function DraftPage() {
       setSaving(false)
     }
   }
-  const saveAndGo = async (where: 'track' | 'sim' | 'edit') => {
+  const saveAndGo = async (where: 'follow' | 'edit') => {
     const key = await save()
     if (!key) return
     if (where === 'edit') { location.hash = pageHref('strategy-edit', { key }).slice(1); return }
-    // 绑定对话框由 W1b 提供、W7 接线；在那之前先到持仓页的“策略跟踪”分段里绑定。
+    // 绑定对话框由 W1b 提供、W7 接线（届时拆回“只记录”“上模拟盘跟踪”两个按钮）；在那之前先到持仓页的“策略跟踪”分段里设置。
     if (current?.ai) toast.info('AI 生成的策略只能选“只记录”或“提案审批”，不能自动模拟')
-    location.hash = pageHref('sim', { tab: 'follow', key, mode: where === 'track' ? 'track' : 'proposal' }).slice(1)
+    location.hash = pageHref('sim', { tab: 'follow', key }).slice(1)
   }
 
   const review = () => {
@@ -239,7 +244,8 @@ export default function DraftPage() {
               <button type="submit" className="btn btn-primary" disabled={!!busy || !text.trim()}>生成</button>
             </div>
           </form>
-          <div className="draft-chips" aria-label="句式示例">
+          <div className={current ? 'draft-chips draft-chips-compact' : 'draft-chips'} aria-label="句式示例">
+            {current && <span className="draft-chips-label">句式示例</span>}
             {DRAFT_CHIPS.map((c) => (
               <button key={c} type="button" className="mt-chip" data-ux-block="draft-chip" onClick={() => { setText(c); inputRef.current?.focus() }}>{c}</button>
             ))}
@@ -252,7 +258,7 @@ export default function DraftPage() {
             <section className="panel p-3 draft-rules" data-ux-block="draft-rules" aria-label="规则">
               <header className="flex flex-wrap items-baseline gap-2">
                 <strong>规则</strong>
-                <span className="text-xs text-[var(--ink-3)]">v{versions.indexOf(current) + 1}</span>
+                <span className="text-xs text-[var(--ink-3)]">v{current.seq}</span>
               </header>
               <p className="m-0 text-sm">{current.summary}</p>
               {current.via === 'edit' && <p className="m-0 text-sm text-[var(--ink-2)]">之后改了：{current.change}</p>}
@@ -278,7 +284,12 @@ export default function DraftPage() {
               {resp && resp.warnings.length > 0 && (
                 <ul className="draft-warnings">{resp.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
               )}
-              {isRotation(shownSpec)
+              {editorCollapsed(current) && !editSpec ? (
+                <details className="draft-manual">
+                  <summary className="cursor-pointer text-sm">可以点上面的句式示例重新生成，或者在这里手动加条件</summary>
+                  <div className="mt-2"><RuleEditor spec={shownSpec as CustomSpec} indices={indices} onChange={onEdit} /></div>
+                </details>
+              ) : isRotation(shownSpec)
                 ? <RotationEditor spec={shownSpec} names={{}} onChange={onEdit} />
                 : <RuleEditor spec={shownSpec as CustomSpec} indices={indices} onChange={onEdit} />}
               {resp && resp.note && (
@@ -323,7 +334,7 @@ export default function DraftPage() {
           {current && current.stage !== 'incomplete' && (
             <StrategyCheckCard check={current.check ?? null} loading={current.stage === 'checking'}
               error={current.stage === 'error' && current.error?.startsWith('体检') ? current.error.replace(/^体检没有算出来：/, '') : ''}
-              onRetry={() => void evaluate(current, versions.length)} />
+              onRetry={() => void evaluate(current, last?.dataTo)} />
           )}
           {doneVersions.length > 0 && (
             <section className="panel p-3" data-ux-block="draft-versions" aria-label="版本对比">
@@ -342,7 +353,7 @@ export default function DraftPage() {
                     const cells = versionCells(v)!
                     return (
                       <tr key={v.id} data-version={v.id} aria-current={v.id === currentId || undefined}>
-                        <td className="mono">v{versions.indexOf(v) + 1}</td>
+                        <td className="mono">v{v.seq}</td>
                         <td className="draft-change">{v.change}</td>
                         <td className="mono" data-evidence="backtest">{cells.cagr}</td>
                         <td className="mono">{cells.oos}</td>
@@ -364,7 +375,7 @@ export default function DraftPage() {
                   )}
                 </tbody>
               </table>
-              {versions.length > 5 && <p className="m-0 text-sm text-[var(--warn)]">试得越多，越容易碰巧好看。现在是第 {versions.length} 版。</p>}
+              {nextSeq(versions) - 1 > 5 && <p className="m-0 text-sm text-[var(--warn)]">试得越多，越容易碰巧好看。现在是第 {nextSeq(versions) - 1} 版。</p>}
             </section>
           )}
         </div>
@@ -375,9 +386,8 @@ export default function DraftPage() {
           <label className="draft-name">名称
             <input value={shownName} maxLength={40} onChange={(e) => { setName(e.target.value); setNameTouched(true) }} />
           </label>
-          <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => void save()}>{saved?.versionId === current.id ? '已保存到策略库' : '保存到策略库'}</button>
-          <button type="button" className="btn" disabled={!canSave} onClick={() => void saveAndGo('track')}>保存并只记录</button>
-          <button type="button" className="btn" disabled={!canSave} onClick={() => void saveAndGo('sim')}>保存并上模拟盘跟踪…</button>
+          <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => void save()}>{saveLabel(savedKey, savedSeq, current)}</button>
+          <button type="button" className="btn" disabled={!canSave} onClick={() => void saveAndGo('follow')}>保存并去设置模拟盘跟踪…</button>
           <button type="button" className="btn" disabled={!canSave} onClick={() => void saveAndGo('edit')}>在完整编辑页打开</button>
           {current.check?.status === 'fail' && <span className="text-sm text-[var(--warn)]">没通过体检也能保存，但不能开自动模拟</span>}
           {current.ai && <span className="text-sm text-[var(--ink-2)]">来源：AI</span>}

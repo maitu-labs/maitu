@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  autoName, busyText, changeText, conclusionParts, DRAFT_CHIPS, MAX_VERSIONS, modeText, parseDraftQuery, pushVersion, ruleShort, saveBody,
-  specDiff, versionCells, versionFromDraft,
+  autoName, busyText, changeText, conclusionParts, DRAFT_CHIPS, editorCollapsed, MAX_VERSIONS, modeText, nextSeq, parseDraftQuery, pushVersion,
+  ruleShort, saveBody, saveLabel, saveRequest, specDiff, versionCells, versionFromDraft,
 } from './draftModel.ts'
 
 const rule = (patch = {}) => ({
@@ -49,10 +49,12 @@ test('diff describes what changed between two versions', () => {
 test('versions: model origin sticks through later edits; table keeps at most 8', () => {
   const resp = (patch = {}) => ({ kind: 'rule', spec: rule(), summary: 's', via: 'model', ignored: [], warnings: [], complete: true, configured: true, model: 'replay', generatedAt: '2026-12-19', dataTo: '2026-12-18', ...patch })
   const v1 = versionFromDraft(1, resp(), null)
+  assert.equal(v1.seq, 1)
   assert.equal(v1.ai, true)
   assert.equal(v1.change, '生成')
   assert.equal(v1.stage, 'running')
-  const v2 = versionFromDraft(2, resp({ via: 'rules', spec: rule({ stopLossPct: 12 }) }), v1)
+  const v2 = versionFromDraft(2, resp({ via: 'rules', spec: rule({ stopLossPct: 12 }) }), v1, 2)
+  assert.equal(v2.seq, 2)
   assert.equal(v2.ai, true, 'edited from an AI version is still AI')
   assert.equal(v2.model, 'replay')
   assert.equal(v2.change, '止损 8% → 12%')
@@ -69,7 +71,7 @@ test('numbers come from the check backtest; excess uses raw decimals', () => {
   const c = conclusionParts(check({ backtest: { ...check().backtest, cagr: 0.04249, benchCagr: 0.04244 } }))
   assert.equal(c.cagr, '4.2%')
   assert.equal(c.bench, '4.2%')
-  assert.equal(c.excess, '+0.0pp')
+  assert.equal(c.excess, '0.0pp')
   assert.equal(c.beat, true)
   assert.equal(c.excessPP, '0.0')
   assert.equal(conclusionParts(check()).excessPP, '0.5')
@@ -77,6 +79,48 @@ test('numbers come from the check backtest; excess uses raw decimals', () => {
   const cells = versionCells({ id: 1, check: check(), stage: 'done' })
   assert.deepEqual(cells, { cagr: '4.7%', oos: '-4.1%', maxDD: '-35.9%', trades: '31 轮', check: '谨慎' })
   assert.equal(versionCells({ id: 1, stage: 'running' }), null)
+})
+
+test('excess is the difference of the two numbers shown (5.7% vs 4.2% → 1.5)', () => {
+  const c = conclusionParts(check({ backtest: { ...check().backtest, cagr: 0.0566, benchCagr: 0.0424 } }))
+  assert.equal(c.cagr, '5.7%')
+  assert.equal(c.bench, '4.2%')
+  assert.equal(c.excessPP, '1.5')
+  assert.equal(c.beat, true)
+})
+
+test('version numbers stay stable after the oldest is dropped', () => {
+  let list = []
+  for (let i = 1; i <= 10; i++) list = pushVersion(list, { id: i, seq: nextSeq(list), stage: 'done' })
+  assert.equal(list.length, MAX_VERSIONS)
+  assert.deepEqual(list.map((v) => v.seq), [3, 4, 5, 6, 7, 8, 9, 10])
+  assert.equal(nextSeq(list), 11)
+  assert.equal(nextSeq([]), 1)
+})
+
+test('first save POSTs; later saves of the same draft PUT to the same key with the change as note', () => {
+  const v1 = { id: 1, seq: 1, kind: 'rule', spec: rule(), summary: 's', via: 'rules', ai: false, change: '生成', stage: 'done' }
+  const first = saveRequest(v1, '均线', '原话', { generatedAt: '2026-12-19', dataTo: '2026-12-18' }, null)
+  assert.equal(first.method, 'POST')
+  assert.equal(first.body.name, '均线')
+  const v2 = { ...v1, id: 2, seq: 2, spec: rule({ stopLossPct: 10 }), change: '止损 8% → 10%' }
+  const again = saveRequest(v2, '均线', '原话', {}, 'cs:7')
+  assert.equal(again.method, 'PUT')
+  assert.equal(again.key, 'cs:7')
+  assert.equal(again.body.note, 'v2：止损 8% → 10%')
+  assert.equal(again.body.spec.stopLossPct, 10)
+  assert.equal(again.body.name, '均线')
+  assert.equal(saveLabel(null, null, v1), '保存到策略库')
+  assert.equal(saveLabel('cs:7', 1, v1), '已保存到策略库')
+  assert.equal(saveLabel('cs:7', 1, v2), '保存为新一版')
+})
+
+test('an empty unparseable draft starts with the editor folded', () => {
+  const empty = { id: 1, seq: 1, kind: 'rule', spec: rule({ buyRules: [], sellRules: [] }), stage: 'incomplete' }
+  assert.equal(editorCollapsed(empty), true)
+  assert.equal(editorCollapsed({ ...empty, spec: rule({ sellRules: [] }) }), false, 'partly parsed: keep it open')
+  assert.equal(editorCollapsed({ ...empty, stage: 'done' }), false)
+  assert.equal(editorCollapsed(undefined), false)
 })
 
 test('save body: AI chain carries model and type, rules-only does not', () => {

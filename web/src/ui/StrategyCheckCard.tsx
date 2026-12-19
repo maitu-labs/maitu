@@ -1,5 +1,6 @@
 import { Info } from 'lucide-react'
 import type { StrategyCheckItem, StrategyCheckResult } from '../api/types'
+import { HoverTip } from './Term'
 import './strategyCheck.css'
 
 // v6-W4b（方案 4.7、6.3）：策略体检卡。只负责展示：接口当次返回的结果（草稿页）和库里存的 item.check（W7 挂到编辑页）都能直接传进来。
@@ -14,10 +15,9 @@ function valueText(it: StrategyCheckItem): string {
   return `${it.value} ${it.unit}`.trim()
 }
 
-/** 谨慎、未通过时先写一句话原因，再写完整说明；说明本来就以原因开头时不重复。 */
-export function detailText(it: StrategyCheckItem): string {
-  if (it.status === 'pass' || !it.reason || it.detail.startsWith(it.reason)) return it.detail
-  return `${it.reason}。${it.detail}`
+/** 每行只写一句：谨慎、未通过用一句话原因，通过（或没有原因）用说明本身；完整说明和判定口径放进 ⓘ。 */
+export function lineText(it: StrategyCheckItem): string {
+  return it.status !== 'pass' && it.reason ? it.reason : it.detail
 }
 
 /** 体检卡。check 为 null 表示还没体检；loading 时显示“体检中…”。 */
@@ -51,12 +51,15 @@ export default function StrategyCheckCard({ check, loading = false, error = '', 
               <span className="check-row-label">{'①②③④⑤⑥'[i] ?? ''} {it.label}</span>
               <span className={`check-chip check-${it.status}`}>{CHECK_STATUS_LABEL[it.status] ?? it.status}</span>
               <span className="check-row-value mono">{valueText(it)}</span>
-              <span className="check-row-detail">
-                {detailText(it)}
-              </span>
-              <span className="check-row-tip" title={it.threshold} aria-label={`判定口径：${it.threshold}`} role="img">
-                <Info size={13} aria-hidden="true" />
-              </span>
+              <span className="check-row-detail">{lineText(it)}</span>
+              <HoverTip className="check-row-tip" tip={(
+                <span className="check-tip">
+                  {lineText(it) !== it.detail && <span className="check-tip-detail">{it.detail}</span>}
+                  <span className="check-tip-rule">判定口径：{it.threshold}</span>
+                </span>
+              )}>
+                <Info size={13} aria-label={`${it.label}的说明与判定口径`} />
+              </HoverTip>
             </li>
           ))}
         </ol>

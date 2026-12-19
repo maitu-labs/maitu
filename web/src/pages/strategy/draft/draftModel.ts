@@ -28,6 +28,8 @@ export type VersionStage = 'incomplete' | 'running' | 'checking' | 'done' | 'err
 
 export type DraftVersion = {
   id: number
+  /** 本条草稿里的版本号（v1、v2…），创建时定下，丢掉最早的版本后也不变。 */
+  seq: number
   kind: DraftKind
   spec: DraftSpec
   summary: string
@@ -82,14 +84,16 @@ export function versionCells(v: DraftVersion) {
 export function conclusionParts(check: StrategyCheckResult | undefined) {
   const bt = check?.backtest
   if (!bt) return null
-  const excess = bt.cagr - bt.benchCagr
+  // 超额用显示出来的两个一位小数相减，免得“5.7% 对 4.2%，多 1.4”这种对不上的 0.1。
+  const shownDiff = (Math.round(bt.cagr * 1000) - Math.round(bt.benchCagr * 1000)) / 10
+  const excess = shownDiff / 100
   return {
     range: `${bt.from} ~ ${bt.to}`,
     cagr: pct(bt.cagr),
     bench: pct(bt.benchCagr),
     excess: signedPP(excess),
     /** 超额的绝对值（个百分点，一位小数），配合 beat 写“多 / 少 x 个百分点”。 */
-    excessPP: Math.abs(excess * 100).toFixed(1),
+    excessPP: Math.abs(shownDiff).toFixed(1),
     beat: excess >= 0,
     oos: bt.oosCagr == null || bt.oosBenchCagr == null ? null : { cagr: pct(bt.oosCagr), bench: pct(bt.oosBenchCagr), split: bt.split },
     maxDD: pct(bt.maxDD),
@@ -162,16 +166,21 @@ export function changeText(diff: string[]): string {
 }
 
 /** 新加一版：超过上限时丢掉最早的。 */
+/** 下一个版本号：本条草稿里已有的最大版本号加 1。 */
+export function nextSeq(list: DraftVersion[]): number {
+  return list.reduce((m, v) => Math.max(m, v.seq), 0) + 1
+}
+
 export function pushVersion(list: DraftVersion[], v: DraftVersion): DraftVersion[] {
   const next = [...list, v]
   return next.length > MAX_VERSIONS ? next.slice(next.length - MAX_VERSIONS) : next
 }
 
 /** 从生成接口的返回建一版。base 是修改时的上一版（没有则为第一版）。 */
-export function versionFromDraft(id: number, resp: StrategyDraftResp, base: DraftVersion | null): DraftVersion {
+export function versionFromDraft(id: number, resp: StrategyDraftResp, base: DraftVersion | null, seq = 1): DraftVersion {
   const viaModel = resp.via === 'model' || resp.via === 'cache'
   return {
-    id, kind: resp.kind, spec: resp.spec, summary: resp.summary, via: resp.via,
+    id, seq, kind: resp.kind, spec: resp.spec, summary: resp.summary, via: resp.via,
     ai: viaModel || !!base?.ai, model: viaModel ? resp.model : base?.model,
     change: base ? changeText(specDiff(base.spec, resp.spec)) : '生成',
     stage: resp.complete ? 'running' : 'incomplete',
@@ -206,4 +215,29 @@ export function parseDraftQuery(query: string): { text: string; kind: DraftKind 
   const q = new URLSearchParams(query)
   const kind = q.get('kind')
   return { text: (q.get('text') ?? '').slice(0, MAX_TEXT), kind: kind === 'rule' || kind === 'rotation' ? kind : null }
+}
+
+/**
+ * 保存请求：本条草稿第一次保存用 POST 新建，记下 key；之后再存同一条草稿用 PUT 到同一个 key，
+ * 带新 spec、名称和这一版的“改了什么”作 note（W2 会在 spec 变了时留一版 strategy_version）。重新“生成”才算新草稿、清掉 key。
+ */
+export function saveRequest(v: DraftVersion, name: string, text: string, meta: { generatedAt?: string; dataTo?: string }, savedKey: string | null):
+  | { method: 'POST'; body: StrategyDraftSaveBody }
+  | { method: 'PUT'; key: string; body: { name: string; spec: DraftSpec; note: string } } {
+  const body = saveBody(v, name, text, meta)
+  if (!savedKey) return { method: 'POST', body }
+  return { method: 'PUT', key: savedKey, body: { name: body.name, spec: v.spec, note: `v${v.seq}：${v.change}`.slice(0, 200) } }
+}
+
+/** 保存按钮的文字：没存过“保存到策略库”；这一版已存“已保存到策略库”；存过别的版本“保存为新一版”。 */
+export function saveLabel(savedKey: string | null, savedSeq: number | null, current: DraftVersion | undefined): string {
+  if (!savedKey) return '保存到策略库'
+  return current && savedSeq === current.seq ? '已保存到策略库' : '保存为新一版'
+}
+
+/** 解析不了（规则一条都没有）时规则编辑器默认折叠。 */
+export function editorCollapsed(v: DraftVersion | undefined): boolean {
+  if (!v || v.stage !== 'incomplete' || isRotation(v.spec)) return false
+  const spec = v.spec as CustomSpec
+  return spec.buyRules.length === 0 && spec.sellRules.length === 0
 }

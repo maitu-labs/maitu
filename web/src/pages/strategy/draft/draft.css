@@ -32,6 +32,14 @@
 .draft-versions td.draft-change { white-space: normal; min-width: 8em; }
 .draft-versions tr[aria-current] td { background: var(--accent-soft); }
 .draft-bench-row td { color: var(--ink-2); }
-.draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* 保存栏吸底：调完不用滚到页尾再存。 */
+.draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; position: sticky; bottom: 0; z-index: 5; box-shadow: 0 -6px 16px color-mix(in srgb, var(--ink) 8%, transparent); }
 .draft-name { display: inline-flex; align-items: center; gap: 6px; font-size: 0.875rem; }
 .draft-name input { width: 22em; max-width: 60vw; }
+/* 生成以后句式示例收成一行（横向滚动），不再把规则片往下推。 */
+.draft-chips-compact { flex-wrap: nowrap; overflow-x: auto; align-items: center; padding-bottom: 2px; scrollbar-width: thin; }
+.draft-chips-compact .mt-chip { flex: none; }
+.draft-chips-label { flex: none; font-size: 0.8125rem; color: var(--ink-2); }
+/* 规则片里的周期、阈值放得下三位数加上下箭头（RuleRow 自带的 w-13 只够两位）；1280 宽同样适用。 */
+.draft-rules input[type="number"] { width: 5.25rem; }
+.draft-manual > summary { color: var(--ink-2); }

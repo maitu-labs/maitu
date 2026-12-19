@@ -721,4 +721,7 @@ export const draftApi = {
   check: (body: import('./types').StrategyCheckBody, signal?: AbortSignal) =>
     request<import('./types').StrategyCheckResult>('POST', '/api/strategies/check', body, signal),
   save: (body: import('./types').StrategyDraftSaveBody) => request<{ key: string }>('POST', '/api/strategies', body),
+  /** 同一条草稿再存：PUT 到第一次保存得到的 key，spec 变了时 W2 留一版，note 是这一版改了什么。 */
+  saveVersion: (key: string, body: { name: string; spec: import('./types').CustomSpec | import('./types').RotationSpec; note: string }) =>
+    request<{ key: string }>('PUT', `/api/strategies/${encodeURIComponent(key)}`, body),
 }

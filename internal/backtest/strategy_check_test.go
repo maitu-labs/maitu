@@ -247,7 +247,7 @@ func TestCheckCustomEndToEnd(t *testing.T) {
 	if res.Status != CheckStatusFail || res.Items[0].Status != CheckStatusFail || res.Items[4].Status != CheckStatusFail || !strings.Contains(res.Items[0].Detail, "胜率没有意义") {
 		t.Fatalf("never triggered = %+v", res.Items)
 	}
-	if res.Headline != "交易次数：只有 0 轮买卖，样本太少" || res.Items[4].Reason != "买入条件从未触发" {
+	if res.Headline != "交易次数：只有 0 轮买卖，样本太少，胜率没有意义" || res.Items[4].Reason != "买入条件从未触发" {
 		t.Fatalf("never triggered headline = %q, sanity reason = %q", res.Headline, res.Items[4].Reason)
 	}
 
