@@ -114,9 +114,11 @@ export default function RotationStrategy({ edit, initialPool, customId }: { edit
   // 打开已有策略时直接回测一次（新建时等用户填好再点）。
   const initialSpec = useRef(edit.spec ? { ...defaults, ...edit.spec } : undefined)
   useEffect(() => {
-    if (initialSpec.current) void run({ ...initialSpec.current, safeAsset: initialSpec.current.safeAsset.trim() })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在打开时跑一次
-  }, [])
+    const first = initialSpec.current
+    if (!first) return
+    initialSpec.current = undefined // 只在打开时跑一次
+    void run({ ...first, safeAsset: first.safeAsset.trim() })
+  })
 
   const legend = useMemo(() => ({ type: 'scroll', top: 2, left: 8, right: 12, textStyle: { color: chartTheme.css('--ink-2') }, pageTextStyle: { color: chartTheme.css('--ink-2') } }), [chartTheme])
   const chart = useMemo<EChartsOption>(() => result ? {
