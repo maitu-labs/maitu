@@ -11,7 +11,7 @@ func TestDuckMemoryLimitFromCgroup(t *testing.T) {
 			t.Fatalf("%q → %d, want %d", raw, got, want)
 		}
 	}
-	if got := memoryLimitFor(4<<30, duckMarketMemoryPct); got != "1638MB" {
+	if got := memoryLimitFor(4<<30, duckMarketMemoryPct); got != "1843MB" {
 		t.Fatalf("4GB container, market: %s", got)
 	}
 	if got := memoryLimitFor(2<<30, duckTickMemoryPct); got != "204MB" {
@@ -26,10 +26,14 @@ func TestDuckMemoryLimitFromCgroup(t *testing.T) {
 	}
 }
 
-// 两个 DuckDB 库的份额加起来要给 Go 与 SQLite 留出一半：原来各 45%，2GB 容器里只剩约 200MB。
-func TestDuckMemorySharesLeaveHalfForGo(t *testing.T) {
-	if total := duckMarketMemoryPct + duckTickMemoryPct; total > 50 {
-		t.Fatalf("market + tick = %d%%, want ≤ 50%%", total)
+// 两个 DuckDB 库的份额加起来要给 Go 与 SQLite 留出四成以上：原来各 45%，2GB 容器里只剩约 200MB。
+// 行情库不低于原来的 45%：降到 40% 时，两次多因子并发实测 DuckDB 报 Out of Memory。
+func TestDuckMemorySharesLeaveRoomForGo(t *testing.T) {
+	if total := duckMarketMemoryPct + duckTickMemoryPct; total > 60 {
+		t.Fatalf("market + tick = %d%%, want ≤ 60%%", total)
+	}
+	if duckMarketMemoryPct < 45 {
+		t.Fatalf("market share %d%% < 45%%", duckMarketMemoryPct)
 	}
 }
 
@@ -67,13 +71,13 @@ func TestDuckDSNOptionsFollowContainerLimits(t *testing.T) {
 	// docker run --memory 2g --cpus 1（cgroup v2）
 	fakeCgroup(t, map[string]string{cgroupLimitFiles[0]: "2147483648\n", cgroupCPUMax: "100000 100000\n"})
 	market, tick := duckDSNOptions(duckMarketMemoryPct), duckDSNOptions(duckTickMemoryPct)
-	if market.Get("memory_limit") != "819MB" || tick.Get("memory_limit") != "204MB" {
+	if market.Get("memory_limit") != "921MB" || tick.Get("memory_limit") != "204MB" {
 		t.Fatalf("memory_limit: market %q, tick %q", market.Get("memory_limit"), tick.Get("memory_limit"))
 	}
 	if market.Get("threads") != "1" || tick.Get("threads") != "1" {
 		t.Fatalf("threads: market %q, tick %q", market.Get("threads"), tick.Get("threads"))
 	}
-	if got := market.Encode(); got != "memory_limit=819MB&threads=1" {
+	if got := market.Encode(); got != "memory_limit=921MB&threads=1" {
 		t.Fatalf("encoded DSN options: %s", got)
 	}
 
@@ -85,7 +89,7 @@ func TestDuckDSNOptionsFollowContainerLimits(t *testing.T) {
 
 	// cgroup v1
 	fakeCgroup(t, map[string]string{cgroupLimitFiles[1]: "4294967296", cgroupCPUQuotaV1: "200000\n", cgroupCPUPeriodV1: "100000\n"})
-	if opts := duckDSNOptions(duckMarketMemoryPct); opts.Get("memory_limit") != "1638MB" || opts.Get("threads") != "2" {
+	if opts := duckDSNOptions(duckMarketMemoryPct); opts.Get("memory_limit") != "1843MB" || opts.Get("threads") != "2" {
 		t.Fatalf("cgroup v1: %v", opts)
 	}
 

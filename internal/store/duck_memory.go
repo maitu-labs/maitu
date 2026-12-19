@@ -12,13 +12,14 @@ import (
 // 因子研究（11 年全市场日线的窗口计算）实测把容器顶到 4GB 被系统杀掉（2026-12-11）。
 // 有容器内存限制时按比例给 DuckDB 设上限（其余留给 Go 进程与 SQLite），超出时 DuckDB 落盘到临时目录而不是撑爆容器。
 // market.duckdb 与 tick.duckdb 是两个独立的 DuckDB 实例，各自的上限要加起来算：原来各给 45%、合计 90%，
-// 2GB 容器里只剩 200MB 给 Go 和 SQLite（2026-12-19）。现在行情库 40%、盘口库 10%，合计 50%。
+// 2GB 容器里只剩 200MB 给 Go 和 SQLite（2026-12-19）。现在行情库仍是 45%（再低时两次多因子并发实测会报 Out of Memory，多因子另有排队，
+// 见 job.multiFactorSlots），盘口库（Polymarket 盘口，平时很小）降到 10%，合计 55%。
 // 有容器 CPU 限制时线程数跟随限制（向上取整）：每个线程都有自己的哈希表与排序缓冲，--cpus 1 的容器开 4 个线程只多占内存。
 // MT_DUCKDB_MEMORY_LIMIT（如 2GB，两个库都用这个值）与 MT_DUCKDB_THREADS 可以直接指定。
 
 const (
 	// duckMarketMemoryPct、duckTickMemoryPct 是容器内存限制里分给行情库、盘口库的比例。
-	duckMarketMemoryPct = 40
+	duckMarketMemoryPct = 45
 	duckTickMemoryPct   = 10
 	// duckThreadsMaximum 是按 CPU 限制换算出的线程数上限。
 	duckThreadsMaximum = 64
