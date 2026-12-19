@@ -740,13 +740,30 @@ func finiteDraftValue(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 
 
 var plainOp = map[string]string{"gt": "高于", "gte": "不低于", "lt": "低于", "lte": "不高于", "cross_up": "上穿", "cross_down": "下穿"}
 
+// draftEngineDefaults 是周期写 0 时引擎实际使用的默认周期（与 evalRule 一致）。
+var draftEngineDefaults = map[string]int{"ma_cross": 20, "price_ma": 200, "rsi": 14, "boll": 20, "roc": 20, "bias": 20, "kdj": 9,
+	"drawdown": 60, "breakout": 20, "vol_ratio": 20, "atr_pct": 14}
+
+// RuleWithEngineDefaults 把用到周期却写 0 的规则补成引擎实际使用的周期（ma_cross 的慢线默认 60），
+// 白话说明和交给模型的 base 都用它，免得说明与回测对不上。
+func RuleWithEngineDefaults(r CustomRule) CustomRule {
+	if d, ok := draftEngineDefaults[r.Type]; ok && r.Param1 <= 0 {
+		r.Param1 = d
+	}
+	if r.Type == "ma_cross" && r.Param2 <= 0 {
+		r.Param2 = 60
+	}
+	return r
+}
+
 // plainRule 把一条规则写成白话（“收盘价站上 120 日均线”“大盘温度低于 30”）。
 func plainRule(r CustomRule) string {
+	r = RuleWithEngineDefaults(r)
 	num := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 	switch r.Type {
 	case "price_ma":
 		word := map[string]string{"gt": "站上", "gte": "站上", "lt": "跌破", "lte": "跌破", "cross_up": "上穿", "cross_down": "下穿"}[r.Op]
-		return fmt.Sprintf("收盘价%s %d 日均线", word, max(r.Param1, 1))
+		return fmt.Sprintf("收盘价%s %d 日均线", word, r.Param1)
 	case "ma_cross":
 		return fmt.Sprintf("%d 日均线%s %d 日均线", r.Param1, plainOp[r.Op], r.Param2)
 	case "thermo":
@@ -754,7 +771,7 @@ func plainRule(r CustomRule) string {
 	case "valuation":
 		return "大盘估值分位" + plainOp[r.Op] + " " + num(r.Value)
 	case "rsi":
-		return fmt.Sprintf("RSI%d %s %s", max(r.Param1, 1), plainOp[r.Op], num(r.Value))
+		return fmt.Sprintf("RSI%d %s %s", r.Param1, plainOp[r.Op], num(r.Value))
 	case "pe":
 		return "PE(TTM)" + plainOp[r.Op] + " " + num(r.Value)
 	case "pb":

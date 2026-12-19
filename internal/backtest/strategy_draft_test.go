@@ -193,6 +193,11 @@ func TestDraftSummaries(t *testing.T) {
 	if got := SummarizeCustomSpec(thermo); got != "沪深300 000300：大盘温度低于 30，且 20 日均线上穿 60 日均线时买入；从持仓最高点回落 10% 止盈。" {
 		t.Fatalf("thermo summary = %s", got)
 	}
+	// 周期写 0 时按引擎实际用的默认周期说明。
+	zero := CustomSpec{BuyRules: []CustomRule{{Type: "price_ma", Op: "gt"}, {Type: "rsi", Op: "lt", Value: 30}}, SellRules: []CustomRule{{Type: "ma_cross", Op: "cross_down"}}}
+	if got := SummarizeCustomSpec(zero); got != "沪深300 000300：收盘价站上 200 日均线，且RSI14 低于 30 时买入；20 日均线下穿 60 日均线时卖出。" {
+		t.Fatalf("zero period summary = %s", got)
+	}
 	if got := SummarizeCustomSpec(CustomSpec{StopLossPct: 8}); got != "沪深300 000300：还没有买入条件；亏损 8% 止损。" {
 		t.Fatalf("empty summary = %s", got)
 	}

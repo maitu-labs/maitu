@@ -281,6 +281,11 @@ func TestDecodeModelDraftStrict(t *testing.T) {
 			t.Fatalf("%s should be rejected", name)
 		}
 	}
+	// base 里周期写 0 的规则交给模型前补成引擎默认周期。
+	base := draftBaseForModel(&draftBase{Kind: "rule", Custom: backtest.CustomSpec{BuyRules: []backtest.CustomRule{{Type: "rsi", Op: "lt", Value: 30}}, SellRules: []backtest.CustomRule{{Type: "ma_cross", Op: "cross_down"}}}})
+	if base.BuyRules[0].Param1 != 14 || base.SellRules[0].Param1 != 20 || base.SellRules[0].Param2 != 60 || validateDraftNumbers(base) != nil {
+		t.Fatalf("base defaults = %+v %+v", base.BuyRules, base.SellRules)
+	}
 	if err := validateDraftNumbers(draftModelOut{StopLossPct: 301}); err == nil || !strings.Contains(err.Error(), "stopLossPct=301") {
 		t.Fatalf("range err = %v", err)
 	}
