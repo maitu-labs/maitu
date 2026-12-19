@@ -1,6 +1,6 @@
 // v6 W5（方案 6.5、D9）：持仓页分层的展示逻辑——页内分段、持仓来源、今日待办、持仓动态与调仓预览的“目标之外 / 不会动”两组持仓。
 // 纯函数，node --test 见 portfolioModel.test.mjs。只读接口返回的数据，不改任何下单、撤单、风控的请求与校验。
-import type { SimOrder, SimPlan, SimPosition, SimProposal } from '../../api'
+import type { RebalanceScopeInfo, SimHoldingOwners, SimOrder, SimPosition, SimProposal } from '../../api'
 import type { HoldingRow } from '../../simHoldings.ts'
 
 // ---------- 页内分段：持仓 ｜ 策略跟踪 ｜ 复盘 ｜ 目标组合 ----------
@@ -50,36 +50,23 @@ export function orderSourceLabel(order: Pick<SourcedOrder, 'source' | 'strategyN
 export type SourcePart = { key: string; label: string; qty: number; value: number; cost: number; pnl: number }
 
 /**
- * 每只持仓按来源拆分（方案 4.5：归策略名下 = 带这个 strategyKey 的已成交买入减卖出，最多不超过当前持仓）。
- * 没有策略标记的部分都算“手工”。W1a 合入前委托没有 strategyKey，所以全部是“手工”。
+ * 每只持仓按来源拆分。名下数量直接用后端 GET /api/sim/accounts/{id} 返回的 owned（与调仓同一口径：sim.StrategyHoldings 回放、
+ * 含送转折算与“压缩不回弹”），前端不再用委托自己重算；持仓数量减去各策略合计就是“手工”。
+ * 几条策略名下合计超过持仓时按名下数量从大到小截到持仓数（只影响显示）。
  */
-export function holdingSources(positions: SimPosition[] | null | undefined, orders: SourcedOrder[] | null | undefined): Map<string, SourcePart[]> {
-  const net = new Map<string, Map<string, { label: string; qty: number }>>()
-  for (const o of orders ?? []) {
-    const key = o.strategyKey?.trim()
-    if (!key || o.status !== 'filled') continue
-    const byKey = net.get(o.code) ?? new Map<string, { label: string; qty: number }>()
-    const cur = byKey.get(key) ?? { label: o.strategyName?.trim() || key, qty: 0 }
-    cur.qty += o.side === 'buy' ? o.qty : -o.qty
-    if (o.strategyName?.trim()) cur.label = o.strategyName.trim()
-    byKey.set(key, cur)
-    net.set(o.code, byKey)
-  }
+export function holdingSources(positions: SimPosition[] | null | undefined, owned: SimHoldingOwners | null | undefined): Map<string, SourcePart[]> {
   const out = new Map<string, SourcePart[]>()
   for (const p of positions ?? []) {
     let left = Math.max(0, p.qty)
     const parts: { key: string; label: string; qty: number }[] = []
-    const strategies = [...(net.get(p.code) ?? new Map()).entries()]
-      .map(([key, v]) => ({ key, label: v.label, qty: Math.max(0, v.qty) }))
-      .filter((s) => s.qty > 0)
-      .sort((a, b) => b.qty - a.qty || a.key.localeCompare(b.key))
-    for (const s of strategies) {
-      const qty = Math.min(s.qty, left)
-      if (qty <= 0) continue
-      parts.push({ key: `strategy:${s.key}`, label: s.label, qty })
+    const owners = [...(owned?.[p.code] ?? [])].filter((o) => o.qty > 0).sort((a, b) => b.qty - a.qty || a.strategyKey.localeCompare(b.strategyKey))
+    for (const o of owners) {
+      const qty = Math.min(o.qty, left)
+      if (qty <= 1e-9) continue
+      parts.push({ key: `strategy:${o.strategyKey}`, label: o.strategyName?.trim() || o.strategyKey, qty })
       left -= qty
     }
-    if (left > 0 || parts.length === 0) parts.push({ key: 'manual', label: MANUAL_SOURCE, qty: left })
+    if (left > 1e-9 || parts.length === 0) parts.push({ key: 'manual', label: MANUAL_SOURCE, qty: Math.max(0, left) })
     const share = (qty: number) => (p.qty > 0 ? qty / p.qty : 1)
     out.set(p.code, parts.map((part) => ({ ...part, value: p.value * share(part.qty), cost: p.cost * share(part.qty), pnl: p.pnl * share(part.qty) })))
   }
@@ -211,53 +198,19 @@ export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterabl
   return out
 }
 
-// ---------- 调仓预览：目标之外的持仓、不会动的持仓 ----------
+// ---------- 调仓预览的范围信息 ----------
 
-/** 方案 4.4：目标组合两种方式的返回加 outOfTarget（W1a）。 */
-export type HoldingBrief = { code: string; name?: string; qty: number; value: number }
-export type ScopedPlan = SimPlan & { outOfTarget?: HoldingBrief[] | null; protected?: HoldingBrief[] | null; strategyName?: string; allocPct?: number }
-
-export type OutOfTarget = {
-  items: HoldingBrief[]
-  value: number
-  /**
-   * legacy：后端还没有 outOfTarget 字段（W1a 合入前），目标之外的卖单已经在清单里——只能整批确认，不能剔除；
-   * 预览里照样单独列出，并要求勾选“同时卖出”才能提交。
-   */
-  legacy: boolean
-}
-
-/** 目标组合方式下“目标之外的持仓”。没有时 items 为空。 */
-export function outOfTargetHoldings(plan: ScopedPlan | null | undefined, positions: SimPosition[] | null | undefined, names: Record<string, string> = {}): OutOfTarget {
-  if (!plan) return { items: [], value: 0, legacy: false }
-  if (Array.isArray(plan.outOfTarget)) {
-    const items = plan.outOfTarget.map((h) => ({ ...h, name: h.name || names[h.code] || plan.names?.[h.code] || '' }))
-    return { items, value: items.reduce((s, h) => s + (h.value || 0), 0), legacy: false }
+/**
+ * 给 ui/RebalancePreview 的范围信息：/rebalance 响应把 strategyName、protected 等放在顶层（有策略时）或 plan 里（目标组合方式），
+ * 提案只有 plan（plan_json）。顶层优先，其次 plan；都没有就是空（不在前端推算“不会动的持仓”）。
+ */
+export function planScopeInfo(resp: Partial<RebalanceScopeInfo> & { plan: object }): RebalanceScopeInfo {
+  const inner = resp.plan as Partial<RebalanceScopeInfo>
+  const pick = <K extends keyof RebalanceScopeInfo>(k: K): RebalanceScopeInfo[K] => (resp[k] ?? inner[k]) as RebalanceScopeInfo[K]
+  const info: RebalanceScopeInfo = {}
+  for (const k of ['scope', 'allocPct', 'budget', 'targetWeight', 'strategyKey', 'strategyName', 'buyOnly', 'protected', 'outOfTarget'] as const) {
+    const v = pick(k)
+    if (v != null) (info as Record<string, unknown>)[k] = v
   }
-  const targets = new Set((plan.plan.targets ?? []).map((t) => t.Code))
-  const sells = new Set((plan.plan.orders ?? []).filter((o) => o.side === 'sell' && !targets.has(o.code)).map((o) => o.code))
-  const items = (positions ?? []).filter((p) => sells.has(p.code)).map((p) => ({ code: p.code, name: names[p.code] || plan.names?.[p.code] || '', qty: p.qty, value: p.value }))
-  return { items, value: items.reduce((s, h) => s + h.value, 0), legacy: items.length > 0 }
-}
-
-/** 清单之外、这次调仓不会动的持仓（已单列在“目标之外”里的不重复列），按市值从大到小。 */
-export function untouchedHoldings(orders: { code: string }[] | null | undefined, positions: SimPosition[] | null | undefined, names: Record<string, string> = {}, exclude: Iterable<string> = []): HoldingBrief[] {
-  const touched = new Set([...(orders ?? []).map((o) => o.code), ...exclude])
-  return (positions ?? [])
-    .filter((p) => p.qty > 0 && !touched.has(p.code))
-    .sort((a, b) => b.value - a.value || a.code.localeCompare(b.code))
-    .map((p) => ({ code: p.code, name: names[p.code] || '', qty: p.qty, value: p.value }))
-}
-
-/** “不会动的持仓：美的集团 000333、格力电器 000651、五粮液 000858 等 4 只”。 */
-export function untouchedText(items: HoldingBrief[], head = 3): string {
-  if (!items.length) return ''
-  const label = (h: HoldingBrief) => (h.name ? `${h.name} ${h.code}` : h.code)
-  const shown = items.slice(0, head).map(label).join('、')
-  return items.length > head ? `${shown} 等 ${items.length} 只` : shown
-}
-
-/** 确认按钮文字：带“模拟”；包含目标之外的卖单时写明“含卖出 N 只目标之外的持仓”。 */
-export function confirmRebalanceText(count: number, outside: number): string {
-  return outside > 0 ? `确认模拟调仓（含卖出 ${outside} 只目标之外的持仓）` : `确认提交 ${count} 笔模拟委托`
+  return info
 }
