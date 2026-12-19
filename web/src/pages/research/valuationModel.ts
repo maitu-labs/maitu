@@ -14,13 +14,14 @@ export type ValuationTab = (typeof VALUATION_TABS)[number]['key']
 type Day = { date: string; tS: number | null }
 
 /**
- * 最新交易日的温度没算出来（缺当天指标）时，温度沿用上一交易日，和首页同一口径：“33.9°（12-17）”；
- * 缺什么写进悬停说明，警告本身只在页面顶部的横幅出现一次。上一交易日也没有温度时返回 null。
+ * 最新交易日的温度没算出来（缺当天指标）时，温度沿用上一交易日，按方案 6.7 的口径写“33.9°（12-17，今日缺数据）”；
+ * 缺什么写进悬停说明，带修复按钮的警告只在页面顶部的横幅出现一次。上一交易日也没有温度时返回 null。
  */
-export function temperatureFallback(last: Day | undefined, prev: Day | undefined, missing?: readonly string[]): { value: string; date: string; title: string } | null {
+export function temperatureFallback(last: Day | undefined, prev: Day | undefined, missing?: readonly string[]): { value: string; date: string; note: string; title: string } | null {
   if (!last || last.tS != null || prev?.tS == null || !Number.isFinite(prev.tS) || !prev.date) return null
   const reason = missing?.length ? `今日缺${missing.join('、')}` : '今日有指标尚未发布'
-  return { value: `${prev.tS.toFixed(1)}°`, date: prev.date.slice(5), title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
+  const date = prev.date.slice(5)
+  return { value: `${prev.tS.toFixed(1)}°`, date, note: `${date}，今日缺数据`, title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
 }
 
 /** 温度表盘与四维体检用哪一天：最新交易日算出来了用它，没算出来时用上一交易日（标明日期）；都没有时 null。 */

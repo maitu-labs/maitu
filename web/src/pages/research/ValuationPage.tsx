@@ -577,7 +577,7 @@ export default function ValuationPage() {
             <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold">{d.tS != null
               ? <span className="text-xl tabular-nums" style={{ color: zone?.color }}>{d.tS.toFixed(1)}°</span>
               : tempFallback
-                ? <HoverTip tip={tempFallback.title} data-term="temperature-fallback"><span className="text-xl tabular-nums" style={{ color: zone?.color }}>{tempFallback.value}</span><span className="text-xs font-normal text-[var(--ink-2)]">（{tempFallback.date}）</span></HoverTip>
+                ? <HoverTip tip={tempFallback.title} data-term="temperature-fallback"><span className="text-xl tabular-nums" style={{ color: zone?.color }}>{tempFallback.value}</span><span className="text-xs font-normal text-[var(--ink-2)]">（{tempFallback.note}）</span></HoverTip>
                 : <span className="text-xl"><MissingValue reason={temperatureLacking} /></span>} <span className="text-xs">{zone?.label}</span></dd></div>
             <div><dt className="muted text-xs">模型估值档（V）</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{d.tier ? TIER_SHORT[d.tier] ?? d.tier : <MissingValue reason={valuationLacking} />}</dd></div>
             <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 flex items-center gap-2 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : <MissingValue reason={data.positionBlocked?.reason ?? valuationLacking} />}{modelHealth && modelHealth.sufficient !== false && <button type="button" className={`tag tag-${modelHealth.status === 'green' ? 'ok' : modelHealth.status === 'yellow' ? 'warn' : 'bad'}`} onClick={() => setHealthOpen((open) => !open)} aria-expanded={healthOpen}>模型体检</button>}</dd></div>
