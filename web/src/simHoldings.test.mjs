@@ -128,7 +128,7 @@ test('v6 W5: 持仓页按钮文字带“模拟”；“持仓”分段是资产�
   const review = read('./pages/portfolio/ReviewTab.tsx')
   assert.match(drawer, /data-ux-block="rebalance"[\s\S]{0,200}模拟调仓/, '页头菜单写“模拟调仓”')
   assert.match(drawer, /批准并提交模拟委托/)
-  assert.match(read('./pages/portfolio/portfolioModel.ts'), /笔模拟委托/)
+  assert.match(drawer, /rebalanceConfirmText\(sellOthers, outside\.length\)/, '确认按钮用 RebalancePreview 的文字：“确认模拟调仓（含卖出 N 只目标之外的持仓）”')
   assert.match(quick, />模拟买入</)
   assert.match(quick, />模拟卖出</)
   const at = (text, needle, from = 0) => { const i = text.indexOf(needle, from); assert.ok(i >= 0, needle); return i }
