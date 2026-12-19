@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, matchScore, SECTION_ORDER, settingEntries, settingEntryHref,
+  ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntry, filterByMarket, matchScore, nextPaletteMarket, pageEntryScore,
+  PAGE_ALIASES, paletteMarkets, SECTION_ORDER, securityMarket, settingEntries, settingEntryHref, tryChips,
 } from './paletteActions.ts'
 import { PAGE_META } from './navigationModel.ts'
 
@@ -100,10 +101,10 @@ test('分组排序：最好的组在前，问 AI 默认最后、“问 AI …”
   const list = arrangePalette({ 页面: [entry('页面', 3)], 设置项: [entry('设置项', 2)], 证券: [], '问 AI': [ask] }, '通知阈值')
   assert.deepEqual(list.map((e) => e.section), ['设置项', '页面', '问 AI'])
   const same = arrangePalette({ 页面: [entry('页面', 1)], 动作: [entry('动作', 1)], '问 AI': [ask] }, 'x')
-  assert.deepEqual(same.map((e) => e.section), ['动作', '页面', '问 AI'])
+  assert.deepEqual(same.map((e) => e.section), ['页面', '动作', '问 AI'], 'v5 plan 5.4: pages → securities → actions → settings → ask AI on ties')
   const explicit = arrangePalette({ 页面: [entry('页面', 0)], '问 AI': [askAIEntry('问 AI 为什么跌', 'yes')] }, '问 AI 为什么跌')
   assert.equal(explicit[0].section, '问 AI')
-  assert.deepEqual(SECTION_ORDER, ['证券', '动作', '页面', '设置项', '问 AI'])
+  assert.deepEqual(SECTION_ORDER, ['页面', '证券', '动作', '设置项', '问 AI'])
 })
 
 test('S19 三个查询：通知阈值命中设置项，回测这只命中动作，问 AI 排第一', () => {
@@ -129,4 +130,80 @@ test('术语举例：只在当前页面有 A 股或场内基金、且术语能�
   // 能举例的术语都在术语表里（键与服务端 insight_term.go 一致）。
   const { GLOSSARY } = await import('./glossary.ts')
   for (const key of TERM_EXAMPLE_KEYS) assert.ok(key in GLOSSARY, key)
+})
+
+// ---- v5 W2（方案 5.4）----
+
+const pageEntries = (q, pages = PAGE_META) => pages.flatMap((p) => {
+  const score = pageEntryScore(q, { path: p.path, label: p.label })
+  return score === null ? [] : [{ key: `page:${p.path}`, section: '页面', title: p.label, detail: '', effect: { type: 'href', href: `#/${p.route}` }, score }]
+})
+const usHit = (code, name) => ({ key: `security:us:${code}`, section: '证券', title: `${code} ${name}`, detail: '美股', effect: { type: 'href', href: `#/us?code=${code}` }, score: 0 })
+
+test('U4：输入“美股”时第一条是美股页（页面名称或别名命中时置顶）', () => {
+  for (const q of ['美股', 'us', 'US', 'meigu', '美股看盘']) {
+    const list = arrangePalette({ 证券: [usHit('USO', 'United States Oil Fund')], 页面: pageEntries(q), 动作: actionEntries(q, env()), '问 AI': [askAIEntry(q, 'yes')] }, q)
+    assert.equal(list[0].key, 'page:us', q)
+    assert.equal(list[0].effect.href, '#/us')
+  }
+  // 只认完全相同：前缀不置顶，证券照常在前。
+  assert.equal(pageEntryScore('美', { path: 'us', label: '美股看盘' }), 0)
+  assert.equal(pageEntryScore('u', { path: 'us', label: '美股看盘' }), 2)
+  const prefix = arrangePalette({ 证券: [usHit('UBER', 'Uber')], 页面: pageEntries('ub') }, 'ub')
+  assert.equal(prefix[0].section, '证券')
+})
+
+test('页面别名：加密、日历、参数网格、持仓都能一步找到页面', () => {
+  const first = (q) => arrangePalette({ 页面: pageEntries(q), 动作: actionEntries(q, env()), 设置项: settingEntries(q) }, q)[0]
+  assert.equal(first('加密').key, 'page:crypto')
+  assert.equal(first('crypto').key, 'page:crypto')
+  assert.equal(first('日历').key, 'page:calendar')
+  assert.equal(first('参数网格').key, 'page:temperature-lab')
+  assert.equal(first('持仓').key, 'page:sim')
+  assert.equal(first('A股').key, 'page:quote')
+  for (const [path, aliases] of Object.entries(PAGE_ALIASES)) {
+    assert.ok(allPages.has(path), `${path} is a page`)
+    assert.ok(aliases.length > 0)
+  }
+  // 页面没启用（不在导航里）时调用方不传它，别名也就不会命中。
+  assert.equal(pageEntries('美股', PAGE_META.filter((p) => p.path !== 'us')).some((e) => e.key === 'page:us'), false)
+})
+
+test('证券的市场过滤：Tab 往后、Shift+Tab 往前，只在有多个市场时出现', () => {
+  assert.deepEqual(paletteMarkets({ us: true, crypto: true }), ['all', 'cn', 'us', 'crypto'])
+  assert.deepEqual(paletteMarkets({ us: false, crypto: true }), ['all', 'cn', 'crypto'])
+  assert.deepEqual(paletteMarkets({ us: false, crypto: false }), ['all'], 'A 股 only: no filter row')
+  const markets = paletteMarkets({ us: true, crypto: true })
+  assert.equal(nextPaletteMarket('all', markets), 'cn')
+  assert.equal(nextPaletteMarket('crypto', markets), 'all', 'wraps around')
+  assert.equal(nextPaletteMarket('all', markets, true), 'crypto', 'Shift+Tab goes back')
+  assert.equal(nextPaletteMarket('us', ['all', 'cn']), 'all', 'a market that went away resets to all')
+  assert.equal(nextPaletteMarket('all', ['all']), 'all')
+  assert.equal(securityMarket('stock'), 'cn')
+  assert.equal(securityMarket('fund'), 'cn')
+  assert.equal(securityMarket('ofund'), 'cn')
+  assert.equal(securityMarket('index'), 'cn')
+  assert.equal(securityMarket('us'), 'us')
+  assert.equal(securityMarket('crypto'), 'crypto')
+  const items = [{ kind: 'stock', code: '600519' }, { kind: 'us', code: 'BABA' }, { kind: 'crypto', code: 'BTCUSDT' }, { kind: 'index', code: '000300' }]
+  assert.deepEqual(filterByMarket(items, 'all').map((i) => i.code), ['600519', 'BABA', 'BTCUSDT', '000300'])
+  assert.deepEqual(filterByMarket(items, 'cn').map((i) => i.code), ['600519', '000300'])
+  assert.deepEqual(filterByMarket(items, 'us').map((i) => i.code), ['BABA'])
+  assert.deepEqual(filterByMarket(items, 'crypto').map((i) => i.code), ['BTCUSDT'])
+})
+
+test('空输入的试搜芯片按可用市场显示，只是搜索词', () => {
+  assert.deepEqual(tryChips({ us: true, crypto: true }), ['美股', 'BABA', '600519', 'BTC'])
+  assert.deepEqual(tryChips({ us: false, crypto: true }), ['600519', 'BTC'])
+  assert.deepEqual(tryChips({ us: true, crypto: false }), ['美股', 'BABA', '600519'])
+  assert.deepEqual(tryChips({ us: false, crypto: false }), ['600519'])
+})
+
+test('预留：没关注的加密交易对结果类型是“加入关注并打开”，不是写接口动作注册表的一部分', () => {
+  const entry = cryptoAddEntry('DOGEUSDT', '狗狗币')
+  assert.equal(entry.section, '证券')
+  assert.equal(entry.title, 'DOGEUSDT 狗狗币')
+  assert.match(entry.detail, /加入关注并打开/)
+  assert.deepEqual(entry.effect, { type: 'crypto-add', symbol: 'DOGEUSDT' })
+  assert.ok(!ACTION_DEFS.some((def) => def.effect(maotai, env()).type === 'crypto-add'))
 })
