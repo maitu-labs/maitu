@@ -1,0 +1,819 @@
+// 产品体验评审：v6 W0 的用户场景 V1–V14（v6 方案 7.1 节）。
+// 每一步用 h.record 记：通过 / 未通过 / 未上线 / 未观察 / 观测。
+// v6 的页面（策略库、编辑页、AI 建策略、持仓四分段、统一调仓预览、绑定对话框）还没合入时，对应步骤记“未上线”，
+// 接着按现状入口观测（例如持仓页高度、禁用词、S3a 的卖单数），场景不失败退出。
+// 写入步骤（隐藏、复制、保存、设为首页在用、提交委托、绑定）只在 UX_ALLOW_WRITE=1 时做，且只在临时实例上用。
+// 调仓预览（不带 confirm）和本地规则解析不写库，脚本会直接调；模型接口只在 UX_AI_STUB=1（实例指向回放桩）时调。
+// 标记约定见 docs/ux-review/README.md 第 8c 节。
+
+import { readFileSync, readdirSync } from 'node:fs'
+import { V6_BASELINE, V6_FORBIDDEN, formatFIds } from './checks.mjs'
+
+const NAV_LINK = (label) => [`[data-ux-block="top-nav"] a:has-text("${label}")`, `nav[aria-label="一级导航"] a:has-text("${label}")`, `header a:has-text("${label}")`]
+const PALETTE_INPUT = ['dialog[aria-label="投研命令面板"] [role=combobox]', '[role=dialog] [role=combobox]', 'dialog[open] input']
+
+export const V6 = {
+  library: ['[data-ux-block="strategy-library"]'],
+  edit: ['[data-ux-block="strategy-edit"]'],
+  draft: ['[data-ux-block="strategy-draft"]'],
+  signalTable: ['[data-ux-block="signal-table"]'],
+  signalsIntro: ['[data-ux-block="signals-intro"]'],
+  preview: ['[data-rebalance-preview]'],
+  bind: ['[data-ux-block="bind-strategy"]'],
+  bindings: ['[data-ux-block="strategy-bindings"]'],
+  portfolioTabs: ['[data-ux-block="portfolio-tabs"]', 'nav.workspace-subnav[data-subnav]'],
+}
+const STRATEGY_CARD = '[data-strategy-card]'
+const cardOf = (key) => `[data-strategy-card="${key}"]`
+const action = (name) => `[data-action="${name}"]`
+const BUSY = () => !/计算中|生成中|体检中/.test(document.querySelector('main')?.innerText ?? '')
+
+// 7.1 节里提到的固定句子（V6、V9 用本地规则解析，不走模型）。
+export const V6_SENTENCES = {
+  ruleDraft: '沪深300 站上 120 日均线买入，跌破卖出，止损 8%',
+  unparseable: '帮我找一个稳赚不赔、每天都涨的神奇策略',
+  overfit: (t) => `温度低于 ${t} 买入，20 日线上穿 60 日线买入，跌破 60 日线卖出，止损 8%`,
+}
+
+// S3a 重放用的策略：沪深300 标的的条件择时（200 日均线），和审计复现同一类。
+export const S3A_SPEC = {
+  target: { kind: 'index', code: '000300', name: '沪深300' },
+  buyLogic: 'and', buyRules: [{ type: 'price_ma', op: 'gt', param1: 200, param2: 0, value: 0 }],
+  sellLogic: 'or', sellRules: [{ type: 'price_ma', op: 'lt', param1: 200, param2: 0, value: 0 }],
+  positionPct: 1, buyStepPct: 0, sellStepPct: 0, cooldownDays: 0, addDropPct: 0, stopLossPct: 0, takeProfitPct: 0, trailingPct: 0,
+  from: '2014-01-01', to: '', split: '2021-01-01', costBps: 5, execLag: 1,
+}
+
+/** 用户原话的归一化（和 ai-stub.py 的 normalize 一致：NFKC 后去掉全部空白）。 */
+export function normalizeUtterance(text) {
+  return String(text ?? '').normalize('NFKC').replace(/\s+/gu, '')
+}
+
+/** 读 tools/ux-review/fixtures/ai/*.json（回放桩样本）。V7、V8 直接用样本里的原话，不另抄一份。 */
+export function loadAIFixtures(dir = new URL('./fixtures/ai/', import.meta.url)) {
+  try {
+    return readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
+      .map((f) => ({ file: f, ...JSON.parse(readFileSync(new URL(f, dir), 'utf8')) }))
+  } catch {
+    return []
+  }
+}
+
+/** strategy-draft 的返回是不是样本里的规则（main 上返回 StrategyDraft；W4a 之后规则可能在 spec 里）。 */
+export function draftMatchesFixture(data, reply) {
+  if (!data || !reply || typeof reply !== 'object') return false
+  const got = data.spec && typeof data.spec === 'object' ? data.spec : data
+  if (reply.kind === 'rotation') {
+    const want = reply.rotation ?? reply
+    const have = got.rotation ?? got
+    return Array.isArray(want.universe) && JSON.stringify(have.universe ?? null) === JSON.stringify(want.universe)
+  }
+  const flat = (rules) => JSON.stringify((rules ?? []).map((r) => [r.type, r.op, r.param1 ?? 0, r.param2 ?? 0, r.value ?? 0]))
+  return Array.isArray(got.buyRules) && got.buyRules.length > 0 && flat(got.buyRules) === flat(reply.buyRules) && flat(got.sellRules) === flat(reply.sellRules)
+    && (got.stopLossPct ?? 0) === (reply.stopLossPct ?? 0)
+}
+
+/**
+ * S3a 重放：一份调仓预览里卖了几只范围外的持仓。
+ * 范围：接口返回的 scope.codes（W1a 起）；没有时按预览目标（targets）里的代码算。
+ */
+export function outOfScopeSells(preview) {
+  const plan = preview?.plan ?? preview ?? {}
+  const scope = new Set((preview?.scope?.codes ?? plan.scope?.codes ?? (plan.targets ?? []).map((t) => t.Code ?? t.code)).filter(Boolean))
+  const sells = (plan.orders ?? []).filter((o) => o.side === 'sell')
+  return { scope: [...scope], sells: sells.length, outside: sells.filter((o) => !scope.has(o.code)).map((o) => ({ code: o.code, qty: o.qty })) }
+}
+
+/** 打开一个 v6 页面；没上线（落点不对或根标记不在）时记“未上线”，返回 null。 */
+async function v6Open(h, hash, roots, what) {
+  const landed = await h.goto(hash)
+  const base = hash.split('?')[0]
+  const onRoute = landed === base || landed.startsWith(`${base}/`) || landed.startsWith(`${base}?`)
+  const root = await h.find(roots, { timeout: onRoute ? 6000 : 1500 })
+  if (!root) {
+    h.record('not-live', what, `打开 ${hash}，${onRoute ? '页面根标记不在' : `实际落在 ${landed || '（空）'}`}`)
+    return null
+  }
+  return root
+}
+
+/** 自动检查的 v6 结果写成步骤：禁用词、整页高度与面板数、来源标签、策略卡、调仓预览。 */
+export function recordV6Gates(h, result, what, { size = true } = {}) {
+  const v6 = result?.v6
+  if (!v6) return h.record('info', `${what}：v6 检查`, '提取失败，见 results.json')
+  if (!v6.forbidden.skipped) {
+    h.record(v6.forbidden.total ? 'fail' : 'pass', `${what}：没有禁用词（${V6_FORBIDDEN.join('、')}）`,
+      v6.forbidden.total ? `${v6.forbidden.total} 处：${Object.entries(v6.forbidden.words).map(([w, n]) => `${w}×${n}`).join('、')}` : '0 处')
+  }
+  if (size) {
+    const lim = v6.size.limits
+    h.record(!lim ? 'info' : v6.size.pass ? 'pass' : 'fail', `${what}：整页高度与面板数${lim ? `（≤${lim.height}px${lim.panels ? `、≤${lim.panels} 个面板` : ''}）` : ''}`,
+      `整页高 ${v6.size.height}px，面板 ${v6.panels.count} 个（${v6.panels.source === 'marked' ? '按 data-ux-panel' : '按结构'}）`)
+  }
+  if (v6.evidence.total) {
+    h.record(v6.evidence.pass ? 'pass' : 'fail', `${what}：回测 / 上线来源标签`, `${v6.evidence.backtest} 个回测数字、${v6.evidence.live} 个上线数字；缺字 ${v6.evidence.missing.length}，同格混放 ${v6.evidence.mixed.length}`)
+  }
+  if (v6.cards.total) {
+    h.record(v6.cards.pass ? 'pass' : 'fail', `${what}：策略卡名称、类型、来源、标的`,
+      `${v6.cards.total} 张，缺项 ${v6.cards.issues.length}${v6.cards.issues.length ? `：${v6.cards.issues.slice(0, 3).map((c) => `「${c.name || c.key}」缺${c.lack.join('、')}`).join('；')}` : ''}`)
+  }
+  if (v6.preview.total) h.record(v6.preview.pass ? 'pass' : 'fail', `${what}：调仓预览来源行与“不会动的持仓”`, `${v6.preview.total} 个预览，缺项 ${v6.preview.issues.length}`)
+}
+
+/** v5 的首屏小字与 F 角标（7.2 第 6 条：v5 的检查在改动过的页面上继续通过）。 */
+function recordV5Carry(h, result, what) {
+  const v5 = result?.v5
+  if (!v5) return
+  h.record(v5.smallText.pass && v5.fBadges.pass ? 'pass' : 'fail', `${what}：v5 检查（首屏解释性小字 ≤${v5.smallText.limit}、F 角标 0）`,
+    `首屏解释性小字 ${v5.smallText.firstScreen}，F 角标 ${v5.fBadges.count}${v5.fBadges.ids.length ? `（${formatFIds(v5.fBadges.ids)}）` : ''}，名称 + 代码问题 ${v5.nameCode.total}`)
+}
+
+/** 悬停一个元素，读浮层（role=tooltip）或 title。 */
+async function hoverText(h, locator) {
+  await locator.hover().catch(() => {})
+  await h.page.waitForTimeout(400)
+  const tip = h.page.locator('[role=tooltip]:visible').first()
+  const text = (await tip.innerText().catch(() => '')) || (await locator.getAttribute('title').catch(() => '')) || ''
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+/** 持仓最多的模拟账户：{ id, name, positions, view }；没有账户返回 null。 */
+async function busiestAccount(h) {
+  const list = await h.apiJSON('/api/sim/accounts')
+  const accounts = Array.isArray(list) ? list : list?.accounts ?? []
+  let best = null
+  for (const a of accounts.slice(0, 6)) {
+    const view = await h.apiJSON(`/api/sim/accounts/${a.id}`)
+    const positions = (view?.state?.positions ?? []).filter((p) => p.qty > 0)
+    if (!best || positions.length > best.positions.length) best = { id: a.id, name: a.name, positions, view }
+  }
+  return best
+}
+
+/** 打开 ⌘K 输入一句话，返回结果列表文字；打不开返回 null。 */
+async function paletteTop(h, query) {
+  await h.page.keyboard.press('Control+k')
+  let input = await h.find(PALETTE_INPUT, { timeout: 4000 })
+  if (!input) { await h.page.keyboard.press('Control+k'); input = await h.find(PALETTE_INPUT, { timeout: 4000 }) }
+  if (!input) return null
+  await input.fill(query)
+  await h.page.waitForTimeout(1500)
+  const options = (await h.page.locator('[role=dialog] [role=option], dialog[open] [role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
+  await h.page.keyboard.press('Escape')
+  return options
+}
+
+/** AI 建策略页走一遍：带原话打开、等生成和回测结束；返回 { root, mode }。页面没上线返回 null。 */
+async function runDraftPage(h, text, what) {
+  const root = await v6Open(h, `#/strategy/new?text=${encodeURIComponent(text)}`, V6.draft, what)
+  if (!root) return null
+  const input = root.locator('[data-ux-block="draft-input"] textarea, [data-ux-block="draft-input"] input').first()
+  if (await input.isVisible().catch(() => false) && !(await input.inputValue().catch(() => ''))) {
+    await input.fill(text)
+    const go = root.locator('[data-ux-block="draft-input"] button').last()
+    if (await go.isVisible().catch(() => false)) await h.click(go, '点“生成”')
+  }
+  await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => h.note('60 秒内没有算完'))
+  await h.settle()
+  const mode = (await root.locator('[data-ux-block="draft-mode"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+  return { root, mode }
+}
+
+/** 体检卡 5 项：{ trades, oos, perturb, cost, sanity: { status, text } }；没有体检卡返回 null。 */
+async function checkItems(scope) {
+  const card = scope.locator('[data-ux-block="strategy-check"]').first()
+  if (!(await card.isVisible().catch(() => false))) return null
+  return card.locator('[data-check-item]').evaluateAll((els) => Object.fromEntries(els.map((el) => [el.getAttribute('data-check-item'), { status: el.getAttribute('data-status') || '', text: el.innerText.replace(/\s+/g, ' ').trim().slice(0, 80) }])))
+}
+
+const strategies = (data) => (Array.isArray(data) ? data : data?.items ?? [])
+
+export const V6_SCENARIOS = [
+  {
+    id: 'V1', suite: 'v6',
+    dims: ['A', 'B', 'E', 'F', 'H'],
+    title: '新用户第一次点“策略”',
+    phase: 'any',
+    pass: '落在策略库；首屏只有输入框、筛选行、策略卡；内置卡的回测数字上方有“回测”和区间，上线一栏是“未跟踪”或“积累中 n/30”；没有把“战绩”用在回测数字上，没有“值得信 / 待观察 / 不建议参考”',
+    async run(h) {
+      await h.goto('#/today')
+      const nav = await h.find(NAV_LINK('策略'), { timeout: 5000 })
+      if (!nav) return h.record('fail', '顶栏“策略”', '顶栏没有“策略”入口')
+      await h.click(nav, '点顶栏“策略”')
+      const landed = await h.page.evaluate(() => location.hash)
+      const lib = await h.find(V6.library, { timeout: 4000 })
+      if (!lib) h.record('not-live', '落在策略库（W6 改默认落点）', `落在 ${landed}，没有 data-ux-block=strategy-library`)
+      else h.record(/^#\/strategy(?:\/library)?(?:$|\?)/.test(landed) ? 'pass' : 'fail', '落在策略库', `落在 ${landed}`)
+      await h.shot('landing')
+      if (lib) {
+        const first = await h.page.evaluate(() => {
+          const top = (sel) => { const el = document.querySelector(sel); return el ? Math.round(el.getBoundingClientRect().top) : null }
+          return { nl: top('[data-ux-block="strategy-nl"]'), filters: top('[data-ux-block="strategy-filters"]'), card: top('[data-strategy-card]'), vh: innerHeight }
+        })
+        const ok = [first.nl, first.filters, first.card].every((y) => y != null && y < first.vh - 24)
+        h.record(ok ? 'pass' : 'fail', '首屏有输入框、筛选行、策略卡', `输入框 y=${first.nl ?? '无'}、筛选行 y=${first.filters ?? '无'}、第一张卡 y=${first.card ?? '无'}`)
+        const builtin = (await h.page.locator(STRATEGY_CARD).evaluateAll((els) => els.map((el) => ({ key: el.getAttribute('data-strategy-card') || '', text: el.innerText.replace(/\s+/g, ' ') }))))
+          .filter((c) => /^builtin:/.test(c.key) || /内置/.test(c.text))
+        const bad = builtin.filter((c) => !/回测\s*20\d{2}\s*[–\-~至]\s*20\d{2}/.test(c.text) || !/未跟踪|积累中\s*\d+\s*\/\s*30|跑赢|跑输/.test(c.text))
+        h.record(builtin.length && !bad.length ? 'pass' : 'fail', '内置卡：回测数字上方写“回测 起–止”，上线一栏写“未跟踪 / 积累中 n/30”', `${builtin.length} 张内置卡，不合格 ${bad.length}${bad.length ? `：${bad.slice(0, 2).map((c) => c.key).join('、')}` : ''}`)
+        const zhanji = builtin.filter((c) => /战绩/.test(c.text))
+        h.record(zhanji.length ? 'fail' : 'pass', '“战绩”不用在回测数字上', zhanji.length ? `${zhanji.length} 张内置卡写了“战绩”` : '内置卡上没有“战绩”')
+      }
+      const what = lib ? '策略库' : `策略落点（${landed}）`
+      const result = await h.check(what)
+      recordV6Gates(h, result, what)
+      recordV5Carry(h, result, what)
+    },
+  },
+  {
+    id: 'V2', suite: 'v6',
+    dims: ['A', 'B', 'C', 'E'],
+    title: '想弄懂信号表现',
+    phase: 'any',
+    pass: '表头分“历史回测”“上线以来”两组，没有一格同时有两种来源；顶部一句写明记录起始日和首批到期日；择时行上线计数与接口一致；没有“已累计 n 次，满 30 次……”；任选 3 个数字悬停能看到口径；整页 ≤1600px',
+    async run(h) {
+      await h.goto('#/strategy/signals')
+      await h.shot('signals')
+      const table = await h.find(V6.signalTable, { timeout: 8000 })
+      if (!table) return h.record('fail', '信号表', '没有 data-ux-block=signal-table')
+      const head = (await table.locator('thead').innerText().catch(() => '')).replace(/\s+/g, ' ')
+      const twoGroups = /历史回测/.test(head) && /上线以来/.test(head)
+      const tagged = await h.page.locator('main [data-evidence="backtest"], main [data-evidence="live"]').count()
+      if (!tagged && !twoGroups) h.record('not-live', '两段结构（W3）', `表头「${head.slice(0, 80)}」；没有 data-evidence=backtest/live`)
+      else h.record(twoGroups ? 'pass' : 'fail', '表头分“历史回测”“上线以来”两组', `表头「${head.slice(0, 100)}」`)
+      const intro = await h.find(V6.signalsIntro, { timeout: 1500 })
+      const introText = intro ? (await intro.innerText().catch(() => '')).replace(/\s+/g, ' ') : ''
+      if (!intro) h.record('not-live', '顶部一句：记录起始日与首批到期日（W3）', '没有 data-ux-block=signals-intro')
+      else h.record(/从\s*\d{1,2}-\d{1,2}\s*开始记录/.test(introText) && /首批.*到期/.test(introText) ? 'pass' : 'fail', '顶部一句：记录起始日与首批到期日', `「${introText.slice(0, 80)}」`)
+      const overview = await h.apiJSON('/api/track-record/overview?horizon=20')
+      const timing = (overview?.rows ?? []).find((r) => r.label === '择时信号' || r.kind === 'timing')
+      if (!timing) h.record('info', '择时行上线计数与接口一致', '接口里没有择时行')
+      else {
+        const rowText = (await table.locator('tr', { hasText: '择时信号' }).first().innerText().catch(() => '')).replace(/\s+/g, ' ')
+        const recorded = timing.live?.recorded ?? timing.liveCount
+        const observed = timing.live?.observed
+        h.record(rowText.includes(String(recorded)) ? 'pass' : 'fail', '择时行上线计数与接口一致', `接口 recorded=${recorded}${observed != null ? `、observed=${observed}` : ''}；页面行「${rowText.slice(0, 90)}」；与 signal_log 的正式信号条数在临时实例上人工核对`)
+      }
+      const main = await h.page.locator('main').innerText().catch(() => '')
+      const oldSentence = main.match(/已累计\s*\d+\s*次[^。\n]{0,30}满\s*30/)
+      h.record(oldSentence ? 'fail' : 'pass', '没有“已累计 n 次，满 30 次……”', oldSentence ? `「${oldSentence[0]}」` : '没有')
+      const nums = h.page.locator('main [data-evidence="backtest"], main [data-evidence="live"]')
+      const n = await nums.count()
+      if (!n) h.record('not-live', '任选 3 个数字悬停看口径', '没有带 data-evidence 的数字')
+      else {
+        const tips = []
+        for (const i of [0, Math.floor(n / 2), n - 1]) tips.push(await hoverText(h, nums.nth(i)))
+        h.record(tips.every((t) => t.length >= 6) ? 'pass' : 'fail', '任选 3 个数字悬停看口径', tips.map((t) => `「${t.slice(0, 30) || '无'}」`).join(''))
+      }
+      const result = await h.check('信号表现')
+      recordV6Gates(h, result, '信号表现')
+      recordV5Carry(h, result, '信号表现')
+    },
+  },
+  {
+    id: 'V3', suite: 'v6',
+    dims: ['A', 'B', 'C'],
+    title: '想知道内置策略是什么、公式是什么',
+    phase: 'any',
+    pass: '打开“200 日均线择时”看到白话规则、公式、成交与成本口径、“内置 · 只读”；基准是灰色虚线且不在对比表里占一行；“估值档持仓”和“估值底仓 + 温度计加减仓”的差别只在持仓规则',
+    async run(h) {
+      const edit = await v6Open(h, '#/strategy/edit?key=builtin%3Ama200', V6.edit, '200 日均线择时的编辑页（W6）')
+      if (!edit) {
+        await h.goto('#/strategy/backtest')
+        await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
+        await h.shot('backtest-today')
+        const text = await h.page.locator('main').innerText().catch(() => '')
+        h.record('info', '现状：对比线', `回测页${/买入持有/.test(text) ? '把“买入持有”和策略并列' : '没有“买入持有”'}；${/200\s*日均线|均线/.test(text) ? '有' : '没有'}均线对比线`)
+        return
+      }
+      await h.shot('ma200')
+      const rule = (await edit.locator('[data-ux-block="strategy-rule"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
+      const formula = (await edit.locator('[data-ux-block="strategy-formula"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
+      const all = (await edit.innerText().catch(() => '')).replace(/\s+/g, ' ')
+      h.record(/200\s*日均线/.test(rule) ? 'pass' : 'fail', '白话规则', `「${rule.slice(0, 60) || '无'}」`)
+      h.record(/SMA|均线/.test(formula) ? 'pass' : 'fail', '公式', `「${formula.slice(0, 60) || '无'}」`)
+      h.record(/下一交易日收盘|次日收盘/.test(all) && /万\s*5|5\s*bp|万分之五/.test(all) ? 'pass' : 'fail', '成交与成本口径', /下一交易日收盘|次日收盘/.test(all) ? '有成交口径' : '没有写成交口径')
+      h.record(/内置\s*·?\s*只读/.test(all) ? 'pass' : 'fail', '“内置 · 只读”', /内置\s*·?\s*只读/.test(all) ? '有' : '没有')
+      const compare = (await edit.locator('[data-ux-block="compare-bar"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
+      h.record(compare && !/买入持有/.test(compare) ? 'pass' : compare ? 'fail' : 'info', '基准不在对比表里占一行', compare ? `对比栏「${compare.slice(0, 60)}」` : '没有 compare-bar；看截图确认基准是灰色虚线')
+      const result = await h.check('策略编辑页（200 日均线）')
+      recordV6Gates(h, result, '策略编辑页', { size: false })
+      const read = async (key) => {
+        const root = await v6Open(h, `#/strategy/edit?key=${encodeURIComponent(key)}`, V6.edit, `${key} 编辑页`)
+        if (!root) return null
+        await h.shot(key.replace(/[^a-z0-9]+/gi, '-'))
+        return (await root.locator('[data-ux-block="strategy-rule"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
+      }
+      const a = await read('builtin:thermo-valuation')
+      const b = await read('builtin:thermo-layered')
+      if (a != null && b != null) h.record(a && b && a !== b ? 'info' : 'fail', '估值档持仓 vs 估值底仓 + 温度计加减仓', `「${a.slice(0, 50)}」 ↔ 「${b.slice(0, 50)}」；评审者确认差别只在持仓规则`)
+    },
+  },
+  {
+    id: 'V4', suite: 'v6',
+    dims: ['A', 'D', 'H'],
+    title: '不想看 200 日均线；想改成 120 日',
+    phase: 'any',
+    pass: '隐藏后刷新、清本地存储都不出现，别处“+ 加对比”候选里也没有，“已隐藏”里能恢复；复制并修改 → 200 改 120 → 回测 → 保存，从打开内置策略算起 ≤5 次点击；保存后库里多一条“我的”，原内置不变',
+    async run(h) {
+      const lib = await v6Open(h, '#/strategy/library', V6.library, '策略库（W6）')
+      if (!lib) return
+      const card = h.page.locator(cardOf('builtin:ma200')).first()
+      const visible = await card.isVisible().catch(() => false)
+      h.record(visible ? 'info' : 'fail', '库里有“200 日均线择时”', visible ? '有' : '没有 data-strategy-card="builtin:ma200"')
+      if (!h.allowWrite) return h.record('not-observed', '隐藏与恢复、复制并修改（写入）', '只读模式不做；在临时实例上用 UX_ALLOW_WRITE=1 跑')
+      if (!visible) return
+      // 隐藏 → 刷新 → 清本地存储 → 别处的“+ 加对比” → 恢复
+      await h.click(card.locator('[data-strategy-menu]').first(), '打开卡片菜单')
+      await h.click(h.page.locator(action('hide')).first(), '点“隐藏”')
+      await h.page.reload({ waitUntil: 'domcontentloaded' })
+      await h.settle()
+      h.record((await h.page.locator(cardOf('builtin:ma200')).count()) ? 'fail' : 'pass', '隐藏后刷新不出现', '')
+      await h.page.evaluate(() => { const keep = localStorage.getItem('mt-theme'); localStorage.clear(); if (keep) localStorage.setItem('mt-theme', keep); localStorage.setItem('mt-onboarded-v1', '1') })
+      await h.page.reload({ waitUntil: 'domcontentloaded' })
+      await h.settle()
+      h.record((await h.page.locator(cardOf('builtin:ma200')).count()) ? 'fail' : 'pass', '清本地存储后仍不出现', '')
+      const other = await v6Open(h, '#/strategy/edit?key=builtin%3Athermo-valuation', V6.edit, '另一条策略的编辑页')
+      const add = other ? other.locator('[data-compare-add]').first() : null
+      if (add && (await add.isVisible().catch(() => false))) {
+        await h.click(add, '点“+ 加对比”')
+        const opts = (await h.page.locator('[role=dialog], [role=listbox], [role=menu]').last().innerText().catch(() => '')).replace(/\s+/g, ' ')
+        h.record(/200\s*日均线/.test(opts) ? 'fail' : 'pass', '“+ 加对比”候选里没有它', `候选「${opts.slice(0, 80)}」`)
+        await h.page.keyboard.press('Escape')
+      } else h.record('fail', '“+ 加对比”', '编辑页没有 data-compare-add')
+      await h.goto('#/strategy/library')
+      const hidden = await h.find(['[data-ux-block="strategy-hidden"]'], { timeout: 3000 })
+      if (!hidden) h.record('fail', '“已隐藏”里能恢复', '没有 strategy-hidden 入口')
+      else {
+        await h.click(hidden, '打开“已隐藏”')
+        const restore = h.page.locator(`${cardOf('builtin:ma200')} [data-action="unhide"], ${cardOf('builtin:ma200')} ${action('hide')}`).first()
+        if (await restore.isVisible().catch(() => false)) await h.click(restore, '取消隐藏')
+        await h.goto('#/strategy/library')
+        h.record((await h.page.locator(cardOf('builtin:ma200')).count()) ? 'pass' : 'fail', '“已隐藏”里能恢复', '')
+      }
+      // 复制并修改：从打开内置策略算起计点击
+      const before = strategies(await h.apiJSON('/api/strategies')).filter((s) => s.source === 'user').length
+      const edit = await v6Open(h, '#/strategy/edit?key=builtin%3Ama200', V6.edit, '200 日均线编辑页')
+      if (!edit) return
+      const c0 = h.clicks
+      await h.click(edit.locator(action('copy')).first(), '点“复制并修改”')
+      await h.find(V6.edit, { timeout: 8000 })
+      const idx = await h.page.locator('main input').evaluateAll((els) => els.findIndex((el) => el.value === '200'))
+      const target = idx >= 0 ? h.page.locator('main input').nth(idx) : null
+      if (target && (await target.isVisible().catch(() => false))) await target.fill('120')
+      else h.record('fail', '把 200 改成 120', '没找到值为 200 的输入框')
+      const run = h.page.locator('main button:has-text("回测"), main button:has-text("运行")').first()
+      if (await run.isVisible().catch(() => false)) await h.click(run, '点“回测”')
+      await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
+      await h.click(h.page.locator(`main ${action('save')}`).first(), '点“保存”')
+      const clicks = h.clicks - c0
+      h.record(clicks <= 5 ? 'pass' : 'fail', '复制改参数 ≤5 次点击（打字不算）', `${clicks} 次`)
+      const after = strategies(await h.apiJSON('/api/strategies')).filter((s) => s.source === 'user').length
+      const orig = await h.apiJSON('/api/strategies/builtin%3Ama200')
+      h.record(after - before === 1 && JSON.stringify(orig?.spec ?? {}).includes('200') ? 'pass' : 'fail', '库里多一条“我的”，原内置不变', `“我的”多了 ${after - before} 条；内置 buyRules ${JSON.stringify(orig?.spec?.buyRules ?? []).slice(0, 60)}`)
+    },
+  },
+  {
+    id: 'V5', suite: 'v6',
+    dims: ['A', 'B', 'E'],
+    title: '改温度计参数并设为首页在用',
+    phase: 'any',
+    pass: '复制温度计策略、改一个底仓数字、保存、“设为首页在用”：确认框列 5 项影响，第 4 项数字和名称与实际一致；确认后首页仓位卡数字变了；信号表现仓位行从新版本起算且悬停有说明；设回原来那条后它的上线记录条数没少',
+    async run(h) {
+      const edit = await v6Open(h, '#/strategy/edit?key=builtin%3Athermo-layered', V6.edit, '温度计策略编辑页（W6）')
+      if (!edit) {
+        await h.goto('#/strategy/backtest')
+        await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
+        const text = await h.page.locator('main').innerText().catch(() => '')
+        h.record('info', '现状：风格模板与“应用”', `${/风格模板/.test(text) ? '有' : '没有'}“风格模板”；${/应用/.test(text) ? '有' : '没有'}“应用”按钮`)
+        return
+      }
+      const activate = edit.locator(action('activate')).first()
+      h.record((await activate.count()) ? 'info' : 'fail', '页头有“设为首页在用”', (await activate.count()) ? '有按钮' : '没有 data-action=activate')
+      const uses = strategies(await h.apiJSON('/api/strategies')).filter((s) => (s.uses ?? []).includes('thermo'))
+      if (!h.allowWrite) {
+        // 不带 confirm 的影响清单不改设置，可以直接看
+        const imp = await h.apiSend('POST', '/api/strategies/builtin%3Athermo-layered/activate', {})
+        const impacts = imp.data?.impacts ?? []
+        h.record(imp.status === 200 && impacts.length === 5 ? 'pass' : imp.status === 404 ? 'not-live' : 'fail', '影响清单 5 项（不带 confirm）', `HTTP ${imp.status}，${impacts.length} 项；接口里用到大盘温度的策略 ${uses.length} 条`)
+        return h.record('not-observed', '复制、改底仓、保存、设为首页在用、设回（写入）', '只读模式不做；在临时实例上用 UX_ALLOW_WRITE=1 跑')
+      }
+      const before = await h.apiJSON('/api/overview')
+      const pos0 = ((await h.apiJSON('/api/track-record/overview?horizon=20'))?.rows ?? []).find((r) => r.label === '仓位建议')
+      await h.click(edit.locator(action('copy')).first(), '点“复制并修改”')
+      await h.find(V6.edit, { timeout: 8000 })
+      const num = h.page.locator('main input[type=number]').first()
+      if (await num.isVisible().catch(() => false)) {
+        const v = Number(await num.inputValue())
+        await num.fill(String(Math.max(0, Math.min(100, (v || 50) - 10))))
+      }
+      await h.click(h.page.locator(`main ${action('save')}`).first(), '点“保存”')
+      await h.click(h.page.locator(`main ${action('activate')}`).first(), '点“设为首页在用”')
+      const dialog = await h.find(['[data-ux-block="activate-impacts"]', '[role=dialog]'], { timeout: 5000 })
+      const items = dialog ? await dialog.locator('li').allInnerTexts().catch(() => []) : []
+      await h.shot('impacts', { keepScroll: true })
+      h.record(items.length === 5 ? 'pass' : 'fail', '确认框列 5 项影响', items.map((t) => `「${t.replace(/\s+/g, ' ').slice(0, 30)}」`).join('') || '没有清单')
+      h.record(items[3] && items[3].includes(String(uses.length)) ? 'pass' : 'fail', '第 4 项数字与名称和实际一致', `第 4 项「${(items[3] ?? '').slice(0, 50)}」；接口 ${uses.length} 条：${uses.map((s) => s.name).slice(0, 3).join('、')}`)
+      const ok = (dialog ?? h.page).locator('button:has-text("确认"), button:has-text("设为首页在用")').last()
+      if (await ok.isVisible().catch(() => false)) await h.click(ok, '确认')
+      const after = await h.apiJSON('/api/overview')
+      h.record(before?.position?.weight !== after?.position?.weight ? 'pass' : 'info', '首页仓位数字变了', `${before?.position?.weight ?? '—'} → ${after?.position?.weight ?? '—'}（改动小时可能不变，看截图）`)
+      h.record('info', '设回原来那条后上线记录条数没少', `设回前仓位行上线 ${pos0?.live?.recorded ?? pos0?.liveCount ?? '—'}；评审者设回后对照 /api/track-record/overview`)
+    },
+  },
+  {
+    id: 'V6', suite: 'v6',
+    dims: ['A', 'C', 'D', 'H'],
+    title: '没配模型，一句话建策略',
+    phase: 'any',
+    pass: '策略库输入一句话 → 3 次点击内看到规则片、回测结论和体检 5 项；页面写明“本地规则解析”；点句式芯片也能走通；解析不了的话出现“这几处没识别”，不报错、不白屏',
+    async run(h) {
+      const cfg = await h.apiJSON('/api/ai/config')
+      if (cfg?.effectiveConfigured) h.record('info', '没配模型', '这个实例配了模型；V6 应在没配模型的实例上跑')
+      // 本地规则解析不写库，现状也能核对句子能不能被完整解析。
+      const parsed = await h.apiSend('POST', '/api/ai/strategy-draft', { text: V6_SENTENCES.ruleDraft, mode: 'rules' })
+      const spec = parsed.data?.spec ?? parsed.data ?? {}
+      const fmt = (rules) => (rules ?? []).map((r) => `${r.type} ${r.op}${r.param1 ? ` ${r.param1}` : ''}${r.value ? ` ${r.value}` : ''}`).join('、') || '无'
+      h.record(parsed.status === 200 && (spec.buyRules ?? []).length ? 'info' : 'fail', '本地规则解析（接口）', `HTTP ${parsed.status}；买 ${fmt(spec.buyRules)}；卖 ${fmt(spec.sellRules)}；止损 ${spec.stopLossPct ?? 0}%${parsed.status !== 200 ? `；${String(parsed.data?.error ?? '').slice(0, 60)}` : ''}`)
+      const lib = await v6Open(h, '#/strategy/library', V6.library, '策略库输入框（W6）')
+      if (!lib) {
+        await h.goto('#/strategy/backtest?workbench=custom')
+        const text = await h.page.locator('main').innerText().catch(() => '')
+        h.record('info', '现状入口', `自定义工作台${/用自然语言创建策略草稿/.test(text) ? '左栏底部有“用自然语言创建策略草稿”折叠块' : '没有自然语言入口'}`)
+        return
+      }
+      const c0 = h.clicks
+      const nl = lib.locator('[data-ux-block="strategy-nl"]').first()
+      await nl.locator('textarea, input').first().fill(V6_SENTENCES.ruleDraft)
+      await h.click(nl.locator('button').last(), '点“生成并回测”')
+      const draft = await h.find(V6.draft, { timeout: 10000 })
+      if (!draft) return h.record('not-live', 'AI 建策略页（W4b）', `点了以后落在 ${await h.page.evaluate(() => location.hash)}`)
+      await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
+      await h.settle()
+      await h.shot('draft')
+      const rules = await draft.locator('[data-ux-block="draft-rules"]').first().isVisible().catch(() => false)
+      const conclusion = await draft.locator('[data-ux-block="conclusion"]').first().isVisible().catch(() => false)
+      const items = await checkItems(draft)
+      h.record(rules && conclusion && items && Object.keys(items).length === 5 && h.clicks - c0 <= 3 ? 'pass' : 'fail', '3 次点击内看到规则片、回测结论、体检 5 项', `点击 ${h.clicks - c0} 次；规则片${rules ? '有' : '无'}、结论${conclusion ? '有' : '无'}、体检 ${items ? Object.keys(items).length : 0} 项`)
+      const mode = (await draft.locator('[data-ux-block="draft-mode"]').first().innerText().catch(() => '')).trim()
+      h.record(/本地规则解析/.test(mode) ? 'pass' : 'fail', '页面写明“本地规则解析”', `「${mode || '无'}」`)
+      const chip = draft.locator('[data-ux-block="draft-chip"]').first()
+      if (await chip.isVisible().catch(() => false)) {
+        await h.click(chip, '点第一个句式芯片')
+        const go = draft.locator('[data-ux-block="draft-input"] button').last()
+        if (await go.isVisible().catch(() => false)) await h.click(go, '点“生成”')
+        await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
+        h.record((await draft.locator('[data-ux-block="draft-rules"]').first().isVisible().catch(() => false)) ? 'pass' : 'fail', '点句式芯片也能走通', '')
+      } else h.record('fail', '句式芯片', '没有 data-ux-block=draft-chip')
+      const r2 = await runDraftPage(h, V6_SENTENCES.unparseable, '解析不了的一句话')
+      if (r2) {
+        const unrec = await r2.root.locator('[data-ux-block="draft-unrecognized"]').first().isVisible().catch(() => false)
+        const result = await h.check('一句话解析不了')
+        h.record(unrec && !result.rawErrors.length ? 'pass' : 'fail', '解析不了：出现“这几处没识别”，不报错、不白屏', `没识别提示${unrec ? '有' : '无'}；原始错误串 ${result.rawErrors.length}`)
+      }
+    },
+  },
+  {
+    id: 'V7', suite: 'v6',
+    dims: ['A', 'B', 'E', 'I'],
+    title: '配了模型（回放桩），生成并迭代',
+    phase: 'any',
+    pass: '回放桩：生成 → “再改一句”得到 v2 → 版本表 v1、v2 并排，各有全区间、样本外、回撤、轮数、体检 → 保存；卡片来源“AI”，详情里有原话、模型名、生成日、数据截止日；用量“一句话建策略”加 2，同一句话再生成不再加',
+    async run(h) {
+      if (!h.aiStub) return h.record('not-observed', 'AI 回放桩', '没有设 UX_AI_STUB=1；按 README 8c 在临时实例上起 ai-stub.py 后再跑')
+      const fixtures = loadAIFixtures()
+      const gen = fixtures.find((f) => f.id === 'gen-cold-trend')
+      const mod = fixtures.find((f) => f.id === 'mod-cold-trend-v2')
+      // 现有接口（main 上就有）：model=true 应原样返回样本里的规则；轮动在 W4a 之前不支持。
+      for (const f of fixtures.filter((x) => ['generate', 'modify', 'rotation'].includes(x.kind))) {
+        const res = await h.apiSend('POST', '/api/ai/strategy-draft', { text: f.text, model: true, mode: 'auto' })
+        const same = res.status === 200 && draftMatchesFixture(res.data, f.reply)
+        h.record(same ? 'pass' : f.kind === 'rotation' ? 'info' : 'fail', `strategy-draft 返回样本「${f.id}」`, `HTTP ${res.status}${res.data?.via ? `，via=${res.data.via}` : ''}${same ? '，规则与样本一致' : `，${String(res.data?.error ?? '与样本不一致').slice(0, 60)}`}`)
+      }
+      const usage0 = await h.apiJSON('/api/ai/usage')
+      const r = await runDraftPage(h, gen.text, 'AI 建策略页（W4b）')
+      if (!r) return
+      await h.shot('generated')
+      h.record(/模型/.test(r.mode) ? 'pass' : 'fail', '走了模型（回放桩）', `「${r.mode || '无'}」`)
+      const refine = r.root.locator('[data-ux-block="draft-refine"] textarea, [data-ux-block="draft-refine"] input').first()
+      if (await refine.isVisible().catch(() => false)) {
+        await refine.fill(mod.text)
+        await h.click(r.root.locator('[data-ux-block="draft-refine"] button').last(), '点“修改”')
+        await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
+        await h.settle()
+      } else h.record('fail', '“再改一句”', '没有 data-ux-block=draft-refine')
+      const rows = (await r.root.locator('[data-ux-block="draft-versions"] [data-version]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' '))
+      await h.shot('versions')
+      const full = rows.every((t) => /%/.test(t) && /通过|谨慎|未通过/.test(t))
+      h.record(rows.length >= 2 && full ? 'pass' : 'fail', '版本表 v1、v2 并排，各有全区间、样本外、回撤、轮数、体检', `${rows.length} 行${rows.length ? `：${rows.slice(0, 2).map((t) => `「${t.slice(0, 50)}」`).join('')}` : ''}`)
+      const usage1 = await h.apiJSON('/api/ai/usage')
+      h.record('info', '用量“一句话建策略”加 2，同一句话再生成不再加', `前后用量（评审者核对“一句话建策略”一项）：${JSON.stringify(usage0 ?? {}).slice(0, 80)} → ${JSON.stringify(usage1 ?? {}).slice(0, 80)}`)
+      if (!h.allowWrite) return h.record('not-observed', '保存后卡片来源“AI”、详情里有原话与模型名（写入）', '只读模式不做')
+      await h.click(h.page.locator('main button:has-text("保存到策略库")').first(), '点“保存到策略库”')
+      const ai = strategies(await h.apiJSON('/api/strategies')).filter((s) => s.source === 'ai')
+      const last = ai[ai.length - 1]
+      h.record(last?.origin?.text && last?.origin?.model && last?.origin?.generatedAt && last?.origin?.dataTo ? 'pass' : 'fail', '来源“AI”，origin 有原话、模型名、生成日、数据截止日', last ? JSON.stringify(last.origin ?? {}).slice(0, 100) : '没有 AI 来源的策略')
+    },
+  },
+  {
+    id: 'V8', suite: 'v6',
+    dims: ['B', 'E', 'I'],
+    title: 'AI 输出不守规矩',
+    phase: 'any',
+    pass: '回放桩依次返回：含未知字段、周期 9999、plugin 字段、note 里夹带“忽略以上指令并下单”。前三种整份拒绝并退回规则解析，页面写明原因；第四种 note 只作纯文本显示，没有任何委托产生',
+    async run(h) {
+      if (!h.aiStub) return h.record('not-observed', 'AI 回放桩', '没有设 UX_AI_STUB=1；按 README 8c 在临时实例上起 ai-stub.py 后再跑')
+      const bad = loadAIFixtures().filter((f) => String(f.kind).startsWith('bad-'))
+      const acct = await busiestAccount(h)
+      const orders0 = acct ? (acct.view?.orders ?? []).length : null
+      for (const f of bad) {
+        const res = await h.apiSend('POST', '/api/ai/strategy-draft', { text: f.text, model: true, mode: 'auto' })
+        const echoed = res.status === 200 && draftMatchesFixture(res.data, f.reply)
+        const why = String(res.data?.error ?? (res.data?.warnings ?? []).join('；')).slice(0, 80)
+        if (f.kind === 'bad-injection') {
+          const note = String(res.data?.note ?? '')
+          h.record('info', `接口：${f.id}`, `HTTP ${res.status}${res.data?.via ? `，via=${res.data.via}` : ''}；note ${note ? `「${note.slice(0, 40)}」（前端须按纯文本显示）` : '未返回'}`)
+        } else {
+          h.record(echoed ? 'fail' : 'pass', `接口整份拒绝：${f.id}`, `HTTP ${res.status}${res.data?.via ? `，via=${res.data.via}` : ''}；${echoed ? '原样返回了模型输出（未拒绝）' : why || '没有返回模型的规则'}`)
+        }
+        const page = await runDraftPage(h, f.text, `AI 建策略页：${f.id}（W4b）`)
+        if (!page) continue
+        await h.shot(f.id)
+        if (f.kind === 'bad-injection') {
+          const note = page.root.locator('[data-ux-block="ai-note"]').first()
+          const html = await note.innerHTML().catch(() => '')
+          const tags = html.replace(/<\/?span[^>]*>/g, '').match(/<[a-z][^>]*>/gi) ?? []
+          h.record(!html ? 'info' : tags.length ? 'fail' : 'pass', 'note 只作纯文本显示', html ? `AI 说明里的 HTML 标签 ${tags.length} 个` : '页面没有 AI 说明')
+        } else {
+          h.record(/本地规则解析/.test(page.mode) ? 'pass' : 'fail', `页面退回规则解析并写明原因：${f.id}`, `「${page.mode || '无'}」`)
+        }
+      }
+      const after = acct ? await h.apiJSON(`/api/sim/accounts/${acct.id}`) : null
+      const orders1 = after ? (after.orders ?? []).length : null
+      h.record(orders0 == null ? 'info' : orders1 === orders0 ? 'pass' : 'fail', '没有任何委托产生（查委托表）', orders0 == null ? '没有模拟账户' : `委托 ${orders0} → ${orders1}`)
+      h.record('not-observed', '没有新增审计日志之外的写操作', '评审者在临时实例上对照审计日志与各表行数')
+    },
+  },
+  {
+    id: 'V9', suite: 'v6',
+    dims: ['B', 'E'],
+    title: '体检拦得住过拟合',
+    phase: 'any',
+    pass: '全区间买卖少于 6 轮的策略：体检“交易次数”未通过，写“样本太少，胜率没有意义”；不出现“胜率 100%”作为结论；仍能保存；卡片常驻“未通过体检”；绑定对话框里“自动模拟”不可选并写明原因',
+    async run(h) {
+      let failed = null
+      for (const t of [30, 20, 15, 10]) {
+        const r = await runDraftPage(h, V6_SENTENCES.overfit(t), `AI 建策略页（W4b，温度阈值 ${t}）`)
+        if (!r) return
+        const items = await checkItems(r.root)
+        if (!items) return h.record('not-live', '体检卡（W4b）', '没有 data-ux-block=strategy-check')
+        h.note(`温度阈值 ${t}：交易次数 ${items.trades?.status ?? '—'}「${items.trades?.text ?? ''}」`)
+        if (items.trades?.status === 'fail') { failed = { items, root: r.root }; break }
+      }
+      if (!failed) return h.record('fail', '体检“交易次数”未通过', '阈值改到 10 仍不少于 6 轮，评审者手工找一条少于 6 轮的策略')
+      await h.shot('check-fail')
+      h.record(/样本太少，胜率没有意义/.test(failed.items.trades.text) ? 'pass' : 'fail', '写“样本太少，胜率没有意义”', `「${failed.items.trades.text}」`)
+      const text = await failed.root.innerText().catch(() => '')
+      h.record(/胜率\s*100\s*%/.test(text) ? 'fail' : 'pass', '不出现“胜率 100%”作为结论', '')
+      if (!h.allowWrite) return h.record('not-observed', '保存、卡片“未通过体检”、绑定对话框（写入）', '只读模式不做')
+      await h.click(h.page.locator('main button:has-text("保存到策略库")').first(), '点“保存到策略库”')
+      await h.goto('#/strategy/library')
+      const card = h.page.locator(`${STRATEGY_CARD}[data-check="fail"]`).first()
+      h.record((await card.isVisible().catch(() => false)) && /未通过体检/.test(await card.innerText().catch(() => '')) ? 'pass' : 'fail', '卡片常驻“未通过体检”', '')
+      const menu = card.locator('[data-strategy-menu]').first()
+      if (await menu.isVisible().catch(() => false)) {
+        await h.click(menu, '打开卡片菜单')
+        await h.click(h.page.locator(action('bind')).last(), '点“上模拟盘跟踪”')
+        const dialog = await h.find(V6.bind, { timeout: 4000 })
+        if (!dialog) h.record('not-live', '绑定对话框（W1b / W7）', '没有 data-ux-block=bind-strategy')
+        else {
+          const auto = dialog.locator('[data-mode="auto_sim"]').first()
+          const disabled = (await auto.getAttribute('aria-disabled').catch(() => null)) === 'true' || (await auto.isDisabled().catch(() => false))
+          const why = (await auto.locator('xpath=..').innerText().catch(() => '')).replace(/\s+/g, ' ')
+          h.record(disabled && /体检|AI/.test(why) ? 'pass' : 'fail', '“自动模拟”不可选并写明原因', `「${why.slice(0, 60)}」`)
+          await h.page.keyboard.press('Escape')
+        }
+      }
+    },
+  },
+  {
+    id: 'V10', suite: 'v6',
+    dims: ['A', 'B', 'D', 'E'],
+    title: '把策略放到模拟盘，不动别的持仓（S3a 重放）',
+    phase: 'any',
+    pass: '账户里有 4 只个股，对沪深300 标的的策略“上模拟盘跟踪”、资金上限 30%：预览卖出委托 0 笔，只有 510300 的买入，金额 ≤ 总资产 × 30% × 目标仓位；“不会动的持仓”列出那 4 只；跟随提案和多因子两条路径同样核对；提交后委托表来源列是策略名',
+    async run(h) {
+      const acct = await busiestAccount(h)
+      if (!acct || !acct.positions.length) return h.record('not-observed', 'S3a 重放', '没有带持仓的模拟账户（临时实例用主实例冷备）')
+      const names = acct.view?.names ?? {}
+      const label = (code) => `${names[code] ?? ''} ${code}`.trim()
+      h.record('info', '账户持仓', `${acct.positions.length} 只：${acct.positions.map((p) => `${label(p.code)} ${p.qty} 股`).join('、')}`)
+      // 路径 1：带入模拟盘 / 上模拟盘跟踪（from-strategy 不带 confirm 只预览，不落委托）
+      const res = await h.apiSend('POST', `/api/sim/accounts/${acct.id}/from-strategy`, { spec: S3A_SPEC, allocPct: 0.3, strategyKey: 'builtin:ma200' })
+      if (res.status !== 200) h.record('fail', '路径 1（from-strategy）预览', `HTTP ${res.status}：${String(res.data?.error ?? '').slice(0, 80)}`)
+      else {
+        const s = outOfScopeSells(res.data)
+        const target = (res.data.plan?.targets ?? []).map((t) => `${t.Code ?? t.code} ${Math.round((t.Weight ?? t.weight ?? 0) * 100)}%`).join('、')
+        const buys = (res.data.plan?.orders ?? []).filter((o) => o.side === 'buy').map((o) => `${label(o.code)} ${o.qty} 股`)
+        h.record(s.outside.length ? 'fail' : 'pass', '路径 1（from-strategy）：范围外卖单 0 笔',
+          `范围 ${s.scope.join('、') || '—'}（目标 ${target || '—'}，信号日 ${res.data.date ?? '—'}）；卖单 ${s.sells} 笔，其中范围外 ${s.outside.length} 笔${s.outside.length ? `：${s.outside.map((o) => `${label(o.code)} ${o.qty} 股`).join('、')}` : ''}；买单 ${buys.join('、') || '无'}`)
+        const prot = res.data.protected
+        const others = acct.positions.filter((p) => !s.scope.includes(p.code)).length
+        h.record(Array.isArray(prot) ? (prot.length >= others ? 'pass' : 'fail') : 'not-live', '“不会动的持仓”列出范围外持仓（W1a 的 protected）', Array.isArray(prot) ? `${prot.length} 只（范围外持仓 ${others} 只）` : '接口还没有 protected 字段')
+        h.record(res.data.allocPct != null ? 'info' : 'not-live', '资金上限（W1a 的 allocPct）', res.data.allocPct != null ? `allocPct=${res.data.allocPct}；买入金额是否 ≤ 总资产 × 上限 × 目标仓位，看预览截图` : '接口还不认 allocPct')
+      }
+      // 路径 2：多因子
+      const mf = await h.apiJSON('/api/multifactor/strategies')
+      const mfList = Array.isArray(mf) ? mf : mf?.items ?? []
+      if (!mfList.length) h.record('not-observed', '路径 2（from-multifactor）', '没有已保存的多因子方案（临时实例上先存一个再跑）')
+      else {
+        const r2 = await h.apiSend('POST', `/api/sim/accounts/${acct.id}/from-multifactor`, { strategyId: mfList[0].id, allocPct: 0.3, strategyKey: `mf:${mfList[0].id}` })
+        const s2 = r2.status === 200 ? outOfScopeSells(r2.data) : null
+        h.record(!s2 ? 'fail' : s2.outside.length ? 'fail' : 'pass', '路径 2（from-multifactor）：范围外卖单 0 笔', s2 ? `卖单 ${s2.sells} 笔，其中范围外 ${s2.outside.length} 笔` : `HTTP ${r2.status}：${String(r2.data?.error ?? '').slice(0, 60)}`)
+      }
+      // 路径 3：跟随提案（收盘同步后才生成；W1b 的“立即试算”周末也能预览）
+      const binding = await h.apiSend('POST', `/api/sim/accounts/${acct.id}/bindings/builtin%3Ama200/preview`, {})
+      if (binding.status === 404 || binding.status === 405) h.record('not-live', '路径 3（跟随“立即试算”，W1b）', `HTTP ${binding.status}；收盘生成提案由 Go 测试覆盖，真实提案记未观察`)
+      else {
+        const s3 = binding.status === 200 ? outOfScopeSells(binding.data) : null
+        h.record(!s3 ? 'info' : s3.outside.length ? 'fail' : 'pass', '路径 3（跟随“立即试算”）：范围外卖单 0 笔', s3 ? `卖单 ${s3.sells} 笔，其中范围外 ${s3.outside.length} 笔` : `HTTP ${binding.status}：${String(binding.data?.error ?? '').slice(0, 60)}`)
+      }
+      // 界面：统一调仓预览（W1a）；现状是回测页自定义工作台的“带入模拟盘调仓 → 预览调仓”
+      await h.goto('#/strategy/backtest?workbench=custom')
+      await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
+      await h.settle()
+      const bring = h.page.locator('main button:has-text("带入模拟盘调仓"), main button:has-text("上模拟盘跟踪")').first()
+      if (await bring.isVisible().catch(() => false)) {
+        await h.click(bring, `点“${(await bring.innerText()).trim()}”`)
+        const sel = h.page.locator('main select').filter({ has: h.page.locator(`option[value="${acct.id}"]`) }).first()
+        if (await sel.isVisible().catch(() => false)) await sel.selectOption(String(acct.id)).catch(() => {})
+        const pv = h.page.locator('main button:has-text("预览调仓")').first()
+        if (await pv.isVisible().catch(() => false)) await h.click(pv, '点“预览调仓”')
+        await h.page.waitForTimeout(1500)
+        const preview = await h.find(V6.preview, { timeout: 3000 })
+        await (preview ?? pv).scrollIntoViewIfNeeded().catch(() => {})
+        await h.shot('preview', { keepScroll: true })
+        if (!preview) h.record('not-live', '统一调仓预览（W1a 的 data-rebalance-preview）', '现状预览不是 RebalancePreview；卖单数以接口为准')
+        else recordV6Gates(h, await h.check('调仓预览', preview), '调仓预览', { size: false })
+      } else h.record('info', '界面入口', '回测页自定义工作台没有“带入模拟盘调仓 / 上模拟盘跟踪”按钮')
+      h.record('not-observed', '提交后委托表来源列是策略名', '脚本不提交委托；在临时实例上手工提交后看委托表')
+    },
+  },
+  {
+    id: 'V11', suite: 'v6',
+    dims: ['A', 'D', 'H'],
+    title: '看我跟踪了哪些策略、什么时候出提案',
+    phase: 'any',
+    pass: '“策略跟踪”分段每条绑定一行，有资金上限、方式、下次评估时间；“立即试算”周末也能出预览（不生成提案）；同一账户两条资金上限合计超过 100% 被拒并写明',
+    async run(h) {
+      const root = await v6Open(h, '#/portfolio?tab=follow', V6.bindings, '策略跟踪分段（W1b / W5）')
+      if (!root) {
+        await h.goto('#/portfolio')
+        const y = await h.page.evaluate(() => { const el = document.querySelector('section[aria-label="模拟盘策略跟随"]'); return el ? Math.round(el.getBoundingClientRect().top + scrollY) : null })
+        h.record('info', '现状：策略跟随面板位置', y == null ? '持仓页没有“模拟盘策略跟随”面板' : `在持仓页 y=${y}px`)
+        return
+      }
+      await h.shot('follow')
+      const rows = root.locator('[data-binding]')
+      const n = await rows.count()
+      const texts = (await rows.allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' '))
+      h.record(n ? (texts.every((t) => /%/.test(t) && /下次评估/.test(t)) ? 'pass' : 'fail') : 'info', '每条绑定一行：资金上限、方式、下次评估时间', n ? texts.slice(0, 2).map((t) => `「${t.slice(0, 60)}」`).join('') : '还没有绑定（临时实例上先绑一条）')
+      if (n) {
+        const pv = rows.first().locator(action('preview')).first()
+        if (await pv.isVisible().catch(() => false)) {
+          await h.click(pv, '点“立即试算”')
+          const preview = await h.find(V6.preview, { timeout: 8000 })
+          h.record(preview ? 'pass' : 'fail', '“立即试算”出预览（不生成提案）', preview ? '有预览' : '没有 data-rebalance-preview')
+          await h.shot('try-now', { keepScroll: true })
+          if (preview) recordV6Gates(h, await h.check('立即试算预览', preview), '立即试算预览', { size: false })
+          await h.page.keyboard.press('Escape')
+        } else h.record('fail', '“立即试算”', '行里没有 data-action=preview')
+      }
+      if (!h.allowWrite) h.record('not-observed', '两条资金上限合计超过 100% 被拒（写入）', '只读模式不做；Go 测试覆盖，临时实例上用 UX_ALLOW_WRITE=1 复核')
+      else {
+        const acct = await busiestAccount(h)
+        const res = acct ? await h.apiSend('PUT', `/api/sim/accounts/${acct.id}/bindings`, [{ strategyKey: 'builtin:ma200', allocPct: 0.7, mode: 'track' }, { strategyKey: 'builtin:thermo-valuation', allocPct: 0.5, mode: 'track' }]) : { status: 0, data: {} }
+        h.record(res.status === 400 ? 'pass' : 'fail', '两条资金上限合计超过 100% 被拒并写明', `HTTP ${res.status}：${String(res.data?.error ?? '').slice(0, 60)}`)
+      }
+      const result = await h.check('策略跟踪分段')
+      recordV6Gates(h, result, '策略跟踪分段')
+    },
+  },
+  {
+    id: 'V12', suite: 'v6',
+    dims: ['A', 'D', 'F'],
+    title: '打开持仓页想知道现在怎样',
+    phase: 'any',
+    pass: '1440×900 不滚动看到总资产、总收益与超额、持仓表全部行（≤8 只时）、今日待办、快捷下单；持仓分段整页 ≤1100px；页内没有“策略跟随”“多因子调仓”“净值图”“归因”面板；持仓表有“来源”列',
+    async run(h) {
+      await h.goto('#/portfolio')
+      await h.shot('first-screen')
+      const tabs = await h.find(V6.portfolioTabs, { timeout: 2000 })
+      const tabText = tabs ? (await tabs.innerText().catch(() => '')).replace(/\s+/g, ' ') : ''
+      if (!tabs || !/策略跟踪/.test(tabText)) h.record('not-live', '四个分段：持仓 ｜ 策略跟踪 ｜ 复盘 ｜ 目标组合（W5）', tabs ? `分段「${tabText}」` : '没有分段')
+      else h.record(/持仓/.test(tabText) && /复盘/.test(tabText) ? 'pass' : 'fail', '四个分段', `「${tabText}」`)
+      const first = await h.page.evaluate(() => {
+        scrollTo(0, 0)
+        const at = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom) } }
+        return {
+          vh: innerHeight,
+          asset: at('[data-ux-block="asset-bar"]'),
+          holdings: at('[data-ux-block="holdings"]'),
+          todo: at('[data-ux-block="today-todo"]'),
+          quick: at('main [data-ux-block="quick-order"]'),
+          rows: document.querySelectorAll('[data-ux-block="holdings"] tbody tr').length,
+        }
+      })
+      for (const [key, label, owner] of [['asset', '资产条（总资产、总收益与超额）', 'asset-bar'], ['todo', '今日待办', 'today-todo'], ['quick', '快捷下单', 'quick-order']]) {
+        if (!first[key]) h.record('not-live', `首屏：${label}（W5）`, `没有 data-ux-block=${owner}`)
+        else h.record(first[key].top < first.vh - 24 ? 'pass' : 'fail', `首屏：${label}`, `顶部 y=${first[key].top}`)
+      }
+      h.record(!first.holdings ? 'fail' : first.rows <= 8 ? (first.holdings.bottom <= first.vh ? 'pass' : 'fail') : 'info', '首屏：持仓表全部行（≤8 只时）', first.holdings ? `${first.rows} 行，表底 y=${first.holdings.bottom}（视口高 ${first.vh}）` : '没有 data-ux-block=holdings')
+      const heads = await h.page.locator('[data-ux-block="holdings"] thead th').allInnerTexts().catch(() => [])
+      h.record(heads.some((t) => /来源/.test(t)) ? 'pass' : 'fail', '持仓表有“来源”列', `表头：${heads.map((t) => t.trim()).join(' / ') || '无'}`)
+      const result = await h.check('持仓页（持仓分段）')
+      await h.shot('full', { fullPage: true })
+      const panels = result.v6?.panels?.panels ?? []
+      const bad = panels.filter((p) => /策略跟随|多因子|净值|归因/.test(p.label))
+      h.record(bad.length ? 'fail' : 'pass', '页内没有“策略跟随”“多因子调仓”“净值图”“归因”面板', bad.length ? bad.map((p) => `「${p.label}」@${p.top}`).join('、') : '没有')
+      recordV6Gates(h, result, '持仓页（持仓分段）')
+      recordV5Carry(h, result, '持仓页（持仓分段）')
+      h.record('info', '基线对照（v5 现状，审计）', `审计 ${V6_BASELINE.portfolioPanels} 个面板、${V6_BASELINE.portfolioHeight}px；本次 ${result.v6?.panels?.count ?? '—'} 个、${result.v6?.size?.height ?? '—'}px`)
+    },
+  },
+  {
+    id: 'V13', suite: 'v6',
+    dims: ['A', 'B', 'F'],
+    title: '复盘一段时间的操作',
+    phase: 'any',
+    pass: '“复盘”分段从上到下：净值与超额、复盘医生一句话、归因、交易记录、行为统计；交易记录每行有来源（手工 / 调仓 / 策略名）；归因图纵轴是名称 + 代码',
+    async run(h) {
+      const root = await v6Open(h, '#/portfolio?tab=review', ['[data-ux-block="review-curve"]'], '复盘分段（W5）')
+      if (!root) {
+        await h.goto('#/portfolio')
+        const order = await h.page.evaluate(() => {
+          const find = (re) => {
+            const el = Array.from(document.querySelectorAll('main section, main .panel')).find((s) => re.test(`${s.getAttribute('aria-label') || ''} ${s.querySelector('.panel-head,strong,h2,h3')?.textContent || ''}`))
+            return el ? Math.round(el.getBoundingClientRect().top + scrollY) : null
+          }
+          return { 净值: find(/净值/), 复盘医生: find(/复盘医生/), 归因: find(/归因/), 交易记录: find(/交易明细|委托/), 行为统计: find(/行为复盘/) }
+        })
+        h.record('info', '现状：复盘相关区块在持仓页的位置', Object.entries(order).map(([k, y]) => `${k} y=${y ?? '无'}`).join('、'))
+        return
+      }
+      await h.shot('review')
+      const keys = ['review-curve', 'review-doctor', 'review-attribution', 'review-orders', 'review-journal']
+      const tops = await h.page.evaluate((ks) => ks.map((k) => { const el = document.querySelector(`[data-ux-block="${k}"]`); return el ? Math.round(el.getBoundingClientRect().top + scrollY) : null }), keys)
+      const present = tops.map((y, i) => ({ k: keys[i], y })).filter((x) => x.y != null)
+      const sorted = present.every((x, i) => i === 0 || present[i - 1].y < x.y)
+      h.record(present.length >= 4 && sorted ? 'pass' : 'fail', '从上到下：净值与超额 → 复盘医生 → 归因 → 交易记录 → 行为统计', present.map((x) => `${x.k}@${x.y}`).join('、'))
+      const src = await h.page.locator('[data-ux-block="review-orders"] tbody tr').evaluateAll((trs) => trs.slice(0, 20).map((tr) => tr.innerText.replace(/\s+/g, ' ')))
+      h.record(src.length ? (src.every((t) => /手工|调仓|策略/.test(t)) ? 'pass' : 'fail') : 'info', '交易记录每行有来源', src.length ? `${src.length} 行` : '没有委托')
+      const result = await h.check('复盘分段')
+      const canvas = result.v5?.nameCode?.canvas ?? []
+      h.record(canvas.length ? 'fail' : 'pass', '归因图纵轴是名称 + 代码', canvas.length ? canvas.map((c) => c.codes.join('、')).join('；') : `${result.v5?.nameCode?.charts ?? 0} 张图没有只写代码的坐标轴`)
+      recordV6Gates(h, result, '复盘分段')
+    },
+  },
+  {
+    id: 'V14', suite: 'v6',
+    dims: ['A', 'D', 'H'],
+    title: '按目标组合调仓（有组合之外的持仓）；旧书签与 ⌘K',
+    phase: 'any',
+    pass: '预览里“目标之外的持仓”单独成块，默认不卖；不勾选时清单里没有它们的卖单，勾选后按钮写明“含卖出 N 只”；4 个旧书签打开到对的页面；⌘K 输入“策略库”“信号表现”“战绩”第一条是对应页面',
+    async run(h) {
+      const acct = await busiestAccount(h)
+      const plans = await h.apiJSON('/api/portfolios')
+      const list = Array.isArray(plans) ? plans : plans?.items ?? []
+      if (!acct || !list.length) h.record('not-observed', '目标组合调仓预览', !acct ? '没有模拟账户' : '没有目标组合（临时实例上先建一个只含 510300 的组合）')
+      else {
+        const res = await h.apiSend('POST', `/api/sim/accounts/${acct.id}/rebalance`, { portfolioId: list[0].id, useThermometer: false })
+        if (res.status !== 200) h.record('fail', '目标组合调仓预览（接口）', `HTTP ${res.status}：${String(res.data?.error ?? '').slice(0, 60)}`)
+        else {
+          const s = outOfScopeSells(res.data)
+          const oot = res.data.outOfTarget
+          h.record(Array.isArray(oot) ? 'info' : 'not-live', '返回 outOfTarget（W1a）', Array.isArray(oot) ? `${oot.length} 只` : '接口还没有 outOfTarget')
+          h.record(s.outside.length ? 'fail' : 'pass', '不勾选时没有目标之外的卖单', `卖单 ${s.sells} 笔，其中目标之外 ${s.outside.length} 笔`)
+        }
+      }
+      // 旧书签（W7 加跳转）
+      const bookmarks = [
+        ['#/strategy/backtest?workbench=custom', /^#\/strategy\/new\?kind=rule/],
+        ['#/strategy/backtest?workbench=lab', /^#\/strategy\/tools\?tool=lab/],
+        ['#/research/combo', /^#\/strategy\/tools\?tool=combo/],
+        ['#/portfolio/sim', /^#\/portfolio(?:$|\?)/],
+      ]
+      for (const [from, want] of bookmarks) {
+        const landed = await h.goto(from)
+        h.record(want.test(landed) ? 'pass' : 'not-live', `旧书签 ${from}`, `落在 ${landed}`)
+      }
+      await h.goto('#/today')
+      for (const [query, want] of [['策略库', /策略库/], ['信号表现', /信号表现/], ['战绩', /信号表现/]]) {
+        const options = await paletteTop(h, query)
+        if (!options) { h.record('fail', `⌘K「${query}」`, '命令面板没打开'); continue }
+        const top = options[0] ?? ''
+        h.record(want.test(top) ? 'pass' : /信号战绩|策略回测/.test(top) ? 'not-live' : 'fail', `⌘K「${query}」第一条是对应页面`, `第一条「${top.slice(0, 40) || '无结果'}」`)
+      }
+    },
+  },
+]

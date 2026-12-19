@@ -525,7 +525,9 @@ export function runPageChecks(snapshot, options = {}) {
   const notifyOverlap = findNotifyOverlap(ux.notifyOverlap)
   // v5 W0：snapshot.v5（extractV5）存在时加 7.2 节的检查；旧快照没有这一项，结果里也就没有 v5。
   const v5 = snapshot?.v5 ? runV5Checks(snapshot.v5, { hash: options.hash ?? '', bareCodes: bare }) : undefined
-  return { bareCodes: bare, pendingNames: pending, zeroWalls, zeroRows, rawErrors, rawJson, help, aiCards, aiUnmarked, settings, notifyOverlap, saveButtons: (ux.saveButtons ?? []).length, ...(v5 ? { v5 } : {}) }
+  // v6 W0：snapshot.v6（extractV6）存在时加方案 7.2 节的 v6 检查。
+  const v6 = snapshot?.v6 ? runV6Checks(snapshot.v6, { hash: options.hash ?? '' }) : undefined
+  return { bareCodes: bare, pendingNames: pending, zeroWalls, zeroRows, rawErrors, rawJson, help, aiCards, aiUnmarked, settings, notifyOverlap, saveButtons: (ux.saveButtons ?? []).length, ...(v5 ? { v5 } : {}), ...(v6 ? { v6 } : {}) }
 }
 
 /**
@@ -796,6 +798,188 @@ export function runV5Checks(v5, { hash = '', bareCodes = [] } = {}) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// v6 W0：方案 7.2 节的自动检查（来源标签、禁用词、策略卡、持仓页高度与面板数、调仓预览）。
+// 浏览器端提取在 extract.mjs 的 extractV6，判定在这里；口径见 docs/ux-review/README.md 第 8c 节。
+// ---------------------------------------------------------------------------
+
+/** 7.2 第 2 条：策略和持仓两个工作区不出现的词。 */
+export const V6_FORBIDDEN = ['值得信', '待观察', '不建议参考', '风格模板', '自定义模板']
+
+/**
+ * 7.2 节“做减法”的门槛（1440 宽）。基线（v5 现状，审计）：持仓页 15 个面板、2877px；信号战绩 2744px。
+ * 持仓分段 ≤1100px、≤6 个面板；策略跟踪 ≤1200px；复盘 ≤2000px；任一分段 ≤6 个面板；信号表现 ≤1600px。
+ */
+export const V6_LIMITS = {
+  holdings: { height: 1100, panels: 6 },
+  follow: { height: 1200, panels: 6 },
+  review: { height: 2000, panels: 6 },
+  signals: { height: 1600 },
+}
+export const V6_BASELINE = { portfolioHeight: 2877, portfolioPanels: 15, signalsHeight: 2744 }
+
+/** 页面属于哪一类（决定用哪条门槛）：holdings / follow / review / plans / signals / library / edit / new / tools / backtest / null。 */
+export function v6PageKind(hash = '') {
+  const h = String(hash ?? '')
+  const [path, query = ''] = h.split('?')
+  const tab = new URLSearchParams(query).get('tab') ?? ''
+  if (path === '#/portfolio' || path === '#/portfolio/sim' || path === '#/sim') {
+    if (tab === 'follow') return 'follow'
+    if (tab === 'review') return 'review'
+    return 'holdings'
+  }
+  if (path.startsWith('#/portfolio/plans')) return 'plans'
+  const m = /^#\/strategy(?:\/([a-z]+))?/.exec(path)
+  if (!m) return null
+  return { signals: 'signals', library: 'library', edit: 'edit', new: 'new', tools: 'tools', backtest: 'backtest' }[m[1] ?? ''] ?? 'strategy'
+}
+
+/** 7.2 第 2 条的范围：策略、持仓两个工作区（含 v5 的旧地址 #/sim）。 */
+export function inV6Workspace(hash = '') {
+  return /^#\/(?:strategy|portfolio|sim)(?:$|[/?])/.test(String(hash ?? ''))
+}
+
+/** 7.2 第 2 条：可见文本里禁用词各出现几次。返回 { total, words: { 词: 次数 }, samples: ['…上下文…'] }。 */
+export function countForbiddenWords(text, words = V6_FORBIDDEN) {
+  const s = String(text ?? '')
+  const out = { total: 0, words: {}, samples: [] }
+  for (const w of words) {
+    let i = s.indexOf(w)
+    let n = 0
+    while (i >= 0) {
+      n += 1
+      if (out.samples.length < 8) out.samples.push(truncate(s.slice(Math.max(0, i - 12), i + w.length + 12), 40))
+      i = s.indexOf(w, i + w.length)
+    }
+    if (n) out.words[w] = n
+    out.total += n
+  }
+  return out
+}
+
+/**
+ * 7.2 第 1 条：带 data-evidence="backtest" 的数字，所在列头（含分组表头）或同一卡片里要有“回测”；"live" 要有“上线”。
+ * 两种属性不能出现在同一个单元格。items: [{ kind, header, card, sample }]；mixedCells: [{ text }]。
+ */
+export function evaluateEvidenceLabels(items = [], mixedCells = []) {
+  const word = { backtest: '回测', live: '上线' }
+  const missing = []
+  const counts = { backtest: 0, live: 0 }
+  for (const it of items ?? []) {
+    const need = word[it?.kind]
+    if (!need) continue
+    counts[it.kind] += 1
+    if (!String(it.header ?? '').includes(need) && !String(it.card ?? '').includes(need)) {
+      missing.push({ kind: it.kind, need, sample: truncate(it.sample, 40) })
+    }
+  }
+  const mixed = (mixedCells ?? []).map((c) => ({ text: truncate(c?.text, 60) }))
+  return { total: counts.backtest + counts.live, backtest: counts.backtest, live: counts.live, missing, mixed, pass: !missing.length && !mixed.length }
+}
+
+export const STRATEGY_KINDS = ['大盘择时', '条件择时', '轮动', '多因子']
+export const STRATEGY_SOURCES = ['内置', '我的', 'AI']
+
+/**
+ * 7.2 第 3 条：每张 [data-strategy-card] 有名称、类型标签、来源标签；标的有名称 + 代码。
+ * cards: [{ key, name, kind, source, text, secs: [{ attr, kind, text }], codes: [{ code, context }] }]。
+ */
+export function evaluateStrategyCards(cards = []) {
+  const issues = []
+  for (const c of cards ?? []) {
+    const lack = []
+    const text = String(c?.text ?? '')
+    if (!String(c?.name ?? '').trim()) lack.push('名称')
+    const kind = String(c?.kind ?? '').trim() || STRATEGY_KINDS.find((k) => text.includes(k)) || ''
+    if (!kind) lack.push('类型标签')
+    const source = String(c?.source ?? '').trim() || STRATEGY_SOURCES.find((k) => new RegExp(k === 'AI' ? '(?<![A-Za-z])AI(?![A-Za-z])' : k).test(text)) || ''
+    if (!source) lack.push('来源标签')
+    const secs = evaluateSecRows((c?.secs ?? []).map((x) => ({ attr: x.attr, kind: x.kind, text: x.text, where: String(c?.key ?? '') })), 'data-sec')
+    for (const m of secs.missingName) lack.push(`标的 ${m.code} 没有名称`)
+    for (const m of secs.missingCode) lack.push(`标的「${m.sample}」没有代码`)
+    for (const occ of c?.codes ?? []) {
+      if (!hasNameToken(occ.context, occ.code)) lack.push(`标的 ${occ.code} 没有名称`)
+    }
+    if (lack.length) issues.push({ key: String(c?.key ?? ''), name: truncate(c?.name, 30), lack })
+  }
+  return { total: (cards ?? []).length, issues, pass: !issues.length }
+}
+
+/**
+ * 7.2 第 4 条的面板数。blocks: extractV6 的面板候选（已经是最外层），每个 { label, top, height, group, marked }。
+ * 有标了 data-ux-panel 的就只数它们；否则同一个容器里并排（顶部相差 ≤8px）、每个高度 ≤140px 的 2 个以上小卡片合成 1 块（资产卡）。
+ * 返回 { count, source: 'marked' | 'structure', panels: [{ label, top, height, merged }] }。
+ */
+export function countPanels(blocks = []) {
+  const list = (blocks ?? []).filter((b) => b && b.height >= 40)
+  const marked = list.filter((b) => b.marked)
+  const source = marked.length ? 'marked' : 'structure'
+  const pool = marked.length ? marked : list
+  const panels = []
+  const done = new Set()
+  for (let i = 0; i < pool.length; i++) {
+    if (done.has(i)) continue
+    const b = pool[i]
+    if (source === 'structure' && b.group != null && b.height <= 140) {
+      const row = []
+      for (let j = i; j < pool.length; j++) {
+        const o = pool[j]
+        if (!done.has(j) && o.group === b.group && o.height <= 140 && Math.abs(o.top - b.top) <= 8) row.push(j)
+      }
+      if (row.length >= 2) {
+        row.forEach((j) => done.add(j))
+        panels.push({ label: `${truncate(b.label, 24)} 等 ${row.length} 张小卡`, top: b.top, height: Math.max(...row.map((j) => pool[j].height)), merged: row.length })
+        continue
+      }
+    }
+    done.add(i)
+    panels.push({ label: truncate(b.label, 30), top: b.top, height: b.height, merged: 1 })
+  }
+  panels.sort((a, b) => a.top - b.top)
+  return { count: panels.length, source, panels }
+}
+
+/** 7.2 第 4 条：整页高度与面板数对门槛。返回 { kind, height, panels, limits, findings, pass }。 */
+export function evaluatePageSize({ height = 0, panels = 0 } = {}, hash = '') {
+  const kind = v6PageKind(hash)
+  const limits = V6_LIMITS[kind] ?? null
+  const findings = []
+  if (limits?.height && height > limits.height) findings.push(`整页高 ${height}px，超过 ${limits.height}px`)
+  if (limits?.panels && panels > limits.panels) findings.push(`面板 ${panels} 个，超过 ${limits.panels} 个`)
+  return { kind, height, panels, limits, findings, pass: !findings.length }
+}
+
+/**
+ * 7.2 第 5 条：[data-rebalance-preview] 里要有来源行；账户里有范围外持仓时，要有“不会动的持仓”行或“目标之外的持仓”块之一。
+ * previews: [{ source, protectedRow, outOfTarget, otherHoldings, text }]（otherHoldings：null 表示不知道）。
+ */
+export function evaluateRebalancePreview(previews = []) {
+  const issues = []
+  for (const p of previews ?? []) {
+    const lack = []
+    if (!p?.source) lack.push('来源行')
+    if (p?.otherHoldings !== 0 && !p?.protectedRow && !p?.outOfTarget) lack.push('“不会动的持仓”行或“目标之外的持仓”块')
+    if (lack.length) issues.push({ lack, sample: truncate(p?.text, 60) })
+  }
+  return { total: (previews ?? []).length, issues, pass: !issues.length }
+}
+
+/** 汇总 v6 的页面检查（runPageChecks 在 snapshot.v6 存在时调用）。 */
+export function runV6Checks(v6, { hash = '' } = {}) {
+  const panels = countPanels(v6?.panels)
+  const size = evaluatePageSize({ height: v6?.height ?? 0, panels: panels.count }, hash)
+  const workspace = inV6Workspace(hash)
+  return {
+    kind: size.kind,
+    evidence: evaluateEvidenceLabels(v6?.evidence, v6?.mixedCells),
+    forbidden: workspace ? countForbiddenWords(v6?.text) : { total: 0, words: {}, samples: [], skipped: true },
+    cards: evaluateStrategyCards(v6?.cards),
+    panels,
+    size,
+    preview: evaluateRebalancePreview(v6?.previews),
+  }
+}
+
 /** 自动检查发现对应的问题级别（README 第 5 节）。 */
 export function autoFindingSeverity(kind) {
   return {
@@ -803,6 +987,8 @@ export function autoFindingSeverity(kind) {
     aiUnmarked: 'P1', rawJson: 'P2', helpMissing: 'P2', multiSave: 'P2', nativeFile: 'P2', shellRequests: 'P2', firstScreenApi: 'P2', notifyOverlap: 'P2',
     // v5 W0（方案 7.2）
     smallText: 'P1', fBadge: 'P1', nameCode: 'P1', placeholderBlock: 'P1', occlusion: 'P1', topBar: 'P2', emptyTall: 'P2', subnavSingle: 'P2',
+    // v6 W0（方案 7.2）
+    evidenceLabel: 'P1', evidenceMixed: 'P1', forbiddenWord: 'P1', strategyCard: 'P1', pageSize: 'P1', rebalancePreview: 'P1',
   }[kind] ?? 'P2'
 }
 

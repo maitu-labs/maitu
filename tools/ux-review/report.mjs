@@ -5,7 +5,8 @@
 // 帮助条目、AI 卡片标记、设置页保存按钮与原生文件框、每次导航的外壳请求数与首屏 API 数。
 // 旧版 results.json（没有这些字段）照常能渲染。
 // v5 W0：每页解释性小字与 F 角标（7.2 节第 1、2 条）、7.2 节其余检查、顶栏计数、U 场景每一步的状态。
-import { DIMENSIONS, SMALL_TEXT, STATUS_LABEL, STEP_LABEL, autoFindingSeverity, formatFIds } from './checks.mjs'
+// v6 W0：v6 方案 7.2 节的检查（来源标签、禁用词、策略卡、整页高度与面板数、调仓预览）与 V 场景每一步的状态。
+import { DIMENSIONS, SMALL_TEXT, STATUS_LABEL, STEP_LABEL, V6_FORBIDDEN, V6_LIMITS, autoFindingSeverity, formatFIds, v6PageKind } from './checks.mjs'
 
 const PHASE_LABEL = { pre: '盘前', intraday: '盘中', midday: '午休', post: '盘后', closed: '休市', any: '任意', both: '盘中 + 盘后' }
 const HELP_LABEL = { 'not-wired': '未接入', none: '无面板', ok: '全覆盖', partial: '部分' }
@@ -30,6 +31,7 @@ export function renderReport(run) {
   push(`# 体验评审报告草稿（${run.startedAtShanghai} 北京时间）`, '')
   push(`- 时段：${PHASE_LABEL[run.marketPhase] ?? run.marketPhase}；视口 ${run.viewport}；主题 ${run.themes.join('、')}；${run.fresh ? '空库新部署实例' : '常规实例'}；${run.allowWrite ? '允许写入' : '只读'}`)
   if (run.target) push(`- 被评审版本：${run.target}`)
+  if (run.aiStub) push('- AI 接口指向回放桩（tools/ux-review/ai-stub.py，样本在 fixtures/ai）；模型相关结论只代表样本内容，不代表真实模型')
   push('- 分数与问题清单由评审者填写；下面只有脚本观测到的事实。', '')
 
   const c = run.completeness
@@ -62,6 +64,7 @@ export function renderReport(run) {
   push(`维度：${Object.entries(DIMENSIONS).map(([k, v]) => `${k} ${v}`).join('，')}（H、I 为 v4 新增，见 README 第 3 节）。`)
   push('状态不为空的场景：页面尚未上线、未配置模型的部分不打分；未观察的维度不打分，写“需盘中复跑”。', '')
   renderV5Summary(run, push)
+  renderV6Summary(run, push)
 
   for (const r of run.results) {
     push(`## ${r.id} ${r.title}（${r.theme}）`, '')
@@ -96,6 +99,7 @@ export function renderReport(run) {
       }
       for (const n of ch.notifyOverlap ?? []) findings.push(`[${autoFindingSeverity('notifyOverlap')}] 悬浮通知（${n.notice === 'notification-collapsed' ? '“还有 N 条”小条' : '卡片'}）盖住「${n.covered}」（${ch.label}）`)
       for (const f of v5Findings(ch)) findings.push(f)
+      for (const f of v6Findings(ch)) findings.push(f)
       if (ch.help?.status === 'partial') findings.push(`[${autoFindingSeverity('helpMissing')}] 面板缺帮助条目（${ch.label}）：${ch.help.missing.join('、')}`)
     }
     for (const q of r.requests ?? []) {
@@ -108,7 +112,7 @@ export function renderReport(run) {
       if (findings.length > shown.length) push(`- 另有 ${findings.length - shown.length} 条，见 results.json`)
     }
     if (r.v5Steps?.length) {
-      push('', 'v5 场景步骤：', '', '| 状态 | 看什么 | 观测 |', '|---|---|---|')
+      push('', '场景步骤：', '', '| 状态 | 看什么 | 观测 |', '|---|---|---|')
       for (const st of r.v5Steps) push(`| ${STEP_LABEL[st.status] ?? st.status} | ${cell(st.label)} | ${cell(st.text) || '—'} |`)
     }
     const helpStates = r.checks.filter((ch) => ch.help && ch.help.status !== 'none').map((ch) => `${ch.label} ${HELP_LABEL[ch.help.status]}${ch.help.total ? `（${ch.help.covered}/${ch.help.total}）` : ''}`)
@@ -207,7 +211,7 @@ function renderV5Summary(run, push) {
     push('')
   }
   if (steps.length) {
-    push('### v5 场景步骤统计', '')
+    push('### 场景步骤统计（v5 的 U、v6 的 V）', '')
     push('| 场景 | 主题 | 通过 | 未通过 | 未上线 | 未观察 | 观测 | 分数 |', '|---|---|---|---|---|---|---|---|')
     for (const r of steps) {
       const n = (k) => r.v5Steps.filter((st) => st.status === k).length
@@ -215,6 +219,64 @@ function renderV5Summary(run, push) {
     }
     push('')
   }
+}
+
+// ---------------------------------------------------------------------------
+// v6 W0：方案 7.2 节的 v6 检查（来源标签、禁用词、策略卡、整页高度与面板数、调仓预览）。旧 results.json 没有时整段不出现。
+// ---------------------------------------------------------------------------
+
+/** 一次检查的 v6 发现（写进每个场景的“自动检查发现”）。 */
+function v6Findings(ch) {
+  const v6 = ch.v6
+  if (!v6) return []
+  const out = []
+  const sev = autoFindingSeverity
+  for (const m of v6.evidence.missing) out.push(`[${sev('evidenceLabel')}] ${m.kind === 'backtest' ? '回测' : '上线'}数字所在列头或卡片里没有“${m.need}”（${ch.label}）：${m.sample}`)
+  for (const m of v6.evidence.mixed) out.push(`[${sev('evidenceMixed')}] 回测和上线放在同一格（${ch.label}）：${m.text}`)
+  if (v6.forbidden.total) out.push(`[${sev('forbiddenWord')}] 禁用词 ${v6.forbidden.total} 处：${Object.entries(v6.forbidden.words).map(([w, n]) => `${w}×${n}`).join('、')}（${ch.label}）`)
+  for (const c of v6.cards.issues) out.push(`[${sev('strategyCard')}] 策略卡「${c.name || c.key}」缺 ${c.lack.join('、')}（${ch.label}）`)
+  if (!ch.scoped) for (const f of v6.size.findings) out.push(`[${sev('pageSize')}] ${f}（${ch.label}）`)
+  for (const p of v6.preview.issues) out.push(`[${sev('rebalancePreview')}] 调仓预览缺 ${p.lack.join('、')}（${ch.label}）`)
+  return out
+}
+
+/** 每页一行的 v6 度量：同一页面 × 主题只留最后一次整页检查。 */
+export function v6PageRows(run) {
+  const rows = []
+  const seen = new Map()
+  for (const r of run.results ?? []) {
+    for (const ch of r.checks ?? []) {
+      if (!ch.v6 || ch.scoped) continue
+      const key = `${ch.hash || ch.label}|${r.theme}`
+      const row = { scenario: r.id, label: ch.label, hash: ch.hash ?? '', theme: r.theme, v6: ch.v6 }
+      if (seen.has(key)) rows[seen.get(key)] = row
+      else { seen.set(key, rows.length); rows.push(row) }
+    }
+  }
+  return rows
+}
+
+function renderV6Summary(run, push) {
+  const rows = v6PageRows(run)
+  if (!rows.length) return
+  push('## v6 自动检查（方案 7.2）', '')
+  push(`口径（README 第 8c 节）：整页高 = 1440 宽下滚动到底后的文档高度；面板数先认 data-ux-panel，没有时取最外层的 .panel / section / article / role=region / data-ux-block（页头、导航、对话框除外；包着 2 个以上 .panel 的布局外壳往里拆），同一容器里并排、高度 ≤140px 的小卡片合成 1 块。`
+    + `禁用词（${V6_FORBIDDEN.join('、')}）只在策略、持仓两个工作区数。门槛：持仓分段 ≤${V6_LIMITS.holdings.height}px 且 ≤${V6_LIMITS.holdings.panels} 个面板，策略跟踪 ≤${V6_LIMITS.follow.height}px，复盘 ≤${V6_LIMITS.review.height}px，信号表现 ≤${V6_LIMITS.signals.height}px。`, '')
+  push('| 页面 | 地址 | 主题 | 整页高（门槛） | 面板数（门槛） | 禁用词 | 来源标签（缺字 / 混放） | 策略卡（缺项） | 调仓预览（缺项） |', '|---|---|---|---|---|---|---|---|---|')
+  for (const row of rows) {
+    const v = row.v6
+    const lim = v.size.limits ?? {}
+    const words = v.forbidden.skipped ? '不适用' : `${v.forbidden.total}${v.forbidden.total ? `（${Object.entries(v.forbidden.words).map(([w, n]) => `${w}×${n}`).join('、')}）` : ''}`
+    push(`| ${cell(row.label)} | \`${cell(row.hash)}\` | ${row.theme} | ${v.size.height}${lim.height ? `（≤${lim.height}）${v.size.height > lim.height ? ' ✗' : ''}` : ''} | ${v.panels.count}${v.panels.source === 'marked' ? ' 按标记' : ''}${lim.panels ? `（≤${lim.panels}）${v.panels.count > lim.panels ? ' ✗' : ''}` : ''} | ${words} | ${v.evidence.total ? `${v.evidence.total}（${v.evidence.missing.length} / ${v.evidence.mixed.length}）` : '—'} | ${v.cards.total ? `${v.cards.total}（${v.cards.issues.length}）` : '—'} | ${v.preview.total ? `${v.preview.total}（${v.preview.issues.length}）` : '—'} |`)
+  }
+  push('')
+  const listed = rows.filter((row) => v6PageKind(row.hash) === 'holdings').slice(0, 1)
+  for (const row of listed) {
+    push(`持仓页面板清单（${row.theme}，${row.v6.panels.count} 个）：${row.v6.panels.panels.map((p) => `${cell(p.label)}@${p.top}`).join('；')}`, '')
+  }
+  const samples = rows.filter((row) => row.v6.forbidden.samples?.length).slice(0, 4)
+  for (const row of samples) push(`禁用词上下文（${cell(row.label)}）：${row.v6.forbidden.samples.slice(0, 4).map((x) => `「${cell(x)}」`).join('')}`)
+  if (samples.length) push('')
 }
 
 // ---------------------------------------------------------------------------
