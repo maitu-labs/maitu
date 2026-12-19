@@ -169,7 +169,7 @@ func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessD
 	marketDate = latestWeekday(marketDate)
 	expected := marketDate.Format(time.DateOnly)
 	prior := latestWeekday(marketDate.AddDate(0, 0, -1)).Format(time.DateOnly)
-	global := latestWeekday(now.UTC().AddDate(0, 0, -1)).Format(time.DateOnly)
+	global := job.GlobalIndexExpected(now)
 	coverage, err := s.store.Coverage(ctx)
 	if err != nil {
 		return nil, err
