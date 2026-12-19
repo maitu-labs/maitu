@@ -1,7 +1,7 @@
 import { fmtNumber, signedPct } from './fmt'
 import { markPointDateNameTooltip } from './ui/escapeHtml'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCcw, Save, ShieldCheck, SlidersHorizontal, Square, Trash2, TrendingUp, X } from 'lucide-react'
+import { CheckSquare, ChevronDown, ChevronRight, Eye, EyeOff, FlaskConical, Layers, Play, Plus, RotateCcw, Save, ShieldCheck, Square, Trash2, TrendingUp, X } from 'lucide-react'
 import { api, type AblationResp, type BacktestRespWithBreakdown, type FullParams, type ParamsResp, type RiskFreeMode, type ValuationMode } from './api'
 import EChart, { type EChartsOption } from './EChart'
 import { TIER_SHORT, VALUATION_ANCHORS } from './temperature'
@@ -11,12 +11,20 @@ import BacktestVisuals from './BacktestVisuals'
 const CustomStrategy = lazy(() => import('./CustomStrategy'))
 const RotationStrategy = lazy(() => import('./RotationStrategy'))
 const MultiFactorBacktest = lazy(() => import('./MultiFactorBacktest'))
+// v5 W8：温度计实验室（参数网格）和多策略母组合迁进来，作为第 5、6 个工作台（原组件复用）。
+const TemperatureLab = lazy(() => import('./TemperatureLab'))
+const ComboWorkbench = lazy(() => import('./ComboWorkbench'))
 import ResearchReportActions from './ResearchReport'
 import { temperatureReport } from './researchReports'
 const Robustness = lazy(() => import('./Robustness'))
 import { useConfirm, useToast } from './ui/Feedback'
 import { onTabListKeyDown } from './ui/tabKeys'
 import { readBacktestRoute, type Workbench } from './backtestRoute'
+import { BacktestWorkbench } from './BacktestWorkbench'
+import { BACKTEST_WORKBENCHES } from './pages/strategy/workbenches'
+import { PageHeader } from './ui/PageHeader'
+import { DateField } from './ui/TimeDateField'
+import './pages/strategy/strategy.css'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { InsufficientState } from './ui/StateViews'
 import { KpiStrip } from './ui/KpiStrip'
@@ -33,7 +41,8 @@ import { AIInsightCard } from './ui/AIInsight'
 import { BacktestBreakdown } from './BacktestBreakdown'
 import { matchesTrackConfig } from './backtestBreakdownModel'
 
-type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean; rule?: boolean }
+/** unit：输入框后缀单位（v5：参数的括号说明改成后缀或悬停）。 */
+type Field = { path: string; label: string; step?: number; hint?: string; bool?: boolean; rule?: boolean; unit?: string }
 type Group = { title: string; defaultOpen?: boolean; advanced?: boolean; fields: Field[] }
 type TabKey = 'equity' | 'visuals' | 'signals' | 'robust' | 'ablation'
 
@@ -94,7 +103,7 @@ const SCHEMA: Group[] = [
     defaultOpen: true,
     advanced: true, // v4 P12：算法开关进“高级”（展开高级设置时默认展开）
     fields: [
-      { path: 'skipTPct', label: '使用直通平滑温度（方案 C）', bool: true, hint: '温度直接用加权得分平滑，不再取近 3 年二次分位' },
+      { path: 'skipTPct', label: '使用直通平滑温度', bool: true, hint: '方案 C：温度直接用加权得分平滑，不再取近 3 年二次分位' },
       { path: 'signal.topOnlyExpensive', label: '仅在估值偏贵时发顶部减仓信号', bool: true, hint: '估值便宜或合理时避免过早卖飞牛市主升浪' },
     ],
   },
@@ -102,8 +111,8 @@ const SCHEMA: Group[] = [
     title: '分层目标仓位比例',
     defaultOpen: true,
     fields: [
-      { path: 'position.rule', label: '仓位只看估值（便宜满仓、昂贵空仓，V14b 默认）', rule: true,
-        hint: '勾选时首页仓位只看估值档，下面的底仓与加减仓步长不起作用；取消勾选则按分层底仓 + 温度计加减仓给仓位' },
+      { path: 'position.rule', label: '仓位只看估值', rule: true,
+        hint: '便宜满仓、昂贵空仓、合理维持（V14b 起默认）。勾选时首页仓位只看估值档，下面的底仓与加减仓步长不起作用；取消勾选则按分层底仓 + 温度计加减仓给仓位' },
       { path: 'position.baseCheap', label: '低估便宜底仓', step: 0.05 },
       { path: 'position.baseFair', label: '估值合理底仓', step: 0.05 },
       { path: 'position.baseExpensive', label: '高估偏贵底仓', step: 0.05 },
@@ -117,7 +126,7 @@ const SCHEMA: Group[] = [
       { path: 'cheapBelow', label: '便宜线 V ≤' },
       { path: 'expensiveAbove', label: '昂贵线 V ≥' },
       { path: 'tierHysteresis', label: '切换缓冲带', hint: '避免在分界线附近频繁来回切换' },
-      { path: 'valuationWindow', label: '估值分位窗口（日）', step: 10 },
+      { path: 'valuationWindow', label: '估值分位窗口', step: 10, unit: '日' },
     ],
   },
   {
@@ -128,7 +137,7 @@ const SCHEMA: Group[] = [
       { path: 'weights.1', label: '权重：杠杆情绪', step: 0.1 },
       { path: 'weights.2', label: '权重：市场广度', step: 0.1 },
       { path: 'weights.3', label: '权重：价格动量', step: 0.1 },
-      { path: 'timingWindow', label: '分位窗口（日）', step: 10 },
+      { path: 'timingWindow', label: '分位窗口', step: 10, unit: '日' },
       { path: 'emaSpan', label: '温度平滑天数' },
       { path: 'extreme', label: '单维度极端阈值' },
     ],
@@ -785,11 +794,14 @@ export default function Backtest() {
                   ) : (
                     <label key={f.path} className="field-inline text-xs" title={f.hint}>
                       <span>{f.label}</span>
-                      <input type="number" step={f.step ?? 1} value={(getPath(p, f.path) as number) ?? ''}
-                        onChange={(e) => {
-                          const v = e.target.valueAsNumber
-                          if (!Number.isNaN(v)) setParams(setPath(p, f.path, v))
-                        }} />
+                      <span className={f.unit ? 'bt-unit' : 'contents'}>
+                        <input type="number" step={f.step ?? 1} value={(getPath(p, f.path) as number) ?? ''}
+                          onChange={(e) => {
+                            const v = e.target.valueAsNumber
+                            if (!Number.isNaN(v)) setParams(setPath(p, f.path, v))
+                          }} />
+                        {f.unit && <span>{f.unit}</span>}
+                      </span>
                     </label>
                   ),
                 )}
@@ -803,49 +815,15 @@ export default function Backtest() {
 
   return (
     <div className="page">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0">策略回测</h1>
-            <div className="seg backtest-workbenches">
-              <button className={workbench === 'thermo' ? 'on' : ''} onClick={() => setWorkbench('thermo')}>
-                大盘温度回测
-              </button>
-              <button className={workbench === 'custom' ? 'on' : ''} onClick={() => setWorkbench('custom')}>
-                自定义可视化策略
-              </button>
-              <button className={workbench === 'rotation' ? 'on' : ''} onClick={() => setWorkbench('rotation')}>
-                多标的轮动策略
-              </button>
-              <button className={workbench === 'multifactor' ? 'on' : ''} onClick={() => setWorkbench('multifactor')}>多因子截面</button>
-            </div>
-            {workbench === 'thermo' && res && (
-              <span className={`tag ${dirty ? 'tag-warn' : 'tag-ok'}`}>
-                {dirty ? '当前为试验参数（未覆盖线上）' : '与线上生效参数一致'}
-              </span>
-            )}
-          </div>
-          <p className="sub mt-1">
-            {workbench === 'thermo' ? (
-              <>
-                可勾选任意多条或全部策略同屏对比净值与回撤；左侧支持自定义风格模板管理。
-                {res && <span className="mono"> · 计算耗时 {res.elapsedMs} ms</span>}
-              </>
-            ) : workbench === 'rotation' ? (
-              '按动量对 ETF 或宽基指数排序，比较组合净值、持仓与样本外表现。'
-            ) : workbench === 'multifactor' ? (
-              '全市场多因子打分选股、按周 / 月调仓的组合回测，对照沪深300；可保存方案并在模拟盘生成当期调仓提案。'
-            ) : (
-              '自由组合买卖规则，回测境内宽基、海外指数、A 股与场内 ETF，支持指定指数作为比较基准。'
-            )}
-          </p>
-        </div>
-        {workbench === 'thermo' && (
-          <button type="button" className="btn" onClick={() => setParamsOpen((v) => !v)}>
-            {paramsOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
-            {paramsOpen ? '收起参数栏' : '展开参数栏'}
+      {/* v5 W8（方案 6.6）：标题下介绍句删掉（各工作台做什么在分段按钮的悬停里，口径在 ⓘ 帮助抽屉里）；6 个工作台一组分段。 */}
+      <PageHeader title="策略回测" page="backtest"
+        badge={workbench === 'thermo' && res ? <span className={`tag ${dirty ? 'tag-warn' : 'tag-ok'}`}>{dirty ? '试验参数（未覆盖线上）' : '与线上生效参数一致'}</span> : undefined} />
+      <div className="seg backtest-workbenches self-start" role="group" aria-label="回测工作台">
+        {BACKTEST_WORKBENCHES.map((wb) => (
+          <button key={wb.key} type="button" className={workbench === wb.key ? 'on' : ''} aria-pressed={workbench === wb.key} title={wb.desc} onClick={() => setWorkbench(wb.key)}>
+            {wb.label}
           </button>
-        )}
+        ))}
       </div>
 
       <Suspense fallback={<div className="panel muted">正在加载策略工作台…</div>}>
@@ -855,6 +833,10 @@ export default function Backtest() {
         <RotationStrategy key={`${launch.strategyId ?? ''}:${launch.pool?.join(',') ?? ''}`} initialPool={launch.pool} initialStrategyId={launch.workbench === 'rotation' ? launch.strategyId : undefined} />
       ) : workbench === 'multifactor' ? (
         <MultiFactorBacktest key={JSON.stringify(launch.mf ?? {})} prefill={launch.mf} />
+      ) : workbench === 'lab' ? (
+        <TemperatureLab embedded />
+      ) : workbench === 'combo' ? (
+        <ComboWorkbench />
       ) : (
         <>
 
@@ -869,15 +851,8 @@ export default function Backtest() {
         </div>
       )}
 
-      <div className={`grid grid-cols-1 gap-4 xl:items-start ${paramsOpen ? 'xl:grid-cols-[320px_1fr]' : 'xl:grid-cols-1'}`}>
-        {paramsOpen && (
-          <aside className="panel flex flex-col overflow-hidden xl:sticky xl:top-[72px] xl:max-h-[calc(100vh-92px)]">
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-3">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
-                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
-                回测方案与参数
-              </span>
-              <div className="flex items-center gap-1">
+      <BacktestWorkbench workbench="thermo" paramsTitle="回测方案与参数" open={paramsOpen} onOpenChange={setParamsOpen}
+        paramsActions={<>
                 <button
                   type="button"
                   className="btn btn-ghost h-7 px-2 text-xs"
@@ -908,10 +883,8 @@ export default function Backtest() {
                     取消
                   </button>
                 )}
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-4 py-3">
+        </>}
+        params={<div>
               {/* 内置 + 自定义风格模板 */}
               {params && meta && (
                 <div className="mb-3 space-y-2">
@@ -1027,11 +1000,11 @@ export default function Backtest() {
                 <div className="text-[11px] font-semibold text-[var(--ink-2)]">常用</div>
                 <label className="field-inline">
                   <span>回测起点</span>
-                  <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+                  <DateField value={from} onCommit={setFrom} aria-label="回测起点" />
                 </label>
-                <label className="field-inline" title="单边换手交易成本（基点，10 bps = 万分之十 = 0.1%）">
-                  <span>交易费率 (bps)</span>
-                  <input type="number" min={0} max={200} step={5} value={costBps} onChange={(e) => setCostBps(Math.max(0, e.target.valueAsNumber || 0))} />
+                <label className="field-inline" title="单边换手交易成本（基点，10 bp = 万分之十 = 0.1%）">
+                  <span>交易费率</span>
+                  <span className="bt-unit"><input type="number" min={0} max={200} step={5} value={costBps} onChange={(e) => setCostBps(Math.max(0, e.target.valueAsNumber || 0))} /><span>bp</span></span>
                 </label>
                 <label className="field-inline"><span>比较基准</span><select value={benchmark} onChange={(e) => setBenchmark(e.target.value as typeof benchmark)}><option value="price">沪深300价格指数</option><option value="total_return">沪深300全收益指数</option></select></label>
               </div>
@@ -1065,7 +1038,7 @@ export default function Backtest() {
                     </label>}
                     <label className="field-inline" title="分界线之前为「样本内」（调参参考区间），分界线之后为「样本外」（盲考验证区间，防过拟合）">
                       <span><Term k="outSample">样本外</Term>分界</span>
-                      <input type="date" value={split} onChange={(e) => setSplit(e.target.value)} />
+                      <DateField value={split} onCommit={setSplit} aria-label="样本外分界" />
                     </label>
                     <label className="field-inline">
                       <span>择时成交口径</span>
@@ -1085,7 +1058,7 @@ export default function Backtest() {
                       <span>现金收益</span>
                       <select value={cashYield} onChange={(e) => setCashYield(e.target.value as typeof cashYield)}><option value="none">不计息</option><option value="fixed">固定年化</option><option value="bond10y">本地十年期国债</option></select>
                     </label>
-                    {cashYield === 'fixed' && <label className="field-inline"><span>现金年化 (%)</span><input type="number" min={0} max={20} step={0.1} value={cashRate * 100} onChange={(e) => setCashRate(Math.max(0, e.target.valueAsNumber || 0) / 100)} /></label>}
+                    {cashYield === 'fixed' && <label className="field-inline"><span>现金年化</span><span className="bt-unit"><input type="number" min={0} max={20} step={0.1} value={cashRate * 100} onChange={(e) => setCashRate(Math.max(0, e.target.valueAsNumber || 0) / 100)} /><span>%</span></span></label>}
                   </div>
                   {params && renderParamGroups(params, advancedGroups)}
                 </div>
@@ -1125,10 +1098,7 @@ export default function Backtest() {
                 </div>
                 {notice && <div className="text-xs text-[var(--ok)]">{notice}</div>}
               </div>
-            </div>
-          </aside>
-        )}
-
+        </div>}>
         {/* 右侧：核心结论 KPI + 工作区 Tab */}
         <div className="flex min-w-0 flex-col gap-4">
           <BacktestConclusion conclusion={conclusion} actions={res && r && r.days > 0 ? <>
@@ -1587,7 +1557,7 @@ export default function Backtest() {
             </section>
           )}
         </div>
-      </div>
+      </BacktestWorkbench>
         </>
       )}
       </Suspense>

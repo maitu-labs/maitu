@@ -37,8 +37,9 @@
   gap: 12px;
   align-items: start;
 }
+.bt-workbench-params[hidden] { display: none; }
 @media (min-width: 1200px) {
-  .bt-workbench { grid-template-columns: 320px minmax(0, 1fr); }
+  .bt-workbench { grid-template-columns: 340px minmax(0, 1fr); }
   .bt-workbench[data-params="closed"] { grid-template-columns: minmax(0, 1fr); }
   .bt-workbench-params {
     position: sticky;

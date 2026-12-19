@@ -28,3 +28,25 @@ test('战绩：表格带 signal-table 标记，页面不再常驻“怎么用这
   const css = src('./pages/strategy/strategy.css')
   assert.match(css, /\.track-overview thead th \{[^}]*position: sticky/)
 })
+
+test('回测：6 个工作台都套同一个“左参数 + 右结果”骨架，日期统一用 DateField，参网格与母组合懒加载', () => {
+  for (const file of ['./Backtest.tsx', './CustomStrategy.tsx', './RotationStrategy.tsx', './MultiFactorBacktest.tsx', './TemperatureLab.tsx', './ComboWorkbench.tsx']) {
+    const s = src(file)
+    assert.match(s, /<BacktestWorkbench workbench="(thermo|custom|rotation|multifactor|lab|combo)"/, file)
+    assert.doesNotMatch(s, /type="date"/, `${file} 还有浏览器原生日期框`)
+  }
+  const bt = src('./Backtest.tsx')
+  assert.match(bt, /const TemperatureLab = lazy\(\(\) => import\('\.\/TemperatureLab'\)\)/)
+  assert.match(bt, /const ComboWorkbench = lazy\(\(\) => import\('\.\/ComboWorkbench'\)\)/)
+  assert.match(bt, /<TemperatureLab embedded \/>/)
+})
+
+test('轮动标的池按“名称 + 代码”显示，多因子只列非 0 的因子', () => {
+  const rot = src('./RotationStrategy.tsx')
+  assert.match(rot, /<SecName code=\{code\} name=\{names\[code\]\} \/>/)
+  assert.doesNotMatch(rot, /codes\.split/, '标的池不再是一串代码文本')
+  const mf = src('./MultiFactorBacktest.tsx')
+  assert.match(mf, /visibleFactorKeys\(spec\.weights, extraFactors\)/)
+  assert.match(mf, /\+ 加因子/)
+  assert.doesNotMatch(mf, /MF_FACTORS\.map\(\(\[key, label\]\) => \(\s*<label/, '不再一排列出全部因子')
+})

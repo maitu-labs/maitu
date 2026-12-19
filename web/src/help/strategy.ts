@@ -97,6 +97,17 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     track: '就在这页；每行“为什么”里写着命中的分档规则。',
     terms: ['sampleSize', 'hitRate', 'excess', 'maxDD', 'liveTrack'],
   },
+  // v5 W8：策略回测 6 个工作台统一的“左参数 + 右结果”。
+  'backtest-workbench': {
+    title: '回测工作台',
+    what: '左栏是参数（可收起），右栏是结果。六个工作台：大盘温度、自定义、轮动、多因子、参数网格（原温度计实验室）、母组合（原多策略母组合）。',
+    aim: 'risk',
+    helps: '同一套布局里换工作台，不用重新找按钮；收起左栏可以把结果铺满。日期都写成 YYYY-MM-DD，单位写在输入框右侧。',
+    source: '本地日线、估值与财报库，回测在本机计算；切换工作台不会改参数默认值。',
+    track: '每个工作台的结果第一行是白话结论；规则上线后的表现在信号战绩。',
+    trackPage: 'signals',
+    terms: ['outSample', 'benchmark', 'cagr', 'maxDD'],
+  },
   'timing-signals': {
     title: '择时信号',
     what: '温度计的底部 / 顶部信号流程：进入观察或警戒区 → 企稳或拐头确认 → 发出正式信号。下面是当前所处阶段和历史上每一次信号；图上空心标记是高估区的轻仓观察信号。',
@@ -136,11 +147,11 @@ export const STRATEGY_PAGES: Record<string, PageHelpEntry> = {
     title: '策略回测',
     summary: '把一套买卖规则放到历史里跑一遍，看收益、回撤，以及有没有跑赢基准和简单基线。',
     steps: [
-      '选择策略类型（温度计、自定义因子、ETF 轮动、多因子），在左栏“常用”里调起点、费率和仓位；样本外、成交口径等在“高级设置”里。',
-      '设置起始日期、样本外分割点、交易成本，点“运行回测”。',
+      '在标题下的分段里选工作台：大盘温度、自定义、轮动、多因子、参数网格（批量试温度计参数）、母组合（几个策略按权重拼成一个组合）；悬停看每个是做什么的。',
+      '左栏调参数（日期写 YYYY-MM-DD，单位在输入框右侧），点左栏顶上的“运行回测”；左栏可以收起，让结果铺满。母组合的初始权重按比例归一化，逆波动率用最近 60 个共同交易日、至少 20 个收益样本后生效。',
       '先读第一行白话结论，再看“收益从哪来”（按年、贡献最大的调仓）和 AI 解释；需要时点结论右上角的“AI 挑刺评审”。',
       '重点看样本外：样本外也好，才说明规则不是事后拟合出来的。',
     ],
-    blocks: ['run-backtest', 'conclusion', 'rule-note', 'backtest-breakdown'],
+    blocks: ['backtest-workbench', 'run-backtest', 'conclusion', 'rule-note', 'backtest-breakdown', 'lab-empty'],
   },
 }
