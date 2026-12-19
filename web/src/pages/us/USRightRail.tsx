@@ -3,12 +3,12 @@
 // 分组的代码与首页“隔夜美股”、宿主同步用的是同一组（job.USOvernight*）。
 import { Info } from 'lucide-react'
 import type { USOvernight, USQuote, USSecurityStatus } from '../../api'
+import { pageHref } from '../../navigationModel'
 import { FlashCell } from '../../ui/FlashCell'
 import { Panel } from '../../ui/Panel'
 import { SecName } from '../../ui/SecName'
 import { US_CHINA, US_INDICES, type USRef } from '../watch/usWatchModel'
 import { fmtSignedPct, overnightItems, toneOf, upDownCount, usBoardMeta, usRows, usRulesLine, usSessionLine, type USRow } from './usPageModel'
-import { usPageHref } from './usPageRoute'
 
 type Tone = (v: number | null | undefined) => string
 
@@ -17,7 +17,7 @@ function BoardRows({ rows, active, tone, palette }: { rows: USRow[]; active: str
     <ul className="us-board">
       {rows.map((r) => (
         <li key={r.code}>
-          <a href={usPageHref(r.code)} className="us-board-row" aria-current={r.code === active ? 'true' : undefined}>
+          <a href={pageHref('us', { code: r.code })} className="us-board-row" aria-current={r.code === active ? 'true' : undefined}>
             <SecName code={r.code} name={r.name} kind="us" className="us-board-name" />
             <span className="us-board-num">
               {r.price
