@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   chartState, fmtPairPrice, fmtTurnover, followAdd, followMove, followRemove, keyLevels, normalizeQuery, pairLabel, pairQuote,
-  isPeggedStable, quickAddCandidates, splitPair, submitTarget, undoFollow,
+  isPeggedStable, quickAddCandidates, splitPair, submitTarget, undoFollow, CRYPTO_BACKFILL_KEY, markCryptoBackfill, takeCryptoBackfill,
 } from './cryptoListModel.ts'
 
 const item = (symbol, extra = {}) => {
@@ -88,4 +88,24 @@ test('search submit opens the exact pair first', () => {
   assert.equal(submitTarget(items.slice(0, 1), 'doge').symbol, 'DOGEBTC')
   assert.equal(submitTarget([], 'doge'), null)
   assert.equal(submitTarget(items, '  '), null)
+})
+
+test('v5 W11：⌘K 加入关注后留下的回填提示，只有关注列表里有它时才取走', () => {
+  const store = new Map()
+  const fake = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) }
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  Object.defineProperty(globalThis, 'sessionStorage', { value: fake, configurable: true })
+  try {
+    assert.equal(takeCryptoBackfill(['BTCUSDT']), '')
+    markCryptoBackfill('DOGEUSDT')
+    assert.equal(store.get(CRYPTO_BACKFILL_KEY), 'DOGEUSDT')
+    assert.equal(takeCryptoBackfill(['BTCUSDT']), '', 'stale list: keep the hint for the next refresh')
+    assert.equal(store.has(CRYPTO_BACKFILL_KEY), true)
+    assert.equal(takeCryptoBackfill(['BTCUSDT', 'DOGEUSDT']), 'DOGEUSDT')
+    assert.equal(store.has(CRYPTO_BACKFILL_KEY), false, 'taken once')
+    assert.equal(takeCryptoBackfill(['DOGEUSDT']), '')
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'sessionStorage', saved)
+    else delete globalThis.sessionStorage
+  }
 })

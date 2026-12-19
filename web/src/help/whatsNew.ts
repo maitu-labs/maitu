@@ -10,6 +10,18 @@ export type WhatsNewRelease = { id: string; date: string; title: string; items: 
 
 export const WHATS_NEW: readonly WhatsNewRelease[] = [
   {
+    id: '2026.12-v5',
+    date: '2026-12-19',
+    title: 'v5：A股 / 美股 / 加密 同构看盘',
+    items: [
+      {
+        title: 'A股 / 美股 / 加密 同构看盘',
+        detail: '顶栏的市场组里 A股、美股、加密三个看盘页用同一套三栏：左栏选标的，中间看图，右栏看实况，下方面板可以拉高。场外基金并进 A股 左栏的“基金”分类，永续与资金费率并进加密页右栏；事件日历、温度计实验室、母组合、估值历史和 AI 工作台也都换了位置，旧书签照常打开。',
+        href: pageHref('quote'), linkLabel: '去 A股 看盘',
+      },
+    ],
+  },
+  {
     id: '2026.12-v4-perf',
     date: '2026-12-12',
     title: '打开更快，组合页先说风险',
@@ -22,7 +34,7 @@ export const WHATS_NEW: readonly WhatsNewRelease[] = [
       {
         title: '组合页首屏“复盘医生”与更简洁的调仓',
         detail: '持仓与模拟盘页最上面一句话说清持仓风险：有没有触发排雷规则、是不是过于集中、哪只浮亏最大，没配 AI 时是规则摘要。调仓区收成“调仓方式”下拉加“测算调仓清单”，确认后才下单。',
-        href: pageHref('sim'), linkLabel: '去组合与模拟盘',
+        href: pageHref('sim'), linkLabel: '去持仓',
       },
     ],
   },
@@ -45,7 +57,7 @@ export const WHATS_NEW: readonly WhatsNewRelease[] = [
     items: [
       {
         title: '上手清单与“每天看哪里”',
-        detail: '顶栏“上手”列出上手要做的几件事，做了自动打勾；里面写清开盘前、盘中、收盘后各看哪一页，每一块怎么帮你决定买卖。忘了怎么用时按 ? 看“这页怎么用”，Ctrl K 能搜到功能、动作和设置项。',
+        detail: '系统菜单 ⚙ 里的“上手”列出上手要做的几件事，做了自动打勾；里面写清开盘前、盘中、收盘后各看哪一页，每一块怎么帮你决定买卖。忘了怎么用时按 ? 看“这页怎么用”，Ctrl K 能搜到功能、动作和设置项。',
         href: pageHref('overview'), linkLabel: '去今日',
       },
       {

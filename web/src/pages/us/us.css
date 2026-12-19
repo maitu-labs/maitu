@@ -3,7 +3,7 @@
 @layer theme, base, components, utilities;
 
 @layer components {
-  /* 页面根：从自身顶部撑到视口底部（--term-host-top 由 USPage 量出），TerminalLayout 填满它。与 A 股看盘页同一套算法。 */
+  /* 页面根：从自身顶部撑到视口底部（--term-host-top 由共用的 ui/useTerminalHost 量出），TerminalLayout 填满它。与 A 股看盘页同一套算法。 */
   .us-host { height: max(560px, calc(100vh - var(--term-host-top, 120px))); min-height: 0; }
   .us-host > .term { padding: 0; }
   .us-unavailable { display: grid; place-items: center; height: 100%; padding: 24px; }

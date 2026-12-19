@@ -49,7 +49,7 @@ const ECHARTS_ONLY_VIA_REGISTRY = {
   message: 'ECharts 只能经 src/echarts.ts 按需注册后使用（页面用 ./EChart 组件），避免破坏单分块与构造顺序。',
 }
 // 这些模块只能被 lazy() 动态加载，静态 import 会把它们拉进主包或父页面分块。
-const LAZY_ONLY_MODULES = ['CommandPalette', 'OnboardingPanel', 'HelpCenter', 'PasteWatchDialog', 'AICopilot', 'AIDrawer', 'AIWorkflowModal', 'MultiFactorBacktest', 'PredictHome', 'PredictEventDetail', 'PMEval', 'PMArbQueue']
+const LAZY_ONLY_MODULES = ['CommandPalette', 'OnboardingPanel', 'HelpCenter', 'PasteWatchDialog', 'AIDrawer', 'AIWorkflowModal', 'MultiFactorBacktest', 'PredictHome', 'PredictEventDetail', 'PMEval', 'PMArbQueue']
 const LAZY_ONLY = {
   regex: `(^|/)(${LAZY_ONLY_MODULES.join('|')})(\\.[jt]sx?)?$`,
   caseSensitive: true,
@@ -91,7 +91,7 @@ export default [
   },
   {
     // v4 P13：⌘K 的动作同样不得直接下单（“按建议调仓”只打开模拟盘调仓预览，下单在模拟盘页面经风控）。
-    files: ['**/src/AICopilot.js', '**/src/aiChatClient.js', '**/src/ui/AI*.js', '**/src/ui/useAIChat.js', '**/src/CommandPalette.js', '**/src/paletteActions.js'],
+    files: ['**/src/aiChatClient.js', '**/src/ui/AI*.js', '**/src/ui/useAIChat.js', '**/src/CommandPalette.js', '**/src/paletteActions.js'],
     rules: { 'no-restricted-syntax': syntax(...AI_READ_ONLY) },
   },
   {

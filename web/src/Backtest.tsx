@@ -834,7 +834,7 @@ export default function Backtest() {
       ) : workbench === 'multifactor' ? (
         <MultiFactorBacktest key={JSON.stringify(launch.mf ?? {})} prefill={launch.mf} />
       ) : workbench === 'lab' ? (
-        <TemperatureLab embedded />
+        <TemperatureLab />
       ) : workbench === 'combo' ? (
         <ComboWorkbench />
       ) : (

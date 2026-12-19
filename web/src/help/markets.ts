@@ -213,17 +213,6 @@ export const MARKETS_PAGES: Record<string, PageHelpEntry> = {
     ],
     blocks: ['crypto-list', 'crypto-venue', 'crypto-quote', 'crypto-toolbar', 'crypto-resonance', 'crypto-funding', 'crypto-keylevels', 'crypto-perp-panel', 'crypto-archive', 'crypto-more'],
   },
-  perp: {
-    title: '永续与资金费率',
-    summary: '永续已并入加密行情页：右栏资金费率卡，下方面板“合约指标”看持仓量、多空账户比与基差。',
-    steps: [
-      '没开永续时，在右栏资金费率卡里点“开启永续”，几分钟后就有数据。',
-      '先读“资金费率与多空比说明了什么”：一句话结论，每个数字都能悬停看原值。',
-      '资金费率持续为正说明做多的人更多、要付钱给做空的人；持仓量和价格一起涨说明有新资金在追。',
-      '“杠杆过热”“冰点”可以一键设为告警。',
-    ],
-    blocks: ['crypto-funding', 'crypto-perp-setup', 'ai-insight', 'crypto-perp-panel', 'crypto-drawer-open'],
-  },
   predict: {
     title: 'Polymarket',
     summary: '全球预测市场对 BTC、ETH 短期涨跌的定价：事件、价格、结算结果与盘口。',

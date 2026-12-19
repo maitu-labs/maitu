@@ -1,6 +1,7 @@
 // v4 P13：⌘K 命令面板的注册表与排序（方案 6.3）。五组：证券、动作、页面、设置项、问 AI。
 // v5 W2（方案 5.4）：页面名称或别名命中时页面组置顶（“美股”第一条就是美股页）；证券可按市场过滤（Tab 切换）；空输入时给“试搜”芯片；
-// 给“没关注的加密交易对 → 加入关注并打开”预留结果类型（接入 /api/crypto/symbols 在 W11）。
+// v5 W11：被合并页面的去处（日历、参数网格、母组合、估值历史、场外基金、永续）作为页面组的快捷项；
+// 没关注的加密交易对（GET /api/crypto/symbols 的搜索结果）→“加入关注并打开”。
 // 纯数据 + 纯函数：需能被 node --test 直接导入（只用可擦除的类型语法，不 import 任何 TSX 或 api）。
 // 这里只描述“选中后做什么”（PaletteEffect），真正执行（跳转、二次确认、写接口）在 CommandPalette 里。
 import type { AIConfigState } from './aiChat.ts'
@@ -27,8 +28,8 @@ export type PaletteEffect =
   /** App 提供的快捷指令（同步、简报、主题等）。 */
   | { type: 'command'; key: string }
   /**
-   * v5 W2 预留：还没关注的加密交易对，选中后“加入关注并打开”。结果来源（W5 的 GET /api/crypto/symbols）与写入关注列表由 W11 接入；
-   * 在那之前面板不会产生这一类结果。
+   * 还没关注的加密交易对（v5 W11 接入 W5 的 GET /api/crypto/symbols），选中后“加入关注并打开”：
+   * 写操作（PATCH /api/config 的 crypto.symbols），执行前必须二次确认。
    */
   | { type: 'crypto-add'; symbol: string }
 
@@ -211,15 +212,13 @@ export const PAGE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   quote: ['A股', 'a股', '看盘', '自选', 'watch'],
   us: ['美股', '美国', '美股看盘', 'us', 'usa', 'meigu'],
   crypto: ['加密', '加密货币', '数字货币', 'crypto', 'coin'],
-  perp: ['永续', '资金费率', 'perp'],
   predict: ['预测', '预测市场', 'polymarket'],
   cloud: ['云图', 'cloud'],
   screener: ['选股', 'screener'],
   news: ['资讯', '新闻', 'news'],
-  calendar: ['日历', '事件日历', 'calendar'],
   signals: ['策略', '战绩', '信号'],
   backtest: ['回测'],
-  'temperature-lab': ['参数网格', '温度计实验室'],
+  valuation: ['估值', '温度计', 'valuation'],
   sim: ['持仓', '模拟盘'],
   data: ['数据健康'],
   plugins: ['插件', 'plugins'],
@@ -231,6 +230,44 @@ export function pageEntryScore(query: string, page: { path: string; label: strin
   const q = normalizeQuery(query)
   if (q && (normalizeQuery(page.label) === q || (PAGE_ALIASES[page.path] ?? []).some((alias) => normalizeQuery(alias) === q))) return -1
   return matchScore(query, page.label, `${page.path} ${(PAGE_ALIASES[page.path] ?? []).join(' ')} ${page.keywords ?? ''}`)
+}
+
+// ---- v5 W11：被合并页面的去处（方案 5.3、5.4）----
+
+export type PageShortcut = {
+  key: string
+  /** 落地页面键：页面没启用（不在导航里）时这一项不出。 */
+  page: string
+  title: string
+  detail: string
+  query: Readonly<Record<string, string>>
+  aliases: readonly string[]
+}
+
+/**
+ * 原来单独成页、v5 合并进别的页面的功能：在页面组里照样一步找到，直达新位置的标签或工作台（和 navigationModel.MERGED_ROUTES 一一对应）。
+ * AI 工作台不在这里：它变成“问 AI”抽屉的全屏，入口是动作“问 AI 全屏”。
+ */
+export const PAGE_SHORTCUTS: readonly PageShortcut[] = [
+  { key: 'calendar', page: 'news', title: '事件日历', detail: '资讯 · 日历', query: { tab: 'calendar' }, aliases: ['日历', '事件日历', 'calendar', '财报日历', '解禁'] },
+  { key: 'lab', page: 'backtest', title: '参数网格', detail: '策略回测 · 原温度计实验室', query: { workbench: 'lab' }, aliases: ['参数网格', '温度计实验室', '实验室', 'lab'] },
+  { key: 'combo', page: 'backtest', title: '多策略母组合', detail: '策略回测 · 工作台', query: { workbench: 'combo' }, aliases: ['母组合', '多策略母组合', 'combo'] },
+  { key: 'history', page: 'valuation', title: '估值历史', detail: '估值与温度计 · 历史', query: { tab: 'history' }, aliases: ['估值与历史', '估值历史', '历史', 'history'] },
+  { key: 'otc', page: 'quote', title: '场外基金', detail: 'A股 · 基金分类', query: { cat: 'fund', sub: 'otc' }, aliases: ['场外基金', '场外', 'funds'] },
+  { key: 'perp', page: 'crypto', title: '永续与资金费率', detail: '加密行情 · 资金费率卡', query: {}, aliases: ['永续', '资金费率', '永续合约', 'perp'] },
+]
+
+/** 页面组的快捷项：只在有输入时出现；名称或别名完全命中 -1（置顶），其余同 matchScore。 */
+export function pageShortcutEntries(query: string, pages: ReadonlySet<string>): PaletteEntry[] {
+  const q = normalizeQuery(query)
+  if (!q) return []
+  return PAGE_SHORTCUTS.flatMap((item): PaletteEntry[] => {
+    if (!pages.has(item.page)) return []
+    const exact = normalizeQuery(item.title) === q || item.aliases.some((alias) => normalizeQuery(alias) === q)
+    const score = exact ? -1 : matchScore(query, item.title, `${item.aliases.join(' ')} ${item.detail}`)
+    if (score === null) return []
+    return [{ key: `shortcut:${item.key}`, section: '页面', title: item.title, detail: item.detail, effect: { type: 'href', href: pageHref(item.page, { ...item.query }) }, score }]
+  })
 }
 
 // ---- v5 W2：证券的市场过滤（Tab 切换）与试搜芯片（方案 5.4）----
@@ -277,12 +314,37 @@ export function tryChips(available: { us: boolean; crypto: boolean }): string[] 
   ]
 }
 
-/** v5 W2 预留：没关注的加密交易对的结果项（“加入关注并打开”）。由 W11 接入数据源后使用。 */
-export function cryptoAddEntry(symbol: string, name = ''): PaletteEntry {
+/** 没关注的加密交易对的结果项（“加入关注并打开”）。score：交易对或基础币正好是输入时 0，其余 1。 */
+export function cryptoAddEntry(symbol: string, name = '', score = 1): PaletteEntry {
   return {
     key: `crypto-add:${symbol}`, section: '证券', title: `${symbol} ${name}`.trim(), detail: '加密 · 加入关注并打开',
-    effect: { type: 'crypto-add', symbol }, score: 1,
+    effect: { type: 'crypto-add', symbol }, score,
   }
+}
+
+/**
+ * v5 W11（方案 5.4）：/api/crypto/symbols 的搜索结果里还没关注的交易对 → “加入关注并打开”。
+ * 已关注的（接口标了 followed，或已在本地关注列表里）不出：它们在证券组里直接打开。最多 limit 条，保持接口的顺序（按成交额）。
+ */
+export function cryptoAddEntries(
+  query: string,
+  items: readonly { symbol: string; base: string; followed?: boolean }[],
+  followed: readonly string[],
+  nameOf: (symbol: string) => string = () => '',
+  limit = 4,
+): PaletteEntry[] {
+  const q = normalizeQuery(query)
+  if (!q) return []
+  const seen = new Set(followed)
+  const out: PaletteEntry[] = []
+  for (const item of items) {
+    if (out.length >= limit) break
+    if (!item.symbol || item.followed || seen.has(item.symbol)) continue
+    seen.add(item.symbol)
+    const exact = normalizeQuery(item.symbol) === q || normalizeQuery(item.base) === q
+    out.push(cryptoAddEntry(item.symbol, nameOf(item.symbol), exact ? 0 : 1))
+  }
+  return out
 }
 
 // ---- 分组排序 ----

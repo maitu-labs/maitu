@@ -17,7 +17,7 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
     aim: 'time',
     helps: '把“查公告、查估值、查资金、查战绩”交给副驾一次问完，回答先给结论再列依据和日期；它只读本地数据，不会下单或改设置。',
     source: '副驾通过只读工具查询本地数据（行情、估值、资讯、战绩、组合与模拟盘），模型用你在“系统设置 · AI”里填的 OpenAI 兼容接口；没配置模型时不能对话。',
-    track: '对话本身不是信号；回答里引用的信号战绩在“策略与战绩”。',
+    track: '对话本身不是信号；回答里引用的信号战绩在顶栏“策略”。',
     trackPage: 'signals',
   },
   'market-status': {
@@ -97,7 +97,7 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
     aim: 'risk',
     helps: '先看它过去准不准，再决定信不信。样本不足或跑输基线时会直接写出来。',
     source: '信号日志与回测结果，每个交易日收盘后更新。',
-    track: '全部信号的战绩在“策略与战绩 → 信号战绩”。',
+    track: '全部信号的战绩在“策略 → 信号战绩”。',
     trackPage: 'signals',
     terms: ['hitRate', 'excess', 'baseline', 'sampleSize', 'liveTrack'],
   },
@@ -107,14 +107,6 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
     aim: 'time',
     helps: '按你要做的事找页面：看市场去“今日”，盯一只股票去“A股”，看隔夜美股去“美股”，验证规则靠不靠谱去“策略”。',
     source: '入口随功能模块与插件变化：美股在美股插件可用时显示，加密在加密或 Polymarket 模块打开时显示。',
-    track: '不涉及信号，没有战绩。',
-  },
-  'top-nav-more': {
-    title: '更多',
-    what: '旧版顶栏放不下时的“更多”下拉。v5 顶栏文字更短，1280 宽度下所有入口都直接平铺，不再折叠。',
-    aim: 'time',
-    helps: '常用入口都在顶栏上，点一次就到。',
-    source: '按窗口宽度排版。',
     track: '不涉及信号，没有战绩。',
   },
   'ai-insight': {

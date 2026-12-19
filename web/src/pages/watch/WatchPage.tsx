@@ -5,6 +5,7 @@
 // 推流断开时焦点证券 3 秒 REST 兜底，价格旁写“推送中断 · 轮询中”。快捷键：F5 分时 / K 线，↑↓ 切换列表，直接敲代码搜索。
 import './watch.css'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTerminalHost } from '../../ui/useTerminalHost'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
 import type { StockSituations } from '../../api/types'
@@ -157,20 +158,6 @@ function TabName({ name }: { name: string }) {
   if (!name) return <span>名称同步中</span>
   const { prefix, name: shown } = splitSecPrefix(name)
   return <span>{prefix && <span className="sec-prefix" data-ux-block="sec-prefix">{prefix}</span>}{shown}</span>
-}
-
-/** 父元素定高（与美股、加密三栏同一算法）：高度 max(560px, 100vh − 自身顶部 − 16px)，顶部偏移写进 --term-host-top，窗口变化时重算。 */
-function useTerminalHost() {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const set = () => el.style.setProperty('--term-host-top', `${Math.round(el.getBoundingClientRect().top + window.scrollY) + 16}px`)
-    set()
-    window.addEventListener('resize', set)
-    return () => window.removeEventListener('resize', set)
-  }, [])
-  return ref
 }
 
 function CNWatchPage() {

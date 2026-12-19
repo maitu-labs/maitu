@@ -186,14 +186,14 @@ export function extractPage(args) {
   })
 
   // 5. v4 P18（复评 P2-1）：悬浮通知（展开的卡片与“还有 N 条通知”小条）有没有盖住不能挡的区域。
-  // 与应用里的规则（web/src/notifyRules.ts）各写一份：宽屏的首页首屏四块与重要资讯、设置页开关、云图图例、资讯详情的关联证券、
+  // 与应用里的规则（web/src/notifyRules.ts）各写一份：宽屏的首页首屏三块与重要资讯、设置页开关、云图图例、资讯详情的关联证券、
   // 以及标了 data-notify-avoid 的区域。只算露在视口里的部分；只压住区块顶部 30px 内的标题栏一角不算（v4 P18 补充）。
   const vw = window.innerWidth
   const vh = window.innerHeight
   const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
   const inView = (b) => b.right > b.left && b.bottom > b.top && b.bottom > 0 && b.top < vh && b.right > 0 && b.left < vw
   const protectedSel = ['[data-notify-avoid]', '[data-ux-block="cloud-legend"]', 'main [role="switch"]']
-  if (vw >= 1024) protectedSel.push('[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]', '[data-ux-block="data-status"]')
+  if (vw >= 1024) protectedSel.push('[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]')
   // 首页宽屏的通知应是右上角一行：视口高时右下角浮出的卡片会盖住第三行的“重要资讯”，也算挡住（主人截图，main-85b1fd1）。
   // 只对右下角的卡片和小条判；右上角一行（data-notify-placement="top"）是约定的样式，页面滚到下面时压住的是哪块内容都一样。
   const floatOnlySel = vw >= 1024 ? ['[data-ux-block="important-news"]'] : []
@@ -220,7 +220,7 @@ export function extractPage(args) {
 }
 
 /**
- * 首屏四块定位（调用前先滚动到顶部）。优先找 data-ux-block 标记，其次按文字兜底。
+ * 首屏三块定位（调用前先滚动到顶部）。优先找 data-ux-block 标记，其次按文字兜底。
  * 返回 { [key]: { found, top, bottom, via } }
  */
 export function detectFirstScreenBlocks() {
@@ -250,10 +250,9 @@ export function detectFirstScreenBlocks() {
   const fallbacks = {
     'my-day': /我的今天/,
     position: /仓位建议|建议仓位|目标仓位/,
-    'data-status': /数据状态|数据完整|数据健康|项数据(?:有问题|异常)/,
   }
   const out = {}
-  for (const key of ['market-strip', 'my-day', 'position', 'data-status']) {
+  for (const key of ['market-strip', 'my-day', 'position']) {
     const marked = Array.from(document.querySelectorAll(`[data-ux-block="${key}"]`)).find(isVisible)
     if (marked) { out[key] = rectOf(marked, 'data-ux-block'); continue }
     if (key === 'market-strip') {

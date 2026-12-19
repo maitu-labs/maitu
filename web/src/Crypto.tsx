@@ -1,5 +1,6 @@
 import { beijingStamp, signedPct } from './fmt'
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTerminalHost } from './ui/useTerminalHost'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { MoreHorizontal, Power, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import {
@@ -29,7 +30,7 @@ import {
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue'
-import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, splitPair, undoFollow } from './cryptoListModel'
+import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, splitPair, takeCryptoBackfill, undoFollow } from './cryptoListModel'
 import { isPageHash, pageHref } from './navigationModel'
 import './crypto.css'
 
@@ -53,29 +54,11 @@ const digitsFor = (p: number) => (p >= 100 ? 2 : p >= 1 ? 4 : 6)
 const baseOf = (sym: string) => splitPair(sym)?.base ?? sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
 const hashSymbol = () => new URLSearchParams(location.hash.split('?')[1]).get('symbol') ?? ''
 // X3：URL 同时携带 venue/market，切换品种时保留选择。
-// v4 P5：在“永续与资金费率”地址（#/markets/perp）看永续时写回该地址，切到现货回到“加密行情”。
-const cryptoHashWith = (sym: string, v: string, m: string) =>
-  pageHref(m === 'perp' && isPageHash(location.hash, 'perp') ? 'perp' : 'crypto', { symbol: sym, venue: v, market: m })
-
-// v5 W5：永续并入加密行情页（方案 5.3、6.4）。旧地址 #/markets/perp 仍渲染本页（W11 再加跳转），默认打开下方“合约指标”。
-const viewOfHash = (): 'spot' | 'perp' => (isPageHash(location.hash, 'perp') ? 'perp' : 'spot')
+// v5 W5：永续并入加密行情页（方案 5.3、6.4），下方面板默认打开“合约指标”；v5 W11 起旧地址 #/markets/perp 跳到本页（参数保留）。
+const cryptoHashWith = (sym: string, v: string, m: string) => pageHref('crypto', { symbol: sym, venue: v, market: m })
 
 /** 加密行情一键开启（数据源或品种为空时）：内置币安、OKX，默认 BTC、ETH。 */
 const CRYPTO_ENABLE = { sources: ['binance', 'okx'], symbols: ['BTCUSDT', 'ETHUSDT'] }
-
-/** 三栏定高（与美股页一致，W11 再提成共享 hook）：把自身顶部偏移 + 16px 写进 --term-host-top，高度在 crypto.css 里算。 */
-function useTerminalHost() {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const set = () => el.style.setProperty('--term-host-top', `${Math.round(el.getBoundingClientRect().top + window.scrollY) + 16}px`)
-    set()
-    window.addEventListener('resize', set)
-    return () => window.removeEventListener('resize', set)
-  }, [])
-  return ref
-}
 
 /** 图表高度跟着容器走（下方面板拖高时图表变矮）。 */
 function useBoxHeight(min = 200) {
@@ -97,8 +80,6 @@ function useBoxHeight(min = 200) {
 }
 
 export default function Crypto() {
-  const [view, setView] = useState(viewOfHash)
-  useEffect(() => { const on = () => setView(viewOfHash()); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on) }, [])
   const [drawer, setDrawer] = useState(false)
   const applyConfig = useConfigPatch()
   const [enabling, setEnabling] = useState(false)
@@ -150,6 +131,7 @@ export default function Crypto() {
   const [snapshots, setSnapshots] = useState<Record<string, CryptoTickerSnapshot>>({})
   // 刚加入的交易对：等它出现在 state.symbols 里再选中（PATCH 之后热重载，loadState 才看得到）。
   const [pendingSelect, setPendingSelect] = useState('')
+  const refreshedFor = useRef('')
 
   const moreRef = useRef(false)
   const loadingMoreRef = useRef(false)
@@ -164,7 +146,6 @@ export default function Crypto() {
   useEffect(() => {
     loadState()
   }, [loadState])
-  useEffect(() => { if (view === 'perp') setBottomTab('perp') }, [view])
   useEffect(() => {
     if (state?.configured) {
       if (!state.symbols.includes(symbol)) {
@@ -192,8 +173,14 @@ export default function Crypto() {
   useEffect(() => {
     if (!state?.configured) return
     const onHash = () => {
-      if (!isPageHash(location.hash, 'crypto') && !isPageHash(location.hash, 'perp')) return
+      if (!isPageHash(location.hash, 'crypto')) return
       const requested = hashSymbol()
+      // v5 W11：⌘K 刚把它加入关注（停在本页时打开的），本页的关注列表还是旧的：刷新一次（每个交易对只刷一次），刷新后再选中。
+      if (requested && !state.symbols.includes(requested) && refreshedFor.current !== requested) {
+        refreshedFor.current = requested
+        void loadState()
+        return
+      }
       if (state.symbols.includes(requested)) {
         setSymbol(requested)
         // RQ3：同品种 URL 改 venue/market 也生效（复用永续退回规则）；与 selectionRef 不同才更新状态，
@@ -210,7 +197,7 @@ export default function Crypto() {
     onHash()
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [state])
+  }, [state, loadState])
 
   useEffect(() => {
     if (symbol) rememberPaletteVisit({ href: cryptoHash(symbol), title: pairLabel(symbol), detail: '加密交易对' })
@@ -267,6 +254,12 @@ export default function Crypto() {
   symbolsRef.current = symbols
   const followPatch = useConfigPatch(() => { void loadState() })
   const syncQueue = useCryptoSyncQueue(() => { void loadState() })
+  // v5 W11：⌘K“加入关注并打开”的新交易对还没有历史：关注列表里出现它之后同步一轮开始回填（和左栏 ★ 同一个队列）。
+  const syncRequest = useRef(syncQueue.request)
+  syncRequest.current = syncQueue.request
+  useEffect(() => {
+    if (state?.configured && takeCryptoBackfill(state.symbols)) void syncRequest.current()
+  }, [state])
 
   const follow = async (code: string) => {
     const prev = symbolsRef.current
@@ -600,7 +593,7 @@ export default function Crypto() {
     return (
       <div className="page">
         <div className="page-head">
-          <h1 className="flex items-center gap-2">加密行情 <PageHelp page={view === 'perp' ? 'perp' : 'crypto'} /></h1>
+          <h1 className="flex items-center gap-2">加密行情 <PageHelp page="crypto" /></h1>
         </div>
         <section className="panel flex flex-col items-center justify-center gap-3 py-10 text-center" data-ux-block="crypto-setup" aria-label="开启加密行情" data-empty="">
           <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">加密行情还没开启 <HelpTip helpKey="crypto-setup" label="开启加密行情" /></div>
@@ -635,7 +628,7 @@ export default function Crypto() {
   const up = colors.upClass
   const down = colors.downClass
   // v4 P15：旧永续地址在永续没开时由右栏资金费率卡说明，不再重复提示“已退回现货”。
-  const notice = venueNotice && !(view === 'perp' && !state?.perpEnabled) ? venueNotice : ''
+  const notice = venueNotice
 
   // 交易所与现货 / 永续放在左栏顶部（低频切换；评审 4.4），图表工具条只留周期与指标，保持一行。
   const venueControls = state?.configured ? (
@@ -697,7 +690,7 @@ export default function Crypto() {
                   <button key={r.id} type="button" className={r.id === renderer.id ? 'on' : ''} onClick={() => setRenderer(r.id)}>{r.label}</button>
                 ))}
               </div>
-              <PageHelp page={view === 'perp' ? 'perp' : 'crypto'} className="justify-start" />
+              <PageHelp page="crypto" className="justify-start" />
             </div>
           </details>
         </div>

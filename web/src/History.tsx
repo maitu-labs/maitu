@@ -9,7 +9,6 @@ import { useJobFinished } from './hooks/useJobFinished'
 import GlobalMarketHistory from './GlobalMarketHistory'
 import StyleCompass from './StyleCompass'
 import { EmptyState, ErrorState } from './ui/StateViews'
-import { PageHeader } from './ui/PageHeader'
 import { Panel } from './ui/Panel'
 
 const RANGES = [
@@ -40,19 +39,6 @@ type DimKey = (typeof DIMS)[number]['key']
 
 /** 模型口径的股债利差分位（估值页传入，和 ERP 专题的自然年窗口分位并排显示）。 */
 export type ModelERP = { percentile: number; window: string; date?: string }
-
-/**
- * “估值与历史”页（#/research/history）。v5 W9：图表正文抽成 HistoryCharts，估值页的“历史”标签直接复用；
- * 这一页在 W11 改为跳转到 #/research/valuation?tab=history 之前照常可用。
- */
-export default function History() {
-  return (
-    <div className="page">
-      <PageHeader title="估值与历史" page="history" />
-      <HistoryCharts />
-    </div>
-  )
-}
 
 /** 历史图表正文：股债利差历史、沪深300 / 温度 / 估值三图联动、风格罗盘、跨市场走势。不含页面外壳与标题。 */
 export function HistoryCharts({ modelERP }: { modelERP?: ModelERP }) {

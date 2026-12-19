@@ -1,6 +1,6 @@
 // 美股页（v5 #/us）的帮助条目、“这页怎么用”和交易规则说明（W4）。键与 data-ux-block 一致，见 ./registry.ts。
 // 交易时段、LULD、熔断、PDT、结算这类规则不再写在右栏，统一放进 L3 抽屉：报价头“交易规则 ⓘ”打开（方案 6.3）。
-// 旧看盘视图沿用的键（us-watch、us-quote、us-readbar、us-security）定义在 ./watch.ts，这里不重复。
+// 旧看盘视图沿用的键（us-watch、us-quote、us-readbar）定义在 ./watch.ts，这里不重复（右栏规则墙 us-security 在 v5 W11 删除，规则在 us-rules）。
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法）。
 import type { HelpEntry, PageHelpEntry } from './registry'
 
@@ -114,7 +114,7 @@ export const US_PAGES: Record<string, PageHelpEntry> = {
       '下方 K 线读盘看最近一根日 K 的结论卡和风险地图；拖动分隔条或点“展开面板”把它拉高。',
       '右栏看标普、纳指等核心指数和热门中概的最新涨跌，点一行切换过去。',
     ],
-    blocks: ['us-terminal', 'us-quote', 'us-readbar', 'us-indices', 'us-china', 'us-session', 'us-rules'],
+    blocks: ['us-terminal', 'us-quote', 'us-readbar', 'risk-map', 'us-indices', 'us-china', 'us-session', 'us-rules'],
     shortcuts: [
       { keys: ['↑', '↓'], desc: '左栏列表里切换上一只 / 下一只' },
       { keys: ['Home', 'End'], desc: '跳到列表第一只 / 最后一只' },

@@ -10,7 +10,6 @@ import {
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
 } from './cryptoPerp'
 import { SetCompositeAlertButton } from './PriceAlerts'
-import { pageHref } from './navigationModel'
 import { perpAlertPreset } from './compositeConditions'
 import { ErrorState } from './ui/StateViews'
 import { HelpTip } from './ui/HelpTip'
@@ -190,7 +189,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
 
   if (!perpOk) {
     return <section className="panel px-4 py-3 text-xs text-[var(--ink-2)]" aria-label="合约指标">
-      未启用永续或该品种未配置。<a className="text-[var(--accent)]" href={pageHref('perp', { symbol })}>去“永续与资金费率”一键开启</a>
+      未启用永续或该品种未配置：在右栏“资金费率”卡里一键开启。
     </section>
   }
 

@@ -319,7 +319,7 @@ class Session {
     await this.page.evaluate(() => window.scrollTo(0, 0))
     const blocks = await this.page.evaluate(detectFirstScreenBlocks)
     this.firstScreenResult = evaluateFirstScreen(blocks, VH)
-    this.steps.push({ type: 'check', text: `首屏四块：${this.firstScreenResult.pass ? '全部可见' : `缺 ${this.firstScreenResult.missing.join('、')}`}` })
+    this.steps.push({ type: 'check', text: `首屏三块：${this.firstScreenResult.pass ? '全部可见' : `缺 ${this.firstScreenResult.missing.join('、')}`}` })
   }
 
   // 自动检查。scope 为 locator 时只看这一块；否则整页滚动一遍（触发懒加载）后检查整页。

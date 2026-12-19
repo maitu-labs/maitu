@@ -20,9 +20,9 @@ export type PageMeta = {
   workspace: WorkspaceKey
   moduleKey?: string // 对应「系统设置 → 账户 → 功能模块」开关；未设置表示常驻
   crumb?: string // 面包屑末级的简称（缺省用 label）
-  /** 只匹配路由本身，不吃后续路径段（研究首页 #/research：#/research/未知 回落首页规范地址）。 */
+  /** 只匹配路由本身，不吃后续路径段（v5 W11 起没有页面再用，保留给以后的落地页）。 */
   exact?: boolean
-  /** 规范地址缺省带上的查询参数（地址里没写这些键时补上），例如永续页先复用加密页的永续视图（market=perp）。 */
+  /** 规范地址缺省带上的查询参数（地址里没写这些键时补上）。v5 W11 删去永续页后没有页面再用，机制保留。 */
   defaultQuery?: Record<string, string>
   /** v5 W2：只影响导航可见性的开关键（例如美股插件 usMarket）；与 moduleKey 不同，深链不显示“未启用”。 */
   navGate?: string
@@ -41,35 +41,41 @@ export type WorkspaceMeta = {
   display: 'primary' | 'menu' | 'icon'
   optional?: boolean
   group?: 'market'
+  /**
+   * v5 W11：页面自己画分段（持仓页的“模拟盘 ｜ 目标组合”，W10 的 PortfolioSegment），外壳不再渲染二级导航条，免得两条并存。
+   * 子页仍照常参与顶栏入口（第一个启用的子页）和点击次数的计算。
+   */
+  ownSegments?: boolean
 }
 
 // 一级导航（顺序即顶栏顺序），pages 为二级子页顺序，第一个是该工作区的默认页。
-// v5 W2（方案 5.1）：今日 ｜ [A股 美股 加密] ｜ 云图 选股 资讯 策略 持仓 研究▾。页面合并与隐藏在 W11，这里的子页原样保留。
+// v5 W2（方案 5.1）：今日 ｜ [A股 美股 加密] ｜ 云图 选股 资讯 策略 持仓 研究▾。
+// v5 W11（方案 5.3，D4）：被合并的页面（场外基金、事件日历、研究首页、估值与历史、温度计实验室、母组合、AI 工作台、永续）
+// 不再是路由页，旧地址经 MERGED_ROUTES 跳到新位置；“研究 ▾”只剩 3 项。
 export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'today', label: '今日', pages: ['overview'], display: 'primary' },
-  { key: 'watch', label: 'A股', pages: ['quote', 'funds'], display: 'primary', group: 'market' },
+  { key: 'watch', label: 'A股', pages: ['quote'], display: 'primary', group: 'market' },
   // v5 D1：美股做一级入口，美股插件可用时才显示（NAV_US_KEY）。
   { key: 'us', label: '美股', pages: ['us'], display: 'primary', optional: true, group: 'market' },
   // v4 P5（决策 D2）→ v5 D5：一级入口改叫“加密”，放进市场组；模块都关闭时不显示。
-  { key: 'markets', label: '加密', pages: ['crypto', 'perp', 'predict'], display: 'primary', optional: true, group: 'market' },
+  { key: 'markets', label: '加密', pages: ['crypto', 'predict'], display: 'primary', optional: true, group: 'market' },
   // v4 P6（决策 D1）：大盘云图保留一级入口（v5 D6），放在市场组后面。
   { key: 'cloud', label: '云图', pages: ['cloud'], display: 'primary' },
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
   { key: 'news', label: '资讯', pages: ['news'], display: 'primary' },
   { key: 'strategy', label: '策略', pages: ['signals', 'backtest'], display: 'primary' },
-  { key: 'portfolio', label: '持仓', pages: ['sim', 'portfolio', 'calendar'], display: 'primary' },
-  { key: 'research', label: '研究', pages: ['research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes'], display: 'menu' },
+  { key: 'portfolio', label: '持仓', pages: ['sim', 'portfolio'], display: 'primary', ownSegments: true },
+  { key: 'research', label: '研究', pages: ['valuation', 'factors', 'notes'], display: 'menu' },
   { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
 ]
 
-// 全部 26 个路由页（v4 P6 新增云图；V4 把“数据同步”与“健康诊断”合并为“数据健康”；V16 新增研究首页、因子研究、多策略母组合；v4 P5 新增永续与资金费率；
-// v5 W2 新增美股 #/us）。
+// 全部 18 个路由页（v4 P6 新增云图；V4 把“数据同步”与“健康诊断”合并为“数据健康”；v5 W2 新增美股 #/us；
+// v5 W11 删去已合并的 8 页：场外基金、事件日历、研究首页、估值与历史、温度计实验室、多策略母组合、AI 工作台、永续与资金费率）。
 export const PAGE_META: PageMeta[] = [
   { path: 'overview', route: 'today', label: '今日', workspace: 'today' },
   // v4 P6：大盘云图（行业 → 子行业 → 个股，方案 7.1）。
   { path: 'cloud', route: 'cloud', label: '云图', workspace: 'cloud' },
   { path: 'quote', route: 'watch', label: '自选与看盘', workspace: 'watch', crumb: '看盘' },
-  { path: 'funds', route: 'watch/funds', label: '场外基金', workspace: 'watch' },
   // v5 W2：美股看盘（#/us?code=QQQ）。旧地址 #/watch?kind=us&code=… 与 #/watch/us/… 在 resolveHash 里改写到这里。
   { path: 'us', route: 'us', label: '美股看盘', workspace: 'us', crumb: '美股', navGate: NAV_US_KEY },
   { path: 'news', route: 'news', label: '资讯', workspace: 'news' },
@@ -80,20 +86,12 @@ export const PAGE_META: PageMeta[] = [
   // V15：组合与模拟盘合并，#/portfolio 落在持仓与模拟盘（持仓、风控额度、持仓事件、按建议调仓）；目标组合与定投移到 #/portfolio/plans。
   { path: 'sim', route: 'portfolio', label: '持仓与模拟盘', workspace: 'portfolio', moduleKey: 'sim' },
   { path: 'portfolio', route: 'portfolio/plans', label: '目标组合与定投', workspace: 'portfolio', moduleKey: 'portfolio' },
-  { path: 'calendar', route: 'portfolio/calendar', label: '事件日历', workspace: 'portfolio', moduleKey: 'portfolio' },
-  // V16：研究区首页（方案第 5、6 节），列出全部研究工具（v4 P5 起加密与 Polymarket 移到一级入口“加密与预测”）。
-  { path: 'research', route: 'research', label: '研究首页', workspace: 'research', crumb: '首页', exact: true },
   // V8：旧首页的估值雷达、市场广度、温度计四维、ETF 温度榜、算法推导与盘后简报移到这里，首页只留结论。
   { path: 'valuation', route: 'research/valuation', label: '估值与温度计', workspace: 'research' },
-  { path: 'history', route: 'research/history', label: '估值与历史', workspace: 'research' },
-  { path: 'temperature-lab', route: 'research/temperature-lab', label: '温度计实验室', workspace: 'research', moduleKey: 'backtest' },
   { path: 'factors', route: 'research/factors', label: '因子研究', workspace: 'research' },
-  { path: 'combo', route: 'research/combo', label: '多策略母组合', workspace: 'research', moduleKey: 'backtest' },
-  { path: 'ai', route: 'research/ai', label: 'AI 工作台', workspace: 'research' }, // P10-C1 常驻（未配置模型时页面内引导）
   { path: 'notes', route: 'research/notes', label: '研究笔记', workspace: 'research', moduleKey: 'notes' },
-  // v4 P5：加密与预测（#/markets/*）。永续页先指向加密页的永续视图（market=perp），页面 tab 化在 P15。
+  // v4 P5：加密与预测（#/markets/*）。v5 W5 起永续并入加密行情页的右栏与下方面板（#/markets/perp 在 W11 改为跳转）。
   { path: 'crypto', route: 'markets/crypto', label: '加密行情', workspace: 'markets', moduleKey: 'crypto' },
-  { path: 'perp', route: 'markets/perp', label: '永续与资金费率', workspace: 'markets', moduleKey: 'crypto', crumb: '永续', defaultQuery: { market: 'perp' } },
   { path: 'predict', route: 'markets/predict', label: 'Polymarket', workspace: 'markets', moduleKey: 'predict' },
   { path: 'data', route: 'system/data', label: '数据健康', workspace: 'system' },
   { path: 'plugins', route: 'system/plugins', label: '插件', workspace: 'system' },
@@ -140,6 +138,32 @@ export const SUB_ROUTE_ALIASES: Record<string, string> = {
   'research/global': 'markets/crypto',
   'research/crypto': 'markets/crypto',
   'research/predict': 'markets/predict',
+}
+
+/** v5 W11：跳转之后要在新位置做的事（目前只有 AI 工作台 → 打开“问 AI”抽屉的全屏；session 为 0 表示不指定会话）。 */
+export type RouteEffect = { type: 'ai-fullscreen'; session: number }
+
+export type MergedRoute = {
+  /** 新页面键；effect 存在时不换页（停在当前页，冷启动时落今日）。 */
+  page: string
+  /** 新地址必带的查询参数（排在最前，覆盖旧地址里的同名参数）。 */
+  set?: Record<string, string>
+  effect?: 'ai-fullscreen'
+}
+
+/**
+ * v5 W11（方案 5.3，D4）：已合并页面的旧路由 → 新位置。旧书签照常可用：其余查询参数原样保留，旧路由之后的路径段丢掉。
+ * 键是规范路由（先经 LEGACY_ROUTES / SUB_ROUTE_ALIASES 展开，所以 #/funds、#/calendar、#/ai?session=5 这些更早的短地址也认）。
+ * 研究首页 #/research 不在表里：一级工作区地址本来就回落到工作区的第一页（估值与温度计）。
+ */
+export const MERGED_ROUTES: Readonly<Record<string, MergedRoute>> = {
+  'watch/funds': { page: 'quote', set: { cat: 'fund', sub: 'otc' } },
+  'portfolio/calendar': { page: 'news', set: { tab: 'calendar' } },
+  'research/temperature-lab': { page: 'backtest', set: { workbench: 'lab' } },
+  'research/combo': { page: 'backtest', set: { workbench: 'combo' } },
+  'research/history': { page: 'valuation', set: { tab: 'history' } },
+  'research/ai': { page: 'overview', effect: 'ai-fullscreen' },
+  'markets/perp': { page: 'crypto' },
 }
 
 const PAGE_BY_PATH = new Map(PAGE_META.map((page) => [page.path, page]))
@@ -206,6 +230,8 @@ export function visibleSubpages(workspace: WorkspaceKey, modules: Record<string,
  */
 export function subnavPages(path: string, modules: Record<string, boolean>): PageMeta[] {
   const workspace = activeWorkspaceKey(path)
+  // v5 W11：页面自己画分段的工作区（持仓）不再叠一条二级导航。
+  if (workspace && WORKSPACE_BY_KEY.get(workspace)?.ownSegments) return []
   const pages = workspace ? visibleSubpages(workspace, modules) : []
   return pages.length > 1 ? pages : []
 }
@@ -284,6 +310,11 @@ export type ResolvedRoute = {
   canonical: string
   /** 只写了一级工作区（#/strategy、#/research），按工作区默认页解析；App 会在默认页关闭时改去第一个启用的子页。 */
   bare: boolean
+  /**
+   * v5 W11：旧地址要求在新位置做的事。AI 工作台 #/research/ai?session=N 的 page/canonical 是今日（纯函数不知道“当前页”），
+   * App 会改为留在上一页并打开“问 AI”抽屉的全屏（aiChat.openAIFullscreen）。
+   */
+  effect?: RouteEffect
 }
 
 function splitHash(hash: string): { segments: string[]; query: string } {
@@ -351,8 +382,8 @@ export function resolveHash(hash: string): ResolvedRoute {
   segments = portfolioCompat(segments, query)
   const us = usCompat(segments, query)
   if (us) ({ segments, query } = us)
-  // v5 W8（方案 5.3）：多策略母组合回到策略回测，是第 6 个工作台（?workbench=combo），不再改去 #/research/combo。
-  // 旧页面 #/research/combo 在 W11 改成跳转之前原样保留。
+  const merged = segments.length >= 2 ? MERGED_ROUTES[`${segments[0]}/${segments[1]}`] : undefined
+  if (merged) return resolveMerged(merged, query)
   for (const route of ROUTES) {
     if (route.segments.length > segments.length) continue
     if (route.exact && route.segments.length !== segments.length) continue
@@ -366,6 +397,26 @@ export function resolveHash(hash: string): ResolvedRoute {
   const legacyBacktest = workspace?.key === 'strategy' && segments.length === 1 && /(^|&)(workbench|strategy)=/.test(query)
   const page = PAGE_BY_PATH.get(legacyBacktest ? 'backtest' : workspace ? workspace.pages[0] : 'overview')!
   return { page: page.path, rest: [], query, canonical: buildHash(page.route, [], query), bare: true }
+}
+
+/** 场外基金旧页没有读过 code；带了 code 的旧链接按场外基金打开那一只（不当成同代码的 A 股）。 */
+function mergedQuery(merged: MergedRoute, query: string): string {
+  const old = new URLSearchParams(query)
+  const next = new URLSearchParams(merged.set ?? {})
+  if (merged.page === 'quote' && merged.set?.cat === 'fund' && old.get('code') && !old.has('kind')) next.set('kind', 'ofund')
+  for (const [key, value] of old) if (!next.has(key)) next.append(key, value)
+  return next.toString()
+}
+
+function resolveMerged(merged: MergedRoute, query: string): ResolvedRoute {
+  if (merged.effect === 'ai-fullscreen') {
+    const session = Number(new URLSearchParams(query).get('session'))
+    const page = PAGE_BY_PATH.get(merged.page)!
+    return { page: page.path, rest: [], query: '', canonical: buildHash(page.route, [], ''), bare: false, effect: { type: 'ai-fullscreen', session: Number.isInteger(session) && session > 0 ? session : 0 } }
+  }
+  const page = PAGE_BY_PATH.get(merged.page)!
+  const next = mergedQuery(merged, query)
+  return { page: page.path, rest: [], query: next, canonical: buildHash(page.route, [], withDefaultQuery(page, next)), bare: false }
 }
 
 /** 补上页面的缺省查询参数：地址里已有的键不覆盖，原有参数原样保留。 */

@@ -38,7 +38,7 @@ test('回测：6 个工作台都套同一个“左参数 + 右结果”骨架，
   const bt = src('./Backtest.tsx')
   assert.match(bt, /const TemperatureLab = lazy\(\(\) => import\('\.\/TemperatureLab'\)\)/)
   assert.match(bt, /const ComboWorkbench = lazy\(\(\) => import\('\.\/ComboWorkbench'\)\)/)
-  assert.match(bt, /<TemperatureLab embedded \/>/)
+  assert.match(bt, /<TemperatureLab \/>/, "v5 W11：参数网格只在回测页里出现，旧地址跳到 ?workbench=lab")
 })
 
 test('轮动标的池按“名称 + 代码”显示，多因子只列非 0 的因子', () => {

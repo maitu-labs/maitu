@@ -23,6 +23,26 @@ test('aria-sort lives on the column header, not on the sort button', () => {
   assert.match(markup, /<th(?![^>]*aria-sort)[^>]*><span>名称<\/span><\/th>/)
 })
 
+test('v5 W11: column notes are L1 tips (rich text, keyboard focus opens them), not mouse-only native titles', () => {
+  const withTips = [
+    { key: 'pe', label: 'PE(TTM)', tip: h('span', null, '市盈率（', h('b', null, 'TTM'), '）'), render: (r) => r.code, sortValue: (r) => r.code },
+    { key: 'name', label: '名称', title: '证券简称', render: (r) => r.name, sortable: false },
+  ]
+  const markup = table({ columns: withTips })
+  assert.doesNotMatch(markup, /<th[^>]*title=/, 'no native title on the header')
+  // 可排序列：排序按钮本身是唯一的 Tab 停靠点，用 aria-describedby 指向提示；外层只负责虚线和弹出。
+  const sortable = markup.match(/<th[^>]*aria-sort="none"[^>]*>(.*?)<\/th>/)?.[1] ?? ''
+  assert.doesNotMatch(sortable, /^<span[^>]*tabindex/)
+  // 虚线画在按钮里的文字上（外层 span 的文字装饰传不进按钮）。
+  const id = sortable.match(/<button type="button" class="btn btn-ghost" aria-describedby="([^"]+)"><span class="[^"]*decoration-dotted[^"]*">PE\(TTM\)<\/span><\/button>/)?.[1]
+  assert.ok(id, 'the sort button describes itself with the tip')
+  assert.match(sortable, new RegExp(`role="tooltip" id="${id}" hidden=""><span>市盈率（<b>TTM</b>）</span>`), 'rich text tip')
+  // 不可排序列：列名本身可聚焦（tabindex=0），旧写法 title 也走同一个提示。
+  assert.match(markup, /<span tabindex="0" aria-describedby="[^"]+" class="[^"]*decoration-dotted[^"]*">名称<span role="tooltip"[^>]*hidden="">证券简称<\/span><\/span>/)
+  // 没有说明的列保持原样。
+  assert.match(table(), /<button type="button" class="btn btn-ghost">代码<\/button>/)
+})
+
 test('headerAriaSort reports none / ascending / descending only for sortable columns', () => {
   assert.equal(headerAriaSort(false, { key: 'a', direction: 'asc' }, 'a'), undefined)
   assert.equal(headerAriaSort(true, undefined, 'a'), 'none')

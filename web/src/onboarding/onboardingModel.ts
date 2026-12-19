@@ -87,13 +87,13 @@ export const DAILY_ROUTINE: readonly RoutineStep[] = [
     href: pageHref('overview'), linkLabel: '去今日',
   },
   {
-    when: '盘中', title: '自选与看盘：找买卖点',
+    when: '盘中', title: 'A股看盘：找买卖点',
     detail: '盯自选的分时、五档和异动提醒；想看全市场时打开云图，看哪个行业在领涨、哪个在领跌。',
     href: pageHref('quote'), linkLabel: '去看盘',
   },
   {
     when: '收盘后', title: '资讯与战绩：复盘再决定',
-    detail: '资讯里看“今天与你有关的 3 件事”；策略与战绩里看建议和信号过去准不准，准的才照做；选股方案找下一批候选。',
+    detail: '资讯里看“今天与你有关的 3 件事”；“策略”里看建议和信号过去准不准，准的才照做；选股方案找下一批候选。',
     href: pageHref('signals'), linkLabel: '去看战绩',
   },
 ]

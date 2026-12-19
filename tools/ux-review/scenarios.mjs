@@ -357,7 +357,8 @@ const V4_SCENARIOS = [
       await h.shot('tooltip')
       await h.check('悬停浮窗', tip)
       const text = async () => (await tip.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
-      h.note(`浮窗：日 K ${/日K|日 K|MA5|均线/.test(await text()) ? '可见' : '不可见'}；子行业 ${/子行业|所属/.test(await text()) ? '可见' : '不可见'}`)
+      // v5 W6（方案 6.9）：浮窗默认紧凑，按 Space 固定后才展开日 K；日 K 在固定之后再看（见下）。
+      h.note(`紧凑浮窗：子行业 ${/子行业|所属/.test(await text()) ? '可见' : '不可见'}`)
       const sortBefore = (await tip.getAttribute('data-sort')) ?? (await text())
       await h.page.keyboard.press('s')
       await h.page.waitForTimeout(500)
@@ -374,6 +375,11 @@ const V4_SCENARIOS = [
       const label = async () => (await tip.getAttribute('aria-label').catch(() => null)) ?? ''
       const stillSame = (await tip.isVisible().catch(() => false)) && (pinnedAttr != null ? pinnedAttr === 'true' && (await label()) === pinnedLabel : (await text()) === pinnedText)
       h.note(`按 Space 固定后移开鼠标：浮窗${stillSame ? '保持不变（已固定）' : '跟着变了或消失（没有固定）'}`)
+      // 固定后展开的日 K 异步加载（LwcKline 画在 canvas 上），最多等 3 秒。浮窗里始终有图钉、关闭两个 svg 图标，
+      // 紧凑态的提示语里也有“日 K”字样，所以只认 canvas；只有标题行“日 K · MA5…”时说明图还没画出或本地没有日线。
+      const klineShown = await tip.locator('canvas').first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false)
+      const klineCap = /日 K · MA5/.test(await text())
+      h.note(`固定后展开的浮窗：日 K ${klineShown ? '可见' : klineCap ? '标题在、图没有画出（看浮窗里的原因）' : '不可见'}`)
       await h.shot('pinned')
       await h.press('Enter', '进看盘')
       const landed = await h.page.evaluate(() => location.hash)
@@ -1688,13 +1694,13 @@ export const CENSUS_PAGES = [
   { key: 'cloud', label: '云图', hash: '#/cloud' },
   { key: 'screener', label: '选股', hash: '#/screener' },
   { key: 'news', label: '资讯', hash: '#/news' },
-  { key: 'calendar', label: '事件日历', hash: '#/portfolio/calendar' },
+  { key: 'calendar', label: '事件日历', hash: '#/news?tab=calendar' }, // v5 W11：旧地址 #/portfolio/calendar 跳到这里
   { key: 'signals', label: '信号战绩', hash: '#/strategy/signals' },
   { key: 'backtest', label: '策略回测', hash: '#/strategy/backtest' },
   { key: 'portfolio', label: '持仓与模拟盘', hash: '#/portfolio' },
   { key: 'plans', label: '目标组合与定投', hash: '#/portfolio/plans' },
   { key: 'valuation', label: '估值与温度计', hash: '#/research/valuation' },
-  { key: 'history', label: '估值与历史', hash: '#/research/history' },
+  { key: 'history', label: '估值与历史', hash: '#/research/valuation?tab=history' }, // v5 W11：旧地址 #/research/history 跳到这里
   { key: 'factors', label: '因子研究', hash: '#/research/factors', wait: '因子研究计算中' },
   { key: 'notes', label: '研究笔记', hash: '#/research/notes' },
   { key: 'data', label: '数据健康', hash: '#/system/data', wait: '正在检查各项数据' },

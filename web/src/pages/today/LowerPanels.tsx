@@ -188,7 +188,7 @@ export function WeekEventsBlock({ events }: { events: WeekEvent[] }) {
       <div className="panel-head border-b border-[var(--line)]">
         <strong>本周事件</strong>
         <HelpTip helpKey="week-events" label="本周与我相关的事件" />
-        {events.length > 3 && <a className="ml-auto text-xs no-underline" href={pageHref('calendar')}>全部 {events.length} 件 →</a>}
+        {events.length > 3 && <a className="ml-auto text-xs no-underline" href={pageHref('news', { tab: 'calendar' })}>全部 {events.length} 件 →</a>}
       </div>
       <ul className="today-mini">{shown.map((e) => (
         <li key={e.key} title={e.detail || undefined}>

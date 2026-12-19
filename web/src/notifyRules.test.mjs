@@ -141,7 +141,7 @@ test('urgent notices fold after 30s and dock when they would cover protected are
   assert.deepEqual(stack, { left: 904, top: 674, right: 1264, bottom: 784 })
   const dataStatus = { left: 928, top: 628, right: 1258, bottom: 800 }
   assert.equal(shouldDockNotices(stack, [dataStatus], vp), true)
-  // 1440×900：首屏四块都在通知上方 → 照常浮出来
+  // 1440×900：首屏三块都在通知上方 → 照常浮出来
   const wide = { width: 1440, height: 900 }
   assert.equal(shouldDockNotices(notifyStackBox(wide, 110), [{ left: 1080, top: 520, right: 1420, bottom: 760 }], wide), false)
   // 滚出视口的区域不算；没有尺寸的不算
@@ -151,11 +151,11 @@ test('urgent notices fold after 30s and dock when they would cover protected are
   assert.equal(boxesOverlap({ left: 0, top: 0, right: 10, bottom: 10 }, { left: 20, top: 0, right: 30, bottom: 10 }), false)
   // 窄屏：两边各 8px、整宽
   assert.deepEqual(notifyStackBox({ width: 390, height: 844 }, 36), { left: 8, top: 800, right: 382, bottom: 836 })
-  // 要避开的东西：设置页开关、云图图例、资讯详情关联证券（data-notify-avoid）；宽屏另加首页首屏四块
+  // 要避开的东西：设置页开关、云图图例、资讯详情关联证券（data-notify-avoid）；宽屏另加首页首屏三块（v5 没有数据状态卡）
   assert.ok(NOTIFY_AVOID_SELECTORS.some((s) => s.includes('role="switch"')))
   assert.ok(NOTIFY_AVOID_SELECTORS.includes('[data-ux-block="cloud-legend"]'))
   assert.ok(NOTIFY_AVOID_SELECTORS.includes('[data-notify-avoid]'))
-  assert.deepEqual(NOTIFY_AVOID_WIDE_SELECTORS.map((s) => s.match(/"(.+)"/)[1]), ['market-strip', 'my-day', 'position', 'data-status'])
+  assert.deepEqual(NOTIFY_AVOID_WIDE_SELECTORS.map((s) => s.match(/"(.+)"/)[1]), ['market-strip', 'my-day', 'position'])
 })
 
 test('news detail marks its related securities as an area notices must not cover', async () => {
@@ -168,10 +168,10 @@ test('news detail marks its related securities as an area notices must not cover
   assert.match(center, /data-notify-placement="bar"/)
 })
 
-// v4 P18 补充：首页宽屏会挡住首屏四块时，紧急通知改在右上角出一行（不是只亮铃铛）；其他页面会挡内容时仍收进铃铛；窄屏照常在底部一行。
+// v4 P18 补充：首页宽屏会挡住首屏三块时，紧急通知改在右上角出一行（不是只亮铃铛）；其他页面会挡内容时仍收进铃铛；窄屏照常在底部一行。
 test('home page shows a compact top-right notice instead of only the bell', async () => {
   const { noticePlacement } = await import('./notifyRules.ts')
-  assert.equal(noticePlacement(false, 'overview', 1440), 'top', '首页宽屏不挡首屏四块时也是一行（视口高时卡片会盖住第三行的重要资讯）')
+  assert.equal(noticePlacement(false, 'overview', 1440), 'top', '首页宽屏不挡首屏三块时也是一行（视口高时卡片会盖住第三行的重要资讯）')
   assert.equal(noticePlacement(false, 'overview', 2560), 'top')
   assert.equal(noticePlacement(false, 'overview', 1690), 'top')
   assert.equal(noticePlacement(true, 'overview', 1440), 'top')
@@ -181,7 +181,7 @@ test('home page shows a compact top-right notice instead of only the bell', asyn
   assert.equal(noticePlacement(false, 'overview', 1920, 20), 'top')
   assert.equal(noticePlacement(false, 'watch', 1920, 600), 'float', '其他页面不看滚动位置')
   assert.equal(noticePlacement(true, 'overview', 1280), 'top')
-  assert.equal(noticePlacement(true, 'overview', 390), 'bell', '窄屏不会因首屏四块而 dock')
+  assert.equal(noticePlacement(true, 'overview', 390), 'bell', '窄屏不会因首屏三块而 dock')
   assert.equal(noticePlacement(true, 'settings', 1440), 'bell')
   assert.equal(noticePlacement(true, 'cloud', 1440), 'bell')
   assert.equal(noticePlacement(false, 'watch', 390), 'float')

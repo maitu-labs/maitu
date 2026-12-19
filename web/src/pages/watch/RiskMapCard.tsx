@@ -6,6 +6,7 @@ import { api, type AIInsight, type SecurityReadbar } from '../../api'
 import { queryCache, useQuery } from '../../hooks/useQuery'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { CitedText } from '../../ui/AIInsight'
+import { HelpTip } from '../../ui/HelpTip'
 import { factMap, fallbackNote, shouldPoll } from '../../ui/aiInsightModel'
 import { decisionTone, decisionWord, limitWarnings, planModeText, planSections, riskFootText, riskRows, riskUnit } from './planModel'
 import { usDigits } from './usWatchModel'
@@ -27,7 +28,7 @@ export function RiskMapView({ data, plan, kind, busy = false, onRegenerate }: {
   if (!data.reading || rows.length === 0) {
     return (
       <section className="rmap" data-ux-block="risk-map" aria-label="风险地图">
-        <h4 className="rmap-title">风险地图</h4>
+        <h4 className="rmap-title">风险地图 <HelpTip helpKey="risk-map" label="风险地图" /></h4>
         <p className="muted">日线不足，算不出 ATR，暂时给不出止损与目标。</p>
       </section>
     )
@@ -41,7 +42,7 @@ export function RiskMapView({ data, plan, kind, busy = false, onRegenerate }: {
   return (
     <section className="rmap" data-ux-block="risk-map" aria-label="风险地图">
       <div className="rmap-head">
-        <h4 className="rmap-title">风险地图 · 只做多</h4>
+        <h4 className="rmap-title">风险地图 · 只做多 <HelpTip helpKey="risk-map" label="风险地图" /></h4>
         <span className={`rmap-badge ${decisionTone(word)}`} data-decision={word}>{word}</span>
         <span className="muted">置信度 {data.plan.confidence}</span>
         {ready && <span className="qtoday-badge" data-insight-mode={ready.mode}>{planModeText(ready)}</span>}

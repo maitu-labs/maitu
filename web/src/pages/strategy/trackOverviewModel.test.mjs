@@ -148,13 +148,17 @@ test('战绩徽章只搬运接口字段：样本没攒够写进度 n/30，够了
   assert.equal(rec.backtest.excess, -0.0257)
   assert.equal(rec.backtest.baseline.label, '只看估值')
   assert.equal(rec.live.count, 7)
+  // v5 W11：进度是到期样本（live.n），记录了 7 次、一次都没到期时写 0/30。
   const view = compactTrackView(rec, NOW)
-  assert.equal(view.text, '超额 −2.6% · 上线 7/30')
-  assert.deepEqual(view.progress, { count: 7, min: 30 })
+  assert.equal(view.text, '超额 −2.6% · 上线 0/30')
+  assert.deepEqual(view.progress, { count: 0, min: 30 })
   assert.doesNotMatch(view.text, /样本不足/)
+  // “自选异动”：记录 563 次、到期 12 次 → 12/30，不是 563/30。
+  const busy = rowTrackRecord(row({ liveCount: 563, live: { ...none('样本不足'), samples: 12, sampleOf: '次已到期' } }), 20, 30)
+  assert.equal(compactTrackView(busy, NOW).text, '超额 −2.6% · 上线 12/30')
 
   const good = rowTrackRecord(row({ live: liveOK, liveCount: 50, sufficient: true, verdict: 'beats_baseline' }), 20, 30)
-  assert.equal(compactTrackView(good, NOW).text, '超额 −2.6% · 上线超额 +1.2%')
+  assert.equal(compactTrackView(good, NOW).text, '超额 −2.6% · 上线 +1.2%')
 
   const ret = rowTrackRecord(row({ live: { ...liveOK, excessOf: '20 日平均收益' }, liveCount: 50, sufficient: true }), 20, 30)
   assert.equal(ret.live.avgExcess, null)

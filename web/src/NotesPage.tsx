@@ -158,7 +158,7 @@ export default function NotesPage() {
             {(
               [
                 ['all', '全部'],
-                ['security', '个股 / 基金'],
+                ['security', '个股 / 基金 / 美股'],
                 ['pm', 'Polymarket'],
                 ['portfolio', '组合'],
                 ['general', '通用复盘'],

@@ -5,18 +5,17 @@ import { SYNC_SCOPES, eventSourceLabel, eventTypeLabel, eventTypeOptions, filter
 import { CALENDAR_RANGES, bjToday, calendarEvents, calendarMeta, eventDay, groupByWeek, type CalendarRange } from './pages/news/calendarFilter'
 import { SecName } from './ui/SecName'
 import { Panel } from './ui/Panel'
-import { PageHeader } from './ui/PageHeader'
 import { HelpTip } from './ui/HelpTip'
 import { ErrorState } from './ui/StateViews'
 import './pages/news/news.css'
 
 /**
- * 事件日历（v5 W7，方案 6.5）：资讯页的“日历”标签（embedded），W11 之前 #/portfolio/calendar 也仍挂这个组件。
+ * 事件日历（v5 W7，方案 6.5）：资讯页的“日历”标签；v5 W11 起旧地址 #/portfolio/calendar 跳到 #/news?tab=calendar。
  * 默认“自选 + 持仓 · 今天以后”：接口不带 codes 时只返回自选、组合与模拟盘持仓的公司事件；
  * 预测市场事件和今天以前的事件由 pages/news/calendarFilter.ts 过滤掉，按自然周分组，本周和下周默认展开。
  * 范围可切到“全市场”（scope=market：今天起的全市场公司事件，接口最多返回 500 条，只读本地已同步的事件）。
  */
-export default function EventCalendar({ embedded = false }: { embedded?: boolean }) {
+export default function EventCalendar() {
   const [items, setItems] = useState<CalendarEvent[]>([])
   const [loaded, setLoaded] = useState(false)
   const [syncAvailable, setSyncAvailable] = useState(false)
@@ -96,7 +95,7 @@ export default function EventCalendar({ embedded = false }: { embedded?: boolean
     {error && <ErrorState error={error} />}
     {notice && <p className="muted text-xs" role="status">{notice}</p>}
     {failedKinds.length > 0 && <p className="muted text-xs">失败子源：{failedKinds.map((k) => `${k.label}（${k.error}）`).join('；')}。其余子源结果已保存。</p>}
-    <Panel title={range === 'market' ? '全市场事件' : embedded ? '自选与持仓事件' : '事件列表'} meta={loaded ? calendarMeta({ count: visible.length, includePast: past, truncated }) : undefined}
+    <Panel title={range === 'market' ? '全市场事件' : '自选与持仓事件'} meta={loaded ? calendarMeta({ count: visible.length, includePast: past, truncated }) : undefined}
       data-ux-block="calendar-events" helpKey="calendar-events" loading={!loaded} loadingLabel="正在读取事件…" error={items.length === 0 ? loadError : ''} onRetry={() => void load()}
       actions={base.length > 0 && <><label className="sr-only" htmlFor="event-type-filter">事件类型</label><select id="event-type-filter" className="input h-7" value={filter} onChange={(e) => setFilter(e.target.value)}>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></>}
       empty={visible.length === 0 && (base.length === 0
@@ -115,9 +114,5 @@ export default function EventCalendar({ embedded = false }: { embedded?: boolean
     </Panel>
   </>
 
-  if (embedded) return <div className="news-calendar">{body}</div>
-  return <div className="page news-calendar">
-    <PageHeader title="事件日历" page="calendar" />
-    {body}
-  </div>
+  return <div className="news-calendar">{body}</div>
 }

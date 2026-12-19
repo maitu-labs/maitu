@@ -1,12 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useDensity } from '../density'
 import { DENSITY_ROW_PX } from '../densityMode'
 import { displayColumns, legacyColumnsKey, hiddenColumnsKey, readHiddenColumns, readLegacyVisibleColumns, withLegacyHidden } from './dataTableColumns'
 import { InsufficientState, type InsufficientStateProps } from './StateViews'
+import { HoverTip } from './Term'
 import { lacksData } from './stateViewsModel'
 
 export type DataColumn<T> = {
-  key: string; label: string; render: (row: T) => ReactNode; sortValue?: (row: T) => string | number | null | undefined; className?: string; width?: number; sortable?: boolean; title?: string
+  key: string; label: string; render: (row: T) => ReactNode; sortValue?: (row: T) => string | number | null | undefined; className?: string; width?: number; sortable?: boolean
+  /**
+   * v5 W11：列名的 L1 说明（术语、口径）：列名加淡虚线，悬停 120ms 或键盘聚焦到列头时弹出（方案 4.5），不再用只认鼠标的原生 title。
+   * 可以是富文本；title 是旧写法（纯文字），两者都给时用 tip。
+   */
+  tip?: ReactNode
+  /** 旧写法：列名的说明文字，等同 tip。 */
+  title?: string
   /** requireData 判定用的原始取值；不传时用 sortValue。只有取值全是数字或空的列才参与判定。 */
   dataValue?: (row: T) => unknown
 }
@@ -35,6 +43,21 @@ export function tableLacksData<T>(rows: readonly T[], columns: readonly DataColu
     return accessor ? [accessor] : []
   })
   return lacksData(rows, accessors)
+}
+
+const TIP_UNDERLINE = 'underline decoration-dotted decoration-[var(--ink-3)] underline-offset-2'
+
+/** 列头文字：有说明（tip）时是 L1 悬停提示，排序按钮本身获得键盘焦点时也会弹出。 */
+function HeaderLabel({ label, tip, sortable, onSort }: { label: string; tip?: ReactNode; sortable: boolean; onSort: () => void }) {
+  const tipId = useId()
+  if (tip == null || tip === '') return sortable ? <button type="button" className="btn btn-ghost" onClick={onSort}>{label}</button> : <span>{label}</span>
+  if (!sortable) return <HoverTip tip={tip}>{label}</HoverTip>
+  // 文字装饰不会从外层 span 传进按钮（行内块），淡虚线画在按钮里的文字上。
+  return (
+    <HoverTip tip={tip} focusable={false} tipId={tipId} className="no-underline">
+      <button type="button" className="btn btn-ghost" aria-describedby={tipId} onClick={onSort}><span className={TIP_UNDERLINE}>{label}</span></button>
+    </HoverTip>
+  )
 }
 
 /** 列头的 aria-sort：放在 <th> 上（WAI-ARIA 只认 columnheader 上的 aria-sort）；不可排序的列不带。 */
@@ -100,7 +123,7 @@ export default function DataTable<T>({ rows, columns, rowKey, storageKey, empty 
   const virtual = sorted.length > 500
   const first = virtual ? Math.max(0, Math.floor(scrollTop / rowHeight) - 5) : 0
   const shown = sorted.slice(first, virtual ? Math.min(sorted.length, first + 26) : sorted.length)
-  const header = <thead><tr>{visibleColumns.map((column) => <th key={column.key} className={column.className} title={column.title} style={{ width: column.width }} aria-sort={headerAriaSort(column.sortable !== false, activeSort, column.key)}>{column.sortable === false ? <span>{column.label}</span> : <button type="button" className="btn btn-ghost" onClick={() => sortColumn(column.key)}>{column.label}</button>}</th>)}</tr></thead>
+  const header = <thead><tr>{visibleColumns.map((column) => <th key={column.key} className={column.className} style={{ width: column.width }} aria-sort={headerAriaSort(column.sortable !== false, activeSort, column.key)}><HeaderLabel label={column.label} tip={column.tip ?? column.title} sortable={column.sortable !== false} onSort={() => sortColumn(column.key)} /></th>)}</tr></thead>
   const rowKeyDown = (row: T) => (event: KeyboardEvent<HTMLTableRowElement>) => {
     if (!isRowActivation(event)) return
     event.preventDefault()

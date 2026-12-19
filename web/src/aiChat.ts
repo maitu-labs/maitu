@@ -107,7 +107,7 @@ export function aiPageContext(hash: string | null | undefined): AIPageContext {
       ctx.code = code
       ctx.kind = QUOTE_KINDS.includes(kind) ? kind : 'stock'
     }
-  } else if (page === 'crypto' || page === 'perp') {
+  } else if (page === 'crypto') {
     const symbol = params.get('symbol') ?? ''
     if (SYMBOL.test(symbol)) ctx.symbol = symbol.toUpperCase()
   } else if (page === 'portfolio') {
@@ -213,20 +213,9 @@ export function quickPrompts(ctx: AIPageContext | null | undefined): string[] {
   }
   if (ctx?.page === 'sim') return ['复盘当前模拟盘账户的持仓集中度与近期交易', '当前持仓股近期有哪些风险事件？']
   if (ctx?.page === 'portfolio') return ['分析当前组合的行业归因与集中度', '组合持仓近期有哪些需要关注的公告与事件？']
-  if ((ctx?.page === 'crypto' || ctx?.page === 'perp') && ctx.symbol) return [`${ctx.symbol} 当前资金费率、持仓量与多空比是否过热？`, '加密市场当前整体情绪如何？']
-  if (ctx?.page === 'perp') return ['主流币永续的资金费率与持仓量现在是否过热？', '加密市场当前整体情绪如何？']
+  if (ctx?.page === 'crypto' && ctx.symbol) return [`${ctx.symbol} 当前资金费率、持仓量与多空比是否过热？`, '加密市场当前整体情绪如何？']
   return ['今天大盘温度和宽基估值处于什么位置？', '按低估值高股息筛选 10 只股票', '最近的宏观利率与社融数据说明了什么？']
 }
-
-/** 全屏工作台的预设投研卡片。 */
-export const PRESET_CARDS: { title: string; prompt: string }[] = [
-  { title: '大盘体温', prompt: '今天大盘温度、宽基估值分位和市场广度如何？给出仓位层面的参考结论。' },
-  { title: '低估值高股息', prompt: '用选股器找出 PE 分位较低、股息率较高的 10 只股票，并说明各自的主要风险。' },
-  { title: '宏观利率', prompt: '总结最新的社融、PMI、LPR 与中债收益率曲线，说明对 A 股估值的含义。' },
-  { title: '加密情绪', prompt: 'BTCUSDT 当前的资金费率、持仓量、基差与多空比是否显示过热或冰点？' },
-  { title: '笔记回顾', prompt: '检索我最近的研究笔记，总结主要观点并列出需要跟踪验证的事项。' },
-  { title: '多因子试算', prompt: '用低估值 + 动量两个因子做一次多因子截面回测试算，并点评结果是否可信。' },
-]
 
 export const TOOL_LABELS: Record<string, string> = {
   get_market_overview: '大盘总览',
