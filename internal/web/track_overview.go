@@ -611,7 +611,16 @@ func (s *Server) strategyOverviewRows(ctx context.Context, cal *job.TrackCalenda
 		row.Key = store.SignalStrategy + ":" + key
 		row.Push = trackOverviewPush{} // 策略的推送跟着模拟盘提案走，这里不单独配置
 		row.Live.HitOf = "目标仓位高于 / 低于 50% 时，之后 " + h + " 个交易日标的同向的比例"
-		row.Live.ExcessOf = "按新的目标仓位持有标的 " + h + " 个交易日的收益，减去满仓持有标的自身的收益（平均）"
+		switch def.Kind {
+		case registry.KindRotation:
+			row.Live.HitOf = "之后 " + h + " 个交易日跑赢标的池等权的比例"
+			row.Live.ExcessOf = "按新的目标持有 " + h + " 个交易日的收益，减去标的池等权持有的收益（平均）"
+		case registry.KindMultiFactor:
+			row.Live.HitOf = "之后 " + h + " 个交易日跑赢沪深300 的比例"
+			row.Live.ExcessOf = "按新的目标持有 " + h + " 个交易日的收益，减去沪深300 的收益（平均）"
+		default:
+			row.Live.ExcessOf = "按新的目标仓位持有标的 " + h + " 个交易日的收益，减去满仓持有标的自身的收益（平均）"
+		}
 		rows = append(rows, row)
 	}
 	return rows, nil

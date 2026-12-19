@@ -250,3 +250,134 @@ func TestStrategySignalEvaluationAgainstHoldingTheTarget(t *testing.T) {
 		t.Fatalf("outcome：%+v", o)
 	}
 }
+
+// 多因子调仓决策日（与回测同口径：每月 / 每周最后一个交易日，双周取 ISO 偶数周）；下一个交易日按交易日历（含内置休市日）判断。
+func TestMultiFactorDecisionDays(t *testing.T) {
+	r, _, _ := multiFactorFixture(t)
+	cases := []struct {
+		rebalance, day string
+		want           bool
+	}{
+		{"monthly", "2026-09-30", true},   // 月末，下一个交易日在国庆假期之后
+		{"monthly", "2026-09-29", false},  // 月中
+		{"weekly", "2026-09-18", true},    // 周五
+		{"weekly", "2026-09-17", false},   // 周四
+		{"weekly", "2026-09-24", true},    // 周四，但周五（09-25）休市：本周最后一个交易日
+		{"biweekly", "2026-09-18", true},  // ISO 第 38 周：偶数周调
+		{"biweekly", "2026-09-11", false}, // 第 37 周
+		{"biweekly", "2026-09-30", true},  // 第 40 周的最后一个交易日
+		{"", "2026-10-30", true},          // 缺省按月
+	}
+	for _, c := range cases {
+		got, err := r.mfDecisionDay(t.Context(), backtest.MultiFactorSpec{Rebalance: c.rebalance}, c.day)
+		if err != nil || got != c.want {
+			t.Fatalf("%s %s：%v（%v），want %v", c.rebalance, c.day, got, err, c.want)
+		}
+	}
+}
+
+// 非 cs 的策略（多因子 mf:<id>）走完整的提案流程：出提案（strategy_id 记负的绑定 id）、批准、委托带 mf: 标记；
+// 非决策日按 mfDue：上一期还没提交时要接着出，提交以后等下一个决策日。
+func TestMultiFactorBindingProposalLifecycle(t *testing.T) {
+	r, days, now := multiFactorFixture(t)
+	ctx := t.Context()
+	mf, err := r.store.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "动量周调", Spec: backtest.MultiFactorSpec{
+		From: days[0], Weights: map[string]float64{"momentum": 100}, TopN: 3, Rebalance: "weekly", CostBps: 10, StampDutyBps: 5}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := MultiFactorKey(mf.ID)
+	account, err := r.store.CreateSimAccount(ctx, store.SimAccount{Name: "多因子", Cash: 1e6, Start: days[0], Params: sim.DefaultParams()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := r.SetSimBindings(ctx, account, []SimBindingInput{{StrategyKey: key, AllocPct: 0.5, Mode: store.SimFollowProposal}}, now)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("bind: %+v %v", list, err)
+	}
+	b := list[0]
+	later := "2099-01-06"
+	if due, err := r.mfDue(ctx, b, later); err != nil || !due {
+		t.Fatalf("刚绑上还没出过提案：要出（%v %v）", due, err)
+	}
+	def, err := r.ResolveStrategy(ctx, key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := r.strategyTargetOf(ctx, def, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.followBinding(ctx, b, def, target, target.Date, now); err != nil {
+		t.Fatal(err)
+	}
+	proposals, err := r.store.SimProposals(ctx, account)
+	if err != nil || len(proposals) != 1 || proposals[0].StrategyKey != key || proposals[0].StrategyID >= 0 || proposals[0].Status != "pending" ||
+		proposals[0].CheckStatus != CheckUnsupported {
+		t.Fatalf("多因子提案：%+v %v", proposals, err)
+	}
+	if due, err := r.mfDue(ctx, b, later); err != nil || !due {
+		t.Fatalf("上一期提案还在待确认：非决策日也要按最新截面重出（%v %v）", due, err)
+	}
+	ids, err := r.ApproveSimProposal(ctx, account, proposals[0].ID, now)
+	if err != nil || len(ids) != 3 {
+		t.Fatalf("批准多因子提案：%v %v", ids, err)
+	}
+	orders, _ := r.store.SimOrders(ctx, account)
+	for _, o := range orders {
+		if o.StrategyKey != key {
+			t.Fatalf("委托应带 mf: 标记：%+v", o)
+		}
+	}
+	if due, err := r.mfDue(ctx, b, later); err != nil || due {
+		t.Fatalf("上一期已提交：等下一个决策日（%v %v）", due, err)
+	}
+}
+
+// 出提案以后改了策略：批准时策略版本对不上，提案作废（“策略设置变了就作废提案”）。
+func TestApproveRejectsProposalAfterStrategyChanged(t *testing.T) {
+	r, now, s1 := simFollowFixture(t)
+	ctx := t.Context()
+	account := createFollowAccount(t, r, now, s1, store.SimFollowProposal, 0)
+	r.followSimAccounts(ctx, now)
+	proposals, err := r.store.SimProposals(ctx, account)
+	if err != nil || len(proposals) != 1 || proposals[0].Status != "pending" {
+		t.Fatalf("proposal: %+v %v", proposals, err)
+	}
+	item, err := r.simFollowStrategy(ctx, s1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.Spec.PositionPct = 0.6
+	if _, err := r.store.SaveCustomStrategy(ctx, item, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ApproveSimProposal(ctx, account, proposals[0].ID, now); !errors.Is(err, store.ErrSimProposalChanged) {
+		t.Fatalf("改了策略后批准应提示已变化：%v", err)
+	}
+}
+
+// 轮动、多因子总是满仓，上线超额不能相对“满仓持有自身”（恒为 0）：轮动相对标的池等权，多因子相对沪深300。
+func TestStrategySignalBaselinesForRotationAndMultiFactor(t *testing.T) {
+	cal := []string{"2026-01-05", "2026-01-06"}
+	in := trackInput{cal: cal, bench: trackSeries{dates: cal, px: []float64{100, 102}},
+		stocks: map[string]trackSeries{"510300": {dates: cal, px: []float64{4, 4.4}}, "510500": {dates: cal, px: []float64{6, 5.4}}}}
+	rot := store.SignalRecord{Kind: store.SignalStrategy, Payload: json.RawMessage(`{"weight":1,"kind":"rotation","codes":["510300"],"pool":["510300","510500"]}`)}
+	spec, ok := specOf(rot)
+	if !ok || spec.vsSubject || len(spec.benchCodes) != 2 {
+		t.Fatalf("rotation spec：%+v", spec)
+	}
+	o, ok := evaluateHorizon(spec, in, 0, 1)
+	// 持有 510300 涨 10%；标的池等权 (+10% −10%)/2 = 0：超额 +10%
+	if !ok || o.Excess == nil || *o.Excess < 0.0999 || *o.Excess > 0.1001 || o.Hit == nil || !*o.Hit {
+		t.Fatalf("rotation outcome：%+v", o)
+	}
+	mf := store.SignalRecord{Kind: store.SignalStrategy, Payload: json.RawMessage(`{"weight":1,"kind":"multifactor","codes":["510500"]}`)}
+	if spec, ok = specOf(mf); !ok {
+		t.Fatal("multifactor spec")
+	}
+	// 持有 510500 跌 10%；沪深300 涨 2%：超额 −12%
+	if o, ok = evaluateHorizon(spec, in, 0, 1); !ok || o.Excess == nil || *o.Excess > -0.1199 || *o.Excess < -0.1201 {
+		t.Fatalf("multifactor outcome：%+v", o)
+	}
+}

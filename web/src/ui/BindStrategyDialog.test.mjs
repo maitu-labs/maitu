@@ -39,6 +39,8 @@ test('绑定行：上线以来的一句话带“上线”，不写分档；体�
   assert.equal(bindingLiveText(live({})), '上线：已记录 3 · 到期 0/30 · 首批约 01-15 到期')
   assert.match(bindingLiveText(live({ verdict: 'lose', matured: 31, avgExcess: -0.012 })), /^上线以来跑输满仓持有标的 -1\.2%/)
   assert.equal(bindingLiveText(live({ verdict: 'none', tracking: false })), '上线：未跟踪')
+  assert.match(bindingLiveText({ kind: 'rotation', ...live({ verdict: 'win', matured: 30, avgExcess: 0.01 }) }), /跑赢标的池等权 \+1\.0%/)
+  assert.match(bindingLiveText({ kind: 'multifactor', ...live({ verdict: 'win', matured: 30, avgExcess: 0.01 }) }), /跑赢沪深300/)
   for (const text of [bindingLiveText(live({})), bindingLiveText(live({ verdict: 'win', matured: 30, avgExcess: 0.01 }))]) {
     assert.doesNotMatch(text, /值得信|待观察|不建议参考|回测/)
   }

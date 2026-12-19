@@ -494,9 +494,10 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 	}
 	// 每条策略只解析、计算一次目标，记一次信号；再按绑定逐条出提案。
 	type evaluated struct {
-		def StrategyDef
-		t   strategyTarget
-		ok  bool
+		def      StrategyDef
+		t        strategyTarget
+		ok       bool
+		decision bool // 多因子：今天是调仓决策日
 	}
 	done := map[string]evaluated{}
 	for _, b := range bindings {
@@ -508,17 +509,20 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 			ev = evaluated{}
 			def, err := r.ResolveStrategy(ctx, b.StrategyKey, now)
 			if err == nil {
-				ev.def = def
+				err = bindable(def) // 恢复备份等途径进来的、不能上模拟盘的绑定（参照用策略等）不跟
+			}
+			if err == nil {
+				ev.def, ev.decision = def, true
 				var t strategyTarget
 				if t, err = r.strategyTargetOf(ctx, def, now); err == nil && t.Date == day {
 					ev.t, ev.ok = t, true
 					if def.Kind == registry.KindMultiFactor {
-						// 多因子只在调仓决策日出提案、记信号，和回测的调仓节奏一致。
-						if decide, derr := r.mfDecisionDay(ctx, *def.MF, day); derr != nil || !decide {
+						// 多因子按回测的调仓节奏：决策日才记信号；提案见 mfDue（决策日、新绑定、上一期还没提交时出）。
+						if ev.decision, err = r.mfDecisionDay(ctx, *def.MF, day); err != nil {
 							ev.ok = false
 						}
 					}
-					if ev.ok {
+					if ev.ok && ev.decision {
 						RecordStrategySignal(ctx, r.store, def, t, now)
 					}
 				}
@@ -531,10 +535,36 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 		if !ev.ok || (b.Mode != store.SimFollowProposal && b.Mode != store.SimFollowAuto) {
 			continue
 		}
+		if !ev.decision {
+			if due, err := r.mfDue(ctx, b, day); err != nil || !due {
+				continue
+			}
+		}
 		if err := r.followBinding(ctx, b, ev.def, ev.t, day, now); err != nil && !errors.Is(err, store.ErrSimProposalChanged) {
 			r.logf("✗ 模拟账户 %s 跟踪 %s：%v", names[b.AccountID], ev.def.Name, err)
 		}
 	}
+}
+
+// mfDue 判断多因子绑定在非决策日要不要出提案：刚绑上还没出过提案、或者上一期的提案还没提交成（待确认、被作废、
+// 被风控拦下）时要出——按最新截面重出一份，否则提案审批方式下决策日的提案过了当天就再也批不了，要干等一个月。
+// 上一期已经提交、无需调仓或被你忽略的，等下一个决策日。
+func (r *Runner) mfDue(ctx context.Context, b store.SimBinding, day string) (bool, error) {
+	last, err := r.store.LatestSimProposal(ctx, b.AccountID, b.StrategyKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if last.SignalDate >= day {
+		return true, nil // 今天已经出过：交给 followBinding 去重（自动模拟的待提交提案还要接着提交）
+	}
+	switch last.Status {
+	case "submitted", "no_orders", "dismissed":
+		return false, nil
+	}
+	return true, nil
 }
 
 // followBinding 为一条绑定出当天的提案；自动模拟的绑定在策略满足条件时直接经核心风控提交。

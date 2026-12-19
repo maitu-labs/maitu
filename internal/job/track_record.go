@@ -342,6 +342,8 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 		Codes      []string `json:"codes"`
 		TargetType string   `json:"targetType"`
 		Bench      string   `json:"bench"`
+		Kind       string   `json:"kind"` // strategy：策略引擎种类
+		Pool       []string `json:"pool"` // strategy（轮动）：标的池
 	}
 	_ = json.Unmarshal(rec.Payload, &p)
 	switch rec.Kind {
@@ -377,6 +379,18 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 		}
 		if p.Weight == nil || len(codes) == 0 {
 			return trackSpec{}, false
+		}
+		switch p.Kind {
+		case "rotation": // 相对标的池等权（池子取不到时退回沪深300）
+			var pool []string
+			for _, c := range p.Pool {
+				if isAShareCode(c) {
+					pool = append(pool, c)
+				}
+			}
+			return trackSpec{codes: codes, exposure: *p.Weight, directional: true, excess: true, hitOnExcess: true, benchCodes: pool}, true
+		case "multifactor": // 相对沪深300
+			return trackSpec{codes: codes, exposure: *p.Weight, directional: true, excess: true, hitOnExcess: true}, true
 		}
 		return trackSpec{codes: codes, exposure: *p.Weight, neutral: 0.5, directional: true, vsSubject: true}, true
 	case store.SignalTiming:

@@ -340,6 +340,12 @@ func (s *Store) SimProposal(ctx context.Context, accountID, id int64) (SimPropos
 	return scanSimProposal(s.db.QueryRowContext(ctx, `SELECT `+simProposalColumns+` FROM sim_proposal WHERE account_id=? AND id=?`, accountID, id))
 }
 
+// LatestSimProposal 返回账户某条策略最近一个信号日的提案；没有时返回 sql.ErrNoRows。
+func (s *Store) LatestSimProposal(ctx context.Context, accountID int64, strategyKey string) (SimProposal, error) {
+	return scanSimProposal(s.db.QueryRowContext(ctx, `SELECT `+simProposalColumns+` FROM sim_proposal WHERE account_id=? AND strategy_key=?
+		ORDER BY signal_date DESC, id DESC LIMIT 1`, accountID, strategyKey))
+}
+
 // DailySimProposal 返回账户某条策略某个信号日的提案；没有时返回 sql.ErrNoRows。
 func (s *Store) DailySimProposal(ctx context.Context, accountID int64, strategyKey, day string) (SimProposal, error) {
 	return scanSimProposal(s.db.QueryRowContext(ctx, `SELECT `+simProposalColumns+` FROM sim_proposal WHERE account_id=? AND strategy_key=? AND signal_date=?`, accountID, strategyKey, day))
