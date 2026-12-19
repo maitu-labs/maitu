@@ -665,4 +665,18 @@ export const api = {
     request<StockSituations>('GET', `/api/securities/stock/${encodeURIComponent(code)}/situations`, undefined, signal),
   // ---- v5 W7：资讯页日历“全市场”范围（今天起的全市场公司事件，不含预测市场，最多 500 条）----
   eventCalendarMarket: () => request<import('./types').MarketCalendarResp>('GET', '/api/calendar/events?scope=market'),
+  // ---- v5-W5：加密交易所现货交易对清单（缓存 24 小时，按 24h 成交额排序；失败时 502，左栏退回只显示已关注）----
+  cryptoSymbols: (params: import('./types').CryptoSymbolsQuery, signal?: AbortSignal) =>
+    request<import('./types').CryptoSymbolsResp>('GET', `/api/crypto/symbols?${cryptoSymbolsSearch(params)}`, undefined, signal),
+}
+
+// v5-W5：/api/crypto/symbols 的查询串（只带有值的参数）。
+function cryptoSymbolsSearch(params: import('./types').CryptoSymbolsQuery): string {
+  const q = new URLSearchParams()
+  if (params.venue && params.venue !== 'auto') q.set('venue', params.venue)
+  if (params.q) q.set('q', params.q)
+  if (params.quote) q.set('quote', params.quote)
+  if (params.symbols?.length) q.set('symbols', params.symbols.join(','))
+  if (params.limit) q.set('limit', String(params.limit))
+  return q.toString()
 }

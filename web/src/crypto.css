@@ -1,0 +1,62 @@
+/* v5 W5 加密行情页（#/markets/crypto，永续旧地址同页）：三栏骨架来自 ui/terminal.css（TerminalLayout / MarketList），
+   这里只写本页内容的样式。只用主题 token；字号按方案 4.2 的 T1–T6，价格、涨跌、代码、时间用等宽数字。 */
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* 页面根：从自身顶部撑到视口底部（--term-host-top 由 Crypto.tsx 量出），与美股、A 股看盘同一套算法。 */
+  .crypto-host { height: max(560px, calc(100vh - var(--term-host-top, 120px))); min-height: 0; }
+  .crypto-host > .term { padding: 0; }
+
+  /* ---- 左栏 ---- */
+  .crypto-list { display: flex; flex: 1; flex-direction: column; height: 100%; min-height: 0; }
+  .crypto-host .mlist-footer .mt-quickstart { justify-content: flex-start; }
+  .crypto-venue { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .crypto-venue .seg { padding: 2px; }
+  .crypto-venue .seg button { height: 22px; padding: 0 7px; }
+  .crypto-list-down { color: var(--warn); border-bottom: 1px solid var(--line); }
+
+  /* ---- 中间：报价头、一行工具条、提示行、图表 ---- */
+  .crypto-main { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .crypto-qhead { display: flex; flex: none; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .crypto-pair { color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
+  .crypto-price { color: var(--ink); font-size: var(--text-xl); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .crypto-meta { color: var(--ink-3); font-size: 11px; }
+  .crypto-live { display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-size: 11px; line-height: 18px; cursor: pointer; }
+  .crypto-live:hover { border-color: var(--accent); }
+  .crypto-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--ink-3); }
+  .crypto-dot.is-ok { background: var(--ok); }
+  .crypto-dot.is-warn { background: var(--warn); }
+  .crypto-dot.is-bad { background: var(--bad); }
+
+  .crypto-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+  .crypto-toolbar > * { flex: none; }
+  .crypto-toolbar .seg { padding: 2px; }
+  .crypto-toolbar .seg button { height: 22px; padding: 0 7px; }
+  .crypto-more { position: relative; margin-left: auto; }
+  .crypto-more > summary { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 26px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-2); cursor: pointer; list-style: none; }
+  .crypto-more > summary::-webkit-details-marker { display: none; }
+  .crypto-more[open] > summary, .crypto-more > summary:hover { border-color: var(--accent); color: var(--ink); }
+  .crypto-more-menu { position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; display: grid; gap: 6px; min-width: 200px; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-md); }
+  .crypto-more-label { color: var(--ink-3); font-size: 11px; }
+
+  .crypto-notes { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 12px; border-bottom: 1px solid var(--line); background: var(--bg-subtle); color: var(--ink-2); font-size: 12px; }
+  .crypto-chart { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 200px; overflow: hidden; padding: 4px 8px; }
+  .crypto-chart-empty { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; }
+
+  /* ---- 下方面板 ---- */
+  .crypto-btab { height: 26px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
+  .crypto-btab:hover { color: var(--ink); background: var(--panel-2); }
+  .crypto-btab.on { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+
+  /* ---- 右栏 ---- */
+  .crypto-rail { display: flex; flex-direction: column; }
+  .crypto-reso { display: grid; gap: 6px; margin: 0; padding: 8px 12px; list-style: none; }
+  .crypto-reso li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); font-size: 11px; color: var(--ink-2); }
+  .crypto-reso-iv { color: var(--ink); font-size: 12px; font-weight: 600; }
+  .crypto-reso li > strong { justify-self: end; font-size: 12px; }
+  .crypto-reso li > span:last-child { justify-self: end; }
+  .crypto-levels { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0; padding: 8px 12px; }
+  .crypto-levels > div { padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
+  .crypto-levels dt { color: var(--ink-3); font-size: 11px; }
+  .crypto-levels dd { margin: 2px 0 0; color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: normal; }
+}

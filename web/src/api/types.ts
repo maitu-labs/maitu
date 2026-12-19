@@ -1481,3 +1481,15 @@ export type StockSituations = {
 }
 // ---- v5 W7：资讯页日历“全市场”范围（GET /api/calendar/events?scope=market）----
 export type MarketCalendarResp = { from: string; to: string; scope: 'market'; truncated: boolean; limit: number; syncAvailable?: boolean; syncedAt?: string; items: CalendarEvent[] }
+
+// ---- v5-W5：加密交易所现货交易对清单（GET /api/crypto/symbols）----
+/** 查询参数：venue 默认 auto；q 模糊搜索；quote 为计价币（USDT）或 other；symbols 精确取（忽略 q、limit）。 */
+export type CryptoSymbolsQuery = { venue?: string; q?: string; quote?: string; symbols?: string[]; limit?: number }
+/** 一个交易对与交易所给的滚动 24h 行情；缺失的数值为 null（不用 0 冒充）。pct24h 为百分数（1.2 表示 +1.2%）。 */
+export type CryptoSymbolItem = {
+  symbol: string; base: string; quote: string
+  last: number | null; open24h: number | null; high24h: number | null; low24h: number | null; quoteVolume24h: number | null
+  pct24h: number | null; followed: boolean
+}
+/** symbolsAt / tickersAt 为 UTC 毫秒（tickersAt 为 0 表示 24h 行情没取到）；stale 表示刷新失败、用的是旧缓存。 */
+export type CryptoSymbolsResp = { venue: string; total: number; symbolsAt: number; tickersAt: number; stale: boolean; items: CryptoSymbolItem[] }

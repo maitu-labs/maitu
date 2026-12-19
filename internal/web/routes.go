@@ -318,4 +318,6 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/onboarding", s.auth(s.onboardingGet))
 	api.HandleFunc("PUT /api/onboarding", s.auth(s.onboardingPut))
 	api.HandleFunc("POST /api/onboarding/watch-preview", s.auth(s.onboardingWatchPreview))
+	// v5-W5：加密交易所现货交易对清单（币安 exchangeInfo、OKX instruments，缓存 24 小时，按 24h 成交额排序；只读，见 crypto_symbols.go）。
+	api.HandleFunc("GET /api/crypto/symbols", s.auth(s.cryptoSymbols))
 }
