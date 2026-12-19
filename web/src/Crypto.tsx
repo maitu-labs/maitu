@@ -21,6 +21,7 @@ import { CryptoRail } from './CryptoRail'
 import { useConfigPatch } from './hooks/useConfigPatch'
 import { HelpTip } from './ui/HelpTip'
 import { PageHelp } from './ui/PageHelp'
+import { WorkspaceSegment } from './ui/WorkspaceSegment'
 import { TerminalLayout } from './ui/TerminalLayout'
 import { cryptoHash, rememberPaletteVisit } from './paletteRoutes'
 import { marketPalette, useCryptoPalette } from './marketPalette'
@@ -594,6 +595,7 @@ export default function Crypto() {
       <div className="page">
         <div className="page-head">
           <h1 className="flex items-center gap-2">加密行情 <PageHelp page="crypto" /></h1>
+          <WorkspaceSegment path="crypto" />
         </div>
         <section className="panel flex flex-col items-center justify-center gap-3 py-10 text-center" data-ux-block="crypto-setup" aria-label="开启加密行情" data-empty="">
           <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">加密行情还没开启 <HelpTip helpKey="crypto-setup" label="开启加密行情" /></div>
@@ -631,7 +633,10 @@ export default function Crypto() {
   const notice = venueNotice
 
   // 交易所与现货 / 永续放在左栏顶部（低频切换；评审 4.4），图表工具条只留周期与指标，保持一行。
+  // v5 W11b：“加密行情 ｜ Polymarket”分段放在左栏最上面（不再占页面顶部一整行），三栏和 A股、美股从同一个 y 开始。
   const venueControls = state?.configured ? (
+    <>
+    <WorkspaceSegment path="crypto" className="crypto-ws-seg" />
     <div className="crypto-venue" data-ux-block="crypto-venue">
       <div className="seg" role="group" aria-label="交易所">
         {venueOptions(state.venues).map((v) => (
@@ -644,6 +649,7 @@ export default function Crypto() {
           title={perpOk ? undefined : '永续没开或这个币不在永续品种里：在右栏“资金费率”里开启'} onClick={() => selectMarket('perp')}>永续</button>
       </div>
     </div>
+    </>
   ) : null
 
   const main = (
