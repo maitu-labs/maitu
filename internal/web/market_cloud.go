@@ -680,7 +680,10 @@ func (s *Server) cloudAmountCompare(snap *job.HomeMarketSnapshot) map[string]any
 	a := s.homeAmountFor(snap)
 	cmp := map[string]any{"basis": "沪深两市", "today": math.Round(a.Today), "comparable": a.Comparable}
 	if a.PrevDay != "" {
-		cmp["prevDay"], cmp["prevTotal"] = a.PrevDay, math.Round(a.PrevTotal)
+		cmp["prevDay"] = a.PrevDay
+	}
+	if a.PrevTotal > 0 {
+		cmp["prevTotal"] = math.Round(a.PrevTotal)
 	}
 	if a.Comparable {
 		cmp["prevSame"], cmp["delta"] = math.Round(a.PrevSame), math.Round(a.Today-a.PrevSame)

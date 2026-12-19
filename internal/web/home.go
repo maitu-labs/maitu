@@ -161,16 +161,22 @@ func (s *Server) homeAmountFor(snap *job.HomeMarketSnapshot) homeAmount {
 	if a.DataDay == "" {
 		a.DataDay = snap.Day
 	}
-	same, total, day, ok := s.home.market.AmountCompare(a.DataDay, snap.AsOf)
+	same, total, day, ok, fullDay := s.home.market.AmountCompare(a.DataDay, snap.AsOf)
+	// 基准日按交易日历定（数据日的上一个交易日）；日历读不到时退回“早于数据日的最近一天”。
+	basis := pa.basis
+	match := func(d string) bool { return d != "" && d < a.DataDay && (basis == "" || d == basis) }
+	curve, daily := match(day), pa.total > 0 && match(pa.prevDay)
+	if curve && ok && same > 0 && !a.Final {
+		a.PrevSame, a.Comparable = same, true
+	}
 	switch {
-	case day != "" && day < a.DataDay && (pa.prevDay == "" || day == pa.prevDay):
+	case curve && fullDay:
 		a.PrevDay, a.PrevTotal = day, total
-		if ok && same > 0 && !a.Final {
-			a.PrevSame, a.Comparable = same, true
-		}
-	case pa.total > 0:
-		// v4 P8：还没有上一交易日的分钟成交曲线（部署后第一天、周末重启）时，用本地日线的上一交易日全天成交额兜底。
+	case daily:
+		// v4 P8：没有上一交易日扫到收盘的分钟曲线（部署后第一天、周末重启、那天扫描中断）时，用本地日线的全天成交额兜底。
 		a.PrevDay, a.PrevTotal, a.Daily = pa.prevDay, pa.total, true
+	case a.Comparable:
+		a.PrevDay = day // 只有同一时刻可比，没有可靠的全天
 	}
 	return a
 }
@@ -181,7 +187,10 @@ func (s *Server) homeBreadthView(snap *job.HomeMarketSnapshot) map[string]any {
 	a := s.homeAmountFor(snap)
 	amount := map[string]any{"today": a.Today, "sh": b.AmountSH, "sz": b.AmountSZ, "bj": b.AmountBJ, "comparable": a.Comparable, "dataDay": a.DataDay}
 	if a.PrevDay != "" {
-		amount["prevDay"], amount["prevTotal"] = a.PrevDay, a.PrevTotal
+		amount["prevDay"] = a.PrevDay
+	}
+	if a.PrevTotal > 0 {
+		amount["prevTotal"] = a.PrevTotal
 	}
 	if a.Comparable {
 		amount["prevSame"] = a.PrevSame
@@ -267,6 +276,8 @@ type prevAmount struct {
 	prevDay string
 	dataDay string // 扫描到的数据所属交易日：扫描日是交易日时就是它，休市日是此前最近一个交易日
 	holiday bool   // 扫描日休市
+	// basis 是交易日历上 dataDay 的上一个交易日：成交额对比的基准日只能是它（本地日线晚同步一天时不拿更早的一天凑数）。
+	basis string
 }
 
 // prevAmountCache 缓存兜底结果，每个扫描日查一次库；查不到时 10 分钟后再试。
@@ -312,6 +323,9 @@ func (s *Server) prevDayAmount(scanDay string) prevAmount {
 		return c.val
 	}
 	c.val.dataDay, c.val.holiday = data.Format(time.DateOnly), !data.Equal(t)
+	if basis, err := s.store.PrevTradingDay(ctx, c.val.dataDay); err == nil {
+		c.val.basis = basis
+	}
 	before, _ := strconv.Atoi(data.Format("20060102"))
 	total, day, err := s.store.PrevDayStockAmount(ctx, before)
 	if err == nil && total > 0 && day > 0 {

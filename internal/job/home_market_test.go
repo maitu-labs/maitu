@@ -176,12 +176,12 @@ func TestAmountCurveCompare(t *testing.T) {
 	if h.curves.Prev.Day != "2026-12-10" || h.curves.Today.Day != "2026-12-11" {
 		t.Fatalf("换日：prev %s today %s", h.curves.Prev.Day, h.curves.Today.Day)
 	}
-	same, total, day, ok := h.AmountCompare("2026-12-11", day2("10:02"))
-	if !ok || same != 3e11 || total != 9e11 || day != "2026-12-10" {
+	same, total, day, ok, full := h.AmountCompare("2026-12-11", day2("10:02"))
+	if !ok || !full || same != 3e11 || total != 9e11 || day != "2026-12-10" {
 		t.Fatalf("同时对比：%v %v %v %v", same, total, day, ok)
 	}
 	// 上一交易日那段时间没有扫描（相隔超过 10 分钟）就不比。
-	if _, _, _, ok := h.AmountCompare("2026-12-11", day2("14:00")); ok {
+	if _, _, _, ok, _ := h.AmountCompare("2026-12-11", day2("14:00")); ok {
 		t.Fatal("14:00 离上一交易日最近的点（10:00）太远，不应给出同时对比")
 	}
 }
@@ -194,17 +194,17 @@ func TestAmountCompareNeverUsesTheDataDayItself(t *testing.T) {
 	}
 	h.curves = amountCurves{Today: amountCurve{Day: "2026-12-11", Points: pts(1.35e12)}, Prev: amountCurve{Day: "2026-12-10", Points: pts(1.2e12)}}
 	sat := time.Date(2026, 12, 12, 13, 36, 0, 0, ds.Shanghai)
-	if same, total, day, _ := h.AmountCompare("2026-12-11", sat); day != "2026-12-10" || total != 1.2e12 || same != 1.2e12*0.7 {
+	if same, total, day, _, _ := h.AmountCompare("2026-12-11", sat); day != "2026-12-10" || total != 1.2e12 || same != 1.2e12*0.7 {
 		t.Fatalf("周六看周五：基准应是周四：%v %v %v", same, total, day)
 	}
 	// 周末重启：保存的“今天”（周五）挪成了上一条曲线，早于周五的曲线没有了：不给对比，由调用方用日线兜底。
 	h.curves = amountCurves{Prev: amountCurve{Day: "2026-12-11", Points: pts(1.35e12)}}
-	if _, total, day, ok := h.AmountCompare("2026-12-11", sat); day != "" || total != 0 || ok {
+	if _, total, day, ok, _ := h.AmountCompare("2026-12-11", sat); day != "" || total != 0 || ok {
 		t.Fatalf("只有周五自己的曲线时不能拿来比：%v %v %v", total, day, ok)
 	}
 	// 周一盘中：数据日是周一，周五的曲线就是上一交易日。
 	mon := time.Date(2026, 12, 14, 13, 36, 0, 0, ds.Shanghai)
-	if same, _, day, ok := h.AmountCompare("2026-12-14", mon); !ok || day != "2026-12-11" || same != 1.35e12*0.7 {
+	if same, _, day, ok, _ := h.AmountCompare("2026-12-14", mon); !ok || day != "2026-12-11" || same != 1.35e12*0.7 {
 		t.Fatalf("周一和周五同一时刻比：%v %v %v", same, day, ok)
 	}
 }

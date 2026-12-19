@@ -173,7 +173,8 @@ func (h *HomeMarket) Status() HomeMarketStatus {
 //
 // v5：以前固定取“上一条”曲线。周末重启后上一条就是周五自己，周六看到的是“周五全天 ÷ 周五同一时刻”
 // （指数带放量 +36.3%）与“周五全天 ÷ 周五全天”（今日速览放量 0.00%）。现在按数据所属交易日挑，永远不和自己比。
-func (h *HomeMarket) AmountCompare(dataDay string, asOf time.Time) (prevSame, prevTotal float64, prevDay string, ok bool) {
+// fullDay 报告那条曲线是否扫到了收盘（最后一点在 15:00 及以后）：没扫到收盘时 prevTotal 只是半天，不能当全天用。
+func (h *HomeMarket) AmountCompare(dataDay string, asOf time.Time) (prevSame, prevTotal float64, prevDay string, ok, fullDay bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	var prev amountCurve
@@ -182,7 +183,11 @@ func (h *HomeMarket) AmountCompare(dataDay string, asOf time.Time) (prevSame, pr
 			prev = c
 		}
 	}
-	return compareCurve(prev, minuteOf(asOf))
+	for _, p := range prev.Points {
+		fullDay = fullDay || p.Minute >= 15*60
+	}
+	prevSame, prevTotal, prevDay, ok = compareCurve(prev, minuteOf(asOf))
+	return prevSame, prevTotal, prevDay, ok, fullDay
 }
 
 // Start 在后台启动扫描循环（只启动一次；未启用定时任务时由首页的第一次请求懒启动）。

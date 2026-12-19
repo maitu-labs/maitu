@@ -49,6 +49,14 @@ type consistencyState struct {
 	barsAt      time.Time
 	barsRunning bool
 	bars        []intradayCount
+
+	// dailyAmount 缓存本地日线某一天的沪深 A 股全天成交额（按日期查要扫一遍当天的行，10 分钟内不重查）。
+	dailyAmount map[string]cachedAmount
+}
+
+type cachedAmount struct {
+	v  float64
+	at time.Time
 }
 
 type zeroVolumeScan struct {
@@ -328,17 +336,34 @@ func amountDomain(a *homeAmount, prevDaily, dataDaily float64) job.HealthDomain 
 	return d
 }
 
-// stockAmountOn 是本地日线里某一天的沪深 A 股全天成交额（没有那一天时为 0）。
+// stockAmountOn 是本地日线里某一天的沪深 A 股全天成交额（没有那一天时为 0；10 分钟缓存）。
 func (s *Server) stockAmountOn(ctx context.Context, day string) float64 {
 	t, err := time.Parse(time.DateOnly, day)
 	if err != nil {
 		return 0
 	}
+	c := &s.consistency
+	now := s.now()
+	c.mu.Lock()
+	if e, ok := c.dailyAmount[day]; ok && now.Sub(e.at) < consistencyScanTTL {
+		c.mu.Unlock()
+		return e.v
+	}
+	c.mu.Unlock()
 	before, _ := strconv.Atoi(t.AddDate(0, 0, 1).Format("20060102"))
 	total, d, err := s.store.PrevDayStockAmount(ctx, before)
-	if err != nil || formatDayInt(d) != day {
+	if err != nil {
 		return 0
 	}
+	if formatDayInt(d) != day {
+		total = 0
+	}
+	c.mu.Lock()
+	if c.dailyAmount == nil || len(c.dailyAmount) > 16 {
+		c.dailyAmount = map[string]cachedAmount{}
+	}
+	c.dailyAmount[day] = cachedAmount{v: total, at: now}
+	c.mu.Unlock()
 	return total
 }
 
