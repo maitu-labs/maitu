@@ -9,7 +9,6 @@ import { SpinnerBlock } from './ui/StateViews'
 import { OverviewDataContext } from './overviewContext'
 import type { Overview as OverviewData } from './api'
 import { AlertCenter } from './PriceAlerts'
-import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { useConfirm, useToast } from './ui/Feedback'
 import { AI_ASK_EVENT } from './aiChat'
@@ -21,16 +20,16 @@ import { fetchUIModules, MODULES_STALE_MS } from './hooks/useUIModules'
 import { resetBootstrap, startBootstrap } from './api/bootstrap'
 import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
 import { MobileNavList, SystemMenu, TopNavLinks, useNavModules } from './ui/TopNav'
-import { MarketStatus } from './ui/MarketStatus'
-import { HealthDot } from './ui/HealthDot'
+import { StatusCapsule } from './ui/StatusCapsule'
+import { MessageCenter } from './ui/MessageCenter'
 import { ModuleDisabled } from './ModuleDisabled'
 import { NewsProvider } from './newsStore'
-import { NewsBell } from './ui/NewsBell'
 import { NotificationCenter } from './ui/NotificationCenter'
+import { useAIConfigState } from './ui/useAIConfig'
 import { pageTitle } from './pageTitle'
 import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
 import { spriteKey } from './topBarModel'
-// v4 P14：上手清单（顶栏“上手 n/m”、首页上手条）与顶栏 ?（帮助与新功能）。
+// v4 P14：上手清单与帮助面板（v5 W2 起入口在系统菜单 ⚙，面板与 ? 热键由 OnboardingTopbar 常驻挂载）、首页上手条。
 import { OnboardingTopbar } from './onboarding/OnboardingTopbar'
 import { OnboardingStrip } from './onboarding/OnboardingStrip'
 import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT } from './onboarding/useOnboarding'
@@ -51,6 +50,7 @@ const Settings = lazy(() => import('./Settings'))
 const Plugins = lazy(() => import('./Plugins'))
 const Portfolio = lazy(() => import('./Portfolio'))
 const Quote = lazy(() => import('./pages/watch/WatchPage'))
+const USPage = lazy(() => import('./pages/us/USPage')) // v5 W2：美股一级入口 #/us
 const Screener = lazy(() => import('./Screener'))
 const Sim = lazy(() => import('./Sim'))
 const NotesPage = lazy(() => import('./NotesPage'))
@@ -84,6 +84,7 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   cloud: { keywords: 'cloud treemap heatmap industry sector 云图 大盘云图 热力图 行业 板块 涨跌 资金 沪深300 中证A500', el: () => <CloudPage /> }, // v4 P6
   quote: { keywords: 'watch kline stock 自选 股票 看盘 图表 实时 K线', el: () => <Quote /> },
   funds: { keywords: 'funds etf 基金 净值 场外', el: () => <Funds /> },
+  us: { keywords: 'us usa stock nasdaq 美股 美国 纳斯达克 纳指 标普 中概 美股看盘', el: () => <USPage /> },
   news: { keywords: 'news flash 资讯 快讯 公告 新闻', el: () => <NewsPage /> },
   screener: { keywords: 'screener filter 选股 筛选 估值', el: () => <Screener /> },
   backtest: { keywords: 'strategy backtest robust ablation 回测 策略 战绩', el: () => <Backtest /> },
@@ -330,38 +331,42 @@ export default function App() {
         {brand(false)}
         <TopNavLinks path={page.path} modules={modules} />
 
+        {/* v5 W2（方案 5.1、5.2）：搜索框 + 右侧 5 个控件：状态胶囊、问 AI、消息中心、主题、系统菜单。 */}
         <div className="topbar-right">
           <button
             type="button"
             onClick={() => { paletteSeed.current = null; setCmdOpen(true) }}
-            aria-label="搜索证券（代码、名称、拼音首字母）或执行指令"
-            title="搜索代码 / 名称 / 拼音，或执行指令（Ctrl K；页面任意位置直接敲代码也可以）"
+            aria-label="搜索证券（代码、名称、拼音首字母、美股、币种）、页面或执行指令"
+            title="搜索代码 / 名称 / 美股 / 币种，或打开页面、执行指令（Ctrl K；页面任意位置直接敲代码也可以）"
             className="topbar-search"
             data-ux-block="search"
           >
             <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" aria-hidden />
-            <span className="hidden truncate xl:inline">代码 / 名称 / 拼音</span>
+            <span className="hidden truncate xl:inline">代码 / 名称 / 美股 / 币种</span>
             <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1 text-[11px] text-[var(--ink-3)] xl:inline">Ctrl K</kbd>
           </button>
-          <MarketStatus className="hidden md:flex" />
-          <HealthDot />
-          <NewsBell />
-          <AIButton />
-          <JobStatusPill />
+          <div className="shell-utils" data-ux-block="topbar-utils">
+            <StatusCapsule />
+            <AIButton />
+            <MessageCenter />
+            <button
+              type="button"
+              onClick={cyclePreference}
+              title={`主题：${THEME_PREFERENCE_LABEL[preference]}（点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}）`}
+              aria-label={`主题：${THEME_PREFERENCE_LABEL[preference]}，点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}`}
+              className="topbar-btn w-8 justify-center px-0"
+            >
+              {preference === 'system' ? <Monitor className="h-4 w-4" /> : preference === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+            </button>
+            <SystemMenu path={page.path} modules={modules} onLogout={logout} />
+          </div>
+          {/* 不画按钮的常驻部件：告警推流与 ⌘K 新建告警窗口、上手清单与帮助面板（? 热键）。 */}
           <AlertCenter createOpen={newAlert !== null} createTarget={newAlert?.target} onCreateClose={() => setNewAlert(null)} />
           <OnboardingTopbar path={page.path} />
-          <button
-            type="button"
-            onClick={cyclePreference}
-            title={`主题：${THEME_PREFERENCE_LABEL[preference]}（点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}）`}
-            aria-label={`主题：${THEME_PREFERENCE_LABEL[preference]}，点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}`}
-            className="topbar-btn w-8 justify-center px-0"
-          >
-            {preference === 'system' ? <Monitor className="h-4 w-4" /> : preference === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-          </button>
-          <span className="hidden lg:contents"><SystemMenu path={page.path} modules={modules} onLogout={logout} /></span>
         </div>
       </header>
+      {/* v5 W2（方案 5.2）：紧急资讯从顶栏正下方偏右滑出的单行条，占位在顶栏与页面之间，不遮挡页面内容。 */}
+      <NotificationCenter />
 
       {/* 窄屏（<1024px）菜单 */}
       {mobileOpen && (
@@ -414,7 +419,6 @@ export default function App() {
         </ErrorBoundary>
       </main>
 
-      <NotificationCenter />
       {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={closePalette} items={cmdItems} actions={actions} seed={paletteSeed} onAlert={(target) => setNewAlert({ target })} /></Suspense>}
 
     </div>
@@ -429,6 +433,11 @@ export default function App() {
 function AIButton() {
   const [open, setOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
+  // v5 W2（方案 5.2）：没配模型时按钮上有个小灰点，悬停提示“去配置”。首屏之后几秒再查（不挤外壳首屏的请求），抽屉打开时也会重新核对。
+  const [checkConfig, setCheckConfig] = useState(false)
+  useEffect(() => { const timer = window.setTimeout(() => setCheckConfig(true), 8000); return () => window.clearTimeout(timer) }, [])
+  const config = useAIConfigState(checkConfig || open)
+  const unset = config === 'no'
   const [ask, setAsk] = useState<{ question: string; seq: number } | null>(null)
   const drawerRef = useRef<HTMLElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -461,8 +470,10 @@ function AIButton() {
     }
   }, [open])
   return <>
-    <button ref={buttonRef} type="button" className="topbar-btn" aria-expanded={open} aria-label="问 AI：打开 AI 副驾" title="问 AI" onClick={() => setOpen(value => !value)}>
+    <button ref={buttonRef} type="button" className="topbar-btn" aria-expanded={open} data-ux-block="ai-button"
+      aria-label={unset ? '问 AI：还没配置 AI 模型，点开去配置' : '问 AI：打开 AI 副驾'} title={unset ? '问 AI · 还没配置模型，点开去配置' : '问 AI'} onClick={() => setOpen(value => !value)}>
       <Bot className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden /><span className="hidden xl:inline">问 AI</span>
+      {unset && <span className="ai-unset-dot" aria-hidden />}
     </button>
     {(open || mounted) && <aside ref={drawerRef} aria-label="AI 副驾" hidden={!open} data-ux-block="ai-drawer"
       className={`fixed right-3 top-14 z-50 ${open ? 'flex' : 'hidden'} max-h-[calc(100dvh-4.5rem)] w-[min(460px,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl`}>

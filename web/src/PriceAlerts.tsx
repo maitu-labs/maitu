@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { BellPlus, Siren, X } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { BellPlus, X } from 'lucide-react'
 import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog } from './api'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
@@ -59,23 +59,42 @@ function CompositeAlertPanel({ preset }: { preset?: CompositePreset }) {
   </div>
 }
 
-function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithForm = false, composite, notePreset, onSaved }: { target?: AlertTarget; onClose: () => void; recent?: PriceAlertLog; watchStatuses?: AlertWatchStatus[]; startWithForm?: boolean; composite?: CompositePreset; notePreset?: string; onSaved?: (alert: PriceAlert) => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const title = useId()
+type AlertSection = 'rules' | 'logs' | 'composite'
+/** 紧凑形态（消息中心“告警”标签）里请外层打开完整的告警窗口：新建、编辑某条规则、管理复合告警。 */
+type EditorRequest = { edit?: PriceAlert; section?: AlertSection }
+
+type AlertManagerProps = {
+  target?: AlertTarget
+  onClose: () => void
+  recent?: PriceAlertLog
+  watchStatuses?: AlertWatchStatus[]
+  startWithForm?: boolean
+  composite?: CompositePreset
+  notePreset?: string
+  onSaved?: (alert: PriceAlert) => void
+  /** 从这条规则直接进入编辑。 */
+  editRule?: PriceAlert
+  initialSection?: AlertSection
+  /** v5 W2：紧凑形态（消息中心里，宽约 400px）。表单不在这里展开，改由 onOpenEditor 打开完整窗口。 */
+  compact?: boolean
+  onOpenEditor?: (request: EditorRequest) => void
+}
+
+/** 告警的规则、触发记录与复合告警（告警窗口的正文；v5 W2 起消息中心“告警”标签以紧凑形态复用）。 */
+function AlertManager({ target, onClose, recent, watchStatuses = [], startWithForm = false, composite, notePreset, onSaved, editRule, initialSection, compact = false, onOpenEditor }: AlertManagerProps) {
   const toast = useToast()
   const [items, setItems] = useState<PriceAlert[]>([])
   const [logs, setLogs] = useState<PriceAlertLog[]>([])
-  const [section, setSection] = useState<'rules' | 'logs' | 'composite'>(composite ? 'composite' : 'rules')
-  const [editing, setEditing] = useState<PriceAlert | null>(null)
-  const [creating, setCreating] = useState(startWithForm)
-  const [kind, setKind] = useState<AlertTarget['kind']>(target?.kind ?? 'stock')
-  const [metric, setMetric] = useState<AlertMetric>('price')
+  const [section, setSection] = useState<AlertSection>(initialSection ?? (composite ? 'composite' : compact ? 'logs' : 'rules'))
+  const [editing, setEditing] = useState<PriceAlert | null>(editRule ?? null)
+  const [creating, setCreating] = useState(startWithForm || editRule !== undefined)
+  const [kind, setKind] = useState<AlertTarget['kind']>(editRule?.kind ?? target?.kind ?? 'stock')
+  const [metric, setMetric] = useState<AlertMetric>(editRule?.metric ?? 'price')
   const [deleting, setDeleting] = useState<number>()
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(!target)
   const [error, setError] = useState('')
 
-  useEffect(() => { dialog.current?.showModal() }, [])
   useEffect(() => {
     if (target) return
     let active = true
@@ -86,6 +105,7 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
   }, [target])
 
   const startEdit = (item: PriceAlert | null) => {
+    if (compact && onOpenEditor) { onOpenEditor(item ? { edit: item } : {}); return }
     setEditing(item)
     setCreating(true)
     setKind(item?.kind ?? 'stock')
@@ -111,18 +131,17 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
       const result = await api.savePriceAlert(rule, editing?.id)
       if (target) { toast.success('已设盯盘告警'); onSaved?.(result); onClose(); return }
       setItems((all) => editing ? all.map((item) => item.id === result.id ? result : item) : [result, ...all])
+      // 从某条规则直接进入编辑（消息中心里点“编辑”）：保存后关窗口，回到消息中心的列表。
+      if (editRule) { toast.success('告警已保存'); onClose(); return }
       setCreating(false)
     })
   }
   const history = recent && !logs.some(({ id }) => id === recent.id) ? [recent, ...logs] : logs
+  const sections: { key: AlertSection; label: string }[] = compact
+    ? [{ key: 'logs', label: '触发记录' }, { key: 'rules', label: '规则' }, { key: 'composite', label: '复合告警' }]
+    : [{ key: 'rules', label: '规则' }, { key: 'logs', label: '触发记录' }, { key: 'composite', label: '复合告警' }]
 
-  return <dialog ref={dialog} aria-labelledby={title} onCancel={onClose}
-    className="m-auto max-h-[85dvh] w-[min(44rem,calc(100%-2rem))] overflow-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-xl backdrop:bg-black/50">
-    <div className="grid gap-4 p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : '盯盘告警'}</h2>
-        <button type="button" className="btn btn-ghost" aria-label="关闭告警窗口" onClick={onClose}><X className="h-4 w-4" /></button>
-      </div>
+  return <>
       {error && <ErrorState error={error} />}
       {watchStatuses.map((status) => <div className="error" role="alert" key={status.topic}>{status.topic}：{status.message}</div>)}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
@@ -154,9 +173,7 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
       </form> : <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="seg" aria-label="告警视图">
-            <button type="button" className={section === 'rules' ? 'on' : ''} aria-pressed={section === 'rules'} onClick={() => setSection('rules')}>规则</button>
-            <button type="button" className={section === 'logs' ? 'on' : ''} aria-pressed={section === 'logs'} onClick={() => setSection('logs')}>触发记录</button>
-            <button type="button" className={section === 'composite' ? 'on' : ''} aria-pressed={section === 'composite'} onClick={() => setSection('composite')}>复合告警</button>
+            {sections.map(({ key, label }) => <button key={key} type="button" className={section === key ? 'on' : ''} aria-pressed={section === key} onClick={() => setSection(key)}>{label}</button>)}
           </div>
           <button type="button" className="btn" disabled={loading} onClick={() => startEdit(null)}><BellPlus className="h-4 w-4" /> 新建告警</button>
         </div>
@@ -184,10 +201,30 @@ function AlertDialog({ target, onClose, recent, watchStatuses = [], startWithFor
               </div>
             </li>)}
           </ul>
-        ) : section === 'composite' ? <ErrorBoundary resetKey="composite-alerts" onClose={onClose}><CompositeAlertPanel preset={composite} /></ErrorBoundary> : history.length === 0 ? <p className="muted text-sm">暂无触发记录。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
+        ) : section === 'composite' ? (compact && onOpenEditor
+          // 复合告警的条件行很宽，消息中心里不展开编辑器，打开完整窗口管理。
+          ? <div className="grid justify-items-start gap-2 py-2 text-sm"><p className="muted m-0 text-xs">多个条件同时（或任一）满足时提醒。</p><button type="button" className="btn" onClick={() => onOpenEditor({ section: 'composite' })}>管理复合告警</button></div>
+          : <ErrorBoundary resetKey="composite-alerts" onClose={onClose}><CompositeAlertPanel preset={composite} /></ErrorBoundary>)
+          : history.length === 0 ? <p className="muted text-sm">暂无触发记录。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
           {history.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{item.message}</span><time className="muted text-xs" dateTime={new Date(item.triggeredAt).toISOString()}>{formatTime.format(item.triggeredAt)}</time></li>)}
         </ul>}
       </>}
+  </>
+}
+
+function AlertDialog(props: AlertManagerProps) {
+  const { target, onClose, editRule } = props
+  const dialog = useRef<HTMLDialogElement>(null)
+  const title = useId()
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog ref={dialog} aria-labelledby={title} onCancel={onClose}
+    className="m-auto max-h-[85dvh] w-[min(44rem,calc(100%-2rem))] overflow-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-xl backdrop:bg-black/50">
+    <div className="grid gap-4 p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id={title} className="m-0 text-base font-semibold">{target ? `设告警 · ${target.name || target.code}` : editRule ? `编辑告警 · ${editRule.code} ${editRule.name}`.trim() : '盯盘告警'}</h2>
+        <button type="button" className="btn btn-ghost" aria-label="关闭告警窗口" onClick={onClose}><X className="h-4 w-4" /></button>
+      </div>
+      <AlertManager {...props} compact={false} onOpenEditor={undefined} />
     </div>
   </dialog>
 }
@@ -210,20 +247,81 @@ export function SetCompositeAlertButton({ preset, label = '设为告警' }: { pr
   </>
 }
 
-/** createTarget：⌘K“设价格告警”预填的对象（v4 P13）；不传时是空白表单。 */
+// ---------- v5 W2：告警推流的共享状态（消息中心“告警”标签与角标用） ----------
+
+type AlertFeed = {
+  /** 消息中心“告警”标签上次看过之后新到的触发与暂停条数。 */
+  unread: number
+  /** 最近一条触发记录（列表里还没刷新到时补在最前）。 */
+  recent?: PriceAlertLog
+  watchStatuses: Record<string, AlertWatchStatus>
+}
+
+let alertFeed: AlertFeed = { unread: 0, watchStatuses: {} }
+let alertsViewing = false
+const alertFeedListeners = new Set<() => void>()
+
+function updateAlertFeed(update: (current: AlertFeed) => AlertFeed) {
+  const next = update(alertFeed)
+  if (next === alertFeed) return
+  alertFeed = next
+  for (const listener of alertFeedListeners) listener()
+}
+
+function subscribeAlertFeed(listener: () => void) {
+  alertFeedListeners.add(listener)
+  return () => { alertFeedListeners.delete(listener) }
+}
+
+/** 告警推流的共享状态：未读条数、最近一条触发、暂停中的监控。推流由 AlertCenter（外壳常驻）维护。 */
+export function useAlertFeed(): AlertFeed {
+  return useSyncExternalStore(subscribeAlertFeed, () => alertFeed, () => alertFeed)
+}
+
+/** 消息中心“告警”标签打开 / 关闭：打开期间新到的触发直接看得到，不计未读；打开时清零。 */
+export function setAlertsViewing(viewing: boolean) {
+  alertsViewing = viewing
+  if (viewing) updateAlertFeed((current) => (current.unread ? { ...current, unread: 0 } : current))
+}
+
+function bumpUnread(current: AlertFeed): number {
+  return alertsViewing ? 0 : current.unread + 1
+}
+
+/**
+ * v5 W2：消息中心的“告警”标签（盯盘告警的触发记录 + 规则列表 + 新建）。新建、编辑与复合告警在完整的告警窗口里做（消息中心太窄放不下表单）。
+ */
+export function AlertsTab() {
+  const feed = useAlertFeed()
+  const [editor, setEditor] = useState<EditorRequest | null>(null)
+  const [version, setVersion] = useState(0)
+  useEffect(() => {
+    setAlertsViewing(true)
+    return () => setAlertsViewing(false)
+  }, [])
+  const closeEditor = useCallback(() => { setEditor(null); setVersion((value) => value + 1) }, [])
+  return <div className="grid gap-3 p-3" data-ux-block="alerts-tab">
+    <AlertManager key={version} compact onOpenEditor={setEditor} onClose={() => {}} recent={feed.recent} watchStatuses={Object.values(feed.watchStatuses)} />
+    {editor && <ErrorBoundary resetKey="alert-dialog" onClose={closeEditor}>
+      <AlertDialog onClose={closeEditor} startWithForm={!editor.section} editRule={editor.edit} initialSection={editor.section} recent={feed.recent} />
+    </ErrorBoundary>}
+  </div>
+}
+
+/**
+ * createTarget：⌘K“设价格告警”预填的对象（v4 P13）；不传时是空白表单。
+ * v5 W2：顶栏不再有单独的告警（闹钟）按钮，规则与触发记录在消息中心的“告警”标签。这个组件仍常驻在外壳上：
+ * 维护告警推流（触发时弹提示、计未读），并承载 ⌘K 打开的新建告警窗口。导出名与 props 不变。
+ */
 export function AlertCenter({ createOpen, createTarget, onCreateClose }: { createOpen: boolean; createTarget?: AlertTarget; onCreateClose: () => void }) {
   const toast = useToast()
-  const [open, setOpen] = useState(false)
-  const [unread, setUnread] = useState(false)
-  const [recent, setRecent] = useState<PriceAlertLog>()
-  const [watchStatuses, setWatchStatuses] = useState<Record<string, AlertWatchStatus>>({})
   const watchStatusEvents = useRef(new Set<string>())
   useEffect(() => {
     let active = true
     api.alertWatchStatuses().then((items) => {
       if (!active) return
       const snapshot = watchSnapshot(items, watchStatusEvents.current)
-      setWatchStatuses((current) => mergeWatchSnapshot(snapshot, current))
+      updateAlertFeed((current) => ({ ...current, watchStatuses: mergeWatchSnapshot(snapshot, current.watchStatuses) }))
     }).catch(() => { /* SSE remains available when the snapshot cannot be read. */ })
     return () => { active = false }
   }, [])
@@ -235,46 +333,37 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
       if (lastLogId.current === 0) api.priceAlertLogs(1).then((items) => { lastLogId.current = Math.max(lastLogId.current, items[0]?.id ?? 0) }, () => {})
       return
     }
-    api.alertWatchStatuses().then((items) => setWatchStatuses(Object.fromEntries(items.map((item) => [item.topic, item]))), () => {})
+    api.alertWatchStatuses().then((items) => updateAlertFeed((current) => ({ ...current, watchStatuses: Object.fromEntries(items.map((item) => [item.topic, item])) })), () => {})
     const baseline = lastLogId.current
     api.priceAlertLogs(10).then((items) => {
       const missed = missedAlertLogs(items, baseline, lastLogId.current)
       if (missed.length === 0) return
       lastLogId.current = Math.max(lastLogId.current, ...missed.map((item) => item.id))
-      setRecent(missed[missed.length - 1])
-      setUnread(!open && !createOpen)
+      updateAlertFeed((current) => ({ ...current, recent: missed[missed.length - 1], unread: alertsViewing ? 0 : current.unread + missed.length }))
       for (const entry of missed.slice(-3)) toast.info(entry.message)
     }, () => {})
   }
   useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus }>('alerts', {
     alert_triggered: (entry) => {
       lastLogId.current = Math.max(lastLogId.current, entry.id)
-      setRecent(entry)
-      setUnread(!open && !createOpen)
+      updateAlertFeed((current) => ({ ...current, recent: entry, unread: bumpUnread(current) }))
       toast.info(entry.message)
     },
     alert_watch_paused: (status) => {
       watchStatusEvents.current.add(status.topic)
-      setWatchStatuses((current) => ({ ...current, [status.topic]: status }))
-      setUnread(!open && !createOpen)
+      updateAlertFeed((current) => ({ ...current, watchStatuses: { ...current.watchStatuses, [status.topic]: status }, unread: bumpUnread(current) }))
       toast.error(status.message)
     },
     alert_watch_resumed: (status) => {
       watchStatusEvents.current.add(status.topic)
-      setWatchStatuses((current) => {
-        const next = { ...current }
+      updateAlertFeed((current) => {
+        const next = { ...current.watchStatuses }
         delete next[status.topic]
-        return next
+        return { ...current, watchStatuses: next }
       })
     },
   }, async () => ({}), { onReconnect: ({ first }) => refillAlerts(first) })
-  return <>
-    <button type="button" className="topbar-btn relative w-8 justify-center px-0"
-      aria-label={unread ? '盯盘告警，有新提醒' : '盯盘告警'} title="盯盘告警" onClick={() => { setUnread(false); setOpen(true) }}>
-      <Siren className="h-4 w-4" />
-      {unread && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--bad)]" />}
-    </button>
-    {(open || createOpen) && <ErrorBoundary resetKey="alert-dialog" onClose={() => { setOpen(false); onCreateClose() }}><AlertDialog key={createOpen ? `new:${createTarget?.kind ?? ''}:${createTarget?.code ?? ''}` : 'center'} target={createOpen ? createTarget : undefined} startWithForm={createOpen} recent={recent} watchStatuses={Object.values(watchStatuses)} onClose={() => { setOpen(false); onCreateClose() }} /></ErrorBoundary>}
-  </>
+  return createOpen
+    ? <ErrorBoundary resetKey="alert-dialog" onClose={onCreateClose}><AlertDialog key={`new:${createTarget?.kind ?? ''}:${createTarget?.code ?? ''}`} target={createTarget} startWithForm onClose={onCreateClose} /></ErrorBoundary>
+    : null
 }
-

@@ -2,15 +2,15 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   LEGACY_ROUTES, PAGE_META, SUB_ROUTE_ALIASES, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, clicksToReach, disabledModuleOf,
-  foldedNavItems, isPageEnabled, isPageHash, navModules, pageHref, resolveHash, topNavItems, visibleSubpages,
+  NAV_US_KEY, isPageEnabled, isPageHash, navModules, pageHref, resolveHash, subnavPages, topNavItems, topNavSections, visibleSubpages,
 } from './navigationModel.ts'
 import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from './moduleCatalog.ts'
 
-const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true }
+const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true, [NAV_US_KEY]: true }
 const allOff = { backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
-test('every page belongs to exactly one workspace and all 25 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 25)
+test('every page belongs to exactly one workspace and all 26 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 26)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
   assert.deepEqual([...declared].sort(), PAGE_META.map((page) => page.path).sort())
@@ -22,11 +22,13 @@ test('every page belongs to exactly one workspace and all 25 routes are declared
   assert.equal(new Set(routes).size, routes.length, 'routes are unique')
 })
 
-test('top navigation follows v4 plan section 6.1: first-level entries in order, crypto and prediction markets on their own', () => {
-  assert.deepEqual(WORKSPACES.map((ws) => ws.label), ['今日', '云图', '自选与看盘', '资讯', '选股', '策略与战绩', '组合与模拟盘', '加密与预测', '研究', '系统'])
-  assert.deepEqual(WORKSPACES.filter((ws) => ws.display === 'primary').map((ws) => ws.key), ['today', 'cloud', 'watch', 'news', 'screener', 'strategy', 'portfolio', 'markets'])
-  assert.deepEqual(WORKSPACES.filter((ws) => ws.optional).map((ws) => ws.key), ['markets'], 'only the optional markets entry may disappear')
-  assert.deepEqual(WORKSPACES.filter((ws) => ws.foldable).map((ws) => ws.key), ['markets', 'research'])
+test('top navigation follows v5 plan section 5.1: today | [A股 美股 加密] | 云图 选股 资讯 策略 持仓 研究', () => {
+  assert.deepEqual(WORKSPACES.map((ws) => ws.label), ['今日', 'A股', '美股', '加密', '云图', '选股', '资讯', '策略', '持仓', '研究', '系统'])
+  assert.deepEqual(WORKSPACES.filter((ws) => ws.display === 'primary').map((ws) => ws.key), ['today', 'watch', 'us', 'markets', 'cloud', 'screener', 'news', 'strategy', 'portfolio'])
+  assert.deepEqual(WORKSPACES.filter((ws) => ws.optional).map((ws) => ws.key), ['us', 'markets'], 'only the optional US and crypto entries may disappear')
+  assert.deepEqual(WORKSPACES.filter((ws) => ws.group === 'market').map((ws) => ws.key), ['watch', 'us', 'markets'], 'the market group holds A股, 美股, 加密')
+  // 顶栏文字项（不含系统图标）一共 20 个字（方案 5.1：比 v4 的 31 个字窄）。
+  assert.equal(WORKSPACES.filter((ws) => ws.display !== 'icon').map((ws) => ws.label).join('').length, 20)
   assert.equal(WORKSPACES.find((ws) => ws.key === 'research').display, 'menu')
   assert.equal(WORKSPACES.find((ws) => ws.key === 'system').display, 'icon')
   const routeOf = Object.fromEntries(PAGE_META.map((page) => [page.path, page.route]))
@@ -40,6 +42,7 @@ test('top navigation follows v4 plan section 6.1: first-level entries in order, 
   assert.equal(routeOf.research, 'research')
   assert.ok(['history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes'].every((path) => routeOf[path].startsWith('research/')))
   assert.deepEqual([routeOf.crypto, routeOf.perp, routeOf.predict], ['markets/crypto', 'markets/perp', 'markets/predict'])
+  assert.equal(routeOf.us, 'us', 'v5 W2: the US market has its own route')
   assert.ok(['data', 'plugins', 'settings'].every((path) => routeOf[path].startsWith('system/')))
 })
 
@@ -96,6 +99,7 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/plugins': ['plugins', '#/system/plugins'],
     '#/settings': ['settings', '#/system/settings'],
     '#/system': ['data', '#/system/data'],
+    '#/us': ['us', '#/us'],
   }
   for (const [hash, [page, canonical]] of Object.entries(cases)) {
     const resolved = resolveHash(hash)
@@ -145,6 +149,18 @@ test('legacy hashes keep their parameters and sub paths', () => {
     '#/sim?code=600519&name=%E8%8C%85%E5%8F%B0&action=buy': ['sim', '#/portfolio?code=600519&name=%E8%8C%85%E5%8F%B0&action=buy', []],
     '#/ai?session=5': ['ai', '#/research/ai?session=5', []],
     '#/market?tab=trend': ['overview', '#/today?tab=trend', []],
+    // v5 W2：美股书签改去 #/us（kind=us 去掉，代码放最前，其余参数保留）。
+    '#/watch?kind=us&code=QQQ': ['us', '#/us?code=QQQ', []],
+    '#/watch?code=AAPL&kind=us&period=1d': ['us', '#/us?code=AAPL&period=1d', []],
+    '#/watch?kind=us': ['us', '#/us', []],
+    '#/watch/us/QQQ': ['us', '#/us?code=QQQ', []],
+    '#/watch/us/BRK.B?period=5m': ['us', '#/us?code=BRK.B&period=5m', []],
+    '#/watch/us': ['us', '#/us', []],
+    '#/quote?kind=us&code=NVDA': ['us', '#/us?code=NVDA', []],
+    '#/quote/us/NVDA': ['us', '#/us?code=NVDA', []],
+    '#/us?code=QQQ': ['us', '#/us?code=QQQ', []],
+    // A 股的 kind 不受影响。
+    '#/watch?kind=stock&code=600519': ['quote', '#/watch?kind=stock&code=600519', []],
   }
   for (const [hash, [page, canonical, rest]] of Object.entries(cases)) {
     const resolved = resolveHash(hash)
@@ -193,11 +209,11 @@ test('pageHref builds canonical links with optional queries', () => {
 
 test('breadcrumbs, highlight and subnav share one source', () => {
   const cases = {
-    portfolio: ['组合与模拟盘', 'portfolio'],
-    sim: ['组合与模拟盘', 'portfolio'],
-    calendar: ['组合与模拟盘', 'portfolio'],
-    backtest: ['策略与战绩', 'strategy'],
-    signals: ['策略与战绩', 'strategy'],
+    portfolio: ['持仓', 'portfolio'],
+    sim: ['持仓', 'portfolio'],
+    calendar: ['持仓', 'portfolio'],
+    backtest: ['策略', 'strategy'],
+    signals: ['策略', 'strategy'],
     'temperature-lab': ['研究', 'research'],
     notes: ['研究', 'research'],
     ai: ['研究', 'research'],
@@ -205,11 +221,12 @@ test('breadcrumbs, highlight and subnav share one source', () => {
     research: ['研究', 'research'],
     factors: ['研究', 'research'],
     combo: ['研究', 'research'],
-    funds: ['自选与看盘', 'watch'],
-    quote: ['自选与看盘', 'watch'],
-    crypto: ['加密与预测', 'markets'],
-    perp: ['加密与预测', 'markets'],
-    predict: ['加密与预测', 'markets'],
+    funds: ['A股', 'watch'],
+    quote: ['A股', 'watch'],
+    us: ['美股', 'us'],
+    crypto: ['加密', 'markets'],
+    perp: ['加密', 'markets'],
+    predict: ['加密', 'markets'],
     plugins: ['系统', 'system'],
     settings: ['系统', 'system'],
   }
@@ -220,6 +237,7 @@ test('breadcrumbs, highlight and subnav share one source', () => {
   }
   assert.equal(breadcrumbLabel('quote'), '看盘')
   assert.equal(breadcrumbLabel('perp'), '永续')
+  assert.equal(breadcrumbLabel('us'), '美股')
 })
 
 test('sub pages filter by module switches', () => {
@@ -237,17 +255,55 @@ test('sub pages filter by module switches', () => {
   assert.deepEqual(paths('markets', { ...allOn, crypto: false }), ['predict'], 'perp follows the crypto module')
   assert.deepEqual(paths('markets', defaultModules()), [], 'crypto and Polymarket are off by default')
   assert.deepEqual(paths('system', allOff), ['data', 'plugins', 'settings'])
+  assert.deepEqual(paths('us'), ['us'])
+  assert.deepEqual(paths('us', { ...allOn, [NAV_US_KEY]: false }), [], 'no US plugin: no US page in the navigation')
+})
+
+test('v5 W2: single-page workspaces render no sub navigation (plan 7.2 item 8)', () => {
+  const subnav = (path, modules = allOn) => subnavPages(path, modules).map((page) => page.path)
+  for (const path of ['overview', 'cloud', 'news', 'screener', 'us']) assert.deepEqual(subnav(path), [], `${path} has a single page`)
+  assert.deepEqual(subnav('quote'), ['quote', 'funds'], 'pages waiting for the W11 merge keep their entries')
+  assert.deepEqual(subnav('backtest'), ['signals', 'backtest'])
+  assert.deepEqual(subnav('signals', allOff), [], 'backtest off: the strategy workspace has one page left')
+  assert.deepEqual(subnav('crypto', { ...allOn, predict: false }), ['crypto', 'perp'])
+  assert.deepEqual(subnav('nope'), [])
+})
+
+test('v5 W2: the market group capsule holds A股, 美股 and 加密 and never collapses', () => {
+  const shape = (modules) => topNavSections(topNavItems(modules).filter((item) => item.display !== 'icon'))
+    .map((section) => (section.kind === 'market' ? `[${section.items.map((item) => item.label).join(' ')}]` : section.item.label))
+  assert.deepEqual(shape(allOn), ['今日', '[A股 美股 加密]', '云图', '选股', '资讯', '策略', '持仓', '研究'])
+  assert.deepEqual(shape({ ...allOn, [NAV_US_KEY]: false }), ['今日', '[A股 加密]', '云图', '选股', '资讯', '策略', '持仓', '研究'])
+  assert.deepEqual(shape(allOff), ['今日', '[A股]', '云图', '选股', '资讯', '策略', '持仓', '研究'], 'only A股 left: still a market group')
+  assert.deepEqual(shape(defaultModules()), ['今日', '[A股]', '云图', '选股', '资讯', '策略', '持仓', '研究'])
+})
+
+test('v5 W2: the US entry follows the US plugin, like the watch page tab', () => {
+  assert.equal(navModules(allOff, undefined, true)[NAV_US_KEY], true)
+  assert.equal(navModules(allOff, undefined, false)[NAV_US_KEY], undefined)
+  assert.equal(navModules(allOff, undefined)[NAV_US_KEY], undefined, 'unknown yet: hidden')
+  const keys = (modules) => topNavItems(modules).map((item) => item.key)
+  assert.ok(keys(navModules(allOff, undefined, true)).includes('us'))
+  assert.ok(!keys(navModules(allOff, undefined, false)).includes('us'))
+  assert.equal(clicksToReach('us', navModules(allOff, undefined, true)), 1, 'U4: one click on the top bar')
+  assert.equal(clicksToReach('us', allOff), Infinity)
+  // 深链不受影响：没装插件也能打开 #/us，由页面说明缺什么（不是“模块未启用”）。
+  assert.equal(disabledModuleOf('us', allOff), null)
+  assert.equal(resolveHash('#/us?code=QQQ').page, 'us')
+  const both = navModules({ ...allOn, [NAV_US_KEY]: undefined }, false, true)
+  assert.equal(both.predict, false, 'Polymarket gating still applies')
+  assert.equal(both[NAV_US_KEY], true)
 })
 
 test('the nine core first-level entries stay visible even when their modules are off; markets only when it has pages', () => {
   for (const modules of [allOn, allOff, defaultModules()]) {
     const items = topNavItems(modules)
-    assert.deepEqual(items.filter((item) => item.key !== 'markets').map((item) => item.key), ['today', 'cloud', 'watch', 'news', 'screener', 'strategy', 'portfolio', 'research', 'system'])
+    assert.deepEqual(items.filter((item) => item.key !== 'markets' && item.key !== 'us').map((item) => item.key), ['today', 'watch', 'cloud', 'screener', 'news', 'strategy', 'portfolio', 'research', 'system'])
     for (const item of items) assert.equal(item.href, pageHref(item.entry))
   }
   const keys = (modules) => topNavItems(modules).map((item) => item.key)
   assert.ok(keys(allOn).includes('markets'))
-  assert.equal(topNavItems(allOn).length, 10)
+  assert.equal(topNavItems(allOn).length, 11)
   assert.ok(!keys(allOff).includes('markets'), 'crypto and predict both off: the markets entry is hidden')
   assert.ok(!keys(defaultModules()).includes('markets'), 'default modules: hidden until switched on in settings')
   assert.ok(keys({ ...allOff, predict: true }).includes('markets'), 'Polymarket alone keeps the entry')
@@ -255,7 +311,7 @@ test('the nine core first-level entries stay visible even when their modules are
   assert.equal(markets(allOn).entry, 'crypto')
   assert.equal(markets(allOn).href, '#/markets/crypto')
   assert.equal(markets({ ...allOff, predict: true }).entry, 'predict')
-  assert.deepEqual(keys(allOn).slice(-3), ['markets', 'research', 'system'], 'markets sits right before research')
+  assert.deepEqual(keys(allOn).slice(0, 4), ['today', 'watch', 'us', 'markets'], 'v5: crypto sits in the market group after A股 and 美股')
   const off = Object.fromEntries(topNavItems(allOff).map((item) => [item.key, item]))
   assert.equal(off.portfolio.entry, 'sim', 'all modules off: entry shows the enable notice')
   assert.deepEqual(off.portfolio.items, [])
@@ -274,7 +330,7 @@ test('every first-level page is one click away; menus and sub pages two', () => 
     }
   }
   for (const page of PAGE_META) assert.ok(clicksToReach(page.path, allOn) <= 2, `${page.path} needs ${clicksToReach(page.path, allOn)} clicks`)
-  for (const page of PAGE_META.filter((item) => !item.moduleKey)) assert.ok(clicksToReach(page.path, allOff) <= 2, `${page.path} always reachable`)
+  for (const page of PAGE_META.filter((item) => !item.moduleKey && !item.navGate)) assert.ok(clicksToReach(page.path, allOff) <= 2, `${page.path} always reachable`)
   for (const path of ['overview', 'cloud', 'quote', 'news', 'screener', 'signals', 'sim']) assert.equal(clicksToReach(path, allOn), 1, path)
   assert.equal(clicksToReach('portfolio', allOn), 2)
   assert.equal(clicksToReach('backtest', allOn), 2)
@@ -284,8 +340,9 @@ test('every first-level page is one click away; menus and sub pages two', () => 
   assert.equal(clicksToReach('factors', allOff), 2)
   assert.equal(clicksToReach('settings', allOn), 2)
   assert.equal(clicksToReach('sim', allOff), Infinity)
-  // v4 P5（S17）：加密与预测 1 次点击可达（宽度足够平铺时；窄桌面宽度折进“更多 ▾”是 2 次）。
+  // v4 P5（S17）→ v5：加密在市场组里，1 次点击可达（1280 宽度下也不再折叠）。
   assert.equal(clicksToReach('crypto', allOn), 1)
+  assert.equal(clicksToReach('us', allOn), 1)
   assert.equal(clicksToReach('perp', allOn), 2)
   assert.equal(clicksToReach('predict', allOn), 2)
   assert.equal(clicksToReach('predict', { ...allOff, predict: true }), 1, 'Polymarket alone: the markets entry lands on it')
@@ -313,13 +370,9 @@ test('v4 P5: Polymarket without a configured data source is hidden from navigati
   assert.equal(resolveHash('#/predict/some-event-slug').page, 'predict')
 })
 
-test('v4 P5: research and markets fold into "more" together, never a lone research', () => {
-  const folded = (modules) => foldedNavItems(topNavItems(modules)).map((item) => item.key)
-  assert.deepEqual(folded(allOn), ['markets', 'research'])
-  assert.deepEqual(folded({ ...allOn, predict: false }), ['markets', 'research'])
-  assert.deepEqual(folded(allOff), [], 'markets hidden: research stays as its own menu')
-  assert.deepEqual(folded(defaultModules()), [])
-  assert.deepEqual(folded(navModules({ ...allOn, crypto: false }, false)), [])
+test('v5 W2: nothing folds into "more" any more; research stays its own menu', () => {
+  assert.ok(WORKSPACES.every((ws) => !('foldable' in ws)))
+  assert.equal(topNavItems(allOn).find((item) => item.key === 'research').display, 'menu')
 })
 
 test('deep links to a disabled module report the module instead of redirecting', () => {

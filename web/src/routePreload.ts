@@ -15,6 +15,7 @@ export const ROUTE_MODULES: Record<string, string> = {
   cloud: 'pages/cloud/CloudPage', // v4 P16：云图页原来没有首屏预加载
   quote: 'pages/watch/WatchPage',
   funds: 'Funds',
+  us: 'pages/us/USPage', // v5 W2
   news: 'pages/news/NewsPage',
   screener: 'Screener',
   backtest: 'Backtest',
@@ -55,6 +56,7 @@ export function routePrefixes(): Record<string, string> {
   for (const key of Object.keys(LEGACY_ROUTES)) prefixes.add(key)
   for (const key of Object.keys(SUB_ROUTE_ALIASES)) prefixes.add(key)
   for (const workspace of WORKSPACES) prefixes.add(workspace.key)
+  prefixes.add('watch/us') // v5 W2：旧美股书签 #/watch/us/QQQ 解析到 #/us
   const out: Record<string, string> = {}
   for (const prefix of [...prefixes].sort()) out[prefix] = resolveHash(prefix ? `#/${prefix}` : '').page
   return out
