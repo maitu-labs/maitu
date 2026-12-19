@@ -1571,6 +1571,8 @@ export type SimStrategyLive = {
 export type SimTrackState = { date: string; specVersion: string; weight: number; targets: { Code: string; Kind: string; Weight: number }[] }
 export type SimBindingInfo = {
   id: number; accountId: number; strategyKey: string; allocPct: number; mode: SimBindingMode; createdAt: string; updatedAt: string
+  /** 从旧单策略跟随迁来、资金上限沿用 100% 还没改过。 */
+  migrated?: boolean
   strategyName: string; kind: string; kindLabel: string; source: string; specVersion?: string; checkStatus: SimCheckStatus
   /** 非空时这条策略不能选“自动模拟”（原因）。 */
   autoBlocked?: string

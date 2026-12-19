@@ -2,8 +2,10 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,7 +136,7 @@ func TestMigrateFollowToBindings(t *testing.T) {
 		acc, _ := st.SimAccount(ctx, account)
 		proposals, _ := st.SimProposals(ctx, account)
 		st.Close()
-		if err != nil || len(list) != 1 || list[0].StrategyKey != key || list[0].AllocPct != 1 || list[0].Mode != SimFollowAuto || acc.FollowMode != SimFollowOff {
+		if err != nil || len(list) != 1 || list[0].StrategyKey != key || list[0].AllocPct != 1 || list[0].Mode != SimFollowAuto || !list[0].Migrated || acc.FollowMode != SimFollowOff {
 			t.Fatalf("round %d 迁移结果：%+v %+v %v", round, list, acc, err)
 		}
 		if len(proposals) != 1 || proposals[0].StrategyKey != key {
@@ -144,6 +146,13 @@ func TestMigrateFollowToBindings(t *testing.T) {
 	st, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// 迁来的提示（资金上限沿用 100%）：只改方式时保留，改了资金上限后清掉。
+	if list, err := st.ReplaceSimBindings(ctx, account, []SimBinding{{StrategyKey: key, AllocPct: 1, Mode: SimFollowProposal}}, now); err != nil || !list[0].Migrated {
+		t.Fatalf("只改方式保留迁来标记：%+v %v", list, err)
+	}
+	if list, err := st.ReplaceSimBindings(ctx, account, []SimBinding{{StrategyKey: key, AllocPct: 0.4, Mode: SimFollowProposal}}, now); err != nil || list[0].Migrated {
+		t.Fatalf("改了资金上限清掉迁来标记：%+v %v", list, err)
 	}
 	if _, err := st.ReplaceSimBindings(ctx, account, nil, now); err != nil {
 		t.Fatal(err)
@@ -233,5 +242,40 @@ func TestWorkspaceRoundTripCarriesSimBindings(t *testing.T) {
 	all, _ := dest.AllSimBindings(ctx)
 	if len(all) != 2 {
 		t.Fatalf("没有同名账户的跳过：%+v", all)
+	}
+}
+
+// 建议 6：旧的删除接口（/api/custom-strategies、/api/multifactor/strategies 用的 DeleteCustomStrategy / DeleteMultiFactorStrategy）
+// 和新接口一样，策略还绑在模拟盘上时拒绝（StrategyInUseError → 409），不会留下指向已删除策略的绑定。
+func TestLegacyDeleteRefusesBoundStrategies(t *testing.T) {
+	ctx, now := t.Context(), time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	st := openTemp(t)
+	cs, err := st.SaveCustomStrategy(ctx, CustomStrategyItem{Name: "被跟踪", Spec: backtest.CustomSpec{Target: backtest.CustomTarget{Kind: "fund", Code: "510300"}, PositionPct: 1}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf, err := st.SaveMultiFactorStrategy(ctx, MultiFactorStrategy{Name: "被跟踪的多因子", Spec: backtest.MultiFactorSpec{From: "2026-01-01", Weights: map[string]float64{"momentum": 100}, TopN: 5}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := st.CreateSimAccount(ctx, SimAccount{Name: "跟踪账户", Cash: 1e5, Start: "2026-11-01", Params: sim.DefaultParams()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceSimBindings(ctx, account, []SimBinding{
+		{StrategyKey: "cs:" + strconv.FormatInt(cs, 10), AllocPct: 0.3, Mode: SimFollowTrack},
+		{StrategyKey: "mf:" + strconv.FormatInt(mf.ID, 10), AllocPct: 0.3, Mode: SimFollowProposal},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	var inUse *StrategyInUseError
+	if err := st.DeleteCustomStrategy(ctx, cs); !errors.As(err, &inUse) || !strings.Contains(inUse.Message, "跟踪账户") {
+		t.Fatalf("旧接口删除被跟踪的自定义策略：%v", err)
+	}
+	if err := st.DeleteMultiFactorStrategy(ctx, mf.ID); !errors.As(err, &inUse) {
+		t.Fatalf("旧接口删除被跟踪的多因子方案：%v", err)
+	}
+	if list, _ := st.SimBindings(ctx, account); len(list) != 2 {
+		t.Fatalf("绑定不应被动：%+v", list)
 	}
 }

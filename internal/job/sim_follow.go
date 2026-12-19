@@ -610,6 +610,10 @@ func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def Stra
 	if proposal.Mode != store.SimFollowAuto || proposal.Status != "pending" {
 		return nil
 	}
+	// 当天已有、上一轮没提交成的自动模拟提案：提交前再判一次门槛（期间可能改了策略或体检结论），不满足就改成提案审批。
+	if block := AutoSimBlock(def); block != "" {
+		return r.store.DemoteAutoSimProposal(ctx, b.AccountID, proposal.ID, block+"；今天改为提案审批，需要你确认", now)
+	}
 	if !sameSimProposal(plan, proposal) {
 		return r.store.ResolveSimProposal(ctx, b.AccountID, proposal.ID, "superseded", "账户或策略调仓目标已变化", now)
 	}
@@ -640,38 +644,53 @@ func (r *Runner) ApproveSimProposal(ctx context.Context, accountID, id int64, no
 	if proposal.Mode != store.SimFollowProposal || proposal.Status != "pending" {
 		return nil, store.ErrSimProposalChanged
 	}
+	// 批不了的提案不留在待办里：标成已失效并写明原因，接口返回 409 带同一句原因（刷新后从待办消失，提案历史里看得到原因）。
 	list, err := r.store.SimBindings(ctx, accountID)
 	if err != nil {
 		return nil, err
 	}
 	i := slices.IndexFunc(list, func(b store.SimBinding) bool { return b.StrategyKey == proposal.StrategyKey })
 	if i < 0 {
-		return nil, store.ErrSimProposalChanged
+		return nil, r.supersedeProposal(ctx, proposal, "已停止跟踪这条策略，这份提案作废", now)
 	}
 	def, err := r.ResolveStrategy(ctx, proposal.StrategyKey, now)
 	if errors.Is(err, ErrStrategyGone) {
-		return nil, store.ErrSimProposalChanged
+		return nil, r.supersedeProposal(ctx, proposal, "这条策略已被删除，这份提案作废", now)
 	} else if err != nil {
 		return nil, err
 	}
 	if proposal.SpecVersion != "" && proposal.SpecVersion != def.SpecVersion {
-		return nil, store.ErrSimProposalChanged
+		return nil, r.supersedeProposal(ctx, proposal, "策略在出提案之后改过，这份清单不再适用；下一个交易日收盘后按新版本重新生成", now)
 	}
 	t, err := r.strategyTargetOf(ctx, def, now)
 	if err != nil {
 		return nil, err
 	}
+	if t.Date != proposal.SignalDate {
+		return nil, r.supersedeProposal(ctx, proposal, fmt.Sprintf("这份提案是按 %s 收盘算的，现在已经有 %s 的收盘数据，清单不再适用；以新的收盘提案为准", proposal.SignalDate, t.Date), now)
+	}
 	plan, err := r.planTarget(ctx, accountID, t, StrategyRef{Key: proposal.StrategyKey, Name: def.Name, AllocPct: list[i].AllocPct}, now)
 	if err != nil {
 		return nil, err
 	}
-	if t.Date != proposal.SignalDate || !sameSimProposal(plan, proposal) {
-		return nil, store.ErrSimProposalChanged
-	}
-	if len(plan.Orders) == 0 {
-		return nil, store.ErrSimProposalChanged
+	if len(plan.Orders) == 0 || !sameSimProposal(plan, proposal) {
+		return nil, r.supersedeProposal(ctx, proposal, "账户的现金或持仓已经变了（比如刚批准了另一条策略的提案），这份清单不再适用；下一个交易日收盘后重新生成", now)
 	}
 	return placeSimOrders(ctx, r.store, r.runtime(ctx).hub, r.mkt, accountID, plan.Orders, "strategy", now, id, def.SpecVersion, proposal.StrategyKey)
+}
+
+// ProposalStaleError 表示提案已经作废（原因写在 Reason 里）；errors.Is(err, store.ErrSimProposalChanged) 为真，接口返回 409。
+type ProposalStaleError struct{ Reason string }
+
+func (e *ProposalStaleError) Error() string { return e.Reason }
+func (e *ProposalStaleError) Unwrap() error { return store.ErrSimProposalChanged }
+
+// supersedeProposal 把待确认的提案标成已失效并写明原因，返回带同一句原因的 ProposalStaleError。
+func (r *Runner) supersedeProposal(ctx context.Context, p store.SimProposal, reason string, now time.Time) error {
+	if err := r.store.ResolveSimProposal(ctx, p.AccountID, p.ID, "superseded", reason, now); err != nil && !errors.Is(err, store.ErrSimProposalChanged) {
+		return err
+	}
+	return &ProposalStaleError{Reason: reason}
 }
 
 // CustomStrategyKey 是已保存的自定义 / 轮动策略在委托上的标记（与策略注册表的 key 约定一致）。

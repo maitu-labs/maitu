@@ -74,7 +74,11 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
     setBusy(true)
     setError('')
     try { await action(); await load(); reload() }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      // 批不了的提案服务端已标成“已失效”并写明原因：重新读一次，让它从待确认里消失，原因留在提案历史里。
+      await load().catch(() => {})
+    }
     finally { setBusy(false) }
   }
   const put = (next: { strategyKey: string; allocPct: number; mode: SimBindingMode }[]) => api.putSimBindings(accountId, next)
@@ -145,6 +149,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
               <span data-field="next-eval">下次评估 {nextEvalText(b.nextEvalAt) || '下一个交易日收盘后'}</span>
               <span data-evidence="live">{bindingLiveText(b)}</span>
             </div>
+            {b.migrated && <p className="m-0 text-xs text-[var(--warn)]" data-field="migrated">从旧的单策略跟随迁来，资金上限沿用 100%（整个账户）；可以点“修改”调低，让它只用一部分资金。</p>}
             {b.mode === 'auto_sim' && b.autoBlocked && <p className="m-0 text-xs text-[var(--warn)]">收盘时改出提案，需要你确认：{b.autoBlocked}</p>}
             <div className="flex flex-wrap gap-2">
               <button type="button" className="btn btn-ghost" data-action="preview" disabled={busy || b.gone || pv === ''} onClick={() => void preview(b)}>{pv === '' ? '试算中…' : '立即试算'}</button>

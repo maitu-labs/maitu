@@ -558,8 +558,11 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 	o := store.SignalOutcome{EntryDate: entry, ExitDate: exit, Ret: spec.exposure * subjectRet}
 	switch {
 	case spec.vsSubject:
-		v := o.Ret - subjectRet
-		o.Excess = &v
+		// 目标是满仓时，按满仓持有标的的收益和基线一模一样，超额恒为 0：不计入平均超额（只计命中率），免得把平均值拉向 0。
+		if spec.exposure < 1-1e-9 {
+			v := o.Ret - subjectRet
+			o.Excess = &v
+		}
 	case spec.vsHold:
 		v := o.Ret - benchRet
 		o.Excess = &v
@@ -842,15 +845,15 @@ const (
 	TrackLiveUnknown    = "unknown" // 样本够了，但没有和基准可比的超额
 )
 
-// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负给跑赢 / 跑输；没有超额为 unknown
+// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负给跑赢 / 跑输，恰好为 0 不算跑赢（unknown）；没有超额为 unknown
 // （不拿方向化收益冒充超额，见 TrackLiveAgainst）。
 func TrackLiveVerdict(live TrackLive) string {
 	switch {
 	case live.N < TrackMinSamples:
 		return TrackLiveCollecting
-	case live.AvgExcess == nil:
+	case live.AvgExcess == nil, *live.AvgExcess == 0:
 		return TrackLiveUnknown
-	case *live.AvgExcess >= 0:
+	case *live.AvgExcess > 0:
 		return TrackLiveWin
 	default:
 		return TrackLiveLose

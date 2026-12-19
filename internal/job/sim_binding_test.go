@@ -381,3 +381,171 @@ func TestStrategySignalBaselinesForRotationAndMultiFactor(t *testing.T) {
 		t.Fatalf("multifactor outcome：%+v", o)
 	}
 }
+
+// 评审必须改第 1 项：同一账户两条提案审批的绑定、现金只够一条。先批 A，B 重算后清单变了：
+// B 标成“已失效”并写明原因（接口 409 带同一句原因），不留在待确认里，也没有 B 的委托。
+func TestApprovingSecondProposalWhenCashRunsOutSupersedesIt(t *testing.T) {
+	r, now, s1 := simFollowFixture(t)
+	ctx := t.Context()
+	s2 := secondStrategy(t, r, now)
+	if err := r.store.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600002": {{Date: "2026-11-30", Close: 60, Mult: 1}, {Date: "2026-12-01", Close: 60, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	account := newAccount(t, r, now, "现金只够一条", 100000)
+	// 手工持仓占掉 6 万：现金 4 万，A（约 2.5 万）和 B（约 4 万）各自都买得起，两条一起买不起。
+	if _, err := r.store.InsertSimOrders(ctx, account, []sim.Order{{Code: "600002", Kind: ds.KindStock, Side: sim.Buy, Qty: 1000, PlacedDate: "2026-11-29", Source: "manual"}}, now); err != nil {
+		t.Fatal(err)
+	}
+	a, b := CustomStrategyKey(s1), CustomStrategyKey(s2)
+	if _, err := r.SetSimBindings(ctx, account, []SimBindingInput{
+		{StrategyKey: a, AllocPct: 0.5, Mode: store.SimFollowProposal},
+		{StrategyKey: b, AllocPct: 0.5, Mode: store.SimFollowProposal},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	r.followSimAccounts(ctx, now)
+	proposals, err := r.store.SimProposals(ctx, account)
+	if err != nil || len(proposals) != 2 {
+		t.Fatalf("两份提案：%+v %v", proposals, err)
+	}
+	byKey := map[string]store.SimProposal{}
+	for _, p := range proposals {
+		byKey[p.StrategyKey] = p
+	}
+	if _, err := r.ApproveSimProposal(ctx, account, byKey[a].ID, now); err != nil {
+		t.Fatalf("先批 A：%v", err)
+	}
+	_, err = r.ApproveSimProposal(ctx, account, byKey[b].ID, now)
+	var stale *ProposalStaleError
+	if !errors.Is(err, store.ErrSimProposalChanged) || !errors.As(err, &stale) || !strings.Contains(stale.Reason, "现金或持仓已经变了") {
+		t.Fatalf("再批 B 应作废并写明原因：%v", err)
+	}
+	after, err := r.store.SimProposal(ctx, account, byKey[b].ID)
+	if err != nil || after.Status != "superseded" || after.Reason != stale.Reason {
+		t.Fatalf("B 应标成已失效、原因与接口一致：%+v %v", after, err)
+	}
+	orders, _ := r.store.SimOrders(ctx, account)
+	for _, o := range orders {
+		if o.StrategyKey == b {
+			t.Fatalf("不应产生 B 的委托：%+v", o)
+		}
+	}
+	// 已失效的提案再点批准：只报已变化，不再改它。
+	if _, err := r.ApproveSimProposal(ctx, account, byKey[b].ID, now); !errors.Is(err, store.ErrSimProposalChanged) {
+		t.Fatalf("已失效的提案：%v", err)
+	}
+}
+
+// 版本变了、信号日已过：批准时同样标成已失效，原因各写各的（解绑会当场作废待确认的提案，见 ReplaceSimBindings；
+// 策略被删要先解绑，删除接口在有绑定时返回 409）。
+func TestApproveSupersedesWhenStrategyChangedOrSignalDatePassed(t *testing.T) {
+	r, now, s1 := simFollowFixture(t)
+	ctx := t.Context()
+	key := CustomStrategyKey(s1)
+
+	// 信号日已过：一份按 11-30 收盘出的提案，现在已经有 12-01 的收盘。
+	old := createFollowAccount(t, r, now, s1, store.SimFollowProposal, 0)
+	def, err := r.ResolveStrategy(ctx, key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.store.SaveSimProposal(ctx, store.SimProposal{AccountID: old, StrategyKey: key, SignalDate: "2026-11-30",
+		Plan: json.RawMessage(`{"orders":[{"code":"600000","side":"buy","qty":100}]}`), Mode: store.SimFollowProposal, Status: "pending", SpecVersion: def.SpecVersion}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.ApproveSimProposal(ctx, old, p.ID, now)
+	var stale *ProposalStaleError
+	after, _ := r.store.SimProposal(ctx, old, p.ID)
+	if !errors.As(err, &stale) || !strings.Contains(stale.Reason, "2026-11-30") || after.Status != "superseded" || after.Reason != stale.Reason {
+		t.Fatalf("信号日已过：%v %+v", err, after)
+	}
+
+	// 改了策略。
+	account := createFollowAccount(t, r, now, s1, store.SimFollowProposal, 0)
+	r.followSimAccounts(ctx, now)
+	proposals, err := r.store.SimProposals(ctx, account)
+	if err != nil || len(proposals) != 1 || proposals[0].Status != "pending" {
+		t.Fatalf("proposal：%+v %v", proposals, err)
+	}
+	item, err := r.simFollowStrategy(ctx, s1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.Spec.StopLossPct = 12
+	if _, err := r.store.SaveCustomStrategy(ctx, item, now); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.ApproveSimProposal(ctx, account, proposals[0].ID, now)
+	after, _ = r.store.SimProposal(ctx, account, proposals[0].ID)
+	if !errors.As(err, &stale) || !strings.Contains(stale.Reason, "改过") || after.Status != "superseded" {
+		t.Fatalf("改了策略：%v %+v", err, after)
+	}
+}
+
+// 建议 2：当天已有、上一轮没提交成的自动模拟提案，重试时再判一次门槛；不满足就改成提案审批，不下单。
+func TestRetriedAutoProposalRechecksGate(t *testing.T) {
+	r, now, s1 := simFollowFixture(t)
+	ctx := t.Context()
+	account := createFollowAccount(t, r, now, s1, store.SimFollowAuto, 0)
+	def, err := r.ResolveStrategy(ctx, CustomStrategyKey(s1), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 上一轮：出了自动模拟提案但没提交成（仍待提交）。
+	if _, err := r.store.SaveSimProposal(ctx, store.SimProposal{AccountID: account, StrategyKey: CustomStrategyKey(s1), SignalDate: "2026-12-01",
+		Plan: json.RawMessage(`{"orders":[]}`), Mode: store.SimFollowAuto, Status: "pending", SpecVersion: def.SpecVersion, CheckStatus: CheckPass}, now); err != nil {
+		t.Fatal(err)
+	}
+	seedCheck(t, r, CustomStrategyKey(s1), now, CheckFail)
+	r.followSimAccounts(ctx, now)
+	proposals, err := r.store.SimProposals(ctx, account)
+	if err != nil || len(proposals) != 1 || proposals[0].Mode != store.SimFollowProposal || proposals[0].Status != "pending" || !strings.Contains(proposals[0].Reason, "体检未通过") {
+		t.Fatalf("重试时应改成提案审批：%+v %v", proposals, err)
+	}
+	if orders, _ := r.store.SimOrders(ctx, account); len(orders) != 0 {
+		t.Fatalf("不应自动下单：%+v", orders)
+	}
+}
+
+// 建议 3：旧接口 PUT /follow 只动 cs: 绑定。账户还跟踪着别的策略时开启被拒；关闭只去掉 cs: 绑定，别的保留。
+func TestLegacyFollowOnlyTouchesCustomBindings(t *testing.T) {
+	r, now, s1 := simFollowFixture(t)
+	ctx := t.Context()
+	account := newAccount(t, r, now, "旧接口", 100000)
+	if _, err := r.SetSimBindings(ctx, account, []SimBindingInput{
+		{StrategyKey: "builtin:ma200", AllocPct: 0.3, Mode: store.SimFollowTrack},
+		{StrategyKey: CustomStrategyKey(s1), AllocPct: 0.3, Mode: store.SimFollowProposal},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetSimFollow(ctx, account, s1, store.SimFollowProposal, now); !errors.Is(err, store.ErrSimBindingInvalid) || !strings.Contains(err.Error(), "策略跟踪") {
+		t.Fatalf("还跟踪着别的策略时旧接口应拒绝：%v", err)
+	}
+	if err := r.SetSimFollow(ctx, account, 0, store.SimFollowOff, now); err != nil {
+		t.Fatal(err)
+	}
+	list, err := r.store.SimBindings(ctx, account)
+	if err != nil || len(list) != 1 || list[0].StrategyKey != "builtin:ma200" {
+		t.Fatalf("关闭只去掉 cs: 绑定：%+v %v", list, err)
+	}
+}
+
+// 建议 4：转满仓的条件择时信号超额恒为 0，不计入平均超额（只计命中率）；平均超额恰好为 0 不算跑赢。
+func TestFullPositionStrategySignalHasNoExcess(t *testing.T) {
+	cal := []string{"2026-01-05", "2026-01-06"}
+	in := trackInput{cal: cal, bench: trackSeries{dates: cal, px: []float64{100, 100}},
+		stocks: map[string]trackSeries{"600000": {dates: cal, px: []float64{10, 11}}}}
+	spec, ok := specOf(store.SignalRecord{Kind: store.SignalStrategy, Payload: json.RawMessage(`{"weight":1,"kind":"rule","codes":["600000"]}`)})
+	if !ok {
+		t.Fatal("spec")
+	}
+	o, ok := evaluateHorizon(spec, in, 0, 1)
+	if !ok || o.Excess != nil || o.Hit == nil || !*o.Hit {
+		t.Fatalf("满仓信号：不计超额、计命中：%+v", o)
+	}
+	zero := 0.0
+	if v := TrackLiveVerdict(TrackLive{N: TrackMinSamples, AvgExcess: &zero}); v == TrackLiveWin {
+		t.Fatalf("平均超额为 0 不应判跑赢：%s", v)
+	}
+}

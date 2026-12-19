@@ -619,7 +619,7 @@ func (s *Server) strategyOverviewRows(ctx context.Context, cal *job.TrackCalenda
 			row.Live.HitOf = "之后 " + h + " 个交易日跑赢沪深300 的比例"
 			row.Live.ExcessOf = "按新的目标持有 " + h + " 个交易日的收益，减去沪深300 的收益（平均）"
 		default:
-			row.Live.ExcessOf = "按新的目标仓位持有标的 " + h + " 个交易日的收益，减去满仓持有标的自身的收益（平均）"
+			row.Live.ExcessOf = "按新的目标仓位持有标的 " + h + " 个交易日的收益，减去满仓持有标的自身的收益（平均）；转满仓的信号超额恒为 0，不计入超额，只计命中率"
 		}
 		rows = append(rows, row)
 	}

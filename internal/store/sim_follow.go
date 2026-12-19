@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"market-thermometer/internal/sim"
@@ -78,6 +80,10 @@ func (s *Store) migrateSimFollow() error {
 	if _, err := s.db.Exec(simBindingSchema); err != nil {
 		return err
 	}
+	// migrated：从旧单策略跟随迁来、资金上限还是沿用的 100%（界面提示一次“可以调低”，改过上限后清掉）。
+	if err := s.addColumnIfMissing("sim_binding", "migrated", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	return s.migrateFollowToBindings()
 }
 
@@ -90,8 +96,8 @@ func (s *Store) migrateFollowToBindings() error {
 	}
 	defer tx.Rollback()
 	now := ts(time.Now())
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO sim_binding(account_id,strategy_key,alloc_pct,mode,created_at,updated_at)
-		SELECT id,'cs:'||follow_strategy_id,1.0,follow_mode,?,? FROM sim_account
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO sim_binding(account_id,strategy_key,alloc_pct,mode,created_at,updated_at,migrated)
+		SELECT id,'cs:'||follow_strategy_id,1.0,follow_mode,?,?,1 FROM sim_account
 		WHERE follow_strategy_id>0 AND follow_mode IN ('proposal','auto_sim')`, now, now); err != nil {
 		return err
 	}
@@ -110,13 +116,15 @@ type SimBinding struct {
 	Mode        string  `json:"mode"`
 	CreatedAt   string  `json:"createdAt"`
 	UpdatedAt   string  `json:"updatedAt"`
+	// Migrated：从旧单策略跟随迁来，资金上限沿用 100%，还没改过。
+	Migrated bool `json:"migrated"`
 }
 
-const simBindingColumns = `id,account_id,strategy_key,alloc_pct,mode,created_at,updated_at`
+const simBindingColumns = `id,account_id,strategy_key,alloc_pct,mode,created_at,updated_at,migrated`
 
 func scanSimBinding(row scanner) (SimBinding, error) {
 	var b SimBinding
-	err := row.Scan(&b.ID, &b.AccountID, &b.StrategyKey, &b.AllocPct, &b.Mode, &b.CreatedAt, &b.UpdatedAt)
+	err := row.Scan(&b.ID, &b.AccountID, &b.StrategyKey, &b.AllocPct, &b.Mode, &b.CreatedAt, &b.UpdatedAt, &b.Migrated)
 	return b, err
 }
 
@@ -219,7 +227,8 @@ func (s *Store) ReplaceSimBindings(ctx context.Context, accountID int64, list []
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sim_binding(account_id,strategy_key,alloc_pct,mode,created_at,updated_at) VALUES(?,?,?,?,?,?)
-			ON CONFLICT(account_id,strategy_key) DO UPDATE SET alloc_pct=excluded.alloc_pct, mode=excluded.mode, updated_at=excluded.updated_at`,
+			ON CONFLICT(account_id,strategy_key) DO UPDATE SET alloc_pct=excluded.alloc_pct, mode=excluded.mode, updated_at=excluded.updated_at,
+				migrated=CASE WHEN abs(sim_binding.alloc_pct-excluded.alloc_pct)<1e-9 THEN sim_binding.migrated ELSE 0 END`,
 			accountID, b.StrategyKey, b.AllocPct, b.Mode, ts(now), ts(now)); err != nil {
 			return nil, err
 		}
@@ -305,17 +314,32 @@ func scanSimProposal(row scanner) (SimProposal, error) {
 	return p, err
 }
 
-// SetSimFollow 是旧接口 PUT /follow 的兼容层：用一条 cs:<id> 绑定（资金上限 100%）替换账户的全部绑定；mode=off 清空。
+// SetSimFollow 是旧接口 PUT /follow 的兼容层（单策略跟随）：只动 cs:<id> 绑定。mode=off 去掉账户的 cs: 绑定，
+// 别的绑定保留；开启时用一条 cs:<id> 绑定（资金上限 100%）替换原来的 cs: 绑定——账户里还跟踪着别的策略时拒绝，
+// 提示改用“策略跟踪”（新接口 PUT /bindings），免得旧接口把多策略跟踪整个清掉。
 func (s *Store) SetSimFollow(ctx context.Context, accountID, strategyID int64, mode string, now time.Time) error {
-	var list []SimBinding
+	current, err := s.SimBindings(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	var others []SimBinding
+	for _, b := range current {
+		if !strings.HasPrefix(b.StrategyKey, "cs:") {
+			others = append(others, b)
+		}
+	}
+	list := slices.Clone(others)
 	if mode != SimFollowOff {
+		if len(others) > 0 {
+			return fmt.Errorf("%w：这个账户还跟踪着别的策略，请在持仓页“策略跟踪”里设置", ErrSimBindingInvalid)
+		}
 		var id int64
 		if err := s.db.QueryRowContext(ctx, `SELECT id FROM custom_strategy WHERE id=?`, strategyID).Scan(&id); err != nil {
 			return err
 		}
-		list = []SimBinding{{StrategyKey: "cs:" + strconv.FormatInt(strategyID, 10), AllocPct: 1, Mode: mode}}
+		list = append(list, SimBinding{StrategyKey: "cs:" + strconv.FormatInt(strategyID, 10), AllocPct: 1, Mode: mode})
 	}
-	_, err := s.ReplaceSimBindings(ctx, accountID, list, now)
+	_, err = s.ReplaceSimBindings(ctx, accountID, list, now)
 	return err
 }
 
@@ -379,6 +403,19 @@ func (s *Store) SaveSimProposal(ctx context.Context, p SimProposal, now time.Tim
 		return SimProposal{}, err
 	}
 	return saved, tx.Commit()
+}
+
+// DemoteAutoSimProposal 把一份待提交的自动模拟提案改成待你确认的提案审批（策略当天不再满足自动模拟的条件时）。
+func (s *Store) DemoteAutoSimProposal(ctx context.Context, accountID, id int64, reason string, now time.Time) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE sim_proposal SET mode='proposal', reason=? WHERE id=? AND account_id=? AND mode='auto_sim' AND status='pending'`,
+		reason, id, accountID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrSimProposalChanged
+	}
+	return nil
 }
 
 func (s *Store) ResolveSimProposal(ctx context.Context, accountID, id int64, status, reason string, now time.Time) error {
