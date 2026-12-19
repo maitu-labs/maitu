@@ -11,22 +11,20 @@ import { HelpTip } from './ui/HelpTip'
 
 // v4 P15：加密与预测页右上角的“交易所与代理”抽屉（方案 7.8）。
 //   - 上半部分挂 P7 抽出的 settings/CryptoSettings（默认交易所、永续合约）：改了即时生效、5 秒可撤销；
-//   - 下半部分是同步品种、同步间隔与“是否经海外出站代理”：属于网络 / 数据源参数，按决策 D5 显式保存（整份 PUT /api/config）。
+//   - 下半部分是同步间隔与“是否经海外出站代理”：属于网络 / 数据源参数，按决策 D5 显式保存（整份 PUT /api/config）。
+// v5 W5：关注的交易对改在加密页左栏增删（搜索、★、拖动排序，写同一个 crypto.symbols），抽屉不再有交易对文本框，保存时也不碰它。
 // 代理地址本身仍在系统设置“网络”里填写（这里只给链接，不显示地址）。
 
 /** 系统设置里“加密默认交易所”那一行（与 settingHref('crypto.primary') 相同）。 */
 const CRYPTO_SETTING_QUERY = { tab: 'data', item: 'crypto.primary' }
 
-type Draft = { symbols: string; everyMin: number; cryptoProxy: boolean; pmProxy: boolean }
+type Draft = { everyMin: number; cryptoProxy: boolean; pmProxy: boolean }
 
 const draftOf = (c: AppConfig): Draft => ({
-  symbols: (c.crypto?.symbols ?? []).join(', '),
   everyMin: c.crypto?.everyMin || 15,
   cryptoProxy: !!c.crypto?.proxy,
   pmProxy: !!c.polymarket?.proxy,
 })
-
-const parseSymbols = (text: string) => text.split(/[,，\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean)
 
 export function CryptoDrawer({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -70,24 +68,22 @@ export function CryptoDrawer({ onClose, onSaved }: { onClose: () => void; onSave
     target.focus()
   }
 
-  const dirty = !!config && !!draft && JSON.stringify(draftOf(config)) !== JSON.stringify({ ...draft, symbols: parseSymbols(draft.symbols).join(', ') })
+  const dirty = !!config && !!draft && JSON.stringify(draftOf(config)) !== JSON.stringify(draft)
   const save = async () => {
     if (!draft) return
-    const symbols = parseSymbols(draft.symbols)
-    if (symbols.length === 0) { setSaveError('至少保留一个交易对，例如 BTCUSDT'); return }
     setSaving(true)
     setSaveError('')
     try {
       const latest = (await api.appConfig()).config // 以库内最新配置为底，抽屉上半部分刚改过的即时设置不会被覆盖
       await api.saveAppConfig({
         ...latest,
-        crypto: { ...latest.crypto, symbols, everyMin: draft.everyMin, proxy: draft.cryptoProxy },
+        crypto: { ...latest.crypto, everyMin: draft.everyMin, proxy: draft.cryptoProxy },
         polymarket: { ...latest.polymarket, proxy: draft.pmProxy },
       })
-      const next = { ...latest, crypto: { ...latest.crypto, symbols, everyMin: draft.everyMin, proxy: draft.cryptoProxy }, polymarket: { ...latest.polymarket, proxy: draft.pmProxy } }
+      const next = { ...latest, crypto: { ...latest.crypto, everyMin: draft.everyMin, proxy: draft.cryptoProxy }, polymarket: { ...latest.polymarket, proxy: draft.pmProxy } }
       setConfig(next)
       setDraft(draftOf(next))
-      toast.success('同步品种与代理已保存，立即生效')
+      toast.success('同步间隔与代理已保存，立即生效')
       onSaved()
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e))
@@ -112,7 +108,6 @@ export function CryptoDrawer({ onClose, onSaved }: { onClose: () => void; onSave
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-3.5">
           <div className="min-w-0">
             <h2 id={titleId} className="m-0 flex items-center gap-1.5 text-sm font-semibold">交易所与代理 <HelpTip helpKey="crypto-drawer" label="交易所与代理" /></h2>
-            <p className="mt-0.5 mb-0 text-xs text-[var(--ink-2)]">只做行情分析，不下单。上半部分改了立即生效；品种与代理要点“保存”。</p>
           </div>
           <button type="button" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--panel-2)] hover:text-[var(--ink)]" aria-label="关闭交易所与代理" onClick={onClose}>
             <X className="h-4 w-4" aria-hidden="true" />
@@ -122,15 +117,11 @@ export function CryptoDrawer({ onClose, onSaved }: { onClose: () => void; onSave
           {loadError ? <ErrorState title="读取设置失败" error={loadError} /> : !config || !draft ? <LoadingState inline label="正在读取设置" /> : <>
             <CryptoSettings config={config} onConfig={(c) => { setConfig(c); onSaved() }} title="交易所与永续合约" />
 
-            <section className="space-y-3" aria-label="同步品种与代理">
+            <section className="space-y-3" aria-label="同步间隔与代理">
               <div>
-                <h3 className="m-0 text-sm font-semibold">同步品种与代理</h3>
-                <p className="mt-0.5 mb-0 text-xs text-[var(--ink-2)]">涉及网络与数据源，改完点“保存”才生效。</p>
+                <h3 className="m-0 text-sm font-semibold">同步间隔与代理</h3>
+                <p className="mt-0.5 mb-0 text-xs text-[var(--ink-2)]">改完点“保存”才生效；交易对在左栏增删。</p>
               </div>
-              <label className="field">
-                <span>关注的交易对（逗号分隔）</span>
-                <input className="mono" value={draft.symbols} onChange={(e) => setDraft({ ...draft, symbols: e.target.value })} placeholder="BTCUSDT, ETHUSDT, SOLUSDT" />
-              </label>
               <label className="field">
                 <span>自动同步间隔（分钟）</span>
                 <input type="number" min={1} value={draft.everyMin} onChange={(e) => setDraft({ ...draft, everyMin: e.target.valueAsNumber || 15 })} />
