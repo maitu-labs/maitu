@@ -635,7 +635,7 @@ node tools/ux-review/perf.mjs           # 输出 perf.json 与 perf.md
 **面板口径**：
 
 - 页面上有 `data-ux-panel` 属性时，只数最外层的 `[data-ux-panel]`（W5 想精确控制计数时加它）。
-- 没有时按结构数：`main` 里可见、高度 ≥40px 的 `.panel`、`section`、`article`、`role=region`、`data-ux-block` 中最外层的那些；页头（`header`、`.page-head`）、导航、对话框、浮层不算；不是 `.panel` 却包着 2 个以上 `.panel` 的元素当布局外壳，往里拆。
+- 没有时按结构数：`main` 里可见、高度 ≥24px 的 `.panel`、`section`、`article`、`role=region`、`data-ux-block` 中最外层的那些；页头（`header`、`.page-head`）、导航、对话框、浮层不算；不是 `.panel` 却包着 2 个以上 `.panel` 的元素当布局外壳，往里拆。
 - 同一个父容器里并排（顶部相差 ≤8px）、每个高度 ≤140px 的 2 个以上小卡片合成 1 块（例如 4 张资产卡）。
 - 按这个口径，main（0e97a99a）的持仓页数出来的面板清单写在基线报告里，和审计 2.1 表第 5–19 项对应。
 

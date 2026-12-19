@@ -156,9 +156,20 @@ async function paletteTop(h, query) {
   let input = await h.find(PALETTE_INPUT, { timeout: 4000 })
   if (!input) { await h.page.keyboard.press('Control+k'); input = await h.find(PALETTE_INPUT, { timeout: 4000 }) }
   if (!input) return null
+  const dialog = h.page.locator('dialog[open], [role=dialog]').filter({ has: h.page.locator('[role=combobox]') }).first()
   await input.fill(query)
-  await h.page.waitForTimeout(1500)
-  const options = (await h.page.locator('[role=dialog] [role=option], dialog[open] [role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
+  // 等搜索结束（防抖与远程拼音查询）：不再显示“正在搜索…”，且有结果或“暂无匹配结果”，最多 8 秒。
+  await dialog.evaluate((root) => new Promise((done) => {
+    const t0 = Date.now()
+    const tick = () => {
+      const text = root.innerText
+      if ((!/正在搜索/.test(text) && (root.querySelector('[role=option]') || /暂无匹配结果/.test(text))) || Date.now() - t0 > 8000) done()
+      else setTimeout(tick, 150)
+    }
+    tick()
+  })).catch(() => {})
+  await h.page.waitForTimeout(300)
+  const options = (await dialog.locator('[role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
   await h.page.keyboard.press('Escape')
   return options
 }
@@ -434,7 +445,8 @@ export const V6_SCENARIOS = [
       const parsed = await h.apiSend('POST', '/api/ai/strategy-draft', { text: V6_SENTENCES.ruleDraft, mode: 'rules' })
       const spec = parsed.data?.spec ?? parsed.data ?? {}
       const fmt = (rules) => (rules ?? []).map((r) => `${r.type} ${r.op}${r.param1 ? ` ${r.param1}` : ''}${r.value ? ` ${r.value}` : ''}`).join('、') || '无'
-      h.record(parsed.status === 200 && (spec.buyRules ?? []).length ? 'info' : 'fail', '本地规则解析（接口）', `HTTP ${parsed.status}；买 ${fmt(spec.buyRules)}；卖 ${fmt(spec.sellRules)}；止损 ${spec.stopLossPct ?? 0}%${parsed.status !== 200 ? `；${String(parsed.data?.error ?? '').slice(0, 60)}` : ''}`)
+      // W4a 之后，认不全的句子也返回 200（已识别的部分 + ignored）；400 说明还是扩充前的解析器。
+      h.record(parsed.status === 200 && (spec.buyRules ?? []).length ? 'pass' : parsed.status === 400 ? 'not-live' : 'fail', '本地规则解析（接口；W4a 扩充）', `HTTP ${parsed.status}；买 ${fmt(spec.buyRules)}；卖 ${fmt(spec.sellRules)}；止损 ${spec.stopLossPct ?? 0}%${parsed.status !== 200 ? `；${String(parsed.data?.error ?? '').slice(0, 60)}` : ''}`)
       const lib = await v6Open(h, '#/strategy/library', V6.library, '策略库输入框（W6）')
       if (!lib) {
         await h.goto('#/strategy/backtest?workbench=custom')
@@ -753,7 +765,8 @@ export const V6_SCENARIOS = [
         await h.goto('#/portfolio')
         const order = await h.page.evaluate(() => {
           const find = (re) => {
-            const el = Array.from(document.querySelectorAll('main section, main .panel')).find((s) => re.test(`${s.getAttribute('aria-label') || ''} ${s.querySelector('.panel-head,strong,h2,h3')?.textContent || ''}`))
+            // 只看面板名（aria-label 或面板头的标题），账户条里的“AI 复盘医生”按钮不算
+            const el = Array.from(document.querySelectorAll('main section, main .panel')).find((s) => re.test(`${s.getAttribute('aria-label') || ''} ${s.querySelector('.panel-head strong, h2, h3')?.textContent || ''}`))
             return el ? Math.round(el.getBoundingClientRect().top + scrollY) : null
           }
           return { 净值: find(/净值/), 复盘医生: find(/复盘医生/), 归因: find(/归因/), 交易记录: find(/交易明细|委托/), 行为统计: find(/行为复盘/) }
@@ -812,7 +825,9 @@ export const V6_SCENARIOS = [
         const options = await paletteTop(h, query)
         if (!options) { h.record('fail', `⌘K「${query}」`, '命令面板没打开'); continue }
         const top = options[0] ?? ''
-        h.record(want.test(top) ? 'pass' : /信号战绩|策略回测/.test(top) ? 'not-live' : 'fail', `⌘K「${query}」第一条是对应页面`, `第一条「${top.slice(0, 40) || '无结果'}」`)
+        // W7 之前⌘K 里还没有这两页：第一条是旧页名，或者是没有匹配时的“问 AI”兜底行。
+        const before = /信号战绩|策略回测|问\s*AI|配置 AI 模型|暂无匹配/.test(top) || !top
+        h.record(want.test(top) ? 'pass' : before ? 'not-live' : 'fail', `⌘K「${query}」第一条是对应页面`, `第一条「${top.slice(0, 40) || '无结果'}」`)
       }
     },
   },

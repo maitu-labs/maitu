@@ -906,12 +906,12 @@ export function evaluateStrategyCards(cards = []) {
 }
 
 /**
- * 7.2 第 4 条的面板数。blocks: extractV6 的面板候选（已经是最外层），每个 { label, top, height, group, marked }。
+ * 7.2 第 4 条的面板数。blocks: extractV6 的面板候选（已经是最外层），每个 { label, top, height, group, marked }；矮于 24px 的不算。
  * 有标了 data-ux-panel 的就只数它们；否则同一个容器里并排（顶部相差 ≤8px）、每个高度 ≤140px 的 2 个以上小卡片合成 1 块（资产卡）。
  * 返回 { count, source: 'marked' | 'structure', panels: [{ label, top, height, merged }] }。
  */
 export function countPanels(blocks = []) {
-  const list = (blocks ?? []).filter((b) => b && b.height >= 40)
+  const list = (blocks ?? []).filter((b) => b && b.height >= 24)
   const marked = list.filter((b) => b.marked)
   const source = marked.length ? 'marked' : 'structure'
   const pool = marked.length ? marked : list

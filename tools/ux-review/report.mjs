@@ -260,7 +260,7 @@ function renderV6Summary(run, push) {
   const rows = v6PageRows(run)
   if (!rows.length) return
   push('## v6 自动检查（方案 7.2）', '')
-  push(`口径（README 第 8c 节）：整页高 = 1440 宽下滚动到底后的文档高度；面板数先认 data-ux-panel，没有时取最外层的 .panel / section / article / role=region / data-ux-block（页头、导航、对话框除外；包着 2 个以上 .panel 的布局外壳往里拆），同一容器里并排、高度 ≤140px 的小卡片合成 1 块。`
+  push(`口径（README 第 8c 节）：整页高 = 1440 宽下滚动到底后的文档高度；面板数先认 data-ux-panel，没有时取最外层、高度 ≥24px 的 .panel / section / article / role=region / data-ux-block（页头、导航、对话框除外；包着 2 个以上 .panel 的布局外壳往里拆），同一容器里并排、高度 ≤140px 的小卡片合成 1 块。`
     + `禁用词（${V6_FORBIDDEN.join('、')}）只在策略、持仓两个工作区数。门槛：持仓分段 ≤${V6_LIMITS.holdings.height}px 且 ≤${V6_LIMITS.holdings.panels} 个面板，策略跟踪 ≤${V6_LIMITS.follow.height}px，复盘 ≤${V6_LIMITS.review.height}px，信号表现 ≤${V6_LIMITS.signals.height}px。`, '')
   push('| 页面 | 地址 | 主题 | 整页高（门槛） | 面板数（门槛） | 禁用词 | 来源标签（缺字 / 混放） | 策略卡（缺项） | 调仓预览（缺项） |', '|---|---|---|---|---|---|---|---|---|')
   for (const row of rows) {

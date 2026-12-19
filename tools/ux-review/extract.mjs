@@ -657,7 +657,7 @@ export function extractV6(args) {
   })
 
   // 4. 面板候选：有 data-ux-panel 就只取最外层的它们；否则取最外层的 .panel / section / article / role=region / data-ux-block，
-  //    不含页头、导航、对话框和浮层；不是 .panel 却包着 2 个以上 .panel 的（布局外壳）往里拆。
+  //    不含页头、导航、对话框和浮层；不是 .panel 却包着 2 个以上 .panel 的（布局外壳）往里拆；矮于 24px 的不算。
   const marked = Array.from(root.querySelectorAll('[data-ux-panel]')).filter(isVisible)
   const SKIP = 'header,nav,[role=navigation],dialog,[role=dialog],[role=tooltip],[role=menu],.page-head,[data-ux-block="notification"]'
   let candidates
@@ -683,7 +683,7 @@ export function extractV6(args) {
     const head = el.querySelector('.panel-head,h1,h2,h3,h4,[role=heading],strong')
     const label = el.getAttribute('data-ux-panel') || el.getAttribute('aria-label') || el.getAttribute('data-ux-block') || (head ? clean(head.innerText) : clean(el.innerText).slice(0, 20))
     return { label: clean(label).slice(0, 40), top: docTop(el), height: Math.round(r.height), group: groups.get(parent), marked: el.hasAttribute('data-ux-panel') }
-  }).filter((b) => b.height >= 40)
+  }).filter((b) => b.height >= 24)
 
   // 5. 调仓预览（W1a 的 RebalancePreview）：来源行、“不会动的持仓”行、“目标之外的持仓”块；没有标记时按文字找。
   const previews = Array.from(document.querySelectorAll('[data-rebalance-preview]')).filter(isVisible).map((p) => {
