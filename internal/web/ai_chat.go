@@ -90,6 +90,7 @@ var aiPageNames = map[string]string{
 	"temperature-lab": "温度计实验室", "factors": "因子研究", "combo": "多策略母组合", "ai": "AI 工作台", "notes": "研究笔记",
 	"crypto": "加密行情", "perp": "加密永续合约与资金费率", "predict": "Polymarket 预测市场",
 	"data": "数据健康", "plugins": "插件", "settings": "系统设置",
+	"us": "美股看盘",
 }
 
 // describe 生成上下文说明（只含已校验的结构化字段）。
