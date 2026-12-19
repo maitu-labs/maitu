@@ -36,7 +36,7 @@ test('v5 W11: column notes are L1 tips (rich text, keyboard focus opens them), n
   assert.doesNotMatch(sortable, /^<span[^>]*tabindex/)
   const id = sortable.match(/<button type="button" class="btn btn-ghost" aria-describedby="([^"]+)">PE\(TTM\)<\/button>/)?.[1]
   assert.ok(id, 'the sort button describes itself with the tip')
-  assert.match(sortable, new RegExp(`role="tooltip" id="${id}" hidden="">市盈率（<b>TTM</b>）`), 'rich text tip')
+  assert.match(sortable, new RegExp(`role="tooltip" id="${id}" hidden=""><span>市盈率（<b>TTM</b>）</span>`), 'rich text tip')
   // 不可排序列：列名本身可聚焦（tabindex=0），旧写法 title 也走同一个提示。
   assert.match(markup, /<span tabindex="0" aria-describedby="[^"]+" class="[^"]*decoration-dotted[^"]*">名称<span role="tooltip"[^>]*hidden="">证券简称<\/span><\/span>/)
   // 没有说明的列保持原样。
