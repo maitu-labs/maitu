@@ -169,7 +169,10 @@ function NewMenu({ disabled, onAccount }: { disabled: boolean; onAccount: () => 
   const { modules } = useUIModules()
   const close = () => { if (ref.current) ref.current.open = false }
   useEffect(() => {
-    const onDown = (e: MouseEvent) => { if (ref.current?.open && !ref.current.contains(e.target as Node)) close() }
+    const onDown = (e: MouseEvent) => {
+      const el = ref.current
+      if (el?.open && !el.contains(e.target as Node)) el.open = false
+    }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [])

@@ -32,6 +32,7 @@ import { invalidateUSStatus } from './hooks/useUSMarket'
 import { HelpTip } from './ui/HelpTip'
 import { defaultVersion, needsUnsignedConfirm, pluginEntry, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel'
 import { PageHeader } from './ui/PageHeader'
+import { hashHref } from './ui/stateViewsModel'
 
 type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -466,7 +467,7 @@ export default function Plugins() {
 
                     {/* v5 W10（D1）：装好的插件给一个“打开 …”主按钮，点 1 次直达它提供的页面（静态映射，见 pluginTrustModel.ts）。 */}
                     {entry && (
-                      <a className="btn btn-primary mt-4 w-full justify-center no-underline" href={entry.href} data-plugin-entry="">
+                      <a className="btn btn-primary mt-4 w-full justify-center no-underline" href={hashHref(entry.href)} data-plugin-entry="">
                         {entry.label}
                         <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                       </a>
