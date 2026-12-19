@@ -165,7 +165,7 @@ func TestWorkspaceRoundTripCarriesSimBindings(t *testing.T) {
 	ctx, now := t.Context(), time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	src, dest := openTemp(t), openTemp(t)
 	spec := backtest.CustomSpec{Target: backtest.CustomTarget{Kind: "fund", Code: "510300"}, PositionPct: 1,
-		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1}}}
+		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1}}, StopLossPct: 8}
 	if err := backtest.ValidateCustomSpec(&spec); err != nil {
 		t.Fatal(err)
 	}
