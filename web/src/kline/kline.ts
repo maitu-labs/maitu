@@ -48,6 +48,8 @@ export type KlineData = {
   tz?: number
   digits?: number // 价格小数位，默认 3
   volUnit?: string // 成交量单位，默认 “股”（按万 / 亿股显示）；给出时按原值加单位显示
+  /** 初次显示最近多少根（默认 250）。美股 1 分钟一个常规时段有 390 根，按默认会把开盘后的 2 个多小时藏在左边。 */
+  initialBars?: number
 }
 
 export type KlineProps = {
@@ -86,6 +88,16 @@ export function useKlineRenderer(): [KlineRenderer, (id: string) => void] {
   const [id, setId] = useState(() => readStorage(KEY) ?? RENDERERS[0].id)
   const r = RENDERERS.find((x) => x.id === id) ?? RENDERERS[0]
   return [r, (next: string) => { writeStorage(KEY, next); setId(next) }]
+}
+
+/** 初次显示的第一根下标：默认最近 250 根，data.initialBars 给出时按它（美股 1 分钟整段显示）。 */
+export function initialVisibleFrom(n: number, initialBars?: number): number {
+  return Math.max(0, n - (initialBars ?? 250))
+}
+
+/** 成交量未知（实时价拼出、还没收盘的 K 线记为 NaN）时返回 null：图上不画这一根的量，图例不显示“量 0”。 */
+export function knownVolume(v: number): number | null {
+  return Number.isFinite(v) ? v : null
 }
 
 export function tradeFocusBounds(data: KlineData) {
