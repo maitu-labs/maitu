@@ -62,11 +62,13 @@ export type BindStrategyDialogProps = {
   /** 预选的策略（策略库入口）；编辑已有绑定时给 editing。 */
   strategyKey?: string
   editing?: SimBindingInfo
+  /** v6-W7：打开时预选的方式（草稿页“保存并只记录”预选 track）；不给时是“提案审批”。 */
+  initialMode?: SimBindingMode
   onClose: () => void
   onSaved?: (resp: SimBindingsResp) => void
 }
 
-export default function BindStrategyDialog({ accountId, strategyKey, editing, onClose, onSaved }: BindStrategyDialogProps) {
+export default function BindStrategyDialog({ accountId, strategyKey, editing, initialMode, onClose, onSaved }: BindStrategyDialogProps) {
   const [accounts, setAccounts] = useState<SimAccount[] | null>(null)
   const [account, setAccount] = useState(accountId ?? 0)
   const [equity, setEquity] = useState<number | null>(null)
@@ -74,7 +76,7 @@ export default function BindStrategyDialog({ accountId, strategyKey, editing, on
   const [strategies, setStrategies] = useState<SimBindableStrategy[] | null>(null)
   const [key, setKey] = useState(editing?.strategyKey ?? strategyKey ?? '')
   const [alloc, setAlloc] = useState(editing ? Math.round(editing.allocPct * 100) : DEFAULT_BIND_ALLOC)
-  const [mode, setMode] = useState<SimBindingMode>(editing?.mode ?? 'proposal')
+  const [mode, setMode] = useState<SimBindingMode>(editing?.mode ?? initialMode ?? 'proposal')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<SimBindingsResp | null>(null)

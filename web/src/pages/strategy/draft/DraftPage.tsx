@@ -1,17 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Sparkles } from 'lucide-react'
-import { api, draftApi } from '../../../api/endpoints'
-import type { CustomSpec, RotationSpec, StrategyDraftResp, StrategyIndex } from '../../../api/types'
+import { api, draftApi, strategyApi } from '../../../api/endpoints'
+import type { CustomSpec, RotationSpec, SimBindingMode, StrategyDraftResp, StrategyIndex } from '../../../api/types'
 import { pageHref } from '../../../navigationModel'
 import { useAIWorkflow } from '../../../ui/AIWorkflowButtons'
 import { useToast } from '../../../ui/Feedback'
 import { PageHeader } from '../../../ui/PageHeader'
 import StrategyCheckCard from '../../../ui/StrategyCheckCard'
+import BindStrategyDialog from '../../../ui/BindStrategyDialog'
 import type { DraftCurve } from './DraftChart'
 import { RotationEditor, RuleEditor } from './DraftRules'
 import {
   autoName, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
-  pushVersion, specDiff, changeText, versionCells, versionFromDraft, versionVia, type DraftSpec, type DraftVersion,
+  pushVersion, specDiff, changeText, versionCells, versionFromDraft, versionFromStrategy, versionVia, type DraftSpec, type DraftVersion,
 } from './draftModel'
 import './draft.css'
 
@@ -49,6 +50,10 @@ export default function DraftPage() {
   const [savedKey, setSavedKey] = useState<string | null>(null)
   const [savedSeq, setSavedSeq] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
+  // v6-W7：保存后打开的绑定对话框（“保存并只记录”预选只记录，“保存并上模拟盘跟踪”预选提案审批）。
+  const [binding, setBinding] = useState<{ key: string; mode: SimBindingMode } | null>(null)
+  // v6-W7：“用一句话修改”（?base=<key>）带来的那条策略：名称和读不出来时的原因。
+  const [baseInfo, setBaseInfo] = useState<{ key: string; name: string; error?: string } | null>(null)
   const nextId = useRef(1)
   const timer = useRef(0)
   const handled = useRef('')
@@ -135,6 +140,29 @@ export default function DraftPage() {
     }
   }, [busy, evaluate, loadUsage, versions])
 
+  // v6-W7：编辑页“用一句话修改”（#/strategy/new?base=<key>）：以库里这条策略为 v1，自动回测、体检；
+  // 能改的（我的、AI）之后保存就是给它加一版，内置的保存成一条新策略。同一个 key 只载入一次。
+  const loadedBase = useRef('')
+  useEffect(() => {
+    const key = query.base
+    if (!key || loadedBase.current === key) return
+    loadedBase.current = key
+    strategyApi.get(key).then((item) => {
+      const v = versionFromStrategy(nextId.current++, item)
+      if (!v) { setBaseInfo({ key, name: item.name, error: '这条策略不是条件择时或轮动（或用了外部插件），不能用一句话修改' }); return }
+      setBaseInfo({ key, name: item.name })
+      setVersions([v])
+      setCurrentId(v.id)
+      setCurves({})
+      setOriginText(item.origin?.text ?? '')
+      setName(item.editable ? item.name : `${item.name}（改）`.slice(0, 40))
+      setNameTouched(true)
+      setSavedKey(item.editable ? key : null)
+      setSavedSeq(item.editable ? v.seq : null)
+      void evaluate(v, item.origin?.dataTo)
+    }, (e: unknown) => setBaseInfo({ key, name: key, error: errText(e) }))
+  }, [query.base, evaluate])
+
   // 从策略库带着原话进来（#/strategy/new?text=…）：自动生成、回测、体检。同一句话只自动跑一次。
   const generateRef = useRef(generate)
   useEffect(() => { generateRef.current = generate }, [generate])
@@ -178,8 +206,8 @@ export default function DraftPage() {
       const key = req.method === 'POST' ? (await draftApi.save(req.body)).key : (await draftApi.saveVersion(req.key, req.body), req.key)
       setSavedKey(key)
       setSavedSeq(current.seq)
-      // 按库里的版本再体检一次并落库，策略库卡片马上能看到体检结果。
-      void draftApi.check({ key }).catch(() => {})
+      // 按库里的版本再体检一次并落库，策略库卡片马上能看到体检结果；绑定对话框要按这次结果判断能不能“自动模拟”，所以等它回来。
+      await draftApi.check({ key }).catch(() => {})
       toast.success(req.method === 'POST'
         ? `已保存「${nm}」，在策略库的${current.ai ? '“AI”' : '“我的”'}里`
         : `已把 v${current.seq} 存为「${nm}」的新一版`)
@@ -191,13 +219,12 @@ export default function DraftPage() {
       setSaving(false)
     }
   }
-  const saveAndGo = async (where: 'follow' | 'edit') => {
+  const saveAndGo = async (where: SimBindingMode | 'edit') => {
     const key = await save()
     if (!key) return
     if (where === 'edit') { location.hash = pageHref('strategy-edit', { key }).slice(1); return }
-    // 绑定对话框由 W1b 提供、W7 接线（届时拆回“只记录”“上模拟盘跟踪”两个按钮）；在那之前先到持仓页的“策略跟踪”分段里设置。
-    if (current?.ai) toast.info('AI 生成的策略只能选“只记录”或“提案审批”，不能自动模拟')
-    location.hash = pageHref('sim', { tab: 'follow', key }).slice(1)
+    // v6-W7（方案 6.3、6.5）：保存后打开绑定对话框选账户和资金上限；AI 来源、体检未通过时“自动模拟”不可选，原因写在选项旁。
+    setBinding({ key, mode: where })
   }
 
   const review = () => {
@@ -226,7 +253,7 @@ export default function DraftPage() {
   return (
     <div className="page draft-page" data-ux-block="strategy-draft">
       <a className="draft-back" href={pageHref('library')}><ArrowLeft size={14} aria-hidden="true" />策略库</a>
-      <PageHeader title="新策略（草稿）" page="strategy-new"
+      <PageHeader title={baseInfo && !baseInfo.error ? `用一句话修改「${baseInfo.name}」` : '新策略（草稿）'} page="strategy-new"
         actions={
           <span className="draft-head-meta">
             <span data-ux-block="draft-mode" className="draft-mode">{mode}</span>
@@ -237,7 +264,7 @@ export default function DraftPage() {
       <div className="draft-grid">
         <div className="draft-left">
           <form className="panel p-3 draft-input" data-ux-block="draft-input" onSubmit={(e) => { e.preventDefault(); void generate(text, null) }}>
-            <textarea ref={inputRef} aria-label="用一句话描述策略" rows={3} maxLength={MAX_TEXT} value={text} onChange={(e) => setText(e.target.value)}
+            <textarea ref={inputRef} aria-label="用一句话描述策略" rows={3} autoFocus={!query.text && !query.base} maxLength={MAX_TEXT} value={text} onChange={(e) => setText(e.target.value)}
               placeholder="例如：沪深300 站上 120 日均线买入，跌破卖出，止损 8%" />
             <div className="draft-input-row">
               <span className="text-xs text-[var(--ink-3)] mono">{[...text].length}/{MAX_TEXT}</span>
@@ -252,6 +279,7 @@ export default function DraftPage() {
           </div>
 
           {genError && <p className="m-0 text-sm text-[var(--warn)]" role="alert">没有生成出来：{genError}</p>}
+          {baseInfo?.error && <p className="m-0 text-sm text-[var(--warn)]" role="alert">没能载入要修改的策略：{baseInfo.error}</p>}
           {resp && resp.fallback && <p className="m-0 text-sm text-[var(--ink-2)]" data-ux-block="draft-fallback">{resp.fallback}</p>}
 
           {current && shownSpec && (
@@ -387,12 +415,14 @@ export default function DraftPage() {
             <input value={shownName} maxLength={40} onChange={(e) => { setName(e.target.value); setNameTouched(true) }} />
           </label>
           <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => void save()}>{saveLabel(savedKey, savedSeq, current)}</button>
-          <button type="button" className="btn" disabled={!canSave} onClick={() => void saveAndGo('follow')}>保存并去设置模拟盘跟踪…</button>
+          <button type="button" className="btn" data-action="save-track" disabled={!canSave} onClick={() => void saveAndGo('track')}>保存并只记录</button>
+          <button type="button" className="btn" data-action="save-bind" disabled={!canSave} onClick={() => void saveAndGo('proposal')}>保存并上模拟盘跟踪…</button>
           <button type="button" className="btn" disabled={!canSave} onClick={() => void saveAndGo('edit')}>在完整编辑页打开</button>
           {current.check?.status === 'fail' && <span className="text-sm text-[var(--warn)]">没通过体检也能保存，但不能开自动模拟</span>}
           {current.ai && <span className="text-sm text-[var(--ink-2)]">来源：AI</span>}
         </section>
       )}
+      {binding && <BindStrategyDialog strategyKey={binding.key} initialMode={binding.mode} onClose={() => setBinding(null)} />}
       {workflowModal}
     </div>
   )

@@ -13,6 +13,8 @@ export type CardActions = {
   onHide: (item: StrategyItem, hidden: boolean) => void
   onDelete: (item: StrategyItem) => void
   onActivate: (item: StrategyItem) => void
+  /** v6-W7：打开 W1b 的绑定对话框（上模拟盘跟踪）。 */
+  onBind: (item: StrategyItem) => void
 }
 
 /** 卡片菜单（方案 6.1）：复制并修改、设为首页在用、隐藏 / 取消隐藏、上模拟盘跟踪、删除（内置没有删除）。 */
@@ -22,8 +24,8 @@ export function strategyMenuItems(item: StrategyItem, actions: CardActions): Men
   if (item.kind === 'thermo' && item.homeable && !item.home) out.push({ key: 'activate', action: 'activate', label: '设为首页在用', onSelect: () => actions.onActivate(item) })
   // 已隐藏的卡片上直接有“取消隐藏”按钮（data-action=unhide），菜单里不再重复。
   if (!item.hidden) out.push({ key: 'hide', action: 'hide', label: '隐藏', title: '隐藏后不再出现在列表和对比候选里，可在“已隐藏”里恢复', onSelect: () => actions.onHide(item, true) })
-  // 绑定对话框由 W1b 提供、W7 接线；批次 1 先去持仓页的“策略跟踪”分段。
-  out.push({ key: 'bind', action: 'bind', label: '上模拟盘跟踪', href: '#/portfolio?tab=follow' })
+  // v6-W7：打开 W1b 的绑定对话框（选账户、资金上限、方式）。
+  out.push({ key: 'bind', action: 'bind', label: '上模拟盘跟踪', onSelect: () => actions.onBind(item) })
   if (item.source !== 'builtin') out.push({ key: 'delete', action: 'delete', label: '删除', danger: true, onSelect: () => actions.onDelete(item) })
   return out
 }

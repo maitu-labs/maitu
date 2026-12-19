@@ -210,11 +210,27 @@ export function busyText(busy: 'generating' | 'refining' | null, current: DraftV
   return ''
 }
 
-/** 读路由里的 text / kind（#/strategy/new?text=…&kind=rule|rotation）。 */
-export function parseDraftQuery(query: string): { text: string; kind: DraftKind | null } {
+/**
+ * 读路由里的 text / kind / base（#/strategy/new?text=…&kind=rule|rotation&base=<key>）。
+ * v6-W7：base 是编辑页“用一句话修改”带来的策略 key：以这条策略为 v1，在它上面再改一句。
+ */
+export function parseDraftQuery(query: string): { text: string; kind: DraftKind | null; base: string } {
   const q = new URLSearchParams(query)
   const kind = q.get('kind')
-  return { text: (q.get('text') ?? '').slice(0, MAX_TEXT), kind: kind === 'rule' || kind === 'rotation' ? kind : null }
+  return { text: (q.get('text') ?? '').slice(0, MAX_TEXT), kind: kind === 'rule' || kind === 'rotation' ? kind : null, base: (q.get('base') ?? '').trim().slice(0, 80) }
+}
+
+/**
+ * v6-W7：“用一句话修改”的起点（v1）：库里这条策略的当前版本，直接回测、体检；之后“再改一句”都在它上面改。
+ * 来历链沿用这条策略：AI 来源的（含它的副本）仍算 AI（方案 4.7）。只有条件择时和轮动能这样改，其余返回 null。
+ */
+export function versionFromStrategy(id: number, item: { kind: string; spec?: unknown; summary: string; source: string; origin?: { model?: string } | null }): DraftVersion | null {
+  if ((item.kind !== 'rule' && item.kind !== 'rotation') || !item.spec || typeof item.spec !== 'object') return null
+  if ((item.spec as { plugin?: string }).plugin) return null
+  return {
+    id, seq: 1, kind: item.kind, spec: item.spec as DraftSpec, summary: item.summary, via: 'edit', ai: item.source === 'ai', model: item.origin?.model,
+    change: '已保存的版本', stage: 'running',
+  }
 }
 
 /**

@@ -1,6 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Copy, MoreHorizontal, Pencil, Save } from 'lucide-react'
-import { strategyApi, strategySpecBody } from '../../../api/endpoints'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Copy, MoreHorizontal, Pencil, Save, Wand2 } from 'lucide-react'
+import { draftApi, strategyApi, strategySpecBody } from '../../../api/endpoints'
+import type { SimBindingMode } from '../../../api'
 import type { CustomSpec, FullParams, MultiFactorSpec, RotationSpec, StrategyItem, StrategyKind } from '../../../api/types'
 import type { BacktestTarget } from '../../../backtestRoute'
 import { pageHref } from '../../../navigationModel'
@@ -8,6 +9,8 @@ import { useConfirm, useToast } from '../../../ui/Feedback'
 import { HelpTip } from '../../../ui/HelpTip'
 import { SecName } from '../../../ui/SecName'
 import { ErrorState } from '../../../ui/StateViews'
+import BindStrategyDialog from '../../../ui/BindStrategyDialog'
+import StrategyCheckCard, { normalizeCheck } from '../../../ui/StrategyCheckCard'
 import { Menu, type MenuItem } from '../library/Menu'
 import { liveText } from '../library/libraryModel'
 import { ActivateDialog } from './ActivateDialog'
@@ -26,14 +29,34 @@ const MultiFactorBacktest = lazy(() => import('../../../MultiFactorBacktest'))
 export type EditorPrefill = { target?: BacktestTarget; pool?: string[]; mf?: Partial<MultiFactorSpec> }
 
 /**
- * 体检卡的挂载位置（方案 6.2“体检”）：组件由 W4b 提供（ui/StrategyCheckCard），W7 在这里挂上；空就不渲染。
+ * 体检卡的挂载位置（方案 6.2“体检”）：W4b 的 ui/StrategyCheckCard，显示 strategy_stat 里落库的结果（随卡片摘要每个数据日重算）。
+ * 条件择时、轮动可以“重新体检”（按库里这一版重算并落库）；温度计、多因子本轮不做体检，卡片写明原因。
  */
-function checkSlot(item: StrategyItem | null): ReactNode {
-  void item
-  return null
+function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: boolean; onChecked: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const check = normalizeCheck(item.check)
+  const checkable = item.kind === 'rule' || item.kind === 'rotation'
+  const recheck = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await draftApi.check({ key: item.key })
+      onChecked()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <StrategyCheckCard check={check} loading={busy} error={error} onRetry={checkable ? () => void recheck() : undefined}
+      note={dirty && check ? '这是已保存版本的体检；保存后重新体检才算改动后的规则。' : undefined}
+      action={checkable && !busy ? <button type="button" className="btn btn-sm" data-action="recheck" onClick={() => void recheck()}>重新体检</button> : undefined} />
+  )
 }
 
-function LiveSection({ item }: { item: StrategyItem }) {
+function LiveSection({ item, onBind }: { item: StrategyItem; onBind?: (mode: SimBindingMode) => void }) {
   const live = item.live
   const text = liveText(live)
   return (
@@ -41,8 +64,7 @@ function LiveSection({ item }: { item: StrategyItem }) {
       <div className="flex flex-wrap items-center gap-2">
         <strong>上线记录</strong>
         {!live?.tracking
-          // “开始只记录”还没接线（W7 接绑定对话框），先只写状态，不做成可点的样子。
-          ? <span className="text-[var(--ink-2)]">还没有开始记录</span>
+          ? <span className="text-[var(--ink-2)]">还没有开始记录{onBind && <> · <button type="button" className="text-[var(--accent)] underline-offset-2 hover:underline" data-action="track-only" onClick={() => onBind('track')}>开始只记录</button></>}</span>
           : <span className="text-[var(--ink-2)]" data-evidence="live">
             {live.since ? `上线以来（${live.since} 起）` : '上线以来'} · 已记录 {live.recorded ?? 0} · 到期 {live.matured ?? 0}/{live.minSamples || 30}
             {live.firstDue && (live.matured ?? 0) < (live.minSamples || 30) ? ` · 首批约 ${live.firstDue.slice(5)} 到期` : ''}
@@ -67,6 +89,8 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [activating, setActivating] = useState(false)
+  // v6-W7：“上模拟盘跟踪”“开始只记录”打开 W1b 的绑定对话框（在对话框里选账户、资金上限和方式）。
+  const [binding, setBinding] = useState<SimBindingMode | null>(null)
   // 工作台第一次回测回来以后才放对比面板去算（两边不并行，省内存；Fable 评审第 6 条）。多因子不自动回测，直接放行。
   const [benchSettled, setBenchSettled] = useState(false)
   const onSettled = useCallback(() => setBenchSettled(true), [])
@@ -198,6 +222,8 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
   const subject = `「${name.trim() || item?.name || NEW_NAME[kind]}」`
   const Heading = embedded ? 'h2' : 'h1'
   const canActivate = !!item && item.kind === 'thermo' && item.homeable && !item.home
+  // 一句话建策略只生成条件择时和轮动；外部插件策略不走规则解析（方案 4.1）。
+  const canRefine = !!item && (item.kind === 'rule' || item.kind === 'rotation') && !(item.spec as { plugin?: string } | undefined)?.plugin
 
   const edit = <T,>(): WorkbenchEdit<T> => ({
     spec: item?.spec as T | undefined,
@@ -242,8 +268,11 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
                 title={dirty ? '先保存，再设为首页在用（首页用的是保存后的这一版）' : '首页仓位建议、持仓页按首页建议调仓、收盘推送都会按这套参数算'}
                 onClick={() => setActivating(true)}>设为首页在用</button>
             )}
-            {/* “用一句话修改”（方案 6.2）要等一句话建策略页接受 ?base=<key>，W7 接线；在那之前不放一个打开空白草稿的按钮。 */}
-            {item && <a className="btn h-8 px-3 no-underline" data-action="bind" href="#/portfolio?tab=follow" title="去持仓页的“策略跟踪”分段绑定模拟盘账户">上模拟盘跟踪</a>}
+            {/* 方案 6.2：“用一句话修改”打开一句话建策略页并带上这条策略（?base=<key>）；有未保存改动时先保存，免得带过去的是旧版本。 */}
+            {canRefine && (dirty
+              ? <button type="button" className="btn h-8 px-3" data-action="refine" disabled title="先保存，再用一句话修改（带过去的是保存后的这一版）"><Wand2 className="h-4 w-4" />用一句话修改</button>
+              : <a className="btn h-8 px-3 no-underline" data-action="refine" href={pageHref('strategy-new', { base: item!.key })} title="在这条策略上用一句话修改，生成新版本并和原来的比较"><Wand2 className="h-4 w-4" />用一句话修改</a>)}
+            {item && <button type="button" className="btn h-8 px-3" data-action="bind" onClick={() => setBinding('proposal')} title="选模拟账户、资金上限和方式（只记录 / 提案审批 / 自动模拟）">上模拟盘跟踪</button>}
             {menu.length > 0 && <Menu label={<MoreHorizontal className="h-4 w-4" aria-label="更多操作" />} title="更多操作" items={menu} />}
           </div>
         </div>
@@ -273,8 +302,9 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
             : kind === 'rotation' ? <RotationStrategy key={workbenchKey} edit={edit<RotationSpec>()} initialPool={isNew ? prefill?.pool : undefined} customId={customId} />
               : <MultiFactorBacktest key={workbenchKey} edit={edit<MultiFactorSpec>()} prefill={isNew ? prefill?.mf : undefined} />}
       </Suspense>
-      {checkSlot(item)}
-      {item && <LiveSection item={item} />}
+      {item && <CheckSection item={item} dirty={dirty} onChecked={() => void load(item.key)} />}
+      {item && <LiveSection item={item} onBind={setBinding} />}
+      {binding && item && <BindStrategyDialog strategyKey={item.key} initialMode={binding} onClose={() => setBinding(null)} onSaved={() => void load(item.key)} />}
       {activating && item && <ActivateDialog strategyKey={item.key} name={item.name} onClose={() => setActivating(false)}
         onDone={() => { setActivating(false); void load(item.key) }} />}
     </div>

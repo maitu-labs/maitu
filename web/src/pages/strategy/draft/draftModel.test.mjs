@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  autoName, busyText, changeText, conclusionParts, DRAFT_CHIPS, editorCollapsed, MAX_VERSIONS, modeText, nextSeq, parseDraftQuery, pushVersion,
+  autoName, busyText, changeText, conclusionParts, DRAFT_CHIPS, editorCollapsed, MAX_VERSIONS, modeText, nextSeq, parseDraftQuery, pushVersion, versionFromStrategy, versionVia,
   ruleShort, saveBody, saveLabel, saveRequest, specDiff, versionCells, versionFromDraft,
 } from './draftModel.ts'
 
@@ -147,6 +147,24 @@ test('busy text uses the words the review script waits on, and is empty when idl
 })
 
 test('route query: text and kind', () => {
-  assert.deepEqual(parseDraftQuery('text=%E6%B8%A9%E5%BA%A6&kind=rotation'), { text: '温度', kind: 'rotation' })
-  assert.deepEqual(parseDraftQuery('kind=thermo'), { text: '', kind: null })
+  assert.deepEqual(parseDraftQuery('text=%E6%B8%A9%E5%BA%A6&kind=rotation'), { text: '温度', kind: 'rotation', base: '' })
+  assert.deepEqual(parseDraftQuery('kind=thermo'), { text: '', kind: null, base: '' })
+  assert.deepEqual(parseDraftQuery('base=cs%3A7'), { text: '', kind: null, base: 'cs:7' })
+})
+
+test('v6-W7：“用一句话修改”以库里这条策略为 v1，来历链沿用（AI 来源仍算 AI）；温度计、多因子、插件不能这样改', () => {
+  const spec = { target: { kind: 'index', code: '000300', name: '沪深300' }, buyRules: [], sellRules: [], buyLogic: 'and', sellLogic: 'or' }
+  const v = versionFromStrategy(1, { kind: 'rule', spec, summary: '沪深300 000300：…', source: 'user', origin: null })
+  assert.equal(v.seq, 1)
+  assert.equal(v.change, '已保存的版本')
+  assert.equal(v.ai, false)
+  assert.equal(versionVia(v), 'rules')
+  const ai = versionFromStrategy(2, { kind: 'rule', spec, summary: 's', source: 'ai', origin: { model: 'stub' } })
+  assert.equal(ai.ai, true)
+  assert.equal(ai.model, 'stub')
+  assert.equal(versionVia(ai), 'model')
+  assert.equal(versionFromStrategy(3, { kind: 'thermo', spec: {}, summary: '', source: 'builtin' }), null)
+  assert.equal(versionFromStrategy(3, { kind: 'multifactor', spec: {}, summary: '', source: 'user' }), null)
+  assert.equal(versionFromStrategy(3, { kind: 'rule', spec: { ...spec, plugin: 'x' }, summary: '', source: 'user' }), null)
+  assert.equal(versionFromStrategy(3, { kind: 'rule', summary: '', source: 'user' }), null, '没有 spec（列表接口）不能当起点')
 })

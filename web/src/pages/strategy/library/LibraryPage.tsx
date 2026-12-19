@@ -7,6 +7,7 @@ import { useAIConfigState } from '../../../ui/useAIConfig'
 import { useConfirm, useToast } from '../../../ui/Feedback'
 import { PageHeader } from '../../../ui/PageHeader'
 import { ErrorState } from '../../../ui/StateViews'
+import BindStrategyDialog from '../../../ui/BindStrategyDialog'
 import { ActivateDialog } from '../edit/ActivateDialog'
 import { Menu } from './Menu'
 import { StrategyCard, type CardActions } from './StrategyCard'
@@ -57,6 +58,7 @@ export default function LibraryPage() {
   const [expanded, setExpanded] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const [activating, setActivating] = useState<StrategyItem | null>(null)
+  const [binding, setBinding] = useState<StrategyItem | null>(null)
   const [polls, setPolls] = useState(0)
   const toast = useToast()
   const confirm = useConfirm()
@@ -105,6 +107,7 @@ export default function LibraryPage() {
       } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) } // 409 的白话原因原样显示
     },
     onActivate: (item) => setActivating(item),
+    onBind: (item) => setBinding(item),
   }
 
   return (
@@ -166,6 +169,7 @@ export default function LibraryPage() {
           {showHidden && <div className="strat-grid">{hidden.map((it) => <StrategyCard key={it.key} item={it} actions={actions} />)}</div>}
         </div>
       )}
+      {binding && <BindStrategyDialog strategyKey={binding.key} onClose={() => setBinding(null)} onSaved={() => void load()} />}
       {activating && <ActivateDialog strategyKey={activating.key} name={activating.name} onClose={() => setActivating(null)}
         onDone={() => { setActivating(null); void load() }} />}
     </div>
