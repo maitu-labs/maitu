@@ -7,6 +7,7 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
 import { SecName } from './ui/SecName'
 import { ErrorState } from './ui/StateViews'
+import { attributionAxisLabel } from './simHoldings'
 
 const modes: Record<SimFollowMode, string> = { off: '关闭', proposal: '提案审批', auto_sim: '自动模拟' }
 const statuses: Record<SimProposal['status'], string> = { pending: '待确认', submitted: '已提交模拟委托', rejected: '风控拦截', superseded: '已失效', dismissed: '已忽略', no_orders: '无需调仓' }
@@ -119,13 +120,17 @@ export function SimAttributionPanel({ view }: { view: SimView }) {
     const rows = [...result.items].sort((a, b) => Math.abs(net(b)) - Math.abs(net(a))).slice(0, 12).reverse()
     const ink = chartTheme.css('--ink-2')
     return {
-      animation: false, grid: { left: 78, right: 24, top: 8, bottom: 28 },
+      animation: false, grid: { left: 96, right: 24, top: 8, bottom: 28 },
       tooltip: { trigger: 'axis', valueFormatter: (v: number) => `${money(v)} 元` },
       xAxis: { type: 'value', axisLabel: { color: ink }, splitLine: { lineStyle: { color: chartTheme.css('--line'), type: 'dashed' } } },
-      yAxis: { type: 'category', data: rows.map((row) => row.code), axisLabel: { color: ink } },
+      // v5 W10（方案 4.4、6.8）：纵轴写“名称 + 代码”两行（名称 T4、代码 T6 淡色），不再只写代码。
+      yAxis: {
+        type: 'category', data: rows.map((row) => attributionAxisLabel(row.code, row.name || view.names[row.code])),
+        axisLabel: { color: ink, lineHeight: 13, rich: { code: { color: chartTheme.css('--ink-3'), fontSize: 10, fontFamily: chartTheme.css('--font-mono') || 'monospace' } } },
+      },
       series: [{ name: '净盈亏', type: 'bar', data: rows.map((row) => ({ value: net(row), itemStyle: { color: chartTheme.css(net(row) >= 0 ? '--cn-up' : '--cn-down') } })) }],
     }
-  }, [result, chartTheme])
+  }, [result, chartTheme, view.names])
   // 还没有卖出时，已实现、印花税、胜率、持有天数整列都是 0 或空：先不显示这些列，写明什么时候会有。
   const sold = (result?.items ?? []).some((row) => row.sales > 0)
   return <section className="panel overflow-hidden" aria-label="持仓收益归因">

@@ -68,7 +68,7 @@ export default function SimHoldingEvents({ codes, names }: { codes: string[]; na
               <span className="mono w-11 shrink-0 tabular-nums text-[var(--ink-2)]">{item.date?.slice(5)}</span>
               <span className={`tag ${item.past ? 'tag-muted' : 'tag-cold'} shrink-0`}>{eventTypeLabel(item)}</span>
               {item.code && <SecName className="shrink-0" code={item.code} name={item.name || names[item.code]} kind={item.kind} href={`#/watch/${item.kind || 'stock'}/${item.code}`} />}
-              <span className="min-w-0 flex-1 truncate text-[var(--ink-2)]" title={item.title}>{item.title}</span>
+              <span className="min-w-0 flex-1 line-clamp-2 break-all text-[var(--ink-2)]" title={item.title}>{item.title}</span>
             </li>
           ))}
         </ul>

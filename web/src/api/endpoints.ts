@@ -663,4 +663,6 @@ export const api = {
   homeSituations: (signal?: AbortSignal) => request<Situations>('GET', '/api/home/situations', undefined, signal),
   stockSituations: (code: string, signal?: AbortSignal) =>
     request<StockSituations>('GET', `/api/securities/stock/${encodeURIComponent(code)}/situations`, undefined, signal),
+  // ---- v5 W7：资讯页日历“全市场”范围（今天起的全市场公司事件，不含预测市场，最多 500 条）----
+  eventCalendarMarket: () => request<import('./types').MarketCalendarResp>('GET', '/api/calendar/events?scope=market'),
 }

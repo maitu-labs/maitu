@@ -3,10 +3,10 @@ import test from 'node:test'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SETTING_ITEMS, searchSettings, settingHref, settingItem, settingText, settingsOfGroup } from './settingsIndex.ts'
-import { applyInstant } from './instantChange.ts'
+import { MODULE_SHORT_DESC, SETTING_DESC_MAX, SETTING_ITEMS, descLength, searchSettings, settingHref, settingItem, settingText, settingsOfGroup } from './settingsIndex.ts'
+import { FIRST_CHANGE_TEXT, applyInstant, firstChangeHint } from './instantChange.ts'
 import { NEWS_SOURCE_CHOICES, disabledNewsSources, effectiveNewsSources, toggleNewsSource } from './newsSources.ts'
-import { auditActor, auditPhrase, auditSentence, auditTime, patchLeaves } from './auditText.ts'
+import { auditActor, auditPhrase, auditSentence, auditTime, groupAudits, patchLeaves, pluginLabel } from './auditText.ts'
 import { SETTINGS_TABS, parseSettingsItem, parseSettingsTab } from '../settingsTab.ts'
 import { UNDO_WINDOW_MS } from '../ui/controlsModel.ts'
 
@@ -198,4 +198,86 @@ test('audit: time is Beijing time and patch leaves flatten objects but keep arra
   assert.equal(auditTime('not a date'), 'not a date')
   assert.deepEqual(patchLeaves({ news: { sources: ['a'], notify: { perMinute: 4 } } }), [['news.sources', ['a']], ['news.notify.perMinute', 4]])
   assert.deepEqual(patchLeaves(null), [])
+})
+
+// ---- v5 W10（D2c）：说明一行、不超过 20 个字；超出的进 ⓘ ----
+
+test('v5 D2c: every setting description is one line of at most 20 characters (the rest goes into ⓘ)', () => {
+  assert.equal(SETTING_DESC_MAX, 20)
+  const over = SETTING_ITEMS.filter((item) => descLength(item.desc) > SETTING_DESC_MAX).map((item) => `${item.key}（${descLength(item.desc)} 字）：${item.desc}`)
+  assert.deepEqual(over, [], `这些说明超过 20 个字，请把多出来的放进 more：\n${over.join('\n')}`)
+  for (const item of SETTING_ITEMS) {
+    assert.doesNotMatch(item.desc, /\n/, `${item.key} desc must be one line`)
+    if (item.more) assert.ok(item.more.trim().length > 0 && item.more !== item.desc, `${item.key}.more`)
+  }
+  assert.equal(descLength('紧凑档行高 42px 收到 32px'), 15, 'whitespace is not counted, same as the U10 script')
+})
+
+test('v5 W10: every module has a short description; the long one stays searchable', () => {
+  for (const item of SETTING_ITEMS.filter((i) => i.key.startsWith('module.'))) {
+    const key = item.key.slice('module.'.length)
+    assert.ok(MODULE_SHORT_DESC[key], `module ${key} needs a short description`)
+    assert.ok(item.more, `module ${key} keeps its full description in ⓘ`)
+  }
+  // 说明里的话被挪进 ⓘ 之后照样能搜到。
+  assert.ok(searchSettings('估值档切换').some((item) => item.key === 'notify.signals'))
+})
+
+test('v5 W10: the modules group has a “美股（由插件提供）” row that is findable by 美股', () => {
+  const us = settingItem('modules.us')
+  assert.equal(us.group, 'modules')
+  assert.match(us.title, /美股/)
+  assert.match(us.more, /插件页/)
+  assert.ok(searchSettings('关掉美股').some((item) => item.key === 'modules.us'))
+})
+
+test('v5 W10: settings pages render no group-level explanations and no resident “改了就生效” line', async () => {
+  for (const file of ['settings/SettingsPage.tsx', 'settings/NotifyGroup.tsx', 'settings/DataSyncGroup.tsx', 'settings/CryptoSettings.tsx', 'settings/NetworkGroup.tsx', 'settings/StorageGroup.tsx', 'settings/SecurityGroup.tsx', 'settings/GeneralSettings.tsx', 'settings/RiskMapSettings.tsx', 'ModuleSwitches.tsx']) {
+    const text = await readFile(join(SRC, file), 'utf8')
+    assert.doesNotMatch(text, /<SettingGroup[^>]*\sdescription="/, `${file}: group descriptions go into ⓘ`)
+    assert.doesNotMatch(text, /5 秒内可以撤销/, `${file}: the undo hint is a one-time toast now`)
+  }
+})
+
+test('v5 W10: the “改了就生效” hint shows once per browser', () => {
+  const store = new Map()
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) }
+  const shown = []
+  assert.equal(firstChangeHint((t) => shown.push(t), storage), true)
+  assert.equal(firstChangeHint((t) => shown.push(t), storage), false)
+  assert.deepEqual(shown, [FIRST_CHANGE_TEXT])
+  assert.match(FIRST_CHANGE_TEXT, /5 秒内可以撤销/)
+})
+
+test('v5 W10: plugin records read as plain sentences with the plugin name, not its id', () => {
+  const e = (action, detail = {}) => ({ at: '', actor: 'web', action, target: 'market_source/us-market', detail })
+  assert.equal(pluginLabel('market_source/us-market'), '美股行情')
+  assert.equal(pluginLabel('news_source/foo-bar'), 'foo-bar')
+  assert.equal(auditSentence(e('plugin.install', { requestedVersion: '1.2.0' })), '你安装了插件「美股行情」 v1.2.0')
+  assert.equal(auditSentence(e('plugin.install', { error: 'boom' })), '你安装插件「美股行情」没有成功')
+  assert.equal(auditSentence(e('plugin.upgrade', { previous: '1.1.0' })), '你升级了插件「美股行情」（原来是 v1.1.0）')
+  assert.equal(auditSentence(e('plugin.rollback', { from: '1.2.0', to: '1.1.0' })), '你把插件「美股行情」从 v1.2.0切回了 v1.1.0')
+  assert.equal(auditSentence(e('plugin.rollback.failed')), '你回滚插件「美股行情」没有成功')
+  assert.equal(auditSentence(e('plugin.config', { enabled: false })), '你停用了插件「美股行情」')
+  for (const action of ['plugin.install', 'plugin.upgrade', 'plugin.rollback', 'plugin.something.new']) {
+    assert.doesNotMatch(auditSentence(e(action)), /相关的操作|market_source/, action)
+  }
+  assert.equal(auditSentence({ at: '', actor: 'web', action: 'pm.halt', target: 'global', detail: { on: true } }), '你暂停了 Polymarket 模拟交易')
+  assert.equal(auditSentence({ at: '', actor: 'web', action: 'sim.follow.reject', target: '1', detail: {} }), '你拒绝了一批跟单委托')
+})
+
+test('v5 W10: consecutive identical operations collapse into one row', () => {
+  const at = (min) => new Date(Date.UTC(2026, 11, 18, 12, min)).toISOString()
+  const install = (min) => ({ id: min, at: at(min), actor: 'web', action: 'plugin.install', target: 'market_source/us-market', detail: {} })
+  const other = { id: 99, at: at(5), actor: 'web', action: 'auth.password', target: 'admin', detail: {} }
+  // 列表按时间倒序：20 分钟里 6 次安装，中间夹一条改密码。
+  const rows = groupAudits([install(30), install(26), install(22), other, install(4), install(2), install(0)])
+  assert.deepEqual(rows.map((r) => r.count), [3, 1, 3])
+  assert.equal(rows[0].entry.id, 30, 'the newest entry leads the row')
+  assert.equal(rows[0].firstAt, at(22))
+  assert.equal(rows[0].items.length, 3)
+  // 相隔超过窗口另起一条；不同对象不合并。
+  assert.equal(groupAudits([install(59), install(0)], 30 * 60 * 1000).length, 2)
+  assert.equal(groupAudits([install(2), { ...install(1), target: 'stock_source/ths-finance' }]).length, 2)
+  assert.deepEqual(groupAudits([]), [])
 })

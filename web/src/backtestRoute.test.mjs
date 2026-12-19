@@ -23,3 +23,15 @@ test('只带 target 没写 workbench 时进自定义回测；其他工作台忽�
   assert.equal(parseBacktestQuery('workbench=custom&strategy=7').strategyId, 7)
   assert.equal(parseBacktestQuery('workbench=custom&strategy=7').target, undefined)
 })
+
+test('v5 W8：参数网格（lab）和母组合（combo）是回测页的第 5、6 个工作台；不认识的参数回到大盘温度', () => {
+  assert.equal(parseBacktestQuery('workbench=lab').workbench, 'lab')
+  assert.equal(parseBacktestQuery('workbench=combo').workbench, 'combo')
+  assert.equal(parseBacktestQuery('workbench=thermo').workbench, 'thermo')
+  assert.equal(parseBacktestQuery('workbench=nope').workbench, 'thermo')
+  // 预填只属于对应的工作台：lab / combo 不带 target、轮动池和多因子预填。
+  const lab = parseBacktestQuery('workbench=lab&target=stock:600519&universe=510300,159915&mf=x')
+  assert.equal(lab.target, undefined)
+  assert.equal(lab.pool, undefined)
+  assert.equal(lab.mf, undefined)
+})

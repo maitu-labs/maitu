@@ -8,6 +8,7 @@ import { SettingRow, SwitchRow } from '../ui/SettingRow'
 import { ErrorState, LoadingState } from '../ui/StateViews'
 import { settingText } from './settingsIndex'
 import './controls.css'
+import { Desc } from './SettingInfo'
 
 type Primary = 'auto' | 'okx' | 'binance'
 const VENUE_LABEL: Record<string, string> = { okx: 'OKX', binance: '币安' }
@@ -73,26 +74,26 @@ export function CryptoSettings({ config: shared, onConfig, title = '加密行情
   }
 
   return (
-    <SettingGroup title={title} description="只做行情分析，不下单。改了立即生效，提示里 5 秒内可以撤销。" id="crypto-perp">
-      <SettingRow settingKey="crypto.primary" title={primaryText.title} description={primaryText.desc}
+    <SettingGroup title={title} id="crypto-perp">
+      <SettingRow settingKey="crypto.primary" title={primaryText.title} description={<Desc text={primaryText.desc} more={primaryText.more} />}
         control={<Segmented aria-label={primaryText.title} value={primary} options={PRIMARY_OPTIONS} disabled={busy === 'primary'}
           onChange={(v) => { void run('primary', { path: 'crypto.primary', value: v, previous: primary, label: primaryText.title, valueText: PRIMARY_OPTIONS.find((o) => o.value === v)?.label }) }} />} />
-      <SwitchRow settingKey="crypto.perp.enabled" title={perpText.title} description={perpText.desc} checked={perp.enabled} busy={busy === 'perp'}
+      <SwitchRow settingKey="crypto.perp.enabled" title={perpText.title} description={<Desc text={perpText.desc} more={perpText.more} />} checked={perp.enabled} busy={busy === 'perp'}
         onChange={togglePerp}>
         {perp.enabled && <a className="text-xs text-[var(--accent)] no-underline hover:underline" href="#/crypto">去加密行情看永续指标 →</a>}
       </SwitchRow>
       {perp.enabled && <>
-        <SettingRow settingKey="crypto.perp.venues" title={venuesText.title} description={venuesText.desc}>
+        <SettingRow settingKey="crypto.perp.venues" title={venuesText.title} description={<Desc text={venuesText.desc} more={venuesText.more} />}>
           <div className="setting-sublist">
             {PERP_VENUES.map((venue) => {
               const on = perp.venues.includes(venue)
-              return <SwitchRow key={venue} title={VENUE_LABEL[venue] ?? venue} description={venue === 'binance' ? '合约接口在境内通常需要海外出站代理。' : undefined}
+              return <SwitchRow key={venue} title={VENUE_LABEL[venue] ?? venue} description={venue === 'binance' ? '境内通常需要海外出站代理' : undefined}
                 checked={on} busy={busy.startsWith('venue.')} disabled={on && perp.venues.length === 1}
                 badge={on && perp.venues.length === 1 ? '至少保留一个' : undefined} onChange={(next) => toggleVenue(venue, next)} />
             })}
           </div>
         </SettingRow>
-        <SettingRow settingKey="crypto.perp.symbols" title={symbolsText.title} description={symbolError || '改完按回车或点别处保存。'} htmlFor="perp-symbols"
+        <SettingRow settingKey="crypto.perp.symbols" title={symbolsText.title} description={symbolError || <Desc text={symbolsText.desc} more={`${symbolsText.more ?? ''}改完按回车或点别处保存。`} />} htmlFor="perp-symbols"
           control={<input id="perp-symbols" className="setting-input mono w-64" value={symbols} aria-invalid={symbolError ? true : undefined} disabled={busy === 'symbols'}
             onChange={(e) => setSymbols(e.target.value)} onBlur={commitSymbols} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitSymbols() } }} />} />
       </>}

@@ -28,6 +28,10 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 	}
 	// codes=600519,510300：只看这些证券的公司事件（组合与模拟盘页的“持仓事件”），不含预测市场事件。
 	only, scoped := calendarCodes(r.URL.Query().Get("codes"))
+	if !scoped && r.URL.Query().Get("scope") == "market" {
+		s.marketCalendar(w, r, to)
+		return
+	}
 	items := []map[string]any{}
 	if !scoped {
 		events, err := s.store.PMEvents(r.Context(), store.PMEventQuery{From: from, To: to, Asc: true, Limit: 500})
@@ -72,6 +76,42 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": eventNames[event.Kind+":"+event.Code], "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
+}
+
+// marketCalendarLimit 是资讯页日历“全市场”范围一次最多返回的事件数（按日期从近到远截取）。
+const marketCalendarLimit = 500
+
+// marketCalendar 服务资讯页日历的“全市场”范围（v5 W7，scope=market）：全市场公司事件，不含预测市场事件，
+// 从今天（北京时间）起到 to，按日期排序，最多 marketCalendarLimit 条；只读本地已同步的事件，不触发联网。
+func (s *Server) marketCalendar(w http.ResponseWriter, r *http.Request, to int64) {
+	fromDate, toDate := calendarDate(s.now().Unix()), calendarDate(to)
+	corporate, err := s.store.CorporateEvents(r.Context(), nil, fromDate, toDate)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	slices.SortStableFunc(corporate, func(a, b store.CorporateEvent) int {
+		return strings.Compare(a.Date+"\x00"+a.Code, b.Date+"\x00"+b.Code)
+	})
+	truncated := len(corporate) > marketCalendarLimit
+	if truncated {
+		corporate = corporate[:marketCalendarLimit]
+	}
+	syncedAt, err := s.store.CorporateEventsUpdatedAt(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	secs := make([]store.Security, 0, len(corporate))
+	for _, event := range corporate {
+		secs = append(secs, store.Security{Kind: event.Kind, Code: event.Code})
+	}
+	names := s.secNames(r.Context(), secs)
+	items := make([]map[string]any, 0, len(corporate))
+	for _, event := range corporate {
+		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": names[event.Kind+":"+event.Code], "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "scope": "market", "truncated": truncated, "limit": marketCalendarLimit, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "fallback": "", "items": items})
 }
 
 func (s *Server) importCorporateEvents(w http.ResponseWriter, r *http.Request) {
