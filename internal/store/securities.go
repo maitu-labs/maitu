@@ -91,13 +91,19 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 		return err
 	}
 	defer keepLonger.Close()
-	// v4 P18（复评 P2-9）：除息日等交易所给简称临时加前缀，还会截掉末尾（“中国银行”→“XD中国银”）。名称照存交易所的写法，
-	// 另把加前缀之前的简称记进 plain_name（库里原来的简称以去掉前缀的部分开头才算同一个名字），云图格子显示它，浮窗再写出前缀。
-	prefixed, err := tx.PrepareContext(ctx, `INSERT INTO security_name(code,name,updated_at) VALUES(?,?,?)
-		ON CONFLICT(code) DO UPDATE SET plain_name=CASE
-			WHEN security_name.plain_name<>'' AND substr(security_name.plain_name, 1, ?)=? THEN security_name.plain_name
-			WHEN security_name.name<>excluded.name AND substr(security_name.name, 1, ?)=? THEN security_name.name
-			ELSE '' END, name=excluded.name, updated_at=excluded.updated_at`)
+	// v4 P18（复评 P2-9）：除息日等交易所给简称临时加前缀，还会截掉末尾（“中国银行”→“XD中国银”）。
+	// 把加前缀之前的简称记进 plain_name（库里原来的简称以去掉前缀的部分开头才算同一个名字），云图格子显示它，浮窗再写出前缀。
+	// v5 终审 P2-6：记得原简称时，名称存“前缀 + 原简称”（“XD中国银行”），各处读名称都拿到完整简称，前端 SecName 把前缀拆成小标签；
+	// 记不得（首次见到、或前缀后的部分对不上，多半是改了名）时照存交易所的写法。次日恢复原简称时整行改回、plain_name 清空。
+	// ?4 是去掉前缀后的字数，?5 是去掉前缀后的部分，?6 是前缀；UPSERT 的 SET 里引用的都是更新前的值。
+	const plainExpr = `CASE
+			WHEN security_name.plain_name<>'' AND substr(security_name.plain_name, 1, ?4)=?5 THEN security_name.plain_name
+			WHEN security_name.name<>excluded.name AND substr(security_name.name, 1, ?4)=?5 THEN security_name.name
+			ELSE '' END`
+	prefixed, err := tx.PrepareContext(ctx, `INSERT INTO security_name(code,name,updated_at) VALUES(?1,?2,?3)
+		ON CONFLICT(code) DO UPDATE SET plain_name=`+plainExpr+`,
+			name=CASE WHEN (`+plainExpr+`)<>'' THEN ?6 || (`+plainExpr+`) ELSE excluded.name END,
+			updated_at=excluded.updated_at`)
 	if err != nil {
 		return err
 	}
@@ -107,8 +113,7 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 			continue
 		}
 		if p, base := SplitExchangeNamePrefix(n); p != "" {
-			k := utf8.RuneCountInString(base)
-			if _, err := prefixed.ExecContext(ctx, c, n, ts(now), k, base, k, base); err != nil {
+			if _, err := prefixed.ExecContext(ctx, c, n, ts(now), utf8.RuneCountInString(base), base, p); err != nil {
 				return err
 			}
 			continue
