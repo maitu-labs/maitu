@@ -1,6 +1,6 @@
 // v6 W5（方案 6.5、D9）：持仓页分层的展示逻辑——页内分段、持仓来源、今日待办、持仓动态与调仓预览的“目标之外 / 不会动”两组持仓。
 // 纯函数，node --test 见 portfolioModel.test.mjs。只读接口返回的数据，不改任何下单、撤单、风控的请求与校验。
-import type { RebalanceScopeInfo, SimHoldingOwners, SimOrder, SimPosition, SimProposal } from '../../api'
+import type { RebalanceScopeInfo, SimHoldingOwners, SimOrder, SimPosition, SimProposal, SimRebalanceScopedBody } from '../../api'
 import type { HoldingRow } from '../../simHoldings.ts'
 
 // ---------- 页内分段：持仓 ｜ 策略跟踪 ｜ 复盘 ｜ 目标组合 ----------
@@ -213,4 +213,28 @@ export function planScopeInfo(resp: Partial<RebalanceScopeInfo> & { plan: object
     if (v != null) (info as Record<string, unknown>)[k] = v
   }
   return info
+}
+
+// ---- v6-W7（W5b 评审建议）：调仓抽屉的请求体、确认按钮的只数、提交前的前端防线 ----
+
+/** 调仓抽屉的测算请求体：按首页建议只带承接 ETF；目标组合两种方式只有勾选“同时卖出”时才带 confirmSellOthers=true。 */
+export function rebalanceRequest(mode: 'advice' | 'portfolio' | 'thermo_pf', opts: { proxy: string; portfolioId: number; sellOthers: boolean }): SimRebalanceScopedBody {
+  if (mode === 'advice') return { followAdvice: true, strategyCode: opts.proxy }
+  const body: SimRebalanceScopedBody = { portfolioId: opts.portfolioId, useThermometer: mode === 'thermo_pf' }
+  if (opts.sellOthers) body.confirmSellOthers = true
+  return body
+}
+
+/** 清单里真正要卖的“目标之外”的证券（按代码去重）：确认按钮写“含卖出 N 只”按它数，不按目标之外的持仓只数。 */
+export function outsideSellCodes(orders: readonly { code: string; side: string }[], outside: readonly { code: string }[]): string[] {
+  const out = new Set(outside.map((h) => h.code))
+  return [...new Set(orders.filter((o) => o.side === 'sell' && out.has(o.code)).map((o) => o.code))]
+}
+
+/**
+ * 提交前的前端防线：没勾选“同时卖出”时，清单里不该有目标之外的卖单（服务端不带 confirmSellOthers 时本来就不出）。
+ * 真出现了（例如勾选后重新测算失败、清单还是上一次的）就不提交，返回这些代码；正常时返回空数组。
+ */
+export function unconfirmedOutsideSells(orders: readonly { code: string; side: string }[], outside: readonly { code: string }[], sellOthers: boolean): string[] {
+  return sellOthers ? [] : outsideSellCodes(orders, outside)
 }

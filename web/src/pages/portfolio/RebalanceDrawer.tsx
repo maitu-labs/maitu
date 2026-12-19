@@ -12,7 +12,7 @@ import { AIScreenButton } from '../../ui/AIWorkflowButtons'
 import { RebalancePreview, rebalanceConfirmText } from '../../ui/RebalancePreview'
 import { pageHref } from '../../navigationModel'
 import { planRejections, rebalancePlacedMessage, rebalanceProblem, type RebalanceProblem } from '../../simHoldings'
-import { planScopeInfo } from './portfolioModel'
+import { outsideSellCodes, planScopeInfo, rebalanceRequest, unconfirmedOutsideSells } from './portfolioModel'
 
 export type RebalanceMode = 'advice' | 'portfolio' | 'thermo_pf'
 const MODES: { key: RebalanceMode; label: string; hint: string }[] = [
@@ -99,12 +99,14 @@ export function RebalanceDrawer({ accountId, mode, empty, names, onClose, onPlac
     setPlan(null)
     setLoading(true)
     try {
-      const next = await api.planSimRebalanceScoped(accountId, mode === 'advice'
-        ? { followAdvice: true, strategyCode: proxy }
-        : { portfolioId: pid, useThermometer: mode === 'thermo_pf', confirmSellOthers: withOthers })
+      const next = await api.planSimRebalanceScoped(accountId, rebalanceRequest(mode, { proxy, portfolioId: pid, sellOthers: withOthers }))
       if (my === seq.current) setPlan(next)
     } catch (e) {
-      if (my === seq.current) setProblem(rebalanceProblem(e instanceof ApiError ? e.message : String(e)))
+      if (my === seq.current) {
+        setProblem(rebalanceProblem(e instanceof ApiError ? e.message : String(e)))
+        // 勾选“同时卖出”后重新测算失败：复位勾选，免得勾着却没有对应的清单。
+        if (withOthers) setSellOthers(false)
+      }
     } finally {
       if (my === seq.current) setLoading(false)
     }
@@ -132,11 +134,18 @@ export function RebalanceDrawer({ accountId, mode, empty, names, onClose, onPlac
   const rejected = planRejections(plan)
   const info = plan ? planScopeInfo(plan) : null
   const outside = info?.outOfTarget ?? []
+  const outsideSells = outsideSellCodes(planOrders, outside)
   const sp = plan?.strategy
 
   const confirmPlan = async () => {
     if (!plan) return
     const orders = plan.plan.orders ?? []
+    // 前端防线（W5b 评审）：没勾选“同时卖出”却有目标之外的卖单时不提交，请重新测算。
+    const stray = unconfirmedOutsideSells(orders, info?.outOfTarget ?? [], sellOthers)
+    if (stray.length) {
+      setProblem({ kind: 'other', title: '清单和勾选对不上，没有提交', detail: `没勾选“同时卖出目标之外的持仓”，清单里却有它们的卖单（${stray.join('、')}）。请重新测算后再确认。` })
+      return
+    }
     setBusy(true)
     setProblem(null)
     try {
@@ -167,7 +176,7 @@ export function RebalanceDrawer({ accountId, mode, empty, names, onClose, onPlac
         <AIScreenButton orders={planOrders} />
         <button type="button" className="btn" onClick={onClose}>取消</button>
         <button type="button" className="btn btn-primary" data-ux-block="confirm-rebalance" disabled={busy || loading || rejected.length > 0} onClick={() => void confirmPlan()}>
-          {busy ? '提交中…' : rebalanceConfirmText(sellOthers, outside.length)}
+          {busy ? '提交中…' : rebalanceConfirmText(sellOthers, outsideSells.length)}
         </button>
       </> : placed ? <button type="button" className="btn btn-primary" onClick={onClose}>完成</button> : undefined}>
       <div className="grid gap-3" data-ux-block="rebalance-panel">
@@ -197,7 +206,7 @@ export function RebalanceDrawer({ accountId, mode, empty, names, onClose, onPlac
           </label>
         )}
         {mode !== 'portfolio' && sp && <div className="ph-preview-source">
-          首页建议仓位 <strong className="mono text-[var(--accent)]">{fmtNumber(sp.weight * 100, 0)}%</strong>（沪深300 · {sp.date}）：估值档 <strong className="text-[var(--ink)]">{TIER_TEXT[sp.tier] ?? sp.tier}</strong> 底仓 <strong className="mono text-[var(--ink)]">{fmtNumber(sp.base * 100, 0)}%</strong>{sp.overlay !== 0 && `，温度信号 ${sp.overlay > 0 ? '+' : ''}${fmtNumber(sp.overlay * 100, 0)}%`}，保留现金 {fmtNumber(100 - sp.weight * 100, 0)}%。{mode === 'advice' && !empty ? '现有持仓等比例缩放，不换股。' : ''}
+          首页建议仓位 <strong className="mono text-[var(--accent)]">{fmtNumber(sp.weight * 100, 0)}%</strong>（沪深300 · {sp.date}）：估值档 <strong className="text-[var(--ink)]">{TIER_TEXT[sp.tier] ?? sp.tier}</strong> 底仓 <strong className="mono text-[var(--ink)]">{fmtNumber(sp.base * 100, 0)}%</strong>{sp.overlay !== 0 && `，温度信号 ${sp.overlay > 0 ? '+' : ''}${fmtNumber(sp.overlay * 100, 0)}%`}，保留现金 {fmtNumber(100 - sp.weight * 100, 0)}%。
           <div className="mt-1.5"><TrackRecordChip kind="position" /></div>
         </div>}
         {placed && <div className="rounded-lg border border-[var(--ok)] bg-[var(--panel-2)] px-3 py-2 text-sm text-[var(--ink)]" role="status" data-ux-block="order-feedback">{placed}。成交后持仓和风控额度会自动更新；也可在“复盘 · 交易记录”里撤单。</div>}

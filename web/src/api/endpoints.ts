@@ -130,7 +130,6 @@ import type {
   SnapshotInfo,
   SourceHealth,
   StrategyDiagnosticsResult,
-  StrategyDraft,
   StrategyIndex,
   StyleGroup,
   MarketStatus,
@@ -376,7 +375,6 @@ export const api = {
   scanCustomBacktest: (spec: CustomSpec, axes: ScanAxis[]) => request<ScanResult>('POST', '/api/backtest/custom/scan', { spec, axes }),
   strategyDiagnostics: (spec: CustomSpec | { rotation: RotationSpec }, config: DiagnosticsConfig) =>
     request<StrategyDiagnosticsResult>('POST', '/api/backtest/custom/diagnostics', { spec, config }),
-  draftStrategy: (text: string, model: boolean) => request<StrategyDraft>('POST', '/api/ai/strategy-draft', { text, model }),
   researchBrief: (model: boolean) => request<ResearchBrief>('POST', '/api/ai/research-brief', { model }),
   researchBriefs: (limit = 30) => request<{ items: ResearchBrief[] }>('GET', `/api/ai/research-briefs?limit=${limit}`),
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),
