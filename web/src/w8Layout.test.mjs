@@ -43,7 +43,8 @@ test('回测：6 个工作台都套同一个“左参数 + 右结果”骨架，
 
 test('轮动标的池按“名称 + 代码”显示，多因子只列非 0 的因子', () => {
   const rot = src('./RotationStrategy.tsx')
-  assert.match(rot, /<SecName code=\{code\} name=\{names\[code\]\} \/>/)
+  assert.match(rot, /<SecName code=\{code\} name=\{nameOf\(code\)\} \/>/)
+  assert.match(rot, /poolName\(code, indexNames, fundNames\)/, "名称按后端认标的的先后取")
   assert.doesNotMatch(rot, /codes\.split/, '标的池不再是一串代码文本')
   const mf = src('./MultiFactorBacktest.tsx')
   assert.match(mf, /visibleFactorKeys\(spec\.weights, extraFactors\)/)
