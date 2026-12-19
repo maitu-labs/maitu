@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -379,8 +380,21 @@ func (s *Store) SaveMultiFactorStrategy(ctx context.Context, item MultiFactorStr
 	return s.MultiFactorStrategy(ctx, item.ID)
 }
 
-// DeleteMultiFactorStrategy 删除方案。
+// DeleteMultiFactorStrategy 删除方案。方案还在模拟盘里管着东西时返回 *StrategyInUseError，不删除：
+// 方案 id 会复用，删掉后新方案拿到同一个 id 会把旧方案名下的持仓认成自己的（v6-W2）。
 func (s *Store) DeleteMultiFactorStrategy(ctx context.Context, id int64) error {
+	unlock := s.LockSimOrders()
+	defer unlock()
+	var exists int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM multifactor_strategy WHERE id=?`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return sql.ErrNoRows
+	}
+	if err := s.StrategyInUse(ctx, StrategyKeyMF+strconv.FormatInt(id, 10), 0); err != nil {
+		return err
+	}
 	r, err := s.db.ExecContext(ctx, `DELETE FROM multifactor_strategy WHERE id=?`, id)
 	if err != nil {
 		return err

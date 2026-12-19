@@ -377,7 +377,7 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 // GET /api/strategies?hidden=0|1：列表。默认不含已隐藏的；hidden=1 时一并返回（每项带 hidden 标记）。不同步跑回测。
 func (s *Server) listStrategies(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if err := s.store.SyncStrategyRegistry(ctx); err != nil {
+	if err := s.store.SyncStrategyRegistryIfChanged(ctx); err != nil {
 		log.Printf("web: strategy registry sync: %v", err)
 	}
 	all, env, err := s.loadStrategies(ctx)
@@ -765,15 +765,6 @@ func (s *Server) deleteStrategy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	holdings, err := s.store.StrategyHoldings(ctx, key)
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
-		return
-	}
-	if len(holdings) > 0 {
-		writeErr(w, http.StatusConflict, s.strategyHoldingsMessage(ctx, holdings))
-		return
-	}
 	switch {
 	case it.custom != nil:
 		err = s.store.DeleteCustomStrategy(ctx, it.custom.ID)
@@ -784,7 +775,8 @@ func (s *Server) deleteStrategy(w http.ResponseWriter, r *http.Request) {
 	case it.thermo != nil:
 		err = s.store.DeleteThermoStrategy(ctx, it.thermo.SID)
 	}
-	if errors.Is(err, store.ErrStrategyHome) {
+	var inUse *store.StrategyInUseError
+	if errors.Is(err, store.ErrStrategyHome) || errors.As(err, &inUse) {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -794,32 +786,6 @@ func (s *Server) deleteStrategy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, "strategy.delete", key, map[string]any{"name": it.env.Name})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-// strategyHoldingsMessage 写“这条策略在模拟盘还管着 N 只持仓”的白话原因（名称 + 代码，最多列 3 只）。
-func (s *Server) strategyHoldingsMessage(ctx context.Context, holdings []store.StrategyHolding) string {
-	secs := make([]store.Security, len(holdings))
-	accounts := []string{}
-	for i, h := range holdings {
-		secs[i] = store.Security{Kind: h.Kind, Code: h.Code}
-		if name := "「" + h.AccountName + "」"; !slices.Contains(accounts, name) {
-			accounts = append(accounts, name)
-		}
-	}
-	names, _ := s.store.SecurityNames(ctx, secs)
-	var listed []string
-	for i, h := range holdings {
-		if i == 3 {
-			listed = append(listed, fmt.Sprintf("等 %d 只", len(holdings)))
-			break
-		}
-		label := h.Code
-		if name := names[h.Kind+":"+h.Code]; name != "" {
-			label = name + " " + h.Code
-		}
-		listed = append(listed, label)
-	}
-	return fmt.Sprintf("这条策略在模拟盘%s还管着 %d 只持仓（%s），先停止跟踪或把持仓转为手工再删", strings.Join(accounts, "、"), len(holdings), strings.Join(listed, "、"))
 }
 
 // POST /api/strategies/{key}/copy：复制成用户策略（AI 来源的副本仍标为 AI），origin={type:copy, from:key}。返回新 key。
@@ -899,6 +865,8 @@ type strategyVersionView struct {
 	CreatedAt   string                    `json:"createdAt"`
 	Spec        json.RawMessage           `json:"spec"`
 	Backtest    *registry.BacktestSummary `json:"backtest"`
+	// Stale：这一版的摘要是按旧数据日期算的（backtest.dataTo 不是当前数据日期），不要和当前版直接比数字。
+	Stale bool `json:"stale"`
 }
 
 // GET /api/strategies/{key}/versions：版本列表（旧的在前），每版的回测摘要取自 strategy_stat（可能是旧数据日期算的，见 backtest.dataTo）。
@@ -921,6 +889,11 @@ func (s *Server) strategyVersions(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	dataDate, err := s.store.StrategyDataDate(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
 	out := make([]strategyVersionView, len(versions))
 	for i, v := range versions {
 		view := strategyVersionView{SpecVersion: v.SpecVersion, Current: v.SpecVersion == it.specHash, Note: v.Note,
@@ -931,13 +904,13 @@ func (s *Server) strategyVersions(w http.ResponseWriter, r *http.Request) {
 			}
 			var bt registry.BacktestSummary
 			if json.Unmarshal(st.Backtest, &bt) == nil {
-				view.Backtest = &bt
+				view.Backtest, view.Stale = &bt, st.DataTo != dataDate
 				break
 			}
 		}
 		out[i] = view
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"key": key, "specVersion": it.env.SpecVersion, "versions": out})
+	writeJSON(w, http.StatusOK, map[string]any{"key": key, "specVersion": it.env.SpecVersion, "dataDate": dataDate, "versions": out})
 }
 
 // ---- activate（仅 thermo） ----
@@ -959,7 +932,7 @@ func strategyImpacts(all []*resolvedStrategy) []strategyImpact {
 	return []strategyImpact{
 		{ID: "home", Text: "首页仓位建议按这套参数算"},
 		{ID: "portfolio", Text: "持仓页“按首页建议调整总仓位”按这套参数算"},
-		{ID: "push", Text: "收盘后的底部、顶部信号和估值档推送按这套参数算"},
+		{ID: "push", Text: "收盘后的底部、顶部信号、估值档推送，以及带温度条件的告警，按这套参数算"},
 		{ID: "strategies", Text: fmt.Sprintf("有 %d 条策略用到大盘温度，会跟着变", len(names)), Items: names},
 		{ID: "live", Text: "信号表现里仓位、择时两行的上线记录按新版本另计；现有记录保留，切回来接着累计"},
 	}
@@ -1072,10 +1045,38 @@ func (s *Server) runStrategyStats(ctx context.Context) {
 		j := q.pending[0]
 		q.pending = q.pending[1:]
 		q.mu.Unlock()
+		if !s.waitForIdleJobs(ctx) {
+			q.mu.Lock()
+			q.running = false
+			delete(q.queued, j.id())
+			q.mu.Unlock()
+			return
+		}
 		s.computeStrategyStat(ctx, j)
 		q.mu.Lock()
 		delete(q.queued, j.id())
 		q.mu.Unlock()
+	}
+}
+
+// strategyStatIdlePoll 是同步 / 打分任务进行中时，后台摘要队列再看一次的间隔。
+var strategyStatIdlePoll = 15 * time.Second
+
+// waitForIdleJobs 在数据同步或收盘打分任务运行时等它结束：摘要只是缓存，不和同步抢分析库连接
+// （CGO=0 时分析库回退为只有 1 个连接的 SQLite）。进程关停时 ctx 取消，返回 false。
+func (s *Server) waitForIdleJobs(ctx context.Context) bool {
+	for {
+		if s.runner == nil {
+			return ctx.Err() == nil
+		}
+		if c := s.runner.Current(); c == nil || c.State != "running" {
+			return ctx.Err() == nil
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(strategyStatIdlePoll):
+		}
 	}
 }
 

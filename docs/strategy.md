@@ -87,7 +87,7 @@ Strategy {
 
 | 表 | 变化 |
 |---|---|
-| `custom_strategy` | 加列 `source`（默认 `user`）、`origin_json`（默认 `{}`）、`spec_version`、`track_only`（默认 0，W1b 使用） |
+| `custom_strategy` | 加列 `source`（默认 `user`）、`origin_json`（默认 `{}`）、`spec_version`、`track_only`（默认 0；方案 4.3 里“只记录”方式的开关，本包只加列、随备份导出导入，不读它；W1b 若改用 `sim_binding.mode='track'`，W7 清理这一列的读写说明） |
 | `multifactor_strategy` | 加列 `source`、`origin_json` |
 | `param_set` | 不改结构 |
 | `strategy_thermo` | `sid` 主键、`name`、`version`（指向 `param_set`）、`created_at`、`updated_at`：用户温度计策略的稳定身份。保存修改时新增一行 `param_set`，指针移过去；首页在用的仍是旧版本，信封 `homeStale=true` |
@@ -95,7 +95,7 @@ Strategy {
 | `strategy_version` | `(key, spec_version)` 主键、`spec_json`、`note`、`origin_json`、`created_at`；触发器禁止 UPDATE / DELETE |
 | `strategy_stat` | `(key, spec_version)` 主键、`data_to`、`backtest_json`、`check_json`、`computed_at`：卡片摘要缓存，可随时重算 |
 
-对账（`Store.SyncStrategyRegistry`，迁移时和每次列表时执行）：旧写入口（`/api/custom-strategies`、`/api/params`、`/api/multifactor/strategies`、工作区恢复）仍在用，对账负责补齐：
+对账（`Store.SyncStrategyRegistry`）：迁移时执行一次；列表接口调用 `SyncStrategyRegistryIfChanged`，先在只读连接池上算源表（`custom_strategy`、`multifactor_strategy`、`param_set`、`strategy_thermo`）的廉价指纹，和上次对账后一样就跳过，GET 不写库。旧写入口（`/api/custom-strategies`、`/api/params`、`/api/multifactor/strategies`、工作区恢复）仍在用，对账负责补齐：
 
 1. `custom_strategy` 缺或错的 `spec_version` 按当前 spec 补上，并在 `strategy_version` 里补一行（已有则不动）。多因子方案同样补版本。
 2. 既不是内置默认值、也不是现有某条温度计策略当前或历史版本的 `param_set` 行，各补一行 `strategy_thermo`（`sid` 取当时的 `version`）。指向已删除参数集的身份被清掉。
@@ -113,17 +113,30 @@ Strategy {
 | `GET /api/strategies/{key}` | 单条，含完整 `spec`、`formula`、`uses` |
 | `POST /api/strategies` | 新建：`{kind, name, spec, description?, origin?}`，返回 `201 {key, strategy}`。服务端按 kind 校验 spec；`thermo` 的 spec 以内置参数为底合并（只传改动的字段即可）；`origin.type=ai` 时 `source=ai` |
 | `PUT /api/strategies/{key}` | 修改：`{name?, spec?, description?, note?}`。内置返回 403；不能改 kind；spec 变了就写一行 `strategy_version`（`note` 写进版本备注） |
-| `DELETE /api/strategies/{key}` | 删除。内置 403；有模拟盘绑定或是首页在用的 409 并说明 |
+| `DELETE /api/strategies/{key}` | 删除。内置 403；首页在用、开着跟随或绑定、有待成交的带标记委托、名下还有持仓的 409 并说明（见下文“删除保护”） |
 | `POST /api/strategies/{key}/copy` | 复制成用户策略（可带 `{name}`，默认“原名（副本）”），`origin={type:copy, from:key}`，返回 `201 {key, strategy}`。`builtin:thermo-signal` 返回 403 |
 | `PATCH /api/strategies/{key}/pref` | `{hidden}` |
-| `GET /api/strategies/{key}/versions` | `{key, specVersion, versions:[{specVersion, current, note, origin, createdAt, spec, backtest}]}`（旧的在前；每版的回测摘要取自 `strategy_stat` 里这一版最近算过的一条，看 `backtest.dataTo`） |
+| `GET /api/strategies/{key}/versions` | `{key, specVersion, dataDate, versions:[{specVersion, current, note, origin, createdAt, spec, backtest, stale}]}`（旧的在前；每版的回测摘要取自 `strategy_stat` 里这一版最近算过的一条；`stale=true` 表示它是按旧数据日期算的，界面要标出来，不要和当前版直接比数字） |
 | `POST /api/strategies/compare` | `{keys[1–6], benchmark?, from?, to?, costBps?, execLag?}` → `{from, to, dates, series[], benchmark, benchmarkLabel, note}`。每条用自己的引擎跑（全进程最多 2 个引擎并发，整个请求 90 秒、含多因子时 170 秒超时，超时或失败的那条单独写 `error`）；按共同日期区间对齐、起点归一，`from`/`to` 是实际区间，各条自己的区间在 `ownFrom`/`ownTo`，区间不同时 `note` 写明。`benchmark` 为空时用第一条策略的标的买入持有，否则是指数代码 |
 | `POST /api/strategies/{key}/activate` | 仅 thermo。不带 `confirm` 时返回 `{impacts[5], alreadyHome, homeVersion, version, activated:false}`；带 `{"confirm":true}` 才设为首页在用并重算得分与信号 |
 
-影响清单 `impacts[]`（`{id, text, items?}`）：`home` 首页仓位建议、`portfolio` 持仓页“按首页建议调整总仓位”、`push` 收盘后的底部 / 顶部信号和估值档推送、`strategies` 有 N 条策略用到大盘温度（`items` 列出名称）、`live` 信号表现里仓位、择时两行的上线记录按新版本另计（现有记录保留，切回来接着累计）。
+影响清单 `impacts[]`（`{id, text, items?}`）：`home` 首页仓位建议、`portfolio` 持仓页“按首页建议调整总仓位”、`push` 收盘后的底部 / 顶部信号、估值档推送以及带温度条件的告警、`strategies` 有 N 条策略用到大盘温度（`items` 列出名称）、`live` 信号表现里仓位、择时两行的上线记录按新版本另计（现有记录保留，切回来接着累计）。
+
+### 删除保护
+
+新接口 `DELETE /api/strategies/{key}` 和旧接口 `DELETE /api/custom-strategies/{id}`、`DELETE /api/multifactor/strategies/{id}` 走同一套存储层检查（`Store.StrategyInUse`，在 `DeleteCustomStrategy` / `DeleteMultiFactorStrategy` 里、持有模拟盘下单锁时执行），不满足时返回 `*StrategyInUseError`，web 层转成 409 和白话原因（写明账户和证券，名称 + 代码）：
+
+1. 有模拟账户开着跟随（`sim_account.follow_strategy_id`）或绑定（W1b 的 `sim_binding`，表存在时）；
+2. 有带这个策略标记、还没成交的委托（成交后同样会变成没人管的仓位）；
+3. 策略在任何模拟账户名下还有持仓，口径与调仓相同（`sim.StrategyHoldings`：带标记的已成交委托回放，按除权乘数折算，手工卖出后按比例压缩）。
+
+多因子方案的主键不是自增的，删除后 id 会被新方案复用；有了这层保护，名下还管着持仓的方案删不掉，新方案也就拿不到它的 id。
 
 ### 卡片摘要缓存
 
 - 数据日期 = 全市场日线与沪深300 指数日线里较新的一天（`Store.StrategyDataDate`）。缓存行的 `data_to` 和它不同就算过期。
 - 后台只读本地数据（`refresh=false`，不联网补数）；外部插件策略不在后台跑。算不出来的也写一条 `available=false` 的摘要，同一数据日期内不再重试。
 - 体检结果由 W4a 写入 `check_json`（`Store.SaveStrategyCheckStat`）；数据日期变了，旧体检作废。
+- 队列只有一个工作者，经 `Runner.Go` 启动，登记在 Runner 生命周期里：进程关停时 ctx 取消，正在跑的引擎随 ctx 退出，排队的不再处理。
+- 不和数据同步抢连接：每算一条前看 `Runner.Current()`，有同步或收盘打分任务在跑就每 15 秒再看一次，等它结束再算（CGO=0 时分析库回退为只有 1 个连接的 SQLite，同步期间插队会拖慢同步）。没有任务时，它和用户请求一样排队取分析库连接，最多占一个。
+- 第一次打开列表时 13 条内置策略约 1 分钟算完；多因子策略单条最长 10 分钟。

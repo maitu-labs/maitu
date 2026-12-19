@@ -263,6 +263,28 @@ func TestStrategyDeleteAndActivateGuards(t *testing.T) {
 	if body := req("DELETE", "/api/strategies/"+copied.Key, "", 409); !strings.Contains(string(body), "跟随账户") {
 		t.Fatalf("有模拟盘绑定时 409 并说明：%s", body)
 	}
+	// 旧接口也受同样的保护（W6 上线前它是界面上唯一的删除入口）。
+	if body := req("DELETE", "/api/custom-strategies/"+id, "", 409); !strings.Contains(string(body), "「跟随账户」正在跟踪这条策略") {
+		t.Fatalf("旧接口删除跟随中的策略：%s", body)
+	}
+
+	// 多因子方案：只有一笔待成交的带标记买单，新旧两个删除入口都返回 409。
+	var mf struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(req("POST", "/api/strategies", `{"kind":"multifactor","name":"价值十只","spec":{"from":"2020-01-01","weights":{"value":50},"rebalance":"monthly","topN":10,"weighting":"equal"}}`, 201), &mf); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertSimOrders(ctx, accountID, []sim.Order{{Code: "600000", Kind: "stock", Side: sim.Buy, Qty: 100, PlacedDate: "2026-12-18", Source: "multifactor", StrategyKey: mf.Key}}, now); err != nil {
+		t.Fatal(err)
+	}
+	mfID := strings.TrimPrefix(mf.Key, "mf:")
+	if body := req("DELETE", "/api/multifactor/strategies/"+mfID, "", 409); !strings.Contains(string(body), "待成交") {
+		t.Fatalf("旧接口删除有待成交委托的多因子方案：%s", body)
+	}
+	if body := req("DELETE", "/api/strategies/"+mf.Key, "", 409); !strings.Contains(string(body), "待成交") {
+		t.Fatalf("新接口删除有待成交委托的多因子方案：%s", body)
+	}
 
 	var impacts struct {
 		Activated bool `json:"activated"`

@@ -399,35 +399,132 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-func TestStrategyHoldingsFromTaggedFilledOrders(t *testing.T) {
+// TestDeleteStrategyBlockedWhileItStillManagesSimPositions 覆盖新旧删除入口共用的存储层保护：开着跟随、
+// 名下还有持仓（与调仓同口径，含手工卖出后的压缩）、只有待成交的带标记委托，都不能删；清掉后才能删。
+func TestDeleteStrategyBlockedWhileItStillManagesSimPositions(t *testing.T) {
 	s, ctx, now := openTemp(t), t.Context(), time.Now()
-	if holdings, err := s.StrategyHoldings(ctx, "cs:1"); err != nil || holdings == nil {
-		t.Fatalf("没有名下持仓时返回空数组：%v %v", holdings, err)
-	}
-	// strategy_key 由 W1a 加列；还没合入时在测试里补上同样的列。
-	if err := s.addColumnIfMissing("sim_order", "strategy_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	id, err := s.SaveCustomStrategy(ctx, CustomStrategyItem{Name: "均线", Spec: registrySpec(200)}, now)
+	if err != nil {
 		t.Fatal(err)
 	}
+	key := StrategyKeyCustom + strconv.FormatInt(id, 10)
 	accountID, err := s.CreateSimAccount(ctx, SimAccount{Name: "策略账户", Cash: 1e6, Start: "2026-01-05", Params: sim.DefaultParams()}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	insert := func(code, side, status, key string, qty float64) {
+	insert := func(code, side, status, date, tag string, qty float64) {
 		t.Helper()
-		if _, err := s.db.Exec(`INSERT INTO sim_order(account_id,code,kind,side,qty,placed_date,source,status,strategy_key,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, accountID, code, SecFund, side, qty, "2026-12-01", "strategy", status, key, ts(now), ts(now)); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO sim_order(account_id,code,kind,side,qty,placed_date,source,status,fill_date,fill_price,strategy_key,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, accountID, code, SecFund, side, qty, date, "strategy", status, date, 4.0, tag, ts(now), ts(now)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	insert("510300", sim.Buy, sim.StatusFilled, "cs:1", 1000)
-	insert("510300", sim.Sell, sim.StatusFilled, "cs:1", 400)
-	insert("159915", sim.Buy, sim.StatusFilled, "cs:1", 500)
-	insert("159915", sim.Sell, sim.StatusFilled, "cs:1", 500)
-	insert("588000", sim.Buy, sim.StatusPending, "cs:1", 800)
-	insert("511010", sim.Buy, sim.StatusFilled, "", 300)
-	insert("518880", sim.Buy, sim.StatusFilled, "cs:2", 100)
-	holdings, err := s.StrategyHoldings(ctx, "cs:1")
-	if err != nil || len(holdings) != 1 || holdings[0].Code != "510300" || holdings[0].Qty != 600 || holdings[0].AccountName != "策略账户" {
-		t.Fatalf("只算带这个标记、已成交、净持有大于 0 的证券：%+v %v", holdings, err)
+	inUse := func(want string) {
+		t.Helper()
+		var e *StrategyInUseError
+		if err := s.DeleteCustomStrategy(ctx, id); !errors.As(err, &e) || !strings.Contains(e.Message, want) {
+			t.Fatalf("删除应被拦下并说明“%s”：%v", want, err)
+		}
+	}
+
+	if err := s.SetSimFollow(ctx, accountID, id, SimFollowProposal, now); err != nil {
+		t.Fatal(err)
+	}
+	inUse("「策略账户」正在跟踪这条策略")
+	if err := s.SetSimFollow(ctx, accountID, 0, SimFollowOff, now); err != nil {
+		t.Fatal(err)
+	}
+
+	insert("510300", sim.Buy, sim.StatusFilled, "2026-12-01", key, 1000)
+	insert("510300", sim.Sell, sim.StatusFilled, "2026-12-02", key, 400)
+	insert("510300", sim.Sell, sim.StatusFilled, "2026-12-03", "", 300) // 手工卖出：名下按比例压缩到当前持仓
+	insert("159915", sim.Buy, sim.StatusFilled, "2026-12-01", key, 500)
+	insert("159915", sim.Sell, sim.StatusFilled, "2026-12-02", key, 500)
+	owned, err := s.StrategyOwnedHoldings(ctx, key)
+	if err != nil || len(owned) != 1 || owned[0].Code != "510300" || owned[0].Qty != 300 || owned[0].AccountName != "策略账户" {
+		t.Fatalf("名下持仓与 sim.StrategyHoldings 同口径：%+v %v", owned, err)
+	}
+	inUse("还管着 1 只持仓（510300）")
+
+	insert("510300", sim.Sell, sim.StatusFilled, "2026-12-04", key, 300)
+	insert("588000", sim.Buy, sim.StatusPending, "2026-12-05", key, 800)
+	if owned, _ := s.StrategyOwnedHoldings(ctx, key); len(owned) != 0 {
+		t.Fatalf("卖光后名下没有持仓：%+v", owned)
+	}
+	inUse("还有 1 笔待成交的委托（588000）")
+
+	if _, err := s.db.Exec(`UPDATE sim_order SET status='canceled' WHERE status='pending'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteCustomStrategy(ctx, id); err != nil {
+		t.Fatalf("什么都不管了才能删：%v", err)
+	}
+	if err := s.DeleteCustomStrategy(ctx, id); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("删除不存在的策略：%v", err)
+	}
+}
+
+// TestDeleteMultiFactorBlockedSoIDIsNotReused：多因子方案的 id 会复用。名下还有持仓的方案删除被拦下，
+// 新方案拿不到它的 id，也就不会把旧方案的持仓认成自己的。
+func TestDeleteMultiFactorBlockedSoIDIsNotReused(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Now()
+	spec := backtest.MultiFactorSpec{From: "2020-01-01", Weights: map[string]float64{"value": 1}, Rebalance: "monthly", TopN: 10, Weighting: "equal"}
+	saved, err := s.SaveMultiFactorStrategy(ctx, MultiFactorStrategy{Name: "价值", Spec: spec}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := StrategyKeyMF + strconv.FormatInt(saved.ID, 10)
+	accountID, err := s.CreateSimAccount(ctx, SimAccount{Name: "多因子账户", Cash: 1e6, Start: "2026-01-05", Params: sim.DefaultParams()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO sim_order(account_id,code,kind,side,qty,placed_date,source,status,fill_date,fill_price,strategy_key,created_at,updated_at)
+		VALUES(?,'600000','stock','buy',1000,'2026-12-01','multifactor','filled','2026-12-01',10,?,?,?)`, accountID, key, ts(now), ts(now)); err != nil {
+		t.Fatal(err)
+	}
+	var e *StrategyInUseError
+	if err := s.DeleteMultiFactorStrategy(ctx, saved.ID); !errors.As(err, &e) || !strings.Contains(e.Message, "「多因子账户」还管着 1 只持仓") {
+		t.Fatalf("名下有持仓的方案不能删：%v", err)
+	}
+	next, err := s.SaveMultiFactorStrategy(ctx, MultiFactorStrategy{Name: "新方案", Spec: spec}, now)
+	if err != nil || next.ID == saved.ID {
+		t.Fatalf("新方案不能拿到旧方案的 id：%d vs %d (%v)", next.ID, saved.ID, err)
+	}
+	if owned, _ := s.StrategyOwnedHoldings(ctx, StrategyKeyMF+strconv.FormatInt(next.ID, 10)); len(owned) != 0 {
+		t.Fatalf("新方案名下没有持仓：%+v", owned)
+	}
+	if err := s.DeleteMultiFactorStrategy(ctx, next.ID); err != nil {
+		t.Fatalf("什么都不管的方案可以删：%v", err)
+	}
+}
+
+// TestSyncStrategyRegistryIfChangedSkipsWhenSourcesUnchanged：读接口的对账在源表没变时不写库，源表一变就补齐。
+func TestSyncStrategyRegistryIfChangedSkipsWhenSourcesUnchanged(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Now()
+	if err := s.SyncStrategyRegistryIfChanged(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetStrategyHidden(ctx, "cs:999", true, now); err != nil { // 孤儿隐藏状态：只有真正对账时才会被清掉
+		t.Fatal(err)
+	}
+	if err := s.SyncStrategyRegistryIfChanged(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hidden, _ := s.HiddenStrategies(ctx); !hidden["cs:999"] {
+		t.Fatal("源表没变时应跳过对账")
+	}
+	custom := engine.CalibratedParams()
+	custom.ExpensiveAbove = 85
+	if err := s.SaveParams(ctx, "旧页面新存的参数", custom, false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncStrategyRegistryIfChanged(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hidden, _ := s.HiddenStrategies(ctx); hidden["cs:999"] {
+		t.Fatal("源表变了应执行对账并清掉孤儿状态")
+	}
+	if thermos, _ := s.ThermoStrategies(ctx); len(thermos) != 1 || thermos[0].SID != custom.Version() {
+		t.Fatalf("旧页面新存的参数集被认成温度计策略：%+v", thermos)
 	}
 }

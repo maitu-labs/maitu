@@ -181,7 +181,21 @@ func (s *Store) SaveCustomStrategyNote(ctx context.Context, it CustomStrategyIte
 	return id, tx.Commit()
 }
 
+// DeleteCustomStrategy 删除规则 / 轮动策略。策略还在模拟盘里管着东西（开着跟随、有待成交的带标记委托、名下还有持仓）时
+// 返回 *StrategyInUseError，不删除（新旧两个删除入口共用，v6-W2）。
 func (s *Store) DeleteCustomStrategy(ctx context.Context, id int64) error {
+	unlock := s.LockSimOrders() // 与下单、改跟随串行，检查和删除之间不会冒出新的带标记委托
+	defer unlock()
+	var exists int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM custom_strategy WHERE id=?`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return sql.ErrNoRows
+	}
+	if err := s.StrategyInUse(ctx, StrategyKeyCustom+strconv.FormatInt(id, 10), id); err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

@@ -8,12 +8,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/sim"
 )
 
 // v6-W2 策略注册表的存储（docs/strategy.md）。
@@ -158,6 +163,41 @@ func (s *Store) SyncStrategyRegistry(ctx context.Context) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// registrySyncMarks 记每个 Store 上次对账后源表的指纹（*Store → string）。
+var registrySyncMarks sync.Map
+
+// strategySourceFingerprint 是对账涉及的源表的廉价指纹（只读连接池上一条查询）：行数、最大 id、最新更新时间、参数集版本列表。
+func (s *Store) strategySourceFingerprint(ctx context.Context) (string, error) {
+	var fp string
+	err := s.readDB.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(updated_at),'') || ':' || COALESCE(SUM(spec_version=''),0) FROM custom_strategy) || '|' ||
+		(SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(updated_at),'') FROM multifactor_strategy) || '|' ||
+		(SELECT COUNT(*) || ':' || COALESCE(group_concat(version, ','),'') FROM (SELECT version FROM param_set ORDER BY version)) || '|' ||
+		(SELECT COUNT(*) || ':' || COALESCE(group_concat(sid || '=' || version, ','),'') FROM (SELECT sid, version FROM strategy_thermo ORDER BY sid))`).Scan(&fp)
+	return fp, err
+}
+
+// SyncStrategyRegistryIfChanged 是读接口用的对账：源表自上次对账后没有变化就跳过，不在 GET 里写库。
+// 旧写入口改动了源表（新增、删除、修改策略或参数集）时指纹会变，才执行一次 SyncStrategyRegistry。
+func (s *Store) SyncStrategyRegistryIfChanged(ctx context.Context) error {
+	before, err := s.strategySourceFingerprint(ctx)
+	if err != nil {
+		return err
+	}
+	if last, ok := registrySyncMarks.Load(s); ok && last.(string) == before {
+		return nil
+	}
+	if err := s.SyncStrategyRegistry(ctx); err != nil {
+		return err
+	}
+	after, err := s.strategySourceFingerprint(ctx)
+	if err != nil {
+		return err
+	}
+	registrySyncMarks.Store(s, after)
 	return nil
 }
 
@@ -784,7 +824,13 @@ func (s *Store) StrategyBindings(ctx context.Context) (map[string][]StrategyBind
 	return out, rows.Err()
 }
 
-// StrategyHolding 是某条策略在某个模拟账户名下仍有持仓的一只证券。
+// StrategyInUseError：策略还在模拟盘里管着东西（开着跟随或绑定、有待成交的带标记委托、名下还有持仓），不能删除。
+// Message 是给用户看的白话原因（写明账户和证券）。新旧两个删除入口都返回它，web 层转成 409。
+type StrategyInUseError struct{ Message string }
+
+func (e *StrategyInUseError) Error() string { return e.Message }
+
+// StrategyHolding 是某条策略在某个模拟账户名下仍有的一只证券（持仓或待成交委托）。
 type StrategyHolding struct {
 	AccountID   int64   `json:"accountId"`
 	AccountName string  `json:"accountName"`
@@ -793,19 +839,82 @@ type StrategyHolding struct {
 	Qty         float64 `json:"qty"`
 }
 
-// StrategyHoldings 返回策略名下仍有持仓的证券：带这个 strategy_key 的已成交买入减卖出仍大于 0。
-// sim_order.strategy_key 由 W1a 加列；列还不存在时返回空。这里只按委托数量粗算（不折算送转、不按手工卖出压缩），
-// 宁可多拦：只用于“删除策略前名下还有持仓”的保护。TODO(v6-W1a 合入后)：改用 W1a 的名下数量函数。
-func (s *Store) StrategyHoldings(ctx context.Context, key string) ([]StrategyHolding, error) {
-	var present int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('sim_order') WHERE name='strategy_key'`).Scan(&present); err != nil || present == 0 {
-		return []StrategyHolding{}, err
+// StrategyOwnedHoldings 返回策略在各模拟账户名下仍持有的证券，与调仓同一口径（sim.StrategyHoldings：
+// 带策略标记的已成交委托回放，按除权乘数折算，手工卖出后按比例压缩）。委托状态取库里最近一次回放的结果。
+func (s *Store) StrategyOwnedHoldings(ctx context.Context, key string) ([]StrategyHolding, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT account_id FROM sim_order WHERE strategy_key=? AND status='filled' ORDER BY account_id`, key)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT o.account_id, a.name, o.kind, o.code,
-		SUM(CASE WHEN o.side='buy' THEN o.qty ELSE -o.qty END) AS net
-		FROM sim_order o JOIN sim_account a ON a.id=o.account_id
-		WHERE o.strategy_key=? AND o.status='filled'
-		GROUP BY o.account_id, a.name, o.kind, o.code HAVING net > 0 ORDER BY o.account_id, o.code`, key)
+	var accounts []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		accounts = append(accounts, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := []StrategyHolding{}
+	for _, id := range accounts {
+		acc, err := s.SimAccount(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		orders, err := s.SimOrders(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		// StrategyHoldings 只在有成交或除权的交易日上变化，日历取这两类日期即可，结果与完整交易日历相同。
+		in := sim.Input{Start: acc.Start, Bars: map[string][]ds.StockBar{}}
+		days := map[string]bool{}
+		kinds := map[string]string{}
+		for _, o := range orders {
+			if o.Status == sim.StatusFilled && o.FillDate != "" {
+				days[o.FillDate] = true
+			}
+			kinds[o.Code] = o.Kind
+			if _, ok := in.Bars[o.Code]; ok {
+				continue
+			}
+			bars, err := s.StockBars(ctx, o.Code, "")
+			if err != nil {
+				return nil, err
+			}
+			in.Bars[o.Code] = bars
+			for _, b := range bars {
+				if b.Mult > 0 && b.Mult != 1 {
+					days[b.Date] = true
+				}
+			}
+		}
+		for d := range days {
+			in.Calendar = append(in.Calendar, d)
+		}
+		slices.Sort(in.Calendar)
+		owned := sim.StrategyHoldings(in, orders)[key]
+		codes := make([]string, 0, len(owned))
+		for code, qty := range owned {
+			if qty > 1e-6 {
+				codes = append(codes, code)
+			}
+		}
+		slices.Sort(codes)
+		for _, code := range codes {
+			out = append(out, StrategyHolding{AccountID: id, AccountName: acc.Name, Kind: kinds[code], Code: code, Qty: owned[code]})
+		}
+	}
+	return out, nil
+}
+
+// strategyPendingOrders 返回带这个策略标记、还没成交的委托（成交后同样会变成没人管的仓位）。
+func (s *Store) strategyPendingOrders(ctx context.Context, key string) ([]StrategyHolding, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT o.account_id, a.name, o.kind, o.code, o.qty FROM sim_order o JOIN sim_account a ON a.id=o.account_id
+		WHERE o.strategy_key=? AND o.status='pending' ORDER BY o.account_id, o.id`, key)
 	if err != nil {
 		return nil, err
 	}
@@ -819,4 +928,97 @@ func (s *Store) StrategyHoldings(ctx context.Context, key string) ([]StrategyHol
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// strategyFollowers 返回正在跟随或绑定这条策略的模拟账户名。customID 为 0 时只看 sim_binding（W1b，表存在时）。
+func (s *Store) strategyFollowers(ctx context.Context, key string, customID int64) ([]string, error) {
+	var names []string
+	add := func(query string, args ...any) error {
+		rows, err := s.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return err
+			}
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+		return rows.Err()
+	}
+	if customID > 0 {
+		if err := add(`SELECT name FROM sim_account WHERE follow_strategy_id=? AND follow_mode<>'off' ORDER BY id`, customID); err != nil {
+			return nil, err
+		}
+	}
+	var hasBinding int
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sim_binding'`).Scan(&hasBinding)
+	if hasBinding > 0 {
+		if err := add(`SELECT a.name FROM sim_binding b JOIN sim_account a ON a.id=b.account_id WHERE b.strategy_key=? ORDER BY a.id`, key); err != nil {
+			return nil, err
+		}
+	}
+	return names, nil
+}
+
+func (s *Store) holdingLabels(ctx context.Context, list []StrategyHolding) (accounts, securities string) {
+	secs := make([]Security, len(list))
+	var accs, seen []string
+	for i, h := range list {
+		secs[i] = Security{Kind: h.Kind, Code: h.Code}
+		if name := "「" + h.AccountName + "」"; !slices.Contains(accs, name) {
+			accs = append(accs, name)
+		}
+	}
+	names, _ := s.SecurityNames(ctx, secs)
+	var labels []string
+	for _, h := range list {
+		label := h.Code
+		if name := names[h.Kind+":"+h.Code]; name != "" {
+			label = name + " " + h.Code
+		}
+		if slices.Contains(seen, label) {
+			continue
+		}
+		seen = append(seen, label)
+		if len(labels) == 3 {
+			labels = append(labels, "等")
+			break
+		}
+		labels = append(labels, label)
+	}
+	return strings.Join(accs, "、"), strings.Replace(strings.Join(labels, "、"), "、等", " 等", 1)
+}
+
+// StrategyInUse 检查策略是否还在模拟盘里管着东西；是则返回 *StrategyInUseError。
+// 顺序：开着跟随或绑定 → 有待成交的带标记委托 → 名下还有持仓。
+func (s *Store) StrategyInUse(ctx context.Context, key string, customID int64) error {
+	followers, err := s.strategyFollowers(ctx, key, customID)
+	if err != nil {
+		return err
+	}
+	if len(followers) > 0 {
+		return &StrategyInUseError{Message: "模拟盘账户「" + strings.Join(followers, "」、「") + "」正在跟踪这条策略，请先解除跟踪再删除"}
+	}
+	pending, err := s.strategyPendingOrders(ctx, key)
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		accounts, securities := s.holdingLabels(ctx, pending)
+		return &StrategyInUseError{Message: fmt.Sprintf("这条策略在模拟盘%s还有 %d 笔待成交的委托（%s），等成交或撤单后再删", accounts, len(pending), securities)}
+	}
+	owned, err := s.StrategyOwnedHoldings(ctx, key)
+	if err != nil {
+		return err
+	}
+	if len(owned) > 0 {
+		accounts, securities := s.holdingLabels(ctx, owned)
+		return &StrategyInUseError{Message: fmt.Sprintf("这条策略在模拟盘%s还管着 %d 只持仓（%s），先停止跟踪并卖出这些持仓再删", accounts, len(owned), securities)}
+	}
+	return nil
 }
