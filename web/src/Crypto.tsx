@@ -789,7 +789,7 @@ export default function Crypto() {
     )
 
   return (
-    <div ref={host} className="crypto-host" data-ux-block="crypto-page">
+    <div ref={host} className="crypto-host" data-ux-block="crypto">
       <TerminalLayout storageKey="crypto" leftLabel="加密交易对" rightLabel="共振与资金费率" bottomLabel="资料"
         left={state?.configured
           ? <CryptoMarketList symbols={symbols} active={symbol} ticks={ticks} snapshots={snapshots} followedItems={followedItems} venue={venue}

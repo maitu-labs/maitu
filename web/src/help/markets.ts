@@ -11,7 +11,7 @@ export const MARKETS_HELP: Record<string, HelpEntry> = {
     source: '币安、OKX 公共行情接口；开启后按同步间隔（默认 15 分钟）归档到本地。',
     track: '只是开关，不涉及信号，没有战绩。',
   },
-  'crypto-page': {
+  crypto: {
     title: '加密行情',
     what: '三栏看盘：左栏选交易对，中间看 K 线，右栏看多周期共振、资金费率与 24h 关键位，下方是合约指标与归档状态。',
     aim: 'buy',
