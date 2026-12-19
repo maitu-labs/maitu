@@ -1479,3 +1479,5 @@ export type StockSituations = {
   /** 后台正在补取近 30 天的异动原因：过几秒再取一次 */
   pending?: boolean
 }
+// ---- v5 W7：资讯页日历“全市场”范围（GET /api/calendar/events?scope=market）----
+export type MarketCalendarResp = { from: string; to: string; scope: 'market'; truncated: boolean; limit: number; syncAvailable?: boolean; syncedAt?: string; items: CalendarEvent[] }
