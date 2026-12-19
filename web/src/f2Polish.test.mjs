@@ -22,3 +22,11 @@ test('P2-4 持仓：账户名旁只有一个 ⓘ，费率参数放在起止日�
   assert.doesNotMatch(head, /<Info\b/, '不再有第二个 ⓘ 图标')
   assert.match(head, /<HoverTip tip=\{`账户参数：\$\{simParamsText\(a\.params, view\.cutoff\)\}`\}/)
 })
+
+test('P2-9 轻提示：消息中心打开时让到弹层左边，不盖住“资讯 / 告警”标签头', () => {
+  assert.match(src('./ui/Feedback.tsx'), /className="mt-toast-stack pointer-events-none fixed top-16 right-4/)
+  const css = src('./ui/shell.css')
+  const utilities = css.slice(css.lastIndexOf('@layer utilities'))
+  assert.match(utilities, /body:has\(\.msg-center\) \.mt-toast-stack \{ right: calc\(min\(420px, 100vw - 1\.5rem\) \+ 24px\); \}/)
+  assert.match(css, /\.msg-center \{[^}]*width: min\(420px, calc\(100vw - 1\.5rem\)\)/, '让位宽度与弹层宽度一致')
+})

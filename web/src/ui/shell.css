@@ -207,3 +207,13 @@
     .notify-bar, .notify-bar-timer { animation: none; }
   }
 }
+
+/* 消息中心打开时，右上角的轻提示（Feedback 的 .mt-toast-stack）让到弹层左边，不盖住“资讯 / 告警”标签头（复评 P2-9）。
+   轻提示的位置是 Tailwind 工具类（top-16 right-4），所以这条规则放在 utilities 层、用更高的选择器优先级覆盖。
+   宽度放不下两者并排时（< 900px）改到弹层下方的底部，不再压住弹层。 */
+@layer utilities {
+  body:has(.msg-center) .mt-toast-stack { right: calc(min(420px, 100vw - 1.5rem) + 24px); }
+  @media (max-width: 899px) {
+    body:has(.msg-center) .mt-toast-stack { top: auto; right: 1rem; bottom: 1rem; }
+  }
+}
