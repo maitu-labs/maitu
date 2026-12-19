@@ -9,12 +9,19 @@ import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from 
 const allOn = { backtest: true, portfolio: true, sim: true, notes: true, crypto: true, predict: true, [NAV_US_KEY]: true }
 const allOff = { backtest: false, portfolio: false, sim: false, notes: false, crypto: false, predict: false }
 
-test('every page belongs to exactly one workspace and all 18 routes are declared once', () => {
-  assert.equal(PAGE_META.length, 18)
+test('every page belongs to exactly one workspace and all 22 routes are declared once', () => {
+  assert.equal(PAGE_META.length, 22)
   const declared = WORKSPACES.flatMap((ws) => ws.pages)
   assert.equal(new Set(declared).size, declared.length, 'no page listed twice')
-  assert.deepEqual([...declared].sort(), PAGE_META.map((page) => page.path).sort())
+  // v6-W3：策略页的 4 个占位路由（standalone）不进工作区分段，只从链接进入。
+  const standalone = PAGE_META.filter((page) => page.standalone).map((page) => page.path)
+  assert.deepEqual(standalone, ['library', 'strategy-edit', 'strategy-new', 'strategy-tools'])
+  assert.deepEqual([...declared].sort(), PAGE_META.filter((page) => !page.standalone).map((page) => page.path).sort())
   for (const page of PAGE_META) {
+    if (page.standalone) {
+      assert.ok(!declared.includes(page.path), `${page.path} is standalone`)
+      continue
+    }
     const owner = WORKSPACES.find((ws) => ws.pages.includes(page.path))
     assert.equal(owner?.key, page.workspace, `${page.path} workspace mismatch`)
   }
@@ -111,7 +118,8 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     assert.ok(PAGE_META.some((page) => page.route === next) || next in MERGED_ROUTES, `${old} → ${next} is a real route or a merged route`)
   }
   // 页面键都可以作为 hash 打开；#/portfolio 例外：V15 起它就是合并后的“组合与模拟盘”落地页，目标组合带 ?id= 时仍直达。
-  for (const page of PAGE_META.filter((item) => item.path !== 'news' && item.path !== 'portfolio')) {
+  // v6-W3：策略页的占位路由（standalone）只认规范地址 #/strategy/…，页面键不当短地址。
+  for (const page of PAGE_META.filter((item) => item.path !== 'news' && item.path !== 'portfolio' && !item.standalone)) {
     assert.equal(resolveHash(`#/${page.path}`).page, page.path, `#/${page.path}`)
   }
 })
@@ -485,4 +493,27 @@ test('v5 W11: navigation is at most two levels and the research menu has 3 items
   for (const page of PAGE_META) assert.ok(clicksToReach(page.path, allOn) <= 2, page.path)
   // 研究页的二级导航就是菜单里这 3 项（同一层，不再往下分）。
   assert.deepEqual(subnavPages('factors', allOn).map((page) => page.path), ['valuation', 'factors', 'notes'])
+})
+
+test('v6-W3：策略页的 4 个占位路由能打开、带查询参数，不进分段，默认落点和分段名按批次 0 的约定', () => {
+  const cases = {
+    '#/strategy/library': ['library', '#/strategy/library'],
+    '#/strategy/edit?key=cs:7': ['strategy-edit', '#/strategy/edit?key=cs:7'],
+    '#/strategy/new?kind=rule': ['strategy-new', '#/strategy/new?kind=rule'],
+    '#/strategy/tools?tool=lab': ['strategy-tools', '#/strategy/tools?tool=lab'],
+  }
+  for (const [hash, [page, canonical]] of Object.entries(cases)) {
+    const resolved = resolveHash(hash)
+    assert.equal(resolved.page, page, hash)
+    assert.equal(resolved.canonical, canonical, hash)
+    assert.equal(activeWorkspaceKey(page), 'strategy')
+    assert.equal(breadcrumbGroup(page), '策略')
+    // 在占位页上，页头分段仍是“信号表现 ｜ 策略回测”
+    assert.deepEqual(subnavPages(page, allOn).map((p) => p.path), ['signals', 'backtest'])
+  }
+  // 默认落点暂不改（W6 改成策略库），分段改名“信号表现”
+  assert.equal(resolveHash('#/strategy').page, 'signals')
+  assert.equal(topNavItems(allOn).find((item) => item.key === 'strategy').entry, 'signals')
+  assert.equal(PAGE_META.find((p) => p.path === 'signals').label, '信号表现')
+  assert.equal(pageHref('library'), '#/strategy/library')
 })
