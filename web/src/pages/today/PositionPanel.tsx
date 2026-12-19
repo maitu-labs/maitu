@@ -4,7 +4,7 @@ import { pageHref } from '../../navigationModel'
 import { TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from '../../temperature'
 import { Panel } from '../../ui/Panel'
 import { InsufficientState } from '../../ui/StateViews'
-import { Term } from '../../ui/Term'
+import { HoverTip, Term } from '../../ui/Term'
 import { TrackRecordChip, TrackRecordChipView } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
 import { blockedRemedy, temperatureDimsNote, temperatureFallback, temperatureMissingDims } from './todayModel'
@@ -50,7 +50,10 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track }
           : pos && pct != null ? <>
             <div className="advice-row">
               <b className="advice-num" aria-label={`建议仓位 ${pct}%`}>{pct}%</b>
-              {d.tier && <span className="tag" title={basis || undefined} style={{ color: TIER_COLOR[d.tier], background: `color-mix(in srgb, ${TIER_COLOR[d.tier]} 14%, transparent)` }}>估值{TIER_SHORT[d.tier] ?? d.tier}</span>}
+              {d.tier && (() => {
+                const tag = <span className="tag" style={{ color: TIER_COLOR[d.tier], background: `color-mix(in srgb, ${TIER_COLOR[d.tier]} 14%, transparent)` }}>估值{TIER_SHORT[d.tier] ?? d.tier}</span>
+                return basis ? <HoverTip tip={<><span className="mt-tip-label">估值依据</span>{basis}</>}>{tag}</HoverTip> : tag
+              })()}
               {d.tS != null
                 ? <span className="text-xs text-[var(--ink-2)]" title="市场情绪温度：≤20° 冰点，≥80° 过热"><Term k="temperature">温度</Term> <span className="mono">{d.tS.toFixed(1)}°</span> {zone?.label ?? ''}</span>
                 : tempFallback
@@ -58,9 +61,11 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track }
                   : <span className="text-xs text-[var(--warn)]" title={data?.temperatureBlocked?.reason}>温度缺数据</span>}
             </div>
             {dimsNote && <p className="today-warn m-0 p-0" title="温度计有四个维度；缺数的维度不参与，数据补齐后自动按四维重算">{dimsNote}</p>}
-            <div className="alloc" role="img" aria-label={split} title={[split, ruleNote].filter(Boolean).join('\n')}>
-              <span style={{ width: `${Math.max(0, Math.min(100, pct))}%`, background: 'var(--accent)' }} />
-            </div>
+            <HoverTip tip={<><span className="mt-tip-label">{split}</span>{ruleNote}</>} className="today-alloc-tip">
+              <span className="alloc" role="img" aria-label={split}>
+                <span style={{ width: `${Math.max(0, Math.min(100, pct))}%`, background: 'var(--accent)' }} />
+              </span>
+            </HoverTip>
             <div className="today-position-foot">
               {track ? <TrackRecordChipView data={track} compact /> : <TrackRecordChip kind="position" compact />}
             </div>

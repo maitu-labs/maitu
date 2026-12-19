@@ -11,7 +11,7 @@ import { TODAY_BRIEF_KIND } from './todayModel'
 
 /**
  * v5 W6（方案 6.1）：“今日速览”一行（和隔夜美股并排）：时段标签 + 一句结论（数字淡虚线、悬停看出处，正文没有 F 角标）+ “规则摘要 / AI 解读”；
- * 结论放不下时截断，悬停看全文；时段说明（午休、休市、初始化中）放在时段标签的悬停里，不占正文。
+ * 结论最多两行（不截成半句）；时段说明（午休、休市、初始化中）放在时段标签的悬停里，不占正文。
  * v4 P8：首页“今日一句话”（方案 7.2 第 1 条）。
  * 点“展开”看 3 条要点与依据。盘前写昨日回顾与今天要先看的事，盘中写现在市场在做什么，盘后写今天发生了什么、仓位有没有变。
  * 首屏数据来自 /api/home/bundle（initial）；后台还在生成 AI 版时每 4 秒看一次。没配模型时显示规则摘要并给“去配置”。
@@ -79,7 +79,7 @@ export function TodayBrief({ initial, phaseTitle, fallback, note }: {
       <div className="today-brief-row">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden />
         <span className="today-line-tag" title={note || undefined}>{phaseTitle}</span>
-        <p className="today-brief-head" role="status" title={usable && !open ? `${insight!.headline.replace(/\s*\[F\d+[^\]]*\]/g, '')}${insight!.points.length ? '\n点“展开”看要点与依据' : ''}` : undefined}>
+        <p className="today-brief-head" role="status">
           {usable ? <CitedText text={insight!.headline} facts={facts} />
             : insight?.empty ? <>{fallback ? <b>{fallback}。</b> : null}<span className="text-[var(--ink-3)]"> {insight.reason}</span></>
               : fallback ? <b>{fallback}。</b>

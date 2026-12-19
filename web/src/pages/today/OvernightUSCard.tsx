@@ -29,16 +29,17 @@ export function useOvernightUS(): USOvernight | null {
 export function OvernightUSLine({ data }: { data: USOvernight }) {
   const groups = (data.groups ?? []).map((g) => ({ ...g, items: g.items.map((it) => ({ ...it, name: cleanSecName(it.code, usDisplayName(it.code, it.name), 'us') })) }))
   const summary = overnightSummary(groups)
-  const license = data.dataLicense ?? '非交易所授权数据'
+  const detail = overnightTitle(groups)
+  // 授权说明（非交易所授权数据）放在页脚的合规声明里（常驻白名单，每页出现一次），这一行只留结论，最多两行。
   return (
     <div className="today-line today-us" data-ux-block="overnight-us" aria-label="隔夜美股">
-      <a className="today-us-link" href={pageHref('us')} title={`${overnightTitle(groups)}\n点击打开美股看盘`}>
+      <a className="today-us-link" href={pageHref('us')} title={`${detail}\n点击打开美股看盘`} aria-describedby={`today-us-detail`}>
         <span className="today-line-tag">隔夜美股</span>
         <span className="today-us-date mono">{data.date ? `美东 ${data.date.slice(5)}` : '美东收盘'}</span>
         <span className="today-us-sum">{summary || '点开看美股收盘'}</span>
-        <span className="today-us-lic" title={data.dataNote ? `插件说明：${data.dataNote}` : '免费公开源，非交易所授权'}>{license}</span>
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" aria-hidden />
       </a>
+      <span id="today-us-detail" className="sr-only">{detail}</span>
       <HelpTip helpKey="overnight-us" label="隔夜美股" />
     </div>
   )

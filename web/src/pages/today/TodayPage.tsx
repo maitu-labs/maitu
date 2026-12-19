@@ -259,8 +259,11 @@ export default function TodayPage() {
           <TodoTabs tabs={tabs} render={renderTab} />
         </div>
       </div>
-      {/* 合规声明（常驻白名单）只留一句，完整说明在悬停里。 */}
-      <p className="disclaimer" title="指标只客观反映市场在历史中的冷热与估值位置，候选与战绩都是历史统计，不构成买卖建议。">不构成投资建议</p>
+      {/* 合规与授权（常驻白名单，每页一次）：一句声明，完整说明在悬停里；隔夜美股在时再写它的授权说明（来自接口）。 */}
+      <p className="disclaimer">
+        <span title="指标只客观反映市场在历史中的冷热与估值位置，候选与战绩都是历史统计，不构成买卖建议。">不构成投资建议</span>
+        {overnight && <span title={overnight.dataNote ? `美股插件说明：${overnight.dataNote}` : '免费公开源，非交易所授权'}> · 美股{overnight.dataLicense ?? '非交易所授权数据'}</span>}
+      </p>
     </div>
   )
 }

@@ -7,10 +7,10 @@
   .today-page {
     gap: 8px;
     /* 左栏与中栏的高度：视口高度减去顶栏、指数带、速览一行与间距；有数据横幅时再减一行。 */
-    --today-top: 236px;
+    --today-top: 254px;
     --today-col-h: max(460px, calc(100dvh - var(--today-top)));
   }
-  .today-page:has(> .today-banner) { --today-top: 278px; }
+  .today-page:has(> .today-banner) { --today-top: 296px; }
   .today-page .tag-info { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
   /* 1. 指数带 */
@@ -39,9 +39,9 @@
   .breadth-bar { display: flex; height: 6px; margin: 5px 0 4px; overflow: hidden; border-radius: 3px; background: var(--line); }
   .breadth-bar > span { display: block; height: 100%; }
 
-  /* 2. 今日速览 | 隔夜美股：各一行（32px），速览展开时才变高 */
+  /* 2. 今日速览 | 隔夜美股：各一行，放不下时最多两行（不截成半句）；速览展开时才变高 */
   .today-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
-  .today-lines.has-us { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+  .today-lines.has-us { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
   .today-line {
     display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 6px 0 10px;
     border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
@@ -51,16 +51,15 @@
     background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap;
   }
   .today-brief { display: block; padding: 0 6px 0 10px; }
-  .today-brief-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px; }
-  .today-brief-head { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--ink); font-size: 13px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
-  .today-brief.is-open .today-brief-head { white-space: normal; }
+  .today-brief-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px; padding: 4px 0; }
+  .today-brief-head { display: -webkit-box; flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--ink); font-size: 13px; line-height: 19px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .today-brief.is-open .today-brief-head { display: block; }
   .today-brief-more { margin: 4px 0 6px 22px; padding-top: 6px; border-top: 1px solid var(--line); }
   .today-us { padding-right: 4px; }
-  .today-us-link { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 30px; color: var(--ink); text-decoration: none; }
+  .today-us-link { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 30px; padding: 4px 0; color: var(--ink); text-decoration: none; }
   .today-us-link:hover .today-us-sum { color: var(--accent); }
   .today-us-date { flex-shrink: 0; color: var(--ink-3); font-size: 11px; white-space: nowrap; }
-  .today-us-sum { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-  .today-us-lic { flex-shrink: 0; color: var(--ink-3); font-size: 11px; white-space: nowrap; }
+  .today-us-sum { display: -webkit-box; flex: 1; min-width: 0; overflow: hidden; font-size: 13px; line-height: 19px; font-variant-numeric: tabular-nums; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
   /* 3. 三栏：我的（38%）| 市场（34%）| 该做什么（28%） */
   .today-cols { display: grid; grid-template-columns: minmax(0, 38fr) minmax(0, 34fr) minmax(0, 28fr); gap: 8px; align-items: start; }
@@ -123,6 +122,7 @@
   .myday-list .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .myday-list .reasons { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
   .myday-list .reasons .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .myday-list .myday-more { text-decoration: none; }
 
   /* 3.2 市场：云图小图撑满，涨跌榜默认折叠在下面 */
   .today-market > .today-cloud { display: flex; flex-direction: column; height: calc(var(--today-col-h) - 40px); min-height: 360px; }
@@ -134,11 +134,16 @@
   /* 3.3 该做什么：仓位建议、本周事件（有才出现）、标签组 */
   .advice-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
   .advice-num { font-family: var(--font-mono); font-size: 28px; font-weight: 600; line-height: 32px; font-variant-numeric: tabular-nums; }
+  .today-alloc-tip { display: block; text-decoration: none; }
   .alloc { display: flex; height: 6px; margin: 6px 0; overflow: hidden; border-radius: 3px; background: var(--line); }
   .alloc > span { display: block; height: 100%; }
   .today-position-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  /* 右栏和左栏同高：仓位建议、本周事件按内容高，标签组占剩下的高度，内容多了在标签里滚动。 */
+  .today-todo { height: var(--today-col-h); }
+  .today-todo > .today-position, .today-todo > .today-events { flex-shrink: 0; }
+  .today-todo-tabs { display: flex; flex: 1; flex-direction: column; min-height: 200px; }
   .today-todo-tabs > .panel-head { padding-left: 6px; }
-  .today-todo-body { max-height: max(220px, calc(var(--today-col-h) - 260px)); overflow-y: auto; }
+  .today-todo-body { flex: 1; min-height: 0; overflow-y: auto; }
   .today-tab-tools { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 12px; border-bottom: 1px solid var(--line); }
   .today-mini { margin: 0; padding: 0; list-style: none; }
   .today-mini > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; min-height: 30px; padding: 4px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
@@ -168,12 +173,13 @@
     .today-strip > div { border-top: 1px solid var(--line); }
     .today-strip > div:last-child { padding-right: 10px; }
     .today-strip > div:nth-of-type(4) { padding-right: 26px; }
-    .today-page { --today-top: 300px; }
-    .today-page:has(> .today-banner) { --today-top: 342px; }
+    .today-page { --today-top: 318px; }
+    .today-page:has(> .today-banner) { --today-top: 360px; }
   }
   @media (max-width: 1199px) {
     .today-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    .today-todo { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+    .today-todo { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; height: auto; }
+    .today-todo-tabs { min-height: 0; }
     .today-todo > .today-todo-tabs { grid-column: 1 / -1; }
   }
   @media (max-width: 767px) {
@@ -182,7 +188,7 @@
     .today-strip > div:nth-of-type(2) { padding-right: 26px; }
     .today-lines.has-us, .today-cols { grid-template-columns: minmax(0, 1fr); }
     .today-todo { display: flex; }
-    .today-mine, .today-market > .today-cloud { height: auto; }
+    .today-mine, .today-market > .today-cloud, .today-todo { height: auto; }
     .today-mine .myday-body { max-height: 60vh; }
     .today-market > .today-cloud { min-height: 320px; }
     .myday-list > li { grid-template-columns: 4px minmax(0, 1fr) auto auto; }

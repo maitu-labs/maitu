@@ -5,6 +5,7 @@ import { quoteHash } from '../../quoteTargets'
 import { onTabListKeyDown } from '../../ui/tabKeys'
 import { Panel } from '../../ui/Panel'
 import { SecName } from '../../ui/SecName'
+import { HoverTip } from '../../ui/Term'
 import { hashHref } from '../../ui/stateViewsModel'
 import {
   REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionGap, priceText, rowSummary, signedMoney, toneOf,
@@ -96,8 +97,11 @@ function MyDayItem({ row }: { row: MyDayRowV4 }) {
   const tone = toneOf(row.pct)
   const flagged = isFlagged(row)
   const reasons = row.reasons.slice(0, 2)
-  // 悬停：后端合成的一句原因 + 每条原因的时间、文字、细节（都来自接口）。
-  const title = [rowSummary(row), ...row.reasons.map((r) => [r.time, r.text, r.detail].filter(Boolean).join(' '))].filter(Boolean).join('\n')
+  // 悬停：后端合成的一句原因 + 每条原因的时间、文字、细节（都来自接口）。整行悬停（鼠标）和行尾的“+N / 详情”（键盘可聚焦）都能看到。
+  const summary = rowSummary(row)
+  const lines = row.reasons.map((r) => [r.time, r.text, r.detail].filter(Boolean).join(' '))
+  const title = [summary, ...lines].filter(Boolean).join('\n')
+  const more = row.reasons.length - reasons.length
   return (
     <li data-flagged={flagged ? '' : undefined} title={title || undefined}>
       <span className={`sev s${Math.min(3, row.sev)}`} aria-label={row.sev >= 3 ? '需要马上看' : row.sev >= 2 ? '需要看' : row.sev >= 1 ? '留意' : '没有情况'} />
@@ -108,11 +112,14 @@ function MyDayItem({ row }: { row: MyDayRowV4 }) {
       <span className={`num mono ${tone}`}>{priceText(row.price) || <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>}</span>
       <span className={`num mono ${tone}`}>{pctText(row.pct)}</span>
       {reasons.length > 0 && <div className="reasons">
-        {/* 资讯原因的文字就是资讯标题（接口给的），按资讯条目标记（data-ux-block="news-item"），点开是那条资讯。 */}
         {reasons.map((r, i) => r.href
-          ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)} data-ux-block={r.kind === 'news' ? 'news-item' : undefined}>{r.text}</a>
-          : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`} data-ux-block={r.kind === 'news' ? 'news-item' : undefined}>{r.text}</span>)}
-        {row.reasons.length > reasons.length && <span className="tag tag-muted">+{row.reasons.length - reasons.length}</span>}
+          ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{r.text}</a>
+          : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`}>{r.text}</span>)}
+        {(more > 0 || summary) && (
+          <HoverTip tip={<>{summary && <span className="mt-tip-label">{summary}</span>}{lines.map((l, i) => <span key={i} className="mt-tip-row">{l}</span>)}</>} className="myday-more">
+            <span className="tag tag-muted">{more > 0 ? `+${more}` : '详情'}</span>
+          </HoverTip>
+        )}
       </div>}
     </li>
   )
