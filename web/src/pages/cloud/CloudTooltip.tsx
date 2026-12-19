@@ -13,6 +13,8 @@ import {
 // v4 P6 悬停浮窗（方案 7.1）：头部（名称 代码 现价 涨跌 总市值）→ 日 K 120 根 + MA5/10/30 + 成交量（复用看盘页的 LwcKline 渲染器，懒加载）
 // → 所属子行业涨跌家数 → 子行业成分排行（6 种排序，带每分钟一点的迷你分时，当前个股置顶高亮）→ 快捷键提示。
 // 头部与排行先用内存里的云图数据立即画出；迷你分时（/api/market/cloud/sector）与日 K（/api/market/cloud/kline）随后补上，按代码缓存。
+// v5 W6（方案 6.9）：悬停时默认紧凑——只有头部（名称 代码 现价 涨跌）和一行市值成交；按 Space（触屏点一下）固定后才展开日 K、
+// 子行业排行与快捷键，并且固定后才去取日 K 与迷你分时（悬停扫过一片格子不再每格发两个请求）。
 
 const LwcKline = lazy(() => import('../../kline/LwcKline'))
 
@@ -106,23 +108,24 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
   const sectorKey = sector ? `${sector.code}|${asOf}` : ''
 
   useEffect(() => {
+    if (!pinned) return
     let alive = true
     cached(klineCache, code, () => api.marketCloudKline(code)).then(
       (k) => { if (alive) setKline({ code, data: k, error: false }) },
       () => { if (alive) setKline({ code, data: null, error: true }) },
     )
     return () => { alive = false }
-  }, [code])
+  }, [code, pinned])
 
   useEffect(() => {
-    if (!sector) return
+    if (!sector || !pinned) return
     let alive = true
     cached(sectorCache, sectorKey, () => api.marketCloudSector(sector.code)).then(
       (s) => { if (alive) setMembers({ key: sectorKey, data: s }) },
       () => { if (alive) setMembers({ key: sectorKey, data: null }) },
     )
     return () => { alive = false }
-  }, [sector, sectorKey])
+  }, [sector, sectorKey, pinned])
 
   const k = kline?.code === code ? kline : null
   const kd = useMemo(() => (k?.data ? klineData(k.data) : null), [k])
@@ -138,8 +141,8 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
   const lastDate = k?.data?.dates.at(-1)
 
   return (
-    <section className={`cloud-tip ${pinned ? 'is-pinned' : ''}`} data-ux-block="cloud-tooltip" data-sort={sort} data-pinned={pinned ? 'true' : 'false'} aria-label={`${stock.name} ${stock.code} 浮窗`}>
-      {/* 工具行固定显示、文字不随固定状态变化（固定与否只看边框和图钉颜色），浮窗内容在固定前后保持一致。 */}
+    <section className={`cloud-tip ${pinned ? 'is-pinned' : 'is-compact'}`} data-ux-block="cloud-tooltip" data-sort={sort} data-pinned={pinned ? 'true' : 'false'} aria-label={`${stock.name} ${stock.code} 浮窗`}>
+      {/* 工具行固定显示、文字不随固定状态变化（固定与否看边框和图钉颜色）；没固定时只有头部，固定后展开日 K 与排行。 */}
       <div className="cloud-tip-bar">
         <button type="button" className={`cloud-tip-pin ${pinned ? 'is-on' : ''}`} aria-pressed={pinned} aria-label={pinned ? '取消固定浮窗（Space）' : '固定浮窗（Space）'} title={pinned ? '已固定：移开鼠标也不会变（Space 取消）' : '按 Space 固定'} onClick={onPin}>
           <Pin size={12} aria-hidden />
@@ -166,8 +169,10 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
       <div className="cloud-tip-meta">
         总市值 {stock.mv != null ? moneyText(stock.mv) : '缺估值'} · 成交额 {moneyText(stock.amount)}{stock.amp != null ? ` · 振幅 ${(stock.amp * 100).toFixed(2)}%` : ''}
       </div>
-      {stock.approx && <p className="cloud-tip-note">这只股票缺{stock.mv == null ? '总市值' : '所选口径的数值'}（多为北交所），云图里的面积按成交额折算。</p>}
+      {stock.approx && <p className="cloud-tip-note">缺{stock.mv == null ? '总市值' : '所选口径的数值'}，面积按成交额折算</p>}
+      {!pinned && <div className="cloud-tip-more">按 Space 固定，展开日 K 与同行业排行</div>}
 
+      {pinned && <>
       <div className="cloud-tip-k">
         <div className="cloud-tip-cap">日 K · MA5 / MA10 / MA30 · 成交量{lastDate ? ` · 截至 ${lastDate.slice(5)}` : ''}<span className="text-[var(--ink-3)]"> · 本地日线，不复权</span></div>
         {kd ? (
@@ -214,6 +219,7 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
         Space 固定 / 取消固定 · S / Shift+S 切排序 · Enter 进看盘 · Esc 关闭
         <span className="ml-auto">{!sec ? '迷你分时加载中…' : !sec.available ? '迷你分时暂不可用' : !hasSpark ? '今天的迷你分时还没有记录（服务启动后从下一个交易分钟开始记）' : `迷你分时每分钟一点${live ? '' : '（已收盘）'}`}</span>
       </footer>
+      </>}
     </section>
   )
 }
