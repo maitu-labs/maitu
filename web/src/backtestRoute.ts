@@ -1,7 +1,14 @@
 import { parsePrefill } from './multiFactor'
 
-// 多策略组合在研究区（#/research/combo），不再是回测工作台。
-export type Workbench = 'thermo' | 'custom' | 'rotation' | 'multifactor'
+// v5 W8（方案 5.3、6.6）：温度计实验室（lab，参数网格）和多策略母组合（combo）迁进策略回测，成为第 5、6 个工作台。
+export type Workbench = 'thermo' | 'custom' | 'rotation' | 'multifactor' | 'lab' | 'combo'
+
+const WORKBENCHES: readonly Workbench[] = ['thermo', 'custom', 'rotation', 'multifactor', 'lab', 'combo']
+
+/** 地址里的 workbench 参数是不是认得的工作台（thermo 是缺省，地址里不写）。 */
+export function isWorkbench(value: string | null | undefined): value is Workbench {
+  return WORKBENCHES.includes(value as Workbench)
+}
 
 /** v4 P12：自定义回测的预填标的（P13 命令面板“回测这只”生成 ?target=stock:600519）。 */
 export type BacktestTarget = { kind: 'stock' | 'fund'; code: string }
@@ -17,7 +24,7 @@ export function parseBacktestQuery(search: string) {
   const query = new URLSearchParams(search)
   const tab = query.get('workbench')
   const target = parseBacktestTarget(query.get('target'))
-  const workbench: Workbench = tab === 'custom' || tab === 'rotation' || tab === 'multifactor' ? tab : !tab && target ? 'custom' : 'thermo'
+  const workbench: Workbench = tab !== 'thermo' && isWorkbench(tab) ? tab : !tab && target ? 'custom' : 'thermo'
   const id = Number(query.get('strategy'))
   const strategyId = Number.isSafeInteger(id) && id > 0 ? id : undefined
   const pool = workbench === 'rotation' ? [...new Set((query.get('universe') ?? '').split(',').filter(code => /^\d{6}$/.test(code)))].slice(0, 12) : []
