@@ -6,7 +6,7 @@
 // 每页 SWITCH_ROUNDS 轮，输出中位数与 P75。每次切换同时记下点击到关键区块之间发出的接口请求（路径与耗时），
 // 用来找“多出来的一次串行往返”。
 //
-// 环境变量：PLAYWRIGHT_DIR、MT_BASE_URL、MT_PASSWORD（只在内存中使用）同 perf.mjs；
+// 环境变量：PLAYWRIGHT_DIR、MT_BASE_URL、MT_SESSION 或 MT_PASSWORD（只在内存中使用）同 perf.mjs；
 //   SWITCH_ROUNDS  每页轮数，默认 3
 //   SWITCH_PAGES   默认 signals,screener,news,cloud
 //   UX_OUT_DIR     输出目录（写 switch.json），默认系统临时目录
@@ -16,7 +16,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { PERF_PAGES } from './perf.mjs'
+import { loginState, missingAuthEnv, PERF_PAGES } from './perf.mjs'
 import { shanghaiStamp } from './checks.mjs'
 
 /** 顶栏入口的文字（宽屏 1440 下都在顶栏，不在“更多”里）。 */
@@ -73,9 +73,8 @@ async function timedSwitch(page, key, hover) {
 
 async function main() {
   const env = process.env
-  for (const name of ['PLAYWRIGHT_DIR', 'MT_BASE_URL', 'MT_PASSWORD']) {
-    if (!env[name]) { console.error(`缺少环境变量 ${name}`); process.exit(2) }
-  }
+  const missing = missingAuthEnv(env)
+  if (missing.length) { console.error(`缺少环境变量 ${missing.join('、')}`); process.exit(2) }
   const require = createRequire(join(resolve(env.PLAYWRIGHT_DIR), 'package.json'))
   const { chromium } = require('playwright')
   const BASE = env.MT_BASE_URL.replace(/\/+$/, '')
@@ -87,11 +86,7 @@ async function main() {
   const options = { viewport: { width: 1440, height: 900 }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', colorScheme: 'dark' }
   const results = []
   try {
-    const loginCtx = await browser.newContext(options)
-    const res = await loginCtx.request.post(`${BASE}/api/auth/login`, { data: { password: env.MT_PASSWORD } })
-    if (!res.ok()) throw new Error(`登录失败：HTTP ${res.status()}`)
-    const storageState = await loginCtx.storageState()
-    await loginCtx.close()
+    const storageState = await loginState(browser, options, BASE, env)
     for (let round = 0; round < rounds; round++) {
       for (const key of keys) {
         // 每页一个新上下文：“首次切换”不吃上一页留下的缓存。

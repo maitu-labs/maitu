@@ -18,7 +18,9 @@ const SEC_LINK = 'a[href*="#/quote"],a[href*="#/watch"]'
 // v4 场景用到的定位与常量
 const NAV_LINK = (label) => [`[data-ux-block="top-nav"] a:has-text("${label}")`, `nav[aria-label="一级导航"] a:has-text("${label}")`, `header a:has-text("${label}")`]
 const CLOUD_ROOT = ['[data-ux-block="cloud"]', '[data-ux-block="cloud-map"]']
-const AI_CITES = ':is([data-ux-block="ai-insight"]) :is([data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby])'
+// 可核对的引用：v5（D2a）是 EvidenceText 的淡虚线数字与 ※（[data-evidence]，aria-describedby 指向 role=tooltip，悬停“来源 · 原值 · 时间”），
+// 不一定在 ai-insight 卡片里（今日速览、个股“今天发生了什么”）；v4 是 AIInsight 的引用小按钮。
+const AI_CITES = 'main [data-evidence], :is([data-ux-block="ai-insight"]) :is([data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby])'
 const AI_VERDICT = { cited: '带引用', rule: '规则摘要', unmarked: '未标注' }
 const NL_SCREEN = '市值 100 亿以上、股息率 3% 以上、近 20 天没怎么跌的银行股'
 const PALETTE_QUERIES = [
@@ -27,10 +29,28 @@ const PALETTE_QUERIES = [
   { q: '问 AI 这只为什么跌', expect: /问\s*AI|AI/, want: '问 AI，带当前页面上下文打开抽屉' },
 ]
 // 插件、美股、同花顺场景（Z1）用到的定位与常量
-const US_HASH = (code) => `#/watch?kind=us&code=${encodeURIComponent(code)}`
-const US_TAB = ['.wtabs a:has(.tag-us)', 'a[title*="美股看盘"]']
+// v5 W2/W4：美股是独立页面 #/us（旧的 #/watch?kind=us 会跳过去），入口是顶栏市场组的“美股”；看盘页签上不再有“美股”。
+const US_HASH = (code) => `#/us?code=${encodeURIComponent(code)}`
+const US_TAB = [...NAV_LINK('美股'), '[data-ux-block="top-nav"] a[href^="#/us"]', '.wtabs a:has(.tag-us)', 'a[title*="美股看盘"]']
+// 美股的授权说明：v4 写“非交易所授权数据”；v5（方案 6.3）并进报价头的来源标签“腾讯 · 数据授权说明”，原文在它的悬停里。
+const US_LICENSE = /非交易所授权|数据授权说明/
+// 美股链接：v5 指向 #/us 或 #/us?code=…，v4 指向 #/watch?kind=us&code=…。
+const US_SEC_LINK = 'a[href^="#/us"], a[href*="kind=us"]'
 const OVERNIGHT = ['[data-ux-block="overnight-us"]', 'section[aria-label="隔夜美股"]']
 const SITUATIONS = ['[data-ux-block="situations"]', 'section[aria-label="今天哪些股票有情况"]']
+// v5（方案 6.1）：同花顺的“今天哪些股票有情况”卡改成今日右栏“该做什么”里的“涨停连板”标签，点开才渲染（data-ux-block=situations）。
+const SITUATIONS_TAB = ['#today-tab-limit:has-text("涨停连板")', '[role=tab]:has-text("涨停连板")']
+// 打开今日右栏的“涨停连板”标签（有这个标签时）；返回是否点到了。
+async function openSituationsTab(h) {
+  const tab = await h.find(SITUATIONS_TAB, { timeout: 3000 })
+  if (!tab) return false
+  if ((await tab.getAttribute('aria-selected')) !== 'true') await h.click(tab, '点今日右栏“涨停连板”标签')
+  return true
+}
+// 首页有没有同花顺的“今天哪些股票有情况”：v5 是右栏的“涨停连板”标签，v4 是单独一张卡。
+async function situationsSeen(h) {
+  return !!(await h.find(SITUATIONS_TAB, { timeout: 1500 })) || !!(await h.find(SITUATIONS, { timeout: 500 }))
+}
 const PLUGIN_MARKET = ['[data-ux-block="plugin-market"]']
 const PALETTE_INPUT = ['dialog[aria-label="投研命令面板"] [role=combobox]', '[role=dialog] [role=combobox]', 'dialog[open] input']
 // 读盘区块里“只作描述”的说法（U3：美股五因子未通过回测），以及不该出现的买入字样。
@@ -220,7 +240,9 @@ const V4_SCENARIOS = [
         await h.goto('#/today')
         const text = await h.page.locator('main').innerText().catch(() => '')
         const temp = /\d+(?:\.\d+)?\s*°/.test(text)
-        const pos = /仓位[^\n]{0,12}?\d{1,3}\s*%/.test(text)
+        // v5 右栏“仓位建议”卡的大字（.advice-num，例如“100%”）；v4 是“仓位 … 60%”一行文字。
+        const advice = await h.page.locator('[data-ux-block="position"] .advice-num').first().innerText().catch(() => '')
+        const pos = /\d{1,3}\s*%/.test(advice) || /仓位[^\n]{0,12}?\d{1,3}\s*%/.test(text)
         h.note(`${m} 分钟：温度${temp ? '有值' : '无值'}、仓位${pos ? '有值' : '无值'}、初始化进度${/初始化|正在准备|进度/.test(text) ? '可见' : '不可见'}`)
         await h.shotThemes(`t${m}m`)
         if (temp && pos && ready == null) ready = m
@@ -585,10 +607,11 @@ const V4_SCENARIOS = [
     dims: ['A', 'B', 'D', 'H'],
     title: '看加密和 Polymarket',
     phase: 'any',
-    pass: '顶栏 1 次点击到“加密与预测”；Polymarket 不是空页（有事件列表，或写清缺什么并能一键补）',
+    pass: '顶栏 1 次点击到“加密”（v4 叫“加密与预测”）；Polymarket 不是空页（有事件列表，或写清缺什么并能一键补）',
     async run(h) {
       await h.goto('#/today')
-      let entry = await h.find(NAV_LINK('加密与预测'), { timeout: 3000 })
+      // v5（D5、W2）：一级入口在顶栏市场组，叫“加密”；v4 叫“加密与预测”。
+      let entry = await h.find([...NAV_LINK('加密'), ...NAV_LINK('加密与预测')], { timeout: 3000 })
       if (!entry) {
         // P5：宽度不到 1440 时“加密与预测”折进“更多 ▾”（data-ux-block=top-nav-more）。
         const more = await h.find(['[data-ux-block="top-nav-more"] button', 'nav[aria-label="一级导航"] button:has-text("更多")'], { timeout: 1000 })
@@ -598,13 +621,13 @@ const V4_SCENARIOS = [
         }
       }
       if (entry) {
-        await h.click(entry, '点顶栏“加密与预测”')
-        h.clue('H', `顶栏 ${h.clicks} 次点击到“加密与预测”`)
+        await h.click(entry, '点顶栏“加密”')
+        h.clue('H', `顶栏 ${h.clicks} 次点击到“加密”`)
         await h.shot('markets')
-        await h.check('加密与预测落地页')
+        await h.check('加密落地页')
       } else {
-        h.markStatus('not-live', '顶栏“加密与预测”一级入口（P5）')
-        h.clue('H', '顶栏没有“加密与预测”；现状在“研究 ▾”菜单里（2 次点击）')
+        h.markStatus('not-live', '顶栏“加密”一级入口（v5 市场组）')
+        h.clue('H', '顶栏没有“加密”入口')
       }
       // v5 W11b：“加密行情 ｜ Polymarket”是页内分段（加密页左栏顶部，data-ux-block=workspace-segment 里的单选按钮）。
       const tab = entry ? await h.find(['[data-ux-block="workspace-segment"] button:has-text("Polymarket")', '[role=tab]:has-text("Polymarket")', 'main a:has-text("Polymarket")'], { timeout: 2000 }) : null
@@ -700,7 +723,7 @@ const V4_SCENARIOS = [
     dims: ['A', 'B', 'C', 'E'],
     title: '美股看盘：一只 ETF 和一个指数的报价、K 线与读盘',
     phase: 'any',
-    pass: '看盘页签 1 次点击进美股；报价旁写明数据来源性质（非交易所授权）；读盘区块写明“评分未通过回测，仅作描述”，不出现“可买”；指数不给风险地图',
+    pass: '顶栏“美股”1 次点击进美股（v4 是看盘页签）；报价旁写明数据来源性质（v5：来源标签“数据授权说明”；v4：非交易所授权）；读盘区块写明“评分未通过回测，仅作描述”，不出现“可买”；指数不给风险地图',
     async run(h) {
       const status = await h.apiJSON('/api/us/status')
       if (status?.installed !== true) {
@@ -709,8 +732,8 @@ const V4_SCENARIOS = [
       }
       await h.goto(`#/watch?code=${h.code}`)
       const tab = await h.find(US_TAB, { timeout: 4000 })
-      if (tab) await h.click(tab, '点看盘页签上的“美股”')
-      else h.note('看盘页签上没有“美股”入口')
+      if (tab) await h.click(tab, '点顶栏“美股”（v4：看盘页签上的“美股”）')
+      else h.note('顶栏和看盘页签上都没有“美股”入口')
       const codes = (process.env.UX_US_CODES || 'QQQ,SPX').split(',').map((s) => s.trim()).filter(Boolean)
       for (const [i, code] of codes.entries()) {
         await h.goto(US_HASH(code))
@@ -720,7 +743,7 @@ const V4_SCENARIOS = [
         await h.shot(`us-${code}`)
         const quote = await h.blockText('us-quote')
         h.note(`${code} 报价头：「${(quote ?? '未标记').slice(0, 120)}」`)
-        h.note(`${code}：数据来源角标${(await h.textVisible(/非交易所授权/)) ? '可见' : '首屏不可见'}`)
+        h.note(`${code}：数据来源与授权说明${(await h.textVisible(US_LICENSE)) ? '可见' : '首屏不可见'}`)
         const readbar = await h.find(['[data-ux-block="us-readbar"]'], { timeout: 4000 })
         if (readbar) {
           await h.waitLoaded(readbar, 20000)
@@ -788,9 +811,13 @@ const V4_SCENARIOS = [
       await h.shot('overnight', { locator: card })
       const text = (await card.innerText().catch(() => '')).replace(/\s+/g, ' ')
       h.note(`卡片文字：${text.slice(0, 200)}`)
-      h.note(`美东收盘日${/美东\s*\d{2}-\d{2}\s*收盘/.test(text) ? '已写明' : '没写'}；数据性质${/非交易所授权/.test(text) ? '已写明' : '没写'}`)
+      // v5：数据性质写在页脚“美股非交易所授权数据”一处（每页一次，方案 4.5 白名单），卡片本身只留数字。
+      const license = US_LICENSE.test(text) || US_LICENSE.test(await h.page.locator('main .disclaimer').innerText().catch(() => ''))
+      h.note(`美东收盘日${/美东\s*\d{2}-\d{2}\s*收盘/.test(text) ? '已写明' : '没写'}；数据性质${license ? '已写明' : '没写'}`)
       await h.check('隔夜美股卡', card)
-      const item = card.locator('a[href*="kind=us"]').nth(1)
+      // v5 的隔夜美股是一整行链接（点进 #/us）；v4 卡片里每一项是一个链接（取第二个，第一个是标题）。
+      const items = card.locator(US_SEC_LINK)
+      const item = (await items.count()) > 1 ? items.nth(1) : items.first()
       if (await item.count()) {
         const label = (await item.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
         await h.click(item, `点隔夜美股卡里的「${label}」`)
@@ -816,7 +843,7 @@ const V4_SCENARIOS = [
       const expect = (label, seen, want) => h.note(`${label}：${seen ? '出现' : '没有'}${seen === want ? '（符合预期）' : '（不符合预期）'}`)
       // 1. 看盘页签与看盘搜索
       await h.goto(`#/watch?code=${h.code}`)
-      expect('看盘页签“美股”', !!(await h.find(US_TAB, { timeout: 2500 })), usOn)
+      expect('顶栏 / 看盘页签“美股”', !!(await h.find(US_TAB, { timeout: 2500 })), usOn)
       const search = await h.find(['.wtabs input', 'input[aria-label*="搜索"]'], { timeout: 2000 })
       if (search) {
         await search.fill('AAPL')
@@ -851,7 +878,7 @@ const V4_SCENARIOS = [
       if (!usOn) expect('首页“隔夜美股”卡', overnight, false)
       else h.note(`首页“隔夜美股”卡：${overnight ? '出现' : '没有（不在显示时段时正常）'}`)
       const situations = await h.apiJSON('/api/home/situations')
-      const sitSeen = !!(await h.find(SITUATIONS, { timeout: 1500 }))
+      const sitSeen = await situationsSeen(h)
       h.note(`首页“今天哪些股票有情况”（同花顺）：${sitSeen ? '出现' : '没有'}；接口 available=${situations?.available ?? '—'}`)
       h.note(`首页“盘中异动”：${(await h.find(UNUSUAL, { timeout: 1500 })) ? '出现' : '没有'}`)
       await h.shot('today', { fullPage: true })
@@ -977,7 +1004,7 @@ const V4_SCENARIOS = [
       await h.check('插件页（同花顺未配置）')
       await h.goto('#/today')
       await h.scrollThrough()
-      h.note(`首页：“今天哪些股票有情况”${(await h.find(SITUATIONS, { timeout: 1500 })) ? '出现' : '没有'}；“盘中异动”${(await h.find(UNUSUAL, { timeout: 1500 })) ? '出现' : '没有'}`)
+      h.note(`首页：“今天哪些股票有情况”（涨停连板）${(await situationsSeen(h)) ? '出现' : '没有'}；“盘中异动”${(await h.find(UNUSUAL, { timeout: 1500 })) ? '出现' : '没有'}`)
       await h.shot('today', { fullPage: true })
       await h.check('首页（同花顺未配置）')
       await h.goto(`#/watch?code=${h.code}`)
@@ -1001,6 +1028,8 @@ const V4_SCENARIOS = [
     async run(h) {
       const sit = await h.apiJSON('/api/home/situations')
       await h.goto('#/today')
+      // v5：卡片改成今日右栏的“涨停连板”标签，先点开（1 次点击）。
+      if (await openSituationsTab(h)) h.note(`今日右栏有“涨停连板”标签（${h.clicks} 次点击打开）`)
       const card = await h.find(SITUATIONS, { timeout: 8000, scroll: true })
       if (!card) {
         h.markStatus('not-observed', `首页没有“今天哪些股票有情况”卡片（接口 available=${sit?.available ?? '—'}）：同花顺插件没装、没填 Key 或还没同步成功`)
@@ -1014,7 +1043,9 @@ const V4_SCENARIOS = [
       await h.shot('page', { keepScroll: true })
       const text = (await card.innerText().catch(() => '')).replace(/\s+/g, ' ')
       h.note(`卡片文字：${text.slice(0, 240)}`)
-      h.note(`署名：${/数据由同花顺金融数据 API 提供/.test(text) ? '有' : '没有'}；数据时间：${/数据时间/.test(text) ? '有' : '没有'}`)
+      // v5：数据时间和封板率收在结论行与署名的悬停（title）里，不常驻。
+      const titles = await card.evaluate((el) => Array.from(el.querySelectorAll('[title]')).map((x) => x.getAttribute('title')).join(' ')).catch(() => '')
+      h.note(`署名：${/数据由同花顺金融数据 API 提供/.test(text) ? '有' : '没有'}；数据时间：${/数据时间/.test(text) ? '常驻' : /数据时间/.test(titles) ? '在悬停里' : '没有'}`)
       await h.check('同花顺首页卡', card)
       const link = card.locator(SEC_LINK).first()
       if (await link.count()) {

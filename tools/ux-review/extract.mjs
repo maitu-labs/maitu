@@ -155,11 +155,12 @@ export function extractPage(args) {
     if (card && card !== document.body) aiRoots.add(card)
   }
   // 引用：P2 的 AIInsight 把每个 [F#] 渲染成带 aria-describedby 的小按钮（指向 role=tooltip 的原值、日期、来源）；
+  // v5（D2a）起改成 EvidenceText 的淡虚线数字与 ※ 标记（[data-evidence]，悬停是 role=tooltip 的“来源 · 原值 · 时间”）。
   // 也认 data-cite / data-citation / ai-cite / sup。模式：P2 在卡片头上标 data-insight-mode="ai|rule"。
   const aiCards = Array.from(aiRoots).map((card) => {
     const modeEl = card.querySelector('[data-insight-mode]')
     const source = (modeEl && modeEl.getAttribute('data-insight-mode')) || card.getAttribute('data-ai-source') || ''
-    const cites = Array.from(card.querySelectorAll('[data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby]'))
+    const cites = Array.from(card.querySelectorAll('[data-evidence],[data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby]'))
       .filter((el) => !el.matches('button[aria-describedby]') || !!document.getElementById(el.getAttribute('aria-describedby') || '')?.matches('[role=tooltip]'))
     return {
       where: whereOf(card) || clean(card.getAttribute('aria-label') || ''),
@@ -354,6 +355,9 @@ export function extractV5(args) {
     '[role=tooltip]', 'pre', 'code', 'kbd', 'svg', 'canvas',
     '[data-ux-block="notification"]', '[data-ux-block="notification-collapsed"]',
     '[data-ux-block="news-item"]', '[data-ux-block="news-detail"]',
+    // v5 F2（复评 P2-12）：今日“我的”栏每只股票的原因徽章（「资讯：…」「涨 3.2%」等，接口 home_myday 给的原因）是数据，
+    // 和证券名同口径排除；否则有资讯的股票越多，今日页的小字计数越高。
+    '[data-ux-block="my-day"] .reasons',
   ].join(',')
   const blockOf = (el) => {
     let node = el
