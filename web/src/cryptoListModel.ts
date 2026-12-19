@@ -77,10 +77,20 @@ export function undoFollow(latest: readonly string[], change: { kind: 'add' | 'r
   return out
 }
 
-/** 成交额前 n 的快捷加入：从接口给的清单里去掉已关注的，按 24h 成交额从高到低。 */
+/**
+ * 锚定美元的稳定币对（USDC/USDT 这类）：计价是美元类、且交易所给的 24h 最高最低都在 0.98–1.02 之间。
+ * 它们成交额常年靠前，但不是要看行情的币，快捷加入里跳过（搜索里照常能找到）。只看接口给的高低价，不写死币种名单。
+ */
+export function isPeggedStable(it: CryptoSymbolItem): boolean {
+  if (it.quote !== 'USDT' && it.quote !== 'USDC' && it.quote !== 'USD') return false
+  const { high24h: hi, low24h: lo } = it
+  return hi != null && lo != null && hi <= 1.02 && lo >= 0.98
+}
+
+/** 成交额前 n 的快捷加入：从接口给的清单里去掉已关注的和锚定美元的稳定币对，按 24h 成交额从高到低。 */
 export function quickAddCandidates(items: readonly CryptoSymbolItem[], followed: readonly string[], n = 8): CryptoSymbolItem[] {
   return items
-    .filter((it) => !followed.includes(it.symbol) && it.quoteVolume24h != null && it.quoteVolume24h > 0)
+    .filter((it) => !followed.includes(it.symbol) && it.quoteVolume24h != null && it.quoteVolume24h > 0 && !isPeggedStable(it))
     .sort((a, b) => (b.quoteVolume24h ?? 0) - (a.quoteVolume24h ?? 0))
     .slice(0, n)
 }

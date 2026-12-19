@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   chartState, fmtPairPrice, fmtTurnover, followAdd, followMove, followRemove, keyLevels, normalizeQuery, pairLabel, pairQuote,
-  quickAddCandidates, splitPair, submitTarget, undoFollow,
+  isPeggedStable, quickAddCandidates, splitPair, submitTarget, undoFollow,
 } from './cryptoListModel.ts'
 
 const item = (symbol, extra = {}) => {
@@ -43,13 +43,17 @@ test('follow list keeps at least one symbol and undoes only the step taken', () 
   assert.deepEqual(undoFollow(['BTCUSDT'], { kind: 'add', symbol: 'BTCUSDT' }), ['BTCUSDT'], 'never undo into an empty list')
 })
 
-test('quick add takes the top 8 unfollowed pairs by 24h turnover', () => {
+test('quick add takes the top 8 unfollowed pairs by 24h turnover, skipping dollar-pegged stablecoins', () => {
   const items = Array.from({ length: 12 }, (_, i) => item(`C${i}USDT`, { quoteVolume24h: (i + 1) * 1e6 }))
   items.push(item('NOVOLUSDT'))
+  items.push(item('USDCUSDT', { quoteVolume24h: 9e9, high24h: 1.0004, low24h: 0.9996 }))
+  items.push(item('BTCUSDC', { quoteVolume24h: 8e9, high24h: 92000, low24h: 89000 }))
   const top = quickAddCandidates(items, ['C11USDT'])
   assert.equal(top.length, 8)
-  assert.equal(top[0].symbol, 'C10USDT')
-  assert.ok(!top.some((it) => it.symbol === 'C11USDT' || it.symbol === 'NOVOLUSDT'))
+  assert.equal(top[0].symbol, 'BTCUSDC')
+  assert.equal(top[1].symbol, 'C10USDT')
+  assert.ok(!top.some((it) => it.symbol === 'C11USDT' || it.symbol === 'NOVOLUSDT' || it.symbol === 'USDCUSDT'))
+  assert.equal(isPeggedStable(item('ETHBTC', { high24h: 1.01, low24h: 0.99 })), false, 'only dollar quotes count as pegged')
 })
 
 test('row quote prefers live ticks, then the exchange ticker, then local closes, never mixing sources', () => {

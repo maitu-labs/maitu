@@ -40,7 +40,7 @@
   .crypto-more-label { color: var(--ink-3); font-size: 11px; }
 
   .crypto-notes { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 12px; border-bottom: 1px solid var(--line); background: var(--bg-subtle); color: var(--ink-2); font-size: 12px; }
-  .crypto-chart { flex: 1 1 auto; min-height: 200px; overflow: hidden; padding: 4px 8px; }
+  .crypto-chart { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 200px; overflow: hidden; padding: 4px 8px; }
   .crypto-chart-empty { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; }
 
   /* ---- 下方面板 ---- */
@@ -58,5 +58,5 @@
   .crypto-levels { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0; padding: 8px 12px; }
   .crypto-levels > div { padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
   .crypto-levels dt { color: var(--ink-3); font-size: 11px; }
-  .crypto-levels dd { margin: 2px 0 0; color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; word-break: break-all; }
+  .crypto-levels dd { margin: 2px 0 0; color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: normal; }
 }

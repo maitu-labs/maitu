@@ -94,7 +94,7 @@ export const MARKETS_HELP: Record<string, HelpEntry> = {
   },
   'crypto-list': {
     title: '交易对列表',
-    what: '左栏：已关注、USDT、其他计价三类；搜索全部交易对，★ 加入或取消关注，已关注可以拖动排序，底部是成交额前 8 的快捷加入。',
+    what: '左栏：已关注、USDT、其他计价三类；搜索全部交易对，★ 加入或取消关注，已关注可以拖动排序，底部是成交额前 8 的快捷加入（跳过锚定美元的稳定币对）。',
     aim: 'buy',
     helps: '加一个币不用再改文本框：搜索后点一下就加入并开始回填，几分钟后就有 K 线。',
     source: '交易所清单来自币安 exchangeInfo、OKX instruments（缓存 24 小时），按 24h 成交额排序；取不到时只显示已关注。',

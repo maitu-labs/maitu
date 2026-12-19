@@ -678,7 +678,7 @@ export default function Crypto() {
             ))}
           </div>
           <TechnicalControls settings={technical} onChange={setTechnical} />
-          <details ref={moreMenuRef} className="crypto-more" data-ux-block="crypto-more">
+          <details ref={moreMenuRef} className="crypto-more" data-ux-block="crypto-more" data-help-key="crypto-more">
             <summary aria-label="更多：告警、图表引擎、交易所与代理、帮助" title="告警、图表引擎、交易所与代理、这页怎么用"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></summary>
             <div className="crypto-more-menu" role="group" aria-label="更多">
               {symbol && <SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 justify-start px-2.5 text-xs" />}
@@ -725,6 +725,7 @@ export default function Crypto() {
               palette={palette}
               data={kline}
               height={chartHeight}
+              fill // TradingView 渲染器撑满图表区（OHLC 信息条换行、底部署名都算在内）；ECharts 渲染器按 height
               seriesKey={`${symbol}:${interval}:${venue}:${market}`}
               onReachLeft={loadOlder}
               loadingMore={loadingMore}
@@ -744,9 +745,12 @@ export default function Crypto() {
   )
 
   const bottomBar = (
-    <div className="flex items-center gap-1" role="tablist" aria-label="资料">
+    <div className="flex items-center gap-1">
+      <HelpTip helpKey="terminal-bottom" label="下方资料面板" />
+      <div className="flex items-center gap-1" role="tablist" aria-label="资料">
       <button type="button" role="tab" aria-selected={bottomTab === 'perp'} className={`crypto-btab ${bottomTab === 'perp' ? 'on' : ''}`} onClick={() => setBottomTab('perp')}>合约指标</button>
       <button type="button" role="tab" aria-selected={bottomTab === 'archive'} className={`crypto-btab ${bottomTab === 'archive' ? 'on' : ''}`} onClick={() => setBottomTab('archive')}>归档状态</button>
+      </div>
     </div>
   )
 
