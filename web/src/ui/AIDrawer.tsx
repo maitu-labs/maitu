@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { History, Maximize2, Minimize2, RotateCcw, Sparkles, X } from 'lucide-react'
 import {
@@ -79,12 +79,33 @@ export default function AIDrawer({ onClose, open = true, ask }: { onClose: () =>
   // 关上抽屉时退出全屏，下次打开回到窄抽屉。
   useEffect(() => { if (!open) setFull(false) }, [open])
 
-  // 重新打开、切换全屏、配置确认可用时把焦点放回输入框。
+  // 重新打开、切换全屏、配置确认可用时把焦点放回输入框；进入全屏时输入框不可用（没配模型）就把焦点放在全屏层上，
+  // 退出全屏时还给“全屏”按钮，键盘用户不会丢焦点。
+  const fullButton = useRef<HTMLButtonElement>(null)
+  const wasFull = useRef(false)
   useEffect(() => {
-    if (!open || config === 'loading' || config === 'no') return
+    if (!open) return
     const host = full ? fullRoot.current : root.current
-    host?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true })
+    const input = config !== 'loading' && config !== 'no' ? host?.querySelector<HTMLTextAreaElement>('textarea:not(:disabled)') : null
+    if (input) input.focus({ preventScroll: true })
+    else if (full) fullRoot.current?.focus({ preventScroll: true })
+    else if (wasFull.current) fullButton.current?.focus({ preventScroll: true })
+    wasFull.current = full
   }, [open, config, full, view])
+
+  // Esc 先退出全屏（不关抽屉）。在 window 捕获阶段处理并 preventDefault：外壳在冒泡阶段的 Esc 监听看到 defaultPrevented 就不再关抽屉，
+  // 不管焦点此刻在全屏层里还是还在抽屉的按钮上。确认框等原生 dialog 里的 Esc 交给它们自己处理。
+  useEffect(() => {
+    if (!open || !full) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.target instanceof Element && event.target.closest('dialog[open]')) return
+      event.preventDefault()
+      setFull(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [open, full])
 
   // ⌘K 带来的问题：配置确认后再发（读取中先等着，没配置就留在提示里）。
   const handled = useRef(0)
@@ -159,13 +180,6 @@ export default function AIDrawer({ onClose, open = true, ask }: { onClose: () =>
     <AISessionList sessions={sessionsState.sessions} error={sessionsState.error} activeId={chat.sessionId} onOpen={openSession} onNew={reset} onDeleted={onDeleted} className={className} />
   )
 
-  const onFullKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    // Esc 先退出全屏（不关抽屉）；外壳的 Esc 监听看到 defaultPrevented 就不再关。
-    if (event.key !== 'Escape' || event.defaultPrevented) return
-    event.preventDefault()
-    setFull(false)
-  }
-
   return (
     <div ref={root} className="flex max-h-[calc(100vh-5.5rem)] min-h-0 flex-col">
       <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
@@ -183,7 +197,7 @@ export default function AIDrawer({ onClose, open = true, ask }: { onClose: () =>
           <button type="button" className="btn btn-ghost h-7 gap-1 px-2 text-xs" aria-pressed={view === 'sessions'} onClick={() => setView(view === 'sessions' ? 'chat' : 'sessions')}>
             <History className="h-3.5 w-3.5" aria-hidden />历史会话
           </button>
-          <button type="button" className="btn btn-ghost h-7 gap-1 px-2 text-xs" data-ux-block="ai-fullscreen" aria-label="全屏" aria-pressed={full} title="全屏（左栏是历史会话）" onClick={() => setFull(true)}>
+          <button ref={fullButton} type="button" className="btn btn-ghost h-7 gap-1 px-2 text-xs" data-ux-block="ai-fullscreen" aria-label="全屏" aria-pressed={full} title="全屏（左栏是历史会话）" onClick={() => setFull(true)}>
             <Maximize2 className="h-3.5 w-3.5" aria-hidden />全屏
           </button>
           <button type="button" className="btn btn-ghost h-7 px-2 text-xs" aria-label="关闭 AI 副驾" onClick={onClose}>
@@ -204,8 +218,8 @@ export default function AIDrawer({ onClose, open = true, ask }: { onClose: () =>
       )}
 
       {open && full && createPortal(
-        <div ref={fullRoot} role="dialog" aria-modal="true" aria-label="问 AI（全屏）" data-ai-fullscreen=""
-          className="fixed inset-0 z-[70] grid grid-cols-1 bg-[var(--bg)] md:grid-cols-[260px_minmax(0,1fr)]" onKeyDown={onFullKey}>
+        <div ref={fullRoot} role="dialog" aria-modal="true" aria-label="问 AI（全屏）" data-ai-fullscreen="" tabIndex={-1}
+          className="fixed inset-0 z-[70] grid grid-cols-1 bg-[var(--bg)] outline-none md:grid-cols-[260px_minmax(0,1fr)]">
           <aside className="hidden min-h-0 flex-col border-r border-[var(--line)] bg-[var(--panel)] p-3 md:flex">
             {sessionList('min-h-0 flex-1')}
           </aside>

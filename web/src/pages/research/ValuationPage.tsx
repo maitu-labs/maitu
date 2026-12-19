@@ -582,9 +582,10 @@ export default function ValuationPage() {
             <div><dt className="muted text-xs">模型估值档（V）</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{d.tier ? TIER_SHORT[d.tier] ?? d.tier : <MissingValue reason={valuationLacking} />}</dd></div>
             <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 flex items-center gap-2 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : <MissingValue reason={data.positionBlocked?.reason ?? valuationLacking} />}{modelHealth && modelHealth.sufficient !== false && <button type="button" className={`tag tag-${modelHealth.status === 'green' ? 'ok' : modelHealth.status === 'yellow' ? 'warn' : 'bad'}`} onClick={() => setHealthOpen((open) => !open)} aria-expanded={healthOpen}>模型体检</button>}</dd></div>
           </dl>
+          <HelpTip helpKey="valuation-summary" label="温度与估值概况" />
         </div>
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
-          <p className="m-0"><strong className="font-semibold">{PHASE_TEXT[data.phase ?? 'IDLE'] ?? '平稳观望'}</strong>{zone && <HoverTip tip={zone.advice}><span className="muted"> · {zone.label}</span></HoverTip>}</p>
+          <p className="m-0">{zone ? <HoverTip tip={zone.advice}><strong className="font-semibold">{PHASE_TEXT[data.phase ?? 'IDLE'] ?? '平稳观望'}</strong></HoverTip> : <strong className="font-semibold">{PHASE_TEXT[data.phase ?? 'IDLE'] ?? '平稳观望'}</strong>}</p>
           {data.position && <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {ruleNote ? <HoverTip tip={ruleNote}><span className="muted tabular-nums">股票 {posFinalPct}% · 现金 {Math.max(0, 100 - posFinalPct)}%（只看估值）</span></HoverTip>
               : <span className="muted tabular-nums">底仓 {posBasePct}% · 择时 {posOverlayPct > 0 ? '+' : ''}{posOverlayPct}% · 现金 {Math.max(0, 100 - posFinalPct)}%</span>}
