@@ -156,11 +156,12 @@ export function extractPage(args) {
   }
   // 引用：P2 的 AIInsight 把每个 [F#] 渲染成带 aria-describedby 的小按钮（指向 role=tooltip 的原值、日期、来源）；
   // v5（D2a）起改成 EvidenceText 的淡虚线数字与 ※ 标记（[data-evidence]，悬停是 role=tooltip 的“来源 · 原值 · 时间”）。
+  // v6 W0：data-evidence="backtest" / "live" 是来源标签（7.2 第 1 条），不是引用，不计入。
   // 也认 data-cite / data-citation / ai-cite / sup。模式：P2 在卡片头上标 data-insight-mode="ai|rule"。
   const aiCards = Array.from(aiRoots).map((card) => {
     const modeEl = card.querySelector('[data-insight-mode]')
     const source = (modeEl && modeEl.getAttribute('data-insight-mode')) || card.getAttribute('data-ai-source') || ''
-    const cites = Array.from(card.querySelectorAll('[data-evidence],[data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby]'))
+    const cites = Array.from(card.querySelectorAll('[data-evidence]:not([data-evidence="backtest"]):not([data-evidence="live"]),[data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby]'))
       .filter((el) => !el.matches('button[aria-describedby]') || !!document.getElementById(el.getAttribute('aria-describedby') || '')?.matches('[role=tooltip]'))
     return {
       where: whereOf(card) || clean(card.getAttribute('aria-label') || ''),
@@ -563,4 +564,139 @@ export function extractTopBar() {
     navBoxes: navItems.map((x) => ({ top: x.top, height: x.height })),
     height: Math.round(headerRect.height),
   }
+}
+
+/**
+ * v6 W0（方案 7.2 节）：来源标签、禁用词用的可见文本、策略卡、面板候选、调仓预览与整页高度。
+ * 判定在 checks.mjs 的 runV6Checks；口径见 docs/ux-review/README.md 第 8c 节。
+ * 在页面里执行（page.evaluate），所以不能引用外部变量。
+ */
+export function extractV6(args) {
+  const scoped = args && args.scopeSelector ? document.querySelector(args.scopeSelector) : null
+  const root = scoped || document.querySelector('main') || document.body
+  const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
+  const isVisible = (el) => {
+    if (!el || !el.getClientRects || el.getClientRects().length === 0) return false
+    const style = getComputedStyle(el)
+    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0.02
+  }
+  const docTop = (el) => Math.round(el.getBoundingClientRect().top + window.scrollY)
+  const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader]'
+
+  // 0. 整页高度（1440 宽下的文档高度，和整页截图同口径）。
+  const height = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)
+
+  // 1. 来源标签：表格单元格只看列头（含分组表头，按 colSpan 对齐）；不在表格里的看所在卡片。
+  const columnHeader = (cell) => {
+    const table = cell.closest('table')
+    const row = cell.closest('tr')
+    if (!table || !row) return ''
+    let col = 0
+    for (const c of Array.from(row.cells)) {
+      if (c === cell) break
+      col += c.colSpan || 1
+    }
+    const headRows = table.tHead ? Array.from(table.tHead.rows) : Array.from(table.rows).filter((r) => Array.from(r.cells).every((c) => c.tagName === 'TH') && r !== row)
+    const parts = []
+    for (const hr of headRows) {
+      let at = 0
+      for (const c of Array.from(hr.cells)) {
+        const span = c.colSpan || 1
+        if (col >= at && col < at + span) { parts.push(clean(c.innerText)); break }
+        at += span
+      }
+    }
+    return parts.join(' / ')
+  }
+  const evidence = []
+  for (const el of Array.from(root.querySelectorAll('[data-evidence="backtest"],[data-evidence="live"]')).filter(isVisible)) {
+    const cell = el.closest('td,th')
+    const card = cell ? null : el.closest('[data-strategy-card],[data-ux-block],.panel,section,article,[role=region]')
+    evidence.push({
+      kind: el.getAttribute('data-evidence'),
+      header: cell ? columnHeader(cell) : '',
+      card: card ? clean(card.innerText).slice(0, 3000) : '',
+      sample: clean(el.innerText).slice(0, 60),
+    })
+  }
+  const mixedCells = Array.from(root.querySelectorAll(CELL))
+    .filter((c) => c.querySelector('[data-evidence="backtest"]') && c.querySelector('[data-evidence="live"]'))
+    .map((c) => ({ text: clean(c.innerText).slice(0, 80) }))
+
+  // 2. 可见文本（禁用词）：innerText 不含 display:none 的折叠内容。
+  const text = String(root.innerText || '').slice(0, 300000)
+
+  // 3. 策略卡：名称、类型、来源、标的（data-sec 证券，或卡片文字里的 6 位代码及其所在元素的文字）。
+  const cards = Array.from(root.querySelectorAll('[data-strategy-card]')).filter(isVisible).map((card) => {
+    const pick = (sel) => {
+      const el = card.querySelector(sel)
+      return el ? clean(el.innerText) : ''
+    }
+    const secs = Array.from(card.querySelectorAll('[data-sec]')).filter(isVisible)
+      .map((el) => ({ attr: el.getAttribute('data-sec') || '', kind: el.getAttribute('data-sec-kind') || '', text: clean(el.innerText).slice(0, 80) }))
+    const codes = []
+    const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = walker.nextNode())) {
+      const host = node.parentElement
+      if (!host || host.closest('[data-sec]') || !isVisible(host)) continue
+      const m = String(node.nodeValue || '').match(/(?<![\d.:/\-,%])\d{6}(?![\d.:/\-,%])/g)
+      if (!m) continue
+      const ctx = clean((host.closest('li,tr,p,span,div') || host).innerText).slice(0, 80)
+      for (const code of m) codes.push({ code, context: ctx })
+    }
+    return {
+      key: card.getAttribute('data-strategy-card') || '',
+      name: pick('[data-strategy-name]') || pick('h2,h3,h4,[role=heading],strong'),
+      kind: pick('[data-strategy-kind]'),
+      source: pick('[data-strategy-source]'),
+      text: clean(card.innerText).slice(0, 600),
+      secs,
+      codes,
+    }
+  })
+
+  // 4. 面板候选：总是按结构取最外层的 .panel / section / article / role=region / data-ux-block，
+  //    不含页头、导航、对话框和浮层；不是 .panel 却包着 2 个以上 .panel 的（布局外壳）往里拆；矮于 24px 的不算。
+  //    另取最外层的 data-ux-panel：有标记时两种都数，标记不能把数字压低（判定在 checks.mjs 的 countPanels）。
+  const SKIP = 'header,nav,[role=navigation],dialog,[role=dialog],[role=tooltip],[role=menu],.page-head,[data-ux-block="notification"]'
+  const marked = Array.from(root.querySelectorAll('[data-ux-panel]')).filter(isVisible)
+    .filter((el) => !el.parentElement || !el.parentElement.closest('[data-ux-panel]'))
+  const CAND = '.panel,section,article,[role=region],[data-ux-block]'
+  const all = Array.from(root.querySelectorAll(CAND)).filter((el) => el !== root && isVisible(el) && !el.closest(SKIP))
+  const set = new Set(all)
+  const isWrapper = (el) => !el.classList.contains('panel') && el.querySelectorAll('.panel').length >= 2
+  const candidates = all.filter((el) => {
+    if (isWrapper(el)) return false
+    for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
+      if (set.has(p) && !isWrapper(p)) return false
+    }
+    return true
+  })
+  const groups = new Map()
+  const toBlock = (isMarked) => (el) => {
+    const r = el.getBoundingClientRect()
+    const parent = el.parentElement
+    if (!groups.has(parent)) groups.set(parent, groups.size)
+    const head = el.querySelector('.panel-head,h1,h2,h3,h4,[role=heading],strong')
+    const label = el.getAttribute('data-ux-panel') || el.getAttribute('aria-label') || el.getAttribute('data-ux-block') || (head ? clean(head.innerText) : clean(el.innerText).slice(0, 20))
+    return { label: clean(label).slice(0, 40), top: docTop(el), height: Math.round(r.height), group: groups.get(parent), marked: isMarked }
+  }
+  const panels = candidates.map(toBlock(false)).filter((b) => b.height >= 24)
+  const markedPanels = marked.map(toBlock(true)).filter((b) => b.height >= 24)
+
+  // 5. 调仓预览（W1a 的 RebalancePreview）：来源行、“不会动的持仓”行、“目标之外的持仓”块；没有标记时按文字找。
+  const previews = Array.from(document.querySelectorAll('[data-rebalance-preview]')).filter(isVisible).map((p) => {
+    const t = clean(p.innerText)
+    const other = p.getAttribute('data-other-holdings')
+    return {
+      source: !!p.querySelector('[data-preview-source],[data-rebalance-source]') || /来自策略|来源[:：]/.test(t),
+      protectedRow: !!p.querySelector('[data-preview-protected],[data-rebalance-protected]') || /不会动的持仓/.test(t),
+      outOfTarget: !!p.querySelector('[data-preview-out-of-target],[data-rebalance-out-of-target]') || /目标之外的持仓/.test(t),
+      otherHoldings: other == null || other === '' ? null : Number(other),
+      text: t.slice(0, 200),
+    }
+  })
+
+  return { height, evidence, mixedCells, text, cards, panels, markedPanels, previews }
 }
