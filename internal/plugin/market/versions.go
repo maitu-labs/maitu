@@ -278,6 +278,7 @@ func setupHint(kind plugin.Kind, fields []plugin.Field, cfg map[string]string, s
 
 // ProcessState 是插件卡片上的运行状态。插件按需懒启动：重启或改配置之后还没跑过、
 // 也没有通过安装时的健康检查（checked）时，写“未检查”，不能说“已就绪”。
+// “运行异常”只看 LastError：宿主只在插件自身出错（超时、崩溃、协议错误）时记它，调用方取消不记，插件之后正常应答即清空。
 func ProcessState(st ext.Status, checked bool) string {
 	switch {
 	case st.Disabled:

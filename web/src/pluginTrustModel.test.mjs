@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaultVersion, needsUnsignedConfirm, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel.ts'
+import { defaultVersion, needsUnsignedConfirm, pluginProcessError, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel.ts'
 
 test('signature badges: official / pinned are ok, unsigned warns, unknown shows nothing', () => {
   assert.equal(signatureBadge('official')?.text, '官方签名')
@@ -101,4 +101,15 @@ test('v5 W10: plugin card “打开 …” button comes from a static map; unmap
     assert.match(entry.label, /^打开/, 'U9 looks for a main button starting with 打开')
     assert.match(entry.href, /^#\//)
   }
+})
+
+test('process error on the plugin card: plain words in the body, raw error and time only for the hover (v5 P1-1)', () => {
+  assert.equal(pluginProcessError(undefined), null)
+  assert.equal(pluginProcessError({}), null)
+  assert.equal(pluginProcessError({ lastError: '  ' }), null)
+  const e = pluginProcessError({ lastError: 'context deadline exceeded', lastErrorAt: '2026-12-19T09:30:00Z' })
+  assert.equal(e?.raw, 'context deadline exceeded')
+  assert.equal(e?.at, '2026-12-19T09:30:00Z')
+  assert.doesNotMatch(e?.text ?? '', /[A-Za-z]/)
+  assert.match(e?.text ?? '', /自动恢复/)
 })

@@ -30,9 +30,10 @@ import { pageHref } from './navigationModel'
 import { EmptyState, ErrorState } from './ui/StateViews'
 import { invalidateUSStatus } from './hooks/useUSMarket'
 import { HelpTip } from './ui/HelpTip'
-import { defaultVersion, needsUnsignedConfirm, pluginEntry, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel'
+import { HoverTip, SourceTip } from './ui/Term'
+import { defaultVersion, needsUnsignedConfirm, pluginEntry, pluginProcessError, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel'
 import { PageHeader } from './ui/PageHeader'
-import { hashHref } from './ui/stateViewsModel'
+import { hashHref, plainError } from './ui/stateViewsModel'
 
 type CenterTab = 'market' | 'installed' | 'sources'
 type TestResult = { busy: boolean; text?: string; error?: string }
@@ -360,6 +361,7 @@ export default function Plugins() {
                 const otherVersions = (p.versions ?? []).filter((v) => v.compatible && v.version !== p.version).length > 0
                 const verActs = versionActions(p)
                 const stateTag = pluginStateTag(p)
+                const procErr = pluginProcessError(p.process)
                 const entry = pluginEntry(p)
 
                 return (
@@ -437,7 +439,7 @@ export default function Plugins() {
                               : 'border border-[var(--ok)]/30 bg-[var(--ok)]/10 text-[var(--ok)]'
                           }`}
                         >
-                          {tRes.error ? `连接异常：${tRes.error}` : tRes.text}
+                          {tRes.error ? <TestError error={tRes.error} /> : tRes.text}
                         </div>
                       )}
                       {p.installed && p.enabled && p.setup && (
@@ -450,7 +452,7 @@ export default function Plugins() {
                       )}
                       {p.lastError && (
                         <div className="rounded-lg border border-[var(--warn)]/30 bg-[var(--warn)]/10 px-3 py-1.5 text-xs text-[var(--warn)]">
-                          上次安装或回滚没有成功：{p.lastError}
+                          <HoverTip tip={<SourceTip label="原始错误" value={p.lastError} />}>上次安装或回滚没有成功</HoverTip>
                         </div>
                       )}
                       {!p.installed && p.incompatible && (
@@ -458,9 +460,9 @@ export default function Plugins() {
                           暂时装不了：{p.incompatible}
                         </div>
                       )}
-                      {p.process?.lastError && (
-                        <div className="rounded-lg border border-[var(--bad)]/30 bg-[var(--bad)]/10 px-3 py-1.5 text-xs text-[var(--bad)]">
-                          最近错误：{p.process.lastError}
+                      {procErr && (
+                        <div className="rounded-lg border border-[var(--bad)]/30 bg-[var(--bad)]/10 px-3 py-1.5 text-xs text-[var(--bad)]" data-plugin-error="">
+                          <HoverTip tip={<SourceTip label="原始错误" value={procErr.raw} asOf={procErr.at ? bjDateTime(procErr.at) : undefined} />}>{procErr.text}</HoverTip>
                         </div>
                       )}
                     </div>
@@ -745,6 +747,13 @@ export default function Plugins() {
       )}
     </div>
   )
+}
+
+/** 测试结果的连接错误：能识别的原始错误串换成白话，原文放进 L1 悬停（v5 终审 P1-1，卡片正文不出现英文原始错误）。 */
+function TestError({ error }: { error: string }) {
+  const { message, detail } = plainError(error)
+  if (!detail) return <>连接异常：{message}</>
+  return <HoverTip tip={<SourceTip label="原始错误" value={detail} />}>连接异常：{message}</HoverTip>
 }
 
 function InstallPluginDialog({ plugin, mode, busy, onClose, onInstall }: {

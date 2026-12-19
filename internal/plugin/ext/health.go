@@ -92,6 +92,10 @@ func (p *Process) CheckHealth(ctx context.Context) (HealthState, bool) {
 
 	var rep HealthReport
 	err := worker.roundTrip(ctx, "health.check", map[string]any{}, &rep)
+	var re *rpcError
+	if err == nil || errors.As(err, &re) {
+		p.clearLastError() // 进程能正常应答 health.check：之前的进程级错误已恢复（v5 终审 P1-1）
+	}
 	state := HealthState{CheckedAt: clock()}
 	if err != nil {
 		state.Error = truncate(err.Error(), 300)
