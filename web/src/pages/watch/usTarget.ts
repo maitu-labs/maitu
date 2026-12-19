@@ -9,6 +9,8 @@ import { normalizeUSCode } from '../../quoteTargets.ts'
  */
 export function usCodeFromHash(hash: string): string | null {
   const route = resolveHash(hash)
+  // v5 W2：美股成为一级入口 #/us，旧地址 #/watch?kind=us&code=…、#/watch/us/… 由 resolveHash 改写到 us 页；这里同样认出来，代码规范化不变。
+  if (route.page === 'us') return normalizeUSCode(new URLSearchParams(route.query).get('code') ?? '')
   if (route.page !== 'quote') return null
   const [first = '', second = ''] = route.rest
   if (first === 'us') return route.rest.length === 2 ? normalizeUSCode(second) : ''

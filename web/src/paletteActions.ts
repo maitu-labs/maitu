@@ -1,4 +1,6 @@
 // v4 P13：⌘K 命令面板的注册表与排序（方案 6.3）。五组：证券、动作、页面、设置项、问 AI。
+// v5 W2（方案 5.4）：页面名称或别名命中时页面组置顶（“美股”第一条就是美股页）；证券可按市场过滤（Tab 切换）；空输入时给“试搜”芯片；
+// 给“没关注的加密交易对 → 加入关注并打开”预留结果类型（接入 /api/crypto/symbols 在 W11）。
 // 纯数据 + 纯函数：需能被 node --test 直接导入（只用可擦除的类型语法，不 import 任何 TSX 或 api）。
 // 这里只描述“选中后做什么”（PaletteEffect），真正执行（跳转、二次确认、写接口）在 CommandPalette 里。
 import type { AIConfigState } from './aiChat.ts'
@@ -8,8 +10,8 @@ import { SETTINGS_TAB_LABEL } from './settingsTab.ts'
 
 export type PaletteSection = '最近访问' | '证券' | '动作' | '页面' | '设置项' | '问 AI'
 
-/** 有查询时的默认组顺序（同分时按这个顺序）；“问 AI”永远最后，除非输入以“问 AI”开头。 */
-export const SECTION_ORDER: readonly PaletteSection[] = ['证券', '动作', '页面', '设置项', '问 AI']
+/** 有查询时的默认组顺序（同分时按这个顺序，方案 5.4）；“问 AI”永远最后，除非输入以“问 AI”开头。 */
+export const SECTION_ORDER: readonly PaletteSection[] = ['页面', '证券', '动作', '设置项', '问 AI']
 
 /** 动作的作用对象：当前页面上的证券，或搜索命中的第一只证券。 */
 export type PaletteTarget = { kind: string; code: string; name: string }
@@ -24,6 +26,11 @@ export type PaletteEffect =
   | { type: 'ask-ai'; question: string }
   /** App 提供的快捷指令（同步、简报、主题等）。 */
   | { type: 'command'; key: string }
+  /**
+   * v5 W2 预留：还没关注的加密交易对，选中后“加入关注并打开”。结果来源（W5 的 GET /api/crypto/symbols）与写入关注列表由 W11 接入；
+   * 在那之前面板不会产生这一类结果。
+   */
+  | { type: 'crypto-add'; symbol: string }
 
 export type PaletteEntry = {
   key: string
@@ -31,7 +38,7 @@ export type PaletteEntry = {
   title: string
   detail: string
   effect: PaletteEffect
-  /** 越小越靠前（0 标题以查询开头，1 标题包含，2 搜索词包含，3 部分词命中）。 */
+  /** 越小越靠前（-1 页面名称或别名完全命中、置顶；0 标题以查询开头，1 标题包含，2 搜索词包含，3 部分词命中）。 */
   score: number
 }
 
@@ -191,6 +198,91 @@ export function settingEntries(query: string, items: readonly SettingItem[] = SE
     out.push({ key: `setting:${item.key}`, section: '设置项', title: item.title, detail: `${SETTINGS_TAB_LABEL[item.group]} · ${item.desc}`, effect: { type: 'href', href: settingEntryHref(item) }, score })
   })
   return out.sort((a, b) => a.score - b.score).slice(0, limit)
+}
+
+// ---- v5 W2：页面别名（方案 5.4）----
+
+/**
+ * 页面别名：输入正好是页面名称或别名时，这一页置顶（score -1），排在证券前面。只认完全相同（忽略大小写与全半角），
+ * 免得“美”“u”这种前缀把页面顶到证券前面。只给已启用的页面打分（调用方只传导航里可达的页面）。
+ */
+export const PAGE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  overview: ['今日', '首页', 'today'],
+  quote: ['A股', 'a股', '看盘', '自选', 'watch'],
+  us: ['美股', '美国', '美股看盘', 'us', 'usa', 'meigu'],
+  crypto: ['加密', '加密货币', '数字货币', 'crypto', 'coin'],
+  perp: ['永续', '资金费率', 'perp'],
+  predict: ['预测', '预测市场', 'polymarket'],
+  cloud: ['云图', 'cloud'],
+  screener: ['选股', 'screener'],
+  news: ['资讯', '新闻', 'news'],
+  calendar: ['日历', '事件日历', 'calendar'],
+  signals: ['策略', '战绩', '信号'],
+  backtest: ['回测'],
+  'temperature-lab': ['参数网格', '温度计实验室'],
+  sim: ['持仓', '模拟盘'],
+  data: ['数据健康'],
+  plugins: ['插件', 'plugins'],
+  settings: ['设置', 'settings'],
+}
+
+/** 页面项的分数：名称或别名完全命中 -1（置顶），其余同 matchScore；不命中返回 null。 */
+export function pageEntryScore(query: string, page: { path: string; label: string; keywords?: string }): number | null {
+  const q = normalizeQuery(query)
+  if (q && (normalizeQuery(page.label) === q || (PAGE_ALIASES[page.path] ?? []).some((alias) => normalizeQuery(alias) === q))) return -1
+  return matchScore(query, page.label, `${page.path} ${(PAGE_ALIASES[page.path] ?? []).join(' ')} ${page.keywords ?? ''}`)
+}
+
+// ---- v5 W2：证券的市场过滤（Tab 切换）与试搜芯片（方案 5.4）----
+
+export type PaletteMarket = 'all' | 'cn' | 'us' | 'crypto'
+
+export const PALETTE_MARKET_LABEL: Record<PaletteMarket, string> = { all: '全部', cn: 'A股', us: '美股', crypto: '加密' }
+
+/** 证券类别属于哪个市场：股票、场内 ETF、场外基金、指数算 A 股（看盘页那一套）。 */
+export function securityMarket(kind: string): Exclude<PaletteMarket, 'all'> {
+  return kind === 'us' ? 'us' : kind === 'crypto' ? 'crypto' : 'cn'
+}
+
+/** 可以切换的市场：美股插件可用时有美股，加密模块打开时有加密；只有 A 股时不显示过滤（返回只有“全部”）。 */
+export function paletteMarkets(available: { us: boolean; crypto: boolean }): PaletteMarket[] {
+  const markets: PaletteMarket[] = ['cn']
+  if (available.us) markets.push('us')
+  if (available.crypto) markets.push('crypto')
+  return markets.length > 1 ? ['all', ...markets] : ['all']
+}
+
+/** Tab 往后、Shift+Tab 往前切换市场过滤（循环）；当前值不在可选列表里时回到“全部”。 */
+export function nextPaletteMarket(current: PaletteMarket, markets: readonly PaletteMarket[], reverse = false): PaletteMarket {
+  if (markets.length <= 1) return 'all'
+  const at = markets.indexOf(current)
+  if (at < 0) return 'all'
+  return markets[(at + (reverse ? markets.length - 1 : 1)) % markets.length]
+}
+
+/** 按市场过滤证券（“全部”不过滤）。 */
+export function filterByMarket<T extends { kind: string }>(items: readonly T[], market: PaletteMarket): T[] {
+  return market === 'all' ? [...items] : items.filter((item) => securityMarket(item.kind) === market)
+}
+
+/**
+ * 空输入时的“试搜”芯片（方案 5.4：美股、BABA、600519、BTC）：只是填进搜索框的词，不带任何行情数字；
+ * 美股插件不可用时不出美股和 BABA，加密模块关闭时不出 BTC。
+ */
+export function tryChips(available: { us: boolean; crypto: boolean }): string[] {
+  return [
+    ...(available.us ? ['美股', 'BABA'] : []),
+    '600519',
+    ...(available.crypto ? ['BTC'] : []),
+  ]
+}
+
+/** v5 W2 预留：没关注的加密交易对的结果项（“加入关注并打开”）。由 W11 接入数据源后使用。 */
+export function cryptoAddEntry(symbol: string, name = ''): PaletteEntry {
+  return {
+    key: `crypto-add:${symbol}`, section: '证券', title: `${symbol} ${name}`.trim(), detail: '加密 · 加入关注并打开',
+    effect: { type: 'crypto-add', symbol }, score: 1,
+  }
 }
 
 // ---- 分组排序 ----
