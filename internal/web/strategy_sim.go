@@ -154,7 +154,20 @@ func (s *Server) putSimBindings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Bindings []job.SimBindingInput `json:"bindings"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil || req.Bindings == nil {
+	// 请求体是 {bindings:[…]}；也接受直接给数组（评审脚本与旧调用方的写法）。
+	var raw json.RawMessage
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&raw)
+	if err == nil {
+		if trimmed := strings.TrimSpace(string(raw)); strings.HasPrefix(trimmed, "[") {
+			err = json.Unmarshal(raw, &req.Bindings)
+			if err == nil && req.Bindings == nil {
+				req.Bindings = []job.SimBindingInput{}
+			}
+		} else {
+			err = json.Unmarshal(raw, &req)
+		}
+	}
+	if err != nil || req.Bindings == nil {
 		writeErr(w, http.StatusBadRequest, "策略跟踪设置格式无效")
 		return
 	}

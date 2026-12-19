@@ -154,6 +154,11 @@ func TestSimBindingEndpointsAndResolverParity(t *testing.T) {
 		t.Fatalf("绑定列表：%s (%v)", raw, err)
 	}
 	req(http.MethodGet, path, "", http.StatusOK)
+	// 也接受直接给数组；两条合计超过 100% 被拒并写明
+	over := do(h, http.MethodPut, path, `[{"strategyKey":"builtin:ma200","allocPct":0.7,"mode":"track"},{"strategyKey":"builtin:thermo-valuation","allocPct":0.5,"mode":"track"}]`, cookies, "http://mt.local")
+	if over.Code != http.StatusBadRequest || !strings.Contains(over.Body.String(), "合计 120%") {
+		t.Fatalf("合计超过 100%%：%d %s", over.Code, over.Body)
+	}
 	req(http.MethodPost, path+"/"+job.MultiFactorKey(mf.ID)+"/preview", "", http.StatusBadRequest) // 没绑的策略不能试算
 	var preview struct {
 		Plan       job.RebalancePlan `json:"plan"`
