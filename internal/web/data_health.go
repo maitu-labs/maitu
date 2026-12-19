@@ -137,7 +137,10 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 		domains = append(domains, d)
 	}
 
-	// 6. 外部插件（协议 v2 的 health.check 与版本不兼容提示）
+	// 6. 数值一致性（v5-D）：两个来源对比、休市时段不该变的数、K 线量为 0、分时根数
+	domains = append(domains, s.consistencyDomains(ctx, now)...)
+
+	// 7. 外部插件（协议 v2 的 health.check 与版本不兼容提示）
 	domains = append(domains, pluginHealthDomains()...)
 
 	s.markSyncing(ctx, &res, domains)

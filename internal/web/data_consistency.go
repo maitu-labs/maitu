@@ -1,0 +1,364 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+	"sync"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
+
+	"github.com/bensema/gotdx/types"
+)
+
+// v5-D 数据健康“数值一致性”：同步晚没晚、缺没缺之外，再核对派生数值对不对。
+//   - 海外指数 vs 美股插件：同一指数两个来源的最新日期与收盘价；
+//   - 放量倍数：休市时段（收盘后、休市日、开盘前）同一交易日的倍数不该随时钟变；
+//   - K 线成交量为 0：已收盘的加密 K 线、个股日线有成交额或开盘价却没有量；
+//   - 分时根数：最近一个已收盘交易日的 1 分钟线够不够一整段（A 股 240 根，美股常规时段 390 根、提前收盘 210 根）。
+// 数据健康在请求路径上（60 秒缓存），这里只读内存与本地库；要扫大表或联网的两项在后台刷新、结果留在内存里。
+
+const (
+	consistencyScanTTL     = 10 * time.Minute
+	consistencyIntradayTTL = 30 * time.Minute
+	// overseasCloseTolerance：同一天两个来源的收盘价相差超过它算不一致（Yahoo 与插件同源，正常应完全相同）。
+	overseasCloseTolerance = 0.003
+	// intradayShortRatio：1 分钟线根数少于应有根数的这个比例算“不足”（个别分钟无成交时数据源会少给一两根）。
+	intradayShortRatio = 0.95
+	// 参考证券：A 股用平安银行（流动性好、不会整分钟没有成交），美股没有自选时用苹果。
+	cnIntradayProbe = "000001"
+	usIntradayProbe = "AAPL"
+)
+
+var zeroVolumeIntervals = []string{"1h", "4h", "1d"}
+
+type consistencyState struct {
+	mu sync.Mutex
+
+	scanAt      time.Time
+	scanRunning bool
+	scan        zeroVolumeScan
+
+	barsAt      time.Time
+	barsRunning bool
+	bars        []intradayCount
+}
+
+type zeroVolumeScan struct {
+	done       bool
+	err        error
+	crypto     []store.ZeroVolumeGroup
+	stockDay   string
+	stockN     int
+	stockCodes []string
+}
+
+// intradayCount 是某个市场参考证券最近一个已收盘交易日的 1 分钟线根数。
+type intradayCount struct {
+	Market string // A 股 / 美股
+	Symbol string
+	Day    string
+	Got    int
+	Want   int
+	Err    string
+}
+
+// consistencyDomains 返回“数值一致性”分组的各项（不阻塞：后台检查还没出结果的项显示“暂无样本”）。
+func (s *Server) consistencyDomains(ctx context.Context, now time.Time) []job.HealthDomain {
+	s.refreshConsistency(now)
+	s.consistency.mu.Lock()
+	scan, scanAt := s.consistency.scan, s.consistency.scanAt
+	bars, barsAt := s.consistency.bars, s.consistency.barsAt
+	s.consistency.mu.Unlock()
+	out := []job.HealthDomain{s.overseasConsistency(ctx, now), s.volumeConsistency(ctx)}
+	out = append(out, zeroVolumeDomain(scan, scanAt))
+	if s.intradayProbe != nil {
+		out = append(out, intradayDomain(bars, barsAt))
+	}
+	return out
+}
+
+// refreshConsistency 按 TTL 在后台重跑扫表与分时根数检查，完成后让数据健康缓存失效。
+func (s *Server) refreshConsistency(now time.Time) {
+	c := &s.consistency
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.scanRunning && (c.scanAt.IsZero() || now.Sub(c.scanAt) >= consistencyScanTTL) {
+		c.scanRunning = true
+		if !s.goBackground(func(ctx context.Context) {
+			res := s.scanZeroVolume(ctx, now)
+			c.mu.Lock()
+			c.scan, c.scanAt, c.scanRunning = res, now, false
+			c.mu.Unlock()
+			s.invalidateDataHealth()
+		}) {
+			c.scanRunning = false
+		}
+	}
+	if s.intradayProbe != nil && !c.barsRunning && (c.barsAt.IsZero() || now.Sub(c.barsAt) >= consistencyIntradayTTL) {
+		c.barsRunning = true
+		probe := s.intradayProbe
+		if !s.goBackground(func(ctx context.Context) {
+			cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+			res := probe(cctx, now)
+			cancel()
+			c.mu.Lock()
+			if len(res) > 0 {
+				c.bars = res
+			}
+			c.barsAt, c.barsRunning = now, false
+			c.mu.Unlock()
+			s.invalidateDataHealth()
+		}) {
+			c.barsRunning = false
+		}
+	}
+}
+
+func (s *Server) scanZeroVolume(ctx context.Context, now time.Time) zeroVolumeScan {
+	res := zeroVolumeScan{done: true}
+	since := now.Add(-7 * 24 * time.Hour).UnixMilli()
+	for _, iv := range zeroVolumeIntervals {
+		dur, ok := ds.KlineIntervals[iv]
+		if !ok {
+			continue
+		}
+		// 只看已收盘的：开盘时间早于 now − 周期。
+		groups, err := s.store.ZeroVolumeCryptoBars(ctx, since, now.Add(-dur).UnixMilli(), []string{iv})
+		if err != nil {
+			res.err = err
+			return res
+		}
+		res.crypto = append(res.crypto, groups...)
+	}
+	day, n, codes, err := s.store.ZeroVolumeStockDays(ctx, 5)
+	if err != nil {
+		res.err = err
+		return res
+	}
+	res.stockDay, res.stockN, res.stockCodes = day, n, codes
+	return res
+}
+
+func zeroVolumeDomain(scan zeroVolumeScan, at time.Time) job.HealthDomain {
+	d := job.HealthDomain{Domain: job.HealthDomainZeroVolume, Label: "K 线成交量为 0", Group: job.HealthGroupConsistency,
+		Affects: []string{"加密行情", "K 线读盘", "放量判断"}}
+	switch {
+	case !scan.done:
+		d.Status, d.Detail = job.HealthIdle, "正在检查本地 K 线，稍后刷新"
+		return d
+	case scan.err != nil:
+		return readFailure(d.Domain, d.Label, d.Group, scan.err)
+	}
+	var issues []string
+	crypto := 0
+	for _, g := range scan.crypto {
+		crypto += g.Count
+	}
+	if crypto > 0 {
+		parts := make([]string, 0, 3)
+		for _, g := range scan.crypto[:min(3, len(scan.crypto))] {
+			parts = append(parts, fmt.Sprintf("%s %s %s %s %d 根", g.Venue, cryptoMarketLabel(g.Market), g.Symbol, g.Interval, g.Count))
+		}
+		more := ""
+		if len(scan.crypto) > 3 {
+			more = fmt.Sprintf(" 等 %d 组", len(scan.crypto))
+		}
+		issues = append(issues, fmt.Sprintf("近 7 天已收盘的加密 K 线有 %d 根成交量为 0（%s%s）", crypto, strings.Join(parts, "、"), more))
+	}
+	if scan.stockN > 0 {
+		issues = append(issues, fmt.Sprintf("A 股 %s 有 %d 只日线有开盘价或成交额、成交量却为 0（%s）", scan.stockDay, scan.stockN, strings.Join(scan.stockCodes, "、")))
+	}
+	if len(issues) > 0 {
+		d.Status, d.Detail = job.HealthSuspect, strings.Join(issues, "；")
+		return d
+	}
+	d.Status = job.HealthOK
+	d.Latest = scan.stockDay
+	d.Detail = fmt.Sprintf("近 7 天已收盘的加密 K 线（%s）与 A 股最新一天日线都没有成交量为 0 的；%s 检查", strings.Join(zeroVolumeIntervals, "、"), at.In(ds.Shanghai).Format("15:04"))
+	return d
+}
+
+func cryptoMarketLabel(m string) string {
+	if m == "perp" {
+		return "永续"
+	}
+	return "现货"
+}
+
+// overseasConsistency：标普 500、纳斯达克 100 在“海外与宏观指数”（index_bar）与美股插件日线（intl_bar）两边的
+// 最新日期、同一天收盘价是否一致。
+func (s *Server) overseasConsistency(ctx context.Context, now time.Time) job.HealthDomain {
+	d := job.HealthDomain{Domain: job.HealthDomainOverseasPair, Label: "海外指数 vs 美股插件", Group: job.HealthGroupConsistency,
+		Affects: []string{"全球市场走势", "首页隔夜美股"}}
+	if _, _, installed := s.us.Source(); !installed {
+		d.Status, d.Detail = job.HealthDisabled, "没有安装美股插件，海外指数只有一个来源，无从对比"
+		return d
+	}
+	from := now.In(ds.Shanghai).AddDate(0, 0, -40).Format(time.DateOnly)
+	var issues, oks []string
+	indexLags := false
+	for _, pair := range []struct{ code, name string }{{"SPX", "标普500"}, {"NDX", "纳斯达克100"}} {
+		idx, _, err := s.store.IndexBars(ctx, "global:"+pair.code, from, "9999-12-31")
+		if err != nil {
+			return readFailure(d.Domain, d.Label, d.Group, err)
+		}
+		us, err := s.store.IntlBars(ctx, job.USMarketID, pair.code, from, "")
+		if err != nil {
+			return readFailure(d.Domain, d.Label, d.Group, err)
+		}
+		latest, issue, lags, ok := compareOverseas(pair.name, idx, us)
+		d.Latest = max(d.Latest, latest)
+		indexLags = indexLags || lags
+		switch {
+		case issue != "":
+			issues = append(issues, issue)
+		case ok:
+			oks = append(oks, pair.name)
+		}
+	}
+	switch {
+	case len(issues) > 0:
+		d.Status, d.Detail = job.HealthSuspect, strings.Join(issues, "；")
+		if indexLags {
+			d.Fix = &job.HealthFix{Action: "sync.global-indices", Label: "补齐指数", Estimate: "约 1–3 分钟"}
+		}
+	case len(oks) == 0:
+		d.Status, d.Detail = job.HealthIdle, "两个来源还没有可对比的日线"
+	default:
+		d.Status, d.Detail = job.HealthOK, fmt.Sprintf("%s 两个来源都到 %s，收盘价一致", strings.Join(oks, "、"), d.Latest)
+	}
+	return d
+}
+
+// compareOverseas 比较同一指数两个来源的最后一根日线：日期不同时说清谁落后，同一天收盘价差超过 0.3% 算不一致。
+// ok=false 且 issue 为空表示有一边没有数据、没法比。
+func compareOverseas(name string, idx []ds.IndexDailyBar, us []store.IntlBar) (latest, issue string, indexLags, ok bool) {
+	if len(idx) == 0 || len(us) == 0 {
+		return "", "", false, false
+	}
+	a, b := idx[len(idx)-1], us[len(us)-1]
+	latest = max(a.Date, b.Date)
+	switch {
+	case a.Date < b.Date:
+		return latest, fmt.Sprintf("%s：海外指数日线停在 %s，美股插件已到 %s", name, a.Date, b.Date), true, false
+	case a.Date > b.Date:
+		return latest, fmt.Sprintf("%s：美股插件日线停在 %s，海外指数已到 %s", name, b.Date, a.Date), false, false
+	case b.Close > 0 && math.Abs(a.Close/b.Close-1) > overseasCloseTolerance:
+		return latest, fmt.Sprintf("%s %s 收盘价对不上：海外指数 %.2f，美股插件 %.2f", name, a.Date, a.Close, b.Close), false, false
+	}
+	return latest, "", false, true
+}
+
+// volumeConsistency：首页“放量”倍数在休市时段是否随时钟变化（见 recordVolumePrint）。
+func (s *Server) volumeConsistency(ctx context.Context) job.HealthDomain {
+	d := job.HealthDomain{Domain: job.HealthDomainVolumeDrift, Label: "放量倍数（休市时段不变）", Group: job.HealthGroupConsistency,
+		Affects: []string{"首页我的今天", "K 线读盘"}}
+	day, n, drifts := s.home.myday.volumePrint()
+	d.Latest = day
+	switch {
+	case n == 0:
+		d.Status, d.Detail = job.HealthIdle, "收盘后或休市日打开首页“我的今天”后开始记录"
+	case len(drifts) > 0:
+		parts := make([]string, 0, 3)
+		for _, dr := range drifts[max(0, len(drifts)-3):] {
+			name := s.securityName(ctx, dr.Code)
+			if name == "" {
+				name = dr.Code
+			}
+			parts = append(parts, fmt.Sprintf("%s %.2f→%.2f 倍（%s）", name, dr.From, dr.To, dr.At))
+		}
+		d.Status = job.HealthSuspect
+		d.Detail = fmt.Sprintf("%s 的放量倍数在休市时段变了 %d 次：%s", day, len(drifts), strings.Join(parts, "；"))
+	default:
+		d.Status = job.HealthOK
+		d.Detail = fmt.Sprintf("已收盘交易日 %s：%d 只自选与持仓的放量倍数在休市时段没有变化，与 K 线读盘同一口径", day, n)
+	}
+	return d
+}
+
+func intradayDomain(bars []intradayCount, at time.Time) job.HealthDomain {
+	d := job.HealthDomain{Domain: job.HealthDomainIntradayBars, Label: "分时根数", Group: job.HealthGroupConsistency,
+		Affects: []string{"看盘分时", "美股看盘"}}
+	if len(bars) == 0 {
+		d.Status, d.Detail = job.HealthIdle, "正在核对最近一个交易日的 1 分钟线根数，稍后刷新"
+		return d
+	}
+	var issues, oks []string
+	for _, b := range bars {
+		label := fmt.Sprintf("%s %s %s", b.Market, b.Symbol, b.Day)
+		switch {
+		case b.Err != "":
+			issues = append(issues, fmt.Sprintf("%s 1 分钟线取不到：%s", label, b.Err))
+		case float64(b.Got) < intradayShortRatio*float64(b.Want):
+			issues = append(issues, fmt.Sprintf("%s 1 分钟线只有 %d / %d 根", label, b.Got, b.Want))
+		default:
+			oks = append(oks, fmt.Sprintf("%s %d / %d 根", label, b.Got, b.Want))
+		}
+		d.Latest = max(d.Latest, b.Day)
+	}
+	if len(issues) > 0 {
+		d.Status, d.Detail = job.HealthSuspect, strings.Join(issues, "；")
+		return d
+	}
+	d.Status = job.HealthOK
+	d.Detail = "1 分钟线完整：" + strings.Join(oks, "；") + "；" + at.In(ds.Shanghai).Format("15:04") + " 核对"
+	return d
+}
+
+// probeIntradayCounts 联网核对参考证券最近一个已收盘交易日的 1 分钟线根数（每 30 分钟最多一次，每个市场一个请求）。
+// A 股交易时段内不查（今天这段还没走完）。
+func (s *Server) probeIntradayCounts(ctx context.Context, now time.Time) []intradayCount {
+	var out []intradayCount
+	if s.intraday != nil && !isCNTradingSession(now) {
+		local := now.In(ds.Shanghai)
+		day := volumeModeAt(local, func(date string) bool {
+			open, err := s.store.IsTradingDay(ctx, date)
+			return err == nil && open
+		}).Closed
+		c := intradayCount{Market: "A 股", Symbol: cnIntradayProbe, Day: day, Want: 240}
+		bars, _, _, err := s.intraday.fetchTDXIntraday(cnIntradayProbe, types.KLINE_TYPE_1MIN, 0, 240)
+		if err != nil {
+			c.Err = "通达信分钟线请求失败"
+		}
+		for _, b := range bars {
+			if time.Unix(b.T, 0).In(ds.Shanghai).Format(time.DateOnly) == day {
+				c.Got++
+			}
+		}
+		out = append(out, c)
+	}
+	if src, _, installed := s.us.Source(); installed && src != nil {
+		var last *intradaySession
+		for _, iv := range s.usSessionDays(ctx, now, 2) {
+			if !iv.Close.After(now) {
+				last = &intradaySession{open: iv.Open, close: iv.Close}
+			}
+		}
+		if last != nil {
+			sym := usIntradayProbe
+			if watched, err := s.store.IntlWatched(ctx, store.SecUS); err == nil && len(watched) > 0 {
+				sym = watched[0].Code
+			}
+			c := intradayCount{Market: "美股", Symbol: sym, Day: market.USMeta.LocalDate(last.open), Want: int(last.close.Sub(last.open) / time.Minute)}
+			bars, err := src.IntradayBars(ctx, job.USMarketID, sym, "1m", last.open.UnixMilli(), last.close.UnixMilli())
+			if err != nil {
+				c.Err = "美股插件分钟线请求失败"
+			}
+			for _, b := range bars {
+				if b.T >= last.open.UnixMilli() && b.T < last.close.UnixMilli() {
+					c.Got++
+				}
+			}
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+type intradaySession struct{ open, close time.Time }

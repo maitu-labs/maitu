@@ -6,9 +6,10 @@ export const HEALTH_STATUS_TEXT: Record<DataHealthStatus, string> = {
 }
 
 const SEVERITY: Record<DataHealthStatus, number> = { missing: 4, stale: 3, partial: 2, suspect: 1, ok: 0, disabled: 0, idle: 0 }
-// 分组优先级：温度与仓位建议直接依赖的核心指标排最前，其次证券与日线、资讯与行情、其他。
-const GROUP_RANK: Record<string, number> = { 核心指标: 0, 证券与日线: 1, 资讯与行情: 2, 其他: 3 }
-const groupRank = (group: string) => GROUP_RANK[group] ?? 4
+// 分组优先级：温度与仓位建议直接依赖的核心指标排最前，其次证券与日线、资讯与行情、数值一致性（v5-D：两个来源对比、
+// 休市时段不该变的数、K 线量为 0、分时根数）、其他。
+const GROUP_RANK: Record<string, number> = { 核心指标: 0, 证券与日线: 1, 资讯与行情: 2, 数值一致性: 3, 其他: 4 }
+const groupRank = (group: string) => GROUP_RANK[group] ?? 5
 
 export function isProblem(status: DataHealthStatus): boolean {
   return SEVERITY[status] > 0
