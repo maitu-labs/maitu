@@ -136,6 +136,14 @@ type Scope struct {
 	AllocPct float64
 	// BuyOnly：只买不卖，买入按范围内现有的全部持仓算差额（没有策略标记、无法确定名下数量的调仓用）。
 	BuyOnly bool
+	// ReservedCash 是同账户里别的待成交买单预计占用的现金，买入时从可用资金里扣掉。
+	ReservedCash float64
+}
+
+// EstimateCost 按价格 price 估算一笔买单的花费（成交额 + 费用，含滑点），与 BasicChecker 扣待成交买单同口径。
+func EstimateCost(o Order, price float64, p Params) float64 {
+	_, amount, fee := orderAmounts(o, price, p)
+	return amount + fee
 }
 
 // Limited 表示范围受限（Codes 非 nil）。
@@ -301,7 +309,7 @@ func rebalanceScoped(st State, targets []Target, prices map[string]float64, p Pa
 	sort.Slice(buys, func(i, j int) bool { return buys[i].Code < buys[j].Code })
 	// 买入不超过现金 + 本批卖出所得（扣费用），再留 CashBuffer 防次日收盘价上涨导致撮合时资金不足；
 	// 不够钱就少买，不去卖范围外的持仓来凑。
-	avail := st.Cash
+	avail := st.Cash - scope.ReservedCash
 	for _, o := range sells {
 		if price := prices[o.Code]; price > 0 {
 			_, amount, fee := orderAmounts(o, price, p)

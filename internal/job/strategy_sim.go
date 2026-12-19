@@ -67,11 +67,28 @@ func (r *Runner) PlanFromStrategy(ctx context.Context, id int64, spec backtest.C
 	return plan, date, nil
 }
 
-// planFromStrategy 生成按策略调仓的预览：范围是策略自己的标的（单标的或轮动的标的池加避险资产），
-// 只卖归它名下的数量，目标市值 = 总资产 × 资金上限 × 目标仓位。
-func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, ref StrategyRef, now time.Time) (*RebalancePlan, string, error) {
+// strategyTarget 是一条策略在最近一个收盘的目标：目标权重（相对资金上限）、范围、信号日。
+type strategyTarget struct {
+	Date       string
+	Targets    []sim.Target
+	Scope      []string // 范围（目标代码总在范围内）
+	OwnedScope bool     // 多因子：名下的全部持仓都在范围内（换掉的旧持仓要卖）
+	Note       string
+}
+
+// Weight 是目标仓位合计（相对资金上限）。
+func (t strategyTarget) Weight() float64 {
+	w := 0.0
+	for _, x := range t.Targets {
+		w += x.Weight
+	}
+	return w
+}
+
+// customTarget 计算条件择时 / 轮动策略在最近一个收盘的目标：范围是策略自己的标的（单标的或轮动的标的池加避险资产）。
+func (r *Runner) customTarget(ctx context.Context, spec backtest.CustomSpec) (strategyTarget, error) {
 	if spec.Rotation == nil && spec.Target.IsCrypto() {
-		return nil, "", ErrCryptoNotTradable
+		return strategyTarget{}, ErrCryptoNotTradable
 	}
 	var date string
 	var targets []sim.Target
@@ -86,7 +103,7 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 		rotation.To = ""
 		result, err := r.RunRotationBacktest(ctx, rotation, false)
 		if err != nil {
-			return nil, "", err
+			return strategyTarget{}, err
 		}
 		date = result.TargetDate
 		var codes []string
@@ -96,7 +113,7 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 		slices.Sort(codes)
 		for _, code := range codes {
 			if ds.KindOf(code) != ds.KindFund {
-				return nil, "", fmt.Errorf("轮动目标 %s 为指数，请使用对应的场内 ETF 生成委托", code)
+				return strategyTarget{}, fmt.Errorf("轮动目标 %s 为指数，请使用对应的场内 ETF 生成委托", code)
 			}
 			targets = append(targets, sim.Target{Code: code, Weight: result.Target[code]})
 		}
@@ -112,15 +129,15 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 			}
 			etf = strategyIndexETFs[code]
 			if etf == "" {
-				return nil, "", fmt.Errorf("指数 %s 未配置模拟盘映射，请使用对应的场内 ETF 代码生成委托", code)
+				return strategyTarget{}, fmt.Errorf("指数 %s 未配置模拟盘映射，请使用对应的场内 ETF 代码生成委托", code)
 			}
 		}
 		result, err := r.RunCustomBacktest(ctx, spec, false)
 		if err != nil {
-			return nil, "", err
+			return strategyTarget{}, err
 		}
 		if len(result.Position) == 0 {
-			return nil, "", fmt.Errorf("策略缺少有效的历史仓位")
+			return strategyTarget{}, fmt.Errorf("策略缺少有效的历史仓位")
 		}
 		code := result.Spec.Target.Code
 		if etf != "" {
@@ -135,15 +152,33 @@ func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.C
 		scope = []string{code}
 	}
 	if date == "" {
-		return nil, "", fmt.Errorf("策略尚无目标仓位")
+		return strategyTarget{}, fmt.Errorf("策略尚无目标仓位")
 	}
-	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, targets, "按策略目标仓位调仓（"+date+"）", now,
-		PlanOptions{Mode: PlanStrategy, Codes: scope, StrategyKey: ref.Key, StrategyName: ref.Name, AllocPct: ref.AllocPct})
+	return strategyTarget{Date: date, Targets: targets, Scope: scope, Note: "按策略目标仓位调仓（" + date + "）"}, nil
+}
+
+// planTarget 按目标生成一个账户的调仓预览（范围、名下数量、资金上限见 PlanRebalance）。
+func (r *Runner) planTarget(ctx context.Context, id int64, t strategyTarget, ref StrategyRef, now time.Time) (*RebalancePlan, error) {
+	plan, err := PlanRebalance(ctx, r.store, r.runtime(ctx).hub, r.mkt, id, slices.Clone(t.Targets), t.Note, now,
+		PlanOptions{Mode: PlanStrategy, Codes: t.Scope, OwnedInScope: t.OwnedScope, StrategyKey: ref.Key, StrategyName: ref.Name, AllocPct: ref.AllocPct})
+	if err != nil {
+		return nil, err
+	}
+	if plan.Orders == nil {
+		plan.Orders = []sim.Order{}
+	}
+	return plan, nil
+}
+
+// planFromStrategy 生成按策略调仓的预览：只卖归它名下的数量，目标市值 = 总资产 × 资金上限 × 目标仓位。
+func (r *Runner) planFromStrategy(ctx context.Context, id int64, spec backtest.CustomSpec, ref StrategyRef, now time.Time) (*RebalancePlan, string, error) {
+	t, err := r.customTarget(ctx, spec)
 	if err != nil {
 		return nil, "", err
 	}
-	if len(plan.Orders) == 0 {
-		plan.Orders = []sim.Order{}
+	plan, err := r.planTarget(ctx, id, t, ref, now)
+	if err != nil {
+		return nil, "", err
 	}
-	return plan, date, nil
+	return plan, t.Date, nil
 }
