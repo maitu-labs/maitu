@@ -1,0 +1,129 @@
+# 策略注册表：对象模型、内置目录与接口
+
+> v6-W2。对用户只有一个词：**策略**。对代码只有一种对象：策略信封。代码在 `internal/strategy/registry`（纯函数：内置目录、白话说明、版本、对齐）、`internal/store/strategy.go`（存储）、`internal/web/strategies.go`（接口与后台摘要队列）。
+>
+> 注意：`internal/strategy`（上一层）是温度计的“打分插件”，和这里的“策略”不是一回事，注册表不依赖它。
+
+## 1. 一个信封、四种引擎
+
+```
+Strategy {
+  key          "builtin:<slug>" | "cs:<id>" | "mf:<id>" | "thermo:<sid>"   // 稳定不变；改参数不换 key
+  kind         thermo | rule | rotation | multifactor                    // 决定用哪套引擎
+  kindLabel    大盘择时 | 条件择时 | 轮动 | 多因子
+  source       builtin | user | ai                                       // 决定能不能改、怎么标
+  name, summary                                                          // summary 是服务端从 spec 确定性生成的一句白话
+  description                                                            // 仅原模板：原有介绍
+  formula                                                                // 仅内置：公式文本
+  execution                                                              // 成交与成本口径，如“下一交易日收盘成交 · 单边万 5”
+  target       {kind, code, name, codes[]}                               // rule：一只证券或指数；rotation：标的池；multifactor：全市场
+  spec                                                                   // 仅单条接口返回，按 kind 取现有结构
+  specVersion                                                            // 见第 3 节
+  uses         ["thermo"] | []                                           // 规则里引用了大盘温度或估值分位
+  editable, copyable, homeable, hidden, home, homeStale
+  origin       {type: template|copy|ai, from, text, model, generatedAt, dataTo} | null
+  backtest     {available, reason, from, to, split, cagr, benchCagr, oosCagr, oosBenchCagr, maxDD, trades, turnover, benchmark, dataTo, computedAt} | null
+  check        体检结果（W4a）| null
+  live         上线记录（W1b / W3）| null
+  bindings     [{accountId, accountName, allocPct, mode}]
+  pending      true 表示摘要正在后台排队计算
+}
+```
+
+| kind | 界面上叫 | spec 是什么 | 引擎 | 存在哪 |
+|---|---|---|---|---|
+| `thermo` | 大盘择时 | `engine.Params`（含 `position.rule`） | `job.LoadDays` + `engine.RunSignals` + `backtest.Run`，取对应的持仓线 | 内置在代码里；用户的在 `strategy_thermo` + `param_set` |
+| `rule` | 条件择时 | `backtest.CustomSpec`（不含 `rotation`） | `Runner.RunCustomBacktest` | `custom_strategy` |
+| `rotation` | 轮动 | `backtest.RotationSpec`（不套 `CustomSpec`） | `Runner.RunRotationBacktest` | `custom_strategy`（`spec_json` 里是 `{"rotation":…}`） |
+| `multifactor` | 多因子 | `backtest.MultiFactorSpec` | `Runner.RunMultiFactorBacktest` | `multifactor_strategy` |
+
+约定：
+
+- 比率一律是小数（`0.05` = 5%）。**没算出来的数字是 `null`，不写 0。** 算过但数据不够时 `backtest.available=false` 并在 `reason` 写原因。
+- `bindings` 读旧的跟随列 `sim_account.follow_strategy_id`（`allocPct` 记为 1）；W1b 的 `sim_binding` 表存在时一并读取。
+- AI 来源（`source=ai`）只能是 `rule` 或 `rotation`，不得带外部插件或加密标的；复制 AI 策略得到的副本仍是 `source=ai`。
+
+## 2. 内置目录
+
+内置策略只写在代码里（`internal/strategy/registry/builtin.go`），不入库，用户删不掉也改不坏，按下表的固定顺序排，不打“推荐”标签。
+
+| key | 名称 | kind | 能否复制 | 能否设为首页在用 | 公式 |
+|---|---|---|---|---|---|
+| `builtin:thermo-valuation` | 估值档持仓 | thermo | 能 | 能（新装默认） | 进便宜档 → 1；进昂贵档 → 0；其余维持；初始 0（`engine.ValuationWeights`） |
+| `builtin:thermo-layered` | 估值底仓 + 温度计加减仓 | thermo | 能 | 能 | `clamp(底仓(估值档) + 最近信号方向 × 步长, 0, 1)`（`engine.LayeredWeights`） |
+| `builtin:thermo-signal` | 温度计信号持仓 | thermo | 否（只作参照） | 否 | `BUY_DIP` 且非观察级 → 1；`SELL_PEAK` → 0；其余维持 |
+| `builtin:ma200` | 200 日均线择时 | rule | 能 | — | `close > SMA(close, 200) → 1，否则 0` |
+| `builtin:phased-dip` | 越跌越买 · 分批建仓 | rule | 能 | — | — |
+| `builtin:turtle-breakout` | 海龟突破 + 移动止盈 | rule | 能 | — | — |
+| `builtin:dual-ma` | 经典双均线趋势跟踪 | rule | 能 | — | — |
+| `builtin:rsi-dip` | RSI 超跌反弹波段 | rule | 能 | — | — |
+| `builtin:thermo-val` | 大盘温度 + 估值双击择时 | rule | 能 | — | — |
+| `builtin:macd-boll` | MACD 金叉 + 站上 60 日均线 | rule | 能 | — | — |
+| `builtin:rotation-size-momentum` | 大小盘动量轮动 | rotation | 能 | — | — |
+| `builtin:rotation-all-weather` | 股债金全天候动量 | rotation | 能 | — | — |
+| `builtin:rotation-dividend-growth` | 红利＋成长双轮驱动 | rotation | 能 | — | — |
+
+说明：
+
+- 3 条温度计内置策略：`thermo-valuation` 用 `engine.CalibratedParams()`，`thermo-layered` 用 `engine.LegacyCalibratedParams()`（只差 `position.rule`），`thermo-signal` 取 `backtest.Run` 的“温度计信号持仓”线。库里参数等于这两组内置参数的 `param_set` 行显示为内置，不进“我的”。
+- 6 条条件择时模板原是 `GET /api/custom-strategies` 的 `templates`（原样搬来，只去掉“越跌越买”的“（推荐）”）；该字段现在由内置目录生成，结构和 `id` 不变，保留到 W7。3 条轮动模板原在 `web/src/RotationStrategy.tsx`。
+- **“买入持有”不是策略，是基准**，不在目录里。
+- 卡片摘要与 compare 里，温度计策略按“下一交易日收盘成交、单边万 5”回测，和 `builtin:ma200` 同口径。
+
+### builtin:ma200 与旧 ma200 线的对照
+
+`builtin:ma200` 走条件择时引擎（`price_ma gt 200` 买、`price_ma lt 200` 卖），和用户复制出来改成 120 的副本是同一套算法。对照测试 `internal/strategy/registry/builtin_ma200_test.go` 用 2010 年起的合成行情（统计起点前有 4 年预热），在同样的成交延迟（1）和成本（单边万 5）下比较它和 `backtest.Run` 里旧的 `ma200` 线：2014 年以来年化差不超过 0.3 个百分点，逐日持仓方向至多差 3 天。已知的口径差只有两处：旧线在统计首日按前一日信号直接建仓且不计成本，条件择时引擎从第二个交易日起成交；收盘价恰好等于均线时旧线空仓、条件择时维持原仓位。
+
+## 3. specVersion 与 uses
+
+- **存储里的 spec 版本**（`custom_strategy.spec_version`、`strategy_version.spec_version`）是“对 spec 重新编码后”的 sha256 前 12 位；温度计策略就是 `engine.Params.Version()`。库里的 `spec_json` 不因此改写（`sim_follow` 按 `spec_json` 逐字节比对提案）。
+- **信封里的 `specVersion`** = 存储版本；`uses` 含 `thermo` 的非温度计策略再拼上首页在用参数的版本：`<spec 哈希>-<首页参数版本>`。换了首页在用的参数，这类策略的回测会跟着变，卡片摘要缓存（按信封 `specVersion` 存）随之失效；但不会多出一条“版本”，因为没人保存。
+- `uses=["thermo"]`：温度计策略本身，以及买入或卖出条件里有 `thermo`（大盘温度）或 `valuation`（大盘估值分位）的条件择时。`activate` 影响清单里的“N 条策略用到大盘温度”用的是同一个函数（内置策略也算）。
+- 上线记录（W1b / W3）按存储里的 spec 版本统计；需要区分首页参数时用信封 `specVersion`。
+
+## 4. 存储与迁移
+
+所有改动都是加法，迁移在启动时自动跑（挂在 `migrateCustomStrategy` / `migrateMultiFactor` 末尾），可以重复执行。
+
+| 表 | 变化 |
+|---|---|
+| `custom_strategy` | 加列 `source`（默认 `user`）、`origin_json`（默认 `{}`）、`spec_version`、`track_only`（默认 0，W1b 使用） |
+| `multifactor_strategy` | 加列 `source`、`origin_json` |
+| `param_set` | 不改结构 |
+| `strategy_thermo` | `sid` 主键、`name`、`version`（指向 `param_set`）、`created_at`、`updated_at`：用户温度计策略的稳定身份。保存修改时新增一行 `param_set`，指针移过去；首页在用的仍是旧版本，信封 `homeStale=true` |
+| `strategy_pref` | `key` 主键、`hidden`、`updated_at`：任一策略（含内置）的隐藏状态 |
+| `strategy_version` | `(key, spec_version)` 主键、`spec_json`、`note`、`origin_json`、`created_at`；触发器禁止 UPDATE / DELETE |
+| `strategy_stat` | `(key, spec_version)` 主键、`data_to`、`backtest_json`、`check_json`、`computed_at`：卡片摘要缓存，可随时重算 |
+
+对账（`Store.SyncStrategyRegistry`，迁移时和每次列表时执行）：旧写入口（`/api/custom-strategies`、`/api/params`、`/api/multifactor/strategies`、工作区恢复）仍在用，对账负责补齐：
+
+1. `custom_strategy` 缺或错的 `spec_version` 按当前 spec 补上，并在 `strategy_version` 里补一行（已有则不动）。多因子方案同样补版本。
+2. 既不是内置默认值、也不是现有某条温度计策略当前或历史版本的 `param_set` 行，各补一行 `strategy_thermo`（`sid` 取当时的 `version`）。指向已删除参数集的身份被清掉。
+3. 已删除策略留下的隐藏状态和摘要缓存被清掉（多因子方案的 id 删除后可能复用，版本列表按方案创建时间过滤）。
+
+工作区备份（`WorkspaceVersion` 仍为 1，新字段都是可选的，旧备份恢复时取默认值）：单标的 / 轮动策略带上 `source`、`origin`、`trackOnly`、`hidden`；参数集带上它对应的温度计策略名 `strategy` 和 `hidden`；顶层 `hiddenBuiltins` 记已隐藏的内置策略。用户策略的 id 换机后会变，所以隐藏状态跟着条目走，恢复时换成新 key；恢复的策略在 `strategy_version` 里留第一版，历史版本不随备份迁移。
+
+## 5. 接口
+
+旧接口 `/api/custom-strategies`、`/api/multifactor/strategies`、`/api/params` 保留，行为不变。
+
+| 接口 | 作用 |
+|---|---|
+| `GET /api/strategies?hidden=0\|1` | 列表：`{items, hiddenCount, dataDate, homeVersion}`。默认不含已隐藏的；`hidden=1` 时一并返回（`hidden=true`）。**不同步跑回测**：摘要没算出来时 `backtest` 为 `null`、`pending=true`，后台单线程排队计算 |
+| `GET /api/strategies/{key}` | 单条，含完整 `spec`、`formula`、`uses` |
+| `POST /api/strategies` | 新建：`{kind, name, spec, description?, origin?}`，返回 `201 {key, strategy}`。服务端按 kind 校验 spec；`thermo` 的 spec 以内置参数为底合并（只传改动的字段即可）；`origin.type=ai` 时 `source=ai` |
+| `PUT /api/strategies/{key}` | 修改：`{name?, spec?, description?, note?}`。内置返回 403；不能改 kind；spec 变了就写一行 `strategy_version`（`note` 写进版本备注） |
+| `DELETE /api/strategies/{key}` | 删除。内置 403；有模拟盘绑定或是首页在用的 409 并说明 |
+| `POST /api/strategies/{key}/copy` | 复制成用户策略（可带 `{name}`，默认“原名（副本）”），`origin={type:copy, from:key}`，返回 `201 {key, strategy}`。`builtin:thermo-signal` 返回 403 |
+| `PATCH /api/strategies/{key}/pref` | `{hidden}` |
+| `GET /api/strategies/{key}/versions` | `{key, specVersion, versions:[{specVersion, current, note, origin, createdAt, spec, backtest}]}`（旧的在前；每版的回测摘要取自 `strategy_stat` 里这一版最近算过的一条，看 `backtest.dataTo`） |
+| `POST /api/strategies/compare` | `{keys[1–6], benchmark?, from?, to?, costBps?, execLag?}` → `{from, to, dates, series[], benchmark, benchmarkLabel, note}`。每条用自己的引擎跑（全进程最多 2 个引擎并发，整个请求 90 秒、含多因子时 170 秒超时，超时或失败的那条单独写 `error`）；按共同日期区间对齐、起点归一，`from`/`to` 是实际区间，各条自己的区间在 `ownFrom`/`ownTo`，区间不同时 `note` 写明。`benchmark` 为空时用第一条策略的标的买入持有，否则是指数代码 |
+| `POST /api/strategies/{key}/activate` | 仅 thermo。不带 `confirm` 时返回 `{impacts[5], alreadyHome, homeVersion, version, activated:false}`；带 `{"confirm":true}` 才设为首页在用并重算得分与信号 |
+
+影响清单 `impacts[]`（`{id, text, items?}`）：`home` 首页仓位建议、`portfolio` 持仓页“按首页建议调整总仓位”、`push` 收盘后的底部 / 顶部信号和估值档推送、`strategies` 有 N 条策略用到大盘温度（`items` 列出名称）、`live` 信号表现里仓位、择时两行的上线记录按新版本另计（现有记录保留，切回来接着累计）。
+
+### 卡片摘要缓存
+
+- 数据日期 = 全市场日线与沪深300 指数日线里较新的一天（`Store.StrategyDataDate`）。缓存行的 `data_to` 和它不同就算过期。
+- 后台只读本地数据（`refresh=false`，不联网补数）；外部插件策略不在后台跑。算不出来的也写一条 `available=false` 的摘要，同一数据日期内不再重试。
+- 体检结果由 W4a 写入 `check_json`（`Store.SaveStrategyCheckStat`）；数据日期变了，旧体检作废。
