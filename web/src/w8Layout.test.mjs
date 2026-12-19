@@ -42,10 +42,12 @@ test('回测：6 个工作台都套同一个“左参数 + 右结果”骨架，
     assert.match(s, /<BacktestWorkbench workbench="(thermo|custom|rotation|multifactor|lab|combo)"/, file)
     assert.doesNotMatch(s, /type="date"/, `${file} 还有浏览器原生日期框`)
   }
-  const bt = src('./Backtest.tsx')
-  assert.match(bt, /const TemperatureLab = lazy\(\(\) => import\('\.\/TemperatureLab'\)\)/)
-  assert.match(bt, /const ComboWorkbench = lazy\(\(\) => import\('\.\/ComboWorkbench'\)\)/)
-  assert.match(bt, /<TemperatureLab \/>/, "v5 W11：参数网格只在回测页里出现，旧地址跳到 ?workbench=lab")
+  // v6-W7：参数网格和母组合只在策略库的“高级工具”页（#/strategy/tools）里，旧地址跳到 ?tool=lab|combo。
+  const tools = src('./pages/strategy/edit/ToolsPage.tsx')
+  assert.match(tools, /const TemperatureLab = lazy\(\(\) => import\('\.\.\/\.\.\/\.\.\/TemperatureLab'\)\)/)
+  assert.match(tools, /const ComboWorkbench = lazy\(\(\) => import\('\.\.\/\.\.\/\.\.\/ComboWorkbench'\)\)/)
+  assert.match(tools, /<TemperatureLab \/>/)
+  assert.doesNotMatch(src('./Backtest.tsx'), /export default function Backtest/, 'v6-W7：旧的“策略回测”页删掉了')
 })
 
 test('轮动标的池按“名称 + 代码”显示，多因子只列非 0 的因子', () => {

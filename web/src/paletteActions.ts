@@ -1,6 +1,7 @@
 // v4 P13：⌘K 命令面板的注册表与排序（方案 6.3）。五组：证券、动作、页面、设置项、问 AI。
 // v5 W2（方案 5.4）：页面名称或别名命中时页面组置顶（“美股”第一条就是美股页）；证券可按市场过滤（Tab 切换）；空输入时给“试搜”芯片；
 // v5 W11：被合并页面的去处（日历、参数网格、母组合、估值历史、场外基金、永续）作为页面组的快捷项；
+// v6-W7（方案 5.3）：策略库、信号表现的别名，“策略跟踪”“复盘”快捷项，“一句话建策略”动作，策略名搜索（打开策略编辑页）；“策略回测”删掉；
 // 没关注的加密交易对（GET /api/crypto/symbols 的搜索结果）→“加入关注并打开”。
 // 纯数据 + 纯函数：需能被 node --test 直接导入（只用可擦除的类型语法，不 import 任何 TSX 或 api）。
 // 这里只描述“选中后做什么”（PaletteEffect），真正执行（跳转、二次确认、写接口）在 CommandPalette 里。
@@ -95,7 +96,7 @@ export function askAIEntry(query: string, config: AIConfigState): PaletteEntry {
 
 // ---- 动作 ----
 
-// 深链约定：“回测这只” #/strategy/backtest?workbench=custom&target=<stock|fund>:<代码>（backtestRoute.ts 解析）；
+// 深链约定：“回测这只” #/strategy/edit?kind=rule&target=<stock|fund>:<代码>（编辑页新建条件择时，backtestRoute.parseEditPrefill 解析）；
 // “在云图定位” #/cloud?code=<代码>（v4 P6 云图页加载与 hash 变化时定位；不在当前范围时先切到 A股全图）。
 
 export type ActionEnv = {
@@ -136,10 +137,16 @@ export const ACTION_DEFS: readonly ActionDef[] = [
     effect: (t) => ({ type: 'alert', target: t }),
   },
   {
-    key: 'backtest', title: '回测这只', keywords: '回测这只 回测 策略回测 backtest 买卖点 自定义策略', kinds: ['stock', 'fund'], detail: '自定义策略回测',
-    fallback: { title: '回测这只（先打开一只股票）', effect: () => ({ type: 'href', href: pageHref('backtest', { workbench: 'custom' }) }) },
-    available: (env) => has(env, 'backtest'),
-    effect: (t) => ({ type: 'href', href: t ? pageHref('backtest', { workbench: 'custom', target: `${t.kind}:${t.code}` }) : pageHref('backtest', { workbench: 'custom' }) }),
+    key: 'backtest', title: '回测这只', keywords: '回测这只 回测 backtest 买卖点 条件择时 新建策略', kinds: ['stock', 'fund'], detail: '新建条件择时策略并回测',
+    fallback: { title: '回测这只（先打开一只股票）', effect: () => ({ type: 'href', href: pageHref('strategy-new', { kind: 'rule' }) }) },
+    available: (env) => has(env, 'library'),
+    effect: (t) => ({ type: 'href', href: t ? pageHref('strategy-edit', { kind: 'rule', target: `${t.kind}:${t.code}` }) : pageHref('strategy-new', { kind: 'rule' }) }),
+  },
+  {
+    // v6-W7（方案 5.3）：打开一句话建策略页（输入框自动聚焦）。
+    key: 'strategy-new', title: '一句话建策略', keywords: '一句话建策略 生成策略 ai 建策略 新建策略 策略草稿 写策略 strategy new draft', detail: '用一句话描述买卖条件，生成规则并回测',
+    available: (env) => has(env, 'library'),
+    effect: () => ({ type: 'href', href: pageHref('strategy-new') }),
   },
   {
     key: 'cloud', title: '在云图里定位', keywords: '云图 定位 大盘云图 热力 行业 cloud locate', kinds: ['stock'], detail: '大盘云图',
@@ -216,8 +223,9 @@ export const PAGE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   cloud: ['云图', 'cloud'],
   screener: ['选股', 'screener'],
   news: ['资讯', '新闻', 'news'],
-  signals: ['策略', '战绩', '信号'],
-  backtest: ['回测'],
+  // v6-W7（方案 5.3）：“策略”落在策略库；“战绩”“信号战绩”是信号表现页的旧叫法。
+  library: ['策略库', '策略', '我的策略', '回测', 'strategy'],
+  signals: ['信号表现', '战绩', '信号战绩', '信号'],
   valuation: ['估值', '温度计', 'valuation'],
   sim: ['持仓', '模拟盘'],
   data: ['数据健康'],
@@ -236,8 +244,10 @@ export function pageEntryScore(query: string, page: { path: string; label: strin
 
 export type PageShortcut = {
   key: string
-  /** 落地页面键：页面没启用（不在导航里）时这一项不出。 */
+  /** 落地页面键。 */
   page: string
+  /** 判断可用的页面键（缺省同 page）：落地页不进导航（例如高级工具）时，用同一模块下进导航的页面判断。页面没启用时这一项不出。 */
+  gate?: string
   title: string
   detail: string
   query: Readonly<Record<string, string>>
@@ -250,8 +260,11 @@ export type PageShortcut = {
  */
 export const PAGE_SHORTCUTS: readonly PageShortcut[] = [
   { key: 'calendar', page: 'news', title: '事件日历', detail: '资讯 · 日历', query: { tab: 'calendar' }, aliases: ['日历', '事件日历', 'calendar', '财报日历', '解禁'] },
-  { key: 'lab', page: 'backtest', title: '参数网格', detail: '策略回测 · 原温度计实验室', query: { workbench: 'lab' }, aliases: ['参数网格', '温度计实验室', '实验室', 'lab'] },
-  { key: 'combo', page: 'backtest', title: '多策略母组合', detail: '策略回测 · 工作台', query: { workbench: 'combo' }, aliases: ['母组合', '多策略母组合', 'combo'] },
+  { key: 'lab', page: 'strategy-tools', gate: 'library', title: '参数网格', detail: '策略库 · 高级工具（原温度计实验室）', query: { tool: 'lab' }, aliases: ['参数网格', '温度计实验室', '实验室', 'lab'] },
+  { key: 'combo', page: 'strategy-tools', gate: 'library', title: '母组合', detail: '策略库 · 高级工具', query: { tool: 'combo' }, aliases: ['母组合', '多策略母组合', 'combo'] },
+  // v6-W7（方案 5.3）：持仓页的两个分段。
+  { key: 'follow', page: 'sim', title: '策略跟踪', detail: '持仓 · 绑定的策略与调仓提案', query: { tab: 'follow' }, aliases: ['策略跟踪', '跟随', '提案', '跟踪', '策略跟随'] },
+  { key: 'review', page: 'sim', title: '复盘', detail: '持仓 · 净值、归因与交易记录', query: { tab: 'review' }, aliases: ['复盘', '交易记录', '收益归因'] },
   { key: 'history', page: 'valuation', title: '估值历史', detail: '估值与温度计 · 历史', query: { tab: 'history' }, aliases: ['估值与历史', '估值历史', '历史', 'history'] },
   { key: 'otc', page: 'quote', title: '场外基金', detail: 'A股 · 基金分类', query: { cat: 'fund', sub: 'otc' }, aliases: ['场外基金', '场外', 'funds'] },
   { key: 'perp', page: 'crypto', title: '永续与资金费率', detail: '加密行情 · 资金费率卡', query: {}, aliases: ['永续', '资金费率', '永续合约', 'perp'] },
@@ -262,12 +275,51 @@ export function pageShortcutEntries(query: string, pages: ReadonlySet<string>): 
   const q = normalizeQuery(query)
   if (!q) return []
   return PAGE_SHORTCUTS.flatMap((item): PaletteEntry[] => {
-    if (!pages.has(item.page)) return []
+    if (!pages.has(item.gate ?? item.page)) return []
     const exact = normalizeQuery(item.title) === q || item.aliases.some((alias) => normalizeQuery(alias) === q)
     const score = exact ? -1 : matchScore(query, item.title, `${item.aliases.join(' ')} ${item.detail}`)
     if (score === null) return []
     return [{ key: `shortcut:${item.key}`, section: '页面', title: item.title, detail: item.detail, effect: { type: 'href', href: pageHref(item.page, { ...item.query }) }, score }]
   })
+}
+
+// ---- v6-W7（方案 5.3）：策略名搜索与“用这句话生成策略” ----
+
+/** 策略库里的一条（GET /api/strategies 的 items 里用到的字段）。 */
+export type PaletteStrategy = { key: string; name: string; kindLabel?: string; source?: string; summary?: string; hidden?: boolean }
+
+const STRATEGY_SOURCE_LABEL: Record<string, string> = { builtin: '内置', user: '我的', ai: 'AI' }
+
+/** 策略名命中的条目：打开策略编辑页。已隐藏的不出（和策略库默认列表一致）；最多 limit 条。 */
+export function strategyEntries(query: string, items: readonly PaletteStrategy[], limit = 6): PaletteEntry[] {
+  if (!normalizeQuery(query)) return []
+  const out: PaletteEntry[] = []
+  for (const item of items) {
+    if (item.hidden || !item.key || !item.name) continue
+    const score = matchScore(query, item.name, `${item.kindLabel ?? ''} ${item.summary ?? ''} 策略`)
+    if (score === null) continue
+    const detail = ['策略', item.kindLabel, STRATEGY_SOURCE_LABEL[item.source ?? '']].filter(Boolean).join(' · ')
+    out.push({ key: `strategy:${item.key}`, section: '页面', title: item.name, detail, effect: { type: 'href', href: pageHref('strategy-edit', { key: item.key }) }, score })
+  }
+  return out.sort((a, b) => a.score - b.score).slice(0, limit)
+}
+
+const DRAFT_PREFIX = /^策略[\s:：]+/
+
+/**
+ * 输入以“策略 ”开头的一句话（例如“策略 沪深300 站上 120 日均线买入”）：第一条是“用这句话生成策略”，打开一句话建策略页并自动生成。
+ * 只有“策略”两个字、后面没有内容时不出（那是在找策略库页）。score -2：排在页面名称完全命中（-1）之前。
+ */
+export function strategyDraftEntry(query: string, env: ActionEnv): PaletteEntry | null {
+  if (!has(env, 'library')) return null
+  const raw = query.normalize('NFKC').trim()
+  const m = raw.match(DRAFT_PREFIX)
+  const text = m ? raw.slice(m[0].length).trim().slice(0, 500) : ''
+  if (!text) return null
+  return {
+    key: 'action:strategy-draft', section: '动作', title: `用这句话生成策略：${text}`, detail: '一句话建策略 · 生成规则并回测',
+    effect: { type: 'href', href: pageHref('strategy-new', { text }) }, score: -2,
+  }
 }
 
 // ---- v5 W2：证券的市场过滤（Tab 切换）与试搜芯片（方案 5.4）----

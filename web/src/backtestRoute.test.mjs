@@ -2,36 +2,25 @@ import './test/registerTsx.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { parseBacktestQuery, parseBacktestTarget } = await import('./backtestRoute.ts')
+const { parseBacktestTarget, parseEditPrefill } = await import('./backtestRoute.ts')
 
-test('?target=stock:600519 预填自定义回测标的（P13 命令面板“回测这只”）', () => {
+test('?target=stock:600519 预填条件择时的标的（P13 命令面板“回测这只”）', () => {
   assert.deepEqual(parseBacktestTarget('stock:600519'), { kind: 'stock', code: '600519' })
   assert.deepEqual(parseBacktestTarget('fund:510300'), { kind: 'fund', code: '510300' })
   for (const bad of ['', null, undefined, 'stock:60051', 'stock:6005190', 'index:000300', 'crypto:BTCUSDT', 'stock:600519;x', '600519']) {
     assert.equal(parseBacktestTarget(bad), undefined, String(bad))
   }
-  const r = parseBacktestQuery('workbench=custom&target=stock%3A600519')
-  assert.equal(r.workbench, 'custom')
-  assert.deepEqual(r.target, { kind: 'stock', code: '600519' })
 })
 
-test('只带 target 没写 workbench 时进自定义回测；其他工作台忽略 target', () => {
-  assert.equal(parseBacktestQuery('target=stock:000001').workbench, 'custom')
-  assert.equal(parseBacktestQuery('workbench=rotation&target=stock:000001').target, undefined)
-  assert.equal(parseBacktestQuery('target=bad').workbench, 'thermo')
-  assert.equal(parseBacktestQuery('').workbench, 'thermo')
-  assert.equal(parseBacktestQuery('workbench=custom&strategy=7').strategyId, 7)
-  assert.equal(parseBacktestQuery('workbench=custom&strategy=7').target, undefined)
-})
-
-test('v5 W8：参数网格（lab）和母组合（combo）是回测页的第 5、6 个工作台；不认识的参数回到大盘温度', () => {
-  assert.equal(parseBacktestQuery('workbench=lab').workbench, 'lab')
-  assert.equal(parseBacktestQuery('workbench=combo').workbench, 'combo')
-  assert.equal(parseBacktestQuery('workbench=thermo').workbench, 'thermo')
-  assert.equal(parseBacktestQuery('workbench=nope').workbench, 'thermo')
-  // 预填只属于对应的工作台：lab / combo 不带 target、轮动池和多因子预填。
-  const lab = parseBacktestQuery('workbench=lab&target=stock:600519&universe=510300,159915&mf=x')
-  assert.equal(lab.target, undefined)
-  assert.equal(lab.pool, undefined)
-  assert.equal(lab.mf, undefined)
+test('v6-W7：编辑页新建时的预填只属于对应的 kind（旧回测地址跳过来后照带）', () => {
+  assert.deepEqual(parseEditPrefill('kind=rule&target=stock%3A600519', 'rule'), { target: { kind: 'stock', code: '600519' } })
+  assert.equal(parseEditPrefill('kind=rule&target=bad', 'rule'), undefined)
+  assert.deepEqual(parseEditPrefill('kind=rotation&universe=510300,159915,510300,bad', 'rotation'), { pool: ['510300', '159915'] })
+  assert.equal(parseEditPrefill('kind=rotation&universe=510300', 'rotation'), undefined, '轮动池至少 2 只')
+  assert.deepEqual(parseEditPrefill(`kind=multifactor&mf=${encodeURIComponent(JSON.stringify({ topN: 20 }))}`, 'multifactor'), { mf: { topN: 20 } })
+  assert.equal(parseEditPrefill('kind=multifactor&mf=not-json', 'multifactor'), undefined)
+  // 别的 kind 的预填一律忽略
+  assert.equal(parseEditPrefill('target=stock:600519&universe=510300,159915', 'rotation'), undefined)
+  assert.equal(parseEditPrefill('target=stock:600519', 'multifactor'), undefined)
+  assert.equal(parseEditPrefill('target=stock:600519', null), undefined)
 })

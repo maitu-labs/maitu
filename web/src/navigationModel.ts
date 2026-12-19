@@ -69,14 +69,14 @@ export const WORKSPACES: WorkspaceMeta[] = [
   { key: 'cloud', label: '云图', pages: ['cloud'], display: 'primary' },
   { key: 'screener', label: '选股', pages: ['screener'], display: 'primary' },
   { key: 'news', label: '资讯', pages: ['news'], display: 'primary' },
-  // v6-W6（方案 5.1，批次 1）：“策略”默认落在策略库；旧的“策略回测”分段先留着，隐藏与跳转在 W7。
-  { key: 'strategy', label: '策略', pages: ['library', 'signals', 'backtest'], display: 'primary' },
+  // v6-W6（方案 5.1，批次 1）：“策略”默认落在策略库。v6-W7（方案 5.2）：旧的“策略回测”页删掉，旧地址经 strategyCompat 跳到新位置。
+  { key: 'strategy', label: '策略', pages: ['library', 'signals'], display: 'primary' },
   { key: 'portfolio', label: '持仓', pages: ['sim', 'portfolio'], display: 'primary', ownSegments: true },
   { key: 'research', label: '研究', pages: ['valuation', 'factors', 'notes'], display: 'menu' },
   { key: 'system', label: '系统', pages: ['data', 'plugins', 'settings'], display: 'icon' },
 ]
 
-// 全部 22 个路由页（v6-W3 新增策略页的 4 个占位路由，不进分段；v4 P6 新增云图；V4 把“数据同步”与“健康诊断”合并为“数据健康”；v5 W2 新增美股 #/us；
+// 全部 21 个路由页（v6-W7 删去旧的“策略回测”页；v6-W3 新增策略页的 4 个占位路由，不进分段；v4 P6 新增云图；V4 把“数据同步”与“健康诊断”合并为“数据健康”；v5 W2 新增美股 #/us；
 // v5 W11 删去已合并的 8 页：场外基金、事件日历、研究首页、估值与历史、温度计实验室、多策略母组合、AI 工作台、永续与资金费率）。
 export const PAGE_META: PageMeta[] = [
   { path: 'overview', route: 'today', label: '今日', workspace: 'today' },
@@ -87,12 +87,11 @@ export const PAGE_META: PageMeta[] = [
   { path: 'us', route: 'us', label: '美股看盘', workspace: 'us', crumb: '美股', navGate: NAV_US_KEY },
   { path: 'news', route: 'news', label: '资讯', workspace: 'news' },
   { path: 'screener', route: 'screener', label: '选股', workspace: 'screener' },
-  { path: 'backtest', route: 'strategy/backtest', label: '策略回测', workspace: 'strategy', moduleKey: 'backtest' },
   // V14：信号战绩总览是“策略与战绩”的第一屏，择时信号并入这一页（页面键沿用 signals，旧链接不变）。
   // v6-W3：页面改名“信号表现”（方案 6.4），地址与页面键不变。
   { path: 'signals', route: 'strategy/signals', label: '信号表现', workspace: 'strategy' },
-  // v6-W3（方案 5.1、8.2）：策略页新路由的壳。批次 0 只开地址和占位页，不进分段、不改“策略”的默认落点；
-  // 策略库、编辑页由 W6 换成正式页面，一句话建策略由 W4b 换成草稿页，旧入口的隐藏与跳转在 W7。
+  // v6-W3（方案 5.1、8.2）：策略页的新路由。策略库进分段并是“策略”的默认落点（W6）；编辑页、一句话建策略、高级工具不进分段，
+  // 只从策略库和链接进入（standalone）。旧的“策略回测”地址由 strategyCompat 跳到这几页（W7，方案 5.2）。
   { path: 'library', route: 'strategy/library', label: '策略库', workspace: 'strategy', moduleKey: 'backtest' },
   { path: 'strategy-edit', route: 'strategy/edit', label: '策略编辑', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
   { path: 'strategy-new', route: 'strategy/new', label: '一句话建策略', workspace: 'strategy', moduleKey: 'backtest', standalone: true },
@@ -115,8 +114,8 @@ export const PAGE_META: PageMeta[] = [
 /**
  * 旧路由首段 → 新路由前缀。首段之后的路径与查询串原样保留（#/quote/stock/600519 → #/watch/stock/600519，
  * #/predict/<slug> → #/markets/predict/<slug>，#/quote?code=… → #/watch?code=…）。
- * watch / strategy / portfolio / screener / system 新旧同名，按新路由解析。旧 #/strategy 指回测：带回测参数（workbench、strategy）
- * 的 #/strategy?… 仍去回测页，只写 #/strategy 的去 V14 的信号战绩总览。
+ * watch / strategy / portfolio / screener / system 新旧同名，按新路由解析。旧 #/strategy 指回测：带回测参数（workbench、strategy、target）
+ * 的 #/strategy?… 按 strategyCompat 跳到策略编辑页或高级工具，只写 #/strategy 的去策略库。
  */
 export const LEGACY_ROUTES: Record<string, string> = {
   overview: 'today',
@@ -174,8 +173,6 @@ export type MergedRoute = {
 export const MERGED_ROUTES: Readonly<Record<string, MergedRoute>> = {
   'watch/funds': { page: 'quote', set: { cat: 'fund', sub: 'otc' } },
   'portfolio/calendar': { page: 'news', set: { tab: 'calendar' } },
-  'research/temperature-lab': { page: 'backtest', set: { workbench: 'lab' } },
-  'research/combo': { page: 'backtest', set: { workbench: 'combo' } },
   'research/history': { page: 'valuation', set: { tab: 'history' } },
   'research/ai': { page: 'overview', effect: 'ai-fullscreen' },
   'markets/perp': { page: 'crypto' },
@@ -374,6 +371,61 @@ function portfolioCompat(segments: string[], query: string): string[] {
 }
 
 /**
+ * v6-W7（方案 5.2）：旧“策略回测”页（#/strategy/backtest、#/backtest、带回测参数的 #/strategy?…）和 v5 并进回测页的
+ * #/research/temperature-lab、#/research/combo 的地址。跳转之后的规范地址只认新路由；旧地址里的回测参数（workbench、strategy、
+ * target、universe、mf、screen）换成新页面的参数，其余参数原样保留。
+ */
+export const STRATEGY_COMPAT_ROUTES: readonly string[] = ['strategy/backtest', 'research/temperature-lab', 'research/combo']
+
+/** 编辑页地址里的“首页在用的那条温度计策略”：纯函数不知道它的 key，编辑页打开时再换成真实 key。 */
+export const HOME_STRATEGY_KEY = 'home'
+
+const LEGACY_BACKTEST_KEYS = new Set(['workbench', 'strategy', 'target', 'universe', 'mf', 'screen'])
+
+function strategyCompat(segments: string[], query: string): { segments: string[]; query: string } | null {
+  const head = `${segments[0] ?? ''}/${segments[1] ?? ''}`
+  const params = new URLSearchParams(query)
+  const bareLegacy = segments[0] === 'strategy' && segments.length === 1 && ['workbench', 'strategy', 'target'].some((key) => params.has(key))
+  if (!STRATEGY_COMPAT_ROUTES.includes(head) && !bareLegacy) return null
+  const rest = new URLSearchParams()
+  for (const [key, value] of params) if (!LEGACY_BACKTEST_KEYS.has(key)) rest.append(key, value)
+  const to = (route: string, set: Record<string, string>) => {
+    const next = new URLSearchParams(set)
+    for (const [key, value] of rest) if (!next.has(key)) next.append(key, value)
+    return { segments: route.split('/'), query: next.toString() }
+  }
+  if (head === 'research/temperature-lab') return to('strategy/tools', { tool: 'lab' })
+  if (head === 'research/combo') return to('strategy/tools', { tool: 'combo' })
+  const target = params.get('target') ?? ''
+  const validTarget = /^(stock|fund):\d{6}$/.test(target.trim())
+  // 和旧回测页同一口径：没写 workbench 但带了合法 target 的进自定义。
+  const workbench = params.get('workbench') ?? (validTarget ? 'custom' : '')
+  const id = Number(params.get('strategy'))
+  const saved = Number.isSafeInteger(id) && id > 0 ? `cs:${id}` : ''
+  switch (workbench) {
+    case 'lab':
+    case 'combo':
+      return to('strategy/tools', { tool: workbench })
+    case 'thermo':
+      return to('strategy/edit', { key: HOME_STRATEGY_KEY })
+    case 'custom':
+      if (saved) return to('strategy/edit', { key: saved })
+      return validTarget ? to('strategy/edit', { kind: 'rule', target: target.trim() }) : to('strategy/new', { kind: 'rule' })
+    case 'rotation': {
+      if (saved) return to('strategy/edit', { key: saved })
+      const universe = params.get('universe') ?? ''
+      return universe ? to('strategy/edit', { kind: 'rotation', universe }) : to('strategy/new', { kind: 'rotation' })
+    }
+    case 'multifactor': {
+      // 一句话建策略页不生成多因子（方案 4.1）；和策略库“新建 → 多因子”一样去编辑页新建。
+      const mf = params.get('mf') ?? ''
+      return to('strategy/edit', mf ? { kind: 'multifactor', mf } : { kind: 'multifactor' })
+    }
+  }
+  return to('strategy/library', {})
+}
+
+/**
  * v5 W2：美股从看盘页分出来成为 #/us。旧书签 #/watch?kind=us&code=QQQ、#/watch/us/QQQ（以及更早的 #/quote…）改写成
  * #/us?code=QQQ；其余查询参数原样保留，kind=us 去掉。不是美股地址时返回 null。
  */
@@ -406,6 +458,8 @@ export function resolveHash(hash: string): ResolvedRoute {
   segments = portfolioCompat(segments, query)
   const us = usCompat(segments, query)
   if (us) ({ segments, query } = us)
+  const strategy = strategyCompat(segments, query)
+  if (strategy) ({ segments, query } = strategy)
   const merged = segments.length >= 2 ? MERGED_ROUTES[`${segments[0]}/${segments[1]}`] : undefined
   if (merged) return resolveMerged(merged, query)
   for (const route of ROUTES) {
@@ -418,8 +472,7 @@ export function resolveHash(hash: string): ResolvedRoute {
     }
   }
   const workspace = segments.length ? WORKSPACE_BY_KEY.get(segments[0] as WorkspaceKey) : undefined
-  const legacyBacktest = workspace?.key === 'strategy' && segments.length === 1 && /(^|&)(workbench|strategy)=/.test(query)
-  const page = PAGE_BY_PATH.get(legacyBacktest ? 'backtest' : workspace ? workspace.pages[0] : 'overview')!
+  const page = PAGE_BY_PATH.get(workspace ? workspace.pages[0] : 'overview')!
   return { page: page.path, rest: [], query, canonical: buildHash(page.route, [], query), bare: true }
 }
 
@@ -453,7 +506,7 @@ function withDefaultQuery(page: PageMeta | undefined, query: string): string {
   return params.toString()
 }
 
-/** 页面的规范链接：pageHref('backtest', 'workbench=custom') → #/strategy/backtest?workbench=custom。 */
+/** 页面的规范链接：pageHref('strategy-edit', { key: 'cs:7' }) → #/strategy/edit?key=cs%3A7。 */
 export function pageHref(path: string, query?: string | URLSearchParams | Record<string, string>): string {
   const page = PAGE_BY_PATH.get(path)
   const raw = query == null ? '' : typeof query === 'string' ? query.replace(/^\?/, '') : new URLSearchParams(query).toString()

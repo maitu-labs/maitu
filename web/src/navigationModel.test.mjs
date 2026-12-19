@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  LEGACY_ROUTES, MERGED_ROUTES, PAGE_META, SUB_ROUTE_ALIASES, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, clicksToReach, disabledModuleOf,
+  HOME_STRATEGY_KEY, LEGACY_ROUTES, MERGED_ROUTES, PAGE_META, STRATEGY_COMPAT_ROUTES, SUB_ROUTE_ALIASES, WORKSPACES, activeWorkspaceKey, breadcrumbGroup, breadcrumbLabel, clicksToReach, disabledModuleOf,
   NAV_US_KEY, isPageEnabled, isPageHash, navModules, pageHref, resolveHash, segmentPages, subnavPages, topNavItems, topNavSections, visibleSubpages,
 } from './navigationModel.ts'
 import { MODULE_DEFS, defaultModules, minimalModules, withModuleDefaults } from './moduleCatalog.ts'
@@ -44,7 +44,8 @@ test('top navigation follows v5 plan section 5.1: today | [A股 美股 加密] |
   assert.equal(routeOf.quote, 'watch')
   assert.equal(routeOf.news, 'news')
   assert.equal(routeOf.screener, 'screener')
-  assert.ok(routeOf.backtest.startsWith('strategy') && routeOf.signals.startsWith('strategy'))
+  assert.ok(routeOf.library.startsWith('strategy') && routeOf.signals.startsWith('strategy'))
+  assert.equal(routeOf.backtest, undefined, 'v6-W7: the old strategy backtest page is gone')
   assert.ok(['portfolio', 'sim'].every((path) => routeOf[path].startsWith('portfolio')))
   assert.ok(['valuation', 'factors', 'notes'].every((path) => routeOf[path].startsWith('research/')))
   assert.deepEqual([routeOf.crypto, routeOf.predict], ['markets/crypto', 'markets/predict'])
@@ -77,12 +78,12 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/funds': ['quote', '#/watch?cat=fund&sub=otc'],
     '#/watch': ['quote', '#/watch'],
     '#/screener': ['screener', '#/screener'],
-    '#/backtest': ['backtest', '#/strategy/backtest'],
+    '#/backtest': ['library', '#/strategy/library'],
     '#/signals': ['signals', '#/strategy/signals'],
     '#/strategy': ['library', '#/strategy/library'],
     '#/library': ['library', '#/strategy/library'],
     '#/history': ['valuation', '#/research/valuation?tab=history'],
-    '#/temperature-lab': ['backtest', '#/strategy/backtest?workbench=lab'],
+    '#/temperature-lab': ['strategy-tools', '#/strategy/tools?tool=lab'],
     '#/notes': ['notes', '#/research/notes'],
     '#/crypto': ['crypto', '#/markets/crypto'],
     '#/perp': ['crypto', '#/markets/crypto'],
@@ -95,7 +96,7 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
     '#/markets/perp': ['crypto', '#/markets/crypto'],
     '#/research': ['valuation', '#/research/valuation'],
     '#/factors': ['factors', '#/research/factors'],
-    '#/combo': ['backtest', '#/strategy/backtest?workbench=combo'],
+    '#/combo': ['strategy-tools', '#/strategy/tools?tool=combo'],
     '#/portfolio': ['sim', '#/portfolio'],
     '#/portfolio/sim': ['sim', '#/portfolio'],
     '#/portfolio/plans': ['portfolio', '#/portfolio/plans'],
@@ -116,7 +117,7 @@ test('every legacy hash opens the matching new page (old bookmarks keep working)
   }
   // 别名表里的每个旧首段都指向一个真实页面路由，或 v5 W11 的合并跳转源（跳转表只查一次，不链式）。
   for (const [old, next] of Object.entries({ ...LEGACY_ROUTES, ...SUB_ROUTE_ALIASES })) {
-    assert.ok(PAGE_META.some((page) => page.route === next) || next in MERGED_ROUTES, `${old} → ${next} is a real route or a merged route`)
+    assert.ok(PAGE_META.some((page) => page.route === next) || next in MERGED_ROUTES || STRATEGY_COMPAT_ROUTES.includes(next), `${old} → ${next} is a real route or a merged route`)
   }
   // 页面键都可以作为 hash 打开；#/portfolio 例外：V15 起它就是合并后的“组合与模拟盘”落地页，目标组合带 ?id= 时仍直达。
   // v6-W3：策略页的占位路由（standalone）只认规范地址 #/strategy/…，页面键不当短地址。
@@ -133,14 +134,14 @@ test('legacy hashes keep their parameters and sub paths', () => {
     '#/quote/fund/510300': ['quote', '#/watch/fund/510300', ['fund', '510300']],
     '#/overview?tab=brief&date=2026-01-02': ['overview', '#/today?tab=brief&date=2026-01-02', []],
     '#/overview?sync=12': ['overview', '#/today?sync=12', []],
-    '#/backtest?workbench=custom&strategy=7': ['backtest', '#/strategy/backtest?workbench=custom&strategy=7', []],
-    '#/strategy?workbench=custom&strategy=7': ['backtest', '#/strategy/backtest?workbench=custom&strategy=7', []],
-    '#/strategy?workbench=rotation': ['backtest', '#/strategy/backtest?workbench=rotation', []],
-    // v5 W8：母组合是回测页的第 6 个工作台，?workbench=combo 留在回测页。
-    '#/backtest?workbench=combo': ['backtest', '#/strategy/backtest?workbench=combo', []],
-    '#/strategy/backtest?workbench=combo': ['backtest', '#/strategy/backtest?workbench=combo', []],
-    '#/strategy?workbench=combo': ['backtest', '#/strategy/backtest?workbench=combo', []],
-    '#/strategy/backtest?workbench=lab': ['backtest', '#/strategy/backtest?workbench=lab', []],
+    // v6-W7（方案 5.2）：旧“策略回测”页的地址跳到策略编辑页、一句话建策略或高级工具。
+    '#/backtest?workbench=custom&strategy=7': ['strategy-edit', '#/strategy/edit?key=cs%3A7', []],
+    '#/strategy?workbench=custom&strategy=7': ['strategy-edit', '#/strategy/edit?key=cs%3A7', []],
+    '#/strategy?workbench=rotation': ['strategy-new', '#/strategy/new?kind=rotation', []],
+    '#/backtest?workbench=combo': ['strategy-tools', '#/strategy/tools?tool=combo', []],
+    '#/strategy/backtest?workbench=combo': ['strategy-tools', '#/strategy/tools?tool=combo', []],
+    '#/strategy?workbench=combo': ['strategy-tools', '#/strategy/tools?tool=combo', []],
+    '#/strategy/backtest?workbench=lab': ['strategy-tools', '#/strategy/tools?tool=lab', []],
     '#/settings?tab=ai': ['settings', '#/system/settings?tab=ai', []],
     '#/crypto?symbol=BTCUSDT&venue=okx': ['crypto', '#/markets/crypto?symbol=BTCUSDT&venue=okx', []],
     '#/predict/some-event-slug': ['predict', '#/markets/predict/some-event-slug', ['some-event-slug']],
@@ -207,7 +208,7 @@ test('unknown routes fall back to Today, unknown sub routes to the workspace def
 })
 
 test('pageHref builds canonical links with optional queries', () => {
-  assert.equal(pageHref('backtest', 'workbench=custom'), '#/strategy/backtest?workbench=custom')
+  assert.equal(pageHref('strategy-tools', 'tool=lab'), '#/strategy/tools?tool=lab')
   assert.equal(pageHref('settings', { tab: 'ai' }), '#/system/settings?tab=ai')
   assert.equal(pageHref('quote', new URLSearchParams({ kind: 'stock', code: '600519' })), '#/watch?kind=stock&code=600519')
   assert.equal(pageHref('overview', ''), '#/today')
@@ -220,7 +221,7 @@ test('breadcrumbs, highlight and subnav share one source', () => {
   const cases = {
     portfolio: ['持仓', 'portfolio'],
     sim: ['持仓', 'portfolio'],
-    backtest: ['策略', 'strategy'],
+    library: ['策略', 'strategy'],
     signals: ['策略', 'strategy'],
     notes: ['研究', 'research'],
     valuation: ['研究', 'research'],
@@ -244,7 +245,7 @@ test('breadcrumbs, highlight and subnav share one source', () => {
 test('sub pages filter by module switches', () => {
   const paths = (key, modules = allOn) => visibleSubpages(key, modules).map((page) => page.path)
   assert.deepEqual(paths('watch'), ['quote'], 'v5 W11: OTC funds live in the watch list, A股 has a single page')
-  assert.deepEqual(paths('strategy'), ['library', 'signals', 'backtest'], 'v6-W6: the strategy library first')
+  assert.deepEqual(paths('strategy'), ['library', 'signals'], 'v6-W7: strategy library and signal performance only')
   assert.deepEqual(paths('strategy', allOff), ['signals'])
   assert.deepEqual(paths('portfolio'), ['sim', 'portfolio'])
   assert.deepEqual(paths('portfolio', { ...allOn, portfolio: false }), ['sim'], 'sim stays reachable when portfolio is off')
@@ -264,7 +265,7 @@ test('v5 W2: single-page workspaces render no sub navigation (plan 7.2 item 8)',
   const subnav = (path, modules = allOn) => subnavPages(path, modules).map((page) => page.path)
   for (const path of ['overview', 'cloud', 'news', 'screener', 'us']) assert.deepEqual(subnav(path), [], `${path} has a single page`)
   assert.deepEqual(subnav('quote'), [], 'v5 W11: OTC funds merged, the A股 page starts right under the top bar')
-  assert.deepEqual(subnav('backtest'), ['library', 'signals', 'backtest'])
+  assert.deepEqual(subnav('library'), ['library', 'signals'])
   assert.deepEqual(subnav('signals', allOff), [], 'backtest off: the strategy workspace has one page left')
   // v5 W11b：“加密行情 ｜ Polymarket”画在页内（加密页左栏顶部、Polymarket 页头），外壳不再给加密工作区画二级导航。
   assert.deepEqual(subnav('crypto'), [])
@@ -274,7 +275,7 @@ test('v5 W2: single-page workspaces render no sub navigation (plan 7.2 item 8)',
   assert.deepEqual(segmentPages('crypto', { ...allOn, predict: false }), [], 'only one page left: no segment')
   assert.deepEqual(segmentPages('crypto', navModules(allOn, false)).map((page) => page.path), [], 'Polymarket without a data source is not listed')
   assert.deepEqual(segmentPages('sim', allOn).map((page) => page.path), ['sim', 'portfolio'])
-  assert.deepEqual(segmentPages('backtest', allOn).map((page) => page.path), subnav('backtest'), 'other workspaces: same pages as the shell sub navigation')
+  assert.deepEqual(segmentPages('library', allOn).map((page) => page.path), subnav('library'), 'other workspaces: same pages as the shell sub navigation')
   assert.deepEqual(segmentPages('nope', allOn), [])
   // v5 W11：持仓页自己画“模拟盘 ｜ 目标组合”分段（W10 的 PortfolioSegment），外壳不再叠一条二级导航。
   assert.deepEqual(subnav('sim'), [])
@@ -348,7 +349,7 @@ test('every first-level page is one click away; menus and sub pages two', () => 
   for (const path of ['overview', 'cloud', 'quote', 'news', 'screener', 'library', 'sim']) assert.equal(clicksToReach(path, allOn), 1, path)
   assert.equal(clicksToReach('signals', allOn), 2)
   assert.equal(clicksToReach('portfolio', allOn), 2)
-  assert.equal(clicksToReach('backtest', allOn), 2)
+  assert.equal(clicksToReach('strategy-edit', allOn), 2)
   assert.equal(clicksToReach('signals', allOff), 1)
   assert.equal(clicksToReach('valuation', allOn), 2, 'valuation is the first item of the research menu')
   assert.equal(clicksToReach('notes', allOn), 2)
@@ -393,7 +394,8 @@ test('deep links to a disabled module report the module instead of redirecting',
   assert.equal(disabledModuleOf('sim', { ...allOn, sim: false }), 'sim')
   assert.equal(disabledModuleOf('sim', allOn), null)
   assert.equal(disabledModuleOf('portfolio', { portfolio: false }), 'portfolio')
-  assert.equal(disabledModuleOf('backtest', { backtest: false }), 'backtest')
+  assert.equal(disabledModuleOf('library', { backtest: false }), 'backtest')
+  assert.equal(disabledModuleOf('strategy-edit', { backtest: false }), 'backtest')
   assert.equal(disabledModuleOf('valuation', {}), null)
   assert.equal(disabledModuleOf('crypto', defaultModules()), 'crypto', 'crypto deep links show the enable notice by default')
   assert.equal(disabledModuleOf('predict', defaultModules()), 'predict')
@@ -439,12 +441,12 @@ test('v5 W11: every merged page’s old address lands on the right new page and 
     '#/portfolio/calendar': ['news', '#/news?tab=calendar'],
     '#/calendar': ['news', '#/news?tab=calendar'],
     '#/portfolio/calendar?type=unlock': ['news', '#/news?tab=calendar&type=unlock'],
-    // 温度计实验室、母组合 → 策略回测的两个工作台
-    '#/research/temperature-lab': ['backtest', '#/strategy/backtest?workbench=lab'],
-    '#/temperature-lab': ['backtest', '#/strategy/backtest?workbench=lab'],
-    '#/research/combo': ['backtest', '#/strategy/backtest?workbench=combo'],
-    '#/combo': ['backtest', '#/strategy/backtest?workbench=combo'],
-    '#/research/combo?workbench=custom': ['backtest', '#/strategy/backtest?workbench=combo'],
+    // 温度计实验室、母组合 → 策略库“高级工具”（v6-W7，方案 5.2 改写 v5 的跳转目标）
+    '#/research/temperature-lab': ['strategy-tools', '#/strategy/tools?tool=lab'],
+    '#/temperature-lab': ['strategy-tools', '#/strategy/tools?tool=lab'],
+    '#/research/combo': ['strategy-tools', '#/strategy/tools?tool=combo'],
+    '#/combo': ['strategy-tools', '#/strategy/tools?tool=combo'],
+    '#/research/combo?workbench=custom': ['strategy-tools', '#/strategy/tools?tool=combo'],
     // 估值与历史 → 估值页“历史”标签（旧地址里别的 tab 被覆盖）
     '#/research/history': ['valuation', '#/research/valuation?tab=history'],
     '#/history': ['valuation', '#/research/valuation?tab=history'],
@@ -510,8 +512,8 @@ test('v6-W3/W6：策略页的 4 个新路由能打开、带查询参数；策略
     assert.equal(resolved.canonical, canonical, hash)
     assert.equal(activeWorkspaceKey(page), 'strategy')
     assert.equal(breadcrumbGroup(page), '策略')
-    // 批次 1：页头分段是“策略库 ｜ 信号表现 ｜ 策略回测”（旧入口的隐藏在 W7）
-    assert.deepEqual(subnavPages(page, allOn).map((p) => p.path), ['library', 'signals', 'backtest'])
+    // v6-W7：页头分段只剩“策略库 ｜ 信号表现”（旧的“策略回测”删掉）
+    assert.deepEqual(subnavPages(page, allOn).map((p) => p.path), ['library', 'signals'])
   }
   // v6-W6：默认落点改成策略库；回测模块关掉时仍落在信号表现
   assert.equal(resolveHash('#/strategy').page, 'library')
@@ -519,4 +521,46 @@ test('v6-W3/W6：策略页的 4 个新路由能打开、带查询参数；策略
   assert.equal(topNavItems(allOff).find((item) => item.key === 'strategy').entry, 'signals')
   assert.equal(PAGE_META.find((p) => p.path === 'signals').label, '信号表现')
   assert.equal(pageHref('library'), '#/strategy/library')
+})
+
+test('v6-W7（方案 5.2）：旧“策略回测”书签全部跳到新位置，跳转结果本身是规范地址', () => {
+  const cases = {
+    '#/strategy': ['library', '#/strategy/library'],
+    '#/strategy/signals': ['signals', '#/strategy/signals'],
+    '#/strategy/backtest': ['library', '#/strategy/library'],
+    '#/backtest': ['library', '#/strategy/library'],
+    '#/strategy/backtest?workbench=thermo': ['strategy-edit', `#/strategy/edit?key=${HOME_STRATEGY_KEY}`],
+    '#/strategy/backtest?workbench=custom': ['strategy-new', '#/strategy/new?kind=rule'],
+    '#/strategy/backtest?workbench=custom&strategy=12': ['strategy-edit', '#/strategy/edit?key=cs%3A12'],
+    '#/strategy/backtest?workbench=rotation&strategy=5': ['strategy-edit', '#/strategy/edit?key=cs%3A5'],
+    '#/strategy/backtest?workbench=rotation': ['strategy-new', '#/strategy/new?kind=rotation'],
+    '#/strategy/backtest?workbench=multifactor': ['strategy-edit', '#/strategy/edit?kind=multifactor'],
+    '#/strategy/backtest?workbench=lab': ['strategy-tools', '#/strategy/tools?tool=lab'],
+    '#/strategy/backtest?workbench=combo': ['strategy-tools', '#/strategy/tools?tool=combo'],
+    '#/strategy/backtest?workbench=nope': ['library', '#/strategy/library'],
+    '#/strategy/backtest?workbench=custom&strategy=-1': ['strategy-new', '#/strategy/new?kind=rule'],
+    '#/research/temperature-lab': ['strategy-tools', '#/strategy/tools?tool=lab'],
+    '#/research/combo': ['strategy-tools', '#/strategy/tools?tool=combo'],
+    '#/portfolio': ['sim', '#/portfolio'],
+    '#/portfolio/sim': ['sim', '#/portfolio'],
+    '#/portfolio/plans': ['portfolio', '#/portfolio/plans'],
+    '#/portfolio?id=3': ['portfolio', '#/portfolio/plans?id=3'],
+    // 带预填的旧链接（⌘K“回测这只”、风格罗盘的轮动池、选股“存为多因子策略”）去编辑页新建，预填照带
+    '#/strategy/backtest?workbench=custom&target=stock:600519': ['strategy-edit', '#/strategy/edit?kind=rule&target=stock%3A600519'],
+    '#/backtest?target=fund:510300': ['strategy-edit', '#/strategy/edit?kind=rule&target=fund%3A510300'],
+    '#/backtest?workbench=rotation&universe=510300,159915': ['strategy-edit', '#/strategy/edit?kind=rotation&universe=510300%2C159915'],
+    '#/backtest?workbench=multifactor&mf=%7B%22topN%22%3A20%7D': ['strategy-edit', '#/strategy/edit?kind=multifactor&mf=%7B%22topN%22%3A20%7D'],
+    // 旧回测参数换掉，别的参数原样保留
+    '#/strategy/backtest?workbench=lab&from=2018-01-01': ['strategy-tools', '#/strategy/tools?tool=lab&from=2018-01-01'],
+  }
+  for (const [hash, [page, canonical]] of Object.entries(cases)) {
+    const resolved = resolveHash(hash)
+    assert.equal(resolved.page, page, `${hash} page`)
+    assert.equal(resolved.canonical, canonical, `${hash} canonical`)
+    assert.equal(resolveHash(canonical).canonical, canonical, `${canonical} is stable`)
+    assert.equal(resolveHash(canonical).page, page)
+  }
+  // 跳转源都不再是路由页
+  for (const route of STRATEGY_COMPAT_ROUTES) assert.ok(!PAGE_META.some((meta) => meta.route === route), route)
+  assert.ok(!PAGE_META.some((meta) => meta.path === 'backtest'), 'no page key backtest')
 })

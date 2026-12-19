@@ -4,11 +4,18 @@ export type PaletteVisit = { href: string; title: string; detail: string }
 
 const historyKey = 'mt-recent-routes'
 
+/** v6-W7：旧“策略回测”页（及 v5 并进去的参数网格、母组合旧地址）的访问记录不再列出：页面已删，标题“策略回测”会误导。 */
+const RETIRED = /^#\/(?:strategy\/)?backtest(?:[/?]|$)|^#\/research\/(?:temperature-lab|combo)(?:[/?]|$)/
+
+export function isRetiredVisit(href: string): boolean {
+  return RETIRED.test(href)
+}
+
 export function readPaletteVisits(): PaletteVisit[] {
   try {
     const records: unknown = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
     return Array.isArray(records) ? records.filter((r): r is PaletteVisit =>
-      r && typeof r.href === 'string' && r.href.startsWith('#/') && typeof r.title === 'string' && typeof r.detail === 'string').slice(0, 8) : []
+      r && typeof r.href === 'string' && r.href.startsWith('#/') && !isRetiredVisit(r.href) && typeof r.title === 'string' && typeof r.detail === 'string').slice(0, 8) : []
   } catch { return [] }
 }
 
@@ -23,6 +30,7 @@ export function cryptoHash(symbol: string) {
   return pageHref('crypto', { symbol })
 }
 
-export function strategyHash(id: number, rotation: boolean) {
-  return pageHref('backtest', { workbench: rotation ? 'rotation' : 'custom', strategy: String(id) })
+/** 策略编辑页：key 是策略库的稳定 key（builtin:… / cs:… / mf:… / thermo:…）。 */
+export function strategyHash(key: string) {
+  return pageHref('strategy-edit', { key })
 }

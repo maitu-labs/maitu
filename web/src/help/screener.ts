@@ -44,8 +44,8 @@ export const SCREENER_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '在方案或一句话的基础上微调：例如再加“行业内 PE 分位 ≤30%”只留行业里便宜的。也可以切到综合打分、回看历史某一天的截面。',
     source: '日线、估值、财报与分红均为本地数据，每日收盘后同步；财报与分红只覆盖市值前 300 与自选、持仓时，用到它们的条件只在这些股票里筛。',
-    track: '条件本身没有战绩；这组条件的历史表现看结果表上方的“过去 3 年回测”，或带入多因子回测看完整净值。',
-    trackPage: 'backtest',
+    track: '条件本身没有上线记录；这组条件的历史表现看结果表上方的“过去 3 年回测”，或带入多因子回测看完整净值。',
+    trackPage: 'library',
     terms: ['peTTM', 'pb', 'pct5y', 'roe', 'dividendYield', 'totalMv', 'industry'],
   },
   'condition-backtest': {
@@ -54,8 +54,8 @@ export const SCREENER_HELP: Record<string, HelpEntry> = {
     aim: 'risk',
     helps: '先看这组条件过去靠不靠谱再用：超额为负或回撤很大的条件要慎用。候选太少的月份太多时不给年化，只说样本不够。',
     source: '多因子截面回测（与选股方案战绩同一口径）：只用当时及以前的数据，计佣金滑点与印花税，剔除 ST；行业、板块与自选只有当前名单，用到时含后视信息。后台排队，约 3–4 分钟出结果，同一组条件会复用结果。',
-    track: '点“复算 →”在多因子回测页看净值曲线与每次调仓。',
-    trackPage: 'backtest',
+    track: '点“复算 →”在策略编辑页新建一条多因子策略，看净值曲线与每次调仓。',
+    trackPage: 'library',
     terms: ['cagr', 'excess', 'maxDD', 'benchmark', 'rebalanceDay'],
   },
   // v5 W8：结果表本身（U6 的“结果表在首屏”按这个标记找表格）。
