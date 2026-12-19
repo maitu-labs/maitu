@@ -37,6 +37,20 @@ export function SecName({ code, name, kind, href, className = '', title, layout 
   return <span className={cls} title={label} data-sec={sec}>{body}</span>
 }
 
+/**
+ * 只有名称、不带代码的紧凑写法（看盘左栏汇总行“贡献”这类一行放几只的地方，代码在外层悬停里）。
+ * 交易所临时前缀同样拆成小标签（v5 终审 P2-6：不再显示“XD贵州茅台”这样的整串）。
+ */
+export function SecShortName({ code, name, kind, className = '' }: { code: string; name?: string | null; kind?: string; className?: string }) {
+  const { prefix, name: shown } = splitSecPrefix(cleanSecName(code, name, kind) || code)
+  return (
+    <span className={`sec inline-flex min-w-0 items-baseline gap-1 ${className}`.trim()}>
+      {prefix && <span className="sec-prefix" data-ux-block="sec-prefix" title={PREFIX_TITLE[prefix]}>{prefix}</span>}
+      <span className="sec-name truncate">{shown}</span>
+    </span>
+  )
+}
+
 const PREFIX_TITLE: Record<string, string> = {
   XD: '除息日（XD）', XR: '除权日（XR）', DR: '除权除息日（DR）', N: '上市首日（N）', C: '上市后前 5 个交易日（C）',
 }
