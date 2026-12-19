@@ -1218,3 +1218,43 @@ body:has(.mobile-drawer[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .mt-switch, .mt-switch::after { transition: none; }
 }
+
+/* v5 W1：说明文字收纳组件（方案 4.5、4.6）。只用主题 token；动效 120–150ms、不弹跳。 */
+@layer components {
+  /* L1 悬停提示（ui/Term 的 HoverTip）：宽 ≤240px，fixed 定位，不挡鼠标。 */
+  .mt-tip {
+    position: fixed;
+    z-index: 75;
+    display: grid;
+    gap: 2px;
+    width: max-content;
+    max-width: min(240px, calc(100vw - 16px));
+    padding: 6px 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    box-shadow: var(--shadow-md);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+    text-align: left;
+    white-space: normal;
+    pointer-events: none;
+    animation: mt-fade-in var(--dur-fast) var(--ease-out-quick);
+  }
+  .mt-tip-row { display: grid; gap: 1px; }
+  .mt-tip-row + .mt-tip-row { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+  .mt-tip-label { color: var(--ink-3); }
+  .mt-tip-value { color: var(--ink); font-size: 13px; font-weight: 600; }
+  .mt-tip-meta { color: var(--ink-3); font-size: 11px; line-height: 14px; }
+  /* EvidenceText：有出处的数字只加淡虚线（接替 F 角标）；找不到可挂文字时用一个小 ※。 */
+  .mt-evidence { text-decoration-color: color-mix(in srgb, var(--ink-3) 70%, transparent); }
+  .mt-evidence-marker { margin: 0 1px; color: var(--ink-3); font-size: 11px; text-decoration: none; vertical-align: 1px; }
+}
+
+@keyframes mt-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mt-tip { animation: none; }
+}
