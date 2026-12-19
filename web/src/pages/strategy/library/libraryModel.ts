@@ -119,14 +119,16 @@ const CHECK_TEXT: Record<string, string> = { pass: '通过', caution: '谨慎', 
  * 体检一格：通过 / 谨慎 / 未通过；没体检过写“未体检”。未通过、谨慎时带服务端给的一句原因：
  * 先用总评的 headline，没有就用第一条同档项目的 reason（都是服务端写好的白话，前端不拼）。
  */
-export function checkText(check: StrategyCheckSummary): { text: string; status: string; reason: string } {
+export function checkText(check: StrategyCheckSummary): { text: string; status: string; reason: string; tip: string } {
   const status = check?.status ?? 'none'
   let reason = ''
   if (status === 'fail' || status === 'caution') {
     reason = (check?.headline ?? '').trim()
       || (check?.items?.find((it) => it.status === status && it.reason)?.reason ?? '').trim()
   }
-  return { text: CHECK_TEXT[status] ?? '未体检', status, reason }
+  // “不适用”的原因（顶层 reason，只在 unsupported 时有）放在悬停里。
+  const tip = status === 'unsupported' ? (check?.reason ?? '').trim() : ''
+  return { text: CHECK_TEXT[status] ?? '未体检', status, reason, tip }
 }
 
 /** 上线一格（方案 2.2 第 11 条）：未跟踪 / 积累中 n/30 / 跑赢 / 跑输。 */

@@ -70,7 +70,9 @@ export function StrategyCard({ item, actions }: { item: StrategyItem; actions: C
         {profile && <div className="strat-card-sub">{profile}</div>}
       </div>
       <div className="strat-card-foot">
-        <span>体检 <b className={check.status === 'fail' ? 'text-[var(--warn)]' : ''}>{check.text}</b>
+        <span>体检 {check.tip
+          ? <HoverTip tip={check.tip}><b>{check.text}</b></HoverTip>
+          : <b className={check.status === 'fail' ? 'text-[var(--warn)]' : ''}>{check.text}</b>}
           {check.reason && <span className="strat-card-reason" title={check.reason}> · {check.reason}</span>}</span>
         <span>上线 <b data-evidence="live">{liveText(item.live)}</b></span>
       </div>

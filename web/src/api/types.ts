@@ -1588,7 +1588,7 @@ export type StrategyCheckSummary = {
   status?: 'pass' | 'caution' | 'fail' | 'none' | 'unsupported'
   /** 总评的一句话原因（谨慎 / 未通过时有，服务端给出，前端不拼），如“交易次数：只有 3 轮买卖，样本太少”。 */
   headline?: string
-  /** 只在 unsupported 时有：本轮为什么不体检。 */
+  /** 顶层 reason 只在 status=unsupported 时有：本轮为什么不做体检（每项的原因在 items[].reason）。 */
   reason?: string
   items?: { id: string; label?: string; status?: string; reason?: string }[]
 } | null
