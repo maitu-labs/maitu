@@ -148,7 +148,7 @@ func TestMultiFactorBacktestAndSimProposalGoThroughRisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := r.PlanMultiFactor(ctx, account, spec, now)
+	p, err := r.PlanMultiFactor(ctx, account, spec, StrategyRef{Key: MultiFactorKey(1), AllocPct: 1}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,14 +156,14 @@ func TestMultiFactorBacktestAndSimProposalGoThroughRisk(t *testing.T) {
 		t.Fatalf("proposal: %+v", p)
 	}
 	token := p.Plan.Confirmation(account, p.Date)
-	if _, _, err := r.ConfirmMultiFactor(ctx, account, spec, "stale", now); !errors.Is(err, store.ErrSimProposalChanged) {
+	if _, _, err := r.ConfirmMultiFactor(ctx, account, spec, StrategyRef{Key: MultiFactorKey(1), AllocPct: 1}, "stale", now); !errors.Is(err, store.ErrSimProposalChanged) {
 		t.Fatalf("stale token: %v", err)
 	}
 	// 熔断期间确认提案被核心风控拦截，并写审计
 	if err := r.store.SaveSimRiskRules(ctx, sim.RiskRules{Halted: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.ConfirmMultiFactor(ctx, account, spec, token, now); !errors.Is(err, ErrSimRiskRejected) {
+	if _, _, err := r.ConfirmMultiFactor(ctx, account, spec, StrategyRef{Key: MultiFactorKey(1), AllocPct: 1}, token, now); !errors.Is(err, ErrSimRiskRejected) {
 		t.Fatalf("halt must reject proposal orders: %v", err)
 	}
 	if audits, _ := r.store.RecentAudits(ctx, "sim.risk.reject", 5); len(audits) != 1 {
@@ -172,7 +172,7 @@ func TestMultiFactorBacktestAndSimProposalGoThroughRisk(t *testing.T) {
 	if err := r.store.SaveSimRiskRules(ctx, sim.RiskRules{MaxPositionPct: 50}); err != nil {
 		t.Fatal(err)
 	}
-	ids, date, err := r.ConfirmMultiFactor(ctx, account, spec, token, now)
+	ids, date, err := r.ConfirmMultiFactor(ctx, account, spec, StrategyRef{Key: MultiFactorKey(1), AllocPct: 1}, token, now)
 	if err != nil || len(ids) != 3 || date != p.Date {
 		t.Fatalf("confirm: %v %v %v", ids, date, err)
 	}
@@ -213,7 +213,7 @@ func TestMultiFactorScreenAppliesToBacktestAndSimProposal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := r.PlanMultiFactor(ctx, account, spec, now)
+	p, err := r.PlanMultiFactor(ctx, account, spec, StrategyRef{Key: MultiFactorKey(1), AllocPct: 1}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

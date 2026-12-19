@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Layers } from 'lucide-react'
-import { api, ApiError, type MultiFactorProposal, type MultiFactorStrategy } from './api'
+import { api, ApiError, type MultiFactorProposal, type MultiFactorStrategy, type RebalanceScopeInfo } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { multiFactorHref } from './multiFactor'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
-import { SecName } from './ui/SecName'
+import { RebalancePreview } from './ui/RebalancePreview'
 import { ErrorState } from './ui/StateViews'
 
 // 从已保存的多因子方案生成当期目标持仓的调仓提案：预览 → 确认下单；确认时后端重新计算并核对确认码，
 // 委托一律经过核心风控 sim.Checkers（含全局熔断、单日限额、持仓占比、黑白名单与 ST）。
+// v6-W1a：只动方案名下的持仓和本期目标，资金上限缺省 30%（W1b 加输入框）；预览统一用 RebalancePreview（含资金上限来源行）。
+type ScopedProposal = MultiFactorProposal & RebalanceScopeInfo & { plan: MultiFactorProposal['plan'] & { prices?: Record<string, number> } }
 export default function SimMultiFactorPanel({ accountId, onPlaced }: { accountId: number; onPlaced: () => void }) {
   const [items, setItems] = useState<MultiFactorStrategy[]>([])
   const [sid, setSid] = useState(0)
-  const [proposal, setProposal] = useState<MultiFactorProposal | null>(null)
+  const [proposal, setProposal] = useState<ScopedProposal | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const confirm = useConfirm()
@@ -37,7 +39,7 @@ export default function SimMultiFactorPanel({ accountId, onPlaced }: { accountId
 
   const place = async () => {
     if (!proposal) return
-    const ok = await confirm({ title: '按多因子方案调仓', message: `按 ${proposal.date} 截面提交 ${proposal.plan.orders.length} 笔委托（下一交易日收盘撮合）？`, confirmText: '确认下单' })
+    const ok = await confirm({ title: '按多因子方案调仓', message: `按 ${proposal.date} 截面提交 ${proposal.plan.orders.length} 笔委托（下一交易日收盘撮合）？`, confirmText: '提交模拟委托' })
     if (!ok) return
     setBusy(true)
     setError('')
@@ -74,19 +76,8 @@ export default function SimMultiFactorPanel({ accountId, onPlaced }: { accountId
       {proposal && (
         <div className="space-y-2 text-xs">
           <div className="muted">截面 {proposal.date} · 候选 {proposal.universe} 只 · 入选 {proposal.picks.length} 只：{proposal.picks.map((p) => `${p.code} ${p.name}`).join('、')}</div>
-          {proposal.plan.orders.length === 0 ? <div className="muted">账户已与目标持仓一致，无需调仓。</div> : (
-            <div className="table-scroll"><table className="table static"><thead><tr><th>方向</th><th>证券</th><th className="num">数量</th><th>说明</th></tr></thead><tbody>
-              {proposal.plan.orders.map((o, i) => (
-                <tr key={`${o.code}-${i}`}>
-                  <td className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '买入' : '卖出'}</td>
-                  <td><SecName code={o.code} name={proposal.names[o.code]} /></td>
-                  <td className="num mono">{o.qty.toLocaleString('zh-CN')}</td>
-                  <td className="muted">{o.note}</td>
-                </tr>
-              ))}
-            </tbody></table></div>
-          )}
-          {proposal.plan.orders.length > 0 && <div className="flex flex-wrap gap-2"><AIScreenButton orders={proposal.plan.orders} /><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void place()}>确认下单</button></div>}
+          <RebalancePreview orders={proposal.plan.orders} info={proposal} names={proposal.names} prices={proposal.plan.prices} note={proposal.plan.note}
+            busy={busy} onConfirm={() => void place()} actions={<AIScreenButton orders={proposal.plan.orders} />} />
         </div>
       )}
     </section>

@@ -684,6 +684,16 @@ export const api = {
   // ---- v5-W5：加密交易所现货交易对清单（缓存 24 小时，按 24h 成交额排序；失败时 502，左栏退回只显示已关注）----
   cryptoSymbols: (params: import('./types').CryptoSymbolsQuery, signal?: AbortSignal) =>
     request<import('./types').CryptoSymbolsResp>('GET', `/api/crypto/symbols?${cryptoSymbolsSearch(params)}`, undefined, signal),
+  // ---- v6-W1a：按策略调仓带资金上限（allocPct，缺省 0.3）；预览返回范围、资金上限、不会动的持仓 ----
+  previewSimStrategyScoped: (id: number, body: import('./types').SimStrategyScopedInput) =>
+    request<import('./types').SimStrategyScopedPreview>('POST', `/api/sim/accounts/${id}/from-strategy`, body),
+  confirmSimStrategyScoped: (id: number, body: import('./types').SimStrategyScopedInput, confirm: string) =>
+    request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/from-strategy`, { ...body, confirm }),
+  planSimRebalanceScoped: (id: number, body: import('./types').SimRebalanceScopedBody) =>
+    request<import('./types').SimPlanScoped>('POST', `/api/sim/accounts/${id}/rebalance`, body),
+  /** 账户视图加 owned（每只持仓按策略拆分的名下数量）。 */
+  simAccountOwned: (id: number, signal?: AbortSignal) =>
+    request<import('./types').SimView & { owned: import('./types').SimHoldingOwners }>('GET', `/api/sim/accounts/${id}`, undefined, signal),
 }
 
 // v5-W5：/api/crypto/symbols 的查询串（只带有值的参数）。
