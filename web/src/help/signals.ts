@@ -54,11 +54,5 @@ export const SIGNALS_PAGES: Record<string, PageHelpEntry> = {
     ],
     blocks: ['signal-overview', 'signal-live-since', 'signal-push', 'timing-signals'],
   },
-  // v6-W6：策略库、策略编辑、高级工具三页的“这页怎么用”移到 help/strategy.ts（正式内容），这里只留一句话建策略（W4b）。
-  'strategy-new': {
-    title: '一句话建策略（建设中）',
-    summary: '用一句话描述策略，生成规则草稿；现在先用原来的策略草稿。',
-    steps: ['在输入框里用一句话描述买卖条件，生成规则草稿。', '草稿要到自定义回测里跑一遍再决定用不用。'],
-    blocks: ['strategy-shell'],
-  },
+  // v6-W6：策略库、策略编辑、高级工具三页的“这页怎么用”在 help/strategy.ts；一句话建策略的在 W4b 的帮助文件里。
 }

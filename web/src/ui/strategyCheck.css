@@ -1,0 +1,29 @@
+/* v6-W4b：策略体检卡（ui/StrategyCheckCard.tsx）。状态色用 ok / warn / bad，不用涨跌的红绿。 */
+.strategy-check { display: grid; gap: 8px; }
+.strategy-check-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.strategy-check-headline { font-size: 0.875rem; color: var(--ink); }
+.check-chip {
+  display: inline-flex; align-items: center; border-radius: 999px; padding: 0 8px; font-size: 0.75rem; line-height: 20px;
+  border: 1px solid var(--line); color: var(--ink-2); white-space: nowrap;
+}
+.check-chip.check-pass { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.check-chip.check-caution { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.check-chip.check-fail { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.strategy-check-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.check-row {
+  display: grid; grid-template-columns: 6.5em auto auto 1fr auto; align-items: baseline; gap: 6px 10px;
+  padding: 6px 8px; border-radius: 8px; background: var(--bg-subtle); font-size: 0.875rem;
+}
+.check-row-label { color: var(--ink); white-space: nowrap; }
+.check-row-value { color: var(--ink); white-space: nowrap; }
+.check-row-detail { color: var(--ink-2); min-width: 0; }
+.check-row-tip { color: var(--ink-3); cursor: help; }
+.strategy-check-hints { margin: 0; padding-left: 1.2em; font-size: 0.875rem; color: var(--ink-2); }
+@media (max-width: 1360px) {
+  .check-row { grid-template-columns: 6.5em auto 1fr auto; }
+  .check-row-value { grid-column: 3; }
+  .check-row-tip { grid-column: 4; grid-row: 1; }
+  .check-row-detail { grid-column: 1 / -1; }
+}
+.check-tip { display: grid; gap: 4px; max-width: 26rem; }
+.check-tip-rule { color: var(--ink-2); }

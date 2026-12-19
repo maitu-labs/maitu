@@ -748,3 +748,15 @@ export const strategyApi = {
   compare: (body: import('./types').StrategyCompareBody, signal?: AbortSignal) =>
     request<import('./types').StrategyCompareResp>('POST', '/api/strategies/compare', body, signal),
 }
+
+// ---- v6-W4b：一句话建策略页（方案 6.3）。保存走 W2 的 POST /api/strategies；带 key 的体检由服务端按库里版本重算并落库 ----
+export const draftApi = {
+  draft: (body: { text: string; base?: import('./types').CustomSpec | import('./types').RotationSpec; mode: 'auto' | 'rules' }, signal?: AbortSignal) =>
+    request<import('./types').StrategyDraftResp>('POST', '/api/ai/strategy-draft', body, signal),
+  check: (body: import('./types').StrategyCheckBody, signal?: AbortSignal) =>
+    request<import('./types').StrategyCheckResult>('POST', '/api/strategies/check', body, signal),
+  save: (body: import('./types').StrategyDraftSaveBody) => request<{ key: string }>('POST', '/api/strategies', body),
+  /** 同一条草稿再存：PUT 到第一次保存得到的 key，spec 变了时 W2 留一版，note 是这一版改了什么。 */
+  saveVersion: (key: string, body: { name: string; spec: import('./types').CustomSpec | import('./types').RotationSpec; note: string }) =>
+    request<{ key: string }>('PUT', `/api/strategies/${encodeURIComponent(key)}`, body),
+}

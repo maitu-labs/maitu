@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Copy, MoreHorizontal, Pencil, Save, Wand2 } from 'lucide-react'
+import { ArrowLeft, Copy, MoreHorizontal, Pencil, Save } from 'lucide-react'
 import { strategyApi, strategySpecBody } from '../../../api/endpoints'
 import type { CustomSpec, FullParams, MultiFactorSpec, RotationSpec, StrategyItem, StrategyKind } from '../../../api/types'
 import type { BacktestTarget } from '../../../backtestRoute'
@@ -237,9 +237,7 @@ export default function StrategyEditor({ strategyKey, newKind, prefill, embedded
                 title={dirty ? '先保存，再设为首页在用（首页用的是保存后的这一版）' : '首页仓位建议、持仓页按首页建议调仓、收盘推送都会按这套参数算'}
                 onClick={() => setActivating(true)}>设为首页在用</button>
             )}
-            {item && (kind === 'rule' || kind === 'rotation') && (
-              <a className="btn h-8 px-3 no-underline" href={pageHref('strategy-new', { base: item.key })} title="打开一句话建策略页，在这一版上用一句话修改"><Wand2 className="h-4 w-4" />用一句话修改</a>
-            )}
+            {/* “用一句话修改”（方案 6.2）要等一句话建策略页接受 ?base=<key>，W7 接线；在那之前不放一个打开空白草稿的按钮。 */}
             {item && <a className="btn h-8 px-3 no-underline" data-action="bind" href="#/portfolio?tab=follow" title="去持仓页的“策略跟踪”分段绑定模拟盘账户">上模拟盘跟踪</a>}
             {menu.length > 0 && <Menu label={<MoreHorizontal className="h-4 w-4" aria-label="更多操作" />} title="更多操作" items={menu} />}
           </div>
