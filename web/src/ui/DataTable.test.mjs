@@ -32,9 +32,9 @@ test('v5 W11: column notes are L1 tips (rich text, keyboard focus opens them), n
   assert.doesNotMatch(markup, /<th[^>]*title=/, 'no native title on the header')
   // 可排序列：排序按钮本身是唯一的 Tab 停靠点，用 aria-describedby 指向提示；外层只负责虚线和弹出。
   const sortable = markup.match(/<th[^>]*aria-sort="none"[^>]*>(.*?)<\/th>/)?.[1] ?? ''
-  assert.match(sortable, /^<span class="[^"]*decoration-dotted[^"]*">/)
   assert.doesNotMatch(sortable, /^<span[^>]*tabindex/)
-  const id = sortable.match(/<button type="button" class="btn btn-ghost" aria-describedby="([^"]+)">PE\(TTM\)<\/button>/)?.[1]
+  // 虚线画在按钮里的文字上（外层 span 的文字装饰传不进按钮）。
+  const id = sortable.match(/<button type="button" class="btn btn-ghost" aria-describedby="([^"]+)"><span class="[^"]*decoration-dotted[^"]*">PE\(TTM\)<\/span><\/button>/)?.[1]
   assert.ok(id, 'the sort button describes itself with the tip')
   assert.match(sortable, new RegExp(`role="tooltip" id="${id}" hidden=""><span>市盈率（<b>TTM</b>）</span>`), 'rich text tip')
   // 不可排序列：列名本身可聚焦（tabindex=0），旧写法 title 也走同一个提示。

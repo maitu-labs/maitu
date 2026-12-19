@@ -45,14 +45,17 @@ export function tableLacksData<T>(rows: readonly T[], columns: readonly DataColu
   return lacksData(rows, accessors)
 }
 
+const TIP_UNDERLINE = 'underline decoration-dotted decoration-[var(--ink-3)] underline-offset-2'
+
 /** 列头文字：有说明（tip）时是 L1 悬停提示，排序按钮本身获得键盘焦点时也会弹出。 */
 function HeaderLabel({ label, tip, sortable, onSort }: { label: string; tip?: ReactNode; sortable: boolean; onSort: () => void }) {
   const tipId = useId()
   if (tip == null || tip === '') return sortable ? <button type="button" className="btn btn-ghost" onClick={onSort}>{label}</button> : <span>{label}</span>
   if (!sortable) return <HoverTip tip={tip}>{label}</HoverTip>
+  // 文字装饰不会从外层 span 传进按钮（行内块），淡虚线画在按钮里的文字上。
   return (
-    <HoverTip tip={tip} focusable={false} tipId={tipId}>
-      <button type="button" className="btn btn-ghost" aria-describedby={tipId} onClick={onSort}>{label}</button>
+    <HoverTip tip={tip} focusable={false} tipId={tipId} className="no-underline">
+      <button type="button" className="btn btn-ghost" aria-describedby={tipId} onClick={onSort}><span className={TIP_UNDERLINE}>{label}</span></button>
     </HoverTip>
   )
 }
