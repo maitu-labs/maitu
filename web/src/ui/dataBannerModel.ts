@@ -5,9 +5,12 @@ import { groupDomains } from '../dataHealthModel.ts'
 
 export type BannerWhen = 'any' | 'critical'
 
-/** 需要处理的问题（排序同数据健康页：核心指标在前）；when='critical' 时只在仓位建议依赖的数据有问题时出现。 */
+/** 需要处理的问题（排序同数据健康页：核心指标在前）；when='critical' 时只在仓位建议依赖的数据有问题时出现；首次初始化期间为空。 */
 export function bannerProblems(health: DataHealth | null | undefined, when: BannerWhen = 'any'): DataHealthDomain[] {
   if (!health) return []
+  // 首次初始化期间由初始化进度横幅交代进度，不再同时提示“N 项待修复 · 修复全部”（复评 P2-7）；
+  // 顶栏状态胶囊仍然显示异常数。初始化结束后（initializing=false）这里照常列出还没好的项。
+  if (health.initializing) return []
   if (when === 'critical' && !health.critical) return []
   return groupDomains(health.domains).problems
 }
@@ -33,7 +36,46 @@ export function fixQueue(problems: DataHealthDomain[]): DataHealthDomain[] {
   return out
 }
 
-export type FixResult = { domain: string; label: string; ok: boolean; text: string }
+/**
+ * 一项修复的结果。没有启动时 text 是后端给的白话原因（例如“后台正在运行其他同步任务，等它结束后再点一次‘补齐指数’”），
+ * status 是 HTTP 状态码（网络失败时没有），用来决定横幅上给哪个下一步按钮（fixNext）。
+ */
+export type FixResult = { domain: string; label: string; ok: boolean; text: string; status?: number }
+
+/** 修复函数抛出的错误可以带上 HTTP 状态码（ApiError 的 status），runFixQueue 原样记进结果。 */
+export type FixError = Error & { status?: number }
+
+/**
+ * 没有启动的那一项，下一步做什么（复评 P2-5：不能只写“没有启动”）：
+ * - retry：后台正被别的同步任务占用（409）或网络没通，等一会儿再点“重试”；
+ * - setting：功能没开或没配置数据源（加密模块、资讯源、个股/估值数据源），去设置页对应那一行（key 为设置项键，可空）；
+ * - plugins：插件提供的数据，去插件页启用或填 Key；
+ * - details：其余情况（运行模式不支持等），看数据健康页的详情。
+ * 原因文字一律用后端给的 text，这里只按状态码和数据域决定按钮。
+ */
+export type FixNext = { kind: 'retry' } | { kind: 'setting'; key?: string } | { kind: 'plugins' } | { kind: 'details' }
+
+/** 数据域 → 它的开关在设置页的哪一行（只列能从横幅直接去开的几项）。 */
+const SETTING_OF_DOMAIN: Record<string, string> = {
+  'crypto.klines': 'module.crypto',
+}
+
+export function fixNext(result: FixResult): FixNext | null {
+  if (result.ok) return null
+  if (result.domain.startsWith('plugin:')) return { kind: 'plugins' }
+  if (result.status === 409 || result.status == null || result.status === 0 || result.status === 429) return { kind: 'retry' }
+  if (result.status === 400 || result.status === 503) {
+    const key = SETTING_OF_DOMAIN[result.domain]
+    if (key) return { kind: 'setting', key }
+    if (/配置|数据源|开启|启用/.test(result.text)) return { kind: 'setting' }
+  }
+  return { kind: 'details' }
+}
+
+/** 没有启动的项（横幅里逐项写“名称：原因”加一个下一步按钮）。 */
+export function failedFixes(results: FixResult[] | null | undefined): { result: FixResult; next: FixNext }[] {
+  return (results ?? []).filter((r) => !r.ok).map((result) => ({ result, next: fixNext(result) ?? { kind: 'details' } }))
+}
 
 /**
  * 按顺序一个一个调用修复接口（等上一个返回再发下一个），以遵守东财等数据源的进程级限速与冷却；
@@ -50,7 +92,8 @@ export async function runFixQueue(
     try {
       result = { domain: d.domain, label: d.label, ok: true, text: await fix(d) }
     } catch (error) {
-      result = { domain: d.domain, label: d.label, ok: false, text: error instanceof Error ? error.message : String(error) }
+      const status = (error as FixError | null)?.status
+      result = { domain: d.domain, label: d.label, ok: false, text: error instanceof Error ? error.message : String(error), ...(typeof status === 'number' ? { status } : {}) }
     }
     results.push(result)
     onStep?.(results.length, result)
@@ -58,11 +101,14 @@ export async function runFixQueue(
   return results
 }
 
-/** 修完后的一句总结：“已开始修复 3 项”或“已开始修复 2 项，1 项没有启动：北向资金”。 */
+/**
+ * 修完后的一句总结：“已开始修复 3 项”或“已开始修复 2 项，1 项没有启动（原因和下一步见下）”。
+ * 没有启动的项不在这句里列名字：横幅下面逐项写“名称：原因”和下一步按钮（failedFixes）。
+ */
 export function fixSummary(results: FixResult[]): string {
   const ok = results.filter((r) => r.ok).length
   const failed = results.filter((r) => !r.ok)
   if (results.length === 0) return '没有可以自动修复的项，请看详情'
   if (failed.length === 0) return `已开始修复 ${ok} 项，完成后横幅自动消失`
-  return `已开始修复 ${ok} 项，${failed.length} 项没有启动：${failed.map((r) => r.label).join('、')}`
+  return `已开始修复 ${ok} 项，${failed.length} 项没有启动`
 }

@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
-import { bannerProblems, bannerText, fixQueue, fixSummary, runFixQueue } from './dataBannerModel.ts'
+import { bannerProblems, bannerText, failedFixes, fixNext, fixQueue, fixSummary, runFixQueue } from './dataBannerModel.ts'
 
 const { DataBannerView } = await import('./DataBanner.tsx')
 
@@ -45,7 +45,7 @@ test('runFixQueue calls the repair endpoint one after another and keeps going af
   assert.deepEqual(steps, [1, 2, 3])
   assert.deepEqual(results.map((r) => r.ok), [true, false, true])
   assert.equal(results[1].text, '冷却中')
-  assert.equal(fixSummary(results), '已开始修复 2 项，1 项没有启动：b')
+  assert.equal(fixSummary(results), '已开始修复 2 项，1 项没有启动')
   assert.equal(fixSummary(results.filter((r) => r.ok)), '已开始修复 2 项，完成后横幅自动消失')
   assert.equal(fixSummary([]), '没有可以自动修复的项，请看详情')
 })
@@ -63,4 +63,54 @@ test('DataBannerView: hidden when healthy; shows the count, “修复全部” a
   assert.match(running, /disabled=""[^>]*>.*修复中 1\/2/)
   const noFix = r({ health: health([dom('a', { fix: undefined })]), detailsHref: '#/system/data' })
   assert.doesNotMatch(noFix, /修复全部/)
+})
+
+// v5 F2（复评 P2-7）：首次初始化期间由初始化进度横幅交代进度，数据横幅不同时出现。
+test('bannerProblems is empty while the first-run initialization is running', () => {
+  const h = health([dom('全市场日线'), dom('北向资金', { group: '核心指标', status: 'missing' })], { initializing: true })
+  assert.deepEqual(bannerProblems(h), [])
+  assert.deepEqual(bannerProblems({ ...h, critical: true }, 'critical'), [])
+  assert.equal(bannerProblems({ ...h, initializing: false }).length, 2, 'shown again once initialization ends')
+})
+
+// v5 F2（复评 P2-5）：没有启动的项要写原因（后端白话）和下一步按钮，不能只列名字。
+test('runFixQueue keeps the HTTP status; fixNext picks retry / setting / plugins / details', async () => {
+  const fail = (status, message) => Object.assign(new Error(message), { status })
+  const results = await runFixQueue([dom('indices.cn'), dom('crypto.klines'), dom('stocks.valuation'), dom('x')], async (d) => {
+    if (d.domain === 'indices.cn') throw fail(409, '后台正在运行其他同步任务，等它结束后再点一次“补齐指数”')
+    if (d.domain === 'crypto.klines') throw fail(503, '加密行情模块没有开启')
+    if (d.domain === 'stocks.valuation') throw fail(400, '没有配置估值数据源（通达信 tdx），无法补齐')
+    throw new Error('网络没有连上')
+  })
+  assert.deepEqual(results.map((r) => r.status), [409, 503, 400, undefined])
+  assert.deepEqual(fixNext(results[0]), { kind: 'retry' })
+  assert.deepEqual(fixNext(results[1]), { kind: 'setting', key: 'module.crypto' })
+  assert.deepEqual(fixNext(results[2]), { kind: 'setting' })
+  assert.deepEqual(fixNext(results[3]), { kind: 'retry' }, 'network failure: try again')
+  assert.deepEqual(fixNext({ domain: 'plugin:ths-finance', label: 'p', ok: false, text: 'x', status: 503 }), { kind: 'plugins' })
+  assert.deepEqual(fixNext({ domain: 'stocks.crosscheck', label: 'c', ok: false, text: '这项修复在当前运行模式下不可用', status: 503 }), { kind: 'details' })
+  assert.equal(fixNext({ domain: 'a', label: 'a', ok: true, text: '已开始' }), null)
+  assert.deepEqual(failedFixes(results).map((f) => f.result.domain), ['indices.cn', 'crypto.klines', 'stocks.valuation', 'x'])
+  assert.deepEqual(failedFixes(null), [])
+})
+
+test('DataBannerView lists each fix that did not start with its reason and a next-step button', () => {
+  const r = (props) => ReactDOMServer.renderToStaticMarkup(React.createElement(DataBannerView, props))
+  const h = health([dom('indices.cn', { label: '境内宽基指数' }), dom('crypto.klines', { label: '加密行情' }), dom('stocks.daily', { label: '全市场日线' })])
+  const results = [
+    { domain: 'stocks.daily', label: '全市场日线', ok: true, text: '已开始' },
+    { domain: 'indices.cn', label: '境内宽基指数', ok: false, text: '后台正在运行其他同步任务，等它结束后再点一次“补齐指数”', status: 409 },
+    { domain: 'crypto.klines', label: '加密行情', ok: false, text: '加密行情模块没有开启，到设置里开启后再同步', status: 503 },
+    { domain: 'gone', label: '已修好', ok: false, text: 'x', status: 409 },
+  ]
+  const markup = r({ health: h, results, summary: '已开始修复 1 项，3 项没有启动', onRetry: () => {}, detailsHref: '#/system/data' })
+  assert.match(markup, /class="mt-data-banner has-fails"/)
+  assert.match(markup, /data-ux-block="data-banner-fails"/)
+  assert.match(markup, /<b>境内宽基指数<\/b><span class="mt-data-banner-why">后台正在运行其他同步任务/)
+  assert.match(markup, />重试<\/button>/)
+  assert.match(markup, /<b>加密行情<\/b>.*href="#\/system\/settings\?[^"]*module\.crypto[^"]*"[^>]*>去设置开启<\/a>/)
+  assert.doesNotMatch(markup, /已修好/, 'items no longer in the problem list are not shown')
+  const running = r({ health: h, results, progress: { done: 0, total: 2 } })
+  assert.doesNotMatch(running, /data-banner-fails/, 'hidden while a new round is running')
+  assert.doesNotMatch(r({ health: h, results: null }), /has-fails/)
 })

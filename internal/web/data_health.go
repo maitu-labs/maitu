@@ -726,7 +726,9 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, job.ErrBusy):
 		msg := "后台正在运行其他同步任务，等它结束后再点一次“" + domain.Fix.Label + "”"
-		if cur := s.runner.Current(); cur != nil && strings.HasPrefix(cur.Kind, "init-") {
+		if domain.Fix.Action == "sync.crypto" {
+			msg = "加密行情正在同步，完成后状态会自动更新；没有好转再点一次“" + domain.Fix.Label + "”"
+		} else if cur := s.runner.Current(); cur != nil && strings.HasPrefix(cur.Kind, "init-") {
 			msg = "首次初始化正在占用后台任务，几秒后再点一次“" + domain.Fix.Label + "”"
 		}
 		writeErr(w, http.StatusConflict, msg)
@@ -738,7 +740,13 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "没有配置估值数据源（通达信 tdx），无法补齐")
 		return
 	case errors.Is(err, errFixUnavailable):
-		writeErr(w, http.StatusServiceUnavailable, "这项修复在当前运行模式下不可用")
+		// 能说清原因的（模块没开、服务正在关闭等）写原因和下一步，其余用通用说法（复评 P2-5）。
+		msg := "这项修复在当前运行模式下不可用"
+		var why fixUnavailableError
+		if errors.As(err, &why) && why.reason != "" {
+			msg = why.reason
+		}
+		writeErr(w, http.StatusServiceUnavailable, msg)
 		return
 	case err != nil:
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -750,6 +758,21 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 }
 
 var errFixUnavailable = errors.New("fix unavailable")
+
+// fixUnavailableError 是带白话原因的 errFixUnavailable：横幅和状态胶囊把 reason 原样显示给用户（写清为什么没启动、下一步去哪）。
+type fixUnavailableError struct{ reason string }
+
+func (e fixUnavailableError) Error() string        { return e.reason }
+func (e fixUnavailableError) Is(target error) bool { return target == errFixUnavailable }
+
+// 常见的“没有启动”原因（复评 P2-5）。
+var (
+	errFixShuttingDown = fixUnavailableError{"服务正在关闭或重启，稍后再点一次"}
+	errFixNoBoards     = fixUnavailableError{"这台实例没有启用板块同步，到系统设置检查板块数据源"}
+	errFixNewsOff      = fixUnavailableError{"资讯抓取已关闭（启动参数 -news=off），开启后才能立即拉取"}
+	errFixCryptoOff    = fixUnavailableError{"加密行情模块没有开启或没有关注的交易对，到设置里开启后再同步"}
+	errFixNoWarmup     = fixUnavailableError{"这台实例没有启用后台任务，无法补齐指数"}
+)
 
 // fixQueueWait：首次初始化的全市场分片让路后，排队的修复最多等这么久拿任务槽。
 // 通达信批量请求不响应取消，分片收尾实测要几十秒到几分钟。
@@ -842,7 +865,7 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		}
 	case "sync.cn-indices", "sync.global-indices":
 		if s.indexWarmup == nil {
-			return res, errFixUnavailable
+			return res, errFixNoWarmup
 		}
 		global := d.Fix.Action == "sync.global-indices"
 		if global {
@@ -867,19 +890,19 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 	case "sync.boards":
 		boards := s.opt.Boards
 		if boards == nil {
-			return res, errFixUnavailable
+			return res, errFixNoBoards
 		}
 		if !s.goBackground(func(ctx context.Context) {
 			if _, err := boards.SyncOnce(ctx); err == nil {
 				s.invalidateDataHealth()
 			}
 		}) {
-			return res, errFixUnavailable
+			return res, errFixShuttingDown
 		}
 	case "news.fetch":
 		news := s.opt.News
 		if news == nil {
-			return res, errFixUnavailable
+			return res, errFixNewsOff
 		}
 		if !s.goBackground(func(ctx context.Context) {
 			ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -887,18 +910,18 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 			_, _ = news.FetchOnce(ctx)
 			s.invalidateDataHealth()
 		}) {
-			return res, errFixUnavailable
+			return res, errFixShuttingDown
 		}
 	case "sync.crypto":
 		c := s.opt.Crypto
 		if !c.Configured() {
-			return res, errFixUnavailable
+			return res, errFixCryptoOff
 		}
 		if c.Status().Running {
 			return res, job.ErrBusy
 		}
 		if !s.goBackground(func(ctx context.Context) { _ = c.SyncOnce(ctx); s.invalidateDataHealth() }) {
-			return res, errFixUnavailable
+			return res, errFixShuttingDown
 		}
 	default:
 		return res, fmt.Errorf("未知的修复动作 %q", d.Fix.Action)

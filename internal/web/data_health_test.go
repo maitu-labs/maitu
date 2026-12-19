@@ -276,3 +276,23 @@ func TestDataHealthReportsCloseOnlyBars(t *testing.T) {
 		t.Fatalf("coverage / fix: %+v", d)
 	}
 }
+
+// v5 F2（复评 P2-5）：修复没有启动时，返回的是“为什么没启动、下一步去哪”的白话原因，而不是笼统的“当前运行模式下不可用”。
+func TestRunHealthFixExplainsWhyItDidNotStart(t *testing.T) {
+	s := &Server{}
+	cases := map[string]string{
+		"news.fetch":  "资讯抓取已关闭",
+		"sync.boards": "板块同步",
+		"sync.crypto": "加密行情模块没有开启",
+	}
+	for action, want := range cases {
+		_, err := s.runHealthFix(t.Context(), job.HealthDomain{Domain: "x", Fix: &job.HealthFix{Action: action, Label: "修复"}})
+		if !errors.Is(err, errFixUnavailable) {
+			t.Fatalf("%s: want errFixUnavailable, got %v", action, err)
+		}
+		var why fixUnavailableError
+		if !errors.As(err, &why) || !strings.Contains(why.reason, want) {
+			t.Fatalf("%s: reason %q should mention %q", action, err, want)
+		}
+	}
+}
