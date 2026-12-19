@@ -311,8 +311,9 @@ function CNWatchPage() {
       searchRef.current?.focus()
       setQ(e.key)
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    // 捕获阶段：先于外壳的“键盘精灵”（敲字打开 ⌘K），看盘页直接敲代码进标签栏搜索框，不同时弹出命令面板。
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
   // 搜索（标签栏右侧）
@@ -549,7 +550,7 @@ function CNWatchPage() {
 
   return (
     <div ref={hostRef} className="wterm-host" data-ux-block="watch">
-      <TerminalLayout storageKey="watch" leftLabel="自选列表" rightLabel={sec?.kind === 'index' ? '成分涨跌' : '盘口与逐笔'} bottomLabel="个股资料"
+      <TerminalLayout storageKey="watch" leftLabel="自选列表" rightLabel={sec?.kind === 'index' ? '成分涨跌' : '买卖明细'} bottomLabel="个股资料"
         left={<WatchList groups={groups} cat={cat} onCat={pickCat} current={sec} onOpen={openItem} flags={flags} funds={funds}
           watchedReady={watched !== null} holdOff={sim.status === 'off'}
           onWatchAdded={(added) => setWatched((prev) => [...added.map(({ kind, code, name: n }) => ({ kind, code, name: n })), ...(prev ?? [])])} />}

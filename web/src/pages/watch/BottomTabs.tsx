@@ -254,7 +254,7 @@ function TrackTab({ code }: { code: string }) {
   const enough = rows.filter((r) => r?.sufficient)
   return (
     <div data-ux-block="track-record">
-      <p className="wconcl"><b>{total === 0 ? '这只股票上还没有记录到信号' : enough.length ? `${enough.length} 类信号样本已够，可参考下表` : `已记录 ${total} 次信号，样本都还不够，暂不下结论`}</b></p>
+      <p className="wconcl"><b>{total === 0 ? '这里还没有记录到信号' : enough.length ? `${enough.length} 类信号样本已够，可参考下表` : `已记录 ${total} 次信号，样本都还不够，暂不下结论`}</b></p>
       <ul className="wlist">
         {TRACK_KINDS.map((k, i) => {
           const r = rows[i]
@@ -309,7 +309,9 @@ export function useBottomPanel(props: BottomPanelProps): { bar: ReactNode; body:
     case 'readbar': body = <ReadbarTab kind={sec.kind} code={sec.code} />; break
     case 'finval': body = sec.kind === 'stock' ? <><FinanceSection code={sec.code} />{valuation}</> : valuation; break
     case 'flowchips': body = <><FlowSection code={sec.code} /><div className="wsub">筹码</div><QuoteResearchExt code={sec.code} keys={['cyq']} /></>; break
-    case 'newsev': body = <><EventsSection events={events} alerts={alerts} /><NewsSection code={sec.code} kind={sec.kind} news={props.news} focus={props.focusNews} /></>; break
+    // 指数没有公司事件，资讯接口也只收个股和基金：一行原因 + 去资讯页，不画两个空列表。
+    case 'newsev': body = sec.kind === 'index' ? <MissingBlock className="m-3" reason="指数没有公司事件和关联资讯，看市场资讯去资讯页" action={{ label: '去资讯页', href: hashHref(pageHref('news')) }} />
+      : <><EventsSection events={events} alerts={alerts} /><NewsSection code={sec.code} kind={sec.kind} news={props.news} focus={props.focusNews} /></>; break
     case 'research': body = <QuoteResearchExt code={sec.code} keys={['reports', 'qa', 'lhb']} />; break
     case 'notes': body = <div className="wpad"><NotesBox target={`${sec.kind}:${sec.code}`} label={`${sec.name || sec.code} ${sec.code}`} /></div>; break
     case 'track': body = <TrackTab code={sec.code} />; break
