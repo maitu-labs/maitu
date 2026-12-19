@@ -76,9 +76,12 @@ test('rule card shows the rule badge, focusable citations with original values a
   assert.match(html, /href="#\/system\/settings\?tab=ai"/)
   assert.doesNotMatch(html, /重新生成/, 'regenerate only when a model is configured')
   assert.equal((html.match(/role="tooltip"/g) ?? []).length, 3)
-  assert.match(html, /aria-label="依据 F2：沪深成交额 1.71 万亿元"/)
+  // v5 D2a：引用挂到前面的数字上（淡虚线、可聚焦），悬停看名称 · 原值 · 时间 · 来源；正文里不再有 F 角标。
+  assert.match(html, /<span tabindex="0" aria-describedby="[^"]+" class="[^"]*mt-evidence[^"]*" data-evidence="F2">1\.71 万亿元/)
+  assert.match(html, /沪深成交额<\/span><span class="mt-tip-value mono">1\.71 万亿元<\/span>/)
   assert.match(html, /2026-12-11 15:00 · 通达信全市场扫描/)
-  assert.doesNotMatch(html, /\[F1\]/, 'markers are rendered as chips, not raw text')
+  assert.doesNotMatch(html, /\[F1\]/, 'markers are not left as raw text')
+  assert.doesNotMatch(html, />F\d+</, 'no visible F chips while the basis is closed')
 })
 
 test('ai card shows model and time, regenerate, basis table and stays plain text', () => {

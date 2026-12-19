@@ -1,36 +1,42 @@
 @import "tailwindcss";
+/* v5 W1：看盘三栏骨架、左栏列表与跳价闪烁（ui/TerminalLayout、ui/MarketList、ui/FlashCell）。在这里引入而不是在组件里 import，
+   这样组件仍能在 node --test 里直接渲染。 */
+@import "./ui/terminal.css";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/* V12 视觉 token（方案 12.1）：变量名不变，取值按目标表微调。
-   --ink-3 目标值（深 #687286 / 浅 #7b8699）在 --bg 上达不到 WCAG AA 4.5:1，取同色相里最接近且达标的值（colorContrast.test.mjs）。
-   语义色两两分开：--bad（品红）≠ --cn-up（上涨红），--ok（青）≠ --cn-down（下跌绿）。--accent 只用于交互，不用于数据。 */
+/* v5 视觉 token（v5 方案 4.1，方向 A“锐度交易台”）：变量名不变，只改取值；新增 --up / --down 两个别名（见下方 :root）。
+   方案原值有几处达不到 WCAG AA 4.5:1 或和“上涨红”分不开，取同色相里最接近且达标的值（colorContrast.test.mjs、ui/controlsContrast.test.mjs）：
+   深色 --ink-3 #6D7A91→#79859a、--bad #E11D48→#e8417a（同时与 --cn-up 拉开 RGB 距离 ≥25）；
+   浅色 --ink-3 #64748B→#617187、--cn-up #D92332→#d82332、--cn-down #058555→#058052、--ok #0D9488→#0b7d73。
+   语义色两两分开：--bad（品红）≠ --cn-up（上涨红），--ok（青）≠ --cn-down（下跌绿）。--accent 只用于交互，不用于数据。
+   --us-up / --us-down 给“绿涨红跌”开关用（美股、加密可选），取值跟着新的涨跌色走。 */
 :root,
 :root[data-theme="dark"] {
-  --bg: #0b0e14;
-  --bg-subtle: #0e121a;
-  --bg-elevated: #171c26;
-  --panel: #11151d;
-  --panel-2: #171c26;
-  --ink: #e7eaf0;
-  --ink-2: #a2abbb;
-  --ink-3: #7a8599;
+  --bg: #090c11;
+  --bg-subtle: #0c1017;
+  --bg-elevated: #161d2a;
+  --panel: #10151e;
+  --panel-2: #161d2a;
+  --ink: #edf1f7;
+  --ink-2: #9aa6ba;
+  --ink-3: #79859a;
   --signal-buy: #4f8cff;
-  --line: #1e2531;
-  --line-strong: #2a3342;
+  --line: #1e2635;
+  --line-strong: #2c364a;
   --accent: #3b82f6;
   --accent-soft: rgba(59, 130, 246, 0.14);
   --accent-ink: #ffffff;
   --ok: #2dd4bf;
-  --warn: #f5a524;
-  --bad: #e0457b;
-  --danger: #e0457b;
-  --cn-up: #f0444b;
-  --cn-down: #16b36b;
+  --warn: #f59e0b;
+  --bad: #e8417a;
+  --danger: #e8417a;
+  --cn-up: #f24957;
+  --cn-down: #16b978;
   /* 价格闪烁底色（方案 12.5） */
-  --up-soft: rgba(240, 68, 75, 0.22);
-  --down-soft: rgba(22, 179, 107, 0.22);
-  --us-up: #16b36b;
-  --us-down: #f0444b;
+  --up-soft: rgba(242, 73, 87, 0.14);
+  --down-soft: rgba(22, 185, 120, 0.14);
+  --us-up: #16b978;
+  --us-down: #f24957;
   --radius: 8px;
   --radius-sm: 6px;
   /* 深色模式下面板不用阴影（方案 12.3），层次靠 1px 边框与底色 */
@@ -58,9 +64,9 @@
   --ma250: #e5e7eb;
   --avg-line: #d28e05;
   --heat-flat: #343b4a;
-  --chart-grid: #1e2531;
-  --tooltip-bg: rgba(17, 21, 29, 0.96);
-  --tooltip-border: #2a3342;
+  --chart-grid: #1e2635;
+  --tooltip-bg: rgba(16, 21, 30, 0.96);
+  --tooltip-border: #2c364a;
   /* v4 P6 云图涨跌 7 档（≤−4、−4~−2、−2~−0.5、±0.5、0.5~2、2~4、≥4，红涨绿跌）：底色 --cloud-bN，格内文字 --cloud-iN，
      每档文字对底色 ≥4.5:1、相邻两档 RGB 距离 ≥20（colorContrast.test.mjs）；停牌 / 无成交为中性灰 --cloud-halt。 */
   --cloud-b0: #0a8040;
@@ -79,35 +85,35 @@
   --cloud-i6: #ffffff;
   --cloud-halt: #262b34;
   --cloud-halt-ink: #c9ced8;
-  --cloud-gap: #0b0e14;
+  --cloud-gap: #090c11;
 }
 
 :root[data-theme="light"] {
-  --bg: #f4f6f9;
+  --bg: #f1f4f8;
   --bg-subtle: #f8fafc;
-  --bg-elevated: #f4f6f9;
+  --bg-elevated: #f6f8fb;
   --panel: #ffffff;
-  --panel-2: #f8fafc;
+  --panel-2: #f6f8fb;
   --ink: #0f172a;
   --ink-2: #475569;
-  --ink-3: #64708a;
+  --ink-3: #617187;
   --signal-buy: #2563eb;
-  --line: #e5e9f0;
-  --line-strong: #d3d9e3;
+  --line: #e2e7f0;
+  --line-strong: #cbd5e1;
   --accent: #2563eb;
   --accent-soft: rgba(37, 99, 235, 0.09);
   --accent-ink: #ffffff;
-  --ok: #0f766e;
+  --ok: #0b7d73;
   --warn: #b45309;
   /* 错误色偏品红，与“上涨红”区分；两者在 --bg 上都 ≥ 4.5:1（colorContrast.test.mjs） */
   --bad: #be123c;
   --danger: #be123c;
-  --cn-up: #d4202a;
-  --cn-down: #047857;
-  --up-soft: rgba(212, 32, 42, 0.14);
-  --down-soft: rgba(4, 120, 87, 0.14);
-  --us-up: #047857;
-  --us-down: #d4202a;
+  --cn-up: #d82332;
+  --cn-down: #058052;
+  --up-soft: rgba(216, 35, 50, 0.10);
+  --down-soft: rgba(5, 128, 82, 0.10);
+  --us-up: #058052;
+  --us-down: #d82332;
   --radius: 8px;
   --radius-sm: 6px;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
@@ -132,9 +138,9 @@
   --ma250: #1f2937;
   --avg-line: #b07400;
   --heat-flat: #d5dbe4;
-  --chart-grid: #e5e9f0;
+  --chart-grid: #e2e7f0;
   --tooltip-bg: rgba(255, 255, 255, 0.97);
-  --tooltip-border: #d3d9e3;
+  --tooltip-border: #cbd5e1;
   /* v4 P6 云图 7 档（浅色）：中间三档用浅底深字，两端用深底白字。 */
   --cloud-b0: #08773a;
   --cloud-b1: #2f8455;
@@ -152,19 +158,28 @@
   --cloud-i6: #ffffff;
   --cloud-halt: #b4bac4;
   --cloud-halt-ink: #1f2633;
-  --cloud-gap: #f4f6f9;
+  --cloud-gap: #f1f4f8;
 }
 
-/* 字号只用 6 级（方案 12.2）：11 辅助 · 12 表格与标签 · 13 正文与面板标题 · 16 KPI 带数值 · 20 关键数字 · 28 看盘现价。
-   Tailwind 的 text-xs…text-2xl 映射到这 6 级（html 仍是 14px，rem 间距不变）；字重只用 400 / 500 / 600，font-bold 收为 600。 */
+/* 字号只用 6 级（v5 方案 4.2，T1–T6）：T6 11/14 代码与时间 · T5 12/16 次级数值与按钮 · T4 13/18 正文与表格 · T3 15/20 标题与指数 ·
+   T2 20/24 KPI · T1 28/32 看盘现价。Tailwind 的 text-xs…text-3xl 映射到这 6 级（html 仍是 14px，rem 间距不变）；
+   --text-2xl 保留为 --text-xl 的别名（不删，旧代码照常可用）；字重只用 400 / 500 / 600，font-bold 收为 600。
+   T6 禁止用来写长段说明。价格、涨跌、成交量、代码、时间一律等宽数字（.mono / tabular-nums）。 */
 @theme {
   --text-xs: 11px;
+  --text-xs--line-height: 14px;
   --text-sm: 12px;
+  --text-sm--line-height: 16px;
   --text-base: 13px;
-  --text-lg: 16px;
+  --text-base--line-height: 18px;
+  --text-lg: 15px;
+  --text-lg--line-height: 20px;
   --text-xl: 20px;
-  --text-2xl: 20px;
+  --text-xl--line-height: 24px;
+  --text-2xl: var(--text-xl);
+  --text-2xl--line-height: var(--text-xl--line-height);
   --text-3xl: 28px;
+  --text-3xl--line-height: 32px;
   --font-weight-bold: 600;
   --font-weight-extrabold: 600;
 }
@@ -173,14 +188,26 @@
   /* WP-9 字体栈：Inter / JetBrains Mono 自托管（public/fonts，仅 latin 子集），中文继续走系统字体 */
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
-  /* 界面密度：默认舒适（决策 D10）；表格行高与字号由这两个变量推导（方案 12.3：舒适 36px、紧凑 30px） */
-  --density-row: 36px;
+  /* 涨跌色别名（v5 方案 4.1）：新代码写 var(--up) / var(--down)，和 --cn-up / --cn-down 是同一个颜色。 */
+  --up: var(--cn-up);
+  --down: var(--cn-down);
+  /* 动效（v5 方案 4.3）：切换 120–150ms，不弹跳；跳价闪烁 300ms。 */
+  --ease-out-quick: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+  --dur-flash: 300ms;
+  /* 界面密度：默认舒适（决策 D10）；表格行高与字号由 --density-row / --density-font 推导。
+     v5 方案 4.3：舒适 表格 34 · 看盘左栏 46 · 面板内边距 12；紧凑 28 · 38 · 8。 */
+  --density-row: 34px;
   --density-font: 13px;
+  --density-list-row: 46px;
+  --density-pad: 12px;
 }
 
 :root[data-density="compact"] {
-  --density-row: 30px;
+  --density-row: 28px;
   --density-font: 12px;
+  --density-list-row: 38px;
+  --density-pad: 8px;
 }
 
 /* 自托管字体：可变字重 woff2，font-display: swap 保证首屏不被字体阻塞。
@@ -1145,11 +1172,12 @@ body:has(.mobile-drawer[open]) { overflow: hidden; }
     cursor: pointer;
   }
   .help-tip-btn:hover, .help-tip-btn[aria-expanded="true"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+  /* v5 L2（方案 4.5）：宽 ≤320px，高度封顶，浮层不盖住超过 1/4 屏。 */
   .help-pop {
     position: fixed;
     z-index: 70;
-    width: min(340px, calc(100vw - 32px));
-    max-height: min(70vh, 520px);
+    width: min(320px, calc(100vw - 32px));
+    max-height: min(50vh, 420px);
     overflow: auto;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius);
@@ -1193,4 +1221,170 @@ body:has(.mobile-drawer[open]) { overflow: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .mt-switch, .mt-switch::after { transition: none; }
+}
+
+/* v5 W1：说明文字收纳组件（方案 4.5、4.6）。只用主题 token；动效 120–150ms、不弹跳。 */
+@layer components {
+  /* L1 悬停提示（ui/Term 的 HoverTip）：宽 ≤240px，fixed 定位，不挡鼠标。 */
+  .mt-tip {
+    position: fixed;
+    z-index: 75;
+    display: grid;
+    gap: 2px;
+    width: max-content;
+    max-width: min(240px, calc(100vw - 16px));
+    padding: 6px 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    box-shadow: var(--shadow-md);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+    text-align: left;
+    white-space: normal;
+    pointer-events: none;
+    animation: mt-fade-in var(--dur-fast) var(--ease-out-quick);
+  }
+  .mt-tip-row { display: grid; gap: 1px; }
+  .mt-tip-row + .mt-tip-row { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+  .mt-tip-label { color: var(--ink-3); }
+  .mt-tip-value { color: var(--ink); font-size: 13px; font-weight: 600; }
+  .mt-tip-meta { color: var(--ink-3); font-size: 11px; line-height: 14px; }
+  /* EvidenceText：有出处的数字只加淡虚线（接替 F 角标）；找不到可挂文字时用一个小 ※。 */
+  .mt-evidence { text-decoration-color: color-mix(in srgb, var(--ink-3) 70%, transparent); }
+  .mt-evidence-marker { margin: 0 1px; color: var(--ink-3); font-size: 11px; text-decoration: none; vertical-align: 1px; }
+
+  /* L3 帮助抽屉（ui/HelpDrawer）：右侧滑出、宽 420px。 */
+  .mt-drawer {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(420px, 100vw);
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-left: 1px solid var(--line-strong);
+    background: var(--panel);
+    color: var(--ink);
+    box-shadow: var(--shadow-md);
+    animation: mt-drawer-in 150ms var(--ease-out-quick);
+  }
+  .mt-drawer::backdrop { background: rgb(0 0 0 / .35); }
+  .mt-drawer-panel { display: flex; flex-direction: column; height: 100%; }
+  .mt-drawer-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); }
+  .mt-drawer-head h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
+  .mt-drawer-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-3); cursor: pointer; }
+  .mt-drawer-close:hover { background: var(--panel-2); color: var(--ink); }
+  .mt-drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 24px; }
+
+  /* 页面头（ui/PageHeader）：标题 T3 + ⓘ + 右侧操作；没有副标题。 */
+  .mt-page-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 32px; }
+  .mt-page-header h1 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; letter-spacing: 0; }
+  .mt-page-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+  .mt-page-header-tip { position: absolute; top: calc(100% + 6px); left: 0; width: 240px; }
+}
+
+@keyframes mt-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mt-drawer-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mt-tip, .mt-drawer { animation: none; }
+}
+
+/* v5 W1：面板元信息、缺失值、空状态快捷芯片、战绩徽章、数据横幅（方案 4.4–4.6）。 */
+@layer components {
+  .empty[data-empty] { padding: 20px 16px; }
+  .mt-missing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 8px 12px;
+    color: var(--ink-2);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .mt-missing > svg { color: var(--ink-3); }
+  .mt-missing .btn { height: 24px; padding: 0 8px; font-size: 12px; }
+  .mt-missing-value { color: var(--ink-3); text-decoration-color: color-mix(in srgb, var(--ink-3) 60%, transparent); }
+
+  .mt-quickstart { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px; font-size: 12px; }
+  .mt-quickstart-label { color: var(--ink-3); }
+  .mt-quickstart ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .mt-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--panel-2);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: border-color var(--dur-fast) var(--ease-out-quick), background-color var(--dur-fast) var(--ease-out-quick);
+  }
+  .mt-chip:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); text-decoration: none; }
+  .mt-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+  .mt-chip > svg { color: var(--ink-3); }
+
+  .mt-track-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid;
+    border-radius: 999px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: help;
+  }
+  .mt-track-progress { position: relative; display: inline-block; width: 28px; height: 4px; overflow: hidden; border-radius: 999px; background: var(--line-strong); }
+  .mt-track-progress > span { position: absolute; inset: 0 auto 0 0; background: currentColor; }
+
+  .mt-data-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 4px 8px 4px 12px;
+    border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+    color: var(--ink);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .mt-data-banner > svg { color: var(--warn); }
+  .mt-data-banner-text { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .mt-data-banner-note { min-width: 0; overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+
+  /* SecName（方案 4.4）：XD / XR / DR / N / C 前缀是小标签；窄列两行模式。 */
+  .sec-prefix {
+    align-self: center;
+    flex: none;
+    margin-right: 2px;
+    padding: 0 3px;
+    border: 1px solid var(--line-strong);
+    border-radius: 3px;
+    color: var(--ink-3);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 14px;
+  }
+  .sec .sec-code { flex: none; }
+  .sec-stack { gap: 1px; line-height: 1.25; }
+  .sec-stack .sec-line { display: inline-flex; align-items: baseline; min-width: 0; }
+  .sec-stack .sec-code { color: var(--ink-3); font-size: 11px; line-height: 14px; }
 }

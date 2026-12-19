@@ -1,16 +1,16 @@
 import { useEffect, useRef } from 'react'
 import { hashHref } from '../ui/stateViewsModel'
-import { CircleHelp, ListChecks } from 'lucide-react'
+import { ListChecks } from 'lucide-react'
 import { latestWhatsNewId, unreadWhatsNew, WHATS_NEW } from '../help/whatsNew'
 import { useHelpRegistry } from '../ui/helpLoader'
-import { Modal } from '../ui/Modal'
-import { PageHelpContent, ShortcutList } from '../ui/PageHelp'
+import { HelpDrawer, PageHelpContent, ShortcutList } from '../ui/HelpDrawer'
 import { onboardingProgress, type OnboardingState } from './onboardingModel'
 import { updateOnboarding } from './useOnboarding'
 
 /**
  * 顶栏 ? 与页面空白处按 ? 打开（v4 P14，方案第 9 节④）：新功能（没看过的标“新”）、上手清单入口、
  * 全局快捷键与“这一页怎么用”。打开即记为看过最新版本，顶栏 ? 上的小点消失。
+ * v5 L3（方案 4.5）：从居中弹窗改为右侧帮助抽屉（ui/HelpDrawer），和页面标题 ⓘ 打开的是同一个抽屉；导出与参数不变。
  */
 export default function HelpCenter({ page, state, onClose, onOpenChecklist }: {
   page: string
@@ -32,7 +32,7 @@ export default function HelpCenter({ page, state, onClose, onOpenChecklist }: {
   const blocks = pageEntry ? pageEntry.blocks.flatMap((key) => { const item = registry?.helpFor(key); return item ? [{ key, entry: item }] : [] }) : []
 
   return (
-    <Modal size="xl" icon={<CircleHelp size={18} aria-hidden="true" />} title="帮助与新功能" description="在页面空白处按 ? 随时打开这里" onClose={onClose}>
+    <HelpDrawer title="帮助与新功能" onClose={onClose}>
       <div className="grid gap-5">
         <section aria-label="新功能">
           <h3 className="mt-0 mb-2 text-sm font-semibold">新功能</h3>
@@ -79,6 +79,6 @@ export default function HelpCenter({ page, state, onClose, onOpenChecklist }: {
               </>}
             </div>}
       </div>
-    </Modal>
+    </HelpDrawer>
   )
 }

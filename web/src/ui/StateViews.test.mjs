@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
+import { readFileSync } from 'node:fs'
 
 // .tsx 需在钩子注册后动态导入（见 src/test/registerTsx.mjs）。
 const { EmptyState, ErrorState, InsufficientState, LoadingState, Spinner, SpinnerBlock, StaleState, StateActionButton } = await import('./StateViews.tsx')
@@ -236,4 +237,63 @@ test('Panel renders a conclusion row only with content, and passes data-ux-block
   for (const state of [{ loading: true }, { error: '失败了' }, { empty: { title: '暂无数据' } }, { insufficient: { missing: '缺日线' } }]) {
     assert.doesNotMatch(html(h(Panel, { title: 't', conclusion: '一行结论', ...state }, '正文')), /panel-concl|一行结论/)
   }
+})
+
+// ---- v5（方案 4.4–4.6）----
+
+test('v5 Panel: meta replaces subtitle (kept as an alias); over-long meta is counted per “字”', async () => {
+  const { metaLength, metaWarning, nodeText, PANEL_META_MAX } = await import('./stateViewsModel.ts')
+  const withMeta = html(h(Panel, { title: '我的', meta: '自选 9 · 持仓 5' }, 'x'))
+  assert.match(withMeta, /<span class="muted text-xs" data-panel-meta="">自选 9 · 持仓 5<\/span>/)
+  const alias = html(h(Panel, { title: '我的', subtitle: '近 20 日' }, 'x'))
+  assert.match(alias, /data-panel-meta="">近 20 日</)
+  const both = html(h(Panel, { title: '我的', meta: '新', subtitle: '旧' }, 'x'))
+  assert.match(both, /data-panel-meta="">新</)
+  assert.equal(PANEL_META_MAX, 12)
+  assert.equal(metaLength('自选 9 · 持仓 5 · 12-18 收盘'), 9)
+  assert.equal(metaLength('PE(TTM) 近 5 年'), 5)
+  assert.equal(metaWarning('自选 9 · 持仓 5 · 12-18 收盘'), '')
+  const long = '按申万一级行业汇总的近二十个交易日涨跌幅与成交额'
+  assert.match(metaWarning(long, '行业'), /^\[Panel\] “行业”的副标题有 \d+ 个字（上限 12）/)
+  assert.equal(nodeText(h('span', null, '近 ', h('b', null, '20'), ' 日')), '近 20 日')
+  assert.equal(metaWarning(h('span', null, long)).length > 0, true, 'element children are counted too')
+})
+
+test('v5 Panel warns in the console only in development builds', () => {
+  const src = readFileSync(new URL('./Panel.tsx', import.meta.url), 'utf8')
+  assert.match(src, /import\.meta\.env\?\.DEV \|\| readStorage\(UI_WARNINGS_KEY\) === '1'/)
+  assert.match(src, /console\.warn\(warning\)/)
+  assert.match(src, /warnedMeta\.has\(warning\)/, 'each over-long meta warns once')
+})
+
+test('v5 EmptyState carries data-empty and keeps the hint to two lines', () => {
+  const markup = html(h(EmptyState, { title: '还没有自选', hint: '一句话', action: null }))
+  assert.match(markup, /role="status" data-empty=""/)
+  assert.match(markup, /<p class="m-0 line-clamp-2 max-w-xl" title="一句话">一句话<\/p>/)
+})
+
+test('v5 MissingBlock: one line of reason + one action instead of a grid of “—”; MissingValue explains a single gap', async () => {
+  const { MissingBlock, MissingValue } = await import('./StateViews.tsx')
+  const block = html(h(MissingBlock, { reason: '东财超时，12-16 后未更新', action: { label: '去修复', href: '#/system/data' } }))
+  assert.match(block, /class="mt-missing" role="status" data-missing=""/)
+  assert.match(block, /东财超时，12-16 后未更新/)
+  assert.match(block, /<a class="btn btn-ghost" href="#\/system\/data">去修复<\/a>/)
+  assert.equal(count(block, '—'), 0)
+  assert.doesNotMatch(html(h(MissingBlock, { reason: 'x', action: null })), /<a |<button/)
+  const cell = html(h(MissingValue, { reason: '停牌' }))
+  assert.match(cell, /<span aria-hidden="true">—<\/span>/)
+  assert.match(cell, /role="tooltip"[^>]*hidden="">停牌<\/span>/)
+  assert.match(html(h(MissingValue, {})), /hidden="">暂无数据</)
+})
+
+test('v5 EmptyQuickStart only renders caller-provided candidates', async () => {
+  const { EmptyQuickStart } = await import('./EmptyQuickStart.tsx')
+  assert.equal(html(h(EmptyQuickStart, { items: [] })), '')
+  const items = Array.from({ length: 10 }, (_, i) => ({ key: `S${i}`, label: `S${i}`, onClick() {} }))
+  const markup = html(h(EmptyQuickStart, { items, label: '成交额前 8' }))
+  assert.match(markup, /data-quickstart="" data-empty=""/)
+  assert.match(markup, /成交额前 8/)
+  assert.equal(count(markup, 'class="mt-chip"'), 8)
+  assert.match(html(h(EmptyQuickStart, { items: [{ key: 'q', label: 'QQQ', href: '#/us?code=QQQ' }] })), /<a class="mt-chip" href="#\/us\?code=QQQ">/)
+  assert.match(html(h(EmptyQuickStart, { items: [{ key: 'q', label: 'x', href: 'javascript:alert(1)' }] })), /href="#\/"/)
 })
