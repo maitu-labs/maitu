@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Keyb
 import { ChevronsLeft, ChevronsRight, Maximize2, Minimize2, Pin } from 'lucide-react'
 import { readStorage, writeStorage } from '../safeStorage'
 import {
-  BOTTOM_MIN, LEFT_WIDTH, RIGHT_WIDTH, bottomKeyHeight, bottomMax, bottomStorageKey, clampBottom, dragBottom, isBottomExpanded,
+  BOTTOM_MAX, BOTTOM_MIN, LEFT_WIDTH, RIGHT_WIDTH, bottomKeyHeight, bottomMax, bottomStorageKey, clampBottom, dragBottom, isBottomExpanded,
   parseStoredBottom, parseStoredCollapsed, rightStorageKey, toggleBottom,
 } from './terminalModel'
 import { cx } from './stateViewsModel'
@@ -35,7 +35,10 @@ export type TerminalLayoutProps = {
  * 只负责布局；数据、标签页与快捷键由页面自己管。样式在 ui/terminal.css（经 styles.css 引入）。
  */
 export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKey = 'default', leftLabel = '标的列表', rightLabel = '盘口与实况', bottomLabel = '资料', className, style }: TerminalLayoutProps) {
-  const [height, setHeight] = useState(() => parseStoredBottom(readStorage(bottomStorageKey(storageKey))))
+  // pref 是主人设的高度（存 localStorage）；实际高度再按容器可用的上限夹一下，窗口拉高后自动回到 pref。
+  const [pref, setPref] = useState(() => parseStoredBottom(readStorage(bottomStorageKey(storageKey))))
+  const [maxH, setMaxH] = useState(BOTTOM_MAX)
+  const height = clampBottom(pref, maxH)
   const [collapsed, setCollapsed] = useState(() => parseStoredCollapsed(readStorage(rightStorageKey(storageKey))))
   const [peek, setPeek] = useState(false)
   const centerRef = useRef<HTMLDivElement>(null)
@@ -46,15 +49,15 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
 
   const maxHeight = useCallback(() => bottomMax(centerRef.current?.clientHeight ?? 0), [])
   const commit = useCallback((next: number) => {
-    setHeight(next)
+    setPref(next)
     writeStorage(bottomStorageKey(storageKey), String(next))
   }, [storageKey])
 
-  // 窗口变矮时把下方面板压回可用范围（不写存储：窗口拉高后恢复主人设的高度）。
+  // 跟踪容器可用的上限：窗口变矮时面板跟着变矮，拉高后回到主人设的高度（pref 不变）。
   useEffect(() => {
     const el = centerRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => setHeight((h) => clampBottom(h, maxHeight())))
+    const observer = new ResizeObserver(() => setMaxH(maxHeight()))
     observer.observe(el)
     return () => observer.disconnect()
   }, [maxHeight])
@@ -88,7 +91,7 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const d = drag.current
     if (!d) return
-    setHeight(dragBottom(d.startHeight, d.startY, event.clientY, d.max))
+    setPref(dragBottom(d.startHeight, d.startY, event.clientY, d.max))
   }
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
@@ -103,7 +106,7 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
     commit(next)
   }
   const toggle = () => commit(toggleBottom(heightRef.current, maxHeight()))
-  const expanded = isBottomExpanded(height)
+  const expanded = isBottomExpanded(height, maxH)
 
   const vars = { '--term-left': `${LEFT_WIDTH}px`, '--term-right': `${RIGHT_WIDTH}px`, '--term-bottom': `${height}px`, ...style } as CSSProperties
   return (

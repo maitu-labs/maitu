@@ -168,7 +168,7 @@ function V5Gallery() {
         </Panel>
       </div>
 
-      <div className="h-[560px] overflow-hidden rounded-lg border border-[var(--line)]">
+      <div className="h-[680px] overflow-hidden rounded-lg border border-[var(--line)]">
         <TerminalLayout storageKey="gallery"
           left={<MarketList rows={rows} activeId={active} onSelect={(r) => setActive(r.id)} onStar={() => {}} onReorder={reorder}
             tabs={[{ key: 'watch', label: '自选', count: rows.length }, { key: 'hold', label: '持仓' }, { key: 'recent', label: '最近' }]} tab={tab} onTabChange={setTab}

@@ -41,14 +41,19 @@ export function parseStoredBottom(raw: string | null | undefined): number {
   return clampBottom(n)
 }
 
-/** 当前是不是“展开”档：比 216 和 440 的中点高就算展开。 */
-export function isBottomExpanded(height: number): boolean {
-  return height > (BOTTOM_DEFAULT + BOTTOM_EXPANDED) / 2
+/**
+ * 当前是不是“展开”档：比 216 和展开目标的中点高就算展开。展开目标是 440，容器不够高时是能放下的最高值
+ * （所以矮容器里也能在两档之间来回切）；目标不高于 216 时没有展开档。
+ */
+export function isBottomExpanded(height: number, max = BOTTOM_MAX): boolean {
+  const target = clampBottom(BOTTOM_EXPANDED, max)
+  if (target <= BOTTOM_DEFAULT) return false
+  return height > (BOTTOM_DEFAULT + target) / 2
 }
 
 /** 一键切换：展开档 → 216，否则 → 440（再受容器高度限制）。 */
 export function toggleBottom(height: number, max = BOTTOM_MAX): number {
-  return clampBottom(isBottomExpanded(height) ? BOTTOM_DEFAULT : BOTTOM_EXPANDED, max)
+  return clampBottom(isBottomExpanded(height, max) ? BOTTOM_DEFAULT : BOTTOM_EXPANDED, max)
 }
 
 /** 拖拽：手柄往上拖，下方面板变高。 */

@@ -26,6 +26,13 @@ test('三栏宽度与下方面板两档：左 240、右 268；216 ↔ 440', () =
   assert.equal(toggleBottom(300), 440, '比中点低算收起，切到 440')
   assert.equal(toggleBottom(200), 440)
   assert.equal(toggleBottom(216, 380), 380, '容器不够高时展开到能放下的最高')
+  // 矮容器（上限 300 < 中点 328）里也能来回切，不会卡在“展开”上。
+  assert.equal(toggleBottom(216, 300), 300)
+  assert.equal(toggleBottom(300, 300), 216)
+  assert.equal(isBottomExpanded(300, 300), true)
+  assert.equal(isBottomExpanded(216, 300), false)
+  assert.equal(isBottomExpanded(200, 200), false, '放不下 216 以上时没有展开档')
+  assert.equal(bottomKeyHeight('Enter', false, 300, 300), 216)
   assert.equal(isBottomExpanded(BOTTOM_DEFAULT), false)
   assert.equal(isBottomExpanded(BOTTOM_EXPANDED), true)
 })
