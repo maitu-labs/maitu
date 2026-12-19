@@ -186,7 +186,7 @@ function renderV5Summary(run, push) {
     push('')
     const hookless = rows.filter((row) => !row.v5.nameCode.canvasHook)
     if (hookless.length) push(`图表坐标轴没有读到（画布文字钩子没装上）：${hookless.map((row) => row.page).join('、')}`, '')
-    const secSources = Array.from(new Set(rows.map((row) => row.v5.nameCode.secSource).filter(Boolean)))
+    const secSources = Array.from(new Set(rows.map((row) => row.v5.nameCode.secSource).filter((x) => x && x !== 'none')))
     push(`名称 + 代码的证券行来源：${secSources.map((x) => (x === 'data-sec' ? 'data-sec（v5 约定）' : '.sec（现状 SecName，v5 的 data-sec 尚未接入）')).join('、') || '—'}；问题数 = 证券行缺名称或缺代码 + 图表坐标轴只有代码 + 旧口径裸代码。`, '')
     const samples = rows.filter((row) => row.v5.smallText.items.length).slice(0, 12)
     if (samples.length) {
