@@ -203,7 +203,7 @@ function renderV5Summary(run, push) {
   if (bars.length) {
     push('### 顶栏（5.1、5.2 节）', '')
     push('| 主题 | 宽度 | 一级导航文字项 | 右侧控件（不含搜索） | 结论 |', '|---|---|---|---|---|')
-    for (const b of bars) push(`| ${b.theme} | ${b.width ?? '—'} | ${(b.nav ?? []).length}：${cell((b.nav ?? []).join(' '))} | ${(b.controls ?? []).length}：${cell((b.controls ?? []).join('；'))} | ${b.pass ? '符合' : cell((b.findings ?? []).join('；'))} |`)
+    for (const b of bars) push(`| ${b.theme} | ${b.width ?? '—'} | ${(b.nav ?? []).length}：${cell((b.nav ?? []).join(' '))} | ${(b.controls ?? []).length}：${cell((b.controls ?? []).join('；'))} | ${b.notLive?.length ? `W2 标记 ${b.notLive.join('、')} 未上线，按现状结构量；` : ''}${b.pass ? '符合' : cell((b.findings ?? []).join('；'))} |`)
     push('')
   }
   if (steps.length) {

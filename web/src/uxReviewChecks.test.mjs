@@ -506,14 +506,18 @@ test('顶栏：现状（v4）8 个右侧控件与旧导航名不通过；v5 结�
   const folded = evaluateTopBar({ ...v5, folded: true, overflow: true })
   assert.deepEqual(folded.findings, ['1280 宽度下顶栏横向溢出', '1280 宽度下一级导航折进了“更多”'])
   assert.equal(evaluateTopBar({ found: false }).pass, false)
+  // W2 的 market-group、topbar-utils 标记没上线时记下来（现状按 .topbar-right 量）。
+  assert.deepEqual(evaluateTopBar({ ...v4, markers: { topNav: true, marketGroup: false, utils: false } }).notLive, ['market-group', 'topbar-utils'])
+  assert.deepEqual(evaluateTopBar({ ...v5, markers: { topNav: true, marketGroup: true, utils: true } }).notLive, [])
 })
 
 test('空状态、二级导航与紧急资讯遮挡', () => {
   assert.deepEqual(evaluateEmptyStates([{ where: 'a', height: 120, text: '暂无' }, { where: 'b', height: 240, text: '还没有研究笔记' }]).map((e) => e.where), ['b'])
   assert.deepEqual(evaluateSubnav([{ label: '自选与看盘子页面', items: ['看盘'] }, { label: '策略子页面', items: ['信号战绩', '策略回测'] }]).map((s) => s.label), ['自选与看盘子页面'])
-  assert.deepEqual(evaluateOcclusion({ notices: 0, hits: [] }), { observed: false, hits: [], guarded: [] })
-  const occ = evaluateOcclusion({ notices: 1, guarded: ['ticks'], hits: [{ notice: 'urgent-news', covered: 'ticks' }, { notice: 'urgent-news', covered: 'ticks' }] })
+  assert.deepEqual(evaluateOcclusion({ notices: 0, hits: [] }), { observed: false, bar: false, hits: [], guarded: [] })
+  const occ = evaluateOcclusion({ notices: 1, bar: true, guarded: ['ticks'], hits: [{ notice: 'notification', covered: 'ticks' }, { notice: 'notification', covered: 'ticks' }] })
   assert.equal(occ.observed, true)
+  assert.equal(occ.bar, true)
   assert.equal(occ.hits.length, 1)
 })
 

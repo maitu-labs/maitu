@@ -710,7 +710,7 @@ export function evaluateOcclusion(occlusion) {
   const o = occlusion ?? {}
   const seen = new Set()
   const hits = (o.hits ?? []).filter((h) => { const k = `${h.notice}|${h.covered}`; if (seen.has(k)) return false; seen.add(k); return true })
-  return { observed: (o.notices ?? 0) > 0, hits, guarded: o.guarded ?? [] }
+  return { observed: (o.notices ?? 0) > 0, bar: !!o.bar, hits, guarded: o.guarded ?? [] }
 }
 
 /** v5 顶栏（方案 5.1、5.2）。可选项：美股插件在运行时显示“美股”，加密模块开启时显示“加密”。 */
@@ -737,8 +737,11 @@ export function evaluateTopBar(bar, { us = true, crypto = true } = {}) {
   if (bar.overflow) findings.push(`${bar.viewportWidth} 宽度下顶栏横向溢出`)
   if (folded) findings.push(`${bar.viewportWidth} 宽度下一级导航折进了“更多”`)
   if (bar.wrapped) findings.push(`${bar.viewportWidth} 宽度下一级导航换行`)
+  // W2 的标记（market-group、topbar-utils）还没上线时，计数按现状结构量，结论里记“未上线”。
+  const markers = bar.markers ?? {}
+  const notLive = ['marketGroup', 'utils'].filter((k) => markers[k] === false).map((k) => (k === 'utils' ? 'topbar-utils' : 'market-group'))
   return {
-    pass: findings.length === 0, found: true, width: bar.viewportWidth,
+    pass: findings.length === 0, found: true, width: bar.viewportWidth, notLive,
     nav: bar.navItems ?? [], expectedNav: expected, missing, extra,
     controls: bar.controls ?? [], expectedControls: V5_TOPBAR.controls,
     overflow: !!bar.overflow, folded, wrapped: !!bar.wrapped, findings,
@@ -761,7 +764,7 @@ export function runV5Checks(v5, { hash = '', bareCodes = [] } = {}) {
     smallText, fBadges, nameCode,
     placeholders: findPlaceholderBlocks(v5?.leaves, v5?.containers),
     emptyTall: evaluateEmptyStates(v5?.empties), emptySource: v5?.emptySource ?? '', empties: (v5?.empties ?? []).length,
-    subnavSingle: evaluateSubnav(v5?.subnavs), subnavs: (v5?.subnavs ?? []).length,
+    subnavSingle: evaluateSubnav(v5?.subnavs), subnavs: (v5?.subnavs ?? []).length, subnavSource: v5?.subnavSource ?? '',
     occlusion: evaluateOcclusion(v5?.occlusion),
   }
 }

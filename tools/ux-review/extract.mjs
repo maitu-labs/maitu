@@ -339,7 +339,7 @@ export function extractV5(args) {
     '[data-sec]', '.sec', 'a[href*="#/quote"]', 'a[href*="#/watch"]', 'a[href*="#/us"]',
     'button', '[role=button]', '[role=tab]', '[role=option]', '[role=menuitem]', '[role=switch]', 'select', 'option', 'input', 'textarea', 'label > input',
     '[role=tooltip]', 'pre', 'code', 'kbd', 'svg', 'canvas',
-    '[data-ux-block="notification"]', '[data-ux-block="notification-collapsed"]', '[data-ux-block="urgent-news"]',
+    '[data-ux-block="notification"]', '[data-ux-block="notification-collapsed"]',
     '[data-ux-block="news-item"]', '[data-ux-block="news-detail"]',
   ].join(',')
   const blockOf = (el) => {
@@ -465,18 +465,20 @@ export function extractV5(args) {
   const empties = (emptyMarked.length ? emptyMarked : Array.from(root.querySelectorAll('.empty[role=status]')).filter(isVisible))
     .map((el) => ({ where: whereOf(el), height: Math.round(el.getBoundingClientRect().height), text: clean(el.innerText).slice(0, 60) }))
 
-  // 7. 二级导航：只有一页的工作区不该出现（v5 约定 data-ux-block="workspace-subnav"，现状 nav.workspace-subnav）。
-  const subnavs = Array.from(document.querySelectorAll('[data-ux-block="workspace-subnav"],nav.workspace-subnav')).filter(isVisible)
+  // 7. 二级导航：只有一页的工作区不该出现（W2 约定 nav.workspace-subnav[data-subnav]，现状只有 nav.workspace-subnav）。
+  const subnavSource = document.querySelector('[data-subnav]') ? 'data-subnav' : 'class'
+  const subnavs = Array.from(document.querySelectorAll('[data-subnav],nav.workspace-subnav')).filter(isVisible)
     .map((el) => ({ label: clean(el.getAttribute('aria-label') || ''), items: Array.from(el.querySelectorAll('a,button,[role=tab]')).filter(isVisible).map((a) => clean(a.innerText)).filter(Boolean) }))
 
-  // 8. 紧急资讯遮挡：通知条（含 v5 的 urgent-news）与市场带、逐笔、涨跌家数在视口内是否相交（不留余量）。
+  // 8. 紧急资讯遮挡：通知（W2 的单行条是 notification + data-notify-placement="bar"，现状是卡片与“还有 N 条”小条）
+  //    与市场带、逐笔、涨跌家数在视口内是否相交（不留余量）。
   const vh = window.innerHeight
   const vw = window.innerWidth
   const vbox = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
   const inView = (b) => b.right > b.left && b.bottom > b.top && b.bottom > 0 && b.top < vh && b.right > 0 && b.left < vw
-  const notices = Array.from(document.querySelectorAll('[data-ux-block="urgent-news"],[data-ux-block="notification"],[data-ux-block="notification-collapsed"]')).filter(isVisible)
+  const notices = Array.from(document.querySelectorAll('[data-ux-block="notification"],[data-ux-block="notification-collapsed"]')).filter(isVisible)
   const guarded = Array.from(document.querySelectorAll('[data-ux-block="market-strip"],[data-ux-block="ticks"],[data-ux-block="breadth"]')).filter(isVisible)
-  const occlusion = { notices: notices.length, guarded: guarded.map((g) => g.getAttribute('data-ux-block')), hits: [] }
+  const occlusion = { notices: notices.length, bar: notices.some((n) => n.getAttribute('data-notify-placement') === 'bar'), guarded: guarded.map((g) => g.getAttribute('data-ux-block')), hits: [] }
   for (const n of notices) {
     const nb = vbox(n)
     if (!inView(nb)) continue
@@ -491,13 +493,15 @@ export function extractV5(args) {
 
   return {
     viewport: { width: vw, height: vh }, scope: scoped ? 'scope' : root.tagName.toLowerCase(),
-    smallText, fBadges, secRows, secSource, canvasCharts, canvasHook: !!hook, leaves, containers, empties, emptySource, subnavs, occlusion,
+    smallText, fBadges, secRows, secSource, canvasCharts, canvasHook: !!hook, leaves, containers, empties, emptySource, subnavs, subnavSource, occlusion,
   }
 }
 
 /**
  * 顶栏控件（方案 5.1、5.2）：一级导航的文字项、右侧控件（不含搜索框）、有没有横向溢出或折进“更多”。
- * 右侧控件按 .topbar-right（v5 可标 data-ux-block="topbar-right"）的直接子项计（display: contents 的往下展开）。
+ * 按 W2 的约定取：一级导航 [data-ux-block=top-nav]、市场组 [data-ux-block=market-group]、右侧 5 个控件的容器
+ * [data-ux-block=topbar-utils]；现状没有后两个标记，右侧控件退回 .topbar-right 的直接子项（display: contents 的往下展开），
+ * 并在 markers 里记下哪些标记还没上线。
  */
 export function extractTopBar() {
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
@@ -510,15 +514,18 @@ export function extractTopBar() {
   const header = document.querySelector('header.topbar') || document.querySelector('body > div header, header')
   if (!header) return { found: false }
   const nav = header.querySelector('[data-ux-block="top-nav"]') || header.querySelector('nav')
+  const group = header.querySelector('[data-ux-block="market-group"]')
   const navItems = []
-  if (nav) {
-    for (const el of Array.from(nav.querySelectorAll('a,button'))) {
+  const navEls = new Set([...(nav ? Array.from(nav.querySelectorAll('a,button')) : []), ...(group ? Array.from(group.querySelectorAll('a,button')) : [])])
+  if (navEls.size) {
+    for (const el of Array.from(navEls).sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))) {
       if (!isVisible(el) || el.closest('[role=menu]')) continue
       const label = clean(el.innerText) || clean(el.getAttribute('aria-label'))
       if (label) navItems.push({ label: label.replace(/\s*[▾▼]\s*$/, ''), right: Math.round(el.getBoundingClientRect().right), top: Math.round(el.getBoundingClientRect().top) })
     }
   }
-  const rightRoot = header.querySelector('[data-ux-block="topbar-right"]') || header.querySelector('.topbar-right')
+  const utils = header.querySelector('[data-ux-block="topbar-utils"]')
+  const rightRoot = utils || header.querySelector('.topbar-right')
   const flatten = (el) => Array.from(el.children).flatMap((c) => (getComputedStyle(c).display === 'contents' ? flatten(c) : [c]))
   const controls = rightRoot
     ? flatten(rightRoot).filter((el) => isVisible(el) && el.getAttribute('data-ux-block') !== 'search' && !el.querySelector('[data-ux-block="search"]'))
@@ -529,6 +536,7 @@ export function extractTopBar() {
   const headerRect = header.getBoundingClientRect()
   return {
     found: true, viewportWidth: vw,
+    markers: { topNav: !!header.querySelector('[data-ux-block="top-nav"]'), marketGroup: !!group, utils: !!utils },
     navItems: navItems.map((x) => x.label),
     controls,
     folded: !!(more && isVisible(more) && more.querySelector('button')),

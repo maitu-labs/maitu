@@ -1205,7 +1205,8 @@ const V5_SCENARIOS = [
       const result = await h.check('A 股看盘')
       const occ = result.v5?.occlusion
       if (!occ?.observed) h.record('not-observed', '紧急资讯不遮挡逐笔和涨跌家数', '本次没有紧急资讯弹出')
-      else h.record(occ.hits.length ? 'fail' : 'pass', '紧急资讯不遮挡逐笔和涨跌家数', occ.hits.length ? occ.hits.map((x) => `${x.notice} 盖住 ${x.covered}`).join('；') : '弹出的通知没有压住受保护区域')
+      else if (!occ.bar) h.record('not-live', '紧急资讯单行条（W2：notification + data-notify-placement="bar"）', '现状弹出的是右下角卡片，按卡片判遮挡')
+      if (occ?.observed) h.record(occ.hits.length ? 'fail' : 'pass', '紧急资讯不遮挡逐笔和涨跌家数', occ.hits.length ? occ.hits.map((x) => `${x.notice} 盖住 ${x.covered}`).join('；') : '弹出的通知没有压住受保护区域')
       const alerts = await messageCenterAlerts(h)
       h.record(alerts === 'ok' ? 'pass' : alerts === 'no-tab' ? 'fail' : 'not-live', '消息中心有“告警”标签（W2）', alerts === 'ok' ? '能切到告警标签' : alerts === 'no-tab' ? '消息中心没有告警标签' : '顶栏没有消息中心（现状是铃铛和单独的告警图标）')
       h.record('not-observed', '告警触发出现在“告警”标签', marketPhase() === 'intraday' ? '需要有规则在盘中触发；脚本不造告警' : '不在交易时段，需盘中复跑')
@@ -1621,7 +1622,11 @@ const V5_SCENARIOS = [
       await h.goto('#/today')
       const modules = await h.apiJSON('/api/modules')
       const usOn = await usInstalled(h)
-      await h.topBar([[1280, 800]], { us: usOn, crypto: moduleOn(modules, 'crypto') })
+      const bars = await h.topBar([[1280, 800]], { us: usOn, crypto: moduleOn(modules, 'crypto') })
+      for (const bar of bars) {
+        if (bar.notLive?.length) h.record('not-live', `顶栏 v5 结构（W2 标记 ${bar.notLive.join('、')}）`, `${bar.width} 宽：按现状结构量，文字项 ${bar.nav?.length ?? 0}、右侧控件 ${bar.controls?.length ?? 0}`)
+        else h.record(bar.pass ? 'pass' : 'fail', `顶栏（${bar.width} 宽）`, bar.findings?.join('；') || '符合 5.1、5.2 节')
+      }
       for (const page of CENSUS_PAGES) {
         if (page.module && !moduleOn(modules, page.module)) { h.record('info', page.label, `模块 ${page.module} 未开启，跳过`); continue }
         const landed = await h.goto(page.hash)
