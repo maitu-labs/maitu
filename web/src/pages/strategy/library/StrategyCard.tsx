@@ -5,7 +5,7 @@ import { SecName } from '../../../ui/SecName'
 import { HoverTip } from '../../../ui/Term'
 import { Menu, type MenuItem } from './Menu'
 import {
-  backtestEmptyText, backtestSpan, checkText, liveText, pctText, SOURCE_LABEL, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
+  backtestEmptyText, backtestSpan, checkText, liveText, pctText, SOURCE_LABEL, summaryBody, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
 } from './libraryModel'
 
 export type CardActions = {
@@ -55,8 +55,8 @@ export function StrategyCard({ item, actions }: { item: StrategyItem; actions: C
       </div>
       <p className="strat-card-summary" title={item.summary}>
         {target && <SecName code={target.code} name={target.name} className="mr-1.5" />}
-        {/* 白话规则本来就以标的名开头时（如“沪深300 收盘价高于…”），名称 + 代码替换掉开头那个名字，不重复写 */}
-        {target && item.summary.startsWith(target.name) ? item.summary.slice(target.name.length).replace(/^\s*[：:]?\s*/, '') : item.summary}
+        {/* 白话规则以“名称 代码：”开头时（服务端统一的写法），开头那段换成名称 + 代码标签，不重复写 */}
+        {summaryBody(item.summary, target)}
       </p>
       <div className="strat-card-bt">
         <div className="strat-card-label">{backtestSpan(bt?.available ? bt : null)}</div>

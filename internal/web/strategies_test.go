@@ -89,12 +89,18 @@ func TestStrategiesListBuiltinsWithNullSummaries(t *testing.T) {
 	req("GET", "/api/strategies/cs:999", "", 404)
 	req("GET", "/api/strategies/bad-key", "", 404)
 
-	// 旧接口的模板字段改由内置目录提供，结构不变。
-	var legacy struct {
-		Templates []registry.CustomTemplate `json:"templates"`
+	// v6-W7：旧接口的模板字段删掉了（内置策略只在 /api/strategies），其余字段照旧。
+	var legacy map[string]json.RawMessage
+	if err := json.Unmarshal(req("GET", "/api/custom-strategies", "", 200), &legacy); err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(req("GET", "/api/custom-strategies", "", 200), &legacy); err != nil || len(legacy.Templates) != 6 || legacy.Templates[0].ID != "phased-dip" || legacy.Templates[0].Name != "越跌越买 · 分批建仓" {
-		t.Fatalf("templates：%+v %v", legacy.Templates, err)
+	if _, ok := legacy["templates"]; ok {
+		t.Fatal("templates 字段应已删除")
+	}
+	for _, key := range []string{"items", "plugins", "indices"} {
+		if _, ok := legacy[key]; !ok {
+			t.Fatalf("旧接口缺 %s", key)
+		}
 	}
 }
 
@@ -136,7 +142,7 @@ func TestStrategyCopyEditCompareHideFlow(t *testing.T) {
 	if err := json.Unmarshal(req("PUT", "/api/strategies/"+copied.Key, body, 200), &updated); err != nil {
 		t.Fatal(err)
 	}
-	if updated.Strategy.Name != "120 日均线择时" || !strings.Contains(updated.Strategy.Summary, "MA120") || updated.Strategy.SpecVersion == s.SpecVersion {
+	if updated.Strategy.Name != "120 日均线择时" || !strings.Contains(updated.Strategy.Summary, "120 日均线") || updated.Strategy.SpecVersion == s.SpecVersion {
 		t.Fatalf("改成 120：%+v", updated.Strategy)
 	}
 	var versions struct {

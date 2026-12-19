@@ -34,6 +34,8 @@ func (s *Store) migrateCustomStrategy() error {
 		{"source", "TEXT NOT NULL DEFAULT 'user'"},
 		{"origin_json", "TEXT NOT NULL DEFAULT '{}'"},
 		{"spec_version", "TEXT NOT NULL DEFAULT ''"},
+		// track_only 是 v6 方案 4.3 预留的“只记录不下单”。W1b 起“只记录”是 sim_binding.mode=track（要选账户和资金上限），
+		// 这一列没有任何读写入口，一直是 0。迁移只加不删，列和工作区备份里的字段保留，删除记入 v7（v6-W7 决定）。
 		{"track_only", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var present int

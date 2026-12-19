@@ -15,36 +15,6 @@ import (
 	"market-thermometer/internal/store"
 )
 
-func TestTrackTier(t *testing.T) {
-	lagging, beating := f64(-0.025), f64(0.01)
-	liveUp := job.TrackLive{N: 40, AvgExcess: f64(0.004)}
-	liveDown := job.TrackLive{N: 40, AvgExcess: f64(-0.004)}
-	liveRetOnly := job.TrackLive{N: 40, AvgRet: f64(0.02)}
-	cases := []struct {
-		name       string
-		bt         *float64
-		live       job.TrackLive
-		sufficient bool
-		want       string
-	}{
-		{"backtest lags, no live", lagging, job.TrackLive{}, false, tierAvoid},
-		{"backtest lags even if live beats", lagging, liveUp, true, tierAvoid},
-		{"backtest beats, live insufficient", beating, job.TrackLive{Count: 5}, false, tierWatch},
-		{"backtest beats, live beats", beating, liveUp, true, tierTrust},
-		{"backtest beats, live lags", beating, liveDown, true, tierAvoid},
-		{"no backtest, no samples", nil, job.TrackLive{}, false, tierWatch},
-		{"no backtest, live beats", nil, liveUp, true, tierTrust},
-		{"no backtest, live return only", nil, liveRetOnly, true, tierTrust},
-		{"no backtest, live lags", nil, liveDown, true, tierAvoid},
-	}
-	for _, c := range cases {
-		got, reason := trackTier(c.bt, c.live, c.sufficient)
-		if got != c.want || reason == "" {
-			t.Errorf("%s: tier=%s reason=%q, want %s", c.name, got, reason, c.want)
-		}
-	}
-}
-
 func TestPositionHitRate(t *testing.T) {
 	closes := []float64{10, 11, 12, 11, 10, 9}
 	// 偏多（0.8）后 1 日涨 → 命中（前两天）；偏空（0.2）后 1 日跌 → 命中；0.5 不计；
@@ -107,10 +77,6 @@ func TestTrackOverviewEndpoint(t *testing.T) {
 		if want := row.Kind == store.SignalTiming; row.Push.Configurable != want || row.Push.Enabled != want || row.Push.Master {
 			t.Fatalf("push = %+v for %s", row.Push, row.Kind)
 		}
-		// 旧字段保留一个版本、值照旧
-		if row.Tier != tierWatch || row.TierReason == "" {
-			t.Fatalf("legacy tier = %+v", row)
-		}
 		if (row.Kind == store.SignalPosition || row.Kind == store.SignalTiming) != row.Live.Versioned {
 			t.Fatalf("versioned = %+v", row)
 		}
@@ -123,8 +89,11 @@ func TestTrackOverviewEndpoint(t *testing.T) {
 			t.Fatalf("missing kind %s", kind)
 		}
 	}
-	if resp.Counts[tierWatch] != len(resp.Rows) {
-		t.Fatalf("legacy counts = %v rows = %d", resp.Counts, len(resp.Rows))
+	// v6-W7：v5 的旧字段（分档、合成计数）删掉了，响应里不再出现。
+	for _, legacy := range []string{`"tier"`, `"tierReason"`, `"counts"`, `"liveCount"`, `"sufficient"`} {
+		if strings.Contains(w.Body.String(), legacy) {
+			t.Fatalf("legacy field %s still in the response", legacy)
+		}
 	}
 }
 
@@ -166,9 +135,6 @@ func TestTrackOverviewTimingFormalOnlyAndFirstDue(t *testing.T) {
 	// 只算 12-03 那条正式底部信号：17:00 发出，12-04 入场（和评估侧同一规则），5 个交易日后是 12-11（周五）
 	if lv := timing.Live; lv.Recorded != 1 || lv.Observed != 2 || lv.Since != "2026-12-03" || lv.FirstDue != "2026-12-11" || lv.Verdict != job.TrackLiveCollecting {
 		t.Fatalf("timing live = %+v", lv)
-	}
-	if timing.LiveCount != 1 {
-		t.Fatalf("legacy liveCount = %d", timing.LiveCount)
 	}
 	if resp.LiveSince != "2026-12-01" || resp.FirstDue != "2026-12-11" || resp.AnyMatured {
 		t.Fatalf("top level = since %q due %q matured %v", resp.LiveSince, resp.FirstDue, resp.AnyMatured)

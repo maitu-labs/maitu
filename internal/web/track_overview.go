@@ -24,17 +24,11 @@ import (
 //	backtest { available, from, to, unit, n, hitRate, avgExcess, maxDD, baseline, approx, verdict: win|lose|none }
 //	live     { since, recorded, matured, minSamples, firstDue, hitRate, avgExcess, maxDD, observed, verdict: collecting|win|lose|none }
 //
-// 不再合成“值得信 / 待观察 / 不建议参考”分档。旧字段 tier、tierReason、counts（以及 liveCount、since、sufficient、verdict）
-// 保留一个版本、值照旧，新页面不再使用，W7 删除。
+// 不再合成分档。v5 的旧字段 tier、tierReason、counts（以及 liveCount、since、sufficient、verdict）保留了一个版本，
+// v6-W7 全局搜索确认没有页面、AI 工具和推送再读它们后删除。
 //
 // 口径：择时信号的上线样本只算正式底部 / 顶部信号（job.LiveTrackRecord 汇总时过滤，signal_log 不改），观察、警戒事件另计 observed；
 // 仓位与择时按当前参数版本统计。
-
-const (
-	tierTrust = "trust"
-	tierWatch = "watch"
-	tierAvoid = "avoid"
-)
 
 // 回测结论。
 const (
@@ -99,14 +93,6 @@ type trackOverviewRow struct {
 	Backtest trackOverviewBacktest `json:"backtest"`
 	Live     trackOverviewLive     `json:"live"`
 	Push     trackOverviewPush     `json:"push"`
-
-	// 旧字段（v6 保留一个版本，值照旧；新页面不读，W7 删除）。
-	LiveCount  int    `json:"liveCount"`
-	Since      string `json:"since,omitempty"`
-	Sufficient bool   `json:"sufficient"`
-	Verdict    string `json:"verdict"`
-	Tier       string `json:"tier"`
-	TierReason string `json:"tierReason"`
 }
 
 type trackOverviewResponse struct {
@@ -118,31 +104,6 @@ type trackOverviewResponse struct {
 	FirstDue   string             `json:"firstDue,omitempty"`
 	AnyMatured bool               `json:"anyMatured"`
 	Rows       []trackOverviewRow `json:"rows"`
-	Counts     map[string]int     `json:"counts"` // 旧字段
-}
-
-// trackTier 是 v5 的合成分档（旧字段 tier 的值，v6 保留一个版本、不再展示）。
-func trackTier(btExcess *float64, live job.TrackLive, sufficient bool) (string, string) {
-	liveEdge := live.AvgExcess
-	if liveEdge == nil {
-		liveEdge = live.AvgRet
-	}
-	if btExcess != nil && *btExcess < 0 {
-		return tierAvoid, "回测跑输基线"
-	}
-	if sufficient && liveEdge != nil && *liveEdge < 0 {
-		return tierAvoid, "上线以来平均跑输"
-	}
-	if sufficient && liveEdge != nil {
-		if btExcess != nil {
-			return tierTrust, "回测和上线都跑赢"
-		}
-		return tierTrust, "上线样本充足且跑赢"
-	}
-	if btExcess != nil {
-		return tierWatch, "回测跑赢，上线样本还不够"
-	}
-	return tierWatch, "还没有足够样本"
 }
 
 var trackOverviewEvents = []struct{ kind, label, desc string }{
@@ -281,10 +242,8 @@ func (s *Server) buildTrackOverview(ctx context.Context, horizon int) (trackOver
 	}
 	rows = append(rows, mine...)
 
-	resp := trackOverviewResponse{Horizon: horizon, MinSamples: job.TrackMinSamples, Rows: rows,
-		Counts: map[string]int{tierTrust: 0, tierWatch: 0, tierAvoid: 0}}
+	resp := trackOverviewResponse{Horizon: horizon, MinSamples: job.TrackMinSamples, Rows: rows}
 	for _, row := range rows {
-		resp.Counts[row.Tier]++
 		if row.Live.Matured > 0 {
 			resp.AnyMatured = true
 		}
@@ -298,7 +257,7 @@ func (s *Server) buildTrackOverview(ctx context.Context, horizon int) (trackOver
 	return resp, nil
 }
 
-// fillTrackLive 补 key、上线段、推送开关与旧字段（verdict、分档）。timingBase 是择时行上线超额要减去的随机买入基线（其余行传 nil）。
+// fillTrackLive 补 key、上线段与推送开关。timingBase 是择时行上线超额要减去的随机买入基线（其余行传 nil）。
 func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row *trackOverviewRow, version string, horizon int, timingBase *float64) error {
 	row.Key = row.Kind
 	if row.Subject != "" && row.Group == "screener" {
@@ -320,16 +279,6 @@ func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row 
 	if row.Push, err = s.trackPush(ctx, row.Kind); err != nil {
 		return err
 	}
-	// 旧字段：值照旧（verdict 以回测为准，分档按 v5 规则；用未减基线的 live，和改动前一致）。
-	row.LiveCount, row.Since, row.Sufficient = live.Count, live.Since, sufficient
-	var btExcess *float64
-	var bt *trackBacktest
-	if row.Backtest.Available && row.Backtest.AvgExcess != nil {
-		btExcess = row.Backtest.AvgExcess
-		bt = &trackBacktest{Excess: *btExcess}
-	}
-	row.Verdict = trackVerdict(bt, live, sufficient)
-	row.Tier, row.TierReason = trackTier(btExcess, live, sufficient)
 	return nil
 }
 

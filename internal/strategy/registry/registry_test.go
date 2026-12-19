@@ -67,20 +67,27 @@ func TestBuiltinCatalogIsFixedValidAndUnrecommended(t *testing.T) {
 	}
 }
 
+// 原来的 6 个自定义模板搬进内置目录后 slug 与 spec 不变（旧接口的 templates 字段在 v6-W7 删掉，这里锁内置目录本身）。
 func TestCustomTemplatesKeepOldIDsAndShape(t *testing.T) {
-	templates := CustomTemplates()
 	var ids []string
-	for _, tpl := range templates {
-		ids = append(ids, tpl.ID)
-		if tpl.Spec.Target.Code != "000300" || tpl.Spec.From != "2014-01-01" || tpl.Spec.Split != "2021-01-01" || tpl.Spec.CostBps != 5 || tpl.Spec.ExecLag != 0 {
-			t.Fatalf("模板 %s 的 spec 与原来不一致：%+v", tpl.ID, tpl.Spec)
+	var first Builtin
+	for _, b := range Builtins() {
+		if b.Kind != KindRule || b.Description == "" || b.Custom == nil {
+			continue
+		}
+		if ids == nil {
+			first = b
+		}
+		ids = append(ids, b.Slug)
+		if b.Custom.Target.Code != "000300" || b.Custom.From != "2014-01-01" || b.Custom.Split != "2021-01-01" || b.Custom.CostBps != 5 || b.Custom.ExecLag != 0 {
+			t.Fatalf("模板 %s 的 spec 与原来不一致：%+v", b.Slug, b.Custom)
 		}
 	}
 	if !slices.Equal(ids, []string{"phased-dip", "turtle-breakout", "dual-ma", "rsi-dip", "thermo-val", "macd-boll"}) {
 		t.Fatalf("模板 id：%v", ids)
 	}
-	if templates[0].Name != "越跌越买 · 分批建仓" {
-		t.Fatalf("越跌越买去掉“（推荐）”：%q", templates[0].Name)
+	if first.Name != "越跌越买 · 分批建仓" {
+		t.Fatalf("越跌越买去掉“（推荐）”：%q", first.Name)
 	}
 }
 
@@ -89,7 +96,7 @@ func TestSummariesAreDeterministicPlainText(t *testing.T) {
 	spec := *ma200.Custom
 	spec.BuyRules[0].Param1, spec.SellRules[0].Param1 = 120, 120
 	got := RuleSummary(spec)
-	if !strings.Contains(got, "MA120") || !strings.Contains(got, "沪深300") || strings.Contains(got, "MA200") {
+	if !strings.Contains(got, "120 日均线") || !strings.Contains(got, "沪深300 000300") || strings.Contains(got, "200 日均线") {
 		t.Fatalf("改成 120 后的白话：%q", got)
 	}
 	if RuleSummary(spec) != got {
@@ -97,7 +104,7 @@ func TestSummariesAreDeterministicPlainText(t *testing.T) {
 	}
 	dip, _ := LookupBuiltin("builtin:phased-dip")
 	text := RuleSummary(*dip.Custom)
-	for _, want := range []string{"大盘温度 ≤ 30°", " 或 ", "每次买入 30%", "每次卖出 50%", "再跌 4%", "间隔 5 个交易日", "回落 12%"} {
+	for _, want := range []string{"大盘温度不高于 30", "，或", "每次加仓 30%", "每次减仓 50%", "再跌 4%", "间隔 5 个交易日", "回落 12%"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("越跌越买的白话缺“%s”：%q", want, text)
 		}
@@ -105,6 +112,13 @@ func TestSummariesAreDeterministicPlainText(t *testing.T) {
 	rot, _ := LookupBuiltin("builtin:rotation-size-momentum")
 	if got := RotationSummary(*rot.Rotation, map[string]string{"510300": "沪深300ETF"}); !strings.Contains(got, "沪深300ETF 510300") || !strings.Contains(got, "每周") || !strings.Contains(got, "511010") {
 		t.Fatalf("轮动白话：%q", got)
+	}
+	// v6-W7：策略库和一句话建策略的白话是同一个函数，不再各写一套。
+	if RuleSummary(spec) != backtest.SummarizeCustomSpec(spec) || RotationSummary(*rot.Rotation, nil) != backtest.SummarizeRotationSpec(*rot.Rotation, nil) {
+		t.Fatal("registry 的白话必须和 backtest.Summarize* 一致")
+	}
+	if got := RuleSummary(backtest.CustomSpec{Target: backtest.CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"}, Plugin: "demo"}); !strings.Contains(got, "外部插件「demo」") {
+		t.Fatalf("插件策略白话：%q", got)
 	}
 	valuation, _ := LookupBuiltin("builtin:thermo-valuation")
 	layered, _ := LookupBuiltin("builtin:thermo-layered")

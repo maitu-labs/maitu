@@ -817,19 +817,24 @@ func plainWhen(cond string) string {
 	return cond + "时"
 }
 
-// SummarizeCustomSpec 生成条件择时策略的一句白话说明。
+// SummarizeCustomSpec 生成条件择时策略的一句白话说明。v6-W7：这是全站唯一的一份（策略库卡片、编辑页、草稿页、
+// 绑定对话框都读服务端给的这一句；internal/strategy/registry.RuleSummary 直接调它），前端不再自己拼。
 func SummarizeCustomSpec(s CustomSpec) string {
 	var b strings.Builder
-	name := strings.TrimSpace(s.Target.Name)
+	name, code := strings.TrimSpace(s.Target.Name), strings.TrimSpace(s.Target.Code)
 	switch {
-	case name != "" && s.Target.Code != "":
-		b.WriteString(name + " " + s.Target.Code)
-	case s.Target.Code != "":
-		b.WriteString(s.Target.Code)
+	case name != "" && code != "" && name != code:
+		b.WriteString(name + " " + code)
+	case code != "":
+		b.WriteString(code)
 	default:
 		b.WriteString("沪深300 000300")
 	}
 	b.WriteString("：")
+	if s.Plugin != "" {
+		b.WriteString("由外部插件「" + s.Plugin + "」给出目标仓位。")
+		return b.String()
+	}
 	if len(s.BuyRules) > 0 {
 		b.WriteString(plainWhen(plainGroup(s.BuyRules, s.BuyLogic)) + "买入")
 	} else {
@@ -858,23 +863,35 @@ func SummarizeCustomSpec(s CustomSpec) string {
 	if s.BuyStepPct > 0 {
 		b.WriteString("；每次加仓 " + pct(math.Round(s.BuyStepPct*1000)/10))
 	}
+	if s.SellStepPct > 0 && s.SellStepPct < 1 {
+		b.WriteString("；每次减仓 " + pct(math.Round(s.SellStepPct*1000)/10))
+	}
+	if s.AddDropPct > 0 {
+		b.WriteString("；加仓须比上次买入价再跌 " + pct(s.AddDropPct))
+	}
+	if s.CooldownDays > 0 {
+		b.WriteString("；两次加减仓至少间隔 " + strconv.Itoa(s.CooldownDays) + " 个交易日")
+	}
 	b.WriteString("。")
 	return b.String()
 }
 
-// SummarizeRotationSpec 生成轮动策略的一句白话说明；names 是代码 → 简称（可为空）。
+// SummarizeRotationSpec 生成轮动策略的一句白话说明；names 是代码 → 简称（可为空）。v6-W7：全站唯一的一份
+// （registry.RotationSummary 直接调它）。
 func SummarizeRotationSpec(s RotationSpec, names map[string]string) string {
+	label := func(c string) string {
+		if n := strings.TrimSpace(names[c]); n != "" && n != c {
+			return n + " " + c
+		}
+		return c
+	}
 	codes := make([]string, 0, len(s.Universe))
 	for _, c := range s.Universe {
-		if n := strings.TrimSpace(names[c]); n != "" {
-			codes = append(codes, n+" "+c)
-		} else {
-			codes = append(codes, c)
-		}
+		codes = append(codes, label(c))
 	}
 	freq := map[string]string{"monthly": "每月", "weekly": "每周"}[s.Frequency]
 	if s.Frequency == "days" {
-		freq = fmt.Sprintf("每 %d 个交易日", s.Every)
+		freq = fmt.Sprintf("每 %d 个交易日", max(1, s.Every))
 	}
 	factor := map[string]string{"roc": "涨幅", "sharpe": "夏普比率", "slope_r2": "趋势强度"}[s.Factor]
 	out := fmt.Sprintf("从 %s 里%s持有近 %d 日%s最高的 %d 只", strings.Join(codes, "、"), freq, s.Lookback, factor, s.Top)
@@ -889,8 +906,8 @@ func SummarizeRotationSpec(s RotationSpec, names map[string]string) string {
 	case "ma":
 		out += fmt.Sprintf("；跌破 %d 日均线时不持有", s.FilterMA)
 	}
-	if s.SafeAsset != "" && s.Filter != "none" {
-		out += "，改持 " + s.SafeAsset
+	if s.SafeAsset != "" && (s.Filter == "positive" || s.Filter == "ma") {
+		out += "，改持 " + label(s.SafeAsset)
 	}
 	return out + "。"
 }
