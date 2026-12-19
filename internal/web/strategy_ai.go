@@ -912,8 +912,13 @@ const (
 	checkReasonPlugin      = "插件策略的买卖由插件决定，不做体检"
 )
 
+// strategyCheck：POST /api/strategies/check {kind, spec, key?, attempt?, origin?}。
+//   - 不带 key：对页面上的草稿体检，无状态、不落库。
+//   - 带 key：忽略请求里的 kind / spec / origin，由服务端按库里这条策略的当前版本重算，并把结果按 (key, specVersion)
+//     写进 strategy_stat（W1b 据此决定能否开“自动模拟”，不信页面传回的体检结论）。未保存的修改请不带 key。
 func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Key     string          `json:"key"`
 		Kind    string          `json:"kind"`
 		Spec    json.RawMessage `json:"spec"`
 		Attempt int             `json:"attempt"`
@@ -926,81 +931,127 @@ func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "体检请求无效")
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), strategyCheckTimeout)
+	defer cancel()
+	start := time.Now()
 	opts := backtest.CheckOptions{Attempt: req.Attempt}
-	if req.Origin != nil && req.Origin.Type == "ai" {
+	kind, spec := req.Kind, req.Spec
+	var saved *resolvedStrategy
+	if req.Key != "" {
+		it, _, _, err := s.findStrategy(ctx, req.Key)
+		if err != nil {
+			s.writeStrategyLookupErr(w, err)
+			return
+		}
+		saved, kind = it, it.env.Kind
+		spec = it.specJSON()
+		opts = backtest.CheckOptions{}
+		if o := it.env.Origin; o != nil && o.Type == "ai" {
+			opts.AIOrigin, opts.AIDataTo = true, o.DataTo
+		}
+	} else if req.Origin != nil && req.Origin.Type == "ai" {
 		opts.AIOrigin = true
 		if _, err := time.Parse(time.DateOnly, req.Origin.DataTo); err == nil {
 			opts.AIDataTo = req.Origin.DataTo
 		}
 	}
-	start := time.Now()
-	respond := func(res backtest.CheckResult) {
-		writeJSON(w, http.StatusOK, struct {
-			backtest.CheckResult
-			ElapsedMs int64 `json:"elapsedMs"`
-		}{res, time.Since(start).Milliseconds()})
+	res, status, err := s.runStrategyCheck(ctx, kind, spec, opts)
+	if err != nil {
+		if status == checkInputStatus {
+			writeErr(w, http.StatusBadRequest, err.Error()) // 请求本身的问题，原因可以直接给用户看
+		} else {
+			writeInternal(w, status, err) // 取数或引擎的错误，沿用现有脱敏
+		}
+		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), strategyCheckTimeout)
-	defer cancel()
-	switch req.Kind {
+	out := struct {
+		backtest.CheckResult
+		Key         string `json:"key,omitempty"`
+		SpecVersion string `json:"specVersion,omitempty"`
+		Persisted   bool   `json:"persisted"`
+		ElapsedMs   int64  `json:"elapsedMs"`
+	}{CheckResult: res}
+	if saved != nil {
+		out.Key, out.SpecVersion = saved.env.Key, saved.env.SpecVersion
+		if err := s.saveStrategyCheck(ctx, saved, res); err != nil {
+			log.Printf("strategy check: 保存 %s 失败：%v", saved.env.Key, err)
+		} else {
+			out.Persisted = true
+		}
+	}
+	out.ElapsedMs = time.Since(start).Milliseconds()
+	writeJSON(w, http.StatusOK, out)
+}
+
+// saveStrategyCheck 把体检结果按 (key, specVersion) 写进 strategy_stat；数据日期与策略库卡片缓存同一口径。
+func (s *Server) saveStrategyCheck(ctx context.Context, it *resolvedStrategy, res backtest.CheckResult) error {
+	dataDate, err := s.store.StrategyDataDate(ctx)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(struct {
+		backtest.CheckResult
+		DataTo     string `json:"dataTo"`
+		ComputedAt string `json:"computedAt"`
+	}{res, dataDate, s.now().UTC().Format(time.RFC3339)})
+	if err != nil {
+		return err
+	}
+	return s.store.SaveStrategyCheckStat(ctx, it.env.Key, it.env.SpecVersion, dataDate, b, s.now())
+}
+
+// checkInputStatus 标记“请求本身不对”的错误（回 400 并直接给出原因）；其余错误回 400 并按 writeInternal 脱敏。
+const checkInputStatus = -1
+
+// runStrategyCheck 按 kind 体检一份 spec；出错时 status 为 checkInputStatus 或 HTTP 状态。
+func (s *Server) runStrategyCheck(ctx context.Context, kind string, raw json.RawMessage, opts backtest.CheckOptions) (backtest.CheckResult, int, error) {
+	switch kind {
 	case "thermo":
-		respond(backtest.CheckUnsupported(checkReasonThermo))
-		return
+		return backtest.CheckUnsupported(checkReasonThermo), 0, nil
 	case "multifactor":
-		respond(backtest.CheckUnsupported(checkReasonMultifactor))
-		return
+		return backtest.CheckUnsupported(checkReasonMultifactor), 0, nil
 	case "rule", "rotation":
 	default:
-		writeErr(w, http.StatusBadRequest, "kind 只能是 rule、rotation、thermo 或 multifactor")
-		return
+		return backtest.CheckResult{}, checkInputStatus, errors.New("kind 只能是 rule、rotation、thermo 或 multifactor")
 	}
 	var rot *backtest.RotationSpec
 	var custom backtest.CustomSpec
 	var probe map[string]json.RawMessage
-	if err := json.Unmarshal(req.Spec, &probe); err != nil {
-		writeErr(w, http.StatusBadRequest, "spec 须为策略 JSON 对象")
-		return
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return backtest.CheckResult{}, checkInputStatus, errors.New("spec 须为策略 JSON 对象")
 	}
 	if _, ok := probe["universe"]; ok {
 		rot = new(backtest.RotationSpec)
-		if err := json.Unmarshal(req.Spec, rot); err != nil {
-			writeErr(w, http.StatusBadRequest, "轮动参数无效")
-			return
+		if err := json.Unmarshal(raw, rot); err != nil {
+			return backtest.CheckResult{}, checkInputStatus, errors.New("轮动参数无效")
 		}
 	} else {
-		if err := json.Unmarshal(req.Spec, &custom); err != nil {
-			writeErr(w, http.StatusBadRequest, "策略参数无效")
-			return
+		if err := json.Unmarshal(raw, &custom); err != nil {
+			return backtest.CheckResult{}, checkInputStatus, errors.New("策略参数无效")
 		}
 		rot = custom.Rotation
 	}
 	if rot != nil {
 		universe, err := s.runner.RotationCheckUniverse(ctx, *rot)
 		if err != nil {
-			writeInternal(w, http.StatusBadRequest, err)
-			return
+			return backtest.CheckResult{}, http.StatusBadRequest, err
 		}
 		res, err := backtest.CheckRotation(ctx, universe, *rot, opts)
 		if err != nil {
-			writeInternal(w, http.StatusBadRequest, err)
-			return
+			return backtest.CheckResult{}, http.StatusBadRequest, err
 		}
-		respond(res)
-		return
+		return res, 0, nil
 	}
 	if custom.Plugin != "" {
-		respond(backtest.CheckUnsupported(checkReasonPlugin))
-		return
+		return backtest.CheckUnsupported(checkReasonPlugin), 0, nil
 	}
 	pts, spec, err := s.runner.CustomCheckPoints(ctx, custom)
 	if err != nil {
-		writeInternal(w, http.StatusBadRequest, err)
-		return
+		return backtest.CheckResult{}, http.StatusBadRequest, err
 	}
 	res, err := backtest.CheckCustom(ctx, pts, spec, opts)
 	if err != nil {
-		writeInternal(w, http.StatusBadRequest, err)
-		return
+		return backtest.CheckResult{}, http.StatusBadRequest, err
 	}
-	respond(res)
+	return res, 0, nil
 }

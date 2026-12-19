@@ -372,6 +372,73 @@ func TestStrategyCheckEndpoint(t *testing.T) {
 	}
 }
 
+// 带 key 的体检由服务端按库里当前版本重算并写进 strategy_stat；不带 key 的草稿不落库。
+func TestStrategyCheckPersistsForSavedStrategy(t *testing.T) {
+	h, st := newTestServerStore(t)
+	cookies := testAdminCookies(t, h)
+	seedIndexBars(t, st, "000905")
+	spec := map[string]any{"target": map[string]any{"kind": "index", "code": "000905", "name": "中证500"}, "buyLogic": "and", "sellLogic": "or", "from": "2014-01-01", "to": "2024-12-31", "costBps": 5, "execLag": 1,
+		"buyRules": []any{map[string]any{"type": "ma_cross", "op": "cross_up", "param1": 10, "param2": 30}}, "sellRules": []any{map[string]any{"type": "ma_cross", "op": "cross_down", "param1": 10, "param2": 30}}}
+	raw, _ := json.Marshal(map[string]any{"kind": "rule", "name": "体检落库测试", "spec": spec, "origin": map[string]any{"type": "ai", "dataTo": "2024-12-31", "model": "replay"}})
+	rec := do(h, http.MethodPost, "/api/strategies", string(raw), cookies, "http://mt.local")
+	var created struct {
+		Key      string `json:"key"`
+		Strategy struct {
+			SpecVersion string `json:"specVersion"`
+		} `json:"strategy"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); rec.Code != http.StatusCreated && rec.Code != http.StatusOK || err != nil || created.Key == "" {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	checkOf := func() json.RawMessage {
+		stats, err := st.StrategyStats(t.Context(), []string{created.Key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range stats[created.Key] {
+			if row.SpecVersion == created.Strategy.SpecVersion && string(row.Check) != "null" {
+				return row.Check
+			}
+		}
+		return nil
+	}
+	// 草稿（不带 key）不落库。
+	draft, _ := json.Marshal(map[string]any{"kind": "rule", "spec": spec})
+	if rec := do(h, http.MethodPost, "/api/strategies/check", string(draft), cookies, "http://mt.local"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"persisted":false`) || checkOf() != nil {
+		t.Fatalf("draft check = %d %s", rec.Code, rec.Body)
+	}
+	// 带 key：请求里的 spec 被忽略（这里故意传一份买不进的），按库里的版本体检并落库。
+	keyed, _ := json.Marshal(map[string]any{"key": created.Key, "kind": "rule", "spec": map[string]any{"buyRules": []any{}}})
+	rec = do(h, http.MethodPost, "/api/strategies/check", string(keyed), cookies, "http://mt.local")
+	var res struct {
+		backtest.CheckResult
+		Key         string `json:"key"`
+		SpecVersion string `json:"specVersion"`
+		Persisted   bool   `json:"persisted"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); rec.Code != http.StatusOK || err != nil || !res.Persisted || res.Key != created.Key ||
+		res.SpecVersion != created.Strategy.SpecVersion || len(res.Items) != 5 {
+		t.Fatalf("keyed check = %d %s", rec.Code, rec.Body)
+	}
+	// 来历是 AI：提示“真正的样本外从这一天之后算起”。
+	if len(res.Hints) != 1 || res.Hints[0].ID != "ai_origin" || !strings.Contains(res.Hints[0].Text, "2024-12-31") {
+		t.Fatalf("hints = %+v", res.Hints)
+	}
+	stored := checkOf()
+	var saved backtest.CheckResult
+	if stored == nil || json.Unmarshal(stored, &saved) != nil || saved.Status != res.Status || len(saved.Items) != 5 || !strings.Contains(string(stored), `"computedAt"`) {
+		t.Fatalf("stored check = %s", stored)
+	}
+	// 策略详情里能读到这份体检。
+	rec = do(h, http.MethodGet, "/api/strategies/"+created.Key, "", cookies, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"check":{"status":"`+res.Status+`"`) {
+		t.Fatalf("strategy detail = %d %.400s", rec.Code, rec.Body)
+	}
+	if rec := do(h, http.MethodPost, "/api/strategies/check", `{"key":"cs:999999"}`, cookies, "http://mt.local"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown key = %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestBacktestReviewAsksForSuggestions(t *testing.T) {
 	model := &chatModel{respond: func(n int, w http.ResponseWriter, r *http.Request) { sseWrite(w, deltaChunk("评审完成")) }}
 	srv := model.start(t)
