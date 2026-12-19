@@ -533,6 +533,48 @@ export function refreshText(data: Pick<MarketCloud, 'phase' | 'asOf' | 'day' | '
   return '非交易时段 · 最近一个交易日收盘定格'
 }
 
+/**
+ * v5 W6：首页小图面板头的“时间”（不超过 12 个字，只写时间与状态；完整的 refreshText 放在悬停里）：
+ * 盘中“14:32”，收盘后“15:00 收盘”，非交易时段“最近收盘”，最近一轮失败“14:32 未更新”。
+ */
+export function compactAsOf(data: Pick<MarketCloud, 'phase' | 'asOf' | 'stale'> | null | undefined): string {
+  if (!data?.asOf) return ''
+  const t = hhmm(data.asOf)
+  if (data.stale) return `${t} 未更新`
+  if (data.phase === 'trading') return t
+  if (data.phase === 'closed') return `${t && t < '15:00' ? t : '15:00'} 收盘`
+  return '最近收盘'
+}
+
+/**
+ * v5 W6（方案 6.9）：云图左栏顶部只留一个状态标签（完整说明 refreshText 在悬停里）：
+ * 盘中“盘中 14:32”，收盘后“已收盘”，其余“休市”；最近一轮扫描失败“14:32 未更新”（warn）；还没有快照时为空。
+ */
+export function sideStatus(data: Pick<MarketCloud, 'phase' | 'asOf' | 'stale'> | null | undefined): { text: string; warn: boolean } {
+  if (!data?.asOf) return { text: '', warn: false }
+  const t = hhmm(data.asOf)
+  if (data.stale) return { text: `${t} 未更新`, warn: true }
+  if (data.phase === 'trading') return { text: `盘中 ${t}`, warn: false }
+  if (data.phase === 'closed') return { text: '已收盘', warn: false }
+  return { text: '休市', warn: false }
+}
+
+/** 面积折算的短标签（“折算 361 只”），完整的 sizeNote 放在它的悬停里；没有折算或隐藏的股票时为空。 */
+export function sizeNoteShort(data: Pick<CloudData, 'approx' | 'hidden'>): string {
+  return [data.approx > 0 ? `折算 ${countText(data.approx)} 只` : '', data.hidden > 0 ? `未画 ${countText(data.hidden)} 只` : ''].filter(Boolean).join(' · ')
+}
+
+/**
+ * 范围不可用时的一个动作（方案 6.9“写清原因并给一个动作”）：自选与持仓 → 去看盘页加自选；
+ * 指数成分取不到 → 去数据健康；其余没有可做的事时返回 null（左栏只写原因）。
+ */
+export function scopeFixAction(view: Pick<CloudScopeView, 'key' | 'available'>): { label: string; page: 'quote' | 'data' } | null {
+  if (view.available) return null
+  if (view.key === 'mine') return { label: '去看盘页加自选', page: 'quote' }
+  if (view.key === 'hs300' || view.key === 'a500') return { label: '去数据健康', page: 'data' }
+  return null
+}
+
 export type CloudStatus =
   | { kind: 'ok' }
   | { kind: 'scanning'; text: string }
