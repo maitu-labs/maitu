@@ -22,64 +22,85 @@ func pct2(fraction float64) float64 { return math.Round(fraction*1e4) / 100 }
 
 func yi2(yuan float64) float64 { return math.Round(yuan/1e6) / 100 }
 
+// TrackRecord 是 get_track_record 的输出（v6-W3，方案 4.6）：每类信号分回测、上线两段，各写各的结论，不再给合成分档。只读。
 func (b aiToolBackend) TrackRecord(ctx context.Context, kind string, horizon int) (any, error) {
 	s := b.s
 	var resp trackOverviewResponse
 	if err := s.innerGET(ctx, s.trackOverview, "/api/track-record/overview?horizon="+strconv.Itoa(horizon), nil, &resp); err != nil {
 		return nil, err
 	}
-	// 不带 kind 时全部信号一起返回（约 11 行），只给数字以免超过工具输出上限；带 kind 时附口径、区间与说明。
+	// 不带 kind 时全部信号一起返回（约 13 行），只给数字以免超过工具输出上限；带 kind 时附口径、区间与说明。
 	detail := kind != ""
-	stats := func(st trackOverviewStats) map[string]any {
-		out := map[string]any{"available": st.Available}
-		if st.Samples > 0 {
-			out["samples"] = st.Samples
+	pctOf := func(dst map[string]any, key string, v *float64) {
+		if v != nil {
+			dst[key] = pct2(*v)
 		}
-		if st.HitRate != nil {
-			out["hitRatePct"] = pct2(*st.HitRate)
-		}
-		if st.Excess != nil {
-			out["excessPct"] = pct2(*st.Excess)
-		}
-		if st.MaxDD != nil {
-			out["maxDDPct"] = pct2(*st.MaxDD)
-		}
-		if detail {
-			for k, v := range map[string]string{"sampleOf": st.SampleOf, "excessOf": st.ExcessOf, "maxDDOf": st.MaxDDOf, "from": st.From, "to": st.To} {
-				if v != "" {
-					out[k] = v
-				}
+	}
+	textOf := func(dst map[string]any, pairs map[string]string) {
+		for k, v := range pairs {
+			if v != "" {
+				dst[k] = v
 			}
 		}
-		if st.Note != "" && (detail || !st.Available) {
-			out["note"] = st.Note
-		}
-		return out
 	}
 	rows := []map[string]any{}
 	for _, row := range resp.Rows {
 		if kind != "" && row.Kind != kind {
 			continue
 		}
-		item := map[string]any{
-			"kind": row.Kind, "label": row.Label, "tier": row.Tier, "tierReason": row.TierReason,
-			"sufficient": row.Sufficient, "liveCount": row.LiveCount, "backtest": stats(row.Backtest), "live": stats(row.Live),
+		bt := row.Backtest
+		btOut := map[string]any{"available": bt.Available, "verdict": bt.Verdict}
+		if bt.Available {
+			btOut["n"], btOut["unit"], btOut["baseline"], btOut["annual"] = bt.N, bt.Unit, bt.Baseline, bt.Annual
+			if bt.Approx {
+				btOut["approx"] = true
+			}
+			pctOf(btOut, "hitRatePct", bt.HitRate)
+			pctOf(btOut, "avgExcessPct", bt.AvgExcess)
+			pctOf(btOut, "maxDDPct", bt.MaxDD)
+			if detail {
+				textOf(btOut, map[string]string{"from": bt.From, "to": bt.To, "excessOf": bt.ExcessOf, "hitOf": bt.HitOf, "maxDDOf": bt.MaxDDOf})
+			}
+		} else if bt.Note != "" {
+			btOut["note"] = bt.Note
 		}
+		lv := row.Live
+		lvOut := map[string]any{"recorded": lv.Recorded, "matured": lv.Matured, "minSamples": lv.MinSamples, "verdict": lv.Verdict}
+		textOf(lvOut, map[string]string{"since": lv.Since, "firstDue": lv.FirstDue})
+		if lv.Observed > 0 {
+			lvOut["observedNotCounted"] = lv.Observed
+		}
+		pctOf(lvOut, "hitRatePct", lv.HitRate)
+		pctOf(lvOut, "avgExcessPct", lv.AvgExcess)
+		pctOf(lvOut, "maxDDPct", lv.MaxDD)
 		if detail {
-			item["verdict"], item["desc"] = row.Verdict, row.Desc
+			textOf(lvOut, map[string]string{"excessOf": lv.ExcessOf, "hitOf": lv.HitOf})
+			if lv.Versioned {
+				lvOut["versioned"] = true
+			}
+		}
+		item := map[string]any{"kind": row.Kind, "label": row.Label, "group": row.Group, "backtest": btOut, "live": lvOut}
+		if detail {
+			item["desc"] = row.Desc
 		}
 		if row.Subject != "" {
 			item["subject"] = row.Subject
 		}
-		if row.Since != "" {
-			item["since"] = row.Since
-		}
 		rows = append(rows, item)
 	}
-	return map[string]any{
-		"horizonDays": resp.Horizon, "minSamples": resp.MinSamples, "counts": resp.Counts, "rows": rows,
-		"note": "tier：trust 可信 / watch 观察 / avoid 回避；sufficient=false 表示上线样本不足（少于 minSamples），不能据此下结论；百分比字段单位为 %",
-	}, nil
+	out := map[string]any{
+		"horizonDays": resp.Horizon, "minSamples": resp.MinSamples, "rows": rows,
+		"note": "backtest 是用过去的数据算的回测，live 是本机开始记录以来的上线表现，两段分开看、不要合成一个评级。" +
+			"backtest.verdict：win 跑赢 / lose 跑输 / none 没有回测；live.verdict：collecting 积累中（到期样本不足 minSamples，不能据此下结论）/ win / lose / none 未跟踪。" +
+			"择时信号的上线样本只算正式底部、顶部信号；百分比字段单位为 %",
+	}
+	if resp.LiveSince != "" {
+		out["liveSince"] = resp.LiveSince
+	}
+	if resp.FirstDue != "" {
+		out["firstDue"] = resp.FirstDue
+	}
+	return out, nil
 }
 
 // cloudRow 是行业摘要的一行（涨跌为 %，成交额为亿元）。

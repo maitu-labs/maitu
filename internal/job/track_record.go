@@ -747,16 +747,34 @@ type TrackLive struct {
 	AvgRet    *float64 `json:"avgRet"`
 	AvgExcess *float64 `json:"avgExcess"`
 	MaxDD     *float64 `json:"maxDD"`
+	// Observed：v6-W3 择时信号另记的观察、警戒事件次数（进入观察 / 警戒区、观察级底部信号），不计入 Count 与比率。
+	Observed int `json:"observed,omitempty"`
 }
+
+// trackTimingFormal 是择时信号上线样本的口径（方案 4.6 第 1 条）：只算正式底部 / 顶部信号，与回测同口径。
+// signal_log 只追加，历史上记下的观察、警戒事件不删不改，只在汇总时过滤掉。
+var trackTimingFormal = store.SignalFilter{Types: []string{engine.EvBuyDip, engine.EvSellPeak}, ExcludeObserve: true}
 
 // LiveTrackRecord 汇总上线战绩。
 // version 非空时只统计该参数版本发出的信号（仓位与择时按生效参数统计，与回测同一套规则）。
+// 择时信号只统计正式底部 / 顶部信号，其余择时事件计入 Observed。
 func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, version string, horizon int) (TrackLive, bool, error) {
-	stats, err := st.SignalStats(ctx, kind, subject, version, horizon)
+	var filter store.SignalFilter
+	if kind == store.SignalTiming {
+		filter = trackTimingFormal
+	}
+	stats, err := st.SignalStatsFiltered(ctx, kind, subject, version, horizon, filter)
 	if err != nil {
 		return TrackLive{}, false, err
 	}
 	live := TrackLive{Count: stats.Count, N: stats.N, Since: stats.Since, Horizon: horizon}
+	if kind == store.SignalTiming {
+		all, err := st.SignalStats(ctx, kind, subject, version, horizon)
+		if err != nil {
+			return TrackLive{}, false, err
+		}
+		live.Observed = max(0, all.Count-stats.Count)
+	}
 	sufficient := stats.N >= TrackMinSamples
 	if sufficient {
 		live.AvgRet, live.AvgExcess, live.MaxDD = stats.AvgRet, stats.AvgExcess, stats.MaxDD
@@ -765,6 +783,78 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 		}
 	}
 	return live, sufficient, nil
+}
+
+// 上线结论（方案 4.6）：只有 4 种，界面写“未跟踪 / 积累中 / 跑赢 / 跑输”。
+const (
+	TrackLiveNone       = "none"       // 没有在跟踪（v6 W1b 的“我的策略”未开跟踪时）
+	TrackLiveCollecting = "collecting" // 到期样本不足 TrackMinSamples
+	TrackLiveWin        = "win"
+	TrackLiveLose       = "lose"
+)
+
+// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负（没有超额的信号按平均收益）给跑赢 / 跑输。
+func TrackLiveVerdict(live TrackLive) string {
+	if live.N < TrackMinSamples {
+		return TrackLiveCollecting
+	}
+	edge := live.AvgExcess
+	if edge == nil {
+		edge = live.AvgRet
+	}
+	switch {
+	case edge == nil:
+		return TrackLiveCollecting
+	case *edge >= 0:
+		return TrackLiveWin
+	default:
+		return TrackLiveLose
+	}
+}
+
+// TrackCalendar 判断交易日（按日缓存 store.IsTradingDay：库里没有的日子按工作日与内置休市日估算）。
+type TrackCalendar struct {
+	st   *store.Store
+	memo map[string]bool
+}
+
+func NewTrackCalendar(st *store.Store) *TrackCalendar {
+	return &TrackCalendar{st: st, memo: map[string]bool{}}
+}
+
+func (c *TrackCalendar) open(ctx context.Context, date string) (bool, error) {
+	if v, ok := c.memo[date]; ok {
+		return v, nil
+	}
+	v, err := c.st.IsTradingDay(ctx, date)
+	if err != nil {
+		return false, err
+	}
+	c.memo[date] = v
+	return v, nil
+}
+
+// FirstDue 是最早一条记录的预计到期日（方案 4.6）：它的交易日之后再数 horizon 个交易日。
+// 未来的交易日历没有同步时按工作日与内置休市日估算，界面写“约”。since 为空或不可解析时返回空。
+func (c *TrackCalendar) FirstDue(ctx context.Context, since string, horizon int) (string, error) {
+	day, err := time.Parse(time.DateOnly, since)
+	if err != nil || horizon <= 0 {
+		return "", nil
+	}
+	for counted, i := 0, 0; i < horizon*3+30; i++ {
+		day = day.AddDate(0, 0, 1)
+		date := day.Format(time.DateOnly)
+		open, err := c.open(ctx, date)
+		if err != nil {
+			return "", err
+		}
+		if open {
+			if counted++; counted == horizon {
+				return date, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // ValidTrackKind 校验信号类别。

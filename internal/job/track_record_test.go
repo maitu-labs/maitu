@@ -422,3 +422,100 @@ func TestEvaluateTrackRecordSkipsDeadHead(t *testing.T) {
 		t.Fatalf("evaluated = %d err=%v", n, err)
 	}
 }
+
+// v6-W3（方案 7.1）：择时信号上线只算正式底部 / 顶部信号；进入观察区、观察级底部信号另计 observed，不改 signal_log。
+func TestLiveTrackRecordTimingCountsFormalSignalsOnly(t *testing.T) {
+	st := openTrackStore(t)
+	ctx := context.Background()
+	for i, ev := range []struct {
+		typ     string
+		observe bool
+	}{{engine.EvArmedBottom, false}, {engine.EvBuyDip, true}, {engine.EvBuyDip, false}} {
+		payload, _ := json.Marshal(map[string]any{"type": ev.typ, "side": 1, "observe": ev.observe})
+		date := []string{"2026-12-01", "2026-12-02", "2026-12-03"}[i]
+		if _, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalTiming, Subject: "CN", EmittedAt: shAt(date, "17:00"), TradeDate: date,
+			ParamsVersion: "v1", DedupKey: "timing:" + strconv.Itoa(i), Payload: payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live, sufficient, err := LiveTrackRecord(ctx, st, store.SignalTiming, "CN", "v1", 20)
+	if err != nil || sufficient {
+		t.Fatalf("live = %+v sufficient=%v err=%v", live, sufficient, err)
+	}
+	if live.Count != 1 || live.Observed != 2 || live.Since != "2026-12-03" || TrackLiveVerdict(live) != TrackLiveCollecting {
+		t.Fatalf("timing live = %+v", live)
+	}
+	// 别的参数版本不计；其他类别不过滤 payload
+	if other, _, _ := LiveTrackRecord(ctx, st, store.SignalTiming, "CN", "v2", 20); other.Count != 0 || other.Observed != 0 {
+		t.Fatalf("other version = %+v", other)
+	}
+}
+
+// v6-W3（方案 7.1）：30 条已到期记录才给上线结论；按平均超额的正负给跑赢 / 跑输，没有超额的信号按平均收益。
+func TestLiveTrackRecordVerdictAfterThirtyMatured(t *testing.T) {
+	st := openTrackStore(t)
+	ctx := context.Background()
+	var outcomes []store.SignalOutcome
+	for i := 0; i < TrackMinSamples; i++ {
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalNews, Subject: "600519", EmittedAt: shAt("2026-10-09", "10:00"),
+			TradeDate: "2026-10-09", DedupKey: "news:" + strconv.Itoa(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		excess := -0.01
+		if i%3 == 0 {
+			excess = 0.005
+		}
+		hit := excess > 0
+		outcomes = append(outcomes, store.SignalOutcome{SignalID: id, Horizon: 20, EntryDate: "2026-10-09", ExitDate: "2026-11-06", Ret: excess, Excess: &excess, Hit: &hit, MaxDD: -0.02})
+	}
+	live, sufficient, err := LiveTrackRecord(ctx, st, store.SignalNews, "", "", 20)
+	if err != nil || sufficient || live.Count != TrackMinSamples || live.N != 0 || TrackLiveVerdict(live) != TrackLiveCollecting {
+		t.Fatalf("before evaluation: %+v %v %v", live, sufficient, err)
+	}
+	if err := st.SaveSignalOutcomes(ctx, outcomes[:TrackMinSamples-1], time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if live, sufficient, _ := LiveTrackRecord(ctx, st, store.SignalNews, "", "", 20); sufficient || live.N != 29 || live.AvgExcess != nil ||
+		TrackLiveVerdict(live) != TrackLiveCollecting {
+		t.Fatalf("29 matured: %+v", live)
+	}
+	if err := st.SaveSignalOutcomes(ctx, outcomes, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	live, sufficient, err = LiveTrackRecord(ctx, st, store.SignalNews, "", "", 20)
+	if err != nil || !sufficient || live.N != 30 || live.AvgExcess == nil || live.HitRate == nil {
+		t.Fatalf("30 matured: %+v %v %v", live, sufficient, err)
+	}
+	// 10 条 +0.5%、20 条 −1%：平均 −0.5%，命中 1/3
+	if !near(*live.AvgExcess, -0.005) || !near(*live.HitRate, 1.0/3) || TrackLiveVerdict(live) != TrackLiveLose {
+		t.Fatalf("verdict: %+v %s", live, TrackLiveVerdict(live))
+	}
+	up := 0.003
+	if v := TrackLiveVerdict(TrackLive{N: 30, AvgRet: &up}); v != TrackLiveWin {
+		t.Fatalf("return-only verdict = %s", v)
+	}
+}
+
+// v6-W3：首批到期日按交易日往后数 horizon 天（库里没有的日子按工作日与内置休市日估算）。
+func TestTrackCalendarFirstDue(t *testing.T) {
+	st := openTrackStore(t)
+	cal := NewTrackCalendar(st)
+	ctx := context.Background()
+	cases := []struct {
+		since   string
+		horizon int
+		want    string
+	}{
+		{"2026-12-10", 5, "2026-12-17"},  // 周四 → 下周四
+		{"2026-12-10", 20, "2027-01-08"}, // 跨元旦（2027-01-01 休市）
+		{"2026-12-31", 1, "2027-01-04"},  // 元旦和周末都跳过
+		{"", 20, ""},
+		{"bad", 20, ""},
+	}
+	for _, c := range cases {
+		if got, err := cal.FirstDue(ctx, c.since, c.horizon); err != nil || got != c.want {
+			t.Errorf("FirstDue(%s, %d) = %q, %v; want %q", c.since, c.horizon, got, err, c.want)
+		}
+	}
+}
