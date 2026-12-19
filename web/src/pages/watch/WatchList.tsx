@@ -8,6 +8,7 @@ import { pageHref } from '../../navigationModel'
 import type { FundInfo, WatchedFund, WatchPreviewItem } from '../../api/types'
 import { FlashCell } from '../../ui/FlashCell'
 import { MarketList, type MarketListRow } from '../../ui/MarketList'
+import { SecShortName } from '../../ui/SecName'
 import { EmptyState, type StateAction } from '../../ui/StateViews'
 import { hashHref } from '../../ui/stateViewsModel'
 import { cleanSecName } from '../../ui/secNameModel'
@@ -65,7 +66,7 @@ function SummaryRow({ group, onOpen }: { group: WatchGroup; onOpen: (item: SecRe
           <span className="k">贡献</span>
           {s.top.map((t) => (
             <button key={`${t.kind}:${t.code}`} type="button" onClick={() => onOpen({ kind: t.kind, code: t.code, name: t.name })} title={`${t.name || t.code} ${t.code}：今日 ${signedPct(t.pct)}，贡献 ${contribText(t.contrib)} 个百分点`}>
-              <span className="n">{t.name || t.code}</span><span className={`mono ${t.contrib > 0 ? 'up' : 'down'}`}>{contribText(t.contrib)}</span>
+              <SecShortName code={t.code} name={t.name} className="n" /><span className={`mono ${t.contrib > 0 ? 'up' : 'down'}`}>{contribText(t.contrib)}</span>
             </button>
           ))}
         </div>

@@ -95,9 +95,13 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 	// 把加前缀之前的简称记进 plain_name（库里原来的简称以去掉前缀的部分开头才算同一个名字），云图格子显示它，浮窗再写出前缀。
 	// v5 终审 P2-6：记得原简称时，名称存“前缀 + 原简称”（“XD中国银行”），各处读名称都拿到完整简称，前端 SecName 把前缀拆成小标签；
 	// 记不得（首次见到、或前缀后的部分对不上，多半是改了名）时照存交易所的写法。次日恢复原简称时整行改回、plain_name 清空。
-	// ?4 是去掉前缀后的字数，?5 是去掉前缀后的部分，?6 是前缀；UPSERT 的 SET 里引用的都是更新前的值。
+	// 库里已是同一前缀加更长的写法（补全称任务从东财 F10 换来的“XD贵州茅台”）时，同一天再来的截断写法不能把它冲掉，
+	// 原简称就取前缀之后的部分。
+	// ?4 是去掉前缀后的字数，?5 是去掉前缀后的部分，?6 是前缀，?7 是前缀字数；UPSERT 的 SET 里引用的都是更新前的值。
 	const plainExpr = `CASE
 			WHEN security_name.plain_name<>'' AND substr(security_name.plain_name, 1, ?4)=?5 THEN security_name.plain_name
+			WHEN substr(security_name.name, 1, ?7)=?6 AND length(security_name.name)>?7+?4 AND substr(security_name.name, ?7+1, ?4)=?5
+				THEN substr(security_name.name, ?7+1)
 			WHEN security_name.name<>excluded.name AND substr(security_name.name, 1, ?4)=?5 THEN security_name.name
 			ELSE '' END`
 	prefixed, err := tx.PrepareContext(ctx, `INSERT INTO security_name(code,name,updated_at) VALUES(?1,?2,?3)
@@ -113,7 +117,7 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 			continue
 		}
 		if p, base := SplitExchangeNamePrefix(n); p != "" {
-			if _, err := prefixed.ExecContext(ctx, c, n, ts(now), utf8.RuneCountInString(base), base, p); err != nil {
+			if _, err := prefixed.ExecContext(ctx, c, n, ts(now), utf8.RuneCountInString(base), base, p, utf8.RuneCountInString(p)); err != nil {
 				return err
 			}
 			continue
