@@ -463,6 +463,8 @@ type RebalancePlan struct {
 	Protected []PlanHolding `json:"protected,omitempty"`
 	// OutOfTarget 是目标组合之外的持仓：不带 confirmSellOthers 时不卖；带了则已并入委托清单。
 	OutOfTarget []PlanHolding `json:"outOfTarget,omitempty"`
+	// Prices 是委托证券的最新收盘价（预览估算金额用；实际成交价以撮合日收盘价为准）。
+	Prices map[string]float64 `json:"prices,omitempty"`
 }
 
 // PlanScope 是调仓范围（证券代码）。
@@ -597,6 +599,14 @@ func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market
 	}
 	if plan.Orders, err = sim.Rebalance(v.State, targets, prices, v.Account.Params, scope); err != nil {
 		return nil, err
+	}
+	for _, o := range plan.Orders {
+		if prices[o.Code] > 0 {
+			if plan.Prices == nil {
+				plan.Prices = map[string]float64{}
+			}
+			plan.Prices[o.Code] = prices[o.Code]
+		}
 	}
 	return plan, nil
 }
