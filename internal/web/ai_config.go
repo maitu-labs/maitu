@@ -119,6 +119,7 @@ func aiAuditDetail(prev, next config.AI, llmTags bool) map[string]any {
 	return map[string]any{
 		"enabled": next.Enabled, "provider": next.Provider, "host": host, "model": next.Model,
 		"apiKeyChanged": prev.APIKey != next.APIKey, "apiKeySet": next.APIKey != "", "newsLlmTags": llmTags,
+		"thinking": next.Thinking, "extraBodySet": next.ExtraBody != "",
 	}
 }
 

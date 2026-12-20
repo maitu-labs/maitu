@@ -16,7 +16,7 @@ test('form never prefills the key and save body omits it unless typed or cleared
   const body = aiSaveBody(form)
   assert.equal('apiKey' in body, false, 'untouched key is not sent, so the backend keeps the stored one')
   assert.equal('clearApiKey' in body, false)
-  assert.deepEqual(Object.keys(body).sort(), ['baseUrl', 'dailyLimit', 'enabled', 'maxToolSteps', 'model', 'newsLlmTags', 'provider', 'temperature', 'timeoutSec', 'useProxy'])
+  assert.deepEqual(Object.keys(body).sort(), ['baseUrl', 'dailyLimit', 'enabled', 'extraBody', 'maxToolSteps', 'model', 'newsLlmTags', 'provider', 'temperature', 'thinking', 'timeoutSec', 'useProxy'])
   assert.equal(aiSaveBody({ ...form, apiKey: ' sk-new ' }).apiKey, 'sk-new')
   const cleared = aiSaveBody({ ...form, apiKey: 'sk-new', clearApiKey: true })
   assert.equal(cleared.clearApiKey, true)
@@ -62,7 +62,7 @@ test('validation rejects unsafe urls, masks and out-of-range numbers', () => {
 
 test('probe body uses the unsaved form and only sends a typed key', () => {
   const form = { ...readAIForm(savedResp()), baseUrl: 'http://127.0.0.1:11434/v1', model: 'local-model' }
-  assert.deepEqual(aiProbeBody(form), { baseUrl: 'http://127.0.0.1:11434/v1', model: 'local-model', useProxy: false })
+  assert.deepEqual(aiProbeBody(form), { baseUrl: 'http://127.0.0.1:11434/v1', model: 'local-model', useProxy: false, thinking: 'off', extraBody: '' })
   assert.equal(aiProbeBody({ ...form, apiKey: 'sk-typed' }).apiKey, 'sk-typed')
   assert.equal('apiKey' in aiProbeBody({ ...form, apiKey: 'sk-typed', clearApiKey: true }), false)
 })
@@ -161,4 +161,50 @@ test('request-level failures: local rate limit (429) is its own kind, not 连不
 test('call time renders in Beijing time as MM-DD HH:MM:SS and tolerates bad input', () => {
   assert.equal(aiSettings.callTimeText('2026-12-20T08:15:39Z'), '12-20 16:15:39')
   assert.equal(aiSettings.callTimeText('nope'), '—')
+})
+
+// ---- fix/ai-thinking：思考档位与附加请求参数 ----
+
+test('thinking level defaults to off, round-trips through save, probe and the instant enable switch', () => {
+  assert.equal(readAIForm(savedResp()).thinking, 'off', 'old configs without the field read as off')
+  const resp = savedResp()
+  resp.config.thinking = 'high'
+  resp.config.extraBody = '{"top_k": 20}'
+  const form = readAIForm(resp)
+  assert.equal(form.thinking, 'high')
+  assert.equal(aiSaveBody(form).thinking, 'high')
+  assert.equal(aiSaveBody(form).extraBody, '{"top_k": 20}')
+  assert.equal(aiProbeBody(form).thinking, 'high', 'test connection tries the level picked in the form')
+  // 即时开关按已保存配置整份重拼：不能把档位和附加参数冲掉。
+  const toggled = aiEnabledBody(resp, false)
+  assert.equal(toggled.thinking, 'high')
+  assert.equal(toggled.extraBody, '{"top_k": 20}')
+  resp.config.thinking = 'weird'
+  assert.equal(readAIForm(resp).thinking, 'off')
+})
+
+test('extra body must be a small JSON object without managed fields', () => {
+  assert.equal(aiSettings.extraBodyError(''), '')
+  assert.equal(aiSettings.extraBodyError('{"enable_thinking": false}'), '')
+  assert.match(aiSettings.extraBodyError('[1]'), /JSON 对象/)
+  assert.match(aiSettings.extraBodyError('{bad'), /JSON 对象/)
+  assert.match(aiSettings.extraBodyError('{"model": "x", "messages": []}'), /model、messages/)
+  assert.match(aiSettings.extraBodyError(JSON.stringify({ a: 'x'.repeat(3000) })), /2048/)
+  const form = readAIForm(savedResp())
+  assert.match(validateAIForm({ ...form, extraBody: '{"stream": true}' }), /stream/)
+})
+
+test('thinking verdict says whether the setting really took effect', () => {
+  const v = aiSettings.thinkingVerdict
+  assert.equal(v({ thinking: 'off', thinkingSent: 'off', reasoningTokens: 0 }), '思考：已关闭（思考 0 token）')
+  assert.equal(v({ thinking: 'off', thinkingSent: 'off' }), '思考：已关闭（未见思考内容）', 'no usage reported: do not claim it is confirmed')
+  assert.equal(v({ thinking: 'off', thinkingSent: 'off', reasoning: true, reasoningTokens: 120 }), '思考：已发关闭参数，但模型仍在思考 · 思考 120 token')
+  assert.equal(v({ thinking: 'low', thinkingSent: 'low', reasoning: true, reasoningTokens: 88 }), '思考：已开启（低） · 思考 88 token')
+  assert.equal(v({ thinking: 'high', thinkingSent: 'high' }), '思考：已开启（高），本次没有思考内容')
+  assert.equal(v({ thinking: 'medium', thinkingSent: 'off', thinkingFallback: true }), '思考：服务商不接受“中”，已改为关闭')
+  assert.equal(v({ thinking: 'off', thinkingSent: 'auto', thinkingFallback: true }), '思考：服务商不接受关闭参数，本次没有思考')
+  assert.equal(v({ thinking: 'auto', thinkingSent: 'auto', reasoning: true }), '思考：跟随服务商默认 · 本次有思考')
+  assert.deepEqual(aiSettings.thinkingDetail({ thinking: 'off', provider: 'DeepSeek', thinkingParams: 'thinking.type=disabled' }), ['服务商：DeepSeek', '思考参数：thinking.type=disabled'])
+  assert.deepEqual(aiSettings.thinkingDetail({ thinking: 'auto' }), ['服务商：未识别（发通用参数）', '思考参数：没有发送'])
+  assert.deepEqual(aiSettings.thinkingDetail({}), [])
 })

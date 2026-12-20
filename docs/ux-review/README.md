@@ -731,6 +731,7 @@ kill "$(cat "$D/stub.pid")" && rm -rf "$D"
 - 跑评审脚本时加 `UX_AI_STUB=1`，V7、V8 才会调模型接口。
 - 桩的日志只写命中的样本 id、键前 12 位和原话前 40 个字，不写请求头和客户端地址。
 - **故障模式**（fix/ai-connection）：请求里的模型 id 以 `fault-` 开头时不查样本，按模型 id 模拟失败。在设置页把“模型 id”改成下面任一个再点“测试连接”即可，不用保存：`fault-think`（推理模型：`max_tokens` 小于 600 时只有思考、正文为空）、`fault-401`、`fault-402`、`fault-model`（400 Model Not Exist）、`fault-429` / `fault-429-once`、`fault-503` / `fault-503-once`、`fault-reset` / `fault-reset-once`（不回响应直接 RST）、`fault-timeout`（40 秒不回）、`fault-html`、`fault-empty`。带 `-once` 的交替失败与成功，用来看“重试 1 次后成功”。
+- **思考参数校验**（fix/ai-thinking）：模型 id 写 `expect-<档位>`（`off` / `low` / `medium` / `high` / `auto`）时，桩按请求的 `Host` 头认服务商，检查请求体里的思考参数是否正是该服务商在该档位应发的那组，不对就回 400 并写明差在哪。评审容器要把真实域名指到桩：`--add-host api.deepseek.com:host-gateway`（百炼、硅基流动、OpenAI、OpenRouter、Kimi、智谱、方舟同理），接口地址填 `http://api.deepseek.com:<端口>/v1`。另有 `strict-*`（有任何思考参数就 400）、`nooff-*`（不许关闭思考）、`stubborn-*`（收下关闭参数照样思考）三种不配合的服务商，用来看逐级退与“仍在思考”的提示。
 
 **录制模式**（有真实密钥时把真实回答存成样本）：
 

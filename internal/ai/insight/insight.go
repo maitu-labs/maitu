@@ -63,12 +63,15 @@ var (
 
 // Kind 是一种解读位置的注册信息（由各页面包注册）。
 type Kind struct {
-	Name        string
-	Label       string
-	DailyLimit  int           // 默认每日模型调用上限（设置页可覆盖）
-	Refresh     time.Duration // 事实包变了也先沿用这段时间内的 AI 结果（盘中事实每分钟都在变）
-	MaxTokens   int           // 模型输出上限，默认 600
-	Instruction string        // 给模型的任务说明（一两句话）
+	Name       string
+	Label      string
+	DailyLimit int           // 默认每日模型调用上限（设置页可覆盖）
+	Refresh    time.Duration // 事实包变了也先沿用这段时间内的 AI 结果（盘中事实每分钟都在变）
+	MaxTokens  int           // 模型输出上限，默认 600
+	// Reasoning 标记这类解读需要推理（诊断、复盘一类）：跟随设置页的思考档位。默认 false，即固定关闭思考
+	// （白话说明、一句话概括这类短任务不值得先想一大段）。
+	Reasoning   bool
+	Instruction string // 给模型的任务说明（一两句话）
 	// Subject 规范化并校验对象；为 nil 时只允许字母、数字与 _.:-。
 	Subject func(string) (string, error)
 	// Build 组事实包（只读）。数据还没准备好时返回 Empty=true 的事实包并写 Reason。
@@ -366,7 +369,11 @@ func (s *Service) callModel(ctx context.Context, k Kind, subject string, pack *f
 	_, modelName := s.configured()
 	rec := store.AIInsightRecord{Kind: k.Name, Subject: subject, FactsHash: hash, Model: modelName, Facts: packJSON(pack), CreatedAt: s.Now().UnixMilli()}
 	system, user := s.prompt(k, pack)
-	comp, err := s.model.CompleteUsage(ai.WithPurpose(ctx, "AI 解读·"+k.Label), system, user, k.MaxTokens)
+	mctx := ai.WithPurpose(ctx, "AI 解读·"+k.Label)
+	if k.Reasoning {
+		mctx = ai.WithReasoning(mctx)
+	}
+	comp, err := s.model.CompleteUsage(mctx, system, user, k.MaxTokens)
 	if comp.Model != "" {
 		rec.Model = comp.Model
 	}
