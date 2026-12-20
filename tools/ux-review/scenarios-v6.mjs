@@ -393,7 +393,7 @@ export const V6_SCENARIOS = [
       const intro = await h.find(V6.signalsIntro, { timeout: 1500 })
       const introText = intro ? (await intro.innerText().catch(() => '')).replace(/\s+/g, ' ') : ''
       if (!intro) h.record('not-live', '顶部一句：记录起始日与首批到期日（W3）', '没有 data-ux-block=signals-intro')
-      else h.record(/从\s*\d{1,2}-\d{1,2}\s*开始记录/.test(introText) && /首批.*到期/.test(introText) ? 'pass' : 'fail', '顶部一句：记录起始日与首批到期日', `「${introText.slice(0, 80)}」`)
+      else h.record(/从\s*\d{1,2}-\d{1,2}\s*开始记录/.test(introText) && /(首批|第一批).*到期/.test(introText) ? 'pass' : 'fail', '顶部一句：记录起始日与首批到期日', `「${introText.slice(0, 80)}」`)
       const overview = await h.apiJSON('/api/track-record/overview?horizon=20')
       const timing = (overview?.rows ?? []).find((r) => r.label === '择时信号' || r.kind === 'timing')
       if (!timing) h.record('info', '择时行上线计数与接口一致', '接口里没有择时行')
@@ -491,7 +491,8 @@ export const V6_SCENARIOS = [
       if (add && (await add.isVisible().catch(() => false))) {
         await h.click(add, '点“+ 加对比”')
         const opts = (await h.page.locator('[role=dialog], [role=listbox], [role=menu]').last().innerText().catch(() => '')).replace(/\s+/g, ' ')
-        h.record(/200\s*日均线/.test(opts) ? 'fail' : 'pass', '“+ 加对比”候选里没有它', `候选「${opts.slice(0, 80)}」`)
+        // 只认内置那条本身；同一实例上前一轮复制出来的“200 日均线择时（副本）”是另一条策略。
+        h.record(/200\s*日均线择时(?!\s*（副本）)/.test(opts) ? 'fail' : 'pass', '“+ 加对比”候选里没有它', `候选「${opts.slice(0, 80)}」`)
         await h.page.keyboard.press('Escape')
       } else h.record('fail', '“+ 加对比”', '编辑页没有 data-compare-add')
       await h.goto('#/strategy/library')
@@ -604,7 +605,8 @@ export const V6_SCENARIOS = [
       const c0 = h.clicks
       const nl = lib.locator('[data-ux-block="strategy-nl"]').first()
       await nl.locator('textarea, input').first().fill(V6_SENTENCES.ruleDraft)
-      await h.click(nl.locator('button').last(), '点“生成并回测”')
+      // 输入框后面还有一排句式示例按钮，last() 会点到示例；认提交按钮。
+      await h.click(nl.locator('button[type="submit"]').first(), '点“生成并回测”')
       const draft = await h.find(V6.draft, { timeout: 10000 })
       if (!draft) return h.record('not-live', 'AI 建策略页（W4b）', `点了以后落在 ${await h.page.evaluate(() => location.hash)}`)
       await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
