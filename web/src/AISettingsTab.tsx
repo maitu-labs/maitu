@@ -261,7 +261,7 @@ function callThinkingCell(c: AICallRecord): string {
   const tokens = typeof c.reasoningTokens === 'number' ? c.reasoningTokens : null
   const thought = !!c.reasoning || (tokens ?? 0) > 0
   const level = thinkingLabel(c.thinking)
-  const sent = c.thinkingFallback && c.thinkingSent && c.thinkingSent !== c.thinking ? `→${thinkingLabel(c.thinkingSent)}` : ''
+  const sent = c.thinkingFallback && c.thinkingSent && c.thinkingSent !== c.thinking ? `→${c.thinkingSent === 'auto' ? '不发参数' : thinkingLabel(c.thinkingSent)}` : ''
   return `${level}${sent} · ${thought ? (tokens ? `思考 ${tokens} token` : '有思考') : tokens === 0 ? '思考 0 token' : '未见思考'}`
 }
 
