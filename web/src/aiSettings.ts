@@ -1,7 +1,7 @@
 // P10-B1：「AI 投研配置」Tab 的纯逻辑。密钥只进不出：表单里的 apiKey 只保存用户新输入的值，
 // 从不回填掩码；保存请求体只在用户输入新密钥或点击清空时携带密钥字段。
 import { bjDateTime } from './fmt.ts'
-import type { AICallRecord, AIConfig, AIConfigResp, AIConfigSaveBody, AIProbeBody, AIProbeResult, AIToolsResp, AppConfig } from './api'
+import type { AICallRecord, AIConfig, AIConfigResp, AIConfigSaveBody, AIProbeBody, AIProbeResult, AIThinkingInfo, AIThinkingLevel, AIToolsResp, AppConfig } from './api'
 
 export type AIForm = {
   enabled: boolean
@@ -16,6 +16,76 @@ export type AIForm = {
   dailyLimit: number
   useProxy: boolean
   newsLlmTags: boolean
+  thinking: AIThinkingLevel
+  extraBody: string
+}
+
+/** 思考档位的选项（默认关闭）。 */
+export const AI_THINKING_LEVELS: { value: AIThinkingLevel; label: string }[] = [
+  { value: 'off', label: '关闭（默认）' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'auto', label: '跟随服务商默认' },
+]
+
+const THINKING_LABEL: Record<string, string> = { off: '关闭', low: '低', medium: '中', high: '高', auto: '跟随服务商默认' }
+export const thinkingLabel = (level: string | null | undefined): string => THINKING_LABEL[level ?? ''] ?? '关闭'
+
+/**
+ * 哪些用途跟随设置页的思考档位（与后端 ai.WithReasoning / insight.Kind.Reasoning 一致）；其余固定关闭。
+ * 测试连接按表单上选的档位试。
+ */
+export const AI_REASONING_PURPOSES = ['AI 副驾', '调仓提案排雷', '个股 AI 诊断', '复盘医生', '回测收益解释']
+export const AI_THINKING_OFF_PURPOSES = ['资讯打标', '一句话建策略', '一句话选股', '盘后简报', '其他白话解读（今日一句话、术语举例等）']
+
+/** 附加请求参数的限制（与后端 config.ParseAIExtraBody 一致）。 */
+export const AI_EXTRA_BODY_MAX = 2048
+export const AI_RESERVED_BODY_KEYS = ['model', 'messages', 'tools', 'tool_choice', 'functions', 'function_call', 'stream', 'stream_options', 'n', 'max_tokens', 'max_completion_tokens']
+
+/** 校验附加请求参数：空串可以；否则须是 JSON 对象、不超过 2048 字节、不含关键字段。返回错误文本或空串。 */
+export function extraBodyError(raw: string | null | undefined): string {
+  const text = String(raw ?? '').trim()
+  if (!text) return ''
+  if (new TextEncoder().encode(text).length > AI_EXTRA_BODY_MAX) return `附加请求参数不能超过 ${AI_EXTRA_BODY_MAX} 字节`
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return '附加请求参数须是 JSON 对象，例如 {"enable_thinking": false}'
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '附加请求参数须是 JSON 对象，例如 {"enable_thinking": false}'
+  const bad = AI_RESERVED_BODY_KEYS.filter((k) => k in (value as Record<string, unknown>))
+  return bad.length ? `附加请求参数不能包含 ${bad.join('、')}（由程序管理）` : ''
+}
+
+/**
+ * 测试连接 / 最近调用里“思考”那一行：说清请求的档位、实际发了什么、有没有真的生效。
+ * 关闭时：服务商报告思考 0 token → 已确认；没有思考内容也没有用量 → “未见思考”；还在思考 → 提示服务商可能不支持关闭。
+ */
+export function thinkingVerdict(info: AIThinkingInfo): string {
+  const level = info.thinking ?? 'off'
+  const tokens = typeof info.reasoningTokens === 'number' ? info.reasoningTokens : null
+  const thought = !!info.reasoning || (tokens ?? 0) > 0
+  const tokenText = tokens !== null && tokens > 0 ? ` · 思考 ${tokens} token` : ''
+  const fellBack = info.thinkingFallback && info.thinkingSent && info.thinkingSent !== level
+  if (level === 'auto') return `思考：跟随服务商默认 · 本次${thought ? `有思考${tokenText}` : '没有思考'}`
+  if (level === 'off') {
+    if (fellBack) return thought ? `思考：服务商不接受关闭参数，仍在思考${tokenText}` : '思考：服务商不接受关闭参数，本次没有思考'
+    if (thought) return `思考：已发关闭参数，但模型仍在思考${tokenText}`
+    return tokens === 0 ? '思考：已关闭（思考 0 token）' : '思考：已关闭（未见思考内容）'
+  }
+  const name = thinkingLabel(level)
+  if (fellBack) return `思考：服务商不接受“${name}”，已改为${info.thinkingSent === 'off' ? '关闭' : '不发参数'}${thought ? `，本次有思考${tokenText}` : ''}`
+  return thought ? `思考：已开启（${name}）${tokenText}` : `思考：已开启（${name}），本次没有思考内容`
+}
+
+/** ⓘ 里关于思考的明细：识别出的服务商与实际发出的参数。 */
+export function thinkingDetail(info: AIThinkingInfo): string[] {
+  if (!info.thinking) return []
+  const lines = [`服务商：${info.provider || '未识别（发通用参数）'}`]
+  lines.push(info.thinkingParams ? `思考参数：${info.thinkingParams}` : '思考参数：没有发送')
+  return lines
 }
 
 /** 服务商标识：v4 决策 D3 只做通用 OpenAI 兼容接口，不预置任何厂商，保存时一律写 custom（地址、模型 id 与密钥由用户填写）。 */
@@ -41,6 +111,8 @@ export function readAIForm(resp: AIConfigResp | null | undefined): AIForm {
     dailyLimit: num(cfg.dailyLimit, AI_DEFAULTS.dailyLimit) || AI_DEFAULTS.dailyLimit,
     useProxy: cfg.useProxy === true,
     newsLlmTags: resp?.newsLlmTags === true,
+    thinking: (AI_THINKING_LEVELS.some((l) => l.value === cfg.thinking) ? cfg.thinking : 'off') as AIThinkingLevel,
+    extraBody: cfg.extraBody ?? '',
   }
 }
 
@@ -91,7 +163,7 @@ export function validateAIForm(form: AIForm): string {
   if (!(form.maxToolSteps >= 1 && form.maxToolSteps <= 20)) return '最大工具步数须在 1–20 之间'
   if (!(form.dailyLimit >= 1 && form.dailyLimit <= 100000)) return '每日配额须在 1–100000 之间'
   if (String(form.apiKey ?? '').includes('***')) return '请输入完整的 API Key（不要粘贴掩码）'
-  return ''
+  return extraBodyError(form.extraBody)
 }
 
 /** PUT /api/ai/config 请求体：密钥只在新输入或清空时携带。 */
@@ -107,6 +179,8 @@ export function aiSaveBody(form: AIForm): AIConfigSaveBody {
     dailyLimit: Number(form.dailyLimit),
     useProxy: !!form.useProxy,
     newsLlmTags: !!form.newsLlmTags,
+    thinking: form.thinking ?? 'off',
+    extraBody: String(form.extraBody ?? '').trim(),
   }
   const key = String(form.apiKey ?? '').trim()
   if (form.clearApiKey) body.clearApiKey = true
@@ -124,7 +198,7 @@ export function aiEnabledBody(resp: AIConfigResp, enabled: boolean): AIConfigSav
 
 /** POST /api/ai/test 请求体：用当前表单（未保存）测试；未输入密钥时由后端按同主机规则复用已存密钥。 */
 export function aiProbeBody(form: AIForm): AIProbeBody {
-  const body: AIProbeBody = { baseUrl: String(form.baseUrl ?? '').trim(), model: String(form.model ?? '').trim(), useProxy: !!form.useProxy }
+  const body: AIProbeBody = { baseUrl: String(form.baseUrl ?? '').trim(), model: String(form.model ?? '').trim(), useProxy: !!form.useProxy, thinking: form.thinking ?? 'off', extraBody: String(form.extraBody ?? '').trim() }
   const key = String(form.apiKey ?? '').trim()
   if (key && !form.clearApiKey) body.apiKey = key
   return body

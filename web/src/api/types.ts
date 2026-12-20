@@ -298,6 +298,28 @@ export type AIConfig = {
   maxToolSteps: number
   dailyLimit: number
   useProxy: boolean
+  /** 思考档位（fix/ai-thinking）：off（默认）| low | medium | high | auto（跟随服务商默认）；旧配置没有这个字段时按 off。 */
+  thinking?: AIThinkingLevel
+  /** 附加请求参数（JSON 对象文本），合并进每次请求体。 */
+  extraBody?: string
+}
+export type AIThinkingLevel = 'off' | 'low' | 'medium' | 'high' | 'auto'
+/** 一次调用的思考档位与实际效果（测试连接结果与最近调用记录里都有）。 */
+export type AIThinkingInfo = {
+  /** 请求的档位 */
+  thinking?: AIThinkingLevel
+  /** 实际发出的参数对应的档位；auto 表示没发思考参数 */
+  thinkingSent?: AIThinkingLevel
+  /** 实际发出的思考参数，例如 “thinking.type=disabled” */
+  thinkingParams?: string
+  /** 服务商不接受请求的参数，退过级 */
+  thinkingFallback?: boolean
+  /** 按接口地址识别出的服务商 */
+  provider?: string
+  /** 回复里带了思考内容 */
+  reasoning?: boolean
+  /** 服务商报告的思考 token 数 */
+  reasoningTokens?: number
 }
 export type AIStatus = {
   source: 'db' | 'env' | 'none'
@@ -324,11 +346,11 @@ export type AIConfigResp = {
   warnings?: string[] | null
 }
 export type AIConfigSaveBody = AIConfig & { apiKey?: string; clearApiKey?: boolean; newsLlmTags: boolean }
-export type AIProbeBody = { baseUrl: string; model: string; apiKey?: string; useProxy: boolean }
+export type AIProbeBody = { baseUrl: string; model: string; apiKey?: string; useProxy: boolean; thinking: AIThinkingLevel; extraBody: string }
 /** 测试连接结果：error 是白话一句；kind/status/upstream/attempts 供 ⓘ 展示（fix/ai-connection）。 */
-export type AIProbeResult = { ok: boolean; latencyMs: number; model: string; replyPreview?: string; error?: string; kind?: string; status?: number; upstream?: string; attempts?: number; note?: string }
+export type AIProbeResult = { ok: boolean; latencyMs: number; model: string; replyPreview?: string; error?: string; kind?: string; status?: number; upstream?: string; attempts?: number; note?: string } & AIThinkingInfo
 /** 一次模型调用的摘要（GET /api/ai/calls，最近 10 次，新的在前；进程内存记录，重启清空）。 */
-export type AICallRecord = { at: string; purpose: string; model?: string; ok: boolean; kind?: string; message?: string; status?: number; upstream?: string; attempts: number; latencyMs: number; note?: string }
+export type AICallRecord = { at: string; purpose: string; model?: string; ok: boolean; kind?: string; message?: string; status?: number; upstream?: string; attempts: number; latencyMs: number; note?: string } & AIThinkingInfo
 // P10-B3 mt mcp 接入：只读工具清单与启动参数。
 // P10-C1 AI 副驾会话。
 export type AISessionContext = { page?: string; kind?: string; code?: string; accountId?: number; portfolioId?: number; symbol?: string }

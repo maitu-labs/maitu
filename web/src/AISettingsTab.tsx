@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
-import { api, ApiError, type AICallRecord, type AIConfigResp, type AIProbeResult, type AIToolsResp, type AIUsage, type AppConfig } from './api'
-import { aiCallDetail, aiEnabledBody, aiFailTitle, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, callTimeText, claudeCodeCommand, hostChanged, mcpServersJSON, probeFromError, probeHeadline, readAIForm, validateAIForm, type AIForm } from './aiSettings'
+import { api, ApiError, type AICallRecord, type AIConfigResp, type AIProbeResult, type AIThinkingLevel, type AIToolsResp, type AIUsage, type AppConfig } from './api'
+import { AI_EXTRA_BODY_MAX, AI_REASONING_PURPOSES, AI_THINKING_LEVELS, AI_THINKING_OFF_PURPOSES, aiCallDetail, aiEnabledBody, aiFailTitle, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, callTimeText, claudeCodeCommand, hostChanged, mcpServersJSON, probeFromError, probeHeadline, readAIForm, thinkingDetail, thinkingLabel, thinkingVerdict, validateAIForm, type AIForm } from './aiSettings'
 import { useConfigPatch } from './hooks/useConfigPatch'
 import { settingText } from './settings/settingsIndex'
 import { Desc, InfoTip } from './settings/SettingInfo'
@@ -68,7 +68,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   const saved = readAIForm(resp)
   const formError = validateAIForm({ ...form, enabled: saved.enabled })
   const needsNewKey = !!resp.apiKeySet && hostChanged(form, resp.config.baseUrl) && !form.apiKey.trim() && !form.clearApiKey
-  const dirty = (['baseUrl', 'model', 'timeoutSec', 'temperature', 'maxToolSteps', 'dailyLimit', 'useProxy'] as const).some((k) => String(form[k]).trim() !== String(saved[k]).trim()) || !!form.apiKey.trim() || form.clearApiKey
+  const dirty = (['baseUrl', 'model', 'timeoutSec', 'temperature', 'maxToolSteps', 'dailyLimit', 'useProxy', 'thinking', 'extraBody'] as const).some((k) => String(form[k]).trim() !== String(saved[k]).trim()) || !!form.apiKey.trim() || form.clearApiKey
   const canEnable = !!saved.baseUrl.trim() && !!saved.model.trim()
 
   const applySaved = (r: AIConfigResp, keepDraft: boolean) => {
@@ -148,6 +148,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   const enabledText = settingText('ai.enabled')
   const providerText = settingText('ai.provider')
   const keyText = settingText('ai.apiKey')
+  const thinkingText = settingText('ai.thinking')
   const tagsText = settingText('news.llmTags')
 
   return (
@@ -189,10 +190,24 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
               </button>
             )}
           </span>} />
-        <SettingRow title="测试连接" description={probe ? <ProbeLine probe={probe} /> : <Desc text="用还没保存的设置试一次" more="用上面还没保存的地址、模型与密钥试一次；没填密钥时，同一主机沿用已保存的密钥。连接重置、服务商 5xx 与限流会自动重试最多 2 次。" />}
-          control={<button type="button" className="btn h-8 px-3 text-xs" disabled={testing || !!formError || !form.baseUrl.trim() || !form.model.trim()} onClick={() => { void test() }}>
-            <PlugZap className="h-3.5 w-3.5" aria-hidden />{testing ? '测试中…' : '测试连接'}
-          </button>} />
+        <SettingRow settingKey="ai.thinking" title={thinkingText.title} htmlFor="ai-thinking"
+          description={<Desc text={thinkingText.desc} more={<DetailLines lines={[
+            `跟随这里的档位：${AI_REASONING_PURPOSES.join('、')}。`,
+            `固定关闭：${AI_THINKING_OFF_PURPOSES.join('、')}。`,
+            '测试连接按这里选的档位试，结果里会写思考有没有真的关掉或打开。',
+            '按接口地址认出 DeepSeek、阿里云百炼、硅基流动、OpenAI、OpenRouter、火山方舟、Kimi、智谱时发它们各自的参数；认不出的服务商在“关闭”时发一组通用关闭参数。服务商不接受时自动退一级（开启 → 关闭 → 不发参数）并记住。',
+            '开启后回答更慢、更费 token；思考内容不会显示出来。',
+          ]} />} />}
+          control={<select id="ai-thinking" className="setting-input h-8 text-xs" value={form.thinking} onChange={(e) => set({ thinking: e.target.value as AIThinkingLevel })}>
+            {AI_THINKING_LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
+          </select>} />
+        <SettingRow title="测试连接" description={probe ? <ProbeLine probe={probe} /> : <Desc text="用还没保存的设置试一次" more="用上面还没保存的地址、模型、密钥和思考档位试一次；没填密钥时，同一主机沿用已保存的密钥。连接重置、服务商 5xx 与限流会自动重试最多 2 次。" />}
+          control={<span className="setting-inline">
+            {probe?.ok && probe.thinking && <span className="max-w-[22rem] text-right text-xs text-[var(--ink-2)]" data-probe-thinking>{thinkingVerdict(probe)}</span>}
+            <button type="button" className="btn h-8 px-3 text-xs" disabled={testing || !!formError || !form.baseUrl.trim() || !form.model.trim()} onClick={() => { void test() }}>
+              <PlugZap className="h-3.5 w-3.5" aria-hidden />{testing ? '测试中…' : '测试连接'}
+            </button>
+          </span>} />
         <AIRecentCalls version={callsVersion} />
         <details data-setting-key="ai.advanced" className="setting-row block">
           <summary className="cursor-pointer text-sm font-medium text-[var(--ink)]">高级：超时、温度、工具步数、每日上限、代理</summary>
@@ -206,6 +221,11 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
             <Switch size="sm" checked={form.useProxy} onChange={(v) => set({ useProxy: v })} aria-label="经海外出站代理访问模型" />
             经“网络”里的海外出站代理访问模型（没填代理时读系统代理环境变量；关掉则直连）
           </div>
+          <label className="field mt-3">
+            <span>附加请求参数（JSON 对象，可留空）</span>
+            <textarea className="setting-input mono min-h-16 text-xs" spellCheck={false} value={form.extraBody} placeholder={'{"enable_thinking": false}'} onChange={(e) => set({ extraBody: e.target.value })} />
+            <span className="text-xs text-[var(--ink-2)]">合并进每次请求体，用于服务商特有的参数（例如思考开关没被自动认出时）；最多 {AI_EXTRA_BODY_MAX} 字节，不能包含 model、messages、tools、stream、max_tokens 等由程序管理的字段。不要在这里填密钥。</span>
+          </label>
         </details>
         {formError && <p className="setting-error" role="alert">{formError}</p>}
         {needsNewKey && <p className="setting-error" role="alert">换了接口地址：已保存的密钥不会发往新地址，请填新密钥或点“清空”。</p>}
@@ -227,11 +247,22 @@ function DetailLines({ lines }: { lines: string[] }) {
 function ProbeLine({ probe }: { probe: AIProbeResult }) {
   if (probe.ok) {
     const reply = `模型 ${probe.model}${probe.replyPreview ? ` · 回复：${probe.replyPreview}` : ''}`
-    return <span className="ok-text" data-probe-kind="ok"><Desc text={probeHeadline(probe)} more={<DetailLines lines={[reply, ...aiCallDetail(probe)]} />} /></span>
+    const thinking = probe.thinking ? [thinkingVerdict(probe), ...thinkingDetail(probe)] : []
+    return <span className="ok-text" data-probe-kind="ok"><Desc text={probeHeadline(probe)} more={<DetailLines lines={[reply, ...thinking, ...aiCallDetail(probe)]} />} /></span>
   }
   // 本机限频不是模型服务的问题，不用红色。
   const tone = probe.kind === 'local_rate' ? 'text-[var(--ink-2)]' : 'bad-text'
-  return <span className={tone} role="status" data-probe-kind={probe.kind ?? 'other'}><Desc text={probeHeadline(probe)} more={<DetailLines lines={[probe.error || '原因不明', ...aiCallDetail(probe)]} />} /></span>
+  return <span className={tone} role="status" data-probe-kind={probe.kind ?? 'other'}><Desc text={probeHeadline(probe)} more={<DetailLines lines={[probe.error || '原因不明', ...aiCallDetail(probe), ...thinkingDetail(probe)]} />} /></span>
+}
+
+/** 最近调用表里“思考”一格：档位 + 是否产生思考（服务商报告了思考 token 时写数字）。 */
+function callThinkingCell(c: AICallRecord): string {
+  if (!c.thinking) return '—'
+  const tokens = typeof c.reasoningTokens === 'number' ? c.reasoningTokens : null
+  const thought = !!c.reasoning || (tokens ?? 0) > 0
+  const level = thinkingLabel(c.thinking)
+  const sent = c.thinkingFallback && c.thinkingSent && c.thinkingSent !== c.thinking ? `→${thinkingLabel(c.thinkingSent)}` : ''
+  return `${level}${sent} · ${thought ? (tokens ? `思考 ${tokens} token` : '有思考') : tokens === 0 ? '思考 0 token' : '未见思考'}`
 }
 
 /** 最近 10 次模型调用（各处 AI 位置共用）：折叠，展开时才读取；每次测试连接后刷新。 */
@@ -260,7 +291,7 @@ function AIRecentCalls({ version }: { version: number }) {
         {calls && calls.length > 0 && (
           <table className="table static">
             <thead>
-              <tr><th>时间</th><th>用途</th><th>结果</th><th className="text-right">耗时</th></tr>
+              <tr><th>时间</th><th>用途</th><th>结果</th><th>思考</th><th className="text-right">耗时</th></tr>
             </thead>
             <tbody>
               {calls.map((c, i) => (
@@ -269,8 +300,9 @@ function AIRecentCalls({ version }: { version: number }) {
                   <td>{c.purpose}</td>
                   <td className={c.ok ? 'ok-text' : 'bad-text'}>
                     {c.ok ? '成功' : aiFailTitle(c.kind)}{c.attempts > 1 ? ` · 重试 ${c.attempts - 1} 次` : ''}
-                    <InfoTip label="调用明细" text={<DetailLines lines={[...(c.message ? [c.message] : []), ...(c.model ? [`模型 ${c.model}`] : []), ...aiCallDetail(c)]} />} />
+                    <InfoTip label="调用明细" text={<DetailLines lines={[...(c.message ? [c.message] : []), ...(c.model ? [`模型 ${c.model}`] : []), ...aiCallDetail(c), ...thinkingDetail(c)]} />} />
                   </td>
+                  <td>{callThinkingCell(c)}</td>
                   <td className="mono text-right">{c.latencyMs} 毫秒</td>
                 </tr>
               ))}
