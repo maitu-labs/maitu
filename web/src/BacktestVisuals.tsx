@@ -110,12 +110,13 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
           {(Object.entries(displayModes) as [Mode, string][]).map(([key, text]) => <button key={key} type="button" aria-pressed={mode === key} className={mode === key ? 'on' : ''} onClick={() => setMode(key)}>{text}</button>)}
         </div>
       </div>
-      <div className="px-2 py-2"><EChart option={linked} height={440} /></div>
+      <div className="px-2 py-2"><EChart option={linked} height={400} /></div>
     </section>
 
+    {/* v6.1 P2-3：热力矩阵超过 8 年时在框里滚动，滚动收益与盈亏分布宽屏并排，免得“专业图表”一个标签就占三屏多。 */}
     <section className="panel min-w-0 overflow-hidden" aria-label="月度收益热力矩阵">
       <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-base font-semibold">月度收益热力矩阵</h2></div>
-      <div className="table-scroll">
+      <div className="table-scroll max-h-80 overflow-y-auto">
         <table className="table static text-xs tabular-nums">
           <thead><tr><th scope="col">年份</th>{Array.from({ length: 12 }, (_, i) => <th key={i} scope="col" className="num">{i + 1}月</th>)}<th scope="col" className="num">全年</th></tr></thead>
           <tbody>{months.map(row => <tr key={row.year}>
@@ -125,6 +126,7 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
       </div>
     </section>
 
+    <div className={distribution ? 'grid min-w-0 gap-4 xl:grid-cols-2' : 'min-w-0'}>
     <section className="panel min-w-0" aria-label="滚动 250 日收益与超额">
       <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-base font-semibold">滚动 250 日收益与超额</h2></div>
       {rolling ? <div className="px-2 py-2"><EChart option={rolling} height={260} /></div> : <EmptyState title="首个滚动收益需要覆盖 250 个交易日的变化。" action={null} />}
@@ -132,10 +134,11 @@ export default function BacktestVisuals({ dates, equity, benchEquity, position, 
 
     {distribution && <section className="panel min-w-0" aria-label="交易盈亏分布">
       <div className="panel-head border-b border-[var(--line)]"><h2 className="m-0 text-base font-semibold">交易盈亏分布</h2></div>
-      {tradeOptions ? <div className="grid gap-1 p-3 lg:grid-cols-2">
+      {tradeOptions ? <div className="grid gap-1 p-3 lg:grid-cols-2 xl:grid-cols-1">
         <div className="min-w-0"><h3 className="m-0 pl-2 text-xs font-medium">已平仓交易的收益区间</h3><EChart option={tradeOptions.hist} height={205} /></div>
         <div className="min-w-0"><h3 className="m-0 pl-2 text-xs font-medium">持仓天数与单笔收益率</h3><EChart option={tradeOptions.scatter} height={205} /></div>
       </div> : <EmptyState title="暂无已平仓交易。" action={null} />}
     </section>}
+    </div>
   </div>
 }
