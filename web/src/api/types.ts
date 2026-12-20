@@ -653,7 +653,7 @@ export type DataHealth = {
   initializing: boolean; initPhase?: string; expected: string; domains: DataHealthDomain[]
 }
 /** POST /api/data/health/fix；queued 表示首次初始化正在让出后台任务，修复会自动开始。 */
-export type DataHealthFixResult = { domain: string; action: string; message: string; job?: JobStatus; queued?: boolean }
+export type DataHealthFixResult = { domain: string; action: string; message: string; job?: JobStatus; queued?: boolean; deleted?: number }
 export type FreshnessReport = { settings: FreshnessSettings; domains: {
   key: FreshnessKey; name: string; latest: string; expected: string; covered: number; current: number; total: number
   status: 'missing' | 'lagging' | 'partial' | 'fresh' | 'disabled'; detail?: string

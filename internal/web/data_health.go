@@ -700,7 +700,8 @@ type dataHealthFixResult struct {
 	Action  string      `json:"action"`
 	Message string      `json:"message"`
 	Job     *job.Status `json:"job,omitempty"`
-	Queued  bool        `json:"queued,omitempty"` // 已排队：等首次初始化让出任务槽后自动开始
+	Queued  bool        `json:"queued,omitempty"`  // 已排队：等首次初始化让出任务槽后自动开始
+	Deleted int         `json:"deleted,omitempty"` // 清理类修复删掉的行数
 }
 
 func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
@@ -760,7 +761,11 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateDataHealth()
-	s.audit(r.Context(), "data.health.fix", domain.Domain, map[string]any{"action": res.Action})
+	detail := map[string]any{"action": res.Action}
+	if res.Deleted > 0 {
+		detail["deleted"] = res.Deleted
+	}
+	s.audit(r.Context(), "data.health.fix", domain.Domain, detail)
 	writeJSON(w, http.StatusAccepted, res)
 }
 
@@ -930,6 +935,8 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		if !s.goBackground(func(ctx context.Context) { _ = c.SyncOnce(ctx); s.invalidateDataHealth() }) {
 			return res, errFixShuttingDown
 		}
+	case "repair.index-offdays":
+		return s.repairIndexOffDays(ctx, res)
 	default:
 		return res, fmt.Errorf("未知的修复动作 %q", d.Fix.Action)
 	}

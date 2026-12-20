@@ -38,6 +38,55 @@ func TestParsePerf(t *testing.T) {
 	}
 }
 
+// 实测响应（2026-12-20 抓取，startDate=20210101&endDate=20210106）：第一行是元旦的回显行，
+// 除日期外与 2021-01-04 完全相同；早先按两年一段回填时这一行被当成 2021-01-01 的收盘价写进了本地库。
+const perfHolidayEcho = `{"code":"200","msg":"Success","data":[
+{"tradeDate":"20210101","indexCode":"000300","indexNameCnAll":"沪深300指数","indexNameCn":"沪深300","indexNameEnAll":"CSI 300 Index","indexNameEn":"CSI 300","open":5212.93,"high":5284.43,"low":5190.94,"close":5267.72,"change":56.43,"changePct":1.08,"tradingVol":2.11711382E10,"tradingValue":4527.96,"consNumber":300.0,"peg":17.41},
+{"tradeDate":"20210104","indexCode":"000300","indexNameCnAll":"沪深300指数","indexNameCn":"沪深300","indexNameEnAll":"CSI 300 Index","indexNameEn":"CSI 300","open":5212.93,"high":5284.43,"low":5190.94,"close":5267.72,"change":56.43,"changePct":1.08,"tradingVol":2.11711382E10,"tradingValue":4527.96,"consNumber":300.0,"peg":17.41},
+{"tradeDate":"20210105","indexCode":"000300","indexNameCnAll":"沪深300指数","indexNameCn":"沪深300","indexNameEnAll":"CSI 300 Index","indexNameEn":"CSI 300","open":5245.84,"high":5368.5,"low":5234.38,"close":5368.5,"change":100.79,"changePct":1.91,"tradingVol":2.24931159E10,"tradingValue":4980.42,"consNumber":300.0,"peg":17.7},
+{"tradeDate":"20210106","indexCode":"000300","indexNameCnAll":"沪深300指数","indexNameCn":"沪深300","indexNameEnAll":"CSI 300 Index","indexNameEn":"CSI 300","open":5386.51,"high":5433.47,"low":5341.43,"close":5417.67,"change":49.16,"changePct":0.92,"tradingVol":1.93773444E10,"tradingValue":4444.34,"consNumber":300.0,"peg":17.88}],"success":true}`
+
+func TestParsePerfDropsHolidayEcho(t *testing.T) {
+	rows, err := ParsePerf([]byte(perfHolidayEcho))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dates []string
+	for _, r := range rows {
+		dates = append(dates, r.Date)
+	}
+	if strings.Join(dates, ",") != "2021-01-04,2021-01-05,2021-01-06" {
+		t.Fatalf("dates %v", dates)
+	}
+	if *rows[0].Close != 5267.72 {
+		t.Fatalf("2021-01-04 close %v", *rows[0].Close)
+	}
+}
+
+// 增量同步从假期第一天开始、到假期最后一天为止（endDate 多传 1 天落在节后第一个交易日）：
+// 实测接口回 [假期第一天的回显行, 节后第一天]；回显行先被认出，节后那天再按 to 裁掉，结果为空，不能留下假期行。
+func TestFetchPerfHolidayWindowKeepsNothing(t *testing.T) {
+	body := `{"code":"200","data":[
+		{"tradeDate":"20251001","close":4709.48,"open":4650.1,"tradingVol":34767869600.0,"tradingValue":5000.1,"peg":14.1},
+		{"tradeDate":"20251009","close":4709.48,"open":4650.1,"tradingVol":34767869600.0,"tradingValue":5000.1,"peg":14.1}]}`
+	client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		if got := req.URL.Query().Get("startDate") + "-" + req.URL.Query().Get("endDate"); got != "20251001-20251009" {
+			return nil, fmt.Errorf("wrong window %s", got)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	from := time.Date(2025, 10, 1, 0, 0, 0, 0, time.UTC)
+	rows, err := FetchPerf(t.Context(), client, "000300", from, from.AddDate(0, 0, 7))
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("rows %+v err %v", rows, err)
+	}
+	// 窗口跨过节后第一天：只留真实的那一天。
+	rows, err = ParsePerf([]byte(body))
+	if err != nil || len(rows) != 1 || rows[0].Date != "2025-10-09" {
+		t.Fatalf("rows %+v err %v", rows, err)
+	}
+}
+
 func TestParsePerfError(t *testing.T) {
 	if _, err := ParsePerf([]byte(`{"code":"500","msg":"服务器异常","data":null}`)); err == nil {
 		t.Fatal("want error")

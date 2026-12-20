@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"strconv"
 	"strings"
@@ -66,6 +67,10 @@ type zeroVolumeScan struct {
 	stockDay   string
 	stockN     int
 	stockCodes []string
+
+	// 指数日线里的非交易日行（与成交量为 0 同一轮后台扫表）。
+	offDays    store.IndexOffDayReport
+	offDaysErr error
 }
 
 // intradayCount 是某个市场参考证券最近一个已收盘交易日的 1 分钟线根数。
@@ -86,7 +91,7 @@ func (s *Server) consistencyDomains(ctx context.Context, now time.Time) []job.He
 	bars, barsAt := s.consistency.bars, s.consistency.barsAt
 	s.consistency.mu.Unlock()
 	out := []job.HealthDomain{s.overseasConsistency(ctx, now), s.amountConsistency(ctx), s.volumeConsistency(ctx)}
-	out = append(out, zeroVolumeDomain(scan, scanAt))
+	out = append(out, zeroVolumeDomain(scan, scanAt), indexOffDayDomain(scan, scanAt))
 	if s.intradayProbe != nil {
 		out = append(out, intradayDomain(bars, barsAt))
 	}
@@ -131,6 +136,7 @@ func (s *Server) refreshConsistency(now time.Time) {
 
 func (s *Server) scanZeroVolume(ctx context.Context, now time.Time) zeroVolumeScan {
 	res := zeroVolumeScan{done: true}
+	res.offDays, res.offDaysErr = s.store.FindIndexOffDays(ctx)
 	since := now.Add(-7 * 24 * time.Hour).UnixMilli()
 	for _, iv := range zeroVolumeIntervals {
 		dur, ok := ds.KlineIntervals[iv]
@@ -191,6 +197,97 @@ func zeroVolumeDomain(scan zeroVolumeScan, at time.Time) job.HealthDomain {
 	d.Latest = scan.stockDay
 	d.Detail = fmt.Sprintf("近 7 天已收盘的加密 K 线（%s）与 A 股最新一天日线都没有成交量为 0 的；%s 检查", strings.Join(zeroVolumeIntervals, "、"), at.In(ds.Shanghai).Format("15:04"))
 	return d
+}
+
+// indexOffDayDomain：A 股指数日线（宽基指数日线与中证官网的沪深300 收盘价、全收益、PE、中证全指成交额）里有没有落在非交易日的行。
+// 有就给“清理”按钮：删掉这些行并重算温度计得分（得分表从这些指标派生）。
+func indexOffDayDomain(scan zeroVolumeScan, at time.Time) job.HealthDomain {
+	d := job.HealthDomain{Domain: job.HealthDomainIndexOffDays, Label: "指数日线非交易日行", Group: job.HealthGroupConsistency,
+		Affects: []string{"温度计得分", "策略回测", "指数走势"}}
+	switch {
+	case !scan.done:
+		d.Status, d.Detail = job.HealthIdle, "正在检查本地指数日线，稍后刷新"
+		return d
+	case scan.offDaysErr != nil:
+		return readFailure(d.Domain, d.Label, d.Group, scan.offDaysErr)
+	}
+	rep := scan.offDays
+	if len(rep.Rows) > 0 {
+		parts := make([]string, 0, 4)
+		for _, g := range rep.Groups[:min(4, len(rep.Groups))] {
+			dates := g.Dates[:min(3, len(g.Dates))]
+			more := ""
+			if len(g.Dates) > len(dates) {
+				more = fmt.Sprintf(" 等 %d 天", len(g.Dates))
+			}
+			parts = append(parts, fmt.Sprintf("%s（%s）%s%s", indexOffDayLabel(g), g.Source, strings.Join(dates, "、"), more))
+		}
+		if len(rep.Groups) > 4 {
+			parts = append(parts, fmt.Sprintf("另有 %d 组", len(rep.Groups)-4))
+		}
+		d.Status = job.HealthSuspect
+		d.Detail = fmt.Sprintf("%d 行指数日线落在休市日：%s", len(rep.Rows), strings.Join(parts, "；"))
+		d.Fix = &job.HealthFix{Action: "repair.index-offdays", Label: "清理非交易日行", Estimate: "几秒钟，清理后重算温度计得分"}
+		return d
+	}
+	if rep.Checked == 0 {
+		d.Status, d.Detail = job.HealthIdle, "本地还没有 A 股指数日线"
+		return d
+	}
+	d.Status = job.HealthOK
+	basis := "周末与交易日历"
+	if rep.Reference {
+		basis = fmt.Sprintf("周末、交易日历与上证指数 / 深证成指的开市日（%s 至 %s）", rep.RefFirst, rep.RefLast)
+	}
+	d.Detail = fmt.Sprintf("%d 行 A 股指数日线都落在交易日（按%s核对）；%s 检查", rep.Checked, basis, at.In(ds.Shanghai).Format("15:04"))
+	return d
+}
+
+// repairIndexOffDays 是“清理非交易日行”：当场重新检查一遍再删（不信缓存里的旧结果），然后在后台重算温度计得分。
+// 删的只是休市日那一行，同一指数的真实交易日不受影响；同步层已不再写入这种行（csindex.ParsePerf）。
+func (s *Server) repairIndexOffDays(ctx context.Context, res dataHealthFixResult) (dataHealthFixResult, error) {
+	rep, err := s.store.FindIndexOffDays(ctx)
+	if err != nil {
+		return res, err
+	}
+	n, err := s.store.DeleteIndexOffDays(ctx, rep.Rows)
+	if err != nil {
+		return res, err
+	}
+	c := &s.consistency
+	c.mu.Lock()
+	if c.scan.done {
+		c.scan.offDays = store.IndexOffDayReport{Checked: rep.Checked - n, Reference: rep.Reference, RefFirst: rep.RefFirst, RefLast: rep.RefLast}
+		c.scan.offDaysErr = nil
+	}
+	c.mu.Unlock()
+	res.Deleted = n
+	res.Message = fmt.Sprintf("已删除 %d 行落在休市日的指数日线", n)
+	if n > 0 && s.goBackground(func(ctx context.Context) {
+		if _, err := job.Score(ctx, s.store, s.hub, market.CN, s.now()); err != nil {
+			log.Printf("清理非交易日行后重算得分失败: %v", err)
+		}
+		s.invalidateDataHealth()
+	}) {
+		res.Message += "，正在后台重算温度计得分"
+	}
+	log.Printf("数据健康：清理指数日线非交易日行 %d 行", n)
+	return res, nil
+}
+
+func indexOffDayLabel(g store.IndexOffDayGroup) string {
+	if g.Table == "raw_metric" {
+		if def, ok := ds.Lookup(ds.MetricID(g.Key)); ok {
+			return def.Name
+		}
+		return g.Key
+	}
+	for _, m := range ds.MajorIndices {
+		if m.Code == g.Key {
+			return m.Name + "日线"
+		}
+	}
+	return g.Key + " 日线"
 }
 
 func cryptoMarketLabel(m string) string {
