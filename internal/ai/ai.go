@@ -648,8 +648,10 @@ func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any, st 
 			return c, nil
 		}
 		st.status = ce.Status
-		// 思考参数被拒（400/422）：退一级再发（开启 → 关闭 → 不发），不算暂时性重试的次数。
-		if (ce.Status == http.StatusBadRequest || ce.Status == http.StatusUnprocessableEntity) && st.plan.canStepDown() && st.plan.current().params != nil {
+		// 思考参数被拒（400/422，且不是模型不存在、鉴权、余额这类明显无关的原因）：退一级再发（开启 → 关闭 → 不发），
+		// 不算暂时性重试的次数。
+		if (ce.Status == http.StatusBadRequest || ce.Status == http.StatusUnprocessableEntity) && ce.Kind == KindBadRequest &&
+			st.plan.canStepDown() && st.plan.current().params != nil {
 			from := describeParams(st.plan.current().params)
 			st.plan.step++
 			st.thinkStepped = true
