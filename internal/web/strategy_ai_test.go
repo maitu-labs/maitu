@@ -355,8 +355,8 @@ func TestStrategyCheckEndpoint(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("check = %d %s", rec.Code, rec.Body)
 	}
-	// v6.1 P2-2：草稿体检顺带给出这一版的默认名称（手改规则片的版本从这里取名）。
-	if res.Name != "中证500 10/30日线金叉" {
+	// v6.1 P2-2：草稿体检顺带给出这一版的默认名称（手改规则片的版本从这里取名）；“中证500 10/30日线金叉”15 个字放不下，用短写法。
+	if res.Name != "中证500 均线金叉" {
 		t.Fatalf("draft check name = %q", res.Name)
 	}
 	if len(res.Items) != 5 || res.Backtest == nil || res.Backtest.Split != backtest.CheckDefaultSplit || res.Runs != 6 || len(res.Hints) != 2 || res.Status == "" {
