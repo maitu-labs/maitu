@@ -212,6 +212,16 @@ func indexOffDayDomain(scan zeroVolumeScan, at time.Time) job.HealthDomain {
 		return readFailure(d.Domain, d.Label, d.Group, scan.offDaysErr)
 	}
 	rep := scan.offDays
+	var gap string
+	if len(rep.RefGaps) > 0 {
+		dates := rep.RefGaps[:min(3, len(rep.RefGaps))]
+		more := ""
+		if len(rep.RefGaps) > len(dates) {
+			more = fmt.Sprintf(" 等 %d 天", len(rep.RefGaps))
+		}
+		gap = fmt.Sprintf("上证指数 / 深证成指的日线缺 %s%s，但全市场个股日线这几天有数据，不是休市日（这几天的 %d 行指数日线不清理）",
+			strings.Join(dates, "、"), more, rep.RefGapRows)
+	}
 	if len(rep.Rows) > 0 {
 		parts := make([]string, 0, 4)
 		for _, g := range rep.Groups[:min(4, len(rep.Groups))] {
@@ -227,7 +237,18 @@ func indexOffDayDomain(scan zeroVolumeScan, at time.Time) job.HealthDomain {
 		}
 		d.Status = job.HealthSuspect
 		d.Detail = fmt.Sprintf("%d 行指数日线落在休市日：%s", len(rep.Rows), strings.Join(parts, "；"))
-		d.Fix = &job.HealthFix{Action: "repair.index-offdays", Label: "清理非交易日行", Estimate: "几秒钟，清理后重算温度计得分"}
+		if gap != "" {
+			d.Detail += "；另外" + gap
+		}
+		if len(rep.Rows) > indexOffDayRepairLimit {
+			d.Detail += fmt.Sprintf("；超过 %d 行，不提供一键清理，请先人工核对", indexOffDayRepairLimit)
+			return d
+		}
+		d.Fix = &job.HealthFix{Action: "repair.index-offdays", Label: "清理非交易日行", Estimate: "几秒钟，清理后重算温度计得分；删掉的每一行连同原值记进操作记录"}
+		return d
+	}
+	if gap != "" {
+		d.Status, d.Detail = job.HealthSuspect, gap
 		return d
 	}
 	if rep.Checked == 0 {
@@ -243,13 +264,22 @@ func indexOffDayDomain(scan zeroVolumeScan, at time.Time) job.HealthDomain {
 	return d
 }
 
+// indexOffDayRepairLimit：一次清理最多删这么多行。超过时多半是参考日线缺了一大段或判定出了问题，拒绝执行、请人工核对。
+const indexOffDayRepairLimit = 200
+
 // repairIndexOffDays 是“清理非交易日行”：当场重新检查一遍再删（不信缓存里的旧结果），然后在后台重算温度计得分。
 // 删的只是休市日那一行，同一指数的真实交易日不受影响；同步层已不再写入这种行（csindex.ParsePerf）。
+// 删掉的每一行连同原值（表、代码或指标、来源、日期、值、判定依据）写进审计明细，误删后可照着补回。
+// 只能单独点按钮执行，不在“修复全部”里（前端 dataBannerModel.fixQueue）。
 func (s *Server) repairIndexOffDays(ctx context.Context, res dataHealthFixResult) (dataHealthFixResult, error) {
 	rep, err := s.store.FindIndexOffDays(ctx)
 	if err != nil {
 		return res, err
 	}
+	if len(rep.Rows) > indexOffDayRepairLimit {
+		return res, fixUnavailableError{fmt.Sprintf("要删的指数日线有 %d 行，超过 %d 行，没有执行；请先在数据健康里核对这些日子（多半是参考指数日线缺了一段）", len(rep.Rows), indexOffDayRepairLimit)}
+	}
+	res.auditRows = rep.Rows
 	n, err := s.store.DeleteIndexOffDays(ctx, rep.Rows)
 	if err != nil {
 		return res, err
@@ -257,7 +287,8 @@ func (s *Server) repairIndexOffDays(ctx context.Context, res dataHealthFixResult
 	c := &s.consistency
 	c.mu.Lock()
 	if c.scan.done {
-		c.scan.offDays = store.IndexOffDayReport{Checked: rep.Checked - n, Reference: rep.Reference, RefFirst: rep.RefFirst, RefLast: rep.RefLast}
+		c.scan.offDays = store.IndexOffDayReport{Checked: rep.Checked - n, Reference: rep.Reference, RefFirst: rep.RefFirst, RefLast: rep.RefLast,
+			RefGaps: rep.RefGaps, RefGapRows: rep.RefGapRows}
 		c.scan.offDaysErr = nil
 	}
 	c.mu.Unlock()

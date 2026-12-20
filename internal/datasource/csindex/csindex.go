@@ -165,8 +165,10 @@ type Row struct {
 // 成交量、成交额全都一样，所以“与后一行除日期外完全相同”的行一律丢弃（保留后一行）。
 //
 // 假期行：个别指数在假期也有一行（实测 H00300、000985 在 2018-06-18 端午有收盘价，成交量、成交额都是 0）。
-// 同一响应里别的行有成交量、这一行成交量和成交额都为 0 的，也丢弃。早年 H00300 等全收益指数所有行的成交量都是 0，
-// 那种响应里没有“别的行有成交量”，不受影响。
+// 成交量和成交额都为 0、并且前后相邻两行都有成交量（夹在两个正常交易日中间）的，也丢弃。
+// 连续多行为 0 的不丢：H00300 的成交量从 2009-10-21 才开始有（之前每行都是 0），两年一段的 2009–2010 段
+// 跨过这个变化点，前半段的真实交易日不能当假期行丢掉。只有一侧可比（响应的第一行或最后一行）的也不丢，
+// 留给数据健康“指数日线非交易日行”去报。
 func ParsePerf(body []byte) ([]Row, error) {
 	var r struct {
 		Code string            `json:"code"`
@@ -183,8 +185,8 @@ func ParsePerf(body []byte) ([]Row, error) {
 		row     Row
 		payload string // 除 tradeDate 外的全部字段（键已排序），用来认出回显行
 		idle    bool   // 成交量明确为 0 且没有成交额
+		traded  bool   // 成交量大于 0
 	}
-	traded := false // 响应里有成交量大于 0 的行
 	out := make([]parsed, 0, len(r.Data))
 	for _, raw := range r.Data {
 		var x struct {
@@ -211,17 +213,21 @@ func ParsePerf(body []byte) ([]Row, error) {
 		row := x.Row
 		row.Date = t.Format("2006-01-02")
 		idle := x.TradingVol != nil && *x.TradingVol == 0 && (x.TradingValue == nil || *x.TradingValue == 0)
-		traded = traded || (x.TradingVol != nil && *x.TradingVol > 0)
-		out = append(out, parsed{row: row, payload: string(payload), idle: idle})
+		traded := x.TradingVol != nil && *x.TradingVol > 0
+		out = append(out, parsed{row: row, payload: string(payload), idle: idle, traded: traded})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].row.Date < out[j].row.Date })
-	rows := make([]Row, 0, len(out))
+	kept := make([]parsed, 0, len(out))
 	for i, p := range out {
 		if i+1 < len(out) && out[i+1].row.Date != p.row.Date && out[i+1].payload == p.payload {
 			continue // 回显行：与下一个交易日除日期外完全相同
 		}
-		if traded && p.idle {
-			continue // 假期行：别的日子有成交，这一天没有
+		kept = append(kept, p)
+	}
+	rows := make([]Row, 0, len(kept))
+	for i, p := range kept {
+		if p.idle && i > 0 && i+1 < len(kept) && kept[i-1].traded && kept[i+1].traded {
+			continue // 假期行：前后两个交易日都有成交，夹在中间的这一天没有
 		}
 		rows = append(rows, p.row)
 	}

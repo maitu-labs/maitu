@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -154,11 +155,49 @@ func TestRepairIndexOffDays(t *testing.T) {
 	if err != nil || res.Deleted != 1 || !strings.Contains(res.Message, "已删除 1 行") {
 		t.Fatalf("清理：%+v %v", res, err)
 	}
+	// 审计明细带被删行的原值，误删后可以照着补回。
+	if len(res.auditRows) != 1 || res.auditRows[0].Date != "2021-01-01" || res.auditRows[0].Value != 5267.72 ||
+		res.auditRows[0].Key != string(ds.CNHS300Close) || res.auditRows[0].Source != "csindex" || res.auditRows[0].Reason != store.OffDayReference {
+		t.Fatalf("审计行：%+v", res.auditRows)
+	}
 	if d := indexOffDayDomain(srv.consistency.scan, time.Now()); d.Status != job.HealthOK {
 		t.Fatalf("清理后缓存结果应为正常：%+v", d)
 	}
 	pts, err := st.Series(ctx, ds.CNHS300Close, "csindex", "", "")
 	if err != nil || len(pts) != len(bars) {
 		t.Fatalf("真实交易日不该被删：%d %v", len(pts), err)
+	}
+}
+
+// 要删的超过 200 行：拒绝执行、一行不删，数据健康里也不给按钮。
+func TestRepairIndexOffDaysRefusesLargeBatches(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	var bars []ds.IndexDailyBar
+	for d := time.Date(2020, 1, 4, 0, 0, 0, 0, time.UTC); len(bars) < 202; d = d.AddDate(0, 0, 7) {
+		bars = append(bars, ds.IndexDailyBar{Date: d.Format(time.DateOnly), Close: 3000}) // 全是周六
+	}
+	if err := st.UpsertIndexBars(ctx, "000905", "tdx", bars, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := srv.repairIndexOffDays(ctx, dataHealthFixResult{Domain: job.HealthDomainIndexOffDays})
+	if !errors.Is(err, errFixUnavailable) || !strings.Contains(err.Error(), "202 行") {
+		t.Fatalf("应拒绝执行：%v", err)
+	}
+	if got, _, _ := st.IndexBars(ctx, "000905", "2000-01-01", "2099-12-31"); len(got) != 202 {
+		t.Fatalf("一行都不该删：%d", len(got))
+	}
+	scan := srv.scanZeroVolume(ctx, time.Now())
+	if d := indexOffDayDomain(scan, time.Now()); d.Fix != nil || !strings.Contains(d.Detail, "超过 200 行") {
+		t.Fatalf("超过上限不给按钮：%+v", d)
+	}
+}
+
+func TestIndexOffDayDomainReportsReferenceGap(t *testing.T) {
+	at := time.Date(2026, 12, 19, 11, 0, 0, 0, ds.Shanghai)
+	scan := zeroVolumeScan{done: true, offDays: store.IndexOffDayReport{Checked: 100, Reference: true, RefGaps: []string{"2020-06-15"}, RefGapRows: 2}}
+	d := indexOffDayDomain(scan, at)
+	if d.Status != job.HealthSuspect || d.Fix != nil || !strings.Contains(d.Detail, "日线缺 2020-06-15") || !strings.Contains(d.Detail, "2 行指数日线不清理") {
+		t.Fatalf("参考日线缺一天：%+v", d)
 	}
 }

@@ -27,6 +27,11 @@ test('fixQueue skips problems without a fix and de-duplicates shared actions', (
   assert.deepEqual(q.map((d) => d.domain), ['a', 'd'])
 })
 
+test('fixQueue leaves out repairs that delete data (they need their own button)', () => {
+  const q = fixQueue([dom('a'), dom('consistency.index-offdays', { fix: { action: 'repair.index-offdays', label: '清理非交易日行' } }), dom('d')])
+  assert.deepEqual(q.map((d) => d.domain), ['a', 'd'])
+})
+
 test('runFixQueue calls the repair endpoint one after another and keeps going after a failure', async () => {
   const log = []
   let inFlight = 0

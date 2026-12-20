@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -18,20 +21,42 @@ import (
 //
 // 只看 A 股口径的指数日线：index_bar 里非 global: 开头的代码，加上中证官网提供的四个核心指标。
 // 海外指数（global:*）和国债收益率（银行间市场调休的周末也开市）各有各的日历，不在这里查。
+//
+// 判定休市日（任一成立）：
+//   - 周六日；
+//   - 交易日历表标了休市；
+//   - 在上证指数、深证成指参考日线覆盖的区间内两边都没有日线，并且全市场个股日线（stock_bar）当天一行都没有。
+//     两条参考日线来自同一来源、同一次同步，可能同时缺一天（实例停过几天、增量只补了最近几天）；
+//     只要有任何股票当天有日线，就不当休市日，改报“参考指数日线缺这一天”（RefGaps）。
+//     个股日线覆盖不到的更早年份，当天自然一行都没有，维持参考日线的判断。
 
 // IndexOffDayMetrics 是按 A 股交易日历出数的核心指标（中证官网等来源写进 raw_metric 的指数日线）。
 var IndexOffDayMetrics = []ds.MetricID{ds.CNHS300Close, ds.CNHS300TRClose, ds.CNHS300PE, ds.CNCSIAllAmount}
 
-// offDayReferenceCodes：上证指数、深证成指的日线（腾讯 / 通达信）用来判断历史上哪天开市——两边都没有的工作日就是休市日。
+// offDayReferenceCodes：上证指数、深证成指的日线（腾讯 / 通达信）用来判断历史上哪天开市——两边都没有的工作日可能是休市日。
 // 交易日历表只有近几个月的官方日历，历史上的节假日只能靠它们。
 var offDayReferenceCodes = []string{"000001", "399001"}
 
-// IndexOffDayRow 是一条落在非交易日的指数日线。Table 为 index_bar 时 Key 是指数代码；为 raw_metric 时 Key 是指标 id。
+// 休市日的判定依据。
+const (
+	OffDayWeekend   = "weekend"   // 周六日
+	OffDayCalendar  = "calendar"  // 交易日历标了休市
+	OffDayReference = "reference" // 参考指数日线与全市场个股日线当天都没有
+)
+
+// IndexOffDayRow 是一条落在非交易日的指数日线，带着原值（误删后可照审计记录补回）。
+// Table 为 index_bar 时 Key 是指数代码，Value 是收盘价，Open/High/Low 是开高低（库里为空时为 nil）；
+// 为 raw_metric 时 Key 是指标 id，Value 是指标值。
 type IndexOffDayRow struct {
-	Table  string
-	Key    string
-	Source string
-	Date   string
+	Table  string   `json:"table"`
+	Key    string   `json:"key"`
+	Source string   `json:"source"`
+	Date   string   `json:"date"`
+	Value  float64  `json:"value"`
+	Open   *float64 `json:"open,omitempty"`
+	High   *float64 `json:"high,omitempty"`
+	Low    *float64 `json:"low,omitempty"`
+	Reason string   `json:"reason"`
 }
 
 // IndexOffDayGroup 按表、代码 / 指标、来源汇总。
@@ -50,10 +75,75 @@ type IndexOffDayReport struct {
 	Rows      []IndexOffDayRow
 	Groups    []IndexOffDayGroup
 	Reference bool // 有没有可用的参考日线
+	// RefGaps：参考指数日线两边都没有、但全市场个股日线当天有数据的日子（参考日线缺了这一天，不是休市日）；
+	// RefGapRows 是指数日线里落在这些日子的行数（不删）。
+	RefGaps    []string
+	RefGapRows int
 }
 
-// FindIndexOffDays 找出 A 股指数日线里落在非交易日的行。非交易日：周六日；交易日历表标了休市的日子；
-// 在参考日线覆盖的区间内、上证指数与深证成指都没有日线的日子。只读。
+// offDayStockCache 缓存“某天全市场个股日线有没有数据”：每次检查只查参考日线判出的几天，
+// 但纯 Go SQLite 模式下 stock_bar 没有按日期的索引，查一次要扫整张表，6 小时内不重查。
+type offDayStockCache struct {
+	mu   sync.Mutex
+	at   time.Time
+	days map[string]bool
+}
+
+const offDayStockTTL = 6 * time.Hour
+
+// stockDaysWithBars 返回 dates 里全市场个股日线至少有一行的日子。
+func (s *Store) stockDaysWithBars(ctx context.Context, dates []string) (map[string]bool, error) {
+	c := &s.offDayStock
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.days == nil || time.Since(c.at) > offDayStockTTL {
+		c.days, c.at = map[string]bool{}, time.Now()
+	}
+	var missing []any
+	for _, d := range dates {
+		if _, ok := c.days[d]; ok {
+			continue
+		}
+		t, err := time.Parse(time.DateOnly, d)
+		if err != nil {
+			continue
+		}
+		n, _ := strconv.Atoi(t.Format("20060102"))
+		missing = append(missing, n)
+	}
+	if len(missing) > 0 {
+		rows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT d FROM stock_bar WHERE d IN (?`+strings.Repeat(",?", len(missing)-1)+`)`, missing...)
+		if err != nil {
+			return nil, err
+		}
+		found := map[int]bool{}
+		for rows.Next() {
+			var d int
+			if err := rows.Scan(&d); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			found[d] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		for _, v := range missing {
+			n := v.(int)
+			c.days[fmt.Sprintf("%04d-%02d-%02d", n/10000, n/100%100, n%100)] = found[n]
+		}
+	}
+	out := map[string]bool{}
+	for _, d := range dates {
+		if c.days[d] {
+			out[d] = true
+		}
+	}
+	return out, nil
+}
+
+// FindIndexOffDays 找出 A 股指数日线里落在非交易日的行（判定见文件头）。只读。
 func (s *Store) FindIndexOffDays(ctx context.Context) (IndexOffDayReport, error) {
 	var rep IndexOffDayReport
 	ref := map[string]bool{}
@@ -105,48 +195,49 @@ func (s *Store) FindIndexOffDays(ctx context.Context) (IndexOffDayReport, error)
 		return rep, err
 	}
 
-	offDay := func(date string) bool {
+	reason := func(date string) string {
 		t, err := time.Parse(time.DateOnly, date)
 		if err != nil {
-			return false
+			return ""
 		}
-		if wd := t.Weekday(); wd == time.Saturday || wd == time.Sunday {
-			return true
+		switch {
+		case t.Weekday() == time.Saturday || t.Weekday() == time.Sunday:
+			return OffDayWeekend
+		case closed[date]:
+			return OffDayCalendar
+		case rep.Reference && date >= rep.RefFirst && date <= rep.RefLast && !ref[date]:
+			return OffDayReference
 		}
-		if closed[date] {
-			return true
-		}
-		return rep.Reference && date >= rep.RefFirst && date <= rep.RefLast && !ref[date]
+		return ""
 	}
-	scan := func(table, query string, qargs ...any) error {
-		rows, err := s.duck.QueryContext(ctx, query, qargs...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var r IndexOffDayRow
-			if err := rows.Scan(&r.Key, &r.Source, &r.Date); err != nil {
-				return err
-			}
-			rep.Checked++
-			if offDay(r.Date) {
-				r.Table = table
-				rep.Rows = append(rep.Rows, r)
-			}
-		}
-		return rows.Err()
-	}
-	if err := scan("index_bar", `SELECT code, source, date FROM index_bar WHERE code NOT LIKE 'global:%'`); err != nil {
+	var cands []IndexOffDayRow
+	if err := s.scanIndexOffDayRows(ctx, &rep.Checked, reason, &cands); err != nil {
 		return rep, err
 	}
-	margs := make([]any, len(IndexOffDayMetrics))
-	for i, m := range IndexOffDayMetrics {
-		margs[i] = string(m)
+	// 参考日线判出的日子再看全市场个股日线：当天有任何一只股票有日线，就不是休市日。
+	var refDates []string
+	for _, r := range cands {
+		if r.Reason == OffDayReference && !slices.Contains(refDates, r.Date) {
+			refDates = append(refDates, r.Date)
+		}
 	}
-	if err := scan("raw_metric", `SELECT metric, source, trade_date FROM raw_metric WHERE metric IN (?`+strings.Repeat(",?", len(margs)-1)+`)`, margs...); err != nil {
-		return rep, err
+	traded := map[string]bool{}
+	if len(refDates) > 0 {
+		if traded, err = s.stockDaysWithBars(ctx, refDates); err != nil {
+			return rep, err
+		}
 	}
+	for _, r := range cands {
+		if r.Reason == OffDayReference && traded[r.Date] {
+			rep.RefGapRows++
+			if !slices.Contains(rep.RefGaps, r.Date) {
+				rep.RefGaps = append(rep.RefGaps, r.Date)
+			}
+			continue
+		}
+		rep.Rows = append(rep.Rows, r)
+	}
+	slices.Sort(rep.RefGaps)
 	slices.SortFunc(rep.Rows, func(a, b IndexOffDayRow) int {
 		return strings.Compare(a.Table+"\x00"+a.Key+"\x00"+a.Source+"\x00"+a.Date, b.Table+"\x00"+b.Key+"\x00"+b.Source+"\x00"+b.Date)
 	})
@@ -158,6 +249,60 @@ func (s *Store) FindIndexOffDays(ctx context.Context) (IndexOffDayReport, error)
 		rep.Groups = append(rep.Groups, IndexOffDayGroup{Table: r.Table, Key: r.Key, Source: r.Source, Dates: []string{r.Date}})
 	}
 	return rep, nil
+}
+
+// scanIndexOffDayRows 扫两张表，把 reason 非空的行（连同原值）放进 out。
+func (s *Store) scanIndexOffDayRows(ctx context.Context, checked *int, reason func(string) string, out *[]IndexOffDayRow) error {
+	bars, err := s.duck.QueryContext(ctx, `SELECT code, source, date, close, open, high, low FROM index_bar WHERE code NOT LIKE 'global:%'`)
+	if err != nil {
+		return err
+	}
+	for bars.Next() {
+		var r IndexOffDayRow
+		var open, high, low sql.NullFloat64
+		if err := bars.Scan(&r.Key, &r.Source, &r.Date, &r.Value, &open, &high, &low); err != nil {
+			bars.Close()
+			return err
+		}
+		*checked++
+		if r.Reason = reason(r.Date); r.Reason != "" {
+			r.Table = "index_bar"
+			r.Open, r.High, r.Low = nullFloatPtr(open), nullFloatPtr(high), nullFloatPtr(low)
+			*out = append(*out, r)
+		}
+	}
+	bars.Close()
+	if err := bars.Err(); err != nil {
+		return err
+	}
+	margs := make([]any, len(IndexOffDayMetrics))
+	for i, m := range IndexOffDayMetrics {
+		margs[i] = string(m)
+	}
+	metrics, err := s.duck.QueryContext(ctx, `SELECT metric, source, trade_date, value FROM raw_metric WHERE metric IN (?`+strings.Repeat(",?", len(margs)-1)+`)`, margs...)
+	if err != nil {
+		return err
+	}
+	defer metrics.Close()
+	for metrics.Next() {
+		var r IndexOffDayRow
+		if err := metrics.Scan(&r.Key, &r.Source, &r.Date, &r.Value); err != nil {
+			return err
+		}
+		*checked++
+		if r.Reason = reason(r.Date); r.Reason != "" {
+			r.Table = "raw_metric"
+			*out = append(*out, r)
+		}
+	}
+	return metrics.Err()
+}
+
+func nullFloatPtr(v sql.NullFloat64) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Float64
 }
 
 // DeleteIndexOffDays 删除给定的非交易日行（单事务），返回实际删除的行数。只接受 FindIndexOffDays 认得的两张表。

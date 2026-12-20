@@ -702,6 +702,8 @@ type dataHealthFixResult struct {
 	Job     *job.Status `json:"job,omitempty"`
 	Queued  bool        `json:"queued,omitempty"`  // 已排队：等首次初始化让出任务槽后自动开始
 	Deleted int         `json:"deleted,omitempty"` // 清理类修复删掉的行数
+	// auditRows：清理类修复删掉的行（含原值），只写进审计明细，不回给前端。
+	auditRows []store.IndexOffDayRow
 }
 
 func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
@@ -764,6 +766,9 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 	detail := map[string]any{"action": res.Action}
 	if res.Deleted > 0 {
 		detail["deleted"] = res.Deleted
+	}
+	if len(res.auditRows) > 0 {
+		detail["rows"] = res.auditRows
 	}
 	s.audit(r.Context(), "data.health.fix", domain.Domain, detail)
 	writeJSON(w, http.StatusAccepted, res)

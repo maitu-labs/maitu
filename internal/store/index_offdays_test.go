@@ -84,6 +84,24 @@ func TestFindAndDeleteIndexOffDays(t *testing.T) {
 		t.Fatalf("groups\n got %v\nwant %v", got, want)
 	}
 
+	// 原值和判定依据随行带出（写进审计，误删后可补回）。
+	for _, r := range rep.Rows {
+		switch {
+		case r.Table == "raw_metric" && r.Key == string(ds.CNHS300Close) && r.Date == "2021-01-01":
+			if r.Value != 5267.72 || r.Reason != OffDayReference {
+				t.Fatalf("2021-01-01 row %+v", r)
+			}
+		case r.Table == "index_bar" && r.Date == "2021-01-09":
+			if r.Value != 6001 || r.Reason != OffDayWeekend {
+				t.Fatalf("weekend row %+v", r)
+			}
+		case r.Table == "index_bar" && r.Date == "2027-02-08":
+			if r.Reason != OffDayCalendar {
+				t.Fatalf("calendar row %+v", r)
+			}
+		}
+	}
+
 	n, err := s.DeleteIndexOffDays(ctx, rep.Rows)
 	if err != nil || n != 5 {
 		t.Fatalf("deleted %d, %v", n, err)
@@ -121,5 +139,37 @@ func TestFindIndexOffDaysWithoutReference(t *testing.T) {
 	}
 	if rep.Reference || len(rep.Rows) != 1 || rep.Rows[0].Date != "2021-01-02" {
 		t.Fatalf("report %+v", rep)
+	}
+}
+
+// 参考指数日线两边都缺一天、但全市场个股日线当天有数据：不是休市日，不删，改报“参考指数日线缺这一天”。
+func TestIndexOffDaysReferenceGapNeedsStockEvidence(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	days := offDayFixture(t, s)
+	now := time.Now()
+	// 2020-06-15（周一，真实交易日）从参考日线里抹掉，模拟实例停机后两条参考日线同时缺这一天。
+	for _, code := range []string{"000001", "399001"} {
+		if _, err := s.duck.ExecContext(ctx, `DELETE FROM index_bar WHERE code=? AND date='2020-06-15'`, code); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pts := []ds.Point{{Date: "2020-06-15", Value: 4100}, {Date: "2020-10-01", Value: 4500}}
+	if _, err := s.UpsertPoints(ctx, ds.CNHS300Close, "csindex", pts, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600519": {{Date: "2020-06-15", Close: 1400, Mult: 1}, {Date: days[0], Close: 1100, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := s.FindIndexOffDays(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 000300 日线与沪深300 收盘价在 2020-06-15 各有一行：都不删。国庆那一行个股日线也没有，照删。
+	if len(rep.RefGaps) != 1 || rep.RefGaps[0] != "2020-06-15" || rep.RefGapRows != 2 {
+		t.Fatalf("ref gaps %v rows %d", rep.RefGaps, rep.RefGapRows)
+	}
+	if len(rep.Rows) != 1 || rep.Rows[0].Date != "2020-10-01" || rep.Rows[0].Value != 4500 {
+		t.Fatalf("rows %+v", rep.Rows)
 	}
 }
