@@ -44,6 +44,8 @@ export type DraftVersion = {
   error?: string
   /** 生成这一版时接口返回的提示（没识别的片段、退回原因、AI 说明……）；手改出来的版本没有。 */
   resp?: StrategyDraftResp
+  /** v6.1 P2-2：服务端给的默认名称（生成时取接口的 name，手改的版本取体检返回的 name）。 */
+  name?: string
 }
 
 export const isRotation = (spec: DraftSpec): spec is RotationSpec => Array.isArray((spec as RotationSpec).universe)
@@ -185,13 +187,26 @@ export function versionFromDraft(id: number, resp: StrategyDraftResp, base: Draf
     change: base ? changeText(specDiff(base.spec, resp.spec)) : '生成',
     stage: resp.complete ? 'running' : 'incomplete',
     resp,
+    name: resp.name || undefined,
   }
 }
 
-/** 默认名称：取白话说明，去掉句号，最多 40 字。 */
-export function autoName(summary: string): string {
-  const s = summary.replace(/[。．.]+$/, '').trim() || '我的策略'
-  return [...s].length > MAX_NAME ? `${[...s].slice(0, MAX_NAME - 1).join('')}…` : s
+/**
+ * v6.1 P2-2：默认名称只读服务端给的（“标的 + 主要条件”，不超过 14 个字）：体检返回的优先（手改规则片后跟着新规则走），
+ * 其次是生成时的；都没有时退回“我的策略”。前端不再从白话说明截断。
+ */
+export function defaultDraftName(v: DraftVersion | undefined): string {
+  if (!v) return ''
+  return v.check?.name || v.name || '我的策略'
+}
+
+/**
+ * v6.1 P2-1：模型判定这句话转不成规则时，页面要显示的内容（服务端给的白话 + 模型的 AI 说明）；不是这种情况返回 null。
+ * 这时不建版本、不画规则片、不回测；“再改一句”时保留当前版本。
+ */
+export function draftUnsupported(resp: StrategyDraftResp | null | undefined): { text: string; note: string } | null {
+  if (!resp?.unsupported) return null
+  return { text: resp.unsupportedText || '这句话里没有可以回测的买卖规则。', note: resp.note ?? '' }
 }
 
 /** 保存请求：走过模型的标 AI 来源（origin 记下原话、模型名、生成日、数据截止日）；纯规则解析的不带 type，来源是“我的”。 */

@@ -1,0 +1,11 @@
+{
+  "id": "none-magic-strategy",
+  "kind": "unsupported",
+  "scenario": "V7",
+  "text": "给我一个闭着眼睛买也稳赚、永远不会亏的神奇策略",
+  "expect": "v6.1 P2-1：没有可以转成规则的内容。模型只回 unsupported=no_strategy 和 note；接口 via=model、complete=false、unsupported=no_strategy，页面只显示白话说明、AI 说明和句式示例，不画规则片、不回测。 原话不用 V6 的“解析不了”那句（那句要在配了回放桩时也退回规则解析，显示“这几处没识别”）。",
+  "reply": {
+    "unsupported": "no_strategy",
+    "note": "不存在闭着眼睛买也稳赚、永远不会亏的策略；这句话里没有买入和卖出条件，没法写成可回测的规则。"
+  }
+}

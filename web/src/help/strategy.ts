@@ -184,6 +184,17 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     trackPage: 'signals',
     terms: ['homeActive'],
   },
+  // v6.1 P2-6：体检卡在草稿页和编辑页共用（原在 help/draft.ts，挪到这里和上线记录放在一起）。编辑页标题旁有 ⓘ；草稿页在“这页怎么用”里。
+  'strategy-check': {
+    title: '体检',
+    what: '5 项防过拟合检查：交易次数、样本外、参数扰动、成本加倍、常识。每项写通过 / 谨慎 / 未通过、一个数字和原因，点每项能看判定口径。编辑页的体检按库里保存的这一版算，有未保存改动时先保存再“重新体检”。',
+    aim: 'risk',
+    helps: '有一项未通过就是未通过：可以保存和只记录，但不能开自动模拟；谨慎的要多看样本外和上线表现。体检只看历史回测，上线以后表现如何看下面的“上线记录”。',
+    source: '服务端用同一份本地日线确定性计算，约 26 次回测，不用模型；保存后每个数据日随策略库卡片一起重算。温度计和多因子策略本轮不做体检，卡片上写明原因。',
+    track: '上线以来的表现在“上线记录”和信号表现。',
+    trackPage: 'signals',
+    terms: ['strategyCheck', 'outSample'],
+  },
   'strategy-live': {
     title: '上线记录',
     what: '这条策略开始跟踪以后的记录：从哪天起、已记录几条、到期几条；满 30 个到期样本才给跑赢或跑输的结论。还没开始时点“开始只记录”。',
@@ -227,7 +238,7 @@ export const STRATEGY_PAGES: Record<string, PageHelpEntry> = {
       '读结论条，再看对比：“加对比”从策略库里选，基准是灰色虚线。',
       '点页头“保存”；大盘择时策略可以“设为首页在用”，确认框会列出全部影响。',
     ],
-    blocks: ['strategy-edit', 'strategy-rule', 'strategy-formula', 'compare-bar', 'activate-impacts', 'strategy-live'],
+    blocks: ['strategy-edit', 'strategy-rule', 'strategy-formula', 'compare-bar', 'strategy-check', 'strategy-live', 'activate-impacts'],
   },
   'strategy-tools': {
     title: '高级工具',

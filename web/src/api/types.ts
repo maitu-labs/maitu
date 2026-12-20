@@ -1751,6 +1751,14 @@ export type StrategyDraftResp = {
   configured: boolean
   generatedAt: string
   dataTo: string
+  /**
+   * v6.1 P2-1：模型判定这句话转不成规则（no_strategy：没有买卖条件；multi_target：要在多个标的之间切换）。
+   * 有值时 spec 是空规则、complete=false，页面只显示 unsupportedText（服务端给的白话）、AI 说明和句式示例，不画规则片、不回测。
+   */
+  unsupported?: 'no_strategy' | 'multi_target'
+  unsupportedText?: string
+  /** v6.1 P2-2：默认名称（标的 + 主要条件，不超过 14 个字），服务端生成，页面只读。 */
+  name?: string
 }
 export type StrategyCheckStatus = 'pass' | 'caution' | 'fail'
 export type StrategyCheckItem = {
@@ -1783,9 +1791,15 @@ export type StrategyCheckResult = {
   specVersion?: string
   persisted?: boolean
   elapsedMs?: number
+  /** v6.1 P2-2：草稿体检（不带 key）时这一版的默认名称；手改规则片的版本从这里取名。 */
+  name?: string
 }
 export type StrategyCheckBody = { kind: 'rule' | 'rotation'; spec: CustomSpec | RotationSpec; attempt?: number; origin?: { type: 'ai'; dataTo?: string } } | { key: string }
 export type StrategyDraftSaveBody = {
   kind: 'rule' | 'rotation'; name: string; spec: CustomSpec | RotationSpec
   origin?: { type?: 'ai'; text?: string; model?: string; generatedAt?: string; dataTo?: string }
 }
+
+// ---- v6.1 P2-9：GET /api/version ----
+/** 构建时注入的版本号、提交号、构建时间；engine 是分析库引擎（duckdb | sqlite）。本地编译时是 dev / none / unknown。 */
+export type VersionInfo = { version: string; commit: string; buildDate: string; engine: string }

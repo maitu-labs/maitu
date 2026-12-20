@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  autoName, busyText, changeText, conclusionParts, DRAFT_CHIPS, editorCollapsed, MAX_VERSIONS, modeText, nextSeq, parseDraftQuery, pushVersion, versionFromStrategy, versionVia, baseSaveState,
+  busyText, defaultDraftName, draftUnsupported, changeText, conclusionParts, DRAFT_CHIPS, editorCollapsed, MAX_VERSIONS, modeText, nextSeq, parseDraftQuery, pushVersion, versionFromStrategy, versionVia, baseSaveState,
   ruleShort, saveBody, saveLabel, saveRequest, specDiff, versionCells, versionFromDraft,
 } from './draftModel.ts'
 
@@ -134,8 +134,29 @@ test('save body: AI chain carries model and type, rules-only does not', () => {
   assert.equal(ai.origin.type, 'ai')
   assert.equal(ai.origin.model, 'replay')
   assert.equal(ai.origin.dataTo, '2026-12-18')
-  assert.equal([...autoName('沪深300 000300：收盘价站上 120 日均线时买入；收盘价跌破 120 日均线时卖出；亏损 8% 止损。')].length, 40)
-  assert.equal(autoName('短的。'), '短的')
+})
+
+const draftResp = (patch = {}) => ({ kind: 'rule', spec: rule(), summary: 's', via: 'model', ignored: [], warnings: [], complete: true, configured: true, model: 'replay', generatedAt: '2026-12-19', dataTo: '2026-12-18', ...patch })
+
+test('v6.1 P2-2 default name comes from the server: check name first, then the draft name, never a cut summary', () => {
+  const v1 = versionFromDraft(1, draftResp({ name: '沪深300 站上120日线' }), null)
+  assert.equal(v1.name, '沪深300 站上120日线')
+  assert.equal(defaultDraftName(v1), '沪深300 站上120日线')
+  // 手改规则片的版本：体检回来前沿用上一版的名称，回来后用体检给的。
+  const edited = { ...v1, id: 2, via: 'edit', resp: undefined }
+  assert.equal(defaultDraftName(edited), '沪深300 站上120日线')
+  assert.equal(defaultDraftName({ ...edited, check: { name: '沪深300 站上60日线' } }), '沪深300 站上60日线')
+  assert.equal(defaultDraftName({ ...v1, name: undefined }), '我的策略')
+  assert.equal(defaultDraftName(undefined), '')
+})
+
+test('v6.1 P2-1 unsupported draft: server wording plus AI note, null for a normal draft', () => {
+  assert.equal(draftUnsupported(draftResp()), null)
+  assert.equal(draftUnsupported(null), null)
+  const none = draftUnsupported(draftResp({ unsupported: 'no_strategy', unsupportedText: '这句话里没有可以回测的买卖规则。', note: '不存在稳赚不赔的策略', complete: false }))
+  assert.deepEqual(none, { text: '这句话里没有可以回测的买卖规则。', note: '不存在稳赚不赔的策略' })
+  assert.match(draftUnsupported(draftResp({ unsupported: 'multi_target', note: undefined })).text, /没有可以回测/)
+  assert.equal(draftUnsupported(draftResp({ unsupported: 'multi_target', note: undefined })).note, '')
 })
 
 test('busy text uses the words the review script waits on, and is empty when idle', () => {

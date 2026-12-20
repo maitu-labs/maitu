@@ -49,6 +49,7 @@ func TestOptionalResearchModelDraft(t *testing.T) {
 		"两个 JSON 对象": valid + "\n" + valid,
 		"未知规则":       strings.Replace(valid, `"roe"`, `"unknown"`, 1),
 		"轮动输出":       `{"kind":"rotation","rotation":{"universe":["510300","159915"],"lookback":20,"top":1}}`,
+		"无可识别策略":     `{"unsupported":"no_strategy","note":"没有买卖条件"}`,
 	}
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,12 +93,13 @@ func TestOptionalResearchModelDraft(t *testing.T) {
 		{"普通围栏", 200, `"type":"roe"`},
 		{"附加字段", 400, "含未知字段 comment"},
 		{"插件字段", 400, "含不允许的 plugin 字段"},
-		{"前后有说明", 400, "不是 JSON 对象"},
-		{"非法 JSON", 400, "JSON 格式不对"},
-		{"数组", 400, "不是 JSON 对象"},
-		{"两个 JSON 对象", 400, "JSON 格式不对"},
+		{"前后有说明", 400, "没有按规则格式输出"},
+		{"非法 JSON", 400, "规则格式不完整"},
+		{"数组", 400, "没有按规则格式输出"},
+		{"两个 JSON 对象", 400, "规则格式不完整"},
 		{"未知规则", 400, "不在白名单"},
 		{"轮动输出", 400, "轮动策略"},
+		{"无可识别策略", 400, "没有可以回测的买卖规则"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

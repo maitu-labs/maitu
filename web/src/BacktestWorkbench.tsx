@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { PanelLeftClose, PanelLeftOpen, SlidersHorizontal } from 'lucide-react'
 import type { Workbench } from './backtestRoute'
+import { HelpTip } from './ui/HelpTip'
 // v6-W6：工作台也会在策略编辑页、高级工具页里单独出现，骨架样式由组件自己引入（原来只有回测页引入）。
 import './pages/strategy/strategy.css'
 
@@ -38,6 +39,7 @@ export function BacktestWorkbench({ workbench, paramsTitle, paramsActions, param
         <div className="bt-workbench-params-head">
           <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden />
           <span className="min-w-0 truncate">{paramsTitle}</span>
+          <HelpTip helpKey="backtest-workbench" label="参数与结果" />
           <div className="bt-workbench-params-actions">
             {paramsActions}
             <button type="button" className="btn btn-ghost h-7 px-1.5" aria-controls={paramsId} aria-expanded={isOpen} title="收起参数栏，结果区占满宽度" aria-label="收起参数栏"

@@ -17,6 +17,7 @@ import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { multiFactorReport } from './researchReports'
 import { ErrorState } from './ui/StateViews'
 import { BacktestWorkbench } from './BacktestWorkbench'
+import { ResultTabs } from './ui/ResultTabs'
 import { DateField } from './ui/TimeDateField'
 import type { WorkbenchEdit } from './pages/strategy/edit/editModel'
 
@@ -51,6 +52,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [openRebalance, setOpenRebalance] = useState<string>('')
+  const [resultTab, setResultTab] = useState<'nav' | 'yearly' | 'rebalances'>('nav')
   const abort = useRef<AbortController | null>(null)
   useEffect(() => () => abort.current?.abort(), [])
   // 页头的保存按当前 spec（权重去掉 0）提交：每次改动都报给编辑页。
@@ -206,6 +208,11 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
             action={backfill.action} />
           {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
           {edit.compare}
+          {/* v6.1 P2-3：净值、分年度、逐期调仓明细（月频 5 年就有 60 行）原来一路平铺，改成标签页，只显示选中的一块。 */}
+          <ResultTabs label="多因子回测结果" value={resultTab} onChange={setResultTab} tabs={[
+            { key: 'nav', label: '净值对比' }, { key: 'yearly', label: '分年度' }, { key: 'rebalances', label: `逐期调仓明细（${result.rebalances.length} 期）` },
+          ]} />
+          {resultTab === 'nav' && <>
           <section className="panel space-y-2 p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <strong>净值对比沪深300</strong>
@@ -219,15 +226,20 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
             {navOption && <EChart option={navOption} height={380} />}
             {result.warnings.length > 0 && <ul className="m-0 list-disc pl-5 text-xs text-[var(--ink-3)]">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
           </section>
+          </>}
+          {resultTab === 'yearly' && <>
           <section className="panel space-y-2 p-3">
             <strong>分年度收益</strong>
             <div className="table-scroll"><table className="table static"><thead><tr><th>年份</th><th className="num">组合</th><th className="num">沪深300</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
               {result.yearly.map((y) => <tr key={y.year}><td>{y.year}</td><td className="num mono">{signedPct(y.return)}</td><td className="num mono">{signedPct(y.benchmark)}</td><td className="num mono">{signedPct(y.excess)}</td><td className="num mono">{signedPct(y.maxDD)}</td></tr>)}
             </tbody></table></div>
           </section>
+          </>}
+          {resultTab === 'rebalances' && <>
           <section className="panel space-y-2 p-3">
             <strong>逐期调仓明细</strong>
-            <div className="table-scroll"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>未成交</th><th>入选（得分 · 行业 · 权重）</th></tr></thead><tbody>
+            {/* v6.1 P2-3：月频 6 年就有 72 行，表在框里滚动（新的在上），整页不再被这张表撑到三屏。 */}
+            <div className="table-scroll max-h-[480px] overflow-y-auto"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>未成交</th><th>入选（得分 · 行业 · 权重）</th></tr></thead><tbody>
               {[...result.rebalances].reverse().map((r) => (
                 <tr key={r.decision}>
                   <td className="mono nowrap">{r.decision}</td>
@@ -250,6 +262,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
               ))}
             </tbody></table></div>
           </section>
+          </>}
         </>
       )}
     </BacktestWorkbench>

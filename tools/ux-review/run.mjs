@@ -439,10 +439,12 @@ async function dataCompleteness(context) {
       return { error: String(err?.message || err).slice(0, 80) }
     }
   }
-  const [freshness, quality, stats, overview, watch, aiConfig] = await Promise.all([
-    get('/api/data/freshness'), get('/api/quality'), get('/api/stocks/stats'), get('/api/overview'), get('/api/stocks/watch'), get('/api/ai/config'),
+  const [freshness, quality, stats, overview, watch, aiConfig, build] = await Promise.all([
+    get('/api/data/freshness'), get('/api/quality'), get('/api/stocks/stats'), get('/api/overview'), get('/api/stocks/watch'), get('/api/ai/config'), get('/api/version'),
   ])
   return {
+    // v6.1 P2-9：被评审实例自己报的版本号和提交号（旧版本没有这个接口时为 null）。
+    build: build.error || !build.commit ? null : { version: build.version, commit: build.commit },
     // v4 P0：AI 相关场景（S15、S16）在没配模型时按规则版验收，报告开头写明（不含任何密钥字段）。
     aiConfigured: aiConfig.error ? null : aiConfig.effectiveConfigured === true,
     domains: (freshness.domains ?? []).map((d) => ({ name: d.name, status: d.status, latest: d.latest, covered: d.covered, total: d.total })),
@@ -463,7 +465,8 @@ function writeOutputs(startedAt, completeness, results) {
     startedAtShanghai: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`,
     marketPhase: marketPhase(startedAt),
     viewport: `${VW}x${VH}`, themes: THEMES, fresh: FRESH, allowWrite: ALLOW_WRITE, aiStub: AI_STUB,
-    target: env.UX_TARGET_LABEL || '', // 被评审版本的说明（如镜像标签），只写版本，不写地址
+    // 被评审版本的说明（如镜像标签），只写版本，不写地址；没给时用实例 /api/version 报的版本号和提交号。
+    target: env.UX_TARGET_LABEL || (completeness?.build ? `${completeness.build.version} · ${completeness.build.commit}` : ''),
     completeness, results,
   }
   writeFileSync(join(OUT, 'results.json'), JSON.stringify(run, null, 2))

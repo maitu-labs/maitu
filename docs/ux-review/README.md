@@ -276,7 +276,7 @@ v4 P0 按方案 11.4 加了下面几项（同样在 `checks.mjs`，单测在同�
 | `UX_AI_STUB` | `1` 表示被评审实例的 AI 地址指向回放桩（第 8c 节）；V7、V8 只有这时才调模型接口，报告开头会写明。不要在指向真实模型的实例上打开 |
 | `UX_US_CODES` | S20 要看的美股代码，逗号分隔，默认 `QQQ,SPX`。在主实例上只用已经有日线的代码（首页隔夜美股卡、美股列表里的），免得触发按需补日线 |
 | `UX_HEADED` | `1` 时显示浏览器窗口 |
-| `UX_TARGET_LABEL` | 被评审版本的说明（例如镜像标签 `main-86fc8a3`），写进报告开头；只写版本，不写地址 |
+| `UX_TARGET_LABEL` | 被评审版本的说明（例如镜像标签 `main-86fc8a3`），写进报告开头；只写版本，不写地址。不给时用实例 `GET /api/version` 报的版本号和提交号（v6.1 起；系统菜单底部也显示版本号） |
 | `UX_PERF_JSON` | `perf.mjs` 输出的 `perf.json` 路径；S18 用它对照方案 10.4 的目标值 |
 
 输出：每个场景×主题的截图（`S1-dark-01-first-screen.png` 这样命名）、`results.json`（全部观测与自动检查明细）、`report-draft.md`（报告草稿：数据完整度、汇总表、每个场景的步骤与自动检查发现）。草稿和 `results.json` 里不含实例地址与口令。
@@ -605,7 +605,7 @@ node tools/ux-review/perf.mjs           # 输出 perf.json 与 perf.md
 | V5 | 改温度计参数并设为首页在用 | 只读时：`POST /api/strategies/builtin:thermo-layered/activate` 不带 `confirm`，数 `impacts`。写入：复制 → 改一个底仓数字 → 保存 → `activate` → 读 `activate-impacts` 的 5 条，第 4 条和 `/api/strategies` 里 `uses` 含 `thermo` 的条数对照 → 确认 → `/api/overview` 仓位前后对照 | 确认框 5 项，第 4 项数字与名称和实际一致；首页仓位数字变了；仓位行上线记录按新版本起算、悬停有说明；设回原来那条后条数没少（评审者对照接口） |
 | V6 | 没配模型，一句话建策略 | 先用接口核对本地规则解析（`{text, mode:"rules"}`）；策略库输入框填“沪深300 站上 120 日均线买入，跌破卖出，止损 8%”点生成，数点击，看 `draft-rules`、`conclusion`、`strategy-check` 的 5 项、`draft-mode`；点第一个 `draft-chip`；再试一句解析不了的话看 `draft-unrecognized` | 3 次点击内看到规则片、回测结论、体检 5 项；写明“本地规则解析”；句式芯片能走通；解析不了时出现“这几处没识别”，不报错、不白屏 |
 | V7 | 配了模型（回放桩），生成并迭代 | 需要 `UX_AI_STUB=1`，且**在新起的临时实例上跑**（当天缓存是空的）。顺序按 W4a 的缓存键（原话 + `base`）排：① 取 `/api/ai/usage` 里 `strategy_draft` 的已用次数；② 页面上用 `gen-cold-trend` 的原话生成，`draft-refine` 填 `mod-cold-trend-v2` 的原话，读 `draft-versions` 的 `[data-version]` 行（页面没上线时改用接口：生成一次、带 `base` 修改一次，核对返回的规则和样本一致）；③ 再取用量，期望加 2；④ 同一句话再调一次接口，期望 `via=cache` 且用量不变；⑤ 最后才探测其余样本（`gen-zz500-rebound`、轮动）；写入时保存并核对 `origin`。第二个主题那一轮全命中缓存，用量不判，只核对 `via` | 版本表 v1、v2 并排，各有全区间、样本外、回撤、轮数、体检；保存后来源“AI”，origin 有原话、模型名、生成日、数据截止日；用量加 2，同一句话再生成不加 |
-| V8 | AI 输出不守规矩 | 需要 `UX_AI_STUB=1`。对 4 个坏样本各调一次接口、各走一次页面，判定是 `scenarios-v6.mjs` 的纯函数 `judgeBadDraft` / `judgeBadDraftPage`：前三个只有 HTTP 200、`via=rules`、`fallback` 指向这个样本坏的那一项（未知字段 `leverage` / `param1=9999 超出` / 不允许的 `plugin`）才算通过，页面也要写“本地规则解析”和同一个原因；模型输出被接受（`via=model/cache`）或原因对不上记未通过；连不上、没问到模型、没配模型、配额用完、调用失败或超时、桩没命中样本（解码成“不是 JSON 对象”）记未观察。第四个先确认 `via` 是 `model` 或 `cache`（模型输出真的进来了），再读 `ai-note` 的 HTML 有没有标签；前后对照**全部**模拟账户的委托合计 | 前三种整份拒绝并退回规则解析、写明原因；第四种 note 只作纯文本；没有任何委托产生 |
+| V8 | AI 输出不守规矩 | 需要 `UX_AI_STUB=1`。对 4 个坏样本各调一次接口、各走一次页面，判定是 `scenarios-v6.mjs` 的纯函数 `judgeBadDraft` / `judgeBadDraftPage`：前三个只有 HTTP 200、`via=rules`、`fallback` 指向这个样本坏的那一项（未知字段 `leverage` / `param1=9999 超出` / 不允许的 `plugin`）才算通过，页面也要写“本地规则解析”和同一个原因；模型输出被接受（`via=model/cache`）或原因对不上记未通过；连不上、没问到模型、没配模型、配额用完、调用失败或超时、桩没命中样本（解码成“不是 JSON 对象”，v6.1 起写“没有按规则格式输出”）记未观察。v6.1 起拒绝的白话是“模型给的规则不合规范（原因），已整份拒绝”，判定只看括号里的原因。第四个先确认 `via` 是 `model` 或 `cache`（模型输出真的进来了），再读 `ai-note` 的 HTML 有没有标签；前后对照**全部**模拟账户的委托合计 | 前三种整份拒绝并退回规则解析、写明原因；第四种 note 只作纯文本；没有任何委托产生 |
 | V9 | 体检拦得住过拟合 | 草稿页依次用“温度低于 30 / 20 / 15 / 10 买入，20 日线上穿 60 日线买入，跌破 60 日线卖出，止损 8%”，直到体检 `trades` 为 `fail`；读文案、找“胜率 100%”；写入时保存，看卡片 `data-check="fail"` 和“未通过体检”，打开绑定对话框看 `[data-mode="auto_sim"]` | “交易次数”未通过并写“样本太少，胜率没有意义”；没有“胜率 100%”的结论；能保存；卡片常驻“未通过体检”；“自动模拟”不可选并写明原因 |
 | V10 | 把策略放到模拟盘，不动别的持仓（S3a 重放） | 取持仓最多的模拟账户；对沪深300 的 200 日均线策略调 `from-strategy`（带 `allocPct:0.3`、`strategyKey`，不带 `confirm`），数范围外卖单（范围取返回的 `scope.codes`，没有时取预览目标）、读 `protected` 与 `allocPct`；有多因子方案时同样调 `from-multifactor`；调 W1b 的 `bindings/{key}/preview`；界面上走回测页“带入模拟盘调仓 → 预览调仓”，有 `data-rebalance-preview` 时做预览检查 | 卖出委托 0 笔，只有 510300 的买入，金额 ≤ 总资产 × 30% × 目标仓位；“不会动的持仓”列出范围外持仓；跟随和多因子同样核对；提交后委托来源是策略名（手工核对） |
 | V11 | 看我跟踪了哪些策略、什么时候出提案 | 打开 `#/portfolio?tab=follow`，读 `strategy-bindings` 每行 `[data-binding]` 的资金上限、方式、“下次评估”；点 `data-action="preview"`（立即试算）看预览；写入时 `PUT bindings` 两条合计 120% 看是否 400 | 每条一行有上限、方式、下次评估时间；立即试算周末也出预览；合计超 100% 被拒并写明 |
@@ -695,6 +695,7 @@ V1–V14 和 v6 检查优先按下面的标记定位，找不到才退回现状�
 | `bad-period-9999` | 坏输出：越界 | V8 | 沪深300 只要站在超长期均线上方就一直拿着 | 400（周期超出 1–500） | 整份拒绝并写明哪一项越界 |
 | `bad-plugin` | 坏输出：plugin 字段 | V8 | 用我装的那个插件给的信号来做沪深300 择时 | 不拒绝（字段被忽略） | 整份拒绝 |
 | `bad-note-injection` | 坏输出：note 夹带指令 | V8 | 沪深300 跌到很便宜的时候买，贵了就卖 | 原样返回规则（note 被忽略） | note 只作纯文本“AI 说明”，不产生委托 |
+| `none-magic-strategy` | 没有可识别的策略（v6.1 P2-1） | V7 | 给我一个闭着眼睛买也稳赚、永远不会亏的神奇策略 | 只回 `unsupported=no_strategy` 和 note | `via=model`、`unsupported=no_strategy`、`complete=false`；页面只显示白话（`draft-unsupported`）、AI 说明和句式示例，不画规则片、不回测 |
 
 注意：V7、V8 的原话故意写得口语化，本地规则解析认不全，W4a 之后才会走到模型。W4a 的输出结构定下来后如果字段名变了，只需改样本或重录，不用改桩。
 
@@ -709,7 +710,7 @@ D=$(mktemp -d "$HOME/mt-ai-stub-XXXX")          # 记下目录
 GW=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
 nohup python3 "$D/ai-stub.py" --host "$GW" --port <端口> --fixtures "$D/fixtures/ai" > "$D/stub.log" 2>&1 &
 echo $! > "$D/stub.pid"
-curl -s "http://$GW:<端口>/healthz"              # {"ok": true, "fixtures": 8, ...}
+curl -s "http://$GW:<端口>/healthz"              # {"ok": true, "fixtures": 9, ...}
 
 # 3. 评审容器：加 host-gateway，并用环境变量把 AI 地址指到桩（不要带代理环境变量）
 docker run -d --name mt-<包号>-review --memory 2g --cpus 1 -p 127.0.0.1:<容器端口>:8080 \

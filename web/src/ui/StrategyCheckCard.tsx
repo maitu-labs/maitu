@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Info } from 'lucide-react'
 import type { StrategyCheckItem, StrategyCheckResult, StrategyCheckSummary } from '../api/types'
 import { HoverTip } from './Term'
+import { HelpTip } from './HelpTip'
 import './strategyCheck.css'
 
 // v6-W4b（方案 4.7、6.3）：策略体检卡。只负责展示：接口当次返回的结果（草稿页）和库里存的 item.check（W7 挂到编辑页）都能直接传进来。
@@ -39,7 +40,7 @@ export function normalizeCheck(raw: StrategyCheckSummary | StrategyCheckResult |
 }
 
 /** 体检卡。check 为 null 表示还没体检；loading 时显示“体检中…”。action 放在标题行右侧（编辑页的“重新体检”）。 */
-export default function StrategyCheckCard({ check, loading = false, error = '', onRetry, action, note }: {
+export default function StrategyCheckCard({ check, loading = false, error = '', onRetry, action, note, help = false }: {
   check: StrategyCheckResult | null | undefined
   loading?: boolean
   error?: string
@@ -47,12 +48,18 @@ export default function StrategyCheckCard({ check, loading = false, error = '', 
   action?: ReactNode
   /** 标题行下的一句说明（编辑页有未保存改动时写“这是已保存版本的体检”）。 */
   note?: string
+  /**
+   * v6.1 P2-6：标题旁的 ⓘ（help/strategy.ts 的 strategy-check）。编辑页打开；草稿页的面板都还没有 ⓘ（帮助在页头“这页怎么用”里），
+   * 只给体检卡加一个会让评审脚本把草稿页从“未接入”判成“部分覆盖”，所以草稿页先不打开。
+   */
+  help?: boolean
 }) {
   const status = check?.status ?? 'none'
   return (
     <section className="panel p-3 strategy-check" data-ux-block="strategy-check" data-check={status} aria-label="策略体检" aria-busy={loading || undefined}>
       <header className="strategy-check-head">
         <strong>体检</strong>
+        {help && <HelpTip helpKey="strategy-check" label="体检" />}
         {check && <span className={`check-chip check-${status}`}>{CHECK_STATUS_LABEL[status] ?? status}</span>}
         {check?.headline && <span className="strategy-check-headline">{check.headline}</span>}
         {loading && <span className="text-sm text-[var(--ink-2)]" role="status">体检中…</span>}

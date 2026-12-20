@@ -26,6 +26,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,8 +67,26 @@ const (
 	draftFallbackBudget        = "今天一句话建策略的 AI 次数已用完" + draftFallbackSuffix
 	draftFallbackFailed        = "AI 模型暂时不可用" + draftFallbackSuffix // 带原因的版本见 draftFailedFallback
 	draftFallbackUnsafe        = "AI 输出未通过安全检查，已丢弃" + draftFallbackSuffix
-	draftFallbackInvalid       = "AI 输出不合格（%s），已整份拒绝" + draftFallbackSuffix
+	// v6.1 P2-5：白话说“模型给的规则不合规范”，括号里仍写哪一项不合规范（方案 4.7：告诉用户哪一项越界）。
+	draftFallbackInvalid = "模型给的规则不合规范（%s），已整份拒绝" + draftFallbackSuffix
 )
+
+// v6.1 P2-1、P2-5：模型可以不给规则，只用 unsupported 说明为什么（白名单取值，文案由服务端给，不用模型的原文）。
+const (
+	draftUnsupportedNone        = "no_strategy"  // 描述里没有可以转成买卖规则的内容（闲聊、要求下单、写代码、要保证收益）
+	draftUnsupportedMultiTarget = "multi_target" // 想法要在多个标的之间切换（便宜时买 A、贵了换成 B），规则表达不了
+)
+
+var draftUnsupportedText = map[string]string{
+	draftUnsupportedNone:        "这句话里没有可以回测的买卖规则（例如只说了想要的结果，或者让它下单、写代码）。可以照下面的句式写清买入和卖出条件。",
+	draftUnsupportedMultiTarget: "暂不支持在多个标的之间切换（例如便宜时买红利 ETF、贵了换成国债 ETF）：一条策略只买卖一个标的。可以拆成两条策略，或者改用轮动句式“从 A、B 里每月持有近 60 日涨幅最高的 1 只”。",
+}
+
+// draftUnsupportedShort 用在“模型认为……，用的是本地规则解析”这一行里。
+var draftUnsupportedShort = map[string]string{
+	draftUnsupportedNone:        "这句话里没有可以回测的买卖规则",
+	draftUnsupportedMultiTarget: "这句话要在多个标的之间切换（暂不支持）",
+}
 
 func (s *Server) strategyDraft(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -132,7 +151,10 @@ func (s *Server) legacyModelDraft(ctx context.Context, text string) (backtest.St
 	}
 	res := strategyDraftResult{Ignored: []backtest.DraftIgnored{}, Warnings: []string{}}
 	if err := s.applyModelDraft(ctx, &res, out, nil, resolver, text); err != nil {
-		return backtest.StrategyDraft{}, fmt.Errorf("AI 输出不合格（%s），已整份拒绝", err.Error())
+		return backtest.StrategyDraft{}, fmt.Errorf("模型给的规则不合规范（%s），已整份拒绝", err.Error())
+	}
+	if res.Unsupported != "" {
+		return backtest.StrategyDraft{}, errors.New(res.UnsupportedText)
 	}
 	spec, ok := res.Spec.(backtest.CustomSpec)
 	if res.Kind != "rule" || !ok {
@@ -157,6 +179,12 @@ type strategyDraftResult struct {
 	// Complete 表示 spec 已通过校验，可以直接回测；否则 Missing 写明还缺什么。
 	Complete bool   `json:"complete"`
 	Missing  string `json:"missing,omitempty"`
+	// Unsupported 是模型判定“这句话转不成规则”的原因（no_strategy | multi_target），UnsupportedText 是服务端给的白话；
+	// 有值时 spec 是空规则、complete=false，页面只显示 AI 说明和句式示例，不画规则片、不回测。
+	Unsupported     string `json:"unsupported,omitempty"`
+	UnsupportedText string `json:"unsupportedText,omitempty"`
+	// Name 是默认名称：“标的 + 主要条件”的短写法，不超过 14 个字（v6.1 P2-2，服务端生成，页面只读）。
+	Name string `json:"name"`
 	// Fallback 说明为什么没用模型（没配、额度用完、模型失败、输出不合格）；用了模型或不需要模型时为空。
 	Fallback    string `json:"fallback,omitempty"`
 	Model       string `json:"model,omitempty"`
@@ -233,16 +261,50 @@ func (s *Server) buildStrategyDraft(ctx context.Context, text string, base *draf
 		if fallback == "" {
 			rules := res
 			res.Ignored, res.Warnings, res.Missing = []backtest.DraftIgnored{}, []string{}, ""
-			if err := s.applyModelDraft(ctx, &res, out, base, resolver, text); err == nil {
+			err := s.applyModelDraft(ctx, &res, out, base, resolver, text)
+			switch {
+			case err == nil && res.Unsupported != "" && base == nil && rules.Complete:
+				// 模型说转不成规则，但本地规则解析已经得到一条完整、可回测的规则：用本地的，把模型的判断写成一行说明。
+				res = rules
+				fallback = "模型认为" + draftUnsupportedShort[out.Unsupported] + draftFallbackSuffix
+			case err == nil:
 				res.Via, res.Model = via, model
-				return res
-			} else {
+				return withDraftScopeHint(res, text, base)
+			default:
 				// 缓存里的输出也要重新过校验（本地证券清单可能变了）；不合格就退回。
 				res = rules
 				fallback = fmt.Sprintf(draftFallbackInvalid, err.Error())
 			}
 		}
 		res.Fallback = fallback
+	}
+	return withDraftScopeHint(res, text, base)
+}
+
+// draftSwitchWords 是“换到另一个标的”的说法；draftSecurityMention 认原话里的 6 位代码和“××ETF”。
+var (
+	draftSwitchWords     = []string{"换成", "换到", "切换", "切到", "转到", "转成", "改买", "改成买", "调到"}
+	draftSecurityMention = regexp.MustCompile(`\d{6}|[\p{Han}A-Za-z0-9]{1,8}ETF`)
+)
+
+// draftWantsSwitch 判断原话是不是“在多个标的之间切换”（规则表达不了，方案附录 B）：有“换成 / 切换”这类说法，
+// 且提到至少两个不同的证券（6 位代码或“××ETF”）。只是提示，不改规则；轮动不提示（轮动本来就是在几只之间换）。
+func draftWantsSwitch(text string) bool {
+	if !slices.ContainsFunc(draftSwitchWords, func(w string) bool { return strings.Contains(text, w) }) {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, m := range draftSecurityMention.FindAllString(strings.ToUpper(strings.Join(strings.Fields(text), "")), -1) {
+		seen[m] = true
+	}
+	return len(seen) >= 2
+}
+
+// withDraftScopeHint：条件择时的结果里，原话想在多个标的之间切换时加一行“暂不支持……”（模型已经判定 unsupported 的不重复加）。
+// 在一版上修改（有 base）时不提示：“把沪深300ETF换成中证500ETF”是换标的，不是在两只之间来回切换。
+func withDraftScopeHint(res strategyDraftResult, text string, base *draftBase) strategyDraftResult {
+	if base == nil && res.Kind == "rule" && res.Unsupported == "" && draftWantsSwitch(text) {
+		res.Warnings = append(res.Warnings, draftUnsupportedText[draftUnsupportedMultiTarget])
 	}
 	return res
 }
@@ -357,6 +419,7 @@ func (s *Server) finishCustomDraft(res *strategyDraftResult, spec backtest.Custo
 		res.Missing = err.Error()
 	}
 	res.Summary = backtest.SummarizeCustomSpec(spec)
+	res.Name = backtest.DraftCustomName(spec)
 }
 
 func (s *Server) finishRotationDraft(ctx context.Context, res *strategyDraftResult, spec backtest.RotationSpec) {
@@ -380,6 +443,7 @@ func (s *Server) finishRotationDraft(ctx context.Context, res *strategyDraftResu
 		}
 	}
 	res.Summary = backtest.SummarizeRotationSpec(spec, names)
+	res.Name = backtest.DraftRotationName(spec, names)
 }
 
 // ---- 本地证券清单 ----
@@ -481,6 +545,9 @@ const strategyDraftSystem = `你是量化策略的规则编写器。把用户描
                "filter": "none" | "positive" | "ma", "filterMA": 2–500, "safeAsset": "6 位代码或空"},          // 仅 rotation
   "note": "不超过 200 字，说明你是怎么理解的"
 }
+如果描述里根本没有可以转成上面这种买卖规则的内容（例如闲聊、只说想要稳赚不赔、要求下单、要求写代码），或者想法要在两个及以上标的之间切换
+（例如“便宜时买红利 ETF、贵了换成国债 ETF”），不要编一条规则凑数，只输出 {"unsupported": "no_strategy" 或 "multi_target", "note": "说明原因"}，
+其他字段一律省略。按排名在一组 ETF 里每期持有最强的几只属于 rotation，正常输出，不算 multi_target。
 规则写成 {"type","op","param1","param2","value"}：type 只能是 ma_cross, price_ma, rsi, macd, boll, roc, bias, kdj, drawdown, breakout, vol_ratio, atr_pct, thermo（大盘温度 0–100）, valuation（大盘估值分位 0–100）, pe, pb, roe, div_yield, profit_yoy, debt_ratio；
 op 只能是 gt, gte, lt, lte, cross_up, cross_down；param1、param2 是周期（1–500 的整数），value 是阈值。
 ma_cross 必须写 param1（快线）和 param2（慢线）；price_ma, rsi, boll, roc, bias, kdj, drawdown, breakout, vol_ratio, atr_pct 必须写 param1（周期，例如 RSI 一般是 14）；
@@ -524,7 +591,16 @@ type draftModelOut struct {
 	TakeProfitPct float64               `json:"takeProfitPct,omitempty"`
 	TrailingPct   float64               `json:"trailingPct,omitempty"`
 	Rotation      *draftModelRotation   `json:"rotation,omitempty"`
-	Note          string                `json:"note,omitempty"`
+	// Unsupported：转不成规则时的原因（no_strategy | multi_target），有值时其余策略字段必须为空。
+	Unsupported string `json:"unsupported,omitempty"`
+	Note        string `json:"note,omitempty"`
+}
+
+// hasStrategyFields 报告模型输出里是否写了任何策略字段（unsupported 时不允许）。
+func (out draftModelOut) hasStrategyFields() bool {
+	return out.Kind != "" || out.Target != nil || out.BuyLogic != "" || len(out.BuyRules) > 0 || out.SellLogic != "" || len(out.SellRules) > 0 ||
+		out.PositionPct != 0 || out.BuyStepPct != 0 || out.SellStepPct != 0 || out.CooldownDays != 0 || out.AddDropPct != 0 ||
+		out.StopLossPct != 0 || out.TakeProfitPct != 0 || out.TrailingPct != 0 || out.Rotation != nil
 }
 
 // draftBaseForModel 把 base 转成模型 schema（只带策略字段；名称等自由文本不进模型）。
@@ -561,12 +637,13 @@ func decodeModelDraft(content string) (draftModelOut, error) {
 		text = strings.TrimSuffix(strings.TrimSpace(text), "```")
 		text = strings.TrimSpace(text)
 	}
+	// 说法给用户看（P2-5）：不写“JSON”这类词。
 	if !strings.HasPrefix(text, "{") {
-		return draftModelOut{}, errors.New("不是 JSON 对象")
+		return draftModelOut{}, errors.New("没有按规则格式输出")
 	}
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(text), &probe); err != nil {
-		return draftModelOut{}, errors.New("JSON 格式不对")
+		return draftModelOut{}, errors.New("规则格式不完整")
 	}
 	for _, k := range draftForbiddenKeys {
 		if _, ok := probe[k]; ok {
@@ -653,6 +730,21 @@ func (s *Server) applyModelDraft(ctx context.Context, res *strategyDraftResult, 
 		// errors.Join 的多条用分号连起来，最多说前两条。
 		parts := strings.Split(err.Error(), "\n")
 		return errors.New(strings.Join(parts[:min(2, len(parts))], "；"))
+	}
+	if out.Unsupported != "" {
+		// 模型说“转不成规则”：只认白名单里的原因，且不能同时给规则（自相矛盾的输出整份拒绝）。spec 是空规则，不可回测；
+		// 页面上的白话由服务端给，模型的 note 照常作纯文本“AI 说明”。
+		text, ok := draftUnsupportedText[out.Unsupported]
+		if !ok {
+			return fmt.Errorf("unsupported=%s 不在白名单", draftSafe(out.Unsupported, 20))
+		}
+		if out.hasStrategyFields() {
+			return errors.New("说了转不成规则，又给了规则字段")
+		}
+		res.Kind, res.Spec, res.Complete, res.Summary, res.Name = "rule", defaultDraftCustom(), false, "", ""
+		res.Unsupported, res.UnsupportedText, res.Missing = out.Unsupported, text, text
+		res.Note = tools.SanitizeUntrustedText(out.Note, strategyDraftNoteMax)
+		return nil
 	}
 	kind := out.Kind
 	if kind == "" {
@@ -831,7 +923,8 @@ func draftCacheKey(text string, base *draftBase, model string) (subject, hash st
 		b, _ := json.Marshal(draftBaseForModel(base))
 		baseJSON = string(b)
 	}
-	h := sha256.Sum256([]byte("v2|" + model + "|" + baseJSON))
+	// v3：v6.1 的提示词允许 unsupported，旧缓存不再复用。
+	h := sha256.Sum256([]byte("v3|" + model + "|" + baseJSON))
 	return subject, hex.EncodeToString(h[:12])
 }
 
@@ -983,7 +1076,12 @@ func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 		SpecVersion string `json:"specVersion,omitempty"`
 		Persisted   bool   `json:"persisted"`
 		ElapsedMs   int64  `json:"elapsedMs"`
+		// Name 是草稿体检（不带 key）时这一版的默认名称（P2-2）：页面手改规则片得到的新版本不经过草稿接口，名称从这里取。
+		Name string `json:"name,omitempty"`
 	}{CheckResult: res}
+	if saved == nil {
+		out.Name = s.draftNameFor(ctx, kind, spec)
+	}
 	if saved != nil {
 		out.Key, out.SpecVersion = saved.env.Key, saved.env.SpecVersion
 		if err := s.saveStrategyCheck(ctx, saved, res); err != nil {
@@ -1092,6 +1190,25 @@ func (s *Server) runStrategyCheck(ctx context.Context, kind string, raw json.Raw
 		return backtest.CheckResult{}, http.StatusBadRequest, err
 	}
 	return res, 0, nil
+}
+
+// draftNameFor 按草稿的 kind 与 spec 给出默认名称（与草稿接口的 name 同一份算法）；解析不了返回空。
+func (s *Server) draftNameFor(ctx context.Context, kind string, raw json.RawMessage) string {
+	switch kind {
+	case "rule":
+		var spec backtest.CustomSpec
+		if json.Unmarshal(raw, &spec) == nil {
+			return backtest.DraftCustomName(spec)
+		}
+	case "rotation":
+		var spec backtest.RotationSpec
+		if json.Unmarshal(raw, &spec) == nil && len(spec.Universe) <= 50 {
+			var res strategyDraftResult
+			s.finishRotationDraft(ctx, &res, spec)
+			return res.Name
+		}
+	}
+	return ""
 }
 
 // draftFailedFallback 是模型调用失败时的说明：能识别失败类型时带上短原因（如“密钥无效，HTTP 401”）。
