@@ -11,7 +11,7 @@ import (
 
 const AnalyticalEngine = "sqlite-fallback"
 
-func openAnalyticalDB(path string) (*sql.DB, error) {
+func openAnalyticalDB(path string, _ analyticalDB) (*sql.DB, error) {
 	dsn := path
 	if dsn == "" {
 		dsn = ":memory:"
@@ -31,3 +31,6 @@ func openAnalyticalDB(path string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	return db, nil
 }
+
+// analyticalSettings：SQLite 回退没有 DuckDB 的内存与线程设置，不打印。
+func analyticalSettings(*sql.DB) string { return "" }
