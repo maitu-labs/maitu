@@ -288,6 +288,15 @@ func reservedKey(k string) bool { return slices.Contains(config.AIReservedBodyKe
 //   - 认不出的地址（自部署、代理）：默认不回传；服务商用 400 点名要 reasoning_content 时补上再发一次。
 // 实际发出的档位是关闭时一律不回传（思考没开，模型用不上）。
 
+// ReasoningOwner 标识产生一段思考的服务与模型（接口主机/模型 id）。会话里存下的思考只回传给同一个服务的同一个模型：
+// 换了模型或服务商后，旧模型的思考按“没有存下思考”处理。
+func ReasoningOwner(s Settings) string {
+	if s.Model == "" {
+		return ""
+	}
+	return strings.ToLower(hostOf(s.BaseURL)) + "/" + s.Model
+}
+
 // replaysHistoryReasoning 报告某方言是否按规则回传历史思考内容。
 func replaysHistoryReasoning(dialect string) bool {
 	switch dialect {

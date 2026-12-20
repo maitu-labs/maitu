@@ -252,42 +252,32 @@ const THINK_OPEN = '<think>'
 const THINK_CLOSE = '</think>'
 
 /**
- * 去掉模型夹带在正文里的思考块（v6 尾项；后端已剥过，这里兜底流式中途与旧会话）：
- * 成对的 <think>…</think> 去掉；只有开头没有结尾的（还在思考或被截断）从 <think> 起隐藏；
- * 前面没有 <think> 的孤立 </think>（模板预填了开头）连同之前的内容隐藏。
- * streaming 时末尾可能是标签开头的半截（例如 “<thi”）先不显示，等下一个增量再定。
+ * 去掉模型夹带在正文开头的思考块（v6 尾项；后端已剥过，这里兜底流式中途与旧会话）。规则与后端 SplitThink 相同，
+ * 只认模型输出格式，正文里正常提到这两个标签不剥：
+ * - 正文（去掉开头空白后）以 <think> 开头：到 </think> 为止隐藏；还没有 </think>（还在思考或被截断）整段隐藏；
+ * - 模板预填了 <think>、只有结尾标签：第一个 </think> 前面没有 <think>、前一个字符不是反引号、后面紧跟换行或就是结尾时，
+ *   连同之前的内容隐藏。
+ * streaming 时开头只有 <think> 的半截、或末尾可能是 </think> 的半截先不显示，等下一个增量再定。
  */
 export function stripThink(text: string, streaming = false): string {
   if (!text || !text.includes('<')) return text
-  let out = ''
-  let rest = text
-  let stripped = false
-  while (rest) {
-    const open = rest.indexOf(THINK_OPEN)
-    const close = rest.indexOf(THINK_CLOSE)
-    if (close >= 0 && (open < 0 || close < open)) {
-      out = ''
-      rest = rest.slice(close + THINK_CLOSE.length)
-      stripped = true
-    } else if (open >= 0) {
-      out += rest.slice(0, open)
-      const end = rest.indexOf(THINK_CLOSE, open + THINK_OPEN.length)
-      rest = end < 0 ? '' : rest.slice(end + THINK_CLOSE.length)
-      stripped = true
-    } else {
-      out += rest
-      rest = ''
+  const body = text.replace(/^\s+/, '')
+  if (body.startsWith(THINK_OPEN)) {
+    const end = body.indexOf(THINK_CLOSE, THINK_OPEN.length)
+    return end < 0 ? '' : body.slice(end + THINK_CLOSE.length).replace(/^\s+/, '')
+  }
+  if (streaming && THINK_OPEN.startsWith(body)) return ''
+  const close = text.indexOf(THINK_CLOSE)
+  if (close >= 0 && !text.slice(0, close).includes(THINK_OPEN) && text[close - 1] !== '`') {
+    const after = text.slice(close + THINK_CLOSE.length)
+    if (after === '' || after[0] === '\n' || after[0] === '\r') return after.replace(/^\s+/, '')
+  }
+  if (streaming && !text.includes(THINK_OPEN)) {
+    for (let n = THINK_CLOSE.length - 1; n > 1; n--) {
+      if (text.endsWith(THINK_CLOSE.slice(0, n))) return text.slice(0, text.length - n)
     }
   }
-  for (const tag of streaming ? [THINK_OPEN, THINK_CLOSE] : []) {
-    for (let n = tag.length - 1; n > 0; n--) {
-      if (out.endsWith(tag.slice(0, n))) {
-        out = out.slice(0, out.length - n)
-        break
-      }
-    }
-  }
-  return stripped ? out.replace(/^\s+/, '') : out
+  return text
 }
 
 /** 会话导出为 Markdown 文本。 */

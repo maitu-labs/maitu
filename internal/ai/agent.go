@@ -297,8 +297,9 @@ func (r *Runtime) chatTurnOnce(ctx context.Context, s Settings, msgs []Message, 
 	if stream && strings.Contains(strings.ToLower(c.resp.Header.Get("Content-Type")), "text/event-stream") {
 		filter := newThinkFilter(r.prefillsThink(s))
 		turn, err := parseStream(ctx, c, onDelta, st, filter)
+		_, _, orphan := splitThink(turn.Raw)
 		switch {
-		case filter.orphan:
+		case err == nil && orphan:
 			r.markPrefill(s)
 		case filter.implicitMiss:
 			r.unmarkPrefill(s) // 这次没思考：不再默认压住流开头，免得之后每次都等到结束才一次发出

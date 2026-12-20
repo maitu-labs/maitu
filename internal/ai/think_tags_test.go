@@ -12,11 +12,16 @@ func TestSplitThink(t *testing.T) {
 	for _, tc := range []struct{ in, visible, thought string }{
 		{"普通回答", "普通回答", ""},
 		{"<think>先想想\n</think>\n\n结论：偏高。", "结论：偏高。", "先想想"},
-		{"前言<think>中间</think>后文", "前言后文", "中间"},
-		{"<think>a</think>甲<think>b</think>乙", "甲乙", "a\nb"},
 		{"<think>思考被截断", "", "思考被截断"},
-		// 模板预填了 <think>：正文里只有结尾标签。
+		// 模板预填了 <think>：正文里只有结尾标签，后面紧跟换行或就是结尾。
 		{"模板预填的思考\n</think>\n\n回答", "回答", "模板预填的思考"},
+		{"只有思考</think>", "", "只有思考"},
+		// 只剥开头的思考块：正文里正常提到标签的不动。
+		{"<think>a</think>甲<think>b</think>乙", "甲<think>b</think>乙", "a"},
+		{"前言<think>中间</think>后文", "前言<think>中间</think>后文", ""},
+		{"`<think>` 和 `</think>` 是 Qwen3 的思考标签。", "`<think>` 和 `</think>` 是 Qwen3 的思考标签。", ""},
+		{"结束标签是 </think> 吗？是的。", "结束标签是 </think> 吗？是的。", ""},
+		{"用 `</think>`\n结束思考块", "用 `</think>`\n结束思考块", ""},
 	} {
 		visible, thought := SplitThink(tc.in)
 		if visible != tc.visible || strings.ReplaceAll(thought, "\n", "") != strings.ReplaceAll(tc.thought, "\n", "") {
@@ -49,11 +54,14 @@ func TestThinkFilterAcrossChunkBoundaries(t *testing.T) {
 		want     string
 	}{
 		{"<think>先想想</think>\n\n结论：偏高。", false, "结论：偏高。"},
-		{"前言<think>中间</think>后文", false, "前言后文"},
+		// 正文中间提到标签：原样放行。
+		{"前言<think>中间</think>后文", false, "前言<think>中间</think>后文"},
+		{"\n\n<think>开头的空白也认</think>答案", false, "答案"},
+		{"  <thi", false, "  <thi"},
 		{"没有标签，a<b 也照常显示 <thi", false, "没有标签，a<b 也照常显示 <thi"},
 		{"<think>思考被截断", false, ""},
 		// 没有记忆时孤立的 </think> 照发，由前端隐藏它之前的内容，最终正文由 SplitThink 剥干净。
-		{"思考</think>答案", false, "思考</think>答案"},
+		{"思考\n</think>\n答案", false, "思考\n</think>\n答案"},
 		// 记住了模板预填 <think> 的模型：思考整段压住不发。
 		{"模板预填的思考</think>\n答案", true, "答案"},
 		// 这次没思考（没有 </think>）：压着的正文在流结束时一次发出。
@@ -174,7 +182,7 @@ func TestToolStepKeepsThinkTaggedContentRaw(t *testing.T) {
 
 // 记住“模板预填 <think>”之后，某次整段流都没有 </think>（这次没思考）：清掉记忆，下一次正常边收边发。
 func TestPrefilledThinkMemoryClearsWhenModelSkipsThinking(t *testing.T) {
-	replies := [][]string{{"思考</think>", "答案"}, {"直接", "回答"}, {"第三", "次"}}
+	replies := [][]string{{"思考</think>", "\n答案"}, {"直接", "回答"}, {"第三", "次"}}
 	m := &scriptedModel{respond: func(n int, body map[string]any, w http.ResponseWriter, r *http.Request) {
 		chunks := make([]string, 0, 2)
 		for _, c := range replies[n-1] {

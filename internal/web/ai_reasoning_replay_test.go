@@ -73,7 +73,8 @@ func TestAIChatReplaysReasoningAcrossTurns(t *testing.T) {
 		t.Fatalf("replayed reasoning = %v", replayed)
 	}
 	msgs, err := st.AIMessages(t.Context(), sessionID, 0)
-	if err != nil || len(msgs) != 4 || msgs[1].Reasoning != "秘密思考1-续" || msgs[3].Reasoning != "秘密思考2-续" || msgs[0].Reasoning != "" {
+	if err != nil || len(msgs) != 4 || msgs[1].Reasoning != "秘密思考1-续" || msgs[3].Reasoning != "秘密思考2-续" || msgs[0].Reasoning != "" ||
+		msgs[1].ReasoningModel != "api.deepseek.com/deepseek-flash" || msgs[0].ReasoningModel != "" {
 		t.Fatalf("stored messages = %+v %v", msgs, err)
 	}
 	// 思考内容不出现在推给前端的事件、会话详情里。
@@ -86,15 +87,38 @@ func TestAIChatReplaysReasoningAcrossTurns(t *testing.T) {
 	if calls := server.ai.RecentCalls(10); len(calls) != 2 || calls[0].ThinkingFallback || calls[0].ThinkingSent != ai.ThinkLow {
 		t.Fatalf("call records = %+v", calls)
 	}
+
+	// 换了模型后继续同一个会话：旧模型的思考不发给新模型，按“没有存下思考”发空串。
+	cfg.Model = "deepseek-pro"
+	server.ai.Apply(cfg, srv.URL)
+	rec3 := chatPost(t, h, cookies, map[string]any{"sessionId": sessionID, "message": "第三问"})
+	if third := parseSSE(t, rec3.Body.String()); third[len(third)-1].Name != "done" {
+		t.Fatalf("third turn = %s", rec3.Body)
+	}
+	var after []string
+	for _, m := range model.body(2)["messages"].([]any) {
+		if msg := m.(map[string]any); msg["role"] == "assistant" {
+			after = append(after, fmt.Sprintf("%q", msg["reasoning_content"]))
+		}
+	}
+	if model.count() != 3 || strings.Join(after, "|") != `""|""` {
+		t.Fatalf("after switching model, replayed reasoning = %v (%d requests)", after, model.count())
+	}
 }
 
 func TestHistoryMessagesReasoningBudgetDropsWholeTurns(t *testing.T) {
 	long := strings.Repeat("想", aiChatHistoryReasonRunes/2+1)
-	msgs := historyMessages([]store.AIMessage{
-		{Role: "user", Content: "q1"}, {Role: "assistant", Content: "a1", Reasoning: long},
-		{Role: "user", Content: "q2"}, {Role: "assistant", Content: "a2", Reasoning: long},
-		{Role: "user", Content: "q3"}, {Role: "assistant", Content: "a3", Reasoning: "短"},
-	})
+	const owner = "api.deepseek.com/deepseek-flash"
+	stored := []store.AIMessage{
+		{Role: "user", Content: "q1"}, {Role: "assistant", Content: "a1", Reasoning: long, ReasoningModel: owner},
+		{Role: "user", Content: "q2"}, {Role: "assistant", Content: "a2", Reasoning: long, ReasoningModel: owner},
+		{Role: "user", Content: "q3"}, {Role: "assistant", Content: "a3", Reasoning: "短", ReasoningModel: owner},
+	}
+	// 换了模型：思考都不带，也就不占思考的总量，三轮都回放。
+	if other := historyMessages(stored, "api.moonshot.cn/kimi"); len(other) != 6 || other[1].ReasoningContent != "" || other[5].ReasoningContent != "" {
+		t.Fatalf("other model history = %+v", other)
+	}
+	msgs := historyMessages(stored, owner)
 	var got []string
 	for _, m := range msgs {
 		got = append(got, m.Role+":"+m.Content)

@@ -68,7 +68,7 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'ai.provider', group: 'ai', title: 'AI 模型（接口地址与模型 id）', desc: '任意 OpenAI 兼容接口', more: '填接口地址（通常以 /v1 结尾）和模型 id。', keywords: 'openai 兼容 模型 模型名 模型 id base url 接口地址 服务商 llm' },
   { key: 'ai.apiKey', group: 'ai', title: 'AI 密钥（API Key）', desc: '只存本机，接口不回传明文', more: '保存前可以先测试连接。', keywords: 'key 密钥 api key 测试连接' },
   { key: 'ai.advanced', group: 'ai', title: 'AI 高级参数', desc: '超时、温度、步数与上限', more: '超时、温度、最大工具步数、每日对话上限、是否经代理访问。', keywords: '超时 温度 工具步数 上限 代理' },
-  { key: 'ai.thinking', group: 'ai', title: '思考档位', desc: '默认关闭，推理位置可开', more: '关闭 / 低 / 中 / 高 / 跟随服务商默认。只有 AI 副驾、调仓提案排雷、个股诊断、复盘医生、回测收益解释跟随这里；其他位置固定关闭。', keywords: '思考 推理 thinking reasoning 深度思考 enable_thinking reasoning_effort 附加参数' },
+  { key: 'ai.thinking', group: 'ai', title: '思考档位', desc: '默认关闭，推理位置可开', more: '关闭 / 低 / 中 / 高 / 跟随服务商默认。只有 AI 副驾、调仓提案排雷、个股诊断、复盘医生、回测收益解释跟随这里；其他位置固定关闭。开思考后，AI 副驾同一会话里后续每一问会按服务商规则带上之前回答的思考内容（最多约 16000 字），输入量和费用会相应增加；换了模型或服务商后，旧模型的思考不再发出。', keywords: '思考 推理 thinking reasoning 深度思考 enable_thinking reasoning_effort 附加参数' },
   { key: 'ai.calls', group: 'ai', title: 'AI 最近调用记录', desc: '最近 10 次调用与失败原因', more: '时间、用途、结果、耗时；失败的 ⓘ 里有 HTTP 状态码、上游错误、重试次数。', keywords: '调用记录 失败原因 测试连接 连不上 报错 日志 重试 限流 超时' },
   { key: 'ai.usage', group: 'ai', title: 'AI 用量与费用', desc: '今天调用次数与本月费用', more: '今天各位置调用了几次、上限多少，本月估算费用。', keywords: '用量 费用 次数 额度 花了多少钱 成本' },
   { key: 'news.llmTags', group: 'ai', title: '资讯 AI 摘要与打标', desc: 'AI 给资讯写摘要并打标', more: '判断利好利空并补充板块与情绪标签；没配置模型时显示规则摘要。', keywords: '打标 标签 情绪 资讯 新闻 摘要 自动打标 新闻自动打标 利好 利空 ai' },
@@ -81,7 +81,7 @@ const BASE_ITEMS: SettingItem[] = [
 
   // ---- 存储与备份 ----
   { key: 'storage.overview', group: 'storage', title: '本地数据库', desc: '三个数据库各存什么、多大', more: '行情库、盘口库、个人配置库各存什么、占多大。', keywords: '存储 空间 数据库 大小 duckdb sqlite' },
-  { key: 'storage.backupMeta', group: 'storage', title: '备份个人配置与笔记', desc: '下载个人配置库，默认不含密钥', more: '含自选、策略、组合、笔记与设置。', keywords: '备份 导出 下载 配置库' },
+  { key: 'storage.backupMeta', group: 'storage', title: '备份个人配置与笔记', desc: '下载个人配置库，默认不含密钥', more: '含自选、策略、组合、笔记与设置，以及 AI 副驾会话（含模型的思考内容）。', keywords: '备份 导出 下载 配置库' },
   { key: 'storage.compact', group: 'storage', title: '整理空间', desc: '回收删除后留下的空间', more: '整理三个数据库，不改动任何数据。', keywords: '瘦身 压缩 整理 vacuum 空间' },
   { key: 'storage.snapshot', group: 'storage', title: '行情数据快照', desc: '打包历史行情，重装时快速恢复', more: '日线与估值等历史数据打包成快照，换电脑或重装时几秒恢复。', keywords: 'parquet 快照 迁移 导出 导入 恢复' },
   { key: 'storage.pruneTick', group: 'storage', title: '清理盘口历史', desc: '删除较早的盘口快照', more: 'Polymarket 盘口历史；行情与持仓不受影响。', keywords: '清理 清空 盘口 高频 tick' },
