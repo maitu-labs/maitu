@@ -168,3 +168,16 @@ test('v6-W7：“用一句话修改”以库里这条策略为 v1，来历链沿
   assert.equal(versionFromStrategy(3, { kind: 'rule', spec: { ...spec, plugin: 'x' }, summary: '', source: 'user' }), null)
   assert.equal(versionFromStrategy(3, { kind: 'rule', summary: '', source: 'user' }), null, '没有 spec（列表接口）不能当起点')
 })
+
+test('v6-W7：走过模型的一版不能 PUT 进一条非 AI 来源的策略（不绕过“AI 来源不能自动模拟”），改为新建 AI 来源的策略', () => {
+  const base = { id: 1, seq: 1, kind: 'rule', spec: rule(), summary: 's', via: 'edit', ai: false, change: '已保存的版本', stage: 'done' }
+  const viaModel = { ...base, id: 2, seq: 2, via: 'model', ai: true, model: 'replay', spec: rule({ stopLossPct: 10 }), change: '止损 8% → 10%' }
+  const toUser = saveRequest(viaModel, '我的均线', '原话', { dataTo: '2026-12-18' }, 'cs:7', false)
+  assert.equal(toUser.method, 'POST', '库里那条是“我的”：新建')
+  assert.equal(toUser.body.origin.type, 'ai')
+  assert.equal(toUser.body.origin.model, 'replay')
+  assert.equal(saveRequest(viaModel, '我的均线', '原话', {}, 'cs:8', true).method, 'PUT', '库里那条本来就是 AI 来源：加一版')
+  assert.equal(saveRequest({ ...base, seq: 2, spec: rule({ stopLossPct: 9 }) }, '我的均线', '原话', {}, 'cs:7', false).method, 'PUT', '手改、没走模型：照常加一版')
+  assert.equal(saveLabel('cs:7', 1, viaModel, false), '另存为一条 AI 策略')
+  assert.equal(saveLabel('cs:8', 1, viaModel, true), '保存为新一版')
+})

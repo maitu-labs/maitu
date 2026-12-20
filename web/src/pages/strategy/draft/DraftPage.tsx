@@ -49,6 +49,8 @@ export default function DraftPage() {
   // 本条草稿第一次保存后记下 key，之后再存是给同一条策略加一版；重新“生成”才清掉。
   const [savedKey, setSavedKey] = useState<string | null>(null)
   const [savedSeq, setSavedSeq] = useState<number | null>(null)
+  // 库里那条（savedKey）是不是 AI 来源：走过模型的一版只能存进 AI 来源的策略，否则新建（saveRequest）。
+  const [savedAI, setSavedAI] = useState(false)
   const [saving, setSaving] = useState(false)
   // v6-W7：保存后打开的绑定对话框（“保存并只记录”预选只记录，“保存并上模拟盘跟踪”预选提案审批）。
   const [binding, setBinding] = useState<{ key: string; mode: SimBindingMode } | null>(null)
@@ -128,7 +130,7 @@ export default function DraftPage() {
       const v = versionFromDraft(nextId.current++, resp, base, base ? nextSeq(versions) : 1)
       setVersions((list) => (base ? pushVersion(list, v) : [v]))
       setCurrentId(v.id)
-      if (!base) { setCurves({}); setNameTouched(false); setSavedKey(null); setSavedSeq(null) }
+      if (!base) { setCurves({}); setNameTouched(false); setSavedKey(null); setSavedSeq(null); setSavedAI(false) }
       if (base) setRefine('')
       setBusy(null)
       if (resp.via !== 'rules') loadUsage()
@@ -159,6 +161,7 @@ export default function DraftPage() {
       setNameTouched(true)
       setSavedKey(item.editable ? key : null)
       setSavedSeq(item.editable ? v.seq : null)
+      setSavedAI(item.source === 'ai')
       void evaluate(v, item.origin?.dataTo)
     }, (e: unknown) => setBaseInfo({ key, name: key, error: errText(e) }))
   }, [query.base, evaluate])
@@ -202,10 +205,11 @@ export default function DraftPage() {
     if (!nm) { toast.error('请先填写策略名称'); return null }
     setSaving(true)
     try {
-      const req = saveRequest(current, nm, originText || text, { generatedAt: last?.generatedAt, dataTo: last?.dataTo }, savedKey)
+      const req = saveRequest(current, nm, originText || text, { generatedAt: last?.generatedAt, dataTo: last?.dataTo }, savedKey, savedAI)
       const key = req.method === 'POST' ? (await draftApi.save(req.body)).key : (await draftApi.saveVersion(req.key, req.body), req.key)
       setSavedKey(key)
       setSavedSeq(current.seq)
+      if (req.method === 'POST') setSavedAI(current.ai)
       // 按库里的版本再体检一次并落库，策略库卡片马上能看到体检结果；绑定对话框要按这次结果判断能不能“自动模拟”，所以等它回来。
       await draftApi.check({ key }).catch(() => {})
       toast.success(req.method === 'POST'
@@ -414,7 +418,7 @@ export default function DraftPage() {
           <label className="draft-name">名称
             <input value={shownName} maxLength={40} onChange={(e) => { setName(e.target.value); setNameTouched(true) }} />
           </label>
-          <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => void save()}>{saveLabel(savedKey, savedSeq, current)}</button>
+          <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => void save()}>{saveLabel(savedKey, savedSeq, current, savedAI)}</button>
           <button type="button" className="btn" data-action="save-track" disabled={!canSave} onClick={() => void saveAndGo('track')}>保存并只记录</button>
           <button type="button" className="btn" data-action="save-bind" disabled={!canSave} onClick={() => void saveAndGo('proposal')}>保存并上模拟盘跟踪…</button>
           <button type="button" className="btn" disabled={!canSave} onClick={() => void saveAndGo('edit')}>在完整编辑页打开</button>

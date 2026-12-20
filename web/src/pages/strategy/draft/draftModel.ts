@@ -237,17 +237,22 @@ export function versionFromStrategy(id: number, item: { kind: string; spec?: unk
  * 保存请求：本条草稿第一次保存用 POST 新建，记下 key；之后再存同一条草稿用 PUT 到同一个 key，
  * 带新 spec、名称和这一版的“改了什么”作 note（W2 会在 spec 变了时留一版 strategy_version）。重新“生成”才算新草稿、清掉 key。
  */
-export function saveRequest(v: DraftVersion, name: string, text: string, meta: { generatedAt?: string; dataTo?: string }, savedKey: string | null):
+export function saveRequest(v: DraftVersion, name: string, text: string, meta: { generatedAt?: string; dataTo?: string }, savedKey: string | null, savedAI = false):
   | { method: 'POST'; body: StrategyDraftSaveBody }
   | { method: 'PUT'; key: string; body: { name: string; spec: DraftSpec; note: string } } {
   const body = saveBody(v, name, text, meta)
   if (!savedKey) return { method: 'POST', body }
+  // v6-W7（方案 4.7、C3）：这一版走过模型、库里那条却不是 AI 来源时（例如“用一句话修改”一条我的策略），不能 PUT 进去——
+  // PUT 不改来源，模型写的规则会挂在“我的”下面、绕过“AI 来源不能自动模拟”。改为新建一条 AI 来源的策略。
+  if (v.ai && !savedAI) return { method: 'POST', body }
   return { method: 'PUT', key: savedKey, body: { name: body.name, spec: v.spec, note: `v${v.seq}：${v.change}`.slice(0, 200) } }
 }
 
 /** 保存按钮的文字：没存过“保存到策略库”；这一版已存“已保存到策略库”；存过别的版本“保存为新一版”。 */
-export function saveLabel(savedKey: string | null, savedSeq: number | null, current: DraftVersion | undefined): string {
+export function saveLabel(savedKey: string | null, savedSeq: number | null, current: DraftVersion | undefined, savedAI = true): string {
   if (!savedKey) return '保存到策略库'
+  // 走过模型的一版不能存进非 AI 来源的那条（saveRequest 会新建），按钮照实写。
+  if (current?.ai && !savedAI && savedSeq !== current.seq) return '另存为一条 AI 策略'
   return current && savedSeq === current.seq ? '已保存到策略库' : '保存为新一版'
 }
 
