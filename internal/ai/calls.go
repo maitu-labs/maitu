@@ -273,6 +273,7 @@ type CallRecord struct {
 	Attempts  int       `json:"attempts"`
 	LatencyMs int64     `json:"latencyMs"`
 	Note      string    `json:"note,omitempty"`
+	ThinkingInfo
 }
 
 type callLog struct {
@@ -316,12 +317,30 @@ type callStats struct {
 	finish    string
 	reasoning bool
 	note      string
+	// 思考档位（fix/ai-thinking）
+	plan            *thinkPlan
+	thinkStepped    bool // 思考参数被拒，退过级
+	reasoningTokens *int // 服务商报告的思考 token 数
+}
+
+// thinkingInfo 汇总这次调用的思考档位与实际效果。
+func (st *callStats) thinkingInfo() ThinkingInfo {
+	if st.plan == nil {
+		return ThinkingInfo{}
+	}
+	cur := st.plan.current()
+	info := ThinkingInfo{Thinking: st.plan.level, ThinkingSent: cur.level, ThinkingParams: describeParams(cur.params), Provider: st.plan.provider,
+		Reasoning: st.reasoning, ReasoningTokens: st.reasoningTokens}
+	if st.thinkStepped || st.plan.start > 0 {
+		info.ThinkingFallback = true
+	}
+	return info
 }
 
 // finish 收尾一次逻辑调用：统一成 *CallError、记入最近调用、失败打日志。返回值可直接作为调用方的错误。
 func (r *Runtime) finish(ctx context.Context, s Settings, st *callStats, err error) error {
 	latency := time.Since(st.began).Milliseconds()
-	rec := CallRecord{At: st.began, Purpose: purposeOf(ctx), Model: s.Model, Attempts: st.attempts, LatencyMs: latency, Note: st.note}
+	rec := CallRecord{At: st.began, Purpose: purposeOf(ctx), Model: s.Model, Attempts: st.attempts, LatencyMs: latency, Note: st.note, ThinkingInfo: st.thinkingInfo()}
 	if err == nil {
 		rec.OK, rec.Status = true, st.status
 		r.calls.add(rec)
@@ -343,8 +362,8 @@ func (r *Runtime) finish(ctx context.Context, s Settings, st *callStats, err err
 	rec.Kind, rec.Message, rec.Status, rec.Upstream = ce.Kind, ce.Message, ce.Status, ce.Upstream
 	r.calls.add(rec)
 	if ce.Kind != KindCanceled {
-		log.Printf("ai call failed purpose=%q kind=%s status=%d attempts=%d latency_ms=%d finish=%q reasoning=%t host=%q model=%q upstream=%q",
-			rec.Purpose, ce.Kind, ce.Status, ce.Attempts, latency, ce.Finish, ce.Reasoning, hostOf(s.BaseURL), s.Model, ce.Upstream)
+		log.Printf("ai call failed purpose=%q kind=%s status=%d attempts=%d latency_ms=%d finish=%q reasoning=%t thinking=%q thinking_sent=%q host=%q model=%q upstream=%q",
+			rec.Purpose, ce.Kind, ce.Status, ce.Attempts, latency, ce.Finish, ce.Reasoning, rec.Thinking, rec.ThinkingSent, hostOf(s.BaseURL), s.Model, ce.Upstream)
 	}
 	return ce
 }

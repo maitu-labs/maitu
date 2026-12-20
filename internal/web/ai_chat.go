@@ -451,7 +451,7 @@ func (s *Server) streamAIChat(w http.ResponseWriter, r *http.Request, run aiChat
 		toolset = s.AIToolRegistry()
 	}
 	started := map[string]time.Time{}
-	res, err := s.ai.RunAgent(ai.WithPurpose(ctx, "AI 副驾"), ai.AgentRequest{Messages: msgs, Tools: toolset, OnEvent: func(ev ai.Event) {
+	res, err := s.ai.RunAgent(ai.WithReasoning(ai.WithPurpose(ctx, "AI 副驾")), ai.AgentRequest{Messages: msgs, Tools: toolset, OnEvent: func(ev ai.Event) {
 		switch ev.Type {
 		case ai.EventDelta:
 			send("delta", map[string]any{"step": ev.Step, "text": ev.Text})

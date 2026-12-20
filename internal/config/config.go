@@ -56,6 +56,41 @@ type AI struct {
 	MaxToolSteps int     `yaml:"max_tool_steps" json:"maxToolSteps"`
 	DailyLimit   int     `yaml:"daily_limit" json:"dailyLimit"`
 	UseProxy     bool    `yaml:"use_proxy" json:"useProxy"` // 经 http_proxy（未填时读系统代理环境变量）访问
+	// Thinking 是思考档位：off（默认，明确关闭）| low | medium | high | auto（不发任何思考参数，跟随服务商默认）。
+	// 只用于需要推理的位置（见 internal/ai/thinking.go）；其他位置固定关闭。
+	Thinking string `yaml:"thinking" json:"thinking"`
+	// ExtraBody 是附加请求参数（JSON 对象文本），合并进每次请求体，作为服务商特有参数的兜底；不能覆盖关键字段。
+	ExtraBody string `yaml:"extra_body" json:"extraBody"`
+}
+
+// AIThinkingLevels 是思考档位的合法取值（空串按 off 处理）。
+var AIThinkingLevels = []string{"off", "low", "medium", "high", "auto"}
+
+// AIExtraBodyMax 是附加请求参数的最大字节数。
+const AIExtraBodyMax = 2048
+
+// AIReservedBodyKeys 是附加请求参数不能覆盖的关键字段（由程序自己管理）。
+var AIReservedBodyKeys = []string{"model", "messages", "tools", "tool_choice", "functions", "function_call", "stream", "stream_options", "n", "max_tokens", "max_completion_tokens"}
+
+// ParseAIExtraBody 校验并解析附加请求参数：只能是 JSON 对象、不超过 AIExtraBodyMax 字节、不含关键字段。空串返回 nil。
+func ParseAIExtraBody(raw string) (map[string]any, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	if len(raw) > AIExtraBodyMax {
+		return nil, fmt.Errorf("ai.extraBody 不能超过 %d 字节", AIExtraBodyMax)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return nil, errors.New("ai.extraBody 须为 JSON 对象，例如 {\"enable_thinking\": false}")
+	}
+	for _, key := range AIReservedBodyKeys {
+		if _, ok := out[key]; ok {
+			return nil, fmt.Errorf("ai.extraBody 不能包含 %s（由程序管理）", key)
+		}
+	}
+	return out, nil
 }
 
 // AIProviders 是 provider 的合法取值。v4 决策 D3：只做通用 OpenAI 兼容接口，不预置任何厂商，
@@ -67,7 +102,7 @@ var legacyAIProvider = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
 // DefaultAI 返回 AI 配置默认值（默认关闭，未配置时回退旧环境变量 MT_RESEARCH_AI_*）。
 func DefaultAI() AI {
-	return AI{TimeoutSec: 60, Temperature: 0.2, MaxToolSteps: 8, DailyLimit: 100}
+	return AI{TimeoutSec: 60, Temperature: 0.2, MaxToolSteps: 8, DailyLimit: 100, Thinking: "off"}
 }
 
 // Normalize 补全默认值并校验地址：须为不带账号口令的 http/https URL。
@@ -107,6 +142,17 @@ func (a *AI) Normalize() error {
 	}
 	if a.DailyLimit > 100000 {
 		return errors.New("ai.dailyLimit 不能超过 100000")
+	}
+	a.Thinking = strings.ToLower(strings.TrimSpace(a.Thinking))
+	if a.Thinking == "" {
+		a.Thinking = "off"
+	}
+	if !slices.Contains(AIThinkingLevels, a.Thinking) {
+		return fmt.Errorf("ai.thinking 只能是 %s 之一", strings.Join(AIThinkingLevels, " / "))
+	}
+	a.ExtraBody = strings.TrimSpace(a.ExtraBody)
+	if _, err := ParseAIExtraBody(a.ExtraBody); err != nil {
+		return err
 	}
 	return nil
 }

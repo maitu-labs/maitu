@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,6 +63,8 @@ type Settings struct {
 	UseProxy     bool
 	Proxy        string // 设置页 http_proxy；为空且 UseProxy 时读系统代理环境变量
 	Source       string
+	Thinking     string         // 设置页思考档位（off / low / medium / high / auto），只用于标了需要推理的用途
+	ExtraBody    map[string]any // 设置页附加请求参数（已校验）
 }
 
 // Status 是给前端展示的脱敏状态。
@@ -89,6 +92,7 @@ type Runtime struct {
 	now       func() time.Time // 测试注入
 	backoff   []time.Duration  // 重试等待（测试注入）；nil 用 defaultBackoff
 	thinkers  map[string]bool  // 已发现会把输出上限用在思考上的模型（地址+模型 id）
+	thinkMemo map[string]int   // 思考参数被拒后退到的级别（地址+模型+档位）
 	calls     callLog          // 最近调用记录
 }
 
@@ -156,6 +160,13 @@ func (r *Runtime) Resolve() (Settings, Status) {
 	s := Settings{
 		Timeout: time.Duration(cfg.TimeoutSec) * time.Second, Temperature: cfg.Temperature,
 		MaxToolSteps: cfg.MaxToolSteps, DailyLimit: cfg.DailyLimit, UseProxy: cfg.UseProxy, Proxy: proxy, Source: SourceNone,
+		Thinking: cfg.Thinking,
+	}
+	if s.Thinking == "" {
+		s.Thinking = ThinkOff
+	}
+	if extra, err := config.ParseAIExtraBody(cfg.ExtraBody); err == nil {
+		s.ExtraBody = extra
 	}
 	dbFilled := cfg.BaseURL != "" && cfg.Model != ""
 	switch {
@@ -256,6 +267,10 @@ type ProbeRequest struct {
 	Model    string `json:"model"`
 	APIKey   string `json:"apiKey"`
 	UseProxy *bool  `json:"useProxy"`
+	// Thinking 是表单上选的思考档位：测试连接按它试，确认参数真的生效。
+	Thinking *string `json:"thinking"`
+	// ExtraBody 是表单上的附加请求参数（JSON 对象文本）。
+	ExtraBody *string `json:"extraBody"`
 }
 
 // ProbeSettings 用临时表单合并当前配置得到测试参数。表单未填密钥时，
@@ -295,6 +310,23 @@ func (r *Runtime) ProbeSettings(req ProbeRequest) (Settings, error) {
 	if req.UseProxy != nil {
 		s.UseProxy = *req.UseProxy
 	}
+	if req.Thinking != nil {
+		level := strings.ToLower(strings.TrimSpace(*req.Thinking))
+		if level == "" {
+			level = ThinkOff
+		}
+		if !slices.Contains(config.AIThinkingLevels, level) {
+			return Settings{}, errors.New("思考档位只能是 关闭 / 低 / 中 / 高 / 跟随服务商默认")
+		}
+		s.Thinking = level
+	}
+	if req.ExtraBody != nil {
+		extra, err := config.ParseAIExtraBody(*req.ExtraBody)
+		if err != nil {
+			return Settings{}, err
+		}
+		s.ExtraBody = extra
+	}
 	if s.Timeout <= 0 || s.Timeout > probeTimeout {
 		s.Timeout = probeTimeout
 	}
@@ -313,6 +345,7 @@ type ProbeResult struct {
 	Upstream     string `json:"upstream,omitempty"` // 上游错误摘要
 	Attempts     int    `json:"attempts"`           // 实际请求次数（>1 表示重试过）
 	Note         string `json:"note,omitempty"`     // 成功但值得一提的情况（重试过、思考占满上限等）
+	ThinkingInfo
 }
 
 // probeMaxTokens 是测试连接的输出上限。推理模型（如默认开启思考的模型）会把思考过程计入 max_tokens，
@@ -325,13 +358,16 @@ func (r *Runtime) Probe(ctx context.Context, s Settings) ProbeResult {
 	if _, ok := ctx.Value(purposeKey{}).(string); !ok {
 		ctx = WithPurpose(ctx, "测试连接")
 	}
+	if _, ok := ctx.Value(thinkingKey{}).(string); !ok {
+		ctx = WithThinking(ctx, s.Thinking) // 测试连接按表单上选的档位试，才能确认参数生效
+	}
 	st := &callStats{began: time.Now()}
 	out, err := r.complete(ctx, s, []Message{{Role: "user", Content: "连通性测试：请只回复 OK"}}, probeMaxTokens, st)
 	if ce := AsCallError(err); ce != nil && ce.Kind == KindTruncated {
 		err, st.note = nil, "连上了，但模型把输出上限都用在了思考上，没有给出正文"
 	}
 	err = r.finish(ctx, s, st, err)
-	res := ProbeResult{LatencyMs: time.Since(st.began).Milliseconds(), Model: s.Model, Attempts: st.attempts, Note: st.note}
+	res := ProbeResult{LatencyMs: time.Since(st.began).Milliseconds(), Model: s.Model, Attempts: st.attempts, Note: st.note, ThinkingInfo: st.thinkingInfo()}
 	if err != nil {
 		ce := AsCallError(err)
 		res.Error, res.Kind, res.Status, res.Upstream = ce.Message, ce.Kind, ce.Status, ce.Upstream
@@ -412,8 +448,12 @@ type chatResponse struct {
 	Model   string       `json:"model"`
 	Choices []chatChoice `json:"choices"`
 	Usage   *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
+		PromptTokens            int  `json:"prompt_tokens"`
+		CompletionTokens        int  `json:"completion_tokens"`
+		ReasoningTokens         *int `json:"reasoning_tokens"` // 少数服务商直接放在 usage 下
+		CompletionTokensDetails *struct {
+			ReasoningTokens *int `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
 	} `json:"usage"`
 	Error json.RawMessage `json:"error"`
 }
@@ -421,6 +461,12 @@ type chatResponse struct {
 // complete 发送非流式补全，返回至少有一条非空正文的响应。maxTokens>0 时设置输出上限：
 // 推理模型把上限全用在思考上、正文为空被截断时，记住该模型并按「上限 + 思考预算」补发一次（之后的调用直接用加大的上限）。
 func (r *Runtime) complete(ctx context.Context, s Settings, messages []Message, maxTokens int, st *callStats) (chatResponse, error) {
+	if st.plan == nil {
+		st.plan = r.planThinking(ctx, s)
+	}
+	if maxTokens > 0 && thinkingOn(st.plan.sentLevel()) {
+		maxTokens += thinkingBudget(st.plan.sentLevel()) // 开了思考：max_tokens 把思考也算进去，先留足预算
+	}
 	boosted := false
 	if maxTokens > 0 && r.reasoningModel(s) {
 		maxTokens, boosted = maxTokens+reasoningAllowance, true
@@ -494,7 +540,15 @@ func decodeChat(ctx context.Context, c *modelCall, st *callStats) (chatResponse,
 	}
 	ch := out.Choices[0]
 	st.finish = ch.FinishReason
-	st.reasoning = st.reasoning || ch.Message.ReasoningContent != "" || ch.Message.Reasoning != ""
+	st.reasoning = st.reasoning || ch.Message.ReasoningContent != "" || ch.Message.Reasoning != "" || hasThinkTag(ch.Message.Content)
+	if u := out.Usage; u != nil {
+		switch {
+		case u.CompletionTokensDetails != nil && u.CompletionTokensDetails.ReasoningTokens != nil:
+			st.reasoningTokens = u.CompletionTokensDetails.ReasoningTokens
+		case u.ReasoningTokens != nil:
+			st.reasoningTokens = u.ReasoningTokens
+		}
+	}
 	return out, nil
 }
 
@@ -568,9 +622,8 @@ func (c *modelCall) readErr(ctx context.Context, err error) error {
 // post 发送 chat/completions 请求并检查状态码；成功时调用方负责 close。
 // 暂时性错误（网络错误、5xx、非余额不足的 429）按退避重试，总请求数不超过 maxAttempts；超时不重试。
 func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any, st *callStats) (*modelCall, error) {
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return nil, newCallError(KindOther, "投研模型请求构造失败", 0, err)
+	if st.plan == nil {
+		st.plan = r.planThinking(ctx, s)
 	}
 	timeout := s.Timeout
 	if timeout <= 0 {
@@ -582,14 +635,28 @@ func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any, st 
 	if backoff == nil {
 		backoff = defaultBackoff
 	}
-	for attempt := 1; ; attempt++ {
+	for attempt := 1; ; {
+		payload, err := json.Marshal(applyBody(body, st.plan, s.ExtraBody))
+		if err != nil {
+			return nil, newCallError(KindOther, "投研模型请求构造失败", 0, err)
+		}
 		st.attempts++
 		c, ce, wait := r.attempt(ctx, s, payload, timeout)
 		if ce == nil {
 			st.status = http.StatusOK
+			r.rememberThinking(st.plan)
 			return c, nil
 		}
 		st.status = ce.Status
+		// 思考参数被拒（400/422）：退一级再发（开启 → 关闭 → 不发），不算暂时性重试的次数。
+		if (ce.Status == http.StatusBadRequest || ce.Status == http.StatusUnprocessableEntity) && st.plan.canStepDown() && st.plan.current().params != nil {
+			from := describeParams(st.plan.current().params)
+			st.plan.step++
+			st.thinkStepped = true
+			log.Printf("ai call retry purpose=%q reason=thinking_params_rejected status=%d from=%q to=%q host=%q model=%q upstream=%q",
+				purposeOf(ctx), ce.Status, from, describeParams(st.plan.current().params), hostOf(s.BaseURL), s.Model, clipUpstream(ce.Upstream, s))
+			continue
+		}
 		if wait < 0 || attempt >= maxAttempts {
 			return nil, ce
 		}
@@ -605,6 +672,7 @@ func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any, st 
 		if !sleepCtx(ctx, wait) {
 			return nil, ctx.Err()
 		}
+		attempt++
 	}
 }
 
