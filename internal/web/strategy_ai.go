@@ -32,6 +32,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"market-thermometer/internal/ai"
 	"market-thermometer/internal/ai/facts"
 	"market-thermometer/internal/ai/insight"
 	"market-thermometer/internal/ai/tools"
@@ -63,7 +64,7 @@ const (
 	draftFallbackNotConfigured = "没配 AI 模型" + draftFallbackSuffix
 	draftFallbackDisabled      = "一句话建策略的 AI 生成已在设置里停用" + draftFallbackSuffix
 	draftFallbackBudget        = "今天一句话建策略的 AI 次数已用完" + draftFallbackSuffix
-	draftFallbackFailed        = "AI 模型暂时不可用" + draftFallbackSuffix
+	draftFallbackFailed        = "AI 模型暂时不可用" + draftFallbackSuffix // 带原因的版本见 draftFailedFallback
 	draftFallbackUnsafe        = "AI 输出未通过安全检查，已丢弃" + draftFallbackSuffix
 	draftFallbackInvalid       = "AI 输出不合格（%s），已整份拒绝" + draftFallbackSuffix
 )
@@ -863,7 +864,7 @@ func (s *Server) draftAskModel(ctx context.Context, text string, base *draftBase
 	}
 	cctx, cancel := context.WithTimeout(ctx, strategyDraftTimeout)
 	defer cancel()
-	comp, err := s.ai.CompleteUsage(cctx, strategyDraftSystem, user, 800)
+	comp, err := s.ai.CompleteUsage(ai.WithPurpose(cctx, "一句话建策略"), strategyDraftSystem, user, 800)
 	rec := store.AIInsightRecord{Kind: strategyDraftKind, Subject: subject, FactsHash: hash, Model: comp.Model, TokensIn: comp.TokensIn,
 		TokensOut: comp.TokensOut, Estimated: comp.Estimated, CreatedAt: s.now().UnixMilli()}
 	if rec.Model == "" {
@@ -873,7 +874,7 @@ func (s *Server) draftAskModel(ctx context.Context, text string, base *draftBase
 	fallback := ""
 	switch {
 	case err != nil:
-		fallback = draftFallbackFailed
+		fallback = draftFailedFallback(err)
 		log.Printf("strategy draft: 模型调用失败：%v", err)
 	case s.ai.LeaksKey(comp.Text):
 		fallback = draftFallbackUnsafe
@@ -1091,4 +1092,12 @@ func (s *Server) runStrategyCheck(ctx context.Context, kind string, raw json.Raw
 		return backtest.CheckResult{}, http.StatusBadRequest, err
 	}
 	return res, 0, nil
+}
+
+// draftFailedFallback 是模型调用失败时的说明：能识别失败类型时带上短原因（如“密钥无效，HTTP 401”）。
+func draftFailedFallback(err error) string {
+	if brief := ai.FailureBrief(err); brief != "" {
+		return "AI 模型暂时不可用（" + brief + "）" + draftFallbackSuffix
+	}
+	return draftFallbackFailed
 }

@@ -127,7 +127,7 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 		return fail(ErrNotConfigured)
 	}
 	if err := r.consumeQuota(ctx, s.DailyLimit); err != nil {
-		return fail(err)
+		return fail(r.finish(ctx, s, &callStats{began: time.Now()}, err))
 	}
 	maxSteps := max(s.MaxToolSteps, 1)
 	total := min(time.Duration(maxSteps+2)*max(s.Timeout, time.Second), maxTotalTimeout)
@@ -147,7 +147,7 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 		})
 		if err != nil {
 			if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-				err = errors.New("AI 对话总耗时超限，已中止")
+				err = newCallError(KindTimeout, "AI 对话总耗时超限，已中止", 0, errTimeout)
 			}
 			return fail(err)
 		}
@@ -155,7 +155,7 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 		if !withTools || len(turn.ToolCalls) == 0 {
 			text := strings.TrimSpace(turn.Content)
 			if text == "" {
-				return fail(errors.New("投研模型未返回有效内容"))
+				return fail(newCallError(KindEmpty, "模型返回了空回复", 0, nil))
 			}
 			if r.LeaksKey(text) {
 				return fail(errors.New("投研模型输出异常，已拦截"))
@@ -172,7 +172,8 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 			}
 			turn.ToolCalls[i].Type = "function"
 		}
-		msgs = append(msgs, Message{Role: "assistant", Content: turn.Content, ToolCalls: turn.ToolCalls})
+		// 思考模式的服务要求带 tools 的后续请求原样回传本轮思考内容，否则返回 HTTP 400。
+		msgs = append(msgs, Message{Role: "assistant", Content: turn.Content, ReasoningContent: turn.Reasoning, ToolCalls: turn.ToolCalls})
 		for i, call := range turn.ToolCalls {
 			trace := r.runTool(ctx, req.Tools, step, i, call, emit)
 			if err := ctx.Err(); err != nil {
@@ -246,11 +247,24 @@ func (r *Runtime) consumeQuota(ctx context.Context, limit int) error {
 
 type turnResult struct {
 	Content   string
+	Reasoning string // 思考内容（reasoning_content），带工具的下一步须回传
 	ToolCalls []ToolCall
 }
 
-// chatTurn 发送一次模型请求；stream 时优先解析 SSE，服务端返回普通 JSON 时兼容。
+// chatTurn 发送一次模型请求；stream 时优先解析 SSE，服务端返回普通 JSON 时兼容。每一步记一次调用。
 func (r *Runtime) chatTurn(ctx context.Context, s Settings, msgs []Message, specs []ToolSpec, withTools, stream bool, onDelta func(string)) (turnResult, error) {
+	st := &callStats{began: time.Now()}
+	turn, err := r.chatTurnOnce(ctx, s, msgs, specs, withTools, stream, onDelta, st)
+	if err == nil && strings.TrimSpace(turn.Content) == "" && len(turn.ToolCalls) == 0 {
+		err = emptyReplyError(st.finish, st.reasoning)
+	}
+	if err = r.finish(ctx, s, st, err); err != nil {
+		return turnResult{}, err
+	}
+	return turn, nil
+}
+
+func (r *Runtime) chatTurnOnce(ctx context.Context, s Settings, msgs []Message, specs []ToolSpec, withTools, stream bool, onDelta func(string), st *callStats) (turnResult, error) {
 	body := map[string]any{"model": s.Model, "messages": msgs, "temperature": s.Temperature}
 	if withTools {
 		defs := make([]map[string]any, 0, len(specs))
@@ -262,43 +276,30 @@ func (r *Runtime) chatTurn(ctx context.Context, s Settings, msgs []Message, spec
 	if stream {
 		body["stream"] = true
 	}
-	c, err := r.post(ctx, s, body)
+	c, err := r.post(ctx, s, body, st)
 	if err != nil {
 		return turnResult{}, err
 	}
 	defer c.close()
 	if stream && strings.Contains(strings.ToLower(c.resp.Header.Get("Content-Type")), "text/event-stream") {
-		return parseStream(ctx, c, onDelta)
+		return parseStream(ctx, c, onDelta, st)
 	}
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content   string     `json:"content"`
-				ToolCalls []ToolCall `json:"tool_calls"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.NewDecoder(io.LimitReader(c.body, maxResponse)).Decode(&out); err != nil {
-		if rerr := c.readErr(ctx, err); rerr != nil && (c.timedOut() || ctx.Err() != nil) {
-			return turnResult{}, rerr
-		}
-		return turnResult{}, errors.New("投研模型未返回有效内容")
-	}
-	if len(out.Choices) == 0 {
-		return turnResult{}, errors.New("投研模型未返回有效内容")
+	out, err := decodeChat(ctx, c, st)
+	if err != nil {
+		return turnResult{}, err
 	}
 	msg := out.Choices[0].Message
 	if msg.Content != "" {
 		onDelta(msg.Content)
 	}
-	return turnResult{Content: msg.Content, ToolCalls: msg.ToolCalls}, nil
+	return turnResult{Content: msg.Content, Reasoning: msg.ReasoningContent, ToolCalls: msg.ToolCalls}, nil
 }
 
 // parseStream 解析 OpenAI SSE：累积 delta.content，并按 index 拼接 delta.tool_calls 的分片参数。
-func parseStream(ctx context.Context, c *modelCall, onDelta func(string)) (turnResult, error) {
+func parseStream(ctx context.Context, c *modelCall, onDelta func(string), st *callStats) (turnResult, error) {
 	scanner := bufio.NewScanner(io.LimitReader(c.body, maxStream))
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	var content strings.Builder
+	var content, reasoning strings.Builder
 	calls := map[int]*ToolCall{}
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -312,9 +313,12 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string)) (turnR
 		var chunk struct {
 			Error   json.RawMessage `json:"error"`
 			Choices []struct {
-				Delta struct {
-					Content   string `json:"content"`
-					ToolCalls []struct {
+				FinishReason string `json:"finish_reason"`
+				Delta        struct {
+					Content          string `json:"content"`
+					ReasoningContent string `json:"reasoning_content"`
+					Reasoning        string `json:"reasoning"`
+					ToolCalls        []struct {
 						Index    int          `json:"index"`
 						ID       string       `json:"id"`
 						Function ToolFunction `json:"function"`
@@ -326,12 +330,19 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string)) (turnR
 			continue
 		}
 		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-			return turnResult{}, errors.New("投研模型流式响应返回错误")
+			return turnResult{}, bodyError(chunk.Error)
 		}
 		if len(chunk.Choices) == 0 {
 			continue
 		}
+		if f := chunk.Choices[0].FinishReason; f != "" {
+			st.finish = f
+		}
 		delta := chunk.Choices[0].Delta
+		if delta.ReasoningContent != "" || delta.Reasoning != "" {
+			st.reasoning = true
+			reasoning.WriteString(delta.ReasoningContent)
+		}
 		if delta.Content != "" {
 			content.WriteString(delta.Content)
 			onDelta(delta.Content)
@@ -362,7 +373,7 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string)) (turnR
 		indexes = append(indexes, i)
 	}
 	sort.Ints(indexes)
-	out := turnResult{Content: content.String()}
+	out := turnResult{Content: content.String(), Reasoning: reasoning.String()}
 	for _, i := range indexes {
 		if calls[i].Function.Name != "" {
 			out.ToolCalls = append(out.ToolCalls, *calls[i])

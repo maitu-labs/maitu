@@ -68,6 +68,7 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'ai.provider', group: 'ai', title: 'AI 模型（接口地址与模型 id）', desc: '任意 OpenAI 兼容接口', more: '填接口地址（通常以 /v1 结尾）和模型 id。', keywords: 'openai 兼容 模型 模型名 模型 id base url 接口地址 服务商 llm' },
   { key: 'ai.apiKey', group: 'ai', title: 'AI 密钥（API Key）', desc: '只存本机，接口不回传明文', more: '保存前可以先测试连接。', keywords: 'key 密钥 api key 测试连接' },
   { key: 'ai.advanced', group: 'ai', title: 'AI 高级参数', desc: '超时、温度、步数与上限', more: '超时、温度、最大工具步数、每日对话上限、是否经代理访问。', keywords: '超时 温度 工具步数 上限 代理' },
+  { key: 'ai.calls', group: 'ai', title: 'AI 最近调用记录', desc: '最近 10 次调用与失败原因', more: '时间、用途、结果、耗时；失败的 ⓘ 里有 HTTP 状态码、上游错误、重试次数。', keywords: '调用记录 失败原因 测试连接 连不上 报错 日志 重试 限流 超时' },
   { key: 'ai.usage', group: 'ai', title: 'AI 用量与费用', desc: '今天调用次数与本月费用', more: '今天各位置调用了几次、上限多少，本月估算费用。', keywords: '用量 费用 次数 额度 花了多少钱 成本' },
   { key: 'news.llmTags', group: 'ai', title: '资讯 AI 摘要与打标', desc: 'AI 给资讯写摘要并打标', more: '判断利好利空并补充板块与情绪标签；没配置模型时显示规则摘要。', keywords: '打标 标签 情绪 资讯 新闻 摘要 自动打标 新闻自动打标 利好 利空 ai' },
   { key: 'ai.mcp', group: 'ai', title: 'MCP 外部客户端接入', desc: '让外部 AI 客户端只读调用', more: '让 Claude Code、Cursor 等客户端调用本机的只读投研工具，也可签发远程只读令牌。', keywords: 'mcp claude cursor antigravity 令牌 token 远程' },

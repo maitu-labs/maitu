@@ -2,10 +2,8 @@ package ai
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -20,42 +18,17 @@ type Completion struct {
 }
 
 // CompleteUsage 以 system / user 两条消息调用投研模型，返回去掉代码围栏的文本与 token 用量。
-// maxTokens ≤0 时不限制输出长度。错误信息不含地址、密钥或上游响应正文。
+// maxTokens ≤0 时不限制输出长度（推理模型会在需要时自动加上思考预算）。错误为 *CallError，Error() 不含地址、密钥或上游响应正文。
 func (r *Runtime) CompleteUsage(ctx context.Context, system, user string, maxTokens int) (Completion, error) {
 	r = r.self()
 	s, _ := r.Resolve()
 	if s.Source == SourceNone {
 		return Completion{}, ErrNotConfigured
 	}
-	body := map[string]any{"model": s.Model, "messages": []Message{{Role: "system", Content: system}, {Role: "user", Content: user}}, "temperature": s.Temperature}
-	if maxTokens > 0 {
-		body["max_tokens"] = maxTokens
-	}
-	c, err := r.post(ctx, s, body)
-	if err != nil {
+	st := &callStats{began: time.Now()}
+	out, err := r.complete(ctx, s, []Message{{Role: "system", Content: system}, {Role: "user", Content: user}}, maxTokens, st)
+	if err = r.finish(ctx, s, st, err); err != nil {
 		return Completion{}, err
-	}
-	defer c.close()
-	var out struct {
-		Model   string `json:"model"`
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-		Usage *struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-		} `json:"usage"`
-	}
-	if err := json.NewDecoder(io.LimitReader(c.body, maxResponse)).Decode(&out); err != nil {
-		if c.timedOut() {
-			return Completion{}, errTimeout
-		}
-		return Completion{}, errors.New("投研模型未返回有效内容")
-	}
-	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
-		return Completion{}, errors.New("投研模型未返回有效内容")
 	}
 	text := out.Choices[0].Message.Content
 	res := Completion{Text: StripCodeFence(strings.TrimSpace(text)), Model: s.Model}

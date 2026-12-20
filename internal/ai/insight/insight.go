@@ -42,6 +42,14 @@ const (
 	FallbackFailed        = "AI 模型暂时不可用，已改用规则摘要"
 )
 
+// FailedFallback 是模型调用失败时的兜底说明：能识别失败类型时带上短原因（如“密钥无效，HTTP 401”），否则就是 FallbackFailed。
+func FailedFallback(err error) string {
+	if brief := ai.FailureBrief(err); brief != "" {
+		return "AI 模型暂时不可用（" + brief + "），已改用规则摘要"
+	}
+	return FallbackFailed
+}
+
 // ErrUnknownKind 表示请求了未注册的解读类型。
 var ErrUnknownKind = errors.New("未知的解读类型")
 
@@ -358,7 +366,7 @@ func (s *Service) callModel(ctx context.Context, k Kind, subject string, pack *f
 	_, modelName := s.configured()
 	rec := store.AIInsightRecord{Kind: k.Name, Subject: subject, FactsHash: hash, Model: modelName, Facts: packJSON(pack), CreatedAt: s.Now().UnixMilli()}
 	system, user := s.prompt(k, pack)
-	comp, err := s.model.CompleteUsage(ctx, system, user, k.MaxTokens)
+	comp, err := s.model.CompleteUsage(ai.WithPurpose(ctx, "AI 解读·"+k.Label), system, user, k.MaxTokens)
 	if comp.Model != "" {
 		rec.Model = comp.Model
 	}
@@ -367,7 +375,7 @@ func (s *Service) callModel(ctx context.Context, k Kind, subject string, pack *f
 	var cited facts.Result
 	switch {
 	case err != nil:
-		fallback = FallbackFailed
+		fallback = FailedFallback(err)
 		log.Printf("ai insight %s/%s: 模型调用失败：%v", k.Name, subject, err)
 	case s.model.LeaksKey(comp.Text):
 		fallback = FallbackUnsafe

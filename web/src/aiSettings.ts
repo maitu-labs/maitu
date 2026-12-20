@@ -1,6 +1,7 @@
 // P10-B1：「AI 投研配置」Tab 的纯逻辑。密钥只进不出：表单里的 apiKey 只保存用户新输入的值，
 // 从不回填掩码；保存请求体只在用户输入新密钥或点击清空时携带密钥字段。
-import type { AIConfig, AIConfigResp, AIConfigSaveBody, AIProbeBody, AIToolsResp, AppConfig } from './api'
+import { bjDateTime } from './fmt.ts'
+import type { AICallRecord, AIConfig, AIConfigResp, AIConfigSaveBody, AIProbeBody, AIProbeResult, AIToolsResp, AppConfig } from './api'
 
 export type AIForm = {
   enabled: boolean
@@ -159,4 +160,74 @@ export function claudeCodeCommand(resp: AIToolsResp | null | undefined): string 
   if (!resp) return ''
   const name = resp.serverName || 'market-thermometer'
   return ['claude', 'mcp', 'add', name, '--', resp.command, ...(resp.args ?? [])].map(shellQuote).join(' ')
+}
+
+/** 模型调用失败类型的白话标题（与后端 internal/ai/calls.go 的 Kind* 常量对应）。 */
+export const AI_FAIL_TITLE: Record<string, string> = {
+  network: '网络连不上',
+  timeout: '超时',
+  auth: '密钥无效',
+  model: '模型 id 不存在',
+  address: '接口地址不对',
+  rate_limit: '被服务商限流',
+  balance: '余额不足',
+  quota: '本地配额用完',
+  local_rate: '测试太频繁', // 本机防误触限频（每分钟 6 次），不是模型服务的问题
+  bad_request: '服务商拒绝请求',
+  server: '服务商出错',
+  format: '响应格式不对',
+  empty: '空回复',
+  truncated: '回复被截断',
+  interrupted: '响应中途断开',
+  canceled: '已取消',
+  config: '未配置',
+  other: '调用失败',
+}
+
+export const aiFailTitle = (kind: string | null | undefined): string => AI_FAIL_TITLE[kind ?? ''] ?? '调用失败'
+
+type CallLike = Pick<AICallRecord, 'kind' | 'status' | 'upstream' | 'latencyMs' | 'note'> & { attempts?: number; ok?: boolean }
+
+/** 重试说明：attempts=1 → 空；attempts=3 → “共请求 3 次（重试 2 次）”。 */
+export function retryText(attempts: number | null | undefined): string {
+  const n = Number(attempts ?? 0)
+  return n > 1 ? `共请求 ${n} 次（重试 ${n - 1} 次）` : ''
+}
+
+/**
+ * ⓘ 里的明细（逐行）：类型、HTTP 状态码、上游错误摘要、耗时、重试次数与备注。
+ * 上游摘要是后端截断去密钥后的纯文本，这里只当文字渲染。
+ */
+export function aiCallDetail(call: CallLike): string[] {
+  const lines: string[] = []
+  if (call.ok === false || (call.ok === undefined && call.kind)) lines.push(`类型：${aiFailTitle(call.kind)}`)
+  if (call.status) lines.push(`HTTP 状态码：${call.status}`)
+  if (call.upstream) lines.push(`上游错误：${call.upstream}`)
+  lines.push(`耗时：${Math.max(0, Math.round(call.latencyMs ?? 0))} 毫秒`)
+  lines.push(retryText(call.attempts) || (Number(call.attempts ?? 0) === 1 ? '请求 1 次，没有重试' : ''))
+  if (call.note) lines.push(call.note)
+  return lines.filter(Boolean)
+}
+
+/** 测试连接请求本身失败（拿不到 ProbeResult）时转成同一结构：本机限频单独归类，不显示成“连不上”。 */
+export function probeFromError(status: number | null | undefined, message: string, model: string): AIProbeResult {
+  if (status === 429) return { ok: false, latencyMs: 0, model, kind: 'local_rate', error: message || '测试太频繁，请稍后再试（本机限频）' }
+  if (status === 408) return { ok: false, latencyMs: 0, model, kind: 'timeout', error: message }
+  return { ok: false, latencyMs: 0, model, kind: 'other', error: message || '测试请求失败' }
+}
+
+/**
+ * 测试连接一行的短标题（设置页说明一行 ≤20 字，v5 D2c）：类型 · HTTP 状态码 · 是否重试过。
+ * 完整的白话原因与明细放 ⓘ（aiCallDetail）。
+ */
+export function probeHeadline(probe: AIProbeResult): string {
+  const n = Number(probe.attempts ?? 0)
+  const retried = n > 1 ? ` · 重试 ${n - 1} 次` : ''
+  if (probe.ok) return `连接成功 · ${probe.latencyMs} 毫秒${retried}`
+  return `${aiFailTitle(probe.kind)}${probe.status ? ` · HTTP ${probe.status}` : ''}${retried}`
+}
+
+/** 最近调用里的时间：北京时间 MM-DD HH:MM:SS；无效输入返回 '—'。 */
+export function callTimeText(at: string): string {
+  return bjDateTime(at, { year: false })
 }

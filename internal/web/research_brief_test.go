@@ -125,7 +125,8 @@ func TestAutomaticResearchBriefFallsBackAndRetriesOnlyFailedChannel(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	if accepted != 1 || retried != 2 || modelCalls.Load() != 1 || len(messages) != 2 {
+	// 502 是暂时性错误：那一次简报里模型请求按退避重试，共 3 次（fix/ai-connection），之后降级为规则版，不再调模型。
+	if accepted != 1 || retried != 2 || modelCalls.Load() != 3 || len(messages) != 2 {
 		t.Fatalf("delivery retries: accepted=%d retry=%d model=%d", accepted, retried, modelCalls.Load())
 	}
 	for _, msg := range messages {
