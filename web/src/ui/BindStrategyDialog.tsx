@@ -62,11 +62,13 @@ export type BindStrategyDialogProps = {
   /** 预选的策略（策略库入口）；编辑已有绑定时给 editing。 */
   strategyKey?: string
   editing?: SimBindingInfo
+  /** v6-W7：打开时预选的方式（草稿页“保存并只记录”预选 track）；不给时是“提案审批”。 */
+  initialMode?: SimBindingMode
   onClose: () => void
   onSaved?: (resp: SimBindingsResp) => void
 }
 
-export default function BindStrategyDialog({ accountId, strategyKey, editing, onClose, onSaved }: BindStrategyDialogProps) {
+export default function BindStrategyDialog({ accountId, strategyKey, editing, initialMode, onClose, onSaved }: BindStrategyDialogProps) {
   const [accounts, setAccounts] = useState<SimAccount[] | null>(null)
   const [account, setAccount] = useState(accountId ?? 0)
   const [equity, setEquity] = useState<number | null>(null)
@@ -74,7 +76,7 @@ export default function BindStrategyDialog({ accountId, strategyKey, editing, on
   const [strategies, setStrategies] = useState<SimBindableStrategy[] | null>(null)
   const [key, setKey] = useState(editing?.strategyKey ?? strategyKey ?? '')
   const [alloc, setAlloc] = useState(editing ? Math.round(editing.allocPct * 100) : DEFAULT_BIND_ALLOC)
-  const [mode, setMode] = useState<SimBindingMode>(editing?.mode ?? 'proposal')
+  const [mode, setMode] = useState<SimBindingMode>(editing?.mode ?? initialMode ?? 'proposal')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<SimBindingsResp | null>(null)
@@ -145,19 +147,20 @@ export default function BindStrategyDialog({ accountId, strategyKey, editing, on
   return (
     <Modal title={editing ? `修改跟踪：${editing.strategyName}` : '上模拟盘跟踪'} description="策略只动自己范围内、归它名下的持仓；所有委托都经过核心风控"
       icon={<Link2 className="h-4 w-4" />} size="lg" onClose={onClose} footer={footer}>
-      <div className="grid gap-3 text-sm" data-ux-block="bind-strategy">
+      {/* v6-W7：单列 minmax(0,1fr)，下拉框满宽：策略名很长时不再把整块撑宽（试算后预览出来会横向溢出）。 */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 text-sm" data-ux-block="bind-strategy">
         {accountId == null && (
           <label className="grid gap-1">模拟账户
             {accounts == null ? <span className="muted text-xs">加载中…</span> : accounts.length === 0
               ? <a href="#/portfolio">先创建模拟账户</a>
-              : <select value={account} disabled={!!saved} onChange={(e) => { setAccount(+e.target.value); setSaved(null); setPreview(null) }}>
+              : <select className="w-full min-w-0" value={account} disabled={!!saved} onChange={(e) => { setAccount(+e.target.value); setSaved(null); setPreview(null) }}>
                   {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select>}
           </label>
         )}
         <label className="grid gap-1">策略
           {strategies == null ? <LoadingState rows={1} label="正在读取策略…" /> : (
-            <select value={key} disabled={!!editing || !!saved} onChange={(e) => { setKey(e.target.value); setMode('proposal') }}>
+            <select className="w-full min-w-0" value={key} disabled={!!editing || !!saved} onChange={(e) => { setKey(e.target.value); setMode('proposal') }}>
               <option value="" disabled>选择一条策略</option>
               {candidates.map((s) => <option key={s.key} value={s.key}>{s.name} · {s.kindLabel} · {SOURCE_TEXT[s.source] ?? s.source}</option>)}
             </select>

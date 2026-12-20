@@ -2,6 +2,7 @@ import { fmtNumber, signedPct } from './fmt'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { api, type StyleGroup } from './api'
+import { pageHref } from './navigationModel'
 import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
 import { Delta } from './ui/Delta'
@@ -26,7 +27,8 @@ export default function StyleCompass() {
 function StyleCard({ group }: { group: StyleGroup }) {
   useTheme()
   const { id, title, left, right, etfPool, asOf, stale, behindTradingDays, momentum20, momentum60, percentile, samples, leader, series } = group
-  const href = `#/backtest?${new URLSearchParams({ workbench: 'rotation', universe: etfPool.join(',') })}`
+  // v6-W7：用这组 ETF 新建一条轮动策略（策略编辑页，旧“策略回测”页已删）。
+  const href = pageHref('strategy-edit', { kind: 'rotation', universe: etfPool.join(',') })
   return <article className="min-w-0 space-y-2 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--panel-2)] p-3" aria-labelledby={`style-${id}`}>
     <div className="flex flex-wrap items-center justify-between gap-1">
       <h3 id={`style-${id}`} className="m-0 text-base font-semibold">{title}</h3>

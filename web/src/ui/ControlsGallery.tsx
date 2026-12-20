@@ -61,7 +61,7 @@ export function ControlsGallery({ withPopover = true }: { withPopover?: boolean 
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="relative">
-          <Panel title="仓位建议" data-ux-block="position" helpKey="position" bodyClassName="p-4 text-sm text-[var(--ink-2)]">面板标题旁的 ⓘ：点开看这块是什么、怎么帮你买卖、数据从哪来、战绩在哪看。</Panel>
+          <Panel title="仓位建议" data-ux-block="position" helpKey="position" bodyClassName="p-4 text-sm text-[var(--ink-2)]">面板标题旁的 ⓘ：点开看这块是什么、怎么帮你买卖、数据从哪来、表现在哪看。</Panel>
           {withPopover && <div className="help-pop" style={{ position: 'relative', marginTop: 8, marginLeft: 'auto' }} role="note"><HelpCard entry={HELP.position} /></div>}
         </div>
         <section className="panel overflow-hidden" aria-label="这页怎么用（样例）">

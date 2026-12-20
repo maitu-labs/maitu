@@ -36,9 +36,6 @@ type Builtin struct {
 // Key 返回内置策略的 key。
 func (b Builtin) Key() string { return KeyPrefixBuiltin + b.Slug }
 
-// TemplateID 是旧接口 GET /api/custom-strategies 的 templates[].id（不带前缀）。
-func (b Builtin) TemplateID() string { return b.Slug }
-
 func customDefaults(s backtest.CustomSpec) *backtest.CustomSpec {
 	if s.Target.Code == "" {
 		s.Target = backtest.CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"}
@@ -201,21 +198,5 @@ func LookupBuiltin(key string) (Builtin, bool) {
 	return Builtin{}, false
 }
 
-// CustomTemplate 是旧接口 GET /api/custom-strategies 的 templates[] 元素（字段保留到 W7）。
-type CustomTemplate struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	Description string              `json:"description"`
-	Spec        backtest.CustomSpec `json:"spec"`
-}
-
-// CustomTemplates 返回原来的 6 个自定义模板（现在取自内置目录）。
-func CustomTemplates() []CustomTemplate {
-	var out []CustomTemplate
-	for _, b := range Builtins() {
-		if b.Kind == KindRule && b.Description != "" && b.Custom != nil {
-			out = append(out, CustomTemplate{ID: b.TemplateID(), Name: b.Name, Description: b.Description, Spec: *b.Custom})
-		}
-	}
-	return out
-}
+// v6-W7：旧接口 GET /api/custom-strategies 的 templates 字段（原来的 6 个自定义模板）删掉了：页面都改从 /api/strategies 读内置策略，
+// 全局搜索确认没有页面、AI 工具和 MCP 再读它。

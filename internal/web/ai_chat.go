@@ -86,7 +86,7 @@ func (c aiChatContext) empty() bool { return c == aiChatContext{} }
 // v5 W11：被合并的页面（场外基金、事件日历、研究首页、估值与历史、温度计实验室、母组合、AI 工作台、永续）不再是页面，前端不会再发这些键。
 var aiPageNames = map[string]string{
 	"overview": "今日市场", "cloud": "大盘云图", "quote": "A 股看盘 · K 线看盘", "news": "资讯与事件日历",
-	"screener": "选股", "backtest": "策略回测", "signals": "信号表现",
+	"screener": "选股", "signals": "信号表现", // v6-W7：旧的“策略回测”页删掉，前端不再发 backtest
 	"library": "策略库", "strategy-edit": "策略编辑", "strategy-new": "一句话建策略", "strategy-tools": "策略高级工具", "sim": "持仓与模拟盘", "portfolio": "目标组合与定投",
 	"valuation": "估值与温度计", "factors": "因子研究", "notes": "研究笔记",
 	"crypto": "加密行情（含永续与资金费率）", "predict": "Polymarket 预测市场",

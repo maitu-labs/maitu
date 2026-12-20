@@ -1089,9 +1089,9 @@ func stockDiagPackFrom(in stockDiagInput) *facts.Pack {
 	}
 	addReadbarFacts(p, rbPrefixDiag, in.Readbar, true)
 	for _, t := range in.Track {
-		p.Add(dgTrackTag+t.Label+"）", float64(t.Count), facts.UnitTimes, in.Day, "信号战绩（上线跟踪，5 日期限）")
+		p.Add(dgTrackTag+t.Label+"）", float64(t.Count), facts.UnitTimes, in.Day, "信号表现（上线以来，5 日期限）")
 		if t.Sufficient && t.HitRate != nil {
-			p.Add(dgHitTag+t.Label+"）", round2(*t.HitRate*100), facts.UnitPct, in.Day, fmt.Sprintf("信号战绩（已到期 %d 次）", t.N))
+			p.Add(dgHitTag+t.Label+"）", round2(*t.HitRate*100), facts.UnitPct, in.Day, fmt.Sprintf("信号表现（已到期 %d 次）", t.N))
 		}
 	}
 	return p

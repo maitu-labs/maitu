@@ -1,5 +1,6 @@
+import type { ReactNode } from 'react'
 import { Info } from 'lucide-react'
-import type { StrategyCheckItem, StrategyCheckResult } from '../api/types'
+import type { StrategyCheckItem, StrategyCheckResult, StrategyCheckSummary } from '../api/types'
 import { HoverTip } from './Term'
 import './strategyCheck.css'
 
@@ -20,12 +21,32 @@ export function lineText(it: StrategyCheckItem): string {
   return it.status !== 'pass' && it.reason ? it.reason : it.detail
 }
 
-/** 体检卡。check 为 null 表示还没体检；loading 时显示“体检中…”。 */
-export default function StrategyCheckCard({ check, loading = false, error = '', onRetry }: {
+/**
+ * v6-W7：策略库条目里的 check（GET /api/strategies/{key}，W6 的 StrategyCheckSummary）就是落库的体检结果（strategy_stat.check_json），
+ * 字段比 StrategyCheckResult 宽松（Go 的空切片可能是 null）。挂到编辑页前先补齐成体检卡要的形状；没有 status 视为还没体检。
+ */
+export function normalizeCheck(raw: StrategyCheckSummary | StrategyCheckResult | null | undefined): StrategyCheckResult | null {
+  if (!raw || !raw.status) return null
+  const r = raw as Partial<StrategyCheckResult>
+  const items = (Array.isArray(r.items) ? r.items : []).map((it) => ({
+    id: String(it.id ?? ''), label: String(it.label ?? ''), status: it.status ?? 'none', value: typeof it.value === 'number' ? it.value : null,
+    unit: String(it.unit ?? ''), threshold: String(it.threshold ?? ''), detail: String(it.detail ?? it.reason ?? ''), reason: it.reason,
+  })) as StrategyCheckItem[]
+  return {
+    status: r.status as StrategyCheckResult['status'], reason: r.reason, headline: r.headline, items,
+    hints: Array.isArray(r.hints) ? r.hints : [], backtest: r.backtest ?? null,
+  }
+}
+
+/** 体检卡。check 为 null 表示还没体检；loading 时显示“体检中…”。action 放在标题行右侧（编辑页的“重新体检”）。 */
+export default function StrategyCheckCard({ check, loading = false, error = '', onRetry, action, note }: {
   check: StrategyCheckResult | null | undefined
   loading?: boolean
   error?: string
   onRetry?: () => void
+  action?: ReactNode
+  /** 标题行下的一句说明（编辑页有未保存改动时写“这是已保存版本的体检”）。 */
+  note?: string
 }) {
   const status = check?.status ?? 'none'
   return (
@@ -35,7 +56,9 @@ export default function StrategyCheckCard({ check, loading = false, error = '', 
         {check && <span className={`check-chip check-${status}`}>{CHECK_STATUS_LABEL[status] ?? status}</span>}
         {check?.headline && <span className="strategy-check-headline">{check.headline}</span>}
         {loading && <span className="text-sm text-[var(--ink-2)]" role="status">体检中…</span>}
+        {action && <span className="ml-auto">{action}</span>}
       </header>
+      {note && <p className="m-0 text-xs text-[var(--ink-3)]">{note}</p>}
       {error && (
         <p className="m-0 text-sm text-[var(--warn)]" role="alert">
           体检没有算出来：{error}

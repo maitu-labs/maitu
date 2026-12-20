@@ -42,13 +42,12 @@ const CloudPage = lazy(() => import('./pages/cloud/CloudPage')) // v4 P6
 const ValuationPage = lazy(() => import('./pages/research/ValuationPage'))
 const DataPage = lazy(() => import('./DataPage'))
 const StrategyHome = lazy(() => import('./pages/strategy/StrategyHome'))
-// v6-W3：策略页新路由的占位页（库、编辑、一句话建策略、高级工具；W6 / W4b 换成正式页面）。
+// v6：策略库（W6）、策略编辑页与高级工具（W6）、一句话建策略（W4b）。旧的“策略回测”页在 W7 删掉，旧地址跳到这几页。
 const LibraryPage = lazy(() => import('./pages/strategy/library/LibraryPage'))
 // v6-W6：策略编辑页与高级工具页（方案 6.2）。
 const StrategyEditPage = lazy(() => import('./pages/strategy/edit/EditPage'))
 const StrategyToolsPage = lazy(() => import('./pages/strategy/edit/ToolsPage'))
 const DraftPage = lazy(() => import('./pages/strategy/draft/DraftPage'))
-const Backtest = lazy(() => import('./Backtest'))
 const Settings = lazy(() => import('./Settings'))
 const Plugins = lazy(() => import('./Plugins'))
 const Portfolio = lazy(() => import('./Portfolio'))
@@ -85,11 +84,10 @@ const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'mod
   us: { keywords: 'us usa stock nasdaq 美股 美国 纳斯达克 纳指 标普 中概 美股看盘', el: () => <USPage /> },
   news: { keywords: 'news flash calendar event 资讯 快讯 公告 新闻 事件日历 财报 分红 解禁', el: () => <NewsPage /> },
   screener: { keywords: 'screener filter 选股 筛选 估值', el: () => <Screener /> },
-  backtest: { keywords: 'strategy backtest robust ablation temperature lab combo 回测 策略 战绩 参数网格 温度计实验室 多策略 母组合', el: () => <Backtest /> },
-  signals: { keywords: 'signals events track record 择时 信号 战绩 信号表现 回测 上线', el: () => <StrategyHome /> },
-  library: { keywords: 'strategy library 策略库 策略 我的策略 回测 内置策略', el: () => <LibraryPage /> },
+  signals: { keywords: 'signals events track record 择时 信号 战绩 信号战绩 信号表现 上线', el: () => <StrategyHome /> },
+  library: { keywords: 'strategy library backtest 策略库 策略 我的策略 回测 内置策略 策略回测', el: () => <LibraryPage /> },
   'strategy-edit': { keywords: 'strategy edit 策略编辑', el: () => <StrategyEditPage /> },
-  'strategy-new': { keywords: 'strategy new draft 一句话建策略 策略草稿', el: () => <DraftPage /> },
+  'strategy-new': { keywords: 'strategy new draft ai 一句话建策略 策略草稿 生成策略', el: () => <DraftPage /> },
   'strategy-tools': { keywords: 'strategy tools lab combo 高级工具 参数网格 母组合', el: () => <StrategyToolsPage /> },
   portfolio: { keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   sim: { keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
@@ -261,7 +259,7 @@ export default function App() {
   const prefetchPages = useMemo(() => topNavItems(navModules).map((item) => item.entry), [navModules])
   usePrefetch({ enabled: auth === 'in', path, pages: prefetchPages })
   const cmdItems = useMemo(
-    // v6-W3：策略页的占位路由（standalone）先不进命令面板，W7 统一加“策略库”等入口。
+    // v6：编辑页、一句话建策略、高级工具（standalone）不单列成页面项：⌘K 里有“一句话建策略”动作、“参数网格”“母组合”快捷项和策略名搜索（W7）。
     () => ALL_PAGES.filter((p) => isPageEnabled(p.path, navModules) && !pageMeta(p.path)?.standalone),
     [navModules],
   )

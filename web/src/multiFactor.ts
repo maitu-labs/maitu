@@ -2,6 +2,7 @@
 import type { MultiFactorSpec, MultiFactorSummary } from './api'
 import type { ScreenerFilter } from './screenerFilters'
 import { cleanScreen, screenConditionCount, screenFromScreenerFilter } from './multiFactorScreen.ts'
+import { pageHref } from './navigationModel.ts'
 
 export const MF_FACTORS: [string, string][] = [
   ['value', '估值（PE+PB）'], ['pb', '低市净率'], ['quality', '质量（ROE / 低负债）'], ['dividend', '股息率'],
@@ -63,10 +64,11 @@ export function carriedFromScreener(prefill: Partial<MultiFactorSpec> | undefine
   ].filter(Boolean)
 }
 
+/** v6-W7：去策略编辑页新建一条多因子策略（旧的“策略回测”页已删）；预填放在 mf 参数里，编辑页按 parsePrefill 同一套校验读出。 */
 export function multiFactorHref(prefill?: Partial<MultiFactorSpec>): string {
-  const q = new URLSearchParams({ workbench: 'multifactor' })
-  if (prefill && Object.keys(prefill).length) q.set('mf', JSON.stringify(prefill))
-  return `#/backtest?${q.toString()}`
+  const q: Record<string, string> = { kind: 'multifactor' }
+  if (prefill && Object.keys(prefill).length) q.mf = JSON.stringify(prefill)
+  return pageHref('strategy-edit', q)
 }
 
 /** 选股方案战绩的复算预填：后台回测的原样方案经 parsePrefill 同一套校验，交给 multiFactorHref 生成站内链接。 */

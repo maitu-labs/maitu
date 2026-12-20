@@ -8,19 +8,11 @@ import { TIER_SHORT, VALUATION_ANCHORS } from './temperature'
 import { useChartTheme } from './hooks/useChartTheme'
 import BacktestSignals from './BacktestSignals'
 import BacktestVisuals from './BacktestVisuals'
-// v6-W6：自定义、轮动、多因子和大盘温度都套进策略编辑页（统一页头 + 原工作台），旧的“策略回测”页也用它，直到 W7 把旧地址跳走。
-const StrategyEditor = lazy(() => import('./pages/strategy/edit/StrategyEditor'))
-// v5 W8：温度计实验室（参数网格）和多策略母组合迁进来，作为第 5、6 个工作台（原组件复用）。
-const TemperatureLab = lazy(() => import('./TemperatureLab'))
-const ComboWorkbench = lazy(() => import('./ComboWorkbench'))
 import ResearchReportActions from './ResearchReport'
 import { temperatureReport } from './researchReports'
 const Robustness = lazy(() => import('./Robustness'))
 import { onTabListKeyDown } from './ui/tabKeys'
-import { readBacktestRoute, type Workbench } from './backtestRoute'
 import { BacktestWorkbench } from './BacktestWorkbench'
-import { BACKTEST_WORKBENCHES } from './pages/strategy/workbenches'
-import { PageHeader } from './ui/PageHeader'
 import { DateField } from './ui/TimeDateField'
 import './pages/strategy/strategy.css'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
@@ -28,9 +20,7 @@ import { InsufficientState } from './ui/StateViews'
 import { KpiStrip } from './ui/KpiStrip'
 import { isInsufficient, toneOf } from './ui/stateViewsModel'
 import { neverTradedReason, strategyLacksData } from './backtestRows'
-import { replaceHashQuery } from './hashRoute'
 import { useLatest } from './hooks/useLatest'
-import { isPageHash } from './navigationModel'
 import { backtestConclusion } from './backtestConclusion'
 import { BacktestConclusion } from './ui/BacktestConclusion'
 import { Term } from './ui/Term'
@@ -38,7 +28,6 @@ import { HelpTip } from './ui/HelpTip'
 import { AIInsightCard } from './ui/AIInsight'
 import { BacktestBreakdown } from './BacktestBreakdown'
 import { matchesTrackConfig } from './backtestBreakdownModel'
-import { strategyApi } from './api/endpoints'
 import type { WorkbenchEdit } from './pages/strategy/edit/editModel'
 
 /** unit：输入框后缀单位（v5：参数的括号说明改成后缀或悬停）。 */
@@ -1081,74 +1070,5 @@ export function ThermoWorkbench({ edit, signalLine = false }: { edit: WorkbenchE
         </div>
       </BacktestWorkbench>
     </>
-  )
-}
-
-/** 旧“策略回测”页的大盘温度：打开首页在用的那条温度计策略（没有就打开内置的估值档持仓）。 */
-function HomeThermoEditor() {
-  const [key, setKey] = useState<string | null>(null)
-  useEffect(() => {
-    let alive = true
-    strategyApi.list(true).then(
-      (r) => { if (alive) setKey(r.items.find((it) => it.kind === 'thermo' && it.home)?.key ?? 'builtin:thermo-valuation') },
-      () => { if (alive) setKey('builtin:thermo-valuation') },
-    )
-    return () => { alive = false }
-  }, [])
-  return key ? <StrategyEditor key={key} strategyKey={key} embedded /> : <div className="panel muted p-5">正在打开首页在用的策略…</div>
-}
-
-/**
- * #/strategy/backtest：旧的“策略回测”页（v5 W8 的 6 个工作台）。v6-W6：批次 1 期间入口保留（隐藏与跳转在 W7），
- * 4 个回测工作台都换成策略编辑页（统一页头 + 原工作台），保存走 /api/strategies；参数网格与母组合照旧。
- */
-export default function Backtest() {
-  const [launch, setLaunch] = useState(readBacktestRoute)
-  const [workbench, setWorkbenchState] = useState<Workbench>(launch.workbench)
-  // WP-8 U9：切换工作台时写回 #/backtest?workbench=…；策略 id、轮动池与多因子预填只属于进入时的工作台，一并清掉。
-  const setWorkbench = useCallback((next: Workbench) => {
-    setWorkbenchState(next)
-    replaceHashQuery('backtest', { workbench: next === 'thermo' ? null : next, strategy: null, universe: null, mf: null, screen: null, target: null })
-  }, [])
-  useEffect(() => {
-    const onHash = () => {
-      if (!isPageHash(location.hash, 'backtest')) return
-      const next = readBacktestRoute()
-      setLaunch(next)
-      setWorkbenchState(next.workbench)
-    }
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
-  }, [])
-  const csKey = launch.strategyId && launch.workbench === workbench ? `cs:${launch.strategyId}` : undefined
-  return (
-    <div className="page">
-      {/* v5 W8（方案 6.6）：标题下介绍句删掉（各工作台做什么在分段按钮的悬停里，口径在 ⓘ 帮助抽屉里）；6 个工作台一组分段。 */}
-      <PageHeader title="策略回测" page="backtest" />
-      <div className="seg backtest-workbenches self-start" role="group" aria-label="回测工作台">
-        {BACKTEST_WORKBENCHES.map((wb) => (
-          <button key={wb.key} type="button" className={workbench === wb.key ? 'on' : ''} aria-pressed={workbench === wb.key} title={wb.desc} onClick={() => setWorkbench(wb.key)}>
-            {wb.label}
-          </button>
-        ))}
-      </div>
-
-      <Suspense fallback={<div className="panel muted">正在加载策略工作台…</div>}>
-      {workbench === 'custom' ? (
-        <StrategyEditor key={csKey ?? (launch.target ? `${launch.target.kind}:${launch.target.code}` : 'custom')} strategyKey={csKey} newKind="rule"
-          prefill={{ target: launch.workbench === 'custom' ? launch.target : undefined }} embedded />
-      ) : workbench === 'rotation' ? (
-        <StrategyEditor key={csKey ?? `rotation:${launch.pool?.join(',') ?? ''}`} strategyKey={csKey} newKind="rotation" prefill={{ pool: launch.pool }} embedded />
-      ) : workbench === 'multifactor' ? (
-        <StrategyEditor key={JSON.stringify(launch.mf ?? {})} newKind="multifactor" prefill={{ mf: launch.mf }} embedded />
-      ) : workbench === 'lab' ? (
-        <TemperatureLab />
-      ) : workbench === 'combo' ? (
-        <ComboWorkbench />
-      ) : (
-        <HomeThermoEditor />
-      )}
-      </Suspense>
-    </div>
   )
 }

@@ -210,28 +210,58 @@ export function busyText(busy: 'generating' | 'refining' | null, current: DraftV
   return ''
 }
 
-/** 读路由里的 text / kind（#/strategy/new?text=…&kind=rule|rotation）。 */
-export function parseDraftQuery(query: string): { text: string; kind: DraftKind | null } {
+/**
+ * 读路由里的 text / kind / base（#/strategy/new?text=…&kind=rule|rotation&base=<key>）。
+ * v6-W7：base 是编辑页“用一句话修改”带来的策略 key：以这条策略为 v1，在它上面再改一句。
+ */
+export function parseDraftQuery(query: string): { text: string; kind: DraftKind | null; base: string } {
   const q = new URLSearchParams(query)
   const kind = q.get('kind')
-  return { text: (q.get('text') ?? '').slice(0, MAX_TEXT), kind: kind === 'rule' || kind === 'rotation' ? kind : null }
+  return { text: (q.get('text') ?? '').slice(0, MAX_TEXT), kind: kind === 'rule' || kind === 'rotation' ? kind : null, base: (q.get('base') ?? '').trim().slice(0, 80) }
+}
+
+/**
+ * v6-W7：“用一句话修改”载入后的保存状态。能改的（我的、AI）记下它的 key，v1 视为已保存，之后再存是给它加一版；
+ * 内置的不记 key（保存成新策略）。savedAI 取这条策略自己的来源：AI 策略上再改一句（不管走没走模型）仍写回原来那条，
+ * 不会多出一条副本；我的策略上走了模型的那一版由 saveRequest 另存为 AI 策略。
+ */
+export function baseSaveState(key: string, item: { editable: boolean; source: string }, v1: Pick<DraftVersion, 'seq'>): { savedKey: string | null; savedSeq: number | null; savedAI: boolean } {
+  return item.editable ? { savedKey: key, savedSeq: v1.seq, savedAI: item.source === 'ai' } : { savedKey: null, savedSeq: null, savedAI: false }
+}
+
+/**
+ * v6-W7：“用一句话修改”的起点（v1）：库里这条策略的当前版本，直接回测、体检；之后“再改一句”都在它上面改。
+ * 来历链沿用这条策略：AI 来源的（含它的副本）仍算 AI（方案 4.7）。只有条件择时和轮动能这样改，其余返回 null。
+ */
+export function versionFromStrategy(id: number, item: { kind: string; spec?: unknown; summary: string; source: string; origin?: { model?: string } | null }): DraftVersion | null {
+  if ((item.kind !== 'rule' && item.kind !== 'rotation') || !item.spec || typeof item.spec !== 'object') return null
+  if ((item.spec as { plugin?: string }).plugin) return null
+  return {
+    id, seq: 1, kind: item.kind, spec: item.spec as DraftSpec, summary: item.summary, via: 'edit', ai: item.source === 'ai', model: item.origin?.model,
+    change: '已保存的版本', stage: 'running',
+  }
 }
 
 /**
  * 保存请求：本条草稿第一次保存用 POST 新建，记下 key；之后再存同一条草稿用 PUT 到同一个 key，
  * 带新 spec、名称和这一版的“改了什么”作 note（W2 会在 spec 变了时留一版 strategy_version）。重新“生成”才算新草稿、清掉 key。
  */
-export function saveRequest(v: DraftVersion, name: string, text: string, meta: { generatedAt?: string; dataTo?: string }, savedKey: string | null):
+export function saveRequest(v: DraftVersion, name: string, text: string, meta: { generatedAt?: string; dataTo?: string }, savedKey: string | null, savedAI = false):
   | { method: 'POST'; body: StrategyDraftSaveBody }
   | { method: 'PUT'; key: string; body: { name: string; spec: DraftSpec; note: string } } {
   const body = saveBody(v, name, text, meta)
   if (!savedKey) return { method: 'POST', body }
+  // v6-W7（方案 4.7、C3）：这一版走过模型、库里那条却不是 AI 来源时（例如“用一句话修改”一条我的策略），不能 PUT 进去——
+  // PUT 不改来源，模型写的规则会挂在“我的”下面、绕过“AI 来源不能自动模拟”。改为新建一条 AI 来源的策略。
+  if (v.ai && !savedAI) return { method: 'POST', body }
   return { method: 'PUT', key: savedKey, body: { name: body.name, spec: v.spec, note: `v${v.seq}：${v.change}`.slice(0, 200) } }
 }
 
 /** 保存按钮的文字：没存过“保存到策略库”；这一版已存“已保存到策略库”；存过别的版本“保存为新一版”。 */
-export function saveLabel(savedKey: string | null, savedSeq: number | null, current: DraftVersion | undefined): string {
+export function saveLabel(savedKey: string | null, savedSeq: number | null, current: DraftVersion | undefined, savedAI = true): string {
   if (!savedKey) return '保存到策略库'
+  // 走过模型的一版不能存进非 AI 来源的那条（saveRequest 会新建），按钮照实写。
+  if (current?.ai && !savedAI && savedSeq !== current.seq) return '另存为一条 AI 策略'
   return current && savedSeq === current.seq ? '已保存到策略库' : '保存为新一版'
 }
 

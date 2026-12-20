@@ -393,7 +393,7 @@ export const V6_SCENARIOS = [
       const intro = await h.find(V6.signalsIntro, { timeout: 1500 })
       const introText = intro ? (await intro.innerText().catch(() => '')).replace(/\s+/g, ' ') : ''
       if (!intro) h.record('not-live', '顶部一句：记录起始日与首批到期日（W3）', '没有 data-ux-block=signals-intro')
-      else h.record(/从\s*\d{1,2}-\d{1,2}\s*开始记录/.test(introText) && /首批.*到期/.test(introText) ? 'pass' : 'fail', '顶部一句：记录起始日与首批到期日', `「${introText.slice(0, 80)}」`)
+      else h.record(/从\s*\d{1,2}-\d{1,2}\s*开始记录/.test(introText) && /(首批|第一批).*到期/.test(introText) ? 'pass' : 'fail', '顶部一句：记录起始日与首批到期日', `「${introText.slice(0, 80)}」`)
       const overview = await h.apiJSON('/api/track-record/overview?horizon=20')
       const timing = (overview?.rows ?? []).find((r) => r.label === '择时信号' || r.kind === 'timing')
       if (!timing) h.record('info', '择时行上线计数与接口一致', '接口里没有择时行')
@@ -491,7 +491,8 @@ export const V6_SCENARIOS = [
       if (add && (await add.isVisible().catch(() => false))) {
         await h.click(add, '点“+ 加对比”')
         const opts = (await h.page.locator('[role=dialog], [role=listbox], [role=menu]').last().innerText().catch(() => '')).replace(/\s+/g, ' ')
-        h.record(/200\s*日均线/.test(opts) ? 'fail' : 'pass', '“+ 加对比”候选里没有它', `候选「${opts.slice(0, 80)}」`)
+        // 只认内置那条本身；同一实例上前一轮复制出来的“200 日均线择时（副本）”是另一条策略。
+        h.record(/200\s*日均线择时(?!\s*（副本）)/.test(opts) ? 'fail' : 'pass', '“+ 加对比”候选里没有它', `候选「${opts.slice(0, 80)}」`)
         await h.page.keyboard.press('Escape')
       } else h.record('fail', '“+ 加对比”', '编辑页没有 data-compare-add')
       await h.goto('#/strategy/library')
@@ -604,7 +605,8 @@ export const V6_SCENARIOS = [
       const c0 = h.clicks
       const nl = lib.locator('[data-ux-block="strategy-nl"]').first()
       await nl.locator('textarea, input').first().fill(V6_SENTENCES.ruleDraft)
-      await h.click(nl.locator('button').last(), '点“生成并回测”')
+      // 输入框后面还有一排句式示例按钮，last() 会点到示例；认提交按钮。
+      await h.click(nl.locator('button[type="submit"]').first(), '点“生成并回测”')
       const draft = await h.find(V6.draft, { timeout: 10000 })
       if (!draft) return h.record('not-live', 'AI 建策略页（W4b）', `点了以后落在 ${await h.page.evaluate(() => location.hash)}`)
       await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
@@ -651,7 +653,8 @@ export const V6_SCENARIOS = [
       const r = await runDraftPage(h, gen.text, 'AI 建策略页（W4b；改走接口核对）')
       if (r) {
         await h.shot('generated')
-        h.record(/模型|AI/.test(r.mode) ? 'pass' : 'fail', '走了模型（回放桩）', `「${r.mode || '无'}」`)
+        // W0 后续：“本地规则解析（未配置模型）”里也有“模型”二字，不能算走了模型。
+        h.record(/模型|AI/.test(r.mode) && !/本地规则解析/.test(r.mode) ? 'pass' : 'fail', '走了模型（回放桩）', `「${r.mode || '无'}」`)
         const refine = r.root.locator('[data-ux-block="draft-refine"] textarea, [data-ux-block="draft-refine"] input').first()
         if (await refine.isVisible().catch(() => false)) {
           await refine.fill(mod.text)
@@ -823,24 +826,50 @@ export const V6_SCENARIOS = [
         const s3 = binding.status === 200 ? outOfScopeSells(binding.data) : null
         h.record(!s3 ? 'info' : s3.outside.length ? 'fail' : 'pass', '路径 3（跟随“立即试算”）：范围外卖单 0 笔', s3 ? `卖单 ${s3.sells} 笔，其中范围外 ${s3.outside.length} 笔` : `HTTP ${binding.status}：${String(binding.data?.error ?? '').slice(0, 60)}`)
       }
-      // 界面：统一调仓预览（W1a）；现状是回测页自定义工作台的“带入模拟盘调仓 → 预览调仓”
-      await h.goto('#/strategy/backtest?workbench=custom')
+      // 界面（W7 起）：策略编辑页页头“上模拟盘跟踪” → 绑定对话框（选账户、资金上限 30%）→“开始跟踪”→“立即试算”出统一调仓预览（W1a 的 RebalancePreview）。
+      // 写入类：只在允许写入的临时实例上点“开始跟踪”，看完预览把这条绑定删掉，不影响后面的场景。旧的“预览模拟调仓”（StrategyRebalance）留作兜底。
+      await h.goto('#/strategy/edit?key=builtin%3Ama200')
       await h.page.waitForFunction(BUSY, null, { timeout: 60000 }).catch(() => {})
       await h.settle()
-      const bring = h.page.locator('main button:has-text("带入模拟盘调仓"), main button:has-text("上模拟盘跟踪")').first()
-      if (await bring.isVisible().catch(() => false)) {
+      const bring = h.page.locator(`main ${action('bind')}, main button:has-text("上模拟盘跟踪")`).first()
+      if (!(await bring.isVisible().catch(() => false))) h.record('not-live', '界面入口', '编辑页页头没有“上模拟盘跟踪”')
+      else {
         await h.click(bring, `点“${(await bring.innerText()).trim()}”`)
-        const sel = h.page.locator('main select').filter({ has: h.page.locator(`option[value="${acct.id}"]`) }).first()
-        if (await sel.isVisible().catch(() => false)) await sel.selectOption(String(acct.id)).catch(() => {})
-        const pv = h.page.locator('main button:has-text("预览调仓")').first()
-        if (await pv.isVisible().catch(() => false)) await h.click(pv, '点“预览调仓”')
-        await h.page.waitForTimeout(1500)
-        const preview = await h.find(V6.preview, { timeout: 3000 })
-        await (preview ?? pv).scrollIntoViewIfNeeded().catch(() => {})
-        await h.shot('preview', { keepScroll: true })
-        if (!preview) h.record('not-live', '统一调仓预览（W1a 的 data-rebalance-preview）', '现状预览不是 RebalancePreview；卖单数以接口为准')
-        else recordV6Gates(h, await h.check('调仓预览', preview, { otherHoldings: acct.positions.filter((p) => p.code !== '510300').length }), '调仓预览', { size: false })
-      } else h.record('info', '界面入口', '回测页自定义工作台没有“带入模拟盘调仓 / 上模拟盘跟踪”按钮')
+        const dialog = await h.find(V6.bind, { timeout: 4000 })
+        if (!dialog) {
+          // 兜底：W1a 的 StrategyRebalance（“预览模拟调仓”）
+          const pv = h.page.locator('main button:has-text("预览模拟调仓")').first()
+          if (await pv.isVisible().catch(() => false)) await h.click(pv, '点“预览模拟调仓”')
+          h.record('not-live', '绑定对话框（W1b / W7）', '点了以后没有 data-ux-block=bind-strategy')
+        } else if (!h.allowWrite) {
+          await h.shot('bind-dialog')
+          h.record('not-observed', '绑定后“立即试算”的预览（写入）', '只读模式不点“开始跟踪”；卖单数以上面的接口核对为准')
+          await h.page.keyboard.press('Escape')
+        } else {
+          const before = await h.apiJSON(`/api/sim/accounts/${acct.id}/bindings`)
+          const sel = dialog.locator('select').filter({ has: h.page.locator(`option[value="${acct.id}"]`) }).first()
+          if (await sel.isVisible().catch(() => false)) await sel.selectOption(String(acct.id)).catch(() => {})
+          const alloc = dialog.locator('input[type="number"]').first()
+          if (await alloc.isVisible().catch(() => false)) await alloc.fill('30').catch(() => {})
+          await h.shot('bind-dialog')
+          const start = h.page.locator(`${action('bind')}:has-text("开始跟踪")`).last()
+          if (await start.isEnabled().catch(() => false)) {
+            await h.click(start, '点“开始跟踪”')
+            const tryNow = h.page.locator(action('preview')).last()
+            if (await tryNow.isVisible({ timeout: 4000 }).catch(() => false)) await h.click(tryNow, '点“立即试算”')
+            await h.page.waitForTimeout(2500)
+            const preview = await h.find(V6.preview, { timeout: 8000 })
+            await preview?.scrollIntoViewIfNeeded().catch(() => {})
+            await h.shot('preview', { keepScroll: true })
+            if (!preview) h.record('fail', '统一调仓预览（data-rebalance-preview）', '“立即试算”后没有预览')
+            else recordV6Gates(h, await h.check('调仓预览', preview, { otherHoldings: acct.positions.filter((p) => p.code !== '510300').length }), '调仓预览', { size: false })
+            await h.page.keyboard.press('Escape')
+          } else h.record('info', '“开始跟踪”不可点', '账户已满 4 条或资金上限不够分；卖单数以上面的接口核对为准')
+          // 复原：只留原来的绑定
+          const keep = (before?.bindings ?? []).map((b) => ({ strategyKey: b.strategyKey, allocPct: b.allocPct, mode: b.mode }))
+          await h.apiSend('PUT', `/api/sim/accounts/${acct.id}/bindings`, { bindings: keep })
+        }
+      }
       h.record('not-observed', '提交后委托表来源列是策略名', '脚本不提交委托；在临时实例上手工提交后看委托表')
     },
   },
@@ -877,8 +906,10 @@ export const V6_SCENARIOS = [
       if (!h.allowWrite) h.record('not-observed', '两条资金上限合计超过 100% 被拒（写入）', '只读模式不做；Go 测试覆盖，临时实例上用 UX_ALLOW_WRITE=1 复核')
       else {
         const acct = await busiestAccount(h)
-        const res = acct ? await h.apiSend('PUT', `/api/sim/accounts/${acct.id}/bindings`, [{ strategyKey: 'builtin:ma200', allocPct: 0.7, mode: 'track' }, { strategyKey: 'builtin:thermo-valuation', allocPct: 0.5, mode: 'track' }]) : { status: 0, data: {} }
-        h.record(res.status === 400 ? 'pass' : 'fail', '两条资金上限合计超过 100% 被拒并写明', `HTTP ${res.status}：${String(res.data?.error ?? '').slice(0, 60)}`)
+        // 请求体是 { bindings: [...] }（和前端 api.putSimBindings 一致）；裸数组会因为格式不对被拒，不能算“按合计超限拒”。
+        const res = acct ? await h.apiSend('PUT', `/api/sim/accounts/${acct.id}/bindings`, { bindings: [{ strategyKey: 'builtin:ma200', allocPct: 0.7, mode: 'track' }, { strategyKey: 'builtin:thermo-valuation', allocPct: 0.5, mode: 'track' }] }) : { status: 0, data: {} }
+        const why = String(res.data?.error ?? '')
+        h.record(res.status === 400 && /100\s*%|合计/.test(why) ? 'pass' : 'fail', '两条资金上限合计超过 100% 被拒并写明', `HTTP ${res.status}：${why.slice(0, 60)}`)
       }
       const result = await h.check('策略跟踪分段')
       recordV6Gates(h, result, '策略跟踪分段')

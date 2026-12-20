@@ -35,7 +35,7 @@ export const WATCH_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '在一个页面里把“价格怎么走、谁在买卖、发生了什么”看全，再决定买卖。',
     source: REALTIME,
-    track: '个股相关信号的战绩在下方“信号战绩”页签。',
+    track: '个股相关信号的战绩在下方“战绩”页签。',
   },
   watchlist: {
     title: '自选列表',
@@ -143,7 +143,7 @@ export const WATCH_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '看到大涨大跌先对照：是整个行业在动，还是只有它在动；有没有公告或异动。它只并列事实，不说谁导致了谁，判断留给你。',
     source: '实时行情、通达信全市场扫描与行业板块、主力监控与资金流、本地资讯库。交易时段每 5 分钟刷新；没配 AI 时是规则摘要。',
-    track: '这里只摆事实、不给方向判断，不进战绩；这只股票上各类信号的战绩在下方“信号战绩”页签。',
+    track: '这里只摆事实、不给方向判断，不进战绩；这只股票上各类信号的战绩在下方“战绩”页签。',
     terms: ['industry', 'unusualMove'],
   },
   'stock-situations': {
@@ -195,7 +195,7 @@ export const WATCH_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '总分高但某一项很弱时，实际比看起来更弱；弱项会在风险地图的顾虑里点名。回测达标前只作描述，不出买入信号。',
     source: '本地日线（前复权，只用已收盘的日 K）与合成周线；规则参照开源 GPT-6.3 Astra 指标规格（MIT）。',
-    track: '分数上穿阈值的回测结果见 docs/ux-review 下的报告；达标才进入信号战绩。',
+    track: '分数上穿阈值的回测结果见 docs/ux-review 下的报告；达标才进入信号表现。',
     trackPage: 'signals',
   },
   'risk-map': {
@@ -260,7 +260,7 @@ export const WATCH_HELP: Record<string, HelpEntry> = {
     track: '不涉及信号，没有战绩。',
   },
   'watch-tab-track': {
-    title: '信号战绩',
+    title: '战绩',
     what: '这只股票上发出过的盘中异动、价格告警、重要资讯信号，5 个交易日后的涨跌与超额统计。样本少于 30 次的信号只写累计次数，不给命中率。',
     aim: 'risk',
     helps: '看清哪类信号在这只股票上靠谱：样本够了才给命中率，命中率不到一半的信号就别太当真。',

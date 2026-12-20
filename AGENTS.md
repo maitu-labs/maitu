@@ -6,7 +6,7 @@
 
 ## 1. 项目概览与核心文档
 
-`market-thermometer` 是一个 **Go + React/TypeScript/Vite** 的本地量化投研终端，涵盖 A 股大盘温度计与估值雷达、全市场选股与分钟线看盘、四大回测引擎（温度计 / 20 因子自定义 / ETF 轮动 / 多股多因子截面）、组合优化与 Brinson 归因、A 股模拟盘与强制风控、实时新闻与事件日历、加密现货/永续与 Polymarket 分析、Web AI 投研副驾与标准 `mt mcp` 只读服务端。
+`market-thermometer` 是一个 **Go + React/TypeScript/Vite** 的本地量化投研终端，涵盖 A 股大盘温度计与估值雷达、全市场选股与分钟线看盘、策略库（一个信封、四种引擎：大盘择时 / 条件择时 / 轮动 / 多因子，一句话建策略与 5 项体检，回测与上线以来分开统计的信号表现）、组合优化与 Brinson 归因、A 股模拟盘与强制风控（多策略跟踪，按策略调仓只动自己范围内、归它名下的持仓）、实时新闻与事件日历、加密现货/永续与 Polymarket 分析、Web AI 投研副驾与标准 `mt mcp` 只读服务端。
 
 ### 核心参考文档
 
@@ -18,6 +18,7 @@
 6. `docs/deploy.md`：部署、反向代理与运行参数说明。
 7. `docs/polymarket.md` / `docs/import.md`：预测市场模块与外部 CSV 导入规范。
 8. `docs/valuation.md`：个股估值（市值、PE(TTM)、PB、股息率）的数据来源与点时口径。
+9. `docs/strategy.md`：策略信封、内置策略目录、`/api/strategies` 接口与体检。
 
 ### 架构基线
 

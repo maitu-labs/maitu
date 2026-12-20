@@ -365,7 +365,7 @@ type CustomStrategyMeta struct {
 	Source      string          `json:"source"`
 	Origin      json.RawMessage `json:"origin"`
 	SpecVersion string          `json:"specVersion"`
-	TrackOnly   bool            `json:"trackOnly"`
+	TrackOnly   bool            `json:"trackOnly"` // 预留列，一直是 false；“只记录”看 sim_binding.mode=track（见 custom_strategy.go 迁移处的说明）
 }
 
 // CustomStrategyMetas 按 id 返回新列。

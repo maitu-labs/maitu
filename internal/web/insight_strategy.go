@@ -403,7 +403,7 @@ func backtestExplainFacts(res backtest.Result, br map[string]backtest.Breakdown,
 		return p
 	}
 	short := "「" + backtestShortName[name] + "」"
-	src := "温度计回测（线上生效参数，" + res.From + " 至 " + res.To + "）"
+	src := "温度计回测（首页在用的参数，" + res.From + " 至 " + res.To + "）"
 	p.AddText("策略", short+st.Label, res.To, src)
 	p.AddText("回测区间", res.From+" 至 "+res.To, res.To, src)
 	p.Add(btCAGR, pct2(st.CAGR), facts.UnitPct, res.To, src)
@@ -463,7 +463,7 @@ func backtestExplainFacts(res backtest.Result, br map[string]backtest.Breakdown,
 	if b.Worst != nil {
 		addReb(btWorst, *b.Worst)
 	}
-	p.Note("口径：线上生效参数、回测页默认设置（交易费率 5 个基点、下一交易日收盘成交、空仓不计息、基准为" + benchName + "）；调仓指目标仓位相对上次调仓变动 ≥5 个百分点，“之后策略收益”是到下一次调仓为止这段持有期的净值涨跌")
+	p.Note("口径：首页在用的参数、默认回测设置（交易费率 5 个基点、下一交易日收盘成交、空仓不计息、基准为" + benchName + "）；调仓指目标仓位相对上次调仓变动 ≥5 个百分点，“之后策略收益”是到下一次调仓为止这段持有期的净值涨跌")
 	return p
 }
 

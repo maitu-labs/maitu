@@ -12,7 +12,7 @@ Strategy {
   kind         thermo | rule | rotation | multifactor                    // 决定用哪套引擎
   kindLabel    大盘择时 | 条件择时 | 轮动 | 多因子
   source       builtin | user | ai                                       // 决定能不能改、怎么标
-  name, summary                                                          // summary 是服务端从 spec 确定性生成的一句白话
+  name, summary                                                          // summary 是服务端从 spec 确定性生成的一句白话（条件择时、轮动与一句话建策略共用 backtest.SummarizeCustomSpec / SummarizeRotationSpec）
   description                                                            // 仅原模板：原有介绍
   formula                                                                // 仅内置：公式文本
   execution                                                              // 成交与成本口径，如“下一交易日收盘成交 · 单边万 5”
@@ -66,7 +66,7 @@ Strategy {
 说明：
 
 - 3 条温度计内置策略：`thermo-valuation` 用 `engine.CalibratedParams()`，`thermo-layered` 用 `engine.LegacyCalibratedParams()`（只差 `position.rule`），`thermo-signal` 取 `backtest.Run` 的“温度计信号持仓”线。库里参数等于这两组内置参数的 `param_set` 行显示为内置，不进“我的”。
-- 6 条条件择时模板原是 `GET /api/custom-strategies` 的 `templates`（原样搬来，只去掉“越跌越买”的“（推荐）”）；该字段现在由内置目录生成，结构和 `id` 不变，保留到 W7。3 条轮动模板原在 `web/src/RotationStrategy.tsx`。
+- 6 条条件择时模板原是 `GET /api/custom-strategies` 的 `templates`（原样搬来，只去掉“越跌越买”的“（推荐）”）；v6-W7 起这个字段删掉了，内置策略只从 `/api/strategies` 读。3 条轮动模板原在 `web/src/RotationStrategy.tsx`。
 - **“买入持有”不是策略，是基准**，不在目录里。
 - 卡片摘要与 compare 里，温度计策略按“下一交易日收盘成交、单边万 5”回测，和 `builtin:ma200` 同口径。
 

@@ -1,13 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ArrowRight, Bot, Clock, Search, X } from 'lucide-react'
-import { api, type AlertTarget, type CryptoSymbolItem, type CustomStrategyItem, type SecurityHit, type StrategyIndex } from './api'
+import { api, type AlertTarget, type CryptoSymbolItem, type SecurityHit, type StrategyIndex } from './api'
+import { paletteStrategyCache } from './paletteStrategyCache'
 import { quoteHash, readRecentSecurities } from './quoteTargets'
-import { cryptoHash, readPaletteVisits, rememberPaletteVisit, strategyHash, type PaletteVisit } from './paletteRoutes'
+import { cryptoHash, readPaletteVisits, rememberPaletteVisit, type PaletteVisit } from './paletteRoutes'
 import { pageHref, resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
   actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, pageEntryScore,
-  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, settingEntries, tryChips, type PaletteEntry, type PaletteMarket, type PaletteTarget,
+  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, settingEntries, strategyDraftEntry, strategyEntries, tryChips, type PaletteEntry, type PaletteMarket,
+  type PaletteStrategy, type PaletteTarget,
 } from './paletteActions'
 import { followAdd, markCryptoBackfill, undoFollow } from './cryptoListModel'
 import { useConfigPatch } from './hooks/useConfigPatch'
@@ -55,7 +57,9 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
 }) {
   const [query, setQuery] = useState(() => seed?.current ?? '')
   const [matches, setMatches] = useState<{ term: string; hits: SecurityHit[] }>({ term: '', hits: [] })
-  const [library, setLibrary] = useState<{ strategies: CustomStrategyItem[]; indices: StrategyIndex[] }>({ strategies: [], indices: [] })
+  const [indices, setIndices] = useState<StrategyIndex[]>([])
+  // v6-W7：策略库里的策略（内置、我的、AI），名称命中时打开策略编辑页。
+  const [strategyList, setStrategyList] = useState<PaletteStrategy[]>(() => paletteStrategyCache.peek() ?? [])
   const [symbols, setSymbols] = useState<string[]>([])
   // v5 W11：加密已配置（有关注列表）时，搜索还会查交易所的全部交易对，没关注的给“加入关注并打开”。
   const [cryptoReady, setCryptoReady] = useState(false)
@@ -100,11 +104,11 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   }, [seed])
 
   const cryptoEnabled = items.some(item => item.path === 'crypto')
-  const backtestEnabled = items.some(item => item.path === 'backtest')
+  const libraryEnabled = items.some(item => item.path === 'library')
   useEffect(() => {
     const request = new AbortController()
-    api.customStrategies(request.signal).then(({ items, indices }) => {
-      if (!request.signal.aborted) setLibrary({ strategies: items ?? [], indices: indices ?? [] })
+    api.customStrategies(request.signal).then(({ indices }) => {
+      if (!request.signal.aborted) setIndices(indices ?? [])
     }, () => {})
     if (cryptoEnabled) api.crypto(request.signal).then(result => {
       if (!request.signal.aborted && result.configured) { setSymbols(result.symbols); setCryptoReady(true) }
@@ -113,6 +117,14 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   }, [cryptoEnabled])
 
   const q = normalizeQuery(query)
+  // v6-W7：策略名搜索的列表只在有输入时取，并在本次页面会话里缓存（paletteStrategyCache；换页时失效）。
+  const wantStrategies = libraryEnabled && q !== ''
+  useEffect(() => {
+    if (!wantStrategies) return
+    let alive = true
+    paletteStrategyCache.get().then((list) => { if (alive) setStrategyList(list) }, () => {})
+    return () => { alive = false }
+  }, [wantStrategies])
   // “问 AI …”是提问，不拿去搜证券。
   const securityQuery = askAIQuestion(query).explicit ? '' : q
   useEffect(() => {
@@ -191,7 +203,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       const local = matches.term === securityQuery ? matches.hits : []
       const has = (...values: (string | undefined)[]) => values.some(value => value && normalizeQuery(value).includes(securityQuery))
       const securitiesByKind = filterByMarket([
-        ...library.indices.filter(index => has(index.code, index.name)).map(index => ({ ...index, kind: 'index' })),
+        ...indices.filter(index => has(index.code, index.name)).map(index => ({ ...index, kind: 'index' })),
         ...symbols.flatMap(code => {
           const name = coinName(code)
           return has(code, name) ? [{ code, name, kind: 'crypto' }] : []
@@ -210,14 +222,13 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       }
       const top = securitiesByKind[0]
       if (top && (top.kind === 'stock' || top.kind === 'fund' || top.kind === 'crypto')) hitTarget = { kind: top.kind, code: top.code, name: top.name }
-      if (backtestEnabled) strategies.push(...library.strategies.flatMap((item): PaletteEntry[] => {
-        const score = matchScore(query, item.name, `${item.description ?? ''} ${item.spec.rotation ? '轮动 rotation' : '自定义 custom'} 策略`)
-        return score === null ? [] : [{ key: `strategy:${item.id}`, section: '页面', title: item.name, detail: item.spec.rotation ? '已保存的轮动策略' : '已保存的自定义策略', effect: { type: 'href', href: strategyHash(item.id, Boolean(item.spec.rotation)) }, score }]
-      }).slice(0, 10))
     }
+    if (libraryEnabled) strategies.push(...strategyEntries(query, strategyList))
+    // v6-W7：输入以“策略 ”开头时，第一条是“用这句话生成策略”。
+    const draft = strategyDraftEntry(query, env)
 
     const actionItems = new Map<string, PaletteEntry>()
-    for (const entry of [...actionEntries(query, env, target), ...(hitTarget ? actionEntries(query, env, hitTarget, true) : []), ...commandItems]) {
+    for (const entry of [...(draft ? [draft] : []), ...actionEntries(query, env, target), ...(hitTarget ? actionEntries(query, env, hitTarget, true) : []), ...commandItems]) {
       if (!actionItems.has(entry.key)) actionItems.set(entry.key, entry)
     }
     return arrangePalette({
@@ -227,7 +238,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       设置项: settingEntries(query, visibleSettingItems({ usMarket: usInstalled })),
       '问 AI': [ask],
     }, query)
-  }, [actions, activeMarket, backtestEnabled, config, cryptoHits, env, items, library, matches, q, query, recent, securityQuery, symbols, target, usInstalled, usMatches])
+  }, [actions, activeMarket, config, cryptoHits, env, indices, items, libraryEnabled, matches, q, query, recent, securityQuery, strategyList, symbols, target, usInstalled, usMatches])
 
   const active = Math.max(0, commands.findIndex(item => item.key === activeKey))
   const activeID = commands.length > 0 ? idFor(active) : undefined

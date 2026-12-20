@@ -5,7 +5,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MERGED_ROUTES, PAGE_META } from './navigationModel.ts'
+import { MERGED_ROUTES, PAGE_META, STRATEGY_COMPAT_ROUTES } from './navigationModel.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const pages = new Set(PAGE_META.map((page) => page.path))
@@ -40,7 +40,8 @@ test('page keys written in source code are live pages', () => {
 
 test('no link points at a merged page’s old address', () => {
   // 只看链接字面量（'#/…'、`#/…`、"#/…"）；navigationModel 自己的跳转表与别名表除外。
-  const old = [...Object.keys(MERGED_ROUTES), 'ai', 'funds', 'calendar', 'perp', 'combo', 'history', 'temperature-lab']
+  // v6-W7：旧的“策略回测”页（#/strategy/backtest、#/backtest）也删了，链接一律写新地址（策略编辑页、一句话建策略、高级工具）。
+  const old = [...Object.keys(MERGED_ROUTES), ...STRATEGY_COMPAT_ROUTES, 'ai', 'funds', 'calendar', 'perp', 'combo', 'history', 'temperature-lab', 'backtest']
   const link = new RegExp(`['"\`]#/(?:${old.map((route) => route.replace(/[/-]/g, (c) => `\\${c}`)).join('|')})(?=[?'"\`/]|$)`, 'g')
   const bad = []
   for (const { file, text } of files) {

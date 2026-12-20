@@ -45,7 +45,7 @@ export default function TemperatureLab() {
   }
   const cancel = () => controller.current?.abort()
   const savePending = async (params: FullParams) => {
-    try { await api.saveParams('温度计实验室候选（待确认）', params, false); toast.success('候选参数集已保存，请在参数页确认生效') }
+    try { await api.saveParams('参数网格候选（待确认）', params, false); toast.success('候选参数集已保存，请在参数页确认生效') }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
   const heatmap = useMemo<EChartsOption | null>(() => {

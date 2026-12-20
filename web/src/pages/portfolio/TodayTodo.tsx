@@ -111,6 +111,8 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
       onChanged()
     } catch (e) {
       setDrawerError(e instanceof Error ? e.message : String(e))
+      // 批准失败多半是提案已作废（策略或账户设置变了、过了期）：刷新一次，作废的提案立刻离开待办，抽屉里仍显示原因。
+      onChanged()
     } finally {
       setBusy(false)
     }

@@ -49,13 +49,13 @@ func appendSignal(ctx context.Context, st *store.Store, rec store.SignalRecord, 
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		log.Printf("信号战绩：编码 %s 失败：%v", rec.Kind, err)
+		log.Printf("信号表现：编码 %s 失败：%v", rec.Kind, err)
 		return false
 	}
 	rec.Payload = raw
 	_, inserted, err := st.AppendSignal(ctx, rec)
 	if err != nil {
-		log.Printf("信号战绩：记录 %s/%s 失败：%v", rec.Kind, rec.Subject, err)
+		log.Printf("信号表现：记录 %s/%s 失败：%v", rec.Kind, rec.Subject, err)
 	}
 	return inserted
 }
@@ -134,7 +134,7 @@ func RecordScoreSignals(ctx context.Context, st *store.Store, mktID string, p en
 		}
 		prev, found, err := st.ActiveSignal(ctx, store.SignalPosition, mktID, last.Date, version)
 		if err != nil {
-			log.Printf("信号战绩：读取 %s 仓位记录失败：%v", last.Date, err)
+			log.Printf("信号表现：读取 %s 仓位记录失败：%v", last.Date, err)
 		} else if found {
 			var old struct{ Weight *float64 }
 			_ = json.Unmarshal(prev.Payload, &old)

@@ -6,7 +6,6 @@ import { useConfirm, useToast } from './ui/Feedback'
 import { useLatest } from './hooks/useLatest'
 import { SimFollowPanel } from './SimFollow'
 import SimRiskPanel from './SimRiskPanel'
-import SimMultiFactorPanel from './SimMultiFactorPanel'
 import { publishAIContext } from './aiChat'
 import { HelpTip } from './ui/HelpTip'
 import { ErrorState, LoadingState } from './ui/StateViews'
@@ -148,10 +147,8 @@ export default function Sim() {
       </section> : creating && defaults ? (
         <CreateForm defaults={defaults} onCancel={() => setCreating(false)} onCreated={(id) => { setCreating(false); loadList().then(() => setSelected(id)) }} />
       ) : view ? (
-        tab === 'follow' ? <>
-          <SimFollowPanel key={view.account.id} view={view} reload={loadView} />
-          <SimMultiFactorPanel key={`mf-${view.account.id}`} accountId={view.account.id} onPlaced={loadView} />
-        </> : tab === 'review' ? (
+        // v6-W7：多因子方案和别的策略一样在“策略跟踪”的绑定列表里（W1b），独立的多因子调仓面板删掉。
+        tab === 'follow' ? <SimFollowPanel key={view.account.id} view={view} reload={loadView} /> : tab === 'review' ? (
           <ReviewTab view={view} reload={loadView} onError={setError} />
         ) : <>
           <AssetStrip view={view} />
