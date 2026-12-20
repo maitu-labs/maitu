@@ -459,6 +459,8 @@ type chatChoice struct {
 		ReasoningContent string     `json:"reasoning_content"`
 		Reasoning        string     `json:"reasoning"`
 		ToolCalls        []ToolCall `json:"tool_calls"`
+		// 正文夹带 <think> 时：raw 是原始正文，tagThought 是剥下来的思考（Content 已剥掉）。
+		raw, tagThought string
 	} `json:"message"`
 	FinishReason string `json:"finish_reason"`
 }
@@ -560,12 +562,10 @@ func decodeChat(ctx context.Context, c *modelCall, st *callStats) (chatResponse,
 	ch := out.Choices[0]
 	st.finish = ch.FinishReason
 	st.reasoning = st.reasoning || ch.Message.ReasoningContent != "" || ch.Message.Reasoning != "" || hasThinkTag(ch.Message.Content)
-	// 正文里夹带的思考块不给用户看；剥下来的思考在服务商没有单独返回思考内容时顶上。
+	// 正文里夹带的思考块不给用户看。
 	if visible, thought := SplitThink(ch.Message.Content); visible != ch.Message.Content {
-		out.Choices[0].Message.Content = visible
-		if ch.Message.ReasoningContent == "" && ch.Message.Reasoning == "" {
-			out.Choices[0].Message.ReasoningContent = thought
-		}
+		m := &out.Choices[0].Message
+		m.raw, m.tagThought, m.Content = m.Content, thought, visible
 	}
 	if u := out.Usage; u != nil {
 		switch {

@@ -142,3 +142,62 @@ func TestCompleteStripsThinkTags(t *testing.T) {
 		t.Fatalf("think tags should still count as reasoning: %+v", calls)
 	}
 }
+
+// 思考写在正文里的服务：带工具的下一步照原样回传它自己的正文（含 <think>），不改成 reasoning_content。
+func TestToolStepKeepsThinkTaggedContentRaw(t *testing.T) {
+	m := &scriptedModel{respond: func(n int, body map[string]any, w http.ResponseWriter, r *http.Request) {
+		if n == 1 {
+			jsonMessage(w, "<think>先查一下</think>", echoCall("c1", `{"q":1}`))
+			return
+		}
+		jsonMessage(w, "<think>查到了</think>结论")
+	}}
+	srv := m.server(t)
+	rt := agentRuntime(t, srv.URL, nil)
+	res, err := rt.RunAgent(t.Context(), AgentRequest{Messages: []Message{{Role: "user", Content: "q"}}, Tools: &fakeTools{}, NoStream: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Text != "结论" || res.Reasoning != "查到了" {
+		t.Fatalf("text %q reasoning %q", res.Text, res.Reasoning)
+	}
+	var step map[string]any
+	for _, raw := range m.request(1)["messages"].([]any) {
+		if msg := raw.(map[string]any); msg["role"] == "assistant" {
+			step = msg
+		}
+	}
+	if step["content"] != "<think>先查一下</think>" || step["reasoning_content"] != nil {
+		t.Fatalf("tool step message = %+v", step)
+	}
+}
+
+// 记住“模板预填 <think>”之后，某次整段流都没有 </think>（这次没思考）：清掉记忆，下一次正常边收边发。
+func TestPrefilledThinkMemoryClearsWhenModelSkipsThinking(t *testing.T) {
+	replies := [][]string{{"思考</think>", "答案"}, {"直接", "回答"}, {"第三", "次"}}
+	m := &scriptedModel{respond: func(n int, body map[string]any, w http.ResponseWriter, r *http.Request) {
+		chunks := make([]string, 0, 2)
+		for _, c := range replies[n-1] {
+			chunks = append(chunks, contentChunk(c))
+		}
+		sse(w, chunks...)
+	}}
+	srv := m.server(t)
+	rt := agentRuntime(t, srv.URL, nil)
+	var deltas [][]string
+	for range replies {
+		var got []string
+		if _, err := rt.RunAgent(t.Context(), AgentRequest{Messages: []Message{{Role: "user", Content: "q"}}, OnEvent: func(e Event) {
+			if e.Type == EventDelta {
+				got = append(got, e.Text)
+			}
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		deltas = append(deltas, got)
+	}
+	// 第二次按记忆压住、结束时一次发出；第三次记忆已清，按分块发出。
+	if strings.Join(deltas[1], "|") != "直接回答" || strings.Join(deltas[2], "|") != "第三|次" {
+		t.Fatalf("deltas %q", deltas)
+	}
+}

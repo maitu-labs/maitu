@@ -63,6 +63,27 @@ func TestParsePerfDropsHolidayEcho(t *testing.T) {
 	}
 }
 
+// 实测 H00300（沪深300 全收益）在 2018-06-18 端午有一行：收盘价与前后都不同，成交量、成交额为 0。
+// 早年（2005 年）所有行的成交量都是 0，这种响应不能整段丢。
+func TestParsePerfDropsIdleHolidayRow(t *testing.T) {
+	body := `{"code":"200","data":[
+		{"tradeDate":"20180615","indexCode":"H00300","close":4613.77,"tradingVol":8548889325.0,"tradingValue":1095.35},
+		{"tradeDate":"20180618","indexCode":"H00300","close":4614.35,"tradingVol":0.0,"tradingValue":0.0},
+		{"tradeDate":"20180619","indexCode":"H00300","close":4451.68,"tradingVol":16070654210.0,"tradingValue":1938.49}]}`
+	rows, err := ParsePerf([]byte(body))
+	if err != nil || len(rows) != 2 || rows[0].Date != "2018-06-15" || rows[1].Date != "2018-06-19" {
+		t.Fatalf("rows %+v err %v", rows, err)
+	}
+	early := `{"code":"200","data":[
+		{"tradeDate":"20050101","indexCode":"H00300","close":982.79,"tradingVol":0.0,"tradingValue":0.0},
+		{"tradeDate":"20050104","indexCode":"H00300","close":982.79,"tradingVol":0.0,"tradingValue":0.0},
+		{"tradeDate":"20050105","indexCode":"H00300","close":992.56,"tradingVol":0.0,"tradingValue":0.0}]}`
+	rows, err = ParsePerf([]byte(early))
+	if err != nil || len(rows) != 2 || rows[0].Date != "2005-01-04" {
+		t.Fatalf("early rows %+v err %v", rows, err)
+	}
+}
+
 // 增量同步从假期第一天开始、到假期最后一天为止（endDate 多传 1 天落在节后第一个交易日）：
 // 实测接口回 [假期第一天的回显行, 节后第一天]；回显行先被认出，节后那天再按 to 裁掉，结果为空，不能留下假期行。
 func TestFetchPerfHolidayWindowKeepsNothing(t *testing.T) {

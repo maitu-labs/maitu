@@ -163,6 +163,10 @@ type Row struct {
 // 长历史按两年一段请求、每段从奇数年 1 月 1 日开始，于是 2007、2009……2025 年的元旦都被写进了本地库；
 // 这一行还把下一个交易日的收盘价提前放在假期，回测里会偷看一天。真实的相邻两个交易日不会开高低收、
 // 成交量、成交额全都一样，所以“与后一行除日期外完全相同”的行一律丢弃（保留后一行）。
+//
+// 假期行：个别指数在假期也有一行（实测 H00300、000985 在 2018-06-18 端午有收盘价，成交量、成交额都是 0）。
+// 同一响应里别的行有成交量、这一行成交量和成交额都为 0 的，也丢弃。早年 H00300 等全收益指数所有行的成交量都是 0，
+// 那种响应里没有“别的行有成交量”，不受影响。
 func ParsePerf(body []byte) ([]Row, error) {
 	var r struct {
 		Code string            `json:"code"`
@@ -178,11 +182,14 @@ func ParsePerf(body []byte) ([]Row, error) {
 	type parsed struct {
 		row     Row
 		payload string // 除 tradeDate 外的全部字段（键已排序），用来认出回显行
+		idle    bool   // 成交量明确为 0 且没有成交额
 	}
+	traded := false // 响应里有成交量大于 0 的行
 	out := make([]parsed, 0, len(r.Data))
 	for _, raw := range r.Data {
 		var x struct {
-			TradeDate string `json:"tradeDate"`
+			TradeDate  string   `json:"tradeDate"`
+			TradingVol *float64 `json:"tradingVol"`
 			Row
 		}
 		if err := json.Unmarshal(raw, &x); err != nil {
@@ -203,13 +210,18 @@ func ParsePerf(body []byte) ([]Row, error) {
 		payload, _ := json.Marshal(fields) // map 按键排序编码，同样的内容得到同样的串
 		row := x.Row
 		row.Date = t.Format("2006-01-02")
-		out = append(out, parsed{row: row, payload: string(payload)})
+		idle := x.TradingVol != nil && *x.TradingVol == 0 && (x.TradingValue == nil || *x.TradingValue == 0)
+		traded = traded || (x.TradingVol != nil && *x.TradingVol > 0)
+		out = append(out, parsed{row: row, payload: string(payload), idle: idle})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].row.Date < out[j].row.Date })
 	rows := make([]Row, 0, len(out))
 	for i, p := range out {
 		if i+1 < len(out) && out[i+1].row.Date != p.row.Date && out[i+1].payload == p.payload {
 			continue // 回显行：与下一个交易日除日期外完全相同
+		}
+		if traded && p.idle {
+			continue // 假期行：别的日子有成交，这一天没有
 		}
 		rows = append(rows, p.row)
 	}

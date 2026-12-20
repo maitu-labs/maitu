@@ -60,7 +60,7 @@ func hasThinkTag(content string) bool {
 //
 // implicit：这个模型之前出现过孤立的 </think>（模板预填了 <think>），流一开始就当作在思考里，
 // 正文先压着不发；等到 </think> 就丢掉前面的思考，一直没等到（这次没思考）就在流结束时把压着的正文一次发出。
-// 没有这条记忆时，孤立的 </think> 与它前面的正文已经发出去了：</think> 照常发出，前端据此把它之前的内容隐藏，
+// 某次整段流都没有 </think>（这次没思考）时清掉记忆。没有这条记忆时，孤立的 </think> 与它前面的正文已经发出去了：</think> 照常发出，前端据此把它之前的内容隐藏，
 // 最终正文（done 与保存的消息）由 SplitThink 剥干净。
 type thinkFilter struct {
 	in       bool            // 在思考块里
@@ -69,6 +69,8 @@ type thinkFilter struct {
 	withheld strings.Builder // implicit 模式下压着的正文（万一这次没有思考，要原样发出）
 	trimLead bool            // 刚出思考块：去掉接下来正文开头的空白
 	orphan   bool            // 见过孤立的 </think>
+	// implicitMiss：按记忆默认在思考里，结果整段流都没有 </think>（这次没思考）。调用方据此清掉记忆。
+	implicitMiss bool
 }
 
 func newThinkFilter(implicit bool) *thinkFilter {
@@ -148,6 +150,7 @@ func (f *thinkFilter) flush() string {
 	var out strings.Builder
 	switch {
 	case f.in && f.implicit:
+		f.implicitMiss = true
 		f.emit(&out, f.withheld.String()+f.held)
 	case !f.in:
 		f.emit(&out, f.held)

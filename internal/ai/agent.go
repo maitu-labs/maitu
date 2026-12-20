@@ -163,7 +163,10 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 				return fail(errors.New("投研模型输出异常，已拦截"))
 			}
 			res.Text, res.Reasoning = text, turn.Reasoning
-			msgs = append(msgs, Message{Role: "assistant", Content: text, ReasoningContent: turn.Reasoning})
+			if res.Reasoning == "" {
+				res.Reasoning = turn.TagThought // 存进会话历史；回不回传由服务商规则决定
+			}
+			msgs = append(msgs, Message{Role: "assistant", Content: text, ReasoningContent: res.Reasoning})
 			res.Messages = msgs[base:]
 			emit(Event{Type: EventDone, Step: step, Text: text, Truncated: res.Truncated})
 			return res, nil
@@ -175,7 +178,11 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 			turn.ToolCalls[i].Type = "function"
 		}
 		// 思考模式的服务要求带 tools 的后续请求原样回传本轮思考内容，否则返回 HTTP 400。
-		msgs = append(msgs, Message{Role: "assistant", Content: turn.Content, ReasoningContent: turn.Reasoning, ToolCalls: turn.ToolCalls})
+		call := Message{Role: "assistant", Content: turn.Content, ReasoningContent: turn.Reasoning, ToolCalls: turn.ToolCalls}
+		if turn.Reasoning == "" && turn.TagThought != "" {
+			call.Content = turn.Raw // 思考写在正文里的服务：原样回传，和它自己输出的一样
+		}
+		msgs = append(msgs, call)
 		for i, call := range turn.ToolCalls {
 			trace := r.runTool(ctx, req.Tools, step, i, call, emit)
 			if err := ctx.Err(); err != nil {
@@ -251,6 +258,10 @@ type turnResult struct {
 	Content   string
 	Reasoning string // 思考内容（reasoning_content），带工具的下一步须回传
 	ToolCalls []ToolCall
+	// 正文里夹带的 <think> 思考块：Content 已剥掉，Raw 是原始正文，TagThought 是剥下来的思考。
+	// 这类服务没有单独的思考字段，带工具的下一步照原样回传 Raw，不改成 reasoning_content。
+	Raw        string
+	TagThought string
 }
 
 // chatTurn 发送一次模型请求；stream 时优先解析 SSE，服务端返回普通 JSON 时兼容。每一步记一次调用。
@@ -286,8 +297,11 @@ func (r *Runtime) chatTurnOnce(ctx context.Context, s Settings, msgs []Message, 
 	if stream && strings.Contains(strings.ToLower(c.resp.Header.Get("Content-Type")), "text/event-stream") {
 		filter := newThinkFilter(r.prefillsThink(s))
 		turn, err := parseStream(ctx, c, onDelta, st, filter)
-		if filter.orphan {
+		switch {
+		case filter.orphan:
 			r.markPrefill(s)
+		case filter.implicitMiss:
+			r.unmarkPrefill(s) // 这次没思考：不再默认压住流开头，免得之后每次都等到结束才一次发出
 		}
 		return turn, err
 	}
@@ -303,7 +317,7 @@ func (r *Runtime) chatTurnOnce(ctx context.Context, s Settings, msgs []Message, 
 	if reasoning == "" {
 		reasoning = msg.Reasoning
 	}
-	return turnResult{Content: msg.Content, Reasoning: reasoning, ToolCalls: msg.ToolCalls}, nil
+	return turnResult{Content: msg.Content, Reasoning: reasoning, ToolCalls: msg.ToolCalls, Raw: msg.raw, TagThought: msg.tagThought}, nil
 }
 
 // parseStream 解析 OpenAI SSE：累积 delta.content，并按 index 拼接 delta.tool_calls 的分片参数。
@@ -399,10 +413,7 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string), st *ca
 	if thought != "" {
 		st.reasoning = true
 	}
-	out := turnResult{Content: visible, Reasoning: reasoning.String()}
-	if out.Reasoning == "" {
-		out.Reasoning = thought
-	}
+	out := turnResult{Content: visible, Reasoning: reasoning.String(), Raw: content.String(), TagThought: thought}
 	for _, i := range indexes {
 		if calls[i].Function.Name != "" {
 			out.ToolCalls = append(out.ToolCalls, *calls[i])

@@ -417,6 +417,12 @@ func (r *Runtime) markPrefill(s Settings) {
 	r.prefill[s.BaseURL+"\x00"+s.Model] = true
 }
 
+func (r *Runtime) unmarkPrefill(s Settings) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.prefill, s.BaseURL+"\x00"+s.Model)
+}
+
 func (r *Runtime) reasoningModel(s Settings) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
