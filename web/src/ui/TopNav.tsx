@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, CircleHelp, Database, ListChecks, LogOut, Puzzle, Rows3, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react'
 import { api, type DataHealth } from '../api'
+import { versionApi } from '../api/endpoints'
+import type { VersionInfo } from '../api/types'
 import { useUSMarket } from '../hooks/useUSMarket'
 import { QUERY_KEYS, useQuery } from '../hooks/useQuery'
 import { activeWorkspaceKey, navModules, pageHref, topNavItems, topNavSections, type TopNavItem } from '../navigationModel'
@@ -131,6 +133,8 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
   // 数据健康与状态胶囊共用一份缓存（QUERY_KEYS.dataHealth），这里只读异常数。
   const health = useQuery<DataHealth>(QUERY_KEYS.dataHealth, fetchDataHealth, { staleMs: 60_000 }).data
   const problems = groupDomains(health?.domains).problems.length
+  // v6.1 P2-9：菜单底部一行版本号（打开菜单时才取，1 小时内不重取）。
+  const build = useQuery<VersionInfo>(open ? 'app-version' : null, () => versionApi.get(), { staleMs: 3_600_000 }).data
   const fire = (event: string) => { setOpen(false); window.dispatchEvent(new CustomEvent(event)) }
   return (
     <div ref={box} className="relative">
@@ -169,6 +173,12 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
           <button type="button" role="menuitem" className="topbar-menu-item w-full text-left hover:text-[var(--bad)]" onClick={() => { setOpen(false); onLogout() }}>
             <LogOut className="h-3.5 w-3.5" aria-hidden />退出登录
           </button>
+          {build && (
+            <div className="mono px-2 pt-1 text-[11px] text-[var(--ink-3)]" data-app-version={build.version} data-app-commit={build.commit}
+              title={`构建于 ${build.buildDate} · 分析引擎 ${build.engine}`}>
+              版本 {build.version}{build.commit && build.commit !== 'none' ? ` · ${build.commit.slice(0, 7)}` : ''}
+            </div>
+          )}
         </div>
       )}
     </div>

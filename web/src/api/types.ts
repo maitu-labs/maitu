@@ -1777,3 +1777,7 @@ export type StrategyDraftSaveBody = {
   kind: 'rule' | 'rotation'; name: string; spec: CustomSpec | RotationSpec
   origin?: { type?: 'ai'; text?: string; model?: string; generatedAt?: string; dataTo?: string }
 }
+
+// ---- v6.1 P2-9：GET /api/version ----
+/** 构建时注入的版本号、提交号、构建时间；engine 是分析库引擎（duckdb | sqlite）。本地编译时是 dev / none / unknown。 */
+export type VersionInfo = { version: string; commit: string; buildDate: string; engine: string }

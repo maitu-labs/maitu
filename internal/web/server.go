@@ -68,6 +68,10 @@ type Options struct {
 	AI           *ai.Runtime         // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
 	Config       *config.Config      // 启动时生效的完整配置（只读回退）
 	ConfigSource string              // 配置来源：db | default | imported
+	// v6.1 P2-9：构建信息（cmd/mt 的 -ldflags 注入），GET /api/version 原样返回；本地编译时是 dev / none / unknown。
+	Version   string
+	Commit    string
+	BuildDate string
 }
 
 type Server struct {
