@@ -258,20 +258,20 @@ function AIRecentCalls({ version }: { version: number }) {
         {!calls && !error && <p className="muted m-0">正在读取…</p>}
         {calls && calls.length === 0 && <p className="muted m-0">服务启动以来还没有调用过模型（记录只在内存里，重启后清空）。</p>}
         {calls && calls.length > 0 && (
-          <table className="w-full border-collapse">
+          <table className="table static">
             <thead>
-              <tr className="text-left text-[var(--ink-2)]"><th className="py-1 pr-3 font-normal">时间</th><th className="py-1 pr-3 font-normal">用途</th><th className="py-1 pr-3 font-normal">结果</th><th className="py-1 text-right font-normal">耗时</th></tr>
+              <tr><th>时间</th><th>用途</th><th>结果</th><th className="text-right">耗时</th></tr>
             </thead>
             <tbody>
               {calls.map((c, i) => (
-                <tr key={`${c.at}-${i}`} className="border-t border-[var(--line)]">
-                  <td className="mono py-1 pr-3">{callTimeText(c.at)}</td>
-                  <td className="py-1 pr-3">{c.purpose}</td>
-                  <td className={`py-1 pr-3 ${c.ok ? 'ok-text' : 'bad-text'}`}>
+                <tr key={`${c.at}-${i}`}>
+                  <td className="mono">{callTimeText(c.at)}</td>
+                  <td>{c.purpose}</td>
+                  <td className={c.ok ? 'ok-text' : 'bad-text'}>
                     {c.ok ? '成功' : aiFailTitle(c.kind)}{c.attempts > 1 ? ` · 重试 ${c.attempts - 1} 次` : ''}
                     <InfoTip label="调用明细" text={<DetailLines lines={[...(c.message ? [c.message] : []), ...(c.model ? [`模型 ${c.model}`] : []), ...aiCallDetail(c)]} />} />
                   </td>
-                  <td className="mono py-1 text-right">{c.latencyMs} 毫秒</td>
+                  <td className="mono text-right">{c.latencyMs} 毫秒</td>
                 </tr>
               ))}
             </tbody>

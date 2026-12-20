@@ -158,7 +158,7 @@ test('request-level failures: local rate limit (429) is its own kind, not 连不
   assert.equal(aiSettings.probeFromError(null, 'Failed to fetch', 'm').error, 'Failed to fetch')
 })
 
-test('call time renders as MM-DD HH:mm:ss and tolerates bad input', () => {
-  assert.match(aiSettings.callTimeText('2026-12-20T08:15:39Z'), /^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
-  assert.equal(aiSettings.callTimeText('nope'), '')
+test('call time renders in Beijing time as MM-DD HH:MM:SS and tolerates bad input', () => {
+  assert.equal(aiSettings.callTimeText('2026-12-20T08:15:39Z'), '12-20 16:15:39')
+  assert.equal(aiSettings.callTimeText('nope'), '—')
 })

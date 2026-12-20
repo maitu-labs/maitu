@@ -1,5 +1,6 @@
 // P10-B1：「AI 投研配置」Tab 的纯逻辑。密钥只进不出：表单里的 apiKey 只保存用户新输入的值，
 // 从不回填掩码；保存请求体只在用户输入新密钥或点击清空时携带密钥字段。
+import { bjDateTime } from './fmt'
 import type { AICallRecord, AIConfig, AIConfigResp, AIConfigSaveBody, AIProbeBody, AIProbeResult, AIToolsResp, AppConfig } from './api'
 
 export type AIForm = {
@@ -226,10 +227,7 @@ export function probeHeadline(probe: AIProbeResult): string {
   return `${aiFailTitle(probe.kind)}${probe.status ? ` · HTTP ${probe.status}` : ''}${retried}`
 }
 
-/** 最近调用里的时间：MM-DD HH:mm:ss（本地时区）。 */
+/** 最近调用里的时间：北京时间 MM-DD HH:MM:SS；无效输入返回 '—'。 */
 export function callTimeText(at: string): string {
-  const d = new Date(at)
-  if (Number.isNaN(d.getTime())) return ''
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  return bjDateTime(at, { year: false })
 }
