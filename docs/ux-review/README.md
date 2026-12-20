@@ -728,6 +728,7 @@ kill "$(cat "$D/stub.pid")" && rm -rf "$D"
 - 环境变量只在数据库里的 AI 配置**没有填地址和模型**时生效（主实例冷备就是这样）；填过的话改在临时实例的设置页里填 `http://host.docker.internal:<端口>/v1`、模型 `replay`（`ValidateAIBaseURL` 允许 http 地址）。不在主实例上配置或修改模型。
 - 跑评审脚本时加 `UX_AI_STUB=1`，V7、V8 才会调模型接口。
 - 桩的日志只写命中的样本 id、键前 12 位和原话前 40 个字，不写请求头和客户端地址。
+- **故障模式**（fix/ai-connection）：请求里的模型 id 以 `fault-` 开头时不查样本，按模型 id 模拟失败。在设置页把“模型 id”改成下面任一个再点“测试连接”即可，不用保存：`fault-think`（推理模型：`max_tokens` 小于 600 时只有思考、正文为空）、`fault-401`、`fault-402`、`fault-model`（400 Model Not Exist）、`fault-429` / `fault-429-once`、`fault-503` / `fault-503-once`、`fault-reset` / `fault-reset-once`（不回响应直接 RST）、`fault-timeout`（40 秒不回）、`fault-html`、`fault-empty`。带 `-once` 的交替失败与成功，用来看“重试 1 次后成功”。
 
 **录制模式**（有真实密钥时把真实回答存成样本）：
 

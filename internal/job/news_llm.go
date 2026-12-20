@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"market-thermometer/internal/ai"
 	"market-thermometer/internal/ai/facts"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
@@ -63,7 +64,10 @@ type NewsTagger struct {
 
 // NewNewsTagger 注入模型补全函数（与投研简报共用）；complete 为 nil 时视为关闭。
 func NewNewsTagger(st *store.Store, complete func(context.Context, string, string) (string, error)) *NewsTagger {
-	return &NewsTagger{store: st, complete: complete, now: time.Now, queue: make(chan ds.NewsItem, newsLLMQueueSize)}
+	tagged := func(ctx context.Context, instruction, input string) (string, error) {
+		return complete(ai.WithPurpose(ctx, "资讯打标"), instruction, input)
+	}
+	return &NewsTagger{store: st, complete: tagged, now: time.Now, queue: make(chan ds.NewsItem, newsLLMQueueSize)}
 }
 
 // SetEnabled 绑定热开关读取（配置开关且模型已配置）；未绑定视为关闭。须在 Run 之前调用。

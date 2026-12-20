@@ -124,3 +124,41 @@ test('API key placeholder without a stored key depends on whether the provider n
   assert.equal(apiKeyInputProps({ apiKeySet: false }, form, false).placeholder, '可留空')
   assert.equal(apiKeyInputProps({ apiKeySet: true }, form, true).placeholder, '***（留空保持不变）')
 })
+
+// ---- fix/ai-connection：失败原因可见、重试可见、本机限频不显示成“连不上” ----
+
+test('probe headline is short (≤20 chars, v5 D2c) and says the kind, HTTP status and retries', () => {
+  const len = (s) => s.replace(/\s+/g, '').length
+  const ok = aiSettings.probeHeadline({ ok: true, latencyMs: 343, model: 'm', attempts: 1 })
+  assert.equal(ok, '连接成功 · 343 毫秒')
+  assert.equal(aiSettings.probeHeadline({ ok: true, latencyMs: 980, model: 'm', attempts: 2 }), '连接成功 · 980 毫秒 · 重试 1 次')
+  const limited = aiSettings.probeHeadline({ ok: false, latencyMs: 2100, model: 'm', kind: 'rate_limit', status: 429, attempts: 3, error: '被服务商限流（HTTP 429），请稍后再试' })
+  assert.equal(limited, '被服务商限流 · HTTP 429 · 重试 2 次')
+  for (const kind of Object.keys(aiSettings.AI_FAIL_TITLE)) {
+    const h = aiSettings.probeHeadline({ ok: false, latencyMs: 1, model: 'm', kind, status: 503, attempts: 3, error: 'x' })
+    assert.ok(len(h) <= 20, `${kind}: ${h}`)
+    assert.ok(!h.includes('连不上') || kind === 'network', `${kind} must not say 连不上: ${h}`)
+  }
+  assert.equal(aiSettings.probeHeadline({ ok: false, latencyMs: 0, model: 'm', error: 'x' }), '调用失败', 'unknown kind falls back without claiming 连不上')
+})
+
+test('detail lines carry HTTP status, upstream summary, latency and retry count', () => {
+  const lines = aiSettings.aiCallDetail({ ok: false, kind: 'auth', status: 401, upstream: 'invalid_api_key：Authentication Fails', latencyMs: 342.4, attempts: 1 })
+  assert.deepEqual(lines, ['类型：密钥无效', 'HTTP 状态码：401', '上游错误：invalid_api_key：Authentication Fails', '耗时：342 毫秒', '请求 1 次，没有重试'])
+  const retried = aiSettings.aiCallDetail({ ok: true, latencyMs: 1500, attempts: 3, note: '模型思考时用光了输出上限，已自动加大上限补发 1 次' })
+  assert.deepEqual(retried, ['耗时：1500 毫秒', '共请求 3 次（重试 2 次）', '模型思考时用光了输出上限，已自动加大上限补发 1 次'])
+  assert.equal(aiSettings.retryText(1), '')
+})
+
+test('request-level failures: local rate limit (429) is its own kind, not 连不上', () => {
+  const local = aiSettings.probeFromError(429, '测试太频繁：请 10 秒后再试（这是本机限频，不是模型服务的问题）', 'm')
+  assert.equal(local.kind, 'local_rate')
+  assert.equal(aiSettings.probeHeadline(local), '测试太频繁')
+  assert.equal(aiSettings.probeFromError(408, '请求超时（30 秒未响应），请稍后重试', 'm').kind, 'timeout')
+  assert.equal(aiSettings.probeFromError(null, 'Failed to fetch', 'm').error, 'Failed to fetch')
+})
+
+test('call time renders in Beijing time as MM-DD HH:MM:SS and tolerates bad input', () => {
+  assert.equal(aiSettings.callTimeText('2026-12-20T08:15:39Z'), '12-20 16:15:39')
+  assert.equal(aiSettings.callTimeText('nope'), '—')
+})

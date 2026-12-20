@@ -11,6 +11,7 @@ import type {
   AIConfigSaveBody,
   AIProbeBody,
   AIProbeResult,
+  AICallRecord,
   AIToolsResp,
   AISessionDetail,
   AIScreenResult,
@@ -300,6 +301,7 @@ export const api = {
   aiConfig: () => request<AIConfigResp>('GET', '/api/ai/config'),
   saveAIConfig: (body: AIConfigSaveBody) => request<AIConfigResp>('PUT', '/api/ai/config', body),
   testAI: (body: AIProbeBody) => request<AIProbeResult>('POST', '/api/ai/test', body),
+  aiCalls: () => request<{ calls: AICallRecord[] }>('GET', '/api/ai/calls'),
   aiTools: () => request<AIToolsResp>('GET', '/api/ai/tools'),
   // WP-13 远程只读 MCP 令牌：签发需再次输入管理员口令，明文只在签发响应中出现一次。
   mcpTokens: () => request<MCPTokenList>('GET', '/api/mcp/tokens'),

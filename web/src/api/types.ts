@@ -325,7 +325,10 @@ export type AIConfigResp = {
 }
 export type AIConfigSaveBody = AIConfig & { apiKey?: string; clearApiKey?: boolean; newsLlmTags: boolean }
 export type AIProbeBody = { baseUrl: string; model: string; apiKey?: string; useProxy: boolean }
-export type AIProbeResult = { ok: boolean; latencyMs: number; model: string; replyPreview?: string; error?: string }
+/** 测试连接结果：error 是白话一句；kind/status/upstream/attempts 供 ⓘ 展示（fix/ai-connection）。 */
+export type AIProbeResult = { ok: boolean; latencyMs: number; model: string; replyPreview?: string; error?: string; kind?: string; status?: number; upstream?: string; attempts?: number; note?: string }
+/** 一次模型调用的摘要（GET /api/ai/calls，最近 10 次，新的在前；进程内存记录，重启清空）。 */
+export type AICallRecord = { at: string; purpose: string; model?: string; ok: boolean; kind?: string; message?: string; status?: number; upstream?: string; attempts: number; latencyMs: number; note?: string }
 // P10-B3 mt mcp 接入：只读工具清单与启动参数。
 // P10-C1 AI 副驾会话。
 export type AISessionContext = { page?: string; kind?: string; code?: string; accountId?: number; portfolioId?: number; symbol?: string }

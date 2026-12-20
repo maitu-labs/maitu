@@ -523,7 +523,7 @@ func (s *Server) screenComment(ctx context.Context, items []ScreenItem) (string,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	res, err := s.ai.RunAgent(ctx, ai.AgentRequest{NoStream: true, Messages: []ai.Message{
+	res, err := s.ai.RunAgent(ai.WithPurpose(ctx, "调仓提案排雷"), ai.AgentRequest{NoStream: true, Messages: []ai.Message{
 		{Role: "system", Content: screenLLMInstruction},
 		{Role: "user", Content: payload},
 	}})

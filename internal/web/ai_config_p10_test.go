@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -267,13 +268,28 @@ func TestAITestProbesAndRateLimits(t *testing.T) {
 	}
 	limited := false
 	for range aiTestMax + 1 {
-		if code, _ = probe(map[string]any{}); code == http.StatusTooManyRequests {
+		if code, out = probe(map[string]any{}); code == http.StatusTooManyRequests {
 			limited = true
 			break
 		}
 	}
-	if !limited {
-		t.Fatal("ai test is not rate limited")
+	// 本机限频要和模型服务的失败区分开：单独的 kind，页面不会显示成“连不上”。
+	if !limited || out["kind"] != "local_rate" || !strings.Contains(fmt.Sprint(out["error"]), "本机限频") {
+		t.Fatalf("ai test is not rate limited distinctly: %+v", out)
+	}
+	// 最近调用记录：新的在前，用途是“测试连接”，不含密钥与地址。
+	rec := aiRequest(t, h, cookie, http.MethodGet, "/api/ai/calls", nil)
+	var calls struct {
+		Calls []map[string]any `json:"calls"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &calls); err != nil || rec.Code != http.StatusOK || len(calls.Calls) == 0 || len(calls.Calls) > 10 {
+		t.Fatalf("recent calls = %d %s", rec.Code, rec.Body.String())
+	}
+	if first := calls.Calls[0]; first["purpose"] != "测试连接" || first["ok"] != true || first["attempts"] != float64(1) {
+		t.Fatalf("recent call = %+v", first)
+	}
+	if strings.Contains(rec.Body.String(), p10TestKey) || strings.Contains(rec.Body.String(), srv.URL) {
+		t.Fatalf("recent calls leak: %s", rec.Body.String())
 	}
 	if strings.Contains(logs.String(), p10TestKey) {
 		t.Fatal("logs contain the API key")
