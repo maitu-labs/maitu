@@ -20,6 +20,17 @@
       --record --upstream https://<OpenAI 兼容地址>/v1 --upstream-model <模型名>
 录制模式把请求转给真实模型，回答原样返回并存成样本 fixtures/ai/rec-<键前 12 位>.json。
 密钥只从环境变量 AI_STUB_UPSTREAM_KEY 读，不写日志、不落盘；样本里不记请求头和上游地址。
+
+故障模式（fix/ai-connection）：请求里的模型 id 以 fault- 开头时不查样本，按模型 id 模拟各种失败，
+在设置页把“模型 id”改成下面任一个再点“测试连接”即可（不用保存）：
+  fault-think       推理模型：max_tokens < 600 时只有思考、正文为空（finish_reason=length），否则回 OK
+  fault-401         密钥无效            fault-402        余额不足
+  fault-model       模型 id 不存在（HTTP 400 Model Not Exist）
+  fault-429         一直限流（带 Retry-After: 1）       fault-429-once   限流一次、下一次成功（交替）
+  fault-503         一直 503            fault-503-once   503 一次、下一次成功（交替）
+  fault-reset       一直断连（不回响应直接 RST）        fault-reset-once 断连一次、下一次成功（交替）
+  fault-timeout     40 秒不回（超过测试连接的 20 秒空闲超时）
+  fault-html        HTTP 200 但回 HTML  fault-empty      HTTP 200 但正文为空
 """
 
 import argparse
@@ -29,7 +40,10 @@ import hashlib
 import ipaddress
 import json
 import os
+import socket
+import struct
 import sys
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -204,6 +218,21 @@ def log(message):
     sys.stdout.flush()
 
 
+FAULT_COUNTS = {}
+FAULT_LOCK = threading.Lock()
+
+
+def fault_turn(model):
+    """交替型故障的计数：第 1、3、5… 次失败，第 2、4… 次成功。"""
+    with FAULT_LOCK:
+        FAULT_COUNTS[model] = FAULT_COUNTS.get(model, 0) + 1
+        return FAULT_COUNTS[model]
+
+
+def error_body(message, code=None, etype="invalid_request_error"):
+    return {"error": {"message": message, "type": etype, "code": code}}
+
+
 def make_handler(args):
     class Handler(BaseHTTPRequestHandler):
         server_version = "mt-ai-stub/1"
@@ -219,6 +248,71 @@ def make_handler(args):
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
+
+        def finish(self):
+            try:
+                super().finish()
+            except OSError:  # 故障模式主动断开的连接
+                pass
+
+        def reset_connection(self):
+            """不回任何响应，直接以 RST 关闭连接（模拟连接被重置）。"""
+            try:
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                self.connection.close()
+            except OSError:
+                pass
+            self.close_connection = True
+
+        def fault(self, model, body):
+            """按模型 id 模拟故障；返回 True 表示已处理。"""
+            turn = fault_turn(model)
+            failing = not model.endswith("-once") or turn % 2 == 1
+            base = model[:-len("-once")] if model.endswith("-once") else model
+            log("fault %s turn=%d failing=%s max_tokens=%s" % (model, turn, failing, body.get("max_tokens")))
+            if base == "fault-think":
+                max_tokens = body.get("max_tokens") or 0
+                data = completion("OK", model)
+                data["choices"][0]["message"]["reasoning_content"] = "用户让我只回复 OK，那我就回复 OK。"
+                if isinstance(max_tokens, int) and 0 < max_tokens < 600:
+                    data["choices"][0]["message"]["content"] = ""
+                    data["choices"][0]["finish_reason"] = "length"
+                self.send_json(200, data)
+            elif not failing:
+                self.send_json(200, completion("OK", model))
+            elif base == "fault-401":
+                self.send_json(401, error_body("Authentication Fails, Your api key: ****abcd is invalid", "invalid_request_error", "authentication_error"))
+            elif base == "fault-402":
+                self.send_json(402, error_body("Insufficient Balance", "invalid_request_error"))
+            elif base == "fault-model":
+                self.send_json(400, error_body("Model Not Exist", "invalid_request_error"))
+            elif base == "fault-429":
+                raw = json.dumps(error_body("Rate limit reached for requests", "rate_limit_exceeded")).encode("utf-8")
+                self.send_response(429)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Retry-After", "1")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            elif base == "fault-503":
+                self.send_json(503, error_body("Service Unavailable: the server is busy", "server_error", "server_error"))
+            elif base == "fault-reset":
+                self.reset_connection()
+            elif base == "fault-timeout":
+                time.sleep(40)
+                self.send_json(200, completion("OK（太晚了）", model))
+            elif base == "fault-html":
+                raw = b"<html><body>502 Bad Gateway</body></html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            elif base == "fault-empty":
+                self.send_json(200, completion("", model))
+            else:
+                self.send_json(200, completion("OK", model))
+            return True
 
         def do_GET(self):
             path = self.path.split("?", 1)[0].rstrip("/")
@@ -245,6 +339,9 @@ def make_handler(args):
                 return self.send_json(400, {"error": {"message": "bad json"}})
             if not isinstance(body, dict):
                 return self.send_json(400, {"error": {"message": "bad json"}})
+            model = str(body.get("model") or "")
+            if model.startswith("fault-"):
+                return self.fault(model, body)
             user_text = last_user_text(body)
             stream = body.get("stream") is True
             key = key_of(user_text)[:12]
