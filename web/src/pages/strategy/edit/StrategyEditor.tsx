@@ -56,7 +56,7 @@ function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: b
       : <button type="button" className="btn btn-sm" data-action="recheck" onClick={() => void recheck()}>重新体检</button>)
     : undefined
   return (
-    <StrategyCheckCard check={check} loading={busy} error={error} onRetry={checkable && !dirty ? () => void recheck() : undefined}
+    <StrategyCheckCard help check={check} loading={busy} error={error} onRetry={checkable && !dirty ? () => void recheck() : undefined}
       note={dirty && check ? '这是已保存版本的体检；保存后重新体检才算改动后的规则。' : undefined}
       action={action} />
   )

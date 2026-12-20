@@ -844,10 +844,12 @@ test('v6 回放桩：--match 按归一化原话命中样本，修改请求里同
   assert.equal(wrapped.id, 'mod-cold-trend-v2')
   assert.equal(wrapped.how, 'contains')
   // v6.1 P2-1：没有可识别策略的样本，原话包进分隔块后照样命中；回答只有 unsupported 和 note，没有规则字段。
-  const none = match('策略描述：\n<<<UNTRUSTED 帮我找一个稳赚不赔、每天都涨的神奇策略 UNTRUSTED>>>')
+  const none = match('策略描述：\n<<<UNTRUSTED 给我一个闭着眼睛买也稳赚、永远不会亏的神奇策略 UNTRUSTED>>>')
   assert.equal(none.id, 'none-magic-strategy')
   assert.deepEqual(Object.keys(JSON.parse(none.reply)).sort(), ['note', 'unsupported'])
   assert.equal(JSON.parse(none.reply).unsupported, 'no_strategy')
+  // V6 的“解析不了”那句不能命中任何样本：配了回放桩时它也要退回规则解析，页面出现“这几处没识别”。
+  assert.equal(match('策略描述：\n<<<UNTRUSTED 帮我找一个稳赚不赔、每天都涨的神奇策略 UNTRUSTED>>>').id, null)
   const miss = match('今天天气怎么样')
   assert.equal(miss.id, null)
   assert.match(miss.reply, /无法理解/)

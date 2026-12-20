@@ -269,7 +269,7 @@ func (s *Server) buildStrategyDraft(ctx context.Context, text string, base *draf
 				fallback = "模型认为" + draftUnsupportedShort[out.Unsupported] + draftFallbackSuffix
 			case err == nil:
 				res.Via, res.Model = via, model
-				return withDraftScopeHint(res, text)
+				return withDraftScopeHint(res, text, base)
 			default:
 				// 缓存里的输出也要重新过校验（本地证券清单可能变了）；不合格就退回。
 				res = rules
@@ -278,7 +278,7 @@ func (s *Server) buildStrategyDraft(ctx context.Context, text string, base *draf
 		}
 		res.Fallback = fallback
 	}
-	return withDraftScopeHint(res, text)
+	return withDraftScopeHint(res, text, base)
 }
 
 // draftSwitchWords 是“换到另一个标的”的说法；draftSecurityMention 认原话里的 6 位代码和“××ETF”。
@@ -301,8 +301,9 @@ func draftWantsSwitch(text string) bool {
 }
 
 // withDraftScopeHint：条件择时的结果里，原话想在多个标的之间切换时加一行“暂不支持……”（模型已经判定 unsupported 的不重复加）。
-func withDraftScopeHint(res strategyDraftResult, text string) strategyDraftResult {
-	if res.Kind == "rule" && res.Unsupported == "" && draftWantsSwitch(text) {
+// 在一版上修改（有 base）时不提示：“把沪深300ETF换成中证500ETF”是换标的，不是在两只之间来回切换。
+func withDraftScopeHint(res strategyDraftResult, text string, base *draftBase) strategyDraftResult {
+	if base == nil && res.Kind == "rule" && res.Unsupported == "" && draftWantsSwitch(text) {
 		res.Warnings = append(res.Warnings, draftUnsupportedText[draftUnsupportedMultiTarget])
 	}
 	return res

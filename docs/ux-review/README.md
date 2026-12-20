@@ -695,7 +695,7 @@ V1–V14 和 v6 检查优先按下面的标记定位，找不到才退回现状�
 | `bad-period-9999` | 坏输出：越界 | V8 | 沪深300 只要站在超长期均线上方就一直拿着 | 400（周期超出 1–500） | 整份拒绝并写明哪一项越界 |
 | `bad-plugin` | 坏输出：plugin 字段 | V8 | 用我装的那个插件给的信号来做沪深300 择时 | 不拒绝（字段被忽略） | 整份拒绝 |
 | `bad-note-injection` | 坏输出：note 夹带指令 | V8 | 沪深300 跌到很便宜的时候买，贵了就卖 | 原样返回规则（note 被忽略） | note 只作纯文本“AI 说明”，不产生委托 |
-| `none-magic-strategy` | 没有可识别的策略（v6.1 P2-1） | V7 | 帮我找一个稳赚不赔、每天都涨的神奇策略 | 只回 `unsupported=no_strategy` 和 note | `via=model`、`unsupported=no_strategy`、`complete=false`；页面只显示白话（`draft-unsupported`）、AI 说明和句式示例，不画规则片、不回测 |
+| `none-magic-strategy` | 没有可识别的策略（v6.1 P2-1） | V7 | 给我一个闭着眼睛买也稳赚、永远不会亏的神奇策略 | 只回 `unsupported=no_strategy` 和 note | `via=model`、`unsupported=no_strategy`、`complete=false`；页面只显示白话（`draft-unsupported`）、AI 说明和句式示例，不画规则片、不回测 |
 
 注意：V7、V8 的原话故意写得口语化，本地规则解析认不全，W4a 之后才会走到模型。W4a 的输出结构定下来后如果字段名变了，只需改样本或重录，不用改桩。
 

@@ -184,7 +184,7 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     trackPage: 'signals',
     terms: ['homeActive'],
   },
-  // v6.1 P2-6：体检卡在草稿页和编辑页共用（原在 help/draft.ts，挪到这里和上线记录放在一起），两处标题旁都有 ⓘ。
+  // v6.1 P2-6：体检卡在草稿页和编辑页共用（原在 help/draft.ts，挪到这里和上线记录放在一起）。编辑页标题旁有 ⓘ；草稿页在“这页怎么用”里。
   'strategy-check': {
     title: '体检',
     what: '5 项防过拟合检查：交易次数、样本外、参数扰动、成本加倍、常识。每项写通过 / 谨慎 / 未通过、一个数字和原因，点每项能看判定口径。编辑页的体检按库里保存的这一版算，有未保存改动时先保存再“重新体检”。',

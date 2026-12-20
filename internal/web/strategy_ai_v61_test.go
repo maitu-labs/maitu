@@ -106,6 +106,11 @@ func TestStrategyDraftUnsupported(t *testing.T) {
 	if !strings.Contains(strings.Join(out.Warnings, ""), "暂不支持在多个标的之间切换") {
 		t.Fatalf("switch hint (rules) = %+v", out)
 	}
+	// 在一版上修改时“把 A 换成 B”是换标的，不提示。
+	out = postDraftV61(t, h, cookies, map[string]any{"text": "把沪深300ETF换成中证500ETF", "mode": "rules", "base": base})
+	if strings.Contains(strings.Join(out.Warnings, ""), "暂不支持") {
+		t.Fatalf("refine switch hint = %+v", out)
+	}
 	out = postDraftV61(t, h, cookies, map[string]any{"text": "从 510300、510500、159915、518880 里每月持有近 60 日涨幅最高的 1 只", "mode": "rules"})
 	if out.Kind != "rotation" || strings.Contains(strings.Join(out.Warnings, ""), "暂不支持") || out.Name != "4只ETF月度轮动" {
 		t.Fatalf("rotation = %+v", out)
