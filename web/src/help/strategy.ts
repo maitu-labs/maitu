@@ -87,7 +87,7 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     what: '温度计的底部 / 顶部信号流程：进入观察或警戒区 → 企稳或拐头确认 → 发出正式信号。下面是当前所处阶段和历史上每一次信号；图上空心标记是高估区的轻仓观察信号。',
     aim: 'risk',
     helps: '知道现在离“正式信号”还有几步，避免下跌途中过早抄底、上涨途中过早卖飞；信号次数少是设计如此（每年 1–3 次）。',
-    source: '温度计每日收盘后计算；按线上生效参数。',
+    source: '温度计每日收盘后计算；按首页在用的参数。',
     track: '择时信号的回测和上线以来表现在本页上面的表格。',
     trackPage: 'signals',
     terms: ['signal', 'temperature', 'hitRate'],

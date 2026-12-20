@@ -221,6 +221,15 @@ export function parseDraftQuery(query: string): { text: string; kind: DraftKind 
 }
 
 /**
+ * v6-W7：“用一句话修改”载入后的保存状态。能改的（我的、AI）记下它的 key，v1 视为已保存，之后再存是给它加一版；
+ * 内置的不记 key（保存成新策略）。savedAI 取这条策略自己的来源：AI 策略上再改一句（不管走没走模型）仍写回原来那条，
+ * 不会多出一条副本；我的策略上走了模型的那一版由 saveRequest 另存为 AI 策略。
+ */
+export function baseSaveState(key: string, item: { editable: boolean; source: string }, v1: Pick<DraftVersion, 'seq'>): { savedKey: string | null; savedSeq: number | null; savedAI: boolean } {
+  return item.editable ? { savedKey: key, savedSeq: v1.seq, savedAI: item.source === 'ai' } : { savedKey: null, savedSeq: null, savedAI: false }
+}
+
+/**
  * v6-W7：“用一句话修改”的起点（v1）：库里这条策略的当前版本，直接回测、体检；之后“再改一句”都在它上面改。
  * 来历链沿用这条策略：AI 来源的（含它的副本）仍算 AI（方案 4.7）。只有条件择时和轮动能这样改，其余返回 null。
  */

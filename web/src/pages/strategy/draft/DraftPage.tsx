@@ -11,7 +11,7 @@ import BindStrategyDialog from '../../../ui/BindStrategyDialog'
 import type { DraftCurve } from './DraftChart'
 import { RotationEditor, RuleEditor } from './DraftRules'
 import {
-  autoName, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
+  autoName, baseSaveState, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
   pushVersion, specDiff, changeText, versionCells, versionFromDraft, versionFromStrategy, versionVia, type DraftSpec, type DraftVersion,
 } from './draftModel'
 import './draft.css'
@@ -159,9 +159,10 @@ export default function DraftPage() {
       setOriginText(item.origin?.text ?? '')
       setName(item.editable ? item.name : `${item.name}（改）`.slice(0, 40))
       setNameTouched(true)
-      setSavedKey(item.editable ? key : null)
-      setSavedSeq(item.editable ? v.seq : null)
-      setSavedAI(item.source === 'ai')
+      const st = baseSaveState(key, item, v)
+      setSavedKey(st.savedKey)
+      setSavedSeq(st.savedSeq)
+      setSavedAI(st.savedAI)
       void evaluate(v, item.origin?.dataTo)
     }, (e: unknown) => setBaseInfo({ key, name: key, error: errText(e) }))
   }, [query.base, evaluate])

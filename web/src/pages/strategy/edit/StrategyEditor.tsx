@@ -49,10 +49,16 @@ function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: b
       setBusy(false)
     }
   }
+  // 体检按库里保存的这一版算：有未保存改动时不让点，免得以为体检的是屏幕上正在改的参数（Fable 评审建议）。
+  const action = checkable && !busy
+    ? (dirty
+      ? <button type="button" className="btn btn-sm" data-action="recheck" disabled title="体检按保存后的这一版算，先保存再体检">先保存再体检</button>
+      : <button type="button" className="btn btn-sm" data-action="recheck" onClick={() => void recheck()}>重新体检</button>)
+    : undefined
   return (
-    <StrategyCheckCard check={check} loading={busy} error={error} onRetry={checkable ? () => void recheck() : undefined}
+    <StrategyCheckCard check={check} loading={busy} error={error} onRetry={checkable && !dirty ? () => void recheck() : undefined}
       note={dirty && check ? '这是已保存版本的体检；保存后重新体检才算改动后的规则。' : undefined}
-      action={checkable && !busy ? <button type="button" className="btn btn-sm" data-action="recheck" onClick={() => void recheck()}>重新体检</button> : undefined} />
+      action={action} />
   )
 }
 

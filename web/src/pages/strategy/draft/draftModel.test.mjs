@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  autoName, busyText, changeText, conclusionParts, DRAFT_CHIPS, editorCollapsed, MAX_VERSIONS, modeText, nextSeq, parseDraftQuery, pushVersion, versionFromStrategy, versionVia,
+  autoName, busyText, changeText, conclusionParts, DRAFT_CHIPS, editorCollapsed, MAX_VERSIONS, modeText, nextSeq, parseDraftQuery, pushVersion, versionFromStrategy, versionVia, baseSaveState,
   ruleShort, saveBody, saveLabel, saveRequest, specDiff, versionCells, versionFromDraft,
 } from './draftModel.ts'
 
@@ -180,4 +180,20 @@ test('v6-W7：走过模型的一版不能 PUT 进一条非 AI 来源的策略（
   assert.equal(saveRequest({ ...base, seq: 2, spec: rule({ stopLossPct: 9 }) }, '我的均线', '原话', {}, 'cs:7', false).method, 'PUT', '手改、没走模型：照常加一版')
   assert.equal(saveLabel('cs:7', 1, viaModel, false), '另存为一条 AI 策略')
   assert.equal(saveLabel('cs:8', 1, viaModel, true), '保存为新一版')
+})
+
+test('v6-W7：?base=<AI 策略> 进来时 savedAI 为真，第一次保存写回原来那条，不多出副本', () => {
+  const spec = { target: { kind: 'index', code: '000300', name: '沪深300' }, buyRules: [], sellRules: [], buyLogic: 'and', sellLogic: 'or' }
+  const v1 = versionFromStrategy(1, { kind: 'rule', spec, summary: 's', source: 'ai', origin: { model: 'replay' } })
+  const st = baseSaveState('cs:9', { editable: true, source: 'ai' }, v1)
+  assert.deepEqual(st, { savedKey: 'cs:9', savedSeq: 1, savedAI: true })
+  const v2 = { ...v1, id: 2, seq: 2, via: 'model', spec: { ...spec, stopLossPct: 10 }, change: '止损 0% → 10%' }
+  const req = saveRequest(v2, '我的 AI 策略', '原话', {}, st.savedKey, st.savedAI)
+  assert.equal(req.method, 'PUT')
+  assert.equal(req.key, 'cs:9')
+  assert.equal(saveLabel(st.savedKey, st.savedSeq, v2, st.savedAI), '保存为新一版')
+  // 我的策略：savedAI 为假，走了模型的一版另存为 AI 策略
+  assert.equal(baseSaveState('cs:7', { editable: true, source: 'user' }, v1).savedAI, false)
+  // 内置策略：不记 key，保存成新策略
+  assert.deepEqual(baseSaveState('builtin:ma200', { editable: false, source: 'builtin' }, v1), { savedKey: null, savedSeq: null, savedAI: false })
 })

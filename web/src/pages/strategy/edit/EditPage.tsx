@@ -4,16 +4,13 @@ import { parseEditPrefill } from '../../../backtestRoute'
 import { HOME_STRATEGY_KEY, pageHref } from '../../../navigationModel'
 import { PageHeader } from '../../../ui/PageHeader'
 import StrategyEditor from './StrategyEditor'
-import { parseEditQuery } from './editModel'
+import { HOME_FALLBACK_KEY, homeStrategyKey, parseEditQuery } from './editModel'
 
 function readQuery() {
   const search = location.hash.split('?')[1] ?? ''
   const q = parseEditQuery(search)
   return { ...q, search, prefill: q.key ? undefined : parseEditPrefill(search, q.kind) }
 }
-
-/** 没有首页在用的温度计策略（或读不到列表）时打开内置的估值档持仓（新装默认）。 */
-const HOME_FALLBACK_KEY = 'builtin:thermo-valuation'
 
 /**
  * v6-W7（方案 5.2）：旧书签 #/strategy/backtest?workbench=thermo 跳到 #/strategy/edit?key=home。纯函数不知道首页在用的是哪条，
@@ -30,7 +27,7 @@ function useHomeKey(active: boolean): string | null {
       try { history.replaceState(history.state, '', pageHref('strategy-edit', { key: next })) } catch { /* 个别嵌入环境禁止改写历史 */ }
     }
     strategyApi.list(true).then(
-      (r) => settle(r.items.find((it) => it.kind === 'thermo' && it.home)?.key ?? HOME_FALLBACK_KEY),
+      (r) => settle(homeStrategyKey(r.items)),
       () => settle(HOME_FALLBACK_KEY),
     )
     return () => { alive = false }

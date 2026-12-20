@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ArrowRight, Bot, Clock, Search, X } from 'lucide-react'
 import { api, type AlertTarget, type CryptoSymbolItem, type SecurityHit, type StrategyIndex } from './api'
-import { strategyApi } from './api/endpoints'
+import { paletteStrategyCache } from './paletteStrategyCache'
 import { quoteHash, readRecentSecurities } from './quoteTargets'
 import { cryptoHash, readPaletteVisits, rememberPaletteVisit, type PaletteVisit } from './paletteRoutes'
 import { pageHref, resolveHash } from './navigationModel'
@@ -59,7 +59,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   const [matches, setMatches] = useState<{ term: string; hits: SecurityHit[] }>({ term: '', hits: [] })
   const [indices, setIndices] = useState<StrategyIndex[]>([])
   // v6-W7：策略库里的策略（内置、我的、AI），名称命中时打开策略编辑页。
-  const [strategyList, setStrategyList] = useState<PaletteStrategy[]>([])
+  const [strategyList, setStrategyList] = useState<PaletteStrategy[]>(() => paletteStrategyCache.peek() ?? [])
   const [symbols, setSymbols] = useState<string[]>([])
   // v5 W11：加密已配置（有关注列表）时，搜索还会查交易所的全部交易对，没关注的给“加入关注并打开”。
   const [cryptoReady, setCryptoReady] = useState(false)
@@ -110,16 +110,21 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     api.customStrategies(request.signal).then(({ indices }) => {
       if (!request.signal.aborted) setIndices(indices ?? [])
     }, () => {})
-    if (libraryEnabled) strategyApi.list(false, request.signal).then(({ items }) => {
-      if (!request.signal.aborted) setStrategyList(items ?? [])
-    }, () => {})
     if (cryptoEnabled) api.crypto(request.signal).then(result => {
       if (!request.signal.aborted && result.configured) { setSymbols(result.symbols); setCryptoReady(true) }
     }, () => {})
     return () => request.abort()
-  }, [cryptoEnabled, libraryEnabled])
+  }, [cryptoEnabled])
 
   const q = normalizeQuery(query)
+  // v6-W7：策略名搜索的列表只在有输入时取，并在本次页面会话里缓存（paletteStrategyCache；换页时失效）。
+  const wantStrategies = libraryEnabled && q !== ''
+  useEffect(() => {
+    if (!wantStrategies) return
+    let alive = true
+    paletteStrategyCache.get().then((list) => { if (alive) setStrategyList(list) }, () => {})
+    return () => { alive = false }
+  }, [wantStrategies])
   // “问 AI …”是提问，不拿去搜证券。
   const securityQuery = askAIQuestion(query).explicit ? '' : q
   useEffect(() => {
