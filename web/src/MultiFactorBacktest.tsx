@@ -238,7 +238,8 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
           {resultTab === 'rebalances' && <>
           <section className="panel space-y-2 p-3">
             <strong>逐期调仓明细</strong>
-            <div className="table-scroll"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>未成交</th><th>入选（得分 · 行业 · 权重）</th></tr></thead><tbody>
+            {/* v6.1 P2-3：月频 6 年就有 72 行，表在框里滚动（新的在上），整页不再被这张表撑到三屏。 */}
+            <div className="table-scroll max-h-[480px] overflow-y-auto"><table className="table static"><thead><tr><th>决策日</th><th>成交日</th><th className="num">候选</th><th className="num">单边换手</th><th className="num">成本</th><th>未成交</th><th>入选（得分 · 行业 · 权重）</th></tr></thead><tbody>
               {[...result.rebalances].reverse().map((r) => (
                 <tr key={r.decision}>
                   <td className="mono nowrap">{r.decision}</td>
