@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
-import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp, type AIUsage, type AppConfig } from './api'
-import { aiEnabledBody, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, claudeCodeCommand, hostChanged, mcpServersJSON, readAIForm, validateAIForm, type AIForm } from './aiSettings'
+import { api, ApiError, type AICallRecord, type AIConfigResp, type AIProbeResult, type AIToolsResp, type AIUsage, type AppConfig } from './api'
+import { aiCallDetail, aiEnabledBody, aiFailTitle, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, callTimeText, claudeCodeCommand, hostChanged, mcpServersJSON, probeFromError, probeHeadline, readAIForm, validateAIForm, type AIForm } from './aiSettings'
 import { useConfigPatch } from './hooks/useConfigPatch'
 import { settingText } from './settings/settingsIndex'
-import { Desc } from './settings/SettingInfo'
+import { Desc, InfoTip } from './settings/SettingInfo'
 import { useInstant } from './settings/useInstant'
 import { useToast } from './ui/Feedback'
 import { SettingGroup } from './ui/SettingGroup'
@@ -31,6 +31,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   const [toggling, setToggling] = useState('')
   const [testing, setTesting] = useState(false)
   const [probe, setProbe] = useState<AIProbeResult | null>(null)
+  const [callsVersion, setCallsVersion] = useState(0)
   const [error, setError] = useState('')
   const toast = useToast()
   const instant = useInstant()
@@ -129,9 +130,10 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
     try {
       setProbe(await api.testAI(aiProbeBody(form)))
     } catch (e) {
-      setProbe({ ok: false, latencyMs: 0, model: form.model, error: e instanceof ApiError ? e.message : String(e) })
+      setProbe(probeFromError(e instanceof ApiError ? e.status : null, e instanceof Error ? e.message : String(e), form.model))
     } finally {
       setTesting(false)
+      setCallsVersion((v) => v + 1)
     }
   }
 
@@ -187,10 +189,11 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
               </button>
             )}
           </span>} />
-        <SettingRow title="测试连接" description={probe ? (probe.ok ? <span className="ok-text"><Desc text={`连接成功 · ${probe.latencyMs} 毫秒`} more={`模型 ${probe.model}${probe.replyPreview ? ` · 回复：${probe.replyPreview}` : ''}`} /></span> : <span className="bad-text"><Desc text="连不上" more={probe.error ?? '原因不明'} /></span>) : <Desc text="用还没保存的设置试一次" more="用上面还没保存的地址、模型与密钥试一次；没填密钥时，同一主机沿用已保存的密钥。" />}
+        <SettingRow title="测试连接" description={probe ? <ProbeLine probe={probe} /> : <Desc text="用还没保存的设置试一次" more="用上面还没保存的地址、模型与密钥试一次；没填密钥时，同一主机沿用已保存的密钥。连接重置、服务商 5xx 与限流会自动重试最多 2 次。" />}
           control={<button type="button" className="btn h-8 px-3 text-xs" disabled={testing || !!formError || !form.baseUrl.trim() || !form.model.trim()} onClick={() => { void test() }}>
             <PlugZap className="h-3.5 w-3.5" aria-hidden />{testing ? '测试中…' : '测试连接'}
           </button>} />
+        <AIRecentCalls version={callsVersion} />
         <details data-setting-key="ai.advanced" className="setting-row block">
           <summary className="cursor-pointer text-sm font-medium text-[var(--ink)]">高级：超时、温度、工具步数、每日上限、代理</summary>
           <div className="grid gap-3 pt-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -212,6 +215,70 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
       <AIUsageGroup />
       <MCPAccessGroup />
     </>
+  )
+}
+
+/** ⓘ 里的多行明细（纯文本渲染；上游摘要来自服务商，按不可信文字处理）。 */
+function DetailLines({ lines }: { lines: string[] }) {
+  return <>{lines.map((line, i) => <span key={i} className="block">{line}</span>)}</>
+}
+
+/** 测试连接结果：一行短标题（类型 · HTTP 状态码 · 是否重试）+ ⓘ（白话原因、上游错误摘要、耗时、重试次数）。 */
+function ProbeLine({ probe }: { probe: AIProbeResult }) {
+  if (probe.ok) {
+    const reply = `模型 ${probe.model}${probe.replyPreview ? ` · 回复：${probe.replyPreview}` : ''}`
+    return <span className="ok-text" data-probe-kind="ok"><Desc text={probeHeadline(probe)} more={<DetailLines lines={[reply, ...aiCallDetail(probe)]} />} /></span>
+  }
+  // 本机限频不是模型服务的问题，不用红色。
+  const tone = probe.kind === 'local_rate' ? 'text-[var(--ink-2)]' : 'bad-text'
+  return <span className={tone} role="status" data-probe-kind={probe.kind ?? 'other'}><Desc text={probeHeadline(probe)} more={<DetailLines lines={[probe.error || '原因不明', ...aiCallDetail(probe)]} />} /></span>
+}
+
+/** 最近 10 次模型调用（各处 AI 位置共用）：折叠，展开时才读取；每次测试连接后刷新。 */
+function AIRecentCalls({ version }: { version: number }) {
+  const [open, setOpen] = useState(false)
+  const [calls, setCalls] = useState<AICallRecord[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    api.aiCalls().then(
+      (r) => { if (alive) { setCalls(r.calls ?? []); setError('') } },
+      (e: unknown) => { if (alive) setError(e instanceof Error ? e.message : String(e)) },
+    )
+    return () => { alive = false }
+  }, [open, version])
+  return (
+    <details data-setting-key="ai.calls" className="setting-row block" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm font-medium text-[var(--ink)]">
+        最近 10 次调用<span className="ml-2 text-xs font-normal text-[var(--ink-2)]">时间、用途、结果、耗时；失败看 ⓘ</span>
+      </summary>
+      <div className="pt-2 text-xs">
+        {error && <p className="bad-text m-0" role="alert">读取失败：{error}</p>}
+        {!calls && !error && <p className="muted m-0">正在读取…</p>}
+        {calls && calls.length === 0 && <p className="muted m-0">服务启动以来还没有调用过模型（记录只在内存里，重启后清空）。</p>}
+        {calls && calls.length > 0 && (
+          <table className="w-full border-collapse">
+            <thead>
+              <tr className="text-left text-[var(--ink-2)]"><th className="py-1 pr-3 font-normal">时间</th><th className="py-1 pr-3 font-normal">用途</th><th className="py-1 pr-3 font-normal">结果</th><th className="py-1 text-right font-normal">耗时</th></tr>
+            </thead>
+            <tbody>
+              {calls.map((c, i) => (
+                <tr key={`${c.at}-${i}`} className="border-t border-[var(--line)]">
+                  <td className="mono py-1 pr-3">{callTimeText(c.at)}</td>
+                  <td className="py-1 pr-3">{c.purpose}</td>
+                  <td className={`py-1 pr-3 ${c.ok ? 'ok-text' : 'bad-text'}`}>
+                    {c.ok ? '成功' : aiFailTitle(c.kind)}{c.attempts > 1 ? ` · 重试 ${c.attempts - 1} 次` : ''}
+                    <InfoTip label="调用明细" text={<DetailLines lines={[...(c.message ? [c.message] : []), ...(c.model ? [`模型 ${c.model}`] : []), ...aiCallDetail(c)]} />} />
+                  </td>
+                  <td className="mono py-1 text-right">{c.latencyMs} 毫秒</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </details>
   )
 }
 
