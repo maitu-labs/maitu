@@ -151,7 +151,15 @@ func TestRepairIndexOffDays(t *testing.T) {
 	if d := indexOffDayDomain(srv.consistency.scan, time.Now()); d.Fix == nil {
 		t.Fatalf("应当报出 2021-01-01：%+v", d)
 	}
+	// 策略库的回测缓存只按规格版本与数据日期失效；清理改了历史、最新日期没变，要主动清掉。
+	if err := st.SaveStrategyBacktestStat(ctx, "builtin:thermo-layered", "v", "2021-12-31", []byte(`{"cagr":0.1}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	srv.trackBacktest.key = "stale"
 	res, err := srv.repairIndexOffDays(ctx, dataHealthFixResult{Domain: job.HealthDomainIndexOffDays})
+	if stats, _ := st.StrategyStats(ctx, []string{"builtin:thermo-layered"}); len(stats["builtin:thermo-layered"]) != 0 || srv.trackBacktest.key != "" {
+		t.Fatalf("清理后历史缓存应作废：%+v %q", stats, srv.trackBacktest.key)
+	}
 	if err != nil || res.Deleted != 1 || !strings.Contains(res.Message, "已删除 1 行") {
 		t.Fatalf("清理：%+v %v", res, err)
 	}

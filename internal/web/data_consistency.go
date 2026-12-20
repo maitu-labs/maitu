@@ -294,6 +294,9 @@ func (s *Server) repairIndexOffDays(ctx context.Context, res dataHealthFixResult
 	c.mu.Unlock()
 	res.Deleted = n
 	res.Message = fmt.Sprintf("已删除 %d 行落在休市日的指数日线", n)
+	if n > 0 {
+		s.invalidateHistoryCaches(ctx)
+	}
 	if n > 0 && s.goBackground(func(ctx context.Context) {
 		if _, err := job.Score(ctx, s.store, s.hub, market.CN, s.now()); err != nil {
 			log.Printf("清理非交易日行后重算得分失败: %v", err)
@@ -304,6 +307,20 @@ func (s *Server) repairIndexOffDays(ctx context.Context, res dataHealthFixResult
 	}
 	log.Printf("数据健康：清理指数日线非交易日行 %d 行", n)
 	return res, nil
+}
+
+// invalidateHistoryCaches 作废按“参数版本 + 最新日期”缓存的历史结果：改了历史数据而最新日期没变时，
+// 这些缓存不会自己失效（策略库回测与体检、信号表现的温度计回测、模型体检）。
+func (s *Server) invalidateHistoryCaches(ctx context.Context) {
+	if err := s.store.ClearStrategyStats(ctx); err != nil {
+		log.Printf("清空策略库回测缓存失败: %v", err)
+	}
+	s.trackBacktest.mu.Lock()
+	s.trackBacktest.key = ""
+	s.trackBacktest.mu.Unlock()
+	s.modelHealthCache.mu.Lock()
+	s.modelHealthCache.key = ""
+	s.modelHealthCache.mu.Unlock()
 }
 
 func indexOffDayLabel(g store.IndexOffDayGroup) string {

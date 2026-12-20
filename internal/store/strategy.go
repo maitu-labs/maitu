@@ -768,6 +768,13 @@ func (s *Store) SaveStrategyStat(ctx context.Context, key, specVersion, dataTo s
 }
 
 // StrategyDataDate 是卡片摘要缓存的数据日期：全市场日线与沪深300 指数日线里较新的一天。日期变了，缓存就失效。
+// ClearStrategyStats 清空策略库的回测与体检缓存。缓存只在规格版本或数据日期变化时重算；
+// 改了历史数据但最新日期没变（例如清理指数日线里的非交易日行）时要调它，下次打开策略库按新数据重算。
+func (s *Store) ClearStrategyStats(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM strategy_stat`)
+	return err
+}
+
 func (s *Store) StrategyDataDate(ctx context.Context) (string, error) {
 	stats, err := s.StockStats(ctx)
 	if err != nil {
