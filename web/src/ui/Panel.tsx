@@ -48,7 +48,7 @@ export type PanelProps = {
   'data-ux-block'?: string
   /**
    * v4 P3：帮助注册表的键（通常与 data-ux-block 相同）。传了就在标题右侧常显 14px 淡灰 ⓘ（v5 D2b），悬停或点开看“这块是什么、
-   * 怎么帮你买卖、数据从哪来、战绩在哪看、相关术语”（web/src/help/）；不传时外观与以前完全一样。
+   * 怎么帮你买卖、数据从哪来、表现在哪看、相关术语”（web/src/help/）；不传时外观与以前完全一样。
    */
   helpKey?: string
   children?: ReactNode

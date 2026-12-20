@@ -526,7 +526,7 @@ func (r *Runner) score(ctx context.Context, state, detail *string) {
 	r.logf("✓ 打分完成：参数 %s，%d 个交易日，最新 %s", res.Version, res.Days, res.Last.Date)
 	// V6：收盘打分后留档当天的仓位建议与择时事件（只记最近一个已收盘交易日，重复打分不重复记）。
 	if n := RecordScoreSignals(ctx, r.store, r.mkt.ID, res.params, res.days, res.allEvents, r.now()); n > 0 {
-		r.logf("✓ 信号战绩：记录 %s 的 %d 条信号", res.Last.Date, n)
+		r.logf("✓ 信号表现：记录 %s 的 %d 条信号", res.Last.Date, n)
 	}
 }
 

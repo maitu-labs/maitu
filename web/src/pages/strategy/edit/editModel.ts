@@ -27,6 +27,17 @@ export function isStrategyKind(value: string | null | undefined): value is Strat
   return KINDS.includes(value as StrategyKind)
 }
 
+/** 没有首页在用的温度计策略（或读不到列表）时打开的那条：内置的估值档持仓（新装默认）。 */
+export const HOME_FALLBACK_KEY = 'builtin:thermo-valuation'
+
+/**
+ * v6-W7：旧书签 workbench=thermo 跳到 #/strategy/edit?key=home，编辑页用策略列表把它换成首页在用的那条。
+ * 首页在用的是内置策略时落到 builtin:…（只读，主按钮“复制并修改”），是我的副本时落到 thermo:…；都没有标 home 时退回 HOME_FALLBACK_KEY。
+ */
+export function homeStrategyKey(items: readonly Pick<StrategyItem, 'key' | 'kind' | 'home'>[] | null | undefined): string {
+  return items?.find((it) => it.kind === 'thermo' && it.home)?.key ?? HOME_FALLBACK_KEY
+}
+
 /** #/strategy/edit?key=… 打开已有策略；?kind=… 是新建（还没有 key，保存时再生成）。 */
 export function parseEditQuery(search: string): { key: string; kind: StrategyKind | null } {
   const q = new URLSearchParams(search)

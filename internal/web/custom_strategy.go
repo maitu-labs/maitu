@@ -16,7 +16,6 @@ import (
 	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
-	"market-thermometer/internal/strategy/registry"
 )
 
 func (s *Server) listCustomStrategies(w http.ResponseWriter, r *http.Request) {
@@ -34,10 +33,9 @@ func (s *Server) listCustomStrategies(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items":     items,
-		"templates": registry.CustomTemplates(), // v6-W2：取自内置策略目录（字段保留到 W7）
-		"plugins":   plugs,
-		"indices":   ds.StrategyIndices(),
+		"items":   items, // v6-W7：模板字段 templates 删掉了（内置策略在 /api/strategies）
+		"plugins": plugs,
+		"indices": ds.StrategyIndices(),
 	})
 }
 

@@ -96,7 +96,7 @@ test('FilePicker shows a Chinese button and file name instead of the native file
 test('HelpCard answers what / how it helps / source / track record / terms, with an in-app link', () => {
   const markup = html(h(HelpCard, { entry: helpFor('position'), headingId: 'h1' }))
   assert.match(markup, /<h4 id="h1">仓位建议<\/h4>/)
-  for (const label of ['这块是什么', '怎么帮你买卖', '数据从哪来、多久更新', '战绩在哪看', '相关术语']) assert.match(markup, new RegExp(label))
+  for (const label of ['这块是什么', '怎么帮你买卖', '数据从哪来、多久更新', '表现在哪看', '相关术语']) assert.match(markup, new RegExp(label))
   assert.match(markup, /帮你少亏钱/)
   assert.match(markup, /<a href="#\/strategy\/signals">去看 →<\/a>/)
   assert.match(markup, /<b>股债利差<\/b>：/)

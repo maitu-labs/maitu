@@ -99,7 +99,7 @@ func newsAITrackText(count int, h newsAIHorizon) string {
 
 func (s *Server) newsAITrack(ctx context.Context) (newsAITrack, error) {
 	out := newsAITrack{MinSamples: job.TrackMinSamples, Horizon: newsAITrackHeadline, Horizons: []newsAIHorizon{},
-		Basis: "利好 / 利空判断记入信号战绩：个股按它所属行业的等权成分算超额，行业按沪深300 算超额；方向与超额同号算“方向对了”。每个交易日收盘后评估。"}
+		Basis: "利好 / 利空判断记入信号表现：个股按它所属行业的等权成分算超额，行业按沪深300 算超额；方向与超额同号算“方向对了”。每个交易日收盘后评估。"}
 	var headline newsAIHorizon
 	for _, h := range newsAITrackHorizons {
 		live, sufficient, err := job.LiveTrackRecord(ctx, s.store, store.SignalNewsAI, "", "", h)

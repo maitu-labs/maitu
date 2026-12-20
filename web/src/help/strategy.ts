@@ -1,33 +1,25 @@
-// 策略与战绩（信号战绩、策略回测）的帮助条目与“这页怎么用”。键与 data-ux-block 一致，见 ./registry.ts。
+// 策略工作区（策略库、策略编辑页、高级工具，以及信号表现页上的几块）的帮助条目与“这页怎么用”。键与 data-ux-block 一致，见 ./registry.ts。
+// v6-W7：旧的“策略回测”页、“信号战绩”分档与回测入口的条目删掉；信号表现页的“这页怎么用”在 help/signals.ts，一句话建策略与体检在 help/draft.ts。
 import type { HelpEntry, PageHelpEntry } from './registry'
 
-const TRACK_SOURCE = '信号日志与日线行情，每个交易日收盘后更新；回测与上线后真实跟踪分开统计。'
+const TRACK_SOURCE = '信号日志与日线行情，每个交易日收盘后更新；回测与上线以来分开统计。'
 
 export const STRATEGY_HELP: Record<string, HelpEntry> = {
-  'conclusion-overview': {
-    title: '战绩一句话',
-    what: '信号战绩页最上面的一句话：现在哪些信号上线后跑赢了基线、哪些样本还不够。',
-    aim: 'risk',
-    helps: '先知道哪些提示值得信、哪些还在观察期，再去看具体的仓位建议或选股候选。',
-    source: TRACK_SOURCE,
-    track: '就在这页。',
-    terms: ['baseline', 'sampleSize', 'liveTrack'],
-  },
   'position-verdict': {
     title: '仓位建议靠不靠谱',
     what: '首页仓位建议这条规则的回测结论：年化跑赢还是跑输对照（例如买入持有）、差多少个百分点。',
     aim: 'risk',
     helps: '决定首页的仓位建议要不要照做之前，先看它过去的表现。跑输对照时会直接写“不建议照着加减仓”。',
     source: TRACK_SOURCE,
-    track: '就在这页；回测细节在策略回测。',
-    trackPage: 'backtest',
+    track: '就在这页；首页在用的那条策略的回测细节在它的策略编辑页。',
+    trackPage: 'library',
     terms: ['hitRate', 'excess', 'baseline', 'outSample'],
   },
   'track-overview': {
-    title: '信号战绩总览',
-    what: '全部信号（仓位建议、择时、价格告警、选股方案、资讯、盘中异动）的战绩表：回测成绩、上线后表现、样本数，可切换看几个交易日后的表现。',
+    title: '各类信号',
+    what: '全部信号（仓位建议、择时、价格告警、选股方案、资讯、盘中异动、我的策略）一张表：左边一组是回测，右边一组是上线以来，可切换看几个交易日后的表现。',
     aim: 'risk',
-    helps: '把所有“系统告诉你的话”放在一张表里比较，信得过的多参考，样本不足或跑输基线的少参考。',
+    helps: '把所有“系统告诉你的话”放在一张表里比较：回测跑输的少参考；上线一组满 30 个到期样本前只是“积累中”，别把回测当成上线表现。',
     source: TRACK_SOURCE,
     track: '就在这页。',
     terms: ['hitRate', 'excess', 'sampleSize', 'liveTrack', 'signal'],
@@ -38,17 +30,8 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     aim: 'risk',
     helps: '没有信号也是一种结论；这里告诉你是“市场没到阈值”，还是“缺数据需要补”。',
     source: '择时规则与温度计历史，每日收盘后更新。',
-    track: '择时信号的战绩在本页表格。',
+    track: '择时信号的回测和上线以来表现在本页表格。',
     trackPage: 'signals',
-  },
-  'backtest-entry': {
-    title: '回测入口',
-    what: '去策略回测的入口：把温度计、自定义因子、ETF 轮动等策略放到历史里跑一遍。',
-    aim: 'buy',
-    helps: '想自己改规则（例如换阈值）之前，先在历史里验证，别直接拿真钱试。',
-    source: '本地日线与估值库。',
-    track: '回测结果在策略回测页；上线后表现在信号战绩。',
-    trackPage: 'backtest',
   },
   'run-backtest': {
     title: '运行回测',
@@ -65,18 +48,9 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     aim: 'risk',
     helps: '不用读懂所有指标也能知道这套策略值不值得用；跑输对照时会用黄色直接说。',
     source: '由本次回测结果按固定规则生成。',
-    track: '就是本次回测的结论；上线后表现在信号战绩。',
+    track: '就是本次回测的结论；上线以来的表现在信号表现。',
     trackPage: 'signals',
     terms: ['excess', 'maxDD', 'baseline'],
-  },
-  'rule-note': {
-    title: '规则说明',
-    what: '回测结果下的一行：首页仓位建议实际用的是“纯估值档”，这里补一句那条规则同期的回测表现。',
-    aim: 'risk',
-    helps: '确认你回测的就是首页在用的那条规则，避免拿 A 的回测去相信 B 的建议。',
-    source: '与回测结果同时生成。',
-    track: '各信号战绩在信号战绩页。',
-    trackPage: 'signals',
   },
   'lab-empty': {
     title: '参数网格',
@@ -87,24 +61,24 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     track: '按样本外成绩排序；保存的参数集需要确认后才生效。',
     terms: ['outSample', 'sharpe', 'maxDD'],
   },
-  // v5 W8：战绩表本身（一格一个值 + 战绩徽章）。原“怎么用这张表”三句并进本页帮助抽屉的“怎么用”（L3）。
+  // v6-W3：信号表现的表格本身（回测、上线两组列）。
   'signal-table': {
-    title: '战绩表怎么读',
-    what: '每行一类信号，每格一个值：有回测的写回测数，没有回测的写上线跟踪的数（带“上线”小标）；口径和另一边的数在悬停里。最右是战绩徽章。',
+    title: '表格怎么读',
+    what: '每行一类信号，分两组列：“历史回测”写样本、命中率、平均超额和跑赢还是跑输；“上线以来”写记录 / 到期和满 30 个到期样本后的结论。两组不混在一格里。',
     aim: 'risk',
-    helps: '战绩徽章“超额 +10.5% · 上线 7/30”一眼看出回测赢没赢、上线攒了多少样本；样本没攒够前别重仓依赖它。',
+    helps: '先看回测结论，再看上线进度（如“已记录 7 · 到期 0/30”）；样本没攒够前别重仓依赖它。每个数字悬停能看到口径。',
     source: TRACK_SOURCE,
-    track: '就在这页；每行“为什么”里写着命中的分档规则。',
+    track: '就在这页。',
     terms: ['sampleSize', 'hitRate', 'excess', 'maxDD', 'liveTrack'],
   },
-  // v5 W8：策略回测 6 个工作台统一的“左参数 + 右结果”。
+  // v5 W8：工作台统一的“左参数 + 右结果”（v6 起在策略编辑页和高级工具页里）。
   'backtest-workbench': {
-    title: '回测工作台',
-    what: '左栏是参数（可收起），右栏是结果。六个工作台：大盘温度、自定义、轮动、多因子、参数网格（原温度计实验室）、母组合（原多策略母组合）。',
+    title: '参数与结果',
+    what: '策略编辑页和高级工具页的主体：左栏是规则与参数（可收起），右栏是回测结果。大盘择时、条件择时、轮动、多因子各用自己的引擎。',
     aim: 'risk',
-    helps: '同一套布局里换工作台，不用重新找按钮；收起左栏可以把结果铺满。日期都写成 YYYY-MM-DD，单位写在输入框右侧。',
-    source: '本地日线、估值与财报库，回测在本机计算；切换工作台不会改参数默认值。',
-    track: '每个工作台的结果第一行是白话结论；规则上线后的表现在信号战绩。',
+    helps: '收起左栏可以把结果铺满。日期都写成 YYYY-MM-DD，单位写在输入框右侧；内置策略的参数只读，复制以后才能改。',
+    source: '本地日线、估值与财报库，回测在本机计算。',
+    track: '结果第一行是白话结论；上线以来的表现在信号表现。',
     trackPage: 'signals',
     terms: ['outSample', 'benchmark', 'cagr', 'maxDD'],
   },
@@ -113,8 +87,8 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     what: '温度计的底部 / 顶部信号流程：进入观察或警戒区 → 企稳或拐头确认 → 发出正式信号。下面是当前所处阶段和历史上每一次信号；图上空心标记是高估区的轻仓观察信号。',
     aim: 'risk',
     helps: '知道现在离“正式信号”还有几步，避免下跌途中过早抄底、上涨途中过早卖飞；信号次数少是设计如此（每年 1–3 次）。',
-    source: '温度计每日收盘后计算；按线上生效参数。',
-    track: '择时信号的战绩在本页上面的总览表。',
+    source: '温度计每日收盘后计算；按首页在用的参数。',
+    track: '择时信号的回测和上线以来表现在本页上面的表格。',
     trackPage: 'signals',
     terms: ['signal', 'temperature', 'hitRate'],
   },
@@ -168,7 +142,7 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     title: '策略编辑页',
     what: '打开一条策略：页头写名称、类型、来源和版本；左边是规则与参数，右边是回测结论、对比和图表。',
     aim: 'risk',
-    helps: '内置策略只读，点“复制并修改”得到你的副本；改完点“运行回测”，满意再“保存”。',
+    helps: '内置策略只读，点“复制并修改”得到你的副本；改完点“运行回测”，满意再“保存”。“上模拟盘跟踪”打开绑定对话框。',
     source: '本地日线、估值与温度计历史；回测按策略自己的引擎算。',
     track: '回测在本页；上线以来的表现在页底“上线记录”和“信号表现”。',
     trackPage: 'signals',
@@ -208,10 +182,11 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
     source: '影响清单由服务端给出。',
     track: '切换后在“信号表现”的仓位、择时两行看新版本的记录。',
     trackPage: 'signals',
+    terms: ['homeActive'],
   },
   'strategy-live': {
     title: '上线记录',
-    what: '这条策略开始跟踪以后的记录：从哪天起、已记录几条、到期几条；满 30 个到期样本才给跑赢或跑输的结论。',
+    what: '这条策略开始跟踪以后的记录：从哪天起、已记录几条、到期几条；满 30 个到期样本才给跑赢或跑输的结论。还没开始时点“开始只记录”。',
     aim: 'risk',
     helps: '回测好看不代表上线也好；先让它攒样本，再决定要不要加大资金。',
     source: '信号日志与日线行情，每个交易日收盘后更新。',
@@ -231,29 +206,6 @@ export const STRATEGY_HELP: Record<string, HelpEntry> = {
 }
 
 export const STRATEGY_PAGES: Record<string, PageHelpEntry> = {
-  signals: {
-    title: '信号战绩',
-    summary: '系统给出的每一种提示（仓位、择时、选股、资讯），过去和上线后到底准不准。',
-    steps: [
-      '先看分档：值得信的多参考，待观察的先看着、别重仓依赖，不建议参考的照着做大概率不如简单办法。点每行的“为什么”看命中了哪条规则。',
-      '每格一个值：有回测写回测，没有回测写上线跟踪（带“上线”小标）；悬停看口径和另一边的数。两者冲突时以上线为准。',
-      '最右的战绩徽章写回测超额和上线进度（如“上线 7/30”），满 30 次到期才给比率；右上角切换 5 / 20 / 60 日，看信号多久见效。',
-      '表下的“这张表说明了什么”是规则摘要（配了模型时是 AI 解读），数字悬停看出处；仓位建议跑输对照时，表上方会直接写“不建议照着加减仓”。',
-      '想改规则就去策略回测验证，别直接改了就用。',
-    ],
-    blocks: ['conclusion-overview', 'position-verdict', 'track-overview', 'signal-table', 'backtest-entry', 'timing-signals'],
-  },
-  backtest: {
-    title: '策略回测',
-    summary: '旧的回测入口（批次 1 期间保留）：大盘温度、自定义、轮动、多因子都在策略编辑页里打开，参数网格和母组合照旧。',
-    steps: [
-      '在标题下的分段里选工作台；大盘温度打开首页在用的那条策略，自定义、轮动、多因子是新建一条。',
-      '左栏调参数（日期写 YYYY-MM-DD，单位在输入框右侧），点左栏顶上的“运行回测”；满意了点页头的“保存”，策略会出现在策略库的“我的”里。',
-      '先读第一行白话结论，再看“收益从哪来”和对比；重点看样本外：样本外也好，才说明规则不是事后拟合出来的。',
-      '以后从策略库进来更方便：每条策略一张卡，打开就是这里的编辑页。',
-    ],
-    blocks: ['backtest-workbench', 'run-backtest', 'conclusion', 'backtest-breakdown', 'strategy-edit', 'compare-bar'],
-  },
   library: {
     title: '策略库',
     summary: '内置的、你建的、AI 生成的策略都在这一张列表里：先挑一条，打开看规则、回测和对比。',

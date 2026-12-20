@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ACTION_DEFS, actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, cryptoAddEntry, filterByMarket, matchScore, nextPaletteMarket, pageEntryScore,
-  PAGE_ALIASES, PAGE_SHORTCUTS, pageShortcutEntries, paletteMarkets, SECTION_ORDER, securityMarket, settingEntries, settingEntryHref, tryChips,
+  PAGE_ALIASES, PAGE_SHORTCUTS, pageShortcutEntries, paletteMarkets, SECTION_ORDER, securityMarket, settingEntries, settingEntryHref, strategyDraftEntry, strategyEntries, tryChips,
 } from './paletteActions.ts'
 import { MERGED_ROUTES, PAGE_META, resolveHash } from './navigationModel.ts'
 
@@ -26,7 +26,7 @@ test('动作注册表：有当前股票时标题带代码与名称，写操作�
   const backtest = actionEntries('回测这只', env(), maotai)[0]
   assert.equal(backtest.title, '回测这只：600519 贵州茅台')
   assert.equal(backtest.score, 0)
-  assert.deepEqual(backtest.effect, { type: 'href', href: '#/strategy/backtest?workbench=custom&target=stock%3A600519' })
+  assert.deepEqual(backtest.effect, { type: 'href', href: '#/strategy/edit?kind=rule&target=stock%3A600519' })
   const alert = actionEntries('告警', env(), maotai)[0]
   assert.deepEqual(alert.effect, { type: 'alert', target: maotai })
 })
@@ -48,7 +48,7 @@ test('按建议调仓只打开模拟盘调仓预览，不直接下单', () => {
 })
 
 test('动作按页面可用性隐藏：模拟盘、回测、云图没开或没上线时不列', () => {
-  const pages = new Set([...allPages].filter((p) => p !== 'sim' && p !== 'backtest'))
+  const pages = new Set([...allPages].filter((p) => p !== 'sim' && p !== 'library'))
   const keys = actionEntries('', env({ pages }), maotai, true).map((item) => item.key)
   assert.ok(!keys.some((k) => k.startsWith('action:rebalance')))
   assert.ok(!keys.some((k) => k.startsWith('action:backtest')))
@@ -161,7 +161,7 @@ test('页面别名：加密、日历、参数网格、持仓都能一步找到�
   assert.equal(first('日历').key, 'shortcut:calendar')
   assert.equal(first('日历').effect.href, '#/news?tab=calendar')
   assert.equal(first('参数网格').key, 'shortcut:lab')
-  assert.equal(first('参数网格').effect.href, '#/strategy/backtest?workbench=lab')
+  assert.equal(first('参数网格').effect.href, '#/strategy/tools?tool=lab')
   assert.equal(first('持仓').key, 'page:sim')
   assert.equal(first('A股').key, 'page:quote')
   for (const [path, aliases] of Object.entries(PAGE_ALIASES)) {
@@ -205,20 +205,28 @@ test('空输入的试搜芯片按可用市场显示，只是搜索词', () => {
 test('v5 W11：被合并页面的去处在页面组里一步可达，链接与旧地址的跳转落在同一处', () => {
   const href = (q) => pageShortcutEntries(q, allPages).find((e) => e.score === -1)?.effect.href
   assert.equal(href('事件日历'), '#/news?tab=calendar')
-  assert.equal(href('温度计实验室'), '#/strategy/backtest?workbench=lab')
-  assert.equal(href('母组合'), '#/strategy/backtest?workbench=combo')
+  assert.equal(href('温度计实验室'), '#/strategy/tools?tool=lab')
+  assert.equal(href('母组合'), '#/strategy/tools?tool=combo')
+  assert.equal(href('策略跟踪'), '#/portfolio?tab=follow')
+  assert.equal(href('复盘'), '#/portfolio?tab=review')
   assert.equal(href('估值与历史'), '#/research/valuation?tab=history')
   assert.equal(href('场外基金'), '#/watch?cat=fund&sub=otc')
   assert.equal(href('永续'), '#/markets/crypto')
   // 和 MERGED_ROUTES 的跳转一一对应：快捷项的链接就是旧地址跳转后的规范地址。
-  const fromOld = { calendar: '#/portfolio/calendar', lab: '#/research/temperature-lab', combo: '#/research/combo', history: '#/research/history', otc: '#/watch/funds', perp: '#/markets/perp' }
+  const fromOld = {
+    calendar: '#/portfolio/calendar', lab: '#/research/temperature-lab', combo: '#/research/combo', history: '#/research/history', otc: '#/watch/funds', perp: '#/markets/perp',
+    follow: '#/portfolio?tab=follow', review: '#/portfolio?tab=review',
+  }
   for (const item of PAGE_SHORTCUTS) {
     const entry = pageShortcutEntries(item.title, allPages).find((e) => e.key === `shortcut:${item.key}`)
     assert.ok(entry, item.key)
     assert.equal(entry.effect.href, resolveHash(fromOld[item.key]).canonical, item.key)
     assert.ok(allPages.has(item.page))
   }
-  assert.equal(Object.keys(fromOld).length, Object.keys(MERGED_ROUTES).length - 1, 'every merged route except the AI workbench (an action) has a shortcut')
+  // v5 合并跳转（除了 AI 工作台，它是动作）各有一项；v6-W7 起参数网格、母组合的旧地址走 strategyCompat（不在 MERGED_ROUTES 里），
+  // 另加持仓页的“策略跟踪”“复盘”两项。
+  const merged = Object.keys(fromOld).filter((k) => !['lab', 'combo', 'follow', 'review'].includes(k))
+  assert.equal(merged.length, Object.keys(MERGED_ROUTES).length - 1, 'every merged route except the AI workbench (an action) has a shortcut')
   // 落地页没启用（不在导航里）时不出；空输入不出。
   assert.deepEqual(pageShortcutEntries('日历', new Set(['overview'])), [])
   assert.deepEqual(pageShortcutEntries('', allPages), [])
@@ -255,4 +263,75 @@ test('预留：没关注的加密交易对结果类型是“加入关注并打�
   assert.match(entry.detail, /加入关注并打开/)
   assert.deepEqual(entry.effect, { type: 'crypto-add', symbol: 'DOGEUSDT' })
   assert.ok(!ACTION_DEFS.some((def) => def.effect(maotai, env()).type === 'crypto-add'))
+})
+
+// ---- v6-W7（方案 5.3）：策略库、信号表现、策略名、一句话建策略 ----
+
+const standalone = new Set(PAGE_META.filter((p) => p.standalone).map((p) => p.path))
+// App 只把进导航的页面交给命令面板（编辑页、一句话建策略、高级工具不单列成页面项）。
+const navPages = PAGE_META.filter((p) => !standalone.has(p.path))
+const navSet = new Set(navPages.map((p) => p.path))
+const navEnv = { pages: navSet }
+const palettePages = (q) => navPages.flatMap((p) => {
+  const score = pageEntryScore(q, { path: p.path, label: p.label })
+  return score === null ? [] : [{ key: `page:${p.path}`, section: '页面', title: p.label, detail: '', effect: { type: 'href', href: `#/${p.route}` }, score }]
+})
+const top = (q, strategies = []) => arrangePalette({
+  页面: [...palettePages(q), ...pageShortcutEntries(q, navSet), ...strategyEntries(q, strategies)],
+  动作: [...(strategyDraftEntry(q, navEnv) ? [strategyDraftEntry(q, navEnv)] : []), ...actionEntries(q, navEnv)],
+  设置项: settingEntries(q),
+}, q)[0]
+
+test('v6-W7：⌘K 输入“策略库”“策略”“信号表现”“战绩”“信号战绩”，第一条是对应页面；“策略回测”不再是页面', () => {
+  assert.equal(top('策略库').key, 'page:library')
+  assert.equal(top('策略').key, 'page:library')
+  assert.equal(top('我的策略').key, 'page:library')
+  assert.equal(top('回测').key, 'page:library')
+  assert.equal(top('信号表现').key, 'page:signals')
+  assert.equal(top('战绩').key, 'page:signals')
+  assert.equal(top('信号战绩').key, 'page:signals')
+  assert.equal(top('参数网格').effect.href, '#/strategy/tools?tool=lab')
+  assert.equal(top('母组合').effect.href, '#/strategy/tools?tool=combo')
+  assert.equal(top('策略跟踪').effect.href, '#/portfolio?tab=follow')
+  assert.equal(top('跟随').effect.href, '#/portfolio?tab=follow')
+  assert.equal(top('提案').effect.href, '#/portfolio?tab=follow')
+  assert.equal(top('复盘').effect.href, '#/portfolio?tab=review')
+  assert.ok(!PAGE_META.some((p) => p.label === '策略回测'))
+  assert.equal(PAGE_ALIASES.backtest, undefined)
+  // 回测模块关掉时（策略库不在导航里），参数网格、母组合、一句话建策略都不出
+  const off = new Set([...navSet].filter((p) => p !== 'library'))
+  assert.deepEqual(pageShortcutEntries('参数网格', off), [])
+  assert.ok(!actionEntries('一句话建策略', { pages: off }).some((e) => e.key === 'action:strategy-new'))
+})
+
+test('v6-W7：⌘K 动作“一句话建策略”打开草稿页；“策略 …”开头时第一条是“用这句话生成策略”', () => {
+  const action = actionEntries('一句话建策略', navEnv).find((e) => e.key === 'action:strategy-new')
+  assert.ok(action)
+  assert.equal(action.score, 0)
+  assert.deepEqual(action.effect, { type: 'href', href: '#/strategy/new' })
+  const first = top('策略 沪深300 站上 120 日均线买入，跌破卖出')
+  assert.equal(first.key, 'action:strategy-draft')
+  assert.equal(first.title, '用这句话生成策略：沪深300 站上 120 日均线买入，跌破卖出')
+  assert.equal(resolveHash(first.effect.href).page, 'strategy-new')
+  assert.equal(new URLSearchParams(first.effect.href.split('?')[1]).get('text'), '沪深300 站上 120 日均线买入，跌破卖出')
+  assert.equal(strategyDraftEntry('策略：每月持有涨幅最高的 1 只 ETF', navEnv).title, '用这句话生成策略：每月持有涨幅最高的 1 只 ETF')
+  for (const q of ['策略', '策略 ', '策略库', '我的策略 abc', '']) assert.equal(strategyDraftEntry(q, navEnv), null, q)
+  assert.equal(strategyDraftEntry('策略 站上 120 日均线买入', { pages: new Set(['overview']) }), null, '策略库没开时不出')
+})
+
+test('v6-W7：⌘K 能搜到策略库里的策略名，结果打开策略编辑页；已隐藏的不出', () => {
+  const items = [
+    { key: 'builtin:ma200', name: '200 日均线择时', kindLabel: '条件择时', source: 'builtin' },
+    { key: 'cs:7', name: '我的 120 日均线', kindLabel: '条件择时', source: 'user' },
+    { key: 'cs:8', name: '藏起来的均线', kindLabel: '条件择时', source: 'user', hidden: true },
+  ]
+  const hits = strategyEntries('均线', items)
+  assert.deepEqual(hits.map((e) => e.key), ['strategy:builtin:ma200', 'strategy:cs:7'])
+  assert.equal(hits[0].section, '页面')
+  assert.equal(hits[0].detail, '策略 · 条件择时 · 内置')
+  assert.equal(hits[1].effect.href, '#/strategy/edit?key=cs%3A7')
+  assert.equal(resolveHash(hits[1].effect.href).page, 'strategy-edit')
+  assert.equal(top('120 日均线', items).key, 'strategy:cs:7')
+  assert.deepEqual(strategyEntries('', items), [])
+  assert.deepEqual(strategyEntries('不存在', items), [])
 })

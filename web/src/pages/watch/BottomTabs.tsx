@@ -248,7 +248,7 @@ function TrackTab({ code }: { code: string }) {
     Promise.all(TRACK_KINDS.map((k) => api.trackRecord(k.kind, code, 5).catch(() => null))).then((r) => { if (alive) setRows(r) })
     return () => { alive = false }
   }, [code])
-  if (!rows) return <div className="wpad muted" role="status">正在读取这只股票上的信号战绩…</div>
+  if (!rows) return <div className="wpad muted" role="status">正在读取这只股票上的信号记录…</div>
   const now = new Date()
   const total = rows.reduce((s, r) => s + (r?.live.count ?? 0), 0)
   const enough = rows.filter((r) => r?.sufficient)

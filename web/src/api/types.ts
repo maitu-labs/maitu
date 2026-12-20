@@ -224,7 +224,7 @@ export type ModelHealth = { status: 'green' | 'yellow' | 'red' | 'insufficient';
 export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual' | 'news_ai'
 export type TrackRecordVerdict = 'beats_baseline' | 'lags_baseline' | 'insufficient'
 export type TrackRecordStrategy = { name: string; label: string; cagr: number; totalRet: number; maxDD: number }
-/** 信号战绩（V6 /api/track-record）：回测与上线后的真实跟踪分开；样本不足时上线部分只有次数。 */
+/** 单类信号的回测与上线（V6 /api/track-record，战绩徽章用）：两段分开；样本不足时上线部分只有次数。 */
 export type TrackRecord = {
   kind: TrackRecordKind
   subject: string
@@ -255,21 +255,7 @@ export type TrackRecord = {
   reason?: string
 }
 
-/** 信号战绩总览（V14 /api/track-record/overview）的一边：回测或上线。比率为 null 表示不适用或样本不足，note 用白话说明。 */
-export type TrackOverviewStats = {
-  samples: number; sampleOf: string
-  hitRate: number | null
-  excess: number | null; excessOf: string
-  maxDD: number | null; maxDDOf: string
-  from?: string; to?: string; note?: string; available: boolean
-}
-export type TrackTier = 'trust' | 'watch' | 'avoid'
-export type TrackOverviewRow = {
-  kind: TrackRecordKind; subject: string; label: string; desc: string; group: 'market' | 'screener' | 'event'
-  backtest: TrackOverviewStats; live: TrackOverviewStats; liveCount: number; since?: string
-  sufficient: boolean; verdict: TrackRecordVerdict; tier: TrackTier; tierReason: string
-}
-export type TrackOverview = { horizon: number; minSamples: number; rows: TrackOverviewRow[]; counts: Record<TrackTier, number> }
+// v6-W7：v5 信号总览的旧类型（TrackOverview / TrackOverviewRow / TrackTier，带分档）删掉；/api/track-record/overview 的两段结构见文件末尾 v6-W3 块的 SignalOverview。
 
 export type NewsPushConfig = { enabled: boolean; minImportance: number; watchedMinImportance: number; quietStart: string; quietEnd: string; dryRun?: boolean }
 
@@ -739,7 +725,6 @@ export type ComboResult = {
   costBps?: number; totalCost?: number; contributions?: number[]
 }
 export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec & { rotation?: RotationSpec }; createdAt: string; updatedAt: string; watchEnabled: boolean; lastSignalDate?: string; lastSignalSide?: 'buy' | 'sell' | 'rebalance'; lastSignalSummary?: string }
-export type CustomStrategyTemplate = { id: string; name: string; description: string; spec: CustomSpec }
 export type StrategyIndex = { code: string; name: string }
 export type CustomTrade = {
   buyDate: string; buyPrice: number; sellDate: string; sellPrice: number
@@ -769,7 +754,6 @@ export type StrategyDiagnosticsResult = {
   monteCarlo: { runs: number; trades: number; seed: number; p5: number; p25: number; p50: number; p75: number; p95: number; drawdownP95: number; lossRate: number } | null
   tradeCount: number
 }
-export type StrategyDraft = Pick<CustomSpec, 'buyLogic' | 'buyRules' | 'sellLogic' | 'sellRules' | 'stopLossPct' | 'takeProfitPct' | 'trailingPct'>
 export type ResearchBrief = { date: string; sections: { title: string; lines: string[] }[]; narrative?: string; modelError?: string; modelUsed?: boolean; createdAt?: string }
 export type NewsItem = {
   id: string; source: string; ts: number; title: string; content: string; url: string; codes: string[]; tags: string[]; importance: number; clusterId: string; market: string; firstSeen: number; sources: string[]; llmSentiment?: string; llmSectors?: string[]; llmConfidence?: number

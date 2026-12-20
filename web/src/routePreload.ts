@@ -17,7 +17,9 @@ export const ROUTE_MODULES: Record<string, string> = {
   us: 'pages/us/USPage', // v5 W2
   news: 'pages/news/NewsPage',
   screener: 'Screener',
-  backtest: 'Backtest',
+  library: 'pages/strategy/library/LibraryPage', // v6-W7：旧“策略回测”页删掉，策略默认落在策略库
+  'strategy-edit': 'pages/strategy/edit/EditPage',
+  'strategy-new': 'pages/strategy/draft/DraftPage',
   signals: 'pages/strategy/StrategyHome',
   sim: 'Sim',
   portfolio: 'Portfolio',

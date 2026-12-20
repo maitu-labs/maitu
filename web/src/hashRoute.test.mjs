@@ -6,10 +6,11 @@ test('hashPage normalizes empty hashes and legacy aliases', () => {
   assert.equal(hashPage(''), 'overview')
   assert.equal(hashPage('#/'), 'overview')
   assert.equal(hashPage('#/market?tab=trend'), 'overview')
-  assert.equal(hashPage('#/backtest?workbench=custom'), 'backtest')
+  assert.equal(hashPage('#/backtest?workbench=custom'), 'strategy-new', 'v6-W7: the old backtest page redirects')
   assert.equal(hashPage('#/quote/stock/600519'), 'quote')
   assert.equal(hashPage('#/today?tab=brief'), 'overview')
-  assert.equal(hashPage('#/strategy/backtest?workbench=custom'), 'backtest')
+  assert.equal(hashPage('#/strategy/backtest?workbench=custom'), 'strategy-new')
+  assert.equal(hashPage('#/strategy/backtest?workbench=lab'), 'strategy-tools')
   assert.equal(hashPage('#/watch/stock/600519'), 'quote')
 })
 
@@ -22,10 +23,10 @@ test('patchHashQuery sets, overrides and deletes params while keeping the rest',
   assert.equal(patchHashQuery('#/overview?tab=brief', 'overview', { sync: '3' }), '#/today?tab=brief&sync=3')
 })
 
-test('backtest workbench switch drops launch-only params', () => {
-  const launch = '#/backtest?workbench=custom&strategy=7'
-  assert.equal(patchHashQuery(launch, 'backtest', { workbench: 'rotation', strategy: null, universe: null, mf: null, screen: null }), '#/strategy/backtest?workbench=rotation')
-  assert.equal(patchHashQuery('#/strategy/backtest?workbench=multifactor&mf=%7B%7D&screen=%5B%5D', 'backtest', { workbench: null, strategy: null, universe: null, mf: null, screen: null }), '#/strategy/backtest')
+test('advanced tools switch keeps the canonical strategy tools route', () => {
+  assert.equal(patchHashQuery('#/strategy/tools?tool=lab', 'strategy-tools', { tool: 'combo' }), '#/strategy/tools?tool=combo')
+  // 旧书签先跳到新位置，再改参数
+  assert.equal(patchHashQuery('#/strategy/backtest?workbench=lab', 'strategy-tools', { tool: 'combo' }), '#/strategy/tools?tool=combo')
 })
 
 test('patching a hash of another page starts from an empty query', () => {

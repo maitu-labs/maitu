@@ -2,8 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   CORE_BUILTIN_KEYS, backtestEmptyText, backtestSpan, checkText, filterCounts, filterItems, isTemplateBuiltin, liveText, pctText,
-  sortItems, splitFolded, tradeProfile,
-} from './libraryModel.ts'
+  sortItems, splitFolded, tradeProfile, summaryBody } from './libraryModel.ts'
 
 const bt = (patch = {}) => ({
   available: true, from: '2014-01-02', to: '2026-12-18', cagr: 0.05, benchCagr: 0.04, oosCagr: 0.03, oosBenchCagr: 0.02, maxDD: -0.2, trades: 12, turnover: 1.24, ...patch,
@@ -77,4 +76,13 @@ test('体检与上线两格：没有数据写“未体检”“未跟踪”，�
   assert.equal(liveText({ tracking: true, matured: 3, minSamples: 30, verdict: 'collecting' }), '积累中 3/30')
   assert.equal(liveText({ tracking: true, matured: 31, minSamples: 30, verdict: 'win' }), '跑赢')
   assert.equal(liveText({ tracking: true, matured: 31, minSamples: 30, verdict: 'lose' }), '跑输')
+})
+
+test('v6-W7：服务端白话开头的“名称 代码：”在卡片上不重复写', () => {
+  const hs300 = { name: '沪深300', code: '000300' }
+  assert.equal(summaryBody('沪深300 000300：收盘价站上 200 日均线时买入；收盘价跌破 200 日均线时卖出。', hs300), '收盘价站上 200 日均线时买入；收盘价跌破 200 日均线时卖出。')
+  assert.equal(summaryBody('沪深300：由外部插件给出目标仓位', hs300), '由外部插件给出目标仓位')
+  assert.equal(summaryBody('估值进入便宜档满仓', hs300), '估值进入便宜档满仓', '不是以标的开头的原样')
+  assert.equal(summaryBody('沪深300ETF 510300：…', hs300), '沪深300ETF 510300：…', '名字只是前缀相同的不动')
+  assert.equal(summaryBody('从 A、B 里每月持有', null), '从 A、B 里每月持有')
 })

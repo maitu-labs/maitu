@@ -2,8 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, holdingSources, orderSourceLabel, parsePortfolioTab,
-  planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo,
-} from './portfolioModel.ts'
+  planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, outsideSellCodes, rebalanceRequest, unconfirmedOutsideSells } from './portfolioModel.ts'
 import { holdingRows } from '../../simHoldings.ts'
 
 const positions = [
@@ -162,4 +161,21 @@ test('preview scope info: top-level fields first, then the ones inside plan (pro
   assert.equal(top.allocPct, 0.3)
   assert.deepEqual(top.protected, [], '顶层给了空数组就用空数组')
   assert.deepEqual(planScopeInfo({ plan: { targets: [], orders: [], note: '' } }), {}, '后端没给就不推算')
+})
+
+test('v6-W7（W5b 评审）：调仓抽屉的请求体只在勾选“同时卖出”时带 confirmSellOthers', () => {
+  assert.deepEqual(rebalanceRequest('advice', { proxy: '510300', portfolioId: 3, sellOthers: true }), { followAdvice: true, strategyCode: '510300' })
+  assert.deepEqual(rebalanceRequest('portfolio', { proxy: '510300', portfolioId: 3, sellOthers: false }), { portfolioId: 3, useThermometer: false })
+  assert.deepEqual(rebalanceRequest('thermo_pf', { proxy: '510300', portfolioId: 3, sellOthers: false }), { portfolioId: 3, useThermometer: true })
+  assert.deepEqual(rebalanceRequest('portfolio', { proxy: '510300', portfolioId: 3, sellOthers: true }), { portfolioId: 3, useThermometer: false, confirmSellOthers: true })
+})
+
+test('v6-W7（W5b 评审）：确认按钮按实际的目标之外卖单数；没勾选却有这类卖单时前端拦下', () => {
+  const outside = [{ code: '000333' }, { code: '600519' }, { code: '601318' }]
+  const orders = [{ code: '510300', side: 'buy' }, { code: '000333', side: 'sell' }, { code: '000333', side: 'sell' }, { code: '600519', side: 'sell' }]
+  assert.deepEqual(outsideSellCodes(orders, outside), ['000333', '600519'], '3 只目标之外，清单里只卖了 2 只')
+  assert.deepEqual(outsideSellCodes([{ code: '510300', side: 'sell' }], outside), [], '目标之内的卖单不算')
+  assert.deepEqual(unconfirmedOutsideSells(orders, outside, true), [], '勾选了：放行')
+  assert.deepEqual(unconfirmedOutsideSells(orders, outside, false), ['000333', '600519'], '没勾选却有：拦下')
+  assert.deepEqual(unconfirmedOutsideSells([{ code: '510300', side: 'buy' }], outside, false), [])
 })

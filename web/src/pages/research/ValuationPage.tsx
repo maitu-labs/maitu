@@ -33,7 +33,7 @@ import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence,
 import { FULL_MARKET_BACKFILL } from '../../insufficientCopy'
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { replaceHashQuery } from '../../hashRoute'
-import { isPageHash, pageHref } from '../../navigationModel'
+import { HOME_STRATEGY_KEY, isPageHash, pageHref } from '../../navigationModel'
 import { DataBlockedNotice } from '../../PositionBlocked'
 import { TrackRecordChip } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
@@ -596,7 +596,7 @@ export default function ValuationPage() {
       </section>
 
       {healthOpen && modelHealth && modelHealth.sufficient !== false && <section className="panel" aria-label="模型体检">
-        <div className="panel-head flex-wrap"><strong>模型体检</strong><span className="muted text-xs">{modelHealth.message} · {bjDate(modelHealth.generatedAt)}</span><a className="btn btn-ghost ml-auto no-underline" href="#/backtest">去回测页调参</a></div>
+        <div className="panel-head flex-wrap"><strong>模型体检</strong><span className="muted text-xs">{modelHealth.message} · {bjDate(modelHealth.generatedAt)}</span><a className="btn btn-ghost ml-auto no-underline" href={pageHref('strategy-edit', { key: HOME_STRATEGY_KEY })}>去策略编辑页调参</a></div>
         <div className="table-scroll"><table className="table static"><thead><tr><th>区间</th><th className="num">分层持仓</th><th className="num">纯温度计</th><th className="num">估值基线</th><th className="num">相对估值</th><th className="num">买入持有</th><th className="num">MA200</th></tr></thead><tbody>{modelHealth.periods.map((period) => <tr key={period.key}><td>{period.label}<div className="muted text-xs">{period.from} ~ {period.to}</div></td><td className="num mono">{fmt(period.layered * 100, 1, '%')}</td><td className="num mono">{fmt(period.thermometer * 100, 1, '%')}</td><td className="num mono">{fmt(period.valuation * 100, 1, '%')}</td><td className={`num mono ${period.excessValuation >= 0 ? 'up' : 'down'}`}>{fmt(period.excessValuation * 100, 1, '%')}</td><td className="num mono">{fmt(period.hold * 100, 1, '%')}</td><td className="num mono">{fmt(period.ma200 * 100, 1, '%')}</td></tr>)}</tbody></table></div>
       </section>}
 

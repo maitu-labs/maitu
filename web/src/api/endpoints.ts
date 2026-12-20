@@ -44,7 +44,6 @@ import type {
   CustomBacktestResult,
   CustomSpec,
   CustomStrategyItem,
-  CustomStrategyTemplate,
   DiagnosticsConfig,
   ERPHistory,
   EngineStats,
@@ -65,7 +64,6 @@ import type {
   ModelHealth,
   TrackRecord,
   TrackRecordKind,
-  TrackOverview,
   NotifyChannel,
   NotifyState,
   Overview,
@@ -132,7 +130,6 @@ import type {
   SnapshotInfo,
   SourceHealth,
   StrategyDiagnosticsResult,
-  StrategyDraft,
   StrategyIndex,
   StyleGroup,
   MarketStatus,
@@ -336,7 +333,6 @@ export const api = {
   modelHealth: () => request<ModelHealth>('GET', '/api/model/health'),
   trackRecord: (kind: TrackRecordKind, subject = '', horizon = 20) =>
     request<TrackRecord>('GET', `/api/track-record?kind=${encodeURIComponent(kind)}&subject=${encodeURIComponent(subject)}&horizon=${horizon}`),
-  trackOverview: (horizon = 20) => request<TrackOverview>('GET', `/api/track-record/overview?horizon=${horizon}`),
   radar: (refresh = false, signal?: AbortSignal) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`, undefined, signal),
   erpHistory: (code: string) => request<ERPHistory>('GET', `/api/erp/history?code=${encodeURIComponent(code)}`),
   scores: (from = '', to = '') =>
@@ -365,7 +361,7 @@ export const api = {
   temperatureLab: (body: Record<string, unknown>, signal?: AbortSignal) => request<TemperatureLabResp>('POST', '/api/backtest/temperature-lab', body, signal),
   factorResearch: (from = '', to = '') => request<FactorResearchResp>('GET', `/api/screener/factor-research?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   customStrategies: (signal?: AbortSignal) =>
-    request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),
+    request<{ items: CustomStrategyItem[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),
   rotationBacktest: (spec: RotationSpec) => request<Sufficiency & RotationResult>('POST', '/api/backtest/rotation', spec),
   comboBacktest: (spec: ComboRun) => request<Sufficiency & ComboResult>('POST', '/api/backtest/combo', spec),
   saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec | { rotation: RotationSpec } }) =>
@@ -379,7 +375,6 @@ export const api = {
   scanCustomBacktest: (spec: CustomSpec, axes: ScanAxis[]) => request<ScanResult>('POST', '/api/backtest/custom/scan', { spec, axes }),
   strategyDiagnostics: (spec: CustomSpec | { rotation: RotationSpec }, config: DiagnosticsConfig) =>
     request<StrategyDiagnosticsResult>('POST', '/api/backtest/custom/diagnostics', { spec, config }),
-  draftStrategy: (text: string, model: boolean) => request<StrategyDraft>('POST', '/api/ai/strategy-draft', { text, model }),
   researchBrief: (model: boolean) => request<ResearchBrief>('POST', '/api/ai/research-brief', { model }),
   researchBriefs: (limit = 30) => request<{ items: ResearchBrief[] }>('GET', `/api/ai/research-briefs?limit=${limit}`),
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),

@@ -34,7 +34,7 @@ export const UI_HELP: Record<string, HelpEntry> = {
     aim: 'time',
     helps: '点一下就切换右边的看盘；↑↓ 键连续翻看；● 悬停能看到是什么情况（放量、公告、告警等），先看有情况的。',
     source: '行情与分类来自各市场自己的接口（A 股、美股插件、加密交易所），● 的原因来自“我的今天”。',
-    track: '● 只是提醒去看，不是买卖信号；对应规则的战绩在信号战绩页。',
+    track: '● 只是提醒去看，不是买卖信号；对应规则的战绩在信号表现页。',
     trackPage: 'signals',
   },
   'sec-prefix': {

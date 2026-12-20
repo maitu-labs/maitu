@@ -86,6 +86,7 @@ export const DRAFT_HELP: Record<string, HelpEntry> = {
     source: '服务端用同一份本地日线确定性计算，约 26 次回测，不用模型。',
     track: '保存后每个数据日随策略库卡片一起重算；上线以来的表现在信号表现。',
     trackPage: 'signals',
+    terms: ['strategyCheck', 'outSample'],
   },
   'draft-versions': {
     title: '版本对比',
@@ -97,7 +98,7 @@ export const DRAFT_HELP: Record<string, HelpEntry> = {
   },
   'draft-actions': {
     title: '保存',
-    what: '保存到策略库；“只记录”和“上模拟盘跟踪”保存后到持仓页的策略跟踪里绑定账户和资金上限。',
+    what: '保存到策略库；“保存并只记录”“保存并上模拟盘跟踪”保存后打开绑定对话框，选模拟账户、资金上限和方式。',
     aim: 'buy',
     helps: 'AI 生成的策略只能选“只记录”或“提案审批”，不能自动模拟；没通过体检也能保存，卡片上会一直标着。',
     source: '策略库（本机数据库）。',
@@ -114,7 +115,7 @@ export const DRAFT_PAGES: Record<string, PageHelpEntry> = {
       '在输入框里写买卖条件（或点一个句式示例），点“生成”。',
       '看右边的回测结论和体检 5 项；有未通过的先看原因。',
       '直接改规则片，或在“再改一句”里写修改要求，得到新版本并和旧版本比较。',
-      '满意了点“保存到策略库”；要开始记录或上模拟盘，保存后到策略跟踪里绑定。',
+      '满意了点“保存到策略库”；要开始记录或上模拟盘，点“保存并只记录”或“保存并上模拟盘跟踪”，在对话框里选账户和资金上限。',
     ],
     blocks: ['strategy-draft', 'draft-input', 'draft-chip', 'draft-mode', 'draft-rules', 'strategy-check', 'draft-versions', 'draft-actions'],
   },

@@ -126,13 +126,13 @@ func buildTemperatureLabWindows(first, last time.Time, trainMonths, testMonths, 
 
 func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 	if !s.temperatureLabMu.TryLock() {
-		writeErr(w, http.StatusConflict, "温度计实验室已有任务运行中")
+		writeErr(w, http.StatusConflict, "参数网格已有任务运行中")
 		return
 	}
 	defer s.temperatureLabMu.Unlock()
 	var req temperatureLabRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "温度计实验室参数无效")
+		writeErr(w, http.StatusBadRequest, "参数网格的参数无效")
 		return
 	}
 	if req.TrainMonths == 0 {

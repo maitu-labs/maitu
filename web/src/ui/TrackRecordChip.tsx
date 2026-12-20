@@ -25,7 +25,7 @@ const TONE_CLASS = {
 function CompactChip({ data, now, className }: { data: TrackRecord; now: Date; className: string }) {
   const view = compactTrackView(data, now)
   return (
-    <span data-ux-block="track-record" data-verdict={data.verdict} data-compact="" role="note" aria-label="信号战绩" title={view.title || undefined}
+    <span data-ux-block="track-record" data-verdict={data.verdict} data-compact="" role="note" aria-label="信号表现" title={view.title || undefined}
       className={`mt-track-chip ${TONE_CLASS[view.tone]} ${className}`}>
       <span>{view.text}</span>
       {view.progress && (
@@ -47,7 +47,7 @@ export function TrackRecordChipView({ data, now = new Date(), className = '', co
       data-ux-block="track-record"
       data-verdict={data.verdict}
       role="note"
-      aria-label="信号战绩"
+      aria-label="信号表现"
       title={view.title || undefined}
       className={`inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border px-2 py-1 text-xs tabular-nums ${TONE_CLASS[view.tone]} ${className}`}
     >
@@ -77,7 +77,7 @@ export function TrackRecordChip({ kind, subject = '', horizon = 20, compact = fa
   }, [kind, subject, horizon])
   if (!data) {
     return (
-      <div data-ux-block="track-record" aria-label="信号战绩" className={`text-xs text-[var(--ink-3)] ${className}`}>
+      <div data-ux-block="track-record" aria-label="信号表现" className={`text-xs text-[var(--ink-3)] ${className}`}>
         {failed ? (compact ? '战绩读不到' : '战绩暂时读不到，稍后刷新再看') : (compact ? '战绩读取中…' : '正在读取历史战绩…')}
       </div>
     )

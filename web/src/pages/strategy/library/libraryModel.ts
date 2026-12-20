@@ -151,6 +151,21 @@ export function targetLabel(item: Pick<StrategyItem, 'target' | 'kind'>): { name
   return null
 }
 
+/**
+ * v6-W7：服务端白话以“名称 代码：”开头（例如“沪深300 000300：收盘价站上 200 日均线时买入；…”）。卡片上标的已经用名称 + 代码单独写了，
+ * 去掉白话开头重复的那一段；开头不是这个标的时原样返回。
+ */
+export function summaryBody(summary: string, target: { name: string; code: string } | null): string {
+  if (!target) return summary
+  for (const head of [`${target.name} ${target.code}`, target.name, target.code]) {
+    if (head && summary.startsWith(head)) {
+      const rest = summary.slice(head.length)
+      if (/^\s*[：:]/.test(rest) || !rest.trim()) return rest.replace(/^\s*[：:]?\s*/, '')
+    }
+  }
+  return summary
+}
+
 /** “已隐藏 n 条”入口要不要出现。 */
 export function hiddenLabel(count: number): string {
   return count > 0 ? `已隐藏 ${count} 条` : ''

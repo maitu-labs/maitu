@@ -522,7 +522,7 @@ func (r SetupReport) Markdown() string {
 	case r.Pass && r.Market == "US":
 		verdict = "达标：证据见上；页面仍只作描述，是否放开“可买”由主人决定。"
 	case r.Pass:
-		verdict = "达标：可以作为信号上线（进入信号战绩，看盘页出现）。"
+		verdict = "达标：可以作为信号上线（进入信号表现，看盘页出现）。"
 	}
 	b.WriteString("\n**结论：" + verdict + "**\n")
 	return b.String()

@@ -1,5 +1,5 @@
-// v6-W3：“策略 · 信号表现”页（方案 6.4）与批次 0 策略路由壳占位页的帮助条目。键与页面上的 data-ux-block / helpKey 一致，见 ./registry.ts。
-// 信号表现页的“这页怎么用”以这里为准（registry.ts 末尾覆盖 strategy.ts 里 v5 的 signals 条目）；strategy.ts 里讲分档的旧条目由 W7 清理。
+// v6-W3：“策略 · 信号表现”页（方案 6.4）的帮助条目。键与页面上的 data-ux-block / helpKey 一致，见 ./registry.ts。
+// 信号表现页的“这页怎么用”以这里为准（v6-W7 删掉了 strategy.ts 里 v5 讲分档的旧条目和批次 0 的占位页条目）。
 import type { HelpEntry, PageHelpEntry } from './registry'
 
 const SOURCE = '信号日志与日线行情，每个交易日收盘后更新；回测用过去的数据即时计算，和上线记录分开统计。'
@@ -30,15 +30,6 @@ export const SIGNALS_HELP: Record<string, HelpEntry> = {
     helps: '回测跑输的信号也照常推送并写明表现，由你决定还要不要收；关掉后正式信号和观察 / 警戒都不推，估值档切换的推送不受影响。',
     source: '系统设置 → 推送里的渠道与信号推送总开关；总开关关着时这里开着也不推。',
     track: '推送里的表现行和这张表同一口径（看 20 个交易日）。',
-  },
-  'strategy-shell': {
-    title: '策略页新入口（建设中）',
-    what: '策略库、策略编辑、一句话建策略和高级工具的新地址已经开通，内容在后续版本里陆续替换；现在先放原来的回测入口和策略草稿。',
-    aim: 'time',
-    helps: '书签可以先存新地址；要回测仍然点进原来的工作台。',
-    source: '本地日线与估值库。',
-    track: '回测结果在策略回测页；上线后表现在信号表现。',
-    trackPage: 'signals',
   },
 }
 
