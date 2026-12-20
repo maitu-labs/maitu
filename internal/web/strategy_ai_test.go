@@ -226,7 +226,8 @@ func TestStrategyDraftModelPath(t *testing.T) {
 		t.Fatalf("rotation = %+v %+v", out, rot)
 	}
 	// 模型失败：退回规则解析。
-	if out := postDraft(t, h, cookies, map[string]any{"text": "神秘失败", "mode": "auto"}); out.Fallback != draftFallbackFailed || out.Via != "rules" {
+	// 说明里带上短原因（500 是暂时性错误，重试过 2 次）。
+	if out := postDraft(t, h, cookies, map[string]any{"text": "神秘失败", "mode": "auto"}); out.Fallback != "AI 模型暂时不可用（服务商出错，HTTP 500，已重试 2 次）"+draftFallbackSuffix || out.Via != "rules" {
 		t.Fatalf("model failure = %+v", out)
 	}
 	// 修改：base 的策略字段进模型（不带名称），回测口径沿用 base。

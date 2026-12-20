@@ -309,3 +309,22 @@ func TestStreamErrorChunkIsClassified(t *testing.T) {
 		t.Fatalf("err = %+v", ce)
 	}
 }
+
+func TestFailureBriefForFallbackNotes(t *testing.T) {
+	if got := FailureBrief(errors.New("plain")); got != "" {
+		t.Fatalf("non-call error brief = %q", got)
+	}
+	ce := classifyStatus(503, upstreamError{})
+	ce.Attempts = 3
+	if got := FailureBrief(ce); got != "服务商出错，HTTP 503，已重试 2 次" {
+		t.Fatalf("brief = %q", got)
+	}
+	if got := FailureBrief(timeoutError(time.Second)); got != "超时" {
+		t.Fatalf("timeout brief = %q", got)
+	}
+	for kind := range kindTitle {
+		if FailureBrief(newCallError(kind, "x", 0, nil)) == "" {
+			t.Fatalf("kind %s has no title", kind)
+		}
+	}
+}

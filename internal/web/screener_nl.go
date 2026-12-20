@@ -1086,7 +1086,7 @@ func (s *Server) nlAskModel(ctx context.Context, p *nlParser, segments []string)
 	fallback := ""
 	switch {
 	case err != nil:
-		fallback = insight.FallbackFailed
+		fallback = insight.FailedFallback(err)
 		log.Printf("screener nl: 模型调用失败：%v", err)
 	case s.ai.LeaksKey(comp.Text):
 		fallback = insight.FallbackUnsafe

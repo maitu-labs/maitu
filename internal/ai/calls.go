@@ -396,3 +396,31 @@ func (r *Runtime) markReasoning(s Settings) {
 	}
 	r.thinkers[s.BaseURL+"\x00"+s.Model] = true
 }
+
+// kindTitle 是失败类型的白话短名（与前端 web/src/aiSettings.ts 的 AI_FAIL_TITLE 对应）。
+var kindTitle = map[string]string{
+	KindNetwork: "网络连不上", KindTimeout: "超时", KindAuth: "密钥无效", KindModel: "模型 id 不存在", KindAddress: "接口地址不对",
+	KindRateLimit: "被服务商限流", KindBalance: "余额不足", KindQuota: "本地配额用完", KindBadRequest: "服务商拒绝请求",
+	KindServer: "服务商出错", KindFormat: "响应格式不对", KindEmpty: "空回复", KindTruncated: "回复被截断",
+	KindInterrupted: "响应中途断开", KindCanceled: "已取消", KindConfig: "未配置", KindOther: "调用失败",
+}
+
+// FailureBrief 把模型调用失败压成一个短原因，例如“密钥无效，HTTP 401”“服务商出错，HTTP 503，已重试 2 次”，
+// 供规则兜底的说明文字使用（明细在设置页“最近 10 次调用”）。不是模型调用错误时返回空串。
+func FailureBrief(err error) string {
+	ce := AsCallError(err)
+	if ce == nil {
+		return ""
+	}
+	brief := kindTitle[ce.Kind]
+	if brief == "" {
+		brief = kindTitle[KindOther]
+	}
+	if ce.Status != 0 && ce.Status != http.StatusOK {
+		brief += fmt.Sprintf("，HTTP %d", ce.Status)
+	}
+	if ce.Attempts > 1 {
+		brief += fmt.Sprintf("，已重试 %d 次", ce.Attempts-1)
+	}
+	return brief
+}
