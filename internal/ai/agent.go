@@ -90,7 +90,9 @@ type AgentRequest struct {
 
 // AgentResult 是一轮对话结果。Messages 含本轮新增的 assistant / tool 消息。
 type AgentResult struct {
-	Text      string      `json:"text"`
+	Text string `json:"text"`
+	// Reasoning 是最后一步（给出正文的那一步）的思考内容：存进会话历史供后续轮次回传，不给用户看。
+	Reasoning string      `json:"-"`
 	Messages  []Message   `json:"messages"`
 	Trace     []ToolTrace `json:"trace"`
 	Steps     int         `json:"steps"`
@@ -160,8 +162,8 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 			if r.LeaksKey(text) {
 				return fail(errors.New("投研模型输出异常，已拦截"))
 			}
-			res.Text = text
-			msgs = append(msgs, Message{Role: "assistant", Content: text})
+			res.Text, res.Reasoning = text, turn.Reasoning
+			msgs = append(msgs, Message{Role: "assistant", Content: text, ReasoningContent: turn.Reasoning})
 			res.Messages = msgs[base:]
 			emit(Event{Type: EventDone, Step: step, Text: text, Truncated: res.Truncated})
 			return res, nil
@@ -292,7 +294,11 @@ func (r *Runtime) chatTurnOnce(ctx context.Context, s Settings, msgs []Message, 
 	if msg.Content != "" {
 		onDelta(msg.Content)
 	}
-	return turnResult{Content: msg.Content, Reasoning: msg.ReasoningContent, ToolCalls: msg.ToolCalls}, nil
+	reasoning := msg.ReasoningContent
+	if reasoning == "" {
+		reasoning = msg.Reasoning
+	}
+	return turnResult{Content: msg.Content, Reasoning: reasoning, ToolCalls: msg.ToolCalls}, nil
 }
 
 // parseStream 解析 OpenAI SSE：累积 delta.content，并按 index 拼接 delta.tool_calls 的分片参数。
@@ -341,7 +347,12 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string), st *ca
 		delta := chunk.Choices[0].Delta
 		if delta.ReasoningContent != "" || delta.Reasoning != "" {
 			st.reasoning = true
-			reasoning.WriteString(delta.ReasoningContent)
+			// 大多数服务商用 reasoning_content；OpenRouter、部分 vLLM 版本用 reasoning（两个都给时内容相同，只取一个）。
+			if delta.ReasoningContent != "" {
+				reasoning.WriteString(delta.ReasoningContent)
+			} else {
+				reasoning.WriteString(delta.Reasoning)
+			}
 		}
 		if delta.Content != "" {
 			content.WriteString(delta.Content)

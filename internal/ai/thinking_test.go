@@ -282,8 +282,9 @@ func TestUnmarkedPurposesStayOffEvenWhenSettingIsHigh(t *testing.T) {
 	}
 }
 
-// 副驾开着思考时，会话历史不带 reasoning_content，DeepSeek 会回 400“必须回传”。这一次可以退到关闭让对话继续，
-// 但不能记住，否则之后所有推理用途都会被悄悄关掉思考。
+// 历史助手消息不带 reasoning_content（这里没有标成会话历史，不会补空串）时，DeepSeek 会回 400“必须回传”。
+// 这一次可以退到关闭让对话继续，但不能记住，否则之后所有推理用途都会被悄悄关掉思考。
+// 正常的副驾会话历史按规则回传思考内容，见 reasoning_replay_test.go。
 func TestReasoningContentPassbackErrorIsNotRemembered(t *testing.T) {
 	pm := &proxyModel{reply: func(n int, body map[string]any, w http.ResponseWriter) {
 		th, _ := body["thinking"].(map[string]any)

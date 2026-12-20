@@ -25,12 +25,16 @@ import (
 )
 
 const (
-	aiChatMaxMessage    = 4000  // 单条提问上限（字符）
-	aiChatHistoryLimit  = 20    // 回放的历史消息条数上限
-	aiChatHistoryRunes  = 24000 // 回放的历史总字符上限
-	aiChatMaxConcurrent = 3     // 同时进行的对话上限
-	aiChatTitleRunes    = 30
-	aiSettingsHref      = "#/system/settings?tab=ai"
+	aiChatMaxMessage   = 4000  // 单条提问上限（字符）
+	aiChatHistoryLimit = 20    // 回放的历史消息条数上限
+	aiChatHistoryRunes = 24000 // 回放的历史总字符上限
+	// 思考内容（reasoning_content）：每条最多存这么多字（超出只留开头），回放时另算一个总量上限；
+	// 超出总量时整轮（提问 + 回答）不再回放，不会出现同一请求里有的回答带思考、有的不带。
+	aiReasoningStoreRunes    = 16000
+	aiChatHistoryReasonRunes = 32000
+	aiChatMaxConcurrent      = 3 // 同时进行的对话上限
+	aiChatTitleRunes         = 30
+	aiSettingsHref           = "#/system/settings?tab=ai"
 )
 
 var (
@@ -327,20 +331,25 @@ func aiErrorCode(err error) string {
 }
 
 // historyMessages 取会话最近的 user/assistant 文本（不回放工具消息），总字符数受限，保留最新。
+// 助手消息带上存下的思考内容并标为会话历史：回不回传由 ai 层按服务商规则决定（ai.Message.Replayed）。
 func historyMessages(msgs []store.AIMessage) []ai.Message {
 	var out []ai.Message
-	total := 0
+	total, reasoning := 0, 0
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
 		if m.Role != "user" && m.Role != "assistant" {
 			continue
 		}
-		n := len([]rune(m.Content))
-		if total+n > aiChatHistoryRunes {
+		n, r := len([]rune(m.Content)), len([]rune(m.Reasoning))
+		if total+n > aiChatHistoryRunes || reasoning+r > aiChatHistoryReasonRunes {
 			break
 		}
-		total += n
-		out = append(out, ai.Message{Role: m.Role, Content: m.Content})
+		total, reasoning = total+n, reasoning+r
+		msg := ai.Message{Role: m.Role, Content: m.Content, Replayed: true}
+		if m.Role == "assistant" {
+			msg.ReasoningContent = m.Reasoning
+		}
+		out = append(out, msg)
 	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
@@ -350,6 +359,15 @@ func historyMessages(msgs []store.AIMessage) []ai.Message {
 		out = out[1:]
 	}
 	return out
+}
+
+// clipReasoning 限制一条思考内容的存储量（只留开头；回传时服务商把它当上下文拼进去，截断不会报错）。
+func clipReasoning(text string) string {
+	text = strings.TrimSpace(text)
+	if r := []rune(text); len(r) > aiReasoningStoreRunes {
+		return string(r[:aiReasoningStoreRunes])
+	}
+	return text
 }
 
 func (s *Server) streamAIChat(w http.ResponseWriter, r *http.Request, run aiChatRun) {
@@ -479,7 +497,7 @@ func (s *Server) streamAIChat(w http.ResponseWriter, r *http.Request, run aiChat
 	defer wcancel()
 	userID, assistantID, err := s.store.AppendAITurn(wctx, session.ID,
 		store.AIMessage{Role: "user", Content: run.Message},
-		store.AIMessage{Role: "assistant", Content: res.Text, ToolCallsJSON: string(traceJSON)}, s.now())
+		store.AIMessage{Role: "assistant", Content: res.Text, ToolCallsJSON: string(traceJSON), Reasoning: clipReasoning(res.Reasoning)}, s.now())
 	if err != nil {
 		dropSession()
 		send("error", map[string]any{"error": "保存对话失败，请重试", "code": "failed"})
