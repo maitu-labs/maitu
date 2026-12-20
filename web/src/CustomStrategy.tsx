@@ -26,6 +26,7 @@ import { useChartTheme } from './hooks/useChartTheme'
 import StrategyWatch from './StrategyWatch'
 import StrategyDiagnostics, { StrategyYearly } from './StrategyDiagnostics'
 import TradeDetails from './TradeDetails'
+import { ResultTabs } from './ui/ResultTabs'
 
 import type { BacktestTarget } from './backtestRoute'
 import { copySpec, DEFAULT_SPEC, describeRules, IndexOptions, RULE_DEFS, RuleRow } from './CustomStrategyRules'
@@ -49,7 +50,7 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
   const [indices, setIndices] = useState<StrategyIndex[]>([{ code: '000300', name: '沪深300' }])
   const [result, setResult] = useState<CustomBacktestResult | null>(null)
   const [sufficiency, setSufficiency] = useState<Sufficiency>()
-  const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
+  const [resultTab, setResultTab] = useState<'equity' | 'yearly' | 'trades' | 'visuals' | 'robust'>('equity')
   const [elapsedMs, setElapsedMs] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -725,7 +726,6 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
       {edit.compare}
       {result && (
         <div className="space-y-4">
-          <StrategyYearly years={result.yearly ?? []} />
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
               { label: '累计收益', val: signedPct(result.summary.totalRet, 1), sub: `基准 ${signedPct(result.summary.benchRet, 1)}`, cls: result.summary.totalRet >= 0 ? 'up' : 'down' },
@@ -743,13 +743,16 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
             ))}
           </section>
 
-          <div className="tabs-bar" role="tablist" aria-label="单标的回测结果">
-            <button type="button" role="tab" aria-selected={resultTab === 'summary'} className={`tab-btn ${resultTab === 'summary' ? 'on' : ''}`} onClick={() => setResultTab('summary')}>回测明细</button>
-            <button type="button" role="tab" aria-selected={resultTab === 'visuals'} className={`tab-btn ${resultTab === 'visuals' ? 'on' : ''}`} onClick={() => setResultTab('visuals')}>专业图表</button>
-          </div>
+          {/* v6.1 P2-3：原来这里一路平铺分年度、净值、分段检验、买卖点、交易明细、稳健性工具（1440 宽约 3500px），改成标签页，只显示选中的一块。 */}
+          <ResultTabs label="单标的回测结果" value={resultTab} onChange={setResultTab} tabs={[
+            { key: 'equity', label: '净值与分段检验' }, { key: 'yearly', label: '分年度' }, { key: 'trades', label: '买卖点与交易明细' },
+            { key: 'visuals', label: '专业图表' }, ...(spec.plugin ? [] : [{ key: 'robust' as const, label: '稳健性工具' }]),
+          ]} />
           {!!result.ohlcFallbackDays && <p className="muted text-xs">{result.ohlcFallbackDays} 个交易日缺少指数高低价，ATR 使用收盘价估算。</p>}
-          {resultTab === 'visuals' ? <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity}
-            position={result.position} trades={trades} label={edit.subject} /> : <>
+          {resultTab === 'visuals' && <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity}
+            position={result.position} trades={trades} label={edit.subject} />}
+          {resultTab === 'yearly' && <StrategyYearly years={result.yearly ?? []} />}
+          {resultTab === 'equity' && <>
           {equityOption && (
             <section className="panel overflow-hidden">
               <div className="panel-head border-b border-[var(--line)]">
@@ -807,6 +810,8 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
             </section>
           )}
 
+          </>}
+          {resultTab === 'trades' && <>
           {signalOption && (
             <section className="panel overflow-hidden">
               <div className="panel-head border-b border-[var(--line)]">
@@ -823,7 +828,8 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
           </>}
         </div>
       )}
-      <div hidden={!rulesOpen}>{!spec.plugin && <StrategyDiagnostics spec={spec} />}</div>
+      {/* 稳健性工具一直挂着（只是隐藏），切走再切回来参数扫描的结果还在。 */}
+      <div hidden={!result || resultTab !== 'robust'}>{!spec.plugin && <StrategyDiagnostics spec={spec} />}</div>
     </BacktestWorkbench>
   )
 }

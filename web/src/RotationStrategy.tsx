@@ -14,6 +14,7 @@ import { useChartTheme } from './hooks/useChartTheme'
 import StrategyWatch from './StrategyWatch'
 import { RotationDiagnostics } from './StrategyDiagnostics'
 import TradeDetails from './TradeDetails'
+import { ResultTabs } from './ui/ResultTabs'
 import ResearchReportActions from './ResearchReport'
 import { strategyReport } from './researchReports'
 import { ErrorState } from './ui/StateViews'
@@ -45,7 +46,7 @@ export default function RotationStrategy({ edit, initialPool, customId }: { edit
   const [fundNames, setFundNames] = useState<Record<string, string>>({})
   const [indexNames, setIndexNames] = useState<Record<string, string>>({})
   const [result, setResult] = useState<(Sufficiency & RotationResult) | null>(null)
-  const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
+  const [resultTab, setResultTab] = useState<'equity' | 'holdings' | 'yearly' | 'trades' | 'visuals' | 'robust'>('equity')
   const [rulesOpen, setRulesOpen] = useState(true)
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
   const [busy, setBusy] = useState('')
@@ -210,26 +211,35 @@ export default function RotationStrategy({ edit, initialPool, customId }: { edit
         <BacktestSufficiencyNotice value={result} />
         <ResearchReportActions report={strategyReport('轮动策略回测报告', `轮动标的 ${result.spec.universe.map((code) => poolLabel(code, names)).join('、')}`, result)} />
         {edit.compare}
-        <div className="tabs-bar" role="tablist" aria-label="轮动回测结果">
-          <button type="button" role="tab" aria-selected={resultTab === 'summary'} className={`tab-btn ${resultTab === 'summary' ? 'on' : ''}`} onClick={() => setResultTab('summary')}>回测明细</button>
-          <button type="button" role="tab" aria-selected={resultTab === 'visuals'} className={`tab-btn ${resultTab === 'visuals' ? 'on' : ''}`} onClick={() => setResultTab('visuals')}>专业图表</button>
-        </div>
-        {resultTab === 'visuals' ? <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity} position={invested} label="轮动净值" /> : <>
+        {/* v6.1 P2-3：净值、持仓占比、分年度、交易明细、稳健性工具原来一路平铺，改成标签页，只显示选中的一块。 */}
+        <ResultTabs label="轮动回测结果" value={resultTab} onChange={setResultTab} tabs={[
+          { key: 'equity', label: '净值与分段' }, { key: 'holdings', label: '持仓占比' }, { key: 'yearly', label: '分年度' },
+          { key: 'trades', label: '交易明细' }, { key: 'visuals', label: '专业图表' }, { key: 'robust', label: '稳健性工具' },
+        ]} />
+        {resultTab === 'visuals' && <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity} position={invested} label="轮动净值" />}
+        {resultTab === 'equity' && <>
         <Panel title="轮动净值" meta={`调仓 ${result.rebalances} 次`} actions={<span className="text-xs text-[var(--ink-3)]" title="收盘评分，下一交易日成交">累计换手 {percent(result.turnover)}{result.limitBlocked ? ` · 涨跌停未成交 ${result.limitBlocked} 次` : ''}</span>} bodyClassName="grid gap-3 p-3">
           <EChart option={chart} height={300} />
           <div className="table-scroll"><table className="table static"><thead><tr><th>区间</th><th className="num">轮动收益</th><th className="num">基准收益</th><th className="num">最大回撤</th><th className="num">夏普</th></tr></thead><tbody>
             {([['全样本', result.summary], ['样本内', result.inSample], ['样本外', result.outSample]] as const).map(([label, row]) => row && <tr key={label}><th scope="row">{label}</th><td className="num"><Delta value={row.totalRet} digits={1} /></td><td className="num"><Delta value={row.benchRet} digits={1} /></td><td className="num">{percent(row.maxDD)}</td><td className="num">{fmtNumber(row.sharpe,2)}</td></tr>)}
           </tbody></table></div>
         </Panel>
+        </>}
+        {resultTab === 'holdings' && <>
         <Panel title="持仓占比" bodyClassName="p-3"><EChart option={holdings} height={260} /></Panel>
+        </>}
+        {resultTab === 'yearly' && <>
         <Panel title="分年度收益">
           <div className="table-scroll"><table className="table static"><thead><tr><th>年度</th><th className="num">轮动</th><th className="num">基准</th><th className="num">超额</th><th className="num">最大回撤</th></tr></thead><tbody>
             {result.yearly.map((row) => <tr key={row.year}><th scope="row">{row.year}</th><td className="num"><Delta value={row.return} digits={1} /></td><td className="num"><Delta value={row.benchmark} digits={1} /></td><td className="num"><Delta value={row.excess} digits={1} /></td><td className="num">{percent(row.maxDD)}</td></tr>)}
           </tbody></table></div>
         </Panel>
+        </>}
+        {resultTab === 'trades' && <>
         <TradeDetails trades={result.trades ?? []} filename="rotation-trades.csv" />
         </>}
       </>}
-      <div hidden={!rulesOpen}><RotationDiagnostics spec={inputSpec()} /></div>
+      {/* 稳健性工具一直挂着（只是隐藏），切走再切回来扫描结果还在。 */}
+      <div hidden={!result || resultTab !== 'robust'}><RotationDiagnostics spec={inputSpec()} /></div>
   </BacktestWorkbench>
 }
