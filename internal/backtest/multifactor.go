@@ -527,6 +527,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 	turnover := make([]float64, n)
 	costRate, stampRate := spec.CostBps/1e4, spec.StampDutyBps/1e4
 	peak := 0.0
+	deferred := -1 // 顺延的决策序号：原决策日是休市日（见第 5 步）
 	for i, d := range days {
 		if err := ctx.Err(); err != nil {
 			return MultiFactorResult{}, err
@@ -688,11 +689,22 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			res.Drawdown[i] = equity/peak - 1
 		}
 		// 5. 决策日：用当日收盘及以前数据选股，下一交易日成交
-		if k := slices.Index(decisions, i); k >= 0 {
+		k := slices.Index(decisions, i)
+		if k < 0 && deferred >= 0 {
+			k, deferred = deferred, -1
+		}
+		if k >= 0 {
 			cross, err := MultiFactorCross(ctx, data, spec, d)
 			if err != nil {
 				return MultiFactorResult{}, fmt.Errorf("读取 %s 截面：%w", d, err)
 			}
+			// 基准序列里偶尔混进节假日（例如 2021-01-01 有沪深300 点位，但没有任何股票日线）：截面里没有一只当天有日线，
+			// 当作休市，决策顺延到下一天，免得这一期整期空仓（v6.1 P2-8 核对时发现）。
+			if i+2 < n && len(cross) > 0 && !slices.ContainsFunc(cross, func(s MFStock) bool { return s.Traded }) {
+				deferred = k
+				continue
+			}
+			execAt[i+1] = k
 			for _, s := range cross {
 				names[s.Code] = s.Name
 			}
