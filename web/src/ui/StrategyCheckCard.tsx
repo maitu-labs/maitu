@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Info } from 'lucide-react'
 import type { StrategyCheckItem, StrategyCheckResult, StrategyCheckSummary } from '../api/types'
 import { HoverTip } from './Term'
+import { HelpTip } from './HelpTip'
 import './strategyCheck.css'
 
 // v6-W4b（方案 4.7、6.3）：策略体检卡。只负责展示：接口当次返回的结果（草稿页）和库里存的 item.check（W7 挂到编辑页）都能直接传进来。
@@ -53,6 +54,7 @@ export default function StrategyCheckCard({ check, loading = false, error = '', 
     <section className="panel p-3 strategy-check" data-ux-block="strategy-check" data-check={status} aria-label="策略体检" aria-busy={loading || undefined}>
       <header className="strategy-check-head">
         <strong>体检</strong>
+        <HelpTip helpKey="strategy-check" label="体检" />
         {check && <span className={`check-chip check-${status}`}>{CHECK_STATUS_LABEL[status] ?? status}</span>}
         {check?.headline && <span className="strategy-check-headline">{check.headline}</span>}
         {loading && <span className="text-sm text-[var(--ink-2)]" role="status">体检中…</span>}

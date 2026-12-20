@@ -11,7 +11,7 @@ import BindStrategyDialog from '../../../ui/BindStrategyDialog'
 import type { DraftCurve } from './DraftChart'
 import { RotationEditor, RuleEditor } from './DraftRules'
 import {
-  autoName, baseSaveState, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
+  baseSaveState, defaultDraftName, draftUnsupported, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
   pushVersion, specDiff, changeText, versionCells, versionFromDraft, versionFromStrategy, versionVia, type DraftSpec, type DraftVersion,
 } from './draftModel'
 import './draft.css'
@@ -40,6 +40,8 @@ export default function DraftPage() {
   const [busy, setBusy] = useState<Busy>(null)
   const [last, setLast] = useState<StrategyDraftResp | null>(null)
   const [genError, setGenError] = useState('')
+  // v6.1 P2-1：模型判定这句话转不成规则时的白话和 AI 说明（不建版本、不回测；修改时保留当前版本）。
+  const [unsupported, setUnsupported] = useState<{ text: string; note: string } | null>(null)
   const [editSpec, setEditSpec] = useState<DraftSpec | null>(null)
   const [curves, setCurves] = useState<Record<number, DraftCurve>>({})
   const [usage, setUsage] = useState<Usage | null>(null)
@@ -109,7 +111,7 @@ export default function DraftPage() {
     patchVersion(v.id, { stage: 'checking' })
     try {
       const check = await draftApi.check({ kind: v.kind, spec: v.spec, attempt: v.seq, ...(v.ai ? { origin: { type: 'ai' as const, dataTo } } : {}) })
-      patchVersion(v.id, { stage: 'done', check })
+      patchVersion(v.id, { stage: 'done', check, ...(check.name ? { name: check.name } : {}) })
     } catch (e) {
       patchVersion(v.id, { stage: 'error', error: `体检没有算出来：${errText(e)}` })
     }
@@ -123,10 +125,20 @@ export default function DraftPage() {
     setEditSpec(null)
     setBusy(base ? 'refining' : 'generating')
     setGenError('')
+    setUnsupported(null)
     try {
       const resp = await draftApi.draft({ text: t, mode: 'auto', ...(base ? { base: base.spec } : {}) })
       setLast(resp)
       if (!base) setOriginText(t)
+      // v6.1 P2-1：转不成规则——只显示白话、AI 说明和句式示例；新生成时清掉旧草稿，修改时保留当前版本。
+      const un = draftUnsupported(resp)
+      if (un) {
+        setUnsupported(un)
+        if (!base) { setVersions([]); setCurrentId(null); setCurves({}); setNameTouched(false); setSavedKey(null); setSavedSeq(null); setSavedAI(false) }
+        setBusy(null)
+        if (resp.via !== 'rules') loadUsage()
+        return
+      }
       const v = versionFromDraft(nextId.current++, resp, base, base ? nextSeq(versions) : 1)
       setVersions((list) => (base ? pushVersion(list, v) : [v]))
       setCurrentId(v.id)
@@ -184,7 +196,7 @@ export default function DraftPage() {
     if (!base) return
     const diff = specDiff(base.spec, spec)
     if (!diff.length) return
-    const v: DraftVersion = { id: nextId.current++, seq: nextSeq(versions), kind: base.kind, spec, summary: base.summary, via: 'edit', ai: base.ai, model: base.model, change: changeText(diff), stage: 'running' }
+    const v: DraftVersion = { id: nextId.current++, seq: nextSeq(versions), kind: base.kind, spec, summary: base.summary, via: 'edit', ai: base.ai, model: base.model, change: changeText(diff), stage: 'running', name: defaultDraftName(base) }
     setVersions((list) => pushVersion(list, v))
     setCurrentId(v.id)
     void evaluate(v, last?.dataTo)
@@ -195,8 +207,8 @@ export default function DraftPage() {
     timer.current = window.setTimeout(() => commitEdit(spec), EDIT_DEBOUNCE_MS)
   }
 
-  // 默认名称跟着当前版本的白话说明走，用户改过就不动。
-  const defaultName = current ? autoName(current.summary) : ''
+  // 默认名称是服务端给的短名称（标的 + 主要条件，P2-2），跟着当前版本走；用户改过就不动。
+  const defaultName = defaultDraftName(current)
   const shownName = nameTouched ? name : defaultName
 
   const save = async (): Promise<string | null> => {
@@ -286,6 +298,12 @@ export default function DraftPage() {
           {genError && <p className="m-0 text-sm text-[var(--warn)]" role="alert">没有生成出来：{genError}</p>}
           {baseInfo?.error && <p className="m-0 text-sm text-[var(--warn)]" role="alert">没能载入要修改的策略：{baseInfo.error}</p>}
           {resp && resp.fallback && <p className="m-0 text-sm text-[var(--ink-2)]" data-ux-block="draft-fallback">{resp.fallback}</p>}
+          {unsupported && (
+            <section className="panel p-3 grid gap-2" data-ux-block="draft-unsupported" role="status" aria-label="没有生成规则">
+              <p className="m-0 text-sm">{unsupported.text}</p>
+              {unsupported.note && <div className="draft-ai-note" data-ux-block="ai-note"><span className="draft-ai-tag">AI 说明</span><span>{unsupported.note}</span></div>}
+            </section>
+          )}
 
           {current && shownSpec && (
             <section className="panel p-3 draft-rules" data-ux-block="draft-rules" aria-label="规则">

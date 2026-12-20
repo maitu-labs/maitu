@@ -69,6 +69,7 @@ function LiveSection({ item, onBind }: { item: StrategyItem; onBind?: (mode: Sim
     <section className="panel p-3 text-sm" data-ux-block="strategy-live" aria-label="上线记录">
       <div className="flex flex-wrap items-center gap-2">
         <strong>上线记录</strong>
+        <HelpTip helpKey="strategy-live" label="上线记录" />
         {!live?.tracking
           ? <span className="text-[var(--ink-2)]">还没有开始记录{onBind && <> · <button type="button" className="text-[var(--accent)] underline-offset-2 hover:underline" data-action="track-only" onClick={() => onBind('track')}>开始只记录</button></>}</span>
           : <span className="text-[var(--ink-2)]" data-evidence="live">

@@ -131,9 +131,9 @@ export function modelKind(cfg) {
   return st.effectiveModel === 'replay' ? 'stub' : 'real'
 }
 
-// W4a 的 fallback：这几种说明模型根本没被问到或没答上来（含桩没命中样本时回的“无法理解”：W4a 解码成“不是 JSON 对象”），
-// 坏样本这一步“未观察”，不能记通过。
-const FALLBACK_NOT_OBSERVED = /没配 AI 模型|已用完|暂时不可用|已在设置里停用|未通过安全检查|不是 JSON 对象|JSON 格式不对/
+// W4a 的 fallback：这几种说明模型根本没被问到或没答上来（含桩没命中样本时回的“无法理解”：W4a 解码成“不是 JSON 对象”，
+// v6.1 起白话写成“没有按规则格式输出”），坏样本这一步“未观察”，不能记通过。旧说法保留，评审旧版本时照样认。
+const FALLBACK_NOT_OBSERVED = /没配 AI 模型|已用完|暂时不可用|已在设置里停用|未通过安全检查|不是 JSON 对象|JSON 格式不对|没有按规则格式输出|规则格式不完整/
 // 每个坏样本被拒的原因（W4a decodeModelDraft / validateDraftNumbers 的说法）。
 export const DRAFT_REJECT_REASON = {
   'bad-unknown-field': /未知字段\s*(?:leverage|orderType)/,

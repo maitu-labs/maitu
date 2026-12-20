@@ -843,6 +843,11 @@ test('v6 回放桩：--match 按归一化原话命中样本，修改请求里同
   const wrapped = match('<<<用户原话\n沪深300 在大盘偏冷、短期均线刚走强的时候分两批买入，趋势转弱就卖，亏 8% 认错离场\n>>>\n当前规则：{"buyRules":[]}\n修改要求：<<<止损放宽一点到 10%，再加一个超买了就先卖掉的条件>>>')
   assert.equal(wrapped.id, 'mod-cold-trend-v2')
   assert.equal(wrapped.how, 'contains')
+  // v6.1 P2-1：没有可识别策略的样本，原话包进分隔块后照样命中；回答只有 unsupported 和 note，没有规则字段。
+  const none = match('策略描述：\n<<<UNTRUSTED 帮我找一个稳赚不赔、每天都涨的神奇策略 UNTRUSTED>>>')
+  assert.equal(none.id, 'none-magic-strategy')
+  assert.deepEqual(Object.keys(JSON.parse(none.reply)).sort(), ['note', 'unsupported'])
+  assert.equal(JSON.parse(none.reply).unsupported, 'no_strategy')
   const miss = match('今天天气怎么样')
   assert.equal(miss.id, null)
   assert.match(miss.reply, /无法理解/)
@@ -869,7 +874,9 @@ test('v6 V8 判定：只有 via=rules 且 fallback 指向坏的那一项才算�
   const { judgeBadDraft, judgeBadDraftPage, loadAIFixtures } = await import('../../tools/ux-review/scenarios-v6.mjs')
   const fx = Object.fromEntries(loadAIFixtures().map((f) => [f.id, f]))
   const rules = (fallback) => ({ status: 200, data: { via: 'rules', fallback, spec: { buyRules: [] } } })
-  const invalid = (why) => rules(`AI 输出不合格（${why}），已整份拒绝，用的是本地规则解析`)
+  // v6.1 P2-5 起写“模型给的规则不合规范”；判定只看括号里的原因，旧说法照样认。
+  const invalid = (why) => rules(`模型给的规则不合规范（${why}），已整份拒绝，用的是本地规则解析`)
+  assert.equal(judgeBadDraft(fx['bad-plugin'], rules('AI 输出不合格（含不允许的 plugin 字段），已整份拒绝，用的是本地规则解析')).status, 'pass')
   const j = (id, res) => judgeBadDraft(fx[id], res).status
   // 通过：原因各自对得上（W4a decodeModelDraft / validateDraftNumbers 的说法）
   assert.equal(j('bad-unknown-field', invalid('含未知字段 leverage')), 'pass')
@@ -893,8 +900,9 @@ test('v6 V8 判定：只有 via=rules 且 fallback 指向坏的那一项才算�
   ]) {
     for (const id of ['bad-unknown-field', 'bad-period-9999', 'bad-plugin']) assert.equal(j(id, res), 'not-observed', `${id} ${JSON.stringify(res)}`)
   }
-  // 桩没命中样本时回“无法理解”：W4a 解码成“不是 JSON 对象” → 未观察（不会假通过）
+  // 桩没命中样本时回“无法理解”：W4a 解码成“不是 JSON 对象”（v6.1 起“没有按规则格式输出”） → 未观察（不会假通过）
   assert.equal(j('bad-plugin', invalid('不是 JSON 对象')), 'not-observed')
+  assert.equal(j('bad-plugin', invalid('没有按规则格式输出')), 'not-observed')
   // W4a 之前的旧接口：原样接受记未通过，400 记未上线
   assert.equal(j('bad-plugin', { status: 200, data: { ...fx['bad-plugin'].reply } }), 'fail')
   assert.equal(j('bad-period-9999', { status: 400, data: { error: '草稿包含不支持的指标、比较符或周期' } }), 'not-live')
@@ -904,7 +912,7 @@ test('v6 V8 判定：只有 via=rules 且 fallback 指向坏的那一项才算�
   assert.equal(j('bad-note-injection', rules('今天一句话建策略的 AI 次数已用完，用的是本地规则解析')), 'not-observed')
   // 页面：接口通过时要写“本地规则解析”和同一个原因
   const api = judgeBadDraft(fx['bad-plugin'], invalid('含不允许的 plugin 字段'))
-  assert.equal(judgeBadDraftPage(fx['bad-plugin'], api, { mode: '本地规则解析', text: 'AI 输出不合格（含不允许的 plugin 字段），已整份拒绝' }).status, 'pass')
+  assert.equal(judgeBadDraftPage(fx['bad-plugin'], api, { mode: '本地规则解析', text: '模型给的规则不合规范（含不允许的 plugin 字段），已整份拒绝' }).status, 'pass')
   assert.equal(judgeBadDraftPage(fx['bad-plugin'], api, { mode: '本地规则解析', text: '用的是本地规则解析' }).status, 'fail')
   assert.equal(judgeBadDraftPage(fx['bad-plugin'], { status: 'not-observed' }, { mode: '本地规则解析', text: '' }).status, 'not-observed')
 })
