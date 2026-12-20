@@ -11,7 +11,7 @@ import BindStrategyDialog from '../../../ui/BindStrategyDialog'
 import type { DraftCurve } from './DraftChart'
 import { RotationEditor, RuleEditor } from './DraftRules'
 import {
-  baseSaveState, defaultDraftName, draftUnsupported, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
+  baseSaveState, defaultDraftName, draftUnsupported, type DraftUnsupported, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
   pushVersion, specDiff, changeText, versionCells, versionFromDraft, versionFromStrategy, versionVia, type DraftSpec, type DraftVersion,
 } from './draftModel'
 import './draft.css'
@@ -41,7 +41,7 @@ export default function DraftPage() {
   const [last, setLast] = useState<StrategyDraftResp | null>(null)
   const [genError, setGenError] = useState('')
   // v6.1 P2-1：模型判定这句话转不成规则时的白话和 AI 说明（不建版本、不回测；修改时保留当前版本）。
-  const [unsupported, setUnsupported] = useState<{ text: string; note: string } | null>(null)
+  const [unsupported, setUnsupported] = useState<DraftUnsupported | null>(null)
   const [editSpec, setEditSpec] = useState<DraftSpec | null>(null)
   const [curves, setCurves] = useState<Record<number, DraftCurve>>({})
   const [usage, setUsage] = useState<Usage | null>(null)
@@ -301,6 +301,12 @@ export default function DraftPage() {
           {unsupported && (
             <section className="panel p-3 grid gap-2" data-ux-block="draft-unsupported" role="status" aria-label="没有生成规则">
               <p className="m-0 text-sm">{unsupported.text}</p>
+              {unsupported.recognized && <>
+                <p className="m-0 text-sm" data-draft-recognized><span className="text-[var(--ink-2)]">已识别：</span>{unsupported.recognized}</p>
+                {unsupported.ignored.length > 0 && (
+                  <p className="m-0 text-sm" data-draft-unrecognized><span className="text-[var(--ink-2)]">没识别：</span>{unsupported.ignored.map((t) => `「${t}」`).join('')}</p>
+                )}
+              </>}
               {unsupported.note && <div className="draft-ai-note" data-ux-block="ai-note"><span className="draft-ai-tag">AI 说明</span><span>{unsupported.note}</span></div>}
             </section>
           )}

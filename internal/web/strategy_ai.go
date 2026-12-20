@@ -183,6 +183,9 @@ type strategyDraftResult struct {
 	// 有值时 spec 是空规则、complete=false，页面只显示 AI 说明和句式示例，不画规则片、不回测。
 	Unsupported     string `json:"unsupported,omitempty"`
 	UnsupportedText string `json:"unsupportedText,omitempty"`
+	// Recognized 是 unsupported 时本地规则解析已经认出的部分（白话，服务端生成）；ignored 同时给出没认出的片段。
+	// 只在新生成（不带 base）、本地认出了至少一项时有值。
+	Recognized string `json:"recognized,omitempty"`
 	// Name 是默认名称：“标的 + 主要条件”的短写法，不超过 14 个字（v6.1 P2-2，服务端生成，页面只读）。
 	Name string `json:"name"`
 	// Fallback 说明为什么没用模型（没配、额度用完、模型失败、输出不合格）；用了模型或不需要模型时为空。
@@ -269,6 +272,11 @@ func (s *Server) buildStrategyDraft(ctx context.Context, text string, base *draf
 				fallback = "模型认为" + draftUnsupportedShort[out.Unsupported] + draftFallbackSuffix
 			case err == nil:
 				res.Via, res.Model = via, model
+				if res.Unsupported != "" && base == nil && parse.Recognized() {
+					// 本地规则解析认出了一部分（例如买入条件）但不完整：模型说转不成规则时也把这部分留给页面，
+					// 分“已识别 / 没识别”两行显示，免得用户连已经写对的那半句都看不到（Fable 评审 #138 建议 3）。
+					res.Recognized, res.Ignored = rules.Summary, rules.Ignored
+				}
 				return withDraftScopeHint(res, text, base)
 			default:
 				// 缓存里的输出也要重新过校验（本地证券清单可能变了）；不合格就退回。
