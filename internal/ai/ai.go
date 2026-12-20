@@ -655,6 +655,11 @@ func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any, st 
 			from := describeParams(st.plan.current().params)
 			st.plan.step++
 			st.thinkStepped = true
+			// “思考内容必须回传”这类 400 是对话历史的问题（副驾会话历史不带 reasoning_content），不是服务商不认参数：
+			// 这一次退级让对话能继续，但不记住，免得之后所有推理用途都被悄悄关掉思考。
+			if strings.Contains(strings.ToLower(ce.Upstream), "reasoning_content") {
+				st.plan.noMemo = true
+			}
 			log.Printf("ai call retry purpose=%q reason=thinking_params_rejected status=%d from=%q to=%q host=%q model=%q upstream=%q",
 				purposeOf(ctx), ce.Status, from, describeParams(st.plan.current().params), hostOf(s.BaseURL), s.Model, clipUpstream(ce.Upstream, s))
 			continue

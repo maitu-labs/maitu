@@ -111,6 +111,12 @@ func (p *proxyModel) start(t *testing.T) *httptest.Server {
 	return srv
 }
 
+func (p *proxyModel) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.bodies)
+}
+
 func (p *proxyModel) body(i int) map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -268,7 +274,49 @@ func TestUnmarkedPurposesStayOffEvenWhenSettingIsHigh(t *testing.T) {
 	if b := pm.body(1); b["max_tokens"] != float64(1500+thinkingBudget(ThinkHigh)) || b["reasoning_effort"] != "max" {
 		t.Fatalf("reasoning body = %+v", b)
 	}
-	if !strings.Contains(pm.hosts[0], "api.deepseek.com") {
-		t.Fatalf("host = %s", pm.hosts[0])
+	pm.mu.Lock()
+	host := pm.hosts[0]
+	pm.mu.Unlock()
+	if !strings.Contains(host, "api.deepseek.com") {
+		t.Fatalf("host = %s", host)
+	}
+}
+
+// 副驾开着思考时，会话历史不带 reasoning_content，DeepSeek 会回 400“必须回传”。这一次可以退到关闭让对话继续，
+// 但不能记住，否则之后所有推理用途都会被悄悄关掉思考。
+func TestReasoningContentPassbackErrorIsNotRemembered(t *testing.T) {
+	pm := &proxyModel{reply: func(n int, body map[string]any, w http.ResponseWriter) {
+		th, _ := body["thinking"].(map[string]any)
+		if th["type"] == "enabled" {
+			for _, m := range body["messages"].([]any) {
+				msg := m.(map[string]any)
+				if msg["role"] == "assistant" && msg["reasoning_content"] == nil {
+					writeErrorJSON(w, http.StatusBadRequest, "The reasoning_content in the thinking mode must be passed back to the API.", "invalid_request_error")
+					return
+				}
+			}
+		}
+		okWithUsage(w, "", 0)
+	}}
+	srv := pm.start(t)
+	setEnv(t, "", "", "")
+	rt := NewRuntime()
+	cfg := dbAI("http://api.deepseek.com/v1", "m", fixtureKey, true)
+	cfg.Thinking, cfg.UseProxy = ThinkLow, true
+	rt.Apply(cfg, srv.URL)
+	ctx := WithReasoning(WithPurpose(t.Context(), "AI 副驾"))
+	history := []Message{{Role: "user", Content: "q1"}, {Role: "assistant", Content: "a1"}, {Role: "user", Content: "q2"}}
+	if _, err := rt.RunAgent(ctx, AgentRequest{Messages: history, Tools: &fakeTools{}, NoStream: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := pm.count(); n != 2 || pm.body(1)["thinking"].(map[string]any)["type"] != "disabled" {
+		t.Fatalf("second question should step down once: %d bodies", n)
+	}
+	// 新会话的第一个问题：仍按“低”开思考，没有被记成关闭。
+	if _, err := rt.RunAgent(ctx, AgentRequest{Messages: []Message{{Role: "user", Content: "fresh"}}, Tools: &fakeTools{}, NoStream: true}); err != nil {
+		t.Fatal(err)
+	}
+	if b := pm.body(2); b["thinking"].(map[string]any)["type"] != "enabled" || b["reasoning_effort"] != "low" {
+		t.Fatalf("fresh question body = %+v", b)
 	}
 }

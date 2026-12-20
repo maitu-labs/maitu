@@ -199,6 +199,7 @@ type thinkPlan struct {
 	step     int // 当前用到第几级
 	start    int // 开始时的级别（来自记忆）
 	memoKey  string
+	noMemo   bool // 这次退级不记住（被拒原因与参数本身无关）
 }
 
 type thinkStep struct {
@@ -237,7 +238,7 @@ func (p *thinkPlan) canStepDown() bool { return p.step < len(p.steps)-1 }
 func (p *thinkPlan) sentLevel() string { return p.current().level }
 
 func (r *Runtime) rememberThinking(p *thinkPlan) {
-	if p.step == p.start {
+	if p.step == p.start || p.noMemo {
 		return
 	}
 	r.mu.Lock()
