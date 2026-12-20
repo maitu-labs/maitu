@@ -125,12 +125,12 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 			return nil, err
 		}
 	}
-	duck, err := openAnalyticalDB(duckPath)
+	duck, err := openAnalyticalDB(duckPath, marketDB)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open analytical db (%s): %w", AnalyticalEngine, err)
 	}
-	tick, err := openAnalyticalDB(tickPath)
+	tick, err := openAnalyticalDB(tickPath, tickDB)
 	if err != nil {
 		duck.Close()
 		db.Close()
@@ -154,6 +154,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		closeAll()
 		return nil, fmt.Errorf("migrate tick schema: %w", err)
 	}
+	logAnalyticalSettings(duckPath, duck, tick)
 	for _, fn := range []struct {
 		name string
 		f    func() error
