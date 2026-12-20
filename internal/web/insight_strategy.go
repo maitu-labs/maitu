@@ -49,7 +49,7 @@ func init() {
 	})
 	registerInsightKind(func(s *Server) insight.Kind {
 		return insight.Kind{
-			Name: "backtest_explain", Label: "回测收益解释", DailyLimit: InsightLimitBacktestNote, Refresh: 0, MaxTokens: 700,
+			Name: "backtest_explain", Label: "回测收益解释", DailyLimit: InsightLimitBacktestNote, Refresh: 0, MaxTokens: 700, Reasoning: true,
 			Instruction: "解释这次回测为什么赚或亏：结合按年收益和贡献最大的几次调仓，说清收益主要来自哪几年、哪几次调仓，" +
 				"和对照比差在哪里；只解释历史结果，不评价现在该不该买卖，不改回测结论。",
 			Subject: backtestExplainSubject,

@@ -87,7 +87,7 @@ func init() {
 			})
 		}
 		return insight.Kind{
-			Name: stockDiagKind, Label: "个股 AI 诊断", DailyLimit: InsightLimitStockDiag, Refresh: 24 * time.Hour, MaxTokens: 1500,
+			Name: stockDiagKind, Label: "个股 AI 诊断", DailyLimit: InsightLimitStockDiag, Refresh: 24 * time.Hour, MaxTokens: 1500, Reasoning: true,
 			Instruction: stockDiagInstruction,
 			// 解读对象 = 代码:数据日。同一数据日（最近一个交易日的收盘数据）内只生成一次，次日数据更新后自然换新。
 			Subject: func(v string) (string, error) {

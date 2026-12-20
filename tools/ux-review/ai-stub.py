@@ -31,6 +31,15 @@
   fault-reset       一直断连（不回响应直接 RST）        fault-reset-once 断连一次、下一次成功（交替）
   fault-timeout     40 秒不回（超过测试连接的 20 秒空闲超时）
   fault-html        HTTP 200 但回 HTML  fault-empty      HTTP 200 但正文为空
+
+思考参数校验（fix/ai-thinking）：模型 id 写 expect-<档位>（off / low / medium / high / auto）时，
+桩按请求的 Host 头认服务商（评审容器用 --add-host api.deepseek.com:host-gateway 之类把真实域名指到桩），
+检查请求体里的思考参数是否正是该服务商在该档位下应发的那组（见 EXPECTED_THINKING），不对就回 400 并写明差在哪；
+对得上时：关闭 → 不带思考内容、reasoning_tokens=0；开启 → 带 reasoning_content 与 reasoning_tokens。
+另有三种“不配合”的服务商（Host 任意）：
+  strict-*    请求体里只要有任何思考参数就回 400（Unrecognized request argument），看程序逐级退到不发参数
+  nooff-*     不许关闭思考（收到关闭参数回 400），开启参数照收，看程序退到不发参数
+  stubborn-*  收下关闭参数但照样思考，看页面提示“已发关闭参数，但模型仍在思考”
 """
 
 import argparse
@@ -233,6 +242,77 @@ def error_body(message, code=None, etype="invalid_request_error"):
     return {"error": {"message": message, "type": etype, "code": code}}
 
 
+THINKING_KEYS = ("thinking", "enable_thinking", "thinking_budget", "chat_template_kwargs", "reasoning_effort", "reasoning")
+GENERIC_OFF = {"thinking": {"type": "disabled"}, "enable_thinking": False, "chat_template_kwargs": {"enable_thinking": False}}
+BUDGET = {"low": 1024, "medium": 4096, "high": 8192}
+
+# 与 internal/ai/thinking.go 的 providerHosts / thinkingParams 对应。
+PROVIDER_HOSTS = {
+    "api.deepseek.com": "deepseek",
+    "dashscope.aliyuncs.com": "enable_thinking", "dashscope-intl.aliyuncs.com": "enable_thinking",
+    "api.siliconflow.cn": "enable_thinking", "api.siliconflow.com": "enable_thinking",
+    "api.openai.com": "openai", "openrouter.ai": "openrouter",
+    "api.moonshot.cn": "thinking_type", "api.moonshot.ai": "thinking_type",
+    "open.bigmodel.cn": "thinking_type", "api.z.ai": "thinking_type",
+}
+
+
+def dialect_of(host):
+    host = (host or "").split(":")[0].lower()
+    if host.endswith(".volces.com"):
+        return "thinking_type"
+    return PROVIDER_HOSTS.get(host, "generic")
+
+
+def expected_thinking(dialect, level):
+    """某服务商在某档位下应发的思考参数（auto 为空）。"""
+    if level == "auto":
+        return {}
+    off = level == "off"
+    if dialect == "deepseek":
+        if off:
+            return {"thinking": {"type": "disabled"}}
+        return {"thinking": {"type": "enabled"}, "reasoning_effort": {"low": "low", "medium": "high", "high": "max"}[level]}
+    if dialect == "thinking_type":
+        return {"thinking": {"type": "disabled" if off else "enabled"}}
+    if dialect == "enable_thinking":
+        return {"enable_thinking": False} if off else {"enable_thinking": True, "thinking_budget": BUDGET[level]}
+    if dialect == "openai":
+        return {"reasoning_effort": "none" if off else level}
+    if dialect == "openrouter":
+        return {"reasoning": {"effort": "none" if off else level}}
+    return dict(GENERIC_OFF) if off else {"reasoning_effort": level}
+
+
+def thinking_of(body):
+    return {k: body[k] for k in THINKING_KEYS if k in body}
+
+
+def asks_off(params):
+    """请求体是否在要求关闭思考（任一种写法）。"""
+    th = params.get("thinking")
+    if isinstance(th, dict) and th.get("type") == "disabled":
+        return True
+    if params.get("enable_thinking") is False:
+        return True
+    ctk = params.get("chat_template_kwargs")
+    if isinstance(ctk, dict) and ctk.get("enable_thinking") is False:
+        return True
+    if params.get("reasoning_effort") in ("none", "minimal"):
+        return True
+    rs = params.get("reasoning")
+    return isinstance(rs, dict) and rs.get("effort") == "none"
+
+
+def thinking_reply(model, thinks):
+    data = completion("OK", model)
+    if thinks:
+        data["choices"][0]["message"]["reasoning_content"] = "用户让我只回复 OK。"
+    data["usage"] = {"prompt_tokens": 12, "completion_tokens": 1 + (37 if thinks else 0), "total_tokens": 13 + (37 if thinks else 0),
+                     "completion_tokens_details": {"reasoning_tokens": 37 if thinks else 0}}
+    return data
+
+
 def make_handler(args):
     class Handler(BaseHTTPRequestHandler):
         server_version = "mt-ai-stub/1"
@@ -314,6 +394,27 @@ def make_handler(args):
                 self.send_json(200, completion("OK", model))
             return True
 
+        def thinking_check(self, model, body):
+            params = thinking_of(body)
+            dialect = dialect_of(self.headers.get("Host"))
+            mode = model.split("-")[0]
+            seen = json.dumps(params, ensure_ascii=False, sort_keys=True)
+            if mode == "expect":
+                level = model.split("-", 1)[1] if "-" in model else "off"
+                want = expected_thinking(dialect, level)
+                ok = params == want
+                log("thinking %s dialect=%s level=%s ok=%s got=%s" % (model, dialect, level, ok, seen))
+                if not ok:
+                    return self.send_json(400, error_body("stub: %s 在 %s 档应收到 %s，实际收到 %s" % (dialect, level, json.dumps(want, ensure_ascii=False, sort_keys=True), seen)))
+                return self.send_json(200, thinking_reply(model, level not in ("off",)))
+            log("thinking %s dialect=%s got=%s" % (model, dialect, seen))
+            if mode == "strict" and params:
+                return self.send_json(400, error_body("Unrecognized request argument supplied: %s" % ", ".join(sorted(params))))
+            if mode == "nooff" and asks_off(params):
+                return self.send_json(400, error_body("thinking cannot be disabled for this model"))
+            thinks = mode == "stubborn" or not asks_off(params)
+            return self.send_json(200, thinking_reply(model, thinks))
+
         def do_GET(self):
             path = self.path.split("?", 1)[0].rstrip("/")
             if path.endswith("/models"):
@@ -342,6 +443,8 @@ def make_handler(args):
             model = str(body.get("model") or "")
             if model.startswith("fault-"):
                 return self.fault(model, body)
+            if model.split("-")[0] in ("expect", "strict", "nooff", "stubborn"):
+                return self.thinking_check(model, body)
             user_text = last_user_text(body)
             stream = body.get("stream") is True
             key = key_of(user_text)[:12]
