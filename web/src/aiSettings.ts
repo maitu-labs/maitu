@@ -1,6 +1,6 @@
 // P10-B1：「AI 投研配置」Tab 的纯逻辑。密钥只进不出：表单里的 apiKey 只保存用户新输入的值，
 // 从不回填掩码；保存请求体只在用户输入新密钥或点击清空时携带密钥字段。
-import { bjDateTime } from './fmt'
+import { bjDateTime } from './fmt.ts'
 import type { AICallRecord, AIConfig, AIConfigResp, AIConfigSaveBody, AIProbeBody, AIProbeResult, AIToolsResp, AppConfig } from './api'
 
 export type AIForm = {
