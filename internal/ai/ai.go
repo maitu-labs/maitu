@@ -92,6 +92,7 @@ type Runtime struct {
 	now       func() time.Time // 测试注入
 	backoff   []time.Duration  // 重试等待（测试注入）；nil 用 defaultBackoff
 	thinkers  map[string]bool  // 已发现会把输出上限用在思考上的模型（地址+模型 id）
+	prefill   map[string]bool  // 已发现对话模板预填 <think>、正文里只有 </think> 的模型（地址+模型 id）
 	thinkMemo map[string]int   // 思考参数被拒后退到的级别（地址+模型+档位）
 	calls     callLog          // 最近调用记录
 }
@@ -559,6 +560,13 @@ func decodeChat(ctx context.Context, c *modelCall, st *callStats) (chatResponse,
 	ch := out.Choices[0]
 	st.finish = ch.FinishReason
 	st.reasoning = st.reasoning || ch.Message.ReasoningContent != "" || ch.Message.Reasoning != "" || hasThinkTag(ch.Message.Content)
+	// 正文里夹带的思考块不给用户看；剥下来的思考在服务商没有单独返回思考内容时顶上。
+	if visible, thought := SplitThink(ch.Message.Content); visible != ch.Message.Content {
+		out.Choices[0].Message.Content = visible
+		if ch.Message.ReasoningContent == "" && ch.Message.Reasoning == "" {
+			out.Choices[0].Message.ReasoningContent = thought
+		}
+	}
 	if u := out.Usage; u != nil {
 		switch {
 		case u.CompletionTokensDetails != nil && u.CompletionTokensDetails.ReasoningTokens != nil:

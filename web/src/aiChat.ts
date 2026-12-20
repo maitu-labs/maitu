@@ -248,13 +248,56 @@ export function noteTarget(ctx: AIPageContext | null | undefined): string {
   return 'general'
 }
 
+const THINK_OPEN = '<think>'
+const THINK_CLOSE = '</think>'
+
+/**
+ * 去掉模型夹带在正文里的思考块（v6 尾项；后端已剥过，这里兜底流式中途与旧会话）：
+ * 成对的 <think>…</think> 去掉；只有开头没有结尾的（还在思考或被截断）从 <think> 起隐藏；
+ * 前面没有 <think> 的孤立 </think>（模板预填了开头）连同之前的内容隐藏。
+ * streaming 时末尾可能是标签开头的半截（例如 “<thi”）先不显示，等下一个增量再定。
+ */
+export function stripThink(text: string, streaming = false): string {
+  if (!text || !text.includes('<')) return text
+  let out = ''
+  let rest = text
+  let stripped = false
+  while (rest) {
+    const open = rest.indexOf(THINK_OPEN)
+    const close = rest.indexOf(THINK_CLOSE)
+    if (close >= 0 && (open < 0 || close < open)) {
+      out = ''
+      rest = rest.slice(close + THINK_CLOSE.length)
+      stripped = true
+    } else if (open >= 0) {
+      out += rest.slice(0, open)
+      const end = rest.indexOf(THINK_CLOSE, open + THINK_OPEN.length)
+      rest = end < 0 ? '' : rest.slice(end + THINK_CLOSE.length)
+      stripped = true
+    } else {
+      out += rest
+      rest = ''
+    }
+  }
+  for (const tag of streaming ? [THINK_OPEN, THINK_CLOSE] : []) {
+    for (let n = tag.length - 1; n > 0; n--) {
+      if (out.endsWith(tag.slice(0, n))) {
+        out = out.slice(0, out.length - n)
+        break
+      }
+    }
+  }
+  return stripped ? out.replace(/^\s+/, '') : out
+}
+
 /** 会话导出为 Markdown 文本。 */
 export function conversationMarkdown(title: string, messages: { role: string; content: string; tools?: { tool: string; ok?: boolean }[] }[], exportedAt = ''): string {
   const out = [`# ${title || 'AI 投研对话'}`, '']
   if (exportedAt) out.push(`> 导出时间：${exportedAt}`, '')
   for (const m of messages ?? []) {
-    if (!m?.content) continue
-    out.push(m.role === 'user' ? '## 提问' : '## AI 副驾', '', m.content, '')
+    const content = m?.role === 'assistant' ? stripThink(m.content) : m?.content
+    if (!content) continue
+    out.push(m.role === 'user' ? '## 提问' : '## AI 副驾', '', content, '')
     const tools = (m.tools ?? []).map((t) => `${toolLabel(t.tool)}${t.ok === false ? '（失败）' : ''}`)
     if (m.role === 'assistant' && tools.length) out.push(`> 调用的本地工具：${tools.join('、')}`, '')
   }

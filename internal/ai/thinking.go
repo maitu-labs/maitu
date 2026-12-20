@@ -352,11 +352,6 @@ type ThinkingInfo struct {
 	ReasoningTokens  *int   `json:"reasoningTokens,omitempty"`  // 服务商报告的思考 token 数（没报告时为空）
 }
 
-// hasThinkTag 报告正文里是否夹带 <think> 思考块（部分自部署模型把思考写进 content）。
-func hasThinkTag(content string) bool {
-	return strings.Contains(content, "<think>")
-}
-
 // ThinkingLabel 是档位的中文名。
 func ThinkingLabel(level string) string {
 	switch level {

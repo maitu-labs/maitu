@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { normalizeToolCalls, type AIPageContext, type ChatTool } from '../aiChat'
+import { normalizeToolCalls, stripThink, type AIPageContext, type ChatTool } from '../aiChat'
 import { AIRequestError, streamAI } from '../aiChatClient'
 
 // P10-C1：副驾对话状态（全屏工作台、顶栏抽屉与 P10-C2 场景弹窗共用）。
@@ -9,7 +9,10 @@ export type ChatMessage = {
   key: string
   id?: number
   role: 'user' | 'assistant'
+  /** 显示给用户的正文（已去掉模型夹带的 <think> 思考块）。 */
   content: string
+  /** 流式时收到的原始增量，思考块的标签可能跨增量，每次整体重新剥。 */
+  raw?: string
   tools: ChatTool[]
   streaming?: boolean
   stopped?: boolean
@@ -53,7 +56,10 @@ export function useAIChat(options: Options = {}) {
       await streamAI(path, body, ctl.signal, (name, data) => {
         switch (name) {
           case 'delta':
-            update((m) => ({ ...m, content: m.content + String(data.text ?? '') }))
+            update((m) => {
+              const raw = (m.raw ?? '') + String(data.text ?? '')
+              return { ...m, raw, content: stripThink(raw, true) }
+            })
             break
           case 'tool_start':
             update((m) => ({ ...m, tools: [...m.tools, { callId: String(data.callId ?? ''), step: Number(data.step) || 0, tool: String(data.tool ?? ''), args: String(data.args ?? ''), running: true }] }))
@@ -68,7 +74,7 @@ export function useAIChat(options: Options = {}) {
               setSessionId(id)
               optionsRef.current.onSaved?.(id)
             }
-            update((m) => ({ ...m, id: Number(data.messageId) || undefined, content: typeof data.text === 'string' ? data.text : m.content, streaming: false }))
+            update((m) => ({ ...m, id: Number(data.messageId) || undefined, content: typeof data.text === 'string' ? stripThink(data.text) : m.content, raw: undefined, streaming: false }))
             break
           }
           case 'error':
@@ -122,7 +128,7 @@ export function useAIChat(options: Options = {}) {
       if (ctl.signal.aborted) return
       sessionRef.current = id
       setSessionId(id)
-      setMessages(detail.messages.map((m) => ({ key: `m${m.id}`, id: m.id, role: m.role, content: m.content, tools: normalizeToolCalls(m.toolCalls) })))
+      setMessages(detail.messages.map((m) => ({ key: `m${m.id}`, id: m.id, role: m.role, content: m.role === 'assistant' ? stripThink(m.content) : m.content, tools: normalizeToolCalls(m.toolCalls) })))
     } catch (err) {
       if (!ctl.signal.aborted) setLoadError(err instanceof Error ? err.message : String(err))
     }

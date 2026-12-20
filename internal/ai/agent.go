@@ -284,7 +284,12 @@ func (r *Runtime) chatTurnOnce(ctx context.Context, s Settings, msgs []Message, 
 	}
 	defer c.close()
 	if stream && strings.Contains(strings.ToLower(c.resp.Header.Get("Content-Type")), "text/event-stream") {
-		return parseStream(ctx, c, onDelta, st)
+		filter := newThinkFilter(r.prefillsThink(s))
+		turn, err := parseStream(ctx, c, onDelta, st, filter)
+		if filter.orphan {
+			r.markPrefill(s)
+		}
+		return turn, err
 	}
 	out, err := decodeChat(ctx, c, st)
 	if err != nil {
@@ -302,7 +307,8 @@ func (r *Runtime) chatTurnOnce(ctx context.Context, s Settings, msgs []Message, 
 }
 
 // parseStream 解析 OpenAI SSE：累积 delta.content，并按 index 拼接 delta.tool_calls 的分片参数。
-func parseStream(ctx context.Context, c *modelCall, onDelta func(string), st *callStats) (turnResult, error) {
+// 正文增量先过 think 过滤器（正文里夹带的思考块不推给用户），最终正文按 SplitThink 剥干净。
+func parseStream(ctx context.Context, c *modelCall, onDelta func(string), st *callStats, think *thinkFilter) (turnResult, error) {
 	scanner := bufio.NewScanner(io.LimitReader(c.body, maxStream))
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
 	var content, reasoning strings.Builder
@@ -356,7 +362,9 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string), st *ca
 		}
 		if delta.Content != "" {
 			content.WriteString(delta.Content)
-			onDelta(delta.Content)
+			if text := think.push(delta.Content); text != "" {
+				onDelta(text)
+			}
 		}
 		for _, part := range delta.ToolCalls {
 			call := calls[part.Index]
@@ -379,12 +387,22 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string), st *ca
 	if err := c.readErr(ctx, nil); err != nil {
 		return turnResult{}, err
 	}
+	if text := think.flush(); text != "" {
+		onDelta(text)
+	}
 	indexes := make([]int, 0, len(calls))
 	for i := range calls {
 		indexes = append(indexes, i)
 	}
 	sort.Ints(indexes)
-	out := turnResult{Content: content.String(), Reasoning: reasoning.String()}
+	visible, thought := SplitThink(content.String())
+	if thought != "" {
+		st.reasoning = true
+	}
+	out := turnResult{Content: visible, Reasoning: reasoning.String()}
+	if out.Reasoning == "" {
+		out.Reasoning = thought
+	}
 	for _, i := range indexes {
 		if calls[i].Function.Name != "" {
 			out.ToolCalls = append(out.ToolCalls, *calls[i])

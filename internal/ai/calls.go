@@ -401,6 +401,22 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 
 // ---- 推理模型的思考预算 ----
 
+// prefillsThink 报告这个模型是否出现过孤立的 </think>（对话模板预填了 <think>，正文从思考开始）。进程内记忆。
+func (r *Runtime) prefillsThink(s Settings) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.prefill[s.BaseURL+"\x00"+s.Model]
+}
+
+func (r *Runtime) markPrefill(s Settings) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.prefill == nil {
+		r.prefill = map[string]bool{}
+	}
+	r.prefill[s.BaseURL+"\x00"+s.Model] = true
+}
+
 func (r *Runtime) reasoningModel(s Settings) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

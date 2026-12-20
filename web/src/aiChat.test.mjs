@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aiPageContext, conversationMarkdown, createSSEParser, describeAIContext, noteTarget, normalizeToolCalls, publishAIContext, quickPrompts, toolLabel } from './aiChat.ts'
+import { aiPageContext, conversationMarkdown, createSSEParser, describeAIContext, noteTarget, normalizeToolCalls, publishAIContext, quickPrompts, stripThink, toolLabel } from './aiChat.ts'
 
 test('SSE 解析器处理任意切分、CRLF、注释与坏数据', () => {
   const events = []
@@ -102,4 +102,24 @@ test('v5 W9: fullscreen requests parse to none / no session / a session id', asy
   assert.equal(parseFullscreenRequest('42'), 42)
   assert.equal(parseFullscreenRequest('-1'), null)
   assert.equal(parseFullscreenRequest('x'), null)
+})
+
+test('stripThink 去掉正文里夹带的思考块（流式中途、截断、模板预填）', () => {
+  assert.equal(stripThink('普通回答 a<b'), '普通回答 a<b')
+  assert.equal(stripThink('<think>先想想\n</think>\n\n结论：偏高。'), '结论：偏高。')
+  assert.equal(stripThink('前言<think>中间</think>后文'), '前言后文')
+  assert.equal(stripThink('<think>还在思考'), '')
+  assert.equal(stripThink('模板预填的思考</think>\n答案'), '答案')
+  // 流式：标签被拆在增量之间，半截标签先不显示；流结束后的正文不受影响。
+  assert.equal(stripThink('结论<thi', true), '结论')
+  assert.equal(stripThink('结论</th', true), '结论')
+  assert.equal(stripThink('a<', true), 'a')
+  assert.equal(stripThink('a<'), 'a<')
+  const stream = '<think>内部推理</think>\n结论：偏高'
+  for (let i = 1; i <= stream.length; i++) {
+    const shown = stripThink(stream.slice(0, i), true)
+    assert.ok(!shown.includes('推理') && !shown.includes('<'), `prefix ${i}: ${shown}`)
+  }
+  const md = conversationMarkdown('t', [{ role: 'assistant', content: '<think>x</think>答案' }])
+  assert.ok(md.includes('答案') && !md.includes('think'))
 })
