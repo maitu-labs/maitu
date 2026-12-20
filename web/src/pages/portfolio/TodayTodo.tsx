@@ -40,7 +40,10 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
   const held = useMemo(() => [...new Set((positions ?? []).map((p) => p.code))].sort(), [positions])
   // 事件也看待成交的买单（快买进来的股票同样要盯），新闻只看已持有的。
   const eventCodes = useMemo(() => [...new Set([...held, ...(view.orders ?? []).filter((o) => o.status === 'pending' && o.side === 'buy').map((o) => o.code)])].sort().join(','), [held, view.orders])
-  const newsCodes = useMemo(() => held.filter((c) => /^\d{6}$/.test(c)).slice(0, 50).join(','), [held])
+  // v6.1 P2-4：场内基金（ETF 等）的资讯单独取、只留标题里带它名称或代码的，免得挂在 ETF 上的大盘新闻把股票的资讯挤出前 20 条。
+  const funds = useMemo(() => [...new Set((positions ?? []).filter((p) => p.kind === 'fund').map((p) => p.code))].sort(), [positions])
+  const newsCodes = useMemo(() => held.filter((c) => /^\d{6}$/.test(c) && !funds.includes(c)).slice(0, 50).join(','), [held, funds])
+  const fundNewsCodes = useMemo(() => funds.filter((c) => /^\d{6}$/.test(c)).slice(0, 20).join(','), [funds])
 
   useEffect(() => {
     let active = true
@@ -69,11 +72,15 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
   useEffect(() => { loadEvents() }, [loadEvents])
 
   useEffect(() => {
-    if (!newsCodes) { setNews([]); return }
+    if (!newsCodes && !fundNewsCodes) { setNews([]); return }
     const ctrl = new AbortController()
-    api.news({ codes: newsCodes.split(','), minImportance: 1, limit: 20, collapse: 'cluster' }, ctrl.signal).then((list) => setNews(list), () => { if (!ctrl.signal.aborted) setNews([]) })
+    const fetchFor = (codes: string, limit: number) => (codes ? api.news({ codes: codes.split(','), minImportance: 1, limit, collapse: 'cluster' }, ctrl.signal) : Promise.resolve([] as NewsItem[]))
+    Promise.all([fetchFor(newsCodes, 20), fetchFor(fundNewsCodes, 30)]).then(([stocks, fundNews]) => {
+      const seen = new Set(stocks.map((n) => n.id))
+      setNews([...stocks, ...fundNews.filter((n) => !seen.has(n.id))])
+    }, () => { if (!ctrl.signal.aborted) setNews([]) })
     return () => ctrl.abort()
-  }, [newsCodes])
+  }, [newsCodes, fundNewsCodes])
 
   const sync = async () => {
     setSyncing(true); setNotice('')
@@ -88,9 +95,9 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
     return holdingFeed(
       rows.map((e) => ({ id: e.id, date: String(e.date), code: String(e.code), name: e.name, kind: e.kind, tag: eventTypeLabel(e), title: e.title, past: e.past })),
       news.map((n) => ({ id: n.id, ts: n.ts, title: n.title, codes: n.codes, importance: n.importance, url: n.url, names: n.names })),
-      held, view.names, FEED_LIMIT,
+      held, view.names, FEED_LIMIT, new Date(), 3, funds,
     )
-  }, [events, news, held, view.names])
+  }, [events, news, held, view.names, funds])
 
   const cancel = async (id: number) => {
     try { await api.cancelSimOrder(accountId, id); onChanged() }

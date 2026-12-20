@@ -168,13 +168,29 @@ export function recentTradingStart(now: Date, n = 3): string {
 }
 
 /**
+ * v6.1 P2-4：资讯算不算这只 ETF 的：标题里有它的代码，或有它名称里“××ETF”这一段（“沪深300ETF华泰柏瑞”取“沪深300ETF”）；
+ * 名称里没有 ETF 的基金（LOF 等）要有完整名称。只写指数名（“沪深300 收跌”）的大盘新闻不算。
+ */
+export function newsMentionsFund(title: string, code: string, name = ''): boolean {
+  const t = title.toUpperCase().replace(/\s+/g, '')
+  if (code && t.includes(code)) return true
+  const n = name.toUpperCase().replace(/\s+/g, '')
+  const at = n.indexOf('ETF')
+  const stem = at > 0 ? n.slice(0, at + 3) : n
+  return [...stem].length >= 4 && t.includes(stem)
+}
+
+/**
  * 持仓动态（卡片第二段，不算待办）：只放值得现在看的——今天及以后的事件（按日期从近到远），
  * 加最近 newsDays 个交易日内关联持仓的公告新闻（新的在前）；更早的不放。最多 limit 条，同一标题只留一条。
+ * v6.1 P2-4：funds 是持仓里的场内基金（ETF 等）。基金只收它自己的事件和标题里带它名称或代码的资讯，挂在它上面的大盘新闻
+ * （“A 股收盘……”“两市成交额……”）不进；一条资讯同时关联持有的股票和基金时记在股票上。
  */
-export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterable<string>, names: Record<string, string> = {}, limit = 5, now: Date = new Date(), newsDays = 3): FeedItem[] {
+export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterable<string>, names: Record<string, string> = {}, limit = 5, now: Date = new Date(), newsDays = 3, funds: Iterable<string> = []): FeedItem[] {
   const today = bjDay(now.getTime())
   const newsFrom = recentTradingStart(now, newsDays)
   const heldSet = new Set(held)
+  const fundSet = new Set(funds)
   const out: FeedItem[] = []
   const seen = new Set<string>()
   const push = (item: FeedItem) => {
@@ -188,7 +204,9 @@ export function holdingFeed(events: FeedEvent[], news: FeedNews[], held: Iterabl
     push({ id: `e:${e.id}`, type: 'event', date: e.date.slice(5), code: e.code, name: e.name || names[e.code] || '', kind: e.kind, tag: e.tag, tone: e.past ? 'muted' : 'cold', title: e.title })
   }
   for (const n of [...news].filter((x) => bjDay(x.ts) >= newsFrom).sort((a, b) => b.ts - a.ts)) {
-    const code = [...new Set(n.codes.map(plainCode))].find((c) => heldSet.has(c)) ?? ''
+    const related = [...new Set(n.codes.map(plainCode))].filter((c) => heldSet.has(c))
+    const fundName = (c: string) => names[c] || n.names?.[c] || n.names?.[n.codes.find((x) => plainCode(x) === c) ?? ''] || ''
+    const code = related.find((c) => !fundSet.has(c)) ?? related.find((c) => newsMentionsFund(n.title, c, fundName(c))) ?? ''
     if (!code) continue
     push({
       id: `n:${n.id}`, type: 'news', date: bjDay(n.ts).slice(5), code, name: names[code] || n.names?.[code] || n.names?.[n.codes.find((c) => plainCode(c) === code) ?? ''] || '',

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, holdingSources, orderSourceLabel, parsePortfolioTab,
+  NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, newsMentionsFund, holdingSources, orderSourceLabel, parsePortfolioTab,
   planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, outsideSellCodes, rebalanceRequest, unconfirmedOutsideSells } from './portfolioModel.ts'
 import { holdingRows } from '../../simHoldings.ts'
 
@@ -131,6 +131,25 @@ test('feed: today-and-later events first (nearest first), then held-code news fr
   assert.equal(feed[3].tag, '重要')
   assert.deepEqual(holdingFeed(events, news, ['000333', '000651'], names, 10, NOW).map((f) => f.title).slice(-1), ['周三新闻'], '3 个交易日的第一天（周三）还在')
   assert.equal(holdingFeed([], [], []).length, 0)
+})
+
+test('v6.1 P2-4 feed: an ETF only gets its own events and news naming it; market news tagged on the ETF stays out', () => {
+  const events = [{ id: 7, date: '2026-12-22', code: '510300', tag: '分红', title: '沪深300ETF 收益分配', past: false }]
+  const news = [
+    { id: 'm1', ts: ts('2026-12-18'), title: 'A 股收盘：沪深300 收跌 0.8%，两市成交额 1.2 万亿', codes: ['510300'], importance: 2 },
+    { id: 'm2', ts: ts('2026-12-18'), title: '两市成交额连续 3 日破万亿', codes: ['sh510300'], importance: 1 },
+    { id: 'f1', ts: ts('2026-12-17'), title: '沪深300ETF 今日净流入 12 亿元', codes: ['510300'], importance: 1 },
+    { id: 'f2', ts: ts('2026-12-17'), title: '510300 份额创新高', codes: ['510300'], importance: 1 },
+    { id: 's1', ts: ts('2026-12-17'), title: '美的集团与沪深300ETF 双双走强', codes: ['510300', '000333'], importance: 1 },
+  ]
+  const feed = holdingFeed(events, news, ['510300', '000333'], names, 10, NOW, 3, ['510300'])
+  assert.deepEqual(feed.map((f) => f.title), ['沪深300ETF 收益分配', '沪深300ETF 今日净流入 12 亿元', '510300 份额创新高', '美的集团与沪深300ETF 双双走强'])
+  assert.equal(feed[3].code, '000333', '同时关联股票和 ETF 的资讯记在股票上')
+  // 不传 funds 时行为不变（旧调用照旧收全部关联资讯）。
+  assert.equal(holdingFeed(events, news, ['510300'], names, 10, NOW).filter((f) => f.type === 'news').length, 5)
+  assert.equal(newsMentionsFund('华泰柏瑞沪深300ETF分红', '510300', '沪深300ETF华泰柏瑞'), true)
+  assert.equal(newsMentionsFund('沪深300 收跌', '510300', '沪深300ETF华泰柏瑞'), false)
+  assert.equal(newsMentionsFund('今天 ETF 普涨', '518880', 'ETF'), false, '名称太短不按名称认')
 })
 
 test('feed: past events and news older than 3 trading days are left out; an all-old feed is empty', () => {
