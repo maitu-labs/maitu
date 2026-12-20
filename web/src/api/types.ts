@@ -1757,6 +1757,8 @@ export type StrategyDraftResp = {
    */
   unsupported?: 'no_strategy' | 'multi_target'
   unsupportedText?: string
+  /** v6.1 P2b：unsupported 时本地规则解析已经认出的部分（白话）；ignored 同时给出没认出的片段。 */
+  recognized?: string
   /** v6.1 P2-2：默认名称（标的 + 主要条件，不超过 14 个字），服务端生成，页面只读。 */
   name?: string
 }

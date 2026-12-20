@@ -200,13 +200,35 @@ export function defaultDraftName(v: DraftVersion | undefined): string {
   return v.check?.name || v.name || '我的策略'
 }
 
+/** 服务端没给白话时按原因兜底（服务端目前总会给，这里只防旧版本或字段缺失）。 */
+export const UNSUPPORTED_FALLBACK: Record<string, string> = {
+  no_strategy: '这句话里没有可以回测的买卖规则。',
+  multi_target: '暂不支持在多个标的之间切换：一条策略只买卖一个标的。',
+}
+
+export type DraftUnsupported = {
+  text: string
+  note: string
+  /** 本地规则解析已经认出的部分（服务端白话）；没有时为空串。 */
+  recognized: string
+  /** 没认出的片段（有 recognized 时才给，凑成“已识别 / 没识别”两行）。 */
+  ignored: string[]
+}
+
 /**
  * v6.1 P2-1：模型判定这句话转不成规则时，页面要显示的内容（服务端给的白话 + 模型的 AI 说明）；不是这种情况返回 null。
  * 这时不建版本、不画规则片、不回测；“再改一句”时保留当前版本。
+ * v6.1 P2b：本地认出了一部分时一并给出，页面分“已识别 / 没识别”两行。
  */
-export function draftUnsupported(resp: StrategyDraftResp | null | undefined): { text: string; note: string } | null {
+export function draftUnsupported(resp: StrategyDraftResp | null | undefined): DraftUnsupported | null {
   if (!resp?.unsupported) return null
-  return { text: resp.unsupportedText || '这句话里没有可以回测的买卖规则。', note: resp.note ?? '' }
+  const recognized = (resp.recognized ?? '').trim()
+  return {
+    text: resp.unsupportedText || UNSUPPORTED_FALLBACK[resp.unsupported] || UNSUPPORTED_FALLBACK.no_strategy,
+    note: resp.note ?? '',
+    recognized,
+    ignored: recognized ? (resp.ignored ?? []).map((ig) => ig.text).filter(Boolean) : [],
+  }
 }
 
 /** 保存请求：走过模型的标 AI 来源（origin 记下原话、模型名、生成日、数据截止日）；纯规则解析的不带 type，来源是“我的”。 */

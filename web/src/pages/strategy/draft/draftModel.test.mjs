@@ -154,9 +154,16 @@ test('v6.1 P2-1 unsupported draft: server wording plus AI note, null for a norma
   assert.equal(draftUnsupported(draftResp()), null)
   assert.equal(draftUnsupported(null), null)
   const none = draftUnsupported(draftResp({ unsupported: 'no_strategy', unsupportedText: '这句话里没有可以回测的买卖规则。', note: '不存在稳赚不赔的策略', complete: false }))
-  assert.deepEqual(none, { text: '这句话里没有可以回测的买卖规则。', note: '不存在稳赚不赔的策略' })
-  assert.match(draftUnsupported(draftResp({ unsupported: 'multi_target', note: undefined })).text, /没有可以回测/)
+  assert.deepEqual(none, { text: '这句话里没有可以回测的买卖规则。', note: '不存在稳赚不赔的策略', recognized: '', ignored: [] })
+  // v6.1 P2b：服务端没给白话时按原因兜底，multi_target 不再写成“没有买卖规则”
+  assert.match(draftUnsupported(draftResp({ unsupported: 'multi_target', note: undefined })).text, /暂不支持在多个标的之间切换/)
+  assert.match(draftUnsupported(draftResp({ unsupported: 'no_strategy', note: undefined })).text, /没有可以回测的买卖规则/)
   assert.equal(draftUnsupported(draftResp({ unsupported: 'multi_target', note: undefined })).note, '')
+  // 本地认出了一部分：给“已识别 / 没识别”两行；没认出时不给没识别（免得把整句原话再列一遍）
+  const part = draftUnsupported(draftResp({ unsupported: 'no_strategy', recognized: '沪深300 000300：收盘价站上 120 日均线时买入。', ignored: [{ text: '顺便讲个笑话', reason: '没识别' }] }))
+  assert.equal(part.recognized, '沪深300 000300：收盘价站上 120 日均线时买入。')
+  assert.deepEqual(part.ignored, ['顺便讲个笑话'])
+  assert.deepEqual(draftUnsupported(draftResp({ unsupported: 'no_strategy', ignored: [{ text: '整句', reason: '没识别' }] })).ignored, [])
 })
 
 test('busy text uses the words the review script waits on, and is empty when idle', () => {
