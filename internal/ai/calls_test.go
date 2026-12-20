@@ -5,12 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -103,6 +108,17 @@ func TestRetriesTransientErrorsThenSucceeds(t *testing.T) {
 	}
 }
 
+func TestNetworkSummaryDoesNotRepeatTheOperation(t *testing.T) {
+	err := &url.Error{Op: "Post", URL: "http://model.invalid/v1/chat/completions", Err: &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}}
+	if got := networkSummary(err); strings.Count(got, "read") != 1 || strings.Contains(got, "model.invalid") {
+		t.Fatalf("summary = %q", got)
+	}
+	dial := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	if got := networkSummary(dial); !strings.HasPrefix(got, "dial：connect") {
+		t.Fatalf("summary = %q", got)
+	}
+}
+
 func TestRetryGivesUpAndReportsAttempts(t *testing.T) {
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,11 +167,17 @@ func TestPermanentErrorsAreNotRetried(t *testing.T) {
 
 func TestTimeoutIsClassifiedAndNotRetried(t *testing.T) {
 	var n atomic.Int32
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
-		<-r.Context().Done()
+		_, _ = io.Copy(io.Discard, r.Body) // 读完请求体，服务端才能感知客户端断开
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
 	}))
 	defer srv.Close()
+	defer close(release) // 先于 srv.Close 执行：无论如何放行处理函数，Close 不会卡住
 	rt := fastRuntime(t, srv.URL)
 	res := rt.Probe(t.Context(), Settings{BaseURL: srv.URL, Model: "m", Timeout: 100 * time.Millisecond})
 	if res.OK || res.Kind != KindTimeout || res.Attempts != 1 || n.Load() != 1 || !strings.Contains(res.Error, "超时") {

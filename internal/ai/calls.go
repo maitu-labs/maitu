@@ -216,7 +216,12 @@ func networkSummary(err error) string {
 	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) && opErr.Err != nil {
-		return opErr.Op + "：" + opErr.Err.Error()
+		// 内层常是 os.SyscallError（"read: connection reset by peer"），已带操作名，不再重复。
+		msg := opErr.Err.Error()
+		if !strings.HasPrefix(msg, opErr.Op) {
+			msg = opErr.Op + "：" + msg
+		}
+		return msg
 	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) && urlErr.Err != nil {
