@@ -17,6 +17,7 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/ai/config", s.auth(s.aiConfigGet))
 	api.HandleFunc("PUT /api/ai/config", s.auth(s.aiConfigSave))
 	api.HandleFunc("POST /api/ai/test", s.auth(s.aiTest))
+	api.HandleFunc("GET /api/ai/calls", s.auth(s.aiCalls))
 	api.HandleFunc("GET /api/ai/tools", s.auth(s.aiToolsList))
 	api.HandleFunc("GET /api/ai/sessions", s.auth(s.aiSessionsList))
 	api.HandleFunc("POST /api/ai/sessions", s.auth(s.aiSessionCreate))

@@ -358,7 +358,7 @@ func (s *Service) callModel(ctx context.Context, k Kind, subject string, pack *f
 	_, modelName := s.configured()
 	rec := store.AIInsightRecord{Kind: k.Name, Subject: subject, FactsHash: hash, Model: modelName, Facts: packJSON(pack), CreatedAt: s.Now().UnixMilli()}
 	system, user := s.prompt(k, pack)
-	comp, err := s.model.CompleteUsage(ctx, system, user, k.MaxTokens)
+	comp, err := s.model.CompleteUsage(ai.WithPurpose(ctx, "AI 解读·"+k.Label), system, user, k.MaxTokens)
 	if comp.Model != "" {
 		rec.Model = comp.Model
 	}

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -172,12 +173,17 @@ func (s *Server) aiTest(w http.ResponseWriter, r *http.Request) {
 	}
 	ok, wait := s.aiTestGate.acquire(s.now())
 	if !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writeErr(w, http.StatusTooManyRequests, "测试过于频繁，请稍后再试")
+		secs := int(wait.Seconds()) + 1
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		// 本机的防误触限频，不是模型服务的问题：单独的 kind，页面不会显示成“连不上”。
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": fmt.Sprintf("测试太频繁：上一次还没结束，或一分钟内已测了 %d 次，请 %d 秒后再试（这是本机限频，不是模型服务的问题）", aiTestMax, secs), "kind": "local_rate"})
 		return
 	}
 	defer s.aiTestGate.release()
-	result := s.ai.Probe(r.Context(), settings)
+	// 整次测试（含重试）控制在前端 30 秒请求超时之内，免得页面先报“请求超时”而看不到具体原因。
+	ctx, cancel := context.WithTimeout(r.Context(), aiTestBudget)
+	defer cancel()
+	result := s.ai.Probe(ai.WithPurpose(ctx, "测试连接"), settings)
 	if errors.Is(r.Context().Err(), context.Canceled) {
 		return
 	}
@@ -185,6 +191,14 @@ func (s *Server) aiTest(w http.ResponseWriter, r *http.Request) {
 	if u, err := url.Parse(settings.BaseURL); err == nil {
 		host = u.Host
 	}
-	s.audit(r.Context(), "ai.test", host, map[string]any{"model": settings.Model, "ok": result.OK, "latencyMs": result.LatencyMs})
+	s.audit(r.Context(), "ai.test", host, map[string]any{"model": settings.Model, "ok": result.OK, "latencyMs": result.LatencyMs, "kind": result.Kind, "status": result.Status, "attempts": result.Attempts})
 	writeJSON(w, http.StatusOK, result)
+}
+
+// aiTestBudget 是一次测试连接（含重试）的总时长上限，须小于前端默认 30 秒请求超时。
+const aiTestBudget = 27 * time.Second
+
+// aiCalls 返回最近 10 次模型调用（时间、用途、结果、耗时、失败原因）；只含摘要，不含请求与回答内容。
+func (s *Server) aiCalls(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"calls": s.ai.RecentCalls(10)})
 }

@@ -32,6 +32,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"market-thermometer/internal/ai"
 	"market-thermometer/internal/ai/facts"
 	"market-thermometer/internal/ai/insight"
 	"market-thermometer/internal/ai/tools"
@@ -863,7 +864,7 @@ func (s *Server) draftAskModel(ctx context.Context, text string, base *draftBase
 	}
 	cctx, cancel := context.WithTimeout(ctx, strategyDraftTimeout)
 	defer cancel()
-	comp, err := s.ai.CompleteUsage(cctx, strategyDraftSystem, user, 800)
+	comp, err := s.ai.CompleteUsage(ai.WithPurpose(cctx, "一句话建策略"), strategyDraftSystem, user, 800)
 	rec := store.AIInsightRecord{Kind: strategyDraftKind, Subject: subject, FactsHash: hash, Model: comp.Model, TokensIn: comp.TokensIn,
 		TokensOut: comp.TokensOut, Estimated: comp.Estimated, CreatedAt: s.now().UnixMilli()}
 	if rec.Model == "" {
