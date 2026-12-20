@@ -689,8 +689,11 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			res.Drawdown[i] = equity/peak - 1
 		}
 		// 5. 决策日：用当日收盘及以前数据选股，下一交易日成交
+		// 顺延的旧决策撞上新的正常决策日时丢掉旧的：两期都做会先调新一期、第二天又按旧一期调回去。
 		k := slices.Index(decisions, i)
-		if k < 0 && deferred >= 0 {
+		if k >= 0 {
+			deferred = -1
+		} else if deferred >= 0 {
 			k, deferred = deferred, -1
 		}
 		if k >= 0 {
@@ -701,6 +704,10 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			// 基准序列里偶尔混进节假日（例如 2021-01-01 有沪深300 点位，但没有任何股票日线）：截面里没有一只当天有日线，
 			// 当作休市，决策顺延到下一天，免得这一期整期空仓（v6.1 P2-8 核对时发现）。
 			if i+2 < n && len(cross) > 0 && !slices.ContainsFunc(cross, func(s MFStock) bool { return s.Traded }) {
+				// 原来那条“明天成交第 k 期”作废（这天没选股，明天不会有第 k 期可成交）；顺延后的决策会重新登记成交日。
+				if v, ok := execAt[i+1]; ok && v == k {
+					delete(execAt, i+1)
+				}
 				deferred = k
 				continue
 			}

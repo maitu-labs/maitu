@@ -291,3 +291,27 @@ func TestMultiFactorDefersDecisionOnHoliday(t *testing.T) {
 		}
 	}
 }
+
+// v6.1 P2b：顺延的决策正好撞上下一个正常决策日时，丢掉顺延的旧一期，不会先调新一期、第二天又按旧一期再调一次。
+func TestMultiFactorDropsDeferredDecisionWhenNextDecisionArrives(t *testing.T) {
+	days := mfDays(30) // days[0] 是周四，days[1] 周五（周频的第一个周末决策日），days[6] 是下一个周五
+	f := &fakeMF{cross: map[string][]MFStock{}, bars: map[string][]MFBar{}, delisted: map[string]string{}}
+	closed := func(code string) MFStock { s := stock(code, .1); s.Traded = false; return s }
+	f.cross[days[0]] = []MFStock{closed("A"), closed("B"), closed("C"), closed("D")}
+	f.cross[days[1]] = []MFStock{stock("A", .3), stock("B", .2), stock("C", .1), stock("D", -.1)}
+	for _, c := range []string{"A", "B", "C", "D"} {
+		f.bars[c] = flatBars(days[1:], nil, 10)
+	}
+	spec := mfSpec()
+	spec.Rebalance = "weekly"
+	res, err := RunMultiFactor(t.Context(), f, spec, days, benchOf(days))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rebalances) < 2 || res.Rebalances[0].Decision != days[1] || res.Rebalances[0].Exec != days[2] || res.Rebalances[1].Decision != days[6] {
+		t.Fatalf("rebalances = %+v", res.Rebalances)
+	}
+	if slices.Contains(f.calls, days[2]) {
+		t.Fatalf("the dropped deferred decision ran on %s: calls %v", days[2], f.calls)
+	}
+}
