@@ -22,12 +22,15 @@ export function bannerText(problems: DataHealthDomain[], maxNames = 3): string {
   return `${problems.length} 项数据待修复：${names}${problems.length > maxNames ? ' 等' : ''}`
 }
 
-/** “修复全部”要修的数据域：有修复动作的问题，按显示顺序；同一个动作只发一次（几个数据域常共用一次补数）。 */
+/** 只能单独点的修复：会删数据的（清理指数日线非交易日行），不跟着“修复全部”一起执行，用户先看清要删什么再点。 */
+export const MANUAL_ONLY_FIXES = new Set(['repair.index-offdays'])
+
+/** “修复全部”要修的数据域：有修复动作的问题，按显示顺序；同一个动作只发一次（几个数据域常共用一次补数）；会删数据的修复不在里面。 */
 export function fixQueue(problems: DataHealthDomain[]): DataHealthDomain[] {
   const seen = new Set<string>()
   const out: DataHealthDomain[] = []
   for (const d of problems) {
-    if (!d.fix || d.syncing) continue
+    if (!d.fix || d.syncing || MANUAL_ONLY_FIXES.has(d.fix.action)) continue
     const key = d.fix.action || d.domain
     if (seen.has(key)) continue
     seen.add(key)

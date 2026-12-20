@@ -200,6 +200,8 @@ type thinkPlan struct {
 	start    int // 开始时的级别（来自记忆）
 	memoKey  string
 	noMemo   bool // 这次退级不记住（被拒原因与参数本身无关）
+	// forceReplay：服务商用 400 明确要求回传思考内容（报错里提到 reasoning_content），这次调用改为回传历史思考。
+	forceReplay bool
 }
 
 type thinkStep struct {
@@ -274,6 +276,80 @@ func applyBody(body map[string]any, p *thinkPlan, extra map[string]any) map[stri
 
 func reservedKey(k string) bool { return slices.Contains(config.AIReservedBodyKeys, k) }
 
+// ---- 会话历史里的思考内容 ----
+//
+// 多轮对话（副驾会话）里，之前轮次助手消息的思考内容要不要回传，各家规定不同（出处见 PR 说明）：
+//   - DeepSeek：请求带 tools 时，之前所有轮次的 reasoning_content 都必须回传，缺了报 400（副驾每轮都带 tools）；
+//     不带 tools 时回传了也会被忽略。
+//   - Kimi：思考模型保留历史思考（Preserved Thinking），建议完整回传历史 reasoning_content。
+//   - 智谱：交错思考 + 工具时必须保留思考内容；保留式思考要求原样回传。
+//   - 阿里云百炼：preserve_thinking 打开时读取历史 reasoning_content，没打开时传了不报错。
+//   - OpenAI：Chat Completions 不返回思考内容，无从回传；OpenRouter 用自己的 reasoning 字段，不要求回传。
+//   - 认不出的地址（自部署、代理）：默认不回传；服务商用 400 点名要 reasoning_content 时补上再发一次。
+// 实际发出的档位是关闭时一律不回传（思考没开，模型用不上）。
+
+// ReasoningOwner 标识产生一段思考的服务与模型（接口主机/模型 id）。会话里存下的思考只回传给同一个服务的同一个模型：
+// 换了模型或服务商后，旧模型的思考按“没有存下思考”处理。
+func ReasoningOwner(s Settings) string {
+	if s.Model == "" {
+		return ""
+	}
+	return strings.ToLower(hostOf(s.BaseURL)) + "/" + s.Model
+}
+
+// replaysHistoryReasoning 报告某方言是否按规则回传历史思考内容。
+func replaysHistoryReasoning(dialect string) bool {
+	switch dialect {
+	case dialectDeepSeek, dialectThinkingType, dialectEnableThinking:
+		return true
+	}
+	return false
+}
+
+// replayHistory 报告这一次发出的请求要不要带上历史思考内容。
+func (p *thinkPlan) replayHistory() bool {
+	if p == nil || p.sentLevel() == ThinkOff {
+		return false
+	}
+	return p.forceReplay || replaysHistoryReasoning(p.dialect)
+}
+
+// canForceReplay：按规则这次没回传历史思考、而请求里确实有会话历史助手消息时，可以补上再发一次。
+func (p *thinkPlan) canForceReplay(body map[string]any) bool {
+	if p == nil || p.forceReplay || p.replayHistory() || p.sentLevel() == ThinkOff {
+		return false
+	}
+	msgs, _ := body["messages"].([]Message)
+	return slices.ContainsFunc(msgs, func(m Message) bool { return m.Replayed && m.Role == "assistant" })
+}
+
+// replayHistoryReasoning 按这次请求的思考计划处理会话历史里的助手消息：要回传时保留思考内容
+// （没有存下的明确发空串），不回传时去掉。不改调用方的切片。
+func replayHistoryReasoning(body map[string]any, p *thinkPlan) map[string]any {
+	msgs, ok := body["messages"].([]Message)
+	if !ok || !slices.ContainsFunc(msgs, func(m Message) bool { return m.Replayed }) {
+		return body
+	}
+	replay := p.replayHistory()
+	out := make([]Message, len(msgs))
+	for i, m := range msgs {
+		if m.Replayed && m.Role == "assistant" {
+			if replay {
+				m.emptyReasoning = true
+			} else {
+				m.ReasoningContent = ""
+			}
+		}
+		out[i] = m
+	}
+	cp := make(map[string]any, len(body))
+	for k, v := range body {
+		cp[k] = v
+	}
+	cp["messages"] = out
+	return cp
+}
+
 // ThinkingInfo 是一次调用的思考档位与实际效果（记进“最近调用”与测试连接结果）。
 type ThinkingInfo struct {
 	Thinking         string `json:"thinking,omitempty"`         // 请求的档位
@@ -283,11 +359,6 @@ type ThinkingInfo struct {
 	Provider         string `json:"provider,omitempty"`         // 按接口地址识别出的服务商；认不出为空
 	Reasoning        bool   `json:"reasoning,omitempty"`        // 回复里带了思考内容
 	ReasoningTokens  *int   `json:"reasoningTokens,omitempty"`  // 服务商报告的思考 token 数（没报告时为空）
-}
-
-// hasThinkTag 报告正文里是否夹带 <think> 思考块（部分自部署模型把思考写进 content）。
-func hasThinkTag(content string) bool {
-	return strings.Contains(content, "<think>")
 }
 
 // ThinkingLabel 是档位的中文名。

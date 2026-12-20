@@ -66,7 +66,7 @@
 
 1. **DuckDB 需要 CGO**：启用 DuckDB 时保持 `CGO_ENABLED=1`；同时不能由两个进程同时写入同一 DuckDB 文件。
 2. **`pm_market` 表兼容性**：历史库中 `pm_market` 为 `WITHOUT ROWID`，查询中不得引用 `rowid`。
-3. **中证官网 `csindex` 接口**：`index-perf` 的 `endDate` 按左闭右开截断，请求须传 `to + 1 天` 并在本地按 `to` 裁剪；高频易触发 403，必须经 `datasource.PaceCSIndex` 限速，403 不入缓存。
+3. **中证官网 `csindex` 接口**：`index-perf` 的 `endDate` 按左闭右开截断，请求须传 `to + 1 天` 并在本地按 `to` 裁剪；高频易触发 403，必须经 `datasource.PaceCSIndex` 限速，403 不入缓存。`startDate` 落在非交易日时接口会多回一行日期为 `startDate`、其余字段等于下一个交易日的“回显行”，由 `csindex.ParsePerf` 剔除，不要绕过它直接解析。
 4. **东财与腾讯接口特性**：东财请求统一走进程级限速与 10 分钟冷却短路；腾讯分钟线与实时报价中科创板（`688`/`689`）成交量单位为股、其余板块为手，已统一换算为股。
 5. **`stock_daily_ext` 防御性 OHLC**：读取高低价时保持防御性夹紧（`high = max(high, open, close)`、`low = min(low, open, close)`）。
 6. **SQL 必须两种引擎都能跑**：`CGO_ENABLED=0` 时分析库（`market.duckdb` / `tick.duckdb`）走纯 Go SQLite 回退，DuckDB 专有语法（如 `QUALIFY`、`isfinite`、`VAR_POP`、`arg_max`、`greatest`、派生表列别名）在回退模式下会直接报错。写分析库 SQL 时只用两种引擎都支持的语法，或者按 `store.AnalyticalEngine` 分支（参考 `internal/store/ext.go`）。CI 会在 CGO=0 和 CGO=1 下分别测试。

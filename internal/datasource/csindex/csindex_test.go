@@ -38,6 +38,130 @@ func TestParsePerf(t *testing.T) {
 	}
 }
 
+// 实测响应（2026-12-20 抓取，startDate=20210101&endDate=20210106）：第一行是元旦的回显行，
+// 除日期外与 2021-01-04 完全相同；早先按两年一段回填时这一行被当成 2021-01-01 的收盘价写进了本地库。
+const perfHolidayEcho = `{"code":"200","msg":"Success","data":[
+{"tradeDate":"20210101","indexCode":"000300","indexNameCnAll":"沪深300指数","indexNameCn":"沪深300","indexNameEnAll":"CSI 300 Index","indexNameEn":"CSI 300","open":5212.93,"high":5284.43,"low":5190.94,"close":5267.72,"change":56.43,"changePct":1.08,"tradingVol":2.11711382E10,"tradingValue":4527.96,"consNumber":300.0,"peg":17.41},
+{"tradeDate":"20210104","indexCode":"000300","indexNameCnAll":"沪深300指数","indexNameCn":"沪深300","indexNameEnAll":"CSI 300 Index","indexNameEn":"CSI 300","open":5212.93,"high":5284.43,"low":5190.94,"close":5267.72,"change":56.43,"changePct":1.08,"tradingVol":2.11711382E10,"tradingValue":4527.96,"consNumber":300.0,"peg":17.41},
+{"tradeDate":"20210105","indexCode":"000300","indexNameCnAll":"沪深300指数","indexNameCn":"沪深300","indexNameEnAll":"CSI 300 Index","indexNameEn":"CSI 300","open":5245.84,"high":5368.5,"low":5234.38,"close":5368.5,"change":100.79,"changePct":1.91,"tradingVol":2.24931159E10,"tradingValue":4980.42,"consNumber":300.0,"peg":17.7},
+{"tradeDate":"20210106","indexCode":"000300","indexNameCnAll":"沪深300指数","indexNameCn":"沪深300","indexNameEnAll":"CSI 300 Index","indexNameEn":"CSI 300","open":5386.51,"high":5433.47,"low":5341.43,"close":5417.67,"change":49.16,"changePct":0.92,"tradingVol":1.93773444E10,"tradingValue":4444.34,"consNumber":300.0,"peg":17.88}],"success":true}`
+
+func TestParsePerfDropsHolidayEcho(t *testing.T) {
+	rows, err := ParsePerf([]byte(perfHolidayEcho))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dates []string
+	for _, r := range rows {
+		dates = append(dates, r.Date)
+	}
+	if strings.Join(dates, ",") != "2021-01-04,2021-01-05,2021-01-06" {
+		t.Fatalf("dates %v", dates)
+	}
+	if *rows[0].Close != 5267.72 {
+		t.Fatalf("2021-01-04 close %v", *rows[0].Close)
+	}
+}
+
+// 实测 H00300（沪深300 全收益）在 2018-06-18 端午有一行：收盘价与前后都不同，成交量、成交额为 0。
+// 早年（2005 年）所有行的成交量都是 0，这种响应不能整段丢。
+func TestParsePerfDropsIdleHolidayRow(t *testing.T) {
+	body := `{"code":"200","data":[
+		{"tradeDate":"20180615","indexCode":"H00300","close":4613.77,"tradingVol":8548889325.0,"tradingValue":1095.35},
+		{"tradeDate":"20180618","indexCode":"H00300","close":4614.35,"tradingVol":0.0,"tradingValue":0.0},
+		{"tradeDate":"20180619","indexCode":"H00300","close":4451.68,"tradingVol":16070654210.0,"tradingValue":1938.49}]}`
+	rows, err := ParsePerf([]byte(body))
+	if err != nil || len(rows) != 2 || rows[0].Date != "2018-06-15" || rows[1].Date != "2018-06-19" {
+		t.Fatalf("rows %+v err %v", rows, err)
+	}
+	early := `{"code":"200","data":[
+		{"tradeDate":"20050101","indexCode":"H00300","close":982.79,"tradingVol":0.0,"tradingValue":0.0},
+		{"tradeDate":"20050104","indexCode":"H00300","close":982.79,"tradingVol":0.0,"tradingValue":0.0},
+		{"tradeDate":"20050105","indexCode":"H00300","close":992.56,"tradingVol":0.0,"tradingValue":0.0}]}`
+	rows, err = ParsePerf([]byte(early))
+	if err != nil || len(rows) != 2 || rows[0].Date != "2005-01-04" {
+		t.Fatalf("early rows %+v err %v", rows, err)
+	}
+}
+
+// 实测 H00300 跨“成交量从无到有”的变化点（2009-10-21 起才有成交量）：两年一段的 2009–2010 段就是这样，
+// 前半段成交量为 0 的真实交易日一行都不能丢。
+const perfVolumeStarts = `{"code":"200","data":[
+{"tradeDate":"20091012","indexCode":"H00300","close":3296.41,"tradingVol":0.0,"tradingValue":0.0},
+{"tradeDate":"20091013","indexCode":"H00300","close":3345.45,"tradingVol":0.0,"tradingValue":0.0},
+{"tradeDate":"20091014","indexCode":"H00300","close":3375.65,"tradingVol":0.0,"tradingValue":0.0},
+{"tradeDate":"20091015","indexCode":"H00300","close":3388.46,"tradingVol":0.0,"tradingValue":0.0},
+{"tradeDate":"20091016","indexCode":"H00300","close":3390.62,"tradingVol":0.0,"tradingValue":0.0},
+{"tradeDate":"20091019","indexCode":"H00300","close":3482.09,"tradingVol":0.0,"tradingValue":0.0},
+{"tradeDate":"20091020","indexCode":"H00300","close":3532.73,"tradingVol":0.0,"tradingValue":0.0},
+{"tradeDate":"20091021","indexCode":"H00300","close":3524.06,"tradingVol":8348894002.0,"tradingValue":1174.45},
+{"tradeDate":"20091022","indexCode":"H00300","close":3501.11,"tradingVol":6093658334.0,"tradingValue":879.79},
+{"tradeDate":"20091023","indexCode":"H00300","close":3570.07,"tradingVol":8672542956.0,"tradingValue":1209.09},
+{"tradeDate":"20091026","indexCode":"H00300","close":3571.1,"tradingVol":6844252456.0,"tradingValue":978.01},
+{"tradeDate":"20091027","indexCode":"H00300","close":3467.01,"tradingVol":7420955106.0,"tradingValue":1052.29},
+{"tradeDate":"20091028","indexCode":"H00300","close":3482.29,"tradingVol":6259484984.0,"tradingValue":862.29},
+{"tradeDate":"20091029","indexCode":"H00300","close":3396.23,"tradingVol":6130535440.0,"tradingValue":844.15},
+{"tradeDate":"20091030","indexCode":"H00300","close":3431.08,"tradingVol":6064706273.0,"tradingValue":842.26}]}`
+
+func TestParsePerfKeepsRowsBeforeVolumeStarts(t *testing.T) {
+	rows, err := ParsePerf([]byte(perfVolumeStarts))
+	if err != nil || len(rows) != 15 || rows[0].Date != "2009-10-12" || rows[6].Date != "2009-10-20" {
+		t.Fatalf("real response: %d rows %v", len(rows), err)
+	}
+	// 合成：前 10 行成交量为 0、后 10 行有成交量，全部保留；后段中间夹一行零成交，只丢这一行。
+	var b strings.Builder
+	b.WriteString(`{"code":"200","data":[`)
+	day := time.Date(2009, 9, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 21; {
+		if wd := day.Weekday(); wd != time.Saturday && wd != time.Sunday {
+			vol := 0.0
+			if i >= 10 && i != 15 {
+				vol = 1e9 + float64(i)
+			}
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"tradeDate":"%s","close":%d,"tradingVol":%g,"tradingValue":%g}`, day.Format("20060102"), 3000+i, vol, vol/1e7)
+			i++
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	b.WriteString(`]}`)
+	rows, err = ParsePerf([]byte(b.String()))
+	if err != nil || len(rows) != 20 {
+		t.Fatalf("synthetic: %d rows %v", len(rows), err)
+	}
+	for _, r := range rows {
+		if *r.Close == 3015 {
+			t.Fatalf("idle row between two traded days should be dropped: %+v", r)
+		}
+	}
+}
+
+// 增量同步从假期第一天开始、到假期最后一天为止（endDate 多传 1 天落在节后第一个交易日）：
+// 实测接口回 [假期第一天的回显行, 节后第一天]；回显行先被认出，节后那天再按 to 裁掉，结果为空，不能留下假期行。
+func TestFetchPerfHolidayWindowKeepsNothing(t *testing.T) {
+	body := `{"code":"200","data":[
+		{"tradeDate":"20251001","close":4709.48,"open":4650.1,"tradingVol":34767869600.0,"tradingValue":5000.1,"peg":14.1},
+		{"tradeDate":"20251009","close":4709.48,"open":4650.1,"tradingVol":34767869600.0,"tradingValue":5000.1,"peg":14.1}]}`
+	client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		if got := req.URL.Query().Get("startDate") + "-" + req.URL.Query().Get("endDate"); got != "20251001-20251009" {
+			return nil, fmt.Errorf("wrong window %s", got)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	from := time.Date(2025, 10, 1, 0, 0, 0, 0, time.UTC)
+	rows, err := FetchPerf(t.Context(), client, "000300", from, from.AddDate(0, 0, 7))
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("rows %+v err %v", rows, err)
+	}
+	// 窗口跨过节后第一天：只留真实的那一天。
+	rows, err = ParsePerf([]byte(body))
+	if err != nil || len(rows) != 1 || rows[0].Date != "2025-10-09" {
+		t.Fatalf("rows %+v err %v", rows, err)
+	}
+}
+
 func TestParsePerfError(t *testing.T) {
 	if _, err := ParsePerf([]byte(`{"code":"500","msg":"服务器异常","data":null}`)); err == nil {
 		t.Fatal("want error")

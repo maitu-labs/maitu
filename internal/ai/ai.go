@@ -92,6 +92,7 @@ type Runtime struct {
 	now       func() time.Time // 测试注入
 	backoff   []time.Duration  // 重试等待（测试注入）；nil 用 defaultBackoff
 	thinkers  map[string]bool  // 已发现会把输出上限用在思考上的模型（地址+模型 id）
+	prefill   map[string]bool  // 已发现对话模板预填 <think>、正文里只有 </think> 的模型（地址+模型 id）
 	thinkMemo map[string]int   // 思考参数被拒后退到的级别（地址+模型+档位）
 	calls     callLog          // 最近调用记录
 }
@@ -402,6 +403,24 @@ type Message struct {
 	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string     `json:"tool_call_id,omitempty"`
 	Name             string     `json:"name,omitempty"`
+	// Replayed 标记这条消息来自会话历史（之前的轮次）。历史助手消息的思考内容按服务商规则决定回不回传
+	// （见 replayHistoryReasoning），本轮工具步骤里的思考内容照旧原样回传。
+	Replayed bool `json:"-"`
+	// emptyReasoning：要回传历史思考、但这条历史消息没有存下思考内容（升级前的会话、当时没开思考）时，
+	// 明确发 reasoning_content: ""，而不是省略这个字段。
+	emptyReasoning bool
+}
+
+// MarshalJSON 在 emptyReasoning 时明确写出空的 reasoning_content。
+func (m Message) MarshalJSON() ([]byte, error) {
+	type plain Message
+	if m.emptyReasoning && m.ReasoningContent == "" {
+		return json.Marshal(struct {
+			plain
+			ReasoningContent string `json:"reasoning_content"`
+		}{plain: plain(m)})
+	}
+	return json.Marshal(plain(m))
 }
 
 // ToolCall 是模型返回的一次函数调用。
@@ -440,6 +459,8 @@ type chatChoice struct {
 		ReasoningContent string     `json:"reasoning_content"`
 		Reasoning        string     `json:"reasoning"`
 		ToolCalls        []ToolCall `json:"tool_calls"`
+		// 正文夹带 <think> 时：raw 是原始正文，tagThought 是剥下来的思考（Content 已剥掉）。
+		raw, tagThought string
 	} `json:"message"`
 	FinishReason string `json:"finish_reason"`
 }
@@ -541,6 +562,11 @@ func decodeChat(ctx context.Context, c *modelCall, st *callStats) (chatResponse,
 	ch := out.Choices[0]
 	st.finish = ch.FinishReason
 	st.reasoning = st.reasoning || ch.Message.ReasoningContent != "" || ch.Message.Reasoning != "" || hasThinkTag(ch.Message.Content)
+	// 正文里夹带的思考块不给用户看。
+	if visible, thought := SplitThink(ch.Message.Content); visible != ch.Message.Content {
+		m := &out.Choices[0].Message
+		m.raw, m.tagThought, m.Content = m.Content, thought, visible
+	}
 	if u := out.Usage; u != nil {
 		switch {
 		case u.CompletionTokensDetails != nil && u.CompletionTokensDetails.ReasoningTokens != nil:
@@ -636,7 +662,7 @@ func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any, st 
 		backoff = defaultBackoff
 	}
 	for attempt := 1; ; {
-		payload, err := json.Marshal(applyBody(body, st.plan, s.ExtraBody))
+		payload, err := json.Marshal(applyBody(replayHistoryReasoning(body, st.plan), st.plan, s.ExtraBody))
 		if err != nil {
 			return nil, newCallError(KindOther, "投研模型请求构造失败", 0, err)
 		}
@@ -648,6 +674,15 @@ func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any, st 
 			return c, nil
 		}
 		st.status = ce.Status
+		// “思考内容必须回传”：按规则没有回传历史思考的服务商（认不出的自部署 / 代理地址）其实要求回传，
+		// 补上历史思考内容再发一次，不退思考档位。
+		if (ce.Status == http.StatusBadRequest || ce.Status == http.StatusUnprocessableEntity) && ce.Kind == KindBadRequest &&
+			strings.Contains(strings.ToLower(ce.Upstream), "reasoning_content") && st.plan.canForceReplay(body) {
+			st.plan.forceReplay = true
+			log.Printf("ai call retry purpose=%q reason=reasoning_replay_required status=%d host=%q model=%q",
+				purposeOf(ctx), ce.Status, hostOf(s.BaseURL), s.Model)
+			continue
+		}
 		// 思考参数被拒（400/422，且不是模型不存在、鉴权、余额这类明显无关的原因）：退一级再发（开启 → 关闭 → 不发），
 		// 不算暂时性重试的次数。
 		if (ce.Status == http.StatusBadRequest || ce.Status == http.StatusUnprocessableEntity) && ce.Kind == KindBadRequest &&
@@ -655,8 +690,8 @@ func (r *Runtime) post(ctx context.Context, s Settings, body map[string]any, st 
 			from := describeParams(st.plan.current().params)
 			st.plan.step++
 			st.thinkStepped = true
-			// “思考内容必须回传”这类 400 是对话历史的问题（副驾会话历史不带 reasoning_content），不是服务商不认参数：
-			// 这一次退级让对话能继续，但不记住，免得之后所有推理用途都被悄悄关掉思考。
+			// “思考内容必须回传”这类 400 是对话历史的问题（历史里有一轮没存下思考内容，服务商又不接受空的），
+			// 不是服务商不认参数：这一次退级让对话能继续，但不记住，免得之后所有推理用途都被悄悄关掉思考。
 			if strings.Contains(strings.ToLower(ce.Upstream), "reasoning_content") {
 				st.plan.noMemo = true
 			}

@@ -30,8 +30,29 @@ CREATE INDEX IF NOT EXISTS ai_message_session ON ai_message(session_id, id);
 `
 
 func (s *Store) migrateAIChat() error {
-	_, err := s.db.Exec(aiChatSchema)
-	return err
+	if _, err := s.db.Exec(aiChatSchema); err != nil {
+		return err
+	}
+	// v6 尾项：助手消息的思考内容（reasoning_content），后续轮次按服务商规则回传，不返回给前端。
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('ai_message') WHERE name='reasoning'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE ai_message ADD COLUMN reasoning TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	// 产生这段思考的服务与模型（接口主机/模型 id）：换了模型或服务商后，旧模型的思考不发给新模型。
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('ai_message') WHERE name='reasoning_model'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE ai_message ADD COLUMN reasoning_model TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // AISession 是一个副驾会话。ContextJSON 为创建时的页面上下文（已由 Web 层白名单校验）。
@@ -51,6 +72,10 @@ type AIMessage struct {
 	Content       string `json:"content"`
 	ToolCallsJSON string `json:"toolCallsJson"`
 	CreatedAt     string `json:"createdAt"`
+	// Reasoning 是模型的思考内容：只用于后续轮次回传给模型，永远不出现在 API 响应里。
+	Reasoning string `json:"-"`
+	// ReasoningModel 是产生这段思考的服务与模型（ai.ReasoningOwner），同样不出现在 API 响应里。
+	ReasoningModel string `json:"-"`
 }
 
 // CreateAISession 新建会话。
@@ -101,10 +126,10 @@ func (s *Store) AISessionByID(ctx context.Context, id int64) (AISession, error) 
 
 // AIMessages 按时间正序返回会话的消息；limit>0 时只返回最近 limit 条。
 func (s *Store) AIMessages(ctx context.Context, sessionID int64, limit int) ([]AIMessage, error) {
-	q := `SELECT id, session_id, role, content, tool_calls_json, created_at FROM ai_message WHERE session_id=? ORDER BY id`
+	q := `SELECT id, session_id, role, content, tool_calls_json, created_at, reasoning, reasoning_model FROM ai_message WHERE session_id=? ORDER BY id`
 	args := []any{sessionID}
 	if limit > 0 {
-		q = `SELECT * FROM (SELECT id, session_id, role, content, tool_calls_json, created_at FROM ai_message WHERE session_id=? ORDER BY id DESC LIMIT ?) ORDER BY id`
+		q = `SELECT * FROM (SELECT id, session_id, role, content, tool_calls_json, created_at, reasoning, reasoning_model FROM ai_message WHERE session_id=? ORDER BY id DESC LIMIT ?) ORDER BY id`
 		args = append(args, limit)
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
@@ -115,7 +140,7 @@ func (s *Store) AIMessages(ctx context.Context, sessionID int64, limit int) ([]A
 	out := []AIMessage{}
 	for rows.Next() {
 		var m AIMessage
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.ToolCallsJSON, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.ToolCallsJSON, &m.CreatedAt, &m.Reasoning, &m.ReasoningModel); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -166,7 +191,7 @@ func (s *Store) AppendAITurn(ctx context.Context, sessionID int64, user, assista
 		if m.ToolCallsJSON == "" {
 			m.ToolCallsJSON = "[]"
 		}
-		r, err := tx.ExecContext(ctx, `INSERT INTO ai_message(session_id, role, content, tool_calls_json, created_at) VALUES(?,?,?,?,?)`, sessionID, m.Role, m.Content, m.ToolCallsJSON, t)
+		r, err := tx.ExecContext(ctx, `INSERT INTO ai_message(session_id, role, content, tool_calls_json, created_at, reasoning, reasoning_model) VALUES(?,?,?,?,?,?,?)`, sessionID, m.Role, m.Content, m.ToolCallsJSON, t, m.Reasoning, m.ReasoningModel)
 		if err != nil {
 			return 0, 0, err
 		}

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -100,5 +101,111 @@ func TestAmountDomain(t *testing.T) {
 	live := homeAmount{Today: 1e12, DataDay: "2026-12-21", PrevDay: "2026-12-18", PrevTotal: 1.35e12, PrevSame: 0.9e12, Comparable: true}
 	if d := amountDomain(&live, 0, 0); d.Status != job.HealthOK || !strings.Contains(d.Detail, "同一时刻 +11.1%") {
 		t.Fatalf("盘中同一时刻：%+v", d)
+	}
+}
+
+func TestIndexOffDayDomain(t *testing.T) {
+	at := time.Date(2026, 12, 19, 11, 0, 0, 0, ds.Shanghai)
+	if d := indexOffDayDomain(zeroVolumeScan{}, at); d.Status != job.HealthIdle || d.Fix != nil {
+		t.Fatalf("还没检查完：%+v", d)
+	}
+	clean := zeroVolumeScan{done: true, offDays: store.IndexOffDayReport{Checked: 5334, Reference: true, RefFirst: "2005-01-04", RefLast: "2026-12-18"}}
+	if d := indexOffDayDomain(clean, at); d.Status != job.HealthOK || d.Fix != nil || !strings.Contains(d.Detail, "5334 行") {
+		t.Fatalf("没有休市日行：%+v", d)
+	}
+	dirty := zeroVolumeScan{done: true, offDays: store.IndexOffDayReport{Checked: 5341, Reference: true,
+		Rows: make([]store.IndexOffDayRow, 7),
+		Groups: []store.IndexOffDayGroup{{Table: "raw_metric", Key: string(ds.CNHS300Close), Source: "csindex",
+			Dates: []string{"2007-01-01", "2009-01-01", "2013-01-01", "2015-01-01", "2019-01-01", "2021-01-01", "2025-01-01"}}}}}
+	d := indexOffDayDomain(dirty, at)
+	if d.Status != job.HealthSuspect || d.Fix == nil || d.Fix.Action != "repair.index-offdays" ||
+		!strings.Contains(d.Detail, "7 行") || !strings.Contains(d.Detail, "沪深300 收盘价（csindex）2007-01-01、2009-01-01、2013-01-01 等 7 天") {
+		t.Fatalf("有休市日行要标出来并给清理按钮：%+v", d)
+	}
+}
+
+// 清理按钮：当场重新检查后删除，缓存里的检查结果跟着清空，删的只有休市日那几行。
+func TestRepairIndexOffDays(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	var bars []ds.IndexDailyBar
+	var closes []ds.Point
+	for d := time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC); d.Year() < 2022; d = d.AddDate(0, 0, 1) {
+		date := d.Format(time.DateOnly)
+		if wd := d.Weekday(); wd == time.Saturday || wd == time.Sunday || date == "2021-01-01" {
+			continue
+		}
+		bars = append(bars, ds.IndexDailyBar{Date: date, Close: 3000})
+		closes = append(closes, ds.Point{Date: date, Value: 4000})
+	}
+	for _, code := range []string{"000001", "399001"} {
+		if err := st.UpsertIndexBars(ctx, code, "tencent", bars, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closes = append(closes, ds.Point{Date: "2021-01-01", Value: 5267.72})
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "csindex", closes, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	srv.consistency.scan = srv.scanZeroVolume(ctx, time.Now())
+	if d := indexOffDayDomain(srv.consistency.scan, time.Now()); d.Fix == nil {
+		t.Fatalf("应当报出 2021-01-01：%+v", d)
+	}
+	// 策略库的回测缓存只按规格版本与数据日期失效；清理改了历史、最新日期没变，要主动清掉。
+	if err := st.SaveStrategyBacktestStat(ctx, "builtin:thermo-layered", "v", "2021-12-31", []byte(`{"cagr":0.1}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	srv.trackBacktest.key = "stale"
+	res, err := srv.repairIndexOffDays(ctx, dataHealthFixResult{Domain: job.HealthDomainIndexOffDays})
+	if stats, _ := st.StrategyStats(ctx, []string{"builtin:thermo-layered"}); len(stats["builtin:thermo-layered"]) != 0 || srv.trackBacktest.key != "" {
+		t.Fatalf("清理后历史缓存应作废：%+v %q", stats, srv.trackBacktest.key)
+	}
+	if err != nil || res.Deleted != 1 || !strings.Contains(res.Message, "已删除 1 行") {
+		t.Fatalf("清理：%+v %v", res, err)
+	}
+	// 审计明细带被删行的原值，误删后可以照着补回。
+	if len(res.auditRows) != 1 || res.auditRows[0].Date != "2021-01-01" || res.auditRows[0].Value != 5267.72 ||
+		res.auditRows[0].Key != string(ds.CNHS300Close) || res.auditRows[0].Source != "csindex" || res.auditRows[0].Reason != store.OffDayReference {
+		t.Fatalf("审计行：%+v", res.auditRows)
+	}
+	if d := indexOffDayDomain(srv.consistency.scan, time.Now()); d.Status != job.HealthOK {
+		t.Fatalf("清理后缓存结果应为正常：%+v", d)
+	}
+	pts, err := st.Series(ctx, ds.CNHS300Close, "csindex", "", "")
+	if err != nil || len(pts) != len(bars) {
+		t.Fatalf("真实交易日不该被删：%d %v", len(pts), err)
+	}
+}
+
+// 要删的超过 200 行：拒绝执行、一行不删，数据健康里也不给按钮。
+func TestRepairIndexOffDaysRefusesLargeBatches(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	var bars []ds.IndexDailyBar
+	for d := time.Date(2020, 1, 4, 0, 0, 0, 0, time.UTC); len(bars) < 202; d = d.AddDate(0, 0, 7) {
+		bars = append(bars, ds.IndexDailyBar{Date: d.Format(time.DateOnly), Close: 3000}) // 全是周六
+	}
+	if err := st.UpsertIndexBars(ctx, "000905", "tdx", bars, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := srv.repairIndexOffDays(ctx, dataHealthFixResult{Domain: job.HealthDomainIndexOffDays})
+	if !errors.Is(err, errFixUnavailable) || !strings.Contains(err.Error(), "202 行") {
+		t.Fatalf("应拒绝执行：%v", err)
+	}
+	if got, _, _ := st.IndexBars(ctx, "000905", "2000-01-01", "2099-12-31"); len(got) != 202 {
+		t.Fatalf("一行都不该删：%d", len(got))
+	}
+	scan := srv.scanZeroVolume(ctx, time.Now())
+	if d := indexOffDayDomain(scan, time.Now()); d.Fix != nil || !strings.Contains(d.Detail, "超过 200 行") {
+		t.Fatalf("超过上限不给按钮：%+v", d)
+	}
+}
+
+func TestIndexOffDayDomainReportsReferenceGap(t *testing.T) {
+	at := time.Date(2026, 12, 19, 11, 0, 0, 0, ds.Shanghai)
+	scan := zeroVolumeScan{done: true, offDays: store.IndexOffDayReport{Checked: 100, Reference: true, RefGaps: []string{"2020-06-15"}, RefGapRows: 2}}
+	d := indexOffDayDomain(scan, at)
+	if d.Status != job.HealthSuspect || d.Fix != nil || !strings.Contains(d.Detail, "日线缺 2020-06-15") || !strings.Contains(d.Detail, "2 行指数日线不清理") {
+		t.Fatalf("参考日线缺一天：%+v", d)
 	}
 }

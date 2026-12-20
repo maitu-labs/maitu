@@ -156,15 +156,24 @@ type Row struct {
 	TradingValue *float64 `json:"tradingValue"` // 亿元
 }
 
-// ParsePerf 解析 index-perf 响应，丢弃周末行（接口会返回 20000101 这类非交易日行）。
+// ParsePerf 解析 index-perf 响应，丢弃周末行与非交易日“回显行”。
+//
+// 回显行：startDate 落在非交易日（元旦、国庆这类工作日假期，或周末）时，接口会多回一行日期就是 startDate、
+// 其余字段与下一个交易日一模一样的行（实测 startDate=20210101 回 2021-01-01 一行，收盘价等于 2021-01-04）。
+// 长历史按两年一段请求、每段从奇数年 1 月 1 日开始，于是 2007、2009……2025 年的元旦都被写进了本地库；
+// 这一行还把下一个交易日的收盘价提前放在假期，回测里会偷看一天。真实的相邻两个交易日不会开高低收、
+// 成交量、成交额全都一样，所以“与后一行除日期外完全相同”的行一律丢弃（保留后一行）。
+//
+// 假期行：个别指数在假期也有一行（实测 H00300、000985 在 2018-06-18 端午有收盘价，成交量、成交额都是 0）。
+// 成交量和成交额都为 0、并且前后相邻两行都有成交量（夹在两个正常交易日中间）的，也丢弃。
+// 连续多行为 0 的不丢：H00300 的成交量从 2009-10-21 才开始有（之前每行都是 0），两年一段的 2009–2010 段
+// 跨过这个变化点，前半段的真实交易日不能当假期行丢掉。只有一侧可比（响应的第一行或最后一行）的也不丢，
+// 留给数据健康“指数日线非交易日行”去报。
 func ParsePerf(body []byte) ([]Row, error) {
 	var r struct {
-		Code string `json:"code"`
-		Msg  string `json:"msg"`
-		Data []struct {
-			TradeDate string `json:"tradeDate"`
-			Row
-		} `json:"data"`
+		Code string            `json:"code"`
+		Msg  string            `json:"msg"`
+		Data []json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		return nil, fmt.Errorf("csindex: decode: %w", err)
@@ -172,8 +181,22 @@ func ParsePerf(body []byte) ([]Row, error) {
 	if r.Code != "200" {
 		return nil, fmt.Errorf("csindex: code %s: %s", r.Code, r.Msg)
 	}
-	out := make([]Row, 0, len(r.Data))
-	for _, x := range r.Data {
+	type parsed struct {
+		row     Row
+		payload string // 除 tradeDate 外的全部字段（键已排序），用来认出回显行
+		idle    bool   // 成交量明确为 0 且没有成交额
+		traded  bool   // 成交量大于 0
+	}
+	out := make([]parsed, 0, len(r.Data))
+	for _, raw := range r.Data {
+		var x struct {
+			TradeDate  string   `json:"tradeDate"`
+			TradingVol *float64 `json:"tradingVol"`
+			Row
+		}
+		if err := json.Unmarshal(raw, &x); err != nil {
+			return nil, fmt.Errorf("csindex: decode row: %w", err)
+		}
 		t, err := time.Parse("20060102", x.TradeDate)
 		if err != nil {
 			return nil, fmt.Errorf("csindex: bad tradeDate %q", x.TradeDate)
@@ -181,11 +204,34 @@ func ParsePerf(body []byte) ([]Row, error) {
 		if wd := t.Weekday(); wd == time.Saturday || wd == time.Sunday {
 			continue
 		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return nil, fmt.Errorf("csindex: decode row: %w", err)
+		}
+		delete(fields, "tradeDate")
+		payload, _ := json.Marshal(fields) // map 按键排序编码，同样的内容得到同样的串
 		row := x.Row
 		row.Date = t.Format("2006-01-02")
-		out = append(out, row)
+		idle := x.TradingVol != nil && *x.TradingVol == 0 && (x.TradingValue == nil || *x.TradingValue == 0)
+		traded := x.TradingVol != nil && *x.TradingVol > 0
+		out = append(out, parsed{row: row, payload: string(payload), idle: idle, traded: traded})
 	}
-	return out, nil
+	sort.SliceStable(out, func(i, j int) bool { return out[i].row.Date < out[j].row.Date })
+	kept := make([]parsed, 0, len(out))
+	for i, p := range out {
+		if i+1 < len(out) && out[i+1].row.Date != p.row.Date && out[i+1].payload == p.payload {
+			continue // 回显行：与下一个交易日除日期外完全相同
+		}
+		kept = append(kept, p)
+	}
+	rows := make([]Row, 0, len(kept))
+	for i, p := range kept {
+		if p.idle && i > 0 && i+1 < len(kept) && kept[i-1].traded && kept[i+1].traded {
+			continue // 假期行：前后两个交易日都有成交，夹在中间的这一天没有
+		}
+		rows = append(rows, p.row)
+	}
+	return rows, nil
 }
 
 // Points 取出某一字段，跳过空值和非正值。

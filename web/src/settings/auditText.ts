@@ -148,7 +148,7 @@ const FIX_LABEL: Record<string, string> = {
   'sync.cn-indices': '补齐指数', 'sync.global-indices': '补齐指数', 'sync.core': '重新拉取', 'sync.breadth': '重算市场广度',
   'sync.fundamentals': '同步财报', 'sync.valuation': '补齐估值与财报', 'sync.boards': '重新同步板块', 'news.fetch': '立即拉取资讯',
   'sync.crypto': '同步加密行情', 'sync.stocks': '补齐全市场日线', crosscheck: '重新核对', gapfill: '补齐缺失交易日', 'sync.names': '重新拉取名称',
-  'sync.ohlc': '补齐开高低',
+  'sync.ohlc': '补齐开高低', 'repair.index-offdays': '清理非交易日行',
 }
 
 // ---- v5 W10：插件记录里的 target 是插件 id（market_source/us-market），换成中文名 ----
