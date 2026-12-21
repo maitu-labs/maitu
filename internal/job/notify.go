@@ -703,6 +703,9 @@ func degradedLine(d engine.Day, weights [4]float64) string {
 		why := "启用的维度缺两个及以上"
 		if len(missing) > 0 {
 			why = "缺「" + strings.Join(missing, "、") + "」维度"
+			if allLagged(missing) {
+				why += "；两融、流通市值是交易所次日发布的数据，今天还没取到"
+			}
 		}
 		return "⚠ 今天的温度没算出（" + why + "），不显示温度、本日不武装、不触发；数据补齐后自动重算。"
 	}
@@ -720,6 +723,16 @@ func degradedLine(d engine.Day, weights [4]float64) string {
 		why = "（两融、流通市值是交易所次日发布的数据，今天还没取到）"
 	}
 	return fmt.Sprintf("⚠ 当日缺「%s」维度，按 %d 维计算%s，本日不武装、不触发。", strings.Join(missing, "、"), enabled-len(missing), why)
+}
+
+// allLagged：缺的维度是否全是用到 T+1 滞后数据的维度（engine.LaggedDims）。
+func allLagged(missing []string) bool {
+	for k, name := range engine.DimNames {
+		if slices.Contains(missing, name) && !engine.LaggedDims[k] {
+			return false
+		}
+	}
+	return len(missing) > 0
 }
 
 func dims(d engine.Day) string {

@@ -873,7 +873,26 @@ func TestScoredTodayTreatsNoScoreAsIncomplete(t *testing.T) {
 	if err != nil || !have || !degraded {
 		t.Fatalf("温度没算出：have=%v degraded=%v err=%v", have, degraded, err)
 	}
+	// 缺的是交投热度、两融杠杆，但当天的成交额还没到：交投热度缺的是当天输入，等到 22:00。
 	if _, ok := s.laggedOnlyDegrade(ctx, "2026-11-25"); ok {
-		t.Fatal("温度没算出时不走“只缺滞后数据、19:00 推送”，等到 22:00")
+		t.Fatal("当天成交额没到时不算只缺滞后数据")
+	}
+	// 当天成交额到了：缺的全是滞后维度（流通市值与两融同源同限速，一起缺），按 H2 口径约 19:00 推送。
+	if _, err := s.runner.store.UpsertPoints(ctx, ds.CNCSIAllAmount, "fixture", []ds.Point{{Date: "2026-11-25", Value: 1.2e12}}, clock); err != nil {
+		t.Fatal(err)
+	}
+	if dims, ok := s.laggedOnlyDegrade(ctx, "2026-11-25"); !ok || len(dims) != 2 {
+		t.Fatalf("温度没算出、缺的全是滞后维度：%v %v", dims, ok)
+	}
+	// 缺的里有当天输入的维度（市场广度、指数趋势）：等到 22:00。
+	day.T = [4]float64{40, 60, nan, nan}
+	if err := s.runner.store.ReplaceScores(ctx, s.runner.mkt.ID, p.Version(), []engine.Day{day}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.laggedOnlyDegrade(ctx, "2026-11-25"); ok {
+		t.Fatal("缺当天输入的维度时不走 19:00 推送")
+	}
+	if got := degradedLine(engine.Day{T: [4]float64{nan, nan, 50, 60}, TS: nan}, [4]float64{1, 1, 1, 1}); !strings.Contains(got, "次日发布") {
+		t.Fatalf("只缺滞后维度时推送说明原因：%s", got)
 	}
 }
