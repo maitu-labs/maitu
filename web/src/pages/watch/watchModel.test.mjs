@@ -244,3 +244,25 @@ test('v7-W7 52-week range uses one forward-adjusted series; stock/51xxxx opens a
   assert.ok(isExchangeFundCode('510300') && isExchangeFundCode('159915') && isExchangeFundCode('588000') && isExchangeFundCode('161725'))
   assert.ok(!isExchangeFundCode('600519') && !isExchangeFundCode('000300') && !isExchangeFundCode('300750') && !isExchangeFundCode('51030'))
 })
+
+test('v7-W7 follow-up: hovering the list freezes the sort order; new rows go last', async () => {
+  const { keepOrder, isExchangeFundCode } = await import('./watchModel.ts')
+  const row = (c) => ({ c })
+  const id = (r) => r.c
+  const now = [row('d'), row('a'), row('e'), row('b')] // 最新的涨幅排序
+  assert.deepEqual(keepOrder(now, ['a', 'b', 'c', 'd'], id).map(id), ['a', 'b', 'd', 'e'])
+  assert.deepEqual(keepOrder(now, [], id).map(id), ['d', 'a', 'e', 'b'])
+  // 前缀表合成一份之后，手输地址纠正与资讯里的类别判断一致（52、18 开头是基金）。
+  const { newsCodeKind } = await import('../../newsLogic.ts')
+  const { codeKind } = await import('../../notifyRules.ts')
+  for (const code of ['510300', '520830', '159915', '161725', '184801', '588000']) {
+    assert.ok(isExchangeFundCode(code), code)
+    assert.equal(newsCodeKind(code), 'fund', code)
+    assert.equal(codeKind(code), 'fund', code)
+  }
+  for (const code of ['600519', '688981', '000333', '300750', '830799', '920001']) {
+    assert.ok(!isExchangeFundCode(code), code)
+    assert.equal(newsCodeKind(code), 'stock', code)
+  }
+  assert.ok(!isExchangeFundCode('51030'))
+})

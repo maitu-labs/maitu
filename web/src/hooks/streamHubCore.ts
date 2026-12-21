@@ -87,6 +87,8 @@ export function engineTopicKey(topic: string): { key: string; focus: boolean } |
 /**
  * 按名额截断：groups 已按优先级从高到低排好，每组的主题按调用方顺序。服务端按证券（kind:code）计数，
  * 一只焦点证券的 quote / bar / minute / tick 只算一只；焦点证券另有 MAX_FOCUS_KEYS 的上限。非引擎主题不受限。
+ * 只管行情引擎的名额（服务端开了行情引擎时的 maxEngineQuoteKeys / maxEngineFocusKeys）。没开引擎时走旧的逐只轮询链路，
+ * 服务端另有“最多 16 个 A 股行情主题”（maxQuoteTopics）和“最多 64 个动态主题”的上限，这里不按它们截断。
  */
 export function budgetTopics(groups: readonly (readonly string[])[], maxKeys: number = MAX_QUOTE_KEYS, maxFocus: number = MAX_FOCUS_KEYS): { topics: string[]; dropped: string[] } {
   const keys = new Set<string>(), focus = new Set<string>(), kept = new Set<string>(), dropped = new Set<string>()

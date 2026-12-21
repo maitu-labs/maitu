@@ -21,7 +21,7 @@ import { stepItem, TERMINAL_KEY_BLOCKERS, terminalKey } from '../../ui/terminalK
 import { readStorage, writeStorage } from '../../safeStorage'
 import { engineCode, hasRealtime } from './liveModel'
 import type { OtcFunds } from './otcFunds'
-import { parseWatchSort, priceDigits, sortWatchItems, WATCH_SORTS, watchSummary, type SecRef, type SummaryItem, type WatchSort } from './watchModel'
+import { keepOrder, parseWatchSort, priceDigits, sortWatchItems, WATCH_SORTS, watchSummary, type SecRef, type SummaryItem, type WatchSort } from './watchModel'
 import { rowId, WATCH_CATS, type RowFlag, type WatchCat } from './watchTerminalModel'
 
 /** qty：持仓数量（kind:code → 股数），有它时汇总行按持仓市值加权。 */
@@ -140,7 +140,7 @@ function ListHead({ sort, onSort, note }: { sort: WatchSort; onSort: (s: WatchSo
     <div className="wl-head" data-watch-part="list-sort">
       <div className="seg" role="group" aria-label="排序">
         {WATCH_SORTS.map((s) => (
-          <button key={s.key} type="button" className={sort === s.key ? 'on' : ''} aria-pressed={sort === s.key} title={s.key === 'default' ? '按自选的顺序' : s.key === 'up' ? '今日涨幅从高到低（每 5 秒重排）' : '今日跌幅从深到浅（每 5 秒重排）'} onClick={() => onSort(s.key)}>{s.label}</button>
+          <button key={s.key} type="button" className={sort === s.key ? 'on' : ''} aria-pressed={sort === s.key} title={s.key === 'default' ? '按自选的顺序' : `今日${s.key === 'up' ? '涨幅从高到低' : '跌幅从深到浅'}（每 5 秒重排；鼠标停在列表上或焦点在列表里时暂停，离开后再排）`} onClick={() => onSort(s.key)}>{s.label}</button>
         ))}
       </div>
       {note && <span className="wl-feed-note" role="status" title="单条推送连接最多 80 只证券（含焦点证券和 ⌘K、设告警等），超出的不推送">{note}</span>}
@@ -176,7 +176,18 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
   const fed = (it: SecRef) => !liveKeys || liveKeys.has(quoteKey(it.kind, engineCode(it.kind, it.code)))
   const raw = group?.items
   // eslint-disable-next-line react-hooks/exhaustive-deps -- now：每 5 秒按 quoteStore 里的最新涨跌重排一次（行内价格各自订阅，不随之重绘）
-  const items = useMemo(() => (sortable ? sortWatchItems(raw ?? [], (it) => pctOf(it, fed), sort) : raw ?? []) as SecRef[], [raw, sort, sortable, liveKeys, now])
+  const sorted = useMemo(() => (sortable ? sortWatchItems(raw ?? [], (it) => pctOf(it, fed), sort) : raw ?? []) as SecRef[], [raw, sort, sortable, liveKeys, now])
+  // v7-W7 跟进（Fable 评审建议 1）：鼠标停在左栏上或键盘焦点在左栏里时暂停重排，按停下那一刻的顺序摆；离开后再按最新涨跌排。
+  // 换排序方式、换分类时立即按新的方式排一次，再接着暂停。
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const held = (hovered || focused) && sortable && sort !== 'default'
+  const [frozen, setFrozen] = useState<{ sort: WatchSort; cat: WatchCat; ids: string[] } | null>(null)
+  useEffect(() => {
+    if (!held) { setFrozen(null); return }
+    setFrozen((f) => (f && f.sort === sort && f.cat === cat ? f : { sort, cat, ids: sorted.map(rowId) }))
+  }, [held, sort, cat, sorted])
+  const items = useMemo(() => (frozen && frozen.sort === sort && frozen.cat === cat ? keepOrder(sorted, frozen.ids, rowId) : sorted), [frozen, sort, cat, sorted])
   const [pasting, setPasting] = useState(false)
   const [fq, setFq] = useState('')
   const [hits, setHits] = useState<FundInfo[]>([])
@@ -255,7 +266,9 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
   })()
 
   return (
-    <div className="wl-side" data-ux-block="watchlist">
+    <div className="wl-side" data-ux-block="watchlist" data-sort-paused={held || undefined}
+      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false) }}>
       <MarketList
         aria-label="自选列表"
         rows={rows}
