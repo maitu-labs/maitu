@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -121,24 +120,22 @@ func (s *Source) FundingHistory(ctx context.Context, symbol string, from, to int
 	return out, nil
 }
 
-// perpOIPeriods：与 OKX rubik 对齐的统一粒度（币安写法为小写）。
-var perpOIPeriods = map[string]time.Duration{"5m": 5 * time.Minute, "1h": time.Hour, "1d": 24 * time.Hour}
-
 // OpenInterestHistory 返回 [from,to) 内的持仓量快照，升序；period 用统一写法（1H → 币安 1h）。
+// v8-G5：与主动买卖比同一套取数窗口（flowWindows）——起点夹到 30 天以内（更早报 -1130 / http 400，
+// 默认 oiDays=30 首轮正踩边界，持仓量永远同步不上），每页不超过 500 个桶（接口回区间内最新的 limit 条，向后翻页会漏区间前段）。
 func (s *Source) OpenInterestHistory(ctx context.Context, symbol, period string, from, to int64) ([]ds.OpenInterest, error) {
-	p := strings.ToLower(period)
-	d, ok := perpOIPeriods[p]
-	if !ok {
+	p, _, wins, err := s.flowWindows(period, from, to)
+	if err != nil {
 		return nil, fmt.Errorf("binance: unsupported oi period %q", period)
 	}
 	var out []ds.OpenInterest
-	for page, start := 0, from; start < to && page < ds.PerpMaxPages; page++ {
+	for _, w := range wins {
 		var rows []struct {
 			Timestamp            int64  `json:"timestamp"`
 			SumOpenInterest      string `json:"sumOpenInterest"`
 			SumOpenInterestValue string `json:"sumOpenInterestValue"`
 		}
-		q := fmt.Sprintf("/futures/data/openInterestHist?symbol=%s&period=%s&startTime=%d&endTime=%d&limit=500", symbol, p, start, to-1)
+		q := fmt.Sprintf("/futures/data/openInterestHist?symbol=%s&period=%s&startTime=%d&endTime=%d&limit=%d", symbol, p, w[0], w[1]-1, flowPageLimit)
 		if err := s.perpGet(ctx, q, &rows); err != nil {
 			return nil, err
 		}
@@ -151,36 +148,31 @@ func (s *Source) OpenInterestHistory(ctx context.Context, symbol, period string,
 			if err != nil {
 				return nil, fmt.Errorf("binance: oi usd %q: %w", r.SumOpenInterestValue, err)
 			}
-			if r.Timestamp >= from && r.Timestamp < to {
+			if r.Timestamp >= w[0] && r.Timestamp < w[1] {
 				out = append(out, ds.OpenInterest{T: r.Timestamp, OI: &oi, OIUSD: oiUSD})
 			}
 		}
-		if len(rows) < 500 {
-			break
-		}
-		start = rows[len(rows)-1].Timestamp + d.Milliseconds()
 	}
 	return out, nil
 }
 
-// LongShortRatio 返回 [from,to) 内的多空账户比快照，升序；period 统一写法（1H → 币安 1h），按 startTime 向前翻页。
+// LongShortRatio 返回 [from,to) 内的多空账户比快照，升序；period 统一写法（1H → 币安 1h）。取数窗口同 OpenInterestHistory（v8-G5）。
 // 币安提供 longAccount/shortAccount 占比（0–1）与 longShortRatio 比值；沿用 fapi 451/403 短路与 429 单次不重试。
 // 响应键 longAccount/shortAccount/longShortRatio/timestamp 均为多字符且无仅大小写不同的冲突键，仍全部显式声明。
 func (s *Source) LongShortRatio(ctx context.Context, symbol, period string, from, to int64) ([]ds.LongShort, error) {
-	p := strings.ToLower(period)
-	d, ok := perpOIPeriods[p]
-	if !ok {
+	p, _, wins, err := s.flowWindows(period, from, to)
+	if err != nil {
 		return nil, fmt.Errorf("binance: unsupported lsr period %q", period)
 	}
 	var out []ds.LongShort
-	for page, start := 0, from; start < to && page < ds.PerpMaxPages; page++ {
+	for _, w := range wins {
 		var rows []struct {
 			Timestamp      int64  `json:"timestamp"`
 			LongAccount    string `json:"longAccount"`
 			ShortAccount   string `json:"shortAccount"`
 			LongShortRatio string `json:"longShortRatio"`
 		}
-		q := fmt.Sprintf("/futures/data/globalLongShortAccountRatio?symbol=%s&period=%s&startTime=%d&endTime=%d&limit=500", symbol, p, start, to-1)
+		q := fmt.Sprintf("/futures/data/globalLongShortAccountRatio?symbol=%s&period=%s&startTime=%d&endTime=%d&limit=%d", symbol, p, w[0], w[1]-1, flowPageLimit)
 		if err := s.perpGet(ctx, q, &rows); err != nil {
 			return nil, err
 		}
@@ -197,14 +189,10 @@ func (s *Source) LongShortRatio(ctx context.Context, symbol, period string, from
 			if err != nil {
 				return nil, fmt.Errorf("binance: lsr short %q: %w", r.ShortAccount, err)
 			}
-			if r.Timestamp >= from && r.Timestamp < to {
+			if r.Timestamp >= w[0] && r.Timestamp < w[1] {
 				out = append(out, ds.LongShort{T: r.Timestamp, Ratio: ratio, LongPct: &longPct, ShortPct: &shortPct})
 			}
 		}
-		if len(rows) < 500 {
-			break
-		}
-		start = rows[len(rows)-1].Timestamp + d.Milliseconds()
 	}
 	return out, nil
 }

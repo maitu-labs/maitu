@@ -3276,3 +3276,64 @@ SCENARIOS.push({
     }
   },
 })
+
+// v8-G5：Y9 判断上涨是谁推的（方案 v8 4.9、5.1）。UX_SCENARIOS=Y9，只读。
+// 对每个永续交易所：接口里有主动买卖比 / 大户持仓多空比序列时，合约指标面板里对应一块出现、最新值和时间与接口一致；
+// 序列为空（交易所不提供或超过 6 小时没更新）时那一块不出现；新块里没有“—”“暂无数据”占位；
+// 过热或冰点亮着时理由里带这两个数。30 天回放差异为 0 由 Go 测试 TestFlowReasonsReplay30DaysNoTriggerDiff 覆盖。
+SCENARIOS.push({
+  id: 'Y9', suite: 'v8',
+  dims: ['A', 'B', 'D'],
+  title: '判断上涨是谁推的',
+  phase: 'any',
+  pass: '合约指标里多出主动买卖比、大户持仓多空比两块，带最新值和时间；某个交易所没有其中一项时那一块不出现；新块里没有占位符；过热或冰点亮着时理由里有这两个数',
+  async run(h) {
+    const crypto = await h.apiJSON('/api/crypto')
+    const perpVenues = crypto?.perpVenues ?? []
+    const symbol = (crypto?.perpSymbols ?? [])[0]
+    if (!crypto?.perpEnabled || !symbol || !perpVenues.length) { h.record('not-observed', '合约指标', '永续没开启或没有永续品种'); return }
+    await h.goto(`#/markets/crypto?symbol=${encodeURIComponent(symbol)}`)
+    const tab = h.page.locator('button[role="tab"]', { hasText: '合约指标' }).first()
+    if (await tab.count().catch(() => 0)) await h.click(tab, '点“合约指标”')
+    const panel = await h.find(['[data-ux-block="crypto-perp-panel"]'], { timeout: 15000 })
+    if (!panel) { h.record('fail', '合约指标面板', '没有出现'); return }
+    const fmtTime = (ms) => {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]))
+      return `${p.month}-${p.day} ${p.hour}:${p.minute}`
+    }
+    for (const venue of perpVenues) {
+      const name = venue === 'okx' ? 'OKX' : '币安'
+      const btn = h.page.locator('[data-ux-block="crypto-perp-panel"] [aria-label="合约交易所"] button', { hasText: name }).first()
+      if (await btn.count().catch(() => 0)) await h.click(btn, `切到 ${name}`)
+      await h.page.waitForTimeout(2500)
+      const d = await h.apiJSON(`/api/crypto/perp/${encodeURIComponent(symbol)}/derivatives?venue=${venue}&days=7`)
+      for (const [key, block, label] of [['taker', 'crypto-perp-taker', '主动买卖比'], ['topPosition', 'crypto-perp-top-position', '大户持仓多空比']]) {
+        const series = d?.[key] ?? []
+        const el = h.page.locator(`[data-ux-block="${block}"]`).first()
+        const shown = (await el.count().catch(() => 0)) > 0
+        if (!series.length) { h.record(shown ? 'fail' : 'pass', `${name} 没有${label}时这一块不出现`, shown ? '出现了' : '没出现'); continue }
+        if (!shown) { h.record('fail', `${name} ${label}`, `接口有 ${series.length} 个点，页面没有这一块`); continue }
+        const last = series[series.length - 1]
+        const text = (await el.innerText().catch(() => '')).replace(/\s+/g, ' ')
+        const want = `最新 ${last.ratio.toFixed(2)}`
+        const ok = text.includes(want) && text.includes(`截至 ${fmtTime(last.t)}`)
+        h.record(ok ? 'pass' : 'fail', `${name} ${label}的最新值和时间与接口一致`, `「${text.slice(0, 120)}」，接口 ${last.ratio} @ ${fmtTime(last.t)}`)
+        if (key === 'taker') {
+          const r = Math.round(last.ratio * 100)
+          const side = r > 100 ? '主动买入占优' : r < 100 ? '主动卖出占优' : ''
+          h.record(!side || text.includes(side) ? 'pass' : 'fail', `${name} 主动买卖比写明占优方向`, side || '比值为 1.00，不写')
+        }
+        h.record(/—|暂无数据/.test(text) ? 'fail' : 'pass', `${name} ${label}没有占位符`, /—|暂无数据/.test(text) ? `「${text.slice(0, 80)}」` : '无')
+        h.record((await el.getAttribute('data-asof').catch(() => '')) === String(last.t) ? 'pass' : 'fail', `${name} ${label} data-asof`, String(last.t))
+      }
+      const fired = (d?.signals ?? []).filter((s) => s.status === 'triggered')
+      if (!fired.length) h.record('not-observed', `${name} 过热或冰点理由里有这两个数`, '现在没有亮着的信号')
+      else for (const s of fired) {
+        const need = [d.taker?.length ? '主动买卖比 ' : '', d.topPosition?.length ? '大户持仓多空比 ' : ''].filter(Boolean)
+        const ok = need.every((w) => s.reasons.some((r) => r.startsWith(w)))
+        h.record(ok ? 'pass' : 'fail', `${name} ${s.kind === 'overheat' ? '杠杆过热' : '冰点'}理由里有两个比值`, s.reasons.join('；'))
+      }
+      await h.shotThemes(`y9-${venue}`, { locator: h.page.locator('[data-ux-block="crypto-perp-panel"]').first() })
+    }
+  },
+})
