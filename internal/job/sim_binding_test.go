@@ -313,7 +313,7 @@ func TestMultiFactorBindingProposalLifecycle(t *testing.T) {
 	}
 	proposals, err := r.store.SimProposals(ctx, account)
 	if err != nil || len(proposals) != 1 || proposals[0].StrategyKey != key || proposals[0].StrategyID >= 0 || proposals[0].Status != "pending" ||
-		proposals[0].CheckStatus != CheckUnsupported {
+		proposals[0].CheckStatus != CheckNone { // v7-W5b：多因子有体检了，这里还没算过，记“未体检”
 		t.Fatalf("多因子提案：%+v %v", proposals, err)
 	}
 	if due, err := r.mfDue(ctx, b, later); err != nil || !due {
