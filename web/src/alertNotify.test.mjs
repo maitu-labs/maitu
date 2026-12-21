@@ -48,3 +48,10 @@ test('US quote header mounts the set-alert button next to watch', () => {
   assert.match(src, /import \{ USAlertButton \} from '\.\/USAlertButton'/)
   assert.match(src, /<div className="us-qhead-act">[\s\S]*?加自选[\s\S]*?<USAlertButton code=\{code\} name=\{name\} \/>[\s\S]*?交易规则/)
 })
+
+// 1280 宽时三个按钮放不下，报价头会折成两行：1366 以下“设告警”只留图标（与加密报价头同一写法）。
+test('US set-alert button shrinks to an icon below 1366px so the quote header stays on one line', () => {
+  const src = readFileSync(new URL('./pages/us/USAlertButton.tsx', import.meta.url), 'utf8')
+  assert.match(src, /max-\[1366px\]:text-\[0px\]/)
+  assert.match(src, /title="设价格告警"/)
+})
