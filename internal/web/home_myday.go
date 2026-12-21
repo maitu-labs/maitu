@@ -349,7 +349,7 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		row := mydayRow{Kind: m.Kind, Code: m.Code, Name: names[m.Kind+":"+m.Code], Group: m.Group, Qty: m.Qty, Reasons: []mydayReason{}}
 		// v7 W6：估值价与持仓页盘中共用一份（holdings_live.go）。
 		q, quoted := quotes[m.Kind+":"+m.Code]
-		mark := markHolding(q, quoted, snap, m.Code, base[m.Code].refClose(now))
+		mark := markHolding(q, quoted, snap, m.Code, base[m.Code].ref(m.Code, now))
 		price, pre, suspect := mark.Price, mark.PreClose, mark.Suspect
 		if suspect {
 			// 报价待核：行情源价格不可信，不显示现价与涨跌；持仓市值按本地收盘估（今日盈亏记 0），仓位不被错价带偏

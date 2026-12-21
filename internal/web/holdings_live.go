@@ -32,30 +32,43 @@ type holdingMark struct {
 // holdingRefMaxAge：本地日线最后一根离今天超过这么多天（长期停牌、数据没同步）就不拿它核对实时价，与行情引擎的护栏一致。
 const holdingRefMaxAge = 15 * 24 * time.Hour
 
-// holdingRefClose 返回核对实时价用的本地参考收盘（不复权）：没有日线或太旧时返回 0（不核对，上市头几天的新股因此不会被误拦）。
-func holdingRefClose(close float64, date string, now time.Time) float64 {
-	at, err := time.ParseInLocation(time.DateOnly, date, ds.Shanghai)
-	if !(close > 0) || err != nil || now.Sub(at) > holdingRefMaxAge {
-		return 0
-	}
-	return close
+// holdingRef 是核对实时价用的本地参考：最近收盘（不复权）、它之后到今天缺的交易日数与这只证券的涨跌幅限制。
+// Close 为 0 表示不核对。
+type holdingRef struct {
+	Close float64
+	Lag   int
+	Limit float64
 }
 
-// refClose 是“我的今天”核对实时价用的本地参考收盘：closes 前复权到最后一根，最后一个就是最后一根的不复权收盘。
-func (b mydayBase) refClose(now time.Time) float64 {
-	if len(b.closes) == 0 {
-		return 0
+// holdingRefFor 返回一只证券的核对参考：没有日线或太旧时 Close 为 0（不核对，上市头几天的新股因此不会被误拦）。
+// 落后天数与涨跌幅限制与行情引擎的护栏同一套（quote.MissingSessions、quote.DailyLimit），本地日线晚同步几天的连板股不会被误拦。
+func holdingRefFor(kind, code string, close float64, date string, now time.Time) holdingRef {
+	at, err := time.ParseInLocation(time.DateOnly, date, ds.Shanghai)
+	if !(close > 0) || err != nil || now.Sub(at) > holdingRefMaxAge {
+		return holdingRef{}
 	}
-	return holdingRefClose(b.closes[len(b.closes)-1], b.lastDay, now)
+	ref := holdingRef{Close: close, Lag: quote.MissingSessions(date, now)}
+	if k, ok := quote.ParseKey(kind, code); ok {
+		ref.Limit = quote.DailyLimit(k.Market(), k.Symbol())
+	}
+	return ref
+}
+
+// ref 是“我的今天”核对实时价用的本地参考：closes 前复权到最后一根，最后一个就是最后一根的不复权收盘。
+func (b mydayBase) ref(code string, now time.Time) holdingRef {
+	if len(b.closes) == 0 {
+		return holdingRef{}
+	}
+	return holdingRefFor(b.kind, code, b.closes[len(b.closes)-1], b.lastDay, now)
 }
 
 // markHolding 按“实时报价 → 报价待核 → 全市场扫描”的顺序取一只证券的估值价。
 // q、quoted 是实时报价（quoted=false 表示这只没取到），snap 是最近一轮全市场扫描（可为 nil），
-// ref 是本地参考收盘（holdingRefClose，0 为不核对）。
+// ref 是本地参考（holdingRefFor，Close 为 0 时不核对）。
 //
 // 护栏（方案 5.1 第 3 条）：行情引擎已经把错价标成待核；这里对所有来源（含没开引擎时的腾讯直取与全市场扫描）
-// 再用 H1 的 quote.SanePrice 核对一次，不另写一套阈值。核对不过的按报价待核处理，估值价退回本地收盘。
-func markHolding(q LiveQuote, quoted bool, snap *job.HomeMarketSnapshot, code string, ref float64) holdingMark {
+// 再用 H1 的 quote.SanePriceAged 核对一次，不另写一套阈值。核对不过的按报价待核处理，估值价退回本地收盘。
+func markHolding(q LiveQuote, quoted bool, snap *job.HomeMarketSnapshot, code string, ref holdingRef) holdingMark {
 	m := holdingMark{}
 	switch {
 	case quoted && q.Price > 0:
@@ -67,9 +80,9 @@ func markHolding(q LiveQuote, quoted bool, snap *job.HomeMarketSnapshot, code st
 			m = holdingMark{Price: hs.Price, PreClose: hs.PreClose, Time: snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04:05")}
 		}
 	}
-	if m.Price > 0 && ref > 0 {
-		if fine, _ := quote.SanePrice(m.Price, m.PreClose, ref); !fine {
-			return holdingMark{Price: ref, PreClose: ref, Suspect: true}
+	if m.Price > 0 && ref.Close > 0 {
+		if fine, _ := quote.SanePriceAged(m.Price, m.PreClose, ref.Close, ref.Lag, ref.Limit); !fine {
+			return holdingMark{Price: ref.Close, PreClose: ref.Close, Suspect: true}
 		}
 	}
 	return m
@@ -275,7 +288,7 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 	for i := range resp.Rows {
 		row := &resp.Rows[i]
 		q, quoted := quotes[row.Kind+":"+row.Code]
-		mark := markHolding(q, quoted, snap, row.Code, holdingRefClose(row.Close, row.CloseDate, now))
+		mark := markHolding(q, quoted, snap, row.Code, holdingRefFor(row.Kind, row.Code, row.Close, row.CloseDate, now))
 		if mark.Suspect {
 			row.Suspect = true
 			resp.Suspect = append(resp.Suspect, row.Code)

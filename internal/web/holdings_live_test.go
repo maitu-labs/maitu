@@ -23,27 +23,32 @@ func TestMarkHolding(t *testing.T) {
 		q       LiveQuote
 		quoted  bool
 		code    string
-		ref     float64
+		ref     holdingRef
 		want    holdingMark
 		amounts bool
 	}{
-		{"实时报价", LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00"}, true, "600000", 10.2,
+		{"实时报价", LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00"}, true, "600000", holdingRef{Close: 10.2},
 			holdingMark{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00"}, true},
-		{"引擎标出的待核按本地收盘", LiveQuote{PreClose: 4.05, Suspect: true}, true, "510300", 4.05,
+		{"引擎标出的待核按本地收盘", LiveQuote{PreClose: 4.05, Suspect: true}, true, "510300", holdingRef{Close: 4.05},
 			holdingMark{Price: 4.05, PreClose: 4.05, Suspect: true}, true},
-		{"10 倍价进待核", LiveQuote{Price: 41, PreClose: 40.5}, true, "510300", 4.05,
+		{"10 倍价进待核", LiveQuote{Price: 41, PreClose: 40.5}, true, "510300", holdingRef{Close: 4.05},
 			holdingMark{Price: 4.05, PreClose: 4.05, Suspect: true}, true},
-		{"现价偏离昨收进待核", LiveQuote{Price: 41, PreClose: 4.05}, true, "510300", 4.05,
+		{"现价偏离昨收进待核", LiveQuote{Price: 41, PreClose: 4.05}, true, "510300", holdingRef{Close: 4.05},
 			holdingMark{Price: 4.05, PreClose: 4.05, Suspect: true}, true},
-		{"上市第 2 天涨 80% 不拦", LiveQuote{Price: 36, PreClose: 20}, true, "301999", 20,
+		{"上市第 2 天涨 80% 不拦", LiveQuote{Price: 36, PreClose: 20}, true, "301999", holdingRef{Close: 20},
 			holdingMark{Price: 36, PreClose: 20}, true},
-		{"没有本地日线不核对", LiveQuote{Price: 36, PreClose: 20}, true, "301999", 0,
+		{"没有本地日线不核对", LiveQuote{Price: 36, PreClose: 20}, true, "301999", holdingRef{Close: 0},
 			holdingMark{Price: 36, PreClose: 20}, true},
-		{"缺实时报价用全市场扫描", LiveQuote{}, false, "600001", 10,
+		{"缺实时报价用全市场扫描", LiveQuote{}, false, "600001", holdingRef{Close: 10},
 			holdingMark{Price: 11, PreClose: 10, Time: "2026-12-21 10:00:00"}, true},
-		{"扫描的价同样过护栏", LiveQuote{}, false, "600002", 9.9,
+		{"扫描的价同样过护栏", LiveQuote{}, false, "600002", holdingRef{Close: 9.9},
 			holdingMark{Price: 9.9, PreClose: 9.9, Suspect: true}, true},
-		{"都取不到", LiveQuote{}, false, "600003", 10, holdingMark{}, false},
+		{"都取不到", LiveQuote{}, false, "600003", holdingRef{Close: 10}, holdingMark{}, false},
+		// #150：本地日线落后 5 个交易日、其间连续涨停，昨收是本地收盘的 1.61 倍：按落后天数放宽后不拦（与引擎护栏一致）
+		{"本地日线落后 5 天的连板股不拦", LiveQuote{Price: 17.7, PreClose: 16.1}, true, "600004", holdingRef{Close: 10, Lag: 5, Limit: 0.10},
+			holdingMark{Price: 17.7, PreClose: 16.1}, true},
+		{"落后再多天 10 倍价仍拦", LiveQuote{Price: 101, PreClose: 100}, true, "600004", holdingRef{Close: 10, Lag: 30, Limit: 0.10},
+			holdingMark{Price: 10, PreClose: 10, Suspect: true}, true},
 	}
 	for _, c := range cases {
 		got := markHolding(c.q, c.quoted, snap, c.code, c.ref)
@@ -73,22 +78,25 @@ func TestTodaySnapshot(t *testing.T) {
 	}
 }
 
-func TestHoldingRefClose(t *testing.T) {
+func TestHoldingRefFor(t *testing.T) {
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, ds.Shanghai)
-	if got := holdingRefClose(4.05, "2026-12-18", now); got != 4.05 {
-		t.Fatalf("recent ref = %v", got)
+	if got := holdingRefFor("fund", "510300", 4.05, "2026-12-18", now); got != (holdingRef{Close: 4.05, Lag: 0, Limit: 0.10}) {
+		t.Fatalf("recent ref = %+v", got)
 	}
-	if got := holdingRefClose(4.05, "2026-11-30", now); got != 0 {
-		t.Fatalf("stale ref (21 days) must not be used: %v", got)
+	if got := holdingRefFor("stock", "300750", 200, "2026-12-16", now); got != (holdingRef{Close: 200, Lag: 2, Limit: 0.20}) {
+		t.Fatalf("ChiNext ref two sessions behind = %+v", got)
 	}
-	if got := holdingRefClose(0, "2026-12-18", now); got != 0 {
-		t.Fatalf("no close: %v", got)
+	if got := holdingRefFor("fund", "510300", 4.05, "2026-11-30", now); got.Close != 0 {
+		t.Fatalf("stale ref (21 days) must not be used: %+v", got)
 	}
-	if got := (mydayBase{closes: []float64{3.9, 4.05}, lastDay: "2026-12-18"}).refClose(now); got != 4.05 {
-		t.Fatalf("base ref = %v", got)
+	if got := holdingRefFor("stock", "600000", 0, "2026-12-18", now); got.Close != 0 {
+		t.Fatalf("no close: %+v", got)
 	}
-	if got := (mydayBase{}).refClose(now); got != 0 {
-		t.Fatalf("empty base ref = %v", got)
+	if got := (mydayBase{kind: "fund", closes: []float64{3.9, 4.05}, lastDay: "2026-12-18"}).ref("510300", now); got.Close != 4.05 || got.Limit != 0.10 {
+		t.Fatalf("base ref = %+v", got)
+	}
+	if got := (mydayBase{}).ref("600000", now); got.Close != 0 {
+		t.Fatalf("empty base ref = %+v", got)
 	}
 }
 
