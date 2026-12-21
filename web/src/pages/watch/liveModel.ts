@@ -139,8 +139,9 @@ export function mergeBars(history: LiveBar[], live: LiveBar[]): LiveBar[] {
   return [...byT.values()].sort((a, b) => a.t - b.t)
 }
 
-export type DailyRow = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null }
-export type PeriodBar = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null }
+/** a：成交额（元），数据源没给时缺省或为 null。 */
+export type DailyRow = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null; a?: number | null }
+export type PeriodBar = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null; a?: number | null }
 
 /**
  * 哪几根只有收盘价（本地日线缺开高低与成交量）：图上照样画收盘价一横占位，图例不把收盘价冒充成开高低。
@@ -160,7 +161,7 @@ export function weekKey(date: string): string {
   return t.toISOString().slice(0, 10)
 }
 
-/** 日线合成周 K / 月 K：开取第一天、收取最后一天、高低取极值、量求和；标签用该周期最后一个交易日。 */
+/** 日线合成周 K / 月 K：开取第一天、收取最后一天、高低取极值、量与额求和；标签用该周期最后一个交易日。 */
 export function aggregateDaily(rows: DailyRow[], period: 'week' | 'month'): PeriodBar[] {
   const out: PeriodBar[] = []
   let key = ''
@@ -168,7 +169,7 @@ export function aggregateDaily(rows: DailyRow[], period: 'week' | 'month'): Peri
     const k = period === 'week' ? weekKey(r.date) : r.date.slice(0, 7)
     const cur = out[out.length - 1]
     if (!cur || k !== key) {
-      out.push({ date: r.date, o: r.o, h: r.h, l: r.l, c: r.c, v: r.v })
+      out.push(r.a != null ? { date: r.date, o: r.o, h: r.h, l: r.l, c: r.c, v: r.v, a: r.a } : { date: r.date, o: r.o, h: r.h, l: r.l, c: r.c, v: r.v })
       key = k
       continue
     }
@@ -178,6 +179,7 @@ export function aggregateDaily(rows: DailyRow[], period: 'week' | 'month'): Peri
     if (r.h !== null) cur.h = cur.h === null ? r.h : Math.max(cur.h, r.h)
     if (r.l !== null) cur.l = cur.l === null ? r.l : Math.min(cur.l, r.l)
     if (r.v !== null) cur.v = (cur.v ?? 0) + r.v
+    if (r.a != null) cur.a = (cur.a ?? 0) + r.a
   }
   return out
 }
@@ -186,12 +188,13 @@ export function aggregateDaily(rows: DailyRow[], period: 'week' | 'month'): Peri
  * 把当日实时日 K（来自 bar:…:1d 或报价）并入日线：日期比最后一根新就追加，同一天就覆盖。
  * ratio 是复权换算系数（前复权为 1；后复权为最后一根的后复权价 / 不复权价）。
  */
-export function withLiveDaily(rows: DailyRow[], live: { date: string; o: number; h: number; l: number; c: number; v: number } | null, ratio = 1): DailyRow[] {
+export function withLiveDaily(rows: DailyRow[], live: { date: string; o: number; h: number; l: number; c: number; v: number; a?: number } | null, ratio = 1): DailyRow[] {
   if (!live || !live.date || !(live.c > 0)) return rows
   const o = (live.o > 0 ? live.o : live.c) * ratio
   const h = Math.max(live.h > 0 ? live.h : live.c, live.o > 0 ? live.o : live.c, live.c) * ratio
   const l = Math.min(live.l > 0 ? live.l : live.c, live.o > 0 ? live.o : live.c, live.c) * ratio
   const row: DailyRow = { date: live.date, o, h, l, c: live.c * ratio, v: live.v }
+  if (live.a !== undefined && live.a > 0) row.a = live.a // 成交额是钱，不随复权换算
   const last = rows[rows.length - 1]
   if (!last || live.date > last.date) return [...rows, row]
   if (live.date === last.date) return [...rows.slice(0, -1), row]

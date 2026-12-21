@@ -121,6 +121,27 @@ test('daily bars aggregate into weeks and months', () => {
   assert.deepEqual(months[1], { date: '2026-12-08', o: 10.5, h: 12, l: 8, c: 9.5, v: 250 })
 })
 
+test('v7 K1: weekly and monthly bars sum the daily amount; days without amount do not count as 0', () => {
+  const rows = [
+    { date: '2026-11-30', o: 10, h: 11, l: 9, c: 10.5, v: 100, a: 1000 },
+    { date: '2026-12-01', o: 10.5, h: 12, l: 10, c: 11, v: 200, a: 2500 },
+    { date: '2026-12-07', o: 11, h: 11.5, l: 8, c: 9, v: 50, a: null },
+    { date: '2026-12-08', o: 11, h: 11.5, l: 8, c: 9, v: 50, a: 600 },
+  ]
+  const weeks = aggregateDaily(rows, 'week')
+  assert.equal(weeks[0].a, 3500)
+  assert.equal(weeks[1].a, 600)
+  assert.equal(aggregateDaily(rows.slice(2, 3), 'week')[0].a, undefined)
+  assert.equal(aggregateDaily(rows, 'month')[1].a, 3100)
+})
+
+test('v7 K1: the live daily bar carries the snapshot amount unadjusted, and none when it is 0', () => {
+  const rows = [{ date: '2026-12-09', o: 10, h: 11, l: 9, c: 10, v: 1 }]
+  const live = { date: '2026-12-10', o: 10.2, h: 10.4, l: 10.1, c: 10.4, v: 5, a: 52000 }
+  assert.equal(withLiveDaily(rows, live, 2)[1].a, 52000)
+  assert.equal(withLiveDaily(rows, { ...live, a: 0 })[1].a, undefined)
+})
+
 test('live daily bar appends a new day or replaces today, with sane OHLC', () => {
   const rows = [{ date: '2026-12-09', o: 10, h: 11, l: 9, c: 10, v: 1 }]
   const live = { date: '2026-12-10', o: 10.2, h: 10.1, l: 10.3, c: 10.4, v: 5 }

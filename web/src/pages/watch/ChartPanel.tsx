@@ -216,8 +216,8 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     if (!snap || !(snap.price > 0) || !snap.date) return null
     const lastDate = data.dates[data.dates.length - 1] ?? ''
     if (!(snap.date > lastDate || (snap.date === lastDate && snap.trading))) return null
-    if (barLive && barLive.label === snap.date) return { date: snap.date, o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume) }
-    return { date: snap.date, o: snap.open, h: snap.high, l: snap.low, c: snap.price, v: snap.volume }
+    if (barLive && barLive.label === snap.date) return { date: snap.date, o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume), a: snap.amount }
+    return { date: snap.date, o: snap.open, h: snap.high, l: snap.low, c: snap.price, v: snap.volume, a: snap.amount }
   }, [snap, barLive, data.dates])
   const kline = useMemo<KlineData | null>(() => {
     void chartTheme
@@ -226,7 +226,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     const hasK = !!data.high
     const scale = (xs: (number | null)[] | undefined) => (hasK && xs ? xs.map((x, i) => (x === null ? null : (x * prices[i]) / data.close[i])) : null)
     const o = scale(data.open), h = scale(data.high), l = scale(data.low)
-    let rows: DailyRow[] = data.dates.map((date, i) => ({ date, o: o?.[i] ?? null, h: h?.[i] ?? null, l: l?.[i] ?? null, c: prices[i], v: hasK ? data.volume?.[i] ?? null : null }))
+    let rows: DailyRow[] = data.dates.map((date, i) => ({ date, o: o?.[i] ?? null, h: h?.[i] ?? null, l: l?.[i] ?? null, c: prices[i], v: hasK ? data.volume?.[i] ?? null : null, a: data.amount?.[i] ?? null }))
     const n = data.close.length
     const ratio = mode === 'hfq' && n > 0 && data.close[n - 1] > 0 ? prices[n - 1] / data.close[n - 1] : 1
     if (live && data.kind !== 'ofund') rows = withLiveDaily(rows, live, ratio)
@@ -260,7 +260,8 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     const base = {
       dates: rows.map((r) => r.date), close: rows.map((r) => r.c),
       open: ohlc ? rows.map((r) => r.o ?? r.c) : null, high: ohlc ? rows.map((r) => r.h ?? r.c) : null, low: ohlc ? rows.map((r) => r.l ?? r.c) : null,
-      volume: ohlc ? rows.map((r) => r.v) : null, closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
+      volume: ohlc ? rows.map((r) => r.v) : null, amount: data.kind !== 'index' && rows.some((r) => r.a != null) ? rows.map((r) => r.a ?? null) : null,
+      currency: data.kind === 'index' ? undefined : '元', closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
       title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）${live ? ' · 当前这根实时' : ''}`, digits: priceDigits(data.kind),
       priceLevels: period === '1d' && mode !== 'hfq' && levels?.length ? levels : undefined,
     }

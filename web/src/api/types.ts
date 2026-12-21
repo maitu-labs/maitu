@@ -824,6 +824,8 @@ export type SecuritySeries = {
   // 扩展字段（只有股票、且回填过时才有），与 dates 对齐
   open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; volume?: (number | null)[]
   peTtm?: (number | null)[]; pb?: (number | null)[]; totalMv?: (number | null)[]; floatMv?: (number | null)[]; extFrom?: string
+  /** 成交额（元），与 dates 对齐，没有的日子为 null（v7 K1：K 线悬停信息框用）。 */
+  amount?: (number | null)[]
 }
 
 export type QuoteLevel = { price: number; vol: number }
