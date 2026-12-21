@@ -1,6 +1,6 @@
 # 外部进程插件协议（v1 / v2）与插件源规范
 
-> 2026-12-18 更新。外部插件是独立的子进程，通过**标准输入输出上按行分隔的 JSON-RPC 2.0** 与宿主通信。
+> 2026-12-21 更新（v8：`market_source` 新增 4 个能力）。外部插件是独立的子进程，通过**标准输入输出上按行分隔的 JSON-RPC 2.0** 与宿主通信。
 > 协议有两个版本：**v1**（现有插件，清单不写 `protocolVersion`）和 **v2**（清单写 `protocolVersion: 2`）。v1 插件不用改一行就能继续用；v2 能力全部是“声明了才调用”。
 > **方法、参数与返回值以 JSON Schema 为准**：[`plugin-protocol/schema/`](plugin-protocol/schema/README.md)。主仓库测试会把 Schema 的示例解码进宿主的 Go 结构体（不允许未知字段），插件仓库 CI 比对两边 Schema 的哈希；本文只写 Schema 表达不了的约定（握手、错误码怎么处理、宿主怎么调用、口径）。
 > 安装、升级、回滚、签名与排障见 [deploy.md 第 9 节](deploy.md#9-插件)。
@@ -209,6 +209,12 @@ v1 类型（除 `news_source` 外）没有 Schema，字段以宿主代码 `inter
 | `bars.intraday` | `bars.intraday` | 看盘页分时与 5 分钟 K，按需请求、不入库 |
 | `corporate.actions` | `actions` | 跟日线一起取，拆股记成除权乘数，读盘与回测按拆股前复权 |
 | `fundamentals.snapshot` | `fundamentals` | 宿主暂不调用（预留给美股估值） |
+| `events.upcoming` | `events` | v8 新增。批量查近期财报日（交易所当地日期、是否预估、盘前 `bmo` / 盘后 `amc`）。宿主侧的调用方随 v8 后续包接入 |
+| `estimates.snapshot` | `estimates` | v8 新增。批量查分析师一致预期（EPS、营收、评级分布、目标价；预期和目标价各自带币种）。调用方同上 |
+| `news.list` | `news` | v8 新增。单只股票的资讯，上游原样交回，**插件不做相关性过滤**（过滤在宿主，可带上游标注的 `mentions`）。不进宿主资讯流、分级、推送和铃铛。调用方同上 |
+| `financials.quarterly` | `financials` | v8 新增。单只股票的单季（`Q`）与全年（`FY`）财务，分不清的不返回。调用方同上 |
+
+**只加能力，不升协议版本。** 给 `market_source` 加方法时只新增可选能力，已有方法的字段一个都不改，协议版本仍是 2，插件的 `minHostVersion` 不用抬。能力是“声明了才调用”，所以四种搭配都不出错：新主程序配老插件（没声明新能力）→ 宿主不调用，返回“不支持”，对应的块不出现；老主程序配新插件 → 老主程序不认识新能力名（协商只去空、去重、限长，不按名单过滤），不调用，其余照旧。契约测试见 `internal/plugin/ext/market_v8_test.go`。
 
 参数与返回见 [`market_source.schema.json`](plugin-protocol/schema/market_source.schema.json)。`us-market` 的上游路由、延迟判断与代码换算见插件仓库的 [`plugins/us-market/README.md`](https://github.com/mistquay/market-thermometer-plugins/blob/main/plugins/us-market/README.md)。
 
@@ -220,6 +226,14 @@ v1 类型（除 `news_source` 外）没有 Schema，字段以宿主代码 `inter
 - 宿主校验：开高低收与报价价格为正的有限数，量额非负；日线和分钟 K 按时间排序、重复即整批拒绝、区间外的丢弃，高低价防御性夹紧；报价和估值的代码必须是请求过的且不重复；`pollHintSec` 夹在 3–300 秒；时区必须是 IANA 时区；字符串截断。条数上限：清单单页 20000、搜索 100、日线 20000、分钟 K 50000、日历 1200 天、公司行动 2000。
 - `securities.list` 分页：`nextCursor` 为空表示最后一页；宿主最多翻 50 页，游标重复即停止。
 - 实时报价先用轮询：宿主按 `pollHintSec` 调用 `quotes.snapshot`。推送式订阅要改进程模型，留到 v2.1。每条报价要如实给出 `delayed` 与 `delaySec`。
+
+v8 新增四个方法的口径与校验：
+
+- **先答缓存。** 插件进程同一时间只处理一个请求，慢请求会挡住 `quotes.snapshot`。四个新方法有没过期的缓存就立即返回，单次不超过 3 秒；`news.list`、`financials.quarterly` 没有缓存时现取，3 秒内取不到回 `-32003`。建议缓存时长：财报日和一致预期 12 小时，资讯 10 分钟，季度财务 7 天。
+- **批量方法按代码说明状态。** `events.upcoming`、`estimates.snapshot` 的结果除 `items` 外还有 `none`（查过了、本来就没有，如 ETF、指数）、`pending`（还没取到，已排进插件后台队列）、`failed`（取失败，每条带 `reason` 和 `at`）。请求里的每个代码必须恰好落在这四者之一。宿主校验：返回没请求过的代码、同一代码出现在两处时整批拒绝；某个代码哪儿都没有，或它在 `items` 里的条目全部不合法被丢掉时，宿主把它记进 `failed`——财报日是安全类信息，取不到不能悄悄变成“没有财报”。
+- **时间和单位。** `events.upcoming` 的 `date` / `dateEnd` 是交易所当地日期（美股是美东日期）；`asOf`、`failed[].at` 是 RFC3339 UTC；`news.list` 的 `publishedAt` 是 Unix 毫秒（秒级的宿主按秒换算）。金额是金额本身（不是“亿”），按返回的币种：一致预期的 EPS 和营收按 `currency`，目标价按 `targetCurrency`（如 BABA 前者 CNY、后者 USD，宿主不猜）；季度财务按 `currency`。同比、ROE、毛利率按百分数（11.7 表示 11.7%），单季 ROE 不年化。`financials.quarterly` 的 `limit` 是 Q 与 FY 合计的行数，按报告期从新到旧。
+- **不可信输入。** 数值必须有限，缺的字段是 `null` 不是 0；日期必须是 `YYYY-MM-DD`；`type` 只收 `earnings`、`timing` 只收 `bmo` / `amc` / 空串、`periodType` 只收 `Q` / `FY`，其余丢掉这一条；给了预估区间（`dateEnd`）的一律按预估处理；同一报告期、同一类型的财务出现两行时两行都丢（多半是单季和累计混了，不猜）；资讯标题去控制字符后截到 200 字，链接只放行 http/https，`mentions` 只留格式合法的代码；回来的代码必须是请求过的。条数上限：财报日每只 4 条，一致预期每只 1 条，资讯 30 条，季度财务 12 行。
+- **错误码沿用 §5。** `-32601` / `-32004` 当作“该来源不提供”；`-32002` 按方法记 24 小时。注意 `-32029` 冷却和 `-32003` 连续 5 次后的冷却目前是**整个插件进程共用**的：新方法的上游（Yahoo、东财）限流或连续不可用时，同一进程的 `quotes.snapshot` 也会进冷却（契约测试 `TestMarketV8CooldownIsProcessWide` 记录了这个现状）。
 
 ### 8.4 `dataset_source`（v2：宿主定义结构的专题数据集）
 

@@ -480,6 +480,361 @@ func (s *marketSource) Fundamentals(ctx context.Context, market string, symbols 
 	return res.Items, nil
 }
 
+// ---- v8-G0：财报日、一致预期、个股资讯、季度财务 ----
+//
+// 只扩不改：协议版本仍是 2，能力没声明时不调用（老插件 0.1.1 → ds.ErrNotSupported，老主程序不认识新能力名 → 不调用）。
+// 校验口径同上：数值必须有限，日期 YYYY-MM-DD，timing / periodType 只收枚举值（其余丢掉这一条），
+// 标题截到 200 字、链接只收 http/https，条数有上限，回来的代码必须是请求过的。
+
+const (
+	maxEventsPerSymbol   = 4
+	maxMarketNews        = 30
+	defaultMarketNews    = 20
+	maxMarketNewsTitle   = 200
+	maxFinancialRows     = 12
+	defaultFinancialRows = 8
+	maxRatingCount       = 100000
+	maxMentions          = 20
+)
+
+var langRE = regexp.MustCompile(`^[a-z]{2,3}$`)
+
+func (s *marketSource) Events(ctx context.Context, market string, symbols []string) (ds.MarketEvents, error) {
+	if err := s.prepare(ctx, market, ds.MarketCapEvents); err != nil {
+		return ds.MarketEvents{}, err
+	}
+	req, err := s.requestSymbols(symbols)
+	if err != nil {
+		return ds.MarketEvents{}, err
+	}
+	var res ds.MarketEvents
+	if err := s.call(ctx, market, ds.MarketCapEvents, "events.upcoming", map[string]any{"market": market, "symbols": req}, &res); err != nil {
+		return ds.MarketEvents{}, err
+	}
+	if err := cleanEvents(req, &res, clock()); err != nil {
+		return ds.MarketEvents{}, s.invalid("events.upcoming", err)
+	}
+	return res, nil
+}
+
+// cleanEvents 逐条校验财报日；不合法的条目丢掉，丢完一条不剩的代码记进 failed（不能悄悄变成“没有财报”）。
+func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error {
+	if len(res.Items) > maxEventsPerSymbol*len(requested) {
+		return fmt.Errorf("返回 %d 条，超过上限（每只 %d 条）", len(res.Items), maxEventsPerSymbol)
+	}
+	raw := map[string]bool{}       // items 里出现过的代码（清洗前）
+	dropped := map[string]string{} // 代码 → 丢掉的原因
+	count := map[string]int{}
+	seen := map[string]bool{}
+	out := make([]ds.MarketEvent, 0, len(res.Items))
+	for _, e := range res.Items {
+		if !slices.Contains(requested, e.Symbol) {
+			return fmt.Errorf("返回了没有请求的代码 %q", truncate(e.Symbol, 40))
+		}
+		raw[e.Symbol] = true
+		if count[e.Symbol]++; count[e.Symbol] > maxEventsPerSymbol {
+			return fmt.Errorf("%s 返回超过 %d 条", e.Symbol, maxEventsPerSymbol)
+		}
+		if reason := cleanEvent(&e); reason != "" {
+			dropped[e.Symbol] = reason
+			continue
+		}
+		key := e.Symbol + "|" + e.Type + "|" + e.Date
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, e)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Date != out[j].Date {
+			return out[i].Date < out[j].Date
+		}
+		return out[i].Symbol < out[j].Symbol
+	})
+	res.Items = out
+	kept := map[string]bool{}
+	for _, e := range out {
+		kept[e.Symbol] = true
+	}
+	return cleanBatchStatus(requested, &res.MarketBatchStatus, raw, kept, dropped, now)
+}
+
+// cleanEvent 校验并清洗一条事件，返回丢弃原因（空串表示保留）。
+func cleanEvent(e *ds.MarketEvent) string {
+	if e.Type != ds.MarketEventEarnings {
+		return fmt.Sprintf("事件类型 %q 不认识", truncate(e.Type, 20))
+	}
+	if !validDate(e.Date) {
+		return fmt.Sprintf("日期 %q 格式应为 YYYY-MM-DD", truncate(e.Date, 20))
+	}
+	switch {
+	case e.DateEnd == "" || e.DateEnd == e.Date:
+		e.DateEnd = ""
+	case !validDate(e.DateEnd) || e.DateEnd < e.Date:
+		return fmt.Sprintf("预估区间 %s–%s 不合法", e.Date, truncate(e.DateEnd, 20))
+	default:
+		e.Estimated = true // 给的是区间，日期一定还没确认
+	}
+	switch e.Timing {
+	case "", ds.EarningsBeforeOpen, ds.EarningsAfterClose:
+	default:
+		return fmt.Sprintf("timing %q 不合法", truncate(e.Timing, 20))
+	}
+	e.AsOf = cleanRFC3339(e.AsOf)
+	e.Source = truncate(cleanText(e.Source), 40)
+	return ""
+}
+
+func (s *marketSource) Estimates(ctx context.Context, market string, symbols []string) (ds.MarketEstimates, error) {
+	if err := s.prepare(ctx, market, ds.MarketCapEstimates); err != nil {
+		return ds.MarketEstimates{}, err
+	}
+	req, err := s.requestSymbols(symbols)
+	if err != nil {
+		return ds.MarketEstimates{}, err
+	}
+	var res ds.MarketEstimates
+	if err := s.call(ctx, market, ds.MarketCapEstimates, "estimates.snapshot", map[string]any{"market": market, "symbols": req}, &res); err != nil {
+		return ds.MarketEstimates{}, err
+	}
+	if err := cleanEstimates(req, &res, clock()); err != nil {
+		return ds.MarketEstimates{}, s.invalid("estimates.snapshot", err)
+	}
+	return res, nil
+}
+
+func cleanEstimates(requested []string, res *ds.MarketEstimates, now time.Time) error {
+	if len(res.Items) > len(requested) {
+		return fmt.Errorf("返回 %d 条，多于请求的 %d 只", len(res.Items), len(requested))
+	}
+	raw := map[string]bool{}
+	for i := range res.Items {
+		e := &res.Items[i]
+		if !slices.Contains(requested, e.Symbol) || raw[e.Symbol] {
+			return fmt.Errorf("代码 %q 没有请求或重复", truncate(e.Symbol, 40))
+		}
+		raw[e.Symbol] = true
+		if e.Period != "" && !validDate(e.Period) {
+			e.Period = ""
+		}
+		for _, v := range []**float64{&e.EpsEstimate, &e.RevenueEstimate} {
+			if *v != nil && !finite(**v) {
+				*v = nil
+			}
+		}
+		for _, v := range []**float64{&e.TargetMean, &e.TargetHigh, &e.TargetLow} {
+			if *v != nil && !positive(**v) {
+				*v = nil
+			}
+		}
+		if e.Currency != "" && !currencyRE.MatchString(e.Currency) {
+			e.Currency = ""
+		}
+		if e.TargetCurrency != "" && !currencyRE.MatchString(e.TargetCurrency) {
+			e.TargetCurrency = ""
+		}
+		if r := e.Ratings; r != nil {
+			total, bad := 0, false
+			for _, n := range []int{r.StrongBuy, r.Buy, r.Hold, r.Sell, r.StrongSell} {
+				bad = bad || n < 0 || n > maxRatingCount
+				total += n
+			}
+			if bad || total == 0 {
+				e.Ratings = nil
+			}
+		}
+		e.AsOf = cleanRFC3339(e.AsOf)
+		e.Source = truncate(cleanText(e.Source), 40)
+	}
+	return cleanBatchStatus(requested, &res.MarketBatchStatus, raw, raw, nil, now)
+}
+
+// cleanBatchStatus 校验 none / pending / failed，保证请求里的每个代码恰好落在 items、none、pending、failed 四者之一：
+// 没请求过的代码、同一代码出现在两处 → 整批拒绝；哪儿都没有的、或在 items 里的条目全被丢掉的 → 宿主记进 failed。
+// raw 是 items 里出现过的代码（清洗前），kept 是清洗后还留在 items 里的，dropped 是丢掉条目的原因。
+func cleanBatchStatus(requested []string, st *ds.MarketBatchStatus, raw, kept map[string]bool, dropped map[string]string, now time.Time) error {
+	where := map[string]string{}
+	for sym := range raw {
+		where[sym] = "items"
+	}
+	claim := func(sym, list string) error {
+		if !slices.Contains(requested, sym) {
+			return fmt.Errorf("%s 里有没有请求的代码 %q", list, truncate(sym, 40))
+		}
+		if prev, ok := where[sym]; ok {
+			return fmt.Errorf("代码 %s 同时出现在 %s 和 %s", sym, prev, list)
+		}
+		where[sym] = list
+		return nil
+	}
+	for _, sym := range st.None {
+		if err := claim(sym, "none"); err != nil {
+			return err
+		}
+	}
+	for _, sym := range st.Pending {
+		if err := claim(sym, "pending"); err != nil {
+			return err
+		}
+	}
+	for i := range st.Failed {
+		f := &st.Failed[i]
+		if err := claim(f.Symbol, "failed"); err != nil {
+			return err
+		}
+		f.Reason = truncate(orDefault(cleanText(f.Reason), "插件没有说明原因"), 200)
+		f.At = cleanRFC3339(f.At)
+	}
+	for _, sym := range requested {
+		switch {
+		case kept[sym]:
+		case dropped[sym] != "":
+			st.Failed = append(st.Failed, ds.MarketFetchFailure{Symbol: sym, Reason: truncate("插件返回的数据不合法："+dropped[sym], 200), At: now.UTC().Format(time.RFC3339)})
+		case where[sym] == "":
+			st.Failed = append(st.Failed, ds.MarketFetchFailure{Symbol: sym, Reason: "插件没有回报这只", At: now.UTC().Format(time.RFC3339)})
+		}
+	}
+	return nil
+}
+
+func (s *marketSource) News(ctx context.Context, market, symbol string, limit int) (ds.MarketNews, error) {
+	if !symbolRE.MatchString(symbol) {
+		return ds.MarketNews{}, fmt.Errorf("代码 %q 不合法", truncate(symbol, 40))
+	}
+	if limit <= 0 {
+		limit = defaultMarketNews
+	}
+	limit = min(limit, maxMarketNews)
+	var res ds.MarketNews
+	if err := s.call(ctx, market, ds.MarketCapNews, "news.list", map[string]any{"market": market, "symbol": symbol, "limit": limit}, &res); err != nil {
+		return ds.MarketNews{}, err
+	}
+	if err := cleanMarketNews(symbol, limit, &res); err != nil {
+		return ds.MarketNews{}, s.invalid("news.list", err)
+	}
+	return res, nil
+}
+
+// cleanMarketNews 把资讯当不可信内容清洗：去控制字符、标题截到 200 字、链接只收 http/https、按 id 去重、按发布时间从新到旧，最多 limit 条。
+func cleanMarketNews(symbol string, limit int, res *ds.MarketNews) error {
+	if len(res.Items) > maxMarketNews {
+		return fmt.Errorf("返回 %d 条，超过上限 %d", len(res.Items), maxMarketNews)
+	}
+	if q := res.Query.Symbol; q != "" && q != symbol {
+		return fmt.Errorf("query 里的代码 %q 不是请求的 %s", truncate(q, 40), symbol)
+	}
+	res.Query.NameCn = truncate(cleanText(res.Query.NameCn), 100)
+	out := make([]ds.MarketNewsItem, 0, len(res.Items))
+	seen := map[string]bool{}
+	for _, n := range res.Items {
+		n.ID = truncate(cleanText(n.ID), 200)
+		n.Title = truncate(cleanText(n.Title), maxMarketNewsTitle)
+		if n.ID == "" || n.Title == "" || seen[n.ID] {
+			continue
+		}
+		if n.PublishedAt > 0 && n.PublishedAt < 1e12 { // 秒级时间戳按秒换算（与 news_source 一致）
+			n.PublishedAt *= 1000
+		}
+		if n.PublishedAt <= 0 {
+			continue
+		}
+		seen[n.ID] = true
+		n.URL = safeHTTPURL(n.URL)
+		n.Source = truncate(cleanText(n.Source), 40)
+		if n.Lang = strings.ToLower(strings.TrimSpace(n.Lang)); !langRE.MatchString(n.Lang) {
+			n.Lang = ""
+		}
+		n.Mentions = cleanMentions(n.Mentions)
+		out = append(out, n)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].PublishedAt > out[j].PublishedAt })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	res.Items = out
+	return nil
+}
+
+// cleanMentions 只留格式合法的代码，去重，最多 maxMentions 个。
+func cleanMentions(in []string) []string {
+	var out []string
+	for _, m := range in {
+		if m = strings.TrimSpace(m); symbolRE.MatchString(m) && !slices.Contains(out, m) && len(out) < maxMentions {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// cleanRFC3339 把时间统一成 RFC3339 UTC；不合法的清空（不当作“刚刚”）。
+func cleanRFC3339(s string) string {
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(s))
+	if err != nil {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func (s *marketSource) Financials(ctx context.Context, market, symbol string, limit int) ([]ds.MarketFinancial, error) {
+	if !symbolRE.MatchString(symbol) {
+		return nil, fmt.Errorf("代码 %q 不合法", truncate(symbol, 40))
+	}
+	if limit <= 0 {
+		limit = defaultFinancialRows
+	}
+	limit = min(limit, maxFinancialRows)
+	var res struct {
+		Items []ds.MarketFinancial `json:"items"`
+	}
+	if err := s.call(ctx, market, ds.MarketCapFinancials, "financials.quarterly", map[string]any{"market": market, "symbol": symbol, "limit": limit}, &res); err != nil {
+		return nil, err
+	}
+	out, err := cleanFinancials(limit, res.Items)
+	if err != nil {
+		return nil, s.invalid("financials.quarterly", err)
+	}
+	return out, nil
+}
+
+// cleanFinancials 丢掉日期不对或分不清单季 / 全年的行；同一报告期、同一类型出现两行（多半是单季和累计混了）时两行都丢，不猜。
+// 按报告期从新到旧（同期单季在前），最多 limit 行。
+func cleanFinancials(limit int, in []ds.MarketFinancial) ([]ds.MarketFinancial, error) {
+	if len(in) > maxFinancialRows {
+		return nil, fmt.Errorf("返回 %d 行，超过上限 %d", len(in), maxFinancialRows)
+	}
+	count := map[string]int{}
+	for _, f := range in {
+		count[f.PeriodEnd+"|"+f.PeriodType]++
+	}
+	out := make([]ds.MarketFinancial, 0, len(in))
+	for _, f := range in {
+		if !validDate(f.PeriodEnd) || f.PeriodType != ds.PeriodQuarter && f.PeriodType != ds.PeriodFY || count[f.PeriodEnd+"|"+f.PeriodType] > 1 {
+			continue
+		}
+		for _, v := range []**float64{&f.Revenue, &f.RevenueYoY, &f.NetIncome, &f.NetIncomeYoY, &f.EPS, &f.ROE, &f.GrossMargin} {
+			if *v != nil && !finite(**v) {
+				*v = nil
+			}
+		}
+		if f.Currency != "" && !currencyRE.MatchString(f.Currency) {
+			f.Currency = ""
+		}
+		f.Source = truncate(cleanText(f.Source), 40)
+		out = append(out, f)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].PeriodEnd != out[j].PeriodEnd {
+			return out[i].PeriodEnd > out[j].PeriodEnd
+		}
+		return out[i].PeriodType == ds.PeriodQuarter && out[j].PeriodType == ds.PeriodFY
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // cleanOHLC 要求开高低收为正的有限数、量额为非负有限数，并防御性夹紧高低价（high ≥ max(open, close)，low ≤ min(open, close)）。
 func cleanOHLC(o, h, l, c *float64, v, amount float64) error {
 	for _, x := range []float64{*o, *h, *l, *c} {
