@@ -51,6 +51,10 @@ func TestNewsNotifyDeriveAndNormalize(t *testing.T) {
 	if norm.Thresholds["macro"] != 3 || norm.Thresholds["industry"] != 0 || norm.Thresholds["announcement"] != 2 || norm.PerMinute != 10 || !*norm.MineBoost {
 		t.Fatalf("normalized=%+v", norm)
 	}
+	// v7 N1：0 = 不限制（默认值），负数也按不限制，不再被改回 3。
+	if DefaultNewsNotify().PerMinute != 0 || (NewsNotify{}).Normalized().PerMinute != 0 || (NewsNotify{PerMinute: -2}).Normalized().PerMinute != 0 || (NewsNotify{PerMinute: 3}).Normalized().PerMinute != 3 {
+		t.Fatal("perMinute 0 应表示不限制，且是默认值")
+	}
 	c := Default()
 	c.News.Notify = NewsNotify{}
 	c.News.Push = NewsPush{Enabled: true, MinImportance: 2, WatchedMinImportance: 1}

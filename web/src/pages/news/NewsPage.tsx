@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ExternalLink, Search, Settings2 } from 'lucide-react'
+import { ArrowUp, ExternalLink, Search, Settings2, X } from 'lucide-react'
 import { api, type NewsAIResp, type NewsItemWithAI } from '../../api'
 import { bjClock, bjDateTime } from '../../fmt'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
@@ -21,7 +21,8 @@ import { NewsAIDigest } from './NewsAIDigest'
 import { TodayTopStrip } from './TodayTopStrip'
 import { HelpTip } from '../../ui/HelpTip'
 import { trackShort } from './newsAIModel'
-import { LEVEL_OPTIONS, changeText, groupByTime, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
+import { LEVEL_OPTIONS, canMergeNow, changeText, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
+import { useNewsPrefs } from '../../hooks/useNewsPrefs'
 import './news.css'
 
 /**
@@ -128,7 +129,15 @@ function NewsFeed() {
   const [error, setError] = useState('')
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
+  // 新到的资讯：关掉“自动刷新新资讯”时累计条数（点小条重新加载）；打开时，列表在顶部就直接并入，
+  // 往下翻看时只累计条数（pending，浮在列表上方的小条），回到顶部或点小条再并入，阅读位置不动。
   const [fresh, setFresh] = useState(0)
+  const [pending, setPending] = useState(0)
+  const [highlight, setHighlight] = useState<ReadonlySet<string>>(() => new Set())
+  // 没有显式选中时右侧显示的那一条：并入新资讯前钉住，避免详情跟着换成新来的第一条（v7 N1）。
+  const [pinned, setPinned] = useState('')
+  const [prefs] = useNewsPrefs()
+  const autoRefresh = prefs.autoRefresh
   const [detailItem, setDetailItem] = useState<NewsItemWithAI | null>(null)
   // v4 P10：资讯 AI 是否生效与方向判断战绩（摘要位、3 件事、列表方向标签共用，进页读一次）。
   // 读不到时摘要位按规则版显示。
@@ -187,6 +196,8 @@ function NewsFeed() {
     }
     setError('')
     setFresh(0)
+    setPending(0)
+    setPinned('')
     try {
       const data = await api.news(requestOptions())
       if (gen !== generation.current) return
@@ -205,6 +216,8 @@ function NewsFeed() {
   // 已读状态变了（本页、铃铛或通知里标记）：静默刷新当前页的 read 标记，不打断阅读位置。
   const firstRead = useRef(true)
   useEffect(() => { itemCount.current = items.length }, [items.length])
+  const itemsRef = useRef(items)
+  useEffect(() => { itemsRef.current = items }, [items])
   useEffect(() => {
     if (firstRead.current) { firstRead.current = false; return }
     const gen = generation.current
@@ -230,17 +243,62 @@ function NewsFeed() {
     } finally { setLoadingMore(false) }
   }
 
-  // 新到的资讯只提示条数，点一下再刷新（不让列表在阅读时跳动）。
-  useEffect(() => subscribe(item => {
-    const current = routeRef.current
-    if (current.level && item.importance < current.level) return
-    if (current.category === 'mine' && !item.mine) return
-    if (current.category !== 'all' && current.category !== 'mine' && item.category !== current.category) return
-    setFresh(value => value + 1)
-  }), [subscribe])
-
   // 没有显式选中时右侧默认显示第一条（只显示，不标已读，地址也不变）；J/K、M 和行高亮都按这个“生效的选中”走。
-  const selectedID = route.id || items[0]?.id || ''
+  // 自动并入新资讯后仍显示并入前的那一条（pinned），不会自己换成新来的第一条。
+  const selectedID = effectiveSelection(route.id, pinned, items.map(item => item.id))
+  const selectedRef = useRef(selectedID)
+  useEffect(() => { selectedRef.current = selectedID }, [selectedID])
+
+  // v7 N1：新资讯自动并入。重拉首页（服务端按当前搜索、来源、未读与同簇折叠过滤）后只把新事件插到最前面并短暂高亮；
+  // 列表不在顶部时不插入，只累计条数，回到顶部或点浮出的小条再并入，所以往下翻看时列表不会跳。
+  const merging = useRef(false)
+  const mergeTimer = useRef<number | null>(null)
+  const highlightTimer = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (mergeTimer.current !== null) window.clearTimeout(mergeTimer.current)
+    if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current)
+  }, [])
+  const atTop = useCallback(() => canMergeNow(listRef.current?.scrollTop ?? 0), [])
+  const mergeNow = useCallback(async () => {
+    if (merging.current) return
+    merging.current = true
+    const gen = generation.current
+    try {
+      const head = await api.news({ ...requestRef.current(), limit: PAGE })
+      if (gen !== generation.current) return
+      if (!atTop()) { setPending(value => Math.max(value, 1)); return }
+      const { items: merged, added } = mergeHead(itemsRef.current, head)
+      setPending(0)
+      if (added.length === 0) return
+      itemsRef.current = merged
+      setItems(merged)
+      if (!routeRef.current.id) setPinned(current => current || selectedRef.current)
+      setHighlight(new Set(added))
+      if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current)
+      highlightTimer.current = window.setTimeout(() => { highlightTimer.current = null; setHighlight(new Set()) }, 6000)
+    } catch { /* 并入失败时下次新资讯到达再试 */ } finally { merging.current = false }
+  }, [atTop])
+  // 一波资讯接连到达时合并成一次重拉。
+  const scheduleMerge = useCallback(() => {
+    if (mergeTimer.current !== null) return
+    mergeTimer.current = window.setTimeout(() => { mergeTimer.current = null; void mergeNow() }, 1200)
+  }, [mergeNow])
+  const autoRefreshRef = useRef(autoRefresh)
+  useEffect(() => { autoRefreshRef.current = autoRefresh }, [autoRefresh])
+
+  useEffect(() => subscribe(item => {
+    if (!matchesFeed(routeRef.current, item)) return
+    // 关掉自动刷新：沿用“有 N 条新资讯 · 点击刷新”。
+    if (!autoRefreshRef.current) { setFresh(value => value + 1); return }
+    if (atTop()) scheduleMerge()
+    else setPending(value => value + 1)
+  }), [subscribe, atTop, scheduleMerge])
+  // 往下翻看时累计的新资讯：滚回顶部时并入。
+  const onListScroll = useCallback(() => { if (pending > 0 && atTop()) scheduleMerge() }, [pending, atTop, scheduleMerge])
+  const jumpToFresh = () => {
+    listRef.current?.scrollTo({ top: 0 })
+    void mergeNow()
+  }
   const selected = useMemo(() => items.find(item => item.id === selectedID) ?? (detailItem?.id === selectedID ? detailItem : null), [items, selectedID, detailItem])
   // 深链打开的资讯不在当前列表里：按 id 单独取。
   useEffect(() => {
@@ -359,15 +417,23 @@ function NewsFeed() {
             <button type="button" className="btn btn-ghost ml-auto h-6 px-2 text-[11px]" disabled={(unreadOf(route.category)?.unread ?? 0) === 0} onClick={() => { void markAllRead(route.category) }}>全部标为已读</button>
             <HelpTip helpKey="news-list" label="资讯列表" />
           </header>
-          {fresh > 0 && <button type="button" className="news-fresh" onClick={() => { void load() }}>有 {fresh} 条新资讯 · 点击刷新</button>}
-          <div ref={listRef} className="news-list-body">
+          {/* v7 N1：新资讯提示浮在列表上方（不占位，出现、消失时列表不移动），可关掉。 */}
+          {(fresh > 0 || (autoRefresh && pending > 0)) && (
+            <div className="news-fresh" role="status" data-news-fresh={fresh > 0 ? 'manual' : 'auto'}>
+              {fresh > 0
+                ? <button type="button" className="news-fresh-btn" onClick={() => { void load() }}>有 {fresh} 条新资讯 · 点击刷新</button>
+                : <button type="button" className="news-fresh-btn" onClick={jumpToFresh}><ArrowUp className="h-3 w-3" aria-hidden />{pending} 条新资讯 · 回到顶部</button>}
+              <button type="button" className="news-fresh-close" aria-label="关闭新资讯提示" onClick={() => { setFresh(0); setPending(0) }}><X className="h-3 w-3" aria-hidden /></button>
+            </div>
+          )}
+          <div ref={listRef} className="news-list-body" onScroll={onListScroll}>
             {loading && items.length === 0 ? <LoadingState rows={6} label="正在加载资讯" className="p-3" />
               : error && items.length === 0 ? <ErrorState error={error} onRetry={() => { void load() }} className="m-3" />
                 : items.length === 0 ? <EmptyState className="m-3" title={route.unread ? '这里没有未读资讯' : route.q ? '没有找到相关资讯' : '这个分类暂时没有资讯'} hint={route.unread ? '最近 24 小时的资讯都读过了；更早的资讯自动算已读。' : route.q ? '换个关键词，或切到“全部”再搜。' : route.category === 'mine' ? '自选和持仓的公告、资讯会出现在这里；还没有自选时先去“自选与看盘”添加。' : '资讯每 20–120 秒采集一次，稍后再来看看。'} action={route.unread || route.q || route.level ? { label: '清除筛选', onClick: () => { setQuery(''); setRoute({ unread: false, q: '', level: 0, sources: [], id: '' }) } } : null} />
                   : groups.map(group => (
                     <div key={group.label}>
                       <div className="news-group">{group.label}</div>
-                      {group.items.map(item => <NewsRow key={item.id} item={item} selected={item.id === selectedID} quotes={quotes} ai={aiState} onSelect={() => select(item)} />)}
+                      {group.items.map(item => <NewsRow key={item.id} item={item} selected={item.id === selectedID} fresh={highlight.has(item.id)} quotes={quotes} ai={aiState} onSelect={() => select(item)} />)}
                     </div>
                   ))}
             {hasMore && items.length > 0 && <div className="p-3"><button type="button" className="btn btn-ghost h-7 text-xs" disabled={loadingMore} onClick={() => { void loadMore() }}>{loadingMore ? '加载中…' : '加载更早的资讯'}</button></div>}
@@ -389,12 +455,12 @@ function NewsFeed() {
   )
 }
 
-function NewsRow({ item, selected, quotes, ai, onSelect }: { item: NewsItemWithAI; selected: boolean; quotes: Record<string, Quote>; ai: NewsAIResp | null; onSelect: () => void }) {
+function NewsRow({ item, selected, fresh, quotes, ai, onSelect }: { item: NewsItemWithAI; selected: boolean; fresh?: boolean; quotes: Record<string, Quote>; ai: NewsAIResp | null; onSelect: () => void }) {
   const codes = item.codes.filter(code => /^\d{6}$/.test(code)).slice(0, 3)
   const count = sourceCount(item.sources, item.source)
   const text = newsHeadline(item)
   return (
-    <article className={`news-row ${selected ? 'on' : ''} ${item.read ? 'read' : ''}`} data-news-id={item.id} data-ux-block="news-item">
+    <article className={`news-row ${selected ? 'on' : ''} ${item.read ? 'read' : ''} ${fresh ? 'news-row-new' : ''}`} data-news-id={item.id} data-news-new={fresh ? '' : undefined} data-ux-block="news-item">
       <button type="button" className="news-row-main" aria-current={selected ? 'true' : undefined} onClick={onSelect}>
         <span className={`news-dot ${item.read ? '' : 'on'}`} aria-label={item.read ? '已读' : '未读'} />
         <time className="mono news-time">{hm(item.ts)}</time>

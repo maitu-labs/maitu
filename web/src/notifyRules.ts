@@ -40,6 +40,7 @@ export const THRESHOLD_OPTIONS: readonly { value: number; label: string }[] = [
 export type NewsNotifyConfig = {
   thresholds: Record<NotifyRowKey, number>
   mineBoost: boolean
+  /** 每分钟最多弹出几条；0 = 不限制（v7 N1 起的默认值，只保留同一事件只弹一次）。 */
   perMinute: number
   quietStart: string
   quietEnd: string
@@ -48,7 +49,7 @@ export type NewsNotifyConfig = {
 export const defaultNewsNotify: NewsNotifyConfig = {
   thresholds: { mine: 1, macro: 2, announcement: 2, industry: 3, overseas: 3, crypto: 0, market: 3 },
   mineBoost: true,
-  perMinute: 3,
+  perMinute: 0,
   quietStart: '',
   quietEnd: '',
 }
@@ -66,7 +67,7 @@ export function readNewsNotify(cfg: unknown): NewsNotifyConfig {
   return {
     thresholds,
     mineBoost: typeof raw?.mineBoost === 'boolean' ? raw.mineBoost : true,
-    perMinute: clampInt(raw?.perMinute, 1, 10, 3),
+    perMinute: clampInt(raw?.perMinute, 0, 10, defaultNewsNotify.perMinute),
     quietStart: typeof raw?.quietStart === 'string' ? raw.quietStart : '',
     quietEnd: typeof raw?.quietEnd === 'string' ? raw.quietEnd : '',
   }
@@ -120,8 +121,14 @@ export function toastSticky(importance: number): boolean {
 
 // ---- 去重与限频合并 ----
 
-/** 同一分类 60 秒内最多弹 1 条。 */
+/** 同一分类 60 秒内最多弹 1 条（只在设了每分钟上限时生效）。 */
 export const CATEGORY_GAP_MS = 60_000
+
+/** “每分钟最多弹出”的选项：0 = 不限制。 */
+export const PER_MINUTE_OPTIONS: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 8, 10]
+export function perMinuteLabel(perMinute: number): string {
+  return perMinute > 0 ? `${perMinute} 条` : '不限制'
+}
 
 export type NotifyLimiter = {
   /** 已弹出过的事件（同簇只弹一次）。 */
@@ -144,7 +151,8 @@ export type NotifyDecision =
 
 /**
  * 一条已达阈值的资讯怎么处理。会修改 limiter（记录弹出与已处理的簇）。
- * 规则：同簇只处理一次；同分类 60 秒最多 1 条；全局每分钟最多 perMinute 条；超出的合并。
+ * 规则：同簇只处理一次；设了上限（perMinute > 0）时同分类 60 秒最多 1 条、全局每分钟最多 perMinute 条，超出的合并；
+ * 不限制（perMinute <= 0）时只保留同簇去重（同一事件多个来源只更新“N 个来源”），其余全部单独弹出。
  */
 export function planNotify(limiter: NotifyLimiter, item: NotifyItem, now: number, perMinute: number): NotifyDecision {
   const key = clusterKey(item)
@@ -156,8 +164,10 @@ export function planNotify(limiter: NotifyLimiter, item: NotifyItem, now: number
   }
   limiter.recent = limiter.recent.filter(entry => now - entry.at < 60_000)
   const category = item.mine ? 'mine' : (item.category || 'market')
-  const sameCategory = limiter.recent.some(entry => entry.category === category && now - entry.at < CATEGORY_GAP_MS)
-  if (sameCategory || limiter.recent.length >= Math.max(1, perMinute)) return { action: 'merge', key }
+  if (perMinute > 0) {
+    const sameCategory = limiter.recent.some(entry => entry.category === category && now - entry.at < CATEGORY_GAP_MS)
+    if (sameCategory || limiter.recent.length >= perMinute) return { action: 'merge', key }
+  }
   limiter.recent.push({ at: now, category })
   return { action: 'pop', key }
 }

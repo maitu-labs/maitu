@@ -92,3 +92,61 @@ test('news tab: only tab=calendar opens the calendar, and each tab has its own a
   // 资讯分段改写地址时不带 tab（停留在资讯）。
   assert.doesNotMatch(newsRouteHash(parseNewsRoute([], 'tab=calendar&category=all', false)), /tab=/)
 })
+
+// ---- v7 N1：新资讯自动并入 ----
+
+test('auto refresh: new events go on top, known ones stay in place, older pages are kept', async () => {
+  const { mergeHead } = await import('./newsPageModel.ts')
+  const current = [{ id: 'b', clusterId: 'cb' }, { id: 'c' }, { id: 'old1' }, { id: 'old2' }]
+  const head = [{ id: 'n2' }, { id: 'n1', clusterId: 'cn1' }, { id: 'b2', clusterId: 'cb', sources: 2 }, { id: 'c' }]
+  const r = mergeHead(current, head)
+  assert.deepEqual(r.items.map(i => i.id), ['n2', 'n1', 'b2', 'c', 'old1', 'old2'], '新事件在前；同簇换了代表条目原位替换；已加载的更早资讯保留')
+  assert.deepEqual(r.added, ['n2', 'n1'])
+  // 没有新事件：列表原样返回（不触发重渲染、不跳动）。
+  const same = mergeHead(current, [{ id: 'b', clusterId: 'cb' }].map(() => current[0]))
+  assert.equal(same.items, current)
+  assert.deepEqual(same.added, [])
+  // 首页里重复的事件只保留一条。
+  assert.deepEqual(mergeHead([], [{ id: 'x', clusterId: 'k' }, { id: 'y', clusterId: 'k' }]).items.map(i => i.id), ['x'])
+})
+
+test('auto refresh: merges only at the top of the list; below that only the count floats (no jump)', async () => {
+  const { canMergeNow, AUTO_MERGE_TOP_PX } = await import('./newsPageModel.ts')
+  assert.equal(canMergeNow(0), true)
+  assert.equal(canMergeNow(AUTO_MERGE_TOP_PX), true)
+  assert.equal(canMergeNow(AUTO_MERGE_TOP_PX + 1), false)
+  assert.equal(canMergeNow(800), false)
+})
+
+test('auto refresh: the detail on the right keeps showing what it showed before new items arrived', async () => {
+  const { effectiveSelection } = await import('./newsPageModel.ts')
+  // 没有显式选中：默认第一条。
+  assert.equal(effectiveSelection('', '', ['a', 'b']), 'a')
+  // 并入 n1 之前显示的是 a（钉住）：并入后仍显示 a，不会换成新来的 n1。
+  assert.equal(effectiveSelection('', 'a', ['n1', 'a', 'b']), 'a')
+  // 显式选中优先；钉住的那条不在列表里了就回到第一条。
+  assert.equal(effectiveSelection('b', 'a', ['n1', 'a', 'b']), 'b')
+  assert.equal(effectiveSelection('', 'gone', ['n1', 'a']), 'n1')
+  assert.equal(effectiveSelection('', '', []), '')
+})
+
+test('auto refresh: live items are matched against the current category and level', async () => {
+  const { matchesFeed } = await import('./newsPageModel.ts')
+  assert.equal(matchesFeed({ category: 'all', level: 0 }, { category: 'macro', importance: 0 }), true)
+  assert.equal(matchesFeed({ category: 'all', level: 2 }, { category: 'macro', importance: 1 }), false)
+  assert.equal(matchesFeed({ category: 'mine', level: 0 }, { category: 'macro', importance: 2, mine: true }), true)
+  assert.equal(matchesFeed({ category: 'mine', level: 0 }, { category: 'macro', importance: 2 }), false)
+  assert.equal(matchesFeed({ category: 'macro', level: 0 }, { category: 'industry', importance: 2 }), false)
+  assert.equal(matchesFeed({ category: 'macro', level: 0 }, { category: 'macro', importance: 2 }), true)
+})
+
+test('new-news hints float over the list (absolute) and never push the list down', async () => {
+  const { readFileSync } = await import('node:fs')
+  const css = readFileSync(new URL('./news.css', import.meta.url), 'utf8')
+  assert.match(css, /\.news-list \{[^}]*position: relative;/)
+  assert.match(css, /\.news-fresh \{[^}]*position: absolute;/)
+  assert.match(css, /\.news-row-new \{/)
+  const page = readFileSync(new URL('./NewsPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /有 \{fresh\} 条新资讯 · 点击刷新/, '关掉自动刷新时沿用点击刷新')
+  assert.match(page, /aria-label="关闭新资讯提示"/, '悬浮提示可以关掉')
+})

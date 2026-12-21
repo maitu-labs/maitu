@@ -127,15 +127,19 @@
   .sys-menu-hint { margin-left: auto; color: var(--ink-3); font-size: 11px; }
   .sys-menu-count { margin-left: auto; padding: 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-size: 11px; font-weight: 600; }
 
-  /* ---------- 紧急资讯条（方案 5.2）：顶栏正下方偏右滑出，34px 单行，3 秒后收进消息中心 ---------- */
-  /* 占位在顶栏与页面之间（不是浮层）：出现时页面下移一行，不盖住市场带、逐笔成交等任何内容；吸顶在顶栏下面。 */
+  /* ---------- 紧急资讯条（方案 5.2）：顶栏正下方滑出，34px 单行，3 秒后收进消息中心 ---------- */
+  /* v7 N1（主人 2026-12-21）：改为悬浮层（position: fixed，不占文档流），出现、消失时页面任何元素都不移动。
+     水平居中：页头左边是标题、右边是操作按钮，右上角（top-16 right-4）是设置撤销等轻提示，中段通常是空的；
+     层级低于顶栏（30），顶栏的下拉菜单盖在它上面；外层不接收点击，只有条本身可点、可关。 */
   .notify-bar-row {
-    position: sticky;
-    top: 48px;
+    position: fixed;
+    top: 52px;
+    left: 0;
+    right: 0;
     z-index: 29;
     display: flex;
-    justify-content: flex-end;
-    padding: 4px 16px 2px;
+    justify-content: center;
+    padding: 0 16px;
     pointer-events: none;
   }
   .notify-bar {
@@ -183,7 +187,7 @@
   .notify-bar-timer.paused { animation-play-state: paused; }
   @keyframes notify-bar-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
   @keyframes notify-bar-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-  @media (max-width: 639px) { .notify-bar-row { padding: 4px 8px 2px; } }
+  @media (max-width: 639px) { .notify-bar-row { padding: 0 8px; } }
 
   /* ---------- ⌘K：市场过滤与试搜芯片（方案 5.4） ---------- */
   .palette-markets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--ink-3); }
