@@ -308,3 +308,29 @@ export function editorCollapsed(v: DraftVersion | undefined): boolean {
   const spec = v.spec as CustomSpec
   return spec.buyRules.length === 0 && spec.sellRules.length === 0
 }
+
+/** v7-W5：挑刺建议最多几条、每条最长多少字（服务端提示词要求最多 3 条、每条不超过 40 字，这里留余量）。 */
+export const REVIEW_SUGGESTIONS_MAX = 3
+export const REVIEW_SUGGESTION_MAX_CHARS = 80
+
+/**
+ * v7-W5：从 AI 挑刺回复里取“修改建议”一节的条目，每条做成一个“按这条改”按钮（等于把这句话填进“再改一句”并提交）。
+ * 回复是不可信文本：只取这一节以“- ”“* ”“1. ”开头的行，去掉 Markdown 记号，纯文本显示；“暂无”、空行、过长的丢掉，最多 3 条。
+ * 交给“再改一句”后仍走草稿接口（规则解析 → 模型 → 服务端校验），这里不解析数字也不改规则。
+ */
+export function reviewSuggestions(markdown: string): string[] {
+  const lines = String(markdown ?? '').split(/\r?\n/)
+  const start = lines.findIndex((l) => /^\s*#{1,6}\s*修改建议/.test(l))
+  if (start < 0) return []
+  const out: string[] = []
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*#{1,6}\s/.test(line)) break
+    const m = line.match(/^\s*(?:[-*•]|\d+[.、)])\s+(.*)$/)
+    if (!m) continue
+    const text = m[1].replace(/\*\*|__|`/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim().replace(/[。；;]+$/, '')
+    if (!text || /^暂无/.test(text) || [...text].length > REVIEW_SUGGESTION_MAX_CHARS) continue
+    if (!out.includes(text)) out.push(text)
+    if (out.length >= REVIEW_SUGGESTIONS_MAX) break
+  }
+  return out
+}

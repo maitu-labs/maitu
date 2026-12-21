@@ -225,3 +225,21 @@ test('v6-W7：?base=<AI 策略> 进来时 savedAI 为真，第一次保存写回
   // 内置策略：不记 key，保存成新策略
   assert.deepEqual(baseSaveState('builtin:ma200', { editable: false, source: 'builtin' }, v1), { savedKey: null, savedSeq: null, savedAI: false })
 })
+
+test('v7-W5：挑刺回复里“修改建议”一节的条目做成“按这条改”，最多 3 条，暂无和过长的丢掉', async () => {
+  const { reviewSuggestions } = await import('./draftModel.ts')
+  const reply = [
+    '## 总体可信度', '中。', '- 这一行不在修改建议里',
+    '## 修改建议',
+    '- 把止损从 8% 放宽到 **12%**。',
+    '* 均线周期从 120 改成 `100`',
+    '1. 加一条 RSI14 低于 30 才买入',
+    '- 第四条超过上限不要',
+    '## 其他', '- 也不要',
+  ].join('\n')
+  assert.deepEqual(reviewSuggestions(reply), ['把止损从 8% 放宽到 12%', '均线周期从 120 改成 100', '加一条 RSI14 低于 30 才买入'])
+  assert.deepEqual(reviewSuggestions('## 修改建议\n- 暂无'), [])
+  assert.deepEqual(reviewSuggestions('没有这一节\n- 把止损放宽'), [])
+  assert.deepEqual(reviewSuggestions(`## 修改建议\n- ${'很长'.repeat(50)}\n- [止损](https://x.example) 放宽到 10%`), ['止损 放宽到 10%'])
+  assert.deepEqual(reviewSuggestions('### 修改建议\n- 同一条\n- 同一条'), ['同一条'])
+})

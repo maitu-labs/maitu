@@ -121,6 +121,8 @@ type Strategy struct {
 	Live        json.RawMessage  `json:"live"`  // 上线记录（W1b / W3）；未接入前为 null
 	Bindings    []Binding        `json:"bindings"`
 	Pending     bool             `json:"pending,omitempty"` // 摘要正在后台排队计算
-	CreatedAt   string           `json:"createdAt,omitempty"`
-	UpdatedAt   string           `json:"updatedAt,omitempty"`
+	// PendingNote 是排队时的一句说明（v7-W5）：数据同步进行中时写“同步完自动计算”；平时为空。
+	PendingNote string `json:"pendingNote,omitempty"`
+	CreatedAt   string `json:"createdAt,omitempty"`
+	UpdatedAt   string `json:"updatedAt,omitempty"`
 }

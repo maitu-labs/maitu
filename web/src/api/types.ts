@@ -1812,3 +1812,9 @@ export type VersionInfo = { version: string; commit: string; buildDate: string; 
 
 // ---- v7-W3：估值雷达条目的对应场内 ETF（GET /api/radar，后端 job.IndexETF 映射，没有映射时省略） ----
 export type RadarRowETF = RadarRow & { etf?: string; etfName?: string; watchable?: boolean }
+
+// v7-W5 ----
+/** 因子研究接口的附加字段：stale 表示这是上一次算好的结果（数据日期 asOf），updating 表示后台正在算最新一期。 */
+export type FactorResearchFreshness = { stale?: boolean; updating?: boolean; updateError?: string; computedAt?: string }
+/** 策略信封的 v7-W5 附加字段：摘要排队时的一句说明（数据同步进行中时写“同步完自动计算”）。 */
+export type StrategyPendingInfo = { pendingNote?: string }
