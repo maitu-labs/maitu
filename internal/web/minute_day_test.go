@@ -18,6 +18,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
 )
 
@@ -445,4 +446,39 @@ func TestCryptoMinuteDayHandler(t *testing.T) {
 	if code, _ := getMinuteDay(t, h, cookies, "/api/crypto/minute-day?symbol=ETHUSDT&date=2026-11-20&venue=okx"); code != http.StatusBadGateway {
 		t.Fatalf("missing venue: %d", code)
 	}
+}
+
+// ETF 份额拆分（没有记成除权除息）：开盘相对昨收跳空超出涨跌幅限制时不算涨跌，写明原因，避免假的 −50%。
+func TestImplausibleGapHidesFakeChange(t *testing.T) {
+	fund, stock, idx := quoteKey(t, "fund", "510300"), quoteKey(t, "stock", "600519"), quoteKey(t, "index", "sh000001")
+	if !implausibleGap(fund, 4.0, 2.01) || implausibleGap(fund, 4.0, 3.65) {
+		t.Fatal("fund: a 1:2 split gap is implausible, a 9% gap is not")
+	}
+	if implausibleGap(stock, 10, 7.2) || !implausibleGap(stock, 10, 5) {
+		t.Fatal("stock: 28% is within the 30% BJ limit, 50% is not")
+	}
+	if implausibleGap(idx, 3000, 1000) || implausibleGap(fund, 0, 2) {
+		t.Fatal("indices and days without a pre close are never flagged")
+	}
+	src := &fakeMinuteDaySource{
+		minute: map[string][]proto.HistoryMinuteTimeData{"1:510300:20261120": flatMinutes(2.009, 1000)},
+		daily: dailyWith(
+			minuteDayBar{Date: "2026-11-19", Close: 4.018},
+			minuteDayBar{Date: "2026-11-20", Open: 2.01, High: 2.02, Low: 2.0, Close: 2.009},
+		),
+	}
+	_, h, cookies := minuteDayServer(t, src)
+	_, md := getMinuteDay(t, h, cookies, "/api/securities/fund/510300/minute-day?date=2026-11-20")
+	if !md.Available || md.PreClose != 0 || md.ChangePct != 0 || md.PreCloseNote == "" {
+		t.Fatalf("split day: %+v", md)
+	}
+}
+
+func quoteKey(t *testing.T, kind, code string) quote.Key {
+	t.Helper()
+	k, ok := quote.ParseKey(kind, code)
+	if !ok {
+		t.Fatalf("bad key %s:%s", kind, code)
+	}
+	return k
 }

@@ -16,7 +16,8 @@ import (
 //   - body：压缩后的完整响应（240 点约 3 KB、1440 点约 15 KB）；
 //   - used_at：最近一次读写的 Unix 秒，超出容量时按它淘汰最久没看的。
 //
-// 容量上限 MinuteDayCacheCap 行（A 股约 10 MB），写入时超限即删到上限；当天（盘中）的数据不入库。
+// 容量上限按市场分开（MinuteDayCacheCap：A 股 3000 行约 10 MB；加密每行约 15 KB，600 行约 9 MB），
+// 写入时该市场超限即删到上限；当天（盘中）的数据不入库。
 func (s *Store) migrateMinuteDayCache() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS minute_day_cache (
 		market     TEXT NOT NULL,
@@ -30,12 +31,19 @@ func (s *Store) migrateMinuteDayCache() error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_minute_day_cache_used ON minute_day_cache(used_at)`)
+	_, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_minute_day_cache_used ON minute_day_cache(market, used_at)`)
 	return err
 }
 
-// MinuteDayCacheCap 是历史分时缓存的最多行数。
-const MinuteDayCacheCap = 3000
+// MinuteDayCacheCap 是历史分时缓存每个市场的最多行数（未列出的市场按 cn）。
+var MinuteDayCacheCap = map[string]int{"cn": 3000, "crypto": 600}
+
+func minuteDayCap(market string) int {
+	if n, ok := MinuteDayCacheCap[market]; ok {
+		return n
+	}
+	return MinuteDayCacheCap["cn"]
+}
 
 // minuteDayTouchEvery：读命中时 used_at 至少隔这么久才更新一次，避免每次查看都写库。
 const minuteDayTouchEvery = time.Hour
@@ -63,9 +71,9 @@ func (s *Store) MinuteDayCached(ctx context.Context, market, code, date string, 
 	return out, nil
 }
 
-// SaveMinuteDay 写入（覆盖）一条历史分时缓存，并把总行数裁到 MinuteDayCacheCap 以内（淘汰最久没看的）。
+// SaveMinuteDay 写入（覆盖）一条历史分时缓存，并把该市场的行数裁到上限以内（淘汰该市场里最久没看的）。
 func (s *Store) SaveMinuteDay(ctx context.Context, market, code, date string, body []byte, now time.Time) error {
-	return s.saveMinuteDay(ctx, market, code, date, body, now, MinuteDayCacheCap)
+	return s.saveMinuteDay(ctx, market, code, date, body, now, minuteDayCap(market))
 }
 
 func (s *Store) saveMinuteDay(ctx context.Context, market, code, date string, body []byte, now time.Time, capRows int) error {
@@ -84,11 +92,11 @@ func (s *Store) saveMinuteDay(ctx context.Context, market, code, date string, bo
 		return err
 	}
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM minute_day_cache`).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM minute_day_cache WHERE market=?`, market).Scan(&n); err != nil {
 		return err
 	}
 	if n > capRows {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM minute_day_cache WHERE rowid IN (SELECT rowid FROM minute_day_cache ORDER BY used_at, rowid LIMIT ?)`, n-capRows); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM minute_day_cache WHERE rowid IN (SELECT rowid FROM minute_day_cache WHERE market=? ORDER BY used_at, rowid LIMIT ?)`, market, n-capRows); err != nil {
 			return err
 		}
 	}

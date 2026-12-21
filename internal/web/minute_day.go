@@ -262,8 +262,27 @@ func (s *Server) fetchMinuteDayCN(ctx context.Context, k quote.Key, day time.Tim
 			}
 		}
 	}
+	// 份额拆分、折算等没有记成“除权除息”的变动（ETF 常见）：开盘相对昨收的跳空超出涨跌幅限制，
+	// 说明昨收与当天价格不在同一刻度，不算涨跌，免得出现假的 −50%、+100%。
+	if md.PreCloseNote == "" && implausibleGap(k, md.PreClose, md.Open) {
+		md.PreClose = 0
+		md.PreCloseNote = "开盘价与上一交易日收盘相差超出涨跌幅限制，可能有份额拆分、折算或股本变动，昨收不可比，这一天不算涨跌"
+	}
 	md.fillChange()
 	return md, found, nil
+}
+
+// implausibleGap 判断开盘相对昨收的跳空是否超出 A 股任何板块的涨跌幅限制（场内基金 25%，股票 35%，北交所 30% 也在内）。
+// 指数没有拆分，不判断。上市首日没有昨收（为 0），不判断。
+func implausibleGap(k quote.Key, pre, open float64) bool {
+	if k.Kind == quote.KindIndex || pre <= 0 || open <= 0 {
+		return false
+	}
+	limit := 0.35
+	if k.Kind == quote.KindFund {
+		limit = 0.25
+	}
+	return math.Abs(open/pre-1) > limit
 }
 
 // fillChange 按昨收算涨跌、涨跌幅与振幅。

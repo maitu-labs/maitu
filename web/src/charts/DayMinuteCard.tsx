@@ -12,6 +12,8 @@ import './dayMinute.css'
 
 const CRYPTO_SESSION: TsSession = { slots: utcDaySlots, tz: 8 * 3600 }
 const CARD = { w: 620, h: 430 }
+/** ← / → 连续换日时的防抖（毫秒）。 */
+const NAV_DEBOUNCE_MS = 180
 
 type Props = {
   /** 卡片标题（名称与代码）。 */
@@ -59,14 +61,18 @@ export function DayMinuteCard({ title, symbol = '', date, at, dates, digits, loa
     setPos(cardPosition(at, { w: el.offsetWidth, h: el.offsetHeight }, { w: window.innerWidth, h: window.innerHeight }))
   }, [at])
 
+  // 打开时立刻取；之后按住 ← / → 连续换日时防抖，只取停下来的那一天。
+  const loadedOnce = useRef(false)
   useEffect(() => {
     const ctrl = new AbortController()
     setState({ date })
-    loadRef.current(date, ctrl.signal).then(
+    const run = () => loadRef.current(date, ctrl.signal).then(
       (data) => { if (!ctrl.signal.aborted) setState({ date, data }) },
       (e: Error) => { if (!ctrl.signal.aborted) setState({ date, error: e.message || '取不到' }) },
     )
-    return () => ctrl.abort()
+    const timer = window.setTimeout(run, loadedOnce.current ? NAV_DEBOUNCE_MS : 0)
+    loadedOnce.current = true
+    return () => { window.clearTimeout(timer); ctrl.abort() }
   }, [date, retry])
 
   // Esc 关闭；点卡片外关闭（双击另一根 K 线时先关后开）。

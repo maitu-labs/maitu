@@ -36,19 +36,25 @@ func TestMinuteDayCacheRoundTripAndCap(t *testing.T) {
 		t.Fatalf("rows=%d", n)
 	}
 
-	// 超过容量时淘汰最久没看的
+	// 超过容量时只淘汰同一市场里最久没看的（加密行大，单独上限，不挤掉 A 股）
 	for i := range 5 {
 		if err := st.saveMinuteDay(ctx, "crypto", "binance:BTCUSDT", fmt.Sprintf("2026-11-%02d", i+1), []byte(`{}`), now.Add(time.Duration(i+1)*time.Hour), 4); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if n, _ := st.MinuteDayCacheRows(ctx); n != 4 {
-		t.Fatalf("cap not enforced: rows=%d", n)
+	if n, _ := st.MinuteDayCacheRows(ctx); n != 5 {
+		t.Fatalf("crypto capped at 4 plus the A-share row: rows=%d", n)
 	}
-	if got, _ := st.MinuteDayCached(ctx, "cn", "stock:600519", "2026-11-20", now); got != nil {
-		t.Fatal("the least recently used row should be evicted first")
+	if got, _ := st.MinuteDayCached(ctx, "crypto", "binance:BTCUSDT", "2026-11-01", now); got != nil {
+		t.Fatal("the least recently used crypto row should be evicted first")
+	}
+	if got, _ := st.MinuteDayCached(ctx, "cn", "stock:600519", "2026-11-20", now); got == nil {
+		t.Fatal("another market must not be evicted by crypto writes")
 	}
 	if got, _ := st.MinuteDayCached(ctx, "crypto", "binance:BTCUSDT", "2026-11-05", now); got == nil {
 		t.Fatal("the newest row must stay")
+	}
+	if minuteDayCap("crypto") >= minuteDayCap("cn") || minuteDayCap("us") != minuteDayCap("cn") {
+		t.Fatalf("caps: crypto %d cn %d other %d", minuteDayCap("crypto"), minuteDayCap("cn"), minuteDayCap("us"))
 	}
 }

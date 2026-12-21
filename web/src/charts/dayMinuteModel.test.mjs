@@ -105,3 +105,12 @@ test('the live time-share panel shows index volume as amount, stocks keep lots',
   const src = readFileSync(new URL('../pages/watch/ChartPanel.tsx', import.meta.url), 'utf8')
   assert.match(src, /volume=\{sec\.kind === 'index' \? INDEX_AMOUNT_VOLUME : undefined\}/)
 })
+
+// 按住 ← / → 连续换日时防抖：打开时立刻取，之后 150–200ms 内只取停下来的那一天。
+test('the card debounces day switching but loads the first day at once', () => {
+  const src = readFileSync(new URL('./DayMinuteCard.tsx', import.meta.url), 'utf8')
+  const ms = Number(/const NAV_DEBOUNCE_MS = (\d+)/.exec(src)?.[1])
+  assert.ok(ms >= 150 && ms <= 200, `debounce ${ms}ms`)
+  assert.match(src, /setTimeout\(run, loadedOnce\.current \? NAV_DEBOUNCE_MS : 0\)/)
+  assert.match(src, /clearTimeout\(timer\)/)
+})
