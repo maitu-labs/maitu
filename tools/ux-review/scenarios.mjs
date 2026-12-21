@@ -3654,8 +3654,12 @@ SCENARIOS.push({
       const api = await h.apiJSON(`/api/securities/us/${code}/financials`)
       await h.goto(`#/us?code=${code}`)
       await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
-      await h.page.waitForTimeout(1500)
-      const tabs = await g3bUSTabs(h)
+      // 页签随这只的数据到达才出现（评审容器 1 核时切换要几秒）：有数据的等到“财务”出现，最多 10 秒；没有数据的等 3 秒再看
+      let tabs = await g3bUSTabs(h)
+      for (let i = 0; i < (api?.available ? 20 : 6) && !(api?.available && tabs.includes('财务')); i++) {
+        await h.page.waitForTimeout(500)
+        tabs = await g3bUSTabs(h)
+      }
       if (!api?.available) {
         h.record(!tabs.includes('财务') ? 'pass' : 'fail', `${code} 没有财务数据时没有“财务”标签`, tabs.join(' / '))
         continue
