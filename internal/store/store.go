@@ -187,6 +187,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"multifactor", st.migrateMultiFactor},
 		{"corporate-events", st.migrateCorporateEvents},
 		{"appconfig", st.migrateAppConfig},
+		{"news-per-minute-v7", st.migrateNewsPerMinuteV7}, // v7 N1：资讯每分钟上限旧默认 3 → 不限制（一次性）
 		{"ai-usage", st.migrateAIUsage},
 		{"ai-chat", st.migrateAIChat},
 		{"ai-insight", st.migrateAIInsight}, // v4 P2 AI 解读缓存与按位置的每日上限

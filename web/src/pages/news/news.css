@@ -48,7 +48,7 @@
   .news-levels button { flex: 1; padding-left: 4px; padding-right: 4px; }
   .news-sources { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--ink-2); }
 
-  .news-list { min-width: 0; overflow: hidden; }
+  .news-list { position: relative; min-width: 0; overflow: hidden; }
   .news-list-head {
     display: flex;
     flex-wrap: wrap;
@@ -59,15 +59,37 @@
     border-bottom: 1px solid var(--line);
     font-size: 13px;
   }
+  /* v7 N1：新资讯提示浮在列表上方（绝对定位，不占文档流）：出现、消失时列表一行都不移动；居中的小胶囊，盖住的只是分组标题的中段。 */
   .news-fresh {
-    display: block;
-    width: 100%;
-    padding: 6px 12px;
-    border-bottom: 1px solid var(--line);
-    background: var(--accent-soft);
+    position: absolute;
+    top: 40px;
+    left: 50%;
+    z-index: 3;
+    display: inline-flex;
+    max-width: calc(100% - 24px);
+    align-items: center;
+    gap: 2px;
+    padding: 2px 4px 2px 2px;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    background: var(--panel);
+    box-shadow: var(--shadow-md);
     color: var(--accent);
     font-size: 12px;
-    text-align: center;
+    transform: translateX(-50%);
+    animation: news-fresh-in 0.15s cubic-bezier(0.2, 0, 0, 1);
+  }
+  .news-fresh-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .news-fresh-btn:hover { background: var(--accent-soft); }
+  .news-fresh-close { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 999px; color: var(--ink-3); }
+  .news-fresh-close:hover { color: var(--ink); background: var(--panel-2); }
+  @keyframes news-fresh-in { from { opacity: 0; transform: translate(-50%, -4px); } to { opacity: 1; transform: translateX(-50%); } }
+  /* 刚并入的新资讯：底色从强调色淡出（约 6 秒后去掉标记）。 */
+  .news-row-new { animation: news-row-new 6s ease-out; }
+  @keyframes news-row-new { from { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); } to { background: transparent; box-shadow: inset 3px 0 0 transparent; } }
+  @media (prefers-reduced-motion: reduce) {
+    .news-fresh { animation: none; }
+    .news-row-new { animation: none; background: var(--accent-soft); }
   }
   .news-list-body { max-height: calc(100dvh - 230px); overflow-y: auto; }
   .news-group {
