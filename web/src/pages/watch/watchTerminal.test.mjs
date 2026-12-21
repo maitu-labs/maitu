@@ -97,5 +97,6 @@ test('ticks panel keeps a minimum height in the right rail (no min-h-0 override)
   assert.ok(section, 'ticks section found')
   assert.doesNotMatch(section[1], /\bmin-h-0\b/)
   const css = readFileSync(new URL('./watch.css', import.meta.url), 'utf8')
-  assert.match(css, /\.wright > \[data-ux-block="ticks"\] \{[^}]*min-height: 120px/)
+  // v7-W7（方案 8.3）：1280 宽展开快捷下单时逐笔最小高度 160px。
+  assert.match(css, /\.wright > \[data-ux-block="ticks"\] \{[^}]*min-height: 160px/)
 })
