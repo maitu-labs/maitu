@@ -102,7 +102,8 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
     const r = await api.securityUS(code)
     return r.quote ? { us_quote: r.quote } : {}
   }, { fallbackMs: 15_000 })
-  const quote = quotes[code] ?? null
+  // 换股票后第一帧 quotes 里还没有新代码（下面的副作用才写进去）：先用状态接口带回来的报价，报价统计那一行不会闪掉一帧
+  const quote = quotes[code] ?? (initial.quote && initial.quote.symbol === code ? initial.quote : null)
   useEffect(() => { rememberUSCode(code) }, [code])
 
   // 自选增删
