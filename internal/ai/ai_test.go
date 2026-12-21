@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"market-thermometer/internal/config"
 )
@@ -145,11 +146,16 @@ func TestCompleteErrorsDoNotLeakUpstream(t *testing.T) {
 	} {
 		srv := httptest.NewServer(handler)
 		rt := NewRuntime()
+		rt.backoff = []time.Duration{time.Millisecond, time.Millisecond}
 		rt.Apply(dbAI(srv.URL, "m", fixtureKey, true), "")
 		_, err := rt.Complete(t.Context(), "s", "i")
 		srv.Close()
 		if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), srv.URL) || strings.Contains(err.Error(), fixtureKey) {
 			t.Errorf("%s: err=%v", name, err)
+		}
+		// 上游摘要只取 JSON 错误体字段：纯文本 / HTML 正文一律不外露。
+		if ce := AsCallError(err); ce == nil || strings.Contains(ce.Upstream, "secret") || strings.Contains(ce.Upstream, fixtureKey) {
+			t.Errorf("%s: upstream=%+v", name, ce)
 		}
 	}
 	if redirected {
@@ -244,7 +250,7 @@ func TestProbeReportsLatencyAndScrubsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := rt.Probe(t.Context(), s)
-	if !res.OK || res.Model != "probe-model" || strings.Contains(res.ReplyPreview, fixtureKey) || !strings.HasPrefix(res.ReplyPreview, "OK") || maxTokens != 16 {
+	if !res.OK || res.Model != "probe-model" || strings.Contains(res.ReplyPreview, fixtureKey) || !strings.HasPrefix(res.ReplyPreview, "OK") || maxTokens != probeMaxTokens {
 		t.Fatalf("probe = %+v maxTokens=%v", res, maxTokens)
 	}
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

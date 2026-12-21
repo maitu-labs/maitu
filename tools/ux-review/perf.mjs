@@ -9,7 +9,9 @@
 // 环境变量：
 //   PLAYWRIGHT_DIR   必填，playwright 的临时安装目录（不进仓库依赖）
 //   MT_BASE_URL      必填，被测实例地址（按 D6 用公网域名；经 SSH 隧道是 HTTP/1.1，数字不可比）
-//   MT_PASSWORD      必填，登录口令；只在内存中使用，不写入任何输出
+//   MT_SESSION       已登录的会话（mt_session cookie 的值），与 MT_PASSWORD 二选一，给了它就不再登录。
+//                    在共享主实例上测时用它：口令只经管道喂给 curl 换会话，不进本进程的环境变量（与 run.mjs 相同）
+//   MT_PASSWORD      登录口令；只在内存中使用，不写入任何输出（没有 MT_SESSION 时必填）
 //   PERF_ROUNDS      每种上下文的轮数，默认 5
 //   PERF_PAGES       要测的页面，逗号分隔，默认 today,watch,screener,news,signals,cloud
 //   PERF_MODES       cold,warm（默认两种都测）
@@ -38,13 +40,43 @@ export const PERF_PAGES = {
   watch: { label: '看盘', hash: `#/watch/stock/${CODE}`, key: ['[data-ux-block="orderbook"]'] },
   screener: { label: '选股', hash: '#/screener', key: ['[data-ux-block="preset"]'] },
   news: { label: '资讯', hash: '#/news', key: ['[data-ux-block="news-item"]'] },
-  signals: { label: '信号战绩', hash: '#/strategy/signals', key: ['[data-ux-block="track-record"]', 'main table tbody tr'] },
+  signals: { label: '信号表现', hash: '#/strategy/signals', key: ['[data-ux-block="track-record"]', 'main table tbody tr'] },
   cloud: { label: '云图', hash: '#/cloud', key: ['[data-ux-block="cloud-map"]'], optional: true },
 }
 
 const STREAM = /\/api\/(stream|ai\/chat|ai\/stream)(?:[/?]|$)/
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/** 缺哪些环境变量（perf.mjs、switch.mjs 共用）：登录用 MT_SESSION 或 MT_PASSWORD 其一。 */
+export function missingAuthEnv(env) {
+  const missing = ['PLAYWRIGHT_DIR', 'MT_BASE_URL'].filter((name) => !env[name])
+  if (!env.MT_SESSION && !env.MT_PASSWORD) missing.push('MT_SESSION 或 MT_PASSWORD')
+  return missing
+}
+
+/**
+ * 只登录一次，返回已登录的 storageState（只在内存里复用，重复登录失败会触发 429）。perf.mjs、switch.mjs 共用。
+ * 给了 MT_SESSION 就直接把它作为 mt_session cookie 放进上下文并核对 /api/auth/status，不发登录请求（同 run.mjs）。
+ */
+export async function loginState(browser, contextOptions, base, env = process.env) {
+  const ctx = await browser.newContext(contextOptions)
+  try {
+    if (env.MT_SESSION) {
+      const url = new URL(base)
+      await ctx.addCookies([{ name: 'mt_session', value: env.MT_SESSION, domain: url.hostname, path: '/', secure: url.protocol === 'https:', httpOnly: true, sameSite: 'Lax' }])
+      const res = await ctx.request.get(`${base}/api/auth/status`)
+      const status = res.ok() ? await res.json() : {}
+      if (status.authenticated !== true) throw new Error('MT_SESSION 无效或已过期，请重新用 curl 换一个会话')
+    } else {
+      const res = await ctx.request.post(`${base}/api/auth/login`, { data: { password: env.MT_PASSWORD } })
+      if (!res.ok()) throw new Error(`登录失败：HTTP ${res.status()}（429 表示失败次数过多，请稍后再试）`)
+    }
+    return await ctx.storageState()
+  } finally {
+    await ctx.close()
+  }
+}
 
 // 在页面里轮询（requestAnimationFrame）关键区块，第一次可见时返回 performance.now()。必须自包含。
 function keyVisibleAt(selectors) {
@@ -126,11 +158,10 @@ async function measure(context, key, def, mode, round) {
 
 async function main() {
   const env = process.env
-  for (const name of ['PLAYWRIGHT_DIR', 'MT_BASE_URL', 'MT_PASSWORD']) {
-    if (!env[name]) {
-      console.error(`缺少环境变量 ${name}（见 docs/ux-review/README.md 第 7 节）`)
-      process.exit(2)
-    }
+  const missing = missingAuthEnv(env)
+  if (missing.length) {
+    console.error(`缺少环境变量 ${missing.join('、')}（见 docs/ux-review/README.md 第 7 节）`)
+    process.exit(2)
   }
   const require = createRequire(join(resolve(env.PLAYWRIGHT_DIR), 'package.json'))
   const { chromium } = require('playwright')
@@ -157,12 +188,8 @@ async function main() {
     writeFileSync(join(out, 'perf.md'), renderPerfReport(run))
   }
   try {
-    // 只登录一次，会话只在内存里复用（重复登录失败会触发 429）。
-    const loginCtx = await browser.newContext(contextOptions)
-    const res = await loginCtx.request.post(`${BASE}/api/auth/login`, { data: { password: env.MT_PASSWORD } })
-    if (!res.ok()) throw new Error(`登录失败：HTTP ${res.status()}（429 表示失败次数过多，请稍后再试）`)
-    const storageState = await loginCtx.storageState()
-    await loginCtx.close()
+    // 只登录一次（或直接用 MT_SESSION），会话只在内存里复用。
+    const storageState = await loginState(browser, contextOptions, BASE, env)
     const init = (ctx) => ctx.addInitScript(() => {
       try { localStorage.setItem('mt-theme', 'dark'); localStorage.setItem('mt-onboarded-v1', '1') } catch { /* 忽略 */ }
     })

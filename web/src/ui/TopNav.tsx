@@ -1,7 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, LogOut, Settings as SettingsIcon } from 'lucide-react'
-import { api } from '../api'
-import { activeWorkspaceKey, foldedNavItems, navModules, pageHref, topNavItems, type TopNavItem } from '../navigationModel'
+import { ChevronDown, CircleHelp, Database, ListChecks, LogOut, Puzzle, Rows3, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react'
+import { api, type DataHealth } from '../api'
+import { versionApi } from '../api/endpoints'
+import type { VersionInfo } from '../api/types'
+import { useUSMarket } from '../hooks/useUSMarket'
+import { QUERY_KEYS, useQuery } from '../hooks/useQuery'
+import { activeWorkspaceKey, navModules, pageHref, topNavItems, topNavSections, type TopNavItem } from '../navigationModel'
+import { groupDomains } from '../dataHealthModel'
+import { setDensity, useDensity } from '../density'
+import { DENSITY_LABEL } from '../densityMode'
+import { hasUnreadWhatsNew } from '../help/whatsNew'
+import { onboardingProgress } from '../onboarding/onboardingModel'
+import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT, useOnboarding } from '../onboarding/useOnboarding'
+import { fetchDataHealth } from './HealthDot'
+import { systemMenuProgress } from '../topBarModel'
+import './shell.css'
 
 /**
  * v4 P5：Polymarket 数据源配置变化（例如 P15 的页面内“一键启用”写入 polymarket.source 之后）时广播这个事件，
@@ -41,13 +54,17 @@ function usePredictReady(enabled: boolean): boolean | undefined {
   return enabled ? ready : undefined
 }
 
-/** 导航用的模块开关：Polymarket 数据源未配置时只在导航里隐藏 Polymarket 子页（navigationModel.navModules）。 */
+/**
+ * 导航用的模块开关：Polymarket 数据源未配置时只在导航里隐藏 Polymarket 子页；
+ * v5 W2：美股插件可用时才有“美股”入口（与看盘页标签栏同一个判断，hooks/useUSMarket）。
+ */
 export function useNavModules(modules: Record<string, boolean>): Record<string, boolean> {
-  return navModules(modules, usePredictReady(modules.predict === true))
+  const { installed: usInstalled } = useUSMarket()
+  return navModules(modules, usePredictReady(modules.predict === true), usInstalled)
 }
 
 /** 关闭弹出菜单：Escape、点击菜单外部。 */
-function useDismiss(open: boolean, close: () => void, box: React.RefObject<HTMLElement | null>) {
+export function useDismiss(open: boolean, close: () => void, box: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
@@ -71,41 +88,37 @@ function MenuLinks({ item, path, onPick }: { item: TopNavItem; path: string; onP
   )
 }
 
-/**
- * 顶栏下拉菜单。研究 ▾：研究首页与二级入口（估值与温度计、估值与历史、温度计实验室、因子研究、多策略母组合、AI 工作台、研究笔记）；
- * 更多 ▾（窄桌面宽度）：折进来的研究、加密与预测，按一级入口分节。子页都已按模块开关过滤。
- */
-function NavMenu({ label, sections, path, active }: { label: string; sections: TopNavItem[]; path: string; active: boolean }) {
+/** 顶栏下拉菜单（研究 ▾）：研究区各页，已按模块开关过滤。合并与降级（只剩 3 项）在 W11。 */
+function NavMenu({ item, path, active }: { item: TopNavItem; path: string; active: boolean }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useDismiss(open, () => setOpen(false), box)
   useEffect(() => { setOpen(false) }, [path])
-  const grouped = sections.length > 1
   return (
     <div ref={box} className="relative">
       <button type="button" className={`topnav-link ${active ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={open}
         aria-current={active ? 'page' : undefined} onClick={() => setOpen((value) => !value)}>
-        {label}<ChevronDown className="h-3.5 w-3.5" aria-hidden />
+        {item.label}<ChevronDown className="h-3.5 w-3.5" aria-hidden />
       </button>
       {open && (
-        <div role="menu" aria-label={label} className="topbar-pop left-0 w-48 p-1">
-          {sections.map((section, index) => (
-            <div key={section.key} role={grouped ? 'group' : undefined} aria-label={grouped ? section.label : undefined}>
-              {grouped && (
-                <div className={`px-2.5 pb-1 pt-1.5 text-[11px] font-medium text-[var(--ink-3)] ${index ? 'mt-1 border-t border-[var(--line)]' : ''}`} aria-hidden>
-                  {section.label}
-                </div>
-              )}
-              <MenuLinks item={section} path={path} onPick={() => setOpen(false)} />
-            </div>
-          ))}
+        <div role="menu" aria-label={item.label} className="topbar-pop left-0 w-48 p-1">
+          <MenuLinks item={item} path={path} onPick={() => setOpen(false)} />
         </div>
       )}
     </div>
   )
 }
 
-/** 系统 ⚙：数据健康、插件、系统设置，以及退出登录。 */
+const SYSTEM_ICONS: Record<string, ReactNode> = {
+  data: <Database className="h-3.5 w-3.5" aria-hidden />,
+  plugins: <Puzzle className="h-3.5 w-3.5" aria-hidden />,
+  settings: <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />,
+}
+
+/**
+ * v5 W2（方案 5.2）系统菜单 ⚙：顶部上手进度条（全部完成后隐藏），下面依次是快捷键与帮助（?）、密度、数据健康（带异常数）、插件、系统设置、退出。
+ * 原来顶栏的“上手 n/m”和 ? 按钮收进这里；清单与帮助面板仍由 OnboardingTopbar 常驻挂载（? 热键、⌘K 与设置页都靠它打开）。
+ */
 export function SystemMenu({ path, modules, onLogout }: { path: string; modules: Record<string, boolean>; onLogout: () => void }) {
   const item = topNavItems(modules).find((nav) => nav.key === 'system')!
   const [open, setOpen] = useState(false)
@@ -113,19 +126,59 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
   useDismiss(open, () => setOpen(false), box)
   useEffect(() => { setOpen(false) }, [path])
   const active = activeWorkspaceKey(path) === 'system'
+  const { data: onboarding } = useOnboarding(true)
+  const progress = systemMenuProgress(onboarding, onboardingProgress(onboarding))
+  const unreadNews = onboarding ? hasUnreadWhatsNew(onboarding.whatsNewSeen) : false
+  const density = useDensity()
+  // 数据健康与状态胶囊共用一份缓存（QUERY_KEYS.dataHealth），这里只读异常数。
+  const health = useQuery<DataHealth>(QUERY_KEYS.dataHealth, fetchDataHealth, { staleMs: 60_000 }).data
+  const problems = groupDomains(health?.domains).problems.length
+  // v6.1 P2-9：菜单底部一行版本号（打开菜单时才取，1 小时内不重取）。
+  const build = useQuery<VersionInfo>(open ? 'app-version' : null, () => versionApi.get(), { staleMs: 3_600_000 }).data
+  const fire = (event: string) => { setOpen(false); window.dispatchEvent(new CustomEvent(event)) }
   return (
     <div ref={box} className="relative">
       <button type="button" className={`topbar-btn w-8 justify-center px-0 ${active ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={open}
-        aria-label="系统：数据健康、插件、系统设置" title="系统" onClick={() => setOpen((value) => !value)}>
+        aria-label={`系统菜单：上手清单、快捷键与帮助、密度、数据健康、插件、系统设置、退出${unreadNews ? '（有没看过的新功能）' : ''}`}
+        title="系统菜单" data-ux-block="system-menu" onClick={() => setOpen((value) => !value)}>
         <SettingsIcon className="h-4 w-4" aria-hidden />
+        {unreadNews && <span className="onb-dot" aria-hidden />}
       </button>
       {open && (
-        <div role="menu" aria-label="系统" className="topbar-pop right-0 w-44 p-1">
-          <MenuLinks item={item} path={path} onPick={() => setOpen(false)} />
+        <div role="menu" aria-label="系统菜单" className="topbar-pop sys-menu">
+          {progress && (
+            <button type="button" role="menuitem" className="sys-menu-progress block w-full text-left" data-ux-block="onboarding-chip"
+              aria-label={`上手清单：已完成 ${progress.done}/${progress.total}`} onClick={() => fire(OPEN_ONBOARDING_EVENT)}>
+              <span className="flex items-center gap-2"><ListChecks className="h-3.5 w-3.5" aria-hidden />上手清单<span className="mono ml-auto">{progress.done}/{progress.total}</span></span>
+              <span className="sys-menu-progress-bar" aria-hidden><span style={{ width: `${progress.percent}%` }} /></span>
+            </button>
+          )}
+          <button type="button" role="menuitem" className="topbar-menu-item w-full text-left" data-ux-block="help-center" onClick={() => fire(OPEN_HELP_EVENT)}>
+            <CircleHelp className="h-3.5 w-3.5" aria-hidden />快捷键与帮助
+            {unreadNews ? <span className="sys-menu-hint">有新功能</span> : <kbd className="sys-menu-hint mono">?</kbd>}
+          </button>
+          <button type="button" role="menuitemradio" aria-checked={density === 'compact'} className="topbar-menu-item w-full text-left"
+            title="切换界面密度（舒适 / 紧凑）" onClick={() => setDensity(density === 'compact' ? 'comfortable' : 'compact')}>
+            <Rows3 className="h-3.5 w-3.5" aria-hidden />密度<span className="sys-menu-hint">{DENSITY_LABEL[density]}</span>
+          </button>
+          <div className="my-1 border-t border-[var(--line)]" role="separator" />
+          {item.items.map((page) => (
+            <a key={page.path} role="menuitem" href={pageHref(page.path)} onClick={() => setOpen(false)} aria-current={page.path === path ? 'page' : undefined}
+              className={`topbar-menu-item ${page.path === path ? 'on' : ''}`}>
+              {SYSTEM_ICONS[page.path]}{page.label}
+              {page.path === 'data' && problems > 0 && <span className="sys-menu-count mono" aria-label={`${problems} 项异常`}>{problems}</span>}
+            </a>
+          ))}
           <div className="my-1 border-t border-[var(--line)]" role="separator" />
           <button type="button" role="menuitem" className="topbar-menu-item w-full text-left hover:text-[var(--bad)]" onClick={() => { setOpen(false); onLogout() }}>
             <LogOut className="h-3.5 w-3.5" aria-hidden />退出登录
           </button>
+          {build && (
+            <div className="mono px-2 pt-1 text-[11px] text-[var(--ink-3)]" data-app-version={build.version} data-app-commit={build.commit}
+              title={`构建于 ${build.buildDate} · 分析引擎 ${build.engine}`}>
+              版本 {build.version}{build.commit && build.commit !== 'none' ? ` · ${build.commit.slice(0, 7)}` : ''}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -133,39 +186,43 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
 }
 
 /**
- * 顶部横排一级导航（≥1024px）：今日、自选与看盘、资讯、选股、策略与战绩、组合与模拟盘、加密与预测（模块打开时）、研究 ▾。系统在右侧图标菜单。
- * v4 P5（方案 6.1）：宽度不到 1440px 时，“加密与预测”和“研究”折进“更多 ▾”（只有一个可折叠入口时不折）；
- * 断点写在类名里（min-[1440px]:，Tailwind 只认静态类名），改阈值时两处一起改。<1024px 沿用菜单按钮（MobileNavList）。
+ * 顶部横排一级导航（≥1024px，方案 5.1）：今日 ｜ [A股 美股 加密] ｜ 云图 选股 资讯 策略 持仓 研究▾。系统在右侧 ⚙ 菜单。
+ * 市场组胶囊里美股在美股插件可用时出现、加密在加密或 Polymarket 模块打开时出现；只剩 A股 时胶囊照样保留。
+ * v5 的文字项一共 20 个字，1280 宽度下不再把“研究”“加密”折进“更多 ▾”。<1024px 沿用菜单按钮（MobileNavList）。
  */
 export function TopNavLinks({ path, modules }: { path: string; modules: Record<string, boolean> }) {
   const active = activeWorkspaceKey(path)
-  const items = topNavItems(useNavModules(modules)).filter((item) => item.display !== 'icon')
-  const folded = foldedNavItems(items)
-  const foldedKeys = new Set(folded.map((item) => item.key))
+  const sections = topNavSections(topNavItems(useNavModules(modules)).filter((item) => item.display !== 'icon'))
   return (
     <nav className="topnav hidden lg:flex" aria-label="一级导航" data-ux-block="top-nav">
-      {items.map((item) => {
-        const node = item.display === 'menu'
-          ? <NavMenu label={item.label} sections={[item]} path={path} active={item.key === active} />
+      {sections.map((section) => {
+        if (section.kind === 'market') {
+          return (
+            <div key="market" className="nav-market" role="group" aria-label="市场" data-ux-block="market-group">
+              {section.items.map((item) => (
+                <a key={item.key} href={pageHref(item.entry)} className={`nav-market-tab ${item.key === active ? 'on' : ''}`}
+                  aria-current={item.key === active ? 'page' : undefined} data-nav-key={item.key}>
+                  {item.label}
+                </a>
+              ))}
+            </div>
+          )
+        }
+        const item = section.item
+        return item.display === 'menu'
+          ? <NavMenu key={item.key} item={item} path={path} active={item.key === active} />
           : (
-            <a href={pageHref(item.entry)} className={`topnav-link ${item.key === active ? 'on' : ''}`} aria-current={item.key === active ? 'page' : undefined}>
+            <a key={item.key} href={pageHref(item.entry)} className={`topnav-link ${item.key === active ? 'on' : ''}`}
+              aria-current={item.key === active ? 'page' : undefined} data-nav-key={item.key}>
               {item.label}
             </a>
           )
-        return foldedKeys.has(item.key)
-          ? <span key={item.key} className="hidden min-[1440px]:contents">{node}</span>
-          : <span key={item.key} className="contents">{node}</span>
       })}
-      {folded.length > 0 && (
-        <span className="contents min-[1440px]:hidden" data-ux-block="top-nav-more">
-          <NavMenu label="更多" sections={folded} path={path} active={active !== undefined && foldedKeys.has(active)} />
-        </span>
-      )}
     </nav>
   )
 }
 
-/** 窄屏（<1024px）菜单内容：一级入口（加密与预测只在模块打开时出现），各自的子页平铺在下面。 */
+/** 窄屏（<1024px）菜单内容：一级入口（美股、加密只在可用时出现），各自的子页平铺在下面。 */
 export function MobileNavList({ path, modules, onPick, footer }: { path: string; modules: Record<string, boolean>; onPick: () => void; footer?: ReactNode }) {
   const active = activeWorkspaceKey(path)
   const items = topNavItems(useNavModules(modules))

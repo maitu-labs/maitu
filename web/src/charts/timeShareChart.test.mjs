@@ -10,3 +10,10 @@ test('time-share chart pins the visible range to all session slots instead of fi
   assert.equal(src.includes('fitContent()'), false, 'fitContent ignores trailing whitespace slots')
   assert.match(src, /setVisibleLogicalRange\(\{ from: 0, to: Math\.max\(1, slots\.length - 1\) \}\)/)
 })
+
+test('v5 W11: the right-axis note lives in an ⓘ (L1), only estimate notes stay in the legend', () => {
+  const src = readFileSync(new URL('./TimeShareChart.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(src, /<span className="note">右轴/, 'no resident axis note')
+  assert.match(src, /<HoverTip tip=\{`右轴是相对/)
+  assert.match(src, /aria-label="坐标轴说明"/)
+})

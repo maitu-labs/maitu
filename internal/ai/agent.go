@@ -90,7 +90,9 @@ type AgentRequest struct {
 
 // AgentResult 是一轮对话结果。Messages 含本轮新增的 assistant / tool 消息。
 type AgentResult struct {
-	Text      string      `json:"text"`
+	Text string `json:"text"`
+	// Reasoning 是最后一步（给出正文的那一步）的思考内容：存进会话历史供后续轮次回传，不给用户看。
+	Reasoning string      `json:"-"`
 	Messages  []Message   `json:"messages"`
 	Trace     []ToolTrace `json:"trace"`
 	Steps     int         `json:"steps"`
@@ -127,7 +129,7 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 		return fail(ErrNotConfigured)
 	}
 	if err := r.consumeQuota(ctx, s.DailyLimit); err != nil {
-		return fail(err)
+		return fail(r.finish(ctx, s, &callStats{began: time.Now()}, err))
 	}
 	maxSteps := max(s.MaxToolSteps, 1)
 	total := min(time.Duration(maxSteps+2)*max(s.Timeout, time.Second), maxTotalTimeout)
@@ -147,7 +149,7 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 		})
 		if err != nil {
 			if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-				err = errors.New("AI 对话总耗时超限，已中止")
+				err = newCallError(KindTimeout, "AI 对话总耗时超限，已中止", 0, errTimeout)
 			}
 			return fail(err)
 		}
@@ -155,13 +157,16 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 		if !withTools || len(turn.ToolCalls) == 0 {
 			text := strings.TrimSpace(turn.Content)
 			if text == "" {
-				return fail(errors.New("投研模型未返回有效内容"))
+				return fail(newCallError(KindEmpty, "模型返回了空回复", 0, nil))
 			}
 			if r.LeaksKey(text) {
 				return fail(errors.New("投研模型输出异常，已拦截"))
 			}
-			res.Text = text
-			msgs = append(msgs, Message{Role: "assistant", Content: text})
+			res.Text, res.Reasoning = text, turn.Reasoning
+			if res.Reasoning == "" {
+				res.Reasoning = turn.TagThought // 存进会话历史；回不回传由服务商规则决定
+			}
+			msgs = append(msgs, Message{Role: "assistant", Content: text, ReasoningContent: res.Reasoning})
 			res.Messages = msgs[base:]
 			emit(Event{Type: EventDone, Step: step, Text: text, Truncated: res.Truncated})
 			return res, nil
@@ -172,7 +177,12 @@ func (r *Runtime) RunAgent(ctx context.Context, req AgentRequest) (AgentResult, 
 			}
 			turn.ToolCalls[i].Type = "function"
 		}
-		msgs = append(msgs, Message{Role: "assistant", Content: turn.Content, ToolCalls: turn.ToolCalls})
+		// 思考模式的服务要求带 tools 的后续请求原样回传本轮思考内容，否则返回 HTTP 400。
+		call := Message{Role: "assistant", Content: turn.Content, ReasoningContent: turn.Reasoning, ToolCalls: turn.ToolCalls}
+		if turn.Reasoning == "" && turn.TagThought != "" {
+			call.Content = turn.Raw // 思考写在正文里的服务：原样回传，和它自己输出的一样
+		}
+		msgs = append(msgs, call)
 		for i, call := range turn.ToolCalls {
 			trace := r.runTool(ctx, req.Tools, step, i, call, emit)
 			if err := ctx.Err(); err != nil {
@@ -246,11 +256,28 @@ func (r *Runtime) consumeQuota(ctx context.Context, limit int) error {
 
 type turnResult struct {
 	Content   string
+	Reasoning string // 思考内容（reasoning_content），带工具的下一步须回传
 	ToolCalls []ToolCall
+	// 正文里夹带的 <think> 思考块：Content 已剥掉，Raw 是原始正文，TagThought 是剥下来的思考。
+	// 这类服务没有单独的思考字段，带工具的下一步照原样回传 Raw，不改成 reasoning_content。
+	Raw        string
+	TagThought string
 }
 
-// chatTurn 发送一次模型请求；stream 时优先解析 SSE，服务端返回普通 JSON 时兼容。
+// chatTurn 发送一次模型请求；stream 时优先解析 SSE，服务端返回普通 JSON 时兼容。每一步记一次调用。
 func (r *Runtime) chatTurn(ctx context.Context, s Settings, msgs []Message, specs []ToolSpec, withTools, stream bool, onDelta func(string)) (turnResult, error) {
+	st := &callStats{began: time.Now()}
+	turn, err := r.chatTurnOnce(ctx, s, msgs, specs, withTools, stream, onDelta, st)
+	if err == nil && strings.TrimSpace(turn.Content) == "" && len(turn.ToolCalls) == 0 {
+		err = emptyReplyError(st.finish, st.reasoning)
+	}
+	if err = r.finish(ctx, s, st, err); err != nil {
+		return turnResult{}, err
+	}
+	return turn, nil
+}
+
+func (r *Runtime) chatTurnOnce(ctx context.Context, s Settings, msgs []Message, specs []ToolSpec, withTools, stream bool, onDelta func(string), st *callStats) (turnResult, error) {
 	body := map[string]any{"model": s.Model, "messages": msgs, "temperature": s.Temperature}
 	if withTools {
 		defs := make([]map[string]any, 0, len(specs))
@@ -262,43 +289,44 @@ func (r *Runtime) chatTurn(ctx context.Context, s Settings, msgs []Message, spec
 	if stream {
 		body["stream"] = true
 	}
-	c, err := r.post(ctx, s, body)
+	c, err := r.post(ctx, s, body, st)
 	if err != nil {
 		return turnResult{}, err
 	}
 	defer c.close()
 	if stream && strings.Contains(strings.ToLower(c.resp.Header.Get("Content-Type")), "text/event-stream") {
-		return parseStream(ctx, c, onDelta)
-	}
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content   string     `json:"content"`
-				ToolCalls []ToolCall `json:"tool_calls"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.NewDecoder(io.LimitReader(c.body, maxResponse)).Decode(&out); err != nil {
-		if rerr := c.readErr(ctx, err); rerr != nil && (c.timedOut() || ctx.Err() != nil) {
-			return turnResult{}, rerr
+		filter := newThinkFilter(r.prefillsThink(s))
+		turn, err := parseStream(ctx, c, onDelta, st, filter)
+		_, _, orphan := splitThink(turn.Raw)
+		switch {
+		case err == nil && orphan:
+			r.markPrefill(s)
+		case filter.implicitMiss:
+			r.unmarkPrefill(s) // 这次没思考：不再默认压住流开头，免得之后每次都等到结束才一次发出
 		}
-		return turnResult{}, errors.New("投研模型未返回有效内容")
+		return turn, err
 	}
-	if len(out.Choices) == 0 {
-		return turnResult{}, errors.New("投研模型未返回有效内容")
+	out, err := decodeChat(ctx, c, st)
+	if err != nil {
+		return turnResult{}, err
 	}
 	msg := out.Choices[0].Message
 	if msg.Content != "" {
 		onDelta(msg.Content)
 	}
-	return turnResult{Content: msg.Content, ToolCalls: msg.ToolCalls}, nil
+	reasoning := msg.ReasoningContent
+	if reasoning == "" {
+		reasoning = msg.Reasoning
+	}
+	return turnResult{Content: msg.Content, Reasoning: reasoning, ToolCalls: msg.ToolCalls, Raw: msg.raw, TagThought: msg.tagThought}, nil
 }
 
 // parseStream 解析 OpenAI SSE：累积 delta.content，并按 index 拼接 delta.tool_calls 的分片参数。
-func parseStream(ctx context.Context, c *modelCall, onDelta func(string)) (turnResult, error) {
+// 正文增量先过 think 过滤器（正文里夹带的思考块不推给用户），最终正文按 SplitThink 剥干净。
+func parseStream(ctx context.Context, c *modelCall, onDelta func(string), st *callStats, think *thinkFilter) (turnResult, error) {
 	scanner := bufio.NewScanner(io.LimitReader(c.body, maxStream))
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	var content strings.Builder
+	var content, reasoning strings.Builder
 	calls := map[int]*ToolCall{}
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -312,9 +340,12 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string)) (turnR
 		var chunk struct {
 			Error   json.RawMessage `json:"error"`
 			Choices []struct {
-				Delta struct {
-					Content   string `json:"content"`
-					ToolCalls []struct {
+				FinishReason string `json:"finish_reason"`
+				Delta        struct {
+					Content          string `json:"content"`
+					ReasoningContent string `json:"reasoning_content"`
+					Reasoning        string `json:"reasoning"`
+					ToolCalls        []struct {
 						Index    int          `json:"index"`
 						ID       string       `json:"id"`
 						Function ToolFunction `json:"function"`
@@ -326,15 +357,29 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string)) (turnR
 			continue
 		}
 		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-			return turnResult{}, errors.New("投研模型流式响应返回错误")
+			return turnResult{}, bodyError(chunk.Error)
 		}
 		if len(chunk.Choices) == 0 {
 			continue
 		}
+		if f := chunk.Choices[0].FinishReason; f != "" {
+			st.finish = f
+		}
 		delta := chunk.Choices[0].Delta
+		if delta.ReasoningContent != "" || delta.Reasoning != "" {
+			st.reasoning = true
+			// 大多数服务商用 reasoning_content；OpenRouter、部分 vLLM 版本用 reasoning（两个都给时内容相同，只取一个）。
+			if delta.ReasoningContent != "" {
+				reasoning.WriteString(delta.ReasoningContent)
+			} else {
+				reasoning.WriteString(delta.Reasoning)
+			}
+		}
 		if delta.Content != "" {
 			content.WriteString(delta.Content)
-			onDelta(delta.Content)
+			if text := think.push(delta.Content); text != "" {
+				onDelta(text)
+			}
 		}
 		for _, part := range delta.ToolCalls {
 			call := calls[part.Index]
@@ -357,12 +402,19 @@ func parseStream(ctx context.Context, c *modelCall, onDelta func(string)) (turnR
 	if err := c.readErr(ctx, nil); err != nil {
 		return turnResult{}, err
 	}
+	if text := think.flush(); text != "" {
+		onDelta(text)
+	}
 	indexes := make([]int, 0, len(calls))
 	for i := range calls {
 		indexes = append(indexes, i)
 	}
 	sort.Ints(indexes)
-	out := turnResult{Content: content.String()}
+	visible, thought := SplitThink(content.String())
+	if thought != "" {
+		st.reasoning = true
+	}
+	out := turnResult{Content: visible, Reasoning: reasoning.String(), Raw: content.String(), TagThought: thought}
 	for _, i := range indexes {
 		if calls[i].Function.Name != "" {
 			out.ToolCalls = append(out.ToolCalls, *calls[i])

@@ -32,16 +32,14 @@ export async function startHealthFix(domain: DataHealthDomain): Promise<string> 
 }
 
 /**
- * V4 顶栏数据状态点（方案 11.3）：绿 / 黄 / 红（仓位建议依赖的数据缺失）/ 蓝（首次初始化中）。
- * 点开列出有问题的数据域、白话原因与影响，每项一个一键修复按钮（≤2 次点击完成修复）。
+ * 数据健康的取数、轮询与一键修复（v5 W2 起状态胶囊与 HealthDot 共用）。
  * 数据来自 /api/data/health（后端缓存 60 秒），标签页可见时每分钟刷新；修复后 3 分钟内每 5 秒刷新。
+ * 只能挂一个轮询方：顶栏的状态胶囊。
  */
-export function HealthDot() {
-  const [open, setOpen] = useState(false)
+export function useDataHealthFeed() {
   const [fixing, setFixing] = useState('')
   const [notes, setNotes] = useState<Record<string, { ok: boolean; text: string }>>({})
   const [fastUntil, setFastUntil] = useState(0)
-  const box = useRef<HTMLDivElement>(null)
   const toast = useToast()
 
   // v4 P1：读共享缓存 QUERY_KEYS.dataHealth（首屏由 bootstrap 预置；首页数据状态卡可共用同一个 key）。
@@ -61,15 +59,6 @@ export function HealthDot() {
     return () => window.removeEventListener(DATA_HEALTH_EVENT, onChange)
   }, [])
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    const onPointer = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false) }
-    window.addEventListener('keydown', onKey)
-    document.addEventListener('pointerdown', onPointer)
-    return () => { window.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onPointer) }
-  }, [open])
-
   const fix = async (domain: DataHealthDomain) => {
     setFixing(domain.domain)
     try {
@@ -84,9 +73,79 @@ export function HealthDot() {
       setFixing('')
     }
   }
-
-  const dot = healthDot(health, failed)
   const { problems, syncing } = groupDomains(health?.domains)
+  return { health, failed, problems, syncing, fix, fixing, notes }
+}
+
+export type DataHealthFeed = ReturnType<typeof useDataHealthFeed>
+
+/** 数据状态浮层的正文：有问题的数据域、白话原因与影响，每项一个一键修复按钮；最下面链到数据健康页。 */
+export function HealthProblems({ feed, onNavigate }: { feed: DataHealthFeed; onNavigate: () => void }) {
+  const { health, failed, problems, syncing, fix, fixing, notes } = feed
+  return (
+    <>
+      <div className="status-pop-head">
+        <strong>数据状态</strong>
+        <span>{health ? (problems.length ? `${problems.length} 项需要处理` : health.initializing ? '首次初始化中' : '全部正常') : failed ? '读取失败' : '读取中…'}</span>
+      </div>
+      {health && problems.length === 0 && <p className="m-0 text-xs text-[var(--ink-2)]">{healthSummary(health)}</p>}
+      {failed && !health && <p className="m-0 text-xs text-[var(--ink-2)]">暂时读不到数据状态，稍后会自动重试。</p>}
+      {problems.length > 0 && (
+        <ul className="m-0 flex max-h-[45vh] list-none flex-col gap-2.5 overflow-y-auto p-0">
+          {problems.slice(0, 6).map((domain) => {
+            const note = notes[domain.domain]
+            const reason = domainReason(domain)
+            return (
+              <li key={domain.domain} className="flex items-start gap-2 text-xs">
+                <span className={`status-dot mt-1 ${domain.status}`} aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="font-medium text-[var(--ink)]">{domain.label}</span>
+                  <span className="text-[var(--ink-3)]"> · {HEALTH_STATUS_TEXT[domain.status]}{domain.latest ? ` · 截至 ${domain.latest}` : ''}</span>
+                  {reason && <span className="block text-[11px] text-[var(--ink-2)]">{reason}</span>}
+                  {domain.affects.length > 0 && <span className="block text-[11px] text-[var(--ink-3)]">影响：{domain.affects.join('、')}</span>}
+                  {note && <span className={`block text-[11px] ${note.ok ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`} role="status">{note.text}</span>}
+                </span>
+                {domain.fix && (
+                  <button type="button" className="btn btn-primary h-7 shrink-0 px-2.5 text-xs" data-ux-block="health-fix"
+                    disabled={!!fixing} title={domain.fix.estimate ? `预计${domain.fix.estimate}` : undefined} onClick={() => void fix(domain)}>
+                    {fixing === domain.domain ? '启动中…' : domain.fix.label}
+                  </button>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {problems.length > 6 && <p className="m-0 mt-2 text-[11px] text-[var(--ink-3)]">另有 {problems.length - 6} 项，见数据健康页</p>}
+      {syncing.length > 0 && (
+        <p className="m-0 mt-2 text-[11px] text-[var(--ink-3)]">正在后台补齐：{syncing.map((domain) => domain.label).join('、')}</p>
+      )}
+      <a href={pageHref('data')} className="btn btn-ghost mt-3 h-7 w-full justify-center text-xs no-underline" onClick={onNavigate}>
+        打开数据健康页 →
+      </a>
+    </>
+  )
+}
+
+/**
+ * V4 顶栏数据状态点（方案 11.3）：绿 / 黄 / 红（仓位建议依赖的数据缺失）/ 蓝（首次初始化中）。
+ * v5 W2 起顶栏改用状态胶囊（StatusCapsule，同一份取数与修复逻辑），这个组件保留给其他位置复用。
+ */
+export function HealthDot() {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const feed = useDataHealthFeed()
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    const onPointer = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false) }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onPointer)
+    return () => { window.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onPointer) }
+  }, [open])
+
+  const dot = healthDot(feed.health, feed.failed)
   return (
     <div ref={box} className="relative">
       <button type="button" className="topbar-btn" aria-label={dot.label} title={dot.label} aria-expanded={open} aria-haspopup="dialog"
@@ -96,47 +155,7 @@ export function HealthDot() {
       </button>
       {open && (
         <div role="dialog" aria-label="数据状态" className="topbar-pop right-0 w-[min(380px,calc(100vw-1.5rem))]">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <strong className="text-[13px]">数据状态</strong>
-            <span className="text-[11px] text-[var(--ink-3)]">
-              {health ? (problems.length ? `${problems.length} 项需要处理` : health.initializing ? '首次初始化中' : '全部正常') : failed ? '读取失败' : '读取中…'}
-            </span>
-          </div>
-          {health && problems.length === 0 && <p className="m-0 text-xs text-[var(--ink-2)]">{healthSummary(health)}</p>}
-          {failed && !health && <p className="m-0 text-xs text-[var(--ink-2)]">暂时读不到数据状态，稍后会自动重试。</p>}
-          {problems.length > 0 && (
-            <ul className="m-0 flex max-h-[60vh] list-none flex-col gap-2.5 overflow-y-auto p-0">
-              {problems.slice(0, 6).map((domain) => {
-                const note = notes[domain.domain]
-                const reason = domainReason(domain)
-                return (
-                  <li key={domain.domain} className="flex items-start gap-2 text-xs">
-                    <span className={`status-dot mt-1 ${domain.status}`} aria-hidden />
-                    <span className="min-w-0 flex-1">
-                      <span className="font-medium text-[var(--ink)]">{domain.label}</span>
-                      <span className="text-[var(--ink-3)]"> · {HEALTH_STATUS_TEXT[domain.status]}{domain.latest ? ` · 截至 ${domain.latest}` : ''}</span>
-                      {reason && <span className="block text-[11px] text-[var(--ink-2)]">{reason}</span>}
-                      {domain.affects.length > 0 && <span className="block text-[11px] text-[var(--ink-3)]">影响：{domain.affects.join('、')}</span>}
-                      {note && <span className={`block text-[11px] ${note.ok ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`} role="status">{note.text}</span>}
-                    </span>
-                    {domain.fix && (
-                      <button type="button" className="btn btn-primary h-7 shrink-0 px-2.5 text-xs" data-ux-block="health-fix"
-                        disabled={!!fixing} title={domain.fix.estimate ? `预计${domain.fix.estimate}` : undefined} onClick={() => void fix(domain)}>
-                        {fixing === domain.domain ? '启动中…' : domain.fix.label}
-                      </button>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-          {problems.length > 6 && <p className="m-0 mt-2 text-[11px] text-[var(--ink-3)]">另有 {problems.length - 6} 项，见数据健康页</p>}
-          {syncing.length > 0 && (
-            <p className="m-0 mt-2 text-[11px] text-[var(--ink-3)]">正在后台补齐：{syncing.map((domain) => domain.label).join('、')}</p>
-          )}
-          <a href={pageHref('data')} className="btn btn-ghost mt-3 h-7 w-full justify-center text-xs no-underline" onClick={() => setOpen(false)}>
-            打开数据健康页 →
-          </a>
+          <HealthProblems feed={feed} onNavigate={() => setOpen(false)} />
         </div>
       )}
     </div>

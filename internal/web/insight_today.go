@@ -14,6 +14,7 @@ import (
 	"market-thermometer/internal/ai/insight"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
@@ -176,7 +177,7 @@ const (
 	briefScanSrc  = "通达信全市场扫描"
 	briefMineSrc  = "自选、组合与模拟盘（首页“我的今天”同源）"
 	briefPosSrc   = "温度计规则（首页“仓位建议”同源）"
-	briefTrackSrc = "温度计回测（信号战绩同源）"
+	briefTrackSrc = "温度计回测（信号表现同源）"
 )
 
 // todayBriefFacts 把输入压成事实包（纯函数）。
@@ -560,6 +561,19 @@ func nonEmpty(xs ...string) []string {
 
 // ---- 取数（只读） ----
 
+// briefAmountInput 填今日速览的成交额对比：与今日页指数带同一份（homeAmountFor），休市日是最近一个交易日全天较它的上一交易日全天。
+func (s *Server) briefAmountInput(in *todayBriefInput, snap *job.HomeMarketSnapshot, noTrades bool) {
+	a := s.homeAmountFor(snap)
+	in.Amount = a.Today
+	if r, ok := a.Change(); ok && a.Comparable && !noTrades {
+		v := math.Round(r*1e4) / 100
+		in.SameChg = &v
+	}
+	in.PrevTotal, in.PrevDay = a.PrevTotal, a.PrevDay
+	in.Final = a.Final
+	in.Holiday = s.prevDayAmount(snap.Day).holiday
+}
+
 // todayBriefPack 组“今日一句话”的事实包：首页全市场扫描、指数、一级行业、我的今天、仓位建议与战绩、重要资讯标题、数据健康。
 func (s *Server) todayBriefPack(ctx context.Context, phase string) (*facts.Pack, error) {
 	s.startHome()
@@ -572,19 +586,7 @@ func (s *Server) todayBriefPack(ctx context.Context, phase string) (*facts.Pack,
 		in.AsOf = snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04")
 		b := snap.Breadth
 		in.Up, in.Down, in.LimitUp, in.LimitDown = b.Up, b.Down, b.LimitUp, b.LimitDown
-		in.Amount = b.AmountSH + b.AmountSZ
-		same, total, day, ok := s.home.market.AmountCompare(snap.AsOf)
-		if ok && same > 0 && in.Amount > 0 && !st.NoTrades {
-			v := math.Round((in.Amount/same-1)*1e4) / 100
-			in.SameChg = &v
-		}
-		pa := s.prevDayAmount(snap.Day)
-		if day == "" {
-			total, day = pa.total, pa.prevDay
-		}
-		in.PrevTotal, in.PrevDay = total, day
-		in.Final = s.scanFinal(snap)
-		in.Holiday = pa.holiday
+		s.briefAmountInput(&in, snap, st.NoTrades)
 	} else {
 		s.home.market.Kick()
 	}

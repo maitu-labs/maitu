@@ -1,0 +1,83 @@
+// v5 W4：美股页中间的图表（分时 1 分 / 5 分五日 / 日 K），从原看盘页美股视图（pages/watch/USWatchView）迁来，取数与口径不变：
+// 分钟 K 按北京时间显示、悬停附美东时间，盘中每 30 秒补拉、最后一根随实时报价更新；日 K 日期是美东当地日期、按拆股前复权。
+// D 包的修复保留：1 分钟线整段（最多 390 根）显示，不按默认的最近 250 根截掉开盘后的部分。
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { api, type USDaily, type USIntraday, type USQuote } from '../../api'
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import LwcKline from '../../kline/LwcKline'
+import type { KlineData } from '../../kline/kline'
+import { withTechnicalIndicators, type useTechnicalSettings } from '../../kline/TechnicalControls'
+import { bjEtLabel, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDigits, type USBar } from '../watch/usWatchModel'
+
+export type USPeriod = '1m' | '5m' | '1d'
+export const US_PERIODS: { id: USPeriod; label: string }[] = [{ id: '1m', label: '分时（1 分）' }, { id: '5m', label: '5 分（五日）' }, { id: '1d', label: '日 K' }]
+export const parseUSPeriod = (v: string | null): USPeriod => (v === '5m' || v === '1d' ? v : '1m')
+
+type ChartProps = { code: string; quote: USQuote | null; technical: ReturnType<typeof useTechnicalSettings>[0]; palette: 'cn' | 'us' }
+
+const Message = ({ children }: { children: ReactNode }) => <div className="us-chart"><div className="us-chart-msg" role="status">{children}</div></div>
+
+export function USChart({ period, trading, ...props }: ChartProps & { period: USPeriod; trading: boolean }) {
+  return period === '1d' ? <USDailyChart {...props} /> : <USIntradayChart {...props} period={period} trading={trading} />
+}
+
+function USIntradayChart({ code, period, quote, trading, technical, palette }: ChartProps & { period: '1m' | '5m'; trading: boolean }) {
+  const [res, setRes] = useState<USIntraday | null>(null)
+  const [error, setError] = useState('')
+  const req = useRef(0)
+  const load = useCallback((first: boolean) => {
+    const id = ++req.current
+    if (first) { setRes(null); setError('') }
+    api.usIntraday(code, period).then((r) => { if (id === req.current) { setRes(r); setError('') } }, (e: Error) => { if (id === req.current && first) setError(e.message) })
+  }, [code, period])
+  useEffect(() => { load(true) }, [load])
+  useVisibilityPoll(() => load(false), trading ? 30_000 : null)
+  const periodMs = period === '1m' ? 60_000 : 300_000
+  const bars = useMemo<USBar[]>(() => mergeQuoteIntoBars(res?.code === code && res.period === period ? res.bars : [], quote, periodMs), [res, code, period, quote, periodMs])
+  const data = useMemo<KlineData | null>(() => {
+    if (!bars.length) return null
+    const last = bars[bars.length - 1].c
+    return withTechnicalIndicators({
+      dates: bars.map((b) => bjEtLabel(b.t)), times: bars.map((b) => Math.floor(b.t / 1000)), tz: 28_800,
+      open: bars.map((b) => b.o), high: bars.map((b) => b.h), low: bars.map((b) => b.l), close: bars.map((b) => b.c), volume: bars.map((b) => b.v),
+      title: period === '1m' ? `1 分钟 K 线（美东 ${res?.date ?? ''}）${trading ? ' · 盘中更新' : ''}` : '5 分钟 K 线（最近 5 个交易日）', digits: usDigits(last),
+      // 1 分钟线只有当天一个常规时段（最多 390 根），整段显示，不按默认的最近 250 根截掉开盘后的部分。
+      initialBars: period === '1m' ? bars.length : undefined,
+    }, technical, undefined, palette)
+  }, [bars, technical, palette, period, res?.date, trading])
+  if (error) return <Message>分钟 K 暂时取不到：{error}</Message>
+  if (!res) return <Message>正在取美股分钟 K…</Message>
+  if (!data) return <Message>这个时段还没有分钟 K。美股常规时段北京时间夏令时 21:30、冬令时 22:30 开盘。</Message>
+  return <div className="us-chart"><LwcKline data={data} height={0} seriesKey={`us:${code}:${period}`} palette={palette} fill /></div>
+}
+
+function USDailyChart({ code, quote, technical, palette }: ChartProps) {
+  const [res, setRes] = useState<USDaily | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let alive = true
+    setRes(null)
+    setError('')
+    api.usDaily(code).then((r) => { if (alive) setRes(r) }, (e: Error) => { if (alive) setError(e.message) })
+    return () => { alive = false }
+  }, [code])
+  const rows = useMemo(() => (res && res.code === code ? mergeQuoteIntoDaily(res, quote) : null), [res, code, quote])
+  const data = useMemo<KlineData | null>(() => {
+    if (!rows || !rows.dates.length) return null
+    const last = rows.close[rows.close.length - 1]
+    return withTechnicalIndicators({
+      dates: rows.dates, open: rows.open, high: rows.high, low: rows.low, close: rows.close, volume: rows.volume,
+      title: '日 K（按拆股前复权）', digits: usDigits(last),
+    }, technical, undefined, palette)
+  }, [rows, technical, palette])
+  if (error) return <Message>日线暂时取不到：{error}</Message>
+  if (!res) return <Message>正在取美股日线…</Message>
+  if (!data) return <Message>还没有 {code} 的日线。{res.note ?? ''}</Message>
+  return (
+    <div className="us-chart">
+      {/* 接口给的数据异常说明（补数失败、当天拆股对齐）：白名单第 1 条，就地一行 */}
+      {res.note && <div className="us-chart-note" role="note">{res.note}</div>}
+      <LwcKline data={data} height={0} seriesKey={`us:${code}:1d`} palette={palette} fill />
+    </div>
+  )
+}

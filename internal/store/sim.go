@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"market-thermometer/internal/sim"
@@ -41,7 +42,76 @@ func (s *Store) migrateSim() error {
 			}
 		}
 	}
-	return s.migrateSimFollow()
+	// v6：按策略生成的委托记下策略 key（cs:<id>、mf:<id> 等），策略名下的持仓由它回放得出；历史行留空（算作手工）。
+	var present int
+	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('sim_order') WHERE name='strategy_key'`).Scan(&present); err != nil {
+		return err
+	}
+	if present == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE sim_order ADD COLUMN strategy_key TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if err := s.migrateSimFollow(); err != nil {
+		return err
+	}
+	return s.BackfillSimStrategyKeys(context.Background())
+}
+
+// BackfillSimStrategyKeys 把升级前由跟随提案提交的委托归到对应策略名下（可重复执行，只更新标记为空的行）。
+//
+// 升级前的委托没有 strategy_key，跟随策略买入的持仓会算成手工：策略转空仓时一股不卖、看多时又再买一份。
+// SubmitSimProposal 在同一个事务里用同一个时间写提案的 resolved_at 和委托的 created_at，所以按
+// “同一账户、提案已提交、resolved_at = created_at、委托来源 strategy、代码在提案的委托清单里”对回提案，
+// 写 cs:<提案的 strategy_id>。对回的是“当时哪条策略下的单”，换过跟随策略的账户也对。
+// 一次性“带入模拟盘”的历史委托没有提案，保持手工。
+func (s *Store) BackfillSimStrategyKeys(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT o.id, o.code, COALESCE(NULLIF(p.strategy_key,''),'cs:'||p.strategy_id), p.plan_json FROM sim_order o
+		JOIN sim_proposal p ON p.account_id=o.account_id AND p.status='submitted' AND p.resolved_at=o.created_at
+		WHERE o.source='strategy' AND o.strategy_key='' ORDER BY o.id`)
+	if err != nil {
+		return err
+	}
+	type match struct {
+		id  int64
+		key string
+	}
+	var matches []match
+	for rows.Next() {
+		var id int64
+		var code, key, planJSON string
+		if err := rows.Scan(&id, &code, &key, &planJSON); err != nil {
+			rows.Close()
+			return err
+		}
+		var plan struct {
+			Orders []sim.Order `json:"orders"`
+		}
+		if json.Unmarshal([]byte(planJSON), &plan) != nil || !slices.ContainsFunc(plan.Orders, func(o sim.Order) bool { return o.Code == code }) {
+			continue // 同一秒里别的来源的委托：不在这份提案的清单里，不认领
+		}
+		matches = append(matches, match{id, key})
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, m := range matches {
+		if _, err := tx.ExecContext(ctx, `UPDATE sim_order SET strategy_key=? WHERE id=? AND strategy_key=''`, m.key, m.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 const simAccountColumns = `id, name, cash, start_date, params_json, note, created_at, follow_strategy_id, follow_mode`
@@ -117,8 +187,10 @@ func (s *Store) DeleteSimAccount(ctx context.Context, id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sim_order WHERE account_id=?`, id); err != nil {
-		return err
+	for _, table := range []string{"sim_order", "sim_proposal", "sim_binding"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE account_id=?`, id); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sim_account WHERE id=?`, id); err != nil {
 		return err
@@ -128,7 +200,7 @@ func (s *Store) DeleteSimAccount(ctx context.Context, id int64) error {
 
 // SimOrders 返回账户的全部委托（按 ID 升序）。
 func (s *Store) SimOrders(ctx context.Context, accountID int64) ([]sim.Order, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, code, kind, side, qty, placed_date, source, note, status, fill_date, fill_price, amount, fee, reason, review_tags, review_note
+	rows, err := s.db.QueryContext(ctx, `SELECT id, code, kind, side, qty, placed_date, source, note, status, fill_date, fill_price, amount, fee, reason, review_tags, review_note, strategy_key
 		FROM sim_order WHERE account_id=? ORDER BY id`, accountID)
 	if err != nil {
 		return nil, err
@@ -138,7 +210,7 @@ func (s *Store) SimOrders(ctx context.Context, accountID int64) ([]sim.Order, er
 	for rows.Next() {
 		var o sim.Order
 		if err := rows.Scan(&o.ID, &o.Code, &o.Kind, &o.Side, &o.Qty, &o.PlacedDate, &o.Source, &o.Note, &o.Status,
-			&o.FillDate, &o.FillPrice, &o.Amount, &o.Fee, &o.Reason, &o.ReviewTags, &o.ReviewNote); err != nil {
+			&o.FillDate, &o.FillPrice, &o.Amount, &o.Fee, &o.Reason, &o.ReviewTags, &o.ReviewNote, &o.StrategyKey); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
@@ -185,8 +257,8 @@ func (s *Store) LockSimOrders() func() {
 func insertSimOrders(ctx context.Context, tx *sql.Tx, accountID int64, orders []sim.Order, now time.Time) ([]int64, error) {
 	ids := make([]int64, 0, len(orders))
 	for _, o := range orders {
-		r, err := tx.ExecContext(ctx, `INSERT INTO sim_order(account_id,code,kind,side,qty,placed_date,source,note,status,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, accountID, o.Code, o.Kind, o.Side, o.Qty, o.PlacedDate, o.Source, o.Note, sim.StatusPending, ts(now), ts(now))
+		r, err := tx.ExecContext(ctx, `INSERT INTO sim_order(account_id,code,kind,side,qty,placed_date,source,note,status,strategy_key,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, accountID, o.Code, o.Kind, o.Side, o.Qty, o.PlacedDate, o.Source, o.Note, sim.StatusPending, o.StrategyKey, ts(now), ts(now))
 		if err != nil {
 			return nil, err
 		}

@@ -11,6 +11,7 @@ import type {
   AIConfigSaveBody,
   AIProbeBody,
   AIProbeResult,
+  AICallRecord,
   AIToolsResp,
   AISessionDetail,
   AIScreenResult,
@@ -44,7 +45,6 @@ import type {
   CustomBacktestResult,
   CustomSpec,
   CustomStrategyItem,
-  CustomStrategyTemplate,
   DiagnosticsConfig,
   ERPHistory,
   EngineStats,
@@ -65,7 +65,6 @@ import type {
   ModelHealth,
   TrackRecord,
   TrackRecordKind,
-  TrackOverview,
   NotifyChannel,
   NotifyState,
   Overview,
@@ -132,7 +131,6 @@ import type {
   SnapshotInfo,
   SourceHealth,
   StrategyDiagnosticsResult,
-  StrategyDraft,
   StrategyIndex,
   StyleGroup,
   MarketStatus,
@@ -273,6 +271,22 @@ function requestList<T>(path: string, signal?: AbortSignal): ApiListPromise<T> {
   return requestListData<T>(path, signal) as ApiListPromise<T>
 }
 
+/**
+ * 温度计回测、稳健性与消融接口把请求里的参数合并到“生效参数”上（只提交改动的字段即可）。
+ * 后端有两个字段为空时不进 JSON：position.rule（空 = 分层持仓）与 valuationMode（空 = 股债利差）。
+ * 预览一套没有这两个字段的参数（例如旧的“方案C+昂贵卖顶”方案、三个内置风格模板、取消“仓位只看估值”）时，
+ * 缺省字段会被生效参数的值顶替，回测实际跑的是生效方案，看起来“切不过去”。这里显式补上空值，按所见即所得回测。
+ */
+export function explicitThermoParams(params: FullParams | null): FullParams | undefined {
+  if (!params) return undefined
+  const position = params.position && typeof params.position === 'object' ? params.position as Record<string, unknown> : null
+  return {
+    ...params,
+    valuationMode: params.valuationMode ?? 'erp',
+    ...(position ? { position: { ...position, rule: typeof position.rule === 'string' ? position.rule : '' } } : {}),
+  }
+}
+
 // ---- 加密货币与预测市场 ----
 
 export const api = {
@@ -287,6 +301,7 @@ export const api = {
   aiConfig: () => request<AIConfigResp>('GET', '/api/ai/config'),
   saveAIConfig: (body: AIConfigSaveBody) => request<AIConfigResp>('PUT', '/api/ai/config', body),
   testAI: (body: AIProbeBody) => request<AIProbeResult>('POST', '/api/ai/test', body),
+  aiCalls: () => request<{ calls: AICallRecord[] }>('GET', '/api/ai/calls'),
   aiTools: () => request<AIToolsResp>('GET', '/api/ai/tools'),
   // WP-13 远程只读 MCP 令牌：签发需再次输入管理员口令，明文只在签发响应中出现一次。
   mcpTokens: () => request<MCPTokenList>('GET', '/api/mcp/tokens'),
@@ -320,7 +335,6 @@ export const api = {
   modelHealth: () => request<ModelHealth>('GET', '/api/model/health'),
   trackRecord: (kind: TrackRecordKind, subject = '', horizon = 20) =>
     request<TrackRecord>('GET', `/api/track-record?kind=${encodeURIComponent(kind)}&subject=${encodeURIComponent(subject)}&horizon=${horizon}`),
-  trackOverview: (horizon = 20) => request<TrackOverview>('GET', `/api/track-record/overview?horizon=${horizon}`),
   radar: (refresh = false, signal?: AbortSignal) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`, undefined, signal),
   erpHistory: (code: string) => request<ERPHistory>('GET', `/api/erp/history?code=${encodeURIComponent(code)}`),
   scores: (from = '', to = '') =>
@@ -341,15 +355,15 @@ export const api = {
   deleteParams: (version: string) =>
     request<{ ok: boolean }>('DELETE', `/api/params/${encodeURIComponent(version)}`),
   backtest: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
-    request<BacktestResp>('POST', '/api/backtest', { params: params ?? undefined, config }, signal),
+    request<BacktestResp>('POST', '/api/backtest', { params: explicitThermoParams(params), config }, signal),
   robust: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
-    request<RobustResp>('POST', '/api/backtest/robust', { params: params ?? undefined, config }, signal),
+    request<RobustResp>('POST', '/api/backtest/robust', { params: explicitThermoParams(params), config }, signal),
   ablation: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
-    request<AblationResp>('POST', '/api/backtest/ablation', { params: params ?? undefined, config }, signal),
+    request<AblationResp>('POST', '/api/backtest/ablation', { params: explicitThermoParams(params), config }, signal),
   temperatureLab: (body: Record<string, unknown>, signal?: AbortSignal) => request<TemperatureLabResp>('POST', '/api/backtest/temperature-lab', body, signal),
   factorResearch: (from = '', to = '') => request<FactorResearchResp>('GET', `/api/screener/factor-research?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   customStrategies: (signal?: AbortSignal) =>
-    request<{ items: CustomStrategyItem[]; templates: CustomStrategyTemplate[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),
+    request<{ items: CustomStrategyItem[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),
   rotationBacktest: (spec: RotationSpec) => request<Sufficiency & RotationResult>('POST', '/api/backtest/rotation', spec),
   comboBacktest: (spec: ComboRun) => request<Sufficiency & ComboResult>('POST', '/api/backtest/combo', spec),
   saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec | { rotation: RotationSpec } }) =>
@@ -363,7 +377,6 @@ export const api = {
   scanCustomBacktest: (spec: CustomSpec, axes: ScanAxis[]) => request<ScanResult>('POST', '/api/backtest/custom/scan', { spec, axes }),
   strategyDiagnostics: (spec: CustomSpec | { rotation: RotationSpec }, config: DiagnosticsConfig) =>
     request<StrategyDiagnosticsResult>('POST', '/api/backtest/custom/diagnostics', { spec, config }),
-  draftStrategy: (text: string, model: boolean) => request<StrategyDraft>('POST', '/api/ai/strategy-draft', { text, model }),
   researchBrief: (model: boolean) => request<ResearchBrief>('POST', '/api/ai/research-brief', { model }),
   researchBriefs: (limit = 30) => request<{ items: ResearchBrief[] }>('GET', `/api/ai/research-briefs?limit=${limit}`),
   funds: () => request<{ watched: WatchedFund[]; infoCount: number; configured: boolean }>('GET', '/api/funds'),
@@ -663,4 +676,89 @@ export const api = {
   homeSituations: (signal?: AbortSignal) => request<Situations>('GET', '/api/home/situations', undefined, signal),
   stockSituations: (code: string, signal?: AbortSignal) =>
     request<StockSituations>('GET', `/api/securities/stock/${encodeURIComponent(code)}/situations`, undefined, signal),
+  // ---- v5 W7：资讯页日历“全市场”范围（今天起的全市场公司事件，不含预测市场，最多 500 条）----
+  eventCalendarMarket: () => request<import('./types').MarketCalendarResp>('GET', '/api/calendar/events?scope=market'),
+  // ---- v5-W5：加密交易所现货交易对清单（缓存 24 小时，按 24h 成交额排序；失败时 502，左栏退回只显示已关注）----
+  cryptoSymbols: (params: import('./types').CryptoSymbolsQuery, signal?: AbortSignal) =>
+    request<import('./types').CryptoSymbolsResp>('GET', `/api/crypto/symbols?${cryptoSymbolsSearch(params)}`, undefined, signal),
+  // ---- v6-W1a：按策略调仓带资金上限（allocPct，缺省 0.3）；预览返回范围、资金上限、不会动的持仓 ----
+  previewSimStrategyScoped: (id: number, body: import('./types').SimStrategyScopedInput) =>
+    request<import('./types').SimStrategyScopedPreview>('POST', `/api/sim/accounts/${id}/from-strategy`, body),
+  confirmSimStrategyScoped: (id: number, body: import('./types').SimStrategyScopedInput, confirm: string) =>
+    request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/from-strategy`, { ...body, confirm }),
+  planSimRebalanceScoped: (id: number, body: import('./types').SimRebalanceScopedBody) =>
+    request<import('./types').SimPlanScoped>('POST', `/api/sim/accounts/${id}/rebalance`, body),
+  /** 账户视图加 owned（每只持仓按策略拆分的名下数量）。 */
+  simAccountOwned: (id: number, signal?: AbortSignal) =>
+    request<import('./types').SimView & { owned: import('./types').SimHoldingOwners }>('GET', `/api/sim/accounts/${id}`, undefined, signal),
+  // ---- v6-W1b：多策略跟踪（绑定列表、整体替换、立即试算；提案带策略名称）----
+  simBindings: (id: number, signal?: AbortSignal) =>
+    request<import('./types').SimBindingsResp>('GET', `/api/sim/accounts/${id}/bindings`, undefined, signal),
+  putSimBindings: (id: number, bindings: import('./types').SimBindingInput[]) =>
+    request<import('./types').SimBindingsResp>('PUT', `/api/sim/accounts/${id}/bindings`, { bindings }),
+  previewSimBinding: (id: number, key: string) =>
+    request<import('./types').SimBindingPreview>('POST', `/api/sim/accounts/${id}/bindings/${encodeURIComponent(key)}/preview`),
+  simProposalsV6: (id: number, signal?: AbortSignal) =>
+    requestList<import('./types').SimProposalV6>(`/api/sim/accounts/${id}/proposals`, signal),
+  bindableStrategies: (signal?: AbortSignal) =>
+    request<{ items: import('./types').SimBindableStrategy[] }>('GET', '/api/strategies', undefined, signal),
+}
+
+// v5-W5：/api/crypto/symbols 的查询串（只带有值的参数）。
+function cryptoSymbolsSearch(params: import('./types').CryptoSymbolsQuery): string {
+  const q = new URLSearchParams()
+  if (params.venue && params.venue !== 'auto') q.set('venue', params.venue)
+  if (params.q) q.set('q', params.q)
+  if (params.quote) q.set('quote', params.quote)
+  if (params.symbols?.length) q.set('symbols', params.symbols.join(','))
+  if (params.limit) q.set('limit', String(params.limit))
+  return q.toString()
+}
+
+// ---- v6-W3：信号表现（两段结构）与每行的推送开关（PUT /api/track-record/push，目前只有择时信号一行可配置）----
+export const signalApi = {
+  overview: (horizon = 20) => request<import('./types').SignalOverview>('GET', `/api/track-record/overview?horizon=${horizon}`),
+  setPush: (key: string, enabled: boolean) =>
+    request<{ key: string; push: import('./types').SignalPush }>('PUT', '/api/track-record/push', { key, enabled }),
+}
+
+// ---- v6-W6：策略注册表（方案 4.4）。新页面只用这一组；旧接口 /api/custom-strategies 等行为不变 ----
+const strategyPath = (key: string) => `/api/strategies/${encodeURIComponent(key)}`
+/**
+ * 保存时的 spec：温度计参数在服务端是“合并到已存参数上”的，缺 position.rule / valuationMode 键会继承旧值（#121、#132 同一类），
+ * 所以按 explicitThermoParams 显式写出空规则与默认估值锚；其他 kind 原样提交。
+ */
+export function strategySpecBody(kind: import('./types').StrategyKind, spec: unknown): unknown {
+  return kind === 'thermo' ? explicitThermoParams(spec as FullParams) : spec
+}
+export const strategyApi = {
+  list: (hidden = false, signal?: AbortSignal) =>
+    request<import('./types').StrategyListResp>('GET', `/api/strategies${hidden ? '?hidden=1' : ''}`, undefined, signal),
+  get: (key: string, signal?: AbortSignal) => request<import('./types').StrategyItem>('GET', strategyPath(key), undefined, signal),
+  create: (body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('POST', '/api/strategies', body),
+  update: (key: string, body: import('./types').StrategyWriteBody) => request<import('./types').StrategyWriteResp>('PUT', strategyPath(key), body),
+  remove: (key: string) => request<{ ok: boolean }>('DELETE', strategyPath(key)),
+  copy: (key: string, name?: string) => request<import('./types').StrategyWriteResp>('POST', `${strategyPath(key)}/copy`, name ? { name } : {}),
+  setHidden: (key: string, hidden: boolean) => request<{ key: string; hidden: boolean }>('PATCH', `${strategyPath(key)}/pref`, { hidden }),
+  /** 不带 confirm 只返回影响清单；confirm=true 才设为首页在用。 */
+  activate: (key: string, confirm = false) => request<import('./types').StrategyActivateResp>('POST', `${strategyPath(key)}/activate`, confirm ? { confirm: true } : {}),
+  compare: (body: import('./types').StrategyCompareBody, signal?: AbortSignal) =>
+    request<import('./types').StrategyCompareResp>('POST', '/api/strategies/compare', body, signal),
+}
+
+// ---- v6-W4b：一句话建策略页（方案 6.3）。保存走 W2 的 POST /api/strategies；带 key 的体检由服务端按库里版本重算并落库 ----
+export const draftApi = {
+  draft: (body: { text: string; base?: import('./types').CustomSpec | import('./types').RotationSpec; mode: 'auto' | 'rules' }, signal?: AbortSignal) =>
+    request<import('./types').StrategyDraftResp>('POST', '/api/ai/strategy-draft', body, signal),
+  check: (body: import('./types').StrategyCheckBody, signal?: AbortSignal) =>
+    request<import('./types').StrategyCheckResult>('POST', '/api/strategies/check', body, signal),
+  save: (body: import('./types').StrategyDraftSaveBody) => request<{ key: string }>('POST', '/api/strategies', body),
+  /** 同一条草稿再存：PUT 到第一次保存得到的 key，spec 变了时 W2 留一版，note 是这一版改了什么。 */
+  saveVersion: (key: string, body: { name: string; spec: import('./types').CustomSpec | import('./types').RotationSpec; note: string }) =>
+    request<{ key: string }>('PUT', `/api/strategies/${encodeURIComponent(key)}`, body),
+}
+
+// ---- v6.1 P2-9：当前运行的版本号、提交号、构建时间（系统菜单底部显示；评审脚本用它确认部署版本） ----
+export const versionApi = {
+  get: (signal?: AbortSignal) => request<import('./types').VersionInfo>('GET', '/api/version', undefined, signal),
 }

@@ -7,6 +7,7 @@ import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow } from '../ui/SettingRow'
 import { settingText } from './settingsIndex'
 import { useInstant } from './useInstant'
+import { InfoTip, settingDesc } from './SettingInfo'
 
 type Field = keyof RiskSettings
 
@@ -53,22 +54,22 @@ export function RiskMapSettings() {
   }
   const t = (key: string) => settingText(key)
   return (
-    <SettingGroup title="风险地图" description={`保存在服务器：看盘页的风险地图、K 线图风险线与快捷下单都按这些参数算止损、目标与仓位（只做多，A 股 100 股一手向下取整${usInstalled ? '，美股 1 股起买' : ''}）。`}>
+    <SettingGroup title={<span className="inline-flex items-center">风险地图<InfoTip text={`保存在服务器：看盘页的风险地图、K 线图风险线与快捷下单都按这些参数算止损、目标与仓位（只做多，A 股 100 股一手向下取整${usInstalled ? '，美股 1 股起买' : ''}）。`} /></span>}>
       {error && <p className="text-xs text-[var(--bad)]" role="alert">风险地图参数读不到：{error}</p>}
       {settings && (
         <>
-          <SettingRow settingKey="riskMap.account" title={t('riskMap.account').title} description={t('riskMap.account').desc} htmlFor="risk-account"
+          <SettingRow settingKey="riskMap.account" title={t('riskMap.account').title} description={settingDesc('riskMap.account')} htmlFor="risk-account"
             control={<NumberInput id="risk-account" value={settings.account} step={10000} min={1000} max={1e10} suffix="元" onCommit={(v) => save('account', '账户规模', v, ' 元')} />} />
           {/* 方案 U3：只有装了美股插件才出现美股账户规模（美元，不和人民币账户合并） */}
           {usInstalled && (
-            <SettingRow settingKey="riskMap.accountUsd" title={t('riskMap.accountUsd').title} description={t('riskMap.accountUsd').desc} htmlFor="risk-account-usd"
+            <SettingRow settingKey="riskMap.accountUsd" title={t('riskMap.accountUsd').title} description={settingDesc('riskMap.accountUsd')} htmlFor="risk-account-usd"
               control={<NumberInput id="risk-account-usd" value={settings.accountUsd} step={1000} min={1000} max={1e9} suffix="美元" onCommit={(v) => save('accountUsd', '美股账户规模', v, ' 美元')} />} />
           )}
-          <SettingRow settingKey="riskMap.riskPct" title={t('riskMap.riskPct').title} description={t('riskMap.riskPct').desc} htmlFor="risk-pct"
+          <SettingRow settingKey="riskMap.riskPct" title={t('riskMap.riskPct').title} description={settingDesc('riskMap.riskPct')} htmlFor="risk-pct"
             control={<NumberInput id="risk-pct" value={settings.riskPct} step={0.1} min={0.1} max={10} suffix="%" onCommit={(v) => save('riskPct', '每笔风险', v, '%')} />} />
-          <SettingRow settingKey="riskMap.atrMult" title={t('riskMap.atrMult').title} description={t('riskMap.atrMult').desc} htmlFor="risk-atr"
+          <SettingRow settingKey="riskMap.atrMult" title={t('riskMap.atrMult').title} description={settingDesc('riskMap.atrMult')} htmlFor="risk-atr"
             control={<NumberInput id="risk-atr" value={settings.atrMult} step={0.1} min={0.5} max={5} suffix="倍 ATR" onCommit={(v) => save('atrMult', '止损距离', v, ' 倍 ATR')} />} />
-          <SettingRow settingKey="riskMap.targets" title={t('riskMap.targets').title} description={t('riskMap.targets').desc}
+          <SettingRow settingKey="riskMap.targets" title={t('riskMap.targets').title} description={settingDesc('riskMap.targets')}
             control={
               <span className="inline-flex flex-wrap items-center gap-2">
                 <NumberInput id="risk-t1" value={settings.target1R} step={0.5} min={0.5} max={10} suffix="R" onCommit={(v) => save('target1R', '第一目标', v, 'R')} />

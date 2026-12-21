@@ -4,11 +4,11 @@ import type { HelpEntry, PageHelpEntry } from './registry'
 export const SCREENER_HELP: Record<string, HelpEntry> = {
   preset: {
     title: '选股方案',
-    what: '几套现成的筛选条件（例如低估值高股息、高 ROE 低负债），点一下就按这套条件筛出全市场的候选。每张卡片带回测与上线后的战绩。',
+    what: '一行现成的方案标签（例如低估值高股息、高 ROE 低负债），点一下就按这套条件筛出候选；悬停标签看方案说明。每个标签带一个战绩徽章：回测超额 · 上线进度。',
     aim: 'buy',
     helps: '不用自己从几十个指标里拼条件；先挑战绩靠谱的方案，再在候选里结合看盘判断。候选不等于买入建议。',
     source: '日线、估值与财报每日收盘后同步；方案在每个调仓日重算。回测近 3 年、每月换成前 10 只，上线后每天收盘记录前 10 只并跟踪。',
-    track: '卡片上的战绩条；完整回测与上线后表现在信号战绩页。',
+    track: '标签上的战绩徽章（悬停看完整战绩）；完整回测与上线后表现在信号表现页。自己收藏的条件没有战绩。',
     trackPage: 'signals',
     terms: ['screenerPreset', 'peTTM', 'pb', 'roe', 'dividendYield', 'pct5y', 'excess', 'liveTrack'],
   },
@@ -44,8 +44,8 @@ export const SCREENER_HELP: Record<string, HelpEntry> = {
     aim: 'buy',
     helps: '在方案或一句话的基础上微调：例如再加“行业内 PE 分位 ≤30%”只留行业里便宜的。也可以切到综合打分、回看历史某一天的截面。',
     source: '日线、估值、财报与分红均为本地数据，每日收盘后同步；财报与分红只覆盖市值前 300 与自选、持仓时，用到它们的条件只在这些股票里筛。',
-    track: '条件本身没有战绩；这组条件的历史表现看结果表上方的“过去 3 年回测”，或带入多因子回测看完整净值。',
-    trackPage: 'backtest',
+    track: '条件本身没有上线记录；这组条件的历史表现看结果表上方的“过去 3 年回测”，或带入多因子回测看完整净值。',
+    trackPage: 'library',
     terms: ['peTTM', 'pb', 'pct5y', 'roe', 'dividendYield', 'totalMv', 'industry'],
   },
   'condition-backtest': {
@@ -54,9 +54,20 @@ export const SCREENER_HELP: Record<string, HelpEntry> = {
     aim: 'risk',
     helps: '先看这组条件过去靠不靠谱再用：超额为负或回撤很大的条件要慎用。候选太少的月份太多时不给年化，只说样本不够。',
     source: '多因子截面回测（与选股方案战绩同一口径）：只用当时及以前的数据，计佣金滑点与印花税，剔除 ST；行业、板块与自选只有当前名单，用到时含后视信息。后台排队，约 3–4 分钟出结果，同一组条件会复用结果。',
-    track: '点“复算 →”在多因子回测页看净值曲线与每次调仓。',
-    trackPage: 'backtest',
+    track: '点“复算 →”在策略编辑页新建一条多因子策略，看净值曲线与每次调仓。',
+    trackPage: 'library',
     terms: ['cagr', 'excess', 'maxDD', 'benchmark', 'rebalanceDay'],
+  },
+  // v5 W8：结果表本身（U6 的“结果表在首屏”按这个标记找表格）。
+  'screener-result': {
+    title: '候选表',
+    what: '筛出的候选逐行列出：名称 + 代码、收盘价、估值与分位、行业、财务和涨跌；缩写列名悬停看解释。',
+    aim: 'buy',
+    helps: '点表头排序，点行业名只看该行业，点一行进看盘；“列显示”里可以隐藏用不上的列。候选不等于买入建议。',
+    source: '本地全市场日线、估值与财报分红，每日收盘后同步。',
+    track: '表本身没有战绩；方案的战绩在方案标签上。',
+    trackPage: 'signals',
+    terms: ['peTTM', 'pb', 'pct5y', 'roe', 'dividendYield', 'totalMv'],
   },
   'screener-results': {
     title: '选股结果',
@@ -75,11 +86,11 @@ export const SCREENER_PAGES: Record<string, PageHelpEntry> = {
     title: '选股',
     summary: '从全市场找候选：先用现成方案，再按需要加减条件，候选可以一键加自选或去看盘。',
     steps: [
-      '在顶部“一句话选股”里说出想找什么，确认条件片后点“按这些条件筛选”；或在“选股方案”里点一张卡片，先看它的战绩是否靠谱。',
+      '在顶部点一个方案标签，结果表马上出来；标签右边的战绩徽章写回测超额和上线进度（如“上线 7/30”），悬停看完整战绩。',
       '在结果表里按估值、ROE、股息率等排序，行业内比较用“行内分位”更公平。',
-      '需要时展开“自定义条件”（按估值、规模、走势、财务、行业分组）缩小范围，并看结果表上方“这组条件过去 3 年回测”。',
+      '想自己定条件：在“一句话选股”里说出想找什么，确认条件片后筛选；或展开“自定义条件”按五组加减，再看结果表上方“这组条件过去 3 年回测”。',
       '把感兴趣的候选加入自选，到看盘页结合分时、资讯再判断。',
     ],
-    blocks: ['nl-screener', 'preset', 'custom-conditions', 'condition-backtest', 'screener-results'],
+    blocks: ['preset', 'screener-results', 'screener-result', 'nl-screener', 'custom-conditions', 'condition-backtest'],
   },
 }

@@ -107,7 +107,7 @@ export function aiPageContext(hash: string | null | undefined): AIPageContext {
       ctx.code = code
       ctx.kind = QUOTE_KINDS.includes(kind) ? kind : 'stock'
     }
-  } else if (page === 'crypto' || page === 'perp') {
+  } else if (page === 'crypto') {
     const symbol = params.get('symbol') ?? ''
     if (SYMBOL.test(symbol)) ctx.symbol = symbol.toUpperCase()
   } else if (page === 'portfolio') {
@@ -151,15 +151,25 @@ export function aiConfigState(data: { effectiveConfigured?: boolean } | undefine
   return error ? 'error' : 'loading'
 }
 
-/** 配置后能做什么（未配置时 AI 工作台的说明卡，不可点击）。 */
-export const AI_CAPABILITIES: { title: string; text: string }[] = [
-  { title: '看懂今天的市场', text: '问“今天大盘温度和宽基估值在什么位置”，副驾查本地数据后先给结论、再列依据和日期。' },
-  { title: '查一只股票', text: '在看盘页问“这只最近有什么公告和解禁”，自动带上当前股票，回答里的数字都能在页面上核对。' },
-  { title: '按条件选股', text: '一句话描述条件（低估值、高股息、行业），副驾调用选股器给出名单与主要风险。' },
-  { title: '复盘组合与模拟盘', text: '分析持仓集中度、行业归因与近期风险事件；只读，不会替你下单或改设置。' },
-  { title: '加密与宏观', text: '资金费率、持仓量是否过热，社融、利率数据对估值的含义。' },
-  { title: '回顾研究笔记', text: '检索你写过的笔记，整理观点和待验证的事项。' },
-]
+/**
+ * v5 W9（方案 6.7）：没配模型时只显示一行“配置后可以问这些问题”加 3 个示例（不再展示 6 张能力卡）。
+ * 示例按当前页面给出，最多 3 条。
+ */
+export function aiSetupExamples(ctx: AIPageContext | null | undefined): string[] {
+  return quickPrompts(ctx).slice(0, 3)
+}
+
+/** 历史会话列表里的时间：今天写“今天 14:30”，今年写“12-17 14:30”，更早写“2025-12-17”（北京时间）。 */
+export function aiSessionWhen(iso: string, now: number = Date.now()): string {
+  const t = Date.parse(iso)
+  if (!Number.isFinite(t)) return ''
+  const bj = (ms: number) => new Date(ms + 8 * 3600_000).toISOString()
+  const at = bj(t)
+  const today = bj(now)
+  if (at.slice(0, 10) === today.slice(0, 10)) return `今天 ${at.slice(11, 16)}`
+  if (at.slice(0, 4) === today.slice(0, 4)) return `${at.slice(5, 10)} ${at.slice(11, 16)}`
+  return at.slice(0, 10)
+}
 
 // ---- v4 P13：从任意位置打开 AI 抽屉（⌘K“问 AI”、术语举例等）----
 
@@ -169,6 +179,27 @@ export const AI_ASK_EVENT = 'mt-ask-ai'
 export function openAIDrawer(question = ''): void {
   if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return
   window.dispatchEvent(new CustomEvent(AI_ASK_EVENT, { detail: { question } }))
+}
+
+/**
+ * v5 W9：问 AI 抽屉的全屏模式（替代原 AI 工作台页）。从别处打开全屏（例如 W11 把旧地址 #/research/ai 跳到当前页）：
+ * 调 openAIFullscreen(会话号)。抽屉是懒加载的，所以先把请求记在 sessionStorage，抽屉挂载后或收到事件时取走。
+ */
+export const AI_FULLSCREEN_EVENT = 'mt-ai-fullscreen'
+export const AI_FULLSCREEN_PENDING_KEY = 'mt-ai-fullscreen-pending'
+
+export function openAIFullscreen(sessionId?: number): void {
+  if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return
+  try { window.sessionStorage.setItem(AI_FULLSCREEN_PENDING_KEY, sessionId && sessionId > 0 ? String(sessionId) : '0') } catch { /* 隐私模式下忽略 */ }
+  openAIDrawer()
+  window.dispatchEvent(new CustomEvent(AI_FULLSCREEN_EVENT))
+}
+
+/** 解析全屏请求：null 表示没有请求；0 表示全屏但不指定会话；正整数是要打开的会话号。 */
+export function parseFullscreenRequest(raw: string | null | undefined): number | null {
+  if (raw == null || raw === '') return null
+  const id = Number(raw)
+  return Number.isInteger(id) && id >= 0 ? id : null
 }
 
 /** 抽屉当前会话（sessionStorage，刷新页面后接着聊）。 */
@@ -182,20 +213,9 @@ export function quickPrompts(ctx: AIPageContext | null | undefined): string[] {
   }
   if (ctx?.page === 'sim') return ['复盘当前模拟盘账户的持仓集中度与近期交易', '当前持仓股近期有哪些风险事件？']
   if (ctx?.page === 'portfolio') return ['分析当前组合的行业归因与集中度', '组合持仓近期有哪些需要关注的公告与事件？']
-  if ((ctx?.page === 'crypto' || ctx?.page === 'perp') && ctx.symbol) return [`${ctx.symbol} 当前资金费率、持仓量与多空比是否过热？`, '加密市场当前整体情绪如何？']
-  if (ctx?.page === 'perp') return ['主流币永续的资金费率与持仓量现在是否过热？', '加密市场当前整体情绪如何？']
+  if (ctx?.page === 'crypto' && ctx.symbol) return [`${ctx.symbol} 当前资金费率、持仓量与多空比是否过热？`, '加密市场当前整体情绪如何？']
   return ['今天大盘温度和宽基估值处于什么位置？', '按低估值高股息筛选 10 只股票', '最近的宏观利率与社融数据说明了什么？']
 }
-
-/** 全屏工作台的预设投研卡片。 */
-export const PRESET_CARDS: { title: string; prompt: string }[] = [
-  { title: '大盘体温', prompt: '今天大盘温度、宽基估值分位和市场广度如何？给出仓位层面的参考结论。' },
-  { title: '低估值高股息', prompt: '用选股器找出 PE 分位较低、股息率较高的 10 只股票，并说明各自的主要风险。' },
-  { title: '宏观利率', prompt: '总结最新的社融、PMI、LPR 与中债收益率曲线，说明对 A 股估值的含义。' },
-  { title: '加密情绪', prompt: 'BTCUSDT 当前的资金费率、持仓量、基差与多空比是否显示过热或冰点？' },
-  { title: '笔记回顾', prompt: '检索我最近的研究笔记，总结主要观点并列出需要跟踪验证的事项。' },
-  { title: '多因子试算', prompt: '用低估值 + 动量两个因子做一次多因子截面回测试算，并点评结果是否可信。' },
-]
 
 export const TOOL_LABELS: Record<string, string> = {
   get_market_overview: '大盘总览',
@@ -209,7 +229,7 @@ export const TOOL_LABELS: Record<string, string> = {
   run_custom_backtest_preview: '自定义回测试算',
   run_multifactor_preview: '多因子试算',
   search_research_notes: '研究笔记检索',
-  get_track_record: '信号战绩',
+  get_track_record: '信号表现',
   get_market_cloud_summary: '行业云图摘要',
   get_unusual_moves: '盘中异动',
   get_market_news: '全市场重要资讯',
@@ -228,13 +248,46 @@ export function noteTarget(ctx: AIPageContext | null | undefined): string {
   return 'general'
 }
 
+const THINK_OPEN = '<think>'
+const THINK_CLOSE = '</think>'
+
+/**
+ * 去掉模型夹带在正文开头的思考块（v6 尾项；后端已剥过，这里兜底流式中途与旧会话）。规则与后端 SplitThink 相同，
+ * 只认模型输出格式，正文里正常提到这两个标签不剥：
+ * - 正文（去掉开头空白后）以 <think> 开头：到 </think> 为止隐藏；还没有 </think>（还在思考或被截断）整段隐藏；
+ * - 模板预填了 <think>、只有结尾标签：第一个 </think> 前面没有 <think>、前一个字符不是反引号、后面紧跟换行或就是结尾时，
+ *   连同之前的内容隐藏。
+ * streaming 时开头只有 <think> 的半截、或末尾可能是 </think> 的半截先不显示，等下一个增量再定。
+ */
+export function stripThink(text: string, streaming = false): string {
+  if (!text || !text.includes('<')) return text
+  const body = text.replace(/^\s+/, '')
+  if (body.startsWith(THINK_OPEN)) {
+    const end = body.indexOf(THINK_CLOSE, THINK_OPEN.length)
+    return end < 0 ? '' : body.slice(end + THINK_CLOSE.length).replace(/^\s+/, '')
+  }
+  if (streaming && THINK_OPEN.startsWith(body)) return ''
+  const close = text.indexOf(THINK_CLOSE)
+  if (close >= 0 && !text.slice(0, close).includes(THINK_OPEN) && text[close - 1] !== '`') {
+    const after = text.slice(close + THINK_CLOSE.length)
+    if (after === '' || after[0] === '\n' || after[0] === '\r') return after.replace(/^\s+/, '')
+  }
+  if (streaming && !text.includes(THINK_OPEN)) {
+    for (let n = THINK_CLOSE.length - 1; n > 1; n--) {
+      if (text.endsWith(THINK_CLOSE.slice(0, n))) return text.slice(0, text.length - n)
+    }
+  }
+  return text
+}
+
 /** 会话导出为 Markdown 文本。 */
 export function conversationMarkdown(title: string, messages: { role: string; content: string; tools?: { tool: string; ok?: boolean }[] }[], exportedAt = ''): string {
   const out = [`# ${title || 'AI 投研对话'}`, '']
   if (exportedAt) out.push(`> 导出时间：${exportedAt}`, '')
   for (const m of messages ?? []) {
-    if (!m?.content) continue
-    out.push(m.role === 'user' ? '## 提问' : '## AI 副驾', '', m.content, '')
+    const content = m?.role === 'assistant' ? stripThink(m.content) : m?.content
+    if (!content) continue
+    out.push(m.role === 'user' ? '## 提问' : '## AI 副驾', '', content, '')
     const tools = (m.tools ?? []).map((t) => `${toolLabel(t.tool)}${t.ok === false ? '（失败）' : ''}`)
     if (m.role === 'assistant' && tools.length) out.push(`> 调用的本地工具：${tools.join('、')}`, '')
   }

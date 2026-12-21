@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,7 +93,9 @@ func (s *Store) RestoreWorkspace(ctx context.Context, backup WorkspaceBackup, se
 		out.Groups[group] = WorkspaceCount{}
 		switch group {
 		case "strategies":
-			err = m.strategies(group, backup.Strategies)
+			if err = m.strategies(group, backup.Strategies); err == nil {
+				err = m.hiddenBuiltins(backup.HiddenBuiltins)
+			}
 		case "rotations":
 			err = m.strategies(group, backup.Rotations)
 		case "params":
@@ -116,10 +120,90 @@ func (s *Store) RestoreWorkspace(ctx context.Context, backup WorkspaceBackup, se
 			return WorkspaceReport{}, err
 		}
 	}
+	// v6-W1b：策略跟踪绑定跟着策略类资产恢复（恢复了策略、轮动或温度计参数中任一类时）。
+	if slices.ContainsFunc(selected, func(g string) bool { return g == "strategies" || g == "rotations" || g == "params" }) {
+		if err := m.simBindings(backup.SimBindings, selected); err != nil {
+			return WorkspaceReport{}, err
+		}
+	}
 	if preview {
 		return out, nil
 	}
 	return out, tx.Commit()
+}
+
+// simBindings 把绑定挂回同名的现有账户：找不到账户或策略的跳过；不超过每账户 4 条、资金上限合计 100%；
+// “自动模拟”一律恢复成“提案审批”（换了机器、数据和体检都要重新确认，不在恢复时开启无人值守下单）。
+func (m *workspaceMerge) simBindings(items []WorkspaceBinding, selected []string) error {
+	for _, v := range items {
+		if !validWorkspaceName(strings.TrimSpace(v.AccountName), 40) || !ValidSimBindingMode(v.Mode) || !(v.AllocPct >= 0.01 && v.AllocPct <= 1) {
+			return invalidWorkspace("备份中的策略跟踪设置无效")
+		}
+		var account int64
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT id FROM sim_account WHERE name=? ORDER BY id LIMIT 1`, strings.TrimSpace(v.AccountName)).Scan(&account); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return err
+		}
+		key := ""
+		switch {
+		case strings.HasPrefix(v.StrategyKey, "builtin:") && slices.Contains(selected, "strategies"):
+			if workspaceBuiltinKey.MatchString(v.StrategyKey) {
+				key = v.StrategyKey
+			}
+		case strings.HasPrefix(v.StrategyKey, "cs:") && v.Spec != nil:
+			group := "strategies"
+			if v.Spec.Rotation != nil {
+				group = "rotations"
+			}
+			if !slices.Contains(selected, group) {
+				continue
+			}
+			if err := backtest.ValidateCustomSpec(v.Spec); err != nil {
+				return invalidWorkspace("备份中有无效的跟踪策略：%s", err)
+			}
+			spec, err := json.Marshal(v.Spec)
+			if err != nil {
+				return err
+			}
+			var id int64
+			err = m.tx.QueryRowContext(m.ctx, `SELECT id FROM custom_strategy WHERE name=? AND spec_json=? ORDER BY id LIMIT 1`, strings.TrimSpace(v.StrategyName), string(spec)).Scan(&id)
+			if err == nil {
+				key = StrategyKeyCustom + strconv.FormatInt(id, 10)
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		case strings.HasPrefix(v.StrategyKey, "thermo:") && slices.Contains(selected, "params"):
+			var sid string
+			err := m.tx.QueryRowContext(m.ctx, `SELECT sid FROM strategy_thermo WHERE name=? ORDER BY created_at LIMIT 1`, strings.TrimSpace(v.StrategyName)).Scan(&sid)
+			if err == nil {
+				key = StrategyKeyThermo + sid
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		if key == "" {
+			continue
+		}
+		var count int
+		var total float64
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT COUNT(*), COALESCE(SUM(alloc_pct),0) FROM sim_binding WHERE account_id=? AND strategy_key<>?`, account, key).Scan(&count, &total); err != nil {
+			return err
+		}
+		if count >= SimBindingMax || total+v.AllocPct > 1+1e-9 {
+			continue
+		}
+		mode := v.Mode
+		if mode == SimFollowAuto {
+			mode = SimFollowProposal
+		}
+		if _, err := m.tx.ExecContext(m.ctx, `INSERT OR IGNORE INTO sim_binding(account_id,strategy_key,alloc_pct,mode,created_at,updated_at) VALUES(?,?,?,?,?,?)`,
+			account, key, v.AllocPct, mode, ts(m.now), ts(m.now)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validWorkspaceName(name string, limit int) bool {
@@ -172,11 +256,100 @@ func (m *workspaceMerge) strategies(group string, items []WorkspaceStrategy) err
 		if err != nil {
 			return err
 		}
-		if err := m.insert(group, `INSERT INTO custom_strategy(name,description,spec_json,created_at,updated_at,watch_enabled)
-			SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM custom_strategy WHERE name=? AND description=? AND spec_json=?)`,
-			v.Name, v.Description, string(spec), ts(m.now), ts(m.now), v.WatchEnabled, v.Name, v.Description, string(spec)); err != nil {
+		source := v.Source
+		if source != StrategySourceAI {
+			source = StrategySourceUser
+		}
+		origin := "{}"
+		if len(v.Origin) <= 4096 {
+			origin = normalizeOrigin(v.Origin)
+		}
+		version := CustomSpecVersion(v.Spec)
+		r, err := m.tx.ExecContext(m.ctx, `INSERT INTO custom_strategy(name,description,spec_json,created_at,updated_at,watch_enabled,source,origin_json,spec_version,track_only)
+			SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM custom_strategy WHERE name=? AND description=? AND spec_json=?)`,
+			v.Name, v.Description, string(spec), ts(m.now), ts(m.now), v.WatchEnabled, source, origin, version, v.TrackOnly, v.Name, v.Description, string(spec))
+		if err != nil {
 			return err
 		}
+		n, err := r.RowsAffected()
+		if err != nil {
+			return err
+		}
+		m.count(group, n > 0, false)
+		if n == 0 {
+			continue
+		}
+		id, err := r.LastInsertId()
+		if err != nil {
+			return err
+		}
+		key := StrategyKeyCustom + strconv.FormatInt(id, 10)
+		if _, err := appendStrategyVersion(m.ctx, m.tx, key, version, string(spec), "", origin, m.now); err != nil {
+			return err
+		}
+		if v.Hidden {
+			if err := m.hide(key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (m *workspaceMerge) hide(key string) error {
+	_, err := m.tx.ExecContext(m.ctx, `INSERT INTO strategy_pref(key,hidden,updated_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hidden=1, updated_at=excluded.updated_at`, key, ts(m.now))
+	return err
+}
+
+var workspaceBuiltinKey = regexp.MustCompile(`^builtin:[a-z0-9-]{1,40}$`)
+
+// hiddenBuiltins 恢复内置策略的隐藏状态（随“单标的策略”一起恢复，不单独计数）。
+func (m *workspaceMerge) hiddenBuiltins(keys []string) error {
+	if len(keys) > 100 {
+		return invalidWorkspace("备份中的隐藏策略过多")
+	}
+	for _, key := range keys {
+		if !workspaceBuiltinKey.MatchString(key) {
+			return invalidWorkspace("备份中的隐藏策略标识无效")
+		}
+		if err := m.hide(key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// thermoStrategy 给恢复的参数集重建温度计策略身份（参数集已被某条策略占用或是内置默认值时什么也不做）。
+func (m *workspaceMerge) thermoStrategy(v WorkspaceParams, params string) error {
+	version := v.Params.Version()
+	if isBuiltinThermoVersion(version) {
+		return nil
+	}
+	var used int
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT (SELECT COUNT(*) FROM strategy_thermo WHERE version=?) +
+		(SELECT COUNT(*) FROM strategy_version v JOIN strategy_thermo t ON v.key='thermo:'||t.sid WHERE v.spec_version=?)`, version, version).Scan(&used); err != nil || used > 0 {
+		return err
+	}
+	name := strings.TrimSpace(v.Strategy)
+	if !validWorkspaceName(name, 40) {
+		name = v.Name
+	}
+	sid := version
+	var taken int
+	if err := m.tx.QueryRowContext(m.ctx, `SELECT COUNT(*) FROM strategy_thermo WHERE sid=?`, sid).Scan(&taken); err != nil {
+		return err
+	}
+	if taken > 0 {
+		sid = newStrategySID()
+	}
+	if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO strategy_thermo(sid,name,version,created_at,updated_at) VALUES(?,?,?,?,?)`, sid, name, version, ts(m.now), ts(m.now)); err != nil {
+		return err
+	}
+	if _, err := appendStrategyVersion(m.ctx, m.tx, StrategyKeyThermo+sid, version, params, "", "{}", m.now); err != nil {
+		return err
+	}
+	if v.Hidden {
+		return m.hide(StrategyKeyThermo + sid)
 	}
 	return nil
 }
@@ -196,6 +369,9 @@ func (m *workspaceMerge) params(items []WorkspaceParams) error {
 		}
 		if err := m.insert("params", `INSERT INTO param_set(version,name,params_json,is_active,created_at) VALUES(?,?,?,0,?) ON CONFLICT(version) DO NOTHING`,
 			v.Params.Version(), v.Name, string(params), ts(m.now)); err != nil {
+			return err
+		}
+		if err := m.thermoStrategy(v, string(params)); err != nil {
 			return err
 		}
 	}

@@ -39,6 +39,8 @@ const (
 	InsightLimitCloudBrief   = 10  // 云图一句话
 	InsightLimitScreenerNL   = 50  // 一句话选股转条件
 	InsightLimitBacktestNote = 20  // 回测 / 战绩解释
+	// v6-W4a：一句话建策略（规则解析和命中缓存不计次）。
+	InsightLimitStrategyDraft = 30
 )
 
 // 估算费用用的单价（元 / 百万 token），按国内 OpenAI 兼容服务公开价量级；以服务商账单为准。
@@ -307,8 +309,10 @@ func (s *Server) marketBriefPack(ctx context.Context, subject string) (*facts.Pa
 	amount := b.AmountSH + b.AmountSZ
 	if amount > 0 {
 		p.Add(briefAmount, amount, facts.UnitYuan, asOf, scan)
-		if same, _, _, ok := s.home.market.AmountCompare(snap.AsOf); ok && same > 0 && !st.NoTrades {
-			p.Add(briefAmountChg, (amount/same-1)*100, facts.UnitPct, asOf, scan+"（与上一交易日同一时刻比）")
+		if a := s.homeAmountFor(snap); a.Comparable && !st.NoTrades {
+			if r, ok := a.Change(); ok {
+				p.Add(briefAmountChg, r*100, facts.UnitPct, asOf, scan+"（与上一交易日同一时刻比）")
+			}
 		}
 	}
 	maxAge := time.Minute

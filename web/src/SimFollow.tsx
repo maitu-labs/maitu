@@ -1,155 +1,195 @@
-import { fmtNumber, money, signedMoney, signedPct } from './fmt'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { api, type CustomStrategyItem, type SimAttribution, type SimFollowMode, type SimProposal, type SimView } from './api'
-import EChart, { type EChartsOption } from './EChart'
-import { useChartTheme } from './hooks/useChartTheme'
+import { useCallback, useEffect, useState } from 'react'
+import { Link2 } from 'lucide-react'
+import { api, type SimBindingInfo, type SimBindingMode, type SimBindingPreview, type SimBindingsResp, type SimProposalV6, type SimView } from './api'
+import { money, pct, signedPct } from './fmt'
 import { useConfirm, useToast } from './ui/Feedback'
 import { AIScreenButton } from './ui/AIWorkflowButtons'
-import { SecName } from './ui/SecName'
-import { ErrorState } from './ui/StateViews'
+import BindStrategyDialog, { BIND_MODES, nextEvalText } from './ui/BindStrategyDialog'
+import { RebalancePreview } from './ui/RebalancePreview'
+import { ErrorState, LoadingState } from './ui/StateViews'
 
-const modes: Record<SimFollowMode, string> = { off: '关闭', proposal: '提案审批', auto_sim: '自动模拟' }
-const statuses: Record<SimProposal['status'], string> = { pending: '待确认', submitted: '已提交模拟委托', rejected: '风控拦截', superseded: '已失效', dismissed: '已忽略', no_orders: '无需调仓' }
-const tone = (value: number) => Math.abs(value) < .005 ? '' : value > 0 ? 'up' : 'down'
+// v6-W1b：持仓页“策略跟踪”分段（方案 6.5）。每条绑定一行：策略名、类型、资金上限、方式、当前目标仓位、名下市值、
+// 下次评估时间、上线以来表现、体检标记；行内操作：立即试算、修改、暂停（改为只记录）、停止跟踪。下面是提案历史。
+// 旧的“模拟盘策略跟随”（单策略、整账户）与“多因子方案调仓”面板由这里取代。
+
+const MODE_TEXT: Record<string, string> = Object.fromEntries(BIND_MODES.map((m) => [m.mode, m.label]))
+const STATUS_TEXT: Record<SimProposalV6['status'], string> = { pending: '待确认', submitted: '已提交模拟委托', rejected: '风控拦截', superseded: '已失效', dismissed: '已忽略', no_orders: '无需调仓' }
+const SOURCE_TEXT: Record<string, string> = { builtin: '内置', user: '我的', ai: 'AI' }
+
+/** 上线超额的基线：轮动相对标的池等权，多因子相对沪深300，其余相对满仓持有标的。 */
+const LIVE_BASELINE: Record<string, string> = { rotation: '标的池等权', multifactor: '沪深300' }
+
+/** 上线以来的一句话（不和回测数字同格）。 */
+export function bindingLiveText(b: Pick<SimBindingInfo, 'live'> & { kind?: string }): string {
+  const l = b.live
+  switch (l.verdict) {
+    case 'win':
+    case 'lose':
+      return `上线以来${l.verdict === 'win' ? '跑赢' : '跑输'}${LIVE_BASELINE[b.kind ?? ''] ?? '满仓持有标的'} ${l.avgExcess == null ? '' : signedPct(l.avgExcess)}（${l.horizon} 日口径，到期 ${l.matured} 次）`
+    case 'unknown':
+      return `上线以来到期 ${l.matured} 次，算不出可比的超额`
+    case 'collecting':
+      return `上线：已记录 ${l.recorded} · 到期 ${l.matured}/${l.minSamples}${l.firstDue ? ` · 首批约 ${l.firstDue.slice(5)} 到期` : ''}`
+  }
+  return '上线：未跟踪'
+}
+
+/** 体检标记：只对需要体检的策略（条件择时、轮动）显示。 */
+export function bindingCheckTag(b: Pick<SimBindingInfo, 'checkStatus'>): { text: string; tone: string } | null {
+  switch (b.checkStatus) {
+    case 'fail': return { text: '未通过体检', tone: 'tag-bad' }
+    case 'caution': return { text: '体检谨慎', tone: 'tag-warn' }
+    case 'none': return { text: '未体检', tone: 'tag-muted' }
+  }
+  return null
+}
+
+function targetText(b: SimBindingInfo): string {
+  if (!b.target) return '还没有收盘评估过'
+  return `目标仓位 ${pct(b.target.weight, 0)}（${b.target.date.slice(5)} 收盘）`
+}
 
 export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => void }) {
-  const { account, orders } = view
-  const [mode, setMode] = useState<SimFollowMode>(account.followMode ?? 'off')
-  const [strategyId, setStrategyId] = useState(account.followStrategyId ?? 0)
-  const [strategies, setStrategies] = useState<CustomStrategyItem[]>([])
-  const [proposals, setProposals] = useState<SimProposal[]>([])
+  const accountId = view.account.id
+  const [data, setData] = useState<SimBindingsResp | null>(null)
+  const [proposals, setProposals] = useState<SimProposalV6[]>([])
+  const [previews, setPreviews] = useState<Record<string, SimBindingPreview | string>>({})
+  const [dialog, setDialog] = useState<{ editing?: SimBindingInfo } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const confirm = useConfirm(), toast = useToast()
 
+  const load = useCallback(async (signal?: AbortSignal) => {
+    const [b, p] = await Promise.all([api.simBindings(accountId, signal), api.simProposalsV6(accountId, signal)])
+    setData(b)
+    setProposals(p)
+  }, [accountId])
   useEffect(() => {
-    let active = true
-    api.customStrategies().then((data) => { if (active) setStrategies(data.items ?? []) }, (e: Error) => { if (active) setError(e.message) })
-    return () => { active = false }
-  }, [])
-  useEffect(() => {
-    let active = true
-    api.simProposals(account.id).then((data) => { if (active) setProposals(data) }, (e: Error) => { if (active) setError(e.message) })
-    return () => { active = false }
-  }, [account.id, orders])
+    const ctrl = new AbortController()
+    load(ctrl.signal).catch((e: Error) => { if (!ctrl.signal.aborted) setError(e.message) })
+    return () => ctrl.abort()
+  }, [load, view.orders])
 
-  const update = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<void>) => {
     setBusy(true)
     setError('')
-    try { await action(); reload() }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    try { await action(); await load(); reload() }
+    catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      // 批不了的提案服务端已标成“已失效”并写明原因：重新读一次，让它从待确认里消失，原因留在提案历史里。
+      await load().catch(() => {})
+    }
     finally { setBusy(false) }
   }
-  const changed = mode !== (account.followMode ?? 'off') || (mode !== 'off' && strategyId !== account.followStrategyId)
-  const save = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (mode === 'auto_sim' && !await confirm({ title: '启用自动模拟', message: '每日收盘同步后，策略会通过核心风控向此模拟账户提交委托。', confirmText: '启用自动模拟' })) return
-    await update(async () => {
-      await api.setSimFollow(account.id, mode === 'off' ? 0 : strategyId, mode)
-      toast.success('已保存策略跟随设置')
+  const put = (next: { strategyKey: string; allocPct: number; mode: SimBindingMode }[]) => api.putSimBindings(accountId, next)
+  const current = () => (data?.bindings ?? []).map((b) => ({ strategyKey: b.strategyKey, allocPct: b.allocPct, mode: b.mode }))
+  const pause = (b: SimBindingInfo) => void run(async () => {
+    await put(current().map((x) => x.strategyKey === b.strategyKey ? { ...x, mode: 'track' as const } : x))
+    toast.info(`「${b.strategyName}」改为只记录：不再出提案，继续记上线记录`)
+  })
+  const unbind = async (b: SimBindingInfo) => {
+    const owned = b.ownedValue > 0
+      ? `这条策略名下还有 ${b.ownedCodes} 只持仓（约 ${money(b.ownedValue, 0)} 元）。停止跟踪后它们不会被自动卖出，会一直留在账户里，需要时请手工卖出。`
+      : '停止后不再出提案，也不再记上线记录；已有的记录保留。'
+    if (!await confirm({ title: `停止跟踪「${b.strategyName}」`, message: owned, confirmText: '停止跟踪', danger: true })) return
+    await run(async () => {
+      await put(current().filter((x) => x.strategyKey !== b.strategyKey))
+      toast.info('已停止跟踪')
     })
   }
-  const resolve = (proposal: SimProposal, approve: boolean) => void update(async () => {
+  const preview = async (b: SimBindingInfo) => {
+    setPreviews((p) => ({ ...p, [b.strategyKey]: '' }))
+    try {
+      const r = await api.previewSimBinding(accountId, b.strategyKey)
+      setPreviews((p) => ({ ...p, [b.strategyKey]: r }))
+    } catch (e) {
+      setPreviews((p) => ({ ...p, [b.strategyKey]: e instanceof Error ? e.message : String(e) }))
+    }
+  }
+  const resolve = (p: SimProposalV6, approve: boolean) => void run(async () => {
     if (approve) {
-      const result = await api.approveSimProposal(account.id, proposal.id)
+      const result = await api.approveSimProposal(accountId, p.id)
       toast.success(`已提交 ${result.ids.length} 笔模拟委托`)
     } else {
-      await api.dismissSimProposal(account.id, proposal.id)
+      await api.dismissSimProposal(accountId, p.id)
       toast.info('已忽略调仓提案')
     }
   })
-  return <section className="panel overflow-hidden" aria-label="模拟盘策略跟随">
-    <div className="panel-head flex-wrap border-b border-[var(--line)]">
-      <h2 className="m-0 text-base font-semibold">模拟盘策略跟随</h2>
-      <span className="muted text-xs">收盘同步和撮合结束后评估</span>
+
+  const bindings = data?.bindings ?? []
+  const equity = view.state.equity
+  return <section className="panel overflow-hidden" aria-label="策略跟踪" data-ux-block="strategy-bindings">
+    <div className="panel-head flex-wrap gap-2 border-b border-[var(--line)]">
+      <h2 className="m-0 text-base font-semibold">策略跟踪</h2>
+      {data && <span className="muted text-xs">已分配资金上限 {Math.round(data.allocUsed * 100)}% / 100% · 下次评估 {nextEvalText(data.nextEvalAt) || '下一个交易日收盘后'}</span>}
+      <button type="button" className="btn btn-primary ml-auto" data-action="bind" disabled={busy || bindings.length >= (data?.max ?? 4)}
+        onClick={() => setDialog({})}><Link2 className="h-3.5 w-3.5" />跟踪一条策略</button>
     </div>
-    <form onSubmit={save} className="flex flex-wrap items-end gap-3 p-4 text-sm">
-      <label className="grid gap-1">跟随模式<select value={mode} onChange={(e) => setMode(e.target.value as SimFollowMode)}>
-        {Object.entries(modes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select></label>
-      {mode !== 'off' && <label className="grid gap-1">已保存策略<select required value={strategyId || ''} onChange={(e) => setStrategyId(Number(e.target.value))}>
-        <option value="">请选择策略</option>
-        {strategies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>}
-      <button className="btn btn-primary" type="submit" disabled={busy || !changed || (mode !== 'off' && !strategyId)}>保存跟随设置</button>
-    </form>
-    {error && <ErrorState error={error} className="mx-4 mb-3" />}
-    {proposals.length === 0 ? <p className="muted m-0 border-t border-[var(--line)] px-4 py-3 text-xs">暂无调仓跟随记录。</p> : (
-      <div className="max-h-96 divide-y divide-[var(--line)] overflow-auto border-t border-[var(--line)]">
+    {error && <ErrorState error={error} className="mx-4 my-3" />}
+    {!data ? <div className="p-4"><LoadingState rows={2} label="正在读取跟踪的策略…" /></div> : bindings.length === 0 ? (
+      <p className="muted m-0 px-4 py-3 text-sm">还没有跟踪的策略。点“跟踪一条策略”，选一条策略、给它一个资金上限，它就只动自己范围内的持仓。</p>
+    ) : (
+      <div className="divide-y divide-[var(--line)]">
+        {bindings.map((b) => {
+          const check = bindingCheckTag(b)
+          const pv = previews[b.strategyKey]
+          return <div key={b.strategyKey} className="grid gap-1.5 px-4 py-3 text-sm" data-binding={b.strategyKey}>
+            <div className="flex flex-wrap items-center gap-2">
+              <strong>{b.strategyName}</strong>
+              {b.kindLabel && <span className="tag tag-muted">{b.kindLabel}</span>}
+              {b.source && <span className="tag tag-muted">{SOURCE_TEXT[b.source] ?? b.source}</span>}
+              {check && <span className={`tag ${check.tone}`}>{check.text}</span>}
+              {b.gone && <span className="tag tag-bad">策略已删除</span>}
+            </div>
+            <div className="muted flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
+              <span data-field="alloc">资金上限 {pct(b.allocPct, 0)}（约 {money(equity * b.allocPct, 0)} 元）</span>
+              <span data-field="mode">方式 {MODE_TEXT[b.mode] ?? b.mode}</span>
+              <span>{targetText(b)}</span>
+              <span>名下市值 {b.ownedValue > 0 ? `约 ${money(b.ownedValue, 0)} 元（${b.ownedCodes} 只）` : '0（还没有归它的持仓）'}</span>
+              <span data-field="next-eval">下次评估 {nextEvalText(b.nextEvalAt) || '下一个交易日收盘后'}</span>
+              <span data-evidence="live">{bindingLiveText(b)}</span>
+            </div>
+            {b.migrated && <p className="m-0 text-xs text-[var(--warn)]" data-field="migrated">从旧的单策略跟随迁来，资金上限沿用 100%（整个账户）；可以点“修改”调低，让它只用一部分资金。</p>}
+            {b.mode === 'auto_sim' && b.autoBlocked && <p className="m-0 text-xs text-[var(--warn)]">收盘时改出提案，需要你确认：{b.autoBlocked}</p>}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn btn-ghost" data-action="preview" disabled={busy || b.gone || pv === ''} onClick={() => void preview(b)}>{pv === '' ? '试算中…' : '立即试算'}</button>
+              <button type="button" className="btn btn-ghost" data-action="edit" disabled={busy || b.gone} onClick={() => setDialog({ editing: b })}>修改</button>
+              {b.mode !== 'track' && <button type="button" className="btn btn-ghost" data-action="pause" disabled={busy} onClick={() => pause(b)}>暂停（只记录）</button>}
+              <button type="button" className="btn btn-ghost" data-action="unbind" disabled={busy} onClick={() => void unbind(b)}>停止跟踪</button>
+            </div>
+            {typeof pv === 'string' && pv !== '' && <ErrorState error={pv} />}
+            {pv && typeof pv === 'object' && <div className="grid gap-1">
+              <p className="muted m-0 text-xs">立即试算：按 {pv.date} 收盘算出的清单，只预览，不生成提案、不下单。</p>
+              <RebalancePreview orders={pv.plan.orders} info={pv} names={pv.names} prices={pv.plan.prices} checks={pv.checks} note={pv.plan.note} date={pv.date} />
+            </div>}
+          </div>
+        })}
+      </div>
+    )}
+    <div className="border-t border-[var(--line)] px-4 py-2 text-sm font-semibold">提案历史</div>
+    {proposals.length === 0 ? <p className="muted m-0 px-4 pb-3 text-xs">还没有调仓提案。提案审批和自动模拟的策略在交易日收盘同步后出提案。</p> : (
+      <div className="max-h-96 divide-y divide-[var(--line)] overflow-auto">
         {proposals.map((p) => {
           const pending = p.mode === 'proposal' && p.status === 'pending'
-          return <details key={p.id} open={pending || undefined} className="px-4 py-3 text-sm">
+          return <details key={p.id} open={pending || undefined} className="px-4 py-2 text-sm">
             <summary className="cursor-pointer">
               <time className="mono" dateTime={p.signalDate}>{p.signalDate}</time>
-              <span className="ml-2">{strategies.find(({ id }) => id === p.strategyId)?.name ?? `策略 #${p.strategyId}`}</span>
-              <span className={`tag ml-2 ${pending ? 'tag-warn' : p.status === 'rejected' ? 'tag-bad' : 'tag-muted'}`}>{statuses[p.status]}</span>
-              <span className="muted ml-2 text-xs">{modes[p.mode]} · {p.plan.orders.length} 笔</span>
+              <span className="ml-2">{p.strategyName || p.plan.strategyName || `策略 #${p.strategyId}`}</span>
+              <span className={`tag ml-2 ${pending ? 'tag-warn' : p.status === 'rejected' ? 'tag-bad' : 'tag-muted'}`}>{STATUS_TEXT[p.status]}</span>
+              <span className="muted ml-2 text-xs">{MODE_TEXT[p.mode] ?? p.mode} · {p.plan.orders.length} 笔</span>
+              {p.checkStatus === 'fail' && <span className="tag tag-bad ml-2">未通过体检</span>}
             </summary>
             {p.reason && <p className="muted my-2 whitespace-pre-line text-xs">{p.reason}</p>}
-            {p.plan.orders.length > 0 && <ul className="mt-2 mb-0 grid gap-1 text-xs">
-              {p.plan.orders.map((o, i) => <li key={`${o.code}:${i}`}><span className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '买入' : '卖出'}</span> <span className="mono">{o.code} · {o.qty.toLocaleString()} 股</span> <span className="muted">{o.note}</span></li>)}
-            </ul>}
-            {pending && <div className="mt-2 flex flex-wrap gap-2">
-              <AIScreenButton orders={p.plan.orders} />
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => resolve(p, true)}>批准并提交模拟委托</button>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => resolve(p, false)}>忽略</button>
+            {p.plan.orders.length > 0 && <div className="mt-2">
+              <RebalancePreview orders={p.plan.orders} info={p.plan} names={view.names} prices={p.plan.prices} note={p.plan.note} busy={busy}
+                onConfirm={pending ? () => resolve(p, true) : undefined}
+                actions={pending ? <><AIScreenButton orders={p.plan.orders} /><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => resolve(p, false)}>忽略</button></> : undefined} />
             </div>}
           </details>
         })}
       </div>
     )}
-  </section>
-}
-
-export function SimAttributionPanel({ view }: { view: SimView }) {
-  const [result, setResult] = useState<SimAttribution>()
-  const [error, setError] = useState('')
-  const chartTheme = useChartTheme()
-  const accountId = view.account.id
-  useEffect(() => {
-    let active = true
-    setResult(undefined)
-    setError('')
-    api.simAttribution(accountId).then((data) => { if (active) setResult(data) }, (e: Error) => { if (active) setError(e.message) })
-    return () => { active = false }
-  }, [accountId, view.orders])
-  const option = useMemo<EChartsOption | undefined>(() => {
-    if (!result?.items.length) return
-    const net = (row: SimAttribution['items'][number]) => row.realized + row.unrealized
-    const rows = [...result.items].sort((a, b) => Math.abs(net(b)) - Math.abs(net(a))).slice(0, 12).reverse()
-    const ink = chartTheme.css('--ink-2')
-    return {
-      animation: false, grid: { left: 78, right: 24, top: 8, bottom: 28 },
-      tooltip: { trigger: 'axis', valueFormatter: (v: number) => `${money(v)} 元` },
-      xAxis: { type: 'value', axisLabel: { color: ink }, splitLine: { lineStyle: { color: chartTheme.css('--line'), type: 'dashed' } } },
-      yAxis: { type: 'category', data: rows.map((row) => row.code), axisLabel: { color: ink } },
-      series: [{ name: '净盈亏', type: 'bar', data: rows.map((row) => ({ value: net(row), itemStyle: { color: chartTheme.css(net(row) >= 0 ? '--cn-up' : '--cn-down') } })) }],
-    }
-  }, [result, chartTheme])
-  // 还没有卖出时，已实现、印花税、胜率、持有天数整列都是 0 或空：先不显示这些列，写明什么时候会有。
-  const sold = (result?.items ?? []).some((row) => row.sales > 0)
-  return <section className="panel overflow-hidden" aria-label="持仓收益归因">
-    <div className="panel-head flex-wrap border-b border-[var(--line)]">
-      <h2 className="m-0 text-base font-semibold">持仓收益归因</h2>
-      {result?.asOf && <span className="muted text-xs">截至 {result.asOf} · 账户净盈亏 {signedMoney(result.equity - result.initialCash)} 元</span>}
-    </div>
-    {error ? <ErrorState error={error} className="m-3" /> : result && option ? <>
-      <div className="px-3 pt-3">
-        {result.items.length > 12 && <p className="muted m-0 text-xs">柱图展示净盈亏绝对值最高的 12 个标的。</p>}
-        {!sold && <p className="muted m-0 text-xs">还没有卖出成交：已实现盈亏、印花税、卖出胜率和平均持有天数在第一笔卖出后出现。</p>}
-        <EChart option={option} height={Math.max(120, Math.min(12, result.items.length) * 26 + 36)} />
-      </div>
-      <div className="table-scroll"><table className="table static text-xs">
-        <thead><tr><th>证券</th>{sold && <th className="num">已实现</th>}<th className="num">浮动盈亏</th><th className="num">佣金</th>{sold && <><th className="num">印花税</th><th className="num">卖出胜率</th><th className="num">平均持有</th></>}<th className="num">净盈亏贡献</th></tr></thead>
-        <tbody>{result.items.map((row) => <tr key={row.code}>
-          <th scope="row" className="nowrap"><SecName code={row.code} name={row.name || view.names[row.code]} kind={row.kind} href={`#/quote/${row.kind}/${row.code}`} /></th>
-          {sold && <td className={`num mono ${tone(row.realized)}`}>{signedMoney(row.realized)}</td>}<td className={`num mono ${tone(row.unrealized)}`}>{signedMoney(row.unrealized)}</td>
-          <td className="num mono">{money(row.commission)}</td>{sold && <><td className="num mono">{money(row.stampDuty)}</td>
-          <td className="num mono nowrap">{row.winRate === null ? '—' : `${fmtNumber(row.winRate * 100,1)}%（${row.sales} 笔）`}</td>
-          <td className="num mono nowrap">{row.avgHoldDays === null ? '—' : `${fmtNumber(row.avgHoldDays,1)} 交易日`}</td></>}
-          <td className="num mono">{row.contribution === null ? '—' : signedPct(row.contribution, 1)}</td>
-        </tr>)}</tbody>
-      </table></div>
-    </> : <p className="muted px-4 text-sm" role="status">{result ? '暂无已成交委托，成交后可查看归因。' : '正在回放账户成交…'}</p>}
+    {dialog && <BindStrategyDialog accountId={accountId} editing={dialog.editing} onClose={() => setDialog(null)}
+      onSaved={(resp) => { setData(resp); reload() }} />}
   </section>
 }

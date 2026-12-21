@@ -28,6 +28,21 @@ type WorkspaceBackup struct {
 	Presets       []WorkspacePreset    `json:"presets"`
 	Alerts        []WorkspaceAlert     `json:"alerts"`
 	Notes         []WorkspaceNote      `json:"notes"`
+	// v6-W2：已隐藏的内置策略（builtin:*）。用户策略的隐藏状态跟着各自的条目走（id 换机后会变）。
+	HiddenBuiltins []string `json:"hiddenBuiltins,omitempty"`
+	// v6-W1b：模拟盘的策略跟踪绑定。账户本身不在备份里，恢复时只挂到同名的现有账户上；策略按可移植的引用找回
+	// （内置按 key，自定义 / 轮动按名称 + spec，温度计按名称；多因子方案不在备份里，跳过）。
+	SimBindings []WorkspaceBinding `json:"simBindings,omitempty"`
+}
+
+// WorkspaceBinding 是一条可移植的策略跟踪绑定。
+type WorkspaceBinding struct {
+	AccountName  string               `json:"accountName"`
+	StrategyKey  string               `json:"strategyKey"` // 导出时的 key（只有 builtin:* 能原样恢复）
+	StrategyName string               `json:"strategyName,omitempty"`
+	Spec         *backtest.CustomSpec `json:"spec,omitempty"` // cs:*：按名称 + spec 找回恢复后的 id
+	AllocPct     float64              `json:"allocPct"`
+	Mode         string               `json:"mode"`
 }
 
 type WorkspaceStrategy struct {
@@ -35,11 +50,19 @@ type WorkspaceStrategy struct {
 	Description  string              `json:"description"`
 	Spec         backtest.CustomSpec `json:"spec"`
 	WatchEnabled bool                `json:"watchEnabled"`
+	// v6-W2 策略注册表的新列与隐藏状态；旧备份没有这些字段时取默认值（来源“我的”、不隐藏）。
+	Source    string          `json:"source,omitempty"`
+	Origin    json.RawMessage `json:"origin,omitempty"`
+	TrackOnly bool            `json:"trackOnly,omitempty"`
+	Hidden    bool            `json:"hidden,omitempty"`
 }
 
 type WorkspaceParams struct {
 	Name   string        `json:"name"`
 	Params engine.Params `json:"params"`
+	// v6-W2：这组参数是某条用户温度计策略的当前版本时，记下策略名与隐藏状态，恢复时重建策略身份。
+	Strategy string `json:"strategy,omitempty"`
+	Hidden   bool   `json:"hidden,omitempty"`
 }
 
 type WorkspacePortfolio struct {
@@ -128,11 +151,15 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 		return out, err
 	}
 	defer tx.Rollback()
-	strategies, err := workspaceRows(ctx, tx, `SELECT name,description,spec_json,watch_enabled FROM custom_strategy ORDER BY id`, func(row scanner) (WorkspaceStrategy, error) {
+	strategies, err := workspaceRows(ctx, tx, `SELECT c.name,c.description,c.spec_json,c.watch_enabled,c.source,c.origin_json,c.track_only,
+		COALESCE((SELECT hidden FROM strategy_pref p WHERE p.key='cs:'||c.id),0) FROM custom_strategy c ORDER BY c.id`, func(row scanner) (WorkspaceStrategy, error) {
 		var v WorkspaceStrategy
-		var raw string
-		if err := row.Scan(&v.Name, &v.Description, &raw, &v.WatchEnabled); err != nil {
+		var raw, origin string
+		if err := row.Scan(&v.Name, &v.Description, &raw, &v.WatchEnabled, &v.Source, &origin, &v.TrackOnly, &v.Hidden); err != nil {
 			return v, err
+		}
+		if origin = normalizeOrigin(json.RawMessage(origin)); origin != "{}" {
+			v.Origin = json.RawMessage(origin)
 		}
 		if err := json.Unmarshal([]byte(raw), &v.Spec); err != nil {
 			return v, err
@@ -157,14 +184,25 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 			out.Strategies = append(out.Strategies, item)
 		}
 	}
-	out.Params, err = workspaceRows(ctx, tx, `SELECT coalesce(name,''),params_json FROM param_set ORDER BY version`, func(row scanner) (WorkspaceParams, error) {
+	out.Params, err = workspaceRows(ctx, tx, `SELECT coalesce(p.name,''),p.params_json,
+		COALESCE((SELECT MIN(t.name) FROM strategy_thermo t WHERE t.version=p.version),''),
+		COALESCE((SELECT MAX(f.hidden) FROM strategy_thermo t JOIN strategy_pref f ON f.key='thermo:'||t.sid WHERE t.version=p.version),0)
+		FROM param_set p ORDER BY p.version`, func(row scanner) (WorkspaceParams, error) {
 		var v WorkspaceParams
 		var raw string
-		if err := row.Scan(&v.Name, &raw); err != nil {
+		if err := row.Scan(&v.Name, &raw, &v.Strategy, &v.Hidden); err != nil {
 			return v, err
 		}
 		v.Params = engine.DefaultParams()
 		return v, json.Unmarshal([]byte(raw), &v.Params)
+	})
+	if err != nil {
+		return out, err
+	}
+	out.HiddenBuiltins, err = workspaceRows(ctx, tx, `SELECT key FROM strategy_pref WHERE hidden=1 AND key LIKE 'builtin:%' ORDER BY key`, func(row scanner) (string, error) {
+		var key string
+		err := row.Scan(&key)
+		return key, err
 	})
 	if err != nil {
 		return out, err
@@ -217,6 +255,29 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 	})
 	if err != nil {
 		return out, err
+	}
+	out.SimBindings, err = workspaceRows(ctx, tx, `SELECT a.name, b.strategy_key, b.alloc_pct, b.mode,
+		COALESCE((SELECT c.name FROM custom_strategy c WHERE 'cs:'||c.id=b.strategy_key), (SELECT t.name FROM strategy_thermo t WHERE 'thermo:'||t.sid=b.strategy_key), ''),
+		COALESCE((SELECT c.spec_json FROM custom_strategy c WHERE 'cs:'||c.id=b.strategy_key), '')
+		FROM sim_binding b JOIN sim_account a ON a.id=b.account_id ORDER BY b.account_id, b.id`, func(row scanner) (WorkspaceBinding, error) {
+		var v WorkspaceBinding
+		var spec string
+		if err := row.Scan(&v.AccountName, &v.StrategyKey, &v.AllocPct, &v.Mode, &v.StrategyName, &spec); err != nil {
+			return v, err
+		}
+		if spec != "" {
+			v.Spec = &backtest.CustomSpec{}
+			if err := json.Unmarshal([]byte(spec), v.Spec); err != nil {
+				return v, err
+			}
+		}
+		return v, nil
+	})
+	if err != nil {
+		return out, err
+	}
+	if len(out.SimBindings) == 0 {
+		out.SimBindings = nil
 	}
 	out.Notes, err = workspaceRows(ctx, tx, `SELECT target,title,content,tags,created_at,updated_at FROM research_note ORDER BY id`, func(row scanner) (WorkspaceNote, error) {
 		var v WorkspaceNote

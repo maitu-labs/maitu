@@ -77,6 +77,7 @@ type HealthDomain struct {
 	Source    string       `json:"source,omitempty"`
 	Affects   []string     `json:"affects"`
 	Detail    string       `json:"detail,omitempty"` // 白话：缺什么、为什么
+	Note      string       `json:"note,omitempty"`   // 口径说明（前端放在数据项名称的 L1 悬停里，≤28 字）
 	LastError *HealthError `json:"lastError,omitempty"`
 	Fix       *HealthFix   `json:"fix,omitempty"`
 	Syncing   bool         `json:"syncing,omitempty"` // 正在由后台任务补齐：不计入总体状态
@@ -96,6 +97,13 @@ const (
 	HealthDomainCrypto      = "crypto.klines"
 	HealthDomainValuation   = "stocks.valuation"
 	HealthDomainOHLC        = "stocks.ohlc"
+	// v5-D 数值一致性
+	HealthDomainOverseasPair = "consistency.overseas"
+	HealthDomainVolumeDrift  = "consistency.volume"
+	HealthDomainZeroVolume   = "consistency.zero-volume"
+	HealthDomainIntradayBars = "consistency.intraday"
+	HealthDomainAmountPair   = "consistency.amount"
+	HealthDomainIndexOffDays = "consistency.index-offdays"
 )
 
 // 数据域分组（前端按组展示）。
@@ -103,7 +111,9 @@ const (
 	HealthGroupCore   = "核心指标"
 	HealthGroupStocks = "证券与日线"
 	HealthGroupFeeds  = "资讯与行情"
-	HealthGroupOther  = "其他"
+	// HealthGroupConsistency：同一指标两个来源对比、休市时段不该变的数、K 线量为 0、分时根数（v5-D）。
+	HealthGroupConsistency = "数值一致性"
+	HealthGroupOther       = "其他"
 )
 
 // HealthSeverity 越大越严重；不算问题的状态为 0。

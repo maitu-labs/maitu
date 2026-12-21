@@ -110,3 +110,63 @@ test('holdingEventsView falls back to the latest past events when nothing is upc
   assert.ok(view.rows.every((r) => r.past))
   assert.equal(view.upcoming.length, 0)
 })
+
+test('v5 W10: 归因图纵轴写名称 + 代码，没有名称时只写代码', async () => {
+  const { attributionAxisLabel } = await import('./simHoldings.ts')
+  assert.equal(attributionAxisLabel('000858', '五粮液'), '五粮液\n{code|000858}')
+  assert.equal(attributionAxisLabel('000651', ''), '000651')
+  assert.equal(attributionAxisLabel('000651', undefined), '000651')
+  assert.equal(attributionAxisLabel('600519', 'X{D}|贵州茅台'), 'XD贵州茅台\n{code|600519}', 'rich-text syntax characters are stripped')
+})
+
+test('v6 W5: 持仓页按钮文字带“模拟”；“持仓”分段是资产条 → 风控一行 → 持仓表 + 今日待办 + 快捷下单，“复盘”分段是净值 → 复盘医生 → 归因 → 交易记录 → 行为统计', async () => {
+  const { readFileSync } = await import('node:fs')
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8')
+  const src = read('./Sim.tsx')
+  const drawer = read('./pages/portfolio/RebalanceDrawer.tsx')
+  const quick = read('./pages/portfolio/SimQuickOrder.tsx')
+  const review = read('./pages/portfolio/ReviewTab.tsx')
+  assert.match(drawer, /data-ux-block="rebalance"[\s\S]{0,200}模拟调仓/, '页头菜单写“模拟调仓”')
+  assert.match(drawer, /批准并提交模拟委托/)
+  assert.match(drawer, /rebalanceConfirmText\(sellOthers, outsideSells\.length\)/, '确认按钮用 RebalancePreview 的文字，N 按清单里实际的目标之外卖单只数（v6-W7）')
+  assert.match(drawer, /unconfirmedOutsideSells\(/, '提交前的前端防线：没勾选却有目标之外的卖单时不提交')
+  assert.match(drawer, /if \(withOthers\) setSellOthers\(false\)/, '勾选后重新测算失败时复位勾选')
+  assert.match(quick, />模拟买入</)
+  assert.match(quick, />模拟卖出</)
+  const at = (text, needle, from = 0) => { const i = text.indexOf(needle, from); assert.ok(i >= 0, needle); return i }
+  const holdingsTab = src.slice(at(src, '<AssetStrip'), at(src, '{drawer && view'))
+  const order = ['<AssetStrip ', '<SimRiskPanel', '<HoldingsTable', '<TodayTodo', '<SimQuickOrder'].map((n) => at(holdingsTab, n))
+  assert.deepEqual([...order].sort((x, y) => x - y), order, '资产条 → 风控 → 持仓 → 今日待办 → 快捷下单')
+  const followTab = src.slice(at(src, "tab === 'follow' ?"), at(src, "tab === 'review' ?"))
+  assert.match(followTab, /<SimFollowPanel/)
+  assert.doesNotMatch(src, /SimMultiFactorPanel/, 'v6-W7：独立的多因子调仓面板删掉，多因子方案在策略跟踪的绑定列表里')
+  assert.doesNotMatch(holdingsTab, /<SimFollowPanel|<SimMultiFactorPanel|<ReviewTab|<HoldingsNews|<SimHoldingEvents/, '持仓分段里没有策略跟随、多因子、净值、归因面板')
+  const body = review.slice(at(review, 'export default function ReviewTab'))
+  const steps = ['<NavPanel', '<AIInsightCard kind="portfolio_doctor"', '<AttributionChart', '<Orders', '<SimJournalPanel'].map((n) => at(body, n))
+  assert.deepEqual([...steps].sort((x, y) => x - y), steps, '净值 → 复盘医生 → 归因 → 交易记录 → 行为统计')
+  assert.equal((src + review).match(/<AIDiagnosePortfolioButton/g)?.length, 1, '“AI 复盘医生”按钮只在复盘分段留一处')
+  assert.doesNotMatch(src, /<p className="sub/, '页面标题下不再有介绍句')
+})
+
+test('v6 W5: 持仓页的评审标记与 W0 的 README 第 6 节一致', async () => {
+  const { readFileSync } = await import('node:fs')
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8')
+  const all = ['./PortfolioSegment.tsx', './Sim.tsx', './SimJournal.tsx', './pages/portfolio/HoldingsTab.tsx', './pages/portfolio/TodayTodo.tsx',
+    './pages/portfolio/SimQuickOrder.tsx', './pages/portfolio/ReviewTab.tsx', './pages/portfolio/RebalanceDrawer.tsx'].map(read).join('\n')
+  for (const key of ['portfolio-tabs', 'asset-bar', 'holdings', 'today-todo', 'quick-order', 'rebalance', 'review-curve', 'review-doctor', 'review-attribution', 'review-orders', 'review-journal']) {
+    assert.match(all, new RegExp(`data-ux-block="${key}"`), key)
+  }
+  const drawer = read('./pages/portfolio/RebalanceDrawer.tsx')
+  // v6 W5b：抽屉和提案预览的内容都是 W1a 的 ui/RebalancePreview（自带 data-rebalance-preview 与“不会动 / 目标之外”两块），测算走 planSimRebalanceScoped。
+  assert.equal(drawer.match(/<RebalancePreview\b/g)?.length, 2)
+  assert.match(drawer, /api\.planSimRebalanceScoped\(/)
+  assert.doesNotMatch(drawer, /api\.planSimRebalance\(/)
+})
+
+test('v5 W10: a funds shortage that mentions pending buys is a risk rejection, not “orders queued”', async () => {
+  const { rebalanceProblem } = await import('./simHoldings.ts')
+  const p = rebalanceProblem('模拟委托未通过风控：第 1 笔（买入 600519 1000000）：可用资金不足：约需 1400000000.00 元，可用 656223.33 元（已扣除待成交买单）')
+  assert.equal(p.kind, 'risk')
+  assert.match(p.detail, /可用资金不足/)
+  assert.equal(rebalanceProblem('还有待成交的委托，等它们成交或撤单后再调仓').kind, 'pending')
+})

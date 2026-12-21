@@ -316,9 +316,8 @@ func (s *Server) cloudBriefPack(ctx context.Context, subject string) (*facts.Pac
 		L2Pct: boardPctMap(snap.Boards), L1Pct: boardPctMap(snap.BoardsL1), Size: "mv"})
 	in := cloudBriefInput{Model: model, AsOf: snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04"), NoTrades: st.NoTrades}
 	if !st.NoTrades {
-		today := snap.Breadth.AmountSH + snap.Breadth.AmountSZ
-		if same, _, _, ok := s.home.market.AmountCompare(snap.AsOf); ok && same > 0 && today > 0 {
-			in.Delta, in.HasDelta = today-same, true
+		if a := s.homeAmountFor(snap); a.Comparable && a.Today > 0 {
+			in.Delta, in.HasDelta = a.Today-a.PrevSame, true
 		}
 	}
 	// 盘中只有半天的成交，和近 20 个交易日的全天占比不可比：只在收盘后（或非交易时段）给。

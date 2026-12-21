@@ -21,7 +21,8 @@ test('route prefixes resolve exactly like navigationModel.resolveHash', () => {
   const routes = routePrefixes()
   for (const page of PAGE_META) assert.equal(lookupRoute(routes, `#/${page.route}`), page.path, page.route)
   const samples = ['', '#/', '#/today', '#/watch/stock/600519?tab=news', '#/quote?code=600519', '#/strategy', '#/portfolio', '#/research/global',
-    '#/predict/some-slug', '#/system/quality', '#/research', '#/unknown', '#/news?category=mine', '#/watch/funds']
+    '#/predict/some-slug', '#/system/quality', '#/research', '#/unknown', '#/news?category=mine', '#/watch/funds',
+    '#/us?code=QQQ', '#/watch/us/QQQ']
   for (const hash of samples) assert.equal(lookupRoute(routes, hash), resolveHash(hash).page, hash)
 })
 

@@ -1,6 +1,7 @@
 package job
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -108,7 +109,7 @@ func TestPlanFromStrategyUsesLatestSignalWithExecutionLag(t *testing.T) {
 	plan, date, err := r.planFromStrategy(t.Context(), account, backtest.CustomSpec{
 		Target: backtest.CustomTarget{Kind: "stock", Code: "600000"}, From: "2026-11-30", PositionPct: .5,
 		ExecLag: 1, BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 10,
-	}, now)
+	}, StrategyRef{AllocPct: 1}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,8 +153,23 @@ func createFollowAccount(t *testing.T, r *Runner, now time.Time, strategy int64,
 	if err != nil {
 		t.Fatal(err)
 	}
+	if mode == store.SimFollowAuto {
+		seedCheck(t, r, CustomStrategyKey(strategy), now, CheckPass) // 自动模拟要求当前版本体检通过（W4a 合入前测试直接写 strategy_stat）
+	}
 	if err := r.SetSimFollow(t.Context(), account, strategy, mode, now); err != nil {
 		t.Fatal(err)
 	}
 	return account
+}
+
+// seedCheck 给策略的当前版本写一条体检结论（W4a 的 /api/strategies/check 合入后由它落库）。
+func seedCheck(t *testing.T, r *Runner, key string, now time.Time, status string) {
+	t.Helper()
+	def, err := r.ResolveStrategy(t.Context(), key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SaveStrategyCheckStat(t.Context(), key, def.SpecVersion, "", json.RawMessage(`{"status":"`+status+`"}`), now); err != nil {
+		t.Fatal(err)
+	}
 }

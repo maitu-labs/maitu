@@ -3,14 +3,13 @@ import { markPointNameTooltip } from './ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ResearchReportActions from './ResearchReport'
 import { strategyReport } from './researchReports'
-import { Layers, Play, Plus, Save, Search, ShieldCheck, Trash2, TrendingDown, TrendingUp } from 'lucide-react'
+import { Layers, Play, Plus, Search, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react'
 import {
   api,
   type CustomBacktestResult,
   type CustomMetrics,
   type CustomSpec,
   type CustomStrategyItem,
-  type CustomStrategyTemplate,
   type SecurityHit,
   type StrategyIndex,
   type Sufficiency,
@@ -24,12 +23,10 @@ import EChart, { type EChartsOption } from './EChart'
 import BacktestVisuals from './BacktestVisuals'
 import { useLatest } from './hooks/useLatest'
 import { useChartTheme } from './hooks/useChartTheme'
-import { useConfirm, useToast } from './ui/Feedback'
-import StrategyWatch, { strategySignalLabel } from './StrategyWatch'
-import StrategyRebalance from './StrategyRebalance'
+import StrategyWatch from './StrategyWatch'
 import StrategyDiagnostics, { StrategyYearly } from './StrategyDiagnostics'
-import StrategyDraft from './StrategyDraft'
 import TradeDetails from './TradeDetails'
+import { ResultTabs } from './ui/ResultTabs'
 
 import type { BacktestTarget } from './backtestRoute'
 import { copySpec, DEFAULT_SPEC, describeRules, IndexOptions, RULE_DEFS, RuleRow } from './CustomStrategyRules'
@@ -37,21 +34,25 @@ import CryptoTargetPicker from './CryptoTargetPicker'
 import { CRYPTO_BACKTEST_NOTE, cryptoRuleIssues } from './cryptoTarget'
 import { AIBacktestReviewButton } from './ui/AIWorkflowButtons'
 import { ErrorState } from './ui/StateViews'
-export default function CustomStrategy({ initialStrategyId, initialTarget }: { initialStrategyId?: number; initialTarget?: BacktestTarget }) {
-  const [spec, setSpec] = useState<CustomSpec>(DEFAULT_SPEC)
-  const [editingId, setEditingId] = useState<number | undefined>(undefined)
-  const [stratName, setStratName] = useState('越跌越买 · 分批建仓')
-  const [stratDesc, setStratDesc] = useState('')
+import { BacktestWorkbench } from './BacktestWorkbench'
+import { DateField } from './ui/TimeDateField'
+import { SecName } from './ui/SecName'
+import type { WorkbenchEdit } from './pages/strategy/edit/editModel'
+
+/**
+ * 条件择时工作台。v6-W6（方案 6.2）：套在策略编辑页的统一页头里：模板下拉、已保存下拉、名称与保存按钮、
+ * “用自然语言创建策略草稿”折叠块、“带入模拟盘调仓”都移走了（策略库、页头承担）；内置策略参数区只读。回测请求和默认值不变。
+ */
+export default function CustomStrategy({ edit, initialTarget, customId }: { edit: WorkbenchEdit<CustomSpec>; initialTarget?: BacktestTarget; customId?: number }) {
+  const [spec, setSpec] = useState<CustomSpec>(() => (edit.spec ? copySpec(edit.spec) : DEFAULT_SPEC))
   const [saved, setSaved] = useState<CustomStrategyItem[]>([])
-  const [templates, setTemplates] = useState<CustomStrategyTemplate[]>([])
   const [plugins, setPlugins] = useState<{name: string; label: string}[]>([])
   const [indices, setIndices] = useState<StrategyIndex[]>([{ code: '000300', name: '沪深300' }])
   const [result, setResult] = useState<CustomBacktestResult | null>(null)
   const [sufficiency, setSufficiency] = useState<Sufficiency>()
-  const [resultTab, setResultTab] = useState<'summary' | 'visuals'>('summary')
+  const [resultTab, setResultTab] = useState<'equity' | 'yearly' | 'trades' | 'visuals' | 'robust'>('equity')
   const [elapsedMs, setElapsedMs] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [rulesOpen, setRulesOpen] = useState(true)
 
@@ -61,8 +62,6 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
   const [openSec, setOpenSec] = useState(false)
   const secBoxRef = useRef<HTMLDivElement>(null)
   const chartTheme = useChartTheme()
-  const toast = useToast()
-  const confirm = useConfirm()
   const libraryRequest = useLatest()
   const backtestRequest = useLatest()
   const searchRequest = useLatest()
@@ -74,7 +73,6 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         if (!task.current()) return null
         const items = (r.items ?? []).filter(item => !item.spec.rotation)
         setSaved(items)
-        setTemplates(r.templates ?? [])
         setPlugins(r.plugins ?? [])
         if (r.indices?.length) setIndices(r.indices)
         return items
@@ -86,6 +84,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
     )
   }, [libraryRequest])
 
+  const { onSettled } = edit
   const run = useCallback(async (s: CustomSpec) => {
     const task = backtestRequest.start()
     setBusy(true)
@@ -105,23 +104,23 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
     } catch (e) {
       if (task.current()) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      if (task.current()) setBusy(false)
+      if (task.current()) {
+        setBusy(false)
+        onSettled?.() // 对比面板等工作台回测回来再算
+      }
     }
-  }, [backtestRequest])
+  }, [backtestRequest, onSettled])
 
-  const applySaved = useCallback((item: CustomStrategyItem) => {
-    const next = copySpec(item.spec)
-    setSpec(next)
-    setEditingId(item.id)
-    setStratName(item.name)
-    setStratDesc(item.description)
-    void run(next)
-  }, [run])
+  // 页头的保存按当前 spec 提交：每次改动都报给编辑页。
+  const { onSpec } = edit
+  useEffect(() => { onSpec(spec) }, [spec, onSpec])
 
+  const initialSpec = useRef(edit.spec)
   useEffect(() => {
     let active = true
-    const library = loadLibrary()
-    if (!initialStrategyId && initialTarget) {
+    void loadLibrary()
+    if (initialSpec.current) void run(copySpec(initialSpec.current))
+    else if (initialTarget) {
       // v4 P12：?target=stock:600519 预填标的（P13 命令面板“回测这只”）；先查名称，查不到就用代码，照常回测。
       const { kind, code } = initialTarget
       const withTarget = (name: string) => {
@@ -134,15 +133,9 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         (r) => withTarget(r.items.find((x) => x.code === code && x.kind === kind)?.name || code),
         () => withTarget(code),
       )
-    } else if (!initialStrategyId) void run(DEFAULT_SPEC)
-    else void library.then(items => {
-      if (!active || items === null) return
-      const item = items.find(row => row.id === initialStrategyId)
-      if (item) applySaved(item)
-      else setError('该自定义策略已不存在。')
-    })
+    } else void run(DEFAULT_SPEC)
     return () => { active = false }
-  }, [applySaved, initialStrategyId, initialTarget, loadLibrary, run])
+  }, [initialTarget, loadLibrary, run])
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -173,30 +166,6 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
   }, [secQ, searchRequest])
 
   const isPhased = (spec.buyStepPct ?? 0) > 0 && (spec.buyStepPct ?? 0) < spec.positionPct
-
-  const saveCurrent = async (asNew: boolean) => {
-    const name = stratName.trim()
-    if (!name) {
-      toast.error('请先输入策略名称')
-      return
-    }
-    setSaving(true)
-    try {
-      const r = await api.saveCustomStrategy({
-        id: asNew ? undefined : editingId,
-        name,
-        description: stratDesc.trim(),
-        spec,
-      })
-      setEditingId(r.id)
-      loadLibrary()
-      toast.success(asNew || !editingId ? `已保存策略「${name}」` : `已更新策略「${name}」`)
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
-    } finally {
-      setSaving(false)
-    }
-  }
 
   const benchmarkName = result?.spec.benchmark ? indices.find(({ code }) => code === result.spec.benchmark)?.name ?? result.spec.benchmark : ''
 
@@ -241,7 +210,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
       ],
       series: [
         {
-          name: stratName.trim() || '自定义策略',
+          name: edit.subject,
           type: 'line',
           data: result.equity,
           showSymbol: false,
@@ -288,7 +257,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         },
       ],
     }
-  }, [result, spec.split, stratName, chartTheme, benchmarkName])
+  }, [result, spec.split, edit.subject, chartTheme, benchmarkName])
 
   const signalOption = useMemo<EChartsOption | null>(() => {
     if (!result || result.dates.length === 0) return null
@@ -361,7 +330,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
   }, [result])
 
   const trades = result?.trades ?? []
-  const savedItem = saved.find(item => item.id === editingId)
+  const savedItem = customId ? saved.find(item => item.id === customId) : undefined
   const rulesSummary = [
     `${spec.target.name || spec.target.code} (${spec.target.code})`,
     spec.plugin ? `策略插件 ${plugins.find(plugin => plugin.name === spec.plugin)?.label ?? spec.plugin}` : `买入 ${describeRules(spec.buyRules, spec.buyLogic, 'buy') || '未设条件'}`,
@@ -371,48 +340,22 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
   ].filter(Boolean).join(' · ')
 
   return (
-    <div className="space-y-4">
-      <section className="panel space-y-2 p-3" aria-label="自定义策略工具栏">
-        <div className="flex flex-wrap items-center gap-2">
-          {templates.length > 0 && <select aria-label="快捷模板" value="" onChange={(e) => {
-            const tpl = templates.find(item => item.id === e.target.value)
-            if (!tpl) return
-            const next = { ...copySpec(tpl.spec), execLag: 1 }
-            setSpec(next); setEditingId(undefined); setStratName(tpl.name); setStratDesc(tpl.description)
-            void run(next)
-          }}><option value="">选择模板</option>{templates.map(tpl => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}</select>}
-          <select aria-label="已保存策略" value={editingId ?? ''} onChange={(e) => {
-            const item = saved.find(it => String(it.id) === e.target.value)
-            if (item) applySaved(item)
-          }}><option value="" disabled>已保存策略</option>{saved.map(it => <option key={it.id} value={it.id}>{it.name}{strategySignalLabel(it) ? ` · ${strategySignalLabel(it)}` : ''}</option>)}</select>
-          <button type="button" className="btn" disabled={busy} onClick={() => {
-            setSpec(structuredClone(DEFAULT_SPEC)); setEditingId(undefined); setStratName(''); setStratDesc(''); setRulesOpen(true); setResult(null)
-          }}><Plus size={14} />新建</button>
-          <button type="button" className="btn ml-auto" aria-expanded={rulesOpen} aria-controls="custom-strategy-rules" onClick={() => setRulesOpen(!rulesOpen)}>
-            {rulesOpen ? '收起规则，全屏看回测结果' : '展开规则'}
-          </button>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input aria-label="策略名称" value={stratName} maxLength={40} placeholder="策略名称" onChange={(e) => setStratName(e.target.value)} className="h-8 min-w-0 grow rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2 text-xs sm:max-w-72" />
-          <button type="button" className="btn" disabled={busy || saving || !stratName.trim()} onClick={() => void saveCurrent(!editingId)}><Save size={14} />{editingId ? '更新策略' : '保存策略'}</button>
-          {savedItem && <>
-            <button type="button" className="btn" disabled={busy || saving || !stratName.trim()} onClick={() => void saveCurrent(true)}>另存为</button>
-            <button type="button" className="btn btn-ghost" disabled={busy} aria-label="删除当前策略" onClick={async () => {
-              if (!await confirm({ title: `删除策略「${savedItem.name}」`, message: '删除后不可恢复，确认删除？', confirmText: '确认删除', danger: true })) return
-              try { await api.deleteCustomStrategy(savedItem.id); setEditingId(undefined); loadLibrary(); toast.success('已删除策略') }
-              catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
-            }}><Trash2 size={14} /></button>
-          </>}
-          <button type="button" className="btn btn-primary sm:ml-auto" disabled={busy} onClick={() => void run(spec)}><Play size={14} />{busy ? '回测中…' : '运行回测'}</button>
-        </div>
-        {!rulesOpen && <p className="m-0 truncate text-xs text-[var(--ink-2)]" title={rulesSummary}>{rulesSummary}</p>}
-      </section>
-
-      <div id="custom-strategy-rules" className="space-y-4" hidden={!rulesOpen}>
+    <BacktestWorkbench workbench="custom" paramsTitle="规则与参数" open={rulesOpen} onOpenChange={setRulesOpen} summary={rulesSummary}
+      paramsActions={<button type="button" className="btn btn-primary h-7 px-2.5 text-xs" disabled={busy} onClick={() => void run(spec)}><Play size={13} />{busy ? '回测中…' : '运行回测'}</button>}
+      params={<>
+      <div className="grid gap-3">
         {savedItem && <StrategyWatch key={savedItem.id} item={savedItem} onChanged={loadLibrary} />}
-        <section className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-[var(--ink-2)]">回测标的：</span>
+        <fieldset disabled={edit.readOnly} className="m-0 grid min-w-0 gap-3 border-0 p-0">
+        <section className="grid gap-2 text-xs" aria-label="回测标的与区间">
+          {/* v6-W6：内置策略只读时标的收成一行；可编辑时加密标的收进“换成加密标的”。 */}
+          {edit.readOnly ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="bt-form-title">回测标的</span>
+              <SecName code={spec.target.code} name={spec.target.name} />
+            </div>
+          ) : <>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="bt-form-title w-full">回测标的</span>
             <select aria-label="指数标的" value={spec.target.kind === 'index' ? spec.target.code : ''} onChange={(e) => {
               const index = indices.find(({ code }) => code === e.target.value)
               if (index) setSpec((s) => ({ ...s, target: { kind: 'index', ...index } }))
@@ -420,7 +363,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
               <option value="" disabled>选择指数</option>
               <IndexOptions indices={indices} />
             </select>
-            <div ref={secBoxRef} className="relative w-48">
+            <div ref={secBoxRef} className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
               <input
                 value={secQ}
@@ -453,14 +396,21 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
                 </ul>
               )}
             </div>
-            <CryptoTargetPicker current={spec.target} onPick={(target) => setSpec((s) => ({ ...s, target, benchmark: undefined, plugin: undefined }))} />
-            <span className="tag tag-cold mono">
-              当前：{spec.target.name || spec.target.code} ({spec.target.code})
+            <span className="tag tag-cold w-full">
+              当前：{spec.target.name || spec.target.code} <span className="mono">{spec.target.code}</span>
             </span>
           </div>
+          <details className="bt-crypto-target" open={spec.target.kind === 'crypto' || undefined}>
+            <summary className="cursor-pointer text-[var(--ink-2)]">换成加密标的</summary>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <CryptoTargetPicker current={spec.target} onPick={(target) => setSpec((s) => ({ ...s, target, benchmark: undefined, plugin: undefined }))} />
+            </div>
+          </details>
+          </>}
           {spec.target.kind === 'crypto' && <p className="m-0 w-full text-[11px] text-[var(--ink-3)]">{CRYPTO_BACKTEST_NOTE}{cryptoRuleIssues(spec).length > 0 && <span className="text-[var(--bad)]"> 当前含不适用的条件：{cryptoRuleIssues(spec).join('、')}，请删除后再回测。</span>}</p>}
 
-          <div className="ml-auto flex flex-wrap items-center gap-3">
+          <div className="bt-form-title mt-1">区间与成交</div>
+          <div className="bt-form-2">
             <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
               <span>基准</span>
               <select value={spec.benchmark ?? ''} disabled={spec.target.kind === 'crypto'} onChange={(e) => setSpec((s) => ({ ...s, benchmark: e.target.value || undefined }))}>
@@ -470,33 +420,31 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
             </label>
             <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
               <span>起点</span>
-              <input
-                type="date"
+              <DateField allowEmpty
                 value={spec.from}
-                onChange={(e) => setSpec((s) => ({ ...s, from: e.target.value }))}
+                onCommit={(from) => setSpec((s) => ({ ...s, from }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]"
               />
             </label>
             <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]" title="之前为样本内，之后为样本外盲考区间">
               <span>样本外分界</span>
-              <input
-                type="date"
+              <DateField allowEmpty
                 value={spec.split}
-                onChange={(e) => setSpec((s) => ({ ...s, split: e.target.value }))}
+                onCommit={(split) => setSpec((s) => ({ ...s, split }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]"
               />
             </label>
-            <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]" title="单边交易费率（基点，5 bps = 万 5）">
-              <span>费率(bps)</span>
-              <input
+            <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]" title="单边交易费率（基点，5 bp = 万 5）">
+              <span>费率</span>
+              <span className="bt-unit"><input
                 type="number"
                 min={0}
                 max={200}
                 step={5}
                 value={spec.costBps}
                 onChange={(e) => setSpec((s) => ({ ...s, costBps: Math.max(0, e.target.valueAsNumber || 0) }))}
-                className="h-7 w-14 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]"
-              />
+                className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 text-xs mono text-[var(--ink)]"
+              /><span>bp</span></span>
             </label>
             <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
               <span>成交口径</span>
@@ -514,11 +462,11 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
             </label>
             {spec.target.kind === 'stock' && <>
               <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
-                <span>初始资金（元）</span>
-                <input type="number" min={1} step={10000} value={spec.initialCash ?? 1000000}
-                  onChange={(e) => setSpec((s) => ({ ...s, initialCash: e.target.valueAsNumber > 0 ? e.target.valueAsNumber : undefined }))} />
+                <span>初始资金</span>
+                <span className="bt-unit"><input type="number" min={1} step={10000} value={spec.initialCash ?? 1000000}
+                  onChange={(e) => setSpec((s) => ({ ...s, initialCash: e.target.valueAsNumber > 0 ? e.target.valueAsNumber : undefined }))} /><span>元</span></span>
               </label>
-              <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
+              <label className="field-check self-end text-[var(--ink-2)]">
                 <input type="checkbox" checked={spec.roundLots ?? true} onChange={(e) => setSpec((s) => ({ ...s, roundLots: e.target.checked }))} />
                 按 100 股取整
               </label>
@@ -526,9 +474,9 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
           </div>
         </section>
 
-      {/* 第 2 层：宽敞清晰的三列策略构建卡片（买入 | 卖出 | 分批建仓与风控） */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {(plugins.length > 0 || spec.plugin) && <section className="panel p-4 lg:col-span-3">
+      {/* 策略构建卡片（买入 | 卖出 | 分批建仓与风控）：v5 起在左栏上下排列 */}
+      <section className="grid grid-cols-1 gap-3">
+        {(plugins.length > 0 || spec.plugin) && <section className="rounded-lg border border-[var(--line)] p-3">
           <label className="grid gap-1.5 text-xs">策略执行方式
             <select value={spec.plugin ?? ''} onChange={(e) => setSpec((current) => ({ ...current, plugin: e.target.value || undefined }))}>
               <option value="">可视化规则</option>
@@ -540,7 +488,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         </section>}
         {!spec.plugin && <>
         {/* 卡片 1：买入条件 */}
-        <div className="panel flex flex-col border-t-2 border-t-[var(--cn-up)] p-4">
+        <div className="flex flex-col rounded-lg border border-[var(--line)] border-t-2 border-t-[var(--cn-up)] p-3">
           <div className="mb-3 flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
               <TrendingUp className="h-4 w-4 text-[var(--cn-up)]" />
@@ -577,7 +525,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         </div>
 
         {/* 卡片 2：卖出条件 */}
-        <div className="panel flex flex-col border-t-2 border-t-[var(--cn-down)] p-4">
+        <div className="flex flex-col rounded-lg border border-[var(--line)] border-t-2 border-t-[var(--cn-down)] p-3">
           <div className="mb-3 flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
               <TrendingDown className="h-4 w-4 text-[var(--cn-down)]" />
@@ -619,7 +567,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         </div>
 
         {/* 卡片 3：分批建仓与止盈止损风控 */}
-        <div className="panel flex flex-col border-t-2 border-t-[var(--accent)] p-4">
+        <div className="flex flex-col rounded-lg border border-[var(--line)] border-t-2 border-t-[var(--accent)] p-3">
           <div className="mb-3 flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
               <Layers className="h-4 w-4 text-[var(--accent)]" />
@@ -649,8 +597,8 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
 
           <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-[var(--ink-2)]">仓位上限 (%)</span>
-              <input
+              <span className="text-[11px] text-[var(--ink-2)]">仓位上限</span>
+              <span className="bt-unit"><input
                 type="number"
                 min={10}
                 max={100}
@@ -658,11 +606,11 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
                 value={Math.round(spec.positionPct * 100)}
                 onChange={(e) => setSpec((s) => ({ ...s, positionPct: Math.min(1, Math.max(0.1, (e.target.valueAsNumber || 100) / 100)) }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 mono text-[var(--ink)]"
-              />
+              /><span>%</span></span>
             </label>
             <label className="flex flex-col gap-1" title="0 表示一次性买满；例如 30 表示每次买入信号加仓 30%">
-              <span className="text-[11px] text-[var(--ink-2)]">单次买入 (%)</span>
-              <input
+              <span className="text-[11px] text-[var(--ink-2)]">单次买入</span>
+              <span className="bt-unit"><input
                 type="number"
                 min={0}
                 max={100}
@@ -670,11 +618,11 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
                 value={Math.round((spec.buyStepPct ?? 0) * 100)}
                 onChange={(e) => setSpec((s) => ({ ...s, buyStepPct: Math.min(s.positionPct, Math.max(0, (e.target.valueAsNumber || 0) / 100)) }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 mono text-[var(--ink)]"
-              />
+              /><span>%</span></span>
             </label>
             <label className="flex flex-col gap-1" title="0 表示一次性清仓；例如 50 表示每次卖出信号减半仓">
-              <span className="text-[11px] text-[var(--ink-2)]">单次卖出 (%)</span>
-              <input
+              <span className="text-[11px] text-[var(--ink-2)]">单次卖出</span>
+              <span className="bt-unit"><input
                 type="number"
                 min={0}
                 max={100}
@@ -682,11 +630,11 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
                 value={Math.round((spec.sellStepPct ?? 0) * 100)}
                 onChange={(e) => setSpec((s) => ({ ...s, sellStepPct: Math.min(1, Math.max(0, (e.target.valueAsNumber || 0) / 100)) }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 mono text-[var(--ink)]"
-              />
+              /><span>%</span></span>
             </label>
             <label className="flex flex-col gap-1" title="连续两次加仓/减仓至少间隔的交易日数，防止连续几天一口气买满">
-              <span className="text-[11px] text-[var(--ink-2)]">加减仓冷却 (日)</span>
-              <input
+              <span className="text-[11px] text-[var(--ink-2)]">加减仓冷却</span>
+              <span className="bt-unit"><input
                 type="number"
                 min={0}
                 max={60}
@@ -694,11 +642,11 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
                 value={spec.cooldownDays ?? 0}
                 onChange={(e) => setSpec((s) => ({ ...s, cooldownDays: Math.max(0, e.target.valueAsNumber || 0) }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 mono text-[var(--ink)]"
-              />
+              /><span>日</span></span>
             </label>
             <label className="flex flex-col gap-1" title="已有底仓时，需较上次买入价再下跌该幅度才加下一批（越跌越买）">
-              <span className="text-[11px] text-[var(--ink-2)]">逢跌补仓间隔 (%)</span>
-              <input
+              <span className="text-[11px] text-[var(--ink-2)]">逢跌补仓间隔</span>
+              <span className="bt-unit"><input
                 type="number"
                 min={0}
                 max={30}
@@ -706,11 +654,11 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
                 value={spec.addDropPct ?? 0}
                 onChange={(e) => setSpec((s) => ({ ...s, addDropPct: Math.max(0, e.target.valueAsNumber || 0) }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 mono text-[var(--ink)]"
-              />
+              /><span>%</span></span>
             </label>
             <label className="flex flex-col gap-1" title="自持仓最高点回落达到该比例时全部止盈离场（0 关闭）">
-              <span className="text-[11px] text-[var(--ink-2)]">移动回撤止盈 (%)</span>
-              <input
+              <span className="text-[11px] text-[var(--ink-2)]">移动回撤止盈</span>
+              <span className="bt-unit"><input
                 type="number"
                 min={0}
                 max={50}
@@ -718,11 +666,11 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
                 value={spec.trailingPct}
                 onChange={(e) => setSpec((s) => ({ ...s, trailingPct: Math.max(0, e.target.valueAsNumber || 0) }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 mono text-[var(--ink)]"
-              />
+              /><span>%</span></span>
             </label>
             <label className="flex flex-col gap-1" title="跌破持仓均价该比例时全部止损清仓（0 关闭）">
-              <span className="text-[11px] text-[var(--ink-2)]">固定止损 (%)</span>
-              <input
+              <span className="text-[11px] text-[var(--ink-2)]">固定止损</span>
+              <span className="bt-unit"><input
                 type="number"
                 min={0}
                 max={50}
@@ -730,11 +678,11 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
                 value={spec.stopLossPct}
                 onChange={(e) => setSpec((s) => ({ ...s, stopLossPct: Math.max(0, e.target.valueAsNumber || 0) }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 mono text-[var(--ink)]"
-              />
+              /><span>%</span></span>
             </label>
             <label className="flex flex-col gap-1" title="盈利达到持仓均价该比例时止盈清仓（0 关闭）">
-              <span className="text-[11px] text-[var(--ink-2)]">固定止盈 (%)</span>
-              <input
+              <span className="text-[11px] text-[var(--ink-2)]">固定止盈</span>
+              <span className="bt-unit"><input
                 type="number"
                 min={0}
                 max={300}
@@ -742,7 +690,7 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
                 value={spec.takeProfitPct}
                 onChange={(e) => setSpec((s) => ({ ...s, takeProfitPct: Math.max(0, e.target.valueAsNumber || 0) }))}
                 className="h-7 rounded border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2 mono text-[var(--ink)]"
-              />
+              /><span>%</span></span>
             </label>
           </div>
           <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-[var(--ink-3)]">
@@ -757,13 +705,9 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
         </>}
       </section>
 
-      <StrategyDraft base={spec} onApply={(draft) => {
-        setSpec((current) => ({ ...current, ...draft, plugin: undefined, pluginSettings: undefined }))
-        setResult(null)
-        setEditingId(undefined)
-      }} />
-      {!spec.plugin && <StrategyDiagnostics spec={spec} saved={saved} />}
+        </fieldset>
       </div>
+      </>}>
 
       {error && <ErrorState error={error} />}
 
@@ -771,13 +715,17 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
       {result && (
         <div className="space-y-4">
           <BacktestConclusion conclusion={backtestConclusion({
-            from: result.summary.from || result.from, to: result.summary.to || result.to, cagr: result.summary.cagr, maxDD: result.summary.maxDD,
+            subject: edit.subject, from: result.summary.from || result.from, to: result.summary.to || result.to, cagr: result.summary.cagr, maxDD: result.summary.maxDD,
             base: { label: benchmarkName ? `基准${benchmarkName}` : '买入持有', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
           })} actions={<AIBacktestReviewButton kind="custom" className="btn-ghost h-7 px-2 text-xs" report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} metrics={{ summary: result.summary, inSample: result.inSample, outSample: result.outSample }} />} />
           <BacktestSufficiencyNotice value={sufficiency} />
           <ResearchReportActions report={strategyReport('自定义策略回测报告', [result.spec.target.code, result.spec.target.name].filter(Boolean).join(' '), result)} />
-          <StrategyRebalance key={JSON.stringify(result.spec)} input={{ spec: result.spec }} />
-          <StrategyYearly years={result.yearly ?? []} />
+        </div>
+      )}
+      {/* 对比区放在结果块外面：运行回测时结果会先清空，对比区不跟着卸载、不重算（它只认已保存的版本）。 */}
+      {edit.compare}
+      {result && (
+        <div className="space-y-4">
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
               { label: '累计收益', val: signedPct(result.summary.totalRet, 1), sub: `基准 ${signedPct(result.summary.benchRet, 1)}`, cls: result.summary.totalRet >= 0 ? 'up' : 'down' },
@@ -795,13 +743,16 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
             ))}
           </section>
 
-          <div className="tabs-bar" role="tablist" aria-label="单标的回测结果">
-            <button type="button" role="tab" aria-selected={resultTab === 'summary'} className={`tab-btn ${resultTab === 'summary' ? 'on' : ''}`} onClick={() => setResultTab('summary')}>回测明细</button>
-            <button type="button" role="tab" aria-selected={resultTab === 'visuals'} className={`tab-btn ${resultTab === 'visuals' ? 'on' : ''}`} onClick={() => setResultTab('visuals')}>专业图表</button>
-          </div>
+          {/* v6.1 P2-3：原来这里一路平铺分年度、净值、分段检验、买卖点、交易明细、稳健性工具（1440 宽约 3500px），改成标签页，只显示选中的一块。 */}
+          <ResultTabs label="单标的回测结果" value={resultTab} onChange={setResultTab} tabs={[
+            { key: 'equity', label: '净值与分段检验' }, { key: 'yearly', label: '分年度' }, { key: 'trades', label: '买卖点与交易明细' },
+            { key: 'visuals', label: '专业图表' }, ...(spec.plugin ? [] : [{ key: 'robust' as const, label: '稳健性工具' }]),
+          ]} />
           {!!result.ohlcFallbackDays && <p className="muted text-xs">{result.ohlcFallbackDays} 个交易日缺少指数高低价，ATR 使用收盘价估算。</p>}
-          {resultTab === 'visuals' ? <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity}
-            position={result.position} trades={trades} label={stratName.trim() || '自定义策略'} /> : <>
+          {resultTab === 'visuals' && <BacktestVisuals dates={result.dates} equity={result.equity} benchEquity={result.benchEquity}
+            position={result.position} trades={trades} label={edit.subject} />}
+          {resultTab === 'yearly' && <StrategyYearly years={result.yearly ?? []} />}
+          {resultTab === 'equity' && <>
           {equityOption && (
             <section className="panel overflow-hidden">
               <div className="panel-head border-b border-[var(--line)]">
@@ -859,6 +810,8 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
             </section>
           )}
 
+          </>}
+          {resultTab === 'trades' && <>
           {signalOption && (
             <section className="panel overflow-hidden">
               <div className="panel-head border-b border-[var(--line)]">
@@ -875,7 +828,9 @@ export default function CustomStrategy({ initialStrategyId, initialTarget }: { i
           </>}
         </div>
       )}
-    </div>
+      {/* 稳健性工具一直挂着（只是隐藏），切走再切回来参数扫描的结果还在。 */}
+      <div hidden={!result || resultTab !== 'robust'}>{!spec.plugin && <StrategyDiagnostics spec={spec} />}</div>
+    </BacktestWorkbench>
   )
 }
 

@@ -9,7 +9,12 @@ import { placePopover } from './controlsModel'
 import { useHelpRegistry } from './helpLoader'
 import { cx } from './stateViewsModel'
 
-/** 一条帮助的内容卡片：这块是什么 · 怎么帮你买卖（四问）· 数据从哪来 · 战绩在哪看 · 相关术语。 */
+/** v5 L2：悬停 ⓘ 120ms 后出现说明（不抢焦点）；点击固定，再点一次或 Esc、点外面关闭。 */
+const HOVER_OPEN_MS = 120
+/** 鼠标从 ⓘ 移到浮层上的宽限时间。 */
+const HOVER_CLOSE_MS = 150
+
+/** 一条帮助的内容卡片：这块是什么 · 怎么帮你买卖（四问）· 数据从哪来 · 表现在哪看 · 相关术语。 */
 export function HelpCard({ entry, headingId }: { entry: HelpEntry; headingId?: string }) {
   return (
     <div className="help-card">
@@ -22,7 +27,7 @@ export function HelpCard({ entry, headingId }: { entry: HelpEntry; headingId?: s
         <div><dt>怎么帮你买卖</dt><dd>{entry.helps}</dd></div>
         <div><dt>数据从哪来、多久更新</dt><dd>{entry.source}</dd></div>
         <div>
-          <dt>战绩在哪看</dt>
+          <dt>表现在哪看</dt>
           <dd>{entry.track}{entry.trackPage && <> <a href={pageHref(entry.trackPage)}>去看 →</a></>}</dd>
         </div>
         {entry.terms && entry.terms.length > 0 && (
@@ -48,12 +53,16 @@ export type HelpTipProps = {
 }
 
 /**
- * 面板标题旁的 ⓘ（v4 方案第 9 节②）：点开浮层说明“这块是什么、怎么帮你买卖、数据从哪来、战绩在哪看、相关术语”。
- * 非模态浮层：Esc 或点外面关闭并把焦点还给按钮；浮层挂在 body 上，不被面板的 overflow 裁掉。
- * 帮助内容第一次点开时才加载（ui/helpLoader）。
+ * 面板标题旁的 ⓘ（v4 方案第 9 节②；v5 L2，方案 4.5）：14px 淡灰图标常显（D2b）；悬停出现说明，点击固定。
+ * 说明是“这块是什么、怎么帮你买卖、数据从哪来、表现在哪看、相关术语”，区块口径、图例、来源与原来的副标题都收在这里。
+ * 非模态浮层，宽 ≤320px、高度有上限（不盖住超过 1/4 屏）：Esc 或点外面关闭并把焦点还给按钮；浮层挂在 body 上，不被面板的 overflow 裁掉。
+ * 帮助内容第一次打开时才加载（ui/helpLoader）。
  */
 export function HelpTip({ helpKey, label, defaultOpen = false, className }: HelpTipProps) {
   const [open, setOpen] = useState(defaultOpen)
+  // pinned：点击打开（键盘或鼠标），移开鼠标也不关；false 时是悬停打开，移开就关。
+  const [pinned, setPinned] = useState(defaultOpen)
+  const hoverTimer = useRef(0)
   const [registry, failed] = useHelpRegistry(open)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   // 浮层挂载点：按钮在打开的 <dialog> 里时挂进这个弹窗（否则会被顶层弹窗盖住、点不到），否则挂在 body。
@@ -89,6 +98,7 @@ export function HelpTip({ helpKey, label, defaultOpen = false, className }: Help
       const target = event.target as Node | null
       if (target && (popRef.current?.contains(target) || buttonRef.current?.contains(target))) return
       setOpen(false)
+      setPinned(false)
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -96,6 +106,7 @@ export function HelpTip({ helpKey, label, defaultOpen = false, className }: Help
       event.preventDefault()
       event.stopPropagation()
       setOpen(false)
+      setPinned(false)
       buttonRef.current?.focus()
     }
     document.addEventListener('pointerdown', onPointer)
@@ -106,6 +117,8 @@ export function HelpTip({ helpKey, label, defaultOpen = false, className }: Help
     }
   }, [open])
 
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
+
   useEffect(() => {
     if (open && focusOnReady.current && (entry || failed)) {
       focusOnReady.current = false
@@ -113,11 +126,29 @@ export function HelpTip({ helpKey, label, defaultOpen = false, className }: Help
     }
   }, [open, entry, failed])
 
-  const toggle = () => {
-    focusOnReady.current = !open
+  const openAt = () => {
     setPos(null)
     setHost(buttonRef.current?.closest<HTMLElement>('dialog[open]') ?? null)
-    setOpen((value) => !value)
+    setOpen(true)
+  }
+  const toggle = () => {
+    window.clearTimeout(hoverTimer.current)
+    // 悬停已经打开但没固定：这一下是“固定”，不是关闭。
+    if (open && !pinned) { setPinned(true); focusOnReady.current = true; popRef.current?.focus(); return }
+    focusOnReady.current = !open
+    if (open) { setOpen(false); setPinned(false); return }
+    setPinned(true)
+    openAt()
+  }
+  const hoverIn = () => {
+    window.clearTimeout(hoverTimer.current)
+    if (open) return
+    hoverTimer.current = window.setTimeout(openAt, HOVER_OPEN_MS)
+  }
+  const hoverOut = () => {
+    window.clearTimeout(hoverTimer.current)
+    if (pinned) return
+    hoverTimer.current = window.setTimeout(() => setOpen(false), HOVER_CLOSE_MS)
   }
 
   const body = failed
@@ -132,12 +163,12 @@ export function HelpTip({ helpKey, label, defaultOpen = false, className }: Help
     <>
       <button ref={buttonRef} type="button" className={cx('help-tip-btn', className)} data-help-key={helpKey}
         aria-label={label ? `${label}：这块是做什么的` : '这块是做什么的'} aria-expanded={open} aria-controls={open ? popId : undefined} aria-haspopup="dialog"
-        title="这块是做什么的" onClick={toggle}>
+        onClick={toggle} onMouseEnter={hoverIn} onMouseLeave={hoverOut}>
         <Info size={14} aria-hidden="true" />
       </button>
       {open && typeof document !== 'undefined' && createPortal(
         <div ref={popRef} id={popId} role="dialog" aria-labelledby={entry ? headingId : undefined} aria-label={entry ? undefined : '说明'} tabIndex={-1}
-          className="help-pop" style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, visibility: pos ? 'visible' : 'hidden' }}>
+          className="help-pop" onMouseEnter={() => window.clearTimeout(hoverTimer.current)} onMouseLeave={hoverOut} style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, visibility: pos ? 'visible' : 'hidden' }}>
           {body}
         </div>,
         host ?? document.body,

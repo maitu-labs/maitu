@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { PanelFallback } from './predictShared'
 import { resolveHash } from './navigationModel'
 import { api } from './api'
+import { WorkspaceSegment } from './ui/WorkspaceSegment'
 
 // P9-B4：Predict 子页面按需懒加载，进入 Polymarket 首页时不再一并下载事件详情 / 模拟盘账户页。
 const Home = lazy(() => import('./PredictHome'))
@@ -27,9 +28,13 @@ export default function Predict() {
   const acctId = rest[0] === 'acct' && /^\d+$/.test(rest[1] ?? '') ? Number(rest[1]) : 0
   if (slug && configured === null) return <PanelFallback />
   const deep = slug && configured
+  // v5 W11b：“加密行情 ｜ Polymarket”分段由页面自己画（外壳不再渲染加密工作区的二级导航），位置和原来的二级导航一样在页面最上面。
   return (
-    <Suspense fallback={<PanelFallback />}>
-      {deep && slug === 'acct' && acctId ? <AccountPage id={acctId} /> : deep ? <EventDetail key={slug} slug={slug} /> : <Home />}
-    </Suspense>
+    <>
+      <WorkspaceSegment path="predict" className="mb-3" />
+      <Suspense fallback={<PanelFallback />}>
+        {deep && slug === 'acct' && acctId ? <AccountPage id={acctId} /> : deep ? <EventDetail key={slug} slug={slug} /> : <Home />}
+      </Suspense>
+    </>
   )
 }

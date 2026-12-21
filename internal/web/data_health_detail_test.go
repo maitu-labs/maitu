@@ -52,3 +52,34 @@ func TestLaggingSummary(t *testing.T) {
 		t.Fatalf("long = %q", got)
 	}
 }
+
+// v5 终审 P2-10：index_bar 里的沪深300 停在核心指标落后的那天（合并读已到最新时不再补 index_bar），
+// 而核心指标“沪深300 收盘价”已到最新：数据健康要按合并后的日期算，不能报“沪深300（停在 …）”。
+func TestIndexHealthHS300UsesCoreCloseWhenIndexBarLags(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := t.Context()
+	now := time.Date(2026, 12, 18, 21, 0, 0, 0, ds.Shanghai)
+	for _, def := range ds.MajorIndices {
+		date := "2026-12-18"
+		if def.Code == "000300" {
+			date = "2026-12-16"
+			if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "csindex", []ds.Point{{Date: "2026-12-18", Value: 3990.7}}, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.UpsertIndexBars(ctx, def.Code, "test", []ds.IndexDailyBar{{Date: date, Close: 1000}}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := (&Server{store: st}).indexHealth(ctx, now, false, "2026-12-18")
+	if d.Status != job.HealthOK || d.Latest != "2026-12-18" || strings.Contains(d.Detail, "沪深300") {
+		t.Fatalf("index health = %s %q latest %s", d.Status, d.Detail, d.Latest)
+	}
+	if d.Note == "" || len([]rune(d.Note)) > 28 {
+		t.Fatalf("note = %q", d.Note)
+	}
+}

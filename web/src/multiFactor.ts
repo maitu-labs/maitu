@@ -2,6 +2,7 @@
 import type { MultiFactorSpec, MultiFactorSummary } from './api'
 import type { ScreenerFilter } from './screenerFilters'
 import { cleanScreen, screenConditionCount, screenFromScreenerFilter } from './multiFactorScreen.ts'
+import { pageHref } from './navigationModel.ts'
 
 export const MF_FACTORS: [string, string][] = [
   ['value', '估值（PE+PB）'], ['pb', '低市净率'], ['quality', '质量（ROE / 低负债）'], ['dividend', '股息率'],
@@ -63,10 +64,11 @@ export function carriedFromScreener(prefill: Partial<MultiFactorSpec> | undefine
   ].filter(Boolean)
 }
 
+/** v6-W7：去策略编辑页新建一条多因子策略（旧的“策略回测”页已删）；预填放在 mf 参数里，编辑页按 parsePrefill 同一套校验读出。 */
 export function multiFactorHref(prefill?: Partial<MultiFactorSpec>): string {
-  const q = new URLSearchParams({ workbench: 'multifactor' })
-  if (prefill && Object.keys(prefill).length) q.set('mf', JSON.stringify(prefill))
-  return `#/backtest?${q.toString()}`
+  const q: Record<string, string> = { kind: 'multifactor' }
+  if (prefill && Object.keys(prefill).length) q.mf = JSON.stringify(prefill)
+  return pageHref('strategy-edit', q)
 }
 
 /** 选股方案战绩的复算预填：后台回测的原样方案经 parsePrefill 同一套校验，交给 multiFactorHref 生成站内链接。 */
@@ -116,4 +118,12 @@ export function summaryTiles(s: MultiFactorSummary | undefined): [string, string
     ['年化波动', pct(s.vol)], ['最大回撤', pct(s.maxDD)], ['夏普', num(s.sharpe)], ['信息比率', num(s.infoRatio)],
     ['年化单边换手', `${num(s.annualTurnover)} 倍`], ['累计交易成本', pct(s.totalCost)],
   ]
+}
+
+/**
+ * v5 W8（方案 6.6、评审 2.3）：权重表单只列非 0 的因子（加上主人刚加、还没填数的），其余收进“+ 加因子”，不再一排 0。
+ * 只影响显示：请求里的权重照旧经 cleanWeights 去掉 0。顺序与 MF_FACTORS 一致。
+ */
+export function visibleFactorKeys(weights: Record<string, number> | undefined, extra: readonly string[] = []): string[] {
+  return MF_FACTORS.map(([key]) => key).filter((key) => Number(weights?.[key]) > 0 || extra.includes(key))
 }

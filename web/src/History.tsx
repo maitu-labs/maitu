@@ -9,6 +9,7 @@ import { useJobFinished } from './hooks/useJobFinished'
 import GlobalMarketHistory from './GlobalMarketHistory'
 import StyleCompass from './StyleCompass'
 import { EmptyState, ErrorState } from './ui/StateViews'
+import { Panel } from './ui/Panel'
 
 const RANGES = [
   { key: '1y', label: '1 年', years: 1 },
@@ -36,7 +37,11 @@ const OVERLAY_INDICES = [
 
 type DimKey = (typeof DIMS)[number]['key']
 
-export default function History() {
+/** 模型口径的股债利差分位（估值页传入，和 ERP 专题的自然年窗口分位并排显示）。 */
+export type ModelERP = { percentile: number; window: string; date?: string }
+
+/** 历史图表正文：股债利差历史、沪深300 / 温度 / 估值三图联动、风格罗盘、跨市场走势。不含页面外壳与标题。 */
+export function HistoryCharts({ modelERP }: { modelERP?: ModelERP }) {
   const [data, setData] = useState<ScoreSeries | null>(null)
   const [error, setError] = useState('')
   const [range, setRange] = useState<(typeof RANGES)[number]['key']>('5y')
@@ -310,40 +315,21 @@ export default function History() {
 
   const toggleDim = (k: DimKey) => setActiveDims((prev) => ({ ...prev, [k]: !prev[k] }))
 
-  return (
-    <div className="page">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="m-0">历史走势</h1>
-          <p className="sub mt-1">
-            沪深300、市场温度（T_s，0–100，越低越冷清、越高越过热）与估值（V，0–100，越低越便宜）三图联动缩放。蓝区代表冰点 / 便宜，红区代表过热 / 昂贵。
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="seg" role="group" aria-label="时间范围">
-            {RANGES.map((r) => (
-              <button
-                key={r.key}
-                className={r.key === range ? 'on' : ''}
-                aria-pressed={r.key === range}
-                onClick={() => setRange(r.key)}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+  const rangeSeg = (
+    <div className="seg" role="group" aria-label="时间范围">
+      {RANGES.map((r) => (
+        <button key={r.key} type="button" className={r.key === range ? 'on' : ''} aria-pressed={r.key === range} onClick={() => setRange(r.key)}>
+          {r.label}
+        </button>
+      ))}
+    </div>
+  )
 
-      <ERPChart />
-      <StyleCompass />
+  return (
+    <div className="grid min-w-0 gap-3" data-ux-block="valuation-history">
+      <ERPChart modelERP={modelERP} />
 
       {error && <ErrorState title="温度与估值走势读取失败" error={error} onRetry={loadScores} />}
-
-      <GlobalMarketHistory from={sliceInfo?.fromDate ?? '2021-01-01'} hs300={Object.fromEntries((data?.dates ?? []).flatMap((date, index) => {
-        const close = data?.series.close[index]
-        return close == null ? [] : [[date, close]]
-      }))} />
 
       {/* 区间动态 KPI 概览条 */}
       {sliceInfo && (
@@ -424,8 +410,8 @@ export default function History() {
       )}
 
       {/* 图表主卡 + 多指数叠加 + 维度叠加胶囊 */}
-      <section className="panel overflow-hidden">
-        <div className="flex flex-col gap-2.5 border-b border-[var(--line)] px-5 py-3">
+      <Panel title="沪深300 · 温度 · 估值" helpKey="history-chart" actions={rangeSeg} data-ux-block="history-chart">
+        <div className="flex flex-col gap-2.5 border-b border-[var(--line)] px-4 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-medium text-[var(--ink-2)]">叠加主要指数：</span>
@@ -456,7 +442,7 @@ export default function History() {
               })}
             </div>
             {activeIndices.length > 0 && (
-              <span className="text-[11px] text-[var(--accent)]">已按当前区间起点归一化为相对涨跌幅 (%)</span>
+              <span className="text-[11px] text-[var(--accent)]">按区间起点归一化 %</span>
             )}
           </div>
 
@@ -492,9 +478,6 @@ export default function History() {
                 )
               })}
             </div>
-            {/* 触屏（主指针为粗指针）没有滚轮，提示改为双指缩放 */}
-            <span className="text-xs text-[var(--ink-3)] pointer-coarse:hidden">滚轮缩放 · 拖拽底部滑块</span>
-            <span className="hidden text-xs text-[var(--ink-3)] pointer-coarse:inline">双指缩放 · 拖拽底部滑块</span>
           </div>
         </div>
 
@@ -502,10 +485,17 @@ export default function History() {
           {option ? (
             <EChart option={option} height={600} />
           ) : (
-            data && <EmptyState title="还没有打分结果" hint="历史温度需要先同步核心指数与市场指标，同步完成后自动生成。" action={{ label: '去数据同步', href: '#/data' }} />
+            data && <EmptyState title="还没有温度历史" hint="同步核心指标后自动生成。" action={{ label: '去数据同步', href: '#/data' }} />
           )}
         </div>
-      </section>
+      </Panel>
+
+      <StyleCompass />
+
+      <GlobalMarketHistory from={sliceInfo?.fromDate ?? '2021-01-01'} hs300={Object.fromEntries((data?.dates ?? []).flatMap((date, index) => {
+        const close = data?.series.close[index]
+        return close == null ? [] : [[date, close]]
+      }))} />
     </div>
   )
 }

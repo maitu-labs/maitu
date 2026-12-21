@@ -4,7 +4,7 @@
 // 只加预加载提示，不改分块切分（ECharts 仍是单分块，见 viteConfig.test.mjs）。
 // 本文件同时被 vite.config.ts（构建期）与 node --test（routePreload.test.mjs）加载：不依赖 DOM，只用可擦除的类型语法。
 
-import { LEGACY_ROUTES, PAGE_META, SUB_ROUTE_ALIASES, WORKSPACES, resolveHash } from './navigationModel.ts'
+import { LEGACY_ROUTES, MERGED_ROUTES, PAGE_META, SUB_ROUTE_ALIASES, WORKSPACES, resolveHash } from './navigationModel.ts'
 
 /**
  * 一级页 → 页面模块（相对 src，不带扩展名），与 App.tsx 里 lazy(() => import('./…')) 一致（routePreload.test.mjs 校验）。
@@ -14,24 +14,19 @@ export const ROUTE_MODULES: Record<string, string> = {
   overview: 'pages/today/TodayPage',
   cloud: 'pages/cloud/CloudPage', // v4 P16：云图页原来没有首屏预加载
   quote: 'pages/watch/WatchPage',
-  funds: 'Funds',
+  us: 'pages/us/USPage', // v5 W2
   news: 'pages/news/NewsPage',
   screener: 'Screener',
-  backtest: 'Backtest',
+  library: 'pages/strategy/library/LibraryPage', // v6-W7：旧“策略回测”页删掉，策略默认落在策略库
+  'strategy-edit': 'pages/strategy/edit/EditPage',
+  'strategy-new': 'pages/strategy/draft/DraftPage',
   signals: 'pages/strategy/StrategyHome',
   sim: 'Sim',
   portfolio: 'Portfolio',
-  calendar: 'EventCalendar',
-  research: 'pages/research/ResearchHome',
   valuation: 'pages/research/ValuationPage',
-  history: 'History',
-  'temperature-lab': 'TemperatureLab',
   factors: 'pages/research/FactorsPage',
-  combo: 'pages/research/ComboPage',
-  ai: 'AICopilot',
   notes: 'NotesPage',
   crypto: 'Crypto',
-  perp: 'Crypto', // v4 P16：永续与资金费率复用加密页分块
   predict: 'Predict',
   data: 'DataPage',
   plugins: 'Plugins',
@@ -54,7 +49,9 @@ export function routePrefixes(): Record<string, string> {
   }
   for (const key of Object.keys(LEGACY_ROUTES)) prefixes.add(key)
   for (const key of Object.keys(SUB_ROUTE_ALIASES)) prefixes.add(key)
+  for (const key of Object.keys(MERGED_ROUTES)) prefixes.add(key) // v5 W11：已合并页面的旧地址预加载新页面
   for (const workspace of WORKSPACES) prefixes.add(workspace.key)
+  prefixes.add('watch/us') // v5 W2：旧美股书签 #/watch/us/QQQ 解析到 #/us
   const out: Record<string, string> = {}
   for (const prefix of [...prefixes].sort()) out[prefix] = resolveHash(prefix ? `#/${prefix}` : '').page
   return out

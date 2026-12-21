@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
-import { DEFAULT_DENSITY, DENSITIES, DENSITY_ROW_PX, DENSITY_STORAGE_KEY, parseDensity } from './densityMode.ts'
+import { DEFAULT_DENSITY, DENSITIES, DENSITY_LIST_ROW_PX, DENSITY_ROW_PX, DENSITY_STORAGE_KEY, parseDensity } from './densityMode.ts'
 
 test('density defaults to comfortable (decision D10); only "compact" switches it', () => {
   assert.equal(DEFAULT_DENSITY, 'comfortable')
@@ -32,6 +32,12 @@ test('styles.css density tokens match the row heights used by virtual scrolling'
   assert.equal(comfortable['density-font'], '13px')
   assert.equal(compact['density-row'], `${DENSITY_ROW_PX.compact}px`)
   assert.equal(compact['density-font'], '12px')
+  // v5 方案 4.3：舒适 34 / 46 / 12，紧凑 28 / 38 / 8（表格行高 / 看盘左栏行高 / 面板内边距）。
+  assert.deepEqual(DENSITY_ROW_PX, { comfortable: 34, compact: 28 })
+  assert.equal(comfortable['density-list-row'], `${DENSITY_LIST_ROW_PX.comfortable}px`)
+  assert.equal(compact['density-list-row'], `${DENSITY_LIST_ROW_PX.compact}px`)
+  assert.equal(comfortable['density-pad'], '12px')
+  assert.equal(compact['density-pad'], '8px')
   // 表格单元格内边距由密度变量推导，而不是写死像素。
   assert.match(styles, /\.table \{[^}]*--cell-py:[^;]*var\(--density-row\)[^;]*var\(--density-font\)/)
   assert.match(styles, /\.table \{[^}]*font-size: var\(--density-font\)/)

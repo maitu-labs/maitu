@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, Search, Settings2 } from 'lucide-react'
 import { api, type NewsAIResp, type NewsItemWithAI } from '../../api'
 import { bjClock, bjDateTime } from '../../fmt'
@@ -9,6 +9,7 @@ import { newsHeadline, newsLLMLabel, safeExternalURL } from '../../newsLogic'
 import { sourceLabel, useNews } from '../../newsStore'
 import { CATEGORY_FILTERS, CATEGORY_HINT, CATEGORY_LABEL, NEWS_CATEGORIES, categoryLabel, clusterKey, importanceLabel, securityNewsHref, sourceCount, type NewsCategoryFilter } from '../../notifyRules'
 import { Modal } from '../../ui/Modal'
+import { PageHeader } from '../../ui/PageHeader'
 import { SecName } from '../../ui/SecName'
 import { EmptyState, ErrorState, LoadingState } from '../../ui/StateViews'
 import { TrackRecordChip } from '../../ui/TrackRecordChip'
@@ -20,13 +21,16 @@ import { NewsAIDigest } from './NewsAIDigest'
 import { TodayTopStrip } from './TodayTopStrip'
 import { HelpTip } from '../../ui/HelpTip'
 import { trackShort } from './newsAIModel'
-import { LEVEL_OPTIONS, changeText, groupByTime, newsListCacheKey, newsRouteHash, parseNewsRoute, stepSelection, type NewsPageState } from './newsPageModel'
+import { LEVEL_OPTIONS, changeText, groupByTime, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
 import './news.css'
 
 /**
  * V11 资讯页（方案 9.1）：左栏筛选（分类、级别、来源、只看未读、搜索），中栏按时间分组的列表，右栏详情。
- * 快捷键：J / K 上下条，M 标记已读 / 未读，/ 搜索。资讯一律按纯文本渲染，外链只放行 http/https。
+ * 快捷键：J / K 上下条，M 标记已读 / 未读，/ 搜索（说明在 L3 帮助抽屉，见 help/news.ts）。资讯一律按纯文本渲染，外链只放行 http/https。
+ * v5 W7（方案 6.5）：页头“资讯 ｜ 日历”两个分段，日历是原事件日历（#/news?tab=calendar）；没选中时右侧默认显示第一条。
  */
+
+const EventCalendar = lazy(() => import('../../EventCalendar'))
 
 type Quote = { price: number; changePct: number; trading: boolean; time: string }
 const PAGE = 50
@@ -84,8 +88,39 @@ function hm(ts: number) {
   return bjClock(ts, false)
 }
 
+/** 当前分段（跟着地址变）。 */
+function useNewsTab(): NewsTab {
+  const read = () => parseNewsTab(resolveHash(location.hash).query)
+  const [tab, setTab] = useState<NewsTab>(read)
+  useEffect(() => {
+    const onHash = () => { if (resolveHash(location.hash).page === 'news') setTab(parseNewsTab(resolveHash(location.hash).query)) }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  return tab
+}
+
+const TABS: { key: NewsTab; label: string }[] = [{ key: 'news', label: '资讯' }, { key: 'calendar', label: '日历' }]
+
 export default function NewsPage() {
-  const { counts, markRead, markUnread, markAllRead, readVersion, subscribe, sources: enabledSources, history } = useNews()
+  const tab = useNewsTab()
+  const tabs = (
+    <nav className="seg news-tabs" aria-label="资讯分段" data-news-tabs="">
+      {TABS.map(t => <a key={t.key} href={hashHref(newsTabHash(t.key))} aria-current={tab === t.key ? 'page' : undefined}>{t.label}</a>)}
+    </nav>
+  )
+  return (
+    <div className="page news-page" data-letter-hotkeys={tab === 'news' ? '' : undefined}>
+      <PageHeader title="资讯" page="news" badge={tabs} />
+      {tab === 'calendar'
+        ? <Suspense fallback={<LoadingState rows={4} label="正在打开日历" className="p-3" />}><EventCalendar /></Suspense>
+        : <NewsFeed />}
+    </div>
+  )
+}
+
+function NewsFeed() {
+  const { counts, markRead, markUnread, markAllRead, readVersion, subscribe, sources: enabledSources } = useNews()
   const hasMine = (counts?.mine.total ?? 0) > 0
   const [route, setRoute] = useRoute(hasMine)
   const [items, setItems] = useState<NewsItemWithAI[]>([])
@@ -204,7 +239,8 @@ export default function NewsPage() {
     setFresh(value => value + 1)
   }), [subscribe])
 
-  const selectedID = route.id
+  // 没有显式选中时右侧默认显示第一条（只显示，不标已读，地址也不变）；J/K、M 和行高亮都按这个“生效的选中”走。
+  const selectedID = route.id || items[0]?.id || ''
   const selected = useMemo(() => items.find(item => item.id === selectedID) ?? (detailItem?.id === selectedID ? detailItem : null), [items, selectedID, detailItem])
   // 深链打开的资讯不在当前列表里：按 id 单独取。
   useEffect(() => {
@@ -257,8 +293,6 @@ export default function NewsPage() {
   const quotes = useNewsQuotes(codes)
   const groups = useMemo(() => groupByTime(items, Date.now()), [items])
   const unreadOf = (filter: NewsCategoryFilter) => filter === 'all' ? counts?.all : filter === 'mine' ? counts?.mine : counts?.categories[filter]
-  const popped = history.filter(entry => entry.kind === 'pop').length
-  const mergedCount = history.filter(entry => entry.kind !== 'pop').reduce((sum, entry) => sum + (entry.merged?.length ?? 0), 0)
   const latest = items[0]
 
   const submitSearch = () => setRoute({ q: query.trim(), id: '' })
@@ -269,21 +303,13 @@ export default function NewsPage() {
   }
 
   return (
-    <div className="page news-page" data-letter-hotkeys>
-      <div className="page-head">
-        <div>
-          <h1 className="m-0">资讯</h1>
-          <p className="muted m-0 mt-1 text-xs">同一事件多个来源已合并；“与我相关”按自选和持仓求交集。快捷键 J/K 上下条、M 标记已读、/ 搜索。</p>
-        </div>
-      </div>
-
+    <>
       <TodayTopStrip ai={aiState} onOpen={item => { setDetailItem(item); select(item) }} />
 
       <dl className="news-kpis" data-ux-block="news-kpis" data-help-key="news-kpis" aria-label="资讯概况">
-        <div><dt>24 小时资讯（同一事件已合并）</dt><dd className="mono">{counts ? counts.all.total : '…'}</dd></div>
+        <div><dt>24 小时资讯</dt><dd className="mono">{counts ? counts.all.total : '…'}</dd></div>
         <div><dt>与我相关</dt><dd className="mono">{counts ? <>{counts.mine.total}{counts.mine.unread > 0 && <span className="news-kpi-sub">{counts.mine.unread} 未读</span>}</> : '…'}</dd></div>
         <div><dt>重要 / 紧急</dt><dd className="mono">{counts ? <>{counts.all.important}<span className="news-kpi-sep">/</span><span className={counts.all.urgent ? 'text-[var(--bad)]' : ''}>{counts.all.urgent}</span></> : '…'}</dd></div>
-        <div><dt>本次已弹出通知</dt><dd className="mono">{popped}{mergedCount > 0 && <span className="news-kpi-sub">合并 {mergedCount} 条</span>}</dd></div>
         <div><dt>当前列表最新一条</dt><dd className="mono">{latest ? hm(latest.firstSeen || latest.ts) : '—'}{latest && <span className="news-kpi-sub">{sourceLabel(latest.source)}</span>}</dd></div>
       </dl>
 
@@ -328,8 +354,8 @@ export default function NewsPage() {
 
         <section className="panel news-list" aria-label="资讯列表" data-ux-block="news-list" data-help-key="news-list">
           <header className="news-list-head">
-            <strong>{CATEGORY_LABEL[route.category]}</strong>
-            <span className="muted text-[11px]">{route.category === 'all' ? '与自选持仓无关的普通公告不在这里，去“公司公告”看全部' : CATEGORY_HINT[route.category]}{route.q && ` · 搜索“${route.q}”`}</span>
+            <strong title={route.category === 'all' ? '与自选持仓无关的普通公告不在这里，去“公司公告”看全部' : CATEGORY_HINT[route.category]}>{CATEGORY_LABEL[route.category]}</strong>
+            {route.q && <span className="muted text-[11px]">搜索“{route.q}”</span>}
             <button type="button" className="btn btn-ghost ml-auto h-6 px-2 text-[11px]" disabled={(unreadOf(route.category)?.unread ?? 0) === 0} onClick={() => { void markAllRead(route.category) }}>全部标为已读</button>
             <HelpTip helpKey="news-list" label="资讯列表" />
           </header>
@@ -350,7 +376,7 @@ export default function NewsPage() {
 
         <section className="panel news-detail" aria-label="资讯详情" data-ux-block="news-detail" data-help-key="news-detail">
           {selected ? <NewsDetail item={selected} quotes={quotes} ai={aiState} onToggleRead={() => toggleRead(selected)} />
-            : <div className="p-4"><EmptyState title="选一条资讯看详情" hint="点左边列表里的任意一条，或按 J / K 上下切换。详情里有全文、全部来源、关联证券的实时涨跌和同类事件的历史表现。" action={null} /></div>}
+            : <div className="p-4"><EmptyState title={loading ? '正在加载资讯' : '这里没有可显示的资讯'} action={null} /></div>}
         </section>
       </div>
 
@@ -359,7 +385,7 @@ export default function NewsPage() {
           <NotifySettings onSaved={() => setSettingsOpen(false)} />
         </Modal>
       )}
-    </div>
+    </>
   )
 }
 
@@ -425,7 +451,6 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
       )}
       <div className="news-history" data-ux-block="news-track-record" data-help-key="news-track-record">
         <div className="mb-1 flex items-center gap-1 text-sm font-semibold">同类事件之后发生了什么<HelpTip helpKey="news-track-record" label="同类事件之后发生了什么" /></div>
-        <p className="muted m-0 mb-1.5 text-[11px]">口径：重要及紧急、关联个股的资讯，发布后 5 个交易日相关个股的表现（信号战绩，回测与上线后真实跟踪分开）。样本不足时只显示已累计次数，先别只凭一条资讯下单。</p>
         <TrackRecordChip kind="news" horizon={5} />
         {firstCode && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"><span className="muted">只看 {item.names?.[firstCode] ?? firstCode}：</span><TrackRecordChip kind="news" subject={firstCode} horizon={5} /></div>}
       </div>

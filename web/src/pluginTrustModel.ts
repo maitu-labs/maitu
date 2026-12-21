@@ -83,3 +83,42 @@ export function pluginStateTag(p: { enabled: boolean; state?: string; setup?: st
   if (text === '运行异常') return { text, cls: 'tag-bad' }
   return { text, cls: 'tag-ok' }
 }
+
+/**
+ * v5 终审 P1-1：插件卡上的进程错误行。正文只写白话，原始错误串（多为 Go 的英文错误）和时间放进 L1 悬停。
+ * 宿主只在插件自身出错（超时、崩溃、协议错误）时记 lastError，调用方取消不记，插件之后正常应答即清空，
+ * 所以这里有值就表示“出过错、还没有恢复”。
+ */
+export function pluginProcessError(proc?: { lastError?: string; lastErrorAt?: string } | null): { text: string; raw: string; at?: string } | null {
+  const raw = proc?.lastError?.trim()
+  if (!raw) return null
+  return { text: '插件最近一次调用失败，下次调用成功后自动恢复', raw, at: proc?.lastErrorAt || undefined }
+}
+
+// ---- v5 W10（方案 6.8、D1）：插件卡的“打开 …”主按钮 ----
+// 插件清单里没有“入口”字段，由前端维护一个静态映射：插件名（id 里 “/” 后面那段）→ 路由；
+// 其次按插件启用后点亮的模块（uiModule）映射。没有映射的插件不显示这个按钮。
+
+type PluginEntry = { href: string; label: string }
+
+const ENTRY_BY_NAME: Record<string, PluginEntry> = {
+  'us-market': { href: '#/us', label: '打开美股看盘' },
+}
+
+const ENTRY_BY_MODULE: Record<string, PluginEntry> = {
+  crypto: { href: '#/markets/crypto', label: '打开加密行情' },
+  predict: { href: '#/markets/predict', label: '打开 Polymarket' },
+}
+
+type EntryInput = { id: string; name?: string; uiModule?: string; installed: boolean; enabled: boolean; setup?: string }
+
+/** 插件名：优先 name，其次 id 里 “/” 后面那段（market_source/us-market → us-market）。 */
+export function pluginShortName(p: { id: string; name?: string }): string {
+  return p.name || p.id.slice(p.id.lastIndexOf('/') + 1)
+}
+
+/** 卡片主按钮：已安装、已启用、设置已填好时才给（否则点进去也是空页）。 */
+export function pluginEntry(p: EntryInput): PluginEntry | null {
+  if (!p.installed || !p.enabled || p.setup) return null
+  return ENTRY_BY_NAME[pluginShortName(p)] ?? (p.uiModule ? ENTRY_BY_MODULE[p.uiModule] ?? null : null)
+}

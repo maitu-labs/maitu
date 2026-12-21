@@ -1,7 +1,15 @@
 import { parsePrefill } from './multiFactor'
 
-// 多策略组合在研究区（#/research/combo），不再是回测工作台。
-export type Workbench = 'thermo' | 'custom' | 'rotation' | 'multifactor'
+// v5 W8（方案 5.3、6.6）：温度计实验室（lab，参数网格）和多策略母组合（combo）迁进策略回测，成为第 5、6 个工作台。
+// v6-W7：旧的“策略回测”页删掉；工作台键只给 BacktestWorkbench 的 data-workbench 和高级工具页用，旧地址的跳转在 navigationModel.strategyCompat。
+export type Workbench = 'thermo' | 'custom' | 'rotation' | 'multifactor' | 'lab' | 'combo'
+
+const WORKBENCHES: readonly Workbench[] = ['thermo', 'custom', 'rotation', 'multifactor', 'lab', 'combo']
+
+/** 地址里的 workbench 参数是不是认得的工作台（thermo 是缺省，地址里不写）。 */
+export function isWorkbench(value: string | null | undefined): value is Workbench {
+  return WORKBENCHES.includes(value as Workbench)
+}
 
 /** v4 P12：自定义回测的预填标的（P13 命令面板“回测这只”生成 ?target=stock:600519）。 */
 export type BacktestTarget = { kind: 'stock' | 'fund'; code: string }
@@ -12,19 +20,26 @@ export function parseBacktestTarget(raw: string | null | undefined): BacktestTar
   return m ? { kind: m[1] as BacktestTarget['kind'], code: m[2] } : undefined
 }
 
-/** 从 hash 的查询串（? 后面的部分）解析回测页的进入参数；带合法 target 而没写 workbench 时进自定义回测。 */
-export function parseBacktestQuery(search: string) {
-  const query = new URLSearchParams(search)
-  const tab = query.get('workbench')
-  const target = parseBacktestTarget(query.get('target'))
-  const workbench: Workbench = tab === 'custom' || tab === 'rotation' || tab === 'multifactor' ? tab : !tab && target ? 'custom' : 'thermo'
-  const id = Number(query.get('strategy'))
-  const strategyId = Number.isSafeInteger(id) && id > 0 ? id : undefined
-  const pool = workbench === 'rotation' ? [...new Set((query.get('universe') ?? '').split(',').filter(code => /^\d{6}$/.test(code)))].slice(0, 12) : []
-  const mf = workbench === 'multifactor' ? parsePrefill(query.get('mf')) : undefined
-  return { workbench, strategyId, pool: pool.length > 1 ? pool : undefined, mf, target: workbench === 'custom' ? target : undefined }
-}
+/** 编辑页新建策略时从地址带进来的预填（v6-W7：旧“策略回测”页的 target / universe / mf 跳到 #/strategy/edit?kind=… 后照带）。 */
+export type EditPrefill = { target?: BacktestTarget; pool?: string[]; mf?: ReturnType<typeof parsePrefill> }
 
-export function readBacktestRoute() {
-  return parseBacktestQuery(location.hash.split('?')[1] ?? '')
+/**
+ * #/strategy/edit?kind=rule&target=stock:600519、?kind=rotation&universe=510300,159915、?kind=multifactor&mf={…} 的预填；
+ * 预填只属于对应的 kind（条件择时只认 target，轮动只认至少 2 只的标的池，多因子只认 mf），别的忽略。没有预填返回 undefined。
+ */
+export function parseEditPrefill(search: string, kind: string | null | undefined): EditPrefill | undefined {
+  const query = new URLSearchParams(search)
+  if (kind === 'rule') {
+    const target = parseBacktestTarget(query.get('target'))
+    return target ? { target } : undefined
+  }
+  if (kind === 'rotation') {
+    const pool = [...new Set((query.get('universe') ?? '').split(',').filter(code => /^\d{6}$/.test(code)))].slice(0, 12)
+    return pool.length > 1 ? { pool } : undefined
+  }
+  if (kind === 'multifactor') {
+    const mf = parsePrefill(query.get('mf'))
+    return mf ? { mf } : undefined
+  }
+  return undefined
 }

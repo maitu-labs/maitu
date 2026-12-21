@@ -71,7 +71,7 @@ export default echarts`)
 
 test('heavy panels stay lazy-loaded', async () => {
   for (const [file, source] of [
-    ['App.js', './CommandPalette'], ['App.js', './AICopilot'], ['App.js', './ui/AIDrawer'],
+    ['App.js', './CommandPalette'], ['App.js', './ui/AIDrawer'],
     // v4 P14：上手清单面板、帮助与新功能、粘贴代码加自选都只在打开时加载（旧 OnboardingModal 已删除）。
     ['onboarding/OnboardingTopbar.js', './OnboardingPanel'], ['onboarding/OnboardingTopbar.js', './HelpCenter'], ['onboarding/OnboardingPanel.js', './PasteWatchDialog'],
     ['Predict.js', './PredictHome'], ['Predict.js', './PredictEventDetail'], ['PredictHome.js', './PMEval'], ['PredictHome.js', './PMArbQueue'],
@@ -103,7 +103,7 @@ test('AI screens cannot place, resolve or cancel simulated orders', async () => 
     await assertFlags('ui/AIWorkflowModal.js', `import { api } from '../api'
 export const run = () => ${call}`, 'no-restricted-syntax')
   }
-  await assertFlags('AICopilot.js', `import { api } from './api'
+  await assertFlags('ui/AIDrawer.js', `import { api } from '../api'
 export const run = () => api.placeSimOrders(1, 'manual', [])`, 'no-restricted-syntax')
   await assertClean('Sim.js', `import { api } from './api'
 export const run = () => api.placeSimOrders(1, 'manual', [])`)

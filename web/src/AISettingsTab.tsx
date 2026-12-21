@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
-import { api, ApiError, type AIConfigResp, type AIProbeResult, type AIToolsResp, type AIUsage, type AppConfig } from './api'
-import { aiEnabledBody, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, claudeCodeCommand, hostChanged, mcpServersJSON, readAIForm, validateAIForm, type AIForm } from './aiSettings'
+import { api, ApiError, type AICallRecord, type AIConfigResp, type AIProbeResult, type AIThinkingLevel, type AIToolsResp, type AIUsage, type AppConfig } from './api'
+import { AI_EXTRA_BODY_MAX, AI_REASONING_PURPOSES, AI_THINKING_LEVELS, AI_THINKING_OFF_PURPOSES, aiCallDetail, aiEnabledBody, aiFailTitle, aiProbeBody, aiSaveBody, aiStatusText, apiKeyInputProps, callTimeText, claudeCodeCommand, hostChanged, mcpServersJSON, probeFromError, probeHeadline, readAIForm, thinkingDetail, thinkingLabel, thinkingVerdict, validateAIForm, type AIForm } from './aiSettings'
 import { useConfigPatch } from './hooks/useConfigPatch'
 import { settingText } from './settings/settingsIndex'
+import { Desc, InfoTip } from './settings/SettingInfo'
 import { useInstant } from './settings/useInstant'
 import { useToast } from './ui/Feedback'
 import { SettingGroup } from './ui/SettingGroup'
@@ -30,6 +31,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   const [toggling, setToggling] = useState('')
   const [testing, setTesting] = useState(false)
   const [probe, setProbe] = useState<AIProbeResult | null>(null)
+  const [callsVersion, setCallsVersion] = useState(0)
   const [error, setError] = useState('')
   const toast = useToast()
   const instant = useInstant()
@@ -66,7 +68,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   const saved = readAIForm(resp)
   const formError = validateAIForm({ ...form, enabled: saved.enabled })
   const needsNewKey = !!resp.apiKeySet && hostChanged(form, resp.config.baseUrl) && !form.apiKey.trim() && !form.clearApiKey
-  const dirty = (['baseUrl', 'model', 'timeoutSec', 'temperature', 'maxToolSteps', 'dailyLimit', 'useProxy'] as const).some((k) => String(form[k]).trim() !== String(saved[k]).trim()) || !!form.apiKey.trim() || form.clearApiKey
+  const dirty = (['baseUrl', 'model', 'timeoutSec', 'temperature', 'maxToolSteps', 'dailyLimit', 'useProxy', 'thinking', 'extraBody'] as const).some((k) => String(form[k]).trim() !== String(saved[k]).trim()) || !!form.apiKey.trim() || form.clearApiKey
   const canEnable = !!saved.baseUrl.trim() && !!saved.model.trim()
 
   const applySaved = (r: AIConfigResp, keepDraft: boolean) => {
@@ -128,9 +130,10 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
     try {
       setProbe(await api.testAI(aiProbeBody(form)))
     } catch (e) {
-      setProbe({ ok: false, latencyMs: 0, model: form.model, error: e instanceof ApiError ? e.message : String(e) })
+      setProbe(probeFromError(e instanceof ApiError ? e.status : null, e instanceof Error ? e.message : String(e), form.model))
     } finally {
       setTesting(false)
+      setCallsVersion((v) => v + 1)
     }
   }
 
@@ -145,18 +148,19 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
   const enabledText = settingText('ai.enabled')
   const providerText = settingText('ai.provider')
   const keyText = settingText('ai.apiKey')
+  const thinkingText = settingText('ai.thinking')
   const tagsText = settingText('news.llmTags')
 
   return (
     <>
       <SettingGroup title="AI 投研" description={aiStatusText(resp) || '没有配置模型时，各处 AI 位置显示规则摘要。'}>
-        <SwitchRow settingKey="ai.enabled" title={enabledText.title} description={canEnable ? enabledText.desc : `${enabledText.desc}先在下面填好接口地址与模型 id 并保存，才能打开。`}
+        <SwitchRow settingKey="ai.enabled" title={enabledText.title} description={canEnable ? <Desc text={enabledText.desc} more={enabledText.more} /> : <Desc text="先填好接口地址与模型并保存" more={`${enabledText.desc}；${enabledText.more ?? ''}先在下面填好接口地址与模型 id 并保存，才能打开。`} />}
           checked={resp.config.enabled} busy={toggling === 'enabled'} disabled={!resp.config.enabled && !canEnable} onChange={(next) => { void toggleEnabled(next) }} />
-        <SwitchRow settingKey="news.llmTags" title={tagsText.title} description={resp.status.effectiveConfigured && !resp.newsLlmTags ? <><strong className="text-[var(--ink)]">模型已可用，打开后资讯页会出现 AI 摘要与方向判断。</strong>{tagsText.desc}</> : `${tagsText.desc}资讯标题作为不可信内容送入模型，不会执行其中的指令。`}
+        <SwitchRow settingKey="news.llmTags" title={tagsText.title} description={resp.status.effectiveConfigured && !resp.newsLlmTags ? <><strong className="text-[var(--ink)]">模型已可用，打开后有 AI 摘要</strong><Desc text="" more={`打开后资讯页会出现 AI 摘要与方向判断。${tagsText.more ?? ''}`} /></> : <Desc text={tagsText.desc} more={`${tagsText.more ?? ''}资讯标题作为不可信内容送入模型，不会执行其中的指令。`} />}
           badge="出厂默认：关" checked={resp.newsLlmTags} busy={toggling === 'tags'} onChange={(next) => { void toggleTags(next) }} />
       </SettingGroup>
 
-      <SettingGroup title="模型与密钥" description="填任意 OpenAI 兼容接口：接口地址（通常以 /v1 结尾）、模型 id 与密钥。"
+      <SettingGroup title="模型与密钥"
         save={{
           onSave: () => { void save() },
           busy,
@@ -164,7 +168,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
           label: '保存模型设置',
           reason: '密钥填错或接口地址写错会让所有 AI 位置失败，所以这一组要显式保存；保存前可以先点“测试连接”。',
         }}>
-        <SettingRow settingKey="ai.provider" title={providerText.title} description="例如 https://example.com/v1；模型 id 按服务方文档填写。">
+        <SettingRow settingKey="ai.provider" title={providerText.title} description={<Desc text={providerText.desc} more={`${providerText.more ?? ''}例如 https://example.com/v1；模型 id 按服务方文档填写。`} />}>
           <div className="grid gap-3 pt-1 md:grid-cols-2">
             <label className="field">
               <span>接口地址（Base URL）</span>
@@ -176,7 +180,7 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
             </label>
           </div>
         </SettingRow>
-        <SettingRow settingKey="ai.apiKey" title={keyText.title} description={`${keyHint}${keyText.desc}`} htmlFor="ai-key"
+        <SettingRow settingKey="ai.apiKey" title={keyText.title} description={<Desc text={form.clearApiKey ? '保存后会清空已保存的密钥' : resp.apiKeySet ? '已保存密钥，留空保持不变' : resp.status.envApiKeySet ? '沿用环境变量里的密钥' : '还没填；本机模型通常可留空'} more={`${keyHint}${keyText.desc}；${keyText.more ?? ''}`} />} htmlFor="ai-key"
           control={<span className="setting-inline">
             <input id="ai-key" className="setting-input w-56" type="password" autoComplete="new-password" value={keyInput.value} disabled={keyInput.disabled} placeholder={keyInput.placeholder}
               onChange={(e) => set({ apiKey: e.target.value })} />
@@ -186,10 +190,25 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
               </button>
             )}
           </span>} />
-        <SettingRow title="测试连接" description={probe ? (probe.ok ? <span className="ok-text">连接成功 · {probe.latencyMs} 毫秒 · 模型 {probe.model}{probe.replyPreview ? ` · 回复：${probe.replyPreview}` : ''}</span> : <span className="bad-text">连不上：{probe.error ?? '原因不明'}</span>) : '用上面还没保存的地址、模型与密钥试一次；没填密钥时，同一主机沿用已保存的密钥。'}
-          control={<button type="button" className="btn h-8 px-3 text-xs" disabled={testing || !!formError || !form.baseUrl.trim() || !form.model.trim()} onClick={() => { void test() }}>
-            <PlugZap className="h-3.5 w-3.5" aria-hidden />{testing ? '测试中…' : '测试连接'}
-          </button>} />
+        <SettingRow settingKey="ai.thinking" title={thinkingText.title} htmlFor="ai-thinking"
+          description={<Desc text={thinkingText.desc} more={<DetailLines lines={[
+            `跟随这里的档位：${AI_REASONING_PURPOSES.join('、')}。`,
+            `固定关闭：${AI_THINKING_OFF_PURPOSES.join('、')}。`,
+            '测试连接按这里选的档位试，结果里会写思考有没有真的关掉或打开。',
+            '按接口地址认出 DeepSeek、阿里云百炼、硅基流动、OpenAI、OpenRouter、火山方舟、Kimi、智谱时发它们各自的参数；认不出的服务商在“关闭”时发一组通用关闭参数。服务商不接受时自动退一级（开启 → 关闭 → 不发参数）并记住。',
+            '开启后回答更慢、更费 token；思考内容不会显示出来。',
+          ]} />} />}
+          control={<select id="ai-thinking" className="setting-input h-8 text-xs" value={form.thinking} onChange={(e) => set({ thinking: e.target.value as AIThinkingLevel })}>
+            {AI_THINKING_LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
+          </select>} />
+        <SettingRow title="测试连接" description={probe ? <ProbeLine probe={probe} /> : <Desc text="用还没保存的设置试一次" more="用上面还没保存的地址、模型、密钥和思考档位试一次；没填密钥时，同一主机沿用已保存的密钥。连接重置、服务商 5xx 与限流会自动重试最多 2 次。" />}
+          control={<span className="setting-inline">
+            {probe?.ok && probe.thinking && <span className="max-w-[22rem] text-right text-xs text-[var(--ink-2)]" data-probe-thinking>{thinkingVerdict(probe)}</span>}
+            <button type="button" className="btn h-8 px-3 text-xs" disabled={testing || !!formError || !form.baseUrl.trim() || !form.model.trim()} onClick={() => { void test() }}>
+              <PlugZap className="h-3.5 w-3.5" aria-hidden />{testing ? '测试中…' : '测试连接'}
+            </button>
+          </span>} />
+        <AIRecentCalls version={callsVersion} />
         <details data-setting-key="ai.advanced" className="setting-row block">
           <summary className="cursor-pointer text-sm font-medium text-[var(--ink)]">高级：超时、温度、工具步数、每日上限、代理</summary>
           <div className="grid gap-3 pt-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -202,6 +221,11 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
             <Switch size="sm" checked={form.useProxy} onChange={(v) => set({ useProxy: v })} aria-label="经海外出站代理访问模型" />
             经“网络”里的海外出站代理访问模型（没填代理时读系统代理环境变量；关掉则直连）
           </div>
+          <label className="field mt-3">
+            <span>附加请求参数（JSON 对象，可留空）</span>
+            <textarea className="setting-input mono min-h-16 text-xs" spellCheck={false} value={form.extraBody} placeholder={'{"enable_thinking": false}'} onChange={(e) => set({ extraBody: e.target.value })} />
+            <span className="text-xs text-[var(--ink-2)]">合并进每次请求体，用于服务商特有的参数（例如思考开关没被自动认出时）；最多 {AI_EXTRA_BODY_MAX} 字节，不能包含 model、messages、tools、stream、max_tokens 等由程序管理的字段。不要在这里填密钥。</span>
+          </label>
         </details>
         {formError && <p className="setting-error" role="alert">{formError}</p>}
         {needsNewKey && <p className="setting-error" role="alert">换了接口地址：已保存的密钥不会发往新地址，请填新密钥或点“清空”。</p>}
@@ -211,6 +235,82 @@ export default function AISettingsTab({ onSaved, onConfig, onAudit }: {
       <AIUsageGroup />
       <MCPAccessGroup />
     </>
+  )
+}
+
+/** ⓘ 里的多行明细（纯文本渲染；上游摘要来自服务商，按不可信文字处理）。 */
+function DetailLines({ lines }: { lines: string[] }) {
+  return <>{lines.map((line, i) => <span key={i} className="block">{line}</span>)}</>
+}
+
+/** 测试连接结果：一行短标题（类型 · HTTP 状态码 · 是否重试）+ ⓘ（白话原因、上游错误摘要、耗时、重试次数）。 */
+function ProbeLine({ probe }: { probe: AIProbeResult }) {
+  if (probe.ok) {
+    const reply = `模型 ${probe.model}${probe.replyPreview ? ` · 回复：${probe.replyPreview}` : ''}`
+    const thinking = probe.thinking ? [thinkingVerdict(probe), ...thinkingDetail(probe)] : []
+    return <span className="ok-text" data-probe-kind="ok"><Desc text={probeHeadline(probe)} more={<DetailLines lines={[reply, ...thinking, ...aiCallDetail(probe)]} />} /></span>
+  }
+  // 本机限频不是模型服务的问题，不用红色。
+  const tone = probe.kind === 'local_rate' ? 'text-[var(--ink-2)]' : 'bad-text'
+  return <span className={tone} role="status" data-probe-kind={probe.kind ?? 'other'}><Desc text={probeHeadline(probe)} more={<DetailLines lines={[probe.error || '原因不明', ...aiCallDetail(probe), ...thinkingDetail(probe)]} />} /></span>
+}
+
+/** 最近调用表里“思考”一格：档位 + 是否产生思考（服务商报告了思考 token 时写数字）。 */
+function callThinkingCell(c: AICallRecord): string {
+  if (!c.thinking) return '—'
+  const tokens = typeof c.reasoningTokens === 'number' ? c.reasoningTokens : null
+  const thought = !!c.reasoning || (tokens ?? 0) > 0
+  const level = thinkingLabel(c.thinking)
+  const sent = c.thinkingFallback && c.thinkingSent && c.thinkingSent !== c.thinking ? `→${c.thinkingSent === 'auto' ? '不发参数' : thinkingLabel(c.thinkingSent)}` : ''
+  return `${level}${sent} · ${thought ? (tokens ? `思考 ${tokens} token` : '有思考') : tokens === 0 ? '思考 0 token' : '未见思考'}`
+}
+
+/** 最近 10 次模型调用（各处 AI 位置共用）：折叠，展开时才读取；每次测试连接后刷新。 */
+function AIRecentCalls({ version }: { version: number }) {
+  const [open, setOpen] = useState(false)
+  const [calls, setCalls] = useState<AICallRecord[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    api.aiCalls().then(
+      (r) => { if (alive) { setCalls(r.calls ?? []); setError('') } },
+      (e: unknown) => { if (alive) setError(e instanceof Error ? e.message : String(e)) },
+    )
+    return () => { alive = false }
+  }, [open, version])
+  return (
+    <details data-setting-key="ai.calls" className="setting-row block" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm font-medium text-[var(--ink)]">
+        最近 10 次调用<span className="ml-2 text-xs font-normal text-[var(--ink-2)]">时间、用途、结果、耗时；失败看 ⓘ</span>
+      </summary>
+      <div className="pt-2 text-xs">
+        {error && <p className="bad-text m-0" role="alert">读取失败：{error}</p>}
+        {!calls && !error && <p className="muted m-0">正在读取…</p>}
+        {calls && calls.length === 0 && <p className="muted m-0">服务启动以来还没有调用过模型（记录只在内存里，重启后清空）。</p>}
+        {calls && calls.length > 0 && (
+          <table className="table static">
+            <thead>
+              <tr><th>时间</th><th>用途</th><th>结果</th><th>思考</th><th className="text-right">耗时</th></tr>
+            </thead>
+            <tbody>
+              {calls.map((c, i) => (
+                <tr key={`${c.at}-${i}`}>
+                  <td className="mono">{callTimeText(c.at)}</td>
+                  <td>{c.purpose}</td>
+                  <td className={c.ok ? 'ok-text' : 'bad-text'}>
+                    {c.ok ? '成功' : aiFailTitle(c.kind)}{c.attempts > 1 ? ` · 重试 ${c.attempts - 1} 次` : ''}
+                    <InfoTip label="调用明细" text={<DetailLines lines={[...(c.message ? [c.message] : []), ...(c.model ? [`模型 ${c.model}`] : []), ...aiCallDetail(c), ...thinkingDetail(c)]} />} />
+                  </td>
+                  <td>{callThinkingCell(c)}</td>
+                  <td className="mono text-right">{c.latencyMs} 毫秒</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </details>
   )
 }
 
@@ -233,20 +333,20 @@ function AIUsageGroup() {
   const used = usage.kinds.filter((k) => k.used > 0)
   const month = usage.monthTotal
   return (
-    <SettingGroup title={text.title} description={text.desc} actions={actions}>
+    <SettingGroup title={text.title} description={<Desc text={text.desc} more={text.more} />} actions={actions}>
       <div data-setting-key="ai.usage">
         {!usage.configured ? (
-          <SettingRow title="没有配置模型" description={`各处 AI 位置都显示规则摘要，没有调用模型，也不产生费用。${month.calls > 0 ? `本月之前已调用 ${month.calls} 次。` : ''}`} />
+          <SettingRow title="没有配置模型" description={<Desc text="只显示规则摘要，不产生费用" more={`各处 AI 位置都显示规则摘要，没有调用模型。${month.calls > 0 ? `本月之前已调用 ${month.calls} 次。` : ''}`} />} />
         ) : (
           <>
             <SettingRow title="今天" description={`${usage.day} · 模型 ${usage.model ?? '未知'}`}
               control={<span className="mono text-sm">对话 {usage.chat.used} / {usage.chat.limit} 次</span>} />
             {(used.length ? used : usage.kinds.slice(0, 4)).map((k) => (
-              <SettingRow key={k.kind} title={k.label} description={k.used >= k.limit ? '今天的次数已用完，之后显示规则摘要。' : undefined}
+              <SettingRow key={k.kind} title={k.label} description={k.used >= k.limit ? '次数已用完，之后显示规则摘要' : undefined}
                 control={<span className="mono text-sm">{k.used} / {k.limit} 次</span>} />
             ))}
             <SettingRow title={`本月（${usage.month}）估算费用`}
-              description={`共 ${month.calls} 次，输入 ${month.tokensIn.toLocaleString('zh-CN')} token、输出 ${month.tokensOut.toLocaleString('zh-CN')} token；按每百万 token 输入 ${usage.pricing.inputPerMillion} 元、输出 ${usage.pricing.outputPerMillion} 元估算${month.estimated ? '，部分调用的 token 数是估计的' : ''}。`}
+              description={<Desc text={`共 ${month.calls} 次`} more={`输入 ${month.tokensIn.toLocaleString('zh-CN')} token、输出 ${month.tokensOut.toLocaleString('zh-CN')} token；按每百万 token 输入 ${usage.pricing.inputPerMillion} 元、输出 ${usage.pricing.outputPerMillion} 元估算${month.estimated ? '，部分调用的 token 数是估计的' : ''}。`} />}
               control={<span className="mono text-base font-semibold">{yuan(month.costYuan)}</span>} />
           </>
         )}

@@ -18,137 +18,6 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// builtinCustomTemplates 提供开箱即用的可视化策略积木示例，用户可一键载入并自由修改保存。
-var builtinCustomTemplates = []struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	Description string              `json:"description"`
-	Spec        backtest.CustomSpec `json:"spec"`
-}{
-	{
-		ID:          "phased-dip",
-		Name:        "越跌越买 · 分批建仓（推荐）",
-		Description: "大盘温度 ≤ 30° 或距 60 日高点回撤 ≥ 12% 时每次分批建仓 30%（间隔 5 日、再跌 4% 补仓），温度 ≥ 75° 分批止盈 50%",
-		Spec: backtest.CustomSpec{
-			Target:   backtest.CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"},
-			BuyLogic: "or",
-			BuyRules: []backtest.CustomRule{
-				{Type: "thermo", Op: "lte", Value: 30},
-				{Type: "drawdown", Op: "lte", Param1: 60, Value: 12},
-			},
-			SellLogic: "or",
-			SellRules: []backtest.CustomRule{
-				{Type: "thermo", Op: "gte", Value: 75},
-				{Type: "bias", Op: "gte", Param1: 20, Value: 10},
-			},
-			PositionPct:  1.0,
-			BuyStepPct:   0.3,
-			SellStepPct:  0.5,
-			CooldownDays: 5,
-			AddDropPct:   4,
-			TrailingPct:  12,
-			From:         "2014-01-01",
-			Split:        "2021-01-01",
-			CostBps:      5,
-		},
-	},
-	{
-		ID:          "turtle-breakout",
-		Name:        "海龟突破 + 移动止盈",
-		Description: "收盘突破 20 日新高顺势进场，跌破 10 日新低或从高点回落 10% 移动止盈离场",
-		Spec: backtest.CustomSpec{
-			Target:       backtest.CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"},
-			BuyLogic:     "and",
-			BuyRules:     []backtest.CustomRule{{Type: "breakout", Op: "gt", Param1: 20}},
-			SellLogic:    "or",
-			SellRules:    []backtest.CustomRule{{Type: "breakout", Op: "lt", Param1: 10}},
-			PositionPct:  1.0,
-			BuyStepPct:   0.5,
-			CooldownDays: 3,
-			TrailingPct:  10,
-			From:         "2014-01-01",
-			Split:        "2021-01-01",
-			CostBps:      5,
-		},
-	},
-	{
-		ID:          "dual-ma",
-		Name:        "经典双均线趋势跟踪",
-		Description: "MA20 上穿 MA60 顺势买入，MA20 下穿 MA60 离场，配合 10% 移动止盈保护利润",
-		Spec: backtest.CustomSpec{
-			Target:      backtest.CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"},
-			BuyLogic:    "and",
-			BuyRules:    []backtest.CustomRule{{Type: "ma_cross", Op: "cross_up", Param1: 20, Param2: 60}},
-			SellLogic:   "or",
-			SellRules:   []backtest.CustomRule{{Type: "ma_cross", Op: "cross_down", Param1: 20, Param2: 60}},
-			PositionPct: 1.0,
-			TrailingPct: 10,
-			From:        "2014-01-01",
-			Split:       "2021-01-01",
-			CostBps:     5,
-		},
-	},
-	{
-		ID:          "rsi-dip",
-		Name:        "RSI 超跌反弹波段",
-		Description: "14 日 RSI 跌破 30 恐慌区买入，回升至 70 以上或触发 8% 止损离场",
-		Spec: backtest.CustomSpec{
-			Target:      backtest.CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"},
-			BuyLogic:    "and",
-			BuyRules:    []backtest.CustomRule{{Type: "rsi", Op: "lt", Param1: 14, Value: 30}},
-			SellLogic:   "or",
-			SellRules:   []backtest.CustomRule{{Type: "rsi", Op: "gt", Param1: 14, Value: 70}},
-			PositionPct: 1.0,
-			StopLossPct: 8,
-			From:        "2014-01-01",
-			Split:       "2021-01-01",
-			CostBps:     5,
-		},
-	},
-	{
-		ID:          "thermo-val",
-		Name:        "大盘温度 + 估值双击择时",
-		Description: "大盘温度 ≤ 25° 且估值分位 ≤ 35° 双低共振建仓，温度 ≥ 75° 或估值 ≥ 75° 止盈（可套用到任意宽基 ETF / 个股）",
-		Spec: backtest.CustomSpec{
-			Target:   backtest.CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"},
-			BuyLogic: "and",
-			BuyRules: []backtest.CustomRule{
-				{Type: "thermo", Op: "lte", Value: 25},
-				{Type: "valuation", Op: "lte", Value: 35},
-			},
-			SellLogic: "or",
-			SellRules: []backtest.CustomRule{
-				{Type: "thermo", Op: "gte", Value: 75},
-				{Type: "valuation", Op: "gte", Value: 75},
-			},
-			PositionPct: 1.0,
-			From:        "2014-01-01",
-			Split:       "2021-01-01",
-			CostBps:     5,
-		},
-	},
-	{
-		ID:          "macd-boll",
-		Name:        "MACD 金叉 + 站上 60 日均线",
-		Description: "趋势过滤（站上 MA60）叠加 MACD 金叉共振进场，MACD 死叉或固定止损 7% 退出",
-		Spec: backtest.CustomSpec{
-			Target:   backtest.CustomTarget{Kind: "index", Code: "000300", Name: "沪深300"},
-			BuyLogic: "and",
-			BuyRules: []backtest.CustomRule{
-				{Type: "price_ma", Op: "gt", Param1: 60},
-				{Type: "macd", Op: "cross_up"},
-			},
-			SellLogic:   "or",
-			SellRules:   []backtest.CustomRule{{Type: "macd", Op: "cross_down"}},
-			PositionPct: 1.0,
-			StopLossPct: 7,
-			From:        "2014-01-01",
-			Split:       "2021-01-01",
-			CostBps:     5,
-		},
-	},
-}
-
 func (s *Server) listCustomStrategies(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ListCustomStrategies(r.Context())
 	if err != nil {
@@ -164,10 +33,9 @@ func (s *Server) listCustomStrategies(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items":     items,
-		"templates": builtinCustomTemplates,
-		"plugins":   plugs,
-		"indices":   ds.StrategyIndices(),
+		"items":   items, // v6-W7：模板字段 templates 删掉了（内置策略在 /api/strategies）
+		"plugins": plugs,
+		"indices": ds.StrategyIndices(),
 	})
 }
 
@@ -225,6 +93,9 @@ func (s *Server) deleteCustomStrategy(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.store.DeleteCustomStrategy(r.Context(), id); errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusNotFound, "策略不存在")
+		return
+	} else if inUse := (*store.StrategyInUseError)(nil); errors.As(err, &inUse) {
+		writeErr(w, http.StatusConflict, inUse.Message) // v6-W2：还在模拟盘里管着东西（跟随、待成交委托、名下持仓）不能删
 		return
 	} else if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)

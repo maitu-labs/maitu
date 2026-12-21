@@ -137,7 +137,10 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 		domains = append(domains, d)
 	}
 
-	// 6. 外部插件（协议 v2 的 health.check 与版本不兼容提示）
+	// 6. 数值一致性（v5-D）：两个来源对比、休市时段不该变的数、K 线量为 0、分时根数
+	domains = append(domains, s.consistencyDomains(ctx, now)...)
+
+	// 7. 外部插件（协议 v2 的 health.check 与版本不兼容提示）
 	domains = append(domains, pluginHealthDomains()...)
 
 	s.markSyncing(ctx, &res, domains)
@@ -386,13 +389,17 @@ func (s *Server) fundamentalHealth(ctx context.Context, now time.Time, hasStocks
 	return d
 }
 
+// indexHealthNote 是指数两行的口径（数据健康页 L1 悬停，≤28 字）：这里看的是收盘后入库的日线，
+// 和看盘页、估值页盘中用的实时快照不是同一条链路，两边日期可能不同（v5 终审 P2-10）。
+const indexHealthNote = "看本地指数日线库（收盘后入库），不是看盘页的实时快照"
+
 func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, expected string) job.HealthDomain {
 	d := job.HealthDomain{Domain: job.HealthDomainCNIndices, Label: "境内宽基指数", Group: job.HealthGroupOther, Expected: expected,
-		Affects: []string{"指数走势", "风格罗盘", "估值雷达"}}
+		Affects: []string{"指数走势", "风格罗盘", "估值雷达"}, Note: indexHealthNote}
 	action := "sync.cn-indices"
 	if global {
 		d = job.HealthDomain{Domain: job.HealthDomainGlobal, Label: "海外与宏观指数", Group: job.HealthGroupOther,
-			Expected: latestWeekday(now.UTC().AddDate(0, 0, -1)).Format(time.DateOnly), Affects: []string{"全球市场走势"}}
+			Expected: job.GlobalIndexExpected(now), Affects: []string{"全球市场走势"}, Note: indexHealthNote}
 		action = "sync.global-indices"
 	}
 	dates, err := s.store.LatestIndexDates(ctx)
@@ -407,9 +414,12 @@ func (s *Server) indexHealth(ctx context.Context, now time.Time, global bool, ex
 		}
 		total++
 		last := dates[def.Code]
-		if last == "" && def.Code == "000300" {
-			// 沪深300 的策略指数日线直接复用核心指标“沪深300 收盘价”（见 job.strategyIndexBars），index_bar 里本来就没有
-			last, _ = s.store.LastDate(ctx, ds.CNHS300Close)
+		if def.Code == "000300" {
+			// 沪深300 的指数日线是 index_bar 与核心指标“沪深300 收盘价”合并读（见 job.loadStrategyIndex 的 withLegacyHS300Closes），
+			// 合并后已到最新时不再补 index_bar，所以 index_bar 里的 000300 会停在核心指标落后的那天。按合并后的最新日期算，
+			// 与数据新鲜度（data_freshness.go）同一口径（v5 终审 P2-10：此前只在 index_bar 没有 000300 时才看核心指标）。
+			core, _ := s.store.LastDate(ctx, ds.CNHS300Close)
+			last = max(last, core)
 		}
 		if last != "" {
 			covered++
@@ -690,7 +700,10 @@ type dataHealthFixResult struct {
 	Action  string      `json:"action"`
 	Message string      `json:"message"`
 	Job     *job.Status `json:"job,omitempty"`
-	Queued  bool        `json:"queued,omitempty"` // 已排队：等首次初始化让出任务槽后自动开始
+	Queued  bool        `json:"queued,omitempty"`  // 已排队：等首次初始化让出任务槽后自动开始
+	Deleted int         `json:"deleted,omitempty"` // 清理类修复删掉的行数
+	// auditRows：清理类修复删掉的行（含原值），只写进审计明细，不回给前端。
+	auditRows []store.IndexOffDayRow
 }
 
 func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
@@ -723,7 +736,9 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, job.ErrBusy):
 		msg := "后台正在运行其他同步任务，等它结束后再点一次“" + domain.Fix.Label + "”"
-		if cur := s.runner.Current(); cur != nil && strings.HasPrefix(cur.Kind, "init-") {
+		if domain.Fix.Action == "sync.crypto" {
+			msg = "加密行情正在同步，完成后状态会自动更新；没有好转再点一次“" + domain.Fix.Label + "”"
+		} else if cur := s.runner.Current(); cur != nil && strings.HasPrefix(cur.Kind, "init-") {
 			msg = "首次初始化正在占用后台任务，几秒后再点一次“" + domain.Fix.Label + "”"
 		}
 		writeErr(w, http.StatusConflict, msg)
@@ -735,18 +750,46 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "没有配置估值数据源（通达信 tdx），无法补齐")
 		return
 	case errors.Is(err, errFixUnavailable):
-		writeErr(w, http.StatusServiceUnavailable, "这项修复在当前运行模式下不可用")
+		// 能说清原因的（模块没开、服务正在关闭等）写原因和下一步，其余用通用说法（复评 P2-5）。
+		msg := "这项修复在当前运行模式下不可用"
+		var why fixUnavailableError
+		if errors.As(err, &why) && why.reason != "" {
+			msg = why.reason
+		}
+		writeErr(w, http.StatusServiceUnavailable, msg)
 		return
 	case err != nil:
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	s.invalidateDataHealth()
-	s.audit(r.Context(), "data.health.fix", domain.Domain, map[string]any{"action": res.Action})
+	detail := map[string]any{"action": res.Action}
+	if res.Deleted > 0 {
+		detail["deleted"] = res.Deleted
+	}
+	if len(res.auditRows) > 0 {
+		detail["rows"] = res.auditRows
+	}
+	s.audit(r.Context(), "data.health.fix", domain.Domain, detail)
 	writeJSON(w, http.StatusAccepted, res)
 }
 
 var errFixUnavailable = errors.New("fix unavailable")
+
+// fixUnavailableError 是带白话原因的 errFixUnavailable：横幅和状态胶囊把 reason 原样显示给用户（写清为什么没启动、下一步去哪）。
+type fixUnavailableError struct{ reason string }
+
+func (e fixUnavailableError) Error() string        { return e.reason }
+func (e fixUnavailableError) Is(target error) bool { return target == errFixUnavailable }
+
+// 常见的“没有启动”原因（复评 P2-5）。
+var (
+	errFixShuttingDown = fixUnavailableError{"服务正在关闭或重启，稍后再点一次"}
+	errFixNoBoards     = fixUnavailableError{"这台实例没有启用板块同步（没有配置通达信板块数据源）"}
+	errFixNewsOff      = fixUnavailableError{"资讯抓取已关闭（启动参数 -news=off），开启后才能立即拉取"}
+	errFixCryptoOff    = fixUnavailableError{"加密行情模块没有开启或没有关注的交易对，到设置里开启后再同步"}
+	errFixNoWarmup     = fixUnavailableError{"这台实例没有启用后台任务，无法补齐指数"}
+)
 
 // fixQueueWait：首次初始化的全市场分片让路后，排队的修复最多等这么久拿任务槽。
 // 通达信批量请求不响应取消，分片收尾实测要几十秒到几分钟。
@@ -839,7 +882,7 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		}
 	case "sync.cn-indices", "sync.global-indices":
 		if s.indexWarmup == nil {
-			return res, errFixUnavailable
+			return res, errFixNoWarmup
 		}
 		global := d.Fix.Action == "sync.global-indices"
 		if global {
@@ -864,19 +907,19 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 	case "sync.boards":
 		boards := s.opt.Boards
 		if boards == nil {
-			return res, errFixUnavailable
+			return res, errFixNoBoards
 		}
 		if !s.goBackground(func(ctx context.Context) {
 			if _, err := boards.SyncOnce(ctx); err == nil {
 				s.invalidateDataHealth()
 			}
 		}) {
-			return res, errFixUnavailable
+			return res, errFixShuttingDown
 		}
 	case "news.fetch":
 		news := s.opt.News
 		if news == nil {
-			return res, errFixUnavailable
+			return res, errFixNewsOff
 		}
 		if !s.goBackground(func(ctx context.Context) {
 			ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -884,19 +927,21 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 			_, _ = news.FetchOnce(ctx)
 			s.invalidateDataHealth()
 		}) {
-			return res, errFixUnavailable
+			return res, errFixShuttingDown
 		}
 	case "sync.crypto":
 		c := s.opt.Crypto
 		if !c.Configured() {
-			return res, errFixUnavailable
+			return res, errFixCryptoOff
 		}
 		if c.Status().Running {
 			return res, job.ErrBusy
 		}
 		if !s.goBackground(func(ctx context.Context) { _ = c.SyncOnce(ctx); s.invalidateDataHealth() }) {
-			return res, errFixUnavailable
+			return res, errFixShuttingDown
 		}
+	case "repair.index-offdays":
+		return s.repairIndexOffDays(ctx, res)
 	default:
 		return res, fmt.Errorf("未知的修复动作 %q", d.Fix.Action)
 	}

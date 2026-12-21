@@ -224,7 +224,7 @@ export type ModelHealth = { status: 'green' | 'yellow' | 'red' | 'insufficient';
 export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual' | 'news_ai'
 export type TrackRecordVerdict = 'beats_baseline' | 'lags_baseline' | 'insufficient'
 export type TrackRecordStrategy = { name: string; label: string; cagr: number; totalRet: number; maxDD: number }
-/** 信号战绩（V6 /api/track-record）：回测与上线后的真实跟踪分开；样本不足时上线部分只有次数。 */
+/** 单类信号的回测与上线（V6 /api/track-record，战绩徽章用）：两段分开；样本不足时上线部分只有次数。 */
 export type TrackRecord = {
   kind: TrackRecordKind
   subject: string
@@ -255,21 +255,7 @@ export type TrackRecord = {
   reason?: string
 }
 
-/** 信号战绩总览（V14 /api/track-record/overview）的一边：回测或上线。比率为 null 表示不适用或样本不足，note 用白话说明。 */
-export type TrackOverviewStats = {
-  samples: number; sampleOf: string
-  hitRate: number | null
-  excess: number | null; excessOf: string
-  maxDD: number | null; maxDDOf: string
-  from?: string; to?: string; note?: string; available: boolean
-}
-export type TrackTier = 'trust' | 'watch' | 'avoid'
-export type TrackOverviewRow = {
-  kind: TrackRecordKind; subject: string; label: string; desc: string; group: 'market' | 'screener' | 'event'
-  backtest: TrackOverviewStats; live: TrackOverviewStats; liveCount: number; since?: string
-  sufficient: boolean; verdict: TrackRecordVerdict; tier: TrackTier; tierReason: string
-}
-export type TrackOverview = { horizon: number; minSamples: number; rows: TrackOverviewRow[]; counts: Record<TrackTier, number> }
+// v6-W7：v5 信号总览的旧类型（TrackOverview / TrackOverviewRow / TrackTier，带分档）删掉；/api/track-record/overview 的两段结构见文件末尾 v6-W3 块的 SignalOverview。
 
 export type NewsPushConfig = { enabled: boolean; minImportance: number; watchedMinImportance: number; quietStart: string; quietEnd: string; dryRun?: boolean }
 
@@ -312,6 +298,28 @@ export type AIConfig = {
   maxToolSteps: number
   dailyLimit: number
   useProxy: boolean
+  /** 思考档位（fix/ai-thinking）：off（默认）| low | medium | high | auto（跟随服务商默认）；旧配置没有这个字段时按 off。 */
+  thinking?: AIThinkingLevel
+  /** 附加请求参数（JSON 对象文本），合并进每次请求体。 */
+  extraBody?: string
+}
+export type AIThinkingLevel = 'off' | 'low' | 'medium' | 'high' | 'auto'
+/** 一次调用的思考档位与实际效果（测试连接结果与最近调用记录里都有）。 */
+export type AIThinkingInfo = {
+  /** 请求的档位 */
+  thinking?: AIThinkingLevel
+  /** 实际发出的参数对应的档位；auto 表示没发思考参数 */
+  thinkingSent?: AIThinkingLevel
+  /** 实际发出的思考参数，例如 “thinking.type=disabled” */
+  thinkingParams?: string
+  /** 服务商不接受请求的参数，退过级 */
+  thinkingFallback?: boolean
+  /** 按接口地址识别出的服务商 */
+  provider?: string
+  /** 回复里带了思考内容 */
+  reasoning?: boolean
+  /** 服务商报告的思考 token 数 */
+  reasoningTokens?: number
 }
 export type AIStatus = {
   source: 'db' | 'env' | 'none'
@@ -338,8 +346,11 @@ export type AIConfigResp = {
   warnings?: string[] | null
 }
 export type AIConfigSaveBody = AIConfig & { apiKey?: string; clearApiKey?: boolean; newsLlmTags: boolean }
-export type AIProbeBody = { baseUrl: string; model: string; apiKey?: string; useProxy: boolean }
-export type AIProbeResult = { ok: boolean; latencyMs: number; model: string; replyPreview?: string; error?: string }
+export type AIProbeBody = { baseUrl: string; model: string; apiKey?: string; useProxy: boolean; thinking: AIThinkingLevel; extraBody: string }
+/** 测试连接结果：error 是白话一句；kind/status/upstream/attempts 供 ⓘ 展示（fix/ai-connection）。 */
+export type AIProbeResult = { ok: boolean; latencyMs: number; model: string; replyPreview?: string; error?: string; kind?: string; status?: number; upstream?: string; attempts?: number; note?: string } & AIThinkingInfo
+/** 一次模型调用的摘要（GET /api/ai/calls，最近 10 次，新的在前；进程内存记录，重启清空）。 */
+export type AICallRecord = { at: string; purpose: string; model?: string; ok: boolean; kind?: string; message?: string; status?: number; upstream?: string; attempts: number; latencyMs: number; note?: string } & AIThinkingInfo
 // P10-B3 mt mcp 接入：只读工具清单与启动参数。
 // P10-C1 AI 副驾会话。
 export type AISessionContext = { page?: string; kind?: string; code?: string; accountId?: number; portfolioId?: number; symbol?: string }
@@ -497,7 +508,7 @@ export type PluginInfo = {
   capabilities?: string[]
   config?: NotifyField[]
   values?: Record<string, string>
-  process?: { running: boolean; disabled: boolean; pid?: number; starts: number; lastError?: string; stderr: string[]; command: string[]; dir: string }
+  process?: { running: boolean; disabled: boolean; pid?: number; starts: number; lastError?: string; lastErrorAt?: string; stderr: string[]; command: string[]; dir: string }
   signature?: PluginSignature
   previousVersion?: string
   /** 上一个版本比当前版本新（刚回滚过）：卡片只给“升级”，没有可升级版本时写“切回”。 */
@@ -628,6 +639,8 @@ export type DataHealthStatus = 'ok' | 'stale' | 'missing' | 'partial' | 'suspect
 export type DataHealthDomain = {
   domain: string; label: string; group: string; status: DataHealthStatus
   latest?: string; expected?: string; coverage: number | null; source?: string; affects: string[]; detail?: string
+  /** 口径说明（数据项名称的 L1 悬停，例如指数行看的是日线库、不是实时快照）。 */
+  note?: string
   /** 最近一次失败：plain 是白话说明，raw 是脱敏后的原文（默认折叠）。 */
   lastError?: { plain: string; raw?: string; at?: string }
   fix?: { action: string; label: string; estimate?: string }
@@ -640,7 +653,7 @@ export type DataHealth = {
   initializing: boolean; initPhase?: string; expected: string; domains: DataHealthDomain[]
 }
 /** POST /api/data/health/fix；queued 表示首次初始化正在让出后台任务，修复会自动开始。 */
-export type DataHealthFixResult = { domain: string; action: string; message: string; job?: JobStatus; queued?: boolean }
+export type DataHealthFixResult = { domain: string; action: string; message: string; job?: JobStatus; queued?: boolean; deleted?: number }
 export type FreshnessReport = { settings: FreshnessSettings; domains: {
   key: FreshnessKey; name: string; latest: string; expected: string; covered: number; current: number; total: number
   status: 'missing' | 'lagging' | 'partial' | 'fresh' | 'disabled'; detail?: string
@@ -737,7 +750,6 @@ export type ComboResult = {
   costBps?: number; totalCost?: number; contributions?: number[]
 }
 export type CustomStrategyItem = { id: number; name: string; description: string; spec: CustomSpec & { rotation?: RotationSpec }; createdAt: string; updatedAt: string; watchEnabled: boolean; lastSignalDate?: string; lastSignalSide?: 'buy' | 'sell' | 'rebalance'; lastSignalSummary?: string }
-export type CustomStrategyTemplate = { id: string; name: string; description: string; spec: CustomSpec }
 export type StrategyIndex = { code: string; name: string }
 export type CustomTrade = {
   buyDate: string; buyPrice: number; sellDate: string; sellPrice: number
@@ -767,7 +779,6 @@ export type StrategyDiagnosticsResult = {
   monteCarlo: { runs: number; trades: number; seed: number; p5: number; p25: number; p50: number; p75: number; p95: number; drawdownP95: number; lossRate: number } | null
   tradeCount: number
 }
-export type StrategyDraft = Pick<CustomSpec, 'buyLogic' | 'buyRules' | 'sellLogic' | 'sellRules' | 'stopLossPct' | 'takeProfitPct' | 'trailingPct'>
 export type ResearchBrief = { date: string; sections: { title: string; lines: string[] }[]; narrative?: string; modelError?: string; modelUsed?: boolean; createdAt?: string }
 export type NewsItem = {
   id: string; source: string; ts: number; title: string; content: string; url: string; codes: string[]; tags: string[]; importance: number; clusterId: string; market: string; firstSeen: number; sources: string[]; llmSentiment?: string; llmSectors?: string[]; llmConfidence?: number
@@ -1479,3 +1490,318 @@ export type StockSituations = {
   /** 后台正在补取近 30 天的异动原因：过几秒再取一次 */
   pending?: boolean
 }
+// ---- v5 W7：资讯页日历“全市场”范围（GET /api/calendar/events?scope=market）----
+export type MarketCalendarResp = { from: string; to: string; scope: 'market'; truncated: boolean; limit: number; syncAvailable?: boolean; syncedAt?: string; items: CalendarEvent[] }
+
+// ---- v5-W5：加密交易所现货交易对清单（GET /api/crypto/symbols）----
+/** 查询参数：venue 默认 auto；q 模糊搜索；quote 为计价币（USDT）或 other；symbols 精确取（忽略 q、limit）。 */
+export type CryptoSymbolsQuery = { venue?: string; q?: string; quote?: string; symbols?: string[]; limit?: number }
+/** 一个交易对与交易所给的滚动 24h 行情；缺失的数值为 null（不用 0 冒充）。pct24h 为百分数（1.2 表示 +1.2%）。 */
+export type CryptoSymbolItem = {
+  symbol: string; base: string; quote: string
+  last: number | null; open24h: number | null; high24h: number | null; low24h: number | null; quoteVolume24h: number | null
+  pct24h: number | null; followed: boolean
+}
+/** symbolsAt / tickersAt 为 UTC 毫秒（tickersAt 为 0 表示 24h 行情没取到）；stale 表示刷新失败、用的是旧缓存。 */
+export type CryptoSymbolsResp = { venue: string; total: number; symbolsAt: number; tickersAt: number; stale: boolean; items: CryptoSymbolItem[] }
+
+// ---- v6-W3：信号表现（GET /api/track-record/overview 的两段结构，方案 4.6）。旧字段 tier / tierReason / counts 保留一个版本，新页面不读 ----
+export type SignalGroup = 'market' | 'strategy' | 'screener' | 'event'
+/** 回测段：比率为 null 表示不适用或算不出；*Of 是悬停里的口径。verdict：win 跑赢 / lose 跑输 / none 没有回测。 */
+export type SignalBacktest = {
+  available: boolean; from?: string; to?: string; unit?: string; n: number
+  hitRate: number | null; avgExcess: number | null; maxDD: number | null
+  baseline?: string; annual: boolean; approx: boolean; verdict: 'win' | 'lose' | 'none'
+  sampleOf?: string; hitOf?: string; excessOf?: string; maxDDOf?: string; note?: string
+}
+/** 上线段：到期样本不足 minSamples 时比率为 null。firstDue 是最早一条记录的预计到期日（未来日历按工作日估算）。 */
+export type SignalLive = {
+  since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string
+  hitRate: number | null; avgExcess: number | null; maxDD: number | null
+  observed: number; versioned: boolean; verdict: 'collecting' | 'win' | 'lose' | 'unknown' | 'none'
+  hitOf?: string; excessOf?: string; maxDDOf?: string
+}
+/** 推送开关：master 是信号推送总开关（关着时这一行开着也不推）。 */
+export type SignalPush = { enabled: boolean; configurable: boolean; master: boolean }
+export type SignalRow = {
+  key: string; kind: TrackRecordKind; subject: string; label: string; desc: string; group: SignalGroup
+  backtest: SignalBacktest; live: SignalLive; push: SignalPush
+}
+export type SignalOverview = {
+  horizon: number; minSamples: number; liveSince?: string; firstDue?: string; anyMatured: boolean; rows: SignalRow[]
+}
+
+// v6-W1a：调仓范围与资金上限（方案 v6 §4.5）。按策略生成的调仓只动范围内、归策略名下的持仓。
+/** 预览里列出的一只持仓；inScope=true 表示在策略范围内但不归它（例如手工买的那部分）。 */
+export type RebalanceHolding = { code: string; name: string; qty: number; value: number; inScope?: boolean }
+/** 调仓预览的范围信息（from-strategy / from-multifactor / rebalance 响应顶层都带）。 */
+export type RebalanceScopeInfo = {
+  scope?: { codes: string[] }
+  /** 资金上限（占账户总资产，0–1）。 */
+  allocPct?: number
+  /** 总资产 × 资金上限（元）。 */
+  budget?: number
+  /** 策略目标仓位（相对资金上限）。 */
+  targetWeight?: number
+  strategyKey?: string
+  strategyName?: string
+  /** 未保存的回测策略：只买不卖。 */
+  buyOnly?: boolean
+  /** 这次调仓不会动的持仓。 */
+  protected?: RebalanceHolding[]
+  /** 目标组合之外的持仓：不带 confirmSellOthers 时不卖。 */
+  outOfTarget?: RebalanceHolding[]
+}
+export type SimStrategyScopedInput = SimStrategyInput & { allocPct?: number; strategyKey?: string }
+export type SimStrategyScopedPreview = RebalanceScopeInfo & {
+  plan: SimPlan['plan'] & { prices?: Record<string, number> }
+  date: string
+  confirm: string
+  names?: Record<string, string>
+}
+/** /api/sim/accounts/{id}/rebalance 的请求：目标组合与代理 ETF 方式下，confirmSellOthers=true 才卖目标之外的持仓。 */
+export type SimRebalanceScopedBody = { portfolioId?: number; strategyCode?: string; useThermometer?: boolean; followAdvice?: boolean; confirmSellOthers?: boolean }
+/** /rebalance 的响应：原有字段加范围信息（目标组合两种方式带 outOfTarget）。 */
+export type SimPlanScoped = SimPlan & RebalanceScopeInfo & { plan: SimPlan['plan'] & { prices?: Record<string, number> } }
+/** GET /api/sim/accounts/{id} 的 owned：证券代码 → 各策略名下的数量（与调仓同一口径）；持仓数量减去合计为手工部分，没有条目的持仓全部是手工。 */
+export type SimHoldingOwner = { strategyKey: string; strategyName: string; qty: number }
+export type SimHoldingOwners = Record<string, SimHoldingOwner[]>
+
+// ---- v6-W6：策略注册表（GET/POST/PUT/DELETE /api/strategies…，方案 4.1、4.4；后端 internal/strategy/registry）。
+// 比率都是小数（0.05 = 5%）；没算出来的字段为 null，不是 0。check / live 由 W4a、W1b 填，这里只按状态读。----
+export type StrategyKind = 'thermo' | 'rule' | 'rotation' | 'multifactor'
+export type StrategySource = 'builtin' | 'user' | 'ai'
+export type StrategyTarget = { kind: string; code?: string; name: string; codes?: string[] }
+export type StrategyOrigin = { type?: 'template' | 'copy' | 'ai'; from?: string; text?: string; model?: string; generatedAt?: string; dataTo?: string }
+export type StrategyBacktestSummary = {
+  available: boolean
+  reason?: string
+  from?: string
+  to?: string
+  split?: string
+  cagr: number | null
+  benchCagr: number | null
+  oosCagr: number | null
+  oosBenchCagr: number | null
+  maxDD: number | null
+  trades: number | null
+  /** 年化单边换手（成交额 / 净值）。 */
+  turnover: number | null
+  benchmark?: string
+  dataTo?: string
+  computedAt?: string
+}
+export type StrategyBinding = { accountId: number; accountName: string; allocPct: number; mode: string }
+/** 体检摘要（W4a）：只读 status；没体检过为 null。 */
+export type StrategyCheckSummary = {
+  status?: 'pass' | 'caution' | 'fail' | 'none' | 'unsupported'
+  /** 总评的一句话原因（谨慎 / 未通过时有，服务端给出，前端不拼），如“交易次数：只有 3 轮买卖，样本太少”。 */
+  headline?: string
+  /** 顶层 reason 只在 status=unsupported 时有：本轮为什么不做体检（每项的原因在 items[].reason）。 */
+  reason?: string
+  items?: { id: string; label?: string; status?: string; reason?: string }[]
+} | null
+/** 上线摘要（W1b / W3）：未接入前为 null。 */
+export type StrategyLiveSummary = {
+  tracking?: boolean
+  since?: string
+  recorded?: number
+  matured?: number
+  minSamples?: number
+  firstDue?: string
+  avgExcess?: number | null
+  verdict?: 'collecting' | 'win' | 'lose' | 'none'
+} | null
+export type StrategyItem = {
+  key: string
+  kind: StrategyKind
+  kindLabel: string
+  source: StrategySource
+  name: string
+  /** 服务端从 spec 确定性生成的一句白话。 */
+  summary: string
+  description?: string
+  formula?: string
+  /** 成交与成本口径，如“下一交易日收盘成交 · 单边万 5”。 */
+  execution?: string
+  target: StrategyTarget | null
+  /** 只有单条接口返回：thermo → FullParams，rule → CustomSpec，rotation → RotationSpec，multifactor → MultiFactorSpec。 */
+  spec?: unknown
+  specVersion: string
+  uses: string[]
+  editable: boolean
+  copyable: boolean
+  homeable: boolean
+  hidden: boolean
+  home: boolean
+  homeStale: boolean
+  origin: StrategyOrigin | null
+  backtest: StrategyBacktestSummary | null
+  check: StrategyCheckSummary
+  live: StrategyLiveSummary
+  bindings: StrategyBinding[]
+  pending?: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+export type StrategyListResp = { items: StrategyItem[]; hiddenCount: number; dataDate: string; homeVersion: string }
+export type StrategyWriteBody = { kind?: StrategyKind; name?: string; description?: string; spec?: unknown; note?: string; origin?: StrategyOrigin }
+export type StrategyWriteResp = { key: string; strategy: StrategyItem }
+export type StrategyImpact = { id: string; text: string; items?: string[] }
+export type StrategyActivateResp = {
+  key: string
+  name: string
+  version: string
+  homeVersion: string
+  alreadyHome: boolean
+  impacts: StrategyImpact[]
+  activated: boolean
+}
+export type StrategyCompareBody = { keys: string[]; benchmark?: string; from?: string; to?: string; costBps?: number; execLag?: number }
+export type StrategyCompareSeries = {
+  key?: string
+  name: string
+  kind?: string
+  ownFrom?: string
+  ownTo?: string
+  equity: number[]
+  totalRet: number | null
+  cagr: number | null
+  maxDD: number | null
+  /** 相对基准的年化超额。 */
+  excess: number | null
+  error?: string
+}
+export type StrategyCompareResp = {
+  from: string
+  to: string
+  dates: string[]
+  series: StrategyCompareSeries[]
+  benchmark: StrategyCompareSeries | null
+  benchmarkLabel: string
+  note?: string
+}
+
+// v6-W1b：多策略跟踪（一个账户至多 4 条绑定，资金上限合计 ≤100%；方式：只记录 / 提案审批 / 自动模拟）。
+export type SimBindingMode = 'track' | 'proposal' | 'auto_sim'
+/** 体检结论：none 为当前版本还没有体检；温度计、多因子为 unsupported（不拦自动模拟）。 */
+export type SimCheckStatus = 'pass' | 'caution' | 'fail' | 'unsupported' | 'none'
+/** 策略的上线记录摘要（按当前版本统计，超额相对满仓持有标的自身）。 */
+export type SimStrategyLive = {
+  tracking: boolean; since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string; horizon: number
+  hitRate: number | null; avgExcess: number | null; verdict: 'none' | 'collecting' | 'win' | 'lose' | 'unknown'
+}
+/** 最近一次收盘评估的目标（权重相对资金上限）。 */
+export type SimTrackState = { date: string; specVersion: string; weight: number; targets: { Code: string; Kind: string; Weight: number }[] }
+export type SimBindingInfo = {
+  id: number; accountId: number; strategyKey: string; allocPct: number; mode: SimBindingMode; createdAt: string; updatedAt: string
+  /** 从旧单策略跟随迁来、资金上限沿用 100% 还没改过。 */
+  migrated?: boolean
+  strategyName: string; kind: string; kindLabel: string; source: string; specVersion?: string; checkStatus: SimCheckStatus
+  /** 非空时这条策略不能选“自动模拟”（原因）。 */
+  autoBlocked?: string
+  gone?: boolean
+  ownedValue: number; ownedCodes: number
+  target: SimTrackState | null
+  nextEvalAt: string
+  live: SimStrategyLive
+}
+export type SimBindingsResp = { bindings: SimBindingInfo[]; max: number; allocUsed: number; nextEvalAt: string }
+export type SimBindingInput = { strategyKey: string; allocPct: number; mode: SimBindingMode }
+/** 立即试算：按最近一个收盘算一次调仓清单，只预览，不生成提案、不下单。 */
+export type SimBindingPreview = RebalanceScopeInfo & {
+  plan: SimPlan['plan'] & { prices?: Record<string, number> } & RebalanceScopeInfo
+  date: string; nextEvalAt: string; checks: string[]; names: Record<string, string>
+  checkStatus: SimCheckStatus; autoBlocked?: string; mode: SimBindingMode
+}
+/** 提案（v6）：带策略 key、名称、出提案时的体检结论与下一次评估时间。 */
+export type SimProposalV6 = Omit<SimProposal, 'mode' | 'plan'> & {
+  mode: SimBindingMode; strategyKey: string; strategyName: string; nextEvalAt: string; specVersion?: string; checkStatus?: SimCheckStatus
+  plan: SimPlan['plan'] & RebalanceScopeInfo & { prices?: Record<string, number> }
+}
+/** 绑定对话框用的策略清单（GET /api/strategies 的子集字段）。 */
+export type SimBindableStrategy = {
+  key: string; kind: string; kindLabel: string; source: 'builtin' | 'user' | 'ai'; name: string; summary: string
+  target: { kind: string; code?: string; name: string; codes?: string[] } | null
+  copyable: boolean; hidden: boolean
+  check: { status?: SimCheckStatus } | null
+  bindings: { accountId: number; accountName: string; allocPct: number; mode: string }[]
+}
+
+// ---- v6-W4b：一句话建策略与体检（POST /api/ai/strategy-draft {text, base?, mode}、POST /api/strategies/check，后端 internal/web/strategy_ai.go）。
+// 比率都是小数；没有的数字为 null。名称避开 W6 的 Strategy* 类型（#130 合入后再对齐）。----
+export type StrategyDraftIgnored = { text: string; reason: string }
+export type StrategyDraftResp = {
+  kind: 'rule' | 'rotation'
+  /** rule → CustomSpec，rotation → RotationSpec。 */
+  spec: CustomSpec | RotationSpec
+  /** 服务端从 spec 确定性生成的白话说明。 */
+  summary: string
+  via: 'rules' | 'model' | 'cache'
+  ignored: StrategyDraftIgnored[]
+  warnings: string[]
+  /** 模型对自己做法的说明：不可信文本，只能纯文本显示，不参与计算。 */
+  note?: string
+  /** spec 已通过校验、可以直接回测；否则 missing 写明还缺什么。 */
+  complete: boolean
+  missing?: string
+  /** 为什么没用模型（没配、额度用完、模型失败、输出不合格）。 */
+  fallback?: string
+  model?: string
+  configured: boolean
+  generatedAt: string
+  dataTo: string
+  /**
+   * v6.1 P2-1：模型判定这句话转不成规则（no_strategy：没有买卖条件；multi_target：要在多个标的之间切换）。
+   * 有值时 spec 是空规则、complete=false，页面只显示 unsupportedText（服务端给的白话）、AI 说明和句式示例，不画规则片、不回测。
+   */
+  unsupported?: 'no_strategy' | 'multi_target'
+  unsupportedText?: string
+  /** v6.1 P2b：unsupported 时本地规则解析已经认出的部分（白话）；ignored 同时给出没认出的片段。 */
+  recognized?: string
+  /** v6.1 P2-2：默认名称（标的 + 主要条件，不超过 14 个字），服务端生成，页面只读。 */
+  name?: string
+}
+export type StrategyCheckStatus = 'pass' | 'caution' | 'fail'
+export type StrategyCheckItem = {
+  id: 'trades' | 'oos' | 'perturb' | 'cost' | 'sanity' | string
+  label: string
+  status: StrategyCheckStatus
+  value: number | null
+  unit: string
+  threshold: string
+  detail: string
+  /** 谨慎、未通过时的一句话原因。 */
+  reason?: string
+}
+export type StrategyCheckBacktest = {
+  from: string; to: string; split: string
+  cagr: number; benchCagr: number; oosCagr: number | null; oosBenchCagr: number | null
+  maxDD: number; benchMaxDD: number; trades: number; oosTrades: number; unit: string; exposure: number
+}
+export type StrategyCheckResult = {
+  status: StrategyCheckStatus | 'unsupported' | 'none'
+  /** status=unsupported 时：为什么不做体检。 */
+  reason?: string
+  /** 总评的一句话原因（第一项未通过或谨慎的）。 */
+  headline?: string
+  items: StrategyCheckItem[]
+  hints: { id: string; text: string }[]
+  backtest: StrategyCheckBacktest | null
+  runs?: number
+  key?: string
+  specVersion?: string
+  persisted?: boolean
+  elapsedMs?: number
+  /** v6.1 P2-2：草稿体检（不带 key）时这一版的默认名称；手改规则片的版本从这里取名。 */
+  name?: string
+}
+export type StrategyCheckBody = { kind: 'rule' | 'rotation'; spec: CustomSpec | RotationSpec; attempt?: number; origin?: { type: 'ai'; dataTo?: string } } | { key: string }
+export type StrategyDraftSaveBody = {
+  kind: 'rule' | 'rotation'; name: string; spec: CustomSpec | RotationSpec
+  origin?: { type?: 'ai'; text?: string; model?: string; generatedAt?: string; dataTo?: string }
+}
+
+// ---- v6.1 P2-9：GET /api/version ----
+/** 构建时注入的版本号、提交号、构建时间；engine 是分析库引擎（duckdb | sqlite）。本地编译时是 dev / none / unknown。 */
+export type VersionInfo = { version: string; commit: string; buildDate: string; engine: string }

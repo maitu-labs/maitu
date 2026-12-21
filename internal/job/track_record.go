@@ -49,13 +49,13 @@ func appendSignal(ctx context.Context, st *store.Store, rec store.SignalRecord, 
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		log.Printf("信号战绩：编码 %s 失败：%v", rec.Kind, err)
+		log.Printf("信号表现：编码 %s 失败：%v", rec.Kind, err)
 		return false
 	}
 	rec.Payload = raw
 	_, inserted, err := st.AppendSignal(ctx, rec)
 	if err != nil {
-		log.Printf("信号战绩：记录 %s/%s 失败：%v", rec.Kind, rec.Subject, err)
+		log.Printf("信号表现：记录 %s/%s 失败：%v", rec.Kind, rec.Subject, err)
 	}
 	return inserted
 }
@@ -134,7 +134,7 @@ func RecordScoreSignals(ctx context.Context, st *store.Store, mktID string, p en
 		}
 		prev, found, err := st.ActiveSignal(ctx, store.SignalPosition, mktID, last.Date, version)
 		if err != nil {
-			log.Printf("信号战绩：读取 %s 仓位记录失败：%v", last.Date, err)
+			log.Printf("信号表现：读取 %s 仓位记录失败：%v", last.Date, err)
 		} else if found {
 			var old struct{ Weight *float64 }
 			_ = json.Unmarshal(prev.Payload, &old)
@@ -324,6 +324,7 @@ type trackSpec struct {
 	directional bool     // 是否计命中率
 	excess      bool     // 是否有超额
 	vsHold      bool     // 超额 = 收益 − 满仓沪深300（仓位建议）
+	vsSubject   bool     // v6-W1b 我的策略：超额 = 收益 − 满仓持有标的自身（与策略库“相对标的买入持有”同一口径）
 
 	// v4 P10 资讯 AI 方向判断（news_ai）用：
 	board       string   // 标的是这个行业板块的等权成分（codes 由 evaluateBatch 按成分抽样填入）
@@ -341,6 +342,8 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 		Codes      []string `json:"codes"`
 		TargetType string   `json:"targetType"`
 		Bench      string   `json:"bench"`
+		Kind       string   `json:"kind"` // strategy：策略引擎种类
+		Pool       []string `json:"pool"` // strategy（轮动）：标的池
 	}
 	_ = json.Unmarshal(rec.Payload, &p)
 	switch rec.Kind {
@@ -366,6 +369,30 @@ func specOf(rec store.SignalRecord) (trackSpec, bool) {
 			return trackSpec{}, false
 		}
 		return trackSpec{exposure: *p.Weight, neutral: 0.5, directional: true, excess: true, vsHold: true}, true
+	case store.SignalStrategy:
+		// 策略目标仓位变化：按新的目标仓位持有标的（篮子等权），超额相对满仓持有同一篮子；仓位高于 / 低于 50% 时看标的是否同向。
+		var codes []string
+		for _, c := range p.Codes {
+			if isAShareCode(c) {
+				codes = append(codes, c)
+			}
+		}
+		if p.Weight == nil || len(codes) == 0 {
+			return trackSpec{}, false
+		}
+		switch p.Kind {
+		case "rotation": // 相对标的池等权（池子取不到时退回沪深300）
+			var pool []string
+			for _, c := range p.Pool {
+				if isAShareCode(c) {
+					pool = append(pool, c)
+				}
+			}
+			return trackSpec{codes: codes, exposure: *p.Weight, directional: true, excess: true, hitOnExcess: true, benchCodes: pool}, true
+		case "multifactor": // 相对沪深300
+			return trackSpec{codes: codes, exposure: *p.Weight, directional: true, excess: true, hitOnExcess: true}, true
+		}
+		return trackSpec{codes: codes, exposure: *p.Weight, neutral: 0.5, directional: true, vsSubject: true}, true
 	case store.SignalTiming:
 		if p.Side == 0 {
 			return trackSpec{}, false
@@ -530,6 +557,12 @@ func evaluateHorizon(spec trackSpec, in trackInput, e, x int) (store.SignalOutco
 
 	o := store.SignalOutcome{EntryDate: entry, ExitDate: exit, Ret: spec.exposure * subjectRet}
 	switch {
+	case spec.vsSubject:
+		// 目标是满仓时，按满仓持有标的的收益和基线一模一样，超额恒为 0：不计入平均超额（只计命中率），免得把平均值拉向 0。
+		if spec.exposure < 1-1e-9 {
+			v := o.Ret - subjectRet
+			o.Excess = &v
+		}
 	case spec.vsHold:
 		v := o.Ret - benchRet
 		o.Excess = &v
@@ -747,16 +780,41 @@ type TrackLive struct {
 	AvgRet    *float64 `json:"avgRet"`
 	AvgExcess *float64 `json:"avgExcess"`
 	MaxDD     *float64 `json:"maxDD"`
+	// Observed：v6-W3 择时信号另记的观察、警戒事件次数（进入观察 / 警戒区、观察级底部信号），不计入 Count 与比率。
+	Observed int `json:"observed,omitempty"`
+	// FirstEmitted：计入样本的最早一条信号的发出时刻（推算首批到期日用，不输出）。
+	FirstEmitted time.Time `json:"-"`
 }
+
+// trackTimingFormal 是择时信号上线样本的口径（方案 4.6 第 1 条）：只算正式底部 / 顶部信号，与回测同口径。
+// signal_log 只追加，历史上记下的观察、警戒事件不删不改，只在汇总时过滤掉。
+var trackTimingFormal = store.SignalFilter{Types: []string{engine.EvBuyDip, engine.EvSellPeak}, ExcludeObserve: true}
 
 // LiveTrackRecord 汇总上线战绩。
 // version 非空时只统计该参数版本发出的信号（仓位与择时按生效参数统计，与回测同一套规则）。
+// 择时信号只统计正式底部 / 顶部信号，其余择时事件计入 Observed；择时没有超额，要和回测同口径时用 TrackLiveAgainst 减去随机买入基线。
 func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, version string, horizon int) (TrackLive, bool, error) {
-	stats, err := st.SignalStats(ctx, kind, subject, version, horizon)
+	var filter store.SignalFilter
+	if kind == store.SignalTiming {
+		filter = trackTimingFormal
+	}
+	stats, err := st.SignalStatsFiltered(ctx, kind, subject, version, horizon, filter)
 	if err != nil {
 		return TrackLive{}, false, err
 	}
 	live := TrackLive{Count: stats.Count, N: stats.N, Since: stats.Since, Horizon: horizon}
+	if stats.Count > 0 {
+		if live.FirstEmitted, _, err = st.EarliestSignalEmitted(ctx, kind, subject, version, filter); err != nil {
+			return TrackLive{}, false, err
+		}
+	}
+	if kind == store.SignalTiming {
+		all, err := st.SignalStats(ctx, kind, subject, version, horizon)
+		if err != nil {
+			return TrackLive{}, false, err
+		}
+		live.Observed = max(0, all.Count-stats.Count)
+	}
 	sufficient := stats.N >= TrackMinSamples
 	if sufficient {
 		live.AvgRet, live.AvgExcess, live.MaxDD = stats.AvgRet, stats.AvgExcess, stats.MaxDD
@@ -765,6 +823,99 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 		}
 	}
 	return live, sufficient, nil
+}
+
+// TrackLiveAgainst 给没有超额的信号（择时：标的就是沪深300）补上相对基线的平均超额：方向化平均收益减去 base。
+// 择时信号的回测超额是“方向化收益 − 任意一天买入的平均收益”，上线一段用同一个 base（回测的 BaseRate）才是同一口径（v6 评审第 1 条）。
+// base 为 nil（回测不可用）时不补，TrackLiveVerdict 给 unknown。
+func TrackLiveAgainst(live TrackLive, base *float64) TrackLive {
+	if live.AvgExcess == nil && live.AvgRet != nil && base != nil {
+		v := *live.AvgRet - *base
+		live.AvgExcess = &v
+	}
+	return live
+}
+
+// 上线结论（方案 4.6）：界面写“未跟踪 / 积累中 / 跑赢 / 跑输”；样本够了但没有可比的超额（择时信号的回测基线暂不可用）时写“算不出”。
+const (
+	TrackLiveNone       = "none"       // 没有在跟踪（v6 W1b 的“我的策略”未开跟踪时）
+	TrackLiveCollecting = "collecting" // 到期样本不足 TrackMinSamples
+	TrackLiveWin        = "win"
+	TrackLiveLose       = "lose"
+	TrackLiveUnknown    = "unknown" // 样本够了，但没有和基准可比的超额
+)
+
+// TrackLiveVerdict：到期样本不足 TrackMinSamples 为积累中；满了按平均超额的正负给跑赢 / 跑输，恰好为 0 不算跑赢（unknown）；没有超额为 unknown
+// （不拿方向化收益冒充超额，见 TrackLiveAgainst）。
+func TrackLiveVerdict(live TrackLive) string {
+	switch {
+	case live.N < TrackMinSamples:
+		return TrackLiveCollecting
+	case live.AvgExcess == nil, *live.AvgExcess == 0:
+		return TrackLiveUnknown
+	case *live.AvgExcess > 0:
+		return TrackLiveWin
+	default:
+		return TrackLiveLose
+	}
+}
+
+// TrackCalendar 判断交易日（按日缓存 store.IsTradingDay：库里没有的日子按工作日与内置休市日估算）。
+type TrackCalendar struct {
+	st   *store.Store
+	memo map[string]bool
+}
+
+func NewTrackCalendar(st *store.Store) *TrackCalendar {
+	return &TrackCalendar{st: st, memo: map[string]bool{}}
+}
+
+func (c *TrackCalendar) open(ctx context.Context, date string) (bool, error) {
+	if v, ok := c.memo[date]; ok {
+		return v, nil
+	}
+	v, err := c.st.IsTradingDay(ctx, date)
+	if err != nil {
+		return false, err
+	}
+	c.memo[date] = v
+	return v, nil
+}
+
+// FirstDue 是最早一条记录的预计到期日（方案 4.6，v6 评审第 3 条）：入场日用和评估侧 entryIndex 同一条规则——
+// 交易日 15:00 前发出的当日入场，15:00 及以后或非交易日发出的下一交易日入场——再往后数 horizon 个交易日。
+// 未来的交易日历没有同步时按工作日与内置休市日估算，界面写“约”。emitted 为零值时返回空。
+func (c *TrackCalendar) FirstDue(ctx context.Context, emitted time.Time, horizon int) (string, error) {
+	if emitted.IsZero() || horizon <= 0 {
+		return "", nil
+	}
+	local := emitted.In(ds.Shanghai)
+	day, err := time.Parse(time.DateOnly, local.Format(time.DateOnly))
+	if err != nil {
+		return "", nil
+	}
+	open, err := c.open(ctx, day.Format(time.DateOnly))
+	if err != nil {
+		return "", err
+	}
+	need := horizon // 当日入场：之后第 horizon 个交易日到期
+	if !open || local.Hour() >= trackEntryCutoffHour {
+		need = horizon + 1 // 下一交易日入场：入场日本身先占一个
+	}
+	for counted, i := 0, 0; i < need*3+30; i++ {
+		day = day.AddDate(0, 0, 1)
+		date := day.Format(time.DateOnly)
+		open, err := c.open(ctx, date)
+		if err != nil {
+			return "", err
+		}
+		if open {
+			if counted++; counted == need {
+				return date, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // ValidTrackKind 校验信号类别。

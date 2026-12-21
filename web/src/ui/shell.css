@@ -1,0 +1,219 @@
+/* v5 W2 外壳：顶栏市场组胶囊、右侧 5 个控件（状态胶囊、问 AI、消息中心、主题、系统菜单）、紧急资讯条、⌘K 的市场过滤与试搜芯片。
+   只用现有令牌（styles.css 的 --panel / --line / --ink / --accent / --warn …），不另起一套颜色；改令牌值归 W1。
+   放进 components 层：与 styles.css 同层，Tailwind 工具类仍可覆盖。本文件可能先于 styles.css 打包，先声明与 Tailwind 相同的层顺序。 */
+@layer theme, base, components, utilities;
+@layer components {
+  /* ---------- 市场组胶囊：A股 │ 美股 │ 加密（方案 5.1） ---------- */
+  .nav-market {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 2px;
+    height: 30px;
+    margin: 0 4px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--panel-2);
+  }
+  .nav-market-tab {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 5px;
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color 0.12s cubic-bezier(0.2, 0, 0, 1), color 0.12s cubic-bezier(0.2, 0, 0, 1);
+  }
+  .nav-market-tab:hover { color: var(--ink); background: var(--bg-elevated); text-decoration: none; }
+  .nav-market-tab.on { color: var(--accent-ink); background: var(--accent); font-weight: 600; }
+  @media (max-width: 1279px) { .nav-market-tab { padding: 0 7px; } }
+
+  /* ---------- 右侧控件 ---------- */
+  .shell-utils { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
+
+  /* 状态胶囊：● 休市 10:39 · 4 异常 */
+  .status-capsule {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    color: var(--ink-2);
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.12s ease, color 0.12s ease;
+  }
+  .status-capsule:hover, .status-capsule[aria-expanded='true'] { color: var(--ink); border-color: var(--ink-3); }
+  .status-capsule-warn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--warn) 14%, transparent);
+    color: var(--warn);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .status-capsule-warn.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+  .status-capsule-job { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); }
+  .status-pop { right: 0; width: min(400px, calc(100vw - 1.5rem)); padding: 0; }
+  .status-pop-section { padding: 10px 12px; border-top: 1px solid var(--line); }
+  .status-pop-section:first-child { border-top: 0; }
+  .status-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 12px; }
+  .status-pop-head strong { font-size: 13px; color: var(--ink); }
+  .status-pop-head span { color: var(--ink-3); font-size: 11px; }
+
+  /* 问 AI：没配模型时的小灰点 */
+  .ai-unset-dot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--ink-3);
+  }
+
+  /* 消息中心（资讯 ｜ 告警） */
+  .msg-center {
+    position: fixed;
+    top: 54px;
+    right: 12px;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    width: min(420px, calc(100vw - 1.5rem));
+    max-height: min(600px, calc(100dvh - 5rem));
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: var(--shadow-md);
+  }
+  .msg-center-head { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .msg-center-tabs { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
+  .msg-center-tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 5px;
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .msg-center-tabs button[aria-selected='true'] { color: var(--accent-ink); background: var(--accent); font-weight: 600; }
+  .msg-center-count { min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--bad); color: var(--accent-ink); font-size: 10px; line-height: 16px; text-align: center; }
+  .msg-center-body { min-height: 0; flex: 1; overflow-y: auto; }
+  .msg-center-foot { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 11px; }
+
+  /* 系统菜单 ⚙ */
+  .sys-menu { right: 0; width: 240px; padding: 4px; }
+  .sys-menu-progress { padding: 8px 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; font-size: 12px; color: var(--ink-2); }
+  .sys-menu-progress-bar { display: block; height: 4px; margin-top: 6px; overflow: hidden; border-radius: 2px; background: var(--panel-2); }
+  .sys-menu-progress-bar > span { display: block; min-width: 2px; height: 100%; background: var(--accent); }
+  .sys-menu-hint { margin-left: auto; color: var(--ink-3); font-size: 11px; }
+  .sys-menu-count { margin-left: auto; padding: 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-size: 11px; font-weight: 600; }
+
+  /* ---------- 紧急资讯条（方案 5.2）：顶栏正下方偏右滑出，34px 单行，3 秒后收进消息中心 ---------- */
+  /* 占位在顶栏与页面之间（不是浮层）：出现时页面下移一行，不盖住市场带、逐笔成交等任何内容；吸顶在顶栏下面。 */
+  .notify-bar-row {
+    position: sticky;
+    top: 48px;
+    z-index: 29;
+    display: flex;
+    justify-content: flex-end;
+    padding: 4px 16px 2px;
+    pointer-events: none;
+  }
+  .notify-bar {
+    position: relative;
+    display: flex;
+    width: min(480px, 100%);
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 30px 0 10px;
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    border-left-width: 3px;
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    box-shadow: var(--shadow-md);
+    color: var(--ink);
+    font-size: 12px;
+    cursor: pointer;
+    pointer-events: auto;
+    animation: notify-bar-in 0.15s cubic-bezier(0.2, 0, 0, 1);
+  }
+  .notify-bar.notify-urgent { border-left-color: var(--bad); }
+  .notify-bar.notify-important { border-left-color: var(--warn); }
+  .notify-bar.notify-general { border-left-color: var(--accent); }
+  .notify-bar-level { flex-shrink: 0; color: var(--ink-2); font-weight: 600; }
+  .notify-bar.notify-urgent .notify-bar-level { color: var(--bad); }
+  .notify-bar-title { min-width: 0; flex: 1; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+  .notify-bar-title:hover { text-decoration: underline; }
+  .notify-bar-time { flex-shrink: 0; color: var(--ink-3); font-size: 11px; }
+  .notify-bar .notify-close { top: 6px; }
+  .notify-bar-timer {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 2px;
+    background: currentColor;
+    color: var(--warn);
+    transform-origin: left;
+    animation: notify-bar-timer 3s linear forwards;
+  }
+  .notify-bar.notify-urgent .notify-bar-timer { color: var(--bad); }
+  .notify-bar.notify-general .notify-bar-timer { color: var(--accent); }
+  .notify-bar-timer.paused { animation-play-state: paused; }
+  @keyframes notify-bar-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  @keyframes notify-bar-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+  @media (max-width: 639px) { .notify-bar-row { padding: 4px 8px 2px; } }
+
+  /* ---------- ⌘K：市场过滤与试搜芯片（方案 5.4） ---------- */
+  .palette-markets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--ink-3); }
+  .palette-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel-2);
+    color: var(--ink-2);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .palette-chip:hover { color: var(--ink); border-color: var(--line-strong); }
+  .palette-chip[aria-pressed='true'] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+  .palette-try { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px 4px; font-size: 11px; color: var(--ink-3); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .notify-bar, .notify-bar-timer { animation: none; }
+  }
+}
+
+/* 消息中心打开时，右上角的轻提示（Feedback 的 .mt-toast-stack）让到弹层左边，不盖住“资讯 / 告警”标签头（复评 P2-9）。
+   轻提示的位置是 Tailwind 工具类（top-16 right-4），所以这条规则放在 utilities 层、用更高的选择器优先级覆盖。
+   宽度放不下两者并排时（< 900px）改到弹层下方的底部，不再压住弹层。 */
+@layer utilities {
+  body:has(.msg-center) .mt-toast-stack { right: calc(min(420px, 100vw - 1.5rem) + 24px); }
+  @media (max-width: 899px) {
+    body:has(.msg-center) .mt-toast-stack { top: auto; right: 1rem; bottom: 1rem; }
+  }
+}

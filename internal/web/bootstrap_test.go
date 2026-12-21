@@ -6,13 +6,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/store"
 )
 
 func decodeBootstrap(t *testing.T, w *httptest.ResponseRecorder) bootstrapResponse {
@@ -165,5 +169,34 @@ func TestBootstrapHealthServesRecentCacheAndRefreshes(t *testing.T) {
 	srv.dataHealth.mu.Unlock()
 	if item := srv.bootstrapRun(r, "/api/data/health", srv.bootstrapHealth); strings.Contains(string(item.Data), "缓存标记") {
 		t.Fatalf("too old cache must not be served: %s", item.Data)
+	}
+}
+
+// v5 F2（复评 P2-8）：托管前端时，服务启动后在后台先算一次数据健康，部署后第一次打开页面时 bootstrap 直接给缓存。
+func TestServerWarmsDataHealthAtStartup(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "warm.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	hub, err := ds.NewHub(ds.Env{HTTP: &http.Client{Transport: healthOfflineTransport{}}}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := job.NewRunner(st, hub, market.CN, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC))
+	t.Cleanup(func() { _ = runner.Shutdown(context.Background()) }) // 先于关库执行（Cleanup 后进先出）
+	srv := New(Options{Static: fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("app")}}}, st, hub, runner)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		srv.dataHealth.mu.Lock()
+		warmed := !srv.dataHealth.at.IsZero()
+		srv.dataHealth.mu.Unlock()
+		if warmed {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("data health was not warmed at startup")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

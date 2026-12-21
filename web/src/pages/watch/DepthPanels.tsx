@@ -73,7 +73,7 @@ export function TickList({ kind, feed, preClose }: { kind: string; feed: TickFee
   useEffect(() => { seen.current = newest }, [newest])
   const list = feed.ticks.slice(-120).reverse()
   return (
-    <section className="panel flex min-h-0 flex-1 flex-col" aria-label="逐笔成交" data-ux-block="ticks">
+    <section className="panel flex flex-1 flex-col" aria-label="逐笔成交" data-ux-block="ticks">
       <div className="panel-head border-b border-[var(--line)]">
         <span className="inline-flex items-center gap-1"><strong>逐笔成交</strong><HelpTip helpKey="ticks" label="逐笔成交" /></span>
         <span className="watch-meta">{feed.gap ? '推送间隔内成交过多，中间可能有遗漏 · ' : ''}单位：手</span>

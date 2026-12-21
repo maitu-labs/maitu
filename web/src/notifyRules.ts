@@ -19,7 +19,7 @@ export const CATEGORY_HINT: Record<NotifyRowKey, string> = {
   announcement: '全市场公告；与我相关的另算',
   industry: '行业政策、板块与产业链',
   overseas: '美股、港股、海外央行',
-  crypto: '研究区模块，默认不弹',
+  crypto: '币圈快讯与交易所公告',
   market: '其余盘面与市场快讯',
 }
 
@@ -240,13 +240,13 @@ export const URGENT_FOLD_MS = 30_000
 
 /** 窄屏：通知只占一行。 */
 export const NOTIFY_NARROW_PX = 640
-/** 宽屏才有“首屏四块”的排版（窄屏单列滚动，不适用）。 */
+/** 宽屏才有“首屏三块”的排版（窄屏单列滚动，不适用）。 */
 export const NOTIFY_WIDE_PX = 1024
 
 /** 悬浮通知不能盖住的东西：设置页开关、云图图例、资讯详情的关联证券，以及任何标了 data-notify-avoid 的区域。 */
 export const NOTIFY_AVOID_SELECTORS = ['[data-notify-avoid]', '[data-ux-block="cloud-legend"]', 'main [role="switch"]']
-/** 宽屏时另外不能盖住首页首屏四块。 */
-export const NOTIFY_AVOID_WIDE_SELECTORS = ['[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]', '[data-ux-block="data-status"]']
+/** 宽屏时另外不能盖住首页首屏三块（v5 W6 起“数据状态”卡取消，异常改成有问题才出现的横幅）。 */
+export const NOTIFY_AVOID_WIDE_SELECTORS = ['[data-ux-block="market-strip"]', '[data-ux-block="my-day"]', '[data-ux-block="position"]']
 
 export type Box = { left: number; top: number; right: number; bottom: number }
 
@@ -274,7 +274,7 @@ export function shouldDockNotices(stack: Box, avoid: Box[], viewport: { width: n
 /**
  * v4 P18 补充：悬浮通知放在哪。首页宽屏一律在右上角顶栏下方以一行紧凑提示出现（top：标题加级别，点一下直达；
  * 30 秒后和其他页面一样收进铃铛）；其他页面不挡内容时照常在右下角浮出（float），会挡内容时收进铃铛（bell）。
- * 首页宽屏不再看“挡没挡住首屏四块”：视口高（例如 2560 宽、缩放 1.5 的屏幕）时首屏四块在右下角卡片上方，
+ * 首页宽屏不再看“挡没挡住首屏三块”：视口高（例如 2560 宽、缩放 1.5 的屏幕）时首屏三块在右下角卡片上方，
  * 卡片盖住的是第三行的“重要资讯”等面板，以前因此仍弹出大卡片（主人截图，main-85b1fd1）。
  */
 export type NoticePlacement = 'float' | 'top' | 'bell'

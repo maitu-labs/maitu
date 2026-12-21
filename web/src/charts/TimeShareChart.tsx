@@ -7,6 +7,8 @@ import {
   type IChartApi, type IPriceLine, type ISeriesApi, type MouseEventParams, type UTCTimestamp,
 } from 'lightweight-charts'
 import { useTheme } from '../theme'
+import { Info } from 'lucide-react'
+import { HoverTip } from '../ui/Term'
 import { sessionSlots, symmetricSpan, type MinutePoint } from '../pages/watch/liveModel'
 
 export type TsDay = { date: string; preClose: number; points: MinutePoint[] }
@@ -209,7 +211,11 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
         {legend?.avg !== undefined && <span><i style={{ background: 'var(--avg-line)' }} />均价 <b>{legend.avg.toFixed(digits)}</b></span>}
         {base > 0 && <span><i style={{ background: 'var(--ink-3)' }} />{days.length > 1 ? '基准' : '昨收'} <b>{base.toFixed(digits)}</b></span>}
         {legend?.vol !== undefined && <span>量 <b>{Math.round(legend.vol / 100).toLocaleString('zh-CN')}</b> 手</span>}
-        <span className="note">右轴为相对{days.length > 1 ? '第一天昨收' : '昨收'}涨跌幅{avgNote ? ` · ${avgNote}` : ''}</span>
+        {/* v5 W11（方案 4.5）：右轴口径收进 ⓘ（L1，悬停或键盘聚焦显示）；估算类提示（快照合成、均价估算）属于常驻白名单，仍写在图例里。 */}
+        {avgNote && <span className="note">{avgNote}</span>}
+        <HoverTip tip={`右轴是相对${days.length > 1 ? '第一天昨收' : '昨收'}的涨跌幅；左轴是价格，虚线是${days.length > 1 ? '基准' : '昨收'}价。`} className="no-underline text-[var(--ink-3)]">
+          <Info className="h-3 w-3" role="img" aria-label="坐标轴说明" />
+        </HoverTip>
       </div>
       <div className="wchart-box"><div ref={box} className="canvas" role="img" aria-label="分时图：价格线、均价线、昨收虚线与成交量，悬停查看明细" /></div>
     </div>

@@ -72,6 +72,8 @@ type Store struct {
 	newsIndustryAt    time.Time
 	// dataGen：指标原始值、打分、择时事件、参数集每写一次加 1（v4 P18：首页仓位卡等按数据版本缓存，写了就失效）。
 	dataGen atomic.Uint64
+	// offDayStock：指数日线非交易日检查里“某天全市场个股日线有没有数据”的缓存（index_offdays.go）。
+	offDayStock offDayStockCache
 }
 
 // DataGeneration 是指标原始值、打分、择时事件与参数集的写入版本号：只增不减，任何一次写入（不论成败）都会变。
@@ -125,12 +127,12 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 			return nil, err
 		}
 	}
-	duck, err := openAnalyticalDB(duckPath)
+	duck, err := openAnalyticalDB(duckPath, marketDB)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open analytical db (%s): %w", AnalyticalEngine, err)
 	}
-	tick, err := openAnalyticalDB(tickPath)
+	tick, err := openAnalyticalDB(tickPath, tickDB)
 	if err != nil {
 		duck.Close()
 		db.Close()
@@ -154,6 +156,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		closeAll()
 		return nil, fmt.Errorf("migrate tick schema: %w", err)
 	}
+	logAnalyticalSettings(duckPath, duck, tick)
 	for _, fn := range []struct {
 		name string
 		f    func() error

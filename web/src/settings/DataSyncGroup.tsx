@@ -11,6 +11,7 @@ import { effectiveNewsSources, NEWS_SOURCE_CHOICES, newsSourceLabel, toggleNewsS
 import { settingText } from './settingsIndex'
 import { useInstant } from './useInstant'
 import { DateField, TimeField } from '../ui/TimeDateField'
+import { Desc } from './SettingInfo'
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 
@@ -93,8 +94,8 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
 
   return (
     <>
-      <SettingGroup title="自动同步" description="交易日收盘后自动拉取行情、计算温度；改了立即生效，提示里 5 秒内可以撤销。">
-        <SettingRow settingKey="sync.schedule" title={sched.title} description={scheduleError || sched.desc}
+      <SettingGroup title="自动同步">
+        <SettingRow settingKey="sync.schedule" title={sched.title} description={scheduleError || <Desc text={sched.desc} more={sched.more} />}
           control={<span className="setting-inline">
             <label className="sr-only" htmlFor="sync-start">开始时间</label>
             <TimeField id="sync-start" className="setting-input" value={scheduleDraft.start} disabled={!schedule || busy === 'schedule'} aria-invalid={scheduleError ? true : undefined}
@@ -104,16 +105,16 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
             <TimeField id="sync-deadline" className="setting-input" value={scheduleDraft.deadline} disabled={!schedule || busy === 'schedule'} aria-invalid={scheduleError ? true : undefined}
               onCommit={(v) => { void commitSchedule({ ...scheduleDraft, deadline: v }) }} />
           </span>} />
-        <SettingRow settingKey="backfillStart" title={back.title} description={back.desc} htmlFor="backfill-start"
+        <SettingRow settingKey="backfillStart" title={back.title} description={<Desc text={back.desc} more={back.more} />} htmlFor="backfill-start"
           control={<DateField id="backfill-start" className="setting-input" value={backfill} disabled={!config || busy === 'backfill'} onCommit={commitBackfill} />} />
       </SettingGroup>
 
-      <SettingGroup title="资讯采集" description="打开的来源参与快讯与公告采集；关掉一个源立即生效，提示里 5 秒内可以撤销。">
-        <SettingRow settingKey="news.sources" title={src.title} description={config ? `${src.desc}现在打开 ${enabled.size} 个。` : src.desc}>
+      <SettingGroup title="资讯采集">
+        <SettingRow settingKey="news.sources" title={src.title} description={<Desc text={config ? `现在打开 ${enabled.size} 个来源` : src.desc} more={`${src.desc}；${src.more ?? ''}`} />}>
           {/* 配置读回来之前不画开关：否则会先显示默认集合，看起来像“关掉的源又开了”。 */}
           {!config ? <LoadingState inline label="正在读取资讯源" /> : <div className="setting-sublist">
             {NEWS_SOURCE_CHOICES.map((s) => (
-              <SwitchRow key={s.key} settingKey={`news.sources.${s.key}`} title={s.label} description={s.desc}
+              <SwitchRow key={s.key} settingKey={`news.sources.${s.key}`} title={s.label} description={s.desc ? <Desc text={s.desc} more={s.more} /> : undefined}
                 badge={s.defaultOn ? undefined : <span className="setting-factory">出厂默认：关</span>}
                 checked={enabled.has(s.key)} busy={sourceBusy} onChange={(on) => toggleSource(s.key, on)} />
             ))}
@@ -121,7 +122,7 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
         </SettingRow>
       </SettingGroup>
 
-      <SettingGroup title="数据维护" description="收盘后的预热、周末补财报与全市场同步方式。">
+      <SettingGroup title="数据维护">
         <DataMaintenance onChanged={onAudit} />
       </SettingGroup>
 

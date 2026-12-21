@@ -13,9 +13,19 @@ export function marketPalette(market: Market) {
   }
 }
 
+// 加密配色（v5 C1）：默认改为和全站一致的红涨绿跌（'cn'）。三个市场共用一套看盘骨架后，同一块屏幕上颜色含义不应该变。
+// 已经存过偏好的用户不受影响：存了 'us'（关掉“加密货币也用红涨绿跌”）的照旧绿涨红跌，存了 'cn' 的照旧红涨绿跌。
+// 想恢复 v4 的默认（加密绿涨红跌），把 CRYPTO_PALETTE_DEFAULT 改回 'us' 即可。
 const storageKey = 'mt-crypto-palette'
 const changed = 'mt-crypto-palette-changed'
-const readPreference = (): Market => readStorage(storageKey) === 'cn' ? 'cn' : 'us'
+export const CRYPTO_PALETTE_DEFAULT: Market = 'cn'
+
+/** 读取加密配色偏好：只认明确存下的 'cn' / 'us'，缺失或非法值按默认（红涨绿跌）。 */
+export const readCryptoPalette = (): Market => {
+  const stored = readStorage(storageKey)
+  return stored === 'cn' || stored === 'us' ? stored : CRYPTO_PALETTE_DEFAULT
+}
+const readPreference = readCryptoPalette
 
 function subscribe(listener: () => void) {
   window.addEventListener(changed, listener)

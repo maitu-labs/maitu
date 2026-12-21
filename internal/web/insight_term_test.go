@@ -114,7 +114,7 @@ func TestAIPageNamesCoverFrontendPages(t *testing.T) {
 	}
 	re := regexp.MustCompile(`\{\s*path:\s*'([a-z][a-z0-9-]*)',\s*route:`)
 	pages := re.FindAllStringSubmatch(string(raw), -1)
-	if len(pages) < 20 {
+	if len(pages) < 15 {
 		t.Fatalf("前端页面表解析失败，只找到 %d 个页面", len(pages))
 	}
 	for _, m := range pages {
@@ -122,9 +122,9 @@ func TestAIPageNamesCoverFrontendPages(t *testing.T) {
 			t.Errorf("页面 %s 没有可读名称（internal/web/ai_chat.go aiPageNames）", m[1])
 		}
 	}
-	got := aiChatContext{Page: "perp", Symbol: "BTCUSDT"}.sanitized().describe()
-	if !strings.Contains(got, "加密永续合约与资金费率") || strings.Contains(got, "perp") {
-		t.Fatalf("永续页上下文应写可读页面名：%s", got)
+	got := aiChatContext{Page: "crypto", Symbol: "BTCUSDT"}.sanitized().describe()
+	if !strings.Contains(got, "加密行情（含永续与资金费率）") || strings.Contains(got, "crypto") {
+		t.Fatalf("加密页上下文应写可读页面名：%s", got)
 	}
 	if got := (aiChatContext{Page: "not-a-page"}).describe(); got != "" {
 		t.Fatalf("未登记的页面不应把原始键写进提示词：%s", got)

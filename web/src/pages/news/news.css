@@ -5,7 +5,7 @@
   .news-page { gap: 12px; }
   .news-kpis {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     margin: 0;
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -114,8 +114,6 @@
   @media (max-width: 1279px) {
     .news-grid { grid-template-columns: 200px minmax(0, 1fr); }
     .news-detail { grid-column: 1 / -1; position: static; max-height: none; }
-    .news-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .news-kpis > div:nth-child(n + 4) { border-top: 1px solid var(--line); }
   }
   @media (max-width: 1023px) {
     .news-grid { grid-template-columns: minmax(0, 1fr); }
@@ -154,4 +152,22 @@
   .news-ai-evidence { color: var(--ink-2); }
   .news-ai-track summary { cursor: pointer; color: var(--ink-2); }
   .news-ai-track ul { margin: 4px 0; padding-left: 18px; color: var(--ink-2); }
+}
+
+/* v5 W7（方案 6.5）：页头“资讯 ｜ 日历”分段、日历标签（工具行 + 按周折叠）。 */
+@layer components {
+  .news-tabs.seg a { display: inline-flex; align-items: center; height: 24px; padding: 0 12px; border-radius: var(--radius-sm); color: var(--ink-2); font-size: 12px; font-weight: 500; text-decoration: none; transition: background-color 0.14s ease, color 0.14s ease; }
+  .news-tabs.seg a:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .news-tabs.seg a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .news-calendar { display: grid; gap: 12px; }
+  .news-cal-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .news-cal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+  .news-cal-week { border-top: 1px solid var(--line); }
+  .news-cal-week:first-child { border-top: 0; }
+  .news-cal-week > summary { display: flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer; background: var(--panel-2); font-size: 12px; font-weight: 600; list-style: none; }
+  .news-cal-week > summary::-webkit-details-marker { display: none; }
+  .news-cal-week > summary::before { content: '▸'; width: 10px; color: var(--ink-3); }
+  .news-cal-week[open] > summary::before { content: '▾'; }
+  .news-cal-week > summary:hover { color: var(--accent); }
+  .news-cal-today td:first-child { color: var(--accent); font-weight: 600; }
 }

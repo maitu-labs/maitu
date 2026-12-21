@@ -25,12 +25,16 @@ import (
 )
 
 const (
-	aiChatMaxMessage    = 4000  // 单条提问上限（字符）
-	aiChatHistoryLimit  = 20    // 回放的历史消息条数上限
-	aiChatHistoryRunes  = 24000 // 回放的历史总字符上限
-	aiChatMaxConcurrent = 3     // 同时进行的对话上限
-	aiChatTitleRunes    = 30
-	aiSettingsHref      = "#/system/settings?tab=ai"
+	aiChatMaxMessage   = 4000  // 单条提问上限（字符）
+	aiChatHistoryLimit = 20    // 回放的历史消息条数上限
+	aiChatHistoryRunes = 24000 // 回放的历史总字符上限
+	// 思考内容（reasoning_content）：每条最多存这么多字（超出只留开头），回放时另算一个总量上限；
+	// 超出总量时整轮（提问 + 回答）不再回放，不会出现同一请求里有的回答带思考、有的不带。
+	aiReasoningStoreRunes    = 16000
+	aiChatHistoryReasonRunes = 16000
+	aiChatMaxConcurrent      = 3 // 同时进行的对话上限
+	aiChatTitleRunes         = 30
+	aiSettingsHref           = "#/system/settings?tab=ai"
 )
 
 var (
@@ -82,14 +86,16 @@ func (c aiChatContext) sanitized() aiChatContext {
 func (c aiChatContext) empty() bool { return c == aiChatContext{} }
 
 // aiPageNames 是页面键（前端 navigationModel.ts 的 PAGE_META.path）到用户可读页面名的映射。
-// v4 P13：补全全部页面（含 v4 新增的云图、永续与资金费率）；没登记的页面不把原始键写进提示词（单测与前端页面表对齐）。
+// v4 P13：补全全部页面；没登记的页面不把原始键写进提示词（单测与前端页面表对齐）。
+// v5 W11：被合并的页面（场外基金、事件日历、研究首页、估值与历史、温度计实验室、母组合、AI 工作台、永续）不再是页面，前端不会再发这些键。
 var aiPageNames = map[string]string{
-	"overview": "今日市场", "cloud": "大盘云图", "quote": "自选与看盘 · K 线看盘", "funds": "场外基金", "news": "资讯",
-	"screener": "选股", "backtest": "策略回测", "signals": "信号战绩", "sim": "持仓与模拟盘", "portfolio": "目标组合与定投",
-	"calendar": "事件日历", "research": "研究首页", "valuation": "估值与温度计", "history": "估值与历史",
-	"temperature-lab": "温度计实验室", "factors": "因子研究", "combo": "多策略母组合", "ai": "AI 工作台", "notes": "研究笔记",
-	"crypto": "加密行情", "perp": "加密永续合约与资金费率", "predict": "Polymarket 预测市场",
+	"overview": "今日市场", "cloud": "大盘云图", "quote": "A 股看盘 · K 线看盘", "news": "资讯与事件日历",
+	"screener": "选股", "signals": "信号表现", // v6-W7：旧的“策略回测”页删掉，前端不再发 backtest
+	"library": "策略库", "strategy-edit": "策略编辑", "strategy-new": "一句话建策略", "strategy-tools": "策略高级工具", "sim": "持仓与模拟盘", "portfolio": "目标组合与定投",
+	"valuation": "估值与温度计", "factors": "因子研究", "notes": "研究笔记",
+	"crypto": "加密行情（含永续与资金费率）", "predict": "Polymarket 预测市场",
 	"data": "数据健康", "plugins": "插件", "settings": "系统设置",
+	"us": "美股看盘",
 }
 
 // describe 生成上下文说明（只含已校验的结构化字段）。
@@ -325,20 +331,30 @@ func aiErrorCode(err error) string {
 }
 
 // historyMessages 取会话最近的 user/assistant 文本（不回放工具消息），总字符数受限，保留最新。
-func historyMessages(msgs []store.AIMessage) []ai.Message {
+// 助手消息带上存下的思考内容并标为会话历史：回不回传由 ai 层按服务商规则决定（ai.Message.Replayed）。
+// owner 是这次要调用的服务与模型（ai.ReasoningOwner）：别的模型产生的思考不带上，按没有思考处理。
+func historyMessages(msgs []store.AIMessage, owner string) []ai.Message {
 	var out []ai.Message
-	total := 0
+	total, reasoning := 0, 0
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
 		if m.Role != "user" && m.Role != "assistant" {
 			continue
 		}
-		n := len([]rune(m.Content))
-		if total+n > aiChatHistoryRunes {
+		reason := ""
+		if m.Role == "assistant" && owner != "" && m.ReasoningModel == owner {
+			reason = m.Reasoning
+		}
+		n, r := len([]rune(m.Content)), len([]rune(reason))
+		if total+n > aiChatHistoryRunes || reasoning+r > aiChatHistoryReasonRunes {
 			break
 		}
-		total += n
-		out = append(out, ai.Message{Role: m.Role, Content: m.Content})
+		total, reasoning = total+n, reasoning+r
+		msg := ai.Message{Role: m.Role, Content: m.Content, Replayed: true}
+		if m.Role == "assistant" {
+			msg.ReasoningContent = reason
+		}
+		out = append(out, msg)
 	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
@@ -350,11 +366,30 @@ func historyMessages(msgs []store.AIMessage) []ai.Message {
 	return out
 }
 
+// reasoningModel：有思考内容时记下产生它的服务与模型，没有时留空。
+func reasoningModel(reasoning, owner string) string {
+	if strings.TrimSpace(reasoning) == "" {
+		return ""
+	}
+	return owner
+}
+
+// clipReasoning 限制一条思考内容的存储量（只留开头；回传时服务商把它当上下文拼进去，截断不会报错）。
+func clipReasoning(text string) string {
+	text = strings.TrimSpace(text)
+	if r := []rune(text); len(r) > aiReasoningStoreRunes {
+		return string(r[:aiReasoningStoreRunes])
+	}
+	return text
+}
+
 func (s *Server) streamAIChat(w http.ResponseWriter, r *http.Request, run aiChatRun) {
-	if st, _ := s.ai.Resolve(); st.Source == ai.SourceNone {
+	settings, _ := s.ai.Resolve()
+	if settings.Source == ai.SourceNone {
 		writeAINotConfigured(w)
 		return
 	}
+	owner := ai.ReasoningOwner(settings)
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
@@ -389,7 +424,7 @@ func (s *Server) streamAIChat(w http.ResponseWriter, r *http.Request, run aiChat
 			writeInternal(w, http.StatusInternalServerError, err)
 			return
 		}
-		history = historyMessages(msgs)
+		history = historyMessages(msgs, owner)
 		if run.Context.empty() {
 			var stored aiChatContext
 			_ = json.Unmarshal([]byte(session.ContextJSON), &stored)
@@ -449,7 +484,7 @@ func (s *Server) streamAIChat(w http.ResponseWriter, r *http.Request, run aiChat
 		toolset = s.AIToolRegistry()
 	}
 	started := map[string]time.Time{}
-	res, err := s.ai.RunAgent(ctx, ai.AgentRequest{Messages: msgs, Tools: toolset, OnEvent: func(ev ai.Event) {
+	res, err := s.ai.RunAgent(ai.WithReasoning(ai.WithPurpose(ctx, "AI 副驾")), ai.AgentRequest{Messages: msgs, Tools: toolset, OnEvent: func(ev ai.Event) {
 		switch ev.Type {
 		case ai.EventDelta:
 			send("delta", map[string]any{"step": ev.Step, "text": ev.Text})
@@ -477,7 +512,7 @@ func (s *Server) streamAIChat(w http.ResponseWriter, r *http.Request, run aiChat
 	defer wcancel()
 	userID, assistantID, err := s.store.AppendAITurn(wctx, session.ID,
 		store.AIMessage{Role: "user", Content: run.Message},
-		store.AIMessage{Role: "assistant", Content: res.Text, ToolCallsJSON: string(traceJSON)}, s.now())
+		store.AIMessage{Role: "assistant", Content: res.Text, ToolCallsJSON: string(traceJSON), Reasoning: clipReasoning(res.Reasoning), ReasoningModel: reasoningModel(res.Reasoning, owner)}, s.now())
 	if err != nil {
 		dropSession()
 		send("error", map[string]any{"error": "保存对话失败，请重试", "code": "failed"})

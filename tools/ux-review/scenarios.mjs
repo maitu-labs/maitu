@@ -1,21 +1,38 @@
-// 产品体验评审：场景 S1–S10（v3 V0）、S11–S19（v4 P0）与 S20–S25（Z1：插件、美股、同花顺）的操作脚本。
+// 产品体验评审：场景 S1–S10（v3 V0）、S11–S19（v4 P0）、S20–S25（Z1：插件、美股、同花顺）、
+// U1–U13 与全站普查 CENSUS（v5 W0，方案 7.1 节）的操作脚本；V1–V14（v6 W0）在 scenarios-v6.mjs。
+// v6 W0 重写了 S5、S9、U7（目标页面被 v6 换掉），更新了 S6、U6 对战绩徽章文字的判断与 S10 的旧入口。
 // 每个场景只通过 h（run.mjs 里的 Session）操作页面：goto / click / shot / check / firstScreen / note / find。
 // 定位优先用 data-ux-block 标记（新界面约定，见 docs/ux-review/README.md 第 6 节），其次按现有界面的文字兜底，
 // 因此同一份脚本既能评审当前 main，也能评审 V7/V8 之后的新界面。
 // 默认只读：不下模拟单、不点修复与同步按钮、不改配置；需要写入的步骤只在 UX_ALLOW_WRITE=1 时执行。
 
+import { formatFIds, marketPhase } from './checks.mjs'
+import { V6_SCENARIOS, recordV6Gates } from './scenarios-v6.mjs'
+
 const UNUSUAL = ['[data-ux-block="unusual"]', 'section:has-text("盘中异动")', '.panel:has-text("盘中异动")']
 const NEWS_BELL = ['[data-ux-block="news-bell"]', 'header button:has-text("资讯")', 'header button:has-text("快讯")', 'header button[aria-label*="通知"]']
 const HEALTH_DOT = ['[data-ux-block="health-dot"]', 'header [aria-label*="数据状态"]', 'header [aria-label*="数据健康"]']
 const POSITION = ['[data-ux-block="position"]', 'section[aria-label="市场概况"]', 'section:has-text("仓位")']
-const TRACK_RECORD = /战绩|跑输|跑赢|基线|回测年化|上线以来/
+const TRACK_RECORD = /战绩|跑输|跑赢|基线|回测年化|回测超额|上线以来/
+
+/** 战绩徽章的文字口径：v6（W3）写“回测超额 … · 上线 n/30”；v5 只写“超额 … · 上线 n/30”（超额其实是回测数字）。 */
+export function badgeWording(text) {
+  const t = String(text ?? '').replace(/\s+/g, ' ')
+  if (/回测超额/.test(t) && /上线\s*\d+\s*\/\s*\d+/.test(t)) return 'v6'
+  if (/超额/.test(t) && /上线/.test(t)) return 'v5'
+  return /战绩|回测|上线/.test(t) ? 'other' : 'none'
+}
+const BADGE_NOTE = { v6: '写“回测超额 … · 上线 n/30”（v6 口径）', v5: '还是 v5 文字“超额 … · 上线 n/30”，超额是回测数字却没写“回测”（v6 W3 改）', other: '有战绩文字但不是徽章口径', none: '没有战绩徽章' }
 const PRESET = ['[data-ux-block="preset"]', 'section:has-text("选股方案") button[aria-pressed]']
 const RUN_BACKTEST = ['[data-ux-block="run-backtest"]', 'button:has-text("运行回测")', 'button:has-text("开始回测")']
 const SEC_LINK = 'a[href*="#/quote"],a[href*="#/watch"]'
 // v4 场景用到的定位与常量
 const NAV_LINK = (label) => [`[data-ux-block="top-nav"] a:has-text("${label}")`, `nav[aria-label="一级导航"] a:has-text("${label}")`, `header a:has-text("${label}")`]
 const CLOUD_ROOT = ['[data-ux-block="cloud"]', '[data-ux-block="cloud-map"]']
-const AI_CITES = ':is([data-ux-block="ai-insight"]) :is([data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby])'
+// 可核对的引用：v5（D2a）是 EvidenceText 的淡虚线数字与 ※（[data-evidence]，aria-describedby 指向 role=tooltip，悬停“来源 · 原值 · 时间”），
+// 不一定在 ai-insight 卡片里（今日速览、个股“今天发生了什么”）；v4 是 AIInsight 的引用小按钮。
+// v6 W0：data-evidence="backtest" / "live" 是信号表现等页的来源标签（方案 7.2 第 1 条），不算引用。
+const AI_CITES = 'main [data-evidence]:not([data-evidence="backtest"]):not([data-evidence="live"]), :is([data-ux-block="ai-insight"]) :is([data-cite],[data-citation],[data-ux-block="ai-cite"],sup,button[aria-describedby])'
 const AI_VERDICT = { cited: '带引用', rule: '规则摘要', unmarked: '未标注' }
 const NL_SCREEN = '市值 100 亿以上、股息率 3% 以上、近 20 天没怎么跌的银行股'
 const PALETTE_QUERIES = [
@@ -24,17 +41,35 @@ const PALETTE_QUERIES = [
   { q: '问 AI 这只为什么跌', expect: /问\s*AI|AI/, want: '问 AI，带当前页面上下文打开抽屉' },
 ]
 // 插件、美股、同花顺场景（Z1）用到的定位与常量
-const US_HASH = (code) => `#/watch?kind=us&code=${encodeURIComponent(code)}`
-const US_TAB = ['.wtabs a:has(.tag-us)', 'a[title*="美股看盘"]']
+// v5 W2/W4：美股是独立页面 #/us（旧的 #/watch?kind=us 会跳过去），入口是顶栏市场组的“美股”；看盘页签上不再有“美股”。
+const US_HASH = (code) => `#/us?code=${encodeURIComponent(code)}`
+const US_TAB = [...NAV_LINK('美股'), '[data-ux-block="top-nav"] a[href^="#/us"]', '.wtabs a:has(.tag-us)', 'a[title*="美股看盘"]']
+// 美股的授权说明：v4 写“非交易所授权数据”；v5（方案 6.3）并进报价头的来源标签“腾讯 · 数据授权说明”，原文在它的悬停里。
+const US_LICENSE = /非交易所授权|数据授权说明/
+// 美股链接：v5 指向 #/us 或 #/us?code=…，v4 指向 #/watch?kind=us&code=…。
+const US_SEC_LINK = 'a[href^="#/us"], a[href*="kind=us"]'
 const OVERNIGHT = ['[data-ux-block="overnight-us"]', 'section[aria-label="隔夜美股"]']
 const SITUATIONS = ['[data-ux-block="situations"]', 'section[aria-label="今天哪些股票有情况"]']
+// v5（方案 6.1）：同花顺的“今天哪些股票有情况”卡改成今日右栏“该做什么”里的“涨停连板”标签，点开才渲染（data-ux-block=situations）。
+const SITUATIONS_TAB = ['#today-tab-limit:has-text("涨停连板")', '[role=tab]:has-text("涨停连板")']
+// 打开今日右栏的“涨停连板”标签（有这个标签时）；返回是否点到了。
+async function openSituationsTab(h) {
+  const tab = await h.find(SITUATIONS_TAB, { timeout: 3000 })
+  if (!tab) return false
+  if ((await tab.getAttribute('aria-selected')) !== 'true') await h.click(tab, '点今日右栏“涨停连板”标签')
+  return true
+}
+// 首页有没有同花顺的“今天哪些股票有情况”：v5 是右栏的“涨停连板”标签，v4 是单独一张卡。
+async function situationsSeen(h) {
+  return !!(await h.find(SITUATIONS_TAB, { timeout: 1500 })) || !!(await h.find(SITUATIONS, { timeout: 500 }))
+}
 const PLUGIN_MARKET = ['[data-ux-block="plugin-market"]']
 const PALETTE_INPUT = ['dialog[aria-label="投研命令面板"] [role=combobox]', '[role=dialog] [role=combobox]', 'dialog[open] input']
 // 读盘区块里“只作描述”的说法（U3：美股五因子未通过回测），以及不该出现的买入字样。
 const DESCRIBE_ONLY = /仅作描述|未通过回测|尚未经回测验证/
 const BUY_WORDS = /可买|买入信号/
 
-export const SCENARIOS = [
+const V4_SCENARIOS = [
   {
     id: 'S1',
     dims: ['A', 'B', 'C', 'E', 'F'],
@@ -149,15 +184,19 @@ export const SCENARIOS = [
     dims: ['A', 'B', 'C', 'E'],
     title: '判断首页的仓位建议该不该信',
     phase: 'any',
-    pass: '不离开首页就能看到回测与上线战绩，以及和基线的对比',
+    pass: '不离开首页就能看到回测与上线战绩，以及和基线的对比；徽章把回测数字写成“回测超额 …”，和“上线 n/30”分开（v6 6.4 节）',
     async run(h) {
       await h.goto('#/today')
       const block = await h.find(POSITION, { timeout: 10000 })
       if (!block) return h.note('首页找不到仓位建议')
       await h.shot('position', { locator: block })
-      const marked = await h.find(['[data-ux-block="track-record"]'], { timeout: 1000 })
+      const chip = block.locator('[data-ux-block="track-record"]').first()
+      const chipText = (await chip.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
       const nearby = await block.innerText().catch(() => '')
-      h.note(`战绩条：${marked ? 'data-ux-block=track-record 可见' : TRACK_RECORD.test(nearby) ? '仓位区块里有战绩相关文字' : '仓位区块旁没有战绩与基线对比'}`)
+      if (chipText) h.note(`战绩徽章「${chipText}」：${BADGE_NOTE[badgeWording(chipText)]}`)
+      else h.note(`战绩徽章：${TRACK_RECORD.test(nearby) ? '没有 data-ux-block=track-record，仓位区块里有战绩相关文字' : '仓位区块旁没有战绩与基线对比'}`)
+      const tip = chipText ? ((await chip.getAttribute('title').catch(() => '')) || '') : ''
+      if (tip) h.note(`徽章悬停：${tip.replace(/\s+/g, ' ').slice(0, 120)}`)
       h.note(`仓位区块文字：${nearby.replace(/\s+/g, ' ').slice(0, 160)}`)
     },
   },
@@ -174,7 +213,8 @@ export const SCENARIOS = [
         h.note('找不到选股方案入口')
       } else {
         const cardText = await preset.innerText().catch(() => '')
-        h.note(`第一个方案：「${cardText.replace(/\s+/g, ' ').slice(0, 60)}」，${TRACK_RECORD.test(cardText) ? '带战绩' : '没有战绩'}`)
+        const chipText = (await preset.locator('[data-ux-block="track-record"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+        h.note(`第一个方案：「${cardText.replace(/\s+/g, ' ').slice(0, 60)}」，${TRACK_RECORD.test(cardText) ? '带战绩' : '没有战绩'}${chipText ? `；徽章「${chipText}」${BADGE_NOTE[badgeWording(chipText)]}` : ''}`)
         await h.click(preset, '点开第一个选股方案')
       }
       await h.shot('result')
@@ -217,7 +257,9 @@ export const SCENARIOS = [
         await h.goto('#/today')
         const text = await h.page.locator('main').innerText().catch(() => '')
         const temp = /\d+(?:\.\d+)?\s*°/.test(text)
-        const pos = /仓位[^\n]{0,12}?\d{1,3}\s*%/.test(text)
+        // v5 右栏“仓位建议”卡的大字（.advice-num，例如“100%”）；v4 是“仓位 … 60%”一行文字。
+        const advice = await h.page.locator('[data-ux-block="position"] .advice-num').first().innerText().catch(() => '')
+        const pos = /\d{1,3}\s*%/.test(advice) || /仓位[^\n]{0,12}?\d{1,3}\s*%/.test(text)
         h.note(`${m} 分钟：温度${temp ? '有值' : '无值'}、仓位${pos ? '有值' : '无值'}、初始化进度${/初始化|正在准备|进度/.test(text) ? '可见' : '不可见'}`)
         await h.shotThemes(`t${m}m`)
         if (temp && pos && ready == null) ready = m
@@ -265,12 +307,28 @@ export const SCENARIOS = [
     dims: ['A', 'B', 'C', 'F'],
     title: '回测一个策略并读懂结论',
     phase: 'any',
-    pass: '结果第一行是白话结论',
+    pass: '结果第一行是白话结论，讲的是当前打开的这条策略（v6：从策略库打开首页在用的那条）',
     async run(h) {
-      await h.goto('#/strategy')
-      const run = await h.find(RUN_BACKTEST, { timeout: 10000 })
-      if (!run) return h.note('找不到运行回测按钮')
-      await h.click(run, '点运行回测')
+      // v6：策略库 → 打开首页在用的温度计策略 → 编辑页的结论条。策略库没上线时按 v5 的回测页评审。
+      const landed = await h.goto('#/strategy/library')
+      const lib = await h.find(['[data-ux-block="strategy-library"]'], { timeout: 3000 })
+      if (lib) {
+        const card = h.page.locator('[data-strategy-card][data-home="true"], [data-strategy-card]:has-text("首页在用")').first()
+        const open = card.locator('[data-action="open"], a:has-text("打开"), button:has-text("打开")').first()
+        if (await open.isVisible().catch(() => false)) await h.click(open, '打开首页在用的那条策略')
+        else {
+          h.note('策略库里没找到首页在用的那条（data-home="true"），改开 builtin:thermo-valuation')
+          await h.goto('#/strategy/edit?key=builtin%3Athermo-valuation')
+        }
+        const name = (await h.page.locator('[data-ux-block="strategy-edit"] [data-strategy-name], [data-ux-block="strategy-edit"] h1, [data-ux-block="strategy-edit"] h2').first().innerText().catch(() => '')).trim()
+        h.note(`编辑页：${name || '（没读到策略名）'}`)
+      } else {
+        h.markStatus('not-live', `策略库（v6 W6；打开 #/strategy/library 落在 ${landed}），按 v5 的回测页评审`)
+        await h.goto('#/strategy/backtest')
+      }
+      const run = await h.find(RUN_BACKTEST, { timeout: lib ? 4000 : 10000 })
+      if (run) await h.click(run, '点运行回测')
+      else h.note('没有运行回测按钮（v6 编辑页打开时自动回测）')
       await h.page.waitForFunction(() => !/计算中…/.test(document.body.innerText), null, { timeout: 120000 }).catch(() => h.note('回测 120 秒内没有算完'))
       await h.settle()
       const conclusion = await h.blockText('conclusion')
@@ -289,14 +347,15 @@ export const SCENARIOS = [
     async run(h) {
       await h.goto('#/portfolio')
       await h.shot('portfolio')
-      await h.goto('#/sim')
+      // v5 起旧地址 #/sim 跳到 #/portfolio；v6 保留 #/portfolio/sim 书签（v6 5.2 节）。
+      await h.goto('#/portfolio/sim')
       await h.shot('sim')
       const bars = await h.page.locator('[data-ux-block="risk-quota"], [role=progressbar], progress').count()
       h.note(`风控额度进度条：${bars ? `${bars} 个` : '没有'}`)
       await h.check('模拟盘')
       if (!h.allowWrite) h.note('只读模式：未执行下单步骤（UX_ALLOW_WRITE=1 时才会尝试“按建议调仓”）')
       else {
-        const rebalance = await h.find(['[data-ux-block="rebalance"]', 'a:has-text("模拟盘调仓")', 'button:has-text("按建议调仓")'], { timeout: 5000 })
+        const rebalance = await h.find(['[data-ux-block="rebalance-menu"]', '[data-ux-block="rebalance"]', 'main button:has-text("模拟调仓")', 'main button:has-text("调仓")'], { timeout: 5000 })
         if (!rebalance) return h.note('找不到“按建议调仓”入口')
         await h.click(rebalance, '按建议调仓')
         await h.shot('rebalance')
@@ -354,7 +413,8 @@ export const SCENARIOS = [
       await h.shot('tooltip')
       await h.check('悬停浮窗', tip)
       const text = async () => (await tip.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
-      h.note(`浮窗：日 K ${/日K|日 K|MA5|均线/.test(await text()) ? '可见' : '不可见'}；子行业 ${/子行业|所属/.test(await text()) ? '可见' : '不可见'}`)
+      // v5 W6（方案 6.9）：浮窗默认紧凑，按 Space 固定后才展开日 K；日 K 在固定之后再看（见下）。
+      h.note(`紧凑浮窗：子行业 ${/子行业|所属/.test(await text()) ? '可见' : '不可见'}`)
       const sortBefore = (await tip.getAttribute('data-sort')) ?? (await text())
       await h.page.keyboard.press('s')
       await h.page.waitForTimeout(500)
@@ -371,6 +431,11 @@ export const SCENARIOS = [
       const label = async () => (await tip.getAttribute('aria-label').catch(() => null)) ?? ''
       const stillSame = (await tip.isVisible().catch(() => false)) && (pinnedAttr != null ? pinnedAttr === 'true' && (await label()) === pinnedLabel : (await text()) === pinnedText)
       h.note(`按 Space 固定后移开鼠标：浮窗${stillSame ? '保持不变（已固定）' : '跟着变了或消失（没有固定）'}`)
+      // 固定后展开的日 K 异步加载（LwcKline 画在 canvas 上），最多等 3 秒。浮窗里始终有图钉、关闭两个 svg 图标，
+      // 紧凑态的提示语里也有“日 K”字样，所以只认 canvas；只有标题行“日 K · MA5…”时说明图还没画出或本地没有日线。
+      const klineShown = await tip.locator('canvas').first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false)
+      const klineCap = /日 K · MA5/.test(await text())
+      h.note(`固定后展开的浮窗：日 K ${klineShown ? '可见' : klineCap ? '标题在、图没有画出（看浮窗里的原因）' : '不可见'}`)
       await h.shot('pinned')
       await h.press('Enter', '进看盘')
       const landed = await h.page.evaluate(() => location.hash)
@@ -576,10 +641,11 @@ export const SCENARIOS = [
     dims: ['A', 'B', 'D', 'H'],
     title: '看加密和 Polymarket',
     phase: 'any',
-    pass: '顶栏 1 次点击到“加密与预测”；Polymarket 不是空页（有事件列表，或写清缺什么并能一键补）',
+    pass: '顶栏 1 次点击到“加密”（v4 叫“加密与预测”）；Polymarket 不是空页（有事件列表，或写清缺什么并能一键补）',
     async run(h) {
       await h.goto('#/today')
-      let entry = await h.find(NAV_LINK('加密与预测'), { timeout: 3000 })
+      // v5（D5、W2）：一级入口在顶栏市场组，叫“加密”；v4 叫“加密与预测”。
+      let entry = await h.find([...NAV_LINK('加密'), ...NAV_LINK('加密与预测')], { timeout: 3000 })
       if (!entry) {
         // P5：宽度不到 1440 时“加密与预测”折进“更多 ▾”（data-ux-block=top-nav-more）。
         const more = await h.find(['[data-ux-block="top-nav-more"] button', 'nav[aria-label="一级导航"] button:has-text("更多")'], { timeout: 1000 })
@@ -589,15 +655,16 @@ export const SCENARIOS = [
         }
       }
       if (entry) {
-        await h.click(entry, '点顶栏“加密与预测”')
-        h.clue('H', `顶栏 ${h.clicks} 次点击到“加密与预测”`)
+        await h.click(entry, '点顶栏“加密”')
+        h.clue('H', `顶栏 ${h.clicks} 次点击到“加密”`)
         await h.shot('markets')
-        await h.check('加密与预测落地页')
+        await h.check('加密落地页')
       } else {
-        h.markStatus('not-live', '顶栏“加密与预测”一级入口（P5）')
-        h.clue('H', '顶栏没有“加密与预测”；现状在“研究 ▾”菜单里（2 次点击）')
+        h.markStatus('not-live', '顶栏“加密”一级入口（v5 市场组）')
+        h.clue('H', '顶栏没有“加密”入口')
       }
-      const tab = entry ? await h.find(['[role=tab]:has-text("Polymarket")', 'main a:has-text("Polymarket")'], { timeout: 2000 }) : null
+      // v5 W11b：“加密行情 ｜ Polymarket”是页内分段（加密页左栏顶部，data-ux-block=workspace-segment 里的单选按钮）。
+      const tab = entry ? await h.find(['[data-ux-block="workspace-segment"] button:has-text("Polymarket")', '[role=tab]:has-text("Polymarket")', 'main a:has-text("Polymarket")'], { timeout: 2000 }) : null
       if (tab) await h.click(tab, '切到 Polymarket')
       else await h.goto(entry ? '#/markets/predict' : '#/research/predict')
       await h.shot('predict')
@@ -690,7 +757,7 @@ export const SCENARIOS = [
     dims: ['A', 'B', 'C', 'E'],
     title: '美股看盘：一只 ETF 和一个指数的报价、K 线与读盘',
     phase: 'any',
-    pass: '看盘页签 1 次点击进美股；报价旁写明数据来源性质（非交易所授权）；读盘区块写明“评分未通过回测，仅作描述”，不出现“可买”；指数不给风险地图',
+    pass: '顶栏“美股”1 次点击进美股（v4 是看盘页签）；报价旁写明数据来源性质（v5：来源标签“数据授权说明”；v4：非交易所授权）；读盘区块写明“评分未通过回测，仅作描述”，不出现“可买”；指数不给风险地图',
     async run(h) {
       const status = await h.apiJSON('/api/us/status')
       if (status?.installed !== true) {
@@ -699,8 +766,8 @@ export const SCENARIOS = [
       }
       await h.goto(`#/watch?code=${h.code}`)
       const tab = await h.find(US_TAB, { timeout: 4000 })
-      if (tab) await h.click(tab, '点看盘页签上的“美股”')
-      else h.note('看盘页签上没有“美股”入口')
+      if (tab) await h.click(tab, '点顶栏“美股”（v4：看盘页签上的“美股”）')
+      else h.note('顶栏和看盘页签上都没有“美股”入口')
       const codes = (process.env.UX_US_CODES || 'QQQ,SPX').split(',').map((s) => s.trim()).filter(Boolean)
       for (const [i, code] of codes.entries()) {
         await h.goto(US_HASH(code))
@@ -710,7 +777,7 @@ export const SCENARIOS = [
         await h.shot(`us-${code}`)
         const quote = await h.blockText('us-quote')
         h.note(`${code} 报价头：「${(quote ?? '未标记').slice(0, 120)}」`)
-        h.note(`${code}：数据来源角标${(await h.textVisible(/非交易所授权/)) ? '可见' : '首屏不可见'}`)
+        h.note(`${code}：数据来源与授权说明${(await h.textVisible(US_LICENSE)) ? '可见' : '首屏不可见'}`)
         const readbar = await h.find(['[data-ux-block="us-readbar"]'], { timeout: 4000 })
         if (readbar) {
           await h.waitLoaded(readbar, 20000)
@@ -778,9 +845,13 @@ export const SCENARIOS = [
       await h.shot('overnight', { locator: card })
       const text = (await card.innerText().catch(() => '')).replace(/\s+/g, ' ')
       h.note(`卡片文字：${text.slice(0, 200)}`)
-      h.note(`美东收盘日${/美东\s*\d{2}-\d{2}\s*收盘/.test(text) ? '已写明' : '没写'}；数据性质${/非交易所授权/.test(text) ? '已写明' : '没写'}`)
+      // v5：数据性质写在页脚“美股非交易所授权数据”一处（每页一次，方案 4.5 白名单），卡片本身只留数字。
+      const license = US_LICENSE.test(text) || US_LICENSE.test(await h.page.locator('main .disclaimer').innerText().catch(() => ''))
+      h.note(`美东收盘日${/美东\s*\d{2}-\d{2}\s*收盘/.test(text) ? '已写明' : '没写'}；数据性质${license ? '已写明' : '没写'}`)
       await h.check('隔夜美股卡', card)
-      const item = card.locator('a[href*="kind=us"]').nth(1)
+      // v5 的隔夜美股是一整行链接（点进 #/us）；v4 卡片里每一项是一个链接（取第二个，第一个是标题）。
+      const items = card.locator(US_SEC_LINK)
+      const item = (await items.count()) > 1 ? items.nth(1) : items.first()
       if (await item.count()) {
         const label = (await item.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
         await h.click(item, `点隔夜美股卡里的「${label}」`)
@@ -806,7 +877,7 @@ export const SCENARIOS = [
       const expect = (label, seen, want) => h.note(`${label}：${seen ? '出现' : '没有'}${seen === want ? '（符合预期）' : '（不符合预期）'}`)
       // 1. 看盘页签与看盘搜索
       await h.goto(`#/watch?code=${h.code}`)
-      expect('看盘页签“美股”', !!(await h.find(US_TAB, { timeout: 2500 })), usOn)
+      expect('顶栏 / 看盘页签“美股”', !!(await h.find(US_TAB, { timeout: 2500 })), usOn)
       const search = await h.find(['.wtabs input', 'input[aria-label*="搜索"]'], { timeout: 2000 })
       if (search) {
         await search.fill('AAPL')
@@ -841,7 +912,7 @@ export const SCENARIOS = [
       if (!usOn) expect('首页“隔夜美股”卡', overnight, false)
       else h.note(`首页“隔夜美股”卡：${overnight ? '出现' : '没有（不在显示时段时正常）'}`)
       const situations = await h.apiJSON('/api/home/situations')
-      const sitSeen = !!(await h.find(SITUATIONS, { timeout: 1500 }))
+      const sitSeen = await situationsSeen(h)
       h.note(`首页“今天哪些股票有情况”（同花顺）：${sitSeen ? '出现' : '没有'}；接口 available=${situations?.available ?? '—'}`)
       h.note(`首页“盘中异动”：${(await h.find(UNUSUAL, { timeout: 1500 })) ? '出现' : '没有'}`)
       await h.shot('today', { fullPage: true })
@@ -967,7 +1038,7 @@ export const SCENARIOS = [
       await h.check('插件页（同花顺未配置）')
       await h.goto('#/today')
       await h.scrollThrough()
-      h.note(`首页：“今天哪些股票有情况”${(await h.find(SITUATIONS, { timeout: 1500 })) ? '出现' : '没有'}；“盘中异动”${(await h.find(UNUSUAL, { timeout: 1500 })) ? '出现' : '没有'}`)
+      h.note(`首页：“今天哪些股票有情况”（涨停连板）${(await situationsSeen(h)) ? '出现' : '没有'}；“盘中异动”${(await h.find(UNUSUAL, { timeout: 1500 })) ? '出现' : '没有'}`)
       await h.shot('today', { fullPage: true })
       await h.check('首页（同花顺未配置）')
       await h.goto(`#/watch?code=${h.code}`)
@@ -991,6 +1062,8 @@ export const SCENARIOS = [
     async run(h) {
       const sit = await h.apiJSON('/api/home/situations')
       await h.goto('#/today')
+      // v5：卡片改成今日右栏的“涨停连板”标签，先点开（1 次点击）。
+      if (await openSituationsTab(h)) h.note(`今日右栏有“涨停连板”标签（${h.clicks} 次点击打开）`)
       const card = await h.find(SITUATIONS, { timeout: 8000, scroll: true })
       if (!card) {
         h.markStatus('not-observed', `首页没有“今天哪些股票有情况”卡片（接口 available=${sit?.available ?? '—'}）：同花顺插件没装、没填 Key 或还没同步成功`)
@@ -1004,7 +1077,9 @@ export const SCENARIOS = [
       await h.shot('page', { keepScroll: true })
       const text = (await card.innerText().catch(() => '')).replace(/\s+/g, ' ')
       h.note(`卡片文字：${text.slice(0, 240)}`)
-      h.note(`署名：${/数据由同花顺金融数据 API 提供/.test(text) ? '有' : '没有'}；数据时间：${/数据时间/.test(text) ? '有' : '没有'}`)
+      // v5：数据时间和封板率收在结论行与署名的悬停（title）里，不常驻。
+      const titles = await card.evaluate((el) => Array.from(el.querySelectorAll('[title]')).map((x) => x.getAttribute('title')).join(' ')).catch(() => '')
+      h.note(`署名：${/数据由同花顺金融数据 API 提供/.test(text) ? '有' : '没有'}；数据时间：${/数据时间/.test(text) ? '常驻' : /数据时间/.test(titles) ? '在悬停里' : '没有'}`)
       await h.check('同花顺首页卡', card)
       const link = card.locator(SEC_LINK).first()
       if (await link.count()) {
@@ -1031,4 +1106,723 @@ function escapeRe(text) {
 // 资讯条目的标题片段：去掉开头的时间，取前 12 个字符用于在落地页上查找。
 function newsTitle(text) {
   return String(text ?? '').replace(/^\s*\d{1,2}:\d{2}(?::\d{2})?\s*/, '').replace(/^[【\[]/, '').trim().slice(0, 12)
+}
+
+// ---------------------------------------------------------------------------
+// v5 W0：用户场景 U1–U13（方案 7.1 节）与全站普查 CENSUS（7.2 节的每页小字与 F 角标）。
+// 每一步用 h.record(状态, 看什么, 观测) 记下：通过 / 未通过 / 未上线 / 未观察 / 观测。
+// v5 的页面和组件还没合入时，对应步骤记“未上线”并接着跑现状的兜底路径，场景不失败。
+// 默认只读：★ 关注、修复全部、新建告警、模拟下单这些写入步骤只在 UX_ALLOW_WRITE=1 时做（目前都只记录不点）。
+// 定位优先用 v5 标记（README 第 6 节末尾“v5 标记约定”），找不到再用现状标记或文字。
+// ---------------------------------------------------------------------------
+
+const V5 = {
+  dataBanner: ['[data-ux-block="data-banner"]', 'main [role=alert]:has-text("待修复")'],
+  statusCapsule: ['[data-ux-block="status-capsule"]'],
+  messageCenter: ['[data-ux-block="message-center"]', 'header button[aria-label*="消息中心"]'],
+  marketList: ['[data-ux-block="market-list"]'],
+  terminal: ['[data-ux-block="terminal"]'],
+  terminalBottom: ['[data-ux-block="terminal-bottom"]', '[data-ux-block="detail-tabs"]'],
+  bottomResize: ['[data-ux-block="terminal-bottom"] [role=separator]', '[data-ux-block="bottom-resize"]', 'main [role=separator][aria-orientation="horizontal"]'],
+  usPage: ['[data-ux-block="us-page"]'],
+  aiFullscreen: ['[data-ux-block="ai-drawer"] [data-ux-block="ai-fullscreen"]', '[data-ux-block="ai-drawer"] :is(a,button)[aria-label*="全屏"]', '[data-ux-block="ai-drawer"] :is(a,button):has-text("全屏")'],
+}
+const MARKET_LIST_ROWS = '[data-ux-block="market-list"] :is([role=option],li,[data-sec])'
+// 报告期：季末日期、Q1–Q4 或年报 / 中报 / 季报（披露日这类非季末日期不算）。
+const PERIOD = /20\d{2}(?:-(?:03-31|06-30|09-30|12-31)|\s*Q[1-4]|\s*(?:年报|中报|一季报|三季报|半年报))/g
+
+/** 一个元素滚到顶部时是否在首屏（顶部露出至少 24px）。 */
+async function inFirstScreen(h, locator) {
+  await h.page.evaluate(() => window.scrollTo(0, 0))
+  const box = await locator.boundingBox().catch(() => null)
+  return { ok: !!box && box.y < h.viewport.height - 24 && box.y + box.height > 0, top: box ? Math.round(box.y) : null }
+}
+
+/** 打开 ⌘K 并输入，返回 { dialog, options }；打不开返回 null。 */
+async function paletteSearch(h, query) {
+  await h.page.keyboard.press('Control+k')
+  let input = await h.find(PALETTE_INPUT, { timeout: 4000 })
+  if (!input) { await h.page.keyboard.press('Control+k'); input = await h.find(PALETTE_INPUT, { timeout: 4000 }) }
+  if (!input) return null
+  const dialog = h.page.locator('dialog[open], [role=dialog]').filter({ has: h.page.locator('[role=combobox]') }).first()
+  await input.fill(query)
+  await dialog.evaluate((root) => new Promise((done) => {
+    const t0 = Date.now()
+    const tick = () => {
+      const text = root.innerText
+      if ((!/正在搜索/.test(text) && (root.querySelector('[role=option]') || /暂无匹配结果/.test(text))) || Date.now() - t0 > 8000) done()
+      else setTimeout(tick, 150)
+    }
+    tick()
+  })).catch(() => {})
+  await h.page.waitForTimeout(300)
+  const options = (await dialog.locator('[role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
+  return { dialog, options }
+}
+
+/** 消息中心的“告警”标签（W2）：返回 'ok' | 'no-tab' | 'not-live'。 */
+async function messageCenterAlerts(h) {
+  const mc = await h.find(V5.messageCenter, { timeout: 2000 })
+  if (!mc) return 'not-live'
+  await h.click(mc, '打开消息中心')
+  const tab = await h.find(['[role=tab]:has-text("告警")', '[data-ux-block="message-center"] button:has-text("告警")'], { timeout: 2000 })
+  if (!tab) { await h.page.keyboard.press('Escape'); return 'no-tab' }
+  await h.click(tab, '切到“告警”标签')
+  await h.shot('message-center-alerts')
+  await h.page.keyboard.press('Escape')
+  return 'ok'
+}
+
+/** 数据健康接口里有问题的项数（状态不是正常、停用的都算）。接口读不到时返回 null。 */
+async function anomalyCount(h) {
+  const health = await h.apiJSON('/api/data/health')
+  if (!health) return null
+  const list = health.domains ?? health.items ?? []
+  return list.filter((d) => d && d.status && !['ok', 'fresh', 'disabled', 'off', 'idle', 'not-configured'].includes(String(d.status))).length
+}
+
+/** 自动检查的 v5 结果写成步骤：首屏小字和 F 角标。 */
+function recordV5Gates(h, result, what) {
+  const v5 = result?.v5
+  if (!v5) return h.record('info', `${what}：v5 检查`, '提取失败，见 results.json')
+  const st = v5.smallText
+  h.record(st.pass ? 'pass' : 'fail', `${what}：首屏解释性小字 ≤${st.limit}`,
+    `首屏 ${st.firstScreen} 条（整页 ${st.page}；README 口径整页 ${st.raw.page}、首屏 ${st.raw.firstScreen}）${st.items.length ? `；例：${st.items.slice(0, 3).map((i) => `「${i.text}」`).join('')}` : ''}`)
+  const fb = v5.fBadges
+  h.record(fb.pass ? 'pass' : 'fail', `${what}：可见 F 角标为 0`, fb.count ? `${fb.count} 个（${formatFIds(fb.ids)}）@ ${fb.where.join('、')}` : '0 个')
+}
+
+/** /api/home/my-day 里 event 类原因（本周我的事件）的条数；接口读不到返回 null。 */
+export function myDayEventCount(myDay) {
+  if (!myDay) return null
+  const rows = Array.isArray(myDay.rows) ? myDay.rows : []
+  return rows.reduce((n, row) => n + (row?.reasons ?? []).filter((r) => r?.kind === 'event').length, 0)
+}
+
+async function usInstalled(h) {
+  const status = await h.apiJSON('/api/us/status')
+  return status?.installed === true
+}
+
+const V5_SCENARIOS = [
+  {
+    id: 'U1', suite: 'v5',
+    dims: ['A', 'B', 'C', 'F', 'H', 'I'],
+    title: '开盘前看隔夜和今天要关注什么',
+    phase: 'pre',
+    pass: '今日页首屏不滚动看到：隔夜美股一行、数据异常（有问题时）、有情况的自选和持仓、本周我的事件、重要资讯前 3 条；首屏解释性小字 ≤12 条；可见 F 角标 0 个',
+    async run(h) {
+      await h.goto('#/today')
+      await h.shot('first-screen')
+      // 1. 隔夜美股一行：插件没装时不适用；不在显示时段（美股收盘后到 A 股 09:30）记未观察。
+      if (!(await usInstalled(h))) h.record('info', '隔夜美股一行', '美股插件没装，这一行不出现是预期行为')
+      else {
+        const card = await h.find(OVERNIGHT, { timeout: 4000 })
+        const overnight = await h.apiJSON('/api/us/overnight')
+        if (!card) h.record(overnight?.show === false ? 'not-observed' : 'fail', '隔夜美股一行', overnight?.show === false ? '不在显示时段，需北京时间早上复跑' : `接口 show=${overnight?.show}，首页没有这一行`)
+        else {
+          const at = await inFirstScreen(h, card)
+          const box = await card.boundingBox().catch(() => null)
+          h.record(at.ok ? 'pass' : 'fail', '隔夜美股一行在首屏', `顶部 y=${at.top}，高 ${box ? Math.round(box.height) : '—'}px${box && box.height > 60 ? '（是一张卡，不是一行）' : ''}`)
+        }
+      }
+      // 2. 数据异常横幅（只在有问题时出现）
+      const anomalies = await anomalyCount(h)
+      const banner = await h.find(V5.dataBanner, { timeout: 1500 })
+      if (banner) {
+        const at = await inFirstScreen(h, banner)
+        h.record(anomalies === 0 ? 'fail' : at.ok ? 'pass' : 'fail', '数据异常横幅', `${anomalies === 0 ? '没有异常却出现了横幅' : `接口异常 ${anomalies ?? '未知'} 项`}；顶部 y=${at.top}`)
+      } else if (anomalies === 0) h.record('pass', '数据异常横幅', '当前没有异常，不占位')
+      else {
+        const card = await h.find(['[data-ux-block="data-status"]'], { timeout: 1000 })
+        h.record('not-live', '数据异常横幅（W1 DataBanner，W6 挂上）', `接口异常 ${anomalies ?? '未知'} 项；现状${card ? '是常驻的“数据状态”卡' : '没有横幅也没有数据状态卡'}`)
+      }
+      // 3–5. 有情况的自选和持仓、本周我的事件、重要资讯前 3 条。
+      // 本周事件（W6 约定）：/api/home/my-day 里有 event 类原因时 week-events 必须在首屏；没有事件时整块不渲染也算通过。
+      const events = myDayEventCount(await h.apiJSON('/api/home/my-day'))
+      for (const [label, sels] of [['有情况的自选和持仓（我的今天）', ['[data-ux-block="my-day"]']], ['本周我的事件', ['[data-ux-block="week-events"]']], ['重要资讯', ['[data-ux-block="important-news"]']]]) {
+        // 首屏找不到时整页滚一遍再找（下方区块可能是滚到才挂载），用来报告它在哪。
+        const block = (await h.find(sels, { timeout: 2500 })) ?? (await h.find(sels, { timeout: 2500, scroll: true }))
+        if (label === '本周我的事件' && events === 0) {
+          h.record(block ? 'info' : 'pass', '本周我的事件', `接口里本周没有事件（event 类原因 0 条）；${block ? '页面上仍有这一块' : '这一块不渲染'}`)
+          continue
+        }
+        if (!block) { h.record('fail', `${label}在首屏`, `整页都没有这一块${label === '本周我的事件' ? `（接口里 event 类原因 ${events ?? '未知'} 条）` : ''}`); continue }
+        const at = await inFirstScreen(h, block)
+        if (label === '重要资讯') {
+          const visible = await block.locator('[data-ux-block="news-item"], li').evaluateAll((els, vh) => els.filter((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom <= vh }).length, h.viewport.height).catch(() => 0)
+          h.record(at.ok && visible >= 3 ? 'pass' : 'fail', '重要资讯前 3 条在首屏', `顶部 y=${at.top}；首屏内露出 ${visible} 条`)
+          continue
+        }
+        h.record(at.ok ? 'pass' : 'fail', `${label}在首屏`, `顶部 y=${at.top}${label === '本周我的事件' ? `；接口里 event 类原因 ${events ?? '未知'} 条` : ''}`)
+      }
+      // 6–7. 首屏小字与 F 角标（check 会整页滚动一遍，所以放在首屏定位之后）
+      const result = await h.check('今日页整页')
+      recordV5Gates(h, result, '今日页')
+      await h.shot('full', { fullPage: true })
+    },
+  },
+  {
+    id: 'U2', suite: 'v5',
+    dims: ['A', 'B', 'G', 'H'],
+    title: '盘中盯自选和异动',
+    phase: 'intraday',
+    pass: 'A 股看盘左栏有情况的行带 ●，悬停能看原因；紧急资讯不遮挡逐笔和涨跌家数；告警触发出现在消息中心的“告警”标签（盘中做不到就标“未观察”）',
+    async run(h) {
+      await h.goto(`#/watch/stock/${h.code}`)
+      await h.shot('watch')
+      const list = await h.find(V5.marketList, { timeout: 3000 })
+      if (!list) {
+        const old = await h.find(['[data-ux-block="watchlist"]'], { timeout: 2000 })
+        h.record('not-live', '左栏有情况的行带 ●（W1 MarketList，W3 接 /api/home/my-day）', old ? '现状左栏是 watchlist，没有 ● 标记' : '左栏没找到')
+      } else {
+        const flagged = h.page.locator(`${MARKET_LIST_ROWS}:has([data-flag])`)
+        const n = await flagged.count()
+        if (!n) h.record('info', '左栏 ● 标记', '没有带 ● 的行（今天自选和持仓都没有情况时正常）')
+        else {
+          const dot = flagged.first().locator('[data-flag]').first()
+          await dot.hover().catch(() => {})
+          await h.page.waitForTimeout(400)
+          const tip = (await h.page.locator('[role=tooltip]:visible').first().innerText().catch(() => '')) || (await dot.getAttribute('title').catch(() => '')) || ''
+          h.record(tip ? 'pass' : 'fail', '悬停 ● 看原因', `${n} 行带 ●；悬停：${tip.replace(/\s+/g, ' ').slice(0, 80) || '没有原因'}`)
+          await h.shot('flag-tip')
+        }
+      }
+      const result = await h.check('A 股看盘')
+      const occ = result.v5?.occlusion
+      if (!occ?.observed) h.record('not-observed', '紧急资讯不遮挡逐笔和涨跌家数', '本次没有紧急资讯弹出')
+      else if (!occ.bar) h.record('not-live', '紧急资讯单行条（W2：notification + data-notify-placement="bar"）', '现状弹出的是右下角卡片，按卡片判遮挡')
+      if (occ?.observed) h.record(occ.hits.length ? 'fail' : 'pass', '紧急资讯不遮挡逐笔和涨跌家数', occ.hits.length ? occ.hits.map((x) => `${x.notice} 盖住 ${x.covered}`).join('；') : '弹出的通知没有压住受保护区域')
+      const alerts = await messageCenterAlerts(h)
+      h.record(alerts === 'ok' ? 'pass' : alerts === 'no-tab' ? 'fail' : 'not-live', '消息中心有“告警”标签（W2）', alerts === 'ok' ? '能切到告警标签' : alerts === 'no-tab' ? '消息中心没有告警标签' : '顶栏没有消息中心（现状是铃铛和单独的告警图标）')
+      h.record('not-observed', '告警触发出现在“告警”标签', marketPhase() === 'intraday' ? '需要有规则在盘中触发；脚本不造告警' : '不在交易时段，需盘中复跑')
+    },
+  },
+  {
+    id: 'U3', suite: 'v5',
+    dims: ['A', 'B', 'D', 'F'],
+    title: '看一只 A 股（盘面 + F10）',
+    phase: 'any',
+    pass: '⌘K 一步打开；下方面板可以拉到 440px，财务估值标签不滚动就能看到近 4 期；名称完整（“贵州茅台”加 XD 小标签）',
+    async run(h) {
+      await h.goto('#/today')
+      const pal = await paletteSearch(h, h.code)
+      if (!pal) h.record('fail', '⌘K 打开看盘', 'Ctrl+K 没有打开命令面板')
+      else {
+        await h.shot('palette')
+        await h.press('Enter', `回车打开 ${h.code}`)
+        const landed = await h.page.evaluate(() => location.hash)
+        h.record(landed.includes(h.code) ? 'pass' : 'fail', '⌘K 一步打开', `1 次快捷键 + 输入 + 回车，落在 ${landed}（首条：${(pal.options[0] ?? '').slice(0, 30)}）`)
+      }
+      if (!(await h.page.evaluate((code) => location.hash.includes(code), h.code))) await h.goto(`#/watch/stock/${h.code}`)
+      await h.shot('quote')
+      const bottom = await h.find(V5.terminalBottom, { timeout: 5000 })
+      if (!bottom) h.record('fail', '下方面板', '没找到下方资料面板')
+      else {
+        const before = Math.round((await bottom.boundingBox())?.height ?? 0)
+        const handle = await h.find(V5.bottomResize, { timeout: 1500 })
+        if (!handle) h.record('not-live', '下方面板拉到 440px（W1 TerminalLayout，W3 使用）', `现在 ${before}px，没有拖拽手柄`)
+        else {
+          await handle.focus().catch(() => {})
+          for (let i = 0; i < 30; i++) await h.page.keyboard.press('ArrowUp')
+          await h.page.waitForTimeout(500)
+          const after = Math.round((await bottom.boundingBox())?.height ?? 0)
+          h.record(after >= 430 ? 'pass' : 'fail', '下方面板拉到 440px', `${before}px → ${after}px（键盘 ↑ 30 次）`)
+        }
+        const tab = await h.find(['[role=tab]:has-text("财务估值")'], { timeout: 1500 })
+        const fallback = tab ? null : await h.find(['[data-ux-block="detail-tabs"] [role=tab]:has-text("财务")', '[data-ux-block="detail-tabs"] button:has-text("财务")'], { timeout: 1500 })
+        if (!tab) h.record('not-live', '“财务估值”合并标签（W3）', fallback ? '现状是单独的“财务”标签，按它观测近几期' : '没有财务相关标签')
+        const target = tab || fallback
+        if (target) {
+          await h.click(target, `切到“${tab ? '财务估值' : '财务'}”`)
+          await h.page.waitForTimeout(800)
+          const periods = await bottom.evaluate((root, source) => {
+            const box = root.getBoundingClientRect()
+            const re = new RegExp(source, 'g')
+            const seen = new Set()
+            for (const el of Array.from(root.querySelectorAll('th,td,span,div'))) {
+              if (el.children.length) continue
+              const r = el.getBoundingClientRect()
+              if (r.height === 0 || r.top < box.top || r.bottom > box.bottom || r.left < box.left || r.right > box.right) continue
+              for (const m of (el.textContent || '').matchAll(re)) seen.add(m[0].replace(/\s+/g, ''))
+            }
+            return Array.from(seen)
+          }, PERIOD.source).catch(() => [])
+          h.record(periods.length >= 4 ? 'pass' : 'fail', '财务不滚动看到近 4 期', `面板可见区域内 ${periods.length} 期：${periods.slice(0, 6).join('、') || '无'}`)
+          await h.shot('finance', { locator: bottom })
+        }
+      }
+      const head = await h.find(['[data-ux-block="quote-head"]'], { timeout: 3000 })
+      if (head) {
+        const text = (await head.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+        const glued = /(?:^|\s)(XD|XR|DR)\p{Script=Han}/u.test(text)
+        const tagged = await head.locator('[data-ux-block="sec-prefix"]').count().catch(() => 0)
+        h.record(glued ? 'fail' : 'pass', '名称完整（XD 等前缀拆成小标签）', `报价头：「${text.slice(0, 40)}」${glued ? '，前缀和名称连在一起' : ''}${tagged ? `，前缀小标签 ${tagged} 个` : ''}`)
+      }
+      await h.check('A 股看盘（个股）')
+    },
+  },
+  {
+    id: 'U4', suite: 'v5',
+    dims: ['A', 'B', 'D', 'F', 'H'],
+    title: '看一只美股',
+    phase: 'any',
+    pass: '顶栏点 1 次就进美股页；⌘K 输入“美股”时第一条是页面；布局和 A 股一致；右栏没有规则说明墙；插件卡上有“打开美股看盘”',
+    async run(h) {
+      if (!(await usInstalled(h))) {
+        h.record('info', '美股插件', '没装：U4 不适用（入口不出现是预期行为，见 S22）')
+        return
+      }
+      await h.goto('#/today')
+      const entry = await h.find(NAV_LINK('美股'), { timeout: 2500 })
+      if (!entry) h.record('not-live', '顶栏市场组“美股”（W2）', '顶栏没有“美股”')
+      else {
+        await h.click(entry, '点顶栏“美股”')
+        const landed = await h.page.evaluate(() => location.hash)
+        h.record(/^#\/us(?:$|[/?])/.test(landed) ? 'pass' : 'fail', '顶栏 1 次点击进美股页', `落在 ${landed}`)
+      }
+      const pal = await paletteSearch(h, '美股')
+      if (pal) {
+        const top = pal.options[0] ?? ''
+        const isPage = /页面|美股看盘|^美股(?:\s|$)/.test(top) && !/设置|\d{6}/.test(top)
+        h.record(isPage ? 'pass' : 'fail', '⌘K 输入“美股”第一条是页面', `首条「${top.slice(0, 40) || '暂无匹配结果'}」；其后：${pal.options.slice(1, 3).map((o) => o.slice(0, 20)).join(' / ')}`)
+        await h.shot('palette')
+        await h.page.keyboard.press('Escape')
+      } else h.record('fail', '⌘K 输入“美股”', 'Ctrl+K 没有打开命令面板')
+      const page = await h.gotoFeature('#/us', V5.usPage, '美股页 #/us（W2 页面壳，W4 三栏）')
+      if (!page) {
+        h.record('not-live', '美股页 #/us', '按现状打开 #/watch?kind=us 观测')
+        await h.goto('#/watch?kind=us&code=QQQ')
+        await h.find(['[data-ux-block="us-watch"]'], { timeout: 8000 })
+      }
+      await h.shot('us')
+      const terminal = await h.find(V5.terminal, { timeout: 1500 })
+      h.record(terminal ? 'pass' : 'not-live', '布局和 A 股一致（TerminalLayout 三栏）', terminal ? '用了 TerminalLayout' : '没有 TerminalLayout（W4）')
+      const rules = await h.find(['[data-ux-block="us-security"]'], { timeout: 1500 })
+      if (rules) {
+        const text = (await rules.innerText().catch(() => '')).replace(/\s+/g, ' ')
+        h.record(/LULD|PDT|熔断|交易时段/.test(text) ? 'fail' : 'pass', '右栏没有规则说明墙', `右栏“今天与规则”${text.length} 字：${text.slice(0, 80)}`)
+      } else h.record('pass', '右栏没有规则说明墙', '没有 us-security 规则栏')
+      await h.check('美股页')
+      await h.goto('#/system/plugins')
+      const card = h.page.locator('[data-ux-block="plugin-market"] .panel, [data-ux-block="plugin-card"]').filter({ hasText: '美股' }).first()
+      const open = card.locator(':is(a,button):has-text("打开美股看盘")').first()
+      const has = (await card.count()) > 0 && (await open.count()) > 0
+      h.record(has ? 'pass' : 'not-live', '插件卡上有“打开美股看盘”（W10）', has ? '有' : '插件卡上没有这个按钮')
+    },
+  },
+  {
+    id: 'U5', suite: 'v5',
+    dims: ['A', 'D', 'H'],
+    title: '看一个加密币，并新增一个',
+    phase: 'any',
+    pass: '左栏点 1 次切换；在左栏搜索 DOGE，★ 后出现在列表里并开始回填；全程不用打开抽屉',
+    async run(h) {
+      const root = await h.gotoFeature('#/markets/crypto', ['[data-ux-block="crypto"]', '[data-ux-block="crypto-archive"]', '[data-ux-block="crypto-setup"]', 'main section'], '加密行情页')
+      if (!root) return
+      await h.shot('crypto')
+      const list = await h.find(V5.marketList, { timeout: 2500 })
+      if (!list) {
+        h.record('not-live', '左栏交易对列表（W5）', '现状交易对在顶部切换，增删要开“交易所与代理”抽屉改逗号文本')
+      } else {
+        const rows = h.page.locator(MARKET_LIST_ROWS)
+        if ((await rows.count()) >= 2) {
+          const before = await h.page.evaluate(() => location.hash)
+          await h.click(rows.nth(1), '点左栏第二个交易对')
+          const after = await h.page.evaluate(() => location.hash)
+          h.record(after !== before ? 'pass' : 'fail', '左栏点 1 次切换', `${before} → ${after}`)
+        } else h.record('info', '左栏点 1 次切换', '列表不足 2 行')
+        const search = list.locator('input').first()
+        if (await search.count()) {
+          await search.fill('DOGE')
+          await h.page.waitForTimeout(1500)
+          await h.settle(6000)
+          const hit = await list.getByText(/DOGE/).first().isVisible().catch(() => false)
+          h.record(hit ? 'pass' : 'fail', '左栏搜索 DOGE', hit ? '有结果' : '没有 DOGE')
+          await h.shot('search-doge')
+          h.record('not-observed', '★ 后出现在列表里并开始回填', '★ 会写 crypto.symbols，脚本不点；在临时实例上手工验证')
+          await search.fill('')
+        } else h.record('fail', '左栏搜索框', '列表里没有搜索框')
+      }
+      const drawer = await h.find(['[data-ux-block="crypto-drawer"]'], { timeout: 800 })
+      h.record(drawer ? 'fail' : 'pass', '全程不用打开抽屉', drawer ? '抽屉是打开的' : '没打开抽屉')
+      await h.check('加密行情')
+    },
+  },
+  {
+    id: 'U6', suite: 'v5',
+    dims: ['A', 'C', 'E', 'F'],
+    title: '找机会选股',
+    phase: 'post',
+    pass: '点方案标签后结果表在首屏；每个方案只显示一个战绩徽章；列名缩写可以悬停',
+    async run(h) {
+      await h.goto('#/screener')
+      const presets = h.page.locator('[data-ux-block="preset"]')
+      const n = await presets.count()
+      if (!n) { h.record('fail', '方案标签', '没有 data-ux-block=preset'); return }
+      const chips = await presets.evaluateAll((els) => els.map((el) => el.querySelectorAll('[data-ux-block="track-record"]').length))
+      const words = await presets.evaluateAll((els) => els.map((el) => (el.innerText.match(/回测|上线|年化|超额|样本/g) ?? []).length))
+      // v6 W3 的徽章是“回测超额 +x% · 上线 n/30”，一个徽章本身就有 3 个战绩字样（回测、超额、上线）。
+      h.record(chips.every((c) => c <= 1) && words.every((c) => c <= 3) ? 'pass' : 'fail', '每个方案只显示一个战绩徽章', `${n} 个方案；战绩组件 ${chips.join('/')} 个；战绩字样 ${words.join('/')} 处`)
+      const badge = (await presets.first().locator('[data-ux-block="track-record"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      const wording = badgeWording(badge)
+      h.record(wording === 'v6' ? 'pass' : wording === 'v5' ? 'not-live' : 'info', '徽章把回测数字写成“回测超额”（v6 W3）', badge ? `「${badge}」：${BADGE_NOTE[wording]}` : '第一个方案没有徽章')
+      await h.click(presets.first(), '点第一个方案')
+      const table = await h.find(['[data-ux-block="screener-result"] table', 'main table'], { timeout: 8000 })
+      if (!table) h.record('fail', '结果表在首屏', '没有结果表')
+      else {
+        const at = await inFirstScreen(h, table)
+        h.record(at.ok ? 'pass' : 'fail', '结果表在首屏', `结果表顶部 y=${at.top}`)
+        const heads = await table.locator('thead th').evaluateAll((ths) => ths.map((th) => ({ text: th.innerText.replace(/\s+/g, ' ').trim(), term: !!th.querySelector('[tabindex="0"][aria-label],[aria-describedby],[data-term],abbr[title]') || !!th.getAttribute('title') })))
+        const abbr = heads.filter((x) => /[A-Z]{2,}|（|\(/.test(x.text))
+        h.record(abbr.length && abbr.every((x) => x.term) ? 'pass' : abbr.length ? 'fail' : 'info', '列名缩写可以悬停', abbr.length ? abbr.map((x) => `${x.text}${x.term ? '✓' : '✗'}`).join(' ') : '没有缩写列名')
+      }
+      await h.shot('result')
+      await h.check('选股结果')
+    },
+  },
+  {
+    id: 'U7', suite: 'v5',
+    dims: ['A', 'B', 'E', 'F'],
+    title: '复盘战绩（v6 起是“信号表现”）',
+    phase: 'post',
+    pass: '回测和上线分两组列，一格一个来源；上线没攒够写“积累中 n/30”，不写“样本不足”；表头吸顶；“怎么用”只在 L3 抽屉里；没有“值得信 / 待观察 / 不建议参考”',
+    async run(h) {
+      // v6 W0 重写：v5 的“信号战绩”一格只放一个值（有回测取回测）；v6 W3 改成“历史回测 ｜ 上线以来”两组列（6.4 节）。
+      await h.goto('#/strategy/signals')
+      await h.shot('signals')
+      const table = await h.find(['[data-ux-block="signal-table"] table', 'main table'], { timeout: 8000 })
+      if (!table) { h.record('fail', '信号表', '没有表格'); return }
+      const stats = await table.evaluate((t) => {
+        const cells = Array.from(t.querySelectorAll('tbody td'))
+        const tagged = t.querySelectorAll('[data-evidence="backtest"],[data-evidence="live"]').length
+        const mixed = cells.filter((td) => (td.querySelector('[data-evidence="backtest"]') && td.querySelector('[data-evidence="live"]')) || (/回测/.test(td.innerText) && /上线/.test(td.innerText))).length
+        const sticky = Array.from(t.querySelectorAll('thead th, thead')).some((el) => getComputedStyle(el).position === 'sticky')
+        const head = (t.tHead ? t.tHead.innerText : '').replace(/\s+/g, ' ')
+        return { cells: cells.length, tagged, mixed, sticky, head }
+      })
+      const twoGroups = /历史回测/.test(stats.head) && /上线以来/.test(stats.head)
+      if (!stats.tagged && !twoGroups) h.record('not-live', '回测、上线分两组列（v6 W3）', `表头「${stats.head.slice(0, 80)}」`)
+      else h.record(twoGroups ? 'pass' : 'fail', '回测、上线分两组列', `表头「${stats.head.slice(0, 80)}」；带来源标签的数字 ${stats.tagged} 个`)
+      h.record(stats.mixed ? 'fail' : 'pass', '一格一个来源', `${stats.cells} 格里 ${stats.mixed} 格同时有回测和上线`)
+      const main = await h.page.locator('main').innerText().catch(() => '')
+      const insufficient = (main.match(/样本不足/g) ?? []).length
+      const progress = (main.match(/积累中\s*\d{1,3}\s*\/\s*30|\b\d{1,3}\s*\/\s*30\b/g) ?? []).length
+      h.record(insufficient ? 'fail' : 'pass', '没攒够写“积累中 n/30”，不写“样本不足”', `“样本不足”${insufficient} 处；“n/30”进度 ${progress} 处`)
+      h.record(stats.sticky ? 'pass' : 'fail', '表头吸顶', stats.sticky ? '表头 position: sticky' : '表头不吸顶')
+      const howto = await h.textVisible(/怎么用这张表|怎么用/)
+      h.record(howto ? 'fail' : 'pass', '“怎么用”只在 L3 抽屉里', howto ? '页面上常驻“怎么用”说明' : '页面上没有常驻')
+      const result = await h.check('信号表现')
+      recordV5Gates(h, result, '信号表现')
+      recordV6Gates(h, result, '信号表现')
+    },
+  },
+  {
+    id: 'U8', suite: 'v5',
+    dims: ['A', 'B', 'C', 'D', 'H'],
+    title: '看数据对不对',
+    phase: 'any',
+    pass: '状态胶囊显示异常数；首页横幅能“修复全部”；数据健康页首屏是异常表，没有日志墙（数值本身对不对由 D 包验收）',
+    async run(h) {
+      const anomalies = await anomalyCount(h)
+      await h.goto('#/today')
+      const capsule = await h.find(V5.statusCapsule, { timeout: 2000 })
+      if (!capsule) {
+        const dot = await h.find(HEALTH_DOT, { timeout: 1500 })
+        h.record('not-live', '状态胶囊显示异常数（W2）', `接口异常 ${anomalies ?? '未知'} 项；现状${dot ? `是数据状态点（${(await dot.getAttribute('data-status')) || '—'}）` : '顶栏没有数据状态'}`)
+      } else {
+        const text = (await capsule.innerText().catch(() => '')).replace(/\s+/g, ' ')
+        const shows = /\d+\s*异常/.test(text)
+        h.record(anomalies ? (shows ? 'pass' : 'fail') : (shows ? 'fail' : 'pass'), '状态胶囊显示异常数', `胶囊「${text.slice(0, 30)}」；接口异常 ${anomalies ?? '未知'} 项`)
+      }
+      const fixAll = await h.find(['[data-ux-block="data-banner"] button:has-text("修复全部")', 'main button:has-text("修复全部")'], { timeout: 1500 })
+      if (fixAll) h.record('pass', '首页横幅能“修复全部”', '找到（脚本不点：会按顺序调修复接口）')
+      else if (anomalies === 0) h.record('info', '首页横幅能“修复全部”', '当前没有异常，横幅不出现')
+      else h.record('not-live', '首页横幅能“修复全部”（W1 DataBanner，W6 挂上）', `接口异常 ${anomalies ?? '未知'} 项，首页没有“修复全部”`)
+      await h.goto('#/system/data')
+      await h.page.waitForFunction(() => !/正在检查各项数据/.test(document.body.innerText), null, { timeout: 30000 }).catch(() => {})
+      await h.settle()
+      await h.shot('data-page')
+      const table = await h.find(['[data-ux-block="anomaly-table"]', 'main table'], { timeout: 3000 })
+      const at = table ? await inFirstScreen(h, table) : { ok: false, top: null }
+      h.record(at.ok ? 'pass' : 'fail', '数据健康页首屏是异常表', table ? `第一张表顶部 y=${at.top}` : '首屏没有表格')
+      const logWall = await h.page.evaluate((vh) => Array.from(document.querySelectorAll('main pre, main [data-ux-block="job-log"]')).filter((el) => { const r = el.getBoundingClientRect(); return r.height > 80 && r.top < vh && r.bottom > 0 }).length, h.viewport.height)
+      h.record(logWall ? 'fail' : 'pass', '首屏没有日志墙', logWall ? `首屏有 ${logWall} 块日志` : '没有')
+      const result = await h.check('数据健康页')
+      recordV5Gates(h, result, '数据健康页')
+    },
+  },
+  {
+    id: 'U9', suite: 'v5',
+    dims: ['A', 'D', 'H'],
+    title: '装插件后找到它的功能',
+    phase: 'any',
+    pass: '装好后卡片上有“打开 …”主按钮，点 1 次直达',
+    async run(h) {
+      await h.goto('#/system/plugins')
+      await h.shot('plugins')
+      const plugins = await h.apiJSON('/api/plugins')
+      const installed = (plugins?.items ?? []).filter((p) => p.installed)
+      h.record('info', '已装插件', installed.map((p) => `${p.name}${p.enabled === false ? '（停用）' : ''}`).join('、') || '没有')
+      const open = h.page.locator('main :is(a,button)').filter({ hasText: /^\s*打开\s*\S+/ })
+      const n = await open.count()
+      if (!n) { h.record('not-live', '插件卡“打开 …”主按钮（W10）', `已装 ${installed.length} 个插件，卡片上都没有“打开 …”按钮`); return }
+      const label = (await open.first().innerText().catch(() => '')).trim()
+      await h.click(open.first(), `点“${label}”`)
+      const landed = await h.page.evaluate(() => location.hash)
+      h.record(/^#\/system\/plugins/.test(landed) ? 'fail' : 'pass', '点 1 次直达', `“${label}”→ ${landed}`)
+      await h.shot('target')
+    },
+  },
+  {
+    id: 'U10', suite: 'v5',
+    dims: ['A', 'C', 'D'],
+    title: '改一个设置',
+    phase: 'any',
+    pass: '保持 4 分以上；说明一行；设置项搜索可用',
+    async run(h) {
+      await h.goto('#/system/settings')
+      await h.shot('settings')
+      const descs = await h.page.locator('.setting-row-desc, [data-setting-desc]').evaluateAll((els) => els.filter((el) => el.getClientRects().length).map((el) => {
+        const lh = parseFloat(getComputedStyle(el).lineHeight) || 18
+        return { len: el.innerText.replace(/\s+/g, '').length, lines: Math.round(el.getBoundingClientRect().height / lh) }
+      }))
+      const over = descs.filter((d) => d.len > 20 || d.lines > 1)
+      h.record(descs.length && !over.length ? 'pass' : descs.length ? 'fail' : 'info', '说明一行（≤20 字）', `当前分组 ${descs.length} 条说明，${over.length} 条超过 20 字或不止一行`)
+      const search = await h.find(['[data-ux-block="settings-search"] input', 'main input[type=search]', 'main input[placeholder*="搜索设置"]'], { timeout: 1500 })
+      if (!search) h.record('not-live', '设置项搜索', '设置页没有搜索框（⌘K 可以搜设置项，见 S19）')
+      else {
+        // 现状（v4 P7）是带下拉结果的搜索框（combobox → listbox）；也认直接筛掉设置行的做法。
+        const before = await h.page.locator('[data-setting-key]').count()
+        await search.fill('通知')
+        await h.page.waitForTimeout(800)
+        const after = await h.page.locator('[data-setting-key]:visible').count()
+        const options = await h.page.locator('[role=listbox] [role=option]:visible').count()
+        h.record(options > 0 || (after > 0 && after < before) ? 'pass' : 'fail', '设置项搜索可用', `搜“通知”：下拉结果 ${options} 条；设置行 ${before} → ${after}`)
+        await h.shot('settings-search')
+        await search.fill('')
+      }
+      const result = await h.check('系统设置')
+      recordV5Gates(h, result, '系统设置')
+    },
+  },
+  {
+    id: 'U11', suite: 'v5',
+    dims: ['A', 'B', 'D', 'F'],
+    title: '模拟下单 / 按建议调仓',
+    phase: 'post',
+    pass: '保持 4 分以上；按钮文字带“模拟”；风控拦截原因就地显示',
+    async run(h) {
+      await h.goto(`#/watch/stock/${h.code}`)
+      const quick = await h.find(['[data-ux-block="quick-order"]', 'section[aria-label="快捷模拟下单"]'], { timeout: 6000 })
+      if (!quick) h.record('fail', '看盘快捷模拟下单', '右栏没有快捷下单')
+      else {
+        // 收起时先展开（只是界面开合，不下单）；方向切换（买入 / 卖出分段）不算下单按钮。
+        // 悬浮通知可能压在这块上面（看盘页右下角的“还有 N 条通知”），直接触发按钮的 click，不靠鼠标坐标。
+        const expand = quick.locator('button[aria-expanded="false"]').filter({ hasText: '展开' }).first()
+        if (await expand.isVisible().catch(() => false)) {
+          await expand.evaluate((el) => el.click()).catch(() => {})
+          await h.page.waitForTimeout(1000)
+          h.note('展开快捷下单（只展开，不下单）')
+        }
+        const texts = await quick.locator('button').evaluateAll((els) => els
+          .filter((el) => el.getClientRects().length && !el.closest('.seg,[role=radiogroup]') && !el.classList.contains('qo-sum') && !el.hasAttribute('aria-pressed') && !el.hasAttribute('aria-expanded'))
+          .map((el) => el.innerText.replace(/\s+/g, ' ').trim()).filter((t) => /买|卖|下单|提交/.test(t)))
+        h.record(texts.length && texts.every((t) => /模拟/.test(t)) ? 'pass' : texts.length ? 'fail' : 'info', '下单按钮文字带“模拟”', texts.join('、') || `没有下单按钮（${(await quick.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 60)}）`)
+        await h.shot('quick-order', { locator: quick })
+      }
+      await h.goto('#/portfolio')
+      await h.shot('portfolio')
+      const rebalance = await h.find(['[data-ux-block="rebalance"]', 'main button:has-text("调仓")', 'main a:has-text("调仓")'], { timeout: 4000 })
+      if (rebalance) {
+        const text = (await rebalance.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+        h.record(/模拟/.test(text) ? 'pass' : 'fail', '调仓入口文字带“模拟”', `「${text.slice(0, 30)}」`)
+      } else h.record('info', '调仓入口', '持仓页没找到调仓入口')
+      h.record('not-observed', '风控拦截原因就地显示', '脚本不下单；在临时实例上手工构造一笔会被拦截的模拟单验证')
+      const result = await h.check('持仓页')
+      recordV5Gates(h, result, '持仓页')
+      const canvas = result.v5?.nameCode?.canvas ?? []
+      h.record(canvas.length ? 'fail' : 'pass', '图表坐标轴名称 + 代码（持仓收益归因纵轴）', canvas.length ? canvas.map((c) => `「${c.where}」只有代码 ${c.codes.join('、')}`).join('；') : `${result.v5?.nameCode?.charts ?? 0} 张图没有只写代码的坐标轴`)
+    },
+  },
+  {
+    id: 'U12', suite: 'v5',
+    dims: ['A', 'D', 'G', 'H'],
+    title: '设价格告警，事后查看',
+    phase: 'intraday',
+    pass: '看盘页可以就地设；触发记录在消息中心“告警”标签；顶栏不再有单独的闹钟图标',
+    async run(h) {
+      await h.goto(`#/watch/stock/${h.code}`)
+      const inPlace = await h.find(['[data-ux-block="price-alert"]', 'main button:has-text("告警")', 'main button:has-text("提醒")', 'main [aria-label*="告警"]', 'main [aria-label*="价格提醒"]'], { timeout: 3000 })
+      h.record(inPlace ? 'pass' : 'fail', '看盘页可以就地设告警', inPlace ? `入口「${((await inPlace.innerText().catch(() => '')) || (await inPlace.getAttribute('aria-label')) || '').replace(/\s+/g, ' ').slice(0, 20)}」` : '看盘页没有告警入口')
+      // 消息中心本身（W2：资讯与告警合在一起）不算单独的闹钟图标。
+      const alarm = await h.page.locator('header :is(button,a)').evaluateAll((els) => els.filter((el) => {
+        const label = `${el.getAttribute('aria-label') ?? ''}${el.getAttribute('title') ?? ''}`
+        return el.getClientRects().length && /告警|闹钟|盯盘/.test(label) && !/^消息中心/.test(label) && !el.closest('[data-ux-block="message-center"]')
+      }).map((el) => el.getAttribute('aria-label') || el.getAttribute('title')))
+      h.record(alarm.length ? 'fail' : 'pass', '顶栏没有单独的闹钟图标', alarm.length ? `顶栏有：${alarm.join('、')}` : '没有')
+      const alerts = await messageCenterAlerts(h)
+      h.record(alerts === 'ok' ? 'pass' : alerts === 'no-tab' ? 'fail' : 'not-live', '触发记录在消息中心“告警”标签（W2）', alerts === 'ok' ? '有告警标签' : alerts === 'no-tab' ? '消息中心没有告警标签' : '顶栏没有消息中心')
+      h.record('not-observed', '盘中触发后在“告警”标签看到记录', '脚本不新建告警（会写入）；需盘中在临时实例上验证')
+    },
+  },
+  {
+    id: 'U13', suite: 'v5',
+    dims: ['A', 'B', 'C', 'H', 'I'],
+    title: '看估值与温度，并问 AI 一个问题',
+    phase: 'any',
+    pass: '估值页首屏只有一处缺数据警告，不出现“—°”；“历史”标签可以看到股债利差历史；问 AI 抽屉可以全屏并看到历史会话；没配模型时只有一行引导',
+    async run(h) {
+      await h.goto('#/research/valuation')
+      await h.shot('valuation')
+      const warns = await h.page.evaluate((vh) => {
+        const re = /缺数据|暂时算不出|数据缺失|没有更新|未更新|数据不全|过期/
+        const els = Array.from(document.querySelectorAll('main [role=alert], main [data-state="stale"], main [data-state="insufficient"], main .notice, main p, main div'))
+        const hits = els.filter((el) => {
+          const r = el.getBoundingClientRect()
+          if (r.height === 0 || r.top >= vh || r.bottom <= 0) return false
+          const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join('')
+          return re.test(own) || (el.matches('[role=alert],[data-state],.notice') && re.test(el.innerText))
+        })
+        return hits.filter((el) => !hits.some((other) => other !== el && other.contains(el))).map((el) => el.innerText.replace(/\s+/g, ' ').slice(0, 40))
+      }, h.viewport.height)
+      h.record(warns.length <= 1 ? 'pass' : 'fail', '首屏只有一处缺数据警告', `${warns.length} 处${warns.length ? `：${warns.slice(0, 3).map((w) => `「${w}」`).join('')}` : ''}`)
+      const dashDeg = await h.textVisible(/—\s*°/)
+      h.record(dashDeg ? 'fail' : 'pass', '不出现“—°”', dashDeg ? '页面上有“—°”' : '没有')
+      const result = await h.check('估值与温度计')
+      recordV5Gates(h, result, '估值与温度计')
+      await h.page.evaluate(() => window.scrollTo(0, 0))
+      const tab = await h.find(['main [role=tab]:has-text("历史")'], { timeout: 1500 })
+      if (!tab) h.record('not-live', '“历史”标签（W9）', '估值页没有“历史”标签；现状在 #/research/history')
+      else {
+        await h.click(tab, '切到“历史”')
+        const erp = await h.textVisible(/股债利差|ERP/)
+        h.record(erp ? 'pass' : 'fail', '“历史”标签看到股债利差历史', erp ? '有' : '没有股债利差')
+        await h.shot('history')
+      }
+      const ai = await h.apiJSON('/api/ai/config')
+      const configured = ai?.effectiveConfigured === true
+      if (!configured) h.markStatus('no-model', '未配置模型：抽屉按“一行引导”验收')
+      const btn = await h.find(['header button[aria-label^="问 AI"]', 'header button:has-text("问 AI")'], { timeout: 2000 })
+      if (!btn) { h.record('fail', '问 AI 抽屉', '顶栏没有“问 AI”'); return }
+      await h.click(btn, '点顶栏“问 AI”')
+      const drawer = await h.find(['[data-ux-block="ai-drawer"]'], { timeout: 3000 })
+      if (!drawer) { h.record('fail', '问 AI 抽屉', '点了没有打开'); return }
+      await h.shot('ai-drawer')
+      const full = await h.find(V5.aiFullscreen, { timeout: 1000 })
+      const fullHref = full ? await full.getAttribute('href').catch(() => null) : null
+      // 现状的“全屏”是跳到 AI 工作台页（#/research/ai）的链接，不是抽屉自己的全屏模式。
+      h.record(full && !fullHref ? 'pass' : full ? 'not-live' : 'not-live', '抽屉可以全屏（W9）', full ? (fullHref ? `“全屏”是跳到 ${fullHref} 的链接，抽屉本身不能全屏` : '有全屏按钮') : '没有全屏按钮')
+      const text = (await drawer.innerText().catch(() => '')).replace(/\s+/g, ' ')
+      const history = /历史会话|最近对话|历史对话/.test(text)
+      h.record(history ? 'pass' : 'not-live', '抽屉里看到历史会话（W9）', history ? '有' : '抽屉里没有历史会话')
+      if (!configured) {
+        const cards = await drawer.locator('article, .panel').count()
+        h.record(cards <= 1 ? 'pass' : 'fail', '没配模型时只有一行引导', `抽屉里 ${cards} 张卡片：${text.slice(0, 80)}`)
+      } else h.record('not-observed', '没配模型时只有一行引导', '实例已配置模型')
+      await h.page.keyboard.press('Escape')
+    },
+  },
+  {
+    id: 'CENSUS', suite: 'v5',
+    dims: ['B', 'C', 'F'],
+    title: '全站普查：每页解释性小字、F 角标与 7.2 节其余检查',
+    phase: 'any',
+    pass: '每页首屏解释性小字 ≤12（数据健康页 ≤10）；可见 F 角标 0；名称 + 代码、满屏 0 和 —、空状态、二级导航、顶栏全部通过',
+    async run(h) {
+      await h.goto('#/today')
+      const modules = await h.apiJSON('/api/modules')
+      const usOn = await usInstalled(h)
+      const bars = await h.topBar([[1280, 800]], { us: usOn, crypto: moduleOn(modules, 'crypto') })
+      for (const bar of bars) {
+        if (bar.notLive?.length) h.record('not-live', `顶栏 v5 结构（W2 标记 ${bar.notLive.join('、')}）`, `${bar.width} 宽：按现状结构量，文字项 ${bar.nav?.length ?? 0}、右侧控件 ${bar.controls?.length ?? 0}`)
+        else h.record(bar.pass ? 'pass' : 'fail', `顶栏（${bar.width} 宽）`, bar.findings?.join('；') || '符合 5.1、5.2 节')
+      }
+      for (const page of CENSUS_PAGES) {
+        if (page.module && !moduleOn(modules, page.module)) { h.record('info', page.label, `模块 ${page.module} 未开启，跳过`); continue }
+        const landed = await h.goto(page.hash)
+        const base = page.hash.split('?')[0]
+        if (!(landed === base || landed.startsWith(`${base}/`) || landed.startsWith(`${base}?`))) {
+          h.record(page.v5 || page.v6 ? 'not-live' : page.legacy ? 'info' : 'fail', page.label, `打开 ${page.hash}，实际落在 ${landed || '（空）'}${page.legacy ? '（旧地址已跳转）' : ''}`)
+          continue
+        }
+        if (page.root && !(await h.find([page.root], { timeout: 3000 }))) {
+          h.record('not-live', page.label, `打开 ${page.hash}，没有 ${page.root}`)
+          continue
+        }
+        if (page.wait) {
+          await h.page.waitForFunction((src) => !new RegExp(src).test(document.body.innerText), page.wait, { timeout: 60000 }).catch(() => {})
+          await h.settle()
+        }
+        await h.shot(page.key)
+        const result = await h.check(page.label)
+        const v5 = result.v5
+        if (!v5) { h.record('info', page.label, 'v5 提取失败'); continue }
+        h.record(v5.smallText.pass && v5.fBadges.pass ? 'pass' : 'fail', page.label,
+          `首屏解释性小字 ${v5.smallText.firstScreen}/${v5.smallText.limit}，F 角标 ${v5.fBadges.count}${v5.fBadges.ids.length ? `（${formatFIds(v5.fBadges.ids)}）` : ''}`)
+      }
+    },
+  },
+]
+
+/**
+ * 全站普查的页面。v5 新路由标 v5: true、v6 新页面标 v6: true：没上线时记“未上线”（v6 页面另用 root 判断，
+ * 因为 #/portfolio?tab=… 在分段上线前也会停在原地址）；legacy: true 的旧地址被跳走时只记“观测”。module：对应模块关闭时跳过。
+ */
+export const CENSUS_PAGES = [
+  { key: 'today', label: '今日', hash: '#/today' },
+  { key: 'watch', label: 'A 股看盘', hash: '#/watch/stock/600519' },
+  { key: 'us', label: '美股', hash: '#/us', v5: true },
+  { key: 'crypto', label: '加密行情', hash: '#/markets/crypto', module: 'crypto' },
+  { key: 'predict', label: 'Polymarket', hash: '#/markets/predict', module: 'predict' },
+  { key: 'cloud', label: '云图', hash: '#/cloud' },
+  { key: 'screener', label: '选股', hash: '#/screener' },
+  { key: 'news', label: '资讯', hash: '#/news' },
+  { key: 'calendar', label: '事件日历', hash: '#/news?tab=calendar' }, // v5 W11：旧地址 #/portfolio/calendar 跳到这里
+  { key: 'signals', label: '信号表现', hash: '#/strategy/signals' }, // v6 W3 改名（v5 叫“信号战绩”）
+  { key: 'library', label: '策略库', hash: '#/strategy/library', v6: true, root: '[data-ux-block="strategy-library"]' },
+  { key: 'backtest', label: '策略回测（v5 旧页）', hash: '#/strategy/backtest', legacy: true }, // v6 W7 起跳到策略库
+  { key: 'portfolio', label: '持仓', hash: '#/portfolio' },
+  { key: 'follow', label: '持仓 · 策略跟踪', hash: '#/portfolio?tab=follow', v6: true, root: '[data-ux-block="strategy-bindings"]' },
+  { key: 'review', label: '持仓 · 复盘', hash: '#/portfolio?tab=review', v6: true, root: '[data-ux-block="review-curve"]' },
+  { key: 'plans', label: '目标组合与定投', hash: '#/portfolio/plans' },
+  { key: 'valuation', label: '估值与温度计', hash: '#/research/valuation' },
+  { key: 'history', label: '估值与历史', hash: '#/research/valuation?tab=history' }, // v5 W11：旧地址 #/research/history 跳到这里
+  { key: 'factors', label: '因子研究', hash: '#/research/factors', wait: '因子研究计算中' },
+  { key: 'notes', label: '研究笔记', hash: '#/research/notes' },
+  { key: 'data', label: '数据健康', hash: '#/system/data', wait: '正在检查各项数据' },
+  { key: 'plugins', label: '插件', hash: '#/system/plugins' },
+  { key: 'settings', label: '系统设置', hash: '#/system/settings' },
+]
+
+/** /api/modules 里某个模块是否开启（读不到时按开启算，让页面自己说明）。 */
+export function moduleOn(modules, key) {
+  if (!modules) return true
+  const list = Array.isArray(modules) ? modules : modules.modules ?? modules.items ?? null
+  if (Array.isArray(list)) {
+    const m = list.find((x) => x?.key === key || x?.name === key || x?.id === key)
+    return m ? m.enabled !== false : true
+  }
+  if (typeof modules[key] === 'boolean') return modules[key]
+  if (modules[key] && typeof modules[key] === 'object') return modules[key].enabled !== false
+  return true
+}
+
+export const SCENARIOS = [...V4_SCENARIOS, ...V5_SCENARIOS, ...V6_SCENARIOS]
+
+const SUITES = { v4: V4_SCENARIOS, v5: V5_SCENARIOS, v6: V6_SCENARIOS }
+
+/**
+ * UX_SCENARIOS 的解析：逗号分隔。整套用小写 v4 / v5 / v6（或 suite:v6），all 表示全部：
+ * v4 = S1–S25，v5 = U1–U13 + CENSUS，v6 = V1–V14。场景号不分大小写，但大写的 V4、V5、V6 是单个场景（v6 W0 起），
+ * 所以 “V4,V5” 跑的是场景 V4 和 V5，不是两整套。
+ */
+export function resolveScenarioIds(spec) {
+  const out = []
+  for (const raw of String(spec ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+    const suite = /^suite:/i.test(raw) ? raw.slice(6).toLowerCase() : SUITES[raw] ? raw : ''
+    const ids = suite && SUITES[suite] ? SUITES[suite].map((s) => s.id) : raw.toLowerCase() === 'all' ? SCENARIOS.map((s) => s.id) : [raw.toUpperCase()]
+    for (const id of ids) if (!out.includes(id)) out.push(id)
+  }
+  return out
 }

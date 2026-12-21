@@ -68,6 +68,10 @@ type Options struct {
 	AI           *ai.Runtime         // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
 	Config       *config.Config      // 启动时生效的完整配置（只读回退）
 	ConfigSource string              // 配置来源：db | default | imported
+	// v6.1 P2-9：构建信息（cmd/mt 的 -ldflags 注入），GET /api/version 原样返回；本地编译时是 dev / none / unknown。
+	Version   string
+	Commit    string
+	BuildDate string
 }
 
 type Server struct {
@@ -91,23 +95,26 @@ type Server struct {
 	startedAt      time.Time
 	allowedHosts   map[string]bool
 
-	pmSim                *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
-	stockSource          string       // 个股数据源名称，仅用于展示
-	screenerCache        screenerCache
-	boardIndex           boardIndex
-	marketBreadth        marketBreadthCache
-	radarState           radarState
-	liveQuotes           *job.LiveQuoteHub
-	us                   *job.USMarket
-	usIntraday           usIntradayCache
-	usSearchMu           sync.Mutex
-	usSearchCache        map[string]usSearchEntry
-	usSplitChecked       map[string]time.Time // 除权当天向插件确认拆股的时间（代码|美东日期），同一天 10 分钟最多一次
-	funding              fundingMonitor
-	cryptoFetchGroup     singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
-	priceAlerts          *job.AlertEngine
-	indexWarmup          *job.IndexWarmup
-	intraday             *tdxIntradayPool
+	pmSim            *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
+	stockSource      string       // 个股数据源名称，仅用于展示
+	screenerCache    screenerCache
+	boardIndex       boardIndex
+	marketBreadth    marketBreadthCache
+	radarState       radarState
+	liveQuotes       *job.LiveQuoteHub
+	us               *job.USMarket
+	usIntraday       usIntradayCache
+	usSearchMu       sync.Mutex
+	usSearchCache    map[string]usSearchEntry
+	usSplitChecked   map[string]time.Time // 除权当天向插件确认拆股的时间（代码|美东日期），同一天 10 分钟最多一次
+	funding          fundingMonitor
+	cryptoFetchGroup singleflight.Group // RP1：首屏补拉按 venue/market/symbol/interval 去重，后台完成不阻塞响应
+	priceAlerts      *job.AlertEngine
+	indexWarmup      *job.IndexWarmup
+	intraday         *tdxIntradayPool
+	// consistency 是数据健康“数值一致性”的后台检查结果；intradayProbe 联网核对分时根数（只在正式运行时设置，测试可替换）。
+	consistency          consistencyState
+	intradayProbe        func(ctx context.Context, now time.Time) []intradayCount
 	quoteEngine          *quote.Engine // V9b 行情引擎（可为 nil）
 	tdxMonitor           *job.TDXMonitor
 	datasets             *job.DatasetSync
@@ -146,6 +153,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		pusher = job.NewPusher(st, notify.Env{HTTP: c, Proxy: c}, market.CN)
 	}
 	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
+	pusher.SetTrackLine(srv.pushTrackLine) // v6-W3：信号推送末尾附一行回测与上线表现（方案 0.5 C1）
 	srv.pmProposalCache.query = st.PMProposals
 	srv.trustedProxies = opt.TrustedProxies
 	if len(srv.trustedProxies) == 0 {
@@ -206,12 +214,21 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		job.RegisterFactorRankSync(runner, st)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)
+		runner.OnDailySync(srv.home.myday.invalidateBase)
 		runner.OnFastSync(srv.indexWarmup.QueueRadar)
 	}
 	srv.pmSim = opt.PMSim
 	srv.initHome()
+	if opt.Static != nil {
+		srv.intradayProbe = srv.probeIntradayCounts
+	}
 	// 在服务启动后后台构建一次当前选股与广度快照，首屏直接读取内存结果。
 	if opt.Static != nil {
+		// v5 F2（复评 P2-8）：先算一次数据健康放进缓存。部署后第一次打开页面时，bootstrap 的“数据健康”一项直接给缓存，
+		// 不再因为现算超过每项 600ms 的限时而让外壳回落单独请求（复评在部署 3 分钟后测到外壳 5–13 个）。
+		if runner != nil {
+			srv.goBackground(func(ctx context.Context) { srv.cachedDataHealth(ctx) })
+		}
 		srv.goBackground(func(ctx context.Context) {
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()

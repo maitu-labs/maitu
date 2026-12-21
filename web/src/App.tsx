@@ -9,28 +9,27 @@ import { SpinnerBlock } from './ui/StateViews'
 import { OverviewDataContext } from './overviewContext'
 import type { Overview as OverviewData } from './api'
 import { AlertCenter } from './PriceAlerts'
-import JobStatusPill from './JobStatusPill'
 import { rememberPaletteVisit } from './paletteRoutes'
 import { useConfirm, useToast } from './ui/Feedback'
-import { AI_ASK_EVENT } from './aiChat'
+import { AI_ASK_EVENT, openAIFullscreen } from './aiChat'
 import type { AlertTarget } from './api'
-import { PAGE_META, breadcrumbGroup, disabledModuleOf, isPageEnabled, pageHref, resolveHash, topNavItems } from './navigationModel'
+import { PAGE_META, breadcrumbGroup, disabledModuleOf, isPageEnabled, pageHref, pageMeta, resolveHash, topNavItems, type RouteEffect } from './navigationModel'
 import { defaultModules, withModuleDefaults } from './moduleCatalog'
 import { QUERY_KEYS, queryCache, useQuery } from './hooks/useQuery'
 import { fetchUIModules, MODULES_STALE_MS } from './hooks/useUIModules'
 import { resetBootstrap, startBootstrap } from './api/bootstrap'
 import { WorkspaceSubnav } from './ui/WorkspaceSubnav'
 import { MobileNavList, SystemMenu, TopNavLinks, useNavModules } from './ui/TopNav'
-import { MarketStatus } from './ui/MarketStatus'
-import { HealthDot } from './ui/HealthDot'
+import { StatusCapsule } from './ui/StatusCapsule'
+import { MessageCenter } from './ui/MessageCenter'
 import { ModuleDisabled } from './ModuleDisabled'
 import { NewsProvider } from './newsStore'
-import { NewsBell } from './ui/NewsBell'
 import { NotificationCenter } from './ui/NotificationCenter'
+import { useAIConfigState } from './ui/useAIConfig'
 import { pageTitle } from './pageTitle'
 import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
 import { spriteKey } from './topBarModel'
-// v4 P14：上手清单（顶栏“上手 n/m”、首页上手条）与顶栏 ?（帮助与新功能）。
+// v4 P14：上手清单与帮助面板（v5 W2 起入口在系统菜单 ⚙，面板与 ? 热键由 OnboardingTopbar 常驻挂载）、首页上手条。
 import { OnboardingTopbar } from './onboarding/OnboardingTopbar'
 import { OnboardingStrip } from './onboarding/OnboardingStrip'
 import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT } from './onboarding/useOnboarding'
@@ -41,27 +40,26 @@ import { usePrefetch } from './hooks/usePrefetch'
 const TodayPage = lazy(() => import('./pages/today/TodayPage'))
 const CloudPage = lazy(() => import('./pages/cloud/CloudPage')) // v4 P6
 const ValuationPage = lazy(() => import('./pages/research/ValuationPage'))
-const History = lazy(() => import('./History'))
 const DataPage = lazy(() => import('./DataPage'))
 const StrategyHome = lazy(() => import('./pages/strategy/StrategyHome'))
-const Backtest = lazy(() => import('./Backtest'))
-const TemperatureLab = lazy(() => import('./TemperatureLab'))
-const Funds = lazy(() => import('./Funds'))
+// v6：策略库（W6）、策略编辑页与高级工具（W6）、一句话建策略（W4b）。旧的“策略回测”页在 W7 删掉，旧地址跳到这几页。
+const LibraryPage = lazy(() => import('./pages/strategy/library/LibraryPage'))
+// v6-W6：策略编辑页与高级工具页（方案 6.2）。
+const StrategyEditPage = lazy(() => import('./pages/strategy/edit/EditPage'))
+const StrategyToolsPage = lazy(() => import('./pages/strategy/edit/ToolsPage'))
+const DraftPage = lazy(() => import('./pages/strategy/draft/DraftPage'))
 const Settings = lazy(() => import('./Settings'))
 const Plugins = lazy(() => import('./Plugins'))
 const Portfolio = lazy(() => import('./Portfolio'))
 const Quote = lazy(() => import('./pages/watch/WatchPage'))
+const USPage = lazy(() => import('./pages/us/USPage')) // v5 W2：美股一级入口 #/us
 const Screener = lazy(() => import('./Screener'))
 const Sim = lazy(() => import('./Sim'))
 const NotesPage = lazy(() => import('./NotesPage'))
 const Crypto = lazy(() => import('./Crypto'))
 const Predict = lazy(() => import('./Predict'))
-const EventCalendar = lazy(() => import('./EventCalendar'))
-const AICopilot = lazy(() => import('./AICopilot'))
 const NewsPage = lazy(() => import('./pages/news/NewsPage'))
-const ResearchHome = lazy(() => import('./pages/research/ResearchHome'))
 const FactorsPage = lazy(() => import('./pages/research/FactorsPage'))
-const ComboPage = lazy(() => import('./pages/research/ComboPage'))
 // P10-C1：AI 副驾抽屉只在打开时加载。
 const AIDrawer = lazy(() => import('./ui/AIDrawer'))
 // P9-B4：命令面板只在打开时加载。
@@ -82,26 +80,21 @@ type PageDef = {
 const PAGE_VIEWS: Record<string, Omit<PageDef, 'path' | 'label' | 'group' | 'moduleKey'>> = {
   overview: { keywords: 'today dashboard my day 今日 首页 市场 我的今天 行业热力 仓位建议', el: () => <TodayPage /> },
   cloud: { keywords: 'cloud treemap heatmap industry sector 云图 大盘云图 热力图 行业 板块 涨跌 资金 沪深300 中证A500', el: () => <CloudPage /> }, // v4 P6
-  quote: { keywords: 'watch kline stock 自选 股票 看盘 图表 实时 K线', el: () => <Quote /> },
-  funds: { keywords: 'funds etf 基金 净值 场外', el: () => <Funds /> },
-  news: { keywords: 'news flash 资讯 快讯 公告 新闻', el: () => <NewsPage /> },
+  quote: { keywords: 'watch kline stock funds 自选 股票 看盘 图表 实时 K线 场外基金 基金 净值', el: () => <Quote /> },
+  us: { keywords: 'us usa stock nasdaq 美股 美国 纳斯达克 纳指 标普 中概 美股看盘', el: () => <USPage /> },
+  news: { keywords: 'news flash calendar event 资讯 快讯 公告 新闻 事件日历 财报 分红 解禁', el: () => <NewsPage /> },
   screener: { keywords: 'screener filter 选股 筛选 估值', el: () => <Screener /> },
-  backtest: { keywords: 'strategy backtest robust ablation 回测 策略 战绩', el: () => <Backtest /> },
-  signals: { keywords: 'signals events track record 择时 信号 战绩 值得信', el: () => <StrategyHome /> },
+  signals: { keywords: 'signals events track record 择时 信号 战绩 信号战绩 信号表现 上线', el: () => <StrategyHome /> },
+  library: { keywords: 'strategy library backtest 策略库 策略 我的策略 回测 内置策略 策略回测', el: () => <LibraryPage /> },
+  'strategy-edit': { keywords: 'strategy edit 策略编辑', el: () => <StrategyEditPage /> },
+  'strategy-new': { keywords: 'strategy new draft ai 一句话建策略 策略草稿 生成策略', el: () => <DraftPage /> },
+  'strategy-tools': { keywords: 'strategy tools lab combo 高级工具 参数网格 母组合', el: () => <StrategyToolsPage /> },
   portfolio: { keywords: 'portfolio 组合 定投', el: () => <Portfolio /> },
   sim: { keywords: 'paper trading 模拟盘 模拟交易', el: () => <Sim /> },
-  calendar: { keywords: 'calendar event 财报 分红 解禁 事件', el: () => <EventCalendar /> },
-  research: { keywords: 'research home tools 研究 首页 工具', el: () => <ResearchHome /> },
-  valuation: { keywords: 'research valuation radar temperature breadth 估值 雷达 温度计 广度 算法推导 盘后简报 研究', el: () => <ValuationPage /> },
-  history: { keywords: 'research history chart valuation 研究 估值 历史', el: () => <History /> },
-  'temperature-lab': { keywords: 'research temperature lab 参数 热力图 研究', el: () => <TemperatureLab /> },
+  valuation: { keywords: 'research valuation radar temperature breadth history 估值 雷达 温度计 广度 算法推导 盘后简报 研究 估值与历史 股债利差', el: () => <ValuationPage /> },
   factors: { keywords: 'research factor ic 因子 研究 选股', el: () => <FactorsPage /> },
-  combo: { keywords: 'research combo multi strategy 多策略 母组合 组合回测 研究', el: () => <ComboPage /> },
-  ai: { keywords: 'research ai copilot chat llm 副驾 对话 问答 大模型 研究', el: () => <AICopilot /> },
   notes: { keywords: 'research notes 笔记 复盘 研究', el: () => <NotesPage /> },
-  crypto: { keywords: 'markets global btc eth binance okx 比特币 加密与预测 加密', el: () => <Crypto /> },
-  // v4 P5：永续与资金费率先复用加密页的永续视图（地址带 market=perp），tab 化在 P15。
-  perp: { keywords: 'markets perp perpetual funding rate open interest 永续 合约 资金费率 持仓量 多空比 加密与预测', el: () => <Crypto /> },
+  crypto: { keywords: 'markets global btc eth binance okx perp perpetual funding rate 比特币 加密与预测 加密 永续 合约 资金费率', el: () => <Crypto /> },
   predict: { keywords: 'markets global polymarket prediction market 预测 盘口 套利 加密与预测', el: () => <Predict /> },
   data: { keywords: 'system sync metrics quality health 数据 同步 健康 诊断 缺口 修复', el: () => <DataPage /> },
   plugins: { keywords: 'system plugins store market 插件 商店 模块', el: () => <Plugins /> },
@@ -116,9 +109,25 @@ const ALL_PAGES: PageDef[] = PAGE_META.map((meta) => ({
   moduleKey: meta.moduleKey,
 }))
 
+function replaceHash(hash: string) {
+  if (hash === location.hash) return
+  try { history.replaceState(history.state, '', hash) } catch { /* 个别嵌入环境禁止改写历史，页面照常渲染 */ }
+}
+
+// v5 W11：上一次落定的规范地址（旧 AI 工作台地址“留在当前页并打开问 AI 全屏”要回到它），以及等登录后再执行的跳转动作。
+let lastRouteHash = ''
+let pendingRouteEffect: RouteEffect | null = null
+
 /** 当前 hash 对应的页面；旧路由与只写了一级的路由就地改写成规范路由（replaceState：不新增历史、不触发 hashchange）。 */
 function syncRoute(modules: Record<string, boolean>): string {
   const route = resolveHash(location.hash)
+  if (route.effect) {
+    // 旧 AI 工作台（#/research/ai?session=N）：留在上一页（冷启动时落今日），登录后打开“问 AI”抽屉的全屏。
+    pendingRouteEffect = route.effect
+    replaceHash(lastRouteHash || route.canonical)
+    // 改写历史被禁止时地址还是旧的：直接按今日渲染，不再递归。
+    return resolveHash(location.hash).effect ? route.page : syncRoute(modules)
+  }
   let canonical = route.canonical
   let page = route.page
   // #/strategy、#/portfolio 这类只写一级的地址：默认页关闭时改去该一级导航第一个启用的子页（与点顶栏一致）。
@@ -129,9 +138,8 @@ function syncRoute(modules: Record<string, boolean>): string {
       canonical = pageHref(page, route.query)
     }
   }
-  if (canonical !== location.hash) {
-    try { history.replaceState(history.state, '', canonical) } catch { /* 个别嵌入环境禁止改写历史，页面照常渲染 */ }
-  }
+  replaceHash(canonical)
+  lastRouteHash = canonical
   return page
 }
 
@@ -152,6 +160,7 @@ export default function App() {
   const setModules = useCallback((next: Record<string, boolean>) => queryCache.set(QUERY_KEYS.modules, next), [])
   const modulesRef = useRef(modules)
   const [path, setPath] = useState(() => syncRoute(modulesRef.current))
+  const [routeEffectSeq, setRouteEffectSeq] = useState(0)
   const [mobileOpen, setMobileOpen] = useState(false)
   const mobileDrawer = useRef<HTMLDialogElement>(null)
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -184,6 +193,7 @@ export default function App() {
     )
     const onHash = () => {
       const next = syncRoute(modulesRef.current)
+      if (pendingRouteEffect) setRouteEffectSeq((seq) => seq + 1)
       setPath((previous) => {
         if (previous !== next) window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
         return next
@@ -199,6 +209,14 @@ export default function App() {
   useEffect(() => {
     if (modulesLoaded) setPath(syncRoute(modules))
   }, [modules, modulesLoaded])
+
+  // v5 W11：旧地址要求的动作在登录后执行（AIButton 在顶栏里，子组件的事件监听先于这里挂好）。
+  useEffect(() => {
+    if (auth !== 'in' || !pendingRouteEffect) return
+    const effect = pendingRouteEffect
+    pendingRouteEffect = null
+    if (effect.type === 'ai-fullscreen') openAIFullscreen(effect.session)
+  }, [auth, routeEffectSeq])
 
   // WP-8 U14：标签页标题跟随当前页面。
   useEffect(() => { document.title = pageTitle(path, auth === 'in') }, [auth, path])
@@ -241,7 +259,8 @@ export default function App() {
   const prefetchPages = useMemo(() => topNavItems(navModules).map((item) => item.entry), [navModules])
   usePrefetch({ enabled: auth === 'in', path, pages: prefetchPages })
   const cmdItems = useMemo(
-    () => ALL_PAGES.filter((p) => isPageEnabled(p.path, navModules)),
+    // v6：编辑页、一句话建策略、高级工具（standalone）不单列成页面项：⌘K 里有“一句话建策略”动作、“参数网格”“母组合”快捷项和策略名搜索（W7）。
+    () => ALL_PAGES.filter((p) => isPageEnabled(p.path, navModules) && !pageMeta(p.path)?.standalone),
     [navModules],
   )
 
@@ -330,38 +349,42 @@ export default function App() {
         {brand(false)}
         <TopNavLinks path={page.path} modules={modules} />
 
+        {/* v5 W2（方案 5.1、5.2）：搜索框 + 右侧 5 个控件：状态胶囊、问 AI、消息中心、主题、系统菜单。 */}
         <div className="topbar-right">
           <button
             type="button"
             onClick={() => { paletteSeed.current = null; setCmdOpen(true) }}
-            aria-label="搜索证券（代码、名称、拼音首字母）或执行指令"
-            title="搜索代码 / 名称 / 拼音，或执行指令（Ctrl K；页面任意位置直接敲代码也可以）"
+            aria-label="搜索证券（代码、名称、拼音首字母、美股、币种）、页面或执行指令"
+            title="搜索代码 / 名称 / 美股 / 币种，或打开页面、执行指令（Ctrl K；页面任意位置直接敲代码也可以）"
             className="topbar-search"
             data-ux-block="search"
           >
             <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" aria-hidden />
-            <span className="hidden truncate xl:inline">代码 / 名称 / 拼音</span>
+            <span className="hidden truncate xl:inline">代码 / 名称 / 美股</span>
             <kbd className="mono hidden shrink-0 rounded border border-[var(--line)] bg-[var(--bg-subtle)] px-1 text-[11px] text-[var(--ink-3)] xl:inline">Ctrl K</kbd>
           </button>
-          <MarketStatus className="hidden md:flex" />
-          <HealthDot />
-          <NewsBell />
-          <AIButton />
-          <JobStatusPill />
+          <div className="shell-utils" data-ux-block="topbar-utils">
+            <StatusCapsule />
+            <AIButton />
+            <MessageCenter />
+            <button
+              type="button"
+              onClick={cyclePreference}
+              title={`主题：${THEME_PREFERENCE_LABEL[preference]}（点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}）`}
+              aria-label={`主题：${THEME_PREFERENCE_LABEL[preference]}，点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}`}
+              className="topbar-btn w-8 justify-center px-0"
+            >
+              {preference === 'system' ? <Monitor className="h-4 w-4" /> : preference === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+            </button>
+            <SystemMenu path={page.path} modules={modules} onLogout={logout} />
+          </div>
+          {/* 不画按钮的常驻部件：告警推流与 ⌘K 新建告警窗口、上手清单与帮助面板（? 热键）。 */}
           <AlertCenter createOpen={newAlert !== null} createTarget={newAlert?.target} onCreateClose={() => setNewAlert(null)} />
           <OnboardingTopbar path={page.path} />
-          <button
-            type="button"
-            onClick={cyclePreference}
-            title={`主题：${THEME_PREFERENCE_LABEL[preference]}（点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}）`}
-            aria-label={`主题：${THEME_PREFERENCE_LABEL[preference]}，点击切换为${THEME_PREFERENCE_LABEL[nextPreference]}`}
-            className="topbar-btn w-8 justify-center px-0"
-          >
-            {preference === 'system' ? <Monitor className="h-4 w-4" /> : preference === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-          </button>
-          <span className="hidden lg:contents"><SystemMenu path={page.path} modules={modules} onLogout={logout} /></span>
         </div>
       </header>
+      {/* v5 W2（方案 5.2）：紧急资讯从顶栏正下方偏右滑出的单行条，占位在顶栏与页面之间，不遮挡页面内容。 */}
+      <NotificationCenter />
 
       {/* 窄屏（<1024px）菜单 */}
       {mobileOpen && (
@@ -414,7 +437,6 @@ export default function App() {
         </ErrorBoundary>
       </main>
 
-      <NotificationCenter />
       {cmdOpen && <Suspense fallback={null}><CommandPalette onClose={closePalette} items={cmdItems} actions={actions} seed={paletteSeed} onAlert={(target) => setNewAlert({ target })} /></Suspense>}
 
     </div>
@@ -429,6 +451,11 @@ export default function App() {
 function AIButton() {
   const [open, setOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
+  // v5 W2（方案 5.2）：没配模型时按钮上有个小灰点，悬停提示“去配置”。首屏之后几秒再查（不挤外壳首屏的请求），抽屉打开时也会重新核对。
+  const [checkConfig, setCheckConfig] = useState(false)
+  useEffect(() => { const timer = window.setTimeout(() => setCheckConfig(true), 8000); return () => window.clearTimeout(timer) }, [])
+  const config = useAIConfigState(checkConfig || open)
+  const unset = config === 'no'
   const [ask, setAsk] = useState<{ question: string; seq: number } | null>(null)
   const drawerRef = useRef<HTMLElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -461,8 +488,10 @@ function AIButton() {
     }
   }, [open])
   return <>
-    <button ref={buttonRef} type="button" className="topbar-btn" aria-expanded={open} aria-label="问 AI：打开 AI 副驾" title="问 AI" onClick={() => setOpen(value => !value)}>
+    <button ref={buttonRef} type="button" className="topbar-btn" aria-expanded={open} data-ux-block="ai-button"
+      aria-label={unset ? '问 AI：还没配置 AI 模型，点开去配置' : '问 AI：打开 AI 副驾'} title={unset ? '问 AI · 还没配置模型，点开去配置' : '问 AI'} onClick={() => setOpen(value => !value)}>
       <Bot className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden /><span className="hidden xl:inline">问 AI</span>
+      {unset && <span className="ai-unset-dot" aria-hidden />}
     </button>
     {(open || mounted) && <aside ref={drawerRef} aria-label="AI 副驾" hidden={!open} data-ux-block="ai-drawer"
       className={`fixed right-3 top-14 z-50 ${open ? 'flex' : 'hidden'} max-h-[calc(100dvh-4.5rem)] w-[min(460px,calc(100vw-1.5rem))] flex-col overflow-y-auto overscroll-contain rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 shadow-xl`}>

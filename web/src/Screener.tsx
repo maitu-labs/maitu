@@ -21,10 +21,12 @@ import { TrackRecordChip } from './ui/TrackRecordChip'
 import { pageHref } from './navigationModel'
 import { glossary } from './glossary'
 import { HelpTip } from './ui/HelpTip'
-import { PageHelp } from './ui/PageHelp'
+import { PageHeader } from './ui/PageHeader'
+import { DateField } from './ui/TimeDateField'
 import { Term } from './ui/Term'
 import NLQuery from './screener/NLQuery'
 import ConditionBacktest from './screener/ConditionBacktest'
+import './screener/screener.css'
 import { CONDITION_GROUPS, conditionChips, groupCounts, type ConditionGroup } from './screener/nlModel'
 
 type FilterState = ScreenerFilter
@@ -380,8 +382,8 @@ export default function Screener() {
       } else {
         columns.push(
           { key: 'ret60', label: '60日涨跌', render: (r) => fmtPct(r.ret60), sortValue: (r) => r.ret60, className: 'num mono' },
-          { key: 'distMa200', label: '相对MA200', render: (r) => r.distMa200 == null ? '—' : <span className={r.distMa200 >= 0 ? 'up font-medium' : 'down font-medium'}>{r.distMa200 >= 0 ? '+' : ''}{fmtNumber(r.distMa200 * 100, 1)}%</span>, sortValue: (r) => r.distMa200, className: 'num mono' },
-          { key: 'amount', label: '成交额(万)', render: (r) => r.amount == null ? '—' : r.amount.toLocaleString('zh-CN', { maximumFractionDigits: 0 }), sortValue: (r) => r.amount, className: 'num mono text-[var(--ink-2)]' },
+          { key: 'distMa200', label: '相对MA200', title: '收盘价相对 200 日均线的偏离：正数在均线上方（长期趋势向上），负数在下方', render: (r) => r.distMa200 == null ? '—' : <span className={r.distMa200 >= 0 ? 'up font-medium' : 'down font-medium'}>{r.distMa200 >= 0 ? '+' : ''}{fmtNumber(r.distMa200 * 100, 1)}%</span>, sortValue: (r) => r.distMa200, className: 'num mono' },
+          { key: 'amount', label: '成交额(万)', title: glossary('turnoverValue'), render: (r) => r.amount == null ? '—' : r.amount.toLocaleString('zh-CN', { maximumFractionDigits: 0 }), sortValue: (r) => r.amount, className: 'num mono text-[var(--ink-2)]' },
         )
       }
     }
@@ -441,19 +443,10 @@ export default function Screener() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>选股</h1>
-          <p className="sub">先挑一个方案看候选；每个方案都写了它过去的表现，回测和上线后的真实记录分开写。</p>
-        </div>
-        <div className="actions flex-wrap">
-          <a className="btn btn-ghost no-underline" href={FACTOR_RESEARCH_HREF} title="哪些选股因子在 A 股真正有效：一句话结论和图，原始统计在明细里"><FlaskConical className="h-3.5 w-3.5" />因子研究</a>
-          <SetAlertButton />
-          <PageHelp page="screener" />
-        </div>
-      </div>
-
-      <NLQuery current={f} onApply={applyNL} />
+      <PageHeader title="选股" page="screener" actions={<>
+        <a className="btn btn-ghost no-underline" href={FACTOR_RESEARCH_HREF} title="哪些选股因子在 A 股真正有效：一句话结论和图，原始统计在明细里"><FlaskConical className="h-3.5 w-3.5" />因子研究</a>
+        <SetAlertButton />
+      </>} />
 
       {error && (
         <div className="error" role="alert">
@@ -461,37 +454,23 @@ export default function Screener() {
         </div>
       )}
 
-      <section className="panel overflow-hidden" aria-label="选股方案">
-        <div className="panel-head flex-wrap border-b border-[var(--line)]">
-          <strong>选股方案</strong>
-          <HelpTip helpKey="preset" label="选股方案" />
-          <span className="muted text-xs">点一下就出结果。战绩：回测（近 3 年，每月换成前 10 只）｜ 上线后每天收盘记录前 10 只并跟踪</span>
-        </div>
-        <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 xl:grid-cols-4">
+      {/* v5 W8（方案 6.6、U6）：方案卡改成一行可选的方案标签，每个标签只带一个紧凑战绩徽章；方案说明在悬停里，战绩口径在 ⓘ 里。 */}
+      <section className="panel overflow-hidden" aria-label="选股方案" data-help-key="preset">
+        <div className="screener-presets">
+          <span className="screener-presets-label">方案<HelpTip helpKey="preset" label="选股方案" /></span>
           {PRESETS.map((p) => {
             const on = activePreset === p.id
             return (
-              <div
-                key={p.id}
-                data-ux-block="preset"
-                data-preset={p.id}
-                onClick={() => applyPreset(p.id, p.patch)}
-                className={`grid cursor-pointer content-start gap-1.5 rounded-lg border p-3 transition-colors ${
-                  on ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--line-strong)] bg-[var(--panel)] hover:border-[var(--ink-3)]'
-                }`}
-              >
-                <button type="button" aria-pressed={on} className="grid cursor-pointer gap-0.5 border-0 bg-transparent p-0 text-left">
-                  <strong className={`text-sm ${on ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>{p.name}</strong>
-                  <span className="text-xs leading-5 text-[var(--ink-2)]">{p.desc}</span>
-                </button>
-                <span className="text-[11px] text-[var(--ink-3)]">历史战绩</span>
-                <TrackRecordChip kind="screener" subject={p.id} className="w-full" />
+              <div key={p.id} data-ux-block="preset" data-preset={p.id} data-on={on ? '' : undefined} title={p.desc}
+                onClick={() => applyPreset(p.id, p.patch)} className="screener-preset">
+                <button type="button" aria-pressed={on} className="screener-preset-name">{p.name}</button>
+                <TrackRecordChip kind="screener" subject={p.id} compact />
               </div>
             )
           })}
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5">
-          <span className="text-xs text-[var(--ink-2)]">我收藏的条件{customPresets.length ? '（自己收藏的没有战绩）' : ''}</span>
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2">
+          <span className="text-xs text-[var(--ink-2)]" title={customPresets.length ? '自己收藏的条件没有战绩' : undefined}>我收藏的</span>
           {customPresets.map((cp) => {
             const key = `custom:${cp.id}`
             const on = activePreset === key
@@ -558,6 +537,8 @@ export default function Screener() {
 
         </div>
       </section>
+
+      <NLQuery current={f} onApply={applyNL} />
 
       <details className="panel overflow-hidden" open={customOpen} onToggle={(e) => setCustomOpen(e.currentTarget.open)} data-ux-block="custom-conditions" data-help-key="custom-conditions">
         <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-4 py-2.5 text-sm">
@@ -731,12 +712,12 @@ export default function Screener() {
               {hd.label}
             </button>
           ))}
-          <input
-            type="date"
+          <DateField
+            allowEmpty
             value={f.asOf}
-            onChange={(e) => patchFilter({ asOf: e.target.value }, false)}
+            onCommit={(asOf) => patchFilter({ asOf }, false)}
             className="h-7 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2 text-xs mono text-[var(--ink)]"
-            title="指定任意历史交易日验证选股策略后验表现"
+            title="指定任意历史交易日验证选股策略后验表现（留空为最新截面）"
             aria-label="历史截面日期"
           />
           {isBacktest && (
@@ -848,7 +829,7 @@ export default function Screener() {
             hint={isBacktest ? '换一个交易日，或先同步覆盖该日期的全市场日线。' : '选股基于本地全市场日线与估值截面，首次使用请先同步全市场个股，完成后本页自动刷新。'}
             action={{ label: '去数据同步', href: '#/data' }}
           />
-        ) : <div className="p-4 pb-0"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey="screener" empty={resultEmpty} onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} sortKey={isRanked ? 'compositeScore' : f.sort} sortDir={isRanked ? 'desc' : f.desc === '1' ? 'desc' : 'asc'} onSortChange={toggleSort} /></div>}
+        ) : <div className="p-4 pb-0" data-ux-block="screener-result"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey="screener" empty={resultEmpty} onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} sortKey={isRanked ? 'compositeScore' : f.sort} sortDir={isRanked ? 'desc' : f.desc === '1' ? 'desc' : 'asc'} onSortChange={toggleSort} /></div>}
         {/* 分页条 */}
         {allItems.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--ink-2)]">

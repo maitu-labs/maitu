@@ -96,7 +96,7 @@ test('FilePicker shows a Chinese button and file name instead of the native file
 test('HelpCard answers what / how it helps / source / track record / terms, with an in-app link', () => {
   const markup = html(h(HelpCard, { entry: helpFor('position'), headingId: 'h1' }))
   assert.match(markup, /<h4 id="h1">仓位建议<\/h4>/)
-  for (const label of ['这块是什么', '怎么帮你买卖', '数据从哪来、多久更新', '战绩在哪看', '相关术语']) assert.match(markup, new RegExp(label))
+  for (const label of ['这块是什么', '怎么帮你买卖', '数据从哪来、多久更新', '表现在哪看', '相关术语']) assert.match(markup, new RegExp(label))
   assert.match(markup, /帮你少亏钱/)
   assert.match(markup, /<a href="#\/strategy\/signals">去看 →<\/a>/)
   assert.match(markup, /<b>股债利差<\/b>：/)
@@ -156,4 +156,30 @@ test('settings time and date inputs do not use the browser-locale native pickers
   assert.match(markup, /placeholder="HH:MM"/)
   assert.match(markup, /placeholder="YYYY-MM-DD"/)
   assert.doesNotMatch(markup, /type="(time|date)"/)
+})
+
+test('v5: the gallery shows every new shared component (screenshot source for W1)', async () => {
+  const { ControlsGallery } = await import('./ControlsGallery.tsx')
+  const markup = html(h(ControlsGallery))
+  const needles = {
+    PageHeader: 'class="mt-page-header"',
+    DataBanner: 'data-ux-block="data-banner"',
+    EvidenceText: 'data-evidence="F1"',
+    TermSource: 'class="mt-tip-value mono">1.71 万亿元',
+    MissingValue: 'mt-missing-value',
+    FlashCell: 'class="mt-flash mono px-1"',
+    SecNamePrefix: 'data-ux-block="sec-prefix"',
+    SecNameStack: 'sec-stack',
+    TrackCompact: 'data-compact=""',
+    MissingBlock: 'data-missing=""',
+    EmptyState: 'data-empty=""',
+    EmptyQuickStart: 'data-quickstart=""',
+    PanelMeta: 'data-panel-meta=""',
+    TerminalLayout: 'data-ux-block="terminal"',
+    TerminalBottom: 'data-ux-block="terminal-bottom"',
+    MarketList: 'data-ux-block="market-list"',
+    MarketFlag: 'data-flag=""',
+  }
+  for (const [name, needle] of Object.entries(needles)) assert.ok(markup.includes(needle), `gallery is missing ${name} (${needle})`)
+  assert.doesNotMatch(markup, />F\d+</, 'no visible F chips in the evidence sample')
 })

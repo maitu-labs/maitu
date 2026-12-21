@@ -15,6 +15,8 @@ import { RESEARCH_HELP, RESEARCH_PAGES } from './research.ts'
 import { SYSTEM_HELP, SYSTEM_PAGES } from './system.ts'
 import { CLOUD_HELP, CLOUD_PAGES } from './cloud.ts' // v4 P6
 import { MARKETS_HELP, MARKETS_PAGES } from './markets.ts' // v4 P15
+import { UI_HELP } from './ui.ts' // v5 W1：共享组件自带的区块（DataBanner）
+import { US_HELP, US_PAGES } from './us.ts' // v5 W1 预先注册，W4 填写美股页的条目
 
 import type { HelpAim } from './aims'
 export type { HelpAim } from './aims'
@@ -31,7 +33,7 @@ export type HelpEntry = {
   helps: string
   /** 数据从哪来、多久更新一次。 */
   source: string
-  /** 战绩在哪看：没有信号或建议的区块写“不涉及”的理由；有页面时给 trackPage（页面键，经 pageHref 生成链接）。 */
+  /** 表现在哪看：没有信号或建议的区块写“不涉及”的理由；有页面时给 trackPage（页面键，经 pageHref 生成链接）。 */
   track: string
   trackPage?: string
   /** 相关术语（glossary 键）。 */
@@ -65,6 +67,8 @@ export const HELP_GROUPS: Record<string, Record<string, HelpEntry>> = {
   system: SYSTEM_HELP,
   cloud: CLOUD_HELP,
   markets: MARKETS_HELP,
+  ui: UI_HELP,
+  us: US_HELP,
 }
 
 export const HELP: Record<string, HelpEntry> = Object.assign({}, ...Object.values(HELP_GROUPS))
@@ -72,6 +76,7 @@ export const HELP: Record<string, HelpEntry> = Object.assign({}, ...Object.value
 /** 页面键（navigationModel 的 PAGE_META.path）→ “这页怎么用”。 */
 export const PAGE_HELP: Record<string, PageHelpEntry> = {
   ...TODAY_PAGES, ...WATCH_PAGES, ...NEWS_PAGES, ...SCREENER_PAGES, ...STRATEGY_PAGES, ...PORTFOLIO_PAGES, ...RESEARCH_PAGES, ...SYSTEM_PAGES, ...CLOUD_PAGES, ...MARKETS_PAGES,
+  ...US_PAGES,
 }
 
 /** 任何页面都能用的快捷键（? 面板第一组）。 */
@@ -102,3 +107,41 @@ export function searchHelp(query: string, limit = 20): { key: string; entry: Hel
   }
   return hits.sort((a, b) => a.score - b.score).slice(0, limit).map(({ key, entry }) => ({ key, entry }))
 }
+
+// ---- v6-W3：信号表现与策略路由壳占位页（help/signals.ts）。键不与其他分组重复；signals 页的“这页怎么用”以这里为准 ----
+import { SIGNALS_HELP, SIGNALS_PAGES } from './signals.ts'
+HELP_GROUPS.signals = SIGNALS_HELP
+Object.assign(HELP, SIGNALS_HELP)
+Object.assign(PAGE_HELP, SIGNALS_PAGES)
+
+// ---- v6-W1b：持仓页“策略跟踪”分段（SimFollow.tsx）与“上模拟盘跟踪”对话框（ui/BindStrategyDialog.tsx）----
+const SIM_TRACKING_SOURCE = '模拟盘委托与持仓、各策略最近一个收盘的目标；每个交易日收盘同步后评估一次（约 15:30）。'
+HELP_GROUPS.simTracking = {
+  'strategy-bindings': {
+    title: '策略跟踪',
+    what: '这个模拟账户跟踪的策略，每条一行：资金上限、方式、最近一次收盘的目标仓位、名下市值、下次评估时间和上线以来的表现；下面是提案历史。',
+    aim: 'time',
+    helps: '每条策略只动自己范围内、归它名下的持仓，目标市值 = 总资产 × 资金上限 × 目标仓位；“立即试算”周末也能看会怎么调，只预览不下单。',
+    source: SIM_TRACKING_SOURCE,
+    track: '每条策略的上线记录在信号表现页“我的策略”一组。',
+    trackPage: 'signals',
+    terms: ['liveTrack', 'riskQuota'],
+  },
+  'bind-strategy': {
+    title: '上模拟盘跟踪',
+    what: '把一条策略绑到模拟账户：选资金上限（默认 30%）和方式——只记录、提案审批或自动模拟。',
+    aim: 'risk',
+    helps: 'AI 生成的策略、体检未通过或还没体检的策略不能选“自动模拟”，原因写在选项旁；没把握时先用“只记录”或“提案审批”攒上线记录。',
+    source: SIM_TRACKING_SOURCE,
+    track: '绑上以后在信号表现页“我的策略”一组看上线记录。',
+    trackPage: 'signals',
+    terms: ['liveTrack'],
+  },
+}
+Object.assign(HELP, HELP_GROUPS.simTracking)
+
+// ---- v6-W4b：一句话建策略页（help/draft.ts）。#/strategy/new 的“这页怎么用”以这里为准（signals.ts 里的占位已删） ----
+import { DRAFT_HELP, DRAFT_PAGES } from './draft.ts'
+HELP_GROUPS.draft = DRAFT_HELP
+Object.assign(HELP, DRAFT_HELP)
+Object.assign(PAGE_HELP, DRAFT_PAGES)

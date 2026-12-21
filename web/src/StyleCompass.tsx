@@ -2,6 +2,7 @@ import { fmtNumber, signedPct } from './fmt'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { api, type StyleGroup } from './api'
+import { pageHref } from './navigationModel'
 import EChart, { cssVar } from './EChart'
 import { useTheme } from './theme'
 import { Delta } from './ui/Delta'
@@ -16,8 +17,8 @@ export default function StyleCompass() {
     return () => { active = false }
   }, [])
 
-  return <Panel title="市场风格罗盘" subtitle="同日收盘比价 · 按 20 日动量判定占优，60 日方向相反时标为分歧" error={error} loading={!error && !groups} loadingLabel="正在读取本地风格比价…"
-    empty={groups?.length === 0 && { title: '暂无可对齐的指数与 ETF 日线', hint: '在「系统 → 数据健康」补齐宽基指数与 ETF 日线后自动出现。', action: { label: '去数据健康', href: '#/system/data' } }}
+  return <Panel title="市场风格罗盘" helpKey="style-compass" error={error} loading={!error && !groups} loadingLabel="正在读取本地风格比价…"
+    empty={groups?.length === 0 && { title: '暂无可对齐的指数与 ETF 日线', hint: '补齐宽基指数与 ETF 日线后自动出现。', action: { label: '去数据健康', href: '#/system/data' } }}
     bodyClassName="grid gap-3 p-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5" data-ux-block="style-compass">
     {groups?.map(group => <StyleCard key={group.id} group={group} />)}
   </Panel>
@@ -26,7 +27,8 @@ export default function StyleCompass() {
 function StyleCard({ group }: { group: StyleGroup }) {
   useTheme()
   const { id, title, left, right, etfPool, asOf, stale, behindTradingDays, momentum20, momentum60, percentile, samples, leader, series } = group
-  const href = `#/backtest?${new URLSearchParams({ workbench: 'rotation', universe: etfPool.join(',') })}`
+  // v6-W7：用这组 ETF 新建一条轮动策略（策略编辑页，旧“策略回测”页已删）。
+  const href = pageHref('strategy-edit', { kind: 'rotation', universe: etfPool.join(',') })
   return <article className="min-w-0 space-y-2 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--panel-2)] p-3" aria-labelledby={`style-${id}`}>
     <div className="flex flex-wrap items-center justify-between gap-1">
       <h3 id={`style-${id}`} className="m-0 text-base font-semibold">{title}</h3>

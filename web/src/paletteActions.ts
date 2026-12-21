@@ -1,4 +1,8 @@
 // v4 P13：⌘K 命令面板的注册表与排序（方案 6.3）。五组：证券、动作、页面、设置项、问 AI。
+// v5 W2（方案 5.4）：页面名称或别名命中时页面组置顶（“美股”第一条就是美股页）；证券可按市场过滤（Tab 切换）；空输入时给“试搜”芯片；
+// v5 W11：被合并页面的去处（日历、参数网格、母组合、估值历史、场外基金、永续）作为页面组的快捷项；
+// v6-W7（方案 5.3）：策略库、信号表现的别名，“策略跟踪”“复盘”快捷项，“一句话建策略”动作，策略名搜索（打开策略编辑页）；“策略回测”删掉；
+// 没关注的加密交易对（GET /api/crypto/symbols 的搜索结果）→“加入关注并打开”。
 // 纯数据 + 纯函数：需能被 node --test 直接导入（只用可擦除的类型语法，不 import 任何 TSX 或 api）。
 // 这里只描述“选中后做什么”（PaletteEffect），真正执行（跳转、二次确认、写接口）在 CommandPalette 里。
 import type { AIConfigState } from './aiChat.ts'
@@ -8,8 +12,8 @@ import { SETTINGS_TAB_LABEL } from './settingsTab.ts'
 
 export type PaletteSection = '最近访问' | '证券' | '动作' | '页面' | '设置项' | '问 AI'
 
-/** 有查询时的默认组顺序（同分时按这个顺序）；“问 AI”永远最后，除非输入以“问 AI”开头。 */
-export const SECTION_ORDER: readonly PaletteSection[] = ['证券', '动作', '页面', '设置项', '问 AI']
+/** 有查询时的默认组顺序（同分时按这个顺序，方案 5.4）；“问 AI”永远最后，除非输入以“问 AI”开头。 */
+export const SECTION_ORDER: readonly PaletteSection[] = ['页面', '证券', '动作', '设置项', '问 AI']
 
 /** 动作的作用对象：当前页面上的证券，或搜索命中的第一只证券。 */
 export type PaletteTarget = { kind: string; code: string; name: string }
@@ -24,6 +28,11 @@ export type PaletteEffect =
   | { type: 'ask-ai'; question: string }
   /** App 提供的快捷指令（同步、简报、主题等）。 */
   | { type: 'command'; key: string }
+  /**
+   * 还没关注的加密交易对（v5 W11 接入 W5 的 GET /api/crypto/symbols），选中后“加入关注并打开”：
+   * 写操作（PATCH /api/config 的 crypto.symbols），执行前必须二次确认。
+   */
+  | { type: 'crypto-add'; symbol: string }
 
 export type PaletteEntry = {
   key: string
@@ -31,7 +40,7 @@ export type PaletteEntry = {
   title: string
   detail: string
   effect: PaletteEffect
-  /** 越小越靠前（0 标题以查询开头，1 标题包含，2 搜索词包含，3 部分词命中）。 */
+  /** 越小越靠前（-1 页面名称或别名完全命中、置顶；0 标题以查询开头，1 标题包含，2 搜索词包含，3 部分词命中）。 */
   score: number
 }
 
@@ -87,7 +96,7 @@ export function askAIEntry(query: string, config: AIConfigState): PaletteEntry {
 
 // ---- 动作 ----
 
-// 深链约定：“回测这只” #/strategy/backtest?workbench=custom&target=<stock|fund>:<代码>（backtestRoute.ts 解析）；
+// 深链约定：“回测这只” #/strategy/edit?kind=rule&target=<stock|fund>:<代码>（编辑页新建条件择时，backtestRoute.parseEditPrefill 解析）；
 // “在云图定位” #/cloud?code=<代码>（v4 P6 云图页加载与 hash 变化时定位；不在当前范围时先切到 A股全图）。
 
 export type ActionEnv = {
@@ -128,10 +137,16 @@ export const ACTION_DEFS: readonly ActionDef[] = [
     effect: (t) => ({ type: 'alert', target: t }),
   },
   {
-    key: 'backtest', title: '回测这只', keywords: '回测这只 回测 策略回测 backtest 买卖点 自定义策略', kinds: ['stock', 'fund'], detail: '自定义策略回测',
-    fallback: { title: '回测这只（先打开一只股票）', effect: () => ({ type: 'href', href: pageHref('backtest', { workbench: 'custom' }) }) },
-    available: (env) => has(env, 'backtest'),
-    effect: (t) => ({ type: 'href', href: t ? pageHref('backtest', { workbench: 'custom', target: `${t.kind}:${t.code}` }) : pageHref('backtest', { workbench: 'custom' }) }),
+    key: 'backtest', title: '回测这只', keywords: '回测这只 回测 backtest 买卖点 条件择时 新建策略', kinds: ['stock', 'fund'], detail: '新建条件择时策略并回测',
+    fallback: { title: '回测这只（先打开一只股票）', effect: () => ({ type: 'href', href: pageHref('strategy-new', { kind: 'rule' }) }) },
+    available: (env) => has(env, 'library'),
+    effect: (t) => ({ type: 'href', href: t ? pageHref('strategy-edit', { kind: 'rule', target: `${t.kind}:${t.code}` }) : pageHref('strategy-new', { kind: 'rule' }) }),
+  },
+  {
+    // v6-W7（方案 5.3）：打开一句话建策略页（输入框自动聚焦）。
+    key: 'strategy-new', title: '一句话建策略', keywords: '一句话建策略 生成策略 ai 建策略 新建策略 策略草稿 写策略 strategy new draft', detail: '用一句话描述买卖条件，生成规则并回测',
+    available: (env) => has(env, 'library'),
+    effect: () => ({ type: 'href', href: pageHref('strategy-new') }),
   },
   {
     key: 'cloud', title: '在云图里定位', keywords: '云图 定位 大盘云图 热力 行业 cloud locate', kinds: ['stock'], detail: '大盘云图',
@@ -191,6 +206,198 @@ export function settingEntries(query: string, items: readonly SettingItem[] = SE
     out.push({ key: `setting:${item.key}`, section: '设置项', title: item.title, detail: `${SETTINGS_TAB_LABEL[item.group]} · ${item.desc}`, effect: { type: 'href', href: settingEntryHref(item) }, score })
   })
   return out.sort((a, b) => a.score - b.score).slice(0, limit)
+}
+
+// ---- v5 W2：页面别名（方案 5.4）----
+
+/**
+ * 页面别名：输入正好是页面名称或别名时，这一页置顶（score -1），排在证券前面。只认完全相同（忽略大小写与全半角），
+ * 免得“美”“u”这种前缀把页面顶到证券前面。只给已启用的页面打分（调用方只传导航里可达的页面）。
+ */
+export const PAGE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  overview: ['今日', '首页', 'today'],
+  quote: ['A股', 'a股', '看盘', '自选', 'watch'],
+  us: ['美股', '美国', '美股看盘', 'us', 'usa', 'meigu'],
+  crypto: ['加密', '加密货币', '数字货币', 'crypto', 'coin'],
+  predict: ['预测', '预测市场', 'polymarket'],
+  cloud: ['云图', 'cloud'],
+  screener: ['选股', 'screener'],
+  news: ['资讯', '新闻', 'news'],
+  // v6-W7（方案 5.3）：“策略”落在策略库；“战绩”“信号战绩”是信号表现页的旧叫法。
+  library: ['策略库', '策略', '我的策略', '回测', 'strategy'],
+  signals: ['信号表现', '战绩', '信号战绩', '信号'],
+  valuation: ['估值', '温度计', 'valuation'],
+  sim: ['持仓', '模拟盘'],
+  data: ['数据健康'],
+  plugins: ['插件', 'plugins'],
+  settings: ['设置', 'settings'],
+}
+
+/** 页面项的分数：名称或别名完全命中 -1（置顶），其余同 matchScore；不命中返回 null。 */
+export function pageEntryScore(query: string, page: { path: string; label: string; keywords?: string }): number | null {
+  const q = normalizeQuery(query)
+  if (q && (normalizeQuery(page.label) === q || (PAGE_ALIASES[page.path] ?? []).some((alias) => normalizeQuery(alias) === q))) return -1
+  return matchScore(query, page.label, `${page.path} ${(PAGE_ALIASES[page.path] ?? []).join(' ')} ${page.keywords ?? ''}`)
+}
+
+// ---- v5 W11：被合并页面的去处（方案 5.3、5.4）----
+
+export type PageShortcut = {
+  key: string
+  /** 落地页面键。 */
+  page: string
+  /** 判断可用的页面键（缺省同 page）：落地页不进导航（例如高级工具）时，用同一模块下进导航的页面判断。页面没启用时这一项不出。 */
+  gate?: string
+  title: string
+  detail: string
+  query: Readonly<Record<string, string>>
+  aliases: readonly string[]
+}
+
+/**
+ * 原来单独成页、v5 合并进别的页面的功能：在页面组里照样一步找到，直达新位置的标签或工作台（和 navigationModel.MERGED_ROUTES 一一对应）。
+ * AI 工作台不在这里：它变成“问 AI”抽屉的全屏，入口是动作“问 AI 全屏”。
+ */
+export const PAGE_SHORTCUTS: readonly PageShortcut[] = [
+  { key: 'calendar', page: 'news', title: '事件日历', detail: '资讯 · 日历', query: { tab: 'calendar' }, aliases: ['日历', '事件日历', 'calendar', '财报日历', '解禁'] },
+  { key: 'lab', page: 'strategy-tools', gate: 'library', title: '参数网格', detail: '策略库 · 高级工具（原温度计实验室）', query: { tool: 'lab' }, aliases: ['参数网格', '温度计实验室', '实验室', 'lab'] },
+  { key: 'combo', page: 'strategy-tools', gate: 'library', title: '母组合', detail: '策略库 · 高级工具', query: { tool: 'combo' }, aliases: ['母组合', '多策略母组合', 'combo'] },
+  // v6-W7（方案 5.3）：持仓页的两个分段。
+  { key: 'follow', page: 'sim', title: '策略跟踪', detail: '持仓 · 绑定的策略与调仓提案', query: { tab: 'follow' }, aliases: ['策略跟踪', '跟随', '提案', '跟踪', '策略跟随'] },
+  { key: 'review', page: 'sim', title: '复盘', detail: '持仓 · 净值、归因与交易记录', query: { tab: 'review' }, aliases: ['复盘', '交易记录', '收益归因'] },
+  { key: 'history', page: 'valuation', title: '估值历史', detail: '估值与温度计 · 历史', query: { tab: 'history' }, aliases: ['估值与历史', '估值历史', '历史', 'history'] },
+  { key: 'otc', page: 'quote', title: '场外基金', detail: 'A股 · 基金分类', query: { cat: 'fund', sub: 'otc' }, aliases: ['场外基金', '场外', 'funds'] },
+  { key: 'perp', page: 'crypto', title: '永续与资金费率', detail: '加密行情 · 资金费率卡', query: {}, aliases: ['永续', '资金费率', '永续合约', 'perp'] },
+]
+
+/** 页面组的快捷项：只在有输入时出现；名称或别名完全命中 -1（置顶），其余同 matchScore。 */
+export function pageShortcutEntries(query: string, pages: ReadonlySet<string>): PaletteEntry[] {
+  const q = normalizeQuery(query)
+  if (!q) return []
+  return PAGE_SHORTCUTS.flatMap((item): PaletteEntry[] => {
+    if (!pages.has(item.gate ?? item.page)) return []
+    const exact = normalizeQuery(item.title) === q || item.aliases.some((alias) => normalizeQuery(alias) === q)
+    const score = exact ? -1 : matchScore(query, item.title, `${item.aliases.join(' ')} ${item.detail}`)
+    if (score === null) return []
+    return [{ key: `shortcut:${item.key}`, section: '页面', title: item.title, detail: item.detail, effect: { type: 'href', href: pageHref(item.page, { ...item.query }) }, score }]
+  })
+}
+
+// ---- v6-W7（方案 5.3）：策略名搜索与“用这句话生成策略” ----
+
+/** 策略库里的一条（GET /api/strategies 的 items 里用到的字段）。 */
+export type PaletteStrategy = { key: string; name: string; kindLabel?: string; source?: string; summary?: string; hidden?: boolean }
+
+const STRATEGY_SOURCE_LABEL: Record<string, string> = { builtin: '内置', user: '我的', ai: 'AI' }
+
+/** 策略名命中的条目：打开策略编辑页。已隐藏的不出（和策略库默认列表一致）；最多 limit 条。 */
+export function strategyEntries(query: string, items: readonly PaletteStrategy[], limit = 6): PaletteEntry[] {
+  if (!normalizeQuery(query)) return []
+  const out: PaletteEntry[] = []
+  for (const item of items) {
+    if (item.hidden || !item.key || !item.name) continue
+    const score = matchScore(query, item.name, `${item.kindLabel ?? ''} ${item.summary ?? ''} 策略`)
+    if (score === null) continue
+    const detail = ['策略', item.kindLabel, STRATEGY_SOURCE_LABEL[item.source ?? '']].filter(Boolean).join(' · ')
+    out.push({ key: `strategy:${item.key}`, section: '页面', title: item.name, detail, effect: { type: 'href', href: pageHref('strategy-edit', { key: item.key }) }, score })
+  }
+  return out.sort((a, b) => a.score - b.score).slice(0, limit)
+}
+
+const DRAFT_PREFIX = /^策略[\s\u3000:：]+/
+
+/**
+ * 输入以“策略 ”开头的一句话（例如“策略 沪深300 站上 120 日均线买入”）：第一条是“用这句话生成策略”，打开一句话建策略页并自动生成。
+ * 只有“策略”两个字、后面没有内容时不出（那是在找策略库页）。score -2：排在页面名称完全命中（-1）之前。
+ */
+export function strategyDraftEntry(query: string, env: ActionEnv): PaletteEntry | null {
+  if (!has(env, 'library')) return null
+  // 不做 NFKC：原话里的全角标点（“，”）要原样带进草稿页。
+  const raw = query.trim()
+  const m = raw.match(DRAFT_PREFIX)
+  const text = m ? raw.slice(m[0].length).trim().slice(0, 500) : ''
+  if (!text) return null
+  return {
+    key: 'action:strategy-draft', section: '动作', title: `用这句话生成策略：${text}`, detail: '一句话建策略 · 生成规则并回测',
+    effect: { type: 'href', href: pageHref('strategy-new', { text }) }, score: -2,
+  }
+}
+
+// ---- v5 W2：证券的市场过滤（Tab 切换）与试搜芯片（方案 5.4）----
+
+export type PaletteMarket = 'all' | 'cn' | 'us' | 'crypto'
+
+export const PALETTE_MARKET_LABEL: Record<PaletteMarket, string> = { all: '全部', cn: 'A股', us: '美股', crypto: '加密' }
+
+/** 证券类别属于哪个市场：股票、场内 ETF、场外基金、指数算 A 股（看盘页那一套）。 */
+export function securityMarket(kind: string): Exclude<PaletteMarket, 'all'> {
+  return kind === 'us' ? 'us' : kind === 'crypto' ? 'crypto' : 'cn'
+}
+
+/** 可以切换的市场：美股插件可用时有美股，加密模块打开时有加密；只有 A 股时不显示过滤（返回只有“全部”）。 */
+export function paletteMarkets(available: { us: boolean; crypto: boolean }): PaletteMarket[] {
+  const markets: PaletteMarket[] = ['cn']
+  if (available.us) markets.push('us')
+  if (available.crypto) markets.push('crypto')
+  return markets.length > 1 ? ['all', ...markets] : ['all']
+}
+
+/** Tab 往后、Shift+Tab 往前切换市场过滤（循环）；当前值不在可选列表里时回到“全部”。 */
+export function nextPaletteMarket(current: PaletteMarket, markets: readonly PaletteMarket[], reverse = false): PaletteMarket {
+  if (markets.length <= 1) return 'all'
+  const at = markets.indexOf(current)
+  if (at < 0) return 'all'
+  return markets[(at + (reverse ? markets.length - 1 : 1)) % markets.length]
+}
+
+/** 按市场过滤证券（“全部”不过滤）。 */
+export function filterByMarket<T extends { kind: string }>(items: readonly T[], market: PaletteMarket): T[] {
+  return market === 'all' ? [...items] : items.filter((item) => securityMarket(item.kind) === market)
+}
+
+/**
+ * 空输入时的“试搜”芯片（方案 5.4：美股、BABA、600519、BTC）：只是填进搜索框的词，不带任何行情数字；
+ * 美股插件不可用时不出美股和 BABA，加密模块关闭时不出 BTC。
+ */
+export function tryChips(available: { us: boolean; crypto: boolean }): string[] {
+  return [
+    ...(available.us ? ['美股', 'BABA'] : []),
+    '600519',
+    ...(available.crypto ? ['BTC'] : []),
+  ]
+}
+
+/** 没关注的加密交易对的结果项（“加入关注并打开”）。score：交易对或基础币正好是输入时 0，其余 1。 */
+export function cryptoAddEntry(symbol: string, name = '', score = 1): PaletteEntry {
+  return {
+    key: `crypto-add:${symbol}`, section: '证券', title: `${symbol} ${name}`.trim(), detail: '加密 · 加入关注并打开',
+    effect: { type: 'crypto-add', symbol }, score,
+  }
+}
+
+/**
+ * v5 W11（方案 5.4）：/api/crypto/symbols 的搜索结果里还没关注的交易对 → “加入关注并打开”。
+ * 已关注的（接口标了 followed，或已在本地关注列表里）不出：它们在证券组里直接打开。最多 limit 条，保持接口的顺序（按成交额）。
+ */
+export function cryptoAddEntries(
+  query: string,
+  items: readonly { symbol: string; base: string; followed?: boolean }[],
+  followed: readonly string[],
+  nameOf: (symbol: string) => string = () => '',
+  limit = 4,
+): PaletteEntry[] {
+  const q = normalizeQuery(query)
+  if (!q) return []
+  const seen = new Set(followed)
+  const out: PaletteEntry[] = []
+  for (const item of items) {
+    if (out.length >= limit) break
+    if (!item.symbol || item.followed || seen.has(item.symbol)) continue
+    seen.add(item.symbol)
+    const exact = normalizeQuery(item.symbol) === q || normalizeQuery(item.base) === q
+    out.push(cryptoAddEntry(item.symbol, nameOf(item.symbol), exact ? 0 : 1))
+  }
+  return out
 }
 
 // ---- 分组排序 ----

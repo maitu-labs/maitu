@@ -23,6 +23,9 @@ type datasetSource struct {
 
 func (s *datasetSource) Name() string { return s.p.manifest.Name }
 
+// Disabled 实现 ds.Disabler：停用的插件（如同花顺）按没装处理（ds.EnabledDatasets 跳过它）。
+func (s *datasetSource) Disabled() bool { return s.p.Disabled() }
+
 func (s *datasetSource) Datasets(ctx context.Context) ([]ds.DatasetInfo, error) {
 	var res struct {
 		Datasets []ds.DatasetInfo `json:"datasets"`

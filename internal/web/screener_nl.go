@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"market-thermometer/internal/ai"
 	"market-thermometer/internal/ai/facts"
 	"market-thermometer/internal/ai/insight"
 	"market-thermometer/internal/ai/tools"
@@ -1075,7 +1076,7 @@ func (s *Server) nlAskModel(ctx context.Context, p *nlParser, segments []string)
 		tools.SanitizeUntrustedBlock(strings.Join(segments, "\n"))
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	comp, err := s.ai.CompleteUsage(cctx, nlModelSystem, user, 500)
+	comp, err := s.ai.CompleteUsage(ai.WithPurpose(cctx, "一句话选股"), nlModelSystem, user, 500)
 	rec := store.AIInsightRecord{Kind: nlKindScreener, Subject: subject, FactsHash: hash, Model: comp.Model, TokensIn: comp.TokensIn,
 		TokensOut: comp.TokensOut, Estimated: comp.Estimated, CreatedAt: s.now().UnixMilli()}
 	if rec.Model == "" {
@@ -1085,7 +1086,7 @@ func (s *Server) nlAskModel(ctx context.Context, p *nlParser, segments []string)
 	fallback := ""
 	switch {
 	case err != nil:
-		fallback = insight.FallbackFailed
+		fallback = insight.FailedFallback(err)
 		log.Printf("screener nl: 模型调用失败：%v", err)
 	case s.ai.LeaksKey(comp.Text):
 		fallback = insight.FallbackUnsafe

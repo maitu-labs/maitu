@@ -95,8 +95,16 @@ test('every help entry answers the five questions in plain Chinese', () => {
   }
 })
 
-// 现有 25 个路由页都有“这页怎么用”（新页面由对应页面包补，例如 P6 的 help/cloud.ts）。
-const CURRENT_PAGES = ['overview', 'cloud', 'quote', 'funds', 'news', 'screener', 'backtest', 'signals', 'sim', 'portfolio', 'calendar', 'research', 'valuation', 'history', 'temperature-lab', 'factors', 'combo', 'ai', 'notes', 'crypto', 'perp', 'predict', 'data', 'plugins', 'settings']
+// 每个路由页都有“这页怎么用”（新页面由对应页面包补，例如 P6 的 help/cloud.ts）。v5 W11 起 18 个路由页，v6-W3 加 4 个策略路由共 22 个，v6-W7 删去旧的“策略回测”共 21 个，
+// 被合并的页面（场外基金、事件日历、研究首页、估值与历史、温度计实验室、母组合、AI 工作台、永续）不再单独有页面帮助。
+const CURRENT_PAGES = PAGE_META.map((p) => p.path)
+
+test('v5 W11: page help only for live routes (no stale entries for merged pages)', () => {
+  assert.equal(CURRENT_PAGES.length, 21)
+  const pages = new Set(CURRENT_PAGES)
+  for (const key of Object.keys(PAGE_HELP)) assert.ok(pages.has(key), `PAGE_HELP.${key} is not a route any more`)
+  for (const gone of ['funds', 'calendar', 'research', 'history', 'temperature-lab', 'combo', 'ai', 'perp', 'backtest']) assert.equal(pageHelpFor(gone), undefined, gone)
+})
 
 test('every current page has a “how to use this page” entry whose blocks exist', () => {
   for (const path of CURRENT_PAGES) {

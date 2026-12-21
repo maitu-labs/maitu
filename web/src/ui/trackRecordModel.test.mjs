@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
-import { backtestText, liveDays, liveText, trackRecordView } from './trackRecordModel.ts'
+import { backtestText, compactTrackView, liveDays, liveText, trackRecordView } from './trackRecordModel.ts'
 
 const { TrackRecordChipView } = await import('./TrackRecordChip.tsx')
 
@@ -30,7 +30,7 @@ test('仓位建议跑输估值基线：直接写出差距，并用 warn 色', ()
   const v = trackRecordView(position(), NOW)
   assert.equal(v.tone, 'warn')
   assert.equal(v.backtest, '回测 2014–2026 年化 +3.6% · 跑输估值基线 2.5 个百分点')
-  assert.equal(v.live, '上线 7 天 · 样本不足（已累计 5 次）')
+  assert.equal(v.live, '上线 7 天 · 到期样本 0/30（已记录 5 次，满了才算比率）', 'v5 W11: progress counts matured samples (n), not recorded signals (count)')
   assert.match(v.title, /只看估值：年化 \+6\.1%/)
 })
 
@@ -114,4 +114,35 @@ test('选股方案战绩带“复算”链接：原样方案带进多因子回�
   assert.match(html, />复算 ›</)
   const noSpec = position({ kind: 'screener', backtest: { kind: 'screener', from: '2023-12-01', to: '2026-12-09', excess: 0.031 } })
   assert.equal(trackRecordView(noSpec, NOW).replay, undefined)
+})
+
+test('v6 紧凑战绩徽章：回测超额 + 上线进度；样本够了写上线超额；悬停是完整战绩', () => {
+  // v5 W11：进度是到期样本 n（这里记录了 5 次、一次都没到期），不是记录次数 count。
+  const short = compactTrackView(position(), NOW)
+  assert.equal(short.text, '回测超额 −2.5% · 上线 0/30')
+  assert.deepEqual(short.progress, { count: 0, min: 30 })
+  assert.equal(short.tone, 'warn')
+  assert.match(short.title, /^回测 2014–2026 年化 \+3\.6% · 跑输估值基线 2\.5 个百分点\n上线 7 天 · 到期样本 0\/30/)
+  const half = compactTrackView(position({ live: { ...position().live, count: 563, n: 12 } }), NOW)
+  assert.equal(half.text, '回测超额 −2.5% · 上线 12/30', 'recorded 563, matured 12')
+  assert.deepEqual(half.progress, { count: 12, min: 30 })
+  const ok = compactTrackView(position({ verdict: 'beats_baseline', sufficient: true, backtest: { ...position().backtest, excess: 0.105 },
+    live: { count: 40, n: 32, since: '2026-06-01', horizon: 20, hitRate: 0.62, avgRet: 0.01, avgExcess: 0.004, maxDD: null } }), NOW)
+  assert.equal(ok.text, '回测超额 +10.5% · 上线 +0.4%')
+  // v6（方案 4.6 第 5 条、原则 17）：回测的数字前面写“回测”，上线的写“上线”，各只出现一次；不再出现“年化 / 样本”。
+  for (const text of [short.text, half.text, ok.text]) {
+    assert.ok(text.startsWith('回测超额 '), text)
+    assert.equal((text.match(/回测/g) ?? []).length, 1, text)
+    assert.equal((text.match(/上线/g) ?? []).length, 1, text)
+    assert.doesNotMatch(text, /年化|样本/, text)
+  }
+  assert.equal(ok.progress, null)
+  const noBt = compactTrackView(position({ backtest: null, live: { ...position().live, count: 0 } }), NOW)
+  assert.equal(noBt.text, '上线 0/30')
+  const html = ReactDOMServer.renderToStaticMarkup(React.createElement(TrackRecordChipView, { data: position(), now: NOW, compact: true }))
+  assert.match(html, /data-ux-block="track-record"/)
+  assert.match(html, /data-compact=""/)
+  assert.match(html, />回测超额 −2\.5% · 上线 0\/30</)
+  assert.match(html, /role="progressbar" aria-valuemin="0" aria-valuemax="30" aria-valuenow="0"/)
+  assert.doesNotMatch(html, /复算/, 'the compact chip has no inline links')
 })

@@ -59,3 +59,18 @@ func TestScreenerSnapshotInvalidatesAfterExtFundamentalAndDividendWrites(t *test
 		})
 	}
 }
+
+func TestScreenerSnapshotInvalidatesAfterAlgorithmChange(t *testing.T) {
+	s := openTemp(t)
+	ctx := t.Context()
+	if err := s.SaveScreenerSnapshot(ctx, "2026-12-01", []ScreenerRow{{Code: "600000", Date: "2026-12-01", Close: 10}}); err != nil {
+		t.Fatal(err)
+	}
+	// 升级前的版本存的是只有数据版本的旧格式：口径变了要重算，不能沿用旧快照。
+	if err := s.SetSetting(ctx, "screener.snapshot_version", "0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok, err := s.LoadScreenerSnapshot(ctx); err != nil || ok {
+		t.Fatalf("旧口径的快照不应再用：%v %v", ok, err)
+	}
+}

@@ -17,6 +17,7 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/ai/config", s.auth(s.aiConfigGet))
 	api.HandleFunc("PUT /api/ai/config", s.auth(s.aiConfigSave))
 	api.HandleFunc("POST /api/ai/test", s.auth(s.aiTest))
+	api.HandleFunc("GET /api/ai/calls", s.auth(s.aiCalls))
 	api.HandleFunc("GET /api/ai/tools", s.auth(s.aiToolsList))
 	api.HandleFunc("GET /api/ai/sessions", s.auth(s.aiSessionsList))
 	api.HandleFunc("POST /api/ai/sessions", s.auth(s.aiSessionCreate))
@@ -318,4 +319,27 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/onboarding", s.auth(s.onboardingGet))
 	api.HandleFunc("PUT /api/onboarding", s.auth(s.onboardingPut))
 	api.HandleFunc("POST /api/onboarding/watch-preview", s.auth(s.onboardingWatchPreview))
+	// v5-W5：加密交易所现货交易对清单（币安 exchangeInfo、OKX instruments，缓存 24 小时，按 24h 成交额排序；只读，见 crypto_symbols.go）。
+	api.HandleFunc("GET /api/crypto/symbols", s.auth(s.cryptoSymbols))
+	// v6-W3：信号表现每行的推送开关（存进现有通知设置 meta 表，不新建表；目前只有择时信号一行可配置，见 track_overview.go）。
+	api.HandleFunc("PUT /api/track-record/push", s.auth(s.trackPushPut))
+	// v6-W2：策略注册表（一个信封、四种引擎；内置策略只在代码里，见 strategies.go、docs/strategy.md）。
+	api.HandleFunc("GET /api/strategies", s.auth(s.listStrategies))
+	api.HandleFunc("POST /api/strategies", s.auth(s.createStrategy))
+	api.HandleFunc("POST /api/strategies/compare", s.auth(s.compareStrategies))
+	api.HandleFunc("GET /api/strategies/{key}", s.auth(s.getStrategy))
+	api.HandleFunc("PUT /api/strategies/{key}", s.auth(s.updateStrategy))
+	api.HandleFunc("DELETE /api/strategies/{key}", s.auth(s.deleteStrategy))
+	api.HandleFunc("POST /api/strategies/{key}/copy", s.auth(s.copyStrategy))
+	api.HandleFunc("PATCH /api/strategies/{key}/pref", s.auth(s.setStrategyPref))
+	api.HandleFunc("GET /api/strategies/{key}/versions", s.auth(s.strategyVersions))
+	api.HandleFunc("POST /api/strategies/{key}/activate", s.auth(s.activateStrategy))
+	// v6-W4a：策略体检（5 项防过拟合检查，无状态、不落库，见 strategy_ai.go）；一句话建策略沿用上面的 POST /api/ai/strategy-draft。
+	api.HandleFunc("POST /api/strategies/check", s.auth(s.strategyCheck))
+	// v6-W1b：多策略跟踪（一个账户至多 4 条绑定，资金上限合计 ≤100%；见 strategy_sim.go、docs/sim.md）。
+	api.HandleFunc("GET /api/sim/accounts/{id}/bindings", s.auth(s.simBindings))
+	api.HandleFunc("PUT /api/sim/accounts/{id}/bindings", s.auth(s.putSimBindings))
+	api.HandleFunc("POST /api/sim/accounts/{id}/bindings/{key}/preview", s.auth(s.previewSimBinding))
+	// v6.1 P2-9：当前运行的版本号、提交号、构建时间与分析引擎（系统菜单底部显示；评审脚本用它确认部署到哪个提交，见 version.go）。
+	api.HandleFunc("GET /api/version", s.auth(s.versionInfo))
 }

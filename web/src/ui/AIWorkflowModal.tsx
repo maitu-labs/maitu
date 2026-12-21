@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ExternalLink, NotebookPen, ShieldAlert, Sparkles, Square } from 'lucide-react'
 import { api, ApiError, type AIScreenResult } from '../api'
 import { reasonKindLabel, screenLevel } from '../aiWorkflow'
+import { openAIFullscreen } from '../aiChat'
 import { safeHref } from './markdownModel'
 import { AIMessages, AINotConfiguredHint, AI_SETTINGS_HREF, saveAINote } from './AIChatView'
 import { SafeMarkdown } from './SafeMarkdown'
@@ -10,7 +11,7 @@ import { useToast } from './Feedback'
 import { Modal } from './Modal'
 
 // P10-C2：场景工作流弹窗（按需懒加载）。
-//   stream：个股体检 / 复盘医生 / 回测挑刺，流式展示并落会话，可存笔记或在 #/ai 继续追问；
+//   stream：个股体检 / 复盘医生 / 回测挑刺，流式展示并落会话，可存笔记或在“问 AI”全屏里接着这个会话追问（v5 W11）；
 //   screen：调仓提案排雷，规则版无需 AI，可选附带模型点评。只读，不修改任何委托。
 
 export type AIWorkflowRequest =
@@ -63,7 +64,7 @@ function StreamBody({ request, onClose }: { request: Extract<AIWorkflowRequest, 
         <div className="flex gap-1.5">
           {chat.busy && <button type="button" className="btn h-8 gap-1 px-3 text-xs" onClick={chat.stop}><Square className="h-3.5 w-3.5" />停止</button>}
           {done && <button type="button" className="btn h-8 gap-1 px-3 text-xs" onClick={() => void save()}><NotebookPen className="h-3.5 w-3.5" />存入研究笔记</button>}
-          {done && chat.sessionId && <a href={`#/ai?session=${chat.sessionId}`} className="btn btn-primary h-8 gap-1 px-3 text-xs no-underline" onClick={onClose}><ExternalLink className="h-3.5 w-3.5" />在 AI 副驾继续追问</a>}
+          {done && chat.sessionId && <button type="button" className="btn btn-primary h-8 gap-1 px-3 text-xs" onClick={() => { const id = chat.sessionId ?? undefined; onClose(); openAIFullscreen(id) }}><ExternalLink className="h-3.5 w-3.5" />在 AI 副驾继续追问</button>}
         </div>
       </div>
     </>

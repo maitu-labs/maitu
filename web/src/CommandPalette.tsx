@@ -1,14 +1,19 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ArrowRight, Bot, Clock, Search, X } from 'lucide-react'
-import { api, type AlertTarget, type CustomStrategyItem, type SecurityHit, type StrategyIndex } from './api'
+import { api, type AlertTarget, type CryptoSymbolItem, type SecurityHit, type StrategyIndex } from './api'
+import { paletteStrategyCache } from './paletteStrategyCache'
 import { quoteHash, readRecentSecurities } from './quoteTargets'
-import { cryptoHash, readPaletteVisits, rememberPaletteVisit, strategyHash, type PaletteVisit } from './paletteRoutes'
+import { cryptoHash, readPaletteVisits, rememberPaletteVisit, type PaletteVisit } from './paletteRoutes'
 import { pageHref, resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
-  actionEntries, arrangePalette, askAIEntry, askAIQuestion, matchScore, normalizeQuery, settingEntries,
-  type PaletteEntry, type PaletteTarget,
+  actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, pageEntryScore,
+  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, settingEntries, strategyDraftEntry, strategyEntries, tryChips, type PaletteEntry, type PaletteMarket,
+  type PaletteStrategy, type PaletteTarget,
 } from './paletteActions'
+import { followAdd, markCryptoBackfill, undoFollow } from './cryptoListModel'
+import { useConfigPatch } from './hooks/useConfigPatch'
+import './ui/shell.css'
 import { useAIConfigState } from './ui/useAIConfig'
 import { useUSMarket } from './hooks/useUSMarket'
 import { visibleSettingItems } from './settings/settingsIndex'
@@ -20,6 +25,7 @@ export type PaletteAction = { key: string; title: string; search: string; run: (
 
 const kinds: Record<string, string> = { stock: '股票', fund: '场内 ETF', ofund: '场外基金', index: '指数', crypto: '加密交易对', us: '美股' }
 const coinNames: Record<string, string> = { BTC: '比特币 Bitcoin', ETH: '以太坊 Ethereum', SOL: '索拉纳 Solana', XRP: '瑞波币 Ripple' }
+const coinName = (symbol: string) => coinNames[symbol.replace(/(USDT|USDC|FDUSD|USD)$/, '')] ?? ''
 
 /** 当前页面上的证券（看盘页的股票、加密页的交易对），作为“加自选”“回测这只”等动作的对象。 */
 function pageTarget(): PaletteTarget | undefined {
@@ -37,6 +43,8 @@ const targetLabel = (t: { code: string; name: string }) => `${t.code} ${t.name}`
 
 /**
  * v4 P13：命令面板分五组——证券、动作、页面、设置项、问 AI（方案 6.3）。
+ * v5 W2（方案 5.4）：页面名称或别名命中时页面置顶（输入“美股”第一条是美股页）；证券按市场过滤，Tab / Shift+Tab 切换；
+ * 空输入时给“试搜”芯片（美股、BABA、600519、BTC，按可用的市场显示）。
  * seed：键盘精灵（V7）在页面上直接敲的字符。面板懒加载期间 App 继续往里追加，挂载时一次性取走写进搜索框。
  * 写操作（加自选）执行前二次确认；“按建议调仓”只打开模拟盘调仓预览；“问 AI”带当前页面上下文打开抽屉。
  */
@@ -49,8 +57,13 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
 }) {
   const [query, setQuery] = useState(() => seed?.current ?? '')
   const [matches, setMatches] = useState<{ term: string; hits: SecurityHit[] }>({ term: '', hits: [] })
-  const [library, setLibrary] = useState<{ strategies: CustomStrategyItem[]; indices: StrategyIndex[] }>({ strategies: [], indices: [] })
+  const [indices, setIndices] = useState<StrategyIndex[]>([])
+  // v6-W7：策略库里的策略（内置、我的、AI），名称命中时打开策略编辑页。
+  const [strategyList, setStrategyList] = useState<PaletteStrategy[]>(() => paletteStrategyCache.peek() ?? [])
   const [symbols, setSymbols] = useState<string[]>([])
+  // v5 W11：加密已配置（有关注列表）时，搜索还会查交易所的全部交易对，没关注的给“加入关注并打开”。
+  const [cryptoReady, setCryptoReady] = useState(false)
+  const [cryptoHits, setCryptoHits] = useState<{ term: string; items: CryptoSymbolItem[] }>({ term: '', items: [] })
   const [recent] = useState(() => [
     ...readPaletteVisits(),
     ...readRecentSecurities().map(s => ({ href: quoteHash(s), title: `${s.code} ${s.name}`.trim(), detail: kinds[s.kind] ?? s.kind })),
@@ -91,19 +104,27 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   }, [seed])
 
   const cryptoEnabled = items.some(item => item.path === 'crypto')
-  const backtestEnabled = items.some(item => item.path === 'backtest')
+  const libraryEnabled = items.some(item => item.path === 'library')
   useEffect(() => {
     const request = new AbortController()
-    api.customStrategies(request.signal).then(({ items, indices }) => {
-      if (!request.signal.aborted) setLibrary({ strategies: items ?? [], indices: indices ?? [] })
+    api.customStrategies(request.signal).then(({ indices }) => {
+      if (!request.signal.aborted) setIndices(indices ?? [])
     }, () => {})
     if (cryptoEnabled) api.crypto(request.signal).then(result => {
-      if (!request.signal.aborted && result.configured) setSymbols(result.symbols)
+      if (!request.signal.aborted && result.configured) { setSymbols(result.symbols); setCryptoReady(true) }
     }, () => {})
     return () => request.abort()
   }, [cryptoEnabled])
 
   const q = normalizeQuery(query)
+  // v6-W7：策略名搜索的列表只在有输入时取，并在本次页面会话里缓存（paletteStrategyCache；换页时失效）。
+  const wantStrategies = libraryEnabled && q !== ''
+  useEffect(() => {
+    if (!wantStrategies) return
+    let alive = true
+    paletteStrategyCache.get().then((list) => { if (alive) setStrategyList(list) }, () => {})
+    return () => { alive = false }
+  }, [wantStrategies])
   // “问 AI …”是提问，不拿去搜证券。
   const securityQuery = askAIQuestion(query).explicit ? '' : q
   useEffect(() => {
@@ -116,6 +137,18 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     }, 150)
     return () => { request.abort(); window.clearTimeout(timer) }
   }, [securityQuery])
+
+  // v5 W11：交易所交易对搜索（只读，免费公开接口经服务端缓存）；失败时静默，不出“加入关注”结果。
+  useEffect(() => {
+    if (!securityQuery || !cryptoReady || securityQuery.length < 2) return
+    const request = new AbortController()
+    const timer = window.setTimeout(() => {
+      api.cryptoSymbols({ q: securityQuery, limit: 8 }, request.signal).then(({ items }) => {
+        if (!request.signal.aborted) setCryptoHits({ term: securityQuery, items: items ?? [] })
+      }, () => { if (!request.signal.aborted) setCryptoHits({ term: securityQuery, items: [] }) })
+    }, 200)
+    return () => { request.abort(); window.clearTimeout(timer) }
+  }, [securityQuery, cryptoReady])
 
   // 方案 U2：装了美股插件时，证券组附上美股（打开美股看盘）；没装时不搜、不出现。
   const { installed: usInstalled } = useUSMarket()
@@ -132,11 +165,16 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   }, [securityQuery, usInstalled])
 
   const env = useMemo(() => ({ pages: new Set(items.map((item) => item.path)) }), [items])
+  // v5 W2：证券的市场过滤（只有 A 股时不显示）。
+  const markets = useMemo(() => paletteMarkets({ us: usInstalled, crypto: cryptoEnabled }), [usInstalled, cryptoEnabled])
+  const [market, setMarket] = useState<PaletteMarket>('all')
+  const activeMarket: PaletteMarket = markets.includes(market) ? market : 'all'
+  const chips = useMemo(() => tryChips({ us: usInstalled, crypto: cryptoEnabled }), [usInstalled, cryptoEnabled])
 
   const commands = useMemo((): PaletteEntry[] => {
     const belongsToEnabledPage = (href: string) => env.pages.has(resolveHash(href).page)
     const pages: PaletteEntry[] = items.flatMap((item) => {
-      const score = matchScore(query, item.label, `${item.path} ${item.group} ${item.keywords ?? ''}`)
+      const score = pageEntryScore(query, { path: item.path, label: item.label, keywords: `${item.group} ${item.keywords ?? ''}` })
       return score === null ? [] : [{ key: `page:${item.path}`, section: '页面' as const, title: item.label, detail: item.group, effect: { type: 'href' as const, href: pageHref(item.path) }, score }]
     })
     const commandItems: PaletteEntry[] = actions.flatMap((action) => {
@@ -164,41 +202,43 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     if (securityQuery) {
       const local = matches.term === securityQuery ? matches.hits : []
       const has = (...values: (string | undefined)[]) => values.some(value => value && normalizeQuery(value).includes(securityQuery))
-      const securitiesByKind = [
-        ...library.indices.filter(index => has(index.code, index.name)).map(index => ({ ...index, kind: 'index' })),
+      const securitiesByKind = filterByMarket([
+        ...indices.filter(index => has(index.code, index.name)).map(index => ({ ...index, kind: 'index' })),
         ...symbols.flatMap(code => {
-          const name = coinNames[code.replace(/(USDT|USDC|FDUSD|USD)$/, '')] ?? ''
+          const name = coinName(code)
           return has(code, name) ? [{ code, name, kind: 'crypto' }] : []
         }),
         ...local,
         ...(usInstalled && usMatches.term === securityQuery ? usMatches.hits.slice(0, 6) : []),
-      ]
+      ], activeMarket)
       securitiesByKind.sort((a, b) => Number(normalizeQuery(b.code) === securityQuery) - Number(normalizeQuery(a.code) === securityQuery))
       securities.push(...securitiesByKind.slice(0, 14).map((sec): PaletteEntry => ({
         key: `security:${sec.kind}:${sec.code}`, section: '证券', title: `${sec.code} ${sec.name}`.trim(), detail: kinds[sec.kind] ?? sec.kind,
         effect: { type: 'href', href: sec.kind === 'crypto' ? cryptoHash(sec.code) : quoteHash(sec) },
         score: normalizeQuery(sec.code) === securityQuery || normalizeQuery(sec.name).startsWith(securityQuery) ? 0 : 1,
       })))
+      if (activeMarket === 'all' || activeMarket === 'crypto') {
+        securities.push(...cryptoAddEntries(securityQuery, cryptoHits.term === securityQuery ? cryptoHits.items : [], symbols, coinName))
+      }
       const top = securitiesByKind[0]
       if (top && (top.kind === 'stock' || top.kind === 'fund' || top.kind === 'crypto')) hitTarget = { kind: top.kind, code: top.code, name: top.name }
-      if (backtestEnabled) strategies.push(...library.strategies.flatMap((item): PaletteEntry[] => {
-        const score = matchScore(query, item.name, `${item.description ?? ''} ${item.spec.rotation ? '轮动 rotation' : '自定义 custom'} 策略`)
-        return score === null ? [] : [{ key: `strategy:${item.id}`, section: '页面', title: item.name, detail: item.spec.rotation ? '已保存的轮动策略' : '已保存的自定义策略', effect: { type: 'href', href: strategyHash(item.id, Boolean(item.spec.rotation)) }, score }]
-      }).slice(0, 10))
     }
+    if (libraryEnabled) strategies.push(...strategyEntries(query, strategyList))
+    // v6-W7：输入以“策略 ”开头时，第一条是“用这句话生成策略”。
+    const draft = strategyDraftEntry(query, env)
 
     const actionItems = new Map<string, PaletteEntry>()
-    for (const entry of [...actionEntries(query, env, target), ...(hitTarget ? actionEntries(query, env, hitTarget, true) : []), ...commandItems]) {
+    for (const entry of [...(draft ? [draft] : []), ...actionEntries(query, env, target), ...(hitTarget ? actionEntries(query, env, hitTarget, true) : []), ...commandItems]) {
       if (!actionItems.has(entry.key)) actionItems.set(entry.key, entry)
     }
     return arrangePalette({
       证券: securities,
       动作: [...actionItems.values()].slice(0, 8),
-      页面: [...pages, ...strategies].sort((a, b) => a.score - b.score).slice(0, 10),
+      页面: [...pages, ...pageShortcutEntries(query, env.pages), ...strategies].sort((a, b) => a.score - b.score).slice(0, 10),
       设置项: settingEntries(query, visibleSettingItems({ usMarket: usInstalled })),
       '问 AI': [ask],
     }, query)
-  }, [actions, backtestEnabled, config, env, items, library, matches, q, query, recent, securityQuery, symbols, target, usInstalled, usMatches])
+  }, [actions, activeMarket, config, cryptoHits, env, indices, items, libraryEnabled, matches, q, query, recent, securityQuery, strategyList, symbols, target, usInstalled, usMatches])
 
   const active = Math.max(0, commands.findIndex(item => item.key === activeKey))
   const activeID = commands.length > 0 ? idFor(active) : undefined
@@ -218,6 +258,31 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     }
+  }
+  // v5 W11：没关注的交易对“加入关注并打开”：先确认，再按最新的关注列表写 crypto.symbols（可撤销），
+  // 记下要回填的交易对（加密页打开后请求一轮同步，正在同步时排队），最后打开它。
+  const followPatch = useConfigPatch()
+  const followCrypto = async (symbol: string) => {
+    const ok = await confirm({ title: '加入关注', message: `把 ${symbol} 加入加密关注列表并打开？加入后会开始回填历史 K 线，可以在加密页左栏随时取消关注。`, confirmText: '加入关注并打开' })
+    if (!ok) return
+    let current: string[]
+    try {
+      const state = await api.crypto()
+      current = state.configured ? state.symbols : []
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+      return
+    }
+    if (!current.includes(symbol)) {
+      const next = followAdd(current, symbol)
+      const saved = await followPatch({
+        path: 'crypto.symbols', value: next, previous: current, undoValue: () => undoFollow(next, { kind: 'add', symbol }),
+        label: '关注的交易对', valueText: `加入 ${symbol}`,
+      })
+      if (!saved) return
+      markCryptoBackfill(symbol)
+    }
+    location.hash = cryptoHash(symbol)
   }
   const select = (item: PaletteEntry) => {
     dismiss()
@@ -241,12 +306,21 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       case 'command':
         actions.find((action) => action.key === effect.key)?.run()
         break
+      case 'crypto-add':
+        void followCrypto(effect.symbol)
+        break
     }
   }
   const keyboard = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'Tab') {
       event.preventDefault()
+      // v5 W2：搜索框里按 Tab 切换证券的市场过滤（Shift+Tab 反向）；只有 A 股时 Tab 在搜索框与关闭按钮之间切换。
+      if (document.activeElement === input.current && markets.length > 1) {
+        setMarket(nextPaletteMarket(activeMarket, markets, event.shiftKey))
+        setActiveKey('')
+        return
+      }
       if (document.activeElement === input.current) closeButton.current?.focus()
       else input.current?.focus()
     }
@@ -274,6 +348,26 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
         className="w-full border-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none" />
       <button ref={closeButton} type="button" className="btn btn-ghost" aria-label="关闭命令面板" onClick={dismiss}><X size={16} /></button>
     </div>
+    {markets.length > 1 && (
+      <div className="palette-markets" role="group" aria-label="证券市场过滤（Tab 切换）">
+        {markets.map((key) => (
+          <button key={key} type="button" className="palette-chip" aria-pressed={activeMarket === key} tabIndex={-1}
+            onMouseDown={event => event.preventDefault()} onClick={() => { setMarket(key); setActiveKey(''); input.current?.focus() }}>
+            {PALETTE_MARKET_LABEL[key]}
+          </button>
+        ))}
+        <span className="ml-auto">Tab 切换市场</span>
+      </div>
+    )}
+    {!q && chips.length > 0 && (
+      <div className="palette-try" role="group" aria-label="试搜">
+        <span>试搜</span>
+        {chips.map((chip) => (
+          <button key={chip} type="button" className="palette-chip" tabIndex={-1} onMouseDown={event => event.preventDefault()}
+            onClick={() => { setQuery(chip); setActiveKey(''); input.current?.focus() }}>{chip}</button>
+        ))}
+      </div>
+    )}
     <div className="max-h-[min(60dvh,28rem)] overflow-y-auto p-2">
       <ul id={listId} role="listbox" aria-label="命令结果" className="m-0 list-none space-y-0.5 p-0">
         {commands.map((item, index) => <li key={item.key} role="presentation">
@@ -291,6 +385,6 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       </ul>
       {searching && <div className="px-3 py-2 text-xs muted" role="status">正在搜索证券…</div>}
     </div>
-    <div className="border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-[11px] text-[var(--ink-3)]">↑↓ 选择 · Enter 执行 · Esc 关闭 · 输入“问 AI …”直接提问</div>
+    <div className="border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2 text-[11px] text-[var(--ink-3)]">↑↓ 选择 · Enter 执行 · Esc 关闭{markets.length > 1 ? ' · Tab 切换市场' : ''} · 输入“问 AI …”直接提问</div>
   </dialog>
 }

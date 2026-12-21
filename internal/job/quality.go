@@ -503,7 +503,7 @@ func (r *Runner) gapFill(ctx context.Context, src ds.StockSource, codes []string
 	return total, nil
 }
 
-// referenceStockSources（T2）返回参考个股数据源：已挂载、同时提供专题数据集（同一个插件 provides dataset_source 与
+// referenceStockSources（T2）返回参考个股数据源：已挂载、没停用、同时提供专题数据集（同一个插件 provides dataset_source 与
 // stock_source，如同花顺 ths-finance）、但不在 stocks.sources 主顺序里的个股数据源。它们不参与日常同步，
 // 只用于多源交叉核对与补缺。
 func (r *Runner) referenceStockSources(ctx context.Context) []ds.StockSource {
@@ -512,7 +512,7 @@ func (r *Runner) referenceStockSources(ctx context.Context) []ds.StockSource {
 		inRuntime[s.Name()] = true
 	}
 	datasets := map[string]bool{}
-	for _, name := range ds.RegisteredDatasets() {
+	for _, name := range ds.EnabledDatasets() {
 		datasets[name] = true
 	}
 	var out []ds.StockSource

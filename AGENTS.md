@@ -6,7 +6,7 @@
 
 ## 1. 项目概览与核心文档
 
-`market-thermometer` 是一个 **Go + React/TypeScript/Vite** 的本地量化投研终端，涵盖 A 股大盘温度计与估值雷达、全市场选股与分钟线看盘、四大回测引擎（温度计 / 20 因子自定义 / ETF 轮动 / 多股多因子截面）、组合优化与 Brinson 归因、A 股模拟盘与强制风控、实时新闻与事件日历、加密现货/永续与 Polymarket 分析、Web AI 投研副驾与标准 `mt mcp` 只读服务端。
+`market-thermometer` 是一个 **Go + React/TypeScript/Vite** 的本地量化投研终端，涵盖 A 股大盘温度计与估值雷达、全市场选股与分钟线看盘、策略库（一个信封、四种引擎：大盘择时 / 条件择时 / 轮动 / 多因子，一句话建策略与 5 项体检，回测与上线以来分开统计的信号表现）、组合优化与 Brinson 归因、A 股模拟盘与强制风控（多策略跟踪，按策略调仓只动自己范围内、归它名下的持仓）、实时新闻与事件日历、加密现货/永续与 Polymarket 分析、Web AI 投研副驾与标准 `mt mcp` 只读服务端。
 
 ### 核心参考文档
 
@@ -18,6 +18,7 @@
 6. `docs/deploy.md`：部署、反向代理与运行参数说明。
 7. `docs/polymarket.md` / `docs/import.md`：预测市场模块与外部 CSV 导入规范。
 8. `docs/valuation.md`：个股估值（市值、PE(TTM)、PB、股息率）的数据来源与点时口径。
+9. `docs/strategy.md`：策略信封、内置策略目录、`/api/strategies` 接口与体检。
 
 ### 架构基线
 
@@ -65,7 +66,7 @@
 
 1. **DuckDB 需要 CGO**：启用 DuckDB 时保持 `CGO_ENABLED=1`；同时不能由两个进程同时写入同一 DuckDB 文件。
 2. **`pm_market` 表兼容性**：历史库中 `pm_market` 为 `WITHOUT ROWID`，查询中不得引用 `rowid`。
-3. **中证官网 `csindex` 接口**：`index-perf` 的 `endDate` 按左闭右开截断，请求须传 `to + 1 天` 并在本地按 `to` 裁剪；高频易触发 403，必须经 `datasource.PaceCSIndex` 限速，403 不入缓存。
+3. **中证官网 `csindex` 接口**：`index-perf` 的 `endDate` 按左闭右开截断，请求须传 `to + 1 天` 并在本地按 `to` 裁剪；高频易触发 403，必须经 `datasource.PaceCSIndex` 限速，403 不入缓存。`startDate` 落在非交易日时接口会多回一行日期为 `startDate`、其余字段等于下一个交易日的“回显行”，由 `csindex.ParsePerf` 剔除，不要绕过它直接解析。
 4. **东财与腾讯接口特性**：东财请求统一走进程级限速与 10 分钟冷却短路；腾讯分钟线与实时报价中科创板（`688`/`689`）成交量单位为股、其余板块为手，已统一换算为股。
 5. **`stock_daily_ext` 防御性 OHLC**：读取高低价时保持防御性夹紧（`high = max(high, open, close)`、`low = min(low, open, close)`）。
 6. **SQL 必须两种引擎都能跑**：`CGO_ENABLED=0` 时分析库（`market.duckdb` / `tick.duckdb`）走纯 Go SQLite 回退，DuckDB 专有语法（如 `QUALIFY`、`isfinite`、`VAR_POP`、`arg_max`、`greatest`、派生表列别名）在回退模式下会直接报错。写分析库 SQL 时只用两种引擎都支持的语法，或者按 `store.AnalyticalEngine` 分支（参考 `internal/store/ext.go`）。CI 会在 CGO=0 和 CGO=1 下分别测试。

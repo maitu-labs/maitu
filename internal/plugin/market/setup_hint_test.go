@@ -88,6 +88,7 @@ func TestProcessState(t *testing.T) {
 		{"有过 health.check", ext.Status{Health: okHealth}, false, "已就绪"},
 		{"正在运行", ext.Status{Running: true}, false, "运行中"},
 		{"运行出错", ext.Status{LastError: "boom"}, false, "运行异常"},
+		{"进程在跑但最近出错还没恢复", ext.Status{Running: true, LastError: "boom"}, false, "运行异常"},
 		{"已停用优先", ext.Status{Disabled: true, Running: true}, true, "已停用"},
 	}
 	for _, c := range cases {

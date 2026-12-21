@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -267,15 +268,55 @@ func TestAITestProbesAndRateLimits(t *testing.T) {
 	}
 	limited := false
 	for range aiTestMax + 1 {
-		if code, _ = probe(map[string]any{}); code == http.StatusTooManyRequests {
+		if code, out = probe(map[string]any{}); code == http.StatusTooManyRequests {
 			limited = true
 			break
 		}
 	}
-	if !limited {
-		t.Fatal("ai test is not rate limited")
+	// 本机限频要和模型服务的失败区分开：单独的 kind，页面不会显示成“连不上”。
+	if !limited || out["kind"] != "local_rate" || !strings.Contains(fmt.Sprint(out["error"]), "本机限频") {
+		t.Fatalf("ai test is not rate limited distinctly: %+v", out)
+	}
+	// 最近调用记录：新的在前，用途是“测试连接”，不含密钥与地址。
+	rec := aiRequest(t, h, cookie, http.MethodGet, "/api/ai/calls", nil)
+	var calls struct {
+		Calls []map[string]any `json:"calls"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &calls); err != nil || rec.Code != http.StatusOK || len(calls.Calls) == 0 || len(calls.Calls) > 10 {
+		t.Fatalf("recent calls = %d %s", rec.Code, rec.Body.String())
+	}
+	if first := calls.Calls[0]; first["purpose"] != "测试连接" || first["ok"] != true || first["attempts"] != float64(1) {
+		t.Fatalf("recent call = %+v", first)
+	}
+	if strings.Contains(rec.Body.String(), p10TestKey) || strings.Contains(rec.Body.String(), srv.URL) {
+		t.Fatalf("recent calls leak: %s", rec.Body.String())
 	}
 	if strings.Contains(logs.String(), p10TestKey) {
 		t.Fatal("logs contain the API key")
+	}
+}
+
+func TestAIConfigSavesThinkingAndValidatesExtraBody(t *testing.T) {
+	clearAIEnv(t)
+	h, cookie, _ := newConfigTestServer(t, nil)
+	out := saveAI(t, h, cookie, map[string]any{"enabled": false, "baseUrl": "https://api.example.com/v1", "model": "m", "thinking": "medium", "extraBody": `{"top_k": 20}`}, http.StatusOK)
+	cfg, _ := out["config"].(map[string]any)
+	if cfg["thinking"] != "medium" || cfg["extraBody"] != `{"top_k": 20}` {
+		t.Fatalf("saved = %+v", cfg)
+	}
+	// 旧请求不带 thinking：按关闭保存。
+	out = saveAI(t, h, cookie, map[string]any{"enabled": false, "baseUrl": "https://api.example.com/v1", "model": "m"}, http.StatusOK)
+	if cfg, _ = out["config"].(map[string]any); cfg["thinking"] != "off" {
+		t.Fatalf("default thinking = %+v", cfg)
+	}
+	saveAI(t, h, cookie, map[string]any{"baseUrl": "https://api.example.com/v1", "model": "m", "thinking": "max"}, http.StatusBadRequest)
+	saveAI(t, h, cookie, map[string]any{"baseUrl": "https://api.example.com/v1", "model": "m", "extraBody": `{"messages": []}`}, http.StatusBadRequest)
+	saveAI(t, h, cookie, map[string]any{"baseUrl": "https://api.example.com/v1", "model": "m", "extraBody": `[1]`}, http.StatusBadRequest)
+	// 测试连接的表单值同样校验。
+	if rec := aiRequest(t, h, cookie, http.MethodPost, "/api/ai/test", map[string]any{"baseUrl": "https://api.example.com/v1", "model": "m", "extraBody": `{"model":"x"}`}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("probe with bad extra body = %d", rec.Code)
+	}
+	if rec := aiRequest(t, h, cookie, http.MethodPost, "/api/ai/test", map[string]any{"baseUrl": "https://api.example.com/v1", "model": "m", "thinking": "max"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("probe with bad level = %d", rec.Code)
 	}
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { TrackRecord, TrackRecordKind } from '../api/types'
-import { trackRecordView } from './trackRecordModel'
+import { compactTrackView, trackRecordView } from './trackRecordModel'
 import { multiFactorHref } from '../multiFactor'
 
 type Props = {
@@ -10,6 +10,8 @@ type Props = {
   subject?: string
   /** 前瞻期（交易日），默认 20 */
   horizon?: 1 | 5 | 20 | 60
+  /** 紧凑形态：一行“回测超额 +10.5% · 上线 7/30”（v6 加“回测”二字），完整战绩在悬停里（每个方案只放一个徽章时用）。 */
+  compact?: boolean
   className?: string
 }
 
@@ -19,15 +21,33 @@ const TONE_CLASS = {
   muted: 'border-[var(--line)] text-[var(--ink-3)]',
 } as const
 
-/** 战绩条的纯展示部分（便于在 Node 里渲染测试）。 */
-export function TrackRecordChipView({ data, now = new Date(), className = '' }: { data: TrackRecord; now?: Date; className?: string }) {
+/** 紧凑战绩徽章：“回测超额 +10.5% · 上线 7/30”；样本没攒够时带一条细进度条；悬停（title）看完整战绩。 */
+function CompactChip({ data, now, className }: { data: TrackRecord; now: Date; className: string }) {
+  const view = compactTrackView(data, now)
+  return (
+    <span data-ux-block="track-record" data-verdict={data.verdict} data-compact="" role="note" aria-label="信号表现" title={view.title || undefined}
+      className={`mt-track-chip ${TONE_CLASS[view.tone]} ${className}`}>
+      <span>{view.text}</span>
+      {view.progress && (
+        <span className="mt-track-progress" role="progressbar" aria-valuemin={0} aria-valuemax={view.progress.min} aria-valuenow={view.progress.count}
+          aria-label={`上线样本 ${view.progress.count}/${view.progress.min}`}>
+          <span style={{ width: `${Math.round((view.progress.count / view.progress.min) * 100)}%` }} />
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** 战绩条的纯展示部分（便于在 Node 里渲染测试）。compact 时是一行的紧凑徽章。 */
+export function TrackRecordChipView({ data, now = new Date(), className = '', compact = false }: { data: TrackRecord; now?: Date; className?: string; compact?: boolean }) {
+  if (compact) return <CompactChip data={data} now={now} className={className} />
   const view = trackRecordView(data, now)
   return (
     <div
       data-ux-block="track-record"
       data-verdict={data.verdict}
       role="note"
-      aria-label="信号战绩"
+      aria-label="信号表现"
       title={view.title || undefined}
       className={`inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border px-2 py-1 text-xs tabular-nums ${TONE_CLASS[view.tone]} ${className}`}
     >
@@ -43,7 +63,7 @@ export function TrackRecordChipView({ data, now = new Date(), className = '' }: 
 }
 
 /** 信号战绩条：回测战绩 ｜ 上线后真实跟踪。跑输基线用 --warn 色直接写出来。 */
-export function TrackRecordChip({ kind, subject = '', horizon = 20, className = '' }: Props) {
+export function TrackRecordChip({ kind, subject = '', horizon = 20, compact = false, className = '' }: Props) {
   const [data, setData] = useState<TrackRecord>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -57,10 +77,10 @@ export function TrackRecordChip({ kind, subject = '', horizon = 20, className = 
   }, [kind, subject, horizon])
   if (!data) {
     return (
-      <div data-ux-block="track-record" aria-label="信号战绩" className={`text-xs text-[var(--ink-3)] ${className}`}>
-        {failed ? '战绩暂时读不到，稍后刷新再看' : '正在读取历史战绩…'}
+      <div data-ux-block="track-record" aria-label="信号表现" className={`text-xs text-[var(--ink-3)] ${className}`}>
+        {failed ? (compact ? '战绩读不到' : '战绩暂时读不到，稍后刷新再看') : (compact ? '战绩读取中…' : '正在读取历史战绩…')}
       </div>
     )
   }
-  return <TrackRecordChipView data={data} className={className} />
+  return <TrackRecordChipView data={data} className={className} compact={compact} />
 }

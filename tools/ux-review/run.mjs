@@ -9,7 +9,8 @@
 //                    不进本进程的环境变量；给了它就不再登录
 //   MT_SETUP_TOKEN   可选，空库实例首次初始化口令时使用（同样不落盘）
 //   UX_OUT_DIR       输出目录（默认系统临时目录下的 mt-ux-review-<时间>）
-//   UX_SCENARIOS     要跑的场景，逗号分隔（默认 S1–S25，UX_FRESH=1 时默认只跑 S7）
+//   UX_SCENARIOS     要跑的场景，逗号分隔（默认 S1–S25，UX_FRESH=1 时默认只跑 S7）；小写 v4 / v5 / v6（或 suite:v6）是整套：
+//                    v4 = S1–S25，v5 = U1–U13 加全站普查 CENSUS，v6 = V1–V14；all 表示全部。大写 V4 是单个场景 V4
 //   UX_THEMES        dark,light（默认两套都跑）
 //   UX_VIEWPORT      1440x900（默认）
 //   UX_CODE          看盘场景用的证券代码（默认 600519）
@@ -20,16 +21,17 @@
 //   UX_TARGET_LABEL  被评审版本的说明（例如镜像标签 main-86fc8a3），写进报告开头；不要写地址
 //   UX_PERF_JSON     perf.mjs 输出的 perf.json 路径；S18 用它对照方案 10.4 的目标值
 //   UX_US_CODES      S20 美股看盘要看的代码，逗号分隔（默认 QQQ,SPX）
+//   UX_AI_STUB       1 表示被评审实例的 AI 接口指向 tools/ux-review/ai-stub.py 回放桩（V7、V8 才会按样本原话调模型接口）
 import { createRequire } from 'node:module'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
-  CODE_SOURCE, STATUS_LABEL, classifyApiRequests, evaluateFirstScreen, evaluatePerfTargets, marketPhase, requestBudgetFindings, runPageChecks,
-  shanghaiParts, shanghaiStamp,
+  CODE_SOURCE, STATUS_LABEL, STEP_LABEL, classifyApiRequests, evaluateFirstScreen, evaluatePerfTargets, evaluateTopBar, formatFIds, marketPhase,
+  readOnlyBlock, requestBudgetFindings, runPageChecks, runV6Checks, shanghaiParts, shanghaiStamp,
 } from './checks.mjs'
-import { detectFirstScreenBlocks, extractPage } from './extract.mjs'
-import { SCENARIOS } from './scenarios.mjs'
+import { detectFirstScreenBlocks, extractPage, extractTopBar, extractV5, extractV6, installCanvasTextHook } from './extract.mjs'
+import { SCENARIOS, resolveScenarioIds } from './scenarios.mjs'
 import { renderReport } from './report.mjs'
 
 const env = process.env
@@ -50,10 +52,11 @@ const FRESH = env.UX_FRESH === '1'
 const ALLOW_WRITE = env.UX_ALLOW_WRITE === '1'
 const [VW, VH] = (env.UX_VIEWPORT || '1440x900').split('x').map(Number)
 const THEMES = (env.UX_THEMES || 'dark,light').split(',').map((s) => s.trim()).filter(Boolean)
-const WANTED = (env.UX_SCENARIOS || (FRESH ? 'S7' : SCENARIOS.map((s) => s.id).join(','))).split(',').map((s) => s.trim().toUpperCase())
+const WANTED = resolveScenarioIds(env.UX_SCENARIOS || (FRESH ? 'S7' : 'v4'))
 const OUT = resolve(env.UX_OUT_DIR || join(tmpdir(), `mt-ux-review-${shanghaiStamp()}`))
 const CODE = env.UX_CODE || '600519'
 const S7_MINUTES = Number(env.UX_S7_MINUTES || 5)
+const AI_STUB = env.UX_AI_STUB === '1'
 // v4 P0：S18 读 perf.mjs 的结果（perf.json）对照方案 10.4 的目标值；不提供时 S18 只记线索。
 const PERF = (() => {
   if (!env.UX_PERF_JSON) return null
@@ -82,6 +85,9 @@ class Session {
     // 插件安装、升级、回滚要再输一次管理员口令（S23、S24）；只在临时容器上用 MT_PASSWORD 登录时有值，用 MT_SESSION 时为空。
     this.password = ALLOW_WRITE ? PASSWORD : ''
     this.s7Minutes = S7_MINUTES
+    this.aiStub = AI_STUB
+    // 本轮是不是第一个主题（V7：第二个主题那一轮全命中缓存，用量不判）
+    this.firstTheme = theme === THEMES[0]
     this.viewport = { width: VW, height: VH }
     this.perf = PERF
     this.clicks = 0
@@ -95,7 +101,44 @@ class Session {
     this.clues = []
     this.requests = []
     this.navUrls = []
+    // v5 W0：每一步的状态（通过 / 未通过 / 未上线 / 未观察 / 观测）与顶栏计数。
+    this.v5Steps = []
+    this.topBars = []
     page.on('request', (req) => this.navUrls.push(req.url()))
+  }
+
+  /**
+   * v5 场景的一步：status 取 checks.mjs 的 STEP_LABEL 键。“未上线”只记录，不让场景失败；
+   * 同时写进步骤列表，报告里按场景列出。
+   */
+  record(status, label, text = '') {
+    this.v5Steps.push({ status, label, text })
+    this.steps.push({ type: 'v5', text: `【${STEP_LABEL[status] ?? status}】${label}${text ? `：${text}` : ''}` })
+    if (status === 'not-live' && !this.status.some((x) => x.kind === 'not-live' && x.text === label)) this.status.push({ kind: 'not-live', text: label })
+  }
+
+  /** 顶栏控件计数（7.2 节第 3 条）：在当前宽度量一次；widths 里的其他宽度临时改视口再量，量完恢复。 */
+  async topBar(widths = [], expect = {}) {
+    const results = []
+    const measure = async () => {
+      const bar = await this.page.evaluate(extractTopBar).catch(() => ({ found: false }))
+      return evaluateTopBar(bar, expect)
+    }
+    results.push(await measure())
+    for (const [w, hgt] of widths) {
+      await this.page.setViewportSize({ width: w, height: hgt })
+      await this.page.waitForTimeout(800)
+      results.push(await measure())
+    }
+    if (widths.length) {
+      await this.page.setViewportSize(this.viewport)
+      await this.page.waitForTimeout(500)
+    }
+    for (const r of results) {
+      this.topBars.push(r)
+      this.steps.push({ type: 'check', text: `顶栏（${r.width ?? '—'} 宽）：文字项 ${r.nav?.length ?? 0}（${(r.nav ?? []).join(' ')}）、右侧控件 ${r.controls?.length ?? 0}${r.findings?.length ? `；${r.findings.join('；')}` : '；符合 5.1、5.2 节'}` })
+    }
+    return results
   }
 
   /** 标记场景状态（kind 取 checks.mjs 的 STATUS_LABEL 键），同时写进步骤。 */
@@ -125,6 +168,35 @@ class Session {
     } catch {
       return null
     }
+  }
+
+  /**
+   * 以登录后的会话调一个接口（POST / PUT / DELETE），返回 { status, data }，网络失败时 status 为 0。
+   * 只在场景明确需要时用：预览类接口（不带 confirm 的调仓预览、策略草稿）和 UX_ALLOW_WRITE=1 时的写入步骤。
+   */
+  async apiSend(method, path, body) {
+    // 没开 UX_ALLOW_WRITE 时只放行不落库的预览类请求（checks.mjs 的 readOnlyBlock），防止场景写错把主实例写了。
+    const blocked = ALLOW_WRITE ? null : readOnlyBlock(method, path, body)
+    if (blocked) {
+      this.note(`apiSend 拦下：${blocked}`)
+      return { status: 0, data: { error: blocked } }
+    }
+    try {
+      const res = await this.page.request.fetch(`${BASE}${path}`, { method, data: body ?? {}, timeout: 120000 })
+      let data = null
+      try { data = await res.json() } catch { data = null }
+      return { status: res.status(), data }
+    } catch (err) {
+      return { status: 0, data: { error: String(err?.message || err).split('\n')[0].slice(0, 120) } }
+    }
+  }
+
+  /** v6 W0：整页度量（高度、面板数、禁用词），不跑整套检查；场景里只需要数字时用。 */
+  async metrics() {
+    await this.scrollThrough()
+    const v6 = await this.page.evaluate(extractV6, { scopeSelector: '' }).catch(() => undefined)
+    const hash = await this.page.evaluate(() => location.hash)
+    return v6 ? { hash, ...runV6Checks(v6, { hash }) } : null
   }
 
   /**
@@ -282,7 +354,7 @@ class Session {
     await this.page.evaluate(() => window.scrollTo(0, 0))
     const blocks = await this.page.evaluate(detectFirstScreenBlocks)
     this.firstScreenResult = evaluateFirstScreen(blocks, VH)
-    this.steps.push({ type: 'check', text: `首屏四块：${this.firstScreenResult.pass ? '全部可见' : `缺 ${this.firstScreenResult.missing.join('、')}`}` })
+    this.steps.push({ type: 'check', text: `首屏三块：${this.firstScreenResult.pass ? '全部可见' : `缺 ${this.firstScreenResult.missing.join('、')}`}` })
   }
 
   // 自动检查。scope 为 locator 时只看这一块；否则整页滚动一遍（触发懒加载）后检查整页。
@@ -294,14 +366,34 @@ class Session {
       scopeSelector = '[data-ux-scope-root="1"]'
     }
     const snapshot = await this.page.evaluate(extractPage, { codeSource: CODE_SOURCE, scopeSelector })
+    // v5 W0：小字、F 角标、名称 + 代码、满屏 0 和 —、空状态、二级导航、遮挡（方案 7.2）。提取失败不影响旧检查。
+    snapshot.v5 = await this.page.evaluate(extractV5, { scopeSelector }).catch(() => undefined)
+    // v6 W0：来源标签、禁用词、策略卡、整页高度与面板数、调仓预览（方案 7.2）。
+    snapshot.v6 = await this.page.evaluate(extractV6, { scopeSelector }).catch(() => undefined)
     if (scope) await scope.evaluate((root) => root.removeAttribute('data-ux-scope-root')).catch(() => {})
-    const result = runPageChecks(snapshot, options)
-    this.checks.push({ label, hash: await this.page.evaluate(() => location.hash), tables: snapshot.tables.length, ...result })
+    const hash = await this.page.evaluate(() => location.hash)
+    const result = runPageChecks(snapshot, { ...options, hash })
+    this.checks.push({ label, hash, scoped: !!scope, tables: snapshot.tables.length, ...result })
     const parts = [`裸代码 ${result.bareCodes.length}`, `名称同步中 ${result.pendingNames.length}`, `0 墙 ${result.zeroWalls.length}`, `原始错误串 ${result.rawErrors.length}`]
     const help = result.help
     parts.push(`帮助条目 ${help.status === 'not-wired' ? '未接入' : help.status === 'none' ? '无面板' : `${help.covered}/${help.total}`}`)
     if (result.aiCards.length) parts.push(`AI 卡片 ${result.aiCards.length}（未标注 ${result.aiUnmarked.length}）`)
     if (result.settings.length) parts.push(`设置页问题 ${result.settings.length}`)
+    const v5 = result.v5
+    if (v5) {
+      parts.push(`解释性小字 首屏 ${v5.smallText.firstScreen}/${v5.smallText.limit}（整页 ${v5.smallText.page}；README 口径 ${v5.smallText.raw.page}）`)
+      parts.push(`F 角标 ${v5.fBadges.count}${v5.fBadges.ids.length ? `（${formatFIds(v5.fBadges.ids)}）` : ''}`)
+      parts.push(`名称 + 代码问题 ${v5.nameCode.total}`)
+      if (v5.placeholders.length) parts.push(`满屏 0/— 区块 ${v5.placeholders.length}`)
+    }
+    const v6 = result.v6
+    if (v6) {
+      if (!scope) parts.push(`整页高 ${v6.size.height}px、面板 ${v6.panels.count}${v6.panels.source === 'marked' ? '（按 data-ux-panel）' : ''}`)
+      if (!v6.forbidden.skipped) parts.push(`禁用词 ${v6.forbidden.total}${v6.forbidden.total ? `（${Object.entries(v6.forbidden.words).map(([w, n]) => `${w}×${n}`).join('、')}）` : ''}`)
+      if (v6.evidence.total) parts.push(`来源标签 ${v6.evidence.total}（缺字 ${v6.evidence.missing.length}、同格混放 ${v6.evidence.mixed.length}）`)
+      if (v6.cards.total) parts.push(`策略卡 ${v6.cards.total}（缺项 ${v6.cards.issues.length}）`)
+      if (v6.preview.total) parts.push(`调仓预览 ${v6.preview.total}（缺项 ${v6.preview.issues.length}）`)
+    }
     this.steps.push({ type: 'check', text: `自动检查「${label}」：${parts.join('，')}` })
     return result
   }
@@ -347,10 +439,12 @@ async function dataCompleteness(context) {
       return { error: String(err?.message || err).slice(0, 80) }
     }
   }
-  const [freshness, quality, stats, overview, watch, aiConfig] = await Promise.all([
-    get('/api/data/freshness'), get('/api/quality'), get('/api/stocks/stats'), get('/api/overview'), get('/api/stocks/watch'), get('/api/ai/config'),
+  const [freshness, quality, stats, overview, watch, aiConfig, build] = await Promise.all([
+    get('/api/data/freshness'), get('/api/quality'), get('/api/stocks/stats'), get('/api/overview'), get('/api/stocks/watch'), get('/api/ai/config'), get('/api/version'),
   ])
   return {
+    // v6.1 P2-9：被评审实例自己报的版本号和提交号（旧版本没有这个接口时为 null）。
+    build: build.error || !build.commit ? null : { version: build.version, commit: build.commit },
     // v4 P0：AI 相关场景（S15、S16）在没配模型时按规则版验收，报告开头写明（不含任何密钥字段）。
     aiConfigured: aiConfig.error ? null : aiConfig.effectiveConfigured === true,
     domains: (freshness.domains ?? []).map((d) => ({ name: d.name, status: d.status, latest: d.latest, covered: d.covered, total: d.total })),
@@ -370,8 +464,9 @@ function writeOutputs(startedAt, completeness, results) {
     generatedAt: new Date().toISOString(),
     startedAtShanghai: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`,
     marketPhase: marketPhase(startedAt),
-    viewport: `${VW}x${VH}`, themes: THEMES, fresh: FRESH, allowWrite: ALLOW_WRITE,
-    target: env.UX_TARGET_LABEL || '', // 被评审版本的说明（如镜像标签），只写版本，不写地址
+    viewport: `${VW}x${VH}`, themes: THEMES, fresh: FRESH, allowWrite: ALLOW_WRITE, aiStub: AI_STUB,
+    // 被评审版本的说明（如镜像标签），只写版本，不写地址；没给时用实例 /api/version 报的版本号和提交号。
+    target: env.UX_TARGET_LABEL || (completeness?.build ? `${completeness.build.version} · ${completeness.build.commit}` : ''),
     completeness, results,
   }
   writeFileSync(join(OUT, 'results.json'), JSON.stringify(run, null, 2))
@@ -392,6 +487,8 @@ async function main() {
         viewport: { width: VW, height: VH }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', colorScheme: theme === 'light' ? 'light' : 'dark',
         ...(authState ? { storageState: authState } : {}),
       })
+      // v5 W0：在页面脚本之前装上画布文字钩子，读 ECharts 画在 canvas 上的坐标轴标签（名称 + 代码检查）。
+      await context.addInitScript(installCanvasTextHook)
       await context.addInitScript(({ theme: t, fresh }) => {
         try {
           // 场景内临时切换主题（shotThemes）时用 sessionStorage 覆盖，否则用本轮主题。
@@ -426,6 +523,9 @@ async function main() {
           clicks: h.clicks, seconds: Math.round((Date.now() - t0) / 100) / 10, steps: h.steps, shots: h.shots,
           checks: h.checks, firstScreen: h.firstScreenResult, error,
           dims: scenario.dims ?? [], status: h.status, clues: h.clues, requests: h.requests,
+          ...(scenario.suite ? { suite: scenario.suite } : {}),
+          ...(h.v5Steps.length ? { v5Steps: h.v5Steps } : {}),
+          ...(h.topBars.length ? { topBars: h.topBars } : {}),
         })
         console.log(`${scenario.id} ${theme} 完成${error ? `（出错：${error}）` : ''}`)
         writeOutputs(startedAt, completeness, results) // 每个场景结束都落盘，中途被打断也不丢结果

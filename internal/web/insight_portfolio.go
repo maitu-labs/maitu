@@ -55,7 +55,7 @@ const (
 func init() {
 	registerInsightKind(func(s *Server) insight.Kind {
 		return insight.Kind{
-			Name: "portfolio_doctor", Label: "复盘医生", DailyLimit: InsightLimitPortfolioDoctor, Refresh: 6 * time.Hour,
+			Name: "portfolio_doctor", Label: "复盘医生", DailyLimit: InsightLimitPortfolioDoctor, Refresh: 6 * time.Hour, Reasoning: true,
 			Instruction: "你是“复盘医生”。用白话总结这个模拟盘账户现在最值得注意的持仓风险：收益和同期沪深300 比怎么样、" +
 				"持仓是不是过于集中、哪只浮亏最大、哪些持仓触发了排雷规则（ST、负面新闻与公告、减持、解禁、业绩预亏）。" +
 				"只描述风险与事实，不判断涨跌，不写利好、利空、偏多、偏空，不给买入、卖出、加仓、减仓的建议或数量。",

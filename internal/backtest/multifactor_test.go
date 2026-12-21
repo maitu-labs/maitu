@@ -258,3 +258,60 @@ func TestMultiFactorReportsNeutralFactors(t *testing.T) {
 		t.Fatalf("neutral factors %v", neutral)
 	}
 }
+
+// v6.1 P2-8：基准序列里混进的节假日（截面里没有一只当天有日线）不当决策日，顺延到下一天，不会整期空仓。
+func TestMultiFactorDefersDecisionOnHoliday(t *testing.T) {
+	days := mfDays(30)
+	f := &fakeMF{cross: map[string][]MFStock{}, bars: map[string][]MFBar{}, delisted: map[string]string{}}
+	closed := func(code string) MFStock { s := stock(code, .1); s.Traded = false; return s }
+	f.cross[days[0]] = []MFStock{closed("A"), closed("B"), closed("C"), closed("D")}
+	f.cross[days[1]] = []MFStock{stock("A", .3), stock("B", .2), stock("C", .1), stock("D", -.1)}
+	for _, c := range []string{"A", "B", "C", "D"} {
+		f.bars[c] = flatBars(days[1:], nil, 10)
+	}
+	f.bars["A"] = flatBars(days[1:], map[int]float64{4: 20}, 10) // days[5] A 翻倍
+	res, err := RunMultiFactor(t.Context(), f, mfSpec(), days, benchOf(days))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := res.Rebalances[0]
+	if first.Decision != days[1] || first.Exec != days[2] || first.Universe != 4 || len(first.Picks) != 3 || first.Picks[0].Code != "A" {
+		t.Fatalf("first rebalance should be deferred to %s: %+v", days[1], first)
+	}
+	if len(f.calls) < 2 || f.calls[0] != days[0] || f.calls[1] != days[1] {
+		t.Fatalf("cross sections requested %v", f.calls)
+	}
+	// 买进去了：A 在 days[5] 翻倍，1/3 仓位 → 净值 1 + 1/3（原来休市日决策会整期空仓，净值一直是 1）
+	if math.Abs(res.Equity[5]-(1+1.0/3)) > 1e-9 {
+		t.Fatalf("NAV after deferred buy: %v", res.Equity[5])
+	}
+	for _, r := range res.Rebalances {
+		if r.Decision == days[0] {
+			t.Fatalf("holiday should not be a decision: %+v", r)
+		}
+	}
+}
+
+// v6.1 P2b：顺延的决策正好撞上下一个正常决策日时，丢掉顺延的旧一期，不会先调新一期、第二天又按旧一期再调一次。
+func TestMultiFactorDropsDeferredDecisionWhenNextDecisionArrives(t *testing.T) {
+	days := mfDays(30) // days[0] 是周四，days[1] 周五（周频的第一个周末决策日），days[6] 是下一个周五
+	f := &fakeMF{cross: map[string][]MFStock{}, bars: map[string][]MFBar{}, delisted: map[string]string{}}
+	closed := func(code string) MFStock { s := stock(code, .1); s.Traded = false; return s }
+	f.cross[days[0]] = []MFStock{closed("A"), closed("B"), closed("C"), closed("D")}
+	f.cross[days[1]] = []MFStock{stock("A", .3), stock("B", .2), stock("C", .1), stock("D", -.1)}
+	for _, c := range []string{"A", "B", "C", "D"} {
+		f.bars[c] = flatBars(days[1:], nil, 10)
+	}
+	spec := mfSpec()
+	spec.Rebalance = "weekly"
+	res, err := RunMultiFactor(t.Context(), f, spec, days, benchOf(days))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rebalances) < 2 || res.Rebalances[0].Decision != days[1] || res.Rebalances[0].Exec != days[2] || res.Rebalances[1].Decision != days[6] {
+		t.Fatalf("rebalances = %+v", res.Rebalances)
+	}
+	if slices.Contains(f.calls, days[2]) {
+		t.Fatalf("the dropped deferred decision ran on %s: calls %v", days[2], f.calls)
+	}
+}

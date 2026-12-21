@@ -31,3 +31,18 @@ test('security and Polymarket notes use the new canonical routes', () => {
   assert.equal(targetLink('market'), null)
   assert.equal(targetLink('stock:'), null)
 })
+
+test('v5 W9: the empty-state template only has headings for the owner to fill, no numbers', async () => {
+  const { NOTE_TEMPLATE } = await import('./notesTargets.ts')
+  assert.equal(NOTE_TEMPLATE.target, 'general')
+  assert.match(NOTE_TEMPLATE.content, /买入理由/)
+  assert.match(NOTE_TEMPLATE.content, /卖出条件/)
+  assert.doesNotMatch(NOTE_TEMPLATE.content, /\d/)
+})
+
+test('v5 W11：美股笔记（us:<代码>）归“证券”，链接打开美股页', () => {
+  assert.equal(targetCategory('us:AAPL'), 'security')
+  assert.deepEqual(targetLink('us:AAPL'), { href: '#/us?code=AAPL', label: '美股 AAPL' })
+  assert.deepEqual(targetLink('us:BRK.B'), { href: '#/us?code=BRK.B', label: '美股 BRK.B' })
+  assert.equal(targetLink('us:'), null)
+})

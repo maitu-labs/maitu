@@ -1,14 +1,7 @@
-// 信号战绩总览（V14，“策略与战绩”第一屏）的文案逻辑：纯函数，可在 Node 里直接测试。
-// 规则（方案第 4、10 节）：回测与上线分开写；跑输基线直接说；样本不足写“已累计 N 次”，不用 0 或“—”冒充比率。
-import type { TrackOverview, TrackOverviewRow, TrackTier } from '../../api/types'
-
-export const TIER_META: Record<TrackTier, { label: string; tone: 'ok' | 'warn' | 'muted'; hint: string }> = {
-  trust: { label: '值得信', tone: 'ok', hint: '回测（如有）和上线以来的真实跟踪都跑赢，且上线样本已经够多' },
-  watch: { label: '待观察', tone: 'muted', hint: '没有跑输的证据，但上线样本还不够，先别重仓依赖' },
-  avoid: { label: '不建议参考', tone: 'warn', hint: '回测或上线战绩跑输基线，照着做大概率不如简单办法' },
-}
-
-export const TIER_ORDER: TrackTier[] = ['trust', 'watch', 'avoid']
+// 信号表现（v6-W3，方案 4.6、6.4）的文案逻辑：纯函数，可在 Node 里直接测试。
+// 规则：回测和上线永不同格，各写各的结论；不再合成“值得信 / 待观察 / 不建议参考”分档；
+// 上线样本不足时写“积累中”和首批到期日，不用 0 或“—”冒充比率。数字全部取自接口，这里只做格式化。
+import type { SignalGroup, SignalOverview, SignalRow } from '../../api/types'
 
 function pct(value: number, digits = 1, signed = true): string {
   const v = value * 100
@@ -21,124 +14,183 @@ function group(n: number): string {
   return n.toLocaleString('zh-CN')
 }
 
-export type OverviewCell = { text: string; sub?: string; tone?: 'up' | 'down' | 'warn' | 'muted' }
-
-function unavailable(side: 'backtest' | 'live', liveCount: number): OverviewCell {
-  if (side === 'backtest') return { text: '无回测', tone: 'muted' }
-  return { text: liveCount === 0 ? '未开始' : '样本不足', tone: 'muted' }
+/** 2026-12-10 → 12-10；和 now 不在同一年时写全日期。 */
+export function shortDate(date: string | undefined, now: Date = new Date()): string {
+  if (!date) return ''
+  return date.slice(0, 4) === String(now.getFullYear()) ? date.slice(5) : date
 }
 
-/** 样本数格子：回测写区间单位，上线写已到期 / 已累计。 */
-export function samplesCell(row: TrackOverviewRow, side: 'backtest' | 'live', minSamples = 30): OverviewCell {
-  const stats = row[side]
-  if (side === 'live') {
-    if (row.liveCount === 0) return { text: '未开始', sub: '收盘后开始自动记录', tone: 'muted' }
-    return { text: `已累计 ${group(row.liveCount)} 次`, sub: stats.available ? `${group(stats.samples)} 次已到期` : `满 ${minSamples} 次到期后给出比率` }
+function span(from?: string, to?: string): string {
+  if (!from || !to) return ''
+  const a = from.slice(0, 4)
+  const b = to.slice(0, 4)
+  return a === b ? a : `${a}–${b}`
+}
+
+export const GROUP_LABEL: Record<SignalGroup, string> = { market: '大盘', strategy: '我的策略', screener: '选股方案', event: '个股事件' }
+const GROUP_ORDER: SignalGroup[] = ['market', 'strategy', 'screener', 'event']
+
+/** 一格：显示值、色调、悬停口径（L1）。 */
+export type SignalCell = { text: string; tip: string; sub?: string; tone?: 'up' | 'down' | 'warn' | 'muted' }
+
+// ---------- 回测段 ----------
+
+/** 回测样本：“n 次 / n 交易日 / n 期”，悬停写样本怎么数和区间。没有回测时返回 null（整段合成一句 backtestEmptyText）。 */
+export function backtestSamplesCell(row: SignalRow): SignalCell | null {
+  const bt = row.backtest
+  if (!bt.available) return null
+  const years = span(bt.from, bt.to)
+  const tip = [`回测：${bt.sampleOf ?? '样本数'}`, bt.from && bt.to ? `区间 ${bt.from} ~ ${bt.to}` : '', bt.approx ? '近似回测：用最接近这个方案的单因子打分选股' : '']
+    .filter(Boolean).join('\n')
+  return { text: `${group(bt.n)} ${bt.unit ?? ''}`.trim(), sub: bt.approx ? `近似回测 ${years}`.trim() : years, tip }
+}
+
+export function backtestHitCell(row: SignalRow): SignalCell | null {
+  const bt = row.backtest
+  if (!bt.available) return null
+  if (bt.hitRate == null) return { text: '不适用', tone: 'muted', tip: '回测：这类信号不算命中率（看的是整体收益，不是方向）' }
+  return { text: pct(bt.hitRate, 0, false), tip: `回测：${bt.hitOf ?? '方向对了的比例'}` }
+}
+
+export function backtestExcessCell(row: SignalRow): SignalCell | null {
+  const bt = row.backtest
+  if (!bt.available) return null
+  if (bt.avgExcess == null) return { text: '算不出', tone: 'muted', tip: `回测：${bt.excessOf ?? '平均超额'}` }
+  return { text: `${pct(bt.avgExcess)}${bt.annual ? '/年' : ''}`, tone: bt.avgExcess < 0 ? 'down' : 'up', tip: `回测：${bt.excessOf ?? '平均超额'}` }
+}
+
+/** 回测结论：“跑赢 / 跑输 + 基准”。 */
+export function backtestVerdictCell(row: SignalRow): SignalCell | null {
+  const bt = row.backtest
+  if (!bt.available) return null
+  const base = bt.baseline ?? '基准'
+  if (bt.verdict === 'none') return { text: '算不出', tone: 'muted', tip: '回测：超额算不出，给不了结论' }
+  const win = bt.verdict === 'win'
+  return { text: `${win ? '跑赢' : '跑输'}${base}`, tone: win ? undefined : 'warn', tip: `回测：平均超额${win ? '不低于' : '低于'} 0，对比「${base}」` }
+}
+
+/** 没有回测时，回测段合成的一句（原因在悬停里）。 */
+export function backtestEmptyText(row: SignalRow): string {
+  return row.backtest.note || '没有回测'
+}
+
+// ---------- 上线段 ----------
+
+/** “积累中”的悬停：已记录、已满期限、满 30 次给比率、首批约哪天到期；仓位、择时补一句按参数版本统计。 */
+/** 仓位、择时两行按当前参数版本统计（方案 4.6 第 3 条）：上线一段的悬停一直带这句，积累中和有结论时都一样。 */
+function versionLine(row: SignalRow, now: Date): string {
+  return row.live.versioned && row.live.since ? `按当前参数版本统计，自 ${shortDate(row.live.since, now)} 起。` : ''
+}
+
+export function collectingTip(row: SignalRow, horizon: number, now: Date = new Date()): string {
+  const lv = row.live
+  const lines: string[] = []
+  if (lv.recorded === 0) lines.push('上线：还没有记录，收盘后开始自动记录。')
+  else lines.push(`上线：已记录 ${group(lv.recorded)} 次，其中 ${group(lv.matured)} 次已满 ${horizon} 个交易日；满 ${lv.minSamples} 次后给出命中率和平均超额。`)
+  if (lv.firstDue && lv.matured === 0) lines.push(`首批约 ${shortDate(lv.firstDue, now)} 到期。`)
+  const version = versionLine(row, now)
+  if (version) lines.push(version)
+  return lines.join('\n')
+}
+
+/** 记录 / 到期格：“记录 563 · 到期 0/30”；择时有观察事件时下一行小字“另有观察事件 n 次，不计入”。 */
+export function liveRecordCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
+  const lv = row.live
+  const sub = lv.observed > 0 ? `另有观察事件 ${group(lv.observed)} 次，不计入` : undefined
+  if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录', sub }
+  return { text: `记录 ${group(lv.recorded)} · 到期 ${group(lv.matured)}/${lv.minSamples}`, tip: collectingTip(row, horizon, now), sub }
+}
+
+/** 上线是否已有结论（满 minSamples 个到期样本且和基准可比）。没有结论时平均超额和结论合成一格。 */
+export function liveSettled(row: SignalRow): boolean {
+  return row.live.verdict === 'win' || row.live.verdict === 'lose'
+}
+
+/**
+ * 没有结论时的合并格：积累中写首批到期日或还差几个到期样本；样本够了但没有可比的超额（择时的随机买入基线暂不可用）写“算不出”。
+ */
+export function liveCollectingCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
+  const lv = row.live
+  if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录' }
+  if (lv.verdict === 'unknown') {
+    const tip = [`上线：${lv.excessOf ?? '平均超额'}`, `已有 ${group(lv.matured)} 个到期样本，但和回测同一个基准暂时拿不到（回测还不可用），先不下结论。`, versionLine(row, now)]
+    return { text: '算不出', tone: 'muted', sub: '基准暂不可用', tip: tip.filter(Boolean).join('\n') }
   }
-  if (!stats.available) return { text: '无回测', sub: stats.note, tone: 'muted' }
-  const span = stats.from && stats.to ? `${stats.from.slice(0, 4)}–${stats.to.slice(0, 4)}` : ''
-  return { text: `${group(stats.samples)} ${stats.sampleOf}`, sub: span }
+  let sub: string | undefined
+  if (lv.recorded === 0) sub = '收盘后开始记录'
+  else if (lv.matured === 0 && lv.firstDue) sub = `首批约 ${shortDate(lv.firstDue, now)} 到期`
+  else sub = `还差 ${group(Math.max(0, lv.minSamples - lv.matured))} 个到期样本`
+  return { text: '积累中', tone: 'muted', sub, tip: collectingTip(row, horizon, now) }
 }
 
-export function hitCell(row: TrackOverviewRow, side: 'backtest' | 'live'): OverviewCell {
-  const stats = row[side]
-  if (!stats.available) return unavailable(side, row.liveCount)
-  if (stats.hitRate == null) return { text: '不适用', sub: '这类信号没有方向', tone: 'muted' }
-  return { text: pct(stats.hitRate, 0, false), tone: stats.hitRate < 0.5 ? 'warn' : undefined }
+export function liveExcessCell(row: SignalRow, now: Date = new Date()): SignalCell {
+  const lv = row.live
+  if (lv.avgExcess == null) return { text: '算不出', tone: 'muted', tip: [`上线：${lv.excessOf ?? '平均超额'}`, versionLine(row, now)].filter(Boolean).join('\n') }
+  const lines = [`上线：${lv.excessOf ?? '平均超额'}`, `${group(lv.matured)} 个到期样本`]
+  if (lv.hitRate != null) lines.push(`命中率 ${pct(lv.hitRate, 0, false)}（${lv.hitOf ?? '方向对了的比例'}）`)
+  if (lv.maxDD != null) lines.push(`${lv.maxDDOf ?? '期间最大回撤'} ${pct(lv.maxDD)}`)
+  const version = versionLine(row, now)
+  if (version) lines.push(version)
+  return { text: pct(lv.avgExcess), tone: lv.avgExcess < 0 ? 'down' : 'up', tip: lines.join('\n') }
 }
 
-export function excessCell(row: TrackOverviewRow, side: 'backtest' | 'live'): OverviewCell {
-  const stats = row[side]
-  if (!stats.available) return unavailable(side, row.liveCount)
-  if (stats.excess == null) return { text: '算不出', sub: stats.excessOf, tone: 'muted' }
-  return { text: pct(stats.excess), sub: stats.excessOf, tone: stats.excess < 0 ? 'down' : 'up' }
+export function liveVerdictCell(row: SignalRow, now: Date = new Date()): SignalCell {
+  const win = row.live.verdict === 'win'
+  const tip = [`上线：满 ${row.live.minSamples} 个到期样本后，平均超额${win ? '不低于' : '低于'} 0`, versionLine(row, now)].filter(Boolean).join('\n')
+  return { text: win ? '跑赢' : '跑输', tone: win ? undefined : 'warn', tip }
 }
 
-export function maxDDCell(row: TrackOverviewRow, side: 'backtest' | 'live'): OverviewCell {
-  const stats = row[side]
-  if (!stats.available) return unavailable(side, row.liveCount)
-  if (stats.maxDD == null) return { text: '算不出', sub: stats.maxDDOf, tone: 'muted' }
-  return { text: pct(stats.maxDD), sub: stats.maxDDOf }
+// ---------- 页面文案 ----------
+
+/** 页顶一句：本机从哪天开始记录、所选期限的第一批样本约哪天到期。 */
+export function headlineText(data: SignalOverview, now: Date = new Date()): string {
+  if (!data.liveSince) return '本机还没有上线记录，收盘后开始自动记录；在那之前只有回测可看。'
+  const since = `本机从 ${shortDate(data.liveSince, now)} 开始记录。`
+  if (!data.anyMatured && data.firstDue) return `${since}${data.horizon} 日口径的第一批样本约 ${shortDate(data.firstDue, now)} 到期，在那之前只有回测可看。`
+  if (!data.anyMatured) return `${since}还没有满 ${data.horizon} 个交易日的样本，在那之前只有回测可看。`
+  return `${since}上线一组满 ${data.minSamples} 个到期样本才给结论，之前写“积累中”。`
 }
 
-/** 回测和上线都还没有数据时，整行合成一句话说明（不重复四列“无回测 / 未开始”）。不是这种情况返回空串。 */
-export function emptyRowText(row: TrackOverviewRow): string {
-  if (row.backtest.available || row.live.available) return ''
-  // v4 P10 / 决策 D4：AI 方向判断样本不足时明说“尚无战绩”，不给 0 或空的比率。
-  if (row.kind === 'news_ai') return row.liveCount === 0 ? '方向判断，尚无战绩（收盘后开始自动记录）。' : `方向判断，尚无战绩（已累计 ${group(row.liveCount)} 次，样本不足）。`
-  const live = row.liveCount === 0 ? '收盘后开始自动记录' : `已累计 ${row.liveCount} 次，样本不足`
-  return `回测：${row.backtest.note ?? '暂无'}。上线：${live}。`
-}
-
-/** 页首一句话结论：先说分档分布，再点名最要紧的一条（首页仓位建议跑输基线时直接说）。 */
-export function overviewHeadline(data: TrackOverview): string {
-  const total = data.rows.length
-  if (total === 0) return '还没有可统计的信号'
-  const parts = TIER_ORDER.filter((tier) => data.counts[tier] > 0).map((tier) => `${data.counts[tier]} 类${TIER_META[tier].label}`)
-  return `${total} 类信号里：${parts.join('、')}（看 ${data.horizon} 个交易日后的表现）`
-}
-
-/** 仓位建议这一行的白话结论（首页的仓位建议能不能信）。 */
-export function positionVerdictText(data: TrackOverview): string {
+/** 首页仓位建议这一行的一句话，明确带“回测”二字（方案 6.4）。 */
+export function positionNoteText(data: SignalOverview): string {
   const row = data.rows.find((item) => item.kind === 'position')
   if (!row) return ''
   const bt = row.backtest
-  if (!bt.available || bt.excess == null) return `首页仓位建议：${bt.note ?? '暂时没有回测'}`
-  const base = bt.excessOf.replace(/^年化，对/, '')
-  const span = bt.from && bt.to ? `${bt.from.slice(0, 4)}–${bt.to.slice(0, 4)} ` : ''
-  const points = `${Math.abs(bt.excess * 100).toFixed(1)} 个百分点`
-  return bt.excess < 0
-    ? `首页仓位建议的规则 ${span}回测年化跑输「${base}」${points}，不建议照着加减仓`
-    : `首页仓位建议的规则 ${span}回测年化跑赢「${base}」${points}`
+  if (!bt.available || bt.avgExcess == null) return `首页仓位建议：${bt.note ?? '暂时没有回测'}`
+  const years = span(bt.from, bt.to)
+  const points = `${Math.abs(bt.avgExcess * 100).toFixed(1)} 个百分点`
+  return `首页仓位建议的规则，${years ? `${years} ` : ''}回测年化比${bt.baseline ?? '基准'}${bt.avgExcess < 0 ? '低' : '高'} ${points}`
 }
 
-/** 选股方案的行按分档再按回测超额排序；其他组保持后端顺序（仓位、择时在最前）。 */
-export function sortRows(rows: TrackOverviewRow[]): TrackOverviewRow[] {
-  const rank = (row: TrackOverviewRow) => TIER_ORDER.indexOf(row.tier)
-  const groups: TrackOverviewRow['group'][] = ['market', 'screener', 'event']
-  return groups.flatMap((key) => {
+/** 沉底顺序（方案 4.6）：上线跑输最靠下，其次回测跑输，其余在前。 */
+function sinkRank(row: SignalRow): number {
+  if (row.live.verdict === 'lose') return 2
+  if (row.backtest.verdict === 'lose') return 1
+  return 0
+}
+
+/** 按组排列；大盘组保持后端顺序（仓位在前、择时在后），其余组按“上线跑输 → 回测跑输 → 其余”沉底，同档保持后端顺序。 */
+export function sortRows(rows: SignalRow[]): SignalRow[] {
+  return GROUP_ORDER.flatMap((key) => {
     const items = rows.filter((row) => row.group === key)
-    if (key !== 'screener') return items
-    return [...items].sort((a, b) => rank(a) - rank(b) || (b.backtest.excess ?? -Infinity) - (a.backtest.excess ?? -Infinity))
+    if (key === 'market') return items
+    return items.map((row, i) => ({ row, i })).sort((a, b) => sinkRank(a.row) - sinkRank(b.row) || a.i - b.i).map((x) => x.row)
   })
 }
 
-export const GROUP_LABEL: Record<TrackOverviewRow['group'], string> = { market: '大盘', screener: '选股方案', event: '个股事件' }
+/** 推送格：可配置的行给开关；总开关关着时开关旁写明（不替用户打开总开关）。开关管的是整类择时推送：正式底部、顶部信号和进入观察 / 警戒区都算，估值档切换不受影响。 */
+export function pushHint(row: SignalRow): string {
+  if (!row.push.configurable) return ''
+  if (!row.push.master) return '信号推送总开关没开（系统设置 → 推送），这里开着也不会推'
+  return row.push.enabled
+    ? '收盘后出现正式底部、顶部信号或进入观察 / 警戒区时推送，正式信号末尾附一行回测与上线表现；关掉后这些都不推送，估值档切换不受影响'
+    : '正式底部、顶部信号和进入观察 / 警戒区都不推送；估值档切换不受影响'
+}
 
-/** 正式信号为 0 时的白话原因。 */
+/** 正式信号为 0 时的白话原因（择时信号明细用）。 */
 export function zeroSignalReason(degradedDays: number): string {
   if (degradedDays > 0) {
     return `一次正式信号都没有，主要因为有 ${degradedDays.toLocaleString('zh-CN')} 个交易日缺数据（例如市场广度未回填）：缺数据的日子状态机不武装、不触发。补齐数据后会自动重算。`
   }
   return '历史上还没有触发过正式信号：这套规则设计上每年只有 1–3 次，冷清的年份可能一次都没有。'
-}
-
-
-/**
- * v4 P12：每行“为什么这样分档”的展开说明（来自后端 trackTier 的固定规则，不是 AI）。
- * 返回两句：第一句是这一行的证据（回测超额、上线样本），第二句是命中的那条规则。
- */
-export function tierExplain(row: TrackOverviewRow, minSamples = 30): [string, string] {
-  const bt = row.backtest
-  const btEx = bt.available && bt.excess != null ? bt.excess : null
-  const liveEx = row.sufficient && row.live.available && row.live.excess != null ? row.live.excess : null
-  const evidence: string[] = []
-  evidence.push(btEx == null ? `回测：${bt.note ?? '没有回测'}` : `回测超额 ${pct(btEx)}（${bt.excessOf}）`)
-  if (row.liveCount === 0) evidence.push('上线：还没有记录')
-  else if (!row.sufficient) evidence.push(`上线：已累计 ${group(row.liveCount)} 次，满 ${minSamples} 次到期才算数`)
-  else evidence.push(liveEx == null ? `上线：${group(row.live.samples)} 次已到期` : `上线：${group(row.live.samples)} 次已到期，${row.live.excessOf} ${pct(liveEx)}`)
-
-  let rule: string
-  if (row.tier === 'avoid') {
-    rule = btEx != null && btEx < 0
-      ? '命中规则：回测跑输基线 → 不建议参考（回测或上线任何一份充足的证据跑输，就不建议照着做）'
-      : `命中规则：上线满 ${minSamples} 次到期后平均跑输 → 不建议参考`
-  } else if (row.tier === 'trust') {
-    rule = `命中规则：上线满 ${minSamples} 次到期且平均跑赢${btEx != null ? '、回测也跑赢' : ''} → 值得信`
-  } else if (btEx != null && btEx > 0) {
-    rule = `命中规则：只有回测跑赢、上线不满 ${minSamples} 次时最多“待观察”——回测是过去，上线战绩才说明它现在还管用`
-  } else {
-    rule = '命中规则：没有跑输的证据，也还没有足够样本证明它管用 → 待观察'
-  }
-  return [`${evidence.join('；')}。`, rule]
 }
