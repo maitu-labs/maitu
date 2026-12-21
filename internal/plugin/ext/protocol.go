@@ -219,6 +219,15 @@ type guardState struct {
 	cooldownCode   int
 	cooldownReason string
 	downStreak     int // 连续 -32003 次数
+	// v8-G0：按方法单独冷却的方法（callIsolated）各自的状态，不进上面的进程级冷却和连续失败计数。
+	methodCooldown map[string]methodCooldown
+	methodDown     map[string]int
+}
+
+type methodCooldown struct {
+	until  time.Time
+	code   int
+	reason string
 }
 
 // resetProtocolState 在改配置时调用：清掉冷却状态、协商结果和最近一次健康检查（进程会重启并重新握手，
@@ -363,6 +372,90 @@ func (p *Process) guardRecord(method, scope string, re *rpcError) bool {
 		return true
 	}
 	return false
+}
+
+// ---- v8-G0：按方法单独冷却 ----
+//
+// market_source 的 v8 新方法（财报日、一致预期、资讯、季度财务）上游是 Yahoo、东财，失败不能连累同一进程的报价：
+//   - -32003 不退避重试，直接返回给调用方（当作“暂未取到”，下次再取）；同一方法连续 downStreakLimit 次后只冷却这个方法；
+//   - -32029 按 retryAfterSec 只冷却这个方法；
+//   - 成功或失败都不动进程级的连续失败计数，已有方法的冷却与重试行为不变；
+//   - -32601 / -32001 / -32002 与普通调用相同（缺失按方法、未配置按插件、未授权按方法）；
+//   - 进程级冷却（由已有方法触发）期间照样直接返回。
+
+// callIsolated 是按方法单独冷却、不重试的调用。
+func (p *Process) callIsolated(ctx context.Context, method string, params, result any) error {
+	if err := p.guardCheck(method, method); err != nil {
+		return err
+	}
+	if err := p.methodGuardCheck(method); err != nil {
+		return err
+	}
+	err := p.callOnce(ctx, method, params, result)
+	if err == nil {
+		p.guardMu.Lock()
+		delete(p.guard.methodDown, method)
+		p.guardMu.Unlock()
+		return nil
+	}
+	var re *rpcError
+	if !errors.As(err, &re) || !p.isV2() {
+		return err
+	}
+	switch re.Code {
+	case CodeUpstreamDown, CodeRateLimited:
+		p.methodGuardRecord(method, re)
+	default:
+		p.guardRecord(method, method, re) // 其余错误码不涉及进程级冷却
+	}
+	return err
+}
+
+func (p *Process) methodGuardCheck(method string) error {
+	p.guardMu.Lock()
+	defer p.guardMu.Unlock()
+	c, ok := p.guard.methodCooldown[method]
+	if !ok {
+		return nil
+	}
+	if clock().Before(c.until) {
+		return &rpcError{Code: c.code, Message: fmt.Sprintf("插件 %s 的 %s %s，冷却到 %s 后再试", p.manifest.Name, method, c.reason, c.until.Format("15:04:05"))}
+	}
+	delete(p.guard.methodCooldown, method)
+	return nil
+}
+
+func (p *Process) methodGuardRecord(method string, re *rpcError) {
+	d := re.data()
+	p.guardMu.Lock()
+	defer p.guardMu.Unlock()
+	g := &p.guard
+	if g.methodCooldown == nil {
+		g.methodCooldown = map[string]methodCooldown{}
+	}
+	if g.methodDown == nil {
+		g.methodDown = map[string]int{}
+	}
+	now := clock()
+	switch re.Code {
+	case CodeRateLimited:
+		wait := time.Duration(d.RetryAfterSec) * time.Second
+		if wait <= 0 {
+			wait = defaultRetryAfter
+		}
+		wait = min(wait, maxRetryAfter)
+		reason := "上游限流"
+		if u := strings.TrimSpace(d.Upstream); u != "" {
+			reason += "（" + truncate(u, 100) + "）"
+		}
+		g.methodCooldown[method] = methodCooldown{until: now.Add(wait), code: CodeRateLimited, reason: reason}
+	case CodeUpstreamDown:
+		g.methodDown[method]++
+		if g.methodDown[method] >= downStreakLimit {
+			delete(g.methodDown, method)
+			g.methodCooldown[method] = methodCooldown{until: now.Add(downCooldown), code: CodeUpstreamDown, reason: fmt.Sprintf("上游连续 %d 次不可用", downStreakLimit)}
+		}
+	}
 }
 
 func (g *guardState) setCooldown(until time.Time, code int, reason string) {

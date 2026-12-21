@@ -212,7 +212,7 @@ type MarketEvent struct {
 	Type      string `json:"type"`              // earnings
 	Date      string `json:"date"`              // YYYY-MM-DD
 	DateEnd   string `json:"dateEnd,omitempty"` // 预估区间的结束日；不早于 Date
-	Estimated bool   `json:"estimated"`         // 日期是否为预估
+	Estimated *bool  `json:"estimated"`         // 日期是否为预估；nil 表示插件没说（不知道），按“日期待确认”处理，不能当作已确认
 	Timing    string `json:"timing"`            // bmo | amc | ""（不知道）
 	AsOf      string `json:"asOf,omitempty"`    // 插件从上游取到的时间，RFC3339 UTC
 	Source    string `json:"source,omitempty"`

@@ -73,6 +73,20 @@ func (s *marketSource) call(ctx context.Context, market, capability, method stri
 	return nil
 }
 
+// callIsolated 同 call，但按方法单独冷却、不重试（v8-G0 新方法用；见 protocol.go 的 Process.callIsolated）。
+func (s *marketSource) callIsolated(ctx context.Context, market, capability, method string, params, result any) error {
+	if err := s.prepare(ctx, market, capability); err != nil {
+		return err
+	}
+	if err := s.p.callIsolated(ctx, method, params, result); err != nil {
+		if code, ok := ErrorCode(err); ok && (code == CodeNotSupported || code == CodeMethodNotFound) {
+			return ds.ErrNotSupported
+		}
+		return unwrapRPC(err)
+	}
+	return nil
+}
+
 func (s *marketSource) invalid(method string, err error) error {
 	return fmt.Errorf("插件 %s 的 %s 返回的数据不合法：%w", s.Name(), method, err)
 }
@@ -508,7 +522,7 @@ func (s *marketSource) Events(ctx context.Context, market string, symbols []stri
 		return ds.MarketEvents{}, err
 	}
 	var res ds.MarketEvents
-	if err := s.call(ctx, market, ds.MarketCapEvents, "events.upcoming", map[string]any{"market": market, "symbols": req}, &res); err != nil {
+	if err := s.callIsolated(ctx, market, ds.MarketCapEvents, "events.upcoming", map[string]any{"market": market, "symbols": req}, &res); err != nil {
 		return ds.MarketEvents{}, err
 	}
 	if err := cleanEvents(req, &res, clock()); err != nil {
@@ -517,8 +531,7 @@ func (s *marketSource) Events(ctx context.Context, market string, symbols []stri
 	return res, nil
 }
 
-// cleanEvents 逐条校验财报日。某只有任何一条不合法，整只记进 failed：只丢那一条的话，剩下的较晚日期会被当成“下一次财报”；
-// 全丢的话又会悄悄变成“没有财报”。两种都比写一行“取不到”更危险。
+// cleanEvents 逐条校验财报日：不合法的条目只丢那一条，同一代码其余合法的保留；一条不剩的代码记进 failed（不能悄悄变成“没有财报”）。
 func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error {
 	if len(res.Items) > maxEventsPerSymbol*len(requested) {
 		return fmt.Errorf("返回 %d 条，超过上限（每只 %d 条）", len(res.Items), maxEventsPerSymbol)
@@ -547,7 +560,6 @@ func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error 
 		seen[key] = true
 		out = append(out, e)
 	}
-	out = slices.DeleteFunc(out, func(e ds.MarketEvent) bool { return dropped[e.Symbol] != "" })
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Date != out[j].Date {
 			return out[i].Date < out[j].Date
@@ -555,6 +567,9 @@ func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error 
 		return out[i].Symbol < out[j].Symbol
 	})
 	res.Items = out
+	for _, e := range out {
+		delete(dropped, e.Symbol) // 还有合法条目的，不算失败
+	}
 	return cleanBatchStatus(requested, &res.MarketBatchStatus, raw, dropped, now)
 }
 
@@ -572,7 +587,8 @@ func cleanEvent(e *ds.MarketEvent) string {
 	case !validDate(e.DateEnd) || e.DateEnd < e.Date:
 		return fmt.Sprintf("预估区间 %s–%s 不合法", e.Date, truncate(e.DateEnd, 20))
 	default:
-		e.Estimated = true // 给的是区间，日期一定还没确认
+		yes := true
+		e.Estimated = &yes // 给的是区间，日期一定还没确认
 	}
 	switch e.Timing {
 	case "", ds.EarningsBeforeOpen, ds.EarningsAfterClose:
@@ -593,7 +609,7 @@ func (s *marketSource) Estimates(ctx context.Context, market string, symbols []s
 		return ds.MarketEstimates{}, err
 	}
 	var res ds.MarketEstimates
-	if err := s.call(ctx, market, ds.MarketCapEstimates, "estimates.snapshot", map[string]any{"market": market, "symbols": req}, &res); err != nil {
+	if err := s.callIsolated(ctx, market, ds.MarketCapEstimates, "estimates.snapshot", map[string]any{"market": market, "symbols": req}, &res); err != nil {
 		return ds.MarketEstimates{}, err
 	}
 	if err := cleanEstimates(req, &res, clock()); err != nil {
@@ -650,7 +666,7 @@ func cleanEstimates(requested []string, res *ds.MarketEstimates, now time.Time) 
 
 // cleanBatchStatus 校验 none / pending / failed，保证请求里的每个代码恰好落在 items、none、pending、failed 四者之一：
 // 没请求过的代码、同一代码出现在两处 → 整批拒绝；哪儿都没有的、或在 items 里的条目全被丢掉的 → 宿主记进 failed。
-// raw 是 items 里出现过的代码（清洗前），dropped 是被整只拿掉的代码和原因（调用方已把它们的条目从 items 里删掉）。
+// raw 是 items 里出现过的代码（清洗前），dropped 是条目全被丢掉的代码和原因。
 func cleanBatchStatus(requested []string, st *ds.MarketBatchStatus, raw map[string]bool, dropped map[string]string, now time.Time) error {
 	where := map[string]string{}
 	for sym := range raw {
@@ -704,7 +720,7 @@ func (s *marketSource) News(ctx context.Context, market, symbol string, limit in
 	}
 	limit = min(limit, maxMarketNews)
 	var res ds.MarketNews
-	if err := s.call(ctx, market, ds.MarketCapNews, "news.list", map[string]any{"market": market, "symbol": symbol, "limit": limit}, &res); err != nil {
+	if err := s.callIsolated(ctx, market, ds.MarketCapNews, "news.list", map[string]any{"market": market, "symbol": symbol, "limit": limit}, &res); err != nil {
 		return ds.MarketNews{}, err
 	}
 	if err := cleanMarketNews(symbol, limit, &res); err != nil {
@@ -784,7 +800,7 @@ func (s *marketSource) Financials(ctx context.Context, market, symbol string, li
 	var res struct {
 		Items []ds.MarketFinancial `json:"items"`
 	}
-	if err := s.call(ctx, market, ds.MarketCapFinancials, "financials.quarterly", map[string]any{"market": market, "symbol": symbol, "limit": limit}, &res); err != nil {
+	if err := s.callIsolated(ctx, market, ds.MarketCapFinancials, "financials.quarterly", map[string]any{"market": market, "symbol": symbol, "limit": limit}, &res); err != nil {
 		return nil, err
 	}
 	out, err := cleanFinancials(limit, res.Items)

@@ -95,8 +95,8 @@ func TestHelperV8Process(t *testing.T) {
 				case "MSFT": // 两条都不合法：一条 timing 不在枚举里，一条类型不认识 → 宿主记进 failed
 					items = append(items, map[string]any{"symbol": sym, "type": "earnings", "date": "2027-01-27", "estimated": true, "timing": "during"},
 						map[string]any{"symbol": sym, "type": "dividend", "date": "2027-02-10", "estimated": false})
-				case "NVDA": // 一条合法、一条日期不对：整只记进 failed（剩下那条不一定是最近的一次）
-					items = append(items, map[string]any{"symbol": sym, "type": "earnings", "date": "2027-02-25", "estimated": false, "timing": "", "asOf": "昨天"},
+				case "NVDA": // 一条合法（没写 estimated）、一条日期不对：只丢不对的那条
+					items = append(items, map[string]any{"symbol": sym, "type": "earnings", "date": "2027-02-25", "timing": "", "asOf": "昨天"},
 						map[string]any{"symbol": sym, "type": "earnings", "date": "2027/03/01", "estimated": false})
 				case "QQQ":
 					none = append(none, sym)
@@ -264,14 +264,17 @@ func TestMarketV8NewHostNewPlugin(t *testing.T) {
 		syms = append(syms, e.Symbol)
 	}
 	where := assertPartition(t, req, syms, ev.MarketBatchStatus)
-	if len(ev.Items) != 1 || ev.Items[0].Symbol != "AAPL" {
+	if len(ev.Items) != 2 || ev.Items[0].Symbol != "AAPL" || ev.Items[1].Symbol != "NVDA" {
 		t.Fatalf("events items: %+v", ev.Items)
 	}
 	aapl := ev.Items[0]
-	if !aapl.Estimated || aapl.DateEnd != "2027-02-01" || aapl.Timing != "amc" || aapl.AsOf != "2026-12-20T18:00:00Z" || aapl.Source != "yahoo" {
+	if aapl.Estimated == nil || !*aapl.Estimated || aapl.DateEnd != "2027-02-01" || aapl.Timing != "amc" || aapl.AsOf != "2026-12-20T18:00:00Z" || aapl.Source != "yahoo" {
 		t.Fatalf("AAPL 财报日：%+v（给了区间就一定是预估；asOf 统一成 UTC；source 去控制字符）", aapl)
 	}
-	if where["QQQ"] != "none" || where["TSLA"] != "pending" || where["BABA"] != "failed" || where["MSFT"] != "failed" || where["NVDA"] != "failed" || where["AMD"] != "failed" {
+	if nvda := ev.Items[1]; nvda.Estimated != nil || nvda.AsOf != "" {
+		t.Fatalf("NVDA：漏写 estimated 应是“不知道”（nil），不合法的 asOf 应清空：%+v", nvda)
+	}
+	if where["QQQ"] != "none" || where["TSLA"] != "pending" || where["BABA"] != "failed" || where["MSFT"] != "failed" || where["NVDA"] != "items" || where["AMD"] != "failed" {
 		t.Fatalf("partition: %v", where)
 	}
 	for _, f := range ev.Failed {
@@ -280,7 +283,7 @@ func TestMarketV8NewHostNewPlugin(t *testing.T) {
 			if f.Reason != "Yahoo crumb 失效" || f.At != "2026-12-21T13:05:00Z" {
 				t.Fatalf("plugin failure: %+v", f)
 			}
-		case "MSFT", "NVDA":
+		case "MSFT":
 			if !strings.Contains(f.Reason, "不合法") || f.At != "2026-12-17T10:00:00Z" {
 				t.Fatalf("dropped items must become a failure, not “no earnings”: %+v", f)
 			}
@@ -495,39 +498,88 @@ func TestMarketV8ErrorCodes(t *testing.T) {
 	}
 }
 
-// -32029、-32003 的冷却是整个插件进程共用的（protocol.go 现状，本包不改）。这里把现状钉住：
-// 新方法（多半是 Yahoo、东财）限流或连续不可用时，同一进程的 quotes.snapshot 也会进冷却。见 PR 的风险说明。
-func TestMarketV8CooldownIsProcessWide(t *testing.T) {
+// 四个新方法按方法单独冷却、不重试（protocol.go 的 callIsolated）：新方法的上游（Yahoo、东财）限流或连续不可用时，
+// 只冷却出错的那个方法，quotes.snapshot 等已有方法照常；新方法的成功也不清零已有方法的连续失败计数。
+func TestMarketV8CooldownIsolated(t *testing.T) {
 	now := fakeClock(t)
 	saved := upstreamBackoff
 	upstreamBackoff = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
 	defer func() { upstreamBackoff = saved }()
 	ctx := t.Context()
+	quotesOK := func(s *marketSource, when string) {
+		t.Helper()
+		if _, err := s.Quotes(ctx, "US", []string{"AAPL"}); err != nil {
+			t.Fatalf("%s：报价被新方法的失败连累：%v", when, err)
+		}
+	}
 
-	_, s := v8Plugin(t, "v8_rl", allCaps(), map[string]string{"fail": fmt.Sprintf("events.upcoming:%d", CodeRateLimited)})
+	// -32029：只冷却 events.upcoming。
+	p, s := v8Plugin(t, "v8_rl", allCaps(), map[string]string{"fail": fmt.Sprintf("events.upcoming:%d", CodeRateLimited)})
 	if _, err := s.Events(ctx, "US", []string{"AAPL"}); !errors.Is(err, ErrRateLimited) || RetryAfter(err) != 600*time.Second {
 		t.Fatalf("rate limited: %v", err)
 	}
-	if _, err := s.Quotes(ctx, "US", []string{"AAPL"}); !errors.Is(err, ErrRateLimited) {
-		t.Fatalf("现状：限流冷却覆盖整个插件，报价也应被挡住：%v", err)
+	if _, err := s.Events(ctx, "US", []string{"AAPL"}); !errors.Is(err, ErrRateLimited) || !strings.Contains(err.Error(), "events.upcoming") {
+		t.Fatalf("method cooldown not applied: %v", err)
+	}
+	if n := pluginCalls(t, p); n != 1 {
+		t.Fatalf("冷却中的方法又打到了插件：%d", n)
+	}
+	quotesOK(s, "events.upcoming 限流")
+	if _, err := s.Estimates(ctx, "US", []string{"AAPL"}); err != nil {
+		t.Fatalf("另一个新方法被连累：%v", err)
+	}
+	if st := p.Status(); st.CooldownUntil != "" {
+		t.Fatalf("进程级冷却被设置：%+v", st)
+	}
+	*now = now.Add(601 * time.Second)
+	if _, err := s.Events(ctx, "US", []string{"AAPL"}); !errors.Is(err, ErrRateLimited) || pluginCalls(t, p) != 4 {
+		t.Fatalf("冷却到期后应再次请求插件：%v calls=%d", err, pluginCalls(t, p))
 	}
 
-	p, s := v8Plugin(t, "v8_down", allCaps(), map[string]string{"fail": fmt.Sprintf("news.list:%d", CodeUpstreamDown)})
-	if _, err := s.News(ctx, "US", "AAPL", 10); !errors.Is(err, ErrUpstreamDown) {
-		t.Fatalf("upstream down: %v", err)
+	// -32003：不重试，直接返回；连续 5 次后只冷却 news.list 10 分钟。
+	p, s = v8Plugin(t, "v8_down", allCaps(), map[string]string{"fail": fmt.Sprintf("news.list:%d", CodeUpstreamDown)})
+	for i := range downStreakLimit {
+		if _, err := s.News(ctx, "US", "AAPL", 10); !errors.Is(err, ErrUpstreamDown) {
+			t.Fatalf("upstream down #%d: %v", i+1, err)
+		}
+		if i == 0 && pluginCalls(t, p) != 1 {
+			t.Fatalf("新方法不应退避重试，插件收到 %d 次", pluginCalls(t, p))
+		}
+		quotesOK(s, fmt.Sprintf("news.list 第 %d 次失败", i+1))
 	}
-	if n := pluginCalls(t, p); n != 4 { // 首次 + 1、3、10 秒三次退避重试
-		t.Fatalf("want 4 attempts, plugin saw %d", n)
+	if n := pluginCalls(t, p); n != 2*downStreakLimit {
+		t.Fatalf("plugin saw %d calls", n)
 	}
-	if _, err := s.News(ctx, "US", "AAPL", 10); !errors.Is(err, ErrUpstreamDown) {
+	if _, err := s.News(ctx, "US", "AAPL", 10); !errors.Is(err, ErrUpstreamDown) || pluginCalls(t, p) != 2*downStreakLimit {
+		t.Fatalf("news.list 应进冷却、不再打插件：%v", err)
+	}
+	if _, err := s.Financials(ctx, "US", "AAPL", 8); err != nil {
+		t.Fatalf("另一个新方法被连累：%v", err)
+	}
+	quotesOK(s, "news.list 冷却中")
+	*now = now.Add(11 * time.Minute)
+	before := pluginCalls(t, p)
+	if _, err := s.News(ctx, "US", "AAPL", 10); !errors.Is(err, ErrUpstreamDown) || pluginCalls(t, p) != before+1 {
+		t.Fatalf("冷却到期后应再次请求插件：%v", err)
+	}
+
+	// 已有方法的行为不变：报价自己连续失败照旧退避重试、照旧整插件冷却；新方法的成功不清零报价的连续失败计数；
+	// 整插件冷却期间新方法同样直接返回。
+	p, s = v8Plugin(t, "v8_qdown", allCaps(), map[string]string{"fail": fmt.Sprintf("quotes.snapshot:%d", CodeUpstreamDown)})
+	if _, err := s.Quotes(ctx, "US", []string{"AAPL"}); !errors.Is(err, ErrUpstreamDown) || pluginCalls(t, p) != 4 {
+		t.Fatalf("报价的退避重试变了：%v calls=%d", err, pluginCalls(t, p))
+	}
+	if _, err := s.News(ctx, "US", "AAPL", 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Quotes(ctx, "US", []string{"AAPL"}); !errors.Is(err, ErrUpstreamDown) {
-		t.Fatalf("现状：连续 5 次 -32003 后整个插件冷却 10 分钟，报价也应被挡住：%v", err)
+	if _, err := s.Quotes(ctx, "US", []string{"AAPL"}); !errors.Is(err, ErrUpstreamDown) || pluginCalls(t, p) != 6 {
+		t.Fatalf("新方法的成功清零了报价的连续失败计数：%v calls=%d", err, pluginCalls(t, p))
 	}
-	*now = now.Add(11 * time.Minute)
-	if _, err := s.Quotes(ctx, "US", []string{"AAPL"}); err != nil {
-		t.Fatalf("after cooldown: %v", err)
+	if st := p.Status(); st.CooldownUntil == "" {
+		t.Fatal("报价连续 5 次失败后应整插件冷却")
+	}
+	if _, err := s.News(ctx, "US", "AAPL", 10); !errors.Is(err, ErrUpstreamDown) || pluginCalls(t, p) != 6 {
+		t.Fatalf("整插件冷却期间新方法应直接返回：%v", err)
 	}
 }
 
