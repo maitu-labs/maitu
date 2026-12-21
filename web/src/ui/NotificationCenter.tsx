@@ -7,7 +7,7 @@ import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
 import { useSystemNotifier } from '../hooks/useSystemNotifier'
 import { useNewsPrefs } from '../hooks/useNewsPrefs'
-import { avoidSelectorsFor, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
+import { TOAST_CRITICAL_SELECTORS, TOAST_SOFT_SELECTORS, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
 import { mergedNoticeContent, systemNoticeContent } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
@@ -306,24 +306,27 @@ export function NotificationCenter() {
     setToasts(list => list.filter(toast => !gone.has(toast.key)))
   }, [foldedAck, remember])
 
-  // v7 N3：位置（底部居中、右下、右上、左下）。右下、左下和“不能挡”的区域相交时横向让开，让不开退回底部居中；右上只让顶栏和页头操作（toastPlacement.ts）。
+  // v7 N3：位置（底部居中、右下、右上、左下）。三个角一直在所选的角：先让开全部受保护区域，让不开在同一角纵向挪，再不行只让关键区域（toastPlacement.ts）。
   // 在布局阶段量好再画，不会先闪到默认位置；换页、改窗口大小时重算。
   const rowRef = useRef<HTMLDivElement>(null)
-  const [placement, setPlacement] = useState<Placement>({ position: prefs.toastPosition, inset: 0, fellBack: false })
+  const [placement, setPlacement] = useState<Placement>({ position: prefs.toastPosition, inset: 0, lift: 0, covers: 'none' })
   const shownSig = shown.map(toast => toast.key).join('|')
   const place = useCallback(() => {
     const row = rowRef.current
     if (!row) return
     const viewport = { width: window.innerWidth, height: window.innerHeight }
-    const avoid: Box[] = []
-    for (const el of document.querySelectorAll(avoidSelectorsFor(prefs.toastPosition).join(','))) {
-      if (row.contains(el)) continue
-      const r = el.getBoundingClientRect()
-      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < viewport.height && r.right > 0 && r.left < viewport.width) avoid.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+    const boxes = (selectors: readonly string[]) => {
+      const out: Box[] = []
+      for (const el of document.querySelectorAll(selectors.join(','))) {
+        if (row.contains(el)) continue
+        const r = el.getBoundingClientRect()
+        if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < viewport.height && r.right > 0 && r.left < viewport.width) out.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+      }
+      return out
     }
-    // 按“满摞”的高度算（设置的条数，不是当前条数）：来第几条都在同一个地方堆，正要点的那条不会跳开（Fable 评审 #158）。
-    const next = placeFullStack(prefs.toastPosition, viewport, prefs.toastMax, avoid)
-    setPlacement(cur => cur.position === next.position && cur.inset === next.inset && cur.fellBack === next.fellBack ? cur : next)
+    // 三个角不再退回底部居中：先让开全部受保护区域，让不开只让关键区域（现价、五档、逐笔、下单），仍不行就留在原角。
+    const next = placeFullStack(prefs.toastPosition, viewport, prefs.toastMax, boxes(TOAST_CRITICAL_SELECTORS), boxes(TOAST_SOFT_SELECTORS))
+    setPlacement(cur => cur.position === next.position && cur.inset === next.inset && cur.lift === next.lift && cur.covers === next.covers ? cur : next)
   }, [prefs.toastPosition, prefs.toastMax])
   useLayoutEffect(() => { if (shownSig) place() }, [place, shownSig])
   useEffect(() => {
@@ -340,8 +343,8 @@ export function NotificationCenter() {
   // 新的一条在最靠边的位置（底部的在最下面，右上的在最上面），旧的往里挤。
   return (
     <div ref={rowRef} className="notify-bar-row" aria-label="资讯通知" aria-live="polite" role="region" data-notify-placement="float"
-      data-position={placement.position} data-wanted-position={prefs.toastPosition} data-fell-back={placement.fellBack ? '' : undefined}
-      style={{ '--notify-inset': `${Math.round(placement.inset)}px` } as CSSProperties}>
+      data-position={placement.position} data-wanted-position={prefs.toastPosition} data-covers={placement.covers}
+      style={{ '--notify-inset': `${Math.round(placement.inset)}px`, '--notify-lift': `${Math.round(placement.lift)}px` } as CSSProperties}>
       {shown.map(toast => <ToastBar key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onFold={() => fold(toast.key)} onOpen={href => open(toast, href)} />)}
     </div>
   )
