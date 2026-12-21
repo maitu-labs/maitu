@@ -43,24 +43,26 @@ type QuoteLevel struct {
 
 // LiveQuote 是单只 A 股 / 场内 ETF 的盘中实时行情快照。
 type LiveQuote struct {
-	Kind      string       `json:"kind"`
-	Code      string       `json:"code"`
-	Name      string       `json:"name"`
-	Price     float64      `json:"price"`
-	PreClose  float64      `json:"preClose"`
-	Open      float64      `json:"open"`
-	High      float64      `json:"high"`
-	Low       float64      `json:"low"`
-	Change    float64      `json:"change"`
-	ChangePct float64      `json:"changePct"`
-	Volume    float64      `json:"volume"` // 股
-	Amount    float64      `json:"amount"` // 元
-	Date      string       `json:"date"`   // YYYY-MM-DD
-	Time      string       `json:"time"`   // YYYY-MM-DD HH:MM:SS
-	Trading   bool         `json:"trading"`
-	Source    string       `json:"source"`
-	Bids      []QuoteLevel `json:"bids,omitempty"`
-	Asks      []QuoteLevel `json:"asks,omitempty"`
+	Kind      string  `json:"kind"`
+	Code      string  `json:"code"`
+	Name      string  `json:"name"`
+	Price     float64 `json:"price"`
+	PreClose  float64 `json:"preClose"`
+	Open      float64 `json:"open"`
+	High      float64 `json:"high"`
+	Low       float64 `json:"low"`
+	Change    float64 `json:"change"`
+	ChangePct float64 `json:"changePct"`
+	Volume    float64 `json:"volume"` // 股
+	Amount    float64 `json:"amount"` // 元
+	Date      string  `json:"date"`   // YYYY-MM-DD
+	Time      string  `json:"time"`   // YYYY-MM-DD HH:MM:SS
+	Trading   bool    `json:"trading"`
+	Source    string  `json:"source"`
+	// Suspect：行情引擎判定报价待核（各源价格都偏离本地收盘过大），Price 为 0、PreClose 为本地收盘。
+	Suspect bool         `json:"suspect,omitempty"`
+	Bids    []QuoteLevel `json:"bids,omitempty"`
+	Asks    []QuoteLevel `json:"asks,omitempty"`
 }
 
 func (q LiveQuote) AlertSample() (float64, float64, time.Time, bool) {

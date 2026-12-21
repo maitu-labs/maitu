@@ -72,7 +72,7 @@ func TestTDXQuoteScalesFundPricesAndDepth(t *testing.T) {
 	}
 }
 
-func TestSaneQuote(t *testing.T) {
+func TestSanePrice(t *testing.T) {
 	cases := []struct {
 		name            string
 		price, pre, ref float64
@@ -89,7 +89,7 @@ func TestSaneQuote(t *testing.T) {
 		{"no preclose x10", 41, 0, 4.078, false},
 	}
 	for _, c := range cases {
-		ok, why := saneQuote(Quote{Price: c.price, PreClose: c.pre}, c.ref)
+		ok, why := SanePrice(c.price, c.pre, c.ref)
 		if ok != c.ok {
 			t.Errorf("%s: ok=%v (%s), want %v", c.name, ok, why, c.ok)
 		}
@@ -101,13 +101,13 @@ func TestEngineGuardRejectsScaledQuote(t *testing.T) {
 	h := newHarness(t, "10:00:00")
 	etf := Key{KindFund, "510300"}
 	stale := Key{KindFund, "513100"}
-	refs := map[Key][2]any{etf: {4.078, "2026-12-18"}, moutai: {1516.44, "2026-12-18"}, stale: {1.0, "2026-10-01"}}
-	h.engine.guard = newPriceGuard(func(_ context.Context, k Key) (float64, string, bool) {
+	refs := map[Key][2]any{etf: {4.078, "2026-12-10"}, moutai: {1516.44, "2026-12-10"}, stale: {1.0, "2026-10-01"}}
+	h.engine.guard = newPriceGuard(func(_ context.Context, k Key) (float64, string, error) {
 		r, ok := refs[k]
 		if !ok {
-			return 0, "", false
+			return 0, "", nil
 		}
-		return r[0].(float64), r[1].(string), true
+		return r[0].(float64), r[1].(string), nil
 	})
 	h.tdx.set(etf, 40.76, 1000)
 	h.tdx.board[etf] = Quote{Kind: etf.Kind, Code: etf.Code, Price: 40.76, PreClose: 40.78, Volume: 1000}
@@ -140,7 +140,7 @@ func TestEngineGuardRejectsScaledQuote(t *testing.T) {
 func TestEngineGuardSuspectWhenAllSourcesBad(t *testing.T) {
 	h := newHarness(t, "10:00:00")
 	etf := Key{KindFund, "510300"}
-	h.engine.guard = newPriceGuard(func(_ context.Context, k Key) (float64, string, bool) { return 4.078, "2026-12-18", true })
+	h.engine.guard = newPriceGuard(func(_ context.Context, k Key) (float64, string, error) { return 4.078, "2026-12-10", nil })
 	bad := Quote{Kind: etf.Kind, Code: etf.Code, Price: 40.76, PreClose: 40.78, Volume: 1000}
 	h.tdx.board = map[Key]Quote{etf: bad}
 	h.tencent.board = map[Key]Quote{etf: bad}

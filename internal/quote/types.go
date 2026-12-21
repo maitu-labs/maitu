@@ -233,7 +233,7 @@ func (q Quote) AlertSample() (float64, float64, time.Time, bool) {
 	if q.PreClose <= 0 {
 		change = math.NaN()
 	}
-	return q.Price, change, at, q.Trading && err == nil
+	return q.Price, change, at, q.Trading && err == nil && !q.Suspect && q.Price > 0 // 报价待核的占位不带价格，不触发告警
 }
 
 // Key 返回快照对应的证券。

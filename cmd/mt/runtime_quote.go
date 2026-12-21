@@ -82,13 +82,13 @@ func localRefClose(st *store.Store) quote.RefCloser {
 	if st == nil {
 		return nil
 	}
-	return func(ctx context.Context, k quote.Key) (float64, string, bool) {
+	return func(ctx context.Context, k quote.Key) (float64, string, error) {
 		after := time.Now().In(quote.Shanghai).AddDate(0, 0, -30).Format(time.DateOnly)
 		bars, err := st.StockBars(ctx, k.Code, after)
 		if err != nil || len(bars) == 0 {
-			return 0, "", false
+			return 0, "", err
 		}
 		last := bars[len(bars)-1]
-		return last.Close, last.Date, last.Close > 0
+		return last.Close, last.Date, nil
 	}
 }

@@ -7,9 +7,10 @@ import (
 	"time"
 )
 
-// RefCloser 返回一只个股或场内基金在本地日线里最近一根的收盘价与日期（YYYY-MM-DD）；没有时 ok=false。
+// RefCloser 返回一只个股或场内基金在本地日线里最近一根的收盘价与日期（YYYY-MM-DD）；没有日线时 close 为 0。
+// 查询出错时返回 err（不缓存，下一轮重查）。
 // 引擎用它核对行情源的价格单位：源把价格放大 10 倍（2026-12-21 通达信场内基金）之类的错误，单看源自己的昨收发现不了。
-type RefCloser func(ctx context.Context, k Key) (close float64, date string, ok bool)
+type RefCloser func(ctx context.Context, k Key) (close float64, date string, err error)
 
 // refMaxAge：本地日线最后一根离今天超过这么多天（长期停牌、数据没同步）就不拿它核对，避免误杀复牌行情。
 const refMaxAge = 15 * 24 * time.Hour
@@ -58,9 +59,12 @@ func (g *priceGuard) refClose(k Key, now time.Time) (float64, bool) {
 	g.mu.Unlock()
 	if !hit || e.day != day {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		c, d, ok := g.ref(ctx, k)
+		c, d, err := g.ref(ctx, k)
 		cancel()
-		e = refEntry{day: day, close: c, date: d, ok: ok && c > 0}
+		if err != nil {
+			return 0, false // 查询出错：这一轮不核对，也不缓存
+		}
+		e = refEntry{day: day, close: c, date: d, ok: c > 0}
 		g.mu.Lock()
 		g.cache[k] = e
 		g.mu.Unlock()
@@ -74,19 +78,22 @@ func (g *priceGuard) refClose(k Key, now time.Time) (float64, bool) {
 	return e.close, true
 }
 
-// saneQuote 判断快照价格是否落在合理范围内；不合理时返回说明。
-func saneQuote(q Quote, ref float64) (bool, string) {
-	if !(ref > 0) || !(q.Price > 0) {
+// SanePrice 判断一笔实时价格是否可信（对外复用：凡是要拿实时价写日线、算持仓估值的地方都应先过这一关）。
+// price、preClose 为行情源给的现价与昨收（preClose 可为 0），refClose 为本地日线最近一根的不复权收盘（≤0 时不核对）。
+// 不可信时返回 false 与原因：“昨收偏离本地收盘”（如单位错放大 10 倍）或“现价偏离昨收”。
+func SanePrice(price, preClose, refClose float64) (bool, string) {
+	ref := refClose
+	if !(ref > 0) || !(price > 0) {
 		return true, ""
 	}
-	pre := q.PreClose
+	pre := preClose
 	if pre > 0 && (pre > ref*refPreHigh || pre < ref*refPreLow) {
 		return false, "昨收偏离本地收盘"
 	}
 	if !(pre > 0) {
 		pre = ref
 	}
-	if r := q.Price / pre; r < refPriceLow || r > refPriceHigh {
+	if r := price / pre; r < refPriceLow || r > refPriceHigh {
 		return false, "现价偏离昨收"
 	}
 	return true, ""
@@ -102,7 +109,7 @@ func (g *priceGuard) filter(src string, got map[Key]Quote, now time.Time, reject
 		if !ok {
 			continue
 		}
-		if fine, why := saneQuote(q, ref); !fine {
+		if fine, why := SanePrice(q.Price, q.PreClose, ref); !fine {
 			delete(got, k)
 			rejected[k] = ref
 			g.note(src, k, q, ref, why, now)
