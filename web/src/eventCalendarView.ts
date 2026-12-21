@@ -1,7 +1,5 @@
 // P10-A2：事件日历展示用纯函数（无 DOM / 网络依赖），行为测试见 eventCalendarView.test.mjs。
 import type { CalendarEvent, CalendarEventUS, EventSyncReport } from './api'
-import { usPageHref } from './pages/us/usPageRoute.ts'
-import { isQuoteTarget, isUSTarget, quoteHash } from './quoteTargets.ts'
 
 export const EVENT_TYPE_LABELS: Record<string, string> = {
   earnings_forecast: '业绩预告',
@@ -92,12 +90,4 @@ export function eventSourceLabel(item: Pick<CalendarEvent, 'source' | 'series'> 
 /** 日期列的文字：美股财报写美东日期（“美东 01-28”，接口给的 dateLabel），其余照旧写日期。 */
 export function eventDateText(item: CalendarEventUS, day: string): string {
   return item.kind === 'us' && item.dateLabel ? item.dateLabel : day
-}
-
-/** 证券点进去的地址：美股进美股页，A 股、基金、指数进看盘；别的类别不给链接（空串）。 */
-export function eventSecurityHref(item: Pick<CalendarEvent, 'kind' | 'code'>): string {
-  if (item.kind === 'us') return item.code && isUSTarget('us', item.code) ? usPageHref(item.code) : ''
-  const kind = item.kind || 'stock' // 与 eventCalendarRecent.eventQuoteHref 同口径（这里不引它：它经 calendarFilter 反过来引本文件）
-  const code = item.code ?? ''
-  return code && isQuoteTarget(kind, code) ? quoteHash({ kind, code }) : ''
 }

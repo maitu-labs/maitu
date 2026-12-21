@@ -275,10 +275,12 @@ func TestUSEarningsPluginFailedAndOldPlugin(t *testing.T) {
 	if _, found, _ := st2.IntlFetchStateOf(t.Context(), "US", "AAPL", store.IntlDatasetEvents); found {
 		t.Fatal("老插件不支持时不记状态（本来就没有，不是失败）")
 	}
+	if len(e2.retry) != 0 {
+		t.Fatalf("老插件不排重试：%v", e2.retry)
+	}
 	now = now.Add(usEventsRetryEvery)
-	old.evReqs = nil
 	if asked := e2.RunOnce(t.Context()); len(asked) != 0 {
-		t.Fatalf("老插件不重试：%v", asked)
+		t.Fatalf("老插件：每日任务歇 10 分钟再看：%v", asked)
 	}
 }
 
@@ -381,7 +383,7 @@ func TestUSEarningsEnsureThrottle(t *testing.T) {
 	}
 }
 
-// 插件还是 0.1.1 时每日任务不写完成标记：当天升级到 0.2 后下一轮就同步，不用等明天的窗口。
+// 插件还是 0.1.1 时每日任务不写完成标记：当天升级到 0.2 后 10 分钟内就同步，不用等明天的窗口。
 func TestUSEarningsOldPluginDoesNotMarkDailyDone(t *testing.T) {
 	now := time.Date(2026, 12, 21, 18, 0, 0, 0, ds.Shanghai)
 	src := &fakeEarnSource{}
@@ -397,8 +399,12 @@ func TestUSEarningsOldPluginDoesNotMarkDailyDone(t *testing.T) {
 		return ds.MarketEvents{Items: []ds.MarketEvent{{Symbol: "AAPL", Type: "earnings", Date: "2027-01-28"}}}, nil
 	}
 	now = now.Add(time.Minute)
+	if asked := e.RunOnce(t.Context()); len(asked) != 0 {
+		t.Fatalf("老插件之后歇 10 分钟：%v", asked)
+	}
+	now = now.Add(usEventsUnsupportedIdle)
 	if asked := e.RunOnce(t.Context()); !slices.Equal(asked, []string{"AAPL"}) {
-		t.Fatalf("升级后下一轮就同步：%v", asked)
+		t.Fatalf("升级后 10 分钟内就同步：%v", asked)
 	}
 	if done, _ := st.Setting(t.Context(), settingUSEventsDone); done != "2026-12-21" {
 		t.Fatalf("同步后写完成标记：%q", done)

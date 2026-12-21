@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { api, type CalendarEvent, type EventSyncReport } from './api'
-import { SYNC_SCOPES, eventDateText, eventSecurityHref, eventSourceLabel, eventTypeLabel, eventTypeOptions, filterEvents, syncSummary } from './eventCalendarView'
+import { SYNC_SCOPES, eventDateText, eventSourceLabel, eventTypeLabel, eventTypeOptions, filterEvents, syncSummary } from './eventCalendarView'
 import { CALENDAR_RANGES, bjToday, calendarEvents, calendarMeta, eventDay, groupByWeek, type CalendarRange } from './pages/news/calendarFilter'
 import { SecName } from './ui/SecName'
-import { RECENT_DAYS, recentPastEvents } from './eventCalendarRecent'
+import { eventQuoteHref, RECENT_DAYS, recentPastEvents } from './eventCalendarRecent'
 import { Panel } from './ui/Panel'
 import { HelpTip } from './ui/HelpTip'
 import { ErrorState } from './ui/StateViews'
@@ -68,7 +68,7 @@ export default function EventCalendar() {
   const weeks = useMemo(() => groupByWeek(visible, today), [visible, today])
   // v7-W3：“自选 + 持仓 · 今天以后”为 0 条时，接着显示同一批证券近 14 天已发生的事件（还是 0 条就保持原来的一句话）。
   const recent = useMemo(() => (range === 'mine' && !includePast && base.length === 0 ? recentPastEvents(items, today) : []), [range, includePast, base.length, items, today])
-  const eventRows = (rows: CalendarEvent[]) => rows.map((item, index) => <tr key={`${item.id}-${index}`} className={eventDay(item) === today ? 'news-cal-today' : undefined}><td className="mono whitespace-nowrap">{eventDateText(item, eventDay(item)) || '—'}</td><td className="whitespace-nowrap">{item.code ? <SecName code={item.code} name={item.name} kind={item.kind} href={eventSecurityHref(item) || undefined} /> : <span className="muted">—</span>}</td><td className="whitespace-nowrap">{eventTypeLabel(item)}</td><td>{item.title}</td><td className="muted">{eventSourceLabel(item)}</td></tr>)
+  const eventRows = (rows: CalendarEvent[]) => rows.map((item, index) => <tr key={`${item.id}-${index}`} className={eventDay(item) === today ? 'news-cal-today' : undefined}><td className="mono whitespace-nowrap">{eventDateText(item, eventDay(item)) || '—'}</td><td className="whitespace-nowrap">{item.code ? <SecName code={item.code} name={item.name} kind={item.kind} href={eventQuoteHref(item) || undefined} /> : <span className="muted">—</span>}</td><td className="whitespace-nowrap">{eventTypeLabel(item)}</td><td>{item.title}</td><td className="muted">{eventSourceLabel(item)}</td></tr>)
   const tableHead = <thead><tr><th>日期</th><th>标的</th><th>类型</th><th>事件</th><th>来源</th></tr></thead>
   const failedKinds = (report?.kinds ?? []).filter((k) => k.error)
 

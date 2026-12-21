@@ -27,15 +27,16 @@ import (
 )
 
 const (
-	settingUSEventsDone   = "us.events.done" // 已做过每日财报日同步的北京日期
-	usEventsWindowFrom    = 17               // 每日任务的北京时间窗口 [17:00, 20:00)
-	usEventsWindowTo      = 20
-	usEventsRetryEvery    = 5 * time.Minute
-	usEventsFirstRetry    = 30 * time.Second // 第一次重试：插件排队的一只约 6–10 秒取到，再问只读插件缓存，不打上游
-	usEventsMaxRetries    = 6
-	usEventsEnsureEvery   = 10 * time.Minute // 同一只按需补取的最小间隔
-	usEventsCallTimeout   = 15 * time.Second // 插件先答缓存（单次 ≤3 秒），留足进程排队的余量
-	usEventsPendingReason = "插件半小时内一直没取到"
+	settingUSEventsDone     = "us.events.done" // 已做过每日财报日同步的北京日期
+	usEventsWindowFrom      = 17               // 每日任务的北京时间窗口 [17:00, 20:00)
+	usEventsWindowTo        = 20
+	usEventsRetryEvery      = 5 * time.Minute
+	usEventsFirstRetry      = 30 * time.Second // 第一次重试：插件排队的一只约 6–10 秒取到，再问只读插件缓存，不打上游
+	usEventsUnsupportedIdle = 10 * time.Minute // 插件还不支持时每日任务隔多久再看一次
+	usEventsMaxRetries      = 6
+	usEventsEnsureEvery     = 10 * time.Minute // 同一只按需补取的最小间隔
+	usEventsCallTimeout     = 15 * time.Second // 插件先答缓存（单次 ≤3 秒），留足进程排队的余量
+	usEventsPendingReason   = "插件半小时内一直没取到"
 )
 
 // USEarnings 是美股财报日与一致预期的同步器。用 (*USMarket).Earnings() 取，同一个 USMarket 只有一个。
@@ -43,13 +44,14 @@ type USEarnings struct {
 	u     *USMarket
 	every time.Duration // 循环检查间隔（零值 1 分钟）
 
-	mu      sync.Mutex
-	daily   bool                    // 是否跑每日任务（mt serve -schedule）
-	retry   map[string]*usEarnRetry // dataset + ":" + 代码 → 待重试
-	ensured map[string]time.Time    // 按需补取的最近一次时间
-	wake    chan struct{}           // 按需补取后叫醒循环（处理 pending 的重试）
-	lastLog map[string]string       // 同一只同一原因只打一次日志
-	sem     chan struct{}           // 同一时间只有一轮在调插件
+	mu       sync.Mutex
+	daily    bool                    // 是否跑每日任务（mt serve -schedule）
+	retry    map[string]*usEarnRetry // dataset + ":" + 代码 → 待重试
+	ensured  map[string]time.Time    // 按需补取的最近一次时间
+	wake     chan struct{}           // 按需补取后叫醒循环（处理 pending 的重试）
+	lastLog  map[string]string       // 同一只同一原因只打一次日志
+	idleTill time.Time               // 插件不支持（0.1.1）时每日任务歇到这个时间（10 分钟后再看是否已升级）
+	sem      chan struct{}           // 同一时间只有一轮在调插件
 }
 
 type usEarnRetry struct {
@@ -107,11 +109,11 @@ func (e *USEarnings) RunOnce(ctx context.Context) []string {
 	now := u.now()
 	var syms []string
 	e.mu.Lock()
-	daily := e.daily
+	daily, idle := e.daily, now.Before(e.idleTill)
 	e.mu.Unlock()
 	dailyRun := false
 	markDone := func() { _ = u.st.SetSetting(ctx, settingUSEventsDone, now.In(ds.Shanghai).Format(time.DateOnly)) }
-	if daily && e.dailyDue(ctx, now) {
+	if daily && !idle && e.dailyDue(ctx, now) {
 		targets, err := e.targets(ctx)
 		if err != nil {
 			u.logf("美股财报日：读自选失败：%v", err)
@@ -135,9 +137,13 @@ func (e *USEarnings) RunOnce(ctx context.Context) []string {
 		return nil
 	}
 	asked, supported := e.fetch(ctx, src, syms, due)
-	// 插件还不支持（0.1.1）时不写完成标记：今天之内升级到 0.2，下一分钟就会同步，不用等到明天的窗口。
+	// 插件还不支持（0.1.1）时不写完成标记：每 10 分钟再看一次，今天之内升级到 0.2 就会同步，不用等到明天的窗口。
 	if dailyRun && supported {
 		markDone()
+	} else if dailyRun {
+		e.mu.Lock()
+		e.idleTill = now.Add(usEventsUnsupportedIdle)
+		e.mu.Unlock()
 	}
 	return asked
 }

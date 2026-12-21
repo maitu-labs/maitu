@@ -51,7 +51,8 @@ test('eventSourceLabel：内部来源标识换成中文（v4 P16）', () => {
 })
 
 test('v8-G3: US earnings rows show the US Eastern date, link to the US page and get their own type label', async () => {
-  const { eventDateText, eventSecurityHref, eventTypeLabel: label } = await import('./eventCalendarView.ts')
+  const { eventDateText, eventTypeLabel: label } = await import('./eventCalendarView.ts')
+  const { eventQuoteHref: eventSecurityHref } = await import('./eventCalendarRecent.ts')
   const us = { id: 'us:AAPL:2027-01-28', kind: 'us', code: 'AAPL', name: '苹果', type: 'us_earnings', title: '财报 · 美东 01-28 盘后（北京 01-29 清晨）· 预估', date: '2027-01-29', dateLabel: '美东 01-28', source: 'Yahoo' }
   assert.equal(eventDateText(us, '2027-01-29'), '美东 01-28')
   assert.equal(eventDateText({ ...us, dateLabel: undefined }, '2027-01-29'), '2027-01-29')
