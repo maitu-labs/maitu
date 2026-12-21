@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Keyb
 import { ChevronsLeft, ChevronsRight, Maximize2, Minimize2, Pin } from 'lucide-react'
 import { readStorage, writeStorage } from '../safeStorage'
 import {
-  BOTTOM_MAX, BOTTOM_MIN, LEFT_WIDTH, RIGHT_WIDTH, bottomKeyHeight, bottomMax, bottomStorageKey, clampBottom, dragBottom, isBottomExpanded,
+  BOTTOM_DEFAULT, BOTTOM_EXPANDED, BOTTOM_MAX, BOTTOM_MIN, LEFT_WIDTH, RIGHT_WIDTH, bottomKeyHeight, bottomMax, bottomStorageKey, clampBottom, dragBottom, isBottomExpanded,
   parseStoredBottom, parseStoredCollapsed, rightStorageKey, toggleBottom,
 } from './terminalModel'
 import { cx } from './stateViewsModel'
@@ -109,6 +109,9 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
   }
   const toggle = () => commit(toggleBottom(heightRef.current, maxHeight()))
   const expanded = isBottomExpanded(height, maxH)
+  // 窗口太矮、展开也高不过默认档时按钮不可点（否则点了没反应），提示里写实际能展开到多高。
+  const expandTo = clampBottom(BOTTOM_EXPANDED, maxH)
+  const canExpand = expandTo > BOTTOM_DEFAULT
 
   const vars = { '--term-left': `${LEFT_WIDTH}px`, '--term-right': `${RIGHT_WIDTH}px`, '--term-bottom': `${height}px`, ...style } as CSSProperties
   return (
@@ -127,7 +130,8 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
               onKeyDown={onKeyDown} onDoubleClick={toggle} />
               <div className="term-bottom-head">
                 <div className="term-bottom-bar">{bottomBar}</div>
-                <button type="button" className="term-icon-btn" aria-pressed={expanded} onClick={toggle} title={expanded ? '收起到 216px' : '展开到 440px'}>
+                <button type="button" className="term-icon-btn" aria-pressed={expanded} onClick={toggle} disabled={!expanded && !canExpand}
+                  title={expanded ? `收起到 ${BOTTOM_DEFAULT}px` : canExpand ? `展开到 ${expandTo}px` : '窗口太矮，再展开会把主图压得看不清；可拖动分隔条微调'}>
                   {expanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}
                   <span>{expanded ? '收起面板' : '展开面板'}</span>
                 </button>

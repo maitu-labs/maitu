@@ -1,20 +1,24 @@
 // v7 K1：悬停某根 K 线时，在价格轴上标出这根的高低价（或折线的收盘价），并从这根画细虚线到价格轴。
 // 只在悬停时有内容；离开图表时 set(null) 清掉。价格轴标签的上下错位交给 Lightweight Charts 自己的标签对齐（与最新价标签互相让开）。
+// 主图上十字线横线自带的价格标签总画在最上层、会盖住挨着的高低价标签，所以主图上关掉它，光标价也由这里作为第三个标签给出，一起参与对齐。
 import type { IPrimitivePaneView, ISeriesPrimitive, ISeriesPrimitiveAxisView, SeriesAttachedParameter, Time } from 'lightweight-charts'
 import type { AxisMark } from './hoverBar'
 
-export type HoverMarks = { x: number; marks: AxisMark[] }
+/** cursor：光标所在高度的价格（鼠标在主图上时），null 表示不标。 */
+export type HoverMarks = { x: number; marks: AxisMark[]; cursor: number | null }
 
 export type HoverOverlay = ISeriesPrimitive<Time> & { set: (next: HoverMarks | null) => void }
 
-export function hoverOverlay(opts: { color: string; text: string; format: (price: number) => string }): HoverOverlay {
+export function hoverOverlay(opts: { color: string; text: string; cursorColor: string; format: (price: number) => string }): HoverOverlay {
   let state: HoverMarks | null = null
   let attached: SeriesAttachedParameter<Time> | null = null
   let ys: (number | null)[] = []
 
   const recompute = () => {
     ys = state && attached ? state.marks.map((m) => attached!.series.priceToCoordinate(m.price)) : []
+    cursorY = state && attached && state.cursor !== null ? attached.series.priceToCoordinate(state.cursor) : null
   }
+  let cursorY: number | null = null
 
   const axisViews: ISeriesPrimitiveAxisView[] = [0, 1].map((k) => ({
     coordinate: () => ys[k] ?? -1000,
@@ -24,6 +28,14 @@ export function hoverOverlay(opts: { color: string; text: string; format: (price
     visible: () => !!state?.marks[k] && ys[k] != null,
     tickVisible: () => true,
   }))
+  axisViews.push({
+    coordinate: () => cursorY ?? -1000,
+    text: () => (state?.cursor != null ? opts.format(state.cursor) : ''),
+    textColor: () => '#ffffff',
+    backColor: () => opts.cursorColor,
+    visible: () => state?.cursor != null && cursorY !== null,
+    tickVisible: () => true,
+  })
 
   const paneView: IPrimitivePaneView = {
     zOrder: () => 'top',

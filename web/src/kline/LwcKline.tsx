@@ -98,7 +98,8 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         attributionLogo: false,
       },
       grid: { vertLines: { color: line }, horzLines: { color: line } },
-      crosshair: { mode: CrosshairMode.Normal },
+      // 主图上十字线横线的价格标签由悬停标签代给（和高低价标签一起错开）；副图上照常显示。
+      crosshair: { mode: CrosshairMode.Normal, horzLine: { labelVisible: false } },
       rightPriceScale: { borderColor: line, scaleMargins: { top: 0.1, bottom: 0.08 } },
       timeScale: { borderColor: line, rightOffset: 5, timeVisible: hasTimes, secondsVisible: false },
       localization: { locale: 'zh-CN', dateFormat: 'yyyy-MM-dd' },
@@ -115,16 +116,19 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
 
     mainSeries.attachPrimitive(priceOverlays(chart, (price) => mainSeries.priceToCoordinate(price), () => dataRef.current, timeAt, cssVar('--accent')))
     // v7 K1：悬停这一根的高低价上价格轴（蓝底标签，和红绿的最新价标签区分）并画虚线到轴。
-    const overlay = hoverOverlay({ color: cssVar('--accent'), text: '#ffffff', format: (price) => mainSeries.priceFormatter().format(price) })
+    const overlay = hoverOverlay({ color: cssVar('--accent'), text: '#ffffff', cursorColor: '#131722', format: (price) => mainSeries.priceFormatter().format(price) })
     mainSeries.attachPrimitive(overlay)
     hoverRef.current = overlay
+    let cursorPrice: number | null = null
+    let crossLabelOn = false
     const paintHover = () => {
       const d = dataRef.current
       const key = lastLegendTime.current
       const i = key === null ? undefined : indexRef.current.get(key)
       const bar = i === undefined ? null : hoverBarAt(d, i)
       const x = i === undefined ? null : chart.timeScale().timeToCoordinate(timeAt(d, i))
-      overlay.set(bar && x !== null ? { x, marks: axisMarks(bar, d.digits ?? 3) } : null)
+      // 光标在主图上但不在某根 K 线上（右侧留白）时只标光标价。
+      overlay.set(bar && x !== null ? { x, marks: axisMarks(bar, d.digits ?? 3), cursor: cursorPrice } : cursorPrice !== null ? { x: -1, marks: [], cursor: cursorPrice } : null)
     }
     paintHoverRef.current = paintHover
     // 事件标记：同日合并，按当前每根 K 线的像素宽稀疏文字（缩放后重算，结果没变时不重设）。
@@ -190,6 +194,12 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       if (!d.times) crosshairThrottle.push(p.time === undefined ? null : timeKey(p.time))
       const next = lastLegendTime.current === null || !p.point ? null : { side: infoBoxSide(p.point.x, el.clientWidth), axisW: chart.priceScale('right').width() + 8, compact: el.clientHeight < 300 }
       setHover((prev) => (next && prev && prev.side === next.side && prev.axisW === next.axisW && prev.compact === next.compact ? prev : next))
+      const onMain = (p.paneIndex ?? 0) === 0
+      cursorPrice = onMain && p.point ? mainSeries.coordinateToPrice(p.point.y) : null
+      if (!onMain !== crossLabelOn) {
+        crossLabelOn = !onMain
+        chart.applyOptions({ crosshair: { horzLine: { labelVisible: crossLabelOn } } })
+      }
       paintHover()
     }
     const onRangeChange = (range: LogicalRange | null) => {
