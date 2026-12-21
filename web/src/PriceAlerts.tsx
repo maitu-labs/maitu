@@ -96,13 +96,23 @@ function useDialogQuote(target: QuoteTargetRef | null): AlertQuote | undefined {
 }
 
 /**
- * v8-G4：设美股告警时弹窗里的现价：订阅美股报价推流 us:quote:{代码}（美股页开着时就是同一个主题，不多占轮询），断线时 15 秒取一次美股证券接口兜底。
+ * v8-G4：设美股告警时弹窗里的现价：打开时先取一次美股证券接口，之后跟美股报价推流 us:quote:{代码}（美股页开着时就是同一个主题，不多占轮询），断线时 15 秒取一次兜底。
  */
 function useUSDialogQuote(code: string | null): AlertQuote | undefined {
   const [quote, setQuote] = useState<USQuote | null>(null)
-  useEffect(() => { setQuote(null) }, [code])
+  // 先取一次当前报价：休市时推流只给新主题补一帧，美股页已经订阅了同一主题时弹窗收不到这一帧。
+  useEffect(() => {
+    setQuote(null)
+    if (!code) return
+    const ctrl = new AbortController()
+    api.securityUS(code, ctrl.signal).then((r) => {
+      const q = r.quote
+      if (q) setQuote((prev) => (prev && prev.ts >= q.ts ? prev : q))
+    }, () => {})
+    return () => ctrl.abort()
+  }, [code])
   useLiveStream<{ us_quote: USQuote }>(code ? `us:quote:${code}` : null, {
-    us_quote: (q) => { if (q.symbol === code) setQuote(q) },
+    us_quote: (q) => { if (q.symbol === code) setQuote((prev) => (prev && prev.ts > q.ts ? prev : q)) },
   }, async () => {
     if (!code) return {}
     const r = await api.securityUS(code)
