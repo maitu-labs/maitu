@@ -3,11 +3,14 @@ package ext
 import (
 	"context"
 	"fmt"
+	"log"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata" // market.meta 校验 IANA 时区（发布镜像是 distroless，没有系统时区库）
 
@@ -525,16 +528,21 @@ func (s *marketSource) Events(ctx context.Context, market string, symbols []stri
 	if err := s.callIsolated(ctx, market, ds.MarketCapEvents, "events.upcoming", map[string]any{"market": market, "symbols": req}, &res); err != nil {
 		return ds.MarketEvents{}, err
 	}
-	if err := cleanEvents(req, &res, clock()); err != nil {
+	drops, err := cleanEvents(req, &res, clock())
+	if err != nil {
 		return ds.MarketEvents{}, s.invalid("events.upcoming", err)
+	}
+	for sym, reason := range drops { // v8-G3：丢掉的条目留痕（同一只还有合法条目时，宿主别处看不到）
+		logDroppedItem(s.Name(), "events.upcoming", sym, reason)
 	}
 	return res, nil
 }
 
 // cleanEvents 逐条校验财报日：不合法的条目只丢那一条，同一代码其余合法的保留；一条不剩的代码记进 failed（不能悄悄变成“没有财报”）。
-func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error {
+// 返回丢过条目的代码与原因（v8-G3：调用方据此打日志留痕，不论这只还有没有合法条目）。
+func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) (map[string]string, error) {
 	if len(res.Items) > maxEventsPerSymbol*len(requested) {
-		return fmt.Errorf("返回 %d 条，超过上限（每只 %d 条）", len(res.Items), maxEventsPerSymbol)
+		return nil, fmt.Errorf("返回 %d 条，超过上限（每只 %d 条）", len(res.Items), maxEventsPerSymbol)
 	}
 	raw := map[string]bool{}       // items 里出现过的代码（清洗前）
 	dropped := map[string]string{} // 代码 → 丢掉的原因
@@ -543,11 +551,11 @@ func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error 
 	out := make([]ds.MarketEvent, 0, len(res.Items))
 	for _, e := range res.Items {
 		if !slices.Contains(requested, e.Symbol) {
-			return fmt.Errorf("返回了没有请求的代码 %q", truncate(e.Symbol, 40))
+			return nil, fmt.Errorf("返回了没有请求的代码 %q", truncate(e.Symbol, 40))
 		}
 		raw[e.Symbol] = true
 		if count[e.Symbol]++; count[e.Symbol] > maxEventsPerSymbol {
-			return fmt.Errorf("%s 返回超过 %d 条", e.Symbol, maxEventsPerSymbol)
+			return nil, fmt.Errorf("%s 返回超过 %d 条", e.Symbol, maxEventsPerSymbol)
 		}
 		if reason := cleanEvent(&e); reason != "" {
 			dropped[e.Symbol] = reason
@@ -567,10 +575,36 @@ func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error 
 		return out[i].Symbol < out[j].Symbol
 	})
 	res.Items = out
+	drops := maps.Clone(dropped)
 	for _, e := range out {
 		delete(dropped, e.Symbol) // 还有合法条目的，不算失败
 	}
-	return cleanBatchStatus(requested, &res.MarketBatchStatus, raw, dropped, now)
+	return drops, cleanBatchStatus(requested, &res.MarketBatchStatus, raw, dropped, now)
+}
+
+// v8-G3：插件返回的条目被宿主丢掉时打一行日志（插件名、方法、代码、原因）；同一插件、方法、代码、原因一小时最多一次。
+var (
+	dropLogf  = log.Printf
+	dropMu    sync.Mutex
+	dropSeen  = map[string]time.Time{}
+	dropEvery = time.Hour
+)
+
+func logDroppedItem(plugin, method, symbol, reason string) {
+	key := plugin + "|" + method + "|" + symbol + "|" + reason
+	now := clock()
+	dropMu.Lock()
+	if last, ok := dropSeen[key]; ok && now.Sub(last) < dropEvery {
+		dropMu.Unlock()
+		return
+	}
+	if len(dropSeen) > 1000 {
+		clear(dropSeen)
+	}
+	dropSeen[key] = now
+	logf := dropLogf
+	dropMu.Unlock()
+	logf("插件 %s 的 %s：%s 有条目不合法，已丢掉：%s", plugin, method, symbol, reason)
 }
 
 // cleanEvent 校验并清洗一条事件，返回丢弃原因（空串表示保留）。
