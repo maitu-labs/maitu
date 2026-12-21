@@ -32,19 +32,19 @@ export function USFinancialsPanel({ data }: { data: USFinancialsResp }) {
       {data.quarters.length > 0 && cols.length > 0 && (
         <div className="px-3 pt-1.5 pb-2" data-asof={data.fetchedAt}>
           {stale && <p className="m-0 mb-1 text-xs text-[var(--warn)]" role="status">{stale}</p>}
-          <table className="w-full border-collapse text-sm" aria-label="近几个单季的财务">
+          <table className="table static" aria-label="近几个单季的财务">
             <caption className="caption-top pb-1 text-left text-xs text-[var(--ink-3)]">单季 · {finCaption(data)}</caption>
             <thead>
-              <tr className="text-xs text-[var(--ink-3)]">
-                <th className="py-1 pr-3 text-left font-normal" scope="col">报告期</th>
-                {cols.map((c) => <th key={c.key} className="py-1 pl-3 text-right font-normal" scope="col">{c.label}</th>)}
+              <tr>
+                <th scope="col">报告期</th>
+                {cols.map((c) => <th key={c.key} className="text-right" scope="col">{c.label}</th>)}
               </tr>
             </thead>
             <tbody>
               {data.quarters.map((q) => (
-                <tr key={q.periodEnd} className="border-t border-[var(--line)]">
-                  <th className="mono py-1 pr-3 text-left font-normal text-[var(--ink-2)]" scope="row">{q.periodEnd}</th>
-                  {cols.map((c) => <td key={c.key} className="mono py-1 pl-3 text-right">{finCell(q, c, same)}</td>)}
+                <tr key={q.periodEnd}>
+                  <th className="mono" scope="row">{q.periodEnd}</th>
+                  {cols.map((c) => <td key={c.key} className="mono text-right">{finCell(q, c, same)}</td>)}
                 </tr>
               ))}
             </tbody>
