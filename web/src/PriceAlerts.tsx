@@ -12,7 +12,7 @@ import { SecName } from './ui/SecName'
 import { hashHref } from './ui/stateViewsModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type QuoteSnap } from './hooks/quoteStore'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { alertTargetHref, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, type AlertQuote } from './alertTargetModel'
+import { alertTargetHref, batchQuotable, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, type AlertQuote } from './alertTargetModel'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
@@ -108,7 +108,7 @@ function useCryptoQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> 
  * 加密用加密页的报价接口。30 秒刷新一次，后台标签页暂停。
  */
 function useRuleQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> {
-  const cn = uniqueTargets(targets.filter((t) => t.kind === 'stock' || t.kind === 'fund')).slice(0, 50)
+  const cn = uniqueTargets(targets.filter(batchQuotable)).slice(0, 50)
   const crypto = useCryptoQuotes(targets)
   const [quotes, setQuotes] = useState<Record<string, AlertQuote>>({})
   const key = cn.map((t) => t.code).join(',')

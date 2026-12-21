@@ -2,6 +2,7 @@
 // 这里只做两个接口数字之间的展示性换算（方案 9.1 第 5 条），不造数。
 import { pageHref } from './navigationModel.ts'
 import { quoteHash } from './quoteTargets.ts'
+import { newsCodeKind } from './newsLogic.ts'
 
 export type AlertKind = 'stock' | 'fund' | 'crypto'
 export type AlertOp = 'gte' | 'lte'
@@ -101,4 +102,13 @@ export function alertTargetHref(kind: string, code: string): string {
   if ((kind === 'stock' || kind === 'fund') && /^\d{6}$/.test(code)) return quoteHash({ kind, code })
   if (kind === 'crypto' && /^[A-Z0-9]{2,30}$/.test(code)) return pageHref('crypto', { symbol: code })
   return ''
+}
+
+/**
+ * 规则表批量取价用的 GET /api/news/quotes 只按 6 位代码猜类别（场内基金代码段归 fund，其余一律按股票），
+ * 分不清指数和同代码的股票（000300 会被当成深市股票）。只有猜出的类别和规则的类别一致时才取价，
+ * 不一致（包括指数）就不显示现价，不把别的证券的价格挂到这条规则上。
+ */
+export function batchQuotable(target: { kind: string; code: string }): boolean {
+  return (target.kind === 'stock' || target.kind === 'fund') && /^\d{6}$/.test(target.code) && newsCodeKind(target.code) === target.kind
 }

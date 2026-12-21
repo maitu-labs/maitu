@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { alertTargetHref, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance } from './alertTargetModel.ts'
+import { alertTargetHref, batchQuotable, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance } from './alertTargetModel.ts'
 
 test('preset thresholds round to the instrument tick', () => {
   assert.equal(presetThreshold('stock', 1519, 3), 1564.57)
@@ -62,4 +62,14 @@ test('outside trading hours the price reads as close', () => {
   assert.equal(triggerDistance(rule, { price: 1519, changePct: 0.2, trading: false }).current, '收盘 1,519.00')
   const pct = { kind: 'stock', metric: 'change_pct', op: 'gte', threshold: 5 }
   assert.equal(triggerDistance(pct, { price: 10, changePct: 1.2, trading: false }).current, '收盘涨跌 +1.20%')
+})
+
+test('batch quotes only for rules whose kind the endpoint can tell apart', () => {
+  assert.equal(batchQuotable({ kind: 'stock', code: '600519' }), true)
+  assert.equal(batchQuotable({ kind: 'fund', code: '510300' }), true)
+  // 000300：接口会按深市股票取价，规则是指数（或别的类别）时不显示现价。
+  assert.equal(batchQuotable({ kind: 'index', code: '000300' }), false)
+  assert.equal(batchQuotable({ kind: 'fund', code: '000300' }), false)
+  assert.equal(batchQuotable({ kind: 'stock', code: '510300' }), false)
+  assert.equal(batchQuotable({ kind: 'crypto', code: 'BTCUSDT' }), false)
 })
