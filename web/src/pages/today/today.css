@@ -35,6 +35,12 @@
   .today-strip .idx-val { margin-top: 1px; font-family: var(--font-mono); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .today-strip .idx-chg { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .today-strip .note { color: var(--ink-3); font-size: 11px; line-height: 1.4; }
+  /* v7 W1：指数卡整张是进看盘的链接；“涨停 n · 跌停 n”是切到涨停连板页签的按钮。外观不变，悬停才提示能点。 */
+  .today-strip .idx-link { display: block; margin: -6px -10px -5px; padding: 6px 10px 5px; color: inherit; text-decoration: none; }
+  .today-strip .idx-link:hover { background: var(--bg-subtle); }
+  .today-strip .idx-link:focus-visible, .today-strip .idx-limit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .today-strip .idx-limit { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  .today-strip .idx-limit:hover > span { text-decoration: underline; text-underline-offset: 2px; }
   .today-spark { display: block; width: 100%; height: 16px; margin-top: 2px; }
   .breadth-bar { display: flex; height: 6px; margin: 5px 0 4px; overflow: hidden; border-radius: 3px; background: var(--line); }
   .breadth-bar > span { display: block; height: 100%; }
@@ -145,6 +151,9 @@
   .today-todo-tabs > .panel-head { padding-left: 6px; }
   .today-todo-body { flex: 1; min-height: 0; overflow-y: auto; }
   .today-tab-tools { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 12px; border-bottom: 1px solid var(--line); }
+  /* v7 W1（S25 复评）：1440 宽下左边的结论折行也不挤右边的“全部 / 我的”（以前被压窄、“我的”切掉一半）。 */
+  .today-tab-tools > span { min-width: 0; }
+  .today-tab-tools > .seg { flex-shrink: 0; }
   .today-mini { margin: 0; padding: 0; list-style: none; }
   .today-mini > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; min-height: 30px; padding: 4px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
   .today-mini > li:last-child { border-bottom: 0; }

@@ -79,7 +79,7 @@ func init() {
 				case "", "auto":
 					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 					defer cancel()
-					return todayBriefPhaseAt(s.now(), s.tradingDayAt(ctx, s.now())), nil
+					return briefPhaseWithTrades(todayBriefPhaseAt(s.now(), s.tradingDayAt(ctx, s.now())), s.now(), s.home.market.Status().NoTrades), nil
 				case briefPhasePre, briefPhaseLive, briefPhasePost:
 					return v, nil
 				}
@@ -91,7 +91,8 @@ func init() {
 	})
 }
 
-// todayBriefPhaseAt：非交易日一律盘后（回顾最近一个交易日）；交易日 9:30 前盘前、15:00 前盘中（午休也算盘中）、之后盘后。
+// todayBriefPhaseAt：非交易日一律盘后（回顾最近一个交易日）；交易日 9:25 前盘前、15:00 前盘中（午休也算盘中）、之后盘后。
+// v7 W1：9:25 集合竞价撮合后市场数据已是今天的，盘前那份“回顾上一交易日”就过时了，从这时起按盘中写（旧的盘前速览不再沿用）。
 func todayBriefPhaseAt(now time.Time, tradingDay bool) string {
 	if !tradingDay {
 		return briefPhasePost
@@ -99,12 +100,22 @@ func todayBriefPhaseAt(now time.Time, tradingDay bool) string {
 	local := now.In(ds.Shanghai)
 	m := local.Hour()*60 + local.Minute()
 	switch {
-	case m < 9*60+30:
+	case m < 9*60+25:
 		return briefPhasePre
 	case m < 15*60:
 		return briefPhaseLive
 	}
 	return briefPhasePost
+}
+
+// briefPhaseWithTrades：9:25–9:30 之间全市场扫描还没扫到今天的成交（noTrades）时仍按盘前写——
+// 快照还是上一交易日收盘，不能用盘中模板写成“现在涨多跌少……”。扫到集合竞价的成交后再换成盘中。
+func briefPhaseWithTrades(phase string, now time.Time, noTrades bool) string {
+	local := now.In(ds.Shanghai)
+	if phase == briefPhaseLive && noTrades && local.Hour()*60+local.Minute() < 9*60+30 {
+		return briefPhasePre
+	}
+	return phase
 }
 
 // tradingDayAt：周末不是交易日；交易日历读失败时按工作日处理。
@@ -187,7 +198,7 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 	p.Note("时段：" + briefPhaseLabel[in.Phase])
 	if in.HasMarket {
 		switch {
-		case in.Holiday:
+		case in.Holiday: // v7 W1：按交易日历判断今天（briefAmountInput），交易日盘前不会是 true
 			p.Note(briefHolidayNote)
 		case in.NoTrades || in.Phase == briefPhasePre:
 			p.Note("今天还没开盘，市场数据是上一交易日收盘")
@@ -562,16 +573,40 @@ func nonEmpty(xs ...string) []string {
 // ---- 取数（只读） ----
 
 // briefAmountInput 填今日速览的成交额对比：与今日页指数带同一份（homeAmountFor），休市日是最近一个交易日全天较它的上一交易日全天。
+// v7 W1：
+//   - 开盘头 5 分钟（9:30–9:35）不写较上一交易日同一时刻：分钟曲线一分钟一点，首分钟的比例是假缩量（12-21 09:30 写成“缩量 58.52%”）；
+//   - “今天休市”看今天是不是交易日，不看行情快照的日期：周末扫过一轮后，周一盘前的快照日期还是周日，以前因此写成休市。
 func (s *Server) briefAmountInput(in *todayBriefInput, snap *job.HomeMarketSnapshot, noTrades bool) {
 	a := s.homeAmountFor(snap)
 	in.Amount = a.Today
-	if r, ok := a.Change(); ok && a.Comparable && !noTrades {
+	if r, ok := a.Change(); ok && a.Comparable && !noTrades && !amountWarmup(snap.AsOf) {
 		v := math.Round(r*1e4) / 100
 		in.SameChg = &v
 	}
 	in.PrevTotal, in.PrevDay = a.PrevTotal, a.PrevDay
 	in.Final = a.Final
-	in.Holiday = s.prevDayAmount(snap.Day).holiday
+	if s.prevDayAmount(snap.Day).holiday {
+		in.Holiday = !s.isTradingToday()
+	}
+}
+
+// isTradingToday：今天（北京时间）是不是交易日。只读（lastTradingDayOnOrBefore 不写交易日历）；日历读失败时按交易日处理，
+// 宁可写“还没开盘”也不误报休市。
+func (s *Server) isTradingToday() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	local := s.now().In(ds.Shanghai)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, ds.Shanghai)
+	last, ok := s.lastTradingDayOnOrBefore(ctx, today)
+	return !ok || last.Equal(today)
+}
+
+// amountWarmup 报告扫描时刻是否落在开盘头 5 分钟（9:30–9:35，北京时间）：这段时间成交额较上一交易日同一时刻的比例不可信。
+// 今日页指数带（todayModel.ts 的 amountCompareShort）用同一个窗口写“开盘统计中”。
+func amountWarmup(asOf time.Time) bool {
+	local := asOf.In(ds.Shanghai)
+	m := local.Hour()*60 + local.Minute()
+	return m >= 9*60+30 && m < 9*60+35
 }
 
 // todayBriefPack 组“今日一句话”的事实包：首页全市场扫描、指数、一级行业、我的今天、仓位建议与战绩、重要资讯标题、数据健康。
@@ -814,6 +849,7 @@ func todayBriefDue(now time.Time) (key, phase string, ok bool) {
 // 先 Peek（不调模型），缓存里没有可沿用的 AI 版（Pending）才排队生成。每个时刻最多一次。
 func (s *Server) pregenTodayBrief(now time.Time) {
 	key, phase, ok := todayBriefDue(now)
+	phase = briefPhaseWithTrades(phase, now, s.home.market.Status().NoTrades)
 	if !ok || s.ai == nil || !s.ai.Status().EffectiveConfigured {
 		return
 	}
