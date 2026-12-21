@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
 
@@ -69,5 +71,80 @@ func TestMyDaySuspectQuoteSaysPending(t *testing.T) {
 	}
 	if mt := seen["600519"]; mt == nil || mt["price"] != float64(1530) || mt["quoteNote"] != nil {
 		t.Fatalf("normal row unchanged: %v", mt)
+	}
+}
+
+// v7 H1 跟进：持仓的报价待核时，持仓市值按本地收盘估、今日盈亏记 0，仓位不被错价带偏（以前只测了自选行）。
+func TestMyDaySuspectHoldingValuedAtLocalClose(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "home.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	srv := New(Options{PasswordHash: string(hash)}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	srv.home.market.SetNewClient(func() tdx.MarketScanClient { return fakeHomeScan{} })
+	srv.home.market.Start(func(func(context.Context)) bool { return true })
+	ctx := t.Context()
+	days := []string{"2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"}
+	var bench []ds.Point
+	var bars []ds.StockBar
+	for i, d := range days {
+		bench = append(bench, ds.Point{Date: d, Value: 4000 + float64(i)})
+		bars = append(bars, ds.StockBar{Date: d, Close: 4.074 + float64(i)/1000, Mult: 1})
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "csindex", bench, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "x", map[string][]ds.StockBar{"510300": bars}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.CreateSimAccount(ctx, store.SimAccount{Name: "a", Cash: 300000, Start: "2026-12-14", Params: sim.DefaultParams()}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertSimOrders(ctx, id, []sim.Order{{Code: "510300", Kind: "fund", Side: sim.Buy, Qty: 30000, PlacedDate: "2026-12-15", Status: sim.StatusPending, Source: "manual"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	srv.now = func() time.Time { return time.Date(2026, 12, 21, 10, 0, 0, 0, ds.Shanghai) }
+	const localClose = 4.078
+	srv.home.quotes = func(ctx context.Context, items []keyedQuote, now time.Time) (map[string]LiveQuote, error) {
+		out := map[string]LiveQuote{}
+		for _, it := range items {
+			if it.Code == "510300" {
+				out[it.Key] = LiveQuote{Kind: it.Kind, Code: it.Code, PreClose: localClose, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true, Suspect: true}
+			}
+		}
+		return out, nil
+	}
+	h := srv.Handler()
+	cookies := testAdminCookies(t, h)
+	resp := getJSON(t, h, cookies, "/api/home/my-day").(map[string]any)
+	var etf map[string]any
+	for _, r := range listAt("rows")(resp) {
+		if r["code"] == "510300" {
+			etf = r
+		}
+	}
+	if etf == nil || etf["group"] != "hold" || etf["quoteNote"] != "报价待核" || etf["price"] != nil {
+		t.Fatalf("held suspect row: %v", etf)
+	}
+	value := 30000 * localClose
+	if v, _ := etf["value"].(float64); math.Abs(v-value) > 1e-6 || etf["dayPnL"] != float64(0) {
+		t.Fatalf("row valued at local close with zero day pnl: %v", etf)
+	}
+	hold, _ := resp["holdings"].(map[string]any)
+	if hold["available"] != true {
+		t.Fatalf("holdings must stay available: %v", hold)
+	}
+	hv, _ := hold["value"].(float64)
+	eq, _ := hold["equity"].(float64)
+	w, _ := hold["stockWeight"].(float64)
+	if math.Abs(hv-value) > 1e-6 || hold["dayPnL"] != float64(0) || !(eq > hv) || math.Abs(w-hv/eq) > 1e-9 || w > 0.5 {
+		t.Fatalf("holdings at local close: %v", hold)
 	}
 }
