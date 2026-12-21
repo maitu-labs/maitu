@@ -24,9 +24,9 @@ export const TOAST_NARROW_PX = 640
 /** 角上一摞的宽度（底部居中仍是 N1 的 480px）。 */
 export const TOAST_CORNER_WIDTH = 400
 
-/** 关键区域：顶栏、报价头里的现价（A 股、加密、美股）、五档、逐笔、快捷下单。角上的弹出尽量不盖，实在找不到位置才盖。 */
+/** 关键区域：顶栏、报价头里的现价（A 股、加密、美股）与 A 股的今开 / 最高 / 最低 / 昨收一行、五档、逐笔、快捷下单。角上的弹出尽量不盖，实在找不到位置才盖。 */
 export const TOAST_CRITICAL_SELECTORS = [
-  'header.topbar', '.qhead-px', '.crypto-price', '.us-qhead-px', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]', '[data-ux-block="quick-order"]',
+  'header.topbar', '.qhead-px', '[data-ux-block="quote-stats"]', '.crypto-price', '.us-qhead-px', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]', '[data-ux-block="quick-order"]',
 ]
 /** 次要区域：能让开就让开，让不开时可以盖。 */
 export const TOAST_SOFT_SELECTORS = [

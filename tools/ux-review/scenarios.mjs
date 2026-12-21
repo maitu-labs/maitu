@@ -2722,7 +2722,7 @@ SCENARIOS.push({
 // 只读：构造的资讯只在本页里派发（不经服务端）；位置与条数是本机浏览器的设置。
 const N3_POSITIONS = ['bottom-center', 'right-bottom', 'right-top', 'left-bottom']
 // v7 N3 修复：关键区域（顶栏、现价、五档、逐笔、快捷下单）不能盖；次要区域让不开时可以盖（只记说明）。三个角任何页面都不退回底部居中。
-const N3_CRITICAL = ['header.topbar', '.qhead-px', '.crypto-price', '.us-qhead-px', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]', '[data-ux-block="quick-order"]']
+const N3_CRITICAL = ['header.topbar', '.qhead-px', '[data-ux-block="quote-stats"]', '.crypto-price', '.us-qhead-px', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]', '[data-ux-block="quick-order"]']
 const N3_SOFT = ['.mt-page-header-actions', '.wtabs', '.wtabs-search', '.term-bottom-head', '[data-ux-block="breadth"]']
 /** 弹出的这一摞：条数、实际位置、与关键 / 次要区域相交、整摞矩形。 */
 const n3Measure = (h) => h.page.evaluate(({ critical, soft }) => {

@@ -75,6 +75,7 @@ test('a chosen corner is never replaced by bottom-center: step aside vertically,
       assert.equal(placeStack(pos, VP, 194, crit, [bottomHead, softColumn]).position, pos, `${pos}`)
     }
   }
+  assert.ok(TOAST_CRITICAL_SELECTORS.includes('[data-ux-block="quote-stats"]'), 'A 股的今开 / 最高 / 最低一行也是价格')
   assert.ok(TOAST_CRITICAL_SELECTORS.includes('.crypto-price') && TOAST_CRITICAL_SELECTORS.includes('.qhead-px') && TOAST_CRITICAL_SELECTORS.includes('.us-qhead-px'), '三种看盘页的现价都是关键区域')
   assert.ok(TOAST_SOFT_SELECTORS.includes('.term-bottom-head') && !TOAST_CRITICAL_SELECTORS.includes('.term-bottom-head'))
 })
