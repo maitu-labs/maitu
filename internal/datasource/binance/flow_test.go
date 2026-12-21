@@ -64,6 +64,7 @@ func flowServer(t *testing.T, now time.Time, path string, row func(ts int64) map
 // 切窗口：每页不超过 500 个桶，起点夹到 30 天以内；31 天前的起点不会触发 -1130；按区间前段不漏。
 func TestTakerVolumeWindowsAndRetention(t *testing.T) {
 	now := time.Date(2026, 12, 21, 8, 30, 0, 0, time.UTC)
+	buy, sell := 6248.842, 6278.919 // 运行时相除，和源里同一精度
 	hour := time.Hour.Milliseconds()
 	srv, windows := flowServer(t, now, "/futures/data/takerlongshortRatio", func(ts int64) map[string]string {
 		if ts%(5*hour) == 0 {
@@ -101,7 +102,7 @@ func TestTakerVolumeWindowsAndRetention(t *testing.T) {
 		if i > 0 && p.T <= pts[i-1].T {
 			t.Fatalf("应升序去重：%d after %d", p.T, pts[i-1].T)
 		}
-		if p.BuyVol != 6248.842 || p.SellVol != 6278.919 || p.Ratio != 6248.842/6278.919 {
+		if p.BuyVol != buy || p.SellVol != sell || p.Ratio != buy/sell {
 			t.Fatalf("数值 %+v", p)
 		}
 	}

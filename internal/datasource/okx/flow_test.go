@@ -46,6 +46,7 @@ func TestTakerVolumeColumnsAndPaging(t *testing.T) {
 	now := time.Date(2026, 12, 21, 8, 30, 0, 0, time.UTC)
 	hour := time.Hour.Milliseconds()
 	var requests atomic.Int32
+	buy, sell := 1796.4524, 1529.5854 // 运行时相除，和源里的计算同一精度（常量相除是精确值，末位会不同）
 	srv := rubikFlowServer(t, now, "/api/v5/rubik/stat/taker-volume-contract", func(ts int64) []string {
 		if ts%(6*hour) == 0 {
 			return []string{"0", "0"}
@@ -70,7 +71,7 @@ func TestTakerVolumeColumnsAndPaging(t *testing.T) {
 		if p.T%(6*hour) == 0 {
 			t.Fatalf("0/0 的桶应丢掉：%+v", p)
 		}
-		if p.SellVol != 1529.5854 || p.BuyVol != 1796.4524 || p.Ratio != 1796.4524/1529.5854 {
+		if p.SellVol != sell || p.BuyVol != buy || p.Ratio != buy/sell {
 			t.Fatalf("列序不对：%+v", p)
 		}
 		if i > 0 && p.T <= pts[i-1].T {
