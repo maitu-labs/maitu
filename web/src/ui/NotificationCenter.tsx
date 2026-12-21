@@ -5,12 +5,8 @@ import { bjClock } from '../fmt'
 import { api } from '../api'
 import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
-import { useNewsPrefs } from '../hooks/useNewsPrefs'
-import { useToast } from './Feedback'
-import {
-  SHOW_FAILED_HELP, anyTabVisible, claimNotice, currentSystemNotifyState, hasWebLocks, mergedNoticeContent, shouldSystemNotify, showSystemNotice, startLeaderElection,
-  systemNoticeContent, systemNoticeTarget, trackVisibleLock, type NoticeClaims,
-} from '../systemNotify'
+import { useSystemNotifier } from '../hooks/useSystemNotifier'
+import { mergedNoticeContent, systemNoticeContent } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
 import {
@@ -47,8 +43,6 @@ type Toast = {
 }
 
 const SEEN_KEY = 'mt-notify-seen'
-/** 没有 Web Locks 时系统通知的跨标签页认领记录（systemNotify.claimNotice）。 */
-const CLAIM_KEY = 'mt-sysnotify-claims'
 const MAX_TOASTS = 4
 
 function readSeen(): string[] {
@@ -84,63 +78,36 @@ export function NotificationCenter() {
 
   const remember = useCallback((key: string) => { writeStorageJSON(SEEN_KEY, rememberSeen(readSeen(), key)) }, [])
 
-  // ---- v7 N1：浏览器系统通知 ----
-  const [prefs, setPrefs] = useNewsPrefs()
-  const feedback = useToast()
-  const prefsRef = useRef(prefs)
-  useEffect(() => { prefsRef.current = prefs }, [prefs])
-  const leader = useRef(false)
+  // ---- v7 N1：浏览器系统通知（v7 N2 起与告警共用 useSystemNotifier：同一个开关、同一个主标签页、同一套多标签页去重） ----
+  const sys = useSystemNotifier()
   // 系统通知单独一套去重与限频（不和站内一行通知共用，否则回到前台时那条会被当成“已弹过”而不显示）。
   const sysLimiter = useRef(createLimiter())
   const sysMerged = useRef<{ count: number; at: number }>({ count: 0, at: 0 })
-  const tabId = useRef(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
-  useEffect(() => {
-    if (!prefs.systemNotify) return
-    const stopLeader = startLeaderElection(next => { leader.current = next })
-    const stopVisible = trackVisibleLock()
-    return () => { stopLeader(); stopVisible() }
-  }, [prefs.systemNotify])
   const systemNotify = useCallback(async (item: NewsItem) => {
-    const current = prefsRef.current
-    const state = currentSystemNotifyState()
-    if (!current.systemNotify || state !== 'granted' || !leader.current) return
-    const anyVisible = await anyTabVisible()
-    if (!shouldSystemNotify({ enabled: current.systemNotify, state, leader: leader.current, anyVisible, foreground: current.systemForeground })) return
+    if (!(await sys.allowed())) return
     const now = Date.now()
     const decision = planNotify(sysLimiter.current, item, now, notifyRef.current.perMinute)
     if (decision.action === 'update') return
-    if (!hasWebLocks()) {
-      // 没有 Web Locks（每个标签页都自认为主）：同一事件只让第一个认领的标签页弹。
-      const claim = claimNotice((readStorageJSON(CLAIM_KEY) ?? {}) as NoticeClaims, decision.key, tabId.current, now)
-      writeStorageJSON(CLAIM_KEY, claim.claims)
-      if (!claim.ok) return
-    }
-    // 安卓 Chrome 等：权限是 granted，但网页不能直接 new Notification（只能经 Service Worker）。第一次弹失败就关掉开关并说明，
-    // 不让开关显示打开、实际永远不弹（Fable 评审建议 4）。
-    const shown = (ok: boolean) => {
-      if (ok) return
-      setPrefs({ systemNotify: false })
-      feedback.warn(SHOW_FAILED_HELP, { durationMs: 12_000 })
-    }
     if (decision.action === 'merge') {
       sysMerged.current = { count: (now - sysMerged.current.at > 60_000 ? 0 : sysMerged.current.count) + 1, at: now }
       // 合并里只有这 1 条时按单条弹（不写“另有 1 条”）；之后再合并的才弹汇总（同一个 tag，替换前一条）。
       if (sysMerged.current.count > 1) {
-        shown(showSystemNotice(mergedNoticeContent(sysMerged.current.count), () => { location.hash = '#/news?category=all&unread=1' }))
+        sys.show(mergedNoticeContent(sysMerged.current.count), 'merged', () => { location.hash = '#/news?category=all&unread=1' })
         return
       }
     }
-    shown(showSystemNotice(systemNoticeContent(item, sourceLabel(item.source)), () => {
+    sys.show(systemNoticeContent(item, sourceLabel(item.source)), decision.key, () => {
       // 点了系统通知就算看过：回到前台时不再在站内汇总里重复弹这一条。
       const key = clusterKey(item)
       away.current = away.current.filter(entry => clusterKey(entry) !== key)
       limiter.current.popped.add(key)
       remember(key)
       void markRead([item.id]).catch(() => { /* 标记失败不阻断跳转 */ })
-      const target = systemNoticeTarget(item.id)
+      // v7 N2（Fable 评审 6）：和站内一行同一个去处——有关联证券去看盘页该股票，否则打开资讯页这一条。
+      const target = notifyTarget(item)
       if (location.hash !== target) location.hash = target
-    }))
-  }, [feedback, markRead, remember, setPrefs])
+    })
+  }, [markRead, remember, sys])
 
   const toastsRef = useRef<Toast[]>([])
   useEffect(() => { toastsRef.current = toasts }, [toasts])

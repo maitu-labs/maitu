@@ -164,3 +164,65 @@ test('auto refresh: a full first page with no overlap replaces the list instead 
   // 当前是空列表：照常并入（不算替换）。
   assert.equal(mergeHead([], head, 2).replaced, undefined)
 })
+
+// ---- v7 N2：记住上次停留的分类；详情做减法 ----
+
+test('news page remembers the last category unless the address says otherwise', async () => {
+  const { storedNewsCategory, withRememberedCategory } = await import('./newsPageModel.ts')
+  assert.equal(storedNewsCategory('macro'), 'macro')
+  assert.equal(storedNewsCategory('mine'), 'mine')
+  assert.equal(storedNewsCategory('bogus'), '')
+  assert.equal(storedNewsCategory(null), '')
+  assert.equal(new URLSearchParams(withRememberedCategory([], 'unread=1', 'macro')).get('category'), 'macro')
+  assert.equal(withRememberedCategory([], 'category=all', 'macro'), 'category=all', '地址里写了分类（书签、通知、链接）照地址来')
+  assert.equal(withRememberedCategory(['cls:1'], '', 'macro'), '', '打开某一条详情时不套用')
+  assert.equal(withRememberedCategory([], '', ''), '')
+})
+
+test('news detail: no rule-summary box without AI, actions right under the title, related securities stream live', async () => {
+  const { readFileSync } = await import('node:fs')
+  const page = readFileSync(new URL('./NewsPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /\{aiMode === 'ai' && <NewsAIDigest item=\{item\} ai=\{ai\} \/>\}/, '没开 AI 摘要时不渲染复读正文的规则摘要框')
+  const title = page.indexOf('className="news-detail-title"')
+  const ops = page.indexOf('data-news-ops=""')
+  const body = page.indexOf('className="news-content"')
+  assert.ok(title > 0 && ops > title && ops < body, '去看盘、标为已读在标题下面、正文上面')
+  assert.match(page.slice(ops, ops + 1200), /去看盘页/)
+  assert.match(page.slice(ops, ops + 1200), /标为已读/)
+  assert.match(page.slice(ops, ops + 1600), /data-jump="ai-settings"/, 'AI 摘要没开的原因是直达设置的链接')
+  assert.match(page, /function DetailSecurities[\s\S]*?useQuoteFeed\(live\)/)
+  assert.match(page, /data-live-price=\{String\(snap\.price\)\}/)
+})
+
+test('settings: “网页弹出与系统通知” is the first notify group; message center links straight to it', async () => {
+  const { readFileSync } = await import('node:fs')
+  const group = readFileSync(new URL('../../settings/NotifyGroup.tsx', import.meta.url), 'utf8')
+  const first = group.indexOf('<SettingGroup')
+  assert.match(group.slice(first, first + 200), /网页弹出与系统通知/)
+  assert.ok(group.indexOf('网页弹出与系统通知') < group.indexOf('收盘后自动推送'))
+  const center = readFileSync(new URL('../../ui/MessageCenter.tsx', import.meta.url), 'utf8')
+  assert.match(center, /pageHref\('settings', \{ tab: 'notify', item: 'news\.notify\.thresholds' \}\)/)
+})
+
+// Fable 评审 #151 第 1 条：推流断开时详情里的实时价退回 30 秒报价，不停在最后一笔。
+test('detail live prices fall back to the 30-second quote while the stream is reconnecting or offline', async () => {
+  const { streamQuoteUsable } = await import('./newsPageModel.ts')
+  assert.equal(streamQuoteUsable('connected'), true)
+  assert.equal(streamQuoteUsable('connecting'), true)
+  assert.equal(streamQuoteUsable('idle'), true)
+  assert.equal(streamQuoteUsable('reconnecting'), false)
+  assert.equal(streamQuoteUsable('offline'), false)
+  const { readFileSync } = await import('node:fs')
+  const page = readFileSync(new URL('./NewsPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /const streaming = streamQuoteUsable\(useStreamStatus\(\)\)/)
+  assert.match(page, /i < LIVE_SECS && streaming \? <LiveQuote [^>]*\/> : <QuoteChange quote=\{quotes\[code\]\} \/>/)
+})
+
+// Fable 评审 #151 建议 4：只记住用户自己点的分类；从通知、书签带着 category 进来不改记住的值。
+test('only a category the user clicks is remembered', async () => {
+  const { readFileSync } = await import('node:fs')
+  const page = readFileSync(new URL('./NewsPage.tsx', import.meta.url), 'utf8')
+  const writes = page.match(/writeStorage\(NEWS_CATEGORY_KEY/g) ?? []
+  assert.equal(writes.length, 1, '只在一处写')
+  assert.match(page, /onClick=\{\(\) => \{ writeStorage\(NEWS_CATEGORY_KEY, filter\); setRoute\(\{ category: filter, id: '' \}\) \}\}/)
+})

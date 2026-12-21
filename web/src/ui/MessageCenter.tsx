@@ -93,7 +93,7 @@ export function MessageCenter() {
             : <ErrorBoundary resetKey="alerts-tab"><AlertsTab /></ErrorBoundary>}
         </div>
         <footer className="msg-center-foot">
-          <a className="no-underline" href={pageHref('settings')}>通知设置</a>
+          <a className="no-underline" href={pageHref('settings', { tab: 'notify', item: 'news.notify.thresholds' })}>通知设置</a>
           {tab === 'news' && <a className="no-underline" href={pageHref('news')}>打开资讯页 →</a>}
         </footer>
       </aside>
