@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { cryptoBottomTab, cryptoHeadStamp, resonancePick } from './cryptoKeys.ts'
+
+// 2026-12-21 09:27:13 北京 = 01:27:13 UTC
+const now = Date.UTC(2026, 11, 21, 1, 27, 13)
+const hour = 3_600_000
+
+test('v7-W2：有实时价时报价头写实时价的时间，不写最后一根已收盘 K 线的开盘时间', () => {
+  const got = cryptoHeadStamp({ tickTime: new Date(now).toISOString(), lastT: Date.UTC(2026, 11, 21, 0, 0), intervalMs: hour, now })
+  assert.equal(got.text, '最新 12-21 09:27:13 北京')
+  assert.match(got.title, /实时推流/)
+})
+
+test('v7-W2：没有实时价时写最后一根 K 线的收盘时间，不超过现在', () => {
+  // 08:00 那根 1 小时 K 线 09:00 收盘
+  assert.equal(cryptoHeadStamp({ tickTime: null, lastT: Date.UTC(2026, 11, 21, 0, 0), intervalMs: hour, now }).text, 'K 线至 12-21 09:00 北京')
+  // 最后一根还没收盘（09:00 开盘）：截到现在
+  assert.equal(cryptoHeadStamp({ lastT: Date.UTC(2026, 11, 21, 1, 0), intervalMs: hour, now }).text, 'K 线至 12-21 09:27 北京')
+  // 实时时间解析不了时按 K 线
+  assert.equal(cryptoHeadStamp({ tickTime: 'bad', lastT: Date.UTC(2026, 11, 21, 0, 0), intervalMs: hour, now }).text, 'K 线至 12-21 09:00 北京')
+  assert.deepEqual(cryptoHeadStamp({ intervalMs: hour, now }), { text: '', title: '' })
+})
+
+test('v7-W2：下方面板默认页签——永续没开时默认归档状态，用户点过按用户的', () => {
+  assert.equal(cryptoBottomTab(null, true), 'perp')
+  assert.equal(cryptoBottomTab(null, false), 'archive')
+  assert.equal(cryptoBottomTab('perp', false), 'perp')
+  assert.equal(cryptoBottomTab('archive', true), 'archive')
+})
+
+test('v7-W2：共振只有主图周期里有的才能点', () => {
+  assert.deepEqual(resonancePick('1h', ['1m', '1h', '1d']), { ok: true, reason: '' })
+  const no = resonancePick('4h', ['1m', '1h', '1d'])
+  assert.equal(no.ok, false)
+  assert.match(no.reason, /4 小时/)
+})

@@ -33,6 +33,8 @@ import {
 } from './cryptoVenue'
 import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, priceDigits, splitPair, takeCryptoBackfill, undoFollow } from './cryptoListModel'
 import { isPageHash, pageHref } from './navigationModel'
+import { cryptoBottomTab, cryptoHeadStamp } from './cryptoKeys'
+import { stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from './ui/terminalKeys'
 import './crypto.css'
 
 const IV_TEXT: Record<string, string> = { '1m': '1 分', '5m': '5 分', '15m': '15 分', '1h': '1 小时', '4h': '4 小时', '1d': '日线' }
@@ -102,7 +104,8 @@ export default function Crypto() {
   const toast = useToast()
   const host = useTerminalHost()
   const [chartBox, chartHeight] = useBoxHeight()
-  const [bottomTab, setBottomTab] = useState<BottomTab>('perp')
+  // v7-W2：没点过页签时按永续是否可用决定（cryptoKeys.cryptoBottomTab），永续没开不再在下方重复一份“开启永续”。
+  const [bottomTab, setBottomTab] = useState<BottomTab | null>(null)
   // 工具条“…”菜单：点外面收起（菜单里打开的告警、帮助对话框在菜单的 DOM 里，不会被误收）。
   const moreMenuRef = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
@@ -143,6 +146,23 @@ export default function Crypto() {
   const selectionRef = useRef({ venue: 'auto', market: 'spot' })
 
   const loadState = useCallback(() => api.crypto().then(setState, (e: Error) => setError(e.message)), [])
+
+  // v7-W2（方案 D8）：[ ] 主图周期往短 / 往长切一档，和 A 股、美股一致；守卫见 ui/terminalKeys。
+  const keyState = useRef({ interval, intervals: [] as string[] })
+  keyState.current = { interval, intervals: state?.configured ? state.intervals : [] }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      const blocked = !!t && (t.isContentEditable || !!t.closest(TERMINAL_KEY_BLOCKERS))
+      const action = terminalKey(e, blocked, { period: true })
+      if (action?.type !== 'period') return
+      e.preventDefault()
+      const next = stepPeriod(keyState.current.intervals, keyState.current.interval, action.delta)
+      if (next) setInterval_(next)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   useEffect(() => {
     loadState()
   }, [loadState])
@@ -618,6 +638,7 @@ export default function Crypto() {
   const chg = last && last.o > 0 ? last.c / last.o - 1 : null
   const cov = state?.configured ? state.coverage.filter((c) => c.symbol === symbol) : []
   const perpOk = perpSupported(symbol, !!state?.perpEnabled, state?.perpSymbols ?? [])
+  const shownTab = cryptoBottomTab(bottomTab, perpOk)
   const quote = splitPair(symbol)?.quote
   const item = followedItems[symbol] ?? null
   const rowQuote = pairQuote(ticks[symbol], item, snapshots[symbol])
@@ -630,6 +651,8 @@ export default function Crypto() {
   const down = colors.downClass
   // v4 P15：旧永续地址在永续没开时由右栏资金费率卡说明，不再重复提示“已退回现货”。
   const notice = venueNotice
+  // v7-W2：“最新”取实时价的时间；没有实时价时写最后一根 K 线的收盘时间（cryptoKeys.cryptoHeadStamp）。
+  const stamp = cryptoHeadStamp({ tickTime: liveTick?.time, lastT: bars.at(-1)?.t ?? meta?.lastT, intervalMs: IV_MS[interval] ?? 60_000, now: Date.now() })
 
   // 交易所与现货 / 永续放在左栏顶部（低频切换；评审 4.4），图表工具条只留周期与指标，保持一行。
   const venueControls = state?.configured ? (
@@ -660,8 +683,10 @@ export default function Crypto() {
           <span className={`crypto-dot ${!liveOn ? '' : streamStatus === 'connected' ? 'is-ok' : streamStatus === 'offline' ? 'is-bad' : 'is-warn'}`} aria-hidden="true" />
           {liveOn ? STREAM_STATUS_TEXT[streamStatus] : '已暂停'}
         </button>
-        {(priceSource || meta?.lastT) ? <span className="crypto-meta mono" title="时间均为北京时间">{[priceSource, meta?.lastT ? `最新 ${label(meta.lastT, interval === '1d')} 北京` : ''].filter(Boolean).join(' · ')}</span> : null}
+        {(priceSource || stamp.text) ? <span className="crypto-meta mono" title={stamp.title || '时间均为北京时间'}>{[priceSource, stamp.text].filter(Boolean).join(' · ')}</span> : null}
         {unavailable && <span className="tag tag-bad" title={unavailable.reason}>实时不可用</span>}
+        {/* v7-W2：设告警从“…”里提到报价头，和 A 股看盘一样一步打开 */}
+        {symbol && <span className="crypto-qhead-act"><SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 px-2.5 text-xs" /></span>}
       </div>
 
       {state?.configured && (
@@ -673,9 +698,8 @@ export default function Crypto() {
           </div>
           <TechnicalControls settings={technical} onChange={setTechnical} />
           <details ref={moreMenuRef} className="crypto-more" data-ux-block="crypto-more" data-help-key="crypto-more">
-            <summary aria-label="更多：告警、图表引擎、交易所与代理、帮助" title="告警、图表引擎、交易所与代理、这页怎么用"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></summary>
+            <summary aria-label="更多：图表引擎、交易所与代理、帮助" title="交易所与代理、回填更早历史、图表引擎、这页怎么用"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></summary>
             <div className="crypto-more-menu" role="group" aria-label="更多">
-              {symbol && <SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 justify-start px-2.5 text-xs" />}
               <button type="button" className="btn h-7 justify-start px-2.5 text-xs" onClick={() => setDrawer(true)} data-ux-block="crypto-drawer-open">
                 <SlidersHorizontal className="h-3.5 w-3.5" />交易所与代理
               </button>
@@ -742,15 +766,20 @@ export default function Crypto() {
     <div className="flex items-center gap-1">
       <HelpTip helpKey="terminal-bottom" label="下方资料面板" />
       <div className="flex items-center gap-1" role="tablist" aria-label="资料">
-      <button type="button" role="tab" aria-selected={bottomTab === 'perp'} className={`crypto-btab ${bottomTab === 'perp' ? 'on' : ''}`} onClick={() => setBottomTab('perp')}>合约指标</button>
-      <button type="button" role="tab" aria-selected={bottomTab === 'archive'} className={`crypto-btab ${bottomTab === 'archive' ? 'on' : ''}`} onClick={() => setBottomTab('archive')}>归档状态</button>
+      <button type="button" role="tab" aria-selected={shownTab === 'perp'} className={`crypto-btab ${shownTab === 'perp' ? 'on' : ''}`} onClick={() => setBottomTab('perp')}>合约指标</button>
+      <button type="button" role="tab" aria-selected={shownTab === 'archive'} className={`crypto-btab ${shownTab === 'archive' ? 'on' : ''}`} onClick={() => setBottomTab('archive')}>归档状态</button>
       </div>
     </div>
   )
 
-  const bottom = !state?.configured || !symbol ? null : bottomTab === 'perp'
-    ? <CryptoPerpView symbol={symbol} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []} perpVenues={state.perpVenues ?? []}
-      pageVenue={venue} market={palette} onChanged={loadState} />
+  const bottom = !state?.configured || !symbol ? null : shownTab === 'perp'
+    ? perpOk
+      ? <CryptoPerpView symbol={symbol} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []} perpVenues={state.perpVenues ?? []}
+        pageVenue={venue} market={palette} onChanged={loadState} />
+      // 永续没开：只写一行指向右栏，“开启永续”按钮只在右栏资金费率卡里放一个。
+      : <p className="px-3 py-3 text-xs text-[var(--ink-2)]" role="note" data-empty="">
+        {state.perpEnabled ? `${pairLabel(symbol)} 还不在永续监控品种里` : '永续合约行情还没开启'}：在右栏“资金费率”里一键开启后，这里显示持仓量、多空比与基差。
+      </p>
     : (
       <section data-ux-block="crypto-archive" aria-label="本地后台归档状态">
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
@@ -797,7 +826,7 @@ export default function Crypto() {
           : undefined}
         main={main}
         right={state?.configured && symbol
-          ? <CryptoRail symbol={symbol} intervals={IV_TEXT} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
+          ? <CryptoRail symbol={symbol} intervals={IV_TEXT} interval={interval} chartIntervals={state.intervals} onPickInterval={setInterval_} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
             item={item} itemVenue={itemsMeta.venue} itemAt={itemsMeta.at} itemError={itemsError} onChanged={loadState} onOpenPerp={() => setBottomTab('perp')} />
           : undefined}
         bottomBar={bottomBar}

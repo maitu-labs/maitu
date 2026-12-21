@@ -25,6 +25,8 @@
   .crypto-pair { color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
   .crypto-price { color: var(--ink); font-size: var(--text-xl); font-weight: 600; font-variant-numeric: tabular-nums; }
   .crypto-meta { color: var(--ink-3); font-size: 11px; }
+  /* v7-W2：报价头右端的“设告警” */
+  .crypto-qhead-act { margin-left: auto; align-self: center; }
   .crypto-live { display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-size: 11px; line-height: 18px; cursor: pointer; }
   .crypto-live:hover { border-color: var(--accent); }
   .crypto-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--ink-3); }
@@ -55,10 +57,14 @@
   /* ---- 右栏 ---- */
   .crypto-rail { display: flex; flex-direction: column; }
   .crypto-reso { display: grid; gap: 6px; margin: 0; padding: 8px 12px; list-style: none; }
-  .crypto-reso li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); font-size: 11px; color: var(--ink-2); }
+  /* v7-W2：每行是按钮（点了主图切到这个周期）；主图没同步的周期是普通块、不可点。 */
+  .crypto-reso-row { display: grid; width: 100%; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); font: inherit; font-size: 11px; color: var(--ink-2); text-align: left; }
+  button.crypto-reso-row { cursor: pointer; }
+  button.crypto-reso-row:hover { border-color: var(--accent); }
+  button.crypto-reso-row[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 2px 0 0 var(--accent); }
   .crypto-reso-iv { color: var(--ink); font-size: 12px; font-weight: 600; }
-  .crypto-reso li > strong { justify-self: end; font-size: 12px; }
-  .crypto-reso li > span:last-child { justify-self: end; }
+  .crypto-reso-row > strong { justify-self: end; font-size: 12px; }
+  .crypto-reso-row > span:last-child { justify-self: end; }
   .crypto-levels { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0; padding: 8px 12px; }
   .crypto-levels > div { padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
   .crypto-levels dt { color: var(--ink-3); font-size: 11px; }

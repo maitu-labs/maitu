@@ -4,6 +4,7 @@ import { DerivativesBadges } from './CryptoPerpPanel'
 import { PerpEnableButton } from './CryptoPerpView'
 import { perpViewState } from './cryptoPerp'
 import { keyLevels } from './cryptoListModel'
+import { resonancePick } from './cryptoKeys'
 import { venueLabel } from './cryptoVenue'
 import { beijingStamp, signedPct } from './fmt'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
@@ -13,12 +14,15 @@ import { MissingBlock } from './ui/StateViews'
 
 // v5 W5：加密页右栏（方案 5.5、6.4）——多周期共振、资金费率卡（替代原来单独的永续页）、24h 关键位。
 // 数据全部来自接口：/api/crypto/resonance、/api/crypto/funding、/api/crypto/symbols（交易所 24h 行情）。
+// v7-W2：多周期共振点一行，主图切到那个周期（主图没同步的周期不可点，悬停写原因）。
 
 const RAIL_PANEL = 'rounded-none border-0 border-b border-[var(--line)] shadow-none'
 const dirLabel: Record<CryptoDirection, string> = { up: '多', down: '空', flat: '震荡', unavailable: '—' }
 
-export function CryptoRail({ symbol, intervals, syncing, market, perpEnabled, perpSymbols, item, itemVenue, itemAt, itemError, onChanged, onOpenPerp }: {
+export function CryptoRail({ symbol, intervals, interval, chartIntervals, onPickInterval, syncing, market, perpEnabled, perpSymbols, item, itemVenue, itemAt, itemError, onChanged, onOpenPerp }: {
   symbol: string; intervals: Record<string, string>; syncing: boolean; market: Market
+  /** 主图当前周期、主图可选的周期（state.intervals）与切换；共振行据此可点。 */
+  interval: string; chartIntervals: readonly string[]; onPickInterval: (interval: string) => void
   perpEnabled: boolean; perpSymbols: string[]
   /** 当前交易对在交易所 24h 行情里的一行（/api/crypto/symbols）；取不到时为 null。 */
   item: CryptoSymbolItem | null; itemVenue: string; itemAt: number; itemError: string
@@ -46,14 +50,25 @@ export function CryptoRail({ symbol, intervals, syncing, market, perpEnabled, pe
         {/* 刚加入的交易对本地还没有 K 线：一行原因，不画四格“—”。 */}
         {signals && !signals.ready && <MissingBlock reason="本地 K 线还在回填，回填后出现各周期方向" action={null} />}
         {signals && signals.ready > 0 && <ul className="crypto-reso">
-          {signals?.periods.map((p) => (
-            <li key={p.interval} title={p.trend === 'unavailable' ? '本地 K 线还不够算这个周期（回填后出现）' : p.asOf ? `截至 ${beijingStamp(new Date(p.asOf).getTime())}（北京时间）` : undefined}>
-              <span className="crypto-reso-iv">{intervals[p.interval] ?? p.interval}</span>
+          {signals?.periods.map((p) => {
+            const name = intervals[p.interval] ?? p.interval
+            const tip = p.trend === 'unavailable' ? '本地 K 线还不够算这个周期（回填后出现）' : p.asOf ? `截至 ${beijingStamp(new Date(p.asOf).getTime())}（北京时间）` : ''
+            const pick = resonancePick(p.interval, chartIntervals)
+            const body = <>
+              <span className="crypto-reso-iv">{name}</span>
               <strong className={dirClass(p.trend)}>{dirLabel[p.trend]}</strong>
               <span className="mono">RSI {p.rsi == null ? '—' : Math.round(p.rsi)}</span>
               <span>MACD <span className={dirClass(p.macd)}>{dirLabel[p.macd]}</span></span>
-            </li>
-          ))}
+            </>
+            return (
+              <li key={p.interval}>
+                {pick.ok
+                  ? <button type="button" className="crypto-reso-row" aria-pressed={p.interval === interval} onClick={() => onPickInterval(p.interval)}
+                    title={[tip, p.interval === interval ? '主图正在看这个周期' : `点一下主图切到${name}`].filter(Boolean).join('；')}>{body}</button>
+                  : <div className="crypto-reso-row" data-disabled="" title={[tip, pick.reason].filter(Boolean).join('；')}>{body}</div>}
+              </li>
+            )
+          })}
         </ul>}
       </Panel>
 
