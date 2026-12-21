@@ -5,7 +5,7 @@ import { SecName } from '../../../ui/SecName'
 import { HoverTip } from '../../../ui/Term'
 import { Menu, type MenuItem } from './Menu'
 import {
-  backtestEmptyText, backtestSpan, checkText, liveText, pctText, SOURCE_LABEL, staleSummaryText, summaryBody, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
+  backtestEmptyText, backtestSpan, checkText, liveText, pctText, pendingCheckText, SOURCE_LABEL, staleSummaryText, summaryBody, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
 } from './libraryModel'
 
 export type CardActions = {
@@ -48,6 +48,7 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
   const empty = backtestEmptyText(item)
   const stale = staleSummaryText(item)
   const check = checkText(item.check)
+  const checkPending = pendingCheckText(item)
   const target = targetLabel(item)
   const profile = tradeProfile(bt?.available ? bt : null)
   const usesThermo = item.kind !== 'thermo' && item.uses?.includes('thermo')
@@ -88,7 +89,7 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
         )}
       </div>
       <div className="strat-card-foot">
-        <span>体检 {check.tip
+        <span>体检 {checkPending ? <b data-check-pending="">{checkPending}</b> : check.tip
           ? <HoverTip tip={check.tip}><b>{check.text}</b></HoverTip>
           : <b className={check.status === 'fail' ? 'text-[var(--warn)]' : ''}>{check.text}</b>}
           {check.reason && <span className="strat-card-reason" title={check.reason}> · {check.reason}</span>}</span>
