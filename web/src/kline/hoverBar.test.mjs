@@ -57,19 +57,15 @@ test('hoverBarAt: missing (null / NaN) volume and amount become null instead of 
 })
 
 test('axisMarks: high and low go on the axis; open and close stay in the info box', () => {
-  const marks = axisMarks({ high: 87.9, low: 84.1, close: 85.13 }, 2, (p) => (90 - p) * 20)
+  const marks = axisMarks({ high: 87.9, low: 84.1, close: 85.13 }, 2)
   assert.deepEqual(marks.map((m) => [m.key, m.price, m.tag]), [['high', 87.9, '高'], ['low', 84.1, '低']])
+  // 靠得很近也两个都标（错位交给图表库），不丢掉低价
+  assert.equal(axisMarks({ high: 10.2, low: 10.19, close: 10.195 }, 2).length, 2)
 })
 
-test('axisMarks: a flat bar or labels closer than one label height merge into one', () => {
-  assert.deepEqual(axisMarks({ high: 10.001, low: 10.004, close: 10 }, 2).map((m) => m.tag), ['高=低'])
-  const merged = axisMarks({ high: 10.2, low: 10.1, close: 10.15 }, 2, (p) => (11 - p) * 100) // 10 px apart
-  assert.equal(merged.length, 1)
-  assert.equal(merged[0].tag, '高/低')
-  assert.equal(merged[0].price, 10.2)
-  assert.equal(axisMarks({ high: 10.2, low: 10.1, close: 10.15 }, 2, (p) => (11 - p) * 400).length, 2) // 40 px apart
-  // 坐标暂时算不出（不在可见价位范围）时不合并
-  assert.equal(axisMarks({ high: 10.2, low: 10.1, close: 10.15 }, 2, () => null).length, 2)
+test('axisMarks: a flat bar (same price at display precision) merges into one label', () => {
+  assert.deepEqual(axisMarks({ high: 10.001, low: 10.004, close: 10 }, 2).map((m) => [m.key, m.tag]), [['high', '高=低']])
+  assert.equal(axisMarks({ high: 10.001, low: 10.004, close: 10 }, 3).length, 2)
 })
 
 test('axisMarks: close-only bars and line charts mark the close only', () => {

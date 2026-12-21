@@ -122,7 +122,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       const i = key === null ? undefined : indexRef.current.get(key)
       const bar = i === undefined ? null : hoverBarAt(d, i)
       const x = i === undefined ? null : chart.timeScale().timeToCoordinate(timeAt(d, i))
-      overlay.set(bar && x !== null ? { x, marks: axisMarks(bar, d.digits ?? 3, (price) => mainSeries.priceToCoordinate(price)) } : null)
+      overlay.set(bar && x !== null ? { x, marks: axisMarks(bar, d.digits ?? 3) } : null)
     }
     paintHoverRef.current = paintHover
 

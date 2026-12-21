@@ -59,16 +59,13 @@ export type AxisMark = { key: string; price: number; tag: string }
 
 /**
  * 悬停时要在价格轴上标的价位：有开高低时标最高、最低（K 线的上下沿）；开盘、收盘不上轴（信息框里有，轴上不挤）。
- * 两者按显示精度相同（一字线）或纵向距离小于 minGapPx 时合并成一个“高 / 低”标签，不叠两个。
+ * 两者按显示精度相同（一字线）时合并成一个“高=低”标签；只是靠得近时两个都标，由图表库的标签对齐上下错开（两个价都看得到）。
  * 只有收盘价（折线、closeOnly 的根）时只标收盘。
  */
-export function axisMarks(bar: Pick<HoverBar, 'high' | 'low' | 'close'>, digits: number, toY?: (price: number) => number | null, minGapPx = 18): AxisMark[] {
+export function axisMarks(bar: Pick<HoverBar, 'high' | 'low' | 'close'>, digits: number): AxisMark[] {
   const { high, low, close } = bar
   if (high === null || low === null) return [{ key: 'close', price: close, tag: '收' }]
-  const same = high.toFixed(digits) === low.toFixed(digits)
-  const yh = toY?.(high), yl = toY?.(low)
-  const tooClose = yh != null && yl != null && Math.abs(yl - yh) < minGapPx
-  if (same || tooClose) return [{ key: 'high', price: high, tag: same ? '高=低' : '高/低' }]
+  if (high.toFixed(digits) === low.toFixed(digits)) return [{ key: 'high', price: high, tag: '高=低' }]
   return [{ key: 'high', price: high, tag: '高' }, { key: 'low', price: low, tag: '低' }]
 }
 
