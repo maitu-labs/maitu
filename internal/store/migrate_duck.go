@@ -261,6 +261,20 @@ CREATE TABLE IF NOT EXISTS pm_price (
   p     DOUBLE NOT NULL,
   PRIMARY KEY (token, t)
 );
+
+-- v8-G5：永续主动买卖比（kind='taker'，long_side/short_side 为主动买入/卖出量，币数）与
+-- 大户持仓多空比（kind='top_position'，long_side/short_side 为多/空持仓占比 0–1，OKX 只给比值时为 NULL）。
+CREATE TABLE IF NOT EXISTS crypto_flow (
+  venue      TEXT NOT NULL,
+  symbol     TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  period     TEXT NOT NULL,
+  t          BIGINT NOT NULL,
+  ratio      DOUBLE NOT NULL,
+  long_side  DOUBLE,
+  short_side DOUBLE,
+  PRIMARY KEY (venue, symbol, kind, period, t)
+);
 `
 
 const cryptoBarVenueMarketMigration = "crypto_bar_venue_market_v2"

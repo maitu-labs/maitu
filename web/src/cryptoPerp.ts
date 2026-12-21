@@ -137,3 +137,37 @@ export function perpViewState(symbol: string, perpEnabled: boolean, perpSymbols:
 export function perpInsightSubject(symbol: string, venue: string): string {
   return venue === 'okx' || venue === 'binance' ? `${symbol}:${venue}` : symbol
 }
+
+// ---- v8-G5：主动买卖比、大户持仓多空比 ----
+
+/** 比值写两位小数；非有限值返回空串（调用方此时不渲染这一块，不写“—”）。 */
+export function fmtFlowRatio(ratio: number | null | undefined): string {
+  return ratio == null || !Number.isFinite(ratio) ? '' : ratio.toFixed(2)
+}
+
+/** 主动买卖比的文字说明，与服务端 job.TakerSideText 同一口径：两位小数下大于 1 主动买入占优、小于 1 主动卖出占优、等于 1 不写。 */
+export function takerSideText(ratio: number | null | undefined): string {
+  if (ratio == null || !Number.isFinite(ratio)) return ''
+  const r = Math.round(ratio * 100)
+  return r > 100 ? '主动买入占优' : r < 100 ? '主动卖出占优' : ''
+}
+
+/** 两条新序列卡片上的说明：口径 · 最新值（主动买卖比带占优说明） · 截至时间（北京时间）。序列为空返回空串。 */
+export function flowCardNote(kind: 'taker' | 'topPosition', points: { t: number; ratio: number }[] | undefined | null): string {
+  const list = Array.isArray(points) ? points : []
+  const last = list[list.length - 1]
+  const value = fmtFlowRatio(last?.ratio)
+  if (!last || !value) return ''
+  const basis = kind === 'taker' ? '主动买入量 / 主动卖出量' : '大户多头持仓 / 空头持仓'
+  const side = kind === 'taker' ? takerSideText(last.ratio) : ''
+  return `${basis} · 最新 ${value}${side ? ` ${side}` : ''} · 截至 ${chartTimeLabel(last.t)}`
+}
+
+/** 币数缩写（Fable 评审 #170 建议 4：不借用 fmtUsdAbbr，免得以后给它加上货币符号时误伤）：≥1 亿写“x.x 亿”、≥1 万写“x.x 万”，其余最多 2 位小数。非有限值返回空串。 */
+export function fmtCoinQty(qty: number | null | undefined): string {
+  if (qty == null || !Number.isFinite(qty)) return ''
+  const abs = Math.abs(qty)
+  if (abs >= 1e8) return `${(qty / 1e8).toFixed(1)} 亿`
+  if (abs >= 1e4) return `${(qty / 1e4).toFixed(1)} 万`
+  return qty.toLocaleString('en-US', { maximumFractionDigits: 2 })
+}
