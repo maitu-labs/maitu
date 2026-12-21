@@ -3,9 +3,11 @@ package web
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -112,16 +114,18 @@ type holdingsLiveRow struct {
 	Sellable  float64  `json:"sellable"`
 	Close     float64  `json:"close"`     // 本地最近收盘（收盘口径的现价）
 	CloseDate string   `json:"closeDate"` // 这个收盘价的日期
-	Price     *float64 `json:"price"`     // 实时价；没取到或待核时为空
+	Price     *float64 `json:"price"`     // 实时价；没有可用的实时价（见 Reason）时为空
 	PreClose  *float64 `json:"preClose"`
 	Pct       *float64 `json:"pct"`    // 今日涨跌（小数）
-	Value     *float64 `json:"value"`  // 按实时价的市值
-	DayPnL    *float64 `json:"dayPnL"` // 数量 ×（现价 − 昨收）
-	PnL       *float64 `json:"pnl"`    // 按实时价的浮动盈亏 = 市值 − 成本
+	Value     *float64 `json:"value"`  // 市值：quoted 时按实时价，否则按本地收盘（Close）
+	DayPnL    *float64 `json:"dayPnL"` // 数量 ×（现价 − 昨收）；按收盘价计的行为空（合计里记 0）
+	PnL       *float64 `json:"pnl"`    // 浮动盈亏 = 市值 − 成本
 	PnLPct    *float64 `json:"pnlPct"`
 	Quoted    bool     `json:"quoted"`
 	Suspect   bool     `json:"suspect,omitempty"` // 报价待核（护栏拦下），按 quoted=false 处理
-	QuoteTime string   `json:"quoteTime,omitempty"`
+	// Reason：quoted=false 时为什么按收盘价计：missing 暂无报价 | suspect 报价待核 | halted 停牌 | exrights 今日除权。
+	Reason    string `json:"reason,omitempty"`
+	QuoteTime string `json:"quoteTime,omitempty"`
 }
 
 type holdingsLiveResponse struct {
@@ -129,17 +133,19 @@ type holdingsLiveResponse struct {
 	Phase      string `json:"phase"` // 与 GET /api/market/status 同一套：holiday|pre|auction|preopen|open|lunch|closing|closed
 	PhaseLabel string `json:"phaseLabel"`
 	// Estimated：交易时段为 true，下面的金额按实时价估算；为 false 时金额为空，页面显示收盘口径。
-	Estimated bool              `json:"estimated"`
-	Cash      float64           `json:"cash"`
-	Equity    *float64          `json:"equity"` // 现金 + 已取到报价的持仓按实时价的市值
+	Estimated bool    `json:"estimated"`
+	Cash      float64 `json:"cash"`
+	// Equity：现金 + 持仓市值。取到实时价的按实时价，其余（rows[].reason 非空）按本地收盘价计入，今日盈亏记 0、不进 DayPnLPct 的分母。
+	Equity    *float64          `json:"equity"`
 	Value     *float64          `json:"value"`
 	DayPnL    *float64          `json:"dayPnL"`
 	DayPnLPct *float64          `json:"dayPnLPct"` // 今日盈亏 ÷ 这些持仓按昨收的市值
 	PnL       *float64          `json:"pnl"`
 	PnLPct    *float64          `json:"pnlPct"`
 	Rows      []holdingsLiveRow `json:"rows"`
-	Missing   int               `json:"missing"` // 取不到报价的持仓数（合计不含它们）
-	Suspect   []string          `json:"suspect"` // 被护栏拦下的代码（合计不含它们）
+	Missing   int               `json:"missing"` // 取不到报价的持仓数（按收盘价计入）
+	Suspect   []string          `json:"suspect"` // 被护栏拦下的代码（按收盘价计入）
+	AtClose   int               `json:"atClose"` // 按收盘价计的持仓数（暂无报价、报价待核、停牌、今日除权）
 	CloseDate string            `json:"closeDate"`
 	// NextMatchDate：现在提交的委托在哪一天按收盘价成交（今天之后的第一个交易日，按交易日历）。
 	NextMatchDate string `json:"nextMatchDate"`
@@ -229,6 +235,43 @@ func todaySnapshot(snap *job.HomeMarketSnapshot, today string) *job.HomeMarketSn
 	return snap
 }
 
+// exRightsDrop：行情源给的昨收比本地最近收盘（且本地日线不落后）低这么多，就认为今天除权除息。
+// 模拟盘把分红送转都折成持股数（相当于红利再投资），回放只到昨天，今天的持股数还是除权前的，按除权后的价算市值会偏低；
+// 这种持仓当天按收盘价计、不算今日盈亏，收盘同步后恢复。0.5% 以下的小额派息忽略（市值偏低不到 0.5%）。
+const exRightsDrop = 0.995
+
+// atCloseReason 判断一只持仓这一刻有没有可用的实时价；没有时返回按收盘价计的原因：
+// suspect 报价待核、halted 停牌（报价日期不是今天）、missing 暂无报价、exrights 今日除权。有可用实时价时返回 ""。
+func atCloseReason(mark holdingMark, q LiveQuote, quoted bool, ref holdingRef, today string) string {
+	switch {
+	case mark.Suspect:
+		return "suspect"
+	case quoted && q.Date != "" && q.Date != today:
+		return "halted"
+	case !(mark.Price > 0) || !(mark.PreClose > 0):
+		return "missing"
+	case ref.Close > 0 && ref.Lag == 0 && mark.PreClose < ref.Close*exRightsDrop:
+		return "exrights"
+	}
+	return ""
+}
+
+var simLiveErrLog struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+// logSimLiveQuoteErr 记下取实时报价失败的原文（每分钟最多一行；交易时段页面每 5 秒轮询一次，不刷屏）。
+func logSimLiveQuoteErr(err error, now time.Time) {
+	simLiveErrLog.mu.Lock()
+	defer simLiveErrLog.mu.Unlock()
+	if now.Sub(simLiveErrLog.at) < time.Minute && now.After(simLiveErrLog.at) {
+		return
+	}
+	simLiveErrLog.at = now
+	log.Printf("持仓页盘中估值：%v", err)
+}
+
 // simLive GET /api/sim/accounts/{id}/live
 func (s *Server) simLive(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r, "id")
@@ -278,7 +321,8 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 		return resp, nil
 	}
 	quotes, qerr := s.liveQuotesFor(ctx, secs)
-	snap := todaySnapshot(s.home.market.Status().Snapshot, local.Format(time.DateOnly))
+	today := local.Format(time.DateOnly)
+	snap := todaySnapshot(s.home.market.Status().Snapshot, today)
 	cost := map[string]float64{}
 	for _, p := range v.State.Positions {
 		cost[p.Code] = p.Cost
@@ -288,18 +332,31 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 	for i := range resp.Rows {
 		row := &resp.Rows[i]
 		q, quoted := quotes[row.Kind+":"+row.Code]
-		mark := markHolding(q, quoted, snap, row.Code, holdingRefFor(row.Kind, row.Code, row.Close, row.CloseDate, now))
-		if mark.Suspect {
-			row.Suspect = true
-			resp.Suspect = append(resp.Suspect, row.Code)
-			continue
-		}
-		val, d, pv, ok := mark.amounts(row.Qty)
-		if !ok {
-			resp.Missing++
-			continue
-		}
+		ref := holdingRefFor(row.Kind, row.Code, row.Close, row.CloseDate, now)
+		mark := markHolding(q, quoted, snap, row.Code, ref)
 		c := cost[row.Code]
+		if reason := atCloseReason(mark, q, quoted, ref, today); reason != "" {
+			// 没有可用的实时价：按本地收盘价计入市值和总资产，今日盈亏记 0（Fable 评审 #153 第 1 条，方案 5.1 第 2 条已更正）
+			row.Reason = reason
+			switch reason {
+			case "suspect":
+				row.Suspect = true
+				resp.Suspect = append(resp.Suspect, row.Code)
+			case "missing":
+				resp.Missing++
+			}
+			resp.AtClose++
+			if row.Close > 0 {
+				val := row.Qty * row.Close
+				row.Value, row.PnL = floatPtr(val), floatPtr(val-c)
+				if c > 0 {
+					row.PnLPct = floatPtr((val - c) / c)
+				}
+				value, pnl, costSum = value+val, pnl+val-c, costSum+c
+			}
+			continue
+		}
+		val, d, pv, _ := mark.amounts(row.Qty)
 		row.Quoted, row.QuoteTime = true, mark.Time
 		row.Price, row.PreClose, row.Pct = floatPtr(mark.Price), floatPtr(mark.PreClose), floatPtr(mark.Price/mark.PreClose-1)
 		row.Value, row.DayPnL, row.PnL = floatPtr(val), floatPtr(d), floatPtr(val-c)
@@ -309,11 +366,14 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 		value, dayPnL, prevValue, pnl, costSum = value+val, dayPnL+d, prevValue+pv, pnl+val-c, costSum+c
 		quotedRows++
 	}
+	if qerr != nil {
+		logSimLiveQuoteErr(qerr, now)
+	}
 	if len(resp.Rows) > 0 && quotedRows == 0 {
-		// 一只都没取到：合计不出数（不把“现金 + 0”当成总资产）
+		// 一只都没取到：不出盘中合计，页面整体显示收盘口径。原始错误只进日志，不显示在页面上（Fable 评审 #153 第 2 条）
 		resp.Note = "实时报价暂时取不到，金额按收盘口径显示"
-		if qerr != nil {
-			resp.Note = "实时报价暂时取不到（" + qerr.Error() + "），金额按收盘口径显示"
+		for i := range resp.Rows {
+			resp.Rows[i].Value, resp.Rows[i].PnL, resp.Rows[i].PnLPct = nil, nil, nil
 		}
 		return resp, nil
 	}

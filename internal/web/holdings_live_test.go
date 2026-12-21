@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -174,22 +176,26 @@ func TestSimLiveDuringSession(t *testing.T) {
 	if resp["estimated"] != true || resp["phase"] != "open" || resp["missing"] != float64(0) || resp["closeDate"] != days[2] {
 		t.Fatalf("live = %v", resp)
 	}
-	if sus := resp["suspect"].([]any); len(sus) != 1 || sus[0] != "510300" {
-		t.Fatalf("suspect = %v", resp["suspect"])
+	if sus := resp["suspect"].([]any); len(sus) != 1 || sus[0] != "510300" || resp["atClose"] != float64(1) {
+		t.Fatalf("suspect = %v atClose = %v", resp["suspect"], resp["atClose"])
 	}
+	// 报价待核的 510300 按本地收盘 4.05 计入市值、总资产和浮动盈亏，今日盈亏记 0、不进分母（Fable 评审 #153 第 1 条）
+	etfClose := 10000 * 4.05
+	value := 10500 + etfClose
+	pnl := (10500 - cost["600000"]) + (etfClose - cost["510300"])
 	wantNum(t, "cash", resp["cash"], view.State.Cash)
-	wantNum(t, "value", resp["value"], 10500)
+	wantNum(t, "value", resp["value"], value)
 	wantNum(t, "dayPnL", resp["dayPnL"], 1000*(10.5-10.2))
 	wantNum(t, "dayPnLPct", resp["dayPnLPct"], 1000*(10.5-10.2)/10200)
-	wantNum(t, "equity", resp["equity"], view.State.Cash+10500)
-	wantNum(t, "pnl", resp["pnl"], 10500-cost["600000"])
-	wantNum(t, "pnlPct", resp["pnlPct"], (10500-cost["600000"])/cost["600000"])
+	wantNum(t, "equity", resp["equity"], view.State.Cash+value)
+	wantNum(t, "pnl", resp["pnl"], pnl)
+	wantNum(t, "pnlPct", resp["pnlPct"], pnl/(cost["600000"]+cost["510300"]))
 	if want := nextMatchDate(now, func(d string) bool { return f.srv.cnTradingDay(t.Context(), d) }); resp["nextMatchDate"] != want || want <= now.Format(time.DateOnly) {
 		t.Fatalf("nextMatchDate = %v, want %v", resp["nextMatchDate"], want)
 	}
 	rows := liveRowsByCode(resp)
 	mt, etf := rows["600000"], rows["510300"]
-	if mt["quoted"] != true || mt["name"] != "浦发银行" || mt["quoteTime"] != "2026-12-21 10:00:00" {
+	if mt["quoted"] != true || mt["name"] != "浦发银行" || mt["quoteTime"] != "2026-12-21 10:00:00" || mt["reason"] != nil {
 		t.Fatalf("600000 row = %v", mt)
 	}
 	wantNum(t, "600000 price", mt["price"], 10.5)
@@ -198,27 +204,90 @@ func TestSimLiveDuringSession(t *testing.T) {
 	wantNum(t, "600000 dayPnL", mt["dayPnL"], 300)
 	wantNum(t, "600000 sellable", mt["sellable"], 1000)
 	wantNum(t, "600000 close", mt["close"], 10.2)
-	if etf["quoted"] != false || etf["suspect"] != true || etf["price"] != nil || etf["value"] != nil || etf["dayPnL"] != nil {
-		t.Fatalf("suspect row must have no amounts: %v", etf)
+	if etf["quoted"] != false || etf["suspect"] != true || etf["reason"] != "suspect" || etf["price"] != nil || etf["pct"] != nil || etf["dayPnL"] != nil {
+		t.Fatalf("suspect row must show no live price: %v", etf)
 	}
+	wantNum(t, "510300 value at close", etf["value"], etfClose)
 	wantNum(t, "510300 sellable", etf["sellable"], 10000)
 
-	// 一只取不到报价：missing=1，合计只含取到的部分
+	// 一只取不到报价：missing=1，同样按收盘价计入
 	delete(f.quotes, "510300")
 	resp = f.live(t)
-	if resp["missing"] != float64(1) || len(resp["suspect"].([]any)) != 0 {
+	if resp["missing"] != float64(1) || len(resp["suspect"].([]any)) != 0 || resp["atClose"] != float64(1) {
 		t.Fatalf("missing = %v", resp)
 	}
-	wantNum(t, "value with one missing", resp["value"], 10500)
-	if etf := liveRowsByCode(resp)["510300"]; etf["quoted"] != false || etf["suspect"] != nil || etf["value"] != nil {
+	wantNum(t, "value with one missing", resp["value"], value)
+	wantNum(t, "equity with one missing", resp["equity"], view.State.Cash+value)
+	wantNum(t, "dayPnL with one missing", resp["dayPnL"], 300)
+	if etf := liveRowsByCode(resp)["510300"]; etf["quoted"] != false || etf["suspect"] != nil || etf["reason"] != "missing" {
 		t.Fatalf("missing row = %v", etf)
 	}
 
-	// 一只都取不到：合计不出数，写明原因
+	// 报价日期不是今天：停牌，按收盘价计
+	f.quotes["510300"] = LiveQuote{Price: 4.05, PreClose: 4.0, Time: days[2] + " 15:00:00", Date: days[2]}
+	resp = f.live(t)
+	if etf := liveRowsByCode(resp)["510300"]; etf["reason"] != "halted" || etf["price"] != nil {
+		t.Fatalf("halted row = %v", etf)
+	}
+	wantNum(t, "value with one halted", resp["value"], value)
+	wantNum(t, "dayPnL with one halted", resp["dayPnL"], 300)
+
+	// 一只都取不到：不出盘中合计，写固定文案（不带上游错误原文）
+	delete(f.quotes, "510300")
 	delete(f.quotes, "600000")
 	resp = f.live(t)
-	if resp["equity"] != nil || resp["value"] != nil || resp["missing"] != float64(2) || resp["note"] == nil {
+	if resp["equity"] != nil || resp["value"] != nil || resp["missing"] != float64(2) || resp["note"] != "实时报价暂时取不到，金额按收盘口径显示" {
 		t.Fatalf("no quotes = %v", resp)
+	}
+	for _, r := range liveRowsByCode(resp) {
+		if r["value"] != nil {
+			t.Fatalf("no partial amounts when nothing is quoted: %v", r)
+		}
+	}
+}
+
+// 取不到报价时的提示只写固定文案（Fable 评审 #153 第 2 条）。
+func TestSimLiveQuoteErrorNotLeaked(t *testing.T) {
+	f := newHoldingsFixture(t)
+	days := recentWeekdays(time.Now(), 3)
+	now := liveClock(days, 10, 0)
+	f.srv.now = func() time.Time { return now }
+	f.srv.home.quotes = func(ctx context.Context, items []keyedQuote, now time.Time) (map[string]LiveQuote, error) {
+		return nil, errors.New("dial tcp 10.0.0.1:7709: connection refused")
+	}
+	resp := f.live(t)
+	if note, _ := resp["note"].(string); note != "实时报价暂时取不到，金额按收盘口径显示" {
+		t.Fatalf("note = %q", note)
+	}
+}
+
+// atCloseReason：一只持仓这一刻有没有可用的实时价（Fable 评审 #153 第 5、6 条：今日除权、停牌）。
+func TestAtCloseReason(t *testing.T) {
+	today := "2026-12-21"
+	fresh := holdingRef{Close: 10, Lag: 0, Limit: 0.10}
+	cases := []struct {
+		name   string
+		mark   holdingMark
+		q      LiveQuote
+		quoted bool
+		ref    holdingRef
+		want   string
+	}{
+		{"正常", holdingMark{Price: 10.3, PreClose: 10}, LiveQuote{Date: today}, true, fresh, ""},
+		{"报价待核", holdingMark{Price: 10, PreClose: 10, Suspect: true}, LiveQuote{Date: today, Suspect: true}, true, fresh, "suspect"},
+		{"报价日期不是今天：停牌", holdingMark{Price: 10, PreClose: 9.9}, LiveQuote{Date: "2026-12-18"}, true, fresh, "halted"},
+		{"没有日期不判停牌", holdingMark{Price: 10.3, PreClose: 10}, LiveQuote{}, true, fresh, ""},
+		{"取不到", holdingMark{}, LiveQuote{}, false, fresh, "missing"},
+		{"有价没昨收", holdingMark{Price: 10.3}, LiveQuote{Date: today}, true, fresh, "missing"},
+		{"今日除权（10 送 3）", holdingMark{Price: 7.8, PreClose: 7.69}, LiveQuote{Date: today}, true, fresh, "exrights"},
+		{"派息 0.3% 忽略", holdingMark{Price: 10.1, PreClose: 9.97}, LiveQuote{Date: today}, true, fresh, ""},
+		{"本地日线落后时不按除权判", holdingMark{Price: 9.1, PreClose: 9.0}, LiveQuote{Date: today}, true, holdingRef{Close: 10, Lag: 1, Limit: 0.10}, ""},
+		{"没有本地收盘不判除权", holdingMark{Price: 7.8, PreClose: 7.69}, LiveQuote{Date: today}, true, holdingRef{}, ""},
+	}
+	for _, c := range cases {
+		if got := atCloseReason(c.mark, c.q, c.quoted, c.ref, today); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
