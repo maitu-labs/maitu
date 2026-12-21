@@ -125,6 +125,11 @@ func TestMarketSchemaExamplesDecode(t *testing.T) {
 		"bars.intraday.result":         func() any { return new(struct{ Bars []ds.IntradayBar }) },
 		"corporate.actions.result":     func() any { return new(struct{ Items []ds.CorporateAction }) },
 		"fundamentals.snapshot.result": func() any { return new(struct{ Items []ds.MarketFundamental }) },
+		// v8-G0
+		"events.upcoming.result":      func() any { return new(ds.MarketEvents) },
+		"estimates.snapshot.result":   func() any { return new(ds.MarketEstimates) },
+		"news.list.result":            func() any { return new(ds.MarketNews) },
+		"financials.quarterly.result": func() any { return new(struct{ Items []ds.MarketFinancial }) },
 	}
 	checkExamples(t, "market_source.schema.json", targets)
 }
