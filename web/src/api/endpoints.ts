@@ -767,3 +767,9 @@ export const versionApi = {
 export const quoteStatusApi = {
   get: (signal?: AbortSignal) => request<{ enabled: boolean }>('GET', '/api/quote/status', undefined, signal),
 }
+
+// ---- v7-W5：策略库卡片“立即计算”（不等后台队列和数据同步；200 带更新后的信封，多因子没算完回 202 running） ----
+export const strategyStatApi = {
+  computeNow: (key: string) =>
+    request<{ key: string; strategy?: import('./types').StrategyItem; running?: boolean }>('POST', `${strategyPath(key)}/stat`),
+}
