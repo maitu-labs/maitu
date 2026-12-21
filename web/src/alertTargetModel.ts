@@ -3,7 +3,6 @@
 import { pageHref } from './navigationModel.ts'
 import { quoteHash } from './quoteTargets.ts'
 import { newsCodeKind } from './newsLogic.ts'
-import { usPageHref } from './pages/us/usPageRoute.ts'
 
 export type AlertKind = 'stock' | 'fund' | 'crypto' | 'us'
 export type AlertOp = 'gte' | 'lte'
@@ -114,7 +113,7 @@ export function triggerDistance(rule: { kind: AlertKind; metric: string; op: Ale
 export function alertTargetHref(kind: string, code: string): string {
   if ((kind === 'stock' || kind === 'fund') && /^\d{6}$/.test(code)) return quoteHash({ kind, code })
   if (kind === 'crypto' && /^[A-Z0-9]{2,30}$/.test(code)) return pageHref('crypto', { symbol: code })
-  if (kind === 'us' && US_CODE.test(code)) return usPageHref(code)
+  if (kind === 'us' && US_CODE.test(code)) return pageHref('us', { code }) // 与 pages/us/usPageRoute.usPageHref 同一写法
   return ''
 }
 

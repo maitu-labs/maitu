@@ -3,9 +3,11 @@ package job
 // v8-G4：美股价格告警（方案 4.8、Y8）。时钟全部注入：告警引擎的 e.now 与美股服务的 u.now 各自设好，不依赖真实时段。
 
 import (
+	"context"
 	"math"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -323,4 +325,61 @@ func TestUSAlertNote(t *testing.T) {
 	if got := usAlertNote(USQuote{}, nyTime(2027, 6, 1, 10, 31)); got != "美东 10:31 · 北京 22:31" {
 		t.Errorf("DST note = %q", got)
 	}
+}
+
+// 端到端（引擎 Run + 推流中心 + 美股轮询器，注入时钟）：有美股规则时，没人开美股页，常规时段内轮询器照样在跑、
+// 引擎收到报价；收盘后引擎退订，轮询器随之停下。
+func TestUSAlertEngineKeepsPollerOnlyDuringSession(t *testing.T) {
+	// 假插件的报价时间固定在 2026-12-17 20:59 UTC（美东周四 15:59）；时钟放在 15:59:30。
+	var clock atomic.Int64
+	clock.Store(nyTime(2026, 12, 17, 15, 59).Add(30 * time.Second).UnixMilli())
+	nowFn := func() time.Time { return time.UnixMilli(clock.Load()) }
+	u, src, st := newUSTest(t, time.Time{})
+	u.now = nowFn
+	src.session = "regular"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: "us", Code: "AAPL", Name: "苹果", Metric: "price", Op: "gte", Threshold: 1000, Enabled: true, CooldownMin: 60}, nowFn()); err != nil {
+		t.Fatal(err)
+	}
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	hub.SetUSMarket(u)
+	engine := NewAlertEngine(st, hub, nil, nowFn)
+	done := make(chan struct{})
+	go func() { defer close(done); engine.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitFor("engine to receive a US quote", func() bool { _, ok := engine.USLastSample("AAPL"); return ok })
+	src.mu.Lock()
+	reqs := len(src.quoteReqs)
+	src.mu.Unlock()
+	if reqs == 0 {
+		t.Fatal("poller should call quotes.snapshot while a US rule is watched")
+	}
+	hub.mu.Lock()
+	running := hub.usCancel != nil
+	hub.mu.Unlock()
+	if !running {
+		t.Fatal("US poller should run during the regular session with no page open")
+	}
+
+	// 16:01 收盘后：引擎退订，轮询器停下。
+	clock.Store(nyTime(2026, 12, 17, 16, 1).UnixMilli())
+	engine.Reload()
+	waitFor("US poller to stop after the close", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return hub.usCancel == nil
+	})
 }

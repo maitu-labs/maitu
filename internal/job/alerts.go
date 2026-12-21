@@ -40,7 +40,7 @@ type AlertEngine struct {
 	perpMu            sync.Mutex
 	perpConfig        func() config.CryptoPerp
 	perpEvery         time.Duration
-	// v8-G4：每只美股最近一次收到可评估的常规时段报价的时刻（规则表“上次取到”；记收到的时刻，延迟报价不算断）。
+	// v8-G4：每只美股最近一次在常规时段内收到报价的时刻（规则表“上次取到”；记收到的时刻，延迟报价、冷门股没成交都不算断）。
 	usMu   sync.Mutex
 	usLast map[string]time.Time
 }
@@ -446,7 +446,7 @@ func (e *AlertEngine) noteUSSample(code string, at time.Time) {
 	}
 }
 
-// USLastSample 返回最近一次收到这只美股可评估的常规时段报价的时刻（v8-G4，规则表写“上次取到”）；本进程从没取到时 ok 为 false。
+// USLastSample 返回最近一次在常规时段内收到这只美股报价的时刻（v8-G4，规则表写“上次取到”）；本进程从没取到时 ok 为 false。
 func (e *AlertEngine) USLastSample(code string) (time.Time, bool) {
 	if e == nil {
 		return time.Time{}, false
@@ -587,10 +587,12 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 			if isUS { // v8-G4：美股只在常规时段、且报价不早于当天开盘时评估（usAlertSample）
 				now := e.now()
 				open, inSession := usRegularOpen(ctx, e.hub.usMarket(), now)
+				if inSession { // 常规时段内收到的每一帧都算“取到了”（插件在应答）；冷门股开盘后还没成交也不误报“取不到”
+					e.noteUSSample(usQuote.Symbol, now)
+				}
 				price, change, at, sampled = usAlertSample(usQuote, now, open, inSession)
 				needTrading = false
 				if sampled {
-					e.noteUSSample(usQuote.Symbol, now)
 					extra = store.AlertMessageExtra{PricePrefix: e.usPricePrefix(ctx, usQuote.Symbol), Note: usAlertNote(usQuote, at)}
 				}
 			}

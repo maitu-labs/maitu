@@ -45,10 +45,10 @@ func TestPriceAlertMessageUS(t *testing.T) {
 		extra AlertMessageExtra
 		want  string
 	}{
-		{PriceAlert{Kind: "us", Code: "AAPL", Name: "苹果", Metric: "price", Threshold: 230}, 231.456, note, "AAPL 苹果，价格 $231.46（阈值 $230）· 美东 10:31 · 北京 23:31"},
-		{PriceAlert{Kind: "us", Code: "SNDL", Name: "", Metric: "price", Threshold: 0.5}, 0.51234, note, "SNDL ，价格 $0.5123（阈值 $0.5）· 美东 10:31 · 北京 23:31"},
-		{PriceAlert{Kind: "us", Code: "SPX", Name: "标普500", Metric: "price", Threshold: 6000}, 6012.3, AlertMessageExtra{Note: "美东 10:31 · 北京 23:31"}, "SPX 标普500，价格 6012.30（阈值 6000）· 美东 10:31 · 北京 23:31"},
-		{PriceAlert{Kind: "us", Code: "AAPL", Name: "苹果", Metric: "change_pct", Threshold: -5}, -5.123, note, "AAPL 苹果，当日涨跌幅 -5.12%（阈值 -5%）· 美东 10:31 · 北京 23:31"},
+		{PriceAlert{Kind: "us", Code: "AAPL", Name: "苹果", Metric: "price", Threshold: 230}, 231.456, note, "AAPL 苹果，价格 $231.46（阈值 $230） · 美东 10:31 · 北京 23:31"},
+		{PriceAlert{Kind: "us", Code: "SNDL", Name: "", Metric: "price", Threshold: 0.5}, 0.51234, note, "SNDL ，价格 $0.5123（阈值 $0.5） · 美东 10:31 · 北京 23:31"},
+		{PriceAlert{Kind: "us", Code: "SPX", Name: "标普500", Metric: "price", Threshold: 6000}, 6012.3, AlertMessageExtra{Note: "美东 10:31 · 北京 23:31"}, "SPX 标普500，价格 6012.30（阈值 6000） · 美东 10:31 · 北京 23:31"},
+		{PriceAlert{Kind: "us", Code: "AAPL", Name: "苹果", Metric: "change_pct", Threshold: -5}, -5.123, note, "AAPL 苹果，当日涨跌幅 -5.12%（阈值 -5%） · 美东 10:31 · 北京 23:31"},
 		// A 股文案不变（不传 extra）。
 		{PriceAlert{Kind: "stock", Code: "600519", Name: "贵州茅台", Metric: "price", Threshold: 1500}, 1501, AlertMessageExtra{}, "600519 贵州茅台，价格 1501（阈值 1500）"},
 	} {
