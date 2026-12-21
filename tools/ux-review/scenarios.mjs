@@ -1839,11 +1839,11 @@ SCENARIOS.push({
   async run(h) {
     // 1. 因子研究：先进一次（可能是第一次，要等算完），再从别的页回来计时。
     await h.goto('#/research/factors')
-    await h.find(['[data-ux-block="factor-research-asof"]'], { timeout: 180_000 })
+    await h.find(['[data-factor-asof]'], { timeout: 180_000 })
     await h.goto('#/strategy/library')
     const t0 = Date.now()
     await h.page.evaluate(() => { location.hash = '#/research/factors' })
-    const asof = await h.find(['[data-ux-block="factor-research-asof"]'], { timeout: 10_000 })
+    const asof = await h.find(['[data-factor-asof]'], { timeout: 10_000 })
     const ms = Date.now() - t0
     const asofText = asof ? (await asof.innerText().catch(() => '')).trim() : ''
     h.record(asof && ms <= 2000 && /基于 \d{2}-\d{2} 的数据/.test(asofText) ? 'pass' : 'fail', '因子研究第二次进入先显示结果', `${ms} ms；${asofText || '没有“基于 mm-dd 的数据”'}`)

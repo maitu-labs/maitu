@@ -60,7 +60,7 @@ export default function FactorsPage() {
         </button>
       </>} />
       {asOf && !error && (
-        <p className="mb-2 text-xs text-[var(--ink-2)]" data-ux-block="factor-research-asof" data-stale={research?.stale ? '1' : '0'} role="status">{asOf}</p>
+        <p className="mb-2 text-xs text-[var(--ink-2)]" data-factor-asof="" data-stale={research?.stale ? '1' : '0'} role="status">{asOf}</p>
       )}
       {error && !research
         ? <ErrorState title="因子研究计算失败" error={error} onRetry={() => load(true)} />
