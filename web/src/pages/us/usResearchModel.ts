@@ -4,7 +4,8 @@ import type { USEstimate, USFinancialsResp, USFinQuarter, USNewsResp } from '../
 
 // ---- 币种与金额 ----
 
-const CURRENCY_UNIT: Record<string, string> = { USD: '美元', CNY: '元', HKD: '港元', EUR: '欧元', JPY: '日元', GBP: '英镑' }
+// 人民币写全称：美股页左栏写着“价格单位：美元”，只写“元”“亿元”容易和美元混（BABA 的预期是人民币、目标价是美元）
+const CURRENCY_UNIT: Record<string, string> = { USD: '美元', CNY: '元人民币', HKD: '港元', EUR: '欧元', JPY: '日元', GBP: '英镑' }
 
 /** 金额的单位词：USD → 美元；不认识的币种原样写代码（不默认美元）。 */
 export function currencyUnit(cur: string | undefined): string {
@@ -104,9 +105,10 @@ const FIN_COLUMNS: FinColumn[] = [
   { key: 'grossMargin', label: '毛利率', kind: 'pct' },
 ]
 
-/** 要显示的列：某一列整列为空就不显示。 */
-export function finColumns(quarters: USFinQuarter[]): FinColumn[] {
-  return FIN_COLUMNS.filter((c) => quarters.some((q) => {
+/** 要显示的列：某一列整列为空就不显示。各期币种一致（currency 非空）时 EPS 的单位写进表头，格子里只写数字。 */
+export function finColumns(quarters: USFinQuarter[], currency?: string): FinColumn[] {
+  const unit = currencyUnit(currency).trim()
+  return FIN_COLUMNS.map((c) => (c.kind === 'eps' && unit ? { ...c, label: `EPS（${unit}）` } : c)).filter((c) => quarters.some((q) => {
     const v = q[c.key]
     return typeof v === 'number' && Number.isFinite(v)
   }))
@@ -119,15 +121,14 @@ export function finCell(q: USFinQuarter, c: FinColumn, sameCurrency: boolean): s
     case 'money': return sameCurrency ? fmtYi(v) : fmtBigMoney(v, q.currency)
     case 'pct': return fmtPctPoint(v)
     case 'signedPct': return fmtPctPoint(v, true)
-    case 'eps': return fmtPerShare(v, q.currency)
+    case 'eps': return sameCurrency ? (v == null || !Number.isFinite(v) ? '' : group(v, 2)) : fmtPerShare(v, q.currency)
   }
 }
 
 /** 表头上方的单位与来源：“金额单位：亿美元 · 东财 · 12-21 取”。 */
 export function finCaption(r: USFinancialsResp): string {
   const parts: string[] = []
-  // 人民币写全称：左栏写着“价格单位：美元”，只写“亿元”容易看成美元
-  if (r.currency) parts.push(`金额单位：亿${r.currency === 'CNY' ? '元人民币' : currencyUnit(r.currency)}`)
+  if (r.currency) parts.push(`金额单位：亿${currencyUnit(r.currency)}`)
   parts.push(r.source === 'eastmoney' || !r.source ? '东财' : r.source)
   const day = bjShortDate(r.fetchedAt)
   if (day) parts.push(`${day} 取`)

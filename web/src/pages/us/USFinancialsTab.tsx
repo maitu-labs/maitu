@@ -23,7 +23,7 @@ export function useUSFinancials(code: string, skip = false): USFinancialsResp | 
 
 export function USFinancialsPanel({ data }: { data: USFinancialsResp }) {
   const est = estimateLine(data.estimate)
-  const cols = finColumns(data.quarters)
+  const cols = finColumns(data.quarters, data.currency)
   const same = !!data.currency
   const stale = finStaleLine(data)
   return (

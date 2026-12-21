@@ -271,6 +271,6 @@ func (s *Server) securityUSFinancials(w http.ResponseWriter, r *http.Request) {
 // usFinancialsOnWatch 在新加美股自选后补取一次季度财务（后台进行；-32003 时隔 1 分钟再问，最多 4 次）。
 func (s *Server) usFinancialsOnWatch(code string) {
 	s.goBackground(func(ctx context.Context) {
-		job.NewUSFinancials(s.store, s.us).FetchOnWatch(ctx, code, time.Minute, 4)
+		job.SharedUSFinancials(s.store, s.us).FetchOnWatch(ctx, code, time.Minute, 4)
 	})
 }

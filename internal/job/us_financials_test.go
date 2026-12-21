@@ -207,7 +207,7 @@ func TestUSFinancialsUnsupportedAndErrors(t *testing.T) {
 	if got := f.RunOnce(ctx); got != "AAPL" {
 		t.Fatal("1 小时后应再问")
 	}
-	if s := finState(t, st, "AAPL"); s.Status != store.IntlFetchFailed || s.Reason == "" {
+	if s := finState(t, st, "AAPL"); s.Status != store.IntlFetchFailed || s.Reason != "美股插件没有取到季度财务" {
 		t.Fatalf("状态 = %+v，应为 failed", s)
 	}
 }
@@ -288,5 +288,29 @@ func TestUSFinancialsRefreshPendingKeepsPace(t *testing.T) {
 	now = now.Add(time.Minute)
 	if got := f.RunOnce(ctx); got != "" {
 		t.Fatalf("取到后 7 天内不再取，取了 %q", got)
+	}
+}
+
+// 失败原因是固定白话（进库、上页面），插件原文不出现；每周任务与加自选补取共用同一个同步对象。
+func TestUSFinancialsPlainReasonAndShared(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{ext.ErrUpstreamDown, "插件的上游暂时不可用"},
+		{ext.ErrRateLimited, "插件的上游限流"},
+		{context.DeadlineExceeded, "美股插件超时没有回应"},
+		{errors.New("dial tcp 10.0.0.1:443: connection refused"), "美股插件没有取到季度财务"},
+	} {
+		if got := usFinErrReason(c.err); got != c.want {
+			t.Errorf("usFinErrReason(%v) = %q，应为 %q", c.err, got, c.want)
+		}
+	}
+	u := NewUSMarket(nil, ds.Env{})
+	if SharedUSFinancials(nil, u) != SharedUSFinancials(nil, u) {
+		t.Fatal("同一个美股服务应返回同一个同步对象")
+	}
+	if SharedUSFinancials(nil, u) == SharedUSFinancials(nil, NewUSMarket(nil, ds.Env{})) {
+		t.Fatal("不同的美股服务不应共用")
 	}
 }

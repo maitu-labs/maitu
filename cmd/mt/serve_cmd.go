@@ -209,7 +209,7 @@ func cmdServe(args []string) error {
 	if *schedule {
 		a.runner.Go(usMarket.Run)
 		// v8-G3b：美股季度财务每周同步（自选个股，每分钟最多一只，避开美股常规时段，见 job/us_financials.go）
-		a.runner.Go(job.NewUSFinancials(a.store, usMarket).Run)
+		a.runner.Go(job.SharedUSFinancials(a.store, usMarket).Run)
 	}
 	if *schedule {
 		a.runner.Go(names.Run) // 名称不足时立即拉取、每个交易日盘前刷新，并处理接口发来的补名请求

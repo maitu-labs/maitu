@@ -9,7 +9,7 @@ const q = (over = {}) => ({ periodEnd: '2026-09-26', revenue: null, revenueYoY: 
 
 test('v8-G3b: money follows the returned currency (never defaults to USD) and percentages are not multiplied again', () => {
   assert.equal(fmtBigMoney(114477000000, 'USD'), '1,144.77 亿美元', 'Y6: AAPL 2026-09-26 single quarter')
-  assert.equal(fmtBigMoney(271519000000, 'CNY'), '2,715.19 亿元', 'BABA reports in CNY')
+  assert.equal(fmtBigMoney(271519000000, 'CNY'), '2,715.19 亿元人民币', 'BABA reports in CNY: say RMB in full next to USD prices')
   assert.equal(fmtBigMoney(48000000, 'USD'), '4,800 万美元')
   assert.equal(fmtBigMoney(1e9, 'XYZ'), '10.00 亿 XYZ', 'unknown currency is written as its code')
   assert.equal(fmtBigMoney(null, 'USD'), '')
@@ -17,7 +17,7 @@ test('v8-G3b: money follows the returned currency (never defaults to USD) and pe
   assert.equal(fmtYi(114477000000), '1,144.77')
   assert.equal(fmtPerShare(2.35, 'USD'), '$2.35')
   assert.equal(fmtPerShare(-0.4, 'USD'), '-$0.40')
-  assert.equal(fmtPerShare(15.01, 'CNY'), '15.01 元')
+  assert.equal(fmtPerShare(15.01, 'CNY'), '15.01 元人民币')
   assert.equal(fmtPerShare(3.1, ''), '3.10', 'no currency → bare number, not $')
   assert.equal(fmtPctPoint(7.9, true), '+7.9%', '7.9 means 7.9% (server already sends percentages)')
   assert.equal(fmtPctPoint(-3.25, true), '-3.3%')
@@ -46,7 +46,7 @@ test('v8-G3b: consensus line writes only the parts it has; nothing → no line',
   // BABA：预期是 CNY，目标价是 USD
   assert.equal(
     estimateLine({ ...full, epsEstimate: 15.01, revenueEstimate: 280000000000, currency: 'CNY', targetMean: 190, targetCurrency: 'USD', ratings: null }),
-    '一致预期（Yahoo，12-20）：本季 EPS 15.01 元 · 营收 2,800.00 亿元 · 目标均价 $190.00',
+    '一致预期（Yahoo，12-20）：本季 EPS 15.01 元人民币 · 营收 2,800.00 亿元人民币 · 目标均价 $190.00',
   )
   assert.equal(estimateLine({ ...full, epsEstimate: null, revenueEstimate: null, ratings: { strongBuy: 0, buy: 0, hold: 1, sell: 0, strongSell: 0 }, targetMean: null }),
     '一致预期（Yahoo，12-20）：评级 买入 0 / 持有 1 / 卖出 0')
@@ -64,6 +64,13 @@ test('v8-G3b: a column that is empty in every quarter is not shown; cells never 
   assert.equal(finCell(rows[1], yoy, true), '', 'missing → blank, not 0 or —')
   assert.equal(finCell(rows[1], eps, true), '')
   assert.deepEqual(finColumns([q()]), [])
+  // 各期币种一致：EPS 的单位进表头，格子只写数字（BABA 不再每格写“元”）
+  const baba = [q({ eps: 3.37, currency: 'CNY' })]
+  const [babaEps] = finColumns(baba, 'CNY')
+  assert.equal(babaEps.label, 'EPS（元人民币）')
+  assert.equal(finCell(baba[0], babaEps, true), '3.37')
+  assert.equal(finColumns(rows, 'USD')[2].label, 'EPS（美元）')
+  assert.equal(finCell(rows[0], finColumns(rows)[2], false), '$1.85', 'mixed currencies → unit in the cell')
 })
 
 test('v8-G3b: caption names unit, source and fetch date; a failed refresh keeps the old table and says why', () => {

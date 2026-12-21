@@ -60,6 +60,17 @@ func NewUSFinancials(st *store.Store, us *USMarket) *USFinancials {
 	return f
 }
 
+var usFinShared sync.Map // *USMarket → *USFinancials
+
+// SharedUSFinancials 返回这个美股服务对应的唯一同步对象：每周任务与新加自选时的补取共用（共享 pending 计数与“插件不支持”的退避）。
+func SharedUSFinancials(st *store.Store, us *USMarket) *USFinancials {
+	if f, ok := usFinShared.Load(us); ok {
+		return f.(*USFinancials)
+	}
+	f, _ := usFinShared.LoadOrStore(us, NewUSFinancials(st, us))
+	return f.(*USFinancials)
+}
+
 // Run 每分钟检查一次，到期的取一只。
 func (f *USFinancials) Run(ctx context.Context) {
 	every := f.every
@@ -192,8 +203,8 @@ func (f *USFinancials) fetch(ctx context.Context, src ds.MarketSource, sym strin
 		}
 		f.mu.Unlock()
 		if n >= usFinMaxPending {
-			reason := "插件连续 " + strconv.Itoa(n) + " 次没取到：" + err.Error()
-			f.logf("美股季度财务 %s：%s", sym, reason)
+			reason := "插件连续 " + strconv.Itoa(n) + " 次没取到（" + usFinErrReason(err) + "）"
+			f.logf("美股季度财务 %s：%s；原文：%v", sym, reason, err)
 			_ = f.st.SetIntlFetchState(ctx, USMarketID, sym, store.IntlFinancialsDataset, store.IntlFetchFailed, reason, "", now)
 			return store.IntlFetchFailed
 		}
@@ -202,7 +213,7 @@ func (f *USFinancials) fetch(ctx context.Context, src ds.MarketSource, sym strin
 	case err != nil:
 		f.clearPending(sym)
 		f.logf("美股季度财务 %s 取失败：%v", sym, err)
-		_ = f.st.SetIntlFetchState(ctx, USMarketID, sym, store.IntlFinancialsDataset, store.IntlFetchFailed, err.Error(), "", now)
+		_ = f.st.SetIntlFetchState(ctx, USMarketID, sym, store.IntlFinancialsDataset, store.IntlFetchFailed, usFinErrReason(err), "", now)
 		return store.IntlFetchFailed
 	}
 	f.clearPending(sym)
@@ -212,7 +223,7 @@ func (f *USFinancials) fetch(ctx context.Context, src ds.MarketSource, sym strin
 	}
 	if err := f.st.ReplaceIntlFinancials(ctx, USMarketID, sym, rows, now); err != nil {
 		f.logf("美股季度财务 %s 写库失败：%v", sym, err)
-		_ = f.st.SetIntlFetchState(ctx, USMarketID, sym, store.IntlFinancialsDataset, store.IntlFetchFailed, "写库失败："+err.Error(), "", now)
+		_ = f.st.SetIntlFetchState(ctx, USMarketID, sym, store.IntlFinancialsDataset, store.IntlFetchFailed, "本机写库失败", "", now)
 		return store.IntlFetchFailed
 	}
 	if q := countQuarters(rows); q < 2 {
@@ -250,6 +261,23 @@ func countQuarters(rows []ds.MarketFinancial) int {
 		}
 	}
 	return n
+}
+
+// usFinErrReason 把失败原因换成固定的白话（进库、上页面）；插件原文只进日志（调用处 logf），不上页面。
+func usFinErrReason(err error) string {
+	switch {
+	case errors.Is(err, ext.ErrUpstreamDown):
+		return "插件的上游暂时不可用"
+	case errors.Is(err, ext.ErrRateLimited):
+		return "插件的上游限流"
+	case errors.Is(err, ext.ErrNotConfigured):
+		return "美股插件未配置"
+	case errors.Is(err, ext.ErrUnauthorized):
+		return "美股插件未获授权"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "美股插件超时没有回应"
+	}
+	return "美股插件没有取到季度财务"
 }
 
 // usFinRetryable：插件说上游慢（-32003，已在后台继续取）、限流（-32029）或本次调用超时，过几分钟再问就可能有。
