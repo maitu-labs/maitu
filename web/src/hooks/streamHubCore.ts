@@ -27,17 +27,32 @@ export type StreamSubscription = {
   handlers?: Record<string, StreamHandler>
   onReconnect?: (info: { first: boolean }) => void
   onResume?: (info: { connected: boolean }) => void
+  /**
+   * v7-W7：推流名额不够时谁先留下（大的先留；同级先订阅的先留）。默认 0：⌘K、告警弹窗这类叠在页面上的全局组件。
+   * 看盘页的焦点证券与自选列表给更高的值（STREAM_PRIORITY）。
+   */
+  priority?: number
 }
 export type StreamHub = {
   subscribe(subscription: StreamSubscription): () => void
   handleVisibility(): void
   getStatus(): StreamStatus
   subscribeStatus(listener: (status: StreamStatus) => void): () => void
-  debug(): { topics: string[]; refs: Record<string, number>; opens: number; failures: number; subscribers: number; connections: number; updates: number }
+  debug(): { topics: string[]; refs: Record<string, number>; opens: number; failures: number; subscribers: number; connections: number; updates: number; dropped: string[] }
   reset(): void
+  /** v7-W7：因为超出单连接名额而没有订阅的主题（排序后）。 */
+  getDropped(): string[]
+  /** 这些主题里有没有因为超出名额而没订上的。 */
+  isDropped(topics: string | string[]): boolean
+  /** 名额截断的结果变化时回调。 */
+  subscribeBudget(listener: () => void): () => void
 }
 type Subscriber = {
   topics: Set<string>
+  /** 调用方给的顺序（去重、不排序）：名额不够时按这个顺序留前面的，看盘页列表留的是排在前面的那些行。 */
+  order: string[]
+  priority: number
+  seq: number
   handlers: Record<string, StreamHandler>
   onReconnect?: (info: { first: boolean }) => void
   onResume?: (info: { connected: boolean }) => void
@@ -50,6 +65,52 @@ export const BACKOFF_BASE_MS: number = 1000
 export const BACKOFF_MAX_MS: number = 30000
 /** v4 P1：连上后等 hello 的最长时间；超过仍没有（旧服务端）就按旧办法重连改订阅。 */
 export const HELLO_WAIT_MS: number = 1000
+
+/**
+ * v7-W7：服务端单条推流连接的行情名额（internal/web/stream.go 的 maxEngineQuoteKeys / maxEngineFocusKeys）。
+ * 超了服务端拒绝整次订阅，同一连接上的资讯、告警一起断；所以前端合并订阅时先按优先级截断，不发出会被拒的订阅。
+ */
+export const MAX_QUOTE_KEYS: number = 80
+export const MAX_FOCUS_KEYS: number = 4
+
+/** 订阅优先级（大的先留）。默认 0 是叠在页面上的全局组件（⌘K、告警弹窗），名额不够时先丢。 */
+export const STREAM_PRIORITY = { global: 0, list: 20, focus: 30 } as const
+
+const ENGINE_TOPIC = /^(quote|bar|minute|tick):(stock|fund|index):([^:,]+)/
+
+/** 行情引擎主题 → 证券（kind:code）与是否焦点（分时、K 线、逐笔）；不是引擎主题（资讯、加密、美股）返回 null。 */
+export function engineTopicKey(topic: string): { key: string; focus: boolean } | null {
+  const m = ENGINE_TOPIC.exec(topic)
+  return m ? { key: `${m[2]}:${m[3]}`, focus: m[1] !== 'quote' } : null
+}
+
+/**
+ * 按名额截断：groups 已按优先级从高到低排好，每组的主题按调用方顺序。服务端按证券（kind:code）计数，
+ * 一只焦点证券的 quote / bar / minute / tick 只算一只；焦点证券另有 MAX_FOCUS_KEYS 的上限。非引擎主题不受限。
+ */
+export function budgetTopics(groups: readonly (readonly string[])[], maxKeys: number = MAX_QUOTE_KEYS, maxFocus: number = MAX_FOCUS_KEYS): { topics: string[]; dropped: string[] } {
+  const keys = new Set<string>(), focus = new Set<string>(), kept = new Set<string>(), dropped = new Set<string>()
+  for (const group of groups) {
+    for (const topic of group) {
+      if (kept.has(topic) || dropped.has(topic)) continue
+      const parsed = engineTopicKey(topic)
+      if (parsed) {
+        if (!keys.has(parsed.key) && keys.size >= maxKeys) { dropped.add(topic); continue }
+        if (parsed.focus && !focus.has(parsed.key) && focus.size >= maxFocus) { dropped.add(topic); continue }
+        keys.add(parsed.key)
+        if (parsed.focus) focus.add(parsed.key)
+      }
+      kept.add(topic)
+    }
+  }
+  return { topics: [...kept].sort(), dropped: [...dropped].sort() }
+}
+
+/** 去重、去空，保持调用方顺序。 */
+function orderedTopics(input: string | string[] | null | undefined): string[] {
+  const list: unknown[] = Array.isArray(input) ? input : typeof input === 'string' ? input.split(',') : []
+  return [...new Set(list.map(topic => String(topic).trim()).filter(Boolean))]
+}
 
 /** 把字符串（可逗号分隔）或数组规整为去重、排序、非空的主题列表。 */
 export function normalizeTopics(input: string | string[] | null | undefined): string[] {
@@ -107,8 +168,25 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
   let updates = 0
   let sourceOpen = false // 当前连接已收到响应头（onopen）
   let awaitingHello = false // 已连上、还在等 hello：期间的订阅变化先不重连
+  let subSeq = 0
+  let dropped: string[] = []
+  let droppedSet = new Set<string>()
+  const budgetListeners = new Set<() => void>()
 
-  const desiredKey = () => [...refs.keys()].sort().join(',')
+  // v7-W7：要订阅的主题 = 按优先级（同级先订阅的先）截断到名额以内。连接建立和连接内改订阅都用它，
+  // 所以发给服务端的永远是不超名额的集合；截断结果只随订阅变化，key 稳定。
+  const plan = () => {
+    const ordered = [...subscribers].sort((a, b) => b.priority - a.priority || a.seq - b.seq)
+    return budgetTopics(ordered.map(sub => sub.order))
+  }
+  const desiredKey = () => plan().topics.join(',')
+  const refreshBudget = () => {
+    const next = plan().dropped
+    if (next.join(',') === dropped.join(',')) return
+    dropped = next
+    droppedSet = new Set(next)
+    for (const listener of [...budgetListeners]) { try { listener() } catch { /* ignore */ } }
+  }
 
   const setStatus = (next: StreamStatus) => {
     if (status === next) return
@@ -252,10 +330,12 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
      * onReconnect({ first }) 在每次连接（含因订阅集合变化而重建）成功后回调，供增量补拉；
      * onResume({ connected }) 在标签页切回前台时回调。返回退订函数。
      */
-    subscribe({ topics, handlers = {}, onReconnect, onResume }: StreamSubscription) {
-      const list = normalizeTopics(topics)
-      const sub: Subscriber = { topics: new Set(list), handlers, onReconnect, onResume, opened: false }
+    subscribe({ topics, handlers = {}, onReconnect, onResume, priority = 0 }: StreamSubscription) {
+      const order = orderedTopics(topics)
+      const list = [...order].sort()
+      const sub: Subscriber = { topics: new Set(list), order, priority, seq: ++subSeq, handlers, onReconnect, onResume, opened: false }
       subscribers.add(sub)
+      refreshBudget()
       let changed = false
       for (const topic of list) {
         const count = refs.get(topic) ?? 0
@@ -264,22 +344,28 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
       }
       for (const type of Object.keys(handlers)) listen(type)
       if (changed || (!source && retryTimer === null)) scheduleRebuild()
-      else if (status === 'connected') {
-        // 加入一条已在线的连接：立即视为首次连接成功。
-        sub.opened = true
-        try { onReconnect?.({ first: true }) } catch { /* ignore */ }
+      else {
+        if (status === 'connected') {
+          // 加入一条已在线的连接：立即视为首次连接成功。
+          sub.opened = true
+          try { onReconnect?.({ first: true }) } catch { /* ignore */ }
+        }
+        // 名额已满时，新来的高优先级订阅可能挤掉别人的主题（主题集合没变、截断结果变了）。
+        if (dropped.length && desiredKey() !== sourceKey) scheduleRebuild()
       }
       let active = true
       return () => {
         if (!active) return
         active = false
         subscribers.delete(sub)
+        refreshBudget()
         let removed = false
         for (const topic of list) {
           const count = (refs.get(topic) ?? 0) - 1
           if (count <= 0) { refs.delete(topic); removed = true } else refs.set(topic, count)
         }
-        if (removed) scheduleRebuild()
+        // 退订可能让之前被截掉的主题补上名额：截断结果变了也要改订阅。
+        if (removed || desiredKey() !== sourceKey) scheduleRebuild()
       }
     },
     /** 标签页可见性变化：切回前台且未连接时立即重连（重置退避），并通知订阅者补拉校验。 */
@@ -300,7 +386,16 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
       return () => { statusListeners.delete(listener) }
     },
     /** 调试/测试用：当前连接合并的主题、引用计数与累计打开次数。 */
-    debug: () => ({ topics: source && sourceKey ? sourceKey.split(',') : [], refs: Object.fromEntries(refs), opens, failures, subscribers: subscribers.size, connections: source ? 1 : 0, updates }),
+    debug: () => ({ topics: source && sourceKey ? sourceKey.split(',') : [], refs: Object.fromEntries(refs), opens, failures, subscribers: subscribers.size, connections: source ? 1 : 0, updates, dropped: [...dropped] }),
+    getDropped: () => dropped,
+    isDropped(topics: string | string[]) {
+      if (!droppedSet.size) return false
+      return orderedTopics(topics).some(topic => droppedSet.has(topic))
+    },
+    subscribeBudget(listener: () => void) {
+      budgetListeners.add(listener)
+      return () => { budgetListeners.delete(listener) }
+    },
     /** 关闭连接并清空全部订阅（测试与卸载用）。 */
     reset() {
       if (rebuildTimer !== null) env.clearTimeout(rebuildTimer)
@@ -310,6 +405,7 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
       sourceKey = ''
       subscribers.clear()
       refs.clear()
+      refreshBudget()
       failures = 0
       updates = 0
       setStatus('idle')
