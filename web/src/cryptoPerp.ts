@@ -162,3 +162,12 @@ export function flowCardNote(kind: 'taker' | 'topPosition', points: { t: number;
   const side = kind === 'taker' ? takerSideText(last.ratio) : ''
   return `${basis} · 最新 ${value}${side ? ` ${side}` : ''} · 截至 ${chartTimeLabel(last.t)}`
 }
+
+/** 币数缩写（Fable 评审 #170 建议 4：不借用 fmtUsdAbbr，免得以后给它加上货币符号时误伤）：≥1 亿写“x.x 亿”、≥1 万写“x.x 万”，其余最多 2 位小数。非有限值返回空串。 */
+export function fmtCoinQty(qty: number | null | undefined): string {
+  if (qty == null || !Number.isFinite(qty)) return ''
+  const abs = Math.abs(qty)
+  if (abs >= 1e8) return `${(qty / 1e8).toFixed(1)} 亿`
+  if (abs >= 1e4) return `${(qty / 1e4).toFixed(1)} 万`
+  return qty.toLocaleString('en-US', { maximumFractionDigits: 2 })
+}

@@ -149,3 +149,13 @@ test('takerSideText / fmtFlowRatio / flowCardNote：两位小数口径，等于 
   assert.equal(flowCardNote('taker', []), '')
   assert.equal(flowCardNote('taker', null), '')
 })
+
+test('fmtCoinQty：币数缩写不带货币符号，非有限值返回空串', async () => {
+  const { fmtCoinQty } = await import('./cryptoPerp.ts')
+  assert.equal(fmtCoinQty(3967.752), '3,967.75')
+  assert.equal(fmtCoinQty(129849.976), '13.0 万')
+  assert.equal(fmtCoinQty(2.5e8), '2.5 亿')
+  assert.equal(fmtCoinQty(null), '')
+  assert.equal(fmtCoinQty(Number.NaN), '')
+  assert.ok(!/[$¥]/.test(fmtCoinQty(12345)))
+})

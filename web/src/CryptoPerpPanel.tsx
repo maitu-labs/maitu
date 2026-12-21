@@ -6,7 +6,7 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { marketPalette, type Market } from './marketPalette'
 import { bjAxisLabel, fmtNumber } from './fmt'
 import {
-  basisIncomplete, chartTimeLabel, flowCardNote, fmtAnnualPct, fmtFlowRatio, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
+  basisIncomplete, chartTimeLabel, flowCardNote, fmtAnnualPct, fmtCoinQty, fmtFlowRatio, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
   liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, takerSideText, triggeredSignals, type LiqRow,
 } from './cryptoPerp'
 import { SetCompositeAlertButton } from './PriceAlerts'
@@ -135,7 +135,7 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
       if (!p) return ''
       const side = takerSideText(p.ratio)
       let s = `${chartTimeLabel(p.t)}<br/>主动买卖比 ${fmtFlowRatio(p.ratio)}${side ? `（${side}）` : ''}`
-      if (p.buyVol != null && p.sellVol != null) s += `<br/>主动买入 ${fmtUsdAbbr(p.buyVol)} · 主动卖出 ${fmtUsdAbbr(p.sellVol)}（币数）`
+      if (p.buyVol != null && p.sellVol != null) s += `<br/>主动买入 ${fmtCoinQty(p.buyVol)} · 主动卖出 ${fmtCoinQty(p.sellVol)}（币数）`
       return s
     } },
     series: [{
