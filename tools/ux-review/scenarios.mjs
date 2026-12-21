@@ -438,11 +438,11 @@ const V4_SCENARIOS = [
       const label = async () => (await tip.getAttribute('aria-label').catch(() => null)) ?? ''
       const stillSame = (await tip.isVisible().catch(() => false)) && (pinnedAttr != null ? pinnedAttr === 'true' && (await label()) === pinnedLabel : (await text()) === pinnedText)
       h.note(`按 Space 固定后移开鼠标：浮窗${stillSame ? '保持不变（已固定）' : '跟着变了或消失（没有固定）'}`)
-      // 固定后展开的日 K 异步加载（LwcKline 画在 canvas 上），最多等 3 秒。浮窗里始终有图钉、关闭两个 svg 图标，
-      // 紧凑态的提示语里也有“日 K”字样，所以只认 canvas；只有标题行“日 K · MA5…”时说明图还没画出或本地没有日线。
+      // 固定后日 K 仍在（v7 起悬停时就已画出，固定不应把它弄丢），最多等 3 秒。浮窗里始终有图钉、关闭两个 svg 图标，
+      // 所以只认 canvas；只有标题行“日 K · MA5…”时说明图还没画出或本地没有日线。
       const klineShown = await tip.locator('canvas').first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false)
       const klineCap = /日 K · MA5/.test(await text())
-      h.note(`固定后展开的浮窗：日 K ${klineShown ? '可见' : klineCap ? '标题在、图没有画出（看浮窗里的原因）' : '不可见'}`)
+      h.note(`固定后的浮窗：日 K ${klineShown ? '可见' : klineCap ? '标题在、图没有画出（看浮窗里的原因）' : '不可见'}`)
       await h.shot('pinned')
       await h.press('Enter', '进看盘')
       const landed = await h.page.evaluate(() => location.hash)
