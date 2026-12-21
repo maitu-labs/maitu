@@ -71,7 +71,7 @@ export function patchLeafText(path: string, value: unknown): string {
     case 'news.llmTags': return onOff(value, '资讯自动打标')
     case 'news.push.enabled': return onOff(value, '资讯推送到机器人')
     case 'news.notify.mineBoost': return onOff(value, '与我相关的资讯降一级')
-    case 'news.notify.perMinute': return `把每分钟最多弹出改为 ${str(value)} 条`
+    case 'news.notify.perMinute': return Number(value) > 0 ? `把每分钟最多弹出改为 ${str(value)} 条` : '把每分钟最多弹出改为不限制'
     case 'news.notify.quietStart': return str(value) ? `把免打扰开始时间改为 ${str(value)}` : '取消了免打扰开始时间'
     case 'news.notify.quietEnd': return str(value) ? `把免打扰结束时间改为 ${str(value)}` : '取消了免打扰结束时间'
     case 'backfillStart': return `把历史数据回填起点改为 ${str(value) || '默认'}`
