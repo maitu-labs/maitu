@@ -32,7 +32,7 @@ export function useScreenerLiveFeed(rows: readonly { kind: string; code: string 
 }
 
 const digits = (kind: string) => (kind === 'fund' ? 3 : 2)
-const NOT_SUBSCRIBED = '超出当前页的实时订阅上限（每页前 25 只）：把每页条数调回 25，或翻到这一行所在的页'
+const NOT_SUBSCRIBED = '超出当前页的实时订阅上限（开了行情引擎时每页前 25 只，没开时前 12 只）：翻到这一行所在的页，或把每页条数调回 25'
 
 /** 现价（跳价闪烁）。data-live-price 是数值、data-live-sec 是哪只证券（kind:code），供全站价格一致性检查（方案 7.2）。 */
 export function LivePrice({ kind, code, subscribed }: { kind: string; code: string; subscribed: boolean }) {
