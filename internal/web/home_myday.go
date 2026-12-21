@@ -113,6 +113,8 @@ type mydayCache struct {
 	// volFP 记下休市时段（收盘后、休市日、开盘前）每只证券的放量倍数；同一交易日的倍数变了说明数值随时钟漂移，
 	// 数据健康“数值一致性”据此报警。
 	volFP mydayVolumePrint
+	// sims：持仓页盘中接口（v7 W6，holdings_live.go）按账户缓存的回放结果，委托有变化或换日时重算。
+	sims map[int64]simLiveBase
 }
 
 // mydayVolumePrint：同一个已收盘交易日的放量倍数指纹。
@@ -133,6 +135,7 @@ type volumeDrift struct {
 func (c *mydayCache) invalidateBase(string) {
 	c.mu.Lock()
 	c.base, c.baseDay, c.resp = nil, "", nil
+	c.sims = nil // 新日线写入后持仓的收盘价变了
 	c.mu.Unlock()
 }
 

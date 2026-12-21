@@ -1,11 +1,15 @@
 package web
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/sim"
+	"market-thermometer/internal/store"
 )
 
 // v7 W6：持仓估值价的取法与护栏（方案 7.1 下表第 2 条：正常、缺报价、10 倍价进待核、上市第 2 天涨 80% 不拦）。
@@ -72,5 +76,174 @@ func TestHoldingRefClose(t *testing.T) {
 	}
 	if got := (mydayBase{}).refClose(now); got != 0 {
 		t.Fatalf("empty base ref = %v", got)
+	}
+}
+
+// 方案 7.1 下表第 3 条：现在下单的成交日。撮合条件是“提交日 < 撮合日”，不分盘中盘后。
+func TestNextMatchDate(t *testing.T) {
+	closed := map[string]bool{"2026-10-01": true, "2026-10-02": true, "2026-10-05": true, "2026-10-06": true, "2026-10-07": true}
+	isOpen := func(date string) bool {
+		d, _ := time.Parse(time.DateOnly, date)
+		return d.Weekday() != time.Saturday && d.Weekday() != time.Sunday && !closed[date]
+	}
+	at := func(s string) time.Time {
+		t, err := time.ParseInLocation("2006-01-02 15:04", s, ds.Shanghai)
+		if err != nil {
+			panic(err)
+		}
+		return t
+	}
+	for _, c := range []struct{ now, want string }{
+		{"2026-12-18 10:00", "2026-12-21"}, // 周五盘中 → 下周一
+		{"2026-12-18 16:00", "2026-12-21"}, // 周五收盘后 → 同样是下周一
+		{"2026-12-19 10:00", "2026-12-21"}, // 周六
+		{"2026-12-21 09:00", "2026-12-22"}, // 周一盘前 → 周二（当天提交、次日收盘成交）
+		{"2026-09-30 14:00", "2026-10-08"}, // 国庆前最后一个交易日 → 节后第一天
+		{"2026-12-18 23:30", "2026-12-21"}, // 北京时间仍是周五
+	} {
+		if got := nextMatchDate(at(c.now), isOpen); got != c.want {
+			t.Errorf("nextMatchDate(%s) = %s, want %s", c.now, got, c.want)
+		}
+	}
+	// UTC 时间换到北京时间再算：UTC 周五 17:00 是北京时间周六 01:00
+	if got := nextMatchDate(time.Date(2026, 12, 18, 17, 0, 0, 0, time.UTC), isOpen); got != "2026-12-21" {
+		t.Errorf("UTC input = %s", got)
+	}
+}
+
+// liveClock 返回 fixture 最后一个收盘日之后的第一个交易日（工作日且不在内置休市表里）的 hh:mm（北京时间）。
+func liveClock(days []string, hh, mm int) time.Time {
+	d, _ := time.ParseInLocation(time.DateOnly, days[len(days)-1], ds.Shanghai)
+	for {
+		d = d.AddDate(0, 0, 1)
+		if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday && !store.IsBuiltInClosure(d.Format(time.DateOnly)) {
+			return time.Date(d.Year(), d.Month(), d.Day(), hh, mm, 0, 0, ds.Shanghai)
+		}
+	}
+}
+
+func (f *holdingsFixture) live(t *testing.T) map[string]any {
+	t.Helper()
+	h := f.srv.Handler()
+	return getJSON(t, h, testAdminCookies(t, h), fmt.Sprintf("/api/sim/accounts/%d/live", f.account)).(map[string]any)
+}
+
+func liveRowsByCode(resp map[string]any) map[string]map[string]any {
+	return mydayRowsByCode(resp)
+}
+
+// 方案 7.1 下表第 2 条：盘中估值——正常一只、10 倍价一只（进 suspect，合计不含它）；缺报价一只（missing，合计不含它）。
+func TestSimLiveDuringSession(t *testing.T) {
+	f := newHoldingsFixture(t)
+	view, err := job.PreviewSim(t.Context(), f.st, f.srv.hub, market.CN, f.account, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost := map[string]float64{}
+	for _, p := range view.State.Positions {
+		cost[p.Code] = p.Cost
+	}
+	days := recentWeekdays(time.Now(), 3)
+	now := liveClock(days, 10, 0)
+	f.srv.now = func() time.Time { return now }
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00", Date: now.Format(time.DateOnly), Trading: true}
+	f.quotes["510300"] = LiveQuote{Price: 41, PreClose: 40.5, Time: "2026-12-21 10:00:00", Date: now.Format(time.DateOnly), Trading: true}
+
+	resp := f.live(t)
+	if resp["estimated"] != true || resp["phase"] != "open" || resp["missing"] != float64(0) || resp["closeDate"] != days[2] {
+		t.Fatalf("live = %v", resp)
+	}
+	if sus := resp["suspect"].([]any); len(sus) != 1 || sus[0] != "510300" {
+		t.Fatalf("suspect = %v", resp["suspect"])
+	}
+	wantNum(t, "cash", resp["cash"], view.State.Cash)
+	wantNum(t, "value", resp["value"], 10500)
+	wantNum(t, "dayPnL", resp["dayPnL"], 1000*(10.5-10.2))
+	wantNum(t, "dayPnLPct", resp["dayPnLPct"], 1000*(10.5-10.2)/10200)
+	wantNum(t, "equity", resp["equity"], view.State.Cash+10500)
+	wantNum(t, "pnl", resp["pnl"], 10500-cost["600000"])
+	wantNum(t, "pnlPct", resp["pnlPct"], (10500-cost["600000"])/cost["600000"])
+	if want := nextMatchDate(now, func(d string) bool { return f.srv.cnTradingDay(t.Context(), d) }); resp["nextMatchDate"] != want || want <= now.Format(time.DateOnly) {
+		t.Fatalf("nextMatchDate = %v, want %v", resp["nextMatchDate"], want)
+	}
+	rows := liveRowsByCode(resp)
+	mt, etf := rows["600000"], rows["510300"]
+	if mt["quoted"] != true || mt["name"] != "浦发银行" || mt["quoteTime"] != "2026-12-21 10:00:00" {
+		t.Fatalf("600000 row = %v", mt)
+	}
+	wantNum(t, "600000 price", mt["price"], 10.5)
+	wantNum(t, "600000 pct", mt["pct"], 10.5/10.2-1)
+	wantNum(t, "600000 value", mt["value"], 10500)
+	wantNum(t, "600000 dayPnL", mt["dayPnL"], 300)
+	wantNum(t, "600000 sellable", mt["sellable"], 1000)
+	wantNum(t, "600000 close", mt["close"], 10.2)
+	if etf["quoted"] != false || etf["suspect"] != true || etf["price"] != nil || etf["value"] != nil || etf["dayPnL"] != nil {
+		t.Fatalf("suspect row must have no amounts: %v", etf)
+	}
+	wantNum(t, "510300 sellable", etf["sellable"], 10000)
+
+	// 一只取不到报价：missing=1，合计只含取到的部分
+	delete(f.quotes, "510300")
+	resp = f.live(t)
+	if resp["missing"] != float64(1) || len(resp["suspect"].([]any)) != 0 {
+		t.Fatalf("missing = %v", resp)
+	}
+	wantNum(t, "value with one missing", resp["value"], 10500)
+	if etf := liveRowsByCode(resp)["510300"]; etf["quoted"] != false || etf["suspect"] != nil || etf["value"] != nil {
+		t.Fatalf("missing row = %v", etf)
+	}
+
+	// 一只都取不到：合计不出数，写明原因
+	delete(f.quotes, "600000")
+	resp = f.live(t)
+	if resp["equity"] != nil || resp["value"] != nil || resp["missing"] != float64(2) || resp["note"] == nil {
+		t.Fatalf("no quotes = %v", resp)
+	}
+}
+
+// 收盘后：estimated=false，不给金额，可卖数量与成交日照给；待成交的卖单从可卖里扣掉（与 sim.Checkers 同口径）。
+func TestSimLiveAfterCloseAndSellable(t *testing.T) {
+	f := newHoldingsFixture(t)
+	days := recentWeekdays(time.Now(), 3)
+	now := liveClock(days, 16, 0)
+	f.srv.now = func() time.Time { return now }
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 15:00:00", Date: now.Format(time.DateOnly)}
+	resp := f.live(t)
+	if resp["estimated"] != false || resp["phase"] != "closed" || resp["equity"] != nil || resp["value"] != nil || resp["dayPnL"] != nil {
+		t.Fatalf("after close = %v", resp)
+	}
+	if resp["nextMatchDate"] == "" || resp["nextMatchDate"].(string) <= now.Format(time.DateOnly) {
+		t.Fatalf("nextMatchDate = %v", resp["nextMatchDate"])
+	}
+	mt := liveRowsByCode(resp)["600000"]
+	if mt["price"] != nil || mt["quoted"] != false || mt["closeDate"] != days[2] {
+		t.Fatalf("after close row = %v", mt)
+	}
+	wantNum(t, "sellable", mt["sellable"], 1000)
+
+	if _, err := f.st.InsertSimOrders(t.Context(), f.account, []sim.Order{
+		{Code: "600000", Kind: ds.KindStock, Side: sim.Sell, Qty: 400, PlacedDate: now.Format(time.DateOnly), Source: "manual"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	mt = liveRowsByCode(f.live(t))["600000"]
+	wantNum(t, "sellable after a pending sell", mt["sellable"], 600)
+	wantNum(t, "qty unchanged", mt["qty"], 1000)
+}
+
+// 休市日（周六）同样不估算。
+func TestSimLiveHoliday(t *testing.T) {
+	f := newHoldingsFixture(t)
+	days := recentWeekdays(time.Now(), 3)
+	d, _ := time.ParseInLocation(time.DateOnly, days[2], ds.Shanghai)
+	for d.Weekday() != time.Saturday {
+		d = d.AddDate(0, 0, 1)
+	}
+	now := time.Date(d.Year(), d.Month(), d.Day(), 10, 0, 0, 0, ds.Shanghai)
+	f.srv.now = func() time.Time { return now }
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2}
+	resp := f.live(t)
+	if resp["estimated"] != false || resp["phase"] != "holiday" || resp["equity"] != nil {
+		t.Fatalf("holiday = %v", resp)
 	}
 }

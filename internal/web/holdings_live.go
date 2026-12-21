@@ -1,11 +1,19 @@
 package web
 
 import (
+	"context"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/quote"
+	"market-thermometer/internal/sim"
+	"market-thermometer/internal/store"
 )
 
 // v7 W6（方案 5.1、D2）：持仓估值的共享算法。今日页“我的今天”的持仓盈亏和持仓页的盘中估值调同一份，
@@ -73,4 +81,230 @@ func (m holdingMark) amounts(qty float64) (value, dayPnL, prevValue float64, ok 
 		return 0, 0, 0, false
 	}
 	return qty * m.Price, qty * (m.Price - m.PreClose), qty * m.PreClose, true
+}
+
+// ---- GET /api/sim/accounts/{id}/live：持仓页盘中估值（方案 5.1）----
+//
+// 只读：账户用 job.PreviewSim 在内存里回放（不写撮合结果），不改 GET /api/sim/accounts/{id}、撮合、净值与风控。
+// 交易时段（即将开盘、交易中、午间休市、收盘竞价）按实时价估市值、今日盈亏和总资产（estimated=true）；
+// 其余时段 estimated=false，金额字段为空，页面照旧显示收盘口径。可卖数量与下一个成交日任何时段都给。
+
+type holdingsLiveRow struct {
+	Code string  `json:"code"`
+	Kind string  `json:"kind"`
+	Name string  `json:"name"`
+	Qty  float64 `json:"qty"`
+	// Sellable：现在能提交卖出的数量 = 持仓 − 这只证券待成交的卖出（与提交时 sim.Checkers 同口径）。
+	// 回放只到昨天，当日买入要到下一个交易日收盘才成交，所以 T+1 锁定的数量恒为 0。
+	Sellable  float64  `json:"sellable"`
+	Close     float64  `json:"close"`     // 本地最近收盘（收盘口径的现价）
+	CloseDate string   `json:"closeDate"` // 这个收盘价的日期
+	Price     *float64 `json:"price"`     // 实时价；没取到或待核时为空
+	PreClose  *float64 `json:"preClose"`
+	Pct       *float64 `json:"pct"`    // 今日涨跌（小数）
+	Value     *float64 `json:"value"`  // 按实时价的市值
+	DayPnL    *float64 `json:"dayPnL"` // 数量 ×（现价 − 昨收）
+	PnL       *float64 `json:"pnl"`    // 按实时价的浮动盈亏 = 市值 − 成本
+	PnLPct    *float64 `json:"pnlPct"`
+	Quoted    bool     `json:"quoted"`
+	Suspect   bool     `json:"suspect,omitempty"` // 报价待核（护栏拦下），按 quoted=false 处理
+	QuoteTime string   `json:"quoteTime,omitempty"`
+}
+
+type holdingsLiveResponse struct {
+	AsOf       string `json:"asOf"`
+	Phase      string `json:"phase"` // 与 GET /api/market/status 同一套：holiday|pre|auction|preopen|open|lunch|closing|closed
+	PhaseLabel string `json:"phaseLabel"`
+	// Estimated：交易时段为 true，下面的金额按实时价估算；为 false 时金额为空，页面显示收盘口径。
+	Estimated bool              `json:"estimated"`
+	Cash      float64           `json:"cash"`
+	Equity    *float64          `json:"equity"` // 现金 + 已取到报价的持仓按实时价的市值
+	Value     *float64          `json:"value"`
+	DayPnL    *float64          `json:"dayPnL"`
+	DayPnLPct *float64          `json:"dayPnLPct"` // 今日盈亏 ÷ 这些持仓按昨收的市值
+	PnL       *float64          `json:"pnl"`
+	PnLPct    *float64          `json:"pnlPct"`
+	Rows      []holdingsLiveRow `json:"rows"`
+	Missing   int               `json:"missing"` // 取不到报价的持仓数（合计不含它们）
+	Suspect   []string          `json:"suspect"` // 被护栏拦下的代码（合计不含它们）
+	CloseDate string            `json:"closeDate"`
+	// NextMatchDate：现在提交的委托在哪一天按收盘价成交（今天之后的第一个交易日，按交易日历）。
+	NextMatchDate string `json:"nextMatchDate"`
+	Note          string `json:"note,omitempty"`
+}
+
+// simLiveBase 是一个账户回放结果的缓存：委托指纹或日期变了就重算。
+type simLiveBase struct {
+	fp   string
+	day  string
+	at   time.Time
+	view *job.SimView
+}
+
+// simLiveMaxAge：同一组委托的回放结果最多复用这么久（每日同步写入新日线时整组作废，见 invalidateBase）。
+const simLiveMaxAge = 2 * time.Minute
+
+// estimatedPhases：按实时价估算的时段。集合竞价（09:15–09:25）的价格还在变、可撤单，不算；09:25 撮合后到收盘算。
+var estimatedPhases = map[string]bool{"preopen": true, "open": true, "lunch": true, "closing": true}
+
+// simOrdersPrint 是一个账户全部委托的指纹（编号、状态、数量），任何提交、撤单、撮合都会改变它。
+func simOrdersPrint(orders []sim.Order) string {
+	var b strings.Builder
+	for _, o := range orders {
+		fmt.Fprintf(&b, "%d:%s:%g;", o.ID, o.Status, o.Qty)
+	}
+	return b.String()
+}
+
+// simLiveView 回放账户（只读），同一组委托在 simLiveMaxAge 内复用。
+func (s *Server) simLiveView(ctx context.Context, id int64, now time.Time) (*job.SimView, error) {
+	orders, err := s.store.SimOrders(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	fp := simOrdersPrint(orders)
+	day := now.In(ds.Shanghai).Format(time.DateOnly)
+	c := &s.home.myday
+	c.mu.Lock()
+	if b, ok := c.sims[id]; ok && b.fp == fp && b.day == day && now.Sub(b.at) < simLiveMaxAge {
+		c.mu.Unlock()
+		return b.view, nil
+	}
+	c.mu.Unlock()
+	v, err := job.PreviewSim(ctx, s.store, s.hub, market.CN, id, now)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	if c.sims == nil {
+		c.sims = map[int64]simLiveBase{}
+	}
+	c.sims[id] = simLiveBase{fp: fp, day: day, at: now, view: v}
+	c.mu.Unlock()
+	return v, nil
+}
+
+// cnTradingDay 判断某天是不是 A 股交易日（周末一律不是；日历读失败按工作日处理，与顶栏市场状态一致）。
+func (s *Server) cnTradingDay(ctx context.Context, date string) bool {
+	d, err := time.Parse(time.DateOnly, date)
+	if err != nil || d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+		return false
+	}
+	open, err := s.store.IsTradingDay(ctx, date)
+	return open || err != nil
+}
+
+// nextMatchDate 返回现在提交的模拟委托的成交日：严格晚于今天（北京时间）的第一个交易日。
+// 撮合条件是“提交日 < 撮合日”，所以不分盘中盘后：周五 10:00 和 16:00 提交都在下周一（若是交易日）收盘成交。
+func nextMatchDate(now time.Time, isOpen func(date string) bool) string {
+	d := now.In(ds.Shanghai)
+	for range 40 {
+		d = d.AddDate(0, 0, 1)
+		if date := d.Format(time.DateOnly); isOpen(date) {
+			return date
+		}
+	}
+	return ""
+}
+
+// simLive GET /api/sim/accounts/{id}/live
+func (s *Server) simLive(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeErr(w, http.StatusNotFound, "账户不存在")
+		return
+	}
+	resp, err := s.loadSimLive(r.Context(), id)
+	if s.simErr(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveResponse, error) {
+	now := s.now()
+	local := now.In(ds.Shanghai)
+	v, err := s.simLiveView(ctx, id, now)
+	if err != nil {
+		return nil, err
+	}
+	isOpen := func(date string) bool { return s.cnTradingDay(ctx, date) }
+	st := marketPhase(now, isOpen(local.Format(time.DateOnly)))
+	resp := &holdingsLiveResponse{
+		AsOf: local.Format(time.RFC3339), Phase: st.Phase, PhaseLabel: st.Label, Estimated: estimatedPhases[st.Phase],
+		Cash: v.State.Cash, Rows: []holdingsLiveRow{}, Suspect: []string{}, NextMatchDate: nextMatchDate(now, isOpen),
+	}
+	pendingSell := map[string]float64{}
+	for _, o := range v.Orders {
+		if o.Status == sim.StatusPending && o.Side == sim.Sell {
+			pendingSell[o.Code] += o.Qty
+		}
+	}
+	var secs []store.Security
+	for _, p := range v.State.Positions {
+		if p.Qty <= 0 {
+			continue
+		}
+		resp.Rows = append(resp.Rows, holdingsLiveRow{Code: p.Code, Kind: p.Kind, Name: v.Names[p.Code], Qty: p.Qty,
+			Sellable: math.Max(0, p.Qty-pendingSell[p.Code]), Close: p.Price, CloseDate: p.PriceDate})
+		secs = append(secs, store.Security{Kind: p.Kind, Code: p.Code})
+		if p.PriceDate > resp.CloseDate {
+			resp.CloseDate = p.PriceDate
+		}
+	}
+	if !resp.Estimated {
+		return resp, nil
+	}
+	quotes, qerr := s.liveQuotesFor(ctx, secs)
+	var snap *job.HomeMarketSnapshot
+	if st := s.home.market.Status(); st.Snapshot != nil {
+		snap = st.Snapshot
+	}
+	cost := map[string]float64{}
+	for _, p := range v.State.Positions {
+		cost[p.Code] = p.Cost
+	}
+	var value, dayPnL, prevValue, pnl, costSum float64
+	quotedRows := 0
+	for i := range resp.Rows {
+		row := &resp.Rows[i]
+		q, quoted := quotes[row.Kind+":"+row.Code]
+		mark := markHolding(q, quoted, snap, row.Code, holdingRefClose(row.Close, row.CloseDate, now))
+		if mark.Suspect {
+			row.Suspect = true
+			resp.Suspect = append(resp.Suspect, row.Code)
+			continue
+		}
+		val, d, pv, ok := mark.amounts(row.Qty)
+		if !ok {
+			resp.Missing++
+			continue
+		}
+		c := cost[row.Code]
+		row.Quoted, row.QuoteTime = true, mark.Time
+		row.Price, row.PreClose, row.Pct = floatPtr(mark.Price), floatPtr(mark.PreClose), floatPtr(mark.Price/mark.PreClose-1)
+		row.Value, row.DayPnL, row.PnL = floatPtr(val), floatPtr(d), floatPtr(val-c)
+		if c > 0 {
+			row.PnLPct = floatPtr((val - c) / c)
+		}
+		value, dayPnL, prevValue, pnl, costSum = value+val, dayPnL+d, prevValue+pv, pnl+val-c, costSum+c
+		quotedRows++
+	}
+	if len(resp.Rows) > 0 && quotedRows == 0 {
+		// 一只都没取到：合计不出数（不把“现金 + 0”当成总资产）
+		resp.Note = "实时报价暂时取不到，金额按收盘口径显示"
+		if qerr != nil {
+			resp.Note = "实时报价暂时取不到（" + qerr.Error() + "），金额按收盘口径显示"
+		}
+		return resp, nil
+	}
+	resp.Value, resp.DayPnL, resp.PnL = floatPtr(value), floatPtr(dayPnL), floatPtr(pnl)
+	resp.Equity = floatPtr(v.State.Cash + value)
+	if prevValue > 0 {
+		resp.DayPnLPct = floatPtr(dayPnL / prevValue)
+	}
+	if costSum > 0 {
+		resp.PnLPct = floatPtr(pnl / costSum)
+	}
+	return resp, nil
 }
