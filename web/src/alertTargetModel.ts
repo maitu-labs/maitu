@@ -53,9 +53,14 @@ export function priceText(kind: AlertKind, price: number): string {
   return price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 }
 
-/** “现价”，非交易时段写“收盘”。 */
+/**
+ * “现价”；非交易时段写“收盘”。午休（11:30–13:00）行情也标成非交易，但价格是上午收市价，写“午休”，不冒充收盘价。
+ */
 export function priceLabel(quote: AlertQuote): string {
-  return quote.trading === false ? '收盘' : '现价'
+  if (quote.trading !== false) return '现价'
+  const m = /(\d{2}):(\d{2})(?::\d{2})?$/.exec(quote.time ?? '')
+  const hm = m ? Number(m[1]) * 100 + Number(m[2]) : -1
+  return hm >= 1130 && hm < 1300 ? '午休' : '收盘'
 }
 
 /** 弹窗顶部的“现价 1,519.00（+0.17%）”；非交易时段写“收盘”。 */
@@ -89,7 +94,7 @@ export function triggerDistance(rule: { kind: AlertKind; metric: string; op: Ale
   }
   if (rule.metric === 'change_pct') {
     if (quote.changePct == null || !Number.isFinite(quote.changePct)) return null
-    const current = `${quote.trading === false ? '收盘涨跌' : '现涨跌'} ${signedPct(quote.changePct)}`
+    const current = `${priceLabel(quote) === '现价' ? '现涨跌' : `${priceLabel(quote)}涨跌`} ${signedPct(quote.changePct)}`
     const gap = rule.threshold - quote.changePct
     const passed = rule.op === 'gte' ? gap <= 0 : gap >= 0
     if (passed) return { current, distance: '已在阈值另一侧', state: 'passed' }

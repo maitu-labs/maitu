@@ -87,3 +87,11 @@ test('stream outage marks the dialog price with the time it stopped', () => {
   assert.equal(stalledNote('reconnecting', '2026-12-21 10:41:07'), '推送中断，价格停在 10:41:07')
   assert.equal(stalledNote('offline', undefined), '推送中断，正在重连')
 })
+
+test('lunch break reads as 午休, not 收盘', () => {
+  assert.equal(quoteText('stock', { price: 12.22, changePct: 0.25, trading: false, time: '2026-12-21 11:30:00' }), '午休 12.22（+0.25%）')
+  assert.equal(quoteText('stock', { price: 12.22, changePct: 0.25, trading: false, time: '2026-12-21 15:00:03' }), '收盘 12.22（+0.25%）')
+  assert.equal(quoteText('stock', { price: 12.22, changePct: 0.25, trading: false }), '收盘 12.22（+0.25%）')
+  const pct = { kind: 'stock', metric: 'change_pct', op: 'gte', threshold: 5 }
+  assert.equal(triggerDistance(pct, { price: 10, changePct: 1.2, trading: false, time: '2026-12-21 12:10:00' }).current, '午休涨跌 +1.20%')
+})

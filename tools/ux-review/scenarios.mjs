@@ -1932,20 +1932,25 @@ SCENARIOS.push({
       const market = await h.find(['[data-calendar-range] button:has-text("全市场")'], { timeout: 3000 })
       if (market) { await h.click(market, '日历切到全市场'); cal = await h.find(['[data-ux-block="calendar-events"] a[data-sec]'], { timeout: 8000 }) }
     }
+    await h.shot('calendar')
     await hop('日历表里的证券 → 看盘', cal, (x) => x.startsWith('#/watch'))
     // 2. 估值雷达：表里的指数名称；气泡点击另外截图人工确认（canvas 上的点不好定位）。
     await h.goto('#/research/valuation')
     const radar = await h.find(['[data-ux-block="valuation-radar"] tbody a[data-sec]'], { timeout: 15000, scroll: true })
     const etf = await h.page.locator('[data-ux-block="valuation-radar"] [data-jump="radar-etf"] a[href]').count().catch(() => 0)
     h.record(etf > 0 ? 'pass' : 'info', '有对应 ETF 的指数多一个链接', `${etf} 个`)
+    if (radar) await h.shot('valuation-radar', { locator: h.page.locator('[data-ux-block="valuation-radar"]').first() })
     await hop('估值雷达的指数 → 该指数看盘', radar, (x) => x.startsWith('#/watch') && x.includes('index'))
     // 3. 看盘页行业标签
     const watch = await h.apiJSON('/api/stocks/watch')
     const stock = (Array.isArray(watch) ? watch : []).find((w) => w.kind === 'stock')?.code ?? '600519'
     await h.goto(`#/watch/stock/${stock}`)
     await hop('看盘页行业标签 → 云图并定位该股', await h.find(['a[data-jump="board-tag"]'], { timeout: 10000 }), (x) => x.startsWith('#/cloud') && x.includes(`code=${stock}`))
+    await h.page.waitForTimeout(2500)
+    await h.shot('cloud-located')
     // 4、5. 信号表现：一条我的策略、一个选股方案
     await h.goto('#/strategy/signals')
+    await h.shot('signals', { fullPage: true })
     await hop('信号表现里一条策略 → 编辑页', await h.find(['tr[data-row^="strategy"] a[data-jump="signal-row"]', '[data-ux-block="signal-table"] tr:has(a[href*="strategy/edit"]) a[data-jump="signal-row"]'], { timeout: 10000 }), (x) => x.startsWith('#/strategy/edit'))
     await h.goto('#/strategy/signals')
     const preset = await h.find(['[data-ux-block="signal-table"] a[data-jump="signal-row"][href="#/screener"]'], { timeout: 10000 })
@@ -1953,6 +1958,7 @@ SCENARIOS.push({
     if (landed) {
       const on = await h.find(['[data-ux-block="preset"][data-on]'], { timeout: 8000 })
       h.record(on ? 'pass' : 'fail', '选股页选中了该方案', on ? await on.getAttribute('data-preset') : '没有选中的方案')
+      await h.shot('screener-preset')
     }
     // 6. 告警触发记录
     await h.goto('#/today')

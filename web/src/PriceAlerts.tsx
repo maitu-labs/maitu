@@ -120,7 +120,7 @@ function useRuleQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> {
     for (const t of cn) {
       const q = res[t.code]
       // 这个接口的 changePct 是比率，换成百分数。
-      if (q && q.price > 0) next[`${t.kind}:${t.code}`] = { price: q.price, changePct: q.changePct * 100, trading: q.trading }
+      if (q && q.price > 0) next[`${t.kind}:${t.code}`] = { price: q.price, changePct: q.changePct * 100, trading: q.trading, time: q.time }
     }
     setQuotes(next)
   }, cn.length ? 30_000 : null, { immediate: true, key })
