@@ -4,7 +4,7 @@ import { pageHref } from './navigationModel.ts'
 import { quoteHash } from './quoteTargets.ts'
 import { newsCodeKind } from './newsLogic.ts'
 
-export type AlertKind = 'stock' | 'fund' | 'crypto'
+export type AlertKind = 'stock' | 'fund' | 'crypto' | 'us'
 export type AlertOp = 'gte' | 'lte'
 /**
  * 一只告警标的的现价：price 为最新价，changePct 为今日（加密为 24 小时）涨跌幅（百分数，1.2 表示 +1.2%）。
@@ -15,9 +15,10 @@ export type AlertQuote = { price: number; changePct: number | null; trading?: bo
 /** 设告警弹窗的快捷预设（方案 5.4 节，只有这 5 个）：相对现价的百分比。正数设“上穿或达到”，负数设“下穿或达到”。 */
 export const PRICE_PRESETS = [3, 5, -3, -5, -8] as const
 
-/** 价格的小数位：A 股 2 位，场内 ETF 3 位，加密按量级（大币 2 位，小币到 8 位）。 */
+/** 价格的小数位：A 股 2 位，场内 ETF 3 位，美股 1 美元以上 2 位、以下 4 位，加密按量级（大币 2 位，小币到 8 位）。 */
 export function priceDigits(kind: AlertKind, price: number): number {
   if (kind === 'stock') return 2
+  if (kind === 'us') return Math.abs(price) >= 1 ? 2 : 4
   if (kind === 'fund') return 3
   const p = Math.abs(price)
   if (p >= 1000) return 2
@@ -108,10 +109,11 @@ export function triggerDistance(rule: { kind: AlertKind; metric: string; op: Ale
   return null
 }
 
-/** 告警标的的站内地址：A 股、场内 ETF 去看盘页，加密去加密行情页。代码不合法时返回空串（不渲染成链接）。 */
+/** 告警标的的站内地址：A 股、场内 ETF 去看盘页，加密去加密行情页，美股去美股页（v8-G4）。代码不合法时返回空串（不渲染成链接）。 */
 export function alertTargetHref(kind: string, code: string): string {
   if ((kind === 'stock' || kind === 'fund') && /^\d{6}$/.test(code)) return quoteHash({ kind, code })
   if (kind === 'crypto' && /^[A-Z0-9]{2,30}$/.test(code)) return pageHref('crypto', { symbol: code })
+  if (kind === 'us' && US_CODE.test(code)) return pageHref('us', { code }) // 与 pages/us/usPageRoute.usPageHref 同一写法
   return ''
 }
 
@@ -132,4 +134,36 @@ export function stalledNote(status: string, time: string | undefined): string {
   if (status !== 'reconnecting' && status !== 'offline') return ''
   const m = /(\d{2}:\d{2}:\d{2})/.exec(time ?? '')
   return m ? `推送中断，价格停在 ${m[1]}` : '推送中断，正在重连'
+}
+
+// ---------- v8-G4：美股价格告警（方案 4.8） ----------
+
+/** 美股代码（与服务端 store.IsIntlSymbol 同口径）：大写字母打头，最多 10 位字母数字，可带一个点号类股后缀。 */
+const US_CODE = /^[A-Z][A-Z0-9]{0,9}(\.[A-Z0-9]{1,4})?$/
+
+/** 设美股告警时弹窗里常驻的一句：只在美股常规时段监控（夏令时、节假日、提前收盘由服务端按美股日历判断）。 */
+export const US_SESSION_NOTE = '仅美股常规时段监控（北京 22:30–05:00，夏令时 21:30–04:00）'
+
+/** 某类标的能设的告警指标：美股本轮只有价格和当日涨跌幅（RSI 等日线指标、PE 分位不支持）；PE 分位只有 A 股股票有。 */
+export function alertMetricsFor(kind: AlertKind): readonly ('price' | 'change_pct' | 'pe_pct' | 'rsi14')[] {
+  if (kind === 'us') return ['price', 'change_pct']
+  if (kind === 'stock') return ['price', 'change_pct', 'pe_pct', 'rsi14']
+  return ['price', 'change_pct', 'rsi14']
+}
+
+/**
+ * 美股报价 → 告警用的现价。USQuote.pct 本来就是百分数，不再乘 100；没有昨收时涨跌幅算不出。
+ * 不在常规时段（session 不是 regular）时写“收盘”。不传 time：priceLabel 按 A 股午休钟点判断“午休”，美股不适用。
+ */
+export function usAlertQuote(q: { price: number; prevClose?: number; pct: number; session?: string } | null | undefined): AlertQuote | undefined {
+  if (!q || !(q.price > 0)) return undefined
+  return { price: q.price, changePct: q.prevClose && q.prevClose > 0 && Number.isFinite(q.pct) ? q.pct : null, trading: q.session === 'regular' }
+}
+
+/**
+ * 规则表里美股规则的监控状态一行（/api/alerts/us-watch）：已暂停、取不到报价写警示色；休市、今晚尚未收到实时报价写灰色；监控中不另写（行上已有“仅常规时段”）。
+ */
+export function usWatchLine(item: { state: string; message: string } | undefined): { text: string; tone: 'warn' | 'muted' } | null {
+  if (!item || !item.message || item.state === 'watching') return null
+  return { text: item.message, tone: item.state === 'paused' || item.state === 'stale' ? 'warn' : 'muted' }
 }

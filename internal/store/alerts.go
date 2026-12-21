@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,6 +69,14 @@ func (a *PriceAlert) Validate() error {
 	case "crypto":
 		if !alertCode.MatchString(a.Code) {
 			return fmt.Errorf("无效的加密交易对")
+		}
+	case "us": // v8-G4：美股代码沿用美股页的写法（大写字母打头，可带点号类股后缀；BRK-B、BRK/B 统一成 BRK.B）
+		a.Code = strings.NewReplacer("-", ".", "/", ".").Replace(a.Code)
+		if !IsIntlSymbol(a.Code) {
+			return fmt.Errorf("无效的美股代码")
+		}
+		if a.Metric != "price" && a.Metric != "change_pct" {
+			return fmt.Errorf("美股告警只支持价格和当日涨跌幅")
 		}
 	default:
 		return fmt.Errorf("无效的标的类别")
@@ -158,6 +167,22 @@ func (s *Store) DeletePriceAlert(ctx context.Context, id int64) error {
 }
 
 func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float64, observed, now time.Time) (*PriceAlertLog, error) {
+	return s.ObservePriceAlertWith(ctx, a, value, observed, now, AlertObserveExtra{})
+}
+
+// AlertObserveExtra 是一次取值的补充（v8-G4，美股用）。A 股与加密不传，判断与文案都和原来逐字相同。
+//   - PricePrefix 写在价格前（美股个股、ETF 为 $，指数是点数不写）；Note 接在文案末尾（美东与北京两个时间、延迟与报价时间说明）。
+//   - DayStart 是本次常规时段的开盘时刻：“当日涨跌幅”每天从 0 重新算，上一次取值早于它时把上一次按 0 处理——
+//     否则第一天收在 −6%、第二天开盘直接 −7% 时，“上一次”已经满足条件，不算穿越，整天都不会再推送。
+//     从没取过值的规则仍是“首次取值只建基线”；冷却时间照常生效；价格类规则不受影响。
+type AlertObserveExtra struct {
+	PricePrefix string
+	Note        string
+	DayStart    time.Time
+}
+
+// ObservePriceAlertWith 同 ObservePriceAlert，按 extra 补充文案、重置当日涨跌幅的基线。
+func (s *Store) ObservePriceAlertWith(ctx context.Context, a PriceAlert, value float64, observed, now time.Time, extra AlertObserveExtra) (*PriceAlertLog, error) {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil, nil
 	}
@@ -168,10 +193,10 @@ func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float
 	defer tx.Rollback()
 	var last sql.NullFloat64
 	var cooldown int
-	var triggered int64
-	err = tx.QueryRowContext(ctx, `SELECT last_value, last_triggered_at, cooldown_min, name, note FROM price_alert
+	var triggered, lastObserved int64
+	err = tx.QueryRowContext(ctx, `SELECT last_value, last_observed_at, last_triggered_at, cooldown_min, name, note FROM price_alert
 		WHERE id=? AND kind=? AND code=? AND metric=? AND op=? AND threshold=? AND enabled=1 AND last_observed_at<?`,
-		a.ID, a.Kind, a.Code, a.Metric, a.Op, a.Threshold, observed.UnixMilli()).Scan(&last, &triggered, &cooldown, &a.Name, &a.Note)
+		a.ID, a.Kind, a.Code, a.Metric, a.Op, a.Threshold, observed.UnixMilli()).Scan(&last, &lastObserved, &triggered, &cooldown, &a.Name, &a.Note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -184,10 +209,13 @@ func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float
 		}
 		return v <= a.Threshold
 	}
+	if a.Metric == "change_pct" && last.Valid && !extra.DayStart.IsZero() && lastObserved < extra.DayStart.UnixMilli() {
+		last.Float64 = 0 // v8-G4：新的一个常规时段，当日涨跌幅从 0 起算
+	}
 	var entry *PriceAlertLog
 	if last.Valid && !compare(last.Float64) && compare(value) && now.UnixMilli()-triggered >= int64(cooldown)*time.Minute.Milliseconds() {
 		triggered = now.UnixMilli()
-		message := fmt.Sprintf("%s %s，%s %g（阈值 %g）", a.Code, a.Name, alertMetricLabel(a.Metric), value, a.Threshold)
+		message := priceAlertMessage(a, value, extra)
 		entry = &PriceAlertLog{AlertID: a.ID, Kind: a.Kind, Code: a.Code, Name: a.Name, Metric: a.Metric,
 			Value: value, Message: message, TriggeredAt: triggered}
 		if err := tx.QueryRowContext(ctx, `INSERT INTO price_alert_log(alert_id,kind,code,name,metric,value,message,triggered_at)
@@ -199,6 +227,28 @@ func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float
 		return nil, err
 	}
 	return entry, tx.Commit()
+}
+
+func priceAlertMessage(a PriceAlert, value float64, extra AlertObserveExtra) string {
+	if a.Kind != "us" {
+		return fmt.Sprintf("%s %s，%s %g（阈值 %g）", a.Code, a.Name, alertMetricLabel(a.Metric), value, a.Threshold)
+	}
+	// v8-G4：美股价格写到美分（不足 1 美元写到 0.0001），当日涨跌幅带百分号；时间与延迟说明接在后面。
+	var body string
+	if a.Metric == "change_pct" {
+		body = fmt.Sprintf("当日涨跌幅 %s%%（阈值 %g%%）", strconv.FormatFloat(value, 'f', 2, 64), a.Threshold)
+	} else {
+		digits := 2
+		if math.Abs(value) < 1 {
+			digits = 4
+		}
+		body = fmt.Sprintf("价格 %s%s（阈值 %s%g）", extra.PricePrefix, strconv.FormatFloat(value, 'f', digits, 64), extra.PricePrefix, a.Threshold)
+	}
+	message := fmt.Sprintf("%s %s，%s", a.Code, a.Name, body)
+	if extra.Note != "" {
+		message += " · " + extra.Note
+	}
+	return message
 }
 
 func alertMetricLabel(metric string) string {

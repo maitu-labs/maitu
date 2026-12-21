@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { alertTargetHref, batchQuotable, PASSED_TIP, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance } from './alertTargetModel.ts'
+import { alertMetricsFor, alertTargetHref, batchQuotable, PASSED_TIP, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE } from './alertTargetModel.ts'
 
 test('preset thresholds round to the instrument tick', () => {
   assert.equal(presetThreshold('stock', 1519, 3), 1564.57)
@@ -54,7 +54,8 @@ test('alert targets link to the watch or crypto page', () => {
   assert.equal(alertTargetHref('fund', '510300'), '#/watch?kind=fund&code=510300')
   assert.equal(alertTargetHref('crypto', 'BTCUSDT'), '#/markets/crypto?symbol=BTCUSDT')
   assert.equal(alertTargetHref('stock', 'bad'), '')
-  assert.equal(alertTargetHref('us', 'AAPL'), '')
+  // v8-G4：美股有了告警链路，进美股页（原来这里断言美股没有去处）。
+  assert.equal(alertTargetHref('us', 'AAPL'), '#/us?code=AAPL')
 })
 
 test('outside trading hours the price reads as close', () => {
@@ -94,4 +95,42 @@ test('lunch break reads as 午休, not 收盘', () => {
   assert.equal(quoteText('stock', { price: 12.22, changePct: 0.25, trading: false }), '收盘 12.22（+0.25%）')
   const pct = { kind: 'stock', metric: 'change_pct', op: 'gte', threshold: 5 }
   assert.equal(triggerDistance(pct, { price: 10, changePct: 1.2, trading: false, time: '2026-12-21 12:10:00' }).current, '午休涨跌 +1.20%')
+})
+
+// ---- v8-G4：美股价格告警 ----
+
+test('US alerts: only price and day change, cents ticks, US page links', () => {
+  assert.deepEqual(alertMetricsFor('us'), ['price', 'change_pct'])
+  assert.deepEqual(alertMetricsFor('stock'), ['price', 'change_pct', 'pe_pct', 'rsi14'])
+  assert.deepEqual(alertMetricsFor('crypto'), ['price', 'change_pct', 'rsi14'])
+  assert.equal(priceDigits('us', 231.5), 2)
+  assert.equal(priceDigits('us', 0.51), 4)
+  assert.equal(presetThreshold('us', 200, -5), 190)
+  assert.equal(presetThreshold('us', 0.5, 3), 0.515)
+  assert.match(alertTargetHref('us', 'AAPL'), /^#\/us.*code=AAPL/)
+  assert.match(alertTargetHref('us', 'BRK.B'), /code=BRK\.B/)
+  assert.equal(alertTargetHref('us', '^GSPC'), '')
+  assert.equal(alertTargetHref('us', 'aapl'), '')
+  assert.match(US_SESSION_NOTE, /仅美股常规时段监控（北京 22:30–05:00，夏令时 21:30–04:00）/)
+})
+
+test('US quote for alerts: pct is already a percent; closed session reads 收盘, never 午休', () => {
+  const q = usAlertQuote({ price: 231.5, prevClose: 240, pct: -3.54, session: 'regular' })
+  assert.deepEqual(q, { price: 231.5, changePct: -3.54, trading: true })
+  assert.equal(quoteText('us', q), '现价 231.50（−3.54%）')
+  const closed = usAlertQuote({ price: 231.5, prevClose: 240, pct: -3.54, session: 'closed' })
+  assert.equal(quoteText('us', closed), '收盘 231.50（−3.54%）')
+  assert.equal(usAlertQuote({ price: 231.5, pct: 0, session: 'regular' }).changePct, null)
+  assert.equal(usAlertQuote({ price: 0, pct: 0 }), undefined)
+  assert.equal(usAlertQuote(null), undefined)
+  assert.equal(triggerDistance({ kind: 'us', metric: 'change_pct', op: 'lte', threshold: -5 }, q).distance, '距触发 −1.5 个百分点')
+})
+
+test('US rule watch line: paused and stale are warnings, closed is muted, watching says nothing extra', () => {
+  assert.deepEqual(usWatchLine({ state: 'paused', message: '已暂停：美股插件未运行' }), { text: '已暂停：美股插件未运行', tone: 'warn' })
+  assert.deepEqual(usWatchLine({ state: 'stale', message: '美股报价暂时取不到 · 上次取到 北京 23:20' }), { text: '美股报价暂时取不到 · 上次取到 北京 23:20', tone: 'warn' })
+  assert.equal(usWatchLine({ state: 'closed', message: '休市中，开盘后自动监控' }).tone, 'muted')
+  assert.deepEqual(usWatchLine({ state: 'waiting', message: '今晚尚未收到实时报价 · 报价停在 美东 12-18 15:59' }), { text: '今晚尚未收到实时报价 · 报价停在 美东 12-18 15:59', tone: 'muted' })
+  assert.equal(usWatchLine({ state: 'watching', message: '监控中' }), null)
+  assert.equal(usWatchLine(undefined), null)
 })
