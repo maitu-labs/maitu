@@ -132,3 +132,20 @@ test('v4 P15: perp view state and insight subject', async () => {
   assert.equal(perpInsightSubject('BTCUSDT', ''), 'BTCUSDT')
   assert.equal(perpInsightSubject('BTCUSDT', 'auto'), 'BTCUSDT')
 })
+
+// v8-G5
+test('takerSideText / fmtFlowRatio / flowCardNote：两位小数口径，等于 1 不写占优，没数据返回空串', async () => {
+  const { takerSideText, fmtFlowRatio, flowCardNote } = await import('./cryptoPerp.ts')
+  assert.equal(takerSideText(1.2), '主动买入占优')
+  assert.equal(takerSideText(0.8), '主动卖出占优')
+  assert.equal(takerSideText(1.004), '')
+  assert.equal(takerSideText(0.996), '')
+  assert.equal(takerSideText(null), '')
+  assert.equal(fmtFlowRatio(0.9952), '1.00')
+  assert.equal(fmtFlowRatio(Number.NaN), '')
+  const t = Date.UTC(2026, 11, 21, 6, 0) // 北京时间 12-21 14:00
+  assert.equal(flowCardNote('taker', [{ t, ratio: 0.95 }]), '主动买入量 / 主动卖出量 · 最新 0.95 主动卖出占优 · 截至 12-21 14:00')
+  assert.equal(flowCardNote('topPosition', [{ t, ratio: 1.9911 }]), '大户多头持仓 / 空头持仓 · 最新 1.99 · 截至 12-21 14:00')
+  assert.equal(flowCardNote('taker', []), '')
+  assert.equal(flowCardNote('taker', null), '')
+})

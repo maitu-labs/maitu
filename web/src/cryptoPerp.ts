@@ -137,3 +137,28 @@ export function perpViewState(symbol: string, perpEnabled: boolean, perpSymbols:
 export function perpInsightSubject(symbol: string, venue: string): string {
   return venue === 'okx' || venue === 'binance' ? `${symbol}:${venue}` : symbol
 }
+
+// ---- v8-G5：主动买卖比、大户持仓多空比 ----
+
+/** 比值写两位小数；非有限值返回空串（调用方此时不渲染这一块，不写“—”）。 */
+export function fmtFlowRatio(ratio: number | null | undefined): string {
+  return ratio == null || !Number.isFinite(ratio) ? '' : ratio.toFixed(2)
+}
+
+/** 主动买卖比的文字说明，与服务端 job.TakerSideText 同一口径：两位小数下大于 1 主动买入占优、小于 1 主动卖出占优、等于 1 不写。 */
+export function takerSideText(ratio: number | null | undefined): string {
+  if (ratio == null || !Number.isFinite(ratio)) return ''
+  const r = Math.round(ratio * 100)
+  return r > 100 ? '主动买入占优' : r < 100 ? '主动卖出占优' : ''
+}
+
+/** 两条新序列卡片上的说明：口径 · 最新值（主动买卖比带占优说明） · 截至时间（北京时间）。序列为空返回空串。 */
+export function flowCardNote(kind: 'taker' | 'topPosition', points: { t: number; ratio: number }[] | undefined | null): string {
+  const list = Array.isArray(points) ? points : []
+  const last = list[list.length - 1]
+  const value = fmtFlowRatio(last?.ratio)
+  if (!last || !value) return ''
+  const basis = kind === 'taker' ? '主动买入量 / 主动卖出量' : '大户多头持仓 / 空头持仓'
+  const side = kind === 'taker' ? takerSideText(last.ratio) : ''
+  return `${basis} · 最新 ${value}${side ? ` ${side}` : ''} · 截至 ${chartTimeLabel(last.t)}`
+}
