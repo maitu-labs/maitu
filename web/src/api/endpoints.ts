@@ -788,3 +788,11 @@ export const simLiveApi = {
 export const usAlertWatchApi = {
   get: (signal?: AbortSignal) => request<{ items: Record<string, import('./types').USAlertWatchItem> }>('GET', '/api/alerts/us-watch', undefined, signal),
 }
+
+// v8-G3b：美股个股资讯（选中停留 800 毫秒后才问；宿主只在内存缓存 10 分钟）与季度财务（读库）。
+export const usResearchApi = {
+  news: (code: string, signal?: AbortSignal) =>
+    request<import('./types').USNewsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/news`, undefined, signal),
+  financials: (code: string, signal?: AbortSignal) =>
+    request<import('./types').USFinancialsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/financials`, undefined, signal),
+}

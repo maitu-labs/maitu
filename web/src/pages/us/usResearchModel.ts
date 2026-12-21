@@ -1,0 +1,189 @@
+// v8-G3b（方案 4.3、4.4）：美股“财务”“资讯”两个下方页签的纯函数（格式化、页签出现与锁定）。测试见 usResearchModel.test.mjs。
+// 数字全由服务端给，这里只格式化；没有的不占位（不写 0、不写“—”）。
+import type { USEstimate, USFinancialsResp, USFinQuarter, USNewsResp } from '../../api/types'
+
+// ---- 币种与金额 ----
+
+const CURRENCY_UNIT: Record<string, string> = { USD: '美元', CNY: '元', HKD: '港元', EUR: '欧元', JPY: '日元', GBP: '英镑' }
+
+/** 金额的单位词：USD → 美元；不认识的币种原样写代码（不默认美元）。 */
+export function currencyUnit(cur: string | undefined): string {
+  if (!cur) return ''
+  return CURRENCY_UNIT[cur] ?? ` ${cur}`
+}
+
+function group(n: number, digits: number): string {
+  return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+/** 金额本身 → “1,144.77 亿美元”（不足 1 亿写“万”）。cur 为空时不带单位（表头已写单位）。 */
+export function fmtBigMoney(v: number | null | undefined, cur?: string): string {
+  if (v == null || !Number.isFinite(v)) return ''
+  const unit = cur ? currencyUnit(cur) : ''
+  const abs = Math.abs(v)
+  if (abs >= 1e8) return `${group(v / 1e8, 2)} 亿${unit}`
+  return `${group(v / 1e4, 0)} 万${unit}`
+}
+
+/** 金额本身 → 以“亿”为单位的数字（表头已写“金额单位：亿美元”）。 */
+export function fmtYi(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return ''
+  return group(v / 1e8, 2)
+}
+
+/** 每股或价格：USD → “$2.35”；CNY → “15.01 元”；币种不明 → 只写数字（不默认美元）。 */
+export function fmtPerShare(v: number | null | undefined, cur?: string): string {
+  if (v == null || !Number.isFinite(v)) return ''
+  if (cur === 'USD') return `${v < 0 ? '-' : ''}$${group(Math.abs(v), 2)}`
+  const u = currencyUnit(cur).trim()
+  return u ? `${group(v, 2)} ${u}` : group(v, 2)
+}
+
+/** 百分数（服务端已是百分数，11.7 表示 11.7%）；signed 时正数带 +。 */
+export function fmtPctPoint(v: number | null | undefined, signed = false): string {
+  if (v == null || !Number.isFinite(v)) return ''
+  const s = v.toFixed(1)
+  return `${signed && v > 0 ? '+' : ''}${s}%`
+}
+
+/** RFC3339 / 毫秒 → 北京日期 “12-21”。 */
+export function bjShortDate(t: string | number | undefined): string {
+  if (t == null || t === '') return ''
+  const ms = typeof t === 'number' ? t : Date.parse(t)
+  if (!Number.isFinite(ms)) return ''
+  const d = new Date(ms + 8 * 3600_000)
+  return `${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+}
+
+/** 毫秒 → 北京时间 “12-21 20:58”。 */
+export function bjShortTime(ms: number | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms <= 0) return ''
+  const d = new Date(ms + 8 * 3600_000)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`
+}
+
+// ---- 一致预期（“财务”页签第一行） ----
+
+/**
+ * “一致预期（Yahoo，12-20）：本季 EPS $2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00”。
+ * 哪一段没有就不写哪一段；全没有返回空串（这一行不出现）。
+ */
+export function estimateLine(e: USEstimate | null | undefined): string {
+  if (!e) return ''
+  const parts: string[] = []
+  const eps = fmtPerShare(e.epsEstimate, e.currency)
+  if (eps) parts.push(`本季 EPS ${eps}`)
+  const rev = fmtBigMoney(e.revenueEstimate, e.currency)
+  if (rev) parts.push(`营收 ${rev}`)
+  const r = e.ratings
+  if (r) {
+    const n = (x: number | null | undefined) => (x != null && Number.isFinite(x) ? x : 0)
+    const buy = n(r.strongBuy) + n(r.buy), hold = n(r.hold), sell = n(r.sell) + n(r.strongSell)
+    if (buy + hold + sell > 0) parts.push(`评级 买入 ${buy} / 持有 ${hold} / 卖出 ${sell}`)
+  }
+  const target = fmtPerShare(e.targetMean, e.targetCurrency)
+  if (target) parts.push(`目标均价 ${target}`)
+  if (parts.length === 0) return ''
+  const src = e.source === 'yahoo' || !e.source ? 'Yahoo' : e.source
+  const day = bjShortDate(e.asOf || e.fetchedAt)
+  return `一致预期（${src}${day ? '，' + day : ''}）：${parts.join(' · ')}`
+}
+
+// ---- 季度财务表 ----
+
+export type FinColumn = { key: keyof USFinQuarter; label: string; kind: 'money' | 'pct' | 'signedPct' | 'eps' }
+
+const FIN_COLUMNS: FinColumn[] = [
+  { key: 'revenue', label: '营收', kind: 'money' },
+  { key: 'revenueYoY', label: '营收同比', kind: 'signedPct' },
+  { key: 'netIncome', label: '净利润', kind: 'money' },
+  { key: 'netIncomeYoY', label: '净利同比', kind: 'signedPct' },
+  { key: 'eps', label: 'EPS', kind: 'eps' },
+  { key: 'roe', label: 'ROE（单季）', kind: 'pct' },
+  { key: 'grossMargin', label: '毛利率', kind: 'pct' },
+]
+
+/** 要显示的列：某一列整列为空就不显示。 */
+export function finColumns(quarters: USFinQuarter[]): FinColumn[] {
+  return FIN_COLUMNS.filter((c) => quarters.some((q) => {
+    const v = q[c.key]
+    return typeof v === 'number' && Number.isFinite(v)
+  }))
+}
+
+/** 一格的文字。各期币种一致时金额只写“亿”为单位的数字（表头写单位），不一致时每格带单位。 */
+export function finCell(q: USFinQuarter, c: FinColumn, sameCurrency: boolean): string {
+  const v = q[c.key] as number | null | undefined
+  switch (c.kind) {
+    case 'money': return sameCurrency ? fmtYi(v) : fmtBigMoney(v, q.currency)
+    case 'pct': return fmtPctPoint(v)
+    case 'signedPct': return fmtPctPoint(v, true)
+    case 'eps': return fmtPerShare(v, q.currency)
+  }
+}
+
+/** 表头上方的单位与来源：“金额单位：亿美元 · 东财 · 12-21 取”。 */
+export function finCaption(r: USFinancialsResp): string {
+  const parts: string[] = []
+  if (r.currency) parts.push(`金额单位：亿${currencyUnit(r.currency)}`)
+  parts.push(r.source === 'eastmoney' || !r.source ? '东财' : r.source)
+  const day = bjShortDate(r.fetchedAt)
+  if (day) parts.push(`${day} 取`)
+  return parts.join(' · ')
+}
+
+/** 最近一次没取到时的一行：“最近一次没取到（12-28 起）：东财 F10 暂时不可用；下面是 12-21 取到的数据”。 */
+export function finStaleLine(r: USFinancialsResp): string {
+  if (!r.state || r.state.status !== 'failed' || r.quarters.length === 0) return ''
+  const since = bjShortDate(r.state.failedSince)
+  const got = bjShortDate(r.fetchedAt)
+  return `最近一次没取到${since ? `（${since} 起）` : ''}：${r.state.reason || '原因不明'}${got ? `；下面是 ${got} 取到的数据` : ''}`
+}
+
+// ---- 资讯 ----
+
+/** 资讯页签旁的常驻小字：“按名称“苹果”匹配，可能含顺带提及 · 来源腾讯 · 已滤掉 6 条”。 */
+export function newsFootnote(r: USNewsResp | null | undefined): string {
+  if (!r || !r.available) return ''
+  const name = r.name ? `“${r.name}”` : ''
+  const parts = [`按名称${name}匹配，可能含顺带提及`, '来源腾讯']
+  if (r.dropped && r.dropped > 0) parts.push(`已滤掉 ${r.dropped} 条`)
+  return parts.join(' · ')
+}
+
+// ---- 页签 ----
+
+export type USResearchKey = 'financials' | 'news'
+export type TabLike<K extends string> = { key: K; label: string }
+
+/** 在现有页签里插入“财务”“资讯”（笔记之前；没有笔记就放最后）。顺序：概况、K 线读盘、财务、资讯、笔记。 */
+export function withUSResearchTabs<K extends string>(tabs: TabLike<K>[], avail: { financials: boolean; news: boolean }): TabLike<K | USResearchKey>[] {
+  const extra: TabLike<USResearchKey>[] = []
+  if (avail.financials) extra.push({ key: 'financials', label: '财务' })
+  if (avail.news) extra.push({ key: 'news', label: '资讯' })
+  const out: TabLike<K | USResearchKey>[] = [...tabs]
+  const at = out.findIndex((t) => t.key === 'notes')
+  out.splice(at < 0 ? out.length : at, 0, ...extra)
+  return out
+}
+
+export type SettledTab<K extends string> = { code: string; tab: K }
+
+/**
+ * 这只股票现在选哪个页签（晚到的页签不抢走选中）：
+ *   - 这只已经落定过、落定的页签还在：用它（资讯 800 毫秒后才到，加上时不跳）；
+ *   - 用户记住的页签还在“取数中”（pending，如读库很快的“财务”）：先显示第一个，不落定，取到后回到用户记住的；
+ *   - 否则：用户记住的还在就用它，不在退到第一个，并落定。
+ * 返回 settle=true 时调用方把 {code, tab} 记下来；用户点页签时直接记成点的那个。
+ */
+export function stickyTab<K extends string>(
+  settled: SettledTab<K> | null, code: string, chosen: K | null, tabs: readonly TabLike<K>[], pending: readonly K[] = [],
+): { tab: K | null; settle: boolean } {
+  const has = (k: K | null | undefined) => !!k && tabs.some((t) => t.key === k)
+  if (settled && settled.code === code && has(settled.tab)) return { tab: settled.tab, settle: false }
+  const first = tabs[0]?.key ?? null
+  if (chosen && pending.includes(chosen) && !has(chosen)) return { tab: first, settle: false }
+  const tab = has(chosen) ? chosen : first
+  return { tab, settle: tab != null }
+}

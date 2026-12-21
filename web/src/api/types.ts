@@ -1900,3 +1900,63 @@ export type USAlertWatchItem = {
   lastAt?: number
   quote?: USQuote
 }
+
+// v8-G3b：美股个股资讯（腾讯按名称匹配、宿主过滤）与季度财务（东财，第一行是 Yahoo 一致预期），见 internal/web/us_research.go。
+export type USNewsItem = { id: string; title: string; url?: string; source?: string; publishedAt: number; lead?: boolean }
+export type USNewsResp = {
+  code: string
+  /** false：资讯页签不出现（没装插件、插件 0.1.1、指数或 ETF、没有中文名、过滤后一条不剩、取不到）。 */
+  available: boolean
+  items: USNewsItem[]
+  /** 按名称过滤掉的条数。 */
+  dropped?: number
+  /** 匹配用的中文简称。 */
+  name?: string
+  source?: string
+  fetchedAt?: number
+  /** 插件上游慢（已在后台继续取）：几秒后再问一次。 */
+  retryAfterSec?: number
+}
+export type USFetchState = { status: 'ok' | 'none' | 'pending' | 'failed'; reason?: string; failedSince?: string; lastOkAt?: string; checkedAt?: string }
+export type USEstimate = {
+  period?: string
+  epsEstimate: number | null
+  revenueEstimate: number | null
+  /** EPS 与营收预期的币种（BABA 是 CNY）。 */
+  currency?: string
+  ratings?: { strongBuy: number | null; buy: number | null; hold: number | null; sell: number | null; strongSell: number | null } | null
+  targetMean: number | null
+  targetHigh: number | null
+  targetLow: number | null
+  /** 目标价的币种（BABA 是 USD，与 currency 不同）。 */
+  targetCurrency?: string
+  asOf?: string
+  source?: string
+  fetchedAt?: string
+}
+/** 一个单季。金额是金额本身（按 currency）；同比、ROE、毛利率是百分数（11.7 表示 11.7%），单季 ROE 不年化。 */
+export type USFinQuarter = {
+  periodEnd: string
+  revenue: number | null
+  revenueYoY: number | null
+  netIncome: number | null
+  netIncomeYoY: number | null
+  eps: number | null
+  roe: number | null
+  grossMargin: number | null
+  currency?: string
+}
+export type USFinancialsResp = {
+  code: string
+  /** false：财务页签不出现（没有一致预期，单季也不足 2 期）。 */
+  available: boolean
+  estimate?: USEstimate | null
+  quarters: USFinQuarter[]
+  /** 各期币种一致时给出。 */
+  currency?: string
+  source?: string
+  /** 这批数据的取数时间（RFC3339 UTC）。 */
+  fetchedAt?: string
+  /** 最近一次取失败时给出（页面写原因，照常显示上一次的数据）。 */
+  state?: USFetchState
+}
