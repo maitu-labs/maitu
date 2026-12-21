@@ -9,6 +9,7 @@ import type { AIConfigState } from './aiChat.ts'
 import { pageHref, pageMeta } from './navigationModel.ts'
 import { SETTING_ITEMS, settingHref, type SettingItem } from './settings/settingsIndex.ts'
 import { SETTINGS_TAB_LABEL } from './settingsTab.ts'
+import { cleanSecName, splitSecPrefix } from './ui/secNameModel.ts'
 
 export type PaletteSection = '最近访问' | '证券' | '动作' | '页面' | '设置项' | '问 AI'
 
@@ -42,6 +43,10 @@ export type PaletteEntry = {
   effect: PaletteEffect
   /** 越小越靠前（-1 页面名称或别名完全命中、置顶；0 标题以查询开头，1 标题包含，2 搜索词包含，3 部分词命中）。 */
   score: number
+  /** v7-W2：证券行对应的证券（取现价涨跌用）。现价不写进 title / detail：这两个字段会存进“最近访问”，价格会冻在里面。 */
+  sec?: { kind: string; code: string }
+  /** v7-W2：交易所状态前缀（XD 除息、XR 除权、N 上市首日…），证券行在名称前画成小标签，不写进 title。 */
+  tag?: string
 }
 
 export const normalizeQuery = (value: string) => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')
@@ -106,7 +111,7 @@ export type ActionEnv = {
 
 type ActionDef = {
   key: string
-  /** 有对象时的标题前缀（后面接“：代码 名称”）。 */
+  /** 有对象时的标题前缀（后面接“：名称 代码”）。 */
   title: string
   /** 没有对象时的标题与去向。 */
   fallback?: { title: string; effect: (env: ActionEnv) => PaletteEffect }
@@ -137,6 +142,13 @@ export const ACTION_DEFS: readonly ActionDef[] = [
     effect: (t) => ({ type: 'alert', target: t }),
   },
   {
+    // v7-W2（方案 5.3）：只打开持仓页并预填右栏快捷下单（SimQuickOrder 读 ?code=&name=），提交仍由用户点、经核心风控；不在面板里下单。
+    key: 'sim-order', title: '模拟下单', keywords: '模拟下单 模拟买入 模拟卖出 下单 买入 卖出 买 卖 模拟盘 交易 order buy sell', kinds: ['stock', 'fund'], detail: '预填持仓页快捷下单，确认后才提交',
+    fallback: { title: '模拟下单（打开持仓与模拟盘）', effect: () => ({ type: 'href', href: pageHref('sim') }) },
+    available: (env) => has(env, 'sim'),
+    effect: (t) => ({ type: 'href', href: t ? pageHref('sim', { code: t.code, name: splitSecPrefix(cleanSecName(t.code, t.name, t.kind)).name }) : pageHref('sim') }),
+  },
+  {
     key: 'backtest', title: '回测这只', keywords: '回测这只 回测 backtest 买卖点 条件择时 新建策略', kinds: ['stock', 'fund'], detail: '新建条件择时策略并回测',
     fallback: { title: '回测这只（先打开一只股票）', effect: () => ({ type: 'href', href: pageHref('strategy-new', { kind: 'rule' }) }) },
     available: (env) => has(env, 'library'),
@@ -161,8 +173,18 @@ export const ACTION_DEFS: readonly ActionDef[] = [
   },
 ]
 
-function targetLabel(t: PaletteTarget): string {
-  return `${t.code} ${t.name}`.trim()
+/**
+ * v7-W2：证券一律写“名称 代码”（贵州茅台 600519），和全站 SecName 一致；没名称时只写代码。
+ * 除息日接口给的名称是“XD贵州茅台”：前缀去掉（证券行另画小标签，见 securityTag），名称才在最前面。
+ */
+export function targetLabel(t: Pick<PaletteTarget, 'code' | 'name'> & { kind?: string }): string {
+  const name = splitSecPrefix(cleanSecName(t.code, t.name, t.kind)).name
+  return `${name} ${t.code}`.trim()
+}
+
+/** v7-W2：名称上的交易所状态前缀（XD、XR、DR、N、C）；没有为空串。 */
+export function securityTag(t: Pick<PaletteTarget, 'code' | 'name'> & { kind?: string }): string {
+  return splitSecPrefix(cleanSecName(t.code, t.name, t.kind)).prefix
 }
 
 /**
@@ -370,7 +392,7 @@ export function tryChips(available: { us: boolean; crypto: boolean }): string[] 
 /** 没关注的加密交易对的结果项（“加入关注并打开”）。score：交易对或基础币正好是输入时 0，其余 1。 */
 export function cryptoAddEntry(symbol: string, name = '', score = 1): PaletteEntry {
   return {
-    key: `crypto-add:${symbol}`, section: '证券', title: `${symbol} ${name}`.trim(), detail: '加密 · 加入关注并打开',
+    key: `crypto-add:${symbol}`, section: '证券', title: targetLabel({ code: symbol, name }), detail: '加密 · 加入关注并打开',
     effect: { type: 'crypto-add', symbol }, score,
   }
 }
