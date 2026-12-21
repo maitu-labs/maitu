@@ -1041,6 +1041,23 @@ function truncate(text, max) {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
 
+// v7-W2（方案 7.2 第 4 条）：名称在前。第 1 条（价格一致）的检查函数由 W4 写，这里不重复。
+
+/**
+ * 名称在前：rows 是 [{ code, text, where }]（证券行的代码与整行文字）。文字以代码开头（“600519 贵州茅台”）的记一条；
+ * 只有代码、没有名称的行不在这里判（那是“名称同步中”的口径）。
+ */
+export function evaluateNameFirst(rows) {
+  const out = []
+  for (const r of rows ?? []) {
+    const code = String(r?.code ?? '').trim()
+    const text = String(r?.text ?? '').replace(/\s+/g, ' ').trim()
+    if (!code || !text || text === code) continue
+    if (text.startsWith(code)) out.push({ code, text: truncate(text, 40), where: String(r.where ?? '') })
+  }
+  return out
+}
+
 // v7-W4：方案 7.2 第 1 项“价格一致”。各包给新加的现价元素打 data-live-price=<价格数值> 与 data-live-sec="kind:code"
 // （v7 协调方定的格式）。同一证券在同一页上的多个现价两两相差不超过 0.5%。W8 终审直接用这两个函数。
 

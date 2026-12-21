@@ -116,8 +116,11 @@ export const US_PAGES: Record<string, PageHelpEntry> = {
     ],
     blocks: ['us-terminal', 'us-quote', 'us-readbar', 'risk-map', 'us-indices', 'us-china', 'us-session', 'us-rules'],
     shortcuts: [
-      { keys: ['↑', '↓'], desc: '左栏列表里切换上一只 / 下一只' },
-      { keys: ['Home', 'End'], desc: '跳到列表第一只 / 最后一只' },
+      { keys: ['↑', '↓'], desc: '只在美股页生效：在左栏当前分类里切换上一只 / 下一只。v7 起焦点不在输入框里就行，不用先点左栏（和 A 股看盘一样）' },
+      { keys: ['PageUp', 'PageDown'], desc: '同 ↑ ↓，切换上一只 / 下一只' },
+      { keys: ['Home', 'End'], desc: '焦点在左栏列表里时，跳到第一只 / 最后一只' },
+      { keys: ['F5'], desc: '在分钟图与日 K 之间切换（回到上次看的分时或 5 分）' },
+      { keys: ['[', ']'], desc: '图表周期往短 / 往长切一档（分时、5 分、日 K）' },
     ],
   },
 }
