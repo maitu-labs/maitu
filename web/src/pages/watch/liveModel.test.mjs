@@ -241,6 +241,10 @@ test('v7-W7 time-share labels: no 09:31 before the open, live minute shows the s
   assert.equal(beijingSeconds(`${day} 09:31:00`), first)
   // 竞价撮合后、开盘前：第一个点写 09:25 撮合。
   assert.equal(liveSlotLabel(first, day, `${day} 09:26:03`), '09:25 撮合')
+  assert.equal(liveSlotLabel(first, day, `${day} 09:25:00`), '09:25 撮合')
+  // 09:25 之前的竞价试撮：写快照时刻，不写还没到的 09:25。
+  assert.equal(liveSlotLabel(first, day, `${day} 09:18:03`), '09:18:03')
+  assert.equal(liveSlotLabel(first, day, `${day} 09:24:59`), '09:24:59')
   // 开盘后第一分钟正在走：写快照时刻。
   assert.equal(liveSlotLabel(first, day, `${day} 09:30:12`), '09:30:12')
   // 这一分钟已经走完：用默认的结束时刻。

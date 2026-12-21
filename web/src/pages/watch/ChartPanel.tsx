@@ -338,7 +338,9 @@ export function ChartPanel(props: {
   const alertLv = useMemo(() => (tradable ? alertLevels(props.alerts, sec.kind, sec.code, digits) : []), [tradable, props.alerts, sec.kind, sec.code, digits])
   // 后复权的价格与真实价位不在同一刻度，和风险线一样不画。
   const decisionEligible = !(isDailyPeriod(period) && props.mode === 'hfq')
-  const decision = useMemo<PriceLevel[]>(() => (decisionEligible ? [...(costOn && costLv ? [costLv] : []), ...(alertOn ? alertLv : [])] : []), [decisionEligible, costOn, costLv, alertOn, alertLv])
+  // 按内容稳定下来：现价每跳一次 costLv 是新对象，但标签只到 0.1%，内容没变时不让分钟 K 与分时重算。
+  const decisionKey = JSON.stringify(decisionEligible ? [...(costOn && costLv ? [costLv] : []), ...(alertOn ? alertLv : [])] : [])
+  const decision = useMemo(() => JSON.parse(decisionKey) as PriceLevel[], [decisionKey])
   const dailyLevels = useMemo(() => [...levels, ...decision], [levels, decision])
   const [benchmark, setBenchmark] = useState<{ from: string; closes: Record<string, number> } | null>(null)
   const compareFrom = technical.relative && period === '1d' && data && data.kind !== 'ofund' && !(data.kind === 'index' && data.code === '000300') ? data.dates[0] : undefined
