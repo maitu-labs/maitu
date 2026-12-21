@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/events"
@@ -318,7 +320,13 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 	}
 	base := s.mydayBaseFor(ctx, mine)
 	industryOf := s.mydayIndustries(ctx, snap)
-	reasons := s.mydayReasons(ctx, codes, mineCodes, local, resp.Sources)
+	funds := map[string]string{}
+	for _, m := range mine {
+		if m.Kind == store.SecFund {
+			funds[m.Code] = names[m.Kind+":"+m.Code]
+		}
+	}
+	reasons := s.mydayReasons(ctx, codes, mineCodes, funds, local, resp.Sources)
 
 	vmode := volumeModeAt(local, func(date string) bool {
 		open, err := s.store.IsTradingDay(ctx, date)
@@ -391,7 +399,7 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		}
 	}
 	resp.Counts["mine"] = len(mine)
-	if !vmode.Intraday {
+	if !vmode.Intraday && !vmode.Warmup {
 		s.recordVolumePrint(vmode.Closed, closedRatios, local)
 	}
 	sortMyDayRows(resp.Rows)
@@ -462,7 +470,8 @@ func dayStartMS(local time.Time) int64 {
 }
 
 // mydayReasons 合成按代码的原因：盘中异动、资讯与公告、告警触发、近几天的公司事件。
-func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[string]bool, local time.Time, sources map[string]any) map[string][]mydayReason {
+// funds 是自选与持仓里的场内基金（代码 → 名称），资讯只认标题里点了它名字或代码的（newsReasons）。
+func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[string]bool, funds map[string]string, local time.Time, sources map[string]any) map[string][]mydayReason {
 	out := map[string][]mydayReason{}
 	// 盘中异动（V2 采集缓冲，按代码合并成“异动 ×N · 最新一条”）。
 	if s.tdxMonitor != nil {
@@ -479,7 +488,7 @@ func (s *Server) mydayReasons(ctx context.Context, codes []string, mine map[stri
 	}
 	since := dayStartMS(local)
 	if news, err := s.store.News(ctx, store.NewsQuery{Codes: codes, SinceTS: since, Limit: 200}); err == nil {
-		out = mergeReasons(out, newsReasons(news, mine))
+		out = mergeReasons(out, newsReasons(news, mine, funds))
 	}
 	if logs, err := s.store.PriceAlertLogs(ctx, 200); err == nil {
 		out = mergeReasons(out, alertReasons(logs, mine, since))
@@ -572,12 +581,17 @@ func unusualReasons(items []job.UnusualItem) map[string][]mydayReason {
 }
 
 // newsReasons：每只股票取今天重要度最高的一条资讯或公告。重要度 ≥3 为 3 级，2 为 2 级，其余 1 级。
-func newsReasons(news []store.NewsRecord, mine map[string]bool) map[string][]mydayReason {
+// v7 W1：场内基金（funds，代码 → 名称）按 v6.1 P2-4 的规则只收标题里带它名称或代码的资讯——挂在宽基 ETF 上的
+// 大盘新闻（“A 股收盘……”“三大指数……”）不算它今天的情况（12-21 的“我的”列表里 510300 挂满了大盘收盘新闻）。
+func newsReasons(news []store.NewsRecord, mine map[string]bool, funds map[string]string) map[string][]mydayReason {
 	best := map[string]store.NewsRecord{}
 	count := map[string]int{}
 	for _, n := range news {
 		for _, code := range n.Codes {
 			if !mine[code] {
+				continue
+			}
+			if name, fund := funds[code]; fund && !newsMentionsFund(n.Title, code, name) {
 				continue
 			}
 			count[code]++
@@ -615,6 +629,30 @@ func newsReasons(news []store.NewsRecord, mine map[string]bool) map[string][]myd
 		out[code] = append(out[code], r)
 	}
 	return out
+}
+
+// newsMentionsFund（v6.1 P2-4，与持仓页 portfolioModel.ts 的 newsMentionsFund 同一规则）：资讯算不算这只基金的——
+// 标题里有它的代码，或有它名称里“××ETF”这一段（“沪深300ETF华泰柏瑞”取“沪深300ETF”）；名称里没有 ETF 的基金要有完整名称
+// （至少 4 个字）。只写指数名（“沪深300 收跌”）的大盘新闻不算。
+func newsMentionsFund(title, code, name string) bool {
+	squash := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsSpace(r) {
+				return -1
+			}
+			return r
+		}, strings.ToUpper(s))
+	}
+	t := squash(title)
+	if code != "" && strings.Contains(t, code) {
+		return true
+	}
+	n := squash(name)
+	stem := n
+	if at := strings.Index(n, "ETF"); at > 0 {
+		stem = n[:at+3]
+	}
+	return utf8.RuneCountInString(stem) >= 4 && strings.Contains(t, stem)
 }
 
 // alertReasons：今天触发过的告警（3 级）。
@@ -732,11 +770,14 @@ type volumeMode struct {
 	Day      string  // 今天（北京时间）
 	Frac     float64 // 盘中已交易时间比例
 	Closed   string  // 最近一个已收盘的交易日：收盘后、休市日、开盘前与开盘 15 分钟内都看这一天，口径与 K 线读盘相同
+	// Warmup：交易日开盘后 15 分钟内（9:30–9:45）。今天的量还不够折算，上一交易日的“放量 x 倍”也不再挂在今天的行上
+	// （v7 W1：12-21 09:31 的“我的”列表里 510300 还挂着上周五的“放量 2.2 倍”，看着像今天的异动）。
+	Warmup bool
 }
 
 // volumeModeAt：交易日 09:45–15:30 为盘中（午休按 11:30 计，15:00 以后比例为 1；15:00–15:30 还有收盘集合竞价成交回报、
 // 科创板与创业板盘后固定价格交易，量还会动）；交易日 15:30 以后看今天全天（与 K 线读盘的 15:30 定稿同一时刻）；
-// 休市日、开盘前与开盘后 15 分钟内看上一个交易日全天。只取决于日期与交易日历，休市时段反复刷新结果不变。
+// 休市日、开盘前看上一个交易日全天；开盘后 15 分钟内（Warmup）不报放量。只取决于日期与交易日历，休市时段反复刷新结果不变。
 func volumeModeAt(local time.Time, isOpen func(date string) bool) volumeMode {
 	today := local.Format(time.DateOnly)
 	m := volumeMode{Day: today}
@@ -748,6 +789,8 @@ func volumeModeAt(local time.Time, isOpen func(date string) bool) volumeMode {
 	if open {
 		if frac := sessionFraction(local); frac > 0 {
 			m.Intraday, m.Frac = true, frac
+		} else if hm := local.Hour()*60 + local.Minute(); hm >= 9*60+30 {
+			m.Warmup = true
 		}
 	}
 	m.Closed = prevOpenDay(today, isOpen)
@@ -778,6 +821,9 @@ func prevOpenDay(date string, isOpen func(string) bool) string {
 //   - 其余：最近一个已收盘交易日的全天成交量 ÷ 20 日均量（含当日，前复权），与 K 线读盘的“成交量是 20 日均量的 X 倍”同一算法；
 //     本地日线还没同步到那天时，用当天收盘后的报价补上这一根。
 func (b mydayBase) volume(code string, mode volumeMode, q LiveQuote) ([]mydayReason, float64, bool) {
+	if mode.Warmup {
+		return nil, 0, false
+	}
 	if mode.Intraday && q.Date == mode.Day {
 		ratio, ok := intradayVolumeRatio(b.amounts, q.Amount, mode.Frac)
 		if !ok {
