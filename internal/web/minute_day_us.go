@@ -360,9 +360,13 @@ func usPointsFromEx(list []proto.ExTickChartData, open time.Time, slots int, has
 
 // usPointsFromBars 把插件的 1 分钟线（t 为这根的开始时刻，毫秒）放到美东分钟槽上；均价按分钟收盘价与量估算（VWAP）。
 func usPointsFromBars(bars []ds.IntradayBar, open time.Time, slots int, hasAvg bool) []quote.MinutePoint {
-	out := make([]quote.MinutePoint, 0, len(bars))
+	// 先按时间排序、同一根只留一个，再按时间顺序累计均价（插件给的顺序不保证，重复的一根不能算两次量）。
+	sorted := slices.Clone(bars)
+	slices.SortStableFunc(sorted, func(a, b ds.IntradayBar) int { return int(a.T - b.T) })
+	sorted = slices.CompactFunc(sorted, func(a, b ds.IntradayBar) bool { return a.T == b.T })
+	out := make([]quote.MinutePoint, 0, len(sorted))
 	var cumV, cumA float64
-	for _, b := range bars {
+	for _, b := range sorted {
 		k := int((b.T - open.UnixMilli()) / time.Minute.Milliseconds())
 		if k < 0 || k >= slots || b.Close <= 0 {
 			continue
@@ -379,6 +383,5 @@ func usPointsFromBars(bars []ds.IntradayBar, open time.Time, slots int, hasAvg b
 		}
 		out = append(out, mp)
 	}
-	slices.SortFunc(out, func(a, b quote.MinutePoint) int { return a.I - b.I })
-	return slices.CompactFunc(out, func(a, b quote.MinutePoint) bool { return a.I == b.I })
+	return out
 }

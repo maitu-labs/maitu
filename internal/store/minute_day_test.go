@@ -54,7 +54,7 @@ func TestMinuteDayCacheRoundTripAndCap(t *testing.T) {
 	if got, _ := st.MinuteDayCached(ctx, "crypto", "binance:BTCUSDT", "2026-11-05", now); got == nil {
 		t.Fatal("the newest row must stay")
 	}
-	if minuteDayCap("crypto") >= minuteDayCap("cn") || minuteDayCap("us") != minuteDayCap("cn") {
-		t.Fatalf("caps: crypto %d cn %d other %d", minuteDayCap("crypto"), minuteDayCap("cn"), minuteDayCap("us"))
+	if minuteDayCap("crypto") >= minuteDayCap("cn") || minuteDayCap("hk") != minuteDayCap("cn") {
+		t.Fatalf("caps: crypto %d cn %d other %d", minuteDayCap("crypto"), minuteDayCap("cn"), minuteDayCap("hk"))
 	}
 }

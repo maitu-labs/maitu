@@ -41,8 +41,9 @@ func TestUSExTargetAndSplitHelpers(t *testing.T) {
 	if _, ok := usSplitOn(actions, "2026-03-01"); ok {
 		t.Fatal("a cash dividend is not a split")
 	}
-	// KLAC 2026-06-12 10:1：前收 2411.64、开盘 245 → 疑似拆股；跌 50% 但不是整数倍的不算
-	if !usSuspectedSplit(2411.64, 245) || !usSuspectedSplit(100, 400.5) || usSuspectedSplit(100, 52) || usSuspectedSplit(100, 80) {
+	// KLAC 2026-06-12 10:1：前收 2411.64、开盘 245 → 疑似拆股；跌 38%、跌 70%（3.3 倍，不接近整数）不算。
+	// 注意：跌一半与 1 拆 2 只看比值分不开，没有拆股记录时宁可不算涨跌。
+	if !usSuspectedSplit(2411.64, 245) || !usSuspectedSplit(100, 400.5) || usSuspectedSplit(100, 62) || usSuspectedSplit(100, 30) || usSuspectedSplit(100, 80) {
 		t.Fatal("suspected split heuristic")
 	}
 }
