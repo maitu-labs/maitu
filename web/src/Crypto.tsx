@@ -33,7 +33,7 @@ import {
 } from './cryptoVenue'
 import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, priceDigits, splitPair, takeCryptoBackfill, undoFollow } from './cryptoListModel'
 import { isPageHash, pageHref } from './navigationModel'
-import { cryptoBottomTab, cryptoHeadStamp } from './cryptoKeys'
+import { cryptoBottomTab, cryptoChartIntervals, cryptoHeadStamp } from './cryptoKeys'
 import { stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from './ui/terminalKeys'
 import './crypto.css'
 
@@ -104,7 +104,7 @@ export default function Crypto() {
   const toast = useToast()
   const host = useTerminalHost()
   const [chartBox, chartHeight] = useBoxHeight()
-  // v7-W2：没点过页签时按永续是否可用决定（cryptoKeys.cryptoBottomTab），永续没开不再在下方重复一份“开启永续”。
+  // v7-W2：页签由永续是否可用推出（cryptoKeys.cryptoBottomTab）：永续没开时只有“归档状态”，下方不再重复一份“开启永续”。
   const [bottomTab, setBottomTab] = useState<BottomTab | null>(null)
   // 工具条“…”菜单：点外面收起（菜单里打开的告警、帮助对话框在菜单的 DOM 里，不会被误收）。
   const moreMenuRef = useRef<HTMLDetailsElement>(null)
@@ -149,7 +149,7 @@ export default function Crypto() {
 
   // v7-W2（方案 D8）：[ ] 主图周期往短 / 往长切一档，和 A 股、美股一致；守卫见 ui/terminalKeys。
   const keyState = useRef({ interval, intervals: [] as string[] })
-  keyState.current = { interval, intervals: state?.configured ? state.intervals : [] }
+  keyState.current = { interval, intervals: state?.configured ? cryptoChartIntervals(state.intervals) : [] }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
@@ -172,7 +172,9 @@ export default function Crypto() {
         const requested = hashSymbol()
         setSymbol(state.symbols.includes(requested) ? requested : state.symbols[0])
       }
-      if (!state.intervals.includes(interval)) setInterval_(state.intervals[state.intervals.length - 1])
+      // v7-W2：工具条比同步的周期多一个“4 小时”（cryptoKeys.cryptoChartIntervals），选中它不弹回。
+      const chartIvs = cryptoChartIntervals(state.intervals)
+      if (!chartIvs.includes(interval)) setInterval_(state.intervals[state.intervals.length - 1])
     }
   }, [state, symbol, interval])
 
@@ -692,7 +694,7 @@ export default function Crypto() {
       {state?.configured && (
         <div className="crypto-toolbar" role="toolbar" aria-label="图表工具条" data-ux-block="crypto-toolbar">
           <div className="seg" role="group" aria-label="周期">
-            {state.intervals.map((iv) => (
+            {cryptoChartIntervals(state.intervals).map((iv) => (
               <button key={iv} type="button" className={iv === interval ? 'on' : ''} onClick={() => setInterval_(iv)}>{IV_TEXT[iv] ?? iv}</button>
             ))}
           </div>
@@ -766,20 +768,16 @@ export default function Crypto() {
     <div className="flex items-center gap-1">
       <HelpTip helpKey="terminal-bottom" label="下方资料面板" />
       <div className="flex items-center gap-1" role="tablist" aria-label="资料">
-      <button type="button" role="tab" aria-selected={shownTab === 'perp'} className={`crypto-btab ${shownTab === 'perp' ? 'on' : ''}`} onClick={() => setBottomTab('perp')}>合约指标</button>
+      {/* v7-W2：永续没开时不放“合约指标”页签，“开启永续”只在右栏资金费率卡里出现一次 */}
+      {perpOk && <button type="button" role="tab" aria-selected={shownTab === 'perp'} className={`crypto-btab ${shownTab === 'perp' ? 'on' : ''}`} onClick={() => setBottomTab('perp')}>合约指标</button>}
       <button type="button" role="tab" aria-selected={shownTab === 'archive'} className={`crypto-btab ${shownTab === 'archive' ? 'on' : ''}`} onClick={() => setBottomTab('archive')}>归档状态</button>
       </div>
     </div>
   )
 
   const bottom = !state?.configured || !symbol ? null : shownTab === 'perp'
-    ? perpOk
-      ? <CryptoPerpView symbol={symbol} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []} perpVenues={state.perpVenues ?? []}
-        pageVenue={venue} market={palette} onChanged={loadState} />
-      // 永续没开：只写一行指向右栏，“开启永续”按钮只在右栏资金费率卡里放一个。
-      : <p className="px-3 py-3 text-xs text-[var(--ink-2)]" role="note" data-empty="">
-        {state.perpEnabled ? `${pairLabel(symbol)} 还不在永续监控品种里` : '永续合约行情还没开启'}：在右栏“资金费率”里一键开启后，这里显示持仓量、多空比与基差。
-      </p>
+    ? <CryptoPerpView symbol={symbol} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []} perpVenues={state.perpVenues ?? []}
+      pageVenue={venue} market={palette} onChanged={loadState} />
     : (
       <section data-ux-block="crypto-archive" aria-label="本地后台归档状态">
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
@@ -826,7 +824,7 @@ export default function Crypto() {
           : undefined}
         main={main}
         right={state?.configured && symbol
-          ? <CryptoRail symbol={symbol} intervals={IV_TEXT} interval={interval} chartIntervals={state.intervals} onPickInterval={setInterval_} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
+          ? <CryptoRail symbol={symbol} intervals={IV_TEXT} interval={interval} chartIntervals={cryptoChartIntervals(state.intervals)} onPickInterval={setInterval_} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
             item={item} itemVenue={itemsMeta.venue} itemAt={itemsMeta.at} itemError={itemsError} onChanged={loadState} onOpenPerp={() => setBottomTab('perp')} />
           : undefined}
         bottomBar={bottomBar}

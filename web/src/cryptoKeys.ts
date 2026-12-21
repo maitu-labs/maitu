@@ -23,16 +23,29 @@ export function cryptoHeadStamp(input: { tickTime?: string | null; lastT?: numbe
 export type CryptoBottomTab = 'perp' | 'archive'
 
 /**
- * 下方面板的页签：用户点过就按用户的；没点过时永续可用默认“合约指标”，没开（或这个币不在永续品种里）默认“归档状态”——
- * “开启永续”只在右栏资金费率卡里出现一次，不在下方再放一份（12-21 实测两处重复）。
+ * 下方面板的页签。永续可用时：用户点过按用户的，没点过默认“合约指标”。
+ * 永续没开（或这个币不在永续品种里）时只有“归档状态”：“开启永续”只在右栏资金费率卡里出现一次，下方不再放引导（12-21 实测两处重复）。
  */
 export function cryptoBottomTab(chosen: CryptoBottomTab | null, perpReady: boolean): CryptoBottomTab {
-  return chosen ?? (perpReady ? 'perp' : 'archive')
+  return perpReady ? chosen ?? 'perp' : 'archive'
 }
 
-/** 共振里的一个周期点了能不能切主图：只有主图周期里有的才行（4 小时由 1 小时线合成，主图没同步时切不过去）。 */
+/** 周期从短到长（与 ds.KlineIntervals 一致）。 */
+const IV_ORDER = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M']
+
+/**
+ * 主图工具条的周期：同步的周期（state.intervals）再补上“4 小时”。多周期共振里有 4 小时，工具条里却没有（12-21 实测），
+ * 看到 4 小时背离切不过去。K 线接口按需向交易所补拉没同步的周期，不需要改同步配置。没有同步任何周期（还没开启）时原样返回。
+ */
+export function cryptoChartIntervals(intervals: readonly string[]): string[] {
+  if (!intervals.length || intervals.includes('4h')) return [...intervals]
+  const rank = (iv: string) => { const at = IV_ORDER.indexOf(iv); return at < 0 ? IV_ORDER.length : at }
+  return [...intervals, '4h'].sort((a, b) => rank(a) - rank(b))
+}
+
+/** 共振里的一个周期点了能不能切主图：只有主图工具条里有的周期才行。 */
 export function resonancePick(interval: string, intervals: readonly string[]): { ok: boolean; reason: string } {
   return intervals.includes(interval)
     ? { ok: true, reason: '' }
-    : { ok: false, reason: '主图没有同步这个周期的 K 线，切不过去；共振里的 4 小时由 1 小时线合成' }
+    : { ok: false, reason: '主图工具条里没有这个周期，切不过去' }
 }

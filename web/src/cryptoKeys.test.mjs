@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cryptoBottomTab, cryptoHeadStamp, resonancePick } from './cryptoKeys.ts'
+import { cryptoBottomTab, cryptoChartIntervals, cryptoHeadStamp, resonancePick } from './cryptoKeys.ts'
 
 // 2026-12-21 09:27:13 北京 = 01:27:13 UTC
 const now = Date.UTC(2026, 11, 21, 1, 27, 13)
@@ -22,16 +22,24 @@ test('v7-W2：没有实时价时写最后一根 K 线的收盘时间，不超过
   assert.deepEqual(cryptoHeadStamp({ intervalMs: hour, now }), { text: '', title: '' })
 })
 
-test('v7-W2：下方面板默认页签——永续没开时默认归档状态，用户点过按用户的', () => {
+test('v7-W2：下方面板页签——永续没开时只有归档状态（不放开启引导），开了按用户选的、默认合约指标', () => {
   assert.equal(cryptoBottomTab(null, true), 'perp')
-  assert.equal(cryptoBottomTab(null, false), 'archive')
-  assert.equal(cryptoBottomTab('perp', false), 'perp')
   assert.equal(cryptoBottomTab('archive', true), 'archive')
+  assert.equal(cryptoBottomTab(null, false), 'archive')
+  assert.equal(cryptoBottomTab('perp', false), 'archive')
+})
+
+test('v7-W2：工具条补上 4 小时，按周期从短到长排', () => {
+  assert.deepEqual(cryptoChartIntervals(['1m', '5m', '15m', '1h', '1d']), ['1m', '5m', '15m', '1h', '4h', '1d'])
+  assert.deepEqual(cryptoChartIntervals(['1h', '4h', '1d']), ['1h', '4h', '1d'])
+  assert.deepEqual(cryptoChartIntervals(['1d']), ['4h', '1d'])
+  assert.deepEqual(cryptoChartIntervals([]), [])
 })
 
 test('v7-W2：共振只有主图周期里有的才能点', () => {
   assert.deepEqual(resonancePick('1h', ['1m', '1h', '1d']), { ok: true, reason: '' })
-  const no = resonancePick('4h', ['1m', '1h', '1d'])
+  assert.equal(resonancePick('4h', cryptoChartIntervals(['1m', '1h', '1d'])).ok, true)
+  const no = resonancePick('15m', ['1h', '4h', '1d'])
   assert.equal(no.ok, false)
-  assert.match(no.reason, /4 小时/)
+  assert.match(no.reason, /工具条/)
 })
