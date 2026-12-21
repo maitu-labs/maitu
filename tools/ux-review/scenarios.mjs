@@ -394,7 +394,7 @@ const V4_SCENARIOS = [
     dims: ['A', 'B', 'D', 'G', 'H'],
     title: '在云图里看一只个股：悬停看日 K 和子行业排行，切换排序，固定浮窗，进看盘',
     phase: 'both',
-    pass: '浮窗 ≤800ms 出现；S 切排序、Space 固定可用；Enter 或点击 1 次进看盘；浮窗内全部名称 + 代码',
+    pass: '浮窗 ≤800ms 出现；S 切排序、Space 固定可用；Enter 或点击 1 次进看盘；浮窗内全部名称 + 代码；从别的页点顶栏“云图”进来后不点页面直接按 Space 也能固定',
     async run(h) {
       const root = await h.gotoFeature('#/cloud', CLOUD_ROOT, '云图一级页（P6）')
       if (!root) return
@@ -449,6 +449,20 @@ const V4_SCENARIOS = [
       const ok = /^#\/(watch|quote)\//.test(landed)
       h.note(ok ? `Enter 进看盘：${landed}` : `Enter 没有进看盘（当前 ${landed}）`)
       h.clue('D', ok ? '悬停 → Enter 1 步进看盘' : '没能 1 步进看盘')
+      // v7（12-21 反馈）：从别的页点顶栏“云图”进来，不点页面空白处，悬停后直接按空格就要固定浮窗
+      // （以前焦点停在导航链接上，空格被链接吃掉）。
+      const focus = await navClickIn(h, 'cloud', ['[data-ux-block="cloud-map"]'])
+      if (!focus) return h.record('not-observed', '从导航进云图后直接按空格固定浮窗', '顶栏没有“云图”链接或云图没画出')
+      const map2 = await h.find(['[data-ux-block="cloud-map"]'], { timeout: 3000 })
+      const box2 = map2 ? await map2.boundingBox() : null
+      if (box2) await h.page.mouse.move(box2.x + box2.width * 0.25, box2.y + box2.height * 0.35, { steps: 4 })
+      const tip2 = h.page.locator('[data-ux-block="cloud-tooltip"]').first()
+      if (!(await tip2.waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false))) return h.record('not-observed', '从导航进云图后直接按空格固定浮窗', '悬停 3 秒内没有浮窗')
+      await h.page.keyboard.press('Space')
+      await h.page.waitForTimeout(400)
+      const pinned2 = (await tip2.getAttribute('data-pinned').catch(() => null)) === 'true'
+      h.record(pinned2 ? 'pass' : 'fail', '从导航进云图后直接按空格固定浮窗', `切页后焦点在 ${focus}；按空格后浮窗${pinned2 ? '已固定' : '没有固定'}`)
+      if (pinned2) await h.page.keyboard.press('Escape')
     },
   },
   {
@@ -2116,6 +2130,23 @@ async function w2PaletteRows(dialog) {
 /** 焦点移出输入框（键盘场景要在“没有输入框焦点”时按键）。 */
 const w2Blur = (h) => h.page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur() })
 
+/**
+ * v7（12-21 反馈）：先到今日页，再像用户那样点顶栏导航进来（不点页面空白处、不 blur），等 ready 出现。
+ * 返回切页后焦点所在元素的简述；顶栏没有这个链接或页面没出来时返回 null。
+ */
+async function navClickIn(h, navKey, ready) {
+  await h.goto('#/today')
+  const link = h.page.locator(`nav[aria-label="一级导航"] a[data-nav-key="${navKey}"]`).first()
+  if (!(await link.isVisible().catch(() => false))) return null
+  await h.click(link, `顶栏导航点进 ${navKey}`)
+  if (!(await h.find(ready, { timeout: 15000 }))) return null
+  return h.page.evaluate(() => {
+    const a = document.activeElement
+    if (!a || a === document.body) return 'body'
+    return a.closest('header') ? `顶栏 ${a.tagName.toLowerCase()}${a.getAttribute('data-nav-key') ? `[${a.getAttribute('data-nav-key')}]` : ''}` : a.tagName.toLowerCase() === 'main' ? '主内容区' : a.tagName.toLowerCase()
+  })
+}
+
 export const V7_W2_SCENARIOS = [
   {
     id: 'X13', suite: 'v7',
@@ -2200,8 +2231,27 @@ export const V7_W2_SCENARIOS = [
     dims: ['D', 'H'],
     title: '不用鼠标切股票和周期（A 股、美股、加密）',
     phase: 'any',
-    pass: 'A 股看盘：PageUp / PageDown 等同 ↑↓ 切左栏、[ ] 在工具栏的周期间前后切；美股页：↑↓ 与 PageUp / PageDown 切左栏、F5 在分钟图与日 K 之间切、[ ] 在周期间前后切；加密页 [ ] 切周期；输入框有焦点时不触发；? 帮助里列出这些键',
+    pass: 'A 股看盘：PageUp / PageDown 等同 ↑↓ 切左栏、[ ] 在工具栏的周期间前后切；美股页：↑↓ 与 PageUp / PageDown 切左栏、F5 在分钟图与日 K 之间切、[ ] 在周期间前后切；加密页 [ ] 切周期；从今日页点顶栏导航进来后不点页面直接按键也生效；输入框有焦点时不触发；? 帮助里列出这些键',
     async run(h) {
+      // v7（12-21 反馈）：从今日页点顶栏导航进来，不点页面、不 blur，直接按键就要生效（焦点停在导航链接上也不行）。
+      {
+        const periodSel = '[role=tablist][aria-label="图表周期"] [aria-selected="true"], [data-ux-block="crypto-toolbar"] [aria-label="周期"] button.on'
+        const period = async () => (await h.page.locator(periodSel).first().innerText().catch(() => '')).trim()
+        const hash = () => h.page.evaluate(() => location.hash)
+        for (const [navKey, label, keys] of [['watch', 'A 股看盘', ['PageDown', ']']], ['us', '美股', ['ArrowDown', 'F5']], ['markets', '加密', [']']]]) {
+          const focus = await navClickIn(h, navKey, [periodSel])
+          if (!focus) { h.record('not-observed', `从导航进${label}后直接按键`, '顶栏没有这个入口或页面没出来'); continue }
+          const got = []
+          for (const key of keys) {
+            const before = `${await hash()} ${await period()}`
+            await h.press(key, `${label} ${key}（导航点进来后直接按）`)
+            await h.find([periodSel], { timeout: 10000 })
+            const after = `${await hash()} ${await period()}`
+            got.push({ key, ok: after !== before, text: `${key}: ${before} → ${after}` })
+          }
+          h.record(got.every((g) => g.ok) ? 'pass' : 'fail', `从导航进${label}后直接按 ${keys.join('、')} 生效`, `切页后焦点在 ${focus}；${got.map((g) => g.text).join('；')}`)
+        }
+      }
       // v7-W7：A 股看盘部分（左栏切到“指数”分类：固定 7 只，自选只有一两只时上一只 / 下一只会回绕到自己）。
       {
         const cnTab = '[data-ux-block="chart-tools"] [role=tablist][aria-label="图表周期"] [aria-selected="true"]'
