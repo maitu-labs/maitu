@@ -2538,10 +2538,19 @@ const N2_RECORDER = () => {
   window.EventSource = class extends RealES { constructor(...a) { super(...a); window.__uxES.push(this) } }
   window.__uxNotes = []
   window.__uxNoteObjs = []
-  if (window.Notification) {
+  if (window.Notification && window.Notification.permission === 'granted') {
     const RealN = window.Notification
     window.Notification = class extends RealN {
       constructor(title, opts) { super(title, opts); window.__uxNotes.push({ title, body: opts?.body, tag: opts?.tag }); window.__uxNoteObjs.push(this) }
+    }
+  } else {
+    // Playwright 默认的 headless shell 不支持网页通知权限（授权后仍是 denied）：换成只记录调用的替身，
+    // 断言的是“页面在该弹系统通知时用什么标题调用了 Notification、点击后去哪里”，与浏览器能不能真弹无关。
+    window.Notification = class {
+      static permission = 'granted'
+      static requestPermission() { return Promise.resolve('granted') }
+      constructor(title, opts) { this.onclick = null; window.__uxNotes.push({ title, body: opts?.body, tag: opts?.tag, recorder: true }); window.__uxNoteObjs.push(this) }
+      close() {}
     }
   }
   window.__uxHidden = false
@@ -2641,7 +2650,7 @@ async function n2AlertTrigger(h) {
   await h.page.evaluate((e) => window.__uxEmit('alert_triggered', 'alerts', e), entry(9_000_002))
   await h.page.waitForTimeout(2500)
   const note = await h.page.evaluate(() => window.__uxNotes.find((n) => n.title.startsWith('告警')) ?? null)
-  h.record(note ? 'pass' : 'fail', '页面在后台时弹系统通知，标题以“告警 ·”开头', note ? `${note.title} / ${note.tag}` : '没有调用 Notification')
+  h.record(note ? 'pass' : 'fail', '页面在后台时弹系统通知，标题以“告警 ·”开头', note ? `${note.title} / ${note.tag}${note.recorder ? '（浏览器不支持通知权限，用记录器替身断言）' : ''}` : '没有调用 Notification')
   if (note) {
     await h.page.evaluate(() => { const i = window.__uxNotes.findIndex((n) => n.title.startsWith('告警')); window.__uxNoteObjs[i]?.onclick?.() })
     await h.page.evaluate(() => window.__uxSetHidden(false))
