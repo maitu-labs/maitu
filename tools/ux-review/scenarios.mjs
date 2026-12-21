@@ -1829,6 +1829,7 @@ export function resolveScenarioIds(spec) {
 
 // v7-W5：X17 研究和策略的遗留（方案 7.1）。UX_SCENARIOS=X17。
 // 写入步骤（保存一条 AI 草稿再删掉）只在 UX_ALLOW_WRITE=1 的临时评审容器里做；挑刺“按这条改”要配了模型（回放桩）。
+const X17_DRAFT_TEXT = '中证500 跌多了、情绪很差的时候抄底，反弹到位就走'
 SCENARIOS.push({
   id: 'X17', suite: 'v7',
   dims: ['A', 'B', 'C', 'I'],
@@ -1885,7 +1886,8 @@ SCENARIOS.push({
     if (!ai?.effectiveConfigured) {
       h.record('not-observed', '挑刺“按这条改”', '没配模型')
     } else {
-      await h.goto(`#/strategy/new?text=${encodeURIComponent('沪深300 站上 120 日均线买入，跌破卖出，止损 8%')}`)
+      // 原话用回放桩样本 gen-zz500-rebound（规则解析认不全，要问模型）；挑刺回复是样本 review-draft-suggestions。
+      await h.goto(`#/strategy/new?text=${encodeURIComponent(X17_DRAFT_TEXT)}`)
       const reviewBtn = h.page.locator('[data-ux-block="draft-versions"] button', { hasText: 'AI 挑刺' }).first()
       await reviewBtn.waitFor({ timeout: 60_000 }).catch(() => {})
       if (!(await reviewBtn.count())) {
@@ -1915,7 +1917,7 @@ SCENARIOS.push({
     if (!ai?.effectiveConfigured) {
       h.record('not-observed', 'AI 来源加固', '没配模型')
     } else {
-      const draft = await h.apiSend('POST', '/api/ai/strategy-draft', { text: '神秘正常策略：中证500 站上 120 日均线买入', mode: 'auto' })
+      const draft = await h.apiSend('POST', '/api/ai/strategy-draft', { text: X17_DRAFT_TEXT, mode: 'auto' })
       const spec = draft.data?.spec
       if (draft.status !== 200 || !['model', 'cache'].includes(draft.data?.via) || !draft.data?.complete) {
         h.record('not-observed', 'AI 来源加固', `草稿没走模型（${draft.status} ${draft.data?.via ?? ''}）`)
