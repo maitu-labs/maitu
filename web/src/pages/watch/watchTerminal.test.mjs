@@ -111,3 +111,12 @@ test('watch quick order uses the server match date (nextMatchDate) like the port
   assert.match(src, /simOrderPlacedMessage\(\{[^}]*matchDate/)
   assert.doesNotMatch(src, /下一交易日收盘价成交/)
 })
+
+// v7-W7 跟进：左栏悬停或聚焦时暂停涨跌重排（按停下那一刻的顺序摆），离开后再排。
+test('watch list pauses re-sorting while hovered or focused', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('./WatchList.tsx', import.meta.url), 'utf8')
+  assert.match(src, /onMouseEnter=\{\(\) => setHovered\(true\)\} onMouseLeave=\{\(\) => setHovered\(false\)\}/)
+  assert.match(src, /onBlur=\{\(e\) => \{ if \(!e\.currentTarget\.contains\(e\.relatedTarget/)
+  assert.match(src, /keepOrder\(sorted, frozen\.ids, rowId\)/)
+})
