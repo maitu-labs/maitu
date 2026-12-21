@@ -1,5 +1,6 @@
 // V11 资讯分类与分级悬浮通知的纯逻辑（方案第 9 节）。可被 node --test 直接导入（只用可擦除的类型语法）。
 // notifyAllows 与后端 internal/config/news_notify.go 的 Allows 必须同一口径：两边的单测用例一一对应。
+import { newsCodeKind } from './newsLogic.ts'
 
 export type NewsCategory = 'macro' | 'announcement' | 'industry' | 'overseas' | 'crypto' | 'market'
 export type NotifyRowKey = 'mine' | NewsCategory
@@ -217,9 +218,9 @@ export function notifyTarget(item: { id: string; codes?: string[] }): string {
   return `#/news/${encodeURIComponent(item.id)}`
 }
 
-/** 场内基金代码段（与 newsLogic.newsCodeKind 一致）。 */
+/** 场内基金代码段：直接用 newsLogic.newsCodeKind（前端唯一的一份前缀表）。 */
 export function codeKind(code: string): 'fund' | 'stock' {
-  return /^(15|16|50|51|56|58)/.test(code) ? 'fund' : 'stock'
+  return newsCodeKind(code)
 }
 
 export function securityNewsHref(code: string, newsID?: string): string {

@@ -90,9 +90,19 @@ export function safeExternalURL(value: string): string {
   return typeof value === 'string' && /^https?:\/\//i.test(value.trim()) ? value.trim() : ''
 }
 
+/**
+ * 场内基金代码段（前端唯一的一份，v7-W7 跟进合并）：沪 50/51/52/56/58，深 15/16/18。
+ * A 股股票（60/68、00/30、北交所 4/8/92）和指数都不以这些开头，所以 52（沪市新 ETF 段）、18（深市封闭式基金）加进来
+ * 只会把原来误判成股票的基金认对。Go 侧对应 internal/quote/tdxunit.go 的 TDXFundCode（按市场判断）。
+ */
+const EXCHANGE_FUND_PREFIX = /^(15|16|18|50|51|52|56|58)/
+
+/** 6 位代码是不是场内基金（手输 #/watch/stock/510300 时按场内基金打开）。 */
+export const isExchangeFundCode = (code: string): boolean => /^\d{6}$/.test(code) && EXCHANGE_FUND_PREFIX.test(code)
+
 // 证券代码 → 看盘类别（场内基金前缀）。
 export function newsCodeKind(code: string): 'fund' | 'stock' {
-  return /^(15|16|50|51|56|58)/.test(code) ? 'fund' : 'stock'
+  return EXCHANGE_FUND_PREFIX.test(code) ? 'fund' : 'stock'
 }
 
 // RL0a 无进展保护：游标未前进、本页没有任何新 id、或达到单次补拉页数上限时立即结束。
