@@ -1057,3 +1057,44 @@ export function evaluateNameFirst(rows) {
   }
   return out
 }
+
+// v7-W4：方案 7.2 第 1 项“价格一致”。各包给新加的现价元素打 data-live-price=<价格数值> 与 data-live-sec="kind:code"
+// （v7 协调方定的格式）。同一证券在同一页上的多个现价两两相差不超过 0.5%。W8 终审直接用这两个函数。
+
+/** 在页面里执行（page.evaluate(extractLivePrices)）：收集带 data-live-price 的元素。不依赖外部变量。 */
+export function extractLivePrices() {
+  return [...document.querySelectorAll('[data-live-price]')].map((el) => {
+    const box = el.getBoundingClientRect()
+    const where = el.closest('[data-ux-block]')?.getAttribute('data-ux-block') ?? ''
+    return { sec: el.getAttribute('data-live-sec') ?? '', price: el.getAttribute('data-live-price') ?? '', text: (el.textContent ?? '').trim(), where, visible: box.width > 0 && box.height > 0 }
+  })
+}
+
+/**
+ * 价格一致：按 data-live-sec 分组，组内最大价 / 最小价 − 1 不超过 tolerance（默认 0.5%）。
+ * 返回 { checked, groups, unlabeled, invalid, mismatches: [{ sec, min, max, spread, where }] }：
+ * unlabeled 是缺 data-live-sec 的元素数（没法分组，算格式问题）；invalid 是价格不是正数的元素数。
+ */
+export function evaluateLivePrices(list, { tolerance = 0.005 } = {}) {
+  const groups = new Map()
+  let unlabeled = 0
+  let invalid = 0
+  for (const item of list ?? []) {
+    const price = Number(item?.price)
+    if (!(price > 0) || !Number.isFinite(price)) { invalid++; continue }
+    const sec = String(item?.sec ?? '').trim()
+    if (!sec) { unlabeled++; continue }
+    if (!groups.has(sec)) groups.set(sec, [])
+    groups.get(sec).push({ price, where: item?.where ?? '' })
+  }
+  const mismatches = []
+  for (const [sec, values] of groups) {
+    if (values.length < 2) continue
+    const prices = values.map((v) => v.price)
+    const min = Math.min(...prices)
+    const max = Math.max(...prices)
+    const spread = max / min - 1
+    if (spread > tolerance + 1e-12) mismatches.push({ sec, min, max, spread, where: [...new Set(values.map((v) => v.where).filter(Boolean))] })
+  }
+  return { checked: (list ?? []).length, groups: groups.size, unlabeled, invalid, mismatches }
+}

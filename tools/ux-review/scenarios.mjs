@@ -1291,7 +1291,7 @@ const V5_SCENARIOS = [
       const result = await h.check('A 股看盘')
       const occ = result.v5?.occlusion
       if (!occ?.observed) h.record('not-observed', '紧急资讯不遮挡逐笔和涨跌家数', '本次没有紧急资讯弹出')
-      else if (!occ.bar) h.record('not-live', '紧急资讯单行条（W2：notification + data-notify-placement="bar"）', '现状弹出的是右下角卡片，按卡片判遮挡')
+      else if (!occ.bar) h.record('not-live', '紧急资讯单行条（W2：notification，v7 N1 起外层 data-notify-placement="float"）', '现状弹出的是右下角卡片，按卡片判遮挡')
       if (occ?.observed) h.record(occ.hits.length ? 'fail' : 'pass', '紧急资讯不遮挡逐笔和涨跌家数', occ.hits.length ? occ.hits.map((x) => `${x.notice} 盖住 ${x.covered}`).join('；') : '弹出的通知没有压住受保护区域')
       const alerts = await messageCenterAlerts(h)
       h.record(alerts === 'ok' ? 'pass' : alerts === 'no-tab' ? 'fail' : 'not-live', '消息中心有“告警”标签（W2）', alerts === 'ok' ? '能切到告警标签' : alerts === 'no-tab' ? '消息中心没有告警标签' : '顶栏没有消息中心（现状是铃铛和单独的告警图标）')
@@ -2083,3 +2083,86 @@ export const V7_W2_SCENARIOS = [
   },
 ]
 SCENARIOS.push(...V7_W2_SCENARIOS)
+
+// v7-W4：X15 盘中用选股页找今天在动的票（方案 5.5、7.1）。UX_SCENARIOS=X15。
+// 默认不点“回测这组条件”（主实例上点了会占 3–4 分钟算力）；临时评审容器里设 UX_X15_CLICK=1 才点并确认这时才发起回测。
+SCENARIOS.push({
+  id: 'X15', suite: 'v7',
+  dims: ['A', 'B', 'C', 'F'],
+  title: '盘中用选股页找今天在动的票',
+  phase: 'any',
+  pass: '进页 10 秒内没有回测请求；默认列不横滚、操作列可见；交易时段有“现价、今日涨跌”且在跳，否则是“收盘价（日期）”一列；点“回测这组条件”才开始回测，回测过的条件再进来直接显示结果',
+  async run(h) {
+    const posts = []
+    const onRequest = (req) => {
+      try { if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/screener/backtest') posts.push(Date.now()) } catch { /* ignore */ }
+    }
+    h.page.on('request', onRequest)
+    try {
+      await h.goto('#/screener')
+      await h.page.waitForTimeout(10_000)
+      h.record(posts.length === 0 ? 'pass' : 'fail', '进页不自动回测', `进页 10 秒内 POST /api/screener/backtest ${posts.length} 次`)
+      const table = await h.find(['[data-ux-block="screener-result"] table'], { timeout: 8000 })
+      if (!table) { h.record('fail', '结果表', '没有结果表'); return }
+      const layout = await h.page.evaluate(() => {
+        const root = document.querySelector('[data-ux-block="screener-result"]')
+        const scroll = root?.querySelector('.table-scroll')
+        const act = root?.querySelector('thead th.screener-actions')?.getBoundingClientRect()
+        return {
+          sw: scroll?.scrollWidth ?? 0, cw: scroll?.clientWidth ?? 0,
+          actOk: !!act && act.left >= 0 && act.right <= window.innerWidth + 1,
+          heads: [...(root?.querySelectorAll('thead th') ?? [])].map((th) => th.innerText.replace(/\s+/g, ' ').trim()),
+        }
+      })
+      h.record(layout.sw <= layout.cw + 1 ? 'pass' : 'fail', '默认列不横滚', `表格内容宽 ${layout.sw}px / 可见 ${layout.cw}px（视口 ${h.viewport.width}）`)
+      h.record(layout.actOk ? 'pass' : 'fail', '操作列始终可见', layout.heads.join(' | '))
+      const status = await h.apiJSON('/api/market/status')
+      const live = !!status?.tradingDay && ['auction', 'preopen', 'open', 'lunch', 'closing'].includes(status?.phase)
+      if (live) {
+        const has = layout.heads.includes('现价') && layout.heads.includes('今日涨跌')
+        h.record(has ? 'pass' : 'fail', '交易时段有“现价、今日涨跌”', `${status.label} ${status.now ?? ''}`)
+        const basis = await h.page.locator('[data-live-basis]').first().innerText().catch(() => '')
+        h.record(basis ? 'pass' : 'fail', '表头写明“筛选条件按收盘，现价为实时”', basis || '没有')
+        const read = () => h.page.evaluate(() => [...document.querySelectorAll('[data-ux-block="screener-result"] [data-live-price]')].map((el) => `${el.getAttribute('data-live-sec')}=${el.getAttribute('data-live-price')}`))
+        await h.page.waitForTimeout(3000)
+        const a = await read()
+        await h.page.waitForTimeout(15_000)
+        const b = await read()
+        const moved = b.filter((x, i) => a[i] !== undefined && a[i] !== x).length
+        h.record(a.length ? (moved > 0 ? 'pass' : 'info') : 'fail', '现价在跳', `有现价 ${a.length} 只；15 秒内变动 ${moved} 只${phaseNote(status)}`)
+        const { evaluateLivePrices, extractLivePrices } = await import('./checks.mjs')
+        const lp = evaluateLivePrices(await h.page.evaluate(extractLivePrices))
+        h.record(lp.mismatches.length || lp.unlabeled ? 'fail' : 'pass', '价格一致（7.2 第 1 项）', `${lp.checked} 个现价元素、${lp.groups} 只证券；不一致 ${lp.mismatches.map((m) => `${m.sec} ${m.min}–${m.max}`).join('、') || '0'}；缺 data-live-sec ${lp.unlabeled}`)
+      } else {
+        const close = layout.heads.find((t) => /^收盘价（\d{2}-\d{2}）$/.test(t))
+        h.record(close && !layout.heads.includes('现价') ? 'pass' : 'fail', '非交易时段是“收盘价（日期）”一列', close || layout.heads.join(' | '))
+        h.record('not-observed', '交易时段的现价跳动', `${status?.label ?? '市场状态未知'}，换交易时段再跑`)
+      }
+      const row = h.page.locator('[data-ux-block="condition-backtest"]').first()
+      if (!(await row.count())) {
+        h.record('info', '条件回测行', '选中了内置方案（战绩在方案标签上），这一行不显示')
+      } else {
+        const text = (await row.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+        const btn = row.locator('button', { hasText: '回测这组条件' })
+        if (await btn.count()) {
+          h.record('pass', '回测改成按钮', text.slice(0, 120))
+          if (process.env.UX_X15_CLICK === '1') {
+            await h.click(btn.first(), '点“回测这组条件”')
+            await h.page.waitForTimeout(3000)
+            h.record(posts.length === 1 ? 'pass' : 'fail', '点了才开始回测', `点击后 POST ${posts.length} 次；${(await row.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 80)}`)
+          }
+        } else {
+          h.record(/回测于 \d{2}-\d{2}/.test(text) ? 'pass' : 'info', '回测过的条件直接显示结果', text.slice(0, 120))
+        }
+      }
+      await h.shot('x15')
+      await h.check('选股结果')
+    } finally {
+      h.page.off('request', onRequest)
+    }
+  },
+})
+
+function phaseNote(status) {
+  return status?.phase === 'lunch' ? '（午间休市，价格不动属正常）' : ''
+}

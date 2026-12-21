@@ -37,6 +37,11 @@ test('readNewsNotify clamps values and keeps defaults for missing rows', () => {
   assert.equal(cfg.thresholds.industry, 0)
   assert.equal(cfg.thresholds.announcement, 2)
   assert.equal(cfg.perMinute, 10)
+  // v7 N1：0 = 不限制，也是默认值；负数按不限制。
+  assert.equal(defaultNewsNotify.perMinute, 0)
+  assert.equal(readNewsNotify({ news: { notify: {} } }).perMinute, 0)
+  assert.equal(readNewsNotify({ news: { notify: { perMinute: -3 } } }).perMinute, 0)
+  assert.equal(readNewsNotify({ news: { notify: { perMinute: 3 } } }).perMinute, 3)
   assert.equal(cfg.mineBoost, false)
   assert.deepEqual(readNewsNotify(null), defaultNewsNotify)
   const merged = withNewsNotify({ news: { enabled: true, push: { enabled: true } }, other: 1 }, cfg)
@@ -78,6 +83,21 @@ test('planNotify limits one per category per minute and the global per-minute ca
   assert.equal(planNotify(mineLimiter, { id: '7', category: 'macro', importance: 2, mine: true }, now + 1000, 3).action, 'pop')
   // 一分钟后名额恢复，同分类也能再弹。
   assert.equal(planNotify(limiter, { id: '8', category: 'macro', importance: 2 }, now + CATEGORY_GAP_MS + 13_001, 3).action, 'pop')
+})
+
+// v7 N1：不限制时没有全局上限，也没有“同分类 60 秒 1 条”，只保留同一事件只弹一次（多个来源只更新来源数）。
+test('planNotify with no limit pops every new event and still dedupes clusters', async () => {
+  const { PER_MINUTE_OPTIONS, perMinuteLabel } = await import('./notifyRules.ts')
+  const limiter = createLimiter()
+  const now = 3_000_000
+  for (let i = 0; i < 12; i++) {
+    assert.equal(planNotify(limiter, { id: `m${i}`, category: 'macro', importance: 2 }, now + i * 100, 0).action, 'pop', `#${i}`)
+  }
+  assert.deepEqual(planNotify(limiter, { id: 'other-source', clusterId: 'm3', category: 'macro', importance: 3 }, now + 5000, 0), { action: 'update', key: 'm3' })
+  assert.equal(planNotify(limiter, { id: 'neg', category: 'macro', importance: 2 }, now + 6000, -1).action, 'pop', 'negative means no limit too')
+  assert.equal(PER_MINUTE_OPTIONS[0], 0)
+  assert.equal(perMinuteLabel(0), '不限制')
+  assert.equal(perMinuteLabel(3), '3 条')
 })
 
 test('toast stickiness, targets and helpers', () => {
@@ -162,10 +182,10 @@ test('news detail marks its related securities as an area notices must not cover
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('./pages/news/NewsPage.tsx', import.meta.url), 'utf8')
   assert.match(src, /className="news-detail-secs" data-notify-avoid/)
-  // v5 W2（方案 5.2）：紧急资讯改为顶栏下方的单行条，占位在顶栏与页面之间（不是浮层），3 秒后收进消息中心。
+  // v5 W2（方案 5.2）：紧急资讯改为顶栏下方的单行条，3 秒后收进消息中心；v7 N1 起是悬浮层（不占文档流）。
   const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
   assert.match(center, /NOTIFY_BAR_MS/)
-  assert.match(center, /data-notify-placement="bar"/)
+  assert.match(center, /data-notify-placement="float"/)
 })
 
 // v4 P18 补充：首页宽屏会挡住首屏三块时，紧急通知改在右上角出一行（不是只亮铃铛）；其他页面会挡内容时仍收进铃铛；窄屏照常在底部一行。
@@ -185,14 +205,71 @@ test('home page shows a compact top-right notice instead of only the bell', asyn
   assert.equal(noticePlacement(true, 'settings', 1440), 'bell')
   assert.equal(noticePlacement(true, 'cloud', 1440), 'bell')
   assert.equal(noticePlacement(false, 'watch', 390), 'float')
-  // v5 W2（方案 5.2）：外壳不再按 noticePlacement 摆放，所有页面统一是顶栏正下方偏右的 34px 单行条，
-  // 吸顶在顶栏下面、占位在顶栏与页面之间，所以不会和市场带、逐笔成交相交（7.2 第 7 项）。
+  // v5 W2（方案 5.2）：外壳不再按 noticePlacement 摆放，所有页面统一是顶栏正下方的 34px 单行条。
+  // v7 N1（主人 2026-12-21）：这一行改为悬浮层（fixed，不占文档流），出现、消失时页面元素不移动；位置是视口底部居中（Fable 评审：顶栏下方压标签栏和修复提示，右上、右下盖涨跌家数、逐笔、快捷下单）。
   const { readFileSync } = await import('node:fs')
   const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
-  assert.match(center, /className="notify-bar-row"[^>]*data-notify-placement="bar"/)
-  assert.doesNotMatch(center, /position: 'fixed'|notify-stack/, 'no floating card stack any more')
+  assert.match(center, /className="notify-bar-row"[^>]*data-notify-placement="float"/)
+  assert.doesNotMatch(center, /notify-stack/, 'no floating card stack any more')
   const css = readFileSync(new URL('./ui/shell.css', import.meta.url), 'utf8')
-  assert.match(css, /\.notify-bar-row \{[^}]*position: sticky;[^}]*top: 48px;/)
+  assert.match(css, /\.notify-bar-row \{[^}]*position: fixed;[^}]*bottom: 16px;[^}]*justify-content: center;[^}]*pointer-events: none;/)
+  assert.doesNotMatch(css, /\.notify-bar-row \{[^}]*\btop:/, 'not under the top bar any more')
+  assert.match(css, /@keyframes notify-bar-in \{ from \{ opacity: 0; transform: translateY\(6px\)/, 'slides up from below')
+  assert.doesNotMatch(css, /\.notify-bar-row \{[^}]*position: sticky;/, 'must not take space in the document flow')
   assert.match(css, /\.notify-bar \{[^}]*height: 34px;/)
   assert.match(css, /animation: notify-bar-timer 3s linear forwards;/)
+})
+
+// v7 N1 复查：全新浏览器环境里刷新页面不再把两小时前的旧资讯重新弹一遍。
+test('planRestore: pops the best unseen item; a browser with no record pops nothing and only files them', async () => {
+  const { planRestore, RESTORE_WINDOW_MS } = await import('./notifyRules.ts')
+  const now = 10_000_000
+  const items = [
+    { id: 'a', importance: 2, category: 'macro', ts: now - 60_000 },
+    { id: 'b', importance: 3, category: 'macro', ts: now - 120_000 },
+    { id: 'm', importance: 1, category: 'macro', ts: now - 300_000, mine: true },
+    { id: 'old', importance: 3, category: 'macro', ts: now - RESTORE_WINDOW_MS - 1 },
+    { id: 'seen', importance: 3, category: 'macro', ts: now - 1000 },
+  ]
+  const all = () => true
+  let r = planRestore(items, new Set(['seen']), now, all)
+  assert.equal(r.pop.id, 'm', '与我相关优先')
+  assert.deepEqual(r.rest.map(i => i.id), ['b', 'a'], '其次级别高、时间新；超出 2 小时和弹过的不算')
+  r = planRestore(items, null, now, all)
+  assert.equal(r.pop, null, '本浏览器没有任何弹过记录：不弹旧资讯')
+  assert.deepEqual(r.rest.map(i => i.id), ['m', 'seen', 'b', 'a'])
+  assert.deepEqual(planRestore(items, new Set(), now, item => item.id === 'a'), { pop: items[0], rest: [] })
+  const { readFileSync } = await import('node:fs')
+  const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(center, /if \(first\) \{ remember\(clusterKey\(first\)\); deliver\(first, \{ restore: true \}\) \}/, '恢复弹出的那一条立即记为弹过')
+})
+
+// v7 N1 复查（Fable）：合并条、汇总里只有 1 条时按这一条显示，不写“另有 1 条资讯”。
+test('a merged notice with a single item shows that item, never “另有 1 条”', async () => {
+  const { loneItem } = await import('./notifyRules.ts')
+  assert.deepEqual(loneItem([{ id: 'a' }]), { id: 'a' })
+  assert.equal(loneItem([{ id: 'a' }, { id: 'b' }]), undefined)
+  assert.equal(loneItem([]), undefined)
+  assert.equal(loneItem(undefined), undefined)
+  const { readFileSync } = await import('node:fs')
+  const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(center, /const single = \(toast\.kind === 'item' \? toast\.item : undefined\) \?\? loneItem\(toast\.items\)/)
+  assert.match(center, /if \(sysMerged\.current\.count > 1\)/, '系统通知：合并里只有这 1 条时按单条弹')
+  const bell = readFileSync(new URL('./ui/NewsBell.tsx', import.meta.url), 'utf8')
+  assert.match(bell, /const lone = record\.item \? undefined : loneItem\(record\.merged\)/)
+})
+
+// v7 N1（Fable 评审建议 3）：一波快讯时，已有 2 条在排队，新到的一般级不再排队，直接收进消息中心；重要、紧急照常排队。
+test('skipQueue: general items skip the queue once two are waiting; important and urgent always queue', async () => {
+  const { skipQueue, QUEUE_GENERAL_LIMIT } = await import('./notifyRules.ts')
+  assert.equal(QUEUE_GENERAL_LIMIT, 2)
+  assert.equal(skipQueue(0, 1), false)
+  assert.equal(skipQueue(1, 1), false)
+  assert.equal(skipQueue(2, 1), true)
+  assert.equal(skipQueue(5, 1), true)
+  assert.equal(skipQueue(5, 2), false)
+  assert.equal(skipQueue(5, 3), false)
+  const { readFileSync } = await import('node:fs')
+  const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(center, /if \(skipQueue\(Math\.max\(0, visible - 1\), toast\.item\.importance\)\) return/)
 })

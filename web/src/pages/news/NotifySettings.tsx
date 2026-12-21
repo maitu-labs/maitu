@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { api, type AppConfig, type AppConfigSaveResp } from '../../api'
 import { useConfigPatch } from '../../hooks/useConfigPatch'
 import { useNews } from '../../newsStore'
-import { CATEGORY_HINT, CATEGORY_LABEL, NOTIFY_ROWS, THRESHOLD_OPTIONS, readNewsNotify, type NewsNotifyConfig, type NotifyRowKey } from '../../notifyRules'
+import { CATEGORY_HINT, CATEGORY_LABEL, NOTIFY_ROWS, PER_MINUTE_OPTIONS, THRESHOLD_OPTIONS, perMinuteLabel, readNewsNotify, type NewsNotifyConfig, type NotifyRowKey } from '../../notifyRules'
+import { useNewsPrefs } from '../../hooks/useNewsPrefs'
+import { currentSystemNotifyState, permissionOutcome, systemNotifyAvailable, systemNotifyHint, type SystemNotifyState } from '../../systemNotify'
+import { useToast } from '../../ui/Feedback'
 import { settingText } from '../../settings/settingsIndex'
 import { Desc } from '../../settings/SettingInfo'
 import { Segmented } from '../../ui/Segmented'
@@ -10,14 +13,13 @@ import { TimeField } from '../../ui/TimeDateField'
 import { SettingRow, SwitchRow } from '../../ui/SettingRow'
 import '../../settings/controls.css'
 
-const PER_MINUTE = [1, 2, 3, 4, 5, 6, 8, 10]
 const THRESHOLD_SEG = THRESHOLD_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))
 const thresholdLabel = (v: number) => THRESHOLD_OPTIONS.find((o) => o.value === v)?.label ?? String(v)
 /**
  * 级别说明（v5 W11，方案 D2c）：原来常驻在设置下面的一段小字收进“资讯弹出阈值”的 ⓘ；
- * 弹出位置按 v5 外壳改写（顶栏下方一行，收起后在消息中心的“资讯”标签里），不再用 v4 的弹出位置描述。
+ * 弹出位置按 v7 外壳改写（视口底部居中一行，收起后在消息中心的“资讯”标签里），不再用 v4 的弹出位置描述。
  */
-const LEVEL_NOTE = '级别：紧急 = 可能当天大幅影响价格（降准、停牌、重大事故），在顶栏下方弹出一行，随后收进消息中心；重要 = 值得当天看（回购、业绩预告）；一般 = 只进资讯页和消息中心。同一事件只弹一次；页面在后台时不弹，回到前台后汇总成一条。'
+const LEVEL_NOTE = '级别：紧急 = 可能当天大幅影响价格（降准、停牌、重大事故），在页面底部居中弹出一行，随后收进消息中心；重要 = 值得当天看（回购、业绩预告）；一般 = 只进资讯页和消息中心。同一事件只弹一次；页面在后台时不在网页里弹，回到前台后汇总成一条（打开“系统通知”后由浏览器的系统通知弹出）。'
 
 /**
  * V11 资讯通知设置（方案 9.2），v4 P7 改为即时生效（方案 7.10、决策 D5）：每类资讯一行分段选择，开关与选项改了就保存，
@@ -96,6 +98,9 @@ export function NotifySettings({ config, onConfig }: {
   const mineBoost = settingText('news.notify.mineBoost')
   const perMinute = settingText('news.notify.perMinute')
   const quietText = settingText('news.notify.quiet')
+  const autoText = settingText('news.autoRefresh')
+  const systemText = settingText('news.systemNotify')
+  const foregroundText = settingText('news.systemForeground')
 
   return (
     <div data-ux-block="notify-settings" data-help-key="notify-settings">
@@ -113,9 +118,10 @@ export function NotifySettings({ config, onConfig }: {
         onChange={(next) => { void run('mine', { ...value, mineBoost: next }, { path: 'news.notify.mineBoost', value: next, previous: value.mineBoost, label: mineBoost.title }) }} />
       <SettingRow settingKey="news.notify.perMinute" title={perMinute.title} description={<Desc text={perMinute.desc} more={perMinute.more} />} htmlFor="notify-per-minute"
         control={<select id="notify-per-minute" className="setting-input" value={value.perMinute} disabled={busy === 'rate'}
-          onChange={(e) => { const next = Number(e.target.value); void run('rate', { ...value, perMinute: next }, { path: 'news.notify.perMinute', value: next, previous: value.perMinute, label: perMinute.title, valueText: `${next} 条` }) }}>
-          {PER_MINUTE.map((n) => <option key={n} value={n}>{n} 条</option>)}
+          onChange={(e) => { const next = Number(e.target.value); void run('rate', { ...value, perMinute: next }, { path: 'news.notify.perMinute', value: next, previous: value.perMinute, label: perMinute.title, valueText: perMinuteLabel(next) }) }}>
+          {PER_MINUTE_OPTIONS.map((n) => <option key={n} value={n}>{perMinuteLabel(n)}</option>)}
         </select>} />
+      <LocalNewsPrefs autoText={autoText} systemText={systemText} foregroundText={foregroundText} />
       <SettingRow settingKey="news.notify.quiet" title={quietText.title} description={quietInvalid ? '开始和结束都填好才会保存；两项都清空表示不设免打扰。' : <Desc text={quietText.desc} more={quietText.more} />}
         control={<span className="setting-inline">
           <TimeField allowEmpty className="setting-input" aria-label="免打扰开始时间" aria-invalid={quietInvalid && !quiet.start ? true : undefined} value={quiet.start} disabled={busy === 'quiet'}
@@ -125,5 +131,55 @@ export function NotifySettings({ config, onConfig }: {
             onCommit={(v) => commitQuiet(quiet.start, v)} />
         </span>} />
     </div>
+  )
+}
+
+type SettingCopy = ReturnType<typeof settingText>
+
+/**
+ * v7 N1：只保存在这个浏览器的三项——资讯页自动并入新资讯、浏览器系统通知、前台时也弹系统通知。
+ * 打开系统通知时在点击里直接请求权限（浏览器要求由用户操作触发）；被拒绝时提示怎么在浏览器里改回“允许”。
+ * 不可用（非 HTTPS/localhost、浏览器不支持）时开关置灰，原因放在 ⓘ 里。
+ */
+function LocalNewsPrefs({ autoText, systemText, foregroundText }: { autoText: SettingCopy; systemText: SettingCopy; foregroundText: SettingCopy }) {
+  const [prefs, setPrefs] = useNewsPrefs()
+  const toast = useToast()
+  const [state, setState] = useState<SystemNotifyState>(() => currentSystemNotifyState())
+  const [asking, setAsking] = useState(false)
+  // 权限可能在浏览器的站点设置里改过：回到这个页面时重新读一次。
+  useEffect(() => {
+    const sync = () => { if (document.visibilityState === 'visible') setState(currentSystemNotifyState()) }
+    document.addEventListener('visibilitychange', sync)
+    return () => document.removeEventListener('visibilitychange', sync)
+  }, [])
+  const available = systemNotifyAvailable(state)
+  const systemOn = available && prefs.systemNotify && state === 'granted'
+  const toggleSystem = (next: boolean) => {
+    if (!next) { setPrefs({ systemNotify: false }); return }
+    if (state === 'granted') { setPrefs({ systemNotify: true }); toast.success('已打开系统通知'); return }
+    setAsking(true)
+    let request: Promise<string>
+    try {
+      request = Promise.resolve(Notification.requestPermission())
+    } catch {
+      request = Promise.resolve(currentSystemNotifyState())
+    }
+    void request.then((result) => {
+      const outcome = permissionOutcome(result)
+      setState(currentSystemNotifyState())
+      setPrefs({ systemNotify: outcome.on })
+      toast[outcome.kind](outcome.message, outcome.kind === 'error' ? { durationMs: 12_000 } : undefined)
+    }, () => toast.error('请求通知权限失败')).finally(() => setAsking(false))
+  }
+  return (
+    <>
+      <SwitchRow settingKey="news.autoRefresh" title={autoText.title} description={<Desc text={autoText.desc} more={autoText.more} />}
+        checked={prefs.autoRefresh} onChange={(next) => { setPrefs({ autoRefresh: next }) }} />
+      <SwitchRow settingKey="news.systemNotify" title={systemText.title}
+        description={<Desc text={systemText.desc} more={`${systemText.more ?? ''}${systemNotifyHint(state)}`} />}
+        checked={systemOn} disabled={!available} busy={asking} onChange={toggleSystem} />
+      <SwitchRow settingKey="news.systemForeground" title={foregroundText.title} description={<Desc text={foregroundText.desc} more={foregroundText.more} />}
+        badge={systemOn ? undefined : '先打开上一项'} checked={prefs.systemForeground} disabled={!systemOn} onChange={(next) => { setPrefs({ systemForeground: next }) }} />
+    </>
   )
 }
