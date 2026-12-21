@@ -1,13 +1,13 @@
 import { Wallet } from 'lucide-react'
 import type { Overview, TrackRecord } from '../../api/types'
 import { pageHref } from '../../navigationModel'
-import { TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from '../../temperature'
+import { TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, temperatureMissingLine, valuationWindowLabel, zoneOf } from '../../temperature'
 import { Panel } from '../../ui/Panel'
 import { InsufficientState } from '../../ui/StateViews'
 import { HoverTip, Term } from '../../ui/Term'
 import { TrackRecordChip, TrackRecordChipView } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
-import { blockedRemedy, temperatureDimsNote, temperatureMissingDims, temperatureUnavailable } from './todayModel'
+import { blockedRemedy, temperatureDimsNote, temperatureMissingDims } from './todayModel'
 
 /**
  * v5 右栏“仓位建议”（方案 6.1）：大字建议仓位 + 估值档 + 温度、一个紧凑战绩徽章、“按此调模拟盘”。
@@ -24,8 +24,8 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track }
   fixMessage: string
 }) {
   const d = data?.last
-  // v7 H3：今天的温度没算出时直说，不显示上一交易日的温度冒充今天（上一交易日的值只在悬停里）。
-  const tempMissing = d && d.tS == null ? temperatureUnavailable(data?.prev, data?.temperatureBlocked) : null
+  // v7 H3：今天的温度没算出时直说（与研究页同一句，temperatureMissingLine）；上一交易日的温度写明日期，只作参考。
+  const tempMissing = d && d.tS == null ? temperatureMissingLine(data?.prev, data?.temperatureBlocked) : null
   const pos = data?.position
   const p = data?.params
   const mode = p?.valuationMode ?? 'erp'
