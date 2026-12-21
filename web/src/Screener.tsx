@@ -28,6 +28,8 @@ import NLQuery from './screener/NLQuery'
 import ConditionBacktest from './screener/ConditionBacktest'
 import './screener/screener.css'
 import { CONDITION_GROUPS, conditionChips, groupCounts, type ConditionGroup } from './screener/nlModel'
+import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, seedScreenerHidden } from './screener/liveModel'
+import { LiveBasis, LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from './screener/LiveQuote'
 
 type FilterState = ScreenerFilter
 
@@ -77,6 +79,10 @@ function ValPctCell({ value, factor = false }: { value: number | null; factor?: 
 export default function Screener() {
   // WP-8 U10：条件、选中的方案与 TopN 存在 sessionStorage，切页或刷新后恢复，“重置条件”回到默认。
   const [restored] = useState(() => readScreenerSession())
+  // v7 W4（方案 5.5）：默认列收窄到 1440 宽不横滚；第一次用 v7 的表格时写入默认隐藏列（在 DataTable 读偏好之前）。
+  useState(() => seedScreenerHidden((k) => localStorage.getItem(k), (k, v) => localStorage.setItem(k, v)))
+  // 是否交易时段：由 LiveGate 在状态切换时告诉本页（市场状态的时钟每秒走，不让整页跟着重绘）。
+  const [live, setLive] = useState(false)
   const [f, setF] = useState<FilterState>(restored.filter)
   const [activePreset, setActivePreset] = useState<string>(restored.preset)
   const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
@@ -242,7 +248,8 @@ export default function Screener() {
     setTopN(SCREENER_DEFAULT_TOP_N)
   }
 
-  const toggleSort = (key: string) => {
+  const toggleSort = (column: string) => {
+    const key = plainKey(column) // 被条件带出的列（need:pb 等）按原列排序
     setF((cur) => ({ ...cur, sort: key, desc: cur.sort === key && cur.desc === '1' ? '0' : '1' }))
   }
 
@@ -346,18 +353,29 @@ export default function Screener() {
     [allItems, curPage, pageSize],
   )
   const isRanked = Boolean(f.factorWeights && data?.factorWeights)
+  // v7 W4：交易时段当前页加“现价、今日涨跌”（实时推流，只订当前页前 25 只）；非交易时段换成“收盘价（截面日）”一列。
+  const feed = useScreenerLiveFeed(pageItems, live)
+  // 评审建议 2：方案或条件用到、但默认隐藏的指标列自动带出（最多 2 列）。
+  const needed = useMemo(() => neededColumns(f), [f])
+  const asOfLabel = data?.asOf
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
       { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
       { key: 'code', label: '名称 / 代码', render: (r) => <SecName className="font-medium text-[var(--ink)]" code={r.code} name={r.name} kind={r.kind} />, sortValue: (r) => r.code, sortable: false },
     ]
+    const liveColumns: DataColumn<ScreenerRow>[] = live ? [
+      { key: 'livePrice', label: '现价', title: '盘中实时价（与看盘页同一份推流）；只订阅当前页前 25 只', render: (r) => <LivePrice kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false },
+      { key: 'liveChg', label: '今日涨跌', title: '相对昨收的今日涨跌幅（盘中实时）', render: (r) => <LiveChange kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false },
+    ] : []
     if (isRanked) {
       columns.push(
+        ...liveColumns,
         { key: 'compositeScore', label: '综合得分', render: (r) => <span className="num mono font-semibold text-[var(--accent)]">{fmtNumber(r.compositeScore, 1) ?? '—'}</span>, sortValue: (r) => r.compositeScore, className: 'num', sortable: false },
         ...FACTORS.map(({ key, label, detail }) => ({ key: `factor:${key}`, label, render: (r: ScreenerRow) => <ValPctCell value={r.factorScores?.[key] ?? null} factor />, sortValue: (r: ScreenerRow) => r.factorScores?.[key], className: 'num', width: 92, sortable: false, title: detail } as DataColumn<ScreenerRow>)),
       )
     } else {
-      columns.push({ key: 'close', label: isBacktest ? '当时收盘' : '收盘价', render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' })
+      if (live) columns.push(...liveColumns)
+      else columns.push({ key: 'close', label: isBacktest ? '当时收盘' : closeColumnLabel(asOfLabel), title: isBacktest ? '历史截面那天的收盘价' : '截面日的收盘价（筛选和排序都按它）；交易时段这一列换成“现价、今日涨跌”', render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' })
       if (!isFundOnly) {
         columns.push(
           { key: 'mv', label: '总市值(亿)', title: glossary('totalMv'), render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
@@ -372,7 +390,7 @@ export default function Screener() {
           columns.push(...([['roe', 'ROE', glossary('roe')], ['divYieldTtm', '股息率', glossary('dividendYield')], ['profitYoY', '净利润同比', '最近一期财报的归母净利润同比增长'], ['debtRatio', '负债率', '最近一期财报的资产负债率']] as const).map(([key, label, title]) => ({ key, label, title, render: (r: ScreenerRow) => r[key] == null ? '—' : `${fmtNumber(r[key], 1)}%`, sortValue: (r: ScreenerRow) => r[key], className: 'num mono' })))
         }
       }
-      columns.push({ key: 'ret20', label: '前20日', render: (r) => fmtPct(r.ret20), sortValue: (r) => r.ret20, className: 'num mono' })
+      columns.push({ key: 'ret20', label: '近20日', render: (r) => fmtPct(r.ret20), sortValue: (r) => r.ret20, className: 'num mono' })
       if (isBacktest) {
         columns.push(
           { key: 'ret20Fwd', label: '后20日收益', render: (r) => <span className="font-medium">{fmtPct(r.ret20Fwd)}</span>, sortValue: (r) => r.ret20Fwd, className: 'num mono', sortable: false },
@@ -387,9 +405,10 @@ export default function Screener() {
         )
       }
     }
-    columns.push({ key: 'actions', label: '快捷', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
-    return columns
-  }, [applyIndustry, isBacktest, isFundOnly, isRanked, showFundamentalColumns, toggleWatch])
+    // v7 W4：操作列吸右（screener.css），列多时横滚也始终看得到。
+    columns.push({ key: 'actions', label: '操作', className: 'screener-actions', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
+    return needed.length ? columns.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : columns
+  }, [applyIndustry, asOfLabel, feed, isBacktest, isFundOnly, isRanked, live, needed, showFundamentalColumns, toggleWatch])
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined
@@ -443,6 +462,7 @@ export default function Screener() {
 
   return (
     <div className="page">
+      <LiveGate historical={isBacktest} onChange={setLive} />
       <PageHeader title="选股" page="screener" actions={<>
         <a className="btn btn-ghost no-underline" href={FACTOR_RESEARCH_HREF} title="哪些选股因子在 A 股真正有效：一句话结论和图，原始统计在明细里"><FlaskConical className="h-3.5 w-3.5" />因子研究</a>
         <SetAlertButton />
@@ -776,6 +796,8 @@ export default function Screener() {
           <strong>{resultTitle}{data ? ` 命中 ${data.total.toLocaleString()} 只` : ''}</strong>
           <HelpTip helpKey="screener-results" label="选股结果" />
           {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {data.asOf || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
+          {/* v7 W4：交易时段常驻的口径（不是说明）：筛选和排序按截面收盘，“现价、今日涨跌”两列是实时的。 */}
+          {live && data && <LiveBasis asOf={data.asOf} keys={feed.keys} />}
           {data?.boardNote && <span className="text-xs text-[var(--warn)]">{data.boardNote}</span>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
@@ -797,8 +819,8 @@ export default function Screener() {
             </button>
           </div>
         </div>
-        {/* v4 P11：这组条件过去 3 年回测（内置方案的战绩已在卡片上，选了方案时不重复） */}
-        {!activeDef && <ConditionBacktest filter={f} ready={!!data && !busy && appliedFilters.current === JSON.stringify(f)}
+        {/* v4 P11：这组条件过去 3 年回测（内置方案的战绩已在卡片上，选了方案时不重复）；v7 W4 起点按钮才跑 */}
+        {!activeDef && <ConditionBacktest filter={f} total={data?.total} ready={!!data && !busy && appliedFilters.current === JSON.stringify(f)}
           disabledReason={isFundOnly ? '场内基金没有估值和财报，多因子回测只覆盖股票' : isBacktest ? '正在回看历史截面，回到“最新实时截面”后再回测这组条件' : noMarketData || thinPool ? '全市场日线还没同步完，暂时不能回测' : undefined} />}
         {(noMarketData || thinPool) && !isBacktest ? (
           <div className="grid gap-1.5 p-3">
@@ -829,13 +851,14 @@ export default function Screener() {
             hint={isBacktest ? '换一个交易日，或先同步覆盖该日期的全市场日线。' : '选股基于本地全市场日线与估值截面，首次使用请先同步全市场个股，完成后本页自动刷新。'}
             action={{ label: '去数据同步', href: '#/data' }}
           />
-        ) : <div className="p-4 pb-0" data-ux-block="screener-result"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey="screener" empty={resultEmpty} onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} sortKey={isRanked ? 'compositeScore' : f.sort} sortDir={isRanked ? 'desc' : f.desc === '1' ? 'desc' : 'asc'} onSortChange={toggleSort} /></div>}
+        ) : <div className="p-4 pb-0" data-ux-block="screener-result"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey={SCREENER_TABLE_KEY} empty={resultEmpty} onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} sortKey={isRanked ? 'compositeScore' : needed.includes(f.sort) ? neededKey(f.sort) : f.sort} sortDir={isRanked ? 'desc' : f.desc === '1' ? 'desc' : 'asc'} onSortChange={toggleSort} /></div>}
         {/* 分页条 */}
         {allItems.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--ink-2)]">
             <span className="mono">
               显示 {(curPage - 1) * pageSize + 1}–{Math.min(curPage * pageSize, allItems.length)} / 共 {allItems.length} 条
               {data && data.total > allItems.length ? `（总命中 ${data.total} 条，按当前排序取前 ${f.limit} 条）` : ''}
+              {live && pageSize > 25 ? ' · 现价只订阅本页前 25 只' : ''}
             </span>
             <div className="flex items-center gap-2">
               <select

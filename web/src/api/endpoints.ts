@@ -762,3 +762,8 @@ export const draftApi = {
 export const versionApi = {
   get: (signal?: AbortSignal) => request<import('./types').VersionInfo>('GET', '/api/version', undefined, signal),
 }
+
+// v7-W4：选股页盘中订阅当前页行情前看一眼行情引擎开没开（没开时服务端旧链路只收 16 个行情主题，要少订一些）。
+export const quoteStatusApi = {
+  get: (signal?: AbortSignal) => request<{ enabled: boolean }>('GET', '/api/quote/status', undefined, signal),
+}
