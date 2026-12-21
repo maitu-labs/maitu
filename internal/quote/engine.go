@@ -71,6 +71,8 @@ type Options struct {
 	// Trading 判断此刻是否交易时段（可注入节假日判断）；为空用 InSession。
 	Trading func(time.Time) bool
 	Now     func() time.Time
+	// RefClose 返回本地日线最近收盘，用于核对行情源价格（偏离过大的快照不采用、交给下一个源）；为空时不核对。
+	RefClose RefCloser
 }
 
 type retryState struct {
@@ -87,6 +89,7 @@ type Engine struct {
 	names   NameResolver
 	trading func(time.Time) bool
 	now     func() time.Time
+	guard   *priceGuard
 
 	mu        sync.Mutex
 	publish   Publisher
@@ -120,7 +123,7 @@ func New(opt Options) *Engine {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
 		cfg: opt.Config.Normalized(), sel: newSelector(opt.Sources), sources: opt.Sources, detail: opt.Detail, names: opt.Names,
-		trading: opt.Trading, now: opt.Now,
+		trading: opt.Trading, now: opt.Now, guard: newPriceGuard(opt.RefClose),
 		want: map[Key]bool{}, holds: map[Key]time.Time{}, focusAt: map[Key]time.Time{}, last: map[Key]Quote{}, lastPub: map[Key]time.Time{},
 		firstOK: map[Key]bool{}, retry: map[Key]*retryState{}, series: map[Key]*series{}, detailTry: map[Key]*retryState{},
 		nameCache: map[Key]string{}, nameMiss: map[Key]time.Time{}, feeds: map[Lane]string{},
@@ -580,6 +583,9 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 			cancel()
 			if ctx.Err() != nil {
 				return result, false
+			}
+			if err == nil {
+				e.guard.filter(src.Name(), got, e.now()) // 价格偏离本地收盘过大（单位错等）：不采用，缺的交给下一个源
 			}
 			if err == nil && len(got) < (len(chunk)+1)/2 {
 				err = errPartial // 返回不到一半：多半是截断或连接异常，记为失败（缺的交给下一个源）

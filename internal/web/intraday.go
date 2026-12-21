@@ -20,6 +20,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tencent"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
 )
 
@@ -580,6 +581,9 @@ func (p *tdxIntradayPool) fetchTDXQuote(kind, code string, now time.Time) (LiveQ
 		return LiveQuote{}, fmt.Errorf("tdx 无此标的盘口")
 	}
 	q := reply.List[0]
+	// gotdx 报价一律按“分”解码，场内基金协议单位是“厘”：价格与五档都要再换算（否则 ETF 放大 10 倍）
+	fix := func(p float64) float64 { return quote.TDXQuotePrice(tdxMarket(code), code, kind == "index", p) }
+	q.Price, q.Close, q.PreClose, q.Open, q.High, q.Low = fix(q.Price), fix(q.Close), fix(q.PreClose), fix(q.Open), fix(q.High), fix(q.Low)
 	price := q.Price
 	if price <= 0 {
 		price = q.Close
@@ -595,12 +599,12 @@ func (p *tdxIntradayPool) fetchTDXQuote(kind, code string, now time.Time) (LiveQ
 	var bids, asks []QuoteLevel
 	for _, lv := range q.BidLevels {
 		if lv.Price > 0 {
-			bids = append(bids, QuoteLevel{Price: lv.Price, Vol: int64(lv.Vol)})
+			bids = append(bids, QuoteLevel{Price: fix(lv.Price), Vol: int64(lv.Vol)})
 		}
 	}
 	for _, lv := range q.AskLevels {
 		if lv.Price > 0 {
-			asks = append(asks, QuoteLevel{Price: lv.Price, Vol: int64(lv.Vol)})
+			asks = append(asks, QuoteLevel{Price: fix(lv.Price), Vol: int64(lv.Vol)})
 		}
 	}
 	sh := now.In(ds.Shanghai)
