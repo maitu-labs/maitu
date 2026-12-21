@@ -34,7 +34,7 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
             <a className="idx-link" href={quoteHash({ kind: 'index', code: q.code })}>
               <div className="idx-name"><span>{q.name}</span><span className="mono text-[var(--ink-3)]">{q.code}</span></div>
               {has ? <>
-                <div className={`idx-val ${tone}`}>{q.price.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                <div className={`idx-val ${tone}`} data-live-price={q.price} data-live-sec={`index:${q.code}`}>{q.price.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                 <div className={`idx-chg ${tone}`}>{arrow(q.pct)} {pctText(q.pct)}</div>
                 <Sparkline points={q.spark} base={q.preClose} tone={tone} />
               </> : <div className="note mt-1">{data?.indicesError ? '报价暂时取不到，自动重试中' : '正在取报价…'}</div>}

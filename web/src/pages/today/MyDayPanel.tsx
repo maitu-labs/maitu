@@ -109,7 +109,7 @@ function MyDayItem({ row }: { row: MyDayRowV4 }) {
         <SecName code={row.code} name={row.name} href={quoteHash({ kind: row.kind, code: row.code })} />
         <span className="tag tag-muted">{row.group === 'hold' ? '持仓' : '自选'}</span>
       </div>
-      <span className={`num mono ${tone}`}>{priceText(row.price) || <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>}</span>
+      <span className={`num mono ${tone}`} data-live-price={row.price ?? undefined} data-live-sec={`${row.kind}:${row.code}`}>{priceText(row.price) || <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>}</span>
       <span className={`num mono ${tone}`}>{pctText(row.pct)}</span>
       {reasons.length > 0 && <div className="reasons">
         {reasons.map((r, i) => r.href
