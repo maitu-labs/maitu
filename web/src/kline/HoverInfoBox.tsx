@@ -2,8 +2,10 @@
 // 页头大字一直是最新价；这里显示的是鼠标所在那一根，标题写明日期 / 时间，避免和最新价混淆。
 import type { HoverRow as InfoRow } from './hoverBar'
 
-export function HoverInfoBox({ side, leftInset, rightInset, title, rows, note, up, down }: {
+export function HoverInfoBox({ side, compact = false, leftInset, rightInset, title, rows, note, up, down }: {
   side: 'left' | 'right'
+  /** 图矮（放不下一列十行）时两列排布、不写注脚。 */
+  compact?: boolean
   /** 放左上角时离左边多远（分时图左边也有价格轴）。 */
   leftInset?: number
   /** 放右上角时离右边多远（让开价格轴）。 */
@@ -16,7 +18,7 @@ export function HoverInfoBox({ side, leftInset, rightInset, title, rows, note, u
 }) {
   const color = (tone?: InfoRow['tone']) => (tone === 'up' ? up : tone === 'down' ? down : undefined)
   return (
-    <div className={`kline-hoverbox ${side === 'left' ? 'is-left' : 'is-right'}`} style={side === 'right' ? (rightInset !== undefined ? { right: rightInset } : undefined) : (leftInset !== undefined ? { left: leftInset } : undefined)} role="status" aria-live="off" data-testid="kline-hoverbox">
+    <div className={`kline-hoverbox ${side === 'left' ? 'is-left' : 'is-right'}${compact ? ' is-compact' : ''}`} style={side === 'right' ? (rightInset !== undefined ? { right: rightInset } : undefined) : (leftInset !== undefined ? { left: leftInset } : undefined)} role="status" aria-live="off" data-testid="kline-hoverbox">
       <div className="kline-hoverbox-title">{title}</div>
       <dl>
         {rows.map((r) => (
@@ -26,7 +28,7 @@ export function HoverInfoBox({ side, leftInset, rightInset, title, rows, note, u
           </div>
         ))}
       </dl>
-      {note && <div className="kline-hoverbox-note">{note}</div>}
+      {note && !compact && <div className="kline-hoverbox-note">{note}</div>}
     </div>
   )
 }

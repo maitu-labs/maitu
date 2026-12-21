@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  amountText, axisMarks, dateLabel, direction, hoverBarAt, hoverRows, infoBoxSide, nudgeLabel, signedPctText, signedPriceText,
+  amountText, axisMarks, dateLabel, direction, hoverBarAt, hoverRows, infoBoxSide, signedPctText, signedPriceText,
   timeShareRows, volumeText,
 } from './hoverBar.ts'
 
@@ -78,15 +78,6 @@ test('infoBoxSide keeps the box on the other half from the mouse', () => {
   assert.equal(infoBoxSide(400, 800), 'left')
   assert.equal(infoBoxSide(790, 800), 'left')
   assert.equal(infoBoxSide(10, 0), 'left')
-})
-
-test('nudgeLabel moves a label out from under the crosshair label, away from it, and flips at the edges', () => {
-  assert.equal(nudgeLabel(100, 200, 19, 10, 300), 100)
-  assert.equal(nudgeLabel(100, null, 19, 10, 300), 100)
-  assert.equal(nudgeLabel(195, 200, 19, 10, 300), 181)
-  assert.equal(nudgeLabel(205, 200, 19, 10, 300), 219)
-  assert.equal(nudgeLabel(15, 20, 19, 10, 300), 39, 'no room above: go below')
-  assert.equal(nudgeLabel(295, 290, 19, 10, 300), 271, 'no room below: go above')
 })
 
 test('direction colours prices against the previous close', () => {

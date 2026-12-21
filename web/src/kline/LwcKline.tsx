@@ -48,7 +48,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   const box = useRef<HTMLDivElement>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
   // v7 K1：鼠标（或触屏长按）停在某一根上时信息框放哪边、价格轴多宽；null 表示没在悬停，图例显示最新一根。
-  const [hover, setHover] = useState<{ side: 'left' | 'right'; axisW: number } | null>(null)
+  const [hover, setHover] = useState<{ side: 'left' | 'right'; axisW: number; compact: boolean } | null>(null)
   const hoverRef = useRef<HoverOverlay | null>(null)
   const paintHoverRef = useRef<() => void>(() => {})
   const { theme } = useTheme()
@@ -160,8 +160,8 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       const i = lastLegendTime.current === null ? d.dates.length - 1 : indexRef.current.get(lastLegendTime.current)
       if (i !== undefined && i >= 0 && i < d.dates.length) setLegend(legendAt(d, i, lastLegendTime.current !== null))
       if (!d.times) crosshairThrottle.push(p.time === undefined ? null : timeKey(p.time))
-      const next = lastLegendTime.current === null || !p.point ? null : { side: infoBoxSide(p.point.x, el.clientWidth), axisW: chart.priceScale('right').width() + 8 }
-      setHover((prev) => (next && prev && prev.side === next.side && prev.axisW === next.axisW ? prev : next))
+      const next = lastLegendTime.current === null || !p.point ? null : { side: infoBoxSide(p.point.x, el.clientWidth), axisW: chart.priceScale('right').width() + 8, compact: el.clientHeight < 300 }
+      setHover((prev) => (next && prev && prev.side === next.side && prev.axisW === next.axisW && prev.compact === next.compact ? prev : next))
       paintHover()
     }
     const onRangeChange = (range: LogicalRange | null) => {
@@ -413,7 +413,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         )}
         <div ref={box} className="absolute inset-0 px-2 pb-1" />
         {boxOn && legend?.bar && hover && (
-          <HoverInfoBox side={hover.side} rightInset={hover.axisW} title={dateLabel(legend.bar.date)} up={upColor} down={downColor}
+          <HoverInfoBox side={hover.side} compact={hover.compact} rightInset={hover.axisW} title={dateLabel(legend.bar.date)} up={upColor} down={downColor}
             rows={hoverRows(legend.bar, digits, { volUnit: data.volUnit, currency: data.currency })}
             note={data.currency ? `价格单位：${data.currency}` : undefined} />
         )}

@@ -146,19 +146,6 @@ export function hoverRows(bar: HoverBar, digits: number, opts: { volUnit?: strin
   return rows
 }
 
-/**
- * 轴标签让位：标签中心 y 离 avoidY 不足 gap（会被十字线的价格标签盖住）时挪到它的上方或下方贴着放，
- * 往远离的一侧挪；那一侧出了 [min, max] 就挪到另一侧。返回挪后的 y。
- */
-export function nudgeLabel(y: number, avoidY: number | null, gap: number, min: number, max: number): number {
-  if (avoidY === null || Math.abs(y - avoidY) >= gap) return y
-  const up = avoidY - gap, down = avoidY + gap
-  const first = y <= avoidY ? up : down, second = y <= avoidY ? down : up
-  if (first >= min && first <= max) return first
-  if (second >= min && second <= max) return second
-  return Math.min(max, Math.max(min, y))
-}
-
 /** 分时信息框：时间、价格、涨跌与涨跌幅（相对昨收 / 五日基准）、均价、成交量（手）。 */
 export function timeShareRows(p: { price: number; avg?: number; vol?: number; base: number }, digits: number): HoverRow[] {
   const change = p.base > 0 ? p.price - p.base : null

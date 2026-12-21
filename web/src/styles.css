@@ -1408,6 +1408,9 @@ body:has(.mobile-drawer[open]) { overflow: hidden; }
   .kline-hoverbox dt { color: var(--ink-3); }
   .kline-hoverbox dd { margin: 0; font-family: var(--font-mono); white-space: nowrap; }
   .kline-hoverbox-note { margin-top: 2px; color: var(--ink-3); font-size: 11px; }
+  .kline-hoverbox.is-compact { max-width: min(300px, 62%); padding: 3px 7px 4px; font-size: 11px; line-height: 1.3; }
+  .kline-hoverbox.is-compact dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
+  .kline-hoverbox.is-compact dl > div { gap: 6px; }
   @media (max-width: 640px) {
     .kline-hoverbox { min-width: 112px; padding: 3px 6px 4px; font-size: 11px; line-height: 1.35; }
   }

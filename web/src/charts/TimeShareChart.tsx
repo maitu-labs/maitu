@@ -10,7 +10,7 @@ import { useTheme } from '../theme'
 import { Info } from 'lucide-react'
 import { HoverTip } from '../ui/Term'
 import { sessionSlots, symmetricSpan, type MinutePoint } from '../pages/watch/liveModel'
-import { axisLabel, type AxisLabel } from '../kline/hoverOverlay'
+import { axisLabels } from '../kline/hoverOverlay'
 import { infoBoxSide, timeShareRows } from '../kline/hoverBar'
 import { HoverInfoBox } from '../kline/HoverInfoBox'
 
@@ -68,8 +68,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
   const hoverRef = useRef<number | null>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
   // v7 K1：悬停（或触屏长按）时的信息框位置；null 表示没在悬停。均价另在左轴标出。
-  const [hover, setHover] = useState<{ side: 'left' | 'right'; leftW: number; rightW: number } | null>(null)
-  const avgLabelRef = useRef<AxisLabel | null>(null)
+  const [hover, setHover] = useState<{ side: 'left' | 'right'; leftW: number; rightW: number; compact: boolean } | null>(null)
   const legendAt = (idx: number | null): Legend | null => {
     const slots = slotsRef.current
     let i = idx ?? -1
@@ -94,7 +93,8 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: ink, fontSize: 11, attributionLogo: false,
         panes: { separatorColor: grid, separatorHoverColor: grid } },
       grid: { vertLines: { color: grid, style: LineStyle.Dashed }, horzLines: { color: grid, style: LineStyle.Dashed } },
-      crosshair: { mode: CrosshairMode.Magnet },
+      // 十字线吸附在最近的线上（可能是均价线）；横线自带的轴标签关掉，改由悬停标签在左轴标分钟价与均价、右轴标涨跌幅。
+      crosshair: { mode: CrosshairMode.Magnet, horzLine: { labelVisible: false } },
       leftPriceScale: { visible: true, borderColor: grid, scaleMargins: { top: 0.06, bottom: 0.04 } },
       rightPriceScale: { visible: true, borderColor: grid, scaleMargins: { top: 0.06, bottom: 0.04 } },
       timeScale: { borderColor: grid, timeVisible: true, secondsVisible: false, lockVisibleTimeRangeOnResize: true },
@@ -119,10 +119,12 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       crosshairMarkerVisible: false, autoscaleInfoProvider: range('pct'),
       priceFormat: { type: 'custom', minMove: 0.01, formatter: (v: number) => pctText(v) } }, 0)
     const vol = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1)
-    // 十字线吸附在价格线上，左轴已有这一分钟的价格；均价用黄底标签另外标出，离价格太近时贴着挪开。
-    const avgLabel = axisLabel({ color: css('--avg-line'), text: '#ffffff', format: (v) => v.toFixed(digits) })
-    avg.attachPrimitive(avgLabel)
-    avgLabelRef.current = avgLabel
+    // v7 K1：悬停时左轴标这一分钟的价格（蓝底）与均价（黄底），右轴标涨跌幅；靠得近时由库的标签对齐错开。
+    const leftLabels = axisLabels(2)
+    price.attachPrimitive(leftLabels)
+    const rightLabels = axisLabels(1)
+    pct.attachPrimitive(rightLabels)
+    const accent = css('--accent'), avgColor = css('--avg-line')
     chart.panes()[0]?.setStretchFactor(3)
     chart.panes()[1]?.setStretchFactor(1)
     chartRef.current = chart
@@ -137,23 +139,25 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
         hoverRef.current = null
         setLegend(legendRef.current(null))
         setHover(null)
-        avgLabel.set(null)
+        leftLabels.set(null)
+        rightLabels.set(null)
         return
       }
       const i = slotsRef.current.findIndex((s) => s.time === p.time)
       hoverRef.current = i >= 0 ? i : null
       setLegend(legendRef.current(hoverRef.current))
       const pt = i >= 0 ? slotsRef.current[i].p : undefined
-      const next = pt && p.point ? { side: infoBoxSide(p.point.x, el.clientWidth), leftW: chart.priceScale('left').width() + 6, rightW: chart.priceScale('right').width() + 6 } : null
-      setHover((prev) => (next && prev && prev.side === next.side && prev.leftW === next.leftW && prev.rightW === next.rightW ? prev : next))
-      avgLabel.set(pt && pt.avg > 0 ? { price: pt.avg, avoidY: price.priceToCoordinate(pt.price) } : null)
+      const next = pt && p.point ? { side: infoBoxSide(p.point.x, el.clientWidth), leftW: chart.priceScale('left').width() + 6, rightW: chart.priceScale('right').width() + 6, compact: el.clientHeight < 300 } : null
+      setHover((prev) => (next && prev && prev.side === next.side && prev.leftW === next.leftW && prev.rightW === next.rightW && prev.compact === next.compact ? prev : next))
+      leftLabels.set(pt ? [{ price: pt.price, text: pt.price.toFixed(digits), color: accent }, ...(pt.avg > 0 ? [{ price: pt.avg, text: pt.avg.toFixed(digits), color: avgColor }] : [])] : null)
+      const base = baseRef.current
+      rightLabels.set(pt && base > 0 ? [{ price: (pt.price / base - 1) * 100, text: pctText((pt.price / base - 1) * 100), color: accent }] : null)
     }
     chart.subscribeCrosshairMove(onMove)
     return () => {
       chart.unsubscribeCrosshairMove(onMove)
       chart.remove()
       chartRef.current = null
-      avgLabelRef.current = null
       priceRef.current = avgRef.current = pctRef.current = null
       volRef.current = null
     }
@@ -238,7 +242,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       <div className="wchart-box">
         <div ref={box} className="canvas" role="img" aria-label="分时图：价格线、均价线、昨收虚线与成交量，悬停查看明细" />
         {boxOn && hover && legend?.price !== undefined && (
-          <HoverInfoBox side={hover.side} leftInset={hover.leftW} rightInset={hover.rightW} title={legend.label} up={css('--cn-up')} down={css('--cn-down')}
+          <HoverInfoBox side={hover.side} compact={hover.compact} leftInset={hover.leftW} rightInset={hover.rightW} title={legend.label} up={css('--cn-up')} down={css('--cn-down')}
             rows={timeShareRows({ price: legend.price, avg: legend.avg, vol: legend.vol, base }, digits)}
             note={`涨跌相对${days.length > 1 ? '第一天昨收' : '昨收'}`} />
         )}

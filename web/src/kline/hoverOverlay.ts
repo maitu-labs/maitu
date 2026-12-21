@@ -1,7 +1,7 @@
 // v7 K1：悬停某根 K 线时，在价格轴上标出这根的高低价（或折线的收盘价），并从这根画细虚线到价格轴。
 // 只在悬停时有内容；离开图表时 set(null) 清掉。价格轴标签的上下错位交给 Lightweight Charts 自己的标签对齐（与最新价标签互相让开）。
 import type { IPrimitivePaneView, ISeriesPrimitive, ISeriesPrimitiveAxisView, SeriesAttachedParameter, Time } from 'lightweight-charts'
-import { nudgeLabel, type AxisMark } from './hoverBar'
+import type { AxisMark } from './hoverBar'
 
 export type HoverMarks = { x: number; marks: AxisMark[] }
 
@@ -72,38 +72,33 @@ export function hoverOverlay(opts: { color: string; text: string; format: (price
   }
 }
 
-export type AxisLabel = ISeriesPrimitive<Time> & { set: (next: { price: number; avoidY: number | null } | null) => void }
+export type AxisLabelItem = { price: number; text: string; color: string }
+export type AxisLabels = ISeriesPrimitive<Time> & { set: (items: AxisLabelItem[] | null) => void }
 
 /**
- * 分时图悬停时在价格轴上标一个价位（均价）。十字线吸附在价格线上、它的价格标签总在最上层，
- * 均价离价格太近时按 nudgeLabel 贴着挪开，免得被盖住。
+ * 分时图悬停时在序列所在的价格轴上标几个价位（左轴的分钟价与均价、右轴的涨跌幅）。
+ * 不设固定坐标：几个标签与最新价、昨收标签互相靠近时由图表库的标签对齐上下错开。
  */
-export function axisLabel(opts: { color: string; text: string; format: (price: number) => string; gap?: number }): AxisLabel {
-  let state: { price: number; avoidY: number | null } | null = null
+export function axisLabels(max = 2, textColor = '#ffffff'): AxisLabels {
+  let items: AxisLabelItem[] = []
   let attached: SeriesAttachedParameter<Time> | null = null
-  let y: number | null = null
-  const recompute = () => {
-    const raw = state && attached ? attached.series.priceToCoordinate(state.price) : null
-    const h = attached?.chart.panes()[0]?.getHeight() ?? 0
-    const gap = opts.gap ?? 19
-    y = raw === null || !state ? null : nudgeLabel(raw, state.avoidY, gap, gap / 2, Math.max(gap / 2, h - gap / 2))
-  }
-  const view: ISeriesPrimitiveAxisView = {
-    coordinate: () => y ?? -1000,
-    fixedCoordinate: () => y ?? undefined,
-    text: () => (state ? opts.format(state.price) : ''),
-    textColor: () => opts.text,
-    backColor: () => opts.color,
-    visible: () => !!state && y !== null,
-    tickVisible: () => false,
-  }
+  let ys: (number | null)[] = []
+  const recompute = () => { ys = attached ? items.map((it) => attached!.series.priceToCoordinate(it.price)) : [] }
+  const views: ISeriesPrimitiveAxisView[] = Array.from({ length: max }, (_, k) => ({
+    coordinate: () => ys[k] ?? -1000,
+    text: () => items[k]?.text ?? '',
+    textColor: () => textColor,
+    backColor: () => items[k]?.color ?? 'transparent',
+    visible: () => !!items[k] && ys[k] != null,
+    tickVisible: () => true,
+  }))
   return {
     attached(param) { attached = param; recompute() },
     detached() { attached = null },
     updateAllViews: recompute,
-    priceAxisViews: () => [view],
+    priceAxisViews: () => views,
     set(next) {
-      state = next
+      items = (next ?? []).slice(0, max)
       recompute()
       attached?.requestUpdate()
     },
