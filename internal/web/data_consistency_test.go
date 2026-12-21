@@ -117,7 +117,7 @@ func TestAmountDomain(t *testing.T) {
 		t.Fatalf("同步齐了还差 20%%：%+v", d)
 	}
 	// 上一交易日的分钟曲线与日线对不上：不能一键修，写清楚下一个交易日自动消失。
-	if d := amountDomain(&ok, amountDaily{Prev: 1.0e12}); d.Status != job.HealthSuspect || !strings.Contains(d.Recover, "下一个交易日") {
+	if d := amountDomain(&ok, amountDaily{Prev: 1.0e12}); d.Status != job.HealthSuspect || !strings.Contains(d.Recover, "下个交易日") {
 		t.Fatalf("分钟曲线对不上：%+v", d)
 	}
 	// 齐不齐：到上一交易日行数的 95%；上一交易日也没有时按在市只数下限。

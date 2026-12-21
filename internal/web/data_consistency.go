@@ -468,9 +468,9 @@ func amountDailyComplete(in amountDaily) bool {
 
 // amountRecover：不能一键修的情况写清楚什么时候自动恢复。
 const (
-	amountRecoverSelf   = "下一轮全市场扫描（交易时段每分钟一轮）重新判断基准日"
-	amountRecoverCurve  = "分钟曲线是首页扫描当天记下的，下一个交易日开盘后基准换成新的一天，这条自动消失"
-	amountRecoverSource = "两边都是全天数，差异来自数据源口径；下一个交易日扫描换日后不再比这一天。连续几天都对不上时，到“高级维护 · 多源核对”核对本地日线"
+	amountRecoverSelf   = "下一轮全市场扫描（盘中每分钟）重新判断"
+	amountRecoverCurve  = "下个交易日开盘后换新基准，自动消失"
+	amountRecoverSource = "数据源口径不同；下个交易日换日后不再比，连续几天对不上再到“高级维护 · 多源核对”查"
 )
 
 // amountDomain：in 是本地日线一侧（见 amountDaily）。

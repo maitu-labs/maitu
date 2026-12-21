@@ -59,15 +59,17 @@ type Options struct {
 	Names              *job.NameKeeper             // V1 证券名称后台补名；为 nil 时缺名称只返回空 name
 	Datasets           *job.DatasetSync            // T2 专题数据集（涨停池、异动原因）同步；为 nil 时相关模块一律不显示
 	// Quote 是 V9b 行情引擎（通达信主、腾讯备）；为 nil 时沿用旧的腾讯批量轮询。Server 负责关闭它。
-	Quote        *quote.Engine
-	Events       *job.EventSyncer    // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
-	Research     *job.ResearchData   // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
-	Init         *job.Initializer    // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
-	Boards       *job.TDXBoardSyncer // V4 行业板块同步（数据健康中心一键修复）；为 nil 时板块只读、不提供修复
-	US           *job.USMarket       // U2 美股数据服务（插件 market_source 提供数据）；为 nil 时按需创建一个不跑同步的实例
-	AI           *ai.Runtime         // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
-	Config       *config.Config      // 启动时生效的完整配置（只读回退）
-	ConfigSource string              // 配置来源：db | default | imported
+	Quote    *quote.Engine
+	Events   *job.EventSyncer    // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
+	Research *job.ResearchData   // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
+	Init     *job.Initializer    // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
+	Boards   *job.TDXBoardSyncer // V4 行业板块同步（数据健康中心一键修复）；为 nil 时板块只读、不提供修复
+	// ScheduleOff：服务以 -schedule=false 运行（没有每日例行同步与自动重试）。数据健康只在这时写“-schedule=false”的说明。
+	ScheduleOff  bool
+	US           *job.USMarket  // U2 美股数据服务（插件 market_source 提供数据）；为 nil 时按需创建一个不跑同步的实例
+	AI           *ai.Runtime    // P10-B1 投研模型运行时配置；为 nil 时按 Config 新建（单测）
+	Config       *config.Config // 启动时生效的完整配置（只读回退）
+	ConfigSource string         // 配置来源：db | default | imported
 	// v6.1 P2-9：构建信息（cmd/mt 的 -ldflags 注入），GET /api/version 原样返回；本地编译时是 dev / none / unknown。
 	Version   string
 	Commit    string
