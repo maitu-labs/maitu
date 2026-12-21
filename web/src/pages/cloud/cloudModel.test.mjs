@@ -327,6 +327,11 @@ test('status, refresh and amount-compare copy never invent numbers', () => {
   // v4 P17：没有同一时刻曲线时与今日页同一口径：收盘后比上一交易日全天，盘中只写上一交易日全天。
   assert.deepEqual(amountCompareText({ basis: '沪深两市', today: 1.2e12, comparable: false, prevDay: '2026-12-10', prevTotal: 1.1e12, prevSource: 'daily', final: true }), { text: '较上一交易日全天 +1,000 亿 放量', tone: 'up' })
   assert.match(amountCompareText({ basis: '沪深两市', today: 6e11, comparable: false, prevDay: '2026-12-10', prevTotal: 1.1e12, prevSource: 'daily' }).text, /^上一交易日全天 1\.10 万亿/)
+  // v7 W1：开盘头 5 分钟写“开盘统计中”；“同一时刻还没攒够”的原因收进悬停，左栏只占一行。
+  const live = { basis: '沪深两市', today: 2.39e10, comparable: true, delta: -3.37e10 }
+  assert.equal(amountCompareText(live, '2026-12-21T09:31:00+08:00').text, '较昨日同时：开盘统计中')
+  assert.equal(amountCompareText(live, '2026-12-21T09:35:00+08:00').text, '较昨日同时 −337 亿 缩量')
+  assert.deepEqual(amountCompareText({ basis: '沪深两市', today: 6e11, comparable: false, prevDay: '2026-12-10', prevTotal: 1.1e12 }), { text: '上一交易日全天 1.10 万亿', tone: '', title: '同一时刻的数据还没攒够，先写上一交易日全天' })
 })
 
 test('searchStocks ranks exact code, code prefix, name prefix, then name contains', () => {

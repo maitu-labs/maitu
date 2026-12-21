@@ -51,7 +51,7 @@ function ScopeRow({ view, active, indexPct, onPick }: { view: CloudScopeView; ac
 
 export function CloudSidebar({ data, decoded, scope, size, indexPct, onScope, onSize, onZoom }: CloudSidebarProps) {
   const summary = data?.summary
-  const cmp = data?.scope === 'all' ? amountCompareText(summary?.amountCompare) : { text: '', tone: '' as const }
+  const cmp: { text: string; tone: string; title?: string } = data?.scope === 'all' ? amountCompareText(summary?.amountCompare, data?.asOf) : { text: '', tone: '' }
   const lead = decoded ? leaders(decoded, 2) : null
   const note = decoded ? sizeNote(decoded) : ''
   const noteShort = decoded ? sizeNoteShort(decoded) : ''
@@ -74,7 +74,7 @@ export function CloudSidebar({ data, decoded, scope, size, indexPct, onScope, on
       </ul>
       <div className="cloud-side-block">
         <div className="cloud-side-label">
-          面积（A 切换）
+          <span title="按 A 切换面积口径">面积</span>
           {noteShort && <HoverTip tip={`${note}。格子带斜纹。`} className="ml-auto text-[var(--ink-3)]"><span className="mono">{noteShort}</span></HoverTip>}
         </div>
         <Segmented size="sm" aria-label="面积口径" value={size} onChange={onSize}
@@ -89,7 +89,7 @@ export function CloudSidebar({ data, decoded, scope, size, indexPct, onScope, on
           </div>
           {summary.halted > 0 && <div className="cloud-side-note" title="停牌或今天没有成交，云图里是灰色格">停牌 {countText(summary.halted)} 只</div>}
           <div className="mt-1.5"><span className="text-[var(--ink-3)]">成交额 </span><b className="mono">{moneyText(summary.amount)}</b></div>
-          {cmp.text && <div className={`text-[12px] ${cmp.tone}`}>{cmp.text}</div>}
+          {cmp.text && <div className={`text-[12px] ${cmp.tone}`} title={cmp.title}>{cmp.text}</div>}
         </div>
       )}
       {lead && (lead.up.length > 0 || lead.down.length > 0 || lead.busiest.length > 0) && (
@@ -106,7 +106,7 @@ export function CloudSidebar({ data, decoded, scope, size, indexPct, onScope, on
           )}
           {lead.busiest.length > 0 && (
             <p><span className="text-[var(--ink-3)]">成交最大 </span>{lead.busiest.map((s, i) => (
-              <span key={s.code}>{i > 0 && '、'}{s.name} <span className="mono">{moneyText(s.amount)}</span> <span className={`mono ${toneOf(s.pct)}`}>{pctText(s.pct)}</span></span>
+              <span key={s.code}>{i > 0 && '、'}<button type="button" className="cloud-link" onClick={() => onZoom(s.l1)} title={`放大 ${s.name} 所在的一级行业`}>{s.name}</button> <span className="mono">{moneyText(s.amount)}</span> <span className={`mono ${toneOf(s.pct)}`}>{pctText(s.pct)}</span></span>
             ))}</p>
           )}
         </div>

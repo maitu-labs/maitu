@@ -223,3 +223,13 @@
 /* v5 W6（方案 6.9）：浮窗悬停时紧凑（头部 + 一行市值成交），按 Space 固定后展开日 K 与子行业排行 */
 .cloud-tip-box:not(.is-pinned) { width: 300px; }
 .cloud-tip-more { margin-top: -4px; color: var(--ink-3); font-size: 11px; }
+
+/* v7 W1：1440×900 下左栏不滚动也能看到“云图一句话”的正文——范围行和区块间距收紧，左栏小标题不折行。 */
+@media (min-width: 1024px) {
+  .cloud-side { gap: 8px; }
+  .cloud-scope { padding-top: 3px; padding-bottom: 3px; }
+  .cloud-side-block { padding-top: 6px; }
+  .cloud-side-ai { padding-top: 8px; }
+}
+.cloud-side-label { white-space: nowrap; }
+.cloud-side-label > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

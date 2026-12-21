@@ -1,6 +1,7 @@
 // v4 P6 云图页的纯函数模型（方案 7.1）：解析接口数据、面积兜底、颜色分档、三层布局、命中测试、成分排序、
 // 快捷键状态机与各种给人看的文案。不碰 DOM，便于 node --test 直接单测（只用可擦除的类型语法，运行时导入写 .ts 扩展名）。
 import { squarify } from '../today/squarify.ts'
+import { OPENING_WARMUP_TEXT, OPENING_WARMUP_TITLE, openingWarmup } from '../today/todayModel.ts'
 import type { CloudAmountCompare, CloudScopeKey, CloudScopeView, CloudSizeKey, CloudStockRow, MarketCloud, MarketCloudSector } from '../../api/types'
 
 // ---------- 数据 ----------
@@ -501,15 +502,18 @@ export function scopeUnavailableText(view: Pick<CloudScopeView, 'key' | 'name' |
  * “较昨日同时 +461 亿 放量”；没有同一时刻曲线时与今日页市场带同一口径：收盘后（final）比上一交易日全天，
  * 盘中只写上一交易日全天（不拿半天和全天比）；都没有时说明原因，不编数。
  */
-export function amountCompareText(cmp: CloudAmountCompare | undefined): { text: string; tone: '' | 'up' | 'down' } {
+export function amountCompareText(cmp: CloudAmountCompare | undefined, asOf?: string): { text: string; tone: '' | 'up' | 'down'; title?: string } {
   if (!cmp) return { text: '较昨日同时：只有全市场口径', tone: '' }
+  // v7 W1：开盘头 5 分钟（9:30–9:35）与今日页市场带同一口径，写“开盘统计中”，不写放量缩量。
+  if (cmp.comparable && openingWarmup(asOf)) return { text: `较昨日同时：${OPENING_WARMUP_TEXT}`, tone: '', title: OPENING_WARMUP_TITLE }
   if (!cmp.comparable || cmp.delta == null) {
     if (cmp.prevTotal && cmp.prevTotal > 0) {
       if (cmp.final && cmp.today > 0) {
         const delta = cmp.today - cmp.prevTotal
         return { text: `较上一交易日全天 ${delta >= 0 ? '+' : ''}${moneyText(delta)} ${delta >= 0 ? '放量' : '缩量'}`, tone: delta >= 0 ? 'up' : 'down' }
       }
-      return { text: `上一交易日全天 ${moneyText(cmp.prevTotal)}（同一时刻的数据还没攒够）`, tone: '' }
+      // v7 W1：括号里的原因收进悬停，左栏这一行不折成两行（900 高视口要给“云图一句话”留位置）。
+      return { text: `上一交易日全天 ${moneyText(cmp.prevTotal)}`, tone: '', title: '同一时刻的数据还没攒够，先写上一交易日全天' }
     }
     return { text: cmp.prevDay ? '较昨日同时：上一交易日同一时刻的数据还没攒够' : '较昨日同时：暂无上一交易日数据', tone: '' }
   }
