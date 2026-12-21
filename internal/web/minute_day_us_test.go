@@ -59,6 +59,9 @@ func TestUSPointsMapping(t *testing.T) {
 	if len(pts) != 210 || pts[0].Label != "09:31" || pts[209].Label != "13:00" || pts[0].Avg != 299 || pts[0].Vol != 1000 {
 		t.Fatalf("ex points: n=%d first=%+v last=%+v", len(pts), pts[0], pts[len(pts)-1])
 	}
+	if pts[209].Vol != 1000+180*1000 {
+		t.Fatalf("volume after the early close folds into the last minute: %v", pts[209].Vol)
+	}
 	if idx := usPointsFromEx(list, open, 390, false); idx[0].Avg != 0 {
 		t.Fatal("index points carry no average")
 	}
@@ -255,5 +258,28 @@ func TestSecurityUSMinuteDaySplitAfterNote(t *testing.T) {
 	}
 	if _, md := getMinuteDay(t, h, cookies, "/api/securities/us/KLAC/minute-day?date=2026-06-15"); md.PriceNote != "" {
 		t.Fatalf("after the split there is no scale difference: %q", md.PriceNote)
+	}
+}
+
+// 提前收盘日：210 个分钟槽，末点价格对齐日线收盘（扩展行情最后一分钟没更新到收盘竞价价）。
+func TestSecurityUSMinuteDayEarlyCloseAlignsClose(t *testing.T) {
+	_, h, st := usMinuteDayServer(t, func(_ context.Context, date uint32, cat uint8, code string) ([]proto.ExTickChartData, string, int, error) {
+		l := exList(390, 357.80)
+		for k := 210; k < 390; k++ {
+			l[k] = proto.ExTickChartData{Price: 357.80}
+		}
+		l[389].Vol = 6646142
+		return l, "tdx-ex", 1, nil
+	})
+	if _, err := st.UpsertIntlBars(context.Background(), job.USMarketID, "AAPL", "test", []store.IntlBar{
+		{Date: "2026-11-26", Close: 355.58}, {Date: "2026-11-27", Open: 357.9, High: 359, Low: 356.5, Close: 358.54, Volume: 2.1e7},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cookies := testAdminCookies(t, h)
+	_, md := getMinuteDay(t, h, cookies, "/api/securities/us/AAPL/minute-day?date=2026-11-27")
+	last := md.Points[len(md.Points)-1]
+	if md.Slots != 210 || len(md.Points) != 210 || last.Label != "13:00" || last.Price != 358.54 || last.Vol < 6646142 {
+		t.Fatalf("early close: slots=%d n=%d last=%+v", md.Slots, len(md.Points), last)
 	}
 }

@@ -3152,7 +3152,8 @@ async function histBarPoint(h, container, date) {
         return legend?.textContent?.trim().slice(0, 10) ?? ''
       }, container)
     }
-    let lo = box.x + 8, hi = box.x + box.width - 80
+    // 价格轴是另一块画布，第一块画布整宽都是 K 线区；右边只留几像素，最近几天的 K 线才找得到。
+    let lo = box.x + 8, hi = box.x + box.width - 4
     const left = await at(lo)
     if (left && left > date) {
       await h.page.mouse.move(box.x + box.width * 0.25, y)

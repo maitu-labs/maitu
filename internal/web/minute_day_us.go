@@ -343,6 +343,11 @@ func (s *Server) fetchMinuteDayUS(ctx context.Context, code string, day, open, c
 			md.Open, md.High, md.Low = b.Open, math.Max(b.High, b.Close), math.Min(b.Low, b.Close)
 		}
 		md.Close = b.Close
+		// 收盘竞价：提前收盘日扩展行情最后一分钟的价格没更新到官方收盘价（AAPL 2026-11-27：357.80，官方 358.54），
+		// 与 Yahoo 插件并入收盘竞价同一口径，末点价格对齐日线收盘（相差 2% 以内才对齐，防止日线与分时不是同一天）。
+		if lp := &md.Points[len(md.Points)-1]; b.Close > 0 && lp.Price != b.Close && math.Abs(lp.Price/b.Close-1) < 0.02 {
+			lp.Price = b.Close
+		}
 		if b.Volume > 0 {
 			md.Volume = b.Volume
 		}
@@ -417,6 +422,13 @@ func usPointsFromEx(list []proto.ExTickChartData, open time.Time, slots int, has
 			mp.Avg = p.Avg
 		}
 		out = append(out, mp)
+	}
+	// 提前收盘日扩展行情仍给 390 个点：13:00 之后是平线，收盘竞价的量记在最后一个点（AAPL 2026-11-27 第 390 个点 664 万股）。
+	// 时段外的量并到最后一分钟，平线不画。
+	if len(out) > 0 && len(list) > n {
+		for _, p := range list[n:] {
+			out[len(out)-1].Vol += float64(p.Vol)
+		}
 	}
 	return out
 }
