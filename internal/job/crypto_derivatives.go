@@ -85,6 +85,9 @@ type DerivativesAsOf struct {
 	OI      int64 `json:"oi"`
 	Basis   int64 `json:"basis"`
 	LSR     int64 `json:"lsr"`
+	// v8-G5：主动买卖比、大户持仓多空比（序列已过期不返回时为 0）。
+	Taker       int64 `json:"taker"`
+	TopPosition int64 `json:"topPosition"`
 }
 
 // CryptoDerivatives 是单交易所合约指标聚合结果。
@@ -96,8 +99,11 @@ type CryptoDerivatives struct {
 	OI      []DerivativesOI      `json:"oi"`
 	Basis   []DerivativesBasis   `json:"basis"`
 	LSR     []DerivativesLSR     `json:"lsr"`
-	Signals []DerivativesSignal  `json:"signals"`
-	AsOf    DerivativesAsOf      `json:"asOf"`
+	// v8-G5：主动买卖比、大户持仓多空比；最新一点超过 6 小时（日粒度 3 个桶）没更新时为空数组。
+	Taker       []DerivativesTaker  `json:"taker"`
+	TopPosition []DerivativesLSR    `json:"topPosition"`
+	Signals     []DerivativesSignal `json:"signals"`
+	AsOf        DerivativesAsOf     `json:"asOf"`
 }
 
 // CryptoDerivativesSummary 是 resonance 的 derivatives 字段（聚合各永续交易所信号）。
@@ -108,7 +114,8 @@ type CryptoDerivativesSummary struct {
 // LoadCryptoDerivatives 读取本地库聚合单交易所合约指标；无数据返回空数组不报错。
 func LoadCryptoDerivatives(ctx context.Context, st *store.Store, venue, symbol, oiPeriod string, days int, now time.Time) (CryptoDerivatives, error) {
 	out := CryptoDerivatives{Symbol: symbol, Venue: venue, Days: days,
-		Funding: []DerivativesFunding{}, OI: []DerivativesOI{}, Basis: []DerivativesBasis{}, LSR: []DerivativesLSR{}, Signals: []DerivativesSignal{}}
+		Funding: []DerivativesFunding{}, OI: []DerivativesOI{}, Basis: []DerivativesBasis{}, LSR: []DerivativesLSR{}, Signals: []DerivativesSignal{},
+		Taker: []DerivativesTaker{}, TopPosition: []DerivativesLSR{}}
 	from := now.UnixMilli() - int64(days)*24*time.Hour.Milliseconds()
 
 	rates, err := st.FundingRates(ctx, venue, symbol, from, 0)
@@ -166,6 +173,19 @@ func LoadCryptoDerivatives(ctx context.Context, st *store.Store, venue, symbol, 
 		out.AsOf.LSR = out.LSR[n-1].T
 	}
 	out.Signals = derivativeSignals(out.Funding, out.OI, out.Basis, venue, perpOIPeriodMS[oiPeriod])
+
+	// v8-G5：主动买卖比、大户持仓多空比。触发条件不动，只在已触发信号的理由末尾追加（withFlowReasons）。
+	out.Taker, out.TopPosition, err = loadDerivativesFlow(ctx, st, venue, symbol, oiPeriod, from, now)
+	if err != nil {
+		return out, err
+	}
+	if n := len(out.Taker); n > 0 {
+		out.AsOf.Taker = out.Taker[n-1].T
+	}
+	if n := len(out.TopPosition); n > 0 {
+		out.AsOf.TopPosition = out.TopPosition[n-1].T
+	}
+	out.Signals = withFlowReasons(out.Signals, out.Taker, out.TopPosition)
 	return out, nil
 }
 
