@@ -395,5 +395,20 @@ export function range52(closes: readonly number[]): { hi: number; lo: number } |
   return w.length ? { hi: Math.max(...w), lo: Math.min(...w) } : null
 }
 
-/** 场内基金代码（沪 50/51/52/56/58，深 15/16/18）：手输 #/watch/stock/510300 时按场内基金打开（v5 盘中补测 P2-7）。 */
-export const isExchangeFundCode = (code: string): boolean => /^(15|16|18|50|51|52|56|58)\d{4}$/.test(code)
+/** 场内基金代码：手输 #/watch/stock/510300 时按场内基金打开（v5 盘中补测 P2-7）。前缀表只在 newsLogic 一处。 */
+export { isExchangeFundCode } from '../../newsLogic.ts'
+
+/**
+ * 按已有顺序摆放（v7-W7 跟进，Fable 评审建议 1）：鼠标停在左栏上或键盘焦点在左栏里时，涨跌排序暂停重排，
+ * 行按暂停那一刻的顺序摆，免得看准一行正要点时它被挪走。ids 里没有的新行接在后面（保持 items 里的先后），已经不在 items 里的 id 跳过。
+ */
+export function keepOrder<T>(items: readonly T[], ids: readonly string[], idOf: (item: T) => string): T[] {
+  const byId = new Map(items.map((it) => [idOf(it), it]))
+  const out: T[] = []
+  for (const id of ids) {
+    const it = byId.get(id)
+    if (it) { out.push(it); byId.delete(id) }
+  }
+  for (const it of items) if (byId.has(idOf(it))) out.push(it)
+  return out
+}
