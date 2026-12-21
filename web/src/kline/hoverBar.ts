@@ -26,10 +26,12 @@ const at = (xs: Col, i: number): number | null => { const v = xs?.[i]; return fi
 
 /**
  * 第 i 根的悬停数据。closeOnly 的根（本地只有收盘价）不给开高低与振幅，免得把收盘价冒充成开高低。
- * 前收取上一根的收盘价（日 K 是昨收，分钟 K 是上一分钟，周 / 月 K 是上一周期）。
+ * 前收：数据给了前收列（prevClose，与 dates 对齐）就用它——不复权日 K 的除权除息日，上一根收盘是未除权的价，
+ * 拿它算会得出一个不存在的跌幅；前收列按复权因子折算过，和报价头的昨收一致。列里这一根为 null 表示算不出，
+ * 涨跌、涨跌幅、振幅显示“—”，不给错数。没有前收列时取上一根的收盘价（分钟 K 是上一分钟，复权日 K 本身连续）。
  */
 export function hoverBarAt(d: {
-  dates: string[]; close: Col; open?: Col; high?: Col; low?: Col; volume?: Col; amount?: Col; closeOnly?: readonly boolean[]
+  dates: string[]; close: Col; open?: Col; high?: Col; low?: Col; volume?: Col; amount?: Col; closeOnly?: readonly boolean[]; prevClose?: Col
 }, i: number): HoverBar | null {
   const close = at(d.close, i)
   if (i < 0 || i >= d.dates.length || close === null) return null
@@ -37,7 +39,7 @@ export function hoverBarAt(d: {
   const open = closeOnly ? null : at(d.open, i)
   const high = closeOnly ? null : at(d.high, i)
   const low = closeOnly ? null : at(d.low, i)
-  const prev = i > 0 ? at(d.close, i - 1) : null
+  const prev = d.prevClose ? at(d.prevClose, i) : i > 0 ? at(d.close, i - 1) : null
   const prevClose = prev !== null && prev > 0 ? prev : null
   return {
     date: d.dates[i], open, high, low, close, prevClose,
@@ -129,14 +131,15 @@ export type HoverRow = { label: string; value: string; tone?: 'up' | 'down' | 'f
  * 信息框各行（同花顺顺序）：开 高 低 收、涨跌、涨跌幅、振幅、成交量、成交额。
  * 价格相对前收着色；缺的项不显示（只有收盘价的根只有收盘与涨跌），成交额只在数据给了时显示，不按收盘 × 量估算。
  */
-export function hoverRows(bar: HoverBar, digits: number, opts: { volUnit?: string; currency?: string; showVolume?: boolean } = {}): HoverRow[] {
+export function hoverRows(bar: HoverBar, digits: number, opts: { volUnit?: string; currency?: string; showVolume?: boolean; live?: boolean } = {}): HoverRow[] {
   const px = (x: number | null) => (x === null ? '—' : x.toFixed(digits))
   const pc = bar.prevClose
   const rows: HoverRow[] = []
   if (bar.open !== null) rows.push({ label: '开盘', value: px(bar.open), tone: direction(bar.open, pc) })
   if (bar.high !== null) rows.push({ label: '最高', value: px(bar.high), tone: direction(bar.high, pc) })
   if (bar.low !== null) rows.push({ label: '最低', value: px(bar.low), tone: direction(bar.low, pc) })
-  rows.push({ label: '收盘', value: px(bar.close), tone: direction(bar.close, pc) })
+  // 盘中还在变的最后一根没有收盘价，叫“现价”。
+  rows.push({ label: opts.live ? '现价' : '收盘', value: px(bar.close), tone: direction(bar.close, pc) })
   const tone = direction(bar.close, pc)
   rows.push({ label: '涨跌', value: signedPriceText(bar.change, digits), tone })
   rows.push({ label: '涨跌幅', value: signedPctText(bar.pct), tone })

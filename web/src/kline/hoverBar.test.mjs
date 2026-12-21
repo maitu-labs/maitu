@@ -131,3 +131,31 @@ test('timeShareRows: price, change against the base, average and volume in lots'
   assert.deepEqual(rows.map((r) => [r.label, r.value]), [['价格', '10.50'], ['涨跌', '+0.50'], ['涨跌幅', '+5.00%'], ['均价', '10.40'], ['成交量', '1,234 手']])
   assert.deepEqual(timeShareRows({ price: 10.5, base: 0 }, 2).map((r) => r.value), ['10.50', '—', '—'])
 })
+
+test('hoverBarAt uses the prevClose column when given: an ex-dividend day in unadjusted mode shows the real +1%, not −9%', async () => {
+  const { prevCloseColumn } = await import('../pages/watch/liveModel.ts')
+  // 不复权收盘 100 → 91（每股分红后除权）；后复权价 200 → 202，实际涨 1%
+  const close = [100, 91]
+  const prevClose = prevCloseColumn(close, [200, 202])
+  near(prevClose[1], 91 / 1.01)
+  const withCol = hoverBarAt({ dates: ['2026-06-19', '2026-06-22'], close, open: [99, 90.5], high: [101, 92], low: [98, 90], prevClose }, 1)
+  assert.equal(signedPctText(withCol.pct), '+1.00%')
+  near(withCol.amplitude, (92 - 90) / (91 / 1.01))
+  const rows = hoverRows(withCol, 2)
+  assert.equal(rows.find((r) => r.label === '涨跌幅').value, '+1.00%')
+  assert.equal(rows.find((r) => r.label === '涨跌幅').tone, 'up')
+  // 没有前收列时退回上一根收盘（原来的错数）
+  assert.equal(signedPctText(hoverBarAt({ dates: ['a', 'b'], close }, 1).pct), '−9.00%')
+  // 前收列里这一根算不出（复权价缺失）：涨跌、涨跌幅、振幅都是“—”，不给错数
+  const missing = hoverBarAt({ dates: ['a', 'b'], close, high: [101, 92], low: [98, 90], open: [99, 90.5], prevClose: [null, null] }, 1)
+  assert.equal(missing.change, null)
+  assert.equal(missing.pct, null)
+  assert.equal(missing.amplitude, null)
+})
+
+test('hoverRows calls the live last bar 现价 instead of 收盘', () => {
+  const b = hoverBarAt(data, 1)
+  assert.ok(hoverRows(b, 2, { live: true }).some((r) => r.label === '现价'))
+  assert.ok(!hoverRows(b, 2, { live: true }).some((r) => r.label === '收盘'))
+  assert.ok(hoverRows(b, 2).some((r) => r.label === '收盘'))
+})

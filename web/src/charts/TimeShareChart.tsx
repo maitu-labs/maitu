@@ -66,6 +66,8 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
   const spanRef = useRef(0.01)
   const baseRef = useRef(basePreClose)
   const hoverRef = useRef<number | null>(null)
+  const multiDayRef = useRef(days.length > 1)
+  multiDayRef.current = days.length > 1
   const [legend, setLegend] = useState<Legend | null>(null)
   // v7 K1：悬停（或触屏长按）时的信息框位置；null 表示没在悬停。均价另在左轴标出。
   const [hover, setHover] = useState<{ side: 'left' | 'right'; leftW: number; rightW: number; compact: boolean } | null>(null)
@@ -100,7 +102,8 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       timeScale: { borderColor: grid, timeVisible: true, secondsVisible: false, lockVisibleTimeRangeOnResize: true },
       handleScroll: false,
       handleScale: false,
-      localization: { locale: 'zh-CN' },
+      // 十字线时间标签：分时只写“09:31”，五日写“12-18 09:31”（库默认的“21 12月 '26 09:31”太长，会盖住旁边的刻度）。
+      localization: { locale: 'zh-CN', timeFormatter: (t: unknown) => typeof t === 'number' ? new Date(t * 1000).toISOString().slice(multiDayRef.current ? 5 : 11, 16).replace('T', ' ') : String(t) },
     })
     const range = (sign: 'price' | 'pct') => () => {
       const base = baseRef.current

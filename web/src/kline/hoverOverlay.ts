@@ -9,7 +9,7 @@ export type HoverMarks = { x: number; marks: AxisMark[]; cursor: number | null }
 
 export type HoverOverlay = ISeriesPrimitive<Time> & { set: (next: HoverMarks | null) => void }
 
-export function hoverOverlay(opts: { color: string; text: string; cursorColor: string; format: (price: number) => string }): HoverOverlay {
+export function hoverOverlay(opts: { color: string; text: string; cursorColor: string; cursorText: string; format: (price: number) => string }): HoverOverlay {
   let state: HoverMarks | null = null
   let attached: SeriesAttachedParameter<Time> | null = null
   let ys: (number | null)[] = []
@@ -31,7 +31,7 @@ export function hoverOverlay(opts: { color: string; text: string; cursorColor: s
   axisViews.push({
     coordinate: () => cursorY ?? -1000,
     text: () => (state?.cursor != null ? opts.format(state.cursor) : ''),
-    textColor: () => '#ffffff',
+    textColor: () => opts.cursorText,
     backColor: () => opts.cursorColor,
     visible: () => state?.cursor != null && cursorY !== null,
     tickVisible: () => true,

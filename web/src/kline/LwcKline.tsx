@@ -116,7 +116,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
 
     mainSeries.attachPrimitive(priceOverlays(chart, (price) => mainSeries.priceToCoordinate(price), () => dataRef.current, timeAt, cssVar('--accent')))
     // v7 K1：悬停这一根的高低价上价格轴（蓝底标签，和红绿的最新价标签区分）并画虚线到轴。
-    const overlay = hoverOverlay({ color: cssVar('--accent'), text: '#ffffff', cursorColor: '#131722', format: (price) => mainSeries.priceFormatter().format(price) })
+    const overlay = hoverOverlay({ color: cssVar('--accent'), text: '#ffffff', cursorColor: cssVar('--ink-3'), cursorText: cssVar('--panel'), format: (price) => mainSeries.priceFormatter().format(price) })
     mainSeries.attachPrimitive(overlay)
     hoverRef.current = overlay
     let cursorPrice: number | null = null
@@ -434,8 +434,8 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         <div ref={box} className="absolute inset-0 px-2 pb-1" />
         {boxOn && legend?.bar && hover && (
           <HoverInfoBox side={hover.side} compact={hover.compact} rightInset={hover.axisW} title={dateLabel(legend.bar.date)} up={upColor} down={downColor}
-            rows={hoverRows(legend.bar, digits, { volUnit: data.volUnit, currency: data.currency })}
-            note={data.currency ? `价格单位：${data.currency}` : undefined} />
+            rows={hoverRows(legend.bar, digits, { volUnit: data.volUnit, currency: data.currency, live: !!data.liveNote && legend.last })}
+            note={data.currency && data.currency !== '元' ? `价格单位：${data.currency}` : undefined} />
         )}
       </div>
       <ChartAttribution />
