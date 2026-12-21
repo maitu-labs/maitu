@@ -46,7 +46,7 @@ const fmtVol = (x: number | undefined, unit?: string) => (x === undefined ? '—
   : unit ? `${x >= 1e4 ? fmtNumber(x,0) : x.toPrecision(4)} ${unit}`
   : x >= 1e8 ? `${fmtNumber(x / 1e8,2)} 亿股` : `${fmtNumber(x / 1e4,0)} 万股`)
 
-export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn', onVisibleRange, onCrosshairDate, fill = false, hoverInfo = true }: KlineProps) {
+export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn', onVisibleRange, onCrosshairDate, fill = false, hoverInfo = true, onBarActivate }: KlineProps) {
   const box = useRef<HTMLDivElement>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
   // v7 K1：鼠标（或触屏长按）停在某一根上时信息框放哪边、价格轴多宽；null 表示没在悬停，图例显示最新一根。
@@ -77,6 +77,8 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   onVisibleRangeRef.current = onVisibleRange
   const onCrosshairDateRef = useRef(onCrosshairDate)
   onCrosshairDateRef.current = onCrosshairDate
+  const onBarActivateRef = useRef(onBarActivate)
+  onBarActivateRef.current = onBarActivate
 
   const hasCandle = !!(data.open && data.high && data.low)
   const hasPane = !!data.pane
@@ -211,13 +213,25 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         onReachLeftRef.current?.()
       }
     }
+    // 日线双击某根 K 线：回调这一天（日 K 双击弹出当天分时）。只读事件，不动十字线与悬停逻辑。
+    const onDblClick = (p: MouseEventParams) => {
+      const d = dataRef.current
+      const cb = onBarActivateRef.current
+      if (!cb || d.times || p.time === undefined || !p.point) return
+      const date = timeKey(p.time)
+      if (!indexRef.current.has(date)) return
+      const r = el.getBoundingClientRect()
+      cb(date, { x: r.left + p.point.x, y: r.top + p.point.y })
+    }
     chart.subscribeCrosshairMove(onMove)
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange)
+    chart.subscribeDblClick(onDblClick)
 
     return () => {
       crosshairThrottle.cancel()
       rangeThrottle.cancel()
       chart.unsubscribeCrosshairMove(onMove)
+      chart.unsubscribeDblClick(onDblClick)
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange)
       cancelAnimationFrame(reachFrameRef.current)
       chart.remove()
@@ -401,6 +415,17 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   // v7 K1：悬停时信息框给出这一根的开高低收、涨跌、振幅与量额，图例里的开高低收、量隐去（保留占位，图表不跳动），只留日期与指标值。
   const boxOn = hoverInfo && !!hover && !!legend?.hovered && !!legend.bar
   const { up: upColor, down: downColor } = marketPalette(palette)
+  // 日线可以按 Enter 打开十字线所在那天（没有十字线时为最新一天）的分时，与双击同一个回调。
+  const activatable = !!onBarActivate && !hasTimes
+  const onActivateKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Enter' || e.repeat) return
+    const d = dataRef.current
+    const date = lastLegendTime.current ?? d.dates.at(-1)
+    if (!date || !indexRef.current.has(date)) return
+    e.preventDefault()
+    const r = e.currentTarget.getBoundingClientRect()
+    onBarActivateRef.current?.(date, { x: r.left + r.width / 2, y: r.top + r.height / 3 })
+  }
   return (
     <div className="flex flex-col" style={fill ? { flex: '1 1 auto', minHeight: 0 } : { height }}>
       {/* 独立顶部 OHLCV 信息条，避免遮挡 K 线顶部价格刻度 */}
@@ -430,7 +455,9 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
           </span>
         </div>
       )}
-      <div className="relative flex-1" style={{ minHeight: fill ? 160 : Math.max(200, height - barH) }}>
+      <div className={`relative flex-1${activatable ? ' focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]' : ''}`} style={{ minHeight: fill ? 160 : Math.max(200, height - barH) }}
+        tabIndex={activatable ? 0 : undefined} aria-label={activatable ? 'K 线图：双击某一根，或按 Enter 打开十字线所在那天（没有十字线时为最新一天）的分时' : undefined}
+        onKeyDown={activatable ? onActivateKey : undefined}>
         {loadingMore && (
           <div className="pointer-events-none absolute top-2 left-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--panel)]/90 px-2.5 py-1 text-[11px] text-[var(--ink-2)] shadow-sm backdrop-blur-sm">
             <span className="h-2 w-2 animate-ping rounded-full bg-[var(--accent)]" />
