@@ -170,3 +170,15 @@ test('brief phase tag follows the top bar before the open', () => {
   assert.equal(briefPhaseTitle({ label: '交易中' }, todayPhase({ phase: 'open' }, false)), '盘中')
   assert.equal(briefPhaseTitle(null, 'pre'), '今日')
 })
+
+// v7 H3：今天的温度没算出（缺两维及以上）时直说，不拿上一交易日的温度冒充今天（只放悬停里参考）。
+test('today without a temperature says so and does not show yesterday as today', async () => {
+  const { temperatureUnavailable } = await import('./todayModel.ts')
+  const prev = { date: '2026-12-18', tS: 37.6 }
+  const got = temperatureUnavailable(prev, { reason: 'x', missing: ['融资买入额', '全A流通市值'], dims: ['交投热度', '两融杠杆'], fix: { action: 'sync-core', label: '补齐' } })
+  assert.equal(got.text, '今天的温度还没算出（缺交投热度、两融杠杆）')
+  assert.doesNotMatch(got.text, /37\.6/)
+  assert.match(got.title, /上一交易日 2026-12-18 为 37\.6°，仅供参考/)
+  assert.equal(temperatureUnavailable(undefined, { reason: 'x', missing: ['全市场成交额'], fix: { action: 'sync-core', label: '补齐' } }).text, '今天的温度还没算出（缺全市场成交额）')
+  assert.equal(temperatureUnavailable(undefined, undefined).text, '今天的温度还没算出（有指标尚未发布）')
+})

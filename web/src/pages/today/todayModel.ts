@@ -280,6 +280,19 @@ export function temperatureFallback(prev: DayScore | undefined, blocked: DataBlo
   return { text: `温度 ${prev.tS.toFixed(1)}°（${prev.date.slice(5)}，今日缺数据）`, title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
 }
 
+/**
+ * v7 H3：今天的温度没算出（启用的维度缺两个及以上）时首页仓位卡的说明：直说“今天的温度还没算出”和原因，
+ * 不拿上一交易日的温度冒充今天（上一交易日的值只放在悬停里作参考）。blocked.dims 是后端按当前权重给的缺数维度。
+ */
+export function temperatureUnavailable(prev: DayScore | undefined, blocked: (DataBlocked & { dims?: string[] }) | undefined): { text: string; title: string } {
+  const why = blocked?.dims?.length ? `缺${blocked.dims.join('、')}` : blocked?.missing?.length ? `缺${blocked.missing.join('、')}` : '有指标尚未发布'
+  const ref = prev?.tS != null && prev.date ? `；上一交易日 ${prev.date} 为 ${prev.tS.toFixed(1)}°，仅供参考` : ''
+  return {
+    text: `今天的温度还没算出（${why}）`,
+    title: `启用的维度缺两个及以上时不出温度：${why}${blocked?.cause ? `（${blocked.cause}）` : ''}。数据补齐后自动重算${ref}`,
+  }
+}
+
 // ---- v4 P8 ----
 
 /** 首页“今日一句话”的解读类型（后端 internal/web/insight_today.go）。 */
