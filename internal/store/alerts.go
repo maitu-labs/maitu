@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,6 +69,14 @@ func (a *PriceAlert) Validate() error {
 	case "crypto":
 		if !alertCode.MatchString(a.Code) {
 			return fmt.Errorf("无效的加密交易对")
+		}
+	case "us": // v8-G4：美股代码沿用美股页的写法（大写字母打头，可带点号类股后缀；BRK-B、BRK/B 统一成 BRK.B）
+		a.Code = strings.NewReplacer("-", ".", "/", ".").Replace(a.Code)
+		if !IsIntlSymbol(a.Code) {
+			return fmt.Errorf("无效的美股代码")
+		}
+		if a.Metric != "price" && a.Metric != "change_pct" {
+			return fmt.Errorf("美股告警只支持价格和当日涨跌幅")
 		}
 	default:
 		return fmt.Errorf("无效的标的类别")
@@ -158,6 +167,18 @@ func (s *Store) DeletePriceAlert(ctx context.Context, id int64) error {
 }
 
 func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float64, observed, now time.Time) (*PriceAlertLog, error) {
+	return s.ObservePriceAlertWith(ctx, a, value, observed, now, AlertMessageExtra{})
+}
+
+// AlertMessageExtra 是触发文案的补充（v8-G4，美股用）：PricePrefix 写在价格前（美股个股、ETF 为 $，指数是点数不写）；
+// Note 接在文案末尾（美东与北京两个时间、行情延迟说明）。A 股与加密不传，文案与原来逐字相同。
+type AlertMessageExtra struct {
+	PricePrefix string
+	Note        string
+}
+
+// ObservePriceAlertWith 同 ObservePriceAlert，触发文案按 extra 补充。
+func (s *Store) ObservePriceAlertWith(ctx context.Context, a PriceAlert, value float64, observed, now time.Time, extra AlertMessageExtra) (*PriceAlertLog, error) {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil, nil
 	}
@@ -187,7 +208,7 @@ func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float
 	var entry *PriceAlertLog
 	if last.Valid && !compare(last.Float64) && compare(value) && now.UnixMilli()-triggered >= int64(cooldown)*time.Minute.Milliseconds() {
 		triggered = now.UnixMilli()
-		message := fmt.Sprintf("%s %s，%s %g（阈值 %g）", a.Code, a.Name, alertMetricLabel(a.Metric), value, a.Threshold)
+		message := priceAlertMessage(a, value, extra)
 		entry = &PriceAlertLog{AlertID: a.ID, Kind: a.Kind, Code: a.Code, Name: a.Name, Metric: a.Metric,
 			Value: value, Message: message, TriggeredAt: triggered}
 		if err := tx.QueryRowContext(ctx, `INSERT INTO price_alert_log(alert_id,kind,code,name,metric,value,message,triggered_at)
@@ -199,6 +220,28 @@ func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float
 		return nil, err
 	}
 	return entry, tx.Commit()
+}
+
+func priceAlertMessage(a PriceAlert, value float64, extra AlertMessageExtra) string {
+	if a.Kind != "us" {
+		return fmt.Sprintf("%s %s，%s %g（阈值 %g）", a.Code, a.Name, alertMetricLabel(a.Metric), value, a.Threshold)
+	}
+	// v8-G4：美股价格写到美分（不足 1 美元写到 0.0001），当日涨跌幅带百分号；时间与延迟说明接在后面。
+	var body string
+	if a.Metric == "change_pct" {
+		body = fmt.Sprintf("当日涨跌幅 %s%%（阈值 %g%%）", strconv.FormatFloat(value, 'f', 2, 64), a.Threshold)
+	} else {
+		digits := 2
+		if math.Abs(value) < 1 {
+			digits = 4
+		}
+		body = fmt.Sprintf("价格 %s%s（阈值 %s%g）", extra.PricePrefix, strconv.FormatFloat(value, 'f', digits, 64), extra.PricePrefix, a.Threshold)
+	}
+	message := fmt.Sprintf("%s %s，%s", a.Code, a.Name, body)
+	if extra.Note != "" {
+		message += " · " + extra.Note
+	}
+	return message
 }
 
 func alertMetricLabel(metric string) string {

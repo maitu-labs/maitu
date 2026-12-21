@@ -347,4 +347,7 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 
 	// v7-W6：持仓页盘中估值（只读：交易时段按实时价估市值、今日盈亏、总资产；任何时段都给可卖数量与下一个成交日，见 holdings_live.go）。
 	api.HandleFunc("GET /api/sim/accounts/{id}/live", s.auth(s.simLive))
+
+	// v8-G4：美股告警规则的监控状态与现价（只读；插件未运行写“已暂停”，常规时段内取不到报价写上次取到的时间，见 alerts.go）。
+	api.HandleFunc("GET /api/alerts/us-watch", s.auth(s.usAlertWatch))
 }
