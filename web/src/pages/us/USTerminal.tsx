@@ -41,6 +41,7 @@ import { useUSValuation } from './USValuation'
 import { usValuationRowReserved } from './usValuationModel'
 import { usPageHref } from './usPageRoute'
 import { usTogglePeriod } from './usKeys'
+import { USAlertButton } from './USAlertButton' // v8-G4
 
 const PERIOD_KEY = 'mt-us-watch-period'
 const GROUP_KEY = 'mt-us-watch-group'
@@ -255,6 +256,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
           <button type="button" className={`btn ${isWatched ? 'btn-ghost' : 'btn-primary'}`} onClick={() => setWatched(code, name, !isWatched)} disabled={busy !== ''} aria-pressed={isWatched}>
             <Star className="h-3.5 w-3.5" aria-hidden fill={isWatched ? 'currentColor' : 'none'} />{isWatched ? '已自选' : '加自选'}
           </button>
+          <USAlertButton code={code} name={name} />
           <button type="button" className="btn btn-ghost" onClick={() => setRulesOpen(true)} aria-haspopup="dialog">
             交易规则<Info className="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden />
           </button>
