@@ -83,14 +83,19 @@ test('v7 W4 回测日期按北京时间；命中超过 500 只提示先收窄', 
   assert.equal(wideHint(undefined), '')
 })
 
-test('v7 W4 进页、改条件都不自动发起回测：只有点了按钮（clicked > 0）才调 startScreenerBacktest', async () => {
+test('v7 W4 进页、改条件、刷新列表都不自动发起回测：只有点击（start）发请求，一次点击一次请求', async () => {
   const fs = await import('node:fs')
   const src = fs.readFileSync(new URL('./ConditionBacktest.tsx', import.meta.url), 'utf8')
   assert.ok(!/SETTLE_MS/.test(src), '不再有“条件停下来几秒后自动开始”')
-  const noClick = src.indexOf('if (clicked === 0) {')
-  const start = src.indexOf('api.startScreenerBacktest(')
-  assert.ok(noClick > 0 && start > noClick, '没点过时先 return，发起回测在其后')
-  assert.ok(src.slice(noClick, start).includes('return () =>'), '没点过的分支提前返回')
+  const calls = src.split('api.startScreenerBacktest(').length - 1
+  assert.equal(calls, 1, '只有一处发起回测')
+  const startFn = src.indexOf('const start = () => {')
+  const call = src.indexOf('api.startScreenerBacktest(')
+  const nextFn = src.indexOf('\n  const job = ', startFn)
+  assert.ok(startFn > 0 && call > startFn && call < nextFn, '发起回测只在点击处理 start 里')
+  assert.match(src, /\}, \[key, disabledReason\]\)/, '进页 / 换条件的副作用不依赖 ready，列表刷新不会重新发起')
+  assert.ok(!/useEffect\([^]*?startScreenerBacktest[^]*?\}, \[/.test(src.slice(0, startFn)), '副作用里没有发起回测')
+  assert.match(src, /status === 404\) \{ remember\(k, null\); setView\(\{ k: 'idle' \}\)/, '接着查的任务没了时回到按钮，不卡在“正在查询”')
   assert.match(src, /回测这组条件（过去 3 年，约 3–4 分钟）/)
 })
 

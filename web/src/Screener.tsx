@@ -28,9 +28,8 @@ import NLQuery from './screener/NLQuery'
 import ConditionBacktest from './screener/ConditionBacktest'
 import './screener/screener.css'
 import { CONDITION_GROUPS, conditionChips, groupCounts, type ConditionGroup } from './screener/nlModel'
-import { SCREENER_TABLE_KEY, closeColumnLabel, liveBasisText, seedScreenerHidden, showLiveColumns } from './screener/liveModel'
-import { LiveChange, LivePrice, useScreenerLiveFeed } from './screener/LiveQuote'
-import { useMarketStatus } from './ui/MarketStatus'
+import { SCREENER_TABLE_KEY, closeColumnLabel, liveBasisText, seedScreenerHidden } from './screener/liveModel'
+import { LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from './screener/LiveQuote'
 
 type FilterState = ScreenerFilter
 
@@ -82,7 +81,8 @@ export default function Screener() {
   const [restored] = useState(() => readScreenerSession())
   // v7 W4（方案 5.5）：默认列收窄到 1440 宽不横滚；第一次用 v7 的表格时写入默认隐藏列（在 DataTable 读偏好之前）。
   useState(() => seedScreenerHidden((k) => localStorage.getItem(k), (k, v) => localStorage.setItem(k, v)))
-  const { status: marketStatus } = useMarketStatus()
+  // 是否交易时段：由 LiveGate 在状态切换时告诉本页（市场状态的时钟每秒走，不让整页跟着重绘）。
+  const [live, setLive] = useState(false)
   const [f, setF] = useState<FilterState>(restored.filter)
   const [activePreset, setActivePreset] = useState<string>(restored.preset)
   const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
@@ -353,7 +353,6 @@ export default function Screener() {
   )
   const isRanked = Boolean(f.factorWeights && data?.factorWeights)
   // v7 W4：交易时段当前页加“现价、今日涨跌”（实时推流，只订当前页前 25 只）；非交易时段换成“收盘价（截面日）”一列。
-  const live = showLiveColumns(marketStatus, isBacktest)
   const subscribed = useScreenerLiveFeed(pageItems, live)
   const asOfLabel = data?.asOf
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
@@ -373,7 +372,7 @@ export default function Screener() {
       )
     } else {
       if (live) columns.push(...liveColumns)
-      else columns.push({ key: 'close', label: isBacktest ? '当时收盘' : closeColumnLabel(asOfLabel), render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' })
+      else columns.push({ key: 'close', label: isBacktest ? '当时收盘' : closeColumnLabel(asOfLabel), title: isBacktest ? '历史截面那天的收盘价' : '截面日的收盘价（筛选和排序都按它）；交易时段这一列换成“现价、今日涨跌”', render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' })
       if (!isFundOnly) {
         columns.push(
           { key: 'mv', label: '总市值(亿)', title: glossary('totalMv'), render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
@@ -460,6 +459,7 @@ export default function Screener() {
 
   return (
     <div className="page">
+      <LiveGate historical={isBacktest} onChange={setLive} />
       <PageHeader title="选股" page="screener" actions={<>
         <a className="btn btn-ghost no-underline" href={FACTOR_RESEARCH_HREF} title="哪些选股因子在 A 股真正有效：一句话结论和图，原始统计在明细里"><FlaskConical className="h-3.5 w-3.5" />因子研究</a>
         <SetAlertButton />
@@ -855,6 +855,7 @@ export default function Screener() {
             <span className="mono">
               显示 {(curPage - 1) * pageSize + 1}–{Math.min(curPage * pageSize, allItems.length)} / 共 {allItems.length} 条
               {data && data.total > allItems.length ? `（总命中 ${data.total} 条，按当前排序取前 ${f.limit} 条）` : ''}
+              {live && pageSize > 25 ? ' · 现价只订阅本页前 25 只' : ''}
             </span>
             <div className="flex items-center gap-2">
               <select
