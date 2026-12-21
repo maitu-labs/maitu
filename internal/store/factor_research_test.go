@@ -335,3 +335,62 @@ func TestFactorResearchCacheConcurrentAndInvalidates(t *testing.T) {
 		t.Fatalf("旧版本缓存应被清理，剩余 %d 条", n)
 	}
 }
+
+// v7-W5：缓存命中与过期——没指定终点时按日线最新一天算（数据日期写进 asOf）；新日线入库后当前缓存失效，
+// 但 mt.db 里留着上一次的结果，页面先显示它。
+func TestFactorResearchLastResultSurvivesNewData(t *testing.T) {
+	st := openFactorStore(t)
+	ctx := context.Background()
+	kinds := map[string]string{}
+	for i := 0; i < 6; i++ {
+		code := fmt.Sprintf("6002%02d", i)
+		kinds[code] = "stock"
+		bars := make([]factorBar, 120)
+		for j := range bars {
+			bars[j] = factorBar{close: 10 + float64(j)*0.01*float64(i+1), mult: 1}
+		}
+		insertFactorBars(t, st, code, bars, 0)
+	}
+	upsertKinds(t, st, kinds)
+	if _, ok, err := st.FactorResearchCached(ctx, "2024-01-01", ""); err != nil || ok {
+		t.Fatalf("还没算过不应命中缓存：ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := st.FactorResearchLastResult(ctx, "2024-01-01", ""); err != nil || ok {
+		t.Fatalf("还没算过不应有上次结果：ok=%v err=%v", ok, err)
+	}
+	first, err := st.FactorResearchMonthly(ctx, "2024-01-01", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAsOf := intDate(factorDay(119))
+	if first.AsOf != wantAsOf || first.To != wantAsOf {
+		t.Fatalf("没指定终点时应按日线最新一天算：asOf=%s to=%s，想要 %s", first.AsOf, first.To, wantAsOf)
+	}
+	if hit, ok, err := st.FactorResearchCached(ctx, "2024-01-01", ""); err != nil || !ok || hit.AsOf != wantAsOf {
+		t.Fatalf("算过之后应命中缓存：ok=%v asOf=%s err=%v", ok, hit.AsOf, err)
+	}
+	// 新的一天日线入库：当前版本的缓存失效，上一次的结果还在，数据日期仍是旧的。
+	for i := 0; i < 6; i++ {
+		insertFactorBars(t, st, fmt.Sprintf("6002%02d", i), []factorBar{{close: 12, mult: 1}}, 120)
+	}
+	if _, ok, err := st.FactorResearchCached(ctx, "2024-01-01", ""); err != nil || ok {
+		t.Fatalf("新日线入库后缓存应失效：ok=%v err=%v", ok, err)
+	}
+	last, ok, err := st.FactorResearchLastResult(ctx, "2024-01-01", "")
+	if err != nil || !ok {
+		t.Fatalf("上一次的结果应还在：ok=%v err=%v", ok, err)
+	}
+	if last.AsOf != wantAsOf || last.Result.AsOf != wantAsOf || last.ComputedAt == "" {
+		t.Fatalf("上一次结果的数据日期不对：%+v", last)
+	}
+	second, err := st.FactorResearchMonthly(ctx, "2024-01-01", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.AsOf != intDate(factorDay(120)) {
+		t.Fatalf("重算后数据日期应前进到新的一天：%s", second.AsOf)
+	}
+	if last, _, _ := st.FactorResearchLastResult(ctx, "2024-01-01", ""); last.AsOf != second.AsOf {
+		t.Fatalf("重算后上次结果应换成新的：%s", last.AsOf)
+	}
+}

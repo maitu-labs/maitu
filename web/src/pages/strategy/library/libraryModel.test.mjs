@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   CORE_BUILTIN_KEYS, backtestEmptyText, backtestSpan, checkText, filterCounts, filterItems, isTemplateBuiltin, liveText, pctText,
-  sortItems, splitFolded, tradeProfile, summaryBody } from './libraryModel.ts'
+  sortItems, splitFolded, tradeProfile, summaryBody, staleSummaryText, showStatNow, STAT_NOW_AFTER_MS } from './libraryModel.ts'
 
 const bt = (patch = {}) => ({
   available: true, from: '2014-01-02', to: '2026-12-18', cagr: 0.05, benchCagr: 0.04, oosCagr: 0.03, oosBenchCagr: 0.02, maxDD: -0.2, trades: 12, turnover: 1.24, ...patch,
@@ -85,4 +85,25 @@ test('v6-W7：服务端白话开头的“名称 代码：”在卡片上不重�
   assert.equal(summaryBody('估值进入便宜档满仓', hs300), '估值进入便宜档满仓', '不是以标的开头的原样')
   assert.equal(summaryBody('沪深300ETF 510300：…', hs300), '沪深300ETF 510300：…', '名字只是前缀相同的不动')
   assert.equal(summaryBody('从 A、B 里每月持有', null), '从 A、B 里每月持有')
+})
+
+test('v7-W5：标签已经写了标的时，“名称 + 空格”开头的白话也不重复', () => {
+  const hs300 = { name: '沪深300', code: '000300' }
+  assert.equal(summaryBody('沪深300 收盘价高于 200 日均线满仓，否则空仓', hs300), '收盘价高于 200 日均线满仓，否则空仓')
+  assert.equal(summaryBody('沪深300 000300 收盘价高于 200 日均线满仓', hs300), '收盘价高于 200 日均线满仓')
+  assert.equal(summaryBody('沪深300ETF 收盘价…', hs300), '沪深300ETF 收盘价…', '名字只是前缀相同的不动')
+  assert.equal(summaryBody('沪深300', hs300), '')
+})
+
+test('v7-W5：排队时写说明；旧摘要写“数据截至 mm-dd · 正在更新”；30 秒后给“立即计算”', () => {
+  assert.equal(backtestEmptyText({ backtest: null, pending: true, pendingNote: '数据同步进行中，同步完自动计算' }), '尚未回测 · 数据同步进行中，同步完自动计算')
+  const old = { available: true, dataTo: '2026-12-17', cagr: 0.05 }
+  assert.equal(staleSummaryText({ backtest: old, pending: true }), '数据截至 12-17 · 正在更新')
+  assert.equal(staleSummaryText({ backtest: old, pending: true, pendingNote: '数据同步进行中，同步完自动计算' }), '数据截至 12-17 · 数据同步进行中，同步完自动计算')
+  assert.equal(staleSummaryText({ backtest: old, pending: false }), '')
+  assert.equal(staleSummaryText({ backtest: null, pending: true }), '')
+  assert.equal(showStatNow({ pending: true }, STAT_NOW_AFTER_MS - 1, false), false)
+  assert.equal(showStatNow({ pending: true }, STAT_NOW_AFTER_MS, false), true)
+  assert.equal(showStatNow({ pending: true }, 0, true), true, '轮询停了也给')
+  assert.equal(showStatNow({ pending: false }, STAT_NOW_AFTER_MS * 2, true), false)
 })
