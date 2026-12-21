@@ -478,3 +478,11 @@ test('v5 W6 (6.9): an unavailable scope says why and offers one action', () => {
   assert.equal(scopeFixAction({ key: 'bj', available: false }), null)
   assert.equal(scopeFixAction({ key: 'mine', available: true }), null)
 })
+
+// v7 W1：“自选与持仓”的悬停注明只含股票（场内基金不在云图里），其他范围不加。
+test('scope row title: mine says ETFs are not in the cloud', async () => {
+  const { scopeRowTitle } = await import('./cloudModel.ts')
+  assert.equal(scopeRowTitle({ key: 'mine', name: '自选与持仓', available: true, count: 13 }, '成分按流通市值加权'), '自选与持仓：13 只 · 涨跌口径：成分按流通市值加权；只含股票，场内基金（ETF 等）不在云图里')
+  assert.equal(scopeRowTitle({ key: 'mine', name: '自选与持仓', available: false, count: 0 }), '还没有自选或持仓：先在看盘页加自选；只含股票，场内基金（ETF 等）不在云图里')
+  assert.equal(scopeRowTitle({ key: 'hs300', name: '沪深300', available: true, count: 300 }, '指数实时涨跌'), '沪深300：300 只 · 涨跌口径：指数实时涨跌')
+})

@@ -801,3 +801,12 @@ export function sectorsOf(data: CloudData, groupCode: string): CloudSector[] {
   return findGroup(data, groupCode)?.sectors ?? []
 }
 
+
+/** v7 W1：“自选与持仓”只含股票——场内基金（ETF 等）不在云图里，只数会比自选和持仓的总数少。 */
+export const MINE_SCOPE_NOTE = '只含股票，场内基金（ETF 等）不在云图里'
+
+/** 左栏一个范围的悬停：“沪深300：300 只 · 涨跌口径：指数实时涨跌”；“自选与持仓”加一句只含股票；不可用时写原因。 */
+export function scopeRowTitle(view: Pick<CloudScopeView, 'key' | 'name' | 'available' | 'reason' | 'count'>, basis = ''): string {
+  if (!view.available) return [scopeUnavailableText(view), view.key === 'mine' ? MINE_SCOPE_NOTE : ''].filter(Boolean).join('；')
+  return `${view.name}：${view.count.toLocaleString('zh-CN')} 只${basis ? ` · 涨跌口径：${basis}` : ''}${view.reason ? `（${view.reason}）` : ''}${view.key === 'mine' ? `；${MINE_SCOPE_NOTE}` : ''}`
+}

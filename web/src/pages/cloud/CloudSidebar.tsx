@@ -5,7 +5,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { Segmented } from '../../ui/Segmented'
 import { HoverTip } from '../../ui/Term'
 import {
-  SIZE_LABEL, SIZE_ORDER, amountCompareText, countText, leaders, moneyText, pctText, refreshText, scopeChange, scopeFixAction, scopeUnavailableText, sideStatus, sizeNote, sizeNoteShort, toneOf,
+  SIZE_LABEL, SIZE_ORDER, amountCompareText, countText, leaders, moneyText, pctText, refreshText, scopeChange, scopeFixAction, scopeRowTitle, scopeUnavailableText, sideStatus, sizeNote, sizeNoteShort, toneOf,
   type CloudData,
 } from './cloudModel'
 
@@ -29,9 +29,7 @@ function ScopeRow({ view, active, indexPct, onPick }: { view: CloudScopeView; ac
   const change = scopeChange(view, indexPct)
   const reason = scopeUnavailableText(view)
   const fix = scopeFixAction(view)
-  const title = view.available
-    ? `${view.name}：${view.count.toLocaleString('zh-CN')} 只${change.basis ? ` · 涨跌口径：${change.basis}` : ''}${view.reason ? `（${view.reason}）` : ''}`
-    : reason
+  const title = scopeRowTitle(view, change.basis)
   return (
     <li>
       <button type="button" className={`cloud-scope ${active ? 'is-on' : ''} ${view.available ? '' : 'is-off'}`} aria-pressed={active} title={title} onClick={onPick}>
