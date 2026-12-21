@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -37,6 +38,9 @@ func (r *Runner) RunSyncFast(ctx context.Context) (*Status, error) {
 const (
 	fastCoreBudget  = 4500 * time.Millisecond
 	fastWatchBudget = 3 * time.Second
+	// fastLaggedBudget：滞后指标（两融、流通市值）单独的总时限。它们不进当天的分数（打分用前一交易日的值），
+	// 但要在打分之前补到前一交易日，否则当天少一维；东财限速串行下一两个请求要 2–4 秒，给足余量。
+	fastLaggedBudget = 60 * time.Second
 )
 
 func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
@@ -55,6 +59,12 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 		coreCtx, cancelCore := context.WithTimeout(ctx, fastCoreBudget)
 		state, detail = r.syncCoreMetrics(coreCtx, false, coreFast)
 		cancelCore()
+		if ctx.Err() == nil {
+			lagCtx, cancelLag := context.WithTimeout(ctx, fastLaggedBudget)
+			lagState, lagDetail := r.syncCoreMetrics(lagCtx, false, coreLagged)
+			cancelLag()
+			state, detail = mergeCoreResult(state, detail, lagState, lagDetail)
+		}
 	}
 	r.score(ctx, &state, &detail)
 	if ctx.Err() == nil {
@@ -83,6 +93,32 @@ func (r *Runner) runSyncFast(ctx context.Context, id int64) *Status {
 		}
 	}
 	return r.finishDailySync(ctx, id, state, detail, false)
+}
+
+// mergeCoreResult 合并当天指标与滞后指标两个阶段的结果：任一阶段没全成功就是 partial，失败的项合在一句里。
+func mergeCoreResult(state, detail, lagState, lagDetail string) (string, string) {
+	if lagState == "done" || lagState == "" {
+		return state, detail
+	}
+	names := func(d string) string {
+		for _, p := range []string{"全部失败：", "部分失败："} {
+			if after, ok := strings.CutPrefix(d, p); ok {
+				return after
+			}
+		}
+		return ""
+	}
+	lag := names(lagDetail)
+	if lag == "" {
+		return state, detail
+	}
+	if state == "done" {
+		return "partial", "部分失败：" + lag
+	}
+	if cur := names(detail); cur != "" {
+		return "partial", "部分失败：" + cur + ", " + lag
+	}
+	return "partial", detail + "；滞后指标没取到：" + lag
 }
 
 // 证券名称和场外基金净值沿用原来的每日维护，避免占用首页同步窗口。

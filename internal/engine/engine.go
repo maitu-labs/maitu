@@ -85,6 +85,24 @@ type Day struct {
 	Degraded bool       `json:"degraded"` // 已启用维度缺数或使用备用估值
 }
 
+// DimNames 是择时温度四个维度的白话名（与前端 TEMPERATURE_DIMS 同一套）。
+var DimNames = [4]string{"交投热度", "两融杠杆", "市场广度", "指数趋势"}
+
+// LaggedDims 标出用到 T+1 发布数据的维度：交投热度（流通市值取 T-1）、两融杠杆（融资买入额整体取 T-1）。
+var LaggedDims = [4]bool{true, true, false, false}
+
+// MissingDims（v7 H2）：这一天启用了（权重 > 0）却缺数的维度名，按 T1..T4 顺序；不缺时为空。
+// 推送与调度据此写明“缺哪个维度”，页面同一口径（todayModel.ts 的 temperatureMissingDims）。
+func MissingDims(d Day, weights [4]float64) []string {
+	var out []string
+	for k, v := range d.T {
+		if weights[k] > 0 && math.IsNaN(v) {
+			out = append(out, DimNames[k])
+		}
+	}
+	return out
+}
+
 // Compute 逐日计算全部得分。
 func Compute(in Inputs, p Params) []Day {
 	n := len(in.Dates)

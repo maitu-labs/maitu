@@ -370,15 +370,22 @@ const (
 	coreSequential coreMode = iota // 逐项拉取、不设预算（CLI 与完整同步）
 	coreFast                       // 并发拉取、主源 2.5 秒预算（极速同步，只差今天时）
 	coreParallel                   // 并发拉取、不设预算（首次初始化与历史不全时的升级同步）
+	coreLagged                     // 只拉 T+1 发布的滞后指标（两融、流通市值）：并发、不设主源预算，由调用方给总时限（v7 H2）
 )
 
 func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) (state, detail string) {
 	concurrent := mode != coreSequential
 	var metrics []ds.Metric
 	for _, m := range ds.Metrics() {
-		if len(r.runtime(ctx).hub.Route(m.ID)) > 0 {
-			metrics = append(metrics, m)
+		if len(r.runtime(ctx).hub.Route(m.ID)) == 0 {
+			continue
 		}
+		// v7 H2：极速同步的 4.5 秒预算只给当天就该有的指标；T+1 发布的滞后指标（LagDays>0）另走 coreLagged 阶段，
+		// 不再和国债一起挤在东财的进程级限速里超时（12-21 前每天都在这里超时，本地停在 12-17，温度计少一维）。
+		if (mode == coreFast && m.LagDays > 0) || (mode == coreLagged && m.LagDays == 0) {
+			continue
+		}
+		metrics = append(metrics, m)
 	}
 	r.update(func(s *Status) { s.Phase, s.Total, s.Done = "core", len(metrics), 0 })
 
@@ -451,7 +458,7 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) 
 		}
 	}
 
-	r.update(func(s *Status) { s.FailedMetrics = failedIDs })
+	r.update(func(s *Status) { s.FailedMetrics = append(s.FailedMetrics, failedIDs...) })
 	state, detail = "done", fmt.Sprintf("%d 个指标同步完成", len(metrics))
 	switch {
 	case len(failed) == len(metrics) && len(metrics) > 0:

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/engine"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
@@ -98,7 +100,8 @@ type Scheduler struct {
 
 	// 以下可在测试中替换
 	sync                 func(ctx context.Context) error
-	syncCore             func(ctx context.Context) error // 极速同步部分失败后的重试（只同步核心指标，不设预算）
+	syncCore             func(ctx context.Context) error                         // 极速同步部分失败后的重试（只同步核心指标，不设预算）
+	laggedOnly           func(ctx context.Context, date string) ([]string, bool) // 当天降级是否只缺滞后数据的维度（返回缺的维度名）
 	complete             func(ctx context.Context, date string) (have, degraded bool, err error)
 	dispatch             func(ctx context.Context) (PushReport, error)
 	syncStocks           func(context.Context) error
@@ -142,6 +145,7 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 		return err
 	}
 	s.complete = s.scoredToday
+	s.laggedOnly = s.laggedOnlyDegrade
 	s.dispatch = func(context.Context) (PushReport, error) { return PushReport{}, nil }
 	if p != nil {
 		s.dispatch = p.Dispatch
@@ -584,10 +588,29 @@ func (s *Scheduler) tick(ctx context.Context) {
 			s.logf("调度：无法安排全市场后台同步：%v", err)
 		}
 	}
-	if partialErr != nil && have && !final {
+	// v7 H2（Fable 建议的降级推送口径）：分数降级、但缺的维度只来自 T+1 发布的滞后数据（交投热度、两融杠杆）时，
+	// 核心指标同步重试 FastPartialMaxRetries 次（约 19:00）后按降级推送，并写明缺哪个维度；
+	// 缺的是当天直接进打分的输入时照旧等到 22:00。
+	var laggedMissing []string
+	laggedOnly, pushDegraded := false, false
+	if have && degraded && !final && s.laggedOnly != nil {
+		laggedMissing, laggedOnly = s.laggedOnly(ctx, today)
+	}
+	if (partialErr != nil || laggedOnly) && have && !final {
+		why := fmt.Sprint(partialErr)
+		if laggedOnly {
+			why = "分数降级，只缺滞后数据的维度（" + strings.Join(laggedMissing, "、") + "）"
+		}
 		switch n, ok := s.nextFastPartialRetry(ctx, today); {
+		case !ok && laggedOnly:
+			s.logf("调度：%s %s，核心指标重试 %d 次后按降级推送", today, why, FastPartialMaxRetries)
+			pushDegraded = true
 		case !ok:
 			s.logf("调度：%s 重试 %d 次后仍%v，按已有数据继续", today, FastPartialMaxRetries, partialErr)
+		case laggedOnly:
+			s.logf("调度：%s %s；%v 后第 %d 次重试（最多 %d 次，之后按降级推送）", today, why, s.Retry, n, FastPartialMaxRetries)
+			s.retryLater(now, deadline)
+			return
 		case partialAffectsScore(partialErr, degraded, s.runner.mkt):
 			s.logf("调度：%s %v，影响今天的打分；%v 后第 %d 次重试（最多 %d 次）", today, partialErr, s.Retry, n, FastPartialMaxRetries)
 			s.retryLater(now, deadline)
@@ -598,6 +621,8 @@ func (s *Scheduler) tick(ctx context.Context) {
 		}
 	}
 	switch {
+	case pushDegraded:
+		// 推送里由 eventMessage / buildDailyMessage 按 engine.MissingDims 写明缺哪个维度。
 	case have && !degraded && partialErr == nil:
 		s.logf("调度：%s 数据完整", today)
 	case have && !degraded:
@@ -656,6 +681,49 @@ func (s *Scheduler) tickWeekend(ctx context.Context, now time.Time) {
 	if err := s.runner.store.SetSetting(ctx, settingWeeklyFundamentalsDone, key); err != nil {
 		s.logf("财报周检未能保存完成日期：%v", err)
 	}
+}
+
+// laggedOnlyDegrade：date 这一天的分数降级、缺的维度全是用到滞后数据的维度（engine.LaggedDims），
+// 并且交投热度缺的时候当天的全市场成交额已经到了（不是当天输入没取到）。返回缺的维度名。
+func (s *Scheduler) laggedOnlyDegrade(ctx context.Context, date string) ([]string, bool) {
+	st := s.runner.store
+	p, err := st.ActiveParams(ctx, s.now())
+	if err != nil {
+		return nil, false
+	}
+	days, err := st.Scores(ctx, s.runner.mkt.ID, p.Version(), date, date)
+	if err != nil || len(days) == 0 || !days[0].Degraded {
+		return nil, false
+	}
+	missing := engine.MissingDims(days[0], p.Weights)
+	if len(missing) == 0 {
+		return nil, false // 降级来自备用估值，不是缺维度
+	}
+	for k, name := range engine.DimNames {
+		if !slices.Contains(missing, name) {
+			continue
+		}
+		if !engine.LaggedDims[k] {
+			return missing, false
+		}
+	}
+	if slices.Contains(missing, engine.DimNames[0]) {
+		cov, err := st.Coverage(ctx)
+		if err != nil {
+			return missing, false
+		}
+		amount := s.runner.mkt.Roles[market.RoleAmount]
+		last := ""
+		for _, c := range cov {
+			if c.Metric == amount && c.Last > last {
+				last = c.Last
+			}
+		}
+		if last < date {
+			return missing, false // 当天的成交额也没到：交投热度缺的是当天输入
+		}
+	}
+	return missing, true
 }
 
 // queueCoreRetry：部分失败但不影响当天打分时，安排 Retry 之后在后台只同步一次核心指标（第 n 次重试）。

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -464,7 +465,7 @@ func eventMessage(e storedEvent, d engine.Day, version, track string) notify.Mes
 		lines = append(lines, "估值处于昂贵档，此底部信号仅作观察。")
 	}
 	if d.Degraded {
-		lines = append(lines, "⚠ 当日有维度缺数，数据不完整。")
+		lines = append(lines, degradedLine(d))
 	}
 	if track != "" {
 		lines = append(lines, "**这类信号**："+track)
@@ -610,6 +611,9 @@ func (p *Pusher) buildDailyMessage(ctx context.Context, days []engine.Day, event
 		dims(last),
 		sigLine,
 	}
+	if last.Degraded {
+		lines = append(lines, degradedLine(last))
+	}
 
 	// 附加自选股/ETF 当日涨跌速览
 	if watched, err := p.store.StockWatched(ctx); err == nil && len(watched) > 0 {
@@ -683,6 +687,25 @@ func valuation(d engine.Day) string {
 		s += fmt.Sprintf("，ERP %.2f%%", d.ERP*100)
 	}
 	return s + "）"
+}
+
+// degradedLine（v7 H2）：降级日写明缺哪个维度、按几维计算；缺的是两融、流通市值这类次日发布的数据时说明原因。
+func degradedLine(d engine.Day) string {
+	missing := engine.MissingDims(d, [4]float64{1, 1, 1, 1})
+	if len(missing) == 0 {
+		return "⚠ 当日估值用了备用来源，数据不完整，本日不武装、不触发。"
+	}
+	lagged := true
+	for k, name := range engine.DimNames {
+		if slices.Contains(missing, name) && !engine.LaggedDims[k] {
+			lagged = false
+		}
+	}
+	why := ""
+	if lagged {
+		why = "（两融、流通市值是交易所次日发布的数据，今天还没取到）"
+	}
+	return fmt.Sprintf("⚠ 当日缺「%s」维度，按 %d 维计算%s，本日不武装、不触发。", strings.Join(missing, "、"), len(engine.DimNames)-len(missing), why)
 }
 
 func dims(d engine.Day) string {

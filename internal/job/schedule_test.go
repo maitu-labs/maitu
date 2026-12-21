@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/engine"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
@@ -774,5 +778,60 @@ func TestPartialAffectsScore(t *testing.T) {
 	}
 	if !errors.Is(lagged, ErrSyncPartial) {
 		t.Fatal("PartialSyncError 要能被 errors.Is(ErrSyncPartial) 认出")
+	}
+}
+
+// v7 H2（Fable 建议的降级推送口径）：分数降级、只缺滞后数据的维度（两融杠杆）时，核心指标同步重试 3 次（约 19:00）后按降级推送；
+// 缺的是当天直接进打分的输入时照旧等到 22:00。
+func TestSchedulerPushesLaggedOnlyDegradeAfterRetries(t *testing.T) {
+	ctx := context.Background()
+	clock := at("2026-11-25", "17:30") // 周三
+	s, pr := newTestScheduler(t, &clock)
+	pr.have, pr.degraded = true, true
+	s.laggedOnly = func(context.Context, string) ([]string, bool) { return []string{"两融杠杆"}, true }
+	for _, hhmm := range []string{"17:30", "18:00", "18:30"} {
+		clock = at("2026-11-25", hhmm)
+		s.tick(ctx)
+		if pr.dispatches != 0 {
+			t.Fatalf("%s 还在重试：%+v", hhmm, pr)
+		}
+	}
+	clock = at("2026-11-25", "19:00")
+	s.tick(ctx)
+	if pr.dispatches != 1 || pr.coreSyncs != 3 {
+		t.Fatalf("重试 3 次后按降级推送：%+v", pr)
+	}
+	if !slices.ContainsFunc(pr.logs, func(l string) bool {
+		return strings.Contains(l, "按降级推送") && strings.Contains(l, "两融杠杆")
+	}) {
+		t.Fatalf("日志写明缺的维度：%v", pr.logs)
+	}
+
+	// 第二天：缺的是当天直接进打分的输入（不是只缺滞后数据）——19:00 后照旧等，不推送。
+	s.laggedOnly = func(context.Context, string) ([]string, bool) { return []string{"指数趋势"}, false }
+	for _, hhmm := range []string{"17:30", "18:00", "18:30", "19:00", "19:30", "21:30"} {
+		clock = at("2026-11-26", hhmm)
+		s.tick(ctx)
+	}
+	if pr.dispatches != 1 {
+		t.Fatalf("缺当天输入时等到 22:00：%+v", pr)
+	}
+	clock = at("2026-11-26", "22:00")
+	s.tick(ctx)
+	if pr.dispatches != 2 {
+		t.Fatalf("22:00 截止时按降级推送：%+v", pr)
+	}
+}
+
+func TestDegradedLineNamesMissingDims(t *testing.T) {
+	nan := math.NaN()
+	if got := degradedLine(engine.Day{T: [4]float64{40, nan, 50, 60}}); !strings.Contains(got, "缺「两融杠杆」维度，按 3 维计算") || !strings.Contains(got, "次日发布") {
+		t.Fatal(got)
+	}
+	if got := degradedLine(engine.Day{T: [4]float64{40, 30, nan, 60}}); !strings.Contains(got, "缺「市场广度」维度") || strings.Contains(got, "次日发布") {
+		t.Fatal(got)
+	}
+	if got := degradedLine(engine.Day{T: [4]float64{40, 30, 50, 60}}); !strings.Contains(got, "备用") {
+		t.Fatal(got)
 	}
 }

@@ -323,3 +323,25 @@ func TestNoteDomainResultRecordsAndClears(t *testing.T) {
 		t.Fatal("core domain keys")
 	}
 }
+
+// v7 H2：两融、流通市值（T+1 发布）按“应到日期”报：应到前一交易日；缺几天、什么时候自动补、按钮“立即补数”。
+func TestCoreHealthLaggedInputsReportDueDate(t *testing.T) {
+	out := CoreHealthDomains([]CoreInput{
+		{Role: market.RoleMarginBuy, Metric: ds.CNMarginBuy, Label: "两融融资买入额", Status: InputStale, Count: 4000, Latest: "2026-12-17", Expected: "2026-12-21", Lag: 2},
+		{Role: market.RoleFloatMV, Metric: ds.CNMarketFloatMV, Label: "A股总流通市值", Status: InputOK, Count: 4000, Latest: "2026-12-18", Expected: "2026-12-21", Lag: 1},
+		{Role: market.RoleBondY10, Metric: ds.CNBondY10, Label: "10 年国债", Status: InputStale, Count: 4000, Latest: "2026-12-10", Expected: "2026-12-21", Lag: 7},
+	})
+	margin, floatMV, bond := out[0], out[1], out[2]
+	if margin.Status != HealthStale || margin.Expected != "2026-12-18" || !strings.Contains(margin.Detail, "缺 1 个交易日：最新 2026-12-17，应到 2026-12-18") {
+		t.Fatalf("两融：%+v", margin)
+	}
+	if margin.Fix == nil || margin.Fix.Label != "立即补数" || margin.Fix.Action != "sync.core" || !strings.Contains(margin.Recover, "17:30") {
+		t.Fatalf("两融的出口：%+v %q", margin.Fix, margin.Recover)
+	}
+	if floatMV.Status != HealthOK || floatMV.Expected != "2026-12-18" {
+		t.Fatalf("流通市值到了前一交易日就算齐：%+v", floatMV)
+	}
+	if bond.Expected != "2026-12-21" || bond.Fix.Label == "立即补数" || bond.Recover != "" {
+		t.Fatalf("当天就该有的输入不按滞后口径：%+v", bond)
+	}
+}

@@ -263,9 +263,31 @@ func CoreHealthDomains(inputs []CoreInput) []HealthDomain {
 				d.Fix.Label, d.Fix.Estimate = "补齐历史", "1–4 分钟"
 			}
 		}
+		laggedDue(&d, in)
 		out = append(out, d)
 	}
 	return out
+}
+
+// laggedDue（v7 H2）：T+1 发布的滞后输入（两融、流通市值）按“应到日期”报——应到前一交易日，缺几天、什么时候自动补，
+// 按钮写“立即补数”（同一个 sync.core 入口）。12-21 前这两项每天在极速同步里超时，本地停在 12-17，健康页却只在 18:30 后才看得出。
+func laggedDue(d *HealthDomain, in CoreInput) {
+	if !market.LaggedRoles[in.Role] || in.Expected == "" {
+		return
+	}
+	due := PrevTradingDate(in.Expected)
+	if due == "" {
+		return
+	}
+	d.Expected = due
+	if d.Status != HealthStale {
+		return
+	}
+	d.Detail = fmt.Sprintf("缺 %d 个交易日：最新 %s，应到 %s（交易所次日发布；打分用前一交易日的值，缺了当天温度少一维）", max(1, in.Lag-1), in.Latest, due)
+	d.Recover = "交易日 17:30 例行同步里单独补（滞后数据阶段）；没取到时每 30 分钟后台重试，最多 3 次"
+	if d.Fix != nil {
+		d.Fix.Label = "立即补数"
+	}
 }
 
 // ---- 可疑规则（只在数据域本来是 ok 时生效：缺失、过期优先于可疑） ----

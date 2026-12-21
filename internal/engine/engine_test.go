@@ -226,3 +226,19 @@ func TestComputeNeedsTwoValuedDims(t *testing.T) {
 		t.Fatalf("a single enabled dim should still give T: %+v", d)
 	}
 }
+
+// v7 H2：降级日写明缺哪个维度（只算启用的维度）。
+func TestMissingDims(t *testing.T) {
+	nan := math.NaN()
+	d := Day{T: [4]float64{40, nan, 55, 60}}
+	if got := MissingDims(d, [4]float64{1, 1, 1, 1}); len(got) != 1 || got[0] != "两融杠杆" {
+		t.Fatalf("%v", got)
+	}
+	d.T[2] = nan
+	if got := MissingDims(d, [4]float64{1, 1, 0, 1}); len(got) != 1 || got[0] != "两融杠杆" {
+		t.Fatalf("没启用的维度不算缺：%v", got)
+	}
+	if got := MissingDims(Day{T: [4]float64{1, 2, 3, 4}}, [4]float64{1, 1, 1, 1}); got != nil {
+		t.Fatalf("不缺：%v", got)
+	}
+}
