@@ -5,7 +5,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { Term } from '../../ui/Term'
 import { tickSideTotals, type Tick } from './liveModel'
 import type { TickFeed } from './feeds'
-import { bookStats, priceDigits } from './watchModel'
+import { bookStats, collapseAuctionTicks, priceDigits } from './watchModel'
 
 const lots = (n: number) => (n >= 1e4 ? `${(n / 1e4).toFixed(2)} 万手` : `${Math.round(n).toLocaleString('zh-CN')} 手`)
 
@@ -71,7 +71,8 @@ export function TickList({ kind, feed, preClose }: { kind: string; feed: TickFee
   }, [newest])
   const fresh = seen.current
   useEffect(() => { seen.current = newest }, [newest])
-  const list = feed.ticks.slice(-120).reverse()
+  // 集合竞价 0 手的虚拟撮合合并成一行“竞价试撮”
+  const list = collapseAuctionTicks(feed.ticks).slice(-120).reverse()
   return (
     <section className="panel flex flex-1 flex-col" aria-label="逐笔成交" data-ux-block="ticks">
       <div className="panel-head border-b border-[var(--line)]">
@@ -88,8 +89,8 @@ export function TickList({ kind, feed, preClose }: { kind: string; feed: TickFee
             <div key={t.id} className={fresh > 0 && t.id > fresh ? (t.side === 'sell' ? 'flash-down' : 'flash-up') : ''}>
               <span className="faint">{t.time}</span>
               <span className={preClose > 0 ? (t.price > preClose ? 'up' : t.price < preClose ? 'down' : '') : ''}>{t.price.toFixed(d)}</span>
-              <span className="v">{t.lots.toLocaleString('zh-CN')}</span>
-              <span className={t.side === 'buy' ? 'up' : t.side === 'sell' ? 'down' : 'faint'} title={t.side === 'buy' ? '主动买' : t.side === 'sell' ? '主动卖' : '中性'}>{t.side === 'buy' ? 'B' : t.side === 'sell' ? 'S' : '·'}</span>
+              <span className="v">{t.trial ? <span className="faint" title={`集合竞价虚拟撮合，未成交（合并 ${t.trial} 笔）`}>竞价试撮</span> : t.lots.toLocaleString('zh-CN')}</span>
+              <span className={t.trial ? 'faint' : t.side === 'buy' ? 'up' : t.side === 'sell' ? 'down' : 'faint'} title={t.side === 'buy' ? '主动买' : t.side === 'sell' ? '主动卖' : '中性'}>{t.side === 'buy' ? 'B' : t.side === 'sell' ? 'S' : '·'}</span>
             </div>
           ))}
         </div>

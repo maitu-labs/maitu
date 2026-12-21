@@ -243,23 +243,24 @@ func (s *TDXSource) Quotes(ctx context.Context, lane Lane, keys []Key) (map[Key]
 }
 
 // tdxQuote 把通达信报价转成规范快照：成交量（手）×100 → 股；快照时间用服务端收到的时间（ServerTime 不可用）。
+// 价格按证券真实精度换算（场内基金协议单位是厘，gotdx 按分解码会放大 10 倍，见 tdxunit.go）。
 func tdxQuote(k Key, item proto.SecurityQuote, now time.Time) (Quote, bool) {
 	price := item.Price
 	if price <= 0 {
 		price = item.Close
 	}
 	q := Quote{
-		Kind: k.Kind, Code: k.Code, Price: price, PreClose: item.PreClose, Open: item.Open, High: item.High, Low: item.Low,
-		Volume: float64(item.Vol) * 100, Amount: item.Amount, Source: "tdx",
+		Kind: k.Kind, Code: k.Code, Price: k.quotePrice(price), PreClose: k.quotePrice(item.PreClose), Open: k.quotePrice(item.Open),
+		High: k.quotePrice(item.High), Low: k.quotePrice(item.Low), Volume: float64(item.Vol) * 100, Amount: item.Amount, Source: "tdx",
 	}
 	for _, lv := range item.BidLevels {
 		if lv.Price > 0 {
-			q.Bids = append(q.Bids, Level{Price: lv.Price, Vol: int64(lv.Vol)})
+			q.Bids = append(q.Bids, Level{Price: k.quotePrice(lv.Price), Vol: int64(lv.Vol)})
 		}
 	}
 	for _, lv := range item.AskLevels {
 		if lv.Price > 0 {
-			q.Asks = append(q.Asks, Level{Price: lv.Price, Vol: int64(lv.Vol)})
+			q.Asks = append(q.Asks, Level{Price: k.quotePrice(lv.Price), Vol: int64(lv.Vol)})
 		}
 	}
 	if k.Kind == KindIndex { // 指数没有五档，协议在这些位置放的是别的数
@@ -287,7 +288,7 @@ func (s *TDXSource) Minute(ctx context.Context, key Key) ([]RawMinute, error) {
 	}
 	out := make([]RawMinute, 0, len(reply.List))
 	for _, p := range reply.List {
-		out = append(out, RawMinute{Price: p.Price, Avg: p.Avg, Lots: p.Vol})
+		out = append(out, RawMinute{Price: key.detailPrice(p.Price), Avg: key.detailAvg(p.Avg), Lots: p.Vol})
 	}
 	return out, ctx.Err()
 }
@@ -312,7 +313,7 @@ func (s *TDXSource) Ticks(ctx context.Context, key Key, start, count int) ([]Raw
 		case "SELL":
 			side = "sell"
 		}
-		out = append(out, RawTick{Time: t.Time, Price: t.Price, Lots: t.Vol, Num: t.Num, Side: side})
+		out = append(out, RawTick{Time: t.Time, Price: key.detailPrice(t.Price), Lots: t.Vol, Num: t.Num, Side: side})
 	}
 	return out, ctx.Err()
 }
