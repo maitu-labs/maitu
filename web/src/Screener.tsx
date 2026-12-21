@@ -28,8 +28,8 @@ import NLQuery from './screener/NLQuery'
 import ConditionBacktest from './screener/ConditionBacktest'
 import './screener/screener.css'
 import { CONDITION_GROUPS, conditionChips, groupCounts, type ConditionGroup } from './screener/nlModel'
-import { SCREENER_TABLE_KEY, closeColumnLabel, liveBasisText, seedScreenerHidden } from './screener/liveModel'
-import { LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from './screener/LiveQuote'
+import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, seedScreenerHidden } from './screener/liveModel'
+import { LiveBasis, LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from './screener/LiveQuote'
 
 type FilterState = ScreenerFilter
 
@@ -248,7 +248,8 @@ export default function Screener() {
     setTopN(SCREENER_DEFAULT_TOP_N)
   }
 
-  const toggleSort = (key: string) => {
+  const toggleSort = (column: string) => {
+    const key = plainKey(column) // 被条件带出的列（need:pb 等）按原列排序
     setF((cur) => ({ ...cur, sort: key, desc: cur.sort === key && cur.desc === '1' ? '0' : '1' }))
   }
 
@@ -353,7 +354,9 @@ export default function Screener() {
   )
   const isRanked = Boolean(f.factorWeights && data?.factorWeights)
   // v7 W4：交易时段当前页加“现价、今日涨跌”（实时推流，只订当前页前 25 只）；非交易时段换成“收盘价（截面日）”一列。
-  const subscribed = useScreenerLiveFeed(pageItems, live)
+  const feed = useScreenerLiveFeed(pageItems, live)
+  // 评审建议 2：方案或条件用到、但默认隐藏的指标列自动带出（最多 2 列）。
+  const needed = useMemo(() => neededColumns(f), [f])
   const asOfLabel = data?.asOf
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
@@ -361,8 +364,8 @@ export default function Screener() {
       { key: 'code', label: '名称 / 代码', render: (r) => <SecName className="font-medium text-[var(--ink)]" code={r.code} name={r.name} kind={r.kind} />, sortValue: (r) => r.code, sortable: false },
     ]
     const liveColumns: DataColumn<ScreenerRow>[] = live ? [
-      { key: 'livePrice', label: '现价', title: '盘中实时价（与看盘页同一份推流）；只订阅当前页前 25 只', render: (r) => <LivePrice kind={r.kind} code={r.code} subscribed={subscribed.has(`${r.kind}:${r.code}`)} />, className: 'num', sortable: false },
-      { key: 'liveChg', label: '今日涨跌', title: '相对昨收的今日涨跌幅（盘中实时）', render: (r) => <LiveChange kind={r.kind} code={r.code} subscribed={subscribed.has(`${r.kind}:${r.code}`)} />, className: 'num', sortable: false },
+      { key: 'livePrice', label: '现价', title: '盘中实时价（与看盘页同一份推流）；只订阅当前页前 25 只', render: (r) => <LivePrice kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false },
+      { key: 'liveChg', label: '今日涨跌', title: '相对昨收的今日涨跌幅（盘中实时）', render: (r) => <LiveChange kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false },
     ] : []
     if (isRanked) {
       columns.push(
@@ -404,8 +407,8 @@ export default function Screener() {
     }
     // v7 W4：操作列吸右（screener.css），列多时横滚也始终看得到。
     columns.push({ key: 'actions', label: '操作', className: 'screener-actions', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
-    return columns
-  }, [applyIndustry, asOfLabel, isBacktest, isFundOnly, isRanked, live, showFundamentalColumns, subscribed, toggleWatch])
+    return needed.length ? columns.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : columns
+  }, [applyIndustry, asOfLabel, feed, isBacktest, isFundOnly, isRanked, live, needed, showFundamentalColumns, toggleWatch])
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined
@@ -794,7 +797,7 @@ export default function Screener() {
           <HelpTip helpKey="screener-results" label="选股结果" />
           {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {data.asOf || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
           {/* v7 W4：交易时段常驻的口径（不是说明）：筛选和排序按截面收盘，“现价、今日涨跌”两列是实时的。 */}
-          {live && data && <span className="text-xs text-[var(--ink-2)]" data-live-basis="">{liveBasisText(data.asOf)}</span>}
+          {live && data && <LiveBasis asOf={data.asOf} keys={feed.keys} />}
           {data?.boardNote && <span className="text-xs text-[var(--warn)]">{data.boardNote}</span>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
@@ -848,7 +851,7 @@ export default function Screener() {
             hint={isBacktest ? '换一个交易日，或先同步覆盖该日期的全市场日线。' : '选股基于本地全市场日线与估值截面，首次使用请先同步全市场个股，完成后本页自动刷新。'}
             action={{ label: '去数据同步', href: '#/data' }}
           />
-        ) : <div className="p-4 pb-0" data-ux-block="screener-result"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey={SCREENER_TABLE_KEY} empty={resultEmpty} onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} sortKey={isRanked ? 'compositeScore' : f.sort} sortDir={isRanked ? 'desc' : f.desc === '1' ? 'desc' : 'asc'} onSortChange={toggleSort} /></div>}
+        ) : <div className="p-4 pb-0" data-ux-block="screener-result"><DataTable rows={pageItems} columns={screenerColumns} rowKey={(r) => `${r.kind}-${r.code}`} storageKey={SCREENER_TABLE_KEY} empty={resultEmpty} onRowClick={(r) => { location.hash = `#/quote/${r.kind}/${r.code}` }} sortKey={isRanked ? 'compositeScore' : needed.includes(f.sort) ? neededKey(f.sort) : f.sort} sortDir={isRanked ? 'desc' : f.desc === '1' ? 'desc' : 'asc'} onSortChange={toggleSort} /></div>}
         {/* 分页条 */}
         {allItems.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--ink-2)]">

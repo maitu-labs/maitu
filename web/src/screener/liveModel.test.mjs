@@ -143,3 +143,38 @@ test('v7 W4 快速翻页不泄漏订阅：推流里始终只有当前页的行�
   assert.deepEqual(Object.keys(hub.debug().refs), ['news'], '离开选股页后行情主题全部退订，资讯订阅不受影响')
   offNews()
 })
+
+test('v7 W4 评审 1：推流断开（重连中、降级）时现价“停住”，并带这一页最新的行情时间；恢复后不再提示', async () => {
+  const { liveFeedState, stalledText } = await import('./liveModel.ts')
+  const times = ['2026-12-21 10:41:03', '2026-12-21 10:41:07', undefined, '2026-12-21 10:40:59']
+  for (const status of ['reconnecting', 'offline']) {
+    const s = liveFeedState(status, times)
+    assert.deepEqual(s, { stalled: true, at: '10:41:07' }, status)
+    assert.equal(stalledText(s), '推送中断，价格停在 10:41:07')
+  }
+  assert.deepEqual(liveFeedState('connected', times), { stalled: false, at: '' })
+  assert.equal(stalledText(liveFeedState('connected', times)), '')
+  assert.equal(liveFeedState('connecting', times).stalled, false, '进页第一次连接不算中断，格子写“取价中”')
+  assert.equal(liveFeedState('idle', []).stalled, false)
+  assert.equal(stalledText(liveFeedState('offline', [])), '推送中断，正在重连', '还没有任何快照时不编时间')
+})
+
+test('v7 W4 评审 2：方案或条件用到的默认隐藏列自动带出，排序列优先，最多 2 列', async () => {
+  const { neededColumns, neededKey, plainKey, NEEDED_COLUMNS_MAX } = await import('./liveModel.ts')
+  const { PRESETS } = await import('../screenerPresets.ts')
+  const preset = (id) => ({ ...SCREENER_INIT_LIKE, ...PRESETS.find((p) => p.id === id).patch })
+  assert.deepEqual(neededColumns(preset('dividend-low-vol')), ['divYieldTtm'], '高股息、走势稳 → 股息率')
+  assert.deepEqual(neededColumns(preset('deep-pb')), ['pb'], '股价低于净资产 → PB')
+  assert.deepEqual(neededColumns(preset('garp')), ['profitYoY', 'roe'], '赚钱多、增长快 → 排序列净利润同比，再 ROE（负债率超出上限）')
+  assert.deepEqual(neededColumns(preset('big-value')), [], 'PE 已是默认列')
+  assert.deepEqual(neededColumns(preset('ma200-up')), [])
+  assert.deepEqual(neededColumns({ sort: 'mv', amtMin: '5000', industryPePctMax: '30' }), ['industryPePct', 'amount'])
+  assert.deepEqual(neededColumns({ sort: 'ret60' }), ['ret60'], '按 60 日涨跌排序时带出这一列')
+  assert.deepEqual(neededColumns({ sort: 'mv', roeMin: '  ' }), [], '空白条件不算')
+  assert.equal(NEEDED_COLUMNS_MAX, 2)
+  assert.equal(plainKey(neededKey('pb')), 'pb')
+  assert.equal(plainKey('pb'), 'pb')
+  assert.ok(!SCREENER_DEFAULT_HIDDEN.includes(neededKey('pb')), '带出的列不受默认隐藏影响')
+})
+
+const SCREENER_INIT_LIKE = { sort: 'mv', mvMin: '50', peMin: '', peMax: '', pbMin: '', pbMax: '', pePctMax: '', pbPctMax: '', industryPePctMax: '', roeMin: '', divYieldMin: '', profitYoYMin: '', debtRatioMax: '', amtMin: '' }

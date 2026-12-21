@@ -126,7 +126,7 @@ export default function ConditionBacktest({ filter, ready, disabledReason, total
           title="按这组条件，每个月按当时的数据重新筛一遍、挑前 10 只等权持有，看过去 3 年的年化、超额与最大回撤">
           <Play className="h-3 w-3" aria-hidden="true" />回测这组条件（过去 3 年，约 3–4 分钟）
         </button>
-        {hint && <span className="text-[var(--warn)]">{hint}</span>}
+        {hint && <span className="text-[var(--ink-3)]">{hint}</span>}
       </>
     )
   } else if (view.k === 'loading') {

@@ -86,3 +86,56 @@ export function liveBasisText(asOf: string | undefined): string {
   const m = /^\d{4}-(\d{2})-(\d{2})/.exec(asOf ?? '')
   return `筛选条件按${m ? ` ${m[1]}-${m[2]} ` : '上一交易日'}收盘，现价为实时`
 }
+
+// ---- v7 W4 评审修改（Fable #144）----
+
+/**
+ * 推流断开时现价停在哪一刻（原则 23：盘中数字写明是哪一刻的）。status 取 useStreamStatus：
+ * reconnecting（重连中）与 offline（连续失败、降级）算中断；connecting 是进页第一次连接（还没有价，格子写“取价中”），不算中断，
+ * 免得每次进页都闪一下“推送中断”。at 是这一页快照里最新的行情时间（hh:mm:ss），没有快照时为空。
+ */
+export function liveFeedState(status: string, times: readonly (string | undefined)[]): { stalled: boolean; at: string } {
+  const stalled = status === 'reconnecting' || status === 'offline'
+  let latest = ''
+  for (const t of times) if (t && t > latest) latest = t
+  const m = /(\d{2}:\d{2}:\d{2})/.exec(latest)
+  return { stalled, at: stalled && m ? m[1] : '' }
+}
+
+/** 表头口径后面接的中断提示：“推送中断，价格停在 10:41:07”；没有快照时只写“推送中断”。 */
+export function stalledText(state: { stalled: boolean; at: string }): string {
+  if (!state.stalled) return ''
+  return state.at ? `推送中断，价格停在 ${state.at}` : '推送中断，正在重连'
+}
+
+/** 订阅后多久还没有快照就写“无报价”（停牌、长期无成交）。 */
+export const NO_QUOTE_AFTER_MS = 8000
+
+/** 条件字段 → 默认隐藏的指标列。 */
+const CONDITION_COLUMNS: readonly [string, string][] = [
+  ['pbMin', 'pb'], ['pbMax', 'pb'], ['pbPctMax', 'pbPct'], ['industryPePctMax', 'industryPePct'],
+  ['divYieldMin', 'divYieldTtm'], ['roeMin', 'roe'], ['profitYoYMin', 'profitYoY'], ['debtRatioMax', 'debtRatio'], ['amtMin', 'amount'],
+]
+
+/** 带出的指标列上限：默认 11 列加 2 列在 1440 宽仍不横滚（评审实测）。 */
+export const NEEDED_COLUMNS_MAX = 2
+
+/**
+ * 当前方案或条件用到、但默认隐藏的指标列（排序列优先，其次按条件顺序），最多 max 列。
+ * 例如“高股息、走势稳”带出股息率，“股价低于净资产”带出 PB，“赚钱多、增长快”带出净利润同比与 ROE。
+ */
+export function neededColumns(f: Partial<Record<string, unknown>> & { sort?: string }, max = NEEDED_COLUMNS_MAX): string[] {
+  const out: string[] = []
+  const add = (key: string) => { if (SCREENER_DEFAULT_HIDDEN.includes(key) && !out.includes(key)) out.push(key) }
+  if (f.sort) add(f.sort)
+  for (const [field, key] of CONDITION_COLUMNS) {
+    const v = f[field]
+    if (typeof v === 'string' ? v.trim() !== '' : v != null && v !== false) add(key)
+  }
+  return out.slice(0, Math.max(0, max))
+}
+
+/** 带出的列在表格里用的键：和普通列分开记显示偏好（默认隐藏的列被条件带出来时照样显示；用户在“列显示”里关掉它也记得住）。 */
+export const NEEDED_PREFIX = 'need:'
+export const neededKey = (key: string) => `${NEEDED_PREFIX}${key}`
+export const plainKey = (key: string) => (key.startsWith(NEEDED_PREFIX) ? key.slice(NEEDED_PREFIX.length) : key)
