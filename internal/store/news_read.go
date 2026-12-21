@@ -23,11 +23,12 @@ const NewsUnreadWindow = 24 * time.Hour
 const newsReadWatermarkKey = "news_read_watermark"
 
 // newsMineSQL：关联自选或持仓（查询时求交集，不落库）。
-const newsMineSQL = `(EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id) OR EXISTS (SELECT 1 FROM news_code c JOIN portfolio_item p ON p.code=c.code WHERE c.id=n.id))`
+// v7 N2b：另加模拟盘持仓（news_mine_held，场内基金只收带它名称或代码的资讯，见 news_mine_held.go）。
+const newsMineSQL = `(EXISTS (SELECT 1 FROM news_code c JOIN stock_watch w ON w.code=c.code WHERE c.id=n.id) OR EXISTS (SELECT 1 FROM news_code c JOIN portfolio_item p ON p.code=c.code WHERE c.id=n.id) OR EXISTS (SELECT 1 FROM news_mine_held h WHERE h.id=n.id))`
 
 // newsMineFilterSQL 与 newsMineSQL 同一口径（关联代码在自选或持仓里），写成不相关子查询：SQLite 只算一次结果集，
 // 每行只做一次查找；作筛选条件时比逐行执行两个 EXISTS 快得多（v4 P18：资讯“与我相关”一万多条里只有几十条）。
-const newsMineFilterSQL = `n.id IN (SELECT c.id FROM news_code c WHERE c.code IN (SELECT w.code FROM stock_watch w UNION SELECT p.code FROM portfolio_item p))`
+const newsMineFilterSQL = `(n.id IN (SELECT c.id FROM news_code c WHERE c.code IN (SELECT w.code FROM stock_watch w UNION SELECT p.code FROM portfolio_item p)) OR n.id IN (SELECT h.id FROM news_mine_held h))`
 
 // newsNoiseSQL：与我无关的 0 级公告。资讯页“全部”里不显示，也不计未读；“公司公告”分类里照常列出（显示为已读）。
 const newsNoiseSQL = `(n.importance=0 AND n.category='announcement' AND NOT ` + newsMineSQL + `)`

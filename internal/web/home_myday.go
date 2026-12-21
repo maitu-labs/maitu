@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/events"
@@ -641,24 +639,8 @@ func newsReasons(news []store.NewsRecord, mine map[string]bool, funds map[string
 // 标题里有它的代码，或有它名称里“××ETF”这一段（“沪深300ETF华泰柏瑞”取“沪深300ETF”）；名称里没有 ETF 的基金要有完整名称
 // （至少 4 个字）。只写指数名（“沪深300 收跌”）的大盘新闻不算。
 func newsMentionsFund(title, code, name string) bool {
-	squash := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if unicode.IsSpace(r) {
-				return -1
-			}
-			return r
-		}, strings.ToUpper(s))
-	}
-	t := squash(title)
-	if code != "" && strings.Contains(t, code) {
-		return true
-	}
-	n := squash(name)
-	stem := n
-	if at := strings.Index(n, "ETF"); at > 0 {
-		stem = n[:at+3]
-	}
-	return utf8.RuneCountInString(stem) >= 4 && strings.Contains(t, stem)
+	// v7 N2b：规则挪到 store.NewsMentionsFund，资讯“与我相关”的判定（模拟盘持仓里的场内基金）共用同一份。
+	return store.NewsMentionsFund(title, code, name)
 }
 
 // alertReasons：今天触发过的告警（3 级）。
