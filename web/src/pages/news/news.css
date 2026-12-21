@@ -130,6 +130,8 @@
   .news-detail-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.5; }
   .news-content { color: var(--ink); font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
   .news-detail-secs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+  /* v7 N2：标题下一行的常用操作（去看盘、标为已读、AI 摘要没开的原因），首屏内可点。 */
+  .news-detail-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
   .news-history { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
   .news-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-top: 4px; border-top: 1px solid var(--line); }
 

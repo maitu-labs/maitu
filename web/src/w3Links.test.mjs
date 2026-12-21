@@ -1,5 +1,5 @@
 // v7-W3（方案 2.1、5.4、8.3）：断头路接上、设告警弹窗。纯逻辑在 alertTargetModel / eventCalendarRecent / trackOverviewModel 的测试里，
-// 这里按源码检查接线：链接确实挂上了、推送列去掉了、触发提示（toast）那一段没动（留给 N2）。
+// 这里按源码检查接线：链接确实挂上了、推送列去掉了、触发提示（toast）那一段由 N2 接手（带“去看盘”）。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
@@ -50,7 +50,8 @@ test('设告警：现价一行、5 个预设、规则名称在前带距触发、
   assert.match(s, /addEventListener\('hashchange', onClose\)/)
   // 推流断开时弹窗现价变灰并写明停在哪一刻（v7 跨包约定）。
   assert.match(s, /stalledNote\(streamStatus, formQuote\.time\)/)
-  assert.match(s, /toast\.info\(entry\.message\)/)
+  // v7 N2 接手了触发提示那一段：仍是 toast.info(entry.message)，另带“去看盘”按钮（见 alertNotify.test.mjs）。
+  assert.match(s, /toast\.info\(entry\.message[,)]/)
 })
 
 test('研究笔记：绑定对象用证券搜索，不再手敲 stock:600519', () => {
