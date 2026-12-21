@@ -25,6 +25,8 @@ export type TerminalLayoutProps = {
   bottomLabel?: string
   className?: string
   style?: CSSProperties
+  /** 中间主区的最小高度（展开下方面板时不再往上挤）；主区里报价头、周期栏较高的页面给大一些，保证主图可读。 */
+  mainMin?: number
 }
 
 /**
@@ -34,7 +36,7 @@ export type TerminalLayoutProps = {
  * - 窗口不宽于 1366px（1280 档）时右栏可以折叠成右侧的一条窄轨，点开以抽屉形式盖在主图上（Esc 或点外面收起）。
  * 只负责布局；数据、标签页与快捷键由页面自己管。样式在 ui/terminal.css（经 styles.css 引入）。
  */
-export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKey = 'default', leftLabel = '标的列表', rightLabel = '盘口与实况', bottomLabel = '资料', className, style }: TerminalLayoutProps) {
+export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKey = 'default', leftLabel = '标的列表', rightLabel = '盘口与实况', bottomLabel = '资料', className, style, mainMin }: TerminalLayoutProps) {
   // pref 是主人设的高度（存 localStorage）；实际高度再按容器可用的上限夹一下，窗口拉高后自动回到 pref。
   const [pref, setPref] = useState(() => parseStoredBottom(readStorage(bottomStorageKey(storageKey))))
   const [maxH, setMaxH] = useState(BOTTOM_MAX)
@@ -47,7 +49,7 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
   const heightRef = useRef(height)
   heightRef.current = height
 
-  const maxHeight = useCallback(() => bottomMax(centerRef.current?.clientHeight ?? 0), [])
+  const maxHeight = useCallback(() => bottomMax(centerRef.current?.clientHeight ?? 0, mainMin), [mainMin])
   const commit = useCallback((next: number) => {
     setPref(next)
     writeStorage(bottomStorageKey(storageKey), String(next))

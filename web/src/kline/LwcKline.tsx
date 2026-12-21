@@ -16,6 +16,7 @@ import { priceOverlays } from './priceOverlays'
 import { hoverOverlay, type HoverOverlay } from './hoverOverlay'
 import { axisMarks, dateLabel, hoverBarAt, hoverRows, infoBoxSide, type HoverBar } from './hoverBar'
 import { HoverInfoBox } from './HoverInfoBox'
+import { declutterMarkers } from './markers'
 
 type Legend = { hovered: boolean; bar: HoverBar | null; date: string; closeOnly?: boolean; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
 
@@ -51,6 +52,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   const [hover, setHover] = useState<{ side: 'left' | 'right'; axisW: number; compact: boolean } | null>(null)
   const hoverRef = useRef<HoverOverlay | null>(null)
   const paintHoverRef = useRef<() => void>(() => {})
+  const applyMarkersRef = useRef<(force?: boolean) => void>(() => {})
   const { theme } = useTheme()
 
   const chartRef = useRef<IChartApi | null>(null)
@@ -125,11 +127,36 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       overlay.set(bar && x !== null ? { x, marks: axisMarks(bar, d.digits ?? 3) } : null)
     }
     paintHoverRef.current = paintHover
+    // 事件标记：同日合并，按当前每根 K 线的像素宽稀疏文字（缩放后重算，结果没变时不重设）。
+    let markerSig = ''
+    const applyMarkers = (force = false) => {
+      const d = dataRef.current
+      if (d.times) return
+      const range = chart.timeScale().getVisibleLogicalRange()
+      const spacing = range && range.to > range.from ? chart.timeScale().width() / (range.to - range.from) : 6
+      const list = declutterMarkers(d.markers ?? [], d.dates, spacing)
+      const sig = list.map((m) => `${m.date}${m.side}${m.text}`).join('|')
+      if (!force && sig === markerSig) return
+      markerSig = sig
+      const ms: SeriesMarker<Time>[] = list.map((m) => ({
+        time: m.date as Time,
+        position: m.side === 'buy' ? 'belowBar' : 'aboveBar',
+        color: m.side === 'buy' ? cssVar('--signal-buy') : cssVar('--cn-down'),
+        shape: m.side === 'buy' ? 'arrowUp' : 'arrowDown',
+        text: m.text,
+        size: 1.2,
+      }))
+      if (markersRef.current) markersRef.current.setMarkers(ms)
+      else if (ms.length > 0) markersRef.current = createSeriesMarkers(mainSeries, ms)
+    }
+    applyMarkersRef.current = applyMarkers
 
     if (hasPane) {
       const technicalPane = chart.addPane(true)
       chart.panes()[0].setStretchFactor(1)
       technicalPane.setStretchFactor(0.30)
+      // 副图顶部留边：成交量 / 指标的最大刻度不和主图最低价刻度挤在分隔线两侧。
+      chart.priceScale('right', 1).applyOptions({ scaleMargins: { top: 0.18, bottom: 0.02 } })
     }
 
     chartRef.current = chart
@@ -146,6 +173,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     const crosshairThrottle = rafThrottle<string | null>((date) => onCrosshairDateRef.current?.(date))
     // 日线及以上才对外报告可见区间（分时/分钟线带 times，不联动）。
     const rangeThrottle = rafThrottle<LogicalRange | null>((range) => {
+      applyMarkers()
       const d = dataRef.current
       if (!range || d.times || d.dates.length === 0) return
       const n = d.dates.length
@@ -186,6 +214,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       mainRef.current = null
       hoverRef.current = null
       paintHoverRef.current = () => {}
+      applyMarkersRef.current = () => {}
       lineRefs.current.clear()
       volRef.current = null
       markersRef.current = null
@@ -260,26 +289,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         ;(mainSeries as ISeriesApi<'Line'>).setData(data.dates.map((_, i) => ({ time: t(i), value: data.close[i] })))
       }
 
-      if (!times) {
-        const dateSet = new Set(data.dates)
-        const ms: SeriesMarker<Time>[] = (data.markers ?? [])
-          .filter((m) => dateSet.has(m.date))
-          .slice()
-          .sort((a, b) => a.date.localeCompare(b.date))
-          .map((m) => ({
-            time: m.date as Time,
-            position: m.side === 'buy' ? 'belowBar' : 'aboveBar',
-            color: m.side === 'buy' ? cssVar('--signal-buy') : cssVar('--cn-down'),
-            shape: m.side === 'buy' ? 'arrowUp' : 'arrowDown',
-            text: m.text,
-            size: 1.2,
-          }))
-        if (markersRef.current) {
-          markersRef.current.setMarkers(ms)
-        } else if (ms.length > 0) {
-          markersRef.current = createSeriesMarkers(mainSeries, ms)
-        }
-      }
+      if (!times) applyMarkersRef.current(true)
 
       const expected = new Set<string>()
       const renderLine = (panel: number, name: string, color: string, values: Num[], guide = false) => {

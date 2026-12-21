@@ -127,6 +127,8 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
     const accent = css('--accent'), avgColor = css('--avg-line')
     chart.panes()[0]?.setStretchFactor(3)
     chart.panes()[1]?.setStretchFactor(1)
+    // 成交量副图顶部留边：最大量刻度不和价格最低刻度挤在分隔线两侧。
+    chart.priceScale('right', 1).applyOptions({ scaleMargins: { top: 0.18, bottom: 0.02 } })
     chartRef.current = chart
     priceRef.current = price
     avgRef.current = avg
