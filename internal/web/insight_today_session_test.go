@@ -60,7 +60,7 @@ func TestTodayBriefHolidayFollowsCalendar(t *testing.T) {
 // v7 W1（X7）：开盘头 5 分钟（9:30–9:35）不写较上一交易日同一时刻的放量缩量；9:35 起照常。
 func TestTodayBriefAmountWarmup(t *testing.T) {
 	srv, _, _ := newTestServerWithStore(t)
-	pts := []job.AmountPoint{{Minute: 9*60 + 30, Amount: 5.76e10}, {Minute: 9*60 + 35, Amount: 2e11}, {Minute: 15 * 60, Amount: 1.6e12}}
+	pts := []job.AmountPoint{{Minute: 9*60 + 30, Amount: 5.76e10}, {Minute: 9*60 + 35, Amount: 2e11}, {Minute: 10 * 60, Amount: 4e11}, {Minute: 15 * 60, Amount: 1.6e12}}
 	srv.home.market.SeedAmountCurves("", nil, "2026-12-18", pts)
 	for _, c := range []struct {
 		hh, mm int
