@@ -39,6 +39,9 @@ const (
 	cdOIChange      = "持仓量 24h 变化"
 	cdBasis         = "最新基差率（永续相对现货）"
 	cdSignal        = "已触发的共振信号"
+	// v8-G5
+	cdTaker  = "最新主动买卖比"
+	cdTopPos = "最新大户持仓多空比"
 )
 
 // fundingAnnualHot 与 job 里“杠杆过热”的资金费率门槛一致（年化 30%）。
@@ -51,7 +54,7 @@ func init() {
 		return insight.Kind{
 			Name: "crypto_derivatives", Label: "资金费率与多空比解读", DailyLimit: InsightLimitCryptoNote, Refresh: 30 * time.Minute,
 			Instruction: "用白话解释这个永续合约的资金费率、多空账户比、持仓量与基差说明了什么：现在是做多的一方在付钱还是做空的一方在付钱、" +
-				"哪一方更拥挤、持仓量是在增加还是减少；只描述仓位拥挤程度，不判断涨跌，不写偏多、偏空、看多、看空、利好、利空，" +
+				"哪一方更拥挤、持仓量是在增加还是减少；有主动买卖比、大户持仓多空比时顺带说是主动买盘还是主动卖盘占优、大户多空持仓谁多；只描述仓位拥挤程度，不判断涨跌，不写偏多、偏空、看多、看空、利好、利空，" +
 				"不给开仓或平仓建议；时间写成“24h”“近 7 天”，不要写“N 小时”。",
 			Subject: s.cryptoDerivSubject,
 			Build:   s.cryptoDerivPack,
@@ -173,6 +176,15 @@ func cryptoDerivFacts(d job.CryptoDerivatives, now time.Time) *facts.Pack {
 	} else {
 		p.Note("这家交易所没有多空账户比数据")
 	}
+	// v8-G5：只取未过期的序列（LoadCryptoDerivatives 已按 6 小时规则筛过）；没有就不写，不补说明。
+	if n := len(d.Taker); n > 0 {
+		last := d.Taker[n-1]
+		p.Add(cdTaker, last.Ratio, facts.UnitNone, cryptoAsOf(last.T), src+"（主动买入量 / 主动卖出量）")
+	}
+	if n := len(d.TopPosition); n > 0 {
+		last := d.TopPosition[n-1]
+		p.Add(cdTopPos, last.Ratio, facts.UnitNone, cryptoAsOf(last.T), src+"（大户多头持仓 / 空头持仓）")
+	}
 	if n := len(d.OI); n > 0 {
 		last := d.OI[n-1]
 		at := cryptoAsOf(last.T)
@@ -293,6 +305,27 @@ func cryptoDerivRule(p *facts.Pack) string {
 		}
 		if prev, ok := get(cdLSRPrev); ok {
 			b.WriteString("；24h 前是 " + cdRatio(prev.Value) + cdCite(prev))
+		}
+		b.WriteString("。")
+	}
+	if tk, ok := get(cdTaker); ok {
+		b.WriteString("\n- 主动买卖比 " + cdRatio(tk.Value) + cdCite(tk))
+		// 规则版不写“买入 / 卖出”字样（与资金费率解读同一口径），说成主动买盘 / 卖盘。
+		switch {
+		case math.Round(tk.Value*100) > 100:
+			b.WriteString("，主动买盘占优")
+		case math.Round(tk.Value*100) < 100:
+			b.WriteString("，主动卖盘占优")
+		}
+		b.WriteString("。")
+	}
+	if tp, ok := get(cdTopPos); ok {
+		b.WriteString("\n- 大户持仓多空比 " + cdRatio(tp.Value) + cdCite(tp))
+		switch {
+		case math.Round(tp.Value*100) > 100:
+			b.WriteString("，大户多头持仓多于空头持仓")
+		case math.Round(tp.Value*100) < 100:
+			b.WriteString("，大户空头持仓多于多头持仓")
 		}
 		b.WriteString("。")
 	}
