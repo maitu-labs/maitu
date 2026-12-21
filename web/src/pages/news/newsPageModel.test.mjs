@@ -150,3 +150,17 @@ test('new-news hints float over the list (absolute) and never push the list down
   assert.match(page, /有 \{fresh\} 条新资讯 · 点击刷新/, '关掉自动刷新时沿用点击刷新')
   assert.match(page, /aria-label="关闭新资讯提示"/, '悬浮提示可以关掉')
 })
+
+test('auto refresh: a full first page with no overlap replaces the list instead of leaving a gap', async () => {
+  const { mergeHead } = await import('./newsPageModel.ts')
+  const current = [{ id: 'o1' }, { id: 'o2' }, { id: 'o3' }]
+  const head = [{ id: 'n1' }, { id: 'n2' }]
+  // 满页（pageSize = 2）且一条都不重合：中间可能还有没取到的资讯，整表换成首页。
+  assert.deepEqual(mergeHead(current, head, 2), { items: head, added: [], replaced: true })
+  // 不满一页：新来的就是全部，照常插在前面。
+  assert.deepEqual(mergeHead(current, head, 3).items.map(i => i.id), ['n1', 'n2', 'o1', 'o2', 'o3'])
+  // 满页但有重合：接得上，照常并入。
+  assert.deepEqual(mergeHead(current, [{ id: 'n1' }, { id: 'o1' }], 2).items.map(i => i.id), ['n1', 'o1', 'o2', 'o3'])
+  // 当前是空列表：照常并入（不算替换）。
+  assert.equal(mergeHead([], head, 2).replaced, undefined)
+})

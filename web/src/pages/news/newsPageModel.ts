@@ -143,12 +143,15 @@ const headKey = (item: HeadItem) => item.clusterId || item.id
  * 把重新拉到的首页并入当前列表（不整表替换，已加载的更早资讯保留）：
  * - 首页里当前列表没有的事件（按 clusterId 判断）插在最前面，返回它们的 id 供高亮；
  * - 已有的事件原位更新（来源数、已读、级别可能变了），位置不动，避免列表跳动；
- * - 同一事件换了代表条目（id 变了）时也原位替换，不会出现两条。
+ * - 同一事件换了代表条目（id 变了）时也原位替换，不会出现两条；
+ * - 首页满页（pageSize 条）且和当前列表一条都不重合：说明新来的超过一页，直接拼上去中间会断档（那一段既不显示、
+ *   “加载更早”也补不回来），这时整表换成首页（replaced: true，调用方把“加载更早”打开），不高亮。
  */
-export function mergeHead<T extends HeadItem>(current: T[], head: T[]): { items: T[]; added: string[] } {
+export function mergeHead<T extends HeadItem>(current: T[], head: T[], pageSize = Infinity): { items: T[]; added: string[]; replaced?: boolean } {
   const byKey = new Map(head.map(item => [headKey(item), item]))
   const known = new Set(current.map(headKey))
   const fresh = head.filter(item => !known.has(headKey(item)))
+  if (current.length > 0 && head.length >= pageSize && fresh.length === head.length) return { items: head, added: [], replaced: true }
   if (fresh.length === 0 && current.every(item => (byKey.get(headKey(item)) ?? item) === item)) return { items: current, added: [] }
   const seen = new Set<string>()
   const merged: T[] = []

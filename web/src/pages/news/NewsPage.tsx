@@ -267,8 +267,15 @@ function NewsFeed() {
       const head = await api.news({ ...requestRef.current(), limit: PAGE })
       if (gen !== generation.current) return
       if (!atTop()) { setPending(value => Math.max(value, 1)); return }
-      const { items: merged, added } = mergeHead(itemsRef.current, head)
+      const { items: merged, added, replaced } = mergeHead(itemsRef.current, head, PAGE)
       setPending(0)
+      if (replaced) {
+        // 新来的超过一页、和当前列表接不上：整表换成首页（在顶部才会走到这里，不影响阅读位置），更早的用“加载更早”取。
+        itemsRef.current = merged
+        setItems(merged)
+        setHasMore(true)
+        return
+      }
       if (added.length === 0) return
       itemsRef.current = merged
       setItems(merged)

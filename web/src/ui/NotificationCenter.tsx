@@ -122,11 +122,16 @@ export function NotificationCenter() {
       }
     }
     showSystemNotice(systemNoticeContent(item, sourceLabel(item.source)), () => {
+      // 点了系统通知就算看过：回到前台时不再在站内汇总里重复弹这一条。
+      const key = clusterKey(item)
+      away.current = away.current.filter(entry => clusterKey(entry) !== key)
+      limiter.current.popped.add(key)
+      remember(key)
       void markRead([item.id]).catch(() => { /* 标记失败不阻断跳转 */ })
       const target = systemNoticeTarget(item.id)
       if (location.hash !== target) location.hash = target
     })
-  }, [markRead])
+  }, [markRead, remember])
 
   const pushToast = useCallback((toast: Toast) => {
     // 用户正在输入（记笔记、搜索、设置）时不展开，免得打断正在写的内容：紧急的直接收进消息中心，
