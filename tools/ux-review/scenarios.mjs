@@ -1965,6 +1965,15 @@ export const V7_W2_SCENARIOS = [
       h.record(c1 !== c0 || c2 !== c1 ? 'pass' : 'fail', '加密页 [ ] 切周期', `${c0} →[ ${c1} →] ${c2}`)
       const tools = await h.page.locator('[data-ux-block="crypto-toolbar"] [aria-label="周期"] button').allInnerTexts().catch(() => [])
       h.record(tools.some((t) => /4\s*小时/.test(t)) ? 'pass' : 'fail', '工具栏有“4 小时”', tools.join(' / '))
+      const four = h.page.locator('[data-ux-block="crypto-toolbar"] [aria-label="周期"] button', { hasText: /4\s*小时/ }).first()
+      if (await four.count().catch(() => 0)) {
+        await h.click(four, '切到 4 小时')
+        // 4 小时不在同步周期里时由 K 线接口现取：等图表出来（空状态带 data-chart-state），最多 12 秒。
+        const drawn = await h.page.waitForFunction(() => !document.querySelector('.crypto-chart [data-chart-state]') && document.querySelector('.crypto-chart canvas, .crypto-chart svg'), null, { timeout: 12000 }).then(() => true, () => false)
+        const state = await h.page.locator('.crypto-chart [data-chart-state]').first().getAttribute('data-chart-state').catch(() => null)
+        h.record(drawn ? 'pass' : 'fail', '切到 4 小时有 K 线', drawn ? '图表已画出' : `图表区状态 ${state ?? '未知'}`)
+        await h.shot('crypto-4h')
+      }
     },
   },
   {
