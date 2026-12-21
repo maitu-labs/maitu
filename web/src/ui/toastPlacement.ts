@@ -2,9 +2,12 @@
 //
 // 四个位置：底部居中（默认）、右下、右上、左下。悬浮不占文档流（N1）。
 // - 底部居中：N1 已在 5 个页面、1440 与 1280 两种宽度验过不碰受保护区域，不再挪；
-// - 三个角：弹出的那一摞和“不能挡”的区域（顶栏、页头操作按钮、看盘标签栏与标签搜索框、五档、逐笔、两处快捷下单、
+// - 右下、左下：弹出的那一摞和“不能挡”的区域（顶栏、页头操作按钮、看盘标签栏与标签搜索框、五档、逐笔、两处快捷下单、
 //   看盘下方面板页签栏、涨跌家数）相交时横向让开：靠右的往左挪到挡住它的那块左边，靠左的往右挪；挪到另一侧也放不下时
-//   退回底部居中（fellBack）。右上从顶栏下方开始（顶栏 48px + 8px），顶栏的下拉菜单、消息中心层级更高，盖在它上面。
+//   退回底部居中（fellBack）。
+// - 右上：从顶栏下方开始（顶栏 48px + 8px），顶栏的下拉菜单、消息中心层级更高，盖在它上面；只让开页头操作按钮。
+//   看盘页右上整片是五档和标签栏，横向挪到哪都会碰到，全量避让会让“右上”在看盘页永远退回底部居中、看上去像设置没生效；
+//   所以选了右上就留在右上（会盖住五档上部几行，3 秒收起、悬停暂停、可关）。
 // - 窄屏（< 640px）一律贴底整宽。
 
 import type { ToastPosition } from '../newsPrefs.ts'
@@ -23,6 +26,11 @@ export const TOAST_AVOID_SELECTORS = [
   'header.topbar', '.mt-page-header-actions', '.wtabs', '.wtabs-search', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]',
   '[data-ux-block="quick-order"]', '.term-bottom-head', '[data-ux-block="breadth"]', '[data-notify-avoid]',
 ]
+
+/** 各位置要让开的区域：右上只让顶栏和页头操作按钮（见文件头），其余位置让开全部“不能挡”的区域。 */
+export function avoidSelectorsFor(position: ToastPosition): string[] {
+  return position === 'right-top' ? ['header.topbar', '.mt-page-header-actions'] : TOAST_AVOID_SELECTORS
+}
 
 export function cornerWidth(viewportWidth: number): number {
   return Math.min(TOAST_CORNER_WIDTH, viewportWidth - 2 * TOAST_EDGE)

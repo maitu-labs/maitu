@@ -7,7 +7,7 @@ import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
 import { useSystemNotifier } from '../hooks/useSystemNotifier'
 import { useNewsPrefs } from '../hooks/useNewsPrefs'
-import { TOAST_AVOID_SELECTORS, overflowToFold, placeStack, type Box, type Placement } from './toastPlacement'
+import { avoidSelectorsFor, overflowToFold, placeStack, type Box, type Placement } from './toastPlacement'
 import { mergedNoticeContent, systemNoticeContent } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
@@ -304,7 +304,7 @@ export function NotificationCenter() {
     setToasts(list => list.filter(toast => !gone.has(toast.key)))
   }, [foldedAck, remember])
 
-  // v7 N3：位置（底部居中、右下、右上、左下）。三个角上和“不能挡”的区域相交时横向让开，让不开退回底部居中（toastPlacement.ts）。
+  // v7 N3：位置（底部居中、右下、右上、左下）。右下、左下和“不能挡”的区域相交时横向让开，让不开退回底部居中；右上只让顶栏和页头操作（toastPlacement.ts）。
   // 在布局阶段量好再画，不会先闪到默认位置；换页、改窗口大小时重算。
   const rowRef = useRef<HTMLDivElement>(null)
   const [placement, setPlacement] = useState<Placement>({ position: prefs.toastPosition, inset: 0, fellBack: false })
@@ -314,7 +314,7 @@ export function NotificationCenter() {
     if (!row) return
     const viewport = { width: window.innerWidth, height: window.innerHeight }
     const avoid: Box[] = []
-    for (const el of document.querySelectorAll(TOAST_AVOID_SELECTORS.join(','))) {
+    for (const el of document.querySelectorAll(avoidSelectorsFor(prefs.toastPosition).join(','))) {
       if (row.contains(el)) continue
       const r = el.getBoundingClientRect()
       if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < viewport.height && r.right > 0 && r.left < viewport.width) avoid.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })

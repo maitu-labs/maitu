@@ -3,11 +3,14 @@
 // 悬停里分行写最近一次收到资讯、行情的时间，以及断开多久。
 
 export type StreamDotTone = 'ok' | 'warn' | 'bad' | 'idle'
-export type StreamDotStats = { status: string; since: number; lastAt: Record<string, number>; failures: number }
+export type StreamDotStats = { status: string; since: number; downSince?: number; lastAt: Record<string, number>; failures: number }
 
 const STATUS_LABEL: Record<string, string> = {
   connected: '已连接', connecting: '连接中', reconnecting: '重连中', offline: '已断开', idle: '未连接',
 }
+
+/** 行情类推送的主题类别（看盘快照、首页指数、我的、分时、逐笔、K 线、加密、美股）。 */
+export const MARKET_FAMILIES = ['quote', 'home', 'myday', 'minute', 'tick', 'bar', 'crypto', 'us']
 
 function bjTime(ms: number): string {
   return new Date(ms + 8 * 3600_000).toISOString().slice(11, 19)
@@ -43,11 +46,12 @@ export function streamDotView(stats: StreamDotStats, now: number): { tone: Strea
     const at = stats.lastAt[family]
     return at ? `最近一次收到${what}：${bjTime(at)}（${agoText(at, now)}）` : `还没有收到${what}`
   }
-  lines.push(last('news', '资讯推送'), last('quote', '行情推送'))
+  const market = Math.max(0, ...MARKET_FAMILIES.map(f => stats.lastAt[f] ?? 0))
+  lines.push(last('news', '资讯推送'), market ? `最近一次收到行情推送：${bjTime(market)}（${agoText(market, now)}）` : '这一页还没有收到行情推送')
   if (stats.status === 'reconnecting' || stats.status === 'connecting') {
-    lines.push(stats.failures > 0 ? `已断开 ${spanText(now - stats.since)}，正在自动重连（第 ${stats.failures} 次失败后）` : `正在连接，已等 ${spanText(now - stats.since)}`)
+    lines.push(stats.failures > 0 ? `已断开 ${spanText(now - (stats.downSince || stats.since))}，正在自动重连（第 ${stats.failures} 次失败后）` : `正在连接，已等 ${spanText(now - stats.since)}`)
   } else if (stats.status === 'offline') {
-    lines.push(`已断开 ${spanText(now - stats.since)}：新资讯暂停弹出，铃铛数字每 2 分钟刷新一次，行情改为每 12 秒取一次；连上后自动恢复`)
+    lines.push(`已断开 ${spanText(now - (stats.downSince || stats.since))}：新资讯暂停弹出，铃铛数字每 2 分钟刷新一次，行情改为每 12 秒取一次；连上后自动恢复`)
   } else if (stats.status === 'connected') {
     lines.push(`已连上 ${spanText(now - stats.since)}`)
   }

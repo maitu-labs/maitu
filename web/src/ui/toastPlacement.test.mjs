@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { TOAST_AVOID_SELECTORS, overflowToFold, placeStack, stackBox } from './toastPlacement.ts'
+import { TOAST_AVOID_SELECTORS, avoidSelectorsFor, overflowToFold, placeStack, stackBox } from './toastPlacement.ts'
 import { parseNewsPrefs } from '../newsPrefs.ts'
 
 const VP = { width: 1440, height: 900 }
@@ -49,6 +49,12 @@ test('corners step aside from guarded areas; bottom-center never moves; fall bac
   assert.ok(TOAST_AVOID_SELECTORS.includes('[data-ux-block="ticks"]') && TOAST_AVOID_SELECTORS.includes('[data-ux-block="quick-order"]') && TOAST_AVOID_SELECTORS.includes('header.topbar'))
 })
 
+test('top-right only steps aside from the top bar and page-header actions (it would otherwise never stay top-right on the watch page)', () => {
+  assert.deepEqual(avoidSelectorsFor('right-top'), ['header.topbar', '.mt-page-header-actions'])
+  assert.equal(avoidSelectorsFor('right-bottom'), TOAST_AVOID_SELECTORS)
+  assert.equal(avoidSelectorsFor('left-bottom'), TOAST_AVOID_SELECTORS)
+})
+
 test('several toasts at once: when over the limit the oldest folds first', () => {
   assert.deepEqual(overflowToFold(['a', 'b', 'c', 'd'], 3), ['a'])
   assert.deepEqual(overflowToFold(['a', 'b'], 3), [])
@@ -62,6 +68,7 @@ test('NotificationCenter renders up to toastMax bars, each with its own timer, a
   assert.match(src, /for \(const old of overflowToFold\(\[\.\.\.showing, toast\], max\)\)/)
   assert.match(src, /shown\.map\(toast => <ToastBar key=\{toast\.key\}/)
   assert.match(src, /data-position=\{placement\.position\}/)
+  assert.match(src, /document\.querySelectorAll\(avoidSelectorsFor\(prefs\.toastPosition\)\.join\(','\)\)/)
   const css = readFileSync(new URL('./shell.css', import.meta.url), 'utf8')
   assert.match(css, /\.notify-bar-row\[data-position='right-top'\] \{[^}]*top: 56px;[^}]*flex-direction: column-reverse;/, '右上：最新的在最上面')
   assert.match(css, /right: calc\(16px \+ var\(--notify-inset, 0px\)\)/)

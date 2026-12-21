@@ -52,7 +52,8 @@ export type StreamHub = {
    */
   stats(): StreamStats
 }
-export type StreamStats = { status: StreamStatus; since: number; lastAt: Record<string, number>; failures: number }
+/** downSince：从什么时候开始没连着（离开“已连接”的时刻，含重连中与离线）；已连接时为 0。 */
+export type StreamStats = { status: StreamStatus; since: number; downSince: number; lastAt: Record<string, number>; failures: number }
 type Subscriber = {
   topics: Set<string>
   /** 调用方给的顺序（去重、不排序）：名额不够时按这个顺序留前面的，看盘页列表留的是排在前面的那些行。 */
@@ -168,6 +169,7 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
   const statusListeners = new Set<(status: StreamStatus) => void>()
   let status: StreamStatus = 'idle'
   let statusSince = Date.now()
+  let downSince = 0
   const lastAt: Record<string, number> = {}
   let source: StreamSource | null = null
   let sourceKey = ''
@@ -203,6 +205,8 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
 
   const setStatus = (next: StreamStatus) => {
     if (status === next) return
+    if (next === 'connected') downSince = 0
+    else if (status === 'connected' || downSince === 0) downSince = Date.now()
     status = next
     statusSince = Date.now()
     for (const listener of [...statusListeners]) listener(next)
@@ -396,7 +400,7 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
       }
     },
     getStatus: () => status,
-    stats: () => ({ status, since: statusSince, lastAt: { ...lastAt }, failures }),
+    stats: () => ({ status, since: statusSince, downSince, lastAt: { ...lastAt }, failures }),
     subscribeStatus(listener: (status: StreamStatus) => void) {
       statusListeners.add(listener)
       return () => { statusListeners.delete(listener) }

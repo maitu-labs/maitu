@@ -238,4 +238,6 @@ test('stats record when the status changed and when each topic family last pushe
   src.onerror?.()
   assert.equal(hub.stats().status, 'reconnecting')
   assert.equal(hub.stats().failures, 1)
+  assert.ok(hub.stats().downSince > 0, '离开已连接时记下断开起点')
+  assert.equal(after.downSince, 0, '已连接时为 0')
 })

@@ -2750,9 +2750,10 @@ async function n3StatusDotAndStack(h) {
         for (const b of bars) if (b.left < g.right && g.left < b.right && b.top < g.bottom && g.top < b.bottom) hits.push(sel)
       }
       return { n: bars.length, position: row?.getAttribute('data-position'), wanted: row?.getAttribute('data-wanted-position'), fellBack: row?.hasAttribute('data-fell-back'), hits: [...new Set(hits)] }
-    }, N3_GUARDED)
+    }, position === 'right-top' ? ['header.topbar', '.mt-page-header-actions'] : N3_GUARDED)
     h.record(r.n === 3 ? 'pass' : 'fail', `同时显示 3 条（${position}）`, `${r.n} 条`)
-    h.record(r.hits.length === 0 ? 'pass' : 'fail', `弹出不挡顶栏、标签栏、五档、逐笔、快捷下单（${position}）`, `实际位置 ${r.position}${r.fellBack ? '（让不开，退回底部居中）' : ''}；相交 ${r.hits.join('、') || '无'}`)
+    // 右上按约定只让顶栏和页头操作（看盘页右上整片是五档，选了右上就留在右上，见 toastPlacement.ts）
+    h.record(r.hits.length === 0 ? 'pass' : 'fail', position === 'right-top' ? '右上不挡顶栏和页头操作（right-top）' : `弹出不挡顶栏、标签栏、五档、逐笔、快捷下单（${position}）`, `实际位置 ${r.position}${r.fellBack ? '（让不开，退回底部居中）' : ''}；相交 ${r.hits.join('、') || '无'}`)
     await h.shot(`n3-${position}`)
     await h.page.mouse.move(5, 5)
   }

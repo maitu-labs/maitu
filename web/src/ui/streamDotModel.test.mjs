@@ -18,11 +18,17 @@ test('stream dot: colour by status; hover lines say how, when the last push came
   const re = streamDotView({ status: 'reconnecting', since: NOW - 40_000, lastAt: {}, failures: 2 }, NOW)
   assert.equal(re.tone, 'warn')
   assert.equal(re.lines[1], '还没有收到资讯推送')
+  assert.equal(re.lines[2], '这一页还没有收到行情推送')
+  // 首页指数（home）也算行情推送；取各类行情里最新的一次
+  const home = streamDotView({ status: 'connected', since: NOW, lastAt: { home: NOW - 5_000, quote: NOW - 60_000 }, failures: 0 }, NOW)
+  assert.equal(home.lines[2], '最近一次收到行情推送：17:19:55（5 秒前）')
   assert.match(re.lines[3], /已断开 40 秒，正在自动重连（第 2 次失败后）/)
 
   const off = streamDotView({ status: 'offline', since: NOW - 7 * 60_000, lastAt: { news: NOW - 8 * 60_000 }, failures: 3 }, NOW)
   assert.equal(off.tone, 'bad')
   assert.match(off.lines[3], /已断开 7 分 0 秒：新资讯暂停弹出，铃铛数字每 2 分钟刷新一次/)
+  // 断开时长从离开“已连接”算起（含前面重连失败的那几秒），不是从进入离线算起
+  assert.match(streamDotView({ status: 'offline', since: NOW - 60_000, downSince: NOW - 75_000, lastAt: {}, failures: 3 }, NOW).lines[3], /^已断开 1 分 15 秒/)
   assert.equal(streamDotView({ status: 'idle', since: NOW, lastAt: {}, failures: 0 }, NOW).tone, 'idle')
   assert.equal(streamDotView({ status: 'connecting', since: NOW - 3000, lastAt: {}, failures: 0 }, NOW).tone, 'warn')
 
