@@ -13,6 +13,7 @@ import (
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/quote"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
@@ -146,5 +147,49 @@ func TestMyDaySuspectHoldingValuedAtLocalClose(t *testing.T) {
 	w, _ := hold["stockWeight"].(float64)
 	if math.Abs(hv-value) > 1e-6 || hold["dayPnL"] != float64(0) || !(eq > hv) || math.Abs(w-hv/eq) > 1e-9 || w > 0.5 {
 		t.Fatalf("holdings at local close: %v", hold)
+	}
+}
+
+// scaledSource 是返回放大 10 倍价格的假行情源（模拟 2026-12-21 通达信场内基金单位错）。
+type scaledSource struct{ name string }
+
+func (s scaledSource) Name() string  { return s.name }
+func (s scaledSource) Label() string { return s.name }
+func (s scaledSource) MaxBatch() int { return 80 }
+func (s scaledSource) Stamped() bool { return false }
+func (s scaledSource) Close()        {}
+func (s scaledSource) Quotes(_ context.Context, _ quote.Lane, keys []quote.Key) (map[quote.Key]quote.Quote, error) {
+	out := map[quote.Key]quote.Quote{}
+	for _, k := range keys {
+		out[k] = quote.Quote{Kind: k.Kind, Code: k.Code, Price: 40.76, PreClose: 40.78, Volume: 1000, Source: s.name}
+	}
+	return out, nil
+}
+
+// v7 H1 跟进：引擎里没有 5 秒内快照时，REST /quote 兜底也经引擎取（过价格护栏），不再直连上游把错价交给页面。
+func TestSecurityQuoteRESTGoesThroughGuard(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "rt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	hub, err := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	engine := quote.New(quote.Options{
+		Sources: []quote.Source{scaledSource{"tdx"}, scaledSource{"tencent"}},
+		RefClose: func(context.Context, quote.Key) (float64, string, error) {
+			return 4.078, time.Now().AddDate(0, 0, -1).Format(time.DateOnly), nil
+		},
+	})
+	t.Cleanup(engine.Close)
+	srv := New(Options{PasswordHash: string(hash), Quote: engine}, st, hub, job.NewRunner(st, hub, market.CN, time.Now()))
+	h := srv.Handler()
+	cookies := testAdminCookies(t, h)
+	q := getJSON(t, h, cookies, "/api/securities/fund/510300/quote").(map[string]any)
+	if q["suspect"] != true || q["price"] != float64(0) || q["preClose"] != 4.078 {
+		t.Fatalf("REST quote must be the guarded suspect placeholder: %v", q)
 	}
 }
