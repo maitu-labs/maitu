@@ -1,0 +1,104 @@
+// v7-W3：盯盘告警的现价、百分比预设、距触发与跳转目标（纯函数，行为测试见 alertTargetModel.test.mjs）。
+// 这里只做两个接口数字之间的展示性换算（方案 9.1 第 5 条），不造数。
+import { pageHref } from './navigationModel.ts'
+import { quoteHash } from './quoteTargets.ts'
+
+export type AlertKind = 'stock' | 'fund' | 'crypto'
+export type AlertOp = 'gte' | 'lte'
+/**
+ * 一只告警标的的现价：price 为最新价，changePct 为今日（加密为 24 小时）涨跌幅（百分数，1.2 表示 +1.2%）。
+ * trading 为 false 表示非交易时段，价格是收盘价，显示成“收盘”。
+ */
+export type AlertQuote = { price: number; changePct: number | null; trading?: boolean }
+
+/** 设告警弹窗的快捷预设（方案 5.4 节，只有这 5 个）：相对现价的百分比。正数设“上穿或达到”，负数设“下穿或达到”。 */
+export const PRICE_PRESETS = [3, 5, -3, -5, -8] as const
+
+/** 价格的小数位：A 股 2 位，场内 ETF 3 位，加密按量级（大币 2 位，小币到 8 位）。 */
+export function priceDigits(kind: AlertKind, price: number): number {
+  if (kind === 'stock') return 2
+  if (kind === 'fund') return 3
+  const p = Math.abs(price)
+  if (p >= 1000) return 2
+  if (p >= 1) return 4
+  return 8
+}
+
+/** 按现价和百分比算预设阈值，按品种的价位精度四舍五入；现价无效时返回 null。 */
+export function presetThreshold(kind: AlertKind, price: number, pct: number): number | null {
+  if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(pct)) return null
+  const digits = priceDigits(kind, price)
+  return Number((price * (1 + pct / 100)).toFixed(digits))
+}
+
+/** 预设按钮的文字：“+3%”“−5%”。 */
+export function presetLabel(pct: number): string {
+  return `${pct > 0 ? '+' : '−'}${Math.abs(pct)}%`
+}
+
+export function presetOp(pct: number): AlertOp {
+  return pct >= 0 ? 'gte' : 'lte'
+}
+
+function signedPct(value: number, digits = 2): string {
+  const s = Math.abs(value).toFixed(digits)
+  if (Number(s) === 0) return `${(0).toFixed(digits)}%`
+  return `${value > 0 ? '+' : '−'}${s}%`
+}
+
+/** 价格按品种精度、带千分位：1,519.00。 */
+export function priceText(kind: AlertKind, price: number): string {
+  const digits = priceDigits(kind, price)
+  return price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+/** “现价”，非交易时段写“收盘”。 */
+export function priceLabel(quote: AlertQuote): string {
+  return quote.trading === false ? '收盘' : '现价'
+}
+
+/** 弹窗顶部的“现价 1,519.00（+0.17%）”；非交易时段写“收盘”。 */
+export function quoteText(kind: AlertKind, quote: AlertQuote): string {
+  const price = `${priceLabel(quote)} ${priceText(kind, quote.price)}`
+  return quote.changePct == null || !Number.isFinite(quote.changePct) ? price : `${price}（${signedPct(quote.changePct)}）`
+}
+
+export type TriggerDistance = {
+  /** “现价 1,519.00”“收盘 1,519.00”“现涨跌 +1.20%”。 */
+  current: string
+  /** “距触发 +2.0%”“已在阈值另一侧”。 */
+  distance: string
+  /** near：距离在 1%（或 1 个百分点）以内；passed：当前值已在阈值另一侧。 */
+  state: 'far' | 'near' | 'passed'
+}
+
+/**
+ * 规则列表里一行的“现价 · 距触发”。只对价格和涨跌幅两种盘中指标给出；PE 分位、RSI 收盘后才算，返回 null。
+ * 价格：距触发 = 阈值 / 现价 − 1（正数表示还要涨这么多）；涨跌幅：距触发 = 阈值 − 现涨跌，单位是百分点。
+ */
+export function triggerDistance(rule: { kind: AlertKind; metric: string; op: AlertOp; threshold: number }, quote: AlertQuote | undefined): TriggerDistance | null {
+  if (!quote || !Number.isFinite(quote.price) || quote.price <= 0) return null
+  if (rule.metric === 'price') {
+    const current = `${priceLabel(quote)} ${priceText(rule.kind, quote.price)}`
+    const gap = (rule.threshold / quote.price - 1) * 100
+    const passed = rule.op === 'gte' ? gap <= 0 : gap >= 0
+    if (passed) return { current, distance: '已在阈值另一侧', state: 'passed' }
+    return { current, distance: `距触发 ${signedPct(gap, 1)}`, state: Math.abs(gap) <= 1 ? 'near' : 'far' }
+  }
+  if (rule.metric === 'change_pct') {
+    if (quote.changePct == null || !Number.isFinite(quote.changePct)) return null
+    const current = `${quote.trading === false ? '收盘涨跌' : '现涨跌'} ${signedPct(quote.changePct)}`
+    const gap = rule.threshold - quote.changePct
+    const passed = rule.op === 'gte' ? gap <= 0 : gap >= 0
+    if (passed) return { current, distance: '已在阈值另一侧', state: 'passed' }
+    return { current, distance: `距触发 ${gap > 0 ? '+' : '−'}${Math.abs(gap).toFixed(1)} 个百分点`, state: Math.abs(gap) <= 1 ? 'near' : 'far' }
+  }
+  return null
+}
+
+/** 告警标的的站内地址：A 股、场内 ETF 去看盘页，加密去加密行情页。代码不合法时返回空串（不渲染成链接）。 */
+export function alertTargetHref(kind: string, code: string): string {
+  if ((kind === 'stock' || kind === 'fund') && /^\d{6}$/.test(code)) return quoteHash({ kind, code })
+  if (kind === 'crypto' && /^[A-Z0-9]{2,30}$/.test(code)) return pageHref('crypto', { symbol: code })
+  return ''
+}
