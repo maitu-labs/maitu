@@ -961,3 +961,25 @@ test('v6 只读模式：apiSend 只放行不落库的预览类 POST，拒绝 con
   assert.match(readOnlyBlock('POST', '/api/sim/accounts/1/orders', { code: '510300' }), /orders/)
   assert.match(readOnlyBlock('POST', '/api/strategies', { kind: 'rule' }), /只读/)
 })
+
+// v7-W2（方案 7.2 第 4 条）
+test('v7-W2：名称在前——“代码 名称”记一条，“名称 代码”和只有代码的不记', async () => {
+  const { evaluateNameFirst } = await import('../../tools/ux-review/checks.mjs')
+  const got = evaluateNameFirst([
+    { code: '600519', text: '600519 贵州茅台 股票', where: '⌘K' },
+    { code: '600519', text: '贵州茅台 600519 1,519.00 +0.17% 股票', where: '⌘K' },
+    { code: '600519', text: '600519', where: '⌘K' },
+  ])
+  assert.deepEqual(got.map((x) => x.text), ['600519 贵州茅台 股票'])
+})
+
+test('v7-W2：场景 X13、X14、X19 已追加，有通过标准、维度与 run', async () => {
+  const { resolveScenarioIds } = await import('../../tools/ux-review/scenarios.mjs')
+  for (const id of ['X13', 'X14', 'X19']) {
+    const s = SCENARIOS.find((x) => x.id === id)
+    assert.ok(s, `${id} 不在场景清单里`)
+    assert.ok(s.pass && s.title && s.dims.length && typeof s.run === 'function', `${id} 不完整`)
+    assert.equal(s.suite, 'v7')
+  }
+  assert.deepEqual(resolveScenarioIds('x13,X19'), ['X13', 'X19'])
+})

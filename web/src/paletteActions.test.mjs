@@ -21,14 +21,46 @@ test('匹配打分：标题开头 < 标题包含 < 搜索词 < 去掉“这只�
 
 test('动作注册表：有当前股票时标题带代码与名称，写操作是 watch-add（执行前确认）', () => {
   const items = actionEntries('加自选', env(), maotai)
-  assert.equal(items[0].title, '加入自选：600519 贵州茅台')
+  assert.equal(items[0].title, '加入自选：贵州茅台 600519')
   assert.deepEqual(items[0].effect, { type: 'watch-add', target: maotai })
   const backtest = actionEntries('回测这只', env(), maotai)[0]
-  assert.equal(backtest.title, '回测这只：600519 贵州茅台')
+  assert.equal(backtest.title, '回测这只：贵州茅台 600519')
   assert.equal(backtest.score, 0)
   assert.deepEqual(backtest.effect, { type: 'href', href: '#/strategy/edit?kind=rule&target=stock%3A600519' })
   const alert = actionEntries('告警', env(), maotai)[0]
   assert.deepEqual(alert.effect, { type: 'alert', target: maotai })
+})
+
+test('v7-W2：证券写“名称 代码”，除息日的 XD 前缀拆出来不打头', async () => {
+  const { targetLabel, securityTag } = await import('./paletteActions.ts')
+  assert.equal(targetLabel({ code: '600519', name: 'XD贵州茅台' }), '贵州茅台 600519')
+  assert.equal(securityTag({ code: '600519', name: 'XD贵州茅台' }), 'XD')
+  assert.equal(targetLabel({ code: '600519', name: '贵州茅台' }), '贵州茅台 600519')
+  assert.equal(securityTag({ code: '600519', name: '贵州茅台' }), '')
+  assert.equal(targetLabel({ code: '600519', name: '' }), '600519')
+  assert.equal(targetLabel({ code: '000001', name: '*ST 某某' }), '*ST 某某 000001')
+  const xd = { kind: 'stock', code: '600519', name: 'XD贵州茅台' }
+  const xdOrder = actionEntries('', env(), xd, true).find((item) => item.title === '模拟下单：贵州茅台 600519')
+  assert.ok(xdOrder)
+  // 预填到快捷下单的名称也不带 XD
+  assert.equal(new URLSearchParams(xdOrder.effect.href.split('?')[1]).get('name'), '贵州茅台')
+})
+
+test('v7-W2：动作组有“模拟下单：贵州茅台 600519”，只打开持仓页并预填快捷下单，不在面板里下单', () => {
+  const order = actionEntries('', env(), maotai, true).find((item) => item.key === 'action:sim-order:stock:600519')
+  assert.ok(order)
+  assert.equal(order.title, '模拟下单：贵州茅台 600519')
+  assert.equal(order.effect.type, 'href')
+  const href = order.effect.href
+  assert.ok(href.startsWith('#/portfolio?'), href)
+  const sp = new URLSearchParams(href.split('?')[1])
+  assert.equal(sp.get('code'), '600519')
+  assert.equal(sp.get('name'), '贵州茅台')
+  assert.ok(actionEntries('模拟买入', env(), maotai).some((item) => item.key === 'action:sim-order:stock:600519'))
+  // 指数、加密不能下模拟单；模拟盘没开时不列
+  assert.ok(!actionEntries('', env(), { kind: 'index', code: '000300', name: '沪深300' }, true).some((item) => item.key.startsWith('action:sim-order')))
+  const noSim = new Set([...allPages].filter((p) => p !== 'sim'))
+  assert.ok(!actionEntries('模拟下单', env({ pages: noSim }), maotai).some((item) => item.key.startsWith('action:sim-order')))
 })
 
 test('动作注册表：没有对象时用兜底标题，不会对空对象执行写操作', () => {
@@ -115,7 +147,7 @@ test('S19 三个查询：通知阈值命中设置项，回测这只命中动作�
   })
   const run = (q) => arrangePalette({ 动作: actionEntries(q, env(), maotai), 页面: pages(q), 设置项: settingEntries(q), '问 AI': [ask(q)] }, q)
   assert.match(run('通知阈值')[0].title, /通知|阈值/)
-  assert.match(run('回测这只')[0].title, /^回测这只：600519/)
+  assert.match(run('回测这只')[0].title, /^回测这只：贵州茅台 600519/)
   assert.match(run('问 AI 这只为什么跌')[0].title, /^问 AI：这只为什么跌/)
 })
 
@@ -244,7 +276,7 @@ test('v5 W11：⌘K 输入 DOGE 出现没关注的交易对“加入关注并打
   ]
   const entries = cryptoAddEntries('doge', items, ['ETHUSDT'], (s) => (s === 'DOGEUSDT' ? '狗狗币' : ''))
   assert.deepEqual(entries.map((e) => e.key), ['crypto-add:DOGEUSDT', 'crypto-add:DOGEFDUSD'], 'followed (flag or local list) and duplicates are skipped')
-  assert.equal(entries[0].title, 'DOGEUSDT 狗狗币')
+  assert.equal(entries[0].title, '狗狗币 DOGEUSDT')
   assert.equal(entries[0].score, 0, 'base equals the query: ranks with exact security hits')
   assert.deepEqual(entries[0].effect, { type: 'crypto-add', symbol: 'DOGEUSDT' })
   assert.equal(cryptoAddEntries('dogeusdt', items, [])[0].score, 0)
@@ -259,7 +291,7 @@ test('v5 W11：⌘K 输入 DOGE 出现没关注的交易对“加入关注并打
 test('预留：没关注的加密交易对结果类型是“加入关注并打开”，不是写接口动作注册表的一部分', () => {
   const entry = cryptoAddEntry('DOGEUSDT', '狗狗币')
   assert.equal(entry.section, '证券')
-  assert.equal(entry.title, 'DOGEUSDT 狗狗币')
+  assert.equal(entry.title, '狗狗币 DOGEUSDT')
   assert.match(entry.detail, /加入关注并打开/)
   assert.deepEqual(entry.effect, { type: 'crypto-add', symbol: 'DOGEUSDT' })
   assert.ok(!ACTION_DEFS.some((def) => def.effect(maotai, env()).type === 'crypto-add'))
