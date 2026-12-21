@@ -3,6 +3,9 @@ import { BellPlus, X } from 'lucide-react'
 import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog } from './api'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
+import { useSystemNotifier } from './hooks/useSystemNotifier'
+import { alertNoticeContent } from './systemNotify'
+import { alertJumpLabel, alertWatchHref } from './alertNotify'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import CompositeConditionRow from './CompositeConditionRow'
 import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './compositeConditions'
@@ -315,6 +318,17 @@ export function AlertsTab() {
  */
 export function AlertCenter({ createOpen, createTarget, onCreateClose }: { createOpen: boolean; createTarget?: AlertTarget; onCreateClose: () => void }) {
   const toast = useToast()
+  // v7 N2：告警触发的提示可点进该证券的看盘页（加密进行情页）；系统通知开着时也走系统通知（与资讯同一个开关、同一套多标签页去重）。
+  const sys = useSystemNotifier()
+  const announce = (entry: PriceAlertLog, live: boolean) => {
+    const href = alertWatchHref(entry.kind, entry.code)
+    toast.info(entry.message, href ? { action: { label: alertJumpLabel(entry.kind), onClick: () => { location.hash = href } }, durationMs: 8000 } : undefined)
+    // 断线重连后补拉的旧触发只在站内提示，不弹系统通知。
+    if (!live) return
+    void sys.allowed().then((ok) => {
+      if (ok) sys.show(alertNoticeContent(entry), `alert-${entry.id}`, () => { if (href) location.hash = href })
+    })
+  }
   const watchStatusEvents = useRef(new Set<string>())
   useEffect(() => {
     let active = true
@@ -340,14 +354,14 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
       if (missed.length === 0) return
       lastLogId.current = Math.max(lastLogId.current, ...missed.map((item) => item.id))
       updateAlertFeed((current) => ({ ...current, recent: missed[missed.length - 1], unread: alertsViewing ? 0 : current.unread + missed.length }))
-      for (const entry of missed.slice(-3)) toast.info(entry.message)
+      for (const entry of missed.slice(-3)) announce(entry, false)
     }, () => {})
   }
   useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus }>('alerts', {
     alert_triggered: (entry) => {
       lastLogId.current = Math.max(lastLogId.current, entry.id)
       updateAlertFeed((current) => ({ ...current, recent: entry, unread: bumpUnread(current) }))
-      toast.info(entry.message)
+      announce(entry, true)
     },
     alert_watch_paused: (status) => {
       watchStatusEvents.current.add(status.topic)
