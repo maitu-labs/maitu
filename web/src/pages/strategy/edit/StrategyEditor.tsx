@@ -30,7 +30,7 @@ export type EditorPrefill = { target?: BacktestTarget; pool?: string[]; mf?: Par
 
 /**
  * 体检卡的挂载位置（方案 6.2“体检”）：W4b 的 ui/StrategyCheckCard，显示 strategy_stat 里落库的结果（随卡片摘要每个数据日重算）。
- * 条件择时、轮动可以“重新体检”（按库里这一版重算并落库）；温度计、多因子本轮不做体检，卡片写明原因。
+ * 条件择时、轮动可以“重新体检”（按库里这一版重算并落库）；温度计不做体检，卡片写明原因；多因子 3 项体检随卡片摘要在后台算，没有“重新体检”。
  */
 function CheckSection({ item, dirty, onChecked }: { item: StrategyItem; dirty: boolean; onChecked: () => void }) {
   const [busy, setBusy] = useState(false)
