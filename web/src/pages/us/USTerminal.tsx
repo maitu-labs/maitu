@@ -3,7 +3,8 @@
 //   中：报价头（字段按插件报价的有无显示）+ 分时 / 5 分 / 日 K；下方：K 线读盘 / 笔记。
 //   右：核心指数 + 热门中概（实时报价优先，没有时用 /api/us/overnight 的收盘）+ 两行交易时段条；规则在 L3 抽屉。
 // 实时：一条推流连接订阅焦点证券、左栏当前分类、右栏两组的 us:quote:{代码}；断线时焦点证券 15 秒 REST 兜底。
-import { useCallback, useEffect, useMemo, useState } from 'react'
+// v7-W2（方案 D8）键盘与 A 股看盘一致：F5 分钟图 / 日 K，↑↓ 与 PageUp / PageDown 在左栏当前分类里切换，[ ] 切周期。
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Info, Star } from 'lucide-react'
 import { api, type USHit, type USOvernight, type USQuote, type USSecurityStatus, type USWatchItem } from '../../api'
 import { useLiveStream } from '../../hooks/useLiveStream'
@@ -21,6 +22,7 @@ import { cleanSecName } from '../../ui/secNameModel'
 import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip } from '../../ui/Term'
 import { TerminalLayout } from '../../ui/TerminalLayout'
+import { stepItem, stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from '../../ui/terminalKeys'
 import { US_CHINA, US_ETFS, US_INDICES, usDigits, usQuoteStatus, usSourceLabel, type USRef } from '../watch/usWatchModel'
 import { rememberUSCode } from '../watch/usTarget'
 import { parseUSPeriod, US_PERIODS, USChart, type USPeriod } from './USCharts'
@@ -32,6 +34,7 @@ import {
   usQuoteStats, usQuoteTopics, usRefName, usRows, type USBottomTab, type USGroupKey,
 } from './usPageModel'
 import { usPageHref } from './usPageRoute'
+import { usTogglePeriod } from './usKeys'
 
 const PERIOD_KEY = 'mt-us-watch-period'
 const GROUP_KEY = 'mt-us-watch-group'
@@ -163,7 +166,40 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
 
   // 周期与图表
   const [period, setPeriodState] = useState<USPeriod>(() => parseUSPeriod(readStorage(PERIOD_KEY)))
-  const setPeriod = (p: USPeriod) => { setPeriodState(p); writeStorage(PERIOD_KEY, p) }
+  const lastIntraday = useRef<USPeriod | null>(period === '1d' ? null : period)
+  const setPeriod = useCallback((p: USPeriod) => {
+    setPeriodState(p)
+    writeStorage(PERIOD_KEY, p)
+    if (p !== '1d') lastIntraday.current = p
+  }, [])
+
+  // 键盘（v7-W2）：守卫与 A 股相同（ui/terminalKeys）；左栏自己处理过的 ↑↓（焦点在列表行上）不会再切一次。
+  const keyState = useRef({ code, period, codes: groupRefs.map((r) => r.code), setPeriod })
+  keyState.current = { code, period, codes: groupRefs.map((r) => r.code), setPeriod }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      const blocked = !!t && (t.isContentEditable || !!t.closest(TERMINAL_KEY_BLOCKERS))
+      const action = terminalKey(e, blocked, { step: true, period: true, toggle: true })
+      if (!action) return
+      const cur = keyState.current
+      if (action.type === 'toggle') {
+        e.preventDefault()
+        cur.setPeriod(usTogglePeriod(cur.period, lastIntraday.current))
+      } else if (action.type === 'period') {
+        const next = stepPeriod(US_PERIODS.map((p) => p.id), cur.period, action.delta)
+        e.preventDefault()
+        if (next) cur.setPeriod(next)
+      } else {
+        const next = stepItem(cur.codes, cur.code, action.delta)
+        if (!next) return
+        e.preventDefault()
+        if (next !== cur.code) openUS(next)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const [technical, setTechnical] = useTechnicalSettings()
   const trading = !!initial.today.trading || quote?.session === 'regular'
 
@@ -213,7 +249,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
         </dl>
       )}
       <div className="us-tools" data-ux-block="chart-tools">
-        <div className="seg" role="tablist" aria-label="图表周期">
+        <div className="seg" role="tablist" aria-label="图表周期" title="F5 在分钟图与日 K 之间切换；[ ] 切周期；↑↓ 或 PageUp / PageDown 切换左栏">
           {US_PERIODS.map((p) => (
             <button key={p.id} type="button" role="tab" aria-selected={p.id === period} className={p.id === period ? 'on' : ''} onClick={() => setPeriod(p.id)}>{p.label}</button>
           ))}
