@@ -156,7 +156,7 @@ export function RebalanceDrawer({ accountId, mode, empty, names, matchDate, onCl
         plan.source ?? (mode === 'portfolio' ? 'rebalance' : 'strategy'),
         orders.map((o) => ({ code: o.code, side: o.side, qty: o.qty, note: `${plan.plan.note}：${o.note ?? ''}` })),
       )
-      const message = rebalancePlacedMessage(ids, orders.length)
+      const message = rebalancePlacedMessage(ids, orders.length, matchDate)
       toast.success(message)
       setPlaced(message)
       setPlan(null)

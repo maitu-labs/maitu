@@ -99,7 +99,7 @@ export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable =
       const { ids } = await api.placeSimOrders(accountId, 'manual', [{ code, side, qty, note }])
       setNote('')
       // WP-5 U4：下单成功后明确提示代码、方向、数量与排队状态；V15 起同时在面板内留一条结果，不只靠一闪而过的 toast。
-      const message = simOrderPlacedMessage({ ids: ids ?? [], code, name: selectedName, side, qty })
+      const message = simOrderPlacedMessage({ ids: ids ?? [], code, name: selectedName, side, qty, matchDate })
       toast.success(message)
       setFeedback({ ok: true, title: message, detail: '' })
       onPlaced()
