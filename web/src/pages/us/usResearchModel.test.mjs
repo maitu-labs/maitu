@@ -70,6 +70,7 @@ test('v8-G3b: caption names unit, source and fetch date; a failed refresh keeps 
   const r = { code: 'AAPL', available: true, quarters: [q({ revenue: 1 })], currency: 'USD', source: 'eastmoney', fetchedAt: '2026-12-21T13:00:00Z' }
   assert.equal(finCaption(r), '金额单位：亿美元 · 东财 · 12-21 取')
   assert.equal(finCaption({ ...r, currency: '' }), '东财 · 12-21 取', 'mixed currencies → unit is in the cells')
+  assert.equal(finCaption({ ...r, currency: 'CNY' }), '金额单位：亿元人民币 · 东财 · 12-21 取', 'BABA: say RMB explicitly next to a USD price column')
   assert.equal(finStaleLine(r), '')
   assert.equal(finStaleLine({ ...r, state: { status: 'failed', reason: '东财 F10 暂时不可用', failedSince: '2026-12-28T01:00:00Z' } }),
     '最近一次没取到（12-28 起）：东财 F10 暂时不可用；下面是 12-21 取到的数据')

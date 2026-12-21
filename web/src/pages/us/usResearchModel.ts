@@ -126,7 +126,8 @@ export function finCell(q: USFinQuarter, c: FinColumn, sameCurrency: boolean): s
 /** 表头上方的单位与来源：“金额单位：亿美元 · 东财 · 12-21 取”。 */
 export function finCaption(r: USFinancialsResp): string {
   const parts: string[] = []
-  if (r.currency) parts.push(`金额单位：亿${currencyUnit(r.currency)}`)
+  // 人民币写全称：左栏写着“价格单位：美元”，只写“亿元”容易看成美元
+  if (r.currency) parts.push(`金额单位：亿${r.currency === 'CNY' ? '元人民币' : currencyUnit(r.currency)}`)
   parts.push(r.source === 'eastmoney' || !r.source ? '东财' : r.source)
   const day = bjShortDate(r.fetchedAt)
   if (day) parts.push(`${day} 取`)
