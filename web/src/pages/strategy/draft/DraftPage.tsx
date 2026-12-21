@@ -3,12 +3,12 @@ import { ArrowLeft, Sparkles } from 'lucide-react'
 import { api, draftApi, strategyApi } from '../../../api/endpoints'
 import type { CustomSpec, RotationSpec, SimBindingMode, StrategyDraftResp, StrategyIndex } from '../../../api/types'
 import { pageHref } from '../../../navigationModel'
-import { useAIWorkflow } from '../../../ui/AIWorkflowButtons'
 import { useToast } from '../../../ui/Feedback'
 import { PageHeader } from '../../../ui/PageHeader'
 import StrategyCheckCard from '../../../ui/StrategyCheckCard'
 import BindStrategyDialog from '../../../ui/BindStrategyDialog'
 import type { DraftCurve } from './DraftChart'
+import type { DraftReviewRequest } from './DraftReviewModal'
 import { RotationEditor, RuleEditor } from './DraftRules'
 import {
   baseSaveState, defaultDraftName, draftUnsupported, type DraftUnsupported, busyText, conclusionParts, editorCollapsed, nextSeq, saveLabel, saveRequest, DRAFT_CHIPS, EDIT_DEBOUNCE_MS, isRotation, MAX_TEXT, modeText, parseDraftQuery,
@@ -21,6 +21,8 @@ import './draft.css'
 // AI 说明和原话一律按纯文本显示。页面不显示模型密钥和接口地址。
 
 const DraftChart = lazy(() => import('./DraftChart'))
+// v7-W5：挑刺弹窗（按需加载）；写完后每条修改建议一个“按这条改”。
+const DraftReviewModal = lazy(() => import('./DraftReviewModal'))
 
 function readQuery() {
   return parseDraftQuery(location.hash.split('?')[1] ?? '')
@@ -63,7 +65,7 @@ export default function DraftPage() {
   const handled = useRef('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const toast = useToast()
-  const [openWorkflow, workflowModal] = useAIWorkflow()
+  const [reviewReq, setReviewReq] = useState<DraftReviewRequest | null>(null)
 
   const current = versions.find((v) => v.id === currentId)
   const shownSpec = editSpec ?? current?.spec ?? null
@@ -247,15 +249,20 @@ export default function DraftPage() {
   const review = () => {
     if (!current?.check?.backtest) return
     const c = conclusionParts(current.check)!
-    openWorkflow({
-      mode: 'stream', title: 'AI 挑刺 · 草稿策略', path: '/api/ai/review/backtest',
+    setReviewReq({
       body: {
         kind: current.kind,
         summary: `${current.summary}\n回测 ${c.range}：年化 ${c.cagr}，基准 ${c.bench}；最大回撤 ${c.maxDD}；交易 ${c.trades}。${current.check.headline ? `体检：${current.check.headline}` : ''}`,
         metrics: current.check.backtest,
       },
-      prompt: '请对这条草稿策略的回测做一次「过拟合挑刺」评审，最后给出最多 3 条修改建议。', noteTarget: 'general',
+      prompt: '请对这条草稿策略的回测做一次「过拟合挑刺」评审，最后给出最多 3 条修改建议。',
     })
+  }
+  // v7-W5：“按这条改”= 把建议填进“再改一句”并在当前这一版上提交。
+  const applySuggestion = (suggestion: string) => {
+    setReviewReq(null)
+    setRefine(suggestion)
+    if (current) void generate(suggestion, current)
   }
 
   const mode = modeText(versionVia(current), current?.model, !!usage?.configured, usage?.model)
@@ -452,7 +459,11 @@ export default function DraftPage() {
         </section>
       )}
       {binding && <BindStrategyDialog strategyKey={binding.key} initialMode={binding.mode} onClose={() => setBinding(null)} />}
-      {workflowModal}
+      {reviewReq && (
+        <Suspense fallback={null}>
+          <DraftReviewModal request={reviewReq} onClose={() => setReviewReq(null)} onApply={applySuggestion} />
+        </Suspense>
+      )}
     </div>
   )
 }

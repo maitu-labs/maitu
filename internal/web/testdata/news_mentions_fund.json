@@ -1,0 +1,17 @@
+{
+  "note": "v6.1 P2-4 资讯算不算这只场内基金的。Go（internal/web/home_myday.go）和前端（web/src/pages/portfolio/portfolioModel.ts）的 newsMentionsFund 共用这组用例。",
+  "cases": [
+    { "title": "沪深300 收跌 0.3%", "code": "510300", "name": "沪深300ETF华泰柏瑞", "want": false, "why": "只写指数名的大盘新闻不算" },
+    { "title": "沪深300 收跌", "code": "510300", "name": "沪深300ETF华泰柏瑞", "want": false },
+    { "title": "A股收盘：三大指数涨跌不一", "code": "510300", "name": "沪深300ETF华泰柏瑞", "want": false },
+    { "title": "沪深300ETF 净流入", "code": "510300", "name": "沪深300ETF华泰柏瑞", "want": true, "why": "名称里“××ETF”这一段" },
+    { "title": "沪深300 etf 净流入", "code": "510300", "name": "沪深300ETF华泰柏瑞", "want": true, "why": "不分大小写、忽略空白" },
+    { "title": "华泰柏瑞沪深300ETF分红", "code": "510300", "name": "沪深300ETF华泰柏瑞", "want": true },
+    { "title": "510300 放量", "code": "510300", "name": "沪深300ETF华泰柏瑞", "want": true, "why": "标题里有代码" },
+    { "title": "黄金 大涨", "code": "518880", "name": "黄金ETF", "want": false },
+    { "title": "黄金ETF 大涨", "code": "518880", "name": "黄金ETF", "want": true },
+    { "title": "今天 ETF 普涨", "code": "518880", "name": "ETF", "want": false, "why": "名称太短不按名称认" },
+    { "title": "兴全合润 分红", "code": "163406", "name": "兴全合润LOF", "want": false, "why": "名称里没有 ETF 的基金要有完整名称" },
+    { "title": "兴全合润LOF 分红", "code": "163406", "name": "兴全合润LOF", "want": true }
+  ]
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -71,48 +72,156 @@ const factorResearchCacheVersion = "v6"
 // 价格类因子与未来收益均使用 stock_bar.mult 链式复权价；样本仅含 stock_list.kind='stock' 的个股；
 // 财报按 published_at < 观察日 选择最新报告期（点时纪律）。
 func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (FactorResearch, error) {
-	if from == "" {
-		from = "2015-01-01"
-	}
-	if to == "" {
-		to = time.Now().Format(time.DateOnly)
-	}
-	version, err := s.factorResearchDataVersion(ctx)
+	q, err := s.factorResearchQuery(ctx, from, to)
 	if err != nil {
 		return FactorResearch{}, err
 	}
-	key := version + "|" + from + "|" + to
-	if err := s.ensureFactorResearchCache(ctx); err != nil {
-		return FactorResearch{}, err
+	if out, ok := s.factorResearchCacheHit(ctx, q); ok {
+		return out, nil
 	}
-	var cached string
-	if err := s.duck.QueryRowContext(ctx, `SELECT payload FROM factor_research_cache WHERE cache_key=?`, key).Scan(&cached); err == nil {
-		var out FactorResearch
-		if json.Unmarshal([]byte(cached), &out) == nil {
-			return out, nil
-		}
-	}
-	rows, err := s.loadFactorResearchRows(ctx, from, to)
+	rows, err := s.loadFactorResearchRows(ctx, q.from, q.to)
 	if err != nil {
 		return FactorResearch{}, err
 	}
-	out := gateFactorResearch(aggregateFactorResearch(from, to, rows))
+	out := gateFactorResearch(aggregateFactorResearch(q.from, q.to, rows))
+	out.AsOf = q.asOf
 	if encoded, err := json.Marshal(out); err == nil {
-		s.saveFactorResearchCache(ctx, version, key, string(encoded))
+		s.saveFactorResearchCache(ctx, q.version, q.key, string(encoded))
+		s.saveFactorResearchLast(ctx, q.rangeKey, q.asOf, string(encoded))
 	}
 	return out, nil
 }
 
-// factorResearchDataVersion 由日线、财报、分红的最新日期组成缓存版本，新数据同步后自动失效。
-func (s *Store) factorResearchDataVersion(ctx context.Context) (string, error) {
+// FactorResearchCached 只查缓存、不计算：当前数据版本已经算过这段区间时返回结果和 true（v7-W5）。
+func (s *Store) FactorResearchCached(ctx context.Context, from, to string) (FactorResearch, bool, error) {
+	q, err := s.factorResearchQuery(ctx, from, to)
+	if err != nil {
+		return FactorResearch{}, false, err
+	}
+	out, ok := s.factorResearchCacheHit(ctx, q)
+	return out, ok, nil
+}
+
+// factorResearchQueryKey 是一次因子研究请求归一后的区间、数据日期与缓存键。
+type factorResearchQueryKey struct {
+	from, to, asOf     string
+	version, key       string
+	rangeKey           string // mt.db 里“上次结果”的键：区间起点 + 终点（没指定终点时为 latest）
+	explicitTo, hasBar bool
+}
+
+// factorResearchQuery 归一请求区间。没指定终点时按本地日线最新一天算（v7-W5：原来按当天日期，缓存键每个自然日都变，
+// 周末、节假日、盘中再进页都要重算 1–2 分钟），数据日期就是这一天。
+func (s *Store) factorResearchQuery(ctx context.Context, from, to string) (factorResearchQueryKey, error) {
+	q := factorResearchQueryKey{from: from, to: to, explicitTo: to != ""}
+	if q.from == "" {
+		q.from = "2015-01-01"
+	}
+	maxBar, version, err := s.factorResearchDataVersion(ctx)
+	if err != nil {
+		return q, err
+	}
+	q.version = version
+	q.asOf = time.Now().Format(time.DateOnly)
+	if maxBar > 0 {
+		q.asOf, q.hasBar = intDate(int(maxBar)), true
+	}
+	if q.to == "" {
+		q.to = q.asOf
+	} else if q.to < q.asOf {
+		q.asOf = q.to
+	}
+	q.key = version + "|" + q.from + "|" + q.to
+	q.rangeKey = q.from + "|latest"
+	if q.explicitTo {
+		q.rangeKey = q.from + "|" + q.to
+	}
+	return q, nil
+}
+
+func (s *Store) factorResearchCacheHit(ctx context.Context, q factorResearchQueryKey) (FactorResearch, bool) {
+	if err := s.ensureFactorResearchCache(ctx); err != nil {
+		return FactorResearch{}, false
+	}
+	var cached string
+	if err := s.duck.QueryRowContext(ctx, `SELECT payload FROM factor_research_cache WHERE cache_key=?`, q.key).Scan(&cached); err != nil {
+		return FactorResearch{}, false
+	}
+	var out FactorResearch
+	if json.Unmarshal([]byte(cached), &out) != nil {
+		return FactorResearch{}, false
+	}
+	if out.AsOf == "" {
+		out.AsOf = q.asOf
+	}
+	return out, true
+}
+
+// factorResearchDataVersion 由日线、财报、分红的最新日期组成缓存版本，新数据同步后自动失效；同时返回日线最新一天（yyyymmdd）。
+func (s *Store) factorResearchDataVersion(ctx context.Context) (int64, string, error) {
 	var maxBar sql.NullInt64
 	var maxFund, maxDiv sql.NullString
 	var bars int64
 	if err := s.duck.QueryRowContext(ctx, `SELECT (SELECT MAX(d) FROM stock_bar), (SELECT COUNT(*) FROM stock_bar),
 		(SELECT MAX(published_at) FROM stock_fundamental), (SELECT MAX(ex_date) FROM stock_cash_dividend)`).Scan(&maxBar, &bars, &maxFund, &maxDiv); err != nil {
-		return "", err
+		return 0, "", err
 	}
-	return fmt.Sprintf("%s|%d.%d|%s|%s", factorResearchCacheVersion, maxBar.Int64, bars, maxFund.String, maxDiv.String), nil
+	return maxBar.Int64, fmt.Sprintf("%s|%d.%d|%s|%s", factorResearchCacheVersion, maxBar.Int64, bars, maxFund.String, maxDiv.String), nil
+}
+
+// ---- v7-W5：最近一次结果落在 mt.db，数据更新后进页先显示它，后台算完再换 ----
+
+// FactorResearchLast 是某段区间最近一次算好的结果。
+type FactorResearchLast struct {
+	Result     FactorResearch
+	AsOf       string // 这份结果的数据日期
+	ComputedAt string // RFC3339
+}
+
+func (s *Store) ensureFactorResearchLast(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS factor_research_last(
+		range_key TEXT PRIMARY KEY, as_of TEXT NOT NULL, payload TEXT NOT NULL, computed_at TEXT NOT NULL)`)
+	return err
+}
+
+func (s *Store) saveFactorResearchLast(ctx context.Context, rangeKey, asOf, payload string) {
+	if err := s.ensureFactorResearchLast(ctx); err != nil {
+		return
+	}
+	_, _ = s.db.ExecContext(ctx, `INSERT INTO factor_research_last(range_key,as_of,payload,computed_at) VALUES(?,?,?,?)
+		ON CONFLICT(range_key) DO UPDATE SET as_of=excluded.as_of, payload=excluded.payload, computed_at=excluded.computed_at`,
+		rangeKey, asOf, payload, time.Now().UTC().Format(time.RFC3339))
+}
+
+// FactorResearchLastResult 读这段区间最近一次算好的结果（不管数据版本）；没有时 ok=false。
+func (s *Store) FactorResearchLastResult(ctx context.Context, from, to string) (FactorResearchLast, bool, error) {
+	if from == "" {
+		from = "2015-01-01"
+	}
+	rangeKey := from + "|latest"
+	if to != "" {
+		rangeKey = from + "|" + to
+	}
+	if err := s.ensureFactorResearchLast(ctx); err != nil {
+		return FactorResearchLast{}, false, err
+	}
+	var last FactorResearchLast
+	var payload string
+	err := s.db.QueryRowContext(ctx, `SELECT as_of, payload, computed_at FROM factor_research_last WHERE range_key=?`, rangeKey).
+		Scan(&last.AsOf, &payload, &last.ComputedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FactorResearchLast{}, false, nil
+	}
+	if err != nil {
+		return FactorResearchLast{}, false, err
+	}
+	if json.Unmarshal([]byte(payload), &last.Result) != nil {
+		return FactorResearchLast{}, false, nil
+	}
+	if last.Result.AsOf == "" {
+		last.Result.AsOf = last.AsOf
+	}
+	return last, true, nil
 }
 
 func (s *Store) ensureFactorResearchCache(ctx context.Context) error {
