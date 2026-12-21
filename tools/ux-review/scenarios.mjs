@@ -3372,3 +3372,57 @@ SCENARIOS.push({
     }
   },
 })
+
+// ---- v8-G4：Y8 夜里靠推送盯美股（方案 v8 第 5.1 节；美股常规时段在北京时间夜里，触发与推送部分留给 G7 夜间验） ----
+SCENARIOS.push({
+  id: 'Y8', suite: 'v8',
+  dims: ['A', 'B', 'D'],
+  title: '夜里靠推送盯美股',
+  phase: 'any',
+  pass: '美股页报价头点“设告警”，点 −5%，保存，不超过 3 次点击；弹窗只有价格、涨跌幅两种指标并常驻“仅美股常规时段监控”；规则表写着“名称 代码”和“仅常规时段”；插件停掉时规则显示“已暂停”。常规时段内触发：推送里有美东和北京两个时间，点进美股页',
+  async run(h) {
+    const code = (process.env.UX_Y8_CODE || 'AAPL').toUpperCase()
+    const status = await h.apiJSON('/api/us/status')
+    if (!status?.installed) { h.record('info', '美股插件', '没装或已停用：美股页没有“设告警”按钮（插件运行后再验）'); return }
+    await h.goto(`#/us?code=${encodeURIComponent(code)}`)
+    const head = await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+    if (!head) { h.record('fail', '美股报价头', '没有找到美股报价头'); return }
+    const buttons = await h.page.locator('[data-ux-block="us-quote"] .us-qhead-act button').count()
+    h.record(buttons <= 3 ? 'pass' : 'fail', '报价头常驻按钮最多 +1', `${buttons} 个（改动前 2 个：加自选、交易规则）`)
+    const btn = h.page.locator('[data-ux-block="us-quote"] [data-ux-block="price-alert"] button').first()
+    if (!(await btn.count())) { h.record('fail', '报价头有“设告警”', '没有找到（挂载行在 G2 合入后加）'); return }
+    const startClicks = h.clicks
+    await h.click(btn, '点“设告警”')
+    const dialog = h.page.locator('dialog[open]').first()
+    await dialog.locator('[data-alert-part="us-session"]').first().waitFor({ timeout: 8000 }).catch(() => {})
+    const form = await dialog.evaluate((root) => ({
+      quote: root.querySelector('[data-alert-part="quote"]')?.textContent?.trim() ?? '',
+      session: root.querySelector('[data-alert-part="us-session"]')?.textContent?.trim() ?? '',
+      metrics: [...root.querySelectorAll('select')].flatMap((s) => [...s.options].map((o) => o.textContent.trim())).filter((t) => /价格|涨跌|RSI|PE/.test(t)),
+      presets: [...root.querySelectorAll('[data-alert-part="presets"] button')].map((b) => b.textContent.trim()),
+    })).catch(() => null)
+    if (!form) { h.record('fail', '设告警弹窗', '弹窗没有打开'); return }
+    h.record(/仅美股常规时段监控（北京 22:30–05:00，夏令时 21:30–04:00）/.test(form.session) ? 'pass' : 'fail', '常驻“仅美股常规时段监控”', form.session || '没有这一句')
+    h.record(form.metrics.join('、') === '价格、涨跌幅 (%)' ? 'pass' : 'fail', '美股只有价格、涨跌幅', form.metrics.join('、'))
+    h.record(form.quote ? 'pass' : 'fail', '弹窗顶部有现价', form.quote || '没有现价')
+    await h.shot('y8-dialog', { locator: dialog })
+    const preset = dialog.locator('[data-alert-part="presets"] button', { hasText: '−5%' }).first()
+    if (!(await preset.count())) { h.record('fail', '−5% 预设', `预设：${form.presets.join(' ') || '无（没取到现价）'}`); return }
+    await h.click(preset, '点 −5%')
+    if (!h.allowWrite) {
+      h.record('not-observed', '保存后规则表写“名称 代码”和“仅常规时段”', '只读模式不保存（UX_ALLOW_WRITE=1 时在临时容器里保存）')
+      h.record(h.clicks - startClicks + 1 <= 3 ? 'pass' : 'fail', '设告警 → −5% → 保存不超过 3 次点击', `${h.clicks - startClicks + 1} 次`)
+      return
+    }
+    await h.click(dialog.locator('button[type="submit"]').first(), '点“保存告警”')
+    h.record(h.clicks - startClicks <= 3 ? 'pass' : 'fail', '设告警 → −5% → 保存不超过 3 次点击', `${h.clicks - startClicks} 次`)
+    await h.page.waitForTimeout(1200)
+    const rules = (await h.apiJSON('/api/alerts')) ?? []
+    const rule = rules.find((r) => r.kind === 'us' && r.code === code)
+    h.record(rule && rule.op === 'lte' && rule.metric === 'price' ? 'pass' : 'fail', '规则已保存（下穿或达到）', rule ? `${rule.name} ${rule.code} 价格 ≤ ${rule.threshold}` : '没有找到这条规则')
+    const watch = await h.apiJSON('/api/alerts/us-watch')
+    const item = watch?.items?.[code]
+    h.record(item ? 'pass' : 'fail', '监控状态', item ? `${item.state}：${item.message}` : '没有状态')
+    h.record('not-observed', '常规时段内触发：推送里有美东和北京两个时间，点进美股页', '美股常规时段在北京时间夜里（冬令时 22:30–05:00），由 G7 夜间在主实例看；注入时钟的测试见 internal/job/alerts_us_test.go')
+  },
+})
