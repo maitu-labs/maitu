@@ -79,7 +79,7 @@ func init() {
 				case "", "auto":
 					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 					defer cancel()
-					return todayBriefPhaseAt(s.now(), s.tradingDayAt(ctx, s.now())), nil
+					return briefPhaseWithTrades(todayBriefPhaseAt(s.now(), s.tradingDayAt(ctx, s.now())), s.now(), s.home.market.Status().NoTrades), nil
 				case briefPhasePre, briefPhaseLive, briefPhasePost:
 					return v, nil
 				}
@@ -106,6 +106,16 @@ func todayBriefPhaseAt(now time.Time, tradingDay bool) string {
 		return briefPhaseLive
 	}
 	return briefPhasePost
+}
+
+// briefPhaseWithTrades：9:25–9:30 之间全市场扫描还没扫到今天的成交（noTrades）时仍按盘前写——
+// 快照还是上一交易日收盘，不能用盘中模板写成“现在涨多跌少……”。扫到集合竞价的成交后再换成盘中。
+func briefPhaseWithTrades(phase string, now time.Time, noTrades bool) string {
+	local := now.In(ds.Shanghai)
+	if phase == briefPhaseLive && noTrades && local.Hour()*60+local.Minute() < 9*60+30 {
+		return briefPhasePre
+	}
+	return phase
 }
 
 // tradingDayAt：周末不是交易日；交易日历读失败时按工作日处理。
@@ -839,6 +849,7 @@ func todayBriefDue(now time.Time) (key, phase string, ok bool) {
 // 先 Peek（不调模型），缓存里没有可沿用的 AI 版（Pending）才排队生成。每个时刻最多一次。
 func (s *Server) pregenTodayBrief(now time.Time) {
 	key, phase, ok := todayBriefDue(now)
+	phase = briefPhaseWithTrades(phase, now, s.home.market.Status().NoTrades)
 	if !ok || s.ai == nil || !s.ai.Status().EffectiveConfigured {
 		return
 	}

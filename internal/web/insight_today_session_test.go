@@ -26,6 +26,7 @@ func TestTodayBriefHolidayFollowsCalendar(t *testing.T) {
 	}{
 		{"交易日 08:28（快照停在周日）", at("2026-12-21", 8, 28), &job.HomeMarketSnapshot{AsOf: sunday, Day: "2026-12-20"}, true, briefPhasePre, false},
 		{"交易日 09:26（竞价撮合后）", at("2026-12-21", 9, 26), &job.HomeMarketSnapshot{AsOf: at("2026-12-21", 9, 26), Day: "2026-12-21"}, false, briefPhaseLive, false},
+		{"交易日 09:26（竞价撮合了、扫描还没扫到成交）", at("2026-12-21", 9, 26), &job.HomeMarketSnapshot{AsOf: at("2026-12-18", 15, 0), Day: "2026-12-18"}, true, briefPhasePre, false},
 		{"交易日 10:00", at("2026-12-21", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-21", 10, 0), Day: "2026-12-21"}, false, briefPhaseLive, false},
 		{"周六 10:00", at("2026-12-19", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-19", 10, 0), Day: "2026-12-19"}, false, briefPhasePost, true},
 		{"周六 10:00（扫描说还没有成交）", at("2026-12-19", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-19", 10, 0), Day: "2026-12-19"}, true, briefPhasePost, true},
@@ -33,7 +34,7 @@ func TestTodayBriefHolidayFollowsCalendar(t *testing.T) {
 	for _, c := range cases {
 		srv.now = func() time.Time { return c.now }
 		c.snap.Breadth = job.HomeBreadth{Up: 2000, Down: 1500, AmountSH: 1e11, AmountSZ: 1e11}
-		phase := todayBriefPhaseAt(c.now, srv.tradingDayAt(context.Background(), c.now))
+		phase := briefPhaseWithTrades(todayBriefPhaseAt(c.now, srv.tradingDayAt(context.Background(), c.now)), c.now, c.noTrades)
 		if phase != c.phase {
 			t.Fatalf("%s：时段 %s，应为 %s", c.name, phase, c.phase)
 		}
@@ -77,5 +78,30 @@ func TestTodayBriefAmountWarmup(t *testing.T) {
 		if !c.same && strings.Contains(todayBriefRule(todayBriefFacts(in)), "缩量") {
 			t.Fatalf("%02d:%02d：开盘头 5 分钟不写缩量", c.hh, c.mm)
 		}
+	}
+}
+
+// v7 W1：9:25 起速览按盘中写，但扫描还没扫到今天的成交时仍是盘前（不拿上一交易日收盘写“现在……”）；9:30 以后和其他时段不受影响。
+func TestBriefPhaseWithTrades(t *testing.T) {
+	for _, c := range []struct {
+		hh, mm   int
+		phase    string
+		noTrades bool
+		want     string
+	}{
+		{9, 25, briefPhaseLive, true, briefPhasePre},
+		{9, 29, briefPhaseLive, true, briefPhasePre},
+		{9, 26, briefPhaseLive, false, briefPhaseLive},
+		{9, 30, briefPhaseLive, true, briefPhaseLive},
+		{8, 28, briefPhasePre, true, briefPhasePre},
+		{16, 0, briefPhasePost, true, briefPhasePost},
+	} {
+		if got := briefPhaseWithTrades(c.phase, at("2026-12-21", c.hh, c.mm), c.noTrades); got != c.want {
+			t.Errorf("%02d:%02d %s noTrades=%v → %s，应为 %s", c.hh, c.mm, c.phase, c.noTrades, got, c.want)
+		}
+	}
+	in := todayBriefInput{Phase: briefPhaseWithTrades(briefPhaseLive, at("2026-12-21", 9, 26), true), HasMarket: true, NoTrades: true, Up: 2000, Down: 1500, AsOf: "2026-12-18 15:00"}
+	if text := todayBriefRule(todayBriefFacts(in)); strings.HasPrefix(text, "结论：现在") {
+		t.Fatalf("还没扫到今天的成交时不写“现在……”：\n%s", text)
 	}
 }
