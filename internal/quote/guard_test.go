@@ -135,3 +135,31 @@ func TestEngineGuardRejectsScaledQuote(t *testing.T) {
 		t.Fatalf("guard status: %+v", st)
 	}
 }
+
+// 所有源的价格都不合理：推一笔不带价格的“报价待核”占位（昨收用本地收盘），不合成分时与 K 线。
+func TestEngineGuardSuspectWhenAllSourcesBad(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	etf := Key{KindFund, "510300"}
+	h.engine.guard = newPriceGuard(func(_ context.Context, k Key) (float64, string, bool) { return 4.078, "2026-12-18", true })
+	bad := Quote{Kind: etf.Kind, Code: etf.Code, Price: 40.76, PreClose: 40.78, Volume: 1000}
+	h.tdx.board = map[Key]Quote{etf: bad}
+	h.tencent.board = map[Key]Quote{etf: bad}
+	h.engine.SetInterest([]Key{etf}, nil)
+	h.pollList()
+	qs := h.rec.quotes(h.rec.take())
+	if len(qs) != 1 {
+		t.Fatalf("want one suspect frame, got %+v", qs)
+	}
+	q := qs[0]
+	if !q.Suspect || q.Feed != "suspect" || q.Price != 0 || q.PreClose != 4.078 || len(q.Bids) != 0 {
+		t.Fatalf("suspect frame: %+v", q)
+	}
+	// 恢复正常后推回真实价格，Suspect 回到 false
+	h.tdx.board[etf] = Quote{Kind: etf.Kind, Code: etf.Code, Price: 4.076, PreClose: 4.078, Volume: 1200}
+	h.clock.set(sh("10:00:05"))
+	h.pollList()
+	qs = h.rec.quotes(h.rec.take())
+	if len(qs) != 1 || qs[0].Suspect || qs[0].Price != 4.076 || qs[0].Feed != "live" {
+		t.Fatalf("recovered frame: %+v", qs)
+	}
+}

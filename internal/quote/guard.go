@@ -92,12 +92,11 @@ func saneQuote(q Quote, ref float64) (bool, string) {
 	return true, ""
 }
 
-// filter 去掉价格不合理的快照（交给下一个源补），返回去掉的笔数。
-func (g *priceGuard) filter(src string, got map[Key]Quote, now time.Time) int {
+// filter 去掉价格不合理的快照（交给下一个源补），把去掉的证券与其参考收盘记进 rejected。
+func (g *priceGuard) filter(src string, got map[Key]Quote, now time.Time, rejected map[Key]float64) {
 	if g == nil || g.ref == nil {
-		return 0
+		return
 	}
-	bad := 0
 	for k, q := range got {
 		ref, ok := g.refClose(k, now)
 		if !ok {
@@ -105,11 +104,17 @@ func (g *priceGuard) filter(src string, got map[Key]Quote, now time.Time) int {
 		}
 		if fine, why := saneQuote(q, ref); !fine {
 			delete(got, k)
-			bad++
+			rejected[k] = ref
 			g.note(src, k, q, ref, why, now)
 		}
 	}
-	return bad
+}
+
+// suspectQuote 是所有源的价格都不合理时推给页面的占位快照：不带任何价格（页面不显示错价），
+// 昨收用本地收盘，Suspect 标记让页面写明“报价待核”。
+func suspectQuote(k Key, ref float64, now time.Time) Quote {
+	at := now.In(Shanghai)
+	return Quote{Kind: k.Kind, Code: k.Code, PreClose: ref, Date: at.Format("2006-01-02"), Time: at.Format("2006-01-02 15:04:05"), Suspect: true}
 }
 
 func (g *priceGuard) note(src string, k Key, q Quote, ref float64, why string, now time.Time) {

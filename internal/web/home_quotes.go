@@ -281,6 +281,9 @@ func (s *Server) engineKeyed(ctx context.Context, items []keyedQuote, now time.T
 	}
 	out := make(map[string]LiveQuote, len(got))
 	for k, q := range got {
+		if q.Suspect || !(q.Price > 0) {
+			continue // 报价待核（价格偏离本地收盘过大）：不拿它算市值、仓位与涨跌，调用方按收盘处理
+		}
 		out[byKey[k]] = liveQuoteFromEngine(q)
 	}
 	return out, nil
