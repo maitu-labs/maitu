@@ -107,7 +107,7 @@
   .qo-risk { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
   .qo-risk button { align-self: flex-start; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--accent); font-size: 12px; cursor: pointer; }
   .qo-risk button:disabled { color: var(--ink-3); cursor: not-allowed; }
-  .wchart { position: relative; display: flex; flex: 1; min-height: 150px; flex-direction: column; } /* v4 P9：报价头下多了“今天发生了什么”一行，矮屏下图表收缩而不是压到底部页签 */
+  .wchart { position: relative; display: flex; flex: 1; min-height: 240px; flex-direction: column; } /* v4 P9 矮屏下图表收缩；v7 K1：至少留 240px（图例 + 约 190px 的图 + 署名），再矮时中间主区滚动，不把 K 线压成一条（截图巡检 33） */
   .wchart-legend { display: flex; min-height: 26px; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 3px 12px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .wchart-legend i { display: inline-block; width: 12px; height: 2px; margin-right: 5px; vertical-align: middle; border-radius: 1px; }
   .wchart-legend b { color: var(--ink); font-family: var(--font-mono); font-weight: 500; }

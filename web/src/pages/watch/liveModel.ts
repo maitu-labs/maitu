@@ -139,8 +139,22 @@ export function mergeBars(history: LiveBar[], live: LiveBar[]): LiveBar[] {
   return [...byT.values()].sort((a, b) => a.t - b.t)
 }
 
-export type DailyRow = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null }
-export type PeriodBar = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null }
+/** a：成交额（元），数据源没给时缺省或为 null。pc：前收（与 c 同一复权口径），缺省表示没给，null 表示算不出。 */
+export type DailyRow = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null; a?: number | null; pc?: number | null }
+export type PeriodBar = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null; a?: number | null; pc?: number | null }
+
+/**
+ * 日线的前收列：第 i 天的前收 = 当天收盘 ÷（复权价当天 ÷ 复权价前一天）。复权价的比值是含分红送转的真实涨跌，
+ * 所以不复权口径下除权除息日的前收是除权后的昨收（和交易所、报价头一致），而不是上一根未除权的收盘。
+ * 复权口径（前复权、后复权）下等于上一根收盘。第一天、复权价缺失或不为正时为 null。
+ */
+export function prevCloseColumn(prices: readonly number[], adjusted: readonly (number | null | undefined)[]): (number | null)[] {
+  return prices.map((c, i) => {
+    const a = adjusted[i], b = i > 0 ? adjusted[i - 1] : null
+    if (i === 0 || a == null || b == null || !(a > 0) || !(b > 0) || !(c > 0)) return null
+    return c / (a / b)
+  })
+}
 
 /**
  * 哪几根只有收盘价（本地日线缺开高低与成交量）：图上照样画收盘价一横占位，图例不把收盘价冒充成开高低。
@@ -160,7 +174,7 @@ export function weekKey(date: string): string {
   return t.toISOString().slice(0, 10)
 }
 
-/** 日线合成周 K / 月 K：开取第一天、收取最后一天、高低取极值、量求和；标签用该周期最后一个交易日。 */
+/** 日线合成周 K / 月 K：开取第一天、收取最后一天、高低取极值、量与额求和、前收取第一天的前收；标签用该周期最后一个交易日。 */
 export function aggregateDaily(rows: DailyRow[], period: 'week' | 'month'): PeriodBar[] {
   const out: PeriodBar[] = []
   let key = ''
@@ -168,7 +182,10 @@ export function aggregateDaily(rows: DailyRow[], period: 'week' | 'month'): Peri
     const k = period === 'week' ? weekKey(r.date) : r.date.slice(0, 7)
     const cur = out[out.length - 1]
     if (!cur || k !== key) {
-      out.push({ date: r.date, o: r.o, h: r.h, l: r.l, c: r.c, v: r.v })
+      const bar: PeriodBar = { date: r.date, o: r.o, h: r.h, l: r.l, c: r.c, v: r.v }
+      if (r.a != null) bar.a = r.a
+      if (r.pc !== undefined) bar.pc = r.pc
+      out.push(bar)
       key = k
       continue
     }
@@ -178,6 +195,7 @@ export function aggregateDaily(rows: DailyRow[], period: 'week' | 'month'): Peri
     if (r.h !== null) cur.h = cur.h === null ? r.h : Math.max(cur.h, r.h)
     if (r.l !== null) cur.l = cur.l === null ? r.l : Math.min(cur.l, r.l)
     if (r.v !== null) cur.v = (cur.v ?? 0) + r.v
+    if (r.a != null) cur.a = (cur.a ?? 0) + r.a
   }
   return out
 }
@@ -186,12 +204,15 @@ export function aggregateDaily(rows: DailyRow[], period: 'week' | 'month'): Peri
  * 把当日实时日 K（来自 bar:…:1d 或报价）并入日线：日期比最后一根新就追加，同一天就覆盖。
  * ratio 是复权换算系数（前复权为 1；后复权为最后一根的后复权价 / 不复权价）。
  */
-export function withLiveDaily(rows: DailyRow[], live: { date: string; o: number; h: number; l: number; c: number; v: number } | null, ratio = 1): DailyRow[] {
+export function withLiveDaily(rows: DailyRow[], live: { date: string; o: number; h: number; l: number; c: number; v: number; a?: number; pc?: number } | null, ratio = 1): DailyRow[] {
   if (!live || !live.date || !(live.c > 0)) return rows
   const o = (live.o > 0 ? live.o : live.c) * ratio
   const h = Math.max(live.h > 0 ? live.h : live.c, live.o > 0 ? live.o : live.c, live.c) * ratio
   const l = Math.min(live.l > 0 ? live.l : live.c, live.o > 0 ? live.o : live.c, live.c) * ratio
   const row: DailyRow = { date: live.date, o, h, l, c: live.c * ratio, v: live.v }
+  if (live.a !== undefined && live.a > 0) row.a = live.a // 成交额是钱，不随复权换算
+  // 实时那根的前收用行情快照的昨收（除权日已是除权后的昨收，和报价头一致），按复权系数换算。
+  if (live.pc !== undefined) row.pc = live.pc > 0 ? live.pc * ratio : null
   const last = rows[rows.length - 1]
   if (!last || live.date > last.date) return [...rows, row]
   if (live.date === last.date) return [...rows.slice(0, -1), row]

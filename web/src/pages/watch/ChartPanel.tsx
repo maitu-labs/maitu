@@ -12,7 +12,7 @@ import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
 import { useBarFeed, useMinuteFeed } from './feeds'
 import {
-  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, mergeBars, withLiveDaily,
+  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, mergeBars, prevCloseColumn, withLiveDaily,
   type BarEvent, type DailyRow, type LiveBar,
 } from './liveModel'
 import { PERIODS, isDailyPeriod, isMinutePeriod, priceDigits, type WatchPeriod } from './watchModel'
@@ -163,7 +163,7 @@ function MinuteKlinePanel({ sec, period, technical }: { sec: Sec; period: '1m' |
     return withTechnicalIndicators({
       dates: bars.map((b) => b.label), times: bars.map((b) => b.t), tz: 28_800,
       close: bars.map((b) => b.c), open: bars.map((b) => b.o), high: bars.map((b) => b.h), low: bars.map((b) => b.l), volume: bars.map((b) => b.v),
-      title: `${MINUTE_LABEL[period]} K 线 · 当前这根实时`, digits: priceDigits(sec.kind),
+      title: `${MINUTE_LABEL[period]} K 线`, liveNote: '当前这根实时', digits: priceDigits(sec.kind), currency: sec.kind === 'index' ? undefined : '元',
     }, technical)
   }, [bars, technical, period, sec.kind, chartTheme])
   if (state === 'loading') return <Message>正在取 {MINUTE_LABEL[period]} K 线…</Message>
@@ -216,8 +216,8 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     if (!snap || !(snap.price > 0) || !snap.date) return null
     const lastDate = data.dates[data.dates.length - 1] ?? ''
     if (!(snap.date > lastDate || (snap.date === lastDate && snap.trading))) return null
-    if (barLive && barLive.label === snap.date) return { date: snap.date, o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume) }
-    return { date: snap.date, o: snap.open, h: snap.high, l: snap.low, c: snap.price, v: snap.volume }
+    if (barLive && barLive.label === snap.date) return { date: snap.date, o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume), a: snap.amount, pc: snap.preClose }
+    return { date: snap.date, o: snap.open, h: snap.high, l: snap.low, c: snap.price, v: snap.volume, a: snap.amount, pc: snap.preClose }
   }, [snap, barLive, data.dates])
   const kline = useMemo<KlineData | null>(() => {
     void chartTheme
@@ -226,7 +226,9 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     const hasK = !!data.high
     const scale = (xs: (number | null)[] | undefined) => (hasK && xs ? xs.map((x, i) => (x === null ? null : (x * prices[i]) / data.close[i])) : null)
     const o = scale(data.open), h = scale(data.high), l = scale(data.low)
-    let rows: DailyRow[] = data.dates.map((date, i) => ({ date, o: o?.[i] ?? null, h: h?.[i] ?? null, l: l?.[i] ?? null, c: prices[i], v: hasK ? data.volume?.[i] ?? null : null }))
+    // 前收按复权因子折算（不复权口径下除权除息日不会算出不存在的跌幅）；场外基金的累计净值不是乘法复权，不给，退回上一根收盘。
+    const pcs = data.kind === 'ofund' ? null : prevCloseColumn(prices, data.adjusted)
+    let rows: DailyRow[] = data.dates.map((date, i) => ({ date, o: o?.[i] ?? null, h: h?.[i] ?? null, l: l?.[i] ?? null, c: prices[i], v: hasK ? data.volume?.[i] ?? null : null, a: data.amount?.[i] ?? null, ...(pcs ? { pc: pcs[i] } : {}) }))
     const n = data.close.length
     const ratio = mode === 'hfq' && n > 0 && data.close[n - 1] > 0 ? prices[n - 1] / data.close[n - 1] : 1
     if (live && data.kind !== 'ofund') rows = withLiveDaily(rows, live, ratio)
@@ -260,8 +262,10 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     const base = {
       dates: rows.map((r) => r.date), close: rows.map((r) => r.c),
       open: ohlc ? rows.map((r) => r.o ?? r.c) : null, high: ohlc ? rows.map((r) => r.h ?? r.c) : null, low: ohlc ? rows.map((r) => r.l ?? r.c) : null,
-      volume: ohlc ? rows.map((r) => r.v) : null, closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
-      title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）${live ? ' · 当前这根实时' : ''}`, digits: priceDigits(data.kind),
+      volume: ohlc ? rows.map((r) => r.v) : null, amount: data.kind !== 'index' && rows.some((r) => r.a != null) ? rows.map((r) => r.a ?? null) : null,
+      prevClose: pcs ? rows.map((r) => r.pc ?? null) : null,
+      currency: data.kind === 'index' ? undefined : '元', closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
+      title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）`, liveNote: live && data.kind !== 'index' ? '当前这根实时' : undefined, digits: priceDigits(data.kind),
       priceLevels: period === '1d' && mode !== 'hfq' && levels?.length ? levels : undefined,
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical, period === '1d' ? benchmark : undefined)
