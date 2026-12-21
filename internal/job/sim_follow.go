@@ -210,10 +210,10 @@ func ResolveStrategy(ctx context.Context, st *store.Store, key string, now time.
 	return def, nil
 }
 
-// strategyCheckStatus 读当前版本的体检结论（strategy_stat.check_json，W4a 写入）。温度计和多因子不做体检（附录 C：unsupported 不拦自动模拟）；
-// 用了外部插件的条件择时也不能体检，按“未体检”处理。
+// strategyCheckStatus 读当前版本的体检结论（strategy_stat.check_json，W4a 写入）。温度计不做体检（附录 C：unsupported 不拦自动模拟）；
+// 用了外部插件的条件择时也不能体检，按“未体检”处理。v7-W5b：多因子有了 3 项体检（随策略库卡片摘要在后台算），和规则策略一样读结论。
 func strategyCheckStatus(ctx context.Context, st *store.Store, def StrategyDef) (string, error) {
-	if def.Kind == registry.KindThermo || def.Kind == registry.KindMultiFactor {
+	if def.Kind == registry.KindThermo {
 		return CheckUnsupported, nil
 	}
 	stats, err := st.StrategyStats(ctx, []string{def.Key})
@@ -242,12 +242,16 @@ func AutoSimBlock(def StrategyDef) string {
 	switch {
 	case def.Source == registry.SourceAI:
 		return "AI 生成的策略（含它的副本）在 v6 只开放“只记录”和“提案审批”"
-	case def.Kind == registry.KindThermo || def.Kind == registry.KindMultiFactor:
+	case def.Kind == registry.KindThermo:
 		return ""
 	case def.Check == CheckFail:
 		return "这条策略体检未通过，不能无人值守地自动下单"
 	case def.Check == CheckPass || def.Check == CheckCaution:
 		return ""
+	}
+	if def.Kind == registry.KindMultiFactor {
+		// v7-W5b：多因子体检随策略库卡片在后台算（要跑两次全市场回测），没有“重新体检”按钮。
+		return "这条多因子方案的当前版本还没有体检结果，打开策略库等它算完（约几分钟）"
 	}
 	return "这条策略的当前版本还没有体检，请先在策略页做一次体检"
 }
