@@ -40,7 +40,7 @@ function USIntradayChart({ code, period, quote, trading, technical, palette }: C
     return withTechnicalIndicators({
       dates: bars.map((b) => bjEtLabel(b.t)), times: bars.map((b) => Math.floor(b.t / 1000)), tz: 28_800,
       open: bars.map((b) => b.o), high: bars.map((b) => b.h), low: bars.map((b) => b.l), close: bars.map((b) => b.c), volume: bars.map((b) => b.v),
-      title: period === '1m' ? `1 分钟 K 线（美东 ${res?.date ?? ''}）${trading ? ' · 盘中更新' : ''}` : '5 分钟 K 线（最近 5 个交易日）', digits: usDigits(last),
+      title: period === '1m' ? `1 分钟 K 线（美东 ${res?.date ?? ''}）` : '5 分钟 K 线（最近 5 个交易日）', liveNote: period === '1m' && trading ? '盘中更新' : undefined, digits: usDigits(last), currency: '美元',
       // 1 分钟线只有当天一个常规时段（最多 390 根），整段显示，不按默认的最近 250 根截掉开盘后的部分。
       initialBars: period === '1m' ? bars.length : undefined,
     }, technical, undefined, palette)
@@ -67,7 +67,7 @@ function USDailyChart({ code, quote, technical, palette }: ChartProps) {
     const last = rows.close[rows.close.length - 1]
     return withTechnicalIndicators({
       dates: rows.dates, open: rows.open, high: rows.high, low: rows.low, close: rows.close, volume: rows.volume,
-      title: '日 K（按拆股前复权）', digits: usDigits(last),
+      title: '日 K（按拆股前复权）', digits: usDigits(last), currency: '美元',
     }, technical, undefined, palette)
   }, [rows, technical, palette])
   if (error) return <Message>日线暂时取不到：{error}</Message>

@@ -539,7 +539,8 @@ function CNWatchPage() {
 
   return (
     <div ref={hostRef} className="wterm-host" data-ux-block="watch">
-      <TerminalLayout storageKey="watch" leftLabel="自选列表" rightLabel={sec?.kind === 'index' ? '成分涨跌' : '买卖明细'} bottomLabel="个股资料"
+      {/* 主区至少 520px：报价头、今天发生了什么、周期栏约占 330px，展开下方面板时 K 线仍留约 190px 以上（截图巡检 33：曾被压到约 90px）。 */}
+      <TerminalLayout storageKey="watch" mainMin={520} leftLabel="自选列表" rightLabel={sec?.kind === 'index' ? '成分涨跌' : '买卖明细'} bottomLabel="个股资料"
         left={<WatchList groups={groups} cat={cat} onCat={pickCat} current={sec} onOpen={openItem} flags={flags} funds={funds}
           watchedReady={watched !== null} holdOff={sim.status === 'off'}
           onWatchAdded={(added) => setWatched((prev) => [...added.map(({ kind, code, name: n }) => ({ kind, code, name: n })), ...(prev ?? [])])} />}
