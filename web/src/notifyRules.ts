@@ -175,6 +175,24 @@ export function planNotify(limiter: NotifyLimiter, item: NotifyItem, now: number
 /** 页面加载时恢复的时间窗：最近 2 小时内、还未读、达到阈值、且在本浏览器没弹过的资讯。 */
 export const RESTORE_WINDOW_MS = 2 * 3600_000
 
+/**
+ * 打开页面时恢复哪些资讯（v7 N1 复查）：最近 2 小时内、达到阈值、本浏览器没弹过的未读资讯，与我相关优先，其次级别高、时间新。
+ * 只单独弹最该看的 1 条（pop），其余记进消息中心（rest）。
+ * seen 为 null 表示这个浏览器还没有任何“弹过”的记录（全新环境、清过站点数据）：不弹旧资讯，全部只记进消息中心——
+ * 新环境不知道你在别处看过什么，一打开就弹两小时前的消息只是噪声（巡检在全新浏览器里每次刷新都看到 09:33 的紧急资讯重弹）。
+ */
+export function planRestore<T extends NotifyItem & { ts: number; firstSeen?: number }>(
+  items: readonly T[], seen: ReadonlySet<string> | null, now: number, allows: (item: T) => boolean,
+): { pop: T | null; rest: T[] } {
+  const since = now - RESTORE_WINDOW_MS
+  const pending = items
+    .filter(item => (item.firstSeen || item.ts) >= since && !seen?.has(clusterKey(item)) && allows(item))
+    .sort((a, b) => Number(Boolean(b.mine)) - Number(Boolean(a.mine)) || b.importance - a.importance || b.ts - a.ts)
+  if (seen === null) return { pop: null, rest: pending }
+  const [pop = null, ...rest] = pending
+  return { pop, rest }
+}
+
 /** 本浏览器已弹过或已点掉的事件（localStorage，最多保留 300 个）。 */
 export function rememberSeen(list: string[], key: string, cap = 300): string[] {
   const next = list.filter(value => value !== key)

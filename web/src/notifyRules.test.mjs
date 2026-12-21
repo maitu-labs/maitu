@@ -217,3 +217,27 @@ test('home page shows a compact top-right notice instead of only the bell', asyn
   assert.match(css, /\.notify-bar \{[^}]*height: 34px;/)
   assert.match(css, /animation: notify-bar-timer 3s linear forwards;/)
 })
+
+// v7 N1 复查：全新浏览器环境里刷新页面不再把两小时前的旧资讯重新弹一遍。
+test('planRestore: pops the best unseen item; a browser with no record pops nothing and only files them', async () => {
+  const { planRestore, RESTORE_WINDOW_MS } = await import('./notifyRules.ts')
+  const now = 10_000_000
+  const items = [
+    { id: 'a', importance: 2, category: 'macro', ts: now - 60_000 },
+    { id: 'b', importance: 3, category: 'macro', ts: now - 120_000 },
+    { id: 'm', importance: 1, category: 'macro', ts: now - 300_000, mine: true },
+    { id: 'old', importance: 3, category: 'macro', ts: now - RESTORE_WINDOW_MS - 1 },
+    { id: 'seen', importance: 3, category: 'macro', ts: now - 1000 },
+  ]
+  const all = () => true
+  let r = planRestore(items, new Set(['seen']), now, all)
+  assert.equal(r.pop.id, 'm', '与我相关优先')
+  assert.deepEqual(r.rest.map(i => i.id), ['b', 'a'], '其次级别高、时间新；超出 2 小时和弹过的不算')
+  r = planRestore(items, null, now, all)
+  assert.equal(r.pop, null, '本浏览器没有任何弹过记录：不弹旧资讯')
+  assert.deepEqual(r.rest.map(i => i.id), ['m', 'seen', 'b', 'a'])
+  assert.deepEqual(planRestore(items, new Set(), now, item => item.id === 'a'), { pop: items[0], rest: [] })
+  const { readFileSync } = await import('node:fs')
+  const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(center, /if \(first\) \{ remember\(clusterKey\(first\)\); deliver\(first, \{ restore: true \}\) \}/, '恢复弹出的那一条立即记为弹过')
+})

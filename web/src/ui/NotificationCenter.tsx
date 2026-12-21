@@ -13,7 +13,7 @@ import {
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
 import {
-  RESTORE_WINDOW_MS, foldAfterOpen, revealOnPush, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
+  foldAfterOpen, planRestore, revealOnPush, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
   pickExpanded, planNotify, rememberSeen, sourceCount, toastSticky,
 } from '../notifyRules'
 import { NOTIFY_BAR_MS } from '../topBarModel'
@@ -30,7 +30,8 @@ import './shell.css'
  * - v7 N1：打开“系统通知”后，同一套分类分级与免打扰过滤通过的资讯，另由主标签页用浏览器系统通知弹出（默认只在没有本站标签页在前台时），
  *   打开页面时恢复的旧资讯不弹系统通知；多标签页去重见 systemNotify.ts；
  * - 点击：有关联证券去看盘页该股票，否则打开资讯页这一条，并标为已读；
- * - 打开页面时，只弹最近 2 小时内最该看的 1 条未读（与我相关优先）；其余记进消息中心，不再出“最近 2 小时还有 N 条未读”的汇总条。
+ * - 打开页面时，只弹最近 2 小时内最该看的 1 条未读（与我相关优先，弹出即记为弹过）；其余记进消息中心，不再出“最近 2 小时还有 N 条未读”的汇总条；
+ *   本浏览器第一次打开（没有任何弹过记录）时不弹旧资讯，只记进消息中心。
  */
 
 type Toast = {
@@ -216,17 +217,14 @@ export function NotificationCenter() {
     ]).then(([mine, important]) => {
       const byKey = new Map<string, NewsItem>()
       for (const item of [...mine, ...important]) if (!byKey.has(clusterKey(item))) byKey.set(clusterKey(item), item)
-      const items = [...byKey.values()]
-      const seen = new Set(readSeen())
-      const since = Date.now() - RESTORE_WINDOW_MS
-      const pending = items
-        .filter(item => (item.firstSeen || item.ts) >= since && !seen.has(clusterKey(item)) && notifyAllows(notifyRef.current, item))
-        // 与我相关优先，其次紧急、重要，再按时间。
-        .sort((a, b) => Number(Boolean(b.mine)) - Number(Boolean(a.mine)) || b.importance - a.importance || b.ts - a.ts)
+      // 本浏览器第一次打开（没有任何“弹过”记录）时不弹旧资讯，只记进消息中心（planRestore）。
+      const seen = readStorageJSON(SEEN_KEY) === null ? null : new Set(readSeen())
+      const { pop: first, rest } = planRestore([...byKey.values()], seen, Date.now(), item => notifyAllows(notifyRef.current, item))
       // 打开页面时只单独弹最该看的 1 条；其余记进消息中心（资讯标签里的“打开时的未读汇总”），不再弹“最近 2 小时还有 N 条未读”的横幅。
       // 其余这些记为“弹过”：刷新后不再弹，仍是未读（消息中心角标与资讯页里有）。
-      const [first, ...rest] = pending
-      if (first) deliver(first, { restore: true })
+      // 弹出的这一条也立即记为“弹过”（紧急的不再等 3 秒收起时才记）：刷新、或页面在后台时打开，都不会再弹一遍。
+      if (seen === null) writeStorageJSON(SEEN_KEY, readSeen()) // 记下“这个浏览器打开过”，下次按正常规则恢复
+      if (first) { remember(clusterKey(first)); deliver(first, { restore: true }) }
       if (rest.length) {
         for (const item of rest) { limiter.current.popped.add(clusterKey(item)); remember(clusterKey(item)) }
         addHistory({ key: `restore-${Date.now()}`, at: Date.now(), merged: rest, kind: 'restore' })
