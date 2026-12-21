@@ -11,7 +11,7 @@ import { Info } from 'lucide-react'
 import { HoverTip } from '../ui/Term'
 import { sessionSlots, symmetricSpan, type MinutePoint } from '../pages/watch/liveModel'
 import { axisLabels } from '../kline/hoverOverlay'
-import { infoBoxSide, timeShareRows } from '../kline/hoverBar'
+import { infoBoxSide, timeShareRows, volText } from '../kline/hoverBar'
 import { HoverInfoBox } from '../kline/HoverInfoBox'
 import { levelEdges } from '../kline/levelEdges'
 import type { KlinePriceLevel } from '../kline/kline'
@@ -35,9 +35,20 @@ type Props = {
    * 用于“正在走的那一分钟写快照时刻”“开盘前写 09:25 撮合”（见 pages/watch/liveModel 的 liveSlotLabel）。
    */
   slotLabel?: (slotEnd: number) => string | null
+  /**
+   * 交易时段：每天的分钟槽（Unix 秒，UTC）与显示时区偏移（秒）。不传为 A 股 240 个分钟槽、北京时间；
+   * 加密日 K 双击弹出的当天走势传 UTC 日 1440 个分钟槽（见 charts/dayMinuteModel）。
+   */
+  session?: TsSession
+  /** 成交量的显示口径：柱高与读数 = vol × scale，单位 unit，图例写 label。不传为“量 … 手”（vol 为股）。 */
+  volume?: TsVolume
 }
 
-const TZ = 8 * 3600
+export type TsSession = { slots: (date: string) => number[]; tz: number }
+export type TsVolume = { scale: number; unit: string; label: string }
+
+const CN_SESSION: TsSession = { slots: sessionSlots, tz: 8 * 3600 }
+const CN_VOLUME: TsVolume = { scale: 0.01, unit: '手', label: '量' }
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 const pctText = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}%`
 
@@ -45,14 +56,14 @@ type Slot = { time: UTCTimestamp; p?: MinutePoint; prev: number }
 type Legend = { label: string; price?: number; avg?: number; vol?: number; pct?: number }
 
 /** 把若干天的分时展开成全部分钟槽（没有数据的槽为空白点）；prev 是上一分钟价格（量柱红绿用）。 */
-function buildSlots(days: TsDay[]): Slot[] {
+function buildSlots(days: TsDay[], session: TsSession): Slot[] {
   const out: Slot[] = []
   for (const day of days) {
     const byI = new Map(day.points.map((p) => [p.i, p]))
     let prev = day.preClose
-    for (const [i, t] of sessionSlots(day.date).entries()) {
+    for (const [i, t] of session.slots(day.date).entries()) {
       const p = byI.get(i)
-      out.push({ time: (t + TZ) as UTCTimestamp, p: p && p.price > 0 ? p : undefined, prev })
+      out.push({ time: (t + session.tz) as UTCTimestamp, p: p && p.price > 0 ? p : undefined, prev })
       if (p && p.price > 0) prev = p.price
     }
   }
@@ -61,7 +72,9 @@ function buildSlots(days: TsDay[]): Slot[] {
 
 const sig = (s: Slot) => (s.p ? `${s.p.price}|${s.p.avg}|${s.p.vol}|${s.prev}` : '')
 
-export default function TimeShareChart({ days, basePreClose, digits, avgNote, className = '', levels, slotLabel }: Props) {
+export default function TimeShareChart({ days, basePreClose, digits, avgNote, className = '', levels, slotLabel, session = CN_SESSION, volume = CN_VOLUME }: Props) {
+  const tzRef = useRef(session.tz)
+  tzRef.current = session.tz
   const box = useRef<HTMLDivElement>(null)
   const { theme } = useTheme()
   const chartRef = useRef<IChartApi | null>(null)
@@ -88,7 +101,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
     if (i < 0) for (let k = slots.length - 1; k >= 0; k--) if (slots[k].p) { i = k; break }
     const s = slots[i]
     if (!s) return null
-    const custom = slotLabelRef.current?.((s.time as number) - TZ)
+    const custom = slotLabelRef.current?.((s.time as number) - tzRef.current)
     const label = custom ? (days.length > 1 ? `${new Date((s.time as number) * 1000).toISOString().slice(5, 10)} ${custom}` : custom)
       : new Date((s.time as number) * 1000).toISOString().slice(days.length > 1 ? 5 : 11, 16).replace('T', ' ')
     if (!s.p) return { label }
@@ -119,7 +132,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       // v7-W7：开盘前的竞价点、正在走的那一分钟按 slotLabel 写（不出现还没到的“09:31”“10:04”）。
       localization: { locale: 'zh-CN', timeFormatter: (t: unknown) => {
         if (typeof t !== 'number') return String(t)
-        const custom = slotLabelRef.current?.(t - TZ)
+        const custom = slotLabelRef.current?.(t - tzRef.current)
         const iso = new Date(t * 1000).toISOString()
         if (custom) return multiDayRef.current ? `${iso.slice(5, 10)} ${custom}` : custom
         return iso.slice(multiDayRef.current ? 5 : 11, 16).replace('T', ' ')
@@ -192,7 +205,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
   useEffect(() => {
     const price = priceRef.current, avg = avgRef.current, pct = pctRef.current, vol = volRef.current
     if (!price || !avg || !pct || !vol) return
-    const slots = buildSlots(days)
+    const slots = buildSlots(days, session)
     slotsRef.current = slots
     baseRef.current = basePreClose
     spanRef.current = symmetricSpan(days.flatMap((d) => d.points), basePreClose)
@@ -202,7 +215,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
           price: { time: s.time, value: s.p.price },
           avg: s.p.avg > 0 ? { time: s.time, value: s.p.avg } : { time: s.time },
           pct: basePreClose > 0 ? { time: s.time, value: (s.p.price / basePreClose - 1) * 100 } : { time: s.time },
-          vol: { time: s.time, value: s.p.vol / 100, color: s.p.price > s.prev ? up : s.p.price < s.prev ? down : flat },
+          vol: { time: s.time, value: s.p.vol * volume.scale, color: s.p.price > s.prev ? up : s.p.price < s.prev ? down : flat },
         }
       : { price: { time: s.time }, avg: { time: s.time }, pct: { time: s.time }, vol: { time: s.time } }
     const key = `${days.map((d) => d.date).join(',')}|${basePreClose}|${theme}`
@@ -245,7 +258,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       ? price.createPriceLine({ price: basePreClose, color: css('--ink-3'), lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: days.length > 1 ? '基准' : '昨收' })
       : null
     setLegend(legendRef.current(hoverRef.current))
-  }, [days, basePreClose, theme, digits])
+  }, [days, basePreClose, theme, digits, session, volume])
 
   // v7-W7：快照时刻变了（正在走的那一分钟的显示时刻跟着变）时刷新图例。
   useEffect(() => { setLegend(legendRef.current(hoverRef.current)) }, [slotLabel])
@@ -278,7 +291,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
         {legend?.pct !== undefined && <span className={legend.pct > 0 ? 'up' : legend.pct < 0 ? 'down' : ''}>{pctText(legend.pct)}</span>}
         {legend?.avg !== undefined && <span><i style={{ background: 'var(--avg-line)' }} />均价 <b>{legend.avg.toFixed(digits)}</b></span>}
         {base > 0 && <span><i style={{ background: 'var(--ink-3)' }} />{days.length > 1 ? '基准' : '昨收'} <b>{base.toFixed(digits)}</b></span>}
-        {legend?.vol !== undefined && <span>量 <b>{Math.round(legend.vol / 100).toLocaleString('zh-CN')}</b> 手</span>}
+        {legend?.vol !== undefined && <span>{volume.label} <b>{volText(legend.vol * volume.scale)}</b> {volume.unit}</span>}
         {/* v5 W11（方案 4.5）：右轴口径收进 ⓘ（L1，悬停或键盘聚焦显示）；估算类提示（快照合成、均价估算）属于常驻白名单，仍写在图例里。 */}
         {avgNote && <span className="note">{avgNote}</span>}
         <HoverTip tip={`右轴是相对${days.length > 1 ? '第一天昨收' : '昨收'}的涨跌幅；左轴是价格，虚线是${days.length > 1 ? '基准' : '昨收'}价。`} className="no-underline text-[var(--ink-3)]">
@@ -289,7 +302,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
         <div ref={box} className="canvas" role="img" aria-label="分时图：价格线、均价线、昨收虚线与成交量，悬停查看明细" />
         {boxOn && hover && legend?.price !== undefined && (
           <HoverInfoBox side={hover.side} compact={hover.compact} leftInset={hover.leftW} rightInset={hover.rightW} title={legend.label} up={css('--cn-up')} down={css('--cn-down')}
-            rows={timeShareRows({ price: legend.price, avg: legend.avg, vol: legend.vol, base }, digits)}
+            rows={timeShareRows({ price: legend.price, avg: legend.avg, vol: legend.vol, base }, digits, volume === CN_VOLUME ? undefined : volume)}
             note={`涨跌相对${days.length > 1 ? '第一天昨收' : '昨收'}`} />
         )}
       </div>

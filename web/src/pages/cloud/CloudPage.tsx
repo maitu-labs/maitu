@@ -10,6 +10,7 @@ import { useToast } from '../../ui/Feedback'
 import { HelpDrawer } from '../../ui/HelpDrawer'
 import { HelpTip } from '../../ui/HelpTip'
 import { EmptyState, ErrorState, InsufficientState, Spinner } from '../../ui/StateViews'
+import { focusOwnsActivation, terminalKeyBlocked } from '../../ui/terminalKeys'
 import { CloudMap } from './CloudMap'
 import { CloudSidebar } from './CloudSidebar'
 import { CloudTooltip, preloadKlineRenderer } from './CloudTooltip'
@@ -36,10 +37,6 @@ const readScope = (): CloudScopeKey => {
 const readSize = (): CloudSizeKey => {
   const v = readStorage(SIZE_KEY) as CloudSizeKey | null
   return v && SIZE_ORDER.includes(v) ? v : 'mv'
-}
-
-function isEditable(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]') !== null)
 }
 
 export function watchHref(code: string): string {
@@ -69,6 +66,7 @@ export default function CloudPage() {
   const [pageHelp, setPageHelp] = useState(false)
   const hoverTimer = useRef(0)
   const tipBox = useRef<HTMLDivElement>(null)
+  const pageRef = useRef<HTMLDivElement>(null)
   const mouse = useRef({ x: 0, y: 0 })
   const searchInput = useRef<HTMLInputElement>(null)
 
@@ -212,10 +210,13 @@ export default function CloudPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented) return
-      if (isEditable(e.target)) return
+      const target = e.target instanceof Element ? e.target : null
+      // 守卫与看盘、美股、加密同一条（ui/terminalKeys）：焦点在输入框、对话框等处不抢键。
+      if (terminalKeyBlocked(target)) return
       if (document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"]')) return
-      // 焦点在按钮、链接、展开项上时，空格与回车留给它们自己（键盘用户点左栏范围、表格视图）。
-      if ((e.key === ' ' || e.key === 'Enter') && e.target instanceof HTMLElement && e.target.closest('button, a, summary')) return
+      // 焦点在本页的按钮、链接、展开项上时，空格与回车留给它们自己（键盘用户点左栏范围、表格视图、浮窗按钮）；
+      // 顶栏导航链接不算（v7：从别的页点导航进来后焦点停在“云图”链接上，空格照样固定浮窗）。
+      if (focusOwnsActivation(e.key, target, pageRef.current)) return
       const state: KeyState = { pinned, sort, size, scope, zoom, searching }
       const res = cloudKey(state, { key: e.key, shift: e.shiftKey, hasTarget: !!tip, available: availableScopes })
       if (!res) return
@@ -255,7 +256,7 @@ export default function CloudPage() {
 
   const title = zoomGroup ? headText(zoomGroup, true) : data?.scopes?.find((s) => s.key === scope)?.name ?? 'A股全图'
   return (
-    <div className="page cloud-page" data-ux-block="cloud" data-letter-hotkeys>
+    <div ref={pageRef} className="page cloud-page" data-ux-block="cloud" data-letter-hotkeys>
       <CloudSidebar data={data} decoded={decoded} scope={scope} size={size} indexPct={indexPct}
         onScope={changeScope} onSize={setSize} onZoom={(g) => setZoom(g)} />
 
