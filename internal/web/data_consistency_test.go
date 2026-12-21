@@ -82,25 +82,52 @@ func TestCNIntradayProbeSkipsTheTradingDay(t *testing.T) {
 }
 
 func TestAmountDomain(t *testing.T) {
-	if d := amountDomain(nil, 0, 0); d.Status != job.HealthIdle {
+	if d := amountDomain(nil, amountDaily{}); d.Status != job.HealthIdle {
 		t.Fatalf("还没有扫描：%+v", d)
 	}
 	ok := homeAmount{Today: 1.35e12, DataDay: "2026-12-18", PrevDay: "2026-12-17", PrevTotal: 1.2e12, Final: true}
-	if d := amountDomain(&ok, 1.21e12, 1.34e12); d.Status != job.HealthOK || !strings.Contains(d.Detail, "2026-12-18 全天较 2026-12-17 全天 +12.5%") {
+	if d := amountDomain(&ok, amountDaily{Prev: 1.21e12, Data: 1.34e12}); d.Status != job.HealthOK || !strings.Contains(d.Detail, "2026-12-18 全天较 2026-12-17 全天 +12.5%") {
 		t.Fatalf("周五全天较周四全天：%+v", d)
 	}
 	// 主实例 12-19 的情形：基准日就是数据日自己。
 	self := homeAmount{Today: 1.3465e12, DataDay: "2026-12-18", PrevDay: "2026-12-18", PrevTotal: 1.3465e12, Final: true}
-	if d := amountDomain(&self, 0, 0); d.Status != job.HealthSuspect || !strings.Contains(d.Detail, "在和自己比") {
+	if d := amountDomain(&self, amountDaily{}); d.Status != job.HealthSuspect || !strings.Contains(d.Detail, "在和自己比") || d.Recover == "" {
 		t.Fatalf("和自己比要标出来：%+v", d)
 	}
 	// 同一天两个来源差 10%。
-	if d := amountDomain(&ok, 0, 1.2e12); d.Status != job.HealthSuspect || !strings.Contains(d.Detail, "全市场扫描 13500 亿、本地日线 12000 亿") {
+	if d := amountDomain(&ok, amountDaily{Data: 1.2e12, DataRows: 5300, BasisRows: 5310}); d.Status != job.HealthSuspect || !strings.Contains(d.Detail, "全市场扫描 13500 亿、本地日线 12000 亿") || !strings.Contains(d.Recover, "多源核对") {
 		t.Fatalf("扫描与日线对不上：%+v", d)
 	}
 	live := homeAmount{Today: 1e12, DataDay: "2026-12-21", PrevDay: "2026-12-18", PrevTotal: 1.35e12, PrevSame: 0.9e12, Comparable: true}
-	if d := amountDomain(&live, 0, 0); d.Status != job.HealthOK || !strings.Contains(d.Detail, "同一时刻 +11.1%") {
+	if d := amountDomain(&live, amountDaily{}); d.Status != job.HealthOK || !strings.Contains(d.Detail, "同一时刻 +11.1%") {
 		t.Fatalf("盘中同一时刻：%+v", d)
+	}
+	// v7 W1：主实例 12-21 17:17 的情形——收盘后、例行同步（17:30）之前，本地日线里 12-21 只有极速同步写进去的几十只（125 亿），
+	// 不拿它和全市场扫描的全天比，写“等同步完再核对”，状态正常。
+	mon := homeAmount{Today: 1.3597e12, DataDay: "2026-12-21", PrevDay: "2026-12-18", PrevTotal: 1.29e12, Final: true}
+	partial := amountDaily{Data: 1.25e10, DataRows: 41, BasisRows: 5310}
+	if d := amountDomain(&mon, partial); d.Status != job.HealthOK || !strings.Contains(d.Detail, "本地日线 2026-12-21 还没同步完（41 只，上一交易日 5310 只）") || strings.Contains(d.Detail, "10758") {
+		t.Fatalf("日线还没同步齐时不比：%+v", d)
+	}
+	// 同步齐了（行数到上一交易日的 95%）再比：真对不上才报可疑，并写清什么时候自动恢复、去哪儿核对。
+	if d := amountDomain(&mon, amountDaily{Data: 1.36e12, DataRows: 5300, BasisRows: 5310}); d.Status != job.HealthOK || strings.Contains(d.Detail, "还没同步完") {
+		t.Fatalf("同步齐了、两边一致：%+v", d)
+	}
+	if d := amountDomain(&mon, amountDaily{Data: 1.1e12, DataRows: 5300, BasisRows: 5310}); d.Status != job.HealthSuspect || d.Recover == "" {
+		t.Fatalf("同步齐了还差 20%%：%+v", d)
+	}
+	// 上一交易日的分钟曲线与日线对不上：不能一键修，写清楚下一个交易日自动消失。
+	if d := amountDomain(&ok, amountDaily{Prev: 1.0e12}); d.Status != job.HealthSuspect || !strings.Contains(d.Recover, "下一个交易日") {
+		t.Fatalf("分钟曲线对不上：%+v", d)
+	}
+	// 齐不齐：到上一交易日行数的 95%；上一交易日也没有时按在市只数下限。
+	for _, c := range []struct {
+		in   amountDaily
+		want bool
+	}{{amountDaily{DataRows: 5045, BasisRows: 5310}, true}, {amountDaily{DataRows: 5040, BasisRows: 5310}, false}, {amountDaily{DataRows: 4100}, true}, {amountDaily{DataRows: 41}, false}} {
+		if got := amountDailyComplete(c.in); got != c.want {
+			t.Errorf("%+v → %v，应为 %v", c.in, got, c.want)
+		}
 	}
 }
 
