@@ -846,10 +846,10 @@ export type MinuteResp = {
 
 /** 日 K 双击弹出的历史某一天分时（GET /api/securities/{kind}/{code}/minute-day、/api/crypto/minute-day）。 */
 export type MinuteDayResp = {
-  market: 'cn' | 'crypto'
+  market: 'cn' | 'crypto' | 'us'
   kind?: string
   code: string
-  /** YYYY-MM-DD：A 股为北京时间交易日，加密为 UTC 日期 */
+  /** YYYY-MM-DD：A 股为北京时间交易日，加密为 UTC 日期，美股为美东日期 */
   date: string
   available: boolean
   /** available 为 false 时的白话原因（停牌、非交易日、超出可回溯范围等） */
@@ -859,8 +859,12 @@ export type MinuteDayResp = {
   live?: boolean
   cached?: boolean
   source?: string
-  /** cn：A 股 240 个分钟槽；utc24：加密 UTC 日 1440 个分钟槽 */
-  session: 'cn' | 'utc24'
+  /** cn：A 股 240 个分钟槽；utc24：加密 UTC 日 1440 个分钟槽；us：美股常规时段（见 sessionOpen、slots、tzOffset） */
+  session: 'cn' | 'utc24' | 'us'
+  /** 美股：常规时段开盘时刻（Unix 秒）、分钟槽数（390，提前收盘日 210）、美东相对 UTC 的偏移（秒） */
+  sessionOpen?: number
+  slots?: number
+  tzOffset?: number
   preClose: number
   preCloseNote?: string
   open: number; high: number; low: number; close: number

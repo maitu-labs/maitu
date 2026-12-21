@@ -7,7 +7,7 @@ import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import type { MinuteDayResp } from '../api/types'
 import type { KlinePriceLevel } from '../kline/kline'
 import TimeShareChart, { type TsDay, type TsSession } from './TimeShareChart'
-import { baseAssetOf, cardPosition, minuteDayHeader, minuteDayNotes, minuteDayVolume, neighborDate, utcDaySlots, weekdayLabel } from './dayMinuteModel'
+import { baseAssetOf, cardPosition, minuteDayHeader, minuteDayNotes, minuteDayVolume, neighborDate, usSessionSlots, utcDaySlots, weekdayLabel } from './dayMinuteModel'
 import './dayMinute.css'
 
 const CRYPTO_SESSION: TsSession = { slots: utcDaySlots, tz: 8 * 3600 }
@@ -18,7 +18,7 @@ const NAV_DEBOUNCE_MS = 180
 type Props = {
   /** 卡片标题（名称与代码）。 */
   title: string
-  /** 加密交易对（BTCUSDT），用于成交量单位；A 股不传。 */
+  /** 加密交易对（BTCUSDT），用于成交量单位；A 股、美股不传。 */
   symbol?: string
   date: string
   /** 打开时的点击位置（视口坐标）。 */
@@ -31,13 +31,15 @@ type Props = {
   onClose: () => void
   /** 持仓成本线、价格告警线（与日 K 同一组；后复权时不传）。 */
   levels?: KlinePriceLevel[]
+  /** 日期前的说明（美股写“美东”：卡片里的日期是美东日期）。 */
+  datePrefix?: string
   /** 当天（A 股）：切到“分时”页看实时分时。 */
   onLive?: () => void
 }
 
 type State = { date: string; data?: MinuteDayResp; error?: string }
 
-export function DayMinuteCard({ title, symbol = '', date, at, dates, digits, load, onDate, onClose, levels, onLive }: Props) {
+export function DayMinuteCard({ title, symbol = '', date, at, dates, digits, load, onDate, onClose, levels, onLive, datePrefix }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState(() => cardPosition(at, CARD, { w: window.innerWidth, h: window.innerHeight }))
   const [state, setState] = useState<State>({ date })
@@ -140,7 +142,7 @@ export function DayMinuteCard({ title, symbol = '', date, at, dates, digits, loa
       <div className="dmcard-head" onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
         <div className="dmcard-title" id={titleId}>
           <b>{title}</b>
-          <span className="mono">{date} {weekdayLabel(date)}</span>
+          <span className="mono">{datePrefix ? `${datePrefix} ` : ''}{date} {weekdayLabel(date)}</span>
           <span className="muted">当天分时</span>
         </div>
         <button type="button" className="dmcard-btn" aria-label="前一天" title="前一天（←）" disabled={!prev} onClick={() => prev && onDate(prev)}><ChevronLeft className="h-4 w-4" /></button>
@@ -163,9 +165,12 @@ export function DayMinuteCard({ title, symbol = '', date, at, dates, digits, loa
 function DayChart({ data, digits, baseAsset, levels }: { data: MinuteDayResp; digits: number; baseAsset: string; levels?: KlinePriceLevel[] }) {
   const days = useMemo<TsDay[]>(() => [{ date: data.date, preClose: data.preClose, points: data.points }], [data])
   const volume = useMemo(() => minuteDayVolume(data, baseAsset), [data, baseAsset])
+  // 加密：UTC 日 1440 槽、北京时间显示；美股：这一天常规时段的分钟槽、美东时间显示（提前收盘日 210 槽）。
+  const session = useMemo<TsSession | undefined>(() => (data.session === 'utc24' ? CRYPTO_SESSION
+    : data.session === 'us' ? { slots: () => usSessionSlots(data), tz: data.tzOffset ?? 0 } : undefined), [data])
   return (
     <TimeShareChart days={days} basePreClose={data.preClose} digits={digits} levels={data.market === 'cn' ? levels : undefined}
-      session={data.session === 'utc24' ? CRYPTO_SESSION : undefined} volume={volume}
+      session={session} volume={volume}
       avgNote={data.market === 'crypto' ? '均价为 VWAP' : undefined} />
   )
 }

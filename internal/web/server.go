@@ -118,6 +118,8 @@ type Server struct {
 	indexWarmup      *job.IndexWarmup
 	intraday         *tdxIntradayPool
 	mday             *minuteDayDeps // 日 K 双击弹出的历史某日分时（minute_day.go）
+	usExHosts        usExHostOrder  // 美股历史分时：最近取到过数据的扩展行情主站排前面（minute_day_us.go）
+	usExFetch        usExFetch      // 测试替换美股扩展行情历史分时；nil 时用 fetchUSExHistory
 	// consistency 是数据健康“数值一致性”的后台检查结果；intradayProbe 联网核对分时根数（只在正式运行时设置，测试可替换）。
 	consistency          consistencyState
 	intradayProbe        func(ctx context.Context, now time.Time) []intradayCount

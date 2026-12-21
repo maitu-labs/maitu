@@ -397,6 +397,8 @@ export const api = {
   // 美股（方案 U2）：数据由美股插件提供；usStatus.installed=false 时前端隐藏全部美股入口。
   usStatus: (signal?: AbortSignal) => request<USStatus>('GET', '/api/us/status', undefined, signal),
   usDaily: (code: string, signal?: AbortSignal) => request<USDaily>('GET', `/api/securities/us/${encodeURIComponent(code)}/daily`, undefined, signal),
+  usMinuteDay: (code: string, date: string, signal?: AbortSignal) =>
+    request<MinuteDayResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/minute-day?date=${encodeURIComponent(date)}`, undefined, signal),
   usIntraday: (code: string, period: string, signal?: AbortSignal) => request<USIntraday>('GET', `/api/securities/us/${encodeURIComponent(code)}/intraday?period=${encodeURIComponent(period)}`, undefined, signal),
   usSearch: (q: string, signal?: AbortSignal) => request<{ items: USHit[]; installed?: boolean }>('GET', `/api/us/search?q=${encodeURIComponent(q)}`, undefined, signal),
   usWatch: (signal?: AbortSignal) => request<{ items: USWatchItem[]; installed: boolean }>('GET', '/api/us/watch', undefined, signal),

@@ -122,6 +122,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/securities/us/{code}", s.auth(s.securityUS)) // 美股（U2）：插件未装时返回白话状态，已装时返回名称、报价与角标
 	api.HandleFunc("GET /api/securities/us/{code}/daily", s.auth(s.securityUSDaily))
 	api.HandleFunc("GET /api/securities/us/{code}/intraday", s.auth(s.securityUSIntraday))
+	api.HandleFunc("GET /api/securities/us/{code}/minute-day", s.auth(s.securityUSMinuteDay)) // 日 K 双击：美股某一天（美东）的分时
 	api.HandleFunc("GET /api/us/status", s.auth(s.usStatus))
 	api.HandleFunc("GET /api/us/search", s.auth(s.usSearch))
 	api.HandleFunc("GET /api/us/watch", s.auth(s.usWatchList))

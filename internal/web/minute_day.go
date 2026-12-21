@@ -43,6 +43,10 @@ type MinuteDay struct {
 	Source string `json:"source,omitempty"`
 	// Session：cn 为 A 股 240 个分钟槽（09:31–15:00，北京时间）；utc24 为加密 1440 个分钟槽（UTC 日）。
 	Session string `json:"session"`
+	// 美股（Session 为 us）：常规时段开盘时刻（Unix 秒）、分钟槽数（390，提前收盘日 210）与美东相对 UTC 的偏移（秒，夏令时 −14400）。
+	SessionOpen int64 `json:"sessionOpen,omitempty"`
+	Slots       int   `json:"slots,omitempty"`
+	TZOffset    int   `json:"tzOffset,omitempty"`
 	// PreClose：昨收基准。A 股为当天真实昨收（除权除息日为除权参考价，见 PreCloseNote）。
 	PreClose     float64 `json:"preClose"`
 	PreCloseNote string  `json:"preCloseNote,omitempty"`

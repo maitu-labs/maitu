@@ -114,3 +114,42 @@ test('the card debounces day switching but loads the first day at once', () => {
   assert.match(src, /setTimeout\(run, loadedOnce\.current \? NAV_DEBOUNCE_MS : 0\)/)
   assert.match(src, /clearTimeout\(timer\)/)
 })
+
+// 美股：美东常规时段（提前收盘日只到 13:00）、北京时间对照、量按股、未按拆股调整的说明。
+test('US day: session slots, ET / Beijing span, shares and split notes', async () => {
+  const { usSessionSlots, usSessionText, minuteDayHeader, minuteDayNotes, minuteDayVolume, US_SHARE_VOLUME } = await import('./dayMinuteModel.ts')
+  const winterOpen = Date.UTC(2026, 10, 20, 14, 30) / 1000 // 2026-11-20 09:30 EST
+  const slots = usSessionSlots({ sessionOpen: winterOpen, slots: 390 })
+  assert.equal(slots.length, 390)
+  assert.equal(slots[0], winterOpen + 60)
+  assert.equal(slots[389], winterOpen + 390 * 60)
+  assert.equal(usSessionText({ sessionOpen: winterOpen, slots: 390, tzOffset: -18000 }), '美东 09:30–16:00（北京时间 22:30–次日 05:00）')
+  const summerOpen = Date.UTC(2026, 5, 12, 13, 30) / 1000 // 2026-06-12 09:30 EDT
+  assert.equal(usSessionText({ sessionOpen: summerOpen, slots: 390, tzOffset: -14400 }), '美东 09:30–16:00（北京时间 21:30–次日 04:00）')
+  const earlyOpen = Date.UTC(2026, 10, 27, 14, 30) / 1000 // 感恩节次日 13:00 收盘
+  assert.equal(usSessionText({ sessionOpen: earlyOpen, slots: 210, tzOffset: -18000 }), '美东 09:30–13:00（北京时间 22:30–次日 02:00）')
+  assert.equal(usSessionText({}), '')
+  const us = {
+    market: 'us', kind: 'us', code: 'KLAC', date: '2026-06-12', available: true, session: 'us', source: 'tdx-ex', sessionOpen: summerOpen, slots: 390, tzOffset: -14400,
+    preClose: 241.164, preCloseNote: '拆股当天：昨收按拆股比例折算（1 拆 10）', open: 245, high: 256, low: 244, close: 254.54, change: 13.376, changePct: 5.546, amplitude: 4.98,
+    volume: 10069200, amount: 2.5e9, hasAvg: true, volKind: 'shares', points: [],
+  }
+  const cells = minuteDayHeader(us, 2)
+  assert.equal(cells.find((c) => c.label === '成交量').value, '1006.92 万股')
+  assert.equal(cells.find((c) => c.label === '成交额').value, '25.00 亿美元')
+  assert.equal(minuteDayVolume(us), US_SHARE_VOLUME)
+  const notes = minuteDayNotes(us)
+  assert.equal(notes[0], '美东 09:30–16:00（北京时间 21:30–次日 04:00）')
+  assert.ok(notes.some((n) => n.includes('未按拆股调整')))
+  assert.ok(notes.includes('拆股当天：昨收按拆股比例折算（1 拆 10）'))
+  assert.ok(notes.includes('数据：通达信扩展行情'))
+  assert.ok(minuteDayNotes({ ...us, hasAvg: false }).includes('指数不画均价线与量柱'))
+})
+
+test('the US daily chart opens the day card through LwcKline without touching USTerminal', () => {
+  const charts = readFileSync(new URL('../pages/us/USCharts.tsx', import.meta.url), 'utf8')
+  assert.match(charts, /onBarActivate=\{day\.open\}/)
+  const glue = readFileSync(new URL('../pages/us/USDayMinute.tsx', import.meta.url), 'utf8')
+  assert.match(glue, /api\.usMinuteDay\(code, date, signal\)/)
+  assert.match(glue, /datePrefix="美东"/)
+})
