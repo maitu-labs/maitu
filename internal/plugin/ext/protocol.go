@@ -200,6 +200,9 @@ const (
 	maxRetryAfter     = time.Hour        // -32029 冷却上限
 )
 
+// v8-G0：按方法单独冷却的新方法，-32003 连续失败后的冷却时长（-32029 仍按 retryAfterSec）。
+const isolatedDownCooldown = time.Minute
+
 var (
 	// clock 与 upstreamBackoff 可在测试中替换，避免真的等待 1、3、10 秒。
 	clock           = time.Now
@@ -377,7 +380,8 @@ func (p *Process) guardRecord(method, scope string, re *rpcError) bool {
 // ---- v8-G0：按方法单独冷却 ----
 //
 // market_source 的 v8 新方法（财报日、一致预期、资讯、季度财务）上游是 Yahoo、东财，失败不能连累同一进程的报价：
-//   - -32003 不退避重试，直接返回给调用方（当作“暂未取到”，下次再取）；同一方法连续 downStreakLimit 次后只冷却这个方法；
+//   - -32003 不退避重试，直接返回给调用方（当作“暂未取到”，下次再取）；同一方法连续 downStreakLimit 次后只冷却这个方法
+//     isolatedDownCooldown（短：插件回 -32003 也可能是“后台还在取，几秒后就有”，冷却久了会压住马上就有的结果）；
 //   - -32029 按 retryAfterSec 只冷却这个方法；
 //   - 成功或失败都不动进程级的连续失败计数，已有方法的冷却与重试行为不变；
 //   - -32601 / -32001 / -32002 与普通调用相同（缺失按方法、未配置按插件、未授权按方法）；
@@ -453,7 +457,7 @@ func (p *Process) methodGuardRecord(method string, re *rpcError) {
 		g.methodDown[method]++
 		if g.methodDown[method] >= downStreakLimit {
 			delete(g.methodDown, method)
-			g.methodCooldown[method] = methodCooldown{until: now.Add(downCooldown), code: CodeUpstreamDown, reason: fmt.Sprintf("上游连续 %d 次不可用", downStreakLimit)}
+			g.methodCooldown[method] = methodCooldown{until: now.Add(isolatedDownCooldown), code: CodeUpstreamDown, reason: fmt.Sprintf("上游连续 %d 次不可用", downStreakLimit)}
 		}
 	}
 }

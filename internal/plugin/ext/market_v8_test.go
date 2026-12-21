@@ -536,7 +536,7 @@ func TestMarketV8CooldownIsolated(t *testing.T) {
 		t.Fatalf("冷却到期后应再次请求插件：%v calls=%d", err, pluginCalls(t, p))
 	}
 
-	// -32003：不重试，直接返回；连续 5 次后只冷却 news.list 10 分钟。
+	// -32003：不重试，直接返回；连续 5 次后只冷却 news.list 1 分钟（可能只是插件后台还在取，不能压太久）。
 	p, s = v8Plugin(t, "v8_down", allCaps(), map[string]string{"fail": fmt.Sprintf("news.list:%d", CodeUpstreamDown)})
 	for i := range downStreakLimit {
 		if _, err := s.News(ctx, "US", "AAPL", 10); !errors.Is(err, ErrUpstreamDown) {
@@ -557,7 +557,11 @@ func TestMarketV8CooldownIsolated(t *testing.T) {
 		t.Fatalf("另一个新方法被连累：%v", err)
 	}
 	quotesOK(s, "news.list 冷却中")
-	*now = now.Add(11 * time.Minute)
+	*now = now.Add(isolatedDownCooldown - time.Second)
+	if _, err := s.News(ctx, "US", "AAPL", 10); !errors.Is(err, ErrUpstreamDown) || pluginCalls(t, p) != 2*downStreakLimit+2 {
+		t.Fatalf("冷却未到期时不应打插件：%v", err)
+	}
+	*now = now.Add(2 * time.Second)
 	before := pluginCalls(t, p)
 	if _, err := s.News(ctx, "US", "AAPL", 10); !errors.Is(err, ErrUpstreamDown) || pluginCalls(t, p) != before+1 {
 		t.Fatalf("冷却到期后应再次请求插件：%v", err)
