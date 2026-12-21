@@ -1,6 +1,9 @@
 package web
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"market-thermometer/internal/store"
@@ -51,23 +54,25 @@ func TestNewsReasonsSkipMarketNewsOnFunds(t *testing.T) {
 	}
 }
 
+// v7 W1：Go 和前端（portfolioModel.ts）的 newsMentionsFund 共用 testdata/news_mentions_fund.json 这组用例，
+// 前端那份在 web/src/pages/today/newsMentionsFund.test.mjs 里跑同一个文件。
 func TestNewsMentionsFund(t *testing.T) {
-	cases := []struct {
-		title, code, name string
-		want              bool
-	}{
-		{"沪深300 收跌 0.3%", "510300", "沪深300ETF华泰柏瑞", false},
-		{"沪深300ETF 净流入", "510300", "沪深300ETF华泰柏瑞", true},
-		{"沪深300 etf 净流入", "510300", "沪深300ETF华泰柏瑞", true},
-		{"510300 放量", "510300", "沪深300ETF华泰柏瑞", true},
-		{"黄金 大涨", "518880", "黄金ETF", false},
-		{"黄金ETF 大涨", "518880", "黄金ETF", true},
-		{"兴全合润 分红", "163406", "兴全合润LOF", false},
-		{"兴全合润LOF 分红", "163406", "兴全合润LOF", true},
+	raw, err := os.ReadFile(filepath.Join("testdata", "news_mentions_fund.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range cases {
-		if got := newsMentionsFund(c.title, c.code, c.name); got != c.want {
-			t.Errorf("%q / %s %s → %v，应为 %v", c.title, c.code, c.name, got, c.want)
+	var doc struct {
+		Cases []struct {
+			Title, Code, Name string
+			Want              bool
+		}
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Cases) < 10 {
+		t.Fatalf("用例：%v %d", err, len(doc.Cases))
+	}
+	for _, c := range doc.Cases {
+		if got := newsMentionsFund(c.Title, c.Code, c.Name); got != c.Want {
+			t.Errorf("%q / %s %s → %v，应为 %v", c.Title, c.Code, c.Name, got, c.Want)
 		}
 	}
 }
