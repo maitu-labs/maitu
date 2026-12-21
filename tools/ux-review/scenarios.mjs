@@ -1970,10 +1970,16 @@ export const V7_W2_SCENARIOS = [
         await h.press('[', '美股 [')
         const p4 = await tab()
         h.record(p3 !== p2 || p4 !== p3 ? 'pass' : 'fail', '[ ] 在周期间前后切', `${p2} →] ${p3} →[ ${p4}`)
+        // 左栏切到“指数”分类（固定 5 只）：自选只有一两只时，上一只 / 下一只会回绕到自己，看不出切换
+        const indexTab = h.page.locator('.mlist-tabs [role=tab]', { hasText: '指数' }).first()
+        if (await indexTab.count().catch(() => 0)) await h.click(indexTab, '左栏切到“指数”')
+        await w2Blur(h)
         const h0 = await hash()
         await h.press('ArrowDown', '美股 ↓')
+        await h.find(['[data-ux-block="us-watch"]'], { timeout: 15000 })
         const h1 = await hash()
         await h.press('PageDown', '美股 PageDown')
+        await h.find(['[data-ux-block="us-watch"]'], { timeout: 15000 })
         const h2 = await hash()
         await h.press('PageUp', '美股 PageUp')
         const h3 = await hash()
@@ -2045,6 +2051,15 @@ export const V7_W2_SCENARIOS = [
         const moreAlert = await h.page.locator('[data-ux-block="crypto-more"] button', { hasText: '设告警' }).count().catch(() => 0)
         h.record(headAlert === 1 && moreAlert === 0 ? 'pass' : 'fail', '“设告警”在报价头上，不在“…”里', `报价头 ${headAlert} 个，“…”里 ${moreAlert} 个`)
         await h.shotThemes('crypto-head')
+        // 归档表：不在同步周期里的 4 小时标“按需拉取”（Fable 评审 #145 第 3 条；X14 切过 4 小时后才有这一行）
+        const fourRow = h.page.locator('[data-ux-block="crypto-archive"] tbody tr', { hasText: '4 小时' }).first()
+        if (await fourRow.count().catch(() => 0)) {
+          const rowText = (await fourRow.innerText().catch(() => '')).replace(/\s+/g, ' ')
+          const synced = (crypto.intervals ?? []).includes('4h')
+          h.record(synced || /按需拉取/.test(rowText) ? 'pass' : 'fail', '归档表里的 4 小时标“按需拉取”', `「${rowText}」${synced ? '（4 小时在同步周期里，不标）' : ''}`)
+          await fourRow.scrollIntoViewIfNeeded().catch(() => {})
+          await h.shot('crypto-archive-4h', { locator: h.page.locator('[data-ux-block="crypto-archive"]').first() })
+        } else h.record('not-observed', '归档表里的 4 小时标“按需拉取”', '归档表里还没有 4 小时（先跑 X14 切一次 4 小时）')
         const row = h.page.locator('[data-ux-block="crypto-resonance"] button.crypto-reso-row[aria-pressed="false"]').first()
         if (await row.count().catch(() => 0)) {
           const want = (await row.locator('.crypto-reso-iv').innerText().catch(() => '')).trim()
