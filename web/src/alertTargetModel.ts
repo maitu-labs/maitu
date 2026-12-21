@@ -10,7 +10,7 @@ export type AlertOp = 'gte' | 'lte'
  * 一只告警标的的现价：price 为最新价，changePct 为今日（加密为 24 小时）涨跌幅（百分数，1.2 表示 +1.2%）。
  * trading 为 false 表示非交易时段，价格是收盘价，显示成“收盘”。
  */
-export type AlertQuote = { price: number; changePct: number | null; trading?: boolean }
+export type AlertQuote = { price: number; changePct: number | null; trading?: boolean; time?: string }
 
 /** 设告警弹窗的快捷预设（方案 5.4 节，只有这 5 个）：相对现价的百分比。正数设“上穿或达到”，负数设“下穿或达到”。 */
 export const PRICE_PRESETS = [3, 5, -3, -5, -8] as const
@@ -112,4 +112,14 @@ export function alertTargetHref(kind: string, code: string): string {
  */
 export function batchQuotable(target: { kind: string; code: string }): boolean {
   return (target.kind === 'stock' || target.kind === 'fund') && /^\d{6}$/.test(target.code) && newsCodeKind(target.code) === target.kind
+}
+
+/**
+ * 推流断开时弹窗里的现价停在哪一刻（v7 跨包约定，与 W4 选股页同口径）：reconnecting、offline 算中断；
+ * connecting 是第一次连接，不算，免得每次打开都闪一下。time 取快照的行情时间（YYYY-MM-DD HH:MM:SS），只留时分秒。
+ */
+export function stalledNote(status: string, time: string | undefined): string {
+  if (status !== 'reconnecting' && status !== 'offline') return ''
+  const m = /(\d{2}:\d{2}:\d{2})/.exec(time ?? '')
+  return m ? `推送中断，价格停在 ${m[1]}` : '推送中断，正在重连'
 }

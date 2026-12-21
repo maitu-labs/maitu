@@ -12,7 +12,8 @@ import { SecName } from './ui/SecName'
 import { hashHref } from './ui/stateViewsModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type QuoteSnap } from './hooks/quoteStore'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { alertTargetHref, batchQuotable, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, type AlertQuote } from './alertTargetModel'
+import { useStreamStatus } from './hooks/streamHub'
+import { alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, type AlertQuote } from './alertTargetModel'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
 const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
@@ -71,7 +72,7 @@ type QuoteTargetRef = { kind: AlertTarget['kind']; code: string }
 /** 行情快照 → 告警用的现价。快照的 changePct 是比率，这里换成百分数；昨收缺失时涨跌幅算不出。 */
 function snapQuote(snap: QuoteSnap | undefined): AlertQuote | undefined {
   if (!snap || !(snap.price > 0)) return undefined
-  return { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct * 100 : null, trading: snap.trading }
+  return { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct * 100 : null, trading: snap.trading, time: snap.time }
 }
 
 /**
@@ -269,6 +270,9 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
   const formTarget: QuoteTargetRef | null = creating ? (target ?? (editing ? { kind: editing.kind, code: editing.code } : null)) : null
   const ruleTargets: QuoteTargetRef[] = !creating && !loading && section === 'rules' ? items.filter((item) => item.enabled && (item.metric === 'price' || item.metric === 'change_pct')) : []
   const formQuote = useDialogQuote(formTarget)
+  // 弹窗现价来自推流（A 股、ETF）：推流断开时变灰并写明停在哪一刻；加密走 30 秒一次的报价接口，不受推流影响。
+  const streamStatus = useStreamStatus()
+  const formStalled = formTarget && formTarget.kind !== 'crypto' && formQuote ? stalledNote(streamStatus, formQuote.time) : ''
   const ruleQuotes = useRuleQuotes(ruleTargets)
   const thresholdInput = useRef<HTMLInputElement>(null)
   const opSelect = useRef<HTMLSelectElement>(null)
@@ -287,7 +291,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
       {error && <ErrorState error={error} />}
       {watchStatuses.map((status) => <div className="error" role="alert" key={status.topic}>{status.topic}：{status.message}</div>)}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
-        {formTarget && formQuote && <p className="m-0 text-sm" data-alert-part="quote"><span className="mono" {...livePriceAttrs(formTarget, formQuote.price)}>{quoteText(formTarget.kind, formQuote)}</span></p>}
+        {formTarget && formQuote && <p className="m-0 text-sm" data-alert-part="quote" data-stalled={formStalled ? '' : undefined}><span className={`mono ${formStalled ? 'text-[var(--ink-3)]' : ''}`} {...livePriceAttrs(formTarget, formQuote.price)}>{quoteText(formTarget.kind, formQuote)}</span>{formStalled && <span className="muted ml-2 text-xs">{formStalled}</span>}</p>}
         {!target && <div className="grid gap-3 sm:grid-cols-3">
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
             const next = e.target.value as AlertTarget['kind']

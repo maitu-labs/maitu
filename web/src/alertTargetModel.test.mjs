@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { alertTargetHref, batchQuotable, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance } from './alertTargetModel.ts'
+import { alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance } from './alertTargetModel.ts'
 
 test('preset thresholds round to the instrument tick', () => {
   assert.equal(presetThreshold('stock', 1519, 3), 1564.57)
@@ -79,4 +79,11 @@ test('tiny gaps keep one more decimal instead of reading 0.0', () => {
   assert.equal(triggerDistance(rule, { price: 54.15, changePct: 0.8 }).distance, '距触发 +0.04%')
   const pct = { kind: 'stock', metric: 'change_pct', op: 'gte', threshold: 0.45 }
   assert.equal(triggerDistance(pct, { price: 18, changePct: 0.42 }).distance, '距触发 +0.03 个百分点')
+})
+
+test('stream outage marks the dialog price with the time it stopped', () => {
+  assert.equal(stalledNote('connected', '2026-12-21 10:41:07'), '')
+  assert.equal(stalledNote('connecting', '2026-12-21 10:41:07'), '', '第一次连接不算中断')
+  assert.equal(stalledNote('reconnecting', '2026-12-21 10:41:07'), '推送中断，价格停在 10:41:07')
+  assert.equal(stalledNote('offline', undefined), '推送中断，正在重连')
 })

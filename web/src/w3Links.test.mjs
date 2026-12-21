@@ -45,6 +45,8 @@ test('设告警：现价一行、5 个预设、规则名称在前带距触发、
   // 弹窗的现价走行情订阅；规则表批量取（不占推流单连接 80 只的名额）。
   assert.match(s, /function useDialogQuote[\s\S]*?useQuoteFeed\(cn \? \[cn\] : \[\]\)/)
   assert.match(s, /addEventListener\('hashchange', onClose\)/)
+  // 推流断开时弹窗现价变灰并写明停在哪一刻（v7 跨包约定）。
+  assert.match(s, /stalledNote\(streamStatus, formQuote\.time\)/)
   assert.match(s, /toast\.info\(entry\.message\)/)
 })
 
