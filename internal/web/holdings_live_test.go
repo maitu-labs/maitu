@@ -60,6 +60,19 @@ func TestMarkHolding(t *testing.T) {
 	}
 }
 
+func TestTodaySnapshot(t *testing.T) {
+	snap := &job.HomeMarketSnapshot{Day: "2026-12-21"}
+	if todaySnapshot(snap, "2026-12-21") != snap {
+		t.Fatal("same-day scan must be used")
+	}
+	if todaySnapshot(snap, "2026-12-22") != nil {
+		t.Fatal("yesterday's scan must not price today's PnL")
+	}
+	if todaySnapshot(nil, "2026-12-21") != nil {
+		t.Fatal("nil scan")
+	}
+}
+
 func TestHoldingRefClose(t *testing.T) {
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, ds.Shanghai)
 	if got := holdingRefClose(4.05, "2026-12-18", now); got != 4.05 {

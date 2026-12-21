@@ -207,6 +207,15 @@ func nextMatchDate(now time.Time, isOpen func(date string) bool) string {
 	return ""
 }
 
+// todaySnapshot 只在全市场扫描是今天的时才拿它兜底：开盘初某只没取到实时价时，不能拿上一交易日的扫描价
+// 把昨天的涨跌算成“今日盈亏”（今日页保持原样，不经过这里）。
+func todaySnapshot(snap *job.HomeMarketSnapshot, today string) *job.HomeMarketSnapshot {
+	if snap == nil || snap.Day != today {
+		return nil
+	}
+	return snap
+}
+
 // simLive GET /api/sim/accounts/{id}/live
 func (s *Server) simLive(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r, "id")
@@ -256,10 +265,7 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 		return resp, nil
 	}
 	quotes, qerr := s.liveQuotesFor(ctx, secs)
-	var snap *job.HomeMarketSnapshot
-	if st := s.home.market.Status(); st.Snapshot != nil {
-		snap = st.Snapshot
-	}
+	snap := todaySnapshot(s.home.market.Status().Snapshot, local.Format(time.DateOnly))
 	cost := map[string]float64{}
 	for _, p := range v.State.Positions {
 		cost[p.Code] = p.Cost

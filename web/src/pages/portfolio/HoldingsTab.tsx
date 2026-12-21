@@ -205,7 +205,7 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
           : <span className={`ml-auto mono text-xs ${simDir(sum.pnl)}`}>浮动盈亏 {signedMoney(sum.pnl)}{sum.pnlPct != null && `（${signedPct(sum.pnlPct, 2)}）`}</span>)}
       </div>
       {rows.length > 0 ? (
-        <div className="table-scroll"><table className="table static ph-holdings">
+        <div className="table-scroll"><table className={`table static ph-holdings ${est ? 'is-live' : ''}`}>
           <thead><tr>
             <th>证券</th><th className="num">数量</th><th className="num">{priceHeader(est, live?.closeDate || rows[0]?.priceDate)}</th><th className="num">市值</th>
             {est && <><th className="num">今日涨跌</th><th className="num">今日盈亏</th></>}

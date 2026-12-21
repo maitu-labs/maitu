@@ -115,6 +115,8 @@ export default function Sim() {
     setPrefill({ code: t.code, name: t.name, side: t.side, qty: t.side === 'sell' ? t.sellable : lot, seq: Date.now() })
   }, [viewState])
   const sellable = useMemo(() => Object.fromEntries((live?.rows ?? []).map((r) => [r.code, r.sellable])), [live])
+  // 预填只用一次：切分段、换账户后快捷下单重新挂载，不再重放上一次的“买 / 卖”。
+  useEffect(() => { setPrefill(null) }, [tab, selected])
 
   const remove = async () => {
     if (!view) return
