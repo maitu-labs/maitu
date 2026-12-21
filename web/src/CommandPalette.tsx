@@ -8,7 +8,7 @@ import { pageHref, resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
   actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, pageEntryScore,
-  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, settingEntries, strategyDraftEntry, strategyEntries, tryChips, type PaletteEntry, type PaletteMarket,
+  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, securityTag, settingEntries, strategyDraftEntry, strategyEntries, targetLabel, tryChips, type PaletteEntry, type PaletteMarket,
   type PaletteStrategy, type PaletteTarget,
 } from './paletteActions'
 import { followAdd, markCryptoBackfill, undoFollow } from './cryptoListModel'
@@ -18,14 +18,37 @@ import { useAIConfigState } from './ui/useAIConfig'
 import { useUSMarket } from './hooks/useUSMarket'
 import { visibleSettingItems } from './settings/settingsIndex'
 import { useConfirm, useToast } from './ui/Feedback'
+import { PALETTE_QUOTE_DELAY, paletteFeedItems, paletteFeedKey, paletteQuoteStale, paletteQuoteText, parsePaletteFeedKey } from './paletteQuotes'
+import { useStreamStatus } from './hooks/streamHub'
+import { quoteKey, useQuoteFeed, useQuoteSnap } from './hooks/quoteStore'
+import { engineCode, hasRealtime } from './pages/watch/liveModel'
+import { secAttr } from './ui/secNameModel'
 
 export type NavItem = { path: string; label: string; group: string; keywords?: string }
 /** App 提供的快捷指令（同步、简报、主题等），归入“动作”组。 */
 export type PaletteAction = { key: string; title: string; search: string; run: () => void }
 
 const kinds: Record<string, string> = { stock: '股票', fund: '场内 ETF', ofund: '场外基金', index: '指数', crypto: '加密交易对', us: '美股' }
+/** 交易所状态前缀的说明（与 ui/SecName 的小标签同一套文字）。 */
+const SEC_TAG_TITLE: Record<string, string> = { XD: '除息日（XD）', XR: '除权日（XR）', DR: '除权除息日（DR）', N: '上市首日（N）', C: '上市后前 5 个交易日（C）' }
 const coinNames: Record<string, string> = { BTC: '比特币 Bitcoin', ETH: '以太坊 Ethereum', SOL: '索拉纳 Solana', XRP: '瑞波币 Ripple' }
 const coinName = (symbol: string) => coinNames[symbol.replace(/(USDT|USDC|FDUSD|USD)$/, '')] ?? ''
+
+/** v7-W2：证券行右侧的现价与今日涨跌（读 quoteStore；订阅在面板里统一做）。取不到不显示；A 股红涨绿跌。 */
+function PaletteQuoteCell({ kind, code }: { kind: string; code: string }) {
+  const realtime = hasRealtime(kind, code)
+  const snap = useQuoteSnap(realtime ? quoteKey(kind, engineCode(kind, code)) : null)
+  const stream = useStreamStatus()
+  const text = realtime ? paletteQuoteText(kind, snap) : null
+  if (!text || !snap) return null
+  // 推流断开：价格变灰并写停在几点（跨包约定，paletteQuotes.paletteQuoteStale）
+  const stale = paletteQuoteStale(stream, snap)
+  const cls = stale ? '' : text.dir === 'up' ? 'up' : text.dir === 'down' ? 'down' : 'text-[var(--ink-2)]'
+  return <span className={`mono tabular-nums ${stale ? 'text-[var(--ink-3)]' : 'text-[var(--ink)]'}`} data-live-price={snap.price} data-live-sec={`${kind}:${code}`} data-stale={stale ? '' : undefined}>
+    {text.price}{text.pct && <span className={`ml-1.5 ${cls}`}>{text.pct}</span>}
+    {stale && <span className="ml-1.5 font-sans text-[var(--warn)]">{stale}</span>}
+  </span>
+}
 
 /** 当前页面上的证券（看盘页的股票、加密页的交易对），作为“加自选”“回测这只”等动作的对象。 */
 function pageTarget(): PaletteTarget | undefined {
@@ -39,7 +62,6 @@ function pageTarget(): PaletteTarget | undefined {
   return undefined
 }
 
-const targetLabel = (t: { code: string; name: string }) => `${t.code} ${t.name}`.trim()
 
 /**
  * v4 P13：命令面板分五组——证券、动作、页面、设置项、问 AI（方案 6.3）。
@@ -66,10 +88,10 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   const [cryptoHits, setCryptoHits] = useState<{ term: string; items: CryptoSymbolItem[] }>({ term: '', items: [] })
   const [recent] = useState(() => [
     ...readPaletteVisits(),
-    ...readRecentSecurities().map(s => ({ href: quoteHash(s), title: `${s.code} ${s.name}`.trim(), detail: kinds[s.kind] ?? s.kind })),
+    ...readRecentSecurities().map(s => ({ href: quoteHash(s), title: targetLabel(s), detail: kinds[s.kind] ?? s.kind })),
   ])
   const [target, setTarget] = useState(pageTarget)
-  // 当前证券没在“最近看过”里留名称时，按代码补一次名称（动作标题写“代码 名称”）。
+  // 当前证券没在“最近看过”里留名称时，按代码补一次名称（动作标题写“名称 代码”）。
   const targetCode = target && !target.name && target.kind !== 'crypto' ? target.code : ''
   useEffect(() => {
     if (!targetCode) return
@@ -213,7 +235,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       ], activeMarket)
       securitiesByKind.sort((a, b) => Number(normalizeQuery(b.code) === securityQuery) - Number(normalizeQuery(a.code) === securityQuery))
       securities.push(...securitiesByKind.slice(0, 14).map((sec): PaletteEntry => ({
-        key: `security:${sec.kind}:${sec.code}`, section: '证券', title: `${sec.code} ${sec.name}`.trim(), detail: kinds[sec.kind] ?? sec.kind,
+        key: `security:${sec.kind}:${sec.code}`, section: '证券', title: targetLabel(sec), tag: securityTag(sec), detail: kinds[sec.kind] ?? sec.kind, sec: { kind: sec.kind, code: sec.code },
         effect: { type: 'href', href: sec.kind === 'crypto' ? cryptoHash(sec.code) : quoteHash(sec) },
         score: normalizeQuery(sec.code) === securityQuery || normalizeQuery(sec.name).startsWith(securityQuery) ? 0 : 1,
       })))
@@ -239,6 +261,17 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       '问 AI': [ask],
     }, query)
   }, [actions, activeMarket, config, cryptoHits, env, indices, items, libraryEnabled, matches, q, query, recent, securityQuery, strategyList, symbols, target, usInstalled, usMatches])
+
+  // v7-W2（方案 5.3）：证券组前 6 只 A 股、ETF、指数带现价与涨跌，取价走看盘页同一条链路（useQuoteFeed / useQuoteSnap）。
+  // 结果停稳 300ms 后才订阅；换词换订阅，面板关了（卸载）退订。
+  const feedKey = paletteFeedKey(paletteFeedItems(commands))
+  const [feedOn, setFeedOn] = useState('')
+  useEffect(() => {
+    const timer = window.setTimeout(() => setFeedOn(feedKey), PALETTE_QUOTE_DELAY)
+    return () => window.clearTimeout(timer)
+  }, [feedKey])
+  const feedItems = useMemo(() => parsePaletteFeedKey(feedOn), [feedOn])
+  useQuoteFeed(feedItems)
 
   const active = Math.max(0, commands.findIndex(item => item.key === activeKey))
   const activeID = commands.length > 0 ? idFor(active) : undefined
@@ -372,14 +405,15 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       <ul id={listId} role="listbox" aria-label="命令结果" className="m-0 list-none space-y-0.5 p-0">
         {commands.map((item, index) => <li key={item.key} role="presentation">
           {(index === 0 || commands[index - 1].section !== item.section) && <div className="px-3 pt-2 pb-1 text-[11px] font-medium text-[var(--ink-3)]">{item.section}</div>}
-          <div id={idFor(index)} role="option" aria-selected={index === active} onMouseMove={() => setActiveKey(item.key)} onMouseDown={event => event.preventDefault()} onClick={() => select(item)}
+          <div id={idFor(index)} role="option" aria-selected={index === active} data-sec={item.sec ? secAttr(item.sec.code, item.sec.kind) : undefined} onMouseMove={() => setActiveKey(item.key)} onMouseDown={event => event.preventDefault()} onClick={() => select(item)}
             className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${index === active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink)] hover:bg-[var(--panel-2)]'}`}>
             <span className="flex min-w-0 items-center gap-2">
               {item.section === '问 AI' && <Bot size={14} className="shrink-0 text-[var(--accent)]" aria-hidden />}
+              {item.tag && <span className="sec-prefix" title={SEC_TAG_TITLE[item.tag]}>{item.tag}</span>}
               <span className="truncate font-medium">{item.title}</span>
               {item.section === '最近访问' && <Clock size={12} className="shrink-0 muted" aria-hidden />}
             </span>
-            <span className="flex shrink-0 items-center gap-2 text-xs text-[var(--ink-2)]">{item.detail}{index === active && <ArrowRight size={14} aria-hidden />}</span>
+            <span className="flex shrink-0 items-center gap-2 text-xs text-[var(--ink-2)]">{item.sec && <PaletteQuoteCell kind={item.sec.kind} code={item.sec.code} />}{item.detail}{index === active && <ArrowRight size={14} aria-hidden />}</span>
           </div>
         </li>)}
       </ul>
