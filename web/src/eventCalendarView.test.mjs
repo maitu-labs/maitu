@@ -49,3 +49,17 @@ test('eventSourceLabel：内部来源标识换成中文（v4 P16）', () => {
   assert.equal(eventSourceLabel({}), '')
   assert.equal(eventSourceLabel(null), '')
 })
+
+test('v8-G3: US earnings rows show the US Eastern date, link to the US page and get their own type label', async () => {
+  const { eventDateText, eventSecurityHref, eventTypeLabel: label } = await import('./eventCalendarView.ts')
+  const us = { id: 'us:AAPL:2027-01-28', kind: 'us', code: 'AAPL', name: '苹果', type: 'us_earnings', title: '财报 · 美东 01-28 盘后（北京 01-29 清晨）· 预估', date: '2027-01-29', dateLabel: '美东 01-28', source: 'Yahoo' }
+  assert.equal(eventDateText(us, '2027-01-29'), '美东 01-28')
+  assert.equal(eventDateText({ ...us, dateLabel: undefined }, '2027-01-29'), '2027-01-29')
+  assert.equal(eventDateText({ id: 1, kind: 'stock', code: '600519', title: 'x', date: '2027-01-29' }, '2027-01-29'), '2027-01-29')
+  assert.equal(label(us), '美股财报')
+  assert.match(eventSecurityHref(us), /^#\/us\?code=AAPL$/)
+  assert.equal(eventSecurityHref({ kind: 'us', code: '600519' }), '')
+  assert.match(eventSecurityHref({ kind: 'stock', code: '600519' }), /600519/)
+  assert.match(eventSecurityHref({ code: '600519' }), /600519/)
+  assert.equal(eventSecurityHref({ kind: 'polymarket', code: 'x' }), '')
+})

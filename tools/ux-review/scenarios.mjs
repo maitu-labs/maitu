@@ -3391,3 +3391,58 @@ SCENARIOS.push({
     h.record('not-observed', '常规时段内触发：推送里有美东和北京两个时间，点进美股页', '美股常规时段在北京时间夜里（冬令时 22:30–05:00），由 G7 夜间在主实例看；注入时钟的测试见 internal/job/alerts_us_test.go')
   },
 })
+
+// ---- v8-G3a：Y5 财报前决定要不要减仓（方案 v8 第 5.1 节；“取不到”一支由假插件 -32003 的 Go 测试覆盖，浏览器里设 UX_Y5_FAILED=1 时再验） ----
+SCENARIOS.push({
+  id: 'Y5', suite: 'v8',
+  dims: ['A', 'B', 'C', 'D'],
+  title: '财报前决定要不要减仓',
+  phase: 'any',
+  pass: '一只 14 天内有财报的自选美股：报价头有“N 天后财报”，预估的标“预估”，悬停有美东日期和北京时间；风险地图在 7 天内有那一行提示；事件日历里有它（日期列写美东日期），可点进美股页。QQQ、SPX 没有。插件对 events.upcoming 回 -32003 时报价头写“财报日暂时取不到”和上次取到的日期，不是空白',
+  async run(h) {
+    const status = await h.apiJSON('/api/us/status')
+    if (!status?.installed) { h.record('info', '美股插件', '没装或已停用：财报日整块不出现（本来就没有）'); return }
+    const watch = (await h.apiJSON('/api/us/watch'))?.items ?? []
+    let code = (process.env.UX_Y5_CODE || '').toUpperCase()
+    let view = null
+    for (const it of code ? [{ code }] : watch) {
+      const v = await h.apiJSON(`/api/us/earnings/${encodeURIComponent(it.code)}`)
+      if (v?.badge) { code = it.code; view = v; break }
+    }
+    if (!view) { h.record('not-observed', '14 天内有财报的自选美股', `自选 ${watch.length} 只里没有 14 天内的财报（或插件还是 0.1.1），设 UX_Y5_CODE 指定一只`); return }
+    await h.goto(`#/us?code=${encodeURIComponent(code)}`)
+    const badge = await h.find(['[data-ux-block="us-quote"] [data-flag^="us-earnings"]'], { timeout: 15000 })
+    if (!badge) { h.record('fail', '报价头财报标签', `接口有“${view.badge}”，页面没有（挂载行在 G2 合入后加）`); return }
+    const text = (await badge.textContent())?.trim() ?? ''
+    if (view.failed) {
+      h.record(/财报日暂时取不到/.test(text) ? 'pass' : 'fail', '取不到时写一行，不是空白', text)
+    } else {
+      h.record(/天后财报|今天.*财报/.test(text) ? 'pass' : 'fail', '报价头“N 天后财报”', text)
+      const est = view.next?.estimated
+      h.record((est === true ? /预估/.test(text) : est === null ? /待确认/.test(text) : !/预估|待确认/.test(text)) ? 'pass' : 'fail', '预估的标“预估”', `${text}（estimated=${est}）`)
+      h.record(/美东/.test(view.tip ?? '') && (view.next?.timing ? /北京/.test(view.tip ?? '') : true) ? 'pass' : 'fail', '悬停有美东日期和北京时间', view.tip ?? '')
+    }
+    await badge.hover().catch(() => {})
+    await h.shot('y5-badge', { locator: h.page.locator('[data-ux-block="us-quote"]').first() })
+    if ((view.next?.daysUntil ?? 99) <= 7) {
+      const tab = h.page.locator('.us-btabs [role="tab"]', { hasText: 'K 线读盘' }).first()
+      if (await tab.count()) await h.click(tab, '切到 K 线读盘')
+      const note = await h.find(['[data-ux-block="us-earnings-risk"]'], { timeout: 15000 })
+      h.record(note ? 'pass' : 'fail', '风险地图 7 天内有提示', note ? ((await note.textContent()) ?? '').trim() : '没有提示')
+      if (note) await h.shot('y5-risk', { locator: note })
+    }
+    for (const sym of ['QQQ', 'SPX']) {
+      const v = await h.apiJSON(`/api/us/earnings/${sym}`)
+      h.record(!v?.badge && !v?.riskNote ? 'pass' : 'fail', `${sym} 没有财报标签`, v?.badge || '无')
+    }
+    await h.goto('#/news?tab=calendar')
+    await h.find(['[data-ux-block="calendar-events"]'], { timeout: 15000 })
+    await h.page.evaluate(() => document.querySelectorAll('details.news-cal-week').forEach((d) => { d.open = true })) // 14 天内的财报可能落在后天那一周（默认收起）
+    const row = await h.find([`[data-ux-block="calendar-events"] a[href*="us?code=${code}"]`], { timeout: 15000 })
+    if (!row) { h.record('fail', '事件日历里有它', '没找到这只的财报行'); return }
+    const cells = await row.evaluate((a) => [...(a.closest('tr')?.querySelectorAll('td') ?? [])].map((td) => td.textContent.trim()))
+    h.record(/^美东 \d\d-\d\d$/.test(cells[0] ?? '') ? 'pass' : 'fail', '日历日期列写美东日期', cells.join(' | '))
+    await h.shot('y5-calendar', { locator: row.locator('xpath=ancestor::tr') })
+    if (process.env.UX_Y5_FAILED !== '1') h.record('not-observed', '插件回 -32003 时写“财报日暂时取不到”', '见 internal/job/us_events_test.go 与 internal/web/us_earnings_test.go；临时容器换假插件后设 UX_Y5_FAILED=1 再验')
+  },
+})

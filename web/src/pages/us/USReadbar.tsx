@@ -6,6 +6,7 @@ import { HoverTip } from '../../ui/Term'
 import { readbarAsOfText, scoreChips } from '../watch/readbarModel'
 import { RiskMapCard, useReadbar } from '../watch/RiskMapCard'
 import { usReadbarCards } from './usPageModel'
+import { USEarningsRiskNote } from './USEarningsBadge'
 
 type Tone = (v: number | null | undefined) => string
 
@@ -53,7 +54,13 @@ export function USReadbar({ code, tone, digits }: { code: string; tone: Tone; di
   return (
     <>
       <USReadbarView data={data} error={error} tone={tone} digits={digits} />
-      {data?.reading && data.tradable !== false && <div className="us-pad"><RiskMapCard kind="us" code={code} /></div>}
+      {data?.reading && data.tradable !== false && (
+        <>
+          {/* v8-G3：财报在 7 天以内时风险地图上面加一行提示（只是提示，不改止损和仓位的算法） */}
+          <USEarningsRiskNote code={code} />
+          <div className="us-pad"><RiskMapCard kind="us" code={code} /></div>
+        </>
+      )}
       {data?.reading && data.tradable === false && <p className="us-pad muted">指数不能直接买卖，不给风险地图；要算止损和股数，看跟踪它的 ETF（如 SPY、QQQ）。</p>}
     </>
   )

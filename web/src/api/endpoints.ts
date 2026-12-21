@@ -788,3 +788,8 @@ export const simLiveApi = {
 export const usAlertWatchApi = {
   get: (signal?: AbortSignal) => request<{ items: Record<string, import('./types').USAlertWatchItem> }>('GET', '/api/alerts/us-watch', undefined, signal),
 }
+
+// v8-G3：美股财报日（只读库：报价头标签、风险地图提示、取不到时的一行原因，见 internal/web/us_earnings.go）。
+export const usEarningsApi = {
+  get: (code: string, signal?: AbortSignal) => request<import('./types').USEarnings>('GET', `/api/us/earnings/${encodeURIComponent(code)}`, undefined, signal),
+}

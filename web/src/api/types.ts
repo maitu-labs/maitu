@@ -1900,3 +1900,35 @@ export type USAlertWatchItem = {
   lastAt?: number
   quote?: USQuote
 }
+
+// v8-G3：美股财报日（GET /api/us/earnings/{code}，文案由服务端算，见 internal/web/us_earnings.go）。
+export type USEarningsDay = {
+  /** 美东日期 */
+  date: string
+  dateEnd?: string
+  timing: 'bmo' | 'amc' | ''
+  /** null：插件没说，按“日期待确认” */
+  estimated: boolean | null
+  /** 距美东今天的日历日 */
+  daysUntil: number
+  etLabel: string
+  bjLabel?: string
+  source?: string
+  fetchedAt?: string
+}
+export type USEarnings = {
+  code: string
+  /** ok | none（ETF、指数，本来就没有）| pending | failed | ''（从没同步过） */
+  status: '' | 'ok' | 'none' | 'pending' | 'failed'
+  next?: USEarningsDay
+  /** 报价头那一格（14 天以内，或取不到时的一行）；没有时那一格不出现 */
+  badge?: string
+  tip?: string
+  failed?: boolean
+  /** 风险地图下面的一行提示（7 天以内） */
+  riskNote?: string
+  /** 从没同步过，服务端已在后台补取 */
+  ensuring?: boolean
+}
+/** v8-G3：事件日历里的美股财报（kind=us）带美东日期的展示文字；date 是用来排序、过滤的北京日期。 */
+export type CalendarEventUS = CalendarEvent & { dateLabel?: string }
