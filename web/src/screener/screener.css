@@ -26,3 +26,17 @@
   cursor: pointer;
 }
 .screener-preset[data-on] .screener-preset-name { color: var(--accent); }
+
+/* v7 W4（方案 5.5）：结果表的“操作”列吸右——用户在“列显示”里加回很多列、表格横滚时，看 K 线和带入模拟盘的按钮仍然看得到。
+   吸住的格子要不透明的底色（行悬停色是半透明叠加，这里按同样的比例混到面板色上），左侧一条分隔线。 */
+[data-ux-block="screener-result"] .table th.screener-actions,
+[data-ux-block="screener-result"] .table td.screener-actions {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--panel);
+  box-shadow: inset 1px 0 0 var(--line);
+  text-align: right;
+}
+[data-ux-block="screener-result"] .table thead th.screener-actions { z-index: 2; background: var(--panel-2); }
+[data-ux-block="screener-result"] .table tbody tr:hover td.screener-actions { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
