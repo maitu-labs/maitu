@@ -413,7 +413,14 @@ const V4_SCENARIOS = [
       await h.shot('tooltip')
       await h.check('悬停浮窗', tip)
       const text = async () => (await tip.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
-      // v5 W6（方案 6.9）：浮窗默认紧凑，按 Space 固定后才展开日 K；日 K 在固定之后再看（见下）。
+      // v7（12-21 反馈“云图悬浮 K 线没了”）：没固定的悬停浮窗里就要有日 K（LwcKline 画在 canvas 上），最多等 3 秒；
+      // 子行业排行仍按 v5 W6（方案 6.9）固定后才展开。只认 canvas：浮窗里始终有图钉、关闭两个 svg 图标。
+      const hoverKline = await tip.locator('[data-cloud-tip-kline] canvas').first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false)
+      const hoverPh = hoverKline ? '' : (await tip.locator('.cloud-tip-kph').first().innerText().catch(() => '')).trim()
+      if (hoverKline) h.record('pass', '悬停浮窗（未固定）出现日 K')
+      else if (/本地还没有这只股票的日线|本地日线太少/.test(hoverPh)) h.record('info', '悬停浮窗（未固定）出现日 K', `这只股票本地没有足够日线：${hoverPh}`)
+      else h.record('fail', '悬停浮窗（未固定）出现日 K', hoverPh ? `3 秒内没画出，浮窗写“${hoverPh}”` : '3 秒内浮窗里没有日 K 区块（日 K 又被收进“固定后”了？）')
+      await h.shot('tooltip-kline')
       h.note(`紧凑浮窗：子行业 ${/子行业|所属/.test(await text()) ? '可见' : '不可见'}`)
       const sortBefore = (await tip.getAttribute('data-sort')) ?? (await text())
       await h.page.keyboard.press('s')
@@ -431,11 +438,11 @@ const V4_SCENARIOS = [
       const label = async () => (await tip.getAttribute('aria-label').catch(() => null)) ?? ''
       const stillSame = (await tip.isVisible().catch(() => false)) && (pinnedAttr != null ? pinnedAttr === 'true' && (await label()) === pinnedLabel : (await text()) === pinnedText)
       h.note(`按 Space 固定后移开鼠标：浮窗${stillSame ? '保持不变（已固定）' : '跟着变了或消失（没有固定）'}`)
-      // 固定后展开的日 K 异步加载（LwcKline 画在 canvas 上），最多等 3 秒。浮窗里始终有图钉、关闭两个 svg 图标，
-      // 紧凑态的提示语里也有“日 K”字样，所以只认 canvas；只有标题行“日 K · MA5…”时说明图还没画出或本地没有日线。
+      // 固定后日 K 仍在（v7 起悬停时就已画出，固定不应把它弄丢），最多等 3 秒。浮窗里始终有图钉、关闭两个 svg 图标，
+      // 所以只认 canvas；只有标题行“日 K · MA5…”时说明图还没画出或本地没有日线。
       const klineShown = await tip.locator('canvas').first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false)
       const klineCap = /日 K · MA5/.test(await text())
-      h.note(`固定后展开的浮窗：日 K ${klineShown ? '可见' : klineCap ? '标题在、图没有画出（看浮窗里的原因）' : '不可见'}`)
+      h.note(`固定后的浮窗：日 K ${klineShown ? '可见' : klineCap ? '标题在、图没有画出（看浮窗里的原因）' : '不可见'}`)
       await h.shot('pinned')
       await h.press('Enter', '进看盘')
       const landed = await h.page.evaluate(() => location.hash)

@@ -118,7 +118,7 @@ export default function CloudPage() {
       setTip(null)
       return
     }
-    // v5 W6：悬停浮窗默认紧凑，日 K 与迷你分时等固定（Space）后才取，悬停时不再预取。
+    // 浮窗停留 0.15 秒才出现：出现后取日 K（v7 恢复悬停显示日 K），迷你分时仍等固定（Space）后才取；扫过的格子不预取。
     hoverTimer.current = window.setTimeout(() => setTip(code), HOVER_DELAY)
   }, [])
   useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
