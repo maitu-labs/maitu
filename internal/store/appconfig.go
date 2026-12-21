@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"market-thermometer/internal/config"
@@ -191,4 +192,54 @@ func (s *Store) SetAdminPasswordSession(ctx context.Context, hash, token string,
 		return err
 	}
 	return tx.Commit()
+}
+
+// newsPerMinuteV7Key 标记“资讯每分钟上限的旧默认值 3 已迁移为不限制（0）”，只执行一次。
+const newsPerMinuteV7Key = "config.news_per_minute_unlimited_v7"
+
+// migrateNewsPerMinuteV7 是 v7 N1 的一次性迁移：news.notify.perMinute 的默认值从 3 改成 0（不限制）后，
+// 已存过配置的实例里仍是旧默认 3（Normalized 不会改它），主人升级后看到的还是 3。这里把等于旧默认 3 的改成 0，其他值不动；
+// 只执行一次（meta 里记标记），之后再手动选 3 不会被改回。直接改 JSON 里这一个字段，其余字段原样保留（数字按原文保留，不经 float64）。
+func (s *Store) migrateNewsPerMinuteV7() error {
+	ctx := context.Background()
+	done, err := s.Setting(ctx, newsPerMinuteV7Key)
+	if err != nil || done == "1" {
+		return err
+	}
+	var raw string
+	err = s.db.QueryRowContext(ctx, `SELECT value_json FROM app_config WHERE key='main'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.SetSetting(ctx, newsPerMinuteV7Key, "1")
+	}
+	if err != nil {
+		return err
+	}
+	if next, changed := migrateNewsPerMinuteJSON(raw); changed {
+		if _, err := s.db.ExecContext(ctx, `UPDATE app_config SET value_json=? WHERE key='main'`, next); err != nil {
+			return err
+		}
+		log.Printf("config: 资讯“每分钟最多弹出”由旧默认 3 条改为不限制（v7 一次性迁移）")
+	}
+	return s.SetSetting(ctx, newsPerMinuteV7Key, "1")
+}
+
+// migrateNewsPerMinuteJSON 在主配置 JSON 里把 news.notify.perMinute == 3 改成 0；解析失败或不是 3 时原样返回。
+func migrateNewsPerMinuteJSON(raw string) (string, bool) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		return raw, false
+	}
+	news, _ := doc["news"].(map[string]any)
+	notify, _ := news["notify"].(map[string]any)
+	if v, ok := notify["perMinute"].(json.Number); !ok || v.String() != "3" {
+		return raw, false
+	}
+	notify["perMinute"] = 0
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return raw, false
+	}
+	return string(b), true
 }
