@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  amountCompare, amountCompareShort, applyQuotes, brokenRate, clockText, heatConclusion, limitConclusion, marketConclusion, moneyText,
+  amountCompare, amountCompareShort, applyQuotes, briefPhaseTitle, brokenRate, clockText, heatConclusion, limitConclusion, marketConclusion, moneyText,
   myDayConclusion, openingWarmup, pctText, positionPair, rowSummary, signedMoney, temperatureDimsNote, temperatureMissingDims, todayPhase, watchTrackText, bundleData,
 } from './todayModel.ts'
 
@@ -160,4 +160,13 @@ test('v4 P8: bundle items fall back when missing or failed; row summary', () => 
   assert.equal(bundleData({ path: '/x', data: null }), undefined)
   assert.equal(rowSummary({ reasons: [], summary: ' 大跌 6.1%：同行业半导体也跌 3.3% ' }), '大跌 6.1%：同行业半导体也跌 3.3%')
   assert.equal(rowSummary({ reasons: [{ text: '异动' }] }), '')
+})
+
+// v7 W1：9:25–9:30 速览的时段标签和顶栏一样写“即将开盘”；集合竞价写“集合竞价”；其他时段照旧。
+test('brief phase tag follows the top bar before the open', () => {
+  assert.equal(briefPhaseTitle({ label: '即将开盘' }, todayPhase({ phase: 'preopen' }, false)), '即将开盘')
+  assert.equal(briefPhaseTitle({ label: '集合竞价' }, todayPhase({ phase: 'auction' }, false)), '集合竞价')
+  assert.equal(briefPhaseTitle({ label: '盘前' }, todayPhase({ phase: 'pre' }, false)), '盘前')
+  assert.equal(briefPhaseTitle({ label: '交易中' }, todayPhase({ phase: 'open' }, false)), '盘中')
+  assert.equal(briefPhaseTitle(null, 'pre'), '今日')
 })

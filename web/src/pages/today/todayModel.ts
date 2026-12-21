@@ -22,6 +22,16 @@ export const PHASE_TITLE: Record<TodayPhase, string> = {
   init: '首次初始化中', pre: '盘前', live: '盘中', lunch: '午间休市', post: '已收盘', holiday: '休市',
 }
 
+/**
+ * 今日速览时段标签（v7 W1）：盘前到开盘这一段（盘前 / 集合竞价 / 即将开盘）直接用顶栏状态胶囊的说法，
+ * 9:25–9:30 两处都写“即将开盘”，不一处“盘前”一处“即将开盘”；其余时段照旧。
+ */
+export function briefPhaseTitle(status: Pick<MarketStatus, 'label'> | null | undefined, phase: TodayPhase): string {
+  if (!status) return '今日'
+  if (phase === 'pre' && status.label) return status.label
+  return PHASE_TITLE[phase]
+}
+
 export type Tone = 'up' | 'down' | 'flat'
 export function toneOf(x: number | null | undefined): Tone {
   if (x == null || !Number.isFinite(x) || Math.abs(x) < 1e-9) return 'flat'

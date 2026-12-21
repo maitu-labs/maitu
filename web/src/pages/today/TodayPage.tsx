@@ -28,7 +28,7 @@ import { PositionPanel } from './PositionPanel'
 import { TodayBrief } from './TodayBrief'
 import { TodayNews } from './TodayNews'
 import { TodoTabs } from './TodoTabs'
-import { applyQuotes, bundleData, marketConclusion, PHASE_TITLE, todayPhase, todoTabs, weekEvents, type TodoTabKey } from './todayModel'
+import { applyQuotes, briefPhaseTitle, bundleData, marketConclusion, todayPhase, todoTabs, weekEvents, type TodoTabKey } from './todayModel'
 import { startBootstrap } from '../../api/bootstrap'
 import { readMarketSnapshot, saveMarketSnapshot, shouldWriteMarketSnapshot, snapshotLabel } from '../../shellSnapshot'
 import './today.css'
@@ -247,7 +247,7 @@ export default function TodayPage() {
       <MarketStrip data={market ?? (snapAllowed && marketSnap ? marketSnap.market : null)} today={today}
         snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} onLimit={openLimit} />
       <div className={`today-lines ${overnight ? 'has-us' : ''}`}>
-        <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={status ? PHASE_TITLE[phase] : '今日'} fallback={conclusion} note={note || undefined} />
+        <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={briefPhaseTitle(status, phase)} fallback={conclusion} note={note || undefined} />
         {overnight && <OvernightUSLine data={overnight} />}
       </div>
       <div className="today-cols">
