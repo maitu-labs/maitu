@@ -5,7 +5,7 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { quoteHash } from '../../quoteTargets'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
-import { collapsedSituations, filterSituations, SITUATION_TAG_CLASS, situationDetail, situationsConclusion, situationsRates, situationsReady, situationTitle } from './situationsModel'
+import { collapsedSituations, filterSituations, SITUATION_TAG_CLASS, situationDetail, situationsConclusion, situationsMoreLabel, situationsRates, situationsReady, situationTitle } from './situationsModel'
 import { pctText, toneOf } from './todayModel'
 
 const COLLAPSED = 8
@@ -66,7 +66,7 @@ export function SituationsList({ initial, live, onUnavailable }: { initial: Situ
         })}</ul>}
       {all.length > COLLAPSED && (
         <button type="button" className="today-more" onClick={() => setExpanded((v) => !v)}>
-          {expanded ? '收起' : `展开全部 ${all.length} 只`}
+          {expanded ? '收起' : situationsMoreLabel(all.length, data.items.length, data.total, mineOnly)}
         </button>
       )}
       {/* 第三方数据的署名（合规与授权，常驻白名单）；数据时间与封板率等在上面一行的悬停里。 */}

@@ -3,15 +3,20 @@ import { amountCompareShort, arrow, brokenRate, clockText, countText, moneyText,
 import { Sparkline } from './Sparkline'
 import { HelpTip } from '../../ui/HelpTip'
 import { Term } from '../../ui/Term'
+import { quoteHash } from '../../quoteTargets'
 
 /**
  * 市场一行带（方案 7.1 第 1 行）：6 个指数的点位与涨跌、沪深成交额与较上一交易日同时、涨平跌家数、涨停跌停与炸板率。
  * 指数经 SSE home 主题 3 秒一跳；家数每轮全市场扫描（60 秒）更新。没扫完时写“正在扫描”，不显示 0。
  */
-export function MarketStrip({ data, today, snapshot }: { data: HomeMarket | null; today: string; snapshot?: string }) {
+export function MarketStrip({ data, today, snapshot, onLimit }: {
+  data: HomeMarket | null; today: string; snapshot?: string
+  /** 点“涨停 n / 跌停 n”：切到右栏“涨停连板”（或“盘中异动”）页签；没有这个页签时不给，涨停数只是文字。 */
+  onLimit?: () => void
+}) {
   const indices = data?.indices ?? []
   const b = data?.sufficient ? data.breadth : undefined
-  const cmp = amountCompareShort(data?.amount)
+  const cmp = amountCompareShort(data?.amount, data?.asOf)
   const scanAt = clockText(data?.asOf, today)
   const rate = b ? brokenRate(b) : null
   const traded = b ? b.up + b.flat + b.down : 0
@@ -25,12 +30,15 @@ export function MarketStrip({ data, today, snapshot }: { data: HomeMarket | null
         const tone = toneOf(q.pct)
         return (
           <div key={q.code} title={has ? `${q.name} ${q.code} · ${q.time || ''}` : undefined}>
-            <div className="idx-name"><span>{q.name}</span><span className="mono text-[var(--ink-3)]">{q.code}</span></div>
-            {has ? <>
-              <div className={`idx-val ${tone}`}>{q.price.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-              <div className={`idx-chg ${tone}`}>{arrow(q.pct)} {pctText(q.pct)}</div>
-              <Sparkline points={q.spark} base={q.preClose} tone={tone} />
-            </> : <div className="note mt-1">{data?.indicesError ? '报价暂时取不到，自动重试中' : '正在取报价…'}</div>}
+            {/* v7 W1：指数卡点进该指数的看盘页（整张卡是一个链接，外层 div 留给各列的边框规则）。 */}
+            <a className="idx-link" href={quoteHash({ kind: 'index', code: q.code })}>
+              <div className="idx-name"><span>{q.name}</span><span className="mono text-[var(--ink-3)]">{q.code}</span></div>
+              {has ? <>
+                <div className={`idx-val ${tone}`} data-live-price={q.price} data-live-sec={`index:${q.code}`}>{q.price.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                <div className={`idx-chg ${tone}`}>{arrow(q.pct)} {pctText(q.pct)}</div>
+                <Sparkline points={q.spark} base={q.preClose} tone={tone} />
+              </> : <div className="note mt-1">{data?.indicesError ? '报价暂时取不到，自动重试中' : '正在取报价…'}</div>}
+            </a>
           </div>
         )
       })}
@@ -51,7 +59,10 @@ export function MarketStrip({ data, today, snapshot }: { data: HomeMarket | null
             <span style={{ width: `${(b.down / traded) * 100}%`, background: 'var(--cn-down)' }} />
           </div>
           <div className="mono text-xs"><span className="up">涨 {countText(b.up)}</span> · <span>平 {countText(b.flat)}</span> · <span className="down">跌 {countText(b.down)}</span></div>
-          <div className="mono text-xs"><span className="up">涨停 {countText(b.limitUp)}</span> · <span className="down">跌停 {countText(b.limitDown)}</span>{rate != null && <> · <span title="炸板率 = 盘中摸到涨停又打开的 ÷（收盘涨停 + 炸板）">炸板率 {Math.round(rate * 100)}%</span></>}</div>
+          {/* v7 W1：“涨停 n · 跌停 n”点了切到右栏“涨停连板”（没装专题数据时是“盘中异动”）页签。 */}
+          <div className="mono text-xs">{onLimit
+            ? <button type="button" className="idx-limit" onClick={onLimit} title="看今天的涨停、炸板和跌停"><span className="up">涨停 {countText(b.limitUp)}</span> · <span className="down">跌停 {countText(b.limitDown)}</span></button>
+            : <><span className="up">涨停 {countText(b.limitUp)}</span> · <span className="down">跌停 {countText(b.limitDown)}</span></>}{rate != null && <> · <span title="炸板率 = 盘中摸到涨停又打开的 ÷（收盘涨停 + 炸板）">炸板率 {Math.round(rate * 100)}%</span></>}</div>
         </> : <div className="note mt-1">{data?.reason || '正在扫描全市场行情…'}</div>}
       </div>
     </section>

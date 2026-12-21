@@ -8,14 +8,14 @@ import { SecName } from '../../ui/SecName'
 import { HoverTip } from '../../ui/Term'
 import { hashHref } from '../../ui/stateViewsModel'
 import {
-  REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionGap, priceText, rowSummary, signedMoney, toneOf,
+  REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionPair, priceText, rowSummary, signedMoney, toneOf,
   type MyDayTab,
 } from './todayModel'
 
 const TABS: { key: MyDayTab; label: string }[] = [{ key: 'flagged', label: '异动' }, { key: 'hold', label: '持仓' }, { key: 'all', label: '全部' }]
 
 /**
- * v5 今日页左栏“我的”（方案 6.1）：持仓今日盈亏 · 持仓市值 · 仓位 vs 建议；[异动 N ｜ 持仓 ｜ 全部] 标签；
+ * v5 今日页左栏“我的”（方案 6.1）：持仓今日盈亏 · 持仓市值 · 实仓与沪深300 建议并排（v7 W1：不相减、不标颜色）；[异动 N ｜ 持仓 ｜ 全部] 标签；
  * 每行“名称 代码 · 价 · 涨跌 · 原因徽章”。徽章只用接口给的原因（row.reasons），持仓 / 自选只用接口的 group；
  * 后端合成的一句原因（summary）和完整原因放在悬停里，不常驻。异动标签下没变化的只计数（“其余 N 只无变化”），点开再列。
  */
@@ -35,7 +35,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   const view = myDayTabRows(all, tab, showQuiet)
   const mine = data?.counts?.mine ?? all.length
   const h = data?.holdings
-  const gap = positionGap(h?.stockWeight, suggested)
+  const pos = positionPair(h?.stockWeight, suggested)
   // 只有接口说某个来源不可用时才露出（数据异常属于常驻白名单），原因原文来自接口。
   const sourceNotes = Object.values(data?.sources ?? {}).filter((s) => s && !s.available && s.reason).map((s) => s!.reason)
   const asOf = data ? clockText(data.asOf, today) : ''
@@ -66,9 +66,9 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         </div>
         <div>
           <div className="k">仓位 / 建议</div>
-          {h?.stockWeight != null
-            ? <div className="v" title={gap.text || '模拟盘股票市值 ÷ 账户总资产'}>{Math.round(h.stockWeight * 100)}%{suggested != null && <span className="xs text-[var(--ink-3)]"> / {Math.round(suggested * 100)}%</span>}{gap.short && <span className={`xs block ${gap.warn ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}`}>{gap.short}</span>}</div>
-            : <div className="v v-note" title={suggested != null ? '开模拟盘后对比实际仓位' : '估值数据不全，建议仓位暂时给不出'}>{suggested != null ? `建议 ${Math.round(suggested * 100)}%` : '暂无建议'}</div>}
+          {pos.actual
+            ? <div className="v" title={pos.title}><span className="xs text-[var(--ink-3)]">实仓 </span>{pos.actual}{pos.advice && <span className="xs block text-[var(--ink-3)]">{pos.advice}</span>}</div>
+            : <div className="v v-note" title={pos.advice ? '开模拟盘后对比实际仓位' : '估值数据不全，建议仓位暂时给不出'}>{pos.advice || '暂无建议'}</div>}
         </div>
       </div>
       {mine === 0 ? (
@@ -109,7 +109,7 @@ function MyDayItem({ row }: { row: MyDayRowV4 }) {
         <SecName code={row.code} name={row.name} href={quoteHash({ kind: row.kind, code: row.code })} />
         <span className="tag tag-muted">{row.group === 'hold' ? '持仓' : '自选'}</span>
       </div>
-      <span className={`num mono ${tone}`}>{priceText(row.price) || (row.quoteNote
+      <span className={`num mono ${tone}`} data-live-price={row.price ?? undefined} data-live-sec={`${row.kind}:${row.code}`}>{priceText(row.price) || (row.quoteNote
         ? <span className="text-[var(--warn)]" title="各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示；持仓市值按最近收盘估">{row.quoteNote}</span>
         : <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>)}</span>
       <span className={`num mono ${tone}`}>{pctText(row.pct)}</span>

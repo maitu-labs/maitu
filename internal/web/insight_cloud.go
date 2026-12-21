@@ -47,7 +47,8 @@ func init() {
 		return insight.Kind{
 			Name: "cloud_brief", Label: "云图一句话", DailyLimit: InsightLimitCloudBrief, Refresh: 30 * time.Minute,
 			Instruction: "用一句话说清今天 A 股的钱往哪些行业走（涨跌家数、成交额最集中的子行业、领涨领跌的一级行业），再写 2–3 条要点；" +
-				"事实包里有“近 20 个交易日平均成交占比”时，指出哪些一级行业成交占比明显异常。只描述资金去向，不判断后市、不给买卖建议；盘前要说明是上一交易日的数据。",
+				"事实包里有“近 20 个交易日平均成交占比”时，指出哪些一级行业成交占比明显异常。只描述资金去向，不判断后市、不给买卖建议；盘前要说明是上一交易日的数据。" +
+				cloudBriefFirstSentence,
 			Subject: func(v string) (string, error) {
 				if v == "" || v == "cn" {
 					return "cn", nil
@@ -60,11 +61,20 @@ func init() {
 	})
 }
 
+// cloudBriefFirstSentence（v7 W1）：第一句就是结论。12-21 盘中卡片正文以“截至 2026-12-21 11:20 的盘中数据，……”开头，
+// 左栏只露出两三行时看不到结论；时间和来源卡片上已经标了。
+const cloudBriefFirstSentence = "第一句直接写结论（钱往哪里去、涨跌是普涨普跌还是分化），不要以“截至……”“根据……数据”“以下为……”这类交代时间或来源的话开头，时间和来源卡片上已经标明。"
+
+// cloudBriefWarmupNote：开盘头 5 分钟不比成交额（与今日页、云图左栏同一个窗口，amountWarmup）。
+const cloudBriefWarmupNote = "开盘头 5 分钟，成交额和上一交易日同一时刻对不齐，不比放量缩量"
+
 // cloudBriefInput 是组事实包的全部输入（纯函数 cloudBriefFacts 的参数，便于单测）。
 type cloudBriefInput struct {
 	Model    cloudModel
 	AsOf     string // 2006-01-02 15:04
 	NoTrades bool
+	// Warmup：扫描时刻在 9:30–9:35（amountWarmup），不给较上一交易日同一时刻的对比。
+	Warmup bool
 	// Delta 是沪深两市成交额较上一交易日同一时刻的差（元）；HasDelta=false 表示不可比。
 	Delta    float64
 	HasDelta bool
@@ -99,7 +109,10 @@ func cloudBriefFacts(in cloudBriefInput) *facts.Pack {
 	if m.Amount > 0 {
 		p.Add(cloudBriefAmount, m.Amount, facts.UnitYuan, in.AsOf, src+"（含北交所）")
 	}
-	if in.HasDelta && !in.NoTrades && in.Delta != 0 {
+	if in.Warmup && !in.NoTrades {
+		p.Note(cloudBriefWarmupNote)
+	}
+	if in.HasDelta && !in.NoTrades && !in.Warmup && in.Delta != 0 {
 		label := cloudBriefMore
 		if in.Delta < 0 {
 			label = cloudBriefLess
@@ -314,8 +327,8 @@ func (s *Server) cloudBriefPack(ctx context.Context, subject string) (*facts.Pac
 	}
 	model := buildCloudModel(cloudModelInput{Stocks: snap.Stocks, Primary: primary, Parent: parent, L1Names: l1Names,
 		L2Pct: boardPctMap(snap.Boards), L1Pct: boardPctMap(snap.BoardsL1), Size: "mv"})
-	in := cloudBriefInput{Model: model, AsOf: snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04"), NoTrades: st.NoTrades}
-	if !st.NoTrades {
+	in := cloudBriefInput{Model: model, AsOf: snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04"), NoTrades: st.NoTrades, Warmup: amountWarmup(snap.AsOf)}
+	if !st.NoTrades && !in.Warmup {
 		if a := s.homeAmountFor(snap); a.Comparable && a.Today > 0 {
 			in.Delta, in.HasDelta = a.Today-a.PrevSame, true
 		}
