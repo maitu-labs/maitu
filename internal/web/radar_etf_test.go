@@ -35,3 +35,28 @@ func TestWriteRadarAddsMappedETFWithoutTouchingSnapshot(t *testing.T) {
 		t.Fatal("writeRadar must not mutate the cached snapshot")
 	}
 }
+
+// v7-W3 评审第 4 条：看盘页认得的指数才标 watchable（000922 不认得，点进去是半空页）；全收益指数不标。
+func TestRadarMarksWatchableIndices(t *testing.T) {
+	out := radarWithETF([]radarRow{{Code: "000300"}, {Code: "000852"}, {Code: "000922"}, {Code: "H00300", IsTR: true}}, nil)
+	want := []bool{true, true, false, false}
+	for i, item := range out {
+		if item.Watchable != want[i] {
+			t.Fatalf("%s watchable = %v, want %v", item.Code, item.Watchable, want[i])
+		}
+	}
+}
+
+// v7-W3 评审第 5 条：ETF 名称查到一次就进缓存；没查到（名称同步中）下次再查。
+func TestRadarETFNameCache(t *testing.T) {
+	var c radarState
+	calls := 0
+	empty := func(string) string { calls++; return "" }
+	named := func(string) string { calls++; return "沪深300ETF" }
+	if c.etfName("510300", empty) != "" || c.etfName("510300", named) != "沪深300ETF" {
+		t.Fatal("name not looked up again after an empty result")
+	}
+	if c.etfName("510300", named) != "沪深300ETF" || calls != 2 {
+		t.Fatalf("cached name should not be looked up again, calls=%d", calls)
+	}
+}

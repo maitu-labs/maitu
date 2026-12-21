@@ -9,6 +9,7 @@ import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './com
 import { mergeWatchSnapshot, missedAlertLogs, watchSnapshot } from './priceAlertsModel'
 import { ErrorState, LoadingState } from './ui/StateViews'
 import { SecName } from './ui/SecName'
+import { HoverTip } from './ui/Term'
 import { hashHref } from './ui/stateViewsModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type QuoteSnap } from './hooks/quoteStore'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
@@ -150,8 +151,9 @@ function RuleDistance({ rule, quote }: { rule: PriceAlert; quote: AlertQuote | u
   if (!d || !quote) return null
   const tone = d.state === 'near' ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'
   return <div className="text-xs" data-alert-part="distance">
-    <span className="mono" {...(rule.metric === 'price' ? livePriceAttrs(rule, quote.price) : {})}>{d.current}</span>
-    <span className="muted"> · </span><span className={`mono ${tone}`}>{d.distance}</span>
+    {/* 规则表的现价批量取、约 30 秒一次，不是看盘页那条推流（v7-W3 评审第 3 条）。 */}
+    <HoverTip tip={`约 30 秒刷新一次${quote.time ? `，行情时间 ${quote.time.slice(-8)}` : ''}`}><span className="mono" {...(rule.metric === 'price' ? livePriceAttrs(rule, quote.price) : {})}>{d.current}</span></HoverTip>
+    <span className="muted"> · </span>{d.tip ? <HoverTip tip={d.tip} className={`mono ${tone}`}>{d.distance}</HoverTip> : <span className={`mono ${tone}`}>{d.distance}</span>}
   </div>
 }
 

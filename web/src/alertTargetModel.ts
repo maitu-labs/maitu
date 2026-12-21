@@ -72,11 +72,16 @@ export function quoteText(kind: AlertKind, quote: AlertQuote): string {
 export type TriggerDistance = {
   /** “现价 1,519.00”“收盘 1,519.00”“现涨跌 +1.20%”。 */
   current: string
-  /** “距触发 +2.0%”“已在阈值另一侧”。 */
+  /** “距触发 +2.0%”“已越过阈值”。 */
   distance: string
   /** near：距离在 1%（或 1 个百分点）以内；passed：当前值已在阈值另一侧。 */
   state: 'far' | 'near' | 'passed'
+  /** 悬停里的完整说明（已越过阈值时写清楚现在算不算满足、什么时候会再响）。 */
+  tip?: string
 }
+
+/** 已越过阈值时悬停里的话（v7-W3 评审第 2 条）。 */
+export const PASSED_TIP = '条件此刻已满足：告警只在穿越阈值的那一下响，回到阈值另一侧后再次穿越才会再响'
 
 /**
  * 规则列表里一行的“现价 · 距触发”。只对价格和涨跌幅两种盘中指标给出；PE 分位、RSI 收盘后才算，返回 null。
@@ -88,7 +93,7 @@ export function triggerDistance(rule: { kind: AlertKind; metric: string; op: Ale
     const current = `${priceLabel(quote)} ${priceText(rule.kind, quote.price)}`
     const gap = (rule.threshold / quote.price - 1) * 100
     const passed = rule.op === 'gte' ? gap <= 0 : gap >= 0
-    if (passed) return { current, distance: '已在阈值另一侧', state: 'passed' }
+    if (passed) return { current, distance: '已越过阈值', state: 'passed', tip: PASSED_TIP }
     // 差距不到 0.1% 时多给一位小数，不写成“0.0%”。
     return { current, distance: `距触发 ${signedPct(gap, Math.abs(gap) < 0.1 ? 2 : 1)}`, state: Math.abs(gap) <= 1 ? 'near' : 'far' }
   }
@@ -97,7 +102,7 @@ export function triggerDistance(rule: { kind: AlertKind; metric: string; op: Ale
     const current = `${priceLabel(quote) === '现价' ? '现涨跌' : `${priceLabel(quote)}涨跌`} ${signedPct(quote.changePct)}`
     const gap = rule.threshold - quote.changePct
     const passed = rule.op === 'gte' ? gap <= 0 : gap >= 0
-    if (passed) return { current, distance: '已在阈值另一侧', state: 'passed' }
+    if (passed) return { current, distance: '已越过阈值', state: 'passed', tip: PASSED_TIP }
     return { current, distance: `距触发 ${gap > 0 ? '+' : '−'}${Math.abs(gap).toFixed(Math.abs(gap) < 0.1 ? 2 : 1)} 个百分点`, state: Math.abs(gap) <= 1 ? 'near' : 'far' }
   }
   return null

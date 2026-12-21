@@ -1898,7 +1898,7 @@ SCENARIOS.push({
     else {
       const codeFirst = rows.filter((r) => /^\d{6}\b/.test(r.name))
       h.record(codeFirst.length === 0 ? 'pass' : 'fail', '规则表名称在前（7.2 第 4 项）', codeFirst.length ? `代码在前：${codeFirst.map((r) => r.name).join('、')}` : rows.map((r) => r.name).join('、'))
-      const withDistance = rows.filter((r) => /^(现价|收盘) [\d,.]+ · (距触发|已在阈值)/.test(r.distance))
+      const withDistance = rows.filter((r) => /^(现价|收盘|午休) [\d,.]+ · (距触发|已越过阈值)/.test(r.distance))
       h.record(withDistance.length ? 'pass' : 'info', '价格规则有“现价 · 距触发”', withDistance.map((r) => `${r.name}：${r.distance}`).join('；') || '没有价格类规则或取不到现价')
     }
     await h.shot('alert-rules')

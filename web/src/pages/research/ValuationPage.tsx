@@ -50,7 +50,7 @@ const overviewTabs = VALUATION_TABS
 type OverviewTab = ValuationTab
 const readOverviewRoute = () => readValuationRoute(location.hash)
 
-/** v7-W3：宽基指数的看盘页地址；全收益指数（H00300）没有看盘页，返回空串。 */
+/** v7-W3：宽基指数的看盘页地址；代码为空或不是看盘目标（如全收益指数 H00300）时返回空串。能否打开看盘页由接口的 watchable 决定。 */
 function radarIndexHref(code: string | undefined): string {
   return code && isQuoteTarget('index', code) ? quoteHash({ kind: 'index', code }) : ''
 }
@@ -365,8 +365,8 @@ export default function ValuationPage() {
       ]
       return {
         name: x.name,
-        // v7-W3：点气泡进该指数的看盘页（全收益指数没有看盘页，点了不跳）。
-        code: x.code,
+        // v7-W3：点气泡进该指数的看盘页；看盘页打不开的指数（全收益、000922 这类没有日线来源的）不带代码，点了不跳。
+        code: (x as RadarRowETF).watchable ? x.code : '',
         value,
         symbolSize: x.isTR ? 0 : erp == null ? 16 : Math.max(14, Math.min(34, 12 + Math.max(0, erp) * 2.4)),
         itemStyle: { color: erp == null ? 'transparent' : color, opacity: 0.86, borderColor: erp == null ? color : chartTheme.css('--panel'), borderWidth: 2 },
@@ -761,7 +761,7 @@ export default function ValuationPage() {
                             <tr key={x.code}>
                               <td className="nowrap">
                                 {/* v7-W3：名称点进该指数的看盘页；有对应场内 ETF 的多一个链接（映射来自后端）。 */}
-                                <SecName code={x.code} name={x.name} kind="index" layout="stack" className="font-medium text-[var(--ink)]" href={radarIndexHref(x.code) || undefined} />
+                                <SecName code={x.code} name={x.name} kind="index" layout="stack" className="font-medium text-[var(--ink)]" href={(x as RadarRowETF).watchable ? radarIndexHref(x.code) || undefined : undefined} />
                                 {(x as RadarRowETF).etf && <div className="text-[11px] text-[var(--ink-3)]" data-jump="radar-etf">
                                   ETF <SecName code={(x as RadarRowETF).etf!} name={(x as RadarRowETF).etfName} kind="fund" href={quoteHash({ kind: 'fund', code: (x as RadarRowETF).etf! })} />
                                 </div>}

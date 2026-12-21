@@ -16,7 +16,9 @@ test('日历表里的证券带看盘链接，空态回落近 14 天', () => {
 test('估值雷达：气泡点击与表行名称进指数看盘，ETF 来自接口不另写映射', () => {
   const s = src('./pages/research/ValuationPage.tsx')
   assert.match(s, /onReady=\{bindRadarClick\}/)
-  assert.match(s, /<SecName code=\{x\.code\} name=\{x\.name\} kind="index"[^>]*href=\{radarIndexHref\(x\.code\)/)
+  // 看盘页打不开的指数（接口 watchable=false，如 000922）不做成链接，气泡也不带代码（评审第 4 条）。
+  assert.match(s, /<SecName code=\{x\.code\} name=\{x\.name\} kind="index"[^>]*href=\{\(x as RadarRowETF\)\.watchable \? radarIndexHref\(x\.code\)/)
+  assert.match(s, /code: \(x as RadarRowETF\)\.watchable \? x\.code : ''/)
   assert.match(s, /\(x as RadarRowETF\)\.etf/)
   assert.doesNotMatch(s, /'000905': '510500'|INDEX_ETF/)
 })
@@ -41,6 +43,7 @@ test('设告警：现价一行、5 个预设、规则名称在前带距触发、
   assert.match(s, /PRICE_PRESETS\.map/)
   assert.match(s, /<AlertTargetName kind=\{item\.kind\}/)
   assert.match(s, /<RuleDistance rule=\{item\}/)
+  assert.match(s, /约 30 秒刷新一次/)
   assert.match(s, /<AlertLogRow item=\{item\} \/>/)
   // 弹窗的现价走行情订阅；规则表批量取（不占推流单连接 80 只的名额）。
   assert.match(s, /function useDialogQuote[\s\S]*?useQuoteFeed\(cn \? \[cn\] : \[\]\)/)

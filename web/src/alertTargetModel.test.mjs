@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance } from './alertTargetModel.ts'
+import { alertTargetHref, batchQuotable, PASSED_TIP, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, priceDigits, quoteText, triggerDistance } from './alertTargetModel.ts'
 
 test('preset thresholds round to the instrument tick', () => {
   assert.equal(presetThreshold('stock', 1519, 3), 1564.57)
@@ -31,7 +31,7 @@ test('distance to a price trigger', () => {
   const rule = { kind: 'stock', metric: 'price', op: 'gte', threshold: 1550 }
   assert.deepEqual(triggerDistance(rule, { price: 1519, changePct: 0.2 }), { current: '现价 1,519.00', distance: '距触发 +2.0%', state: 'far' })
   assert.equal(triggerDistance(rule, { price: 1540, changePct: 0 }).state, 'near')
-  assert.deepEqual(triggerDistance(rule, { price: 1560, changePct: 0 }), { current: '现价 1,560.00', distance: '已在阈值另一侧', state: 'passed' })
+  assert.deepEqual(triggerDistance(rule, { price: 1560, changePct: 0 }), { current: '现价 1,560.00', distance: '已越过阈值', state: 'passed', tip: PASSED_TIP })
   const stop = { kind: 'stock', metric: 'price', op: 'lte', threshold: 1450 }
   assert.equal(triggerDistance(stop, { price: 1519, changePct: 0 }).distance, '距触发 −4.5%')
 })

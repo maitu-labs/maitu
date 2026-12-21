@@ -70,6 +70,8 @@ type radarRow struct {
 	// ETF：模拟盘里对应的场内 ETF（job.IndexETF，没有映射时省略），估值雷达表行多一个链接（v7-W3）。
 	ETF     string `json:"etf,omitempty"`
 	ETFName string `json:"etfName,omitempty"`
+	// Watchable：看盘页能打开这只指数（有日线来源，ds.LookupStrategyIndex 认得）。不认得的（如 000922）点进去是半空页，前端不做成链接（v7-W3 评审第 4 条）。
+	Watchable bool `json:"watchable,omitempty"`
 }
 
 type radarResp struct {
@@ -90,6 +92,30 @@ type radarState struct {
 	expires  time.Time
 	cooldown time.Time
 	refresh  *radarRefresh
+
+	// 对应 ETF 的名称缓存（v7-W3 评审第 5 条）：名称几乎不变，查到一次就留着，不每次输出都查证券名。
+	namesMu  sync.Mutex
+	etfNames map[string]string
+}
+
+// etfName 先读缓存，没有再查；只缓存查到的名称（名称还在同步时下次再查）。
+func (c *radarState) etfName(code string, lookup func(string) string) string {
+	c.namesMu.Lock()
+	name, ok := c.etfNames[code]
+	c.namesMu.Unlock()
+	if ok {
+		return name
+	}
+	name = lookup(code)
+	if name != "" {
+		c.namesMu.Lock()
+		if c.etfNames == nil {
+			c.etfNames = map[string]string{}
+		}
+		c.etfNames[code] = name
+		c.namesMu.Unlock()
+	}
+	return name
 }
 
 type radarRefresh struct {
@@ -153,8 +179,10 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 	if r.Context().Err() != nil {
 		return
 	}
-	// 对应 ETF 的名称（表里“名称 + 代码”）：每次输出只查表里那一两只。
-	etfName := func(code string) string { return s.secName(r.Context(), store.SecFund, code) }
+	// 对应 ETF 的名称（表里“名称 + 代码”）：先读雷达缓存，查到一次就留着。
+	etfName := func(code string) string {
+		return s.radarState.etfName(code, func(code string) string { return s.secName(r.Context(), store.SecFund, code) })
+	}
 	force := r.URL.Query().Get("refresh") == "1"
 	now := s.now()
 	cache := &s.radarState
@@ -620,11 +648,12 @@ func trSpread(px, tr []csindex.Row, days int, years float64) *float64 {
 	return &sp
 }
 
-// radarWithETF 返回补上对应 ETF 的条目副本（全收益指数没有映射）。
+// radarWithETF 返回补上对应 ETF、能否进看盘页的条目副本（全收益指数两样都没有）。
 func radarWithETF(items []radarRow, etfName func(string) string) []radarRow {
 	out := make([]radarRow, len(items))
 	for i, item := range items {
 		if !item.IsTR {
+			_, item.Watchable = ds.LookupStrategyIndex(item.Code)
 			item.ETF = job.IndexETF(item.Code)
 			if item.ETF != "" && etfName != nil {
 				item.ETFName = etfName(item.ETF)
