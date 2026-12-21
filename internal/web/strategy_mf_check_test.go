@@ -97,8 +97,7 @@ func TestMultiFactorCheckRidesOnStatJob(t *testing.T) {
 		t.Fatalf("detail = %.600s", rec.Body)
 	}
 	// 数据日期前进后，当前日期还没有体检：回 202 并排队。
-	more := map[string][]ds.StockBar{"601000": {{Date: "2026-12-31", Close: 10, Mult: 1}}}
-	if err := st.SaveStockBars(ctx, "fixture", more); err != nil {
+	if err := st.UpsertIndexBars(ctx, "000300", "test", []ds.IndexDailyBar{{Date: "2026-12-31", Close: 4000}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if rec := do(h, http.MethodPost, "/api/strategies/check", `{"key":"`+created.Key+`"}`, cookies, "http://mt.local"); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"pending":true`) {
