@@ -56,24 +56,27 @@ export function AssetStrip({ view, live }: { view: SimView; live?: SimLive | nul
   }, [])
   const est = liveEstimated(live)
   const unpriced = est ? unpricedNote(live.missing, live.suspect.length) : ''
+  const unpricedCount = est ? live.missing + live.suspect.length : 0
   const closeDay = mmdd(s.asOf)
   return (
     <section className="panel ph-assets" aria-label="资产" data-ux-block="asset-bar">
       <div className="ph-asset">
         <div className="ph-asset-k">
-          <span className="inline-flex items-center gap-1">总资产<HelpTip helpKey="asset-bar" label="资产条" />
+          <span className="inline-flex items-center gap-1 whitespace-nowrap">总资产<HelpTip helpKey="asset-bar" label="资产条" />
             {est ? (
               <HoverTip tip="按实时价估算，结算以收盘为准；净值曲线、回撤、超额和风控额度按上一个收盘价计算" className="ph-asset-tag is-live">
                 <span data-estimated-label="">{estimatedBadge(live.asOf)}</span>
               </HoverTip>
             ) : closeDay ? <span className="ph-asset-tag">收盘 {closeDay}</span> : null}
           </span>
-          {unpriced ? <span className="text-[var(--warn)]" data-unpriced="">{unpriced}</span> : <span className="mono">初始 {money(a.cash)}</span>}
+          {unpriced
+            ? <HoverTip tip={`${unpriced}：这些持仓暂时没有可信的实时价，总资产和今日盈亏只含其余持仓`} className="whitespace-nowrap text-[var(--warn)]">{unpricedCount} 只未计入</HoverTip>
+            : <span className="mono">初始 {money(a.cash)}</span>}
         </div>
         {est ? <>
           <div className="ph-asset-v mono" data-estimated="">{money(live.equity)}</div>
-          <div className="ph-asset-sub mono" data-estimated="">
-            今日 <span className={simDir(live.dayPnLPct)}>{signedMoney(live.dayPnL)}{live.dayPnLPct != null && `（${signedPct(live.dayPnLPct, 2)}）`}</span> · 现金 {money(live.cash)}
+          <div className="ph-asset-sub mono" data-estimated="" title={`可用现金 ${money(live.cash)}`}>
+            今日 <span className={dir(live.dayPnLPct)}>{signedMoney(live.dayPnL)}{live.dayPnLPct != null && `（${signedPct(live.dayPnLPct, 2)}）`}</span>
           </div>
         </> : <>
           <div className="ph-asset-v mono">{money(s.equity)}</div>
@@ -258,9 +261,11 @@ function LiveHoldingRow({ p, lr, src, equity, subscribed, stalled, trade }: {
         ) : <HoverTip tip={whyTip} className="text-[var(--warn)] text-xs">{why}</HoverTip>}
       </td>
       <td className="num mono" data-estimated="" title={weight != null ? `占盘中估算总资产 ${pct(weight, 1)}` : undefined}>{lr?.value != null ? money(lr.value) : <span className="muted text-xs">未计入</span>}</td>
-      <td className={`num mono nowrap ${simDir(dayPct)}`}>{dayPct != null ? signedPct(dayPct, 2) : ''}</td>
-      <td className={`num mono nowrap ${simDir(lr?.pct)}`} data-estimated="">{lr?.dayPnL != null ? signedMoney(lr.dayPnL) : ''}</td>
-      <td className={`num mono nowrap ${simDir(lr?.pnlPct)}`} data-estimated="">{lr?.pnl != null ? <>{signedMoney(lr.pnl)}{lr.pnlPct != null && <span className="small ml-1.5">{signedPct(lr.pnlPct, 2)}</span>}</> : ''}</td>
+      <td className={`num mono nowrap ${dir(dayPct)}`}>{dayPct != null ? signedPct(dayPct, 2) : ''}</td>
+      <td className={`num mono nowrap ${dir(lr?.pct)}`} data-estimated="">{lr?.dayPnL != null ? signedMoney(lr.dayPnL) : ''}</td>
+      <td className={`num mono nowrap ${simDir(lr?.pnlPct)}`} data-estimated="" title={lr?.pnlPct != null ? `浮动盈亏 ${signedPct(lr.pnlPct, 2)}（相对成本）` : undefined}>
+        {lr?.pnl != null ? <>{signedMoney(lr.pnl)}{lr.pnlPct != null && <span className="small ml-1.5 ph-pnl-pct">{signedPct(lr.pnlPct, 2)}</span>}</> : ''}
+      </td>
       <td className="num mono ph-col-weight">{weight != null ? pct(weight, 1) : ''}</td>
       <td><span className={`ph-source ${src !== '手工' ? 'is-strategy' : ''}`}>{src}</span></td>
       {trade}

@@ -71,9 +71,16 @@
   /* 持仓表：行尾“买”“卖”只预填快捷下单。表格单元收紧一点，1280 宽 10 列不横滚。 */
   .ph-holdings th, .ph-holdings td { padding-left: 8px; padding-right: 8px; }
   .ph-trade { width: 1%; text-align: right; }
+  /* 长名称（如“沪深300ETF华泰柏瑞”）截断，悬停看全称；10 列在 1440 宽留出余量。 */
+  .ph-holdings td:first-child .sec { max-width: 150px; }
   .ph-trade .btn { height: 22px; min-width: 0; padding: 0 6px; font-size: 12px; }
-  /* 1366 宽以下“占比”收进市值的悬停（方案 5.1：1280 宽放不下时）。 */
-  @media (max-width: 1365px) { .ph-col-weight { display: none; } }
+  /* 1366 宽以下（方案 5.1：1280 宽放不下时）：“占比”收进市值的悬停；交易时段浮动盈亏的百分比收进这一格的悬停，单元格再收紧一点。 */
+  @media (max-width: 1365px) {
+    .ph-col-weight, .ph-holdings .ph-pnl-pct { display: none; }
+    .ph-holdings th, .ph-holdings td { padding-left: 6px; padding-right: 6px; }
+    .ph-holdings td:first-child .sec { max-width: 120px; }
+    .ph-trade .btn { padding: 0 4px; }
+  }
 
   /* 复盘分段的交易记录：限高滚动。 */
   .ph-orders-scroll { max-height: 520px; overflow: auto; }
