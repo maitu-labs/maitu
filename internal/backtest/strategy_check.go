@@ -14,6 +14,8 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+
+	"market-thermometer/internal/perf"
 )
 
 // 体检阈值（方案 4.7 表格，第一次定，终审人可调）。
@@ -53,7 +55,7 @@ const (
 
 // CheckThresholds 是每一项的判定原文（体检卡 ⓘ 显示）。
 var CheckThresholds = map[string]string{
-	checkItemTrades:  "通过：全区间完整买卖 ≥ 10 轮且样本外 ≥ 3 轮（轮动：调仓 ≥ 24 次）；谨慎：6–9 轮（轮动 12–23 次）；未通过：< 6 轮或样本外 0 轮",
+	checkItemTrades:  "通过：全区间完整买卖 ≥ 10 轮且样本外 ≥ 3 轮（轮动、多因子：调仓 ≥ 24 次，多因子只数候选股不少于持股数 2 倍的调仓期）；谨慎：6–9 轮（轮动、多因子 12–23 次）；未通过：< 6 轮（轮动、多因子 < 12 次）或样本外 0 轮",
 	checkItemOOS:     "通过：样本外年化 ≥ 基准；谨慎：年化低于基准但最大回撤比基准小三成以上；未通过：年化低于基准，回撤也没有明显改善",
 	checkItemPerturb: "全区间分三档：跑赢（年化 ≥ 基准）、少赚但更稳（年化低于基准，但为正且最大回撤比基准小三成以上）、跑输（其余）。每个数值参数单独 ±20%（整数至少 ±1），买卖共用的同一个数一起动，最多 24 组。通过：≥ 80% 的组没有掉到跑输档，且最差一组年化比原参数低不超过 3 个百分点；谨慎：60%–80%；未通过：< 60% 或最差一组低 3 个百分点以上。组数少于 5 时：全部守住通过；有掉档但最差一组低不超过 3 个百分点谨慎，超过未通过。原参数本身跑输时只看最差一组：低不超过 3 个百分点谨慎，超过未通过",
 	checkItemCost:    "成本和滑点翻倍，全区间按同样三档。通过：翻倍后仍跑赢；谨慎：原成本跑赢、翻倍后不再跑赢，或原成本就是少赚但更稳、翻倍后没掉到跑输，或成本已到上限、实际没能翻倍；未通过：原成本就跑输，或原成本少赚但更稳、翻倍后掉到跑输",
@@ -724,4 +726,97 @@ func rotationPerturbations(spec RotationSpec) []RotationSpec {
 		}
 	}
 	return out
+}
+
+// ---- 多因子（v7-W5b，v6 附录 C 承诺）----
+
+// CheckMultiFactorItems 是多因子体检做的项目：交易次数（有效调仓期数）、样本外、成本加倍（方案 4.7：多因子只做 ①②④）。
+// 参数扰动要再跑十几次全市场截面回测（每次几分钟），常识一项的持仓占比、止损对多因子没有意义，这两项不做。
+var CheckMultiFactorItems = []string{checkItemTrades, checkItemOOS, checkItemCost}
+
+// checkCostCapMultiFactor 是多因子方案校验允许的成本上限（bp）。
+const checkCostCapMultiFactor = 200.0
+
+// MultiFactorDoubledCost 返回成本加倍那次回测要用的方案（只翻倍佣金与滑点，印花税是法定的不动），以及是否因为封顶没能真正翻倍。
+func MultiFactorDoubledCost(spec MultiFactorSpec) (MultiFactorSpec, bool) {
+	out := spec
+	var capped bool
+	out.CostBps, capped = doubledCost(spec.CostBps, checkCostCapMultiFactor)
+	return out, capped
+}
+
+// multiFactorMetrics 把多因子净值曲线 [lo, hi) 压成体检用的指标（年化、最大回撤及基准的对应值）。
+func multiFactorMetrics(period string, res MultiFactorResult, lo, hi int) CustomMetrics {
+	n := len(res.Dates)
+	if n == 0 || len(res.Equity) != n || len(res.Bench) != n {
+		return CustomMetrics{Period: period}
+	}
+	pos := make([]float64, n)
+	for i := range pos {
+		pos[i] = 1
+	}
+	return calcCustomMetrics(period, res.Dates, res.Equity, res.Bench, pos, nil, lo, hi, perf.Config{})
+}
+
+// CheckMultiFactor 对多因子方案做 3 项体检。base 是原方案的回测，doubled 是成本加倍后的回测（MultiFactorDoubledCost），
+// capped 表示成本已到上限、实际没能翻倍；split 为空时用默认样本外分界。只在内存里评级，不再跑回测。
+//
+//   - 交易次数：数“有效调仓期”（这一期候选股不少于持股数的 2 倍，排序才有意义，与回测页样本判定同一条规则），口径同轮动：
+//     ≥ 24 次通过，12–23 次谨慎，< 12 次或样本外 0 次未通过。
+//   - 样本外：分界日之后的年化对比沪深300，三档同条件择时。
+//   - 成本加倍：全区间三档（跑赢 / 少赚但更稳 / 跑输），口径同 v6 附录 C。
+func CheckMultiFactor(base, doubled MultiFactorResult, capped bool, split string, opts CheckOptions) (CheckResult, error) {
+	if split == "" {
+		split = CheckDefaultSplit
+	}
+	n := len(base.Dates)
+	if n < 2 || len(base.Equity) != n || len(base.Bench) != n {
+		return CheckResult{}, fmt.Errorf("回测区间内有效行情不足两日")
+	}
+	if len(doubled.Dates) < 2 {
+		return CheckResult{}, fmt.Errorf("成本加倍的回测没有结果")
+	}
+	need := max(1, base.Spec.TopN) * MFUniverseMultiple
+	total, oos := 0, 0
+	for _, rb := range base.Rebalances {
+		if rb.Universe < need {
+			continue
+		}
+		total++
+		if rb.Exec >= split {
+			oos++
+		}
+	}
+	var items []CheckItem
+	status, detail, reason := gradeTrades(total, oos, true)
+	detail += fmt.Sprintf("（只数候选股不少于持股数 %d 倍的调仓期，共 %d 期里有 %d 期）", MFUniverseMultiple, len(base.Rebalances), total)
+	items = append(items, newCheckItem(checkItemTrades, status, detail, reason, new(float64(total)), "次"))
+
+	all := multiFactorMetrics("all", base, 0, n)
+	lo := sort.SearchStrings(base.Dates, split)
+	var out *CustomMetrics
+	if lo < n-1 {
+		m := multiFactorMetrics("out", base, lo, n)
+		out = &m
+	}
+	status, detail, reason = gradeOOS(out)
+	if lo == 0 && out != nil {
+		detail = "回测从 " + base.Dates[0] + " 开始，整段都在样本外：" + detail
+	}
+	var oosValue *float64
+	if out != nil && out.Days >= 2 {
+		oosValue = new(math.Round((out.CAGR-out.BenchCAGR)*1000) / 10)
+	}
+	items = append(items, newCheckItem(checkItemOOS, status, detail, reason, oosValue, "pp"))
+
+	dn := len(doubled.Dates)
+	dm := multiFactorMetrics("all", doubled, 0, dn)
+	items = append(items, costItem(all, dm, capped))
+
+	bt := &CheckBacktest{From: base.Dates[0], To: base.Dates[n-1], Split: split, CAGR: all.CAGR, BenchCAGR: all.BenchCAGR,
+		MaxDD: all.MaxDD, BenchMaxDD: all.BenchMaxDD, Trades: total, OOSTrades: oos, Unit: "次", Exposure: 1}
+	if out != nil && out.Days >= 2 {
+		bt.OOSCAGR, bt.OOSBenchCAGR = new(out.CAGR), new(out.BenchCAGR)
+	}
+	return CheckResult{Status: overallStatus(items), Headline: checkHeadline(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: 2}, nil
 }

@@ -16,7 +16,10 @@ test('“自动模拟”不可选：AI 来源、AI 副本、未体检、体检�
   assert.equal(autoSimBlockReason(rule(), 'pass'), '')
   assert.equal(autoSimBlockReason(rule(), 'caution'), '')
   assert.equal(autoSimBlockReason(rule({ kind: 'thermo', source: 'builtin' }), 'unsupported'), '', '温度计不体检，不拦')
-  assert.equal(autoSimBlockReason(rule({ kind: 'multifactor' }), undefined), '', '多因子不体检，不拦')
+  // v7-W5b：多因子按体检结果拦，口径和规则策略一致。
+  assert.match(autoSimBlockReason(rule({ kind: 'multifactor' }), undefined), /还没有体检结果/, '多因子未体检要拦')
+  assert.match(autoSimBlockReason(rule({ kind: 'multifactor' }), 'fail'), /体检未通过/)
+  assert.equal(autoSimBlockReason(rule({ kind: 'multifactor' }), 'pass'), '', '多因子体检通过可以')
 })
 
 test('不能上模拟盘的策略写明原因', () => {

@@ -1208,7 +1208,14 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 		s.enqueueStrategyStats([]strategyStatJob{j})
 		return
 	}
-	summary, err := s.strategyBacktestSummary(ctx, it)
+	var summary registry.BacktestSummary
+	var check json.RawMessage
+	if it.env.Kind == registry.KindMultiFactor {
+		// v7-W5b：多因子的摘要和体检共用原方案那次回测，体检只多跑一次成本加倍。
+		summary, check, err = s.multiFactorStatAndCheck(ctx, it, j.dataDate)
+	} else {
+		summary, err = s.strategyBacktestSummary(ctx, it)
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -1218,14 +1225,36 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	summary.DataTo, summary.ComputedAt = j.dataDate, s.now().UTC().Format(time.RFC3339)
 	b, _ := json.Marshal(summary)
 	// v6-W4a：同一个任务里把体检也算了，和回测摘要按同一个数据日期一起写入（体检一次 0.1–0.3 秒）。
-	// 温度计、多因子、插件策略得到的是结构化的 unsupported；体检出错时这一项留空，不影响回测摘要。
-	check := s.strategyStatCheck(ctx, it, j.dataDate)
+	// 温度计、插件策略得到的是结构化的 unsupported；体检出错时这一项留空，不影响回测摘要。
+	if it.env.Kind != registry.KindMultiFactor {
+		check = s.strategyStatCheck(ctx, it, j.dataDate)
+	}
 	if ctx.Err() != nil {
 		return
+	}
+	// v7-W5b：这次体检没算出来（回测超时、引擎出错）时保留同一版本上一次的体检结论，不用空值覆盖：
+	// 自动模拟按体检结论拦，多因子又没有“重新体检”按钮，一次偶发超时不该把通过的结论抹成“未体检”。
+	// 保留的那份里带着它自己的数据日期（dataTo），卡片和体检接口能看出它是旧的。
+	if len(check) == 0 {
+		check = s.previousStrategyCheck(ctx, j.key, j.specVersion)
 	}
 	if err := s.store.SaveStrategyStat(ctx, j.key, j.specVersion, j.dataDate, b, check, s.now()); err != nil && ctx.Err() == nil {
 		log.Printf("web: strategy stat %s: %v", j.key, err)
 	}
+}
+
+// previousStrategyCheck 读同一版本上一次落库的体检结果；没有时返回 nil。
+func (s *Server) previousStrategyCheck(ctx context.Context, key, specVersion string) json.RawMessage {
+	stats, err := s.store.StrategyStats(ctx, []string{key})
+	if err != nil {
+		return nil
+	}
+	for _, st := range stats[key] {
+		if st.SpecVersion == specVersion && len(st.Check) > 0 && string(st.Check) != "null" {
+			return st.Check
+		}
+	}
+	return nil
 }
 
 // strategyStatComputing 报告后台队列此刻是不是正在算这个任务。
