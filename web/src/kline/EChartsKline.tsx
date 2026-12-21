@@ -79,7 +79,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       const end = (chart.getOption() as { dataZoom?: { endValue?: number }[] } | undefined)?.dataZoom?.[0]?.endValue ?? d.dates.length - 1
       const color = cssVar('--accent')
       const lines = bar ? axisMarks(bar, d.digits ?? 3).map((m) => [
-        { coord: [idx, m.price], label: { formatter: `${m.tag} ${m.price.toFixed(d.digits ?? 3)}` } },
+        { coord: [idx, m.price], label: { formatter: `${m.tag} ${m.price.toFixed(d.digits ?? 3)}`, position: m.key === 'low' ? 'insideEndBottom' : 'insideEndTop' } },
         { coord: [Math.max(idx, end), m.price] },
       ]) : []
       chart.setOption({ series: [{ id: 'price', markLine: { silent: true, symbol: 'none', animation: false, data: lines,
