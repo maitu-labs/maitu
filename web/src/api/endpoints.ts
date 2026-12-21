@@ -778,3 +778,14 @@ export const strategyStatApi = {
 export const simLiveApi = {
   get: (id: number, signal?: AbortSignal) => request<import('./types').SimLive>('GET', `/api/sim/accounts/${id}/live`, undefined, signal),
 }
+
+// v8-G2：美股估值快照（报价头，腾讯口径）与美股、加密的“概况”（服务端算，前端只格式化）。
+export const globalOverviewApi = {
+  usValuation: (code: string, signal?: AbortSignal) =>
+    request<import('./types').USValuation>('GET', `/api/securities/us/${encodeURIComponent(code)}/valuation`, undefined, signal),
+  usOverview: (code: string, signal?: AbortSignal) =>
+    request<import('./types').MarketOverview>('GET', `/api/securities/us/${encodeURIComponent(code)}/overview`, undefined, signal),
+  cryptoOverview: (symbol: string, venue: string, market: string, signal?: AbortSignal) =>
+    request<import('./types').MarketOverview>('GET',
+      `/api/crypto/overview?symbol=${encodeURIComponent(symbol)}&venue=${encodeURIComponent(venue)}&market=${encodeURIComponent(market)}`, undefined, signal),
+}
