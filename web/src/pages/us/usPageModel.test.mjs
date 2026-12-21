@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  fmtSignedChange, fmtVolume, overnightItems, parseUSBottomTab, parseUSGroup, pickUSGroup, upDownCount, US_GROUPS, usBoardMeta, usQuoteStats,
+  fmtSignedChange, fmtVolume, overnightItems, parseUSGroup, pickUSGroup, upDownCount, US_GROUPS, usBoardMeta, usQuoteStats,
   usQuoteTopics, usReadbarCards, usReady, usRefName, usRow, usRows, usRulesLine, usSessionLine, usTodayText,
 } from './usPageModel.ts'
 
@@ -112,7 +112,6 @@ test('v5 W4: plugin state, bottom tabs and live topics', () => {
   assert.equal(usReady({ state: 'plugin_missing', available: false }), false)
   assert.equal(usReady({ state: 'something-new' }), false)
   assert.equal(usReady(null), false)
-  assert.equal(parseUSBottomTab('notes'), 'notes')
-  assert.equal(parseUSBottomTab('news'), 'readbar', 'no US news API: unknown tabs fall back to the readbar')
+  // 下方页签的解析与回退见 ui/bottomTabsModel.test.mjs（v8-G2）
   assert.equal(usQuoteTopics('QQQ', ['QQQ', 'SPY'], ['SPX']), 'us:quote:QQQ,us:quote:SPY,us:quote:SPX')
 })

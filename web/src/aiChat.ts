@@ -286,11 +286,12 @@ export function toolLabel(name: string): string {
   return TOOL_LABELS[name] ?? name
 }
 
-/** 研究笔记归属：个股 → stock:代码，组合 → portfolio:id，其余 general。 */
+/** 研究笔记归属：个股 → stock:代码，美股 → us:代码，加密页 → crypto:交易对，组合 → portfolio:id，其余 general。 */
 export function noteTarget(ctx: AIPageContext | null | undefined): string {
   if (ctx?.code && (ctx.kind === 'stock' || !ctx.kind)) return `stock:${ctx.code}`
   if (ctx?.code && ctx.kind === 'fund') return `fund:${ctx.code}`
   if (ctx?.code && ctx.kind === 'us') return `us:${ctx.code}` // 与美股页“笔记”标签同一个归属
+  if (ctx?.page === 'crypto' && ctx.symbol) return `crypto:${ctx.symbol}` // v8-G2：与加密页“笔记”标签同一个归属（不带交易所）
   if (ctx?.portfolioId) return `portfolio:${ctx.portfolioId}`
   return 'general'
 }

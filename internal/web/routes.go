@@ -353,4 +353,9 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 
 	// v8-G4：美股告警规则的监控状态与现价（只读；插件未运行写“已暂停”，常规时段内取不到报价写上次取到的时间，见 alerts.go）。
 	api.HandleFunc("GET /api/alerts/us-watch", s.auth(s.usAlertWatch))
+
+	// v8-G2：美股估值快照（报价头，腾讯口径，缓存 10 分钟，见 us_valuation.go）；美股与加密的“概况”（同一个 Go 函数算，见 overview.go）。
+	api.HandleFunc("GET /api/securities/us/{code}/valuation", s.auth(s.securityUSValuation))
+	api.HandleFunc("GET /api/securities/us/{code}/overview", s.auth(s.securityUSOverview))
+	api.HandleFunc("GET /api/crypto/overview", s.auth(s.cryptoOverview))
 }

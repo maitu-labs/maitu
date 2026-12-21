@@ -1909,3 +1909,52 @@ export type USAlertWatchItem = {
   lastAt?: number
   quote?: USQuote
 }
+
+// ---- v8-G2：美股估值快照、美股与加密“概况” ----
+
+/** GET /api/securities/us/{code}/valuation。available=false 时报价头整条不出现；缺的字段为 null。 */
+export interface USValuation {
+  code: string
+  available: boolean
+  /** 金额单位见 currency */
+  marketCap?: number | null
+  /** 市值币种（清单里这只证券的币种，us-market 都是 USD） */
+  currency?: string
+  /** 正数；亏损时为 null 且 loss=true */
+  peTtm?: number | null
+  loss?: boolean
+  pb?: number | null
+  /** 百分数（0.33 表示 0.33%），不再乘 100 */
+  dividendYieldPct?: number | null
+  /** 插件给的数据日期（美东） */
+  asOf?: string
+  source?: string
+  /** 宿主取数时间（Unix 毫秒） */
+  fetchedAt?: number
+  /** 插件这次取不到，返回的是上次取到的 */
+  stale?: boolean
+}
+
+/** GET …/overview：百分数与报价的 pct 同口径（3.2 表示 3.2%）；算不出的为 null。日期是交易所口径（美股美东、加密 UTC）。 */
+export interface MarketOverview {
+  bars: number
+  firstDate: string
+  asOf: string
+  last: number | null
+  chg5: number | null
+  chg20: number | null
+  chg60: number | null
+  yearFrom?: string
+  chg1y: number | null
+  high52: number | null
+  high52Date?: string
+  low52: number | null
+  low52Date?: string
+  rangePos: number | null
+  fromHigh: number | null
+  maxDrawdown: number | null
+  maxDrawdownFrom?: string
+  maxDrawdownTo?: string
+  note?: string
+  venue?: string
+}
