@@ -81,6 +81,8 @@ type HealthDomain struct {
 	LastError *HealthError `json:"lastError,omitempty"`
 	Fix       *HealthFix   `json:"fix,omitempty"`
 	Syncing   bool         `json:"syncing,omitempty"` // 正在由后台任务补齐：不计入总体状态
+	// Recover（v7 W1）：没有一键修复时写清楚什么时候、因为什么自动恢复（数据健康页“操作”列不留空）。
+	Recover string `json:"recover,omitempty"`
 }
 
 // 非核心指标的数据域键。

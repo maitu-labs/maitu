@@ -30,3 +30,6 @@
   details.data-maint-block > summary.data-maint-title { margin: 0; }
   details.data-maint-block[open] > summary.data-maint-title { margin-bottom: 8px; }
 }
+
+/* v7 W1：没有一键修复的行在操作列写“什么时候自动恢复”（不留空）；列是右对齐不折行的，这一段改成左对齐可折行。 */
+.data-anomaly-recover { display: block; min-width: 12em; max-width: 22em; margin-left: auto; color: var(--ink-3); font-size: 12px; line-height: 1.45; text-align: left; white-space: normal; }

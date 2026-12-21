@@ -23,6 +23,8 @@ export type AnomalyRow = {
   /** 影响哪些页面或结论。 */
   affects: string
   fix?: { label: string; estimate?: string }
+  /** 没有一键修复时：什么时候自动恢复（后端给的白话）。 */
+  recover?: string
 }
 
 /** 同一年的日期只写月-日（表格里更紧凑）；跨年或不是 YYYY-MM-DD 时原样。 */
@@ -56,7 +58,10 @@ export function anomalyReason(domain: DataHealthDomain, gap: string): string {
   return kept.length ? kept.join('；') : reason
 }
 
-export function anomalyRow(domain: DataHealthDomain): AnomalyRow {
+/** v7 W1：接口在没有一键修复时给的“什么时候自动恢复”（recover）。 */
+export type DataHealthDomainWithRecover = DataHealthDomain & { recover?: string }
+
+export function anomalyRow(domain: DataHealthDomainWithRecover): AnomalyRow {
   const gap = anomalyGap(domain)
   return {
     key: domain.domain,
@@ -72,6 +77,7 @@ export function anomalyRow(domain: DataHealthDomain): AnomalyRow {
     rawAt: domain.lastError?.at || undefined,
     affects: (domain.affects ?? []).join('、'),
     fix: domain.fix && !domain.syncing ? { label: domain.fix.label, estimate: domain.fix.estimate } : undefined,
+    recover: (domain.fix && !domain.syncing) ? undefined : domain.recover || undefined,
   }
 }
 

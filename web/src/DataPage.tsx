@@ -89,6 +89,7 @@ function AnomalyTable({ sections, fixing, notes, onFix }: {
                           {fixing === row.key ? '启动中…' : row.fix.label}
                         </button>
                       )}
+                      {!row.fix && row.recover && <span className="data-anomaly-recover" data-recover="">{row.recover}</span>}
                       {note && <div className={`mt-1 text-xs ${note.ok ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`} role="status">{note.text}</div>}
                     </td>
                   </tr>
@@ -209,6 +210,15 @@ export default function DataPage() {
   })
 
   async function fixDomain(domain: DataHealthDomain) {
+    // v7 W1：单项修复先确认（说清做什么、大约多久），开始后进度在下方任务面板。
+    if (domain.fix) {
+      const ok = await confirm({
+        title: `${domain.fix.label}：${domain.label}`,
+        message: `${domain.fix.estimate ? `预计${domain.fix.estimate}。` : ''}在后台进行，进度见本页下方的任务面板；期间可以离开本页面。确定开始？`,
+        confirmText: domain.fix.label,
+      })
+      if (!ok) return
+    }
     setFixing(domain.domain)
     try {
       const text = await startHealthFix(domain)

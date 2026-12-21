@@ -102,3 +102,16 @@ test('reason drops the clause that repeats the dates already in the gap column',
   const partial = d('idx', 'partial', { latest: '2026-12-18', expected: '2026-12-18', coverage: 0.875, detail: '7 / 8 个指数已更新到 2026-12-18；落后：沪深300（停在 2026-12-16）' })
   assert.equal(anomalyReason(partial, anomalyGap(partial)), partial.detail)
 })
+
+// v7 W1：主实例 12-21 17:17“成交额较上一交易日”报可疑、操作列是空的。没有一键修复的行要写什么时候自动恢复；有按钮时不重复写。
+test('a row without a fix says when it recovers by itself; a row with a fix shows only the button', () => {
+  const recover = '分钟曲线是首页扫描当天记下的，下一个交易日开盘后基准换成新的一天，这条自动消失'
+  const plain = anomalyRow(d('consistency.amount', 'suspect', { label: '成交额较上一交易日', detail: '对不上', recover }))
+  assert.equal(plain.fix, undefined)
+  assert.equal(plain.recover, recover)
+  const fixable = anomalyRow(d('stocks', 'stale', { fix: { action: 'sync.stocks', label: '同步' }, recover }))
+  assert.deepEqual(fixable.fix, { label: '同步', estimate: undefined })
+  assert.equal(fixable.recover, undefined)
+  const syncing = anomalyRow(d('stocks', 'partial', { syncing: true, fix: { action: 'sync.stocks', label: '补齐' }, recover: '后台补齐完成后自动恢复' }))
+  assert.equal(syncing.recover, '后台补齐完成后自动恢复')
+})
