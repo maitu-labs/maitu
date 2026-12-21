@@ -4,6 +4,7 @@ import type {
   USSecurityStatus, USStatus, USDaily, USIntraday, USHit, USWatchItem, USOvernight,
   AblationResp,
   MinuteResp,
+  MinuteDayResp,
   StockFundamentals,
   TicksResp,
   AlertWatchStatus,
@@ -447,6 +448,8 @@ export const api = {
   saveRiskMapSettings: (s: RiskSettings) => request<{ settings: RiskSettings; defaults: RiskSettings }>('PUT', '/api/risk-map/settings', s),
   securityMinute: (kind: string, code: string, signal?: AbortSignal) =>
     request<MinuteResp>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/minute`, undefined, signal),
+  securityMinuteDay: (kind: string, code: string, date: string, signal?: AbortSignal) =>
+    request<MinuteDayResp>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/minute-day?date=${encodeURIComponent(date)}`, undefined, signal),
   securityTicks: (kind: string, code: string, since = 0, limit = 200, signal?: AbortSignal) =>
     request<TicksResp>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/ticks?since=${since}&limit=${limit}`, undefined, signal),
   stockFundamentals: (code: string, signal?: AbortSignal) =>
@@ -575,6 +578,8 @@ export const api = {
   deleteChannel: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notify/channels/${id}`),
   testChannel: (id: number) => request<{ id: number; name: string; error?: string }>('POST', `/api/notify/channels/${id}/test`),
   crypto: (signal?: AbortSignal) => request<CryptoState>('GET', '/api/crypto', undefined, signal),
+  cryptoMinuteDay: (symbol: string, date: string, venue = 'auto', signal?: AbortSignal) =>
+    request<MinuteDayResp>('GET', `/api/crypto/minute-day?symbol=${encodeURIComponent(symbol)}&date=${encodeURIComponent(date)}&venue=${encodeURIComponent(venue)}`, undefined, signal),
   cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500, live = false, venue = 'auto', market = 'spot') =>
     request<CryptoKlinesResponse>(
       'GET',

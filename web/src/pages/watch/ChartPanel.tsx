@@ -8,6 +8,7 @@ import LwcKline from '../../kline/LwcKline'
 import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from '../../kline/TechnicalControls'
 import type { KlineData, KlineMarker, KlineTradeFocus } from '../../kline/kline'
 import TimeShareChart, { type TsDay } from '../../charts/TimeShareChart'
+import { DayMinuteCard } from '../../charts/DayMinuteCard'
 import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
 import { useBarFeed, useMinuteFeed } from './feeds'
@@ -207,6 +208,8 @@ type DailyProps = {
   realtime: boolean
   /** 价位线：风险地图（只在日 K）、v7-W7 持仓成本与价格告警；后复权时不画（与真实价位不在同一刻度）。 */
   levels?: PriceLevel[]
+  /** 日 K 双击某一根（或聚焦后按 Enter）：打开这一天的分时卡片。 */
+  onOpenDay?: (date: string, at: { x: number; y: number }) => void
 }
 
 function adjustedPrices(data: SecuritySeries, mode: AdjustMode): number[] {
@@ -218,7 +221,7 @@ function adjustedPrices(data: SecuritySeries, mode: AdjustMode): number[] {
   return data.adjusted.map((x) => x * k)
 }
 
-function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situations, tradeFocus, benchmark, onReachLeft, loadingMore, onVisibleRange, onCrosshairDate, realtime, levels }: DailyProps) {
+function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situations, tradeFocus, benchmark, onReachLeft, loadingMore, onVisibleRange, onCrosshairDate, realtime, levels, onOpenDay }: DailyProps) {
   const chartTheme = useChartTheme()
   const snap = useQuoteSnap(realtime ? quoteKey(sec.kind, sec.ecode) : null)
   const [barLive, setBarLive] = useState<LiveBar | null>(null)
@@ -288,7 +291,8 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     <div className="wchart">
       <LwcKline data={kline} height={0} fill seriesKey={`${data.kind}:${data.code}:${period}:${mode}:${tradeFocus ? `${tradeFocus.from}:${tradeFocus.to}` : ''}`}
         onReachLeft={period === '1d' ? onReachLeft : undefined} loadingMore={loadingMore}
-        onVisibleRange={period === '1d' ? onVisibleRange : undefined} onCrosshairDate={period === '1d' ? onCrosshairDate : undefined} />
+        onVisibleRange={period === '1d' ? onVisibleRange : undefined} onCrosshairDate={period === '1d' ? onCrosshairDate : undefined}
+        onBarActivate={period === '1d' && data.kind !== 'ofund' ? onOpenDay : undefined} />
     </div>
   )
 }
@@ -354,6 +358,16 @@ export function ChartPanel(props: {
   }, [compareFrom])
   const preCloseHint = data && data.close.length > 1 ? data.close[data.close.length - 1] : 0
   const showAdjust = isDailyPeriod(period) && data && data.kind !== 'index'
+  // 日 K 双击某一根：弹出这一天的分时卡片；当天直接切到“分时”页（实时分时）。换标的、换周期时关掉。
+  const [dayCard, setDayCard] = useState<{ date: string; at: { x: number; y: number } } | null>(null)
+  useEffect(() => { setDayCard(null) }, [sec.kind, sec.code, period])
+  const { onPeriod } = props
+  const hasTs = periods.includes('ts')
+  const openDay = useCallback((date: string, at: { x: number; y: number }) => {
+    if (date >= cnToday() && hasTs) { onPeriod('ts'); return }
+    setDayCard({ date, at })
+  }, [hasTs, onPeriod])
+  const loadDay = useCallback((date: string, signal: AbortSignal) => api.securityMinuteDay(sec.kind, sec.ecode, date, signal), [sec.kind, sec.ecode])
   let body: React.ReactNode
   if (period === 'ts') body = <TimeSharePanel sec={sec} preCloseHint={preCloseHint} levels={decision} />
   else if (period === '5d') body = <FiveDayPanel sec={sec} daily={data} levels={decision} />
@@ -361,7 +375,8 @@ export function ChartPanel(props: {
   else if (!data) body = <Message>{props.dataError ? `日线加载失败：${props.dataError}` : '正在加载日线…'}</Message>
   else body = <DailyKlinePanel sec={sec} period={period} data={data} mode={props.mode} technical={technical} fills={props.fills} news={props.news} situations={props.situations}
     tradeFocus={props.tradeFocus} benchmark={compareFrom && benchmark?.from === compareFrom ? benchmark.closes : undefined}
-    onReachLeft={props.onReachLeft} loadingMore={props.loadingMore} onVisibleRange={props.onVisibleRange} onCrosshairDate={props.onCrosshairDate} realtime={props.realtime} levels={dailyLevels} />
+    onReachLeft={props.onReachLeft} loadingMore={props.loadingMore} onVisibleRange={props.onVisibleRange} onCrosshairDate={props.onCrosshairDate} realtime={props.realtime} levels={dailyLevels}
+    onOpenDay={openDay} />
   return (
     <>
       <div className="wtools" data-ux-block="chart-tools">
@@ -395,6 +410,16 @@ export function ChartPanel(props: {
         <div className="qnote">策略交易区间 <span className="mono">{props.tradeFocus.from} 至 {props.tradeFocus.to}</span>（{props.tradeFocus.open ? '回测期末仍持有' : '首次买入至清仓'}）</div>
       )}
       {body}
+      {dayCard && data && period === '1d' && (
+        <DayMinuteCard key={`${sec.kind}:${sec.code}`} title={`${sec.name || sec.code} ${sec.code}`} date={dayCard.date} at={dayCard.at} dates={data.dates}
+          digits={digits} load={loadDay} levels={decision} onDate={(date) => setDayCard((c) => (c ? { ...c, date } : c))} onClose={() => setDayCard(null)}
+          onLive={hasTs ? () => onPeriod('ts') : undefined} />
+      )}
     </>
   )
+}
+
+/** 北京时间的今天（YYYY-MM-DD）：日 K 上双击今天这根时直接切到实时分时。 */
+function cnToday(): string {
+  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
 }
