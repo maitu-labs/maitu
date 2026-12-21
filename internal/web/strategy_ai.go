@@ -1025,9 +1025,8 @@ func init() {
 // ---- 体检 ----
 
 const (
-	checkReasonThermo      = "温度计策略已有参数稳健性检验和维度贡献拆解，本轮不重做体检"
-	checkReasonMultifactor = "多因子策略回测较慢，本轮暂不做体检"
-	checkReasonPlugin      = "插件策略的买卖由插件决定，不做体检"
+	checkReasonThermo = "温度计策略已有参数稳健性检验和维度贡献拆解，本轮不重做体检"
+	checkReasonPlugin = "插件策略的买卖由插件决定，不做体检"
 )
 
 // strategyCheck：POST /api/strategies/check {kind, spec, key?, attempt?, origin?}。
@@ -1069,6 +1068,30 @@ func (s *Server) strategyCheck(w http.ResponseWriter, r *http.Request) {
 		if _, err := time.Parse(time.DateOnly, req.Origin.DataTo); err == nil {
 			opts.AIDataTo = req.Origin.DataTo
 		}
+	}
+	// v7-W5b：多因子体检随卡片摘要在后台算（要跑两次全市场回测）：带 key 时返回库里当前的结果，还没算出来回 202 并排队。
+	if kind == "multifactor" {
+		if saved == nil {
+			writeErr(w, http.StatusBadRequest, errMultiFactorCheckSync.Error())
+			return
+		}
+		res, ok, err := s.savedMultiFactorCheck(ctx, saved)
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !ok {
+			writeJSON(w, http.StatusAccepted, map[string]any{"key": saved.env.Key, "specVersion": saved.env.SpecVersion, "pending": true, "reason": errMultiFactorCheckSync.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			backtest.CheckResult
+			Key         string `json:"key"`
+			SpecVersion string `json:"specVersion"`
+			Persisted   bool   `json:"persisted"`
+			ElapsedMs   int64  `json:"elapsedMs"`
+		}{res, saved.env.Key, saved.env.SpecVersion, true, time.Since(start).Milliseconds()})
+		return
 	}
 	res, status, err := s.runStrategyCheck(ctx, kind, spec, opts)
 	if err != nil {
@@ -1154,7 +1177,8 @@ func (s *Server) runStrategyCheck(ctx context.Context, kind string, raw json.Raw
 	case "thermo":
 		return backtest.CheckUnsupported(checkReasonThermo), 0, nil
 	case "multifactor":
-		return backtest.CheckUnsupported(checkReasonMultifactor), 0, nil
+		// v7-W5b：多因子不在这里同步体检（见 strategy_mf_check.go）。
+		return backtest.CheckResult{}, checkInputStatus, errMultiFactorCheckSync
 	case "rule", "rotation":
 	default:
 		return backtest.CheckResult{}, checkInputStatus, errors.New("kind 只能是 rule、rotation、thermo 或 multifactor")
