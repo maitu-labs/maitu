@@ -753,8 +753,9 @@ func (s *Server) updateStrategy(w http.ResponseWriter, r *http.Request) {
 	hasSpec := len(req.Spec) > 0 && string(req.Spec) != "null"
 	ctx, now := r.Context(), s.now()
 	// v7-W5：“我的”策略的新一版不能是模型原样产出的规则（改来源会牵动已有的模拟盘绑定，所以拒绝，让用户另存为 AI 策略）。
-	if hasSpec && it.env.Source != registry.SourceAI {
-		if _, ok := s.aiDraftSpecModel(ctx, specFingerprintFor(it.env.Kind, req.Spec)); ok {
+	// 规则没变（只改名称、说明或回测区间，或者库里这条本来就和某次模型产出一样）不算“存成 AI 规则”。
+	if fp := specFingerprintFor(it.env.Kind, req.Spec); hasSpec && it.env.Source != registry.SourceAI && fp != specFingerprintFor(it.env.Kind, it.specJSON()) {
+		if _, ok := s.aiDraftSpecModel(ctx, fp); ok {
 			writeErr(w, http.StatusConflict, errAIDraftSpecUpdate)
 			return
 		}
