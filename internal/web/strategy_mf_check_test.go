@@ -104,3 +104,57 @@ func TestMultiFactorCheckRidesOnStatJob(t *testing.T) {
 		t.Fatalf("stale check = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// v7-W5b：这次体检没算出来（这里是没有行情、回测直接失败）时，保留同一版本上一次的体检结论，不用空值覆盖——
+// 自动模拟按它拦，多因子又没有“重新体检”按钮。
+func TestStrategyStatKeepsPreviousCheckWhenCheckFails(t *testing.T) {
+	h, cookies, st, srv := newChatServer(t, "", nil)
+	ctx := t.Context()
+	raw, _ := json.Marshal(map[string]any{"kind": "multifactor", "name": "没有行情", "spec": map[string]any{
+		"from": "2024-01-01", "weights": map[string]any{"value": 100}, "topN": 10, "rebalance": "monthly"}})
+	rec := do(h, http.MethodPost, "/api/strategies", string(raw), cookies, "http://mt.local")
+	var created struct {
+		Key      string `json:"key"`
+		Strategy struct {
+			SpecVersion string `json:"specVersion"`
+		} `json:"strategy"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Key == "" {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	q := srv.strategyStatQueue()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		q.mu.Lock()
+		busy := q.running || len(q.pending) > 0
+		q.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queue did not go idle")
+		}
+	}
+	prev := json.RawMessage(`{"status":"pass","items":[],"hints":[],"dataTo":"2026-01-02"}`)
+	if err := st.SaveStrategyStat(ctx, created.Key, created.Strategy.SpecVersion, "2026-01-02", json.RawMessage(`null`), prev, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	date, err := st.StrategyDataDate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.computeStrategyStat(ctx, strategyStatJob{key: created.Key, specVersion: created.Strategy.SpecVersion, dataDate: date, kind: "multifactor"})
+	stats, err := st.StrategyStats(ctx, []string{created.Key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range stats[created.Key] {
+		if row.SpecVersion != created.Strategy.SpecVersion {
+			continue
+		}
+		if row.DataTo != date || !strings.Contains(string(row.Backtest), `"available":false`) || !strings.Contains(string(row.Check), `"status":"pass"`) {
+			t.Fatalf("回测失败时应写失败原因、保留上一次体检：%+v backtest=%s check=%s", row, row.Backtest, row.Check)
+		}
+		return
+	}
+	t.Fatalf("no stat row: %+v", stats)
+}
