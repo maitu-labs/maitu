@@ -366,12 +366,17 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 	for _, r := range rs {
 		fresh := false
 		for _, st := range stats[r.env.Key] {
-			if st.SpecVersion != r.env.SpecVersion || st.DataTo != dataDate {
+			// v7-W5：同一版本、旧数据日期的摘要也先挂上（卡片写“数据截至 mm-dd · 正在更新”），不让卡片在重算期间空着；
+			// 回测摘要里的 dataTo 就是它的数据日期，页面据此区分。
+			if st.SpecVersion != r.env.SpecVersion {
 				continue
 			}
 			var bt registry.BacktestSummary
 			if string(st.Backtest) != "null" && json.Unmarshal(st.Backtest, &bt) == nil {
-				r.env.Backtest, fresh = &bt, true
+				if bt.DataTo == "" {
+					bt.DataTo = st.DataTo
+				}
+				r.env.Backtest, fresh = &bt, st.DataTo == dataDate
 			}
 			if string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
@@ -380,11 +385,31 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 		}
 		if !fresh && enqueue {
 			r.env.Pending = true
-			jobs = append(jobs, strategyStatJob{key: r.env.Key, specVersion: r.env.SpecVersion, dataDate: dataDate})
+			jobs = append(jobs, strategyStatJob{key: r.env.Key, specVersion: r.env.SpecVersion, dataDate: dataDate, kind: r.env.Kind})
 		}
 	}
 	s.enqueueStrategyStats(jobs)
+	if len(jobs) > 0 {
+		if note := s.strategyStatPendingNote(); note != "" {
+			for _, r := range rs {
+				if r.env.Pending {
+					r.env.PendingNote = note
+				}
+			}
+		}
+	}
 	return dataDate, nil
+}
+
+// strategyStatPendingNote 是排队时的一句说明：数据同步或收盘打分正在跑时，摘要要等它结束（见 waitForIdleJobs）。
+func (s *Server) strategyStatPendingNote() string {
+	if s.runner == nil {
+		return ""
+	}
+	if c := s.runner.Current(); c != nil && c.State == "running" {
+		return "数据同步进行中，同步完自动计算"
+	}
+	return ""
 }
 
 // GET /api/strategies?hidden=0|1：列表。默认不含已隐藏的；hidden=1 时一并返回（每项带 hidden 标记）。不同步跑回测。
@@ -1035,7 +1060,24 @@ func (s *Server) activateStrategy(w http.ResponseWriter, r *http.Request) {
 
 // ---- 卡片摘要：后台排队计算（列表接口不同步跑回测） ----
 
-type strategyStatJob struct{ key, specVersion, dataDate string }
+// strategyStatJob 是一条摘要任务；kind 只用来排序（多因子一条要几分钟，排在其余之后，v7-W5）。
+type strategyStatJob struct{ key, specVersion, dataDate, kind string }
+
+// slow 报告这条任务是不是慢的那一类（多因子：每期要读全市场截面）。
+func (j strategyStatJob) slow() bool { return j.kind == registry.KindMultiFactor }
+
+// orderStrategyStatJobs 把快的排前面、同类保持原顺序：一条多因子要算几分钟，不能让后面十几条零点几秒的规则策略陪着等（v7-W5）。
+func orderStrategyStatJobs(jobs []strategyStatJob) {
+	slices.SortStableFunc(jobs, func(a, b strategyStatJob) int {
+		switch {
+		case a.slow() == b.slow():
+			return 0
+		case b.slow():
+			return -1
+		}
+		return 1
+	})
+}
 
 func (j strategyStatJob) id() string { return j.key + "|" + j.specVersion + "|" + j.dataDate }
 
@@ -1067,6 +1109,7 @@ func (s *Server) enqueueStrategyStats(jobs []strategyStatJob) {
 			q.pending = append(q.pending, j)
 		}
 	}
+	orderStrategyStatJobs(q.pending)
 	start := !q.running && len(q.pending) > 0
 	if start {
 		q.running = true
@@ -1133,8 +1176,11 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	if err != nil || it.env.SpecVersion != j.specVersion {
 		return // 已删除或已改过：下一次列表会按新版本排队
 	}
-	// v6-W4a：排队期间数据日期已经前进的旧任务不再写入，免得把新日期的摘要和体检覆盖回旧日期。
+	// v6-W4a：排队期间数据日期已经变了的旧任务不再按旧日期写入，免得把新日期的摘要和体检覆盖回旧日期。
+	// v7-W5：改成按新日期重新排队，不再悄悄丢掉（原来要等下一次打开策略库才会补算，页面停止轮询后就一直空着）。
 	if cur, err := s.store.StrategyDataDate(ctx); err == nil && cur != j.dataDate {
+		j.dataDate = cur
+		s.enqueueStrategyStats([]strategyStatJob{j})
 		return
 	}
 	summary, err := s.strategyBacktestSummary(ctx, it)
@@ -1155,6 +1201,67 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	if err := s.store.SaveStrategyStat(ctx, j.key, j.specVersion, j.dataDate, b, check, s.now()); err != nil && ctx.Err() == nil {
 		log.Printf("web: strategy stat %s: %v", j.key, err)
 	}
+}
+
+// strategyStatNowSlot 限制“立即计算”同时只跑一条（全进程共享），连点或多个标签页不会把回测叠起来。
+var strategyStatNowSlot = make(chan struct{}, 1)
+
+// strategyStatNowRunning 记着正在“立即计算”的任务（按任务 id），重复点只等同一份。
+var strategyStatNowRunning sync.Map // id → chan struct{}
+
+// strategyStatNowWait 是“立即计算”请求最多等多久：规则、轮动、温度计一两秒就算完，直接带结果返回；
+// 多因子要几分钟，到点先回 202，计算在后台接着跑，页面照常轮询。
+var strategyStatNowWait = 20 * time.Second
+
+// POST /api/strategies/{key}/stat：v7-W5 卡片“立即计算”。不经后台队列、不等数据同步结束，按当前数据日期算这一条的
+// 回测摘要和体检并落库。已经是最新的、或在等待时间内算完的，返回 200 和更新后的信封；没算完回 202 {key, running:true}。
+// 只读本地数据，不联网补数。
+func (s *Server) computeStrategyStatNow(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	key := r.PathValue("key")
+	it, _, _, err := s.findStrategy(ctx, key)
+	if err != nil {
+		s.writeStrategyLookupErr(w, err)
+		return
+	}
+	if _, err := s.attachStrategyStats(ctx, []*resolvedStrategy{it}, false); err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	dataDate, err := s.store.StrategyDataDate(ctx)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	if it.env.Backtest == nil || it.env.Backtest.DataTo != dataDate {
+		j := strategyStatJob{key: key, specVersion: it.env.SpecVersion, dataDate: dataDate, kind: it.env.Kind}
+		done := make(chan struct{})
+		if prev, loaded := strategyStatNowRunning.LoadOrStore(j.id(), done); loaded {
+			done = prev.(chan struct{})
+		} else if !s.goBackground(func(bctx context.Context) {
+			defer func() { strategyStatNowRunning.Delete(j.id()); close(done) }()
+			select {
+			case strategyStatNowSlot <- struct{}{}:
+			case <-bctx.Done():
+				return
+			}
+			defer func() { <-strategyStatNowSlot }()
+			s.computeStrategyStat(bctx, j)
+		}) {
+			strategyStatNowRunning.Delete(j.id())
+			writeErr(w, http.StatusServiceUnavailable, "服务正在关闭")
+			return
+		}
+		select {
+		case <-done:
+		case <-time.After(strategyStatNowWait):
+			writeJSON(w, http.StatusAccepted, map[string]any{"key": key, "running": true})
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+	s.respondStrategy(w, r, http.StatusOK, key)
 }
 
 // strategyBacktestSummary 用策略自己的引擎跑一次默认区间的回测并压成摘要（只读本地数据，不联网补数）。
