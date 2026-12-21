@@ -34,14 +34,14 @@ export function useScreenerLiveFeed(rows: readonly { kind: string; code: string 
 const digits = (kind: string) => (kind === 'fund' ? 3 : 2)
 const NOT_SUBSCRIBED = '超出当前页的实时订阅上限（每页前 25 只）：把每页条数调回 25，或翻到这一行所在的页'
 
-/** 现价（跳价闪烁）。data-live-price 标出是哪只证券，供全站价格一致性检查（方案 7.2）。 */
+/** 现价（跳价闪烁）。data-live-price 是数值、data-live-sec 是哪只证券（kind:code），供全站价格一致性检查（方案 7.2）。 */
 export function LivePrice({ kind, code, subscribed }: { kind: string; code: string; subscribed: boolean }) {
   const snap = useQuoteSnap(subscribed ? quoteKey(kind, code) : null)
   if (!subscribed) return <span className="muted text-[11px]" title={NOT_SUBSCRIBED}>未订阅</span>
   if (!snap || !(snap.price > 0)) return <span className="muted text-[11px]">取价中</span>
   return (
     <FlashCell value={snap.price} className="mono">
-      <span data-live-price={`${kind}:${code}`} title={snap.time ? `行情时间 ${snap.time.slice(11, 19)}` : undefined}>{fmtNumber(snap.price, digits(kind))}</span>
+      <span data-live-price={snap.price} data-live-sec={`${kind}:${code}`} title={snap.time ? `行情时间 ${snap.time.slice(11, 19)}` : undefined}>{fmtNumber(snap.price, digits(kind))}</span>
     </FlashCell>
   )
 }

@@ -1866,7 +1866,7 @@ SCENARIOS.push({
         h.record(has ? 'pass' : 'fail', '交易时段有“现价、今日涨跌”', `${status.label} ${status.now ?? ''}`)
         const basis = await h.page.locator('[data-live-basis]').first().innerText().catch(() => '')
         h.record(basis ? 'pass' : 'fail', '表头写明“筛选条件按收盘，现价为实时”', basis || '没有')
-        const read = () => h.page.evaluate(() => [...document.querySelectorAll('[data-ux-block="screener-result"] [data-live-price]')].map((el) => `${el.getAttribute('data-live-price')}=${el.textContent}`))
+        const read = () => h.page.evaluate(() => [...document.querySelectorAll('[data-ux-block="screener-result"] [data-live-price]')].map((el) => `${el.getAttribute('data-live-sec')}=${el.getAttribute('data-live-price')}`))
         await h.page.waitForTimeout(3000)
         const a = await read()
         await h.page.waitForTimeout(15_000)
