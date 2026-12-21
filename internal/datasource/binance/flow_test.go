@@ -167,3 +167,36 @@ func TestTakerVolume451Gate(t *testing.T) {
 		t.Fatalf("451 短路不应二次请求：%d", n.Load())
 	}
 }
+
+// v8-G5 顺带修：持仓量、多空账户比首轮按默认 oiDays=30 取 now-30 天，正踩接口边界（主实例副本实测 http 400，永远同步不上）。
+// 现在起点夹到 30 天以内，并按 500 个桶切窗口，区间前段不漏。
+func TestOpenInterestAndLSRDefault30Days(t *testing.T) {
+	now := time.Date(2026, 12, 21, 8, 30, 0, 0, time.UTC)
+	hour := time.Hour.Milliseconds()
+	floor := now.Add(-30*24*time.Hour + time.Hour).UnixMilli()
+	floor -= floor % hour
+	from := now.Add(-30 * 24 * time.Hour).UnixMilli()
+	oiSrv, _ := flowServer(t, now, "/futures/data/openInterestHist", func(int64) map[string]string {
+		return map[string]string{"symbol": "BTCUSDT", "sumOpenInterest": "120914.773", "sumOpenInterestValue": "6384940367.756"}
+	})
+	defer oiSrv.Close()
+	s := &Source{bases: []string{oiSrv.URL}, http: oiSrv.Client(), now: func() time.Time { return now }, perpBase: oiSrv.URL}
+	obs, err := s.OpenInterestHistory(context.Background(), "BTCUSDT", "1H", from, now.UnixMilli())
+	if err != nil || len(obs) == 0 || obs[0].T != floor {
+		t.Fatalf("持仓量 err=%v n=%d first=%v want %d", err, len(obs), obs, floor)
+	}
+	lsrSrv, _ := flowServer(t, now, "/futures/data/globalLongShortAccountRatio", func(int64) map[string]string {
+		return map[string]string{"symbol": "BTCUSDT", "longAccount": "0.8078", "shortAccount": "0.1922", "longShortRatio": "4.2029"}
+	})
+	defer lsrSrv.Close()
+	s = &Source{bases: []string{lsrSrv.URL}, http: lsrSrv.Client(), now: func() time.Time { return now }, perpBase: lsrSrv.URL}
+	pts, err := s.LongShortRatio(context.Background(), "BTCUSDT", "1H", from, now.UnixMilli())
+	if err != nil || len(pts) == 0 || pts[0].T != floor {
+		t.Fatalf("多空比 err=%v n=%d want first %d", err, len(pts), floor)
+	}
+	for i := 1; i < len(pts); i++ {
+		if pts[i].T != pts[i-1].T+hour {
+			t.Fatalf("多空比中间有缺口：%d → %d", pts[i-1].T, pts[i].T)
+		}
+	}
+}
