@@ -141,6 +141,14 @@ func usHasFinancials(secType string) bool {
 // due 判断一只已有状态的代码是否到了该再取的时候。
 func (f *USFinancials) due(st store.IntlFetchState, now time.Time) bool {
 	checked := parseRFC3339(st.CheckedAt)
+	// 这几次插件回的是 -32003（后台在取）：不论表里原来是什么状态，都按 pending 的节奏隔 5 分钟再问。
+	// pending 只更新 checked_at，原来是 ok / none / failed 的状态行不变（last_ok_at 也不变），所以要先看内存里的计数。
+	f.mu.Lock()
+	n := f.pending[st.Symbol]
+	f.mu.Unlock()
+	if n > 0 || st.Status == store.IntlFetchPending {
+		return now.Sub(checked) >= usFinPendingRetry
+	}
 	switch st.Status {
 	case store.IntlFetchOK, store.IntlFetchNone:
 		last := parseRFC3339(st.LastOKAt)
@@ -148,15 +156,7 @@ func (f *USFinancials) due(st store.IntlFetchState, now time.Time) bool {
 			last = checked
 		}
 		return now.Sub(last) >= usFinRefresh
-	case store.IntlFetchPending:
-		return now.Sub(checked) >= usFinPendingRetry
 	case store.IntlFetchFailed:
-		f.mu.Lock()
-		n := f.pending[st.Symbol]
-		f.mu.Unlock()
-		if n > 0 { // 原来失败、这几次是 pending（插件后台在取）：按 pending 的节奏再问
-			return now.Sub(checked) >= usFinPendingRetry
-		}
 		return now.Sub(checked) >= usFinFailedRetry
 	}
 	return true

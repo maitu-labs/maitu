@@ -3740,6 +3740,9 @@ SCENARIOS.push({
       if (code === 'AAPL') await h.shotThemes('y7-aapl-news', { locator: h.page.locator('[data-ux-block="us-news"]').first() })
     }
     const after = await h.apiJSON('/api/news/counts')
-    h.record(JSON.stringify(before) === JSON.stringify(after) ? 'pass' : 'fail', '铃铛角标、资讯页、“与我相关”条数不变（资讯不入 news 表）', `${JSON.stringify(before)} → ${JSON.stringify(after)}`)
+    // 只比条数（返回里的 windowStart 随时间走）；新闻采集在跑时条数本来就会变，不能归因，记 info（Go 测试 TestUSNewsEndpoint 断言 news 表不变）
+    const pick = (c) => JSON.stringify({ all: c?.all ?? null, mine: c?.mine ?? null })
+    const same = pick(before) === pick(after)
+    h.record(same ? 'pass' : 'info', '铃铛角标、资讯页、“与我相关”条数不变（资讯不入 news 表）', same ? pick(after) : `采集在跑，条数有变化：${pick(before)} → ${pick(after)}`)
   },
 })

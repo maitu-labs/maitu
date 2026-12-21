@@ -247,3 +247,46 @@ func TestUSFinancialsFetchOnWatch(t *testing.T) {
 		t.Fatalf("ctx 取消后应立即停：%q", got)
 	}
 }
+
+// 每周刷新：表里原来是 ok（8 天前取到），这次插件回 -32003 → 记 pending 但状态行仍是 ok；
+// 下一分钟不应再问（按 pending 的节奏隔 5 分钟），也不挡别的股票；取到后恢复 7 天一次。
+func TestUSFinancialsRefreshPendingKeepsPace(t *testing.T) {
+	now := time.Date(2026, 12, 22, 8, 0, 0, 0, ds.Shanghai)
+	f, src, st := newFinTest(t, &now)
+	ctx := t.Context()
+	_ = st.WatchStock(ctx, store.SecUS, "BRK.B", now)
+	_ = st.WatchStock(ctx, store.SecUS, "AAPL", now.Add(time.Second)) // AAPL 排在前面
+	old := now.Add(-8 * 24 * time.Hour)
+	if err := st.ReplaceIntlFinancials(ctx, "US", "AAPL", aaplRows(), old); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetIntlFetchState(ctx, "US", "AAPL", store.IntlFinancialsDataset, store.IntlFetchOK, "", "", old)
+	_ = st.SetIntlFetchState(ctx, "US", "BRK.B", store.IntlFinancialsDataset, store.IntlFetchNone, "", "", old)
+	src.resp["AAPL"] = func() ([]ds.MarketFinancial, error) { return nil, ext.ErrUpstreamDown }
+	if got := f.RunOnce(ctx); got != "AAPL" {
+		t.Fatalf("到期应先取 AAPL，取了 %q", got)
+	}
+	if s := finState(t, st, "AAPL"); s.Status != store.IntlFetchOK {
+		t.Fatalf("pending 不改原来的 ok 状态：%+v", s)
+	}
+	now = now.Add(time.Minute)
+	if got := f.RunOnce(ctx); got != "BRK.B" {
+		t.Fatalf("1 分钟后应轮到 BRK.B（AAPL 隔 5 分钟再问），取了 %q", got)
+	}
+	now = now.Add(time.Minute)
+	if got := f.RunOnce(ctx); got != "" {
+		t.Fatalf("2 分钟后不应再问 AAPL，取了 %q；插件调用 %v", got, src.calls)
+	}
+	now = now.Add(4 * time.Minute)
+	src.resp["AAPL"] = func() ([]ds.MarketFinancial, error) { return aaplRows(), nil }
+	if got := f.RunOnce(ctx); got != "AAPL" {
+		t.Fatalf("5 分钟后应再问 AAPL，取了 %q", got)
+	}
+	if s := finState(t, st, "AAPL"); s.Status != store.IntlFetchOK || s.LastOKAt != now.UTC().Format(time.RFC3339) {
+		t.Fatalf("取到后：%+v", s)
+	}
+	now = now.Add(time.Minute)
+	if got := f.RunOnce(ctx); got != "" {
+		t.Fatalf("取到后 7 天内不再取，取了 %q", got)
+	}
+}
