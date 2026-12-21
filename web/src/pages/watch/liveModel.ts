@@ -270,3 +270,28 @@ export function daysFromMinuteBars(bars: { label: string; c: number; v: number; 
   }
   return out
 }
+
+/** 北京时间 “YYYY-MM-DD HH:MM:SS” → Unix 秒；格式不对返回 null。 */
+export function beijingSeconds(stamp: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(stamp)
+  if (!m) return null
+  const [, y, mo, d, h, mi, s] = m.map(Number)
+  return Date.UTC(y, mo - 1, d, h - 8, mi, s || 0) / 1000
+}
+
+/**
+ * v7-W7（H1 评审转来）：分时的分钟点按结束时刻标注（“09:31”是 09:30–09:31 这一分钟），这个口径不改，只改显示：
+ * - 09:30 开盘前（快照时刻早于 09:30:00）第一个点是集合竞价撮合，写“09:25 撮合”，不出现“09:31”；
+ * - 正在走的那一分钟（快照时刻落在这一分钟里）写快照的实际时刻，如“10:03:27”，不写还没到的“10:04”。
+ * 其余返回 null，用默认的结束时刻。slotEnd 是分钟槽的结束时刻（Unix 秒，minuteSlotTime 的口径）；
+ * snapTime 是快照时刻（北京时间 “YYYY-MM-DD HH:MM:SS”），日期与分时日期不同时不改。
+ */
+export function liveSlotLabel(slotEnd: number, date: string, snapTime: string | undefined): string | null {
+  if (!snapTime || snapTime.slice(0, 10) !== date) return null
+  const snap = beijingSeconds(snapTime)
+  if (snap === null) return null
+  const open = minuteSlotTime(date, 0) - 60 // 09:30:00
+  if (slotEnd === open + 60 && snap < open) return '09:25 撮合'
+  if (snap >= slotEnd - 60 && snap < slotEnd) return snapTime.slice(11, 19)
+  return null
+}

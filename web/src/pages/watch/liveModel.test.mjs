@@ -233,3 +233,27 @@ test('close-only days are flagged so the legend does not pass the close off as o
   ], 'week')
   assert.deepEqual(closeOnlyFlags(weeks), [true, false])
 })
+
+test('v7-W7 time-share labels: no 09:31 before the open, live minute shows the snapshot time', async () => {
+  const { liveSlotLabel, minuteSlotTime, beijingSeconds } = await import('./liveModel.ts')
+  const day = '2026-12-21'
+  const first = minuteSlotTime(day, 0) // 09:31 结束
+  assert.equal(beijingSeconds(`${day} 09:31:00`), first)
+  // 竞价撮合后、开盘前：第一个点写 09:25 撮合。
+  assert.equal(liveSlotLabel(first, day, `${day} 09:26:03`), '09:25 撮合')
+  // 开盘后第一分钟正在走：写快照时刻。
+  assert.equal(liveSlotLabel(first, day, `${day} 09:30:12`), '09:30:12')
+  // 这一分钟已经走完：用默认的结束时刻。
+  assert.equal(liveSlotLabel(first, day, `${day} 09:31:00`), null)
+  const tenOFour = minuteSlotTime(day, 33) // 10:04 结束
+  assert.equal(new Date((tenOFour + 8 * 3600) * 1000).toISOString().slice(11, 16), '10:04')
+  assert.equal(liveSlotLabel(tenOFour, day, `${day} 10:03:27`), '10:03:27')
+  assert.equal(liveSlotLabel(tenOFour, day, `${day} 10:05:00`), null)
+  // 午后第一分钟。
+  const pm = minuteSlotTime(day, 120) // 13:01 结束
+  assert.equal(liveSlotLabel(pm, day, `${day} 13:00:30`), '13:00:30')
+  // 别的日期（五日里的前几天）、没有快照、格式不对：不改。
+  assert.equal(liveSlotLabel(first, '2026-12-18', `${day} 09:26:03`), null)
+  assert.equal(liveSlotLabel(first, day, undefined), null)
+  assert.equal(liveSlotLabel(first, day, 'bad'), null)
+})
