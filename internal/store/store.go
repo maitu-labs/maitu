@@ -197,9 +197,10 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"source-health", st.migrateSourceHealth},
 		{"news", st.migrateNews},
 		{"tdx-boards", st.migrateBoards},
-		{"ths-datasets", st.migrateThs},           // T2 专题数据集（涨停池、异动原因、同花顺板块）
-		{"index-members", st.migrateIndexMembers}, // v4 P4 指数成分名单
-		{"news-category", st.migrateNewsCategory}, // 依赖 news 与 tdx-boards（行业板块名参与分类）
+		{"ths-datasets", st.migrateThs},            // T2 专题数据集（涨停池、异动原因、同花顺板块）
+		{"index-members", st.migrateIndexMembers},  // v4 P4 指数成分名单
+		{"news-category", st.migrateNewsCategory},  // 依赖 news 与 tdx-boards（行业板块名参与分类）
+		{"news-mine-held", st.migrateNewsMineHeld}, // v7 N2b：资讯“与我相关”纳入模拟盘持仓；依赖 news、sim、securities
 		{"signal-log", st.migrateSignalLog},
 		{"duckdb-legacy", st.migrateLegacyToDuckDB},
 		{"crypto-bar-venue-market", st.migrateCryptoBarVenueMarket},

@@ -254,6 +254,14 @@ func (s *Store) SaveNewsChanges(ctx context.Context, items []ds.NewsItem) ([]ds.
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	// v7 N2b：这一批里新到或改过关联代码的资讯，重算是否因模拟盘持仓而与我相关（事务已提交，主库单连接不自锁）。
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.ID != "" {
+			ids = append(ids, item.ID)
+		}
+	}
+	s.refreshNewsMineHeldAfter(ctx, ids)
 	return changed, nil
 }
 

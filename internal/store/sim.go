@@ -195,7 +195,11 @@ func (s *Store) DeleteSimAccount(ctx context.Context, id int64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sim_account WHERE id=?`, id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.refreshNewsMineHeldAfter(ctx, nil) // v7 N2b：删账户后它的持仓不再算
+	return nil
 }
 
 // SimOrders 返回账户的全部委托（按 ID 升序）。
@@ -246,7 +250,11 @@ func (s *Store) InsertSimOrders(ctx context.Context, accountID int64, orders []s
 	if err != nil {
 		return nil, err
 	}
-	return ids, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.refreshNewsMineHeldAfter(ctx, nil) // v7 N2b：持仓变了，重算资讯“与我相关”
+	return ids, nil
 }
 
 func (s *Store) LockSimOrders() func() {
@@ -292,7 +300,11 @@ func (s *Store) UpdateSimOrders(ctx context.Context, orders []sim.Order, now tim
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.refreshNewsMineHeldAfter(ctx, nil) // v7 N2b：成交、废单都会改变持仓
+	return nil
 }
 
 // CancelSimOrder 撤销一笔待成交委托；已有结果的委托不能撤销（返回 sql.ErrNoRows）。
@@ -307,6 +319,7 @@ func (s *Store) CancelSimOrder(ctx context.Context, accountID, orderID int64, no
 	if n, _ := r.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
+	s.refreshNewsMineHeldAfter(ctx, nil) // v7 N2b：撤掉的待买入不再算持有
 	return nil
 }
 
