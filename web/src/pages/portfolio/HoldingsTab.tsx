@@ -16,7 +16,7 @@ import { FlashCell } from '../../ui/FlashCell'
 import { EmptyState } from '../../ui/StateViews'
 import { readStorage, writeStorage } from '../../safeStorage'
 import {
-  estimatedBadge, feedNote, groupHoldingsBySource, holdingSources, matchDateText, priceHeader, shownPrice, sourceText, unpricedNote,
+  estimatedBadge, feedNote, groupHoldingsBySource, holdingSources, matchDateText, priceHeader, shownPrice, sourceText, atCloseNote, atCloseTip, atCloseWhy, AT_CLOSE_TEXT, type AtCloseReason,
 } from './portfolioModel'
 
 const simDir = (x: number | null | undefined) => dir(x, 0.005)
@@ -55,8 +55,9 @@ export function AssetStrip({ view, live }: { view: SimView; live?: SimLive | nul
     return () => { active = false }
   }, [])
   const est = liveEstimated(live)
-  const unpriced = est ? unpricedNote(live.missing, live.suspect.length) : ''
-  const unpricedCount = est ? live.missing + live.suspect.length : 0
+  // 取不到报价、报价待核、停牌、今日除权的持仓按收盘价计入总资产（Fable 评审 #153 第 1 条），角标写几只
+  const atClose = est ? atCloseNote(live.atClose ?? 0) : ''
+  const atCloseHover = est ? atCloseTip(live.rows, live.closeDate) : ''
   const closeDay = mmdd(s.asOf)
   return (
     <section className="panel ph-assets" aria-label="资产" data-ux-block="asset-bar">
@@ -69,8 +70,8 @@ export function AssetStrip({ view, live }: { view: SimView; live?: SimLive | nul
               </HoverTip>
             ) : closeDay ? <span className="ph-asset-tag">收盘 {closeDay}</span> : null}
           </span>
-          {unpriced
-            ? <HoverTip tip={`${unpriced}：这些持仓暂时没有可信的实时价，总资产和今日盈亏只含其余持仓`} className="whitespace-nowrap text-[var(--warn)]">{unpricedCount} 只未计入</HoverTip>
+          {atClose
+            ? <HoverTip tip={atCloseHover} className="whitespace-nowrap text-[var(--warn)]">{atClose}</HoverTip>
             : <span className="mono">初始 {money(a.cash)}</span>}
         </div>
         {est ? <>
@@ -152,7 +153,7 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
   const subscribed = useHoldingsFeed(feedRows, est)
   const streamStalled = liveFeedState(useStreamStatus(), []).stalled && subscribed.size > 0
   const note = est ? feedNote(streamStalled, liveFailed, [...subscribed].map((k) => quoteStore.get(k)?.time).concat((live?.rows ?? []).map((r) => r.quoteTime))) : ''
-  const unpriced = est ? unpricedNote(live.missing, live.suspect.length) : ''
+  const atClose = est ? atCloseNote(live.atClose ?? 0) : ''
   const cols = est ? 10 : 8
   const tradeButtons = (p: HoldingRow, lr: SimLiveRow | undefined) => {
     const sellable = lr ? lr.sellable : p.qty
@@ -197,7 +198,7 @@ export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onT
           options={[{ value: 'all', label: '全部' }, { value: 'source', label: '按来源' }]}
           onChange={(next) => { setGrouping(next); writeStorage(GROUPING_KEY, next) }} />}
         <span className="muted text-xs">{rows.length ? head : pendingBuys ? `${pendingBuys} 笔买单待成交` : '空仓'}</span>
-        {est && <span className="ph-live-basis" data-estimated="">{estimatedBadge(live.asOf)}{unpriced && <span className="text-[var(--warn)]"> · {unpriced}</span>}</span>}
+        {est && <span className="ph-live-basis" data-estimated="">{estimatedBadge(live.asOf)}{atClose && <HoverTip tip={atCloseTip(live.rows, live.closeDate)} className="text-[var(--warn)]"> · {atClose}</HoverTip>}</span>}
         {note && <span className="ph-live-stalled" role="status" data-live-stalled="">{note}</span>}
         {!est && live?.note && <span className="ph-live-stalled" role="status">{live.note}</span>}
         {rows.length > 0 && (est
@@ -241,8 +242,10 @@ function LiveHoldingRow({ p, lr, src, equity, subscribed, stalled, trade }: {
   const shown = shownPrice(snap, stalled, lr)
   const digits = priceDigits(p.kind)
   const dayPct = shown.price != null && shown.preClose != null && shown.preClose > 0 ? shown.price / shown.preClose - 1 : null
-  const why = shown.suspect || lr?.suspect ? '报价待核' : '暂无报价'
-  const whyTip = shown.suspect || lr?.suspect ? '行情源的价格偏离本地收盘过大，暂不采用；这只不计入盘中合计' : '这只暂时取不到实时报价（停牌或行情源失败），不计入盘中合计'
+  const reason: AtCloseReason = lr?.reason ?? (shown.suspect ? 'suspect' : 'missing')
+  const why = AT_CLOSE_TEXT[reason]
+  const whyTip = atCloseWhy(reason)
+  const atCloseRow = !!lr && !lr.quoted && lr.value != null
   const weight = lr?.value != null && equity > 0 ? lr.value / equity : null
   const time = shown.time ? shown.time.slice(11, 19) : ''
   return (
@@ -258,9 +261,12 @@ function LiveHoldingRow({ p, lr, src, equity, subscribed, stalled, trade }: {
               {fmtNumber(shown.price, digits)}
             </span>
           </FlashCell>
-        ) : <HoverTip tip={whyTip} className="text-[var(--warn)] text-xs">{why}</HoverTip>}
+        ) : <HoverTip tip={whyTip} className={`text-xs ${reason === 'suspect' ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}`}>{why}</HoverTip>}
       </td>
-      <td className="num mono" data-estimated="" title={weight != null ? `占盘中估算总资产 ${pct(weight, 1)}` : undefined}>{lr?.value != null ? money(lr.value) : <span className="muted text-xs">未计入</span>}</td>
+      <td className="num mono" data-estimated=""
+        title={[atCloseRow ? `按上一个收盘价 ${fmtNumber(p.price, digits)}（${p.priceDate}）计` : '', weight != null ? `占盘中估算总资产 ${pct(weight, 1)}` : ''].filter(Boolean).join('；') || undefined}>
+        {lr?.value != null ? <span className={atCloseRow ? 'text-[var(--ink-2)]' : ''}>{money(lr.value)}</span> : ''}
+      </td>
       <td className={`num mono nowrap ${dir(dayPct)}`}>{dayPct != null ? signedPct(dayPct, 2) : ''}</td>
       <td className={`num mono nowrap ${dir(lr?.pct)}`} data-estimated="">{lr?.dayPnL != null ? signedMoney(lr.dayPnL) : ''}</td>
       <td className={`num mono nowrap ${simDir(lr?.pnlPct)}`} data-estimated="" title={lr?.pnlPct != null ? `浮动盈亏 ${signedPct(lr.pnlPct, 2)}（相对成本）` : undefined}>

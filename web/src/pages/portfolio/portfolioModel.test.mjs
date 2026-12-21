@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, newsMentionsFund, holdingSources, orderSourceLabel, parsePortfolioTab,
   planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, outsideSellCodes, rebalanceRequest, unconfirmedOutsideSells,
-  ESTIMATED_PHASES, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, sellFraction, shownPrice, unpricedNote } from './portfolioModel.ts'
+  ESTIMATED_PHASES, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, sellFraction, shownPrice, atCloseNote, atCloseTip, atCloseWhy } from './portfolioModel.ts'
 import { holdingRows } from '../../simHoldings.ts'
 
 const positions = [
@@ -228,9 +228,13 @@ test('estimated badge, price header and the unpriced note', () => {
   assert.equal(priceHeader(true, '2026-12-18'), '成本 / 现价')
   assert.equal(priceHeader(false, '2026-12-18'), '成本 / 收盘价（12-18）')
   assert.equal(priceHeader(false, ''), '成本 / 收盘价')
-  assert.equal(unpricedNote(0, 0), '')
-  assert.equal(unpricedNote(2, 0), '2 只暂无报价，未计入')
-  assert.equal(unpricedNote(1, 1), '1 只暂无报价、1 只报价待核，未计入')
+  assert.equal(atCloseNote(0), '')
+  assert.equal(atCloseNote(2), '2 只按收盘价计')
+  assert.equal(atCloseTip([{ code: '510300', name: '沪深300ETF', reason: 'suspect' }, { code: '000651', name: '格力电器', reason: 'halted' }, { code: '000333', name: '美的集团' }], '2026-12-18'),
+    '沪深300ETF 报价待核、格力电器 停牌：按上一个收盘价（12-18）计入市值和总资产，今日盈亏不计')
+  assert.equal(atCloseTip([{ code: '000333', name: '美的集团' }], '2026-12-18'), '')
+  assert.match(atCloseWhy('exrights'), /除权/)
+  assert.equal(atCloseWhy(undefined), '')
   assert.ok(ESTIMATED_PHASES.has('open') && ESTIMATED_PHASES.has('lunch') && !ESTIMATED_PHASES.has('auction') && !ESTIMATED_PHASES.has('closed'))
 })
 
@@ -243,6 +247,7 @@ test('shown price: push first, the 5-second poll when the stream is down, nothin
   assert.equal(shownPrice(push, false, { ...row, quoted: false, suspect: true }).suspect, true)
   assert.equal(shownPrice({ ...push, suspect: true, price: 0 }, false, row).price, null)
   assert.equal(shownPrice(null, false, { price: null, preClose: null, quoted: false }).from, 'none')
+  assert.equal(shownPrice(push, false, { price: null, preClose: null, quoted: false, reason: 'halted' }).price, null, 'valued at close → no live price next to a close-based value')
 })
 
 test('feed note says the push is down and whether prices still move', () => {

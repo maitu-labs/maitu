@@ -297,22 +297,46 @@ export function priceHeader(estimated: boolean, closeDate: string | null | undef
   return m ? `成本 / 收盘价（${m[1]}-${m[2]}）` : '成本 / 收盘价'
 }
 
-/** 合计旁的说明：取不到报价、报价待核的持仓不计入盘中合计。都没有时为空。 */
-export function unpricedNote(missing: number, suspect: number): string {
-  const parts = [missing > 0 ? `${missing} 只暂无报价` : '', suspect > 0 ? `${suspect} 只报价待核` : ''].filter(Boolean)
-  return parts.length ? `${parts.join('、')}，未计入` : ''
+/** 没有可用实时价、按收盘价计的原因（GET /live 的 rows[].reason）。 */
+export type AtCloseReason = 'missing' | 'suspect' | 'halted' | 'exrights'
+export const AT_CLOSE_TEXT: Record<AtCloseReason, string> = { missing: '暂无报价', suspect: '报价待核', halted: '停牌', exrights: '今日除权' }
+const AT_CLOSE_WHY: Record<AtCloseReason, string> = {
+  missing: '这一刻取不到实时报价（行情源失败）',
+  suspect: '行情源的价格偏离本地收盘过大，暂不采用',
+  halted: '行情源的报价不是今天的，按停牌处理',
+  exrights: '今天除权除息：持股数在收盘同步后才折算，按除权后的价算市值会偏低',
+}
+
+/** 资产条与表头的角标：“2 只按收盘价计”；都有实时价时为空。 */
+export function atCloseNote(count: number): string {
+  return count > 0 ? `${count} 只按收盘价计` : ''
+}
+
+/** 角标的悬停：哪几只、为什么按收盘价计。rows 是 /live 的 rows。 */
+export function atCloseTip(rows: readonly { code: string; name: string; reason?: string }[], closeDate: string): string {
+  const parts = rows.filter((r) => r.reason).map((r) => `${r.name || r.code} ${AT_CLOSE_TEXT[r.reason as AtCloseReason] ?? r.reason}`)
+  if (!parts.length) return ''
+  const m = /^\d{4}-(\d{2}-\d{2})/.exec(closeDate)
+  return `${parts.join('、')}：按上一个收盘价${m ? `（${m[1]}）` : ''}计入市值和总资产，今日盈亏不计`
+}
+
+/** 一行按收盘价计时价格格子的说明。 */
+export function atCloseWhy(reason: string | undefined): string {
+  return AT_CLOSE_WHY[reason as AtCloseReason] ? `${AT_CLOSE_WHY[reason as AtCloseReason]}；市值按上一个收盘价计，今日盈亏不计` : ''
 }
 
 export type LiveQuoteLike = { price: number; preClose: number; time: string; suspect?: boolean }
-export type LiveRowLike = { price: number | null; preClose: number | null; quoted: boolean; suspect?: boolean; quoteTime?: string }
+export type LiveRowLike = { price: number | null; preClose: number | null; quoted: boolean; suspect?: boolean; reason?: string; quoteTime?: string }
 export type ShownPrice = { price: number | null; preClose: number | null; time: string; from: 'push' | 'poll' | 'none'; suspect: boolean }
 
 /**
  * 交易时段一只持仓显示哪个现价：推流正常时用推送的快照（与看盘页、今日页同一份）；推流中断或这只没订阅时，
- * 用 5 秒一次的 /live 接口里的价（服务端同一个行情引擎）。任何一边判为报价待核都不显示价格。
+ * 用 5 秒一次的 /live 接口里的价（服务端同一个行情引擎）。任何一边判为报价待核都不显示价格；
+ * 服务端判为按收盘价计（停牌、今日除权、暂无报价）的行也不显示现价，免得现价和按收盘算的市值对不上。
  */
 export function shownPrice(push: LiveQuoteLike | null | undefined, streamStalled: boolean, row: LiveRowLike | null | undefined): ShownPrice {
   if (row?.suspect || (!streamStalled && push?.suspect)) return { price: null, preClose: null, time: '', from: 'none', suspect: true }
+  if (row && !row.quoted && row.reason) return { price: null, preClose: null, time: '', from: 'none', suspect: false }
   if (push && !streamStalled && push.price > 0) return { price: push.price, preClose: push.preClose > 0 ? push.preClose : null, time: push.time, from: 'push', suspect: false }
   if (row?.quoted && row.price != null && row.price > 0) return { price: row.price, preClose: row.preClose, time: row.quoteTime ?? '', from: 'poll', suspect: false }
   return { price: null, preClose: null, time: '', from: 'none', suspect: false }
