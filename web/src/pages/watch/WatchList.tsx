@@ -137,7 +137,7 @@ function pctOf(it: SecRef, fed: (it: SecRef) => boolean): number | null {
 /** 列表头：排序切换与推送说明（v7-W7）。 */
 function ListHead({ sort, onSort, note }: { sort: WatchSort; onSort: (s: WatchSort) => void; note: string }) {
   return (
-    <div className="wl-head" data-ux-block="watchlist-sort">
+    <div className="wl-head" data-watch-part="list-sort">
       <div className="seg" role="group" aria-label="排序">
         {WATCH_SORTS.map((s) => (
           <button key={s.key} type="button" className={sort === s.key ? 'on' : ''} aria-pressed={sort === s.key} title={s.key === 'default' ? '按自选的顺序' : s.key === 'up' ? '今日涨幅从高到低（每 5 秒重排）' : '今日跌幅从深到浅（每 5 秒重排）'} onClick={() => onSort(s.key)}>{s.label}</button>

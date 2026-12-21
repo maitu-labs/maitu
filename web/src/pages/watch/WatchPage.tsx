@@ -551,7 +551,7 @@ function CNWatchPage() {
         </div>
       </div>
       {!hits.length && noHit && noHit === q.trim() && hitPos && (
-        <ul className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }} data-ux-block="watch-search-empty">
+        <ul className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }} data-watch-part="search-empty">
           <li className="wtabs-nohit"><span className="muted">没有找到“{noHit}”的证券</span></li>
           <li>
             <a href="#" aria-selected onClick={(e) => { e.preventDefault(); openPalette() }} title="⌘K 能搜策略、页面、资讯和操作">
