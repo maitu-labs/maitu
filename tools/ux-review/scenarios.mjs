@@ -3348,7 +3348,7 @@ SCENARIOS.push({
       h.record(want.join('、') === shown.join('、') ? 'pass' : 'fail', `${code} 显示的是接口拿得到的项`, `页面 ${shown.map((k) => `${k} ${stats[k]}`).join(' · ') || '（无）'}；接口 ${want.join('、') || '（无）'}`)
       if (v.dividendYieldPct > 0) h.record(stats['股息率'] === `${v.dividendYieldPct.toFixed(2)}%` ? 'pass' : 'fail', `${code} 股息率没有被多乘 100`, `页面「${stats['股息率']}」，接口 ${v.dividendYieldPct}`)
       if (v.peTtm > 0) h.record(Math.abs(Number(stats['PE(TTM)']?.replace(/,/g, '')) - v.peTtm) < 0.06 ? 'pass' : 'fail', `${code} PE(TTM) 和接口一致`, `页面「${stats['PE(TTM)']}」，接口 ${v.peTtm}`)
-      if (code === 'AAPL') await h.shotThemes('y1-aapl-valuation', { locator: h.page.locator('[data-ux-block="us-watch"] header.us-qhead, [data-ux-block="us-watch"] .us-stats').first() })
+      if (code === 'AAPL') await h.shotThemes('y1-aapl-valuation')
     }
     await g2Checks(h, cells, [], '美股报价头')
     h.record('not-observed', '停掉插件后这一条消失、报价头其余部分不动', 'Go 测试 TestSecurityUSValuation / TestUSMarketValuationCacheAndStale 覆盖；浏览器里不停主实例的插件')
@@ -3419,7 +3419,7 @@ SCENARIOS.push({
     if (!(await g2Tab(h, '资料', '笔记'))) { h.record('fail', '笔记标签', '没有“笔记”标签'); return }
     if (!h.allowWrite) { h.record('not-observed', '新建笔记、笔记页能看到、换交易所还在', '只读模式不写（UX_ALLOW_WRITE=1 时在临时容器里做）'); return }
     const title = `Y3 ${sym} 止损放 52 周低点下方`
-    const start = h.page.locator('main button', { hasText: /写第一条笔记|新建|写笔记/ }).first()
+    const start = h.page.locator('main button', { hasText: /写第一条笔记|记一条/ }).first()
     await h.click(start, '点“写笔记”')
     await h.page.locator('input[placeholder^="标题"]').first().fill(title)
     await h.click(h.page.locator('main button.btn-primary', { hasText: '保存' }).first(), '保存笔记')
