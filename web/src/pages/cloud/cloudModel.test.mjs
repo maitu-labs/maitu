@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
   BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudKey, cloudStatus, compactAsOf, decodeCloud, headText, hitTest,
   layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeFixAction, scopeUnavailableText, searchStocks, sectorMembers,
-  sideStatus, sizeNote, sizeNoteShort, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipPosition,
+  sideStatus, sizeNote, sizeNoteShort, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipParts, tooltipPosition,
 } from './cloudModel.ts'
 
 const FIELDS = ['code', 'name', 'pct', 'price', 'amount', 'mv', 'floatMv', 'amp']
@@ -371,6 +371,20 @@ test('tooltipPosition flips near the right and bottom edges and stays on screen'
   assert.equal(bottom.top, 800 - 16 - 560)
   const huge = tooltipPosition({ x: 10, y: 10 }, { w: 2000, h: 2000 }, vp)
   assert.deepEqual(huge, { left: 8, top: 8 })
+})
+
+test('hover tooltip shows the day K without pinning; ranking and mini charts still wait for Space (v7, 12-21 regression)', async () => {
+  assert.deepEqual(tooltipParts(false), { kline: true, sector: false })
+  assert.deepEqual(tooltipParts(true), { kline: true, sector: true })
+  // 源码断言：浮窗按 tooltipParts 决定取数和渲染，日 K 的取数与区块都不能再挂在 pinned 上。
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('./CloudTooltip.tsx', import.meta.url), 'utf8')
+  const klineEffect = src.slice(src.indexOf('useEffect(() => {'), src.indexOf('api.marketCloudKline(code)).then'))
+  assert.match(klineEffect, /if \(!parts\.kline\) return/, 'day K fetch is gated by tooltipParts, not by pinned')
+  assert.doesNotMatch(klineEffect, /pinned/, 'day K fetch must not wait for pinning')
+  assert.match(src, /\{parts\.kline && \(\s*<div className="cloud-tip-k"/, 'day K block renders from tooltipParts')
+  const klineBlock = src.slice(src.indexOf('<div className="cloud-tip-k"'), src.indexOf('<div className="cloud-tip-sector">'))
+  assert.ok(klineBlock.indexOf('parts.sector && <>') > klineBlock.indexOf('</Suspense>'), 'day K block sits before (outside) the pinned-only section')
 })
 
 test('polling: every minute while trading, every 10 s while the first scan runs, otherwise never', async () => {

@@ -770,7 +770,15 @@ export function deepLinkAction(data: CloudData, code: string, scope: CloudScopeK
   return !data.stocks.has(code) && scope !== 'all' ? 'switch-all' : 'locate'
 }
 
-// ---------- 浮窗位置 ----------
+// ---------- 浮窗内容与位置 ----------
+
+/**
+ * 浮窗显示哪些部分。日 K 悬停就显示（v4 起的功能；v5 W6 曾收进“固定后”，v7 按 12-21 反馈恢复，别再收掉）；
+ * 子行业排行、迷你分时与快捷键仍按方案 6.9 只在固定（Space / 触屏点一下）后展开，没固定时不取迷你分时。
+ */
+export function tooltipParts(pinned: boolean): { kline: boolean; sector: boolean } {
+  return { kline: true, sector: pinned }
+}
 
 /** 浮窗跟随鼠标，靠近右 / 下边缘时翻到左 / 上，始终留 margin 在视口内。 */
 export function tooltipPosition(mouse: { x: number; y: number }, size: { w: number; h: number }, viewport: { w: number; h: number }, offset = 16, margin = 8): { left: number; top: number } {
