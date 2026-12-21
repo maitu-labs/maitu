@@ -404,7 +404,11 @@ func (s *Store) AnomaliesOn(ctx context.Context, date string, codes []string) ([
 	if err != nil {
 		return nil, err
 	}
-	return scanAnomalies(rows)
+	list, err := scanAnomalies(rows)
+	if err != nil {
+		return nil, err
+	}
+	return dedupeAnomalies(list), nil
 }
 
 // AnomaliesForStock 返回某只股票 from（含）以来的异动原因，按日期、时间倒序，最多 limit 条。
@@ -412,12 +416,52 @@ func (s *Store) AnomaliesForStock(ctx context.Context, code, from string, limit 
 	if limit <= 0 {
 		limit = 100
 	}
+	// 多取一倍再去重（v7-W7）：同一天的重复行去掉后仍尽量凑满 limit 条。
 	rows, err := s.readDB.QueryContext(ctx, `SELECT date,code,time,tag,name,reason,source,updated_at,keywords,source_id FROM cn_anomaly
-		WHERE code=? AND date>=? ORDER BY date DESC, time DESC LIMIT ?`, code, from, limit)
+		WHERE code=? AND date>=? ORDER BY date DESC, time DESC LIMIT ?`, code, from, limit*2)
 	if err != nil {
 		return nil, err
 	}
-	return scanAnomalies(rows)
+	list, err := scanAnomalies(rows)
+	if err != nil {
+		return nil, err
+	}
+	list = dedupeAnomalies(list)
+	if len(list) > limit {
+		list = list[:limit]
+	}
+	return list, nil
+}
+
+// dedupeAnomalies 去掉同一天重复的异动原因（v7-W7，T3 核实第 15 节 P2 第 4 项）：全市场当日拉取不带时间，
+// 按代码补取的带时间，主键 (date, code, time, tag) 让两条都留了下来。同一天同一只股票里，已有带时间的一条
+// 与它的标签或原文相同时，不带时间的那条不再返回。只在读取时去重，库里的行不删；带时间的各条是不同时刻的异动，
+// 原样保留；顺序不变。
+func dedupeAnomalies(list []Anomaly) []Anomaly {
+	type dayKey struct{ date, code string }
+	type timed struct{ tags, reasons map[string]bool }
+	seen := map[dayKey]timed{}
+	for _, a := range list {
+		if a.Time == "" {
+			continue
+		}
+		k := dayKey{a.Date, a.Code}
+		t, ok := seen[k]
+		if !ok {
+			t = timed{tags: map[string]bool{}, reasons: map[string]bool{}}
+			seen[k] = t
+		}
+		t.tags[a.Tag] = true
+		t.reasons[strings.TrimSpace(a.Reason)] = true
+	}
+	out := make([]Anomaly, 0, len(list))
+	for _, a := range list {
+		if t, ok := seen[dayKey{a.Date, a.Code}]; ok && a.Time == "" && (t.tags[a.Tag] || t.reasons[strings.TrimSpace(a.Reason)]) {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // ThsBoard 是一个专题数据集提供的板块（同花顺概念、行业、地域、风格）。

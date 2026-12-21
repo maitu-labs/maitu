@@ -2,12 +2,17 @@
 // 这里只按账户视图里的风控额度占用（与提交时同口径）显示单标的占比与当日买入额度，不做任何放行判断。
 import { useCallback, useEffect, useState } from 'react'
 import { api, type SimAccount, type SimView } from '../../api'
+import { simLiveApi } from '../../api/endpoints'
+import { useQuery } from '../../hooks/useQuery'
+import { matchSentence } from '../portfolio/portfolioModel'
+import { simOrderPlacedMessage } from '../../simOrderNotice'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { useToast } from '../../ui/Feedback'
 import { HelpTip } from '../../ui/HelpTip'
 import { quickQty, yuanText } from './watchModel'
 import { riskQty } from './planModel'
 import { useReadbar } from './RiskMapCard'
+import { costLine, positionCost } from './decisionModel'
 
 const ACCOUNT_KEY = 'mt-watch-sim-account'
 const FRACTIONS: [number, string][] = [[0.25, '1/4'], [0.5, '1/2'], [0.75, '3/4'], [1, '全部']]
@@ -50,9 +55,13 @@ function Usage({ label, used, cap, unit }: { label: string; used: number; cap: n
   )
 }
 
-export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
+export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchorRef, open, onToggle }: {
   sec: { kind: string; code: string; name: string }
   price: number
+  /** price 是实时价（否则是最近收盘价）；带 data-live-price 供全站价格一致性检查。 */
+  live?: boolean
+  /** 推流中断时的说明（“推送中断，价格停在 10:41:07”），参考价变灰。 */
+  stalled?: string
   sim: ReturnType<typeof useSimAccount>
   anchorRef?: React.Ref<HTMLElement>
   /** 收起时只显示一行可用资金与持有数量，给逐笔留出高度。 */
@@ -66,6 +75,10 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
   const [error, setError] = useState('')
   useEffect(() => { setQty(''); setError('') }, [sec.code, side])
   const tradable = sec.kind === 'stock' || sec.kind === 'fund'
+  // v7-W7：成交日写具体日期（服务端 GET /api/sim/accounts/{id}/live 的 nextMatchDate，与持仓页同一字段与写法）；
+  // 还没取到时写“下一交易日收盘成交”，含义不变。成交日按天变，一分钟内复用。
+  const liveId = sim.status === 'ready' && tradable ? sim.view?.account.id ?? null : null
+  const matchDate = useQuery(liveId !== null ? `sim-live:${liveId}` : null, () => simLiveApi.get(liveId as number), { staleMs: 60_000 }).data?.nextMatchDate ?? ''
   // 风险地图（与 K 线读盘页签共用缓存）：只在展开、可交易且有模拟盘账户时读。
   const risk = useReadbar(sec.kind, sec.code, open && tradable && sim.status === 'ready').data?.risk ?? null
   const head = (
@@ -90,6 +103,10 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
   const held = (view.state.positions ?? []).find((p) => p.code === sec.code)?.qty ?? 0
   const usage = view.riskUsage
   const posPct = usage?.positions.find((p) => p.code === sec.code)?.pct ?? 0
+  // v7-W7：有持仓时写“成本 93.38 · 浮盈 +0.5%”（成本取账户视图：成本合计 ÷ 数量，含买入费用）。
+  const pos = positionCost(view, sec.kind, sec.code)
+  const digits = sec.kind === 'fund' ? 3 : 2
+  const costText = pos ? costLine(pos.avg, price, digits) : ''
   const n = Math.max(0, Math.floor(Number(qty) || 0))
   const est = n * price
   if (!open) {
@@ -97,7 +114,7 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
       <section ref={anchorRef} className="panel" aria-label="快捷模拟下单" data-ux-block="quick-order">
         {head}
         <button type="button" className="qo qo-sum w-full text-left" onClick={onToggle}>
-          <span className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} 股{usage && usage.maxPositionPct > 0 ? ` · 单标的占比 ${posPct.toFixed(1)}% / 上限 ${usage.maxPositionPct}%` : ''} · 点开下单</span>
+          <span className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} 股{costText ? ` · ${costText}` : ''}{usage && usage.maxPositionPct > 0 ? ` · 单标的占比 ${posPct.toFixed(1)}% / 上限 ${usage.maxPositionPct}%` : ''} · 点开下单</span>
         </button>
       </section>
     )
@@ -106,8 +123,8 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
     if (!(n > 0) || busy) return
     setBusy(true)
     setError('')
-    api.placeSimOrders(view.account.id, 'manual', [{ code: sec.code, side, qty: n, note: '看盘页快捷下单' }]).then(() => {
-      toast.success(`已提交模拟${side === 'buy' ? '买入' : '卖出'} ${sec.name || sec.code} ${n} 股（下一交易日收盘价成交）`)
+    api.placeSimOrders(view.account.id, 'manual', [{ code: sec.code, side, qty: n, note: '看盘页快捷下单' }]).then(({ ids }) => {
+      toast.success(simOrderPlacedMessage({ ids: ids ?? [], code: sec.code, name: sec.name, side, qty: n, matchDate }))
       setQty('')
       sim.reload()
     }, (e: Error) => setError(e.message)).finally(() => setBusy(false))
@@ -127,7 +144,9 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
           <button type="button" className={side === 'buy' ? 'on up' : ''} aria-pressed={side === 'buy'} onClick={() => setSide('buy')}>买入</button>
           <button type="button" className={side === 'sell' ? 'on down' : ''} aria-pressed={side === 'sell'} onClick={() => setSide('sell')}>卖出</button>
         </div>
-        <div className="row"><span>参考价</span><span className="mono">{price > 0 ? price.toFixed(sec.kind === 'fund' ? 3 : 2) : '等待报价'}</span></div>
+        <div className="row"><span>参考价</span><span className={`mono ${stalled ? 'text-[var(--ink-3)]' : ''}`} title={stalled || (live ? '实时价' : '最近收盘价')}
+          {...(live && price > 0 ? { 'data-live-price': String(price), 'data-live-sec': `${sec.kind}:${sec.code}` } : {})} data-live-stale={stalled ? '' : undefined}>{price > 0 ? price.toFixed(digits) : '等待报价'}</span></div>
+        {costText && <div className="row" data-quick-order="cost"><span>持仓</span><span className={`mono ${price > 0 && pos ? (price > pos.avg ? 'up' : price < pos.avg ? 'down' : '') : ''}`} title="成本取模拟盘账户（成本合计 ÷ 持有数量，含买入费用）；浮盈浮亏按参考价">{costText}</span></div>}
         <label className="row"><span>数量</span><input inputMode="numeric" value={qty} placeholder={`股，整手 ${lot}`} aria-label="委托数量（股）" onChange={(e) => setQty(e.target.value.replace(/[^\d]/g, ''))} /></label>
         <div className="seg" aria-label="按比例填数量">
           {FRACTIONS.map(([f, label]) => (
@@ -155,7 +174,7 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
         {error && <div className="text-[var(--bad)]" role="alert">未通过：{error}</div>}
         <button type="button" className="btn submit" style={{ background: side === 'buy' ? 'var(--cn-up)' : 'var(--cn-down)' }} disabled={!(n > 0) || busy || usage?.halted}
           onClick={submit}>{busy ? '提交中…' : `模拟${side === 'buy' ? '买入' : '卖出'}${n > 0 ? ` ${n.toLocaleString('zh-CN')} 股` : ''}`}</button>
-        <div className="muted">模拟盘按下一交易日收盘价成交（含滑点与费用），账户：{view.account.name}</div>
+        <div className="muted" data-match-date={matchDate || undefined}>模拟盘 {matchSentence(matchDate)}（含滑点与费用），账户：{view.account.name}</div>
       </div>
     </section>
   )

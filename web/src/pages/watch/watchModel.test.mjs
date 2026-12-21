@@ -199,3 +199,48 @@ test('watch list summary: equal weight for watchlist, market-value weight for ho
   assert.equal(watchSummary([{ kind: 'stock', code: '600519', name: '', pct: 0.01, weight: null }], true).weighted, false)
   assert.deepEqual(watchSummary([{ kind: 'stock', code: '600519', name: '', pct: null }], false), { total: 1, quoted: 0, pct: null, weighted: false, top: [] })
 })
+
+test('v7-W7 watch list sort is stable and puts unquoted rows last', async () => {
+  const { sortWatchItems, parseWatchSort, feedNote, LIST_TOPIC_CAP } = await import('./watchModel.ts')
+  const items = [{ c: 'a', p: 0.01 }, { c: 'b', p: null }, { c: 'c', p: -0.03 }, { c: 'd', p: 0.05 }, { c: 'e', p: 0.01 }, { c: 'f', p: undefined }]
+  const pct = (it) => it.p
+  assert.equal(sortWatchItems(items, pct, 'default'), items)
+  assert.deepEqual(sortWatchItems(items, pct, 'up').map((x) => x.c), ['d', 'a', 'e', 'c', 'b', 'f'])
+  assert.deepEqual(sortWatchItems(items, pct, 'down').map((x) => x.c), ['c', 'a', 'e', 'd', 'b', 'f'])
+  assert.equal(parseWatchSort('up'), 'up')
+  assert.equal(parseWatchSort('bogus'), 'default')
+  assert.equal(parseWatchSort(null), 'default')
+  assert.ok(LIST_TOPIC_CAP <= 80 - 6 - 1 - 1)
+  assert.equal(feedNote({ realtime: 75, subscribed: 60, dropped: 0 }), '共 75 只，前 60 只推送实时价')
+  assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 3 }), '推送名额已满，另有 3 只没有实时价')
+  assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 0 }), '')
+})
+
+test('v7-W7 outer/inner volume uses a compact form that does not wrap', async () => {
+  const { compactLots } = await import('./watchModel.ts')
+  assert.equal(compactLots(8520), '8,520手')
+  assert.equal(compactLots(12345), '1.23万手')
+  assert.equal(compactLots(356000), '35.6万手')
+  assert.equal(compactLots(3560000), '356万手')
+  assert.ok(!/\s/.test(compactLots(3560000)))
+})
+
+test('v7-W7 52-week range uses one forward-adjusted series; stock/51xxxx opens as a fund', async () => {
+  const { qfqCloses, range52, rangePosition, isExchangeFundCode } = await import('./watchModel.ts')
+  // 除息：不复权 1555 → 1500（派 55），复权序列连续。前复权后 52 周最高按今天的价位折算，不再出现“100% 位置”而最高是 1555。
+  const close = [1400, 1555, 1500, 1510]
+  const adjusted = [1455, 1610, 1610, 1620] // 复权：除息日没有跳空
+  const q = qfqCloses(close, adjusted)
+  assert.equal(q.length, 4)
+  assert.equal(q[3], 1510)
+  const r = range52(q)
+  assert.ok(Math.abs(r.hi - 1510) < 1e-9 && r.hi !== 1555)
+  assert.ok(Math.abs(r.lo - 1455 * 1510 / 1620) < 1e-9)
+  assert.equal(Math.round(rangePosition(1510, r.lo, r.hi)), 100)
+  // 复权序列缺失：退回不复权。
+  assert.deepEqual(qfqCloses([1, 2], null), [1, 2])
+  assert.deepEqual(qfqCloses([1, 2], [1]), [1, 2])
+  assert.equal(range52([]), null)
+  assert.ok(isExchangeFundCode('510300') && isExchangeFundCode('159915') && isExchangeFundCode('588000') && isExchangeFundCode('161725'))
+  assert.ok(!isExchangeFundCode('600519') && !isExchangeFundCode('000300') && !isExchangeFundCode('300750') && !isExchangeFundCode('51030'))
+})

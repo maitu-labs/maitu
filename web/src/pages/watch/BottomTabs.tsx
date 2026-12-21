@@ -21,7 +21,7 @@ import { liveText } from '../../ui/trackRecordModel'
 import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { ReadbarTab } from './tabs/ReadbarTab'
 import type { Fill } from './ChartPanel'
-import { priceDigits } from './watchModel'
+import { priceDigits, qfqCloses, range52, rangePosition } from './watchModel'
 import { activeBottom, bottomTabsFor, maxDrawdown, type BottomKey } from './watchTerminalModel'
 import type { echarts } from '../../echarts'
 
@@ -46,12 +46,14 @@ function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; cod
   if (!data || !data.dates.length) {
     return <MissingBlock className="m-3" reason={sec.kind === 'ofund' ? '本地还没有这只基金的净值' : '本地还没有这只证券的日线，正在向行情源补齐'} action={{ label: '去数据健康', href: dataHref }} />
   }
-  const close = data.adjusted.length === data.close.length ? data.adjusted : data.close
+  // v7-W7（v5 盘中补测 P2-4）：涨跌幅、52 周最高最低、区间位置都用前复权收盘（按最后一天折算到今天的价位），同一块里不混口径。
+  // 场外基金的累计净值不是乘法复权，照旧整条用累计净值。
+  const close = sec.kind === 'ofund' ? (data.adjusted.length === data.close.length ? data.adjusted : data.close) : qfqCloses(data.close, data.adjusted)
   const last = close.length - 1
   const y1 = retOver(close, 250)
   const window = close.slice(-250)
-  const hi = Math.max(...window), lo = Math.min(...window)
-  const pos = hi > lo ? ((close[last] - lo) / (hi - lo)) * 100 : null
+  const r52 = range52(close)
+  const pos = r52 ? rangePosition(close[last], r52.lo, r52.hi) : null
   const d = sec.kind === 'ofund' ? 4 : priceDigits(sec.kind)
   // 场外基金沿用场外基金页的“区间最大回撤”（近 1 年，按累计净值）。
   const mdd = sec.kind === 'ofund' ? maxDrawdown(window) : null
@@ -61,20 +63,20 @@ function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; cod
     ['近 60 日', pctText(retOver(close, 60)), tone(retOver(close, 60))],
     ['近 1 年', pctText(y1), tone(y1)],
     ...(mdd !== null ? [['近 1 年最大回撤', pctText(mdd), 'down'] as [string, string, string]] : []),
-    ['52 周最高', data.close.length ? Math.max(...data.close.slice(-250)).toFixed(d) : '', ''],
-    ['52 周最低', data.close.length ? Math.min(...data.close.slice(-250)).toFixed(d) : '', ''],
+    ['52 周最高', r52 ? r52.hi.toFixed(d) : '', ''],
+    ['52 周最低', r52 ? r52.lo.toFixed(d) : '', ''],
     ['最近收盘', `${data.close[last].toFixed(d)}（${data.dates[last]}）`, ''],
     ['本地日线自', data.dates[0], ''],
   ]
   const pe = valuation?.pe
   const concl = [
     y1 !== null ? `近 1 年${y1 >= 0 ? '上涨' : '下跌'} ${pctText(Math.abs(y1)).replace('+', '')}` : `本地日线 ${close.length} 天，不足 1 年`,
-    pos !== null ? `现价处于 52 周区间 ${Math.round(pos)}% 位置` : '',
+    pos !== null ? `最近收盘处于 52 周区间 ${Math.round(pos)}% 位置` : '',
     pe ? `市盈率 ${pe.last.toFixed(1)}，近 5 年 ${Math.round(pe.pct)}% 分位` : '',
   ].filter(Boolean).join('；')
   return (
     <div>
-      <p className="wconcl"><b>{concl}</b>（复权口径）</p>
+      <p className="wconcl"><b>{concl}</b>（{sec.kind === 'ofund' ? '累计净值口径' : '前复权口径'}）</p>
       <div className="wkv wpad">{rows.filter((r) => r[1]).map(([k, v, t]) => <div key={k}><span className="k">{k}</span><span className={`v ${t}`}>{v}</span></div>)}</div>
       {fills.length > 0 && (
         <div className="wpad pt-0">

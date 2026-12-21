@@ -212,10 +212,13 @@ type AlertManagerProps = {
   /** v5 W2：紧凑形态（消息中心里，宽约 400px）。表单不在这里展开，改由 onOpenEditor 打开完整窗口。 */
   compact?: boolean
   onOpenEditor?: (request: EditorRequest) => void
+  /** v7-W7：新建时预填的阈值与方向（看盘页点五档价位打开）；只作表单初值。 */
+  prefillThreshold?: number
+  prefillOp?: 'gte' | 'lte'
 }
 
 /** 告警的规则、触发记录与复合告警（告警窗口的正文；v5 W2 起消息中心“告警”标签以紧凑形态复用）。 */
-function AlertManager({ target, onClose, recent, watchStatuses = [], startWithForm = false, composite, notePreset, onSaved, editRule, initialSection, compact = false, onOpenEditor }: AlertManagerProps) {
+function AlertManager({ target, onClose, recent, watchStatuses = [], startWithForm = false, composite, notePreset, onSaved, editRule, initialSection, compact = false, onOpenEditor, prefillThreshold, prefillOp }: AlertManagerProps) {
   const toast = useToast()
   const [items, setItems] = useState<PriceAlert[]>([])
   const [logs, setLogs] = useState<PriceAlertLog[]>([])
@@ -310,8 +313,8 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
           <label className="grid gap-1">指标<select className={inputClass} value={metric} onChange={(e) => setMetric(e.target.value as AlertMetric)}>
             {Object.entries(metrics).filter(([value]) => kind === 'stock' || value !== 'pe_pct').map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-          <label className="grid gap-1">触发方向<select ref={opSelect} className={inputClass} name="op" defaultValue={editing?.op ?? 'gte'}><option value="gte">上穿或达到</option><option value="lte">下穿或达到</option></select></label>
-          <label className="grid gap-1">阈值<input ref={thresholdInput} className={inputClass} name="threshold" type="number" step="any" defaultValue={editing?.threshold} required /></label>
+          <label className="grid gap-1">触发方向<select ref={opSelect} className={inputClass} name="op" defaultValue={editing?.op ?? prefillOp ?? 'gte'}><option value="gte">上穿或达到</option><option value="lte">下穿或达到</option></select></label>
+          <label className="grid gap-1">阈值<input ref={thresholdInput} className={inputClass} name="threshold" type="number" step="any" defaultValue={editing?.threshold ?? prefillThreshold} required /></label>
         </div>
         {metric === 'price' && formTarget && formQuote && <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按现价设阈值" data-alert-part="presets">
           {PRICE_PRESETS.map((pct) => <button key={pct} type="button" className="btn h-7 px-2.5 text-xs mono" title={`阈值设为现价 ${presetLabel(pct)}，方向${pct > 0 ? '上穿或达到' : '下穿或达到'}`} onClick={() => applyPreset(pct)}>{presetLabel(pct)}</button>)}
@@ -538,4 +541,16 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
   return createOpen
     ? <ErrorBoundary resetKey="alert-dialog" onClose={onCreateClose}><AlertDialog key={`new:${createTarget?.kind ?? ''}:${createTarget?.code ?? ''}`} target={createTarget} startWithForm onClose={onCreateClose} /></ErrorBoundary>
     : null
+}
+
+// ---------- v7-W7：看盘页点五档价位 → 打开设告警并预填这个价（方案 D5） ----------
+
+/**
+ * 受控的设告警弹窗：阈值预填为点中的价位，方向按它在现价之上还是之下（之上为“上穿或达到”）。
+ * 只预填表单，保存仍走原来的接口与校验；关掉或保存后由调用方收起。
+ */
+export function PriceAlertDialog({ target, threshold, op, onClose, onSaved }: { target: AlertTarget; threshold: number; op: 'gte' | 'lte'; onClose: () => void; onSaved?: (alert: PriceAlert) => void }) {
+  return <ErrorBoundary resetKey="alert-dialog" onClose={onClose}>
+    <AlertDialog target={target} startWithForm prefillThreshold={threshold} prefillOp={op} onSaved={onSaved} onClose={onClose} />
+  </ErrorBoundary>
 }

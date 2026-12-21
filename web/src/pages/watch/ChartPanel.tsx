@@ -12,7 +12,7 @@ import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
 import { useBarFeed, useMinuteFeed } from './feeds'
 import {
-  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, mergeBars, prevCloseColumn, withLiveDaily,
+  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily,
   type BarEvent, type DailyRow, type LiveBar,
 } from './liveModel'
 import { PERIODS, isDailyPeriod, isMinutePeriod, priceDigits, type WatchPeriod } from './watchModel'
@@ -21,6 +21,8 @@ import { riskLevels, type PriceLevel } from './planModel'
 import { useReadbar } from './RiskMapCard'
 import type { StockSituations } from '../../api/types'
 import { stockSituationMarkers } from '../today/situationsModel'
+import { alertLevels, costLevel } from './decisionModel'
+import type { PriceAlert } from '../../api/types'
 
 export type AdjustMode = 'qfq' | 'hfq' | 'none'
 export type Fill = { side: 'buy' | 'sell'; fillDate: string; fillPrice: number; qty: number; accountName: string }
@@ -31,25 +33,33 @@ const Message = ({ children }: { children: React.ReactNode }) => <div className=
 
 // ---------------- 分时 ----------------
 
-function TimeSharePanel({ sec, preCloseHint }: { sec: Sec; preCloseHint: number }) {
+/** v7-W7：分时上正在走的那一分钟写快照时刻、开盘前的竞价点写“09:25 撮合”（分钟点按结束时刻标注的口径不变）。 */
+function useSlotLabel(sec: Sec, date: string) {
+  const snapTime = useQuoteSnap(quoteKey(sec.kind, sec.ecode))?.time
+  return useCallback((slotEnd: number) => liveSlotLabel(slotEnd, date, snapTime), [date, snapTime])
+}
+
+function TimeSharePanel({ sec, preCloseHint, levels }: { sec: Sec; preCloseHint: number; levels: PriceLevel[] }) {
   const { state, error, loading } = useMinuteFeed(sec.kind, sec.ecode, true)
   const snap = useQuoteSnap(quoteKey(sec.kind, sec.ecode))
   const date = state?.date || snap?.date || ''
   const pre = state?.preClose || snap?.preClose || preCloseHint
   const days = useMemo<TsDay[]>(() => (date ? [{ date, preClose: pre, points: state?.points ?? [] }] : []), [date, pre, state])
+  const slotLabel = useSlotLabel(sec, date)
   if (!days.length) {
     if (loading) return <Message>正在取当日分时…</Message>
     return <Message>{error ? `分时暂时取不到：${error}。推送恢复后自动补上。` : '还没有当日分时数据（开盘后第一笔成交出现）。'}</Message>
   }
-  return <TimeShareChart days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} />
+  return <TimeShareChart days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel} />
 }
 
 // ---------------- 五日 ----------------
 
-function FiveDayPanel({ sec, daily }: { sec: Sec; daily: SecuritySeries | null }) {
+function FiveDayPanel({ sec, daily, levels }: { sec: Sec; daily: SecuritySeries | null; levels: PriceLevel[] }) {
   const [bars, setBars] = useState<{ label: string; c: number; v: number }[] | null>(null)
   const [error, setError] = useState('')
   const { state } = useMinuteFeed(sec.kind, sec.ecode, true)
+  const slotLabel = useSlotLabel(sec, state?.date ?? '')
   useEffect(() => {
     let alive = true
     setBars(null)
@@ -83,14 +93,14 @@ function FiveDayPanel({ sec, daily }: { sec: Sec; daily: SecuritySeries | null }
   }, [bars, daily, state])
   if (!bars) return <Message>正在取五日分时…</Message>
   if (!days.length) return <Message>{error || '没有最近 5 个交易日的分钟数据'}</Message>
-  return <TimeShareChart days={days} basePreClose={days[0].preClose} digits={priceDigits(sec.kind)} avgNote="前几日均价按分钟收盘价估算" />
+  return <TimeShareChart days={days} basePreClose={days[0].preClose} digits={priceDigits(sec.kind)} avgNote="前几日均价按分钟收盘价估算" levels={levels} slotLabel={slotLabel} />
 }
 
 // ---------------- 分钟 K ----------------
 
 const MINUTE_LABEL: Record<string, string> = { '1m': '1 分钟', '5m': '5 分钟', '15m': '15 分钟', '30m': '30 分钟', '60m': '60 分钟' }
 
-function MinuteKlinePanel({ sec, period, technical }: { sec: Sec; period: '1m' | '5m' | '15m' | '30m' | '60m'; technical: ReturnType<typeof useTechnicalSettings>[0] }) {
+function MinuteKlinePanel({ sec, period, technical, levels }: { sec: Sec; period: '1m' | '5m' | '15m' | '30m' | '60m'; technical: ReturnType<typeof useTechnicalSettings>[0]; levels: PriceLevel[] }) {
   const toast = useToast()
   const chartTheme = useChartTheme()
   const [bars, setBars] = useState<LiveBar[]>([])
@@ -164,8 +174,9 @@ function MinuteKlinePanel({ sec, period, technical }: { sec: Sec; period: '1m' |
       dates: bars.map((b) => b.label), times: bars.map((b) => b.t), tz: 28_800,
       close: bars.map((b) => b.c), open: bars.map((b) => b.o), high: bars.map((b) => b.h), low: bars.map((b) => b.l), volume: bars.map((b) => b.v),
       title: `${MINUTE_LABEL[period]} K 线`, liveNote: '当前这根实时', digits: priceDigits(sec.kind), currency: sec.kind === 'index' ? undefined : '元',
+      priceLevels: levels.length ? levels : undefined,
     }, technical)
-  }, [bars, technical, period, sec.kind, chartTheme])
+  }, [bars, technical, period, sec.kind, chartTheme, levels])
   if (state === 'loading') return <Message>正在取 {MINUTE_LABEL[period]} K 线…</Message>
   if (state === 'error') return <Message>{MINUTE_LABEL[period]} K 线暂时取不到：{error}</Message>
   if (!data) return <Message>还没有 {MINUTE_LABEL[period]} K 线</Message>
@@ -175,6 +186,8 @@ function MinuteKlinePanel({ sec, period, technical }: { sec: Sec; period: '1m' |
 // ---------------- 日 / 周 / 月 K ----------------
 
 const RISK_LINES_KEY = 'mt-watch-risk-lines'
+const COST_LINE_KEY = 'mt-watch-cost-line'
+const ALERT_LINE_KEY = 'mt-watch-alert-line'
 
 type DailyProps = {
   sec: Sec
@@ -192,7 +205,7 @@ type DailyProps = {
   onVisibleRange?: (range: { from: string; to: string } | null) => void
   onCrosshairDate?: (date: string | null) => void
   realtime: boolean
-  /** 风险地图价位线（只在日 K、非后复权时画）。 */
+  /** 价位线：风险地图（只在日 K）、v7-W7 持仓成本与价格告警；后复权时不画（与真实价位不在同一刻度）。 */
   levels?: PriceLevel[]
 }
 
@@ -266,7 +279,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
       prevClose: pcs ? rows.map((r) => r.pc ?? null) : null,
       currency: data.kind === 'index' ? undefined : '元', closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
       title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）`, liveNote: live && data.kind !== 'index' ? '当前这根实时' : undefined, digits: priceDigits(data.kind),
-      priceLevels: period === '1d' && mode !== 'hfq' && levels?.length ? levels : undefined,
+      priceLevels: mode !== 'hfq' && levels?.length ? levels : undefined,
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical, period === '1d' ? benchmark : undefined)
   }, [data, mode, live, period, fills, news, situations, tradeFocus, technical, benchmark, chartTheme, levels])
@@ -300,6 +313,9 @@ export function ChartPanel(props: {
   onVisibleRange?: (range: { from: string; to: string } | null) => void
   onCrosshairDate?: (date: string | null) => void
   dataError: string
+  /** v7-W7：当前账户里这只证券的每股成本（没有持仓为 null）与价格告警列表（没读到为 null）。 */
+  cost?: { avg: number } | null
+  alerts?: PriceAlert[] | null
 }) {
   const { sec, period, periods, data } = props
   const [technical, setTechnical] = useTechnicalSettings()
@@ -308,6 +324,24 @@ export function ChartPanel(props: {
   const readbar = useReadbar(sec.kind, sec.code, riskLines && riskEligible)
   const levels = useMemo(() => (riskLines && riskEligible ? riskLevels(readbar.data?.risk) : []), [riskLines, riskEligible, readbar.data])
   const toggleRiskLines = () => setRiskLines((on) => { writeStorage(RISK_LINES_KEY, on ? '0' : '1'); return !on })
+  // v7-W7（方案 5.2）：持仓成本线、价格告警线默认都画，工具栏里各一个开关（只在有持仓 / 有告警时出现），状态记在本地。
+  const [costOn, setCostOn] = useState(() => readStorage(COST_LINE_KEY) !== '0')
+  const [alertOn, setAlertOn] = useState(() => readStorage(ALERT_LINE_KEY) !== '0')
+  const toggleCost = () => setCostOn((on) => { writeStorage(COST_LINE_KEY, on ? '0' : '1'); return !on })
+  const toggleAlert = () => setAlertOn((on) => { writeStorage(ALERT_LINE_KEY, on ? '0' : '1'); return !on })
+  const livePrice = useQuoteSnap(props.realtime ? quoteKey(sec.kind, sec.ecode) : null)?.price ?? 0
+  const refPrice = livePrice > 0 ? livePrice : data?.close.at(-1) ?? 0
+  const digits = priceDigits(sec.kind)
+  const tradable = sec.kind === 'stock' || sec.kind === 'fund'
+  const avg = tradable ? props.cost?.avg ?? 0 : 0
+  const costLv = useMemo(() => (avg > 0 ? costLevel(avg, refPrice, digits) : null), [avg, refPrice, digits])
+  const alertLv = useMemo(() => (tradable ? alertLevels(props.alerts, sec.kind, sec.code, digits) : []), [tradable, props.alerts, sec.kind, sec.code, digits])
+  // 后复权的价格与真实价位不在同一刻度，和风险线一样不画。
+  const decisionEligible = !(isDailyPeriod(period) && props.mode === 'hfq')
+  // 按内容稳定下来：现价每跳一次 costLv 是新对象，但标签只到 0.1%，内容没变时不让分钟 K 与分时重算。
+  const decisionKey = JSON.stringify(decisionEligible ? [...(costOn && costLv ? [costLv] : []), ...(alertOn ? alertLv : [])] : [])
+  const decision = useMemo(() => JSON.parse(decisionKey) as PriceLevel[], [decisionKey])
+  const dailyLevels = useMemo(() => [...levels, ...decision], [levels, decision])
   const [benchmark, setBenchmark] = useState<{ from: string; closes: Record<string, number> } | null>(null)
   const compareFrom = technical.relative && period === '1d' && data && data.kind !== 'ofund' && !(data.kind === 'index' && data.code === '000300') ? data.dates[0] : undefined
   useEffect(() => {
@@ -321,17 +355,17 @@ export function ChartPanel(props: {
   const preCloseHint = data && data.close.length > 1 ? data.close[data.close.length - 1] : 0
   const showAdjust = isDailyPeriod(period) && data && data.kind !== 'index'
   let body: React.ReactNode
-  if (period === 'ts') body = <TimeSharePanel sec={sec} preCloseHint={preCloseHint} />
-  else if (period === '5d') body = <FiveDayPanel sec={sec} daily={data} />
-  else if (isMinutePeriod(period)) body = <MinuteKlinePanel sec={sec} period={period} technical={technical} />
+  if (period === 'ts') body = <TimeSharePanel sec={sec} preCloseHint={preCloseHint} levels={decision} />
+  else if (period === '5d') body = <FiveDayPanel sec={sec} daily={data} levels={decision} />
+  else if (isMinutePeriod(period)) body = <MinuteKlinePanel sec={sec} period={period} technical={technical} levels={decision} />
   else if (!data) body = <Message>{props.dataError ? `日线加载失败：${props.dataError}` : '正在加载日线…'}</Message>
   else body = <DailyKlinePanel sec={sec} period={period} data={data} mode={props.mode} technical={technical} fills={props.fills} news={props.news} situations={props.situations}
     tradeFocus={props.tradeFocus} benchmark={compareFrom && benchmark?.from === compareFrom ? benchmark.closes : undefined}
-    onReachLeft={props.onReachLeft} loadingMore={props.loadingMore} onVisibleRange={props.onVisibleRange} onCrosshairDate={props.onCrosshairDate} realtime={props.realtime} levels={levels} />
+    onReachLeft={props.onReachLeft} loadingMore={props.loadingMore} onVisibleRange={props.onVisibleRange} onCrosshairDate={props.onCrosshairDate} realtime={props.realtime} levels={dailyLevels} />
   return (
     <>
       <div className="wtools" data-ux-block="chart-tools">
-        <div className="seg" role="tablist" aria-label="图表周期" title="F5 在分时与 K 线之间切换；↑↓ 切换自选；直接敲代码或拼音打开搜索">
+        <div className="seg" role="tablist" aria-label="图表周期" title="F5 在分时与 K 线之间切换；[ ] 往短 / 往长切周期；↑↓ 或 PageUp / PageDown 切换自选；直接敲代码或拼音打开搜索">
           {PERIODS.filter((p) => periods.includes(p.id)).map((p) => (
             <button key={p.id} type="button" role="tab" aria-selected={p.id === period} className={p.id === period ? 'on' : ''} onClick={() => props.onPeriod(p.id)}>{p.label}</button>
           ))}
@@ -347,6 +381,14 @@ export function ChartPanel(props: {
         {period === '1d' && (sec.kind === 'stock' || sec.kind === 'fund') && (
           <button type="button" className={`wtool-btn ${riskLines && riskEligible ? 'on' : ''}`} aria-pressed={riskLines} disabled={props.mode === 'hfq'}
             title={props.mode === 'hfq' ? '后复权价与真实价位不在同一刻度，切到前复权或不复权后再画风险线' : '在日 K 上画风险地图的入场、止损与两个目标价位'} onClick={toggleRiskLines}>风险线</button>
+        )}
+        {costLv && (
+          <button type="button" className={`wtool-btn ${costOn && decisionEligible ? 'on' : ''}`} aria-pressed={costOn} disabled={!decisionEligible} data-line-toggle="cost"
+            title={decisionEligible ? `模拟盘账户里的持仓成本（成本合计 ÷ 数量，含买入费用）：${costLv.title}` : '后复权价与真实价位不在同一刻度，切到前复权或不复权后再画成本线'} onClick={toggleCost}>成本线</button>
+        )}
+        {alertLv.length > 0 && (
+          <button type="button" className={`wtool-btn ${alertOn && decisionEligible ? 'on' : ''}`} aria-pressed={alertOn} disabled={!decisionEligible} data-line-toggle="alert"
+            title={decisionEligible ? `启用中的价格告警：${alertLv.map((l) => l.title).join('、')}` : '后复权价与真实价位不在同一刻度，切到前复权或不复权后再画告警线'} onClick={toggleAlert}>告警线</button>
         )}
       </div>
       {props.tradeFocus && period === '1d' && (

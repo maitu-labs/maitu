@@ -85,7 +85,8 @@ export function limitWarnings(risk: RiskMap | null | undefined, digits = 2): str
   return out
 }
 
-export type PriceLevel = { price: number; title: string; tone: 'entry' | 'stop' | 'target' }
+/** 风险地图的价位线；v7-W7 起看盘页另画持仓成本（cost）与价格告警（alert），见 decisionModel。 */
+export type PriceLevel = { price: number; title: string; tone: 'entry' | 'stop' | 'target' | 'cost' | 'alert'; edgeText?: string }
 
 /** K 线图上的价位线（入场、止损、两个目标）。 */
 export function riskLevels(risk: RiskMap | null | undefined): PriceLevel[] {

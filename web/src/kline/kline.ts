@@ -24,7 +24,11 @@ export type KlineMarker = {
 }
 
 /** 已按当前复权方式换算好的价格数据，与日期一一对应。 */
-export type KlinePriceLevel = { price: number; title: string; tone: 'entry' | 'stop' | 'target' }
+/**
+ * 水平价位线。tone：风险地图的入场、止损、目标；v7-W7 加模拟盘持仓成本（中性色）与价格告警（琥珀色）。
+ * edgeText：线超出当前价格轴范围时在主图上沿或下沿画的箭头标签（不给则不画，风险线保持原样）。
+ */
+export type KlinePriceLevel = { price: number; title: string; tone: 'entry' | 'stop' | 'target' | 'cost' | 'alert'; edgeText?: string }
 
 export type KlineData = {
   dates: string[]

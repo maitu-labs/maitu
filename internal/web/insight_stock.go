@@ -50,7 +50,8 @@ var stockDiagSections = []string{"估值位置", "财报与分红", "资金与�
 
 const stockTodayInstruction = `把与这只股票今天涨跌“同时发生”的事实并列写出：今天涨跌、所属行业涨跌、与大盘比、盘中异动、近 3 天公告与新闻、主力资金、已收盘日 K 的读盘（K 线｜开头的事实：收在全天振幅什么位置、量能、收破前一日高低、突破摆动点）。
 K 线读盘描述的是最近一根已收盘的日 K（日期见“K 线｜读盘日期”），盘中写的时候要说清是哪一天的 K 线。
-只并列事实，不写“因为”“由于”“导致”“受……影响”“带动”“拖累”等因果说法；不判断利好利空、不说偏多偏空、不预测后市。结论只写一句话。`
+只并列事实，不写“因为”“由于”“导致”“受……影响”“带动”“拖累”等因果说法；不判断利好利空、不说偏多偏空、不预测后市。
+结论只写一句话，直接写今天涨跌和最主要的一条事实（跑赢或跑输所属行业与大盘、盘中异动、公告里最突出的一条）；不要以“以下”“仅作数据呈现”“不构成建议”这类说明开头，需要这类说明时放在最后一条要点的末尾。`
 
 const stockDiagInstruction = `为这只股票写一份结构化诊断。本任务的输出格式以这里为准（覆盖通用输出格式里的“2–4 行”）：
 第一行以“结论：”开头，用一句话概括现状（估值高低、业绩增减、资金与事件），不预测涨跌、不给买卖建议；
@@ -572,6 +573,12 @@ func stockTodayRule(p *facts.Pack) string {
 	}
 	if len(cmp) > 0 {
 		head.WriteString("，" + strings.Join(cmp, "，"))
+	}
+	// v7-W7：首句再带上最主要的一条事件（盘中异动优先，其次近 3 天公告），折叠状态下也能读到；没有就不写。
+	if f, ok := findFact(p, tdUnusual); ok && f.Value > 0 {
+		head.WriteString("，盘中异动 " + facts.Count(f.Value) + " 次" + cite(f))
+	} else if f, ok := findFact(p, tdNotices); ok && f.Value > 0 {
+		head.WriteString("，近 3 天公告 " + facts.Count(f.Value) + " 条" + cite(f))
 	}
 	head.WriteString("。")
 	lines := []string{head.String()}

@@ -2191,10 +2191,58 @@ export const V7_W2_SCENARIOS = [
   {
     id: 'X14', suite: 'v7',
     dims: ['D', 'H'],
-    title: '不用鼠标切股票和周期（美股、加密部分）',
+    title: '不用鼠标切股票和周期（A 股、美股、加密）',
     phase: 'any',
-    pass: '美股页：↑↓ 与 PageUp / PageDown 切左栏、F5 在分钟图与日 K 之间切、[ ] 在周期间前后切；加密页 [ ] 切周期；输入框有焦点时不触发；帮助里列出这些键',
+    pass: 'A 股看盘：PageUp / PageDown 等同 ↑↓ 切左栏、[ ] 在工具栏的周期间前后切；美股页：↑↓ 与 PageUp / PageDown 切左栏、F5 在分钟图与日 K 之间切、[ ] 在周期间前后切；加密页 [ ] 切周期；输入框有焦点时不触发；? 帮助里列出这些键',
     async run(h) {
+      // v7-W7：A 股看盘部分（左栏切到“指数”分类：固定 7 只，自选只有一两只时上一只 / 下一只会回绕到自己）。
+      {
+        const cnTab = '[data-ux-block="chart-tools"] [role=tablist][aria-label="图表周期"] [aria-selected="true"]'
+        await h.goto('#/watch?kind=index&code=000300')
+        await h.find([cnTab], { timeout: 10000 })
+        const indexTab = h.page.locator('[data-ux-block="watchlist"] .mlist-tabs [role=tab]', { hasText: '指数' }).first()
+        if (await indexTab.count().catch(() => 0)) await h.click(indexTab, 'A 股左栏切到“指数”')
+        await h.page.waitForTimeout(600)
+        const tab = async () => (await h.page.locator(cnTab).first().innerText().catch(() => '')).trim()
+        const hash = () => h.page.evaluate(() => location.hash)
+        await w2Blur(h)
+        const h0 = await hash()
+        await h.press('PageDown', 'A 股 PageDown')
+        await h.find([cnTab], { timeout: 10000 })
+        const h1 = await hash()
+        await h.press('PageUp', 'A 股 PageUp')
+        await h.find([cnTab], { timeout: 10000 })
+        const h2 = await hash()
+        await h.press('ArrowDown', 'A 股 ↓')
+        const h3 = await hash()
+        h.record(h1 !== h0 && h2 === h0 && h3 === h1 ? 'pass' : 'fail', 'A 股 PageDown / PageUp 等同 ↓ / ↑', `${h0} →PgDn ${h1} →PgUp ${h2} →↓ ${h3}`)
+        await w2Blur(h)
+        const p0 = await tab()
+        await h.press(']', 'A 股 ]')
+        const p1 = await tab()
+        await h.press('[', 'A 股 [')
+        const p2 = await tab()
+        h.record(p1 !== p0 && p2 === p0 ? 'pass' : 'fail', 'A 股 [ ] 在工具栏周期间前后切', `${p0} →] ${p1} →[ ${p2}`)
+        const search = await h.find(['input[aria-label="搜索并打开证券"]'], { timeout: 2000 })
+        if (search) {
+          await search.focus()
+          const before = await hash(), pBefore = await tab()
+          await h.page.keyboard.press('PageDown')
+          await h.page.keyboard.press(']')
+          await h.page.waitForTimeout(400)
+          h.record((await hash()) === before && (await tab()) === pBefore ? 'pass' : 'fail', 'A 股搜索框有焦点时 PageDown、] 不触发', `${before} ${pBefore} → ${await hash()} ${await tab()}`)
+          await search.fill('')
+          await h.page.keyboard.press('Escape')
+          await w2Blur(h)
+        }
+        await h.page.keyboard.press('?')
+        // 帮助抽屉的快捷键表是懒加载的：等到“这一页的快捷键”出来再读（最多 6 秒）。
+        await h.page.waitForFunction(() => /这一页的快捷键/.test(document.querySelector('dialog[open]')?.textContent ?? ''), null, { timeout: 6000 }).catch(() => {})
+        const text = await h.page.locator('dialog[open]').first().innerText().catch(() => '')
+        h.record(/PageUp/.test(text) && /\[/.test(text) && /\]/.test(text) ? 'pass' : 'fail', '? 帮助里列出 PageUp / PageDown 与 [ ]', text ? text.replace(/\s+/g, ' ').slice(0, 160) : '帮助面板没打开')
+        await h.shot('cn-keys')
+        await h.page.keyboard.press('Escape')
+      }
       const us = await h.apiJSON('/api/us/status')
       const usTab = '[data-ux-block="us-watch"] [role=tablist][aria-label="图表周期"] [aria-selected="true"]'
       if (!us?.installed) h.record('not-observed', '美股页键盘', '美股插件没装')
@@ -2527,6 +2575,70 @@ SCENARIOS.push({
   },
 })
 
+// v7-W7：X11 看盘时想知道离成本和预警位多远（方案 5.2、7.1）。UX_SCENARIOS=X11。只读：不建持仓、不建告警，
+// 用账户里已有的持仓和告警；临时容器里要先手动建好一只“有持仓且有价格告警”的证券（见 PR 说明）。
+// 线画在画布里，DOM 只能核对开关与快捷下单的成本行；线本身、超出价格轴时的边缘箭头、与 K1 悬停标签不重叠靠截图看。
+SCENARIOS.push({
+  id: 'X11', suite: 'v7',
+  dims: ['A', 'D', 'H'],
+  title: '看盘时想知道离成本和预警位多远',
+  phase: 'any',
+  pass: '有持仓且设了价格告警的证券：日 K 和分时上各有一条成本线（标签含成本和相对现价的百分比）和一条告警线；成本远在价格轴之外时 K 线不被压扁、轴边缘有箭头标签；工具栏“成本线”“告警线”能分别关掉；没有持仓、没有告警的证券工具栏里没有这两个开关；快捷下单写“成本 · 浮盈”',
+  async run(h) {
+    const accounts = (await h.apiJSON('/api/sim/accounts'))?.accounts ?? []
+    const alerts = (await h.apiJSON('/api/alerts')) ?? []
+    let pick = null
+    for (const acc of accounts.slice(0, 3)) {
+      const view = await h.apiJSON(`/api/sim/accounts/${acc.id}`)
+      for (const p of view?.state?.positions ?? []) {
+        if (!(p.qty > 0)) continue
+        const kind = p.kind || 'stock'
+        const hasAlert = (Array.isArray(alerts) ? alerts : []).some((a) => a.enabled && a.metric === 'price' && a.kind === kind && a.code === p.code)
+        if (!pick || (hasAlert && !pick.hasAlert)) pick = { kind, code: p.code, hasAlert, account: acc.id }
+      }
+    }
+    if (!pick) { h.record('not-observed', '成本线与告警线', '模拟盘里没有持仓'); return }
+    const toggle = (k) => `[data-ux-block="chart-tools"] [data-line-toggle="${k}"]`
+    const period = '[data-ux-block="chart-tools"] [role=tablist][aria-label="图表周期"]'
+    await h.goto(`#/watch?kind=${pick.kind}&code=${pick.code}`)
+    await h.find([period], { timeout: 10000 })
+    await h.click(h.page.locator(`${period} [role=tab]`, { hasText: '日K' }).first(), '切到日 K')
+    const cost = await h.find([toggle('cost')], { timeout: 8000 })
+    h.record(cost ? 'pass' : 'fail', '有持仓时工具栏有“成本线”开关', `${pick.kind}:${pick.code}`)
+    if (pick.hasAlert) h.record((await h.find([toggle('alert')], { timeout: 3000 })) ? 'pass' : 'fail', '有价格告警时工具栏有“告警线”开关', `${pick.kind}:${pick.code}`)
+    else h.record('not-observed', '告警线', '持仓里没有设了价格告警的证券（临时容器里先建一条）')
+    await h.page.waitForTimeout(1200)
+    await h.shot('x11-daily-lines')
+    if (cost) {
+      const pressed = async () => h.page.locator(toggle('cost')).first().getAttribute('aria-pressed')
+      const before = await pressed()
+      await h.click(h.page.locator(toggle('cost')).first(), '关掉成本线')
+      const after = await pressed()
+      await h.shot('x11-cost-off')
+      await h.click(h.page.locator(toggle('cost')).first(), '再打开成本线')
+      const back = await pressed()
+      h.record(before === 'true' && after === 'false' && back === 'true' ? 'pass' : 'fail', '成本线能关掉、再打开（记在本地）', `${before} → ${after} → ${back}`)
+    }
+    const ts = h.page.locator(`${period} [role=tab]`, { hasText: '分时' }).first()
+    if (await ts.count().catch(() => 0)) {
+      await h.click(ts, '切到分时')
+      await h.page.waitForTimeout(1500)
+      h.record((await h.find([toggle('cost')], { timeout: 3000 })) ? 'pass' : 'fail', '分时上也有成本线开关', '')
+      await h.shot('x11-timeshare-lines')
+    }
+    // 快捷下单的成本行（展开后才有）。
+    const open = h.page.locator('[data-ux-block="quick-order"] .qo-toggle', { hasText: '展开' }).first()
+    if (await open.count().catch(() => 0)) await h.click(open, '展开快捷下单')
+    const line = (await h.page.locator('[data-quick-order="cost"]').first().innerText().catch(() => '')).trim()
+    h.record(/成本 [\d.]+ · 浮[盈亏] [+−]?\d/.test(line) ? 'pass' : 'fail', '快捷下单写“成本 · 浮盈”', line || '没有成本行')
+    // 没有持仓也没有告警的：工具栏里没有这两个开关。
+    await h.goto('#/watch?kind=index&code=000300')
+    await h.find([period], { timeout: 10000 })
+    await h.page.waitForTimeout(800)
+    const extra = await h.page.locator(`${toggle('cost')}, ${toggle('alert')}`).count().catch(() => 0)
+    h.record(extra === 0 ? 'pass' : 'fail', '没有持仓、没有告警的证券没有多余的开关', `开关 ${extra} 个`)
+  },
+})
 // v7-N2：X18 资讯详情；X12 的触发部分、X16 第 7 处（“AI 摘要未开”）。UX_SCENARIOS=X18,X12,X16。
 // X12、X16 由 W3 定义（设告警与规则表、6 处断头路）：这里只在文件末尾把本包的步骤接到它们后面，不改 W3 的行；
 // W3 还没合入时推入同号场景，保证场景号不重复。

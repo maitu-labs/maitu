@@ -329,3 +329,71 @@ export function lastValued(dates: string[], xs?: (number | null)[]): { value: nu
   }
   return { value: null, date: '' }
 }
+
+// ---------- v7-W7：自选排序与推流名额 ----------
+
+/** 左栏排序：默认（自选的顺序）/ 涨幅从高到低 / 跌幅从深到浅。 */
+export type WatchSort = 'default' | 'up' | 'down'
+export const WATCH_SORTS: { key: WatchSort; label: string }[] = [{ key: 'default', label: '默认' }, { key: 'up', label: '涨幅' }, { key: 'down', label: '跌幅' }]
+export const parseWatchSort = (v: string | null | undefined): WatchSort => (v === 'up' || v === 'down' ? v : 'default')
+
+/**
+ * 按今日涨跌排序（稳定）：涨幅从高到低、跌幅从低到高；还没有涨跌的（取价中、不推送、无实时）排在最后，保持原顺序。
+ * 默认排序原样返回同一个数组。
+ */
+export function sortWatchItems<T>(items: readonly T[], pctOf: (item: T) => number | null | undefined, sort: WatchSort): readonly T[] {
+  if (sort === 'default') return items
+  const dir = sort === 'up' ? -1 : 1
+  return items
+    .map((item, i) => ({ item, i, pct: pctOf(item) }))
+    .sort((a, b) => {
+      const ha = a.pct != null && Number.isFinite(a.pct), hb = b.pct != null && Number.isFinite(b.pct)
+      if (ha !== hb) return ha ? -1 : 1
+      if (ha && hb && a.pct !== b.pct) return dir * ((a.pct as number) - (b.pct as number))
+      return a.i - b.i
+    })
+    .map((x) => x.item)
+}
+
+/**
+ * 左栏订阅的上限（v7-W7）：单条推流连接最多 80 只证券（internal/web/stream.go 的 maxEngineQuoteKeys），超了整次被拒。
+ * 列表 60 只 + 焦点 1 只，余下约 19 只留给叠在看盘页上的全局订阅：⌘K 证券组 6 只、设告警弹窗 1 只，以及以后加的全局组件。
+ * 持仓页、选股页是别的路由（路由不保活，不和看盘页叠加）；持仓 5–20 只在它们自己的页面里也在 80 以内。
+ */
+export const LIST_TOPIC_CAP = 60
+
+/** 左栏的推流说明：列表超过上限、或推流名额被占满时写一句，没有就是空串。 */
+export function feedNote(o: { realtime: number; subscribed: number; dropped: number }): string {
+  if (o.dropped > 0) return `推送名额已满，另有 ${o.dropped} 只没有实时价`
+  if (o.realtime > o.subscribed) return `共 ${o.realtime} 只，前 ${o.subscribed} 只推送实时价`
+  return ''
+}
+
+/** 外盘内盘的手数（v7-W7 紧凑写法，右栏窄时不折行）：8,520手、1.23万手、35.6万手、356万手。 */
+export function compactLots(n: number): string {
+  if (n >= 1e4) return `${(n / 1e4).toFixed(n >= 1e6 ? 0 : n >= 1e5 ? 1 : 2)}万手`
+  return `${Math.round(n).toLocaleString('zh-CN')}手`
+}
+
+/**
+ * 前复权收盘（v7-W7，v5 盘中补测 P2-4）：把复权序列按最后一天折算到最新价位，分红除权前后的价格可比。
+ * 52 周最高、最低、区间位置都用这一条（以前位置用复权、最高最低用不复权，茅台除息后写“100% 位置”而最高是 1555）。
+ * 复权序列缺失或长度不一致时退回不复权收盘。
+ */
+export function qfqCloses(close: readonly number[], adjusted: readonly (number | null | undefined)[] | null | undefined): number[] {
+  const n = close.length
+  if (!adjusted || adjusted.length !== n || !n) return [...close]
+  const lastAdj = adjusted[n - 1]
+  if (!(typeof lastAdj === 'number' && lastAdj > 0) || !(close[n - 1] > 0)) return [...close]
+  const k = close[n - 1] / lastAdj
+  return adjusted.map((x, i) => (typeof x === 'number' && x > 0 ? x * k : close[i]))
+}
+
+/** 最近 250 个交易日（约 52 周）的最高、最低（按 qfqCloses 的口径）；没有数据时为 null。 */
+export function range52(closes: readonly number[]): { hi: number; lo: number } | null {
+  const w = closes.slice(-250).filter((x) => x > 0)
+  return w.length ? { hi: Math.max(...w), lo: Math.min(...w) } : null
+}
+
+/** 场内基金代码（沪 50/51/52/56/58，深 15/16/18）：手输 #/watch/stock/510300 时按场内基金打开（v5 盘中补测 P2-7）。 */
+export const isExchangeFundCode = (code: string): boolean => /^(15|16|18|50|51|52|56|58)\d{4}$/.test(code)

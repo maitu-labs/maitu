@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { createStreamHub, type StreamSource, type StreamStatus } from './streamHubCore'
 
 export type { StreamStatus, StreamSubscription, StreamHandler } from './streamHubCore'
+export { STREAM_PRIORITY } from './streamHubCore'
 
 // P9-B1：全站唯一的 SSE 总线。任意页面并发 /api/stream 恒 ≤ 1 条。
 export const streamHub = createStreamHub({
@@ -39,4 +40,10 @@ export const STREAM_STATUS_TEXT: Record<StreamStatus, string> = {
   connected: '实时推流',
   reconnecting: '重连中',
   offline: '降级轮询',
+}
+
+const noDropped: string[] = []
+/** v7-W7：因为超出单连接名额（80 只证券）没有订上的主题；没有时是同一个空数组。 */
+export function useStreamDropped(): string[] {
+  return useSyncExternalStore(streamHub.subscribeBudget, streamHub.getDropped, () => noDropped)
 }

@@ -89,6 +89,33 @@ func TestStockTodayPackAndRule(t *testing.T) {
 	}
 }
 
+// v7-W7：“今天发生了什么”首句直接写涨跌和最主要的一条事实（盘中异动优先，其次公告），不以说明句开头。
+func TestStockTodayRuleHeadlineLeadsWithMainFact(t *testing.T) {
+	in := sampleStockToday()
+	p := stockTodayPack(in)
+	head, _ := insight.Split(stockTodayRule(p))
+	if !strings.HasPrefix(head, "涨跌 −6.03%") || !strings.Contains(head, "盘中异动 2 次[") || strings.Contains(head, "公告") {
+		t.Fatalf("headline with unusual moves = %q", head)
+	}
+	in.Unusual = nil
+	p = stockTodayPack(in)
+	rule := stockTodayRule(p)
+	assertRuleClean(t, "stock_today notices", rule, p)
+	head, _ = insight.Split(rule)
+	if !strings.Contains(head, "近 3 天公告 1 条[") || strings.Contains(head, "异动") {
+		t.Fatalf("headline with a notice = %q", head)
+	}
+	in.Notices = nil
+	p = stockTodayPack(in)
+	head, _ = insight.Split(stockTodayRule(p))
+	if strings.Contains(head, "公告") || strings.Contains(head, "异动") {
+		t.Fatalf("headline without events = %q", head)
+	}
+	if !strings.Contains(stockTodayInstruction, "不要以“以下”“仅作数据呈现”") {
+		t.Fatalf("instruction must keep disclaimers out of the first sentence")
+	}
+}
+
 func TestStockTodayPackFallbacks(t *testing.T) {
 	if p := stockTodayPack(stockTodayInput{Code: "600519"}); !p.Empty || p.Reason == "" {
 		t.Fatalf("no quote should be empty: %+v", p)

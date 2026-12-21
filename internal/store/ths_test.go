@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -116,6 +117,53 @@ func TestAnomalyReplaceAndUpsert(t *testing.T) {
 	hist, err := st.AnomaliesForStock(ctx, "600001", "2026-12-01", 10)
 	if err != nil || len(hist) != 2 || hist[0].Date != day {
 		t.Fatalf("个股：%v %+v", err, hist)
+	}
+}
+
+// v7-W7：全市场当日拉取不带时间、按代码补取的带时间，同一天同一原因只返回带时间的一条；库里两条都还在。
+func TestAnomalySameDayDedupe(t *testing.T) {
+	st := openThsStore(t)
+	ctx := context.Background()
+	day, old := "2026-12-18", "2026-12-17"
+	if err := st.ReplaceAnomaliesOn(ctx, day, "ths-finance", []Anomaly{
+		{Date: day, Code: "002045", Tag: "涨停", Reason: "消费电子 + 机器人"},
+		{Date: day, Code: "600002", Reason: "只有全市场这一条"},
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertAnomalies(ctx, "ths-finance", []Anomaly{
+		{Date: day, Code: "002045", Time: "09:25:15", Tag: "涨停", Reason: "消费电子 + 机器人"},
+		// 过去的日期：标签不同但原文相同，也算同一条。
+		{Date: old, Code: "002045", Reason: "旧原因"},
+		{Date: old, Code: "002045", Time: "10:01:00", Tag: "拉升", Reason: "旧原因"},
+		// 同一天两个不同时刻的异动各自保留。
+		{Date: old, Code: "002045", Time: "13:30:00", Tag: "拉升", Reason: "午后再拉"},
+	}, 2); err != nil {
+		t.Fatal(err)
+	}
+	hist, err := st.AnomaliesForStock(ctx, "002045", "2026-12-01", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range hist {
+		got = append(got, a.Date+" "+a.Time+" "+a.Reason)
+	}
+	want := []string{day + " 09:25:15 消费电子 + 机器人", old + " 13:30:00 午后再拉", old + " 10:01:00 旧原因"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("个股去重：\n got %q\nwant %q", got, want)
+	}
+	on, err := st.AnomaliesOn(ctx, day, nil)
+	if err != nil || len(on) != 2 {
+		t.Fatalf("当日全市场：%v %+v", err, on)
+	}
+	// limit 按去重后的条数截断。
+	if two, err := st.AnomaliesForStock(ctx, "002045", "2026-12-01", 2); err != nil || len(two) != 2 || two[1].Reason != "午后再拉" {
+		t.Fatalf("limit：%v %+v", err, two)
+	}
+	var n int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM cn_anomaly WHERE code='002045'`).Scan(&n); err != nil || n != 5 {
+		t.Fatalf("库里的行不删：%v %d", err, n)
 	}
 }
 

@@ -13,6 +13,8 @@ import { sessionSlots, symmetricSpan, type MinutePoint } from '../pages/watch/li
 import { axisLabels } from '../kline/hoverOverlay'
 import { infoBoxSide, timeShareRows } from '../kline/hoverBar'
 import { HoverInfoBox } from '../kline/HoverInfoBox'
+import { levelEdges } from '../kline/levelEdges'
+import type { KlinePriceLevel } from '../kline/kline'
 
 export type TsDay = { date: string; preClose: number; points: MinutePoint[] }
 
@@ -26,6 +28,13 @@ type Props = {
   avgNote?: string
   /** 成交量单位说明；默认按股换成手。 */
   className?: string
+  /** v7-W7：水平价位线（持仓成本、价格告警）。超出价格区间时在主图边缘画箭头标签，不撑开区间。 */
+  levels?: KlinePriceLevel[]
+  /**
+   * v7-W7：某个分钟槽（结束时刻，Unix 秒）的显示时刻；返回 null 用默认的结束时刻。
+   * 用于“正在走的那一分钟写快照时刻”“开盘前写 09:25 撮合”（见 pages/watch/liveModel 的 liveSlotLabel）。
+   */
+  slotLabel?: (slotEnd: number) => string | null
 }
 
 const TZ = 8 * 3600
@@ -52,7 +61,7 @@ function buildSlots(days: TsDay[]): Slot[] {
 
 const sig = (s: Slot) => (s.p ? `${s.p.price}|${s.p.avg}|${s.p.vol}|${s.prev}` : '')
 
-export default function TimeShareChart({ days, basePreClose, digits, avgNote, className = '' }: Props) {
+export default function TimeShareChart({ days, basePreClose, digits, avgNote, className = '', levels, slotLabel }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const { theme } = useTheme()
   const chartRef = useRef<IChartApi | null>(null)
@@ -68,6 +77,8 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
   const hoverRef = useRef<number | null>(null)
   const multiDayRef = useRef(days.length > 1)
   multiDayRef.current = days.length > 1
+  const slotLabelRef = useRef(slotLabel)
+  slotLabelRef.current = slotLabel
   const [legend, setLegend] = useState<Legend | null>(null)
   // v7 K1：悬停（或触屏长按）时的信息框位置；null 表示没在悬停。均价另在左轴标出。
   const [hover, setHover] = useState<{ side: 'left' | 'right'; leftW: number; rightW: number; compact: boolean } | null>(null)
@@ -77,7 +88,9 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
     if (i < 0) for (let k = slots.length - 1; k >= 0; k--) if (slots[k].p) { i = k; break }
     const s = slots[i]
     if (!s) return null
-    const label = new Date((s.time as number) * 1000).toISOString().slice(days.length > 1 ? 5 : 11, 16).replace('T', ' ')
+    const custom = slotLabelRef.current?.((s.time as number) - TZ)
+    const label = custom ? (days.length > 1 ? `${new Date((s.time as number) * 1000).toISOString().slice(5, 10)} ${custom}` : custom)
+      : new Date((s.time as number) * 1000).toISOString().slice(days.length > 1 ? 5 : 11, 16).replace('T', ' ')
     if (!s.p) return { label }
     const base = baseRef.current
     return { label, price: s.p.price, avg: s.p.avg > 0 ? s.p.avg : undefined, vol: s.p.vol, pct: base > 0 ? (s.p.price / base - 1) * 100 : undefined }
@@ -103,7 +116,14 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       handleScroll: false,
       handleScale: false,
       // 十字线时间标签：分时只写“09:31”，五日写“12-18 09:31”（库默认的“21 12月 '26 09:31”太长，会盖住旁边的刻度）。
-      localization: { locale: 'zh-CN', timeFormatter: (t: unknown) => typeof t === 'number' ? new Date(t * 1000).toISOString().slice(multiDayRef.current ? 5 : 11, 16).replace('T', ' ') : String(t) },
+      // v7-W7：开盘前的竞价点、正在走的那一分钟按 slotLabel 写（不出现还没到的“09:31”“10:04”）。
+      localization: { locale: 'zh-CN', timeFormatter: (t: unknown) => {
+        if (typeof t !== 'number') return String(t)
+        const custom = slotLabelRef.current?.(t - TZ)
+        const iso = new Date(t * 1000).toISOString()
+        if (custom) return multiDayRef.current ? `${iso.slice(5, 10)} ${custom}` : custom
+        return iso.slice(multiDayRef.current ? 5 : 11, 16).replace('T', ' ')
+      } },
     })
     const range = (sign: 'price' | 'pct') => () => {
       const base = baseRef.current
@@ -226,6 +246,27 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       : null
     setLegend(legendRef.current(hoverRef.current))
   }, [days, basePreClose, theme, digits])
+
+  // v7-W7：快照时刻变了（正在走的那一分钟的显示时刻跟着变）时刷新图例。
+  useEffect(() => { setLegend(legendRef.current(hoverRef.current)) }, [slotLabel])
+
+  // 3. v7-W7：持仓成本线、价格告警线（与数据更新分开；图表重建后重画）。超出价格区间的在主图边缘画箭头标签。
+  const levelsKey = JSON.stringify(levels ?? [])
+  useEffect(() => {
+    const series = priceRef.current
+    const list = JSON.parse(levelsKey) as KlinePriceLevel[]
+    if (!series || !list.length) return
+    const color: Record<KlinePriceLevel['tone'], string> = { entry: css('--ink-3'), stop: css('--warn'), target: css('--accent'), cost: css('--ink-2'), alert: css('--warn') }
+    const lines = list.map((l) => series.createPriceLine({ price: l.price, color: color[l.tone], lineWidth: 1, lineStyle: l.tone === 'alert' ? LineStyle.LargeDashed : LineStyle.Dashed, axisLabelVisible: true, title: l.title }))
+    const edges = levelEdges(css('--panel'))
+    series.attachPrimitive(edges)
+    edges.set(list.filter((l) => l.edgeText).map((l) => ({ price: l.price, text: l.edgeText!, color: color[l.tone] })))
+    return () => {
+      if (priceRef.current !== series) return // 图表已重建（换主题），线随旧图表一起没了
+      for (const line of lines) series.removePriceLine(line)
+      series.detachPrimitive(edges)
+    }
+  }, [levelsKey, theme, digits])
 
   const base = basePreClose
   const boxOn = !!hover && legend?.price !== undefined

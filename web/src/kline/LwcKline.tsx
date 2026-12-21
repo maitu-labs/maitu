@@ -17,6 +17,7 @@ import { hoverOverlay, type HoverOverlay } from './hoverOverlay'
 import { axisMarks, dateLabel, hoverBarAt, hoverRows, infoBoxSide, type HoverBar } from './hoverBar'
 import { HoverInfoBox } from './HoverInfoBox'
 import { declutterMarkers } from './markers'
+import { levelEdges } from './levelEdges'
 
 type Legend = { hovered: boolean; last: boolean; bar: HoverBar | null; date: string; closeOnly?: boolean; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
 
@@ -376,18 +377,23 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     }
   }, [data, chartKey, digits])
 
-  // 3. 水平价位线（风险地图）：与数据更新分开，开关或价位变化时只重画这几条线。
+  // 3. 水平价位线（风险地图；v7-W7 加持仓成本与价格告警）：与数据更新分开，开关或价位变化时只重画这几条线。
+  // 价格线不参与价格轴自动缩放（成本离现价很远时不会把 K 线压扁）；超出范围的成本、告警线由 levelEdges 在主图边缘画箭头标签。
   const levelsKey = JSON.stringify(data.priceLevels ?? [])
   useEffect(() => {
     const series = mainRef.current
     const levels = JSON.parse(levelsKey) as NonNullable<KlineData['priceLevels']>
     if (!series || levels.length === 0) return
-    const color = { entry: cssVar('--ink-3'), stop: cssVar('--warn'), target: cssVar('--accent') }
-    const lines = levels.map((l) => series.createPriceLine({ price: l.price, color: color[l.tone], lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: l.title }))
+    const color = { entry: cssVar('--ink-3'), stop: cssVar('--warn'), target: cssVar('--accent'), cost: cssVar('--ink-2'), alert: cssVar('--warn') }
+    const lines = levels.map((l) => series.createPriceLine({ price: l.price, color: color[l.tone], lineWidth: 1, lineStyle: l.tone === 'alert' ? LineStyle.LargeDashed : LineStyle.Dashed, axisLabelVisible: true, title: l.title }))
+    const edges = levelEdges(cssVar('--panel'))
+    series.attachPrimitive(edges)
+    edges.set(levels.filter((l) => l.edgeText).map((l) => ({ price: l.price, text: l.edgeText!, color: color[l.tone] })))
     return () => {
       // 图表已经销毁或重建（换股票、换主题）时价位线随图表一起没了；对已销毁的序列 removePriceLine 会在下一帧抛 “Object is disposed”。
       if (mainRef.current !== series) return
       for (const line of lines) series.removePriceLine(line)
+      series.detachPrimitive(edges)
     }
   }, [chartKey, levelsKey])
 

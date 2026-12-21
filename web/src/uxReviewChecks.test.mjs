@@ -984,6 +984,16 @@ test('v7-W2：场景 X13、X14、X19 已追加，有通过标准、维度与 run
   assert.deepEqual(resolveScenarioIds('x13,X19'), ['X13', 'X19'])
 })
 
+// v7-W7
+test('v7-W7：X14 补了 A 股部分（不新建场景），X11 已追加', () => {
+  const x14 = SCENARIOS.filter((x) => x.id === 'X14')
+  assert.equal(x14.length, 1, 'X14 只有一个')
+  assert.match(x14[0].title, /A 股/)
+  assert.match(x14[0].pass, /PageUp \/ PageDown 等同 ↑↓/)
+  const x11 = SCENARIOS.find((x) => x.id === 'X11')
+  assert.ok(x11 && x11.suite === 'v7' && x11.pass && x11.dims.length && typeof x11.run === 'function', 'X11 不完整')
+})
+
 // v7-W6：方案 7.2 第 2 项“盘中标注”——按实时价估算的金额，同一行或同一卡片里要写“盘中估算”或时间。
 test('盘中标注：data-estimated 的金额所在行或卡片写了“盘中估算”或时间才算标注了', async () => {
   const { evaluateEstimated } = await import('../../tools/ux-review/checks.mjs')
