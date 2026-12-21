@@ -79,7 +79,7 @@ export function OverviewPanel({ data, unit, market, palette }: {
             <span className="mono shrink-0" title={range.lowDate ? `最低价出现在 ${range.lowDate}` : undefined}>
               低 {fmtOvPrice(range.low)}{range.lowDate && <span className="ml-1 text-[var(--ink-3)]">{range.lowDate}</span>}
             </span>
-            <div className="relative h-1.5 min-w-24 flex-1 rounded-full bg-[var(--line-strong)]" role="meter" aria-label="现价在 52 周区间里的位置"
+            <div className="relative h-1.5 min-w-24 flex-1 rounded-full bg-[var(--line-strong)]" role="meter" aria-label="收盘价在 52 周区间里的位置"
               aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(range.pos)}>
               <span className="absolute top-1/2 h-3 w-1 -translate-x-1/2 -translate-y-1/2 rounded-sm bg-[var(--accent)]" style={{ left: `${range.pos}%` }} />
             </div>
@@ -88,9 +88,9 @@ export function OverviewPanel({ data, unit, market, palette }: {
             </span>
           </div>
           <p className="m-0 mt-1 text-base text-[var(--ink-2)]">
-            现价在 52 周区间的 <b className="mono">{range.pos.toFixed(0)}%</b> 处
+            收盘价在 52 周区间的 <b className="mono">{range.pos.toFixed(0)}%</b> 处
             {range.fromHigh != null && range.fromHigh < 0 && <> · 距 52 周高点 <b className={`mono ${tone(range.fromHigh)}`}>{fmtOvPct(range.fromHigh, 1)}</b></>}
-            {range.fromHigh != null && range.fromHigh >= 0 && <> · 正在 52 周高点</>}
+            {range.fromHigh != null && range.fromHigh >= 0 && <> · 收在 52 周高点</>}
           </p>
         </div>
       )}
