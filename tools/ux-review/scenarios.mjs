@@ -1873,6 +1873,9 @@ SCENARIOS.push({
         const b = await read()
         const moved = b.filter((x, i) => a[i] !== undefined && a[i] !== x).length
         h.record(a.length ? (moved > 0 ? 'pass' : 'info') : 'fail', '现价在跳', `有现价 ${a.length} 只；15 秒内变动 ${moved} 只${phaseNote(status)}`)
+        const { evaluateLivePrices, extractLivePrices } = await import('./checks.mjs')
+        const lp = evaluateLivePrices(await h.page.evaluate(extractLivePrices))
+        h.record(lp.mismatches.length || lp.unlabeled ? 'fail' : 'pass', '价格一致（7.2 第 1 项）', `${lp.checked} 个现价元素、${lp.groups} 只证券；不一致 ${lp.mismatches.map((m) => `${m.sec} ${m.min}–${m.max}`).join('、') || '0'}；缺 data-live-sec ${lp.unlabeled}`)
       } else {
         const close = layout.heads.find((t) => /^收盘价（\d{2}-\d{2}）$/.test(t))
         h.record(close && !layout.heads.includes('现价') ? 'pass' : 'fail', '非交易时段是“收盘价（日期）”一列', close || layout.heads.join(' | '))
