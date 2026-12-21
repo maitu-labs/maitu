@@ -762,7 +762,7 @@ export default function ValuationPage() {
                               <td className="nowrap">
                                 {/* v7-W3：名称点进该指数的看盘页；有对应场内 ETF 的多一个链接（映射来自后端）。 */}
                                 <SecName code={x.code} name={x.name} kind="index" layout="stack" className="font-medium text-[var(--ink)]" href={radarIndexHref(x.code) || undefined} />
-                                {(x as RadarRowETF).etf && <div className="text-[11px] text-[var(--ink-3)]" data-ux-block="radar-etf">
+                                {(x as RadarRowETF).etf && <div className="text-[11px] text-[var(--ink-3)]" data-jump="radar-etf">
                                   ETF <SecName code={(x as RadarRowETF).etf!} name={(x as RadarRowETF).etfName} kind="fund" href={quoteHash({ kind: 'fund', code: (x as RadarRowETF).etf! })} />
                                 </div>}
                               </td>

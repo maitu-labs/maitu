@@ -119,7 +119,7 @@ function RuleDistance({ rule, crypto }: { rule: PriceAlert; crypto: Record<strin
   const d = triggerDistance(rule, quote)
   if (!d || !quote) return null
   const tone = d.state === 'near' ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'
-  return <div className="text-xs" data-ux-block="alert-distance">
+  return <div className="text-xs" data-alert-part="distance">
     <span className="mono" data-live-price={`${rule.kind}:${rule.code}`} data-price={quote.price}>{d.current}</span>
     <span className="muted"> · </span><span className={`mono ${tone}`}>{d.distance}</span>
   </div>
@@ -154,7 +154,7 @@ function AlertLogRow({ item }: { item: PriceAlertLog }) {
   </>
   const cls = 'flex flex-wrap items-baseline justify-between gap-2 py-3'
   return href
-    ? <a className={`${cls} -mx-2 rounded-md px-2 text-[var(--ink)] no-underline hover:bg-[var(--bg-subtle)]`} href={hashHref(href)} data-ux-block="alert-log-link" title={item.kind === 'crypto' ? '进加密行情' : '进看盘'}>{body}</a>
+    ? <a className={`${cls} -mx-2 rounded-md px-2 text-[var(--ink)] no-underline hover:bg-[var(--bg-subtle)]`} href={hashHref(href)} data-jump="alert-log" title={item.kind === 'crypto' ? '进加密行情' : '进看盘'}>{body}</a>
     : <div className={cls}>{body}</div>
 }
 
@@ -260,7 +260,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
       {error && <ErrorState error={error} />}
       {watchStatuses.map((status) => <div className="error" role="alert" key={status.topic}>{status.topic}：{status.message}</div>)}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
-        {formTarget && formQuote && <p className="m-0 text-sm" data-ux-block="alert-quote"><span className="mono" data-live-price={`${formTarget.kind}:${formTarget.code}`} data-price={formQuote.price}>{quoteText(formTarget.kind, formQuote)}</span></p>}
+        {formTarget && formQuote && <p className="m-0 text-sm" data-alert-part="quote"><span className="mono" data-live-price={`${formTarget.kind}:${formTarget.code}`} data-price={formQuote.price}>{quoteText(formTarget.kind, formQuote)}</span></p>}
         {!target && <div className="grid gap-3 sm:grid-cols-3">
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
             const next = e.target.value as AlertTarget['kind']
@@ -277,7 +277,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
           <label className="grid gap-1">触发方向<select ref={opSelect} className={inputClass} name="op" defaultValue={editing?.op ?? 'gte'}><option value="gte">上穿或达到</option><option value="lte">下穿或达到</option></select></label>
           <label className="grid gap-1">阈值<input ref={thresholdInput} className={inputClass} name="threshold" type="number" step="any" defaultValue={editing?.threshold} required /></label>
         </div>
-        {metric === 'price' && formTarget && formQuote && <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按现价设阈值" data-ux-block="alert-presets">
+        {metric === 'price' && formTarget && formQuote && <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按现价设阈值" data-alert-part="presets">
           {PRICE_PRESETS.map((pct) => <button key={pct} type="button" className="btn h-7 px-2.5 text-xs mono" title={`阈值设为现价 ${presetLabel(pct)}，方向${pct > 0 ? '上穿或达到' : '下穿或达到'}`} onClick={() => applyPreset(pct)}>{presetLabel(pct)}</button>)}
         </div>}
         <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
