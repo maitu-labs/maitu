@@ -1827,6 +1827,146 @@ export function resolveScenarioIds(spec) {
   return out
 }
 
+// v7-W3：X12 的“设告警与规则表”部分、X16 里 W3 负责的 6 处断头路（方案 5.4、7.1、8.3）。UX_SCENARIOS=X12,X16。
+// 触发后的站内提示、系统通知（X12 后半）和 X16 的“AI 摘要未开”徽章、加密多周期共振分别属于 N2、W2，不在这里测。
+// 默认只读：设告警只填不存；UX_ALLOW_WRITE=1（临时评审容器）时才保存，并核对“从点设告警到保存不超过 3 次点击”。
+
+/** 打开消息中心的“告警”标签并切到某一段（规则 / 触发记录）；返回告警标签的 locator，没有时返回 null。 */
+async function w3AlertsSection(h, section) {
+  const tabRoot = '[data-ux-block="alerts-tab"]'
+  if (!(await h.page.locator(tabRoot).first().isVisible().catch(() => false))) {
+    const mc = await h.find(V5.messageCenter, { timeout: 3000 })
+    if (!mc) return null
+    await h.click(mc, '打开消息中心')
+    const tab = await h.find(['[data-ux-block="message-center"] button:has-text("告警")', '[role=tab]:has-text("告警")'], { timeout: 3000 })
+    if (!tab) return null
+    await h.click(tab, '切到“告警”标签')
+  }
+  const seg = await h.find([`${tabRoot} .seg button:has-text("${section}")`], { timeout: 3000 })
+  if (seg) await h.click(seg, `切到“${section}”`)
+  await h.page.waitForTimeout(2500) // 规则表的现价 30 秒批量取一次，第一次在打开时
+  return h.page.locator(tabRoot).first()
+}
+
+SCENARIOS.push({
+  id: 'X12', suite: 'v7',
+  dims: ['A', 'B', 'C'],
+  title: '盘中给一只股票设止损告警（设告警弹窗与规则表）',
+  phase: 'any',
+  pass: '看盘页点“设告警”：弹窗顶部有现价；一排 +3% +5% −3% −5% −8%，点 −5% 后阈值（现价 × 0.95，按价格精度）和方向“下穿”自动填好；从点“设告警”到保存不超过 3 次点击、不用打字。规则表写“名称 代码”和“现价 · 距触发 x%”；触发记录每行是链接',
+  async run(h) {
+    const watch = await h.apiJSON('/api/stocks/watch')
+    const first = (Array.isArray(watch) ? watch : []).find((w) => w.kind === 'stock' && /^\d{6}$/.test(w.code))
+    const code = first?.code ?? '600519'
+    await h.goto(`#/watch/stock/${code}`)
+    const btn = await h.find(['main button:has-text("设告警")'], { timeout: 8000 })
+    if (!btn) { h.record('fail', '看盘页有“设告警”', '没找到按钮'); return }
+    const start = h.clicks
+    await h.click(btn, '点“设告警”')
+    const quote = await h.find(['dialog[open] [data-alert-part="quote"]'], { timeout: 10000 })
+    h.record(quote ? 'pass' : 'fail', '弹窗顶部有现价', quote ? await quote.innerText() : '没有（取不到现价时这一行不显示）')
+    const presets = h.page.locator('dialog[open] [data-alert-part="presets"] button')
+    const labels = (await presets.allInnerTexts().catch(() => [])).map((t) => t.trim())
+    h.record(labels.join(' ') === '+3% +5% −3% −5% −8%' ? 'pass' : 'fail', '一排 5 个预设', labels.join(' ') || '没有')
+    const minus5 = presets.filter({ hasText: '−5%' }).first()
+    if (await minus5.isVisible().catch(() => false)) {
+      await h.click(minus5, '点 −5%')
+      const v = await h.page.evaluate(() => {
+        const d = document.querySelector('dialog[open]')
+        return { threshold: d?.querySelector('input[name=threshold]')?.value ?? '', op: d?.querySelector('select[name=op]')?.value ?? '', price: Number(d?.querySelector('[data-live-price]')?.getAttribute('data-live-price')) }
+      })
+      const expect = v.price > 0 ? +(v.price * 0.95).toFixed(2) : NaN
+      h.record(v.op === 'lte' && Math.abs(Number(v.threshold) - expect) < 0.006 ? 'pass' : 'fail', '−5% 填好阈值和方向', `阈值 ${v.threshold}（现价 ${v.price} × 0.95 = ${expect}），方向 ${v.op === 'lte' ? '下穿' : v.op}`)
+    }
+    await h.shot('alert-dialog')
+    if (h.allowWrite) {
+      const save = await h.find(['dialog[open] button[type=submit]'])
+      if (save) await h.click(save, '保存告警')
+      const used = h.clicks - start
+      h.record(used <= 3 ? 'pass' : 'fail', '从点“设告警”到保存不超过 3 次点击', `${used} 次`)
+    } else {
+      h.note('只读模式：未保存（UX_ALLOW_WRITE=1 时在临时实例上保存并核对点击次数）')
+      await h.page.keyboard.press('Escape')
+    }
+    const rules = await w3AlertsSection(h, '规则')
+    if (!rules) { h.record('not-live', '消息中心的告警标签'); return }
+    const rows = await rules.evaluate((root) => [...root.querySelectorAll('li')].map((li) => ({
+      name: (li.querySelector('a[data-sec], [data-sec], a')?.innerText ?? '').replace(/\s+/g, ' ').trim(),
+      distance: li.querySelector('[data-alert-part="distance"]')?.innerText.replace(/\s+/g, ' ').trim() ?? '',
+    })))
+    if (rows.length === 0) h.record('not-observed', '规则表', '还没有告警规则')
+    else {
+      const codeFirst = rows.filter((r) => /^\d{6}\b/.test(r.name))
+      h.record(codeFirst.length === 0 ? 'pass' : 'fail', '规则表名称在前（7.2 第 4 项）', codeFirst.length ? `代码在前：${codeFirst.map((r) => r.name).join('、')}` : rows.map((r) => r.name).join('、'))
+      const withDistance = rows.filter((r) => /^(现价|收盘|午休) [\d,.]+ · (距触发|已越过阈值)/.test(r.distance))
+      h.record(withDistance.length ? 'pass' : 'info', '价格规则有“现价 · 距触发”', withDistance.map((r) => `${r.name}：${r.distance}`).join('；') || '没有价格类规则或取不到现价')
+    }
+    await h.shot('alert-rules')
+    const logs = await w3AlertsSection(h, '触发记录')
+    const logStats = logs ? await logs.evaluate((root) => ({ rows: root.querySelectorAll('li').length, links: root.querySelectorAll('li > a[href^="#/"]').length })) : { rows: 0, links: 0 }
+    h.record(logStats.rows === 0 ? 'not-observed' : logStats.links === logStats.rows ? 'pass' : 'fail', '触发记录每行是链接', `${logStats.links}/${logStats.rows} 行`)
+    await h.page.keyboard.press('Escape')
+  },
+})
+
+SCENARIOS.push({
+  id: 'X16', suite: 'v7',
+  dims: ['A', 'B'],
+  title: '抽查断头路（W3 的 6 处）',
+  phase: 'any',
+  pass: '日历表里的证券 → 看盘；估值雷达的指数 → 该指数看盘（气泡同样可点）；看盘页行业标签 → 云图并定位这只股票；信号表现里一条策略 → 编辑页；一个选股方案 → 选股页且选中；告警触发记录 → 看盘。每处都是 a[href]（7.2 第 5 项）',
+  async run(h) {
+    const hop = async (label, link, expect) => {
+      if (!link) { h.record('not-observed', label, '页面上没有可点的条目（数据为空）'); return null }
+      const tag = await link.evaluate((el) => (el.tagName.toLowerCase() === 'a' && el.getAttribute('href') ? 'a[href]' : el.tagName.toLowerCase()))
+      await h.click(link, label)
+      const landed = await h.page.evaluate(() => location.hash)
+      const ok = tag === 'a[href]' && expect(landed)
+      h.record(ok ? 'pass' : 'fail', label, `${tag} → ${landed}`)
+      return landed
+    }
+    // 1. 日历：先看“自选 + 持仓”（今天以后，空时是近 14 天已发生），没有再看全市场。
+    await h.goto('#/news?tab=calendar')
+    let cal = await h.find(['[data-ux-block="calendar-events"] a[data-sec]'], { timeout: 8000 })
+    if (!cal) {
+      const market = await h.find(['[data-calendar-range] button:has-text("全市场")'], { timeout: 3000 })
+      if (market) { await h.click(market, '日历切到全市场'); cal = await h.find(['[data-ux-block="calendar-events"] a[data-sec]'], { timeout: 8000 }) }
+    }
+    await h.shot('calendar')
+    await hop('日历表里的证券 → 看盘', cal, (x) => x.startsWith('#/watch'))
+    // 2. 估值雷达：表里的指数名称；气泡点击另外截图人工确认（canvas 上的点不好定位）。
+    await h.goto('#/research/valuation')
+    const radar = await h.find(['[data-ux-block="valuation-radar"] tbody a[data-sec]'], { timeout: 15000, scroll: true })
+    const etf = await h.page.locator('[data-ux-block="valuation-radar"] [data-jump="radar-etf"] a[href]').count().catch(() => 0)
+    h.record(etf > 0 ? 'pass' : 'info', '有对应 ETF 的指数多一个链接', `${etf} 个`)
+    if (radar) await h.shot('valuation-radar', { locator: h.page.locator('[data-ux-block="valuation-radar"]').first() })
+    await hop('估值雷达的指数 → 该指数看盘', radar, (x) => x.startsWith('#/watch') && x.includes('index'))
+    // 3. 看盘页行业标签
+    const watch = await h.apiJSON('/api/stocks/watch')
+    const stock = (Array.isArray(watch) ? watch : []).find((w) => w.kind === 'stock')?.code ?? '600519'
+    await h.goto(`#/watch/stock/${stock}`)
+    await hop('看盘页行业标签 → 云图并定位该股', await h.find(['a[data-jump="board-tag"]'], { timeout: 10000 }), (x) => x.startsWith('#/cloud') && x.includes(`code=${stock}`))
+    await h.page.waitForTimeout(2500)
+    await h.shot('cloud-located')
+    // 4、5. 信号表现：一条我的策略、一个选股方案
+    await h.goto('#/strategy/signals')
+    await h.shot('signals', { fullPage: true })
+    await hop('信号表现里一条策略 → 编辑页', await h.find(['tr[data-row^="strategy"] a[data-jump="signal-row"]', '[data-ux-block="signal-table"] tr:has(a[href*="strategy/edit"]) a[data-jump="signal-row"]'], { timeout: 10000 }), (x) => x.startsWith('#/strategy/edit'))
+    await h.goto('#/strategy/signals')
+    const preset = await h.find(['[data-ux-block="signal-table"] a[data-jump="signal-row"][href="#/screener"]'], { timeout: 10000 })
+    const landed = await hop('一个选股方案 → 选股页', preset, (x) => x.startsWith('#/screener'))
+    if (landed) {
+      const on = await h.find(['[data-ux-block="preset"][data-on]'], { timeout: 8000 })
+      h.record(on ? 'pass' : 'fail', '选股页选中了该方案', on ? await on.getAttribute('data-preset') : '没有选中的方案')
+      await h.shot('screener-preset')
+    }
+    // 6. 告警触发记录
+    await h.goto('#/today')
+    const logs = await w3AlertsSection(h, '触发记录')
+    await hop('告警触发记录 → 看盘', logs ? await h.find(['[data-ux-block="alerts-tab"] a[data-jump="alert-log"]'], { timeout: 3000 }) : null, (x) => x.startsWith('#/watch') || x.startsWith('#/markets/crypto'))
+  },
+})
+
 // v7-W1：今日、云图、数据健康的盘中口径（v7 方案 7.1 节 X7、X8）。UX_SCENARIOS=X7,X8。只读，不写库；盘中才有的行为在非交易时段记“观测”，
 // 交给注入时钟的 Go 测试（insight_today_session_test.go、home_myday_open_test.go）和前端单测。
 const W1_STRIP = '[data-ux-block="market-strip"]'
@@ -2386,3 +2526,149 @@ SCENARIOS.push({
     }
   },
 })
+
+// v7-N2：X18 资讯详情；X12 的触发部分、X16 第 7 处（“AI 摘要未开”）。UX_SCENARIOS=X18,X12,X16。
+// X12、X16 由 W3 定义（设告警与规则表、6 处断头路）：这里只在文件末尾把本包的步骤接到它们后面，不改 W3 的行；
+// W3 还没合入时推入同号场景，保证场景号不重复。
+// 都是只读：X12 的触发不建告警，在页面真实的推流连接上构造一条 alert_triggered 事件（只在本页里派发，不经服务端），
+// 系统通知用记录器（包装 window.Notification）断言，页面“在后台”用改写 visibilityState 模拟；系统通知开关是本机浏览器的设置。
+const N2_RECORDER = () => {
+  const RealES = window.EventSource
+  window.__uxES = []
+  window.EventSource = class extends RealES { constructor(...a) { super(...a); window.__uxES.push(this) } }
+  window.__uxNotes = []
+  window.__uxNoteObjs = []
+  if (window.Notification && window.Notification.permission === 'granted') {
+    const RealN = window.Notification
+    window.Notification = class extends RealN {
+      constructor(title, opts) { super(title, opts); window.__uxNotes.push({ title, body: opts?.body, tag: opts?.tag }); window.__uxNoteObjs.push(this) }
+    }
+  } else {
+    // Playwright 默认的 headless shell 不支持网页通知权限（授权后仍是 denied）：换成只记录调用的替身，
+    // 断言的是“页面在该弹系统通知时用什么标题调用了 Notification、点击后去哪里”，与浏览器能不能真弹无关。
+    window.Notification = class {
+      static permission = 'granted'
+      static requestPermission() { return Promise.resolve('granted') }
+      constructor(title, opts) { this.onclick = null; window.__uxNotes.push({ title, body: opts?.body, tag: opts?.tag, recorder: true }); window.__uxNoteObjs.push(this) }
+      close() {}
+    }
+  }
+  window.__uxHidden = false
+  const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState')
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (window.__uxHidden ? 'hidden' : desc.get.call(document)) })
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__uxHidden })
+  window.__uxSetHidden = (v) => { window.__uxHidden = v; document.dispatchEvent(new Event('visibilitychange')) }
+  window.__uxEmit = (type, topic, data) => {
+    let n = 0
+    for (const es of window.__uxES) { if (es.readyState === 2) continue; es.dispatchEvent(new MessageEvent(type, { data: JSON.stringify({ topic, data }) })); n++ }
+    return n
+  }
+}
+
+/** 资讯详情：选一条带关联证券的资讯，返回详情里的几项读数；没有这样的资讯返回 null。 */
+async function n2OpenDetail(h) {
+  await h.goto('#/news?category=mine')
+  let row = await h.find(['.news-list-body .news-row:has(.news-row-meta a) .news-row-main'], { timeout: 8000 })
+  if (!row) { await h.goto('#/news?category=all'); row = await h.find(['.news-list-body .news-row:has(.news-row-meta a) .news-row-main'], { timeout: 8000 }) }
+  if (!row) return null
+  await h.click(row, '选一条带关联证券的资讯')
+  await h.page.waitForTimeout(1500)
+  return h.page.evaluate(() => {
+    const root = document.querySelector('[data-ux-block="news-detail"]')
+    const watch = root?.querySelector('[data-jump="news-watch"]')?.getBoundingClientRect()
+    const tag = root?.querySelector('[data-jump="ai-settings"]')
+    return {
+      box: !!root?.querySelector('[data-ux-block="ai-insight"]'), ruleText: /规则摘要/.test(root?.innerText ?? ''),
+      watchBottom: watch ? Math.round(watch.bottom) : null, vh: innerHeight, tag: tag ? { text: tag.textContent, href: tag.getAttribute('href'), link: tag.tagName === 'A' } : null,
+      live: [...(root?.querySelectorAll('[data-live-price]') ?? [])].map((el) => `${el.getAttribute('data-live-sec')}=${el.getAttribute('data-live-price')}`),
+    }
+  })
+}
+
+SCENARIOS.push({
+  id: 'X18', suite: 'v7',
+  dims: ['A', 'B', 'D'],
+  title: '通知不说废话、资讯详情去看盘在首屏',
+  phase: 'any',
+  pass: '没开 AI 摘要时详情里没有“规则摘要”框；1440×900 下“去看盘页”在首屏内；“AI 摘要未开”是链接；只有 1 条被合并时显示那一条（N1 已做，单测覆盖）；角标来源统计表在 N2 的 PR 里',
+  async run(h) {
+    const ai = await h.apiJSON('/api/news/ai')
+    const aiOn = !!ai?.enabled
+    const d = await n2OpenDetail(h)
+    if (!d) { h.record('not-observed', '带关联证券的资讯', '列表里没有带关联证券的资讯'); return }
+    if (aiOn) h.record('info', '没开 AI 摘要时没有“规则摘要”框', '这台实例开着资讯 AI 摘要，详情里是 AI 摘要；无摘要框的情形由单测覆盖')
+    else h.record(!d.box && !d.ruleText ? 'pass' : 'fail', '没开 AI 摘要时没有“规则摘要”框', d.box ? '还有摘要框' : '没有')
+    h.record(d.watchBottom != null && d.watchBottom <= d.vh ? 'pass' : 'fail', '“去看盘页”在首屏内', d.watchBottom == null ? '没有“去看盘页”' : `按钮下沿 ${d.watchBottom}px / 视口 ${d.vh}px（${h.viewport.width}×${h.viewport.height}）`)
+    if (!aiOn) h.record(d.tag?.link && d.tag.href ? 'pass' : 'fail', '“AI 摘要未开”是链接', d.tag ? `${d.tag.text} → ${d.tag.href}` : '没有标签')
+    h.record(d.live.length ? 'pass' : 'info', '当前这条的关联证券是实时价', d.live.join('、') || '没有实时价（非交易时段或推流未连上时显示 30 秒报价）')
+    await h.shot('x18-detail')
+  },
+})
+
+/** X16 第 7 处：资讯详情的“AI 摘要未开”点了到设置里“资讯 AI 摘要与打标”那一行。 */
+async function n2AISettingsJump(h) {
+  const ai = await h.apiJSON('/api/news/ai')
+  if (ai?.enabled) { h.record('info', '“AI 摘要未开”→ 设置（X16 第 7 处）', '这台实例开着资讯 AI 摘要，没有这个标签'); return }
+  const d = await n2OpenDetail(h)
+  if (!d?.tag) { h.record(d ? 'fail' : 'not-observed', '“AI 摘要未开”→ 设置（X16 第 7 处）', d ? '详情里没有标签' : '列表里没有带关联证券的资讯'); return }
+  const tag = await h.find(['[data-ux-block="news-detail"] [data-jump="ai-settings"]'])
+  await h.click(tag, `点“${d.tag.text}”`)
+  await h.settle()
+  const landed = await h.page.evaluate(() => {
+    const r = document.querySelector('.setting-row[data-setting-key="news.llmTags"]')?.getBoundingClientRect()
+    return { hash: location.hash, inView: !!r && r.top >= 0 && r.bottom <= innerHeight }
+  })
+  h.record(/settings/.test(landed.hash) && landed.inView ? 'pass' : 'fail', '“AI 摘要未开”→ 设置那一项（X16 第 7 处）', `${d.tag.text} → ${landed.hash}；那一行${landed.inView ? '在' : '不在'}视口内`)
+  await h.shot('x16-7-ai-settings')
+}
+
+/** X12 的触发部分：构造一次告警触发，提示带“去看盘”、点了进看盘；后台时弹系统通知“告警 ·”、点了进看盘。 */
+async function n2AlertTrigger(h) {
+  const origin = new URL(h.page.url()).origin
+  await h.page.context().grantPermissions(['notifications'], { origin })
+  await h.page.addInitScript(N2_RECORDER)
+  await h.page.addInitScript(() => { try { localStorage.setItem('mt-news-prefs', JSON.stringify({ autoRefresh: true, systemNotify: true, systemForeground: false })) } catch { /* 无存储 */ } })
+  await h.goto('#/today')
+  await h.page.reload({ waitUntil: 'domcontentloaded' })
+  await h.settle()
+  const code = h.code
+  const entry = (id) => ({ id, alertId: id, kind: 'stock', code, name: '', metric: 'price', value: 1, message: `${code} ，价格（评审构造的一次触发）`, triggeredAt: Date.now() })
+  const sent = await h.page.evaluate((e) => window.__uxEmit('alert_triggered', 'alerts', e), entry(9_000_001))
+  if (!sent) { h.record('not-observed', '告警触发（构造）', '页面没有连上推流'); return }
+  const btn = await h.find(['.mt-toast-stack button:has-text("去看盘")'], { timeout: 5000 })
+  h.record(btn ? 'pass' : 'fail', '触发提示带“去看盘”', btn ? (await h.page.locator('.mt-toast-stack').first().innerText()).replace(/\s+/g, ' ') : '提示里没有按钮')
+  await h.shot('x12-trigger-toast')
+  if (btn) {
+    await h.click(btn, '点“去看盘”')
+    await h.settle()
+    const hash = await h.page.evaluate(() => location.hash)
+    h.record(hash.includes(code) && /watch/.test(hash) ? 'pass' : 'fail', '触发提示点了进看盘页', hash)
+  }
+  await h.goto('#/today')
+  await h.page.evaluate(() => window.__uxSetHidden(true))
+  await h.page.waitForTimeout(800)
+  await h.page.evaluate((e) => window.__uxEmit('alert_triggered', 'alerts', e), entry(9_000_002))
+  await h.page.waitForTimeout(2500)
+  const note = await h.page.evaluate(() => window.__uxNotes.find((n) => n.title.startsWith('告警')) ?? null)
+  h.record(note ? 'pass' : 'fail', '页面在后台时弹系统通知，标题以“告警 ·”开头', note ? `${note.title} / ${note.tag}${note.recorder ? '（浏览器不支持通知权限，用记录器替身断言）' : ''}` : '没有调用 Notification')
+  if (note) {
+    await h.page.evaluate(() => { const i = window.__uxNotes.findIndex((n) => n.title.startsWith('告警')); window.__uxNoteObjs[i]?.onclick?.() })
+    await h.page.evaluate(() => window.__uxSetHidden(false))
+    await h.settle()
+    const hash = await h.page.evaluate(() => location.hash)
+    h.record(hash.includes(code) && /watch/.test(hash) ? 'pass' : 'fail', '点系统通知进看盘页', hash)
+    await h.shot('x12-trigger-system-notice')
+  } else await h.page.evaluate(() => window.__uxSetHidden(false))
+}
+
+/** 把本包的步骤接到已有场景后面（W3 定义的 X12、X16）；没有时推入同号场景。 */
+function n2Extend(id, extra, { title, pass, dims }) {
+  const s = SCENARIOS.find((x) => x.id === id)
+  if (!s) { SCENARIOS.push({ id, suite: 'v7', dims, title, phase: 'any', pass, run: extra }); return }
+  const base = s.run
+  s.run = async (h) => { await base(h); await extra(h) }
+  s.pass = `${s.pass}；${pass}`
+  for (const d of dims) if (!s.dims.includes(d)) s.dims.push(d)
+}
+n2Extend('X12', n2AlertTrigger, { title: '告警触发可点进看盘（X12 的触发部分）', dims: ['A', 'D', 'G'], pass: '触发部分（N2）：触发提示带“去看盘”，点了进看盘页；系统通知开着、页面在后台时弹“告警 ·”系统通知，点了进看盘页' })
+n2Extend('X16', n2AISettingsJump, { title: '抽查断头路（N2 的第 7 处）', dims: ['A', 'D'], pass: '第 7 处（N2）：资讯详情“AI 摘要未开”→ 设置里那一项' })

@@ -103,6 +103,46 @@ test('a failed system notice turns the switch off and explains why', async () =>
   const { SHOW_FAILED_HELP } = await import('./systemNotify.ts')
   assert.match(SHOW_FAILED_HELP, /不支持网页直接发系统通知.*已关掉/)
   const { readFileSync } = await import('node:fs')
+  // v7 N2 起在资讯与告警共用的 useSystemNotifier 里。
+  const hook = readFileSync(new URL('./hooks/useSystemNotifier.ts', import.meta.url), 'utf8')
+  assert.match(hook, /if \(!ok\) \{\s+setPrefs\(\{ systemNotify: false \}\)\s+feedback\.warn\(SHOW_FAILED_HELP/)
+})
+
+// ---- v7 N2：资讯与告警共用一个系统通知闸门 ----
+
+test('the system-notify gate is one per tab: several users share one leader election, released by refcount', async () => {
+  const { acquireSystemNotifyGate, isSystemNotifyLeader } = await import('./systemNotify.ts')
+  const tick = () => new Promise(resolve => setTimeout(resolve, 30))
+  const a = acquireSystemNotifyGate()
+  const b = acquireSystemNotifyGate()
+  await tick()
+  assert.equal(isSystemNotifyLeader(), true, '只有一个标签页时它就是主标签页')
+  a()
+  a() // 重复释放不多减
+  await tick()
+  assert.equal(isSystemNotifyLeader(), true, '还有一处在用：继续当主')
+  b()
+  await tick()
+  assert.equal(isSystemNotifyLeader(), false, '都不用了：退出竞选')
+})
+
+test('alert notices: title names the security, tag dedupes the trigger record', async () => {
+  const { alertNoticeContent } = await import('./systemNotify.ts')
+  const c = alertNoticeContent({ id: 42, code: '600519', name: '贵州茅台', message: '600519 贵州茅台，价格 1500.00 ≤ 1505（下穿或达到）' })
+  assert.equal(c.title, '告警 · 贵州茅台 600519')
+  assert.equal(c.tag, 'mt-alert-42', '同一条触发记录多标签页、重连补拉都只留一条')
+  assert.match(c.body, /价格 1500\.00/)
+  assert.equal(alertNoticeContent({ id: 1, code: 'BTCUSDT', name: 'BTCUSDT', message: 'x' }).title, '告警 · BTCUSDT')
+  assert.equal(alertNoticeContent({ id: 1, code: '600519', message: 'y'.repeat(300) }).body.length, 180)
+})
+
+test('news and alerts both go through useSystemNotifier; a news notice opens the same place as the in-page bar', async () => {
+  const { readFileSync } = await import('node:fs')
   const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
-  assert.match(center, /if \(ok\) return\s+setPrefs\(\{ systemNotify: false \}\)\s+feedback\.warn\(SHOW_FAILED_HELP/)
+  const alerts = readFileSync(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
+  assert.match(center, /const sys = useSystemNotifier\(\)/)
+  assert.match(alerts, /const sys = useSystemNotifier\(\)/)
+  assert.doesNotMatch(center, /startLeaderElection|trackVisibleLock/, '选主只在闸门单例里做，一个标签页只竞选一次')
+  // Fable 评审 6：系统通知的点击去处与站内一行一致（有关联证券去看盘页，否则资讯详情）。
+  assert.match(center, /const target = notifyTarget\(item\)/)
 })

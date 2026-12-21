@@ -147,6 +147,11 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
 
   return (
     <>
+      {/* v7 N2：盘中最常调的“网页弹出与系统通知”放最上面（阈值、不限频、自动刷新、系统通知）；低频的机器人推送放在它下面。 */}
+      <SettingGroup title={<span className="inline-flex items-center gap-1">网页弹出与系统通知<HelpTip helpKey="notify-settings" label="网页弹出与系统通知" /></span>} id="news-notify">
+        <NotifySettings config={config} onConfig={(c) => { onConfig(c); onAudit() }} />
+      </SettingGroup>
+
       {/* v5 W10（D2c）：分组标题下不写说明；没有机器人时给一个直达“添加机器人”的按钮，不用滚到页底找。 */}
       <SettingGroup title="收盘后自动推送"
         actions={enabledChannels
@@ -164,10 +169,6 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
         {auto('dailyBriefModel', { disabled: !state.dailyBrief, badge: state.dailyBrief ? undefined : '先打开上一项' })}
         {auto('weekly')}
         {auto('opsAlerts')}
-      </SettingGroup>
-
-      <SettingGroup title={<span className="inline-flex items-center gap-1">资讯弹出<HelpTip helpKey="notify-settings" label="资讯弹出" /></span>} id="news-notify">
-        <NotifySettings config={config} onConfig={(c) => { onConfig(c); onAudit() }} />
       </SettingGroup>
 
       <SettingGroup title="资讯推送到机器人">

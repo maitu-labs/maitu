@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   CORE_BUILTIN_KEYS, backtestEmptyText, backtestSpan, checkText, filterCounts, filterItems, isTemplateBuiltin, liveText, pctText,
-  sortItems, splitFolded, tradeProfile, summaryBody, staleSummaryText, showStatNow, STAT_NOW_AFTER_MS } from './libraryModel.ts'
+  sortItems, splitFolded, tradeProfile, summaryBody, staleSummaryText, showStatNow, STAT_NOW_AFTER_MS, pendingCheckText } from './libraryModel.ts'
 
 const bt = (patch = {}) => ({
   available: true, from: '2014-01-02', to: '2026-12-18', cagr: 0.05, benchCagr: 0.04, oosCagr: 0.03, oosBenchCagr: 0.02, maxDD: -0.2, trades: 12, turnover: 1.24, ...patch,
@@ -106,4 +106,12 @@ test('v7-W5：排队时写说明；旧摘要写“数据截至 mm-dd · 正在�
   assert.equal(showStatNow({ pending: true }, STAT_NOW_AFTER_MS, false), true)
   assert.equal(showStatNow({ pending: true }, 0, true), true, '轮询停了也给')
   assert.equal(showStatNow({ pending: false }, STAT_NOW_AFTER_MS * 2, true), false)
+})
+
+test('v7-W5b：多因子等体检结果时写“体检计算中，约几分钟”，不写“未体检”', () => {
+  assert.equal(pendingCheckText({ kind: 'multifactor', pending: true, check: null }), '体检计算中，约几分钟')
+  assert.equal(pendingCheckText({ kind: 'multifactor', pending: true, check: { status: 'none' } }), '体检计算中，约几分钟')
+  assert.equal(pendingCheckText({ kind: 'multifactor', pending: true, check: { status: 'pass' } }), '', '有旧结论就照常显示')
+  assert.equal(pendingCheckText({ kind: 'multifactor', pending: false, check: null }), '', '不在排队时照常写未体检')
+  assert.equal(pendingCheckText({ kind: 'rule', pending: true, check: null }), '', '规则策略体检一两秒就算完')
 })

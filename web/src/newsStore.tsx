@@ -5,6 +5,7 @@ import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { defaultNewsNotify, readNewsNotify, RESTORE_WINDOW_MS, type NewsNotifyConfig } from './notifyRules'
 import { readStorage, writeStorage } from './safeStorage'
 import { BELL_SEEN_KEY, bootstrapItem, bootstrapSince } from './api/bootstrap'
+import { NEWS_CATEGORY_KEY, storedNewsCategory } from './pages/news/newsPageModel'
 
 /**
  * V11 全局资讯状态（方案第 9 节）：
@@ -55,7 +56,10 @@ const NewsContext = createContext<NewsState | null>(null)
 let latestCounts: NewsCounts | null = null
 
 /** 资讯页地址里没写分类时默认打开的分类。 */
-export function newsDefaultCategory(): 'mine' | 'all' {
+export function newsDefaultCategory(): string {
+  // v7 N2：记住了上次停留的分类就预取那个分类（与资讯页同一规则，见 newsPageModel.withRememberedCategory）。
+  const remembered = storedNewsCategory(readStorage(NEWS_CATEGORY_KEY))
+  if (remembered) return remembered
   return (latestCounts?.mine.total ?? 0) > 0 ? 'mine' : 'all'
 }
 

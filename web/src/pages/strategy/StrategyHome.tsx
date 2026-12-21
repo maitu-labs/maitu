@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useId, useState, type ReactNode } from 'react'
 import { BellOff, BellRing } from 'lucide-react'
 import type { SignalOverview, SignalRow } from '../../api/types'
 import { signalApi } from '../../api/endpoints'
@@ -10,8 +10,11 @@ import { PageHeader } from '../../ui/PageHeader'
 import { Panel } from '../../ui/Panel'
 import {
   backtestEmptyText, backtestExcessCell, backtestHitCell, backtestSamplesCell, backtestVerdictCell, GROUP_LABEL, headlineText, liveCollectingCell,
-  liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, positionNoteText, pushHint, shortDate, sortRows, type SignalCell,
+  liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, positionNoteText, pushHint, sessionWithPreset, shortDate, signalRowLink, sortRows, type SignalCell,
 } from './trackOverviewModel'
+import { findPreset } from '../../screenerPresets'
+import { SCREENER_INIT, readScreenerSession, writeScreenerSession } from '../../screenerFilters'
+import { hashHref } from '../../ui/stateViewsModel'
 import './strategy.css'
 
 const HORIZONS = [5, 20, 60] as const
@@ -20,17 +23,38 @@ const TONE_TEXT: Record<NonNullable<SignalCell['tone']>, string> = {
   up: 'up', down: 'down', warn: 'text-[var(--warn)]', muted: 'text-[var(--ink-3)]',
 }
 
-const COLS = 9
+// v7-W3：去掉独立的“推送”列（12 行里 11 行是空的），支持推送的行把开关放在行尾。
+const COLS = 8
 
 /** 一格：值放在 L1 悬停里写口径；evidence 标明是回测还是上线（方案 7.2 第 1 项）。 */
-function Cell({ cell, evidence, num = false, colSpan }: { cell: SignalCell | null; evidence: 'backtest' | 'live'; num?: boolean; colSpan?: number }) {
-  if (!cell) return <td colSpan={colSpan} />
+function Cell({ cell, evidence, num = false, colSpan, trailing }: { cell: SignalCell | null; evidence: 'backtest' | 'live'; num?: boolean; colSpan?: number; trailing?: ReactNode }) {
+  if (!cell) return <td colSpan={colSpan}>{trailing}</td>
+  const body = <>
+    <HoverTip tip={<span className="whitespace-pre-line">{cell.tip}</span>} data-evidence={evidence} className={num ? 'mono' : ''}>{cell.text}</HoverTip>
+    {cell.sub && <div className="track-sub">{cell.sub}</div>}
+  </>
   return (
     <td colSpan={colSpan} className={`align-top ${num ? 'num' : ''} ${cell.tone ? TONE_TEXT[cell.tone] : ''}`}>
-      <HoverTip tip={<span className="whitespace-pre-line">{cell.tip}</span>} data-evidence={evidence} className={num ? 'mono' : ''}>{cell.text}</HoverTip>
-      {cell.sub && <div className="track-sub">{cell.sub}</div>}
+      {trailing ? <div className="flex items-start justify-between gap-2"><div className="min-w-0">{body}</div>{trailing}</div> : body}
     </td>
   )
+}
+
+/** v7-W3：信号名称做成链接（策略 → 编辑页；选股方案 → 选股页并选中；仓位、择时 → 估值与温度计）。 */
+function SignalName({ row }: { row: SignalRow }) {
+  const link = signalRowLink(row)
+  const tipId = useId()
+  const label = link
+    ? <a className="font-medium text-[var(--ink)] hover:underline" href={hashHref(link.href)} aria-describedby={row.desc ? tipId : undefined} data-jump="signal-row" onClick={() => { if (link.preset) selectScreenerPreset(link.preset) }}>{row.label}</a>
+    : <span className="font-medium text-[var(--ink)]">{row.label}</span>
+  if (!row.desc) return label
+  return link ? <HoverTip tip={row.desc} focusable={false} tipId={tipId}>{label}</HoverTip> : <HoverTip tip={row.desc}>{label}</HoverTip>
+}
+
+/** 选股方案行：把选股页的会话换成这个方案（选股页进页时按会话恢复并选中它）。找不到方案时只跳页。 */
+function selectScreenerPreset(id: string) {
+  const preset = findPreset(id)
+  if (preset) writeScreenerSession(sessionWithPreset(readScreenerSession(), SCREENER_INIT, preset))
 }
 
 function PushToggle({ row, onChange }: { row: SignalRow; onChange: (row: SignalRow, enabled: boolean) => void }) {
@@ -40,7 +64,7 @@ function PushToggle({ row, onChange }: { row: SignalRow; onChange: (row: SignalR
   return (
     <button type="button" className={`btn btn-ghost h-7 gap-1 px-2 text-xs ${on && row.push.master ? '' : 'text-[var(--ink-3)]'}`} aria-pressed={on}
       title={pushHint(row)} onClick={() => onChange(row, !on)}>
-      <Icon className="h-3.5 w-3.5" aria-hidden="true" />{on ? '开' : '关'}
+      <Icon className="h-3.5 w-3.5" aria-hidden="true" />{on ? '推送开' : '推送关'}
     </button>
   )
 }
@@ -63,7 +87,6 @@ function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: S
             <th colSpan={3} scope="colgroup" className="track-colgroup" data-col="live">
               {data.liveSince ? `上线以来（本机 ${shortDate(data.liveSince)} 起）` : '上线以来（本机还没有记录）'}
             </th>
-            <th rowSpan={2} scope="col">推送</th>
           </tr>
           <tr>
             <th className="num" data-col="backtest"><Term k="sampleSize">样本</Term><span className="sr-only">（回测）</span></th>
@@ -80,6 +103,7 @@ function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: S
             const head = row.group !== lastGroup
             lastGroup = row.group
             const bt = row.backtest
+            const push = row.push.configurable ? <PushToggle row={row} onChange={onPush} /> : undefined
             return (
               <Fragment key={row.key}>
                 {head && (
@@ -88,11 +112,7 @@ function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: S
                   </tr>
                 )}
                 <tr data-row={row.key} data-backtest={bt.verdict} data-live={row.live.verdict}>
-                  <td className="align-top">
-                    {row.desc
-                      ? <HoverTip tip={row.desc} className="font-medium text-[var(--ink)]">{row.label}</HoverTip>
-                      : <span className="font-medium text-[var(--ink)]">{row.label}</span>}
-                  </td>
+                  <td className="align-top"><SignalName row={row} /></td>
                   {bt.available
                     ? <>
                       <Cell cell={backtestSamplesCell(row)} evidence="backtest" num />
@@ -105,10 +125,9 @@ function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: S
                   {liveSettled(row)
                     ? <>
                       <Cell cell={liveExcessCell(row)} evidence="live" num />
-                      <Cell cell={liveVerdictCell(row)} evidence="live" />
+                      <Cell cell={liveVerdictCell(row)} evidence="live" trailing={push} />
                     </>
-                    : <Cell cell={liveCollectingCell(row, h)} evidence="live" colSpan={2} />}
-                  <td className="align-top"><PushToggle row={row} onChange={onPush} /></td>
+                    : <Cell cell={liveCollectingCell(row, h)} evidence="live" colSpan={2} trailing={push} />}
                 </tr>
               </Fragment>
             )

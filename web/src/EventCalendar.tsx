@@ -4,6 +4,7 @@ import { api, type CalendarEvent, type EventSyncReport } from './api'
 import { SYNC_SCOPES, eventSourceLabel, eventTypeLabel, eventTypeOptions, filterEvents, syncSummary } from './eventCalendarView'
 import { CALENDAR_RANGES, bjToday, calendarEvents, calendarMeta, eventDay, groupByWeek, type CalendarRange } from './pages/news/calendarFilter'
 import { SecName } from './ui/SecName'
+import { eventQuoteHref, RECENT_DAYS, recentPastEvents } from './eventCalendarRecent'
 import { Panel } from './ui/Panel'
 import { HelpTip } from './ui/HelpTip'
 import { ErrorState } from './ui/StateViews'
@@ -65,6 +66,10 @@ export default function EventCalendar() {
   const options = useMemo(() => eventTypeOptions(base), [base])
   const visible = useMemo(() => filterEvents(base, filter), [base, filter])
   const weeks = useMemo(() => groupByWeek(visible, today), [visible, today])
+  // v7-W3：“自选 + 持仓 · 今天以后”为 0 条时，接着显示同一批证券近 14 天已发生的事件（还是 0 条就保持原来的一句话）。
+  const recent = useMemo(() => (range === 'mine' && !includePast && base.length === 0 ? recentPastEvents(items, today) : []), [range, includePast, base.length, items, today])
+  const eventRows = (rows: CalendarEvent[]) => rows.map((item, index) => <tr key={`${item.id}-${index}`} className={eventDay(item) === today ? 'news-cal-today' : undefined}><td className="mono whitespace-nowrap">{eventDay(item) || '—'}</td><td className="whitespace-nowrap">{item.code ? <SecName code={item.code} name={item.name} kind={item.kind} href={eventQuoteHref(item) || undefined} /> : <span className="muted">—</span>}</td><td className="whitespace-nowrap">{eventTypeLabel(item)}</td><td>{item.title}</td><td className="muted">{eventSourceLabel(item)}</td></tr>)
+  const tableHead = <thead><tr><th>日期</th><th>标的</th><th>类型</th><th>事件</th><th>来源</th></tr></thead>
   const failedKinds = (report?.kinds ?? []).filter((k) => k.error)
 
   const tools = <div className="news-cal-tools">
@@ -98,19 +103,22 @@ export default function EventCalendar() {
     <Panel title={range === 'market' ? '全市场事件' : '自选与持仓事件'} meta={loaded ? calendarMeta({ count: visible.length, includePast: past, truncated }) : undefined}
       data-ux-block="calendar-events" helpKey="calendar-events" loading={!loaded} loadingLabel="正在读取事件…" error={items.length === 0 ? loadError : ''} onRetry={() => void load()}
       actions={base.length > 0 && <><label className="sr-only" htmlFor="event-type-filter">事件类型</label><select id="event-type-filter" className="input h-7" value={filter} onChange={(e) => setFilter(e.target.value)}>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></>}
-      empty={visible.length === 0 && (base.length === 0
+      empty={visible.length === 0 && recent.length === 0 && (base.length === 0
         ? range === 'market'
           ? { title: '全市场今天以后没有已同步的事件', action: syncAvailable ? { label: '同步全市场事件', onClick: () => void sync() } : { label: '看自选与持仓', onClick: () => switchRange('mine') } }
           : (includePast
           ? { title: '自选和持仓近期没有事件', action: syncAvailable ? { label: '同步最新事件', onClick: () => void sync() } : { label: '去 A 股看盘加自选', href: '#/watch' } }
           : { title: '自选和持仓今天以后没有事件', action: { label: '看近 30 天', onClick: () => setIncludePast(true) } })
         : { title: '当前类型下没有事件', action: { label: '看全部类型', onClick: () => setFilter('all') } })}>
-      <div className="news-cal-weeks">
+      {recent.length > 0 ? <div className="grid gap-2" data-calendar-recent="">
+        <p className="m-0 text-sm">自选和持仓今天以后没有事件 · <strong>近 {RECENT_DAYS} 天已发生</strong><span className="muted mono text-[11px]"> {recent.length} 条</span></p>
+        <div className="table-scroll"><table className="table">{tableHead}<tbody>{eventRows(recent)}</tbody></table></div>
+      </div> : <div className="news-cal-weeks">
         {weeks.map((week) => <details key={week.key || 'unknown'} className="news-cal-week" open={week.open} data-week={week.key}>
           <summary><span>{week.label}</span><span className="muted mono text-[11px]">{week.items.length} 条</span></summary>
-          <div className="table-scroll"><table className="table"><thead><tr><th>日期</th><th>标的</th><th>类型</th><th>事件</th><th>来源</th></tr></thead><tbody>{week.items.map((item, index) => <tr key={`${item.id}-${index}`} className={eventDay(item) === today ? 'news-cal-today' : undefined}><td className="mono whitespace-nowrap">{eventDay(item) || '—'}</td><td className="whitespace-nowrap">{item.code ? <SecName code={item.code} name={item.name} kind={item.kind} /> : <span className="muted">—</span>}</td><td className="whitespace-nowrap">{eventTypeLabel(item)}</td><td>{item.title}</td><td className="muted">{eventSourceLabel(item)}</td></tr>)}</tbody></table></div>
+          <div className="table-scroll"><table className="table">{tableHead}<tbody>{eventRows(week.items)}</tbody></table></div>
         </details>)}
-      </div>
+      </div>}
     </Panel>
   </>
 

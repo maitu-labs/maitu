@@ -186,6 +186,22 @@ func (s *Server) securityQuote(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
+	// 引擎在：经引擎取（同一套主备源与价格护栏），不直接打上游，避免绕过护栏把错价（如单位错）交给页面
+	if s.quoteEngine != nil {
+		if k, ok := quote.ParseKey(kind, code); ok {
+			if got, err := s.quoteEngine.Quotes(ctx, []quote.Key{k}, 5*time.Second); err == nil {
+				if q, ok := got[k]; ok {
+					if q.Name == "" {
+						q.Name = s.secName(ctx, kind, code)
+					}
+					writeJSON(w, http.StatusOK, q)
+					return
+				}
+			}
+		}
+	}
+	// 注意：走到这里说明引擎没开，或引擎这一轮取不到这只证券（主备源都失败或没返回它）。下面是直连上游的旧链路，
+	// 只做了价格单位换算（quote.TDXQuotePrice），没有过价格护栏（quote.SanePrice），拿到的价格未与本地收盘核对。
 	q, err := s.loadSecurityQuote(ctx, kind, code)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "实时行情获取失败")

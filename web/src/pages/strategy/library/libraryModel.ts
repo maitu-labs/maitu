@@ -150,6 +150,15 @@ export function checkText(check: StrategyCheckSummary): { text: string; status: 
   return { text: CHECK_TEXT[status] ?? '未体检', status, reason, tip }
 }
 
+/**
+ * v7-W5b：多因子的体检随卡片摘要在后台算（要跑两次全市场回测）。还在排队、当前版本没有体检结果时，体检一格写这句，
+ * 不写“未体检”（Fable 评审 #149 建议）。其余情况返回空串，照常用 checkText。
+ */
+export function pendingCheckText(item: Pick<StrategyItem, 'kind' | 'pending' | 'check'>): string {
+  const status = item.check?.status ?? 'none'
+  return item.kind === 'multifactor' && item.pending && status === 'none' ? '体检计算中，约几分钟' : ''
+}
+
 /** 上线一格（方案 2.2 第 11 条）：未跟踪 / 积累中 n/30 / 跑赢 / 跑输。 */
 export function liveText(live: StrategyLiveSummary): string {
   if (!live || !live.tracking) return '未跟踪'

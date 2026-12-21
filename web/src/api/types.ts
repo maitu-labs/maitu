@@ -1688,7 +1688,7 @@ export type StrategyCompareResp = {
 
 // v6-W1b：多策略跟踪（一个账户至多 4 条绑定，资金上限合计 ≤100%；方式：只记录 / 提案审批 / 自动模拟）。
 export type SimBindingMode = 'track' | 'proposal' | 'auto_sim'
-/** 体检结论：none 为当前版本还没有体检；温度计、多因子为 unsupported（不拦自动模拟）。 */
+/** 体检结论：none 为当前版本还没有体检；温度计为 unsupported（不拦自动模拟）。多因子 v7 起有 3 项体检，按结论拦。 */
 export type SimCheckStatus = 'pass' | 'caution' | 'fail' | 'unsupported' | 'none'
 /** 策略的上线记录摘要（按当前版本统计，超额相对满仓持有标的自身）。 */
 export type SimStrategyLive = {
@@ -1809,6 +1809,9 @@ export type StrategyDraftSaveBody = {
 // ---- v6.1 P2-9：GET /api/version ----
 /** 构建时注入的版本号、提交号、构建时间；engine 是分析库引擎（duckdb | sqlite）。本地编译时是 dev / none / unknown。 */
 export type VersionInfo = { version: string; commit: string; buildDate: string; engine: string }
+
+// ---- v7-W3：估值雷达条目的对应场内 ETF（GET /api/radar，后端 job.IndexETF 映射，没有映射时省略） ----
+export type RadarRowETF = RadarRow & { etf?: string; etfName?: string; watchable?: boolean }
 
 // v7-W5 ----
 /** 因子研究接口的附加字段：stale 表示这是上一次算好的结果（数据日期 asOf），updating 表示后台正在算最新一期。 */

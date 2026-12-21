@@ -140,6 +140,9 @@ func TestSimBindingsValidation(t *testing.T) {
 	if _, err := r.SetSimBindings(ctx, account, one(CustomStrategyKey(ai), store.SimFollowProposal), now); err != nil {
 		t.Fatalf("AI 策略应能提案审批：%v", err)
 	}
+	// v7-W5b：多因子按体检结果拦——还没体检时不能选自动模拟，体检通过后可以。
+	reject("多因子未体检", one(MultiFactorKey(mf.ID), store.SimFollowAuto), "还没有体检结果")
+	seedCheck(t, r, MultiFactorKey(mf.ID), now, CheckPass)
 	seedCheck(t, r, cs, now, CheckPass)
 	list, err := r.SetSimBindings(ctx, account, []SimBindingInput{
 		{StrategyKey: cs, AllocPct: 0.3, Mode: store.SimFollowAuto},
@@ -313,7 +316,7 @@ func TestMultiFactorBindingProposalLifecycle(t *testing.T) {
 	}
 	proposals, err := r.store.SimProposals(ctx, account)
 	if err != nil || len(proposals) != 1 || proposals[0].StrategyKey != key || proposals[0].StrategyID >= 0 || proposals[0].Status != "pending" ||
-		proposals[0].CheckStatus != CheckUnsupported {
+		proposals[0].CheckStatus != CheckNone { // v7-W5b：多因子有体检了，这里还没算过，记“未体检”
 		t.Fatalf("多因子提案：%+v %v", proposals, err)
 	}
 	if due, err := r.mfDue(ctx, b, later); err != nil || !due {

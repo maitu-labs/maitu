@@ -6,7 +6,7 @@ import { pageHref } from './navigationModel.ts'
 
 export const MF_FACTORS: [string, string][] = [
   ['value', '估值（PE+PB）'], ['pb', '低市净率'], ['quality', '质量（ROE / 低负债）'], ['dividend', '股息率'],
-  ['growth', '盈利增长'], ['lowVol', '低波动'], ['momentum', '动量（20/60 日）'],
+  ['growth', '盈利增长'], ['lowVol', '低波动'], ['momentum', '动量（近 20/60 日涨幅，A 股多为反转）'],
 ]
 
 function yearsAgo(n: number, now = new Date()) {
