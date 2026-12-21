@@ -410,3 +410,64 @@ func TestUSEarningsOldPluginDoesNotMarkDailyDone(t *testing.T) {
 		t.Fatalf("同步后写完成标记：%q", done)
 	}
 }
+
+// v8-G3（Fable 评审）：部分条目被宿主丢掉时，除了日志，同步状态里也留一笔（note）；下一次干净的同步清掉。
+func TestUSEarningsDroppedItemsNoted(t *testing.T) {
+	now := time.Date(2026, 12, 21, 18, 0, 0, 0, ds.Shanghai)
+	dropped := true
+	src := &fakeEarnSource{events: func(symbols []string) (ds.MarketEvents, error) {
+		res := ds.MarketEvents{Items: []ds.MarketEvent{{Symbol: "NVDA", Type: "earnings", Date: "2027-02-25"}}}
+		if dropped {
+			res.Dropped = map[string]string{"NVDA": `日期 "2027/03/01" 格式应为 YYYY-MM-DD`}
+		}
+		return res, nil
+	}}
+	e, st := newEarnTest(t, &now, src)
+	e.EnsureNow(t.Context(), "NVDA")
+	s := fetchState(t, st, "NVDA", store.IntlDatasetEvents)
+	if s.Status != store.IntlFetchOK || s.Note == "" || s.Reason != "" {
+		t.Fatalf("部分条目被丢：状态 ok、附注留一笔：%+v", s)
+	}
+	dropped = false
+	e.EnsureNow(t.Context(), "NVDA")
+	if s := fetchState(t, st, "NVDA", store.IntlDatasetEvents); s.Note != "" {
+		t.Fatalf("干净的同步清掉附注：%+v", s)
+	}
+}
+
+// v8-G3（Fable 评审）：错过 17–20 点窗口时当天补跑一次（避开美股常规时段）；昨天整天没跑的，今天一早不在常规时段就补。
+func TestUSEarningsDailyCatchUp(t *testing.T) {
+	src := &fakeEarnSource{events: func(symbols []string) (ds.MarketEvents, error) {
+		return ds.MarketEvents{MarketBatchStatus: ds.MarketBatchStatus{None: symbols}}, nil
+	}}
+	// 北京 2027-01-13 20:30 = 美东 01-13 07:30（周三，盘前）：今天还没跑、窗口已过、不在常规时段 → 补跑
+	now := time.Date(2027, 1, 13, 20, 30, 0, 0, ds.Shanghai)
+	e, st := newEarnTest(t, &now, src)
+	ctx := t.Context()
+	if err := st.WatchStock(ctx, store.SecUS, "AAPL", now); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetSetting(ctx, settingUSEventsDone, "2027-01-12")
+	if asked := e.RunOnce(ctx); !slices.Equal(asked, []string{"AAPL"}) {
+		t.Fatalf("错过窗口当天补跑：%v", asked)
+	}
+	if asked := e.RunOnce(ctx); len(asked) != 0 {
+		t.Fatalf("补跑后当天不再跑：%v", asked)
+	}
+	// 北京 01-14 23:00 = 美东 01-14 10:00（常规时段）：今天没跑也等收盘
+	_ = st.SetSetting(ctx, settingUSEventsDone, "2027-01-13")
+	now = time.Date(2027, 1, 14, 23, 0, 0, 0, ds.Shanghai)
+	if asked := e.RunOnce(ctx); len(asked) != 0 {
+		t.Fatalf("常规时段内不补跑：%v", asked)
+	}
+	// 北京 01-15 06:00 = 美东 01-14 17:00（收盘后）：昨天（01-14）整天没跑 → 补跑
+	now = time.Date(2027, 1, 15, 6, 0, 0, 0, ds.Shanghai)
+	if asked := e.RunOnce(ctx); !slices.Equal(asked, []string{"AAPL"}) {
+		t.Fatalf("昨天整天没跑，今天一早补：%v", asked)
+	}
+	// 北京 01-16 10:00：昨天（01-15）跑过了 → 等今天 17:00 的窗口
+	now = time.Date(2027, 1, 16, 10, 0, 0, 0, ds.Shanghai)
+	if asked := e.RunOnce(ctx); len(asked) != 0 {
+		t.Fatalf("昨天跑过，今天等窗口：%v", asked)
+	}
+}

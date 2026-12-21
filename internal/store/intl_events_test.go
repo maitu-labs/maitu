@@ -144,3 +144,61 @@ func TestIntlFetchStateTransitions(t *testing.T) {
 		t.Fatal("未知状态应报错")
 	}
 }
+
+// v8-G3（Fable 评审）：预估区间已开始、还没结束的财报（美东 01-26 至 01-30，今天 01-27）算“没过去”：照写、照读、同步时照删；
+// 区间也已结束的不入库。
+func TestIntlEarningsInEstimatedWindow(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Date(2027, 1, 27, 10, 0, 0, 0, time.UTC)
+	n, err := s.ReplaceIntlEarnings(ctx, "US", "AAPL", "2027-01-27", []ds.MarketEvent{
+		{Symbol: "AAPL", Type: "earnings", Date: "2027-01-26", DateEnd: "2027-01-30", Estimated: boolp(true), Source: "yahoo"}, // 区间内：写
+		{Symbol: "AAPL", Type: "earnings", Date: "2027-01-20", DateEnd: "2027-01-24", Estimated: boolp(true)},                  // 区间已结束：不写
+	}, now)
+	if err != nil || n != 1 {
+		t.Fatalf("区间内的照写、已结束的不写：%d %v", n, err)
+	}
+	rows, err := s.IntlEarnings(ctx, "US", "AAPL", "2027-01-27")
+	if err != nil || len(rows) != 1 || rows[0].Date != "2027-01-26" || rows[0].DateEnd != "2027-01-30" {
+		t.Fatalf("今天在区间内应读得到：%+v %v", rows, err)
+	}
+	between, err := s.IntlEarningsBetween(ctx, "US", []string{"AAPL"}, "2027-01-27", "2027-03-31")
+	if err != nil || len(between) != 1 {
+		t.Fatalf("区间跨过 from 的也算有交集：%+v %v", between, err)
+	}
+	// 日期确认后再同步：区间那一行被删掉（起始日早于今天也删），只留确认的日期
+	if _, err := s.ReplaceIntlEarnings(ctx, "US", "AAPL", "2027-01-27", []ds.MarketEvent{
+		{Symbol: "AAPL", Type: "earnings", Date: "2027-01-29", Timing: "amc", Estimated: boolp(false)},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = s.IntlEarnings(ctx, "US", "AAPL", "2000-01-01")
+	if len(rows) != 1 || rows[0].Date != "2027-01-29" {
+		t.Fatalf("确认后区间行不残留：%+v", rows)
+	}
+	// 区间结束后读不到
+	if _, err := s.ReplaceIntlEarnings(ctx, "US", "MSFT", "2027-01-27", []ds.MarketEvent{
+		{Symbol: "MSFT", Type: "earnings", Date: "2027-01-26", DateEnd: "2027-01-28", Estimated: boolp(true)},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := s.IntlEarnings(ctx, "US", "MSFT", "2027-01-29"); len(rows) != 0 {
+		t.Fatalf("区间结束后不再算未来：%+v", rows)
+	}
+}
+
+// 同步状态的附注：ok 时写进 note（部分条目被丢），下次成功不带附注时清掉；失败不动附注。
+func TestIntlFetchStateNote(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Date(2027, 1, 27, 10, 0, 0, 0, time.UTC)
+	_ = s.SetIntlFetchState(ctx, "US", "NVDA", IntlDatasetEvents, IntlFetchOK, "插件返回的部分条目不合法，已丢掉：日期格式不对", "", now)
+	st, _, _ := s.IntlFetchStateOf(ctx, "US", "NVDA", IntlDatasetEvents)
+	if st.Note == "" || st.Reason != "" {
+		t.Fatalf("ok 的附注进 note，不进 reason：%+v", st)
+	}
+	_ = s.SetIntlFetchState(ctx, "US", "NVDA", IntlDatasetEvents, IntlFetchOK, "", "", now)
+	if st, _, _ := s.IntlFetchStateOf(ctx, "US", "NVDA", IntlDatasetEvents); st.Note != "" {
+		t.Fatalf("下次成功清掉附注：%+v", st)
+	}
+	// 迁移可重复执行（note 列已存在时不再补）
+	if err := s.migrateIntlEvents(); err != nil {
+		t.Fatal(err)
+	}
+}

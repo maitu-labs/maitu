@@ -47,6 +47,9 @@ func TestMarketV8DroppedItemsAreLogged(t *testing.T) {
 	if nvda != 1 || len(ev.Failed) != 1 || ev.Failed[0].Symbol != "MSFT" {
 		t.Fatalf("返回不变：NVDA 留一条、MSFT 记失败：%+v", ev)
 	}
+	if ev.Dropped["NVDA"] == "" || ev.Dropped["MSFT"] == "" || ev.Dropped["AAPL"] != "" {
+		t.Fatalf("丢过条目的代码交给调用方（每日同步写进同步状态）：%v", ev.Dropped)
+	}
 	logs := got()
 	has := func(sym, word string) bool {
 		for _, l := range logs {

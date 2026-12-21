@@ -36,8 +36,10 @@ type usEarningsDay struct {
 	DateEnd   string `json:"dateEnd,omitempty"`
 	Timing    string `json:"timing"`
 	Estimated *bool  `json:"estimated"`
-	DaysUntil int    `json:"daysUntil"` // 距美东今天的日历日
-	ETLabel   string `json:"etLabel"`   // 美东 01-28 盘后
+	DaysUntil int    `json:"daysUntil"` // 距美东今天的日历日（预估区间已开始时为 0）
+	// InWindow：预估区间已经开始、还没结束（美东 01-26 至 01-30，今天 01-27）——财报随时可能出，不能当作“近期没有”。
+	InWindow  bool   `json:"inWindow,omitempty"`
+	ETLabel   string `json:"etLabel"` // 美东 01-28 盘后；区间内为“美东 01-26 至 01-30”
 	BJLabel   string `json:"bjLabel,omitempty"`
 	Source    string `json:"source,omitempty"`
 	FetchedAt string `json:"fetchedAt,omitempty"`
@@ -111,9 +113,13 @@ func buildUSEarningsView(view usEarningsView, st store.IntlFetchState, rows []st
 		return view // 本来就没有：整块不出现
 	}
 	today := market.USMeta.LocalDate(now)
-	if len(rows) > 0 {
-		d := usEarningsDayOf(rows[0], today)
+	for _, r := range rows {
+		if usEarningsReleased(r, now) {
+			continue // 今天盘前 / 盘后的已经发布：标签不等到美东午夜才消失
+		}
+		d := usEarningsDayOf(r, today)
 		view.Next = &d
+		break
 	}
 	n := view.Next
 	if st.Status == store.IntlFetchFailed {
@@ -153,8 +159,10 @@ func buildUSEarningsView(view usEarningsView, st store.IntlFetchState, rows []st
 		if n.BJLabel != "" {
 			tip += "（" + n.BJLabel + "）"
 		}
-		if n.DateEnd != "" {
+		if n.DateEnd != "" && !n.InWindow {
 			tip += " · 预估区间 " + n.Date[5:] + " 至 " + n.DateEnd[5:]
+		} else if n.InWindow {
+			tip += " · 预估" // 给的是区间，日期一定还没确认
 		} else if q := usEstimatedWord(n.Estimated); q != "" {
 			tip += " · " + q
 		}
@@ -172,9 +180,34 @@ func buildUSEarningsView(view usEarningsView, st store.IntlFetchState, rows []st
 func usEarningsDayOf(e store.IntlEvent, today string) usEarningsDay {
 	d := usEarningsDay{Date: e.Date, DateEnd: e.DateEnd, Timing: e.Timing, Estimated: e.Estimated, Source: e.Source, FetchedAt: e.FetchedAt}
 	d.DaysUntil = dayDiff(today, e.Date)
+	if e.DateEnd != "" && e.Date < today && e.DateEnd >= today {
+		d.DaysUntil, d.InWindow = 0, true
+		d.ETLabel = "美东 " + e.Date[5:] + " 至 " + e.DateEnd[5:] + usTimingWord(e.Timing)
+		return d // 区间跨好几天，不写北京哪天
+	}
 	d.ETLabel = "美东 " + e.Date[5:] + usTimingWord(e.Timing)
 	d.BJLabel = usBeijingLabel(e.Date, e.Timing)
 	return d
+}
+
+// usEarningsReleased：美东今天盘前（按 09:30 开盘）或盘后（按 17:00，收盘后 1 小时）的财报，到点就算已发布。
+// 预估区间、时点不知道的不判断（照常显示到日期过去）。
+func usEarningsReleased(e store.IntlEvent, now time.Time) bool {
+	loc := market.USMeta.Location()
+	et := now.In(loc)
+	if e.DateEnd != "" || e.Date != et.Format(time.DateOnly) {
+		return false
+	}
+	var at time.Time
+	switch e.Timing {
+	case ds.EarningsBeforeOpen:
+		at = time.Date(et.Year(), et.Month(), et.Day(), 9, 30, 0, 0, loc)
+	case ds.EarningsAfterClose:
+		at = time.Date(et.Year(), et.Month(), et.Day(), 17, 0, 0, 0, loc)
+	default:
+		return false
+	}
+	return !et.Before(at)
 }
 
 // dayDiff 返回 to − from 的日历日数（日期不合法时为 0）。
@@ -288,8 +321,11 @@ func usSourceName(src string) string {
 	return src
 }
 
-// usEarningsBadge：“今天盘后财报”“5 天后财报 · 预估”。
+// usEarningsBadge：“今天盘后财报”“5 天后财报 · 预估”；预估区间已开始时“财报在预估区间内 · 预估”。
 func usEarningsBadge(n *usEarningsDay) string {
+	if n.InWindow {
+		return "财报在预估区间内 · 预估"
+	}
 	var b string
 	if n.DaysUntil <= 0 {
 		b = "今天" + strings.TrimSpace(usTimingWord(n.Timing)) + "财报"
@@ -305,6 +341,9 @@ func usEarningsBadge(n *usEarningsDay) string {
 // usEarningsRiskNote：“财报在 3 天后（美东 01-28 盘后，预估）。财报日可能跳空越过止损价，止损不保证按止损价成交。”
 func usEarningsRiskNote(n *usEarningsDay) string {
 	when := "财报在今天"
+	if n.InWindow {
+		return "财报在预估区间内（" + n.ETLabel + "，预估），随时可能公布。财报日可能跳空越过止损价，止损不保证按止损价成交。"
+	}
 	if n.DaysUntil > 0 {
 		when = fmt.Sprintf("财报在 %d 天后", n.DaysUntil)
 	}
@@ -364,20 +403,30 @@ func (s *Server) usCalendarItems(ctx context.Context, fromDate, toDate string) [
 		return out
 	}
 	infos := s.usInfos(ctx, codes)
+	todayBJ := calendarDate(s.now().Unix())
 	for _, e := range rows {
 		day := usCalendarDay(e.Date, e.Timing)
-		if day < fromDate || day > toDate {
-			continue
-		}
+		label := "美东 " + e.Date[5:]
 		title := "财报 · 美东 " + e.Date[5:] + usTimingWord(e.Timing)
 		if bj := usBeijingLabel(e.Date, e.Timing); bj != "" {
 			title += "（" + bj + "）"
+		}
+		if e.DateEnd != "" {
+			// 预估区间：日期列写整个区间；区间已开始、还没结束时排在今天（“今天以后”不把它滤掉）。
+			label = "美东 " + e.Date[5:] + " 至 " + e.DateEnd[5:]
+			title = "财报 · 预估在美东 " + e.Date[5:] + " 至 " + e.DateEnd[5:] + " 之间"
+			if end := usCalendarDay(e.DateEnd, e.Timing); day < todayBJ && end >= todayBJ {
+				day = todayBJ
+			}
+		}
+		if day < fromDate || day > toDate {
+			continue
 		}
 		if w := usEstimatedWord(e.Estimated); w != "" {
 			title += " · " + w
 		}
 		out = append(out, map[string]any{"id": "us:" + e.Symbol + ":" + e.Date, "kind": store.SecUS, "code": e.Symbol, "name": infos[e.Symbol].Name,
-			"type": usEarningsTypeCal, "title": title, "date": day, "dateLabel": "美东 " + e.Date[5:], "source": usSourceName(e.Source)})
+			"type": usEarningsTypeCal, "title": title, "date": day, "dateLabel": label, "source": usSourceName(e.Source)})
 	}
 	return out
 }

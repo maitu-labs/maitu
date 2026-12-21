@@ -155,10 +155,15 @@ func (e *USEarnings) dailyDue(ctx context.Context, now time.Time) bool {
 	if done == bj.Format(time.DateOnly) {
 		return false
 	}
-	if done == "" {
-		return !e.u.InRegularSession(ctx, now)
+	if bj.Hour() >= usEventsWindowFrom && bj.Hour() < usEventsWindowTo {
+		return true
 	}
-	return bj.Hour() >= usEventsWindowFrom && bj.Hour() < usEventsWindowTo
+	if e.u.InRegularSession(ctx, now) {
+		return false // 窗口外补跑也避开美股常规时段（插件进程同一时间只处理一个请求，别挡住盘中报价）
+	}
+	// 补跑：今天 17:00 以后错过了窗口（例如那时没开机），或者昨天整天都没跑（含从没跑过）——不在常规时段就跑一次。
+	yesterday := bj.AddDate(0, 0, -1).Format(time.DateOnly)
+	return bj.Hour() >= usEventsWindowTo || done == "" || done < yesterday
 }
 
 // targets 是每日任务覆盖的代码：美股自选里的个股（本地清单标为指数、ETF 的直接记“没有”，不问插件）。
@@ -317,11 +322,15 @@ func (e *USEarnings) applyEvents(ctx context.Context, chunk []string, res ds.Mar
 			e.fail(ctx, dataset, sym, "写库失败："+err.Error(), "", now)
 			continue
 		}
-		e.ok(ctx, dataset, sym, store.IntlFetchOK, now)
+		note := ""
+		if reason := res.Dropped[sym]; reason != "" { // 部分条目不合法被丢：同步状态里留一笔（整只都被丢的在 Failed 里）
+			note = "插件返回的部分条目不合法，已丢掉：" + reason
+		}
+		e.ok(ctx, dataset, sym, store.IntlFetchOK, note, now)
 	}
 	for _, sym := range res.None {
 		if _, err := st.ReplaceIntlEarnings(ctx, USMarketID, sym, today, nil, now); err == nil {
-			e.ok(ctx, dataset, sym, store.IntlFetchNone, now)
+			e.ok(ctx, dataset, sym, store.IntlFetchNone, "", now)
 		}
 	}
 	for _, sym := range res.Pending {
@@ -348,11 +357,11 @@ func (e *USEarnings) applyEstimates(ctx context.Context, chunk []string, res ds.
 			e.fail(ctx, dataset, it.Symbol, "写库失败："+err.Error(), "", now)
 			continue
 		}
-		e.ok(ctx, dataset, it.Symbol, store.IntlFetchOK, now)
+		e.ok(ctx, dataset, it.Symbol, store.IntlFetchOK, "", now)
 	}
 	for _, sym := range res.None {
 		if err := st.DeleteIntlEstimate(ctx, USMarketID, sym); err == nil {
-			e.ok(ctx, dataset, sym, store.IntlFetchNone, now)
+			e.ok(ctx, dataset, sym, store.IntlFetchNone, "", now)
 		}
 	}
 	for _, sym := range res.Pending {
@@ -363,8 +372,9 @@ func (e *USEarnings) applyEstimates(ctx context.Context, chunk []string, res ds.
 	}
 }
 
-func (e *USEarnings) ok(ctx context.Context, dataset, sym, status string, now time.Time) {
-	_ = e.u.st.SetIntlFetchState(ctx, USMarketID, sym, dataset, status, "", "", now)
+// ok：记成功（note 是附注，如部分条目被丢；空串清掉上次的附注），清掉重试。
+func (e *USEarnings) ok(ctx context.Context, dataset, sym, status, note string, now time.Time) {
+	_ = e.u.st.SetIntlFetchState(ctx, USMarketID, sym, dataset, status, note, "", now)
 	key := dataset + ":" + sym
 	e.mu.Lock()
 	delete(e.retry, key)

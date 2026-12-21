@@ -535,6 +535,7 @@ func (s *marketSource) Events(ctx context.Context, market string, symbols []stri
 	for sym, reason := range drops { // v8-G3：丢掉的条目留痕（同一只还有合法条目时，宿主别处看不到）
 		logDroppedItem(s.Name(), "events.upcoming", sym, reason)
 	}
+	res.Dropped = drops // 调用方（每日同步）据此在同步状态里留一笔
 	return res, nil
 }
 

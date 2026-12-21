@@ -75,6 +75,7 @@ type IntlFetchState struct {
 	Reason      string `json:"reason,omitempty"`      // 失败原因（白话）
 	FailedSince string `json:"failedSince,omitempty"` // 这一轮连续失败从什么时候开始（RFC3339 UTC）；成功后清空
 	LastOKAt    string `json:"lastOkAt,omitempty"`    // 最近一次成功（ok 或 none）的时间
+	Note        string `json:"note,omitempty"`        // 成功时的附注（如“插件返回的部分条目不合法，已丢掉”）；下次成功时覆盖
 	CheckedAt   string `json:"checkedAt"`             // 最近一次同步的时间
 }
 
@@ -124,10 +125,21 @@ func (s *Store) migrateIntlEvents() error {
 			failed_since TEXT NOT NULL DEFAULT '',
 			last_ok_at   TEXT NOT NULL DEFAULT '',
 			checked_at   TEXT NOT NULL,
+			note         TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (market, symbol, dataset)
 		)`,
 	} {
 		if _, err := s.db.Exec(q); err != nil {
+			return err
+		}
+	}
+	// note 列是后加的（早一些的副本建表时没有）：缺就补上，可重复执行。
+	var has int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('intl_fetch_state') WHERE name='note'`).Scan(&has); err != nil {
+		return err
+	}
+	if has == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE intl_fetch_state ADD COLUMN note TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}
@@ -161,8 +173,9 @@ func clip(s string, n int) string {
 	return s
 }
 
-// ReplaceIntlEarnings 同步一只证券的财报日：同一事务里先删它 from（含，交易所当地“今天”）以后的财报行，再写 events 里
-// 不早于 from 的那些（过去的财报日不入库）。预估日期改了以后旧的那一行不会残留；from 以前已入库的行保留（日历“含近 30 天”用）。
+// ReplaceIntlEarnings 同步一只证券的财报日：同一事务里先删它“还没过去”的财报行（日期或预估区间结束日不早于 from，
+// from 是交易所当地“今天”），再写 events 里还没过去的那些（过去的财报日不入库）。预估区间已开始、还没结束的
+// （如美东 01-26 至 01-30、今天 01-27）算没过去：照写、照删、照读，否则报价头与风险提示会和“近期没有财报”一样消失。预估日期改了以后旧的那一行不会残留；from 以前已入库的行保留（日历“含近 30 天”用）。
 // 日期、时点不合法的条目跳过。返回写入条数。events 为空等于清掉未来的财报行（插件回 none）。
 func (s *Store) ReplaceIntlEarnings(ctx context.Context, market, symbol, from string, events []ds.MarketEvent, now time.Time) (int, error) {
 	if err := checkIntlKey(market, symbol); err != nil {
@@ -176,13 +189,13 @@ func (s *Store) ReplaceIntlEarnings(ctx context.Context, market, symbol, from st
 		return 0, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM intl_event WHERE market=? AND symbol=? AND event_type=? AND event_date>=?`,
-		market, symbol, ds.MarketEventEarnings, from); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM intl_event WHERE market=? AND symbol=? AND event_type=? AND `+intlEventNotPast,
+		market, symbol, ds.MarketEventEarnings, from, from); err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, e := range events {
-		if e.Symbol != symbol || e.Type != ds.MarketEventEarnings || !validDay(e.Date) || e.Date < from {
+		if e.Symbol != symbol || e.Type != ds.MarketEventEarnings || !validDay(e.Date) {
 			continue
 		}
 		if e.Timing != "" && e.Timing != ds.EarningsBeforeOpen && e.Timing != ds.EarningsAfterClose {
@@ -191,6 +204,9 @@ func (s *Store) ReplaceIntlEarnings(ctx context.Context, market, symbol, from st
 		end := e.DateEnd
 		if end != "" && (!validDay(end) || end <= e.Date) {
 			end = ""
+		}
+		if e.Date < from && (end == "" || end < from) {
+			continue // 已经过去（预估区间也已结束）
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO intl_event(market,symbol,event_type,event_date,date_end,timing,estimated,source,as_of,fetched_at)
 			VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(market,symbol,event_type,event_date) DO UPDATE SET date_end=excluded.date_end,
@@ -202,6 +218,9 @@ func (s *Store) ReplaceIntlEarnings(ctx context.Context, market, symbol, from st
 	}
 	return n, tx.Commit()
 }
+
+// intlEventNotPast：财报日或预估区间结束日不早于给定日期（两个占位符传同一个日期）。date_end 为空串时比较为假。
+const intlEventNotPast = `(event_date>=? OR date_end>=?)`
 
 const intlEventCols = `market,symbol,event_type,event_date,date_end,timing,estimated,source,as_of,fetched_at`
 
@@ -223,17 +242,18 @@ func scanIntlEvents(rows *sql.Rows) ([]IntlEvent, error) {
 	return out, rows.Err()
 }
 
-// IntlEarnings 读一只证券 from（含）以后的财报日，按日期升序。
+// IntlEarnings 读一只证券还没过去的财报日（日期或预估区间结束日不早于 from），按日期升序。
 func (s *Store) IntlEarnings(ctx context.Context, market, symbol, from string) ([]IntlEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+intlEventCols+` FROM intl_event WHERE market=? AND symbol=? AND event_type=? AND event_date>=?
-		ORDER BY event_date`, market, symbol, ds.MarketEventEarnings, from)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+intlEventCols+` FROM intl_event WHERE market=? AND symbol=? AND event_type=? AND `+intlEventNotPast+`
+		ORDER BY event_date`, market, symbol, ds.MarketEventEarnings, from, from)
 	if err != nil {
 		return nil, err
 	}
 	return scanIntlEvents(rows)
 }
 
-// IntlEarningsBetween 读一组证券 [from, to] 内的财报日（日期为交易所当地日期），按日期、代码升序。symbols 为空时返回空。
+// IntlEarningsBetween 读一组证券与 [from, to] 有交集的财报日（日期为交易所当地日期；预估区间跨过 from 的也算），按日期、代码升序。
+// symbols 为空时返回空。
 func (s *Store) IntlEarningsBetween(ctx context.Context, market string, symbols []string, from, to string) ([]IntlEvent, error) {
 	if len(symbols) == 0 {
 		return []IntlEvent{}, nil
@@ -241,11 +261,11 @@ func (s *Store) IntlEarningsBetween(ctx context.Context, market string, symbols 
 	if len(symbols) > 500 {
 		symbols = symbols[:500]
 	}
-	args := []any{market, ds.MarketEventEarnings, from, to}
+	args := []any{market, ds.MarketEventEarnings, from, from, to}
 	for _, sym := range symbols {
 		args = append(args, sym)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+intlEventCols+` FROM intl_event WHERE market=? AND event_type=? AND event_date>=? AND event_date<=?
+	rows, err := s.db.QueryContext(ctx, `SELECT `+intlEventCols+` FROM intl_event WHERE market=? AND event_type=? AND `+intlEventNotPast+` AND event_date<=?
 		AND symbol IN (`+strings.TrimSuffix(strings.Repeat("?,", len(symbols)), ",")+`) ORDER BY event_date, symbol`, args...)
 	if err != nil {
 		return nil, err
@@ -316,7 +336,7 @@ func (s *Store) IntlEstimate(ctx context.Context, market, symbol string) (IntlEs
 }
 
 // SetIntlFetchState 记一次同步结果：
-//   - ok / none：清掉失败原因与失败起始时间，记成功时间；
+//   - ok / none：清掉失败原因与失败起始时间，记成功时间；reason 参数在这里当附注写进 note（空串清掉）；
 //   - failed：写原因；失败起始时间只在“由好变坏”时写（at 为空用 now），连续失败保持第一次失败的时间；
 //   - pending：只更新检查时间；原来是 failed 的保持 failed（重试还在路上，取不到的那一行不能先消失）。
 func (s *Store) SetIntlFetchState(ctx context.Context, market, symbol, dataset, status, reason, at string, now time.Time) error {
@@ -326,9 +346,9 @@ func (s *Store) SetIntlFetchState(ctx context.Context, market, symbol, dataset, 
 	stamp := ts(now)
 	switch status {
 	case IntlFetchOK, IntlFetchNone:
-		_, err := s.db.ExecContext(ctx, `INSERT INTO intl_fetch_state(market,symbol,dataset,status,reason,failed_since,last_ok_at,checked_at)
-			VALUES(?,?,?,?,'','',?,?) ON CONFLICT(market,symbol,dataset) DO UPDATE SET status=excluded.status, reason='', failed_since='',
-			last_ok_at=excluded.last_ok_at, checked_at=excluded.checked_at`, market, symbol, dataset, status, stamp, stamp)
+		_, err := s.db.ExecContext(ctx, `INSERT INTO intl_fetch_state(market,symbol,dataset,status,reason,failed_since,last_ok_at,checked_at,note)
+			VALUES(?,?,?,?,'','',?,?,?) ON CONFLICT(market,symbol,dataset) DO UPDATE SET status=excluded.status, reason='', failed_since='',
+			last_ok_at=excluded.last_ok_at, checked_at=excluded.checked_at, note=excluded.note`, market, symbol, dataset, status, stamp, stamp, clip(reason, 200))
 		return err
 	case IntlFetchFailed:
 		if at == "" {
@@ -349,11 +369,11 @@ func (s *Store) SetIntlFetchState(ctx context.Context, market, symbol, dataset, 
 	return fmt.Errorf("intl: 未知同步状态 %q", status)
 }
 
-const intlFetchStateCols = `market,symbol,dataset,status,reason,failed_since,last_ok_at,checked_at`
+const intlFetchStateCols = `market,symbol,dataset,status,reason,failed_since,last_ok_at,checked_at,note`
 
 func scanIntlFetchState(sc interface{ Scan(...any) error }) (IntlFetchState, error) {
 	var st IntlFetchState
-	err := sc.Scan(&st.Market, &st.Symbol, &st.Dataset, &st.Status, &st.Reason, &st.FailedSince, &st.LastOKAt, &st.CheckedAt)
+	err := sc.Scan(&st.Market, &st.Symbol, &st.Dataset, &st.Status, &st.Reason, &st.FailedSince, &st.LastOKAt, &st.CheckedAt, &st.Note)
 	return st, err
 }
 

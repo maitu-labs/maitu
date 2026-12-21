@@ -1967,8 +1967,10 @@ export type USEarningsDay = {
   timing: 'bmo' | 'amc' | ''
   /** null：插件没说，按“日期待确认” */
   estimated: boolean | null
-  /** 距美东今天的日历日 */
+  /** 距美东今天的日历日（预估区间已开始时为 0） */
   daysUntil: number
+  /** 预估区间已开始、还没结束：财报随时可能出 */
+  inWindow?: boolean
   etLabel: string
   bjLabel?: string
   source?: string

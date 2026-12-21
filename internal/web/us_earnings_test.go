@@ -43,15 +43,56 @@ func TestBuildUSEarningsViewBadgeAndRisk(t *testing.T) {
 	if v.Badge != "" || v.RiskNote != "" || v.Next == nil {
 		t.Fatalf("19 天：不出标签：%+v", v)
 	}
-	v = buildUSEarningsView(usEarningsView{}, ok, []store.IntlEvent{earnRow("2027-01-22", "amc", earnBool(false))}, earnNow)
+	// 当天盘后：美东 15:00（北京 01-23 04:00）还没发布 → “今天盘后财报”；美东 17:00 以后算已发布，标签消失，换下一次
+	before := time.Date(2027, 1, 23, 4, 0, 0, 0, ds.Shanghai)
+	today := []store.IntlEvent{earnRow("2027-01-22", "amc", earnBool(false)), earnRow("2027-04-29", "amc", earnBool(true))}
+	v = buildUSEarningsView(usEarningsView{}, ok, today, before)
 	if v.Badge != "今天盘后财报" || !strings.HasPrefix(v.RiskNote, "财报在今天（美东 01-22 盘后）") {
 		t.Fatalf("当天：%+v", v)
+	}
+	v = buildUSEarningsView(usEarningsView{}, ok, today, earnNow) // 美东 01-22 21:00
+	if v.Badge != "" || v.RiskNote != "" || v.Next == nil || v.Next.Date != "2027-04-29" {
+		t.Fatalf("当天盘后已发布：标签与风险提示消失，下一次是 04-29：%+v", v)
+	}
+	bmo := []store.IntlEvent{earnRow("2027-01-22", "bmo", earnBool(false))}
+	if v := buildUSEarningsView(usEarningsView{}, ok, bmo, time.Date(2027, 1, 22, 21, 0, 0, 0, ds.Shanghai)); v.Badge != "今天盘前财报" { // 美东 08:00
+		t.Fatalf("当天盘前、开盘前：%+v", v)
+	}
+	if v := buildUSEarningsView(usEarningsView{}, ok, bmo, time.Date(2027, 1, 22, 23, 0, 0, 0, ds.Shanghai)); v.Badge != "" { // 美东 10:00
+		t.Fatalf("当天盘前、开盘后已发布：%+v", v)
+	}
+	if v := buildUSEarningsView(usEarningsView{}, ok, []store.IntlEvent{earnRow("2027-01-22", "", earnBool(false))}, earnNow); v.Badge != "今天财报" {
+		t.Fatalf("时点不知道的照常显示到日期过去：%+v", v)
 	}
 	if v := buildUSEarningsView(usEarningsView{}, ok, nil, earnNow); v.Badge != "" || v.Next != nil || v.Failed {
 		t.Fatalf("近期没有财报：什么都不出：%+v", v)
 	}
 	if v := buildUSEarningsView(usEarningsView{}, store.IntlFetchState{Status: store.IntlFetchNone}, []store.IntlEvent{earnRow("2027-01-28", "", nil)}, earnNow); v.Badge != "" || v.Next != nil {
 		t.Fatalf("none（ETF）整块不出现：%+v", v)
+	}
+}
+
+// v8-G3（Fable 评审）：预估区间已开始、还没结束（美东 01-20 至 01-24，今天 01-22）——标签写“财报在预估区间内 · 预估”，
+// 照出风险提示，不能和“近期没有财报”一样什么都没有。
+func TestBuildUSEarningsViewInEstimatedWindow(t *testing.T) {
+	ok := store.IntlFetchState{Status: store.IntlFetchOK}
+	row := earnRow("2027-01-20", "", earnBool(true))
+	row.DateEnd = "2027-01-24"
+	v := buildUSEarningsView(usEarningsView{}, ok, []store.IntlEvent{row}, earnNow)
+	if v.Next == nil || !v.Next.InWindow || v.Next.DaysUntil != 0 || v.Badge != "财报在预估区间内 · 预估" {
+		t.Fatalf("区间内：%+v", v)
+	}
+	if !strings.HasPrefix(v.RiskNote, "财报在预估区间内（美东 01-20 至 01-24，预估）") || !strings.Contains(v.RiskNote, "止损不保证按止损价成交") {
+		t.Fatalf("区间内照出风险提示：%q", v.RiskNote)
+	}
+	if !strings.Contains(v.Tip, "美东 01-20 至 01-24") || strings.Contains(v.Tip, "北京") {
+		t.Fatalf("悬停写区间，不写北京哪天：%q", v.Tip)
+	}
+	// 还没开始的区间照旧按起始日算“N 天后”
+	future := earnRow("2027-01-26", "", earnBool(true))
+	future.DateEnd = "2027-01-30"
+	if v := buildUSEarningsView(usEarningsView{}, ok, []store.IntlEvent{future}, earnNow); v.Badge != "4 天后财报 · 预估" || v.Next.InWindow || !strings.Contains(v.Tip, "预估区间 01-26 至 01-30") {
+		t.Fatalf("未开始的区间：%+v", v)
 	}
 }
 
@@ -169,6 +210,31 @@ func TestUSEarningsAPIAndCalendar(t *testing.T) {
 	if found == nil || found["code"] != "AAPL" || found["name"] != "苹果" || found["type"] != usEarningsTypeCal ||
 		found["date"] != "2027-01-29" || found["dateLabel"] != "美东 01-28" || !strings.Contains(found["title"].(string), "北京 01-29 清晨") {
 		t.Fatalf("事件日历应并进 AAPL 财报（北京日期排序、美东日期展示）：%v", found)
+	}
+	// 预估区间已开始、还没结束（美东 01-20 至 01-24，北京今天 01-23）：日历里排在今天，日期列写整个区间；报价头写“财报在预估区间内”
+	if _, err := st.UpsertIntlSecurities(ctx, []store.IntlSecurity{{Market: "US", Symbol: "NVDA", NameCN: "英伟达", Type: "stock"}}, earnNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WatchStock(ctx, store.SecUS, "NVDA", earnNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceIntlEarnings(ctx, "US", "NVDA", "2027-01-22", []ds.MarketEvent{{Symbol: "NVDA", Type: "earnings", Date: "2027-01-20", DateEnd: "2027-01-24", Estimated: earnBool(true), Source: "yahoo"}}, earnNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetIntlFetchState(ctx, "US", "NVDA", store.IntlDatasetEvents, store.IntlFetchOK, "", "", earnNow); err != nil {
+		t.Fatal(err)
+	}
+	var win map[string]any
+	for _, it := range usDecode(t, do(h, http.MethodGet, "/api/calendar/events", "", cookies, "").Body.String())["items"].([]any) {
+		if m := it.(map[string]any); m["code"] == "NVDA" {
+			win = m
+		}
+	}
+	if win == nil || win["date"] != "2027-01-23" || win["dateLabel"] != "美东 01-20 至 01-24" || !strings.Contains(win["title"].(string), "预估在美东 01-20 至 01-24 之间") {
+		t.Fatalf("区间内的财报在日历里排在今天：%v", win)
+	}
+	if body := usDecode(t, do(h, http.MethodGet, "/api/us/earnings/NVDA", "", cookies, "").Body.String()); body["badge"] != "财报在预估区间内 · 预估" || body["riskNote"] == nil {
+		t.Fatalf("区间内报价头与风险提示：%v", body)
 	}
 	for _, path := range []string{"/api/calendar/events?scope=market", "/api/calendar/events?codes=600519"} {
 		if w := do(h, http.MethodGet, path, "", cookies, ""); strings.Contains(w.Body.String(), `"AAPL"`) {

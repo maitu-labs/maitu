@@ -3625,7 +3625,7 @@ SCENARIOS.push({
     if (view.failed) {
       h.record(/财报日暂时取不到/.test(text) ? 'pass' : 'fail', '取不到时写一行，不是空白', text)
     } else {
-      h.record(/天后财报|今天.*财报/.test(text) ? 'pass' : 'fail', '报价头“N 天后财报”', text)
+      h.record(/天后财报|今天.*财报|预估区间内/.test(text) ? 'pass' : 'fail', '报价头“N 天后财报”', text)
       const est = view.next?.estimated
       h.record((est === true ? /预估/.test(text) : est === null ? /待确认/.test(text) : !/预估|待确认/.test(text)) ? 'pass' : 'fail', '预估的标“预估”', `${text}（estimated=${est}）`)
       h.record(/美东/.test(view.tip ?? '') && (view.next?.timing ? /北京/.test(view.tip ?? '') : true) ? 'pass' : 'fail', '悬停有美东日期和北京时间', view.tip ?? '')
@@ -3649,7 +3649,7 @@ SCENARIOS.push({
     const row = await h.find([`[data-ux-block="calendar-events"] a[href*="us?code=${code}"]`], { timeout: 15000 })
     if (!row) { h.record('fail', '事件日历里有它', '没找到这只的财报行'); return }
     const cells = await row.evaluate((a) => [...(a.closest('tr')?.querySelectorAll('td') ?? [])].map((td) => td.textContent.trim()))
-    h.record(/^美东 \d\d-\d\d$/.test(cells[0] ?? '') ? 'pass' : 'fail', '日历日期列写美东日期', cells.join(' | '))
+    h.record(/^美东 \d\d-\d\d( 至 \d\d-\d\d)?$/.test(cells[0] ?? '') ? 'pass' : 'fail', '日历日期列写美东日期', cells.join(' | '))
     await h.shot('y5-calendar', { locator: row.locator('xpath=ancestor::tr') })
     if (process.env.UX_Y5_FAILED !== '1') h.record('not-observed', '插件回 -32003 时写“财报日暂时取不到”', '见 internal/job/us_events_test.go 与 internal/web/us_earnings_test.go；临时容器换假插件后设 UX_Y5_FAILED=1 再验')
   },
