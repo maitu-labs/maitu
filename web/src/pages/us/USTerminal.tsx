@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Info, Star } from 'lucide-react'
 import { api, type USHit, type USOvernight, type USQuote, type USSecurityStatus, type USWatchItem } from '../../api'
+import { publishAIContext, technicalIndicatorTags } from '../../aiChat'
 import { useLiveStream } from '../../hooks/useLiveStream'
 import { TechnicalControls, useTechnicalSettings } from '../../kline/TechnicalControls'
 import { marketPalette, useUSStockPalette } from '../../marketPalette'
@@ -202,6 +203,13 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
   }, [])
   const [technical, setTechnical] = useTechnicalSettings()
   const trading = !!initial.today.trading || quote?.session === 'regular'
+
+  // v7（12-21 主人反馈）：告诉 AI 副驾当前是哪只美股、看的周期和图上开着的指标；名称、现价由服务端自己查。
+  const indicatorKey = technicalIndicatorTags(technical).join(',')
+  useEffect(() => {
+    publishAIContext('us', { kind: 'us', code, period, ...(indicatorKey ? { indicators: indicatorKey.split(',') } : {}) })
+    return () => publishAIContext('us', null)
+  }, [code, period, indicatorKey])
 
   const main = (
     // data-ux-block=us-watch：沿用旧看盘视图的标记，体验评审 v4 场景（S21、S22）据此认出美股看盘页。

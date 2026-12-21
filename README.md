@@ -41,13 +41,14 @@
 
 ### 6. Web AI 投研副驾 & 标准 MCP 只读服务端
 - **网页一站式配置（告别环境变量）**：在「系统设置 → AI」里填写任意 OpenAI 兼容接口的接口地址（通常以 /v1 结尾）、模型 id 和 API Key，不预置任何厂商；没配置模型时各处显示规则摘要，照常可用；API Key 独立持久化并全程脱敏（只进不出、换主机须重填、保存即热生效），支持连通性测试与每日配额限制。“思考档位”默认关闭：短任务（资讯打标、一句话建策略/选股、盘后简报、白话解读）固定关闭思考，只有副驾、调仓提案排雷、个股诊断、复盘医生、回测收益解释跟随设置；按接口地址识别常见服务商发对应的思考参数，服务商不接受时自动退一级并记住，另有“附加请求参数（JSON）”兜底。
-- **统一 16 个只读本地投研工具**：多轮 Tool Calling + SSE 流式编排，外部文本统一隔离包裹防 Prompt Injection，绝不暴露下单或写配置权限：
+- **统一 19 个只读本地投研工具**：多轮 Tool Calling + SSE 流式编排，外部文本统一隔离包裹防 Prompt Injection，绝不暴露下单或写配置权限：
   - `get_market_overview` / `get_stock_profile` / `get_stock_news_and_events` / `get_stock_research_and_qa`
   - `query_screener` / `get_portfolio_and_sim` / `get_crypto_derivatives` / `get_macro_snapshot`
   - `run_custom_backtest_preview` / `run_multifactor_preview` / `search_research_notes`
   - `get_track_record` / `get_market_cloud_summary` / `get_unusual_moves` / `get_market_news` / `get_data_health`（v4：信号表现（回测与上线以来分开）、行业云图摘要、盘中异动、全市场重要资讯、数据健康）
+  - `get_us_security` / `get_us_market_overview` / `get_crypto_market_overview`（v7：美股个股与美股大盘需装美股插件，加密市场读本地已同步数据；美股、加密页面的副驾以各自市场为大盘背景）
 - **全站副驾与四大场景**：顶栏「问 AI」抽屉与全屏模式（左栏历史会话；旧地址 `#/research/ai` 自动打开全屏）（会话持久化、工具轨迹折叠、安全无 HTML 注入渲染、导出与一键存研究笔记）+ 顶栏上下文抽屉 + 四大业务场景一键入口（看盘**AI 深度体检**、模拟盘/组合**AI 复盘医生**、回测**AI 过拟合挑刺**、调仓提案**规则+AI 排雷检查**）。
-- **标准 MCP Server（`mt mcp`）**：直接复用同一套 16 个只读工具，通过 stdio JSON-RPC 2.0 供 Claude Code、Antigravity、Cursor 等外部 AI 客户端接入。
+- **标准 MCP Server（`mt mcp`）**：直接复用同一套 19 个只读工具，通过 stdio JSON-RPC 2.0 供 Claude Code、Antigravity、Cursor 等外部 AI 客户端接入。
 
 ### 7. 可选插件：美股与同花顺金融数据
 - **外部插件与官方插件源**：插件是独立子进程，经 stdio JSON-RPC 2.0（协议 v1 / v2）只返回数据，不打开任何数据库文件。主程序内置[官方插件源](https://github.com/mistquay/market-thermometer-plugins)，索引带 minisign（Ed25519）签名、安装包逐个核对 SHA256；按版本目录安装，新版本先过健康检查才切换，可一键回滚，不会自动升级。默认不装任何插件，**没装时相关入口一个都不出现**。在「系统 → 插件」里安装。
@@ -65,7 +66,7 @@ flowchart TB
 
     subgraph Core["mt 单一 Go 二进制"]
         API["Web Server & Auth<br/>(Cookie 会话 / 限流 / 审计)"]
-        AI["AI Agent & MCP Server<br/>(多轮 Tool Calling · 16 个只读工具)"]
+        AI["AI Agent & MCP Server<br/>(多轮 Tool Calling · 19 个只读工具)"]
         Engine["投研计算核心<br/>(温度计 / 选股 / CYQ / 策略回测与体检 / 组合 / 核心风控)"]
         Jobs["调度与实时总线<br/>(LiveQuoteHub / NewsHub / AlertEngine / Sync)"]
         PluginHost["插件宿主<br/>(内置 Go 源 + stdio JSON-RPC 2.0 外部插件：美股、同花顺等)"]
