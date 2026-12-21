@@ -13,12 +13,17 @@ import { marketPalette } from '../marketPalette'
 import { initialVisibleFrom, klineUpdateMode, rafThrottle, tradeFocusBounds, type KlineData, type KlineProps, type KlineShape, type Num } from './kline'
 import { ChartAttribution } from '../charts/ChartAttribution'
 import { priceOverlays } from './priceOverlays'
+import { hoverOverlay, type HoverOverlay } from './hoverOverlay'
+import { axisMarks, dateLabel, hoverBarAt, hoverRows, infoBoxSide, type HoverBar } from './hoverBar'
+import { HoverInfoBox } from './HoverInfoBox'
 
-type Legend = { date: string; closeOnly?: boolean; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
+type Legend = { hovered: boolean; bar: HoverBar | null; date: string; closeOnly?: boolean; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
 
-function legendAt(d: KlineData, i: number): Legend {
+/** hovered：这一根是鼠标所在的那根（不是“没在悬停、回落到最新一根”）。 */
+function legendAt(d: KlineData, i: number, hovered = false): Legend {
   const closeOnly = !!d.closeOnly?.[i]
   return {
+    hovered, bar: hoverBarAt(d, i),
     date: d.dates[i], closeOnly,
     o: closeOnly ? undefined : d.open?.[i] ?? undefined, h: closeOnly ? undefined : d.high?.[i] ?? undefined, l: closeOnly ? undefined : d.low?.[i] ?? undefined, c: d.close[i],
     v: d.volume?.[i] ?? undefined,
@@ -39,9 +44,13 @@ const fmtVol = (x: number | undefined, unit?: string) => (x === undefined ? '—
   : unit ? `${x >= 1e4 ? fmtNumber(x,0) : x.toPrecision(4)} ${unit}`
   : x >= 1e8 ? `${fmtNumber(x / 1e8,2)} 亿股` : `${fmtNumber(x / 1e4,0)} 万股`)
 
-export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn', onVisibleRange, onCrosshairDate, fill = false }: KlineProps) {
+export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn', onVisibleRange, onCrosshairDate, fill = false, hoverInfo = true }: KlineProps) {
   const box = useRef<HTMLDivElement>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
+  // v7 K1：鼠标（或触屏长按）停在某一根上时信息框放哪边、价格轴多宽；null 表示没在悬停，图例显示最新一根。
+  const [hover, setHover] = useState<{ side: 'left' | 'right'; axisW: number } | null>(null)
+  const hoverRef = useRef<HoverOverlay | null>(null)
+  const paintHoverRef = useRef<() => void>(() => {})
   const { theme } = useTheme()
 
   const chartRef = useRef<IChartApi | null>(null)
@@ -103,6 +112,19 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       : chart.addSeries(LineSeries, { color: cssVar('--accent'), lineWidth: 2, priceLineVisible: false, priceFormat }, 0)
 
     mainSeries.attachPrimitive(priceOverlays(chart, (price) => mainSeries.priceToCoordinate(price), () => dataRef.current, timeAt, cssVar('--accent')))
+    // v7 K1：悬停这一根的高低价上价格轴（蓝底标签，和红绿的最新价标签区分）并画虚线到轴。
+    const overlay = hoverOverlay({ color: cssVar('--accent'), text: '#ffffff', format: (price) => mainSeries.priceFormatter().format(price) })
+    mainSeries.attachPrimitive(overlay)
+    hoverRef.current = overlay
+    const paintHover = () => {
+      const d = dataRef.current
+      const key = lastLegendTime.current
+      const i = key === null ? undefined : indexRef.current.get(key)
+      const bar = i === undefined ? null : hoverBarAt(d, i)
+      const x = i === undefined ? null : chart.timeScale().timeToCoordinate(timeAt(d, i))
+      overlay.set(bar && x !== null ? { x, marks: axisMarks(bar, d.digits ?? 3, (price) => mainSeries.priceToCoordinate(price)) } : null)
+    }
+    paintHoverRef.current = paintHover
 
     if (hasPane) {
       const technicalPane = chart.addPane(true)
@@ -136,11 +158,15 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       if (!d.dates.length) return
       lastLegendTime.current = p.time === undefined ? null : timeKey(p.time)
       const i = lastLegendTime.current === null ? d.dates.length - 1 : indexRef.current.get(lastLegendTime.current)
-      if (i !== undefined && i >= 0 && i < d.dates.length) setLegend(legendAt(d, i))
+      if (i !== undefined && i >= 0 && i < d.dates.length) setLegend(legendAt(d, i, lastLegendTime.current !== null))
       if (!d.times) crosshairThrottle.push(p.time === undefined ? null : timeKey(p.time))
+      const next = lastLegendTime.current === null || !p.point ? null : { side: infoBoxSide(p.point.x, el.clientWidth), axisW: chart.priceScale('right').width() + 8 }
+      setHover((prev) => (next && prev && prev.side === next.side && prev.axisW === next.axisW ? prev : next))
+      paintHover()
     }
     const onRangeChange = (range: LogicalRange | null) => {
       rangeThrottle.push(range)
+      if (lastLegendTime.current !== null) paintHover()
       if (suppressReachRef.current || !range) return
       if (range.from < 40) {
         onReachLeftRef.current?.()
@@ -158,6 +184,8 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       chart.remove()
       chartRef.current = null
       mainRef.current = null
+      hoverRef.current = null
+      paintHoverRef.current = () => {}
       lineRefs.current.clear()
       volRef.current = null
       markersRef.current = null
@@ -204,7 +232,9 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         if (mode === 'append') indexRef.current.set(shape.last, i)
         shapeRef.current = shape
         prevLenRef.current = n
-        setLegend(legendAt(data, (lastLegendTime.current ? indexRef.current.get(lastLegendTime.current) : undefined) ?? i))
+        const hi = lastLegendTime.current ? indexRef.current.get(lastLegendTime.current) : undefined
+        setLegend(legendAt(data, hi ?? i, hi !== undefined))
+        paintHoverRef.current()
         return
       } catch {
         // 原地更新失败（时间倒退等）：退回整体重设
@@ -314,7 +344,9 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       prevFirstKeyRef.current = newFirstKey
       prevLenRef.current = n
       shapeRef.current = shape
-      setLegend(legendAt(data, (lastLegendTime.current ? idxMap.get(lastLegendTime.current) : undefined) ?? n - 1))
+      const hi = lastLegendTime.current ? idxMap.get(lastLegendTime.current) : undefined
+      setLegend(legendAt(data, hi ?? n - 1, hi !== undefined))
+      paintHoverRef.current()
     } finally {
       // 延迟一帧释放，避免 setVisibleLogicalRange 触发的回调误判为用户拖动
       cancelAnimationFrame(reachFrameRef.current)
@@ -340,6 +372,9 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   }, [chartKey, levelsKey])
 
   const barH = 30
+  // v7 K1：悬停时信息框给出这一根的开高低收、涨跌、振幅与量额，图例里的开高低收、量隐去（保留占位，图表不跳动），只留日期与指标值。
+  const boxOn = hoverInfo && !!hover && !!legend?.hovered && !!legend.bar
+  const { up: upColor, down: downColor } = marketPalette(palette)
   return (
     <div className="flex flex-col" style={fill ? { flex: '1 1 auto', minHeight: 0 } : { height }}>
       {/* 独立顶部 OHLCV 信息条，避免遮挡 K 线顶部价格刻度 */}
@@ -347,24 +382,26 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         <div className="flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--line)] bg-[var(--bg-subtle)]/60 px-3 py-1 text-xs mono">
           <span className="font-medium text-[var(--ink)]">{legend.date}</span>
           <span className="muted">{data.title}</span>
-          {legend.closeOnly && <span className="muted" title="本地日线这一天只有收盘价，没有开高低与成交量；数据健康页可一键补齐">开高低缺失（只有收盘价）</span>}
-          {legend.o !== undefined && (
-            <span className="text-[var(--ink-2)]">
-              开 <strong className="text-[var(--ink)]">{fmt(legend.o, data.digits)}</strong>{' '}
-              高 <strong className="up">{fmt(legend.h, data.digits)}</strong>{' '}
-              低 <strong className="down">{fmt(legend.l, data.digits)}</strong>
-            </span>
-          )}
-          <span className="text-[var(--ink-2)]">
-            收 <strong className="text-[var(--ink)]">{fmt(legend.c, data.digits)}</strong>
-          </span>
           {legend.lines.map((x) => (
             <span key={x.name} style={{ color: x.color }}>
               {x.name} {fmt(x.v, data.digits)}
             </span>
           ))}
-          {data.pane?.name === 'VOL' && legend.v !== undefined && <span className="muted">量 {fmtVol(legend.v, data.volUnit)}</span>}
           {legend.pane.map((x) => <span key={x.name} style={{ color: x.color }}>{x.name} {fmt(x.v, 2)}</span>)}
+          <span className={`contents${boxOn ? ' [&>*]:invisible' : ''}`} aria-hidden={boxOn || undefined}>
+            {legend.closeOnly && <span className="muted" title="本地日线这一天只有收盘价，没有开高低与成交量；数据健康页可一键补齐">开高低缺失（只有收盘价）</span>}
+            {legend.o !== undefined && (
+              <span className="text-[var(--ink-2)]">
+                开 <strong className="text-[var(--ink)]">{fmt(legend.o, data.digits)}</strong>{' '}
+                高 <strong className="up">{fmt(legend.h, data.digits)}</strong>{' '}
+                低 <strong className="down">{fmt(legend.l, data.digits)}</strong>
+              </span>
+            )}
+            <span className="text-[var(--ink-2)]">
+              收 <strong className="text-[var(--ink)]">{fmt(legend.c, data.digits)}</strong>
+            </span>
+            {data.pane?.name === 'VOL' && legend.v !== undefined && <span className="muted">量 {fmtVol(legend.v, data.volUnit)}</span>}
+          </span>
         </div>
       )}
       <div className="relative flex-1" style={{ minHeight: fill ? 160 : Math.max(200, height - barH) }}>
@@ -375,6 +412,11 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
           </div>
         )}
         <div ref={box} className="absolute inset-0 px-2 pb-1" />
+        {boxOn && legend?.bar && hover && (
+          <HoverInfoBox side={hover.side} rightInset={hover.axisW} title={dateLabel(legend.bar.date)} up={upColor} down={downColor}
+            rows={hoverRows(legend.bar, digits, { volUnit: data.volUnit, currency: data.currency })}
+            note={data.currency ? `价格单位：${data.currency}` : undefined} />
+        )}
       </div>
       <ChartAttribution />
     </div>

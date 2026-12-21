@@ -163,7 +163,7 @@ function MinuteKlinePanel({ sec, period, technical }: { sec: Sec; period: '1m' |
     return withTechnicalIndicators({
       dates: bars.map((b) => b.label), times: bars.map((b) => b.t), tz: 28_800,
       close: bars.map((b) => b.c), open: bars.map((b) => b.o), high: bars.map((b) => b.h), low: bars.map((b) => b.l), volume: bars.map((b) => b.v),
-      title: `${MINUTE_LABEL[period]} K 线 · 当前这根实时`, digits: priceDigits(sec.kind),
+      title: `${MINUTE_LABEL[period]} K 线 · 当前这根实时`, digits: priceDigits(sec.kind), currency: sec.kind === 'index' ? undefined : '元',
     }, technical)
   }, [bars, technical, period, sec.kind, chartTheme])
   if (state === 'loading') return <Message>正在取 {MINUTE_LABEL[period]} K 线…</Message>

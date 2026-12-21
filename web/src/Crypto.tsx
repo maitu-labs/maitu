@@ -576,6 +576,7 @@ export default function Crypto() {
       title: `${pairLabel(symbol)} ${IV_TEXT[interval] ?? interval}${market === 'perp' ? ' · 永续' : ''}`,
       digits: priceDigits(close[close.length - 1]), // 与报价头、左栏同一套小数位（cryptoListModel.priceDigits）
       volUnit: baseOf(symbol),
+      currency: splitPair(symbol)?.quote, // 悬停信息框注明价格单位（USDT 等计价币）
     }, technical, undefined, palette)
   }, [bars, interval, symbol, market, chartTheme, technical, palette])
 

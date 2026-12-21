@@ -33,6 +33,10 @@ export type KlineData = {
   high: Num[] | null
   low: Num[] | null
   volume: Num[] | null // 股
+  /** 成交额（与 currency 同币种）；数据源给了才有，悬停信息框才显示，不按收盘 × 量估算。 */
+  amount?: Num[] | null
+  /** 价格与成交额的币种（元、美元、USDT…）；指数等没有币种时不给。悬停信息框里注明。 */
+  currency?: string
   /** 这一根只有收盘价（本地缺开高低）：开高低按收盘价占位画一横，图例显示“开高低缺失”，不编造数值 */
   closeOnly?: boolean[]
   lines: KlineLine[] // 均线等叠加线
@@ -68,6 +72,8 @@ export type KlineProps = {
   onCrosshairDate?: (date: string | null) => void
   /** V10：撑满父容器高度（父容器须是 flex 列布局），此时忽略 height。 */
   fill?: boolean
+  /** v7 K1：悬停时显示这根的信息框（默认显示）；小图（板块云图浮窗）关掉，只在价格轴标高低。 */
+  hoverInfo?: boolean
 }
 
 export type KlineRenderer = {

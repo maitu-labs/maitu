@@ -68,7 +68,7 @@ export function klineData(k: CloudKline): KlineData | null {
     open: cut(k.open), high: cut(k.high), low: cut(k.low), volume: cut(k.volume),
     lines: [ma(5, cssVar('--ma5')), ma(10, cssVar('--ma10')), ma(30, cssVar('--ma30'))],
     pane: volume ? { name: 'VOL', lines: [], bars: { name: 'VOL', values: volume, colors: volColors } } : undefined,
-    title: '日 K（不复权）', digits: 2,
+    title: '日 K（不复权）', digits: 2, currency: '元',
   }
 }
 
@@ -178,7 +178,7 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
         {kd ? (
           <Suspense fallback={<div className="cloud-tip-kph" role="status">正在加载日 K…</div>}>
             <div style={{ height: KLINE_HEIGHT + 22 }}>
-              <LwcKline data={kd} height={KLINE_HEIGHT} seriesKey={`cloud:${code}`} />
+              <LwcKline data={kd} height={KLINE_HEIGHT} seriesKey={`cloud:${code}`} hoverInfo={false} />
             </div>
           </Suspense>
         ) : (

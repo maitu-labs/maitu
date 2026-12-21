@@ -1393,4 +1393,22 @@ body:has(.mobile-drawer[open]) { overflow: hidden; }
   .sec-stack { gap: 1px; line-height: 1.25; }
   .sec-stack .sec-line { display: inline-flex; align-items: baseline; min-width: 0; }
   .sec-stack .sec-code { color: var(--ink-3); font-size: 11px; line-height: 14px; }
+  /* v7 K1：K 线悬停信息框（同花顺式），固定在图的上角、和鼠标分在两边；不接收指针事件，不挡十字线。 */
+  .kline-hoverbox {
+    position: absolute; top: 6px; z-index: 6; min-width: 132px; max-width: min(200px, 46%);
+    padding: 5px 8px 6px; border: 1px solid var(--tooltip-border); border-radius: 6px;
+    background: var(--tooltip-bg); box-shadow: var(--shadow-md); color: var(--ink);
+    font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  .kline-hoverbox.is-left { left: 8px; }
+  .kline-hoverbox.is-right { right: 64px; }
+  .kline-hoverbox-title { margin-bottom: 2px; padding-bottom: 2px; border-bottom: 1px solid var(--line); color: var(--ink); font-family: var(--font-mono); font-weight: 600; white-space: nowrap; }
+  .kline-hoverbox dl { margin: 0; }
+  .kline-hoverbox dl > div { display: flex; justify-content: space-between; gap: 12px; }
+  .kline-hoverbox dt { color: var(--ink-3); }
+  .kline-hoverbox dd { margin: 0; font-family: var(--font-mono); white-space: nowrap; }
+  .kline-hoverbox-note { margin-top: 2px; color: var(--ink-3); font-size: 11px; }
+  @media (max-width: 640px) {
+    .kline-hoverbox { min-width: 112px; padding: 3px 6px 4px; font-size: 11px; line-height: 1.35; }
+  }
 }
