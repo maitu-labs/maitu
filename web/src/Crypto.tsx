@@ -598,6 +598,7 @@ export default function Crypto() {
       title: `${pairLabel(symbol)} ${IV_TEXT[interval] ?? interval}${market === 'perp' ? ' · 永续' : ''}`,
       digits: priceDigits(close[close.length - 1]), // 与报价头、左栏同一套小数位（cryptoListModel.priceDigits）
       volUnit: baseOf(symbol),
+      currency: splitPair(symbol)?.quote, // 悬停信息框注明价格单位（USDT 等计价币）
     }, technical, undefined, palette)
   }, [bars, interval, symbol, market, chartTheme, technical, palette])
 
@@ -816,7 +817,7 @@ export default function Crypto() {
 
   return (
     <div ref={host} className="crypto-host" data-ux-block="crypto">
-      <TerminalLayout storageKey="crypto" leftLabel="加密交易对" rightLabel="共振与资金费率" bottomLabel="资料"
+      <TerminalLayout storageKey="crypto" mainMin={380} leftLabel="加密交易对" rightLabel="共振与资金费率" bottomLabel="资料"
         // v5 W11b：“加密行情 ｜ Polymarket”分段放在左栏最上面（不再占页面顶部一整行），三栏和 A股、美股从同一个 y 开始。
         left={state?.configured
           ? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" /><CryptoMarketList symbols={symbols} active={symbol} ticks={ticks} snapshots={snapshots} followedItems={followedItems} venue={venue}

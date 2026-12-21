@@ -33,6 +33,15 @@ export type KlineData = {
   high: Num[] | null
   low: Num[] | null
   volume: Num[] | null // 股
+  /** 成交额（与 currency 同币种）；数据源给了才有，悬停信息框才显示，不按收盘 × 量估算。 */
+  amount?: Num[] | null
+  /**
+   * 前收（与 dates 对齐，和 close 同一复权口径）：给了就用它算悬停信息框的涨跌、涨跌幅、振幅，null 表示算不出（显示“—”）；
+   * 不给时取上一根收盘。不复权日 K 必须给，否则除权除息日那一根会算错。
+   */
+  prevClose?: Num[] | null
+  /** 价格与成交额的币种（元、美元、USDT…）；指数等没有币种时不给。悬停信息框里注明。 */
+  currency?: string
   /** 这一根只有收盘价（本地缺开高低）：开高低按收盘价占位画一横，图例显示“开高低缺失”，不编造数值 */
   closeOnly?: boolean[]
   lines: KlineLine[] // 均线等叠加线
@@ -43,6 +52,8 @@ export type KlineData = {
   /** 水平价位线（风险地图的入场、止损、目标）；只有 LWC 渲染器画。 */
   priceLevels?: KlinePriceLevel[]
   title: string // 主序列名，如 “K 线（前复权）”
+  /** 最后一根在实时变化时的说明（如“当前这根实时”）：图例只在显示最后一根时接在标题后，悬停历史 K 线时不显示，免得把历史值当成实时值。 */
+  liveNote?: string
   /** 日内 K 线的 Unix 秒（UTC），tz 为显示时相对 UTC 的秒数。 */
   times?: number[]
   tz?: number
@@ -68,6 +79,8 @@ export type KlineProps = {
   onCrosshairDate?: (date: string | null) => void
   /** V10：撑满父容器高度（父容器须是 flex 列布局），此时忽略 height。 */
   fill?: boolean
+  /** v7 K1：悬停时显示这根的信息框（默认显示）；小图（板块云图浮窗）关掉，只在价格轴标高低。 */
+  hoverInfo?: boolean
 }
 
 export type KlineRenderer = {
