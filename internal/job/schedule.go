@@ -37,7 +37,15 @@ const (
 	fullStocksDelay        = 90 * time.Second
 	fullStocksMaxAttempts  = 4
 	fullStocksRetryDelay   = 30 * time.Minute
+
+	// v7 W1：极速同步部分失败（例如 10 年国债、两融没取到）时按 Retry 间隔重试，最多这么多次，之后按已有数据继续推送、收尾。
+	settingFastPartialRetry = "schedule.fast.partial" // 值是“日期:已重试次数”
+	// FastPartialMaxRetries：极速同步部分失败后最多再试几次（数据健康“今日例行同步”一行引用）。
+	FastPartialMaxRetries = 3
 )
+
+// ErrSyncPartial：极速同步跑完但有一部分没取到（任务状态 partial）。调度按不完整处理，不当“数据完整”。
+var ErrSyncPartial = errors.New("极速同步部分失败")
 
 // Scheduler 是 mt serve 内置的每日任务（设计文档 §6.4）：
 // 工作日 17:30 起更新首页及重点标的；当日数据不完整时每 30 分钟重试，22:00 截止。
@@ -87,6 +95,9 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 		}
 		if err == nil && st.State == "failed" {
 			err = errors.New(st.Kind + " 任务失败，详见数据页任务日志")
+		}
+		if err == nil && st.State == "partial" {
+			err = fmt.Errorf("%w（没取到的项见数据页任务日志）", ErrSyncPartial)
 		}
 		return err
 	}
@@ -494,6 +505,11 @@ func (s *Scheduler) tick(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	// v7 W1：部分失败不是失败（照常排全市场同步、照常打分），但也不是“数据完整”：见下方按次数重试。
+	var partialErr error
+	if errors.Is(syncErr, ErrSyncPartial) {
+		partialErr, syncErr = syncErr, nil
+	}
 	if errors.Is(syncErr, ErrJobCanceled) {
 		s.finish(ctx, today)
 		return
@@ -533,9 +549,19 @@ func (s *Scheduler) tick(ctx context.Context) {
 			s.logf("调度：无法安排全市场后台同步：%v", err)
 		}
 	}
+	if partialErr != nil && have && !final {
+		if n, ok := s.nextFastPartialRetry(ctx, today); ok {
+			s.logf("调度：%s %v；%v 后第 %d 次重试（最多 %d 次）", today, partialErr, s.Retry, n, FastPartialMaxRetries)
+			s.retryLater(now, deadline)
+			return
+		}
+		s.logf("调度：%s 重试 %d 次后仍%v，按已有数据继续", today, FastPartialMaxRetries, partialErr)
+	}
 	switch {
-	case have && !degraded:
+	case have && !degraded && partialErr == nil:
 		s.logf("调度：%s 数据完整", today)
+	case have && !degraded:
+		s.logf("调度：%s 数据基本完整（%v）", today, partialErr)
 	case final && have:
 		s.logf("调度：%s 截止时数据仍不完整（降级日），照常推送并注明", today)
 	case final:
@@ -590,6 +616,25 @@ func (s *Scheduler) tickWeekend(ctx context.Context, now time.Time) {
 	if err := s.runner.store.SetSetting(ctx, settingWeeklyFundamentalsDone, key); err != nil {
 		s.logf("财报周检未能保存完成日期：%v", err)
 	}
+}
+
+// nextFastPartialRetry 记下今天极速同步部分失败后的又一次重试；返回这是第几次、还能不能再试。
+func (s *Scheduler) nextFastPartialRetry(ctx context.Context, today string) (int, bool) {
+	st := s.runner.store
+	n := 0
+	if v, err := st.Setting(ctx, settingFastPartialRetry); err == nil {
+		if date, count, ok := strings.Cut(v, ":"); ok && date == today {
+			n, _ = strconv.Atoi(count)
+		}
+	}
+	if n >= FastPartialMaxRetries {
+		return n, false
+	}
+	n++
+	if err := st.SetSetting(ctx, settingFastPartialRetry, today+":"+strconv.Itoa(n)); err != nil {
+		s.logf("调度：保存极速同步重试次数失败：%v", err)
+	}
+	return n, true
 }
 
 // retryLater 安排下一次尝试，不晚于截止时间（截止时刻还会再试最后一次）。
