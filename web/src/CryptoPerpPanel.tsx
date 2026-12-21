@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
-import { api, type CryptoDerivatives, type CryptoLiqSummary, type CryptoLiquidation, type CryptoUnavailable, type DerivativesSignal } from './api'
+import { api, type CryptoDerivatives, type CryptoDerivativesFlow, type CryptoLiqSummary, type CryptoLiquidation, type CryptoUnavailable, type DerivativesSignal } from './api'
 import EChart, { cssVar, type EChartsOption } from './EChart'
 import { useLiveStream } from './hooks/useLiveStream'
 import { marketPalette, type Market } from './marketPalette'
 import { bjAxisLabel, fmtNumber } from './fmt'
 import {
-  basisIncomplete, chartTimeLabel, fmtAnnualPct, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
-  liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, triggeredSignals, type LiqRow,
+  basisIncomplete, chartTimeLabel, flowCardNote, fmtAnnualPct, fmtCoinQty, fmtFlowRatio, fmtLiqPrice, fmtLiqQty, fmtRatePct, fmtUsdAbbr, insufficientSignals,
+  liqSideLabel, liqSideTitle, liqSummaryText, liqTimeLabel, liqTotals, panelVenue, signalBadgeLabel, takerSideText, triggeredSignals, type LiqRow,
 } from './cryptoPerp'
 import { SetCompositeAlertButton } from './PriceAlerts'
 import { perpAlertPreset } from './compositeConditions'
@@ -42,8 +42,12 @@ type LiqEvents = {
   crypto_unavailable: CryptoUnavailable
 }
 
-function ChartCard({ title, note, empty, footer, children }: { title: string; note?: string; empty: boolean; footer?: ReactNode; children?: ReactNode }) {
-  return <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] p-2">
+function ChartCard({ title, note, empty, footer, children, block, asOf }: {
+  title: string; note?: string; empty: boolean; footer?: ReactNode; children?: ReactNode
+  /** v8-G5：新增的两块带 data-ux-block 与 data-asof（数据时间，毫秒），供验收脚本核对可见时间。 */
+  block?: string; asOf?: number
+}) {
+  return <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] p-2" data-ux-block={block} data-asof={asOf ? String(asOf) : undefined}>
     <div className="mb-1 flex flex-wrap items-baseline gap-x-2 px-1 text-xs">
       <strong className="text-[var(--ink)]">{title}</strong>
       {note && <span className="text-[11px] text-[var(--ink-3)]">{note}</span>}
@@ -113,6 +117,51 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
   const basis = useMemo(() => data?.basis ?? [], [data])
   const lsr = useMemo(() => data?.lsr ?? [], [data])
   const latestFunding = funding[funding.length - 1]
+  // v8-G5：主动买卖比、大户持仓多空比。服务端已按 6 小时规则筛过：没有或过期时是空数组，这时整块不出现。
+  const flow = data as (CryptoDerivatives & CryptoDerivativesFlow) | null
+  const taker = useMemo(() => flow?.taker ?? [], [flow])
+  const topPosition = useMemo(() => flow?.topPosition ?? [], [flow])
+  const takerNote = flowCardNote('taker', taker)
+  const topNote = flowCardNote('topPosition', topPosition)
+
+  const takerOption = useMemo<EChartsOption>(() => ({
+    animation: false, grid,
+    xAxis: axisTime(days > 1),
+    yAxis: { type: 'value', name: '买卖比', scale: true, axisLabel: { fontSize: 10 }, splitLine: { show: true } },
+    tooltip: { trigger: 'axis', formatter: (params: unknown) => {
+      const arr = params as { value: [number, number] }[]
+      const t = arr[0]?.value?.[0]
+      const p = taker.find(x => x.t === t)
+      if (!p) return ''
+      const side = takerSideText(p.ratio)
+      let s = `${chartTimeLabel(p.t)}<br/>主动买卖比 ${fmtFlowRatio(p.ratio)}${side ? `（${side}）` : ''}`
+      if (p.buyVol != null && p.sellVol != null) s += `<br/>主动买入 ${fmtCoinQty(p.buyVol)} · 主动卖出 ${fmtCoinQty(p.sellVol)}（币数）`
+      return s
+    } },
+    series: [{
+      type: 'line', name: '主动买卖比', symbol: 'none', data: taker.map(p => [p.t, p.ratio]),
+      markLine: { silent: true, symbol: 'none', label: { show: false }, data: [{ yAxis: 1 }], lineStyle: { type: 'dashed', color: cssVar('--ink-3') } },
+    }],
+  }), [taker, days])
+
+  const topOption = useMemo<EChartsOption>(() => ({
+    animation: false, grid,
+    xAxis: axisTime(days > 1),
+    yAxis: { type: 'value', name: '多空比', scale: true, axisLabel: { fontSize: 10 }, splitLine: { show: true } },
+    tooltip: { trigger: 'axis', formatter: (params: unknown) => {
+      const arr = params as { value: [number, number] }[]
+      const t = arr[0]?.value?.[0]
+      const p = topPosition.find(x => x.t === t)
+      if (!p) return ''
+      let s = `${chartTimeLabel(p.t)}<br/>大户持仓多空比 ${fmtFlowRatio(p.ratio)}`
+      if (p.longPct != null && p.shortPct != null) s += `<br/>多头持仓占比 ${fmtNumber(p.longPct * 100, 1)}% · 空头持仓占比 ${fmtNumber(p.shortPct * 100, 1)}%`
+      return s
+    } },
+    series: [{
+      type: 'line', name: '大户持仓多空比', symbol: 'none', data: topPosition.map(p => [p.t, p.ratio]),
+      markLine: { silent: true, symbol: 'none', label: { show: false }, data: [{ yAxis: 1 }], lineStyle: { type: 'dashed', color: cssVar('--ink-3') } },
+    }],
+  }), [topPosition, days])
 
   const fundingOption = useMemo<EChartsOption>(() => ({
     animation: false, grid,
@@ -240,6 +289,12 @@ export function CryptoPerpPanel({ symbol, perpEnabled, perpSymbols, perpVenues, 
         <ChartCard title="多空账户比" note="多头账户 / 空头账户" empty={lsr.length === 0}>
           <EChart option={lsrOption} height={200} />
         </ChartCard>
+        {takerNote && <ChartCard title="主动买卖比" note={takerNote} empty={false} block="crypto-perp-taker" asOf={flow?.asOf?.taker}>
+          <EChart option={takerOption} height={200} />
+        </ChartCard>}
+        {topNote && <ChartCard title="大户持仓多空比" note={topNote} empty={false} block="crypto-perp-top-position" asOf={flow?.asOf?.topPosition}>
+          <EChart option={topOption} height={200} />
+        </ChartCard>}
       </div>
 
       <div className="w-full shrink-0 lg:w-80">

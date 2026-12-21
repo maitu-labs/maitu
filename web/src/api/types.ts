@@ -1882,6 +1882,15 @@ export type SimLive = {
   note?: string
 }
 
+// v8-G5：合约指标里的主动买卖比、大户持仓多空比（/api/crypto/perp/{symbol}/derivatives 新增字段）。
+// 服务端只在最新一点不超过 6 小时（日粒度 3 个桶）时返回序列，否则为空数组、asOf 为 0；某个交易所不提供时也是空数组。
+export type DerivativesTakerPoint = { t: number; ratio: number; buyVol: Num; sellVol: Num }
+export type CryptoDerivativesFlow = {
+  taker?: DerivativesTakerPoint[]
+  topPosition?: DerivativesLSRPoint[]
+  asOf: { taker?: number; topPosition?: number }
+}
+
 // v8-G4：美股告警规则的监控状态与现价（GET /api/alerts/us-watch，键为美股代码）。
 export type USAlertWatchItem = {
   /** paused：美股插件没装或已停用；closed：不在美股常规时段；stale：常规时段内取不到报价；watching：监控中。 */

@@ -140,7 +140,7 @@ func TestPerpOpenInterestHistory(t *testing.T) {
 		fmt.Fprint(w, "]")
 	}))
 	defer srv.Close()
-	s := &Source{bases: []string{srv.URL}, http: srv.Client(), now: time.Now, perpBase: srv.URL}
+	s := &Source{bases: []string{srv.URL}, http: srv.Client(), now: func() time.Time { return time.UnixMilli(to) }, perpBase: srv.URL} // v8-G5：接口只认 30 天内的起点，钉住 now
 	obs, err := s.OpenInterestHistory(context.Background(), "BTCUSDT", "1H", from, to)
 	if err != nil || len(obs) != 502 || requests.Load() != 2 {
 		t.Fatalf("obs=%d requests=%d err=%v", len(obs), requests.Load(), err)
@@ -219,7 +219,7 @@ func TestLongShortRatio(t *testing.T) {
 		_, _ = w.Write(raw)
 	}))
 	defer srv.Close()
-	s := &Source{bases: []string{srv.URL}, http: srv.Client(), now: time.Now, perpBase: srv.URL}
+	s := &Source{bases: []string{srv.URL}, http: srv.Client(), now: func() time.Time { return time.UnixMilli(1796356800000) }, perpBase: srv.URL} // v8-G5：钉住 now
 	from, to := int64(1796346000000), int64(1796356800000)
 	pts, err := s.LongShortRatio(context.Background(), "BTCUSDT", "1H", from, to)
 	if err != nil || len(pts) != 3 || requests.Load() != 1 {
@@ -244,7 +244,7 @@ func TestLongShortRatio451Gate(t *testing.T) {
 		w.WriteHeader(http.StatusUnavailableForLegalReasons)
 	}))
 	defer srv.Close()
-	s := &Source{bases: []string{srv.URL}, http: srv.Client(), now: time.Now, perpBase: srv.URL}
+	s := &Source{bases: []string{srv.URL}, http: srv.Client(), now: func() time.Time { return time.UnixMilli(1796356800000) }, perpBase: srv.URL} // v8-G5：钉住 now
 	if _, err := s.LongShortRatio(context.Background(), "BTCUSDT", "1H", 1796346000000, 1796356800000); err == nil {
 		t.Fatal("451 应报错")
 	}

@@ -193,6 +193,7 @@ type PerpResetCounts struct {
 	Funding int64 `json:"funding"`
 	OI      int64 `json:"oi"`
 	LSR     int64 `json:"lsr"`
+	Flow    int64 `json:"flow"` // v8-G5 crypto_flow（主动买卖比与大户持仓多空比）
 }
 
 // PerpCounts 返回永续 K 线、资金费率、持仓量与多空比行数，只读不删除，不含现货。
@@ -206,6 +207,7 @@ func (s *Store) PerpCounts(ctx context.Context) (PerpResetCounts, error) {
 		{&c.Funding, `SELECT COUNT(*) FROM crypto_funding`},
 		{&c.OI, `SELECT COUNT(*) FROM crypto_oi`},
 		{&c.LSR, `SELECT COUNT(*) FROM crypto_lsr`},
+		{&c.Flow, `SELECT COUNT(*) FROM crypto_flow`},
 	} {
 		if err := s.duck.QueryRowContext(ctx, q.sql).Scan(q.dst); err != nil {
 			return c, err
@@ -214,7 +216,7 @@ func (s *Store) PerpCounts(ctx context.Context) (PerpResetCounts, error) {
 	return c, nil
 }
 
-// ResetPerp 单事务清空永续数据（crypto_bar market='perp'、crypto_funding、crypto_oi、crypto_lsr），返回删除行数。
+// ResetPerp 单事务清空永续数据（crypto_bar market='perp'、crypto_funding、crypto_oi、crypto_lsr、crypto_flow），返回删除行数。
 // 仅供显式一次性命令 mt crypto perp-reset -yes 使用，绝不触碰 market='spot' 的行。
 func (s *Store) ResetPerp(ctx context.Context) (PerpResetCounts, error) {
 	s.duckWriteMu.Lock()
@@ -233,6 +235,7 @@ func (s *Store) ResetPerp(ctx context.Context) (PerpResetCounts, error) {
 		{&c.Funding, `DELETE FROM crypto_funding`},
 		{&c.OI, `DELETE FROM crypto_oi`},
 		{&c.LSR, `DELETE FROM crypto_lsr`},
+		{&c.Flow, `DELETE FROM crypto_flow`},
 	} {
 		res, err := tx.ExecContext(ctx, q.sql)
 		if err != nil {
