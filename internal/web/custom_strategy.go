@@ -68,9 +68,12 @@ func (s *Server) saveCustomStrategy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// v7-W5：旧接口不记来源（一律“我的”），模型产出的规则不能从这里绕过 AI 来源（见 strategy_ai_origin.go）。
-	if _, ok := s.aiDraftSpecModel(r.Context(), customSpecFingerprint(req.Spec)); ok {
-		writeErr(w, http.StatusConflict, errAIDraftSpecLegacy)
-		return
+	// 更新已有策略时，规则没变（只改名称、说明）或者这条本来就是 AI 来源的，不拦（Fable 评审 #148 建议）。
+	if fp := customSpecFingerprint(req.Spec); !s.legacySpecUnchanged(r.Context(), req.ID, fp) {
+		if _, ok := s.aiDraftSpecModel(r.Context(), fp); ok {
+			writeErr(w, http.StatusConflict, errAIDraftSpecLegacy)
+			return
+		}
 	}
 	id, err := s.store.SaveCustomStrategy(r.Context(), store.CustomStrategyItem{
 		ID:          req.ID,

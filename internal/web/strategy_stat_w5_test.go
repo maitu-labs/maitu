@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,6 +125,39 @@ func TestStrategyStatStaleSummaryRequeueAndComputeNow(t *testing.T) {
 	}
 	if now.Strategy.Backtest == nil || now.Strategy.Backtest.DataTo != "2025-01-07" || now.Strategy.Pending {
 		t.Fatalf("立即计算后应是当前日期的摘要：%+v", now.Strategy)
+	}
+	// 202 两条路（Fable 评审 #148 建议）：
+	// ① 后台队列此刻正在算同一条：不另开一份，直接回 202。
+	hs300("2025-01-08")
+	job := strategyStatJob{key: created.Key, specVersion: created.Strategy.SpecVersion, dataDate: "2025-01-08", kind: registry.KindRule}
+	q := srv.strategyStatQueue()
+	q.mu.Lock()
+	q.current = job.id()
+	q.mu.Unlock()
+	rec = do(h, http.MethodPost, "/api/strategies/"+created.Key+"/stat", "", cookies, "http://mt.local")
+	q.mu.Lock()
+	q.current = ""
+	q.mu.Unlock()
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"running":true`) {
+		t.Fatalf("队列正在算同一条 = %d %s", rec.Code, rec.Body)
+	}
+	// ② 等待时间内没算完（这里先占住“立即计算”的槽，让后台那份排着）：回 202，放开槽后接着算完落库。
+	strategyStatNowSlot <- struct{}{}
+	wait := strategyStatNowWait
+	strategyStatNowWait = 50 * time.Millisecond
+	rec = do(h, http.MethodPost, "/api/strategies/"+created.Key+"/stat", "", cookies, "http://mt.local")
+	strategyStatNowWait = wait
+	<-strategyStatNowSlot
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"running":true`) {
+		t.Fatalf("没算完 = %d %s", rec.Code, rec.Body)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if srv.strategyStatFresh(ctx, created.Key, "2025-01-08") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("放开槽后应接着算完")
+		}
 	}
 	if rec := do(h, http.MethodPost, "/api/strategies/cs:999999/stat", "", cookies, "http://mt.local"); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown key = %d %s", rec.Code, rec.Body)

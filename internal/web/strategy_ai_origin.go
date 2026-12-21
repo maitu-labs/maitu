@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"log"
 	"slices"
+	"strconv"
 
 	"market-thermometer/internal/ai/insight"
 	"market-thermometer/internal/backtest"
@@ -129,3 +130,16 @@ const errAIDraftSpecUpdate = "这一版是 AI 生成的规则，不能存成“�
 
 // errAIDraftSpecLegacy 是旧接口保存命中 AI 指纹时的提示。
 const errAIDraftSpecLegacy = "这条规则是 AI 生成的，请在策略库保存（会记为 AI 来源）"
+
+// legacySpecUnchanged 给旧接口 PUT /api/custom-strategies/{id} 用：库里这条已经是 AI 来源，或者提交的规则和库里的一样
+// （只改名称、说明），返回 true，不再按 AI 指纹拦。新建（id 为 0）或读不到时返回 false。
+func (s *Server) legacySpecUnchanged(ctx context.Context, id int64, fp string) bool {
+	if id <= 0 {
+		return false
+	}
+	it, _, _, err := s.findStrategy(ctx, registry.KeyPrefixCustom+strconv.FormatInt(id, 10))
+	if err != nil || it.custom == nil {
+		return false
+	}
+	return it.env.Source == registry.SourceAI || customSpecFingerprint(it.custom.Spec) == fp
+}

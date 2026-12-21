@@ -106,6 +106,15 @@ func TestAIDraftSpecForcesAISource(t *testing.T) {
 	if rec := do(h, http.MethodPost, "/api/custom-strategies", string(raw), cookies, "http://mt.local"); rec.Code != http.StatusOK {
 		t.Fatalf("旧接口保存手改过的规则 = %d %s", rec.Code, rec.Body)
 	}
+	// 旧接口更新已有策略：库里规则本来就和模型产出一样，只改名称、规则不变，不拦（Fable 评审 #148 建议）；
+	// 把另一条手写策略改成模型原样产出的规则，仍然拦。
+	raw, _ = json.Marshal(map[string]any{"name": "旧接口改名", "spec": spec})
+	if rec := do(h, http.MethodPut, "/api/custom-strategies/"+strconv.FormatInt(id, 10), string(raw), cookies, "http://mt.local"); rec.Code != http.StatusOK {
+		t.Fatalf("旧接口规则没变的更新 = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, http.MethodPut, "/api/custom-strategies/"+strings.TrimPrefix(userKey, "cs:"), string(raw), cookies, "http://mt.local"); rec.Code != http.StatusConflict {
+		t.Fatalf("旧接口把手写策略改成 AI 规则 = %d %s", rec.Code, rec.Body)
+	}
 }
 
 func clone(m map[string]any) map[string]any {
