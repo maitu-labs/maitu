@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterSituations, situationDetail, situationsConclusion, situationsReady, situationTitle } from './situationsModel.ts'
+import { filterSituations, situationDetail, situationsConclusion, situationsMoreLabel, situationsReady, situationTitle } from './situationsModel.ts'
 
 const base = { available: true, day: '2026-12-16', today: true, items: [{ code: '600001', name: '甲', kind: 'up', tags: [] }] }
 
@@ -73,4 +73,12 @@ test('rates line and seal peak only show what the source gave', async () => {
   assert.equal(sealText({ maxSealAmount: 4e8 }), '封单峰值 4 亿')
   assert.equal(sealText({}), '')
   assert.equal(situationDetail({ code: '1', name: 'a', kind: 'up', tags: [], boardText: '首板', sealAmount: 1e8, maxSealAmount: 4e8 }), '首板 · 封单 1 亿（峰值 4 亿）')
+})
+
+// v7 W1（S25 盘中复评）：接口只给前 55 只、当天共 182 只时，按钮说清是前 55 只、共 182 只；“我的”写全部。
+test('expand button tells how many are listed out of the total', () => {
+  assert.equal(situationsMoreLabel(55, 55, 182, false), '展开前 55 只（共 182 只）')
+  assert.equal(situationsMoreLabel(40, 40, 40, false), '展开全部 40 只')
+  assert.equal(situationsMoreLabel(40, 40, undefined, false), '展开全部 40 只')
+  assert.equal(situationsMoreLabel(11, 55, 182, true), '展开全部 11 只')
 })
