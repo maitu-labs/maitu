@@ -44,10 +44,10 @@ export function paletteQuoteStale(stream: string, snap: { time?: string; arrived
 /**
  * 行内文字：价格（场内 ETF 3 位、股票和指数 2 位）与今日涨跌（按现价 / 昨收算，和看盘页左栏同一口径）。
  * 写法用全站 fmt 的 price / signedPct（不加千分位，和看盘报价头一致；Fable 评审 #145 第 4 条）。
- * 没有价格返回 null（不显示）；没有昨收时只写价格。
+ * 没有价格、或报价待核（H1：各源都偏离本地收盘过大，suspect）时返回 null（不显示）；没有昨收时只写价格。
  */
-export function paletteQuoteText(kind: string, snap: { price: number; preClose: number } | undefined | null): { price: string; pct: string; dir: 'up' | 'down' | 'flat' } | null {
-  if (!snap || !(snap.price > 0)) return null
+export function paletteQuoteText(kind: string, snap: { price: number; preClose: number; suspect?: boolean } | undefined | null): { price: string; pct: string; dir: 'up' | 'down' | 'flat' } | null {
+  if (!snap || snap.suspect || !(snap.price > 0)) return null
   const digits = kind === 'fund' ? 3 : 2
   const price = fmtPrice(snap.price, digits)
   if (!(snap.preClose > 0)) return { price, pct: '', dir: 'flat' }

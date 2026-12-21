@@ -38,6 +38,8 @@ test('v7-W2：行内文字——ETF 3 位、股票 2 位，写法同全站 fmt�
   assert.deepEqual(paletteQuoteText('stock', { price: 10, preClose: 0 }), { price: '10.00', pct: '', dir: 'flat' })
   assert.equal(paletteQuoteText('stock', { price: 0, preClose: 10 }), null)
   assert.equal(paletteQuoteText('stock', undefined), null)
+  // 报价待核（H1 的价格护栏）：不显示价格
+  assert.equal(paletteQuoteText('fund', { price: 40.76, preClose: 4.07, suspect: true }), null)
 })
 
 test('v7：推流断开时价格标“推送中断，价格停在 时:分:秒”，正常时不标', () => {
