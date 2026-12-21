@@ -38,11 +38,11 @@ func (s *Server) dailySyncHealth(ctx context.Context, now time.Time) job.HealthD
 	if err != nil {
 		return readFailure(healthDomainDailySync, "今日例行同步", job.HealthGroupCore, err)
 	}
-	return dailySyncDomain(jobs, now, trading)
+	return dailySyncDomain(jobs, now, trading, s.opt.ScheduleOff)
 }
 
-// dailySyncDomain（纯函数）：jobs 是最近的任务记录（新的在前）。
-func dailySyncDomain(jobs []store.JobRun, now time.Time, trading bool) job.HealthDomain {
+// dailySyncDomain（纯函数）：jobs 是最近的任务记录（新的在前）；scheduleOff 是服务以 -schedule=false 运行（不会自动同步、也不会自动重试）。
+func dailySyncDomain(jobs []store.JobRun, now time.Time, trading, scheduleOff bool) job.HealthDomain {
 	d := job.HealthDomain{Domain: healthDomainDailySync, Label: "今日例行同步", Group: job.HealthGroupCore,
 		Affects: []string{"温度计得分", "全市场日线", "今日页", "成交额对比"}}
 	local := now.In(ds.Shanghai)
@@ -60,7 +60,10 @@ func dailySyncDomain(jobs []store.JobRun, now time.Time, trading bool) job.Healt
 	// 核心指标这一步看极速同步和“只同步核心指标”里最近的一次：部分失败后重试成功就算齐了。
 	fast, full := latestTodayJob(jobs, today, fastSyncJob, coreSyncJob), latestTodayJob(jobs, today, fullStocksJob)
 	if fast == nil {
-		d.Status, d.Detail = job.HealthIdle, "今天的例行同步还没有记录（服务以 -schedule=false 运行时不会自动同步）"
+		d.Status, d.Detail = job.HealthIdle, "今天的例行同步还没有记录"
+		if scheduleOff {
+			d.Detail += "（服务以 -schedule=false 运行，不会自动同步）"
+		}
 		return d
 	}
 	var issues []string
@@ -94,7 +97,9 @@ func dailySyncDomain(jobs []store.JobRun, now time.Time, trading bool) job.Healt
 	if len(issues) > 0 {
 		d.Status = job.HealthPartial
 		d.Detail = strings.Join(append(issues, running...), "；")
-		d.Recover = strings.Join(recover, "；")
+		if !scheduleOff { // 调度关着时没有自动重试，只留按钮
+			d.Recover = strings.Join(recover, "；")
+		}
 		raw := fast.Detail
 		if full != nil && (full.Status == "failed" || full.Status == "partial") {
 			raw = full.Detail

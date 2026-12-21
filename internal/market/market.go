@@ -17,6 +17,9 @@ const (
 	RoleBreadth   Role = "breadth"     // T3：站上 200 日均线的个股占比（%）
 )
 
+// LaggedRoles 是打分只用前一交易日值的输入（T+1 发布）：当天没取到不影响当天的分数（v7 W1：调度据此决定等不等重试）。
+var LaggedRoles = map[Role]bool{RoleFloatMV: true, RoleMarginBuy: true}
+
 // SlowRoles 是允许前值填充的慢变量（最多 Params.MaxFillDays 个交易日）。
 var SlowRoles = map[Role]bool{RolePE: true, RoleBondY10: true}
 

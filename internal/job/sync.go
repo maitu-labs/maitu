@@ -44,6 +44,8 @@ type Status struct {
 	EtaSec          int64     `json:"etaSec,omitempty"`
 	Cancelable      bool      `json:"cancelable"`
 	CancelRequested bool      `json:"cancelRequested,omitempty"`
+	// FailedMetrics：这次核心指标同步没取到的指标 ID（v7 W1：调度据此判断缺的项进不进当天打分）。
+	FailedMetrics []string `json:"failedMetrics,omitempty"`
 }
 
 // Runner 串行执行后台任务：同一时刻只允许一个。
@@ -245,9 +247,15 @@ func (r *Runner) RunSync(ctx context.Context, full bool) (*Status, error) {
 	return r.runSync(ctx, id, full, false), nil
 }
 
+// coreSyncTimeout 是 RunSyncCore 的总时限。
+const coreSyncTimeout = 5 * time.Minute
+
 // RunSyncCore 同步执行“只同步核心指标”（不设极速同步的时间预算、并发拉取），返回最终状态。
 // v7 W1：极速同步因 4.5 秒预算没取到某些核心指标时，调度的重试用它（12-21 两融、流通市值在极速同步里超时，单独同步核心指标就齐了）。
 func (r *Runner) RunSyncCore(ctx context.Context) (*Status, error) {
+	// v7 W1：总时限 5 分钟。没有极速同步的预算，个别上游卡住时不能把调度（和数据页的任务槽）一直占着。
+	ctx, cancel := context.WithTimeout(ctx, coreSyncTimeout)
+	defer cancel()
 	ctx, id, err := r.begin(ctx, "sync-core")
 	if err != nil {
 		return nil, err
@@ -375,7 +383,7 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) 
 	r.update(func(s *Status) { s.Phase, s.Total, s.Done = "core", len(metrics), 0 })
 
 	to := r.now().In(ds.Shanghai)
-	var failed []string
+	var failed, failedIDs []string
 	var primaryBudget time.Duration
 	if mode == coreFast {
 		primaryBudget = 2500 * time.Millisecond
@@ -428,12 +436,14 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) 
 		for i, err := range results {
 			if err != nil {
 				failed = append(failed, metrics[i].Name)
+				failedIDs = append(failedIDs, string(metrics[i].ID))
 			}
 		}
 	} else {
 		for _, m := range metrics {
 			if fetch(m) != nil {
 				failed = append(failed, m.Name)
+				failedIDs = append(failedIDs, string(m.ID))
 			}
 			if ctx.Err() != nil {
 				break
@@ -441,6 +451,7 @@ func (r *Runner) syncCoreMetrics(ctx context.Context, full bool, mode coreMode) 
 		}
 	}
 
+	r.update(func(s *Status) { s.FailedMetrics = failedIDs })
 	state, detail = "done", fmt.Sprintf("%d 个指标同步完成", len(metrics))
 	switch {
 	case len(failed) == len(metrics) && len(metrics) > 0:
