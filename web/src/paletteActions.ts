@@ -9,6 +9,7 @@ import type { AIConfigState } from './aiChat.ts'
 import { pageHref, pageMeta } from './navigationModel.ts'
 import { SETTING_ITEMS, settingHref, type SettingItem } from './settings/settingsIndex.ts'
 import { SETTINGS_TAB_LABEL } from './settingsTab.ts'
+import { cleanSecName, splitSecPrefix } from './ui/secNameModel.ts'
 
 export type PaletteSection = '最近访问' | '证券' | '动作' | '页面' | '设置项' | '问 AI'
 
@@ -44,6 +45,8 @@ export type PaletteEntry = {
   score: number
   /** v7-W2：证券行对应的证券（取现价涨跌用）。现价不写进 title / detail：这两个字段会存进“最近访问”，价格会冻在里面。 */
   sec?: { kind: string; code: string }
+  /** v7-W2：交易所状态前缀（XD 除息、XR 除权、N 上市首日…），证券行在名称前画成小标签，不写进 title。 */
+  tag?: string
 }
 
 export const normalizeQuery = (value: string) => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')
@@ -170,9 +173,18 @@ export const ACTION_DEFS: readonly ActionDef[] = [
   },
 ]
 
-/** v7-W2：证券一律写“名称 代码”（贵州茅台 600519），和全站 SecName 一致；没名称时只写代码。 */
-export function targetLabel(t: Pick<PaletteTarget, 'code' | 'name'>): string {
-  return `${t.name} ${t.code}`.trim()
+/**
+ * v7-W2：证券一律写“名称 代码”（贵州茅台 600519），和全站 SecName 一致；没名称时只写代码。
+ * 除息日接口给的名称是“XD贵州茅台”：前缀去掉（证券行另画小标签，见 securityTag），名称才在最前面。
+ */
+export function targetLabel(t: Pick<PaletteTarget, 'code' | 'name'> & { kind?: string }): string {
+  const name = splitSecPrefix(cleanSecName(t.code, t.name, t.kind)).name
+  return `${name} ${t.code}`.trim()
+}
+
+/** v7-W2：名称上的交易所状态前缀（XD、XR、DR、N、C）；没有为空串。 */
+export function securityTag(t: Pick<PaletteTarget, 'code' | 'name'> & { kind?: string }): string {
+  return splitSecPrefix(cleanSecName(t.code, t.name, t.kind)).prefix
 }
 
 /**

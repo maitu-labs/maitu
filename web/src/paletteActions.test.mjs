@@ -31,6 +31,18 @@ test('动作注册表：有当前股票时标题带代码与名称，写操作�
   assert.deepEqual(alert.effect, { type: 'alert', target: maotai })
 })
 
+test('v7-W2：证券写“名称 代码”，除息日的 XD 前缀拆出来不打头', async () => {
+  const { targetLabel, securityTag } = await import('./paletteActions.ts')
+  assert.equal(targetLabel({ code: '600519', name: 'XD贵州茅台' }), '贵州茅台 600519')
+  assert.equal(securityTag({ code: '600519', name: 'XD贵州茅台' }), 'XD')
+  assert.equal(targetLabel({ code: '600519', name: '贵州茅台' }), '贵州茅台 600519')
+  assert.equal(securityTag({ code: '600519', name: '贵州茅台' }), '')
+  assert.equal(targetLabel({ code: '600519', name: '' }), '600519')
+  assert.equal(targetLabel({ code: '000001', name: '*ST 某某' }), '*ST 某某 000001')
+  const xd = { kind: 'stock', code: '600519', name: 'XD贵州茅台' }
+  assert.ok(actionEntries('', env(), xd, true).some((item) => item.title === '模拟下单：贵州茅台 600519'))
+})
+
 test('v7-W2：动作组有“模拟下单：贵州茅台 600519”，只打开持仓页并预填快捷下单，不在面板里下单', () => {
   const order = actionEntries('', env(), maotai, true).find((item) => item.key === 'action:sim-order:stock:600519')
   assert.ok(order)

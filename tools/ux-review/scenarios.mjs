@@ -1854,7 +1854,10 @@ async function w2PaletteRows(dialog) {
   return dialog.evaluate((root) => Array.from(root.querySelectorAll('[role=option][data-sec]')).map((el) => {
     const sec = el.getAttribute('data-sec') || ''
     const priceEl = el.querySelector('[data-live-price]')
-    return { sec, live: priceEl?.getAttribute('data-live-sec') || '', code: sec.split(':').slice(1).join(':'), text: (el.textContent || '').replace(/\s+/g, ' ').trim(), price: priceEl ? Number(priceEl.getAttribute('data-live-price')) : null }
+    // 名称取标题那一段：除息日等状态前缀（XD…）是标题前的小标签，不算名称
+    const title = (el.querySelector('.font-medium')?.textContent || '').replace(/\s+/g, ' ').trim()
+    const tag = (el.querySelector('.sec-prefix')?.textContent || '').trim()
+    return { sec, live: priceEl?.getAttribute('data-live-sec') || '', code: sec.split(':').slice(1).join(':'), tag, text: title || (el.textContent || '').replace(/\s+/g, ' ').trim(), price: priceEl ? Number(priceEl.getAttribute('data-live-price')) : null }
   })).catch(() => [])
 }
 
@@ -1875,7 +1878,7 @@ export const V7_W2_SCENARIOS = [
       await h.shot('palette-gzmt')
       const rows = await w2PaletteRows(dialog)
       const first = rows[0]
-      h.record(first && /^贵州茅台\s*600519/.test(first.text) ? 'pass' : 'fail', '第一条是“贵州茅台 600519”，名称在前', first ? `「${first.text}」` : '没有证券行')
+      h.record(first && /^贵州茅台\s*600519/.test(first.text) ? 'pass' : 'fail', '第一条是“贵州茅台 600519”，名称在前', first ? `「${first.text}」${first.tag ? `（前面小标签 ${first.tag}）` : ''}` : '没有证券行')
       const nameFirst = evaluateNameFirst(rows.map((r) => ({ code: r.code, text: r.text, where: '⌘K' })))
       h.record(nameFirst.length ? 'fail' : 'pass', '⌘K 证券行一律名称在前（7.2 第 4 条）', nameFirst.length ? nameFirst.map((x) => `「${x.text}」`).join('、') : `${rows.length} 行`)
       const quote = await h.apiJSON('/api/securities/stock/600519/quote')
@@ -1886,6 +1889,7 @@ export const V7_W2_SCENARIOS = [
       }
       const options = (await dialog.locator('[role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
       const order = options.find((t) => /^模拟下单：贵州茅台 600519/.test(t))
+      // 除息日等：动作标题里不带 XD 前缀（名称在前）
       h.record(order ? 'pass' : 'fail', '动作里有“模拟下单：贵州茅台 600519”', order ? `「${order}」` : `动作：${options.filter((t) => /：/.test(t)).slice(0, 6).join(' / ') || '无'}`)
       if (order) {
         await h.click(dialog.locator('[role=option]', { hasText: '模拟下单：贵州茅台 600519' }).first(), '点“模拟下单：贵州茅台 600519”')

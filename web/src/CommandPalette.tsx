@@ -8,7 +8,7 @@ import { pageHref, resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
   actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, pageEntryScore,
-  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, settingEntries, strategyDraftEntry, strategyEntries, targetLabel, tryChips, type PaletteEntry, type PaletteMarket,
+  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, securityTag, settingEntries, strategyDraftEntry, strategyEntries, targetLabel, tryChips, type PaletteEntry, type PaletteMarket,
   type PaletteStrategy, type PaletteTarget,
 } from './paletteActions'
 import { followAdd, markCryptoBackfill, undoFollow } from './cryptoListModel'
@@ -28,6 +28,8 @@ export type NavItem = { path: string; label: string; group: string; keywords?: s
 export type PaletteAction = { key: string; title: string; search: string; run: () => void }
 
 const kinds: Record<string, string> = { stock: '股票', fund: '场内 ETF', ofund: '场外基金', index: '指数', crypto: '加密交易对', us: '美股' }
+/** 交易所状态前缀的说明（与 ui/SecName 的小标签同一套文字）。 */
+const SEC_TAG_TITLE: Record<string, string> = { XD: '除息日（XD）', XR: '除权日（XR）', DR: '除权除息日（DR）', N: '上市首日（N）', C: '上市后前 5 个交易日（C）' }
 const coinNames: Record<string, string> = { BTC: '比特币 Bitcoin', ETH: '以太坊 Ethereum', SOL: '索拉纳 Solana', XRP: '瑞波币 Ripple' }
 const coinName = (symbol: string) => coinNames[symbol.replace(/(USDT|USDC|FDUSD|USD)$/, '')] ?? ''
 
@@ -228,7 +230,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       ], activeMarket)
       securitiesByKind.sort((a, b) => Number(normalizeQuery(b.code) === securityQuery) - Number(normalizeQuery(a.code) === securityQuery))
       securities.push(...securitiesByKind.slice(0, 14).map((sec): PaletteEntry => ({
-        key: `security:${sec.kind}:${sec.code}`, section: '证券', title: targetLabel(sec), detail: kinds[sec.kind] ?? sec.kind, sec: { kind: sec.kind, code: sec.code },
+        key: `security:${sec.kind}:${sec.code}`, section: '证券', title: targetLabel(sec), tag: securityTag(sec), detail: kinds[sec.kind] ?? sec.kind, sec: { kind: sec.kind, code: sec.code },
         effect: { type: 'href', href: sec.kind === 'crypto' ? cryptoHash(sec.code) : quoteHash(sec) },
         score: normalizeQuery(sec.code) === securityQuery || normalizeQuery(sec.name).startsWith(securityQuery) ? 0 : 1,
       })))
@@ -402,6 +404,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
             className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${index === active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink)] hover:bg-[var(--panel-2)]'}`}>
             <span className="flex min-w-0 items-center gap-2">
               {item.section === '问 AI' && <Bot size={14} className="shrink-0 text-[var(--accent)]" aria-hidden />}
+              {item.tag && <span className="sec-prefix" title={SEC_TAG_TITLE[item.tag]}>{item.tag}</span>}
               <span className="truncate font-medium">{item.title}</span>
               {item.section === '最近访问' && <Clock size={12} className="shrink-0 muted" aria-hidden />}
             </span>
