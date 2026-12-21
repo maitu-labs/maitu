@@ -23,7 +23,7 @@ type Events = { items: CalendarEvent[]; syncedAt: string; syncAvailable: boolean
  *   筛完为空时不渲染这一段，只留“全部 → 资讯页”。
  * 新闻是不可信文本：纯文本渲染，外链只放行 http/https。
  */
-export default function TodayTodo({ view, onChanged, onError }: { view: SimView; onChanged: () => void; onError: (message: string) => void }) {
+export default function TodayTodo({ view, matchDate, onChanged, onError }: { view: SimView; matchDate?: string; onChanged: () => void; onError: (message: string) => void }) {
   const accountId = view.account.id
   const [proposals, setProposals] = useState<SourcedProposal[]>([])
   const [strategyNames, setStrategyNames] = useState<Record<number, string>>({})
@@ -193,7 +193,7 @@ export default function TodayTodo({ view, onChanged, onError }: { view: SimView;
       {preview && <ProposalDrawer
         title={`调仓提案 · ${proposalTitle(preview, strategyNames)}`}
         source={<>来自{proposalTitle(preview, strategyNames)} · 信号日 {preview.signalDate} · {preview.plan.orders.length} 笔</>}
-        proposal={preview} names={view.names}
+        proposal={preview} names={view.names} matchDate={matchDate}
         busy={busy} error={drawerError} onApprove={() => void resolve(true)} onDismiss={() => void resolve(false)} onClose={() => setPreview(null)} />}
     </section>
   )

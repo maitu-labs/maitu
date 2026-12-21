@@ -256,3 +256,81 @@ export function outsideSellCodes(orders: readonly { code: string; side: string }
 export function unconfirmedOutsideSells(orders: readonly { code: string; side: string }[], outside: readonly { code: string }[], sellOthers: boolean): string[] {
   return sellOthers ? [] : outsideSellCodes(orders, outside)
 }
+
+// ---------- v7 W6（方案 5.1）：持仓页盘中 ----------
+// 金额（市值、今日盈亏、浮动盈亏、总资产）一律取 GET /api/sim/accounts/{id}/live，这里只做格式化和“显示哪个价”的选择。
+
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+/** 成交日的短写法：“2026-12-22” → “12-22（周二）”；格式不对时返回 ''。 */
+export function matchDateText(date: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date ?? ''))
+  if (!m) return ''
+  const wd = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()
+  return `${m[2]}-${m[3]}（${WEEKDAYS[wd]}）`
+}
+
+/** 快捷下单右上角：“12-22（周二）收盘价成交”；还没取到日期时写“下一交易日收盘成交”（含义相同）。 */
+export function matchSentence(date: string | null | undefined): string {
+  const text = matchDateText(date)
+  return text ? `${text}收盘价成交` : '下一交易日收盘成交'
+}
+
+/** 卖出比例按钮：1/4、1/2 按整手向下取（宁可少卖），全部就是全部可卖数量（可以带零股）。 */
+export function sellFraction(sellable: number, fraction: number, lot = 100): number {
+  if (!(sellable > 0)) return 0
+  if (fraction >= 1) return sellable
+  const step = lot > 0 ? lot : 100
+  return Math.floor((sellable * fraction) / step + 1e-9) * step
+}
+
+/** 交易时段总资产的角标：“盘中估算 09:31”（时间取接口的 asOf，北京时间）。 */
+export function estimatedBadge(asOf: string | null | undefined): string {
+  const m = /T(\d{2}):(\d{2})/.exec(String(asOf ?? ''))
+  return m ? `盘中估算 ${m[1]}:${m[2]}` : '盘中估算'
+}
+
+/** 价格列头：交易时段“成本 / 现价”，其余“成本 / 收盘价（12-18）”。 */
+export function priceHeader(estimated: boolean, closeDate: string | null | undefined): string {
+  if (estimated) return '成本 / 现价'
+  const m = /^\d{4}-(\d{2})-(\d{2})/.exec(String(closeDate ?? ''))
+  return m ? `成本 / 收盘价（${m[1]}-${m[2]}）` : '成本 / 收盘价'
+}
+
+/** 合计旁的说明：取不到报价、报价待核的持仓不计入盘中合计。都没有时为空。 */
+export function unpricedNote(missing: number, suspect: number): string {
+  const parts = [missing > 0 ? `${missing} 只暂无报价` : '', suspect > 0 ? `${suspect} 只报价待核` : ''].filter(Boolean)
+  return parts.length ? `${parts.join('、')}，未计入` : ''
+}
+
+export type LiveQuoteLike = { price: number; preClose: number; time: string; suspect?: boolean }
+export type LiveRowLike = { price: number | null; preClose: number | null; quoted: boolean; suspect?: boolean; quoteTime?: string }
+export type ShownPrice = { price: number | null; preClose: number | null; time: string; from: 'push' | 'poll' | 'none'; suspect: boolean }
+
+/**
+ * 交易时段一只持仓显示哪个现价：推流正常时用推送的快照（与看盘页、今日页同一份）；推流中断或这只没订阅时，
+ * 用 5 秒一次的 /live 接口里的价（服务端同一个行情引擎）。任何一边判为报价待核都不显示价格。
+ */
+export function shownPrice(push: LiveQuoteLike | null | undefined, streamStalled: boolean, row: LiveRowLike | null | undefined): ShownPrice {
+  if (row?.suspect || (!streamStalled && push?.suspect)) return { price: null, preClose: null, time: '', from: 'none', suspect: true }
+  if (push && !streamStalled && push.price > 0) return { price: push.price, preClose: push.preClose > 0 ? push.preClose : null, time: push.time, from: 'push', suspect: false }
+  if (row?.quoted && row.price != null && row.price > 0) return { price: row.price, preClose: row.preClose, time: row.quoteTime ?? '', from: 'poll', suspect: false }
+  return { price: null, preClose: null, time: '', from: 'none', suspect: false }
+}
+
+/**
+ * 推流中断时表头的提示（方案附录 C：实时价列要有可见的“推送中断”标记）。
+ * 推流断了但 /live 轮询还在更新：写“推送中断，改为每 5 秒刷新”；轮询也失败了：价格真的停住，写“推送中断，价格停在 hh:mm:ss”。
+ */
+export function feedNote(streamStalled: boolean, pollFailed: boolean, times: readonly (string | null | undefined)[]): string {
+  if (!streamStalled && !pollFailed) return ''
+  let latest = ''
+  for (const t of times) if (t && t > latest) latest = t
+  const at = /(\d{2}:\d{2}:\d{2})/.exec(latest)?.[1] ?? ''
+  if (streamStalled && !pollFailed) return '推送中断，改为每 5 秒刷新'
+  if (!streamStalled) return at ? `刷新失败，价格停在 ${at}` : '刷新失败，正在重试'
+  return at ? `推送中断，价格停在 ${at}` : '推送中断，正在重连'
+}
+
+/** 交易时段的市场状态（与服务端 estimatedPhases 一致）：09:25 撮合后到收盘，含午间休市。 */
+export const ESTIMATED_PHASES: ReadonlySet<string> = new Set(['preopen', 'open', 'lunch', 'closing'])

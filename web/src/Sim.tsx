@@ -1,9 +1,12 @@
 import { money } from './fmt'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MoreHorizontal, Plus, RefreshCw, Trash2, Wallet } from 'lucide-react'
-import { api, ApiError, type SimAccount, type SimHoldingOwners, type SimParams, type SimView } from './api'
+import { api, ApiError, type SimAccount, type SimHoldingOwners, type SimLive, type SimParams, type SimView } from './api'
+import { simLiveApi } from './api/endpoints'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useLatest } from './hooks/useLatest'
+import { useVisibilityPoll } from './hooks/useVisibilityPoll'
+import { useMarketStatus } from './ui/MarketStatus'
 import { SimFollowPanel } from './SimFollow'
 import SimRiskPanel from './SimRiskPanel'
 import { publishAIContext } from './aiChat'
@@ -16,15 +19,29 @@ import { HoverTip } from './ui/Term'
 import { PortfolioSegment } from './PortfolioSegment'
 import { useUIModules } from './hooks/useUIModules'
 import { simParamsText } from './portfolioView'
-import { parsePortfolioTab, type PortfolioTab } from './pages/portfolio/portfolioModel'
-import { AssetStrip, HoldingsTable } from './pages/portfolio/HoldingsTab'
+import { ESTIMATED_PHASES, parsePortfolioTab, type PortfolioTab } from './pages/portfolio/portfolioModel'
+import { AssetStrip, HoldingsTable, type HoldingTrade } from './pages/portfolio/HoldingsTab'
 import TodayTodo from './pages/portfolio/TodayTodo'
-import SimQuickOrder, { parseSimQuery } from './pages/portfolio/SimQuickOrder'
+import SimQuickOrder, { parseSimQuery, type QuickOrderPrefill } from './pages/portfolio/SimQuickOrder'
 import ReviewTab from './pages/portfolio/ReviewTab'
 import { RebalanceDrawer, RebalanceMenu, type RebalanceMode } from './pages/portfolio/RebalanceDrawer'
 import './pages/portfolio/portfolio.css'
 
 const currentTab = () => parsePortfolioTab(resolveHash(location.hash).query)
+
+/** v7 W6：交易时段每 5 秒取一次盘中估值（后台标签页暂停），其余时段不轮询，只在进页、换账户、下单后和状态切换时取一次。 */
+const LIVE_POLL_MS = 5000
+
+/**
+ * 市场状态的钩子每秒走一次时钟；放在这个不渲染任何东西的小组件里，只在状态（盘前、交易中、已收盘……）变了时通知持仓页，
+ * 整页不跟着每秒重绘（同选股页的 LiveGate）。
+ */
+function PhaseGate({ onChange }: { onChange: (phase: string) => void }) {
+  const { status } = useMarketStatus()
+  const phase = status ? (status.tradingDay ? status.phase : 'holiday') : ''
+  useEffect(() => { onChange(phase) }, [phase, onChange])
+  return null
+}
 
 /**
  * 持仓页（v6 W5，方案 6.5、D9）：页内一层分段“持仓 ｜ 策略跟踪 ｜ 复盘 ｜ 目标组合”。
@@ -53,6 +70,13 @@ export default function Sim() {
   const toast = useToast()
   const viewRequest = useLatest()
   const view = viewState?.account.id === selected ? viewState : null
+  // v7 W6（方案 5.1）：盘中估值、可卖数量与下一个成交日。金额都由服务端算，这里只取来显示。
+  const [liveState, setLive] = useState<{ id: number; data: SimLive } | null>(null)
+  const [liveFailed, setLiveFailed] = useState(false)
+  const [phase, setPhase] = useState('')
+  const [prefill, setPrefill] = useState<QuickOrderPrefill | null>(null)
+  const liveRequest = useLatest()
+  const live = liveState?.id === selected ? liveState.data : null
 
   const loadList = useCallback(() => api.simAccounts().then((r) => {
     setAccounts(r.accounts)
@@ -75,6 +99,22 @@ export default function Sim() {
     loadView()
     return viewRequest.cancel
   }, [loadView, viewRequest])
+
+  const loadLive = useCallback(() => {
+    if (!selected) return
+    const task = liveRequest.start()
+    return simLiveApi.get(selected, task.signal).then((data) => {
+      if (task.current()) { setLive({ id: selected, data }); setLiveFailed(false) }
+    }, () => { if (task.current()) setLiveFailed(true) })
+  }, [selected, liveRequest])
+  // 进页、换账户、账户视图重载（下单、撤单后）与市场状态切换时取一次；交易时段在“持仓”分段每 5 秒一次。
+  useEffect(() => { void loadLive() }, [loadLive, viewState, phase])
+  useVisibilityPoll(() => loadLive(), ESTIMATED_PHASES.has(phase) && tab === 'holdings' ? LIVE_POLL_MS : null)
+  const onTrade = useCallback((t: HoldingTrade) => {
+    const lot = viewState?.account.params.lotSize || 100
+    setPrefill({ code: t.code, name: t.name, side: t.side, qty: t.side === 'sell' ? t.sellable : lot, seq: Date.now() })
+  }, [viewState])
+  const sellable = useMemo(() => Object.fromEntries((live?.rows ?? []).map((r) => [r.code, r.sellable])), [live])
 
   const remove = async () => {
     if (!view) return
@@ -130,6 +170,7 @@ export default function Sim() {
   const segment = <PortfolioSegment current={tab} />
   return (
     <div className="page">
+      <PhaseGate onChange={setPhase} />
       {/* 页头：标题 + 分段 + 页面 ⓘ 在左；账户（名称 + 自己的 ⓘ + 起止日期）与“模拟调仓 ▾”“新建 ▾”在右，两个 ⓘ 不挨着。 */}
       <PageHeader title="持仓" page="sim" badge={segment}
         actions={accounts.length > 0 && <>
@@ -151,18 +192,18 @@ export default function Sim() {
         tab === 'follow' ? <SimFollowPanel key={view.account.id} view={view} reload={loadView} /> : tab === 'review' ? (
           <ReviewTab view={view} reload={loadView} onError={setError} />
         ) : <>
-          <AssetStrip view={view} />
+          <AssetStrip view={view} live={live} />
           <SimRiskPanel usage={view.riskUsage} names={view.names} onChanged={loadView} />
           <div className="ph-main">
-            <HoldingsTable view={view} onRebalance={() => setDrawer('advice')} />
+            <HoldingsTable view={view} live={live} liveFailed={liveFailed} onRebalance={() => setDrawer('advice')} onTrade={onTrade} />
             <div className="ph-side">
-              <TodayTodo view={view} onChanged={loadView} onError={setError} />
-              <SimQuickOrder accountId={view.account.id} onPlaced={loadView} />
+              <TodayTodo view={view} matchDate={live?.nextMatchDate} onChanged={loadView} onError={setError} />
+              <SimQuickOrder accountId={view.account.id} onPlaced={loadView} prefill={prefill} sellable={sellable} matchDate={live?.nextMatchDate} lot={view.account.params.lotSize || 100} />
             </div>
           </div>
         </>
       ) : accounts.length > 0 && !error ? <div className="panel p-4"><LoadingState rows={3} label="正在回放模拟账户…" /></div> : null}
-      {drawer && view && <RebalanceDrawer key={`${view.account.id}-${drawer}`} accountId={view.account.id} mode={drawer} empty={!(view.state.positions ?? []).some((p) => p.qty > 0)} names={view.names}
+      {drawer && view && <RebalanceDrawer key={`${view.account.id}-${drawer}`} accountId={view.account.id} mode={drawer} empty={!(view.state.positions ?? []).some((p) => p.qty > 0)} names={view.names} matchDate={live?.nextMatchDate}
         onClose={() => setDrawer(null)} onPlaced={loadView} />}
     </div>
   )

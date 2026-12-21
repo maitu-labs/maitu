@@ -1,25 +1,42 @@
-import { useEffect, useMemo, useState } from 'react'
-import { api, type SimHoldingOwners, type SimView } from '../../api'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { api, type SimHoldingOwners, type SimLive, type SimLiveRow, type SimView } from '../../api'
+import { quoteStatusApi } from '../../api/endpoints'
 import { bigNum, fmtNumber, money, pct, signedMoney, signedPct, dir } from '../../fmt'
 import { holdingRows, holdingsSummary, type HoldingRow } from '../../simHoldings'
 import { sampleProgress } from '../../portfolioView'
+import { quoteKey, quoteStore, useQuoteFeed, useQuoteSnap } from '../../hooks/quoteStore'
+import { useStreamStatus } from '../../hooks/streamHub'
+import { useQuery } from '../../hooks/useQuery'
+import { liveFeedCap, liveFeedItems, liveFeedState } from '../../screener/liveModel'
 import { SecName } from '../../ui/SecName'
 import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip } from '../../ui/Term'
 import { Segmented } from '../../ui/Segmented'
+import { FlashCell } from '../../ui/FlashCell'
 import { EmptyState } from '../../ui/StateViews'
 import { readStorage, writeStorage } from '../../safeStorage'
-import { groupHoldingsBySource, holdingSources, sourceText } from './portfolioModel'
+import {
+  estimatedBadge, feedNote, groupHoldingsBySource, holdingSources, matchDateText, priceHeader, shownPrice, sourceText, unpricedNote,
+} from './portfolioModel'
 
-const simDir = (x: number) => dir(x, 0.005)
+const simDir = (x: number | null | undefined) => dir(x, 0.005)
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+const priceDigits = (kind: string) => (kind === 'fund' ? 3 : 2)
 const MIN_ANNUAL_DAYS = 20
+const mmdd = (date: string | null | undefined) => /^\d{4}-(\d{2}-\d{2})/.exec(String(date ?? ''))?.[1] ?? ''
+
+/** v7 W6：接口给了盘中估值（交易时段且至少一只取到报价）才按盘中口径显示；否则整页是收盘口径。 */
+export function liveEstimated(live: SimLive | null | undefined): live is SimLive & { equity: number } {
+  return !!live && live.estimated && live.equity != null
+}
 
 /**
  * v6 W5（方案 6.5）：资产条——一张面板四格：总资产、总收益 · 超额、股票仓位 · 现金（并排写首页建议，不写“偏离”）、最大回撤 · 运行天数。
  * 首页建议是沪深300 一个指数的仓位（审计场景 1 卡点 1），所以只并排写，不相减。
+ * v7 W6（方案 5.1、C1）：交易时段第一格的总资产按实时价估算（服务端算），角标“盘中估算 hh:mm”，副行写今日盈亏；
+ * 其余三格不动，仍是收盘口径。不加第五格。
  */
-export function AssetStrip({ view }: { view: SimView }) {
+export function AssetStrip({ view, live }: { view: SimView; live?: SimLive | null }) {
   const { account: a, state: s } = view
   const st = view.stats
   const rows = holdingRows(s.positions, s.equity, view.names)
@@ -37,12 +54,31 @@ export function AssetStrip({ view }: { view: SimView }) {
     api.overviewRecent(1).then((o) => { if (active) setAdvice(o.position?.weight ?? null) }, () => { if (active) setAdvice(null) })
     return () => { active = false }
   }, [])
+  const est = liveEstimated(live)
+  const unpriced = est ? unpricedNote(live.missing, live.suspect.length) : ''
+  const closeDay = mmdd(s.asOf)
   return (
     <section className="panel ph-assets" aria-label="资产" data-ux-block="asset-bar">
       <div className="ph-asset">
-        <div className="ph-asset-k"><span className="inline-flex items-center gap-1">总资产<HelpTip helpKey="asset-bar" label="资产条" /></span><span className="mono">初始 {money(a.cash)}</span></div>
-        <div className="ph-asset-v mono">{money(s.equity)}</div>
-        <div className="ph-asset-sub mono">持仓 {money(sum.value)} · 可用现金 {money(s.cash)}</div>
+        <div className="ph-asset-k">
+          <span className="inline-flex items-center gap-1">总资产<HelpTip helpKey="asset-bar" label="资产条" />
+            {est ? (
+              <HoverTip tip="按实时价估算，结算以收盘为准；净值曲线、回撤、超额和风控额度按上一个收盘价计算" className="ph-asset-tag is-live">
+                <span data-estimated-label="">{estimatedBadge(live.asOf)}</span>
+              </HoverTip>
+            ) : closeDay ? <span className="ph-asset-tag">收盘 {closeDay}</span> : null}
+          </span>
+          {unpriced ? <span className="text-[var(--warn)]" data-unpriced="">{unpriced}</span> : <span className="mono">初始 {money(a.cash)}</span>}
+        </div>
+        {est ? <>
+          <div className="ph-asset-v mono" data-estimated="">{money(live.equity)}</div>
+          <div className="ph-asset-sub mono" data-estimated="">
+            今日 <span className={simDir(live.dayPnLPct)}>{signedMoney(live.dayPnL)}{live.dayPnLPct != null && `（${signedPct(live.dayPnLPct, 2)}）`}</span> · 现金 {money(live.cash)}
+          </div>
+        </> : <>
+          <div className="ph-asset-v mono">{money(s.equity)}</div>
+          <div className="ph-asset-sub mono">持仓 {money(sum.value)} · 可用现金 {money(s.cash)}</div>
+        </>}
       </div>
       <div className="ph-asset">
         <div className="ph-asset-k"><span>总收益 · 超额</span></div>
@@ -75,29 +111,80 @@ export function AssetStrip({ view }: { view: SimView }) {
 type Grouping = 'all' | 'source'
 const GROUPING_KEY = 'mt-sim-holdings-grouping'
 
-/** v6 W5：持仓表加“来源”列（取委托上的策略名，没有就是“手工”），可按来源分组。 */
-export function HoldingsTable({ view, onRebalance }: { view: SimView & { owned?: SimHoldingOwners }; onRebalance: () => void }) {
+/** 行尾“买”“卖”：只预填右侧快捷下单，不提交（方案 5.1）。 */
+export type HoldingTrade = { code: string; name: string; kind: string; side: 'buy' | 'sell'; sellable: number }
+
+/**
+ * v7 W6：交易时段订阅持仓的实时推送（与看盘页、今日页同一份快照）。上限沿用选股页的口径：开了行情引擎时 25 只，
+ * 没开时 12 只（推流单连接 80 只，超了整条被拒）；超出上限的持仓用 /live 接口 5 秒一次的价。
+ */
+function useHoldingsFeed(rows: readonly { kind: string; code: string }[], enabled: boolean): ReadonlySet<string> {
+  const status = useQuery<{ enabled: boolean }>(enabled ? 'quote-engine-status' : null, () => quoteStatusApi.get(), { staleMs: 600_000 })
+  const engine: boolean | null | undefined = status.data ? status.data.enabled : status.error ? null : undefined
+  const items = useMemo(() => (enabled && engine !== undefined ? liveFeedItems(rows, liveFeedCap(engine === true)) : []), [enabled, engine, rows])
+  useQuoteFeed(items, { fallbackMs: 15_000, fallbackLimit: 0 })
+  return useMemo(() => new Set(items.map((it) => quoteKey(it.kind, it.code))), [items])
+}
+
+/** v6 W5：持仓表加“来源”列（取委托上的策略名，没有就是“手工”），可按来源分组。v7 W6：交易时段加“今日涨跌、今日盈亏”，行尾买卖。 */
+export function HoldingsTable({ view, live, liveFailed = false, onRebalance, onTrade }: {
+  view: SimView & { owned?: SimHoldingOwners }
+  live?: SimLive | null
+  /** 最近一次 /live 轮询失败（推流也断时价格就真的停住了）。 */
+  liveFailed?: boolean
+  onRebalance: () => void
+  onTrade: (t: HoldingTrade) => void
+}) {
   const { state: s } = view
-  const rows = holdingRows(s.positions, s.equity, view.names)
+  const rows = useMemo(() => holdingRows(s.positions, s.equity, view.names), [s.positions, s.equity, view.names])
   const sum = holdingsSummary(rows, s.equity, s.cash)
   // 来源列读后端返回的名下数量（owned，与调仓同一口径），前端不再按委托重算。
   const sources = useMemo(() => holdingSources(s.positions, view.owned), [s.positions, view.owned])
   const [grouping, setGrouping] = useState<Grouping>(() => (readStorage(GROUPING_KEY) === 'source' ? 'source' : 'all'))
   const groups = useMemo(() => (grouping === 'source' ? groupHoldingsBySource(rows, sources, s.equity) : null), [grouping, rows, sources, s.equity])
   const pendingBuys = (view.orders ?? []).filter((o) => o.status === 'pending' && o.side === 'buy').length
-  const row = (p: HoldingRow, src: string, key: string) => (
-    <tr key={key}>
-      <td><SecName code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
-      <td className="num mono">{qtyText(p.qty)}</td>
-      <td className="num mono nowrap" title={`成本价 / 最新收盘价（${p.priceDate}）；模拟盘按收盘价估值与撮合`}>
-        {p.avgCost != null ? fmtNumber(p.avgCost, p.kind === 'fund' ? 3 : 2) : ''}<span className="muted"> / </span>{fmtNumber(p.price, p.kind === 'fund' ? 3 : 2)}
+  const est = liveEstimated(live)
+  const liveBy = useMemo(() => new Map((live?.rows ?? []).map((r) => [r.code, r])), [live])
+  const feedRows = useMemo(() => rows.map((r) => ({ kind: r.kind, code: r.code })), [rows])
+  const subscribed = useHoldingsFeed(feedRows, est)
+  const streamStalled = liveFeedState(useStreamStatus(), []).stalled && subscribed.size > 0
+  const note = est ? feedNote(streamStalled, liveFailed, [...subscribed].map((k) => quoteStore.get(k)?.time).concat((live?.rows ?? []).map((r) => r.quoteTime))) : ''
+  const unpriced = est ? unpricedNote(live.missing, live.suspect.length) : ''
+  const cols = est ? 10 : 8
+  const tradeButtons = (p: HoldingRow, lr: SimLiveRow | undefined) => {
+    const sellable = lr ? lr.sellable : p.qty
+    const label = `${p.name || p.code} ${p.code}`
+    return (
+      <td className="ph-trade nowrap">
+        <button type="button" className="btn btn-ghost" aria-label={`模拟买入 ${label}（预填右侧快捷下单）`} title="预填右侧快捷下单，不会直接提交"
+          onClick={() => onTrade({ code: p.code, name: p.name, kind: p.kind, side: 'buy', sellable })}>买</button>
+        <button type="button" className="btn btn-ghost" aria-label={`模拟卖出 ${label}（预填可卖数量）`} disabled={!(sellable > 0)}
+          title={sellable > 0 ? `预填可卖 ${qtyText(sellable)}，不会直接提交` : '没有可卖数量（已有待成交卖单）'}
+          onClick={() => onTrade({ code: p.code, name: p.name, kind: p.kind, side: 'sell', sellable })}>卖</button>
       </td>
-      <td className="num mono">{money(p.value)}</td>
-      <td className={`num mono nowrap ${simDir(p.pnl)}`}>{signedMoney(p.pnl)}{p.pnlPct != null && <span className="small ml-1.5">{signedPct(p.pnlPct, 2)}</span>}</td>
-      <td className="num mono">{p.weight != null ? pct(p.weight, 1) : ''}</td>
-      <td><span className={`ph-source ${src !== '手工' ? 'is-strategy' : ''}`}>{src}</span></td>
-    </tr>
-  )
+    )
+  }
+  const row = (p: HoldingRow, src: string, key: string) => {
+    const lr = liveBy.get(p.code)
+    if (est) return <LiveHoldingRow key={key} p={p} lr={lr} src={src} equity={live.equity} subscribed={subscribed.has(quoteKey(p.kind, p.code))} stalled={streamStalled} trade={tradeButtons(p, lr)} />
+    return (
+      <tr key={key}>
+        <td><SecName code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
+        <td className="num mono">{qtyText(p.qty)}</td>
+        <td className="num mono nowrap" title={`成本价 / 最新收盘价（${p.priceDate}）；模拟盘按收盘价估值与撮合`}>
+          {p.avgCost != null ? fmtNumber(p.avgCost, priceDigits(p.kind)) : ''}<span className="muted"> / </span>{fmtNumber(p.price, priceDigits(p.kind))}
+        </td>
+        <td className="num mono" title={p.weight != null ? `占总资产 ${pct(p.weight, 1)}` : undefined}>{money(p.value)}</td>
+        <td className={`num mono nowrap ${simDir(p.pnl)}`}>{signedMoney(p.pnl)}{p.pnlPct != null && <span className="small ml-1.5">{signedPct(p.pnlPct, 2)}</span>}</td>
+        <td className="num mono ph-col-weight">{p.weight != null ? pct(p.weight, 1) : ''}</td>
+        <td><span className={`ph-source ${src !== '手工' ? 'is-strategy' : ''}`}>{src}</span></td>
+        {tradeButtons(p, lr)}
+      </tr>
+    )
+  }
+  const head = est
+    ? `市值 ${bigNum(live.value ?? 0, 2)}${pendingBuys ? ` · ${pendingBuys} 笔买单待成交` : ''}`
+    : `市值 ${bigNum(sum.value, 2)}${pendingBuys ? ` · ${pendingBuys} 笔买单待成交` : ''}`
   return (
     <section className="panel min-w-0" aria-label="持仓" data-ux-block="holdings">
       <div className="panel-head">
@@ -106,26 +193,77 @@ export function HoldingsTable({ view, onRebalance }: { view: SimView & { owned?:
         {rows.length > 0 && <Segmented<Grouping> size="sm" aria-label="持仓分组" value={grouping}
           options={[{ value: 'all', label: '全部' }, { value: 'source', label: '按来源' }]}
           onChange={(next) => { setGrouping(next); writeStorage(GROUPING_KEY, next) }} />}
-        <span className="muted text-xs">{rows.length
-          ? `市值 ${bigNum(sum.value, 2)}${pendingBuys ? ` · ${pendingBuys} 笔买单待成交` : ''}`
-          : pendingBuys ? `${pendingBuys} 笔买单待成交` : '空仓'}</span>
-        {rows.length > 0 && <span className={`ml-auto mono text-xs ${simDir(sum.pnl)}`}>浮动盈亏 {signedMoney(sum.pnl)}{sum.pnlPct != null && `（${signedPct(sum.pnlPct, 2)}）`}</span>}
+        <span className="muted text-xs">{rows.length ? head : pendingBuys ? `${pendingBuys} 笔买单待成交` : '空仓'}</span>
+        {est && <span className="ph-live-basis" data-estimated="">{estimatedBadge(live.asOf)}{unpriced && <span className="text-[var(--warn)]"> · {unpriced}</span>}</span>}
+        {note && <span className="ph-live-stalled" role="status" data-live-stalled="">{note}</span>}
+        {!est && live?.note && <span className="ph-live-stalled" role="status">{live.note}</span>}
+        {rows.length > 0 && (est
+          ? <span className={`ml-auto mono text-xs ${simDir(live.pnl)}`} data-estimated="">浮动盈亏 {signedMoney(live.pnl)}{live.pnlPct != null && `（${signedPct(live.pnlPct, 2)}）`}</span>
+          : <span className={`ml-auto mono text-xs ${simDir(sum.pnl)}`}>浮动盈亏 {signedMoney(sum.pnl)}{sum.pnlPct != null && `（${signedPct(sum.pnlPct, 2)}）`}</span>)}
       </div>
       {rows.length > 0 ? (
-        <div className="table-scroll"><table className="table static">
-          <thead><tr><th>证券</th><th className="num">数量</th><th className="num">成本 / 现价</th><th className="num">市值</th><th className="num">浮动盈亏</th><th className="num">占比</th><th>来源</th></tr></thead>
+        <div className="table-scroll"><table className="table static ph-holdings">
+          <thead><tr>
+            <th>证券</th><th className="num">数量</th><th className="num">{priceHeader(est, live?.closeDate || rows[0]?.priceDate)}</th><th className="num">市值</th>
+            {est && <><th className="num">今日涨跌</th><th className="num">今日盈亏</th></>}
+            <th className="num">浮动盈亏</th><th className="num ph-col-weight">占比</th><th>来源</th><th><span className="sr-only">模拟买卖</span></th>
+          </tr></thead>
           {groups ? groups.map((g) => (
             <tbody key={g.key}>
-              <tr className="ph-group-row"><th colSpan={7}>{g.manual ? '手工' : `策略「${g.label}」`} · {g.rows.length} 只 · 市值 {money(g.value)}{g.weight != null && `（${pct(g.weight, 1)}）`} · 浮动 <span className={simDir(g.pnl)}>{signedMoney(g.pnl)}</span></th></tr>
+              <tr className="ph-group-row"><th colSpan={cols}>{g.manual ? '手工' : `策略「${g.label}」`} · {g.rows.length} 只
+                {/* 交易时段分组小计按收盘口径会和行里的盘中数字混在一起，这时只写名称和只数 */}
+                {!est && <> · 市值 {money(g.value)}{g.weight != null && `（${pct(g.weight, 1)}）`} · 浮动 <span className={simDir(g.pnl)}>{signedMoney(g.pnl)}</span></>}</th></tr>
               {g.rows.map((p) => row(p, g.manual ? '手工' : g.label, `${g.key}:${p.code}`))}
             </tbody>
           )) : <tbody>{rows.map((p) => row(p, sourceText(sources.get(p.code)), p.code))}</tbody>}
         </table></div>
       ) : pendingBuys ? (
-        <EmptyState title={`还没有成交的持仓：${pendingBuys} 笔买单待撮合`} hint="委托在提交后的下一个交易日按收盘价成交，成交结果在再下一个交易日出现。" action={null} />
+        <EmptyState title={`还没有成交的持仓：${pendingBuys} 笔买单待撮合`} hint="已提交的委托在提交后的下一个交易日按收盘价成交，成交结果在再下一个交易日出现。" action={null} />
       ) : (
-        <EmptyState title="空仓" hint="先预览，确认后才下单。" action={{ label: '按建议仓位模拟调仓', onClick: onRebalance }} />
+        <EmptyState title="空仓" hint={live?.nextMatchDate ? `先预览，确认后才下单；现在提交的委托在 ${matchDateText(live.nextMatchDate)}按收盘价成交。` : '先预览，确认后才下单。'}
+          action={{ label: '按建议仓位模拟调仓', onClick: onRebalance }} />
       )}
     </section>
+  )
+}
+
+/**
+ * 交易时段的一行：现价与今日涨跌取推送快照（推流断了或没订阅时用 /live 的价），市值、今日盈亏、浮动盈亏取服务端。
+ * 现价元素带 data-live-price / data-live-sec（方案 7.2 第 1 项），金额带 data-estimated（第 2 项）。
+ */
+function LiveHoldingRow({ p, lr, src, equity, subscribed, stalled, trade }: {
+  p: HoldingRow; lr: SimLiveRow | undefined; src: string; equity: number; subscribed: boolean; stalled: boolean; trade: ReactNode
+}) {
+  const snap = useQuoteSnap(subscribed ? quoteKey(p.kind, p.code) : null)
+  const shown = shownPrice(snap, stalled, lr)
+  const digits = priceDigits(p.kind)
+  const dayPct = shown.price != null && shown.preClose != null && shown.preClose > 0 ? shown.price / shown.preClose - 1 : null
+  const why = shown.suspect || lr?.suspect ? '报价待核' : '暂无报价'
+  const whyTip = shown.suspect || lr?.suspect ? '行情源的价格偏离本地收盘过大，暂不采用；这只不计入盘中合计' : '这只暂时取不到实时报价（停牌或行情源失败），不计入盘中合计'
+  const weight = lr?.value != null && equity > 0 ? lr.value / equity : null
+  const time = shown.time ? shown.time.slice(11, 19) : ''
+  return (
+    <tr>
+      <td><SecName code={p.code} name={p.name} kind={p.kind} href={`#/watch/${p.kind}/${p.code}`} /></td>
+      <td className="num mono">{qtyText(p.qty)}</td>
+      <td className="num mono nowrap">
+        {p.avgCost != null ? fmtNumber(p.avgCost, digits) : ''}<span className="muted"> / </span>
+        {shown.price != null ? (
+          <FlashCell value={shown.price}>
+            <span data-live-price={shown.price} data-live-sec={`${p.kind}:${p.code}`} data-live-from={shown.from}
+              title={`${shown.from === 'push' ? '实时推送' : '每 5 秒刷新'}${time ? ` · 行情时间 ${time}` : ''}；上一个收盘 ${fmtNumber(p.price, digits)}（${p.priceDate}）`}>
+              {fmtNumber(shown.price, digits)}
+            </span>
+          </FlashCell>
+        ) : <HoverTip tip={whyTip} className="text-[var(--warn)] text-xs">{why}</HoverTip>}
+      </td>
+      <td className="num mono" data-estimated="" title={weight != null ? `占盘中估算总资产 ${pct(weight, 1)}` : undefined}>{lr?.value != null ? money(lr.value) : <span className="muted text-xs">未计入</span>}</td>
+      <td className={`num mono nowrap ${simDir(dayPct)}`}>{dayPct != null ? signedPct(dayPct, 2) : ''}</td>
+      <td className={`num mono nowrap ${simDir(lr?.pct)}`} data-estimated="">{lr?.dayPnL != null ? signedMoney(lr.dayPnL) : ''}</td>
+      <td className={`num mono nowrap ${simDir(lr?.pnlPct)}`} data-estimated="">{lr?.pnl != null ? <>{signedMoney(lr.pnl)}{lr.pnlPct != null && <span className="small ml-1.5">{signedPct(lr.pnlPct, 2)}</span>}</> : ''}</td>
+      <td className="num mono ph-col-weight">{weight != null ? pct(weight, 1) : ''}</td>
+      <td><span className={`ph-source ${src !== '手工' ? 'is-strategy' : ''}`}>{src}</span></td>
+      {trade}
+    </tr>
   )
 }

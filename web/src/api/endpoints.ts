@@ -767,3 +767,8 @@ export const versionApi = {
 export const quoteStatusApi = {
   get: (signal?: AbortSignal) => request<{ enabled: boolean }>('GET', '/api/quote/status', undefined, signal),
 }
+
+// v7-W6：持仓页盘中估值、可卖数量与下一个成交日（只读，见 internal/web/holdings_live.go）。
+export const simLiveApi = {
+  get: (id: number, signal?: AbortSignal) => request<import('./types').SimLive>('GET', `/api/sim/accounts/${id}/live`, undefined, signal),
+}

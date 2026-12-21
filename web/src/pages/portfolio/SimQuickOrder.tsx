@@ -6,6 +6,7 @@ import { simOrderPlacedMessage } from '../../simOrderNotice'
 import { rebalanceProblem } from '../../simHoldings'
 import { SecName } from '../../ui/SecName'
 import { HelpTip } from '../../ui/HelpTip'
+import { matchSentence, sellFraction } from './portfolioModel'
 
 /** 地址里的预填：#/portfolio?code=600519&name=贵州茅台（看盘页、选股页“模拟下单”跳过来）。 */
 export function parseSimQuery() {
@@ -15,23 +16,53 @@ export function parseSimQuery() {
   return { code: sp.get('code') ?? '', name: sp.get('name') ?? '', action: sp.get('action') ?? '' }
 }
 
+/** v7 W6：持仓表行尾“买”“卖”的预填（seq 每次点击都变，同一只连点两次也会重新预填）。 */
+export type QuickOrderPrefill = { code: string; name: string; side: 'buy' | 'sell'; qty: number; seq: number }
+
+const FRACTIONS: { label: string; value: number }[] = [{ label: '1/4', value: 0.25 }, { label: '1/2', value: 0.5 }, { label: '全部', value: 1 }]
+
 /**
  * v6 W5（方案 6.5）：右栏“快捷模拟下单”，由原来的“手工下单”整块收窄而来。
  * 请求与原来完全一样：placeSimOrders(账户, 'manual', [{ code, side, qty, note }])，后端照常完整走 sim.Checkers。
+ * v7 W6（方案 5.1）：行尾“买”“卖”预填代码、名称、方向与数量（卖出默认可卖数量）并聚焦数量框，仍要点“模拟买入 / 模拟卖出”才提交；
+ * 选中的是持仓时显示可卖数量与 1/4、1/2、全部；右上角写这笔委托哪天按收盘价成交（服务端按交易日历给）。
  */
-export default function SimQuickOrder({ accountId, onPlaced }: { accountId: number; onPlaced: () => void }) {
+export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable = {}, matchDate, lot = 100 }: {
+  accountId: number; onPlaced: () => void
+  prefill?: QuickOrderPrefill | null
+  /** 每只持仓现在的可卖数量（GET /api/sim/accounts/{id}/live 的 rows[].sellable）。 */
+  sellable?: Record<string, number>
+  /** 现在提交的委托的成交日（YYYY-MM-DD）。 */
+  matchDate?: string
+  lot?: number
+}) {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<SecurityHit[]>([])
   const [open, setOpen] = useState(false)
   const [code, setCode] = useState(() => parseSimQuery().code)
   const [selectedName, setSelectedName] = useState(() => parseSimQuery().name)
   const [qty, setQty] = useState(100)
+  const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ ok: boolean; title: string; detail: string } | null>(null)
   const toast = useToast()
   const boxRef = useRef<HTMLDivElement>(null)
   const secRef = useRef<HTMLElement>(null)
+  const qtyRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!prefill) return
+    setCode(prefill.code)
+    setSelectedName(prefill.name)
+    setSide(prefill.side)
+    setQty(prefill.qty)
+    setQ('')
+    setFeedback(null)
+    secRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    qtyRef.current?.focus()
+    qtyRef.current?.select()
+  }, [prefill])
 
   useEffect(() => {
     const syncQuery = () => {
@@ -80,13 +111,14 @@ export default function SimQuickOrder({ accountId, onPlaced }: { accountId: numb
     }
   }
   const ready = !busy && !!code && qty > 0
+  const canSell = code ? sellable[code] ?? null : null
   return (
     <section ref={secRef} className="panel" aria-label="快捷模拟下单" data-ux-block="quick-order">
       <div className="panel-head">
         <strong>快捷模拟下单</strong>
         <HelpTip helpKey="sim-quick-order" label="快捷模拟下单" />
         {code && <span className="tag tag-cold mono">{code} {selectedName}</span>}
-        <span className="muted ml-auto text-xs">下一交易日收盘成交</span>
+        <span className="muted ml-auto text-xs" data-match-date={matchDate || undefined}>{matchSentence(matchDate)}</span>
       </div>
       <div className="ph-quick">
         <div ref={boxRef} className="relative">
@@ -110,7 +142,7 @@ export default function SimQuickOrder({ accountId, onPlaced }: { accountId: numb
                 <li key={h.kind + h.code}>
                   <button
                     type="button"
-                    onClick={() => { setCode(h.code); setSelectedName(h.name || ''); setQ(''); setHits([]); setOpen(false) }}
+                    onClick={() => { setCode(h.code); setSelectedName(h.name || ''); setSide('buy'); setQ(''); setHits([]); setOpen(false) }}
                     className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-[var(--ink)] hover:bg-[var(--panel-2)]"
                   >
                     <SecName className="min-w-0" code={h.code} name={h.name} kind={h.kind} />
@@ -122,12 +154,21 @@ export default function SimQuickOrder({ accountId, onPlaced }: { accountId: numb
           )}
         </div>
         <div className="ph-quick-row">
-          <input className="input mono w-28" type="number" step={100} min={0} value={qty} aria-label="委托股数" title="委托股数（股）" onChange={(e) => setQty(e.target.valueAsNumber || 0)} />
+          <input ref={qtyRef} className="input mono w-28" type="number" step={lot} min={0} value={qty} aria-label="委托股数" title="委托股数（股）" onChange={(e) => setQty(e.target.valueAsNumber || 0)} />
           <input className="input flex-1" placeholder="备注（可空）" aria-label="委托备注" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
         </div>
+        {canSell != null && (
+          <div className="ph-quick-frac" data-ux-block="sell-fractions">
+            <span className="muted text-xs">可卖 <span className="mono">{canSell.toLocaleString('zh-CN')}</span></span>
+            {canSell > 0 && FRACTIONS.map((f) => (
+              <button key={f.label} type="button" className="btn btn-ghost" title={f.value < 1 ? `可卖数量的 ${f.label}，按 ${lot} 股取整` : '全部可卖数量（可以带零股）'}
+                onClick={() => { setSide('sell'); setQty(sellFraction(canSell, f.value, lot)) }}>{f.label}</button>
+            ))}
+          </div>
+        )}
         <div className="ph-quick-row">
-          <button type="button" className="btn btn-primary" disabled={!ready} onClick={() => void submit('buy')}>模拟买入</button>
-          <button type="button" className="btn" disabled={!ready} onClick={() => void submit('sell')}>模拟卖出</button>
+          <button type="button" className={`btn ${side === 'buy' ? 'btn-primary' : ''}`} disabled={!ready} onClick={() => void submit('buy')}>模拟买入</button>
+          <button type="button" className={`btn ${side === 'sell' ? 'btn-primary' : ''}`} disabled={!ready} onClick={() => void submit('sell')}>模拟卖出</button>
         </div>
         {feedback && <div className={feedback.ok ? 'rounded-lg border border-[var(--ok)] bg-[var(--panel-2)] px-3 py-2 text-sm text-[var(--ink)]' : 'error'} role={feedback.ok ? 'status' : 'alert'} data-ux-block="order-feedback">
           <strong>{feedback.title}</strong>{feedback.detail && <div className="mt-1 whitespace-pre-line text-xs">{feedback.detail}</div>}

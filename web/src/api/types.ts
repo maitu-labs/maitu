@@ -1809,3 +1809,31 @@ export type StrategyDraftSaveBody = {
 // ---- v6.1 P2-9：GET /api/version ----
 /** 构建时注入的版本号、提交号、构建时间；engine 是分析库引擎（duckdb | sqlite）。本地编译时是 dev / none / unknown。 */
 export type VersionInfo = { version: string; commit: string; buildDate: string; engine: string }
+
+// ---- v7-W6：GET /api/sim/accounts/{id}/live（持仓页盘中估值，方案 5.1）----
+/** 一只持仓的盘中估值。金额都由服务端算；quoted=false（取不到报价或报价待核）时金额为空。 */
+export type SimLiveRow = {
+  code: string; kind: string; name: string; qty: number
+  /** 现在能提交卖出的数量（持仓 − 待成交卖单，与提交时的风控同口径）。 */
+  sellable: number
+  /** 本地最近收盘与日期（收盘口径的现价）。 */
+  close: number; closeDate: string
+  price: number | null; preClose: number | null; pct: number | null
+  value: number | null; dayPnL: number | null; pnl: number | null; pnlPct: number | null
+  quoted: boolean; suspect?: boolean; quoteTime?: string
+}
+export type SimLive = {
+  asOf: string
+  /** 与 /api/market/status 的 phase 同一套。 */
+  phase: string; phaseLabel: string
+  /** 交易时段为 true：金额按实时价估算；false 时金额为空，页面显示收盘口径。 */
+  estimated: boolean
+  cash: number
+  equity: number | null; value: number | null; dayPnL: number | null; dayPnLPct: number | null; pnl: number | null; pnlPct: number | null
+  rows: SimLiveRow[]
+  missing: number; suspect: string[]
+  closeDate: string
+  /** 现在提交的模拟委托在哪一天按收盘价成交（YYYY-MM-DD）。 */
+  nextMatchDate: string
+  note?: string
+}
