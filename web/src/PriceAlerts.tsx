@@ -291,7 +291,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
       {error && <ErrorState error={error} />}
       {watchStatuses.map((status) => <div className="error" role="alert" key={status.topic}>{status.topic}：{status.message}</div>)}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
-        {formTarget && formQuote && <p className="m-0 text-sm" data-alert-part="quote" data-stalled={formStalled ? '' : undefined}><span className={`mono ${formStalled ? 'text-[var(--ink-3)]' : ''}`} {...livePriceAttrs(formTarget, formQuote.price)}>{quoteText(formTarget.kind, formQuote)}</span>{formStalled && <span className="muted ml-2 text-xs">{formStalled}</span>}</p>}
+        {formTarget && formQuote && <p className="m-0 text-sm" data-alert-part="quote" data-stalled={formStalled ? '' : undefined}><span className={`mono ${formStalled ? 'text-[var(--ink-3)]' : ''}`} {...livePriceAttrs(formTarget, formQuote.price)} data-live-stale={formStalled ? '' : undefined}>{quoteText(formTarget.kind, formQuote)}</span>{formStalled && <span className="muted ml-2 text-xs">{formStalled}</span>}</p>}
         {!target && <div className="grid gap-3 sm:grid-cols-3">
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
             const next = e.target.value as AlertTarget['kind']
