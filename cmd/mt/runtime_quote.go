@@ -9,6 +9,7 @@ import (
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/quote"
+	"market-thermometer/internal/store"
 )
 
 // tradingDayChecker 判断某日是否交易日（本地交易日历），结果按日期缓存 10 分钟。
@@ -16,7 +17,7 @@ type tradingDayChecker func(ctx context.Context, date string) bool
 
 // newQuoteEngine 装配 V9b 行情引擎：通达信批量报价（主，兼做分时、逐笔与分钟 K）、腾讯批量报价（备）。
 // 交易时段判断叠加本地交易日历，节假日不按盘中频率轮询。cfg.Disabled 时返回 nil（沿用旧链路）。
-func newQuoteEngine(cfg config.Realtime, isTradingDay tradingDayChecker) *quote.Engine {
+func newQuoteEngine(cfg config.Realtime, isTradingDay tradingDayChecker, refClose quote.RefCloser) *quote.Engine {
 	if cfg.Disabled {
 		return nil
 	}
@@ -39,9 +40,10 @@ func newQuoteEngine(cfg config.Realtime, isTradingDay tradingDayChecker) *quote.
 			CalibrateEvery: time.Duration(cfg.CalibrateSec) * time.Second,
 			MaxFocus:       cfg.MaxFocus,
 		},
-		Sources: sources,
-		Detail:  tdx,
-		Trading: cachedTrading(isTradingDay),
+		Sources:  sources,
+		Detail:   tdx,
+		Trading:  cachedTrading(isTradingDay),
+		RefClose: refClose,
 	})
 	engine.Start()
 	return engine
@@ -72,5 +74,21 @@ func cachedTrading(isTradingDay tradingDayChecker) func(time.Time) bool {
 			day, checked = date, now
 		}
 		return open
+	}
+}
+
+// localRefClose 用本地日线（stock_bar，个股与场内基金的不复权收盘）给行情引擎做价格核对的参考。
+func localRefClose(st *store.Store) quote.RefCloser {
+	if st == nil {
+		return nil
+	}
+	return func(ctx context.Context, k quote.Key) (float64, string, error) {
+		after := time.Now().In(quote.Shanghai).AddDate(0, 0, -30).Format(time.DateOnly)
+		bars, err := st.StockBars(ctx, k.Code, after)
+		if err != nil || len(bars) == 0 {
+			return 0, "", err
+		}
+		last := bars[len(bars)-1]
+		return last.Close, last.Date, nil
 	}
 }

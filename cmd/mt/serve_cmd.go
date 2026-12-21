@@ -152,7 +152,7 @@ func cmdServe(args []string) error {
 	quoteEngine := newQuoteEngine(a.cfg.Realtime, func(ctx context.Context, date string) bool {
 		open, err := a.store.IsTradingDay(ctx, date)
 		return err != nil || open // 查日历失败按交易日处理（宁可多轮询，不能盘中停推）
-	})
+	}, localRefClose(a.store))
 	webSrv := web.New(web.Options{
 		Quote:              quoteEngine,
 		PasswordHash:       a.cfg.AdminPasswordHash,
