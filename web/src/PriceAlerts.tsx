@@ -5,7 +5,7 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
 import { useSystemNotifier } from './hooks/useSystemNotifier'
 import { alertNoticeContent } from './systemNotify'
-import { alertJumpLabel, alertWatchHref } from './alertNotify'
+import { alertJumpLabel } from './alertNotify'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import CompositeConditionRow from './CompositeConditionRow'
 import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './compositeConditions'
@@ -479,7 +479,7 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
   // v7 N2：告警触发的提示可点进该证券的看盘页（加密进行情页）；系统通知开着时也走系统通知（与资讯同一个开关、同一套多标签页去重）。
   const sys = useSystemNotifier()
   const announce = (entry: PriceAlertLog, live: boolean) => {
-    const href = alertWatchHref(entry.kind, entry.code)
+    const href = alertTargetHref(entry.kind, entry.code)
     toast.info(entry.message, href ? { action: { label: alertJumpLabel(entry.kind), onClick: () => { location.hash = href } }, durationMs: 8000 } : undefined)
     // 断线重连后补拉的旧触发只在站内提示，不弹系统通知。
     if (!live) return
