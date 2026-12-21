@@ -2726,9 +2726,9 @@ async function n3StatusDotAndStack(h) {
   const dot = await h.page.evaluate(() => {
     const bell = document.querySelector('[data-ux-block="news-bell"]')
     const d = bell?.querySelector('.stream-dot')
-    return d ? { status: d.getAttribute('data-stream-status'), cls: d.className, title: bell.getAttribute('title') ?? '' } : null
+    return d ? { status: d.getAttribute('data-stream-status'), cls: d.className, label: bell.getAttribute('aria-label') ?? '' } : null
   })
-  h.record(dot ? (dot.status === 'connected' && /stream-dot-ok/.test(dot.cls) ? 'pass' : 'info') : 'fail', '铃铛上有推送连接状态点（N3）', dot ? `${dot.status}；${dot.title.split('\n').slice(1).join(' / ')}` : '没有')
+  h.record(dot ? (dot.status === 'connected' && /stream-dot-ok/.test(dot.cls) ? 'pass' : 'info') : 'fail', '铃铛上有推送连接状态点（N3）', dot ? `${dot.status}；${dot.label}` : '没有')
   await h.page.addInitScript(N2_RECORDER)
   let seq = 0
   const item = (code) => { seq += 1; const now = Date.now() + seq; return { id: `ux-n3:${now}`, source: 'cls_telegraph', ts: now, firstSeen: now, title: `【评审构造的资讯 ${seq}（N3 多条堆叠）】`, content: '评审构造，仅用于界面检查。', url: '', codes: code ? [code] : [], tags: [], importance: 3, clusterId: `ux-n3:${now}`, market: 'cn', sources: ['cls_telegraph'], category: 'macro', read: false, mine: false } }
