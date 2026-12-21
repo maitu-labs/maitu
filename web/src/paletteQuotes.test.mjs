@@ -1,43 +1,40 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { aShareQuotes, cryptoQuotes, paletteQuoteKey, paletteQuoteRequest, paletteQuoteText } from './paletteQuotes.ts'
+import { paletteFeedItems, paletteFeedKey, paletteQuoteText, parsePaletteFeedKey } from './paletteQuotes.ts'
 
 const sec = (kind, code) => ({ section: '证券', sec: { kind, code } })
 
-test('v7-W2：只给证券组前 6 条取价；指数、场外基金、美股不取', () => {
+test('v7-W2：只给证券组前 6 只 A 股、ETF、指数订阅；指数用引擎代码，美股、加密、场外基金不订', () => {
   const entries = [
-    { section: '页面', sec: undefined },
+    { section: '页面' },
     sec('stock', '600519'), sec('index', '000001'), sec('fund', '510300'), sec('ofund', '110011'), sec('us', 'BABA'), sec('crypto', 'BTCUSDT'),
-    sec('stock', '000001'),
+    sec('index', '399006'), sec('stock', '000001'), sec('stock', '600000'), sec('stock', '600036'), sec('stock', '601318'),
   ]
-  const a = (...list) => list.map(([kind, code]) => ({ kind, code }))
-  assert.deepEqual(paletteQuoteRequest(entries), { a: a(['stock', '600519'], ['fund', '510300']), crypto: ['BTCUSDT'] })
-  // 第 7 条之后不取
-  assert.deepEqual(paletteQuoteRequest(entries, 7), { a: a(['stock', '600519'], ['fund', '510300'], ['stock', '000001']), crypto: ['BTCUSDT'] })
-  // 没有 sec 的证券行（“加入关注并打开”）跳过
-  assert.deepEqual(paletteQuoteRequest([{ section: '证券' }, sec('stock', '600519'), sec('stock', '600519')]), { a: a(['stock', '600519']), crypto: [] })
-})
-
-test('v7-W2：A 股结果按请求时的类别记键，取不到价的不记', () => {
-  const got = aShareQuotes([{ kind: 'stock', code: '600519' }, { kind: 'fund', code: '510300' }, { kind: 'stock', code: '000002' }],
-    { 600519: { price: 1500.5, changePct: 1.234 }, 510300: { price: 4.076, changePct: -0.3 }, '000002': { price: 0, changePct: 0 } })
-  assert.deepEqual(got, { 'stock:600519': { price: 1500.5, pct: 1.234 }, 'fund:510300': { price: 4.076, pct: -0.3 } })
-  assert.equal(got[paletteQuoteKey('index', '600519')], undefined)
-})
-
-test('v7-W2：加密只留请求的交易对，没有实时快照的不记', () => {
-  const got = cryptoQuotes(['BTCUSDT', 'ETHUSDT'], [
-    { symbol: 'BTCUSDT', tick: { price: 97000.5, pct24h: 2.5 } },
-    { symbol: 'ETHUSDT', tick: null },
-    { symbol: 'SOLUSDT', tick: { price: 200, pct24h: 1 } },
+  assert.deepEqual(paletteFeedItems(entries), [
+    { kind: 'stock', code: '600519' }, { kind: 'index', code: 'sh000001' }, { kind: 'fund', code: '510300' },
+    { kind: 'index', code: 'sz399006' }, { kind: 'stock', code: '000001' }, { kind: 'stock', code: '600000' },
   ])
-  assert.deepEqual(got, { 'crypto:BTCUSDT': { price: 97000.5, pct: 2.5 } })
+  // 上证指数和平安银行是两只，不串
+  assert.equal(paletteFeedItems(entries).filter((x) => x.code.endsWith('000001')).length, 2)
+  // 没有 sec 的证券行（“加入关注并打开”）跳过；同一只只订一次
+  assert.deepEqual(paletteFeedItems([{ section: '证券' }, sec('stock', '600519'), sec('stock', '600519')]), [{ kind: 'stock', code: '600519' }])
+  assert.deepEqual(paletteFeedItems([]), [])
 })
 
-test('v7-W2：行内文字——股票 2 位、ETF 3 位、加密按交易对并注明 24h', () => {
-  assert.deepEqual(paletteQuoteText('stock', '600519', { price: 1500.5, pct: 1.234 }), { price: '1500.50', pct: '+1.23%', dir: 'up' })
-  assert.deepEqual(paletteQuoteText('fund', '510300', { price: 4.076, pct: -0.3 }), { price: '4.076', pct: '−0.30%', dir: 'down' })
-  assert.deepEqual(paletteQuoteText('stock', '600000', { price: 10, pct: 0.001 }), { price: '10.00', pct: '0.00%', dir: 'flat' })
-  assert.deepEqual(paletteQuoteText('stock', '600000', { price: 10, pct: null }), { price: '10.00', pct: '', dir: 'flat' })
-  assert.deepEqual(paletteQuoteText('crypto', 'BTCUSDT', { price: 97000.5, pct: 2.5 }), { price: '$97,000.50', pct: '+2.50% · 24h', dir: 'up' })
+test('v7-W2：订阅键——同一组证券同一个键，换词才换订阅；空键是不订阅', () => {
+  const a = paletteFeedItems([sec('stock', '600519'), sec('index', '000300')])
+  const b = paletteFeedItems([sec('stock', '600519'), sec('us', 'AAPL'), sec('index', '000300')])
+  assert.equal(paletteFeedKey(a), 'stock:600519,index:sh000300')
+  assert.equal(paletteFeedKey(a), paletteFeedKey(b))
+  assert.deepEqual(parsePaletteFeedKey(paletteFeedKey(a)), a)
+  assert.deepEqual(parsePaletteFeedKey(''), [])
+})
+
+test('v7-W2：行内文字——ETF 3 位、股票 2 位千分位，涨跌按现价 / 昨收；没价不显示', () => {
+  assert.deepEqual(paletteQuoteText('stock', { price: 1519, preClose: 1516.42 }), { price: '1,519.00', pct: '+0.17%', dir: 'up' })
+  assert.deepEqual(paletteQuoteText('fund', { price: 4.076, preClose: 4.1 }), { price: '4.076', pct: '−0.59%', dir: 'down' })
+  assert.deepEqual(paletteQuoteText('index', { price: 3950.123, preClose: 3950.12 }), { price: '3,950.12', pct: '0.00%', dir: 'flat' })
+  assert.deepEqual(paletteQuoteText('stock', { price: 10, preClose: 0 }), { price: '10.00', pct: '', dir: 'flat' })
+  assert.equal(paletteQuoteText('stock', { price: 0, preClose: 10 }), null)
+  assert.equal(paletteQuoteText('stock', undefined), null)
 })

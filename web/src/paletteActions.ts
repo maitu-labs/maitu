@@ -139,6 +139,13 @@ export const ACTION_DEFS: readonly ActionDef[] = [
     effect: (t) => ({ type: 'alert', target: t }),
   },
   {
+    // v7-W2（方案 5.3）：只打开持仓页并预填右栏快捷下单（SimQuickOrder 读 ?code=&name=），提交仍由用户点、经核心风控；不在面板里下单。
+    key: 'sim-order', title: '模拟下单', keywords: '模拟下单 模拟买入 模拟卖出 下单 买入 卖出 买 卖 模拟盘 交易 order buy sell', kinds: ['stock', 'fund'], detail: '预填持仓页快捷下单，确认后才提交',
+    fallback: { title: '模拟下单（打开持仓与模拟盘）', effect: () => ({ type: 'href', href: pageHref('sim') }) },
+    available: (env) => has(env, 'sim'),
+    effect: (t) => ({ type: 'href', href: t ? pageHref('sim', { code: t.code, name: t.name }) : pageHref('sim') }),
+  },
+  {
     key: 'backtest', title: '回测这只', keywords: '回测这只 回测 backtest 买卖点 条件择时 新建策略', kinds: ['stock', 'fund'], detail: '新建条件择时策略并回测',
     fallback: { title: '回测这只（先打开一只股票）', effect: () => ({ type: 'href', href: pageHref('strategy-new', { kind: 'rule' }) }) },
     available: (env) => has(env, 'library'),

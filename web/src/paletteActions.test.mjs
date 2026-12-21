@@ -31,6 +31,23 @@ test('动作注册表：有当前股票时标题带代码与名称，写操作�
   assert.deepEqual(alert.effect, { type: 'alert', target: maotai })
 })
 
+test('v7-W2：动作组有“模拟下单：贵州茅台 600519”，只打开持仓页并预填快捷下单，不在面板里下单', () => {
+  const order = actionEntries('', env(), maotai, true).find((item) => item.key === 'action:sim-order:stock:600519')
+  assert.ok(order)
+  assert.equal(order.title, '模拟下单：贵州茅台 600519')
+  assert.equal(order.effect.type, 'href')
+  const href = order.effect.href
+  assert.ok(href.startsWith('#/portfolio?'), href)
+  const sp = new URLSearchParams(href.split('?')[1])
+  assert.equal(sp.get('code'), '600519')
+  assert.equal(sp.get('name'), '贵州茅台')
+  assert.ok(actionEntries('模拟买入', env(), maotai).some((item) => item.key === 'action:sim-order:stock:600519'))
+  // 指数、加密不能下模拟单；模拟盘没开时不列
+  assert.ok(!actionEntries('', env(), { kind: 'index', code: '000300', name: '沪深300' }, true).some((item) => item.key.startsWith('action:sim-order')))
+  const noSim = new Set([...allPages].filter((p) => p !== 'sim'))
+  assert.ok(!actionEntries('模拟下单', env({ pages: noSim }), maotai).some((item) => item.key.startsWith('action:sim-order')))
+})
+
 test('动作注册表：没有对象时用兜底标题，不会对空对象执行写操作', () => {
   const items = actionEntries('', env())
   assert.ok(items.every((item) => item.effect.type !== 'watch-add'))

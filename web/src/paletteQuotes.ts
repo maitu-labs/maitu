@@ -1,68 +1,46 @@
-// v7-W2（方案 0.4 W2）：⌘K 证券行带现价与今日涨跌。纯函数，node --test 见 paletteQuotes.test.mjs。
-// 取数（都在 CommandPalette 里）：
-//   - A 股股票、场内 ETF：GET /api/news/quotes（腾讯快照一次请求，最多 50 只；服务端按代码段猜股票 / 基金）。
-//     指数、场外基金不走它：000001 会被认成平安银行，场外基金没有盘中价。
-//   - 已关注的加密交易对：GET /api/crypto/tickers（本地实时快照，一次请求）。
-//   - 美股不取：美股插件串行处理请求，逐只问报价会挤占盘中推流（internal/web/us_api.go 的说明）。
-// 只取证券组前 PALETTE_QUOTE_LIMIT 条；取不到时那一行不写价，不显示“—”占位。
-import { fmtPairPrice, splitPair } from './cryptoListModel.ts'
-import { pctText } from './ui/terminalModel.ts'
+// v7-W2（方案 5.3）：⌘K 证券行带现价与今日涨跌。纯函数，node --test 见 paletteQuotes.test.mjs。
+// 取价走看盘页同一条链路：CommandPalette 用 useQuoteFeed 订阅、每行用 useQuoteSnap 读（hooks/quoteStore，只调用不改）；
+// 代码换算照看盘页 liveModel.engineCode（指数带市场前缀，sh000001 与平安银行 000001 分开），只读引用。
+// 只给证券组里前 PALETTE_QUOTE_LIMIT 只 A 股股票、场内 ETF、指数订阅；美股、加密、场外基金本轮不带价。
+// 输入停 PALETTE_QUOTE_DELAY 毫秒再订阅，换词换订阅，面板关了（组件卸载）退订；取不到就不显示，不写“—”。
+import { engineCode, hasRealtime } from './pages/watch/liveModel.ts'
 
 export const PALETTE_QUOTE_LIMIT = 6
-
-/** 一只证券的现价与涨跌幅（百分数，3.22 表示 +3.22%；加密是 24 小时涨跌）。 */
-export type PaletteQuote = { price: number; pct: number | null }
-
-export const paletteQuoteKey = (kind: string, code: string) => `${kind}:${code}`
+export const PALETTE_QUOTE_DELAY = 300
 
 type Sec = { kind: string; code: string }
 
-/** 证券组前几条里要取报价的证券：A 股（股票、场内 ETF）一组，已关注的加密交易对一组；同一个代码只取一次、保持顺序。 */
-export function paletteQuoteRequest(
-  entries: readonly { section: string; sec?: Sec }[],
-  limit = PALETTE_QUOTE_LIMIT,
-): { a: Sec[]; crypto: string[] } {
-  const a: Sec[] = []
-  const crypto: string[] = []
-  for (const entry of entries.filter((e) => e.section === '证券' && e.sec).slice(0, limit)) {
-    const { kind, code } = entry.sec!
-    if ((kind === 'stock' || kind === 'fund') && /^\d{6}$/.test(code) && !a.some((s) => s.code === code)) a.push({ kind, code })
-    else if (kind === 'crypto' && !crypto.includes(code)) crypto.push(code)
-  }
-  return { a, crypto }
-}
-
-/** A 股报价接口的结果 → 以“类别:代码”为键（同一个代码按请求时的类别记，不串到指数上）。 */
-export function aShareQuotes(
-  kinds: readonly Sec[],
-  raw: Record<string, { price: number; changePct: number } | undefined>,
-): Record<string, PaletteQuote> {
-  const out: Record<string, PaletteQuote> = {}
-  for (const { kind, code } of kinds) {
-    const q = raw[code]
-    if (q && Number.isFinite(q.price) && q.price > 0) out[paletteQuoteKey(kind, code)] = { price: q.price, pct: Number.isFinite(q.changePct) ? q.changePct : null }
+/** 证券组里前 limit 只能从行情引擎拿实时价的证券 → 订阅项（引擎代码）；同一只只订一次，保持顺序。 */
+export function paletteFeedItems(entries: readonly { section: string; sec?: Sec }[], limit = PALETTE_QUOTE_LIMIT): Sec[] {
+  const out: Sec[] = []
+  for (const entry of entries) {
+    if (out.length >= limit) break
+    if (entry.section !== '证券' || !entry.sec || !hasRealtime(entry.sec.kind, entry.sec.code)) continue
+    const item = { kind: entry.sec.kind, code: engineCode(entry.sec.kind, entry.sec.code) }
+    if (!out.some((x) => x.kind === item.kind && x.code === item.code)) out.push(item)
   }
   return out
 }
 
-/** 加密快照 → 只留请求的交易对。 */
-export function cryptoQuotes(
-  symbols: readonly string[],
-  items: readonly { symbol: string; tick: { price: number; pct24h?: number } | null }[],
-): Record<string, PaletteQuote> {
-  const out: Record<string, PaletteQuote> = {}
-  for (const item of items) {
-    const tick = item.tick
-    if (!symbols.includes(item.symbol) || !tick || !Number.isFinite(tick.price) || tick.price <= 0) continue
-    out[paletteQuoteKey('crypto', item.symbol)] = { price: tick.price, pct: tick.pct24h != null && Number.isFinite(tick.pct24h) ? tick.pct24h : null }
-  }
-  return out
+/** 订阅项的键：同一组证券（顺序也一样）得到同一个键，用来判断要不要换订阅。 */
+export const paletteFeedKey = (items: readonly Sec[]) => items.map((it) => `${it.kind}:${it.code}`).join(',')
+
+/** 键 → 订阅项（paletteFeedKey 的逆）。 */
+export function parsePaletteFeedKey(key: string): Sec[] {
+  return key ? key.split(',').map((part) => { const at = part.indexOf(':'); return { kind: part.slice(0, at), code: part.slice(at + 1) } }) : []
 }
 
-/** 行内文字：价格（股票 2 位、场内 ETF 3 位、加密按交易对的小数位）与涨跌（加密注明 24h）；dir 决定红绿。 */
-export function paletteQuoteText(kind: string, code: string, q: PaletteQuote): { price: string; pct: string; dir: 'up' | 'down' | 'flat' } {
-  const price = kind === 'crypto' ? fmtPairPrice(q.price, splitPair(code)?.quote) : q.price.toFixed(kind === 'fund' ? 3 : 2)
-  const pct = pctText(q.pct)
-  const dir = q.pct == null || Number(Math.abs(q.pct).toFixed(2)) === 0 ? 'flat' : q.pct > 0 ? 'up' : 'down'
-  return { price, pct: pct && kind === 'crypto' ? `${pct} · 24h` : pct, dir }
+/**
+ * 行内文字：价格（场内 ETF 3 位、股票和指数 2 位，千分位）与今日涨跌（按现价 / 昨收算，和看盘页左栏同一口径）。
+ * 没有价格返回 null（不显示）；没有昨收时只写价格。
+ */
+export function paletteQuoteText(kind: string, snap: { price: number; preClose: number } | undefined | null): { price: string; pct: string; dir: 'up' | 'down' | 'flat' } | null {
+  if (!snap || !(snap.price > 0)) return null
+  const digits = kind === 'fund' ? 3 : 2
+  const price = snap.price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  if (!(snap.preClose > 0)) return { price, pct: '', dir: 'flat' }
+  const chg = (snap.price / snap.preClose - 1) * 100
+  const abs = Math.abs(chg).toFixed(2)
+  if (Number(abs) === 0) return { price, pct: '0.00%', dir: 'flat' }
+  return { price, pct: `${chg > 0 ? '+' : '−'}${abs}%`, dir: chg > 0 ? 'up' : 'down' }
 }
