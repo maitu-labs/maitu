@@ -267,4 +267,10 @@
     .rmap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .qtoday-text { white-space: normal; }
   }
+
+  /* v7-W7：左栏排序切换与推送说明 */
+  .wl-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  .wl-head .seg { padding: 2px; }
+  .wl-head .seg button { height: 20px; padding: 0 7px; font-size: 11px; }
+  .wl-feed-note { min-width: 0; color: var(--ink-3); font-size: 11px; line-height: 1.4; }
 }

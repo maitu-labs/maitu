@@ -331,7 +331,7 @@ export function ChartPanel(props: {
   return (
     <>
       <div className="wtools" data-ux-block="chart-tools">
-        <div className="seg" role="tablist" aria-label="图表周期" title="F5 在分时与 K 线之间切换；↑↓ 切换自选；直接敲代码或拼音打开搜索">
+        <div className="seg" role="tablist" aria-label="图表周期" title="F5 在分时与 K 线之间切换；[ ] 往短 / 往长切周期；↑↓ 或 PageUp / PageDown 切换自选；直接敲代码或拼音打开搜索">
           {PERIODS.filter((p) => periods.includes(p.id)).map((p) => (
             <button key={p.id} type="button" role="tab" aria-selected={p.id === period} className={p.id === period ? 'on' : ''} onClick={() => props.onPeriod(p.id)}>{p.label}</button>
           ))}

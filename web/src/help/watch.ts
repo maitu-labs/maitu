@@ -328,9 +328,11 @@ export const WATCH_PAGES: Record<string, PageHelpEntry> = {
     ],
     blocks: ['watchlist', 'watchlist-summary', 'quote-head', 'quote-stats', 'stock-today', 'stock-situations', 'stock-diag', 'price-alert', 'chart-tools', 'orderbook', 'ticks', 'quick-order', 'index-members', 'otc-funds', 'detail-tabs'],
     shortcuts: [
-      { keys: ['↑', '↓'], desc: '在左栏当前分类里切换并打开' },
+      { keys: ['↑', '↓'], desc: '在左栏当前分类里切换并打开（按列表当前的排序走）' },
+      { keys: ['PageUp', 'PageDown'], desc: '同 ↑ ↓，切换上一只 / 下一只' },
       { keys: ['Enter'], desc: '打开选中的股票' },
       { keys: ['F5'], desc: '在分时与日 K 之间切换' },
+      { keys: ['[', ']'], desc: '图表周期往短 / 往长切一档（分时、五日、分钟 K、日 周 月 K），到头停住' },
       { keys: ['0–9', 'A–Z'], desc: '在页面任意位置直接敲代码或拼音，打开搜索' },
       { keys: ['↑', '↓'], desc: '焦点在下方面板的分隔条上时调高度；回车在 216 和 440 之间切换' },
     ],

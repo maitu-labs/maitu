@@ -329,3 +329,42 @@ export function lastValued(dates: string[], xs?: (number | null)[]): { value: nu
   }
   return { value: null, date: '' }
 }
+
+// ---------- v7-W7：自选排序与推流名额 ----------
+
+/** 左栏排序：默认（自选的顺序）/ 涨幅从高到低 / 跌幅从深到浅。 */
+export type WatchSort = 'default' | 'up' | 'down'
+export const WATCH_SORTS: { key: WatchSort; label: string }[] = [{ key: 'default', label: '默认' }, { key: 'up', label: '涨幅' }, { key: 'down', label: '跌幅' }]
+export const parseWatchSort = (v: string | null | undefined): WatchSort => (v === 'up' || v === 'down' ? v : 'default')
+
+/**
+ * 按今日涨跌排序（稳定）：涨幅从高到低、跌幅从低到高；还没有涨跌的（取价中、不推送、无实时）排在最后，保持原顺序。
+ * 默认排序原样返回同一个数组。
+ */
+export function sortWatchItems<T>(items: readonly T[], pctOf: (item: T) => number | null | undefined, sort: WatchSort): readonly T[] {
+  if (sort === 'default') return items
+  const dir = sort === 'up' ? -1 : 1
+  return items
+    .map((item, i) => ({ item, i, pct: pctOf(item) }))
+    .sort((a, b) => {
+      const ha = a.pct != null && Number.isFinite(a.pct), hb = b.pct != null && Number.isFinite(b.pct)
+      if (ha !== hb) return ha ? -1 : 1
+      if (ha && hb && a.pct !== b.pct) return dir * ((a.pct as number) - (b.pct as number))
+      return a.i - b.i
+    })
+    .map((x) => x.item)
+}
+
+/**
+ * 左栏订阅的上限（v7-W7）：单条推流连接最多 80 只证券（internal/web/stream.go 的 maxEngineQuoteKeys），超了整次被拒。
+ * 列表 60 只 + 焦点 1 只，余下约 19 只留给叠在看盘页上的全局订阅：⌘K 证券组 6 只、设告警弹窗 1 只，以及以后加的全局组件。
+ * 持仓页、选股页是别的路由（路由不保活，不和看盘页叠加）；持仓 5–20 只在它们自己的页面里也在 80 以内。
+ */
+export const LIST_TOPIC_CAP = 60
+
+/** 左栏的推流说明：列表超过上限、或推流名额被占满时写一句，没有就是空串。 */
+export function feedNote(o: { realtime: number; subscribed: number; dropped: number }): string {
+  if (o.dropped > 0) return `推送名额已满，另有 ${o.dropped} 只没有实时价`
+  if (o.realtime > o.subscribed) return `共 ${o.realtime} 只，前 ${o.subscribed} 只推送实时价`
+  return ''
+}

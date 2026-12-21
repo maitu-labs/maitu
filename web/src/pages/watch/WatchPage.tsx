@@ -10,6 +10,9 @@ import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
 import type { StockSituations } from '../../api/types'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type FeedItem } from '../../hooks/quoteStore'
+import { STREAM_PRIORITY, useStreamDropped } from '../../hooks/streamHub'
+import { engineTopicKey } from '../../hooks/streamHubCore'
+import { stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from '../../ui/terminalKeys'
 import { useQuery } from '../../hooks/useQuery'
 import { useUIModules } from '../../hooks/useUIModules'
 import { useUSMarket } from '../../hooks/useUSMarket'
@@ -36,7 +39,7 @@ import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab
 import { usCodeFromHash } from './usTarget'
 import { USSecurityPage } from './USSecurityPage'
 import { WatchList, type WatchGroup } from './WatchList'
-import { closeTab, initialPeriod, lastValued, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
+import { closeTab, feedNote, initialPeriod, lastValued, LIST_TOPIC_CAP, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
 import { activeBottom, catFromQuery, firstToOpen, myDayFlags, parseBottomKey, parseWatchCat, type BottomKey, type WatchCat } from './watchTerminalModel'
 
 const CORE_ETFS: SecRef[] = [
@@ -54,7 +57,6 @@ const CAT_KEY = 'mt-watch-cat' // v5：左栏分类（旧的 mt-watch-group 里�
 const BOTTOM_KEY = 'mt-watch-bottom' // v5：下方面板上次停留的标签（高度由 TerminalLayout 自己记）
 const MYDAY_KEY = 'watch:my-day'
 const MYDAY_POLL_MS = 120_000
-const LIST_TOPIC_CAP = 70 // 单连接最多 80 只快照证券（V9b），留出焦点与标签页
 // 首次打开个股时宿主在后台补取近 30 天异动原因（约 10 段请求，T3 实测 7–20 秒）：还在补取就每 5 秒再取一次，最多 7 次（约 35 秒）。
 const SITUATIONS_RETRY_MS = 5000
 const SITUATIONS_RETRY_MAX = 7
@@ -303,6 +305,22 @@ function CNWatchPage() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  // v7-W7：[ ] 在工具栏的周期之间往短 / 往长切一档（到头停住），按键与守卫复用 ui/terminalKeys（与美股、加密一致）。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      const blocked = !!t && (t.isContentEditable || !!t.closest(TERMINAL_KEY_BLOCKERS))
+      const action = terminalKey(e, blocked, { period: true })
+      if (action?.type !== 'period') return
+      const { view: v, allowed: a, setPeriod: set } = latest.current
+      const next = stepPeriod(a, v, action.delta)
+      e.preventDefault()
+      if (next) set(next)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   // 搜索（标签栏右侧）
   const [q, setQ] = useState('')
   // 装了美股插件时，搜索结果在 A 股之后附上美股（kind=us，打开美股页）；没装时只搜 A 股。
@@ -389,9 +407,19 @@ function CNWatchPage() {
     }
     return out
   }, [tabs, group])
-  useQuoteFeed(listFeed, { fallbackMs: 12_000, fallbackLimit: 0 })
+  // v7-W7：列表与焦点证券的订阅优先于 ⌘K、告警弹窗等全局组件（单连接 80 只证券的名额不够时先丢后者）。
+  useQuoteFeed(listFeed, { fallbackMs: 12_000, fallbackLimit: 0, priority: STREAM_PRIORITY.list })
   const focusFeed = useMemo<FeedItem[]>(() => (sec && realtime ? [{ kind: sec.kind, code: sec.ecode }] : []), [sec, realtime])
-  useQuoteFeed(focusFeed, { fallbackMs: 3000, fallbackLimit: 1 })
+  useQuoteFeed(focusFeed, { fallbackMs: 3000, fallbackLimit: 1, priority: STREAM_PRIORITY.focus })
+  // 左栏哪些行在实时推送里：订上的列表与焦点证券，减去推流层因名额截掉的。
+  const dropped = useStreamDropped()
+  const live = useMemo(() => {
+    const cut = new Set(dropped.map((t) => engineTopicKey(t)?.key).filter(Boolean))
+    const keys = new Set<string>()
+    for (const it of [...listFeed, ...focusFeed]) { const k = quoteKey(it.kind, it.code); if (!cut.has(k)) keys.add(k) }
+    const realtimeN = new Set([...tabs, ...group.items].filter((it) => hasRealtime(it.kind, it.code)).map((it) => tabKey(it))).size
+    return { keys, note: feedNote({ realtime: realtimeN, subscribed: listFeed.length, dropped: listFeed.filter((it) => cut.has(quoteKey(it.kind, it.code))).length }) }
+  }, [dropped, listFeed, focusFeed, tabs, group])
   const ticks = useTickFeed(sec?.kind ?? '', sec?.ecode ?? '', !!sec && hasDepth(sec.kind))
 
   // 模拟盘成交、关联资讯
@@ -541,7 +569,7 @@ function CNWatchPage() {
     <div ref={hostRef} className="wterm-host" data-ux-block="watch">
       {/* 主区至少 520px：报价头、今天发生了什么、周期栏约占 330px，展开下方面板时 K 线仍留约 190px 以上（截图巡检 33：曾被压到约 90px）。 */}
       <TerminalLayout storageKey="watch" mainMin={520} leftLabel="自选列表" rightLabel={sec?.kind === 'index' ? '成分涨跌' : '买卖明细'} bottomLabel="个股资料"
-        left={<WatchList groups={groups} cat={cat} onCat={pickCat} current={sec} onOpen={openItem} flags={flags} funds={funds}
+        left={<WatchList groups={groups} cat={cat} onCat={pickCat} current={sec} onOpen={openItem} flags={flags} funds={funds} liveKeys={live.keys} feedNote={live.note}
           watchedReady={watched !== null} holdOff={sim.status === 'off'}
           onWatchAdded={(added) => setWatched((prev) => [...added.map(({ kind, code, name: n }) => ({ kind, code, name: n })), ...(prev ?? [])])} />}
         main={main}

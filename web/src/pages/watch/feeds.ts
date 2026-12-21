@@ -2,6 +2,7 @@
 // 推流断开时 3 秒 REST 兜底（方案 8.2），重连后用 REST 补齐断线期间的数据。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
+import { STREAM_PRIORITY } from '../../hooks/streamHubCore'
 import { useLiveStream } from '../../hooks/useLiveStream'
 import { mergeMinute, mergeTicks, type BarEvent, type MinuteEvent, type MinuteState, type Tick, type TickEvent } from './liveModel'
 
@@ -43,7 +44,7 @@ export function useMinuteFeed(kind: string, ecode: string, enabled: boolean): { 
       setLoading(false)
       setState((s) => mergeMinute(s, ev))
     },
-  }, async () => { await load(); return {} }, { fallbackMs: FOCUS_FALLBACK_MS, onReconnect: ({ first }) => { if (!first) void load() } })
+  }, async () => { await load(); return {} }, { fallbackMs: FOCUS_FALLBACK_MS, priority: STREAM_PRIORITY.focus, onReconnect: ({ first }) => { if (!first) void load() } })
   return { state, error, loading }
 }
 
@@ -103,6 +104,7 @@ export function useTickFeed(kind: string, ecode: string, enabled: boolean): Tick
     },
   }, async () => { await load(focusIds.current ? lastId.current : 0); return {} }, {
     fallbackMs: FOCUS_FALLBACK_MS,
+    priority: STREAM_PRIORITY.focus,
     onReconnect: ({ first }) => { if (!first) void load(focusIds.current ? lastId.current : 0) },
   })
   return feed
@@ -120,6 +122,7 @@ export function useBarFeed(kind: string, ecode: string, period: string, enabled:
     },
   }, async () => { await cb.current.fallback?.(); return {} }, {
     fallbackMs: FOCUS_FALLBACK_MS,
+    priority: STREAM_PRIORITY.focus,
     onReconnect: ({ first }) => { if (!first) cb.current.onReconnect?.() },
   })
 }
