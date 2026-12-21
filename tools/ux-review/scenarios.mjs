@@ -2390,13 +2390,13 @@ SCENARIOS.push({
       match: root.querySelector('[data-match-date]')?.textContent?.trim() ?? '',
       matchDate: root.querySelector('[data-match-date]')?.getAttribute('data-match-date') ?? '',
       primary: root.querySelector('.ph-quick-row .btn-primary')?.textContent?.trim() ?? '',
-      fracs: [...root.querySelectorAll('[data-ux-block="sell-fractions"] button')].map((b) => b.textContent.trim()),
+      fracs: [...root.querySelectorAll('[data-sell-fractions] button')].map((b) => b.textContent.trim()),
     }))
     h.record(form.tag.includes(target.code) && form.qty === target.sellable ? 'pass' : 'fail', '代码、名称已填，数量是可卖数量', `「${form.tag}」数量 ${form.qty}，可卖 ${target.sellable}；焦点在「${form.focused}」；主按钮「${form.primary}」`)
     const nextDate = acc.live?.nextMatchDate ?? ''
     h.record(/^\d{2}-\d{2}（周.）收盘价成交$/.test(form.match) && nextDate && form.matchDate === nextDate ? 'pass' : 'fail', '右上角写具体成交日', `「${form.match}」，接口 nextMatchDate=${nextDate}`)
     h.record(form.fracs.join(' ') === '1/4 1/2 全部' ? 'pass' : 'fail', '1/4、1/2、全部', form.fracs.join(' '))
-    await h.click(quick.locator('[data-ux-block="sell-fractions"] button', { hasText: '1/2' }).first(), '点 1/2')
+    await h.click(quick.locator('[data-sell-fractions] button', { hasText: '1/2' }).first(), '点 1/2')
     const half = Number(await quick.locator('input[aria-label="委托股数"]').inputValue())
     const expect = Math.floor(target.sellable / 2 / 100) * 100
     h.record(half === expect ? 'pass' : 'fail', '1/2 按 100 股取整', `可卖 ${target.sellable} → ${half}（应为 ${expect}）`)

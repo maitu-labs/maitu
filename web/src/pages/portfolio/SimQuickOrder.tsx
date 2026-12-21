@@ -158,7 +158,7 @@ export default function SimQuickOrder({ accountId, onPlaced, prefill, sellable =
           <input className="input flex-1" placeholder="备注（可空）" aria-label="委托备注" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
         </div>
         {canSell != null && (
-          <div className="ph-quick-frac" data-ux-block="sell-fractions">
+          <div className="ph-quick-frac" data-sell-fractions="">
             <span className="muted text-xs">可卖 <span className="mono">{canSell.toLocaleString('zh-CN')}</span></span>
             {canSell > 0 && FRACTIONS.map((f) => (
               <button key={f.label} type="button" className="btn btn-ghost" title={f.value < 1 ? `可卖数量的 ${f.label}，按 ${lot} 股取整` : '全部可卖数量（可以带零股）'}
