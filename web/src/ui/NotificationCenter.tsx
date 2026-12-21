@@ -7,7 +7,7 @@ import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
 import { useSystemNotifier } from '../hooks/useSystemNotifier'
 import { useNewsPrefs } from '../hooks/useNewsPrefs'
-import { avoidSelectorsFor, overflowToFold, placeStack, type Box, type Placement } from './toastPlacement'
+import { avoidSelectorsFor, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
 import { mergedNoticeContent, systemNoticeContent } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
@@ -120,7 +120,8 @@ export function NotificationCenter() {
   useEffect(() => { prefsRef.current = prefs }, [prefs])
 
   const pushToast = useCallback((toast: Toast) => {
-    const max = prefsRef.current.toastMax
+    // 右上最多 3 条（Fable 评审 #158 建议 4），其余按设置。
+    const max = effectiveToastMax(prefsRef.current.toastPosition, prefsRef.current.toastMax)
     // 一波快讯：显示位已满、且已有 2 条在排队时，一般级的单条直接收进消息中心，不再排队（skipQueue）。
     if (toast.kind === 'item' && toast.item) {
       const visible = toastsRef.current.filter(entry => !hiddenRef.current.has(entry.key) && entry.key !== toast.key).length
@@ -276,7 +277,8 @@ export function NotificationCenter() {
 
   // v7 N3：同时显示最多 toastMax 条（v5 W2 起只展开一条，主人 12-21 要求可以同时弹好几个），按到达先后排；
   // 每条各自计时、各自关闭，悬停只暂停那一条。其余（3 秒到点的紧急、超出条数被挤下来的）收在消息中心。
-  const shown = toasts.filter(toast => !hidden.has(toast.key)).slice(-prefs.toastMax)
+  const maxShown = effectiveToastMax(prefs.toastPosition, prefs.toastMax)
+  const shown = toasts.filter(toast => !hidden.has(toast.key)).slice(-maxShown)
   const shownKeys = new Set(shown.map(toast => toast.key))
   const folded = toasts.filter(toast => !shownKeys.has(toast.key))
   const urgent = folded.filter(toast => toast.sticky && toast.items.some(item => item.importance >= 3)).length
@@ -319,9 +321,10 @@ export function NotificationCenter() {
       const r = el.getBoundingClientRect()
       if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < viewport.height && r.right > 0 && r.left < viewport.width) avoid.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
     }
-    const next = placeStack(prefs.toastPosition, viewport, row.getBoundingClientRect().height, avoid)
+    // 按“满摞”的高度算（设置的条数，不是当前条数）：来第几条都在同一个地方堆，正要点的那条不会跳开（Fable 评审 #158）。
+    const next = placeFullStack(prefs.toastPosition, viewport, prefs.toastMax, avoid)
     setPlacement(cur => cur.position === next.position && cur.inset === next.inset && cur.fellBack === next.fellBack ? cur : next)
-  }, [prefs.toastPosition])
+  }, [prefs.toastPosition, prefs.toastMax])
   useLayoutEffect(() => { if (shownSig) place() }, [place, shownSig])
   useEffect(() => {
     if (!shownSig) return

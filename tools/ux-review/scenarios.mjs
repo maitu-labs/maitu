@@ -2757,6 +2757,27 @@ async function n3StatusDotAndStack(h) {
     await h.shot(`n3-${position}`)
     await h.page.mouse.move(5, 5)
   }
+  // Fable 评审 #158 必须改 1：右下连续来 3 条，第 1 条的横向坐标不变（纵向往里挤是预期的，横向不能动、不能换边）
+  await h.page.evaluate(() => localStorage.setItem('mt-news-prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('mt-news-prefs') || '{}'), toastMax: 3, toastPosition: 'right-bottom' })))
+  await h.goto(`#/watch/stock/${h.code}`)
+  await h.page.reload({ waitUntil: 'domcontentloaded' })
+  await h.settle()
+  const first = item('')
+  await h.page.evaluate((it) => window.__uxEmit('news', 'news', it), first)
+  await h.page.waitForTimeout(400)
+  const firstHead = first.title.replace(/^【|】$/g, '')
+  const rectOf = () => h.page.evaluate((head) => {
+    const bar = [...document.querySelectorAll('[data-ux-block="notification"]')].find((b) => b.querySelector('.notify-bar-title')?.textContent === head)
+    const r = bar?.getBoundingClientRect()
+    return r ? { left: Math.round(r.left), right: Math.round(r.right), position: document.querySelector('.notify-bar-row')?.getAttribute('data-position') } : null
+  }, firstHead)
+  const before = await rectOf()
+  for (let i = 0; i < 2; i++) { await h.page.evaluate((it) => window.__uxEmit('news', 'news', it), item('')); await h.page.waitForTimeout(200) }
+  await h.page.waitForTimeout(300)
+  const after = await rectOf()
+  const steady = !!before && !!after && before.left === after.left && before.right === after.right && before.position === after.position
+  h.record(steady ? 'pass' : 'fail', '连续来 3 条，第 1 条横向不动（N3，右下）', `第 1 条：${before ? `x ${before.left}–${before.right}（${before.position}）` : '没出现'} → ${after ? `x ${after.left}–${after.right}（${after.position}）` : '已不在'}`)
+  await h.page.mouse.move(5, 5)
   // 超出条数时最旧的先收起：条数设成 2，再来 1 条
   await h.page.evaluate(() => localStorage.setItem('mt-news-prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('mt-news-prefs') || '{}'), toastMax: 2, toastPosition: 'bottom-center' })))
   await h.page.reload({ waitUntil: 'domcontentloaded' })

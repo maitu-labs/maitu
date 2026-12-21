@@ -92,3 +92,32 @@ export function overflowToFold<T>(visible: readonly T[], max: number): T[] {
   const n = visible.length - Math.max(1, max)
   return n > 0 ? visible.slice(0, n) : []
 }
+
+// ---- Fable 评审 #158：位置按“满摞”高度算，右上最多 3 条 ----
+
+/** 单条通知条高 34px、条间距 6px（与 shell.css 的 .notify-bar、.notify-bar-row 一致）。 */
+export const TOAST_BAR_HEIGHT = 34
+export const TOAST_GAP = 6
+/** 右上最多 3 条：5 条的一摞约 200px，放右上会把看盘页的五档整块盖住。 */
+export const TOAST_TOP_MAX = 3
+
+/** 实际同时显示的条数：右上封顶 3 条，其余按设置。 */
+export function effectiveToastMax(position: ToastPosition, max: number): number {
+  const n = Math.max(1, Math.round(max))
+  return position === 'right-top' ? Math.min(TOAST_TOP_MAX, n) : n
+}
+
+/** 满摞的高度：按设置的条数算，不按当前显示的条数。 */
+export function fullStackHeight(count: number): number {
+  const n = Math.max(1, count)
+  return n * TOAST_BAR_HEIGHT + (n - 1) * TOAST_GAP
+}
+
+/**
+ * 这一摞放在哪：避让按“满摞”的高度算（Fable 评审 #158 必须改 1）。以前按当前实际高度算，第 3 条来时摞变高、碰到逐笔，
+ * 整摞横移或退回底部居中，用户正要点的那条会跳开。按满摞算后，同一页面、同一窗口大小下位置只有一个结果，
+ * 来几条都在同一个地方堆；窗口大小变化和换页时才重算。
+ */
+export function placeFullStack(position: ToastPosition, viewport: { width: number; height: number }, max: number, avoid: readonly Box[]): Placement {
+  return placeStack(position, viewport, fullStackHeight(effectiveToastMax(position, max)), avoid)
+}

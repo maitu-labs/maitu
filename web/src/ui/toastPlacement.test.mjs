@@ -64,7 +64,7 @@ test('several toasts at once: when over the limit the oldest folds first', () =>
 
 test('NotificationCenter renders up to toastMax bars, each with its own timer, at the configured position', () => {
   const src = readFileSync(new URL('./NotificationCenter.tsx', import.meta.url), 'utf8')
-  assert.match(src, /const shown = toasts\.filter\(toast => !hidden\.has\(toast\.key\)\)\.slice\(-prefs\.toastMax\)/)
+  assert.match(src, /const shown = toasts\.filter\(toast => !hidden\.has\(toast\.key\)\)\.slice\(-maxShown\)/)
   assert.match(src, /for \(const old of overflowToFold\(\[\.\.\.showing, toast\], max\)\)/)
   assert.match(src, /shown\.map\(toast => <ToastBar key=\{toast\.key\}/)
   assert.match(src, /data-position=\{placement\.position\}/)
@@ -73,4 +73,28 @@ test('NotificationCenter renders up to toastMax bars, each with its own timer, a
   assert.match(css, /\.notify-bar-row\[data-position='right-top'\] \{[^}]*top: 56px;[^}]*flex-direction: column-reverse;/, '右上：最新的在最上面')
   assert.match(css, /right: calc\(16px \+ var\(--notify-inset, 0px\)\)/)
   assert.match(css, /body:has\(\.notify-bar-row\[data-position='right-top'\]\) \.mt-toast-stack \{ top: auto; bottom: 1rem; \}/, '右上被资讯占着时轻提示挪到右下')
+})
+
+// Fable 评审 #158 必须改 1：位置按“满摞”高度算，来第几条都在同一个地方堆，正要点的那条不会跳开。
+test('placement uses the full-stack height, so the first toast never jumps when the third arrives', async () => {
+  const { effectiveToastMax, fullStackHeight, placeFullStack, TOAST_TOP_MAX } = await import('./toastPlacement.ts')
+  assert.equal(fullStackHeight(1), 34)
+  assert.equal(fullStackHeight(3), 114)
+  assert.equal(fullStackHeight(5), 194)
+  assert.equal(TOAST_TOP_MAX, 3)
+  assert.equal(effectiveToastMax('right-top', 5), 3, '右上最多 3 条')
+  assert.equal(effectiveToastMax('right-top', 2), 2)
+  assert.equal(effectiveToastMax('right-bottom', 5), 5)
+  // 逐笔面板下沿在 820：只放 1 条（top 850）碰不到，满摞 3 条（top 770）会碰到
+  const ticks = { left: 1150, top: 370, right: 1418, bottom: 820 }
+  assert.equal(placeStack('right-bottom', VP, fullStackHeight(1), [ticks]).inset, 0, '按当前 1 条的高度算时不会让（这就是以前第 3 条来时整摞横移的原因）')
+  const full = placeFullStack('right-bottom', VP, 3, [ticks])
+  assert.ok(full.inset > 0 && full.position === 'right-bottom', '按满摞算：从第 1 条起就让到逐笔左边')
+  assert.deepEqual(full, placeStack('right-bottom', VP, fullStackHeight(3), [ticks]))
+  // 右上按封顶后的 3 条算高度
+  assert.deepEqual(placeFullStack('right-top', VP, 5, []), placeStack('right-top', VP, fullStackHeight(3), []))
+  const src = readFileSync(new URL('./NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(src, /const next = placeFullStack\(prefs\.toastPosition, viewport, prefs\.toastMax, avoid\)/)
+  assert.doesNotMatch(src, /row\.getBoundingClientRect\(\)\.height/, '不再按当前实际高度算')
+  assert.match(src, /const maxShown = effectiveToastMax\(prefs\.toastPosition, prefs\.toastMax\)/)
 })

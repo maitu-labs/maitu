@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { agoText, spanText, streamDotView } from './streamDotModel.ts'
+import { STALL_MS, agoText, hasMarketTopic, marketStalledMs, spanText, streamDotView } from './streamDotModel.ts'
 
 const NOW = Date.parse('2026-12-21T09:20:00Z') // 北京时间 17:20:00
 
@@ -40,6 +40,32 @@ test('the dot sits on the bell and reuses the shared stream status (no second co
   const src = readFileSync(new URL('./MessageCenter.tsx', import.meta.url), 'utf8')
   assert.match(src, /const streamStatus = useStreamStatus\(\)/)
   assert.match(src, /streamDotView\(streamHub\.stats\(\)/)
-  assert.match(src, /className=\{`stream-dot stream-dot-\$\{dot\.tone\}`\} data-stream-status=\{streamStatus\}/)
+  assert.match(src, /className=\{`stream-dot stream-dot-\$\{dot\.tone\}`\} data-stream-status=\{streamStatus\} data-stream-tone=\{dot\.tone\}/)
+  // Fable 评审 #158 建议 5：悬停用站内 HoverTip（键盘聚焦也能看到），不再用原生 title
+  assert.match(src, /<HoverTip focusable=\{false\} tipId=\{tipId\}/)
+  assert.match(src, /aria-describedby=\{open \? undefined : tipId\}/)
+  assert.doesNotMatch(src, /title=\{`消息中心/)
+  assert.match(src, /trading: market\?\.phase === 'open', marketTopics: hasMarketTopic\(streamHub\.debug\(\)\.topics\)/)
   assert.doesNotMatch(src, /new EventSource/)
+})
+
+// Fable 评审 #158 建议 2：网络半断时浏览器可以很久不报错。交易时段订了行情、却超过 30 秒没收到行情事件时点变黄。
+test('connected but no market push for 30 s during trading turns the dot yellow', () => {
+  assert.equal(STALL_MS, 30_000)
+  assert.equal(hasMarketTopic(['news', 'alerts']), false)
+  assert.equal(hasMarketTopic(['news', 'quote:stock:600519']), true)
+  assert.equal(hasMarketTopic(['home']), true)
+  const ctx = { trading: true, marketTopics: true }
+  const base = { status: 'connected', since: NOW - 10 * 60_000, lastAt: { quote: NOW - 45_000, news: NOW - 5_000 }, failures: 0 }
+  const v = streamDotView(base, NOW, ctx)
+  assert.equal(v.tone, 'warn')
+  assert.equal(v.label, '已连接，但行情没有更新')
+  assert.match(v.lines[3], /^行情 45 秒未更新：连接可能半断/)
+  // 不在交易时段、没订行情、刚连上不到 30 秒、行情刚到：都还是绿
+  assert.equal(streamDotView(base, NOW, { trading: false, marketTopics: true }).tone, 'ok')
+  assert.equal(streamDotView(base, NOW, { trading: true, marketTopics: false }).tone, 'ok')
+  assert.equal(streamDotView({ ...base, since: NOW - 10_000, lastAt: {} }, NOW, ctx).tone, 'ok', '从连上那一刻算起')
+  assert.equal(streamDotView({ ...base, lastAt: { tick: NOW - 3_000 } }, NOW, ctx).tone, 'ok', '任何一类行情推送都算')
+  assert.equal(marketStalledMs({ ...base, status: 'reconnecting' }, NOW, ctx), 0, '断开时按断开显示，不重复报')
+  assert.equal(streamDotView(base, NOW).tone, 'ok', '不传交易时段信息时不判')
 })
