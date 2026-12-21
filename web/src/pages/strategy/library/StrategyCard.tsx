@@ -1,11 +1,11 @@
 import { MoreHorizontal } from 'lucide-react'
-import type { StrategyItem } from '../../../api/types'
+import type { StrategyItem, StrategyPendingInfo } from '../../../api/types'
 import { pageHref } from '../../../navigationModel'
 import { SecName } from '../../../ui/SecName'
 import { HoverTip } from '../../../ui/Term'
 import { Menu, type MenuItem } from './Menu'
 import {
-  backtestEmptyText, backtestSpan, checkText, liveText, pctText, SOURCE_LABEL, summaryBody, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
+  backtestEmptyText, backtestSpan, checkText, liveText, pctText, SOURCE_LABEL, staleSummaryText, summaryBody, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
 } from './libraryModel'
 
 export type CardActions = {
@@ -15,6 +15,8 @@ export type CardActions = {
   onActivate: (item: StrategyItem) => void
   /** v6-W7：打开 W1b 的绑定对话框（上模拟盘跟踪）。 */
   onBind: (item: StrategyItem) => void
+  /** v7-W5：卡片“立即计算”（不等后台队列）。 */
+  onStatNow?: (item: StrategyItem) => void
 }
 
 /** 卡片菜单（方案 6.1）：复制并修改、设为首页在用、隐藏 / 取消隐藏、上模拟盘跟踪、删除（内置没有删除）。 */
@@ -35,9 +37,16 @@ export function strategyMenuItems(item: StrategyItem, actions: CardActions): Men
  * 回测数字带“回测 起–止”抬头和 data-evidence="backtest"，上线一格带“上线”和 data-evidence="live"，两者不同格。
  * 不写“推荐”，不写“战绩”；超额不在前端相减，只并排写策略年化和基准年化。
  */
-export function StrategyCard({ item, actions }: { item: StrategyItem; actions: CardActions }) {
+export function StrategyCard({ item, actions, statNow = false, statBusy = false }: {
+  item: StrategyItem & StrategyPendingInfo
+  actions: CardActions
+  /** v7-W5：排队超过 30 秒（或页面已停止轮询）时显示“立即计算”。 */
+  statNow?: boolean
+  statBusy?: boolean
+}) {
   const bt = item.backtest
   const empty = backtestEmptyText(item)
+  const stale = staleSummaryText(item)
   const check = checkText(item.check)
   const target = targetLabel(item)
   const profile = tradeProfile(bt?.available ? bt : null)
@@ -72,6 +81,11 @@ export function StrategyCard({ item, actions }: { item: StrategyItem; actions: C
             </div>
           )}
         {profile && <div className="strat-card-sub">{profile}</div>}
+        {stale && <div className="strat-card-sub" data-stat-stale={bt?.dataTo}>{stale}</div>}
+        {statNow && actions.onStatNow && (
+          <button type="button" className="btn btn-ghost h-7 px-2 mt-1" data-action="stat-now" disabled={statBusy}
+            onClick={() => actions.onStatNow?.(item)}>{statBusy ? '正在计算…' : '立即计算'}</button>
+        )}
       </div>
       <div className="strat-card-foot">
         <span>体检 {check.tip

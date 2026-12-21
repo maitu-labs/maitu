@@ -342,6 +342,9 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sim/accounts/{id}/bindings/{key}/preview", s.auth(s.previewSimBinding))
 	// v6.1 P2-9：当前运行的版本号、提交号、构建时间与分析引擎（系统菜单底部显示；评审脚本用它确认部署到哪个提交，见 version.go）。
 	api.HandleFunc("GET /api/version", s.auth(s.versionInfo))
+	// v7-W5：策略库卡片“立即计算”——不等后台队列和数据同步，当场算这一条的回测摘要和体检并落库（见 strategies.go）。
+	api.HandleFunc("POST /api/strategies/{key}/stat", s.auth(s.computeStrategyStatNow))
+
 	// v7-W6：持仓页盘中估值（只读：交易时段按实时价估市值、今日盈亏、总资产；任何时段都给可卖数量与下一个成交日，见 holdings_live.go）。
 	api.HandleFunc("GET /api/sim/accounts/{id}/live", s.auth(s.simLive))
 }

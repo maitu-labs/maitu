@@ -1810,6 +1810,15 @@ export type StrategyDraftSaveBody = {
 /** 构建时注入的版本号、提交号、构建时间；engine 是分析库引擎（duckdb | sqlite）。本地编译时是 dev / none / unknown。 */
 export type VersionInfo = { version: string; commit: string; buildDate: string; engine: string }
 
+// ---- v7-W3：估值雷达条目的对应场内 ETF（GET /api/radar，后端 job.IndexETF 映射，没有映射时省略） ----
+export type RadarRowETF = RadarRow & { etf?: string; etfName?: string; watchable?: boolean }
+
+// v7-W5 ----
+/** 因子研究接口的附加字段：stale 表示这是上一次算好的结果（数据日期 asOf），updating 表示后台正在算最新一期。 */
+export type FactorResearchFreshness = { stale?: boolean; updating?: boolean; updateError?: string; computedAt?: string }
+/** 策略信封的 v7-W5 附加字段：摘要排队时的一句说明（数据同步进行中时写“同步完自动计算”）。 */
+export type StrategyPendingInfo = { pendingNote?: string }
+
 // ---- v7-W6：GET /api/sim/accounts/{id}/live（持仓页盘中估值，方案 5.1）----
 /** 一只持仓的盘中估值。金额都由服务端算；quoted=false（取不到报价或报价待核）时金额为空。 */
 export type SimLiveRow = {
