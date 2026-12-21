@@ -154,11 +154,13 @@
   .notify-bar-row[data-position='right-bottom'], .notify-bar-row[data-position='right-top'], .notify-bar-row[data-position='left-bottom'] {
     left: auto;
     right: calc(16px + var(--notify-inset, 0px));
+    bottom: calc(16px + var(--notify-lift, 0px));
     width: min(400px, calc(100vw - 32px));
     padding: 0;
     align-items: stretch;
   }
-  .notify-bar-row[data-position='right-top'] { top: 56px; bottom: auto; flex-direction: column-reverse; justify-content: flex-start; }
+  /* --notify-lift：同一角里纵向让开的距离（底部的往上、右上的往下；v7 N3 修复，三个角不再退回底部居中）。 */
+  .notify-bar-row[data-position='right-top'] { top: calc(56px + var(--notify-lift, 0px)); bottom: auto; flex-direction: column-reverse; justify-content: flex-start; }
   .notify-bar-row[data-position='left-bottom'] { right: auto; left: calc(16px + var(--notify-inset, 0px)); }
   .notify-bar-row:not([data-position='bottom-center']) .notify-bar { width: 100%; }
   .notify-bar-row[data-position='right-top'] .notify-bar { animation-name: notify-bar-in-top; }

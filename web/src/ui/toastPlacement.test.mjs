@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { TOAST_AVOID_SELECTORS, avoidSelectorsFor, overflowToFold, placeStack, stackBox } from './toastPlacement.ts'
+import { TOAST_AVOID_SELECTORS, TOAST_CRITICAL_SELECTORS, TOAST_SOFT_SELECTORS, overflowToFold, placeStack, stackBox } from './toastPlacement.ts'
 import { parseNewsPrefs } from '../newsPrefs.ts'
 
 const VP = { width: 1440, height: 900 }
@@ -28,31 +28,55 @@ test('stack boxes for the four positions', () => {
   assert.deepEqual(stackBox('right-top', { width: 390, height: 844 }, 34), { left: 8, right: 382, top: 802, bottom: 836 })
 })
 
-test('corners step aside from guarded areas; bottom-center never moves; fall back when there is no room', () => {
+test('corners step aside from guarded areas; bottom-center never moves', () => {
   // 看盘页右栏：逐笔与快捷下单占 x 1150–1418
   const ticks = { left: 1150, top: 370, right: 1418, bottom: 790 }
   const quick = { left: 1150, top: 795, right: 1418, bottom: 880 }
   const p = placeStack('right-bottom', VP, 110, [ticks, quick])
-  assert.equal(p.position, 'right-bottom')
-  assert.equal(p.fellBack, false)
+  assert.deepEqual([p.position, p.covers, p.lift], ['right-bottom', 'none', 0])
   const box = stackBox('right-bottom', VP, 110, p.inset)
   assert.ok(box.right <= ticks.left - 8, `让到逐笔左边：${JSON.stringify(box)}`)
   // 左下碰到左栏的东西往右让
   const left = placeStack('left-bottom', VP, 34, [{ left: 0, top: 800, right: 262, bottom: 880 }])
   assert.ok(stackBox('left-bottom', VP, 34, left.inset).left >= 270)
-  // 整宽的横条挡着时让不开：退回底部居中
-  const strip = { left: 0, top: 40, right: 1440, bottom: 200 }
-  assert.deepEqual(placeStack('right-top', VP, 110, [strip]), { position: 'bottom-center', inset: 0, fellBack: true })
   // 不相交就待在原位；底部居中不量
-  assert.deepEqual(placeStack('right-top', VP, 34, [{ left: 0, top: 0, right: 1440, bottom: 48 }]), { position: 'right-top', inset: 0, fellBack: false }, '顶栏在 48px 以上，不相交')
-  assert.deepEqual(placeStack('bottom-center', VP, 34, [ticks]), { position: 'bottom-center', inset: 0, fellBack: false })
+  assert.deepEqual(placeStack('right-top', VP, 34, [{ left: 0, top: 0, right: 1440, bottom: 48 }]), { position: 'right-top', inset: 0, lift: 0, covers: 'none' }, '顶栏在 48px 以上，不相交')
+  assert.deepEqual(placeStack('bottom-center', VP, 34, [ticks]), { position: 'bottom-center', inset: 0, lift: 0, covers: 'none' })
   assert.ok(TOAST_AVOID_SELECTORS.includes('[data-ux-block="ticks"]') && TOAST_AVOID_SELECTORS.includes('[data-ux-block="quick-order"]') && TOAST_AVOID_SELECTORS.includes('header.topbar'))
 })
 
-test('top-right only steps aside from the top bar and page-header actions (it would otherwise never stay top-right on the watch page)', () => {
-  assert.deepEqual(avoidSelectorsFor('right-top'), ['header.topbar', '.mt-page-header-actions'])
-  assert.equal(avoidSelectorsFor('right-bottom'), TOAST_AVOID_SELECTORS)
-  assert.equal(avoidSelectorsFor('left-bottom'), TOAST_AVOID_SELECTORS)
+// v7 N3 修复（主人 12-21 晚：“已经调整成右下了，但在看盘页看加密货币时它在正下方弹出来了”）：三个角任何页面都不退回底部居中。
+test('a chosen corner is never replaced by bottom-center: step aside vertically, then cover only soft areas, else stay put', () => {
+  // 加密看盘页：下方面板页签栏从左栏一直横到右边缘（右栏收起时），右下原位碰到它、横向让到中线另一侧也碰到
+  const bottomHead = { left: 262, top: 800, right: 1424, bottom: 830 }
+  const p = placeStack('right-bottom', VP, 114, [], [bottomHead])
+  assert.equal(p.position, 'right-bottom', '仍在右下')
+  assert.equal(p.covers, 'none')
+  assert.equal(p.inset, 0, '不横移')
+  const box = stackBox('right-bottom', VP, 114, p.inset, p.lift)
+  assert.ok(box.bottom <= bottomHead.top - 8 && box.left >= 720, `往上挪到页签栏之上，仍在右侧：${JSON.stringify(box)}`)
+  // 纵向也让不开（右侧整列都是次要区域）时：只让关键区域，可以盖次要区域
+  const softColumn = { left: 900, top: 48, right: 1440, bottom: 900 }
+  const q = placeStack('right-bottom', VP, 114, [], [softColumn])
+  assert.deepEqual([q.position, q.covers], ['right-bottom', 'soft'])
+  // 关键区域整列挡着（例如五档 + 逐笔 + 快捷下单从上到下），也留在右下原位（盖住，3 秒收起、悬停暂停、可关）
+  const keyColumn = { left: 700, top: 48, right: 1440, bottom: 900 }
+  assert.deepEqual(placeStack('right-bottom', VP, 114, [keyColumn], []), { position: 'right-bottom', inset: 0, lift: 0, covers: 'critical' })
+  // 右上：五档在右上（关键），横向让到它左边，可以盖标签栏（次要），不会去底部
+  const orderbook = { left: 1150, top: 66, right: 1418, bottom: 340 }
+  const tabs = { left: 263, top: 66, right: 1148, bottom: 96 }
+  const rail = [orderbook, { left: 1150, top: 345, right: 1418, bottom: 790 }, { left: 1150, top: 795, right: 1418, bottom: 880 }] // 五档、逐笔、快捷下单
+  const t = placeStack('right-top', VP, 114, rail, [tabs])
+  assert.deepEqual([t.position, t.covers, t.lift], ['right-top', 'soft', 0], '右栏从上到下都是关键区域：横向让到五档左边，盖住标签栏右段')
+  assert.ok(stackBox('right-top', VP, 114, t.inset, t.lift).right <= orderbook.left - 8, '让开五档')
+  // 任何组合下三个角都不返回 bottom-center
+  for (const pos of ['right-bottom', 'right-top', 'left-bottom']) {
+    for (const crit of [[], [keyColumn], [{ left: 0, top: 0, right: 1440, bottom: 900 }]]) {
+      assert.equal(placeStack(pos, VP, 194, crit, [bottomHead, softColumn]).position, pos, `${pos}`)
+    }
+  }
+  assert.ok(TOAST_CRITICAL_SELECTORS.includes('.crypto-price') && TOAST_CRITICAL_SELECTORS.includes('.qhead-px') && TOAST_CRITICAL_SELECTORS.includes('.us-qhead-px'), '三种看盘页的现价都是关键区域')
+  assert.ok(TOAST_SOFT_SELECTORS.includes('.term-bottom-head') && !TOAST_CRITICAL_SELECTORS.includes('.term-bottom-head'))
 })
 
 test('several toasts at once: when over the limit the oldest folds first', () => {
@@ -68,9 +92,11 @@ test('NotificationCenter renders up to toastMax bars, each with its own timer, a
   assert.match(src, /for \(const old of overflowToFold\(\[\.\.\.showing, toast\], max\)\)/)
   assert.match(src, /shown\.map\(toast => <ToastBar key=\{toast\.key\}/)
   assert.match(src, /data-position=\{placement\.position\}/)
-  assert.match(src, /document\.querySelectorAll\(avoidSelectorsFor\(prefs\.toastPosition\)\.join\(','\)\)/)
+  assert.match(src, /placeFullStack\(prefs\.toastPosition, viewport, prefs\.toastMax, boxes\(TOAST_CRITICAL_SELECTORS\), boxes\(TOAST_SOFT_SELECTORS\)\)/)
+  assert.match(src, /'--notify-lift': `\$\{Math\.round\(placement\.lift\)\}px`/)
+  assert.doesNotMatch(src, /data-fell-back/)
   const css = readFileSync(new URL('./shell.css', import.meta.url), 'utf8')
-  assert.match(css, /\.notify-bar-row\[data-position='right-top'\] \{[^}]*top: 56px;[^}]*flex-direction: column-reverse;/, '右上：最新的在最上面')
+  assert.match(css, /\.notify-bar-row\[data-position='right-top'\] \{[^}]*top: calc\(56px \+ var\(--notify-lift, 0px\)\);[^}]*flex-direction: column-reverse;/, '右上：最新的在最上面，纵向让开时往下挪')
   assert.match(css, /right: calc\(16px \+ var\(--notify-inset, 0px\)\)/)
   assert.match(css, /body:has\(\.notify-bar-row\[data-position='right-top'\]\) \.mt-toast-stack \{ top: auto; bottom: 1rem; \}/, '右上被资讯占着时轻提示挪到右下')
 })
@@ -94,7 +120,7 @@ test('placement uses the full-stack height, so the first toast never jumps when 
   // 右上按封顶后的 3 条算高度
   assert.deepEqual(placeFullStack('right-top', VP, 5, []), placeStack('right-top', VP, fullStackHeight(3), []))
   const src = readFileSync(new URL('./NotificationCenter.tsx', import.meta.url), 'utf8')
-  assert.match(src, /const next = placeFullStack\(prefs\.toastPosition, viewport, prefs\.toastMax, avoid\)/)
+  assert.match(src, /const next = placeFullStack\(prefs\.toastPosition, viewport, prefs\.toastMax, boxes/)
   assert.doesNotMatch(src, /row\.getBoundingClientRect\(\)\.height/, '不再按当前实际高度算')
   assert.match(src, /const maxShown = effectiveToastMax\(prefs\.toastPosition, prefs\.toastMax\)/)
 })
