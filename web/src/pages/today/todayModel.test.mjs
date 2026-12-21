@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  amountCompare, applyQuotes, brokenRate, clockText, heatConclusion, limitConclusion, marketConclusion, moneyText,
-  myDayConclusion, pctText, positionGap, rowSummary, signedMoney, temperatureDimsNote, temperatureMissingDims, todayPhase, watchTrackText, bundleData,
+  amountCompare, amountCompareShort, applyQuotes, brokenRate, clockText, heatConclusion, limitConclusion, marketConclusion, moneyText,
+  myDayConclusion, openingWarmup, pctText, positionPair, rowSummary, signedMoney, temperatureDimsNote, temperatureMissingDims, todayPhase, watchTrackText, bundleData,
 } from './todayModel.ts'
 
 const breadth = (over = {}) => ({ total: 5336, up: 3308, flat: 196, down: 1832, halted: 0, limitUp: 68, limitDown: 7, broken: 15, amountSH: 3e11, amountSZ: 3.284e11, amountBJ: 1e9, ...over })
@@ -38,6 +38,20 @@ test('amount comparison only claims "same time" when there is a comparable curve
   assert.equal(amountCompare({ today: 1.21e12, comparable: true, prevSame: 1.0e12, prevTotal: 1.1e12, final: true }).text, '比上一交易日同时 多 21.00%')
 })
 
+test('opening five minutes: "开盘统计中" instead of a fake shrink (v7 W1)', () => {
+  const amt = { today: 2.39e10, comparable: true, prevSame: 5.76e10, prevTotal: 1.6e12 }
+  for (const asOf of ['2026-12-21T09:30:19+08:00', '2026-12-21T09:34:59+08:00']) {
+    assert.deepEqual(amountCompareShort(amt, asOf), { text: '开盘统计中', title: '开盘头 5 分钟（9:30–9:35）和上一交易日同一时刻对不齐，9:35 起再比放量缩量', tone: 'flat' })
+    assert.equal(amountCompare(amt, asOf).text, '开盘统计中')
+  }
+  assert.equal(amountCompareShort(amt, '2026-12-21T09:35:00+08:00').text, '缩量 −58.51%')
+  assert.equal(amountCompareShort(amt).text, '缩量 −58.51%')
+  // 收盘后或休市日（不可比、只比全天）不受这个窗口影响。
+  assert.equal(amountCompareShort({ today: 1.21e12, comparable: false, prevTotal: 1.1e12, final: true }, '2026-12-19T09:31:00+08:00').text, '放量 +10.00%')
+  assert.equal(openingWarmup('2026-12-21T09:29:59+08:00'), false)
+  assert.equal(openingWarmup(''), false)
+})
+
 test('market and limit conclusions', () => {
   assert.equal(marketConclusion({ sufficient: true, breadth: breadth(), amount: { today: 6.284e11 } }), '涨多跌少：涨 3,308 家、跌 1,832 家，沪深成交 6,284 亿')
   assert.equal(marketConclusion({ sufficient: false }), '')
@@ -62,10 +76,14 @@ test('my-day conclusion never leaves the panel blank', () => {
   assert.equal(myDayConclusion(busy, 'watch'), '1 只需要看（贵州茅台 异动 ×3）。')
 })
 
-test('position gap', () => {
-  assert.deepEqual(positionGap(0.62, 0.8), { text: '建议 80%，低 18 个百分点', short: '低 18 个百分点', warn: true })
-  assert.deepEqual(positionGap(0.78, 0.8), { text: '建议 80%，基本一致', short: '与建议基本一致', warn: false })
-  assert.deepEqual(positionGap(null, 0.8), { text: '', short: '', warn: false })
+test('position pair: actual and HS300 advice side by side, no gap (v7 W1)', () => {
+  const p = positionPair(0.69, 1)
+  assert.equal(p.actual, '69%')
+  assert.equal(p.advice, '沪深300 建议 100%')
+  for (const s of [p.actual, p.advice, p.title]) assert.doesNotMatch(s, /个百分点|偏离|低 \d|高 \d/)
+  assert.match(p.title, /不是整个账户的目标/)
+  assert.deepEqual(positionPair(null, 0.8), { actual: '', advice: '沪深300 建议 80%', title: '沪深300 建议 80%：首页仓位规则对沪深300 一个指数给的仓位，不是整个账户的目标' })
+  assert.deepEqual(positionPair(0.3, null), { actual: '30%', advice: '', title: '实仓 30%：模拟盘股票市值 ÷ 账户总资产' })
 })
 
 test('SSE quotes update price, change and holding P&L in place', () => {

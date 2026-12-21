@@ -75,6 +75,7 @@ export default function TodayPage() {
   const [lower, setLower] = useState<LowerPrimed | null>(null)
   // 云图画不出、需要先同步行业板块时（首次初始化），中栏写清缺什么并给“同步”按钮，而不是空白骨架。
   const [cloudFix, setCloudFix] = useState('')
+  const [todoTab, setTodoTab] = useState<TodoTabKey>('news')
   const coreFix = useCoreSyncFix()
   const toast = useToast()
   const mydayTimer = useRef<number | undefined>(undefined)
@@ -218,6 +219,15 @@ export default function TodayPage() {
   const note = [market?.note ? `${market.note}。` : '', PHASE_NOTE[phase] ?? ''].filter(Boolean).join(' ')
   const hasSituations = situationsReady(lower?.situations)
   const tabs = todoTabs({ situations: hasSituations, unusual: modules?.tdxUnusual !== false, phase })
+  // v7 W1：右栏页签由页面记，市场带上点“涨停 n”时切到“涨停连板”（或“盘中异动”）并把它滚进视口。
+  const openLimit = tabs.some((t) => t.key === 'limit') ? () => {
+    setTodoTab('limit')
+    requestAnimationFrame(() => {
+      const tab = document.getElementById('today-tab-limit')
+      tab?.scrollIntoView({ block: 'nearest' })
+      tab?.focus({ preventScroll: true })
+    })
+  } : undefined
   const renderTab = (key: TodoTabKey) => {
     if (!lower) return <LoadingState rows={3} label="正在加载…" className="px-3 py-3" />
     switch (key) {
@@ -235,7 +245,7 @@ export default function TodayPage() {
       {phase === 'init' && <InitProgress variant={overview?.last ? 'compact' : 'full'} onPhaseSettled={reloadAll} />}
       <DataBanner className="today-banner" />
       <MarketStrip data={market ?? (snapAllowed && marketSnap ? marketSnap.market : null)} today={today}
-        snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} />
+        snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} onLimit={openLimit} />
       <div className={`today-lines ${overnight ? 'has-us' : ''}`}>
         <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={status ? PHASE_TITLE[phase] : '今日'} fallback={conclusion} note={note || undefined} />
         {overnight && <OvernightUSLine data={overnight} />}
@@ -256,7 +266,7 @@ export default function TodayPage() {
         <div className="today-col today-todo">
           <PositionPanel data={overview} error={overviewError} track={primed?.track} onFix={() => { void coreFix.start().then(() => queryCache.invalidate(QUERY_KEYS.dataHealth)) }} fixBusy={coreFix.busy} fixMessage={coreFix.message} />
           <WeekEventsBlock events={events} />
-          <TodoTabs tabs={tabs} render={renderTab} />
+          <TodoTabs tabs={tabs} render={renderTab} picked={todoTab} onPick={setTodoTab} />
         </div>
       </div>
       {/* 合规与授权（常驻白名单，每页一次）：一句声明，完整说明在悬停里；隔夜美股在时再写它的授权说明（来自接口）。 */}

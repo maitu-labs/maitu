@@ -74,8 +74,24 @@ export function countText(n: number): string {
  * 成交额与上一交易日的对比：同一时刻优先；没有可比曲线时，收盘后（final）比上一交易日全天，盘中只给上一交易日全天
  * （不拿半天的成交和全天比放量缩量，也不编造“同时”）。上一交易日全天可能来自本地日线（部署后第一天还没有分钟曲线）。
  */
-export function amountCompare(amount: HomeAmountV4 | null | undefined): { text: string; tone: Tone } {
+/**
+ * v7 W1：扫描时刻落在开盘头 5 分钟（9:30–9:35，北京时间）。上一交易日的分钟成交曲线一分钟一点，这几分钟里“同一时刻”
+ * 对不齐，比例是假的（12-21 09:30 指数带写“缩量 58.52%”）。asOf 是接口给的北京时间 RFC3339（带 +08:00）。
+ * 后端今日速览用同一个窗口（insight_today.go 的 amountWarmup）。
+ */
+export function openingWarmup(asOf: string | null | undefined): boolean {
+  const m = asOf ? /T(\d{2}):(\d{2})/.exec(asOf) : null
+  if (!m) return false
+  const minute = Number(m[1]) * 60 + Number(m[2])
+  return minute >= 9 * 60 + 30 && minute < 9 * 60 + 35
+}
+
+export const OPENING_WARMUP_TEXT = '开盘统计中'
+export const OPENING_WARMUP_TITLE = '开盘头 5 分钟（9:30–9:35）和上一交易日同一时刻对不齐，9:35 起再比放量缩量'
+
+export function amountCompare(amount: HomeAmountV4 | null | undefined, asOf?: string): { text: string; tone: Tone } {
   if (!amount) return { text: '', tone: 'flat' }
+  if (amount.comparable && openingWarmup(asOf)) return { text: OPENING_WARMUP_TEXT, tone: 'flat' }
   if (amount.comparable && amount.prevSame && amount.prevSame > 0) {
     const r = amount.today / amount.prevSame - 1
     return { text: `比上一交易日同时 ${r >= 0 ? '多' : '少'} ${Math.abs(r * 100).toFixed(2)}%`, tone: toneOf(r) }
@@ -170,13 +186,20 @@ export function filterRows(rows: MyDayRow[], filter: 'all' | 'hold' | 'watch'): 
   return filter === 'all' ? rows : rows.filter((r) => r.group === filter)
 }
 
-/** 持仓股票仓位与建议仓位的差距。 */
-export function positionGap(stockWeight: number | null | undefined, suggested: number | null | undefined): { text: string; short: string; warn: boolean } {
-  if (stockWeight == null || suggested == null || !Number.isFinite(stockWeight) || !Number.isFinite(suggested)) return { text: '', short: '', warn: false }
-  const diff = Math.round((stockWeight - suggested) * 100)
-  if (Math.abs(diff) < 5) return { text: `建议 ${Math.round(suggested * 100)}%，基本一致`, short: '与建议基本一致', warn: false }
-  const short = `${diff < 0 ? '低' : '高'} ${Math.abs(diff)} 个百分点`
-  return { text: `建议 ${Math.round(suggested * 100)}%，${short}`, short, warn: Math.abs(diff) >= 10 }
+/**
+ * “仓位 / 建议”一格（v7 W1，与持仓页 v6 同口径）：并排写实仓和沪深300 的建议仓位，不相减、不标颜色。
+ * 建议仓位是沪深300 一个指数的规则结果，账户里还有个股和别的基金，两者相减得出的“低 n 个百分点”会被读成全账户的加仓指令。
+ */
+export function positionPair(stockWeight: number | null | undefined, suggested: number | null | undefined): { actual: string; advice: string; title: string } {
+  const pct = (v: number) => `${Math.round(v * 100)}%`
+  const has = (v: number | null | undefined): v is number => v != null && Number.isFinite(v)
+  const actual = has(stockWeight) ? pct(stockWeight) : ''
+  const advice = has(suggested) ? `沪深300 建议 ${pct(suggested)}` : ''
+  const title = [
+    actual && `实仓 ${actual}：模拟盘股票市值 ÷ 账户总资产`,
+    advice && `${advice}：首页仓位规则对沪深300 一个指数给的仓位，不是整个账户的目标`,
+  ].filter(Boolean).join('\n')
+  return { actual, advice, title }
 }
 
 /** 把 SSE 推来的报价并入“我的今天”的行（只改价格与涨跌，原因等下一次重取）。 */
@@ -398,10 +421,12 @@ export function overnightTitle(groups: { label: string; items: { code: string; n
 /**
  * v5 W6：指数带“沪深成交额”下面的一行（短形式，键 值）：“放量 +8.61%”“缩量 −3.12%”（两位小数，与今日速览一致）；完整的比较口径放在悬停里（amountCompare 的原句）。
  * 只有上一交易日全天、还不能比时写“昨全天 1.10 万亿”；什么都没有时为空。
+ * v7 W1：asOf（扫描时刻）落在 9:30–9:35 时写“开盘统计中”，不写百分比。
  */
-export function amountCompareShort(amount: HomeAmountV4 | null | undefined): { text: string; title: string; tone: Tone } {
-  const full = amountCompare(amount)
+export function amountCompareShort(amount: HomeAmountV4 | null | undefined, asOf?: string): { text: string; title: string; tone: Tone } {
+  const full = amountCompare(amount, asOf)
   if (!full.text || !amount) return { text: '', title: '', tone: 'flat' }
+  if (full.text === OPENING_WARMUP_TEXT) return { text: OPENING_WARMUP_TEXT, title: OPENING_WARMUP_TITLE, tone: 'flat' }
   const base = amount.comparable && amount.prevSame && amount.prevSame > 0 ? amount.prevSame : amount.final && amount.prevTotal ? amount.prevTotal : 0
   if (base > 0) {
     const r = amount.today / base - 1
