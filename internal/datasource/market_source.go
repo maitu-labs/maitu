@@ -28,6 +28,12 @@ type MarketSource interface {
 	IntradayBars(ctx context.Context, market, symbol, period string, fromMs, toMs int64) ([]IntradayBar, error)
 	Actions(ctx context.Context, market, symbol, from string) ([]CorporateAction, error)
 	Fundamentals(ctx context.Context, market string, symbols []string) ([]MarketFundamental, error)
+	// v8-G0：财报日、一致预期、个股资讯、季度财务（能力 events / estimates / news / financials）。
+	// 只扩不改，协议版本仍是 2：老插件没声明这些能力时返回 ErrNotSupported，宿主不调用。
+	Events(ctx context.Context, market string, symbols []string) (MarketEvents, error)
+	Estimates(ctx context.Context, market string, symbols []string) (MarketEstimates, error)
+	News(ctx context.Context, market, symbol string, limit int) (MarketNews, error)
+	Financials(ctx context.Context, market, symbol string, limit int) ([]MarketFinancial, error)
 }
 
 // market_source 的能力名（清单 capabilities 或 initialize 回包中声明）。
@@ -41,6 +47,11 @@ const (
 	MarketCapIntraday     = "bars.intraday"
 	MarketCapActions      = "actions"
 	MarketCapFundamentals = "fundamentals"
+	// v8-G0
+	MarketCapEvents     = "events"     // events.upcoming
+	MarketCapEstimates  = "estimates"  // estimates.snapshot
+	MarketCapNews       = "news"       // news.list
+	MarketCapFinancials = "financials" // financials.quarterly
 )
 
 // IntradayPeriods 是 bars.intraday 支持的周期。
@@ -168,6 +179,127 @@ type MarketFundamental struct {
 	AsOf          string   `json:"asOf,omitempty"`
 }
 
+// ---- v8-G0：财报日、一致预期、个股资讯、季度财务 ----
+
+// MarketFetchFailure 是批量方法里“取失败”的一只：白话原因和失败时间（RFC3339 UTC，空表示插件没给）。
+type MarketFetchFailure struct {
+	Symbol string `json:"symbol"`
+	Reason string `json:"reason"`
+	At     string `json:"at,omitempty"`
+}
+
+// MarketBatchStatus 是批量方法（events.upcoming、estimates.snapshot）的三个代码列表。
+// 请求里的每个代码恰好落在 items、None、Pending、Failed 四者之一（宿主校验后保证）：
+//   - None：查过了，本来就没有（ETF、指数）→ 页面整块不出现；
+//   - Pending：插件还没取到、已排进后台 → 沿用上次的数据，稍后再调；
+//   - Failed：取失败 → 写一行原因和失败时间，不能当作“没有”。
+type MarketBatchStatus struct {
+	None    []string             `json:"none,omitempty"`
+	Pending []string             `json:"pending,omitempty"`
+	Failed  []MarketFetchFailure `json:"failed,omitempty"`
+}
+
+// 事件类型与财报时点。
+const (
+	MarketEventEarnings = "earnings"
+	EarningsBeforeOpen  = "bmo" // 盘前
+	EarningsAfterClose  = "amc" // 盘后
+)
+
+// MarketEvent 是 events.upcoming 的一条。Date / DateEnd 是交易所当地日期（美股为美东日期），不要换算成北京日期。
+type MarketEvent struct {
+	Symbol    string `json:"symbol"`
+	Type      string `json:"type"`              // earnings
+	Date      string `json:"date"`              // YYYY-MM-DD
+	DateEnd   string `json:"dateEnd,omitempty"` // 预估区间的结束日；不早于 Date
+	Estimated *bool  `json:"estimated"`         // 日期是否为预估；nil 表示插件没说（不知道），按“日期待确认”处理，不能当作已确认
+	Timing    string `json:"timing"`            // bmo | amc | ""（不知道）
+	AsOf      string `json:"asOf,omitempty"`    // 插件从上游取到的时间，RFC3339 UTC
+	Source    string `json:"source,omitempty"`
+}
+
+// MarketEvents 是 events.upcoming 的返回。同一代码可以有多条（不同日期）。
+type MarketEvents struct {
+	Items []MarketEvent `json:"items"`
+	MarketBatchStatus
+}
+
+// MarketRatings 是分析师评级分布（家数）。
+type MarketRatings struct {
+	StrongBuy  int `json:"strongBuy"`
+	Buy        int `json:"buy"`
+	Hold       int `json:"hold"`
+	Sell       int `json:"sell"`
+	StrongSell int `json:"strongSell"`
+}
+
+// MarketEstimate 是 estimates.snapshot 的一条：除 Symbol 外都可能缺（nil / 空串），缺的就是没有，不能当 0。
+// 金额是金额本身（不是“亿”）：EPS、营收预期按 Currency，目标价按 TargetCurrency（两者可能不同，如 BABA 预期按 CNY、目标价按 USD）。
+type MarketEstimate struct {
+	Symbol          string         `json:"symbol"`
+	Period          string         `json:"period,omitempty"` // 预期对应的财季结束日 YYYY-MM-DD
+	EpsEstimate     *float64       `json:"epsEstimate"`
+	RevenueEstimate *float64       `json:"revenueEstimate"`
+	Currency        string         `json:"currency,omitempty"`
+	Ratings         *MarketRatings `json:"ratings"`
+	TargetMean      *float64       `json:"targetMean"`
+	TargetHigh      *float64       `json:"targetHigh"`
+	TargetLow       *float64       `json:"targetLow"`
+	TargetCurrency  string         `json:"targetCurrency,omitempty"`
+	AsOf            string         `json:"asOf,omitempty"` // RFC3339 UTC
+	Source          string         `json:"source,omitempty"`
+}
+
+// MarketEstimates 是 estimates.snapshot 的返回，每只最多一条。
+type MarketEstimates struct {
+	Items []MarketEstimate `json:"items"`
+	MarketBatchStatus
+}
+
+// MarketNewsItem 是 news.list 的一条：第三方文本，按不可信内容处理（宿主已清洗、截断，URL 只放行 http/https）。
+type MarketNewsItem struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	URL         string   `json:"url,omitempty"`
+	Source      string   `json:"source,omitempty"`
+	PublishedAt int64    `json:"publishedAt"` // Unix 毫秒
+	Lang        string   `json:"lang,omitempty"`
+	Mentions    []string `json:"mentions,omitempty"` // 上游标注的提到的证券（标准化代码），宿主过滤时优先用它
+}
+
+// MarketNewsQuery 说明插件是拿什么去查的（腾讯按名称关键词匹配，不是按代码）。
+type MarketNewsQuery struct {
+	NameCn string `json:"nameCn,omitempty"`
+	Symbol string `json:"symbol,omitempty"`
+}
+
+// MarketNews 是 news.list 的返回：上游原样交回，相关性过滤在宿主。按发布时间从新到旧。
+type MarketNews struct {
+	Items []MarketNewsItem `json:"items"`
+	Query MarketNewsQuery  `json:"query"`
+}
+
+// 财务报告期类型。
+const (
+	PeriodQuarter = "Q"  // 单季
+	PeriodFY      = "FY" // 全年
+)
+
+// MarketFinancial 是 financials.quarterly 的一行。金额是金额本身，按 Currency；同比、ROE、毛利率按百分数（12.5 表示 12.5%），单季 ROE 不年化。
+type MarketFinancial struct {
+	PeriodEnd    string   `json:"periodEnd"`  // YYYY-MM-DD
+	PeriodType   string   `json:"periodType"` // Q | FY
+	Revenue      *float64 `json:"revenue"`
+	RevenueYoY   *float64 `json:"revenueYoY"`
+	NetIncome    *float64 `json:"netIncome"`
+	NetIncomeYoY *float64 `json:"netIncomeYoY"`
+	EPS          *float64 `json:"eps"`
+	ROE          *float64 `json:"roe"`
+	GrossMargin  *float64 `json:"grossMargin"`
+	Currency     string   `json:"currency,omitempty"`
+	Source       string   `json:"source,omitempty"`
+}
+
 type MarketFactory func(env Env) (MarketSource, error)
 
 var (
@@ -233,7 +365,7 @@ func ListAllSecurities(ctx context.Context, src MarketSource, market string) ([]
 	return out, fmt.Errorf("%s 的证券清单超过 %d 页，已截断", market, MaxSecurityPages)
 }
 
-// BatchLimiter 是 market_source 可选实现的接口：一次批量请求（quotes.snapshot、fundamentals.snapshot）最多几只。
+// BatchLimiter 是 market_source 可选实现的接口：一次批量请求（quotes.snapshot、fundamentals.snapshot、events.upcoming、estimates.snapshot）最多几只。
 // 外部插件按清单的 maxBatch 实现；没实现时调用方按 DefaultMarketBatch 分批。
 type BatchLimiter interface {
 	MaxBatch() int
