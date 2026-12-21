@@ -16,6 +16,10 @@ import (
 
 var strategyIndexETFs = map[string]string{"000300": "510300"}
 
+// IndexETF 返回指数在模拟盘里对应的场内 ETF，没有映射时返回空串。
+// 估值雷达的“对应 ETF”链接（v7-W3）也读这一张表，前端不另写映射。
+func IndexETF(code string) string { return strategyIndexETFs[code] }
+
 // ErrCryptoNotTradable：加密策略只做历史回测与指标告警，不生成模拟盘委托（交易安全红线）。
 var ErrCryptoNotTradable = errors.New("加密标的策略只支持历史回测与指标告警，不能生成模拟盘委托或跟单")
 

@@ -12,6 +12,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/csindex"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
 )
@@ -66,6 +67,9 @@ type radarRow struct {
 	MA200Dist  *float64 `json:"ma200Dist"` // (Close/MA200 - 1)
 	Tier       string   `json:"tier"`      // cheap / fair / expensive
 	Error      string   `json:"error,omitempty"`
+	// ETF：模拟盘里对应的场内 ETF（job.IndexETF，没有映射时省略），估值雷达表行多一个链接（v7-W3）。
+	ETF     string `json:"etf,omitempty"`
+	ETFName string `json:"etfName,omitempty"`
 }
 
 type radarResp struct {
@@ -149,6 +153,8 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 	if r.Context().Err() != nil {
 		return
 	}
+	// 对应 ETF 的名称（表里“名称 + 代码”）：每次输出只查表里那一两只。
+	etfName := func(code string) string { return s.secName(r.Context(), store.SecFund, code) }
 	force := r.URL.Query().Get("refresh") == "1"
 	now := s.now()
 	cache := &s.radarState
@@ -161,12 +167,12 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 			resp = *previous
 			resp.Stale = true
 		}
-		writeRadar(w, resp)
+		writeRadar(w, resp, etfName)
 		return
 	}
 	if !force && previous != nil && now.Before(cache.expires) {
 		cache.mu.Unlock()
-		writeRadar(w, *previous)
+		writeRadar(w, *previous, etfName)
 		return
 	}
 	refresh := cache.refresh
@@ -196,18 +202,20 @@ func (s *Server) serveRadar(w http.ResponseWriter, r *http.Request, primary rada
 	if previous != nil && (!force || !started) {
 		resp := *previous
 		resp.Stale = true
-		writeRadar(w, resp)
+		writeRadar(w, resp, etfName)
 		return
 	}
 	select {
 	case <-r.Context().Done():
 	case <-refresh.done:
-		writeRadar(w, refresh.resp)
+		writeRadar(w, refresh.resp, etfName)
 	}
 }
 
-// writeRadar 输出估值雷达，并按当前条目给出 sufficient 标志。
-func writeRadar(w http.ResponseWriter, resp radarResp) {
+// writeRadar 输出估值雷达，并按当前条目给出 sufficient 标志与对应 ETF。
+// 条目切片与缓存的快照共用底层数组，先复制再补 ETF，不改缓存。
+func writeRadar(w http.ResponseWriter, resp radarResp, etfName func(string) string) {
+	resp.Items = radarWithETF(resp.Items, etfName)
 	resp.Sufficiency = radarSufficiency(resp.Items)
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -610,4 +618,19 @@ func trSpread(px, tr []csindex.Row, days int, years float64) *float64 {
 	}
 	sp := math.Pow(trr, 1/years) - math.Pow(pr, 1/years)
 	return &sp
+}
+
+// radarWithETF 返回补上对应 ETF 的条目副本（全收益指数没有映射）。
+func radarWithETF(items []radarRow, etfName func(string) string) []radarRow {
+	out := make([]radarRow, len(items))
+	for i, item := range items {
+		if !item.IsTR {
+			item.ETF = job.IndexETF(item.Code)
+			if item.ETF != "" && etfName != nil {
+				item.ETFName = etfName(item.ETF)
+			}
+		}
+		out[i] = item
+	}
+	return out
 }
