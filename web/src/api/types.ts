@@ -1805,3 +1805,6 @@ export type StrategyDraftSaveBody = {
 // ---- v6.1 P2-9：GET /api/version ----
 /** 构建时注入的版本号、提交号、构建时间；engine 是分析库引擎（duckdb | sqlite）。本地编译时是 dev / none / unknown。 */
 export type VersionInfo = { version: string; commit: string; buildDate: string; engine: string }
+
+// ---- v7-W3：估值雷达条目的对应场内 ETF（GET /api/radar，后端 job.IndexETF 映射，没有映射时省略） ----
+export type RadarRowETF = RadarRow & { etf?: string; etfName?: string }

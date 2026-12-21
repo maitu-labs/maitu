@@ -17,6 +17,9 @@ import {
   Wallet,
 } from 'lucide-react'
 import { api, type DayScore, type Sufficiency, type MarketBreadth, type ModelHealth, type Num, type Overview as OverviewData, type RadarResp, type SectorETFRow } from '../../api'
+import type { RadarRowETF } from '../../api/types'
+import { SecName } from '../../ui/SecName'
+import { quoteHash, isQuoteTarget } from '../../quoteTargets'
 import ResearchBrief from '../../ResearchBrief'
 import EChart, { type EChartsOption } from '../../EChart'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_TEXT, TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from '../../temperature'
@@ -46,6 +49,21 @@ type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = VALUATION_TABS
 type OverviewTab = ValuationTab
 const readOverviewRoute = () => readValuationRoute(location.hash)
+
+/** v7-W3：宽基指数的看盘页地址；全收益指数（H00300）没有看盘页，返回空串。 */
+function radarIndexHref(code: string | undefined): string {
+  return code && isQuoteTarget('index', code) ? quoteHash({ kind: 'index', code }) : ''
+}
+
+/** 估值雷达气泡的点击：进该指数的看盘页（悬停提示照常，图上没有缩放手势）。 */
+function bindRadarClick(chart: { on: (event: 'click', handler: (p: unknown) => void) => void; off: (event: 'click', handler: (p: unknown) => void) => void }) {
+  const onClick = (p: unknown) => {
+    const href = radarIndexHref((p as { data?: { code?: string } }).data?.code)
+    if (href) location.hash = href
+  }
+  chart.on('click', onClick)
+  return () => chart.off('click', onClick)
+}
 
 function GaugeMeter({
   value,
@@ -347,6 +365,8 @@ export default function ValuationPage() {
       ]
       return {
         name: x.name,
+        // v7-W3：点气泡进该指数的看盘页（全收益指数没有看盘页，点了不跳）。
+        code: x.code,
         value,
         symbolSize: x.isTR ? 0 : erp == null ? 16 : Math.max(14, Math.min(34, 12 + Math.max(0, erp) * 2.4)),
         itemStyle: { color: erp == null ? 'transparent' : color, opacity: 0.86, borderColor: erp == null ? color : chartTheme.css('--panel'), borderWidth: 2 },
@@ -375,6 +395,7 @@ export default function ValuationPage() {
             `距 MA200：<b>${signed(value[1])}</b>`,
             `PE(TTM)：${fmt(value[3], 2)} · 股债利差：${fmt(value[2], 2, '%')}`,
             `60日涨跌：${signed(value[5])}`,
+          ...(radarIndexHref((p as { data?: { code?: string } }).data?.code) ? [`<span style="opacity:.7">点击进看盘</span>`] : []),
           ].join('<br/>')
         },
       },
@@ -713,7 +734,7 @@ export default function ValuationPage() {
                 <>
                   {radarOption && (
                     <div className="border-b border-[var(--line)] bg-[var(--bg-subtle)]/40 px-4 pt-3 pb-2">
-                      <EChart option={radarOption} height={240} />
+                      <EChart option={radarOption} height={240} onReady={bindRadarClick} />
                     </div>
                   )}
                   <div className="table-scroll">
@@ -739,8 +760,11 @@ export default function ValuationPage() {
                           return (
                             <tr key={x.code}>
                               <td className="nowrap">
-                                <div className="font-medium text-[var(--ink)]">{x.name}</div>
-                                <div className="mono text-[11px] text-[var(--ink-3)]">{x.code}</div>
+                                {/* v7-W3：名称点进该指数的看盘页；有对应场内 ETF 的多一个链接（映射来自后端）。 */}
+                                <SecName code={x.code} name={x.name} kind="index" layout="stack" className="font-medium text-[var(--ink)]" href={radarIndexHref(x.code) || undefined} />
+                                {(x as RadarRowETF).etf && <div className="text-[11px] text-[var(--ink-3)]" data-ux-block="radar-etf">
+                                  ETF <SecName code={(x as RadarRowETF).etf!} name={(x as RadarRowETF).etfName} kind="fund" href={quoteHash({ kind: 'fund', code: (x as RadarRowETF).etf! })} />
+                                </div>}
                               </td>
                               <td className="nowrap">
                                 <span className={`tag ${x.isTR ? 'tag-ok' : 'tag-muted'}`}>{x.style}</span>
