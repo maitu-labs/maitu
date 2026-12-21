@@ -111,7 +111,7 @@ export default function Crypto() {
   const toast = useToast()
   const host = useTerminalHost()
   const [chartBox, chartHeight] = useBoxHeight()
-  // v7-W2：页签由永续是否可用推出（cryptoKeys.cryptoBottomTab）：永续没开时只有“归档状态”，下方不再重复一份“开启永续”。
+  // v7-W2 / v8-G2：页签由永续是否可用、概况有没有数据推出（ui/bottomTabsModel）：永续没开时没有“合约指标”，下方不再重复一份“开启永续”。
   const [bottomTab, setBottomTab] = useState<BottomTab | null>(null)
   // 工具条“…”菜单：点外面收起（菜单里打开的告警、帮助对话框在菜单的 DOM 里，不会被误收）。
   const moreMenuRef = useRef<HTMLDetailsElement>(null)

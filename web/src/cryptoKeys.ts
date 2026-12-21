@@ -20,15 +20,7 @@ export function cryptoHeadStamp(input: { tickTime?: string | null; lastT?: numbe
   return { text: '', title: '' }
 }
 
-export type CryptoBottomTab = 'perp' | 'archive'
-
-/**
- * 下方面板的页签。永续可用时：用户点过按用户的，没点过默认“合约指标”。
- * 永续没开（或这个币不在永续品种里）时只有“归档状态”：“开启永续”只在右栏资金费率卡里出现一次，下方不再放引导（12-21 实测两处重复）。
- */
-export function cryptoBottomTab(chosen: CryptoBottomTab | null, perpReady: boolean): CryptoBottomTab {
-  return perpReady ? chosen ?? 'perp' : 'archive'
-}
+// 下方面板的页签：v8-G2 起在 ui/bottomTabsModel.ts（概况 / 合约指标 / 笔记 / 归档状态；永续没开时没有“合约指标”）。
 
 /** 周期从短到长（与 ds.KlineIntervals 一致）。 */
 const IV_ORDER = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M']
