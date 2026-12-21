@@ -22,10 +22,13 @@ export const BOTTOM_STEP_LARGE = 40
 export const bottomStorageKey = (id: string) => `mt-terminal-bottom:${id}`
 export const rightStorageKey = (id: string) => `mt-terminal-right:${id}`
 
-/** 可用的最大高度：不超过 BOTTOM_MAX，也不把中间主图挤到 MAIN_MIN 以下；容器高度未知（0）时只按 BOTTOM_MAX。 */
-export function bottomMax(containerHeight: number): number {
+/**
+ * 可用的最大高度：不超过 BOTTOM_MAX，也不把中间主区挤到 mainMin 以下；容器高度未知（0）时只按 BOTTOM_MAX。
+ * mainMin 由页面给（主区里除了图还有报价头、周期栏，各页不一样），默认 MAIN_MIN。
+ */
+export function bottomMax(containerHeight: number, mainMin = MAIN_MIN): number {
   if (!Number.isFinite(containerHeight) || containerHeight <= 0) return BOTTOM_MAX
-  return Math.max(BOTTOM_MIN, Math.min(BOTTOM_MAX, Math.floor(containerHeight - MAIN_MIN)))
+  return Math.max(BOTTOM_MIN, Math.min(BOTTOM_MAX, Math.floor(containerHeight - Math.max(MAIN_MIN, mainMin))))
 }
 
 export function clampBottom(height: number, max = BOTTOM_MAX): number {

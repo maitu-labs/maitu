@@ -82,6 +82,8 @@
     cursor: pointer;
   }
   .term-icon-btn:hover { border-color: var(--line-strong); color: var(--ink); background: var(--panel-2); }
+  .term-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .term-icon-btn:disabled:hover { border-color: var(--line); color: var(--ink-2); background: transparent; }
 
   /* 右栏折叠：只在窄窗口（≤1366px，1280 档）生效；宽窗口始终三栏。 */
   .term-rail, .term-right-tools { display: none; }

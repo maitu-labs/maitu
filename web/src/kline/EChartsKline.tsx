@@ -1,12 +1,13 @@
 import { fmtNumber } from '../fmt'
-import { markPointNameTooltip } from '../ui/escapeHtml'
+import { escapeHtml, markPointNameTooltip } from '../ui/escapeHtml'
+import { axisMarks, dateLabel, hoverBarAt, hoverRows } from './hoverBar'
 // ECharts 渲染器：K 线 + 成交量双网格，或收盘价折线，支持模拟盘买卖点叠加与向左拖动无限加载。
 import { useCallback, useMemo, useRef } from 'react'
 import EChart, { cssVar, type EChartsOption } from '../EChart'
 import { echarts } from '../echarts'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
-import { initialVisibleFrom, klineTooltipPrice, klineTooltipVol, klineVisibleRange, rafThrottle, tradeFocusBounds, type KlineProps } from './kline'
+import { initialVisibleFrom, klineTooltipPrice, klineTooltipVol, klineVisibleRange, rafThrottle, tradeFocusBounds, type KlineData, type KlineProps } from './kline'
 
 const replaceSeries = ['series', 'legend']
 
@@ -65,6 +66,33 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       crosshairThrottle.push(typeof idx === 'number' && idx >= 0 && idx < d.dates.length ? d.dates[idx] : null)
     }
     const onOut = () => crosshairThrottle.push(null)
+    // v7 K1：悬停某一根时画这根的最高、最低价虚线（从这根到图右侧，线尾标“高 / 低”价），离开图表时清掉。
+    // 只在悬停的那根或数据变化时 setOption（数据更新会整体重设 series、冲掉虚线），避免 setOption → updateAxisPointer 的循环。
+    let hoverIdx = -1
+    let hoverData: KlineData | null = null
+    const markHover = (idx: number) => {
+      const d = dataRef.current
+      if (idx === hoverIdx && d === hoverData) return
+      hoverIdx = idx
+      hoverData = d
+      const bar = idx >= 0 ? hoverBarAt(d, idx) : null
+      const end = (chart.getOption() as { dataZoom?: { endValue?: number }[] } | undefined)?.dataZoom?.[0]?.endValue ?? d.dates.length - 1
+      const color = cssVar('--accent')
+      const lines = bar ? axisMarks(bar, d.digits ?? 3).map((m) => [
+        { coord: [idx, m.price], label: { formatter: `${m.tag} ${m.price.toFixed(d.digits ?? 3)}`, position: m.key === 'low' ? 'insideEndBottom' : 'insideEndTop' } },
+        { coord: [Math.max(idx, end), m.price] },
+      ]) : []
+      chart.setOption({ series: [{ id: 'price', markLine: { silent: true, symbol: 'none', animation: false, data: lines,
+        lineStyle: { color, type: 'dashed', width: 1 }, label: { position: 'insideEndTop', color, fontSize: 11 } } }] })
+    }
+    const onHoverPointer = (raw: unknown) => {
+      const event = raw as { axesInfo?: { axisDim: string; value: number }[] }
+      const v = event.axesInfo?.find((a) => a.axisDim === 'x')?.value
+      markHover(typeof v === 'number' && v >= 0 && v < dataRef.current.dates.length ? v : -1)
+    }
+    const onHoverOut = () => markHover(-1)
+    chart.on('updateAxisPointer', onHoverPointer)
+    chart.getZr().on('globalout', onHoverOut)
     chart.on('datazoom', onZoom)
     // RL0b：未传联动回调时不注册十字光标监听；首次区间报告推迟到下一帧——
     // init 时 EChart 尚未 setOption，getOption() 返回 undefined，立即读取会整页崩溃。
@@ -79,6 +107,8 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       crosshairThrottle.cancel()
       if (initialFrame) cancelAnimationFrame(initialFrame)
       chart.off('datazoom', onZoom)
+      chart.off('updateAxisPointer', onHoverPointer)
+      chart.getZr().off('globalout', onHoverOut)
       if (wantCrosshair) {
         chart.off('updateAxisPointer', onAxisPointer)
         chart.getZr().off('globalout', onOut)
@@ -127,6 +157,26 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
     const priceTip = (value: unknown) => klineTooltipPrice(value, digits)
     const indicatorTip = (value: unknown) => klineTooltipPrice(value, 3)
     const volTip = (value: unknown) => klineTooltipVol(value, data.volUnit)
+    const { up, down } = marketPalette(palette)
+    // v7 K1：提示框按同花顺的顺序给这根的开高低收、涨跌、涨跌幅（相对前一根收盘）、振幅、量额，再列均线与指标值。
+    // ECharts 把返回的字符串当 HTML 渲染：拼进去的文本一律转义。
+    type TipParam = { dataIndex?: number; seriesId?: string; seriesName?: string; marker?: string; value?: unknown; color?: unknown }
+    const tipFormatter = (raw: unknown) => {
+      const params = (Array.isArray(raw) ? raw : [raw]) as TipParam[]
+      const idx = params[0]?.dataIndex
+      const bar = typeof idx === 'number' ? hoverBarAt(data, idx) : null
+      if (!bar) return ''
+      const tone = (t?: string) => (t === 'up' ? up : t === 'down' ? down : '')
+      const rows = hoverRows(bar, digits, { volUnit: data.volUnit, currency: data.currency }).map((r) =>
+        `<div style="display:flex;justify-content:space-between;gap:16px"><span style="opacity:.7">${escapeHtml(r.label)}</span><span style="font-family:var(--font-mono)${tone(r.tone) ? `;color:${escapeHtml(tone(r.tone))}` : ''}">${escapeHtml(r.value)}</span></div>`)
+      const extra = params.filter((p) => p.seriesId !== 'price' && !String(p.seriesId).startsWith('bars:VOL') && !String(p.seriesId).startsWith('boll-'))
+        .map((p) => {
+          const pane = String(p.seriesId).startsWith('1:') || String(p.seriesId).startsWith('bars:')
+          return `<div>${typeof p.marker === 'string' ? p.marker : ''}${escapeHtml(p.seriesName)} <span style="font-family:var(--font-mono)">${escapeHtml(pane ? indicatorTip(p.value) : priceTip(p.value))}</span></div>`
+        })
+      const note = data.currency ? `<div style="opacity:.6;font-size:11px">价格单位：${escapeHtml(data.currency)}</div>` : ''
+      return `<div style="font-weight:600;margin-bottom:2px">${escapeHtml(dateLabel(bar.date))}</div>${rows.join('')}${extra.length ? `<div style="margin-top:3px">${extra.join('')}</div>` : ''}${note}`
+    }
     const asLine = (l: (typeof data.lines)[number], pane = 0) => ({
       id: `${pane}:${l.name}`, name: l.name, type: 'line', data: l.data, showSymbol: false, xAxisIndex: pane, yAxisIndex: pane,
       lineStyle: { width: 1.1, color: l.color }, itemStyle: { color: l.color },
@@ -163,7 +213,6 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
       data: focus ? [[{ xAxis: data.dates[focus.first] }, { xAxis: data.dates[focus.last] }]] : [] }
 
     const { open, high, low, pane } = data
-    const { up, down } = marketPalette(palette)
     const candle = !!(open && high && low)
     const main = candle ? {
       id: 'price', name: data.title, type: 'candlestick', data: data.dates.map((_, i) => {
@@ -190,7 +239,7 @@ export default function EChartsKline({ data, height, seriesKey, onReachLeft, loa
     return {
       animation: false,
       grid: pane ? [{ left: 64, right: 28, top: 46, height: '58%' }, { left: 64, right: 28, top: '72%', bottom: 48 }] : { left: 64, right: 28, top: 36, bottom: 54 },
-      tooltip: { ...tooltipBase, axisPointer: { type: 'cross' }, valueFormatter: priceTip },
+      tooltip: { ...tooltipBase, axisPointer: { type: 'cross' }, valueFormatter: priceTip, formatter: tipFormatter },
       legend: { top: 0, left: 0, type: 'scroll', textStyle: { color: ink, fontSize: 12 }, itemWidth: 14, itemHeight: 2,
         data: [data.title, ...lines.map((l) => l.name), ...paneSeries.map((l) => l.name), ...paneBars.map((l) => l.name)] },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },

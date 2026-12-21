@@ -249,7 +249,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
 
   return (
     <>
-      <TerminalLayout storageKey="us" left={left} main={main} bottom={bottom} bottomBar={bottomBar}
+      <TerminalLayout storageKey="us" mainMin={420} left={left} main={main} bottom={bottom} bottomBar={bottomBar}
         right={<USRightRail status={initial} quotes={quotes} overnight={overnight} active={code} tone={tone} palette={palette} onOpenRules={() => setRulesOpen(true)} />}
         leftLabel="美股列表" rightLabel="指数与时段" bottomLabel="美股资料" />
       {rulesOpen && <USRulesDrawer status={initial} onClose={() => setRulesOpen(false)} />}
