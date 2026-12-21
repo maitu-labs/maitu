@@ -431,8 +431,29 @@ func (e *AlertEngine) setCompositeRules(alerts []store.CompositeAlert) {
 }
 
 // The existing CN quote payload exposes its price and percentage without coupling jobs to HTTP types.
+// change 是比率（0.05 表示涨 5%），与 quote.Quote、web.LiveQuote 的 ChangePct 同口径。
 type alertQuote interface {
 	AlertSample() (price, change float64, at time.Time, valid bool)
+}
+
+// alertSample 把一条推流事件换成告警要比较的价格与涨跌幅。涨跌幅统一成百分数（5 表示涨 5%），
+// 与告警表单的“涨跌幅 (%)”、已保存的阈值和收盘复合告警（compositeDailyValue）同口径：
+// A 股、场内 ETF、指数快照的 ChangePct 是比率，要 ×100；加密的 24 小时涨跌 Pct24h 本来就是百分数，不换算。
+// 美股没有告警链路（告警标的只有 A 股、场内 ETF、指数与加密），这里不处理。
+// needTrading 为 true 时只在 A 股交易时段评估；ok 为 false 表示这条事件不参与评估。
+func alertSample(data any) (price float64, change *float64, at time.Time, needTrading, ok bool) {
+	switch quote := data.(type) {
+	case CryptoTick:
+		return quote.Price, quote.Pct24h, quote.Time, false, true
+	case alertQuote:
+		p, c, when, valid := quote.AlertSample()
+		if !valid {
+			return 0, nil, time.Time{}, true, false
+		}
+		pct := c * 100
+		return p, &pct, when, true, true
+	}
+	return 0, nil, time.Time{}, false, false
 }
 
 func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchRules, events <-chan LiveEvent, generation uint64, healthy *bool) {
@@ -444,21 +465,12 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 			if !ok {
 				return
 			}
-			var price float64
-			var change *float64
-			var at time.Time
-			switch quote := event.Data.(type) {
-			case CryptoTick:
-				price, change, at = quote.Price, quote.Pct24h, quote.Time
-			case alertQuote:
-				if !e.hub.trading() {
-					continue
-				}
-				p, c, when, valid := quote.AlertSample()
-				if !valid {
-					continue
-				}
-				price, change, at = p, &c, when
+			price, change, at, needTrading, sampled := alertSample(event.Data)
+			if needTrading && !e.hub.trading() {
+				continue
+			}
+			if !sampled {
+				continue
 			}
 			now := e.now()
 			if price <= 0 || at.IsZero() || now.Sub(at) > 2*time.Minute || at.Sub(now) > time.Minute {
