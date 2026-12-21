@@ -134,8 +134,8 @@ func (s *Server) securityUSNews(w http.ResponseWriter, r *http.Request) {
 	res, err := src.News(nctx, job.USMarketID, code, usNewsLimit)
 	cancel()
 	switch {
-	case errors.Is(err, ds.ErrNotSupported): // 插件还是 0.1.1：本来就没有，整块不出现
-		cache.put(code, out, now, usNewsTTL)
+	case errors.Is(err, ds.ErrNotSupported):
+		// 插件还是 0.1.1：本来就没有，整块不出现。不缓存：这是宿主按清单能力就地判断的（不打插件），插件升级后马上就能取
 		writeJSON(w, http.StatusOK, out)
 		return
 	case err != nil && (errors.Is(err, ext.ErrUpstreamDown) || errors.Is(err, ext.ErrRateLimited) || errors.Is(err, context.DeadlineExceeded)):

@@ -42,7 +42,7 @@ export function useUSNews(code: string, skip = false): USNewsResp | null | undef
 export function USNewsNote({ data }: { data: USNewsResp | null | undefined }) {
   const text = newsFootnote(data)
   if (!text) return null
-  return <span className="ml-2 truncate text-xs text-[var(--ink-3)]" data-ux-block="us-news-note">{text}</span>
+  return <span className="ml-2 min-w-0 truncate text-xs text-[var(--ink-3)]" data-ux-block="us-news-note">{text}</span>
 }
 
 /** 资讯列表：时间（北京）、标题（链接）、来源。 */

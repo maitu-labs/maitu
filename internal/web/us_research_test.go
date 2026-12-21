@@ -153,7 +153,7 @@ func TestUSNewsEndpoint(t *testing.T) {
 	}
 }
 
-// 插件还是 0.1.1（没有 news 能力）：整块不出现，不报错。
+// 插件还是 0.1.1（没有 news 能力）：整块不出现，不报错；升级后不用等缓存过期。
 func TestUSNewsPluginWithoutCapability(t *testing.T) {
 	_, h, st := newTestServerWithStore(t)
 	cookies := testAdminCookies(t, h)
@@ -163,6 +163,11 @@ func TestUSNewsPluginWithoutCapability(t *testing.T) {
 	w := do(h, http.MethodGet, "/api/securities/us/AAPL/news", "", cookies, "")
 	if r := decodeUSNews(t, w.Body.Bytes()); w.Code != http.StatusOK || r.Available || r.RetryAfterSec != 0 {
 		t.Fatalf("0.1.1 插件：%d %+v", w.Code, r)
+	}
+	// 升级到 0.2 后马上就能取（“不支持”不缓存）
+	f.news["AAPL"] = func() (ds.MarketNews, error) { return loadUSNewsSample(t, "AAPL"), nil }
+	if r := decodeUSNews(t, do(h, http.MethodGet, "/api/securities/us/AAPL/news", "", cookies, "").Body.Bytes()); !r.Available || len(r.Items) != 14 {
+		t.Fatalf("插件升级后应马上有资讯：%+v", r)
 	}
 }
 

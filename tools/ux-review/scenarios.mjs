@@ -3601,7 +3601,7 @@ SCENARIOS.push({
 })
 
 // ---- v8-G3b：Y6 对照预期看财务、Y7 隔夜大涨大跌时找原因（方案 5.1），以及 Y11 里本包那部分（插件 0.1.1 时两个页签不出现、插件页有升级提示）。
-// UX_SCENARIOS=Y6,Y7。只读；页签挂载行在 G2 合入后加，没挂上时记“未观察”。
+// UX_SCENARIOS=Y6,Y7。只读；接口有数据而页面没有页签时记“未观察”。
 
 /** 美股下方页签的文字（G2 起 tablist 的 aria-label 为“美股资料”）。 */
 async function g3bUSTabs(h) {

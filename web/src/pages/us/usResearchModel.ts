@@ -187,3 +187,8 @@ export function stickyTab<K extends string>(
   const tab = has(chosen) ? chosen : first
   return { tab, settle: tab != null }
 }
+
+export const parseUSResearchKey = (v: string | null | undefined): USResearchKey | null => (v === 'financials' || v === 'news' ? v : null)
+
+/** 指数、ETF 没有财务和个股资讯：不发请求，页签不出现。 */
+export const usResearchSkip = (secType: string | undefined): boolean => secType === 'index' || secType === 'etf'
