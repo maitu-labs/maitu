@@ -842,7 +842,7 @@ func TestDegradedLineNoScoreAndWeights(t *testing.T) {
 	nan := math.NaN()
 	all := [4]float64{1, 1, 1, 1}
 	got := degradedLine(engine.Day{T: [4]float64{nan, nan, 50, 60}, TS: nan}, all)
-	if !strings.Contains(got, "今天的温度没算出（缺「交投热度、两融杠杆」维度）") || strings.Contains(got, "按 ") {
+	if !strings.Contains(got, "今天的温度没算出（缺「交投热度、两融杠杆」维度；") || strings.Contains(got, "按 ") {
 		t.Fatal(got)
 	}
 	// 市场广度没启用（权重 0）：缺两融杠杆时是“按 2 维计算”，不把广度算作缺。
