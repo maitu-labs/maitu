@@ -1826,3 +1826,109 @@ export function resolveScenarioIds(spec) {
   }
   return out
 }
+
+// v7-W1：今日、云图、数据健康的盘中口径（v7 方案 7.1 节 X7、X8）。只读，不写库；盘中才有的行为在非交易时段记“观测”，
+// 交给注入时钟的 Go 测试（insight_today_session_test.go、home_myday_open_test.go）和前端单测。
+const W1_STRIP = '[data-ux-block="market-strip"]'
+const W1_SCENARIOS = [
+  {
+    id: 'X7', suite: 'v7',
+    dims: ['A', 'G'],
+    title: '交易日 09:00 打开今日页',
+    phase: 'any',
+    pass: '速览里没有“休市”二字（真正的休市日仍写休市）；“仓位 / 建议”一格没有“低 n 个百分点”、没有橙色字；09:30–09:35 成交额那一格写“开盘统计中”，没有百分比',
+    async run(h) {
+      await h.goto('#/today')
+      const status = await h.apiJSON('/api/market/status')
+      const holiday = status?.phase === 'holiday'
+      const brief = await h.find(['.today-brief'], { timeout: 8000 })
+      const briefText = brief ? (await brief.innerText().catch(() => '')).replace(/\s+/g, ' ') : ''
+      if (!brief) h.record('fail', '今日速览', '没有今日速览这一行')
+      else if (holiday) h.record('info', '休市日的速览', `今天休市（${status?.label ?? ''}），速览「${briefText.slice(0, 60)}」`)
+      else h.record(/休市/.test(briefText.replace(/午间休市/g, '')) ? 'fail' : 'pass', '交易日速览不写“休市”', `市场状态 ${status?.phase ?? '未知'}，速览「${briefText.slice(0, 80)}」`)
+      const cell = await h.page.evaluate(() => {
+        const kpis = [...document.querySelectorAll('[data-ux-block="my-day"] .myday-kpis > div')]
+        const pos = kpis.find((d) => /仓位/.test(d.querySelector('.k')?.textContent ?? ''))
+        if (!pos) return null
+        const warn = [...pos.querySelectorAll('*')].some((el) => /warn/.test(String(el.className)))
+        return { text: pos.innerText.replace(/\s+/g, ' '), warn }
+      })
+      if (!cell) h.record('fail', '“仓位 / 建议”一格', '没有找到')
+      else h.record(/个百分点|偏离/.test(cell.text) || cell.warn ? 'fail' : 'pass', '“仓位 / 建议”并排写，不相减、不标橙色', `「${cell.text}」`)
+      const amount = await h.page.evaluate((sel) => [...document.querySelectorAll(`${sel} > div`)].map((d) => d.innerText.replace(/\s+/g, ' ')).find((t) => /成交额/.test(t)) ?? '', W1_STRIP)
+      const market = await h.apiJSON('/api/home/market')
+      const hm = /T(\d{2}):(\d{2})/.exec(market?.asOf ?? '')
+      const minute = hm ? Number(hm[1]) * 60 + Number(hm[2]) : -1
+      if (minute >= 9 * 60 + 30 && minute < 9 * 60 + 35 && market?.amount?.comparable) {
+        h.record(/开盘统计中/.test(amount) && !/[放缩]量\s*[+−-]?\d/.test(amount) ? 'pass' : 'fail', '开盘 5 分钟成交额写“开盘统计中”', `「${amount}」`)
+      } else {
+        h.record('not-observed', '开盘 5 分钟成交额写“开盘统计中”', `扫描时刻 ${hm ? `${hm[1]}:${hm[2]}` : '无'} 不在 09:30–09:35；前端单测与 Go 测试覆盖。现在「${amount}」`)
+      }
+      await h.shot('today')
+      const result = await h.check('今日页')
+      recordV6Gates(h, result, '今日页')
+    },
+  },
+  {
+    id: 'X8', suite: 'v7',
+    dims: ['A', 'H'],
+    title: '从今日页和云图往下钻',
+    phase: 'any',
+    pass: '6 张指数卡点进该指数看盘页；点“涨停 n”切到“涨停连板”（或“盘中异动”）页签；云图左栏“自选与持仓”在任何范围下都显示涨跌；“成交最大”可点；“云图一句话”在 1440×900 首屏内；数据健康页头写“日线应至 … · 检查于 hh:mm”',
+    async run(h) {
+      await h.goto('#/today')
+      await h.find([`${W1_STRIP} .idx-link`], { timeout: 8000 })
+      const links = await h.page.locator(`${W1_STRIP} a.idx-link`).evaluateAll((els) => els.map((a) => a.getAttribute('href') ?? ''))
+      const okLinks = links.filter((href) => /^#\/watch\?(?=.*kind=index)(?=.*code=\d{6})/.test(href))
+      h.record(links.length >= 6 && okLinks.length === links.length ? 'pass' : 'fail', '指数卡是进看盘的链接', `${links.length} 张卡，合格 ${okLinks.length}：${links.slice(0, 6).join(' ')}`)
+      if (links.length) {
+        await h.click(h.page.locator(`${W1_STRIP} a.idx-link`).nth(3), '点第 4 张指数卡')
+        const hash = await h.page.evaluate(() => location.hash)
+        h.record(hash === links[3] ? 'pass' : 'fail', '点指数卡进到该指数的看盘页', `到了 ${hash}`)
+        await h.goto('#/today')
+      }
+      const limit = await h.find([`${W1_STRIP} button.idx-limit`], { timeout: 8000 })
+      if (!limit) h.record('info', '“涨停 n”可点', '没有按钮（全市场扫描还没好，或右栏没有涨停连板 / 盘中异动页签）')
+      else {
+        await h.click(limit, '点“涨停 n · 跌停 n”')
+        const tab = await h.page.evaluate(() => { const t = document.getElementById('today-tab-limit'); return t ? { on: t.getAttribute('aria-selected'), label: t.textContent } : null })
+        h.record(tab?.on === 'true' ? 'pass' : 'fail', '点“涨停 n”切到涨停连板页签', tab ? `「${tab.label}」aria-selected=${tab.on}` : '没有这个页签')
+        await h.shot('today-limit-tab')
+      }
+      const cloud = await h.apiJSON('/api/market/cloud?scope=all&size=mv')
+      const mine = (cloud?.scopes ?? []).find((s) => s.key === 'mine')
+      if (!mine) h.record('info', '云图左栏“自选与持仓”', `接口没有范围列表（${cloud?.reason ?? '云图不可用'}）`)
+      else h.record(mine.available && mine.count > 0 ? 'pass' : 'info', '全图下“自选与持仓”可用、有只数', `available=${mine.available} count=${mine.count} pct=${mine.pct}${mine.reason ? ` ${mine.reason}` : ''}`)
+      await h.goto('#/cloud')
+      await h.find(['.cloud-scopes'], { timeout: 8000 })
+      await h.page.waitForTimeout(1500)
+      const side = await h.page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.cloud-scope')].map((b) => b.innerText.replace(/\s+/g, ' '))
+        const labels = [...document.querySelectorAll('.cloud-side-label')].map((el) => ({ text: el.innerText.replace(/\s+/g, ' '), lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight || '16')) }))
+        const ai = document.querySelector('.cloud-side-ai')
+        const aiBox = ai?.getBoundingClientRect()
+        const body = ai ? [...ai.querySelectorAll('p, li')].find((el) => el.textContent.trim().length >= 6) : null
+        const bodyTop = body ? body.getBoundingClientRect().top : null
+        return { rows, labels, aiTop: aiBox ? Math.round(aiBox.top) : null, bodyTop: bodyTop == null ? null : Math.round(bodyTop), vh: innerHeight, busiest: document.querySelectorAll('.cloud-leaders p:last-child button.cloud-link').length }
+      })
+      const mineRow = side.rows.find((t) => /自选与持仓/.test(t)) ?? ''
+      h.record(/没有自选/.test(mineRow) && mine?.available ? 'fail' : 'pass', '左栏“自选与持仓”一行不误报', `「${mineRow}」`)
+      h.record(side.labels.every((l) => l.lines <= 1) ? 'pass' : 'fail', '左栏小标题不折行', side.labels.map((l) => `「${l.text}」${l.lines} 行`).join('、'))
+      h.record(side.busiest > 0 ? 'pass' : 'fail', '“成交最大”可点', `${side.busiest} 个按钮`)
+      h.record(side.bodyTop != null && side.bodyTop < side.vh - 16 ? 'pass' : side.aiTop != null && side.aiTop < side.vh ? 'info' : 'fail', '“云图一句话”正文在首屏内', `卡片顶 y=${side.aiTop ?? '无'}，正文第一段 y=${side.bodyTop ?? '无'}，视口高 ${side.vh}`)
+      if (side.busiest > 0) {
+        await h.click(h.page.locator('.cloud-leaders p:last-child button.cloud-link').first(), '点“成交最大”的第一个')
+        const title = await h.page.locator('.cloud-title').first().innerText().catch(() => '')
+        h.record(title ? 'pass' : 'fail', '点“成交最大”放大到所在一级行业', `标题「${title.replace(/\s+/g, ' ')}」`)
+      }
+      await h.shot('cloud')
+      await h.goto('#/system/data')
+      await h.find(['details summary'], { timeout: 15000 })
+      const head = await h.page.locator('details summary').first().innerText().catch(() => '')
+      h.record(/日线应至 \d{2}-\d{2} · 检查于 (?:\d{2}-\d{2} )?\d{2}:\d{2}/.test(head) ? 'pass' : 'fail', '数据健康页头“日线应至 … · 检查于 hh:mm”', `「${head.replace(/\s+/g, ' ')}」`)
+      await h.shot('data')
+    },
+  },
+]
+SCENARIOS.push(...W1_SCENARIOS)
+;(SUITES.v7 ??= []).push(...W1_SCENARIOS)
