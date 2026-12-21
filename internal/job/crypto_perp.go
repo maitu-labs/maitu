@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
 // X2 永续合约同步：复用 CryptoSyncer 的节奏与生命周期（同一个 ctx，跟随 -schedule）。
@@ -114,6 +116,9 @@ func (c *CryptoSyncer) syncPerp(ctx context.Context, sources []ds.KlineSource, p
 			logf("✗ 永续 %s：源未安装或未实现 PerpSource", venue)
 			continue
 		}
+		if venue == "binance" {
+			c.binanceRetentionNote(ctx, perp, logf) // v8-G5：设置天数超过 30 时说明已按 30 天取（在回填前判断是否首次）
+		}
 		for _, sym := range perp.Symbols {
 			for _, iv := range intervals {
 				if ctx.Err() != nil {
@@ -153,6 +158,16 @@ func (c *CryptoSyncer) syncPerp(ctx context.Context, sources []ds.KlineSource, p
 			} else if n > 0 {
 				logf("✓ 永续 %s %s 多空比：%d 条", venue, sym, n)
 			}
+			// v8-G5：主动买卖比、大户持仓多空比（可选能力，源未实现时跳过）。
+			for _, kind := range []string{store.CryptoFlowTaker, store.CryptoFlowTopPosition} {
+				n, err = c.perpSyncFlow(ctx, src, venue, sym, kind, perp.OIPeriod, perp.OIDays)
+				if err != nil {
+					errs++
+					logf("✗ 永续 %s %s %s：%v", venue, sym, cryptoFlowLabel(kind), err)
+				} else if n > 0 {
+					logf("✓ 永续 %s %s %s：%d 条", venue, sym, cryptoFlowLabel(kind), n)
+				}
+			}
 			n, err = c.perpSyncSpotBasis(ctx, venue, sym, perp.OIDays)
 			if err != nil {
 				errs++
@@ -160,6 +175,12 @@ func (c *CryptoSyncer) syncPerp(ctx context.Context, sources []ds.KlineSource, p
 			} else if n > 0 {
 				logf("✓ 永续 %s %s 现货基差补齐：%d 根", venue, sym, n)
 			}
+		}
+	}
+	// v8-G5：两家都同步过后做主动买卖比列序自检（只写日志）。
+	if slices.Contains(perp.Venues, "okx") && slices.Contains(perp.Venues, "binance") && ctx.Err() == nil {
+		for _, sym := range perp.Symbols {
+			c.checkTakerAgreement(ctx, sym, perp.OIPeriod, logf)
 		}
 	}
 	return errs
