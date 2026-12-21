@@ -845,5 +845,6 @@ func (s *Scheduler) scoredToday(ctx context.Context, date string) (have, degrade
 	if err != nil || len(days) == 0 {
 		return false, false, err
 	}
-	return true, days[0].Degraded, nil
+	// v7 H3：温度没算出（缺两维及以上）不是“数据完整”：按缺当天输入处理，等重试到 22:00，截止时按降级推送并写明。
+	return true, days[0].Degraded || engine.NoScore(days[0]), nil
 }

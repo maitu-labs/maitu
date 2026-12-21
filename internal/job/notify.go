@@ -303,7 +303,7 @@ func (p *Pusher) Dispatch(ctx context.Context) (PushReport, error) {
 				} else if sent {
 					continue // 已推送过：不必再算战绩行
 				}
-				msgs = append(msgs, keyed{key, eventMessage(e, day, version, p.trackLine(ctx, e))})
+				msgs = append(msgs, keyed{key, eventMessage(e, day, version, p.trackLine(ctx, e), params.Weights)})
 			}
 		}
 	}
@@ -311,7 +311,7 @@ func (p *Pusher) Dispatch(ctx context.Context) (PushReport, error) {
 	if daily && p.now().In(ds.Shanghai).Sub(lastT) < 72*time.Hour {
 		msgs = append(msgs, keyed{
 			fmt.Sprintf("daily:%s:%s", p.mkt.ID, last),
-			p.buildDailyMessage(ctx, days, events, phase, version),
+			p.buildDailyMessage(ctx, days, events, phase, version, params.Weights),
 		})
 	}
 	// 周报：最新交易日是周五，且是最近几天的数据（避免数据陈旧时补发旧周报）。周五休市的那一周不发。
@@ -446,7 +446,7 @@ var (
 const disclaimer = "以上为指标的客观描述，不构成投资建议。"
 
 // eventMessage 组一条信号推送；track 非空时在免责声明前附一行回测与上线表现（方案 0.5 C1）。
-func eventMessage(e storedEvent, d engine.Day, version, track string) notify.Message {
+func eventMessage(e storedEvent, d engine.Day, version, track string, weights [4]float64) notify.Message {
 	title := fmt.Sprintf("%s【脉图投研 · %s】%s", eventIcon[e.Type], eventText[e.Type], e.Date)
 	reason := e.Reason
 	if e.Type == engine.EvTierChange {
@@ -464,8 +464,8 @@ func eventMessage(e storedEvent, d engine.Day, version, track string) notify.Mes
 	if e.Observe {
 		lines = append(lines, "估值处于昂贵档，此底部信号仅作观察。")
 	}
-	if d.Degraded {
-		lines = append(lines, degradedLine(d))
+	if d.Degraded || engine.NoScore(d) {
+		lines = append(lines, degradedLine(d, weights))
 	}
 	if track != "" {
 		lines = append(lines, "**这类信号**："+track)
@@ -550,11 +550,11 @@ func (p *Pusher) SendDailyNow(ctx context.Context) ([]ChannelResult, error) {
 		return nil, errors.New("无法读取最新交易日打分结果")
 	}
 	events, _ := p.events(ctx, version)
-	msg := p.buildDailyMessage(ctx, days, events, phase, version)
+	msg := p.buildDailyMessage(ctx, days, events, phase, version, params.Weights)
 	return p.SendTo(ctx, chs, msg), nil
 }
 
-func (p *Pusher) buildDailyMessage(ctx context.Context, days []engine.Day, events []storedEvent, phase, version string) notify.Message {
+func (p *Pusher) buildDailyMessage(ctx context.Context, days []engine.Day, events []storedEvent, phase, version string, weights [4]float64) notify.Message {
 	last := days[len(days)-1]
 	chg := ""
 	if len(days) >= 2 && days[len(days)-2].Close > 0 {
@@ -611,8 +611,8 @@ func (p *Pusher) buildDailyMessage(ctx context.Context, days []engine.Day, event
 		dims(last),
 		sigLine,
 	}
-	if last.Degraded {
-		lines = append(lines, degradedLine(last))
+	if last.Degraded || engine.NoScore(last) {
+		lines = append(lines, degradedLine(last, weights))
 	}
 
 	// 附加自选股/ETF 当日涨跌速览
@@ -689,9 +689,23 @@ func valuation(d engine.Day) string {
 	return s + "）"
 }
 
-// degradedLine（v7 H2）：降级日写明缺哪个维度、按几维计算；缺的是两融、流通市值这类次日发布的数据时说明原因。
-func degradedLine(d engine.Day) string {
-	missing := engine.MissingDims(d, [4]float64{1, 1, 1, 1})
+// degradedLine（v7 H2/H3）：降级日写明缺哪个维度、按几维计算；温度没算出（缺两维及以上）时直说今天没有温度。
+// 缺的是两融、流通市值这类次日发布的数据时说明原因。weights 是当前参数的维度权重（权重为 0 的维度不算缺）。
+func degradedLine(d engine.Day, weights [4]float64) string {
+	missing := engine.MissingDims(d, weights)
+	enabled := 0
+	for _, w := range weights {
+		if w > 0 {
+			enabled++
+		}
+	}
+	if engine.NoScore(d) {
+		why := "启用的维度缺两个及以上"
+		if len(missing) > 0 {
+			why = "缺「" + strings.Join(missing, "、") + "」维度"
+		}
+		return "⚠ 今天的温度没算出（" + why + "），不显示温度、本日不武装、不触发；数据补齐后自动重算。"
+	}
 	if len(missing) == 0 {
 		return "⚠ 当日估值用了备用来源，数据不完整，本日不武装、不触发。"
 	}
@@ -705,12 +719,13 @@ func degradedLine(d engine.Day) string {
 	if lagged {
 		why = "（两融、流通市值是交易所次日发布的数据，今天还没取到）"
 	}
-	return fmt.Sprintf("⚠ 当日缺「%s」维度，按 %d 维计算%s，本日不武装、不触发。", strings.Join(missing, "、"), len(engine.DimNames)-len(missing), why)
+	return fmt.Sprintf("⚠ 当日缺「%s」维度，按 %d 维计算%s，本日不武装、不触发。", strings.Join(missing, "、"), enabled-len(missing), why)
 }
 
 func dims(d engine.Day) string {
-	return fmt.Sprintf("资金热度 T1 %s｜杠杆情绪 T2 %s｜市场广度 T3 %s｜价格动量 T4 %s",
-		num(d.T[0], 0), num(d.T[1], 0), num(d.T[2], 0), num(d.T[3], 0))
+	// v7 H3：维度名与 degradedLine、页面同一套（engine.DimNames），同一条推送里不混用两套叫法。
+	return fmt.Sprintf("%s T1 %s｜%s T2 %s｜%s T3 %s｜%s T4 %s",
+		engine.DimNames[0], num(d.T[0], 0), engine.DimNames[1], num(d.T[1], 0), engine.DimNames[2], num(d.T[2], 0), engine.DimNames[3], num(d.T[3], 0))
 }
 
 func num(x float64, digits int) string {
