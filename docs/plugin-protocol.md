@@ -70,7 +70,7 @@
 | `minHostVersion` | **v2** | 最低主程序版本（语义化版本，可带 `v`）。缺省不限 |
 | `provides` | **v2** | 同一进程挂载的全部角色，**必须包含 `kind`**；缺省只有 `kind` |
 | `markets` | **v2** | 覆盖的市场（2–8 位大写字母，如 `US`、`HK`、`CN`）；`market_source` 必填 |
-| `maxBatch` | **v2** | `quotes.snapshot` / `fundamentals.snapshot` 单次最多代码数，缺省 50，上限 1000 |
+| `maxBatch` | **v2** | `quotes.snapshot` / `fundamentals.snapshot` / `events.upcoming` / `estimates.snapshot` 单次最多代码数，缺省 50，上限 1000 |
 
 `market_source`、`dataset_source` 两个类型，以及 `provides`、`markets`，都要求 `protocolVersion: 2`。
 
@@ -230,7 +230,7 @@ v1 类型（除 `news_source` 外）没有 Schema，字段以宿主代码 `inter
 v8 新增四个方法的口径与校验：
 
 - **先答缓存。** 插件进程同一时间只处理一个请求，慢请求会挡住 `quotes.snapshot`。四个新方法有没过期的缓存就立即返回，单次不超过 3 秒；`news.list`、`financials.quarterly` 没有缓存时现取，3 秒内取不到回 `-32003`。建议缓存时长：财报日和一致预期 12 小时，资讯 10 分钟，季度财务 7 天。
-- **批量方法按代码说明状态。** `events.upcoming`、`estimates.snapshot` 的结果除 `items` 外还有 `none`（查过了、本来就没有，如 ETF、指数）、`pending`（还没取到，已排进插件后台队列）、`failed`（取失败，每条带 `reason` 和 `at`）。请求里的每个代码必须恰好落在这四者之一。宿主校验：返回没请求过的代码、同一代码出现在两处时整批拒绝；某个代码哪儿都没有，或它在 `items` 里的条目全部不合法被丢掉时，宿主把它记进 `failed`——财报日是安全类信息，取不到不能悄悄变成“没有财报”。
+- **批量方法按代码说明状态。** `events.upcoming`、`estimates.snapshot` 的结果除 `items` 外还有 `none`（查过了、本来就没有，如 ETF、指数）、`pending`（还没取到，已排进插件后台队列）、`failed`（取失败，每条带 `reason` 和 `at`）。请求里的每个代码必须恰好落在这四者之一。宿主校验：返回没请求过的代码、同一代码出现在两处时整批拒绝；某个代码哪儿都没有，或它在 `items` 里有任何一条不合法被丢掉时（剩下的那条不一定是最近的一次），宿主把整只记进 `failed`——财报日是安全类信息，取不到不能悄悄变成“没有财报”。
 - **时间和单位。** `events.upcoming` 的 `date` / `dateEnd` 是交易所当地日期（美股是美东日期）；`asOf`、`failed[].at` 是 RFC3339 UTC；`news.list` 的 `publishedAt` 是 Unix 毫秒（秒级的宿主按秒换算）。金额是金额本身（不是“亿”），按返回的币种：一致预期的 EPS 和营收按 `currency`，目标价按 `targetCurrency`（如 BABA 前者 CNY、后者 USD，宿主不猜）；季度财务按 `currency`。同比、ROE、毛利率按百分数（11.7 表示 11.7%），单季 ROE 不年化。`financials.quarterly` 的 `limit` 是 Q 与 FY 合计的行数，按报告期从新到旧。
 - **不可信输入。** 数值必须有限，缺的字段是 `null` 不是 0；日期必须是 `YYYY-MM-DD`；`type` 只收 `earnings`、`timing` 只收 `bmo` / `amc` / 空串、`periodType` 只收 `Q` / `FY`，其余丢掉这一条；给了预估区间（`dateEnd`）的一律按预估处理；同一报告期、同一类型的财务出现两行时两行都丢（多半是单季和累计混了，不猜）；资讯标题去控制字符后截到 200 字，链接只放行 http/https，`mentions` 只留格式合法的代码；回来的代码必须是请求过的。条数上限：财报日每只 4 条，一致预期每只 1 条，资讯 30 条，季度财务 12 行。
 - **错误码沿用 §5。** `-32601` / `-32004` 当作“该来源不提供”；`-32002` 按方法记 24 小时。注意 `-32029` 冷却和 `-32003` 连续 5 次后的冷却目前是**整个插件进程共用**的：新方法的上游（Yahoo、东财）限流或连续不可用时，同一进程的 `quotes.snapshot` 也会进冷却（契约测试 `TestMarketV8CooldownIsProcessWide` 记录了这个现状）。

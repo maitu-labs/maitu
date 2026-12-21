@@ -95,7 +95,7 @@ func TestHelperV8Process(t *testing.T) {
 				case "MSFT": // 两条都不合法：一条 timing 不在枚举里，一条类型不认识 → 宿主记进 failed
 					items = append(items, map[string]any{"symbol": sym, "type": "earnings", "date": "2027-01-27", "estimated": true, "timing": "during"},
 						map[string]any{"symbol": sym, "type": "dividend", "date": "2027-02-10", "estimated": false})
-				case "NVDA": // 一条合法、一条日期不对：只丢不对的那条
+				case "NVDA": // 一条合法、一条日期不对：整只记进 failed（剩下那条不一定是最近的一次）
 					items = append(items, map[string]any{"symbol": sym, "type": "earnings", "date": "2027-02-25", "estimated": false, "timing": "", "asOf": "昨天"},
 						map[string]any{"symbol": sym, "type": "earnings", "date": "2027/03/01", "estimated": false})
 				case "QQQ":
@@ -264,17 +264,14 @@ func TestMarketV8NewHostNewPlugin(t *testing.T) {
 		syms = append(syms, e.Symbol)
 	}
 	where := assertPartition(t, req, syms, ev.MarketBatchStatus)
-	if len(ev.Items) != 2 || ev.Items[0].Symbol != "AAPL" || ev.Items[1].Symbol != "NVDA" {
+	if len(ev.Items) != 1 || ev.Items[0].Symbol != "AAPL" {
 		t.Fatalf("events items: %+v", ev.Items)
 	}
 	aapl := ev.Items[0]
 	if !aapl.Estimated || aapl.DateEnd != "2027-02-01" || aapl.Timing != "amc" || aapl.AsOf != "2026-12-20T18:00:00Z" || aapl.Source != "yahoo" {
 		t.Fatalf("AAPL 财报日：%+v（给了区间就一定是预估；asOf 统一成 UTC；source 去控制字符）", aapl)
 	}
-	if ev.Items[1].AsOf != "" {
-		t.Fatalf("不合法的 asOf 应清空：%q", ev.Items[1].AsOf)
-	}
-	if where["QQQ"] != "none" || where["TSLA"] != "pending" || where["BABA"] != "failed" || where["MSFT"] != "failed" || where["AMD"] != "failed" {
+	if where["QQQ"] != "none" || where["TSLA"] != "pending" || where["BABA"] != "failed" || where["MSFT"] != "failed" || where["NVDA"] != "failed" || where["AMD"] != "failed" {
 		t.Fatalf("partition: %v", where)
 	}
 	for _, f := range ev.Failed {
@@ -283,7 +280,7 @@ func TestMarketV8NewHostNewPlugin(t *testing.T) {
 			if f.Reason != "Yahoo crumb 失效" || f.At != "2026-12-21T13:05:00Z" {
 				t.Fatalf("plugin failure: %+v", f)
 			}
-		case "MSFT":
+		case "MSFT", "NVDA":
 			if !strings.Contains(f.Reason, "不合法") || f.At != "2026-12-17T10:00:00Z" {
 				t.Fatalf("dropped items must become a failure, not “no earnings”: %+v", f)
 			}
@@ -433,14 +430,17 @@ func TestMarketV8BatchRejectsContradictions(t *testing.T) {
 func TestCleanBatchStatusUnit(t *testing.T) {
 	now := time.Date(2026, 12, 21, 13, 0, 0, 0, time.UTC)
 	st := ds.MarketBatchStatus{None: []string{"QQQ"}, Failed: []ds.MarketFetchFailure{{Symbol: "BABA", Reason: " \u0007 ", At: "not a time"}}}
-	if err := cleanBatchStatus([]string{"QQQ", "BABA", "AMD"}, &st, nil, nil, nil, now); err != nil {
+	if err := cleanBatchStatus([]string{"QQQ", "BABA", "AMD"}, &st, nil, nil, now); err != nil {
 		t.Fatal(err)
 	}
 	if st.Failed[0].Reason != "插件没有说明原因" || st.Failed[0].At != "" || st.Failed[1].Symbol != "AMD" || st.Failed[1].At != "2026-12-21T13:00:00Z" {
 		t.Fatalf("failed: %+v", st.Failed)
 	}
+	if cleanRFC3339("昨天") != "" || cleanRFC3339("2026-12-21T02:00:00+08:00") != "2026-12-20T18:00:00Z" {
+		t.Fatal("cleanRFC3339")
+	}
 	dup := ds.MarketBatchStatus{None: []string{"QQQ"}, Pending: []string{"QQQ"}}
-	if err := cleanBatchStatus([]string{"QQQ"}, &dup, nil, nil, nil, now); err == nil {
+	if err := cleanBatchStatus([]string{"QQQ"}, &dup, nil, nil, now); err == nil {
 		t.Fatal("symbol in none and pending accepted")
 	}
 }

@@ -365,7 +365,7 @@ func ListAllSecurities(ctx context.Context, src MarketSource, market string) ([]
 	return out, fmt.Errorf("%s 的证券清单超过 %d 页，已截断", market, MaxSecurityPages)
 }
 
-// BatchLimiter 是 market_source 可选实现的接口：一次批量请求（quotes.snapshot、fundamentals.snapshot）最多几只。
+// BatchLimiter 是 market_source 可选实现的接口：一次批量请求（quotes.snapshot、fundamentals.snapshot、events.upcoming、estimates.snapshot）最多几只。
 // 外部插件按清单的 maxBatch 实现；没实现时调用方按 DefaultMarketBatch 分批。
 type BatchLimiter interface {
 	MaxBatch() int

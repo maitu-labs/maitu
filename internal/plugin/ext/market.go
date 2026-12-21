@@ -517,7 +517,8 @@ func (s *marketSource) Events(ctx context.Context, market string, symbols []stri
 	return res, nil
 }
 
-// cleanEvents 逐条校验财报日；不合法的条目丢掉，丢完一条不剩的代码记进 failed（不能悄悄变成“没有财报”）。
+// cleanEvents 逐条校验财报日。某只有任何一条不合法，整只记进 failed：只丢那一条的话，剩下的较晚日期会被当成“下一次财报”；
+// 全丢的话又会悄悄变成“没有财报”。两种都比写一行“取不到”更危险。
 func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error {
 	if len(res.Items) > maxEventsPerSymbol*len(requested) {
 		return fmt.Errorf("返回 %d 条，超过上限（每只 %d 条）", len(res.Items), maxEventsPerSymbol)
@@ -546,6 +547,7 @@ func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error 
 		seen[key] = true
 		out = append(out, e)
 	}
+	out = slices.DeleteFunc(out, func(e ds.MarketEvent) bool { return dropped[e.Symbol] != "" })
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Date != out[j].Date {
 			return out[i].Date < out[j].Date
@@ -553,11 +555,7 @@ func cleanEvents(requested []string, res *ds.MarketEvents, now time.Time) error 
 		return out[i].Symbol < out[j].Symbol
 	})
 	res.Items = out
-	kept := map[string]bool{}
-	for _, e := range out {
-		kept[e.Symbol] = true
-	}
-	return cleanBatchStatus(requested, &res.MarketBatchStatus, raw, kept, dropped, now)
+	return cleanBatchStatus(requested, &res.MarketBatchStatus, raw, dropped, now)
 }
 
 // cleanEvent 校验并清洗一条事件，返回丢弃原因（空串表示保留）。
@@ -647,13 +645,13 @@ func cleanEstimates(requested []string, res *ds.MarketEstimates, now time.Time) 
 		e.AsOf = cleanRFC3339(e.AsOf)
 		e.Source = truncate(cleanText(e.Source), 40)
 	}
-	return cleanBatchStatus(requested, &res.MarketBatchStatus, raw, raw, nil, now)
+	return cleanBatchStatus(requested, &res.MarketBatchStatus, raw, nil, now)
 }
 
 // cleanBatchStatus 校验 none / pending / failed，保证请求里的每个代码恰好落在 items、none、pending、failed 四者之一：
 // 没请求过的代码、同一代码出现在两处 → 整批拒绝；哪儿都没有的、或在 items 里的条目全被丢掉的 → 宿主记进 failed。
-// raw 是 items 里出现过的代码（清洗前），kept 是清洗后还留在 items 里的，dropped 是丢掉条目的原因。
-func cleanBatchStatus(requested []string, st *ds.MarketBatchStatus, raw, kept map[string]bool, dropped map[string]string, now time.Time) error {
+// raw 是 items 里出现过的代码（清洗前），dropped 是被整只拿掉的代码和原因（调用方已把它们的条目从 items 里删掉）。
+func cleanBatchStatus(requested []string, st *ds.MarketBatchStatus, raw map[string]bool, dropped map[string]string, now time.Time) error {
 	where := map[string]string{}
 	for sym := range raw {
 		where[sym] = "items"
@@ -688,7 +686,6 @@ func cleanBatchStatus(requested []string, st *ds.MarketBatchStatus, raw, kept ma
 	}
 	for _, sym := range requested {
 		switch {
-		case kept[sym]:
 		case dropped[sym] != "":
 			st.Failed = append(st.Failed, ds.MarketFetchFailure{Symbol: sym, Reason: truncate("插件返回的数据不合法："+dropped[sym], 200), At: now.UTC().Format(time.RFC3339)})
 		case where[sym] == "":
