@@ -784,6 +784,11 @@ export const simLiveApi = {
   get: (id: number, signal?: AbortSignal) => request<import('./types').SimLive>('GET', `/api/sim/accounts/${id}/live`, undefined, signal),
 }
 
+// v8-G4：美股告警规则的监控状态与现价（只读，规则表约 30 秒取一次，见 internal/web/alerts.go）。
+export const usAlertWatchApi = {
+  get: (signal?: AbortSignal) => request<{ items: Record<string, import('./types').USAlertWatchItem> }>('GET', '/api/alerts/us-watch', undefined, signal),
+}
+
 // v8-G2：美股估值快照（报价头，腾讯口径）与美股、加密的“概况”（服务端算，前端只格式化）。
 export const globalOverviewApi = {
   usValuation: (code: string, signal?: AbortSignal) =>
