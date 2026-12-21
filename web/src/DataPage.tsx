@@ -16,6 +16,7 @@ import { anomalyBadge, anomalySections, type AnomalySection } from './dataAnomal
 import { fixQueue, fixSummary, runFixQueue } from './ui/dataBannerModel'
 import { DataMaintenance } from './DataMaintenance'
 import { QualityDetails } from './QualityDetails'
+import { healthCheckedText } from './dataCheckedText'
 import { HelpTip } from './ui/HelpTip'
 import { PageHeader } from './ui/PageHeader'
 import { HoverTip, SourceTip } from './ui/Term'
@@ -391,7 +392,7 @@ export default function DataPage() {
           <summary className="panel-head cursor-pointer">
             <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--ok)]" aria-hidden />
             <strong>{attention.length ? `其余 ${groups.healthy.length} 项正常` : `全部 ${groups.healthy.length} 项正常`}</strong>
-            {health && <span className="muted mono text-xs">检查于 {health.expected}</span>}
+            {health && <span className="muted mono text-xs">{healthCheckedText(health)}</span>}
           </summary>
           <div className="table-scroll">
             <table className="table static">

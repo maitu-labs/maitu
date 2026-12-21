@@ -124,10 +124,15 @@ func TestIntradayVolumeIgnoresStaleQuote(t *testing.T) {
 	}
 	b := mydayBase{kind: store.SecStock, amounts: amounts, days: volumeDays(1e6)}
 	m := volumeModeAt(shAt(t, "2026-12-21 10:30"), testIsOpen)
-	// 报价还是上周五的（数据源没更新）：不能把上周五全天成交额当成今天 1 小时的成交额去折算。
+	// 报价还是上周五的（数据源没更新）：不能把上周五全天成交额当成今天 1 小时的成交额去折算；
+	// v7 W1：交易时段也不退回上一交易日全天的口径（那是上一交易日的放量，不是今天的），直接不报。
 	r, ratio, ok := b.volume("600519", m, LiveQuote{Date: "2026-12-18", Amount: 1e8, Volume: 1e6, Price: 10})
-	if !ok || len(r) != 0 || math.Abs(ratio-1) > 1e-9 {
-		t.Fatalf("过期报价按上一交易日全天口径：%v %+v", ratio, r)
+	if ok || len(r) != 0 || ratio != 0 {
+		t.Fatalf("交易时段的过期报价不报放量：%v %v %+v", ok, ratio, r)
+	}
+	b.days = volumeDays(3e6)
+	if r, _, ok := b.volume("600519", m, LiveQuote{Date: "2026-12-18", Amount: 3e7, Volume: 3e6, Price: 10}); ok || len(r) != 0 {
+		t.Fatalf("上周五放量 3 倍也不挂在今天的盘中：%+v", r)
 	}
 }
 

@@ -480,6 +480,18 @@ func indexScopeReason(meta store.IndexMemberMeta) string {
 	return "成分名单还在获取（中证官网，约 1 分钟），其余范围照常"
 }
 
+// codeSetStamp 是代码集合的指纹（排序后拼接），进缓存键用。
+func codeSetStamp(set map[string]bool) string {
+	codes := make([]string, 0, len(set))
+	for c, ok := range set {
+		if ok {
+			codes = append(codes, c)
+		}
+	}
+	sort.Strings(codes)
+	return strings.Join(codes, ",")
+}
+
 // cloudKeepers 返回每个范围的过滤函数与状态（指数名单缺失时 available=false）。
 func (s *Server) cloudKeepers(ctx context.Context, mine map[string]bool) (map[string]func(string, job.HomeStock) bool, map[string]cloudScopeView, string) {
 	keep := map[string]func(string, job.HomeStock) bool{}
@@ -580,14 +592,14 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, base)
 		return
 	}
-	mine := map[string]bool{}
-	if scopeKey == "mine" {
-		mine = s.mineStockCodes(ctx)
-	}
+	// v7 W1：自选与持仓在任何范围下都要读——左栏那一行要显示它的涨跌与只数。以前只在 scope=mine 时读，
+	// 其他范围下传进 cloudKeepers 的是空集，左栏就写成“没有自选”（12-21 主实例 10 只自选、5 只持仓）。
+	mine := s.mineStockCodes(ctx)
 	keepers, views, idxStamp := s.cloudKeepers(ctx, mine)
 	cacheKey := ""
 	if scopeKey != "mine" {
-		cacheKey = strings.Join([]string{snap.AsOf.Format(time.RFC3339Nano), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades), strconv.Itoa(top)}, "|")
+		// 缓存的整包里有左栏范围列表（含“自选与持仓”），自选变了要换新键。
+		cacheKey = strings.Join([]string{snap.AsOf.Format(time.RFC3339Nano), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades), strconv.Itoa(top), codeSetStamp(mine)}, "|")
 		if p := cs.payload(cacheKey); p != nil {
 			writeCloudPayload(w, r, p)
 			return

@@ -7,14 +7,14 @@ import (
 	"market-thermometer/internal/ai/facts"
 )
 
-// 时段切换：交易日 9:30 前盘前、15:00 前盘中（午休也算）、之后盘后；非交易日一律盘后。
+// 时段切换：交易日 9:25 前盘前（竞价撮合后按盘中写）、15:00 前盘中（午休也算）、之后盘后；非交易日一律盘后。
 func TestTodayBriefPhaseAt(t *testing.T) {
 	cases := []struct {
 		hh, mm  int
 		trading bool
 		want    string
 	}{
-		{8, 0, true, briefPhasePre}, {9, 25, true, briefPhasePre}, {9, 30, true, briefPhaseLive},
+		{8, 0, true, briefPhasePre}, {9, 24, true, briefPhasePre}, {9, 25, true, briefPhaseLive}, {9, 30, true, briefPhaseLive},
 		{12, 0, true, briefPhaseLive}, {14, 59, true, briefPhaseLive}, {15, 0, true, briefPhasePost},
 		{22, 0, true, briefPhasePost}, {10, 0, false, briefPhasePost}, {8, 0, false, briefPhasePost},
 	}
