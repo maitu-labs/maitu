@@ -61,6 +61,15 @@ export function situationTitle(it: SituationItem): string {
     .filter(Boolean).join('\n')
 }
 
+/**
+ * 行的悬停（v7-W7，T3 核实第 15 节 P2 第 5 项）：先写几天几板与封单，再逐行写原因、异动原因、盘中异动，每段原文只出现一次。
+ * 以前是 situationTitle 加 situationDetail：明细行末尾又带一遍原因（没有涨停原因时是异动原因全文），同一段话写了两遍。
+ */
+export function situationHover(it: SituationItem): string {
+  const head = [it.boardText, sealText(it)].filter(Boolean).join(' · ')
+  return [head, situationTitle(it)].filter(Boolean).join('\n')
+}
+
 export const SITUATION_TAG_CLASS: Record<string, string> = { up: 'tag-up', down: 'tag-down', break: 'tag-warn', unusual: 'tag-info' }
 
 const COLLAPSED_QUOTA: Record<string, number> = { up: 4, down: 2, break: 1, unusual: 1 }

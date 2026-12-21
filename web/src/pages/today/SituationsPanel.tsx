@@ -5,7 +5,7 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { quoteHash } from '../../quoteTargets'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
-import { collapsedSituations, filterSituations, SITUATION_TAG_CLASS, situationDetail, situationsConclusion, situationsMoreLabel, situationsRates, situationsReady, situationTitle } from './situationsModel'
+import { collapsedSituations, filterSituations, SITUATION_TAG_CLASS, situationHover, situationsConclusion, situationsMoreLabel, situationsRates, situationsReady } from './situationsModel'
 import { pctText, toneOf } from './todayModel'
 
 const COLLAPSED = 8
@@ -48,9 +48,8 @@ export function SituationsList({ initial, live, onUnavailable }: { initial: Situ
       {items.length === 0
         ? <p className="today-empty">我的股票今天没有涨跌停、炸板或异动</p>
         : <ul className="today-mini">{items.map((it) => {
-          const detail = situationDetail(it)
           return (
-            <li key={it.code} title={[situationTitle(it), detail].filter(Boolean).join('\n') || undefined}>
+            <li key={it.code} title={situationHover(it) || undefined}>
               <div className="flex min-w-0 items-baseline gap-1.5">
                 <SecName code={it.code} name={it.name} href={quoteHash({ kind: 'stock', code: it.code })} />
                 {it.mine && <span className="tag tag-info shrink-0">我的</span>}

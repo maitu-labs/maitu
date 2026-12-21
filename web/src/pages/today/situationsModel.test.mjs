@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterSituations, situationDetail, situationsConclusion, situationsMoreLabel, situationsReady, situationTitle } from './situationsModel.ts'
+import { filterSituations, situationDetail, situationHover, situationsConclusion, situationsMoreLabel, situationsReady, situationTitle } from './situationsModel.ts'
 
 const base = { available: true, day: '2026-12-16', today: true, items: [{ code: '600001', name: '甲', kind: 'up', tags: [] }] }
 
@@ -81,4 +81,15 @@ test('expand button tells how many are listed out of the total', () => {
   assert.equal(situationsMoreLabel(40, 40, 40, false), '展开全部 40 只')
   assert.equal(situationsMoreLabel(40, 40, undefined, false), '展开全部 40 只')
   assert.equal(situationsMoreLabel(11, 55, 182, true), '展开全部 11 只')
+})
+
+test('hover writes each reason once (v7-W7: 002724 without limit-up reason)', () => {
+  // 没有涨停原因：异动原因只写一次（以前明细行末尾又写一遍全文）。
+  const noReason = { code: '002724', name: '海洋王', kind: 'up', tags: [], boardText: '首板', sealAmount: 5e7, anomaly: '照明 + 军工订单' }
+  assert.equal(situationHover(noReason), '首板 · 封单 5000 万\n异动原因：照明 + 军工订单')
+  assert.equal(situationHover(noReason).split('照明 + 军工订单').length, 2)
+  // 有涨停原因：原因也只写一次。
+  const withReason = { code: '600001', name: '甲', kind: 'up', tags: [], boardText: '3天2板', reason: '机器人', anomaly: '机器人', unusual: '快速拉升' }
+  assert.equal(situationHover(withReason), '3天2板\n原因：机器人\n盘中异动：快速拉升')
+  assert.equal(situationHover({ code: '600002', name: '乙', kind: 'break', tags: [] }), '')
 })
