@@ -2236,8 +2236,9 @@ export const V7_W2_SCENARIOS = [
           await w2Blur(h)
         }
         await h.page.keyboard.press('?')
-        const dlg = await h.find(['[role=dialog]', 'dialog[open]'], { timeout: 3000 })
-        const text = dlg ? await dlg.innerText().catch(() => '') : ''
+        // 帮助抽屉的快捷键表是懒加载的：等到“这一页的快捷键”出来再读（最多 6 秒）。
+        await h.page.waitForFunction(() => /这一页的快捷键/.test(document.querySelector('dialog[open]')?.textContent ?? ''), null, { timeout: 6000 }).catch(() => {})
+        const text = await h.page.locator('dialog[open]').first().innerText().catch(() => '')
         h.record(/PageUp/.test(text) && /\[/.test(text) && /\]/.test(text) ? 'pass' : 'fail', '? 帮助里列出 PageUp / PageDown 与 [ ]', text ? text.replace(/\s+/g, ' ').slice(0, 160) : '帮助面板没打开')
         await h.shot('cn-keys')
         await h.page.keyboard.press('Escape')
