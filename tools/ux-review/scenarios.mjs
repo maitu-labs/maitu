@@ -1826,3 +1826,109 @@ export function resolveScenarioIds(spec) {
   }
   return out
 }
+
+// v7-W5：X17 研究和策略的遗留（方案 7.1）。UX_SCENARIOS=X17。
+// 写入步骤（保存一条 AI 草稿再删掉）只在 UX_ALLOW_WRITE=1 的临时评审容器里做；挑刺“按这条改”要配了模型（回放桩）。
+SCENARIOS.push({
+  id: 'X17', suite: 'v7',
+  dims: ['A', 'B', 'C', 'I'],
+  title: '研究和策略的遗留',
+  phase: 'any',
+  pass: '因子研究第二次进入 2 秒内看到上次的结果和“基于 mm-dd 的数据”；策略库 4 条核心内置策略的卡片 60 秒内都有回测摘要；多因子策略编辑页的体检卡 3 项各有结论；草稿页点一条挑刺建议的“按这条改”直接得到下一版；AI 生成的规则把来源改成“我的”提交，服务端仍记为 AI',
+  async run(h) {
+    // 1. 因子研究：先进一次（可能是第一次，要等算完），再从别的页回来计时。
+    await h.goto('#/research/factors')
+    await h.find(['[data-ux-block="factor-research-asof"]'], { timeout: 180_000 })
+    await h.goto('#/strategy/library')
+    const t0 = Date.now()
+    await h.page.evaluate(() => { location.hash = '#/research/factors' })
+    const asof = await h.find(['[data-ux-block="factor-research-asof"]'], { timeout: 10_000 })
+    const ms = Date.now() - t0
+    const asofText = asof ? (await asof.innerText().catch(() => '')).trim() : ''
+    h.record(asof && ms <= 2000 && /基于 \d{2}-\d{2} 的数据/.test(asofText) ? 'pass' : 'fail', '因子研究第二次进入先显示结果', `${ms} ms；${asofText || '没有“基于 mm-dd 的数据”'}`)
+    await h.shot('x17-factors')
+
+    // 2. 策略库：4 条核心内置策略的卡片 60 秒内都有回测摘要。
+    await h.goto('#/strategy/library')
+    const core = ['builtin:thermo-valuation', 'builtin:thermo-layered', 'builtin:thermo-signal', 'builtin:ma200']
+    const deadline = Date.now() + 60_000
+    let state = []
+    while (Date.now() < deadline) {
+      state = await h.page.evaluate((keys) => keys.map((k) => {
+        const card = document.querySelector(`[data-strategy-card="${k}"]`)
+        return { key: k, found: !!card, nums: !!card?.querySelector('[data-evidence="backtest"]'), pending: /正在后台计算/.test(card?.textContent ?? ''), stale: card?.querySelector('[data-stat-stale]')?.textContent ?? '' }
+      }), core)
+      if (state.every((s) => s.nums && !s.pending)) break
+      await h.page.waitForTimeout(2000)
+    }
+    h.record(state.every((s) => s.nums && !s.pending) ? 'pass' : 'fail', '核心内置策略 60 秒内都有回测摘要',
+      state.map((s) => `${s.key.replace('builtin:', '')}${s.nums ? '' : '（无摘要）'}${s.pending ? '（正在后台计算）' : ''}${s.stale ? `（${s.stale}）` : ''}`).join('、'))
+    await h.shot('x17-library')
+    await h.check('策略库')
+
+    // 3. 多因子体检卡（W5b）：找一条多因子策略打开编辑页。
+    const list = await h.apiJSON('/api/strategies')
+    const mf = (list?.items ?? []).find((it) => it.kind === 'multifactor')
+    if (!mf) {
+      h.record('not-observed', '多因子体检卡', '库里没有多因子策略')
+    } else {
+      await h.goto(`#/strategy/edit?key=${encodeURIComponent(mf.key)}`)
+      const card = await h.find(['[data-ux-block="strategy-check"]'], { timeout: 15_000, scroll: true })
+      const items = card ? await card.locator('[data-check-item]').evaluateAll((els) => els.map((el) => `${el.getAttribute('data-check-item')}:${el.getAttribute('data-status')}`)) : []
+      const status = card ? await card.getAttribute('data-check') : ''
+      h.record(items.length === 3 ? 'pass' : status === 'unsupported' ? 'not-live' : 'fail', '多因子体检卡 3 项各有结论', `${mf.name}：${status || '没有体检卡'}${items.length ? `；${items.join('、')}` : ''}`)
+      if (card) await h.shot('x17-mf-check', { locator: card })
+    }
+
+    // 4. 草稿页挑刺“按这条改”（要配模型；临时容器用回放桩）。
+    const ai = await h.apiJSON('/api/ai/config')
+    if (!ai?.effectiveConfigured) {
+      h.record('not-observed', '挑刺“按这条改”', '没配模型')
+    } else {
+      await h.goto(`#/strategy/new?text=${encodeURIComponent('沪深300 站上 120 日均线买入，跌破卖出，止损 8%')}`)
+      const reviewBtn = h.page.locator('[data-ux-block="draft-versions"] button', { hasText: 'AI 挑刺' }).first()
+      await reviewBtn.waitFor({ timeout: 60_000 }).catch(() => {})
+      if (!(await reviewBtn.count())) {
+        h.record('fail', '挑刺“按这条改”', '草稿没有回测完，看不到“AI 挑刺”')
+      } else {
+        const before = await h.page.locator('[data-ux-block="draft-versions"] tbody tr').count()
+        await h.click(reviewBtn, '点“AI 挑刺”')
+        const apply = h.page.locator('[data-action="apply-suggestion"]').first()
+        await apply.waitFor({ timeout: 90_000 }).catch(() => {})
+        if (!(await apply.count())) {
+          h.record('fail', '挑刺“按这条改”', '评审写完后没有“按这条改”')
+        } else {
+          await h.shot('x17-review')
+          await h.click(apply, '点第一条“按这条改”')
+          let after = before
+          for (let i = 0; i < 40 && after <= before; i++) {
+            await h.page.waitForTimeout(1500)
+            after = await h.page.locator('[data-ux-block="draft-versions"] tbody tr').count()
+          }
+          h.record(after > before ? 'pass' : 'fail', '挑刺“按这条改”直接得到下一版', `版本 ${before} → ${after}`)
+          await h.shot('x17-next-version')
+        }
+      }
+    }
+
+    // 5. AI 来源加固：草稿接口用模型产出规则后，按“我的”（不带 origin）提交，服务端仍记为 AI；验完删掉。
+    if (!ai?.effectiveConfigured) {
+      h.record('not-observed', 'AI 来源加固', '没配模型')
+    } else {
+      const draft = await h.apiSend('POST', '/api/ai/strategy-draft', { text: '神秘正常策略：中证500 站上 120 日均线买入', mode: 'auto' })
+      const spec = draft.data?.spec
+      if (draft.status !== 200 || !['model', 'cache'].includes(draft.data?.via) || !draft.data?.complete) {
+        h.record('not-observed', 'AI 来源加固', `草稿没走模型（${draft.status} ${draft.data?.via ?? ''}）`)
+      } else {
+        const saved = await h.apiSend('POST', '/api/strategies', { kind: draft.data.kind, name: 'X17 来源加固（验完删除）', spec })
+        if (saved.status === 0) {
+          h.record('not-observed', 'AI 来源加固', '没开 UX_ALLOW_WRITE，不写入')
+        } else {
+          const src = saved.data?.strategy?.source
+          h.record(saved.status === 201 && src === 'ai' ? 'pass' : 'fail', 'AI 生成的规则按“我的”提交仍记为 AI', `${saved.status} source=${src ?? '—'}`)
+          if (saved.data?.key) await h.apiSend('DELETE', `/api/strategies/${encodeURIComponent(saved.data.key)}`)
+        }
+      }
+    }
+  },
+})
