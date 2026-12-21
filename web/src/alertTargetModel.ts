@@ -84,7 +84,8 @@ export function triggerDistance(rule: { kind: AlertKind; metric: string; op: Ale
     const gap = (rule.threshold / quote.price - 1) * 100
     const passed = rule.op === 'gte' ? gap <= 0 : gap >= 0
     if (passed) return { current, distance: '已在阈值另一侧', state: 'passed' }
-    return { current, distance: `距触发 ${signedPct(gap, 1)}`, state: Math.abs(gap) <= 1 ? 'near' : 'far' }
+    // 差距不到 0.1% 时多给一位小数，不写成“0.0%”。
+    return { current, distance: `距触发 ${signedPct(gap, Math.abs(gap) < 0.1 ? 2 : 1)}`, state: Math.abs(gap) <= 1 ? 'near' : 'far' }
   }
   if (rule.metric === 'change_pct') {
     if (quote.changePct == null || !Number.isFinite(quote.changePct)) return null
@@ -92,7 +93,7 @@ export function triggerDistance(rule: { kind: AlertKind; metric: string; op: Ale
     const gap = rule.threshold - quote.changePct
     const passed = rule.op === 'gte' ? gap <= 0 : gap >= 0
     if (passed) return { current, distance: '已在阈值另一侧', state: 'passed' }
-    return { current, distance: `距触发 ${gap > 0 ? '+' : '−'}${Math.abs(gap).toFixed(1)} 个百分点`, state: Math.abs(gap) <= 1 ? 'near' : 'far' }
+    return { current, distance: `距触发 ${gap > 0 ? '+' : '−'}${Math.abs(gap).toFixed(Math.abs(gap) < 0.1 ? 2 : 1)} 个百分点`, state: Math.abs(gap) <= 1 ? 'near' : 'far' }
   }
   return null
 }

@@ -73,3 +73,10 @@ test('batch quotes only for rules whose kind the endpoint can tell apart', () =>
   assert.equal(batchQuotable({ kind: 'stock', code: '510300' }), false)
   assert.equal(batchQuotable({ kind: 'crypto', code: 'BTCUSDT' }), false)
 })
+
+test('tiny gaps keep one more decimal instead of reading 0.0', () => {
+  const rule = { kind: 'stock', metric: 'price', op: 'gte', threshold: 54.17 }
+  assert.equal(triggerDistance(rule, { price: 54.15, changePct: 0.8 }).distance, '距触发 +0.04%')
+  const pct = { kind: 'stock', metric: 'change_pct', op: 'gte', threshold: 0.45 }
+  assert.equal(triggerDistance(pct, { price: 18, changePct: 0.42 }).distance, '距触发 +0.03 个百分点')
+})
