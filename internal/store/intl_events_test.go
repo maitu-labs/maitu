@@ -202,3 +202,37 @@ func TestIntlFetchStateNote(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 早一些的数据目录（如跑过 #173 早期镜像的）里 intl_fetch_state 没有 note 列：迁移补上这一列后照常写读，迁移可重复执行。
+func TestMigrateIntlEventsAddsNoteToOldTable(t *testing.T) {
+	s, ctx, now := openTemp(t), t.Context(), time.Date(2027, 1, 27, 10, 0, 0, 0, time.UTC)
+	for _, q := range []string{
+		`DROP TABLE intl_fetch_state`,
+		`CREATE TABLE intl_fetch_state (market TEXT NOT NULL, symbol TEXT NOT NULL, dataset TEXT NOT NULL, status TEXT NOT NULL,
+			reason TEXT NOT NULL DEFAULT '', failed_since TEXT NOT NULL DEFAULT '', last_ok_at TEXT NOT NULL DEFAULT '', checked_at TEXT NOT NULL,
+			PRIMARY KEY (market, symbol, dataset))`,
+		`INSERT INTO intl_fetch_state(market,symbol,dataset,status,checked_at) VALUES('US','AAPL','events','ok','2027-01-26T10:00:00Z')`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetIntlFetchState(ctx, "US", "AAPL", IntlDatasetEvents, IntlFetchOK, "附注", "", now); err == nil {
+		t.Fatal("旧表没有 note 列时写入应失败（这条测试要先复现问题）")
+	}
+	for range 2 { // 可重复执行
+		if err := s.migrateIntlEvents(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetIntlFetchState(ctx, "US", "AAPL", IntlDatasetEvents, IntlFetchOK, "部分条目被丢", "", now); err != nil {
+		t.Fatalf("迁移后应能写：%v", err)
+	}
+	st, ok, err := s.IntlFetchStateOf(ctx, "US", "AAPL", IntlDatasetEvents)
+	if err != nil || !ok || st.Note != "部分条目被丢" || st.CheckedAt != ts(now) {
+		t.Fatalf("迁移后读回：%+v %v %v", st, ok, err)
+	}
+	if err := s.SetIntlFetchState(ctx, "US", "MSFT", IntlDatasetEstimates, IntlFetchFailed, "上游不可用", "", now); err != nil {
+		t.Fatalf("迁移后失败状态也能写：%v", err)
+	}
+}
