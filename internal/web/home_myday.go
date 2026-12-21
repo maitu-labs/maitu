@@ -818,13 +818,14 @@ func prevOpenDay(date string, isOpen func(string) bool) string {
 
 // volume 返回放量原因与倍数（ok=false 表示算不出）。
 //   - 盘中且报价是今天的：成交额是近 20 日同一时段平均的几倍（按已交易时间折算）。
-//   - 其余：最近一个已收盘交易日的全天成交量 ÷ 20 日均量（含当日，前复权），与 K 线读盘的“成交量是 20 日均量的 X 倍”同一算法；
-//     本地日线还没同步到那天时，用当天收盘后的报价补上这一根。
+//   - 交易时段（含开盘头 15 分钟）报价不是今天的（停牌、数据源没更新）：不报。v7 W1：交易时段不挂上一交易日的放量。
+//   - 其余（开盘前、收盘后、休市日）：最近一个已收盘交易日的全天成交量 ÷ 20 日均量（含当日，前复权），与 K 线读盘的
+//     “成交量是 20 日均量的 X 倍”同一算法；本地日线还没同步到那天时，用当天收盘后的报价补上这一根。
 func (b mydayBase) volume(code string, mode volumeMode, q LiveQuote) ([]mydayReason, float64, bool) {
-	if mode.Warmup {
+	if mode.Warmup || (mode.Intraday && q.Date != mode.Day) {
 		return nil, 0, false
 	}
-	if mode.Intraday && q.Date == mode.Day {
+	if mode.Intraday {
 		ratio, ok := intradayVolumeRatio(b.amounts, q.Amount, mode.Frac)
 		if !ok {
 			return nil, 0, false
