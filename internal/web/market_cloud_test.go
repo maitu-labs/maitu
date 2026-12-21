@@ -321,6 +321,20 @@ func TestMarketCloudEndpoints(t *testing.T) {
 	if resp["available"] != true || resp["counts"].(map[string]any)["stocks"] != 1.0 {
 		t.Fatalf("自选范围：%v", resp)
 	}
+	// v7 W1：全图（以及任何非自选范围）的左栏里“自选与持仓”可用、有只数和涨跌；加了自选之后不沿用加之前缓存的整包。
+	resp = getJSON(t, h, cookies, "/api/market/cloud").(map[string]any)
+	var mineView map[string]any
+	for _, sc := range resp["scopes"].([]any) {
+		if v := sc.(map[string]any); v["key"] == "mine" {
+			mineView = v
+		}
+	}
+	if mineView == nil || mineView["available"] != true || mineView["count"] != 1.0 {
+		t.Fatalf("全图左栏的自选与持仓：%v", mineView)
+	}
+	if pct, _ := mineView["pct"].(float64); math.Abs(pct-0.05) > 1e-6 {
+		t.Fatalf("全图左栏的自选与持仓要有涨跌：%v", mineView)
+	}
 	for _, bad := range []string{"/api/market/cloud?scope=hk", "/api/market/cloud?size=pe"} {
 		if w := do(h, "GET", bad, "", cookies, ""); w.Code != http.StatusBadRequest {
 			t.Fatalf("%s：HTTP %d", bad, w.Code)

@@ -327,6 +327,11 @@ test('status, refresh and amount-compare copy never invent numbers', () => {
   // v4 P17：没有同一时刻曲线时与今日页同一口径：收盘后比上一交易日全天，盘中只写上一交易日全天。
   assert.deepEqual(amountCompareText({ basis: '沪深两市', today: 1.2e12, comparable: false, prevDay: '2026-12-10', prevTotal: 1.1e12, prevSource: 'daily', final: true }), { text: '较上一交易日全天 +1,000 亿 放量', tone: 'up' })
   assert.match(amountCompareText({ basis: '沪深两市', today: 6e11, comparable: false, prevDay: '2026-12-10', prevTotal: 1.1e12, prevSource: 'daily' }).text, /^上一交易日全天 1\.10 万亿/)
+  // v7 W1：开盘头 5 分钟写“开盘统计中”；“同一时刻还没攒够”的原因收进悬停，左栏只占一行。
+  const live = { basis: '沪深两市', today: 2.39e10, comparable: true, delta: -3.37e10 }
+  assert.equal(amountCompareText(live, '2026-12-21T09:31:00+08:00').text, '较昨日同时：开盘统计中')
+  assert.equal(amountCompareText(live, '2026-12-21T09:35:00+08:00').text, '较昨日同时 −337 亿 缩量')
+  assert.deepEqual(amountCompareText({ basis: '沪深两市', today: 6e11, comparable: false, prevDay: '2026-12-10', prevTotal: 1.1e12 }), { text: '上一交易日全天 1.10 万亿', tone: '', title: '同一时刻的数据还没攒够，先写上一交易日全天' })
 })
 
 test('searchStocks ranks exact code, code prefix, name prefix, then name contains', () => {
@@ -472,4 +477,12 @@ test('v5 W6 (6.9): an unavailable scope says why and offers one action', () => {
   assert.deepEqual(scopeFixAction({ key: 'hs300', available: false }), { label: '去数据健康', page: 'data' })
   assert.equal(scopeFixAction({ key: 'bj', available: false }), null)
   assert.equal(scopeFixAction({ key: 'mine', available: true }), null)
+})
+
+// v7 W1：“自选与持仓”的悬停注明只含股票（场内基金不在云图里），其他范围不加。
+test('scope row title: mine says ETFs are not in the cloud', async () => {
+  const { scopeRowTitle } = await import('./cloudModel.ts')
+  assert.equal(scopeRowTitle({ key: 'mine', name: '自选与持仓', available: true, count: 13 }, '成分按流通市值加权'), '自选与持仓：13 只 · 涨跌口径：成分按流通市值加权；只含股票，场内基金（ETF 等）不在云图里')
+  assert.equal(scopeRowTitle({ key: 'mine', name: '自选与持仓', available: false, count: 0 }), '还没有自选或持仓：先在看盘页加自选；只含股票，场内基金（ETF 等）不在云图里')
+  assert.equal(scopeRowTitle({ key: 'hs300', name: '沪深300', available: true, count: 300 }, '指数实时涨跌'), '沪深300：300 只 · 涨跌口径：指数实时涨跌')
 })

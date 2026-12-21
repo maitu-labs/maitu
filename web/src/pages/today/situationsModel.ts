@@ -110,3 +110,12 @@ export function stockSituationMarkers(d: StockSituations | null | undefined): Kl
   }
   return [...byDate].map(([date, v]) => ({ date, side: 'sell' as const, text: v.text, detail: `${date} ${v.details.join('；')}` }))
 }
+
+/**
+ * “展开”按钮的字（v7 W1，S25 盘中复评）：接口只给前 N 只（items）时说清楚是前 N 只、一共多少只，不写“展开全部 N 只”
+ * （12-21 盘中按钮写“展开全部 55 只”，当天其实有 182 只有情况）。“我的”只看自己的股票，后端把它们排在前面，写“全部”。
+ */
+export function situationsMoreLabel(shown: number, listed: number, total: number | undefined, mineOnly: boolean): string {
+  if (!mineOnly && total != null && total > listed) return `展开前 ${shown} 只（共 ${total} 只）`
+  return `展开全部 ${shown} 只`
+}

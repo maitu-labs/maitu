@@ -523,14 +523,21 @@ func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain
 	}
 	failed := 0
 	var lastErr, failedSource string
+	var failedNames []string
 	for _, r := range reports {
 		if r.Error != "" && slices.Contains(sources, r.Source) {
 			failed++
 			lastErr, failedSource = r.Error, r.Source
+			failedNames = append(failedNames, s.newsSourceLastSeen(ctx, r.Source, now))
 		}
 	}
 	if latest > 0 {
 		d.Latest = time.UnixMilli(latest).In(ds.Shanghai).Format("2006-01-02 15:04")
+	}
+	// v7 W1：失败的源写出名字和上次收到它的资讯的时间，判断断的是不是自己关心的那一路。
+	which := ""
+	if len(failedNames) > 0 {
+		which = "（" + strings.Join(failedNames, "；") + "）"
 	}
 	switch {
 	case count == 0:
@@ -538,11 +545,11 @@ func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain
 	case now.Sub(time.UnixMilli(latest)) > newsStaleAfter:
 		d.Status, d.Detail = job.HealthStale, fmt.Sprintf("最新一条资讯在 %s，超过 %d 小时没有新资讯", d.Latest, int(newsStaleAfter.Hours()))
 	case failed*2 > len(sources):
-		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("%d / %d 个资讯源最近一次拉取失败", failed, len(sources))
+		d.Status, d.Detail = job.HealthPartial, fmt.Sprintf("%d / %d 个资讯源最近一次拉取失败%s", failed, len(sources), which)
 	default:
 		d.Status = job.HealthOK
 		if failed > 0 {
-			d.Detail = fmt.Sprintf("%d 个资讯源最近一次拉取失败，其余正常", failed)
+			d.Detail = fmt.Sprintf("%d 个资讯源最近一次拉取失败%s，其余正常", failed, which)
 		}
 	}
 	if d.Status != job.HealthOK {
@@ -552,6 +559,25 @@ func (s *Server) newsHealth(ctx context.Context, now time.Time) job.HealthDomain
 		}
 	}
 	return d
+}
+
+// newsSourceLastSeen 写“财联社，上次收到 12-21 09:12”：源的中文名 + 库里这个源最新一条资讯的时间（今天的只写时分）；
+// 库里没有这个源的资讯时写“还没收到过”。
+func (s *Server) newsSourceLastSeen(ctx context.Context, source string, now time.Time) string {
+	label := job.NewsSourceLabel(source)
+	rows, err := s.store.News(ctx, store.NewsQuery{Sources: []string{source}, Limit: 1})
+	if err != nil {
+		return label
+	}
+	if len(rows) == 0 {
+		return label + "，还没收到过"
+	}
+	at := time.UnixMilli(rows[0].TS).In(ds.Shanghai)
+	layout := "01-02 15:04"
+	if at.Format(time.DateOnly) == now.In(ds.Shanghai).Format(time.DateOnly) {
+		layout = "15:04"
+	}
+	return label + "，上次收到 " + at.Format(layout)
 }
 
 func (s *Server) quoteHealth() job.HealthDomain {

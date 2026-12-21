@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,5 +181,46 @@ func TestCloudBriefInsightEndpoint(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("用量接口列出云图一句话与上限：%v", usage["kinds"])
+	}
+}
+
+// v7 W1：开盘头 5 分钟（9:30–9:35）云图一句话不带较上一交易日同一时刻的放量缩量，并写明原因；规则版第一句就是结论。
+func TestCloudBriefWarmupAndConclusionFirst(t *testing.T) {
+	in := cloudBriefInput{Model: cloudBriefModel(), AsOf: "2026-12-21 09:31", Delta: -3.37e10, HasDelta: true, Warmup: true}
+	p := cloudBriefFacts(in)
+	for _, f := range p.Facts {
+		if f.Label == cloudBriefMore || f.Label == cloudBriefLess {
+			t.Fatalf("开盘头 5 分钟不比成交额：%+v", f)
+		}
+	}
+	if !slices.Contains(p.Notes, cloudBriefWarmupNote) {
+		t.Fatalf("要写明为什么不比：%v", p.Notes)
+	}
+	text := cloudBriefRule(p)
+	if strings.Contains(text, "放量") || strings.Contains(text, "缩量") || !strings.HasPrefix(text, "结论：") {
+		t.Fatalf("规则版：\n%s", text)
+	}
+	if res := facts.Cite(text, p, facts.Options{}); res.Voided || len(res.Removed) != 0 {
+		t.Fatalf("checker: %+v", res)
+	}
+	in.Warmup, in.AsOf = false, "2026-12-21 09:35"
+	if p := cloudBriefFacts(in); !slices.ContainsFunc(p.Facts, func(f facts.Fact) bool { return f.Label == cloudBriefLess }) {
+		t.Fatal("9:35 起照常比")
+	}
+	if !amountWarmup(at("2026-12-21", 9, 30)) || amountWarmup(at("2026-12-21", 9, 35)) {
+		t.Fatal("窗口是 9:30–9:35")
+	}
+	// 给模型的说明里要求第一句直接写结论，不以交代时间来源的话开头。
+	insightKindsMu.Lock()
+	fns := slices.Clone(insightKinds)
+	insightKindsMu.Unlock()
+	found := false
+	for _, fn := range fns {
+		if k := fn(&Server{}); k.Name == "cloud_brief" {
+			found = strings.HasSuffix(k.Instruction, cloudBriefFirstSentence)
+		}
+	}
+	if !found {
+		t.Fatal("云图一句话给模型的说明要带“第一句直接写结论”")
 	}
 }
