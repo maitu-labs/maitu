@@ -676,14 +676,15 @@ func TestGlobalIndicesRefreshDailyWhenLagging(t *testing.T) {
 }
 
 // v7 W1：12-21 17:30 的极速同步部分失败（10 年国债、两融、流通市值没取到），以前照样记“数据完整”、当天不再重试。
-// 现在按不完整处理：每 30 分钟重试，最多 FastPartialMaxRetries（3）次，重试改跑不设预算的核心指标同步；
+// 没取到的项进当天打分时按不完整处理：每 30 分钟重试，最多 FastPartialMaxRetries（3）次，重试改跑不设预算的核心指标同步；
 // 重试成功就照常推送收尾，次数用完按已有数据继续。
 func TestSchedulerRetriesPartialFastSync(t *testing.T) {
 	ctx := context.Background()
 	clock := at("2026-11-25", "17:30") // 周三
 	s, pr := newTestScheduler(t, &clock)
 	pr.have = true
-	pr.syncErr = fmt.Errorf("%w（没取到的项见数据页任务日志）", ErrSyncPartial)
+	// 没取到 10 年国债：当天直接参与打分，等重试再推送。
+	pr.syncErr = &PartialSyncError{Failed: []string{string(ds.CNBondY10)}}
 	s.tick(ctx)
 	if pr.syncs != 1 || pr.dispatches != 0 {
 		t.Fatalf("部分失败不当完整：%+v", pr)
@@ -716,5 +717,62 @@ func TestSchedulerRetriesPartialFastSync(t *testing.T) {
 	s.tick(ctx)
 	if pr.syncs != 6 || pr.coreSyncs != 4 || pr.dispatches != 2 {
 		t.Fatalf("重试成功后收尾：%+v", pr)
+	}
+}
+
+// v7 W1（协调方定的取舍）：没取到的只是不进当天打分的项（两融、流通市值按前一交易日取值，T+1 发布）时，
+// 17:30 照常打分推送收尾，缺的项后台每 30 分钟只同步一次核心指标，最多 3 次，之后等下一个交易日。
+func TestSchedulerPartialNotInScoreRetriesInBackground(t *testing.T) {
+	ctx := context.Background()
+	clock := at("2026-11-25", "17:30") // 周三
+	s, pr := newTestScheduler(t, &clock)
+	pr.have = true
+	pr.syncErr = &PartialSyncError{Failed: []string{string(ds.CNMarginBuy), string(ds.CNMarketFloatMV)}}
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 1 {
+		t.Fatalf("不进打分：照常推送收尾：%+v", pr)
+	}
+	for _, hhmm := range []string{"17:45", "18:00", "18:15", "18:30", "19:00", "19:30", "20:00"} {
+		clock = at("2026-11-25", hhmm)
+		s.tick(ctx)
+	}
+	if pr.coreSyncs != 3 || pr.dispatches != 1 {
+		t.Fatalf("后台重试 3 次、不再推送：%+v", pr)
+	}
+	// 后台重试成功就停。
+	clock = at("2026-11-26", "17:30")
+	s.tick(ctx)
+	clock = at("2026-11-26", "18:00")
+	pr.syncErr = nil
+	s.tick(ctx)
+	clock = at("2026-11-26", "18:30")
+	s.tick(ctx)
+	if pr.coreSyncs != 4 || pr.dispatches != 2 {
+		t.Fatalf("重试成功后不再重试：%+v", pr)
+	}
+}
+
+func TestPartialAffectsScore(t *testing.T) {
+	lagged := &PartialSyncError{Failed: []string{string(ds.CNMarginBuy), string(ds.CNMarketFloatMV)}}
+	cases := []struct {
+		name     string
+		err      error
+		degraded bool
+		want     bool
+	}{
+		{"只缺 T+1 发布的两融、流通市值", lagged, false, false},
+		{"缺了它们且当天分数降级（前一交易日也没有）", lagged, true, true},
+		{"缺 10 年国债", &PartialSyncError{Failed: []string{string(ds.CNBondY10)}}, false, true},
+		{"缺沪深300 收盘", &PartialSyncError{Failed: []string{string(ds.CNHS300Close)}}, false, true},
+		{"只是自选没更新", &PartialSyncError{}, false, false},
+		{"打分以外的指标", &PartialSyncError{Failed: []string{string(ds.CNHS300TRClose)}}, false, false},
+	}
+	for _, c := range cases {
+		if got := partialAffectsScore(c.err, c.degraded, market.CN); got != c.want {
+			t.Errorf("%s：%v，应为 %v", c.name, got, c.want)
+		}
+	}
+	if !errors.Is(lagged, ErrSyncPartial) {
+		t.Fatal("PartialSyncError 要能被 errors.Is(ErrSyncPartial) 认出")
 	}
 }

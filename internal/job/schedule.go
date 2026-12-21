@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
 
@@ -39,13 +40,45 @@ const (
 	fullStocksRetryDelay   = 30 * time.Minute
 
 	// v7 W1：极速同步部分失败（例如 10 年国债、两融没取到）时按 Retry 间隔重试，最多这么多次，之后按已有数据继续推送、收尾。
-	settingFastPartialRetry = "schedule.fast.partial" // 值是“日期:已重试次数”
+	settingFastPartialRetry = "schedule.fast.partial"   // 值是“日期:已重试次数”
+	settingCoreRetryDue     = "schedule.core_retry.due" // 不影响当天打分的部分失败：后台只同步核心指标的时刻（RFC3339）
 	// FastPartialMaxRetries：极速同步部分失败后最多再试几次（数据健康“今日例行同步”一行引用）。
 	FastPartialMaxRetries = 3
 )
 
 // ErrSyncPartial：极速同步跑完但有一部分没取到（任务状态 partial）。调度按不完整处理，不当“数据完整”。
 var ErrSyncPartial = errors.New("极速同步部分失败")
+
+// PartialSyncError 是带着“没取到哪些指标”的 ErrSyncPartial（errors.Is(err, ErrSyncPartial) 为真）。
+type PartialSyncError struct {
+	Failed []string // 没取到的核心指标 ID；只是自选、核心 ETF 没更新时为空
+}
+
+func (e *PartialSyncError) Error() string {
+	return ErrSyncPartial.Error() + "（没取到的项见数据页任务日志）"
+}
+func (e *PartialSyncError) Unwrap() error { return ErrSyncPartial }
+
+// partialAffectsScore（v7 W1，协调方定的取舍）：部分失败时，没取到的项进不进当天的打分。
+//   - 当天的分数降级（缺一个维度）或没取到的是当天直接参与打分的输入（沪深300 收盘、市盈率、国债、成交额）：进打分，等重试再推送；
+//   - 只缺按前一交易日取值的输入（两融、流通市值，T+1 发布）、或打分以外的指标与自选：不进打分，照常打分推送，缺的项后台重试。
+func partialAffectsScore(err error, degraded bool, mkt market.Market) bool {
+	if degraded {
+		return true
+	}
+	var pe *PartialSyncError
+	if !errors.As(err, &pe) {
+		return false
+	}
+	for _, id := range pe.Failed {
+		for role, metric := range mkt.Roles {
+			if string(metric) == id && !market.LaggedRoles[role] {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Scheduler 是 mt serve 内置的每日任务（设计文档 §6.4）：
 // 工作日 17:30 起更新首页及重点标的；当日数据不完整时每 30 分钟重试，22:00 截止。
@@ -467,6 +500,7 @@ func (s *Scheduler) window(ctx context.Context) (start, deadline time.Duration) 
 func (s *Scheduler) tick(ctx context.Context) {
 	now := s.now().In(ds.Shanghai)
 	s.tickGlobalIndices(ctx, now)
+	s.tickCoreRetry(ctx, now)
 	if wd := now.Weekday(); wd == time.Saturday || wd == time.Sunday {
 		s.tickWeekend(ctx, now)
 		return
@@ -551,12 +585,17 @@ func (s *Scheduler) tick(ctx context.Context) {
 		}
 	}
 	if partialErr != nil && have && !final {
-		if n, ok := s.nextFastPartialRetry(ctx, today); ok {
-			s.logf("调度：%s %v；%v 后第 %d 次重试（最多 %d 次）", today, partialErr, s.Retry, n, FastPartialMaxRetries)
+		switch n, ok := s.nextFastPartialRetry(ctx, today); {
+		case !ok:
+			s.logf("调度：%s 重试 %d 次后仍%v，按已有数据继续", today, FastPartialMaxRetries, partialErr)
+		case partialAffectsScore(partialErr, degraded, s.runner.mkt):
+			s.logf("调度：%s %v，影响今天的打分；%v 后第 %d 次重试（最多 %d 次）", today, partialErr, s.Retry, n, FastPartialMaxRetries)
 			s.retryLater(now, deadline)
 			return
+		default:
+			// 不进当天打分：照常推送收尾，缺的项由 tickCoreRetry 在后台按同一间隔、同一次数上限重试。
+			s.queueCoreRetry(ctx, now, n)
 		}
-		s.logf("调度：%s 重试 %d 次后仍%v，按已有数据继续", today, FastPartialMaxRetries, partialErr)
 	}
 	switch {
 	case have && !degraded && partialErr == nil:
@@ -619,6 +658,53 @@ func (s *Scheduler) tickWeekend(ctx context.Context, now time.Time) {
 	}
 }
 
+// queueCoreRetry：部分失败但不影响当天打分时，安排 Retry 之后在后台只同步一次核心指标（第 n 次重试）。
+func (s *Scheduler) queueCoreRetry(ctx context.Context, now time.Time, n int) {
+	due := now.Add(s.Retry)
+	if err := s.runner.store.SetSetting(ctx, settingCoreRetryDue, due.Format(time.RFC3339Nano)); err != nil {
+		s.logf("调度：保存核心指标重试时间失败：%v", err)
+		return
+	}
+	s.logf("调度：%s 极速同步部分失败，没取到的项不进今天的打分，照常推送；%v 后后台第 %d 次重试（最多 %d 次）", now.Format(time.DateOnly), s.Retry, n, FastPartialMaxRetries)
+}
+
+// tickCoreRetry 在到点后只同步一次核心指标（不设极速预算）；仍部分失败且次数没用完就再排一次，22:00 或换日后作废。
+func (s *Scheduler) tickCoreRetry(ctx context.Context, now time.Time) {
+	if s.syncCore == nil || s.runner == nil || s.runner.store == nil {
+		return
+	}
+	st := s.runner.store
+	v, err := st.Setting(ctx, settingCoreRetryDue)
+	if err != nil || v == "" {
+		return
+	}
+	due, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil || now.Before(due) {
+		if err != nil {
+			_ = st.SetSetting(ctx, settingCoreRetryDue, "")
+		}
+		return
+	}
+	today := now.Format(time.DateOnly)
+	if due.In(ds.Shanghai).Format(time.DateOnly) != today || now.Hour() >= 22 {
+		_ = st.SetSetting(ctx, settingCoreRetryDue, "")
+		return
+	}
+	err = s.syncCore(ctx)
+	if errors.Is(err, ErrBusy) || ctx.Err() != nil {
+		return // 有别的任务在跑：下一分钟再看
+	}
+	_ = st.SetSetting(ctx, settingCoreRetryDue, "")
+	if !errors.Is(err, ErrSyncPartial) {
+		return
+	}
+	if n, ok := s.nextFastPartialRetry(ctx, today); ok {
+		s.queueCoreRetry(ctx, now, n)
+		return
+	}
+	s.logf("调度：%s 核心指标后台重试 %d 次后仍%v，等下一个交易日的例行同步", today, FastPartialMaxRetries, err)
+}
+
 // fastPartialRetries：今天因极速同步部分失败已经重试了几次。
 func (s *Scheduler) fastPartialRetries(ctx context.Context, today string) int {
 	v, err := s.runner.store.Setting(ctx, settingFastPartialRetry)
@@ -642,7 +728,7 @@ func syncStatusErr(st *Status, err error) error {
 	case st.State == "failed":
 		return errors.New(st.Kind + " 任务失败，详见数据页任务日志")
 	case st.State == "partial":
-		return fmt.Errorf("%w（没取到的项见数据页任务日志）", ErrSyncPartial)
+		return &PartialSyncError{Failed: st.FailedMetrics}
 	}
 	return nil
 }
