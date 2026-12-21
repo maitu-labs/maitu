@@ -12,11 +12,11 @@ import (
 
 // minute_day_cache（mt.db）：历史某一天的分时（日 K 双击弹出的当天分时卡片）。
 // 已经收盘的历史日期数据不会再变，取到后按 (market, code, date) 存一份 gzip 压缩的 JSON，下次直接读。
-//   - market：cn（A 股）、crypto（加密）；code：A 股为 "stock:600519"、"index:sh000001"，加密为 "binance:BTCUSDT"；
+//   - market：cn（A 股）、crypto（加密）、us（美股，code 为美股代码）；code：A 股为 "stock:600519"、"index:sh000001"，加密为 "binance:BTCUSDT"；
 //   - body：压缩后的完整响应（240 点约 3 KB、1440 点约 15 KB）；
 //   - used_at：最近一次读写的 Unix 秒，超出容量时按它淘汰最久没看的。
 //
-// 容量上限按市场分开（MinuteDayCacheCap：A 股 3000 行约 10 MB；加密每行约 15 KB，600 行约 9 MB），
+// 容量上限按市场分开（MinuteDayCacheCap：A 股 3000 行约 10 MB；加密每行约 15 KB，600 行约 9 MB；美股 1500 行约 8 MB），
 // 写入时该市场超限即删到上限；当天（盘中）的数据不入库。
 func (s *Store) migrateMinuteDayCache() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS minute_day_cache (
@@ -36,7 +36,7 @@ func (s *Store) migrateMinuteDayCache() error {
 }
 
 // MinuteDayCacheCap 是历史分时缓存每个市场的最多行数（未列出的市场按 cn）。
-var MinuteDayCacheCap = map[string]int{"cn": 3000, "crypto": 600}
+var MinuteDayCacheCap = map[string]int{"cn": 3000, "crypto": 600, "us": 1500}
 
 func minuteDayCap(market string) int {
 	if n, ok := MinuteDayCacheCap[market]; ok {

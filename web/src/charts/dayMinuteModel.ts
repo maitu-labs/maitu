@@ -19,9 +19,12 @@ export function utcDaySlots(date: string): number[] {
 
 /** 指数分时的量柱：通达信指数分时的“量”是成交额，后端换成元；图上按万元显示。当日实时分时与历史分时卡片共用。 */
 export const INDEX_AMOUNT_VOLUME = { scale: 1e-4, unit: '万元', label: '成交额' }
+/** 美股分时的量是股（不按手）。 */
+export const US_SHARE_VOLUME = { scale: 1, unit: '股', label: '量' }
 
 /** 分时图的成交量口径：A 股个股 / 基金按手（不传，用图表默认）；指数为成交额（万元）；加密为基础币数量。 */
-export function minuteDayVolume(md: Pick<MinuteDayResp, 'volKind'>, baseAsset = ''): { scale: number; unit: string; label: string } | undefined {
+export function minuteDayVolume(md: Pick<MinuteDayResp, 'volKind'> & { market?: MinuteDayResp['market'] }, baseAsset = ''): { scale: number; unit: string; label: string } | undefined {
+  if (md.market === 'us') return US_SHARE_VOLUME
   if (md.volKind === 'amount') return INDEX_AMOUNT_VOLUME
   if (md.volKind === 'base') return { scale: 1, unit: baseAsset, label: '量' }
   return undefined
@@ -68,6 +71,9 @@ export function minuteDayHeader(md: MinuteDayResp, digits: number, baseAsset = '
   if (md.market === 'crypto') {
     if (md.volume > 0) cells.push({ label: '成交量', value: `${bigNumber(md.volume)} ${baseAsset}`.trim() })
     if (md.amount > 0) cells.push({ label: '成交额', value: bigNumber(md.amount) })
+  } else if (md.market === 'us') {
+    if (md.volume > 0) cells.push({ label: '成交量', value: `${bigNumber(md.volume)}股` })
+    if (md.amount > 0) cells.push({ label: '成交额', value: `${bigNumber(md.amount)}美元` })
   } else {
     if (md.volKind === 'shares' && md.volume > 0) cells.push({ label: '成交量', value: `${bigNumber(md.volume / 100)}手` })
     if (md.amount > 0) cells.push({ label: '成交额', value: `${bigNumber(md.amount)}元` })
@@ -101,11 +107,35 @@ export function minuteDayNotes(md: MinuteDayResp): string[] {
     notes.push('分时为当天实际成交价（不复权），与复权后的日 K 价格可能不同')
     if (md.preCloseNote) notes.push(md.preCloseNote)
     if (!md.hasAvg) notes.push('指数不画均价线；量柱为成交额')
+  } else if (md.market === 'us') {
+    const span = usSessionText(md)
+    if (span) notes.push(span)
+    if (md.priceNote) notes.push(md.priceNote)
+    if (md.preCloseNote) notes.push(md.preCloseNote)
+    if (!md.hasAvg) notes.push('指数不画均价线与量柱')
+    if (md.source === 'yahoo' && md.hasAvg) notes.push('均价按分钟收盘价估算')
   } else {
     notes.push('UTC 日：北京时间 08:00 至次日 08:00，与加密日 K 同口径；均价为成交量加权均价（VWAP）')
   }
   if (md.ohlcNote) notes.push(md.ohlcNote)
-  const src = md.source === 'tdx' ? '通达信' : md.source === 'binance' ? '币安' : md.source === 'okx' ? 'OKX' : md.source
+  const src = md.source === 'tdx' ? '通达信' : md.source === 'tdx-ex' ? '通达信扩展行情' : md.source === 'yahoo' ? 'Yahoo' : md.source === 'binance' ? '币安' : md.source === 'okx' ? 'OKX' : md.source
   if (src) notes.push(`数据：${src}${md.cached ? '（本地缓存）' : ''}`)
   return notes
+}
+
+/** 美股：这一天常规时段的分钟槽（每分钟的结束时刻，Unix 秒），第 i 个对应后端分时点的 i。 */
+export function usSessionSlots(md: Pick<MinuteDayResp, 'sessionOpen' | 'slots'>): number[] {
+  const open = md.sessionOpen ?? 0, n = md.slots ?? 0
+  return Array.from({ length: n }, (_, i) => open + (i + 1) * 60)
+}
+
+const hm = (unixSec: number, offsetSec: number) => new Date((unixSec + offsetSec) * 1000).toISOString().slice(11, 16)
+
+/** 美股时段的美东与北京时间对照，如“美东 09:30–16:00（北京时间 22:30–次日 05:00）”。 */
+export function usSessionText(md: Pick<MinuteDayResp, 'sessionOpen' | 'slots' | 'tzOffset'>): string {
+  if (!md.sessionOpen || !md.slots || md.tzOffset === undefined) return ''
+  const open = md.sessionOpen, close = md.sessionOpen + md.slots * 60, bj = 8 * 3600
+  const dayOf = (t: number, off: number) => new Date((t + off) * 1000).toISOString().slice(0, 10)
+  const next = dayOf(close, bj) > dayOf(open, bj) ? '次日 ' : ''
+  return `美东 ${hm(open, md.tzOffset)}–${hm(close, md.tzOffset)}（北京时间 ${hm(open, bj)}–${next}${hm(close, bj)}）`
 }
