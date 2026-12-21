@@ -28,7 +28,7 @@ export function useQuoteFeed(items: FeedItem[], options: { fallbackMs?: number; 
   const topic = items.map((it) => `quote:${it.kind}:${it.code}`).join(',')
   const limit = options.fallbackLimit ?? 1
   useLiveStream<QuoteEvents>(topic || null, {
-    quote: (data) => { quoteStore.apply(data, Date.now()) },
+    quote: (data) => { quoteStore.apply(data, Date.now(), true) }, // 增量推送：只有 full:true 的才是全量
     stock_quote: (data) => { quoteStore.apply(data, Date.now()) },
   }, async () => {
     const targets = items.filter((it) => it.kind === 'stock' || it.kind === 'fund').slice(0, limit)

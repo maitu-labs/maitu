@@ -1165,6 +1165,8 @@ export type MyDayReason = { kind: MyDayReasonKind; tone: '' | 'up' | 'down' | 'w
 export type MyDayRow = {
   kind: 'stock' | 'fund'; code: string; name: string; group: 'hold' | 'watch'
   price: number | null; preClose: number | null; pct: number | null; quoteTime?: string
+  /** v7 H1：报价待核等说明；有说明时 price 为空，持仓市值按本地收盘估。 */
+  quoteNote?: string
   qty?: number; value?: number | null; dayPnL?: number | null; sev: number; reasons: MyDayReason[]
   /** 今天“有情况”（零星大单异动不算）；旧接口没有该字段时按“有原因”判断。 */
   flagged?: boolean
