@@ -4,6 +4,7 @@ import { useConfigPatch } from '../../hooks/useConfigPatch'
 import { useNews } from '../../newsStore'
 import { CATEGORY_HINT, CATEGORY_LABEL, NOTIFY_ROWS, PER_MINUTE_OPTIONS, THRESHOLD_OPTIONS, perMinuteLabel, readNewsNotify, type NewsNotifyConfig, type NotifyRowKey } from '../../notifyRules'
 import { useNewsPrefs } from '../../hooks/useNewsPrefs'
+import { TOAST_MAX_MAX, TOAST_MAX_MIN, TOAST_POSITIONS, type ToastPosition } from '../../newsPrefs'
 import { currentSystemNotifyState, permissionOutcome, systemNotifyAvailable, systemNotifyHint, type SystemNotifyState } from '../../systemNotify'
 import { useToast } from '../../ui/Feedback'
 import { settingText } from '../../settings/settingsIndex'
@@ -13,13 +14,15 @@ import { TimeField } from '../../ui/TimeDateField'
 import { SettingRow, SwitchRow } from '../../ui/SettingRow'
 import '../../settings/controls.css'
 
+const TOAST_MAX_SEG = Array.from({ length: TOAST_MAX_MAX - TOAST_MAX_MIN + 1 }, (_, i) => ({ value: String(TOAST_MAX_MIN + i), label: `${TOAST_MAX_MIN + i} 条` }))
+const TOAST_POSITION_SEG = TOAST_POSITIONS.map((p) => ({ value: p.value, label: p.label }))
 const THRESHOLD_SEG = THRESHOLD_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))
 const thresholdLabel = (v: number) => THRESHOLD_OPTIONS.find((o) => o.value === v)?.label ?? String(v)
 /**
  * 级别说明（v5 W11，方案 D2c）：原来常驻在设置下面的一段小字收进“资讯弹出阈值”的 ⓘ；
- * 弹出位置按 v7 外壳改写（视口底部居中一行，收起后在消息中心的“资讯”标签里），不再用 v4 的弹出位置描述。
+ * 弹出位置按 v7 外壳改写（默认视口底部居中，可在设置里换到右上、右下或左下；收起后在消息中心的“资讯”标签里），不再用 v4 的弹出位置描述。
  */
-const LEVEL_NOTE = '级别：紧急 = 可能当天大幅影响价格（降准、停牌、重大事故），在页面底部居中弹出一行，随后收进消息中心；重要 = 值得当天看（回购、业绩预告）；一般 = 只进资讯页和消息中心。同一事件只弹一次；页面在后台时不在网页里弹，回到前台后汇总成一条（打开“系统通知”后由浏览器的系统通知弹出）。'
+const LEVEL_NOTE = '级别：紧急 = 可能当天大幅影响价格（降准、停牌、重大事故），在页面上弹出一行（默认底部居中，可设置位置和同时显示条数），随后收进消息中心；重要 = 值得当天看（回购、业绩预告）；一般 = 只进资讯页和消息中心。同一事件只弹一次；页面在后台时不在网页里弹，回到前台后汇总成一条（打开“系统通知”后由浏览器的系统通知弹出）。'
 
 /**
  * V11 资讯通知设置（方案 9.2），v4 P7 改为即时生效（方案 7.10、决策 D5）：每类资讯一行分段选择，开关与选项改了就保存，
@@ -143,6 +146,8 @@ type SettingCopy = ReturnType<typeof settingText>
  */
 function LocalNewsPrefs({ autoText, systemText, foregroundText }: { autoText: SettingCopy; systemText: SettingCopy; foregroundText: SettingCopy }) {
   const [prefs, setPrefs] = useNewsPrefs()
+  const maxText = settingText('news.toastMax')
+  const posText = settingText('news.toastPosition')
   const toast = useToast()
   const [state, setState] = useState<SystemNotifyState>(() => currentSystemNotifyState())
   const [asking, setAsking] = useState(false)
@@ -173,6 +178,13 @@ function LocalNewsPrefs({ autoText, systemText, foregroundText }: { autoText: Se
   }
   return (
     <>
+      {/* v7 N3：同时显示条数与弹出位置（本机），紧跟“每分钟最多弹出”。 */}
+      <SettingRow settingKey="news.toastMax" title={maxText.title} description={<Desc text={maxText.desc} more={maxText.more} />}
+        control={<Segmented size="sm" aria-label="同时显示几条资讯弹出" value={String(prefs.toastMax)} options={TOAST_MAX_SEG}
+          onChange={(v) => { setPrefs({ toastMax: Number(v) }) }} />} />
+      <SettingRow settingKey="news.toastPosition" title={posText.title} description={<Desc text={posText.desc} more={posText.more} />}
+        control={<Segmented size="sm" aria-label="资讯弹出的位置" value={prefs.toastPosition} options={TOAST_POSITION_SEG}
+          onChange={(v) => { setPrefs({ toastPosition: v as ToastPosition }) }} />} />
       <SwitchRow settingKey="news.autoRefresh" title={autoText.title} description={<Desc text={autoText.desc} more={autoText.more} />}
         checked={prefs.autoRefresh} onChange={(next) => { setPrefs({ autoRefresh: next }) }} />
       <SwitchRow settingKey="news.systemNotify" title={systemText.title}

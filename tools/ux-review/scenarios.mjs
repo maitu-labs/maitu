@@ -2714,8 +2714,82 @@ SCENARIOS.push({
     if (!aiOn) h.record(d.tag?.link && d.tag.href ? 'pass' : 'fail', '“AI 摘要未开”是链接', d.tag ? `${d.tag.text} → ${d.tag.href}` : '没有标签')
     h.record(d.live.length ? 'pass' : 'info', '当前这条的关联证券是实时价', d.live.join('、') || '没有实时价（非交易时段或推流未连上时显示 30 秒报价）')
     await h.shot('x18-detail')
+    await n3StatusDotAndStack(h)
   },
 })
+
+// v7 N3（主人 12-21）：铃铛上的推送连接状态点；资讯弹出同时显示多条、位置可配置（4 个位置都不挡“不能挡”的区域）。
+// 只读：构造的资讯只在本页里派发（不经服务端）；位置与条数是本机浏览器的设置。
+const N3_POSITIONS = ['bottom-center', 'right-bottom', 'right-top', 'left-bottom']
+const N3_GUARDED = ['header.topbar', '.mt-page-header-actions', '.wtabs', '.wtabs-search', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]', '[data-ux-block="quick-order"]', '.term-bottom-head', '[data-ux-block="breadth"]']
+async function n3StatusDotAndStack(h) {
+  const dot = await h.page.evaluate(() => {
+    const bell = document.querySelector('[data-ux-block="news-bell"]')
+    const d = bell?.querySelector('.stream-dot')
+    return d ? { status: d.getAttribute('data-stream-status'), cls: d.className, label: bell.getAttribute('aria-label') ?? '' } : null
+  })
+  h.record(dot ? (dot.status === 'connected' && /stream-dot-ok/.test(dot.cls) ? 'pass' : 'info') : 'fail', '铃铛上有推送连接状态点（N3）', dot ? `${dot.status}；${dot.label}` : '没有')
+  await h.page.addInitScript(N2_RECORDER)
+  let seq = 0
+  const item = (code) => { seq += 1; const now = Date.now() + seq; return { id: `ux-n3:${now}`, source: 'cls_telegraph', ts: now, firstSeen: now, title: `【评审构造的资讯 ${seq}（N3 多条堆叠）】`, content: '评审构造，仅用于界面检查。', url: '', codes: code ? [code] : [], tags: [], importance: 3, clusterId: `ux-n3:${now}`, market: 'cn', sources: ['cls_telegraph'], category: 'macro', read: false, mine: false } }
+  for (const position of N3_POSITIONS) {
+    await h.page.evaluate((p) => localStorage.setItem('mt-news-prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('mt-news-prefs') || '{}'), toastMax: 3, toastPosition: p })), position)
+    await h.goto(`#/watch/stock/${h.code}`)
+    await h.page.reload({ waitUntil: 'domcontentloaded' })
+    await h.settle()
+    for (let i = 0; i < 3; i++) { await h.page.evaluate((it) => window.__uxEmit('news', 'news', it), item('')); await h.page.waitForTimeout(150) }
+    await h.page.locator('[data-ux-block="notification"]').first().hover().catch(() => {})
+    await h.page.waitForTimeout(400)
+    const r = await h.page.evaluate((guarded) => {
+      const row = document.querySelector('.notify-bar-row')
+      const bars = [...document.querySelectorAll('[data-ux-block="notification"]')].map((b) => b.getBoundingClientRect())
+      const hits = []
+      for (const sel of guarded) for (const el of document.querySelectorAll(sel)) {
+        const g = el.getBoundingClientRect()
+        if (!(g.width > 0 && g.height > 0)) continue
+        for (const b of bars) if (b.left < g.right && g.left < b.right && b.top < g.bottom && g.top < b.bottom) hits.push(sel)
+      }
+      return { n: bars.length, position: row?.getAttribute('data-position'), wanted: row?.getAttribute('data-wanted-position'), fellBack: row?.hasAttribute('data-fell-back'), hits: [...new Set(hits)] }
+    }, position === 'right-top' ? ['header.topbar', '.mt-page-header-actions'] : N3_GUARDED)
+    h.record(r.n === 3 ? 'pass' : 'fail', `同时显示 3 条（${position}）`, `${r.n} 条`)
+    // 右上按约定只让顶栏和页头操作（看盘页右上整片是五档，选了右上就留在右上，见 toastPlacement.ts）
+    h.record(r.hits.length === 0 ? 'pass' : 'fail', position === 'right-top' ? '右上不挡顶栏和页头操作（right-top）' : `弹出不挡顶栏、标签栏、五档、逐笔、快捷下单（${position}）`, `实际位置 ${r.position}${r.fellBack ? '（让不开，退回底部居中）' : ''}；相交 ${r.hits.join('、') || '无'}`)
+    await h.shot(`n3-${position}`)
+    await h.page.mouse.move(5, 5)
+  }
+  // Fable 评审 #158 必须改 1：右下连续来 3 条，第 1 条的横向坐标不变（纵向往里挤是预期的，横向不能动、不能换边）
+  await h.page.evaluate(() => localStorage.setItem('mt-news-prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('mt-news-prefs') || '{}'), toastMax: 3, toastPosition: 'right-bottom' })))
+  await h.goto(`#/watch/stock/${h.code}`)
+  await h.page.reload({ waitUntil: 'domcontentloaded' })
+  await h.settle()
+  const first = item('')
+  await h.page.evaluate((it) => window.__uxEmit('news', 'news', it), first)
+  await h.page.waitForTimeout(400)
+  const firstHead = first.title.replace(/^【|】$/g, '')
+  const rectOf = () => h.page.evaluate((head) => {
+    const bar = [...document.querySelectorAll('[data-ux-block="notification"]')].find((b) => b.querySelector('.notify-bar-title')?.textContent === head)
+    const r = bar?.getBoundingClientRect()
+    return r ? { left: Math.round(r.left), right: Math.round(r.right), position: document.querySelector('.notify-bar-row')?.getAttribute('data-position') } : null
+  }, firstHead)
+  const before = await rectOf()
+  for (let i = 0; i < 2; i++) { await h.page.evaluate((it) => window.__uxEmit('news', 'news', it), item('')); await h.page.waitForTimeout(200) }
+  await h.page.waitForTimeout(300)
+  const after = await rectOf()
+  const steady = !!before && !!after && before.left === after.left && before.right === after.right && before.position === after.position
+  h.record(steady ? 'pass' : 'fail', '连续来 3 条，第 1 条横向不动（N3，右下）', `第 1 条：${before ? `x ${before.left}–${before.right}（${before.position}）` : '没出现'} → ${after ? `x ${after.left}–${after.right}（${after.position}）` : '已不在'}`)
+  await h.page.mouse.move(5, 5)
+  // 超出条数时最旧的先收起：条数设成 2，再来 1 条
+  await h.page.evaluate(() => localStorage.setItem('mt-news-prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('mt-news-prefs') || '{}'), toastMax: 2, toastPosition: 'bottom-center' })))
+  await h.page.reload({ waitUntil: 'domcontentloaded' })
+  await h.settle()
+  const titles = []
+  for (let i = 0; i < 3; i++) { const it = item(''); titles.push(it.title); await h.page.evaluate((x) => window.__uxEmit('news', 'news', x), it); await h.page.waitForTimeout(150) }
+  await h.page.waitForTimeout(300)
+  const left = await h.page.evaluate(() => [...document.querySelectorAll('[data-ux-block="notification"] .notify-bar-title')].map((a) => a.textContent))
+  const ok = left.length === 2 && !left.some((t) => titles[0].includes(t.replace(/^【|】$/g, '')))
+  h.record(ok ? 'pass' : 'fail', '超出条数时最旧的先收起（N3）', left.join(' / ') || '没有')
+  await h.page.evaluate(() => localStorage.removeItem('mt-news-prefs'))
+}
 
 /** X16 第 7 处：资讯详情的“AI 摘要未开”点了到设置里“资讯 AI 摘要与打标”那一行。 */
 async function n2AISettingsJump(h) {

@@ -140,10 +140,28 @@
     right: 0;
     z-index: 29;
     display: flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
+    gap: 6px;
     padding: 0 16px;
     pointer-events: none;
   }
+  /* v7 N3：位置可配置（主人 12-21）。默认底部居中（上面那条规则）；三个角宽 400px，--notify-inset 是为让开
+     “不能挡”的区域（逐笔、快捷下单、页头操作等）从所在一侧边缘多让出的距离，由 NotificationCenter 量好后写入
+     （ui/toastPlacement.ts）。新的一条在最靠边：底部的在最下面，右上的在最上面（column-reverse）。
+     右上从顶栏下方开始；顶栏下拉菜单与消息中心层级更高，盖在它上面。 */
+  .notify-bar-row[data-position='right-bottom'], .notify-bar-row[data-position='right-top'], .notify-bar-row[data-position='left-bottom'] {
+    left: auto;
+    right: calc(16px + var(--notify-inset, 0px));
+    width: min(400px, calc(100vw - 32px));
+    padding: 0;
+    align-items: stretch;
+  }
+  .notify-bar-row[data-position='right-top'] { top: 56px; bottom: auto; flex-direction: column-reverse; justify-content: flex-start; }
+  .notify-bar-row[data-position='left-bottom'] { right: auto; left: calc(16px + var(--notify-inset, 0px)); }
+  .notify-bar-row:not([data-position='bottom-center']) .notify-bar { width: 100%; }
+  .notify-bar-row[data-position='right-top'] .notify-bar { animation-name: notify-bar-in-top; }
   .notify-bar {
     position: relative;
     display: flex;
@@ -189,7 +207,11 @@
   .notify-bar-timer.paused { animation-play-state: paused; }
   @keyframes notify-bar-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   @keyframes notify-bar-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-  @media (max-width: 639px) { .notify-bar-row { bottom: 8px; padding: 0 8px; } }
+  @keyframes notify-bar-in-top { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  @media (max-width: 639px) {
+    .notify-bar-row, .notify-bar-row[data-position] { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; padding: 0; flex-direction: column; align-items: stretch; }
+    .notify-bar-row .notify-bar { width: 100%; }
+  }
 
   /* ---------- ⌘K：市场过滤与试搜芯片（方案 5.4） ---------- */
   .palette-markets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--ink-3); }
@@ -219,6 +241,8 @@
    宽度放不下两者并排时（< 900px）改到弹层下方的底部，不再压住弹层。 */
 @layer utilities {
   body:has(.msg-center) .mt-toast-stack { right: calc(min(420px, 100vw - 1.5rem) + 24px); }
+  /* v7 N3：资讯弹出放在右上角且正显示时，轻提示（设置撤销等，同在右上）挪到右下，两摞不叠在一起。 */
+  body:has(.notify-bar-row[data-position='right-top']) .mt-toast-stack { top: auto; bottom: 1rem; }
   @media (max-width: 899px) {
     body:has(.msg-center) .mt-toast-stack { top: auto; right: 1rem; bottom: 1rem; }
   }

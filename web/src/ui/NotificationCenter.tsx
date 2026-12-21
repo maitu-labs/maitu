@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { X } from 'lucide-react'
 import type { NewsItem } from '../api'
 import { bjClock } from '../fmt'
@@ -6,12 +6,14 @@ import { api } from '../api'
 import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
 import { useSystemNotifier } from '../hooks/useSystemNotifier'
+import { useNewsPrefs } from '../hooks/useNewsPrefs'
+import { avoidSelectorsFor, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
 import { mergedNoticeContent, systemNoticeContent } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
 import {
   foldAfterOpen, planRestore, revealOnPush, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
-  loneItem, pickExpanded, planNotify, rememberSeen, skipQueue, sourceCount, toastSticky,
+  loneItem, planNotify, rememberSeen, skipQueue, sourceCount, toastSticky,
 } from '../notifyRules'
 import { NOTIFY_BAR_MS } from '../topBarModel'
 import './notify.css'
@@ -43,7 +45,8 @@ type Toast = {
 }
 
 const SEEN_KEY = 'mt-notify-seen'
-const MAX_TOASTS = 4
+/** 记录里最多留几条（显示中的最多 5 条，另留几条收起的给铃铛计数）。 */
+const MAX_TOASTS = 8
 
 function readSeen(): string[] {
   const value = readStorageJSON(SEEN_KEY)
@@ -111,17 +114,32 @@ export function NotificationCenter() {
 
   const toastsRef = useRef<Toast[]>([])
   useEffect(() => { toastsRef.current = toasts }, [toasts])
+  // v7 N3：同时显示几条、放在哪（本机设置，网页弹出与系统通知分组里）。
+  const [prefs] = useNewsPrefs()
+  const prefsRef = useRef(prefs)
+  useEffect(() => { prefsRef.current = prefs }, [prefs])
 
   const pushToast = useCallback((toast: Toast) => {
-    // 一波快讯：已有 2 条在排队（不算正在展开的那条）时，一般级的单条直接收进消息中心，不再排队（skipQueue）。
+    // 右上最多 3 条（Fable 评审 #158 建议 4），其余按设置。
+    const max = effectiveToastMax(prefsRef.current.toastPosition, prefsRef.current.toastMax)
+    // 一波快讯：显示位已满、且已有 2 条在排队时，一般级的单条直接收进消息中心，不再排队（skipQueue）。
     if (toast.kind === 'item' && toast.item) {
       const visible = toastsRef.current.filter(entry => !hiddenRef.current.has(entry.key) && entry.key !== toast.key).length
-      if (skipQueue(Math.max(0, visible - 1), toast.item.importance)) return
+      if (skipQueue(Math.max(0, visible - max), toast.item.importance)) return
     }
     // 用户正在输入（记笔记、搜索、设置）时不展开，免得打断正在写的内容：紧急的直接收进消息中心，
     // 其余的不弹（仍是未读，在消息中心和资讯页里）。
     const nextHidden = revealOnPush(hiddenRef.current, toast, isEditing())
     if (!nextHidden) return
+    // v7 N3：同时最多显示 max 条（主人：“可以同时弹好几个”），新的一条进来后超出的，最旧的先收进消息中心（记为弹过）。
+    if (!nextHidden.has(toast.key)) {
+      const showing = toastsRef.current.filter(entry => !nextHidden.has(entry.key) && entry.key !== toast.key)
+      for (const old of overflowToFold([...showing, toast], max)) {
+        nextHidden.add(old.key)
+        if (old.kind === 'item') remember(old.key)
+        else for (const item of old.items) remember(clusterKey(item))
+      }
+    }
     hiddenRef.current = nextHidden
     setHidden(nextHidden)
     setToasts(list => {
@@ -133,7 +151,7 @@ export function NotificationCenter() {
       }
       return next
     })
-  }, [])
+  }, [remember])
 
   const showItem = useCallback((item: NewsItem) => {
     const key = clusterKey(item)
@@ -257,11 +275,12 @@ export function NotificationCenter() {
     setHidden(next)
   }, [remember])
 
-  // v5 W2（方案 5.2）：只展开一条（优先最新一条带相关股票的单条资讯），其余排队或收进消息中心。
-  const { expanded: shown } = pickExpanded(toasts.filter(toast => !hidden.has(toast.key)), 1,
-    toast => (toast.item?.codes ?? []).some(code => /^\d{6}$/.test(code)))
-  const current = shown[0]
-  const folded = toasts.filter(toast => toast.key !== current?.key)
+  // v7 N3：同时显示最多 toastMax 条（v5 W2 起只展开一条，主人 12-21 要求可以同时弹好几个），按到达先后排；
+  // 每条各自计时、各自关闭，悬停只暂停那一条。其余（3 秒到点的紧急、超出条数被挤下来的）收在消息中心。
+  const maxShown = effectiveToastMax(prefs.toastPosition, prefs.toastMax)
+  const shown = toasts.filter(toast => !hidden.has(toast.key)).slice(-maxShown)
+  const shownKeys = new Set(shown.map(toast => toast.key))
+  const folded = toasts.filter(toast => !shownKeys.has(toast.key))
   const urgent = folded.filter(toast => toast.sticky && toast.items.some(item => item.importance >= 3)).length
   // 消息中心铃铛：收起的通知条数与紧急条数，紧急的给出最新一条的标题（铃铛的提示文字）。
   const urgentHeadline = (() => {
@@ -287,12 +306,43 @@ export function NotificationCenter() {
     setToasts(list => list.filter(toast => !gone.has(toast.key)))
   }, [foldedAck, remember])
 
-  if (!current) return null
-  // v7 N1：视口底部居中的一行悬浮条（position: fixed，不占文档流）：出现、消失时页面任何元素都不移动；
-  // 页面往下滚时也看得到。3 秒后收进消息中心，悬停时暂停计时，右侧 × 随时关掉。
+  // v7 N3：位置（底部居中、右下、右上、左下）。右下、左下和“不能挡”的区域相交时横向让开，让不开退回底部居中；右上只让顶栏和页头操作（toastPlacement.ts）。
+  // 在布局阶段量好再画，不会先闪到默认位置；换页、改窗口大小时重算。
+  const rowRef = useRef<HTMLDivElement>(null)
+  const [placement, setPlacement] = useState<Placement>({ position: prefs.toastPosition, inset: 0, fellBack: false })
+  const shownSig = shown.map(toast => toast.key).join('|')
+  const place = useCallback(() => {
+    const row = rowRef.current
+    if (!row) return
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    const avoid: Box[] = []
+    for (const el of document.querySelectorAll(avoidSelectorsFor(prefs.toastPosition).join(','))) {
+      if (row.contains(el)) continue
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < viewport.height && r.right > 0 && r.left < viewport.width) avoid.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+    }
+    // 按“满摞”的高度算（设置的条数，不是当前条数）：来第几条都在同一个地方堆，正要点的那条不会跳开（Fable 评审 #158）。
+    const next = placeFullStack(prefs.toastPosition, viewport, prefs.toastMax, avoid)
+    setPlacement(cur => cur.position === next.position && cur.inset === next.inset && cur.fellBack === next.fellBack ? cur : next)
+  }, [prefs.toastPosition, prefs.toastMax])
+  useLayoutEffect(() => { if (shownSig) place() }, [place, shownSig])
+  useEffect(() => {
+    if (!shownSig) return
+    const later = () => window.setTimeout(place, 400) // 换页后等新页面画出来再量
+    window.addEventListener('resize', place)
+    window.addEventListener('hashchange', later)
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('hashchange', later) }
+  }, [place, shownSig])
+
+  if (shown.length === 0) return null
+  // v7 N1：悬浮层（position: fixed，不占文档流）：出现、消失时页面任何元素都不移动；页面往下滚时也看得到。
+  // 每条 3 秒后收起（紧急的收进消息中心），悬停那一条时暂停它的计时，右侧 × 随时关掉。
+  // 新的一条在最靠边的位置（底部的在最下面，右上的在最上面），旧的往里挤。
   return (
-    <div className="notify-bar-row" aria-label="资讯通知" aria-live="polite" role="region" data-notify-placement="float">
-      <ToastBar key={current.key} toast={current} onDismiss={() => dismiss(current.key)} onFold={() => fold(current.key)} onOpen={href => open(current, href)} />
+    <div ref={rowRef} className="notify-bar-row" aria-label="资讯通知" aria-live="polite" role="region" data-notify-placement="float"
+      data-position={placement.position} data-wanted-position={prefs.toastPosition} data-fell-back={placement.fellBack ? '' : undefined}
+      style={{ '--notify-inset': `${Math.round(placement.inset)}px` } as CSSProperties}>
+      {shown.map(toast => <ToastBar key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onFold={() => fold(toast.key)} onOpen={href => open(toast, href)} />)}
     </div>
   )
 }
