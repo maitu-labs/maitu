@@ -179,6 +179,14 @@ func TestSanePriceAgedLimitUps(t *testing.T) {
 		{"same chinext case without lag is rejected", 20.7, 17.28, 10, 0, 0.20, false},
 		{"bj 2 limit-downs, local 2 days behind", 4.9, 4.9, 10, 2, 0.30, true},
 		{"etf x10 with local 9 days behind still rejected", 40.76, 40.78, 4.078, 9, 0.10, false},
+		// 上限封顶 5 倍（Fable 评审 #150）：落后再多天、涨跌幅再宽，单位错 ×10 也必须拦住
+		{"bj x10 with local 9 days behind rejected", 92, 92.1, 9.21, 9, 0.30, false},
+		{"chinext x10 with local 11 days behind rejected", 205, 205.3, 20.53, 11, 0.20, false},
+		{"star x10 with local 11 days behind rejected", 1180, 1182, 118.2, 11, 0.20, false},
+		{"bj 8 days behind, pre at 4.9x of local close passes", 49, 49, 10, 8, 0.30, true},
+		{"bj 8 days behind, pre at 5.1x of local close rejected", 51, 51, 10, 8, 0.30, false},
+		{"lower floor: pre at 1/60 rejected even with long lag", 0.17, 0.1667, 10, 20, 0.30, false},
+		{"lower bound widened above floor: 7 bj limit-downs pass", 0.85, 0.85, 10, 8, 0.30, true},
 		{"lag without limit falls back to fixed band", 16.1, 16.1, 10, 4, 0, false},
 	}
 	for _, c := range cases {

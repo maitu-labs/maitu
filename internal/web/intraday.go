@@ -200,6 +200,8 @@ func (s *Server) securityQuote(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// 注意：走到这里说明引擎没开，或引擎这一轮取不到这只证券（主备源都失败或没返回它）。下面是直连上游的旧链路，
+	// 只做了价格单位换算（quote.TDXQuotePrice），没有过价格护栏（quote.SanePrice），拿到的价格未与本地收盘核对。
 	q, err := s.loadSecurityQuote(ctx, kind, code)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "实时行情获取失败")
