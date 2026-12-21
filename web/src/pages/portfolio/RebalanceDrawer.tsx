@@ -12,7 +12,7 @@ import { AIScreenButton } from '../../ui/AIWorkflowButtons'
 import { RebalancePreview, rebalanceConfirmText } from '../../ui/RebalancePreview'
 import { pageHref } from '../../navigationModel'
 import { planRejections, rebalancePlacedMessage, rebalanceProblem, type RebalanceProblem } from '../../simHoldings'
-import { outsideSellCodes, planScopeInfo, rebalanceRequest, unconfirmedOutsideSells } from './portfolioModel'
+import { matchDateText, outsideSellCodes, planScopeInfo, rebalanceRequest, unconfirmedOutsideSells } from './portfolioModel'
 
 export type RebalanceMode = 'advice' | 'portfolio' | 'thermo_pf'
 const MODES: { key: RebalanceMode; label: string; hint: string }[] = [
@@ -68,8 +68,10 @@ const OTHER_ETF = 'other'
  * “不会动的持仓”“目标之外的持仓”都用后端返回的 protected / outOfTarget，前端不再推算。
  * 确认走 placeSimOrders（后端再完整走一遍 sim.Checkers，任何一笔不过整批不提交）；有预检不通过、测算中都不能确认。
  */
-export function RebalanceDrawer({ accountId, mode, empty, names, onClose, onPlaced }: {
+export function RebalanceDrawer({ accountId, mode, empty, names, matchDate, onClose, onPlaced }: {
   accountId: number; mode: RebalanceMode; empty: boolean; names: Record<string, string>; onClose: () => void; onPlaced: () => void
+  /** v7 W6：现在提交的委托的成交日（YYYY-MM-DD，GET /api/sim/accounts/{id}/live 的 nextMatchDate）。 */
+  matchDate?: string
 }) {
   const [portfolios, setPortfolios] = useState<PortfolioData[] | null>(mode === 'advice' ? [] : null)
   const [pid, setPid] = useState(0)
@@ -154,7 +156,7 @@ export function RebalanceDrawer({ accountId, mode, empty, names, onClose, onPlac
         plan.source ?? (mode === 'portfolio' ? 'rebalance' : 'strategy'),
         orders.map((o) => ({ code: o.code, side: o.side, qty: o.qty, note: `${plan.plan.note}：${o.note ?? ''}` })),
       )
-      const message = rebalancePlacedMessage(ids, orders.length)
+      const message = rebalancePlacedMessage(ids, orders.length, matchDate)
       toast.success(message)
       setPlaced(message)
       setPlan(null)
@@ -171,7 +173,7 @@ export function RebalanceDrawer({ accountId, mode, empty, names, onClose, onPlac
     <Modal title={`模拟调仓 · ${label.label}`} description="先预览，逐笔过风控预检，确认后才下单" icon={<Scale className="h-4 w-4" />} size="3xl" onClose={onClose}
       footer={plan && planOrders.length > 0 ? <>
         <span className={`mr-auto small ${rejected.length ? 'text-[var(--bad)]' : 'muted'}`}>
-          {rejected.length ? `${rejected.length} 笔过不了风控，整批不能提交：调整风控规则或换一种调仓方式后再测算` : '确认后整批提交，下一交易日按收盘价撮合'}
+          {rejected.length ? `${rejected.length} 笔过不了风控，整批不能提交：调整风控规则或换一种调仓方式后再测算` : `确认后整批提交，${matchDateText(matchDate) || '下一交易日'}按收盘价撮合`}
         </span>
         <AIScreenButton orders={planOrders} />
         <button type="button" className="btn" onClick={onClose}>取消</button>
@@ -227,14 +229,14 @@ export function RebalanceDrawer({ accountId, mode, empty, names, onClose, onPlac
 /**
  * 提案“预览”：同一个预览组件，清单与范围来自已经生成的提案（plan_json 里的 protected / strategyName），确认走原来的“批准 / 忽略”接口。
  */
-export function ProposalDrawer({ title, source, proposal, names, busy, error, onApprove, onDismiss, onClose }: {
-  title: string; source: ReactNode; proposal: SimProposal; names: Record<string, string>
+export function ProposalDrawer({ title, source, proposal, names, busy, error, matchDate, onApprove, onDismiss, onClose }: {
+  title: string; source: ReactNode; proposal: SimProposal; names: Record<string, string>; matchDate?: string
   busy: boolean; error: string; onApprove: () => void; onDismiss: () => void; onClose: () => void
 }) {
   const orders = proposal.plan.orders ?? []
   const info = planScopeInfo({ plan: proposal.plan })
   return (
-    <Modal title={title} description="提案在收盘同步后生成；批准后照常经过核心风控，下一交易日按收盘价撮合" icon={<Scale className="h-4 w-4" />} size="3xl" onClose={onClose}
+    <Modal title={title} description={`提案在收盘同步后生成；批准后照常经过核心风控，${matchDateText(matchDate) || '下一交易日'}按收盘价撮合`} icon={<Scale className="h-4 w-4" />} size="3xl" onClose={onClose}
       footer={<>
         <AIScreenButton orders={orders} />
         <button type="button" className="btn btn-ghost" disabled={busy} onClick={onDismiss}>忽略</button>

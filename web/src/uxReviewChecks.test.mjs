@@ -993,3 +993,18 @@ test('v7-W7：X14 补了 A 股部分（不新建场景），X11 已追加', () =
   const x11 = SCENARIOS.find((x) => x.id === 'X11')
   assert.ok(x11 && x11.suite === 'v7' && x11.pass && x11.dims.length && typeof x11.run === 'function', 'X11 不完整')
 })
+
+// v7-W6：方案 7.2 第 2 项“盘中标注”——按实时价估算的金额，同一行或同一卡片里要写“盘中估算”或时间。
+test('盘中标注：data-estimated 的金额所在行或卡片写了“盘中估算”或时间才算标注了', async () => {
+  const { evaluateEstimated } = await import('../../tools/ux-review/checks.mjs')
+  const got = evaluateEstimated([
+    { text: '1,001,234.56', row: '', card: '总资产 盘中估算 09:31 1,001,234.56', where: 'asset-bar' },
+    { text: '93,880.00', row: '美的集团 000333 1,000 93.38 / 93.88 93,880.00', card: '持仓 5 盘中估算 09:31 …', where: 'holdings' },
+    { text: '580.00', row: '美的集团 000333 行情时间 10:01', card: '', where: 'holdings' },
+    { text: '345,011.20', row: '', card: '持仓 5 市值 34.5 万 浮动盈亏 +1,991.20', where: 'holdings' },
+    { text: '1,991.20', row: '', card: '今日 +1,991.20（+0.58%） 收盘 2026-12-18', where: 'asset-bar' },
+  ])
+  assert.equal(got.checked, 5)
+  assert.deepEqual(got.missing, [{ text: '345,011.20', where: 'holdings' }, { text: '1,991.20', where: 'asset-bar' }])
+  assert.deepEqual(evaluateEstimated([]), { checked: 0, missing: [] })
+})

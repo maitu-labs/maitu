@@ -1,5 +1,6 @@
 // V15 组合与模拟盘：持仓表、调仓预览与下单反馈的展示逻辑（纯函数，node --test 见 simHoldings.test.mjs）。
 import type { CalendarEvent, SimPlan, SimPosition } from './api'
+import { matchSentence } from './pages/portfolio/portfolioModel.ts'
 
 export type HoldingRow = SimPosition & {
   name: string
@@ -69,11 +70,11 @@ export function rebalanceProblem(message: string): RebalanceProblem {
   return { kind: 'other', title: '调仓没有完成', detail: text }
 }
 
-/** 调仓整批提交成功后的反馈文案。 */
-export function rebalancePlacedMessage(ids: number[] | null | undefined, count: number): string {
+/** 调仓整批提交成功后的反馈文案。matchDate 是服务端给的成交日（v7 W6），没有时写“下一交易日收盘成交”。 */
+export function rebalancePlacedMessage(ids: number[] | null | undefined, count: number, matchDate?: string): string {
   const list = ids ?? []
   const head = list.length ? `已提交 ${list.length} 笔调仓委托（#${list.join('、#')}）` : `已提交 ${count} 笔调仓委托`
-  return `${head}，全部通过核心风控 · 状态：待撮合（下一交易日按收盘价成交）`
+  return `${head}，全部通过核心风控 · 状态：待撮合，${matchSentence(matchDate)}`
 }
 
 export type HoldingEventRow = CalendarEvent & { past: boolean }

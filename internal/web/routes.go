@@ -344,4 +344,7 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/version", s.auth(s.versionInfo))
 	// v7-W5：策略库卡片“立即计算”——不等后台队列和数据同步，当场算这一条的回测摘要和体检并落库（见 strategies.go）。
 	api.HandleFunc("POST /api/strategies/{key}/stat", s.auth(s.computeStrategyStatNow))
+
+	// v7-W6：持仓页盘中估值（只读：交易时段按实时价估市值、今日盈亏、总资产；任何时段都给可卖数量与下一个成交日，见 holdings_live.go）。
+	api.HandleFunc("GET /api/sim/accounts/{id}/live", s.auth(s.simLive))
 }
