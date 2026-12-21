@@ -53,7 +53,8 @@ function PaletteQuoteCell({ kind, code }: { kind: string; code: string }) {
 /** 当前页面上的证券（看盘页的股票、加密页的交易对），作为“加自选”“回测这只”等动作的对象。 */
 function pageTarget(): PaletteTarget | undefined {
   const ctx = aiPageContext(location.hash)
-  if (ctx.code) {
+  // 美股（kind=us）不进 A 股的动作（加自选、回测这只…），也不按 A 股搜索补名称
+  if (ctx.code && ctx.kind !== 'us') {
     const kind = ctx.kind ?? 'stock'
     const name = readRecentSecurities().find((s) => s.code === ctx.code && s.kind === kind)?.name ?? ''
     return { kind, code: ctx.code, name }

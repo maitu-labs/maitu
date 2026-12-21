@@ -7,7 +7,7 @@ AI 客户端 ──stdio──► 本机 mt mcp -remote ──HTTPS + Bearer 令
 ```
 
 - 本机的 `mt mcp -remote` 只做 stdio 到 HTTP 的转发：**不调用 setup()，不打开、不创建任何本地数据库文件或 data 目录**，本机不需要有数据。
-- 服务器端复用 Web AI 副驾同一套 16 个只读工具，不能下单、改配置或删数据。
+- 服务器端复用 Web AI 副驾同一套 19 个只读工具，不能下单、改配置或删数据。
 - 本地 stdio 模式（`mt mcp -db ...`）不受影响，仍可照常使用。
 
 ## 1. 签发令牌
