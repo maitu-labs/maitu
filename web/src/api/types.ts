@@ -1929,6 +1929,12 @@ export type USEarnings = {
   riskNote?: string
   /** 从没同步过，服务端已在后台补取 */
   ensuring?: boolean
+  /** 上次成功（ok 或 none）的时间，RFC3339 UTC */
+  lastOkAt?: string
+  /** 这一轮连续失败从什么时候开始，RFC3339 UTC */
+  failedSince?: string
+  /** 失败原因（白话） */
+  reason?: string
 }
 /** v8-G3：事件日历里的美股财报（kind=us）带美东日期的展示文字；date 是用来排序、过滤的北京日期。 */
 export type CalendarEventUS = CalendarEvent & { dateLabel?: string }

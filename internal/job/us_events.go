@@ -7,7 +7,7 @@ package job
 //   - 每天一次，北京时间 17:00–20:00 之间跑（避开美股常规时段：插件进程同一时间只处理一个请求，别挡住盘中报价）；
 //     从没同步过时（刚升级）不在常规时段就立即跑一次。-schedule=false 时不跑每日任务，只响应新加自选和看盘页的按需补取。
 //   - 插件“先答缓存”：批量结果里的每个代码恰好落在 items / none / pending / failed 之一（G0 宿主校验后保证）。
-//     items 写库（财报日先删这只今天以后的再写）；none 清掉；pending 隔 5 分钟再问，最多 6 次，仍没取到记为失败；
+//     items 写库（财报日先删这只今天以后的再写）；none 清掉；pending 先隔 30 秒、之后隔 5 分钟再问，最多 6 次，仍没取到记为失败；
 //     failed 与整次调用失败（-32003 等）记原因和失败起始时间，旧数据保留，同样隔 5 分钟重试。
 //   - 失败留痕：写进 intl_fetch_state（页面据此写“财报日暂时取不到（几点起失败）· 上次取到…”），并打日志。
 
@@ -31,10 +31,11 @@ const (
 	usEventsWindowFrom    = 17               // 每日任务的北京时间窗口 [17:00, 20:00)
 	usEventsWindowTo      = 20
 	usEventsRetryEvery    = 5 * time.Minute
+	usEventsFirstRetry    = 30 * time.Second // 第一次重试：插件排队的一只约 6–10 秒取到，再问只读插件缓存，不打上游
 	usEventsMaxRetries    = 6
 	usEventsEnsureEvery   = 10 * time.Minute // 同一只按需补取的最小间隔
 	usEventsCallTimeout   = 15 * time.Second // 插件先答缓存（单次 ≤3 秒），留足进程排队的余量
-	usEventsPendingReason = "插件 30 分钟内一直没取到"
+	usEventsPendingReason = "插件半小时内一直没取到"
 )
 
 // USEarnings 是美股财报日与一致预期的同步器。用 (*USMarket).Earnings() 取，同一个 USMarket 只有一个。
@@ -108,13 +109,14 @@ func (e *USEarnings) RunOnce(ctx context.Context) []string {
 	e.mu.Lock()
 	daily := e.daily
 	e.mu.Unlock()
+	dailyRun := false
+	markDone := func() { _ = u.st.SetSetting(ctx, settingUSEventsDone, now.In(ds.Shanghai).Format(time.DateOnly)) }
 	if daily && e.dailyDue(ctx, now) {
 		targets, err := e.targets(ctx)
 		if err != nil {
 			u.logf("美股财报日：读自选失败：%v", err)
 		} else {
-			syms = targets
-			_ = u.st.SetSetting(ctx, settingUSEventsDone, now.In(ds.Shanghai).Format(time.DateOnly))
+			syms, dailyRun = targets, true
 		}
 	}
 	e.mu.Lock()
@@ -127,9 +129,17 @@ func (e *USEarnings) RunOnce(ctx context.Context) []string {
 	}
 	e.mu.Unlock()
 	if len(syms) == 0 && len(due) == 0 {
+		if dailyRun {
+			markDone() // 没有要同步的自选个股
+		}
 		return nil
 	}
-	return e.fetch(ctx, src, syms, due)
+	asked, supported := e.fetch(ctx, src, syms, due)
+	// 插件还不支持（0.1.1）时不写完成标记：今天之内升级到 0.2，下一分钟就会同步，不用等到明天的窗口。
+	if dailyRun && supported {
+		markDone()
+	}
+	return asked
 }
 
 // dailyDue：今天（北京日期）还没跑过，且在 17:00–20:00 之间；从没跑过的不在美股常规时段就立即跑。
@@ -226,12 +236,13 @@ func (e *USEarnings) EnsureNow(ctx context.Context, sym string) {
 	}
 }
 
-// fetch 对 syms（两类都问）与 due（按类别到期的重试）调插件并写库，返回问过的代码。
-func (e *USEarnings) fetch(ctx context.Context, src ds.MarketSource, syms []string, due map[string][]string) []string {
+// fetch 对 syms（两类都问）与 due（按类别到期的重试）调插件并写库，返回问过的代码，以及插件是否至少支持其中一类
+// （两类都回 ErrNotSupported 时为 false：插件还是 0.1.1）。
+func (e *USEarnings) fetch(ctx context.Context, src ds.MarketSource, syms []string, due map[string][]string) ([]string, bool) {
 	select {
 	case e.sem <- struct{}{}:
 	case <-ctx.Done():
-		return nil
+		return nil, false
 	}
 	defer func() { <-e.sem }()
 	merge := func(dataset string) []string {
@@ -245,13 +256,15 @@ func (e *USEarnings) fetch(ctx context.Context, src ds.MarketSource, syms []stri
 	}
 	evSyms, esSyms := merge(store.IntlDatasetEvents), merge(store.IntlDatasetEstimates)
 	batch := ds.MarketBatch(src)
+	evOK, esOK := true, true
 	for start := 0; start < len(evSyms); start += batch {
 		chunk := evSyms[start:min(start+batch, len(evSyms))]
 		cctx, cancel := context.WithTimeout(ctx, usEventsCallTimeout)
 		res, err := src.Events(cctx, USMarketID, chunk)
 		cancel()
 		if errors.Is(err, ds.ErrNotSupported) {
-			e.forget(store.IntlDatasetEvents, chunk)
+			e.forget(store.IntlDatasetEvents, evSyms)
+			evOK = false
 			break
 		}
 		e.applyEvents(ctx, chunk, res, err)
@@ -262,7 +275,8 @@ func (e *USEarnings) fetch(ctx context.Context, src ds.MarketSource, syms []stri
 		res, err := src.Estimates(cctx, USMarketID, chunk)
 		cancel()
 		if errors.Is(err, ds.ErrNotSupported) {
-			e.forget(store.IntlDatasetEstimates, chunk)
+			e.forget(store.IntlDatasetEstimates, esSyms)
+			esOK = false
 			break
 		}
 		e.applyEstimates(ctx, chunk, res, err)
@@ -273,7 +287,7 @@ func (e *USEarnings) fetch(ctx context.Context, src ds.MarketSource, syms []stri
 			asked = append(asked, s)
 		}
 	}
-	return asked
+	return asked, evOK || esOK
 }
 
 // applyEvents 把一批 events.upcoming 的结果写库。
@@ -392,7 +406,11 @@ func (e *USEarnings) scheduleRetry(dataset, sym string, now time.Time) bool {
 		delete(e.retry, key)
 		return false
 	}
-	r.next = now.Add(usEventsRetryEvery)
+	delay := usEventsRetryEvery
+	if r.attempts == 1 {
+		delay = usEventsFirstRetry
+	}
+	r.next = now.Add(delay)
 	return true
 }
 

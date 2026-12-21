@@ -156,15 +156,15 @@ func TestUSEarningsDailySyncAndPendingRetry(t *testing.T) {
 	if est, ok, _ := st.IntlEstimate(ctx, "US", "AAPL"); !ok || est.EPS == nil || *est.EPS != 2.35 {
 		t.Fatalf("一致预期应入库：%+v %v", est, ok)
 	}
-	// 同一天不再跑每日任务；5 分钟内不重试
+	// 同一天不再跑每日任务；第一次重试在 30 秒后
 	src.evReqs = nil
-	now = now.Add(time.Minute)
+	now = now.Add(10 * time.Second)
 	if asked := e.RunOnce(ctx); len(asked) != 0 {
-		t.Fatalf("5 分钟内不应再问：%v", asked)
+		t.Fatalf("30 秒内不应再问：%v", asked)
 	}
-	// 5 分钟后只重试 pending 的 MSFT
+	// 30 秒后只重试 pending 的 MSFT
 	msftReady = true
-	now = now.Add(5 * time.Minute)
+	now = now.Add(usEventsFirstRetry)
 	if asked := e.RunOnce(ctx); !slices.Equal(asked, []string{"MSFT"}) {
 		t.Fatalf("只重试 MSFT：%v", asked)
 	}
@@ -378,5 +378,29 @@ func TestUSEarningsEnsureThrottle(t *testing.T) {
 	e.mu.Unlock()
 	if !e.Ensure("AAPL") {
 		t.Fatal("10 分钟后可以再发起")
+	}
+}
+
+// 插件还是 0.1.1 时每日任务不写完成标记：当天升级到 0.2 后下一轮就同步，不用等明天的窗口。
+func TestUSEarningsOldPluginDoesNotMarkDailyDone(t *testing.T) {
+	now := time.Date(2026, 12, 21, 18, 0, 0, 0, ds.Shanghai)
+	src := &fakeEarnSource{}
+	e, st := newEarnTest(t, &now, src)
+	if err := st.WatchStock(t.Context(), store.SecUS, "AAPL", now); err != nil {
+		t.Fatal(err)
+	}
+	e.RunOnce(t.Context())
+	if done, _ := st.Setting(t.Context(), settingUSEventsDone); done != "" {
+		t.Fatalf("老插件不支持时不写完成标记：%q", done)
+	}
+	src.events = func(symbols []string) (ds.MarketEvents, error) {
+		return ds.MarketEvents{Items: []ds.MarketEvent{{Symbol: "AAPL", Type: "earnings", Date: "2027-01-28"}}}, nil
+	}
+	now = now.Add(time.Minute)
+	if asked := e.RunOnce(t.Context()); !slices.Equal(asked, []string{"AAPL"}) {
+		t.Fatalf("升级后下一轮就同步：%v", asked)
+	}
+	if done, _ := st.Setting(t.Context(), settingUSEventsDone); done != "2026-12-21" {
+		t.Fatalf("同步后写完成标记：%q", done)
 	}
 }

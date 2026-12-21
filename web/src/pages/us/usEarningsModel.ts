@@ -9,8 +9,8 @@ export function earningsBadgeTone(v: USEarnings | null | undefined): 'warn' | 'm
 }
 
 /** 最多再取几次（服务端在后台补取、或插件还在排队取时）。 */
-export const EARNINGS_MAX_POLLS = 4
-/** 再取的间隔（毫秒）：插件对新方法先答缓存，排队的一只约 6–10 秒取到。 */
+export const EARNINGS_MAX_POLLS = 6
+/** 再取的间隔（毫秒）：插件对新方法先答缓存，排队的一只约 6–10 秒取到；宿主第一次重试在 30 秒后，之后每分钟检查一次，6 次覆盖约 90 秒。 */
 export const EARNINGS_POLL_MS = 15_000
 
 /** 是否需要过一会儿再取一次：服务端刚发起补取（ensuring），或插件还在排队（pending）且库里还没有日期。 */

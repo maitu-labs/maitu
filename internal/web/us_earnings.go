@@ -57,6 +57,10 @@ type usEarningsView struct {
 	RiskNote string `json:"riskNote,omitempty"`
 	// Ensuring：从没同步过，已在后台补取，前端稍后再取一次。
 	Ensuring bool `json:"ensuring,omitempty"`
+	// 同步状态（方案 6.3：接口给出上次成功时间、当前是否失败和原因）。时间是 RFC3339 UTC。
+	LastOKAt    string `json:"lastOkAt,omitempty"`
+	FailedSince string `json:"failedSince,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // usEarnings 是 GET /api/us/earnings/{code}。
@@ -93,7 +97,8 @@ func (s *Server) usEarningsFor(ctx context.Context, code string) (usEarningsView
 	if err != nil {
 		return view, err
 	}
-	if !found {
+	// 从没同步过，或最近一次同步已超过 30 小时（不在自选里的个股每日任务不管，打开时顺手刷新）：后台补取一次（同一只 10 分钟最多一次）
+	if !found || usEarningsStale(st.CheckedAt, now) {
 		view.Ensuring = s.us.Earnings().Ensure(code)
 	}
 	return buildUSEarningsView(view, st, rows, now), nil
@@ -101,7 +106,7 @@ func (s *Server) usEarningsFor(ctx context.Context, code string) (usEarningsView
 
 // buildUSEarningsView 按同步状态与库里的财报日写展示文案（纯函数，注入时钟测）。
 func buildUSEarningsView(view usEarningsView, st store.IntlFetchState, rows []store.IntlEvent, now time.Time) usEarningsView {
-	view.Status = st.Status
+	view.Status, view.LastOKAt, view.FailedSince, view.Reason = st.Status, st.LastOKAt, st.FailedSince, st.Reason
 	if st.Status == store.IntlFetchNone {
 		return view // 本来就没有：整块不出现
 	}
@@ -113,21 +118,28 @@ func buildUSEarningsView(view usEarningsView, st store.IntlFetchState, rows []st
 	n := view.Next
 	if st.Status == store.IntlFetchFailed {
 		view.Failed = true
-		view.Badge = "财报日暂时取不到"
-		tip := "财报日暂时取不到"
+		// 可见的一行（方案 0.4 节）：“财报日暂时取不到（12-21 21:05 起失败）· 上次取到：2027-01-28（预估，12-20 取）”；悬停再加来源与原因。
+		head := "财报日暂时取不到"
 		if since := bjStamp(st.FailedSince); since != "" {
-			tip += "（" + since + " 起失败）"
+			head += "（" + since + " 起失败）"
 		}
+		var last, lastTip string
+		switch {
+		case n != nil:
+			last = " · 上次取到：" + n.Date + usLastParen(n, false)
+			lastTip = " · 上次取到：" + n.Date + usLastParen(n, true)
+		case st.LastOKAt != "":
+			last = " · 上次查到时没有未来的财报日"
+			lastTip = last + "（" + bjDay(st.LastOKAt) + " 查）"
+		default:
+			last = " · 之前没有取到过"
+			lastTip = last
+		}
+		view.Badge = head + last
+		view.Tip = head + lastTip
 		if st.Reason != "" {
-			tip += "：" + st.Reason
+			view.Tip += "。原因：" + st.Reason
 		}
-		if n != nil {
-			view.Badge += " · 上次取到 " + n.Date[5:] + usEstimatedParen(n.Estimated)
-			tip += " · 上次取到：" + n.Date + usLastFetchedParen(n)
-		} else {
-			tip += " · 之前没有取到过"
-		}
-		view.Tip = tip
 		if n != nil && n.DaysUntil <= usEarningsRiskDays {
 			view.RiskNote = usEarningsRiskNote(n) + "（财报日暂时取不到，这是上次取到的日期。）"
 		}
@@ -147,7 +159,7 @@ func buildUSEarningsView(view usEarningsView, st store.IntlFetchState, rows []st
 		} else if q := usEstimatedWord(n.Estimated); q != "" {
 			tip += " · " + q
 		}
-		if src := usLastFetchedParen(n); src != "" {
+		if src := usLastParen(n, true); src != "" {
 			tip += " · " + strings.Trim(src, "（）")
 		}
 		view.Tip = tip
@@ -242,20 +254,13 @@ func usEstimatedWord(est *bool) string {
 	return ""
 }
 
-func usEstimatedParen(est *bool) string {
-	if w := usEstimatedWord(est); w != "" {
-		return "（" + w + "）"
-	}
-	return ""
-}
-
-// usLastFetchedParen：“（预估，Yahoo，12-20 取）”。
-func usLastFetchedParen(n *usEarningsDay) string {
+// usLastParen：“（预估，Yahoo，12-20 取）”；withSource 为 false 时不写来源。
+func usLastParen(n *usEarningsDay, withSource bool) string {
 	var parts []string
 	if w := usEstimatedWord(n.Estimated); w != "" {
 		parts = append(parts, w)
 	}
-	if n.Source != "" {
+	if withSource && n.Source != "" {
 		parts = append(parts, usSourceName(n.Source))
 	}
 	if at := bjDay(n.FetchedAt); at != "" {
@@ -304,6 +309,12 @@ func usEarningsRiskNote(n *usEarningsDay) string {
 	return when + "（" + detail + "）。财报日可能跳空越过止损价，止损不保证按止损价成交。"
 }
 
+// usEarningsStale：最近一次同步早于 30 小时前（时间不合法也按过期）。
+func usEarningsStale(checkedAt string, now time.Time) bool {
+	t, err := time.Parse(time.RFC3339, checkedAt)
+	return err != nil || now.Sub(t) > 30*time.Hour
+}
+
 // bjStamp 把 RFC3339 时间写成北京时间“12-21 21:05”；不合法时为空。
 func bjStamp(rfc string) string {
 	t, err := time.Parse(time.RFC3339, rfc)
@@ -326,7 +337,7 @@ func bjDay(rfc string) string {
 // dateLabel 写美东日期；fromDate / toDate 是北京日期。插件没装或没有自选美股时返回空。
 func (s *Server) usCalendarItems(ctx context.Context, fromDate, toDate string) []map[string]any {
 	out := []map[string]any{}
-	if s.us == nil || s.store == nil {
+	if s.us == nil || s.store == nil || !s.usInstalled() { // 插件卸载或停用后不显示库里的旧行（链接进不去美股页）
 		return out
 	}
 	watched, err := s.store.IntlWatched(ctx, store.SecUS)

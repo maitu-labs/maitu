@@ -59,20 +59,29 @@ func TestBuildUSEarningsViewBadgeAndRisk(t *testing.T) {
 func TestBuildUSEarningsViewFailed(t *testing.T) {
 	failed := store.IntlFetchState{Status: store.IntlFetchFailed, Reason: "插件的上游暂时不可用", FailedSince: "2027-01-22T13:05:00Z"}
 	v := buildUSEarningsView(usEarningsView{}, failed, []store.IntlEvent{earnRow("2027-01-28", "amc", earnBool(true))}, earnNow)
-	if !v.Failed || v.Badge != "财报日暂时取不到 · 上次取到 01-28（预估）" {
-		t.Fatalf("badge: %+v", v)
+	if !v.Failed || v.Badge != "财报日暂时取不到（01-22 21:05 起失败） · 上次取到：2027-01-28（预估，01-20 取）" {
+		t.Fatalf("badge: %q", v.Badge)
 	}
-	for _, want := range []string{"01-22 21:05 起失败", "插件的上游暂时不可用", "上次取到：2027-01-28（预估，Yahoo，01-20 取）"} {
+	for _, want := range []string{"01-22 21:05 起失败", "原因：插件的上游暂时不可用", "上次取到：2027-01-28（预估，Yahoo，01-20 取）"} {
 		if !strings.Contains(v.Tip, want) {
 			t.Fatalf("悬停应含 %q：%s", want, v.Tip)
 		}
 	}
-	if !strings.Contains(v.RiskNote, "这是上次取到的日期") {
-		t.Fatalf("risk: %q", v.RiskNote)
+	if !strings.Contains(v.RiskNote, "这是上次取到的日期") || v.FailedSince != failed.FailedSince || v.Reason != failed.Reason {
+		t.Fatalf("risk 与状态字段：%+v", v)
 	}
 	v = buildUSEarningsView(usEarningsView{}, failed, nil, earnNow)
-	if v.Badge != "财报日暂时取不到" || !strings.Contains(v.Tip, "之前没有取到过") || v.RiskNote != "" {
+	if v.Badge != "财报日暂时取不到（01-22 21:05 起失败） · 之前没有取到过" || v.RiskNote != "" {
 		t.Fatalf("从没取到过：%+v", v)
+	}
+	failed.LastOKAt = "2027-01-15T10:00:00Z"
+	v = buildUSEarningsView(usEarningsView{}, failed, nil, earnNow)
+	if !strings.HasSuffix(v.Badge, "上次查到时没有未来的财报日") || !strings.Contains(v.Tip, "01-15 查") || v.LastOKAt != failed.LastOKAt {
+		t.Fatalf("查到过但没有未来日期：%+v", v)
+	}
+	if !usEarningsStale("", earnNow) || !usEarningsStale(earnNow.Add(-31*time.Hour).UTC().Format(time.RFC3339), earnNow) ||
+		usEarningsStale(earnNow.Add(-2*time.Hour).UTC().Format(time.RFC3339), earnNow) {
+		t.Fatal("超过 30 小时算过期")
 	}
 }
 
@@ -174,5 +183,14 @@ func TestUSEarningsAPIAndCalendar(t *testing.T) {
 	w = do(h, http.MethodGet, "/api/us/earnings/MSFT", "", cookies, "")
 	if body := usDecode(t, w.Body.String()); body["ensuring"] != true || body["badge"] != nil {
 		t.Fatalf("从没同步过：%s", w.Body)
+	}
+
+	// 插件卸载后：事件日历不再显示库里的美股旧行，财报日接口也什么都不给
+	ds.UnregisterMarket(f.Name())
+	if w := do(h, http.MethodGet, "/api/calendar/events", "", cookies, ""); strings.Contains(w.Body.String(), `"AAPL"`) {
+		t.Fatalf("插件卸载后日历不应有美股：%s", w.Body)
+	}
+	if body := usDecode(t, do(h, http.MethodGet, "/api/us/earnings/AAPL", "", cookies, "").Body.String()); body["badge"] != nil {
+		t.Fatalf("插件卸载后不给标签：%v", body)
 	}
 }
