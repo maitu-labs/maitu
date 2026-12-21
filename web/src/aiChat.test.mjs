@@ -48,6 +48,10 @@ test('研究笔记归属、导出 Markdown 与工具轨迹规范化', () => {
   assert.equal(noteTarget({ code: '510300', kind: 'fund' }), 'fund:510300')
   assert.equal(noteTarget({ portfolioId: 2 }), 'portfolio:2')
   assert.equal(noteTarget({ symbol: 'BTCUSDT' }), 'general')
+  // v8-G2：加密页的副驾记笔记，归到和加密页“笔记”标签同一个 crypto:<交易对>（不带交易所、不分现货永续）
+  assert.equal(noteTarget({ page: 'crypto', symbol: 'BTCUSDT', venue: 'okx', market: 'perp', period: '4h' }), 'crypto:BTCUSDT')
+  assert.equal(noteTarget({ page: 'crypto' }), 'general', '还没选交易对时不绑定')
+  assert.equal(noteTarget(aiPageContext('#/markets/crypto?symbol=ethusdt')), 'crypto:ETHUSDT', '从加密页地址解析出的上下文')
   const md = conversationMarkdown('茅台', [
     { role: 'user', content: '估值？' },
     { role: 'assistant', content: '偏低', tools: [{ tool: 'get_stock_profile', ok: true }, { tool: 'x_unknown', ok: false }] },
