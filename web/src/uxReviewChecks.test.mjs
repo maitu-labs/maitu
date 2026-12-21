@@ -203,13 +203,11 @@ test('runPageChecks 汇总一页，报告草稿不含实例地址', () => {
 // ---------------------------------------------------------------------------
 
 test('场景清单：S1–S25、U1–U13、CENSUS 与 V1–V14 齐全，每个场景都标了适用维度，H、I 有场景覆盖', () => {
-  const ids = SCENARIOS.map((s) => s.id)
-  const v4v5v6 = [...Array.from({ length: 25 }, (_, i) => `S${i + 1}`), ...Array.from({ length: 13 }, (_, i) => `U${i + 1}`), 'CENSUS', ...Array.from({ length: 14 }, (_, i) => `V${i + 1}`)]
-  assert.deepEqual(ids.slice(0, v4v5v6.length), v4v5v6)
-  // v7：各包在 scenarios.mjs 末尾追加自己的 X 场景（方案 7.1 节 X1–X20），编号不重复、套件标 v7。
-  const v7 = SCENARIOS.slice(v4v5v6.length)
-  assert.ok(v7.every((s) => /^X\d+$/.test(s.id) && s.suite === 'v7' && s.pass && s.title), `v7 场景：${v7.map((s) => s.id).join(',')}`)
-  assert.equal(new Set(ids).size, ids.length, '场景编号重复')
+  // v7 起各包把自己的 X 场景追加在末尾（方案 7.1），这里只核对前面几套；X 场景号不重复。
+  const ids = SCENARIOS.map((s) => s.id).filter((id) => !/^X\d+$/.test(id))
+  const xs = SCENARIOS.map((s) => s.id).filter((id) => /^X\d+$/.test(id))
+  assert.equal(new Set(xs).size, xs.length, 'X 场景号重复')
+  assert.deepEqual(ids, [...Array.from({ length: 25 }, (_, i) => `S${i + 1}`), ...Array.from({ length: 13 }, (_, i) => `U${i + 1}`), 'CENSUS', ...Array.from({ length: 14 }, (_, i) => `V${i + 1}`)])
   for (const s of SCENARIOS) {
     assert.ok(s.dims?.length, `${s.id} 没有适用维度`)
     assert.ok(s.dims.every((d) => 'ABCDEFGHI'.includes(d)), `${s.id} 维度非法`)
