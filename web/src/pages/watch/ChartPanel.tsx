@@ -332,7 +332,7 @@ export function ChartPanel(props: {
             <button key={p.id} type="button" role="tab" aria-selected={p.id === period} className={p.id === period ? 'on' : ''} onClick={() => props.onPeriod(p.id)}>{p.label}</button>
           ))}
         </div>
-        {period !== 'ts' && period !== '5d' && data?.kind !== 'ofund' && <TechnicalControls settings={technical} onChange={setTechnical} relative={period === '1d'} />}
+        {period !== 'ts' && period !== '5d' && data?.kind !== 'ofund' && <TechnicalControls settings={technical} onChange={setTechnical} relative={period === '1d' && !(data?.kind === 'index' && data?.code === '000300')} />}
         {showAdjust && (
           <select aria-label="复权方式" value={props.mode} onChange={(e) => props.onMode(e.target.value as AdjustMode)}>
             {(data.kind === 'ofund' ? [['qfq', '累计净值'], ['none', '单位净值']] : [['qfq', '前复权'], ['hfq', '后复权'], ['none', '不复权']]).map(([id, label]) => (

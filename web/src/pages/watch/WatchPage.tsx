@@ -36,7 +36,7 @@ import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab
 import { usCodeFromHash } from './usTarget'
 import { USSecurityPage } from './USSecurityPage'
 import { WatchList, type WatchGroup } from './WatchList'
-import { closeTab, initialPeriod, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
+import { closeTab, initialPeriod, lastValued, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
 import { activeBottom, catFromQuery, firstToOpen, myDayFlags, parseBottomKey, parseWatchCat, type BottomKey, type WatchCat } from './watchTerminalModel'
 
 const CORE_ETFS: SecRef[] = [
@@ -437,6 +437,8 @@ function CNWatchPage() {
   const extra = useMemo<HeaderExtra>(() => {
     if (!data || !data.dates.length) return {}
     const n = data.dates.length
+    // 估值扩展数据常比日线晚同步：整段回看最后一个有效值（与下方估值页同一个值），报价头悬停注明截至哪天
+    const pe = lastValued(data.dates, data.peTtm)
     const last = (xs?: (number | null)[]) => { if (!xs) return null; for (let i = xs.length - 1; i >= Math.max(0, xs.length - 10); i--) if (xs[i] != null) return xs[i]; return null }
     const today = snap?.date ?? ''
     const vols = data.volume ? (data.dates[n - 1] === today ? data.volume.slice(0, -1) : data.volume) : []
@@ -444,7 +446,7 @@ function CNWatchPage() {
     return {
       lastClose: { date: data.dates[n - 1], close: data.close[n - 1], prev: n > 1 ? data.close[n - 2] : 0 },
       hi52: window.length ? Math.max(...window) : null, lo52: window.length ? Math.min(...window) : null,
-      pastVols: vols.slice(-5), peTtm: last(data.peTtm), totalMv: last(data.totalMv), floatMv: last(data.floatMv),
+      pastVols: vols.slice(-5), peTtm: pe.value, peDate: pe.date, lastDate: data.dates[n - 1], totalMv: last(data.totalMv), floatMv: last(data.floatMv),
     }
   }, [data, snap?.date])
 
