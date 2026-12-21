@@ -1826,3 +1826,195 @@ export function resolveScenarioIds(spec) {
   }
   return out
 }
+
+// v7-W2（方案 7.1 X13、X14 美股与加密部分、X16 最后一处、X19；7.2 第 1、4 条）：⌘K 带价、美股与加密键盘、加密页时间与入口、Polymarket 未开始场次。
+// 只读：⌘K 里不点“加入自选”；“模拟下单”只看去向，不提交。场景号带 -W2 的是和别的包共用的场景里 W2 那一部分。
+// 只在文件末尾追加（方案 8.2）：检查函数用顶层 await 取，不改文件头的 import。
+const { evaluateLivePrices, evaluateNameFirst } = await import('./checks.mjs')
+const W2_PALETTE = 'dialog[aria-label="投研命令面板"]'
+
+/** 打开 ⌘K 输入 query，等证券结果和现价（最多 6 秒）；返回对话框定位器，打不开返回 null。调用方负责按 Escape。 */
+async function w2Palette(h, query) {
+  await h.page.keyboard.press('Control+k')
+  let input = await h.find(PALETTE_INPUT, { timeout: 4000 })
+  if (!input) { await h.page.keyboard.press('Control+k'); input = await h.find(PALETTE_INPUT, { timeout: 4000 }) }
+  if (!input) return null
+  await input.fill(query)
+  const dialog = h.page.locator(W2_PALETTE).first()
+  await dialog.evaluate((root) => new Promise((done) => {
+    const t0 = Date.now()
+    const tick = () => (root.querySelector('[role=option][data-sec] [data-live-price]') || Date.now() - t0 > 6000 ? done() : setTimeout(tick, 150))
+    tick()
+  })).catch(() => {})
+  return dialog
+}
+
+/** ⌘K 里的证券行：{ sec, code, text, price }。 */
+async function w2PaletteRows(dialog) {
+  return dialog.evaluate((root) => Array.from(root.querySelectorAll('[role=option][data-sec]')).map((el) => {
+    const sec = el.getAttribute('data-sec') || ''
+    const priceEl = el.querySelector('[data-live-price]')
+    return { sec, code: sec.split(':').slice(1).join(':'), text: (el.textContent || '').replace(/\s+/g, ' ').trim(), price: priceEl ? Number(priceEl.getAttribute('data-live-price')) : null }
+  })).catch(() => [])
+}
+
+/** 焦点移出输入框（键盘场景要在“没有输入框焦点”时按键）。 */
+const w2Blur = (h) => h.page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur() })
+
+export const V7_W2_SCENARIOS = [
+  {
+    id: 'X13', suite: 'v7',
+    dims: ['A', 'B', 'D', 'G'],
+    title: '在任意页面用 ⌘K 看一眼价',
+    phase: 'any',
+    pass: '输入 gzmt 第一条是“贵州茅台 600519”，名称在前，右侧现价和涨跌与看盘接口一致（差 ≤0.5%）；ETF 代码同样带价；动作里有“模拟下单：贵州茅台 600519”，去向是持仓页且预填；休市时显示收盘价，不是空白也不是 0',
+    async run(h) {
+      await h.goto('#/today')
+      const dialog = await w2Palette(h, 'gzmt')
+      if (!dialog) { h.record('fail', '⌘K 能打开', '没有找到命令面板输入框'); return }
+      await h.shot('palette-gzmt')
+      const rows = await w2PaletteRows(dialog)
+      const first = rows[0]
+      h.record(first && /^贵州茅台\s*600519/.test(first.text) ? 'pass' : 'fail', '第一条是“贵州茅台 600519”，名称在前', first ? `「${first.text}」` : '没有证券行')
+      const nameFirst = evaluateNameFirst(rows.map((r) => ({ code: r.code, text: r.text, where: '⌘K' })))
+      h.record(nameFirst.length ? 'fail' : 'pass', '⌘K 证券行一律名称在前（7.2 第 4 条）', nameFirst.length ? nameFirst.map((x) => `「${x.text}」`).join('、') : `${rows.length} 行`)
+      const quote = await h.apiJSON('/api/securities/stock/600519/quote')
+      if (!first?.price) h.record('fail', '贵州茅台带现价', '证券行没有 data-live-price（取不到价时不显示，休市时也应显示收盘价）')
+      else {
+        const prices = evaluateLivePrices([{ sec: 'a:600519', price: first.price, where: '⌘K' }, ...(quote?.price > 0 ? [{ sec: 'a:600519', price: quote.price, where: '报价接口' }] : [])])
+        h.record(prices.length ? 'fail' : 'pass', '现价和看盘一致（差 ≤0.5%，7.2 第 1 条）', `⌘K ${first.price}${quote?.price ? ` · 接口 ${quote.price}` : ' · 接口没取到'}`)
+      }
+      const options = (await dialog.locator('[role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
+      const order = options.find((t) => /^模拟下单：贵州茅台 600519/.test(t))
+      h.record(order ? 'pass' : 'fail', '动作里有“模拟下单：贵州茅台 600519”', order ? `「${order}」` : `动作：${options.filter((t) => /：/.test(t)).slice(0, 6).join(' / ') || '无'}`)
+      if (order) {
+        await h.click(dialog.locator('[role=option]', { hasText: '模拟下单：贵州茅台 600519' }).first(), '点“模拟下单：贵州茅台 600519”')
+        const hash = await h.page.evaluate(() => location.hash)
+        h.record(/^#\/portfolio\?/.test(hash) && /code=600519/.test(hash) ? 'pass' : 'fail', '进持仓页且预填代码（不在面板里下单）', hash)
+        await h.shot('sim-order-prefill')
+      } else await h.page.keyboard.press('Escape')
+      const etf = await w2Palette(h, '510300')
+      if (etf) {
+        const row = (await w2PaletteRows(etf)).find((r) => r.code === '510300')
+        h.record(row?.price ? 'pass' : 'fail', 'ETF 代码同样带价', row ? `「${row.text}」` : '没有 510300 这一行')
+        await h.shot('palette-etf')
+        await h.page.keyboard.press('Escape')
+      }
+    },
+  },
+  {
+    id: 'X14-W2', suite: 'v7',
+    dims: ['D', 'H'],
+    title: '不用鼠标切股票和周期（美股、加密部分）',
+    phase: 'any',
+    pass: '美股页：↑↓ 与 PageUp / PageDown 切左栏、F5 在分钟图与日 K 之间切、[ ] 在周期间前后切；加密页 [ ] 切周期；输入框有焦点时不触发；帮助里列出这些键',
+    async run(h) {
+      const us = await h.apiJSON('/api/us/status')
+      const usTab = '[data-ux-block="us-watch"] [role=tablist][aria-label="图表周期"] [aria-selected="true"]'
+      if (!us?.installed) h.record('not-observed', '美股页键盘', '美股插件没装')
+      else {
+        await h.goto('#/us?code=AAPL')
+        await h.find([usTab], { timeout: 8000 })
+        const tab = async () => (await h.page.locator(usTab).first().innerText().catch(() => '')).trim()
+        const hash = () => h.page.evaluate(() => location.hash)
+        await w2Blur(h)
+        const p0 = await tab()
+        await h.press('F5', '美股 F5')
+        const p1 = await tab()
+        await h.press('F5', '美股 F5 再按一次')
+        const p2 = await tab()
+        h.record(p1 !== p0 && (p0 === '日 K' || p1 === '日 K') && p2 === p0 ? 'pass' : 'fail', 'F5 在分钟图与日 K 之间切换', `${p0} → ${p1} → ${p2}`)
+        await h.press(']', '美股 ]')
+        const p3 = await tab()
+        await h.press('[', '美股 [')
+        const p4 = await tab()
+        h.record(p3 !== p2 || p4 !== p3 ? 'pass' : 'fail', '[ ] 在周期间前后切', `${p2} →] ${p3} →[ ${p4}`)
+        const h0 = await hash()
+        await h.press('ArrowDown', '美股 ↓')
+        const h1 = await hash()
+        await h.press('PageDown', '美股 PageDown')
+        const h2 = await hash()
+        await h.press('PageUp', '美股 PageUp')
+        const h3 = await hash()
+        h.record(h1 !== h0 && h2 !== h1 && h3 === h1 ? 'pass' : 'fail', '↓、PageDown 切到下一只，PageUp 回上一只', `${h0} → ${h1} → ${h2} → ${h3}`)
+        const search = await h.find(['input[aria-label^="搜索美股"]', 'input[placeholder*="美股代码"]'], { timeout: 2000 })
+        if (search) {
+          await search.focus()
+          const before = await hash()
+          await h.page.keyboard.press('ArrowDown')
+          await h.page.keyboard.press(']')
+          await h.page.waitForTimeout(400)
+          h.record((await hash()) === before ? 'pass' : 'fail', '搜索框有焦点时 ↓、] 不触发', `${before} → ${await hash()}`)
+          await search.fill('')
+          await w2Blur(h)
+        }
+        await h.shot('us-keys')
+      }
+      const crypto = await h.apiJSON('/api/crypto')
+      if (!crypto?.configured) { h.record('not-observed', '加密页 [ ]', '加密行情没开启'); return }
+      await h.goto('#/markets/crypto')
+      const ivSel = '[data-ux-block="crypto-toolbar"] [aria-label="周期"] button.on'
+      await h.find([ivSel], { timeout: 8000 })
+      const iv = async () => (await h.page.locator(ivSel).first().innerText().catch(() => '')).trim()
+      await w2Blur(h)
+      const c0 = await iv()
+      await h.press('[', '加密 [')
+      const c1 = await iv()
+      await h.press(']', '加密 ]')
+      const c2 = await iv()
+      h.record(c1 !== c0 || c2 !== c1 ? 'pass' : 'fail', '加密页 [ ] 切周期', `${c0} →[ ${c1} →] ${c2}`)
+      const tools = await h.page.locator('[data-ux-block="crypto-toolbar"] [aria-label="周期"] button').allInnerTexts().catch(() => [])
+      h.record(tools.some((t) => /4\s*小时/.test(t)) ? 'pass' : 'fail', '工具栏有“4 小时”', tools.join(' / '))
+    },
+  },
+  {
+    id: 'X19', suite: 'v7',
+    dims: ['B', 'D', 'E', 'G'],
+    title: '加密页的时间和入口',
+    phase: 'any',
+    pass: '推流开着时头部时间和现在相差不超过 1 分钟；“开启永续”全页只出现一处；“设告警”在报价头上、不在“…”菜单里；Polymarket“即将开始”里 $0 的行不超过 1 行可见；多周期共振点一行主图切到该周期（X16 最后一处）',
+    async run(h) {
+      const crypto = await h.apiJSON('/api/crypto')
+      if (!crypto?.configured) h.record('not-observed', '加密页', '加密行情没开启')
+      else {
+        await h.goto('#/markets/crypto')
+        await h.find(['[data-ux-block="crypto-quote"] .crypto-meta'], { timeout: 10000 })
+        await h.page.waitForTimeout(3000)
+        const meta = (await h.page.locator('[data-ux-block="crypto-quote"] .crypto-meta').first().innerText().catch(() => '')).trim()
+        const m = meta.match(/最新 (\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/)
+        if (!m) h.record(/K 线至/.test(meta) ? 'not-observed' : 'fail', '头部时间取实时价的时间', `「${meta}」${/K 线至/.test(meta) ? '（还没收到实时价）' : ''}`)
+        else {
+          const bj = new Date(Date.now() + 8 * 3600_000)
+          const shown = Date.UTC(bj.getUTCFullYear(), Number(m[1]) - 1, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]))
+          const lag = Math.abs(bj.getTime() - shown) / 1000
+          h.record(lag <= 60 ? 'pass' : 'fail', '推流开着时头部时间和现在相差 ≤1 分钟', `「${meta}」，差 ${Math.round(lag)} 秒`)
+        }
+        const perp = await h.page.locator('main button, [data-ux-block="crypto"] button').filter({ hasText: /开启永续|加到永续/ }).count().catch(() => 0)
+        h.record(perp <= 1 ? 'pass' : 'fail', '“开启永续”全页只出现一处', `${perp} 处`)
+        const headAlert = await h.page.locator('[data-ux-block="crypto-quote"] button', { hasText: '设告警' }).count().catch(() => 0)
+        const moreAlert = await h.page.locator('[data-ux-block="crypto-more"] button', { hasText: '设告警' }).count().catch(() => 0)
+        h.record(headAlert === 1 && moreAlert === 0 ? 'pass' : 'fail', '“设告警”在报价头上，不在“…”里', `报价头 ${headAlert} 个，“…”里 ${moreAlert} 个`)
+        await h.shotThemes('crypto-head')
+        const row = h.page.locator('[data-ux-block="crypto-resonance"] button.crypto-reso-row[aria-pressed="false"]').first()
+        if (await row.count().catch(() => 0)) {
+          const want = (await row.locator('.crypto-reso-iv').innerText().catch(() => '')).trim()
+          await h.click(row, `点多周期共振的“${want}”`)
+          const now = (await h.page.locator('[data-ux-block="crypto-toolbar"] [aria-label="周期"] button.on').first().innerText().catch(() => '')).trim()
+          h.record(now === want ? 'pass' : 'fail', '多周期共振点一行，主图切到该周期（X16）', `点「${want}」，工具栏「${now}」`)
+          await h.shot('crypto-resonance-pick')
+        } else h.record('not-observed', '多周期共振点一行切周期（X16）', '共振还没有可点的行（本地 K 线还在回填）')
+      }
+      const pm = await h.apiJSON('/api/pm')
+      if (pm && pm.configured === false) { h.record('not-observed', 'Polymarket 即将开始', 'Polymarket 没启用'); return }
+      await h.goto('#/markets/predict')
+      const events = await h.find(['[data-ux-block="predict-events"]'], { timeout: 10000 })
+      if (!events) { h.record('not-observed', 'Polymarket 即将开始', '没有“进行中 / 即将开始”面板'); return }
+      await h.page.waitForTimeout(1500)
+      const zero = await h.page.evaluate(() => Array.from(document.querySelectorAll('[data-ux-block="predict-events"] tr[data-ux-block="predict-event"]'))
+        .filter((tr) => tr.getBoundingClientRect().height > 0 && /^\$0(\.0+)?\b/.test((tr.lastElementChild?.textContent || '').trim())).length)
+      h.record(zero <= 1 ? 'pass' : 'fail', 'Polymarket“即将开始”里 $0 的行不超过 1 行可见', `${zero} 行`)
+      await h.shotThemes('predict-upcoming', { locator: events })
+    },
+  },
+]
+SCENARIOS.push(...V7_W2_SCENARIOS)

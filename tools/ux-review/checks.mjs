@@ -1040,3 +1040,43 @@ function truncate(text, max) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim()
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
+
+// v7-W2（方案 7.2 第 1、4 条）：价格一致、名称在前。各包新加的现价元素带 data-live-price（原始数值），证券行带 data-sec。
+
+/**
+ * 价格一致：items 是 [{ sec, price, where }]（sec 取所在证券行的 data-sec，price 取 data-live-price）。
+ * 同一只证券的价格两两相差不超过 tolerance（默认 0.5%），超差的每只证券返回一条 { sec, min, max, diff, where }。
+ */
+export function evaluateLivePrices(items, tolerance = 0.005) {
+  const bySec = new Map()
+  for (const it of items ?? []) {
+    const price = Number(it?.price)
+    if (!it?.sec || !Number.isFinite(price) || price <= 0) continue
+    if (!bySec.has(it.sec)) bySec.set(it.sec, [])
+    bySec.get(it.sec).push({ price, where: String(it.where ?? '') })
+  }
+  const out = []
+  for (const [sec, list] of bySec) {
+    if (list.length < 2) continue
+    const min = Math.min(...list.map((x) => x.price))
+    const max = Math.max(...list.map((x) => x.price))
+    const diff = max / min - 1
+    if (diff > tolerance) out.push({ sec, min, max, diff, where: [...new Set(list.map((x) => x.where))].join('、') })
+  }
+  return out
+}
+
+/**
+ * 名称在前：rows 是 [{ code, text, where }]（证券行的代码与整行文字）。文字以代码开头（“600519 贵州茅台”）的记一条；
+ * 只有代码、没有名称的行不在这里判（那是“名称同步中”的口径）。
+ */
+export function evaluateNameFirst(rows) {
+  const out = []
+  for (const r of rows ?? []) {
+    const code = String(r?.code ?? '').trim()
+    const text = String(r?.text ?? '').replace(/\s+/g, ' ').trim()
+    if (!code || !text || text === code) continue
+    if (text.startsWith(code)) out.push({ code, text: truncate(text, 40), where: String(r.where ?? '') })
+  }
+  return out
+}
