@@ -698,11 +698,23 @@ func (s *Server) createStrategy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// v7-W5：规则是模型产出的（草稿接口记过指纹），不管请求里写的来源是什么，一律记为 AI。
+	origin := req.Origin
+	if source != registry.SourceAI {
+		if model, ok := s.aiDraftSpecModel(r.Context(), specFingerprintFor(req.Kind, req.Spec)); ok {
+			source = registry.SourceAI
+			forced := registry.Origin{Type: "ai", Model: model}
+			if origin != nil {
+				forced.Text = origin.Text
+			}
+			origin = &forced
+		}
+	}
 	description := ""
 	if req.Description != nil {
 		description = strings.TrimSpace(*req.Description)
 	}
-	key, err := s.createStrategyOf(r.Context(), req.Kind, name, description, req.Spec, req.Origin, source)
+	key, err := s.createStrategyOf(r.Context(), req.Kind, name, description, req.Spec, origin, source)
 	if err != nil {
 		s.writeStrategyWriteErr(w, err)
 		return
@@ -740,6 +752,13 @@ func (s *Server) updateStrategy(w http.ResponseWriter, r *http.Request) {
 	}
 	hasSpec := len(req.Spec) > 0 && string(req.Spec) != "null"
 	ctx, now := r.Context(), s.now()
+	// v7-W5：“我的”策略的新一版不能是模型原样产出的规则（改来源会牵动已有的模拟盘绑定，所以拒绝，让用户另存为 AI 策略）。
+	if hasSpec && it.env.Source != registry.SourceAI {
+		if _, ok := s.aiDraftSpecModel(ctx, specFingerprintFor(it.env.Kind, req.Spec)); ok {
+			writeErr(w, http.StatusConflict, errAIDraftSpecUpdate)
+			return
+		}
+	}
 	switch {
 	case it.custom != nil:
 		item := *it.custom

@@ -114,6 +114,7 @@ func (s *Server) strategyDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := s.buildStrategyDraft(r.Context(), strings.TrimSpace(req.Text), base, mode)
+	s.recordAIDraftSpec(r.Context(), res) // v7-W5：模型产出的规则记指纹，保存时据此强制记为 AI 来源
 	writeJSON(w, http.StatusOK, res)
 }
 
