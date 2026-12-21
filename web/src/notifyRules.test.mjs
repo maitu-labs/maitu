@@ -206,13 +206,15 @@ test('home page shows a compact top-right notice instead of only the bell', asyn
   assert.equal(noticePlacement(true, 'cloud', 1440), 'bell')
   assert.equal(noticePlacement(false, 'watch', 390), 'float')
   // v5 W2（方案 5.2）：外壳不再按 noticePlacement 摆放，所有页面统一是顶栏正下方的 34px 单行条。
-  // v7 N1（主人 2026-12-21）：这一行改为悬浮层（fixed，不占文档流），出现、消失时页面元素不移动；水平居中，避开右上角的轻提示。
+  // v7 N1（主人 2026-12-21）：这一行改为悬浮层（fixed，不占文档流），出现、消失时页面元素不移动；位置是视口底部居中（Fable 评审：顶栏下方压标签栏和修复提示，右上、右下盖涨跌家数、逐笔、快捷下单）。
   const { readFileSync } = await import('node:fs')
   const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
   assert.match(center, /className="notify-bar-row"[^>]*data-notify-placement="float"/)
   assert.doesNotMatch(center, /notify-stack/, 'no floating card stack any more')
   const css = readFileSync(new URL('./ui/shell.css', import.meta.url), 'utf8')
-  assert.match(css, /\.notify-bar-row \{[^}]*position: fixed;[^}]*top: 52px;[^}]*justify-content: center;[^}]*pointer-events: none;/)
+  assert.match(css, /\.notify-bar-row \{[^}]*position: fixed;[^}]*bottom: 16px;[^}]*justify-content: center;[^}]*pointer-events: none;/)
+  assert.doesNotMatch(css, /\.notify-bar-row \{[^}]*\btop:/, 'not under the top bar any more')
+  assert.match(css, /@keyframes notify-bar-in \{ from \{ opacity: 0; transform: translateY\(6px\)/, 'slides up from below')
   assert.doesNotMatch(css, /\.notify-bar-row \{[^}]*position: sticky;/, 'must not take space in the document flow')
   assert.match(css, /\.notify-bar \{[^}]*height: 34px;/)
   assert.match(css, /animation: notify-bar-timer 3s linear forwards;/)
@@ -255,4 +257,19 @@ test('a merged notice with a single item shows that item, never “另有 1 条�
   assert.match(center, /if \(sysMerged\.current\.count > 1\)/, '系统通知：合并里只有这 1 条时按单条弹')
   const bell = readFileSync(new URL('./ui/NewsBell.tsx', import.meta.url), 'utf8')
   assert.match(bell, /const lone = record\.item \? undefined : loneItem\(record\.merged\)/)
+})
+
+// v7 N1（Fable 评审建议 3）：一波快讯时，已有 2 条在排队，新到的一般级不再排队，直接收进消息中心；重要、紧急照常排队。
+test('skipQueue: general items skip the queue once two are waiting; important and urgent always queue', async () => {
+  const { skipQueue, QUEUE_GENERAL_LIMIT } = await import('./notifyRules.ts')
+  assert.equal(QUEUE_GENERAL_LIMIT, 2)
+  assert.equal(skipQueue(0, 1), false)
+  assert.equal(skipQueue(1, 1), false)
+  assert.equal(skipQueue(2, 1), true)
+  assert.equal(skipQueue(5, 1), true)
+  assert.equal(skipQueue(5, 2), false)
+  assert.equal(skipQueue(5, 3), false)
+  const { readFileSync } = await import('node:fs')
+  const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(center, /if \(skipQueue\(Math\.max\(0, visible - 1\), toast\.item\.importance\)\) return/)
 })

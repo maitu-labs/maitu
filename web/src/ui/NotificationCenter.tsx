@@ -6,24 +6,25 @@ import { api } from '../api'
 import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
 import { useNewsPrefs } from '../hooks/useNewsPrefs'
+import { useToast } from './Feedback'
 import {
-  anyTabVisible, claimNotice, currentSystemNotifyState, hasWebLocks, mergedNoticeContent, shouldSystemNotify, showSystemNotice, startLeaderElection,
+  SHOW_FAILED_HELP, anyTabVisible, claimNotice, currentSystemNotifyState, hasWebLocks, mergedNoticeContent, shouldSystemNotify, showSystemNotice, startLeaderElection,
   systemNoticeContent, systemNoticeTarget, trackVisibleLock, type NoticeClaims,
 } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
 import {
   foldAfterOpen, planRestore, revealOnPush, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
-  loneItem, pickExpanded, planNotify, rememberSeen, sourceCount, toastSticky,
+  loneItem, pickExpanded, planNotify, rememberSeen, skipQueue, sourceCount, toastSticky,
 } from '../notifyRules'
 import { NOTIFY_BAR_MS } from '../topBarModel'
 import './notify.css'
 import './shell.css'
 
 /**
- * V11 分级通知 → v5 W2（方案 5.2）：紧急资讯统一从顶栏正下方滑出，34px 高的单行条，3 秒后收进消息中心（铃铛红点）。
- * v7 N1（主人 2026-12-21）：这一行改为悬浮层（固定定位，不占文档流），出现、消失时页面任何元素都不移动；
- * 水平居中在页头中段（页头左边是标题、右边是操作按钮，右上角另有设置撤销等轻提示），可随时关掉，悬停时不收起。
+ * V11 分级通知 → v5 W2（方案 5.2）：资讯通知是 34px 高的单行条，3 秒后收进消息中心（铃铛红点）。
+ * v7 N1（主人 2026-12-21）：这一行是悬浮层（固定定位，不占文档流），出现、消失时页面任何元素都不移动；
+ * 位置在视口底部居中（Fable 评审：顶栏下方会压住看盘标签栏和今日页修复提示，右上、右下会盖涨跌家数、逐笔和快捷下单），可随时关掉，悬停时不收起。
  * - 同一时间只展开一条；悬停或聚焦时暂停计时，标签页在后台时不计时；
  * - 同一事件只弹一次，后续来源只更新“N 个来源”；同分类 60 秒 1 条、全局每分钟上限，超出合并成“另有 N 条”；
  * - 免打扰时段不弹；页面在后台时不弹，回到前台后汇总成一条；用户正在输入时只有紧急的收进消息中心，其余不弹；
@@ -84,7 +85,8 @@ export function NotificationCenter() {
   const remember = useCallback((key: string) => { writeStorageJSON(SEEN_KEY, rememberSeen(readSeen(), key)) }, [])
 
   // ---- v7 N1：浏览器系统通知 ----
-  const [prefs] = useNewsPrefs()
+  const [prefs, setPrefs] = useNewsPrefs()
+  const feedback = useToast()
   const prefsRef = useRef(prefs)
   useEffect(() => { prefsRef.current = prefs }, [prefs])
   const leader = useRef(false)
@@ -113,15 +115,22 @@ export function NotificationCenter() {
       writeStorageJSON(CLAIM_KEY, claim.claims)
       if (!claim.ok) return
     }
+    // 安卓 Chrome 等：权限是 granted，但网页不能直接 new Notification（只能经 Service Worker）。第一次弹失败就关掉开关并说明，
+    // 不让开关显示打开、实际永远不弹（Fable 评审建议 4）。
+    const shown = (ok: boolean) => {
+      if (ok) return
+      setPrefs({ systemNotify: false })
+      feedback.warn(SHOW_FAILED_HELP, { durationMs: 12_000 })
+    }
     if (decision.action === 'merge') {
       sysMerged.current = { count: (now - sysMerged.current.at > 60_000 ? 0 : sysMerged.current.count) + 1, at: now }
       // 合并里只有这 1 条时按单条弹（不写“另有 1 条”）；之后再合并的才弹汇总（同一个 tag，替换前一条）。
       if (sysMerged.current.count > 1) {
-        showSystemNotice(mergedNoticeContent(sysMerged.current.count), () => { location.hash = '#/news?category=all&unread=1' })
+        shown(showSystemNotice(mergedNoticeContent(sysMerged.current.count), () => { location.hash = '#/news?category=all&unread=1' }))
         return
       }
     }
-    showSystemNotice(systemNoticeContent(item, sourceLabel(item.source)), () => {
+    shown(showSystemNotice(systemNoticeContent(item, sourceLabel(item.source)), () => {
       // 点了系统通知就算看过：回到前台时不再在站内汇总里重复弹这一条。
       const key = clusterKey(item)
       away.current = away.current.filter(entry => clusterKey(entry) !== key)
@@ -130,10 +139,18 @@ export function NotificationCenter() {
       void markRead([item.id]).catch(() => { /* 标记失败不阻断跳转 */ })
       const target = systemNoticeTarget(item.id)
       if (location.hash !== target) location.hash = target
-    })
-  }, [markRead, remember])
+    }))
+  }, [feedback, markRead, remember, setPrefs])
+
+  const toastsRef = useRef<Toast[]>([])
+  useEffect(() => { toastsRef.current = toasts }, [toasts])
 
   const pushToast = useCallback((toast: Toast) => {
+    // 一波快讯：已有 2 条在排队（不算正在展开的那条）时，一般级的单条直接收进消息中心，不再排队（skipQueue）。
+    if (toast.kind === 'item' && toast.item) {
+      const visible = toastsRef.current.filter(entry => !hiddenRef.current.has(entry.key) && entry.key !== toast.key).length
+      if (skipQueue(Math.max(0, visible - 1), toast.item.importance)) return
+    }
     // 用户正在输入（记笔记、搜索、设置）时不展开，免得打断正在写的内容：紧急的直接收进消息中心，
     // 其余的不弹（仍是未读，在消息中心和资讯页里）。
     const nextHidden = revealOnPush(hiddenRef.current, toast, isEditing())
@@ -241,8 +258,6 @@ export function NotificationCenter() {
     return () => controller.abort()
   }, [addHistory, deliver, notifyReady, remember])
 
-  const toastsRef = useRef<Toast[]>([])
-  useEffect(() => { toastsRef.current = toasts }, [toasts])
   const dismiss = useCallback((key: string) => {
     if (key === 'merged') merged.current = { items: [], at: 0 }
     else if (key === 'away') {
@@ -306,7 +321,7 @@ export function NotificationCenter() {
   }, [foldedAck, remember])
 
   if (!current) return null
-  // v7 N1：顶栏正下方居中的一行悬浮条（position: fixed，不占文档流）：出现、消失时页面任何元素都不移动；
+  // v7 N1：视口底部居中的一行悬浮条（position: fixed，不占文档流）：出现、消失时页面任何元素都不移动；
   // 页面往下滚时也看得到。3 秒后收进消息中心，悬停时暂停计时，右侧 × 随时关掉。
   return (
     <div className="notify-bar-row" aria-label="资讯通知" aria-live="polite" role="region" data-notify-placement="float">

@@ -97,3 +97,12 @@ test('settings: the three local switches live in the notify settings, system not
   // 不加说明小字：原因只进 ⓘ（Desc 的 more）。
   assert.doesNotMatch(src, /className="setting-note"/)
 })
+
+// Fable 评审建议 4：安卓 Chrome 权限是 granted 但 new Notification 会抛错——第一次失败就关掉开关并说明。
+test('a failed system notice turns the switch off and explains why', async () => {
+  const { SHOW_FAILED_HELP } = await import('./systemNotify.ts')
+  assert.match(SHOW_FAILED_HELP, /不支持网页直接发系统通知.*已关掉/)
+  const { readFileSync } = await import('node:fs')
+  const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(center, /if \(ok\) return\s+setPrefs\(\{ systemNotify: false \}\)\s+feedback\.warn\(SHOW_FAILED_HELP/)
+})

@@ -28,6 +28,9 @@ export function systemNotifyAvailable(state: SystemNotifyState): boolean {
 /** 怎么在浏览器里重新允许通知（被拒绝后再也弹不出请求框，只能手动改站点权限）。 */
 export const DENIED_HELP = '浏览器已拒绝本站的通知：点地址栏左侧的锁形图标（或“网站设置”），把“通知”改为“允许”，再回来打开这个开关。'
 
+/** 权限是 granted 但网页不能直接发系统通知（安卓 Chrome 只能经 Service Worker 弹）：第一次弹失败时关掉开关并这样提示。 */
+export const SHOW_FAILED_HELP = '这个浏览器不支持网页直接发系统通知（例如安卓 Chrome），已关掉“系统通知”；资讯仍会在页面里弹出。'
+
 /** 设置项 ⓘ 里的状态说明（按状态给原因与下一步）。 */
 export function systemNotifyHint(state: SystemNotifyState): string {
   switch (state) {

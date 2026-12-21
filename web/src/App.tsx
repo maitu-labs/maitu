@@ -383,7 +383,7 @@ export default function App() {
           <OnboardingTopbar path={page.path} />
         </div>
       </header>
-      {/* v7 N1：紧急资讯从顶栏正下方滑出的单行悬浮条（固定定位、不占文档流），出现时页面元素不移动。 */}
+      {/* v7 N1：资讯通知是视口底部居中的单行悬浮条（固定定位、不占文档流），出现时页面元素不移动。 */}
       <NotificationCenter />
 
       {/* 窄屏（<1024px）菜单 */}

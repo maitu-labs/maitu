@@ -119,6 +119,16 @@ export function toastSticky(importance: number): boolean {
   return importance >= 3
 }
 
+/**
+ * 一波快讯时排队的上限（v7 N1，Fable 评审建议 3）：一次只展开一条、每条 3 秒，排在后面的展开时已经是十几秒前的事。
+ * 已有 QUEUE_GENERAL_LIMIT 条在排队时，新到的“一般”级单条不再排队，直接收进消息中心（铃铛与“资讯”标签里有）；
+ * 重要、紧急照常排队。主实例 12-18 全天（七类阈值“≥一般”、不限频）模拟：315 条里有 7 条一般级因此进消息中心。
+ */
+export const QUEUE_GENERAL_LIMIT = 2
+export function skipQueue(waiting: number, importance: number): boolean {
+  return importance <= 1 && waiting >= QUEUE_GENERAL_LIMIT
+}
+
 // ---- 去重与限频合并 ----
 
 /** 同一分类 60 秒内最多弹 1 条（只在设了每分钟上限时生效）。 */

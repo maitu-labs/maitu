@@ -221,7 +221,7 @@ v4 P0 按方案 11.4 加了下面几项（同样在 `checks.mjs`，单测在同�
 | `top-nav` / `market-group` | 一级导航 / 其中的市场组胶囊（`A股 美股 加密`） | 7.2 第 3 条 | W2 |
 | `topbar-utils` | 顶栏右侧 5 个控件的容器（现状是 `.topbar-right`）；直接子项按一个控件计，搜索框带 `data-ux-block="search"` 不计 | 7.2 第 3 条 | W2 |
 | `data-subnav`（属性） | 二级导航条 `nav.workspace-subnav[data-subnav]` | 7.2 第 8 条 | W2 |
-| `notification` + `data-notify-placement="float"` | 紧急资讯单行条（v7 N1 起为顶栏正下方居中的悬浮层，不占文档流；3 秒后收进消息中心） | 7.2 第 7 条 | W2 |
+| `notification` + `data-notify-placement="float"` | 紧急资讯单行条（v7 N1 起为视口底部居中的悬浮层，不占文档流；3 秒后收进消息中心） | 7.2 第 7 条 | W2 |
 | `ticks` | 看盘页逐笔面板（现状已有） | 7.2 第 7 条 | W3 保留 |
 | `us-page` | 美股页 `#/us` 根元素 | U4、普查 | W2 页面壳，W4 |
 | `price-alert` | 看盘页就地设告警的入口 | U12 | W3 |
