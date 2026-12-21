@@ -7,7 +7,7 @@ import { queryCache, useQuery } from '../../hooks/useQuery'
 import { resolveHash } from '../../navigationModel'
 import { newsHeadline, newsLLMLabel, safeExternalURL } from '../../newsLogic'
 import { sourceLabel, useNews } from '../../newsStore'
-import { CATEGORY_FILTERS, CATEGORY_HINT, CATEGORY_LABEL, NEWS_CATEGORIES, categoryLabel, clusterKey, importanceLabel, securityNewsHref, sourceCount, type NewsCategoryFilter } from '../../notifyRules'
+import { CATEGORY_FILTERS, CATEGORY_HINT, CATEGORY_LABEL, NEWS_CATEGORIES, categoryLabel, clusterKey, codeKind, importanceLabel, securityNewsHref, sourceCount, type NewsCategoryFilter } from '../../notifyRules'
 import { Modal } from '../../ui/Modal'
 import { PageHeader } from '../../ui/PageHeader'
 import { SecName } from '../../ui/SecName'
@@ -20,9 +20,11 @@ import { NewsActions } from './NewsActions'
 import { NewsAIDigest } from './NewsAIDigest'
 import { TodayTopStrip } from './TodayTopStrip'
 import { HelpTip } from '../../ui/HelpTip'
-import { trackShort } from './newsAIModel'
-import { LEVEL_OPTIONS, canMergeNow, changeText, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
+import { aiStatusTag, digestView, trackShort } from './newsAIModel'
+import { quoteKey, useQuoteFeed, useQuoteSnap } from '../../hooks/quoteStore'
+import { LEVEL_OPTIONS, NEWS_CATEGORY_KEY, canMergeNow, storedNewsCategory, withRememberedCategory, changeText, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
 import { useNewsPrefs } from '../../hooks/useNewsPrefs'
+import { readStorage, writeStorage } from '../../safeStorage'
 import './news.css'
 
 /**
@@ -39,7 +41,7 @@ const PAGE = 50
 function useRoute(hasMine: boolean): [NewsPageState, (next: Partial<NewsPageState>) => void] {
   const read = useCallback(() => {
     const route = resolveHash(location.hash)
-    return parseNewsRoute(route.rest, route.query, hasMine)
+    return parseNewsRoute(route.rest, withRememberedCategory(route.rest, route.query, storedNewsCategory(readStorage(NEWS_CATEGORY_KEY))), hasMine)
   }, [hasMine])
   const [state, setState] = useState(read)
   useEffect(() => {
@@ -151,7 +153,9 @@ function NewsFeed() {
   const routeRef = useRef(route)
   useEffect(() => { routeRef.current = route }, [route])
   // 地址里没写分类时：有自选或持仓相关资讯就默认看“与我相关”（计数读到后切一次，用户选过分类后不再自动切）。
-  const autoCategory = useRef(!new URLSearchParams(resolveHash(location.hash).query).has('category') && !route.id)
+  // v7 N2：记住了上次停留的分类时不再自动切换（useRoute 已带上那个分类）。
+  const autoCategory = useRef(!new URLSearchParams(resolveHash(location.hash).query).has('category') && !route.id && !storedNewsCategory(readStorage(NEWS_CATEGORY_KEY)))
+  useEffect(() => { writeStorage(NEWS_CATEGORY_KEY, route.category) }, [route.category])
   useEffect(() => {
     if (!autoCategory.current || !counts) return
     autoCategory.current = false
@@ -489,6 +493,34 @@ function NewsRow({ item, selected, fresh, quotes, ai, onSelect }: { item: NewsIt
   )
 }
 
+/** 当前这条的关联证券最多前 LIVE_SECS 只用实时推流（价格 + 涨跌），其余仍用列表的 30 秒报价。 */
+const LIVE_SECS = 3
+
+function DetailSecurities({ item, codes, quotes }: { item: NewsItemWithAI; codes: string[]; quotes: Record<string, Quote> }) {
+  const live = useMemo(() => codes.slice(0, LIVE_SECS).map(code => ({ kind: codeKind(code), code })), [codes])
+  useQuoteFeed(live)
+  return (
+    <div className="news-detail-secs" data-notify-avoid data-live-secs={live.length}>
+      <span className="muted text-[11px]">关联证券</span>
+      {codes.map((code, i) => <span key={code} className="inline-flex items-baseline gap-1">
+        <SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} />
+        {i < LIVE_SECS ? <LiveQuote kind={codeKind(code)} code={code} fallback={quotes[code]} /> : <QuoteChange quote={quotes[code]} />}
+      </span>)}
+    </div>
+  )
+}
+
+/** 推流快照有价时显示“现价 涨跌”（data-live-price 与 W3 同一约定），没到时退回 30 秒报价的涨跌。 */
+function LiveQuote({ kind, code, fallback }: { kind: string; code: string; fallback?: Quote }) {
+  const snap = useQuoteSnap(quoteKey(kind, code))
+  if (!snap || !(snap.price > 0) || snap.suspect) return <QuoteChange quote={fallback} />
+  const quote: Quote = { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct : NaN, trading: snap.trading, time: snap.time }
+  return <>
+    <span className="mono text-[11px]" data-live-price={String(snap.price)} data-live-sec={`${kind}:${code}`} title={snap.time ? `行情时间 ${snap.time}（实时推送）` : undefined}>{snap.price.toFixed(kind === 'fund' ? 3 : 2)}</span>
+    {Number.isFinite(quote.changePct) && <QuoteChange quote={quote} />}
+  </>
+}
+
 function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; quotes: Record<string, Quote>; ai: NewsAIResp | null; onToggleRead: () => void }) {
   const toast = useToast()
   const [feedback, setFeedback] = useState('')
@@ -498,6 +530,8 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
   const firstCode = codes[0]
   const oldItem = Date.now() - (item.firstSeen || item.ts) > 24 * 3600_000
   const text = newsHeadline(item)
+  const aiMode = digestView(item, ai).mode
+  const aiTag = aiMode === 'ai' ? null : aiStatusTag(ai)
   const sendFeedback = (expected: string) => {
     setFeedback(expected)
     if (!expected || expected === item.category) return
@@ -513,15 +547,18 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
         <HelpTip helpKey="news-detail" label="资讯详情" className="ml-auto" />
       </div>
       <h2 className="news-detail-title">{levelTag(item.importance)}{text.headline || '（无标题）'}</h2>
+      {/* v7 N2：常用操作上移到标题下（1440×900 首屏内）；没开 AI 摘要时原因做成直达设置那一项的小标签，不再渲染复读正文的“规则摘要”框。 */}
+      <div className="news-detail-ops" data-news-ops="">
+        {firstCode && <a className="btn h-7 px-2.5 text-xs no-underline" href={hashHref(securityNewsHref(firstCode, item.id))} data-jump="news-watch">去看盘页</a>}
+        <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={oldItem && item.read} title={oldItem ? '24 小时前的资讯自动算已读' : undefined} onClick={onToggleRead}>{item.read ? '标为未读' : '标为已读'}（M）</button>
+        {aiMode !== 'ai' && aiTag && (aiTag.href
+          ? <a className="tag tag-muted no-underline" href={hashHref(aiTag.href)} title={aiTag.title} data-jump="ai-settings">{aiTag.label}</a>
+          : <span className="tag tag-muted" title={aiTag.title}>{aiTag.label}</span>)}
+      </div>
       <p className="muted m-0 text-[11px]">来源：{sources.map(sourceLabel).join('、')}{url && <> · <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5">查看原文<ExternalLink className="h-3 w-3" aria-hidden /></a></>}</p>
-      <NewsAIDigest item={item} ai={ai} />
+      {aiMode === 'ai' && <NewsAIDigest item={item} ai={ai} />}
+      {codes.length > 0 && <DetailSecurities item={item} codes={codes} quotes={quotes} />}
       <div className="news-content">{text.body || '这条资讯只有标题，没有正文。'}</div>
-      {codes.length > 0 && (
-        <div className="news-detail-secs" data-notify-avoid>
-          <span className="muted text-[11px]">关联证券</span>
-          {codes.map(code => <span key={code} className="inline-flex items-baseline gap-1"><SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} /><QuoteChange quote={quotes[code]} /></span>)}
-        </div>
-      )}
       <div className="news-history" data-ux-block="news-track-record" data-help-key="news-track-record">
         <div className="mb-1 flex items-center gap-1 text-sm font-semibold">同类事件之后发生了什么<HelpTip helpKey="news-track-record" label="同类事件之后发生了什么" /></div>
         <TrackRecordChip kind="news" horizon={5} />
@@ -529,8 +566,6 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
       </div>
       <NewsActions item={item} />
       <div className="news-actions">
-        <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={oldItem && item.read} title={oldItem ? '24 小时前的资讯自动算已读' : undefined} onClick={onToggleRead}>{item.read ? '标为未读' : '标为已读'}（M）</button>
-        {firstCode && <a className="btn btn-ghost h-7 px-2 text-xs no-underline" href={hashHref(securityNewsHref(firstCode, item.id))}>去看盘页</a>}
         <label className="flex items-center gap-1 text-[11px] text-[var(--ink-2)]">
           分类不对？
           <select className="input h-7 text-xs" value={feedback} onChange={event => sendFeedback(event.target.value)} aria-label="这条资讯应该属于哪个分类">

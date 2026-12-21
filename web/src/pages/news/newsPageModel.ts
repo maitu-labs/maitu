@@ -179,3 +179,23 @@ export function effectiveSelection(routeId: string, pinned: string, ids: string[
   if (pinned && ids.includes(pinned)) return pinned
   return ids[0] ?? ''
 }
+
+// ---- v7 N2：资讯页记住上次停留的分类（只存在这个浏览器） ----
+
+export const NEWS_CATEGORY_KEY = 'mt-news-category'
+
+/** 记住的分类：不在分类列表里（被改坏、旧版本的值）时当作没有。 */
+export function storedNewsCategory(raw: string | null | undefined): NewsCategoryFilter | '' {
+  return raw && (CATEGORY_FILTERS as readonly string[]).includes(raw) ? (raw as NewsCategoryFilter) : ''
+}
+
+/**
+ * 进资讯页时地址里没写分类、也不是打开某一条详情时，带上记住的分类；地址里写了的（书签、通知、别处的链接）照地址来。
+ * 返回补好的查询串。
+ */
+export function withRememberedCategory(rest: string[], query: string, remembered: string): string {
+  const params = new URLSearchParams(query)
+  if (params.has('category') || rest[0] || !remembered) return query
+  params.set('category', remembered)
+  return params.toString()
+}
