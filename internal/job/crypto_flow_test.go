@@ -300,3 +300,86 @@ func TestFlowReasonsReplay30DaysNoTriggerDiff(t *testing.T) {
 		t.Fatalf("回放样本应同时覆盖过热和冰点：overheat=%d freeze=%d", overheat, freeze)
 	}
 }
+
+// Fable 评审 #170：主动买卖比列序自检——按时间桶比较两家方向，等于 1.00 的桶不参与。
+func TestTakerAgreement(t *testing.T) {
+	pts := func(rs ...float64) []store.CryptoFlowPoint {
+		out := make([]store.CryptoFlowPoint, len(rs))
+		for i, r := range rs {
+			out[i] = store.CryptoFlowPoint{T: int64(i), Ratio: r}
+		}
+		return out
+	}
+	rate, n := takerAgreement(pts(1.2, 0.8, 1.1, 0.9, 1.0), pts(1.3, 0.7, 0.9, 0.95, 1.2))
+	if n != 4 || rate != 0.75 {
+		t.Fatalf("rate=%v n=%d", rate, n)
+	}
+	if rate, n := takerAgreement(pts(1.2), nil); n != 0 || rate != 0 {
+		t.Fatalf("没有对齐的桶 rate=%v n=%d", rate, n)
+	}
+}
+
+// 列序被改反（两家方向大多相反）时只在同步日志里写警告，不改库里的数据；方向一致或桶太少时什么都不写。
+func TestCheckTakerAgreementLogsOnly(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), nil)
+	hour := time.Hour.Milliseconds()
+	seed := func(sym string, flip bool, buckets int) {
+		var okx, bin []store.CryptoFlowPoint
+		for i := 1; i <= buckets; i++ {
+			r := 1.2
+			if i%3 == 0 {
+				r = 0.8
+			}
+			other := r
+			if flip {
+				other = 1 / r
+			}
+			okx = append(okx, store.CryptoFlowPoint{T: now.UnixMilli() - int64(i)*hour, Ratio: r})
+			bin = append(bin, store.CryptoFlowPoint{T: now.UnixMilli() - int64(i)*hour, Ratio: other})
+		}
+		if err := st.SaveCryptoFlow(ctx, "okx", sym, store.CryptoFlowTaker, "1H", okx); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SaveCryptoFlow(ctx, "binance", sym, store.CryptoFlowTaker, "1H", bin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("BTCUSDT", true, 20)
+	seed("ETHUSDT", false, 20)
+	seed("SOLUSDT", true, 3)
+	var lines []string
+	logf := func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
+	for _, sym := range []string{"BTCUSDT", "ETHUSDT", "SOLUSDT"} {
+		c.checkTakerAgreement(ctx, sym, "1H", logf)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "BTCUSDT") || !strings.Contains(lines[0], "0%") || !strings.HasPrefix(lines[0], "⚠") {
+		t.Fatalf("只有方向相反且桶够的 BTCUSDT 应告警：%q", lines)
+	}
+	got, err := st.CryptoFlows(ctx, "okx", "BTCUSDT", store.CryptoFlowTaker, "1H", 0, 0)
+	if err != nil || len(got) != 20 || got[19].Ratio != 1.2 {
+		t.Fatalf("自检不应改数据：n=%d err=%v", len(got), err)
+	}
+}
+
+// 设置天数超过 30（日粒度）时，币安首次回填在同步日志里写明已按 30 天取；不超过 30 天时不写。
+func TestBinanceRetentionNote(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		days int
+		want bool
+	}{{60, true}, {30, false}} {
+		perp := enabledPerp()
+		perp.Venues, perp.OIPeriod, perp.OIDays = []string{"binance"}, "1D", c.days
+		src := &fakeFlowSource{fakePerpSource: fakePerpSource{name: "binance"}}
+		syncer, _ := newPerpSyncer(t, now, nil, perp, []ds.KlineSource{src})
+		if err := syncer.PerpSyncOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Contains(strings.Join(syncer.lastLog, "\n"), "已按 30 天取")
+		if got != c.want {
+			t.Fatalf("days=%d 提示=%v want %v：%q", c.days, got, c.want, syncer.lastLog)
+		}
+	}
+}

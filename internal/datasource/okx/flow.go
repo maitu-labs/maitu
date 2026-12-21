@@ -16,8 +16,12 @@ var _ ds.TopTraderPositionSource = (*Source)(nil)
 
 // v8-G5：合约主动买卖量 /api/v5/rubik/stat/taker-volume-contract（unit=0 币数），
 // 大户持仓多空比 /api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader。
+// 列序依据（2026-12-21 查证）：OKX API v5 官方文档 https://www.okx.com/docs-v5/zh/ 中
+// GET /api/v5/rubik/stat/taker-volume-contract 的“返回参数”写明“返回值数组顺序分别为是：[ts, sellVol, buyVol]”，
+// 返回示例逐列注释为 timestamp / taker sell volume / taker buy volume；英文版同一家族接口写的是
+// “The return value array order is: [ts,sellVol,buyVol]”。旁证：与币安同一小时的买卖比取对数，96 小时相关系数 0.71，
+// 列序反过来则不相关。交易所日后若改了顺序，同步时的方向一致率自检（job.checkTakerAgreement）会在日志里告警。
 // 实测（2026-12-21）：
-//   - 主动买卖量每行是 [ts, sellVol, buyVol]（与币安同一小时的买卖比对数相关系数 0.71；列序反过来则不相关）；
 //   - 最新一桶未收盘，数值还会变，只留已收盘的桶；
 //   - 1D 粒度的历史桶会回 "0","0"，卖出量为 0 的桶丢掉，不用 0 冒充；
 //   - 1H 粒度 60 天前有数据、80 天前为空；每页最多 100 条，按 end 向前翻页，沿用 rubik 500ms 限速。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"market-thermometer/internal/config"
@@ -115,6 +116,9 @@ func (c *CryptoSyncer) syncPerp(ctx context.Context, sources []ds.KlineSource, p
 			logf("✗ 永续 %s：源未安装或未实现 PerpSource", venue)
 			continue
 		}
+		if venue == "binance" {
+			c.binanceRetentionNote(ctx, perp, logf) // v8-G5：设置天数超过 30 时说明已按 30 天取（在回填前判断是否首次）
+		}
 		for _, sym := range perp.Symbols {
 			for _, iv := range intervals {
 				if ctx.Err() != nil {
@@ -171,6 +175,12 @@ func (c *CryptoSyncer) syncPerp(ctx context.Context, sources []ds.KlineSource, p
 			} else if n > 0 {
 				logf("✓ 永续 %s %s 现货基差补齐：%d 根", venue, sym, n)
 			}
+		}
+	}
+	// v8-G5：两家都同步过后做主动买卖比列序自检（只写日志）。
+	if slices.Contains(perp.Venues, "okx") && slices.Contains(perp.Venues, "binance") && ctx.Err() == nil {
+		for _, sym := range perp.Symbols {
+			c.checkTakerAgreement(ctx, sym, perp.OIPeriod, logf)
 		}
 	}
 	return errs

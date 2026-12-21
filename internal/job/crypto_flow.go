@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
 )
@@ -129,6 +130,96 @@ func loadDerivativesFlow(ctx context.Context, st *store.Store, venue, symbol, pe
 		}
 	}
 	return taker, top, nil
+}
+
+// 主动买卖比列序自检（Fable 评审 #170 必须补 1）：OKX 的列序 [ts, sellVol, buyVol] 一旦被交易所改反，
+// 页面上的“主动买入占优”会整个颠倒且不报错。同步完一轮后，同一交易对两家都有最近 24 小时的数据时，
+// 按同一时间桶比较两家买卖比的方向，一致率低于一半就在同步日志里写一条警告。只写日志，不改数据、不拦显示。
+const (
+	takerAgreementWindow     = 24 * time.Hour
+	takerAgreementMin        = 0.5
+	takerAgreementMinBuckets = 6 // 参与比较的桶太少时不下结论
+)
+
+// takerAgreement 按时间桶对齐两家主动买卖比，比较方向（两位小数下大于 1 或小于 1；任一边等于 1.00 的桶不参与）。
+// 返回方向一致的比例和参与比较的桶数。
+func takerAgreement(a, b []store.CryptoFlowPoint) (float64, int) {
+	side := func(r float64) int {
+		switch v := math.Round(r * 100); {
+		case v > 100:
+			return 1
+		case v < 100:
+			return -1
+		}
+		return 0
+	}
+	byT := make(map[int64]int, len(b))
+	for _, p := range b {
+		byT[p.T] = side(p.Ratio)
+	}
+	same, n := 0, 0
+	for _, p := range a {
+		sb, ok := byT[p.T]
+		sa := side(p.Ratio)
+		if !ok || sa == 0 || sb == 0 {
+			continue
+		}
+		n++
+		if sa == sb {
+			same++
+		}
+	}
+	if n == 0 {
+		return 0, 0
+	}
+	return float64(same) / float64(n), n
+}
+
+// checkTakerAgreement 对一个交易对做列序自检；数据不够时不写任何东西。
+func (c *CryptoSyncer) checkTakerAgreement(ctx context.Context, sym, period string, logf func(string, ...any)) {
+	from := c.now().Add(-takerAgreementWindow).UnixMilli()
+	okx, err := c.store.CryptoFlows(ctx, "okx", sym, store.CryptoFlowTaker, period, from, 0)
+	if err != nil {
+		return
+	}
+	bin, err := c.store.CryptoFlows(ctx, "binance", sym, store.CryptoFlowTaker, period, from, 0)
+	if err != nil {
+		return
+	}
+	rate, n := takerAgreement(okx, bin)
+	if n < takerAgreementMinBuckets || rate >= takerAgreementMin {
+		return
+	}
+	logf("⚠ 永续 %s 主动买卖比自检：最近 24 小时 OKX 与币安方向一致的只有 %.0f%%（%d 个时间桶），低于一半，可能是交易所改了返回列序，请核对 OKX taker-volume-contract 的文档", sym, rate*100, n)
+}
+
+// binanceStatsDays 是币安持仓量、多空比、主动买卖比、大户持仓多空比能取到的天数（更早的起点报 -1130）。
+const binanceStatsDays = 30
+
+// binanceRetentionNote 在币安首次回填且设置的天数超过 30 时说明“已按 30 天取”，免得用户以为数据不全是故障。
+// 四条序列里任何一条还没有数据就算首次回填；之后的增量轮不再提示。
+func (c *CryptoSyncer) binanceRetentionNote(ctx context.Context, perp config.CryptoPerp, logf func(string, ...any)) {
+	if perp.OIDays <= binanceStatsDays {
+		return
+	}
+	for _, sym := range perp.Symbols {
+		lasts := []func() (int64, error){
+			func() (int64, error) { return c.store.LastOpenInterestT(ctx, "binance", sym, perp.OIPeriod) },
+			func() (int64, error) { return c.store.LastLongShortT(ctx, "binance", sym, perp.OIPeriod) },
+			func() (int64, error) {
+				return c.store.LastCryptoFlowT(ctx, "binance", sym, store.CryptoFlowTaker, perp.OIPeriod)
+			},
+			func() (int64, error) {
+				return c.store.LastCryptoFlowT(ctx, "binance", sym, store.CryptoFlowTopPosition, perp.OIPeriod)
+			},
+		}
+		for _, last := range lasts {
+			if t, err := last(); err == nil && t == 0 {
+				logf("ℹ 币安持仓量、多空比、主动买卖比、大户持仓多空比只提供最近 %d 天，设置的 %d 天已按 %d 天取", binanceStatsDays, perp.OIDays, binanceStatsDays)
+				return
+			}
+		}
+	}
 }
 
 // TakerSideText 是主动买卖比的文字说明：大于 1 主动买入占优，小于 1 主动卖出占优，两位小数下等于 1 时不写。
