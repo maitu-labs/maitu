@@ -235,7 +235,7 @@ function AlertLogRow({ item }: { item: PriceAlertLog }) {
   </>
   const cls = 'flex flex-wrap items-baseline justify-between gap-2 py-3'
   return href
-    ? <a className={`${cls} -mx-2 rounded-md px-2 text-[var(--ink)] no-underline hover:bg-[var(--bg-subtle)]`} href={hashHref(href)} data-jump="alert-log" title={item.kind === 'crypto' ? '进加密行情' : '进看盘'}>{body}</a>
+    ? <a className={`${cls} -mx-2 rounded-md px-2 text-[var(--ink)] no-underline hover:bg-[var(--bg-subtle)]`} href={hashHref(href)} data-jump="alert-log" title={item.kind === 'crypto' ? '进加密行情' : item.kind === 'us' ? '进美股页' : '进看盘'}>{body}</a>
     : <div className={cls}>{body}</div>
 }
 
