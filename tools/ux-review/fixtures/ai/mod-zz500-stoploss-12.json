@@ -1,0 +1,42 @@
+{
+  "id": "mod-zz500-stoploss-12",
+  "kind": "modify",
+  "scenario": "X17",
+  "after": "gen-zz500-rebound",
+  "text": "止损放宽到 12%",
+  "expect": "X17 挑刺建议“按这条改”：带 base 修改，止损 12%，其余规则不变。",
+  "reply": {
+    "kind": "rule",
+    "target": {
+      "kind": "index",
+      "code": "000905"
+    },
+    "buyLogic": "and",
+    "buyRules": [
+      {
+        "type": "rsi",
+        "op": "lt",
+        "param1": 14,
+        "param2": 0,
+        "value": 30
+      }
+    ],
+    "sellLogic": "or",
+    "sellRules": [
+      {
+        "type": "rsi",
+        "op": "gt",
+        "param1": 14,
+        "param2": 0,
+        "value": 70
+      }
+    ],
+    "positionPct": 1,
+    "buyStepPct": 0,
+    "sellStepPct": 0,
+    "stopLossPct": 12,
+    "takeProfitPct": 15,
+    "trailingPct": 0,
+    "note": "在上一版的基础上把止损设为 12%"
+  }
+}

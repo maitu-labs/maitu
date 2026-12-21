@@ -1,7 +1,7 @@
 // v6-W6（方案 6.1、附录 C）：策略库的纯函数：筛选、排序、折叠、卡片上每一格的文字。
 // 数字全部来自 GET /api/strategies，这里只排版：不相减、不估算、不打“推荐”一类的标签。
 // 本文件能被 node --test 直接导入（只用可擦除的类型语法）。
-import type { StrategyBacktestSummary, StrategyCheckSummary, StrategyItem, StrategyLiveSummary } from '../../../api/types'
+import type { StrategyBacktestSummary, StrategyCheckSummary, StrategyItem, StrategyLiveSummary, StrategyPendingInfo } from '../../../api/types'
 
 /** 附录 C：默认只摊开这 4 条核心内置；其余模板类内置（6 条条件择时 + 3 条轮动）折叠成一行。 */
 export const CORE_BUILTIN_KEYS: readonly string[] = ['builtin:thermo-valuation', 'builtin:thermo-layered', 'builtin:thermo-signal', 'builtin:ma200']
@@ -97,11 +97,30 @@ export function backtestSpan(bt: Pick<StrategyBacktestSummary, 'from' | 'to'> | 
 }
 
 /** 回测摘要不可用时那一行写什么（方案 6.1：null 时“尚未回测 · 打开后自动计算”）。可用时返回 null。 */
-export function backtestEmptyText(item: Pick<StrategyItem, 'backtest' | 'pending'>): string | null {
+export function backtestEmptyText(item: Pick<StrategyItem, 'backtest' | 'pending'> & StrategyPendingInfo): string | null {
   const bt = item.backtest
   if (bt?.available) return null
   if (bt && !bt.available) return bt.reason ? `算不出：${bt.reason}` : '历史数据补齐后可回测'
-  return item.pending ? '尚未回测 · 正在后台计算' : '尚未回测 · 打开后自动计算'
+  if (!item.pending) return '尚未回测 · 打开后自动计算'
+  return item.pendingNote ? `尚未回测 · ${item.pendingNote}` : '尚未回测 · 正在后台计算'
+}
+
+/**
+ * v7-W5：数据更新后卡片先显示上一个数据日期的摘要，旁边写“数据截至 12-17 · 正在更新”（服务端 pending=true，
+ * 摘要里的 dataTo 是它的数据日期）。不在更新中、或没有摘要时返回空串。
+ */
+export function staleSummaryText(item: Pick<StrategyItem, 'backtest' | 'pending'> & StrategyPendingInfo): string {
+  const to = item.backtest?.dataTo ?? ''
+  if (!item.pending || !item.backtest || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return ''
+  return `数据截至 ${to.slice(5)} · ${item.pendingNote || '正在更新'}`
+}
+
+/** v7-W5（方案 2.1）：卡片在“正在后台计算”或“正在更新”停了这么久，就给“立即计算”。 */
+export const STAT_NOW_AFTER_MS = 30_000
+
+/** 这张卡要不要显示“立即计算”：还在排队，且整页的排队已经超过 STAT_NOW_AFTER_MS（或轮询已停）。 */
+export function showStatNow(item: Pick<StrategyItem, 'pending'>, pendingForMs: number, pollGaveUp: boolean): boolean {
+  return !!item.pending && (pollGaveUp || pendingForMs >= STAT_NOW_AFTER_MS)
 }
 
 /** 交易画像：调仓 n 次 · 年换手 x 倍。两样都没有时返回空串。 */
@@ -161,6 +180,9 @@ export function summaryBody(summary: string, target: { name: string; code: strin
     if (head && summary.startsWith(head)) {
       const rest = summary.slice(head.length)
       if (/^\s*[：:]/.test(rest) || !rest.trim()) return rest.replace(/^\s*[：:]?\s*/, '')
+      // v7-W5：内置策略的白话是“沪深300 收盘价高于 200 日均线满仓”这种“名称 + 空格”开头的写法，
+      // 标签已经写了“沪深300 000300”，正文去掉开头的名称（只认后面跟空格的，“沪深300ETF”这种前缀相同的不动）。
+      if (/^\s+\S/.test(rest)) return rest.trimStart()
     }
   }
   return summary

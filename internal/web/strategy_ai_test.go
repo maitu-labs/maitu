@@ -510,7 +510,7 @@ func TestStrategyStatJobKeepsCheckAcrossDataDates(t *testing.T) {
 	d1 := run()
 	first := stored(d1)
 	hs300("2025-01-03") // 收盘同步后数据日期前进一天
-	// 数据日期前进后，排队中的旧日期任务不再写入。
+	// 数据日期前进后，排队中的旧日期任务不按旧日期写入（v7-W5 起改为按新日期重新排队）。
 	srv.computeStrategyStat(ctx, strategyStatJob{key: created.Key, specVersion: created.Strategy.SpecVersion, dataDate: d1})
 	d2 := run()
 	idle()

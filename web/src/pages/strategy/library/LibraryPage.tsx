@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ChevronDown, ChevronRight, Plus, Wand2 } from 'lucide-react'
-import { strategyApi } from '../../../api/endpoints'
+import { strategyApi, strategyStatApi } from '../../../api/endpoints'
 import type { StrategyItem, StrategyListResp } from '../../../api/types'
 import { pageHref } from '../../../navigationModel'
 import { useAIConfigState } from '../../../ui/useAIConfig'
@@ -12,12 +12,13 @@ import { ActivateDialog } from '../edit/ActivateDialog'
 import { Menu } from './Menu'
 import { StrategyCard, type CardActions } from './StrategyCard'
 import {
-  FILTER_LABEL, SORT_LABEL, filterCounts, filterItems, hiddenLabel, sortItems, splitFolded, type LibraryFilter, type LibrarySort,
+  FILTER_LABEL, SORT_LABEL, STAT_NOW_AFTER_MS, filterCounts, filterItems, hiddenLabel, showStatNow, sortItems, splitFolded, type LibraryFilter, type LibrarySort,
 } from './libraryModel'
 import './library.css'
 
 // v6-W6（方案 6.1、附录 C）：#/strategy/library 策略库。首屏只有三样：一句话输入框、筛选行、策略卡；没有说明段落。
 // 数字全部来自 GET /api/strategies；摘要还在后台计算时卡片写“正在后台计算”，并每隔几秒重取一次。
+// v7-W5：数据更新后先显示上一个数据日期的摘要（“数据截至 mm-dd · 正在更新”）；排队超过 30 秒或轮询停了，卡片上给“立即计算”。
 
 /** 句式示例：点一下填进输入框（AI 建策略页由 W4b 承接 #/strategy/new?text=…）。 */
 const EXAMPLES = ['站上 120 日均线买入，跌破卖出', '大盘温度低于 30 买入，高于 70 卖出', '每月持有涨幅最高的 1 只 ETF']
@@ -60,6 +61,9 @@ export default function LibraryPage() {
   const [activating, setActivating] = useState<StrategyItem | null>(null)
   const [binding, setBinding] = useState<StrategyItem | null>(null)
   const [polls, setPolls] = useState(0)
+  const [statBusy, setStatBusy] = useState<Record<string, boolean>>({})
+  const pendingSince = useRef(0)
+  const [pendingForMs, setPendingForMs] = useState(0)
   const toast = useToast()
   const confirm = useConfirm()
 
@@ -71,6 +75,16 @@ export default function LibraryPage() {
 
   const all = useMemo(() => data?.items ?? [], [data])
   const pending = all.some((it) => it.pending)
+  // 记下这一轮排队从什么时候开始；到 30 秒时刷新一次，让卡片出现“立即计算”。
+  useEffect(() => {
+    if (!pending) { pendingSince.current = 0; setPendingForMs(0); return }
+    if (!pendingSince.current) pendingSince.current = Date.now()
+    const left = STAT_NOW_AFTER_MS - (Date.now() - pendingSince.current)
+    if (left <= 0) { setPendingForMs(Date.now() - pendingSince.current); return }
+    const t = window.setTimeout(() => setPendingForMs(Date.now() - pendingSince.current), left)
+    return () => window.clearTimeout(t)
+  }, [pending, data])
+  const pollGaveUp = polls >= POLL_MAX
   // 摘要在后台排队计算：有 pending 的就隔几秒重取（最多约 2 分钟），新装用户不会一直看到空卡。
   useEffect(() => {
     if (!pending || polls >= POLL_MAX) return
@@ -108,7 +122,19 @@ export default function LibraryPage() {
     },
     onActivate: (item) => setActivating(item),
     onBind: (item) => setBinding(item),
+    onStatNow: async (item) => {
+      setStatBusy((m) => ({ ...m, [item.key]: true }))
+      try {
+        const r = await strategyStatApi.computeNow(item.key)
+        if (r.running) toast.info(`「${item.name}」要算几分钟，算完卡片自动换上`)
+        setPolls(0)
+        await load()
+      } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) } finally {
+        setStatBusy((m) => ({ ...m, [item.key]: false }))
+      }
+    },
   }
+  const cardProps = (it: StrategyItem) => ({ statNow: showStatNow(it, pendingForMs, pollGaveUp), statBusy: !!statBusy[it.key] })
 
   return (
     <div className="page" data-ux-block="strategy-library">
@@ -149,7 +175,7 @@ export default function LibraryPage() {
         </div>
       )}
       <div className="strat-grid">
-        {shown.map((it) => <StrategyCard key={it.key} item={it} actions={actions} />)}
+        {shown.map((it) => <StrategyCard key={it.key} item={it} actions={actions} {...cardProps(it)} />)}
       </div>
       {folded.length > 0 && (
         <button type="button" className="strat-fold" aria-expanded={false} onClick={() => setExpanded(true)}>
@@ -166,7 +192,7 @@ export default function LibraryPage() {
           <button type="button" className="strat-fold" data-ux-block="strategy-hidden" aria-expanded={showHidden} onClick={() => setShowHidden((v) => !v)}>
             {showHidden ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{hiddenLabel(hidden.length)} · {showHidden ? '收起' : '查看'}
           </button>
-          {showHidden && <div className="strat-grid">{hidden.map((it) => <StrategyCard key={it.key} item={it} actions={actions} />)}</div>}
+          {showHidden && <div className="strat-grid">{hidden.map((it) => <StrategyCard key={it.key} item={it} actions={actions} {...cardProps(it)} />)}</div>}
         </div>
       )}
       {binding && <BindStrategyDialog strategyKey={binding.key} onClose={() => setBinding(null)} onSaved={() => void load()} />}
