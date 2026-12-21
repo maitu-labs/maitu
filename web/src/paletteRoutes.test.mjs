@@ -32,3 +32,15 @@ test('v6-W7：旧“策略回测”页的访问记录不再列出', () => {
   for (const href of ['#/backtest', '#/backtest?workbench=lab', '#/strategy/backtest?workbench=custom', '#/research/combo', '#/research/temperature-lab']) assert.ok(isRetiredVisit(href), href)
   for (const href of ['#/strategy/library', '#/strategy/signals', '#/strategy/tools?tool=lab', '#/research/valuation']) assert.ok(!isRetiredVisit(href), href)
 })
+
+test('v7-W2：旧证券访问记录的标题读出来是“名称 代码”', async () => {
+  const { securityVisitTitle } = await import('./paletteRoutes.ts')
+  assert.equal(securityVisitTitle('#/watch?kind=stock&code=600519', '600519 贵州茅台'), '贵州茅台 600519')
+  assert.equal(securityVisitTitle('#/markets/crypto?symbol=BTCUSDT', 'BTCUSDT 比特币 Bitcoin'), '比特币 Bitcoin BTCUSDT')
+  assert.equal(securityVisitTitle('#/watch?kind=stock&code=600519', '贵州茅台 600519'), '贵州茅台 600519')
+  assert.equal(securityVisitTitle('#/watch?kind=stock&code=600519', '600519'), '600519')
+  assert.equal(securityVisitTitle('#/strategy/library', '策略库'), '策略库')
+  globalThis.localStorage = storage()
+  rememberPaletteVisit({ href: '#/us?code=BABA', title: 'BABA 阿里巴巴', detail: '美股' })
+  assert.equal(readPaletteVisits()[0].title, '阿里巴巴 BABA')
+})

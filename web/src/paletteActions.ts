@@ -42,6 +42,8 @@ export type PaletteEntry = {
   effect: PaletteEffect
   /** 越小越靠前（-1 页面名称或别名完全命中、置顶；0 标题以查询开头，1 标题包含，2 搜索词包含，3 部分词命中）。 */
   score: number
+  /** v7-W2：证券行对应的证券（取现价涨跌用）。现价不写进 title / detail：这两个字段会存进“最近访问”，价格会冻在里面。 */
+  sec?: { kind: string; code: string }
 }
 
 export const normalizeQuery = (value: string) => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')
@@ -106,7 +108,7 @@ export type ActionEnv = {
 
 type ActionDef = {
   key: string
-  /** 有对象时的标题前缀（后面接“：代码 名称”）。 */
+  /** 有对象时的标题前缀（后面接“：名称 代码”）。 */
   title: string
   /** 没有对象时的标题与去向。 */
   fallback?: { title: string; effect: (env: ActionEnv) => PaletteEffect }
@@ -161,8 +163,9 @@ export const ACTION_DEFS: readonly ActionDef[] = [
   },
 ]
 
-function targetLabel(t: PaletteTarget): string {
-  return `${t.code} ${t.name}`.trim()
+/** v7-W2：证券一律写“名称 代码”（贵州茅台 600519），和全站 SecName 一致；没名称时只写代码。 */
+export function targetLabel(t: Pick<PaletteTarget, 'code' | 'name'>): string {
+  return `${t.name} ${t.code}`.trim()
 }
 
 /**
@@ -370,7 +373,7 @@ export function tryChips(available: { us: boolean; crypto: boolean }): string[] 
 /** 没关注的加密交易对的结果项（“加入关注并打开”）。score：交易对或基础币正好是输入时 0，其余 1。 */
 export function cryptoAddEntry(symbol: string, name = '', score = 1): PaletteEntry {
   return {
-    key: `crypto-add:${symbol}`, section: '证券', title: `${symbol} ${name}`.trim(), detail: '加密 · 加入关注并打开',
+    key: `crypto-add:${symbol}`, section: '证券', title: targetLabel({ code: symbol, name }), detail: '加密 · 加入关注并打开',
     effect: { type: 'crypto-add', symbol }, score,
   }
 }

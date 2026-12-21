@@ -8,7 +8,7 @@ import { pageHref, resolveHash } from './navigationModel'
 import { aiPageContext, openAIDrawer } from './aiChat'
 import {
   actionEntries, arrangePalette, askAIEntry, askAIQuestion, cryptoAddEntries, filterByMarket, matchScore, nextPaletteMarket, normalizeQuery, pageEntryScore,
-  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, settingEntries, strategyDraftEntry, strategyEntries, tryChips, type PaletteEntry, type PaletteMarket,
+  pageShortcutEntries, paletteMarkets, PALETTE_MARKET_LABEL, settingEntries, strategyDraftEntry, strategyEntries, targetLabel, tryChips, type PaletteEntry, type PaletteMarket,
   type PaletteStrategy, type PaletteTarget,
 } from './paletteActions'
 import { followAdd, markCryptoBackfill, undoFollow } from './cryptoListModel'
@@ -18,6 +18,8 @@ import { useAIConfigState } from './ui/useAIConfig'
 import { useUSMarket } from './hooks/useUSMarket'
 import { visibleSettingItems } from './settings/settingsIndex'
 import { useConfirm, useToast } from './ui/Feedback'
+import { aShareQuotes, cryptoQuotes, paletteQuoteKey, paletteQuoteRequest, paletteQuoteText, type PaletteQuote } from './paletteQuotes'
+import { useCryptoPalette } from './marketPalette'
 
 export type NavItem = { path: string; label: string; group: string; keywords?: string }
 /** App 提供的快捷指令（同步、简报、主题等），归入“动作”组。 */
@@ -39,7 +41,6 @@ function pageTarget(): PaletteTarget | undefined {
   return undefined
 }
 
-const targetLabel = (t: { code: string; name: string }) => `${t.code} ${t.name}`.trim()
 
 /**
  * v4 P13：命令面板分五组——证券、动作、页面、设置项、问 AI（方案 6.3）。
@@ -66,10 +67,10 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
   const [cryptoHits, setCryptoHits] = useState<{ term: string; items: CryptoSymbolItem[] }>({ term: '', items: [] })
   const [recent] = useState(() => [
     ...readPaletteVisits(),
-    ...readRecentSecurities().map(s => ({ href: quoteHash(s), title: `${s.code} ${s.name}`.trim(), detail: kinds[s.kind] ?? s.kind })),
+    ...readRecentSecurities().map(s => ({ href: quoteHash(s), title: targetLabel(s), detail: kinds[s.kind] ?? s.kind })),
   ])
   const [target, setTarget] = useState(pageTarget)
-  // 当前证券没在“最近看过”里留名称时，按代码补一次名称（动作标题写“代码 名称”）。
+  // 当前证券没在“最近看过”里留名称时，按代码补一次名称（动作标题写“名称 代码”）。
   const targetCode = target && !target.name && target.kind !== 'crypto' ? target.code : ''
   useEffect(() => {
     if (!targetCode) return
@@ -213,7 +214,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       ], activeMarket)
       securitiesByKind.sort((a, b) => Number(normalizeQuery(b.code) === securityQuery) - Number(normalizeQuery(a.code) === securityQuery))
       securities.push(...securitiesByKind.slice(0, 14).map((sec): PaletteEntry => ({
-        key: `security:${sec.kind}:${sec.code}`, section: '证券', title: `${sec.code} ${sec.name}`.trim(), detail: kinds[sec.kind] ?? sec.kind,
+        key: `security:${sec.kind}:${sec.code}`, section: '证券', title: targetLabel(sec), detail: kinds[sec.kind] ?? sec.kind, sec: { kind: sec.kind, code: sec.code },
         effect: { type: 'href', href: sec.kind === 'crypto' ? cryptoHash(sec.code) : quoteHash(sec) },
         score: normalizeQuery(sec.code) === securityQuery || normalizeQuery(sec.name).startsWith(securityQuery) ? 0 : 1,
       })))
@@ -239,6 +240,42 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
       '问 AI': [ask],
     }, query)
   }, [actions, activeMarket, config, cryptoHits, env, indices, items, libraryEnabled, matches, q, query, recent, securityQuery, strategyList, symbols, target, usInstalled, usMatches])
+
+  // v7-W2：证券组前 6 条带现价与涨跌（paletteQuotes.ts）。结果停稳 250ms 后取一次，换词即取消；取到的在本次打开期间留着。
+  const [quotes, setQuotes] = useState<Record<string, PaletteQuote>>({})
+  const quoteReq = paletteQuoteRequest(commands)
+  const aKey = quoteReq.a.map((s) => paletteQuoteKey(s.kind, s.code)).join(',')
+  const cryptoKey = quoteReq.crypto.join(',')
+  useEffect(() => {
+    if (!aKey) return
+    const request = new AbortController()
+    const kinds = aKey.split(',').map((k) => { const [kind, code] = k.split(':'); return { kind, code } })
+    const timer = window.setTimeout(() => {
+      api.newsQuotes(kinds.map((k) => k.code), request.signal).then((raw) => {
+        if (!request.signal.aborted) setQuotes((prev) => ({ ...prev, ...aShareQuotes(kinds, raw) }))
+      }, () => {}) // 行情源失败：只是不写价
+    }, 250)
+    return () => { request.abort(); window.clearTimeout(timer) }
+  }, [aKey])
+  useEffect(() => {
+    if (!cryptoKey) return
+    let alive = true
+    const timer = window.setTimeout(() => {
+      api.cryptoTickers().then(({ items }) => {
+        if (alive) setQuotes((prev) => ({ ...prev, ...cryptoQuotes(cryptoKey.split(','), items ?? []) }))
+      }, () => {})
+    }, 250)
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [cryptoKey])
+  const cryptoPalette = useCryptoPalette()
+  const quoteNode = (item: PaletteEntry) => {
+    const q = item.sec && quotes[paletteQuoteKey(item.sec.kind, item.sec.code)]
+    if (!item.sec || !q) return null
+    const { price, pct, dir } = paletteQuoteText(item.sec.kind, item.sec.code, q)
+    const us = item.sec.kind === 'crypto' && cryptoPalette === 'us'
+    const cls = dir === 'up' ? (us ? 'us-up' : 'up') : dir === 'down' ? (us ? 'us-down' : 'down') : 'text-[var(--ink-2)]'
+    return <span className="mono tabular-nums text-[var(--ink)]" data-palette-quote="">{price}{pct && <span className={`ml-1.5 ${cls}`}>{pct}</span>}</span>
+  }
 
   const active = Math.max(0, commands.findIndex(item => item.key === activeKey))
   const activeID = commands.length > 0 ? idFor(active) : undefined
@@ -379,7 +416,7 @@ export default function CommandPalette({ onClose, items, actions, seed, onAlert 
               <span className="truncate font-medium">{item.title}</span>
               {item.section === '最近访问' && <Clock size={12} className="shrink-0 muted" aria-hidden />}
             </span>
-            <span className="flex shrink-0 items-center gap-2 text-xs text-[var(--ink-2)]">{item.detail}{index === active && <ArrowRight size={14} aria-hidden />}</span>
+            <span className="flex shrink-0 items-center gap-2 text-xs text-[var(--ink-2)]">{quoteNode(item)}{item.detail}{index === active && <ArrowRight size={14} aria-hidden />}</span>
           </div>
         </li>)}
       </ul>
