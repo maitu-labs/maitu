@@ -45,7 +45,7 @@ export default function DraftReviewModal({ request, onClose, onApply }: {
         {chat.notConfigured ? <AINotConfiguredHint message={chat.notConfigured} /> : <AIMessages messages={answer ? [answer] : []} />}
       </div>
       {suggestions.length > 0 && (
-        <div className="draft-review-apply mt-3 flex shrink-0 flex-col gap-1.5 border-t border-[var(--line)] pt-3" data-ux-block="draft-review-suggestions">
+        <div className="draft-review-apply mt-3 flex shrink-0 flex-col gap-1.5 border-t border-[var(--line)] pt-3" data-review-suggestions="">
           <span className="text-xs text-[var(--ink-2)]">按建议改一版（等于把这句话填进“再改一句”）：</span>
           {suggestions.map((s) => (
             <div key={s} className="flex items-center gap-2 text-sm">
