@@ -1,0 +1,77 @@
+package web
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"market-thermometer/internal/job"
+)
+
+// v7 W1（X7）：盘前速览按交易日历判断今天是不是交易日。12-21（周一）08:28 的盘前速览写成“今日休市”：
+// 周末扫过一轮，周一盘前的行情快照日期还是周日（12-20），以前由快照日期推出“休市”。
+// 注入时钟覆盖 4 个时刻：交易日 08:28、09:26、10:00，周六 10:00。
+func TestTodayBriefHolidayFollowsCalendar(t *testing.T) {
+	srv, _, _ := newTestServerWithStore(t)
+	sunday := at("2026-12-20", 10, 0)
+	cases := []struct {
+		name     string
+		now      time.Time
+		snap     *job.HomeMarketSnapshot
+		noTrades bool
+		phase    string
+		holiday  bool
+	}{
+		{"交易日 08:28（快照停在周日）", at("2026-12-21", 8, 28), &job.HomeMarketSnapshot{AsOf: sunday, Day: "2026-12-20"}, true, briefPhasePre, false},
+		{"交易日 09:26（竞价撮合后）", at("2026-12-21", 9, 26), &job.HomeMarketSnapshot{AsOf: at("2026-12-21", 9, 26), Day: "2026-12-21"}, false, briefPhaseLive, false},
+		{"交易日 10:00", at("2026-12-21", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-21", 10, 0), Day: "2026-12-21"}, false, briefPhaseLive, false},
+		{"周六 10:00", at("2026-12-19", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-19", 10, 0), Day: "2026-12-19"}, false, briefPhasePost, true},
+	}
+	for _, c := range cases {
+		srv.now = func() time.Time { return c.now }
+		c.snap.Breadth = job.HomeBreadth{Up: 2000, Down: 1500, AmountSH: 1e11, AmountSZ: 1e11}
+		phase := todayBriefPhaseAt(c.now, srv.tradingDayAt(context.Background(), c.now))
+		if phase != c.phase {
+			t.Fatalf("%s：时段 %s，应为 %s", c.name, phase, c.phase)
+		}
+		in := todayBriefInput{Phase: phase, HasMarket: true, NoTrades: c.noTrades, AsOf: c.now.Format("2006-01-02 15:04"),
+			Up: c.snap.Breadth.Up, Down: c.snap.Breadth.Down}
+		srv.briefAmountInput(&in, c.snap, c.noTrades)
+		if in.Holiday != c.holiday {
+			t.Fatalf("%s：Holiday=%v，应为 %v", c.name, in.Holiday, c.holiday)
+		}
+		p := todayBriefFacts(in)
+		text := todayBriefRule(p) + "\n" + strings.Join(p.Notes, "\n")
+		if hasHoliday := strings.Contains(text, "休市"); hasHoliday != c.holiday {
+			t.Fatalf("%s：速览里“休市”出现=%v，应为 %v：\n%s", c.name, hasHoliday, c.holiday, text)
+		}
+		if c.phase == briefPhasePre && !slices.Contains(p.Notes, "今天还没开盘，市场数据是上一交易日收盘") {
+			t.Fatalf("%s：盘前要写“还没开盘”：%v", c.name, p.Notes)
+		}
+	}
+}
+
+// v7 W1（X7）：开盘头 5 分钟（9:30–9:35）不写较上一交易日同一时刻的放量缩量；9:35 起照常。
+func TestTodayBriefAmountWarmup(t *testing.T) {
+	srv, _, _ := newTestServerWithStore(t)
+	pts := []job.AmountPoint{{Minute: 9*60 + 30, Amount: 5.76e10}, {Minute: 9*60 + 35, Amount: 2e11}, {Minute: 15 * 60, Amount: 1.6e12}}
+	srv.home.market.SeedAmountCurves("", nil, "2026-12-18", pts)
+	for _, c := range []struct {
+		hh, mm int
+		same   bool
+	}{{9, 30, false}, {9, 34, false}, {9, 35, true}, {10, 0, true}} {
+		now := at("2026-12-21", c.hh, c.mm)
+		srv.now = func() time.Time { return now }
+		snap := &job.HomeMarketSnapshot{AsOf: now, Day: "2026-12-21", Breadth: job.HomeBreadth{AmountSH: 1.2e10, AmountSZ: 1.19e10}}
+		in := todayBriefInput{Phase: briefPhaseLive, HasMarket: true}
+		srv.briefAmountInput(&in, snap, false)
+		if (in.SameChg != nil) != c.same {
+			t.Fatalf("%02d:%02d：较上一交易日同一时刻 %v，应%s", c.hh, c.mm, in.SameChg, map[bool]string{true: "有", false: "没有"}[c.same])
+		}
+		if !c.same && strings.Contains(todayBriefRule(todayBriefFacts(in)), "缩量") {
+			t.Fatalf("%02d:%02d：开盘头 5 分钟不写缩量", c.hh, c.mm)
+		}
+	}
+}
