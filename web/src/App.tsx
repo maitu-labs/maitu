@@ -27,6 +27,7 @@ import { NewsProvider } from './newsStore'
 import { NotificationCenter } from './ui/NotificationCenter'
 import { useAIConfigState } from './ui/useAIConfig'
 import { pageTitle } from './pageTitle'
+import { shouldFocusMainAfterNav } from './ui/terminalKeys'
 import { nextThemePreference, THEME_PREFERENCE_LABEL } from './themeMode'
 import { spriteKey } from './topBarModel'
 // v4 P14：上手清单与帮助面板（v5 W2 起入口在系统菜单 ⚙，面板与 ? 热键由 OnboardingTopbar 常驻挂载）、首页上手条。
@@ -163,6 +164,8 @@ export default function App() {
   const [routeEffectSeq, setRouteEffectSeq] = useState(0)
   const [mobileOpen, setMobileOpen] = useState(false)
   const mobileDrawer = useRef<HTMLDialogElement>(null)
+  const topbarRef = useRef<HTMLElement>(null)
+  const mainRef = useRef<HTMLElement>(null)
   const [cmdOpen, setCmdOpen] = useState(false)
   // 键盘精灵：命令面板懒加载期间继续敲的字符先攒在这里，面板挂载后一次性带进搜索框。
   const paletteSeed = useRef<string | null>(null)
@@ -220,6 +223,13 @@ export default function App() {
 
   // WP-8 U14：标签页标题跟随当前页面。
   useEffect(() => { document.title = pageTitle(path, auth === 'in') }, [auth, path])
+
+  // v7（12-21 反馈）：点顶栏导航切页后焦点会停在导航链接上，空格、回车被链接吃掉（云图按空格固定不了浮窗）。
+  // 切页时焦点还在顶栏的链接、按钮上就移到主内容区（不滚动；输入框里或页面已经自己聚焦了的不动）。
+  // 主内容区带页面名，读屏软件读到的是“云图 主要区域”，和点了链接后的预期一致。
+  useEffect(() => {
+    if (shouldFocusMainAfterNav(document.activeElement, topbarRef.current)) mainRef.current?.focus({ preventScroll: true })
+  }, [path])
 
   useEffect(() => {
     if (auth !== 'in') return
@@ -335,7 +345,7 @@ export default function App() {
     <NewsProvider>
     <OverviewDataContext.Provider value={{ data: overviewData, setData: setOverviewData }}>
     <div className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]">
-      <header className="topbar">
+      <header ref={topbarRef} className="topbar">
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
@@ -421,7 +431,7 @@ export default function App() {
       )}
 
       {/* V12：所有页面同一内容宽度，切换页面时左右边缘不跳（专业终端一屏铺满） */}
-      <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-4 lg:px-6 lg:py-5">
+      <main ref={mainRef} tabIndex={-1} aria-label={page.label} className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-4 outline-none lg:px-6 lg:py-5">
         <WorkspaceSubnav path={page.path} modules={modules} className="mb-3" />
         {page.path === 'overview' && !disabledModule && <OnboardingStrip />}
         <ErrorBoundary resetKey={path}>
