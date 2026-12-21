@@ -60,6 +60,10 @@ func (s *Server) savePriceAlert(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "美股插件未运行，装好并启用美股插件后再设美股告警")
 			return
 		}
+		if !s.usAlertCodeKnown(r.Context(), alert.Code) { // 代码格式对、但美股清单和插件搜索都没有（手误如 AAPLL）
+			writeErr(w, http.StatusBadRequest, "美股清单里没有这个代码，请检查代码是否写对")
+			return
+		}
 		if alert.Name == "" { // 名称没填时用美股清单里的中文名（规则表、推送都写“名称 代码”）
 			if name := []rune(s.usInfos(r.Context(), []string{alert.Code})[alert.Code].Name); len(name) <= 80 {
 				alert.Name = string(name)
@@ -199,6 +203,40 @@ func (s *Server) deleteCompositeAlert(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// usAlertCodeKnown 判断美股代码能不能存成告警规则（v8-G4）：美股清单里有就行；没有时问一次插件搜索，精确找到才算有（顺手补进清单）。
+// 清单读不到、插件没装、插件不支持搜索或搜索出错时不拦，免得上游抖动挡住正常保存；只有插件明确答“没有这个代码”时才拒绝。
+func (s *Server) usAlertCodeKnown(ctx context.Context, code string) bool {
+	_, inList, listErr := s.store.IntlSecurity(ctx, job.USMarketID, code)
+	src, _, installed := s.us.Source()
+	known, found := usCodeKnown(code, inList, listErr, installed, func() ([]ds.Security, error) {
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return src.SearchSecurities(cctx, job.USMarketID, code, 5)
+	})
+	if found != nil {
+		sec := store.IntlSecurity{Market: job.USMarketID, Symbol: code, Exchange: found.Exchange, NameCN: found.NameCn, NameEN: found.NameEn, Type: found.Type, Currency: found.Currency, Lot: found.Lot}
+		_, _ = s.store.UpsertIntlSecurities(ctx, []store.IntlSecurity{sec}, s.now())
+	}
+	return known
+}
+
+// usCodeKnown 是 usAlertCodeKnown 的判断部分（纯函数，单测见 alerts_us_test.go）；found 是插件搜索精确命中、要补进清单的那一条。
+func usCodeKnown(code string, inList bool, listErr error, installed bool, search func() ([]ds.Security, error)) (known bool, found *ds.Security) {
+	if inList || listErr != nil || !installed {
+		return true, nil
+	}
+	hits, err := search()
+	if err != nil {
+		return true, nil
+	}
+	for i := range hits {
+		if hits[i].Symbol == code {
+			return true, &hits[i]
+		}
+	}
+	return false, nil
+}
+
 // ---- v8-G4：美股告警的监控状态与现价（规则表用；方案 4.8，0.4 节“告警监控状态取不到时写一行原因和上次取到的时间”） ----
 
 // usAlertStaleAfter：常规时段内超过这么久没收到可评估的报价，规则表就写“美股报价暂时取不到”。
@@ -207,36 +245,56 @@ const usAlertStaleAfter = 3 * time.Minute
 
 // usAlertWatchItem 是一只美股（有启用的美股告警规则）的监控状态。
 type usAlertWatchItem struct {
-	// State：paused（美股插件没装或已停用，规则不丢但不评估）/ closed（不在美股常规时段）/ stale（常规时段内取不到报价）/ watching。
+	// State：paused（美股插件没装或已停用，规则不丢但不评估）/ closed（不在美股常规时段）/ stale（常规时段内取不到报价）/
+	// waiting（插件在应答，但开盘 10 分钟后还没有可评估的实时报价，报价停在上一次收盘）/ watching。
 	State   string       `json:"state"`
 	Message string       `json:"message"`
-	LastAt  int64        `json:"lastAt,omitempty"` // 上次收到可评估报价的时刻（Unix 毫秒，本进程内）
+	LastAt  int64        `json:"lastAt,omitempty"` // 上次在常规时段内收到报价的时刻（Unix 毫秒，本进程内；不论能否评估）
 	Quote   *job.USQuote `json:"quote,omitempty"`  // 现价（与美股页同一份短缓存），没取到时不给
 }
 
-// usAlertWatchState 按插件、时段与最近一次收到报价的时刻给出状态和一句白话（纯函数，单测见 alerts_us_test.go）。
-// open 是本时段开盘时刻（inSession 时有效）；nextOpen 是下一次开盘（北京时间显示，零值时不写）。
-func usAlertWatchState(installed, inSession bool, open, now, last time.Time, nextOpen time.Time) (state, message string) {
-	if !installed {
+// usAlertWaitAfter：开盘这么久以后还没收到任何可评估的报价（只有停在昨收的帧），规则表写“今晚尚未收到实时报价”。
+const usAlertWaitAfter = 10 * time.Minute
+
+// usWatchInput 是判断一只美股监控状态要用的几样（都由调用方取好，usAlertWatchState 是纯函数）。
+type usWatchInput struct {
+	installed, inSession bool
+	open, now            time.Time // open：本时段开盘时刻（inSession 时有效）
+	last                 time.Time // 上次在常规时段内收到报价（任意一帧）的时刻
+	lastEval             time.Time // 上次收到可评估报价（session=regular、不早于当天开盘）的时刻
+	quoteAt              time.Time // 当前报价的成交时间（没有报价时为零值）
+	nextOpen             time.Time // 下一次开盘（休市时写北京时间，零值时不写）
+}
+
+// usAlertWatchState 按插件、时段与最近收到报价的时刻给出状态和一句白话（纯函数，单测见 alerts_us_test.go）。
+func usAlertWatchState(in usWatchInput) (state, message string) {
+	if !in.installed {
 		return "paused", "已暂停：美股插件未运行"
 	}
-	if !inSession {
-		if nextOpen.IsZero() {
+	if !in.inSession {
+		if in.nextOpen.IsZero() {
 			return "closed", "休市中，开盘后自动监控"
 		}
-		return "closed", "休市中，开盘后自动监控（北京 " + nextOpen.In(ds.Shanghai).Format("01-02 15:04") + "）"
+		return "closed", "休市中，开盘后自动监控（北京 " + in.nextOpen.In(ds.Shanghai).Format("01-02 15:04") + "）"
 	}
-	ref := open
-	if last.After(ref) {
-		ref = last
+	ref := in.open
+	if in.last.After(ref) {
+		ref = in.last
 	}
-	if now.Sub(ref) <= usAlertStaleAfter {
-		return "watching", "监控中"
+	if in.now.Sub(ref) > usAlertStaleAfter {
+		if in.last.IsZero() || in.last.Before(in.open) {
+			return "stale", "美股报价暂时取不到，本时段还没取到过"
+		}
+		return "stale", "美股报价暂时取不到 · 上次取到 北京 " + in.last.In(ds.Shanghai).Format("15:04")
 	}
-	if last.IsZero() || last.Before(open) {
-		return "stale", "美股报价暂时取不到，本时段还没取到过"
+	// 插件在应答，但开盘 10 分钟后收到的仍全是停在昨收的帧：这时规则一条也触发不了，不能写“监控中”。
+	if in.now.Sub(in.open) > usAlertWaitAfter && in.lastEval.Before(in.open) {
+		if in.quoteAt.IsZero() {
+			return "waiting", "今晚尚未收到实时报价"
+		}
+		return "waiting", "今晚尚未收到实时报价 · 报价停在 美东 " + in.quoteAt.In(market.USMeta.Location()).Format("01-02 15:04")
 	}
-	return "stale", "美股报价暂时取不到 · 上次取到 北京 " + last.In(ds.Shanghai).Format("15:04")
+	return "watching", "监控中"
 }
 
 // usNextOpen 返回 now 之后最近一次美股常规时段的开盘时刻（按美股日历，最多看 10 天）。
@@ -286,8 +344,13 @@ func (s *Server) usAlertWatch(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, code := range codes {
 		last, _ := s.priceAlerts.USLastSample(code)
+		lastEval, _ := s.priceAlerts.USLastEvaluable(code)
+		in := usWatchInput{installed: installed, inSession: inSession, open: open, now: now, last: last, lastEval: lastEval, nextOpen: nextOpen}
+		if q, ok := quotes[code]; ok && q.TS > 0 {
+			in.quoteAt = time.UnixMilli(q.TS)
+		}
 		item := usAlertWatchItem{}
-		item.State, item.Message = usAlertWatchState(installed, inSession, open, now, last, nextOpen)
+		item.State, item.Message = usAlertWatchState(in)
 		if !last.IsZero() {
 			item.LastAt = last.UnixMilli()
 		}

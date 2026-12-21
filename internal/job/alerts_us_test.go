@@ -308,21 +308,28 @@ func TestUSIndexAlertMessageHasNoDollar(t *testing.T) {
 
 func TestUSAlertNote(t *testing.T) {
 	at := nyTime(2026, 12, 21, 10, 31)
+	soon := at.Add(20 * time.Second)
 	for _, tc := range []struct {
 		q    USQuote
+		now  time.Time
 		want string
 	}{
-		{USQuote{}, "美东 10:31 · 北京 23:31"},
-		{USQuote{Delayed: true, DelaySec: 15}, "美东 10:31 · 北京 23:31 · 行情延迟约 15 秒"},
-		{USQuote{Delayed: true, DelaySec: 900}, "美东 10:31 · 北京 23:31 · 行情延迟约 15 分钟"},
-		{USQuote{Delayed: true}, "美东 10:31 · 北京 23:31 · 行情有延迟"},
+		{USQuote{}, soon, "美东 10:31 · 北京 23:31"},
+		{USQuote{Delayed: true, DelaySec: 15}, soon, "美东 10:31 · 北京 23:31 · 行情延迟约 15 秒"},
+		{USQuote{Delayed: true, DelaySec: 900}, at.Add(16 * time.Minute), "美东 10:31 · 北京 23:31 · 行情延迟约 15 分钟"},
+		{USQuote{Delayed: true}, soon, "美东 10:31 · 北京 23:31 · 行情有延迟"},
+		// 报价比现在早 15 分钟以上（不算插件标的延迟）：注明是几分钟前的报价，免得当成刚发生。
+		{USQuote{}, at.Add(14 * time.Minute), "美东 10:31 · 北京 23:31"},
+		{USQuote{}, at.Add(62 * time.Minute), "美东 10:31 · 北京 23:31 · 报价为 62 分钟前"},
+		{USQuote{Delayed: true, DelaySec: 900}, at.Add(31 * time.Minute), "美东 10:31 · 北京 23:31 · 行情延迟约 15 分钟 · 报价为 31 分钟前"},
 	} {
-		if got := usAlertNote(tc.q, at); got != tc.want {
+		if got := usAlertNote(tc.q, at, tc.now); got != tc.want {
 			t.Errorf("note = %q, want %q", got, tc.want)
 		}
 	}
 	// 夏令时：美东 10:31 是北京 22:31。
-	if got := usAlertNote(USQuote{}, nyTime(2027, 6, 1, 10, 31)); got != "美东 10:31 · 北京 22:31" {
+	dst := nyTime(2027, 6, 1, 10, 31)
+	if got := usAlertNote(USQuote{}, dst, dst); got != "美东 10:31 · 北京 22:31" {
 		t.Errorf("DST note = %q", got)
 	}
 }
@@ -382,4 +389,66 @@ func TestUSAlertEngineKeepsPollerOnlyDuringSession(t *testing.T) {
 		defer hub.mu.Unlock()
 		return hub.usCancel == nil
 	})
+}
+
+// Fable 评审必须改第 1 条：“当日涨跌幅”每天从 0 重新算。第一天收在 −6%（触发一次），第二天第一帧常规时段报价 −7% 应当再触发一次，
+// 同一天后面的 −7.5% 不再触发。价格类规则不重置（昨天 339、今天开盘 330、阈值 337，照常按穿越触发）。
+func TestUSChangePctAlertResetsBaselineEachSession(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "us-two-days.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	u := NewUSMarket(st, ds.Env{})
+	u.source = func() (ds.MarketSource, string, bool) { return &fakeUSSource{batch: 20}, "fake-us", true }
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	hub.SetUSMarket(u)
+	var now time.Time
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	created := nyTime(2026, 12, 17, 9, 0)
+	pctRule, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: "us", Code: "AAPL", Name: "苹果", Metric: "change_pct", Op: "lte", Threshold: -5, Enabled: true, CooldownMin: 60}, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priceRule, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: "us", Code: "AAPL", Name: "苹果", Metric: "price", Op: "lte", Threshold: 337, Enabled: true, CooldownMin: 60}, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := []store.PriceAlert{pctRule, priceRule}
+	frame := func(at time.Time, price, pct float64) {
+		t.Helper()
+		now = at.Add(10 * time.Second)
+		feedUS(t, engine, rules, USQuote{Symbol: "AAPL", Price: price, PrevClose: price / (1 + pct/100), Pct: pct, TS: at.UnixMilli(), Session: "regular"})
+	}
+	count := func() (pct, price int) {
+		t.Helper()
+		logs, err := st.PriceAlertLogs(ctx, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range logs {
+			if l.Metric == "change_pct" {
+				pct++
+			} else {
+				price++
+			}
+		}
+		return
+	}
+
+	frame(nyTime(2026, 12, 17, 10, 0), 345, -3)  // 第一天：建基线
+	frame(nyTime(2026, 12, 17, 15, 59), 339, -6) // 收在 −6%：涨跌幅规则触发
+	if p, pr := count(); p != 1 || pr != 0 {
+		t.Fatalf("day 1: change triggers %d, price triggers %d; want 1, 0", p, pr)
+	}
+	frame(nyTime(2026, 12, 18, 9, 31), 330, -7) // 第二天开盘直接 −7%：上一次按 0 算，再触发；价格 339 → 330 穿越 337
+	if p, pr := count(); p != 2 || pr != 1 {
+		t.Fatalf("day 2 open: change triggers %d, price triggers %d; want 2, 1", p, pr)
+	}
+	frame(nyTime(2026, 12, 18, 9, 40), 329, -7.5) // 同一天继续下跌：不再触发
+	if p, pr := count(); p != 2 || pr != 1 {
+		t.Fatalf("same day: change triggers %d, price triggers %d; want still 2, 1", p, pr)
+	}
 }

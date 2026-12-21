@@ -161,7 +161,7 @@ export function usAlertQuote(q: { price: number; prevClose?: number; pct: number
 }
 
 /**
- * 规则表里美股规则的监控状态一行（/api/alerts/us-watch）：已暂停、取不到报价写警示色；休市写灰色；监控中不另写（行上已有“仅常规时段”）。
+ * 规则表里美股规则的监控状态一行（/api/alerts/us-watch）：已暂停、取不到报价写警示色；休市、今晚尚未收到实时报价写灰色；监控中不另写（行上已有“仅常规时段”）。
  */
 export function usWatchLine(item: { state: string; message: string } | undefined): { text: string; tone: 'warn' | 'muted' } | null {
   if (!item || !item.message || item.state === 'watching') return null

@@ -40,9 +40,20 @@ type AlertEngine struct {
 	perpMu            sync.Mutex
 	perpConfig        func() config.CryptoPerp
 	perpEvery         time.Duration
-	// v8-G4：每只美股最近一次在常规时段内收到报价的时刻（规则表“上次取到”；记收到的时刻，延迟报价、冷门股没成交都不算断）。
+	// v8-G4：每只美股最近一次在常规时段内收到报价的时刻（规则表“上次取到”；记收到的时刻，延迟报价、冷门股没成交都不算断），
+	// 与最近一次收到可评估报价（session=regular 且不早于当天开盘）的时刻（规则表“今晚尚未收到实时报价”）。
 	usMu   sync.Mutex
 	usLast map[string]time.Time
+	usEval map[string]time.Time
+	// v8-G4：美股当天的常规时段（按美东日期缓存，10 分钟内不重读日历），每帧判断开盘时刻不再查库。
+	usDayMu sync.Mutex
+	usDay   usDayCache
+}
+
+type usDayCache struct {
+	date     string
+	at       time.Time
+	sessions []market.Interval
 }
 
 type watchSignal struct {
@@ -411,20 +422,51 @@ func usAlertSample(q USQuote, now, open time.Time, inSession bool) (price float6
 	return q.Price, &pct, at, true
 }
 
+// usStaleQuoteAfter：触发用的报价比现在早这么久以上（扣掉插件标的延迟）时，文案注明报价是几分钟前的，免得当成刚发生。
+const usStaleQuoteAfter = 15 * time.Minute
+
 // usAlertNote 是美股告警文案末尾的两个时间（美东、北京）和延迟说明：“美东 10:31 · 北京 23:31 · 行情延迟约 15 秒”。
-func usAlertNote(q USQuote, at time.Time) string {
+// 报价比现在早 15 分钟以上（不算插件标的延迟）时再加“报价为 N 分钟前”（例如上游断了一阵、恢复前的最后一帧）。
+func usAlertNote(q USQuote, at, now time.Time) string {
 	note := "美东 " + at.In(market.USMeta.Location()).Format("15:04") + " · 北京 " + at.In(datasource.Shanghai).Format("15:04")
-	if !q.Delayed {
-		return note
+	if q.Delayed {
+		switch {
+		case q.DelaySec >= 60:
+			note += fmt.Sprintf(" · 行情延迟约 %d 分钟", q.DelaySec/60)
+		case q.DelaySec > 0:
+			note += fmt.Sprintf(" · 行情延迟约 %d 秒", q.DelaySec)
+		default:
+			note += " · 行情有延迟"
+		}
 	}
-	switch {
-	case q.DelaySec >= 60:
-		return note + fmt.Sprintf(" · 行情延迟约 %d 分钟", q.DelaySec/60)
-	case q.DelaySec > 0:
-		return note + fmt.Sprintf(" · 行情延迟约 %d 秒", q.DelaySec)
-	default:
-		return note + " · 行情有延迟"
+	delay := time.Duration(max(q.DelaySec, 0)) * time.Second
+	if age := now.Sub(at); age >= usStaleQuoteAfter+delay {
+		note += fmt.Sprintf(" · 报价为 %d 分钟前", int(age/time.Minute))
 	}
+	return note
+}
+
+// usOpenCached 同 usRegularOpen，但当天的常规时段按美东日期缓存（10 分钟内不重读日历）：watch 每收到一帧都要判断一次。
+func (e *AlertEngine) usOpenCached(ctx context.Context, now time.Time) (time.Time, bool) {
+	u := e.hub.usMarket()
+	if u == nil {
+		return time.Time{}, false
+	}
+	m := &market.USMeta
+	date := m.LocalDate(now)
+	e.usDayMu.Lock()
+	c := e.usDay
+	if c.date != date || c.at.IsZero() || now.Sub(c.at).Abs() > 10*time.Minute {
+		c = usDayCache{date: date, at: now, sessions: m.SessionsOn(u.Day(ctx, date))}
+		e.usDay = c
+	}
+	e.usDayMu.Unlock()
+	for _, iv := range c.sessions {
+		if !now.Before(iv.Open) && now.Before(iv.Close) {
+			return iv.Open, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // usPricePrefix 是美股价格前的符号：个股、ETF 写 $，指数是点数不写。
@@ -435,15 +477,29 @@ func (e *AlertEngine) usPricePrefix(ctx context.Context, code string) string {
 	return "$"
 }
 
-func (e *AlertEngine) noteUSSample(code string, at time.Time) {
+func (e *AlertEngine) noteUSSample(code string, at time.Time, evaluable bool) {
 	e.usMu.Lock()
 	defer e.usMu.Unlock()
 	if e.usLast == nil {
-		e.usLast = map[string]time.Time{}
+		e.usLast, e.usEval = map[string]time.Time{}, map[string]time.Time{}
 	}
 	if at.After(e.usLast[code]) {
 		e.usLast[code] = at
 	}
+	if evaluable && at.After(e.usEval[code]) {
+		e.usEval[code] = at
+	}
+}
+
+// USLastEvaluable 返回最近一次收到这只美股可评估报价（session=regular、不早于当天开盘）的时刻；本进程从没收到时 ok 为 false。
+func (e *AlertEngine) USLastEvaluable(code string) (time.Time, bool) {
+	if e == nil {
+		return time.Time{}, false
+	}
+	e.usMu.Lock()
+	defer e.usMu.Unlock()
+	at, ok := e.usEval[code]
+	return at, ok
 }
 
 // USLastSample 返回最近一次在常规时段内收到这只美股报价的时刻（v8-G4，规则表写“上次取到”）；本进程从没取到时 ok 为 false。
@@ -573,6 +629,7 @@ func alertSample(data any) (price float64, change *float64, at time.Time, needTr
 }
 
 func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchRules, events <-chan LiveEvent, generation uint64, healthy *bool) {
+	var usPrefix *string // v8-G4：美股价格前缀，按订阅缓存
 	for {
 		select {
 		case <-ctx.Done():
@@ -582,18 +639,22 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 				return
 			}
 			price, change, at, needTrading, sampled := alertSample(event.Data)
-			var extra store.AlertMessageExtra
+			var extra store.AlertObserveExtra
 			usQuote, isUS := event.Data.(USQuote)
 			if isUS { // v8-G4：美股只在常规时段、且报价不早于当天开盘时评估（usAlertSample）
 				now := e.now()
-				open, inSession := usRegularOpen(ctx, e.hub.usMarket(), now)
-				if inSession { // 常规时段内收到的每一帧都算“取到了”（插件在应答）；冷门股开盘后还没成交也不误报“取不到”
-					e.noteUSSample(usQuote.Symbol, now)
-				}
+				open, inSession := e.usOpenCached(ctx, now)
 				price, change, at, sampled = usAlertSample(usQuote, now, open, inSession)
 				needTrading = false
+				if inSession { // 常规时段内收到的每一帧都算“取到了”（插件在应答）；冷门股开盘后还没成交也不误报“取不到”
+					e.noteUSSample(usQuote.Symbol, now, sampled)
+				}
 				if sampled {
-					extra = store.AlertMessageExtra{PricePrefix: e.usPricePrefix(ctx, usQuote.Symbol), Note: usAlertNote(usQuote, at)}
+					if usPrefix == nil { // 证券类型（指数不写 $）在这条订阅里只查一次
+						p := e.usPricePrefix(ctx, usQuote.Symbol)
+						usPrefix = &p
+					}
+					extra = store.AlertObserveExtra{PricePrefix: *usPrefix, Note: usAlertNote(usQuote, at, now), DayStart: open}
 				}
 			}
 			if needTrading && !e.hub.trading() {
@@ -736,10 +797,10 @@ func compositeTopic(condition store.AlertCondition) string {
 }
 
 func (e *AlertEngine) observe(ctx context.Context, rule store.PriceAlert, value float64, at, now time.Time) error {
-	return e.observeWith(ctx, rule, value, at, now, store.AlertMessageExtra{})
+	return e.observeWith(ctx, rule, value, at, now, store.AlertObserveExtra{})
 }
 
-func (e *AlertEngine) observeWith(ctx context.Context, rule store.PriceAlert, value float64, at, now time.Time, extra store.AlertMessageExtra) error {
+func (e *AlertEngine) observeWith(ctx context.Context, rule store.PriceAlert, value float64, at, now time.Time, extra store.AlertObserveExtra) error {
 	entry, err := e.store.ObservePriceAlertWith(ctx, rule, value, at, now, extra)
 	if err != nil || entry == nil {
 		return err
@@ -753,7 +814,7 @@ func (e *AlertEngine) observeWith(ctx context.Context, rule store.PriceAlert, va
 	return nil
 }
 
-func safePriceAlertObserve(e *AlertEngine, ctx context.Context, rule store.PriceAlert, value float64, at, now time.Time, extra store.AlertMessageExtra) (err error) {
+func safePriceAlertObserve(e *AlertEngine, ctx context.Context, rule store.PriceAlert, value float64, at, now time.Time, extra store.AlertObserveExtra) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("告警 %d 评估 panic: %v", rule.ID, recovered)

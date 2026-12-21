@@ -1893,10 +1893,10 @@ export type CryptoDerivativesFlow = {
 
 // v8-G4：美股告警规则的监控状态与现价（GET /api/alerts/us-watch，键为美股代码）。
 export type USAlertWatchItem = {
-  /** paused：美股插件没装或已停用；closed：不在美股常规时段；stale：常规时段内取不到报价；watching：监控中。 */
-  state: 'paused' | 'closed' | 'stale' | 'watching'
+  /** paused：美股插件没装或已停用；closed：不在美股常规时段；stale：常规时段内取不到报价；waiting：开盘 10 分钟后仍只有停在昨收的报价；watching：监控中。 */
+  state: 'paused' | 'closed' | 'stale' | 'waiting' | 'watching'
   message: string
-  /** 上次收到可评估报价的时刻（Unix 毫秒）。 */
+  /** 上次在常规时段内收到报价的时刻（Unix 毫秒，不论能否评估）。 */
   lastAt?: number
   quote?: USQuote
 }

@@ -130,6 +130,7 @@ test('US rule watch line: paused and stale are warnings, closed is muted, watchi
   assert.deepEqual(usWatchLine({ state: 'paused', message: '已暂停：美股插件未运行' }), { text: '已暂停：美股插件未运行', tone: 'warn' })
   assert.deepEqual(usWatchLine({ state: 'stale', message: '美股报价暂时取不到 · 上次取到 北京 23:20' }), { text: '美股报价暂时取不到 · 上次取到 北京 23:20', tone: 'warn' })
   assert.equal(usWatchLine({ state: 'closed', message: '休市中，开盘后自动监控' }).tone, 'muted')
+  assert.deepEqual(usWatchLine({ state: 'waiting', message: '今晚尚未收到实时报价 · 报价停在 美东 12-18 15:59' }), { text: '今晚尚未收到实时报价 · 报价停在 美东 12-18 15:59', tone: 'muted' })
   assert.equal(usWatchLine({ state: 'watching', message: '监控中' }), null)
   assert.equal(usWatchLine(undefined), null)
 })
