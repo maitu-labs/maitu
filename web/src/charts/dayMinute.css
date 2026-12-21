@@ -1,0 +1,32 @@
+/* 日 K 双击弹出的“当天分时”浮动卡片（charts/DayMinuteCard）。看盘页与加密页共用；分时图的容器样式在这里按卡片作用域再给一份，
+   加密页不必加载看盘页的 watch.css。 */
+@layer theme, base, components, utilities;
+
+@layer components {
+  .dmcard { position: fixed; z-index: 60; display: flex; width: min(620px, calc(100vw - 16px)); height: min(430px, calc(100vh - 16px)); flex-direction: column;
+    border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow-md); color: var(--ink); font-size: 12px; }
+  .dmcard:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .dmcard-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); cursor: move; user-select: none; touch-action: none; }
+  .dmcard-title { display: flex; min-width: 0; flex: 1; align-items: baseline; gap: 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .dmcard-title b { font-size: 13px; font-weight: 600; }
+  .dmcard-title .mono { color: var(--ink-2); font-family: var(--font-mono); }
+  .dmcard-btn { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink-2); cursor: pointer; }
+  .dmcard-btn:hover:not(:disabled) { border-color: var(--line-strong); color: var(--ink); }
+  .dmcard-btn:disabled { color: var(--ink-3); cursor: default; opacity: .5; }
+  .dmcard-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .dmcard-stats { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 6px 12px; border-bottom: 1px solid var(--line); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .dmcard-stats b { color: var(--ink); font-family: var(--font-mono); font-weight: 500; }
+  .dmcard-stats b.up { color: var(--cn-up); }
+  .dmcard-stats b.down { color: var(--cn-down); }
+  .dmcard-body { position: relative; display: flex; min-height: 0; flex: 1; flex-direction: column; }
+  .dmcard-msg { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px; color: var(--ink-2); text-align: center; line-height: 1.6; }
+  .dmcard-msg button { padding: 2px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--accent); cursor: pointer; }
+  .dmcard-notes { padding: 4px 12px 6px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 11px; line-height: 1.5; }
+  .dmcard .wchart { position: relative; display: flex; min-height: 0; flex: 1; flex-direction: column; }
+  .dmcard .wchart-legend { display: flex; min-height: 24px; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 2px 12px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .dmcard .wchart-legend i { display: inline-block; width: 12px; height: 2px; margin-right: 5px; vertical-align: middle; border-radius: 1px; }
+  .dmcard .wchart-legend b { color: var(--ink); font-family: var(--font-mono); font-weight: 500; }
+  .dmcard .wchart-legend .note { color: var(--ink-3); font-size: 11px; }
+  .dmcard .wchart-box { position: relative; min-height: 0; flex: 1; }
+  .dmcard .wchart-box > .canvas { position: absolute; inset: 0 4px 0 4px; }
+}

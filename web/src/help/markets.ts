@@ -48,8 +48,8 @@ export const MARKETS_HELP: Record<string, HelpEntry> = {
     title: '图表工具条',
     what: '一行里放周期（同步的周期之外总有“4 小时”，和右栏多周期共振对得上）和指标（均线、布林、副图）；交易所与代理、图表引擎、回填更早历史收在“…”里。按 [ ] 周期往短 / 往长切一档。',
     aim: 'buy',
-    helps: '切周期看趋势，切副图看量能和动量；图表左拖加载更早的数据。',
-    source: '本地 K 线；指标在浏览器里按 K 线计算。',
+    helps: '切周期看趋势，切副图看量能和动量；图表左拖加载更早的数据。日 K 双击某一天看那天（UTC 日）的 1 分钟走势。',
+    source: '本地 K 线；指标在浏览器里按 K 线计算。日 K 双击弹出的 1 分钟走势取交易所 1 分钟线，一天按 UTC 00:00–24:00（北京时间 08:00 至次日 08:00，与日 K 同口径），均价为 VWAP；← → 切前一天、后一天，Esc 关闭。只有现货、TradingView 引擎支持。',
     track: '指标只是辅助，没有单独的战绩。',
   },
   'crypto-more': {
@@ -223,6 +223,7 @@ export const MARKETS_PAGES: Record<string, PageHelpEntry> = {
     blocks: ['workspace-segment', 'crypto-list', 'crypto-venue', 'crypto-quote', 'crypto-toolbar', 'crypto-resonance', 'crypto-funding', 'crypto-keylevels', 'crypto-perp-panel', 'crypto-archive', 'crypto-more'],
     shortcuts: [
       { keys: ['[', ']'], desc: '主图周期往短 / 往长切一档' },
+      { keys: ['双击', 'Enter'], desc: '日 K 上双击某一根，或图表聚焦时按 Enter：弹出那一天（UTC 日）的 1 分钟走势卡片' },
       { keys: ['↑', '↓'], desc: '焦点在左栏列表里时切换上一个 / 下一个交易对' },
     ],
   },

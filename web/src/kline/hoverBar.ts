@@ -149,8 +149,18 @@ export function hoverRows(bar: HoverBar, digits: number, opts: { volUnit?: strin
   return rows
 }
 
-/** 分时信息框：时间、价格、涨跌与涨跌幅（相对昨收 / 五日基准）、均价、成交量（手）。 */
-export function timeShareRows(p: { price: number; avg?: number; vol?: number; base: number }, digits: number): HoverRow[] {
+/** 成交量读数：整数（A 股的手）按千分位取整，小数（加密的币数）保留 3 位有效数字。 */
+export function volText(x: number): string {
+  if (!Number.isFinite(x)) return '—'
+  if (Math.abs(x) >= 100 || Math.abs(x - Math.round(x)) < 1e-6) return Math.round(x).toLocaleString('zh-CN')
+  return x.toPrecision(3)
+}
+
+/**
+ * 分时信息框：时间、价格、涨跌与涨跌幅（相对昨收 / 五日基准）、均价、成交量（手）。
+ * volume 给出时按它显示量（读数 = vol × scale，单位 unit；label 为“成交额”时这一行写成交额），用于指数（成交额）与加密（币数）。
+ */
+export function timeShareRows(p: { price: number; avg?: number; vol?: number; base: number }, digits: number, volume?: { scale: number; unit: string; label: string }): HoverRow[] {
   const change = p.base > 0 ? p.price - p.base : null
   const pct = p.base > 0 ? p.price / p.base - 1 : null
   const tone = direction(p.price, p.base > 0 ? p.base : null)
@@ -160,6 +170,9 @@ export function timeShareRows(p: { price: number; avg?: number; vol?: number; ba
     { label: '涨跌幅', value: signedPctText(pct), tone },
   ]
   if (p.avg !== undefined && p.avg > 0) rows.push({ label: '均价', value: p.avg.toFixed(digits), tone: direction(p.avg, p.base > 0 ? p.base : null) })
-  if (p.vol !== undefined && Number.isFinite(p.vol)) rows.push({ label: '成交量', value: `${Math.round(p.vol / 100).toLocaleString('zh-CN')} 手` })
+  if (p.vol !== undefined && Number.isFinite(p.vol)) {
+    if (volume) rows.push({ label: volume.label === '成交额' ? '成交额' : '成交量', value: `${volText(p.vol * volume.scale)} ${volume.unit}` })
+    else rows.push({ label: '成交量', value: `${Math.round(p.vol / 100).toLocaleString('zh-CN')} 手` })
+  }
   return rows
 }

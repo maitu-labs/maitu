@@ -117,6 +117,7 @@ type Server struct {
 	priceAlerts      *job.AlertEngine
 	indexWarmup      *job.IndexWarmup
 	intraday         *tdxIntradayPool
+	mday             *minuteDayDeps // 日 K 双击弹出的历史某日分时（minute_day.go）
 	// consistency 是数据健康“数值一致性”的后台检查结果；intradayProbe 联网核对分时根数（只在正式运行时设置，测试可替换）。
 	consistency          consistencyState
 	intradayProbe        func(ctx context.Context, now time.Time) []intradayCount
@@ -174,6 +175,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.ai.SetUsage(st) // P10-B2 每日对话配额持久化到 ai_usage_daily
 	srv.allowedHosts = allowedHosts(opt.Config)
 	srv.intraday = newTDXIntradayPool()
+	srv.mday = newMinuteDayDeps(tdxMinuteDaySource{pool: srv.intraday})
 	srv.tdxMonitor = opt.TDXMonitor
 	if srv.tdxMonitor != nil { // V6：自选与持仓的盘中异动留档为信号
 		srv.tdxMonitor.SetUnusualHook(job.NewUnusualSignalRecorder(st, srv.mineStockCodes).Record)
