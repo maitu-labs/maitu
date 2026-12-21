@@ -134,7 +134,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
               <div key={label}><span className="k">{label}</span><span className="v"><MissingValue reason={`${label}需要本地日线扩展数据，数据健康页可补`} /></span></div>
             ))}
             {pos !== null && (
-              <div className="r52" title={`52 周区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（按本地日线）`}>
+              <div className="r52" title={`52 周区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（前复权，按本地日线；与概况同一口径）`}>
                 <span className="k">52 周</span><span className="bar52" aria-label={`处于 52 周区间 ${Math.round(pos)}% 位置`}><i style={{ left: `${pos}%` }} /></span>
               </div>
             )}

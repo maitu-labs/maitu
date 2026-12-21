@@ -42,7 +42,7 @@ import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab
 import { usCodeFromHash } from './usTarget'
 import { USSecurityPage } from './USSecurityPage'
 import { WatchList, type WatchGroup } from './WatchList'
-import { closeTab, feedNote, initialPeriod, lastValued, LIST_TOPIC_CAP, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
+import { closeTab, feedNote, initialPeriod, isExchangeFundCode, lastValued, LIST_TOPIC_CAP, qfqCloses, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
 import { activeBottom, catFromQuery, firstToOpen, myDayFlags, parseBottomKey, parseWatchCat, type BottomKey, type WatchCat } from './watchTerminalModel'
 
 const CORE_ETFS: SecRef[] = [
@@ -73,11 +73,13 @@ function fromHash(): Target | null {
   const route = resolveHash(location.hash)
   if (route.page !== 'quote') return null
   const [first = '', second = ''] = route.rest
-  if (route.rest.length === 2 && /^(stock|fund|ofund|index)$/.test(first) && /^\d{6}$/.test(second)) return { kind: first, code: second }
-  if (route.rest.length === 1 && /^\d{6}$/.test(first)) return { kind: 'stock', code: first }
+  // v7-W7（v5 盘中补测 P2-7）：手输 #/watch/stock/510300 这类地址把场内基金当股票（2 位小数、标签“沪 A”），按代码纠正成 fund。
+  const fixKind = (kind: string, code: string) => (kind === 'stock' && isExchangeFundCode(code) ? 'fund' : kind)
+  if (route.rest.length === 2 && /^(stock|fund|ofund|index)$/.test(first) && /^\d{6}$/.test(second)) return { kind: fixKind(first, second), code: second }
+  if (route.rest.length === 1 && /^\d{6}$/.test(first)) return { kind: fixKind('stock', first), code: first }
   if (route.rest.length) return null
   const params = new URLSearchParams(route.query)
-  const kind = params.get('kind') ?? '', code = params.get('code') ?? ''
+  const code = params.get('code') ?? '', kind = fixKind(params.get('kind') ?? '', code)
   if (!isQuoteTarget(kind, code)) return null
   const date = params.get('date') ?? '', end = params.get('end') || date
   const tradeFocus = datePattern.test(date) && datePattern.test(end) && date <= end ? { from: date, to: end, open: params.get('open') === '1' } : undefined
@@ -487,10 +489,11 @@ function CNWatchPage() {
     const last = (xs?: (number | null)[]) => { if (!xs) return null; for (let i = xs.length - 1; i >= Math.max(0, xs.length - 10); i--) if (xs[i] != null) return xs[i]; return null }
     const today = snap?.date ?? ''
     const vols = data.volume ? (data.dates[n - 1] === today ? data.volume.slice(0, -1) : data.volume) : []
-    const window = data.close.slice(-250)
+    // v7-W7：52 周区间按前复权收盘（与概况同一口径，除权除息前的高点按今天的价位折算）。
+    const r52 = range52(data.kind === 'ofund' ? data.close : qfqCloses(data.close, data.adjusted))
     return {
       lastClose: { date: data.dates[n - 1], close: data.close[n - 1], prev: n > 1 ? data.close[n - 2] : 0 },
-      hi52: window.length ? Math.max(...window) : null, lo52: window.length ? Math.min(...window) : null,
+      hi52: r52?.hi ?? null, lo52: r52?.lo ?? null,
       pastVols: vols.slice(-5), peTtm: pe.value, peDate: pe.date, lastDate: data.dates[n - 1], totalMv: last(data.totalMv), floatMv: last(data.floatMv),
     }
   }, [data, snap?.date])

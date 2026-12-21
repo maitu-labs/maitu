@@ -224,3 +224,23 @@ test('v7-W7 outer/inner volume uses a compact form that does not wrap', async ()
   assert.equal(compactLots(3560000), '356万手')
   assert.ok(!/\s/.test(compactLots(3560000)))
 })
+
+test('v7-W7 52-week range uses one forward-adjusted series; stock/51xxxx opens as a fund', async () => {
+  const { qfqCloses, range52, rangePosition, isExchangeFundCode } = await import('./watchModel.ts')
+  // 除息：不复权 1555 → 1500（派 55），复权序列连续。前复权后 52 周最高按今天的价位折算，不再出现“100% 位置”而最高是 1555。
+  const close = [1400, 1555, 1500, 1510]
+  const adjusted = [1455, 1610, 1610, 1620] // 复权：除息日没有跳空
+  const q = qfqCloses(close, adjusted)
+  assert.equal(q.length, 4)
+  assert.equal(q[3], 1510)
+  const r = range52(q)
+  assert.ok(Math.abs(r.hi - 1510) < 1e-9 && r.hi !== 1555)
+  assert.ok(Math.abs(r.lo - 1455 * 1510 / 1620) < 1e-9)
+  assert.equal(Math.round(rangePosition(1510, r.lo, r.hi)), 100)
+  // 复权序列缺失：退回不复权。
+  assert.deepEqual(qfqCloses([1, 2], null), [1, 2])
+  assert.deepEqual(qfqCloses([1, 2], [1]), [1, 2])
+  assert.equal(range52([]), null)
+  assert.ok(isExchangeFundCode('510300') && isExchangeFundCode('159915') && isExchangeFundCode('588000') && isExchangeFundCode('161725'))
+  assert.ok(!isExchangeFundCode('600519') && !isExchangeFundCode('000300') && !isExchangeFundCode('300750') && !isExchangeFundCode('51030'))
+})

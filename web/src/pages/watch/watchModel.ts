@@ -374,3 +374,26 @@ export function compactLots(n: number): string {
   if (n >= 1e4) return `${(n / 1e4).toFixed(n >= 1e6 ? 0 : n >= 1e5 ? 1 : 2)}万手`
   return `${Math.round(n).toLocaleString('zh-CN')}手`
 }
+
+/**
+ * 前复权收盘（v7-W7，v5 盘中补测 P2-4）：把复权序列按最后一天折算到最新价位，分红除权前后的价格可比。
+ * 52 周最高、最低、区间位置都用这一条（以前位置用复权、最高最低用不复权，茅台除息后写“100% 位置”而最高是 1555）。
+ * 复权序列缺失或长度不一致时退回不复权收盘。
+ */
+export function qfqCloses(close: readonly number[], adjusted: readonly (number | null | undefined)[] | null | undefined): number[] {
+  const n = close.length
+  if (!adjusted || adjusted.length !== n || !n) return [...close]
+  const lastAdj = adjusted[n - 1]
+  if (!(typeof lastAdj === 'number' && lastAdj > 0) || !(close[n - 1] > 0)) return [...close]
+  const k = close[n - 1] / lastAdj
+  return adjusted.map((x, i) => (typeof x === 'number' && x > 0 ? x * k : close[i]))
+}
+
+/** 最近 250 个交易日（约 52 周）的最高、最低（按 qfqCloses 的口径）；没有数据时为 null。 */
+export function range52(closes: readonly number[]): { hi: number; lo: number } | null {
+  const w = closes.slice(-250).filter((x) => x > 0)
+  return w.length ? { hi: Math.max(...w), lo: Math.min(...w) } : null
+}
+
+/** 场内基金代码（沪 50/51/52/56/58，深 15/16/18）：手输 #/watch/stock/510300 时按场内基金打开（v5 盘中补测 P2-7）。 */
+export const isExchangeFundCode = (code: string): boolean => /^(15|16|18|50|51|52|56|58)\d{4}$/.test(code)
