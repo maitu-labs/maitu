@@ -983,3 +983,13 @@ test('v7-W2：场景 X13、X14、X19 已追加，有通过标准、维度与 run
   }
   assert.deepEqual(resolveScenarioIds('x13,X19'), ['X13', 'X19'])
 })
+
+// v7-W7
+test('v7-W7：X14 补了 A 股部分（不新建场景），X11 已追加', () => {
+  const x14 = SCENARIOS.filter((x) => x.id === 'X14')
+  assert.equal(x14.length, 1, 'X14 只有一个')
+  assert.match(x14[0].title, /A 股/)
+  assert.match(x14[0].pass, /PageUp \/ PageDown 等同 ↑↓/)
+  const x11 = SCENARIOS.find((x) => x.id === 'X11')
+  assert.ok(x11 && x11.suite === 'v7' && x11.pass && x11.dims.length && typeof x11.run === 'function', 'X11 不完整')
+})
