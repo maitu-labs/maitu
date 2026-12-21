@@ -10,6 +10,7 @@
 //  4. 浏览器没有 Web Locks 时退回 localStorage 认领：同一事件 10 分钟内只有第一个认领的标签页弹。
 import { clusterKey, importanceLabel } from './notifyRules.ts'
 import { newsHeadline } from './newsLogic.ts'
+import { readStorageJSON, writeStorageJSON } from './safeStorage.ts'
 
 export type SystemNotifyState = 'granted' | 'denied' | 'default' | 'unsupported' | 'insecure'
 
@@ -182,4 +183,58 @@ export function showSystemNotice(content: { title: string; body: string; tag: st
   } catch {
     return false
   }
+}
+
+// ---- v7 N2：资讯与告警共用的系统通知闸门（同一个开关、同一套多标签页去重） ----
+// 选主标签页与“前台”锁是整个标签页共用的：资讯（NotificationCenter）和告警（AlertCenter）各自申请同名排他锁会互相卡住，
+// 所以做成模块级单例，按引用计数启停；任何一处打开了系统通知就参与竞选。
+
+const gate = { refs: 0, leader: false, stop: null as null | (() => void) }
+
+/** 开始参与系统通知（选主 + 前台锁）；返回的函数撤销这一次。多处调用只竞选一次。 */
+export function acquireSystemNotifyGate(): () => void {
+  gate.refs += 1
+  if (gate.refs === 1) {
+    const stopLeader = startLeaderElection(next => { gate.leader = next })
+    const stopVisible = trackVisibleLock()
+    gate.stop = () => { stopLeader(); stopVisible() }
+  }
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    gate.refs -= 1
+    if (gate.refs === 0) { gate.stop?.(); gate.stop = null; gate.leader = false }
+  }
+}
+
+export function isSystemNotifyLeader(): boolean {
+  return gate.leader
+}
+
+/** 现在要不要弹系统通知（开关、权限、主标签页、有没有本站标签页在前台）。restore：打开页面时恢复的旧内容不弹。 */
+export async function systemNotifyAllowed(prefs: { systemNotify: boolean; systemForeground: boolean }, restore = false): Promise<boolean> {
+  const state = currentSystemNotifyState()
+  if (!prefs.systemNotify || state !== 'granted' || !gate.leader || restore) return false
+  const anyVisible = await anyTabVisible()
+  return shouldSystemNotify({ enabled: prefs.systemNotify, state, leader: gate.leader, anyVisible, foreground: prefs.systemForeground })
+}
+
+/** 告警触发的系统通知内容：标题“告警 · 名称 代码”，正文为触发说明，tag 按触发记录去重（多标签页、重连补拉都只留一条）。 */
+export function alertNoticeContent(entry: { id: number; code: string; name?: string; message: string }): { title: string; body: string; tag: string } {
+  const who = [entry.name && entry.name !== entry.code ? entry.name : '', entry.code].filter(Boolean).join(' ')
+  const body = entry.message.length > 180 ? `${entry.message.slice(0, 179)}…` : entry.message
+  return { title: `告警 · ${who}`, body, tag: `mt-alert-${entry.id}` }
+}
+
+/** 没有 Web Locks 时系统通知的跨标签页认领记录。 */
+export const CLAIM_KEY = 'mt-sysnotify-claims'
+const TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+/** 这一条能不能由本标签页弹：有 Web Locks 时只有主标签页会走到这里，直接可以；没有时按 localStorage 认领（claimNotice）。 */
+export function claimSystemNotice(key: string, now = Date.now()): boolean {
+  if (hasWebLocks()) return true
+  const claim = claimNotice((readStorageJSON(CLAIM_KEY) ?? {}) as NoticeClaims, key, TAB_ID, now)
+  writeStorageJSON(CLAIM_KEY, claim.claims)
+  return claim.ok
 }
