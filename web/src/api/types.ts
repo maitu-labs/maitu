@@ -528,7 +528,7 @@ export type PluginsCatalogResp = {
 
 export type SecurityHit = { code: string; kind: 'stock' | 'fund' | 'ofund'; name: string; type?: string; hasData: boolean; delisted?: boolean }
 
-export type AlertTarget = { kind: 'stock' | 'fund' | 'crypto'; code: string; name: string }
+export type AlertTarget = { kind: 'stock' | 'fund' | 'crypto' | 'us'; code: string; name: string }
 export type AlertMetric = 'price' | 'change_pct' | 'pe_pct' | 'rsi14'
 export type PriceAlertInput = AlertTarget & {
   metric: AlertMetric; op: 'gte' | 'lte'; threshold: number; cooldownMin: number; enabled: boolean; note: string
@@ -1849,4 +1849,14 @@ export type SimLive = {
   /** 现在提交的模拟委托在哪一天按收盘价成交（YYYY-MM-DD）。 */
   nextMatchDate: string
   note?: string
+}
+
+// v8-G4：美股告警规则的监控状态与现价（GET /api/alerts/us-watch，键为美股代码）。
+export type USAlertWatchItem = {
+  /** paused：美股插件没装或已停用；closed：不在美股常规时段；stale：常规时段内取不到报价；watching：监控中。 */
+  state: 'paused' | 'closed' | 'stale' | 'watching'
+  message: string
+  /** 上次收到可评估报价的时刻（Unix 毫秒）。 */
+  lastAt?: number
+  quote?: USQuote
 }

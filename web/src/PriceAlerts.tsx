@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { BellPlus, X } from 'lucide-react'
-import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog } from './api'
+import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
+import { usAlertWatchApi } from './api/endpoints'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
 import { useSystemNotifier } from './hooks/useSystemNotifier'
@@ -17,10 +18,10 @@ import { hashHref } from './ui/stateViewsModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type QuoteSnap } from './hooks/quoteStore'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { useStreamStatus } from './hooks/streamHub'
-import { alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, type AlertQuote } from './alertTargetModel'
+import { alertMetricsFor, alertTargetHref, batchQuotable, stalledNote, PRICE_PRESETS, presetLabel, presetOp, presetThreshold, quoteText, triggerDistance, usAlertQuote, usWatchLine, US_SESSION_NOTE, type AlertQuote } from './alertTargetModel'
 
 const metrics: Record<AlertMetric, string> = { price: '价格', change_pct: '涨跌幅 (%)', pe_pct: '近 5 年 PE 分位 (%)', rsi14: 'RSI(14)' }
-const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对' }
+const kinds = { stock: 'A 股', fund: '场内 ETF', crypto: '加密交易对', us: '美股' }
 const formatTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' })
 const inputClass = 'rounded-md border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-sm text-[var(--ink)]'
 const closeCompositeMetrics = { has: (metric: CompositeMetric) => isCloseMetric(metric) }
@@ -88,8 +89,36 @@ function useDialogQuote(target: QuoteTargetRef | null): AlertQuote | undefined {
   useQuoteFeed(cn ? [cn] : [])
   const snap = useQuoteSnap(cn ? quoteKey(cn.kind, cn.code) : null)
   const crypto = useCryptoQuotes(target?.kind === 'crypto' ? [target] : [])
+  const us = useUSDialogQuote(target?.kind === 'us' ? target.code : null)
   if (!target) return undefined
+  if (target.kind === 'us') return us
   return target.kind === 'crypto' ? crypto[target.code] : snapQuote(snap)
+}
+
+/**
+ * v8-G4：设美股告警时弹窗里的现价：订阅美股报价推流 us:quote:{代码}（美股页开着时就是同一个主题，不多占轮询），断线时 15 秒取一次美股证券接口兜底。
+ */
+function useUSDialogQuote(code: string | null): AlertQuote | undefined {
+  const [quote, setQuote] = useState<USQuote | null>(null)
+  useEffect(() => { setQuote(null) }, [code])
+  useLiveStream<{ us_quote: USQuote }>(code ? `us:quote:${code}` : null, {
+    us_quote: (q) => { if (q.symbol === code) setQuote(q) },
+  }, async () => {
+    if (!code) return {}
+    const r = await api.securityUS(code)
+    return r.quote ? { us_quote: r.quote } : {}
+  }, { fallbackMs: 15_000 })
+  return usAlertQuote(quote)
+}
+
+/** v8-G4：规则表里美股规则的监控状态与现价（GET /api/alerts/us-watch，约 30 秒一次，后台标签页暂停）。 */
+function useUSAlertWatch(active: boolean): Record<string, USAlertWatchItem> {
+  const [items, setItems] = useState<Record<string, USAlertWatchItem>>({})
+  useVisibilityPoll(async () => {
+    const res = await usAlertWatchApi.get().catch(() => null)
+    if (res) setItems(res.items ?? {})
+  }, active ? 30_000 : null, { immediate: true, key: active ? 'us' : '' })
+  return items
 }
 
 /** 加密交易对的现价：用加密页已有的报价接口，30 秒刷新一次，后台标签页暂停。最多 10 只。 */
@@ -158,6 +187,13 @@ function RuleDistance({ rule, quote }: { rule: PriceAlert; quote: AlertQuote | u
     <HoverTip tip={`约 30 秒刷新一次${quote.time ? `，行情时间 ${quote.time.slice(-8)}` : ''}`}><span className="mono" {...(rule.metric === 'price' ? livePriceAttrs(rule, quote.price) : {})}>{d.current}</span></HoverTip>
     <span className="muted"> · </span>{d.tip ? <HoverTip tip={d.tip} className={`mono ${tone}`}>{d.distance}</HoverTip> : <span className={`mono ${tone}`}>{d.distance}</span>}
   </div>
+}
+
+/** v8-G4：美股规则的监控状态一行（已暂停、取不到报价、休市）；监控中不另写。 */
+function USWatchLine({ item }: { item: USAlertWatchItem | undefined }) {
+  const line = usWatchLine(item)
+  if (!line) return null
+  return <div className={`text-xs ${line.tone === 'warn' ? 'text-[var(--warn)]' : 'muted'}`} data-alert-part="us-watch" data-state={item?.state}>{line.text}</div>
 }
 
 /** 规则表的“名称 代码”，点进该证券的看盘页（加密进加密行情页；加密没有中文名时只写交易对）。 */
@@ -281,7 +317,14 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
   // 弹窗现价来自推流（A 股、ETF）：推流断开时变灰并写明停在哪一刻；加密走 30 秒一次的报价接口，不受推流影响。
   const streamStatus = useStreamStatus()
   const formStalled = formTarget && formTarget.kind !== 'crypto' && formQuote ? stalledNote(streamStatus, formQuote.time) : ''
-  const ruleQuotes = useRuleQuotes(ruleTargets)
+  const cnRuleQuotes = useRuleQuotes(ruleTargets)
+  // v8-G4：美股规则的监控状态与现价（插件未运行写“已暂停”，常规时段内取不到报价写上次取到的时间）。
+  const usWatch = useUSAlertWatch(ruleTargets.some((t) => t.kind === 'us'))
+  const ruleQuotes: Record<string, AlertQuote> = { ...cnRuleQuotes }
+  for (const [code, item] of Object.entries(usWatch)) {
+    const q = usAlertQuote(item.quote)
+    if (q) ruleQuotes[`us:${code}`] = q
+  }
   const thresholdInput = useRef<HTMLInputElement>(null)
   const opSelect = useRef<HTMLSelectElement>(null)
   const applyPreset = (pct: number) => {
@@ -304,14 +347,14 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
             const next = e.target.value as AlertTarget['kind']
             setKind(next)
-            if (next !== 'stock' && metric === 'pe_pct') setMetric('price')
+            if (!alertMetricsFor(next).includes(metric)) setMetric('price')
           }}>{Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label className="grid gap-1">代码<input className={inputClass} name="code" defaultValue={editing?.code} placeholder={kind === 'crypto' ? 'BTCUSDT' : kind === 'fund' ? '510300' : '600519'} maxLength={24} required /></label>
+          <label className="grid gap-1">代码<input className={inputClass} name="code" defaultValue={editing?.code} placeholder={kind === 'crypto' ? 'BTCUSDT' : kind === 'fund' ? '510300' : kind === 'us' ? 'AAPL' : '600519'} maxLength={24} required /></label>
           <label className="grid gap-1">名称（可选）<input className={inputClass} name="name" defaultValue={editing?.name} maxLength={80} /></label>
         </div>}
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="grid gap-1">指标<select className={inputClass} value={metric} onChange={(e) => setMetric(e.target.value as AlertMetric)}>
-            {Object.entries(metrics).filter(([value]) => kind === 'stock' || value !== 'pe_pct').map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {alertMetricsFor(kind).map((value) => <option key={value} value={value}>{metrics[value]}</option>)}
           </select></label>
           <label className="grid gap-1">触发方向<select ref={opSelect} className={inputClass} name="op" defaultValue={editing?.op ?? prefillOp ?? 'gte'}><option value="gte">上穿或达到</option><option value="lte">下穿或达到</option></select></label>
           <label className="grid gap-1">阈值<input ref={thresholdInput} className={inputClass} name="threshold" type="number" step="any" defaultValue={editing?.threshold ?? prefillThreshold} required /></label>
@@ -323,7 +366,8 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
           <label className="grid gap-1">冷却（分钟）<input className={inputClass} name="cooldown" type="number" min={1} max={10080} defaultValue={editing?.cooldownMin ?? 60} required /></label>
           <label className="grid gap-1">备注（可选）<input className={inputClass} name="note" defaultValue={editing?.note ?? notePreset} maxLength={300} /></label>
         </div>
-        <p className="muted m-0 text-xs">首次取值建立基线，穿越阈值时触发。{metric === 'pe_pct' || metric === 'rsi14' ? '收盘同步后检查。' : kind === 'crypto' ? '涨跌幅使用交易对的 24 小时变化。' : '在 A 股交易时段检查。'}</p>
+        <p className="muted m-0 text-xs">首次取值建立基线，穿越阈值时触发。{metric === 'pe_pct' || metric === 'rsi14' ? '收盘同步后检查。' : kind === 'crypto' ? '涨跌幅使用交易对的 24 小时变化。' : kind === 'us' ? '涨跌幅相对上一个常规时段收盘。' : '在 A 股交易时段检查。'}</p>
+        {kind === 'us' && <p className="m-0 text-xs text-[var(--ink-2)]" data-alert-part="us-session">{US_SESSION_NOTE}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={target ? onClose : () => { setCreating(false); setError('') }}>取消</button>
           <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? '保存中…' : '保存告警'}</button>
@@ -340,7 +384,8 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
             {items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
               <div className="min-w-0 break-words">
                 <AlertTargetName kind={item.kind} code={item.code} name={item.name} />
-                <div className="muted text-xs">{metrics[item.metric]} {item.op === 'gte' ? '≥' : '≤'} {item.threshold} · 冷却 {item.cooldownMin} 分钟</div>
+                <div className="muted text-xs">{metrics[item.metric]} {item.op === 'gte' ? '≥' : '≤'} {item.threshold} · 冷却 {item.cooldownMin} 分钟{item.kind === 'us' && <span className="tag tag-muted ml-1.5" data-alert-part="us-session">仅常规时段</span>}</div>
+                {item.kind === 'us' && item.enabled && <USWatchLine item={usWatch[item.code]} />}
                 {item.enabled && <RuleDistance rule={item} quote={ruleQuotes[`${item.kind}:${item.code}`]} />}
                 {item.note && <div className="muted text-xs">{item.note}</div>}
               </div>
