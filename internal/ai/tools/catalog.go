@@ -32,6 +32,10 @@ type Backend interface {
 	UnusualMoves(ctx context.Context, mineOnly bool, limit int) (any, error)
 	MarketNews(ctx context.Context, minImportance, hours, limit int, mineOnly bool) (any, error)
 	DataHealth(ctx context.Context) (any, error)
+	// v7 新增（见 catalog_us.go）：美股个股、美股大盘、加密市场。
+	USSecurity(ctx context.Context, code string) (any, error)
+	USMarketOverview(ctx context.Context) (any, error)
+	CryptoMarketOverview(ctx context.Context) (any, error)
 }
 
 // ScreenerQuery 是 query_screener 的已校验条件。
@@ -75,6 +79,8 @@ var ReadOnlyToolNames = []string{
 	"run_custom_backtest_preview", "run_multifactor_preview", "search_research_notes",
 	// v4 P2
 	"get_track_record", "get_market_cloud_summary", "get_unusual_moves", "get_market_news", "get_data_health",
+	// v7：美股与加密
+	"get_us_security", "get_us_market_overview", "get_crypto_market_overview",
 }
 
 const (
@@ -112,12 +118,12 @@ func clampInt(v, def, lo, hi int) int {
 	return min(max(v, lo), hi)
 }
 
-// NewReadOnlyRegistry 构建 16 个只读投研工具（v3 的 11 个 + v4 P2 的 5 个）。
+// NewReadOnlyRegistry 构建 19 个只读投研工具（v3 的 11 个 + v4 P2 的 5 个 + v7 的美股、加密 3 个）。
 func NewReadOnlyRegistry(b Backend) *Registry {
 	return NewRegistry(
 		Tool{
 			Name:        "get_market_overview",
-			Description: "A 股大盘总览：温度计最新打分/分档与持仓建议、宽基指数估值雷达（PE 分位/ERP/分档）、全市场涨跌广度与均线广度、当日通达信异动与涨幅排行摘要。无参数。",
+			Description: "A 股大盘总览（仅 A 股；美股页用 get_us_market_overview，加密页用 get_crypto_market_overview）：温度计最新打分/分档与持仓建议、宽基指数估值雷达（PE 分位/ERP/分档）、全市场涨跌广度与均线广度、当日通达信异动与涨幅排行摘要。无参数。",
 			Parameters:  schema(`{"type":"object","properties":{},"additionalProperties":false}`),
 			Execute: func(ctx context.Context, args json.RawMessage) (any, error) {
 				if err := DecodeArgs(args, &struct{}{}); err != nil {
@@ -128,7 +134,7 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 		},
 		Tool{
 			Name:        "get_stock_profile",
-			Description: "个股/ETF 画像：最新行情、PE/PB 及近 5 年分位、通达信主行业与概念、行业内估值分位、财报指标与股息率、本地筹码分布 CYQ（获利比例/平均成本/集中度），可选主力资金流。",
+			Description: "A 股个股/ETF 画像（仅 A 股，6 位代码；不查指数，指数代码会被当成同号股票；美股用 get_us_security）：最新行情、PE/PB 及近 5 年分位、通达信主行业与概念、行业内估值分位、财报指标与股息率、本地筹码分布 CYQ（获利比例/平均成本/集中度），可选主力资金流。",
 			Parameters:  schema(`{"type":"object","properties":{"code":{"type":"string","description":"6 位代码，如 600519"},"withFlow":{"type":"boolean","description":"是否查询通达信主力资金流（联网，默认 true）"}},"required":["code"],"additionalProperties":false}`),
 			Execute: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var in struct {
@@ -318,6 +324,7 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 			},
 		},
 		trackRecordTool(b), marketCloudTool(b), unusualMovesTool(b), marketNewsTool(b), dataHealthTool(b),
+		usSecurityTool(b), usMarketOverviewTool(b), cryptoMarketOverviewTool(b),
 	)
 }
 

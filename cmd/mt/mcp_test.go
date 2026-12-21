@@ -63,7 +63,7 @@ func TestRunMCPOverStdioKeepsStdoutClean(t *testing.T) {
 		t.Fatalf("want 4 responses, got %d: %s", len(byID), out.String())
 	}
 	tools := byID["2"]["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 16 {
+	if len(tools) != 19 { // v3 的 11 个 + v4 P2 的 5 个 + v7 的美股、加密 3 个
 		t.Fatalf("tools/list = %d", len(tools))
 	}
 	call := byID["3"]["result"].(map[string]any)
