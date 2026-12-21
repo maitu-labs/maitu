@@ -115,6 +115,8 @@ type USMarket struct {
 	source func() (ds.MarketSource, string, bool)
 	// state 可在测试中替换；默认按 ds.MarketSourceState 区分“停用”和“没装”（只在 source 取不到时调用）。
 	state func() (name, state string)
+	// v8-G3：财报日与一致预期的同步器（us_events.go），第一次调用 Earnings() 时创建
+	earnings *USEarnings
 
 	mu          sync.Mutex
 	quotes      map[string]usCachedQuote

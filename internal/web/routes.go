@@ -352,4 +352,7 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 
 	// v8-G4：美股告警规则的监控状态与现价（只读；插件未运行写“已暂停”，常规时段内取不到报价写上次取到的时间，见 alerts.go）。
 	api.HandleFunc("GET /api/alerts/us-watch", s.auth(s.usAlertWatch))
+
+	// v8-G3：美股财报日（只读库；报价头标签、风险地图提示、取不到时的一行原因，见 us_earnings.go）。
+	api.HandleFunc("GET /api/us/earnings/{code}", s.auth(s.usEarnings))
 }
