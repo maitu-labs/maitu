@@ -136,6 +136,8 @@ type Status struct {
 	Stats    Stats             `json:"stats"`
 	Push     PushLatency       `json:"push"`
 	Config   StatusConfig      `json:"config"`
+	// Guard：今天因价格偏离本地收盘过大而不采用的快照（按源计数）。
+	Guard GuardStatus `json:"guard"`
 }
 
 // PushLatency 是“收到快照 → 写出 SSE”的延迟分位数（毫秒）。
@@ -158,7 +160,7 @@ type StatusConfig struct {
 
 func (e *Engine) Status() Status {
 	now := e.now()
-	st := Status{Sources: e.sel.status(now), Feeds: map[string]string{}, Trading: e.trading(now), Stats: e.Stats()}
+	st := Status{Sources: e.sel.status(now), Feeds: map[string]string{}, Trading: e.trading(now), Stats: e.Stats(), Guard: e.guard.status(now)}
 	e.mu.Lock()
 	for lane, feed := range e.feeds {
 		st.Feeds[[]string{"focus", "list", "detail"}[lane]] = feed

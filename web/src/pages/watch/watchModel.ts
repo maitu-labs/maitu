@@ -34,6 +34,19 @@ export type StatusView = { tone: StatusTone; text: string; detail: string }
 
 type StatusQuote = AgeInput & { time: string; date: string; trading: boolean; feed: string; source: string }
 
+/**
+ * 交易时段内按快照时刻细分的状态，与顶栏 /api/market/status 的时段同口径：
+ * 9:15–9:25 集合竞价、9:25–9:30 即将开盘、11:30–13:00 午间休市、14:57–15:00 收盘竞价、15:00 之后已收盘，其余交易中。
+ */
+export function sessionPhase(hm: string): string {
+  if (hm < '09:25') return '集合竞价'
+  if (hm < '09:30') return '即将开盘'
+  if (hm >= '11:30' && hm < '13:00') return '午间休市'
+  if (hm >= '14:57' && hm < '15:00') return '收盘竞价'
+  if (hm >= '15:00') return '已收盘'
+  return '交易中'
+}
+
 /** 秒级时间：取 “YYYY-MM-DD HH:MM:SS” 的时分秒。 */
 export const clockOf = (time: string): string => (time.length >= 19 ? time.slice(11, 19) : time)
 
@@ -50,6 +63,7 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
   }
   const clock = clockOf(q.time)
   const src = sourceText(q.source)
+  if (q.feed === 'suspect') return { tone: 'warn', text: '报价待核 · 行情源价格异常', detail: '各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示，正常后自动恢复' }
   if (!q.trading || q.feed === 'closed') {
     const hm = clock.slice(0, 5)
     const sameDay = q.date === today
@@ -59,7 +73,7 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
     return { tone: 'closed', text: `已收盘 · 最后快照 ${when}`, detail: src }
   }
   const age = quoteAgeMs(q, now)
-  const parts = [`交易中 · ${clock}`, ageText(age)]
+  const parts = [`${sessionPhase(clock.slice(0, 5))} · ${clock}`, ageText(age)]
   if (src) parts.push(src)
   if (stream !== 'connected' && stream !== 'idle') return { tone: 'warn', text: '推送中断 · 轮询中', detail: parts.join(' · ') }
   if (q.feed === 'slow') return { tone: 'warn', text: `行情源异常 · 延迟 ${Math.round(age / 1000)} 秒`, detail: '主备源都失败，每 10 秒重试' }
@@ -110,7 +124,8 @@ export function volumeRatio(todayVol: number, pastVols: (number | null | undefin
 export type Metric = { label: string; value: string; tone?: 'up' | 'down' | ''; hint?: string; term?: GlossaryKey }
 
 type MetricQuote = { price: number; preClose: number; open: number; high: number; low: number; volume: number; amount: number; time: string; date: string }
-type MetricExtra = { pastVols?: (number | null)[]; peTtm?: number | null; totalMv?: number | null; floatMv?: number | null }
+/** peDate：市盈率取自哪一天（本地估值数据可能晚于日线几天甚至几周才同步）；lastDate：本地日线最后一天。 */
+type MetricExtra = { pastVols?: (number | null)[]; peTtm?: number | null; peDate?: string; lastDate?: string; totalMv?: number | null; floatMv?: number | null }
 
 const toneOf = (v: number, ref: number): 'up' | 'down' | '' => (v > ref ? 'up' : v < ref ? 'down' : '')
 
@@ -139,7 +154,8 @@ export function headerMetrics(q: MetricQuote, kind: string, extra: MetricExtra =
     if (extra.floatMv && extra.floatMv > 0 && q.amount > 0) {
       metrics.push({ label: '换手', term: 'turnoverRate', value: `${((q.amount / (extra.floatMv * 1e8)) * 100).toFixed(2)}%`, hint: '成交额 ÷ 流通市值（按最近收盘的流通市值估算）' })
     } else missing.push('换手')
-    if (extra.peTtm && extra.peTtm > 0) metrics.push({ label: '市盈率 TTM', term: 'peTTM', value: extra.peTtm.toFixed(1), hint: '滚动 12 个月市盈率，来自最近一个交易日收盘' })
+    const peAsOf = extra.peDate && extra.lastDate && extra.peDate < extra.lastDate ? `滚动 12 个月市盈率，截至 ${extra.peDate}（之后的估值数据还没同步，与下方估值页同一个值）` : '滚动 12 个月市盈率，来自最近一个交易日收盘'
+    if (extra.peTtm && extra.peTtm > 0) metrics.push({ label: '市盈率 TTM', term: 'peTTM', value: extra.peTtm.toFixed(1), hint: peAsOf })
     else if (extra.peTtm !== undefined && extra.peTtm !== null && extra.peTtm <= 0) metrics.push({ label: '市盈率 TTM', term: 'peTTM', value: '亏损', hint: '近 12 个月净利润为负，市盈率没有意义' })
     else missing.push('市盈率')
     if (extra.totalMv && extra.totalMv > 0) metrics.push({ label: '总市值', value: yuanText(extra.totalMv * 1e8), hint: '最近一个交易日收盘口径' })
@@ -282,4 +298,34 @@ export function watchSummary(items: SummaryItem[], useWeights: boolean): WatchSu
   const pct = rows.reduce((a, r) => a + r.contrib, 0)
   const top = [...rows].filter((r) => r.contrib !== 0).sort((a, b) => Math.abs(b.contrib) - Math.abs(a.contrib) || a.code.localeCompare(b.code)).slice(0, 3)
   return { total: items.length, quoted: live.length, pct, weighted, top }
+}
+
+/**
+ * 逐笔里集合竞价的虚拟撮合（9:15–9:25 每笔 0 手）连续多行时合并成一行“竞价试撮”（取最新一笔的价格，trial 为合并的笔数），
+ * 不让 0 手空行挤满逐笔列表。真实成交（含 9:25 的开盘撮合）照常逐行显示。
+ */
+export function collapseAuctionTicks<T extends { lots: number }>(ticks: T[]): (T & { trial?: number })[] {
+  const out: (T & { trial?: number })[] = []
+  let pending = 0 // 连续 0 手的笔数
+  ticks.forEach((t, i) => {
+    if (!(t.lots > 0)) {
+      pending += 1
+      const next = ticks[i + 1]
+      if (!next || next.lots > 0) out.push({ ...t, trial: pending }) // 一段连续 0 手只留最后一笔
+      return
+    }
+    pending = 0
+    out.push(t)
+  })
+  return out
+}
+
+/** 序列里最后一个有效值与它的日期（整段回看；报价头与估值页用同一个值，不再只看最近 10 根而显示“—”）。 */
+export function lastValued(dates: string[], xs?: (number | null)[]): { value: number | null; date: string } {
+  if (!xs) return { value: null, date: '' }
+  for (let i = Math.min(xs.length, dates.length) - 1; i >= 0; i--) {
+    const v = xs[i]
+    if (v !== null && v !== undefined && Number.isFinite(v)) return { value: v, date: dates[i] }
+  }
+  return { value: null, date: '' }
 }

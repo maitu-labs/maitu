@@ -36,7 +36,7 @@ import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab
 import { usCodeFromHash } from './usTarget'
 import { USSecurityPage } from './USSecurityPage'
 import { WatchList, type WatchGroup } from './WatchList'
-import { closeTab, initialPeriod, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
+import { closeTab, initialPeriod, lastValued, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
 import { activeBottom, catFromQuery, firstToOpen, myDayFlags, parseBottomKey, parseWatchCat, type BottomKey, type WatchCat } from './watchTerminalModel'
 
 const CORE_ETFS: SecRef[] = [
@@ -437,6 +437,8 @@ function CNWatchPage() {
   const extra = useMemo<HeaderExtra>(() => {
     if (!data || !data.dates.length) return {}
     const n = data.dates.length
+    // 估值扩展数据常比日线晚同步：整段回看最后一个有效值（与下方估值页同一个值），报价头悬停注明截至哪天
+    const pe = lastValued(data.dates, data.peTtm)
     const last = (xs?: (number | null)[]) => { if (!xs) return null; for (let i = xs.length - 1; i >= Math.max(0, xs.length - 10); i--) if (xs[i] != null) return xs[i]; return null }
     const today = snap?.date ?? ''
     const vols = data.volume ? (data.dates[n - 1] === today ? data.volume.slice(0, -1) : data.volume) : []
@@ -444,7 +446,7 @@ function CNWatchPage() {
     return {
       lastClose: { date: data.dates[n - 1], close: data.close[n - 1], prev: n > 1 ? data.close[n - 2] : 0 },
       hi52: window.length ? Math.max(...window) : null, lo52: window.length ? Math.min(...window) : null,
-      pastVols: vols.slice(-5), peTtm: last(data.peTtm), totalMv: last(data.totalMv), floatMv: last(data.floatMv),
+      pastVols: vols.slice(-5), peTtm: pe.value, peDate: pe.date, lastDate: data.dates[n - 1], totalMv: last(data.totalMv), floatMv: last(data.floatMv),
     }
   }, [data, snap?.date])
 
@@ -537,7 +539,8 @@ function CNWatchPage() {
 
   return (
     <div ref={hostRef} className="wterm-host" data-ux-block="watch">
-      <TerminalLayout storageKey="watch" leftLabel="自选列表" rightLabel={sec?.kind === 'index' ? '成分涨跌' : '买卖明细'} bottomLabel="个股资料"
+      {/* 主区至少 520px：报价头、今天发生了什么、周期栏约占 330px，展开下方面板时 K 线仍留约 190px 以上（截图巡检 33：曾被压到约 90px）。 */}
+      <TerminalLayout storageKey="watch" mainMin={520} leftLabel="自选列表" rightLabel={sec?.kind === 'index' ? '成分涨跌' : '买卖明细'} bottomLabel="个股资料"
         left={<WatchList groups={groups} cat={cat} onCat={pickCat} current={sec} onOpen={openItem} flags={flags} funds={funds}
           watchedReady={watched !== null} holdOff={sim.status === 'off'}
           onWatchAdded={(added) => setWatched((prev) => [...added.map(({ kind, code, name: n }) => ({ kind, code, name: n })), ...(prev ?? [])])} />}

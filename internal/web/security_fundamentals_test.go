@@ -118,6 +118,7 @@ func TestSecuritySeriesCarriesFloatMarketValue(t *testing.T) {
 		Dates   []string   `json:"dates"`
 		TotalMv []*float64 `json:"totalMv"`
 		FloatMv []*float64 `json:"floatMv"`
+		Amount  []*float64 `json:"amount"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
@@ -127,5 +128,9 @@ func TestSecuritySeriesCarriesFloatMarketValue(t *testing.T) {
 	}
 	if out.FloatMv[0] != nil || out.FloatMv[1] == nil || *out.FloatMv[1] != 18500 || out.TotalMv[1] == nil || *out.TotalMv[1] != 19000 {
 		t.Fatalf("floatMv / totalMv in 亿元, null where ext is missing: %s", w.Body)
+	}
+	// v7 K1：成交额（元）按日期对齐，没有扩展数据的日子为 null（K 线悬停信息框不显示，不估算）。
+	if len(out.Amount) != 2 || out.Amount[0] != nil || out.Amount[1] == nil || *out.Amount[1] != 4.5e9 {
+		t.Fatalf("amount must align with dates in 元, null where ext is missing: %s", w.Body)
 	}
 }
