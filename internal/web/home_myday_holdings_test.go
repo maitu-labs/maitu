@@ -20,8 +20,9 @@ import (
 // v7 W6：今日页“我的今天”的持仓合计（市值、今日盈亏、总资产、仓位）在抽成共享函数前后逐字段不变。
 // 这组用例先在未改动的代码上跑绿，再做抽取（方案 5.1 第 1 条）。
 
-// holdingsFixture 建一个模拟盘账户：2026-11-26 提交买入 600000 1000 股、510300 10000 份，11-27 收盘成交；
-// 本地最近收盘（11-30）分别是 10.2 与 4.05。返回服务器、存储与账户号；报价由 quotes 决定（可在用例里替换）。
+// holdingsFixture 建一个模拟盘账户：今天之前倒数第 3 个工作日提交买入 600000 1000 股、510300 10000 份，下一个工作日收盘成交；
+// 本地最近收盘（今天之前最后一个工作日）分别是 10.2 与 4.05。日期取最近几天，好让估值护栏拿本地收盘核对（超过 15 天不核对）。
+// 报价由 quotes 决定（可在用例里替换）。
 type holdingsFixture struct {
 	srv     *Server
 	st      *store.Store
@@ -58,7 +59,7 @@ func newHoldingsFixture(t *testing.T) *holdingsFixture {
 	}
 	ctx := t.Context()
 	now := time.Now()
-	days := []string{"2026-11-26", "2026-11-27", "2026-11-30"}
+	days := recentWeekdays(time.Now(), 3)
 	var bench []ds.Point
 	for i, d := range days {
 		bench = append(bench, ds.Point{Date: d, Value: 4000 + float64(i)})
@@ -86,6 +87,19 @@ func newHoldingsFixture(t *testing.T) *holdingsFixture {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// recentWeekdays 返回今天（北京时间）之前最近 n 个工作日，升序。交易日历取自沪深300 的日期，所以节假日不影响回放。
+func recentWeekdays(now time.Time, n int) []string {
+	var out []string
+	d := now.In(ds.Shanghai)
+	for len(out) < n {
+		d = d.AddDate(0, 0, -1)
+		if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
+			out = append([]string{d.Format(time.DateOnly)}, out...)
+		}
+	}
+	return out
 }
 
 // cash 是回放后的可用现金（费用按账户参数算，不在测试里手算）。
@@ -198,4 +212,23 @@ func TestMyDayHoldingsMissingQuoteHidesTotals(t *testing.T) {
 		t.Fatalf("unquoted row = %v", etf)
 	}
 	wantNum(t, "600000 value", rows["600000"]["value"], 10500)
+}
+
+// v7 W6 护栏：行情源给出 10 倍的价（昨收也是 10 倍）时，估值按报价待核处理——和引擎标出的待核一样按本地收盘估，今日盈亏 0。
+func TestMyDayHoldingsTenfoldPriceIsSuspect(t *testing.T) {
+	f := newHoldingsFixture(t)
+	cash := f.cash(t)
+	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
+	f.quotes["510300"] = LiveQuote{Price: 41, PreClose: 40.5, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
+	resp := f.myDay(t)
+	h := resp["holdings"].(map[string]any)
+	value := 1000*10.5 + 10000*4.05
+	wantNum(t, "value", h["value"], value)
+	wantNum(t, "dayPnL", h["dayPnL"], 1000*(10.5-10.2))
+	wantNum(t, "equity", h["equity"], cash+value)
+	etf := mydayRowsByCode(resp)["510300"]
+	if etf["quoteNote"] != "报价待核" || etf["price"] != nil || etf["pct"] != nil {
+		t.Fatalf("tenfold row = %v", etf)
+	}
+	wantNum(t, "510300 value", etf["value"], 40500)
 }
