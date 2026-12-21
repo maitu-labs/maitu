@@ -488,7 +488,7 @@ export function extractV5(args) {
   const subnavs = Array.from(document.querySelectorAll('[data-subnav],nav.workspace-subnav')).filter(isVisible)
     .map((el) => ({ label: clean(el.getAttribute('aria-label') || ''), items: Array.from(el.querySelectorAll('a,button,[role=tab]')).filter(isVisible).map((a) => clean(a.innerText)).filter(Boolean) }))
 
-  // 8. 紧急资讯遮挡：通知（W2 的单行条是 notification + data-notify-placement="bar"，现状是卡片与“还有 N 条”小条）
+  // 8. 紧急资讯遮挡：通知（W2 的单行条是 notification，外层 data-notify-placement="bar"；v7 N1 起为悬浮层 "float"）
   //    与市场带、逐笔、涨跌家数在视口内是否相交（不留余量）。
   const vh = window.innerHeight
   const vw = window.innerWidth
@@ -496,7 +496,7 @@ export function extractV5(args) {
   const inView = (b) => b.right > b.left && b.bottom > b.top && b.bottom > 0 && b.top < vh && b.right > 0 && b.left < vw
   const notices = Array.from(document.querySelectorAll('[data-ux-block="notification"],[data-ux-block="notification-collapsed"]')).filter(isVisible)
   const guarded = Array.from(document.querySelectorAll('[data-ux-block="market-strip"],[data-ux-block="ticks"],[data-ux-block="breadth"]')).filter(isVisible)
-  const occlusion = { notices: notices.length, bar: notices.some((n) => n.getAttribute('data-notify-placement') === 'bar'), guarded: guarded.map((g) => g.getAttribute('data-ux-block')), hits: [] }
+  const occlusion = { notices: notices.length, bar: notices.some((n) => ['bar', 'float'].includes(n.closest('[data-notify-placement]')?.getAttribute('data-notify-placement') ?? '')), guarded: guarded.map((g) => g.getAttribute('data-ux-block')), hits: [] }
   for (const n of notices) {
     const nb = vbox(n)
     if (!inView(nb)) continue

@@ -127,15 +127,21 @@
   .sys-menu-hint { margin-left: auto; color: var(--ink-3); font-size: 11px; }
   .sys-menu-count { margin-left: auto; padding: 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-size: 11px; font-weight: 600; }
 
-  /* ---------- 紧急资讯条（方案 5.2）：顶栏正下方偏右滑出，34px 单行，3 秒后收进消息中心 ---------- */
-  /* 占位在顶栏与页面之间（不是浮层）：出现时页面下移一行，不盖住市场带、逐笔成交等任何内容；吸顶在顶栏下面。 */
+  /* ---------- 资讯通知条（方案 5.2）：34px 单行，3 秒后收进消息中心 ---------- */
+  /* v7 N1（主人 2026-12-21）：悬浮层（position: fixed，不占文档流），出现、消失时页面任何元素都不移动。
+     位置是视口底部居中（Fable 评审）：顶栏下方居中会压住看盘标签栏、标签搜索框和今日页的修复提示条；
+     右上角会盖涨跌家数和页头操作按钮，右下角会盖逐笔和快捷下单（v5 定过）；顶栏本身放不下。
+     底部居中这一条带落在中间主区的下沿，不碰顶栏、页头、标签栏、五档、逐笔和快捷下单（tools 验收脚本按矩形断言）。
+     层级低于顶栏（30）、弹窗、抽屉与 ⌘K；外层不接收点击，只有条本身可点、可关。 */
   .notify-bar-row {
-    position: sticky;
-    top: 48px;
+    position: fixed;
+    bottom: 16px;
+    left: 0;
+    right: 0;
     z-index: 29;
     display: flex;
-    justify-content: flex-end;
-    padding: 4px 16px 2px;
+    justify-content: center;
+    padding: 0 16px;
     pointer-events: none;
   }
   .notify-bar {
@@ -181,9 +187,9 @@
   .notify-bar.notify-urgent .notify-bar-timer { color: var(--bad); }
   .notify-bar.notify-general .notify-bar-timer { color: var(--accent); }
   .notify-bar-timer.paused { animation-play-state: paused; }
-  @keyframes notify-bar-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  @keyframes notify-bar-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   @keyframes notify-bar-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-  @media (max-width: 639px) { .notify-bar-row { padding: 4px 8px 2px; } }
+  @media (max-width: 639px) { .notify-bar-row { bottom: 8px; padding: 0 8px; } }
 
   /* ---------- ⌘K：市场过滤与试搜芯片（方案 5.4） ---------- */
   .palette-markets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--ink-3); }
