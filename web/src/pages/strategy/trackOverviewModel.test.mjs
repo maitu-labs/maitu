@@ -164,3 +164,22 @@ test('正式信号为 0 时说明原因：缺数据还是冷清', () => {
   assert.match(zeroSignalReason(12), /12 个交易日缺数据/)
   assert.match(zeroSignalReason(0), /每年只有 1–3 次/)
 })
+
+// ---------- v7-W3：行可点 ----------
+import { sessionWithPreset, signalRowLink } from './trackOverviewModel.ts'
+
+test('signal rows link to where each signal comes from', () => {
+  assert.deepEqual(signalRowLink({ kind: 'strategy', subject: 'custom:12', group: 'strategy' }), { href: '#/strategy/edit?key=custom%3A12' })
+  assert.deepEqual(signalRowLink({ kind: 'screener', subject: 'low-pct', group: 'screener' }), { href: '#/screener', preset: 'low-pct' })
+  assert.deepEqual(signalRowLink({ kind: 'position', subject: 'cn', group: 'market' }), { href: '#/research/valuation' })
+  assert.deepEqual(signalRowLink({ kind: 'timing', subject: 'cn', group: 'market' }), { href: '#/research/valuation' })
+  assert.equal(signalRowLink({ kind: 'alert', subject: '', group: 'event' }), null)
+})
+
+test('selecting a preset resets other filters but keeps the cross-section date and top N', () => {
+  const init = { kind: 'stock', mvMin: '50', peMax: '', sort: 'mv', asOf: '' }
+  const session = { filter: { ...init, peMax: '30', asOf: '2026-12-18' }, preset: 'garp', topN: 30 }
+  assert.deepEqual(sessionWithPreset(session, init, { id: 'low-pct', patch: { mvMin: '100', sort: 'pePct' } }), {
+    filter: { kind: 'stock', mvMin: '100', peMax: '', sort: 'pePct', asOf: '2026-12-18' }, preset: 'low-pct', topN: 30,
+  })
+})

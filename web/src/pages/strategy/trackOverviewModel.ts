@@ -2,6 +2,8 @@
 // 规则：回测和上线永不同格，各写各的结论；不再合成“值得信 / 待观察 / 不建议参考”分档；
 // 上线样本不足时写“积累中”和首批到期日，不用 0 或“—”冒充比率。数字全部取自接口，这里只做格式化。
 import type { SignalGroup, SignalOverview, SignalRow } from '../../api/types'
+import type { ScreenerFilter, ScreenerSession } from '../../screenerFilters'
+import { pageHref } from '../../navigationModel.ts'
 
 function pct(value: number, digits = 1, signed = true): string {
   const v = value * 100
@@ -193,4 +195,25 @@ export function zeroSignalReason(degradedDays: number): string {
     return `一次正式信号都没有，主要因为有 ${degradedDays.toLocaleString('zh-CN')} 个交易日缺数据（例如市场广度未回填）：缺数据的日子状态机不武装、不触发。补齐数据后会自动重算。`
   }
   return '历史上还没有触发过正式信号：这套规则设计上每年只有 1–3 次，冷清的年份可能一次都没有。'
+}
+
+// ---------- v7-W3：行可点（方案 2.1） ----------
+
+/** 一行名称的去处：preset 有值时先把选股页的会话换成这个方案（选股页按会话恢复并选中它），再跳过去。 */
+export type SignalRowLink = { href: string; preset?: string }
+
+/**
+ * 我的策略 → 策略编辑页；选股方案 → 选股页并选中该方案；仓位建议、择时信号 → 估值与温度计（两者的来源页）。
+ * 个股事件类信号（告警、异动、资讯）没有单一去处，不做链接。
+ */
+export function signalRowLink(row: Pick<SignalRow, 'kind' | 'subject' | 'group'>): SignalRowLink | null {
+  if (row.group === 'strategy' && row.subject) return { href: pageHref('strategy-edit', { key: row.subject }) }
+  if (row.group === 'screener' && row.subject) return { href: pageHref('screener'), preset: row.subject }
+  if (row.kind === 'position' || row.kind === 'timing') return { href: pageHref('valuation') }
+  return null
+}
+
+/** 选股页会话换成某个内置方案：和选股页点方案卡一样，从默认条件出发叠加方案的条件，截面日期和 TopN 保留。 */
+export function sessionWithPreset(session: ScreenerSession, init: ScreenerFilter, preset: { id: string; patch: Partial<ScreenerFilter> }): ScreenerSession {
+  return { filter: { ...init, asOf: session.filter.asOf, ...preset.patch }, preset: preset.id, topN: session.topN }
 }
