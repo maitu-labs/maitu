@@ -28,7 +28,7 @@
   - `data/tick.duckdb`（DuckDB）：Polymarket 高频盘口与现货快照（`pm_book`、`pm_book_token`、`pm_spot`）。
 - **外部子进程插件**：`internal/plugin/ext`（支持进程池并发与 `strategy.run` / `news.fetch` 等方法），示例见 `examples/plugins/`。
 - **实时推流底座**：`job.LiveQuoteHub` 经 `GET /api/stream?mux=1&topics=...` 单连接多路复用推送至前端 `StreamHub`。
-- **AI 与 MCP 底座**：`internal/ai`（多轮 Tool Calling + SSE 流式）+ `internal/ai/tools`（16 个严格只读本地投研工具）同时服务 Web 副驾与 `mt mcp`（`internal/mcpserver`）。
+- **AI 与 MCP 底座**：`internal/ai`（多轮 Tool Calling + SSE 流式）+ `internal/ai/tools`（19 个严格只读本地投研工具，含美股、加密）同时服务 Web 副驾与 `mt mcp`（`internal/mcpserver`）。
 - **前端构建产物**：`web/` 通过 `pnpm --dir web build` 输出至 `internal/webui/dist/` 并由 Go `embed` 打入单一二进制。
 
 ---
