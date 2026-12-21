@@ -100,3 +100,14 @@ test('ticks panel keeps a minimum height in the right rail (no min-h-0 override)
   // v7-W7（方案 8.3）：1280 宽展开快捷下单时逐笔最小高度 160px。
   assert.match(css, /\.wright > \[data-ux-block="ticks"\] \{[^}]*min-height: 160px/)
 })
+
+// v7-W7：看盘页快捷下单的成交日与持仓页同一字段、同一写法（W6 的 nextMatchDate + matchSentence），不再写死“下一交易日”。
+test('watch quick order uses the server match date (nextMatchDate) like the portfolio page', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('./QuickOrder.tsx', import.meta.url), 'utf8')
+  assert.match(src, /simLiveApi\.get\(/)
+  assert.match(src, /\.nextMatchDate/)
+  assert.match(src, /matchSentence\(matchDate\)/)
+  assert.match(src, /simOrderPlacedMessage\(\{[^}]*matchDate/)
+  assert.doesNotMatch(src, /下一交易日收盘价成交/)
+})

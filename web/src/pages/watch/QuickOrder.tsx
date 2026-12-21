@@ -2,6 +2,10 @@
 // 这里只按账户视图里的风控额度占用（与提交时同口径）显示单标的占比与当日买入额度，不做任何放行判断。
 import { useCallback, useEffect, useState } from 'react'
 import { api, type SimAccount, type SimView } from '../../api'
+import { simLiveApi } from '../../api/endpoints'
+import { useQuery } from '../../hooks/useQuery'
+import { matchSentence } from '../portfolio/portfolioModel'
+import { simOrderPlacedMessage } from '../../simOrderNotice'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { useToast } from '../../ui/Feedback'
 import { HelpTip } from '../../ui/HelpTip'
@@ -71,6 +75,10 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
   const [error, setError] = useState('')
   useEffect(() => { setQty(''); setError('') }, [sec.code, side])
   const tradable = sec.kind === 'stock' || sec.kind === 'fund'
+  // v7-W7：成交日写具体日期（服务端 GET /api/sim/accounts/{id}/live 的 nextMatchDate，与持仓页同一字段与写法）；
+  // 还没取到时写“下一交易日收盘成交”，含义不变。成交日按天变，一分钟内复用。
+  const liveId = sim.status === 'ready' && tradable ? sim.view?.account.id ?? null : null
+  const matchDate = useQuery(liveId !== null ? `sim-live:${liveId}` : null, () => simLiveApi.get(liveId as number), { staleMs: 60_000 }).data?.nextMatchDate ?? ''
   // 风险地图（与 K 线读盘页签共用缓存）：只在展开、可交易且有模拟盘账户时读。
   const risk = useReadbar(sec.kind, sec.code, open && tradable && sim.status === 'ready').data?.risk ?? null
   const head = (
@@ -115,8 +123,8 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
     if (!(n > 0) || busy) return
     setBusy(true)
     setError('')
-    api.placeSimOrders(view.account.id, 'manual', [{ code: sec.code, side, qty: n, note: '看盘页快捷下单' }]).then(() => {
-      toast.success(`已提交模拟${side === 'buy' ? '买入' : '卖出'} ${sec.name || sec.code} ${n} 股（下一交易日收盘价成交）`)
+    api.placeSimOrders(view.account.id, 'manual', [{ code: sec.code, side, qty: n, note: '看盘页快捷下单' }]).then(({ ids }) => {
+      toast.success(simOrderPlacedMessage({ ids: ids ?? [], code: sec.code, name: sec.name, side, qty: n, matchDate }))
       setQty('')
       sim.reload()
     }, (e: Error) => setError(e.message)).finally(() => setBusy(false))
@@ -166,7 +174,7 @@ export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchor
         {error && <div className="text-[var(--bad)]" role="alert">未通过：{error}</div>}
         <button type="button" className="btn submit" style={{ background: side === 'buy' ? 'var(--cn-up)' : 'var(--cn-down)' }} disabled={!(n > 0) || busy || usage?.halted}
           onClick={submit}>{busy ? '提交中…' : `模拟${side === 'buy' ? '买入' : '卖出'}${n > 0 ? ` ${n.toLocaleString('zh-CN')} 股` : ''}`}</button>
-        <div className="muted">模拟盘按下一交易日收盘价成交（含滑点与费用），账户：{view.account.name}</div>
+        <div className="muted" data-match-date={matchDate || undefined}>模拟盘 {matchSentence(matchDate)}（含滑点与费用），账户：{view.account.name}</div>
       </div>
     </section>
   )
