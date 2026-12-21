@@ -122,6 +122,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/securities/us/{code}", s.auth(s.securityUS)) // 美股（U2）：插件未装时返回白话状态，已装时返回名称、报价与角标
 	api.HandleFunc("GET /api/securities/us/{code}/daily", s.auth(s.securityUSDaily))
 	api.HandleFunc("GET /api/securities/us/{code}/intraday", s.auth(s.securityUSIntraday))
+	api.HandleFunc("GET /api/securities/us/{code}/minute-day", s.auth(s.securityUSMinuteDay)) // 日 K 双击：美股某一天（美东）的分时
 	api.HandleFunc("GET /api/us/status", s.auth(s.usStatus))
 	api.HandleFunc("GET /api/us/search", s.auth(s.usSearch))
 	api.HandleFunc("GET /api/us/watch", s.auth(s.usWatchList))
@@ -352,6 +353,11 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 
 	// v8-G4：美股告警规则的监控状态与现价（只读；插件未运行写“已暂停”，常规时段内取不到报价写上次取到的时间，见 alerts.go）。
 	api.HandleFunc("GET /api/alerts/us-watch", s.auth(s.usAlertWatch))
+
+	// v8-G2：美股估值快照（报价头，腾讯口径，缓存 10 分钟，见 us_valuation.go）；美股与加密的“概况”（同一个 Go 函数算，见 overview.go）。
+	api.HandleFunc("GET /api/securities/us/{code}/valuation", s.auth(s.securityUSValuation))
+	api.HandleFunc("GET /api/securities/us/{code}/overview", s.auth(s.securityUSOverview))
+	api.HandleFunc("GET /api/crypto/overview", s.auth(s.cryptoOverview))
 
 	// v8-G3b：美股个股资讯（腾讯按名称匹配，宿主过滤，只在内存缓存 10 分钟，不入 news 表）与季度财务（读库，第一行是一致预期），见 us_research.go。
 	api.HandleFunc("GET /api/securities/us/{code}/news", s.auth(s.securityUSNews))

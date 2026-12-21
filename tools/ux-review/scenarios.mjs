@@ -3152,7 +3152,8 @@ async function histBarPoint(h, container, date) {
         return legend?.textContent?.trim().slice(0, 10) ?? ''
       }, container)
     }
-    let lo = box.x + 8, hi = box.x + box.width - 80
+    // 价格轴是另一块画布，第一块画布整宽都是 K 线区；右边只留几像素，最近几天的 K 线才找得到。
+    let lo = box.x + 8, hi = box.x + box.width - 4
     const left = await at(lo)
     if (left && left > date) {
       await h.page.mouse.move(box.x + box.width * 0.25, y)
@@ -3274,6 +3275,40 @@ SCENARIOS.push({
         await h.page.waitForTimeout(300)
       }
     }
+
+    // 美股（第二步）：正常的一天（约 1 周前）、提前收盘日（感恩节次日，210 分钟）、拆股当天。日期是美东日期。
+    // UX_US_HIST="AAPL:2026-11-27,KLAC:2026-06-12" 可换成别的提前收盘日、拆股日。
+    const usStatus = await h.apiJSON('/api/us/status')
+    if (!usStatus?.installed) { h.record('not-observed', '美股日 K 双击', '没有安装美股插件'); return }
+    const usCases = [['AAPL', null, '美股正常一天']]
+    for (const item of (process.env.UX_US_HIST || 'AAPL:2026-11-27,KLAC:2026-06-12').split(',')) {
+      const [code, date] = item.split(':')
+      if (code && date) usCases.push([code, date, date.endsWith('-11-27') ? '美股提前收盘日' : '美股拆股日'])
+    }
+    for (const [code, want, label] of usCases) {
+      const daily = await h.apiJSON(`/api/securities/us/${code}/daily`)
+      const udates = daily?.dates ?? []
+      const date = want && udates.includes(want) ? want : want ? null : histPickDate(udates, histDaysAgo(7))
+      if (!date) { h.record('not-observed', label, `${code} 本地日线里没有 ${want ?? '一周前'}`); continue }
+      await h.goto(US_HASH(code))
+      const tab = await h.find(['[data-ux-block="us-watch"] [role=tablist][aria-label="图表周期"] [role=tab]:has-text("日 K")', '[role=tablist][aria-label="图表周期"] [role=tab]:has-text("日")'], { timeout: 10000 })
+      if (tab) await h.click(tab, '切到日 K')
+      await h.find(['.us-chart canvas'], { timeout: 10000 })
+      await h.page.waitForTimeout(1500)
+      const usVerify = async (d) => {
+        const t0 = Date.now()
+        const md = await h.apiJSON(`/api/securities/us/${code}/minute-day?date=${d}`)
+        const last = md?.points?.at(-1)?.price
+        const ok = !!md?.available && last != null && Math.abs(last - md.close) < 0.011
+        return { ok, text: md?.available ? `${md.points.length}/${md.slots} 个分钟点，末点 ${last}，收盘 ${md.close}，昨收 ${md.preClose}${md.preCloseNote ? `（${md.preCloseNote}）` : ''}，来源 ${md.source}，第 ${md.attempts ?? '—'} 台主站${md.cached ? '（缓存）' : ''}，${Date.now() - t0}ms` : `不可用：${md?.reason ?? '接口没返回'}` }
+      }
+      if (await histOpenCard(h, '.us-chart', date, `${label} ${code}`, usVerify)) {
+        await h.page.waitForTimeout(800)
+        await h.shot(`x21-us-${code}-${date}`)
+        await h.page.keyboard.press('Escape')
+        await h.page.waitForTimeout(300)
+      }
+    }
   },
 })
 
@@ -3389,6 +3424,179 @@ SCENARIOS.push({
     const item = watch?.items?.[code]
     h.record(item ? 'pass' : 'fail', '监控状态', item ? `${item.state}：${item.message}` : '没有状态')
     h.record('not-observed', '常规时段内触发：推送里有美东和北京两个时间，点进美股页', '美股常规时段在北京时间夜里（冬令时 22:30–05:00），由 G7 夜间在主实例看；注入时钟的测试见 internal/job/alerts_us_test.go')
+  },
+})
+
+// ---- v8-G2：Y1 美股估值、Y2 美股概况、Y3 加密概况与笔记（方案 5.1），以及 Y11 里本包那部分（新增块没有占位符）。UX_SCENARIOS=Y1,Y2,Y3。
+// 默认只读；Y3 的“新建一条笔记”只在 UX_ALLOW_WRITE=1（临时评审容器）时做。停掉插件后估值整条消失这一步由 Go 测试覆盖，这里记“未观察”。
+
+/** 美股报价头 .us-stats 的几格 → { 标签: 值 }。 */
+async function g2USStats(h) {
+  return h.page.evaluate(() => Object.fromEntries(Array.from(document.querySelectorAll('[data-ux-block="us-watch"] .us-stats > div'))
+    .map((d) => [d.querySelector('dt')?.textContent?.trim() ?? '', d.querySelector('dd')?.textContent?.trim() ?? ''])))
+}
+
+/** 点下方面板里的某个页签（美股“美股资料”、加密“资料”）；没有时返回 false。 */
+async function g2Tab(h, list, label) {
+  const tab = h.page.locator(`[role="tablist"][aria-label="${list}"] [role="tab"]`, { hasText: label }).first()
+  if (!(await tab.count().catch(() => 0))) return false
+  await h.click(tab, `点“${label}”`)
+  await h.page.waitForTimeout(800)
+  return true
+}
+
+/** 概况块：可见文字、data-asof 与值格子（涨跌幅、区间、回撤）。 */
+async function g2Overview(h) {
+  const block = await h.find(['[data-ux-block="overview"]'], { timeout: 15000 })
+  if (!block) return null
+  return block.evaluate((root) => ({
+    text: root.innerText.replace(/\s+/g, ' '),
+    asof: root.getAttribute('data-asof') ?? '',
+    cells: Array.from(root.querySelectorAll('[data-cell] b')).map((b) => ({ where: 'overview', text: b.textContent.trim() })),
+    labels: Array.from(root.querySelectorAll('[data-cell^="chg"]')).map((c) => c.innerText.replace(/\s+/g, ' ').trim()),
+  }))
+}
+
+async function g2Checks(h, cells, blocks, what) {
+  const { findAsOfWithoutDate, findPlaceholderCells } = await import('./checks.mjs')
+  const bad = findPlaceholderCells(cells)
+  h.record(bad.length === 0 ? 'pass' : 'fail', `${what}：新增块里没有“—”、0 和空格子（Y11）`, bad.length ? bad.map((b) => `${b.where}「${b.text}」`).join('、') : `${cells.length} 格都有值`)
+  const noDate = findAsOfWithoutDate(blocks)
+  h.record(noDate.length === 0 ? 'pass' : 'fail', `${what}：带 data-asof 的块写着日期`, noDate.length ? noDate.map((b) => `${b.where} ${b.asof}`).join('、') : `${blocks.length} 块`)
+}
+
+/** 用日 K 接口的收盘价独立算近 N 根涨跌（只取不晚于 asOf 的），和概况接口对一遍。 */
+function g2ChangeFromDaily(daily, asOf, n) {
+  const closes = (daily?.dates ?? []).map((d, i) => [d, daily.close[i]]).filter(([d]) => d <= asOf).map(([, c]) => c)
+  if (closes.length <= n) return null
+  return (closes[closes.length - 1] / closes[closes.length - 1 - n] - 1) * 100
+}
+
+SCENARIOS.push({
+  id: 'Y1', suite: 'v8',
+  dims: ['A', 'D', 'G'],
+  title: '看一只美股贵不贵',
+  phase: 'any',
+  pass: 'AAPL 报价头有市值、PE(TTM)、PB、股息率，数值和估值接口一致，股息率没有被多乘 100；QQQ 只显示拿得到的项；SPX（指数）没有这一条；全程没有“—”和 0。停掉插件后这一条消失（Go 测试覆盖）',
+  async run(h) {
+    const st = await h.apiJSON('/api/us/status')
+    if (!st?.installed) { h.record('not-observed', '美股估值', '没装美股插件：估值整条本来就不出现'); return }
+    const cells = []
+    for (const code of ['AAPL', 'QQQ', 'SPX']) {
+      await h.goto(`#/us?code=${code}`)
+      await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+      await h.page.waitForTimeout(2500) // 估值停留 500 毫秒才问，插件可能排在报价后面
+      const v = await h.apiJSON(`/api/securities/us/${code}/valuation`)
+      const stats = await g2USStats(h)
+      const shown = ['市值', 'PE(TTM)', 'PB', '股息率'].filter((k) => k in stats)
+      for (const k of shown) cells.push({ where: `${code} ${k}`, text: stats[k] })
+      if (!v?.available) {
+        h.record(shown.length === 0 ? 'pass' : 'fail', `${code} 没有估值时整条不出现`, shown.length ? `页面上有 ${shown.join('、')}` : '没有')
+        continue
+      }
+      const want = [v.marketCap > 0 && '市值', (v.peTtm > 0 || v.loss) && 'PE(TTM)', v.pb > 0 && 'PB', v.dividendYieldPct > 0 && '股息率'].filter(Boolean)
+      h.record(want.join('、') === shown.join('、') ? 'pass' : 'fail', `${code} 显示的是接口拿得到的项`, `页面 ${shown.map((k) => `${k} ${stats[k]}`).join(' · ') || '（无）'}；接口 ${want.join('、') || '（无）'}`)
+      if (v.dividendYieldPct > 0) h.record(stats['股息率'] === `${v.dividendYieldPct.toFixed(2)}%` ? 'pass' : 'fail', `${code} 股息率没有被多乘 100`, `页面「${stats['股息率']}」，接口 ${v.dividendYieldPct}`)
+      if (v.peTtm > 0) h.record(Math.abs(Number(stats['PE(TTM)']?.replace(/,/g, '')) - v.peTtm) < 0.06 ? 'pass' : 'fail', `${code} PE(TTM) 和接口一致`, `页面「${stats['PE(TTM)']}」，接口 ${v.peTtm}`)
+      if (code === 'AAPL') await h.shotThemes('y1-aapl-valuation')
+    }
+    await g2Checks(h, cells, [], '美股报价头')
+    h.record('not-observed', '停掉插件后这一条消失、报价头其余部分不动', 'Go 测试 TestSecurityUSValuation / TestUSMarketValuationCacheAndStale 覆盖；浏览器里不停主实例的插件')
+  },
+})
+
+SCENARIOS.push({
+  id: 'Y2', suite: 'v8',
+  dims: ['A', 'D', 'G'],
+  title: '看一只美股在一年里的位置',
+  phase: 'any',
+  pass: '“概况”里近 5、20、60 日和近 1 年涨跌和日线接口算出来的一致；52 周高低的日期对；写着“截至美东 mm-dd 收盘”。本地日线不满一年的：近 1 年那几样不显示，底部写“本地日线从 mm-dd 起，不足 1 年”',
+  async run(h) {
+    const st = await h.apiJSON('/api/us/status')
+    if (!st?.installed) { h.record('not-observed', '美股概况', '没装美股插件'); return }
+    const code = process.env.UX_Y2_CODE || 'AAPL'
+    await h.goto(`#/us?code=${code}`)
+    await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+    const tabs = await h.page.locator('[role="tablist"][aria-label="美股资料"] [role="tab"]').allInnerTexts().catch(() => [])
+    h.record(tabs[0]?.trim() === '概况' && tabs.length <= 5 ? 'pass' : 'fail', '下方标签：概况在第一个，最多 5 个', tabs.map((t) => t.trim()).join(' / '))
+    if (!(await g2Tab(h, '美股资料', '概况'))) { h.record('fail', '概况标签', '没有“概况”标签'); return }
+    const ov = await g2Overview(h)
+    const api = await h.apiJSON(`/api/securities/us/${code}/overview`)
+    const daily = await h.apiJSON(`/api/securities/us/${code}/daily`)
+    if (!ov || !api) { h.record('fail', '概况块', '没读到概况'); return }
+    for (const [n, key] of [[5, 'chg5'], [20, 'chg20'], [60, 'chg60']]) {
+      const mine = g2ChangeFromDaily(daily, api.asOf, n)
+      h.record(mine == null ? (api[key] == null ? 'pass' : 'fail') : Math.abs(mine - api[key]) < 0.01 ? 'pass' : 'fail',
+        `近 ${n} 日和日线接口一致`, `概况 ${api[key]?.toFixed?.(2) ?? 'null'}%，日线算 ${mine?.toFixed(2) ?? '算不出'}%`)
+    }
+    h.record(new RegExp(`截至美东 ${api.asOf.slice(5)} 收盘`).test(ov.text) ? 'pass' : 'fail', '写着“截至美东 mm-dd 收盘”', ov.text.slice(0, 160))
+    if (api.chg1y != null) {
+      const inYear = (daily.dates ?? []).map((d, i) => [d, daily.high[i] || daily.close[i]]).filter(([d]) => d >= api.yearFrom && d <= api.asOf)
+      const top = inYear.reduce((m, x) => (x[1] > m[1] ? x : m), ['', -Infinity])
+      h.record(top[0] === api.high52Date ? 'pass' : 'fail', '52 周最高的日期对（按最高价）', `概况 ${api.high52Date} ${api.high52}；日线 ${top[0]} ${top[1]}`)
+    } else h.record(/本地日线从 \d{2}-\d{2} 起，不足 1 年/.test(ov.text) ? 'pass' : 'fail', '不满一年时写明', ov.text.slice(-60))
+    await g2Checks(h, ov.cells, [{ where: 'overview', asof: ov.asof, text: ov.text }], '美股概况')
+    await h.shotThemes('y2-us-overview', { locator: h.page.locator('[data-ux-block="overview"]').first() })
+    await h.check('美股页（概况页签，含报价头估值）') // 首屏解释性小字、帮助条目覆盖等（方案 5.2）
+  },
+})
+
+SCENARIOS.push({
+  id: 'Y3', suite: 'v8',
+  dims: ['A', 'B', 'D', 'G'],
+  title: '看一个币的位置并记笔记',
+  phase: 'any',
+  pass: 'BTCUSDT“概况”有四个涨跌幅、区间位置、最大回撤，写着“截至 UTC mm-dd”；近 1 年的起点是 365 天前那根。“笔记”里新建一条，笔记页“证券”分类里能看到，点链接回到加密页并选中 BTCUSDT；切到另一个交易所，笔记还在',
+  async run(h) {
+    const crypto = await h.apiJSON('/api/crypto')
+    if (!crypto?.configured) { h.record('not-observed', '加密概况', '加密行情没开启'); return }
+    const sym = (crypto.symbols ?? []).includes('BTCUSDT') ? 'BTCUSDT' : crypto.symbols?.[0]
+    await h.goto(`#/markets/crypto?symbol=${sym}`)
+    await h.find(['[data-ux-block="crypto-quote"]'], { timeout: 15000 })
+    const tabs = await h.page.locator('[role="tablist"][aria-label="资料"] [role="tab"]').allInnerTexts().catch(() => [])
+    h.record(tabs[0]?.trim() === '概况' && tabs.length <= 4 ? 'pass' : 'fail', '下方标签：概况在第一个，最多 4 个', tabs.map((t) => t.trim()).join(' / '))
+    if (!(await g2Tab(h, '资料', '概况'))) { h.record('fail', '概况标签', '没有“概况”标签'); return }
+    const ov = await g2Overview(h)
+    const api = await h.apiJSON(`/api/crypto/overview?symbol=${sym}&venue=auto&market=spot`)
+    if (!ov || !api) { h.record('fail', '概况块', '没读到概况'); return }
+    h.record(ov.labels.length === 4 && /最大回撤/.test(ov.text) && /52 周/.test(ov.text) ? 'pass' : 'fail', '四个涨跌幅、区间位置、最大回撤', ov.labels.join(' · '))
+    h.record(new RegExp(`截至 UTC ${api.asOf.slice(5)}`).test(ov.text) ? 'pass' : 'fail', '写着“截至 UTC mm-dd”', ov.text.slice(0, 160))
+    if (api.yearFrom) {
+      const days = (Date.parse(api.asOf) - Date.parse(api.yearFrom)) / 86400_000
+      h.record(days === 365 ? 'pass' : 'fail', '近 1 年的起点是 365 天前那根（不是 250 根前）', `${api.yearFrom} → ${api.asOf}，${days} 天`)
+    } else h.record('not-observed', '近 1 年的起点', `本地日线不足 1 年：${api.note ?? ''}`)
+    await g2Checks(h, ov.cells, [{ where: 'overview', asof: ov.asof, text: ov.text }], '加密概况')
+    await h.shotThemes('y3-crypto-overview', { locator: h.page.locator('[data-ux-block="overview"]').first() })
+    await h.check('加密页（概况页签）')
+    if (!(await g2Tab(h, '资料', '笔记'))) { h.record('fail', '笔记标签', '没有“笔记”标签'); return }
+    if (!h.allowWrite) { h.record('not-observed', '新建笔记、笔记页能看到、换交易所还在', '只读模式不写（UX_ALLOW_WRITE=1 时在临时容器里做）'); return }
+    const title = `Y3 ${sym} 止损放 52 周低点下方`
+    const start = h.page.locator('main button', { hasText: /写第一条笔记|记一条/ }).first()
+    await h.click(start, '点“写笔记”')
+    await h.page.locator('input[placeholder^="标题"]').first().fill(title)
+    await h.click(h.page.locator('main button.btn-primary', { hasText: '保存' }).first(), '保存笔记')
+    await h.page.waitForTimeout(1200)
+    const notes = await h.apiJSON(`/api/notes?target=${encodeURIComponent(`crypto:${sym}`)}`)
+    const saved = (notes ?? []).find?.((n) => n.title === title) ?? (notes?.items ?? []).find((n) => n.title === title)
+    h.record(saved ? 'pass' : 'fail', '笔记绑定 crypto:<交易对>（不带交易所）', saved ? `#${saved.id} ${saved.target}` : '接口里没找到')
+    await h.shot('y3-crypto-note')
+    const other = (crypto.venues ?? []).find((v) => v !== (new URLSearchParams(h.page.url().split('?')[1] ?? '').get('venue') ?? ''))
+    if (other) {
+      await h.goto(`#/markets/crypto?symbol=${sym}&venue=${other}`)
+      await h.find(['[data-ux-block="crypto-quote"]'], { timeout: 15000 })
+      await g2Tab(h, '资料', '笔记')
+      h.record(await h.page.locator('main', { hasText: title }).count() ? 'pass' : 'fail', '切到另一个交易所，笔记还在', other)
+    }
+    await h.goto('#/research/notes')
+    await h.page.waitForTimeout(1500)
+    const cat = h.page.locator('button, [role="tab"]', { hasText: /^证券/ }).first()
+    if (await cat.count().catch(() => 0)) await h.click(cat, '点“证券”分类')
+    const link = h.page.locator('a', { hasText: `加密 ${sym.replace(/(USDT|USDC|USD|BTC|ETH)$/, '/$1')}` }).first()
+    if (!(await link.count().catch(() => 0))) { h.record('fail', '笔记页“证券”里能看到并有链接', '没找到“加密 …”链接'); return }
+    await h.shot('y3-notes-page')
+    await h.click(link, '点笔记的链接')
+    await h.page.waitForTimeout(1500)
+    h.record(/markets\/crypto/.test(h.page.url()) && new URLSearchParams(h.page.url().split('?')[1] ?? '').get('symbol') === sym ? 'pass' : 'fail', '点链接回到加密页并选中这个交易对', h.page.url().replace(/^.*#/, '#'))
   },
 })
 

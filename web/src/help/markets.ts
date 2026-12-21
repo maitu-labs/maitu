@@ -218,9 +218,9 @@ export const MARKETS_PAGES: Record<string, PageHelpEntry> = {
       '★ 取消关注，拖动已关注的行调整顺序；底部“快捷加入”是 24 小时成交额最高的几个。',
       '左栏顶部选交易所与现货 / 永续，工具条选周期和指标；图表左拖加载更早的数据。',
       '右栏看多周期共振（点一行主图切到那个周期）、资金费率与 24h 关键位；永续没开时在资金费率卡里一键开启。',
-      '下方面板看合约指标（永续开了才有）与本地归档；代理、同步间隔在“…”里的“交易所与代理”。',
+      '下方面板：“概况”看近 5、20、60 天与近 1 年涨跌、52 周位置和近 1 年最大回撤（v8）；“合约指标”永续开了才有；“笔记”记买入理由和止损，币安、OKX 之间切换是同一份；“归档状态”看本地归档。代理、同步间隔在“…”里的“交易所与代理”。',
     ],
-    blocks: ['workspace-segment', 'crypto-list', 'crypto-venue', 'crypto-quote', 'crypto-toolbar', 'crypto-resonance', 'crypto-funding', 'crypto-keylevels', 'crypto-perp-panel', 'crypto-archive', 'crypto-more'],
+    blocks: ['workspace-segment', 'crypto-list', 'crypto-venue', 'crypto-quote', 'crypto-toolbar', 'crypto-resonance', 'crypto-funding', 'crypto-keylevels', 'overview', 'crypto-perp-panel', 'crypto-archive', 'crypto-more'],
     shortcuts: [
       { keys: ['[', ']'], desc: '主图周期往短 / 往长切一档' },
       { keys: ['双击', 'Enter'], desc: '日 K 上双击某一根，或图表聚焦时按 Enter：弹出那一天（UTC 日）的 1 分钟走势卡片' },

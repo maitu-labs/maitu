@@ -397,6 +397,8 @@ export const api = {
   // 美股（方案 U2）：数据由美股插件提供；usStatus.installed=false 时前端隐藏全部美股入口。
   usStatus: (signal?: AbortSignal) => request<USStatus>('GET', '/api/us/status', undefined, signal),
   usDaily: (code: string, signal?: AbortSignal) => request<USDaily>('GET', `/api/securities/us/${encodeURIComponent(code)}/daily`, undefined, signal),
+  usMinuteDay: (code: string, date: string, signal?: AbortSignal, retry = false) =>
+    request<MinuteDayResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/minute-day?date=${encodeURIComponent(date)}${retry ? '&retry=1' : ''}`, undefined, signal),
   usIntraday: (code: string, period: string, signal?: AbortSignal) => request<USIntraday>('GET', `/api/securities/us/${encodeURIComponent(code)}/intraday?period=${encodeURIComponent(period)}`, undefined, signal),
   usSearch: (q: string, signal?: AbortSignal) => request<{ items: USHit[]; installed?: boolean }>('GET', `/api/us/search?q=${encodeURIComponent(q)}`, undefined, signal),
   usWatch: (signal?: AbortSignal) => request<{ items: USWatchItem[]; installed: boolean }>('GET', '/api/us/watch', undefined, signal),
@@ -787,6 +789,17 @@ export const simLiveApi = {
 // v8-G4：美股告警规则的监控状态与现价（只读，规则表约 30 秒取一次，见 internal/web/alerts.go）。
 export const usAlertWatchApi = {
   get: (signal?: AbortSignal) => request<{ items: Record<string, import('./types').USAlertWatchItem> }>('GET', '/api/alerts/us-watch', undefined, signal),
+}
+
+// v8-G2：美股估值快照（报价头，腾讯口径）与美股、加密的“概况”（服务端算，前端只格式化）。
+export const globalOverviewApi = {
+  usValuation: (code: string, signal?: AbortSignal) =>
+    request<import('./types').USValuation>('GET', `/api/securities/us/${encodeURIComponent(code)}/valuation`, undefined, signal),
+  usOverview: (code: string, signal?: AbortSignal) =>
+    request<import('./types').MarketOverview>('GET', `/api/securities/us/${encodeURIComponent(code)}/overview`, undefined, signal),
+  cryptoOverview: (symbol: string, venue: string, market: string, signal?: AbortSignal) =>
+    request<import('./types').MarketOverview>('GET',
+      `/api/crypto/overview?symbol=${encodeURIComponent(symbol)}&venue=${encodeURIComponent(venue)}&market=${encodeURIComponent(market)}`, undefined, signal),
 }
 
 // v8-G3b：美股个股资讯（选中停留 800 毫秒后才问；宿主只在内存缓存 10 分钟）与季度财务（读库）。

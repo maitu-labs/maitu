@@ -46,3 +46,26 @@ test('v5 W11：美股笔记（us:<代码>）归“证券”，链接打开美股
   assert.deepEqual(targetLink('us:BRK.B'), { href: '#/us?code=BRK.B', label: '美股 BRK.B' })
   assert.equal(targetLink('us:'), null)
 })
+
+// v8-G2：加密页下方“笔记”绑定 crypto:<交易对>，不带交易所；笔记页算“证券”，链接回到加密页并选中这个交易对。
+test('v8-G2: crypto notes are securities and link back to the crypto page with the pair selected', () => {
+  assert.equal(targetCategory('crypto:BTCUSDT'), 'security')
+  const link = targetLink('crypto:BTCUSDT')
+  assert.equal(link.label, '加密 BTC/USDT')
+  const route = resolveHash(link.href)
+  assert.equal(route.page, 'crypto')
+  assert.equal(new URLSearchParams(route.query).get('symbol'), 'BTCUSDT')
+  assert.equal(new URLSearchParams(route.query).get('venue'), null, 'no venue: the same note follows the pair across exchanges')
+  assert.equal(targetLink('crypto:'), null)
+})
+
+test('v8-G2: the note binding picker can find configured crypto pairs', async () => {
+  const { cryptoNoteHits } = await import('./notesTargets.ts')
+  const pairs = ['BTCUSDT', 'ETHUSDT', 'ETHBTC', 'SOLUSDT']
+  assert.deepEqual(cryptoNoteHits('eth', pairs), ['ETHUSDT', 'ETHBTC'])
+  assert.deepEqual(cryptoNoteHits('btc', pairs), ['BTCUSDT', 'ETHBTC'], 'prefix matches first')
+  assert.deepEqual(cryptoNoteHits('BTC/USDT', pairs), ['BTCUSDT'])
+  assert.deepEqual(cryptoNoteHits('600519', pairs), [])
+  assert.deepEqual(cryptoNoteHits('  ', pairs), [])
+  assert.deepEqual(cryptoNoteHits('usdt', pairs, 2).length, 2)
+})
