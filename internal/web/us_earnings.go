@@ -118,24 +118,23 @@ func buildUSEarningsView(view usEarningsView, st store.IntlFetchState, rows []st
 	n := view.Next
 	if st.Status == store.IntlFetchFailed {
 		view.Failed = true
-		// 可见的一行（方案 0.4 节）：“财报日暂时取不到（12-21 21:05 起失败）· 上次取到：2027-01-28（预估，12-20 取）”；悬停再加来源与原因。
+		// 报价头那一格要短（长了会把“自选”“设告警”挤到下一行、图表往下跳）：“财报日暂时取不到 · 上次取到 01-28（预估）”；
+		// 方案 0.4 节的整句（几点起失败、上次取到的完整日期与取到的时间、来源、原因）放悬停。
 		head := "财报日暂时取不到"
 		if since := bjStamp(st.FailedSince); since != "" {
 			head += "（" + since + " 起失败）"
 		}
-		var last, lastTip string
+		var lastTip string
+		view.Badge = "财报日暂时取不到"
 		switch {
 		case n != nil:
-			last = " · 上次取到：" + n.Date + usLastParen(n, false)
+			view.Badge += " · 上次取到 " + n.Date[5:] + usEstimatedParen(n.Estimated)
 			lastTip = " · 上次取到：" + n.Date + usLastParen(n, true)
 		case st.LastOKAt != "":
-			last = " · 上次查到时没有未来的财报日"
-			lastTip = last + "（" + bjDay(st.LastOKAt) + " 查）"
+			lastTip = " · 上次查到时没有未来的财报日（" + bjDay(st.LastOKAt) + " 查）"
 		default:
-			last = " · 之前没有取到过"
-			lastTip = last
+			lastTip = " · 之前没有取到过"
 		}
-		view.Badge = head + last
 		view.Tip = head + lastTip
 		if st.Reason != "" {
 			view.Tip += "。原因：" + st.Reason
@@ -250,6 +249,13 @@ func usEstimatedWord(est *bool) string {
 		return "日期待确认"
 	case *est:
 		return "预估"
+	}
+	return ""
+}
+
+func usEstimatedParen(est *bool) string {
+	if w := usEstimatedWord(est); w != "" {
+		return "（" + w + "）"
 	}
 	return ""
 }

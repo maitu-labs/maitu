@@ -59,7 +59,7 @@ func TestBuildUSEarningsViewBadgeAndRisk(t *testing.T) {
 func TestBuildUSEarningsViewFailed(t *testing.T) {
 	failed := store.IntlFetchState{Status: store.IntlFetchFailed, Reason: "插件的上游暂时不可用", FailedSince: "2027-01-22T13:05:00Z"}
 	v := buildUSEarningsView(usEarningsView{}, failed, []store.IntlEvent{earnRow("2027-01-28", "amc", earnBool(true))}, earnNow)
-	if !v.Failed || v.Badge != "财报日暂时取不到（01-22 21:05 起失败） · 上次取到：2027-01-28（预估，01-20 取）" {
+	if !v.Failed || v.Badge != "财报日暂时取不到 · 上次取到 01-28（预估）" {
 		t.Fatalf("badge: %q", v.Badge)
 	}
 	for _, want := range []string{"01-22 21:05 起失败", "原因：插件的上游暂时不可用", "上次取到：2027-01-28（预估，Yahoo，01-20 取）"} {
@@ -71,12 +71,12 @@ func TestBuildUSEarningsViewFailed(t *testing.T) {
 		t.Fatalf("risk 与状态字段：%+v", v)
 	}
 	v = buildUSEarningsView(usEarningsView{}, failed, nil, earnNow)
-	if v.Badge != "财报日暂时取不到（01-22 21:05 起失败） · 之前没有取到过" || v.RiskNote != "" {
+	if v.Badge != "财报日暂时取不到" || !strings.Contains(v.Tip, "01-22 21:05 起失败） · 之前没有取到过") || v.RiskNote != "" {
 		t.Fatalf("从没取到过：%+v", v)
 	}
 	failed.LastOKAt = "2027-01-15T10:00:00Z"
 	v = buildUSEarningsView(usEarningsView{}, failed, nil, earnNow)
-	if !strings.HasSuffix(v.Badge, "上次查到时没有未来的财报日") || !strings.Contains(v.Tip, "01-15 查") || v.LastOKAt != failed.LastOKAt {
+	if v.Badge != "财报日暂时取不到" || !strings.Contains(v.Tip, "上次查到时没有未来的财报日（01-15 查）") || v.LastOKAt != failed.LastOKAt {
 		t.Fatalf("查到过但没有未来日期：%+v", v)
 	}
 	if !usEarningsStale("", earnNow) || !usEarningsStale(earnNow.Add(-31*time.Hour).UTC().Format(time.RFC3339), earnNow) ||
