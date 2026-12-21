@@ -203,13 +203,11 @@ test('runPageChecks 汇总一页，报告草稿不含实例地址', () => {
 // ---------------------------------------------------------------------------
 
 test('场景清单：S1–S25、U1–U13、CENSUS 与 V1–V14 齐全，每个场景都标了适用维度，H、I 有场景覆盖', () => {
-  const ids = SCENARIOS.map((s) => s.id)
-  const v6 = [...Array.from({ length: 25 }, (_, i) => `S${i + 1}`), ...Array.from({ length: 13 }, (_, i) => `U${i + 1}`), 'CENSUS', ...Array.from({ length: 14 }, (_, i) => `V${i + 1}`)]
-  assert.deepEqual(ids.slice(0, v6.length), v6)
-  // v7：各包把自己的 X 场景追加在末尾（方案 7.1），场景号以 X 开头、不重复。
-  const v7 = ids.slice(v6.length)
-  assert.ok(v7.every((id) => /^X\d+(-W\d+|-N\d+)?$/.test(id)), `v7 场景号：${v7.join(', ')}`)
-  assert.equal(new Set(ids).size, ids.length, '场景号重复')
+  // v7 起各包把自己的 X 场景追加在末尾（方案 7.1），这里只核对前面几套；X 场景号不重复。
+  const ids = SCENARIOS.map((s) => s.id).filter((id) => !/^X\d+$/.test(id))
+  const xs = SCENARIOS.map((s) => s.id).filter((id) => /^X\d+$/.test(id))
+  assert.equal(new Set(xs).size, xs.length, 'X 场景号重复')
+  assert.deepEqual(ids, [...Array.from({ length: 25 }, (_, i) => `S${i + 1}`), ...Array.from({ length: 13 }, (_, i) => `U${i + 1}`), 'CENSUS', ...Array.from({ length: 14 }, (_, i) => `V${i + 1}`)])
   for (const s of SCENARIOS) {
     assert.ok(s.dims?.length, `${s.id} 没有适用维度`)
     assert.ok(s.dims.every((d) => 'ABCDEFGHI'.includes(d)), `${s.id} 维度非法`)
@@ -964,17 +962,7 @@ test('v6 只读模式：apiSend 只放行不落库的预览类 POST，拒绝 con
   assert.match(readOnlyBlock('POST', '/api/strategies', { kind: 'rule' }), /只读/)
 })
 
-// v7-W2（方案 7.2 第 1、4 条）
-test('v7-W2：价格一致——同一证券多处现价相差超过 0.5% 才报', async () => {
-  const { evaluateLivePrices } = await import('../../tools/ux-review/checks.mjs')
-  assert.deepEqual(evaluateLivePrices([{ sec: 'a:600519', price: 1519, where: '⌘K' }, { sec: 'a:600519', price: 1520, where: '看盘' }]), [])
-  const bad = evaluateLivePrices([{ sec: 'a:510300', price: 4.076, where: '⌘K' }, { sec: 'a:510300', price: 40.76, where: '报价头' }, { sec: 'a:600000', price: 10, where: '⌘K' }])
-  assert.equal(bad.length, 1)
-  assert.equal(bad[0].sec, 'a:510300')
-  assert.match(bad[0].where, /⌘K/)
-  assert.deepEqual(evaluateLivePrices([{ sec: 'a:1', price: 0 }, { sec: '', price: 1 }, null]), [])
-})
-
+// v7-W2（方案 7.2 第 4 条）
 test('v7-W2：名称在前——“代码 名称”记一条，“名称 代码”和只有代码的不记', async () => {
   const { evaluateNameFirst } = await import('../../tools/ux-review/checks.mjs')
   const got = evaluateNameFirst([
@@ -985,9 +973,9 @@ test('v7-W2：名称在前——“代码 名称”记一条，“名称 代码�
   assert.deepEqual(got.map((x) => x.text), ['600519 贵州茅台 股票'])
 })
 
-test('v7-W2：场景 X13、X14-W2、X19 已追加，有通过标准、维度与 run', async () => {
+test('v7-W2：场景 X13、X14、X19 已追加，有通过标准、维度与 run', async () => {
   const { resolveScenarioIds } = await import('../../tools/ux-review/scenarios.mjs')
-  for (const id of ['X13', 'X14-W2', 'X19']) {
+  for (const id of ['X13', 'X14', 'X19']) {
     const s = SCENARIOS.find((x) => x.id === id)
     assert.ok(s, `${id} 不在场景清单里`)
     assert.ok(s.pass && s.title && s.dims.length && typeof s.run === 'function', `${id} 不完整`)

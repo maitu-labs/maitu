@@ -40,6 +40,9 @@ test('v7-W2：旧证券访问记录的标题读出来是“名称 代码”', as
   assert.equal(securityVisitTitle('#/watch?kind=stock&code=600519', '贵州茅台 600519'), '贵州茅台 600519')
   assert.equal(securityVisitTitle('#/watch?kind=stock&code=600519', '600519'), '600519')
   assert.equal(securityVisitTitle('#/strategy/library', '策略库'), '策略库')
+  // 幂等：名称以代码开头的，读多少次都是“名称 代码”
+  assert.equal(securityVisitTitle('#/us?code=ARM', 'ARM ARM Holdings'), 'ARM Holdings ARM')
+  assert.equal(securityVisitTitle('#/us?code=ARM', 'ARM Holdings ARM'), 'ARM Holdings ARM')
   globalThis.localStorage = storage()
   rememberPaletteVisit({ href: '#/us?code=BABA', title: 'BABA 阿里巴巴', detail: '美股' })
   assert.equal(readPaletteVisits()[0].title, '阿里巴巴 BABA')

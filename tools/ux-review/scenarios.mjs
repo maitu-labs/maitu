@@ -1828,9 +1828,9 @@ export function resolveScenarioIds(spec) {
 }
 
 // v7-W2（方案 7.1 X13、X14 美股与加密部分、X16 最后一处、X19；7.2 第 1、4 条）：⌘K 带价、美股与加密键盘、加密页时间与入口、Polymarket 未开始场次。
-// 只读：⌘K 里不点“加入自选”；“模拟下单”只看去向，不提交。场景号带 -W2 的是和别的包共用的场景里 W2 那一部分。
+// 只读：⌘K 里不点“加入自选”；“模拟下单”只看去向，不提交。X14 这里先写美股与加密部分，A 股部分由 W7 补进同一个场景（场景号不重复）。
 // 只在文件末尾追加（方案 8.2）：检查函数用顶层 await 取，不改文件头的 import。
-const { evaluateLivePrices, evaluateNameFirst } = await import('./checks.mjs')
+const { evaluateNameFirst } = await import('./checks.mjs')
 const W2_PALETTE = 'dialog[aria-label="投研命令面板"]'
 
 /** 打开 ⌘K 输入 query，等证券结果和现价（最多 6 秒）；返回对话框定位器，打不开返回 null。调用方负责按 Escape。 */
@@ -1854,7 +1854,7 @@ async function w2PaletteRows(dialog) {
   return dialog.evaluate((root) => Array.from(root.querySelectorAll('[role=option][data-sec]')).map((el) => {
     const sec = el.getAttribute('data-sec') || ''
     const priceEl = el.querySelector('[data-live-price]')
-    return { sec, code: sec.split(':').slice(1).join(':'), text: (el.textContent || '').replace(/\s+/g, ' ').trim(), price: priceEl ? Number(priceEl.getAttribute('data-live-price')) : null }
+    return { sec, live: priceEl?.getAttribute('data-live-sec') || '', code: sec.split(':').slice(1).join(':'), text: (el.textContent || '').replace(/\s+/g, ' ').trim(), price: priceEl ? Number(priceEl.getAttribute('data-live-price')) : null }
   })).catch(() => [])
 }
 
@@ -1881,8 +1881,8 @@ export const V7_W2_SCENARIOS = [
       const quote = await h.apiJSON('/api/securities/stock/600519/quote')
       if (!first?.price) h.record('fail', '贵州茅台带现价', '证券行没有 data-live-price（取不到价时不显示，休市时也应显示收盘价）')
       else {
-        const prices = evaluateLivePrices([{ sec: 'a:600519', price: first.price, where: '⌘K' }, ...(quote?.price > 0 ? [{ sec: 'a:600519', price: quote.price, where: '报价接口' }] : [])])
-        h.record(prices.length ? 'fail' : 'pass', '现价和看盘一致（差 ≤0.5%，7.2 第 1 条）', `⌘K ${first.price}${quote?.price ? ` · 接口 ${quote.price}` : ' · 接口没取到'}`)
+        const diff = quote?.price > 0 ? Math.abs(first.price / quote.price - 1) : null
+        h.record(diff == null ? 'not-observed' : diff <= 0.005 ? 'pass' : 'fail', '现价和看盘一致（差 ≤0.5%）', `⌘K ${first.price}（data-live-sec=${first.live || '无'}）${quote?.price ? ` · 接口 ${quote.price}` : ' · 接口没取到'}`)
       }
       const options = (await dialog.locator('[role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
       const order = options.find((t) => /^模拟下单：贵州茅台 600519/.test(t))
@@ -1903,7 +1903,7 @@ export const V7_W2_SCENARIOS = [
     },
   },
   {
-    id: 'X14-W2', suite: 'v7',
+    id: 'X14', suite: 'v7',
     dims: ['D', 'H'],
     title: '不用鼠标切股票和周期（美股、加密部分）',
     phase: 'any',

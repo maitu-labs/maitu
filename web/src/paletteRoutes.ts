@@ -27,7 +27,8 @@ export function readPaletteVisits(): PaletteVisit[] {
 export function securityVisitTitle(href: string, title: string): string {
   const params = new URLSearchParams(href.split('?')[1] ?? '')
   const code = params.get('code') ?? params.get('symbol')
-  if (!code || !title.startsWith(`${code} `)) return title
+  // 已经是“名称 代码”的原样返回（名称以代码开头的，如“ARM Holdings ARM”，不能再翻一次）。
+  if (!code || !title.startsWith(`${code} `) || title.endsWith(` ${code}`)) return title
   const name = title.slice(code.length + 1).trim()
   return name ? `${name} ${code}` : title
 }

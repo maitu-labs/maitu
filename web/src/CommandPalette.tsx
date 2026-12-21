@@ -38,7 +38,7 @@ function PaletteQuoteCell({ kind, code }: { kind: string; code: string }) {
   const text = realtime ? paletteQuoteText(kind, snap) : null
   if (!text || !snap) return null
   const cls = text.dir === 'up' ? 'up' : text.dir === 'down' ? 'down' : 'text-[var(--ink-2)]'
-  return <span className="mono tabular-nums text-[var(--ink)]" data-live-price={snap.price}>
+  return <span className="mono tabular-nums text-[var(--ink)]" data-live-price={snap.price} data-live-sec={`${kind}:${code}`}>
     {text.price}{text.pct && <span className={`ml-1.5 ${cls}`}>{text.pct}</span>}
   </span>
 }
