@@ -1914,7 +1914,8 @@ SCENARIOS.push({
             await h.page.waitForTimeout(1500)
             after = await h.page.locator('[data-ux-block="draft-versions"] tbody tr').count()
           }
-          h.record(after > before ? 'pass' : 'fail', '挑刺“按这条改”直接得到下一版', `版本 ${before} → ${after}`)
+          const change = (await h.page.locator('[data-ux-block="draft-versions"] tbody tr').first().locator('.draft-change').innerText().catch(() => '')).trim()
+          h.record(after > before && /止损/.test(change) ? 'pass' : 'fail', '挑刺“按这条改”直接得到下一版', `版本 ${before} → ${after}；新一版改了：${change || '—'}`)
           await h.shot('x17-next-version')
         }
       }
