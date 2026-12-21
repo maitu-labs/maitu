@@ -18,13 +18,13 @@ import { axisMarks, dateLabel, hoverBarAt, hoverRows, infoBoxSide, type HoverBar
 import { HoverInfoBox } from './HoverInfoBox'
 import { declutterMarkers } from './markers'
 
-type Legend = { hovered: boolean; bar: HoverBar | null; date: string; closeOnly?: boolean; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
+type Legend = { hovered: boolean; last: boolean; bar: HoverBar | null; date: string; closeOnly?: boolean; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
 
 /** hovered：这一根是鼠标所在的那根（不是“没在悬停、回落到最新一根”）。 */
 function legendAt(d: KlineData, i: number, hovered = false): Legend {
   const closeOnly = !!d.closeOnly?.[i]
   return {
-    hovered, bar: hoverBarAt(d, i),
+    hovered, last: i === d.dates.length - 1, bar: hoverBarAt(d, i),
     date: d.dates[i], closeOnly,
     o: closeOnly ? undefined : d.open?.[i] ?? undefined, h: closeOnly ? undefined : d.high?.[i] ?? undefined, l: closeOnly ? undefined : d.low?.[i] ?? undefined, c: d.close[i],
     v: d.volume?.[i] ?? undefined,
@@ -401,7 +401,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       {legend && (
         <div className="flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--line)] bg-[var(--bg-subtle)]/60 px-3 py-1 text-xs mono">
           <span className="font-medium text-[var(--ink)]">{legend.date}</span>
-          <span className="muted">{data.title}</span>
+          <span className="muted">{data.title}{data.liveNote && legend.last ? ` · ${data.liveNote}` : ''}</span>
           {legend.lines.map((x) => (
             <span key={x.name} style={{ color: x.color }}>
               {x.name} {fmt(x.v, data.digits)}

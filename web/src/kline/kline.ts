@@ -47,6 +47,8 @@ export type KlineData = {
   /** 水平价位线（风险地图的入场、止损、目标）；只有 LWC 渲染器画。 */
   priceLevels?: KlinePriceLevel[]
   title: string // 主序列名，如 “K 线（前复权）”
+  /** 最后一根在实时变化时的说明（如“当前这根实时”）：图例只在显示最后一根时接在标题后，悬停历史 K 线时不显示，免得把历史值当成实时值。 */
+  liveNote?: string
   /** 日内 K 线的 Unix 秒（UTC），tz 为显示时相对 UTC 的秒数。 */
   times?: number[]
   tz?: number

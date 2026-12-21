@@ -163,7 +163,7 @@ function MinuteKlinePanel({ sec, period, technical }: { sec: Sec; period: '1m' |
     return withTechnicalIndicators({
       dates: bars.map((b) => b.label), times: bars.map((b) => b.t), tz: 28_800,
       close: bars.map((b) => b.c), open: bars.map((b) => b.o), high: bars.map((b) => b.h), low: bars.map((b) => b.l), volume: bars.map((b) => b.v),
-      title: `${MINUTE_LABEL[period]} K 线 · 当前这根实时`, digits: priceDigits(sec.kind), currency: sec.kind === 'index' ? undefined : '元',
+      title: `${MINUTE_LABEL[period]} K 线`, liveNote: '当前这根实时', digits: priceDigits(sec.kind), currency: sec.kind === 'index' ? undefined : '元',
     }, technical)
   }, [bars, technical, period, sec.kind, chartTheme])
   if (state === 'loading') return <Message>正在取 {MINUTE_LABEL[period]} K 线…</Message>
@@ -262,7 +262,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
       open: ohlc ? rows.map((r) => r.o ?? r.c) : null, high: ohlc ? rows.map((r) => r.h ?? r.c) : null, low: ohlc ? rows.map((r) => r.l ?? r.c) : null,
       volume: ohlc ? rows.map((r) => r.v) : null, amount: data.kind !== 'index' && rows.some((r) => r.a != null) ? rows.map((r) => r.a ?? null) : null,
       currency: data.kind === 'index' ? undefined : '元', closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
-      title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）${live ? ' · 当前这根实时' : ''}`, digits: priceDigits(data.kind),
+      title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）`, liveNote: live && data.kind !== 'index' ? '当前这根实时' : undefined, digits: priceDigits(data.kind),
       priceLevels: period === '1d' && mode !== 'hfq' && levels?.length ? levels : undefined,
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical, period === '1d' ? benchmark : undefined)
