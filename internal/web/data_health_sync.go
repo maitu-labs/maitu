@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +22,8 @@ const (
 	dailySyncStart        = 17*60 + 30 // 交易日例行同步开始时刻（分钟，北京时间）
 	dailySyncDeadline     = 22 * 60
 	fastSyncJob           = "sync-fast"
-	fullStocksJob         = "breadth" // 增量全市场日线（全量重算是 breadth-backfill，不算例行同步）
+	coreSyncJob           = "sync-core" // 只同步核心指标：极速同步部分失败后的重试与“立即重试同步”都跑它
+	fullStocksJob         = "breadth"   // 增量全市场日线（全量重算是 breadth-backfill，不算例行同步）
 )
 
 var ipPortPattern = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`)
@@ -55,7 +57,8 @@ func dailySyncDomain(jobs []store.JobRun, now time.Time, trading bool) job.Healt
 		d.Status, d.Detail = job.HealthIdle, "交易日 17:30 起跑例行同步（先核心指标与自选，再全市场日线）"
 		return d
 	}
-	fast, full := latestTodayJob(jobs, fastSyncJob, today), latestTodayJob(jobs, fullStocksJob, today)
+	// 核心指标这一步看极速同步和“只同步核心指标”里最近的一次：部分失败后重试成功就算齐了。
+	fast, full := latestTodayJob(jobs, today, fastSyncJob, coreSyncJob), latestTodayJob(jobs, today, fullStocksJob)
 	if fast == nil {
 		d.Status, d.Detail = job.HealthIdle, "今天的例行同步还没有记录（服务以 -schedule=false 运行时不会自动同步）"
 		return d
@@ -65,10 +68,11 @@ func dailySyncDomain(jobs []store.JobRun, now time.Time, trading bool) job.Healt
 	var recover []string
 	switch fast.Status {
 	case "running":
-		running = append(running, "极速同步进行中")
+		running = append(running, coreStepLabel(fast.Job)+"进行中")
 	case "partial", "failed":
-		issues = append(issues, fmt.Sprintf("极速同步（%s）%s", jobClock(fast.StartedAt), jobPlain(fast.Detail, "没有全部成功")))
-		d.Fix = &job.HealthFix{Action: "sync.fast", Label: "立即重试同步", Estimate: "约 10–30 秒"}
+		issues = append(issues, fmt.Sprintf("%s（%s）%s", coreStepLabel(fast.Job), jobClock(fast.StartedAt), jobPlain(fast.Detail, "没有全部成功")))
+		// 重试用“只同步核心指标”（不设极速同步的 4.5 秒预算；12-21 两融、流通市值在极速同步里超时，单独同步就齐了）。
+		d.Fix = &job.HealthFix{Action: "sync.core", Label: "立即重试同步", Estimate: "约 1 分钟"}
 		recover = append(recover, fmt.Sprintf("调度每 30 分钟自动重试，最多 %d 次（22:00 截止）", job.FastPartialMaxRetries))
 	}
 	switch {
@@ -105,15 +109,22 @@ func dailySyncDomain(jobs []store.JobRun, now time.Time, trading bool) job.Healt
 		d.Detail = strings.Join(running, "；")
 		return d
 	}
-	d.Detail = fmt.Sprintf("今天的例行同步已完成：极速同步 %s，全市场日线 %s", jobClock(fast.FinishedAt), jobClock(full.FinishedAt))
+	d.Detail = fmt.Sprintf("今天的例行同步已完成：%s %s，全市场日线 %s", coreStepLabel(fast.Job), jobClock(fast.FinishedAt), jobClock(full.FinishedAt))
 	return d
 }
 
-// latestTodayJob：今天（北京时间）15:00 以后开始的、名为 name 的最近一条任务。
-func latestTodayJob(jobs []store.JobRun, name, today string) *store.JobRun {
+func coreStepLabel(name string) string {
+	if name == coreSyncJob {
+		return "核心指标同步"
+	}
+	return "极速同步"
+}
+
+// latestTodayJob：今天（北京时间）15:00 以后开始的、名字在 names 里的最近一条任务（jobs 新的在前）。
+func latestTodayJob(jobs []store.JobRun, today string, names ...string) *store.JobRun {
 	for i := range jobs {
 		j := &jobs[i]
-		if j.Job != name {
+		if !slices.Contains(names, j.Job) {
 			continue
 		}
 		t, err := time.Parse(time.RFC3339Nano, j.StartedAt)

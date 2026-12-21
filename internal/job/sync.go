@@ -245,6 +245,16 @@ func (r *Runner) RunSync(ctx context.Context, full bool) (*Status, error) {
 	return r.runSync(ctx, id, full, false), nil
 }
 
+// RunSyncCore 同步执行“只同步核心指标”（不设极速同步的时间预算、并发拉取），返回最终状态。
+// v7 W1：极速同步因 4.5 秒预算没取到某些核心指标时，调度的重试用它（12-21 两融、流通市值在极速同步里超时，单独同步核心指标就齐了）。
+func (r *Runner) RunSyncCore(ctx context.Context) (*Status, error) {
+	ctx, id, err := r.begin(ctx, "sync-core")
+	if err != nil {
+		return nil, err
+	}
+	return r.runSync(ctx, id, false, true), nil
+}
+
 func syncKind(full bool) string {
 	if full {
 		return "backfill"

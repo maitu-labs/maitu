@@ -32,7 +32,7 @@ func TestDailySyncDomain(t *testing.T) {
 	}
 
 	d := dailySyncDomain([]store.JobRun{full, fast, old}, bj(17, 40), true)
-	if d.Status != job.HealthPartial || d.Fix == nil || d.Fix.Action != "sync.fast" {
+	if d.Status != job.HealthPartial || d.Fix == nil || d.Fix.Action != "sync.core" {
 		t.Fatalf("两步都没成功：%+v", d)
 	}
 	for _, want := range []string{"极速同步（17:30）部分失败：中国10年期国债收益率", "全市场日线（17:32）证券清单不可用，已保留本地日线和市场广度"} {
@@ -57,6 +57,13 @@ func TestDailySyncDomain(t *testing.T) {
 	retry := store.JobRun{ID: 134, Job: "breadth", Status: "running", StartedAt: utc(bj(18, 2))}
 	if d := dailySyncDomain([]store.JobRun{retry, full, fastOK}, bj(18, 15), true); d.Status != job.HealthOK || !strings.Contains(d.Detail, "全市场日线同步中（18:02 开始）") {
 		t.Fatalf("重试进行中：%+v", d)
+	}
+	// 12-21 18:24 主实例：极速同步重跑仍部分失败（两融、流通市值超时），18:25 只同步核心指标成功——核心这一步算齐了。
+	fast2 := store.JobRun{ID: 135, Job: "sync-fast", Status: "partial", StartedAt: utc(bj(18, 24)), FinishedAt: utc(bj(18, 24)), Detail: "部分失败：两融融资买入额, A股总流通市值"}
+	core := store.JobRun{ID: 136, Job: "sync-core", Status: "done", StartedAt: utc(bj(18, 25)), FinishedAt: utc(bj(18, 26)), Detail: "7 个指标同步完成"}
+	full2 := store.JobRun{ID: 134, Job: "breadth", Status: "done", StartedAt: utc(bj(18, 2)), FinishedAt: utc(bj(18, 22))}
+	if d := dailySyncDomain([]store.JobRun{core, fast2, full2, full, fast}, bj(18, 30), true); d.Status != job.HealthOK || !strings.Contains(d.Detail, "核心指标同步 18:26，全市场日线 18:22") {
+		t.Fatalf("重试成功后正常：%+v", d)
 	}
 	// 都成功了。
 	retry.Status, retry.FinishedAt = "done", utc(bj(18, 55))

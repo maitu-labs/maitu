@@ -930,9 +930,6 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 	switch d.Fix.Action {
 	case "sync.core":
 		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartSyncCore(false) })
-	case "sync.fast":
-		// v7 W1：今日例行同步的“立即重试同步”，与数据页“立即同步”同一个入口（极速同步）。
-		st, err = s.startOrQueue(d.Domain, s.runner.StartSyncFast)
 	case "sync.stocks":
 		st, err = s.startOrQueue(d.Domain, func() (*job.Status, error) { return s.runner.StartBreadth(false) })
 	case "sync.breadth":

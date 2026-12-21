@@ -65,6 +65,7 @@ type Scheduler struct {
 
 	// 以下可在测试中替换
 	sync                 func(ctx context.Context) error
+	syncCore             func(ctx context.Context) error // 极速同步部分失败后的重试（只同步核心指标，不设预算）
 	complete             func(ctx context.Context, date string) (have, degraded bool, err error)
 	dispatch             func(ctx context.Context) (PushReport, error)
 	syncStocks           func(context.Context) error
@@ -90,16 +91,12 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	}
 	s.sync = func(ctx context.Context) error {
 		st, err := r.RunSyncFast(ctx)
-		if err == nil && st.State == "canceled" {
-			return ErrJobCanceled
-		}
-		if err == nil && st.State == "failed" {
-			err = errors.New(st.Kind + " 任务失败，详见数据页任务日志")
-		}
-		if err == nil && st.State == "partial" {
-			err = fmt.Errorf("%w（没取到的项见数据页任务日志）", ErrSyncPartial)
-		}
-		return err
+		return syncStatusErr(st, err)
+	}
+	// 部分失败后的重试：只同步核心指标、不设极速预算（极速同步的超时项单独同步往往就齐了）。
+	s.syncCore = func(ctx context.Context) error {
+		st, err := r.RunSyncCore(ctx)
+		return syncStatusErr(st, err)
 	}
 	s.syncStocks = func(ctx context.Context) error {
 		st, err := r.RunBreadth(ctx, false)
@@ -501,7 +498,11 @@ func (s *Scheduler) tick(ctx context.Context) {
 	deadline := midnight.Add(dl)
 	final := !now.Before(deadline) // 已到截止时间：本次之后不再重试
 
-	syncErr := s.sync(ctx)
+	syncFn := s.sync
+	if s.fastPartialRetries(ctx, today) > 0 && s.syncCore != nil {
+		syncFn = s.syncCore
+	}
+	syncErr := syncFn(ctx)
 	if ctx.Err() != nil {
 		return
 	}
@@ -616,6 +617,34 @@ func (s *Scheduler) tickWeekend(ctx context.Context, now time.Time) {
 	if err := s.runner.store.SetSetting(ctx, settingWeeklyFundamentalsDone, key); err != nil {
 		s.logf("财报周检未能保存完成日期：%v", err)
 	}
+}
+
+// fastPartialRetries：今天因极速同步部分失败已经重试了几次。
+func (s *Scheduler) fastPartialRetries(ctx context.Context, today string) int {
+	v, err := s.runner.store.Setting(ctx, settingFastPartialRetry)
+	if err != nil {
+		return 0
+	}
+	if date, count, ok := strings.Cut(v, ":"); ok && date == today {
+		n, _ := strconv.Atoi(count)
+		return n
+	}
+	return 0
+}
+
+// syncStatusErr 把同步任务的结束状态换成调度看的错误：取消、失败、部分失败（ErrSyncPartial）。
+func syncStatusErr(st *Status, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case st.State == "canceled":
+		return ErrJobCanceled
+	case st.State == "failed":
+		return errors.New(st.Kind + " 任务失败，详见数据页任务日志")
+	case st.State == "partial":
+		return fmt.Errorf("%w（没取到的项见数据页任务日志）", ErrSyncPartial)
+	}
+	return nil
 }
 
 // nextFastPartialRetry 记下今天极速同步部分失败后的又一次重试；返回这是第几次、还能不能再试。
