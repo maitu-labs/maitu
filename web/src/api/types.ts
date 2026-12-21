@@ -1688,7 +1688,7 @@ export type StrategyCompareResp = {
 
 // v6-W1b：多策略跟踪（一个账户至多 4 条绑定，资金上限合计 ≤100%；方式：只记录 / 提案审批 / 自动模拟）。
 export type SimBindingMode = 'track' | 'proposal' | 'auto_sim'
-/** 体检结论：none 为当前版本还没有体检；温度计、多因子为 unsupported（不拦自动模拟）。 */
+/** 体检结论：none 为当前版本还没有体检；温度计为 unsupported（不拦自动模拟）。多因子 v7 起有 3 项体检，按结论拦。 */
 export type SimCheckStatus = 'pass' | 'caution' | 'fail' | 'unsupported' | 'none'
 /** 策略的上线记录摘要（按当前版本统计，超额相对满仓持有标的自身）。 */
 export type SimStrategyLive = {

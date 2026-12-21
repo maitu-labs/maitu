@@ -23,9 +23,11 @@ const INDEX_ETF: Record<string, string> = { '000300': '510300' }
 export function autoSimBlockReason(s: Pick<SimBindableStrategy, 'source' | 'kind'> | null, check: SimCheckStatus | undefined): string {
   if (!s) return ''
   if (s.source === 'ai') return 'AI 生成的策略（含它的副本）在 v6 只开放“只记录”和“提案审批”'
-  if (s.kind === 'thermo' || s.kind === 'multifactor') return ''
+  if (s.kind === 'thermo') return ''
   if (check === 'fail') return '这条策略体检未通过，不能无人值守地自动下单'
   if (check === 'pass' || check === 'caution') return ''
+  // v7-W5b：多因子有了 3 项体检（随策略库卡片在后台算，没有“重新体检”按钮），和服务端 AutoSimBlock 同一句。
+  if (s.kind === 'multifactor') return '这条多因子方案的当前版本还没有体检结果，打开策略库等它算完（约几分钟）'
   return '这条策略的当前版本还没有体检，请先在策略页做一次体检'
 }
 

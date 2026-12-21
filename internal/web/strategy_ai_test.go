@@ -362,7 +362,11 @@ func TestStrategyCheckEndpoint(t *testing.T) {
 	if len(res.Items) != 5 || res.Backtest == nil || res.Backtest.Split != backtest.CheckDefaultSplit || res.Runs != 6 || len(res.Hints) != 2 || res.Status == "" {
 		t.Fatalf("check result = %s", rec.Body)
 	}
-	for kind, reason := range map[string]string{"multifactor": checkReasonMultifactor, "thermo": checkReasonThermo} {
+	// v7-W5b：多因子体检不走同步接口（随卡片摘要在后台算），没带 key 的草稿体检回 400 并说明。
+	if rec := do(h, http.MethodPost, "/api/strategies/check", `{"kind":"multifactor","spec":{}}`, cookies, "http://mt.local"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "只对已保存的方案做") {
+		t.Fatalf("multifactor draft check = %d %s", rec.Code, rec.Body)
+	}
+	for kind, reason := range map[string]string{"thermo": checkReasonThermo} {
 		rec := do(h, http.MethodPost, "/api/strategies/check", `{"kind":"`+kind+`","spec":{}}`, cookies, "http://mt.local")
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"unsupported"`) || !strings.Contains(rec.Body.String(), reason) {
 			t.Fatalf("%s = %d %s", kind, rec.Code, rec.Body)
