@@ -3,10 +3,13 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/store"
 )
 
 // v7-W5：AI 来源加固。模型产出的规则（草稿接口记过指纹）保存时把来源改成“我的”再提交，服务端仍记为 AI；
@@ -76,6 +79,19 @@ func TestAIDraftSpecForcesAISource(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"spec": spec})
 	if rec := do(h, http.MethodPut, "/api/strategies/"+userKey, string(raw), cookies, "http://mt.local"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "另存为一条 AI 策略") {
 		t.Fatalf("我的策略存成 AI 规则 = %d %s", rec.Code, rec.Body)
+	}
+	// 库里这条“我的”策略的规则本来就和模型产出一样（例如先手写、后来模型碰巧给出同一条）：只改名称、重发同一份规则不拒绝。
+	var same backtest.CustomSpec
+	if err := json.Unmarshal(out.Spec, &same); err != nil || backtest.ValidateCustomSpec(&same) != nil {
+		t.Fatalf("spec: %v", err)
+	}
+	id, err := st.CreateCustomStrategy(t.Context(), store.CustomStrategyItem{Name: "先手写", Spec: same}, store.StrategySourceUser, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameRaw, _ := json.Marshal(map[string]any{"name": "改个名", "spec": spec})
+	if rec := do(h, http.MethodPut, "/api/strategies/cs:"+strconv.FormatInt(id, 10), string(sameRaw), cookies, "http://mt.local"); rec.Code != http.StatusOK {
+		t.Fatalf("规则没变的改名 = %d %s", rec.Code, rec.Body)
 	}
 	// AI 策略自己的新一版照常保存。
 	if rec := do(h, http.MethodPut, "/api/strategies/"+aiKey, string(raw), cookies, "http://mt.local"); rec.Code != http.StatusOK {
