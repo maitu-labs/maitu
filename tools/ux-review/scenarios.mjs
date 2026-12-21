@@ -2728,7 +2728,35 @@ SCENARIOS.push({
 // v7 N3（主人 12-21）：铃铛上的推送连接状态点；资讯弹出同时显示多条、位置可配置（4 个位置都不挡“不能挡”的区域）。
 // 只读：构造的资讯只在本页里派发（不经服务端）；位置与条数是本机浏览器的设置。
 const N3_POSITIONS = ['bottom-center', 'right-bottom', 'right-top', 'left-bottom']
-const N3_GUARDED = ['header.topbar', '.mt-page-header-actions', '.wtabs', '.wtabs-search', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]', '[data-ux-block="quick-order"]', '.term-bottom-head', '[data-ux-block="breadth"]']
+// v7 N3 修复：关键区域（顶栏、现价、五档、逐笔、快捷下单）不能盖；次要区域让不开时可以盖（只记说明）。三个角任何页面都不退回底部居中。
+const N3_CRITICAL = ['header.topbar', '.qhead-px', '[data-ux-block="quote-stats"]', '.crypto-price', '.us-qhead-px', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]', '[data-ux-block="quick-order"]']
+const N3_SOFT = ['.mt-page-header-actions', '.wtabs', '.wtabs-search', '.term-bottom-head', '[data-ux-block="breadth"]']
+/** 弹出的这一摞：条数、实际位置、与关键 / 次要区域相交、整摞矩形。 */
+const n3Measure = (h) => h.page.evaluate(({ critical, soft }) => {
+  const row = document.querySelector('.notify-bar-row')
+  const bars = [...document.querySelectorAll('[data-ux-block="notification"]')].map((b) => b.getBoundingClientRect())
+  const hitsOf = (sels) => {
+    const hits = []
+    for (const sel of sels) for (const el of document.querySelectorAll(sel)) {
+      const g = el.getBoundingClientRect()
+      if (!(g.width > 0 && g.height > 0)) continue
+      for (const b of bars) if (b.left < g.right && g.left < b.right && b.top < g.bottom && g.top < b.bottom) hits.push(sel)
+    }
+    return [...new Set(hits)]
+  }
+  const box = bars.length ? { left: Math.min(...bars.map((b) => b.left)), right: Math.max(...bars.map((b) => b.right)), top: Math.min(...bars.map((b) => b.top)), bottom: Math.max(...bars.map((b) => b.bottom)) } : null
+  return { n: bars.length, position: row?.getAttribute('data-position'), wanted: row?.getAttribute('data-wanted-position'), covers: row?.getAttribute('data-covers'), critical: hitsOf(critical), soft: hitsOf(soft), box, vw: innerWidth, vh: innerHeight }
+}, { critical: N3_CRITICAL, soft: N3_SOFT })
+/** 这一摞是不是在所选的角：右侧的整摞中心在中线右边，左下在左边；底部的在下半屏，右上在上半屏；底部居中跨过中线。 */
+const n3InCorner = (r, position) => {
+  if (!r.box) return false
+  const cx = (r.box.left + r.box.right) / 2
+  const cy = (r.box.top + r.box.bottom) / 2
+  if (position === 'bottom-center') return r.box.left < r.vw / 2 && r.box.right > r.vw / 2 && cy > r.vh / 2
+  const side = position === 'left-bottom' ? cx < r.vw / 2 : cx > r.vw / 2
+  const vert = position === 'right-top' ? cy < r.vh / 2 : cy > r.vh / 2
+  return side && vert
+}
 async function n3StatusDotAndStack(h) {
   const dot = await h.page.evaluate(() => {
     const bell = document.querySelector('[data-ux-block="news-bell"]')
@@ -2747,23 +2775,26 @@ async function n3StatusDotAndStack(h) {
     for (let i = 0; i < 3; i++) { await h.page.evaluate((it) => window.__uxEmit('news', 'news', it), item('')); await h.page.waitForTimeout(150) }
     await h.page.locator('[data-ux-block="notification"]').first().hover().catch(() => {})
     await h.page.waitForTimeout(400)
-    const r = await h.page.evaluate((guarded) => {
-      const row = document.querySelector('.notify-bar-row')
-      const bars = [...document.querySelectorAll('[data-ux-block="notification"]')].map((b) => b.getBoundingClientRect())
-      const hits = []
-      for (const sel of guarded) for (const el of document.querySelectorAll(sel)) {
-        const g = el.getBoundingClientRect()
-        if (!(g.width > 0 && g.height > 0)) continue
-        for (const b of bars) if (b.left < g.right && g.left < b.right && b.top < g.bottom && g.top < b.bottom) hits.push(sel)
-      }
-      return { n: bars.length, position: row?.getAttribute('data-position'), wanted: row?.getAttribute('data-wanted-position'), fellBack: row?.hasAttribute('data-fell-back'), hits: [...new Set(hits)] }
-    }, position === 'right-top' ? ['header.topbar', '.mt-page-header-actions'] : N3_GUARDED)
+    const r = await n3Measure(h)
     h.record(r.n === 3 ? 'pass' : 'fail', `同时显示 3 条（${position}）`, `${r.n} 条`)
-    // 右上按约定只让顶栏和页头操作（看盘页右上整片是五档，选了右上就留在右上，见 toastPlacement.ts）
-    h.record(r.hits.length === 0 ? 'pass' : 'fail', position === 'right-top' ? '右上不挡顶栏和页头操作（right-top）' : `弹出不挡顶栏、标签栏、五档、逐笔、快捷下单（${position}）`, `实际位置 ${r.position}${r.fellBack ? '（让不开，退回底部居中）' : ''}；相交 ${r.hits.join('、') || '无'}`)
+    h.record(r.position === position && n3InCorner(r, position) ? 'pass' : 'fail', `按所选的角出现（${position}）`, `实际 ${r.position}，整摞 x ${Math.round(r.box?.left ?? 0)}–${Math.round(r.box?.right ?? 0)}、y ${Math.round(r.box?.top ?? 0)}–${Math.round(r.box?.bottom ?? 0)}`)
+    h.record(r.critical.length === 0 ? 'pass' : 'fail', `不挡现价、五档、逐笔、快捷下单（${position}）`, `相交 ${r.critical.join('、') || '无'}；盖住的次要区域 ${r.soft.join('、') || '无'}（covers=${r.covers}）`)
     await h.shot(`n3-${position}`)
     await h.page.mouse.move(5, 5)
   }
+  // v7 N3 修复（主人 12-21 晚）：加密看盘页选右下，弹出在右下角区域，不在底部居中
+  await h.page.evaluate(() => localStorage.setItem('mt-news-prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('mt-news-prefs') || '{}'), toastMax: 3, toastPosition: 'right-bottom' })))
+  await h.goto('#/markets/crypto?symbol=BTCUSDT')
+  await h.page.reload({ waitUntil: 'domcontentloaded' })
+  await h.settle()
+  for (let i = 0; i < 3; i++) { await h.page.evaluate((it) => window.__uxEmit('news', 'news', it), item('')); await h.page.waitForTimeout(150) }
+  await h.page.locator('[data-ux-block="notification"]').first().hover().catch(() => {})
+  await h.page.waitForTimeout(400)
+  const crypto = await n3Measure(h)
+  h.record(crypto.position === 'right-bottom' && n3InCorner(crypto, 'right-bottom') ? 'pass' : 'fail', '加密看盘页选右下：弹出在右下角区域（不在底部居中）', `实际 ${crypto.position}，整摞 x ${Math.round(crypto.box?.left ?? 0)}–${Math.round(crypto.box?.right ?? 0)}、y ${Math.round(crypto.box?.top ?? 0)}–${Math.round(crypto.box?.bottom ?? 0)}（视口 ${crypto.vw}×${crypto.vh}）；盖住的次要区域 ${crypto.soft.join('、') || '无'}`)
+  h.record(crypto.critical.length === 0 ? 'pass' : 'fail', '加密看盘页右下不挡现价', crypto.critical.join('、') || '无')
+  await h.shot('n3-crypto-right-bottom')
+  await h.page.mouse.move(5, 5)
   // Fable 评审 #158 必须改 1：右下连续来 3 条，第 1 条的横向坐标不变（纵向往里挤是预期的，横向不能动、不能换边）
   await h.page.evaluate(() => localStorage.setItem('mt-news-prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('mt-news-prefs') || '{}'), toastMax: 3, toastPosition: 'right-bottom' })))
   await h.goto(`#/watch/stock/${h.code}`)
