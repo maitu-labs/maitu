@@ -97,3 +97,11 @@ test('the card closes on Esc and outside pointer down, and never renders an empt
   assert.match(src, /!data\.available/)
   assert.match(src, /createPortal\(/)
 })
+
+// 当日实时分时：指数的量柱是成交额（后端已换成元），按万元显示并写“成交额”；个股、基金仍按手（不传，用图表默认）。
+test('the live time-share panel shows index volume as amount, stocks keep lots', async () => {
+  const { INDEX_AMOUNT_VOLUME } = await import('./dayMinuteModel.ts')
+  assert.deepEqual(INDEX_AMOUNT_VOLUME, { scale: 1e-4, unit: '万元', label: '成交额' })
+  const src = readFileSync(new URL('../pages/watch/ChartPanel.tsx', import.meta.url), 'utf8')
+  assert.match(src, /volume=\{sec\.kind === 'index' \? INDEX_AMOUNT_VOLUME : undefined\}/)
+})

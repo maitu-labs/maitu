@@ -23,11 +23,9 @@ func HistoryMinutePoints(k Key, date time.Time, raw []proto.HistoryMinuteTimeDat
 		r := raw[i]
 		end := minuteEnd(date, i+1)
 		p := MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04"), Price: k.detailPrice(r.Price)}
-		if k.Kind == KindIndex {
-			p.Vol = float64(r.Vol) * 1e4
-		} else {
+		p.Vol = minuteVol(k, r.Vol)
+		if k.Kind != KindIndex {
 			p.Avg = k.detailAvg(r.Avg)
-			p.Vol = float64(r.Vol) * 100
 		}
 		if r.Vol > 0 {
 			traded = true

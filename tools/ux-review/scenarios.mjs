@@ -3047,7 +3047,7 @@ SCENARIOS.push({
   },
 })
 
-// v7 历史分时：日 K 上双击某一天，弹出当天分时卡片（A 股走通达信历史分时，加密走交易所 1 分钟线）。UX_SCENARIOS=X20。只读。
+// v7 历史分时：日 K 上双击某一天，弹出当天分时卡片（A 股走通达信历史分时，加密走交易所 1 分钟线）。UX_SCENARIOS=X21。只读。
 // 双击的那一根靠“移鼠标读图例日期”二分找到（K 线画在 canvas 上）：图例第一格是十字线所在那根的日期，随横坐标单调。
 // 核对口径：卡片标题日期 = 双击那天；接口给出的分时末点 = 当天收盘价 = 日线接口里那天的不复权收盘价（加密为当天 UTC 日 K 收盘）。
 
@@ -3116,7 +3116,7 @@ async function histOpenCard(h, container, date, label, verify) {
 }
 
 SCENARIOS.push({
-  id: 'X20', suite: 'v7',
+  id: 'X21', suite: 'v7',
   dims: ['A', 'B', 'C'],
   title: '在日 K 上双击某一天，看那天的分时',
   phase: 'any',
@@ -3144,11 +3144,11 @@ SCENARIOS.push({
       if (!date) { h.record('not-observed', label, '本地日线不够长'); continue }
       const opened = await histOpenCard(h, '.wchart', date, label, cnVerify)
       if (!opened) continue
-      await h.shot(`x20-cn-${n}d`)
+      await h.shot(`x21-cn-${n}d`)
       if (n === 30) {
         await h.page.setViewportSize({ width: 1280, height: 800 })
         await h.page.waitForTimeout(800)
-        await h.shot('x20-cn-30d-1280')
+        await h.shot('x21-cn-30d-1280')
         await h.page.setViewportSize(h.viewport)
         await h.page.waitForTimeout(500)
       }
@@ -3182,7 +3182,7 @@ SCENARIOS.push({
       const date = histPickDate(cdates, histDaysAgo(n))
       if (!date) { h.record('not-observed', label, '本地日 K 不够长'); continue }
       if (await histOpenCard(h, '.crypto-chart', date, label, cryptoVerify)) {
-        await h.shot(`x20-crypto-${n}d`)
+        await h.shot(`x21-crypto-${n}d`)
         await h.page.keyboard.press('Escape')
         await h.page.waitForTimeout(300)
       }

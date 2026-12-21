@@ -17,9 +17,12 @@ export function utcDaySlots(date: string): number[] {
   return Array.from({ length: 1440 }, (_, i) => start + i * 60)
 }
 
+/** 指数分时的量柱：通达信指数分时的“量”是成交额，后端换成元；图上按万元显示。当日实时分时与历史分时卡片共用。 */
+export const INDEX_AMOUNT_VOLUME = { scale: 1e-4, unit: '万元', label: '成交额' }
+
 /** 分时图的成交量口径：A 股个股 / 基金按手（不传，用图表默认）；指数为成交额（万元）；加密为基础币数量。 */
 export function minuteDayVolume(md: Pick<MinuteDayResp, 'volKind'>, baseAsset = ''): { scale: number; unit: string; label: string } | undefined {
-  if (md.volKind === 'amount') return { scale: 1e-4, unit: '万元', label: '成交额' }
+  if (md.volKind === 'amount') return INDEX_AMOUNT_VOLUME
   if (md.volKind === 'base') return { scale: 1, unit: baseAsset, label: '量' }
   return undefined
 }

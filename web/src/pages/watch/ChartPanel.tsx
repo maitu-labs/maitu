@@ -9,6 +9,7 @@ import { TechnicalControls, useTechnicalSettings, withTechnicalIndicators } from
 import type { KlineData, KlineMarker, KlineTradeFocus } from '../../kline/kline'
 import TimeShareChart, { type TsDay } from '../../charts/TimeShareChart'
 import { DayMinuteCard } from '../../charts/DayMinuteCard'
+import { INDEX_AMOUNT_VOLUME } from '../../charts/dayMinuteModel'
 import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
 import { useBarFeed, useMinuteFeed } from './feeds'
@@ -51,7 +52,8 @@ function TimeSharePanel({ sec, preCloseHint, levels }: { sec: Sec; preCloseHint:
     if (loading) return <Message>正在取当日分时…</Message>
     return <Message>{error ? `分时暂时取不到：${error}。推送恢复后自动补上。` : '还没有当日分时数据（开盘后第一笔成交出现）。'}</Message>
   }
-  return <TimeShareChart days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel} />
+  return <TimeShareChart days={days} basePreClose={pre} digits={priceDigits(sec.kind)} avgNote={state?.synthetic ? '分时由快照合成，校准后更新' : undefined} levels={levels} slotLabel={slotLabel}
+    volume={sec.kind === 'index' ? INDEX_AMOUNT_VOLUME : undefined} />
 }
 
 // ---------------- 五日 ----------------
