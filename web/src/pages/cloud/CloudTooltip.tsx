@@ -6,7 +6,7 @@ import { sma } from '../../kline/indicators'
 import type { KlineData } from '../../kline/kline'
 import { HelpTip } from '../../ui/HelpTip'
 import {
-  SORT_LABEL, SORT_ORDER, exchangePrefixNote, headText, moneyText, pctText, priceText, sectorMembers, sortMembers, sparkPaths, toneOf,
+  SORT_LABEL, SORT_ORDER, exchangePrefixNote, headText, moneyText, pctText, priceText, sectorMembers, sortMembers, sparkPaths, toneOf, tooltipParts,
   type CloudData, type SortKey,
 } from './cloudModel'
 
@@ -15,6 +15,8 @@ import {
 // 头部与排行先用内存里的云图数据立即画出；迷你分时（/api/market/cloud/sector）与日 K（/api/market/cloud/kline）随后补上，按代码缓存。
 // v5 W6（方案 6.9）：悬停时默认紧凑——只有头部（名称 代码 现价 涨跌）和一行市值成交；按 Space（触屏点一下）固定后才展开日 K、
 // 子行业排行与快捷键，并且固定后才去取日 K 与迷你分时（悬停扫过一片格子不再每格发两个请求）。
+// v7（12-21 反馈“云图悬浮 K 线没了”）：日 K 恢复为悬停就取、就显示（v4 行为；浮窗停留 0.15 秒才出现，扫过的格子不取）；
+// 子行业排行、迷你分时与快捷键仍按 6.9 固定后才展开、才取数。哪些部分在悬停时显示由 cloudModel.tooltipParts 决定。
 
 const LwcKline = lazy(() => import('../../kline/LwcKline'))
 
@@ -106,26 +108,28 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
   const [kline, setKline] = useState<{ code: string; data: CloudKline | null; error: boolean } | null>(null)
   const [members, setMembers] = useState<{ key: string; data: MarketCloudSector | null } | null>(null)
   const sectorKey = sector ? `${sector.code}|${asOf}` : ''
+  const parts = tooltipParts(pinned)
 
+  // 日 K 悬停即取（parts.kline 恒为 true，不看是否固定，见文件头 v7 说明）。
   useEffect(() => {
-    if (!pinned) return
+    if (!parts.kline) return
     let alive = true
     cached(klineCache, code, () => api.marketCloudKline(code)).then(
       (k) => { if (alive) setKline({ code, data: k, error: false }) },
       () => { if (alive) setKline({ code, data: null, error: true }) },
     )
     return () => { alive = false }
-  }, [code, pinned])
+  }, [code, parts.kline])
 
   useEffect(() => {
-    if (!sector || !pinned) return
+    if (!sector || !parts.sector) return
     let alive = true
     cached(sectorCache, sectorKey, () => api.marketCloudSector(sector.code)).then(
       (s) => { if (alive) setMembers({ key: sectorKey, data: s }) },
       () => { if (alive) setMembers({ key: sectorKey, data: null }) },
     )
     return () => { alive = false }
-  }, [sector, sectorKey, pinned])
+  }, [sector, sectorKey, parts.sector])
 
   const k = kline?.code === code ? kline : null
   const kd = useMemo(() => (k?.data ? klineData(k.data) : null), [k])
@@ -142,7 +146,7 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
 
   return (
     <section className={`cloud-tip ${pinned ? 'is-pinned' : 'is-compact'}`} data-ux-block="cloud-tooltip" data-sort={sort} data-pinned={pinned ? 'true' : 'false'} aria-label={`${stock.name} ${stock.code} 浮窗`}>
-      {/* 工具行固定显示、文字不随固定状态变化（固定与否看边框和图钉颜色）；没固定时只有头部，固定后展开日 K 与排行。 */}
+      {/* 工具行固定显示、文字不随固定状态变化（固定与否看边框和图钉颜色）；没固定时头部 + 日 K，固定后再展开排行。 */}
       <div className="cloud-tip-bar">
         <button type="button" className={`cloud-tip-pin ${pinned ? 'is-on' : ''}`} aria-pressed={pinned} aria-label={pinned ? '取消固定浮窗（Space）' : '固定浮窗（Space）'} title={pinned ? '已固定：移开鼠标也不会变（Space 取消）' : '按 Space 固定'} onClick={onPin}>
           <Pin size={12} aria-hidden />
@@ -170,10 +174,8 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
         总市值 {stock.mv != null ? moneyText(stock.mv) : '缺估值'} · 成交额 {moneyText(stock.amount)}{stock.amp != null ? ` · 振幅 ${(stock.amp * 100).toFixed(2)}%` : ''}
       </div>
       {stock.approx && <p className="cloud-tip-note">缺{stock.mv == null ? '总市值' : '所选口径的数值'}，面积按成交额折算</p>}
-      {!pinned && <div className="cloud-tip-more">按 Space 固定，展开日 K 与同行业排行</div>}
-
-      {pinned && <>
-      <div className="cloud-tip-k">
+      {parts.kline && (
+      <div className="cloud-tip-k" data-cloud-tip-kline="">
         <div className="cloud-tip-cap">日 K · MA5 / MA10 / MA30 · 成交量{lastDate ? ` · 截至 ${lastDate.slice(5)}` : ''}<span className="text-[var(--ink-3)]"> · 本地日线，不复权</span></div>
         {kd ? (
           <Suspense fallback={<div className="cloud-tip-kph" role="status">正在加载日 K…</div>}>
@@ -187,7 +189,10 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
           </div>
         )}
       </div>
+      )}
+      {!parts.sector && <div className="cloud-tip-more">按 Space 固定，展开同行业排行与迷你分时</div>}
 
+      {parts.sector && <>
       {sector && (
         <div className="cloud-tip-sector">
           <div className="flex items-center gap-2 text-[12px]">

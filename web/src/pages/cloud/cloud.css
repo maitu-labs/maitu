@@ -141,7 +141,7 @@
 .cloud-tip-k { min-height: 0; }
 .cloud-tip-cap { margin-bottom: 2px; color: var(--ink-2); font-size: 11px; }
 .cloud-tip-k { flex-shrink: 0; }
-.cloud-tip-kph { display: flex; height: 250px; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: var(--radius-sm); color: var(--ink-3); font-size: 12px; }
+.cloud-tip-kph { display: flex; height: 272px; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: var(--radius-sm); color: var(--ink-3); font-size: 12px; }
 .cloud-tip-sector { display: flex; min-height: 0; flex-direction: column; gap: 4px; }
 .cloud-tip-sorts { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .cloud-tip-sorts button { padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-2); font-size: 11px; cursor: pointer; }
@@ -220,8 +220,8 @@
   .cloud-search input { width: 96px; }
 }
 
-/* v5 W6（方案 6.9）：浮窗悬停时紧凑（头部 + 一行市值成交），按 Space 固定后展开日 K 与子行业排行 */
-.cloud-tip-box:not(.is-pinned) { width: 300px; }
+/* v5 W6（方案 6.9）：浮窗悬停时紧凑，按 Space 固定后展开子行业排行；v7 起悬停也显示日 K（宽度够画 120 根日 K） */
+.cloud-tip-box:not(.is-pinned) { width: 400px; }
 .cloud-tip-more { margin-top: -4px; color: var(--ink-3); font-size: 11px; }
 
 /* v7 W1：1440×900 下左栏不滚动也能看到“云图一句话”的正文——范围行和区块间距收紧，左栏小标题不折行。 */
