@@ -32,12 +32,15 @@ func TestNewsHealthNamesFailedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	// 时钟固定在最近一个已经过去的北京时间中午，不用真实钟点的时分：90 分钟前和“现在”一定是同一天。
+	// 以前用 time.Now()，北京时间 00:00–00:01 跑时 90 分钟前和 1 分钟前都落在前一天，上次收到的时间多出日期前缀而失败（12-22 00:00 CI 实例）。
+	real := time.Now().In(ds.Shanghai)
+	now := time.Date(real.Year(), real.Month(), real.Day(), 12, 0, 0, 0, ds.Shanghai)
+	if now.After(real) {
+		now = now.AddDate(0, 0, -1)
+	}
 	ctx := context.Background()
 	earlier := now.Add(-90 * time.Minute)
-	if earlier.In(ds.Shanghai).Format(time.DateOnly) != now.In(ds.Shanghai).Format(time.DateOnly) {
-		earlier = now.Add(-time.Minute) // 跨零点时仍是“今天”，只写时分
-	}
 	if _, err := st.SaveNews(ctx, []ds.NewsItem{{ID: "cls_telegraph:1", Source: "cls_telegraph", TS: earlier.UnixMilli(), FirstSeen: earlier.UnixMilli(), Title: "旧快讯", Market: "cn"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,5 +55,10 @@ func TestNewsHealthNamesFailedSource(t *testing.T) {
 	}
 	if !strings.HasPrefix(d.Detail, "2 / 3 个资讯源最近一次拉取失败") {
 		t.Fatalf("半数以上失败仍是部分可用：%q", d.Detail)
+	}
+	// 不是今天收到的：写上月-日（第二天看同一份数据）
+	next := srv.newsSourceLastSeen(ctx, "cls_telegraph", now.AddDate(0, 0, 1))
+	if want := "财联社，上次收到 " + earlier.In(ds.Shanghai).Format("01-02 15:04"); next != want {
+		t.Fatalf("不是今天收到的要带日期：%q（想要 %q）", next, want)
 	}
 }
