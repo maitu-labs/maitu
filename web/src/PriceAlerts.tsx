@@ -74,10 +74,17 @@ function snapQuote(snap: QuoteSnap | undefined): AlertQuote | undefined {
   return { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct * 100 : null, trading: snap.trading }
 }
 
-/** A 股、场内 ETF 的现价：订阅行情推流（与看盘页同一份快照，只调用 useQuoteFeed / useQuoteSnap）。最多订阅 30 只。 */
-function useStockQuoteFeed(targets: QuoteTargetRef[]) {
-  const items = uniqueTargets(targets.filter((t) => t.kind === 'stock' || t.kind === 'fund')).slice(0, 30)
-  useQuoteFeed(items, { fallbackLimit: Math.min(items.length, 10) })
+/**
+ * 设告警弹窗里那一只 A 股、场内 ETF 的现价：订阅行情推流（与看盘页同一份快照，只调用 useQuoteFeed / useQuoteSnap）。
+ * 弹窗通常是从看盘页的焦点证券打开的，和看盘页订阅的是同一只，不多占单连接 80 只证券的名额。
+ */
+function useDialogQuote(target: QuoteTargetRef | null): AlertQuote | undefined {
+  const cn = target && (target.kind === 'stock' || target.kind === 'fund') ? target : null
+  useQuoteFeed(cn ? [cn] : [])
+  const snap = useQuoteSnap(cn ? quoteKey(cn.kind, cn.code) : null)
+  const crypto = useCryptoQuotes(target?.kind === 'crypto' ? [target] : [])
+  if (!target) return undefined
+  return target.kind === 'crypto' ? crypto[target.code] : snapQuote(snap)
 }
 
 /** 加密交易对的现价：用加密页已有的报价接口，30 秒刷新一次，后台标签页暂停。最多 10 只。 */
@@ -95,6 +102,32 @@ function useCryptoQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> 
   return quotes
 }
 
+/**
+ * 规则表的现价（键为 kind:code）。A 股、ETF 一次批量取（GET /api/news/quotes，最多 50 只）：不走行情推流，
+ * 因为单连接最多 80 只证券、超了整次订阅被拒，看盘页自选已经用到 70 只，规则表再加会把看盘页的推流挤掉。
+ * 加密用加密页的报价接口。30 秒刷新一次，后台标签页暂停。
+ */
+function useRuleQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> {
+  const cn = uniqueTargets(targets.filter((t) => t.kind === 'stock' || t.kind === 'fund')).slice(0, 50)
+  const crypto = useCryptoQuotes(targets)
+  const [quotes, setQuotes] = useState<Record<string, AlertQuote>>({})
+  const key = cn.map((t) => t.code).join(',')
+  useVisibilityPoll(async () => {
+    const res = await api.newsQuotes(cn.map((t) => t.code)).catch(() => null)
+    if (!res) return
+    const next: Record<string, AlertQuote> = {}
+    for (const t of cn) {
+      const q = res[t.code]
+      // 这个接口的 changePct 是比率，换成百分数。
+      if (q && q.price > 0) next[`${t.kind}:${t.code}`] = { price: q.price, changePct: q.changePct * 100, trading: q.trading }
+    }
+    setQuotes(next)
+  }, cn.length ? 30_000 : null, { immediate: true, key })
+  const out = { ...quotes }
+  for (const [symbol, q] of Object.entries(crypto)) out[`crypto:${symbol}`] = q
+  return out
+}
+
 function uniqueTargets(targets: QuoteTargetRef[]): QuoteTargetRef[] {
   const seen = new Set<string>()
   return targets.filter((t) => {
@@ -105,22 +138,18 @@ function uniqueTargets(targets: QuoteTargetRef[]): QuoteTargetRef[] {
   })
 }
 
-/** 一只标的的现价（A 股、ETF 读快照，加密读传进来的报价）；取不到返回 undefined。 */
-function useTargetQuote(target: QuoteTargetRef | null, crypto: Record<string, AlertQuote>): AlertQuote | undefined {
-  const cn = target && (target.kind === 'stock' || target.kind === 'fund') ? quoteKey(target.kind, target.code) : null
-  const snap = useQuoteSnap(cn)
-  if (!target) return undefined
-  return target.kind === 'crypto' ? crypto[target.code] : snapQuote(snap)
+/** 现价元素的统一标记（方案 7.2 第 1 项）：data-live-price=价格数值，data-live-sec=kind:code。只标价格，不标涨跌幅。 */
+function livePriceAttrs(target: QuoteTargetRef, price: number) {
+  return { 'data-live-price': String(price), 'data-live-sec': `${target.kind}:${target.code}` }
 }
 
 /** 规则表一行的“现价 1,519.00 · 距触发 +2.0%”；只有价格、涨跌幅两种盘中指标有，取不到现价就不显示。 */
-function RuleDistance({ rule, crypto }: { rule: PriceAlert; crypto: Record<string, AlertQuote> }) {
-  const quote = useTargetQuote(rule, crypto)
+function RuleDistance({ rule, quote }: { rule: PriceAlert; quote: AlertQuote | undefined }) {
   const d = triggerDistance(rule, quote)
   if (!d || !quote) return null
   const tone = d.state === 'near' ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'
   return <div className="text-xs" data-alert-part="distance">
-    <span className="mono" data-live-price={`${rule.kind}:${rule.code}`} data-price={quote.price}>{d.current}</span>
+    <span className="mono" {...(rule.metric === 'price' ? livePriceAttrs(rule, quote.price) : {})}>{d.current}</span>
     <span className="muted"> · </span><span className={`mono ${tone}`}>{d.distance}</span>
   </div>
 }
@@ -239,10 +268,8 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
   // v7-W3：表单顶部的现价（设告警或编辑一条规则时）与规则表的“现价 · 距触发”。只在看得到的时候订阅。
   const formTarget: QuoteTargetRef | null = creating ? (target ?? (editing ? { kind: editing.kind, code: editing.code } : null)) : null
   const ruleTargets: QuoteTargetRef[] = !creating && !loading && section === 'rules' ? items.filter((item) => item.enabled && (item.metric === 'price' || item.metric === 'change_pct')) : []
-  const quoteTargets = formTarget ? [formTarget] : ruleTargets
-  useStockQuoteFeed(quoteTargets)
-  const cryptoQuotes = useCryptoQuotes(quoteTargets)
-  const formQuote = useTargetQuote(formTarget, cryptoQuotes)
+  const formQuote = useDialogQuote(formTarget)
+  const ruleQuotes = useRuleQuotes(ruleTargets)
   const thresholdInput = useRef<HTMLInputElement>(null)
   const opSelect = useRef<HTMLSelectElement>(null)
   const applyPreset = (pct: number) => {
@@ -260,7 +287,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
       {error && <ErrorState error={error} />}
       {watchStatuses.map((status) => <div className="error" role="alert" key={status.topic}>{status.topic}：{status.message}</div>)}
       {creating ? <form onSubmit={save} key={editing?.id ?? 'new'} className="grid gap-4 text-sm">
-        {formTarget && formQuote && <p className="m-0 text-sm" data-alert-part="quote"><span className="mono" data-live-price={`${formTarget.kind}:${formTarget.code}`} data-price={formQuote.price}>{quoteText(formTarget.kind, formQuote)}</span></p>}
+        {formTarget && formQuote && <p className="m-0 text-sm" data-alert-part="quote"><span className="mono" {...livePriceAttrs(formTarget, formQuote.price)}>{quoteText(formTarget.kind, formQuote)}</span></p>}
         {!target && <div className="grid gap-3 sm:grid-cols-3">
           <label className="grid gap-1">类别<select className={inputClass} value={kind} onChange={(e) => {
             const next = e.target.value as AlertTarget['kind']
@@ -302,7 +329,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
               <div className="min-w-0 break-words">
                 <AlertTargetName kind={item.kind} code={item.code} name={item.name} />
                 <div className="muted text-xs">{metrics[item.metric]} {item.op === 'gte' ? '≥' : '≤'} {item.threshold} · 冷却 {item.cooldownMin} 分钟</div>
-                {item.enabled && <RuleDistance rule={item} crypto={cryptoQuotes} />}
+                {item.enabled && <RuleDistance rule={item} quote={ruleQuotes[`${item.kind}:${item.code}`]} />}
                 {item.note && <div className="muted text-xs">{item.note}</div>}
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -337,6 +364,11 @@ function AlertDialog(props: AlertManagerProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useId()
   useEffect(() => { dialog.current?.showModal() }, [])
+  // v7-W3：窗口里的证券名称和触发记录是站内链接，点了跳页时关掉窗口（模态窗口不会自己让开）。
+  useEffect(() => {
+    window.addEventListener('hashchange', onClose)
+    return () => window.removeEventListener('hashchange', onClose)
+  }, [onClose])
   return <dialog ref={dialog} aria-labelledby={title} onCancel={onClose}
     className="m-auto max-h-[85dvh] w-[min(44rem,calc(100%-2rem))] overflow-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] text-[var(--ink)] shadow-xl backdrop:bg-black/50">
     <div className="grid gap-4 p-4 sm:p-5">
