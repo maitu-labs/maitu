@@ -22,7 +22,7 @@ type NewsNotify struct {
 	Thresholds map[string]int `yaml:"thresholds" json:"thresholds"`
 	// MineBoost 与我相关（自选、持仓）的资讯阈值降一级；nil 按默认开启。
 	MineBoost *bool `yaml:"mine_boost" json:"mineBoost"`
-	// PerMinute 全局每分钟最多弹出几条，超出合并成一条“另有 N 条”。
+	// PerMinute 全局每分钟最多弹出几条，超出合并成一条“另有 N 条”；0 = 不限制（v7 N1 起的默认值，只保留同一事件只弹一次）。
 	PerMinute  int    `yaml:"per_minute" json:"perMinute"`
 	QuietStart string `yaml:"quiet_start" json:"quietStart"`
 	QuietEnd   string `yaml:"quiet_end" json:"quietEnd"`
@@ -35,7 +35,7 @@ func DefaultNewsNotify() NewsNotify {
 	return NewsNotify{
 		Thresholds: map[string]int{"mine": NotifyGeneral, "macro": NotifyImportant, "announcement": NotifyImportant, "industry": NotifyUrgent, "overseas": NotifyUrgent, "crypto": NotifyOff, "market": NotifyUrgent},
 		MineBoost:  boolPtr(true),
-		PerMinute:  3,
+		PerMinute:  0,
 	}
 }
 
@@ -47,7 +47,7 @@ func DeriveNewsNotify(push NewsPush) NewsNotify {
 		return DefaultNewsNotify()
 	}
 	push = push.Normalized()
-	n := NewsNotify{Thresholds: map[string]int{}, MineBoost: boolPtr(false), PerMinute: 3, QuietStart: push.QuietStart, QuietEnd: push.QuietEnd}
+	n := NewsNotify{Thresholds: map[string]int{}, MineBoost: boolPtr(false), PerMinute: 0, QuietStart: push.QuietStart, QuietEnd: push.QuietEnd}
 	for _, key := range NewsNotifyKeys {
 		n.Thresholds[key] = push.MinImportance
 	}
@@ -55,7 +55,7 @@ func DeriveNewsNotify(push NewsPush) NewsNotify {
 	return n
 }
 
-// Normalized 补全缺的行、把阈值夹到 0–3、每分钟上限夹到 1–10（默认 3）。不校验时间格式（由 Config.Normalize 校验）。
+// Normalized 补全缺的行、把阈值夹到 0–3、每分钟上限夹到 0–10（0 = 不限制，也是默认值）。不校验时间格式（由 Config.Normalize 校验）。
 func (n NewsNotify) Normalized() NewsNotify {
 	def := DefaultNewsNotify()
 	out := NewsNotify{Thresholds: make(map[string]int, len(NewsNotifyKeys)), MineBoost: n.MineBoost, PerMinute: n.PerMinute, QuietStart: n.QuietStart, QuietEnd: n.QuietEnd}
@@ -69,10 +69,7 @@ func (n NewsNotify) Normalized() NewsNotify {
 	if out.MineBoost == nil {
 		out.MineBoost = boolPtr(true)
 	}
-	if out.PerMinute <= 0 {
-		out.PerMinute = 3
-	}
-	out.PerMinute = min(out.PerMinute, 10)
+	out.PerMinute = min(max(out.PerMinute, 0), 10)
 	return out
 }
 
