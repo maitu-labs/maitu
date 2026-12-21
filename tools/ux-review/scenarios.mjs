@@ -1827,7 +1827,7 @@ export function resolveScenarioIds(spec) {
   return out
 }
 
-// v7-W1：今日、云图、数据健康的盘中口径（v7 方案 7.1 节 X7、X8）。只读，不写库；盘中才有的行为在非交易时段记“观测”，
+// v7-W1：今日、云图、数据健康的盘中口径（v7 方案 7.1 节 X7、X8）。UX_SCENARIOS=X7,X8。只读，不写库；盘中才有的行为在非交易时段记“观测”，
 // 交给注入时钟的 Go 测试（insight_today_session_test.go、home_myday_open_test.go）和前端单测。
 const W1_STRIP = '[data-ux-block="market-strip"]'
 const W1_SCENARIOS = [
@@ -1931,4 +1931,3 @@ const W1_SCENARIOS = [
   },
 ]
 SCENARIOS.push(...W1_SCENARIOS)
-;(SUITES.v7 ??= []).push(...W1_SCENARIOS)
