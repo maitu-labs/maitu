@@ -41,3 +41,10 @@ test('US alert jumps to the US page and the dialog says it only watches the regu
   assert.match(src, /alertMetricsFor\(kind\)\.map/)
   assert.match(src, /item\.kind === 'us' && <span [^>]*>仅常规时段<\/span>/)
 })
+
+// v8-G4 跟进：美股页报价头挂上“设告警”（和 A 股、加密报价头同位），报价头常驻按钮 2 → 3 个。
+test('US quote header mounts the set-alert button next to watch', () => {
+  const src = readFileSync(new URL('./pages/us/USTerminal.tsx', import.meta.url), 'utf8')
+  assert.match(src, /import \{ USAlertButton \} from '\.\/USAlertButton'/)
+  assert.match(src, /<div className="us-qhead-act">[\s\S]*?加自选[\s\S]*?<USAlertButton code=\{code\} name=\{name\} \/>[\s\S]*?交易规则/)
+})
