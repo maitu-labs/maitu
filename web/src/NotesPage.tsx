@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ExternalLink, Plus, Search, Trash2 } from 'lucide-react'
-import { api, type ResearchNote } from './api'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { ExternalLink, Plus, Search, Trash2, X } from 'lucide-react'
+import { api, type ResearchNote, type SecurityHit } from './api'
+import { SecName } from './ui/SecName'
 import { bjDateTime } from './fmt'
 import { useConfirm, useToast } from './ui/Feedback'
 import { EmptyState, ErrorState } from './ui/StateViews'
@@ -8,6 +9,66 @@ import { PageHeader } from './ui/PageHeader'
 import { NOTE_TEMPLATE, targetCategory, targetLink, type NoteCategory } from './notesTargets'
 
 type Category = NoteCategory
+
+/**
+ * v7-W3：笔记的绑定对象用证券搜索下拉选（和快捷下单同一个搜索接口），不再手敲 stock:600519。
+ * 存进去的格式不变（stock: / fund: / ofund: 加代码；不绑定时是 general）。组合、预测市场、美股页写的笔记保留原绑定，只能解除。
+ */
+function NoteTargetPicker({ target, onChange }: { target: string; onChange: (target: string) => void }) {
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<SecurityHit[]>([])
+  const [open, setOpen] = useState(false)
+  const [names, setNames] = useState<Record<string, string>>({})
+  const listId = useId()
+  useEffect(() => {
+    const kw = q.trim()
+    if (!kw) { setHits([]); setOpen(false); return }
+    const timer = setTimeout(() => api.searchSecurities(kw).then((r) => { setHits(r.items.slice(0, 8)); setOpen(true) }, () => {}), 220)
+    return () => clearTimeout(timer)
+  }, [q])
+  const pick = (hit: SecurityHit) => {
+    const next = `${hit.kind}:${hit.code}`
+    setNames((all) => ({ ...all, [next]: hit.name }))
+    onChange(next)
+    setQ(''); setHits([]); setOpen(false)
+  }
+  const bound = target && target !== 'general'
+  const sep = target.indexOf(':')
+  const kind = sep > 0 ? target.slice(0, sep) : ''
+  const code = sep > 0 ? target.slice(sep + 1) : ''
+  const security = kind === 'stock' || kind === 'fund' || kind === 'ofund'
+  return (
+    <div className="relative flex min-w-0 items-center gap-1.5" data-note-target="">
+      {bound ? <span className="tag tag-cold inline-flex max-w-56 items-center gap-1" title={target}>
+        {security && names[target] ? <SecName code={code} name={names[target]} kind={kind} /> : <span className="truncate">{targetLink(target)?.label ?? target}</span>}
+        <button type="button" className="text-[var(--ink-3)] hover:text-[var(--ink)]" aria-label="解除绑定" onClick={() => onChange('general')}><X className="h-3 w-3" /></button>
+      </span> : <span className="muted shrink-0 text-xs">不绑定</span>}
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
+        <input
+          className="h-8 w-44 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] pr-2 pl-8 text-xs text-[var(--ink)]"
+          placeholder={bound ? '换一只证券' : '绑定证券：代码 / 名称'}
+          aria-label="绑定证券" aria-expanded={open && hits.length > 0} aria-controls={listId} role="combobox"
+          value={q}
+          onFocus={() => hits.length > 0 && setOpen(true)}
+          onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && hits[0]) { e.preventDefault(); pick(hits[0]) }
+            if (e.key === 'Escape') setOpen(false)
+          }}
+        />
+        {open && hits.length > 0 && <ul id={listId} role="listbox" className="absolute top-full left-0 z-30 mt-1 max-h-64 w-64 list-none overflow-y-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-1.5 shadow-[var(--shadow-md)]">
+          {hits.map((h) => <li key={h.kind + h.code} role="option" aria-selected={false}>
+            <button type="button" className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--ink)] hover:bg-[var(--panel-2)]" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)}>
+              <SecName className="min-w-0" code={h.code} name={h.name} kind={h.kind} />
+            </button>
+          </li>)}
+        </ul>}
+      </div>
+    </div>
+  )
+}
 
 export default function NotesPage() {
   const [notes, setNotes] = useState<ResearchNote[]>([])
@@ -111,12 +172,7 @@ export default function NotesPage() {
               value={editing.title}
               onChange={(e) => setEditing({ ...editing, title: e.target.value })}
             />
-            <input
-              className="h-8 w-44 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-3 text-xs mono text-[var(--ink)]"
-              placeholder="绑定对象（如 stock:600519 或 general）"
-              value={editing.target}
-              onChange={(e) => setEditing({ ...editing, target: e.target.value })}
-            />
+            <NoteTargetPicker target={editing.target} onChange={(target) => setEditing({ ...editing, target })} />
             <input
               className="h-8 w-40 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-3 text-xs text-[var(--ink)]"
               placeholder="标签（逗号分隔）"

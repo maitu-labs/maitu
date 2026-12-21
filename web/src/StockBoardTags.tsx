@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api, type StockBoards } from './api'
 import { useLatest } from './hooks/useLatest'
+import { pageHref } from './navigationModel'
 import { splitBoardTags } from './tdxView'
 
 // T1：个股标题附近的行业/概念标签（GET /api/stocks/{code}/boards，数据来自通达信板块同步）。
-// 主行业 1 个 + 概念最多 5 个，超出显示「+N」（悬停列出全部）；纯文本、不可点击。
+// 主行业 1 个 + 概念最多 5 个，超出显示「+N」（悬停列出全部）。
+// v7-W3：主行业标签点进云图并定位这只股票（云图已有的深链 #/cloud?code=…，在它所在的行业里闪烁）；
+// 概念标签在云图里没有对应范围，保持文字。
 // 切换个股只发一次请求并取消上一个未完成请求；失败或无数据静默不显示，不阻塞看盘页。
 export function StockBoardTags({ code }: { code: string }) {
   const [boards, setBoards] = useState<StockBoards | null>(null)
@@ -21,7 +24,8 @@ export function StockBoardTags({ code }: { code: string }) {
   const tags = splitBoardTags(boards.concepts.map((c) => c.name), 5)
   return (
     <>
-      {boards.industry && <span className="tag tag-muted" title={`主行业 ${boards.industry.code}（通达信）`}>{boards.industry.name}</span>}
+      {boards.industry && <a className="tag tag-muted no-underline hover:underline" href={pageHref('cloud', { code })} data-jump="board-tag"
+        title={`主行业 ${boards.industry.code}（通达信）· 点击在云图里看这个行业`}>{boards.industry.name}</a>}
       {tags.visible.map((name, index) => <span key={`${name}-${index}`} className="tag tag-muted">{name}</span>)}
       {tags.extraCount > 0 && <span className="tag tag-muted" title={tags.extraTitle}>{tags.extraLabel}</span>}
     </>
