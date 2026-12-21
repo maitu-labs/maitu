@@ -1106,6 +1106,8 @@ type strategyStatQueue struct {
 	pending []strategyStatJob
 	queued  map[string]bool
 	running bool
+	// current 是后台工作者正在算的任务 id（v7-W5：“立即计算”遇到同一条正在算时不再另开一份）。
+	current string
 }
 
 var strategyStatQueues sync.Map // *Server → *strategyStatQueue
@@ -1155,17 +1157,20 @@ func (s *Server) runStrategyStats(ctx context.Context) {
 		}
 		j := q.pending[0]
 		q.pending = q.pending[1:]
+		q.current = j.id()
 		q.mu.Unlock()
 		if !s.waitForIdleJobs(ctx) {
 			q.mu.Lock()
 			q.running = false
 			delete(q.queued, j.id())
+			q.current = ""
 			q.mu.Unlock()
 			return
 		}
 		s.computeStrategyStat(ctx, j)
 		q.mu.Lock()
 		delete(q.queued, j.id())
+		q.current = ""
 		q.mu.Unlock()
 	}
 }
@@ -1223,6 +1228,26 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	}
 }
 
+// strategyStatComputing 报告后台队列此刻是不是正在算这个任务。
+func (s *Server) strategyStatComputing(id string) bool {
+	q := s.strategyStatQueue()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.current == id
+}
+
+// strategyStatFresh 报告这条策略当前版本在 dataDate 上是否已经有摘要。
+func (s *Server) strategyStatFresh(ctx context.Context, key, dataDate string) bool {
+	it, _, _, err := s.findStrategy(ctx, key)
+	if err != nil {
+		return false
+	}
+	if _, err := s.attachStrategyStats(ctx, []*resolvedStrategy{it}, false); err != nil {
+		return false
+	}
+	return it.env.Backtest != nil && it.env.Backtest.DataTo == dataDate
+}
+
 // strategyStatNowSlot 限制“立即计算”同时只跑一条（全进程共享），连点或多个标签页不会把回测叠起来。
 var strategyStatNowSlot = make(chan struct{}, 1)
 
@@ -1255,6 +1280,11 @@ func (s *Server) computeStrategyStatNow(w http.ResponseWriter, r *http.Request) 
 	}
 	if it.env.Backtest == nil || it.env.Backtest.DataTo != dataDate {
 		j := strategyStatJob{key: key, specVersion: it.env.SpecVersion, dataDate: dataDate, kind: it.env.Kind}
+		// 后台队列正在算同一条（多因子一条要几分钟）：不再另开一份，回 202 让页面照常轮询（Fable 评审 #148 建议）。
+		if s.strategyStatComputing(j.id()) {
+			writeJSON(w, http.StatusAccepted, map[string]any{"key": key, "running": true})
+			return
+		}
 		done := make(chan struct{})
 		if prev, loaded := strategyStatNowRunning.LoadOrStore(j.id(), done); loaded {
 			done = prev.(chan struct{})
@@ -1266,6 +1296,10 @@ func (s *Server) computeStrategyStatNow(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 			defer func() { <-strategyStatNowSlot }()
+			// 等槽期间后台队列可能已经算完或正在算这一条：再看一次，算过的不重复算。
+			if s.strategyStatComputing(j.id()) || s.strategyStatFresh(bctx, key, j.dataDate) {
+				return
+			}
 			s.computeStrategyStat(bctx, j)
 		}) {
 			strategyStatNowRunning.Delete(j.id())
