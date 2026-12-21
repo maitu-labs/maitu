@@ -344,20 +344,15 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 	quotedHold := true
 	for _, m := range mine {
 		row := mydayRow{Kind: m.Kind, Code: m.Code, Name: names[m.Kind+":"+m.Code], Group: m.Group, Qty: m.Qty, Reasons: []mydayReason{}}
-		var price, pre float64
-		suspect := false
-		if q, ok := quotes[m.Kind+":"+m.Code]; ok && q.Price > 0 {
-			price, pre = q.Price, q.PreClose
-			row.QuoteTime = q.Time
-		} else if ok && q.Suspect && q.PreClose > 0 {
+		// v7 W6：估值价与持仓页盘中共用一份（holdings_live.go）。
+		q, quoted := quotes[m.Kind+":"+m.Code]
+		mark := markHolding(q, quoted, snap, m.Code)
+		price, pre, suspect := mark.Price, mark.PreClose, mark.Suspect
+		if suspect {
 			// 报价待核：行情源价格不可信，不显示现价与涨跌；持仓市值按本地收盘估（今日盈亏记 0），仓位不被错价带偏
-			suspect, row.QuoteNote = true, "报价待核"
-			price, pre = q.PreClose, q.PreClose
-		} else if snap != nil {
-			if hs, ok := snap.Stocks[m.Code]; ok && hs.Price > 0 {
-				price, pre = hs.Price, hs.PreClose
-				row.QuoteTime = snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04:05")
-			}
+			row.QuoteNote = "报价待核"
+		} else {
+			row.QuoteTime = mark.Time
 		}
 		if price > 0 && !suspect {
 			row.Price = floatPtr(price)
@@ -368,13 +363,11 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		}
 		if m.Group == mydayGroupHold {
 			held++
-			if price > 0 && pre > 0 {
-				v := m.Qty * price
-				d := m.Qty * (price - pre)
+			if v, d, pv, ok := mark.amounts(m.Qty); ok {
 				row.Value, row.DayPnL = floatPtr(v), floatPtr(d)
 				value += v
 				pnl += d
-				prevValue += m.Qty * pre
+				prevValue += pv
 			} else {
 				quotedHold = false
 			}
