@@ -1868,8 +1868,15 @@ SCENARIOS.push({
     await h.check('策略库')
 
     // 3. 多因子体检卡（W5b）：找一条多因子策略打开编辑页。
-    const list = await h.apiJSON('/api/strategies')
-    const mf = (list?.items ?? []).find((it) => it.kind === 'multifactor')
+    // 多因子体检随卡片摘要在后台算（一条要几分钟）：先挑已经算出体检的那条，都没算完就最多等 10 分钟。
+    let mf = null
+    for (const until = Date.now() + 600_000; ;) {
+      const list = await h.apiJSON('/api/strategies')
+      const all = (list?.items ?? []).filter((it) => it.kind === 'multifactor')
+      mf = all.find((it) => it.check?.status && it.check.status !== 'none') ?? null
+      if (mf || !all.length || Date.now() > until) { mf = mf ?? all[0] ?? null; break }
+      await h.page.waitForTimeout(15_000)
+    }
     if (!mf) {
       h.record('not-observed', '多因子体检卡', '库里没有多因子策略')
     } else {
