@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   amountText, axisMarks, dateLabel, direction, hoverBarAt, hoverRows, infoBoxSide, signedPctText, signedPriceText,
-  timeShareRows, volumeText,
+  timeShareRows, volText, volumeText,
 } from './hoverBar.ts'
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`)
@@ -130,6 +130,17 @@ test('timeShareRows: price, change against the base, average and volume in lots'
   const rows = timeShareRows({ price: 10.5, avg: 10.4, vol: 123400, base: 10 }, 2)
   assert.deepEqual(rows.map((r) => [r.label, r.value]), [['价格', '10.50'], ['涨跌', '+0.50'], ['涨跌幅', '+5.00%'], ['均价', '10.40'], ['成交量', '1,234 手']])
   assert.deepEqual(timeShareRows({ price: 10.5, base: 0 }, 2).map((r) => r.value), ['10.50', '—', '—'])
+})
+
+// 历史分时卡片：指数的量柱是成交额（万元），加密是币数；不传 volume 时仍是 A 股的“手”。
+test('timeShareRows: optional volume scale for index amount and crypto coins', () => {
+  const idx = timeShareRows({ price: 3500, vol: 2.9e9, base: 3577.62 }, 2, { scale: 1e-4, unit: '万元', label: '成交额' })
+  assert.deepEqual(idx.at(-1), { label: '成交额', value: '290,000 万元' })
+  const btc = timeShareRows({ price: 90000, avg: 89900, vol: 12.3456, base: 89000 }, 2, { scale: 1, unit: 'BTC', label: '量' })
+  assert.deepEqual(btc.at(-1), { label: '成交量', value: '12.3 BTC' })
+  assert.equal(volText(52.00000000000001), '52')
+  assert.equal(volText(0.012345), '0.0123')
+  assert.equal(volText(Number.NaN), '—')
 })
 
 test('hoverBarAt uses the prevClose column when given: an ex-dividend day in unadjusted mode shows the real +1%, not −9%', async () => {

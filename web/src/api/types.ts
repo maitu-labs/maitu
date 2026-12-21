@@ -843,6 +843,37 @@ export type MinuteResp = {
   kind: string; code: string; date: string; preClose: number; seq: number; synthetic: boolean; trading: boolean
   points: { i: number; t: number; label: string; price: number; avg: number; vol: number }[]
 }
+
+/** 日 K 双击弹出的历史某一天分时（GET /api/securities/{kind}/{code}/minute-day、/api/crypto/minute-day）。 */
+export type MinuteDayResp = {
+  market: 'cn' | 'crypto'
+  kind?: string
+  code: string
+  /** YYYY-MM-DD：A 股为北京时间交易日，加密为 UTC 日期 */
+  date: string
+  available: boolean
+  /** available 为 false 时的白话原因（停牌、非交易日、超出可回溯范围等） */
+  reason?: string
+  suspended?: boolean
+  /** 当天（A 股走“分时”页的实时分时；加密现取不缓存） */
+  live?: boolean
+  cached?: boolean
+  source?: string
+  /** cn：A 股 240 个分钟槽；utc24：加密 UTC 日 1440 个分钟槽 */
+  session: 'cn' | 'utc24'
+  preClose: number
+  preCloseNote?: string
+  open: number; high: number; low: number; close: number
+  change: number; changePct: number; amplitude: number
+  ohlcNote?: string
+  volume: number
+  amount: number
+  /** 均价线是否有意义（指数为 false） */
+  hasAvg: boolean
+  /** shares 股；amount 成交额（元，指数）；base 基础币数量（加密） */
+  volKind: 'shares' | 'amount' | 'base'
+  points: { i: number; t: number; label: string; price: number; avg: number; vol: number }[]
+}
 /** V9b /ticks：逐笔成交（lots 为手；id 当日单调递增；focus=false 时 id 只在本次响应内有效）。 */
 export type TicksResp = {
   kind: string; code: string; available: boolean; reason?: string; focus?: boolean; last?: number; truncated?: boolean

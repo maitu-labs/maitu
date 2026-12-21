@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { History, Maximize2, Minimize2, RotateCcw, Sparkles, X } from 'lucide-react'
 import {
-  AI_DRAWER_SESSION_KEY, AI_FULLSCREEN_EVENT, AI_FULLSCREEN_PENDING_KEY, aiContextLabel, aiPageContext, aiSetupExamples, noteTarget,
+  AI_CONTEXT_EVENT, AI_DRAWER_SESSION_KEY, AI_FULLSCREEN_EVENT, AI_FULLSCREEN_PENDING_KEY, aiContextLabel, aiPageContext, aiSetupExamples, noteTarget,
   parseFullscreenRequest, quickPrompts, type AIPageContext,
 } from '../aiChat'
 import { readStorage, removeStorage, writeStorage } from '../safeStorage'
@@ -44,7 +44,9 @@ export default function AIDrawer({ onClose, open = true, ask }: { onClose: () =>
   useEffect(() => {
     const onHash = () => setCtx(aiPageContext(location.hash))
     window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    // v7：页面发布的上下文变了（美股、加密页切股、切周期）也刷新顶部标签
+    window.addEventListener(AI_CONTEXT_EVENT, onHash)
+    return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener(AI_CONTEXT_EVENT, onHash) }
   }, [])
 
   // 刷新页面后接着上一次的抽屉会话。

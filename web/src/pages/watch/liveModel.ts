@@ -296,3 +296,24 @@ export function liveSlotLabel(slotEnd: number, date: string, snapTime: string | 
   if (snap >= slotEnd - 60 && snap < slotEnd) return snapTime.slice(11, 19)
   return null
 }
+
+/**
+ * 五日分时：今天这一天换成实时分时（更及时，且带真实均价）。
+ * 指数的实时分时点的量是成交额（元，通达信指数分时口径），和前几天 1 分钟 K 的成交量不是一个单位：
+ * 指数今天只取实时点的时间、价格与均价，量沿用 1 分钟 K 同一分钟的那份（1 分钟 K 还没有的分钟记 0），五天同一单位。
+ * 个股、基金的实时点量本来就是股，整天替换。返回新数组，不改入参。
+ */
+export function withLiveToday(days: FiveDay[], live: { date: string; preClose: number; points: MinutePoint[] } | null, index: boolean, maxDays = 5): FiveDay[] {
+  if (!live || !live.points.length) return days
+  const out = [...days]
+  const idx = out.findIndex((d) => d.date === live.date)
+  let points = live.points
+  if (index) {
+    const volByI = new Map((idx >= 0 ? out[idx].points : []).map((p) => [p.i, p.vol]))
+    points = live.points.map((p) => ({ ...p, vol: volByI.get(p.i) ?? 0 }))
+  }
+  const today: FiveDay = { date: live.date, preClose: live.preClose || out[idx - 1]?.points.at(-1)?.price || 0, points }
+  if (idx >= 0) out[idx] = today
+  else if (!out.length || live.date > out[out.length - 1].date) { out.push(today); if (out.length > maxDays) out.shift() }
+  return out
+}

@@ -410,3 +410,44 @@ func (c *CryptoSyncer) PriceVenue(ctx context.Context, venue, sym string) (float
 	}
 	return 0, fmt.Errorf("交易所 %s 现货源未安装", venue)
 }
+
+// DayKlines 只读地取 [from, to)（UTC 毫秒）的已收盘 K 线，不写本地库（日 K 双击弹出的当天分时用，结果由调用方自己缓存）。
+// venue 为空或 auto 时按配置顺序依次尝试，取到第一个有数据的源即返回；指定交易所时只用它，未安装时报错。
+func (c *CryptoSyncer) DayKlines(ctx context.Context, venue, sym, iv string, from, to int64) ([]ds.Kline, string, error) {
+	if _, ok := ds.KlineIntervals[iv]; !ok {
+		return nil, "", fmt.Errorf("不支持的周期 %s", iv)
+	}
+	c.mu.Lock()
+	srcs := append([]ds.KlineSource(nil), c.sources...)
+	c.mu.Unlock()
+	if len(srcs) == 0 {
+		return nil, "", errors.New("未配置加密行情数据源")
+	}
+	auto := venue == "" || venue == "auto"
+	var errs []error
+	tried := false
+	for _, s := range srcs {
+		if s == nil || (!auto && s.Name() != venue) {
+			continue
+		}
+		tried = true
+		ks, err := s.Klines(ctx, sym, iv, from, to)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, "", ctx.Err()
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", s.Name(), err))
+			continue
+		}
+		if len(ks) > 0 || !auto {
+			return ks, s.Name(), nil
+		}
+	}
+	if !tried {
+		return nil, "", fmt.Errorf("交易所 %s 现货源未安装", venue)
+	}
+	if len(errs) > 0 {
+		return nil, "", errors.Join(errs...)
+	}
+	return nil, "", nil
+}

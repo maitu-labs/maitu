@@ -92,10 +92,13 @@ type Server struct {
 	configSaveMu   sync.Mutex   // 串行化整份配置与 AI 配置的读-改-写
 	aiToolsOnce    sync.Once
 	aiTools        *tools.Registry
-	aiInsight      aiInsightState // v4 P2 AI 解读生成器（懒加载）
-	pmStats        pmStatsCache   // v4 P16 /api/pm 统计缓存
-	startedAt      time.Time
-	allowedHosts   map[string]bool
+	// v7 跟进：副驾页面事实的内存缓存（插件慢时顶到 3 秒上限就读上一次的结果）与美股大盘工具的短缓存。
+	aiFacts      aiFactsCache
+	aiUSOverview aiOverviewCache
+	aiInsight    aiInsightState // v4 P2 AI 解读生成器（懒加载）
+	pmStats      pmStatsCache   // v4 P16 /api/pm 统计缓存
+	startedAt    time.Time
+	allowedHosts map[string]bool
 
 	pmSim            *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
 	stockSource      string       // 个股数据源名称，仅用于展示
@@ -114,6 +117,7 @@ type Server struct {
 	priceAlerts      *job.AlertEngine
 	indexWarmup      *job.IndexWarmup
 	intraday         *tdxIntradayPool
+	mday             *minuteDayDeps // 日 K 双击弹出的历史某日分时（minute_day.go）
 	// consistency 是数据健康“数值一致性”的后台检查结果；intradayProbe 联网核对分时根数（只在正式运行时设置，测试可替换）。
 	consistency          consistencyState
 	intradayProbe        func(ctx context.Context, now time.Time) []intradayCount
@@ -171,6 +175,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.ai.SetUsage(st) // P10-B2 每日对话配额持久化到 ai_usage_daily
 	srv.allowedHosts = allowedHosts(opt.Config)
 	srv.intraday = newTDXIntradayPool()
+	srv.mday = newMinuteDayDeps(tdxMinuteDaySource{pool: srv.intraday})
 	srv.tdxMonitor = opt.TDXMonitor
 	if srv.tdxMonitor != nil { // V6：自选与持仓的盘中异动留档为信号
 		srv.tdxMonitor.SetUnusualHook(job.NewUnusualSignalRecorder(st, srv.mineStockCodes).Record)
