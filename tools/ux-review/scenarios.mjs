@@ -2127,6 +2127,34 @@ async function w2PaletteRows(dialog) {
   })).catch(() => [])
 }
 
+/**
+ * v7（12-21 主人反馈：美股、加密页的副驾不知道当前证券）：打开“问 AI”发一句，抓 POST /api/ai/chat 的请求体，
+ * 用 check(context) 判断页面上下文对不对。只在实例指向回放桩（UX_AI_STUB=1 且有效模型是 replay）时发，不调真实模型。
+ */
+async function w2AskAIContext(h, what, check) {
+  if (!h.aiStub) { h.record('not-observed', what, '没有设 UX_AI_STUB=1；按 README 8c 在临时实例上起 ai-stub.py 后再跑'); return }
+  const { modelKind } = await import('./scenarios-v6.mjs')
+  const kind = modelKind(await h.apiJSON('/api/ai/config'))
+  if (kind !== 'stub') { h.record('not-observed', what, `实例的有效模型不是回放桩（${kind === 'none' ? '没配模型' : '是别的模型'}），不发请求`); return }
+  const btn = await h.find(['header button[aria-label^="问 AI"]', 'header button:has-text("问 AI")'], { timeout: 3000 })
+  if (!btn) { h.record('fail', what, '顶栏没有“问 AI”'); return }
+  await h.click(btn, '点顶栏“问 AI”')
+  const box = h.page.locator('[data-ux-block="ai-drawer"] textarea:not(:disabled)').first()
+  if (!(await box.waitFor({ timeout: 8000 }).then(() => true, () => false))) { h.record('fail', what, '抽屉里没有可输入的提问框'); return }
+  const label = ((await h.page.locator('[data-ux-block="ai-drawer"]').first().innerText().catch(() => '')).split('\n').find((line) => /·/.test(line)) ?? '').trim()
+  const sent = h.page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/api/ai/chat'), { timeout: 15000 }).catch(() => null)
+  await box.fill('这个最近能入手么')
+  await box.press('Enter')
+  const req = await sent
+  let context = null
+  try { context = JSON.parse(req?.postData() || '{}').context ?? null } catch { context = null }
+  const [ok, detail] = check(context ?? {})
+  h.record(ok ? 'pass' : 'fail', what, `请求里的 context：${JSON.stringify(context)}${label ? `；抽屉顶部「${label.slice(0, 60)}」` : ''}；${detail}`)
+  await h.page.waitForTimeout(2500)
+  await h.shot('ai-context')
+  await h.page.keyboard.press('Escape')
+}
+
 /** 焦点移出输入框（键盘场景要在“没有输入框焦点”时按键）。 */
 const w2Blur = (h) => h.page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur() })
 
@@ -2231,7 +2259,7 @@ export const V7_W2_SCENARIOS = [
     dims: ['D', 'H'],
     title: '不用鼠标切股票和周期（A 股、美股、加密）',
     phase: 'any',
-    pass: 'A 股看盘：PageUp / PageDown 等同 ↑↓ 切左栏、[ ] 在工具栏的周期间前后切；美股页：↑↓ 与 PageUp / PageDown 切左栏、F5 在分钟图与日 K 之间切、[ ] 在周期间前后切；加密页 [ ] 切周期；从今日页点顶栏导航进来后不点页面直接按键也生效；输入框有焦点时不触发；? 帮助里列出这些键',
+    pass: 'A 股看盘：PageUp / PageDown 等同 ↑↓ 切左栏、[ ] 在工具栏的周期间前后切；美股页：↑↓ 与 PageUp / PageDown 切左栏、F5 在分钟图与日 K 之间切、[ ] 在周期间前后切；加密页 [ ] 切周期；从今日页点顶栏导航进来后不点页面直接按键也生效；输入框有焦点时不触发；? 帮助里列出这些键；美股页问 AI 时请求里带上当前美股（v7 12-21 反馈，回放桩下验）',
     async run(h) {
       // v7（12-21 反馈）：从今日页点顶栏导航进来，不点页面、不 blur，直接按键就要生效（焦点停在导航链接上也不行）。
       {
@@ -2346,6 +2374,10 @@ export const V7_W2_SCENARIOS = [
           await w2Blur(h)
         }
         await h.shot('us-keys')
+        // v7：美股看盘页的副驾知道当前是哪只美股（12-21 主人反馈：选中阿里巴巴问“这个股票”，副驾说不知道是哪只）
+        await h.goto('#/us?code=BABA')
+        await h.find(['[data-ux-block="us-watch"]'], { timeout: 15000 })
+        await w2AskAIContext(h, '美股页问 AI 带上当前美股（BABA、周期）', (c) => [c.page === 'us' && c.kind === 'us' && c.code === 'BABA' && !!c.period, `page=${c.page} kind=${c.kind} code=${c.code} period=${c.period}`])
       }
       const crypto = await h.apiJSON('/api/crypto')
       if (!crypto?.configured) { h.record('not-observed', '加密页 [ ]', '加密行情没开启'); return }
@@ -2378,7 +2410,7 @@ export const V7_W2_SCENARIOS = [
     dims: ['B', 'D', 'E', 'G'],
     title: '加密页的时间和入口',
     phase: 'any',
-    pass: '推流开着时头部时间和现在相差不超过 1 分钟；“开启永续”全页只出现一处；“设告警”在报价头上、不在“…”菜单里；Polymarket“即将开始”里 $0 的行不超过 1 行可见；多周期共振点一行主图切到该周期（X16 最后一处）',
+    pass: '推流开着时头部时间和现在相差不超过 1 分钟；“开启永续”全页只出现一处；“设告警”在报价头上、不在“…”菜单里；Polymarket“即将开始”里 $0 的行不超过 1 行可见；多周期共振点一行主图切到该周期（X16 最后一处）；加密页问 AI 时请求里带上当前交易对（v7 12-21 反馈，回放桩下验）',
     async run(h) {
       const crypto = await h.apiJSON('/api/crypto')
       if (!crypto?.configured) h.record('not-observed', '加密页', '加密行情没开启')
@@ -2418,6 +2450,11 @@ export const V7_W2_SCENARIOS = [
           h.record(now === want ? 'pass' : 'fail', '多周期共振点一行，主图切到该周期（X16）', `点「${want}」，工具栏「${now}」`)
           await h.shot('crypto-resonance-pick')
         } else h.record('not-observed', '多周期共振点一行切周期（X16）', '共振还没有可点的行（本地 K 线还在回填）')
+        // v7：加密页的副驾知道当前交易对（默认进页时地址里没有 symbol，以前副驾不知道在看哪个币）
+        const pair = ((await h.page.locator('[data-ux-block="crypto-quote"] [data-sec]').first().getAttribute('data-sec').catch(() => '')) ?? '').replace(/^crypto:/, '')
+        const iv = (await h.page.locator('[data-ux-block="crypto-toolbar"] [aria-label="周期"] button.on').first().innerText().catch(() => '')).trim()
+        await w2AskAIContext(h, '加密页问 AI 带上当前交易对、周期与市场', (c) => [c.page === 'crypto' && !!c.symbol && c.symbol === pair && !!c.period && (c.market === 'spot' || c.market === 'perp'),
+          `页面上是 ${pair || '（没读到）'} · ${iv}；context symbol=${c.symbol} period=${c.period} market=${c.market} venue=${c.venue ?? '（自动）'}`])
       }
       const pm = await h.apiJSON('/api/pm')
       if (pm && pm.configured === false) { h.record('not-observed', 'Polymarket 即将开始', 'Polymarket 没启用'); return }
