@@ -1098,3 +1098,31 @@ export function evaluateLivePrices(list, { tolerance = 0.005 } = {}) {
   }
   return { checked: (list ?? []).length, groups: groups.size, unlabeled, invalid, mismatches }
 }
+
+// v7-W6：方案 7.2 第 2 项“盘中标注”。带 data-estimated 的金额（按实时价估算的总资产、市值、今日盈亏），
+// 同一行（tr）或同一个卡片（最近的 [data-ux-block]）里必须出现“盘中估算”或时间（hh:mm），否则分不清它是哪个口径。
+
+/** 在页面里执行（page.evaluate(extractEstimated)）：收集带 data-estimated 的元素及其所在行、卡片的文字。不依赖外部变量。 */
+export function extractEstimated() {
+  return [...document.querySelectorAll('[data-estimated]')].map((el) => {
+    const row = el.closest('tr')
+    const card = el.closest('[data-ux-block]')
+    return {
+      text: (el.textContent ?? '').trim(),
+      row: row ? row.innerText : '',
+      card: card ? card.innerText : '',
+      where: card?.getAttribute('data-ux-block') ?? '',
+    }
+  })
+}
+
+/** 盘中标注：返回 { checked, missing: [{ text, where }] }，missing 是同一行和同一卡片里都没有“盘中估算”或时间的金额。 */
+export function evaluateEstimated(list) {
+  const labelled = (t) => /盘中估算|(?<!\d)\d{2}:\d{2}(?!\d)/.test(String(t ?? ''))
+  const missing = []
+  for (const it of list ?? []) {
+    if (labelled(it?.row) || labelled(it?.card)) continue
+    missing.push({ text: truncate(it?.text ?? '', 30), where: String(it?.where ?? '') })
+  }
+  return { checked: (list ?? []).length, missing }
+}
