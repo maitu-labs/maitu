@@ -49,3 +49,11 @@ export function resonancePick(interval: string, intervals: readonly string[]): {
     ? { ok: true, reason: '' }
     : { ok: false, reason: '主图工具条里没有这个周期，切不过去' }
 }
+
+/**
+ * 归档状态表里的一行是不是“按需拉取”（Fable 评审 #145 第 3 条）：不在同步周期（state.intervals）里的周期——
+ * 比如工具条补上的 4 小时——只在打开那个周期的图时才向交易所补拉，平时不更新，“最新时间”停在上次打开时，不是同步卡住了。
+ */
+export function onDemandInterval(interval: string, syncIntervals: readonly string[]): boolean {
+  return syncIntervals.length > 0 && !syncIntervals.includes(interval)
+}

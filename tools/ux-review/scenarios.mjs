@@ -1870,7 +1870,7 @@ export const V7_W2_SCENARIOS = [
     dims: ['A', 'B', 'D', 'G'],
     title: '在任意页面用 ⌘K 看一眼价',
     phase: 'any',
-    pass: '输入 gzmt 第一条是“贵州茅台 600519”，名称在前，右侧现价和涨跌与看盘接口一致（差 ≤0.5%）；ETF 代码同样带价；动作里有“模拟下单：贵州茅台 600519”，去向是持仓页且预填；休市时显示收盘价，不是空白也不是 0',
+    pass: '输入 gzmt 第一条是“贵州茅台 600519”，名称在前，右侧现价和涨跌与看盘接口一致（差 ≤0.5%）；ETF 代码同样带价，和看盘报价头一致；动作里有“模拟下单：贵州茅台 600519”，去向是持仓页且预填，名称不带 XD 等前缀；推流断开时价格变灰并写停在几点，恢复后变回；休市时显示收盘价，不是空白也不是 0',
     async run(h) {
       await h.goto('#/today')
       const dialog = await w2Palette(h, 'gzmt')
@@ -1887,6 +1887,10 @@ export const V7_W2_SCENARIOS = [
         const diff = quote?.price > 0 ? Math.abs(first.price / quote.price - 1) : null
         h.record(diff == null ? 'not-observed' : diff <= 0.005 ? 'pass' : 'fail', '现价和看盘一致（差 ≤0.5%）', `⌘K ${first.price}（data-live-sec=${first.live || '无'}）${quote?.price ? ` · 接口 ${quote.price}` : ' · 接口没取到'}`)
       }
+      // 休市、午休或收盘后：⌘K 显示的是收盘价（引擎首帧），不是空白也不是 0
+      const phase = marketPhase(new Date())
+      if (phase === 'intraday') h.record('not-observed', '休市时显示收盘价', '现在是交易时段，休市时再跑一次')
+      else h.record(first?.price > 0 ? 'pass' : 'fail', `休市时显示收盘价（当前 ${phase}）`, first?.price ? `⌘K ${first.price}` : '没有价格')
       const options = (await dialog.locator('[role=option]').allInnerTexts().catch(() => [])).map((t) => t.replace(/\s+/g, ' ').trim())
       const order = options.find((t) => /^模拟下单：贵州茅台 600519/.test(t))
       // 除息日等：动作标题里不带 XD 前缀（名称在前）
@@ -1895,6 +1899,11 @@ export const V7_W2_SCENARIOS = [
         await h.click(dialog.locator('[role=option]', { hasText: '模拟下单：贵州茅台 600519' }).first(), '点“模拟下单：贵州茅台 600519”')
         const hash = await h.page.evaluate(() => location.hash)
         h.record(/^#\/portfolio\?/.test(hash) && /code=600519/.test(hash) ? 'pass' : 'fail', '进持仓页且预填代码（不在面板里下单）', hash)
+        // 除息日等：预填到快捷下单的名称也不带 XD 前缀
+        const quick = h.page.locator('[data-ux-block="quick-order"]').first()
+        await quick.waitFor({ timeout: 8000 }).catch(() => {})
+        const quickText = (await quick.innerText().catch(() => '')).replace(/\s+/g, ' ')
+        h.record(/600519/.test(quickText) && !/(XD|XR|DR)贵州茅台/.test(quickText) ? 'pass' : 'fail', `快捷下单预填的名称不带状态前缀${first?.tag ? `（今天是 ${first.tag}）` : ''}`, `「${quickText.slice(0, 80)}」`)
         await h.shot('sim-order-prefill')
       } else await h.page.keyboard.press('Escape')
       const etf = await w2Palette(h, '510300')
@@ -1903,7 +1912,35 @@ export const V7_W2_SCENARIOS = [
         h.record(row?.price ? 'pass' : 'fail', 'ETF 代码同样带价', row ? `「${row.text}」` : '没有 510300 这一行')
         await h.shot('palette-etf')
         await h.page.keyboard.press('Escape')
+        // ETF 的价和看盘报价头一致（H1 合入前 ⌘K 与报价头同是 10 倍，所以还要和接口、日线量级对一下）
+        if (row?.price) {
+          await h.goto('#/watch?kind=fund&code=510300')
+          const head = h.page.locator('[data-ux-block="last-price"]').first()
+          await h.page.waitForFunction(() => Number(document.querySelector('[data-ux-block="last-price"]')?.textContent) > 0, null, { timeout: 10000 }).catch(() => {})
+          const headPrice = Number((await head.innerText().catch(() => '')).trim())
+          const fundQuote = await h.apiJSON('/api/securities/fund/510300/quote')
+          const ok = headPrice > 0 && Math.abs(row.price / headPrice - 1) <= 0.005
+          h.record(ok ? 'pass' : 'fail', 'ETF 的价和看盘报价头一致（差 ≤0.5%）', `⌘K ${row.price} · 报价头 ${headPrice || '没取到'} · 接口 ${fundQuote?.price ?? '没取到'}`)
+          h.record(row.price > 0 && row.price < 20 ? 'pass' : 'fail', '510300 的价在正常量级（不是 10 倍）', `⌘K ${row.price}`)
+          await h.shot('watch-etf-head')
+        }
       }
+      // 推流中断：浏览器断网后 ⌘K 的价变灰并写“推送中断，价格停在 时:分:秒”，恢复后变回
+      await h.goto('#/today')
+      const live = await w2Palette(h, 'gzmt')
+      if (live && (await live.locator('[data-live-price]').count().catch(() => 0))) {
+        await h.page.context().setOffline(true)
+        const staleText = await h.page.waitForSelector('[data-live-price][data-stale]', { timeout: 30000 }).then((el) => el.textContent(), () => null)
+        h.record(staleText && /推送中断，价格停在 \d{2}:\d{2}:\d{2}/.test(staleText) ? 'pass' : staleText === null ? 'not-observed' : 'fail', '推流断开时价格变灰并写停在几点', staleText ? `「${staleText.replace(/\s+/g, ' ').trim()}」` : '断网 30 秒内推流状态没有变成中断')
+        if (staleText) await h.shot('palette-stream-down')
+        await h.page.context().setOffline(false)
+        if (staleText) {
+          const back = await h.page.waitForFunction(() => !document.querySelector('[data-live-price][data-stale]'), null, { timeout: 60000 }).then(() => true, () => false)
+          h.record(back ? 'pass' : 'fail', '恢复联网后标记消失、价格变回', back ? '已恢复' : '60 秒内没恢复')
+          if (back) await h.shot('palette-stream-back')
+        }
+        await h.page.keyboard.press('Escape')
+      } else h.record('not-observed', '推流断开时价格变灰并写停在几点', '⌘K 没有取到价格')
     },
   },
   {

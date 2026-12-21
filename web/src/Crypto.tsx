@@ -33,7 +33,7 @@ import {
 } from './cryptoVenue'
 import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, priceDigits, splitPair, takeCryptoBackfill, undoFollow } from './cryptoListModel'
 import { isPageHash, pageHref } from './navigationModel'
-import { cryptoBottomTab, cryptoChartIntervals, cryptoHeadStamp } from './cryptoKeys'
+import { cryptoBottomTab, cryptoChartIntervals, cryptoHeadStamp, onDemandInterval } from './cryptoKeys'
 import { stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from './ui/terminalKeys'
 import './crypto.css'
 
@@ -685,10 +685,10 @@ export default function Crypto() {
           <span className={`crypto-dot ${!liveOn ? '' : streamStatus === 'connected' ? 'is-ok' : streamStatus === 'offline' ? 'is-bad' : 'is-warn'}`} aria-hidden="true" />
           {liveOn ? STREAM_STATUS_TEXT[streamStatus] : '已暂停'}
         </button>
-        {(priceSource || stamp.text) ? <span className="crypto-meta mono" title={stamp.title || '时间均为北京时间'}>{[priceSource, stamp.text].filter(Boolean).join(' · ')}</span> : null}
+        {(priceSource || stamp.text) ? <span className="crypto-meta mono" title={[[priceSource, stamp.text].filter(Boolean).join(' · '), stamp.title || '时间均为北京时间'].join('\n')}>{[priceSource, stamp.text].filter(Boolean).join(' · ')}</span> : null}
         {unavailable && <span className="tag tag-bad" title={unavailable.reason}>实时不可用</span>}
         {/* v7-W2：设告警从“…”里提到报价头，和 A 股看盘一样一步打开 */}
-        {symbol && <span className="crypto-qhead-act"><SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 px-2.5 text-xs" /></span>}
+        {symbol && <span className="crypto-qhead-act" title="设价格告警"><SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 px-2.5 text-xs" /></span>}
       </div>
 
       {state?.configured && (
@@ -798,7 +798,8 @@ export default function Crypto() {
             {cov.map((c) => (
               <tr key={`${c.venue ?? ''}:${c.market ?? 'spot'}:${c.interval}`}>
                 <td className="font-medium" data-sec={`crypto:${c.symbol}`}>{pairLabel(c.symbol)}</td>
-                <td>{IV_TEXT[c.interval] ?? c.interval}{c.market === 'perp' ? ' · 永续' : ''}</td>
+                <td>{IV_TEXT[c.interval] ?? c.interval}{c.market === 'perp' ? ' · 永续' : ''}
+                  {onDemandInterval(c.interval, state.intervals) && <span className="tag tag-muted ml-1.5" title="这个周期不在同步周期里：打开它的图时才向交易所补拉，平时不更新，最新时间停在上次打开时">按需拉取</span>}</td>
                 <td className="num mono">{c.count.toLocaleString()}</td>
                 <td className="mono text-xs text-[var(--ink-2)]">{label(c.first, false)}</td>
                 <td className="mono text-xs text-[var(--ink-2)]">{label(c.last, false)}</td>

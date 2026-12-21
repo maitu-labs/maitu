@@ -4,7 +4,7 @@
 // 只给证券组里前 PALETTE_QUOTE_LIMIT 只 A 股股票、场内 ETF、指数订阅；美股、加密、场外基金本轮不带价。
 // 输入停 PALETTE_QUOTE_DELAY 毫秒再订阅，换词换订阅，面板关了（组件卸载）退订；取不到就不显示，不写“—”。
 import { engineCode, hasRealtime } from './pages/watch/liveModel.ts'
-import { bjClock } from './fmt.ts'
+import { bjClock, price as fmtPrice, signedPct } from './fmt.ts'
 
 export const PALETTE_QUOTE_LIMIT = 6
 export const PALETTE_QUOTE_DELAY = 300
@@ -42,16 +42,17 @@ export function paletteQuoteStale(stream: string, snap: { time?: string; arrived
 }
 
 /**
- * 行内文字：价格（场内 ETF 3 位、股票和指数 2 位，千分位）与今日涨跌（按现价 / 昨收算，和看盘页左栏同一口径）。
+ * 行内文字：价格（场内 ETF 3 位、股票和指数 2 位）与今日涨跌（按现价 / 昨收算，和看盘页左栏同一口径）。
+ * 写法用全站 fmt 的 price / signedPct（不加千分位，和看盘报价头一致；Fable 评审 #145 第 4 条）。
  * 没有价格返回 null（不显示）；没有昨收时只写价格。
  */
 export function paletteQuoteText(kind: string, snap: { price: number; preClose: number } | undefined | null): { price: string; pct: string; dir: 'up' | 'down' | 'flat' } | null {
   if (!snap || !(snap.price > 0)) return null
   const digits = kind === 'fund' ? 3 : 2
-  const price = snap.price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  const price = fmtPrice(snap.price, digits)
   if (!(snap.preClose > 0)) return { price, pct: '', dir: 'flat' }
-  const chg = (snap.price / snap.preClose - 1) * 100
-  const abs = Math.abs(chg).toFixed(2)
-  if (Number(abs) === 0) return { price, pct: '0.00%', dir: 'flat' }
-  return { price, pct: `${chg > 0 ? '+' : '−'}${abs}%`, dir: chg > 0 ? 'up' : 'down' }
+  const chg = snap.price / snap.preClose - 1
+  // 四舍五入到 0.00% 的按平盘写（不出现“-0.00%”）
+  if (Math.abs(chg) < 0.00005) return { price, pct: signedPct(0, 2), dir: 'flat' }
+  return { price, pct: signedPct(chg, 2), dir: chg > 0 ? 'up' : 'down' }
 }

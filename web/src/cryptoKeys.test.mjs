@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cryptoBottomTab, cryptoChartIntervals, cryptoHeadStamp, resonancePick } from './cryptoKeys.ts'
+import { cryptoBottomTab, cryptoChartIntervals, cryptoHeadStamp, onDemandInterval, resonancePick } from './cryptoKeys.ts'
 
 // 2026-12-21 09:27:13 北京 = 01:27:13 UTC
 const now = Date.UTC(2026, 11, 21, 1, 27, 13)
@@ -42,4 +42,12 @@ test('v7-W2：共振只有主图周期里有的才能点', () => {
   const no = resonancePick('15m', ['1h', '4h', '1d'])
   assert.equal(no.ok, false)
   assert.match(no.reason, /工具条/)
+})
+
+test('v7-W2：归档表里不在同步周期里的（如 4 小时）标“按需拉取”', () => {
+  const sync = ['15m', '1h', '1d']
+  assert.equal(onDemandInterval('4h', sync), true)
+  assert.equal(onDemandInterval('1h', sync), false)
+  // 还没读到同步周期时不标
+  assert.equal(onDemandInterval('4h', []), false)
 })

@@ -30,10 +30,11 @@ test('v7-W2：订阅键——同一组证券同一个键，换词才换订阅；
   assert.deepEqual(parsePaletteFeedKey(''), [])
 })
 
-test('v7-W2：行内文字——ETF 3 位、股票 2 位千分位，涨跌按现价 / 昨收；没价不显示', () => {
-  assert.deepEqual(paletteQuoteText('stock', { price: 1519, preClose: 1516.42 }), { price: '1,519.00', pct: '+0.17%', dir: 'up' })
-  assert.deepEqual(paletteQuoteText('fund', { price: 4.076, preClose: 4.1 }), { price: '4.076', pct: '−0.59%', dir: 'down' })
-  assert.deepEqual(paletteQuoteText('index', { price: 3950.123, preClose: 3950.12 }), { price: '3,950.12', pct: '0.00%', dir: 'flat' })
+test('v7-W2：行内文字——ETF 3 位、股票 2 位，写法同全站 fmt（不加千分位），涨跌按现价 / 昨收；没价不显示', () => {
+  assert.deepEqual(paletteQuoteText('stock', { price: 1519, preClose: 1516.42 }), { price: '1519.00', pct: '+0.17%', dir: 'up' })
+  assert.deepEqual(paletteQuoteText('fund', { price: 4.076, preClose: 4.1 }), { price: '4.076', pct: '-0.59%', dir: 'down' })
+  assert.deepEqual(paletteQuoteText('index', { price: 3950.123, preClose: 3950.12 }), { price: '3950.12', pct: '0.00%', dir: 'flat' })
+  assert.deepEqual(paletteQuoteText('stock', { price: 9.9999, preClose: 10 }), { price: '10.00', pct: '0.00%', dir: 'flat' })
   assert.deepEqual(paletteQuoteText('stock', { price: 10, preClose: 0 }), { price: '10.00', pct: '', dir: 'flat' })
   assert.equal(paletteQuoteText('stock', { price: 0, preClose: 10 }), null)
   assert.equal(paletteQuoteText('stock', undefined), null)

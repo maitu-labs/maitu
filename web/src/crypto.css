@@ -69,4 +69,13 @@
   .crypto-levels > div { padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
   .crypto-levels dt { color: var(--ink-3); font-size: 11px; }
   .crypto-levels dd { margin: 2px 0 0; color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: normal; }
+
+  /* v7-W2（Fable 评审 #145 第 2 条）：1366 宽及以下报价头保持一行，图表不被挤矮。“设告警”只留图标（文字仍在按钮里，
+     读屏照读，悬停有说明）；来源与时间放不下时省略号截断，悬停看全文。 */
+  @media (max-width: 1366px) {
+    .crypto-qhead { flex-wrap: nowrap; }
+    .crypto-qhead > * { flex: none; white-space: nowrap; }
+    .crypto-qhead > .crypto-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .crypto-qhead-act .btn { gap: 0; padding-inline: 6px; font-size: 0; }
+  }
 }
