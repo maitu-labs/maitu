@@ -8,7 +8,10 @@ package job
 //     不在美股常规时段跑；失败不影响日线的完成标记、不进同步错误，30 分钟后重试，同一定稿日最多 3 轮；
 //     插件没声明 fundamentals 能力时直接记完成。
 //
-// 插件给的股息率已经是百分数（0.33 表示 0.33%），宿主不再乘 100。腾讯对缺失的字段也可能写 0：
+// 插件给的股息率已经是百分数（0.33 表示 0.33%），宿主不再乘 100。
+// 币种：协议的 fundamentals.snapshot 没有币种字段，us-market 给的市值是美元；接口按清单里这只证券的币种标单位（见 web/us_valuation.go）。
+// 以后接港股等别的市场包时，要先给协议和 intl_valuation 加币种，不能沿用“美元”。
+// 插件取不到时只在 24 小时内返回上次的值（标 stale），再旧就整条不出现，免得几天前的市值一直挂在报价头上。腾讯对缺失的字段也可能写 0：
 // 市值、PB、股息率不是正数时当作没有；PE(TTM) 为 0 当作没有，负数当作“亏损”（不把负数交给页面）。
 
 import (
@@ -30,6 +33,7 @@ const (
 	usValuationTTL         = 10 * time.Minute
 	usValuationTimeout     = 6 * time.Second
 	usValuationRetry       = 30 * time.Minute
+	usValuationStaleMax    = 24 * time.Hour // 插件取不到时，上次的值最多用多久
 	usValuationMaxRounds   = 3
 	// USValuationSource 是估值的口径（插件 us-market 的 fundamentals.snapshot 取自腾讯批量报价）。
 	USValuationSource = "tencent"
@@ -131,7 +135,7 @@ func (u *USMarket) Valuation(ctx context.Context, sym string) (USValuation, bool
 		return v, nil
 	})
 	if err != nil {
-		if hit && !errors.Is(err, ds.ErrNotSupported) && !c.v.Empty() {
+		if hit && !errors.Is(err, ds.ErrNotSupported) && !c.v.Empty() && now.Sub(c.at) <= usValuationStaleMax {
 			stale := c.v
 			stale.Stale = true
 			return stale, true, nil

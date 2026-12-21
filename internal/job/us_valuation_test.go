@@ -83,6 +83,12 @@ func TestUSMarketValuationCacheAndStale(t *testing.T) {
 	if err != nil || !ok || !v.Stale || v.PeTTM == nil {
 		t.Fatalf("出错时应返回上次的值：%+v %v %v", v, ok, err)
 	}
+	// 上次的值超过 24 小时：不再返回（整条不出现）
+	u.now = func() time.Time { return now.Add(25 * time.Hour) }
+	if _, ok, err = u.Valuation(ctx, "AAPL"); err == nil || ok {
+		t.Fatalf("上次的值太旧不应返回：%v %v", ok, err)
+	}
+	u.now = func() time.Time { return now.Add(11 * time.Minute) }
 	// 没有上次的值：返回错误
 	if _, ok, err = u.Valuation(ctx, "MSFT"); err == nil || ok {
 		t.Fatalf("没有上次的值应报错：%v %v", ok, err)

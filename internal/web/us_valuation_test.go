@@ -79,6 +79,9 @@ func TestSecurityUSValuation(t *testing.T) {
 	if body["available"] != true || body["marketCap"] != 3.9e12 || body["peTtm"] != 37.6 || body["pb"] != 52.1 || body["source"] != "tencent" || body["asOf"] != "2026-12-17" {
 		t.Fatalf("AAPL 四项：%v", body)
 	}
+	if body["currency"] != "USD" {
+		t.Fatalf("清单没同步时市值按美元：%v", body["currency"])
+	}
 	if body["dividendYieldPct"] != 0.33 {
 		t.Fatalf("股息率插件给的已是百分数，不能再乘 100：%v", body["dividendYieldPct"])
 	}

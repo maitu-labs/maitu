@@ -11,10 +11,15 @@ test('v8-G2: market cap is written in Chinese magnitudes', () => {
   assert.equal(fmtUSMarketCap(5.62e9), '56.2 亿美元')
   assert.equal(fmtUSMarketCap(4e9), '40 亿美元')
   assert.equal(fmtUSMarketCap(8.5e7), '8,500 万美元')
+  // 单位按数据的币种，不写死美元
+  assert.equal(fmtUSMarketCap(3.9e12, 'USD'), '3.9 万亿美元')
+  assert.equal(fmtUSMarketCap(1.38e11, 'HKD'), '1,380 亿港元')
+  assert.equal(fmtUSMarketCap(5.62e9, 'cny'), '56.2 亿元')
+  assert.equal(fmtUSMarketCap(5.62e9, 'SGD'), '56.2 亿 SGD')
 })
 
 test('v8-G2: AAPL shows all four with the Tencent caliber on hover; dividend yield is already a percentage', () => {
-  const stats = usValuationStats({ code: 'AAPL', available: true, marketCap: 3.9e12, peTtm: 37.6, pb: 52.1, dividendYieldPct: 0.33, asOf: '2026-12-17', source: 'tencent', fetchedAt: 1 })
+  const stats = usValuationStats({ code: 'AAPL', available: true, marketCap: 3.9e12, currency: 'USD', peTtm: 37.6, pb: 52.1, dividendYieldPct: 0.33, asOf: '2026-12-17', source: 'tencent', fetchedAt: 1 })
   assert.deepEqual(stats.map((s) => `${s.label} ${s.value}`), ['市值 3.9 万亿美元', 'PE(TTM) 37.6', 'PB 52.1', '股息率 0.33%'])
   assert.ok(stats.every((s) => s.title.startsWith('腾讯口径，非官方 · 美东 12-17')))
 })

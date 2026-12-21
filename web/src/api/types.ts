@@ -1907,8 +1907,10 @@ export type USAlertWatchItem = {
 export interface USValuation {
   code: string
   available: boolean
-  /** 美元 */
+  /** 金额单位见 currency */
   marketCap?: number | null
+  /** 市值币种（清单里这只证券的币种，us-market 都是 USD） */
+  currency?: string
   /** 正数；亏损时为 null 且 loss=true */
   peTtm?: number | null
   loss?: boolean

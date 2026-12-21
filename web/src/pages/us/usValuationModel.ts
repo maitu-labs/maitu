@@ -6,12 +6,16 @@ const num = (v: number | null | undefined): v is number => v != null && Number.i
 
 const trim = (s: string) => s.replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1')
 
-/** 美元市值写成中文量级：3.9 万亿美元、1,380 亿美元、56.2 亿美元、8,500 万美元。 */
-export function fmtUSMarketCap(usd: number): string {
-  if (usd >= 1e12) return `${trim((usd / 1e12).toFixed(usd >= 1e13 ? 1 : 2))} 万亿美元`
-  if (usd >= 1e10) return `${Math.round(usd / 1e8).toLocaleString('en-US')} 亿美元`
-  if (usd >= 1e8) return `${trim((usd / 1e8).toFixed(1))} 亿美元`
-  return `${Math.round(usd / 1e4).toLocaleString('en-US')} 万美元`
+const CURRENCY_UNIT: Record<string, string> = { USD: '美元', CNY: '元', HKD: '港元', EUR: '欧元', JPY: '日元', GBP: '英镑' }
+
+/** 市值写成中文量级，单位按币种（没给按美元）：3.9 万亿美元、1,380 亿美元、56.2 亿美元、8,500 万美元；不认识的币种写代码。 */
+export function fmtUSMarketCap(amount: number, currency = 'USD'): string {
+  const code = (currency || 'USD').toUpperCase()
+  const unit = CURRENCY_UNIT[code] ?? ` ${code}`
+  if (amount >= 1e12) return `${trim((amount / 1e12).toFixed(amount >= 1e13 ? 1 : 2))} 万亿${unit}`
+  if (amount >= 1e10) return `${Math.round(amount / 1e8).toLocaleString('en-US')} 亿${unit}`
+  if (amount >= 1e8) return `${trim((amount / 1e8).toFixed(1))} 亿${unit}`
+  return `${Math.round(amount / 1e4).toLocaleString('en-US')} 万${unit}`
 }
 
 const ratio = (v: number) => (v >= 1000 ? Math.round(v).toLocaleString('en-US') : v.toFixed(1))
@@ -28,7 +32,7 @@ export function usValuationStats(v: USValuation | null | undefined, fmtTime: (ms
   if (v.asOf) title += ` · 美东 ${v.asOf.slice(5)}`
   if (v.stale && v.fetchedAt) title += `（插件这次没取到，显示的是 ${fmtTime(v.fetchedAt)} 取到的）`
   const out: USValuationStat[] = []
-  if (num(v.marketCap)) out.push({ key: 'mcap', label: '市值', value: fmtUSMarketCap(v.marketCap), title })
+  if (num(v.marketCap)) out.push({ key: 'mcap', label: '市值', value: fmtUSMarketCap(v.marketCap, v.currency), title })
   if (num(v.peTtm)) out.push({ key: 'pe', label: 'PE(TTM)', value: ratio(v.peTtm), title })
   else if (v.loss) out.push({ key: 'pe', label: 'PE(TTM)', value: '亏损', title: `${title}；过去 12 个月净利润为负` })
   if (num(v.pb)) out.push({ key: 'pb', label: 'PB', value: ratio(v.pb), title })
