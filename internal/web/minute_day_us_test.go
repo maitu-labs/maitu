@@ -95,12 +95,12 @@ func exList(n int, price float64) []proto.ExTickChartData {
 
 func TestSecurityUSMinuteDaySplitDayAndCache(t *testing.T) {
 	var calls atomic.Int32
-	_, h, st := usMinuteDayServer(t, func(_ context.Context, date uint32, cat uint8, code string) ([]proto.ExTickChartData, string, error) {
+	_, h, st := usMinuteDayServer(t, func(_ context.Context, date uint32, cat uint8, code string) ([]proto.ExTickChartData, string, int, error) {
 		calls.Add(1)
 		if date == 20260612 && cat == types.ExCategoryUSStock && code == "KLAC" {
-			return exList(390, 254.54), "tdx-ex", nil
+			return exList(390, 254.54), "tdx-ex", 2, nil
 		}
-		return nil, "", nil
+		return nil, "", 6, nil
 	})
 	ctx := context.Background()
 	if _, err := st.UpsertIntlBars(ctx, job.USMarketID, "KLAC", "test", []store.IntlBar{
@@ -116,6 +116,9 @@ func TestSecurityUSMinuteDaySplitDayAndCache(t *testing.T) {
 	code, md := getMinuteDay(t, h, cookies, "/api/securities/us/KLAC/minute-day?date=2026-06-12")
 	if code != http.StatusOK || !md.Available || len(md.Points) != 390 || md.Session != "us" || md.Slots != 390 || md.TZOffset != -4*3600 {
 		t.Fatalf("code=%d md=%+v", code, md)
+	}
+	if md.Attempts != 2 || md.PriceNote != "" {
+		t.Fatalf("attempts and price note on the split day itself: %d %q", md.Attempts, md.PriceNote)
 	}
 	if md.PreClose != 241.164 || !strings.Contains(md.PreCloseNote, "拆股") {
 		t.Fatalf("split-day pre close must be scaled by the ratio: %v %q", md.PreClose, md.PreCloseNote)
@@ -135,26 +138,35 @@ func TestSecurityUSMinuteDaySplitDayAndCache(t *testing.T) {
 func TestSecurityUSMinuteDayRangeAndErrors(t *testing.T) {
 	var calls atomic.Int32
 	var fail atomic.Bool
-	srv, h, _ := usMinuteDayServer(t, func(_ context.Context, date uint32, cat uint8, code string) ([]proto.ExTickChartData, string, error) {
+	srv, h, _ := usMinuteDayServer(t, func(_ context.Context, date uint32, cat uint8, code string) ([]proto.ExTickChartData, string, int, error) {
 		calls.Add(1)
 		if fail.Load() {
-			return nil, "", errors.New("dial tcp: i/o timeout")
+			return nil, "", 6, errors.New("dial tcp: i/o timeout")
 		}
 		if code == "A_IXIC" {
-			return exList(390, 22617.73), "tdx-ex", nil
+			return exList(390, 22617.73), "tdx-ex", 1, nil
 		}
-		return nil, "", nil // 超出范围：全 0
+		return nil, "", 6, nil // 超出范围：全 0
 	})
 	cookies := testAdminCookies(t, h)
-	// 超出范围：写明只能回看约 1 年；一小时内同一天不再换遍主站
+	// 超出范围：按实测写“稳定可回看约半年……可以稍后重试”，可重试；10 分钟内同一天不再自动换遍主站，用户点“重试”时照取
 	_, md := getMinuteDay(t, h, cookies, "/api/securities/us/AAPL/minute-day?date=2025-06-20")
-	if md.Available || !strings.Contains(md.Reason, "约 1 年") {
+	if md.Available || !strings.Contains(md.Reason, "约半年") || !md.Retryable || md.Attempts != 6 {
 		t.Fatalf("out of range: %+v", md)
 	}
 	n := calls.Load()
 	getMinuteDay(t, h, cookies, "/api/securities/us/AAPL/minute-day?date=2025-06-20")
 	if calls.Load() != n {
-		t.Fatal("a day that missed on every host is not retried within the hour")
+		t.Fatal("a day that missed on every host is not retried automatically within the cooldown")
+	}
+	getMinuteDay(t, h, cookies, "/api/securities/us/AAPL/minute-day?date=2025-06-20&retry=1")
+	if calls.Load() != n+1 {
+		t.Fatal("an explicit retry skips the cooldown")
+	}
+	srv.now = func() time.Time { return time.Date(2026, 12, 21, 22, 11, 0, 0, time.UTC) } // 11 分钟后冷却已过
+	getMinuteDay(t, h, cookies, "/api/securities/us/AAPL/minute-day?date=2025-06-20")
+	if calls.Load() != n+2 {
+		t.Fatal("the cooldown is 10 minutes")
 	}
 	// 纳斯达克综合：类别 12 的 A_IXIC，不画均价线与量柱
 	_, idx := getMinuteDay(t, h, cookies, "/api/securities/us/IXIC/minute-day?date=2026-11-20")
@@ -182,5 +194,66 @@ func TestSecurityUSMinuteDayRangeAndErrors(t *testing.T) {
 	fail.Store(true)
 	if code, _ := getMinuteDay(t, h, cookies, "/api/securities/us/MSFT/minute-day?date=2026-11-19"); code != http.StatusBadGateway {
 		t.Fatalf("upstream down: %d", code)
+	}
+}
+
+// 全局并发上限：同时发 5 个不同日期的请求，任一时刻在取扩展行情的不超过 minuteDayUSConcurrency 个。
+func TestSecurityUSMinuteDayConcurrencyCap(t *testing.T) {
+	var inFlight, peak atomic.Int32
+	release := make(chan struct{})
+	_, h, _ := usMinuteDayServer(t, func(_ context.Context, date uint32, cat uint8, code string) ([]proto.ExTickChartData, string, int, error) {
+		n := inFlight.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		<-release
+		inFlight.Add(-1)
+		return exList(390, 300), "tdx-ex", 1, nil
+	})
+	cookies := testAdminCookies(t, h)
+	dates := []string{"2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"}
+	done := make(chan int, len(dates))
+	for _, d := range dates {
+		go func(d string) {
+			code, _ := getMinuteDay(t, h, cookies, "/api/securities/us/AAPL/minute-day?date="+d)
+			done <- code
+		}(d)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for inFlight.Load() < minuteDayUSConcurrency && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond) // 给其余请求时间去抢闸门
+	if got := inFlight.Load(); got != minuteDayUSConcurrency {
+		t.Fatalf("in flight while blocked: %d, want %d", got, minuteDayUSConcurrency)
+	}
+	close(release)
+	for range dates {
+		if code := <-done; code != http.StatusOK {
+			t.Fatalf("queued request: %d", code)
+		}
+	}
+	if p := peak.Load(); p > minuteDayUSConcurrency {
+		t.Fatalf("peak concurrency %d exceeds the cap", p)
+	}
+}
+
+// 这一天之后发生过拆股：卡片注明分时是当时的实际成交价，与前复权日 K 刻度不同。
+func TestSecurityUSMinuteDaySplitAfterNote(t *testing.T) {
+	_, h, st := usMinuteDayServer(t, func(_ context.Context, date uint32, cat uint8, code string) ([]proto.ExTickChartData, string, int, error) {
+		return exList(390, 2400), "tdx-ex", 1, nil
+	})
+	if _, err := st.UpsertIntlActions(context.Background(), job.USMarketID, "KLAC", "test", []store.IntlAction{{ExDate: "2026-06-12", SplitRatio: 10}}); err != nil {
+		t.Fatal(err)
+	}
+	cookies := testAdminCookies(t, h)
+	if _, md := getMinuteDay(t, h, cookies, "/api/securities/us/KLAC/minute-day?date=2026-06-10"); !strings.Contains(md.PriceNote, "实际成交价") {
+		t.Fatalf("a day before a later split: %+v", md.PriceNote)
+	}
+	if _, md := getMinuteDay(t, h, cookies, "/api/securities/us/KLAC/minute-day?date=2026-06-15"); md.PriceNote != "" {
+		t.Fatalf("after the split there is no scale difference: %q", md.PriceNote)
 	}
 }

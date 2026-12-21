@@ -47,6 +47,11 @@ type MinuteDay struct {
 	SessionOpen int64 `json:"sessionOpen,omitempty"`
 	Slots       int   `json:"slots,omitempty"`
 	TZOffset    int   `json:"tzOffset,omitempty"`
+	// 美股：试了几台扩展行情主站（取到时即命中第几台）；Retryable 为 true 时“没取到”可能是暂时的，卡片给“重试”。
+	Attempts  int  `json:"attempts,omitempty"`
+	Retryable bool `json:"retryable,omitempty"`
+	// PriceNote：价格口径的提示（美股这一天之后发生过拆股时，分时价与前复权日 K 刻度不同）。
+	PriceNote string `json:"priceNote,omitempty"`
 	// PreClose：昨收基准。A 股为当天真实昨收（除权除息日为除权参考价，见 PreCloseNote）。
 	PreClose     float64 `json:"preClose"`
 	PreCloseNote string  `json:"preCloseNote,omitempty"`
@@ -85,11 +90,13 @@ type minuteDaySource interface {
 
 // minuteDayDeps 是历史分时的运行时依赖：数据源、并发合并、通达信并发上限与除权除息信息缓存。
 type minuteDayDeps struct {
-	src  minuteDaySource
-	sf   singleflight.Group
-	sem  chan struct{}
-	mu   sync.Mutex
-	xdxr map[string]xdxrEntry
+	src minuteDaySource
+	sf  singleflight.Group
+	sem chan struct{}
+	// usSem：美股历史分时单独的并发上限（每个请求最多依次连 6 台公共扩展行情主站，不和 A 股的通达信闸门互相挤占）。
+	usSem chan struct{}
+	mu    sync.Mutex
+	xdxr  map[string]xdxrEntry
 }
 
 type xdxrEntry struct {
@@ -104,7 +111,7 @@ const (
 )
 
 func newMinuteDayDeps(src minuteDaySource) *minuteDayDeps {
-	return &minuteDayDeps{src: src, sem: make(chan struct{}, 2), xdxr: map[string]xdxrEntry{}}
+	return &minuteDayDeps{src: src, sem: make(chan struct{}, 2), usSem: make(chan struct{}, minuteDayUSConcurrency), xdxr: map[string]xdxrEntry{}}
 }
 
 // errMinuteDayBusy 表示排队等通达信超时。
@@ -120,6 +127,20 @@ func (d *minuteDayDeps) acquire(ctx context.Context) error {
 }
 
 func (d *minuteDayDeps) release() { <-d.sem }
+
+// minuteDayUSConcurrency：同时最多几个美股历史分时在取。
+const minuteDayUSConcurrency = 2
+
+func (d *minuteDayDeps) acquireUS(ctx context.Context) error {
+	select {
+	case d.usSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return errMinuteDayBusy
+	}
+}
+
+func (d *minuteDayDeps) releaseUS() { <-d.usSem }
 
 // parseMinuteDayDate 解析 date 参数（YYYY-MM-DD 或 YYYYMMDD）。
 func parseMinuteDayDate(s string, loc *time.Location) (time.Time, bool) {

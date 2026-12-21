@@ -37,7 +37,7 @@ const (
 	minuteDayUSHostTries = 6
 	// minuteDayUSYahooDays：Yahoo 1 分钟线能回看的天数（插件按 29 天截断）。
 	minuteDayUSYahooDays = 29
-	minuteDayUSRangeNote = "美股分时只能回看约 1 年：近 7 个月的日子一般都能取到，更早的日子通达信扩展行情时有时无，这一天没取到"
+	minuteDayUSRangeNote = "这一天的分时没取到：美股分时稳定可回看约半年，更早的日子时有时无，可以稍后重试"
 )
 
 // usExTarget 把美股代码换成通达信扩展行情的类别与代码；标普 500、道指没有（只能靠 Yahoo）。
@@ -68,11 +68,11 @@ func usIndexCode(code string) bool {
 type usExHostOrder struct {
 	mu    sync.Mutex
 	order []string
-	// miss：一小时内已经换遍主站都没取到的“代码|日期”，不再重试（超出范围的日子要试满 6 台，约 7 秒）。
+	// miss：10 分钟内已经换遍主站都没取到的“代码|日期”，不再自动重试（超出范围的日子要试满 6 台，约 7 秒）；用户点“重试”时跳过。
 	miss map[string]time.Time
 }
 
-const minuteDayUSMissTTL = time.Hour
+const minuteDayUSMissTTL = 10 * time.Minute
 
 func (o *usExHostOrder) missed(key string, now time.Time) bool {
 	o.mu.Lock()
@@ -107,11 +107,54 @@ func (o *usExHostOrder) promote(host string) {
 	}
 }
 
-// usExFetch 取某天的扩展行情历史分时；没有数据（全 0）时返回 nil, nil。测试里替换。
-type usExFetch func(ctx context.Context, date uint32, category uint8, code string) ([]proto.ExTickChartData, string, error)
+// usExFetch 取某天的扩展行情历史分时；没有数据（全 0）时 list 为空、err 为 nil。attempts 是试了几台主站
+// （取到时即命中的是第几台）。测试里替换。
+type usExFetch func(ctx context.Context, date uint32, category uint8, code string) (list []proto.ExTickChartData, src string, attempts int, err error)
 
-// fetchUSExHistory 依次换主站取，取到非 0 的点即停；全部失败时返回最后一个错误，都只是全 0 时返回 nil, nil。
-func (s *Server) fetchUSExHistory(ctx context.Context, date uint32, category uint8, code string) ([]proto.ExTickChartData, string, error) {
+// usExConnIdle：上次取到数据的那台主站的连接留多久复用（连着翻几天时不用每次重新建连）。
+const usExConnIdle = 45 * time.Second
+
+// usExConn 是留着复用的一条扩展行情连接（同一时刻只给一个请求用：取走即从这里拿掉，用完再放回）。
+type usExConn struct {
+	mu     sync.Mutex
+	host   string
+	client *gotdx.Client
+	at     time.Time
+}
+
+// take 取走 host 的空闲连接（超过 usExConnIdle 的断开丢掉）；没有时返回 nil。
+func (c *usExConn) take(host string, now time.Time) *gotdx.Client {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client == nil {
+		return nil
+	}
+	if now.Sub(c.at) > usExConnIdle {
+		_ = c.client.Disconnect()
+		c.client = nil
+		return nil
+	}
+	if c.host != host {
+		return nil
+	}
+	cl := c.client
+	c.client = nil
+	return cl
+}
+
+// put 放回一条可复用的连接（原来留着的断开）。
+func (c *usExConn) put(host string, cl *gotdx.Client, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client != nil {
+		_ = c.client.Disconnect()
+	}
+	c.host, c.client, c.at = host, cl, now
+}
+
+// fetchUSExHistory 依次换主站取，取到非 0 的点即停；全部失败时返回最后一个错误，都只是全 0 时返回空结果。
+// 取到数据的那台主站排到最前，连接留 usExConnIdle 复用；其余连接用完即断。
+func (s *Server) fetchUSExHistory(ctx context.Context, date uint32, category uint8, code string) ([]proto.ExTickChartData, string, int, error) {
 	var lastErr error
 	tried := 0
 	for _, host := range s.usExHosts.hosts() {
@@ -120,23 +163,28 @@ func (s *Server) fetchUSExHistory(ctx context.Context, date uint32, category uin
 		}
 		tried++
 		started := time.Now()
-		c := gotdx.New(gotdx.WithExTCPAddress(host), gotdx.WithTimeoutSec(4), gotdx.WithEmptyNodeSwitchDisabled(true))
+		c := s.usExConn.take(host, started)
+		if c == nil {
+			c = gotdx.New(gotdx.WithExTCPAddress(host), gotdx.WithTimeoutSec(4), gotdx.WithEmptyNodeSwitchDisabled(true))
+		}
 		list, err := c.ExTickChart(category, code, date)
-		_ = c.Disconnect()
 		ds.RecordTCPHealth(context.Background(), "tdx-ex", started, err)
 		if err != nil {
+			_ = c.Disconnect()
 			lastErr = err
 			continue
 		}
 		if usExNonZero(list) {
 			s.usExHosts.promote(host)
-			return list, "tdx-ex", nil
+			s.usExConn.put(host, c, time.Now())
+			return list, "tdx-ex", tried, nil
 		}
+		_ = c.Disconnect()
 	}
 	if lastErr != nil && tried > 0 {
-		return nil, "", lastErr
+		return nil, "", tried, lastErr
 	}
-	return nil, "", nil
+	return nil, "", tried, nil
 }
 
 func usExNonZero(list []proto.ExTickChartData) bool {
@@ -193,10 +241,16 @@ func (s *Server) securityUSMinuteDay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	retry := r.URL.Query().Get("retry") == "1"
 	v, err, _ := s.mday.sf.Do("us|"+code+"|"+date, func() (any, error) {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 		defer cancel()
-		md, err := s.fetchMinuteDayUS(cctx, code, day, open, closeAt, base)
+		// 全局并发上限：同时最多 2 个美股历史分时在取（每个最多依次连 6 台公共扩展行情主站），排队超时按“请求太多”返回。
+		if err := s.mday.acquireUS(cctx); err != nil {
+			return nil, err
+		}
+		defer s.mday.releaseUS()
+		md, err := s.fetchMinuteDayUS(cctx, code, day, open, closeAt, base, retry)
 		if err != nil {
 			return nil, err
 		}
@@ -207,6 +261,10 @@ func (s *Server) securityUSMinuteDay(w http.ResponseWriter, r *http.Request) {
 		}
 		return md, nil
 	})
+	if errors.Is(err, errMinuteDayBusy) {
+		writeErr(w, http.StatusServiceUnavailable, "查看历史分时的请求太多，稍后再试")
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "美股历史分时暂时取不到（通达信扩展行情与 Yahoo 都没有响应），稍后再试")
 		return
@@ -215,17 +273,18 @@ func (s *Server) securityUSMinuteDay(w http.ResponseWriter, r *http.Request) {
 }
 
 // fetchMinuteDayUS 先问通达信扩展行情，没有再在 Yahoo 的回看范围内问插件；然后用本地日线补开高低收与昨收。
-func (s *Server) fetchMinuteDayUS(ctx context.Context, code string, day, open, closeAt time.Time, md MinuteDay) (MinuteDay, error) {
+func (s *Server) fetchMinuteDayUS(ctx context.Context, code string, day, open, closeAt time.Time, md MinuteDay, retry bool) (MinuteDay, error) {
 	date := day.Format(time.DateOnly)
 	var upstreamErr error
 	missKey := code + "|" + date
-	if cat, exCode, ok := usExTarget(code); ok && !s.usExHosts.missed(missKey, s.now()) {
+	if cat, exCode, ok := usExTarget(code); ok && (retry || !s.usExHosts.missed(missKey, s.now())) {
 		fetch := s.usExFetch
 		if fetch == nil {
 			fetch = s.fetchUSExHistory
 		}
 		dateInt := uint32(day.Year()*10000 + int(day.Month())*100 + day.Day())
-		list, src, err := fetch(ctx, dateInt, cat, exCode)
+		list, src, attempts, err := fetch(ctx, dateInt, cat, exCode)
+		md.Attempts = attempts
 		if err != nil {
 			upstreamErr = err
 		} else if len(list) > 0 {
@@ -248,9 +307,10 @@ func (s *Server) fetchMinuteDayUS(ctx context.Context, code string, day, open, c
 		if upstreamErr != nil {
 			return md, upstreamErr
 		}
-		md.Reason = minuteDayUSRangeNote
+		md.Reason, md.Retryable = minuteDayUSRangeNote, true
 		if _, _, ok := usExTarget(code); !ok {
 			md.Reason = "标普 500、道指的分时只能回看最近约 30 天（通达信扩展行情没有这两个指数），这一天没取到"
+			md.Retryable = false
 		} else if s.now().Sub(day) < minuteDayUSYahooDays*24*time.Hour {
 			md.Reason = "这一天没有分钟数据（可能停牌，或行情源暂时没有）"
 		}
@@ -299,8 +359,11 @@ func (s *Server) fetchMinuteDayUS(ctx context.Context, code string, day, open, c
 	if usIndexCode(code) {
 		md.Volume, md.Amount = 0, 0
 	}
+	actions, _ := s.store.IntlActions(ctx, job.USMarketID, code)
+	if usSplitAfter(actions, date) {
+		md.PriceNote = "分时为当时的实际成交价；这一天之后发生过拆股，与按拆股前复权的日 K 刻度不同"
+	}
 	if md.PreClose > 0 {
-		actions, _ := s.store.IntlActions(ctx, job.USMarketID, code)
 		if ratio, ok := usSplitOn(actions, date); ok {
 			md.PreClose = math.Round(md.PreClose/ratio*10000) / 10000
 			md.PreCloseNote = "拆股当天：昨收按拆股比例折算（" + splitText(ratio) + "）"
@@ -384,4 +447,14 @@ func usPointsFromBars(bars []ds.IntradayBar, open time.Time, slots int, hasAvg b
 		out = append(out, mp)
 	}
 	return out
+}
+
+// usSplitAfter 判断 date 之后是否发生过拆股（这时卡片里的实际成交价与前复权日 K 的刻度不同）。
+func usSplitAfter(actions []store.IntlAction, date string) bool {
+	for _, a := range actions {
+		if a.ExDate > date && a.SplitRatio > 0 && a.SplitRatio != 1 {
+			return true
+		}
+	}
+	return false
 }

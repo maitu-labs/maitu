@@ -26,24 +26,30 @@ type Props = {
   /** K 线的全部日期（升序），← / → 在其中切换。 */
   dates: readonly string[]
   digits: number
-  load: (date: string, signal: AbortSignal) => Promise<MinuteDayResp>
+  /** 取某天的分时；retry 为 true 表示用户点了“重试”（美股跳过“刚落空不重试”的冷却）。 */
+  load: (date: string, signal: AbortSignal, retry?: boolean) => Promise<MinuteDayResp>
   onDate: (date: string) => void
   onClose: () => void
   /** 持仓成本线、价格告警线（与日 K 同一组；后复权时不传）。 */
   levels?: KlinePriceLevel[]
   /** 日期前的说明（美股写“美东”：卡片里的日期是美东日期）。 */
   datePrefix?: string
+  /** 取数时的提示（美股：“正在依次尝试几台行情主站…”）；不传写“正在取某天的分时…”。 */
+  loadingText?: string
   /** 当天（A 股）：切到“分时”页看实时分时。 */
   onLive?: () => void
 }
 
 type State = { date: string; data?: MinuteDayResp; error?: string }
 
-export function DayMinuteCard({ title, symbol = '', date, at, dates, digits, load, onDate, onClose, levels, onLive, datePrefix }: Props) {
+export function DayMinuteCard({ title, symbol = '', date, at, dates, digits, load, onDate, onClose, levels, onLive, datePrefix, loadingText }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState(() => cardPosition(at, CARD, { w: window.innerWidth, h: window.innerHeight }))
   const [state, setState] = useState<State>({ date })
   const [retry, setRetry] = useState(0)
+  // 用户点了“重试”：下一次取数带 retry（只这一次，换日后照常）。
+  const retryNext = useRef(false)
+  const retryNow = () => { retryNext.current = true; setRetry((n) => n + 1) }
   const loadRef = useRef(load)
   loadRef.current = load
   const closeRef = useRef(onClose)
@@ -68,7 +74,9 @@ export function DayMinuteCard({ title, symbol = '', date, at, dates, digits, loa
   useEffect(() => {
     const ctrl = new AbortController()
     setState({ date })
-    const run = () => loadRef.current(date, ctrl.signal).then(
+    const force = retryNext.current
+    retryNext.current = false
+    const run = () => loadRef.current(date, ctrl.signal, force).then(
       (data) => { if (!ctrl.signal.aborted) setState({ date, data }) },
       (e: Error) => { if (!ctrl.signal.aborted) setState({ date, error: e.message || '取不到' }) },
     )
@@ -121,14 +129,15 @@ export function DayMinuteCard({ title, symbol = '', date, at, dates, digits, loa
   const titleId = `dmcard-title-${date}`
   let body: React.ReactNode
   if (error) {
-    body = <div className="dmcard-msg" role="alert">分时暂时取不到：{error}<button type="button" onClick={() => setRetry((n) => n + 1)}>重试</button></div>
+    body = <div className="dmcard-msg" role="alert">分时暂时取不到：{error}<button type="button" onClick={retryNow}>重试</button></div>
   } else if (!data) {
-    body = <div className="dmcard-msg" role="status">正在取 {date} 的分时…</div>
+    body = <div className="dmcard-msg" role="status">{loadingText ?? `正在取 ${date} 的分时…`}</div>
   } else if (!data.available) {
     body = (
       <div className="dmcard-msg" role="status" data-dmcard-reason>
         <span>{data.reason || '这一天没有分时数据'}</span>
         {data.live && onLive && <button type="button" onClick={() => { onLive(); onClose() }}>去“分时”页</button>}
+        {data.retryable && <button type="button" onClick={retryNow}>重试</button>}
       </div>
     )
   } else {

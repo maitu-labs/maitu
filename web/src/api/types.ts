@@ -865,6 +865,11 @@ export type MinuteDayResp = {
   sessionOpen?: number
   slots?: number
   tzOffset?: number
+  /** 美股：试了几台扩展行情主站（取到时即命中第几台）；retryable 为 true 时“没取到”可能是暂时的，卡片给“重试”。 */
+  attempts?: number
+  retryable?: boolean
+  /** 价格口径提示（美股这一天之后发生过拆股时） */
+  priceNote?: string
   preClose: number
   preCloseNote?: string
   open: number; high: number; low: number; close: number

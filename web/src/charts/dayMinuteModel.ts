@@ -110,7 +110,7 @@ export function minuteDayNotes(md: MinuteDayResp): string[] {
   } else if (md.market === 'us') {
     const span = usSessionText(md)
     if (span) notes.push(span)
-    notes.push('分时为当天实际成交价（未按拆股调整），与日 K（按拆股前复权）的价格可能不同')
+    if (md.priceNote) notes.push(md.priceNote)
     if (md.preCloseNote) notes.push(md.preCloseNote)
     if (!md.hasAvg) notes.push('指数不画均价线与量柱')
     if (md.source === 'yahoo' && md.hasAvg) notes.push('均价按分钟收盘价估算')
