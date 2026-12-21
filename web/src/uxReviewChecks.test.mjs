@@ -203,7 +203,10 @@ test('runPageChecks 汇总一页，报告草稿不含实例地址', () => {
 // ---------------------------------------------------------------------------
 
 test('场景清单：S1–S25、U1–U13、CENSUS 与 V1–V14 齐全，每个场景都标了适用维度，H、I 有场景覆盖', () => {
-  const ids = SCENARIOS.map((s) => s.id)
+  // v7 起各包把自己的 X 场景追加在末尾（方案 7.1），这里只核对前面几套；X 场景号不重复。
+  const ids = SCENARIOS.map((s) => s.id).filter((id) => !/^X\d+$/.test(id))
+  const xs = SCENARIOS.map((s) => s.id).filter((id) => /^X\d+$/.test(id))
+  assert.equal(new Set(xs).size, xs.length, 'X 场景号重复')
   assert.deepEqual(ids, [...Array.from({ length: 25 }, (_, i) => `S${i + 1}`), ...Array.from({ length: 13 }, (_, i) => `U${i + 1}`), 'CENSUS', ...Array.from({ length: 14 }, (_, i) => `V${i + 1}`)])
   for (const s of SCENARIOS) {
     assert.ok(s.dims?.length, `${s.id} 没有适用维度`)
@@ -957,4 +960,26 @@ test('v6 只读模式：apiSend 只放行不落库的预览类 POST，拒绝 con
   assert.match(readOnlyBlock('PUT', '/api/sim/accounts/1/bindings', []), /PUT/)
   assert.match(readOnlyBlock('POST', '/api/sim/accounts/1/orders', { code: '510300' }), /orders/)
   assert.match(readOnlyBlock('POST', '/api/strategies', { kind: 'rule' }), /只读/)
+})
+
+// v7-W2（方案 7.2 第 4 条）
+test('v7-W2：名称在前——“代码 名称”记一条，“名称 代码”和只有代码的不记', async () => {
+  const { evaluateNameFirst } = await import('../../tools/ux-review/checks.mjs')
+  const got = evaluateNameFirst([
+    { code: '600519', text: '600519 贵州茅台 股票', where: '⌘K' },
+    { code: '600519', text: '贵州茅台 600519 1,519.00 +0.17% 股票', where: '⌘K' },
+    { code: '600519', text: '600519', where: '⌘K' },
+  ])
+  assert.deepEqual(got.map((x) => x.text), ['600519 贵州茅台 股票'])
+})
+
+test('v7-W2：场景 X13、X14、X19 已追加，有通过标准、维度与 run', async () => {
+  const { resolveScenarioIds } = await import('../../tools/ux-review/scenarios.mjs')
+  for (const id of ['X13', 'X14', 'X19']) {
+    const s = SCENARIOS.find((x) => x.id === id)
+    assert.ok(s, `${id} 不在场景清单里`)
+    assert.ok(s.pass && s.title && s.dims.length && typeof s.run === 'function', `${id} 不完整`)
+    assert.equal(s.suite, 'v7')
+  }
+  assert.deepEqual(resolveScenarioIds('x13,X19'), ['X13', 'X19'])
 })

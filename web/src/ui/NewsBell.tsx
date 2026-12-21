@@ -3,7 +3,7 @@ import { api, type NewsItem } from '../api'
 import { bjClock } from '../fmt'
 import { newsHeadline } from '../newsLogic'
 import { useNews, type NotificationRecord } from '../newsStore'
-import { categoryLabel, importanceLabel, notifyTarget, securityNewsHref } from '../notifyRules'
+import { categoryLabel, importanceLabel, loneItem, notifyTarget, securityNewsHref } from '../notifyRules'
 import { SecName } from './SecName'
 import { hashHref } from './stateViewsModel'
 
@@ -38,6 +38,9 @@ export function NewsTab({ onPicked }: { onPicked: () => void }) {
 
 function HistoryRow({ record, onPick }: { record: NotificationRecord; onPick: (item?: NewsItem) => void }) {
   const time = bjClock(record.at, false)
+  // 合并或汇总里只有 1 条：直接显示这一条（不写“另有 1 条资讯”）。
+  const lone = record.item ? undefined : loneItem(record.merged)
+  if (lone) return <HistoryRow record={{ ...record, item: lone }} onPick={onPick} />
   if (!record.item) {
     const items = record.merged ?? []
     return (

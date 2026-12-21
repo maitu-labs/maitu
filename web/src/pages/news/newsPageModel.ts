@@ -126,3 +126,56 @@ export function newsNoteDraft(
 export function newsListCacheKey(opts: NewsQueryOptions): string {
   return `news-list:${newsQuery({ ...opts, before: undefined })}`
 }
+
+// ---- v7 N1：新资讯自动并入列表 ----
+
+/** 实时推来的一条资讯是否属于当前列表（分类与级别；搜索、来源、未读由重拉首页时服务端过滤）。 */
+export function matchesFeed(state: Pick<NewsPageState, 'category' | 'level'>, item: { category?: string; importance: number; mine?: boolean }): boolean {
+  if (state.level && item.importance < state.level) return false
+  if (state.category === 'mine') return Boolean(item.mine)
+  return state.category === 'all' || item.category === state.category
+}
+
+type HeadItem = { id: string; clusterId?: string }
+const headKey = (item: HeadItem) => item.clusterId || item.id
+
+/**
+ * 把重新拉到的首页并入当前列表（不整表替换，已加载的更早资讯保留）：
+ * - 首页里当前列表没有的事件（按 clusterId 判断）插在最前面，返回它们的 id 供高亮；
+ * - 已有的事件原位更新（来源数、已读、级别可能变了），位置不动，避免列表跳动；
+ * - 同一事件换了代表条目（id 变了）时也原位替换，不会出现两条；
+ * - 首页满页（pageSize 条）且和当前列表一条都不重合：说明新来的超过一页，直接拼上去中间会断档（那一段既不显示、
+ *   “加载更早”也补不回来），这时整表换成首页（replaced: true，调用方把“加载更早”打开），不高亮。
+ */
+export function mergeHead<T extends HeadItem>(current: T[], head: T[], pageSize = Infinity): { items: T[]; added: string[]; replaced?: boolean } {
+  const byKey = new Map(head.map(item => [headKey(item), item]))
+  const known = new Set(current.map(headKey))
+  const fresh = head.filter(item => !known.has(headKey(item)))
+  if (current.length > 0 && head.length >= pageSize && fresh.length === head.length) return { items: head, added: [], replaced: true }
+  if (fresh.length === 0 && current.every(item => (byKey.get(headKey(item)) ?? item) === item)) return { items: current, added: [] }
+  const seen = new Set<string>()
+  const merged: T[] = []
+  for (const item of [...fresh, ...current.map(item => byKey.get(headKey(item)) ?? item)]) {
+    const key = headKey(item)
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(item)
+  }
+  return { items: merged, added: fresh.map(item => item.id) }
+}
+
+/** 列表滚到离顶部这么近以内才直接并入；更往下时只累计条数（浮在列表上方的小条），回到顶部或点小条再并入，阅读位置不变。 */
+export const AUTO_MERGE_TOP_PX = 24
+export function canMergeNow(scrollTop: number): boolean {
+  return scrollTop <= AUTO_MERGE_TOP_PX
+}
+
+/**
+ * 没有显式选中时右侧显示的那一条：并入新资讯前先把当前显示的钉住，避免详情自己换成新来的第一条。
+ * 筛选变了（重新加载）时清掉钉住的 id。
+ */
+export function effectiveSelection(routeId: string, pinned: string, ids: string[]): string {
+  if (routeId) return routeId
+  if (pinned && ids.includes(pinned)) return pinned
+  return ids[0] ?? ''
+}
