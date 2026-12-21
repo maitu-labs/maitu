@@ -188,11 +188,10 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 	p.Note("时段：" + briefPhaseLabel[in.Phase])
 	if in.HasMarket {
 		switch {
-		case in.NoTrades || in.Phase == briefPhasePre:
-			// v7 W1：交易日盘前先说“还没开盘”，不因为行情快照停在周末就写成休市。
-			p.Note("今天还没开盘，市场数据是上一交易日收盘")
-		case in.Holiday:
+		case in.Holiday: // v7 W1：按交易日历判断今天（briefAmountInput），交易日盘前不会是 true
 			p.Note(briefHolidayNote)
+		case in.NoTrades || in.Phase == briefPhasePre:
+			p.Note("今天还没开盘，市场数据是上一交易日收盘")
 		}
 		p.Add(tbUp, float64(in.Up), facts.UnitCount, in.AsOf, briefScanSrc)
 		p.Add(tbDown, float64(in.Down), facts.UnitCount, in.AsOf, briefScanSrc)
@@ -577,10 +576,19 @@ func (s *Server) briefAmountInput(in *todayBriefInput, snap *job.HomeMarketSnaps
 	in.PrevTotal, in.PrevDay = a.PrevTotal, a.PrevDay
 	in.Final = a.Final
 	if s.prevDayAmount(snap.Day).holiday {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		in.Holiday = !s.tradingDayAt(ctx, s.now())
-		cancel()
+		in.Holiday = !s.isTradingToday()
 	}
+}
+
+// isTradingToday：今天（北京时间）是不是交易日。只读（lastTradingDayOnOrBefore 不写交易日历）；日历读失败时按交易日处理，
+// 宁可写“还没开盘”也不误报休市。
+func (s *Server) isTradingToday() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	local := s.now().In(ds.Shanghai)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, ds.Shanghai)
+	last, ok := s.lastTradingDayOnOrBefore(ctx, today)
+	return !ok || last.Equal(today)
 }
 
 // amountWarmup 报告扫描时刻是否落在开盘头 5 分钟（9:30–9:35，北京时间）：这段时间成交额较上一交易日同一时刻的比例不可信。

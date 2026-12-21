@@ -11,7 +11,7 @@ import (
 )
 
 // v7 W1（X7）：盘前速览按交易日历判断今天是不是交易日。12-21（周一）08:28 的盘前速览写成“今日休市”：
-// 周末扫过一轮，周一盘前的行情快照日期还是周日（12-20），以前由快照日期推出“休市”。
+// 周末扫过一轮，周一盘前的行情快照日期还是周日（12-20），以前由快照日期推出“休市”；现在按交易日历（只读）看今天。
 // 注入时钟覆盖 4 个时刻：交易日 08:28、09:26、10:00，周六 10:00。
 func TestTodayBriefHolidayFollowsCalendar(t *testing.T) {
 	srv, _, _ := newTestServerWithStore(t)
@@ -28,6 +28,7 @@ func TestTodayBriefHolidayFollowsCalendar(t *testing.T) {
 		{"交易日 09:26（竞价撮合后）", at("2026-12-21", 9, 26), &job.HomeMarketSnapshot{AsOf: at("2026-12-21", 9, 26), Day: "2026-12-21"}, false, briefPhaseLive, false},
 		{"交易日 10:00", at("2026-12-21", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-21", 10, 0), Day: "2026-12-21"}, false, briefPhaseLive, false},
 		{"周六 10:00", at("2026-12-19", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-19", 10, 0), Day: "2026-12-19"}, false, briefPhasePost, true},
+		{"周六 10:00（扫描说还没有成交）", at("2026-12-19", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-19", 10, 0), Day: "2026-12-19"}, true, briefPhasePost, true},
 	}
 	for _, c := range cases {
 		srv.now = func() time.Time { return c.now }
@@ -49,6 +50,9 @@ func TestTodayBriefHolidayFollowsCalendar(t *testing.T) {
 		}
 		if c.phase == briefPhasePre && !slices.Contains(p.Notes, "今天还没开盘，市场数据是上一交易日收盘") {
 			t.Fatalf("%s：盘前要写“还没开盘”：%v", c.name, p.Notes)
+		}
+		if c.holiday && (!slices.Contains(p.Notes, briefHolidayNote) || slices.Contains(p.Notes, "今天还没开盘，市场数据是上一交易日收盘")) {
+			t.Fatalf("%s：休市日写休市，不写“还没开盘”：%v", c.name, p.Notes)
 		}
 	}
 }
