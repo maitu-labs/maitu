@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { paletteFeedItems, paletteFeedKey, paletteQuoteText, parsePaletteFeedKey } from './paletteQuotes.ts'
+import { paletteFeedItems, paletteFeedKey, paletteQuoteStale, paletteQuoteText, parsePaletteFeedKey } from './paletteQuotes.ts'
 
 const sec = (kind, code) => ({ section: '证券', sec: { kind, code } })
 
@@ -37,4 +37,17 @@ test('v7-W2：行内文字——ETF 3 位、股票 2 位千分位，涨跌按现
   assert.deepEqual(paletteQuoteText('stock', { price: 10, preClose: 0 }), { price: '10.00', pct: '', dir: 'flat' })
   assert.equal(paletteQuoteText('stock', { price: 0, preClose: 10 }), null)
   assert.equal(paletteQuoteText('stock', undefined), null)
+})
+
+test('v7：推流断开时价格标“推送中断，价格停在 时:分:秒”，正常时不标', () => {
+  const snap = { time: '2026-12-21 10:41:16', arrivedAt: Date.UTC(2026, 11, 21, 2, 41, 20) }
+  assert.equal(paletteQuoteStale('connected', snap), '')
+  assert.equal(paletteQuoteStale('idle', snap), '')
+  assert.equal(paletteQuoteStale('connecting', snap), '')
+  assert.equal(paletteQuoteStale('reconnecting', snap), '推送中断，价格停在 10:41:16')
+  assert.equal(paletteQuoteStale('offline', snap), '推送中断，价格停在 10:41:16')
+  // 没有行情时间时用浏览器收到的时间（北京时间）
+  assert.equal(paletteQuoteStale('offline', { time: '', arrivedAt: Date.UTC(2026, 11, 21, 2, 41, 20) }), '推送中断，价格停在 10:41:20')
+  assert.equal(paletteQuoteStale('offline', { time: '' }), '推送中断')
+  assert.equal(paletteQuoteStale('offline', undefined), '')
 })

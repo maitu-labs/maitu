@@ -18,7 +18,8 @@ import { useAIConfigState } from './ui/useAIConfig'
 import { useUSMarket } from './hooks/useUSMarket'
 import { visibleSettingItems } from './settings/settingsIndex'
 import { useConfirm, useToast } from './ui/Feedback'
-import { PALETTE_QUOTE_DELAY, paletteFeedItems, paletteFeedKey, paletteQuoteText, parsePaletteFeedKey } from './paletteQuotes'
+import { PALETTE_QUOTE_DELAY, paletteFeedItems, paletteFeedKey, paletteQuoteStale, paletteQuoteText, parsePaletteFeedKey } from './paletteQuotes'
+import { useStreamStatus } from './hooks/streamHub'
 import { quoteKey, useQuoteFeed, useQuoteSnap } from './hooks/quoteStore'
 import { engineCode, hasRealtime } from './pages/watch/liveModel'
 import { secAttr } from './ui/secNameModel'
@@ -37,11 +38,15 @@ const coinName = (symbol: string) => coinNames[symbol.replace(/(USDT|USDC|FDUSD|
 function PaletteQuoteCell({ kind, code }: { kind: string; code: string }) {
   const realtime = hasRealtime(kind, code)
   const snap = useQuoteSnap(realtime ? quoteKey(kind, engineCode(kind, code)) : null)
+  const stream = useStreamStatus()
   const text = realtime ? paletteQuoteText(kind, snap) : null
   if (!text || !snap) return null
-  const cls = text.dir === 'up' ? 'up' : text.dir === 'down' ? 'down' : 'text-[var(--ink-2)]'
-  return <span className="mono tabular-nums text-[var(--ink)]" data-live-price={snap.price} data-live-sec={`${kind}:${code}`}>
+  // 推流断开：价格变灰并写停在几点（跨包约定，paletteQuotes.paletteQuoteStale）
+  const stale = paletteQuoteStale(stream, snap)
+  const cls = stale ? '' : text.dir === 'up' ? 'up' : text.dir === 'down' ? 'down' : 'text-[var(--ink-2)]'
+  return <span className={`mono tabular-nums ${stale ? 'text-[var(--ink-3)]' : 'text-[var(--ink)]'}`} data-live-price={snap.price} data-live-sec={`${kind}:${code}`} data-stale={stale ? '' : undefined}>
     {text.price}{text.pct && <span className={`ml-1.5 ${cls}`}>{text.pct}</span>}
+    {stale && <span className="ml-1.5 font-sans text-[var(--warn)]">{stale}</span>}
   </span>
 }
 

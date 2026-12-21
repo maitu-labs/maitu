@@ -40,7 +40,10 @@ test('v7-W2：证券写“名称 代码”，除息日的 XD 前缀拆出来不�
   assert.equal(targetLabel({ code: '600519', name: '' }), '600519')
   assert.equal(targetLabel({ code: '000001', name: '*ST 某某' }), '*ST 某某 000001')
   const xd = { kind: 'stock', code: '600519', name: 'XD贵州茅台' }
-  assert.ok(actionEntries('', env(), xd, true).some((item) => item.title === '模拟下单：贵州茅台 600519'))
+  const xdOrder = actionEntries('', env(), xd, true).find((item) => item.title === '模拟下单：贵州茅台 600519')
+  assert.ok(xdOrder)
+  // 预填到快捷下单的名称也不带 XD
+  assert.equal(new URLSearchParams(xdOrder.effect.href.split('?')[1]).get('name'), '贵州茅台')
 })
 
 test('v7-W2：动作组有“模拟下单：贵州茅台 600519”，只打开持仓页并预填快捷下单，不在面板里下单', () => {

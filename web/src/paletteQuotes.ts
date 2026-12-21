@@ -4,6 +4,7 @@
 // 只给证券组里前 PALETTE_QUOTE_LIMIT 只 A 股股票、场内 ETF、指数订阅；美股、加密、场外基金本轮不带价。
 // 输入停 PALETTE_QUOTE_DELAY 毫秒再订阅，换词换订阅，面板关了（组件卸载）退订；取不到就不显示，不写“—”。
 import { engineCode, hasRealtime } from './pages/watch/liveModel.ts'
+import { bjClock } from './fmt.ts'
 
 export const PALETTE_QUOTE_LIMIT = 6
 export const PALETTE_QUOTE_DELAY = 300
@@ -28,6 +29,16 @@ export const paletteFeedKey = (items: readonly Sec[]) => items.map((it) => `${it
 /** 键 → 订阅项（paletteFeedKey 的逆）。 */
 export function parsePaletteFeedKey(key: string): Sec[] {
   return key ? key.split(',').map((part) => { const at = part.indexOf(':'); return { kind: part.slice(0, at), code: part.slice(at + 1) } }) : []
+}
+
+/**
+ * 跨包约定（v7，Fable 评审 W4 时定）：推流断开（重连中、离线）时实时价变灰，并写“推送中断，价格停在 时:分:秒”。
+ * 时间取快照的行情时间（“YYYY-MM-DD HH:MM:SS”里的时分秒），没有时用浏览器收到它的时间；推流正常或没有快照时返回空串。
+ */
+export function paletteQuoteStale(stream: string, snap: { time?: string; arrivedAt?: number } | null | undefined): string {
+  if (!snap || (stream !== 'reconnecting' && stream !== 'offline')) return ''
+  const at = /\d{2}:\d{2}:\d{2}/.exec(snap.time ?? '')?.[0] || (snap.arrivedAt ? bjClock(snap.arrivedAt) : '')
+  return at && at !== '—' ? `推送中断，价格停在 ${at}` : '推送中断'
 }
 
 /**
