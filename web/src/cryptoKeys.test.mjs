@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cryptoBottomTab, cryptoChartIntervals, cryptoHeadStamp, onDemandInterval, resonancePick } from './cryptoKeys.ts'
+import { cryptoChartIntervals, cryptoHeadStamp, onDemandInterval, resonancePick } from './cryptoKeys.ts'
 
 // 2026-12-21 09:27:13 北京 = 01:27:13 UTC
 const now = Date.UTC(2026, 11, 21, 1, 27, 13)
@@ -22,12 +22,7 @@ test('v7-W2：没有实时价时写最后一根 K 线的收盘时间，不超过
   assert.deepEqual(cryptoHeadStamp({ intervalMs: hour, now }), { text: '', title: '' })
 })
 
-test('v7-W2：下方面板页签——永续没开时只有归档状态（不放开启引导），开了按用户选的、默认合约指标', () => {
-  assert.equal(cryptoBottomTab(null, true), 'perp')
-  assert.equal(cryptoBottomTab('archive', true), 'archive')
-  assert.equal(cryptoBottomTab(null, false), 'archive')
-  assert.equal(cryptoBottomTab('perp', false), 'archive')
-})
+// v7-W2 的下方页签规则（永续没开时没有“合约指标”）v8-G2 起由 ui/bottomTabsModel.test.mjs 覆盖。
 
 test('v7-W2：工具条补上 4 小时，按周期从短到长排', () => {
   assert.deepEqual(cryptoChartIntervals(['1m', '5m', '15m', '1h', '1d']), ['1m', '5m', '15m', '1h', '4h', '1d'])

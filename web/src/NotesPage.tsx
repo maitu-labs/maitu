@@ -6,26 +6,42 @@ import { bjDateTime } from './fmt'
 import { useConfirm, useToast } from './ui/Feedback'
 import { EmptyState, ErrorState } from './ui/StateViews'
 import { PageHeader } from './ui/PageHeader'
-import { NOTE_TEMPLATE, targetCategory, targetLink, type NoteCategory } from './notesTargets'
+import { cryptoNoteHits, NOTE_TEMPLATE, targetCategory, targetLink, type NoteCategory } from './notesTargets'
+import { pairLabel } from './cryptoListModel'
 
 type Category = NoteCategory
 
 /**
  * v7-W3：笔记的绑定对象用证券搜索下拉选（和快捷下单同一个搜索接口），不再手敲 stock:600519。
  * 存进去的格式不变（stock: / fund: / ofund: 加代码；不绑定时是 general）。组合、预测市场、美股页写的笔记保留原绑定，只能解除。
+ * v8-G2：也能选到加密页配置的交易对（存成 crypto:BTCUSDT，不带交易所），排在证券后面；没开加密时下拉里没有。
  */
 function NoteTargetPicker({ target, onChange }: { target: string; onChange: (target: string) => void }) {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<SecurityHit[]>([])
   const [open, setOpen] = useState(false)
   const [names, setNames] = useState<Record<string, string>>({})
+  const [pairs, setPairs] = useState<string[] | null>(null) // v8-G2：加密交易对，第一次输入时取一次
+  const pairHits = pairs ? cryptoNoteHits(q, pairs) : []
+  const any = hits.length + pairHits.length > 0
   const listId = useId()
   useEffect(() => {
     const kw = q.trim()
     if (!kw) { setHits([]); setOpen(false); return }
-    const timer = setTimeout(() => api.searchSecurities(kw).then((r) => { setHits(r.items.slice(0, 8)); setOpen(true) }, () => {}), 220)
+    const timer = setTimeout(() => api.searchSecurities(kw).then((r) => { setHits(r.items.slice(0, 8)); setOpen(true) }, () => { setHits([]); setOpen(true) }), 220)
     return () => clearTimeout(timer)
   }, [q])
+  const wantPairs = pairs === null && q.trim() !== ''
+  useEffect(() => {
+    if (!wantPairs) return
+    let live = true
+    api.crypto().then((s) => { if (live) setPairs(s.configured ? s.symbols ?? [] : []) }, () => { if (live) setPairs([]) })
+    return () => { live = false }
+  }, [wantPairs])
+  const pickPair = (symbol: string) => {
+    onChange(`crypto:${symbol}`)
+    setQ(''); setHits([]); setOpen(false)
+  }
   const pick = (hit: SecurityHit) => {
     const next = `${hit.kind}:${hit.code}`
     setNames((all) => ({ ...all, [next]: hit.name }))
@@ -47,21 +63,26 @@ function NoteTargetPicker({ target, onChange }: { target: string; onChange: (tar
         <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-3)]" />
         <input
           className="h-8 w-44 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] pr-2 pl-8 text-xs text-[var(--ink)]"
-          placeholder={bound ? '换一只证券' : '绑定证券：代码 / 名称'}
-          aria-label="绑定证券" aria-expanded={open && hits.length > 0} aria-controls={listId} role="combobox"
+          placeholder={bound ? '换一只证券或交易对' : '绑定证券：代码 / 名称 / 交易对'}
+          aria-label="绑定证券" aria-expanded={open && any} aria-controls={listId} role="combobox"
           value={q}
-          onFocus={() => hits.length > 0 && setOpen(true)}
+          onFocus={() => any && setOpen(true)}
           onBlur={() => window.setTimeout(() => setOpen(false), 150)}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && hits[0]) { e.preventDefault(); pick(hits[0]) }
+            if (e.key === 'Enter' && hits[0]) { e.preventDefault(); pick(hits[0]) } else if (e.key === 'Enter' && pairHits[0]) { e.preventDefault(); pickPair(pairHits[0]) }
             if (e.key === 'Escape') setOpen(false)
           }}
         />
-        {open && hits.length > 0 && <ul id={listId} role="listbox" className="absolute top-full left-0 z-30 mt-1 max-h-64 w-64 list-none overflow-y-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-1.5 shadow-[var(--shadow-md)]">
+        {open && any && <ul id={listId} role="listbox" className="absolute top-full left-0 z-30 mt-1 max-h-64 w-64 list-none overflow-y-auto rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-1.5 shadow-[var(--shadow-md)]">
           {hits.map((h) => <li key={h.kind + h.code} role="option" aria-selected={false}>
             <button type="button" className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--ink)] hover:bg-[var(--panel-2)]" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)}>
               <SecName className="min-w-0" code={h.code} name={h.name} kind={h.kind} />
+            </button>
+          </li>)}
+          {pairHits.map((s) => <li key={`crypto:${s}`} role="option" aria-selected={false}>
+            <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--ink)] hover:bg-[var(--panel-2)]" onMouseDown={(e) => e.preventDefault()} onClick={() => pickPair(s)}>
+              <span className="mono">{pairLabel(s)}</span><span className="tag tag-muted">加密</span>
             </button>
           </li>)}
         </ul>}

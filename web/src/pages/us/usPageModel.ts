@@ -216,14 +216,7 @@ export function usReadbarCards(reading: ReadbarReading | null | undefined, digit
   return cards
 }
 
-// ---- 下方面板标签 ----
-
-export type USBottomTab = 'readbar' | 'notes'
-export const US_BOTTOM_TABS: { key: USBottomTab; label: string }[] = [
-  { key: 'readbar', label: 'K 线读盘' },
-  { key: 'notes', label: '笔记' },
-]
-export const parseUSBottomTab = (v: string | null | undefined): USBottomTab => (v === 'notes' ? 'notes' : 'readbar')
+// 下方面板标签：v8-G2 起在 ui/bottomTabsModel.ts（概况 / K 线读盘 / 笔记，与加密页同一套“退到第一个”的规则）。
 
 // ---- 推流主题 ----
 

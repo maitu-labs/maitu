@@ -846,10 +846,10 @@ export type MinuteResp = {
 
 /** 日 K 双击弹出的历史某一天分时（GET /api/securities/{kind}/{code}/minute-day、/api/crypto/minute-day）。 */
 export type MinuteDayResp = {
-  market: 'cn' | 'crypto'
+  market: 'cn' | 'crypto' | 'us'
   kind?: string
   code: string
-  /** YYYY-MM-DD：A 股为北京时间交易日，加密为 UTC 日期 */
+  /** YYYY-MM-DD：A 股为北京时间交易日，加密为 UTC 日期，美股为美东日期 */
   date: string
   available: boolean
   /** available 为 false 时的白话原因（停牌、非交易日、超出可回溯范围等） */
@@ -859,8 +859,17 @@ export type MinuteDayResp = {
   live?: boolean
   cached?: boolean
   source?: string
-  /** cn：A 股 240 个分钟槽；utc24：加密 UTC 日 1440 个分钟槽 */
-  session: 'cn' | 'utc24'
+  /** cn：A 股 240 个分钟槽；utc24：加密 UTC 日 1440 个分钟槽；us：美股常规时段（见 sessionOpen、slots、tzOffset） */
+  session: 'cn' | 'utc24' | 'us'
+  /** 美股：常规时段开盘时刻（Unix 秒）、分钟槽数（390，提前收盘日 210）、美东相对 UTC 的偏移（秒） */
+  sessionOpen?: number
+  slots?: number
+  tzOffset?: number
+  /** 美股：试了几台扩展行情主站（取到时即命中第几台）；retryable 为 true 时“没取到”可能是暂时的，卡片给“重试”。 */
+  attempts?: number
+  retryable?: boolean
+  /** 价格口径提示（美股这一天之后发生过拆股时） */
+  priceNote?: string
   preClose: number
   preCloseNote?: string
   open: number; high: number; low: number; close: number
@@ -1899,6 +1908,55 @@ export type USAlertWatchItem = {
   /** 上次在常规时段内收到报价的时刻（Unix 毫秒，不论能否评估）。 */
   lastAt?: number
   quote?: USQuote
+}
+
+// ---- v8-G2：美股估值快照、美股与加密“概况” ----
+
+/** GET /api/securities/us/{code}/valuation。available=false 时报价头整条不出现；缺的字段为 null。 */
+export interface USValuation {
+  code: string
+  available: boolean
+  /** 金额单位见 currency */
+  marketCap?: number | null
+  /** 市值币种（清单里这只证券的币种，us-market 都是 USD） */
+  currency?: string
+  /** 正数；亏损时为 null 且 loss=true */
+  peTtm?: number | null
+  loss?: boolean
+  pb?: number | null
+  /** 百分数（0.33 表示 0.33%），不再乘 100 */
+  dividendYieldPct?: number | null
+  /** 插件给的数据日期（美东） */
+  asOf?: string
+  source?: string
+  /** 宿主取数时间（Unix 毫秒） */
+  fetchedAt?: number
+  /** 插件这次取不到，返回的是上次取到的 */
+  stale?: boolean
+}
+
+/** GET …/overview：百分数与报价的 pct 同口径（3.2 表示 3.2%）；算不出的为 null。日期是交易所口径（美股美东、加密 UTC）。 */
+export interface MarketOverview {
+  bars: number
+  firstDate: string
+  asOf: string
+  last: number | null
+  chg5: number | null
+  chg20: number | null
+  chg60: number | null
+  yearFrom?: string
+  chg1y: number | null
+  high52: number | null
+  high52Date?: string
+  low52: number | null
+  low52Date?: string
+  rangePos: number | null
+  fromHigh: number | null
+  maxDrawdown: number | null
+  maxDrawdownFrom?: string
+  maxDrawdownTo?: string
+  note?: string
+  venue?: string
 }
 
 // v8-G3：美股财报日（GET /api/us/earnings/{code}，文案由服务端算，见 internal/web/us_earnings.go）。
