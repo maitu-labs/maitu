@@ -34,6 +34,7 @@ import {
 import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, priceDigits, splitPair, takeCryptoBackfill, undoFollow } from './cryptoListModel'
 import { isPageHash, pageHref } from './navigationModel'
 import { cryptoBottomTab, cryptoChartIntervals, cryptoHeadStamp, onDemandInterval } from './cryptoKeys'
+import { publishAIContext, technicalIndicatorTags } from './aiChat'
 import { stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from './ui/terminalKeys'
 import './crypto.css'
 
@@ -148,6 +149,16 @@ export default function Crypto() {
   const selectionRef = useRef({ venue: 'auto', market: 'spot' })
 
   const loadState = useCallback(() => api.crypto().then(setState, (e: Error) => setError(e.message)), [])
+
+  // v7（12-21 主人反馈）：告诉 AI 副驾当前交易对、实际取数的交易所、现货 / 永续、周期与图上开着的指标。
+  // 默认进页时地址里没有 symbol，以前副驾就不知道在看哪个币。交易所写实际来源（自动时按返回的 venue），价格由服务端查本地 K 线。
+  const aiVenue = meta?.venue === 'okx' || meta?.venue === 'binance' ? meta.venue : venue === 'okx' || venue === 'binance' ? venue : ''
+  const aiIndicators = technicalIndicatorTags(technical).join(',')
+  useEffect(() => {
+    if (!symbol) return
+    publishAIContext('crypto', { symbol, market, period: interval, ...(aiVenue ? { venue: aiVenue } : {}), ...(aiIndicators ? { indicators: aiIndicators.split(',') } : {}) })
+    return () => publishAIContext('crypto', null)
+  }, [symbol, market, interval, aiVenue, aiIndicators])
 
   // v7-W2（方案 D8）：[ ] 主图周期往短 / 往长切一档，和 A 股、美股一致；守卫见 ui/terminalKeys。
   const keyState = useRef({ interval, intervals: [] as string[] })

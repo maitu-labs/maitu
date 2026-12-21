@@ -123,7 +123,7 @@ func TestAIPageNamesCoverFrontendPages(t *testing.T) {
 		}
 	}
 	got := aiChatContext{Page: "crypto", Symbol: "BTCUSDT"}.sanitized().describe()
-	if !strings.Contains(got, "加密行情（含永续与资金费率）") || strings.Contains(got, "crypto") {
+	if !strings.Contains(got, "加密行情（含永续与资金费率）") || strings.Contains(got, "所在页面：crypto") {
 		t.Fatalf("加密页上下文应写可读页面名：%s", got)
 	}
 	if got := (aiChatContext{Page: "not-a-page"}).describe(); got != "" {
