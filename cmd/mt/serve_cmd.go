@@ -208,6 +208,8 @@ func cmdServe(args []string) error {
 	// -schedule=false（预览实例等）时不主动请求上游，只在看盘页打开某只美股时按需补它的日线（同一只 10 分钟最多一次）。
 	if *schedule {
 		a.runner.Go(usMarket.Run)
+		// v8-G3b：美股季度财务每周同步（自选个股，每分钟最多一只，避开美股常规时段，见 job/us_financials.go）
+		a.runner.Go(job.NewUSFinancials(a.store, usMarket).Run)
 	}
 	if *schedule {
 		a.runner.Go(names.Run) // 名称不足时立即拉取、每个交易日盘前刷新，并处理接口发来的补名请求

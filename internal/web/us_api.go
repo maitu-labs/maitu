@@ -461,6 +461,7 @@ func (s *Server) usWatchAdd(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.usFinancialsOnWatch(code) // v8-G3b：新加自选时补取一次季度财务（后台，见 us_research.go）
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "code": code})
 }
 
