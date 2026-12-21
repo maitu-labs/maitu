@@ -5,6 +5,8 @@
 // PageUp / PageDown 等同 ↑↓（按键与守卫复用 ui/terminalKeys）；超出推流名额的行写“不推送”，不显示停住的旧价。
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { quoteKey, quoteStore, useNow, useQuoteSnap } from '../../hooks/quoteStore'
+import { useStreamStatus } from '../../hooks/streamHub'
+import { stalledNote } from '../../alertTargetModel'
 import { fmtNumber } from '../../fmt'
 import { pageHref } from '../../navigationModel'
 import type { FundInfo, WatchedFund, WatchPreviewItem } from '../../api/types'
@@ -40,8 +42,18 @@ const LivePrice = memo(function LivePrice({ kind, code, fed }: { kind: string; c
   if (!fed) return <span className="wait" title={NOT_FED}>不推送</span>
   if (snap?.feed === 'suspect') return <span className="wait" title="各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示">报价待核</span>
   if (!snap || !(snap.price > 0)) return <span className="wait">取价中</span>
-  return <FlashCell value={snap.price}>{snap.price.toFixed(priceDigits(kind))}</FlashCell>
+  return <StreamPrice kind={kind} code={code} price={snap.price} time={snap.time} />
 })
+
+/** v7-W7：现价带 data-live-price（全站价格一致性检查）；推流中断时变灰，悬停写“推送中断，价格停在 hh:mm:ss”。 */
+function StreamPrice({ kind, code, price, time }: { kind: string; code: string; price: number; time: string }) {
+  const stalled = stalledNote(useStreamStatus(), time)
+  return (
+    <span data-live-price={price} data-live-sec={`${kind}:${code}`} data-live-stale={stalled ? '' : undefined} title={stalled || undefined} className={stalled ? 'text-[var(--ink-3)]' : undefined}>
+      <FlashCell value={price}>{price.toFixed(priceDigits(kind))}</FlashCell>
+    </span>
+  )
+}
 
 const LiveChange = memo(function LiveChange({ kind, code, fed }: { kind: string; code: string; fed: boolean }) {
   const snap = useQuoteSnap(hasRealtime(kind, code) && fed ? quoteKey(kind, engineCode(kind, code)) : null)
@@ -215,6 +227,12 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
     }
   })
   const byId = new Map(items.map((it) => [rowId(it), it]))
+  // v7-W7：推流中断时列表头写“推送中断，价格停在 hh:mm:ss”（取列表里最新的一笔行情时间），行内价格变灰。
+  const stream = useStreamStatus()
+  const lastTime = stream === 'reconnecting' || stream === 'offline'
+    ? items.reduce((t, it) => { const q = fed(it) && hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code)))?.time ?? '' : ''; return q > t ? q : t }, '')
+    : ''
+  const headNote = stalledNote(stream, lastTime) || feedNote
 
   const empty = (() => {
     const act = (label: string, href: string): StateAction => ({ label, href: hashHref(href) })
@@ -250,7 +268,7 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
           value: fq, onChange: setFq, placeholder: funds.infoCount > 0 ? '搜索场外基金代码或名称' : '输入 6 位基金代码回车添加', label: '搜索场外基金添加',
           onSubmit: (v) => { if (/^\d{6}$/.test(v.trim())) addFund(v.trim()) },
         } : undefined}
-        header={cat === 'fund' ? <FundTools funds={funds} query={fq} hits={hits} onAdd={addFund} /> : items.length > 1 || feedNote ? <ListHead sort={sort} onSort={setSort} note={feedNote} /> : undefined}
+        header={cat === 'fund' ? <FundTools funds={funds} query={fq} hits={hits} onAdd={addFund} /> : items.length > 1 || headNote ? <ListHead sort={sort} onSort={setSort} note={headNote} /> : undefined}
         footer={(cat === 'watch' || cat === 'hold') && items.length > 0 ? <SummaryRow group={group} onOpen={onOpen} /> : undefined}
         empty={empty}
       />

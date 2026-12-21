@@ -8,6 +8,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { quickQty, yuanText } from './watchModel'
 import { riskQty } from './planModel'
 import { useReadbar } from './RiskMapCard'
+import { costLine, positionCost } from './decisionModel'
 
 const ACCOUNT_KEY = 'mt-watch-sim-account'
 const FRACTIONS: [number, string][] = [[0.25, '1/4'], [0.5, '1/2'], [0.75, '3/4'], [1, '全部']]
@@ -50,9 +51,13 @@ function Usage({ label, used, cap, unit }: { label: string; used: number; cap: n
   )
 }
 
-export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
+export function QuickOrder({ sec, price, live = false, stalled = '', sim, anchorRef, open, onToggle }: {
   sec: { kind: string; code: string; name: string }
   price: number
+  /** price 是实时价（否则是最近收盘价）；带 data-live-price 供全站价格一致性检查。 */
+  live?: boolean
+  /** 推流中断时的说明（“推送中断，价格停在 10:41:07”），参考价变灰。 */
+  stalled?: string
   sim: ReturnType<typeof useSimAccount>
   anchorRef?: React.Ref<HTMLElement>
   /** 收起时只显示一行可用资金与持有数量，给逐笔留出高度。 */
@@ -90,6 +95,10 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
   const held = (view.state.positions ?? []).find((p) => p.code === sec.code)?.qty ?? 0
   const usage = view.riskUsage
   const posPct = usage?.positions.find((p) => p.code === sec.code)?.pct ?? 0
+  // v7-W7：有持仓时写“成本 93.38 · 浮盈 +0.5%”（成本取账户视图：成本合计 ÷ 数量，含买入费用）。
+  const pos = positionCost(view, sec.kind, sec.code)
+  const digits = sec.kind === 'fund' ? 3 : 2
+  const costText = pos ? costLine(pos.avg, price, digits) : ''
   const n = Math.max(0, Math.floor(Number(qty) || 0))
   const est = n * price
   if (!open) {
@@ -97,7 +106,7 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
       <section ref={anchorRef} className="panel" aria-label="快捷模拟下单" data-ux-block="quick-order">
         {head}
         <button type="button" className="qo qo-sum w-full text-left" onClick={onToggle}>
-          <span className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} 股{usage && usage.maxPositionPct > 0 ? ` · 单标的占比 ${posPct.toFixed(1)}% / 上限 ${usage.maxPositionPct}%` : ''} · 点开下单</span>
+          <span className="muted">可用 {yuanText(cash)} · 持有 {held.toLocaleString('zh-CN')} 股{costText ? ` · ${costText}` : ''}{usage && usage.maxPositionPct > 0 ? ` · 单标的占比 ${posPct.toFixed(1)}% / 上限 ${usage.maxPositionPct}%` : ''} · 点开下单</span>
         </button>
       </section>
     )
@@ -127,7 +136,9 @@ export function QuickOrder({ sec, price, sim, anchorRef, open, onToggle }: {
           <button type="button" className={side === 'buy' ? 'on up' : ''} aria-pressed={side === 'buy'} onClick={() => setSide('buy')}>买入</button>
           <button type="button" className={side === 'sell' ? 'on down' : ''} aria-pressed={side === 'sell'} onClick={() => setSide('sell')}>卖出</button>
         </div>
-        <div className="row"><span>参考价</span><span className="mono">{price > 0 ? price.toFixed(sec.kind === 'fund' ? 3 : 2) : '等待报价'}</span></div>
+        <div className="row"><span>参考价</span><span className={`mono ${stalled ? 'text-[var(--ink-3)]' : ''}`} title={stalled || (live ? '实时价' : '最近收盘价')}
+          {...(live && price > 0 ? { 'data-live-price': String(price), 'data-live-sec': `${sec.kind}:${sec.code}` } : {})} data-live-stale={stalled ? '' : undefined}>{price > 0 ? price.toFixed(digits) : '等待报价'}</span></div>
+        {costText && <div className="row" data-quick-order="cost"><span>持仓</span><span className={`mono ${price > 0 && pos ? (price > pos.avg ? 'up' : price < pos.avg ? 'down' : '') : ''}`} title="成本取模拟盘账户（成本合计 ÷ 持有数量，含买入费用）；浮盈浮亏按参考价">{costText}</span></div>}
         <label className="row"><span>数量</span><input inputMode="numeric" value={qty} placeholder={`股，整手 ${lot}`} aria-label="委托数量（股）" onChange={(e) => setQty(e.target.value.replace(/[^\d]/g, ''))} /></label>
         <div className="seg" aria-label="按比例填数量">
           {FRACTIONS.map(([f, label]) => (

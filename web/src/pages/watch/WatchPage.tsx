@@ -8,9 +8,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
-import type { StockSituations } from '../../api/types'
+import type { PriceAlert, StockSituations } from '../../api/types'
+import { PriceAlertDialog } from '../../PriceAlerts'
+import { stalledNote } from '../../alertTargetModel'
+import { positionCost } from './decisionModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type FeedItem } from '../../hooks/quoteStore'
-import { STREAM_PRIORITY, useStreamDropped } from '../../hooks/streamHub'
+import { STREAM_PRIORITY, useStreamDropped, useStreamStatus } from '../../hooks/streamHub'
 import { engineTopicKey } from '../../hooks/streamHubCore'
 import { stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from '../../ui/terminalKeys'
 import { useQuery } from '../../hooks/useQuery'
@@ -57,6 +60,7 @@ const CAT_KEY = 'mt-watch-cat' // v5：左栏分类（旧的 mt-watch-group 里�
 const BOTTOM_KEY = 'mt-watch-bottom' // v5：下方面板上次停留的标签（高度由 TerminalLayout 自己记）
 const MYDAY_KEY = 'watch:my-day'
 const MYDAY_POLL_MS = 120_000
+const ALERTS_KEY = 'watch:price-alerts' // v7-W7：K 线与分时上的告警线（启用中的价格告警）
 // 首次打开个股时宿主在后台补取近 30 天异动原因（约 10 段请求，T3 实测 7–20 秒）：还在补取就每 5 秒再取一次，最多 7 次（约 35 秒）。
 const SITUATIONS_RETRY_MS = 5000
 const SITUATIONS_RETRY_MAX = 7
@@ -328,7 +332,10 @@ function CNWatchPage() {
   const [hits, setHits] = useState<(SecurityHit | (Omit<SecurityHit, 'kind'> & { kind: 'us' }))[]>([])
   const [hitIdx, setHitIdx] = useState(0)
   const [hitPos, setHitPos] = useState<{ left: number; top: number } | null>(null)
+  // v7-W7（方案 5.3）：标签搜索只搜证券；搜完没有结果时下拉里给一行“在全站搜索 Ctrl+K”（策略、页面、资讯在 ⌘K 里）。
+  const [noHit, setNoHit] = useState('')
   useEffect(() => {
+    setNoHit('')
     if (!q.trim()) { setHits([]); return }
     const ctrl = new AbortController()
     const t = window.setTimeout(() => {
@@ -337,18 +344,28 @@ function CNWatchPage() {
       void Promise.all([cn, us]).then(([a, b]) => {
         if (ctrl.signal.aborted) return
         const usShown = b.slice(0, Math.max(4, 12 - a.length))
-        setHits([...a.slice(0, 12 - usShown.length), ...usShown])
+        const next = [...a.slice(0, 12 - usShown.length), ...usShown]
+        setHits(next)
         setHitIdx(0)
+        if (!next.length) setNoHit(q.trim())
       })
     }, 150)
     return () => { window.clearTimeout(t); ctrl.abort() }
   }, [q, usInstalled])
   useLayoutEffect(() => {
     const el = searchRef.current
-    if (!el || !hits.length) { setHitPos(null); return }
+    if (!el || (!hits.length && !noHit)) { setHitPos(null); return }
     const r = el.getBoundingClientRect()
     setHitPos({ left: Math.max(8, r.right - 280), top: r.bottom + 4 })
-  }, [hits])
+  }, [hits, noHit])
+  const openPalette = () => {
+    setQ('')
+    setHits([])
+    setNoHit('')
+    searchRef.current?.blur()
+    // 与外壳的 Ctrl+K 同一条路径（App.tsx 在 window 上监听），不另开入口。
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))
+  }
   const openHit = (h: { kind: string; code: string }) => {
     setQ('')
     setHits([])
@@ -492,6 +509,13 @@ function CNWatchPage() {
     }, (e: Error) => toast.error(e.message)).finally(() => setWatchBusy(false))
   }
 
+  // v7-W7（方案 5.2）：成本线取当前账户视图，告警线取启用中的价格告警；两分钟刷新一次，在本页设了告警后立即重取。
+  const alertsQ = useQuery<PriceAlert[]>(ALERTS_KEY, () => api.priceAlerts(), { staleMs: 60_000, intervalMs: 120_000 })
+  const cost = useMemo(() => (sec ? positionCost(sim.view, sec.kind, sec.code) : null), [sim.view, sec])
+  const [alertAt, setAlertAt] = useState<{ price: number; op: 'gte' | 'lte' } | null>(null)
+  useEffect(() => { setAlertAt(null) }, [sec?.kind, sec?.code])
+  const stream = useStreamStatus()
+
   const price = snap?.price ?? extra.lastClose?.close ?? 0
   const tradable = !!sec && (sec.kind === 'stock' || sec.kind === 'fund')
   const members = useIndexMembers(sec?.kind === 'index' ? sec.code : null)
@@ -514,7 +538,8 @@ function CNWatchPage() {
           <input ref={searchRef} value={q} placeholder={usInstalled ? '代码 / 名称 / 拼音，含美股' : '代码 / 名称 / 拼音'} aria-label="搜索并打开证券"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') { setQ(''); setHits([]); e.currentTarget.blur() }
+              if (e.key === 'Escape') { setQ(''); setHits([]); setNoHit(''); e.currentTarget.blur() }
+              else if (e.key === 'Enter' && !hits.length && noHit) { e.preventDefault(); openPalette() }
               else if (e.key === 'ArrowDown' && hits.length) { e.preventDefault(); setHitIdx((i) => (i + 1) % hits.length) }
               else if (e.key === 'ArrowUp' && hits.length) { e.preventDefault(); setHitIdx((i) => (i - 1 + hits.length) % hits.length) }
               else if (e.key === 'Enter' && hits[hitIdx]) { e.preventDefault(); openHit(hits[hitIdx]) }
@@ -522,6 +547,16 @@ function CNWatchPage() {
           <Plus className="ml-1 h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden />
         </div>
       </div>
+      {!hits.length && noHit && noHit === q.trim() && hitPos && (
+        <ul className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }} data-ux-block="watch-search-empty">
+          <li className="wtabs-nohit"><span className="muted">没有找到“{noHit}”的证券</span></li>
+          <li>
+            <a href="#" aria-selected onClick={(e) => { e.preventDefault(); openPalette() }} title="⌘K 能搜策略、页面、资讯和操作">
+              <span className="min-w-0 truncate">在全站搜索</span><kbd className="tag tag-muted">Ctrl+K</kbd>
+            </a>
+          </li>
+        </ul>
+      )}
       {hits.length > 0 && hitPos && (
         <ul className="wtabs-hits" role="listbox" aria-label="搜索结果" style={{ left: hitPos.left, top: hitPos.top }}>
           {hits.map((h, i) => (
@@ -538,11 +573,11 @@ function CNWatchPage() {
       {sec ? (
         <>
           <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} watched={isWatched}
-            onToggleWatch={toggleWatch} fills={fills.length} situations={situations}
+            onToggleWatch={toggleWatch} fills={fills.length} situations={situations} onAlertSaved={() => { void alertsQ.refetch() }}
             onQuickOrder={() => { toggleQuick(true); window.setTimeout(() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50) }} />
           <ChartPanel sec={sec} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}
             fills={fills} news={news} situations={situations} tradeFocus={target?.tradeFocus} onReachLeft={loadOlder} loadingMore={loadingMore}
-            onVisibleRange={valLink.onVisibleRange} onCrosshairDate={valLink.onCrosshairDate} dataError={dataError} />
+            onVisibleRange={valLink.onVisibleRange} onCrosshairDate={valLink.onCrosshairDate} dataError={dataError} cost={cost} alerts={alertsQ.data ?? null} />
         </>
       ) : (
         <div className="wchart"><div className="wchart-box"><div className="wchart-msg">
@@ -556,9 +591,15 @@ function CNWatchPage() {
   const right = !sec ? undefined
     : hasDepth(sec.kind) ? (
       <div className="wright">
-        <OrderBook kind={sec.kind} ecode={sec.ecode} ticks={ticks.ticks} />
+        <OrderBook kind={sec.kind} ecode={sec.ecode} ticks={ticks.ticks}
+          onPickPrice={tradable ? (p) => setAlertAt({ price: p, op: p >= (snap?.price || price) ? 'gte' : 'lte' }) : undefined} />
         <TickList kind={sec.kind} feed={ticks} preClose={snap?.preClose ?? 0} />
-        {tradable && <QuickOrder sec={{ kind: sec.kind, code: sec.code, name }} price={price} sim={sim} anchorRef={quickRef} open={quickOpen} onToggle={() => toggleQuick()} />}
+        {tradable && <QuickOrder sec={{ kind: sec.kind, code: sec.code, name }} price={price} live={!!snap?.price} stalled={snap?.price ? stalledNote(stream, snap.time) : ''}
+          sim={sim} anchorRef={quickRef} open={quickOpen} onToggle={() => toggleQuick()} />}
+        {tradable && alertAt && (
+          <PriceAlertDialog target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} threshold={alertAt.price} op={alertAt.op}
+            onClose={() => setAlertAt(null)} onSaved={() => { void alertsQ.refetch() }} />
+        )}
       </div>
     )
       : sec.kind === 'index' ? (members.data ? <div className="wright"><IndexMembersCard data={members.data} /></div> : undefined)

@@ -1,15 +1,16 @@
 // V10 右栏：五档盘口（常驻，带挂单量条、委比、委差、外盘内盘）与逐笔成交（自动滚动，主动买红、主动卖绿）。
+// v7-W7：五档价位可点——打开设告警并预填这个价（方案 D5，模拟盘没有限价单，不做点价下单）；外盘内盘用紧凑写法不折行。
 import { memo, useEffect, useRef } from 'react'
 import { quoteKey, useQuoteSnap } from '../../hooks/quoteStore'
 import { HelpTip } from '../../ui/HelpTip'
 import { Term } from '../../ui/Term'
 import { tickSideTotals, type Tick } from './liveModel'
 import type { TickFeed } from './feeds'
-import { bookStats, collapseAuctionTicks, priceDigits } from './watchModel'
+import { bookStats, collapseAuctionTicks, compactLots, priceDigits } from './watchModel'
 
-const lots = (n: number) => (n >= 1e4 ? `${(n / 1e4).toFixed(2)} 万手` : `${Math.round(n).toLocaleString('zh-CN')} 手`)
+const lots = compactLots
 
-export const OrderBook = memo(function OrderBook({ kind, ecode, ticks }: { kind: string; ecode: string; ticks: Tick[] }) {
+export const OrderBook = memo(function OrderBook({ kind, ecode, ticks, onPickPrice }: { kind: string; ecode: string; ticks: Tick[]; onPickPrice?: (price: number) => void }) {
   const snap = useQuoteSnap(quoteKey(kind, ecode))
   const d = priceDigits(kind)
   const asks = (snap?.asks ?? []).slice(0, 5)
@@ -23,7 +24,11 @@ export const OrderBook = memo(function OrderBook({ kind, ecode, ticks }: { kind:
   const row = (label: string, level: { price: number; vol: number } | undefined, cls: string) => (
     <tr key={label} className={cls}>
       <td className="l">{label}</td>
-      <td className={tone(level?.price ?? 0)}>{level && level.price > 0 ? level.price.toFixed(d) : ''}</td>
+      <td className={tone(level?.price ?? 0)}>{level && level.price > 0
+        ? (onPickPrice
+          ? <button type="button" className="ob-pick" title={`以 ${level.price.toFixed(d)} 设告警`} aria-label={`${label} ${level.price.toFixed(d)}，以这个价设告警`} onClick={() => onPickPrice(level.price)}>{level.price.toFixed(d)}</button>
+          : level.price.toFixed(d))
+        : ''}</td>
       <td className="v">{level && level.vol > 0 && <s style={{ width: `${(level.vol / max) * 60}%` }} />}<em>{level && level.vol > 0 ? level.vol.toLocaleString('zh-CN') : ''}</em></td>
     </tr>
   )
@@ -52,7 +57,7 @@ export const OrderBook = memo(function OrderBook({ kind, ecode, ticks }: { kind:
       {side.n > 0 && (side.buy > 0 || side.sell > 0) && (
         <div className="ob-foot" title={`按已载入的最近 ${side.n} 笔逐笔成交统计（主动买为外盘、主动卖为内盘）`}>
           <div className="ob-bar" aria-hidden><span style={{ width: `${(side.buy / (side.buy + side.sell)) * 100}%`, background: 'var(--cn-up)' }} /><span style={{ flex: 1, background: 'var(--cn-down)' }} /></div>
-          <div className="flex justify-between mono"><span className="up"><Term k="outerInner">外盘</Term> {lots(side.buy)}</span><span className="muted">近 {side.n} 笔</span><span className="down"><Term k="outerInner">内盘</Term> {lots(side.sell)}</span></div>
+          <div className="ob-sides mono"><span className="up"><Term k="outerInner">外盘</Term> {lots(side.buy)}</span><span className="muted">近 {side.n} 笔</span><span className="down"><Term k="outerInner">内盘</Term> {lots(side.sell)}</span></div>
         </div>
       )}
     </section>

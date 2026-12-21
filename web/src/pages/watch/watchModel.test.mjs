@@ -215,3 +215,12 @@ test('v7-W7 watch list sort is stable and puts unquoted rows last', async () => 
   assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 3 }), '推送名额已满，另有 3 只没有实时价')
   assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 0 }), '')
 })
+
+test('v7-W7 outer/inner volume uses a compact form that does not wrap', async () => {
+  const { compactLots } = await import('./watchModel.ts')
+  assert.equal(compactLots(8520), '8,520手')
+  assert.equal(compactLots(12345), '1.23万手')
+  assert.equal(compactLots(356000), '35.6万手')
+  assert.equal(compactLots(3560000), '356万手')
+  assert.ok(!/\s/.test(compactLots(3560000)))
+})

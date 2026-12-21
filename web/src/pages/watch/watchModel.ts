@@ -368,3 +368,9 @@ export function feedNote(o: { realtime: number; subscribed: number; dropped: num
   if (o.realtime > o.subscribed) return `共 ${o.realtime} 只，前 ${o.subscribed} 只推送实时价`
   return ''
 }
+
+/** 外盘内盘的手数（v7-W7 紧凑写法，右栏窄时不折行）：8,520手、1.23万手、35.6万手、356万手。 */
+export function compactLots(n: number): string {
+  if (n >= 1e4) return `${(n / 1e4).toFixed(n >= 1e6 ? 0 : n >= 1e5 ? 1 : 2)}万手`
+  return `${Math.round(n).toLocaleString('zh-CN')}手`
+}

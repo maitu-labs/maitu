@@ -16,7 +16,8 @@
   .wright > .panel + .panel { border-top: 1px solid var(--line); }
   /* 逐笔至少留 120px（约 5 行）：矮屏（1280×800）展开快捷下单时不再被压成 0 高、两个标题叠在一起，
      放不下时整个右栏滚动（.term-right 是滚动容器）。不能给这一节加 Tailwind 的 min-h-0，否则会盖掉这里的最小高度。 */
-  .wright > [data-ux-block="ticks"] { flex: 1 1 auto; min-height: 120px; overflow: hidden; }
+  /* v7-W7：1280 宽展开快捷下单时逐笔至少留 160px（v5 P2-1：曾被压没）。 */
+  .wright > [data-ux-block="ticks"] { flex: 1 1 auto; min-height: 160px; overflow: hidden; }
   .watch-meta { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
 
   /* 价格闪烁（600ms）；尊重减少动态效果 */
@@ -55,6 +56,7 @@
   .wtabs-hits { position: fixed; z-index: 40; width: 280px; max-height: 320px; margin: 0; padding: 4px; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow-md); list-style: none; }
   .wtabs-hits a { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--ink); font-size: 12px; text-decoration: none; }
   .wtabs-hits a:hover, .wtabs-hits a[aria-selected="true"] { background: var(--panel-2); }
+  .wtabs-nohit { padding: 6px 8px 2px; font-size: 12px; }
 
   /* 中：报价头 */
   .qhead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 20px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
@@ -273,4 +275,11 @@
   .wl-head .seg { padding: 2px; }
   .wl-head .seg button { height: 20px; padding: 0 7px; font-size: 11px; }
   .wl-feed-note { min-width: 0; color: var(--ink-3); font-size: 11px; line-height: 1.4; }
+
+  /* v7-W7：五档价位可点（打开设告警并预填这个价）；外盘内盘一行不折 */
+  .ob .ob-pick { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  .ob .ob-pick:hover, .ob .ob-pick:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+  .ob-sides { display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
+  .ob-sides > span { min-width: 0; }
+  .ob-sides > .muted { overflow: hidden; text-overflow: ellipsis; }
 }

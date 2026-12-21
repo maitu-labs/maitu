@@ -53,7 +53,7 @@ const QuoteStatus = memo(function QuoteStatus({ snap, realtime }: { snap: QuoteS
   )
 })
 
-export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch, onQuickOrder, fills, situations }: {
+export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch, onQuickOrder, fills, situations, onAlertSaved }: {
   sec: { kind: string; code: string; name: string }
   snap: QuoteSnap | undefined
   realtime: boolean
@@ -64,6 +64,8 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
   fills: number
   /** T2：近 30 天的涨跌停与异动原因（专题数据插件）；不可用时不显示。 */
   situations?: StockSituations | null
+  /** v7-W7：在这里设了告警后回调（K 线上的告警线立即重画）。 */
+  onAlertSaved?: () => void
 }) {
   const d = priceDigits(sec.kind)
   const name = cleanSecName(sec.code, snap?.name || sec.name)
@@ -117,7 +119,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
               <Star className={`h-3.5 w-3.5 text-[var(--warn)] ${watched ? 'fill-[var(--warn)]' : ''}`} aria-hidden />{watched ? '已自选' : '加自选'}
             </button>
           )}
-          {tradable && <span className="inline-flex" data-ux-block="price-alert"><SetAlertButton target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} className="btn btn-ghost" /></span>}
+          {tradable && <span className="inline-flex" data-ux-block="price-alert"><SetAlertButton target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} className="btn btn-ghost" onSaved={onAlertSaved} /></span>}
           {tradable && onQuickOrder && <button type="button" className="btn btn-ghost" onClick={onQuickOrder} title="右侧快捷下单（只下模拟单，经核心风控校验）">模拟下单</button>}
           {tradable && <StockDiagnosisButton code={sec.code} name={name} kind={sec.kind} className="btn btn-ghost" />}
         </div>
