@@ -773,3 +773,8 @@ export const strategyStatApi = {
   computeNow: (key: string) =>
     request<{ key: string; strategy?: import('./types').StrategyItem; running?: boolean }>('POST', `${strategyPath(key)}/stat`),
 }
+
+// v7-W6：持仓页盘中估值、可卖数量与下一个成交日（只读，见 internal/web/holdings_live.go）。
+export const simLiveApi = {
+  get: (id: number, signal?: AbortSignal) => request<import('./types').SimLive>('GET', `/api/sim/accounts/${id}/live`, undefined, signal),
+}

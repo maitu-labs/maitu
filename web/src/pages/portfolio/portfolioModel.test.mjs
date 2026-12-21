@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, newsMentionsFund, holdingSources, orderSourceLabel, parsePortfolioTab,
-  planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, outsideSellCodes, rebalanceRequest, unconfirmedOutsideSells } from './portfolioModel.ts'
+  planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, outsideSellCodes, rebalanceRequest, unconfirmedOutsideSells,
+  ESTIMATED_PHASES, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, sellFraction, shownPrice, atCloseNote, atCloseTip, atCloseWhy } from './portfolioModel.ts'
 import { holdingRows } from '../../simHoldings.ts'
 
 const positions = [
@@ -197,4 +198,62 @@ test('v6-W7（W5b 评审）：确认按钮按实际的目标之外卖单数；�
   assert.deepEqual(unconfirmedOutsideSells(orders, outside, true), [], '勾选了：放行')
   assert.deepEqual(unconfirmedOutsideSells(orders, outside, false), ['000333', '600519'], '没勾选却有：拦下')
   assert.deepEqual(unconfirmedOutsideSells([{ code: '510300', side: 'buy' }], outside, false), [])
+})
+
+// ---------- v7 W6：持仓页盘中 ----------
+
+test('match date reads as month-day with the weekday, in Beijing calendar terms', () => {
+  assert.equal(matchDateText('2026-12-22'), '12-22（周二）')
+  assert.equal(matchDateText('2026-12-21'), '12-21（周一）')
+  assert.equal(matchDateText('2026-10-08'), '10-08（周四）')
+  assert.equal(matchDateText(''), '')
+  assert.equal(matchDateText('12-22'), '')
+  assert.equal(matchSentence('2026-12-22'), '12-22（周二）收盘价成交')
+  assert.equal(matchSentence(undefined), '下一交易日收盘成交', 'same meaning while the date is loading')
+})
+
+test('sell fractions round down to whole lots, “全部” keeps odd lots', () => {
+  assert.equal(sellFraction(1500, 0.5), 700)
+  assert.equal(sellFraction(1500, 0.25), 300)
+  assert.equal(sellFraction(1550, 1), 1550, 'all = every sellable share, odd lot included')
+  assert.equal(sellFraction(30000, 0.5), 15000)
+  assert.equal(sellFraction(150, 0.5), 0, 'half of 150 is under one lot')
+  assert.equal(sellFraction(0, 0.5), 0)
+  assert.equal(sellFraction(1000, 0.5, 200), 400)
+})
+
+test('estimated badge, price header and the unpriced note', () => {
+  assert.equal(estimatedBadge('2026-12-21T09:31:05+08:00'), '盘中估算 09:31')
+  assert.equal(estimatedBadge(''), '盘中估算')
+  assert.equal(priceHeader(true, '2026-12-18'), '成本 / 现价')
+  assert.equal(priceHeader(false, '2026-12-18'), '成本 / 收盘价（12-18）')
+  assert.equal(priceHeader(false, ''), '成本 / 收盘价')
+  assert.equal(atCloseNote(0), '')
+  assert.equal(atCloseNote(2), '2 只按收盘价计')
+  assert.equal(atCloseTip([{ code: '510300', name: '沪深300ETF', reason: 'suspect' }, { code: '000651', name: '格力电器', reason: 'halted' }, { code: '000333', name: '美的集团' }], '2026-12-18'),
+    '沪深300ETF 报价待核、格力电器 停牌：按上一个收盘价（12-18）计入市值和总资产，今日盈亏不计')
+  assert.equal(atCloseTip([{ code: '000333', name: '美的集团' }], '2026-12-18'), '')
+  assert.match(atCloseWhy('exrights'), /除权/)
+  assert.equal(atCloseWhy(undefined), '')
+  assert.ok(ESTIMATED_PHASES.has('open') && ESTIMATED_PHASES.has('lunch') && !ESTIMATED_PHASES.has('auction') && !ESTIMATED_PHASES.has('closed'))
+})
+
+test('shown price: push first, the 5-second poll when the stream is down, nothing when suspect', () => {
+  const push = { price: 93.88, preClose: 93.3, time: '2026-12-21 10:00:03' }
+  const row = { price: 93.86, preClose: 93.3, quoted: true, quoteTime: '2026-12-21 10:00:00' }
+  assert.deepEqual(shownPrice(push, false, row), { price: 93.88, preClose: 93.3, time: '2026-12-21 10:00:03', from: 'push', suspect: false })
+  assert.equal(shownPrice(push, true, row).from, 'poll', 'stream down → server price, which keeps updating')
+  assert.equal(shownPrice(null, false, row).price, 93.86, 'not subscribed (over the cap) → server price')
+  assert.equal(shownPrice(push, false, { ...row, quoted: false, suspect: true }).suspect, true)
+  assert.equal(shownPrice({ ...push, suspect: true, price: 0 }, false, row).price, null)
+  assert.equal(shownPrice(null, false, { price: null, preClose: null, quoted: false }).from, 'none')
+  assert.equal(shownPrice(push, false, { price: null, preClose: null, quoted: false, reason: 'halted' }).price, null, 'valued at close → no live price next to a close-based value')
+})
+
+test('feed note says the push is down and whether prices still move', () => {
+  assert.equal(feedNote(false, false, ['2026-12-21 10:00:00']), '')
+  assert.equal(feedNote(true, false, ['2026-12-21 10:00:00']), '推送中断，改为每 5 秒刷新')
+  assert.equal(feedNote(true, true, ['2026-12-21 10:41:07', '2026-12-21 10:40:59', undefined]), '推送中断，价格停在 10:41:07')
+  assert.equal(feedNote(true, true, []), '推送中断，正在重连')
+  assert.equal(feedNote(false, true, ['2026-12-21 10:41:07']), '刷新失败，价格停在 10:41:07')
 })

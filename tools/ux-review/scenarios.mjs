@@ -2672,3 +2672,153 @@ function n2Extend(id, extra, { title, pass, dims }) {
 }
 n2Extend('X12', n2AlertTrigger, { title: '告警触发可点进看盘（X12 的触发部分）', dims: ['A', 'D', 'G'], pass: '触发部分（N2）：触发提示带“去看盘”，点了进看盘页；系统通知开着、页面在后台时弹“告警 ·”系统通知，点了进看盘页' })
 n2Extend('X16', n2AISettingsJump, { title: '抽查断头路（N2 的第 7 处）', dims: ['A', 'D'], pass: '第 7 处（N2）：资讯详情“AI 摘要未开”→ 设置里那一项' })
+
+// v7-W6：X9 盘中打开持仓页看自己赚了还是亏了、X10 盘中把一只持仓卖掉一半（方案 5.1、7.1、7.2 第 1、2 项）。UX_SCENARIOS=X9,X10。
+// X9 只读（主实例可跑）；X10 默认只预填、不提交，UX_ALLOW_WRITE=1（临时评审容器）才点“模拟卖出”。
+const W6_HOLD = '[data-ux-block="holdings"]'
+const W6_QUICK = '[data-ux-block="quick-order"]'
+const W6_LIVE_PHASES = ['preopen', 'open', 'lunch', 'closing']
+
+/** 持仓页当前选中的模拟账户（页面默认选第一个）与它的盘中估值；没有账户时返回 null。 */
+async function w6Account(h) {
+  const list = await h.apiJSON('/api/sim/accounts')
+  const id = list?.accounts?.[0]?.id
+  if (!id) return null
+  return { id, accounts: list.accounts.length, live: await h.apiJSON(`/api/sim/accounts/${id}/live`) }
+}
+
+/** 持仓表在当前宽度是否横滚，与表头文字。 */
+const w6Layout = (h) => h.page.evaluate((sel) => {
+  const root = document.querySelector(sel)
+  const scroll = root?.querySelector('.table-scroll')
+  return {
+    sw: scroll?.scrollWidth ?? 0, cw: scroll?.clientWidth ?? 0, vw: innerWidth,
+    heads: [...(root?.querySelectorAll('thead th') ?? [])].map((th) => th.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean),
+    prices: [...(root?.querySelectorAll('[data-live-price]') ?? [])].map((el) => ({ sec: el.getAttribute('data-live-sec'), price: Number(el.getAttribute('data-live-price')), from: el.getAttribute('data-live-from') })),
+  }
+}, W6_HOLD)
+
+SCENARIOS.push({
+  id: 'X9', suite: 'v7',
+  dims: ['A', 'B', 'G'],
+  title: '盘中打开持仓页看自己赚了还是亏了',
+  phase: 'any',
+  pass: '交易时段：现价与今日页同一时刻的价一致（差一个刷新周期以内）；资产条“今日”与今日页“持仓今日盈亏”相差不超过一个刷新周期的波动；总资产角标“盘中估算 hh:mm”；价格 10 秒内至少更新一次。收盘后：列头写“收盘价（日期）”、没有“盘中估算”，数字与收盘口径一致。1440、1280 宽持仓表不横滚',
+  async run(h) {
+    await h.goto('#/portfolio')
+    const table = await h.find([`${W6_HOLD} table`], { timeout: 15000 })
+    const acc = await w6Account(h)
+    if (!acc || !table) { h.record('info', '持仓表', acc ? '账户空仓' : '没有模拟账户'); await h.shot('x9-empty'); return }
+    const status = await h.apiJSON('/api/market/status')
+    const live = !!status?.tradingDay && W6_LIVE_PHASES.includes(status?.phase)
+    await h.page.waitForTimeout(3000)
+    const a = await w6Layout(h)
+    const strip = await h.blockText('asset-bar') ?? ''
+    const holdText = await h.blockText('holdings') ?? ''
+    if (live && acc.live?.estimated) {
+      h.record(a.heads.includes('成本 / 现价') && a.heads.includes('今日涨跌') && a.heads.includes('今日盈亏') ? 'pass' : 'fail', '交易时段列头“成本 / 现价”与“今日涨跌、今日盈亏”', a.heads.join(' | '))
+      h.record(/盘中估算 \d{2}:\d{2}/.test(strip) ? 'pass' : 'fail', '总资产角标“盘中估算 hh:mm”', strip.slice(0, 80))
+      await h.page.waitForTimeout(10_000)
+      const b = await w6Layout(h)
+      const moved = b.prices.filter((x) => a.prices.find((y) => y.sec === x.sec && y.price !== x.price)).length
+      h.record(b.prices.length ? (moved > 0 ? 'pass' : 'info') : 'fail', '价格 10 秒内更新', `现价 ${b.prices.length} 只（推送 ${b.prices.filter((x) => x.from === 'push').length}、轮询 ${b.prices.filter((x) => x.from === 'poll').length}）；10 秒内变动 ${moved} 只${status?.phase === 'lunch' ? '（午间休市，价格不动属正常）' : ''}`)
+      // 和今日页同一时刻比：今日页“我的今天”的行价与持仓合计（今日页是全部账户加总，只有一个账户时才可比）
+      const myday = await h.apiJSON('/api/home/my-day')
+      const dayRows = new Map((myday?.rows ?? []).filter((r) => r.price != null).map((r) => [`${r.kind}:${r.code}`, r.price]))
+      const diffs = b.prices.filter((x) => dayRows.has(x.sec)).map((x) => ({ sec: x.sec, spread: Math.abs(x.price / dayRows.get(x.sec) - 1) }))
+      const worst = diffs.reduce((m, d) => Math.max(m, d.spread), 0)
+      h.record(diffs.length ? (worst <= 0.005 ? 'pass' : 'fail') : 'info', '现价与今日页一致（≤0.5%）', diffs.length ? `${diffs.length} 只，最大差 ${(worst * 100).toFixed(2)}%` : '今日页没有可比的行')
+      const liveNow = await h.apiJSON(`/api/sim/accounts/${acc.id}/live`)
+      if (acc.accounts === 1 && myday?.holdings?.available && liveNow?.dayPnL != null) {
+        const gap = Math.abs(liveNow.dayPnL - myday.holdings.dayPnL)
+        const tol = Math.max(50, Math.abs(liveNow.value ?? 0) * 0.002)
+        h.record(gap <= tol ? 'pass' : 'fail', '“今日”与今日页持仓今日盈亏一致', `持仓页 ${liveNow.dayPnL.toFixed(2)}，今日页 ${myday.holdings.dayPnL.toFixed(2)}，差 ${gap.toFixed(2)}（容差 ${tol.toFixed(0)}）`)
+      } else {
+        h.record('info', '“今日”与今日页持仓今日盈亏一致', acc.accounts > 1 ? `有 ${acc.accounts} 个账户，今日页是加总，不可比` : '今日页持仓合计暂不可用')
+      }
+      const { evaluateLivePrices, extractLivePrices, evaluateEstimated, extractEstimated } = await import('./checks.mjs')
+      const lp = evaluateLivePrices(await h.page.evaluate(extractLivePrices))
+      h.record(lp.mismatches.length || lp.unlabeled ? 'fail' : 'pass', '价格一致（7.2 第 1 项）', `${lp.checked} 个现价元素、${lp.groups} 只证券；不一致 ${lp.mismatches.map((m) => `${m.sec} ${m.min}–${m.max}`).join('、') || '0'}`)
+      const est = evaluateEstimated(await h.page.evaluate(extractEstimated))
+      h.record(est.checked && !est.missing.length ? 'pass' : 'fail', '盘中标注（7.2 第 2 项）', `${est.checked} 个盘中金额；没标注的 ${est.missing.map((m) => `${m.where}:${m.text}`).join('、') || '0'}`)
+    } else {
+      const head = a.heads.find((t) => /^成本 \/ 收盘价（\d{2}-\d{2}）$/.test(t))
+      h.record(head && !a.heads.includes('今日盈亏') ? 'pass' : 'fail', '非交易时段列头“收盘价（日期）”', a.heads.join(' | '))
+      h.record(!/盘中估算/.test(strip + holdText) ? 'pass' : 'fail', '非交易时段没有“盘中估算”', /收盘 \d{2}-\d{2}/.test(strip) ? '总资产写“收盘 mm-dd”' : strip.slice(0, 60))
+      const view = await h.apiJSON(`/api/sim/accounts/${acc.id}`)
+      const equity = view?.state?.equity
+      const shown = equity != null ? equity.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''
+      h.record(shown && strip.includes(shown) ? 'pass' : 'fail', '总资产与收盘口径一致', `接口 ${shown}，资产条「${strip.slice(0, 60)}」`)
+      h.record('not-observed', '交易时段的现价、今日盈亏与“盘中估算”', `${status?.label ?? '市场状态未知'}，换交易时段再跑（Go 测试注入时钟覆盖）`)
+    }
+    h.record(a.sw <= a.cw + 1 ? 'pass' : 'fail', `持仓表 ${a.vw} 宽不横滚`, `内容宽 ${a.sw}px / 可见 ${a.cw}px`)
+    await h.shot('x9')
+    await h.page.setViewportSize({ width: 1280, height: 800 })
+    await h.page.waitForTimeout(800)
+    const narrow = await w6Layout(h)
+    h.record(narrow.sw <= narrow.cw + 1 ? 'pass' : 'fail', '持仓表 1280 宽不横滚', `内容宽 ${narrow.sw}px / 可见 ${narrow.cw}px；列 ${narrow.heads.join(' | ')}`)
+    await h.shot('x9-1280')
+    await h.page.setViewportSize(h.viewport)
+    await h.page.waitForTimeout(500)
+    await h.check('持仓页')
+  },
+})
+
+SCENARIOS.push({
+  id: 'X10', suite: 'v7',
+  dims: ['A', 'B', 'D'],
+  title: '盘中想把一只持仓卖掉一半',
+  phase: 'any',
+  pass: '点那一行的“卖”：快捷下单里代码、名称已填，数量是可卖数量；点 1/2 数量变成一半并按 100 取整；右上角写具体成交日（下一个交易日的日期和星期）；点“模拟卖出”后委托进入待成交、经过风控。从点“卖”到提交不超过 3 次点击，没有跳过预览或风控的入口',
+  async run(h) {
+    await h.goto('#/portfolio')
+    await h.find([`${W6_HOLD} table`], { timeout: 15000 })
+    const acc = await w6Account(h)
+    const rows = acc?.live?.rows ?? []
+    const want = process.env.UX_X10_CODE || '000651'
+    const target = rows.find((r) => r.code === want && r.sellable >= 200) ?? rows.find((r) => r.sellable >= 200)
+    if (!target) { h.record('info', '可卖的持仓', rows.length ? '没有可卖数量 ≥200 的持仓' : '没有模拟盘持仓'); return }
+    const label = `${target.name || target.code} ${target.code}`
+    const sell = h.page.locator(`${W6_HOLD} button[aria-label^="模拟卖出 ${label}"]`).first()
+    if (!(await sell.count())) { h.record('fail', '行尾“卖”', `没有找到 ${label} 的“卖”按钮`); return }
+    const startClicks = h.clicks
+    await h.click(sell, `点 ${label} 的“卖”`)
+    const quick = h.page.locator(W6_QUICK).first()
+    const form = await quick.evaluate((root) => ({
+      tag: root.querySelector('.panel-head .tag')?.textContent?.trim() ?? '',
+      qty: Number(root.querySelector('input[aria-label="委托股数"]')?.value ?? 0),
+      focused: document.activeElement?.getAttribute('aria-label') ?? '',
+      match: root.querySelector('[data-match-date]')?.textContent?.trim() ?? '',
+      matchDate: root.querySelector('[data-match-date]')?.getAttribute('data-match-date') ?? '',
+      primary: root.querySelector('.ph-quick-row .btn-primary')?.textContent?.trim() ?? '',
+      fracs: [...root.querySelectorAll('[data-sell-fractions] button')].map((b) => b.textContent.trim()),
+    }))
+    h.record(form.tag.includes(target.code) && form.qty === target.sellable ? 'pass' : 'fail', '代码、名称已填，数量是可卖数量', `「${form.tag}」数量 ${form.qty}，可卖 ${target.sellable}；焦点在「${form.focused}」；主按钮「${form.primary}」`)
+    const nextDate = acc.live?.nextMatchDate ?? ''
+    h.record(/^\d{2}-\d{2}（周.）收盘价成交$/.test(form.match) && nextDate && form.matchDate === nextDate ? 'pass' : 'fail', '右上角写具体成交日', `「${form.match}」，接口 nextMatchDate=${nextDate}`)
+    h.record(form.fracs.join(' ') === '1/4 1/2 全部' ? 'pass' : 'fail', '1/4、1/2、全部', form.fracs.join(' '))
+    await h.click(quick.locator('[data-sell-fractions] button', { hasText: '1/2' }).first(), '点 1/2')
+    const half = Number(await quick.locator('input[aria-label="委托股数"]').inputValue())
+    const expect = Math.floor(target.sellable / 2 / 100) * 100
+    h.record(half === expect ? 'pass' : 'fail', '1/2 按 100 股取整', `可卖 ${target.sellable} → ${half}（应为 ${expect}）`)
+    await h.shot('x10-prefilled', { locator: quick })
+    if (!h.allowWrite) {
+      h.record('not-observed', '点“模拟卖出”后进入待成交并经过风控', '只读模式不提交（UX_ALLOW_WRITE=1 时在临时容器里提交）')
+      h.record(h.clicks - startClicks + 1 <= 3 ? 'pass' : 'fail', '从点“卖”到提交不超过 3 次点击', `卖 → 1/2 → 模拟卖出 = ${h.clicks - startClicks + 1} 次`)
+      return
+    }
+    const before = (await h.apiJSON(`/api/sim/accounts/${acc.id}`))?.orders?.length ?? 0
+    await h.click(quick.locator('button', { hasText: '模拟卖出' }).first(), '点“模拟卖出”')
+    h.record(h.clicks - startClicks <= 3 ? 'pass' : 'fail', '从点“卖”到提交不超过 3 次点击', `${h.clicks - startClicks} 次`)
+    await h.page.waitForTimeout(1500)
+    const fb = (await quick.locator('[data-ux-block="order-feedback"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
+    const view = await h.apiJSON(`/api/sim/accounts/${acc.id}`)
+    const placed = (view?.orders ?? []).slice(before).find((o) => o.code === target.code && o.side === 'sell')
+    if (placed) h.record(placed.status === 'pending' && placed.qty === half ? 'pass' : 'fail', '委托进入待成交（经核心风控）', `#${placed.id} ${placed.side} ${placed.qty} ${placed.status}；面板「${fb.slice(0, 80)}」`)
+    else h.record(/风控/.test(fb) ? 'pass' : 'fail', '提交经过风控', `没有新委托；面板「${fb.slice(0, 120)}」`)
+    const after = await h.apiJSON(`/api/sim/accounts/${acc.id}/live`)
+    const row = (after?.rows ?? []).find((r) => r.code === target.code)
+    if (placed && row) h.record(row.sellable === target.sellable - half ? 'pass' : 'fail', '可卖数量扣掉待成交卖单', `${target.sellable} → ${row.sellable}`)
+    await h.shot('x10-placed', { locator: quick })
+  },
+})

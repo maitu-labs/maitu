@@ -77,7 +77,8 @@ test('rebalanceProblem turns server reasons into what happened and what to do', 
 })
 
 test('rebalancePlacedMessage confirms ids, risk pass and when it fills', () => {
-  assert.equal(rebalancePlacedMessage([7, 8], 2), '已提交 2 笔调仓委托（#7、#8），全部通过核心风控 · 状态：待撮合（下一交易日按收盘价成交）')
+  assert.equal(rebalancePlacedMessage([7, 8], 2), '已提交 2 笔调仓委托（#7、#8），全部通过核心风控 · 状态：待撮合，下一交易日收盘成交')
+  assert.equal(rebalancePlacedMessage([9], 1, '2026-12-22'), '已提交 1 笔调仓委托（#9），全部通过核心风控 · 状态：待撮合，12-22（周二）收盘价成交')
   assert.match(rebalancePlacedMessage([], 3), /^已提交 3 笔调仓委托，/)
 })
 

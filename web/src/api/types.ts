@@ -1818,3 +1818,35 @@ export type RadarRowETF = RadarRow & { etf?: string; etfName?: string; watchable
 export type FactorResearchFreshness = { stale?: boolean; updating?: boolean; updateError?: string; computedAt?: string }
 /** 策略信封的 v7-W5 附加字段：摘要排队时的一句说明（数据同步进行中时写“同步完自动计算”）。 */
 export type StrategyPendingInfo = { pendingNote?: string }
+
+// ---- v7-W6：GET /api/sim/accounts/{id}/live（持仓页盘中估值，方案 5.1）----
+/** 一只持仓的盘中估值。金额都由服务端算；quoted=false（取不到报价或报价待核）时金额为空。 */
+export type SimLiveRow = {
+  code: string; kind: string; name: string; qty: number
+  /** 现在能提交卖出的数量（持仓 − 待成交卖单，与提交时的风控同口径）。 */
+  sellable: number
+  /** 本地最近收盘与日期（收盘口径的现价）。 */
+  close: number; closeDate: string
+  price: number | null; preClose: number | null; pct: number | null
+  value: number | null; dayPnL: number | null; pnl: number | null; pnlPct: number | null
+  quoted: boolean; suspect?: boolean; quoteTime?: string
+  /** quoted=false 时为什么按收盘价计：暂无报价、报价待核、停牌、今日除权。value、pnl 按 close 计，dayPnL 为空。 */
+  reason?: 'missing' | 'suspect' | 'halted' | 'exrights'
+}
+export type SimLive = {
+  asOf: string
+  /** 与 /api/market/status 的 phase 同一套。 */
+  phase: string; phaseLabel: string
+  /** 交易时段为 true：金额按实时价估算；false 时金额为空，页面显示收盘口径。 */
+  estimated: boolean
+  cash: number
+  equity: number | null; value: number | null; dayPnL: number | null; dayPnLPct: number | null; pnl: number | null; pnlPct: number | null
+  rows: SimLiveRow[]
+  missing: number; suspect: string[]
+  /** 按收盘价计入的持仓数（rows[].reason 非空）。 */
+  atClose: number
+  closeDate: string
+  /** 现在提交的模拟委托在哪一天按收盘价成交（YYYY-MM-DD）。 */
+  nextMatchDate: string
+  note?: string
+}
