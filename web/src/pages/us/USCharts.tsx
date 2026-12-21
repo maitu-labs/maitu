@@ -8,6 +8,9 @@ import LwcKline from '../../kline/LwcKline'
 import type { KlineData } from '../../kline/kline'
 import { withTechnicalIndicators, type useTechnicalSettings } from '../../kline/TechnicalControls'
 import { bjEtLabel, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDigits, type USBar } from '../watch/usWatchModel'
+import { useUSDayMinute } from './USDayMinute'
+
+const NO_DATES: readonly string[] = []
 
 export type USPeriod = '1m' | '5m' | '1d'
 export const US_PERIODS: { id: USPeriod; label: string }[] = [{ id: '1m', label: '分时（1 分）' }, { id: '5m', label: '5 分（五日）' }, { id: '1d', label: '日 K' }]
@@ -70,6 +73,8 @@ function USDailyChart({ code, quote, technical, palette }: ChartProps) {
       title: '日 K（按拆股前复权）', digits: usDigits(last), currency: '美元',
     }, technical, undefined, palette)
   }, [rows, technical, palette])
+  // 日 K 双击某一天：弹出那一天（美东）的分时卡片（useUSDayMinute，见 USDayMinute.tsx）。
+  const day = useUSDayMinute(code, '', rows?.dates ?? NO_DATES, data?.digits ?? 2)
   if (error) return <Message>日线暂时取不到：{error}</Message>
   if (!res) return <Message>正在取美股日线…</Message>
   if (!data) return <Message>还没有 {code} 的日线。{res.note ?? ''}</Message>
@@ -77,7 +82,8 @@ function USDailyChart({ code, quote, technical, palette }: ChartProps) {
     <div className="us-chart">
       {/* 接口给的数据异常说明（补数失败、当天拆股对齐）：白名单第 1 条，就地一行 */}
       {res.note && <div className="us-chart-note" role="note">{res.note}</div>}
-      <LwcKline data={data} height={0} seriesKey={`us:${code}:1d`} palette={palette} fill />
+      <LwcKline data={data} height={0} seriesKey={`us:${code}:1d`} palette={palette} fill onBarActivate={day.open} />
+      {day.card}
     </div>
   )
 }
