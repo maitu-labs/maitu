@@ -376,7 +376,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
           <label className="grid gap-1">冷却（分钟）<input className={inputClass} name="cooldown" type="number" min={1} max={10080} defaultValue={editing?.cooldownMin ?? 60} required /></label>
           <label className="grid gap-1">备注（可选）<input className={inputClass} name="note" defaultValue={editing?.note ?? notePreset} maxLength={300} /></label>
         </div>
-        <p className="muted m-0 text-xs">首次取值建立基线，穿越阈值时触发。{metric === 'pe_pct' || metric === 'rsi14' ? '收盘同步后检查。' : kind === 'crypto' ? '涨跌幅使用交易对的 24 小时变化。' : kind === 'us' ? '涨跌幅相对上一个常规时段收盘。' : '在 A 股交易时段检查。'}</p>
+        <p className="muted m-0 text-xs">首次取值建立基线，穿越阈值时触发。{metric === 'pe_pct' || metric === 'rsi14' ? '收盘同步后检查。' : kind === 'crypto' ? '涨跌幅使用交易对的 24 小时变化。' : kind === 'us' ? (metric === 'change_pct' ? '涨跌幅相对上一个常规时段收盘。' : '') : '在 A 股交易时段检查。'}</p>
         {kind === 'us' && <p className="m-0 text-xs text-[var(--ink-2)]" data-alert-part="us-session">{US_SESSION_NOTE}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={target ? onClose : () => { setCreating(false); setError('') }}>取消</button>
