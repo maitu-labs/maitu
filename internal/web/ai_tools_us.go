@@ -132,6 +132,10 @@ func (b aiToolBackend) USMarketOverview(ctx context.Context) (any, error) {
 	if !s.usInstalled() {
 		return map[string]any{"available": false, "reason": usNoPlugin}, nil
 	}
+	// v7 跟进：结果在进程里缓存 15 秒（aiOverviewCache），连续几轮工具调用、几个人同时问只问插件一次。
+	if v, ok := s.aiUSOverview.load(s.now()); ok {
+		return v, nil
+	}
 	today := s.usToday(ctx)
 	session := map[string]any{"date": today.Date, "open": today.Open, "trading": today.Trading}
 	if today.OpenAt != "" {
@@ -196,8 +200,11 @@ func (b aiToolBackend) USMarketOverview(ctx context.Context) (any, error) {
 	if total == 0 {
 		return map[string]any{"available": false, "session": session, "reason": usErrText(qerr, "美股插件没有返回报价，本地也没有这些指数的日线")}, nil
 	}
-	return map[string]any{"session": session, "groups": groups,
-		"note": "价格单位：指数是点，个股与 ETF 是美元；日期是美东当地日期。这是美股的大盘背景，不要与 A 股温度计、沪深300 混用"}, nil
+	out := map[string]any{"session": session, "groups": groups,
+		"asOf": s.now().In(ds.Shanghai).Format("2006-01-02 15:04:05") + "（北京时间，取数时间；进程内缓存 15 秒）",
+		"note": "价格单位：指数是点，个股与 ETF 是美元；日期是美东当地日期。这是美股的大盘背景，不要与 A 股温度计、沪深300 混用"}
+	s.aiUSOverview.store(out, s.now())
+	return out, nil
 }
 
 func (b aiToolBackend) CryptoMarketOverview(ctx context.Context) (any, error) {
