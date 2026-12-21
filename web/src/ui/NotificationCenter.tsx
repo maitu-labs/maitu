@@ -14,7 +14,7 @@ import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
 import {
   foldAfterOpen, planRestore, revealOnPush, clusterKey, createLimiter, importanceLabel, inQuietHours, notifyAllows, notifyTarget,
-  pickExpanded, planNotify, rememberSeen, sourceCount, toastSticky,
+  loneItem, pickExpanded, planNotify, rememberSeen, sourceCount, toastSticky,
 } from '../notifyRules'
 import { NOTIFY_BAR_MS } from '../topBarModel'
 import './notify.css'
@@ -115,8 +115,11 @@ export function NotificationCenter() {
     }
     if (decision.action === 'merge') {
       sysMerged.current = { count: (now - sysMerged.current.at > 60_000 ? 0 : sysMerged.current.count) + 1, at: now }
-      showSystemNotice(mergedNoticeContent(sysMerged.current.count), () => { location.hash = '#/news?category=all&unread=1' })
-      return
+      // 合并里只有这 1 条时按单条弹（不写“另有 1 条”）；之后再合并的才弹汇总（同一个 tag，替换前一条）。
+      if (sysMerged.current.count > 1) {
+        showSystemNotice(mergedNoticeContent(sysMerged.current.count), () => { location.hash = '#/news?category=all&unread=1' })
+        return
+      }
     }
     showSystemNotice(systemNoticeContent(item, sourceLabel(item.source)), () => {
       void markRead([item.id]).catch(() => { /* 标记失败不阻断跳转 */ })
@@ -250,8 +253,9 @@ export function NotificationCenter() {
     hiddenRef.current = folded.hidden
     setHidden(folded.hidden)
     setToasts(folded.toasts)
-    if (toast.item) void markRead([toast.item.id]).catch(() => { /* 标记失败不阻断跳转 */ })
-    const target = href ?? (toast.item ? notifyTarget(toast.item) : '#/news?category=all&unread=1')
+    const one = toast.item ?? loneItem(toast.items)
+    if (one) void markRead([one.id]).catch(() => { /* 标记失败不阻断跳转 */ })
+    const target = href ?? (one ? notifyTarget(one) : '#/news?category=all&unread=1')
     if (location.hash !== target) location.hash = target
   }, [dismiss, markRead])
 
@@ -330,20 +334,21 @@ function ToastBar({ toast, onDismiss, onFold, onOpen }: { toast: Toast; onDismis
     onOpen()
   }
   const hover = { onMouseEnter: () => setPaused(true), onMouseLeave: () => setPaused(false), onFocus: () => setPaused(true), onBlur: () => setPaused(false) }
-  const single = toast.kind === 'item' && toast.item
-  const importance = single ? toast.item!.importance : toast.items.some(item => item.importance >= 3) ? 3 : 2
+  // 单条资讯；合并条或汇总里只有 1 条时也按这一条显示（不写“另有 1 条资讯”）。
+  const single = (toast.kind === 'item' ? toast.item : undefined) ?? loneItem(toast.items)
+  const importance = single ? single.importance : toast.items.some(item => item.importance >= 3) ? 3 : 2
   const level = single ? importanceLabel(importance) : toast.kind === 'away' ? '离开期间' : '已合并'
-  const target = single ? hashHref(notifyTarget(toast.item!)) : '#/news?category=all&unread=1'
-  const title = single ? newsHeadline(toast.item!).headline
+  const target = single ? hashHref(notifyTarget(single)) : '#/news?category=all&unread=1'
+  const title = single ? newsHeadline(single).headline
     : toast.kind === 'away' ? `离开期间有 ${toast.items.length} 条资讯达到通知级别 · 查看`
       : `另有 ${toast.items.length} 条${toast.items.some(item => item.importance >= 2) ? '重要' : ''}资讯 · 查看`
-  const count = single ? sourceCount([...toast.sources]) : 0
+  const count = single ? sourceCount(toast.kind === 'item' ? [...toast.sources] : single.sources, single.source) : 0
   return (
     <article className={`notify-bar ${levelClass(importance)}`} data-ux-block="notification" data-importance={importance} onClick={onBarClick} {...hover}>
       <span className="notify-bar-level">{level}</span>
       <a className="notify-bar-title" href={target} title={title} onClick={event => { event.preventDefault(); onOpen(target) }}>{title}</a>
       {count > 1 && <span className="notify-bar-time">{count} 个来源</span>}
-      <span className="notify-bar-time mono">{hm(single ? toast.item!.ts : toast.createdAt)}</span>
+      <span className="notify-bar-time mono">{hm(single ? single.ts : toast.createdAt)}</span>
       <button type="button" className="notify-close" aria-label="关闭通知" onClick={onDismiss}><X className="h-3.5 w-3.5" aria-hidden /></button>
       <span className={`notify-bar-timer ${paused || !visible ? 'paused' : ''}`} aria-hidden />
     </article>

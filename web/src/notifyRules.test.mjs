@@ -241,3 +241,18 @@ test('planRestore: pops the best unseen item; a browser with no record pops noth
   const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
   assert.match(center, /if \(first\) \{ remember\(clusterKey\(first\)\); deliver\(first, \{ restore: true \}\) \}/, '恢复弹出的那一条立即记为弹过')
 })
+
+// v7 N1 复查（Fable）：合并条、汇总里只有 1 条时按这一条显示，不写“另有 1 条资讯”。
+test('a merged notice with a single item shows that item, never “另有 1 条”', async () => {
+  const { loneItem } = await import('./notifyRules.ts')
+  assert.deepEqual(loneItem([{ id: 'a' }]), { id: 'a' })
+  assert.equal(loneItem([{ id: 'a' }, { id: 'b' }]), undefined)
+  assert.equal(loneItem([]), undefined)
+  assert.equal(loneItem(undefined), undefined)
+  const { readFileSync } = await import('node:fs')
+  const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(center, /const single = \(toast\.kind === 'item' \? toast\.item : undefined\) \?\? loneItem\(toast\.items\)/)
+  assert.match(center, /if \(sysMerged\.current\.count > 1\)/, '系统通知：合并里只有这 1 条时按单条弹')
+  const bell = readFileSync(new URL('./ui/NewsBell.tsx', import.meta.url), 'utf8')
+  assert.match(bell, /const lone = record\.item \? undefined : loneItem\(record\.merged\)/)
+})

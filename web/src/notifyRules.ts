@@ -217,6 +217,14 @@ export function securityNewsHref(code: string, newsID?: string): string {
   return newsID ? `${base}?news=${encodeURIComponent(newsID)}` : base
 }
 
+/**
+ * 合并条、离开期间汇总、打开时的汇总里只有 1 条时，直接按这一条显示（标题、级别、点击去处），不写“另有 1 条资讯”（v7 N1 复查）。
+ * 返回那一条；不是单条时返回 undefined。
+ */
+export function loneItem<T>(items: readonly T[] | undefined): T | undefined {
+  return items && items.length === 1 ? items[0] : undefined
+}
+
 /** “N 个来源”：同簇各来源去重计数。 */
 export function sourceCount(sources: readonly string[] | undefined, fallback?: string): number {
   const set = new Set((sources ?? []).filter(Boolean))
