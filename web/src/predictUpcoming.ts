@@ -9,6 +9,7 @@ const startMs = (e: Ev) => Date.parse(e.markets[0]?.start || e.start)
 /**
  * 拆成默认显示的（已经开始的全部 + 下一场未开始的）和折起来的（再往后的未开始场次），各自保持原来的顺序。
  * 开始时间解析不了的当成已开始（宁可多显示，不藏起来）。
+ * 待办（Fable 评审 #145 第 7 条）：同一时刻开始的未开始场次现在只露一场，其余在折叠里；数据里出现同时开场的系列时改成“下一个开始时间的全部场次”。
  */
 export function splitUpcoming<T extends Ev>(events: readonly T[], now: number): { shown: T[]; folded: T[] } {
   const future = events.filter((e) => { const t = startMs(e); return Number.isFinite(t) && t > now })
