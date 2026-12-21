@@ -3387,6 +3387,7 @@ SCENARIOS.push({
     } else h.record(/本地日线从 \d{2}-\d{2} 起，不足 1 年/.test(ov.text) ? 'pass' : 'fail', '不满一年时写明', ov.text.slice(-60))
     await g2Checks(h, ov.cells, [{ where: 'overview', asof: ov.asof, text: ov.text }], '美股概况')
     await h.shotThemes('y2-us-overview', { locator: h.page.locator('[data-ux-block="overview"]').first() })
+    await h.check('美股页（概况页签，含报价头估值）') // 首屏解释性小字、帮助条目覆盖等（方案 5.2）
   },
 })
 
@@ -3416,6 +3417,7 @@ SCENARIOS.push({
     } else h.record('not-observed', '近 1 年的起点', `本地日线不足 1 年：${api.note ?? ''}`)
     await g2Checks(h, ov.cells, [{ where: 'overview', asof: ov.asof, text: ov.text }], '加密概况')
     await h.shotThemes('y3-crypto-overview', { locator: h.page.locator('[data-ux-block="overview"]').first() })
+    await h.check('加密页（概况页签）')
     if (!(await g2Tab(h, '资料', '笔记'))) { h.record('fail', '笔记标签', '没有“笔记”标签'); return }
     if (!h.allowWrite) { h.record('not-observed', '新建笔记、笔记页能看到、换交易所还在', '只读模式不写（UX_ALLOW_WRITE=1 时在临时容器里做）'); return }
     const title = `Y3 ${sym} 止损放 52 周低点下方`

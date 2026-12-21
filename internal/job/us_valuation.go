@@ -180,7 +180,7 @@ func (u *USMarket) syncValuations(ctx context.Context, src ds.MarketSource, name
 	return true
 }
 
-// SnapshotValuations 对自选美股取一次估值写进 intl_valuation（日期用插件给的美东日期，没给用定稿日）。
+// SnapshotValuations 对自选美股取一次估值写进 intl_valuation（日期用插件给的美东日期，没给用定稿日；不往前夹）。
 // 有一批失败时继续写其余批次，返回写入只数与第一个错误。
 func (u *USMarket) SnapshotValuations(ctx context.Context, src ds.MarketSource, final string) (int, error) {
 	watched, err := u.st.IntlWatched(ctx, store.SecUS)
@@ -219,8 +219,9 @@ func (u *USMarket) SnapshotValuations(ctx context.Context, src ds.MarketSource, 
 			if v.Empty() {
 				continue
 			}
+			// 日期用插件给的美东日期（最后一笔成交的那天）；不夹到定稿日：定稿前跑的那次记在当天，定稿后再跑一次覆盖成收盘值
 			d := v.AsOf
-			if d == "" || d > final {
+			if d == "" {
 				d = final
 			}
 			pe := v.PeTTM

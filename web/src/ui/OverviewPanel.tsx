@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { MarketOverview } from '../api/types'
 import { globalOverviewApi } from '../api/endpoints'
 import { marketPalette, type Market } from '../marketPalette'
+import { HelpTip } from './HelpTip'
 import {
   fmtOvPct, fmtOvPrice, overviewAsOf, overviewCells, overviewDrawdown, overviewRange, type OverviewUnit,
 } from './overviewModel'
@@ -39,7 +40,10 @@ export function useCryptoOverview(symbol: string | null, venue: string, market: 
   return useOverviewFetch('crypto', symbol, venue, market)
 }
 
-/** 概况面板。data 为 undefined 时显示“正在算”；null 时页签本来不该出现，这里只兜底一句话。 */
+/**
+ * 概况面板。data 为 undefined 时显示“正在算”；null 时页签本来不该出现，这里只兜底一句话。
+ * 区间、回撤与“不足 1 年”这几行是数据句子，用正文字号（T4）；只有“截至”时间用 T6。
+ */
 export function OverviewPanel({ data, unit, market, palette }: {
   data: MarketOverview | null | undefined
   unit: OverviewUnit
@@ -63,7 +67,10 @@ export function OverviewPanel({ data, unit, market, palette }: {
             <b className={`mono font-semibold ${tone(c.value)}`}>{fmtOvPct(c.value)}</b>
           </div>
         ))}
-        {asOf && <span className="mono ml-auto text-xs text-[var(--ink-3)]">{asOf}</span>}
+        <span className="ml-auto flex items-center gap-1.5">
+          {asOf && <span className="mono text-xs text-[var(--ink-3)]">{asOf}</span>}
+          <HelpTip helpKey="overview" label="概况" />
+        </span>
       </div>
       {range && (
         <div className="px-3 py-1.5" data-cell="range52">
@@ -80,7 +87,7 @@ export function OverviewPanel({ data, unit, market, palette }: {
               高 {fmtOvPrice(range.high)}{range.highDate && <span className="ml-1 text-[var(--ink-3)]">{range.highDate}</span>}
             </span>
           </div>
-          <p className="m-0 mt-1 text-xs text-[var(--ink-2)]">
+          <p className="m-0 mt-1 text-base text-[var(--ink-2)]">
             现价在 52 周区间的 <b className="mono">{range.pos.toFixed(0)}%</b> 处
             {range.fromHigh != null && range.fromHigh < 0 && <> · 距 52 周高点 <b className={`mono ${tone(range.fromHigh)}`}>{fmtOvPct(range.fromHigh, 1)}</b></>}
             {range.fromHigh != null && range.fromHigh >= 0 && <> · 正在 52 周高点</>}
@@ -88,12 +95,12 @@ export function OverviewPanel({ data, unit, market, palette }: {
         </div>
       )}
       {dd && (
-        <p className="m-0 px-3 py-1.5 text-xs text-[var(--ink-2)]" data-cell="drawdown">
+        <p className="m-0 px-3 py-1.5 text-base text-[var(--ink-2)]" data-cell="drawdown">
           近 1 年最大回撤 <b className={`mono ${tone(dd.value)}`}>{fmtOvPct(dd.value, 1)}</b>
           {dd.text && <span className="mono text-[var(--ink-3)]">{dd.text}</span>}
         </p>
       )}
-      {data.note && <p className="m-0 px-3 pt-0.5 pb-2 text-xs text-[var(--ink-3)]">{data.note}</p>}
+      {data.note && <p className="m-0 px-3 pt-0.5 pb-2 text-base text-[var(--ink-3)]">{data.note}</p>}
     </section>
   )
 }
