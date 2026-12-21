@@ -129,6 +129,8 @@ type USMarket struct {
 	barFinal    string // 日线同步失败轮数所属的定稿日
 	barFails    int
 	retryAt     time.Time // 上一轮有失败时，到这个时间之前不再试（每分钟检查，但失败后退避 10 分钟）
+	// v8-G2：报价头估值的缓存与每日估值快照的重试状态（us_valuation.go）
+	val usValState
 }
 
 // NewUSMarket 创建美股数据服务。env 用于构造插件适配器（外部插件不使用其中的 HTTP 客户端）。
@@ -347,6 +349,8 @@ func (u *USMarket) RunOnce(ctx context.Context) []string {
 			did = append(did, "bars")
 		}
 	}
+	// v8-G2：日线写完成之后做每日估值快照（失败不进同步错误、不影响日线完成标记，见 us_valuation.go）
+	u.syncValuations(ctx, src, name, final, inSession)
 	u.mu.Lock()
 	u.syncErr = strings.Join(errs, "；")
 	u.retryAt = time.Time{}

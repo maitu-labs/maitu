@@ -241,6 +241,20 @@ CREATE TABLE IF NOT EXISTS intl_action (
   PRIMARY KEY (market, symbol, ex_date)
 );
 
+-- v8-G2（方案 4.5、C2）：自选美股每个美东定稿日一行估值快照（插件 fundamentals.snapshot，腾讯口径）。本轮只存不显示，
+-- 存满 1 年再出“近 1 年 PE 分位”。d 是美东日期；缺的字段为 NULL（不用 0 冒充）；dividend_yield 是百分数（0.33 表示 0.33%）。
+CREATE TABLE IF NOT EXISTS intl_valuation (
+  market         TEXT NOT NULL,
+  symbol         TEXT NOT NULL,
+  d              TEXT NOT NULL,
+  market_cap     DOUBLE,
+  pe_ttm         DOUBLE,
+  pb             DOUBLE,
+  dividend_yield DOUBLE,
+  source         TEXT NOT NULL,
+  PRIMARY KEY (market, symbol, d)
+);
+
 CREATE TABLE IF NOT EXISTS pm_price (
   token TEXT NOT NULL,
   t     BIGINT NOT NULL,
