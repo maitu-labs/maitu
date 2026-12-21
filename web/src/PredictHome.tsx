@@ -8,6 +8,7 @@ import { useLiveStream } from './hooks/useLiveStream'
 import { useStreamStatus } from './hooks/streamHub'
 import { PredictSetup, PredictSyncProblem } from './PredictSetup'
 import { PM_FIRST_SYNC_REFRESH_MS, pmFirstSyncing, pmSyncProblem } from './predictSetupModel'
+import { splitUpcoming } from './predictUpcoming'
 import { HelpTip } from './ui/HelpTip'
 import { PageHeader } from './ui/PageHeader'
 
@@ -40,6 +41,8 @@ export default function Home() {
   const openLab = (section: LabSection) => { setTab('lab'); setLab((cur) => ({ ...cur, [section]: true })) }
   const [series, setSeries] = useState('')
   const [upcoming, setUpcoming] = useState<PMEvent[]>([])
+  // v7-W2：未开始的场次默认只显示下一场，其余折成一行“还有 n 场未开始”（predictUpcoming.splitUpcoming）。
+  const [showFuture, setShowFuture] = useState(false)
   const [recent, setRecent] = useState<PMEvent[]>([])
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<PMEvent[] | null>(null)
@@ -437,9 +440,22 @@ export default function Home() {
                     </tr>
                   </thead>
                   <tbody>
-                    {upcoming.map((e) => (
-                      <EventRow key={e.id} e={e} />
-                    ))}
+                    {(() => {
+                      const { shown, folded } = splitUpcoming(upcoming, Date.now())
+                      return <>
+                        {(showFuture ? upcoming : shown).map((e) => <EventRow key={e.id} e={e} />)}
+                        {folded.length > 0 && (
+                          <tr>
+                            <td colSpan={3} className="text-xs">
+                              <button type="button" className="btn btn-ghost h-6 px-2 text-xs" aria-expanded={showFuture} onClick={() => setShowFuture((v) => !v)}>
+                                {showFuture ? '收起未开始的场次' : `还有 ${folded.length} 场未开始`}
+                                <ChevronRight className={`h-3.5 w-3.5 transition-transform ${showFuture ? '-rotate-90' : 'rotate-90'}`} aria-hidden="true" />
+                              </button>
+                            </td>
+                          </tr>
+                        )}
+                      </>
+                    })()}
                     {upcoming.length === 0 && (
                       <tr>
                         <td colSpan={3} className="muted">
