@@ -2166,3 +2166,140 @@ SCENARIOS.push({
 function phaseNote(status) {
   return status?.phase === 'lunch' ? '（午间休市，价格不动属正常）' : ''
 }
+
+// v7-N2：X18 资讯详情；X12 的触发部分、X16 第 7 处（“AI 摘要未开”）。UX_SCENARIOS=X18,X12,X16。
+// X12、X16 由 W3 定义（设告警与规则表、6 处断头路）：这里只在文件末尾把本包的步骤接到它们后面，不改 W3 的行；
+// W3 还没合入时推入同号场景，保证场景号不重复。
+// 都是只读：X12 的触发不建告警，在页面真实的推流连接上构造一条 alert_triggered 事件（只在本页里派发，不经服务端），
+// 系统通知用记录器（包装 window.Notification）断言，页面“在后台”用改写 visibilityState 模拟；系统通知开关是本机浏览器的设置。
+const N2_RECORDER = () => {
+  const RealES = window.EventSource
+  window.__uxES = []
+  window.EventSource = class extends RealES { constructor(...a) { super(...a); window.__uxES.push(this) } }
+  window.__uxNotes = []
+  window.__uxNoteObjs = []
+  if (window.Notification) {
+    const RealN = window.Notification
+    window.Notification = class extends RealN {
+      constructor(title, opts) { super(title, opts); window.__uxNotes.push({ title, body: opts?.body, tag: opts?.tag }); window.__uxNoteObjs.push(this) }
+    }
+  }
+  window.__uxHidden = false
+  const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState')
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (window.__uxHidden ? 'hidden' : desc.get.call(document)) })
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__uxHidden })
+  window.__uxSetHidden = (v) => { window.__uxHidden = v; document.dispatchEvent(new Event('visibilitychange')) }
+  window.__uxEmit = (type, topic, data) => {
+    let n = 0
+    for (const es of window.__uxES) { if (es.readyState === 2) continue; es.dispatchEvent(new MessageEvent(type, { data: JSON.stringify({ topic, data }) })); n++ }
+    return n
+  }
+}
+
+/** 资讯详情：选一条带关联证券的资讯，返回详情里的几项读数；没有这样的资讯返回 null。 */
+async function n2OpenDetail(h) {
+  await h.goto('#/news?category=mine')
+  let row = await h.find(['.news-list-body .news-row:has(.news-row-meta a) .news-row-main'], { timeout: 8000 })
+  if (!row) { await h.goto('#/news?category=all'); row = await h.find(['.news-list-body .news-row:has(.news-row-meta a) .news-row-main'], { timeout: 8000 }) }
+  if (!row) return null
+  await h.click(row, '选一条带关联证券的资讯')
+  await h.page.waitForTimeout(1500)
+  return h.page.evaluate(() => {
+    const root = document.querySelector('[data-ux-block="news-detail"]')
+    const watch = root?.querySelector('[data-jump="news-watch"]')?.getBoundingClientRect()
+    const tag = root?.querySelector('[data-jump="ai-settings"]')
+    return {
+      box: !!root?.querySelector('[data-ux-block="ai-insight"]'), ruleText: /规则摘要/.test(root?.innerText ?? ''),
+      watchBottom: watch ? Math.round(watch.bottom) : null, vh: innerHeight, tag: tag ? { text: tag.textContent, href: tag.getAttribute('href'), link: tag.tagName === 'A' } : null,
+      live: [...(root?.querySelectorAll('[data-live-price]') ?? [])].map((el) => `${el.getAttribute('data-live-sec')}=${el.getAttribute('data-live-price')}`),
+    }
+  })
+}
+
+SCENARIOS.push({
+  id: 'X18', suite: 'v7',
+  dims: ['A', 'B', 'D'],
+  title: '通知不说废话、资讯详情去看盘在首屏',
+  phase: 'any',
+  pass: '没开 AI 摘要时详情里没有“规则摘要”框；1440×900 下“去看盘页”在首屏内；“AI 摘要未开”是链接；只有 1 条被合并时显示那一条（N1 已做，单测覆盖）；角标来源统计表在 N2 的 PR 里',
+  async run(h) {
+    const ai = await h.apiJSON('/api/news/ai')
+    const aiOn = !!ai?.enabled
+    const d = await n2OpenDetail(h)
+    if (!d) { h.record('not-observed', '带关联证券的资讯', '列表里没有带关联证券的资讯'); return }
+    if (aiOn) h.record('info', '没开 AI 摘要时没有“规则摘要”框', '这台实例开着资讯 AI 摘要，详情里是 AI 摘要；无摘要框的情形由单测覆盖')
+    else h.record(!d.box && !d.ruleText ? 'pass' : 'fail', '没开 AI 摘要时没有“规则摘要”框', d.box ? '还有摘要框' : '没有')
+    h.record(d.watchBottom != null && d.watchBottom <= d.vh ? 'pass' : 'fail', '“去看盘页”在首屏内', d.watchBottom == null ? '没有“去看盘页”' : `按钮下沿 ${d.watchBottom}px / 视口 ${d.vh}px（${h.viewport.width}×${h.viewport.height}）`)
+    if (!aiOn) h.record(d.tag?.link && d.tag.href ? 'pass' : 'fail', '“AI 摘要未开”是链接', d.tag ? `${d.tag.text} → ${d.tag.href}` : '没有标签')
+    h.record(d.live.length ? 'pass' : 'info', '当前这条的关联证券是实时价', d.live.join('、') || '没有实时价（非交易时段或推流未连上时显示 30 秒报价）')
+    await h.shot('x18-detail')
+  },
+})
+
+/** X16 第 7 处：资讯详情的“AI 摘要未开”点了到设置里“资讯 AI 摘要与打标”那一行。 */
+async function n2AISettingsJump(h) {
+  const ai = await h.apiJSON('/api/news/ai')
+  if (ai?.enabled) { h.record('info', '“AI 摘要未开”→ 设置（X16 第 7 处）', '这台实例开着资讯 AI 摘要，没有这个标签'); return }
+  const d = await n2OpenDetail(h)
+  if (!d?.tag) { h.record(d ? 'fail' : 'not-observed', '“AI 摘要未开”→ 设置（X16 第 7 处）', d ? '详情里没有标签' : '列表里没有带关联证券的资讯'); return }
+  const tag = await h.find(['[data-ux-block="news-detail"] [data-jump="ai-settings"]'])
+  await h.click(tag, `点“${d.tag.text}”`)
+  await h.settle()
+  const landed = await h.page.evaluate(() => {
+    const r = document.querySelector('.setting-row[data-setting-key="news.llmTags"]')?.getBoundingClientRect()
+    return { hash: location.hash, inView: !!r && r.top >= 0 && r.bottom <= innerHeight }
+  })
+  h.record(/settings/.test(landed.hash) && landed.inView ? 'pass' : 'fail', '“AI 摘要未开”→ 设置那一项（X16 第 7 处）', `${d.tag.text} → ${landed.hash}；那一行${landed.inView ? '在' : '不在'}视口内`)
+  await h.shot('x16-7-ai-settings')
+}
+
+/** X12 的触发部分：构造一次告警触发，提示带“去看盘”、点了进看盘；后台时弹系统通知“告警 ·”、点了进看盘。 */
+async function n2AlertTrigger(h) {
+  const origin = new URL(h.page.url()).origin
+  await h.page.context().grantPermissions(['notifications'], { origin })
+  await h.page.addInitScript(N2_RECORDER)
+  await h.page.addInitScript(() => { try { localStorage.setItem('mt-news-prefs', JSON.stringify({ autoRefresh: true, systemNotify: true, systemForeground: false })) } catch { /* 无存储 */ } })
+  await h.goto('#/today')
+  await h.page.reload({ waitUntil: 'domcontentloaded' })
+  await h.settle()
+  const code = h.code
+  const entry = (id) => ({ id, alertId: id, kind: 'stock', code, name: '', metric: 'price', value: 1, message: `${code} ，价格（评审构造的一次触发）`, triggeredAt: Date.now() })
+  const sent = await h.page.evaluate((e) => window.__uxEmit('alert_triggered', 'alerts', e), entry(9_000_001))
+  if (!sent) { h.record('not-observed', '告警触发（构造）', '页面没有连上推流'); return }
+  const btn = await h.find(['.mt-toast-stack button:has-text("去看盘")'], { timeout: 5000 })
+  h.record(btn ? 'pass' : 'fail', '触发提示带“去看盘”', btn ? (await h.page.locator('.mt-toast-stack').first().innerText()).replace(/\s+/g, ' ') : '提示里没有按钮')
+  await h.shot('x12-trigger-toast')
+  if (btn) {
+    await h.click(btn, '点“去看盘”')
+    await h.settle()
+    const hash = await h.page.evaluate(() => location.hash)
+    h.record(hash.includes(code) && /watch/.test(hash) ? 'pass' : 'fail', '触发提示点了进看盘页', hash)
+  }
+  await h.goto('#/today')
+  await h.page.evaluate(() => window.__uxSetHidden(true))
+  await h.page.waitForTimeout(800)
+  await h.page.evaluate((e) => window.__uxEmit('alert_triggered', 'alerts', e), entry(9_000_002))
+  await h.page.waitForTimeout(2500)
+  const note = await h.page.evaluate(() => window.__uxNotes.find((n) => n.title.startsWith('告警')) ?? null)
+  h.record(note ? 'pass' : 'fail', '页面在后台时弹系统通知，标题以“告警 ·”开头', note ? `${note.title} / ${note.tag}` : '没有调用 Notification')
+  if (note) {
+    await h.page.evaluate(() => { const i = window.__uxNotes.findIndex((n) => n.title.startsWith('告警')); window.__uxNoteObjs[i]?.onclick?.() })
+    await h.page.evaluate(() => window.__uxSetHidden(false))
+    await h.settle()
+    const hash = await h.page.evaluate(() => location.hash)
+    h.record(hash.includes(code) && /watch/.test(hash) ? 'pass' : 'fail', '点系统通知进看盘页', hash)
+    await h.shot('x12-trigger-system-notice')
+  } else await h.page.evaluate(() => window.__uxSetHidden(false))
+}
+
+/** 把本包的步骤接到已有场景后面（W3 定义的 X12、X16）；没有时推入同号场景。 */
+function n2Extend(id, extra, { title, pass, dims }) {
+  const s = SCENARIOS.find((x) => x.id === id)
+  if (!s) { SCENARIOS.push({ id, suite: 'v7', dims, title, phase: 'any', pass, run: extra }); return }
+  const base = s.run
+  s.run = async (h) => { await base(h); await extra(h) }
+  s.pass = `${s.pass}；${pass}`
+  for (const d of dims) if (!s.dims.includes(d)) s.dims.push(d)
+}
+n2Extend('X12', n2AlertTrigger, { title: '告警触发可点进看盘（X12 的触发部分）', dims: ['A', 'D', 'G'], pass: '触发部分（N2）：触发提示带“去看盘”，点了进看盘页；系统通知开着、页面在后台时弹“告警 ·”系统通知，点了进看盘页' })
+n2Extend('X16', n2AISettingsJump, { title: '抽查断头路（N2 的第 7 处）', dims: ['A', 'D'], pass: '第 7 处（N2）：资讯详情“AI 摘要未开”→ 设置里那一项' })

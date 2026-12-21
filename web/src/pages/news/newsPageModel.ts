@@ -199,3 +199,11 @@ export function withRememberedCategory(rest: string[], query: string, remembered
   params.set('category', remembered)
   return params.toString()
 }
+
+/**
+ * v7 N2（Fable 评审 #151 第 1 条）：资讯详情里前 3 只关联证券的推流现价什么时候能用。推流重连中或离线时快照停在最后一笔，
+ * 这时退回列表那份 30 秒刷新一次的报价（只显示涨跌），不显示停住的推流现价。
+ */
+export function streamQuoteUsable(status: string): boolean {
+  return status !== 'reconnecting' && status !== 'offline'
+}

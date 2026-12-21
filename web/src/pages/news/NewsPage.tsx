@@ -22,7 +22,8 @@ import { TodayTopStrip } from './TodayTopStrip'
 import { HelpTip } from '../../ui/HelpTip'
 import { aiStatusTag, digestView, trackShort } from './newsAIModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap } from '../../hooks/quoteStore'
-import { LEVEL_OPTIONS, NEWS_CATEGORY_KEY, canMergeNow, storedNewsCategory, withRememberedCategory, changeText, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
+import { useStreamStatus } from '../../hooks/streamHub'
+import { LEVEL_OPTIONS, NEWS_CATEGORY_KEY, canMergeNow, storedNewsCategory, streamQuoteUsable, withRememberedCategory, changeText, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
 import { useNewsPrefs } from '../../hooks/useNewsPrefs'
 import { readStorage, writeStorage } from '../../safeStorage'
 import './news.css'
@@ -155,7 +156,6 @@ function NewsFeed() {
   // 地址里没写分类时：有自选或持仓相关资讯就默认看“与我相关”（计数读到后切一次，用户选过分类后不再自动切）。
   // v7 N2：记住了上次停留的分类时不再自动切换（useRoute 已带上那个分类）。
   const autoCategory = useRef(!new URLSearchParams(resolveHash(location.hash).query).has('category') && !route.id && !storedNewsCategory(readStorage(NEWS_CATEGORY_KEY)))
-  useEffect(() => { writeStorage(NEWS_CATEGORY_KEY, route.category) }, [route.category])
   useEffect(() => {
     if (!autoCategory.current || !counts) return
     autoCategory.current = false
@@ -395,7 +395,7 @@ function NewsFeed() {
               const c = unreadOf(filter)
               return (
                 <li key={filter}>
-                  <button type="button" className={`news-cat ${route.category === filter ? 'on' : ''}`} aria-pressed={route.category === filter} onClick={() => setRoute({ category: filter, id: '' })} title={filter === 'all' ? '全部资讯（不含与自选持仓无关的普通公告）' : CATEGORY_HINT[filter]}>
+                  <button type="button" className={`news-cat ${route.category === filter ? 'on' : ''}`} aria-pressed={route.category === filter} onClick={() => { writeStorage(NEWS_CATEGORY_KEY, filter); setRoute({ category: filter, id: '' }) }} title={filter === 'all' ? '全部资讯（不含与自选持仓无关的普通公告）' : CATEGORY_HINT[filter]}>
                     <span>{CATEGORY_LABEL[filter]}</span>
                     {c ? (c.unread > 0 ? <span className="news-unread mono">{c.unread} 未读</span> : <span className="muted mono text-[11px]">{c.total}</span>) : null}
                   </button>
@@ -499,12 +499,14 @@ const LIVE_SECS = 3
 function DetailSecurities({ item, codes, quotes }: { item: NewsItemWithAI; codes: string[]; quotes: Record<string, Quote> }) {
   const live = useMemo(() => codes.slice(0, LIVE_SECS).map(code => ({ kind: codeKind(code), code })), [codes])
   useQuoteFeed(live)
+  // 推流断开（重连中、离线）时快照会停在最后一笔：这时 3 只都退回 30 秒刷新的报价（Fable 评审 #151 第 1 条）。
+  const streaming = streamQuoteUsable(useStreamStatus())
   return (
     <div className="news-detail-secs" data-notify-avoid data-live-secs={live.length}>
       <span className="muted text-[11px]">关联证券</span>
       {codes.map((code, i) => <span key={code} className="inline-flex items-baseline gap-1">
         <SecName code={code} name={item.names?.[code]} href={securityNewsHref(code, item.id)} />
-        {i < LIVE_SECS ? <LiveQuote kind={codeKind(code)} code={code} fallback={quotes[code]} /> : <QuoteChange quote={quotes[code]} />}
+        {i < LIVE_SECS && streaming ? <LiveQuote kind={codeKind(code)} code={code} fallback={quotes[code]} /> : <QuoteChange quote={quotes[code]} />}
       </span>)}
     </div>
   )

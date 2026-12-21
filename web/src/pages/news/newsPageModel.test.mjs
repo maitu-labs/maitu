@@ -203,3 +203,26 @@ test('settings: “网页弹出与系统通知” is the first notify group; mes
   const center = readFileSync(new URL('../../ui/MessageCenter.tsx', import.meta.url), 'utf8')
   assert.match(center, /pageHref\('settings', \{ tab: 'notify', item: 'news\.notify\.thresholds' \}\)/)
 })
+
+// Fable 评审 #151 第 1 条：推流断开时详情里的实时价退回 30 秒报价，不停在最后一笔。
+test('detail live prices fall back to the 30-second quote while the stream is reconnecting or offline', async () => {
+  const { streamQuoteUsable } = await import('./newsPageModel.ts')
+  assert.equal(streamQuoteUsable('connected'), true)
+  assert.equal(streamQuoteUsable('connecting'), true)
+  assert.equal(streamQuoteUsable('idle'), true)
+  assert.equal(streamQuoteUsable('reconnecting'), false)
+  assert.equal(streamQuoteUsable('offline'), false)
+  const { readFileSync } = await import('node:fs')
+  const page = readFileSync(new URL('./NewsPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /const streaming = streamQuoteUsable\(useStreamStatus\(\)\)/)
+  assert.match(page, /i < LIVE_SECS && streaming \? <LiveQuote [^>]*\/> : <QuoteChange quote=\{quotes\[code\]\} \/>/)
+})
+
+// Fable 评审 #151 建议 4：只记住用户自己点的分类；从通知、书签带着 category 进来不改记住的值。
+test('only a category the user clicks is remembered', async () => {
+  const { readFileSync } = await import('node:fs')
+  const page = readFileSync(new URL('./NewsPage.tsx', import.meta.url), 'utf8')
+  const writes = page.match(/writeStorage\(NEWS_CATEGORY_KEY/g) ?? []
+  assert.equal(writes.length, 1, '只在一处写')
+  assert.match(page, /onClick=\{\(\) => \{ writeStorage\(NEWS_CATEGORY_KEY, filter\); setRoute\(\{ category: filter, id: '' \}\) \}\}/)
+})
