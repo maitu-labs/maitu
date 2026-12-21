@@ -29,7 +29,22 @@
     animation: notify-pulse 1.6s ease-in-out infinite;
   }
   @keyframes notify-pulse { 50% { opacity: 0.35; } }
+  /* v7 N3：铃铛右下角的推送连接状态点（已连接绿、连接中或重连中黄、断开红、未连接灰）；悬停说明写在铃铛的 title 里。 */
+  .stream-dot {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    box-shadow: 0 0 0 2px var(--panel);
+    pointer-events: none;
+  }
+  .stream-dot-ok { background: var(--ok); }
+  .stream-dot-warn { background: var(--warn); animation: notify-pulse 1.2s ease-in-out infinite; }
+  .stream-dot-bad { background: var(--bad); }
+  .stream-dot-idle { background: var(--ink-3); }
   @media (prefers-reduced-motion: reduce) {
-    .notify-bell-urgent { animation: none; }
+    .notify-bell-urgent, .stream-dot-warn { animation: none; }
   }
 }

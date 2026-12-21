@@ -1,0 +1,86 @@
+// v7 N3：资讯弹出的位置（主人 12-21：“弹出的位置也做成可配置的，比如右上角、右下角”）。可被 node --test 直接导入。
+//
+// 四个位置：底部居中（默认）、右下、右上、左下。悬浮不占文档流（N1）。
+// - 底部居中：N1 已在 5 个页面、1440 与 1280 两种宽度验过不碰受保护区域，不再挪；
+// - 三个角：弹出的那一摞和“不能挡”的区域（顶栏、页头操作按钮、看盘标签栏与标签搜索框、五档、逐笔、两处快捷下单、
+//   看盘下方面板页签栏、涨跌家数）相交时横向让开：靠右的往左挪到挡住它的那块左边，靠左的往右挪；挪到另一侧也放不下时
+//   退回底部居中（fellBack）。右上从顶栏下方开始（顶栏 48px + 8px），顶栏的下拉菜单、消息中心层级更高，盖在它上面。
+// - 窄屏（< 640px）一律贴底整宽。
+
+import type { ToastPosition } from '../newsPrefs.ts'
+
+export type Box = { left: number; top: number; right: number; bottom: number }
+export type Placement = { position: ToastPosition; inset: number; fellBack: boolean }
+
+export const TOAST_EDGE = 16
+export const TOAST_TOP = 56
+export const TOAST_NARROW_PX = 640
+/** 角上一摞的宽度（底部居中仍是 N1 的 480px）。 */
+export const TOAST_CORNER_WIDTH = 400
+
+/** 不能挡的区域（与 tools/ux-review 的 N1 验收、Fable 评审 #142 的清单一致）。 */
+export const TOAST_AVOID_SELECTORS = [
+  'header.topbar', '.mt-page-header-actions', '.wtabs', '.wtabs-search', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]',
+  '[data-ux-block="quick-order"]', '.term-bottom-head', '[data-ux-block="breadth"]', '[data-notify-avoid]',
+]
+
+export function cornerWidth(viewportWidth: number): number {
+  return Math.min(TOAST_CORNER_WIDTH, viewportWidth - 2 * TOAST_EDGE)
+}
+
+/** 这一摞在视口里占的矩形；inset 是从所在一侧边缘多让出的距离。 */
+export function stackBox(position: ToastPosition, viewport: { width: number; height: number }, height: number, inset = 0): Box {
+  const W = viewport.width
+  const H = viewport.height
+  if (W < TOAST_NARROW_PX) return { left: 8, right: W - 8, top: H - 8 - height, bottom: H - 8 }
+  if (position === 'bottom-center') {
+    const w = Math.min(480, W - 2 * TOAST_EDGE)
+    const left = (W - w) / 2
+    return { left, right: left + w, top: H - TOAST_EDGE - height, bottom: H - TOAST_EDGE }
+  }
+  const w = cornerWidth(W)
+  const top = position === 'right-top' ? TOAST_TOP : H - TOAST_EDGE - height
+  if (position === 'left-bottom') {
+    const left = TOAST_EDGE + inset
+    return { left, right: left + w, top, bottom: top + height }
+  }
+  const right = W - TOAST_EDGE - inset
+  return { left: right - w, right, top, bottom: top + height }
+}
+
+export function overlaps(a: Box, b: Box): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+/**
+ * 算出这一摞放在哪：所选位置相交时横向让开（最多让 4 次，每次让到挡住它的那块外侧 8px），让不开退回底部居中。
+ * avoid 只传视口里看得见的区域。
+ */
+export function placeStack(position: ToastPosition, viewport: { width: number; height: number }, height: number, avoid: readonly Box[]): Placement {
+  if (position === 'bottom-center' || viewport.width < TOAST_NARROW_PX) return { position, inset: 0, fellBack: false }
+  let inset = 0
+  for (let i = 0; i < 4; i++) {
+    const box = stackBox(position, viewport, height, inset)
+    const hits = avoid.filter(a => overlaps(box, a))
+    if (hits.length === 0) return { position, inset, fellBack: false }
+    if (position === 'left-bottom') {
+      const right = Math.max(...hits.map(h => h.right))
+      inset = right + 8 - TOAST_EDGE
+      if (TOAST_EDGE + inset + cornerWidth(viewport.width) > viewport.width - TOAST_EDGE) break
+    } else {
+      const left = Math.min(...hits.map(h => h.left))
+      inset = viewport.width - TOAST_EDGE - (left - 8)
+      if (viewport.width - TOAST_EDGE - inset - cornerWidth(viewport.width) < TOAST_EDGE) break
+    }
+  }
+  return { position: 'bottom-center', inset: 0, fellBack: true }
+}
+
+/**
+ * 同时显示几条（v7 N3，主人：“一个结束以后才出第二条，可以同时弹好几个”）：新的一条进来后，显示中的超过 max 条，
+ * 最旧的先收进消息中心。返回要收起的那几条（按从旧到新）。
+ */
+export function overflowToFold<T>(visible: readonly T[], max: number): T[] {
+  const n = visible.length - Math.max(1, max)
+  return n > 0 ? visible.slice(0, n) : []
+}

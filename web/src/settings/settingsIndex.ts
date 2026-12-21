@@ -41,6 +41,8 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'news.notify.thresholds', group: 'notify', title: '资讯弹出阈值', desc: '每类资讯到什么级别才弹出', more: '推送到机器人也用同一套阈值。', keywords: '通知阈值 资讯通知 弹窗 弹出 行业 宏观 公告 海外 级别 重要 紧急' },
   { key: 'news.notify.mineBoost', group: 'notify', title: '与我相关的资讯降一级', desc: '提到自选持仓的阈值降一级', more: '例如行业设为“仅紧急”时，与我相关的“重要”资讯也会弹。', keywords: '自选 持仓 相关' },
   { key: 'news.notify.perMinute', group: 'notify', title: '每分钟最多弹出', desc: '默认不限制，同一事件只弹一次', more: '同一事件有多个来源时只弹一次，只更新“N 个来源”。选了上限时，同一分类 60 秒内最多 1 条，超出的合并成“另有 N 条”。', keywords: '频率 上限 刷屏 不限制 限频' },
+  { key: 'news.toastMax', group: 'notify', title: '同时显示条数', desc: '网页里同时弹出几条资讯', more: '1–5 条，默认 3 条。每条各自 3 秒后收起，鼠标停在哪条上哪条暂停；超出时最旧的先收进消息中心。只保存在这个浏览器。', keywords: '同时 多条 堆叠 弹窗 条数 一条一条' },
+  { key: 'news.toastPosition', group: 'notify', title: '弹出位置', desc: '资讯弹出放在屏幕哪个角', more: '默认底部居中（不挡顶栏、看盘标签栏、五档、逐笔和快捷下单）。选右上、右下或左下时，碰到这些区域会自动让开，让不开时退回底部居中。只保存在这个浏览器。', keywords: '位置 右上 右下 左下 底部 居中 角落 弹窗' },
   { key: 'news.autoRefresh', group: 'notify', title: '自动刷新新资讯', desc: '新资讯直接并入资讯页列表', more: '新并入的几条会短暂高亮；往下翻看时不插入，只在列表上方浮出条数，回到顶部再并入。关掉后改为“有 N 条新资讯 · 点击刷新”。只保存在这个浏览器。', keywords: '自动刷新 新资讯 列表 点击刷新 实时 自动并入' },
   { key: 'news.systemNotify', group: 'notify', title: '系统通知', desc: '用浏览器的系统通知弹出资讯', more: '和网页内弹出用同一套阈值与免打扰，标题是级别与来源，点一下打开这条资讯。默认只在本站页面都在后台或最小化时弹；开了多个标签页也只弹一次。只保存在这个浏览器。', keywords: '系统通知 桌面通知 浏览器通知 notification 后台 最小化 弹窗' },
   { key: 'news.systemForeground', group: 'notify', title: '前台时也弹系统通知', desc: '页面在前台时也弹系统通知', more: '默认关：页面在前台时只用网页内的一行通知。只保存在这个浏览器。', keywords: '前台 系统通知 桌面通知' },

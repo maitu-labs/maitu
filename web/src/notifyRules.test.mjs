@@ -271,5 +271,5 @@ test('skipQueue: general items skip the queue once two are waiting; important an
   assert.equal(skipQueue(5, 3), false)
   const { readFileSync } = await import('node:fs')
   const center = readFileSync(new URL('./ui/NotificationCenter.tsx', import.meta.url), 'utf8')
-  assert.match(center, /if \(skipQueue\(Math\.max\(0, visible - 1\), toast\.item\.importance\)\) return/)
+  assert.match(center, /if \(skipQueue\(Math\.max\(0, visible - max\), toast\.item\.importance\)\) return/)
 })

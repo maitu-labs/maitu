@@ -46,7 +46,13 @@ export type StreamHub = {
   isDropped(topics: string | string[]): boolean
   /** 名额截断的结果变化时回调。 */
   subscribeBudget(listener: () => void): () => void
+  /**
+   * v7 N3：连接状态的只读统计（顶栏状态点的悬停用）：当前状态从什么时候开始（毫秒），按主题类别（topic 冒号前那段，
+   * 如 news、alerts、quote）记最近一次收到事件的时间，以及连续失败次数。只读，不影响连接。
+   */
+  stats(): StreamStats
 }
+export type StreamStats = { status: StreamStatus; since: number; lastAt: Record<string, number>; failures: number }
 type Subscriber = {
   topics: Set<string>
   /** 调用方给的顺序（去重、不排序）：名额不够时按这个顺序留前面的，看盘页列表留的是排在前面的那些行。 */
@@ -131,6 +137,11 @@ export function nextBackoff(attempt: number, base: number = BACKOFF_BASE_MS, max
   return Math.min(base * 2 ** Math.max(0, attempt), max)
 }
 
+/** v7 N3：事件的主题类别（统计用）：topic 冒号前那段（quote:stock:600519 → quote）；旧格式没有 topic 时用事件名。 */
+export function topicFamily(topic: string, type: string): string {
+  return (topic || type).split(':')[0] || type
+}
+
 /** 连续失败次数到达阈值视为离线（降级轮询），之前为重连中。 */
 export function statusAfterFailure(failures: number): StreamStatus {
   return failures >= OFFLINE_AFTER_FAILURES ? 'offline' : 'reconnecting'
@@ -156,6 +167,8 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
   const refs = new Map<string, number>() // topic -> 引用计数
   const statusListeners = new Set<(status: StreamStatus) => void>()
   let status: StreamStatus = 'idle'
+  let statusSince = Date.now()
+  const lastAt: Record<string, number> = {}
   let source: StreamSource | null = null
   let sourceKey = ''
   let listened = new Set<string>()
@@ -191,12 +204,14 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
   const setStatus = (next: StreamStatus) => {
     if (status === next) return
     status = next
+    statusSince = Date.now()
     for (const listener of [...statusListeners]) listener(next)
   }
 
   const dispatch = (type: string, raw: string) => {
     let envelope: { topic: string; data: unknown }
     try { envelope = parseEnvelope(raw) } catch { return }
+    lastAt[topicFamily(envelope.topic, type)] = Date.now()
     for (const sub of [...subscribers]) {
       if (!subscribers.has(sub)) continue
       if (envelope.topic && !sub.topics.has(envelope.topic)) continue
@@ -381,6 +396,7 @@ export function createStreamHub(env: StreamHubEnv): StreamHub {
       }
     },
     getStatus: () => status,
+    stats: () => ({ status, since: statusSince, lastAt: { ...lastAt }, failures }),
     subscribeStatus(listener: (status: StreamStatus) => void) {
       statusListeners.add(listener)
       return () => { statusListeners.delete(listener) }

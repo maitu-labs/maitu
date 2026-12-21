@@ -212,3 +212,30 @@ test('unsupported EventSource goes straight to offline so callers fall back to p
   advance(80)
   assert.equal(hub.getStatus(), 'offline')
 })
+
+// v7 N3：顶栏状态点用的只读统计：状态从什么时候开始、各类主题最近一次收到事件的时间、连续失败次数。
+test('stats record when the status changed and when each topic family last pushed', async () => {
+  const { topicFamily } = await import('./streamHubCore.ts')
+  assert.equal(topicFamily('quote:stock:600519', 'quote'), 'quote')
+  assert.equal(topicFamily('news', 'news'), 'news')
+  assert.equal(topicFamily('', 'tick'), 'tick')
+  const { env, advance, open } = fakeEnv()
+  const hub = createStreamHub(env)
+  hub.subscribe({ topics: ['news', 'quote:stock:600519'], handlers: { news: () => {}, quote: () => {} } })
+  advance(100)
+  const src = open()[0]
+  src.onopen?.()
+  const before = hub.stats()
+  assert.equal(before.status, 'connected')
+  assert.ok(before.since > 0)
+  assert.equal(before.lastAt.news, undefined)
+  src.emit('news', 'news', { id: 'x' })
+  src.emit('quote', 'quote:stock:600519', { price: 1 })
+  const after = hub.stats()
+  assert.ok(after.lastAt.news > 0 && after.lastAt.quote > 0)
+  after.lastAt.news = 0
+  assert.ok(hub.stats().lastAt.news > 0, '返回的是副本')
+  src.onerror?.()
+  assert.equal(hub.stats().status, 'reconnecting')
+  assert.equal(hub.stats().failures, 1)
+})

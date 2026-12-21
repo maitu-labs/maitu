@@ -79,13 +79,13 @@ test('notice content: title has level and source, body is headline + summary, ta
 })
 
 test('news prefs: auto refresh on, system notifications off by default; stored values survive', () => {
-  assert.deepEqual(defaultNewsPrefs, { autoRefresh: true, systemNotify: false, systemForeground: false })
+  assert.deepEqual(defaultNewsPrefs, { autoRefresh: true, systemNotify: false, systemForeground: false, toastMax: 3, toastPosition: 'bottom-center' })
   assert.deepEqual(parseNewsPrefs(null), defaultNewsPrefs)
-  assert.deepEqual(parseNewsPrefs({ autoRefresh: false, systemNotify: 'yes' }), { autoRefresh: false, systemNotify: false, systemForeground: false })
+  assert.deepEqual(parseNewsPrefs({ autoRefresh: false, systemNotify: 'yes' }), { autoRefresh: false, systemNotify: false, systemForeground: false, toastMax: 3, toastPosition: 'bottom-center' })
   const mem = new Map()
   const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) }
-  writeNewsPrefs({ autoRefresh: false, systemNotify: true, systemForeground: true }, storage)
-  assert.deepEqual(readNewsPrefs(storage), { autoRefresh: false, systemNotify: true, systemForeground: true })
+  writeNewsPrefs({ autoRefresh: false, systemNotify: true, systemForeground: true, toastMax: 5, toastPosition: 'right-top' }, storage)
+  assert.deepEqual(readNewsPrefs(storage), { autoRefresh: false, systemNotify: true, systemForeground: true, toastMax: 5, toastPosition: 'right-top' })
 })
 
 test('settings: the three local switches live in the notify settings, system notify asks permission in the click', async () => {
