@@ -1,5 +1,5 @@
 import { beijingStamp, signedPct } from './fmt'
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTerminalHost } from './ui/useTerminalHost'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { MoreHorizontal, Power, RefreshCw, SlidersHorizontal } from 'lucide-react'
@@ -55,6 +55,8 @@ function label(ms: number, daily: boolean) {
   return beijingStamp(ms, daily)
 }
 const baseOf = (sym: string) => splitPair(sym)?.base ?? sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
+// 日 K 双击弹出的当天（UTC 日）1 分钟走势卡片：按需加载（与 K 线渲染器同样不进加密页首屏包）。
+const DayMinuteCard = lazy(() => import('./charts/DayMinuteCard').then((m) => ({ default: m.DayMinuteCard })))
 const hashSymbol = () => new URLSearchParams(location.hash.split('?')[1]).get('symbol') ?? ''
 // X3：URL 同时携带 venue/market，切换品种时保留选择。
 // v5 W5：永续并入加密行情页（方案 5.3、6.4），下方面板默认打开“合约指标”；v5 W11 起旧地址 #/markets/perp 跳到本页（参数保留）。
@@ -592,6 +594,13 @@ export default function Crypto() {
       })
   }, [symbol, interval, venue, market])
 
+  // 日 K（现货）双击某一根：弹出这一天（UTC 日）的 1 分钟走势卡片；换品种、周期、交易所或市场时关掉。
+  const [dayCard, setDayCard] = useState<{ date: string; at: { x: number; y: number } } | null>(null)
+  useEffect(() => { setDayCard(null) }, [symbol, interval, venue, market])
+  const dayCardOn = interval === '1d' && market === 'spot'
+  const openDay = useCallback((date: string, at: { x: number; y: number }) => setDayCard({ date, at }), [])
+  const loadDay = useCallback((date: string, signal: AbortSignal) => api.cryptoMinuteDay(symbol, date, venue, signal), [symbol, venue])
+
   const kline = useMemo<KlineData | null>(() => {
     void chartTheme // K 线渲染器在主题切换时按新 CSS 变量重建（chartTheme 变化即换肤）
     if (bars.length === 0) return null
@@ -761,6 +770,7 @@ export default function Crypto() {
               seriesKey={`${symbol}:${interval}:${venue}:${market}`}
               onReachLeft={loadOlder}
               loadingMore={loadingMore}
+              onBarActivate={dayCardOn ? openDay : undefined}
             />
           </Suspense>
         ) : (
@@ -771,6 +781,12 @@ export default function Crypto() {
                   : <>{error ? `${pairLabel(symbol)} 的 K 线没取到` : `本地还没有 ${pairLabel(symbol)} ${IV_TEXT[interval] ?? interval} K 线`}
                     <button type="button" className="btn h-7 px-2.5 text-xs" onClick={sync} disabled={busy || !!running}>立即同步</button></>}
           </div>
+        )}
+        {dayCard && dayCardOn && kline && (
+          <Suspense fallback={null}>
+            <DayMinuteCard key={`${symbol}:${venue}`} title={pairLabel(symbol)} symbol={symbol} date={dayCard.date} at={dayCard.at} dates={kline.dates}
+              digits={kline.digits ?? 2} load={loadDay} onDate={(date) => setDayCard((c) => (c ? { ...c, date } : c))} onClose={() => setDayCard(null)} />
+          </Suspense>
         )}
       </div>
     </div>

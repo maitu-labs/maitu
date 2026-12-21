@@ -13,6 +13,38 @@ export type TerminalKeyEvent = {
 /** 焦点在这些元素里时不抢键（与 A 股看盘相同）。 */
 export const TERMINAL_KEY_BLOCKERS = 'input, textarea, select, [contenteditable="true"], [role="dialog"], dialog, [role="listbox"], [role="separator"], [role="slider"]'
 
+/** 只用到 DOM 元素的这两样，单测里可以用假对象。 */
+export type KeyFocusTarget = { closest(selector: string): unknown; isContentEditable?: boolean }
+type Container = { contains(node: never): boolean }
+
+/** 焦点在 TERMINAL_KEY_BLOCKERS 里（或可编辑区域）时页面快捷键不抢键。各页守卫都用这一条。 */
+export function terminalKeyBlocked(target: KeyFocusTarget | null): boolean {
+  return !!target && (!!target.isContentEditable || !!target.closest(TERMINAL_KEY_BLOCKERS))
+}
+
+/** 空格 / 回车会激活的控件。 */
+export const KEY_ACTIVATABLE = 'button, a, summary'
+
+/**
+ * v7（12-21 反馈“从别的页点进云图后按空格不能固定浮窗”）：空格 / 回车只在焦点停在“本页里的”按钮、链接上时留给它们
+ * （键盘用户在左栏、表格视图、浮窗里按按钮）。页面外的控件（点导航进来后焦点停在顶栏导航链接上）不吃页面快捷键。
+ */
+export function focusOwnsActivation(key: string, target: KeyFocusTarget | null, page: Container | null): boolean {
+  if (key !== ' ' && key !== 'Spacebar' && key !== 'Enter') return false
+  if (!target || !target.closest(KEY_ACTIVATABLE)) return false
+  return !!page && page.contains(target as never)
+}
+
+/**
+ * 切页后是否把焦点移到主内容区：只在焦点停在顶栏的链接、按钮上（点导航进来）时移；
+ * 焦点在输入框、对话框等处（TERMINAL_KEY_BLOCKERS），或已经在页面里（页面自己聚焦了搜索框）时不动。
+ */
+export function shouldFocusMainAfterNav(active: KeyFocusTarget | null, header: Container | null): boolean {
+  if (!active || !header || !header.contains(active as never)) return false
+  if (terminalKeyBlocked(active)) return false
+  return !!active.closest(KEY_ACTIVATABLE)
+}
+
 /**
  * 按键 → 动作。blocked：焦点在 TERMINAL_KEY_BLOCKERS 里；allow 限定页面支持哪几类（加密页不开 step、toggle）。
  * F5 和 A 股一样不看焦点（否则在输入框里按 F5 会整页刷新），但 Shift / Ctrl + F5 留给浏览器。

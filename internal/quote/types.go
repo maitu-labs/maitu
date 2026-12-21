@@ -300,7 +300,7 @@ type MinutePoint struct {
 	Label string  `json:"label"` // HH:MM
 	Price float64 `json:"price"`
 	Avg   float64 `json:"avg"`
-	Vol   float64 `json:"vol"` // 股
+	Vol   float64 `json:"vol"` // 股；指数为成交额（元，通达信指数分时的“量”是成交额）
 }
 
 // MinuteEvent 是 minute 主题的事件：Full 为 true 时 Points 是全天全量（校准后），否则只含变化的点。

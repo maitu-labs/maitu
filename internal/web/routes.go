@@ -135,6 +135,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/risk-map/settings", s.auth(s.riskMapSettingsGet))
 	api.HandleFunc("PUT /api/risk-map/settings", s.auth(s.riskMapSettingsPut))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/minute", s.auth(s.securityMinute))
+	api.HandleFunc("GET /api/securities/{kind}/{code}/minute-day", s.auth(s.securityMinuteDay)) // 日 K 双击：历史某一天的分时
 	api.HandleFunc("GET /api/securities/{kind}/{code}/ticks", s.auth(s.securityTicks))
 	api.HandleFunc("GET /api/quote/status", s.auth(s.quoteStatus))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/news", s.auth(s.securityNews))
@@ -246,6 +247,7 @@ func (s *Server) registerStorageRoutes(api *http.ServeMux) {
 func (s *Server) registerCryptoRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/crypto", s.auth(s.cryptoState))
 	api.HandleFunc("GET /api/crypto/klines", s.auth(s.cryptoKlines))
+	api.HandleFunc("GET /api/crypto/minute-day", s.auth(s.cryptoMinuteDay)) // 日 K 双击：某一天（UTC）的 1 分钟走势
 	api.HandleFunc("GET /api/crypto/price", s.auth(s.cryptoPrice))
 	api.HandleFunc("GET /api/crypto/tickers", s.auth(s.cryptoTickers))
 	api.HandleFunc("GET /api/crypto/resonance", s.auth(s.cryptoResonance))

@@ -394,7 +394,7 @@ const V4_SCENARIOS = [
     dims: ['A', 'B', 'D', 'G', 'H'],
     title: '在云图里看一只个股：悬停看日 K 和子行业排行，切换排序，固定浮窗，进看盘',
     phase: 'both',
-    pass: '浮窗 ≤800ms 出现；S 切排序、Space 固定可用；Enter 或点击 1 次进看盘；浮窗内全部名称 + 代码',
+    pass: '浮窗 ≤800ms 出现；S 切排序、Space 固定可用；Enter 或点击 1 次进看盘；浮窗内全部名称 + 代码；从别的页点顶栏“云图”进来后不点页面直接按 Space 也能固定',
     async run(h) {
       const root = await h.gotoFeature('#/cloud', CLOUD_ROOT, '云图一级页（P6）')
       if (!root) return
@@ -449,6 +449,20 @@ const V4_SCENARIOS = [
       const ok = /^#\/(watch|quote)\//.test(landed)
       h.note(ok ? `Enter 进看盘：${landed}` : `Enter 没有进看盘（当前 ${landed}）`)
       h.clue('D', ok ? '悬停 → Enter 1 步进看盘' : '没能 1 步进看盘')
+      // v7（12-21 反馈）：从别的页点顶栏“云图”进来，不点页面空白处，悬停后直接按空格就要固定浮窗
+      // （以前焦点停在导航链接上，空格被链接吃掉）。
+      const focus = await navClickIn(h, 'cloud', ['[data-ux-block="cloud-map"]'])
+      if (!focus) return h.record('not-observed', '从导航进云图后直接按空格固定浮窗', '顶栏没有“云图”链接或云图没画出')
+      const map2 = await h.find(['[data-ux-block="cloud-map"]'], { timeout: 3000 })
+      const box2 = map2 ? await map2.boundingBox() : null
+      if (box2) await h.page.mouse.move(box2.x + box2.width * 0.25, box2.y + box2.height * 0.35, { steps: 4 })
+      const tip2 = h.page.locator('[data-ux-block="cloud-tooltip"]').first()
+      if (!(await tip2.waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false))) return h.record('not-observed', '从导航进云图后直接按空格固定浮窗', '悬停 3 秒内没有浮窗')
+      await h.page.keyboard.press('Space')
+      await h.page.waitForTimeout(400)
+      const pinned2 = (await tip2.getAttribute('data-pinned').catch(() => null)) === 'true'
+      h.record(pinned2 ? 'pass' : 'fail', '从导航进云图后直接按空格固定浮窗', `切页后焦点在 ${focus}；按空格后浮窗${pinned2 ? '已固定' : '没有固定'}`)
+      if (pinned2) await h.page.keyboard.press('Escape')
     },
   },
   {
@@ -2144,6 +2158,23 @@ async function w2AskAIContext(h, what, check) {
 /** 焦点移出输入框（键盘场景要在“没有输入框焦点”时按键）。 */
 const w2Blur = (h) => h.page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur() })
 
+/**
+ * v7（12-21 反馈）：先到今日页，再像用户那样点顶栏导航进来（不点页面空白处、不 blur），等 ready 出现。
+ * 返回切页后焦点所在元素的简述；顶栏没有这个链接或页面没出来时返回 null。
+ */
+async function navClickIn(h, navKey, ready) {
+  await h.goto('#/today')
+  const link = h.page.locator(`nav[aria-label="一级导航"] a[data-nav-key="${navKey}"]`).first()
+  if (!(await link.isVisible().catch(() => false))) return null
+  await h.click(link, `顶栏导航点进 ${navKey}`)
+  if (!(await h.find(ready, { timeout: 15000 }))) return null
+  return h.page.evaluate(() => {
+    const a = document.activeElement
+    if (!a || a === document.body) return 'body'
+    return a.closest('header') ? `顶栏 ${a.tagName.toLowerCase()}${a.getAttribute('data-nav-key') ? `[${a.getAttribute('data-nav-key')}]` : ''}` : a.tagName.toLowerCase() === 'main' ? '主内容区' : a.tagName.toLowerCase()
+  })
+}
+
 export const V7_W2_SCENARIOS = [
   {
     id: 'X13', suite: 'v7',
@@ -2228,8 +2259,27 @@ export const V7_W2_SCENARIOS = [
     dims: ['D', 'H'],
     title: '不用鼠标切股票和周期（A 股、美股、加密）',
     phase: 'any',
-    pass: 'A 股看盘：PageUp / PageDown 等同 ↑↓ 切左栏、[ ] 在工具栏的周期间前后切；美股页：↑↓ 与 PageUp / PageDown 切左栏、F5 在分钟图与日 K 之间切、[ ] 在周期间前后切；加密页 [ ] 切周期；输入框有焦点时不触发；? 帮助里列出这些键；美股页问 AI 时请求里带上当前美股（v7 12-21 反馈，回放桩下验）',
+    pass: 'A 股看盘：PageUp / PageDown 等同 ↑↓ 切左栏、[ ] 在工具栏的周期间前后切；美股页：↑↓ 与 PageUp / PageDown 切左栏、F5 在分钟图与日 K 之间切、[ ] 在周期间前后切；加密页 [ ] 切周期；从今日页点顶栏导航进来后不点页面直接按键也生效；输入框有焦点时不触发；? 帮助里列出这些键；美股页问 AI 时请求里带上当前美股（v7 12-21 反馈，回放桩下验）',
     async run(h) {
+      // v7（12-21 反馈）：从今日页点顶栏导航进来，不点页面、不 blur，直接按键就要生效（焦点停在导航链接上也不行）。
+      {
+        const periodSel = '[role=tablist][aria-label="图表周期"] [aria-selected="true"], [data-ux-block="crypto-toolbar"] [aria-label="周期"] button.on'
+        const period = async () => (await h.page.locator(periodSel).first().innerText().catch(() => '')).trim()
+        const hash = () => h.page.evaluate(() => location.hash)
+        for (const [navKey, label, keys] of [['watch', 'A 股看盘', ['PageDown', ']']], ['us', '美股', ['ArrowDown', 'F5']], ['markets', '加密', [']']]]) {
+          const focus = await navClickIn(h, navKey, [periodSel])
+          if (!focus) { h.record('not-observed', `从导航进${label}后直接按键`, '顶栏没有这个入口或页面没出来'); continue }
+          const got = []
+          for (const key of keys) {
+            const before = `${await hash()} ${await period()}`
+            await h.press(key, `${label} ${key}（导航点进来后直接按）`)
+            await h.find([periodSel], { timeout: 10000 })
+            const after = `${await hash()} ${await period()}`
+            got.push({ key, ok: after !== before, text: `${key}: ${before} → ${after}` })
+          }
+          h.record(got.every((g) => g.ok) ? 'pass' : 'fail', `从导航进${label}后直接按 ${keys.join('、')} 生效`, `切页后焦点在 ${focus}；${got.map((g) => g.text).join('；')}`)
+        }
+      }
       // v7-W7：A 股看盘部分（左栏切到“指数”分类：固定 7 只，自选只有一两只时上一只 / 下一只会回绕到自己）。
       {
         const cnTab = '[data-ux-block="chart-tools"] [role=tablist][aria-label="图表周期"] [aria-selected="true"]'
@@ -3081,6 +3131,149 @@ SCENARIOS.push({
     const row = (after?.rows ?? []).find((r) => r.code === target.code)
     if (placed && row) h.record(row.sellable === target.sellable - half ? 'pass' : 'fail', '可卖数量扣掉待成交卖单', `${target.sellable} → ${row.sellable}`)
     await h.shot('x10-placed', { locator: quick })
+  },
+})
+
+// v7 历史分时：日 K 上双击某一天，弹出当天分时卡片（A 股走通达信历史分时，加密走交易所 1 分钟线）。UX_SCENARIOS=X21。只读。
+// 双击的那一根靠“移鼠标读图例日期”二分找到（K 线画在 canvas 上）：图例第一格是十字线所在那根的日期，随横坐标单调。
+// 核对口径：卡片标题日期 = 双击那天；接口给出的分时末点 = 当天收盘价 = 日线接口里那天的不复权收盘价（加密为当天 UTC 日 K 收盘）。
+
+/** 在容器里的 K 线图上找到 date 那一根的横坐标（视口坐标）；日期不在可见范围时向右拖动图表看更早的，最多拖 3 次。 */
+async function histBarPoint(h, container, date) {
+  for (let drag = 0; drag <= 3; drag++) {
+    const box = await h.page.locator(`${container} canvas`).first().boundingBox().catch(() => null)
+    if (!box) return null
+    const y = box.y + box.height * 0.45
+    const at = async (x) => {
+      await h.page.mouse.move(x, y)
+      await h.page.waitForTimeout(60)
+      return h.page.evaluate((sel) => {
+        const legend = document.querySelector(`${sel} div.mono > span.font-medium`)
+        return legend?.textContent?.trim().slice(0, 10) ?? ''
+      }, container)
+    }
+    let lo = box.x + 8, hi = box.x + box.width - 80
+    const left = await at(lo)
+    if (left && left > date) {
+      await h.page.mouse.move(box.x + box.width * 0.25, y)
+      await h.page.mouse.down()
+      await h.page.mouse.move(box.x + box.width * 0.85, y, { steps: 8 })
+      await h.page.mouse.up()
+      await h.page.waitForTimeout(1200)
+      continue
+    }
+    for (let i = 0; i < 14 && hi - lo > 1; i++) {
+      const mid = (lo + hi) / 2
+      const d = await at(mid)
+      if (!d) { hi = mid; continue }
+      if (d === date) return { x: mid, y }
+      if (d < date) lo = mid
+      else hi = mid
+    }
+    const last = await at(hi)
+    return last === date ? { x: hi, y } : null
+  }
+  return null
+}
+
+/** dates（升序）里不晚于 target 的最后一天。 */
+function histPickDate(dates, target) {
+  let pick = null
+  for (const d of dates) if (d <= target) pick = d
+  return pick
+}
+
+const histDaysAgo = (n) => new Date(Date.now() + 8 * 3600_000 - n * 86400_000).toISOString().slice(0, 10)
+
+/** 双击 date 那一根，等卡片出来，核对日期、末点与收盘；返回是否通过。 */
+async function histOpenCard(h, container, date, label, verify) {
+  const pt = await histBarPoint(h, container, date)
+  if (!pt) { h.record('fail', `${label}：在日 K 上找到 ${date} 那一根`, '图例日期二分没找到（图表没画出或日期不在本地日线里）'); return false }
+  await h.page.mouse.dblclick(pt.x, pt.y)
+  const card = await h.find(['[data-dmcard]'], { timeout: 8000 })
+  if (!card) { h.record('fail', `${label}：双击 ${date} 弹出分时卡片`, '8 秒内没出现卡片'); return false }
+  await h.page.locator('[data-dmcard] canvas, [data-dmcard] [data-dmcard-reason]').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+  const shown = await card.getAttribute('data-date')
+  const close = (await h.page.locator('[data-dmcard] [data-stat="收"]').first().textContent().catch(() => ''))?.trim()
+  const reason = (await h.page.locator('[data-dmcard] [data-dmcard-reason]').first().textContent().catch(() => ''))?.trim()
+  h.record(shown === date ? 'pass' : 'fail', `${label}：双击 ${date} 弹出那一天的分时卡片`, `卡片日期 ${shown}${reason ? `；卡片说明「${reason}」` : ''}`)
+  const v = await verify(date)
+  h.record(v.ok ? 'pass' : 'fail', `${label}：${date} 分时末点等于当天收盘`, `${v.text}；卡片“收” ${close || '—'}`)
+  return shown === date
+}
+
+SCENARIOS.push({
+  id: 'X21', suite: 'v7',
+  dims: ['A', 'B', 'C'],
+  title: '在日 K 上双击某一天，看那天的分时',
+  phase: 'any',
+  pass: 'A 股看盘日 K 上双击 30 天前、1 年前各一根：卡片出现、标题是那一天，分时末点等于当天不复权收盘价（日线接口同日收盘），昨收为真实昨收；Esc 关闭。加密现货日 K 同理（末点等于那天 UTC 日 K 收盘）。1440、1280 宽各截一张',
+  async run(h) {
+    const code = h.code
+    const series = await h.apiJSON(`/api/securities/stock/${code}/series?local=1`)
+    const dates = series?.dates ?? []
+    const rawClose = new Map(dates.map((d, i) => [d, series.close[i]]))
+    const period = '[data-ux-block="chart-tools"] [role=tablist][aria-label="图表周期"]'
+    await h.goto(`#/watch?kind=stock&code=${code}`)
+    await h.find([period], { timeout: 10000 })
+    await h.click(h.page.locator(`${period} [role=tab]`, { hasText: '日K' }).first(), '切到日 K')
+    await h.find(['.wchart canvas'], { timeout: 10000 })
+    await h.page.waitForTimeout(1500)
+    const cnVerify = async (date) => {
+      const md = await h.apiJSON(`/api/securities/stock/${code}/minute-day?date=${date}`)
+      const last = md?.points?.at(-1)?.price
+      const raw = rawClose.get(date)
+      const ok = !!md?.available && last != null && Math.abs(last - md.close) < 0.0015 && (raw == null || Math.abs(last - raw) < 0.0015)
+      return { ok, text: md?.available ? `末点 ${last}，接口收盘 ${md.close}，日线不复权收盘 ${raw ?? '本地没有'}，昨收 ${md.preClose}${md.preCloseNote ? `（${md.preCloseNote}）` : ''}，来源 ${md.source}${md.cached ? '（缓存）' : ''}` : `不可用：${md?.reason ?? '接口没返回'}` }
+    }
+    for (const [n, label] of [[30, 'A 股 30 天前'], [365, 'A 股 1 年前']]) {
+      const date = histPickDate(dates, histDaysAgo(n))
+      if (!date) { h.record('not-observed', label, '本地日线不够长'); continue }
+      const opened = await histOpenCard(h, '.wchart', date, label, cnVerify)
+      if (!opened) continue
+      await h.shot(`x21-cn-${n}d`)
+      if (n === 30) {
+        await h.page.setViewportSize({ width: 1280, height: 800 })
+        await h.page.waitForTimeout(800)
+        await h.shot('x21-cn-30d-1280')
+        await h.page.setViewportSize(h.viewport)
+        await h.page.waitForTimeout(500)
+      }
+      await h.page.keyboard.press('Escape')
+      await h.page.waitForTimeout(300)
+      h.record((await h.page.locator('[data-dmcard]').count()) === 0 ? 'pass' : 'fail', `${label}：Esc 关闭卡片`, '')
+    }
+
+    // 加密：BTCUSDT 现货日 K（UTC 日）
+    const state = await h.apiJSON('/api/crypto')
+    const sym = (state?.symbols ?? []).includes('BTCUSDT') ? 'BTCUSDT' : state?.symbols?.[0]
+    if (!sym) { h.record('not-observed', '加密日 K 双击', '没有配置加密品种'); return }
+    const kl = await h.apiJSON(`/api/crypto/klines?symbol=${sym}&interval=1d&to=0&limit=500&venue=auto&market=spot`)
+    const bars = kl?.bars ?? kl?.klines ?? []
+    const utcDate = (t) => new Date(t).toISOString().slice(0, 10)
+    const dayClose = new Map(bars.map((b) => [utcDate(b.t), b.c]))
+    await h.goto(`#/markets/crypto?symbol=${sym}`)
+    const iv = await h.find(['[data-ux-block="crypto-toolbar"] button:has-text("日线")', 'button:has-text("日线")'], { timeout: 10000 })
+    if (iv) await h.click(iv, '切到日线')
+    await h.find(['.crypto-chart canvas'], { timeout: 10000 })
+    await h.page.waitForTimeout(1500)
+    const cryptoVerify = async (date) => {
+      const md = await h.apiJSON(`/api/crypto/minute-day?symbol=${sym}&date=${date}&venue=auto`)
+      const last = md?.points?.at(-1)?.price
+      const k = dayClose.get(date)
+      const ok = !!md?.available && last != null && last === md.close && (k == null || Math.abs(last / k - 1) < 1e-6)
+      return { ok, text: md?.available ? `${md.points.length} 个分钟点，末点 ${last}，当天日 K 收盘 ${k ?? '本地没有'}，昨收 ${md.preClose}，来源 ${md.source}` : `不可用：${md?.reason ?? '接口没返回'}` }
+    }
+    const cdates = [...dayClose.keys()].sort()
+    for (const [n, label] of [[30, '加密 30 天前'], [365, '加密 1 年前']]) {
+      const date = histPickDate(cdates, histDaysAgo(n))
+      if (!date) { h.record('not-observed', label, '本地日 K 不够长'); continue }
+      if (await histOpenCard(h, '.crypto-chart', date, label, cryptoVerify)) {
+        await h.shot(`x21-crypto-${n}d`)
+        await h.page.keyboard.press('Escape')
+        await h.page.waitForTimeout(300)
+      }
+    }
   },
 })
 

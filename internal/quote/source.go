@@ -30,7 +30,7 @@ type Source interface {
 	Close()
 }
 
-// RawMinute 是分时数据源返回的一个点（量为手）。
+// RawMinute 是分时数据源返回的一个点（量为手；指数为成交额，单位万元，见 minuteVol）。
 type RawMinute struct {
 	Price float64
 	Avg   float64
