@@ -42,14 +42,16 @@ type mydayReason struct {
 }
 
 type mydayRow struct {
-	Kind      string        `json:"kind"`
-	Code      string        `json:"code"`
-	Name      string        `json:"name"`
-	Group     string        `json:"group"` // hold | watch
-	Price     *float64      `json:"price"`
-	PreClose  *float64      `json:"preClose"`
-	Pct       *float64      `json:"pct"` // 小数
-	QuoteTime string        `json:"quoteTime,omitempty"`
+	Kind      string   `json:"kind"`
+	Code      string   `json:"code"`
+	Name      string   `json:"name"`
+	Group     string   `json:"group"` // hold | watch
+	Price     *float64 `json:"price"`
+	PreClose  *float64 `json:"preClose"`
+	Pct       *float64 `json:"pct"` // 小数
+	QuoteTime string   `json:"quoteTime,omitempty"`
+	// QuoteNote：报价待核等说明（v7 H1）；有说明时 Price 为空，持仓市值按本地收盘估。
+	QuoteNote string        `json:"quoteNote,omitempty"`
 	Qty       float64       `json:"qty,omitempty"`
 	Value     *float64      `json:"value,omitempty"`
 	DayPnL    *float64      `json:"dayPnL,omitempty"`
@@ -343,16 +345,21 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 	for _, m := range mine {
 		row := mydayRow{Kind: m.Kind, Code: m.Code, Name: names[m.Kind+":"+m.Code], Group: m.Group, Qty: m.Qty, Reasons: []mydayReason{}}
 		var price, pre float64
+		suspect := false
 		if q, ok := quotes[m.Kind+":"+m.Code]; ok && q.Price > 0 {
 			price, pre = q.Price, q.PreClose
 			row.QuoteTime = q.Time
+		} else if ok && q.Suspect && q.PreClose > 0 {
+			// 报价待核：行情源价格不可信，不显示现价与涨跌；持仓市值按本地收盘估（今日盈亏记 0），仓位不被错价带偏
+			suspect, row.QuoteNote = true, "报价待核"
+			price, pre = q.PreClose, q.PreClose
 		} else if snap != nil {
 			if hs, ok := snap.Stocks[m.Code]; ok && hs.Price > 0 {
 				price, pre = hs.Price, hs.PreClose
 				row.QuoteTime = snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04:05")
 			}
 		}
-		if price > 0 {
+		if price > 0 && !suspect {
 			row.Price = floatPtr(price)
 			if pre > 0 {
 				row.PreClose = floatPtr(pre)
@@ -371,6 +378,9 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 			} else {
 				quotedHold = false
 			}
+		}
+		if suspect {
+			price, pre = 0, 0 // 涨跌、均线等原因不按估值用的收盘价算
 		}
 		row.Reasons = append(row.Reasons, moveReasons(m.Code, row.Name, price, pre)...)
 		row.Reasons = append(row.Reasons, reasons[m.Code]...)
