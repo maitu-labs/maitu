@@ -347,4 +347,8 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 
 	// v7-W6：持仓页盘中估值（只读：交易时段按实时价估市值、今日盈亏、总资产；任何时段都给可卖数量与下一个成交日，见 holdings_live.go）。
 	api.HandleFunc("GET /api/sim/accounts/{id}/live", s.auth(s.simLive))
+
+	// v8-G2：美股与加密的“概况”（同一个 Go 函数算，见 overview.go）。
+	api.HandleFunc("GET /api/securities/us/{code}/overview", s.auth(s.securityUSOverview))
+	api.HandleFunc("GET /api/crypto/overview", s.auth(s.cryptoOverview))
 }
