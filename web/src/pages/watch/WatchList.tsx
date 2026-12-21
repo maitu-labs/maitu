@@ -30,6 +30,7 @@ const LivePrice = memo(function LivePrice({ kind, code }: { kind: string; code: 
   const realtime = hasRealtime(kind, code)
   const snap = useQuoteSnap(realtime ? quoteKey(kind, engineCode(kind, code)) : null)
   if (!realtime) return <span className="wait">无实时</span>
+  if (snap?.feed === 'suspect') return <span className="wait" title="各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示">报价待核</span>
   if (!snap || !(snap.price > 0)) return <span className="wait">取价中</span>
   return <FlashCell value={snap.price}>{snap.price.toFixed(priceDigits(kind))}</FlashCell>
 })

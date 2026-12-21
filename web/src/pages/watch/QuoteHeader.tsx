@@ -23,6 +23,8 @@ export type HeaderExtra = {
   lo52?: number | null
   pastVols?: (number | null)[]
   peTtm?: number | null
+  peDate?: string
+  lastDate?: string
   totalMv?: number | null
   floatMv?: number | null
 }
