@@ -52,6 +52,13 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 	if s.haveLast {
 		dv = max(0, q.Volume-s.lastVol)
 		da = max(0, q.Amount-s.lastAmt)
+		// 换源的那一刻两个源的累计成交额可能差一截（成交量那边按手对齐，差得很小）：
+		// 成交额增量明显超出“成交量增量 × 累计均价”时按后者估，避免指数分时某一分钟的成交额柱突高（下次校准会盖掉）。
+		if s.lastVol > 0 && s.lastAmt > 0 {
+			if est := dv * s.lastAmt / s.lastVol; da > 3*est+1 {
+				da = est
+			}
+		}
 	}
 	s.lastVol, s.lastAmt, s.haveLast = q.Volume, q.Amount, true
 	if beforeAuctionMatch(at) || q.Volume <= 0 {
@@ -201,6 +208,7 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 			}
 		}
 		// 指数分时点的量是成交额，不能拿来校准分钟 K 的成交量（指数分钟 K 的量仍按快照累计的成交量）。
+		// 已知局限：一根分钟 K 走到一半才开始看这只指数时，这一根的量只从开始看的那笔快照累计，偏小；换到下一根就正常。
 		if s.key.Kind != KindIndex {
 			cur.V = vol
 		}

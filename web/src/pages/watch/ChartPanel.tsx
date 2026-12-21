@@ -14,7 +14,7 @@ import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
 import { useBarFeed, useMinuteFeed } from './feeds'
 import {
-  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily,
+  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily, withLiveToday,
   type BarEvent, type DailyRow, type LiveBar,
 } from './liveModel'
 import { PERIODS, isDailyPeriod, isMinutePeriod, priceDigits, type WatchPeriod } from './watchModel'
@@ -84,16 +84,9 @@ function FiveDayPanel({ sec, daily, levels }: { sec: Sec; daily: SecuritySeries 
       const i = daily.dates.findIndex((d) => d >= date)
       return i > 0 ? daily.close[i - 1] : 0
     }
-    const out: TsDay[] = daysFromMinuteBars(bars, closeBefore, 5)
-    // 今天用实时分时替换（更及时，且带真实均价）
-    if (state && state.points.length) {
-      const idx = out.findIndex((d) => d.date === state.date)
-      const today: TsDay = { date: state.date, preClose: state.preClose || out[idx - 1]?.points.at(-1)?.price || 0, points: state.points }
-      if (idx >= 0) out[idx] = today
-      else if (!out.length || state.date > out[out.length - 1].date) { out.push(today); if (out.length > 5) out.shift() }
-    }
-    return out
-  }, [bars, daily, state])
+    // 今天用实时分时替换（更及时，且带真实均价）；指数的量沿用 1 分钟 K（实时点的量是成交额），见 withLiveToday。
+    return withLiveToday(daysFromMinuteBars(bars, closeBefore, 5), state, sec.kind === 'index')
+  }, [bars, daily, state, sec.kind])
   if (!bars) return <Message>正在取五日分时…</Message>
   if (!days.length) return <Message>{error || '没有最近 5 个交易日的分钟数据'}</Message>
   return <TimeShareChart days={days} basePreClose={days[0].preClose} digits={priceDigits(sec.kind)} avgNote="前几日均价按分钟收盘价估算" levels={levels} slotLabel={slotLabel} />

@@ -261,3 +261,28 @@ test('v7-W7 time-share labels: no 09:31 before the open, live minute shows the s
   assert.equal(liveSlotLabel(first, day, undefined), null)
   assert.equal(liveSlotLabel(first, day, 'bad'), null)
 })
+
+// 指数五日：今天换成实时分时时，量沿用 1 分钟 K 的成交量（实时点的量是成交额，单位不同）；个股整天替换。
+test('withLiveToday keeps one volume unit across five days for indices', async () => {
+  const { withLiveToday } = await import('./liveModel.ts')
+  const pt = (i, price, vol, avg = price) => ({ i, t: i, label: '', price, avg, vol })
+  const days = [
+    { date: '2026-12-18', preClose: 3500, points: [pt(0, 3510, 4e7), pt(1, 3512, 3e7)] },
+    { date: '2026-12-21', preClose: 3512, points: [pt(0, 3520, 5e7), pt(1, 3521, 2e7)] },
+  ]
+  const live = { date: '2026-12-21', preClose: 3512, points: [pt(0, 3520.5, 6.1e9, 3519), pt(1, 3522, 2.4e9, 3520), pt(2, 3523, 1.9e9, 3521)] }
+  const idx = withLiveToday(days, live, true)
+  const today = idx[1].points
+  assert.deepEqual(today.map((p) => p.price), [3520.5, 3522, 3523], 'live prices are used')
+  assert.deepEqual(today.map((p) => p.vol), [5e7, 2e7, 0], 'volumes come from the 1-minute K (0 for minutes it has not reached)')
+  assert.ok(idx.flatMap((d) => d.points).every((p) => p.vol < 1e9), 'no yuan-sized amounts in an index five-day chart')
+  assert.equal(days[1].points[0].price, 3520, 'input is not mutated')
+  // 个股：整天换成实时点（量本来就是股）
+  const stock = withLiveToday(days, live, false)
+  assert.equal(stock[1].points, live.points)
+  // 1 分钟 K 里还没有今天：追加，指数的量全记 0
+  const appended = withLiveToday([days[0]], live, true)
+  assert.equal(appended.length, 2)
+  assert.deepEqual(appended[1].points.map((p) => p.vol), [0, 0, 0])
+  assert.equal(withLiveToday(days, null, true), days)
+})
