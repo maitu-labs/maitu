@@ -89,7 +89,7 @@ function AnomalyTable({ sections, fixing, notes, onFix }: {
                           {fixing === row.key ? '启动中…' : row.fix.label}
                         </button>
                       )}
-                      {!row.fix && row.recover && <span className="data-anomaly-recover" data-recover="">{row.recover}</span>}
+                      {row.recover && <span className={`data-anomaly-recover${row.fix ? ' mt-1' : ''}`} data-recover="">{row.recover}</span>}
                       {note && <div className={`mt-1 text-xs ${note.ok ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`} role="status">{note.text}</div>}
                     </td>
                   </tr>

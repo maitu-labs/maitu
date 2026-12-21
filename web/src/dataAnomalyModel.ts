@@ -23,7 +23,7 @@ export type AnomalyRow = {
   /** 影响哪些页面或结论。 */
   affects: string
   fix?: { label: string; estimate?: string }
-  /** 没有一键修复时：什么时候自动恢复（后端给的白话）。 */
+  /** 什么时候自动恢复（后端给的白话）：没有一键修复时必有；有按钮时（例如今日例行同步）写在按钮下面。 */
   recover?: string
 }
 
@@ -77,7 +77,7 @@ export function anomalyRow(domain: DataHealthDomainWithRecover): AnomalyRow {
     rawAt: domain.lastError?.at || undefined,
     affects: (domain.affects ?? []).join('、'),
     fix: domain.fix && !domain.syncing ? { label: domain.fix.label, estimate: domain.fix.estimate } : undefined,
-    recover: (domain.fix && !domain.syncing) ? undefined : domain.recover || undefined,
+    recover: domain.recover || undefined,
   }
 }
 
