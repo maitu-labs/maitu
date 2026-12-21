@@ -20,6 +20,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tencent"
 	"market-thermometer/internal/job"
+	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
 )
 
@@ -42,24 +43,26 @@ type QuoteLevel struct {
 
 // LiveQuote 是单只 A 股 / 场内 ETF 的盘中实时行情快照。
 type LiveQuote struct {
-	Kind      string       `json:"kind"`
-	Code      string       `json:"code"`
-	Name      string       `json:"name"`
-	Price     float64      `json:"price"`
-	PreClose  float64      `json:"preClose"`
-	Open      float64      `json:"open"`
-	High      float64      `json:"high"`
-	Low       float64      `json:"low"`
-	Change    float64      `json:"change"`
-	ChangePct float64      `json:"changePct"`
-	Volume    float64      `json:"volume"` // 股
-	Amount    float64      `json:"amount"` // 元
-	Date      string       `json:"date"`   // YYYY-MM-DD
-	Time      string       `json:"time"`   // YYYY-MM-DD HH:MM:SS
-	Trading   bool         `json:"trading"`
-	Source    string       `json:"source"`
-	Bids      []QuoteLevel `json:"bids,omitempty"`
-	Asks      []QuoteLevel `json:"asks,omitempty"`
+	Kind      string  `json:"kind"`
+	Code      string  `json:"code"`
+	Name      string  `json:"name"`
+	Price     float64 `json:"price"`
+	PreClose  float64 `json:"preClose"`
+	Open      float64 `json:"open"`
+	High      float64 `json:"high"`
+	Low       float64 `json:"low"`
+	Change    float64 `json:"change"`
+	ChangePct float64 `json:"changePct"`
+	Volume    float64 `json:"volume"` // 股
+	Amount    float64 `json:"amount"` // 元
+	Date      string  `json:"date"`   // YYYY-MM-DD
+	Time      string  `json:"time"`   // YYYY-MM-DD HH:MM:SS
+	Trading   bool    `json:"trading"`
+	Source    string  `json:"source"`
+	// Suspect：行情引擎判定报价待核（各源价格都偏离本地收盘过大），Price 为 0、PreClose 为本地收盘。
+	Suspect bool         `json:"suspect,omitempty"`
+	Bids    []QuoteLevel `json:"bids,omitempty"`
+	Asks    []QuoteLevel `json:"asks,omitempty"`
 }
 
 func (q LiveQuote) AlertSample() (float64, float64, time.Time, bool) {
@@ -580,6 +583,9 @@ func (p *tdxIntradayPool) fetchTDXQuote(kind, code string, now time.Time) (LiveQ
 		return LiveQuote{}, fmt.Errorf("tdx 无此标的盘口")
 	}
 	q := reply.List[0]
+	// gotdx 报价一律按“分”解码，场内基金协议单位是“厘”：价格与五档都要再换算（否则 ETF 放大 10 倍）
+	fix := func(p float64) float64 { return quote.TDXQuotePrice(tdxMarket(code), code, kind == "index", p) }
+	q.Price, q.Close, q.PreClose, q.Open, q.High, q.Low = fix(q.Price), fix(q.Close), fix(q.PreClose), fix(q.Open), fix(q.High), fix(q.Low)
 	price := q.Price
 	if price <= 0 {
 		price = q.Close
@@ -595,12 +601,12 @@ func (p *tdxIntradayPool) fetchTDXQuote(kind, code string, now time.Time) (LiveQ
 	var bids, asks []QuoteLevel
 	for _, lv := range q.BidLevels {
 		if lv.Price > 0 {
-			bids = append(bids, QuoteLevel{Price: lv.Price, Vol: int64(lv.Vol)})
+			bids = append(bids, QuoteLevel{Price: fix(lv.Price), Vol: int64(lv.Vol)})
 		}
 	}
 	for _, lv := range q.AskLevels {
 		if lv.Price > 0 {
-			asks = append(asks, QuoteLevel{Price: lv.Price, Vol: int64(lv.Vol)})
+			asks = append(asks, QuoteLevel{Price: fix(lv.Price), Vol: int64(lv.Vol)})
 		}
 	}
 	sh := now.In(ds.Shanghai)

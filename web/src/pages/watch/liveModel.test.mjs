@@ -121,6 +121,57 @@ test('daily bars aggregate into weeks and months', () => {
   assert.deepEqual(months[1], { date: '2026-12-08', o: 10.5, h: 12, l: 8, c: 9.5, v: 250 })
 })
 
+test('v7 K1: weekly and monthly bars sum the daily amount; days without amount do not count as 0', () => {
+  const rows = [
+    { date: '2026-11-30', o: 10, h: 11, l: 9, c: 10.5, v: 100, a: 1000 },
+    { date: '2026-12-01', o: 10.5, h: 12, l: 10, c: 11, v: 200, a: 2500 },
+    { date: '2026-12-07', o: 11, h: 11.5, l: 8, c: 9, v: 50, a: null },
+    { date: '2026-12-08', o: 11, h: 11.5, l: 8, c: 9, v: 50, a: 600 },
+  ]
+  const weeks = aggregateDaily(rows, 'week')
+  assert.equal(weeks[0].a, 3500)
+  assert.equal(weeks[1].a, 600)
+  assert.equal(aggregateDaily(rows.slice(2, 3), 'week')[0].a, undefined)
+  assert.equal(aggregateDaily(rows, 'month')[1].a, 3100)
+})
+
+test('v7 K1: the live daily bar carries the snapshot amount unadjusted, and none when it is 0', () => {
+  const rows = [{ date: '2026-12-09', o: 10, h: 11, l: 9, c: 10, v: 1 }]
+  const live = { date: '2026-12-10', o: 10.2, h: 10.4, l: 10.1, c: 10.4, v: 5, a: 52000 }
+  assert.equal(withLiveDaily(rows, live, 2)[1].a, 52000)
+  assert.equal(withLiveDaily(rows, { ...live, a: 0 })[1].a, undefined)
+})
+
+test('v7 K1: prevCloseColumn folds the adjustment factor into the previous close', async () => {
+  const { prevCloseColumn } = await import('./liveModel.ts')
+  // 不复权：除权日前收是除权后的昨收（91 ÷ 1.01），不是 100
+  const pc = prevCloseColumn([100, 91, 92], [200, 202, 204.22])
+  assert.equal(pc[0], null)
+  assert.ok(Math.abs(pc[1] - 91 / 1.01) < 1e-9)
+  assert.ok(Math.abs(pc[2] - 92 / (204.22 / 202)) < 1e-9)
+  // 复权口径：等于上一根收盘
+  const adj = [200, 202, 204.22]
+  prevCloseColumn(adj, adj).slice(1).forEach((x, i) => assert.ok(Math.abs(x - adj[i]) < 1e-9))
+  // 复权价缺失或不为正：算不出
+  assert.deepEqual(prevCloseColumn([10, 11, 12], [1, null, 0]), [null, null, null])
+})
+
+test('v7 K1: weekly bars take the first day prevClose; the live bar takes the snapshot preClose times the ratio', () => {
+  const rows = [
+    { date: '2026-12-07', o: 10, h: 11, l: 9, c: 10.5, v: 1, pc: 9.8 },
+    { date: '2026-12-08', o: 10.5, h: 12, l: 10, c: 11, v: 1, pc: 10.5 },
+    { date: '2026-12-14', o: 11, h: 11.5, l: 8, c: 9, v: 1, pc: null },
+  ]
+  const weeks = aggregateDaily(rows, 'week')
+  assert.equal(weeks[0].pc, 9.8)
+  assert.equal(weeks[1].pc, null)
+  const live = { date: '2026-12-15', o: 9, h: 9.5, l: 8.8, c: 9.2, v: 1, pc: 9 }
+  assert.equal(withLiveDaily(rows, live)[3].pc, 9)
+  assert.equal(withLiveDaily(rows, live, 2)[3].pc, 18)
+  assert.equal(withLiveDaily(rows, { ...live, pc: 0 })[3].pc, null)
+  assert.equal('pc' in withLiveDaily(rows, { ...live, pc: undefined })[3], false)
+})
+
 test('live daily bar appends a new day or replaces today, with sane OHLC', () => {
   const rows = [{ date: '2026-12-09', o: 10, h: 11, l: 9, c: 10, v: 1 }]
   const live = { date: '2026-12-10', o: 10.2, h: 10.1, l: 10.3, c: 10.4, v: 5 }

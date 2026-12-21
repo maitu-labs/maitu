@@ -71,6 +71,8 @@ type Options struct {
 	// Trading 判断此刻是否交易时段（可注入节假日判断）；为空用 InSession。
 	Trading func(time.Time) bool
 	Now     func() time.Time
+	// RefClose 返回本地日线最近收盘，用于核对行情源价格（偏离过大的快照不采用、交给下一个源）；为空时不核对。
+	RefClose RefCloser
 }
 
 type retryState struct {
@@ -87,6 +89,7 @@ type Engine struct {
 	names   NameResolver
 	trading func(time.Time) bool
 	now     func() time.Time
+	guard   *priceGuard
 
 	mu        sync.Mutex
 	publish   Publisher
@@ -120,7 +123,7 @@ func New(opt Options) *Engine {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
 		cfg: opt.Config.Normalized(), sel: newSelector(opt.Sources), sources: opt.Sources, detail: opt.Detail, names: opt.Names,
-		trading: opt.Trading, now: opt.Now,
+		trading: opt.Trading, now: opt.Now, guard: newPriceGuard(opt.RefClose),
 		want: map[Key]bool{}, holds: map[Key]time.Time{}, focusAt: map[Key]time.Time{}, last: map[Key]Quote{}, lastPub: map[Key]time.Time{},
 		firstOK: map[Key]bool{}, retry: map[Key]*retryState{}, series: map[Key]*series{}, detailTry: map[Key]*retryState{},
 		nameCache: map[Key]string{}, nameMiss: map[Key]time.Time{}, feeds: map[Lane]string{},
@@ -565,6 +568,7 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 	preferred := e.sel.preferred()
 	primaryOK := len(order) > 0 && order[0].Name() == preferred
 	result := make(map[Key]Quote, len(keys))
+	rejected := map[Key]float64{} // 价格不合理被拒的证券 → 本地参考收盘
 	remaining := keys
 	for _, src := range order {
 		if len(remaining) == 0 {
@@ -580,6 +584,9 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 			cancel()
 			if ctx.Err() != nil {
 				return result, false
+			}
+			if err == nil {
+				e.guard.filter(src.Name(), got, e.now(), rejected) // 价格偏离本地收盘过大（单位错等）：不采用，缺的交给下一个源
 			}
 			if err == nil && len(got) < (len(chunk)+1)/2 {
 				err = errPartial // 返回不到一半：多半是截断或连接异常，记为失败（缺的交给下一个源）
@@ -607,6 +614,21 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 			}
 		}
 		remaining = next
+	}
+	// 所有源的价格都不合理：推一笔不带价格的“报价待核”占位，页面写明原因，不显示错价、也不停在空白
+	if len(rejected) > 0 && ctx.Err() == nil {
+		suspect := map[Key]Quote{}
+		for k, ref := range rejected {
+			if _, ok := result[k]; !ok {
+				q := suspectQuote(k, ref, e.now())
+				q.RecvAt = e.now().UnixMilli()
+				result[k] = q
+				suspect[k] = q
+			}
+		}
+		if len(suspect) > 0 && emit != nil {
+			emit(suspect)
+		}
 	}
 	return result, primaryOK
 }
@@ -641,6 +663,8 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 			q.RecvAt = now.UnixMilli()
 		}
 		switch {
+		case q.Suspect:
+			q.Feed = "suspect" // 价格待核：所有源的价格都偏离本地收盘过大
 		case !trading:
 			q.Feed = "closed"
 		case q.Source == preferred:
@@ -650,7 +674,7 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 		}
 		prev, had := e.last[k]
 		keepAlive := now.Sub(e.lastPub[k]) >= keepAliveEvery
-		if had && !keepAlive && trading && (sameContent(prev, q) || sameSnapshot(prev, q) ||
+		if had && !keepAlive && trading && !q.Suspect && (sameContent(prev, q) || sameSnapshot(prev, q) ||
 			(prev.Source != q.Source && q.Volume < prev.Volume-100)) {
 			continue // 没变、换源后的同一笔、或落后于已推送的那笔（另一个源慢了）：不推
 		}
@@ -666,7 +690,7 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 			continue // 只是保活：不重复驱动合成
 		}
 		s := e.series[k]
-		if s == nil || !trading {
+		if s == nil || !trading || q.Suspect {
 			continue
 		}
 		// 合成统一用服务端收到的时间：通达信没有快照时间，两个源混用时也保证时间单调，不把新快照归到上一分钟。
