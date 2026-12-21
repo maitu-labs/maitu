@@ -46,7 +46,7 @@ export const MARKETS_HELP: Record<string, HelpEntry> = {
   },
   'crypto-toolbar': {
     title: '图表工具条',
-    what: '一行里放周期和指标（均线、布林、副图）；交易所与代理、图表引擎、回填更早历史收在“…”里。按 [ ] 周期往短 / 往长切一档。',
+    what: '一行里放周期（同步的周期之外总有“4 小时”，和右栏多周期共振对得上）和指标（均线、布林、副图）；交易所与代理、图表引擎、回填更早历史收在“…”里。按 [ ] 周期往短 / 往长切一档。',
     aim: 'buy',
     helps: '切周期看趋势，切副图看量能和动量；图表左拖加载更早的数据。',
     source: '本地 K 线；指标在浏览器里按 K 线计算。',
@@ -161,7 +161,7 @@ export const MARKETS_HELP: Record<string, HelpEntry> = {
   },
   'predict-events': {
     title: '进行中 / 即将开始',
-    what: '当前系列里还没结束的事件：计价区间、Up 的价格（即市场给出的上涨概率）与成交额。',
+    what: '当前系列里还没结束的事件：计价区间、Up 的价格（即市场给出的上涨概率）与成交额。默认显示进行中的和下一场，更后面还没开始的场次（通常还没有成交）折成“还有 n 场未开始”，点开再看。',
     aim: 'buy',
     helps: 'Up 价格就是市场认为上涨的概率；点一行（或 Tab 到行上按回车）进入详情看盘口与价格走势。',
     source: 'Polymarket 公共接口，同步后存在本地。',
@@ -218,7 +218,7 @@ export const MARKETS_PAGES: Record<string, PageHelpEntry> = {
       '★ 取消关注，拖动已关注的行调整顺序；底部“快捷加入”是 24 小时成交额最高的几个。',
       '左栏顶部选交易所与现货 / 永续，工具条选周期和指标；图表左拖加载更早的数据。',
       '右栏看多周期共振（点一行主图切到那个周期）、资金费率与 24h 关键位；永续没开时在资金费率卡里一键开启。',
-      '下方面板看合约指标与本地归档；代理、同步间隔在“…”里的“交易所与代理”。',
+      '下方面板看合约指标（永续开了才有）与本地归档；代理、同步间隔在“…”里的“交易所与代理”。',
     ],
     blocks: ['workspace-segment', 'crypto-list', 'crypto-venue', 'crypto-quote', 'crypto-toolbar', 'crypto-resonance', 'crypto-funding', 'crypto-keylevels', 'crypto-perp-panel', 'crypto-archive', 'crypto-more'],
     shortcuts: [
