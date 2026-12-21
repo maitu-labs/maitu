@@ -222,6 +222,8 @@ type Quote struct {
 	// Feed：live 主源实时；backup 主源不可用、备源 3 秒；slow 主备都失败、10 秒重试；closed 非交易时段。
 	Feed string `json:"feed"`
 	Seq  uint64 `json:"seq"`
+	// Suspect：所有源的价格都偏离本地收盘过大（单位错等），这笔不带价格，页面写“报价待核”。不加 omitempty：增量推送要能推回 false。
+	Suspect bool `json:"suspect"`
 }
 
 // AlertSample 供价格告警引擎使用（与 web.LiveQuote 同口径）。
@@ -231,7 +233,7 @@ func (q Quote) AlertSample() (float64, float64, time.Time, bool) {
 	if q.PreClose <= 0 {
 		change = math.NaN()
 	}
-	return q.Price, change, at, q.Trading && err == nil
+	return q.Price, change, at, q.Trading && err == nil && !q.Suspect && q.Price > 0 // 报价待核的占位不带价格，不触发告警
 }
 
 // Key 返回快照对应的证券。
@@ -240,7 +242,7 @@ func (q Quote) Key() Key { return Key{q.Kind, q.Code} }
 // sameContent 判断两笔快照的行情内容是否相同（含五档），用于去重：没变就不推。
 func sameContent(a, b Quote) bool {
 	if a.Price != b.Price || a.Volume != b.Volume || a.Amount != b.Amount || a.High != b.High || a.Low != b.Low ||
-		a.Open != b.Open || a.PreClose != b.PreClose || a.Trading != b.Trading || a.Name != b.Name {
+		a.Open != b.Open || a.PreClose != b.PreClose || a.Trading != b.Trading || a.Name != b.Name || a.Suspect != b.Suspect {
 		return false
 	}
 	return levelsEqual(a.Bids, b.Bids) && levelsEqual(a.Asks, b.Asks)

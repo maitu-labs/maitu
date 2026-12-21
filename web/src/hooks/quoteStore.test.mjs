@@ -110,3 +110,30 @@ test('the same frame delivered to two subscribers is merged once', () => {
   assert.equal(store.apply(delta, 82), false)
   assert.equal(calls, 2)
 })
+
+test('v7 H1: a delta frame whose price and preClose both changed is still a delta (keeps trading and source)', () => {
+  // 增量帧：价格、昨收都变了，且总带 kind / code / time，字段“看起来齐全”
+  const deltaFrame = { kind: 'index', code: 'sh000300', price: 3993.91, preClose: 3990.7, time: '2026-12-21 09:33:04', seq: 9, recvAt: 3000, feed: 'live' }
+  assert.equal(isFullQuote(deltaFrame), true, 'without the delta flag the old heuristic treats it as full')
+  assert.equal(isFullQuote(deltaFrame, true), false)
+  const store = createQuoteStore()
+  store.apply({ ...full({ kind: 'index', code: 'sh000300', price: 3992, preClose: 3990.6, bids: [], asks: [] }), full: true }, 2000, true)
+  store.apply(deltaFrame, 3100, true)
+  const snap = store.get(quoteKey('index', 'sh000300'))
+  assert.equal(snap.price, 3993.91)
+  assert.equal(snap.trading, true)
+  assert.equal(snap.source, 'tdx')
+  // 没有基底的增量帧照旧丢弃
+  assert.equal(mergeQuote(undefined, deltaFrame, 3100, true), undefined)
+})
+
+test('v7 H1: suspect flag is merged and can flip back', () => {
+  const base = mergeQuote(undefined, { ...full(), full: true }, 1100, true)
+  assert.equal(base.suspect, false)
+  const bad = mergeQuote(base, { kind: 'stock', code: '600519', price: 0, suspect: true, feed: 'suspect', seq: 6, recvAt: 2000 }, 2100, true)
+  assert.equal(bad.suspect, true)
+  assert.equal(bad.feed, 'suspect')
+  const ok = mergeQuote(bad, { kind: 'stock', code: '600519', price: 1501, suspect: false, feed: 'live', seq: 7, recvAt: 3000 }, 3100, true)
+  assert.equal(ok.suspect, false)
+  assert.equal(ok.price, 1501)
+})
