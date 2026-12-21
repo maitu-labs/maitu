@@ -121,6 +121,8 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 		}
 		res.Critical = criticalMissing(inputs)
 	}
+	// v7 W1：今日例行同步（极速同步与全市场日线各自成没成功、什么时候自动重试）
+	domains = append(domains, s.dailySyncHealth(ctx, now))
 	if d, ok := s.totalReturnHealth(ctx, expected); ok {
 		domains = append(domains, d)
 	}
@@ -144,6 +146,7 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	domains = append(domains, pluginHealthDomains()...)
 
 	s.markSyncing(ctx, &res, domains)
+	ensureHealthExits(domains)
 	for i := range domains {
 		if domains[i].Affects == nil {
 			domains[i].Affects = []string{}
@@ -152,6 +155,41 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	res.Domains = domains
 	res.Status, res.Problems = job.HealthRollup(domains)
 	return res
+}
+
+// healthRecover（v7 W1）：没有一键修复的数据域在什么时候、因为什么自动恢复。数据健康页“操作”列不留空：
+// 能修的给按钮（Fix），不能手动修的写这里。数据域自己写了 Recover 的优先（例如成交额对比按原因分开写）。
+var healthRecover = map[string]string{
+	job.HealthDomainQuotes:       "行情源恢复后下一次请求就恢复；最近 10 分钟成功率回到 95% 以上即正常",
+	job.HealthDomainVolumeDrift:  "每个已收盘交易日重新记录；换到下一个交易日后这条重新开始",
+	job.HealthDomainZeroVolume:   "每 10 分钟重新扫一次：加密 K 线 7 天后滚出检查窗口，A 股日线在下一次例行同步（交易日 17:30 起）后重新核对",
+	job.HealthDomainIntradayBars: "每 30 分钟重新核对一次；数据源补齐分钟线后自动消失",
+	job.HealthDomainOverseasPair: "美股插件与海外指数各自例行同步后（北京时间早上）自动对齐",
+	job.HealthDomainAmountPair:   amountRecoverSource,
+	job.HealthDomainNews:         "资讯源恢复后下一轮拉取（约 1 分钟）自动恢复",
+}
+
+// healthRecoverFallback：其余没有专门说明的数据域。
+const healthRecoverFallback = "多数数据随下一次例行同步（交易日 17:30 起）自动更新；可点右上角“重新检查”再看一次"
+
+// ensureHealthExits 给每一条不正常、又没有一键修复的数据域补上“什么时候自动恢复”。正在补齐的写“补齐完成后自动恢复”。
+func ensureHealthExits(domains []job.HealthDomain) {
+	for i := range domains {
+		d := &domains[i]
+		if job.HealthSeverity(d.Status) == 0 || d.Recover != "" || (d.Fix != nil && !d.Syncing) {
+			continue
+		}
+		switch {
+		case d.Syncing:
+			d.Recover = "后台补齐完成后自动恢复，进度见下方任务"
+		case strings.HasPrefix(d.Domain, "plugin:"):
+			d.Recover = "到“插件”页查看、启用或升级这个插件"
+		case healthRecover[d.Domain] != "":
+			d.Recover = healthRecover[d.Domain]
+		default:
+			d.Recover = healthRecoverFallback
+		}
+	}
 }
 
 // criticalMissing：沪深300 收盘价、市盈率或国债缺失时仓位建议给不出来，顶栏状态点显示红色。

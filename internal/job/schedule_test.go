@@ -16,11 +16,11 @@ import (
 )
 
 type schedProbe struct {
-	syncs, dispatches int
-	syncErr           error
-	have, degraded    bool
-	dispatchErr       error
-	logs              []string
+	syncs, coreSyncs, dispatches int
+	syncErr                      error
+	have, degraded               bool
+	dispatchErr                  error
+	logs                         []string
 }
 
 func newTestScheduler(t *testing.T, clock *time.Time) (*Scheduler, *schedProbe) {
@@ -35,6 +35,7 @@ func newTestScheduler(t *testing.T, clock *time.Time) (*Scheduler, *schedProbe) 
 	s.now = func() time.Time { return *clock }
 	s.logf = func(f string, a ...any) { pr.logs = append(pr.logs, fmt.Sprintf(f, a...)) }
 	s.sync = func(context.Context) error { pr.syncs++; return pr.syncErr }
+	s.syncCore = func(context.Context) error { pr.syncs++; pr.coreSyncs++; return pr.syncErr }
 	s.complete = func(context.Context, string) (bool, bool, error) { return pr.have, pr.degraded, nil }
 	s.dispatch = func(context.Context) (PushReport, error) { pr.dispatches++; return PushReport{}, pr.dispatchErr }
 	s.weeklyFundamentals = func(context.Context) error { return nil }
@@ -671,5 +672,49 @@ func TestGlobalIndicesRefreshDailyWhenLagging(t *testing.T) {
 	s.tickGlobalIndices(ctx, at("2026-12-20", "08:00"))
 	if calls != 3 {
 		t.Fatal("已更新到应有日期就不再补")
+	}
+}
+
+// v7 W1：12-21 17:30 的极速同步部分失败（10 年国债、两融、流通市值没取到），以前照样记“数据完整”、当天不再重试。
+// 现在按不完整处理：每 30 分钟重试，最多 FastPartialMaxRetries（3）次，重试改跑不设预算的核心指标同步；
+// 重试成功就照常推送收尾，次数用完按已有数据继续。
+func TestSchedulerRetriesPartialFastSync(t *testing.T) {
+	ctx := context.Background()
+	clock := at("2026-11-25", "17:30") // 周三
+	s, pr := newTestScheduler(t, &clock)
+	pr.have = true
+	pr.syncErr = fmt.Errorf("%w（没取到的项见数据页任务日志）", ErrSyncPartial)
+	s.tick(ctx)
+	if pr.syncs != 1 || pr.dispatches != 0 {
+		t.Fatalf("部分失败不当完整：%+v", pr)
+	}
+	if v, _ := s.runner.store.Setting(ctx, settingFullStocksDate); v != "2026-11-25" {
+		t.Fatalf("部分失败照样安排全市场同步：%q", v)
+	}
+	for i, hhmm := range []string{"18:00", "18:30"} {
+		clock = at("2026-11-25", hhmm)
+		s.tick(ctx)
+		if pr.syncs != i+2 || pr.dispatches != 0 {
+			t.Fatalf("%s 第 %d 次重试：%+v", hhmm, i+1, pr)
+		}
+	}
+	clock = at("2026-11-25", "19:00") // 第 3 次重试仍部分失败：重试用完，按已有数据继续推送、收尾
+	s.tick(ctx)
+	if pr.syncs != 4 || pr.coreSyncs != 3 || pr.dispatches != 1 {
+		t.Fatalf("重试用完后收尾：%+v", pr)
+	}
+	clock = at("2026-11-25", "19:30")
+	s.tick(ctx)
+	if pr.syncs != 4 {
+		t.Fatalf("收尾后当天不再跑：%+v", pr)
+	}
+	// 第二天第一次就部分失败、第一次重试就成功：照常推送收尾。
+	clock = at("2026-11-26", "17:30")
+	s.tick(ctx)
+	clock = at("2026-11-26", "18:00")
+	pr.syncErr = nil
+	s.tick(ctx)
+	if pr.syncs != 6 || pr.coreSyncs != 4 || pr.dispatches != 2 {
+		t.Fatalf("重试成功后收尾：%+v", pr)
 	}
 }
