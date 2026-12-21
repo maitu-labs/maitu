@@ -151,6 +151,9 @@
   .today-todo-tabs > .panel-head { padding-left: 6px; }
   .today-todo-body { flex: 1; min-height: 0; overflow-y: auto; }
   .today-tab-tools { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 12px; border-bottom: 1px solid var(--line); }
+  /* v7 W1（S25 复评）：1440 宽下左边的结论折行也不挤右边的“全部 / 我的”（以前被压窄、“我的”切掉一半）。 */
+  .today-tab-tools > span { min-width: 0; }
+  .today-tab-tools > .seg { flex-shrink: 0; }
   .today-mini { margin: 0; padding: 0; list-style: none; }
   .today-mini > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; min-height: 30px; padding: 4px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
   .today-mini > li:last-child { border-bottom: 0; }
