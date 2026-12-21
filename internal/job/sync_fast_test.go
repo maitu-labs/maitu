@@ -236,3 +236,72 @@ func TestAmountFallbackUsesScaledGuozhengA(t *testing.T) {
 		t.Fatalf("recent csindex must not be spliced: src=%q err=%v", src, err)
 	}
 }
+
+// slowMarginSource：两融融资买入额要 2.8 秒才回来（东财限速串行下的实际情形），比极速同步主源 2.5 秒预算长。
+type slowMarginSource struct {
+	recordingCoreSource
+	delay time.Duration
+}
+
+func (s *slowMarginSource) Provides() []ds.MetricID {
+	return []ds.MetricID{ds.CNHS300Close, ds.CNHS300PE, ds.CNMarginBuy}
+}
+
+func (s *slowMarginSource) Fetch(ctx context.Context, id ds.MetricID, from, to time.Time) ([]ds.Point, error) {
+	if id == ds.CNMarginBuy {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(s.delay):
+		}
+	}
+	return s.recordingCoreSource.Fetch(ctx, id, from, to)
+}
+
+// v7 H2：T+1 发布的滞后指标（两融、流通市值）不再挤在极速同步的 4.5 秒预算里——12-21 前每天都在那里超时，
+// 本地停在 12-17，温度计少一维。现在它们在核心指标之后单独一个阶段（独立时限），打分之前补到。
+func TestFastSyncFetchesLaggedMetricsOutsideTheBudget(t *testing.T) {
+	now := time.Date(2026, 12, 21, 17, 30, 0, 0, ds.Shanghai)
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	st, err := store.Open(filepath.Join(t.TempDir(), "lag.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	src := &slowMarginSource{recordingCoreSource: recordingCoreSource{name: "test-slow-margin", from: map[ds.MetricID]time.Time{}}, delay: 2800 * time.Millisecond}
+	ds.Register(src.name, func(ds.Env) (ds.Source, error) { return src, nil })
+	t.Cleanup(func() { ds.Unregister(src.name) })
+	hub, err := ds.NewHub(ds.Env{}, []string{src.name}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(st, hub, market.CN, start)
+	r.now = func() time.Time { return now }
+	if _, err := r.RunSyncFast(t.Context()); err != nil { // 空库：升级为完整同步，先把历史拉齐
+		t.Fatal(err)
+	}
+	status, err := r.RunSyncFast(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobLogContains(status, "自动升级为完整同步") {
+		t.Fatalf("第二次应是极速同步：%+v", status.Log)
+	}
+	if status.State != "done" || len(status.FailedMetrics) != 0 {
+		t.Fatalf("两融在滞后指标阶段取到，不算部分失败：%s %v %v", status.State, status.FailedMetrics, status.Log)
+	}
+}
+
+func TestMergeCoreResult(t *testing.T) {
+	cases := []struct{ state, detail, lagState, lagDetail, wantState, wantDetail string }{
+		{"done", "5 个指标同步完成", "done", "2 个指标同步完成", "done", "5 个指标同步完成"},
+		{"done", "5 个指标同步完成", "failed", "全部失败：两融融资买入额, A股总流通市值", "partial", "部分失败：两融融资买入额, A股总流通市值"},
+		{"partial", "部分失败：中国10年期国债收益率", "partial", "部分失败：两融融资买入额", "partial", "部分失败：中国10年期国债收益率, 两融融资买入额"},
+		{"partial", "部分失败：中国10年期国债收益率", "done", "", "partial", "部分失败：中国10年期国债收益率"},
+	}
+	for _, c := range cases {
+		if s, d := mergeCoreResult(c.state, c.detail, c.lagState, c.lagDetail); s != c.wantState || d != c.wantDetail {
+			t.Errorf("%+v → %s %q", c, s, d)
+		}
+	}
+}
