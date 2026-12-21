@@ -35,3 +35,11 @@ export function usValuationStats(v: USValuation | null | undefined, fmtTime: (ms
   if (num(v.dividendYieldPct)) out.push({ key: 'dy', label: '股息率', value: `${v.dividendYieldPct.toFixed(2)}%`, title })
   return out
 }
+
+/**
+ * 报价头的估值一行要不要先占好高度（估值接口比报价晚约半秒到，不占的话换股票时图表会往下挪一行）。
+ * 指数没有估值；ETF 在腾讯口径下四项都是空的（qt.gtimg.cn 实测 QQQ、SPY），这两类不占。类型还不知道（清单没同步）按个股占。
+ */
+export function usValuationRowReserved(type: string | null | undefined): boolean {
+  return type !== 'index' && type !== 'etf'
+}

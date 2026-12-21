@@ -101,7 +101,7 @@ export function usBoardMeta(quotes: (USQuote | null | undefined)[], overnightDat
 
 // ---- 报价头 ----
 
-export type USStat = { key: string; label: string; value: string; title?: string } // title：悬停说明（v8-G2 估值几格写口径与日期）
+export type USStat = { key: string; label: string; value: string }
 
 /**
  * 报价头的统计格：只列插件报价里真的有的字段（开盘、最高、最低、昨收、成交量），没有的整格不显示，不写“—”。

@@ -38,6 +38,7 @@ import { OverviewPanel, useUSOverview } from '../../ui/OverviewPanel'
 import { overviewAvailable } from '../../ui/overviewModel'
 import { parseUSBottomKey, pickBottomTab, usBottomTabs, type USBottomKey } from '../../ui/bottomTabsModel'
 import { useUSValuation } from './USValuation'
+import { usValuationRowReserved } from './usValuationModel'
 import { usPageHref } from './usPageRoute'
 import { usTogglePeriod } from './usKeys'
 
@@ -161,8 +162,10 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
   const name = usRefName(code, info?.name, info?.nameEn)
   const nameEn = info?.nameEn && info.nameEn !== info.name ? cleanSecName(code, info.nameEn, 'us') : ''
   const status = usQuoteStatus(quote)
-  const valuation = useUSValuation(code, isIndex) // v8-G2：市值、PE(TTM)、PB、股息率接在现有字段后面（指数不问）
-  const stats = [...usQuoteStats(quote, isIndex), ...valuation]
+  const valuation = useUSValuation(code, isIndex) // v8-G2：市值、PE(TTM)、PB、股息率，报价统计下面单独一行（指数不问）
+  const stats = usQuoteStats(quote, isIndex)
+  // v8-G2：估值一行先占好高度（ETF、指数在腾讯口径下本来没有估值，不占），估值晚到半秒也不把下面的图表往下挤
+  const valRow = usValuationRowReserved(info?.type) || valuation.length > 0
   const price = quote?.price
   const digits = usDigits(price ?? 0)
   const isWatched = watch ? watched.has(code) : initial.watched ?? false
@@ -256,10 +259,19 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
           </button>
         </div>
       </header>
-      {stats.length > 0 && (
-        <dl className="us-stats">
-          {stats.map((s) => <div key={s.key} title={s.title}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
-        </dl>
+      {(stats.length > 0 || valRow) && (
+        <div className="us-statsbox">
+          {stats.length > 0 && (
+            <dl className="us-stats">
+              {stats.map((s) => <div key={s.key}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
+            </dl>
+          )}
+          {valRow && (
+            <dl className="us-stats us-val" aria-label="估值（腾讯口径）">
+              {valuation.map((s) => <div key={s.key} title={s.title}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
+            </dl>
+          )}
+        </div>
       )}
       <div className="us-tools" data-ux-block="chart-tools">
         <div className="seg" role="tablist" aria-label="图表周期" title="F5 在分钟图与日 K 之间切换；[ ] 切周期；↑↓ 或 PageUp / PageDown 切换左栏">

@@ -32,3 +32,12 @@ test('v8-G2: a stale value says when it was fetched', () => {
   const [s] = usValuationStats({ code: 'AAPL', available: true, marketCap: 3.9e12, stale: true, fetchedAt: 5 }, (ms) => `T${ms}`)
   assert.match(s.title, /插件这次没取到，显示的是 T5 取到的/)
 })
+
+test('v8-G2: the valuation row reserves its height for stocks (no layout shift when it arrives), not for indices or ETFs', async () => {
+  const { usValuationRowReserved } = await import('./usValuationModel.ts')
+  assert.equal(usValuationRowReserved('stock'), true)
+  assert.equal(usValuationRowReserved('adr'), true)
+  assert.equal(usValuationRowReserved(undefined), true, 'type not synced yet → treat as a stock')
+  assert.equal(usValuationRowReserved('index'), false)
+  assert.equal(usValuationRowReserved('etf'), false)
+})
