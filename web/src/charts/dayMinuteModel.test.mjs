@@ -151,6 +151,7 @@ test('the US daily chart opens the day card through LwcKline without touching US
   const charts = readFileSync(new URL('../pages/us/USCharts.tsx', import.meta.url), 'utf8')
   assert.match(charts, /onBarActivate=\{day\.open\}/)
   const glue = readFileSync(new URL('../pages/us/USDayMinute.tsx', import.meta.url), 'utf8')
-  assert.match(glue, /api\.usMinuteDay\(code, date, signal\)/)
+  assert.match(glue, /api\.usMinuteDay\(code, date, signal, retry\)/)
+  assert.match(glue, /loadingText="正在依次尝试几台行情主站/)
   assert.match(glue, /datePrefix="美东"/)
 })
