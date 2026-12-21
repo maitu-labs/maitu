@@ -3,6 +3,7 @@ package quote
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/bensema/gotdx/proto"
 )
@@ -161,5 +162,71 @@ func TestEngineGuardSuspectWhenAllSourcesBad(t *testing.T) {
 	qs = h.rec.quotes(h.rec.take())
 	if len(qs) != 1 || qs[0].Suspect || qs[0].Price != 4.076 || qs[0].Feed != "live" {
 		t.Fatalf("recovered frame: %+v", qs)
+	}
+}
+
+// v7 H1 跟进：本地日线落后几个交易日时，连板股的昨收会远高于本地收盘，上下限按涨跌幅限制放宽；单位错仍要拦住。
+func TestSanePriceAgedLimitUps(t *testing.T) {
+	cases := []struct {
+		name            string
+		price, pre, ref float64
+		lag             int
+		limit           float64
+		ok              bool
+	}{
+		{"main board 5 limit-ups, local 4 days behind", 16.1, 16.1, 10, 4, 0.10, true}, // 10×1.1^5≈16.1，昨收 14.64×1.1
+		{"chinext 3 limit-ups, local 3 days behind", 20.7, 17.28, 10, 3, 0.20, true},
+		{"same chinext case without lag is rejected", 20.7, 17.28, 10, 0, 0.20, false},
+		{"bj 2 limit-downs, local 2 days behind", 4.9, 4.9, 10, 2, 0.30, true},
+		{"etf x10 with local 9 days behind still rejected", 40.76, 40.78, 4.078, 9, 0.10, false},
+		// 上限封顶 5 倍（Fable 评审 #150）：落后再多天、涨跌幅再宽，单位错 ×10 也必须拦住
+		{"bj x10 with local 9 days behind rejected", 92, 92.1, 9.21, 9, 0.30, false},
+		{"chinext x10 with local 11 days behind rejected", 205, 205.3, 20.53, 11, 0.20, false},
+		{"star x10 with local 11 days behind rejected", 1180, 1182, 118.2, 11, 0.20, false},
+		{"bj 8 days behind, pre at 4.9x of local close passes", 49, 49, 10, 8, 0.30, true},
+		{"bj 8 days behind, pre at 5.1x of local close rejected", 51, 51, 10, 8, 0.30, false},
+		{"lower floor: pre at 1/60 rejected even with long lag", 0.17, 0.1667, 10, 20, 0.30, false},
+		{"lower bound widened above floor: 7 bj limit-downs pass", 0.85, 0.85, 10, 8, 0.30, true},
+		{"lag without limit falls back to fixed band", 16.1, 16.1, 10, 4, 0, false},
+	}
+	for _, c := range cases {
+		if ok, why := SanePriceAged(c.price, c.pre, c.ref, c.lag, c.limit); ok != c.ok {
+			t.Errorf("%s: ok=%v (%s), want %v", c.name, ok, why, c.ok)
+		}
+	}
+}
+
+func TestDailyLimitAndMissingSessions(t *testing.T) {
+	for _, c := range []struct {
+		market uint8
+		code   string
+		want   float64
+	}{{MarketSH, "600519", 0.10}, {MarketSZ, "300750", 0.20}, {MarketSH, "688981", 0.20}, {MarketBJ, "920000", 0.30}, {MarketSH, "510300", 0.10}, {MarketSZ, "000001", 0.10}} {
+		if got := DailyLimit(c.market, c.code); got != c.want {
+			t.Errorf("DailyLimit(%d,%s)=%v want %v", c.market, c.code, got, c.want)
+		}
+	}
+	mon := time.Date(2026, 12, 21, 10, 0, 0, 0, Shanghai) // 周一
+	for _, c := range []struct {
+		ref  string
+		want int
+	}{{"2026-12-18", 0}, {"2026-12-17", 1}, {"2026-12-14", 4}, {"2026-12-21", 0}, {"bad", 0}} {
+		if got := MissingSessions(c.ref, mon); got != c.want {
+			t.Errorf("MissingSessions(%s)=%d want %d", c.ref, got, c.want)
+		}
+	}
+}
+
+// 引擎：本地日线晚同步 3 天的创业板连板股不被误拦（以前昨收超过本地收盘 1.5 倍就判为单位错）。
+func TestEngineGuardToleratesStaleLocalBars(t *testing.T) {
+	h := newHarness(t, "10:00:00") // 2026-12-11 周五
+	cy := Key{KindStock, "301234"}
+	h.engine.guard = newPriceGuard(func(_ context.Context, k Key) (float64, string, error) { return 10, "2026-12-07", nil })
+	h.tdx.board = map[Key]Quote{cy: {Kind: cy.Kind, Code: cy.Code, Price: 20.7, PreClose: 17.28, Volume: 100}}
+	h.engine.SetInterest([]Key{cy}, nil)
+	h.pollList()
+	qs := h.rec.quotes(h.rec.take())
+	if len(qs) != 1 || qs[0].Suspect || qs[0].Source != "tdx" || qs[0].Price != 20.7 {
+		t.Fatalf("limit-up stock with stale local bars must pass: %+v", qs)
 	}
 }
