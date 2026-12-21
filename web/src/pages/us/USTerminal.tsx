@@ -31,9 +31,13 @@ import { USReadbar } from './USReadbar'
 import { toneClass, USRightRail } from './USRightRail'
 import { USRulesDrawer } from './USRulesDrawer'
 import {
-  fmtSignedChange, fmtSignedPct, fmtUSPrice, overnightItems, parseUSBottomTab, parseUSGroup, pickUSGroup, US_BOTTOM_TABS, US_GROUPS,
-  usQuoteStats, usQuoteTopics, usRefName, usRows, type USBottomTab, type USGroupKey,
+  fmtSignedChange, fmtSignedPct, fmtUSPrice, overnightItems, parseUSGroup, pickUSGroup, US_GROUPS,
+  usQuoteStats, usQuoteTopics, usRefName, usRows, type USGroupKey,
 } from './usPageModel'
+import { OverviewPanel, useUSOverview } from '../../ui/OverviewPanel'
+import { overviewAvailable } from '../../ui/overviewModel'
+import { parseUSBottomKey, pickBottomTab, usBottomTabs, type USBottomKey } from '../../ui/bottomTabsModel'
+import { useUSValuation } from './USValuation'
 import { usPageHref } from './usPageRoute'
 import { usTogglePeriod } from './usKeys'
 
@@ -157,7 +161,8 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
   const name = usRefName(code, info?.name, info?.nameEn)
   const nameEn = info?.nameEn && info.nameEn !== info.name ? cleanSecName(code, info.nameEn, 'us') : ''
   const status = usQuoteStatus(quote)
-  const stats = usQuoteStats(quote, isIndex)
+  const valuation = useUSValuation(code, isIndex) // v8-G2：市值、PE(TTM)、PB、股息率接在现有字段后面（指数不问）
+  const stats = [...usQuoteStats(quote, isIndex), ...valuation]
   const price = quote?.price
   const digits = usDigits(price ?? 0)
   const isWatched = watch ? watched.has(code) : initial.watched ?? false
@@ -253,7 +258,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
       </header>
       {stats.length > 0 && (
         <dl className="us-stats">
-          {stats.map((s) => <div key={s.key}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
+          {stats.map((s) => <div key={s.key} title={s.title}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
         </dl>
       )}
       <div className="us-tools" data-ux-block="chart-tools">
@@ -272,20 +277,25 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
     </div>
   )
 
-  // 下方面板：K 线读盘 / 笔记（美股没有个股资讯接口，资讯标签不放）
-  const [bottomTab, setBottomTabState] = useState<USBottomTab>(() => parseUSBottomTab(readStorage(BOTTOM_KEY)))
-  const setBottomTab = (t: USBottomTab) => { setBottomTabState(t); writeStorage(BOTTOM_KEY, t) }
+  // 下方面板：概况 / K 线读盘 / 笔记（v8-G2 加“概况”，没有数据时不出现；上次停留的这次不出现时退到第一个，退的结果不写回）
+  const overview = useUSOverview(code)
+  const bottomTabs = usBottomTabs({ overview: overviewAvailable(overview) })
+  const [chosenTab, setChosenTab] = useState<USBottomKey | null>(() => parseUSBottomKey(readStorage(BOTTOM_KEY)))
+  const bottomTab = pickBottomTab(chosenTab, bottomTabs) ?? 'readbar'
+  const setBottomTab = (t: USBottomKey) => { setChosenTab(t); writeStorage(BOTTOM_KEY, t) }
   const bottomBar = (
     <div className="us-btabs" role="tablist" aria-label="美股资料">
-      {US_BOTTOM_TABS.map((t) => (
+      {bottomTabs.map((t) => (
         <button key={t.key} type="button" role="tab" aria-selected={t.key === bottomTab} onClick={() => setBottomTab(t.key)}>{t.label}</button>
       ))}
       {bottomTab === 'readbar' && <HelpTip helpKey="us-readbar" label="美股 K 线读盘" />}
     </div>
   )
   const bottom = (
-    <div role="tabpanel" aria-label={US_BOTTOM_TABS.find((t) => t.key === bottomTab)?.label}>
-      {bottomTab === 'readbar'
+    <div role="tabpanel" aria-label={bottomTabs.find((t) => t.key === bottomTab)?.label}>
+      {bottomTab === 'overview'
+        ? <OverviewPanel data={overview} unit="日" market="us" palette={palette} />
+        : bottomTab === 'readbar'
         ? <USReadbar code={code} tone={tone} digits={digits} />
         : <div className="us-pad"><NotesBox target={`us:${code}`} label={`${name || code} ${code}`} /></div>}
     </div>

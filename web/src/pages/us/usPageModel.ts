@@ -101,7 +101,7 @@ export function usBoardMeta(quotes: (USQuote | null | undefined)[], overnightDat
 
 // ---- 报价头 ----
 
-export type USStat = { key: string; label: string; value: string }
+export type USStat = { key: string; label: string; value: string; title?: string } // title：悬停说明（v8-G2 估值几格写口径与日期）
 
 /**
  * 报价头的统计格：只列插件报价里真的有的字段（开盘、最高、最低、昨收、成交量），没有的整格不显示，不写“—”。
@@ -216,14 +216,7 @@ export function usReadbarCards(reading: ReadbarReading | null | undefined, digit
   return cards
 }
 
-// ---- 下方面板标签 ----
-
-export type USBottomTab = 'readbar' | 'notes'
-export const US_BOTTOM_TABS: { key: USBottomTab; label: string }[] = [
-  { key: 'readbar', label: 'K 线读盘' },
-  { key: 'notes', label: '笔记' },
-]
-export const parseUSBottomTab = (v: string | null | undefined): USBottomTab => (v === 'notes' ? 'notes' : 'readbar')
+// 下方面板标签：v8-G2 起在 ui/bottomTabsModel.ts（概况 / K 线读盘 / 笔记，与加密页同一套“退到第一个”的规则）。
 
 // ---- 推流主题 ----
 
