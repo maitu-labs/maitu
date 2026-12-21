@@ -142,7 +142,7 @@ func usHasFinancials(secType string) bool {
 func (f *USFinancials) due(st store.IntlFetchState, now time.Time) bool {
 	checked := parseRFC3339(st.CheckedAt)
 	// 这几次插件回的是 -32003（后台在取）：不论表里原来是什么状态，都按 pending 的节奏隔 5 分钟再问。
-	// pending 只更新 checked_at，原来是 ok / none / failed 的状态行不变（last_ok_at 也不变），所以要先看内存里的计数。
+	// 原来是 failed 的，pending 时状态仍是 failed（last_ok_at 也不动），所以先看内存里的计数。
 	f.mu.Lock()
 	n := f.pending[st.Symbol]
 	f.mu.Unlock()

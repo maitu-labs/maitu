@@ -110,6 +110,11 @@ func TestIntlFetchStateTransitions(t *testing.T) {
 	if st := get(); st.Status != "ok" || st.LastOKAt != "2026-12-21T10:01:00Z" || st.FailedSince != "" || st.Reason != "" {
 		t.Fatalf("ok = %+v", st)
 	}
+	// ok 之后插件回 -32003：状态记 pending，last_ok_at 不动（与 G3a 一致）
+	_ = s.SetIntlFetchState(ctx, "US", "AAPL", IntlFinancialsDataset, IntlFetchPending, "", "", t0.Add(2*time.Minute))
+	if st := get(); st.Status != "pending" || st.LastOKAt != "2026-12-21T10:01:00Z" || st.CheckedAt != "2026-12-21T10:02:00Z" {
+		t.Fatalf("ok 后 pending = %+v", st)
+	}
 	// 由好变坏：failed_since 写 at（插件给的失败时间）
 	_ = s.SetIntlFetchState(ctx, "US", "AAPL", IntlFinancialsDataset, IntlFetchFailed, "东财 F10 403", "2026-12-21T10:05:00+08:00", t0.Add(10*time.Minute))
 	if st := get(); st.Status != "failed" || st.FailedSince != "2026-12-21T02:05:00Z" || st.Reason != "东财 F10 403" || st.LastOKAt != "2026-12-21T10:01:00Z" {

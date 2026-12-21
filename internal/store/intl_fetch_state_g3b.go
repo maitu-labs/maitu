@@ -6,7 +6,7 @@ package store
 // intl_fetch_state 记每只证券每类数据（events / estimates / financials）最近一次取数的结果：
 //   - ok / none：清掉原因和开始失败时间，last_ok_at=now（“查过了，本来就没有”也算一次成功的查询）；
 //   - failed：原因截到 200 字；failed_since 只在由好变坏时写（at 为空串时用 now）；
-//   - pending：只更新 checked_at，原来是 failed 的仍是 failed（插件还在后台取，不把失败悄悄抹掉）。
+//   - pending：状态记成 pending 并更新 checked_at（last_ok_at 不动）；原来是 failed 的仍是 failed（插件还在后台取，不把失败悄悄抹掉）。
 
 import (
 	"context"
@@ -46,7 +46,7 @@ func (s *Store) migrateIntlFetchStateG3b() error {
 		reason       TEXT NOT NULL DEFAULT '',
 		failed_since TEXT NOT NULL DEFAULT '',
 		last_ok_at   TEXT NOT NULL DEFAULT '',
-		checked_at   TEXT NOT NULL DEFAULT '',
+		checked_at   TEXT NOT NULL,
 		PRIMARY KEY (market, symbol, dataset)
 	)`)
 	return err
@@ -83,7 +83,9 @@ func (s *Store) SetIntlFetchState(ctx context.Context, market, symbol, dataset, 
 	case IntlFetchPending:
 		_, err := s.db.ExecContext(ctx, `INSERT INTO intl_fetch_state(market,symbol,dataset,status,reason,failed_since,last_ok_at,checked_at)
 			VALUES (?,?,?,'pending','','','',?)
-			ON CONFLICT(market,symbol,dataset) DO UPDATE SET checked_at=excluded.checked_at`, market, symbol, dataset, ts)
+			ON CONFLICT(market,symbol,dataset) DO UPDATE SET
+			status=CASE WHEN intl_fetch_state.status='failed' THEN intl_fetch_state.status ELSE excluded.status END, checked_at=excluded.checked_at`,
+			market, symbol, dataset, ts)
 		return err
 	}
 	return fmt.Errorf("取数状态 %q 不合法", status)

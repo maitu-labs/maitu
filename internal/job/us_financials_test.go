@@ -248,7 +248,7 @@ func TestUSFinancialsFetchOnWatch(t *testing.T) {
 	}
 }
 
-// 每周刷新：表里原来是 ok（8 天前取到），这次插件回 -32003 → 记 pending 但状态行仍是 ok；
+// 每周刷新：表里原来是 ok（8 天前取到），这次插件回 -32003 → 记 pending（last_ok_at 不动）；
 // 下一分钟不应再问（按 pending 的节奏隔 5 分钟），也不挡别的股票；取到后恢复 7 天一次。
 func TestUSFinancialsRefreshPendingKeepsPace(t *testing.T) {
 	now := time.Date(2026, 12, 22, 8, 0, 0, 0, ds.Shanghai)
@@ -266,8 +266,8 @@ func TestUSFinancialsRefreshPendingKeepsPace(t *testing.T) {
 	if got := f.RunOnce(ctx); got != "AAPL" {
 		t.Fatalf("到期应先取 AAPL，取了 %q", got)
 	}
-	if s := finState(t, st, "AAPL"); s.Status != store.IntlFetchOK {
-		t.Fatalf("pending 不改原来的 ok 状态：%+v", s)
+	if s := finState(t, st, "AAPL"); s.Status != store.IntlFetchPending || s.LastOKAt != old.UTC().Format(time.RFC3339) {
+		t.Fatalf("pending：状态记 pending、last_ok_at 不动（与 G3a 一致）：%+v", s)
 	}
 	now = now.Add(time.Minute)
 	if got := f.RunOnce(ctx); got != "BRK.B" {
