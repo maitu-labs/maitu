@@ -1291,7 +1291,7 @@ const V5_SCENARIOS = [
       const result = await h.check('A 股看盘')
       const occ = result.v5?.occlusion
       if (!occ?.observed) h.record('not-observed', '紧急资讯不遮挡逐笔和涨跌家数', '本次没有紧急资讯弹出')
-      else if (!occ.bar) h.record('not-live', '紧急资讯单行条（W2：notification + data-notify-placement="bar"）', '现状弹出的是右下角卡片，按卡片判遮挡')
+      else if (!occ.bar) h.record('not-live', '紧急资讯单行条（W2：notification，v7 N1 起外层 data-notify-placement="float"）', '现状弹出的是右下角卡片，按卡片判遮挡')
       if (occ?.observed) h.record(occ.hits.length ? 'fail' : 'pass', '紧急资讯不遮挡逐笔和涨跌家数', occ.hits.length ? occ.hits.map((x) => `${x.notice} 盖住 ${x.covered}`).join('；') : '弹出的通知没有压住受保护区域')
       const alerts = await messageCenterAlerts(h)
       h.record(alerts === 'ok' ? 'pass' : alerts === 'no-tab' ? 'fail' : 'not-live', '消息中心有“告警”标签（W2）', alerts === 'ok' ? '能切到告警标签' : alerts === 'no-tab' ? '消息中心没有告警标签' : '顶栏没有消息中心（现状是铃铛和单独的告警图标）')

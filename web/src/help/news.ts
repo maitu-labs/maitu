@@ -24,7 +24,7 @@ export const NEWS_HELP: Record<string, HelpEntry> = {
   },
   'news-list': {
     title: '资讯列表',
-    what: '按时间排列的资讯，重复报道合并成一条；J / K 上下切换，M 标记已读。',
+    what: '按时间排列的资讯，重复报道合并成一条；新资讯自动并入顶部并短暂高亮（往下翻看时只浮出条数，回到顶部再并入）；J / K 上下切换，M 标记已读。',
     aim: 'time',
     helps: '同一件事只看一次；涉及的股票会带上现价与涨跌，一眼看出市场有没有反应。',
     source: NEWS_SOURCE,
