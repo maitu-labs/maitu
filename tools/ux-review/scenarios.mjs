@@ -3274,6 +3274,40 @@ SCENARIOS.push({
         await h.page.waitForTimeout(300)
       }
     }
+
+    // 美股（第二步）：正常的一天（约 1 周前）、提前收盘日（感恩节次日，210 分钟）、拆股当天。日期是美东日期。
+    // UX_US_HIST="AAPL:2026-11-27,KLAC:2026-06-12" 可换成别的提前收盘日、拆股日。
+    const usStatus = await h.apiJSON('/api/us/status')
+    if (!usStatus?.installed) { h.record('not-observed', '美股日 K 双击', '没有安装美股插件'); return }
+    const usCases = [['AAPL', null, '美股正常一天']]
+    for (const item of (process.env.UX_US_HIST || 'AAPL:2026-11-27,KLAC:2026-06-12').split(',')) {
+      const [code, date] = item.split(':')
+      if (code && date) usCases.push([code, date, date.endsWith('-11-27') ? '美股提前收盘日' : '美股拆股日'])
+    }
+    for (const [code, want, label] of usCases) {
+      const daily = await h.apiJSON(`/api/securities/us/${code}/daily`)
+      const udates = daily?.dates ?? []
+      const date = want && udates.includes(want) ? want : want ? null : histPickDate(udates, histDaysAgo(7))
+      if (!date) { h.record('not-observed', label, `${code} 本地日线里没有 ${want ?? '一周前'}`); continue }
+      await h.goto(US_HASH(code))
+      const tab = await h.find(['[data-ux-block="us-watch"] [role=tablist][aria-label="图表周期"] [role=tab]:has-text("日 K")', '[role=tablist][aria-label="图表周期"] [role=tab]:has-text("日")'], { timeout: 10000 })
+      if (tab) await h.click(tab, '切到日 K')
+      await h.find(['.us-chart canvas'], { timeout: 10000 })
+      await h.page.waitForTimeout(1500)
+      const usVerify = async (d) => {
+        const t0 = Date.now()
+        const md = await h.apiJSON(`/api/securities/us/${code}/minute-day?date=${d}`)
+        const last = md?.points?.at(-1)?.price
+        const ok = !!md?.available && last != null && Math.abs(last - md.close) < 0.011
+        return { ok, text: md?.available ? `${md.points.length}/${md.slots} 个分钟点，末点 ${last}，收盘 ${md.close}，昨收 ${md.preClose}${md.preCloseNote ? `（${md.preCloseNote}）` : ''}，来源 ${md.source}，第 ${md.attempts ?? '—'} 台主站${md.cached ? '（缓存）' : ''}，${Date.now() - t0}ms` : `不可用：${md?.reason ?? '接口没返回'}` }
+      }
+      if (await histOpenCard(h, '.us-chart', date, `${label} ${code}`, usVerify)) {
+        await h.page.waitForTimeout(800)
+        await h.shot(`x21-us-${code}-${date}`)
+        await h.page.keyboard.press('Escape')
+        await h.page.waitForTimeout(300)
+      }
+    }
   },
 })
 
