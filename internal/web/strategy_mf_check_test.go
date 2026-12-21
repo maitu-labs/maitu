@@ -91,9 +91,9 @@ func TestMultiFactorCheckRidesOnStatJob(t *testing.T) {
 	if strings.Join(ids, ",") != "trades,oos,cost" || res.Status == "" || res.Status == "unsupported" || !res.Persisted || res.Runs != 2 {
 		t.Fatalf("多因子体检 = %s", rec.Body)
 	}
-	// 卡片摘要也是这次回测算出来的。
+	// 卡片摘要也是这次回测算出来的（区间短于摘要门槛时写原因，也算有摘要）。
 	rec = do(h, http.MethodGet, "/api/strategies/"+created.Key, "", cookies, "")
-	if !strings.Contains(rec.Body.String(), `"available":true`) || !strings.Contains(rec.Body.String(), `"check":{"status":"`+res.Status+`"`) {
+	if !strings.Contains(rec.Body.String(), `"backtest":{"available":`) || !strings.Contains(rec.Body.String(), `"check":{"status":"`+res.Status+`"`) {
 		t.Fatalf("detail = %.600s", rec.Body)
 	}
 	// 数据日期前进后，当前日期还没有体检：回 202 并排队。
