@@ -1805,3 +1805,7 @@ export type StrategyDraftSaveBody = {
 // ---- v6.1 P2-9：GET /api/version ----
 /** 构建时注入的版本号、提交号、构建时间；engine 是分析库引擎（duckdb | sqlite）。本地编译时是 dev / none / unknown。 */
 export type VersionInfo = { version: string; commit: string; buildDate: string; engine: string }
+
+// v7-W5 ----
+/** 因子研究接口的附加字段：stale 表示这是上一次算好的结果（数据日期 asOf），updating 表示后台正在算最新一期。 */
+export type FactorResearchFreshness = { stale?: boolean; updating?: boolean; updateError?: string; computedAt?: string }
