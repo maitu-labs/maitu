@@ -144,3 +144,51 @@ func TestCNDayStartFollowsTradingCalendar(t *testing.T) {
 		t.Fatalf("unexpected triggers %v, %v", logs, err)
 	}
 }
+
+// v7 H5 防护：新一天的第一帧和前一天最后一次取值一模一样，按“数据源还没换日”处理——不重置、不比较、
+// 不更新 last_observed_at。前一天收 −6%，次日先来两帧一模一样的 −6% 不推，再来 −7% 推一次，之后同一天不再推。
+// −7% 能推出来本身就说明前两帧没有更新 last_observed_at（否则它会和当天的 −6% 比较，不算穿越）。
+func TestCNChangePctAlertWaitsForDataSourceDayRollover(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "cn-stale.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	defer hub.Close()
+	var now time.Time
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	rule, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: "stock", Code: "600000", Name: "测试", Metric: "change_pct", Op: "lte", Threshold: -5, Enabled: true}, bjTime(2026, 12, 17, 9, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := func(at time.Time, ratio float64) {
+		t.Helper()
+		now = at.Add(5 * time.Second)
+		events := make(chan LiveEvent, 1)
+		events <- LiveEvent{Type: "quote", Data: cnTestQuote{price: 10, ratio: ratio, at: at}}
+		close(events)
+		healthy := false
+		engine.watch(ctx, "quote:stock:600000", alertWatchRules{alerts: []store.PriceAlert{rule}}, events, 1, &healthy)
+	}
+	expect := func(step string, want int) {
+		t.Helper()
+		logs, err := st.PriceAlertLogs(ctx, 20)
+		if err != nil || len(logs) != want {
+			t.Fatalf("%s: %d triggers (%v), want %d", step, len(logs), err, want)
+		}
+	}
+
+	frame(bjTime(2026, 12, 17, 10, 0), -0.03)
+	frame(bjTime(2026, 12, 17, 14, 59), -0.06) // 前一天收在 −6%：推一次
+	expect("day 1 close", 1)
+	frame(bjTime(2026, 12, 18, 9, 15), -0.06) // 次日第一帧与昨天一模一样：数据源还没换日，不推
+	frame(bjTime(2026, 12, 18, 9, 16), -0.06) // 仍然一模一样：继续等
+	expect("day 2 stale frames", 1)
+	frame(bjTime(2026, 12, 18, 9, 20), -0.07) // 换日后的 −7%：按新的一天算，推一次
+	expect("day 2 rolled over", 2)
+	frame(bjTime(2026, 12, 18, 9, 31), -0.06) // 同一天回到 −6%：当天已取过值，照常比较，仍在阈值下方不推
+	frame(bjTime(2026, 12, 18, 10, 0), -0.072)
+	expect("day 2 same day", 2)
+}

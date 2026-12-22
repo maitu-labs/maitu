@@ -210,6 +210,11 @@ func (s *Store) ObservePriceAlertWith(ctx context.Context, a PriceAlert, value f
 		return v <= a.Threshold
 	}
 	if a.Metric == "change_pct" && last.Valid && !extra.DayStart.IsZero() && lastObserved < extra.DayStart.UnixMilli() {
+		if value == last.Float64 {
+			// v7 H5：新一天的第一帧和上一次取值一模一样，多半是数据源还没换日（例如通达信报价时间取服务器时钟，
+			// 开盘后仍回前一天的涨跌幅）。这一帧不重置、不比较，也不更新 last_observed_at，等下一帧再按新的一天算。
+			return nil, nil
+		}
 		last.Float64 = 0 // v8-G4：新的一个常规时段，当日涨跌幅从 0 起算
 	}
 	var entry *PriceAlertLog
