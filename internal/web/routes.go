@@ -361,4 +361,8 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 
 	// v8-G3：美股财报日（只读库；报价头标签、风险地图提示、取不到时的一行原因，见 us_earnings.go）。
 	api.HandleFunc("GET /api/us/earnings/{code}", s.auth(s.usEarnings))
+
+	// v8-G3b：美股个股资讯（腾讯按名称匹配，宿主过滤，只在内存缓存 10 分钟，不入 news 表）与季度财务（读库，第一行是一致预期），见 us_research.go。
+	api.HandleFunc("GET /api/securities/us/{code}/news", s.auth(s.securityUSNews))
+	api.HandleFunc("GET /api/securities/us/{code}/financials", s.auth(s.securityUSFinancials))
 }
