@@ -3,7 +3,7 @@ import { Plus, Send, Trash2 } from 'lucide-react'
 import { api, type AppConfig, type NotifyChannel, type NotifyKind, type NotifyState } from '../api'
 import { bjDateTime } from '../fmt'
 import { useConfigPatch } from '../hooks/useConfigPatch'
-import { refreshNotifyStatus, useNotifyStatus } from '../hooks/useNotifyStatus'
+import { refreshNotifyStatus } from '../hooks/useNotifyStatus'
 import { readNewsPush } from '../newsLogic'
 import { EASIEST_KIND, FEISHU_STEPS, firstChannelKind } from '../notifyChannel'
 import { NotifySettings } from '../pages/news/NotifySettings'
@@ -36,7 +36,6 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
   const instant = useInstant()
   const toast = useToast()
   const confirm = useConfirm()
-  const status = useNotifyStatus()
 
   const load = useCallback(() => {
     api.notify().then((s) => { setState(s); setLoadError('') }, (e) => setLoadError(errorText(e)))
@@ -48,7 +47,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
 
   if (!state) return loadError ? <ErrorState title="读取推送设置失败" error={loadError} onRetry={load} /> : <LoadingState inline label="正在读取推送设置" />
 
-  const usableChannels = status?.usable ?? 0
+  const usableChannels = state.channels.filter((c) => c.usable).length // usable 由后端判断
   const autoOn = state.signals || state.daily || state.dailyBrief || state.weekly || state.opsAlerts
   const kindOf = (name: string) => state.kinds.find((k) => k.name === name)
 
