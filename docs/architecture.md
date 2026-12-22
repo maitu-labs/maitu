@@ -206,7 +206,7 @@ flowchart TB
 - **`ui/` 不 import `api` 和 `pages/`**：公共组件的数据由页面传进来。
 - **`pages/A/` 不 import `pages/B/`**：要共用的部分移到 `ui/`、`hooks/` 或 `src` 下的公共模块。
 
-`import type` 不受限制，因为它在编译后就没有了。
+整句的 `import type { X } from '…'` 不受限制，因为它在编译后就没有了。写成 `import { type X } from '…'` 仍算越界：编译后会留下一条空的 import。
 
 另外 `web/eslint.config.js` 里还有几条更早的规则，例如 ECharts 只能经 `src/echarts.ts` 引入、AI 界面不能调用下单接口。
 
