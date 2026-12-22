@@ -690,7 +690,7 @@ func (r *Runner) initNames(ctx context.Context) phaseResult {
 		case err != nil:
 			notes = append(notes, fmt.Sprintf("证券清单：%v", err))
 		case list != nil:
-			if err := r.store.UpsertStockList(ctx, list, r.now()); err != nil {
+			if err := r.saveStockList(ctx, list); err != nil {
 				return phaseResult{state: "failed", detail: err.Error()}
 			}
 			r.logf("✓ 证券清单：来自 %s，%d 只", from, len(list))

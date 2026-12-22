@@ -8,6 +8,8 @@
 
 import { formatFIds, marketPhase } from './checks.mjs'
 import { V6_SCENARIOS, recordV6Gates } from './scenarios-v6.mjs'
+import { chartGeometry, hoverPoints, installHoverSampler, sampleHoverPoints, sweepHover, sweepWidths } from './kline-hover.mjs'
+import { installShiftLog, summarizeShift } from './layout-shift.mjs'
 
 const UNUSUAL = ['[data-ux-block="unusual"]', 'section:has-text("盘中异动")', '.panel:has-text("盘中异动")']
 const NEWS_BELL = ['[data-ux-block="news-bell"]', 'header button:has-text("资讯")', 'header button:has-text("快讯")', 'header button[aria-label*="通知"]']
@@ -3600,6 +3602,134 @@ SCENARIOS.push({
   },
 })
 
+// v7：看盘 K 线鼠标停住不动时图表上下跳、闪烁（主人录屏反馈）。UX_SCENARIOS=X20，只读。
+// 起因是图例随悬停折行把图表推矮、价格轴随成交量标签变宽，分隔条与时间轴在静止的鼠标下面来回移动。
+// 完整一轮：A 股日 K 开 BOLL（图例最长），三种宽度逐点停 2 秒加横扫，再按 40px 一档扫窗口宽度；其余图（周期、副图、美股、加密）各停两处加横扫。
+const HOVER_WIDTHS = [1726, 1440, 1280]
+const TECH_KEY = 'mt.klineIndicators'
+const chartTab = (label) => [`main .seg button:text-is("${label}")`]
+
+SCENARIOS.push({
+  id: 'X20', suite: 'v7',
+  dims: ['A', 'E', 'G'],
+  title: '鼠标停在 K 线图的分隔条、时间轴交界处不动，图表不跳不闪',
+  phase: 'any',
+  pass: '1726、1440、1280 三种宽度：鼠标停在主图、分隔条上下、副图、时间轴交界、图表底边，图表高度、图例高度、价格轴宽度和没悬停时一样，2 秒内悬停状态不翻转；浮窗、图例、十字线每一帧都是同一根。分时、五日、分钟、周月 K，MACD / RSI / KDJ，美股、加密同样',
+  async run(h) {
+    const tech = async (value) => {
+      await h.page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [TECH_KEY, value])
+      await h.page.reload({ waitUntil: 'domcontentloaded' })
+      await h.settle()
+    }
+    const ready = async () => {
+      await h.page.locator('main .tv-lightweight-charts').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+      await h.page.waitForTimeout(600)
+      await h.page.evaluate(installHoverSampler, 'main')
+      return h.page.evaluate(chartGeometry, 'main')
+    }
+    const openTab = async (label) => {
+      const tab = await h.find(chartTab(label), { timeout: 5000 })
+      if (tab) await h.click(tab, `切到“${label}”`)
+      return !!tab
+    }
+    /** full：全部采样点各 2 秒；否则只停副图与时间轴交界。 */
+    const probe = async (label, full = false) => {
+      const geo = await ready()
+      if (!geo) return h.record('not-observed', label, '没有图表（没有数据或模块未启用）')
+      const points = hoverPoints(geo)
+      const picked = full ? points : points.filter((p) => ['分隔条上方 8px', '时间轴上方 4px'].includes(p.name))
+      const results = await sampleHoverPoints(h.page, picked, full ? 2000 : 800)
+      const sweep = await sweepHover(h.page, geo, full ? 24 : 12)
+      const bad = [...results.filter((r) => r.problems.length).map((r) => `${r.point}：${r.problems.join('，')}`), ...(sweep.problems.length ? [`横扫：${sweep.problems.join('，')}`] : [])]
+      const one = (xs) => xs.join(' / ')
+      h.record(bad.length ? 'fail' : 'pass', label, bad.length ? bad.join('；')
+        : `${results.length} 处加横扫：图高 ${one(sweep.full.heights)}px，图例 ${one(sweep.full.legendHeights)}px，右轴 ${one(sweep.full.axes)}px${sweep.full.leftAxes[0] ? `，左轴 ${one(sweep.full.leftAxes)}px` : ''}，翻转 0 次`)
+    }
+    try {
+      await h.goto(`#/watch?kind=stock&code=${h.code}`)
+      await tech({ boll: true })
+      if (!(await openTab('日K'))) return h.record('not-observed', '日 K', '没有找到“日K”周期按钮')
+      for (const width of HOVER_WIDTHS) {
+        await h.page.setViewportSize({ width, height: h.viewport.height })
+        await h.page.waitForTimeout(500)
+        await probe(`A 股日 K（BOLL、成交量）${width} 宽`, true)
+        const geo = await h.page.evaluate(chartGeometry, 'main')
+        const at = hoverPoints(geo).find((p) => p.name === '副图中部')
+        if (at) { await h.page.mouse.move(at.x, at.y); await h.page.waitForTimeout(200); await h.shot(`day-${width}`) }
+      }
+      const widths = Array.from({ length: 14 }, (_, i) => 1240 + i * 40)
+      const boll = await sweepWidths(h.page, 'main', widths, h.viewport.height)
+      h.record(boll.length ? 'fail' : 'pass', 'A 股日 K（BOLL）1240–1760 每隔 40 宽，悬停前后几何不变', boll.join('；'))
+      await h.page.setViewportSize({ width: 1280, height: h.viewport.height })
+      await tech({})
+      await openTab('日K')
+      await probe('A 股日 K（默认均线）1280 宽', true)
+      await tech({ boll: true })
+      for (const label of ['分时', '五日', '5分', '周K', '月K']) {
+        if (await openTab(label)) await probe(`A 股${label}`)
+        else h.record('not-observed', `A 股${label}`, '没有这个周期按钮')
+      }
+      await openTab('日K')
+      for (const label of ['MACD', 'RSI', 'KDJ']) if (await openTab(label)) await probe(`A 股日 K（${label}）`)
+      await h.goto('#/us?code=AAPL')
+      await tech({ boll: true })
+      for (const label of ['日 K', '5 分（五日）', '分时（1 分）']) if (await openTab(label)) await probe(`美股${label}`)
+      await h.goto('#/crypto')
+      await probe('加密')
+    } finally {
+      await h.page.evaluate((k) => localStorage.removeItem(k), TECH_KEY).catch(() => {})
+      await h.page.setViewportSize(h.viewport)
+    }
+  },
+})
+
+// v7：打开看盘页 1–2 秒后图表被晚到的报价统计行、概念标签、工具条往下推。UX_SCENARIOS=X22，只读。
+// 切换标的分两种：同品种切换图表一点不动；换品种时字段本来就不同，只允许在切换那一下动一次，之后不动。
+const SHIFT_CASES = [
+  { name: '个股', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=stock&code=600519' },
+  { name: 'ETF', open: '#/watch?kind=fund&code=510300', to: '#/watch?kind=fund&code=159915' },
+  { name: '指数', open: '#/watch?kind=index&code=000300', to: '#/watch?kind=index&code=000001' },
+  { name: '个股到指数', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=index&code=000300', cross: true },
+  { name: '美股', open: '#/us?code=AAPL', to: '#/us?code=MSFT' },
+  { name: '美股 ETF', open: '#/us?code=QQQ', to: '#/us?code=SPY' },
+  { name: '美股指数到个股', open: '#/us?code=SPX', to: '#/us?code=AAPL', cross: true },
+  { name: '加密', open: '#/crypto' },
+]
+
+SCENARIOS.push({
+  id: 'X22', suite: 'v7',
+  dims: ['A', 'E', 'G'],
+  title: '打开看盘页、换标的，图表不被晚到的内容往下推',
+  phase: 'any',
+  pass: '1726、1440、1280 三种宽度，A 股个股、ETF、指数、美股、加密：从报价头出现起图表区的上边和左右都不动；同品种切换不动，换品种只在切换那一下动一次。等行情时统计行只有字段名，没有 0 和“—”',
+  async run(h) {
+    await h.page.addInitScript(installShiftLog)
+    const read = () => h.page.evaluate(() => window.__uxShift.read()).then(summarizeShift)
+    try {
+      for (const width of HOVER_WIDTHS) {
+        await h.page.setViewportSize({ width, height: h.viewport.height })
+        for (const c of SHIFT_CASES) {
+          await h.page.goto('about:blank') // 每次都是真正的重新打开，不是站内跳转
+          await h.goto(c.open)
+          await h.page.locator('main canvas').first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
+          await h.page.waitForTimeout(2500)
+          const opened = await read()
+          const text = (s) => `上边移动 ${s.range}px、横向 ${s.sideRange}px、共 ${s.moves} 次${s.changed.length ? `（${s.changed.join('；')}）` : ''}，布局位移 ${s.cls}`
+          h.record(!opened.frames ? 'not-observed' : opened.moves ? 'fail' : 'pass', `${width} 宽 打开${c.name}`, opened.frames ? text(opened) : '没有图表区')
+          if (!c.to || !opened.frames) continue
+          await h.page.evaluate((to) => { window.__uxShift.reset(); location.hash = to }, c.to)
+          await h.page.waitForTimeout(4500)
+          const switched = await read()
+          h.record(switched.moves > (c.cross ? 1 : 0) ? 'fail' : 'pass', `${width} 宽 ${c.cross ? c.name : `${c.name}换一只`}`, text(switched))
+        }
+        await h.shot(`w${width}`)
+      }
+    } finally {
+      await h.page.setViewportSize(h.viewport)
+    }
+  },
+})
+
 // ---- v8-G3a：Y5 财报前决定要不要减仓（方案 v8 第 5.1 节；“取不到”一支由假插件 -32003 的 Go 测试覆盖，浏览器里设 UX_Y5_FAILED=1 时再验） ----
 SCENARIOS.push({
   id: 'Y5', suite: 'v8',
@@ -3700,12 +3830,12 @@ SCENARIOS.push({
   dims: ['A', 'D', 'G'],
   title: '对照预期看财务',
   phase: 'any',
-  pass: 'AAPL“财务”标签第一行是一致预期（带来源和日期）；下面是近 4–8 个单季，2026-09-26 那期营收是 1144.77 亿美元而不是 4788.34 亿；BABA 的单位按返回的币种写；没有财务数据的 ETF 没有这个标签；新增块里没有“—”和 0',
+  pass: 'AAPL“财务”标签第一行是一致预期（带来源和日期）；下面是近 4–8 个单季，2026-09-26 那期营收是 1144.77 亿美元而不是 4788.34 亿；BABA 的单位按返回的币种写；没有财务数据的 ETF 没有这个标签；新增块里没有“—”和 0。EPS 口径（v8-G3b 跟进）：美国公司（AAPL）第一行写“本季 EPS 预期（分析师口径）”、表头“EPS（GAAP）”；ADR（BABA）第一行写“每份 ADS，分析师口径”、季度表不列 EPS 并写明按普通股计；财报币种不是美元的（TSM）不断言是 ADS、季度表不列 EPS、第一行也不写 EPS；EPS 预期币种不是 USD、CNY 的（SONY、TM）第一行不写 EPS',
   async run(h) {
     const st = await h.apiJSON('/api/us/status')
     if (!st?.installed) { h.record('not-observed', '美股财务', '没装美股插件：财务标签本来就不出现'); return }
     if (await g3bOldPlugin(h, 'AAPL')) return
-    for (const code of ['AAPL', 'BABA', 'QQQ']) {
+    for (const code of ['AAPL', 'BABA', 'TSM', 'QQQ']) {
       const api = await h.apiJSON(`/api/securities/us/${code}/financials`)
       await h.goto(`#/us?code=${code}`)
       await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
@@ -3728,6 +3858,8 @@ SCENARIOS.push({
         caption: root.querySelector('caption')?.textContent?.trim() ?? '',
         rows: Array.from(root.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.querySelectorAll('th,td')).map((c) => c.textContent.trim())),
         heads: Array.from(root.querySelectorAll('thead th')).map((c) => c.textContent.trim()),
+        epsNote: root.querySelector('[data-cell="eps-note"]')?.textContent?.trim() ?? '',
+        estState: root.querySelector('[data-cell="estimate-state"]')?.textContent?.trim() ?? '',
       }))
       if (api.estimate) h.record(/^一致预期（Yahoo，\d{2}-\d{2}）：/.test(view.estimate) ? 'pass' : 'fail', `${code} 第一行是一致预期，带来源和日期`, view.estimate || '没有')
       else h.record('info', `${code} 一致预期`, '接口没有一致预期（这只还没同步过，或 Yahoo 没有），这一行不出现')
@@ -3738,7 +3870,22 @@ SCENARIOS.push({
         h.record(row ? (row[revCol] === '1,144.77' ? 'pass' : 'fail') : 'info', 'AAPL 2026-09-26 营收是单季 1144.77 亿美元，不是全年 4788.34 亿',
           row ? `「${row[revCol]}」· ${view.caption}` : '这一期不在表里')
       }
-      if (api.currency) h.record(view.caption.includes(`亿${api.currency === 'USD' ? '美元' : api.currency === 'CNY' ? '元人民币' : api.currency}`) ? 'pass' : 'fail', `${code} 单位按返回的币种（${api.currency}）`, view.caption)
+      // EPS 口径：一致预期（Yahoo）分析师口径、ADR 按每份 ADS；季度表（东财）GAAP、按普通股。不可比时季度表不列 EPS
+      const hasEpsCol = view.heads.some((x) => x.startsWith('EPS'))
+      const estEps = view.estimate.match(/本季 EPS 预期（[^）]*）/)?.[0] ?? ''
+      if (!api.epsHidden) {
+        h.record(!hasEpsCol || view.heads.includes('EPS（GAAP）') ? 'pass' : 'fail', `${code}（美国公司）EPS 列写明 GAAP`, view.heads.join(' / '))
+        if (estEps) h.record(estEps === '本季 EPS 预期（分析师口径）' ? 'pass' : 'fail', `${code} 一致预期 EPS 写明分析师口径、不写 ADS`, estEps)
+      } else {
+        const want = api.epsHidden === 'adr' ? 'EPS 按普通股计，与每份 ADS 的预期不可比，未列出' : '财报币种与股价不同，EPS 未列出'
+        h.record(!hasEpsCol && view.epsNote === want ? 'pass' : 'fail', `${code}（${api.epsHidden === 'adr' ? 'ADR' : '财报币种不是美元'}）季度表不列 EPS 并写明原因`, `表头 ${view.heads.join(' / ')}；表下「${view.epsNote}」`)
+        if (api.epsHidden === 'adr') { if (estEps) h.record(estEps === '本季 EPS 预期（每份 ADS，分析师口径）' ? 'pass' : 'fail', `${code} 一致预期 EPS 按每份 ADS`, estEps) }
+        else if (view.estimate) h.record(!/EPS/.test(view.estimate) ? 'pass' : 'fail', `${code} 一致预期不写 EPS（插件给的 EPS 币种不可靠）`, view.estimate)
+      }
+      if (api.estimateState) h.record(view.estState ? 'pass' : 'fail', `${code} 一致预期同步失败时写一行`, view.estState || '没有')
+      else h.record(!view.estState ? 'pass' : 'fail', `${code} 一致预期正常时没有多余的提示`, view.estState || '无')
+      const unitWord = (c) => (c === 'USD' ? '美元' : c === 'CNY' ? '元人民币' : ` ${c}`)
+      if (api.currency) h.record(view.caption.includes(`亿${unitWord(api.currency)}`) ? 'pass' : 'fail', `${code} 单位按返回的币种（${api.currency}）`, view.caption)
       const cells = view.rows.flatMap((r) => r.slice(1).map((text, i) => ({ where: `${code} ${r[0]} ${view.heads[i + 1]}`, text })))
       const bad = g3bPlaceholders(cells)
       h.record(bad.length === 0 ? 'pass' : 'fail', `${code} 财务表没有“—”和 0（Y11）`, bad.length ? bad.map((b) => `${b.where}「${b.text}」`).join('、') : `${cells.filter((c) => c.text).length} 格有值，${cells.filter((c) => !c.text).length} 格这一期没有`)
@@ -3803,5 +3950,74 @@ SCENARIOS.push({
     const pick = (c) => JSON.stringify({ all: c?.all ?? null, mine: c?.mine ?? null })
     const same = pick(before) === pick(after)
     h.record(same ? 'pass' : 'info', '铃铛角标、资讯页、“与我相关”条数不变（资讯不入 news 表）', same ? pick(after) : `采集在跑，条数有变化：${pick(before)} → ${pick(after)}`)
+  },
+})
+
+// v8-G6：首页“我的”里有情况的美股自选和加密关注。UX_Y10_EMPTY=1 时要求两组都空（不同数据的容器各跑一遍）。
+SCENARIOS.push({
+  id: 'Y10', suite: 'v8',
+  dims: ['A', 'B', 'D', 'G'],
+  title: '早上一屏看完美股和加密',
+  phase: 'any',
+  pass: '首页“我的”里：7 天内有财报的自选美股、过热或冰点亮着的币出现并写着原因，财报写美东日期和盘前盘后，隔夜涨跌写是哪天的；没有“—”、0 和空格子；“异动 N”只数 A 股；没有金额合计；点一条进对应页面；两组都没有情况时标题和行都不出现',
+  async run(h) {
+    await h.goto('#/today')
+    await h.find(['[data-ux-block="my-day"] .myday-kpis'], { timeout: 20000 })
+    const api = await h.apiJSON('/api/home/global')
+    const cryptoOn = (await h.apiJSON('/api/modules'))?.crypto === true
+    const us = api?.us ?? []
+    const crypto = cryptoOn ? api?.crypto ?? [] : []
+    const expected = us.length + crypto.length
+    const height = await h.page.evaluate(() => document.documentElement.scrollHeight)
+    h.record('info', '首页整页高度', `${height}px（美股 ${us.length} 条、加密 ${crypto.length} 条）`)
+    if (!expected) {
+      await h.page.waitForTimeout(2000)
+      const n = await h.page.locator('[data-ux-block="my-day-global"]').count()
+      h.record(n === 0 ? 'pass' : 'fail', '两组都没有情况时整块不出现', `${n} 个`)
+      await h.shotThemes('y10-empty')
+      return
+    }
+    if (process.env.UX_Y10_EMPTY === '1') h.record('fail', '这次应该两组都空', `美股 ${us.length}、加密 ${crypto.length}`)
+    const block = await h.find(['[data-ux-block="my-day-global"]'], { timeout: 10000 })
+    if (!block) { h.record('fail', '“美股 · 加密”', `接口有 ${expected} 条，页面没有`); return }
+    const view = await block.evaluate((root) => ({
+      text: root.innerText,
+      top: Math.round(root.getBoundingClientRect().top),
+      rows: Array.from(root.querySelectorAll('li')).map((li) => ({
+        sec: li.querySelector('[data-sec]')?.getAttribute('data-sec') ?? '',
+        name: li.querySelector('.myday-name')?.innerText.replace(/\s+/g, ' ').trim() ?? '',
+        cells: Array.from(li.querySelectorAll('.num')).map((c) => c.textContent.trim()),
+        reasons: Array.from(li.querySelectorAll('.reasons > .tag')).map((c) => c.textContent.trim()),
+      })),
+    }))
+    h.record('info', '这一组离视口顶部', `${view.top}px`)
+    const head = await h.page.evaluate(() => { const el = document.querySelector('.myday-global-head'); const r = el?.getBoundingClientRect(); return el && { text: el.innerText.replace(/\s+/g, ' ').trim(), inView: r.top >= 0 && r.bottom <= innerHeight } })
+    h.record(head?.inView && (view.top < (h.page.viewportSize()?.height ?? 900) || view.rows[0]?.name.startsWith(head.text.split(' ').slice(4).join(' ').split('、')[0])) ? 'pass' : 'fail', '不滚动就看得到标题；列表在下面时标题写出是哪几只', head?.text ?? '没有标题')
+    const shown = Math.min(5, us.length) + Math.min(5, crypto.length)
+    h.record(view.rows.length === shown ? 'pass' : 'fail', '有情况的都列出来（每组最多 5 条）', `${view.rows.map((r) => `${r.name}：${r.reasons.join(' / ')}`).join('；')}`)
+    h.record(view.rows.every((r) => r.reasons.length > 0) ? 'pass' : 'fail', '每条写着原因', `${view.rows.length} 条`)
+    const dated = view.rows.flatMap((r) => r.reasons).filter((t) => /财报|隔夜|上个交易日/.test(t))
+    h.record(dated.every((t) => /美东 \d{2}-\d{2}/.test(t)) && dated.filter((t) => t.includes('财报')).every((t) => /盘前|盘后|时点未定|至/.test(t)) ? 'pass' : 'fail', '财报写美东日期和盘前盘后，隔夜涨跌写是哪天的', dated.join('；') || '没有这两类')
+    const { findPlaceholderCells } = await import('./checks.mjs')
+    const bad = findPlaceholderCells(view.rows.flatMap((r) => r.cells.map((text) => ({ where: r.sec, text }))))
+    h.record(bad.length === 0 ? 'pass' : 'fail', '没有“—”、0 和空格子（Y11）', bad.map((b) => `${b.where}「${b.text}」`).join('、') || '无')
+    h.record(!/合计|总计|共 ?[$¥]/.test(view.text) ? 'pass' : 'fail', '没有金额合计', '')
+    const myday = await h.apiJSON('/api/home/my-day')
+    const count = (await h.page.locator('[data-ux-block="my-day"] [role="tab"]', { hasText: '异动' }).first().locator('.mono').textContent().catch(() => ''))?.trim()
+    if (count) h.record(Number(count) === (myday?.counts?.flagged ?? 0) ? 'pass' : 'fail', '“异动 N”只数 A 股', `页签 ${count}，my-day ${myday?.counts?.flagged ?? 0}`)
+    await block.scrollIntoViewIfNeeded().catch(() => {})
+    await h.shotThemes('y10-home')
+    for (const [kind, hash] of [['us', '#/us'], ['crypto', '#/markets/crypto']]) {
+      const first = view.rows.find((r) => r.sec.startsWith(`${kind}:`))
+      if (!first) continue
+      const code = first.sec.split(':')[1]
+      await h.goto('#/today')
+      const li = await h.find([`[data-ux-block="my-day-global"] li:has([data-sec="${first.sec}"])`], { timeout: 20000 })
+      if (!li) { h.record('fail', `${code} 回到首页后还在`, '没找到'); continue }
+      await h.click(li, `点${first.name}这一行`)
+      await h.page.waitForTimeout(1500)
+      const now = await h.page.evaluate(() => location.hash)
+      h.record(now.startsWith(hash) && now.includes(code) ? 'pass' : 'fail', `点${first.name}进对应页面`, now)
+    }
   },
 })

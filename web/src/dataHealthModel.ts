@@ -28,15 +28,18 @@ export type HealthGroups = {
   problems: DataHealthDomain[]
   /** 正在由后台任务补齐的问题：显示进度，不给修复按钮。 */
   syncing: DataHealthDomain[]
+  /** 影响很小的问题：只在数据健康页的异常表里列出，不计数，首页横幅与顶栏不提示。 */
+  minor: DataHealthDomain[]
   /** 正常、未启用或暂无样本：默认折叠。 */
   healthy: DataHealthDomain[]
 }
 
 export function groupDomains(domains: DataHealthDomain[] | null | undefined): HealthGroups {
-  const out: HealthGroups = { problems: [], syncing: [], healthy: [] }
+  const out: HealthGroups = { problems: [], syncing: [], minor: [], healthy: [] }
   for (const domain of domains ?? []) {
     if (!isProblem(domain.status)) out.healthy.push(domain)
     else if (domain.syncing) out.syncing.push(domain)
+    else if (domain.minor) out.minor.push(domain)
     else out.problems.push(domain)
   }
   out.problems.sort((a, b) => groupRank(a.group) - groupRank(b.group) || SEVERITY[b.status] - SEVERITY[a.status] || Number(!!b.fix) - Number(!!a.fix))
