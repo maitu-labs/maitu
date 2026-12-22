@@ -267,6 +267,7 @@ func (s *Server) startCryptoSync(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "加密行情同步正在进行")
 		return
 	}
+	c.ClearUnlisted() // 主人手动点同步是明确想再试一次，不让“没有上架”的冷却挡住
 	// 与请求无关，不能用 r.Context()；登记到服务生命周期，关停时取消并等待。
 	if !s.goBackground(func(ctx context.Context) { _ = c.SyncOnce(ctx) }) {
 		writeErr(w, http.StatusServiceUnavailable, "服务正在关停")

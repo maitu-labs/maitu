@@ -85,7 +85,7 @@ func (s *Source) get(ctx context.Context, path string, v any) error {
 			s.gate.Block(base, s.now())
 			continue
 		}
-		return fmt.Errorf("binance: %w", err)
+		return fmt.Errorf("binance: %w", notListed(err))
 	}
 	if lastErr == nil {
 		return fmt.Errorf("binance: 全部候选地址因 451/403 短路，%s 后重试", ds.VenueBlockCooldown)

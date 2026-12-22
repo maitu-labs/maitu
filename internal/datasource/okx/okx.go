@@ -8,6 +8,7 @@ package okx
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -72,6 +73,12 @@ func (s *Source) pace(ctx context.Context, every time.Duration) error {
 	return nil
 }
 
+// okxNotListedCode 是 OKX“交易对不存在”的业务码（Instrument ID doesn't exist）。2026-12-22 实测：
+// 现货 market/candles、market/history-candles 与永续 history-candles、funding-rate-history 对不存在的交易对
+// 都回 HTTP 200、{"code":"51001","data":[],"msg":"Instrument ID, Instrument ID code, or Spread ID doesn't exist."}。
+// 文档里也有以 HTTP 400 返回业务错误的情况，fetch 两条路都认。rubik 按币种的统计对不存在的币种回 51012，不在这里认。
+const okxNotListedCode = "51001"
+
 // fetch 请求并校验 OKX 信封（code=0），返回原始 data 行。
 func (s *Source) fetch(ctx context.Context, path string, every time.Duration) ([]json.RawMessage, error) {
 	if err := s.pace(ctx, every); err != nil {
@@ -79,6 +86,16 @@ func (s *Source) fetch(ctx context.Context, path string, every time.Duration) ([
 	}
 	body, err := ds.GetBody(ctx, s.http, s.base+path, nil)
 	if err != nil {
+		// HTTP 400 加业务码 51001 的形式也认作“交易对不存在”（见 okxNotListedCode）。
+		var he *ds.HTTPError
+		if errors.As(err, &he) && he.Status == http.StatusBadRequest {
+			var eb struct {
+				Code string `json:"code"`
+			}
+			if json.Unmarshal([]byte(he.Body), &eb) == nil && eb.Code == okxNotListedCode {
+				return nil, fmt.Errorf("okx: %w: %w", ds.ErrSymbolNotListed, err)
+			}
+		}
 		return nil, fmt.Errorf("okx: %w", err)
 	}
 	var r struct {
@@ -88,6 +105,9 @@ func (s *Source) fetch(ctx context.Context, path string, every time.Duration) ([
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		return nil, fmt.Errorf("okx: decode %.200s: %w", body, err)
+	}
+	if r.Code == okxNotListedCode {
+		return nil, fmt.Errorf("okx: %w: code %s %s", ds.ErrSymbolNotListed, r.Code, r.Msg)
 	}
 	if r.Code != "0" {
 		return nil, fmt.Errorf("okx: code %s %s", r.Code, r.Msg)
