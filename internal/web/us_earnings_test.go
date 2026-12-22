@@ -233,7 +233,7 @@ func TestUSEarningsAPIAndCalendar(t *testing.T) {
 			win = m
 		}
 	}
-	if win == nil || win["date"] != "2027-01-23" || win["dateLabel"] != "美东 01-20 至 01-24" || !strings.Contains(win["title"].(string), "预估在美东 01-20 至 01-24 之间") {
+	if win == nil || win["date"] != "2027-01-23" || win["dateLabel"] != "美东 01-20 至 01-24" || win["title"] != "财报 · 预估在美东 01-20 至 01-24 之间" {
 		t.Fatalf("区间内的财报在日历里排在今天：%v", win)
 	}
 	if body := usDecode(t, do(h, http.MethodGet, "/api/us/earnings/NVDA", "", cookies, "").Body.String()); body["badge"] != "财报在预估区间内 · 预估" || body["riskNote"] == nil {

@@ -143,6 +143,11 @@ func TestUSOldDataAfterPluginRollback(t *testing.T) {
 	if len(rows) != 1 || globalTexts(rows[0]) != "美东 01-28 盘后财报 · 预估（上次取到）" {
 		t.Fatalf("首页：%v", rows)
 	}
+	// 资讯：回滚前几分钟刚取过、还在内存缓存里，也不再出现
+	srv.usNewsCache().put("AAPL", usNewsResp{Code: "AAPL", Available: true, Items: []usNewsItem{{ID: "1", Title: "苹果"}}}, earnNow, time.Hour)
+	if r := decodeUSNews(t, do(h, http.MethodGet, "/api/securities/us/AAPL/news", "", cookies, "").Body.Bytes()); r.Available || len(r.Items) != 0 {
+		t.Fatalf("资讯：%+v", r)
+	}
 	if f.asked() != 0 || job.SharedUSFinancials(st, srv.us) == nil {
 		t.Fatalf("不应再问插件：%d 次", f.asked())
 	}

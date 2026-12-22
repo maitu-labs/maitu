@@ -469,7 +469,7 @@ func (s *Server) usCalendarItems(ctx context.Context, fromDate, toDate string) [
 		if day < fromDate || day > toDate {
 			continue
 		}
-		if w := usEstimatedWord(e.Estimated); w != "" {
+		if w := usEstimatedWord(e.Estimated); w != "" && e.DateEnd == "" { // 区间那句开头已经写了“预估”
 			title += " · " + w
 		}
 		if !current {

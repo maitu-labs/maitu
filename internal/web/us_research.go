@@ -113,7 +113,7 @@ func (s *Server) securityUSNews(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	out := usNewsResp{Code: code, Items: []usNewsItem{}}
 	src, _, installed := s.us.Source()
-	if !installed {
+	if !installed || !ds.MarketHasCapability(src, ds.MarketCapNews) { // 先看能力再看缓存：刚回滚到 0.1.1 时缓存里还有几分钟前的
 		writeJSON(w, http.StatusOK, out)
 		return
 	}

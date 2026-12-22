@@ -4119,9 +4119,9 @@ const G7_PAGES = [
   ['首页', '#/today', ['[data-ux-block="my-day"] .myday-kpis']],
 ]
 
-/** 正在运行的美股插件（清单里的一项）；没有时为 undefined。 */
+/** 正在运行的美股插件（清单里的一项）：装了但停用的不算；没有时为 undefined。 */
 async function g7USPlugin(h) {
-  return ((await h.apiJSON('/api/plugins'))?.items ?? []).find((p) => p.kind === 'market_source' && /^us-market/.test(p.name ?? '') && p.installed)
+  return ((await h.apiJSON('/api/plugins'))?.items ?? []).find((p) => p.kind === 'market_source' && /^us-market/.test(p.name ?? '') && p.installed && p.enabled !== false)
 }
 
 SCENARIOS.push({
