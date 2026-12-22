@@ -21,8 +21,8 @@ import {
 const LwcKline = lazy(() => import('../../kline/LwcKline'))
 
 const KLINE_BARS = 120
-// LwcKline 主图至少 200px，另有图例行与署名行：给足高度，免得画到下面的成分排行上。
-const KLINE_HEIGHT = 250
+// 图例（窄，折成 2–3 行）、图、署名一共这么高：图表区用 fill 吃掉剩下的高度，不会画到下面的提示与成分排行上。
+const KLINE_HEIGHT = 272
 
 /** 云图页挂载后空闲时预取 K 线渲染器分块，第一次悬停不用再等它下载。 */
 export function preloadKlineRenderer() {
@@ -179,8 +179,8 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
         <div className="cloud-tip-cap">日 K · MA5 / MA10 / MA30 · 成交量{lastDate ? ` · 截至 ${lastDate.slice(5)}` : ''}<span className="text-[var(--ink-3)]"> · 本地日线，不复权</span></div>
         {kd ? (
           <Suspense fallback={<div className="cloud-tip-kph" role="status">正在加载日 K…</div>}>
-            <div style={{ height: KLINE_HEIGHT + 22 }}>
-              <LwcKline data={kd} height={KLINE_HEIGHT} seriesKey={`cloud:${code}`} hoverInfo={false} />
+            <div className="flex flex-col" style={{ height: KLINE_HEIGHT }}>
+              <LwcKline data={kd} height={KLINE_HEIGHT} fill seriesKey={`cloud:${code}`} hoverInfo={false} />
             </div>
           </Suspense>
         ) : (
