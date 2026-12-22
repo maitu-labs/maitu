@@ -25,6 +25,7 @@ func (c *CryptoSyncer) ReconfigurePerp(p config.CryptoPerp, sources []ds.KlineSo
 	c.mu.Lock()
 	c.perp = p
 	c.perpSources = append([]ds.KlineSource(nil), sources...)
+	c.unlisted = nil // 改了永续配置：旧的“没有上架”冷却作废
 	c.mu.Unlock()
 	if c.store != nil {
 		if p.Enabled {
@@ -119,7 +120,16 @@ func (c *CryptoSyncer) syncPerp(ctx context.Context, sources []ds.KlineSource, p
 		if venue == "binance" {
 			c.binanceRetentionNote(ctx, perp, logf) // v8-G5：设置天数超过 30 时说明已按 30 天取（在回填前判断是否首次）
 		}
+	symbols:
 		for _, sym := range perp.Symbols {
+			// 这家没有上架这个永续交易对（K 线回过 ds.ErrSymbolNotListed）：冷却期内整组跳过（K 线、资金费率、
+			// 持仓量、多空比、两个比值都不请求），每轮照样记一项失败，不让它悄悄停更。
+			key := unlistedKey("perp", venue, sym)
+			if c.isUnlisted(key, c.now()) {
+				errs++
+				logf("✗ 永续 %s %s：%s 没有上架这个永续交易对，%s 再试", venue, sym, venueNames([]string{venue}), c.unlistedUntilText(key))
+				continue
+			}
 			for _, iv := range intervals {
 				if ctx.Err() != nil {
 					return errs
@@ -128,6 +138,11 @@ func (c *CryptoSyncer) syncPerp(ctx context.Context, sources []ds.KlineSource, p
 				if err != nil {
 					errs++
 					logf("✗ 永续 %s %s %s：%v", venue, sym, iv, err)
+					if errors.Is(err, ds.ErrSymbolNotListed) {
+						c.markUnlisted(key, c.now())
+						c.noteUnlisted(logf, "永续 ", venue, sym, c.now(), "")
+						continue symbols
+					}
 					continue
 				}
 				if n > 0 {

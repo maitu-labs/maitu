@@ -639,6 +639,92 @@ func TestEngineTicksShortPageNoDuplicate(t *testing.T) {
 	}
 }
 
+// H4b P1-2 跟进：开盘后新页第一次长到 3 条及以上、数据源已丢掉缓冲里较早的几笔时，
+// 完整 3 条窗口对不上；当天全量页（少于请求条数）允许缓冲末尾 m 条等于新页开头 m 条算对齐，只追加真正的新笔。
+func TestEngineTicksCompletePagePrefixAlign(t *testing.T) {
+	tk := func(tm string, price float64, lots int) RawTick {
+		return RawTick{Time: tm, Price: price, Lots: lots, Num: 1, Side: "buy"}
+	}
+	cases := []struct {
+		name   string
+		before []RawTick // 首次加载时数据源返回的（缓冲）
+		after  []RawTick // 之后数据源返回的当天全量
+		want   []RawTick // 应新增的
+	}{
+		{
+			name:   "缓冲尾 [撮合前一笔, 撮合, 开盘第一笔]",
+			before: []RawTick{tk("09:24", 1499, 3), tk("09:24", 1500, 4), tk("09:25", 1520, 92), tk("09:30", 1521, 5)},
+			after:  []RawTick{tk("09:25", 1520, 92), tk("09:30", 1521, 5), tk("09:30", 1522, 6)},
+			want:   []RawTick{tk("09:30", 1522, 6)},
+		},
+		{
+			name:   "缓冲尾 [试撮, 试撮, 撮合]",
+			before: []RawTick{tk("09:20", 1510, 1), tk("09:22", 1515, 2), tk("09:25", 1520, 92)},
+			after:  []RawTick{tk("09:25", 1520, 92), tk("09:30", 1521, 5), tk("09:30", 1522, 6), tk("09:30", 1519, 7)},
+			want:   []RawTick{tk("09:30", 1521, 5), tk("09:30", 1522, 6), tk("09:30", 1519, 7)},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, "09:29:00")
+			h.detail.ticks = c.before
+			h.engine.SetInterest(nil, []Key{moutai})
+			h.both(moutai, 1500, 1000)
+			h.pollFocus()
+			h.engine.detailOne(context.Background(), moutai)
+			if first := lastTickEvent(h.rec.take()); len(first.Ticks) != len(c.before) {
+				t.Fatalf("first load: %d", len(first.Ticks))
+			}
+			h.detail.mu.Lock()
+			h.detail.ticks = c.after
+			h.detail.mu.Unlock()
+			h.clock.set(sh("09:30:03"))
+			h.engine.detailOne(context.Background(), moutai)
+			ev := lastTickEvent(h.rec.take())
+			if len(ev.Ticks) != len(c.want) || ev.Gap {
+				t.Fatalf("added %+v, want %d ticks without gap", ev, len(c.want))
+			}
+			for i, w := range c.want {
+				got := ev.Ticks[i]
+				if got.ID != uint64(len(c.before)+1+i) || got.Time != w.Time || got.Price != w.Price || got.Lots != w.Lots {
+					t.Fatalf("tick %d: %+v, want %+v id %d", i, got, w, len(c.before)+1+i)
+				}
+			}
+			h.clock.set(sh("09:30:06")) // 再拉一次：没有新增
+			h.engine.detailOne(context.Background(), moutai)
+			if again := lastTickEvent(h.rec.take()); len(again.Ticks) != 0 {
+				t.Fatalf("duplicated on next pull: %+v", again)
+			}
+			if _, last, _, _ := h.engine.TicksSince(moutai, 0, 1000); last != uint64(len(c.before)+len(c.want)) {
+				t.Fatalf("last id %d", last)
+			}
+		})
+	}
+}
+
+// 满页（不是当天全部）不走页首截断对齐：页首恰好等于缓冲最后一笔也算对不齐，交给翻页。
+func TestMergeTicksPrefixRuleOnlyForCompletePage(t *testing.T) {
+	s := newSeries(moutai, "2026-12-22")
+	s.appendGap([]RawTick{{Time: "10:00", Price: 1, Lots: 1}, {Time: "10:00", Price: 2, Lots: 2}, {Time: "10:00", Price: 3, Lots: 3}})
+	page := []RawTick{{Time: "10:00", Price: 3, Lots: 3}}
+	for i := range 99 {
+		page = append(page, RawTick{Time: "10:01", Price: 100 + float64(i), Lots: 1})
+	}
+	if added, ok := s.mergeTicks(page, false); ok || len(added) != 0 {
+		t.Fatalf("full page must not prefix-align: ok=%v added=%d", ok, len(added))
+	}
+	if added, ok := s.mergeTicks(page, true); !ok || len(added) != 99 || added[0].ID != 4 {
+		t.Fatalf("complete page prefix-aligns: ok=%v added=%d", ok, len(added))
+	}
+	// 完整窗口优先：页里同时有完整 3 条窗口时按它对齐
+	s2 := newSeries(moutai, "2026-12-22")
+	s2.appendGap([]RawTick{{Price: 1}, {Price: 2}, {Price: 3}})
+	added, ok := s2.mergeTicks([]RawTick{{Price: 3}, {Price: 9}, {Price: 1}, {Price: 2}, {Price: 3}, {Price: 4}}, true)
+	if !ok || len(added) != 1 || added[0].Price != 4 {
+		t.Fatalf("full window first: ok=%v %+v", ok, added)
+	}
+}
+
 func lastTickEvent(evs []recorded) TickEvent {
 	var out TickEvent
 	for _, ev := range evs {
