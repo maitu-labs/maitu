@@ -241,10 +241,11 @@ const configPatchAllPaths = `{
     "notify": {"thresholds": {"macro": 1}, "mineBoost": true, "perMinute": 4, "quietStart": "23:00", "quietEnd": "07:30"}
   },
   "crypto": {
-    "sources": ["okx"], "primary": "okx", "symbols": ["BTCUSDT"], "history": {"1d": 100}, "everyMin": 20,
+    "collect": "on", "sources": ["okx"], "primary": "okx", "symbols": ["BTCUSDT"], "history": {"1d": 100}, "everyMin": 20,
     "perp": {"enabled": true, "venues": ["okx"], "symbols": ["BTCUSDT"], "history": {"1h": 10}, "fundingDays": 30, "oiPeriod": "1H", "oiDays": 10}
   },
   "polymarket": {
+    "collect": "on",
     "source": "polymarket", "series": ["btc-up-or-down-15m"], "historyDays": 7, "everyMin": 15,
     "strategy": {"minEdge": 0.05, "df": 6}
   }

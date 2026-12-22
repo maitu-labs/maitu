@@ -247,6 +247,7 @@ export default function CloudPage() {
     try {
       const res = await api.fixDataHealth('boards.industry')
       toast.success(res.message || '已开始同步行业板块')
+      void cloudQ.refetch() // 马上换成“正在同步”和进度
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '同步没有启动，请到数据健康页重试')
     } finally {
@@ -308,9 +309,9 @@ export default function CloudPage() {
           ) : status?.kind === 'scanning' ? (
             <div className="cloud-state" role="status"><Spinner label={status.text} /><span>{status.text}</span></div>
           ) : status?.kind === 'fix' ? (
-            <InsufficientState title="缺行业分类，画不出云图" missing={status.text} impact="云图、行业热力与按行业选股都要用通达信行业板块成分"
-              remedy="点“立即同步”在后台拉取行业板块（约 10–20 分钟），也可以到数据健康页处理" eta="同步完成后自动出现"
-              action={{ label: fixing ? '正在启动…' : '立即同步行业板块', onClick: () => void fixBoards(), disabled: fixing }}
+            <InsufficientState title={status.running ? '正在同步行业分类，马上就能画出云图' : '缺行业分类，画不出云图'} missing={status.text} impact="云图、行业热力与按行业选股都要用通达信行业板块成分"
+              remedy={status.running ? '不用操作，等它在后台取完' : status.canSync ? '不用等自动重试，可以点“立即同步”' : '这台实例没有启用后台同步，去掉 -schedule=false 后重启'} eta="行业分类取完后本页自动出现"
+              action={status.canSync ? { label: fixing ? '正在启动…' : '立即同步', onClick: () => void fixBoards(), disabled: fixing } : undefined}
               secondary={{ label: '去数据健康', href: '#/system/data' }} />
           ) : status?.kind === 'unavailable' ? (
             <EmptyState title={status.text} hint="其余范围照常，可以在左栏换一个范围"

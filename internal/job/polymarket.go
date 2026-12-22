@@ -123,7 +123,7 @@ func (p *PMSyncer) run(ctx context.Context, historyBudget int) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if err := p.syncOnce(ctx, historyBudget); err != nil && !errors.Is(err, errBusySync) {
+		if err := p.syncOnce(ctx, historyBudget); err != nil && !errors.Is(err, errBusySync) && ctx.Err() == nil {
 			p.logf("Polymarket 同步：%v", err)
 		}
 	wait:

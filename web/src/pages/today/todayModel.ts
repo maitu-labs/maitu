@@ -116,6 +116,10 @@ export function amountCompare(amount: HomeAmountV4 | null | undefined, asOf?: st
   return { text: '', tone: 'flat' }
 }
 
+/** v9 L13-C：新装后上一交易日的全市场日线还没补齐时，成交额下面写这一句，不写放量缩量。 */
+export const AMOUNT_FILLING_TEXT = '上一交易日补齐中'
+export const AMOUNT_FILLING_TITLE = '本地还没有上一交易日的全市场日线，补齐后才和它比放量、缩量'
+
 /** 炸板率 = 炸板 ÷（涨停 + 炸板）；没有触板的股票时为 null。 */
 export function brokenRate(b: HomeBreadth): number | null {
   const touched = b.limitUp + b.broken
@@ -429,6 +433,7 @@ export function overnightTitle(groups: { label: string; items: { code: string; n
  */
 export function amountCompareShort(amount: HomeAmountV4 | null | undefined, asOf?: string): { text: string; title: string; tone: Tone } {
   const full = amountCompare(amount, asOf)
+  if (!full.text && amount?.prevFilling) return { text: AMOUNT_FILLING_TEXT, title: AMOUNT_FILLING_TITLE, tone: 'flat' }
   if (!full.text || !amount) return { text: '', title: '', tone: 'flat' }
   if (full.text === OPENING_WARMUP_TEXT) return { text: OPENING_WARMUP_TEXT, title: OPENING_WARMUP_TITLE, tone: 'flat' }
   const base = amount.comparable && amount.prevSame && amount.prevSame > 0 ? amount.prevSame : amount.final && amount.prevTotal ? amount.prevTotal : 0

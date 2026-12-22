@@ -12,7 +12,7 @@
 
 仓库根目录的 `docker-compose.yml` 是完整示例：
 
-- 镜像：`ghcr.io/<owner>/market-thermometer:latest`（`<owner>` 换成 GitHub 用户名，全部小写；开发版可用 `:nightly`）。
+- 镜像：`ghcr.io/maitu-labs/maitu:latest`（开发版可用 `:nightly`；用自己 fork 构建的镜像时换成 `ghcr.io/<owner>/<repo>`，全部小写）。
 - 端口：`"127.0.0.1:8080:8080"`，**只绑定宿主机回环地址**。容器内仍监听 `0.0.0.0:8080`（`MT_LISTEN`），否则端口映射无法转发。
 - 数据：`./data` 挂载到 `/app/data`。镜像以 distroless nonroot（UID/GID `65532`）运行，宿主机目录无写权限时执行 `chown -R 65532:65532 ./data`。
 - 首次启动不需要 `config.yaml`，全部配置在 Web 设置页里完成并保存在 `mt.db`。
@@ -110,7 +110,7 @@ done
 - **备份文件含敏感数据**：`mt.db` 中有 AI 密钥、推送渠道的 Webhook 与 Secret、管理员口令哈希。异地备份必须先加密（例如 `age` 或 `rclone crypt`）。
 - Web 设置页的「备份个人配置与笔记」需要再次输入管理员口令，默认剔除 AI 密钥、推送渠道、登录会话、代理凭据与插件配置中的密钥字段；勾选「包含密钥」并二次确认后才导出完整库。AI 副驾会话（包括为后续轮次回传而保存的模型思考内容）存在 `mt.db` 里，会随这两种备份一起导出。
 - 恢复：`docker compose stop`，用备份文件替换对应库，删除旧的 `*-wal`、`*-shm`，再 `docker compose start`。
-- 升级前先备份一次：启动时会自动执行表结构迁移，只换回旧镜像不一定能回滚成功。
+- 升级前先备份一次：启动时会自动升级数据结构，之后旧版本可能拒绝打开（第 6 节）。三个库要一起备份、一起恢复，不要只换回其中一个。
 - 两种引擎的数据文件互不兼容：从 CGO=0 镜像换成 DuckDB 构建（或反过来）前，必须先备份并转换数据，不能直接复用同一个数据目录。
 
 ## 4. 首次启动自动初始化（V3）
@@ -154,13 +154,60 @@ stocks:
 - 通达信协议是逆向得来的，数据没有使用授权，服务器地址也可能变化。自用没问题；对外商用应换成有授权的付费源。
 - `http_proxy` 只用于需要出境的请求（Telegram、加密行情、Polymarket、AI、插件下载等，插件见第 9 节），大陆服务器直连不了 `api.telegram.org`。可以填海外 HTTP 代理，或者不用 Telegram 渠道。A 股数据源一律直连。
 
-## 6. 升级
+## 6. 升级与降级
+
+**升级**：先备份整个数据目录（第 3 节），再换镜像：
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-启动时会自动迁移表结构，并按生效参数重算得分。升级前先备份（第 3 节）。生产环境建议在 compose 里固定镜像 digest（或版本标签），而不是 `:latest`，便于回滚。
+启动时会自动升级数据结构，并按生效参数重算得分。生产环境建议在 compose 里固定镜像 digest（或版本标签），而不是 `:latest`，便于退回。
+
+**数据只会向前升级，不支持直接降级。** `mt.db` 里记着数据结构版本号，三个库共用一个。程序启动时先看这个号，再决定要不要碰数据：
+
+| 库的情况 | 程序怎么做 |
+|---|---|
+| 没有版本号（加这个功能之前的版本写的） | 正常升级，全部成功后写入版本号 |
+| 版本号比程序低 | 同上 |
+| 版本号相同 | 正常启动 |
+| 版本号比程序高 | 拒绝启动，说明原因和办法，不改动任何文件 |
+| 更新版本的程序升级到一半没做完 | 同上；换回那个更新的版本启动，会接着做完 |
+
+不是每次发版都会改版本号。版本号没变时，换回旧版本可以直接启动。
+
+**看到“这份数据已经被更新版本的程序升级过”时**，两个办法选一个：
+
+1. 换回更新的版本。数据没有被动过，换回去就能用。
+2. 一定要用旧版本：停服务，把整个数据目录换成**升级前**的备份，再启动旧版本。升级之后新增的数据会丢。
+
+用 `deploy/` 脚本部署的机器，主动降级按这个顺序做（`--no-start` 不能省，否则新版本会先启动，把刚恢复的库又升级一遍）：
+
+```bash
+sudo ls -lt /srv/mt/backup/                    # 找升级前的 predeploy-*（保留 5 份）或 daily-*（保留 14 天）
+sudo /srv/mt/restore.sh /srv/mt/backup/<升级前的备份>.tar.zst --no-start
+sudo /srv/mt/deploy.sh <旧版本的 digest 引用>    # 上一个版本记在 /srv/mt/deploy/previous
+```
+
+**自动部署失败时**，`deploy.sh` 不需要人工参与也能恢复服务：
+
+| 情况 | 结果 | 退出码 |
+|---|---|---|
+| 新版本启动失败，还没开始升级数据（或这次升级不涉及数据结构） | 换回旧版本，数据不动 | 1 |
+| 新版本升级了数据之后才失败，或升级到一半 | 旧版本拒绝打开，自动恢复部署前快照，再启动旧版本 | 2 |
+| 新版本已经在用，又去部署一个旧版本 | 旧版本拒绝打开，自动换回正在用的版本，数据不动 | 1 |
+
+部署前快照是停掉旧版本之后、启动新版本之前做的，所以第二种情况丢的只有新版本试运行那几分钟写入的数据。恢复需要和数据目录一样大的空闲磁盘；失败现场保留在 `data.replaced-<时间>`，确认后手动删除，否则会一直占空间。
+
+把一个改过版本号的提交从 `main` 上撤销（revert）等于部署旧版本：服务不会停，但之后每次部署都会失败，直到先按上面的步骤恢复升级前的备份，或者改成再发一个修复版本。
+
+**命令行工具**：
+
+- `mt mcp`（本地模式）、`mt config show` 和其他会打开本地库的命令，遇到更新的库同样拒绝，退出码 1，原因写到标准错误；`mt mcp` 的标准输出不会混进这句话。
+- 这些命令遇到旧库会像 `mt serve` 一样升级它。旧版本的服务还在用某个数据目录时，不要拿新版本的命令行去开同一个目录，否则服务下次重启会被拒绝。
+- `mt doctor` 照常运行，把“库太新”报成失败项（退出码 1）。
+- `mt healthcheck` 和 `mt mcp -remote` 不打开本地库，不受影响。程序拒绝启动时没有端口在监听，`mt healthcheck` 自然是失败。
+- 网页上的导出和备份由运行中的服务提供，服务能启动就能用。导出的 `mt.db` 带着版本号，恢复时按同样的规则检查。
 
 ## 7. GitHub Actions 多架构构建发布
 
@@ -187,11 +234,11 @@ docker compose pull && docker compose up -d
 | Workflow | 触发 | 作用 |
 |---|---|---|
 | `image.yml`（*Image (DuckDB)*） | push main、PR、手动 | 用 `Dockerfile.duckdb` 在 `ubuntu-24.04-arm` / `ubuntu-latest` 上原生构建 `CGO_ENABLED=1` 镜像（运行时 `distroless/cc-debian12:nonroot`），每个架构先冒烟（`/healthz`、启动日志 `分析引擎: duckdb`、`setup-token`、`mt healthcheck`、`mt mcp` 的 `tools/list`），通过后才推送。main 推 `:main` 和 `:sha-<7位>`，同仓库 PR 推 `:pr-<编号>`，fork PR 只构建不推送 |
-| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；手动指定 digest | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
+| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；手动指定 digest（迁移前的 digest 要在“镜像地址”里选旧地址） | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
 | `preview.yml`（*Preview (test server)*） | 同仓库 PR 打上 / 去掉 `preview` 标签、关闭 PR | 打标签时部署该 PR 头提交的镜像为 `mt-pr-<编号>`，去标签或关闭时销毁；之后的 push 由 `image.yml` 的 preview job 更新 |
 
 - 部署脚本、compose 文件、服务器初始化和恢复步骤见 [`deploy/README-deploy.md`](../deploy/README-deploy.md)。`deploy.sh` 部署前先冷备，`/healthz` 180 秒内不通就切回上一个 digest，旧版本也起不来时恢复部署前快照。
-- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`、`preview-up <PR> <ref>`、`preview-down <PR>` 三种严格格式，`<ref>` 必须是 `ghcr.io/<owner>/market-thermometer@sha256:<64 位十六进制>`。
+- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`、`preview-up <PR> <ref>`、`preview-down <PR>` 三种严格格式，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`。
 - `deploy.sh` 部署成功后会从新镜像的 `/app/deploy` 校验并原子替换服务器上的脚本与 compose 文件（失败只告警，不影响部署），服务器脚本不用再手动更新。
 - PR 预览：同仓库 PR 打上 `preview` 标签后，`preview.yml` / `image.yml` 在测试机上部署 `mt-pr-<编号>`（127.0.0.1 独立端口、空库、`-schedule=false -news=off`、最多 2 个），去掉标签或关闭 PR 时销毁。
 - 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。没有 Variables，也不使用 Environment 审批（无人值守部署）。
