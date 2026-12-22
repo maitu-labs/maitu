@@ -15,7 +15,12 @@ export type QueryState<T> = {
   invalidations: number
 }
 
-export type FetchOptions = { staleMs?: number; force?: boolean }
+export type FetchOptions = {
+  staleMs?: number
+  force?: boolean
+  /** force 时，若同 key 有 coalesceMs 毫秒内刚发出的在途请求，就合并到它上面，不再另发（多个调用方在同一时刻定时重取时只发一次）。 */
+  coalesceMs?: number
+}
 
 export type QueryCache = {
   get<T>(key: string): QueryState<T>
@@ -29,6 +34,8 @@ export type QueryCache = {
 type Entry = {
   state: QueryState<unknown>
   promise: Promise<unknown> | null
+  /** 在途请求发出的时刻（coalesceMs 用）。 */
+  startedAt: number
   seq: number
   listeners: Set<() => void>
 }
@@ -41,7 +48,7 @@ export function createQueryCache(env: { now(): number } = { now: () => Date.now(
   const entry = (key: string): Entry => {
     let e = entries.get(key)
     if (!e) {
-      e = { state: EMPTY, promise: null, seq: 0, listeners: new Set() }
+      e = { state: EMPTY, promise: null, startedAt: 0, seq: 0, listeners: new Set() }
       entries.set(key, e)
     }
     return e
@@ -64,6 +71,8 @@ export function createQueryCache(env: { now(): number } = { now: () => Date.now(
         if (e.promise) return e.promise as Promise<T>
         const staleMs = options.staleMs ?? 0
         if (e.state.updatedAt > 0 && e.state.data !== undefined && env.now() - e.state.updatedAt < staleMs) return Promise.resolve(e.state.data as T)
+      } else if (e.promise && options.coalesceMs && env.now() - e.startedAt < options.coalesceMs) {
+        return e.promise as Promise<T>
       }
       const seq = ++e.seq
       let promise: Promise<T>
@@ -89,6 +98,7 @@ export function createQueryCache(env: { now(): number } = { now: () => Date.now(
         },
       )
       e.promise = tracked
+      e.startedAt = env.now()
       if (!e.state.fetching) update(e, { fetching: true })
       return tracked
     },
