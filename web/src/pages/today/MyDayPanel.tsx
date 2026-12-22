@@ -11,6 +11,7 @@ import {
   REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionPair, priceText, rowSummary, signedMoney, toneOf,
   type MyDayTab,
 } from './todayModel'
+import { GlobalRows } from './GlobalRows'
 
 const TABS: { key: MyDayTab; label: string }[] = [{ key: 'flagged', label: '异动' }, { key: 'hold', label: '持仓' }, { key: 'all', label: '全部' }]
 
@@ -72,20 +73,25 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         </div>
       </div>
       {mine === 0 ? (
-        <div className="flex flex-wrap gap-2 p-3 text-xs" data-empty="">
-          <a className="btn btn-primary no-underline" href={pageHref('screener')}>从选股方案挑股票 →</a>
-          <a className="btn no-underline" href={pageHref('quote')}>去看盘页加自选</a>
-        </div>
+        <>
+          <div className="flex flex-wrap gap-2 p-3 text-xs" data-empty="">
+            <a className="btn btn-primary no-underline" href={pageHref('screener')}>从选股方案挑股票 →</a>
+            <a className="btn no-underline" href={pageHref('quote')}>去看盘页加自选</a>
+          </div>
+          <GlobalRows />
+        </>
       ) : (
         <div className="myday-body" role="tabpanel" aria-label={TABS.find((t) => t.key === tab)?.label}>
           {view.rows.length === 0
-            ? <p className="today-empty">{tab === 'hold' ? '模拟盘没有持仓' : '自选和持仓今天都没有情况'}</p>
+            ? <p className="today-empty">{tab === 'hold' ? '模拟盘没有持仓' : 'A 股自选和持仓今天都没有情况'}</p>
             : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} />)}</ul>}
           {tab === 'flagged' && view.quiet > 0 && (
             <button type="button" className="today-more" aria-expanded={showQuiet} onClick={() => setShowQuiet((v) => !v)}>
               {showQuiet ? '收起没有变化的' : `其余 ${view.quiet} 只无变化`}
             </button>
           )}
+          {/* v8-G6：美股、加密有情况才出现。A 股没有异动时默认落在“全部”，所以“全部”里也放；“持仓”是人民币持仓，不放。 */}
+          {tab !== 'hold' && <GlobalRows />}
         </div>
       )}
       {sourceNotes.length > 0 && <p className="today-warn" role="status">{sourceNotes.join('；')}</p>}

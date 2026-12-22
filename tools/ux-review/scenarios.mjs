@@ -8,6 +8,7 @@
 
 import { formatFIds, marketPhase } from './checks.mjs'
 import { V6_SCENARIOS, recordV6Gates } from './scenarios-v6.mjs'
+import { chartGeometry, hoverPoints, installHoverSampler, sampleHoverPoints, sweepHover, sweepWidths } from './kline-hover.mjs'
 
 const UNUSUAL = ['[data-ux-block="unusual"]', 'section:has-text("盘中异动")', '.panel:has-text("盘中异动")']
 const NEWS_BELL = ['[data-ux-block="news-bell"]', 'header button:has-text("资讯")', 'header button:has-text("快讯")', 'header button[aria-label*="通知"]']
@@ -3597,5 +3598,361 @@ SCENARIOS.push({
     await h.click(link, '点笔记的链接')
     await h.page.waitForTimeout(1500)
     h.record(/markets\/crypto/.test(h.page.url()) && new URLSearchParams(h.page.url().split('?')[1] ?? '').get('symbol') === sym ? 'pass' : 'fail', '点链接回到加密页并选中这个交易对', h.page.url().replace(/^.*#/, '#'))
+  },
+})
+
+// v7：看盘 K 线鼠标停住不动时图表上下跳、闪烁（主人录屏反馈）。UX_SCENARIOS=X20，只读。
+// 起因是图例随悬停折行把图表推矮、价格轴随成交量标签变宽，分隔条与时间轴在静止的鼠标下面来回移动。
+// 完整一轮：A 股日 K 开 BOLL（图例最长），三种宽度逐点停 2 秒加横扫，再按 40px 一档扫窗口宽度；其余图（周期、副图、美股、加密）各停两处加横扫。
+const HOVER_WIDTHS = [1726, 1440, 1280]
+const TECH_KEY = 'mt.klineIndicators'
+const chartTab = (label) => [`main .seg button:text-is("${label}")`]
+
+SCENARIOS.push({
+  id: 'X20', suite: 'v7',
+  dims: ['A', 'E', 'G'],
+  title: '鼠标停在 K 线图的分隔条、时间轴交界处不动，图表不跳不闪',
+  phase: 'any',
+  pass: '1726、1440、1280 三种宽度：鼠标停在主图、分隔条上下、副图、时间轴交界、图表底边，图表高度、图例高度、价格轴宽度和没悬停时一样，2 秒内悬停状态不翻转；浮窗、图例、十字线每一帧都是同一根。分时、五日、分钟、周月 K，MACD / RSI / KDJ，美股、加密同样',
+  async run(h) {
+    const tech = async (value) => {
+      await h.page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [TECH_KEY, value])
+      await h.page.reload({ waitUntil: 'domcontentloaded' })
+      await h.settle()
+    }
+    const ready = async () => {
+      await h.page.locator('main .tv-lightweight-charts').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+      await h.page.waitForTimeout(600)
+      await h.page.evaluate(installHoverSampler, 'main')
+      return h.page.evaluate(chartGeometry, 'main')
+    }
+    const openTab = async (label) => {
+      const tab = await h.find(chartTab(label), { timeout: 5000 })
+      if (tab) await h.click(tab, `切到“${label}”`)
+      return !!tab
+    }
+    /** full：全部采样点各 2 秒；否则只停副图与时间轴交界。 */
+    const probe = async (label, full = false) => {
+      const geo = await ready()
+      if (!geo) return h.record('not-observed', label, '没有图表（没有数据或模块未启用）')
+      const points = hoverPoints(geo)
+      const picked = full ? points : points.filter((p) => ['分隔条上方 8px', '时间轴上方 4px'].includes(p.name))
+      const results = await sampleHoverPoints(h.page, picked, full ? 2000 : 800)
+      const sweep = await sweepHover(h.page, geo, full ? 24 : 12)
+      const bad = [...results.filter((r) => r.problems.length).map((r) => `${r.point}：${r.problems.join('，')}`), ...(sweep.problems.length ? [`横扫：${sweep.problems.join('，')}`] : [])]
+      const one = (xs) => xs.join(' / ')
+      h.record(bad.length ? 'fail' : 'pass', label, bad.length ? bad.join('；')
+        : `${results.length} 处加横扫：图高 ${one(sweep.full.heights)}px，图例 ${one(sweep.full.legendHeights)}px，右轴 ${one(sweep.full.axes)}px${sweep.full.leftAxes[0] ? `，左轴 ${one(sweep.full.leftAxes)}px` : ''}，翻转 0 次`)
+    }
+    try {
+      await h.goto(`#/watch?kind=stock&code=${h.code}`)
+      await tech({ boll: true })
+      if (!(await openTab('日K'))) return h.record('not-observed', '日 K', '没有找到“日K”周期按钮')
+      for (const width of HOVER_WIDTHS) {
+        await h.page.setViewportSize({ width, height: h.viewport.height })
+        await h.page.waitForTimeout(500)
+        await probe(`A 股日 K（BOLL、成交量）${width} 宽`, true)
+        const geo = await h.page.evaluate(chartGeometry, 'main')
+        const at = hoverPoints(geo).find((p) => p.name === '副图中部')
+        if (at) { await h.page.mouse.move(at.x, at.y); await h.page.waitForTimeout(200); await h.shot(`day-${width}`) }
+      }
+      const widths = Array.from({ length: 14 }, (_, i) => 1240 + i * 40)
+      const boll = await sweepWidths(h.page, 'main', widths, h.viewport.height)
+      h.record(boll.length ? 'fail' : 'pass', 'A 股日 K（BOLL）1240–1760 每隔 40 宽，悬停前后几何不变', boll.join('；'))
+      await h.page.setViewportSize({ width: 1280, height: h.viewport.height })
+      await tech({})
+      await openTab('日K')
+      await probe('A 股日 K（默认均线）1280 宽', true)
+      await tech({ boll: true })
+      for (const label of ['分时', '五日', '5分', '周K', '月K']) {
+        if (await openTab(label)) await probe(`A 股${label}`)
+        else h.record('not-observed', `A 股${label}`, '没有这个周期按钮')
+      }
+      await openTab('日K')
+      for (const label of ['MACD', 'RSI', 'KDJ']) if (await openTab(label)) await probe(`A 股日 K（${label}）`)
+      await h.goto('#/us?code=AAPL')
+      await tech({ boll: true })
+      for (const label of ['日 K', '5 分（五日）', '分时（1 分）']) if (await openTab(label)) await probe(`美股${label}`)
+      await h.goto('#/crypto')
+      await probe('加密')
+    } finally {
+      await h.page.evaluate((k) => localStorage.removeItem(k), TECH_KEY).catch(() => {})
+      await h.page.setViewportSize(h.viewport)
+    }
+  },
+})
+
+// ---- v8-G3a：Y5 财报前决定要不要减仓（方案 v8 第 5.1 节；“取不到”一支由假插件 -32003 的 Go 测试覆盖，浏览器里设 UX_Y5_FAILED=1 时再验） ----
+SCENARIOS.push({
+  id: 'Y5', suite: 'v8',
+  dims: ['A', 'B', 'C', 'D'],
+  title: '财报前决定要不要减仓',
+  phase: 'any',
+  pass: '一只 14 天内有财报的自选美股：报价头有“N 天后财报”，预估的标“预估”，悬停有美东日期和北京时间；风险地图在 7 天内有那一行提示；事件日历里有它（日期列写美东日期），可点进美股页。QQQ、SPX 没有。插件对 events.upcoming 回 -32003 时报价头写“财报日暂时取不到”和上次取到的日期，不是空白',
+  async run(h) {
+    const status = await h.apiJSON('/api/us/status')
+    if (!status?.installed) { h.record('info', '美股插件', '没装或已停用：财报日整块不出现（本来就没有）'); return }
+    const watch = (await h.apiJSON('/api/us/watch'))?.items ?? []
+    let code = (process.env.UX_Y5_CODE || '').toUpperCase()
+    let view = null
+    for (const it of code ? [{ code }] : watch) {
+      const v = await h.apiJSON(`/api/us/earnings/${encodeURIComponent(it.code)}`)
+      if (v?.badge) { code = it.code; view = v; break }
+    }
+    if (!view) { h.record('not-observed', '14 天内有财报的自选美股', `自选 ${watch.length} 只里没有 14 天内的财报（或插件还是 0.1.1），设 UX_Y5_CODE 指定一只`); return }
+    await h.goto(`#/us?code=${encodeURIComponent(code)}`)
+    const badge = await h.find(['[data-ux-block="us-quote"] [data-flag^="us-earnings"]'], { timeout: 15000 })
+    if (!badge) { h.record('fail', '报价头财报标签', `接口有“${view.badge}”，页面没有（挂载行在 G2 合入后加）`); return }
+    const text = (await badge.textContent())?.trim() ?? ''
+    if (view.failed) {
+      h.record(/财报日暂时取不到/.test(text) ? 'pass' : 'fail', '取不到时写一行，不是空白', text)
+    } else {
+      h.record(/天后财报|今天.*财报|预估区间内/.test(text) ? 'pass' : 'fail', '报价头“N 天后财报”', text)
+      const est = view.next?.estimated
+      h.record((est === true ? /预估/.test(text) : est === null ? /待确认/.test(text) : !/预估|待确认/.test(text)) ? 'pass' : 'fail', '预估的标“预估”', `${text}（estimated=${est}）`)
+      h.record(/美东/.test(view.tip ?? '') && (view.next?.timing ? /北京/.test(view.tip ?? '') : true) ? 'pass' : 'fail', '悬停有美东日期和北京时间', view.tip ?? '')
+    }
+    await badge.hover().catch(() => {})
+    await h.shot('y5-badge', { locator: h.page.locator('[data-ux-block="us-quote"]').first() })
+    if ((view.next?.daysUntil ?? 99) <= 7) {
+      const tab = h.page.locator('.us-btabs [role="tab"]', { hasText: 'K 线读盘' }).first()
+      if (await tab.count()) await h.click(tab, '切到 K 线读盘')
+      const note = await h.find(['[data-ux-block="us-earnings-risk"]'], { timeout: 15000 })
+      h.record(note ? 'pass' : 'fail', '风险地图 7 天内有提示', note ? ((await note.textContent()) ?? '').trim() : '没有提示')
+      if (note) await h.shot('y5-risk', { locator: note })
+    }
+    for (const sym of ['QQQ', 'SPX']) {
+      const v = await h.apiJSON(`/api/us/earnings/${sym}`)
+      h.record(!v?.badge && !v?.riskNote ? 'pass' : 'fail', `${sym} 没有财报标签`, v?.badge || '无')
+    }
+    await h.goto('#/news?tab=calendar')
+    await h.find(['[data-ux-block="calendar-events"]'], { timeout: 15000 })
+    await h.page.evaluate(() => document.querySelectorAll('details.news-cal-week').forEach((d) => { d.open = true })) // 14 天内的财报可能落在后天那一周（默认收起）
+    const row = await h.find([`[data-ux-block="calendar-events"] a[href*="us?code=${code}"]`], { timeout: 15000 })
+    if (!row) { h.record('fail', '事件日历里有它', '没找到这只的财报行'); return }
+    const cells = await row.evaluate((a) => [...(a.closest('tr')?.querySelectorAll('td') ?? [])].map((td) => td.textContent.trim()))
+    h.record(/^美东 \d\d-\d\d( 至 \d\d-\d\d)?$/.test(cells[0] ?? '') ? 'pass' : 'fail', '日历日期列写美东日期', cells.join(' | '))
+    await h.shot('y5-calendar', { locator: row.locator('xpath=ancestor::tr') })
+    if (process.env.UX_Y5_FAILED !== '1') h.record('not-observed', '插件回 -32003 时写“财报日暂时取不到”', '见 internal/job/us_events_test.go 与 internal/web/us_earnings_test.go；临时容器换假插件后设 UX_Y5_FAILED=1 再验')
+  },
+})
+
+// ---- v8-G3b：Y6 对照预期看财务、Y7 隔夜大涨大跌时找原因（方案 5.1），以及 Y11 里本包那部分（插件 0.1.1 时两个页签不出现、插件页有升级提示）。
+// UX_SCENARIOS=Y6,Y7。只读；接口有数据而页面没有页签时记“未观察”。
+
+/** 美股下方页签的文字（G2 起 tablist 的 aria-label 为“美股资料”）。 */
+async function g3bUSTabs(h) {
+  return (await h.page.locator('[role="tablist"][aria-label="美股资料"] [role="tab"]').allInnerTexts().catch(() => [])).map((t) => t.trim())
+}
+
+async function g3bOpenTab(h, label) {
+  const tab = h.page.locator('[role="tablist"][aria-label="美股资料"] [role="tab"]', { hasText: label }).first()
+  if (!(await tab.count().catch(() => 0))) return false
+  await h.click(tab, `点“${label}”`)
+  await h.page.waitForTimeout(600)
+  return true
+}
+
+/** 新增块里的占位符格子：“—”、“-”、0（空白格是“这一期没有这一项”，只计数，不算占位符）。 */
+function g3bPlaceholders(cells) {
+  return cells.filter((c) => /^(—|-|–|0|0\.0+|0(\.0+)?%|\$0(\.0+)?)$/.test(c.text.trim()))
+}
+
+/** 插件 0.1.1（没声明 v8 能力）时：两个页签不出现、插件页有一行升级提示（Y11 本包部分）。 */
+async function g3bOldPlugin(h, code) {
+  const plugins = await h.apiJSON('/api/plugins')
+  const us = (plugins?.items ?? []).find((p) => p.kind === 'market_source' && p.name === 'us-market' && p.installed)
+  const caps = us?.capabilities ?? []
+  if (!us || caps.includes('news') || caps.includes('financials')) return false
+  await h.goto(`#/us?code=${code}`)
+  await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+  await h.page.waitForTimeout(2500)
+  const tabs = await g3bUSTabs(h)
+  h.record(!tabs.includes('财务') && !tabs.includes('资讯') ? 'pass' : 'fail', '插件 0.1.1：没有“财务”“资讯”页签、不报错', tabs.join(' / '))
+  await h.goto('#/system/plugins')
+  const hint = await h.find(['[data-ux-block="plugin-upgrade-hint"]'], { timeout: 10000 })
+  const text = hint ? (await hint.innerText()).trim() : ''
+  h.record(text === '升级到 0.2 可看财报日、资讯和季度财务' ? 'pass' : 'fail', '插件页有一行升级提示', text || '没有')
+  if (hint) await h.shotThemes('y11-plugin-upgrade-hint', { locator: hint })
+  return true
+}
+
+SCENARIOS.push({
+  id: 'Y6', suite: 'v8',
+  dims: ['A', 'D', 'G'],
+  title: '对照预期看财务',
+  phase: 'any',
+  pass: 'AAPL“财务”标签第一行是一致预期（带来源和日期）；下面是近 4–8 个单季，2026-09-26 那期营收是 1144.77 亿美元而不是 4788.34 亿；BABA 的单位按返回的币种写；没有财务数据的 ETF 没有这个标签；新增块里没有“—”和 0',
+  async run(h) {
+    const st = await h.apiJSON('/api/us/status')
+    if (!st?.installed) { h.record('not-observed', '美股财务', '没装美股插件：财务标签本来就不出现'); return }
+    if (await g3bOldPlugin(h, 'AAPL')) return
+    for (const code of ['AAPL', 'BABA', 'QQQ']) {
+      const api = await h.apiJSON(`/api/securities/us/${code}/financials`)
+      await h.goto(`#/us?code=${code}`)
+      await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+      // 页签随这只的数据到达才出现（评审容器 1 核时切换要几秒）：有数据的等到“财务”出现，最多 10 秒；没有数据的等 3 秒再看
+      let tabs = await g3bUSTabs(h)
+      for (let i = 0; i < (api?.available ? 20 : 6) && !(api?.available && tabs.includes('财务')); i++) {
+        await h.page.waitForTimeout(500)
+        tabs = await g3bUSTabs(h)
+      }
+      if (!api?.available) {
+        h.record(!tabs.includes('财务') ? 'pass' : 'fail', `${code} 没有财务数据时没有“财务”标签`, tabs.join(' / '))
+        continue
+      }
+      if (!(await g3bOpenTab(h, '财务'))) { h.record('not-observed', `${code}“财务”标签`, `接口有数据但页面没有这个标签（挂载行等 G2 合入后加）：${tabs.join(' / ')}`); continue }
+      h.record(tabs.length <= 5 ? 'pass' : 'fail', '下方标签最多 5 个', tabs.join(' / '))
+      const block = await h.find(['[data-ux-block="us-financials"]'], { timeout: 8000 })
+      if (!block) { h.record('fail', `${code} 财务块`, '没有找到'); continue }
+      const view = await block.evaluate((root) => ({
+        estimate: root.querySelector('[data-cell="estimate"]')?.textContent?.trim() ?? '',
+        caption: root.querySelector('caption')?.textContent?.trim() ?? '',
+        rows: Array.from(root.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.querySelectorAll('th,td')).map((c) => c.textContent.trim())),
+        heads: Array.from(root.querySelectorAll('thead th')).map((c) => c.textContent.trim()),
+      }))
+      if (api.estimate) h.record(/^一致预期（Yahoo，\d{2}-\d{2}）：/.test(view.estimate) ? 'pass' : 'fail', `${code} 第一行是一致预期，带来源和日期`, view.estimate || '没有')
+      else h.record('info', `${code} 一致预期`, '接口没有一致预期（这只还没同步过，或 Yahoo 没有），这一行不出现')
+      h.record(view.rows.length >= 2 && view.rows.length <= 8 ? 'pass' : 'fail', `${code} 近 4–8 个单季`, `${view.rows.length} 期：${view.rows.map((r) => r[0]).join('、')}`)
+      const revCol = view.heads.indexOf('营收')
+      if (code === 'AAPL' && revCol > 0) {
+        const row = view.rows.find((r) => r[0] === '2026-09-26')
+        h.record(row ? (row[revCol] === '1,144.77' ? 'pass' : 'fail') : 'info', 'AAPL 2026-09-26 营收是单季 1144.77 亿美元，不是全年 4788.34 亿',
+          row ? `「${row[revCol]}」· ${view.caption}` : '这一期不在表里')
+      }
+      if (api.currency) h.record(view.caption.includes(`亿${api.currency === 'USD' ? '美元' : api.currency === 'CNY' ? '元人民币' : api.currency}`) ? 'pass' : 'fail', `${code} 单位按返回的币种（${api.currency}）`, view.caption)
+      const cells = view.rows.flatMap((r) => r.slice(1).map((text, i) => ({ where: `${code} ${r[0]} ${view.heads[i + 1]}`, text })))
+      const bad = g3bPlaceholders(cells)
+      h.record(bad.length === 0 ? 'pass' : 'fail', `${code} 财务表没有“—”和 0（Y11）`, bad.length ? bad.map((b) => `${b.where}「${b.text}」`).join('、') : `${cells.filter((c) => c.text).length} 格有值，${cells.filter((c) => !c.text).length} 格这一期没有`)
+      if (code !== 'QQQ') await h.shotThemes(`y6-${code.toLowerCase()}-financials`, { locator: h.page.locator('[data-ux-block="us-financials"]').first() })
+    }
+  },
+})
+
+SCENARIOS.push({
+  id: 'Y7', suite: 'v8',
+  dims: ['A', 'D', 'F'],
+  title: '隔夜大涨大跌时找原因',
+  phase: 'any',
+  pass: 'AAPL 资讯每一条标题都含“苹果”或 AAPL；ACU 没有资讯标签；BABA 有结果；标签旁有“按名称匹配，可能含顺带提及”；外链都是 http 或 https；铃铛角标、资讯页、“与我相关”在打开资讯标签前后条数不变；资讯晚到时已选中的标签不跳',
+  async run(h) {
+    const st = await h.apiJSON('/api/us/status')
+    if (!st?.installed) { h.record('not-observed', '美股资讯', '没装美股插件：资讯标签本来就不出现'); return }
+    if (await g3bOldPlugin(h, 'AAPL')) return
+    const before = await h.apiJSON('/api/news/counts')
+    for (const [code, name] of [['AAPL', '苹果'], ['BABA', '阿里巴巴'], ['ACU', '']]) {
+      await h.goto(`#/us?code=${code}`)
+      await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+      const tabs0 = await g3bUSTabs(h)
+      const sel0 = (await h.page.locator('[role="tablist"][aria-label="美股资料"] [role="tab"][aria-selected="true"]').first().innerText().catch(() => '')).trim()
+      await h.page.waitForTimeout(6000) // 停留 800 毫秒后才问；插件冷启动可能先回 -32003，前端 5 秒后再问
+      const tabs = await g3bUSTabs(h)
+      const sel = (await h.page.locator('[role="tablist"][aria-label="美股资料"] [role="tab"][aria-selected="true"]').first().innerText().catch(() => '')).trim()
+      const api = await h.apiJSON(`/api/securities/us/${code}/news`)
+      if (!name) {
+        h.record(!tabs.includes('资讯') && !api?.available ? 'pass' : 'fail', `${code}（没有中文名）没有资讯标签`, `${tabs.join(' / ')}；接口 available=${api?.available}`)
+        continue
+      }
+      if (!tabs.includes('资讯')) {
+        h.record(api?.available ? 'not-observed' : 'info', `${code} 资讯标签`, api?.available ? '接口有结果但页面没有标签（挂载行等 G2 合入后加）' : `接口没有结果（${api?.retryAfterSec ? '插件还在取' : '过滤后为空或取不到'}）`)
+        continue
+      }
+      h.record(!tabs0.includes('资讯') || sel === sel0 ? 'pass' : 'fail', `${code} 资讯标签晚到时选中的标签不跳`, `之前选中「${sel0}」，之后「${sel}」`)
+      await g3bOpenTab(h, '资讯')
+      const view = await h.page.evaluate(() => {
+        const root = document.querySelector('[data-ux-block="us-news"]')
+        return {
+          note: document.querySelector('[data-ux-block="us-news-note"]')?.textContent?.trim() ?? '',
+          titles: Array.from(root?.querySelectorAll('li') ?? []).map((li) => (li.querySelector('a,span.flex-1')?.textContent ?? '').trim()),
+          hrefs: Array.from(root?.querySelectorAll('a') ?? []).map((a) => a.getAttribute('href') ?? ''),
+          asof: root?.getAttribute('data-asof') ?? '',
+          text: root?.innerText ?? '',
+        }
+      })
+      h.record(view.titles.length > 0 ? 'pass' : 'fail', `${code} 有结果`, `${view.titles.length} 条`)
+      if (code === 'AAPL') {
+        const off = view.titles.filter((t) => !t.includes('苹果') && !/\bAAPL\b/.test(t))
+        h.record(off.length === 0 ? 'pass' : 'fail', 'AAPL 每一条标题都含“苹果”或 AAPL', off.length ? off.join('；') : `${view.titles.length} 条都含`)
+      }
+      h.record(/按名称.*匹配，可能含顺带提及 · 来源腾讯/.test(view.note) ? 'pass' : 'fail', '标签旁有“按名称匹配，可能含顺带提及”', view.note || '没有')
+      const badHref = view.hrefs.filter((x) => !/^https?:\/\//.test(x))
+      h.record(badHref.length === 0 ? 'pass' : 'fail', '外链都是 http 或 https', badHref.length ? badHref.join(' ') : `${view.hrefs.length} 个链接`)
+      h.record(!view.asof || /\d{2}-\d{2} \d{2}:\d{2}/.test(view.text) ? 'pass' : 'fail', '带 data-asof 的块写着时间', view.text.slice(-30))
+      if (code === 'AAPL') await h.shotThemes('y7-aapl-news', { locator: h.page.locator('[data-ux-block="us-news"]').first() })
+    }
+    const after = await h.apiJSON('/api/news/counts')
+    // 只比条数（返回里的 windowStart 随时间走）；新闻采集在跑时条数本来就会变，不能归因，记 info（Go 测试 TestUSNewsEndpoint 断言 news 表不变）
+    const pick = (c) => JSON.stringify({ all: c?.all ?? null, mine: c?.mine ?? null })
+    const same = pick(before) === pick(after)
+    h.record(same ? 'pass' : 'info', '铃铛角标、资讯页、“与我相关”条数不变（资讯不入 news 表）', same ? pick(after) : `采集在跑，条数有变化：${pick(before)} → ${pick(after)}`)
+  },
+})
+
+// v8-G6：首页“我的”里有情况的美股自选和加密关注。UX_Y10_EMPTY=1 时要求两组都空（不同数据的容器各跑一遍）。
+SCENARIOS.push({
+  id: 'Y10', suite: 'v8',
+  dims: ['A', 'B', 'D', 'G'],
+  title: '早上一屏看完美股和加密',
+  phase: 'any',
+  pass: '首页“我的”里：7 天内有财报的自选美股、过热或冰点亮着的币出现并写着原因，财报写美东日期和盘前盘后，隔夜涨跌写是哪天的；没有“—”、0 和空格子；“异动 N”只数 A 股；没有金额合计；点一条进对应页面；两组都没有情况时标题和行都不出现',
+  async run(h) {
+    await h.goto('#/today')
+    await h.find(['[data-ux-block="my-day"] .myday-kpis'], { timeout: 20000 })
+    const api = await h.apiJSON('/api/home/global')
+    const cryptoOn = (await h.apiJSON('/api/modules'))?.crypto === true
+    const us = api?.us ?? []
+    const crypto = cryptoOn ? api?.crypto ?? [] : []
+    const expected = us.length + crypto.length
+    const height = await h.page.evaluate(() => document.documentElement.scrollHeight)
+    h.record('info', '首页整页高度', `${height}px（美股 ${us.length} 条、加密 ${crypto.length} 条）`)
+    if (!expected && !api?.usNote) {
+      await h.page.waitForTimeout(2000)
+      const n = await h.page.locator('[data-ux-block="my-day-global"]').count()
+      h.record(n === 0 ? 'pass' : 'fail', '两组都没有情况时整块不出现', `${n} 个`)
+      await h.shotThemes('y10-empty')
+      return
+    }
+    if (process.env.UX_Y10_EMPTY === '1') h.record('fail', '这次应该两组都空', `美股 ${us.length}、加密 ${crypto.length}`)
+    const block = await h.find(['[data-ux-block="my-day-global"]'], { timeout: 10000 })
+    if (!block) { h.record('fail', '“美股 · 加密”', `接口有 ${expected} 条，页面没有`); return }
+    const view = await block.evaluate((root) => ({
+      text: root.innerText,
+      top: Math.round(root.getBoundingClientRect().top),
+      rows: Array.from(root.querySelectorAll('li')).map((li) => ({
+        sec: li.querySelector('[data-sec]')?.getAttribute('data-sec') ?? '',
+        name: li.querySelector('.myday-name')?.innerText.replace(/\s+/g, ' ').trim() ?? '',
+        cells: Array.from(li.querySelectorAll('.num')).map((c) => c.textContent.trim()),
+        reasons: Array.from(li.querySelectorAll('.reasons > .tag')).map((c) => c.textContent.trim()),
+      })),
+    }))
+    h.record('info', '这一组离视口顶部', `${view.top}px`)
+    const head = await h.page.evaluate(() => { const el = document.querySelector('.myday-global-head'); const r = el?.getBoundingClientRect(); return el && { text: el.innerText.replace(/\s+/g, ' ').trim(), inView: r.top >= 0 && r.bottom <= innerHeight } })
+    h.record(head?.inView && (view.top < (h.page.viewportSize()?.height ?? 900) || view.rows[0]?.name.startsWith(head.text.split(' ').slice(4).join(' ').split('、')[0])) ? 'pass' : 'fail', '不滚动就看得到标题；列表在下面时标题写出是哪几只', head?.text ?? '没有标题')
+    const shown = Math.min(5, us.length) + Math.min(5, crypto.length)
+    h.record(view.rows.length === shown ? 'pass' : 'fail', '有情况的都列出来（每组最多 5 条）', `${view.rows.map((r) => `${r.name}：${r.reasons.join(' / ')}`).join('；')}`)
+    h.record(view.rows.every((r) => r.reasons.length > 0) ? 'pass' : 'fail', '每条写着原因', `${view.rows.length} 条`)
+    const dated = view.rows.flatMap((r) => r.reasons).filter((t) => /财报|隔夜|上个交易日/.test(t))
+    h.record(dated.every((t) => /美东 \d{2}-\d{2}/.test(t)) && dated.filter((t) => t.includes('财报')).every((t) => /盘前|盘后|时点未定|至/.test(t)) ? 'pass' : 'fail', '财报写美东日期和盘前盘后，隔夜涨跌写是哪天的', dated.join('；') || '没有这两类')
+    const { findPlaceholderCells } = await import('./checks.mjs')
+    const bad = findPlaceholderCells(view.rows.flatMap((r) => r.cells.map((text) => ({ where: r.sec, text }))))
+    h.record(bad.length === 0 ? 'pass' : 'fail', '没有“—”、0 和空格子（Y11）', bad.map((b) => `${b.where}「${b.text}」`).join('、') || '无')
+    h.record(!/合计|总计|共 ?[$¥]/.test(view.text) ? 'pass' : 'fail', '没有金额合计', '')
+    const myday = await h.apiJSON('/api/home/my-day')
+    const count = (await h.page.locator('[data-ux-block="my-day"] [role="tab"]', { hasText: '异动' }).first().locator('.mono').textContent().catch(() => ''))?.trim()
+    if (count) h.record(Number(count) === (myday?.counts?.flagged ?? 0) ? 'pass' : 'fail', '“异动 N”只数 A 股', `页签 ${count}，my-day ${myday?.counts?.flagged ?? 0}`)
+    await block.scrollIntoViewIfNeeded().catch(() => {})
+    await h.shotThemes('y10-home')
+    for (const [kind, hash] of [['us', '#/us'], ['crypto', '#/markets/crypto']]) {
+      const first = view.rows.find((r) => r.sec.startsWith(`${kind}:`))
+      if (!first) continue
+      const code = first.sec.split(':')[1]
+      await h.goto('#/today')
+      const li = await h.find([`[data-ux-block="my-day-global"] li:has([data-sec="${first.sec}"])`], { timeout: 20000 })
+      if (!li) { h.record('fail', `${code} 回到首页后还在`, '没找到'); continue }
+      await h.click(li, `点${first.name}这一行`)
+      await h.page.waitForTimeout(1500)
+      const now = await h.page.evaluate(() => location.hash)
+      h.record(now.startsWith(hash) && now.includes(code) ? 'pass' : 'fail', `点${first.name}进对应页面`, now)
+    }
   },
 })

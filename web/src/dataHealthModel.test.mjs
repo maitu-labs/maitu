@@ -86,3 +86,13 @@ test('domain reason joins detail and plain error once', () => {
   assert.equal(domainReason(d('a', 'stale', { detail: '中证官网：超时', lastError: { plain: '中证官网：超时' } })), '中证官网：超时')
   assert.equal(domainReason(d('a', 'stale')), '')
 })
+
+// v7 H3：“当日温度”正常时不常驻，并进“其余正常”；没算出时才进异常表。
+test('today temperature row only shows up in the anomaly table when it is not computed', () => {
+  const ok = { domain: 'core.temperature', label: '当日温度', group: '核心指标', status: 'ok', coverage: null, affects: [], detail: '2026-12-21 温度 31.1°' }
+  const g1 = groupDomains([ok])
+  assert.equal(g1.problems.length, 0)
+  assert.deepEqual(g1.healthy.map((d) => d.domain), ['core.temperature'])
+  const missing = { ...ok, status: 'partial', detail: '2026-12-21 的温度没算出：缺「交投热度、两融杠杆」维度', fix: { action: 'sync.core', label: '立即补数' } }
+  assert.deepEqual(groupDomains([missing]).problems.map((d) => d.domain), ['core.temperature'])
+})

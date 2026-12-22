@@ -103,6 +103,11 @@ func MissingDims(d Day, weights [4]float64) []string {
 	return out
 }
 
+// NoScore（v7 H3）：这一天的择时温度没算出来（启用的维度缺两个及以上，或只启用的那一个缺）。
+// 不改 Degraded 的含义（Degraded 只表示“缺一个维度或用了备用估值但算出了温度”，信号历史与回测依赖它）；
+// 调度、数据健康和首页用它判断“今天没有温度”，不把它当成数据完整。
+func NoScore(d Day) bool { return math.IsNaN(d.TS) || math.IsInf(d.TS, 0) }
+
 // Compute 逐日计算全部得分。
 func Compute(in Inputs, p Params) []Day {
 	n := len(in.Dates)

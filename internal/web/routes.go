@@ -358,4 +358,14 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/securities/us/{code}/valuation", s.auth(s.securityUSValuation))
 	api.HandleFunc("GET /api/securities/us/{code}/overview", s.auth(s.securityUSOverview))
 	api.HandleFunc("GET /api/crypto/overview", s.auth(s.cryptoOverview))
+
+	// v8-G3：美股财报日（只读库；报价头标签、风险地图提示、取不到时的一行原因，见 us_earnings.go）。
+	api.HandleFunc("GET /api/us/earnings/{code}", s.auth(s.usEarnings))
+
+	// v8-G3b：美股个股资讯（腾讯按名称匹配，宿主过滤，只在内存缓存 10 分钟，不入 news 表）与季度财务（读库，第一行是一致预期），见 us_research.go。
+	api.HandleFunc("GET /api/securities/us/{code}/news", s.auth(s.securityUSNews))
+	api.HandleFunc("GET /api/securities/us/{code}/financials", s.auth(s.securityUSFinancials))
+
+	// v8-G6：首页“我的”里有情况的美股自选和加密关注（财报临近、大涨跌、告警触发、过热或冰点；都没有时两个数组为空，见 home_global.go）。
+	api.HandleFunc("GET /api/home/global", s.auth(s.homeGlobal))
 }

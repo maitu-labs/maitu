@@ -582,6 +582,147 @@ func TestEngineTicksIncrementalAndSince(t *testing.T) {
 	if _, _, truncated, _ := h.engine.TicksSince(moutai, 0, 10); !truncated {
 		t.Fatal("limit must mark truncated")
 	}
+
+	add(600) // 新增超过 500 条：翻页后仍对不齐，整页追加并标缺口（H4 P1-2 不改变这条）
+	h.clock.set(h.clock.now().Add(3 * time.Second))
+	h.engine.detailOne(context.Background(), moutai)
+	if over := lastTickEvent(h.rec.take()); len(over.Ticks) != 500 || !over.Gap {
+		t.Fatalf("overflow: %d gap %v", len(over.Ticks), over.Gap)
+	}
+}
+
+// H4 P1-2：09:25 集合竞价撮合后数据源只回撮合那 1 行（比对齐用的 3 条还少）。
+// 以前对不齐就整页追加，同一笔撮合每次拉取都重复一行（ID 38、39、40…都是它）并标缺口；
+// 现在页首与缓冲末尾对上即算对齐，没有新增就不追加；开盘后第一笔连续竞价只追加那一笔、不标缺口。
+func TestEngineTicksShortPageNoDuplicate(t *testing.T) {
+	h := newHarness(t, "09:24:00")
+	for i := range 37 {
+		h.detail.ticks = append(h.detail.ticks, RawTick{Time: "09:2" + string(rune('0'+i%4)), Price: 1500 + float64(i), Lots: i + 1, Num: 1, Side: "buy"})
+	}
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.both(moutai, 1500, 1000)
+	h.pollFocus()
+	h.engine.detailOne(context.Background(), moutai)
+	if first := lastTickEvent(h.rec.take()); len(first.Ticks) != 37 {
+		t.Fatalf("first load: %d", len(first.Ticks))
+	}
+
+	auction := RawTick{Time: "09:25", Price: 1520, Lots: 92, Num: 30, Side: ""}
+	h.detail.mu.Lock()
+	h.detail.ticks = []RawTick{auction}
+	h.detail.mu.Unlock()
+	h.clock.set(sh("09:25:03"))
+	h.engine.detailOne(context.Background(), moutai)
+	// 缓冲里是撮合前的 37 笔、数据源只回撮合 1 行：对不上，整页追加；数据源已回当天全部（少于请求条数），不标缺口。
+	if ev := lastTickEvent(h.rec.take()); len(ev.Ticks) != 1 || ev.Ticks[0].ID != 38 || ev.Ticks[0].Lots != 92 || ev.Gap {
+		t.Fatalf("auction match: %+v", ev)
+	}
+	for i := range 5 { // 09:25–09:30 每次拉取都只回同一行：不能再追加
+		h.clock.set(h.clock.now().Add(3 * time.Second))
+		h.engine.detailOne(context.Background(), moutai)
+		if ev := lastTickEvent(h.rec.take()); len(ev.Ticks) != 0 {
+			t.Fatalf("pull %d duplicated the auction tick: %+v", i, ev)
+		}
+	}
+	if _, last, _, _ := h.engine.TicksSince(moutai, 0, 1000); last != 38 {
+		t.Fatalf("last id %d, want 38", last)
+	}
+
+	open := RawTick{Time: "09:30", Price: 1521, Lots: 5, Num: 2, Side: "buy"}
+	h.detail.mu.Lock()
+	h.detail.ticks = []RawTick{auction, open}
+	h.detail.mu.Unlock()
+	h.clock.set(sh("09:30:03"))
+	h.engine.detailOne(context.Background(), moutai)
+	if ev := lastTickEvent(h.rec.take()); len(ev.Ticks) != 1 || ev.Ticks[0].ID != 39 || ev.Ticks[0].Time != "09:30" || ev.Gap {
+		t.Fatalf("first continuous tick: %+v", ev)
+	}
+}
+
+// H4b P1-2 跟进：开盘后新页第一次长到 3 条及以上、数据源已丢掉缓冲里较早的几笔时，
+// 完整 3 条窗口对不上；当天全量页（少于请求条数）允许缓冲末尾 m 条等于新页开头 m 条算对齐，只追加真正的新笔。
+func TestEngineTicksCompletePagePrefixAlign(t *testing.T) {
+	tk := func(tm string, price float64, lots int) RawTick {
+		return RawTick{Time: tm, Price: price, Lots: lots, Num: 1, Side: "buy"}
+	}
+	cases := []struct {
+		name   string
+		before []RawTick // 首次加载时数据源返回的（缓冲）
+		after  []RawTick // 之后数据源返回的当天全量
+		want   []RawTick // 应新增的
+	}{
+		{
+			name:   "缓冲尾 [撮合前一笔, 撮合, 开盘第一笔]",
+			before: []RawTick{tk("09:24", 1499, 3), tk("09:24", 1500, 4), tk("09:25", 1520, 92), tk("09:30", 1521, 5)},
+			after:  []RawTick{tk("09:25", 1520, 92), tk("09:30", 1521, 5), tk("09:30", 1522, 6)},
+			want:   []RawTick{tk("09:30", 1522, 6)},
+		},
+		{
+			name:   "缓冲尾 [试撮, 试撮, 撮合]",
+			before: []RawTick{tk("09:20", 1510, 1), tk("09:22", 1515, 2), tk("09:25", 1520, 92)},
+			after:  []RawTick{tk("09:25", 1520, 92), tk("09:30", 1521, 5), tk("09:30", 1522, 6), tk("09:30", 1519, 7)},
+			want:   []RawTick{tk("09:30", 1521, 5), tk("09:30", 1522, 6), tk("09:30", 1519, 7)},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, "09:29:00")
+			h.detail.ticks = c.before
+			h.engine.SetInterest(nil, []Key{moutai})
+			h.both(moutai, 1500, 1000)
+			h.pollFocus()
+			h.engine.detailOne(context.Background(), moutai)
+			if first := lastTickEvent(h.rec.take()); len(first.Ticks) != len(c.before) {
+				t.Fatalf("first load: %d", len(first.Ticks))
+			}
+			h.detail.mu.Lock()
+			h.detail.ticks = c.after
+			h.detail.mu.Unlock()
+			h.clock.set(sh("09:30:03"))
+			h.engine.detailOne(context.Background(), moutai)
+			ev := lastTickEvent(h.rec.take())
+			if len(ev.Ticks) != len(c.want) || ev.Gap {
+				t.Fatalf("added %+v, want %d ticks without gap", ev, len(c.want))
+			}
+			for i, w := range c.want {
+				got := ev.Ticks[i]
+				if got.ID != uint64(len(c.before)+1+i) || got.Time != w.Time || got.Price != w.Price || got.Lots != w.Lots {
+					t.Fatalf("tick %d: %+v, want %+v id %d", i, got, w, len(c.before)+1+i)
+				}
+			}
+			h.clock.set(sh("09:30:06")) // 再拉一次：没有新增
+			h.engine.detailOne(context.Background(), moutai)
+			if again := lastTickEvent(h.rec.take()); len(again.Ticks) != 0 {
+				t.Fatalf("duplicated on next pull: %+v", again)
+			}
+			if _, last, _, _ := h.engine.TicksSince(moutai, 0, 1000); last != uint64(len(c.before)+len(c.want)) {
+				t.Fatalf("last id %d", last)
+			}
+		})
+	}
+}
+
+// 满页（不是当天全部）不走页首截断对齐：页首恰好等于缓冲最后一笔也算对不齐，交给翻页。
+func TestMergeTicksPrefixRuleOnlyForCompletePage(t *testing.T) {
+	s := newSeries(moutai, "2026-12-22")
+	s.appendGap([]RawTick{{Time: "10:00", Price: 1, Lots: 1}, {Time: "10:00", Price: 2, Lots: 2}, {Time: "10:00", Price: 3, Lots: 3}})
+	page := []RawTick{{Time: "10:00", Price: 3, Lots: 3}}
+	for i := range 99 {
+		page = append(page, RawTick{Time: "10:01", Price: 100 + float64(i), Lots: 1})
+	}
+	if added, ok := s.mergeTicks(page, false); ok || len(added) != 0 {
+		t.Fatalf("full page must not prefix-align: ok=%v added=%d", ok, len(added))
+	}
+	if added, ok := s.mergeTicks(page, true); !ok || len(added) != 99 || added[0].ID != 4 {
+		t.Fatalf("complete page prefix-aligns: ok=%v added=%d", ok, len(added))
+	}
+	// 完整窗口优先：页里同时有完整 3 条窗口时按它对齐
+	s2 := newSeries(moutai, "2026-12-22")
+	s2.appendGap([]RawTick{{Price: 1}, {Price: 2}, {Price: 3}})
+	added, ok := s2.mergeTicks([]RawTick{{Price: 3}, {Price: 9}, {Price: 1}, {Price: 2}, {Price: 3}, {Price: 4}}, true)
+	if !ok || len(added) != 1 || added[0].Price != 4 {
+		t.Fatalf("full window first: ok=%v %+v", ok, added)
+	}
 }
 
 func lastTickEvent(evs []recorded) TickEvent {

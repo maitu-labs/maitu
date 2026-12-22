@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react'
 import { api, type MarketStatus as MarketStatusData } from '../api'
 import { QUERY_KEYS, queryCache } from '../hooks/useQuery'
 import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
-import { beijingClock, marketStatusRefreshDelay } from '../topBarModel'
+import { beijingClock, marketStatusRefreshDelay, serverClockOffset, timed } from '../topBarModel'
 
 const MARKET_STATUS_STALE_MS = 5_000
-/** 市场状态的取数函数（共享缓存 QUERY_KEYS.marketStatus 用）。 */
-export const fetchMarketStatus = () => api.marketStatus()
+/** 同一时刻（2 秒内）的强制重取合并成一次：几处 useMarketStatus 在状态切换点会同时重取。 */
+const MARKET_STATUS_COALESCE_MS = 2_000
+/** 市场状态的取数函数（共享缓存 QUERY_KEYS.marketStatus 用），结果带这次请求的收发时刻，用来对时。 */
+export const fetchMarketStatus = timed(() => api.marketStatus())
 
 /**
  * 市场状态与服务端时钟（v5 W2 起由状态胶囊使用，MarketStatus 组件保留同一份逻辑）。
@@ -24,13 +26,12 @@ export function useMarketStatus(): { status: MarketStatusData | null; serverNow:
     // v4 P1：经共享缓存 QUERY_KEYS.marketStatus 取（首屏由 bootstrap 预置；首页等页面同 key 共用，5 秒内不重复请求）。
     // 定时重取（状态切换点、失败重试）强制请求，不复用切换前的缓存。
     const load = (force = false) => {
-      queryCache.fetch(QUERY_KEYS.marketStatus, fetchMarketStatus, { staleMs: MARKET_STATUS_STALE_MS, force }).then((next) => {
+      queryCache.fetch(QUERY_KEYS.marketStatus, fetchMarketStatus, { staleMs: MARKET_STATUS_STALE_MS, force, coalesceMs: MARKET_STATUS_COALESCE_MS }).then(({ data: next, sentAt, receivedAt }) => {
         if (!alive) return
         setStatus(next)
-        const server = Date.parse(next.now)
-        // 复用缓存时按取到数据的时刻对时，不按现在（否则缓存了几秒，时钟就慢几秒）。
-        const fetchedAt = queryCache.get(QUERY_KEYS.marketStatus).updatedAt || Date.now()
-        if (Number.isFinite(server)) setOffset(server - fetchedAt)
+        // H4 P1-1：按这次请求自己的收发时刻对时（复用缓存时也是当时那次请求的时刻），不读共享缓存的 updatedAt。
+        const offset = serverClockOffset(next.now, sentAt, receivedAt)
+        if (offset != null) setOffset(offset)
         timer = window.setTimeout(() => load(true), marketStatusRefreshDelay(next.nextChange, next.now))
       }, () => {
         if (alive) timer = window.setTimeout(() => load(true), 60_000)

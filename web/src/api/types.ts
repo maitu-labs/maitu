@@ -1958,3 +1958,131 @@ export interface MarketOverview {
   note?: string
   venue?: string
 }
+
+// v8-G3：美股财报日（GET /api/us/earnings/{code}，文案由服务端算，见 internal/web/us_earnings.go）。
+export type USEarningsDay = {
+  /** 美东日期 */
+  date: string
+  dateEnd?: string
+  timing: 'bmo' | 'amc' | ''
+  /** null：插件没说，按“日期待确认” */
+  estimated: boolean | null
+  /** 距美东今天的日历日（预估区间已开始时为 0） */
+  daysUntil: number
+  /** 预估区间已开始、还没结束：财报随时可能出 */
+  inWindow?: boolean
+  etLabel: string
+  bjLabel?: string
+  source?: string
+  fetchedAt?: string
+}
+export type USEarnings = {
+  code: string
+  /** ok | none（ETF、指数，本来就没有）| pending | failed | ''（从没同步过） */
+  status: '' | 'ok' | 'none' | 'pending' | 'failed'
+  next?: USEarningsDay
+  /** 报价头那一格（14 天以内，或取不到时的一行）；没有时那一格不出现 */
+  badge?: string
+  tip?: string
+  failed?: boolean
+  /** 风险地图下面的一行提示（7 天以内） */
+  riskNote?: string
+  /** 从没同步过，服务端已在后台补取 */
+  ensuring?: boolean
+  /** 上次成功（ok 或 none）的时间，RFC3339 UTC */
+  lastOkAt?: string
+  /** 这一轮连续失败从什么时候开始，RFC3339 UTC */
+  failedSince?: string
+  /** 失败原因（白话） */
+  reason?: string
+}
+/** v8-G3：事件日历里的美股财报（kind=us）带美东日期的展示文字；date 是用来排序、过滤的北京日期。 */
+export type CalendarEventUS = CalendarEvent & { dateLabel?: string }
+
+// v8-G3b：美股个股资讯（腾讯按名称匹配、宿主过滤）与季度财务（东财，第一行是 Yahoo 一致预期），见 internal/web/us_research.go。
+export type USNewsItem = { id: string; title: string; url?: string; source?: string; publishedAt: number; lead?: boolean }
+export type USNewsResp = {
+  code: string
+  /** false：资讯页签不出现（没装插件、插件 0.1.1、指数或 ETF、没有中文名、过滤后一条不剩、取不到）。 */
+  available: boolean
+  items: USNewsItem[]
+  /** 按名称过滤掉的条数。 */
+  dropped?: number
+  /** 匹配用的中文简称。 */
+  name?: string
+  source?: string
+  fetchedAt?: number
+  /** 插件上游慢（已在后台继续取）：几秒后再问一次。 */
+  retryAfterSec?: number
+}
+export type USFetchState = { status: 'ok' | 'none' | 'pending' | 'failed'; reason?: string; failedSince?: string; lastOkAt?: string; checkedAt?: string }
+export type USEstimate = {
+  period?: string
+  epsEstimate: number | null
+  revenueEstimate: number | null
+  /** EPS 与营收预期的币种（BABA 是 CNY）。 */
+  currency?: string
+  ratings?: { strongBuy: number | null; buy: number | null; hold: number | null; sell: number | null; strongSell: number | null } | null
+  targetMean: number | null
+  targetHigh: number | null
+  targetLow: number | null
+  /** 目标价的币种（BABA 是 USD，与 currency 不同）。 */
+  targetCurrency?: string
+  asOf?: string
+  source?: string
+  fetchedAt?: string
+}
+/** 一个单季。金额是金额本身（按 currency）；同比、ROE、毛利率是百分数（11.7 表示 11.7%），单季 ROE 不年化。 */
+export type USFinQuarter = {
+  periodEnd: string
+  revenue: number | null
+  revenueYoY: number | null
+  netIncome: number | null
+  netIncomeYoY: number | null
+  eps: number | null
+  roe: number | null
+  grossMargin: number | null
+  currency?: string
+}
+export type USFinancialsResp = {
+  code: string
+  /** false：财务页签不出现（没有一致预期，单季也不足 2 期）。 */
+  available: boolean
+  estimate?: USEstimate | null
+  quarters: USFinQuarter[]
+  /** 各期币种一致时给出。 */
+  currency?: string
+  source?: string
+  /** 这批数据的取数时间（RFC3339 UTC）。 */
+  fetchedAt?: string
+  /** 最近一次取失败时给出（页面写原因，照常显示上一次的数据）。 */
+  state?: USFetchState
+}
+
+// v8-G6：首页“我的”里有情况的美股自选和加密关注（只读，见 internal/web/home_global.go）。
+export type HomeGlobalReason = { kind: 'alert' | 'earnings' | 'signal' | 'move'; tone: string; text: string; detail?: string; sev: number }
+export type HomeGlobalRow = {
+  kind: 'us' | 'crypto'
+  code: string
+  name?: string
+  /** 美股证券类型：index 的点数前不写 $。 */
+  type?: string
+  /** 拿不到价格时没有这两项；pct 是百分数（−6.2 表示 −6.2%）。 */
+  price?: number
+  pct?: number
+  /** 价格的口径：“盘中”“美东 12-21 收盘”“24 小时”。 */
+  priceLabel?: string
+  priceTip?: string
+  /** 加密信号来自哪个交易所。 */
+  venue?: string
+  /** 已按“告警 > 财报 > 过热或冰点 > 大涨跌”排好。 */
+  reasons: HomeGlobalReason[]
+}
+export type HomeGlobal = {
+  asOf: string
+  us: HomeGlobalRow[]
+  crypto: HomeGlobalRow[]
+  /** 自选美股的财报日取不到、也没有上次的日期时的一行说明。 */
+  usNote?: string
+  usNoteTip?: string
+}

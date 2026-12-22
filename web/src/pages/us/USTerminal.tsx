@@ -36,9 +36,14 @@ import {
 } from './usPageModel'
 import { OverviewPanel, useUSOverview } from '../../ui/OverviewPanel'
 import { overviewAvailable } from '../../ui/overviewModel'
-import { parseUSBottomKey, pickBottomTab, usBottomTabs, type USBottomKey } from '../../ui/bottomTabsModel'
+import { parseUSBottomKey, usBottomTabs, type USBottomKey } from '../../ui/bottomTabsModel'
+import { USFinancialsPanel } from './USFinancialsTab' // v8-G3b：财务、资讯页签
+import { USNewsNote, USNewsPanel } from './USNewsTab'
+import { parseUSResearchKey, withUSResearchTabs, type USResearchKey } from './usResearchModel'
+import { useStickyTab, useUSResearch } from './useUSResearch'
 import { useUSValuation } from './USValuation'
 import { usValuationRowReserved } from './usValuationModel'
+import { USEarningsBadge } from './USEarningsBadge' // v8-G3
 import { usPageHref } from './usPageRoute'
 import { usTogglePeriod } from './usKeys'
 import { USAlertButton } from './USAlertButton' // v8-G4
@@ -230,6 +235,8 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
             <SecName code={code} name={name} kind="us" className="us-qname" />
             {nameEn && <span className="us-name-en" title="英文名">{nameEn}</span>}
             {info?.type && TYPE_LABEL[info.type] && info.type !== 'stock' && <span className="tag tag-muted">{TYPE_LABEL[info.type]}</span>}
+            {/* v8-G3：财报日（14 天以内或取不到时才有这一格；指数、ETF 没有） */}
+            <USEarningsBadge code={code} enabled={!isIndex && info?.type !== 'etf'} />
           </div>
           {price ? (
             <div className="us-qhead-px">
@@ -294,16 +301,19 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
 
   // 下方面板：概况 / K 线读盘 / 笔记（v8-G2 加“概况”，没有数据时不出现；上次停留的这次不出现时退到第一个，退的结果不写回）
   const overview = useUSOverview(code)
-  const bottomTabs = usBottomTabs({ overview: overviewAvailable(overview) })
-  const [chosenTab, setChosenTab] = useState<USBottomKey | null>(() => parseUSBottomKey(readStorage(BOTTOM_KEY)))
-  const bottomTab = pickBottomTab(chosenTab, bottomTabs) ?? 'readbar'
-  const setBottomTab = (t: USBottomKey) => { setChosenTab(t); writeStorage(BOTTOM_KEY, t) }
+  const research = useUSResearch(code, info?.type) // v8-G3b：财务、资讯（概况、K 线读盘、财务、资讯、笔记；晚到的页签不抢选中）
+  const bottomTabs = withUSResearchTabs(usBottomTabs({ overview: overviewAvailable(overview) }), research.avail)
+  const [chosenTab, setChosenTab] = useState<USBottomKey | USResearchKey | null>(() => { const v = readStorage(BOTTOM_KEY); return parseUSBottomKey(v) ?? parseUSResearchKey(v) })
+  const sticky = useStickyTab(code, chosenTab, bottomTabs, research.pending)
+  const bottomTab = sticky.tab ?? 'readbar'
+  const setBottomTab = (t: USBottomKey | USResearchKey) => { setChosenTab(t); sticky.pick(t); writeStorage(BOTTOM_KEY, t) }
   const bottomBar = (
     <div className="us-btabs" role="tablist" aria-label="美股资料">
       {bottomTabs.map((t) => (
         <button key={t.key} type="button" role="tab" aria-selected={t.key === bottomTab} onClick={() => setBottomTab(t.key)}>{t.label}</button>
       ))}
       {bottomTab === 'readbar' && <HelpTip helpKey="us-readbar" label="美股 K 线读盘" />}
+      {bottomTab === 'news' && <USNewsNote data={research.news} />}
     </div>
   )
   const bottom = (
@@ -312,6 +322,10 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
         ? <OverviewPanel data={overview} unit="日" market="us" palette={palette} />
         : bottomTab === 'readbar'
         ? <USReadbar code={code} tone={tone} digits={digits} />
+        : bottomTab === 'financials' && research.financials
+        ? <USFinancialsPanel data={research.financials} />
+        : bottomTab === 'news' && research.news
+        ? <USNewsPanel data={research.news} />
         : <div className="us-pad"><NotesBox target={`us:${code}`} label={`${name || code} ${code}`} /></div>}
     </div>
   )

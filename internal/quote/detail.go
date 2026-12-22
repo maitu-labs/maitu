@@ -166,6 +166,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 	gap := false
 	if first {
 		var all []RawTick
+		complete := false // 翻到了当天第一笔（某页少于请求条数）
 		for page := range tickFirstPages {
 			rows, err := e.detail.Ticks(ctx, k, page*tickFirstPage, tickFirstPage)
 			if err != nil {
@@ -176,6 +177,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 			}
 			all = append(rows, all...)
 			if len(rows) < tickFirstPage {
+				complete = true
 				break
 			}
 		}
@@ -184,7 +186,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 			if len(s.ticks) == 0 {
 				added = s.appendGap(all)
 			} else {
-				added, _ = s.mergeTicks(all)
+				added, _ = s.mergeTicks(all, complete)
 			}
 			s.tickAt = e.now()
 		}
@@ -200,7 +202,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 			return nil
 		}
 		var ok bool
-		added, ok = s.mergeTicks(rows)
+		added, ok = s.mergeTicks(rows, len(rows) < tickIncrement)
 		e.mu.Unlock()
 		if !ok {
 			rows, err = e.detail.Ticks(ctx, k, 0, tickCatchUp)
@@ -211,8 +213,9 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 		e.mu.Lock()
 		if s = e.series[k]; s != nil {
 			if !ok {
-				if added, ok = s.mergeTicks(rows); !ok {
-					added, gap = s.appendGap(rows), true
+				if added, ok = s.mergeTicks(rows, len(rows) < tickCatchUp); !ok {
+					// 新页少于请求的条数说明数据源已回当天全部逐笔，整页追加也不会漏，不标缺口（H4 P1-2）。
+					added, gap = s.appendGap(rows), len(rows) >= tickCatchUp
 				}
 			}
 			s.tickAt = e.now()

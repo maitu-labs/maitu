@@ -33,6 +33,7 @@ import { HelpTip } from './ui/HelpTip'
 import { HoverTip, SourceTip } from './ui/Term'
 import { defaultVersion, needsUnsignedConfirm, pluginEntry, pluginProcessError, pluginStateTag, signatureBadge, sourceTrustText, versionActions, versionLabel } from './pluginTrustModel'
 import { PageHeader } from './ui/PageHeader'
+import { pluginUpgradeHint } from './pluginUpgradeHint' // v8-G3b
 import { hashHref, plainError } from './ui/stateViewsModel'
 
 type CenterTab = 'market' | 'installed' | 'sources'
@@ -442,6 +443,7 @@ export default function Plugins() {
                           {tRes.error ? <PlainErrorText lead="连接异常" error={tRes.error} /> : tRes.text}
                         </div>
                       )}
+                      {pluginUpgradeHint(p) && <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--ink-2)]" data-ux-block="plugin-upgrade-hint">{pluginUpgradeHint(p)}</div>}
                       {p.installed && p.enabled && p.setup && (
                         <div className="flex items-start justify-between gap-2 rounded-lg border border-[var(--warn)]/30 bg-[var(--warn)]/10 px-3 py-1.5 text-xs text-[var(--ink)]" data-ux-block="plugin-setup">
                           <span className="min-w-0">{p.setup.replace(/[。.]\s*$/, '')}。没填好之前，这个插件提供的模块都不显示。</span>
