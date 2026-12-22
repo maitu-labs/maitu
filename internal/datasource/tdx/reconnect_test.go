@@ -22,6 +22,7 @@ type fakeTDX struct {
 
 	mu    sync.Mutex
 	drop  func(n int) bool // 第 n 次清单请求（从 1 数）是否直接断开
+	huge  bool             // 断开前先发一个超过 gotdx 单帧上限的帧头（主站返回不压缩的清单页）
 	lists []string         // 每次清单请求落在哪台主站
 	conns map[net.Conn]bool
 }
@@ -82,6 +83,9 @@ func (f *fakeTDX) serve(host string, c net.Conn) {
 			drop := f.drop(len(f.lists))
 			f.mu.Unlock()
 			if drop {
+				if f.huge {
+					_ = binary.Write(c, binary.LittleEndian, proto.RespHeader{Method: method, ZipSize: 59202, UnZipSize: 59202})
+				}
 				return
 			}
 			reply = listReply(binary.LittleEndian.Uint16(body[0:2]), binary.LittleEndian.Uint32(body[2:6]))
@@ -152,6 +156,16 @@ func TestListStocksReconnectsToAnotherHost(t *testing.T) {
 	}
 	if names := s.TakeNames(); names["600000"] != "N600000" {
 		t.Fatalf("名称没记下：%q", names["600000"])
+	}
+}
+
+func TestListStocksSkipsHostWithOversizedFrame(t *testing.T) {
+	f := newFakeTDX(t, 2, func(n int) bool { return n == 1 })
+	f.huge = true
+	s := f.source()
+	defer drain(s)
+	if list, err := s.ListStocks(context.Background()); err != nil || len(list) != 1200 {
+		t.Fatalf("清单 %d 只，err=%v", len(list), err)
 	}
 }
 

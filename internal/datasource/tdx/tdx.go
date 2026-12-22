@@ -166,7 +166,7 @@ func (s *Source) release(c *gotdx.Client, err error) {
 	}
 }
 
-// withClient 用一个连接执行 fn；连接断开（EOF、重置、超时）时换一台主站新建连接，从头重做，最多 attempts 次。
+// withClient 用一个连接执行 fn；连接断开（EOF、重置、超时）或帧超限时换一台主站新建连接，从头重做，最多 attempts 次。
 // 重试不从池里取：同一批归还的空闲连接往往一起被断开。
 func (s *Source) withClient(ctx context.Context, attempts int, fn func(*gotdx.Client) error) error {
 	c, err := s.client()
@@ -189,10 +189,12 @@ func (s *Source) withClient(ctx context.Context, attempts int, fn func(*gotdx.Cl
 	}
 }
 
-// connBroken 判断错误是否来自连接本身（换连接可能成功），而不是协议解析或数据问题。
+// connBroken 判断错误是否来自连接或这台主站（换一台可能成功），而不是数据内容的问题。
+// ErrBadData 也算：个别主站返回不压缩的清单页（1600 条约 59 KB），超过 gotdx 的单帧上限（2026-12-22 实测遇到）。
 func connBroken(err error) bool {
 	var ne net.Error
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, types.ErrBadData) ||
 		errors.As(err, &ne) || strings.Contains(err.Error(), "no available connection")
 }
 
