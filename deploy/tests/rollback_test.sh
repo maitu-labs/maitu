@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# deploy.sh 遇到“新库给旧程序开”（v9 L10 数据结构版本号）的离线演练：真跑 deploy.sh / backup.sh / restore.sh，docker 与 curl 用假实现。
+# 需要 root（restore.sh 要 chown），由 scripts_test.sh 在有 root 或免密 sudo 时调用。
+# 假程序：数据目录里的 schema 文件是库的版本，rows 是用户数据；旧镜像认识到 1，新镜像认识到 2，库更新时旧镜像一直重启。
+set -uo pipefail
+
+[[ ${EUID:-$(id -u)} -eq 0 ]] || {
+	echo "rollback_test.sh 需要 root" >&2
+	exit 1
+}
+
+here="$(cd "$(dirname "$0")/.." && pwd)"
+sbx="$(mktemp -d)"
+trap 'rm -rf "$sbx"' EXIT
+chmod 755 "$sbx"
+mkdir -p "$sbx/bin"
+
+old="ghcr.io/mistquay/market-thermometer@sha256:$(printf 'a%.0s' {1..64})"
+new="ghcr.io/mistquay/market-thermometer@sha256:$(printf 'b%.0s' {1..64})"
+export SBX="$sbx" OLD_REF="$old"
+
+cat >"$sbx/bin/docker" <<'EOS'
+#!/usr/bin/env bash
+s="$SBX/state"
+get() { cat "$s/$1" 2>/dev/null; }
+put() { printf '%s\n' "$2" >"$s/$1"; }
+# boot：模拟容器启动，结果写到 healthy / restarts。
+boot() {
+	local data="$SBX/home/data" ver known=2
+	ver="$(cat "$data/schema" 2>/dev/null || echo 0)"
+	[[ "$(get image)" == "$OLD_REF" ]] && known=1
+	put running true
+	put restarts 0
+	put healthy 1
+	if ((ver > known)); then
+		put healthy 0 # 拒绝打开：不动数据，按 restart: unless-stopped 反复重启
+		put restarts 3
+		return
+	fi
+	if ((known == 2)) && [[ "$(get new_mode)" == fail-before ]]; then
+		put healthy 0
+		put restarts 3
+		return
+	fi
+	echo "$known" >"$data/schema"
+	if ((known == 2)) && [[ "$(get new_mode)" == fail-after ]]; then
+		echo "written by new" >>"$data/rows"
+		put healthy 0
+		put restarts 3
+	fi
+}
+case "$1" in
+pull | rm | logs) ;;
+create) echo fakecid ;;
+cp)
+	echo "Could not find the file /app/deploy" >&2
+	exit 1
+	;;
+image) ;;
+stop) put running false ;;
+start) boot ;;
+inspect)
+	[[ -e "$s/image" ]] || exit 1
+	case "$*" in
+	*State.Status*) echo "status=restarting exit=1 restarts=$(get restarts)" ;;
+	*State.Running*) get running ;;
+	*Config.Image*) get image ;;
+	*RestartCount*) get restarts ;;
+	esac
+	;;
+compose)
+	if [[ " $* " == *" up "* ]]; then
+		put image "$(sed -n 's/^MT_IMAGE=//p' "$SBX/home/.env")"
+		boot
+	fi
+	;;
+*) exit 1 ;;
+esac
+EOS
+cat >"$sbx/bin/curl" <<'EOS'
+#!/usr/bin/env bash
+[[ "$(cat "$SBX/state/running")" == true && "$(cat "$SBX/state/healthy")" == 1 ]]
+EOS
+chmod 755 "$sbx/bin/docker" "$sbx/bin/curl"
+export PATH="$sbx/bin:$PATH"
+# 脚本里的容器名是主实例的真名，绝不能误用真 docker。
+[[ "$(command -v docker)" == "$sbx/bin/docker" ]] || exit 1
+
+fail=0
+pass=0
+check() {
+	local desc="$1" want="$2" got="$3"
+	if [[ "$got" == "$want" ]]; then
+		pass=$((pass + 1))
+	else
+		fail=$((fail + 1))
+		printf 'FAIL: %s：期望 %s，实际 %s\n' "$desc" "$want" "$got"
+		tail -n 20 "$sbx/out.log" 2>/dev/null
+	fi
+}
+
+# new_case <new_mode>：旧版本正在运行，库是版本 1。
+new_case() {
+	rm -rf "${sbx:?}/home" "${sbx:?}/state"
+	install -d -m 755 "$sbx/home" "$sbx/home/deploy" "$sbx/home/data" "$sbx/state"
+	cp "$here"/*.sh "$here/compose.yaml" "$sbx/home/"
+	printf 'MT_IMAGE=%s\n' "$old" >"$sbx/home/.env"
+	printf '%s\n' "$old" >"$sbx/home/deploy/current"
+	echo 1 >"$sbx/home/data/schema"
+	echo "user data" >"$sbx/home/data/rows"
+	echo "$1" >"$sbx/state/new_mode"
+	echo "$old" >"$sbx/state/image"
+	echo true >"$sbx/state/running"
+	echo 1 >"$sbx/state/healthy"
+	echo 0 >"$sbx/state/restarts"
+}
+
+deploy() {
+	bash "$sbx/home/deploy.sh" "$1" >"$sbx/out.log" 2>&1
+	echo $?
+}
+
+# expect <场景> <运行的镜像> <库版本>：服务健康、current 与运行的镜像一致、用户数据还在。
+expect() {
+	check "$1：运行的镜像" "$2" "$(cat "$sbx/state/image")"
+	check "$1：current" "$2" "$(cat "$sbx/home/deploy/current")"
+	check "$1：服务健康" 1 "$(cat "$sbx/state/healthy")"
+	check "$1：库版本" "$3" "$(cat "$sbx/home/data/schema")"
+	check "$1：用户数据" "user data" "$(cat "$sbx/home/data/rows")"
+}
+replaced() { find "$sbx/home" -maxdepth 1 -name 'data.replaced-*' | wc -l; }
+
+# 1. 新版本升级了库以后启动失败：旧版本拒绝打开 → 自动恢复部署前快照 → 旧版本恢复服务。
+new_case fail-after
+check "升级后失败：退出码" 2 "$(deploy "$new")"
+expect "升级后失败" "$old" 1
+check "升级后失败：失败现场保留一份" 1 "$(replaced)"
+check "升级后失败：有记录" 1 "$(grep -c 'after restoring' "$sbx/home/deploy/history.log")"
+
+# 2. 新版本没动库就失败：直接换回旧版本，不恢复快照。
+new_case fail-before
+check "升级前失败：退出码" 1 "$(deploy "$new")"
+expect "升级前失败" "$old" 1
+check "升级前失败：不恢复快照" 0 "$(replaced)"
+
+# 3. 升级成功后误部署旧版本：旧版本拒绝，自动换回新版本，数据不动。
+new_case ok
+check "升级成功：退出码" 0 "$(deploy "$new")"
+expect "升级成功" "$new" 2
+check "误部署旧版本：退出码" 1 "$(deploy "$old")"
+expect "误部署旧版本" "$new" 2
+check "误部署旧版本：不恢复快照" 0 "$(replaced)"
+
+# 4. 按文档主动降级：先恢复升级前快照（--no-start），再部署旧版本。
+new_case ok
+check "主动降级：先升级" 0 "$(deploy "$new")"
+snap="$(find "$sbx/home/backup" -name 'predeploy-*.tar.zst')"
+bash "$sbx/home/restore.sh" "$snap" --no-start >"$sbx/out.log" 2>&1
+check "主动降级：恢复快照" 0 "$?"
+check "主动降级：恢复后不启动" false "$(cat "$sbx/state/running")"
+check "主动降级：部署旧版本" 0 "$(deploy "$old")"
+expect "主动降级" "$old" 1
+
+printf 'rollback_test: %d passed, %d failed\n' "$pass" "$fail"
+[[ $fail -eq 0 ]]

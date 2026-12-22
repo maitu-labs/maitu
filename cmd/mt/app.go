@@ -106,6 +106,9 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	}
 	st, err := store.OpenWithTick(dbPath, tickPath)
 	if err != nil {
+		if _, tooNew := errors.AsType[*store.SchemaTooNewError](err); tooNew {
+			return nil, err // 先于下面按 "lock" 字样的猜测判断：原话已经说明原因和办法
+		}
 		if strings.Contains(strings.ToLower(err.Error()), "lock") || strings.Contains(strings.ToLower(err.Error()), "used by another process") {
 			return nil, fmt.Errorf("数据库正被运行中的 mt serve 占用，请直接在 Web 界面操作或先停止后台服务：%w", err)
 		}
