@@ -156,7 +156,7 @@ func checkImports(ls []layer, exc []exception, srcs []source) []string {
 
 // sqlMethods 是 database/sql 独有的方法名，用来拦住“从存储层拿到连接后自己写 SQL”。
 // 不含 Query、Exec：它们和 url.URL.Query 等重名。所以 internal/store 不要导出返回连接或事务的方法，否则这里查不全。
-var sqlMethods = []string{"QueryContext", "QueryRow", "QueryRowContext", "ExecContext", "PrepareContext", "BeginTx"}
+var sqlMethods = []string{"QueryContext", "QueryRow", "QueryRowContext", "ExecContext", "Prepare", "PrepareContext", "Begin", "BeginTx"}
 
 // checkSQL 检查只有存储层写 SQL：其他包可以 import database/sql，但只能用 sql.ErrNoRows 判断“没有这一行”。
 func checkSQL(srcs []source) []string {

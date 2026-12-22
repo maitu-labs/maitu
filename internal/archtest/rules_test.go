@@ -112,7 +112,7 @@ var exceptions = []exception{
 
 	// 接口层 → 通达信协议库。这四个文件自己连行情服务器取分钟线。
 	{"internal/web/intraday.go", "github.com/bensema/gotdx", "分钟线的通达信连接池"},
-	{"internal/web/minute_day.go", "github.com/bensema/gotdx", "历史分时与当日日线直接按通达信协议取"},
+	{"internal/web/minute_day.go", "github.com/bensema/gotdx", "取历史分时、日线和除权用的返回类型与 K 线周期常量；连接由 intraday.go 的连接池提供"},
 	{"internal/web/minute_day_us.go", "github.com/bensema/gotdx", "美股历史分时走通达信扩展行情"},
 	{"internal/web/data_consistency.go", "github.com/bensema/gotdx", "数据一致性检查用 K 线周期常量取分钟线对照"},
 
