@@ -19,6 +19,7 @@
 7. `docs/polymarket.md` / `docs/import.md`：预测市场模块与外部 CSV 导入规范。
 8. `docs/valuation.md`：个股估值（市值、PE(TTM)、PB、股息率）的数据来源与点时口径。
 9. `docs/strategy.md`：策略信封、内置策略目录、`/api/strategies` 接口与体检。
+10. `docs/architecture.md`：代码分层、大包里的文件分组、依赖边界与例外登记、新代码该放哪里。
 
 ### 架构基线
 
