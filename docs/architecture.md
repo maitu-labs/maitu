@@ -64,7 +64,7 @@ flowchart TB
 | `web` | 前端，见第 5 节 |
 | `docs` | 文档；`docs/plugin-protocol/schema/` 是插件协议的 JSON Schema，以它为准 |
 | `examples/plugins` | Python 插件示例和单文件 SDK |
-| `tools` | 开发和验收用的脚本、假插件，不进发布的程序 |
+| `tools` | 开发、验收和仓库维护用的脚本、假插件，不进发布的程序。其中的 Go 程序各自独立：`repo-cleanup`（清理已合并的分支和工作区）不依赖任何内部包，假插件只借用业务包里的市场定义 |
 | `deploy` | 部署、备份脚本 |
 
 ## 3. 后端分层
