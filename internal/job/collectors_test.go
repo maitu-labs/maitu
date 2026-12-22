@@ -112,26 +112,36 @@ func TestModuleGate(t *testing.T) {
 	if err := st.SaveUIModules(ctx, map[string]bool{"crypto": false, "predict": true}); err != nil {
 		t.Fatal(err)
 	}
-	check("关掉加密、打开 Polymarket", false, true)
+	check("关掉加密、打开 Polymarket：影子策略要读本地 1 分钟线，加密照常采集", true, true)
 	cfg.Crypto.Collect, cfg.Polymarket.Collect = config.CollectOn, config.CollectOff
 	check("单独指定优先于模块开关", true, false)
-	cfg.Crypto.Collect, cfg.Polymarket.Collect = "", ""
+	cfg.Crypto.Collect, cfg.Polymarket.Collect = config.CollectOff, ""
+	check("加密单独指定不采", false, true)
+	cfg.Crypto.Collect = ""
+	if err := st.SaveUIModules(ctx, map[string]bool{"predict": false}); err != nil {
+		t.Fatal(err)
+	}
+	check("都关掉", false, false)
 
 	alert, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: "crypto", Code: "BTCUSDT", Metric: "price", Op: ">=", Threshold: 1, Enabled: true}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("有启用中的加密告警", true, true)
+	check("有启用中的加密告警", true, false)
 	if err := st.DeletePriceAlert(ctx, alert.ID); err != nil {
 		t.Fatal(err)
 	}
-	check("告警删掉后跟随模块", false, true)
+	check("告警删掉后跟随模块", false, false)
+	if err := st.SaveUIModules(ctx, map[string]bool{"predict": true}); err != nil {
+		t.Fatal(err)
+	}
+	check("再打开 Polymarket", true, true)
 	var none *ModuleGate
 	if !none.Crypto(ctx) || !none.Predict(ctx) {
 		t.Fatal("没有接入模块开关时不限制")
 	}
 	st.Close()
-	check("读库失败时沿用上一次判断", false, true)
+	check("读库失败时沿用上一次判断", true, true)
 }
 
 // 升级：模块关、采集设置没改过的停止采集；改过的照旧采集；模块开着的不动。

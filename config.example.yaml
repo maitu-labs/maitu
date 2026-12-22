@@ -62,7 +62,7 @@ funds:
 
 # 加密货币行情（7×24）：K 线同步进本地库，供加密页与 Polymarket 短期涨跌盘策略使用。
 # 大陆网络连不上币安 / OKX：在海外服务器运行，或设 proxy: true 经 http_proxy 访问。
-# 后台采集默认跟随“加密行情”模块开关：模块关着就不请求、不占磁盘。
+# 后台采集默认跟随“加密行情”模块开关：模块关着就不请求、不占磁盘（打开了 Polymarket 模块或设了加密告警时照常采集）。
 crypto:
   collect: auto                    # auto 跟随模块开关；on 模块关着也采；off 不采
   sources: [binance, okx]          # 按顺序回退

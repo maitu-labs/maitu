@@ -57,7 +57,7 @@ func TestServeCollectorsFollowModules(t *testing.T) {
 	if err := a.store.SaveUIModules(ctx, map[string]bool{"predict": true}); err != nil {
 		t.Fatal(err)
 	}
-	want("打开 Polymarket", false, true)
+	want("打开 Polymarket（影子策略要用本地加密 1 分钟线）", true, true)
 	if err := a.store.SaveUIModules(ctx, map[string]bool{"crypto": true, "predict": false}); err != nil {
 		t.Fatal(err)
 	}

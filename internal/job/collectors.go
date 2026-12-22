@@ -32,12 +32,18 @@ func NewModuleGate(st *store.Store, cfg func() *config.Config) *ModuleGate {
 }
 
 // Crypto 报告加密行情（现货、永续 K 线与衍生品、交易所实时推送）是否采集。
-// 跟随模块时，有启用中的加密告警也照常采集：告警是用户自己设的，不能因为没打开模块就悄悄失效。
+// 跟随模块时，下面两种情况加密模块关着也照常采集：Polymarket 在采集（影子策略与短期盘回放读本地 1 分钟线），
+// 或有启用中的加密告警（告警是用户自己设的，不能因为没打开模块就悄悄失效）。
 func (g *ModuleGate) Crypto(ctx context.Context) bool {
 	if g == nil {
 		return true
 	}
-	return g.on(ctx, "crypto", g.cfg().Crypto.Collect, func() (bool, error) { return hasCryptoAlert(ctx, g.store) })
+	return g.on(ctx, "crypto", g.cfg().Crypto.Collect, func() (bool, error) {
+		if g.Predict(ctx) {
+			return true, nil
+		}
+		return hasCryptoAlert(ctx, g.store)
+	})
 }
 
 // Predict 报告 Polymarket（事件与价格历史、盘口、套利扫描）是否采集。
