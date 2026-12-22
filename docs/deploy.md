@@ -12,7 +12,7 @@
 
 仓库根目录的 `docker-compose.yml` 是完整示例：
 
-- 镜像：`ghcr.io/<owner>/market-thermometer:latest`（`<owner>` 换成 GitHub 用户名，全部小写；开发版可用 `:nightly`）。
+- 镜像：`ghcr.io/maitu-labs/maitu:latest`（开发版可用 `:nightly`；用自己 fork 构建的镜像时换成 `ghcr.io/<owner>/<repo>`，全部小写）。
 - 端口：`"127.0.0.1:8080:8080"`，**只绑定宿主机回环地址**。容器内仍监听 `0.0.0.0:8080`（`MT_LISTEN`），否则端口映射无法转发。
 - 数据：`./data` 挂载到 `/app/data`。镜像以 distroless nonroot（UID/GID `65532`）运行，宿主机目录无写权限时执行 `chown -R 65532:65532 ./data`。
 - 首次启动不需要 `config.yaml`，全部配置在 Web 设置页里完成并保存在 `mt.db`。
@@ -264,11 +264,11 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 | Workflow | 触发 | 作用 |
 |---|---|---|
 | `image.yml`（*Image (DuckDB)*） | push main、PR、手动 | 用 `Dockerfile.duckdb` 在 `ubuntu-24.04-arm` / `ubuntu-latest` 上原生构建 `CGO_ENABLED=1` 镜像（运行时 `distroless/cc-debian12:nonroot`），每个架构先冒烟（`/healthz`、启动日志 `分析引擎: duckdb`、`setup-token`、`mt healthcheck`、`mt mcp` 的 `tools/list`），通过后才推送。main 推 `:main` 和 `:sha-<7位>`，同仓库 PR 推 `:pr-<编号>`，fork PR 只构建不推送 |
-| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；手动指定 digest | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
+| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；手动指定 digest（迁移前的 digest 要在“镜像地址”里选旧地址） | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
 | `preview.yml`（*Preview (test server)*） | 同仓库 PR 打上 / 去掉 `preview` 标签、关闭 PR | 打标签时部署该 PR 头提交的镜像为 `mt-pr-<编号>`，去标签或关闭时销毁；之后的 push 由 `image.yml` 的 preview job 更新 |
 
 - 部署脚本、compose 文件、服务器初始化和恢复步骤见 [`deploy/README-deploy.md`](../deploy/README-deploy.md)。`deploy.sh` 部署前先冷备，`/healthz` 180 秒内不通就切回上一个 digest，旧版本也起不来时恢复部署前快照。
-- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`、`preview-up <PR> <ref>`、`preview-down <PR>` 三种严格格式，`<ref>` 必须是 `ghcr.io/<owner>/market-thermometer@sha256:<64 位十六进制>`。
+- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`、`preview-up <PR> <ref>`、`preview-down <PR>` 三种严格格式，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`。
 - `deploy.sh` 部署成功后会从新镜像的 `/app/deploy` 校验并原子替换服务器上的脚本与 compose 文件（失败只告警，不影响部署），服务器脚本不用再手动更新。
 - PR 预览：同仓库 PR 打上 `preview` 标签后，`preview.yml` / `image.yml` 在测试机上部署 `mt-pr-<编号>`（127.0.0.1 独立端口、空库、`-schedule=false -news=off`、最多 2 个），去掉标签或关闭 PR 时销毁。
 - 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。没有 Variables，也不使用 Environment 审批（无人值守部署）。

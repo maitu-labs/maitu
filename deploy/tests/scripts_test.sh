@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy/ 脚本的离线测试（CI 的 deploy-scripts job 执行，不需要 docker；有 root 或免密 sudo 时顺带跑 sync_test.sh 与 rollback_test.sh）：
-#   - deploy-wrapper.sh 只放行 <ref> / deploy <ref> / preview-up <PR> <ref> / preview-down <PR>（<ref> 为本仓库镜像的 digest），
+#   - deploy-wrapper.sh 只放行 <ref> / deploy <ref> / preview-up <PR> <ref> / preview-down <PR>（<ref> 为本项目新旧两个镜像地址的 digest），
 #     其余（空、tag、别的仓库、拼接命令、换行、多余空格、大写、前导 0 的编号）一律拒绝；
 #   - 放行时把各字段作为独立参数交给 sudo -n /srv/mt/deploy.sh（用 PATH 里的假 sudo 捕获）；
 #   - deploy.sh / preview.sh / backup.sh / restore.sh 在参数错误时以 64 退出，且不需要 root 就能判定。
@@ -35,7 +35,8 @@ check() {
 }
 
 digest="sha256:$(printf 'a%.0s' {1..64})"
-good="ghcr.io/mistquay/market-thermometer@$digest"
+good="ghcr.io/maitu-labs/maitu@$digest"
+old="ghcr.io/mistquay/market-thermometer@$digest"
 
 run_wrapper() {
 	rm -f "$FAKE_SUDO_LOG"
@@ -43,13 +44,15 @@ run_wrapper() {
 	echo $?
 }
 
-# 放行
-check "合法 digest 退出码" 0 "$(run_wrapper "$good")"
-check "合法 digest 原样传给 sudo" "$(printf '%s\n' -n /srv/mt/deploy.sh "$good")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
-check "deploy <ref> 退出码" 0 "$(run_wrapper "deploy $good")"
-check "deploy <ref> 只把 ref 传给 deploy.sh" "$(printf '%s\n' -n /srv/mt/deploy.sh "$good")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
-check "preview-up 退出码" 0 "$(run_wrapper "preview-up 17 $good")"
-check "preview-up 参数" "$(printf '%s\n' -n /srv/mt/deploy.sh preview-up 17 "$good")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+# 放行：新旧两个地址、每种写法都核对传给 sudo 的参数
+for ref in "$good" "$old"; do
+	check "合法 digest 退出码 [$ref]" 0 "$(run_wrapper "$ref")"
+	check "合法 digest 原样传给 sudo [$ref]" "$(printf '%s\n' -n /srv/mt/deploy.sh "$ref")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+	check "deploy <ref> 退出码 [$ref]" 0 "$(run_wrapper "deploy $ref")"
+	check "deploy <ref> 只把 ref 传给 deploy.sh [$ref]" "$(printf '%s\n' -n /srv/mt/deploy.sh "$ref")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+	check "preview-up 退出码 [$ref]" 0 "$(run_wrapper "preview-up 17 $ref")"
+	check "preview-up 参数 [$ref]" "$(printf '%s\n' -n /srv/mt/deploy.sh preview-up 17 "$ref")" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
+done
 check "preview-up 6 位编号" 0 "$(run_wrapper "preview-up 999999 $good")"
 check "preview-down 退出码" 0 "$(run_wrapper "preview-down 17")"
 check "preview-down 参数" "$(printf '%s\n' -n /srv/mt/deploy.sh preview-down 17)" "$(cat "$FAKE_SUDO_LOG" 2>/dev/null)"
@@ -57,20 +60,25 @@ check "preview-down 参数" "$(printf '%s\n' -n /srv/mt/deploy.sh preview-down 1
 # 拒绝
 rejects=(
 	""
-	"ghcr.io/mistquay/market-thermometer:main"
-	"ghcr.io/mistquay/market-thermometer:sha-1234567"
-	"ghcr.io/mistquay/market-thermometer@sha256:abc"
-	"ghcr.io/mistquay/market-thermometer@sha256:$(printf 'A%.0s' {1..64})"
-	"ghcr.io/mistquay/market-thermometer@$digest "
-	" ghcr.io/mistquay/market-thermometer@$digest"
-	"ghcr.io/mistquay/market-thermometer@$digest; id"
-	"ghcr.io/mistquay/market-thermometer@$digest && id"
-	"ghcr.io/mistquay/market-thermometer@$digest"$'\n'"id"
-	"ghcr.io/mistquay/market-thermometer@${digest}0"
 	"ghcr.io/someone/market-thermometer@$digest"
-	"ghcr.io/mistquay/market-thermometer-evil@$digest"
-	"docker.io/mistquay/market-thermometer@$digest"
-	"ghcrXio/mistquay/market-thermometer@$digest"
+	"ghcr.io/maitu-labs/market-thermometer@$digest"
+	"ghcr.io/mistquay/maitu@$digest"
+	"ghcr.io/maitu/maitu@$digest"
+	"ghcr.io/maitu-labs/maitu-plugins@$digest"
+	"ghcr.io/maitu-labs/maitu/maitu@$digest"
+	"ghcr.io/maitu-labs/maitu/x@$digest"
+	"ghcr.io/evil/maitu-labs/maitu@$digest"
+	"ghcr.io/maitu-labsmaitu@$digest"
+	"ghcr.io/Maitu-Labs/maitu@$digest"
+	"ghcr.io/maitu-labs/maitu|mistquay/market-thermometer@$digest"
+	"ghcr.io/@$digest"
+	"ghcr.io.evil.com/maitu-labs/maitu@$digest"
+	"evil.com/ghcr.io/maitu-labs/maitu@$digest"
+	"$good $old"
+	"deploy $good $old"
+	"deploy ghcr.io/maitu/maitu@$digest"
+	"preview-up 17 ghcr.io/maitu/maitu@$digest"
+	"preview-up 17 ghcr.io/maitu-labs/market-thermometer@$digest"
 	"\$(id)"
 	"/bin/sh"
 	"$good $good"
@@ -80,7 +88,6 @@ rejects=(
 	"deploy $good extra"
 	"deploy	$good"
 	"DEPLOY $good"
-	"deploy ghcr.io/mistquay/market-thermometer:main"
 	"deploy ghcr.io/someone/market-thermometer@$digest"
 	"deploy $good"$'\n'"preview-down 1"
 	"preview-up"
@@ -92,7 +99,6 @@ rejects=(
 	"preview-up 1234567 $good"
 	"preview-up 17  $good"
 	"preview-up 17 $good extra"
-	"preview-up 17 ghcr.io/mistquay/market-thermometer:pr-17"
 	"preview-up 17 ghcr.io/someone/market-thermometer@$digest"
 	"preview-up 17;id $good"
 	"preview-up \$(id) $good"
@@ -110,6 +116,26 @@ rejects=(
 	"preview-list"
 	"preview 17"
 )
+# 两个放行地址各自的畸形写法：标签、短 digest、大写、首尾空格、拼接命令、换行、相近的仓库名和域名
+for repo in maitu-labs/maitu mistquay/market-thermometer; do
+	rejects+=(
+		"ghcr.io/$repo:main"
+		"ghcr.io/$repo:sha-1234567"
+		"ghcr.io/$repo@sha256:abc"
+		"ghcr.io/$repo@sha256:$(printf 'A%.0s' {1..64})"
+		"ghcr.io/$repo@$digest "
+		" ghcr.io/$repo@$digest"
+		"ghcr.io/$repo@$digest; id"
+		"ghcr.io/$repo@$digest && id"
+		"ghcr.io/$repo@$digest"$'\n'"id"
+		"ghcr.io/$repo@${digest}0"
+		"ghcr.io/$repo-evil@$digest"
+		"docker.io/$repo@$digest"
+		"ghcrXio/$repo@$digest"
+		"deploy ghcr.io/$repo:main"
+		"preview-up 17 ghcr.io/$repo:pr-17"
+	)
+done
 for r in "${rejects[@]}"; do
 	check "拒绝 [${r//$'\n'/\\n}]" 64 "$(run_wrapper "$r")"
 	check "拒绝 [${r//$'\n'/\\n}] 未调用 sudo" "no" "$([[ -e "$FAKE_SUDO_LOG" ]] && echo yes || echo no)"
