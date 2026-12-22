@@ -184,8 +184,8 @@ func TestHomeGlobalUSMorning(t *testing.T) {
 			t.Errorf("%s 价格与口径：%v", code, r)
 		}
 	}
-	if resp["usNote"] != nil || len(listAt("crypto")(resp)) != 0 {
-		t.Fatalf("不该有说明和加密：%v", resp)
+	if len(listAt("crypto")(resp)) != 0 {
+		t.Fatalf("不该有加密：%v", resp)
 	}
 	wantNum(t, "TSLA pct 是百分数", rows[0]["pct"], -6.2)
 	if d := listAt("reasons")(rows[3])[0]["detail"].(string); d != "7 天后 · 北京 12-29 清晨 · Yahoo 12-22 取" {
@@ -247,7 +247,7 @@ func TestHomeGlobalUSSessionAndWeekend(t *testing.T) {
 	}
 }
 
-// 财报日取不到：有上次取到的日期就照写并注明；没有的写一行说明，不能和“近期没有财报”一样什么都没有。
+// 财报日取不到：有上次取到的日期就照写并注明；没有日期的首页不写，一直取不到时由数据健康报（us_earnings_health_test.go）。
 func TestHomeGlobalEarningsFailed(t *testing.T) {
 	f := newGlobalFixture(t, time.Date(2026, 12, 22, 9, 0, 0, 0, ds.Shanghai))
 	mountGlobalUS(t, fakeGlobalUS{err: context.DeadlineExceeded})
@@ -270,16 +270,15 @@ func TestHomeGlobalEarningsFailed(t *testing.T) {
 		t.Fatalf("预估区间内：%v", rows)
 	}
 	rows = rows[1:]
-	if globalCodes(rows) != "AAPL" || globalTexts(rows[0]) != "美东 12-24 盘后财报 · 预估（上次取到）" || resp["usNote"] != nil {
+	if globalCodes(rows) != "AAPL" || globalTexts(rows[0]) != "美东 12-24 盘后财报 · 预估（上次取到）" {
 		t.Fatalf("有上次的日期：%v", resp)
 	}
 	for _, c := range [][2]string{{"TSLA", "特斯拉"}, {"NVDA", "英伟达"}, {"AMZN", "亚马逊"}} {
 		f.watch(c[0], c[1], "stock")
 		f.earnings(c[0], "", "", nil, store.IntlFetchFailed)
 	}
-	note, _ := f.get()["usNote"].(string)
-	if !strings.HasPrefix(note, "财报日暂时取不到：") || !strings.HasSuffix(note, " 等 3 只") {
-		t.Fatalf("说明：%q", note)
+	if resp := f.get(); globalCodes(listAt("us")(resp)) != "NIO AAPL" || len(resp) != 3 {
+		t.Fatalf("没有日期的不列，也没有说明字段：%v", resp)
 	}
 }
 

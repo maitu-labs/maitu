@@ -44,7 +44,6 @@ export function GlobalRows() {
       </h3>
       <section ref={section} className="myday-global" data-ux-block="my-day-global" aria-label="美股和加密：有情况的">
         <GlobalList rows={groups.us} palette={usPalette} />
-        {groups.note && <p className="today-warn" role="status" title={data?.usNoteTip}>{groups.note}</p>}
         <GlobalList rows={groups.crypto} palette={cryptoPalette} />
       </section>
     </>

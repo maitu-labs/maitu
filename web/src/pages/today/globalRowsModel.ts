@@ -16,11 +16,10 @@ export function foldRows<T>(rows: T[], open: boolean, max = GLOBAL_ROWS_MAX): { 
 }
 
 /** 要显示的两组；都没有内容时为 null，整块不渲染。加密模块关着时不列加密（点进去是“模块已停用”）。 */
-export function globalGroups(data: HomeGlobal | null | undefined, cryptoOn: boolean): { us: HomeGlobalRow[]; crypto: HomeGlobalRow[]; note: string } | null {
+export function globalGroups(data: HomeGlobal | null | undefined, cryptoOn: boolean): { us: HomeGlobalRow[]; crypto: HomeGlobalRow[] } | null {
   const us = data?.us ?? []
   const crypto = cryptoOn ? data?.crypto ?? [] : []
-  const note = data?.usNote ?? ''
-  return us.length || crypto.length || note ? { us, crypto, note } : null
+  return us.length || crypto.length ? { us, crypto } : null
 }
 
 /** 简称：美股用名称（英文名去掉公司后缀，没有名称时用代码），加密用交易对。 */

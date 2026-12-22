@@ -49,6 +49,9 @@ func (s *marketSource) Markets() []string { return s.p.Markets() }
 // Disabled 实现 ds.Disabler：停用的插件按“没有在运行”处理（ds.MarketSourceFor 跳过它，美股入口随之隐藏）。
 func (s *marketSource) Disabled() bool { return s.p.Disabled() }
 
+// HasCapability 供 ds.MarketHasCapability 用：不启动插件，没协商过时按清单声明的能力。
+func (s *marketSource) HasCapability(c string) bool { return s.p.HasCapability(c) }
+
 // prepare 校验市场与能力（按协商后的结果：插件还没启动过时先完成握手）。
 func (s *marketSource) prepare(ctx context.Context, market, capability string) error {
 	if err := s.p.ensureNegotiated(ctx); err != nil {
