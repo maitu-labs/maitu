@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/bensema/gotdx"
 	"github.com/bensema/gotdx/proto"
 
 	ds "market-thermometer/internal/datasource"
@@ -48,12 +49,11 @@ func (s *Source) ShareChanges(ctx context.Context, code string) (out []ds.ShareC
 	}
 	started := time.Now()
 	defer func() { ds.RecordTCPHealth(ctx, ds.TDXHealthHost, started, err) }()
-	c, err := s.client()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { s.release(c, err) }()
-	x, err := c.GetXDXRInfo(market(code), code)
+	var x *proto.GetXDXRInfoReply
+	err = s.withClient(ctx, barAttempts, func(c *gotdx.Client) (err error) {
+		x, err = c.GetXDXRInfo(market(code), code)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("tdx %s 股本：%w", code, err)
 	}

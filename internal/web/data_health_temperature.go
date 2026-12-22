@@ -19,14 +19,29 @@ func (s *Server) temperatureHealth(ctx context.Context, expected string) (job.He
 	if err != nil || expected == "" {
 		return job.HealthDomain{}, false
 	}
-	days, err := s.store.Scores(ctx, market.CN.ID, p.Version(), expected, expected)
-	if err != nil || len(days) == 0 {
+	days, err := s.store.Scores(ctx, market.CN.ID, p.Version(), expected, "")
+	if err != nil {
+		return job.HealthDomain{}, false
+	}
+	day, ok := temperatureDay(days, expected)
+	if !ok {
 		return job.HealthDomain{}, false // 当天还没有分数行：缺的是收盘价等，由各输入行报
 	}
-	return temperatureDomain(days[0], p.Weights), true
+	return temperatureDomain(day, p.Weights), true
 }
 
-// temperatureDomain（纯函数）：day 是应有日期那一天的分数。
+// temperatureDay（纯函数）：days 是 expected 起的分数，按日期升序。应有日期带 3 小时宽限，收盘后到 18:00 仍是前一交易日；
+// 当天已经算出温度时就报当天的，还没算出时在宽限内仍看应有日期那天，不提前报缺。
+func temperatureDay(days []engine.Day, expected string) (engine.Day, bool) {
+	for i := len(days) - 1; i >= 0; i-- {
+		if days[i].Date == expected || !engine.NoScore(days[i]) {
+			return days[i], true
+		}
+	}
+	return engine.Day{}, false
+}
+
+// temperatureDomain（纯函数）：day 是 temperatureDay 选出的那一天的分数。
 func temperatureDomain(day engine.Day, weights [4]float64) job.HealthDomain {
 	d := job.HealthDomain{Domain: healthDomainTemperature, Label: "当日温度", Group: job.HealthGroupCore, Latest: day.Date, Expected: day.Date,
 		Affects: []string{"首页温度与仓位卡", "择时信号", "推送"}}
@@ -34,8 +49,11 @@ func temperatureDomain(day engine.Day, weights [4]float64) job.HealthDomain {
 	if !engine.NoScore(day) {
 		d.Status = job.HealthOK
 		d.Detail = fmt.Sprintf("%s 温度 %.1f°", day.Date, day.TS)
-		if len(missing) > 0 {
-			d.Detail += "（缺「" + strings.Join(missing, "、") + "」，按其余维度计算）"
+		switch {
+		case len(missing) > 0:
+			d.Detail += "（按降级计算：缺「" + strings.Join(missing, "、") + "」，只用其余维度）"
+		case day.Degraded:
+			d.Detail += "（按降级计算：市盈率用了备用估值）"
 		}
 		return d
 	}
