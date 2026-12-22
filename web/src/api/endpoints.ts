@@ -67,6 +67,7 @@ import type {
   TrackRecord,
   TrackRecordKind,
   NotifyChannel,
+  NotifyStatus,
   NotifyState,
   Overview,
   PMAccountView,
@@ -556,6 +557,7 @@ export const api = {
   saveUIModules: (modules: Record<string, boolean>) =>
     request<Record<string, boolean>>('PUT', '/api/modules', modules),
   notify: () => request<NotifyState>('GET', '/api/notify'),
+  notifyStatus: () => request<NotifyStatus>('GET', '/api/notify/status'),
   saveNotifySettings: (body: { signals?: boolean; daily?: boolean; dailyBrief?: boolean; dailyBriefModel?: boolean; weekly?: boolean; opsAlerts?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
     request<NotifyState>('POST', '/api/notify/settings', body),
   sendDailyTest: () =>
