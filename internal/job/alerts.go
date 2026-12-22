@@ -48,6 +48,15 @@ type AlertEngine struct {
 	// v8-G4：美股当天的常规时段（按美东日期缓存，10 分钟内不重读日历），每帧判断开盘时刻不再查库。
 	usDayMu sync.Mutex
 	usDay   usDayCache
+	// v7 H5：A 股当天是不是交易日（按北京日期缓存，10 分钟内不重读交易日历），每帧算“当日涨跌幅”基线的起点不再查库。
+	cnDayMu sync.Mutex
+	cnDay   cnDayCache
+}
+
+type cnDayCache struct {
+	date string
+	at   time.Time
+	open bool
 }
 
 type usDayCache struct {
@@ -469,6 +478,28 @@ func (e *AlertEngine) usOpenCached(ctx context.Context, now time.Time) (time.Tim
 	return time.Time{}, false
 }
 
+// cnDayStart 返回 at 所在北京日期的 A 股评估时段起点（09:15，集合竞价开始，与 datasource.InCNTradingSession 同口径）；
+// 那天按交易日历不是交易日时返回零值（不重置基线）。取 09:15 而不是 09:30：A 股报价从 09:15 起就参与评估，
+// 起点放在 09:30 会让 09:15–09:30 已取过的当天值在 09:30 后再被当成“新一天”重置一次，同一天推两次。
+// 交易日历读失败时按交易日处理：止损类提醒宁可按新的一天算，也不要整天不推。
+func (e *AlertEngine) cnDayStart(ctx context.Context, at time.Time) time.Time {
+	local := at.In(datasource.Shanghai)
+	date := local.Format(time.DateOnly)
+	now := e.now()
+	e.cnDayMu.Lock()
+	c := e.cnDay
+	if c.date != date || c.at.IsZero() || now.Sub(c.at).Abs() > 10*time.Minute {
+		open, err := e.store.IsTradingDay(ctx, date)
+		c = cnDayCache{date: date, at: now, open: open || err != nil}
+		e.cnDay = c
+	}
+	e.cnDayMu.Unlock()
+	if !c.open {
+		return time.Time{}
+	}
+	return time.Date(local.Year(), local.Month(), local.Day(), 9, 15, 0, 0, datasource.Shanghai)
+}
+
 // usPricePrefix 是美股价格前的符号：个股、ETF 写 $，指数是点数不写。
 func (e *AlertEngine) usPricePrefix(ctx context.Context, code string) string {
 	if sec, ok, err := e.store.IntlSecurity(ctx, USMarketID, code); err == nil && ok && sec.Type == "index" {
@@ -656,6 +687,9 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 					}
 					extra = store.AlertObserveExtra{PricePrefix: *usPrefix, Note: usAlertNote(usQuote, at, now), DayStart: open}
 				}
+			} else if _, isCN := event.Data.(alertQuote); isCN && sampled {
+				// v7 H5：A 股（股票、场内基金、指数）的涨跌幅也是“当日”口径，跨交易日要从 0 起算，否则前一天收在阈值外、次日开盘继续在阈值外时整天不推。
+				extra.DayStart = e.cnDayStart(ctx, at)
 			}
 			if needTrading && !e.hub.trading() {
 				continue
