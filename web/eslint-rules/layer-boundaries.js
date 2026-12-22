@@ -4,6 +4,8 @@
 // 静态 import、export … from 和 import('…') 都查；样式文件也算。`import type` 编译后已擦除，不受限制。
 // 现有例外登记在 layer-exceptions.js；某个文件的例外没有用上时，在该文件上报错，免得例外只增不减。
 //
+// 只认相对路径：以后引入 '@/…' 这类路径别名时，必须同时扩这条规则，否则它会整体失效而不报错。
+//
 // 不用 no-restricted-imports：它只看 import 里写的相对路径，分不清 pages/watch/tabs/ 下的 '../x'（区内）
 // 和 '../../x'（跨区），也查不了 import('…') 和失效的例外。
 import { posix } from 'node:path'

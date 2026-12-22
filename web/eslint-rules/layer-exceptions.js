@@ -1,6 +1,10 @@
 // 前端目录边界的现有例外（规则见 layer-boundaries.js，说明见 docs/architecture.md）。
 // 恰好等于现状：没登记的越界 import 会让 lint 失败；登记了但已经不存在的条目也会失败，删掉那一行即可。
 // 不要为了让 lint 通过往这里加新条目；确实需要时在 PR 说明里写清理由。
+//
+// 把根目录的页面搬进 pages/（方案 v9 L9-a）时注意：ui/MessageCenter 用了根目录的 PriceAlerts，ui/StatusCapsule 用了
+// 根目录的 JobStatusPill。这两个文件一旦搬进 pages/，就成了 ui/ → pages/ 越界，要先把共用的部分移到 ui/ 或 hooks/，不要加例外。
+//
 // from 是 src 下的源文件；to 是它 import 的模块（代码文件不写扩展名，样式写全名）。
 export const LAYER_EXCEPTIONS = [
   // ---- ui/ → api：自带取数的组件，多处共用，暂不拆成“容器 + 纯展示” ----
