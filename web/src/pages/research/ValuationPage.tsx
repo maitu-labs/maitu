@@ -22,7 +22,7 @@ import { SecName } from '../../ui/SecName'
 import { quoteHash, isQuoteTarget } from '../../quoteTargets'
 import ResearchBrief from '../../ResearchBrief'
 import EChart, { type EChartsOption } from '../../EChart'
-import { EVENT_TEXT, fmt, humanizeReason, PHASE_TEXT, TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from '../../temperature'
+import { EVENT_TEXT, fmt, humanizeReason, PHASE_TEXT, TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, temperatureMissingLine, valuationWindowLabel, zoneOf } from '../../temperature'
 import { useChartTheme } from '../../hooks/useChartTheme'
 import MarketBreadthPanel from '../../MarketBreadth'
 import { useLatest } from '../../hooks/useLatest'
@@ -40,7 +40,7 @@ import { HOME_STRATEGY_KEY, isPageHash, pageHref } from '../../navigationModel'
 import { DataBlockedNotice } from '../../PositionBlocked'
 import { TrackRecordChip } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
-import { VALUATION_TABS, modelMissingReason, readValuationRoute, scoreDayFor, temperatureFallback, type ValuationTab } from './valuationModel'
+import { VALUATION_TABS, modelMissingReason, readValuationRoute, scoreDayFor, type ValuationTab } from './valuationModel'
 
 // v5 W9：原“估值与历史”页的图表并入本页“历史”标签（按需加载，不进估值页首屏分块）。
 const HistoryCharts = lazy(() => import('../../History').then((m) => ({ default: m.HistoryCharts })))
@@ -559,7 +559,8 @@ export default function ValuationPage() {
   // 缺什么只在顶部横幅写一次，卡片里不再重复一份警告，也不再出现“—°”。
   const scoreDay = scoreDayFor(d, data.prev)
   const usingPrev = scoreDay !== null && scoreDay !== d
-  const tempFallback = temperatureFallback(d, data.prev, data.temperatureBlocked?.missing)
+  // v7 H3：与首页仓位卡同一句（temperatureMissingLine）：“今日温度未算出（缺…）· 上一交易日 12-17：33.9°”。
+  const tempMissing = d.tS == null ? temperatureMissingLine(data.prev, data.temperatureBlocked) : null
   const zone = zoneOf(scoreDay?.tS ?? null)
   const tierColor = TIER_COLOR[d.tier] ?? 'var(--ink-2)'
   const dimList = scoreDay ? dims(scoreDay, p.weights) : []
@@ -597,9 +598,9 @@ export default function ValuationPage() {
           <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2">
             <div><dt className="muted text-xs">今日温度</dt><dd className="m-0 font-semibold">{d.tS != null
               ? <span className="text-xl tabular-nums" style={{ color: zone?.color }}>{d.tS.toFixed(1)}°</span>
-              : tempFallback
-                ? <HoverTip tip={tempFallback.title} data-term="temperature-fallback"><span className="text-xl tabular-nums" style={{ color: zone?.color }}>{tempFallback.value}</span><span className="text-xs font-normal text-[var(--ink-2)]">（{tempFallback.note}）</span></HoverTip>
-                : <span className="text-xl"><MissingValue reason={temperatureLacking} /></span>} <span className="text-xs">{zone?.label}</span></dd></div>
+              : tempMissing
+                ? <HoverTip tip={tempMissing.title} data-term="temperature-fallback"><span className="text-sm font-normal text-[var(--warn)]" data-temperature-missing="">{tempMissing.text}</span></HoverTip>
+                : <span className="text-xl"><MissingValue reason={temperatureLacking} /></span>}{d.tS != null && <> <span className="text-xs">{zone?.label}</span></>}</dd></div>
             <div><dt className="muted text-xs">模型估值档（V）</dt><dd className="m-0 text-xl font-semibold" style={{ color: tierColor }}>{d.tier ? TIER_SHORT[d.tier] ?? d.tier : <MissingValue reason={valuationLacking} />}</dd></div>
             <div><dt className="muted text-xs">模型目标仓位</dt><dd className="m-0 flex items-center gap-2 text-xl font-semibold tabular-nums">{data.position ? `${posFinalPct}%` : <MissingValue reason={data.positionBlocked?.reason ?? valuationLacking} />}{modelHealth && modelHealth.sufficient !== false && <button type="button" className={`tag tag-${modelHealth.status === 'green' ? 'ok' : modelHealth.status === 'yellow' ? 'warn' : 'bad'}`} onClick={() => setHealthOpen((open) => !open)} aria-expanded={healthOpen}>模型体检</button>}</dd></div>
           </dl>
