@@ -2479,7 +2479,7 @@ SCENARIOS.push({
   dims: ['A', 'B', 'C', 'F'],
   title: '盘中用选股页找今天在动的票',
   phase: 'any',
-  pass: '进页 10 秒内没有回测请求；默认列不横滚、操作列可见；交易时段有“现价、今日涨跌”且在跳，否则是“收盘价（日期）”一列；点“回测这组条件”才开始回测，回测过的条件再进来直接显示结果',
+  pass: '进页 10 秒内没有回测请求；默认列不横滚、操作列可见；交易时段有“现价、今日涨跌”且在跳，收盘后到零点是“收盘价（今天）、今日涨跌”，其余是“收盘价（日期）”一列；点“回测这组条件”才开始回测，回测过的条件再进来直接显示结果',
   async run(h) {
     const posts = []
     const onRequest = (req) => {
@@ -2524,6 +2524,7 @@ SCENARIOS.push({
       } else {
         const close = layout.heads.find((t) => /^收盘价（\d{2}-\d{2}）$/.test(t))
         h.record(close && !layout.heads.includes('现价') ? 'pass' : 'fail', '非交易时段是“收盘价（日期）”一列', close || layout.heads.join(' | '))
+        if (status?.tradingDay && status?.phase === 'closed') h.record(close === `收盘价（${String(status.date).slice(5)}）` && layout.heads.includes('今日涨跌') ? 'pass' : 'fail', '收盘后是今天的收盘价，并保留“今日涨跌”', layout.heads.join(' | '))
         h.record('not-observed', '交易时段的现价跳动', `${status?.label ?? '市场状态未知'}，换交易时段再跑`)
       }
       const row = h.page.locator('[data-ux-block="condition-backtest"]').first()
@@ -3015,7 +3016,7 @@ SCENARIOS.push({
   dims: ['A', 'B', 'G'],
   title: '盘中打开持仓页看自己赚了还是亏了',
   phase: 'any',
-  pass: '交易时段：现价与今日页同一时刻的价一致（差一个刷新周期以内）；资产条“今日”与今日页“持仓今日盈亏”相差不超过一个刷新周期的波动；总资产角标“盘中估算 hh:mm”；价格 10 秒内至少更新一次。收盘后：列头写“收盘价（日期）”、没有“盘中估算”，数字与收盘口径一致。1440、1280 宽持仓表不横滚',
+  pass: '交易时段：现价与今日页同一时刻的价一致（差一个刷新周期以内）；资产条“今日”与今日页“持仓今日盈亏”相差不超过一个刷新周期的波动；总资产角标“盘中估算 hh:mm”；价格 10 秒内至少更新一次。收盘后到零点：列头写“收盘价（今天）”并保留“今日涨跌、今日盈亏”，总资产角标“收盘 15:00”或（日线入库后）“收盘 mm-dd”，没有“盘中估算”，今日盈亏与今日页一致；盘前、休市日按上一个收盘日。1440、1280 宽持仓表不横滚',
   async run(h) {
     await h.goto('#/portfolio')
     const table = await h.find([`${W6_HOLD} table`], { timeout: 15000 })
@@ -3053,6 +3054,20 @@ SCENARIOS.push({
       h.record(lp.mismatches.length || lp.unlabeled ? 'fail' : 'pass', '价格一致（7.2 第 1 项）', `${lp.checked} 个现价元素、${lp.groups} 只证券；不一致 ${lp.mismatches.map((m) => `${m.sec} ${m.min}–${m.max}`).join('、') || '0'}`)
       const est = evaluateEstimated(await h.page.evaluate(extractEstimated))
       h.record(est.checked && !est.missing.length ? 'pass' : 'fail', '盘中标注（7.2 第 2 项）', `${est.checked} 个盘中金额；没标注的 ${est.missing.map((m) => `${m.where}:${m.text}`).join('、') || '0'}`)
+    } else if (acc.live?.basis === 'close' || acc.live?.basis === 'daily') {
+      // v9 L13-A：收盘后用收盘报价，当天日线入库后换成入库的收盘价，当天的盈亏一直在
+      const day = String(acc.live.day ?? '').slice(5)
+      const badge = acc.live.basis === 'close' ? '收盘 15:00' : `收盘 ${day}`
+      h.record(a.heads.includes(`成本 / 收盘价（${day}）`) && a.heads.includes('今日涨跌') && a.heads.includes('今日盈亏') ? 'pass' : 'fail', '收盘后列头“收盘价（今天）”与“今日涨跌、今日盈亏”', a.heads.join(' | '))
+      h.record(strip.includes(badge) && !/盘中估算/.test(strip + holdText) ? 'pass' : 'fail', `总资产角标“${badge}”，没有“盘中估算”`, strip.slice(0, 80))
+      h.record(/截至 \d{2}-\d{2} 收盘/.test(strip) ? 'pass' : 'fail', '总收益写明截至哪天', strip.slice(0, 140))
+      const shown = Number(acc.live.equity).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      h.record(strip.includes(shown) ? 'pass' : 'fail', '总资产与接口一致', `接口 ${shown}（${acc.live.basis}）`)
+      const myday = await h.apiJSON('/api/home/my-day')
+      if (acc.accounts === 1 && myday?.holdings?.available && !acc.live.atClose) {
+        const gap = Math.abs(acc.live.dayPnL - myday.holdings.dayPnL)
+        h.record(gap < 0.01 ? 'pass' : 'fail', '收盘后今日盈亏与今日页一致', `持仓页 ${acc.live.dayPnL.toFixed(2)}，今日页 ${myday.holdings.dayPnL.toFixed(2)}`)
+      } else h.record('info', '收盘后今日盈亏与今日页一致', acc.live.atClose ? `有 ${acc.live.atClose} 只按上一个收盘价计，不可比` : '多个账户或今日页持仓合计暂不可用')
     } else {
       const head = a.heads.find((t) => /^成本 \/ 收盘价（\d{2}-\d{2}）$/.test(t))
       h.record(head && !a.heads.includes('今日盈亏') ? 'pass' : 'fail', '非交易时段列头“收盘价（日期）”', a.heads.join(' | '))

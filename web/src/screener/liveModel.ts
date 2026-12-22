@@ -53,6 +53,27 @@ export function showLiveColumns(status: { tradingDay: boolean; phase: MarketPhas
 }
 
 /**
+ * 价格列的口径（v9 L13-A）：live 交易时段“现价、今日涨跌”；close 交易日收盘后到零点，“收盘价（今天）、今日涨跌”——
+ * 当天日线入库前后都有今日涨跌；其余（盘前、休市日、历史截面）为空，只有截面日的收盘价一列。
+ */
+export type PriceMode = 'live' | 'close' | ''
+export function priceMode(status: { tradingDay: boolean; phase: MarketPhase } | null | undefined, historical: boolean): PriceMode {
+  if (showLiveColumns(status, historical)) return 'live'
+  return !historical && !!status && status.tradingDay && status.phase === 'closed' ? 'close' : ''
+}
+
+/** 收盘后、当天日线还没同步时，表头写明两个日期：“筛选条件按 12-21 收盘，价格为 12-22 收盘 15:00”；同步后同一天，不用写。 */
+export function closeBasisText(asOf: string | undefined, today: string): string {
+  if (!asOf || asOf >= today) return ''
+  return `筛选条件按 ${asOf.slice(5)} 收盘，价格为 ${today.slice(5)} 收盘 15:00`
+}
+
+/** 收盘后快照的日期不是今天：停牌（与持仓页同一规则），不把更早的价和涨跌写成今天的。 */
+export function haltedToday(snapDate: string | undefined, today: string): boolean {
+  return !!snapDate && !!today && snapDate !== today
+}
+
+/**
  * 当前页订阅推流的上限：行情引擎单连接 80 只（看盘页自选另占 70，不同时挂载）；没开引擎时服务端旧链路只收 16 个行情主题，
  * 超了整条推流连接（含资讯、告警）都会被拒，所以没开引擎或读不到状态时只订 12 只。
  */

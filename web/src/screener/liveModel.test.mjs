@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { SCREENER_DEFAULT_HIDDEN, SCREENER_TABLE_KEY, closeColumnLabel, liveBasisText, liveFeedCap, liveFeedItems, seedScreenerHidden, showLiveColumns } from './liveModel.ts'
+import { SCREENER_DEFAULT_HIDDEN, SCREENER_TABLE_KEY, closeBasisText, closeColumnLabel, haltedToday, liveBasisText, priceMode, liveFeedCap, liveFeedItems, seedScreenerHidden, showLiveColumns } from './liveModel.ts'
 import { backtestedOnText, beijingDay, readBacktestCache, wideHint, writeBacktestEntry, BACKTEST_CACHE_KEY, BACKTEST_CACHE_MAX } from './backtestCache.ts'
 
 const memory = (init = {}) => {
@@ -33,6 +33,22 @@ test('v7 W4 现价列只在交易日的交易时段、看最新截面时出现',
   assert.equal(showLiveColumns({ tradingDay: false, phase: 'open' }, false), false)
   assert.equal(showLiveColumns({ tradingDay: true, phase: 'open' }, true), false, '回看历史截面时不显示')
   assert.equal(showLiveColumns(null, false), false, '市场状态还没读到时按收盘口径')
+})
+
+test('v9 L13-A 收盘后到零点仍有当天的价和涨跌；盘前、休市日、历史截面照旧', () => {
+  const mode = (phase, historical = false, tradingDay = true) => priceMode({ tradingDay, phase }, historical)
+  for (const phase of ['auction', 'preopen', 'open', 'lunch', 'closing']) assert.equal(mode(phase), 'live', phase)
+  assert.equal(mode('closed'), 'close')
+  assert.equal(mode('pre'), '')
+  assert.equal(mode('holiday', false, false), '')
+  assert.equal(mode('closed', true), '', '历史截面')
+  assert.equal(priceMode(null, false), '')
+  assert.equal(closeBasisText('2026-12-21', '2026-12-22'), '筛选条件按 12-21 收盘，价格为 12-22 收盘 15:00')
+  assert.equal(closeBasisText('2026-12-22', '2026-12-22'), '', '日线同步后同一天，不用写')
+  assert.equal(closeBasisText(undefined, '2026-12-22'), '')
+  assert.equal(haltedToday('2026-12-18', '2026-12-22'), true)
+  assert.equal(haltedToday('2026-12-22', '2026-12-22'), false)
+  assert.equal(haltedToday(undefined, '2026-12-22'), false)
 })
 
 test('v7 W4 当前页订阅：只订个股和场内基金，去重，按页内顺序取前 N 只；没开引擎时少订', () => {
