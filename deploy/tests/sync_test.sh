@@ -46,7 +46,7 @@ check() {
 	fi
 }
 
-ref="ghcr.io/mistquay/market-thermometer@sha256:$(printf 'b%.0s' {1..64})"
+ref="ghcr.io/maitu-labs/maitu@sha256:$(printf 'b%.0s' {1..64})"
 
 # new_home：模拟 /srv/mt，放一套“旧版”脚本（内容不同、权限也不对）。
 new_home() {

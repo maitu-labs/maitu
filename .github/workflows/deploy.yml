@@ -5,7 +5,7 @@ name: Deploy (test server)
 #   - 也可以手动触发（workflow_dispatch），指定 digest（sha256:<64 位十六进制>），用于回滚或重新部署。
 # 连接方式：用专用部署密钥 SSH 到测试机。服务器 authorized_keys 用强制命令把这把密钥限定为只能执行
 # /srv/mt/deploy-wrapper.sh，wrapper 只接受 deploy <ref> / preview-up <PR> <ref> / preview-down <PR> 三种严格格式，
-# <ref> 必须是 ghcr.io/<owner>/<repo>@sha256:<digest>（见 deploy/README-deploy.md）。PR 预览见 preview.yml。
+# <ref> 必须是 ghcr.io/maitu-labs/maitu 或迁移前的旧地址加 @sha256:<digest>（见 deploy/README-deploy.md）。PR 预览见 preview.yml。
 # 需要的 Secrets（只写名字，值在仓库 Settings → Secrets and variables → Actions）：
 #   DEPLOY_SSH_KEY  DEPLOY_HOST  DEPLOY_PORT  DEPLOY_USER  DEPLOY_KNOWN_HOSTS
 on:
@@ -19,6 +19,14 @@ on:
         description: '要部署的镜像 digest（sha256:<64 位十六进制>，从 image.yml 运行摘要或 GHCR 包页面复制）'
         required: true
         type: string
+      image:
+        description: '镜像地址。迁移前构建的 digest 只在旧地址里，回滚到那些版本时选旧地址'
+        required: false
+        type: choice
+        default: 本仓库
+        options:
+          - 本仓库
+          - ghcr.io/mistquay/market-thermometer
 
 permissions:
   contents: read
@@ -56,6 +64,7 @@ jobs:
         shell: bash
         env:
           INPUT_DIGEST: ${{ inputs.digest }}
+          INPUT_IMAGE: ${{ inputs.image }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
@@ -67,7 +76,12 @@ jobs:
             echo "::error::digest 格式不对，应为 sha256:<64 位十六进制>"
             exit 1
           fi
-          ref="ghcr.io/${GITHUB_REPOSITORY,,}@$digest"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          # 镜像包不随仓库转移：迁移前的 digest 只能从旧地址拉取。自动部署时 INPUT_IMAGE 为空，始终用本仓库。
+          if [[ "$INPUT_IMAGE" == ghcr.io/mistquay/market-thermometer ]]; then
+            image="$INPUT_IMAGE"
+          fi
+          ref="$image@$digest"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "部署镜像：$ref"
 
