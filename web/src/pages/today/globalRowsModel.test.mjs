@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { foldRows, globalGroups, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass } from './globalRowsModel.ts'
+import { foldRows, globalGroups, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass } from './globalRowsModel.ts'
 
 const row = (over = {}) => ({ kind: 'us', code: 'AAPL', name: '苹果', price: 202, pct: 1, reasons: [{ kind: 'earnings', tone: 'warn', text: '美东 12-24 盘后财报', detail: '2 天后', sev: 2 }], ...over })
 
@@ -20,6 +20,10 @@ test('v8-G6：每组最多 5 条，多的折成“还有 n 只”', () => {
   assert.deepEqual(foldRows(seven, false), { rows: [1, 2, 3, 4, 5], more: 2 })
   assert.deepEqual(foldRows(seven, true), { rows: seven, more: 2 })
   assert.deepEqual(foldRows([1, 2, 3, 4, 5], false), { rows: [1, 2, 3, 4, 5], more: 0 })
+})
+
+test('v8-G6：标题里的简称——没有名称用代码，加密用交易对', () => {
+  assert.deepEqual(globalNames([row(), row({ code: 'PAYX', name: 'Paychex, Inc.' }), row({ code: 'NEWX', name: '' }), { kind: 'crypto', code: 'BTCUSDT' }]), ['苹果', 'Paychex', 'NEWX', 'BTC/USDT'])
 })
 
 test('v8-G6：点进对应页面；信号亮着时到那个交易所的永续', () => {

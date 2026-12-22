@@ -4,6 +4,7 @@ import type { HomeGlobal, HomeGlobalRow } from '../../api/types'
 import { fmtPairPrice, pairLabel, splitPair } from '../../cryptoListModel.ts'
 import type { Market } from '../../marketPalette'
 import { pageHref } from '../../navigationModel.ts'
+import { cleanSecName } from '../../ui/secNameModel.ts'
 import { pctText, toneOf } from './todayModel.ts'
 
 /** 每组最多露出几条，多的折成“还有 n 只”。 */
@@ -20,6 +21,11 @@ export function globalGroups(data: HomeGlobal | null | undefined, cryptoOn: bool
   const crypto = cryptoOn ? data?.crypto ?? [] : []
   const note = data?.usNote ?? ''
   return us.length || crypto.length || note ? { us, crypto, note } : null
+}
+
+/** 简称：美股用名称（英文名去掉公司后缀，没有名称时用代码），加密用交易对。 */
+export function globalNames(rows: Pick<HomeGlobalRow, 'kind' | 'code' | 'name'>[]): string[] {
+  return rows.map((r) => (r.kind === 'us' ? cleanSecName(r.code, r.name, 'us') || r.code : pairLabel(r.code)))
 }
 
 /** 点进去的页面：美股页选中这只；加密页选中这个交易对，信号亮着时直接到那个交易所的永续。 */

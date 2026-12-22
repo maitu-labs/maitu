@@ -3844,6 +3844,8 @@ SCENARIOS.push({
       })),
     }))
     h.record('info', '这一组离视口顶部', `${view.top}px`)
+    const head = await h.page.evaluate(() => { const el = document.querySelector('.myday-global-head'); const r = el?.getBoundingClientRect(); return el && { text: el.innerText.replace(/\s+/g, ' ').trim(), inView: r.top >= 0 && r.bottom <= innerHeight } })
+    h.record(head?.inView && (view.top < (h.page.viewportSize()?.height ?? 900) || view.rows[0]?.name.startsWith(head.text.split(' ').slice(4).join(' ').split('、')[0])) ? 'pass' : 'fail', '不滚动就看得到标题；列表在下面时标题写出是哪几只', head?.text ?? '没有标题')
     const shown = Math.min(5, us.length) + Math.min(5, crypto.length)
     h.record(view.rows.length === shown ? 'pass' : 'fail', '有情况的都列出来（每组最多 5 条）', `${view.rows.map((r) => `${r.name}：${r.reasons.join(' / ')}`).join('；')}`)
     h.record(view.rows.every((r) => r.reasons.length > 0) ? 'pass' : 'fail', '每条写着原因', `${view.rows.length} 条`)

@@ -131,7 +131,8 @@
   .myday-list .myday-more { text-decoration: none; }
   /* v8-G6：A 股各行下面的“美股 · 加密”（有情况才渲染）。标题在被挤出滚动区时吸底；整行可点：名称链接的 ::after 铺满一行，“详情”浮在上面照常能悬停和聚焦。 */
   .myday-global-head { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 6px; margin: -1px 0 0; padding: 4px 12px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }
-  .myday-global-jump { display: inline-flex; align-items: baseline; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-weight: 600; cursor: pointer; }
+  .myday-global-jump { display: inline-flex; min-width: 0; align-items: baseline; gap: 6px; padding: 0; white-space: nowrap; border: 0; background: none; color: var(--ink-2); font: inherit; font-weight: 600; cursor: pointer; }
+  .myday-global-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
   .myday-global-jump:hover { color: var(--accent); }
   .myday-global { scroll-margin-top: 30px; }
   .myday-global > .myday-list > li { position: relative; grid-template-columns: 4px minmax(0, 1fr) minmax(76px, auto) 68px; }

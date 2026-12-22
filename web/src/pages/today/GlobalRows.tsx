@@ -1,7 +1,7 @@
 // v8-G6（方案 4.10）：“我的”里 A 股各行下面的“美股 · 加密”，只列有情况的美股自选和加密关注。
 // 普通请求，60 秒一次（切到后台停），不占实时推流的名额；没有情况、还没取到、取不到时整块不渲染，首页高度不变。
 // 不出现任何金额合计：美元不和人民币持仓加总。
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { homeGlobalApi } from '../../api/endpoints'
 import type { HomeGlobal, HomeGlobalRow } from '../../api/types'
 import { useUIModules } from '../../hooks/useUIModules'
@@ -11,7 +11,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { hashHref } from '../../ui/stateViewsModel'
 import { HoverTip } from '../../ui/Term'
-import { foldRows, globalGroups, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass, pairLabel } from './globalRowsModel'
+import { foldRows, globalGroups, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass, pairLabel } from './globalRowsModel'
 
 const REFRESH_MS = 60_000
 
@@ -24,13 +24,22 @@ export function GlobalRows() {
   useVisibilityPoll(() => homeGlobalApi.get().then(setData, () => {}), REFRESH_MS, { immediate: true })
   const section = useRef<HTMLElement>(null)
   const groups = globalGroups(data, modules?.crypto === true)
+  const shown = !!groups
+  const [below, setBelow] = useState(false)
+  useEffect(() => {
+    const el = section.current
+    if (!shown || !el) return
+    const seen = new IntersectionObserver(([e]) => setBelow(!e.isIntersecting))
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [shown])
   if (!groups) return null
-  const count = groups.us.length + groups.crypto.length
-  // 标题和列表是滚动区的两个直接子元素：A 股异动多、这一组被挤到下面时，标题吸在滚动区底部（today.css），一进来就看得到有几只，点它滚过去。
+  const names = globalNames([...groups.us, ...groups.crypto])
+  // 标题和列表是滚动区的两个直接子元素：A 股异动多、这一组被挤到下面时，标题吸在滚动区底部（today.css）并写出是哪几只，一进来就看得到，点它滚过去；列表露出来后不再重复写名字。
   return (
     <>
       <h3 className="myday-global-head">
-        <button type="button" className="myday-global-jump" onClick={() => section.current?.scrollIntoView({ block: 'nearest' })}>美股 · 加密{count > 0 && <span className="mono">{count}</span>}</button>
+        <button type="button" className="myday-global-jump" onClick={() => section.current?.scrollIntoView({ block: 'nearest' })}>美股 · 加密{names.length > 0 && <span className="mono">{names.length}</span>}{below && <span className="myday-global-names">{names.join('、')}</span>}</button>
         <HelpTip helpKey="my-day-global" label="美股 · 加密" />
       </h3>
       <section ref={section} className="myday-global" data-ux-block="my-day-global" aria-label="美股和加密：有情况的">
@@ -67,7 +76,7 @@ function GlobalItem({ row, palette }: { row: HomeGlobalRow; palette: Market }) {
   const price = globalPriceText(row)
   const pct = globalPctText(row)
   const href = globalRowHref(row)
-  const label = row.kind === 'us' ? row.name || row.code : pairLabel(row.code)
+  const label = globalNames([row])[0]
   const sev = Math.max(...row.reasons.map((r) => r.sev))
   return (
     <li data-flagged="">
