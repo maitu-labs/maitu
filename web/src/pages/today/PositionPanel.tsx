@@ -1,13 +1,13 @@
 import { Wallet } from 'lucide-react'
 import type { Overview, TrackRecord } from '../../api/types'
 import { pageHref } from '../../navigationModel'
-import { TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, valuationWindowLabel, zoneOf } from '../../temperature'
+import { TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, temperatureMissingLine, valuationWindowLabel, zoneOf } from '../../temperature'
 import { Panel } from '../../ui/Panel'
 import { InsufficientState } from '../../ui/StateViews'
 import { HoverTip, Term } from '../../ui/Term'
 import { TrackRecordChip, TrackRecordChipView } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
-import { blockedRemedy, temperatureDimsNote, temperatureFallback, temperatureMissingDims } from './todayModel'
+import { blockedRemedy, temperatureDimsNote, temperatureMissingDims } from './todayModel'
 
 /**
  * v5 右栏“仓位建议”（方案 6.1）：大字建议仓位 + 估值档 + 温度、一个紧凑战绩徽章、“按此调模拟盘”。
@@ -24,7 +24,8 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track }
   fixMessage: string
 }) {
   const d = data?.last
-  const tempFallback = d && d.tS == null ? temperatureFallback(data?.prev, data?.temperatureBlocked) : null
+  // v7 H3：今天的温度没算出时直说（与研究页同一句，temperatureMissingLine）；上一交易日的温度写明日期，只作参考。
+  const tempMissing = d && d.tS == null ? temperatureMissingLine(data?.prev, data?.temperatureBlocked) : null
   const pos = data?.position
   const p = data?.params
   const mode = p?.valuationMode ?? 'erp'
@@ -56,9 +57,7 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track }
               })()}
               {d.tS != null
                 ? <span className="text-xs text-[var(--ink-2)]" title="市场情绪温度：≤20° 冰点，≥80° 过热"><Term k="temperature">温度</Term> <span className="mono">{d.tS.toFixed(1)}°</span> {zone?.label ?? ''}</span>
-                : tempFallback
-                  ? <span className="text-xs text-[var(--ink-2)]" title={tempFallback.title}>{tempFallback.text}</span>
-                  : <span className="text-xs text-[var(--warn)]" title={data?.temperatureBlocked?.reason}>温度缺数据</span>}
+                : <span className="text-xs text-[var(--warn)]" data-temperature-missing="" title={tempMissing?.title}>{tempMissing?.text}</span>}
             </div>
             {dimsNote && <p className="today-warn m-0 p-0" title="温度计有四个维度；缺数的维度不参与，数据补齐后自动按四维重算">{dimsNote}</p>}
             <HoverTip tip={<><span className="mt-tip-label">{split}</span>{ruleNote}</>} className="today-alloc-tip">
