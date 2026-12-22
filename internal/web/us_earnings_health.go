@@ -9,6 +9,7 @@ package web
 //     只有一天没取到时沿用昨天的，写在说明里，状态仍是正常；
 //   - 每日同步整个没有跑（超过 3 天没有查过）也报；以 -schedule=false 运行时本来就不跑，不报。
 //
+// 全部或多数（超过一半）股票取不到才上首页和顶栏；个别取不到时只在数据健康页列出（HealthDomain.Minor）。
 // 报出来时带“立即重试”，并写明什么时候会自动再取。Yahoo 明确说没有的（404）插件回 none，不算失败。
 
 import (
@@ -139,12 +140,14 @@ func usEarningsDomain(rows []usEarningsRow, now, next time.Time, scheduleOff boo
 		Affects: []string{"首页美股提醒", "美股报价头", "事件日历", "一致预期"}}
 	var fine, retrying, bad, everOK int
 	names := map[string][]string{} // 数据集 → 该报的证券名
+	all, failing := map[string]bool{}, map[string]bool{}
 	var kept []string
 	var reason, since, latest string
 	for _, r := range rows {
 		if r.state.LastOKAt > latest {
 			latest = r.state.LastOKAt
 		}
+		all[r.key.Symbol] = true
 		v := r.verdict(now, scheduleOff)
 		switch v {
 		case usRowFine:
@@ -164,6 +167,7 @@ func usEarningsDomain(rows []usEarningsRow, now, next time.Time, scheduleOff boo
 		if r.state.LastOKAt != "" {
 			everOK++
 		}
+		failing[r.key.Symbol] = true
 		names[r.key.Dataset] = append(names[r.key.Dataset], r.name)
 		if r.state.Reason != "" {
 			reason = r.state.Reason
@@ -220,9 +224,13 @@ func usEarningsDomain(rows []usEarningsRow, now, next time.Time, scheduleOff boo
 	d.Fix = &job.HealthFix{Action: "sync.us-earnings", Label: "立即重试", Estimate: "约 1 分钟"}
 	if scheduleOff {
 		d.Recover = "服务以 -schedule=false 运行，不会自动再取，请点“立即重试”"
+	} else if !next.After(now) { // 今天的每日同步马上就跑
+		d.Recover = "也会在几分钟内自动再取"
 	} else {
 		d.Recover = fmt.Sprintf("也会在北京 %s 自动再取", next.In(ds.Shanghai).Format("01-02 15:04"))
 	}
+	// 只有个别股票取不到（不超过一半）时只写在数据健康页，不上首页和顶栏：多半是这一只自己的问题，点了重试也消不掉。
+	d.Minor = len(failing)*2 <= len(all)
 	return d
 }
 

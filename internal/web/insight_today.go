@@ -680,7 +680,7 @@ func (s *Server) todayBriefPack(ctx context.Context, phase string) (*facts.Pack,
 	}
 	if health := s.cachedDataHealth(ctx); health.Problems > 0 {
 		for _, d := range health.Domains {
-			if d.Status != "ok" && d.Status != "disabled" && !d.Syncing && len(in.Health) < 4 {
+			if d.Status != "ok" && d.Status != "disabled" && !d.Syncing && !d.Minor && len(in.Health) < 4 {
 				in.Health = append(in.Health, d.Label)
 			}
 		}

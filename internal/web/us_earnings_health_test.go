@@ -45,11 +45,25 @@ func TestUSEarningsDomain(t *testing.T) {
 		d.Recover != "也会在北京 12-23 17:00 自动再取" || d.LastError == nil || d.Detail != "财报日取不到：微软；一致预期取不到：特斯拉（12-21 17:00 起失败）" {
 		t.Fatalf("两天没取到要报：%+v", d)
 	}
-	if d = usEarningsDomain([]usEarningsRow{twoDays}, now, next, false); d.Status != job.HealthStale {
+	if d.Minor {
+		t.Fatalf("3 只里 2 只取不到是多数，要上首页：%+v", d)
+	}
+	if d = usEarningsDomain([]usEarningsRow{twoDays}, now, next, false); d.Status != job.HealthStale || d.Minor {
 		t.Fatalf("全部过期：%+v", d)
 	}
 	if d = usEarningsDomain([]usEarningsRow{never}, now, next, true); d.Status != job.HealthMissing || !strings.Contains(d.Recover, "不会自动再取") {
 		t.Fatalf("从没取到过、没开每日任务：%+v", d)
+	}
+
+	// 个别取不到（不超过一半）：只在数据健康页列出，不计入首页和顶栏；同一只两类都取不到只算一只
+	alsoEst := usHealthRow(es, "微软", store.IntlFetchFailed, "插件的上游限流，稍后重试", 49*h, 25*h, now)
+	d = usEarningsDomain([]usEarningsRow{fine, twoDays, alsoEst}, now, next, false)
+	if status, problems := job.HealthRollup([]job.HealthDomain{d}); !d.Minor || d.Status != job.HealthPartial || d.Fix == nil || status != job.HealthOK || problems != 0 {
+		t.Fatalf("2 只里 1 只取不到不上首页：%+v", d)
+	}
+	// 今天的每日同步马上就跑：不写成明天
+	if d = usEarningsDomain([]usEarningsRow{twoDays}, now, now, false); d.Recover != "也会在几分钟内自动再取" {
+		t.Fatalf("马上就跑：%+v", d)
 	}
 
 	// 还在自动重试：算正在补齐，不计入异常
