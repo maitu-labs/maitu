@@ -1,7 +1,7 @@
 {
   "name": "us-market-fake",
   "kind": "market_source",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "label": "美股行情（假数据，仅验收用）",
   "author": "market-thermometer",
   "category": "custom",
@@ -12,8 +12,10 @@
   "provides": ["market_source"],
   "markets": ["US"],
   "maxBatch": 50,
-  "capabilities": ["meta", "calendar", "securities", "search", "quotes", "bars.daily", "bars.intraday", "actions"],
+  "capabilities": ["meta", "calendar", "securities", "search", "quotes", "bars.daily", "bars.intraday", "actions", "events", "estimates", "news", "financials"],
   "config": [
-    { "key": "delayed", "label": "标记为延迟的代码", "help": "逗号分隔，例如 TSLA；常规时段这些代码的报价带 delayed=true，用来验收“延迟”角标", "type": "text" }
+    { "key": "delayed", "label": "标记为延迟的代码", "help": "逗号分隔，例如 TSLA；常规时段这些代码的报价带 delayed=true，用来验收“延迟”角标", "type": "text" },
+    { "key": "legacy", "label": "按 0.1.1 运行", "help": "填 1：不提供财报日、一致预期、资讯、季度财务四个能力，用来验收版本错开和回滚后的旧数据", "type": "text" },
+    { "key": "down", "label": "回 -32003 的方法", "help": "逗号分隔，例如 events.upcoming,estimates.snapshot，或 all；只对财报日、一致预期、资讯、季度财务四个方法有效，用来验收“取不到”的写法", "type": "text" }
   ]
 }

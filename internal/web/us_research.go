@@ -10,10 +10,13 @@ package web
 //   前端在选中一只股票并停留 800 毫秒后才请求（↑↓ 快速扫自选时不发请求）。
 //
 // GET /api/securities/us/{code}/financials
-//   - 读库（每周任务与新加自选时的补取写进 intl_financial，见 job/us_financials.go），页面请求从不打上游；
+//   - 读库（每周任务与新加自选时的补取写进 intl_financial，见 job/us_financials.go），页面请求不等上游；
+//   - 不在自选里的个股没有数据（或超过 7 天）时 needsFetch=true：前端停留 800 毫秒后带 ensure=1 再问一次，这时才在后台排队补取
+//     （限速，见 job/us_financials_open.go）；pending=true 表示正在取，“财务”页签先出来写“正在取”，不会先没有后出现；
+//   - 插件现在不提供这一类（回滚到 0.1.1）、库里有旧数据时照常给，状态写 unsupported，页面写“上次取到”；没有旧数据时什么都不给；
 //   - quarters：最近 8 个单季（从新到旧）；不到 2 期时不给（页面不出现财务表）；
 //   - estimate：一致预期（G3a 的 intl_estimate），放在“财务”页签第一行；
-//   - available：有一致预期，或单季不少于 2 期；两个都没有时“财务”页签不出现；
+//   - available：有一致预期、单季不少于 2 期，或正在取；都没有时“财务”页签不出现；
 //   - state：季度财务的取数状态（取不到时页面写一行原因和上次取到的日期）。
 
 import (
@@ -110,7 +113,7 @@ func (s *Server) securityUSNews(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	out := usNewsResp{Code: code, Items: []usNewsItem{}}
 	src, _, installed := s.us.Source()
-	if !installed {
+	if !installed || !ds.MarketHasCapability(src, ds.MarketCapNews) { // 先看能力再看缓存：刚回滚到 0.1.1 时缓存里还有几分钟前的
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -207,7 +210,10 @@ type usFinancialsResp struct {
 	// v8-G3b 跟进：EPS 口径。一致预期（Yahoo）是每份 ADS、经调整；季度表（东财）是每股普通股、GAAP。两边不可比时季度表不列 EPS。
 	EstimateADS   bool              `json:"estimateAds,omitempty"`   // 一致预期按每份 ADS（清单类型是 adr）
 	EPSHidden     string            `json:"epsHidden,omitempty"`     // 季度表不列 EPS 的原因：adr | currency
-	EstimateState *usEstimateStatus `json:"estimateState,omitempty"` // 一致预期“本来没有”或“同步失败”（其余情况不给）
+	EstimateState *usEstimateStatus `json:"estimateState,omitempty"` // 一致预期“同步失败”或“插件不再提供”（其余情况不给）
+	// Pending：季度财务或一致预期还没有结果、正在取；NeedsFetch：季度财务该取了，前端停留后带 ensure=1 再问。
+	Pending    bool `json:"pending,omitempty"`
+	NeedsFetch bool `json:"needsFetch,omitempty"`
 }
 
 // 季度表不列 EPS 的原因。
@@ -247,6 +253,11 @@ type usEstimateStatus struct {
 	Reason string `json:"reason,omitempty"` // G3a 的白话原因（悬停时显示）
 }
 
+// usUnsupportedReason：插件现在不提供这一类时的说明（页面放悬停）。
+func usUnsupportedReason(what string) string {
+	return "当前的美股插件不提供" + what + "，升级后恢复更新"
+}
+
 // usEstimateStatusOf：只在确实同步失败时给；没同步过、还在取（pending）、正常、没有覆盖（none）时为 nil。
 func usEstimateStatusOf(est *store.IntlEstimate, st store.IntlFetchState, has bool) *usEstimateStatus {
 	if !has || st.Status != store.IntlFetchFailed {
@@ -284,7 +295,7 @@ func usFinQuarters(rows []store.IntlFinancial, max int) (out []usFinQuarter, cur
 	return out, currency, fetchedAt, source
 }
 
-// securityUSFinancials：GET /api/securities/us/{code}/financials（只读库，不打上游）。
+// securityUSFinancials：GET /api/securities/us/{code}/financials[?ensure=1]（读库；ensure=1 时顺带在后台排队补取）。
 func (s *Server) securityUSFinancials(w http.ResponseWriter, r *http.Request) {
 	code, ok := normalizeUSCode(r.PathValue("code"))
 	if !ok {
@@ -310,12 +321,28 @@ func (s *Server) securityUSFinancials(w http.ResponseWriter, r *http.Request) {
 	q, cur, fetchedAt, source := usFinQuarters(rows, usFinMaxQuarters)
 	if len(q) >= usFinMinQuarters {
 		out.Quarters, out.Currency, out.FetchedAt, out.Source = q, cur, fetchedAt, source
-		if st, has, err := s.store.IntlFetchStateOf(ctx, job.USMarketID, code, store.IntlFinancialsDataset); err == nil && has && st.Status == store.IntlFetchFailed {
-			out.State = &st
+	}
+	sec, _, _ := s.store.IntlSecurity(ctx, job.USMarketID, code)
+	company := sec.Type != ds.SecurityIndex && sec.Type != ds.SecurityETF
+	finSt, finHas, finErr := s.store.IntlFetchStateOf(ctx, job.USMarketID, code, store.IntlFinancialsDataset)
+	switch {
+	case !s.usProvides(ds.MarketCapFinancials):
+		if len(out.Quarters) > 0 {
+			out.State = &store.IntlFetchState{Status: usUnsupported, Reason: usUnsupportedReason("季度财务")}
+		}
+	case company && finErr == nil:
+		if finHas && finSt.Status == store.IntlFetchFailed {
+			out.State = &finSt
+		}
+		fin := job.SharedUSFinancials(s.store, s.us)
+		out.NeedsFetch = fin.NeedsFetch(finSt, finHas)
+		// 以前确认没有（none）、到期再看一次的不算“正在取”：页签不因此出现
+		out.Pending = out.NeedsFetch && len(out.Quarters) == 0 && (!finHas || finSt.Status != store.IntlFetchNone)
+		if out.NeedsFetch && r.URL.Query().Get("ensure") == "1" {
+			fin.EnsureOnOpen(code, sec.Type, s.goBackground)
 		}
 	}
 	if len(out.Quarters) > 0 || est != nil {
-		sec, _, _ := s.store.IntlSecurity(ctx, job.USMarketID, code)
 		estCur := ""
 		if est != nil {
 			estCur = est.Currency
@@ -339,11 +366,19 @@ func (s *Server) securityUSFinancials(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if st, has, err := s.store.IntlFetchStateOf(ctx, job.USMarketID, code, store.IntlDatasetEstimates); err == nil {
-		out.EstimateState = usEstimateStatusOf(est, st, has)
+	estSt, estHas, err := s.store.IntlFetchStateOf(ctx, job.USMarketID, code, store.IntlDatasetEstimates)
+	switch {
+	case !s.usProvides(ds.MarketCapEstimates):
+		if est != nil {
+			out.EstimateState = &usEstimateStatus{Kind: usUnsupported, LastOK: est.FetchedAt, Reason: usUnsupportedReason("一致预期")}
+		}
+	case err == nil:
+		out.EstimateState = usEstimateStatusOf(est, estSt, estHas)
+		// 一致预期由报价头的财报日接口在后台补取（us_earnings.go），这里只看有没有结果
+		out.Pending = out.Pending || (company && est == nil && (!estHas || estSt.Status == store.IntlFetchPending))
 	}
 	out.Estimate = est
-	out.Available = est != nil || len(out.Quarters) > 0
+	out.Available = est != nil || len(out.Quarters) > 0 || out.Pending
 	writeJSON(w, http.StatusOK, out)
 }
 

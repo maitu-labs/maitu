@@ -257,12 +257,18 @@ func (s *Server) homeGlobalEarnings(ctx context.Context, now time.Time, codes []
 		log.Printf("web: home global earnings: %v", err)
 		return out
 	}
+	current := s.usProvides(ds.MarketCapEvents) // 插件不再提供时写“（上次取到）”
 	byCode := map[string][]store.IntlEvent{}
 	for _, e := range events {
 		byCode[e.Symbol] = append(byCode[e.Symbol], e)
 	}
 	for _, code := range codes {
-		v := buildUSEarningsView(usEarningsView{Code: code}, states[code], byCode[code], now)
+		v := usEarningsView{Code: code}
+		if current {
+			v = buildUSEarningsView(v, states[code], byCode[code], now)
+		} else {
+			v = buildUSEarningsOldView(v, byCode[code], now)
+		}
 		if v.Next != nil && v.Next.DaysUntil <= homeGlobalEarningsDays {
 			out[code] = homeGlobalEarningsReason(v)
 		}
