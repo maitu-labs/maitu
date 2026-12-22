@@ -1,7 +1,7 @@
 // V10 分时图（方案 8.1 / 12.4）：价格线、均价线（黄）、昨收虚线、左轴价格、右轴相对昨收涨跌幅、下方成交量。
 // 用 Lightweight Charts：先把全天 240 个分钟槽铺成空白点，分时线从左往右长；快照到达只用 series.update() 改变化的分钟，
 // 换标的或换交易日才整体 setData。价格区间按昨收对称（左右两轴刻度一一对应）。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart,
   type IChartApi, type IPriceLine, type ISeriesApi, type MouseEventParams, type UTCTimestamp,
@@ -15,6 +15,10 @@ import { infoBoxSide, timeShareRows, volText } from '../kline/hoverBar'
 import { HoverInfoBox } from '../kline/HoverInfoBox'
 import { levelEdges } from '../kline/levelEdges'
 import type { KlinePriceLevel } from '../kline/kline'
+import { extent, priceAxisTexts, volumeAxisTexts, widestNumber, widestStepped } from '../kline/hoverLayout'
+import { reserveAxisWidth } from '../kline/axisWidth'
+import { StableLegend, Widest } from '../kline/StableLegend'
+import { frameCommitter } from '../kline/hoverCommit'
 
 export type TsDay = { date: string; preClose: number; points: MinutePoint[] }
 
@@ -54,6 +58,26 @@ const pctText = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)
 
 type Slot = { time: UTCTimestamp; p?: MinutePoint; prev: number }
 type Legend = { label: string; price?: number; avg?: number; vol?: number; pct?: number }
+type Hover = { side: 'left' | 'right'; leftW: number; rightW: number; compact: boolean }
+
+/**
+ * 图例每一项在这份数据里最长的写法（占位用）；还没有成交时只有时刻和“等待成交”。
+ * 悬停到没有成交的分钟时写“等待成交”，比价格宽一点，但同时少了涨跌幅、均价和量，整行仍比占位短。
+ */
+function widestTexts(days: TsDay[], base: number, digits: number, scale: number, session: TsSession, slotLabel?: Props['slotLabel']) {
+  const day = days.length > 1 ? '00-00 ' : ''
+  const pts = days.flatMap((d) => d.points).filter((p) => p.price > 0)
+  const prices = pts.map((p) => p.price), avgs = pts.map((p) => p.avg).filter((x) => x > 0)
+  const e = extent(prices), last = days.at(-1)
+  return {
+    // slotLabel 只改最后一天的个别分钟（正在走的那一分钟带秒，开盘前写“09:25 撮合”），有才占位。
+    labels: [`${day}00:00`, ...last ? session.slots(last.date).flatMap((t) => { const s = slotLabel?.(t); return s ? [`${day}${s}`] : [] }) : []],
+    price: e ? widestNumber(prices, digits) : null,
+    pct: e && base > 0 ? [e.min, e.max].map((x) => pctText((x / base - 1) * 100)) : null,
+    avg: avgs.length ? widestNumber(avgs, digits) : null,
+    vol: pts.length ? widestStepped(pts.map((p) => p.vol * scale), volText, [Number.MIN_VALUE, 100]) : null,
+  }
+}
 
 /** 把若干天的分时展开成全部分钟槽（没有数据的槽为空白点）；prev 是上一分钟价格（量柱红绿用）。 */
 function buildSlots(days: TsDay[], session: TsSession): Slot[] {
@@ -94,7 +118,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
   slotLabelRef.current = slotLabel
   const [legend, setLegend] = useState<Legend | null>(null)
   // v7 K1：悬停（或触屏长按）时的信息框位置；null 表示没在悬停。均价另在左轴标出。
-  const [hover, setHover] = useState<{ side: 'left' | 'right'; leftW: number; rightW: number; compact: boolean } | null>(null)
+  const [hover, setHover] = useState<Hover | null>(null)
   const legendAt = (idx: number | null): Legend | null => {
     const slots = slotsRef.current
     let i = idx ?? -1
@@ -172,27 +196,30 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
     volRef.current = vol
     baseLineRef.current = null
     renderedRef.current = { key: '', sigs: [] }
+    // 图例与浮窗一起、和画布上的十字线同一帧更新（见 hoverCommit）。
+    const hoverCommit = frameCommitter<Hover | null>((next) => {
+      setLegend(legendRef.current(hoverRef.current))
+      setHover((prev) => (next && prev && prev.side === next.side && prev.leftW === next.leftW && prev.rightW === next.rightW && prev.compact === next.compact ? prev : next))
+    })
     const onMove = (p: MouseEventParams) => {
       if (p.time === undefined) {
         hoverRef.current = null
-        setLegend(legendRef.current(null))
-        setHover(null)
+        hoverCommit.push(null)
         leftLabels.set(null)
         rightLabels.set(null)
         return
       }
       const i = slotsRef.current.findIndex((s) => s.time === p.time)
       hoverRef.current = i >= 0 ? i : null
-      setLegend(legendRef.current(hoverRef.current))
       const pt = i >= 0 ? slotsRef.current[i].p : undefined
-      const next = pt && p.point ? { side: infoBoxSide(p.point.x, el.clientWidth), leftW: chart.priceScale('left').width() + 6, rightW: chart.priceScale('right').width() + 6, compact: el.clientHeight < 300 } : null
-      setHover((prev) => (next && prev && prev.side === next.side && prev.leftW === next.leftW && prev.rightW === next.rightW && prev.compact === next.compact ? prev : next))
+      hoverCommit.push(pt && p.point ? { side: infoBoxSide(p.point.x, el.clientWidth), leftW: chart.priceScale('left').width() + 6, rightW: chart.priceScale('right').width() + 6, compact: el.clientHeight < 300 } : null)
       leftLabels.set(pt ? [{ price: pt.price, text: pt.price.toFixed(digits), color: accent }, ...(pt.avg > 0 ? [{ price: pt.avg, text: pt.avg.toFixed(digits), color: avgColor }] : [])] : null)
       const base = baseRef.current
       rightLabels.set(pt && base > 0 ? [{ price: (pt.price / base - 1) * 100, text: pctText((pt.price / base - 1) * 100), color: accent }] : null)
     }
     chart.subscribeCrosshairMove(onMove)
     return () => {
+      hoverCommit.cancel()
       chart.unsubscribeCrosshairMove(onMove)
       chart.remove()
       chartRef.current = null
@@ -209,6 +236,14 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
     slotsRef.current = slots
     baseRef.current = basePreClose
     spanRef.current = symmetricSpan(days.flatMap((d) => d.points), basePreClose)
+    // 两侧价格轴按这份数据能出现的最宽标签定宽：左轴价格与均价，右轴涨跌幅和下面的成交量刻度；悬停标签出现时不再变宽。
+    const chart = chartRef.current
+    if (chart && basePreClose > 0) {
+      const span = spanRef.current
+      reserveAxisWidth(chart, 'left', priceAxisTexts({ min: basePreClose * (1 - span), max: basePreClose * (1 + span) }, digits, 0.1))
+      const pctTexts = priceAxisTexts({ min: -span * 100, max: span * 100 }, 2, 0.1).flatMap((t) => [`+${t.replace('-', '')}%`, `−${t.replace('-', '')}%`])
+      reserveAxisWidth(chart, 'right', [...pctTexts, ...volumeAxisTexts((extent(slots.map((s) => s.p?.vol))?.max ?? 0) * volume.scale, 0)])
+    }
     const up = css('--cn-up'), down = css('--cn-down'), flat = css('--ink-3')
     const point = (s: Slot) => s.p
       ? {
@@ -252,6 +287,8 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
     // 横轴固定为全部分钟槽（盘中实测发现：fixRightEdge 与 fitContent 都只按有值的点算右边界，
     // 开盘半小时的分时会被挤到最右侧一小段；改为显式把可见范围设成第一个到最后一个分钟槽）
     chartRef.current?.timeScale().setVisibleLogicalRange({ from: 0, to: Math.max(1, slots.length - 1) })
+    // 图表库在标签变窄时不会自己收窄价格轴，要等下一次整体重排；不在这里排好，第一次悬停时轴宽会缩一下、整张图右移。
+    chartRef.current?.applyOptions({})
     renderedRef.current = { key, sigs }
     if (baseLineRef.current) price.removePriceLine(baseLineRef.current)
     baseLineRef.current = basePreClose > 0
@@ -282,22 +319,33 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
   }, [levelsKey, theme, digits])
 
   const base = basePreClose
+  const baseName = days.length > 1 ? '基准' : '昨收'
+  const widest = useMemo(() => widestTexts(days, basePreClose, digits, volume.scale, session, slotLabel), [days, basePreClose, digits, volume.scale, session, slotLabel])
   const boxOn = !!hover && legend?.price !== undefined
   return (
     <div className={`wchart ${className}`.trim()}>
-      <div className="wchart-legend" aria-live="off">
-        {legend?.label && <b>{legend.label}</b>}
+      <StableLegend rowClassName="wchart-legend" sizer={<>
+        <b><Widest options={widest.labels} /></b>
+        <span><i />价格 <b>{widest.price ?? '等待成交'}</b></span>
+        {widest.pct && <span><Widest options={widest.pct} /></span>}
+        {widest.avg !== null && <span><i />均价 <b>{widest.avg}</b></span>}
+        {base > 0 && <span><i />{baseName} <b>{base.toFixed(digits)}</b></span>}
+        {widest.vol !== null && <span>{volume.label} <b>{widest.vol}</b> {volume.unit}</span>}
+        {avgNote && <span className="note">{avgNote}</span>}
+        <span><Info className="h-3 w-3" /></span>
+      </>}>
+        {legend?.label && <b data-legend-date="">{legend.label}</b>}
         <span><i style={{ background: 'var(--accent)' }} />价格 <b className={legend?.price && base ? (legend.price > base ? 'up' : legend.price < base ? 'down' : '') : ''}>{legend?.price !== undefined ? legend.price.toFixed(digits) : '等待成交'}</b></span>
         {legend?.pct !== undefined && <span className={legend.pct > 0 ? 'up' : legend.pct < 0 ? 'down' : ''}>{pctText(legend.pct)}</span>}
         {legend?.avg !== undefined && <span><i style={{ background: 'var(--avg-line)' }} />均价 <b>{legend.avg.toFixed(digits)}</b></span>}
-        {base > 0 && <span><i style={{ background: 'var(--ink-3)' }} />{days.length > 1 ? '基准' : '昨收'} <b>{base.toFixed(digits)}</b></span>}
+        {base > 0 && <span><i style={{ background: 'var(--ink-3)' }} />{baseName} <b>{base.toFixed(digits)}</b></span>}
         {legend?.vol !== undefined && <span>{volume.label} <b>{volText(legend.vol * volume.scale)}</b> {volume.unit}</span>}
         {/* v5 W11（方案 4.5）：右轴口径收进 ⓘ（L1，悬停或键盘聚焦显示）；估算类提示（快照合成、均价估算）属于常驻白名单，仍写在图例里。 */}
         {avgNote && <span className="note">{avgNote}</span>}
-        <HoverTip tip={`右轴是相对${days.length > 1 ? '第一天昨收' : '昨收'}的涨跌幅；左轴是价格，虚线是${days.length > 1 ? '基准' : '昨收'}价。`} className="no-underline text-[var(--ink-3)]">
+        <HoverTip tip={`右轴是相对${days.length > 1 ? '第一天昨收' : '昨收'}的涨跌幅；左轴是价格，虚线是${baseName}价。`} className="no-underline text-[var(--ink-3)]">
           <Info className="h-3 w-3" role="img" aria-label="坐标轴说明" />
         </HoverTip>
-      </div>
+      </StableLegend>
       <div className="wchart-box">
         <div ref={box} className="canvas" role="img" aria-label="分时图：价格线、均价线、昨收虚线与成交量，悬停查看明细" />
         {boxOn && hover && legend?.price !== undefined && (

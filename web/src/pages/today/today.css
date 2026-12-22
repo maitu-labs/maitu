@@ -129,6 +129,18 @@
   .myday-list .reasons { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
   .myday-list .reasons .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .myday-list .myday-more { text-decoration: none; }
+  /* v8-G6：A 股各行下面的“美股 · 加密”（有情况才渲染）。标题在被挤出滚动区时吸底；整行可点：名称链接的 ::after 铺满一行，“详情”浮在上面照常能悬停和聚焦。 */
+  .myday-global-head { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 6px; margin: -1px 0 0; padding: 4px 12px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+  .myday-global-jump { display: inline-flex; min-width: 0; align-items: baseline; gap: 6px; padding: 0; white-space: nowrap; border: 0; background: none; color: var(--ink-2); font: inherit; font-weight: 600; cursor: pointer; }
+  .myday-global-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+  .myday-global-jump:hover { color: var(--accent); }
+  .myday-global { scroll-margin-top: 30px; }
+  .myday-global > .myday-list > li { position: relative; grid-template-columns: 4px minmax(0, 1fr) minmax(76px, auto) 68px; }
+  .myday-global > .myday-list > li:hover { background: var(--panel-2); }
+  .myday-global-link { min-width: 0; color: var(--ink); text-decoration: none; }
+  .myday-global-link::after { position: absolute; inset: 0; content: ''; }
+  .myday-global .myday-more { position: relative; z-index: 1; }
+  .today-mine > .myday-global { flex: 1; min-height: 0; overflow-y: auto; }
 
   /* 3.2 市场：云图小图撑满，涨跌榜默认折叠在下面 */
   .today-market > .today-cloud { display: flex; flex-direction: column; height: calc(var(--today-col-h) - 40px); min-height: 360px; }

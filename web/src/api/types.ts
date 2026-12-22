@@ -2064,3 +2064,31 @@ export type USFinancialsResp = {
   /** 一致预期确实同步失败（failed）时给出；没有分析师覆盖、没同步过、还在取时不给。 */
   estimateState?: { kind: 'failed'; since?: string; lastOk?: string; reason?: string }
 }
+
+// v8-G6：首页“我的”里有情况的美股自选和加密关注（只读，见 internal/web/home_global.go）。
+export type HomeGlobalReason = { kind: 'alert' | 'earnings' | 'signal' | 'move'; tone: string; text: string; detail?: string; sev: number }
+export type HomeGlobalRow = {
+  kind: 'us' | 'crypto'
+  code: string
+  name?: string
+  /** 美股证券类型：index 的点数前不写 $。 */
+  type?: string
+  /** 拿不到价格时没有这两项；pct 是百分数（−6.2 表示 −6.2%）。 */
+  price?: number
+  pct?: number
+  /** 价格的口径：“盘中”“美东 12-21 收盘”“24 小时”。 */
+  priceLabel?: string
+  priceTip?: string
+  /** 加密信号来自哪个交易所。 */
+  venue?: string
+  /** 已按“告警 > 财报 > 过热或冰点 > 大涨跌”排好。 */
+  reasons: HomeGlobalReason[]
+}
+export type HomeGlobal = {
+  asOf: string
+  us: HomeGlobalRow[]
+  crypto: HomeGlobalRow[]
+  /** 自选美股的财报日取不到、也没有上次的日期时的一行说明。 */
+  usNote?: string
+  usNoteTip?: string
+}
