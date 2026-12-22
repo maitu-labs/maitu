@@ -8,7 +8,7 @@
 
 import { formatFIds, marketPhase } from './checks.mjs'
 import { V6_SCENARIOS, recordV6Gates } from './scenarios-v6.mjs'
-import { chartGeometry, hoverPoints, installHoverSampler, sampleHoverPoints, sweepHover } from './kline-hover.mjs'
+import { chartGeometry, hoverPoints, installHoverSampler, sampleHoverPoints, sweepHover, sweepWidths } from './kline-hover.mjs'
 
 const UNUSUAL = ['[data-ux-block="unusual"]', 'section:has-text("盘中异动")', '.panel:has-text("盘中异动")']
 const NEWS_BELL = ['[data-ux-block="news-bell"]', 'header button:has-text("资讯")', 'header button:has-text("快讯")', 'header button[aria-label*="通知"]']
@@ -3603,7 +3603,7 @@ SCENARIOS.push({
 
 // v7：看盘 K 线鼠标停住不动时图表上下跳、闪烁（主人录屏反馈）。UX_SCENARIOS=X20，只读。
 // 起因是图例随悬停折行把图表推矮、价格轴随成交量标签变宽，分隔条与时间轴在静止的鼠标下面来回移动。
-// 完整一轮：A 股日 K 开 BOLL（图例最长），三种宽度逐点停 2 秒加横扫；其余图（周期、副图、美股、加密）各停两处加横扫。
+// 完整一轮：A 股日 K 开 BOLL（图例最长），三种宽度逐点停 2 秒加横扫，再按 40px 一档扫窗口宽度；其余图（周期、副图、美股、加密）各停两处加横扫。
 const HOVER_WIDTHS = [1726, 1440, 1280]
 const TECH_KEY = 'mt.klineIndicators'
 const chartTab = (label) => [`main .seg button:text-is("${label}")`]
@@ -3656,7 +3656,14 @@ SCENARIOS.push({
         const at = hoverPoints(geo).find((p) => p.name === '副图中部')
         if (at) { await h.page.mouse.move(at.x, at.y); await h.page.waitForTimeout(200); await h.shot(`day-${width}`) }
       }
+      const widths = Array.from({ length: 14 }, (_, i) => 1240 + i * 40)
+      const boll = await sweepWidths(h.page, 'main', widths, h.viewport.height)
+      h.record(boll.length ? 'fail' : 'pass', 'A 股日 K（BOLL）1240–1760 每隔 40 宽，悬停前后几何不变', boll.join('；'))
       await h.page.setViewportSize({ width: 1280, height: h.viewport.height })
+      await tech({})
+      await openTab('日K')
+      await probe('A 股日 K（默认均线）1280 宽', true)
+      await tech({ boll: true })
       for (const label of ['分时', '五日', '5分', '周K', '月K']) {
         if (await openTab(label)) await probe(`A 股${label}`)
         else h.record('not-observed', `A 股${label}`, '没有这个周期按钮')

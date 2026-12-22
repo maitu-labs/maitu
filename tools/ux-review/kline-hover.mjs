@@ -154,3 +154,25 @@ export async function sweepHover(page, geo, steps = 24) {
   const full = summarizeHover(samples)
   return { full, problems: hoverProblems(full, { ...full, flips: 0 }) }
 }
+
+/**
+ * 逐个窗口宽度比较“没悬停”和“停在副图上”的几何。图例折不折行取决于宽度，循环只在刚好一边一行、一边两行的宽度出现
+ * （修复前：默认均线在 1280，BOLL 加“当前这根实时”在 1600），只测几个固定宽度会漏掉。
+ */
+export async function sweepWidths(page, root, widths, height) {
+  const problems = []
+  for (const width of widths) {
+    await page.mouse.move(2, 2)
+    await page.setViewportSize({ width, height })
+    await wait(page, 300)
+    const samples = await wait(page, 60)
+    const point = hoverPoints(await page.evaluate(chartGeometry, root)).findLast((p) => p.name === '副图中部' || p.name === '主图中部')
+    if (!point) { problems.push(`${width} 宽没有图表`); continue }
+    await page.mouse.move(point.x, point.y)
+    samples.push(...await wait(page, 150))
+    const full = summarizeHover(samples)
+    const bad = hoverProblems(full, { ...full, flips: 0 })
+    if (bad.length) problems.push(`${width} 宽：${bad.join('，')}`)
+  }
+  return problems
+}
