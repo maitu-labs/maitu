@@ -325,16 +325,44 @@ func worktrees(dir string) ([]Worktree, error) {
 				w.Activity = t
 			}
 		}
-		s, err := git(w.Path, "status", "--porcelain", "--ignored")
-		for _, l := range lines(s) {
-			if p, ok := strings.CutPrefix(l, "!! "); ok {
-				w.Ignored = append(w.Ignored, p)
-			} else {
-				w.Dirty++
-			}
-		}
+		var err error
+		w.Dirty, w.Ignored, err = contents(w.Path)
 		return err
 	})
+}
+
+// contents 返回工作区里未提交的条目数和被忽略的条目。
+func contents(dir string) (dirty int, ignored []string, err error) {
+	s, err := git(dir, "status", "--porcelain", "--ignored")
+	for _, l := range lines(s) {
+		if p, ok := strings.CutPrefix(l, "!! "); ok {
+			ignored = append(ignored, p)
+		} else {
+			dirty++
+		}
+	}
+	return dirty, ignored, err
+}
+
+// recheck 在收工作区之前再看一眼：前面的条目可能已经跑了几分钟。
+func recheck(it Item) error {
+	head, err := git(it.Name, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	dirty, ignored, err := contents(it.Name)
+	if err != nil {
+		return err
+	}
+	if head != it.SHA || dirty > 0 {
+		return errors.New("提交号变了或有未提交的内容，不收")
+	}
+	for _, p := range ignored {
+		if !regenerable(p) {
+			return errors.New("有被忽略的文件，不收: " + p)
+		}
+	}
+	return nil
 }
 
 // Result 是一项删除的执行结果。
@@ -360,6 +388,9 @@ func execute(dir string, items []Item) []Result {
 		}
 	}
 	step("worktree", func(it Item) error {
+		if err := recheck(it); err != nil {
+			return err
+		}
 		// 不加 --force：有未提交内容或确认不了会话已退出时让 Orca 拒绝。
 		_, err := cmd("orca", "worktree", "rm", "--worktree", "path:"+it.Name, "--json")
 		return err
