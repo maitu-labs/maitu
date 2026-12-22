@@ -46,6 +46,25 @@ compose() {
 	docker compose --project-directory "$MT_HOME" -f "$MT_HOME/compose.yaml" --env-file "$ENV_FILE" "$@"
 }
 
+# run_detached <名字> <参数…>：让当前脚本脱离 SSH 会话重跑一遍，本进程只负责转播日志和传回退出码。
+# 不脱离的话，SSH 一断（网络、Actions 超时或取消），脚本下一次写日志就会被 SIGPIPE 杀掉，可能停在恢复数据到一半。
+# 日志在 deploy/logs/<名字>-<时间>-<PID>.log，保留最近 20 份。已经脱离（MT_DETACHED=1，子脚本会继承）时直接返回。
+run_detached() {
+	local name="$1" dir="$STATE_DIR/logs" out pid rc=0
+	shift
+	[[ ${MT_DETACHED:-} != 1 ]] || return 0
+	install -d -m 755 "$STATE_DIR"
+	install -d -m 700 "$dir"
+	out="$dir/$name-$(date +%Y%m%d-%H%M%S)-$$.log"
+	(umask 077 && : >"$out")
+	find "$dir" -maxdepth 1 -name "$name-*.log" | sort -r | tail -n +21 | xargs -r rm -f --
+	MT_DETACHED=1 setsid -w "$BASH" "$(readlink -f "$0")" "$@" >"$out" 2>&1 </dev/null &
+	pid=$!
+	tail --pid="$pid" -s 0.5 -n +1 -f "$out" || true
+	wait "$pid" || rc=$?
+	exit "$rc"
+}
+
 container_exists() {
 	docker inspect "$CONTAINER" >/dev/null 2>&1
 }

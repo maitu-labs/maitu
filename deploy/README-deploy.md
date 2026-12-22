@@ -140,7 +140,9 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 
 新版本升级过数据结构后才启动失败时，旧版本会拒绝打开升级过的库，`deploy.sh` 随即恢复部署前快照并启动旧版本，退出码 `2`。服务会自己恢复，要做的是看 `deploy/history.log` 和失败日志，确认后删掉 `/srv/mt/data.replaced-<时间>`（失败现场，和数据目录一样大）。各种情况的完整说明和主动降级的步骤见 [docs/deploy.md 第 6 节](../docs/deploy.md#6-升级与降级)。
 
-健康检查默认等 180 秒，手动执行时可用 `sudo MT_HEALTH_TIMEOUT=300 /srv/mt/deploy.sh …` 调整。
+健康检查默认等 180 秒。要调整时在 `.env` 里写 `MT_HEALTH_TIMEOUT=<秒数>`（自动部署和预览实例都用这个值），手动执行也可以临时用 `sudo MT_HEALTH_TIMEOUT=300 /srv/mt/deploy.sh …`。升级数据要很久的版本怎么部署，见 [docs/deploy.md 第 6 节](../docs/deploy.md#6-升级与降级)。
+
+`deploy.sh` 和 `restore.sh` 脱离 SSH 会话运行：断线、Actions 超时或取消都不会让它停在半路。前提是 systemd-logind 的 `KillUserProcesses` 没有打开（Ubuntu 默认关闭，测试机已确认，设置在 `/etc/systemd/logind.conf`）。过程日志在 `/srv/mt/deploy/logs/run-*.log` 和 `restore-*.log`（root 600，各保留最近 20 份），结果看 `deploy/history.log`。
 
 ### 服务器脚本自同步
 
