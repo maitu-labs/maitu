@@ -223,6 +223,7 @@ type stockTodayInput struct {
 	NotToday     bool   // 今天还没开盘或休市：行情是最近一个交易日的
 	QuoteDate    string
 	HasQuote     bool
+	Halted       bool    // 停牌：不写涨跌和相对行业、大盘的强弱
 	Pct          float64 // %
 	Amount       float64 // 元
 	QuoteSource  string
@@ -249,6 +250,7 @@ type stockTodayInput struct {
 // 事实标签（规则模板按标签查找）。
 const (
 	tdPct        = "今日涨跌幅"
+	tdStatus     = "交易状态"
 	tdAmount     = "今日成交额"
 	tdIndustry   = "所属行业"
 	tdIndPct     = "所属行业涨跌幅"
@@ -314,6 +316,7 @@ func (s *Server) gatherStockToday(ctx context.Context, code string) stockTodayIn
 	today := now.Format(time.DateOnly)
 	if quoteErr == nil && quote.Price > 0 && quote.PreClose > 0 {
 		in.HasQuote, in.Pct, in.Amount, in.QuoteDate, in.QuoteSource = true, (quote.Price/quote.PreClose-1)*100, quote.Amount, quote.Date, stockSrcLive
+		in.Halted = quote.Halted
 		if quote.Source != "" {
 			in.QuoteSource = stockSrcLive + "（" + quote.Source + "）"
 		}
@@ -434,7 +437,11 @@ func stockTodayPack(in stockTodayInput) *facts.Pack {
 		p.Note("今天还没开盘或休市，以下是 " + date + " 的数据")
 	}
 	p.Note("这里只把同一时间发生的事并列出来，不代表它们之间有因果关系")
-	p.Add(tdPct, round2(in.Pct), facts.UnitPct, in.AsOf, in.QuoteSource)
+	if in.Halted {
+		p.AddText(tdStatus, "停牌", in.AsOf, in.QuoteSource)
+	} else {
+		p.Add(tdPct, round2(in.Pct), facts.UnitPct, in.AsOf, in.QuoteSource)
+	}
 	if in.Amount > 0 {
 		p.Add(tdAmount, in.Amount, facts.UnitYuan, in.AsOf, in.QuoteSource)
 	}
@@ -451,7 +458,9 @@ func stockTodayPack(in stockTodayInput) *facts.Pack {
 			p.Add(tdIndUp, float64(in.IndUp), facts.UnitCount, in.AsOf, "通达信全市场扫描")
 			p.Add(tdIndDown, float64(in.IndDown), facts.UnitCount, in.AsOf, "通达信全市场扫描")
 		}
-		p.Add(tdVsInd, round2(round2(in.Pct)-round2(in.IndustryPct)), facts.UnitPP, in.AsOf, "今日涨跌幅 − 所属行业涨跌幅")
+		if !in.Halted {
+			p.Add(tdVsInd, round2(round2(in.Pct)-round2(in.IndustryPct)), facts.UnitPP, in.AsOf, "今日涨跌幅 − 所属行业涨跌幅")
+		}
 	} else if in.Industry != "" {
 		p.Note("所属行业的今日涨跌还没算出来（全市场扫描未完成）")
 	}
@@ -462,7 +471,7 @@ func stockTodayPack(in stockTodayInput) *facts.Pack {
 			base = &in.Indices[i]
 		}
 	}
-	if base != nil {
+	if base != nil && !in.Halted {
 		p.Add(tdVsIdx+"（"+base.Name+"）", round2(round2(in.Pct)-round2(base.Pct)), facts.UnitPP, in.AsOf, "今日涨跌幅 − "+base.Name+"涨跌幅")
 	}
 	if in.UnusualOK {
@@ -558,11 +567,13 @@ func stockTodayRule(p *facts.Pack) string {
 			break
 		}
 	}
-	pct, ok := findFact(p, tdPct)
-	if !ok {
+	if st, ok := findFact(p, tdStatus); ok {
+		head.WriteString(st.Text + cite(st))
+	} else if pct, ok := findFact(p, tdPct); ok {
+		head.WriteString("涨跌 " + facts.Pct(pct.Value) + cite(pct))
+	} else {
 		return "结论：行情暂缺，暂无可并列的事实。"
 	}
-	head.WriteString("涨跌 " + facts.Pct(pct.Value) + cite(pct))
 	var cmp []string
 	if f, ok := findFact(p, tdVsInd); ok {
 		cmp = append(cmp, "较所属行业"+ppText(f))

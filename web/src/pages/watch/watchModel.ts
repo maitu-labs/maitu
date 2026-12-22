@@ -283,6 +283,10 @@ export const PERIODS: { id: WatchPeriod; label: string }[] = [
 export const isMinutePeriod = (p: WatchPeriod): p is '1m' | '5m' | '15m' | '30m' | '60m' => p === '1m' || p === '5m' || p === '15m' || p === '30m' || p === '60m'
 export const isDailyPeriod = (p: WatchPeriod): p is '1d' | '1w' | '1M' => p === '1d' || p === '1w' || p === '1M'
 
+/** 通达信没有这几只中证指数的分时（2026-12-22 实测返回 0 点，中证1000、中证银行等都有）：只给日 / 周 / 月，不给空的分时页。 */
+const NO_MINUTE_INDICES = new Set(['000922', '000985'])
+export const hasMinuteChart = (kind: string, code: string): boolean => !(kind === 'index' && NO_MINUTE_INDICES.has(code))
+
 /** 某类标的能看哪些周期：指数只有分时与日/周/月（没有分钟 K 接口），场外基金只有日/周/月。 */
 export function periodsFor(kind: string, realtime: boolean): WatchPeriod[] {
   if (kind === 'ofund' || !realtime) return ['1d', '1w', '1M']

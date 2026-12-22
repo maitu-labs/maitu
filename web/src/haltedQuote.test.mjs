@@ -6,10 +6,11 @@ import ReactDOMServer from 'react-dom/server'
 import { priceLabel, quoteText, triggerDistance } from './alertTargetModel.ts'
 import { mergeQuote } from './hooks/quoteStoreCore.ts'
 import { shownPrice } from './pages/portfolio/portfolioModel.ts'
-import { fillTabNames, statusView } from './pages/watch/watchModel.ts'
+import { fillTabNames, hasMinuteChart, initialPeriod, statusView } from './pages/watch/watchModel.ts'
 import { paletteQuoteText } from './paletteQuotes.ts'
 
 const { quoteStore } = await import('./hooks/quoteStore.ts')
+const { TickList } = await import('./pages/watch/DepthPanels.tsx')
 const { WatchList } = await import('./pages/watch/WatchList.tsx')
 const h = React.createElement
 
@@ -60,4 +61,18 @@ test('标签缺名称时用已知名称补，没有可补的原样返回', () =>
   assert.equal(fillTabNames(tabs, () => ''), tabs)
   const named = [tabs[1]]
   assert.equal(fillTabNames(named, () => '别的'), named)
+})
+
+test('停牌：逐笔不显示行情源给的 0 手占位行', () => {
+  const feed = { ticks: [{ id: 1, time: '15:00', price: 13.13, lots: 0, num: 0, side: 'buy' }], available: true, loading: false, gap: false, reason: '' }
+  const html = ReactDOMServer.renderToStaticMarkup(h(TickList, { kind: 'stock', feed, preClose: 13.13, halted: true }))
+  assert.match(html, /停牌，没有成交/)
+  assert.doesNotMatch(html, /竞价试撮/)
+})
+
+test('通达信没有分时的中证指数直接进日 K，不给空的分时图', () => {
+  assert.equal(hasMinuteChart('index', '000922'), false)
+  assert.equal(hasMinuteChart('index', '000300'), true)
+  assert.equal(hasMinuteChart('stock', '000922'), true, '同代码的佳电股份不受影响')
+  assert.equal(initialPeriod('index', hasMinuteChart('index', '000922'), 'ts'), '1d')
 })

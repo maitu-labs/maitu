@@ -1,6 +1,7 @@
 package store
 
 import (
+	"path/filepath"
 	"testing"
 )
 
@@ -75,5 +76,23 @@ func TestAlertMessageBody(t *testing.T) {
 	}
 	if got := AlertMessageBody("复合告警：混合", "混合", "混合"); got != "复合告警：混合" {
 		t.Errorf("复合告警原样返回：%q", got)
+	}
+}
+
+// 改文案之前写进库里的触发记录（代码在前）读出来也是名称在前；复合告警原样。
+func TestPriceAlertLogsOldWording(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, r := range [][4]string{{"composite", "混合", "混合", "复合告警：混合"}, {"stock", "300750", "宁德时代", "300750 宁德时代，价格 212.12（阈值 212.12）"}} {
+		if _, err := st.db.Exec(`INSERT INTO price_alert_log(alert_id,kind,code,name,metric,value,message,triggered_at) VALUES(1,?,?,?,'price',1,?,1)`, r[0], r[1], r[2], r[3]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logs, err := st.PriceAlertLogs(t.Context(), 10)
+	if err != nil || len(logs) != 2 || logs[0].Message != "宁德时代 300750，价格 212.12（阈值 212.12）" || logs[1].Message != "复合告警：混合" {
+		t.Fatalf("logs = %+v %v", logs, err)
 	}
 }

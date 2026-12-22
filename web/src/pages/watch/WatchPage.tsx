@@ -42,7 +42,7 @@ import { useValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab
 import { usCodeFromHash } from './usTarget'
 import { USSecurityPage } from './USSecurityPage'
 import { WatchList, type WatchGroup } from './WatchList'
-import { closeTab, fillTabNames, initialPeriod, isExchangeFundCode, lastValued, LIST_TOPIC_CAP, qfqCloses, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
+import { closeTab, fillTabNames, hasMinuteChart, initialPeriod, isExchangeFundCode, lastValued, LIST_TOPIC_CAP, qfqCloses, range52, openTab, parsePeriod, parseTabs, periodsFor, tabKey, togglePeriod, type SecRef, type WatchPeriod, type WatchTab } from './watchModel'
 import { duePolls, pickFeed, POLL_BATCH, POLL_MS } from './watchFeed'
 import { activeBottom, catFromQuery, firstToOpen, myDayFlags, parseBottomKey, parseWatchCat, rowId, type BottomKey, type WatchCat } from './watchTerminalModel'
 
@@ -298,12 +298,12 @@ function CNWatchPage() {
   }
 
   // 周期
-  const allowed = useMemo(() => (sec ? periodsFor(sec.kind, realtime) : (['1d'] as WatchPeriod[])), [sec, realtime])
+  const allowed = useMemo(() => (sec ? periodsFor(sec.kind, realtime && hasMinuteChart(sec.kind, sec.code)) : (['1d'] as WatchPeriod[])), [sec, realtime])
   const [period, setPeriodState] = useState<WatchPeriod>(() => (fromHash()?.tradeFocus ? '1d' : parsePeriod(readStorage(PERIOD_KEY) ?? 'ts')))
   const lastKline = useRef<WatchPeriod>(parsePeriod(readStorage(KLINE_KEY) ?? '1d'))
   useEffect(() => {
     if (!sec) return
-    setPeriodState(initialPeriod(sec.kind, realtime, parsePeriod(readStorage(PERIOD_KEY) ?? 'ts'), !!target?.tradeFocus))
+    setPeriodState(initialPeriod(sec.kind, realtime && hasMinuteChart(sec.kind, sec.code), parsePeriod(readStorage(PERIOD_KEY) ?? 'ts'), !!target?.tradeFocus))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sec?.kind, sec?.code, realtime, target?.tradeFocus])
   const setPeriod = useCallback((p: WatchPeriod) => {

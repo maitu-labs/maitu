@@ -306,6 +306,10 @@ func (s *Store) PriceAlertLogs(ctx context.Context, limit int) ([]PriceAlertLog,
 		if err := rows.Scan(&l.ID, &l.AlertID, &l.Kind, &l.Code, &l.Name, &l.Metric, &l.Value, &l.Message, &l.TriggeredAt); err != nil {
 			return nil, err
 		}
+		// 改文案之前的记录是代码在前，读出来统一成“名称 代码，…”（不改库）。
+		if body := AlertMessageBody(l.Message, l.Code, l.Name); body != l.Message {
+			l.Message = secLabel(l.Name, l.Code) + "，" + body
+		}
 		out = append(out, l)
 	}
 	return out, rows.Err()
