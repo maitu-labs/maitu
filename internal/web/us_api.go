@@ -461,6 +461,7 @@ func (s *Server) usWatchAdd(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.us.Earnings().Ensure(code) // v8-G3：新加自选补取一次财报日与一致预期（后台，不阻塞）
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "code": code})
 }
 
