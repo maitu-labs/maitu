@@ -48,6 +48,15 @@ type AlertEngine struct {
 	// v8-G4：美股当天的常规时段（按美东日期缓存，10 分钟内不重读日历），每帧判断开盘时刻不再查库。
 	usDayMu sync.Mutex
 	usDay   usDayCache
+	// v7 H5：A 股当天是不是交易日（按北京日期缓存，10 分钟内不重读交易日历），每帧算“当日涨跌幅”基线的起点不再查库。
+	cnDayMu sync.Mutex
+	cnDay   cnDayCache
+}
+
+type cnDayCache struct {
+	date string
+	at   time.Time
+	open bool
 }
 
 type usDayCache struct {
@@ -469,6 +478,37 @@ func (e *AlertEngine) usOpenCached(ctx context.Context, now time.Time) (time.Tim
 	return time.Time{}, false
 }
 
+const (
+	// cnDayStartClock 是 A 股“当日涨跌幅”基线起点（北京时间 09:00，距当天 0 点的时长），见 cnDayStart。
+	cnDayStartClock = 9 * time.Hour
+	// cnRolloverGuardSpan 是“数据源还没换日”防护从基线起点起的生效时长：到 09:30 连续竞价开盘为止。
+	// 开盘前与前一天收盘完全相等的帧才跳过；09:30 及以后照常重置并比较（连续一字跌停时次日的值本来就与前一天相等）。
+	cnRolloverGuardSpan = 30 * time.Minute
+)
+
+// cnDayStart 返回 at 所在北京日期的“当日涨跌幅”基线起点（交易日北京时间 09:00）；那天按交易日历不是交易日时返回零值（不重置基线）。
+// 起点要早于当天任何可能参与评估的报价：A 股从 09:15 集合竞价起就评估（datasource.InCNTradingSession），
+// 而报价时间允许比服务器时钟早 2 分钟（09:15 时能收到 09:13 的帧）。起点放在 09:30 或 09:15，
+// 会让当天已取过的值在起点之后再被当成“新一天”重置一次，同一天推两次；前一个交易日的报价最晚 15:05，不会落在起点之后。
+// 交易日历读失败时按交易日处理：止损类提醒宁可按新的一天算，也不要整天不推。
+func (e *AlertEngine) cnDayStart(ctx context.Context, at time.Time) time.Time {
+	local := at.In(datasource.Shanghai)
+	date := local.Format(time.DateOnly)
+	now := e.now()
+	e.cnDayMu.Lock()
+	c := e.cnDay
+	if c.date != date || c.at.IsZero() || now.Sub(c.at).Abs() > 10*time.Minute {
+		open, err := e.store.IsTradingDay(ctx, date)
+		c = cnDayCache{date: date, at: now, open: open || err != nil}
+		e.cnDay = c
+	}
+	e.cnDayMu.Unlock()
+	if !c.open {
+		return time.Time{}
+	}
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, datasource.Shanghai).Add(cnDayStartClock) // 北京无夏令时
+}
+
 // usPricePrefix 是美股价格前的符号：个股、ETF 写 $，指数是点数不写。
 func (e *AlertEngine) usPricePrefix(ctx context.Context, code string) string {
 	if sec, ok, err := e.store.IntlSecurity(ctx, USMarketID, code); err == nil && ok && sec.Type == "index" {
@@ -655,6 +695,11 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 						usPrefix = &p
 					}
 					extra = store.AlertObserveExtra{PricePrefix: *usPrefix, Note: usAlertNote(usQuote, at, now), DayStart: open}
+				}
+			} else if _, isCN := event.Data.(alertQuote); isCN && sampled {
+				// v7 H5：A 股（股票、场内基金、指数）的涨跌幅也是“当日”口径，跨交易日要从 0 起算，否则前一天收在阈值外、次日开盘继续在阈值外时整天不推。
+				if start := e.cnDayStart(ctx, at); !start.IsZero() {
+					extra.DayStart, extra.RolloverGuardUntil = start, start.Add(cnRolloverGuardSpan)
 				}
 			}
 			if needTrading && !e.hub.trading() {

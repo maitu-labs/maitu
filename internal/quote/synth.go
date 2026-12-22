@@ -233,9 +233,11 @@ func (s *series) minuteEvent(full bool, points []MinutePoint) MinuteEvent {
 
 // mergeTicks 把一次逐笔拉取（升序）并入缓冲：在新页里找缓冲末尾 k 条（k≤3）按序出现的最后位置，
 // 其后为新增。缓冲为空时整页都是新增。对不齐返回 aligned=false（新增超过一页，需要翻页）。
-// 新页比 k 条还短（数据源当天只有这几笔，如 09:25 集合竞价后只回撮合那 1 行）时，窗口允许被页首截断：
-// 页首几条与缓冲末尾对上即算对齐，不再因为凑不齐 k 条而整页重复追加。新页不短于 k 条时仍要求完整 k 条，与原来一致。
-func (s *series) mergeTicks(page []RawTick) (added []Tick, aligned bool) {
+// complete 表示这一页少于请求的条数，即数据源已回当天全部逐笔。只有这时，完整 k 条窗口都对不上后，
+// 才允许“缓冲末尾 m 条（m<k）等于新页开头 m 条”算对齐（m 从大到小试）：数据源会丢掉集合竞价前的试撮，
+// 缓冲尾 [试撮, 试撮, 撮合] 或 [撮合前一笔, 撮合, 开盘第一笔] 在当天全量页里只剩开头那一两条（H4 P1-2）。
+// 满页（可能只是当天的一部分）不走这条放宽规则，避免巧合匹配；正常增量页仍按完整窗口对齐。
+func (s *series) mergeTicks(page []RawTick, complete bool) (added []Tick, aligned bool) {
 	if len(page) == 0 {
 		return nil, true
 	}
@@ -243,23 +245,19 @@ func (s *series) mergeTicks(page []RawTick) (added []Tick, aligned bool) {
 	if n := len(s.ticks); n > 0 {
 		k := min(3, n)
 		tail := s.ticks[n-k:]
-		short := len(page) < k
 		start = -1
-		for end := len(page) - 1; end >= 0; end-- {
-			m := min(k, end+1) // 以 page[end] 结尾、与缓冲末尾比对的条数
-			if m < k && !short {
+		for i := len(page) - k; i >= 0; i-- {
+			if ticksMatch(page[i:i+k], tail) {
+				start = i + k
 				break
 			}
-			match := true
-			for j := range m {
-				if !tickEqual(page[end-m+1+j], tail[k-m+j]) {
-					match = false
+		}
+		if start < 0 && complete {
+			for m := min(k-1, len(page)); m >= 1; m-- {
+				if ticksMatch(page[:m], tail[k-m:]) {
+					start = m
 					break
 				}
-			}
-			if match {
-				start = end + 1
-				break
 			}
 		}
 		if start < 0 {
@@ -291,6 +289,16 @@ func (s *series) appendGap(page []RawTick) []Tick {
 		s.ticks = append([]Tick(nil), s.ticks[len(s.ticks)-maxTicks:]...)
 	}
 	return added
+}
+
+// ticksMatch 判断 page 与 tail 逐条相同（两者等长）。
+func ticksMatch(page []RawTick, tail []Tick) bool {
+	for j := range tail {
+		if !tickEqual(page[j], tail[j]) {
+			return false
+		}
+	}
+	return true
 }
 
 func tickEqual(r RawTick, t Tick) bool {
