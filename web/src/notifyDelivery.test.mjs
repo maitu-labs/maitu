@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createBootstrapPrimer } from './api/bootstrap.ts'
 import { deliveryView, failureNotice } from './notifyDelivery.ts'
 
 const row = (over) => ({ id: 1, category: 'alert', channelId: 1, channel: '飞书机器人', title: '盯盘告警 · 苹果 AAPL', status: 'sent', attempts: 1, createdAt: 1000, updatedAt: 1000, nextAt: 0, expiresAt: 0, ...over })
@@ -23,6 +24,14 @@ test('没发出去的站内提示：只提示没看过的，多条合成一条',
   assert.deepEqual(failureNotice([a, b], 0), { text: '有 2 条消息没推送出去，最近一条：策略收盘信号 · 双均线', seen: 200 })
   assert.equal(failureNotice([a, b], 200), null)
   assert.equal(failureNotice([a, b], 100).text, '没推送到「飞书机器人」：策略收盘信号 · 双均线')
+})
+
+test('收到失败事件时不拿首屏预置的旧数据', async () => {
+  const primer = createBootstrapPrimer({ now: () => 0, setTimeout, clearTimeout })
+  await primer.adopt(Promise.resolve({ at: '', since: 0, auth: { initialized: true, authenticated: true }, items: { notifyFailures: { path: '/api/notify/failures', data: { items: [] } } } }))
+  assert.deepEqual(primer.take('/api/notify/failures'), { data: { items: [] } }) // 刚打开页面时直接用
+  assert.equal(primer.take('/api/notify/failures?live=1'), undefined) // 事件来了要重新请求
+  assert.match(readFileSync(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8'), /notify_failed: \(\) => checkPushFailures\(true\)/)
 })
 
 test('外壳接了 notify_failed 事件；设置页显示发送记录', () => {

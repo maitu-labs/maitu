@@ -589,7 +589,7 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
       updateAlertFeed((current) => ({ ...current, recent: entry, unread: bumpUnread(current) }))
       announce(entry, true)
     },
-    notify_failed: () => checkPushFailures(),
+    notify_failed: () => checkPushFailures(true),
     alert_watch_paused: (status) => {
       watchStatusEvents.current.add(status.topic)
       updateAlertFeed((current) => ({ ...current, watchStatuses: { ...current.watchStatuses, [status.topic]: status }, unread: bumpUnread(current) }))

@@ -10,14 +10,14 @@ import { refreshNotifyStatus } from './useNotifyStatus'
  * 外发消息最终没发出去时在站内提示一条，点“查看”进设置页的发送记录。返回的函数在连上推流时和收到 notify_failed 时调用：
  * 页面没开着时失败的，打开后补提示一次；同一条在这个浏览器里只提示一次（多个标签页共用 localStorage）。
  */
-export function usePushFailureNotice(): () => void {
+export function usePushFailureNotice(): (live?: boolean) => void {
   const toast = useToast()
   const state = useRef({ busy: false, again: false })
-  return useCallback(function check() {
+  return useCallback(function check(live = false) {
     // 正在读的时候又来一条：读完再读一次，不能漏。
     if (state.current.busy) { state.current.again = true; return }
     state.current = { busy: true, again: false }
-    api.notifyFailures().then(({ items }) => {
+    api.notifyFailures(live).then(({ items }) => {
       const notice = failureNotice(items, Number(readStorage(FAILURE_SEEN_KEY)) || 0)
       if (!notice) return
       writeStorage(FAILURE_SEEN_KEY, String(notice.seen))
@@ -26,7 +26,7 @@ export function usePushFailureNotice(): () => void {
     }, () => { /* 读不到就等下次连上再看 */ }).finally(() => {
       const { again } = state.current
       state.current = { busy: false, again: false }
-      if (again) check()
+      if (again) check(true)
     })
   }, [toast])
 }
