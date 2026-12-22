@@ -8,6 +8,7 @@
 
 import { formatFIds, marketPhase } from './checks.mjs'
 import { V6_SCENARIOS, recordV6Gates } from './scenarios-v6.mjs'
+import { chartGeometry, hoverPoints, installHoverSampler, sampleHoverPoints, sweepHover } from './kline-hover.mjs'
 
 const UNUSUAL = ['[data-ux-block="unusual"]', 'section:has-text("盘中异动")', '.panel:has-text("盘中异动")']
 const NEWS_BELL = ['[data-ux-block="news-bell"]', 'header button:has-text("资讯")', 'header button:has-text("快讯")', 'header button[aria-label*="通知"]']
@@ -3597,5 +3598,79 @@ SCENARIOS.push({
     await h.click(link, '点笔记的链接')
     await h.page.waitForTimeout(1500)
     h.record(/markets\/crypto/.test(h.page.url()) && new URLSearchParams(h.page.url().split('?')[1] ?? '').get('symbol') === sym ? 'pass' : 'fail', '点链接回到加密页并选中这个交易对', h.page.url().replace(/^.*#/, '#'))
+  },
+})
+
+// v7：看盘 K 线鼠标停住不动时图表上下跳、闪烁（主人录屏反馈）。UX_SCENARIOS=X20，只读。
+// 起因是图例随悬停折行把图表推矮、价格轴随成交量标签变宽，分隔条与时间轴在静止的鼠标下面来回移动。
+// 完整一轮：A 股日 K 开 BOLL（图例最长），三种宽度逐点停 2 秒加横扫；其余图（周期、副图、美股、加密）各停两处加横扫。
+const HOVER_WIDTHS = [1726, 1440, 1280]
+const TECH_KEY = 'mt.klineIndicators'
+const chartTab = (label) => [`main .seg button:text-is("${label}")`]
+
+SCENARIOS.push({
+  id: 'X20', suite: 'v7',
+  dims: ['A', 'E', 'G'],
+  title: '鼠标停在 K 线图的分隔条、时间轴交界处不动，图表不跳不闪',
+  phase: 'any',
+  pass: '1726、1440、1280 三种宽度：鼠标停在主图、分隔条上下、副图、时间轴交界、图表底边，图表高度、图例高度、价格轴宽度和没悬停时一样，2 秒内悬停状态不翻转；浮窗、图例、十字线每一帧都是同一根。分时、五日、分钟、周月 K，MACD / RSI / KDJ，美股、加密同样',
+  async run(h) {
+    const tech = async (value) => {
+      await h.page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [TECH_KEY, value])
+      await h.page.reload({ waitUntil: 'domcontentloaded' })
+      await h.settle()
+    }
+    const ready = async () => {
+      await h.page.locator('main .tv-lightweight-charts').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+      await h.page.waitForTimeout(600)
+      await h.page.evaluate(installHoverSampler, 'main')
+      return h.page.evaluate(chartGeometry, 'main')
+    }
+    const openTab = async (label) => {
+      const tab = await h.find(chartTab(label), { timeout: 5000 })
+      if (tab) await h.click(tab, `切到“${label}”`)
+      return !!tab
+    }
+    /** full：全部采样点各 2 秒；否则只停副图与时间轴交界。 */
+    const probe = async (label, full = false) => {
+      const geo = await ready()
+      if (!geo) return h.record('not-observed', label, '没有图表（没有数据或模块未启用）')
+      const points = hoverPoints(geo)
+      const picked = full ? points : points.filter((p) => ['分隔条上方 8px', '时间轴上方 4px'].includes(p.name))
+      const results = await sampleHoverPoints(h.page, picked, full ? 2000 : 800)
+      const sweep = await sweepHover(h.page, geo, full ? 24 : 12)
+      const bad = [...results.filter((r) => r.problems.length).map((r) => `${r.point}：${r.problems.join('，')}`), ...(sweep.problems.length ? [`横扫：${sweep.problems.join('，')}`] : [])]
+      const one = (xs) => xs.join(' / ')
+      h.record(bad.length ? 'fail' : 'pass', label, bad.length ? bad.join('；')
+        : `${results.length} 处加横扫：图高 ${one(sweep.full.heights)}px，图例 ${one(sweep.full.legendHeights)}px，右轴 ${one(sweep.full.axes)}px${sweep.full.leftAxes[0] ? `，左轴 ${one(sweep.full.leftAxes)}px` : ''}，翻转 0 次`)
+    }
+    try {
+      await h.goto(`#/watch?code=${h.code}`)
+      await tech({ boll: true })
+      if (!(await openTab('日K'))) return h.record('not-observed', '日 K', '没有找到“日K”周期按钮')
+      for (const width of HOVER_WIDTHS) {
+        await h.page.setViewportSize({ width, height: h.viewport.height })
+        await h.page.waitForTimeout(500)
+        await probe(`A 股日 K（BOLL、成交量）${width} 宽`, true)
+        const geo = await h.page.evaluate(chartGeometry, 'main')
+        const at = hoverPoints(geo).find((p) => p.name === '副图中部')
+        if (at) { await h.page.mouse.move(at.x, at.y); await h.page.waitForTimeout(200); await h.shot(`day-${width}`) }
+      }
+      await h.page.setViewportSize({ width: 1280, height: h.viewport.height })
+      for (const label of ['分时', '五日', '5分', '周K', '月K']) {
+        if (await openTab(label)) await probe(`A 股${label}`)
+        else h.record('not-observed', `A 股${label}`, '没有这个周期按钮')
+      }
+      await openTab('日K')
+      for (const label of ['MACD', 'RSI', 'KDJ']) if (await openTab(label)) await probe(`A 股日 K（${label}）`)
+      await h.goto('#/us?code=AAPL')
+      await tech({ boll: true })
+      for (const label of ['日 K', '5 分（五日）', '分时（1 分）']) if (await openTab(label)) await probe(`美股${label}`)
+      await h.goto('#/crypto')
+      await probe('加密')
+    } finally {
+      await h.page.evaluate((k) => localStorage.removeItem(k), TECH_KEY).catch(() => {})
+      await h.page.setViewportSize(h.viewport)
+    }
   },
 })
