@@ -149,6 +149,7 @@ func parseTencentFields(k Key, f []string, now time.Time) (Quote, bool) {
 	if k.Kind == KindIndex {
 		q.Bids, q.Asks = nil, nil
 	}
+	q.Halted = len(f) > 40 && strings.TrimSpace(f[40]) == TencentHalted && q.quiet()
 	q.finish()
 	if q.Price <= 0 {
 		return Quote{}, false

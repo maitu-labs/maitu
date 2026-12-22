@@ -87,6 +87,8 @@ func init() {
 			},
 			Build: s.todayBriefPack,
 			Rule:  todayBriefRule,
+			// v9 L13-A（v7 终审 P2-3）：成交额格、家数格约 1 分钟更新一次，沿用中的 AI 速览不能和它们说反话。
+			Outdated: todayBriefOutdated,
 		}
 	})
 }
@@ -577,6 +579,31 @@ func todayBriefRule(p *facts.Pack) string {
 		lines = append(lines, "- "+pt)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// todayBriefOutdated：生成当时的事实和最新事实方向相反——放量变缩量（或反过来），或涨多跌少变跌多涨少。
+// 只看方向，数值变化不算；任一边没有可比的数（开盘头 5 分钟等）也不算。
+func todayBriefOutdated(used []facts.Fact, current *facts.Pack) bool {
+	value := func(list []facts.Fact, label string) (float64, bool) {
+		for _, f := range list {
+			if f.Label == label {
+				return f.Value, true
+			}
+		}
+		return 0, false
+	}
+	for _, label := range []string{tbSameChg, tbFullChg} {
+		was, ok1 := value(used, label)
+		now, ok2 := value(current.Facts, label)
+		if ok1 && ok2 && was*now < 0 {
+			return true
+		}
+	}
+	upWas, ok1 := value(used, tbUp)
+	downWas, ok2 := value(used, tbDown)
+	upNow, ok3 := value(current.Facts, tbUp)
+	downNow, ok4 := value(current.Facts, tbDown)
+	return ok1 && ok2 && ok3 && ok4 && (upWas-downWas)*(upNow-downNow) < 0
 }
 
 func nonEmpty(xs ...string) []string {

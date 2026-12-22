@@ -74,11 +74,12 @@ export function claimNotice(claims: NoticeClaims, key: string, tab: string, now:
 
 export type NoticeItem = { id: string; clusterId?: string; title: string; content?: string; importance: number; source: string; ts?: number }
 
-/** 一条资讯的系统通知内容：标题“级别 · 来源”，正文为标题（有摘要时换行接摘要），tag 按事件去重。 */
+/** 一条资讯的系统通知内容：标题“级别 · 资讯标题”，正文是摘要（有的话）和来源，tag 按事件去重（v7 终审 P2-17）。 */
 export function systemNoticeContent(item: NoticeItem, sourceText: string): { title: string; body: string; tag: string } {
   const text = newsHeadline(item)
-  const body = [text.headline, text.body].filter(Boolean).join('\n')
-  return { title: `${importanceLabel(item.importance)} · ${sourceText}`, body: body.length > 180 ? `${body.slice(0, 179)}…` : body, tag: `mt-news-${clusterKey(item)}` }
+  const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+  const from = `来源：${sourceText}`
+  return { title: `${importanceLabel(item.importance)} · ${clip(text.headline || sourceText, 80)}`, body: [clip(text.body, 179 - from.length), from].filter(Boolean).join('\n'), tag: `mt-news-${clusterKey(item)}` }
 }
 
 /** 限频合并后的汇总通知（只在设了每分钟上限时出现）：同一个 tag，后来的替换前一条。 */

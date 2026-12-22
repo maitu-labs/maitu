@@ -36,10 +36,10 @@ func TestWriteRadarAddsMappedETFWithoutTouchingSnapshot(t *testing.T) {
 	}
 }
 
-// v7-W3 评审第 4 条：看盘页认得的指数才标 watchable（000922 不认得，点进去是半空页）；全收益指数不标。
+// v7-W3 评审第 4 条：看盘页认得的指数才标 watchable；全收益指数不标。000922 中证红利在 v9 L13-B 加进指数名单后可以打开。
 func TestRadarMarksWatchableIndices(t *testing.T) {
 	out := radarWithETF([]radarRow{{Code: "000300"}, {Code: "000852"}, {Code: "000922"}, {Code: "H00300", IsTR: true}}, nil)
-	want := []bool{true, true, false, false}
+	want := []bool{true, true, true, false}
 	for i, item := range out {
 		if item.Watchable != want[i] {
 			t.Fatalf("%s watchable = %v, want %v", item.Code, item.Watchable, want[i])

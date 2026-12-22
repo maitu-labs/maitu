@@ -297,13 +297,43 @@ export function priceHeader(estimated: boolean, closeDate: string | null | undef
   return m ? `成本 / 收盘价（${m[1]}-${m[2]}）` : '成本 / 收盘价'
 }
 
+export type LiveBasis = 'live' | 'close' | 'daily'
+type BasisLike = { asOf: string; basis?: LiveBasis; day?: string }
+const monthDay = (date: string | null | undefined) => /^\d{4}-(\d{2}-\d{2})/.exec(String(date ?? ''))?.[1] ?? ''
+
+/** 金额口径的角标（v9 L13-A）：盘中“盘中估算 10:31”，收盘后“收盘 15:00”，当天日线入库后“收盘 12-22”。 */
+export function basisBadge(live: BasisLike): string {
+  if (live.basis === 'close') return '收盘 15:00'
+  if (live.basis === 'daily') return `收盘 ${monthDay(live.day)}`.trim()
+  return estimatedBadge(live.asOf)
+}
+
+/** 角标的悬停：这个数怎么来的，哪些格子还是上一个收盘日的。 */
+export function basisTip(basis: LiveBasis | undefined): string {
+  const rest = '净值曲线、回撤、超额和风控额度按上一个收盘价计算'
+  if (basis === 'close') return `按今天 15:00 的收盘报价计算，当晚日线同步后以入库的收盘价为准；${rest}，次日更新`
+  if (basis === 'daily') return `按今天已入库的收盘价计算；${rest}，次日更新`
+  return `按实时价估算，结算以收盘为准；${rest}`
+}
+
+/**
+ * /live 隔多久取一次（毫秒，null 不取）：交易时段 5 秒；收盘后到 15:06 仍 5 秒（收盘竞价的成交价可能晚几秒出来），
+ * 之后每分钟一次，等当天日线入库；入库后不再取。盘前、休市日不取。
+ */
+export function livePollMs(phase: string, live: { asOf: string; basis?: LiveBasis } | null | undefined): number | null {
+  if (ESTIMATED_PHASES.has(phase)) return 5000
+  if (phase !== 'closed' || live?.basis === 'daily') return null
+  const hm = /T(\d{2}:\d{2})/.exec(live?.asOf ?? '')?.[1] ?? ''
+  return hm !== '' && hm < '15:06' ? 5000 : 60_000
+}
+
 /** 没有可用实时价、按收盘价计的原因（GET /live 的 rows[].reason）。 */
 export type AtCloseReason = 'missing' | 'suspect' | 'halted' | 'exrights'
 export const AT_CLOSE_TEXT: Record<AtCloseReason, string> = { missing: '暂无报价', suspect: '报价待核', halted: '停牌', exrights: '今日除权' }
 const AT_CLOSE_WHY: Record<AtCloseReason, string> = {
   missing: '这一刻取不到实时报价（行情源失败）',
   suspect: '行情源的价格偏离本地收盘过大，暂不采用',
-  halted: '行情源的报价不是今天的，按停牌处理',
+  halted: '停牌，今天没有成交',
   exrights: '今天除权除息：持股数在收盘同步后才折算，按除权后的价算市值会偏低',
 }
 
@@ -325,7 +355,7 @@ export function atCloseWhy(reason: string | undefined): string {
   return AT_CLOSE_WHY[reason as AtCloseReason] ? `${AT_CLOSE_WHY[reason as AtCloseReason]}；市值按上一个收盘价计，今日盈亏不计` : ''
 }
 
-export type LiveQuoteLike = { price: number; preClose: number; time: string; suspect?: boolean }
+export type LiveQuoteLike = { price: number; preClose: number; time: string; suspect?: boolean; halted?: boolean }
 export type LiveRowLike = { price: number | null; preClose: number | null; quoted: boolean; suspect?: boolean; reason?: string; quoteTime?: string }
 export type ShownPrice = { price: number | null; preClose: number | null; time: string; from: 'push' | 'poll' | 'none'; suspect: boolean }
 
@@ -337,6 +367,7 @@ export type ShownPrice = { price: number | null; preClose: number | null; time: 
 export function shownPrice(push: LiveQuoteLike | null | undefined, streamStalled: boolean, row: LiveRowLike | null | undefined): ShownPrice {
   if (row?.suspect || (!streamStalled && push?.suspect)) return { price: null, preClose: null, time: '', from: 'none', suspect: true }
   if (row && !row.quoted && row.reason) return { price: null, preClose: null, time: '', from: 'none', suspect: false }
+  if (!streamStalled && push?.halted) return { price: null, preClose: null, time: '', from: 'none', suspect: false }
   if (push && !streamStalled && push.price > 0) return { price: push.price, preClose: push.preClose > 0 ? push.preClose : null, time: push.time, from: 'push', suspect: false }
   if (row?.quoted && row.price != null && row.price > 0) return { price: row.price, preClose: row.preClose, time: row.quoteTime ?? '', from: 'poll', suspect: false }
   return { price: null, preClose: null, time: '', from: 'none', suspect: false }

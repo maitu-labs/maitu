@@ -86,12 +86,13 @@
               var href = m.f[list[i]]
               if (!href) continue
               var link = document.createElement('link')
+              // 样式表与模块都按 CORS 方式取（Vite 插入的 <link rel="stylesheet"> 带 crossorigin），预加载要一致，否则取了不用还报警告。
+              link.crossOrigin = ''
               if (/\.css$/.test(href)) {
                 link.rel = 'preload'
                 link.as = 'style'
               } else {
                 link.rel = 'modulepreload'
-                link.crossOrigin = ''
               }
               link.href = href
               document.head.appendChild(link)

@@ -91,26 +91,28 @@ type Engine struct {
 	now     func() time.Time
 	guard   *priceGuard
 
-	mu        sync.Mutex
-	publish   Publisher
-	want      map[Key]bool // 需要快照的证券（推送中心订阅 ∪ 焦点 ∪ 首页持有）
-	hubQuotes []Key
-	holds     map[Key]time.Time // Hold 持有到期时间
-	focus     []Key             // 焦点证券（按开始时间排序）
-	focusAt   map[Key]time.Time
-	last      map[Key]Quote
-	lastPub   map[Key]time.Time
-	seq       uint64
-	firstOK   map[Key]bool // 非交易时段已取到首帧
-	retry     map[Key]*retryState
-	series    map[Key]*series
-	detailTry map[Key]*retryState
-	nameCache map[Key]string
-	nameMiss  map[Key]time.Time // 查不到名称的时间：1 分钟后再查（名称表由后台补名，稍后才有）
-	resolving bool
-	feeds     map[Lane]string
-	stats     statsRing
-	pushLat   latencyRing
+	mu         sync.Mutex
+	publish    Publisher
+	want       map[Key]bool // 需要快照的证券（推送中心订阅 ∪ 焦点 ∪ 首页持有）
+	hubQuotes  []Key
+	holds      map[Key]time.Time // Hold 持有到期时间
+	focus      []Key             // 焦点证券（按开始时间排序）
+	focusAt    map[Key]time.Time
+	last       map[Key]Quote
+	lastPub    map[Key]time.Time
+	seq        uint64
+	firstOK    map[Key]bool // 非交易时段已取到首帧
+	retry      map[Key]*retryState
+	series     map[Key]*series
+	detailTry  map[Key]*retryState
+	nameCache  map[Key]string
+	nameMiss   map[Key]time.Time // 查不到名称的时间：1 分钟后再查（名称表由后台补名，稍后才有）
+	resolving  bool
+	feeds      map[Lane]string
+	stats      statsRing
+	pushLat    latencyRing
+	halts      map[Key]haltState // 没有成交也没有盘口的证券是否停牌（见 halt.go）
+	haltAsking bool
 
 	wake   [3]chan struct{}
 	ctx    context.Context
@@ -126,7 +128,7 @@ func New(opt Options) *Engine {
 		trading: opt.Trading, now: opt.Now, guard: newPriceGuard(opt.RefClose),
 		want: map[Key]bool{}, holds: map[Key]time.Time{}, focusAt: map[Key]time.Time{}, last: map[Key]Quote{}, lastPub: map[Key]time.Time{},
 		firstOK: map[Key]bool{}, retry: map[Key]*retryState{}, series: map[Key]*series{}, detailTry: map[Key]*retryState{},
-		nameCache: map[Key]string{}, nameMiss: map[Key]time.Time{}, feeds: map[Lane]string{},
+		nameCache: map[Key]string{}, nameMiss: map[Key]time.Time{}, feeds: map[Lane]string{}, halts: map[Key]haltState{},
 		wake: [3]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)},
 		ctx:  ctx, cancel: cancel,
 	}
@@ -326,10 +328,13 @@ func (e *Engine) Quotes(ctx context.Context, keys []Key, maxAge time.Duration) (
 	if len(missing) > 0 {
 		trading := e.trading(now)
 		got, _ := e.fetch(ctx, LaneList, missing, !trading, func(chunk map[Key]Quote) { e.ingest(chunk, trading, e.cfg.KeepAlive) })
+		preferred := e.sel.preferred()
 		e.mu.Lock()
 		for k, q := range got {
 			if last, ok := e.last[k]; ok {
 				q = last // 带上名称、feed 与 seq
+			} else { // 没有持有的证券不进缓存：同样补上名称、是否交易时段与供数状态，否则页面盘中会写“已收盘”
+				e.annotateLocked(k, &q, trading, preferred)
 			}
 			out[k] = q
 		}
@@ -348,8 +353,10 @@ func (e *Engine) missingNamesLocked() []Key {
 			continue
 		}
 		if k.Kind == KindIndex {
-			e.nameCache[k] = indexNames[k.Code]
-			continue
+			if name := indexNames[k.Code]; name != "" {
+				e.nameCache[k] = name
+				continue
+			}
 		}
 		out = append(out, k)
 	}
@@ -389,10 +396,14 @@ func (e *Engine) resolveNames(resolve NameResolver, keys []Key) {
 // nameRetry 是查不到名称时的重查间隔。
 const nameRetry = time.Minute
 
-// indexNames 是首页与看盘常用指数的名称。
+// IndexName 返回内置名单里的指数名称（带市场前缀的代码），没有时为空串。
+func IndexName(code string) string { return indexNames[code] }
+
+// indexNames 是首页与看盘常用指数的名称。与 ds.MajorIndices 的一致性由 web 包的测试守着；不在这里的指数由 NameResolver 查（见 web.quoteNames）。
 var indexNames = map[string]string{
 	"sh000001": "上证指数", "sz399001": "深证成指", "sz399006": "创业板指", "sh000300": "沪深300", "sh000016": "上证50",
 	"sh000905": "中证500", "sh000852": "中证1000", "sh000688": "科创50", "bj899050": "北证50", "sz399005": "中小100",
+	"sh000922": "中证红利", "sh000985": "中证全指",
 }
 
 // focusKeys 返回此刻的焦点证券（≤MaxFocus）与列表证券。
@@ -569,6 +580,8 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 	primaryOK := len(order) > 0 && order[0].Name() == preferred
 	result := make(map[Key]Quote, len(keys))
 	rejected := map[Key]float64{} // 价格不合理被拒的证券 → 本地参考收盘
+	var haltAsk []Key             // 没有成交也没有盘口、要确认是不是停牌的证券
+	defer func() { e.confirmHaltsAsync(haltAsk) }()
 	remaining := keys
 	for _, src := range order {
 		if len(remaining) == 0 {
@@ -595,6 +608,9 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 				primaryOK = false
 			}
 			e.sel.record(src.Name(), e.now(), latency, err)
+			if err == nil || len(got) > 0 {
+				haltAsk = append(haltAsk, e.markHalts(got, src.Stamped())...)
+			}
 			fresh := make(map[Key]Quote, len(got))
 			for k, q := range got {
 				if _, dup := result[k]; !dup {
@@ -654,24 +670,10 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 		if !e.want[k] {
 			continue
 		}
-		q.Kind, q.Code = k.Kind, k.Code
-		if name := e.nameCache[k]; name != "" {
-			q.Name = name
-		}
-		q.Trading = trading
 		if q.RecvAt == 0 {
 			q.RecvAt = now.UnixMilli()
 		}
-		switch {
-		case q.Suspect:
-			q.Feed = "suspect" // 价格待核：所有源的价格都偏离本地收盘过大
-		case !trading:
-			q.Feed = "closed"
-		case q.Source == preferred:
-			q.Feed = "live"
-		default:
-			q.Feed = "backup"
-		}
+		e.annotateLocked(k, &q, trading, preferred)
 		prev, had := e.last[k]
 		keepAlive := now.Sub(e.lastPub[k]) >= keepAliveEvery
 		if had && !keepAlive && trading && !q.Suspect && (sameContent(prev, q) || sameSnapshot(prev, q) ||
@@ -713,6 +715,25 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 	}
 	for _, p := range out {
 		publish(p.topic, p.event, p.data)
+	}
+}
+
+// annotateLocked 给一笔快照补上证券、名称、是否交易时段与供数状态（调用方持锁）。
+func (e *Engine) annotateLocked(k Key, q *Quote, trading bool, preferred string) {
+	q.Kind, q.Code = k.Kind, k.Code
+	if name := e.nameCache[k]; name != "" {
+		q.Name = name
+	}
+	q.Trading = trading
+	switch {
+	case q.Suspect:
+		q.Feed = "suspect" // 价格待核：所有源的价格都偏离本地收盘过大
+	case !trading:
+		q.Feed = "closed"
+	case q.Source == preferred:
+		q.Feed = "live"
+	default:
+		q.Feed = "backup"
 	}
 }
 

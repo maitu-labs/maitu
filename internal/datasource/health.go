@@ -145,6 +145,11 @@ func RestoreSourceHealth(deltas []SourceHealth) {
 // 板块（tdx-mac）与盘中监控（tdx-quote）各自单独记录。
 const TDXHealthHost = "tdx"
 
+// TDXMaxIdleReuse：闲置超过这么久的连接不再复用，直接新建。
+// 实测（2026-12-22，56 台内置主站）：绝大多数主站在连接空闲 60–70 秒后主动断开；而 gotdx 对 2 分钟内用过的连接
+// 不发心跳，发现不了。每天 17:30 极速同步拉完自选约 93 秒后才取证券清单，正好拿到已被断开的连接，首次必报 EOF。
+const TDXMaxIdleReuse = 30 * time.Second
+
 // RecordTCPHealth 记录一次非 HTTP 上游调用（如通达信 TCP）：成功记 200、失败记 0（网络错误）；
 // 调用方取消（ctx 已结束）不计入，避免关停或用户中断把上游记成不健康。
 func RecordTCPHealth(ctx context.Context, host string, started time.Time, err error) {

@@ -344,3 +344,10 @@ func (r *Runner) collectNames(ctx context.Context) {
 		}
 	}
 }
+
+// FetchIndexNames 向腾讯查指数名称（带市场前缀的代码 → 名称），境内接口直连。
+func FetchIndexNames(ctx context.Context, keys []string) (map[string]string, error) {
+	return tencent.KeyedNames(ctx, indexNameHTTP, keys)
+}
+
+var indexNameHTTP = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}

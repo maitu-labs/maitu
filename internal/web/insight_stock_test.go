@@ -406,3 +406,21 @@ func TestStockDiagInsightWithModel(t *testing.T) {
 		t.Fatalf("budget used = %d, %v (want 2)", used, err)
 	}
 }
+
+// v7 终审 P2-11：停牌的股票不写“涨跌 0.00%”和“跑赢大盘”，首句写“停牌”，公告照常带上。
+func TestStockTodayHalted(t *testing.T) {
+	in := sampleStockToday()
+	in.Halted, in.Pct, in.Amount, in.Unusual = true, 0, 0, nil
+	p := stockTodayPack(in)
+	for _, label := range []string{tdPct, tdVsInd, tdVsIdx + "（沪深300）"} {
+		if _, ok := findFact(p, label); ok {
+			t.Errorf("停牌时不该有 %s", label)
+		}
+	}
+	rule := stockTodayRule(p)
+	assertRuleClean(t, "stock_today halted", rule, p)
+	head, _ := insight.Split(rule)
+	if !strings.HasPrefix(head, "停牌[") || strings.Contains(head, "0.00%") || strings.Contains(head, "跑赢") || !strings.Contains(head, "近 3 天公告 1 条") {
+		t.Fatalf("headline = %q", head)
+	}
+}

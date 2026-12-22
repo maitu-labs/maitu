@@ -52,10 +52,25 @@ test('status line outside trading hours: closed, lunch break, before open, previ
   assert.equal(closed.text, '已收盘 · 最后快照 15:00:03')
   assert.equal(closed.detail, '腾讯')
   assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 11:30:01' }), 'connected', 0, '2026-12-10').text, '午间休市 · 最后快照 11:30:01')
-  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 09:25:03' }), 'connected', 0, '2026-12-10').text, '未开盘 · 最新快照 09:25:03')
+  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 09:25:03' }), 'connected', 0, '2026-12-10').text, '即将开盘 · 最后快照 09:25:03')
   assert.equal(statusView(q({ trading: false, feed: 'closed', date: '2026-12-10', time: '2026-12-10 15:00:03' }), 'connected', 0, '2026-12-11').text, '已收盘 · 最后快照 12-10 15:00:03')
   // 旧链路没有 feed 字段，只看 trading
   assert.equal(statusView(q({ trading: false, feed: '', time: '2026-12-10 15:00:03' }), 'connected', 0, '2026-12-10').tone, 'closed')
+})
+
+test('before the open the header uses the top bar wording, never 已收盘 or 未开盘', () => {
+  const pre = { phase: 'pre', label: '盘前' }
+  const old = q({ trading: false, feed: 'closed', date: '2026-12-21', time: '2026-12-21 16:14:41' })
+  assert.equal(statusView(old, 'connected', 0, '2026-12-22', pre).text, '盘前 · 最后快照 12-21 16:14:41')
+  const fresh = q({ trading: false, feed: 'closed', date: '2026-12-22', time: '2026-12-22 09:10:18' })
+  assert.equal(statusView(fresh, 'connected', 0, '2026-12-22', pre).text, '盘前 · 最后快照 09:10:18')
+  assert.equal(statusView(fresh, 'connected', 0, '2026-12-22').text, '盘前 · 最后快照 09:10:18', 'same word before the market status arrives')
+  assert.equal(statusView(old, 'connected', 0, '2026-12-22', { phase: 'preopen', label: '即将开盘' }).text, '即将开盘 · 最后快照 12-21 16:14:41')
+  // 其余时段照旧
+  const at = (time, phase, label) => statusView(q({ trading: false, feed: 'closed', date: '2026-12-22', time: `2026-12-22 ${time}` }), 'connected', 0, '2026-12-22', { phase, label }).text
+  assert.equal(at('11:30:01', 'lunch', '午间休市'), '午间休市 · 最后快照 11:30:01')
+  assert.equal(at('15:00:03', 'closed', '已收盘'), '已收盘 · 最后快照 15:00:03')
+  assert.equal(statusView(old, 'connected', 0, '2026-12-26', { phase: 'holiday', label: '休市' }).text, '已收盘 · 最后快照 12-21 16:14:41')
 })
 
 test('volume, money and trading-minute formatting', () => {
@@ -201,7 +216,7 @@ test('watch list summary: equal weight for watchlist, market-value weight for ho
 })
 
 test('v7-W7 watch list sort is stable and puts unquoted rows last', async () => {
-  const { sortWatchItems, parseWatchSort, feedNote, LIST_TOPIC_CAP } = await import('./watchModel.ts')
+  const { sortWatchItems, parseWatchSort, LIST_TOPIC_CAP } = await import('./watchModel.ts')
   const items = [{ c: 'a', p: 0.01 }, { c: 'b', p: null }, { c: 'c', p: -0.03 }, { c: 'd', p: 0.05 }, { c: 'e', p: 0.01 }, { c: 'f', p: undefined }]
   const pct = (it) => it.p
   assert.equal(sortWatchItems(items, pct, 'default'), items)
@@ -211,9 +226,6 @@ test('v7-W7 watch list sort is stable and puts unquoted rows last', async () => 
   assert.equal(parseWatchSort('bogus'), 'default')
   assert.equal(parseWatchSort(null), 'default')
   assert.ok(LIST_TOPIC_CAP <= 80 - 6 - 1 - 1)
-  assert.equal(feedNote({ realtime: 75, subscribed: 60, dropped: 0 }), '共 75 只，前 60 只推送实时价')
-  assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 3 }), '推送名额已满，另有 3 只没有实时价')
-  assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 0 }), '')
 })
 
 test('v7-W7 outer/inner volume uses a compact form that does not wrap', async () => {

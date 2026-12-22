@@ -31,7 +31,7 @@ function insertLinks(files: string[], rel: LinkRel) {
     const el = document.createElement('link')
     el.rel = link.rel
     if (link.as) el.as = link.as
-    if (link.rel === 'modulepreload') el.crossOrigin = ''
+    el.crossOrigin = '' // 与 Vite 插入的样式表、模块一致（见 index.html 的 mt-boot）
     el.href = link.href
     document.head.appendChild(el)
   }

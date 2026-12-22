@@ -77,7 +77,7 @@ func TestStrategySimPreviewThenConfirmedOrders(t *testing.T) {
 	}
 	limitedPath := fmt.Sprintf("/api/sim/accounts/%d/from-strategy", limitedID)
 	denied := do(h, http.MethodPost, limitedPath, body+`}`, cookies, "http://mt.local")
-	if denied.Code != http.StatusBadRequest || !strings.Contains(denied.Body.String(), "超过上限 1000 元") {
+	if denied.Code != http.StatusBadRequest || !strings.Contains(denied.Body.String(), "超过上限 1,000 元") {
 		t.Fatalf("risk-limited strategy preview: %d %s", denied.Code, denied.Body)
 	}
 	orders, err = st.SimOrders(t.Context(), limitedID)

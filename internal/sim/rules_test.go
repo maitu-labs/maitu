@@ -85,3 +85,32 @@ func TestRiskRulesValidateAndNormalize(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// v7 终审 P2-5：拦截原因里名称在前、代码在后，金额带千分位；取不到名称时只写代码。
+func TestRiskRejectText(t *testing.T) {
+	st := State{Cash: 1e6, Equity: 1e6}
+	o := Order{Code: "600001", Kind: "stock", Side: Buy, Qty: 10000, Source: "manual"}
+	for _, c := range []struct {
+		rules RiskRules
+		names map[string]string
+		want  string
+	}{
+		{RiskRules{MaxDailyBuy: 50000}, nil, "当日累计买入约 0 元，加上本笔 100,000 元超过单日上限 50,000 元"},
+		{RiskRules{Blacklist: []string{"600001"}}, map[string]string{"600001": "邯郸钢铁"}, "邯郸钢铁 600001 在风控黑名单中，禁止买入"},
+		{RiskRules{Blacklist: []string{"600001"}}, nil, "600001 在风控黑名单中，禁止买入"},
+		{RiskRules{RejectST: true}, map[string]string{"600001": "*ST 某某"}, "*ST 某某 600001 为风险警示或退市整理股，风控禁止买入"},
+	} {
+		if err := riskCheck(t, c.rules, o, st, nil, nil, c.names); err == nil || err.Error() != c.want {
+			t.Errorf("got %v, want %q", err, c.want)
+		}
+	}
+	p := DefaultParams()
+	p.MaxOrderAmount = 50000
+	in := CheckInput{Order: o, State: st, Price: 15.0093}
+	if err := (BasicChecker{}).Check(in, p); err == nil || err.Error() != "单笔金额约 150,093 元，超过上限 50,000 元" {
+		t.Errorf("got %v", err)
+	}
+	if got := PriceLimitRate("302132", "中航成飞"); got != .20 {
+		t.Errorf("302 号段按创业板 20%%，得到 %v", got)
+	}
+}

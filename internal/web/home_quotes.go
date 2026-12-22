@@ -297,7 +297,7 @@ func (s *Server) engineKeyed(ctx context.Context, items []keyedQuote, now time.T
 // liveQuoteFromEngine 把引擎快照转成 LiveQuote（字段同名同口径）。
 func liveQuoteFromEngine(q quote.Quote) LiveQuote {
 	out := LiveQuote{Kind: q.Kind, Code: q.Code, Name: q.Name, Price: q.Price, PreClose: q.PreClose, Open: q.Open, High: q.High, Low: q.Low,
-		Change: q.Change, ChangePct: q.ChangePct, Volume: q.Volume, Amount: q.Amount, Date: q.Date, Time: q.Time, Trading: q.Trading, Source: q.Source}
+		Change: q.Change, ChangePct: q.ChangePct, Volume: q.Volume, Amount: q.Amount, Date: q.Date, Time: q.Time, Trading: q.Trading, Halted: q.Halted, Source: q.Source}
 	for _, l := range q.Bids {
 		out.Bids = append(out.Bids, QuoteLevel{Price: l.Price, Vol: l.Vol})
 	}
