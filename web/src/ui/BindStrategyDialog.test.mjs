@@ -57,5 +57,6 @@ test('v7：当天分数不完整时，策略跟踪那一行只写一句，解释
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('../SimFollow.tsx', import.meta.url), 'utf8')
   assert.match(src, /\{b\.hold && <p[^>]*data-field="hold" title=\{b\.hold\.tip\}>\{b\.hold\.text\}<\/p>\}/)
+  assert.match(src, /b\.hold\?\.long && <span className="tag tag-bad"[^>]*title="[^"]*数据健康/, '连续多天取不到时单独醒目提示')
   assert.match(src, /pv\.gap && /, '立即试算写明那天的数据不完整')
 })

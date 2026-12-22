@@ -1749,8 +1749,8 @@ export type SimBindingInfo = {
   gone?: boolean
   ownedValue: number; ownedCodes: number
   target: SimTrackState | null
-  /** 最近一个收盘日因为分数或日线不完整没有评估：text 直接显示，tip 放悬停。 */
-  hold?: { date: string; text: string; tip: string; closed: boolean }
+  /** 最近一个收盘日因为分数或日线不完整没有评估：text 直接显示，tip 放悬停；long 非空表示同一维连续两天以上取不到，单独醒目提示。 */
+  hold?: { date: string; text: string; tip: string; closed: boolean; long?: string }
   nextEvalAt: string
   live: SimStrategyLive
 }

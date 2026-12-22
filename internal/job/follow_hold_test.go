@@ -417,14 +417,171 @@ func TestScoreGap(t *testing.T) {
 		{"当天没有分数", []engine.Day{full}, ones, "分数没算出"},
 		{"从没有分数", nil, ones, "分数没算出"},
 	} {
-		if got := scoreGap(c.days, day, c.weights); got != c.want {
+		if got := scoreGap(c.days, day, c.weights).Text; got != c.want {
 			t.Errorf("%s：%q，应为 %q", c.name, got, c.want)
 		}
 	}
 	// 从没回填过全市场日线（广度整段没有）又用了备用估值：不能算成缺市场广度。
 	d := full
 	d.Date, d.Breadth, d.T[2], d.Degraded = day, nan, nan, true
-	if got := scoreGap([]engine.Day{d}, day, ones); got != "" {
+	if got := scoreGap([]engine.Day{d}, day, ones).Text; got != "" {
 		t.Errorf("整段没有的维度不算缺：%q", got)
 	}
+}
+
+// 连续两个以上交易日取不到同一维：写明哪一维、几天；只缺一天的不算。
+func TestScoreGapReportsLongMissingDims(t *testing.T) {
+	nan := math.NaN()
+	day := func(date string, t2, t3 float64) engine.Day {
+		return engine.Day{Date: date, Heat: 1, Leverage: 1, Breadth: 1, RMix: 1, T: [4]float64{50, t2, t3, 50}, TS: 50, Degraded: math.IsNaN(t2) || math.IsNaN(t3)}
+	}
+	ones := [4]float64{1, 1, 1, 1}
+	one := scoreGap([]engine.Day{day("2026-11-30", 50, 50), day("2026-12-01", 50, nan)}, "2026-12-01", ones)
+	if one.Long != "" || !one.Bars {
+		t.Fatalf("只缺一天：%+v", one)
+	}
+	long := scoreGap([]engine.Day{day("2026-11-27", 50, 50), day("2026-11-30", 50, nan), day("2026-12-01", nan, nan)}, "2026-12-01", ones)
+	if long.Text != "分数缺「两融杠杆、市场广度」维度" || long.Long != "「市场广度」连续 2 个交易日缺数据" {
+		t.Fatalf("市场广度连续两天：%+v", long)
+	}
+	lagged := scoreGap([]engine.Day{day("2026-11-30", nan, 50), day("2026-12-01", nan, 50)}, "2026-12-01", ones)
+	if lagged.Bars || lagged.Long != "「两融杠杆」连续 2 个交易日缺数据" {
+		t.Fatalf("两融杠杆连续两天，和全市场日线无关：%+v", lagged)
+	}
+}
+
+// 连续两天没补齐：标签写明哪一维、几天，新的收盘日出来到当天评估之前也不消失；补齐后去掉。
+func TestFollowHoldWarnsAfterConsecutiveMissingDays(t *testing.T) {
+	e := followHoldFixture(t)
+	ctx, r := t.Context(), e.r
+	r.followSimAccounts(ctx, e.clock)
+	if h := e.holds(t)[keyLayered]; h == nil || h.Long != "" {
+		t.Fatalf("第一天不提示连续：%+v", h)
+	}
+	e.clock = at("2026-12-02", "16:00")
+	if h := e.holds(t)[keyLayered]; h == nil || !strings.HasPrefix(h.Text, "12-01 没出提案") {
+		t.Fatalf("当天评估之前仍显示上一个收盘日的说明：%+v", h)
+	}
+	e.clock = at("2026-12-02", "17:31")
+	e.addDay(t, "2026-12-02")
+	e.score(t)
+	r.followSimAccounts(ctx, e.clock)
+	holds := e.holds(t)
+	for _, key := range []string{keyLayered, CustomStrategyKey(e.thermo)} {
+		if h := holds[key]; h == nil || h.Long != "「市场广度」连续 2 个交易日缺数据" {
+			t.Fatalf("%s 连续两天：%+v", key, h)
+		}
+	}
+	e.fillBreadth(t)
+	if h := e.holds(t)[keyLayered]; h != nil {
+		t.Fatalf("补齐后去掉：%+v", h)
+	}
+}
+
+// 全市场同步设为“仅手动”：悬停里说明要手动同步。
+func TestFollowHoldTipMentionsManualFullSync(t *testing.T) {
+	e := followHoldFixture(t)
+	ctx, r := t.Context(), e.r
+	r.followSimAccounts(ctx, e.clock)
+	if h := e.holds(t)[keyLayered]; h == nil || strings.Contains(h.Tip, "手动") {
+		t.Fatalf("自动同步时不提手动：%+v", h)
+	}
+	if err := r.store.SetSetting(ctx, SettingFullStocksMode, FullStocksManual); err != nil {
+		t.Fatal(err)
+	}
+	for _, clock := range []string{"17:40", "22:30"} {
+		e.clock = at("2026-12-01", clock)
+		if h := e.holds(t)[keyLayered]; h == nil || !strings.Contains(h.Tip, "要手动同步一次才会评估") {
+			t.Fatalf("%s：%+v", clock, h)
+		}
+	}
+}
+
+// 批准旧提案被拒的原因：当天等补齐、截止没补齐、截止后才补齐，三种写法不同；都不作废旧提案。
+func TestApproveReasonWhileDataIncomplete(t *testing.T) {
+	e := followHoldFixture(t)
+	ctx, r := t.Context(), e.r
+	old := e.savePending(t, keyLayered, "2026-11-30")
+	r.followSimAccounts(ctx, e.clock)
+	check := func(name string, want ...string) {
+		t.Helper()
+		_, err := r.ApproveSimProposal(ctx, e.account, old.ID, e.clock)
+		if err == nil || errors.Is(err, store.ErrSimProposalChanged) {
+			t.Fatalf("%s：应拒绝但不作废：%v", name, err)
+		}
+		for _, w := range want {
+			if !strings.Contains(err.Error(), w) {
+				t.Fatalf("%s 应写明“%s”：%v", name, w, err)
+			}
+		}
+		if p, err := r.store.SimProposal(ctx, e.account, old.ID); err != nil || p.Status != "pending" {
+			t.Fatalf("%s：旧提案应保留：%+v %v", name, p, err)
+		}
+	}
+	check("当天等补齐", "今天分数缺「市场广度」维度", "补齐后会重新评估")
+	e.clock = at("2026-12-02", "10:00")
+	check("昨天没补齐", "12-01 的分数缺「市场广度」维度", "等 12-02 收盘评估后的新提案")
+	e.clock = at("2026-12-01", "22:30")
+	e.fillBreadth(t)
+	e.clock = at("2026-12-02", "10:00")
+	check("截止后才补齐", "12-01 的数据到截止后才补齐", "等 12-02 收盘评估后的新提案")
+}
+
+// 启动检查：广度补齐后进程在重新评估之前退出。没补齐时不动；补齐了评估一次、巡检推一次；再启动不重复；过了截止不补。
+func TestRecheckHeldFollowsOnStart(t *testing.T) {
+	setup := func(t *testing.T) (*holdEnv, *[]notify.Message) {
+		e := followHoldFixture(t)
+		if err := e.r.store.SetCustomStrategyWatch(t.Context(), e.thermo, true); err != nil {
+			t.Fatal(err)
+		}
+		watcher := NewStrategyWatcher(e.r, nil)
+		pushed := &[]notify.Message{}
+		watcher.send = func(_ context.Context, m notify.Message) { *pushed = append(*pushed, m) }
+		e.r.SetStrategyWatcher(watcher)
+		e.r.followSimAccounts(t.Context(), e.clock)
+		return e, pushed
+	}
+	// 只把日线和广度落库，分数和评估都没来得及做。
+	fillOnly := func(t *testing.T, e *holdEnv) {
+		t.Helper()
+		bars := e.src.bars["600010"]
+		if err := e.r.store.SaveStockBars(t.Context(), "fixture", map[string][]ds.StockBar{"600010": bars[len(bars)-1:]}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.r.computeDerived(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("补齐后补评一次", func(t *testing.T) {
+		e, pushed := setup(t)
+		thermoKey := CustomStrategyKey(e.thermo)
+		e.r.RecheckHeldFollows(t.Context())
+		if got := e.proposals(t); len(got[keyLayered+"@2026-12-01"]) != 0 || len(*pushed) != 0 || e.holds(t)[keyLayered] == nil {
+			t.Fatalf("没补齐时照旧等：%+v %+v", got, *pushed)
+		}
+		fillOnly(t, e)
+		e.clock = at("2026-12-01", "18:30")
+		for range 2 {
+			e.r.RecheckHeldFollows(t.Context())
+		}
+		got := e.proposals(t)
+		if len(got[keyLayered+"@2026-12-01"]) != 1 || len(got[thermoKey+"@2026-12-01"]) != 1 || len(*pushed) != 1 {
+			t.Fatalf("补评一次、推一次：%+v %+v", got, *pushed)
+		}
+		if h := e.holds(t)[keyLayered]; h != nil {
+			t.Fatalf("评估后清掉记录：%+v", h)
+		}
+		if n := len(e.r.strategyWatcher.dates); n != 0 {
+			t.Fatal("启动检查不排完整巡检，免得又触发盘后简报")
+		}
+	})
+	t.Run("过了截止不补", func(t *testing.T) {
+		e, pushed := setup(t)
+		fillOnly(t, e)
+		e.clock = at("2026-12-01", "22:30")
+		e.r.RecheckHeldFollows(t.Context())
+		if got := e.proposals(t); len(got[keyLayered+"@2026-12-01"]) != 0 || len(*pushed) != 0 {
+			t.Fatalf("过了截止：%+v %+v", got, *pushed)
+		}
+	})
 }

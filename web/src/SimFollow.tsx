@@ -139,6 +139,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
               {b.kindLabel && <span className="tag tag-muted">{b.kindLabel}</span>}
               {b.source && <span className="tag tag-muted">{SOURCE_TEXT[b.source] ?? b.source}</span>}
               {check && <span className={`tag ${check.tone}`}>{check.text}</span>}
+              {b.hold?.long && <span className="tag tag-bad" data-field="hold-long" title="补齐之前不会出新提案。到“系统 → 数据健康”看原因并补数。">{b.hold.long}</span>}
               {b.gone && <span className="tag tag-bad">策略已删除</span>}
             </div>
             <div className="muted flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
