@@ -52,7 +52,7 @@ func (s *Source) perpGet(ctx context.Context, path string, v any) error {
 		if errors.As(err, &he) && (he.Status == http.StatusUnavailableForLegalReasons || he.Status == http.StatusForbidden) {
 			s.perpGate.Block(base, s.now())
 		}
-		return fmt.Errorf("binance: %w", err)
+		return fmt.Errorf("binance: %w", notListed(err))
 	}
 	if err := json.Unmarshal(body, v); err != nil {
 		return fmt.Errorf("binance: decode %.200s: %w", body, err)

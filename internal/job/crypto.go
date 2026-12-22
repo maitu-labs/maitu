@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -116,6 +115,7 @@ func (c *CryptoSyncer) Reconfigure(sources []ds.KlineSource, symbols []string, h
 	c.mu.Lock()
 	c.sources = sources
 	c.symbols = append([]string(nil), symbols...)
+	c.unlisted = nil // 改了关注列表或数据源：旧的“没有上架”冷却作废，下一轮重新试
 	c.history = history
 	if c.every != every {
 		c.every = every
@@ -237,7 +237,7 @@ func (c *CryptoSyncer) SyncOnce(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			n, src, err := c.syncOne(ctx, sym, iv, history[iv], sources)
+			n, src, err := c.syncOne(ctx, sym, iv, history[iv], sources, logf)
 			if err != nil {
 				errs++
 				logf("✗ %s %s：%v", sym, iv, err)
@@ -257,19 +257,19 @@ func (c *CryptoSyncer) SyncOnce(ctx context.Context) error {
 	return nil
 }
 
-func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string, historyDays int, sources []ds.KlineSource) (int, string, error) {
+func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string, historyDays int, sources []ds.KlineSource, logf func(string, ...any)) (int, string, error) {
 	d := ds.KlineIntervals[iv]
 	nowT := c.now()
 	now := nowT.UnixMilli()
 	var errs []error
-	var skipped []string
+	var skipped, newlyUnlisted []string
 	total := 0
 	names := make([]string, 0, len(sources))
 	for _, s := range sources {
 		if s == nil {
 			continue
 		}
-		if c.isUnlisted(s.Name(), sym, nowT) {
+		if c.isUnlisted(unlistedKey("spot", s.Name(), sym), nowT) {
 			skipped = append(skipped, s.Name())
 			continue
 		}
@@ -284,9 +284,9 @@ func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string, historyDays 
 		from -= from % d.Milliseconds() // 对齐到周期边界
 		ks, err := s.Klines(ctx, sym, iv, from, now)
 		if err != nil {
-			if isUnlistedErr(err) {
-				c.markUnlisted(s.Name(), sym, nowT)
-				err = fmt.Errorf("%w（这个交易所可能没有上架该交易对，%s内不再请求）", err, cryptoUnlistedRetryText)
+			if errors.Is(err, ds.ErrSymbolNotListed) {
+				c.markUnlisted(unlistedKey("spot", s.Name(), sym), nowT)
+				newlyUnlisted = append(newlyUnlisted, s.Name())
 			}
 			errs = append(errs, fmt.Errorf("%s: %w", s.Name(), err))
 			continue
@@ -297,43 +297,87 @@ func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string, historyDays 
 		total += len(ks)
 		names = append(names, s.Name())
 	}
+	// 标记冷却的那一刻留痕：同步日志与进程日志各一行；另一家同步成功时也照写（否则这条信息随成功的返回值丢掉）。
+	for _, src := range newlyUnlisted {
+		provider := ""
+		if len(names) > 0 {
+			provider = "（由 " + venueNames(names) + " 提供）"
+		}
+		c.noteUnlisted(logf, "", src, sym, nowT, provider)
+	}
 	if len(names) > 0 {
 		return total, strings.Join(names, ","), nil
 	}
 	if len(errs) == 0 && len(skipped) > 0 {
 		// 所有交易所都在“没有上架”的冷却期里：照样报出来，不能让这个交易对悄悄停更。
-		return 0, "", fmt.Errorf("%s 都没有上架 %s，%s后再试", strings.Join(skipped, "、"), sym, cryptoUnlistedRetryText)
+		return 0, "", fmt.Errorf("%s 都没有上架 %s，%s 再试", venueNames(skipped), sym, c.unlistedUntilText(unlistedKey("spot", skipped[0], sym)))
 	}
 	return 0, "", errors.Join(errs...)
 }
 
-// cryptoUnlistedRetry 是“交易所没有这个交易对”的冷却时间：期间现货同步跳过这一对，过后再试一次（防止交易所新上架后一直不拉）。
-const (
-	cryptoUnlistedRetry     = 6 * time.Hour
-	cryptoUnlistedRetryText = "6 小时"
-)
+// cryptoUnlistedRetry 是“交易所没有上架这个交易对”（ds.ErrSymbolNotListed）的冷却时间：期间同步跳过这一对，
+// 过后再试一次（防止交易所新上架后一直不拉）。改关注列表、改永续配置或手动点同步时清空（ClearUnlisted）。
+const cryptoUnlistedRetry = 6 * time.Hour
 
-// isUnlistedErr 判断 K 线请求是否因交易对不存在失败：现货 K 线接口对不存在的交易对回 HTTP 400
-// （币安 {"code":-1121,"msg":"Invalid symbol."}）。周期非法在发请求前就被源拒绝，不会走到这里。
-func isUnlistedErr(err error) bool {
-	var he *ds.HTTPError
-	return errors.As(err, &he) && he.Status == http.StatusBadRequest
-}
+func unlistedKey(market, source, sym string) string { return market + "|" + source + "|" + sym }
 
-func (c *CryptoSyncer) markUnlisted(source, sym string, now time.Time) {
+func (c *CryptoSyncer) markUnlisted(key string, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.unlisted == nil {
 		c.unlisted = map[string]time.Time{}
 	}
-	c.unlisted[source+"|"+sym] = now.Add(cryptoUnlistedRetry)
+	c.unlisted[key] = now.Add(cryptoUnlistedRetry)
 }
 
-func (c *CryptoSyncer) isUnlisted(source, sym string, now time.Time) bool {
+func (c *CryptoSyncer) isUnlisted(key string, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	until, ok := c.unlisted[source+"|"+sym]
+	until, ok := c.unlisted[key]
 	return ok && now.Before(until)
+}
+
+// unlistedUntilText 返回冷却到期时间（北京时间 MM-DD HH:mm）。
+func (c *CryptoSyncer) unlistedUntilText(key string) string {
+	c.mu.Lock()
+	until := c.unlisted[key]
+	c.mu.Unlock()
+	return until.In(ds.Shanghai).Format("01-02 15:04")
+}
+
+// noteUnlisted 写“某交易所没有上架某交易对、到几点再试”：同步日志一行，进程日志一行。kind 为空是现货，“永续 ”是永续。
+func (c *CryptoSyncer) noteUnlisted(logf func(string, ...any), kind, source, sym string, now time.Time, provider string) {
+	until := now.Add(cryptoUnlistedRetry).In(ds.Shanghai).Format("01-02 15:04")
+	msg := fmt.Sprintf("%s%s 没有上架 %s，%s 前不再请求%s", kind, venueNames([]string{source}), sym, until, provider)
+	logf("ℹ %s", msg)
+	if c.logf != nil {
+		c.logf("加密同步：%s", msg)
+	}
+}
+
+// ClearUnlisted 清空全部“没有上架”冷却：改关注列表、改永续配置或手动点同步时调用，主人明确想再试一次。
+func (c *CryptoSyncer) ClearUnlisted() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.unlisted = nil
+	c.mu.Unlock()
+}
+
+func venueNames(names []string) string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		switch n {
+		case "binance":
+			out[i] = "币安"
+		case "okx":
+			out[i] = "OKX"
+		default:
+			out[i] = n
+		}
+	}
+	return strings.Join(out, "、")
 }
 
 // FetchRange 按需从数据源拉取 [from, to) 区间的 K 线并写入本地 DuckDB（用于实时补最新与向左无限翻页）。
