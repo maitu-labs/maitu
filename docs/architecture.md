@@ -53,7 +53,7 @@ flowchart TB
 4. `internal/web/home_bundle.go` 逐项调用各接口的处理函数，其中 `overview` 一项由 `internal/web/scores.go` 从 `internal/store` 读出打分结果；
 5. `TodayPage.tsx` 把这一项交给 `web/src/pages/today/PositionPanel.tsx` 显示。这一项没取到时，页面会单独请求 `GET /api/overview?recent=60`（`api.overviewRecent(60)`）。
 
-研究页 `web/src/pages/research/ValuationPage.tsx` 要看完整历史，直接调 `api.overview()`，后端是 `scores.go` 里的同一个处理函数。
+研究页 `web/src/pages/research/ValuationPage.tsx` 直接调 `api.overview()`，后端是 `scores.go` 里的同一个处理函数，只是走势取近 250 个交易日，首页只取 60 个。
 
 ## 2. 顶层目录
 
