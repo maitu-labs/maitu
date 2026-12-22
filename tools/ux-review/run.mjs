@@ -21,6 +21,8 @@
 //   UX_TARGET_LABEL  被评审版本的说明（例如镜像标签 main-86fc8a3），写进报告开头；不要写地址
 //   UX_PERF_JSON     perf.mjs 输出的 perf.json 路径；S18 用它对照方案 10.4 的目标值
 //   UX_US_CODES      S20 美股看盘要看的代码，逗号分隔（默认 QQQ,SPX）
+//   UX_BLOCK_AI      1 时拦掉所有 /api/ai/ 请求。在共享主实例上跑时必须打开：打开看盘页、云图会自动请求 AI 摘要，真的调用模型
+//                    （共享主实例的三条规则见 docs/ux-review/README.md 第 7 节：只走回环地址、一次登录复用并注销、拦掉模型请求）
 //   UX_AI_STUB       1 表示被评审实例的 AI 接口指向 tools/ux-review/ai-stub.py 回放桩（V7、V8 才会按样本原话调模型接口）
 import { createRequire } from 'node:module'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -57,6 +59,7 @@ const OUT = resolve(env.UX_OUT_DIR || join(tmpdir(), `mt-ux-review-${shanghaiSta
 const CODE = env.UX_CODE || '600519'
 const S7_MINUTES = Number(env.UX_S7_MINUTES || 5)
 const AI_STUB = env.UX_AI_STUB === '1'
+const BLOCK_AI = env.UX_BLOCK_AI === '1'
 // v4 P0：S18 读 perf.mjs 的结果（perf.json）对照方案 10.4 的目标值；不提供时 S18 只记线索。
 const PERF = (() => {
   if (!env.UX_PERF_JSON) return null
@@ -488,6 +491,7 @@ async function main() {
         ...(authState ? { storageState: authState } : {}),
       })
       // v5 W0：在页面脚本之前装上画布文字钩子，读 ECharts 画在 canvas 上的坐标轴标签（名称 + 代码检查）。
+      if (BLOCK_AI) await context.route('**/api/ai/**', (route) => route.abort())
       await context.addInitScript(installCanvasTextHook)
       await context.addInitScript(({ theme: t, fresh }) => {
         try {

@@ -35,6 +35,7 @@
   .crypto-dot.is-bad { background: var(--bad); }
 
   .crypto-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+  .crypto-toolbar.is-loading { min-height: 41px; }
   .crypto-toolbar > * { flex: none; }
   .crypto-toolbar .seg { padding: 2px; }
   .crypto-toolbar .seg button { height: 22px; padding: 0 7px; }
