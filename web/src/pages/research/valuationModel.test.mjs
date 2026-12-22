@@ -25,20 +25,27 @@ test('the history tab reuses the old history page charts without the page shell'
   assert.match(page, /section === 'history' && <Suspense/)
 })
 
-test('when today’s temperature is missing it falls back to the previous day: 33.9°（12-17，今日缺数据）', async () => {
-  const { temperatureFallback, scoreDayFor } = await import('./valuationModel.ts')
+test('today and research say the same sentence when today has no temperature (v7 H3)', async () => {
+  const { temperatureMissingLine } = await import('../../temperature.ts')
+  const { scoreDayFor } = await import('./valuationModel.ts')
   const last = { date: '2026-12-18', tS: null }
   const prev = { date: '2026-12-17', tS: 33.94 }
-  const label = temperatureFallback(last, prev, ['融资买入额'])
-  assert.deepEqual(label, { value: '33.9°', date: '12-17', note: '12-17，今日缺数据', title: '今日缺融资买入额，先显示上一交易日 2026-12-17 的温度；数据到齐后自动更新' })
-  assert.match(temperatureFallback(last, prev).title, /^今日有指标尚未发布/)
-  assert.equal(temperatureFallback({ date: '2026-12-18', tS: 40 }, prev), null, '今天算出来了就不用回落')
-  assert.equal(temperatureFallback(last, { date: '2026-12-17', tS: null }), null, '上一交易日也没有时不编数')
-  // 和首页“今日”的仓位卡同一句：同一个数、同一个日期、同样写“今日缺数据”。
-  const { temperatureFallback: homeFallback } = await import('../today/todayModel.ts')
-  const home = homeFallback(prev, { reason: '', missing: ['融资买入额'], fix: { action: 'sync-core', label: '' } })
-  assert.equal(home.text, `温度 ${label.value}（${label.note}）`, "首页与估值页同一句：33.9°（12-17，今日缺数据）")
-
+  const blocked = { reason: 'x', missing: ['全A流通市值', '融资买入额'], dims: ['交投热度', '两融杠杆'], fix: { action: 'sync-core', label: '补齐' } }
+  const line = temperatureMissingLine(prev, blocked)
+  assert.equal(line.text, '今日温度未算出（缺交投热度、两融杠杆）· 上一交易日 12-17：33.9°')
+  assert.match(line.title, /上一交易日的温度只作参考/)
+  assert.equal(temperatureMissingLine(prev, { missing: ['融资买入额'] }).text, '今日温度未算出（缺融资买入额）· 上一交易日 12-17：33.9°')
+  assert.equal(temperatureMissingLine({ date: '2026-12-17', tS: null }, blocked).text, '今日温度未算出（缺交投热度、两融杠杆）', '上一交易日也没有时不编数')
+  assert.equal(temperatureMissingLine(undefined, undefined).text, '今日温度未算出（有指标尚未发布）')
+  // 两页调用同一个函数、传同样的参数（上一交易日 + 接口的 temperatureBlocked），所以输出同一句。
+  const home = read('../today/PositionPanel.tsx')
+  const research = read('./ValuationPage.tsx')
+  assert.ok(home.includes('temperatureMissingLine(data?.prev, data?.temperatureBlocked)'), '首页仓位卡调用 temperatureMissingLine')
+  assert.ok(research.includes('temperatureMissingLine(data.prev, data.temperatureBlocked)'), '研究页估值概况调用 temperatureMissingLine')
+  for (const page of [home, research]) {
+    assert.match(page, /\{tempMissing\??\.text\}/, '页面上显示的就是这一句')
+    assert.doesNotMatch(page, /temperatureFallback|temperatureUnavailable/, '不再有各自的旧写法')
+  }
   assert.equal(scoreDayFor({ date: 'd', tS: 50 }, prev).tS, 50)
   assert.equal(scoreDayFor(last, prev), prev)
   assert.equal(scoreDayFor(last, { date: 'p', tS: null }), null)
@@ -50,7 +57,6 @@ test('the derivation tab writes one reason line instead of “T_s = —°”', a
   assert.equal(modelMissingReason(['全市场流通市值', '融资买入额'], 'x'), '今日缺数据（缺全市场流通市值、融资买入额）')
   assert.equal(modelMissingReason([], '最新交易日的温度还没算出来'), '最新交易日的温度还没算出来')
   const page = read('./ValuationPage.tsx')
-  assert.match(page, /（\{tempFallback\.note\}）/, '概况里写“33.9°（12-17，今日缺数据）”')
   assert.doesNotMatch(page, /\{fmt\(d\.tS\)\}°|fmt\(d\.tS, 1, '°'\)|fmt\(x\.score, 0, '°'\)/, '不再拼出“—°”')
   assert.doesNotMatch(page, /暂时算不出|<span className="text-\[var\(--warn\)\]">缺数据<\/span>/, '卡片里不再重复一份缺数据警告')
   assert.equal(page.match(/<DataBlockedNotice /g)?.length, 1, '缺数据警告只在顶部横幅出现一次')
