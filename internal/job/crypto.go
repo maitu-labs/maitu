@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +35,9 @@ type CryptoSyncer struct {
 	lastRun     time.Time
 	lastLog     []string
 	lastErrs    int
+	// unlisted 记“某个交易所没有这个交易对”（K 线接口回 HTTP 400，如币安 -1121 Invalid symbol）到何时为止：
+	// 期间同步跳过这一对，不再每 15 分钟每个周期白打一次（主实例币安现货失败率因此一度 14.5%）。
+	unlisted map[string]time.Time
 
 	lifeCtx        context.Context // 服务生命周期 ctx（回填任务随服务退出停止）
 	backfillMu     sync.Mutex
@@ -255,12 +259,18 @@ func (c *CryptoSyncer) SyncOnce(ctx context.Context) error {
 
 func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string, historyDays int, sources []ds.KlineSource) (int, string, error) {
 	d := ds.KlineIntervals[iv]
-	now := c.now().UnixMilli()
+	nowT := c.now()
+	now := nowT.UnixMilli()
 	var errs []error
+	var skipped []string
 	total := 0
 	names := make([]string, 0, len(sources))
 	for _, s := range sources {
 		if s == nil {
+			continue
+		}
+		if c.isUnlisted(s.Name(), sym, nowT) {
+			skipped = append(skipped, s.Name())
 			continue
 		}
 		last, err := c.store.KlineLastForVenue(ctx, s.Name(), "spot", sym, iv)
@@ -274,6 +284,10 @@ func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string, historyDays 
 		from -= from % d.Milliseconds() // 对齐到周期边界
 		ks, err := s.Klines(ctx, sym, iv, from, now)
 		if err != nil {
+			if isUnlistedErr(err) {
+				c.markUnlisted(s.Name(), sym, nowT)
+				err = fmt.Errorf("%w（这个交易所可能没有上架该交易对，%s内不再请求）", err, cryptoUnlistedRetryText)
+			}
 			errs = append(errs, fmt.Errorf("%s: %w", s.Name(), err))
 			continue
 		}
@@ -286,7 +300,40 @@ func (c *CryptoSyncer) syncOne(ctx context.Context, sym, iv string, historyDays 
 	if len(names) > 0 {
 		return total, strings.Join(names, ","), nil
 	}
+	if len(errs) == 0 && len(skipped) > 0 {
+		// 所有交易所都在“没有上架”的冷却期里：照样报出来，不能让这个交易对悄悄停更。
+		return 0, "", fmt.Errorf("%s 都没有上架 %s，%s后再试", strings.Join(skipped, "、"), sym, cryptoUnlistedRetryText)
+	}
 	return 0, "", errors.Join(errs...)
+}
+
+// cryptoUnlistedRetry 是“交易所没有这个交易对”的冷却时间：期间现货同步跳过这一对，过后再试一次（防止交易所新上架后一直不拉）。
+const (
+	cryptoUnlistedRetry     = 6 * time.Hour
+	cryptoUnlistedRetryText = "6 小时"
+)
+
+// isUnlistedErr 判断 K 线请求是否因交易对不存在失败：现货 K 线接口对不存在的交易对回 HTTP 400
+// （币安 {"code":-1121,"msg":"Invalid symbol."}）。周期非法在发请求前就被源拒绝，不会走到这里。
+func isUnlistedErr(err error) bool {
+	var he *ds.HTTPError
+	return errors.As(err, &he) && he.Status == http.StatusBadRequest
+}
+
+func (c *CryptoSyncer) markUnlisted(source, sym string, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.unlisted == nil {
+		c.unlisted = map[string]time.Time{}
+	}
+	c.unlisted[source+"|"+sym] = now.Add(cryptoUnlistedRetry)
+}
+
+func (c *CryptoSyncer) isUnlisted(source, sym string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	until, ok := c.unlisted[source+"|"+sym]
+	return ok && now.Before(until)
 }
 
 // FetchRange 按需从数据源拉取 [from, to) 区间的 K 线并写入本地 DuckDB（用于实时补最新与向左无限翻页）。
