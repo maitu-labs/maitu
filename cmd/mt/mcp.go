@@ -54,7 +54,7 @@ func runMCP(ctx context.Context, args []string, in io.Reader, out io.Writer) err
 	defer srv.Close()
 	reg := srv.AIToolRegistry()
 	log.Printf("mt mcp 已就绪：%d 个只读投研工具（stdio，Ctrl+C 或关闭输入退出）", len(reg.Infos()))
-	err = mcpserver.New(reg, "market-thermometer", version).Serve(ctx, in, out)
+	err = mcpserver.New(reg, "maitu", version).Serve(ctx, in, out)
 	log.Printf("mt mcp 已退出")
 	if err == context.Canceled {
 		return nil

@@ -36,7 +36,7 @@ const (
 	mcpMaxNameRunes    = 40
 	mcpDefaultDays     = 90
 	mcpMaxDays         = 3650
-	mcpServerName      = "market-thermometer"
+	mcpServerName      = "maitu"
 	mcpServerVersion   = "remote"
 )
 
