@@ -204,7 +204,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.usIntraday.items = map[string]usIntradayEntry{}
 	if opt.Quote != nil {
 		srv.quoteEngine = opt.Quote
-		srv.indexNames = fetchIndexNames
+		srv.indexNames = job.FetchIndexNames
 		opt.Quote.SetNames(srv.quoteNames)
 		srv.liveQuotes.SetQuoteEngine(opt.Quote)
 	}

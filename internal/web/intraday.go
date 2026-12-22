@@ -19,7 +19,6 @@ import (
 	"github.com/bensema/gotdx/types"
 
 	ds "market-thermometer/internal/datasource"
-	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/datasource/tencent"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/quote"
@@ -126,11 +125,11 @@ func (p *tdxIntradayPool) borrow() (*gotdx.Client, error) {
 	return c, nil
 }
 
-// takeIdle 取最近归还的一条空闲连接，没有时返回 nil。闲置超过 tdx.MaxIdleReuse 的一并断开丢掉：
+// takeIdle 取最近归还的一条空闲连接，没有时返回 nil。闲置超过 ds.TDXMaxIdleReuse 的一并断开丢掉：
 // 主站会断开空闲一分钟左右的连接，隔一会儿再点一只股票时用它，第一次必失败。
 func (p *tdxIntradayPool) takeIdle(now time.Time) *gotdx.Client {
 	p.mu.Lock()
-	fresh := slices.IndexFunc(p.idle, func(x idleIntraday) bool { return now.Sub(x.at) <= tdx.MaxIdleReuse })
+	fresh := slices.IndexFunc(p.idle, func(x idleIntraday) bool { return now.Sub(x.at) <= ds.TDXMaxIdleReuse })
 	if fresh < 0 {
 		fresh = len(p.idle)
 	}

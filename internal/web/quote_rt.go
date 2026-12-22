@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"market-thermometer/internal/datasource/tencent"
 	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
 )
@@ -47,13 +46,6 @@ func (s *Server) quoteNames(ctx context.Context, keys []quote.Key) map[quote.Key
 	}
 	return out
 }
-
-// fetchIndexNames 向腾讯查指数名称（带市场前缀的代码 → 名称），境内接口直连。
-func fetchIndexNames(ctx context.Context, keys []string) (map[string]string, error) {
-	return tencent.KeyedNames(ctx, indexNameHTTP, keys)
-}
-
-var indexNameHTTP = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}
 
 // engineKey 解析路径里的证券（个股、场内基金 6 位代码；指数带市场前缀，如 sh000001）。
 func engineKey(w http.ResponseWriter, r *http.Request) (quote.Key, bool) {
