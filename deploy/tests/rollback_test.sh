@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # deploy.sh 遇到“新库给旧程序开”（v9 L10 数据结构版本号）的离线演练：真跑 deploy.sh / backup.sh / restore.sh，docker 与 curl 用假实现。
 # 需要 root（restore.sh 要 chown），由 scripts_test.sh 在有 root 或免密 sudo 时调用。
+# 另外覆盖：SSH 断线后照样跑完、健康等待上限、备份到升级到一半的库时告警。
 # 假程序：数据目录里的 schema 文件是库的版本，rows 是用户数据；旧镜像认识到 1，新镜像认识到 2，库更新时旧镜像一直重启。
 set -uo pipefail
 
@@ -32,6 +33,7 @@ boot() {
 	put running true
 	put restarts 0
 	put healthy 1
+	put healthy_at 0
 	if ((ver > known)); then
 		put healthy 0 # 拒绝打开：不动数据，按 restart: unless-stopped 反复重启
 		put restarts 3
@@ -43,6 +45,9 @@ boot() {
 		return
 	fi
 	echo "$known" >"$data/schema"
+	if ((known == 2)) && [[ "$(get new_mode)" == slow-boot ]]; then
+		put healthy_at $(($(date +%s) + 5)) # 模拟长时间迁移：5 秒后才通过健康检查
+	fi
 	if ((known == 2)) && [[ "$(get new_mode)" == fail-after ]]; then
 		echo "written by new" >>"$data/rows"
 		put healthy 0
@@ -57,7 +62,10 @@ cp)
 	exit 1
 	;;
 image) ;;
-stop) put running false ;;
+stop)
+	[[ ! -e "$s/slow_stop" ]] || sleep 3
+	put running false
+	;;
 start) boot ;;
 inspect)
 	[[ -e "$s/image" ]] || exit 1
@@ -79,7 +87,8 @@ esac
 EOS
 cat >"$sbx/bin/curl" <<'EOS'
 #!/usr/bin/env bash
-[[ "$(cat "$SBX/state/running")" == true && "$(cat "$SBX/state/healthy")" == 1 ]]
+[[ "$(cat "$SBX/state/running")" == true && "$(cat "$SBX/state/healthy")" == 1 ]] &&
+	(($(date +%s) >= $(cat "$SBX/state/healthy_at")))
 EOS
 chmod 755 "$sbx/bin/docker" "$sbx/bin/curl"
 export PATH="$sbx/bin:$PATH"
@@ -113,6 +122,7 @@ new_case() {
 	echo true >"$sbx/state/running"
 	echo 1 >"$sbx/state/healthy"
 	echo 0 >"$sbx/state/restarts"
+	echo 0 >"$sbx/state/healthy_at"
 }
 
 deploy() {
@@ -124,6 +134,7 @@ deploy() {
 expect() {
 	check "$1：运行的镜像" "$2" "$(cat "$sbx/state/image")"
 	check "$1：current" "$2" "$(cat "$sbx/home/deploy/current")"
+	check "$1：容器在运行" true "$(cat "$sbx/state/running")"
 	check "$1：服务健康" 1 "$(cat "$sbx/state/healthy")"
 	check "$1：库版本" "$3" "$(cat "$sbx/home/data/schema")"
 	check "$1：用户数据" "user data" "$(cat "$sbx/home/data/rows")"
@@ -160,6 +171,53 @@ check "主动降级：恢复快照" 0 "$?"
 check "主动降级：恢复后不启动" false "$(cat "$sbx/state/running")"
 check "主动降级：部署旧版本" 0 "$(deploy "$old")"
 expect "主动降级" "$old" 1
+
+# 5. SSH 在刚开始恢复快照时断开：输出没人读了、前台进程也被杀，仍要恢复完并启动旧版本（否则停在恢复到一半，服务不可用）。
+new_case fail-after
+touch "$sbx/state/slow_stop"
+bash "$sbx/home/deploy.sh" "$new" > >(sed '/恢复部署前快照/q' >/dev/null; touch "$sbx/state/cut") 2>&1 &
+fg=$!
+for _ in {1..60}; do
+	[[ -e "$sbx/state/cut" ]] && break
+	sleep 0.5
+done
+check "断线：断开时部署还没做完" no "$([[ -e "$sbx/home/deploy/history.log" ]] && echo yes || echo no)"
+kill -HUP "$fg"
+wait "$fg" 2>/dev/null
+for _ in {1..30}; do
+	[[ -e "$sbx/home/deploy/history.log" ]] && break
+	sleep 1
+done
+flock -w 30 "$sbx/home/.lock" true
+expect "断线" "$old" 1
+check "断线：有记录" 1 "$(grep -c 'after restoring' "$sbx/home/deploy/history.log")"
+check "断线：过程日志完整" 1 "$(cat "$sbx"/home/deploy/logs/run-*.log | grep -c '已恢复部署前快照并回滚')"
+
+# 6. 健康等待上限：.env 里的 MT_HEALTH_TIMEOUT 生效；写错时什么都不动。
+new_case slow-boot
+echo 'MT_HEALTH_TIMEOUT=2' >>"$sbx/home/.env"
+check "上限太短：判失败并恢复" 2 "$(deploy "$new")"
+expect "上限太短" "$old" 1
+new_case slow-boot
+echo 'MT_HEALTH_TIMEOUT=30' >>"$sbx/home/.env"
+check "上限够长：部署成功" 0 "$(deploy "$new")"
+expect "上限够长" "$new" 2
+new_case ok
+echo 'MT_HEALTH_TIMEOUT=30m' >>"$sbx/home/.env"
+check "上限写错：退出码" 64 "$(deploy "$new")"
+expect "上限写错" "$old" 1
+
+# 7. 备份到升级到一半的库时告警，正常的库不告警。
+new_case ok
+sqlite3 "$sbx/home/data/mt.db" "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES('schema_version','1');"
+bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+check "正常的库备份" 0 "$?"
+check "正常的库不告警" 0 "$(grep -c 'WARN' "$sbx/out.log")"
+sleep 1 # 归档名精确到秒
+sqlite3 "$sbx/home/data/mt.db" "INSERT INTO meta VALUES('schema_upgrading_to','2');"
+bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+check "升级到一半的库照常备份" 0 "$?"
+check "升级到一半的库告警一行" 1 "$(grep -c 'WARN: .*结构版本 2' "$sbx/out.log")"
 
 printf 'rollback_test: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

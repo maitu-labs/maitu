@@ -19,7 +19,9 @@
 # 健康检查失败时完整容器日志写到 deploy/logs/failed-<时间>-<digest 前 12 位>.log，标准输出（即公开的 Actions 日志）只给状态和路径。
 # 退出码：0 成功；1 失败但服务已回到原状态（或首次部署失败已停止）；2 回滚过程中需要恢复快照或仍未恢复，需要人工处理；
 #         64 参数错误。
-# 环境变量（仅手动执行时有用，经 deploy-wrapper 的 sudo 调用会被重置）：MT_HEALTH_TIMEOUT 健康检查超时秒数。
+# 健康等待上限：MT_HEALTH_TIMEOUT 秒，默认 180。写在 .env 里对自动部署也生效；手动执行时可用同名环境变量临时覆盖
+# （经 deploy-wrapper 的 sudo 调用会重置环境变量）。长时间的数据升级怎么部署见 docs/deploy.md 第 6 节。
+# 主实例部署脱离 SSH 会话运行（lib.sh 的 run_detached）：连接断开后照样跑完，过程见 deploy/logs/run-*.log，结果见 deploy/history.log。
 set -euo pipefail
 export LC_ALL=C
 
@@ -53,6 +55,7 @@ MT_HOME="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 . "$MT_HOME/lib.sh"
 
 require_root
+run_detached run "$ref"
 acquire_lock
 
 [[ -f "$ENV_FILE" ]] || die "缺少 $ENV_FILE，请先按 README-deploy.md 初始化服务器"
@@ -64,7 +67,9 @@ fi
 
 port="$(env_get MT_HOST_PORT)"
 port="${port:-8080}"
-health_timeout="${MT_HEALTH_TIMEOUT:-180}"
+health_timeout="${MT_HEALTH_TIMEOUT:-$(env_get MT_HEALTH_TIMEOUT)}"
+health_timeout="${health_timeout:-180}"
+[[ "$health_timeout" =~ ^[1-9][0-9]{0,4}$ ]] || die "MT_HEALTH_TIMEOUT 应为 1–99999 的整数秒，未做任何改动" 64
 current="$(cat "$STATE_DIR/current" 2>/dev/null || true)"
 previous="$(cat "$STATE_DIR/previous" 2>/dev/null || true)"
 
