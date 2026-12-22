@@ -122,6 +122,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/securities/us/{code}", s.auth(s.securityUS)) // 美股（U2）：插件未装时返回白话状态，已装时返回名称、报价与角标
 	api.HandleFunc("GET /api/securities/us/{code}/daily", s.auth(s.securityUSDaily))
 	api.HandleFunc("GET /api/securities/us/{code}/intraday", s.auth(s.securityUSIntraday))
+	api.HandleFunc("GET /api/securities/us/{code}/minute-day", s.auth(s.securityUSMinuteDay)) // 日 K 双击：美股某一天（美东）的分时
 	api.HandleFunc("GET /api/us/status", s.auth(s.usStatus))
 	api.HandleFunc("GET /api/us/search", s.auth(s.usSearch))
 	api.HandleFunc("GET /api/us/watch", s.auth(s.usWatchList))
@@ -135,6 +136,7 @@ func (s *Server) registerMarketRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/risk-map/settings", s.auth(s.riskMapSettingsGet))
 	api.HandleFunc("PUT /api/risk-map/settings", s.auth(s.riskMapSettingsPut))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/minute", s.auth(s.securityMinute))
+	api.HandleFunc("GET /api/securities/{kind}/{code}/minute-day", s.auth(s.securityMinuteDay)) // 日 K 双击：历史某一天的分时
 	api.HandleFunc("GET /api/securities/{kind}/{code}/ticks", s.auth(s.securityTicks))
 	api.HandleFunc("GET /api/quote/status", s.auth(s.quoteStatus))
 	api.HandleFunc("GET /api/securities/{kind}/{code}/news", s.auth(s.securityNews))
@@ -246,6 +248,7 @@ func (s *Server) registerStorageRoutes(api *http.ServeMux) {
 func (s *Server) registerCryptoRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/crypto", s.auth(s.cryptoState))
 	api.HandleFunc("GET /api/crypto/klines", s.auth(s.cryptoKlines))
+	api.HandleFunc("GET /api/crypto/minute-day", s.auth(s.cryptoMinuteDay)) // 日 K 双击：某一天（UTC）的 1 分钟走势
 	api.HandleFunc("GET /api/crypto/price", s.auth(s.cryptoPrice))
 	api.HandleFunc("GET /api/crypto/tickers", s.auth(s.cryptoTickers))
 	api.HandleFunc("GET /api/crypto/resonance", s.auth(s.cryptoResonance))
@@ -347,4 +350,12 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 
 	// v7-W6：持仓页盘中估值（只读：交易时段按实时价估市值、今日盈亏、总资产；任何时段都给可卖数量与下一个成交日，见 holdings_live.go）。
 	api.HandleFunc("GET /api/sim/accounts/{id}/live", s.auth(s.simLive))
+
+	// v8-G4：美股告警规则的监控状态与现价（只读；插件未运行写“已暂停”，常规时段内取不到报价写上次取到的时间，见 alerts.go）。
+	api.HandleFunc("GET /api/alerts/us-watch", s.auth(s.usAlertWatch))
+
+	// v8-G2：美股估值快照（报价头，腾讯口径，缓存 10 分钟，见 us_valuation.go）；美股与加密的“概况”（同一个 Go 函数算，见 overview.go）。
+	api.HandleFunc("GET /api/securities/us/{code}/valuation", s.auth(s.securityUSValuation))
+	api.HandleFunc("GET /api/securities/us/{code}/overview", s.auth(s.securityUSOverview))
+	api.HandleFunc("GET /api/crypto/overview", s.auth(s.cryptoOverview))
 }

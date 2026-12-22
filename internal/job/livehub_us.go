@@ -11,6 +11,17 @@ import (
 // 按插件 maxBatch 合批调用 quotes.snapshot，间隔取插件建议的 pollHintSec（常规时段 15 秒、休市 300 秒，夹在 3–300 秒）。
 // 只在美股常规时段（按 market_calendar，含提前收盘的实际钟点）高频轮询；其余时间只给新订阅的主题补一帧。
 // 有人订阅才轮询，最后一个美股主题退订后停止。
+// v8-G4：盯盘告警引擎也是订阅者——有美股告警规则时，它只在美股常规时段订阅对应主题，所以没人开美股页时轮询器照样在常规时段运行，收盘后随退订停止。
+
+// usMarket 返回接上的美股数据服务（v8-G4，告警引擎判断美股时段用）；没接时为 nil。
+func (h *LiveQuoteHub) usMarket() *USMarket {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.us
+}
 
 const (
 	USQuoteTopicPrefix = "us:quote:"

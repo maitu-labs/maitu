@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Info, Star } from 'lucide-react'
 import { api, type USHit, type USOvernight, type USQuote, type USSecurityStatus, type USWatchItem } from '../../api'
+import { publishAIContext, technicalIndicatorTags } from '../../aiChat'
 import { useLiveStream } from '../../hooks/useLiveStream'
 import { TechnicalControls, useTechnicalSettings } from '../../kline/TechnicalControls'
 import { marketPalette, useUSStockPalette } from '../../marketPalette'
@@ -30,11 +31,17 @@ import { USReadbar } from './USReadbar'
 import { toneClass, USRightRail } from './USRightRail'
 import { USRulesDrawer } from './USRulesDrawer'
 import {
-  fmtSignedChange, fmtSignedPct, fmtUSPrice, overnightItems, parseUSBottomTab, parseUSGroup, pickUSGroup, US_BOTTOM_TABS, US_GROUPS,
-  usQuoteStats, usQuoteTopics, usRefName, usRows, type USBottomTab, type USGroupKey,
+  fmtSignedChange, fmtSignedPct, fmtUSPrice, overnightItems, parseUSGroup, pickUSGroup, US_GROUPS,
+  usQuoteStats, usQuoteTopics, usRefName, usRows, type USGroupKey,
 } from './usPageModel'
+import { OverviewPanel, useUSOverview } from '../../ui/OverviewPanel'
+import { overviewAvailable } from '../../ui/overviewModel'
+import { parseUSBottomKey, pickBottomTab, usBottomTabs, type USBottomKey } from '../../ui/bottomTabsModel'
+import { useUSValuation } from './USValuation'
+import { usValuationRowReserved } from './usValuationModel'
 import { usPageHref } from './usPageRoute'
 import { usTogglePeriod } from './usKeys'
+import { USAlertButton } from './USAlertButton' // v8-G4
 
 const PERIOD_KEY = 'mt-us-watch-period'
 const GROUP_KEY = 'mt-us-watch-group'
@@ -96,7 +103,8 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
     const r = await api.securityUS(code)
     return r.quote ? { us_quote: r.quote } : {}
   }, { fallbackMs: 15_000 })
-  const quote = quotes[code] ?? null
+  // 换股票后第一帧 quotes 里还没有新代码（下面的副作用才写进去）：先用状态接口带回来的报价，报价统计那一行不会闪掉一帧
+  const quote = quotes[code] ?? (initial.quote && initial.quote.symbol === code ? initial.quote : null)
   useEffect(() => { rememberUSCode(code) }, [code])
 
   // 自选增删
@@ -156,7 +164,10 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
   const name = usRefName(code, info?.name, info?.nameEn)
   const nameEn = info?.nameEn && info.nameEn !== info.name ? cleanSecName(code, info.nameEn, 'us') : ''
   const status = usQuoteStatus(quote)
+  const valuation = useUSValuation(code, isIndex) // v8-G2：市值、PE(TTM)、PB、股息率，报价统计下面单独一行（指数不问）
   const stats = usQuoteStats(quote, isIndex)
+  // v8-G2：估值一行先占好高度（ETF、指数在腾讯口径下本来没有估值，不占），估值晚到半秒也不把下面的图表往下挤
+  const valRow = usValuationRowReserved(info?.type) || valuation.length > 0
   const price = quote?.price
   const digits = usDigits(price ?? 0)
   const isWatched = watch ? watched.has(code) : initial.watched ?? false
@@ -203,6 +214,13 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
   const [technical, setTechnical] = useTechnicalSettings()
   const trading = !!initial.today.trading || quote?.session === 'regular'
 
+  // v7（12-21 主人反馈）：告诉 AI 副驾当前是哪只美股、看的周期和图上开着的指标；名称、现价由服务端自己查。
+  const indicatorKey = technicalIndicatorTags(technical).join(',')
+  useEffect(() => {
+    publishAIContext('us', { kind: 'us', code, period, ...(indicatorKey ? { indicators: indicatorKey.split(',') } : {}) })
+    return () => publishAIContext('us', null)
+  }, [code, period, indicatorKey])
+
   const main = (
     // data-ux-block=us-watch：沿用旧看盘视图的标记，体验评审 v4 场景（S21、S22）据此认出美股看盘页。
     <div className="us-main" data-ux-block="us-watch">
@@ -238,15 +256,25 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
           <button type="button" className={`btn ${isWatched ? 'btn-ghost' : 'btn-primary'}`} onClick={() => setWatched(code, name, !isWatched)} disabled={busy !== ''} aria-pressed={isWatched}>
             <Star className="h-3.5 w-3.5" aria-hidden fill={isWatched ? 'currentColor' : 'none'} />{isWatched ? '已自选' : '加自选'}
           </button>
+          <USAlertButton code={code} name={name} />
           <button type="button" className="btn btn-ghost" onClick={() => setRulesOpen(true)} aria-haspopup="dialog">
             交易规则<Info className="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden />
           </button>
         </div>
       </header>
-      {stats.length > 0 && (
-        <dl className="us-stats">
-          {stats.map((s) => <div key={s.key}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
-        </dl>
+      {(stats.length > 0 || valRow) && (
+        <div className="us-statsbox">
+          {stats.length > 0 && (
+            <dl className="us-stats">
+              {stats.map((s) => <div key={s.key}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
+            </dl>
+          )}
+          {valRow && (
+            <dl className="us-stats us-val" aria-label="估值（腾讯口径）">
+              {valuation.map((s) => <div key={s.key} title={s.title}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
+            </dl>
+          )}
+        </div>
       )}
       <div className="us-tools" data-ux-block="chart-tools">
         <div className="seg" role="tablist" aria-label="图表周期" title="F5 在分钟图与日 K 之间切换；[ ] 切周期；↑↓ 或 PageUp / PageDown 切换左栏">
@@ -264,20 +292,25 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
     </div>
   )
 
-  // 下方面板：K 线读盘 / 笔记（美股没有个股资讯接口，资讯标签不放）
-  const [bottomTab, setBottomTabState] = useState<USBottomTab>(() => parseUSBottomTab(readStorage(BOTTOM_KEY)))
-  const setBottomTab = (t: USBottomTab) => { setBottomTabState(t); writeStorage(BOTTOM_KEY, t) }
+  // 下方面板：概况 / K 线读盘 / 笔记（v8-G2 加“概况”，没有数据时不出现；上次停留的这次不出现时退到第一个，退的结果不写回）
+  const overview = useUSOverview(code)
+  const bottomTabs = usBottomTabs({ overview: overviewAvailable(overview) })
+  const [chosenTab, setChosenTab] = useState<USBottomKey | null>(() => parseUSBottomKey(readStorage(BOTTOM_KEY)))
+  const bottomTab = pickBottomTab(chosenTab, bottomTabs) ?? 'readbar'
+  const setBottomTab = (t: USBottomKey) => { setChosenTab(t); writeStorage(BOTTOM_KEY, t) }
   const bottomBar = (
     <div className="us-btabs" role="tablist" aria-label="美股资料">
-      {US_BOTTOM_TABS.map((t) => (
+      {bottomTabs.map((t) => (
         <button key={t.key} type="button" role="tab" aria-selected={t.key === bottomTab} onClick={() => setBottomTab(t.key)}>{t.label}</button>
       ))}
       {bottomTab === 'readbar' && <HelpTip helpKey="us-readbar" label="美股 K 线读盘" />}
     </div>
   )
   const bottom = (
-    <div role="tabpanel" aria-label={US_BOTTOM_TABS.find((t) => t.key === bottomTab)?.label}>
-      {bottomTab === 'readbar'
+    <div role="tabpanel" aria-label={bottomTabs.find((t) => t.key === bottomTab)?.label}>
+      {bottomTab === 'overview'
+        ? <OverviewPanel data={overview} unit="日" market="us" palette={palette} />
+        : bottomTab === 'readbar'
         ? <USReadbar code={code} tone={tone} digits={digits} />
         : <div className="us-pad"><NotesBox target={`us:${code}`} label={`${name || code} ${code}`} /></div>}
     </div>

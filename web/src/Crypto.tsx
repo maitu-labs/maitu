@@ -1,5 +1,5 @@
 import { beijingStamp, signedPct } from './fmt'
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTerminalHost } from './ui/useTerminalHost'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { MoreHorizontal, Power, RefreshCw, SlidersHorizontal } from 'lucide-react'
@@ -33,7 +33,12 @@ import {
 } from './cryptoVenue'
 import { chartState, fmtPairPrice, followAdd, followMove, followRemove, pairLabel, pairQuote, priceDigits, splitPair, takeCryptoBackfill, undoFollow } from './cryptoListModel'
 import { isPageHash, pageHref } from './navigationModel'
-import { cryptoBottomTab, cryptoChartIntervals, cryptoHeadStamp, onDemandInterval } from './cryptoKeys'
+import { cryptoChartIntervals, cryptoHeadStamp, onDemandInterval } from './cryptoKeys'
+import { NotesBox } from './NotesBox'
+import { OverviewPanel, useCryptoOverview } from './ui/OverviewPanel'
+import { overviewAvailable } from './ui/overviewModel'
+import { cryptoBottomTabs, pickBottomTab, type CryptoBottomKey } from './ui/bottomTabsModel'
+import { publishAIContext, technicalIndicatorTags } from './aiChat'
 import { stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from './ui/terminalKeys'
 import './crypto.css'
 
@@ -47,13 +52,15 @@ const IV_MS: Record<string, number> = {
   '1d': 86_400_000,
 }
 type CryptoBar = { symbol: string; source: string; bar: Kline; closed: boolean; venue?: string; market?: string }
-type BottomTab = 'perp' | 'archive'
+type BottomTab = CryptoBottomKey // v8-G2：概况 / 合约指标 / 笔记 / 归档状态（ui/bottomTabsModel）
 
 // v4 P18（复评 P2-7）：图表与“最新”一律北京时间（原来是 UTC 且不标时区，和顶栏时钟差 8 小时）。
 function label(ms: number, daily: boolean) {
   return beijingStamp(ms, daily)
 }
 const baseOf = (sym: string) => splitPair(sym)?.base ?? sym.replace(/(USDT|USDC|FDUSD|USD)$/, '')
+// 日 K 双击弹出的当天（UTC 日）1 分钟走势卡片：按需加载（与 K 线渲染器同样不进加密页首屏包）。
+const DayMinuteCard = lazy(() => import('./charts/DayMinuteCard').then((m) => ({ default: m.DayMinuteCard })))
 const hashSymbol = () => new URLSearchParams(location.hash.split('?')[1]).get('symbol') ?? ''
 // X3：URL 同时携带 venue/market，切换品种时保留选择。
 // v5 W5：永续并入加密行情页（方案 5.3、6.4），下方面板默认打开“合约指标”；v5 W11 起旧地址 #/markets/perp 跳到本页（参数保留）。
@@ -104,7 +111,7 @@ export default function Crypto() {
   const toast = useToast()
   const host = useTerminalHost()
   const [chartBox, chartHeight] = useBoxHeight()
-  // v7-W2：页签由永续是否可用推出（cryptoKeys.cryptoBottomTab）：永续没开时只有“归档状态”，下方不再重复一份“开启永续”。
+  // v7-W2 / v8-G2：页签由永续是否可用、概况有没有数据推出（ui/bottomTabsModel）：永续没开时没有“合约指标”，下方不再重复一份“开启永续”。
   const [bottomTab, setBottomTab] = useState<BottomTab | null>(null)
   // 工具条“…”菜单：点外面收起（菜单里打开的告警、帮助对话框在菜单的 DOM 里，不会被误收）。
   const moreMenuRef = useRef<HTMLDetailsElement>(null)
@@ -126,6 +133,8 @@ export default function Crypto() {
   const [reloadKey, setReloadKey] = useState(0)
   const [backfill, setBackfill] = useState<CryptoBackfillStatus | null>(null)
   const [backfillBusy, setBackfillBusy] = useState(false)
+  // v8-G2：下方“概况”（本地 1d K 线，服务端算；交易所和市场跟页面当前选择）
+  const overview = useCryptoOverview(state?.configured && venueReady && symbol ? symbol : null, venue, market)
 
   // v5 W5：左栏与右栏的交易所数据（已关注交易对的 24h 行情）与本地 1h 收盘兜底。
   const [followedItems, setFollowedItems] = useState<Record<string, CryptoSymbolItem>>({})
@@ -146,6 +155,16 @@ export default function Crypto() {
   const selectionRef = useRef({ venue: 'auto', market: 'spot' })
 
   const loadState = useCallback(() => api.crypto().then(setState, (e: Error) => setError(e.message)), [])
+
+  // v7（12-21 主人反馈）：告诉 AI 副驾当前交易对、实际取数的交易所、现货 / 永续、周期与图上开着的指标。
+  // 默认进页时地址里没有 symbol，以前副驾就不知道在看哪个币。交易所写实际来源（自动时按返回的 venue），价格由服务端查本地 K 线。
+  const aiVenue = meta?.venue === 'okx' || meta?.venue === 'binance' ? meta.venue : venue === 'okx' || venue === 'binance' ? venue : ''
+  const aiIndicators = technicalIndicatorTags(technical).join(',')
+  useEffect(() => {
+    if (!symbol) return
+    publishAIContext('crypto', { symbol, market, period: interval, ...(aiVenue ? { venue: aiVenue } : {}), ...(aiIndicators ? { indicators: aiIndicators.split(',') } : {}) })
+    return () => publishAIContext('crypto', null)
+  }, [symbol, market, interval, aiVenue, aiIndicators])
 
   // v7-W2（方案 D8）：[ ] 主图周期往短 / 往长切一档，和 A 股、美股一致；守卫见 ui/terminalKeys。
   const keyState = useRef({ interval, intervals: [] as string[] })
@@ -581,6 +600,13 @@ export default function Crypto() {
       })
   }, [symbol, interval, venue, market])
 
+  // 日 K（现货）双击某一根：弹出这一天（UTC 日）的 1 分钟走势卡片；换品种、周期、交易所或市场时关掉。
+  const [dayCard, setDayCard] = useState<{ date: string; at: { x: number; y: number } } | null>(null)
+  useEffect(() => { setDayCard(null) }, [symbol, interval, venue, market])
+  const dayCardOn = interval === '1d' && market === 'spot'
+  const openDay = useCallback((date: string, at: { x: number; y: number }) => setDayCard({ date, at }), [])
+  const loadDay = useCallback((date: string, signal: AbortSignal) => api.cryptoMinuteDay(symbol, date, venue, signal), [symbol, venue])
+
   const kline = useMemo<KlineData | null>(() => {
     void chartTheme // K 线渲染器在主题切换时按新 CSS 变量重建（chartTheme 变化即换肤）
     if (bars.length === 0) return null
@@ -641,7 +667,8 @@ export default function Crypto() {
   const chg = last && last.o > 0 ? last.c / last.o - 1 : null
   const cov = state?.configured ? state.coverage.filter((c) => c.symbol === symbol) : []
   const perpOk = perpSupported(symbol, !!state?.perpEnabled, state?.perpSymbols ?? [])
-  const shownTab = cryptoBottomTab(bottomTab, perpOk)
+  const bottomTabs = cryptoBottomTabs({ overview: overviewAvailable(overview), perp: perpOk })
+  const shownTab = pickBottomTab(bottomTab, bottomTabs) ?? 'archive'
   const quote = splitPair(symbol)?.quote
   const item = followedItems[symbol] ?? null
   const rowQuote = pairQuote(ticks[symbol], item, snapshots[symbol])
@@ -750,6 +777,7 @@ export default function Crypto() {
               seriesKey={`${symbol}:${interval}:${venue}:${market}`}
               onReachLeft={loadOlder}
               loadingMore={loadingMore}
+              onBarActivate={dayCardOn ? openDay : undefined}
             />
           </Suspense>
         ) : (
@@ -761,6 +789,12 @@ export default function Crypto() {
                     <button type="button" className="btn h-7 px-2.5 text-xs" onClick={sync} disabled={busy || !!running}>立即同步</button></>}
           </div>
         )}
+        {dayCard && dayCardOn && kline && (
+          <Suspense fallback={null}>
+            <DayMinuteCard key={`${symbol}:${venue}`} title={pairLabel(symbol)} symbol={symbol} date={dayCard.date} at={dayCard.at} dates={kline.dates}
+              digits={kline.digits ?? 2} load={loadDay} onDate={(date) => setDayCard((c) => (c ? { ...c, date } : c))} onClose={() => setDayCard(null)} />
+          </Suspense>
+        )}
       </div>
     </div>
   )
@@ -769,14 +803,17 @@ export default function Crypto() {
     <div className="flex items-center gap-1">
       <HelpTip helpKey="terminal-bottom" label="下方资料面板" />
       <div className="flex items-center gap-1" role="tablist" aria-label="资料">
-      {/* v7-W2：永续没开时不放“合约指标”页签，“开启永续”只在右栏资金费率卡里出现一次 */}
-      {perpOk && <button type="button" role="tab" aria-selected={shownTab === 'perp'} className={`crypto-btab ${shownTab === 'perp' ? 'on' : ''}`} onClick={() => setBottomTab('perp')}>合约指标</button>}
-      <button type="button" role="tab" aria-selected={shownTab === 'archive'} className={`crypto-btab ${shownTab === 'archive' ? 'on' : ''}`} onClick={() => setBottomTab('archive')}>归档状态</button>
+      {/* v7-W2：永续没开时不放“合约指标”页签，“开启永续”只在右栏资金费率卡里出现一次；v8-G2 加“概况”“笔记” */}
+      {bottomTabs.map((t) => <button key={t.key} type="button" role="tab" aria-selected={shownTab === t.key} className={`crypto-btab ${shownTab === t.key ? 'on' : ''}`} onClick={() => setBottomTab(t.key)}>{t.label}</button>)}
       </div>
     </div>
   )
 
-  const bottom = !state?.configured || !symbol ? null : shownTab === 'perp'
+  const bottom = !state?.configured || !symbol ? null : shownTab === 'overview'
+    ? <OverviewPanel data={overview} unit="天" market="crypto" palette={palette} />
+    : shownTab === 'notes'
+    ? <NotesBox target={`crypto:${symbol}`} label={pairLabel(symbol)} />
+    : shownTab === 'perp'
     ? <CryptoPerpView symbol={symbol} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []} perpVenues={state.perpVenues ?? []}
       pageVenue={venue} market={palette} onChanged={loadState} />
     : (

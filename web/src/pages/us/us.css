@@ -32,6 +32,10 @@
   .us-stats > div { display: flex; align-items: baseline; gap: 8px; }
   .us-stats dt { color: var(--ink-3); white-space: nowrap; }
   .us-stats dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* v8-G2：报价统计与估值分两行放在一个盒子里；估值一行先占一行高度，晚到不引起布局位移，也不再和报价统计挤在一行里折行 */
+  .us-statsbox { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--line); line-height: 16px; }
+  .us-statsbox > .us-stats { padding: 0; border-bottom: 0; }
+  .us-statsbox > .us-val { min-height: 16px; margin-top: 4px; }
 
   .us-tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
   .us-tools .seg button { height: 24px; padding: 0 8px; font-size: var(--text-sm); }

@@ -56,7 +56,7 @@ func cmdCryptoPerpReset(a *app, yes bool) error {
 		return err
 	}
 	if !yes {
-		fmt.Printf("perp-reset 预览：永续 K 线 %d 行、资金费率 %d 行、持仓量 %d 行、多空比 %d 行（现货不受影响）\n", c.Bars, c.Funding, c.OI, c.LSR)
+		fmt.Printf("perp-reset 预览：永续 K 线 %d 行、资金费率 %d 行、持仓量 %d 行、多空比 %d 行、主动买卖比与大户多空比 %d 行（现货不受影响）\n", c.Bars, c.Funding, c.OI, c.LSR, c.Flow)
 		fmt.Println("执行删除请追加 -yes：mt crypto perp-reset -db <path> -yes")
 		return nil
 	}
@@ -64,6 +64,6 @@ func cmdCryptoPerpReset(a *app, yes bool) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("perp-reset 已删除：永续 K 线 %d 行、资金费率 %d 行、持仓量 %d 行、多空比 %d 行（现货不受影响）\n", got.Bars, got.Funding, got.OI, got.LSR)
+	fmt.Printf("perp-reset 已删除：永续 K 线 %d 行、资金费率 %d 行、持仓量 %d 行、多空比 %d 行、主动买卖比与大户多空比 %d 行（现货不受影响）\n", got.Bars, got.Funding, got.OI, got.LSR, got.Flow)
 	return nil
 }

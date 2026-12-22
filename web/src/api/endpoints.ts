@@ -4,6 +4,7 @@ import type {
   USSecurityStatus, USStatus, USDaily, USIntraday, USHit, USWatchItem, USOvernight,
   AblationResp,
   MinuteResp,
+  MinuteDayResp,
   StockFundamentals,
   TicksResp,
   AlertWatchStatus,
@@ -396,6 +397,8 @@ export const api = {
   // 美股（方案 U2）：数据由美股插件提供；usStatus.installed=false 时前端隐藏全部美股入口。
   usStatus: (signal?: AbortSignal) => request<USStatus>('GET', '/api/us/status', undefined, signal),
   usDaily: (code: string, signal?: AbortSignal) => request<USDaily>('GET', `/api/securities/us/${encodeURIComponent(code)}/daily`, undefined, signal),
+  usMinuteDay: (code: string, date: string, signal?: AbortSignal, retry = false) =>
+    request<MinuteDayResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/minute-day?date=${encodeURIComponent(date)}${retry ? '&retry=1' : ''}`, undefined, signal),
   usIntraday: (code: string, period: string, signal?: AbortSignal) => request<USIntraday>('GET', `/api/securities/us/${encodeURIComponent(code)}/intraday?period=${encodeURIComponent(period)}`, undefined, signal),
   usSearch: (q: string, signal?: AbortSignal) => request<{ items: USHit[]; installed?: boolean }>('GET', `/api/us/search?q=${encodeURIComponent(q)}`, undefined, signal),
   usWatch: (signal?: AbortSignal) => request<{ items: USWatchItem[]; installed: boolean }>('GET', '/api/us/watch', undefined, signal),
@@ -447,6 +450,8 @@ export const api = {
   saveRiskMapSettings: (s: RiskSettings) => request<{ settings: RiskSettings; defaults: RiskSettings }>('PUT', '/api/risk-map/settings', s),
   securityMinute: (kind: string, code: string, signal?: AbortSignal) =>
     request<MinuteResp>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/minute`, undefined, signal),
+  securityMinuteDay: (kind: string, code: string, date: string, signal?: AbortSignal) =>
+    request<MinuteDayResp>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/minute-day?date=${encodeURIComponent(date)}`, undefined, signal),
   securityTicks: (kind: string, code: string, since = 0, limit = 200, signal?: AbortSignal) =>
     request<TicksResp>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/ticks?since=${since}&limit=${limit}`, undefined, signal),
   stockFundamentals: (code: string, signal?: AbortSignal) =>
@@ -575,6 +580,8 @@ export const api = {
   deleteChannel: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notify/channels/${id}`),
   testChannel: (id: number) => request<{ id: number; name: string; error?: string }>('POST', `/api/notify/channels/${id}/test`),
   crypto: (signal?: AbortSignal) => request<CryptoState>('GET', '/api/crypto', undefined, signal),
+  cryptoMinuteDay: (symbol: string, date: string, venue = 'auto', signal?: AbortSignal) =>
+    request<MinuteDayResp>('GET', `/api/crypto/minute-day?symbol=${encodeURIComponent(symbol)}&date=${encodeURIComponent(date)}&venue=${encodeURIComponent(venue)}`, undefined, signal),
   cryptoKlines: (symbol: string, interval: string, to = 0, limit = 1500, live = false, venue = 'auto', market = 'spot') =>
     request<CryptoKlinesResponse>(
       'GET',
@@ -777,4 +784,20 @@ export const strategyStatApi = {
 // v7-W6：持仓页盘中估值、可卖数量与下一个成交日（只读，见 internal/web/holdings_live.go）。
 export const simLiveApi = {
   get: (id: number, signal?: AbortSignal) => request<import('./types').SimLive>('GET', `/api/sim/accounts/${id}/live`, undefined, signal),
+}
+
+// v8-G4：美股告警规则的监控状态与现价（只读，规则表约 30 秒取一次，见 internal/web/alerts.go）。
+export const usAlertWatchApi = {
+  get: (signal?: AbortSignal) => request<{ items: Record<string, import('./types').USAlertWatchItem> }>('GET', '/api/alerts/us-watch', undefined, signal),
+}
+
+// v8-G2：美股估值快照（报价头，腾讯口径）与美股、加密的“概况”（服务端算，前端只格式化）。
+export const globalOverviewApi = {
+  usValuation: (code: string, signal?: AbortSignal) =>
+    request<import('./types').USValuation>('GET', `/api/securities/us/${encodeURIComponent(code)}/valuation`, undefined, signal),
+  usOverview: (code: string, signal?: AbortSignal) =>
+    request<import('./types').MarketOverview>('GET', `/api/securities/us/${encodeURIComponent(code)}/overview`, undefined, signal),
+  cryptoOverview: (symbol: string, venue: string, market: string, signal?: AbortSignal) =>
+    request<import('./types').MarketOverview>('GET',
+      `/api/crypto/overview?symbol=${encodeURIComponent(symbol)}&venue=${encodeURIComponent(venue)}&market=${encodeURIComponent(market)}`, undefined, signal),
 }

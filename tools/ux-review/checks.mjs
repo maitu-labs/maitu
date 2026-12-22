@@ -1126,3 +1126,27 @@ export function evaluateEstimated(list) {
   }
   return { checked: (list ?? []).length, missing }
 }
+
+// ---- v8-G2：新增块里不出现占位符单元格（方案 5.2 第 1 条、Y11）；带 data-asof 的块要有可见的日期或时间（第 2 条） ----
+
+/**
+ * cells：[{ where, text }]，只放“值”格子（报价头估值几格、概况的涨跌幅等）。
+ * 返回占位符（“—”“暂无”）、数值 0 与空格子；没有问题时为空数组。
+ */
+export function findPlaceholderCells(cells) {
+  const out = []
+  for (const c of cells ?? []) {
+    const text = String(c?.text ?? '').replace(/\s+/g, ' ').trim()
+    const kind = text ? classifyValueCell(text) : 'empty'
+    if (kind === 'placeholder' || kind === 'zero' || kind === 'empty') out.push({ where: String(c?.where ?? ''), text, kind })
+  }
+  return out
+}
+
+const ASOF_VISIBLE = /(\d{4}-)?\d{1,2}-\d{1,2}|(?<!\d)\d{1,2}:\d{2}(?!\d)/
+
+/** blocks：[{ where, asof, text }]（text 是块的可见文字）。返回 data-asof 有值、但可见文字里没有日期或时间的块。 */
+export function findAsOfWithoutDate(blocks) {
+  return (blocks ?? []).filter((b) => String(b?.asof ?? '').trim() && !ASOF_VISIBLE.test(String(b?.text ?? '')))
+    .map((b) => ({ where: String(b.where ?? ''), asof: String(b.asof) }))
+}

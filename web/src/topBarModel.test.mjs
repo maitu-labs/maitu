@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { beijingClock, marketStatusRefreshDelay, spriteKey } from './topBarModel.ts'
+import { beijingClock, marketStatusRefreshDelay, serverClockOffset, spriteKey, timed } from './topBarModel.ts'
+import { createQueryCache } from './hooks/queryCacheCore.ts'
 
 test('market clock always shows Beijing time regardless of the browser time zone', () => {
   assert.equal(beijingClock(Date.parse('2026-12-10T02:42:15Z')), '10:42:15')
@@ -79,4 +80,40 @@ test('v5 W2: the message center badge is one number for news and alerts', async 
   assert.equal(messageCenterTab(0, 2, 1), 'news', 'a folded urgent news item wins')
   assert.equal(messageCenterTab(0, 0), 'news')
   assert.equal(NOTIFY_BAR_MS, 3000, 'plan 5.2: the urgent bar folds into the message center after 3 seconds')
+})
+
+// H4 P1-1 复现：两处 useMarketStatus 在 5 分钟定时点同时强制重取，先回来的那次被后发的 seq 顶掉、不更新 updatedAt；
+// 按 updatedAt（5 分钟前那次）算差，顶栏就快 5 分钟。按这次请求自己的收发时刻算，误差只剩半个往返。
+test('market clock offset uses the request own timing, not the shared cache updatedAt', async () => {
+  let local = Date.parse('2026-12-22T01:10:00Z') // 本地与服务端时钟一致
+  const cache = createQueryCache({ now: () => local })
+  const server = () => new Date(local).toISOString()
+  const fetchStatus = timed(async () => ({ now: server() }), () => local)
+  const first = await cache.fetch('market-status', fetchStatus)
+  assert.equal(serverClockOffset(first.data.now, first.sentAt, first.receivedAt), 0)
+
+  local += 5 * 60_000 // 5 分钟后两处同时强制重取（旧代码不合并）
+  const gated = () => {
+    let release
+    const gate = new Promise((r) => { release = r })
+    return { release, fetch: timed(async () => { await gate; return { now: server() } }, () => local) }
+  }
+  const ga = gated()
+  const gb = gated()
+  const a = cache.fetch('market-status', ga.fetch, { force: true })
+  const b = cache.fetch('market-status', gb.fetch, { force: true })
+  ga.release()
+  const ra = await a
+  // 旧算法：先回来的 a 被 b 顶掉，updatedAt 还是 5 分钟前那次，算出来快 5 分钟
+  assert.equal(Date.parse(ra.data.now) - cache.get('market-status').updatedAt, 5 * 60_000)
+  // 新算法：按 a 自己的收发时刻，不快
+  assert.equal(serverClockOffset(ra.data.now, ra.sentAt, ra.receivedAt), 0)
+  gb.release()
+  const rb = await b
+  assert.equal(serverClockOffset(rb.data.now, rb.sentAt, rb.receivedAt), 0)
+})
+
+test('server clock offset is measured against the request midpoint', () => {
+  assert.equal(serverClockOffset('2026-12-22T01:00:10.000Z', Date.parse('2026-12-22T01:00:00Z'), Date.parse('2026-12-22T01:00:02Z')), 9_000)
+  assert.equal(serverClockOffset('bad', 0, 0), null)
 })

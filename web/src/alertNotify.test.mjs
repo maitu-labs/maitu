@@ -31,3 +31,27 @@ test('alert trigger uses W3 alertTargetHref; no second copy of the jump rule', (
   const mod = readFileSync(new URL('./alertNotify.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(mod, /export function alertWatchHref/)
 })
+
+// v8-G4：美股告警的触发提示进美股页；设告警弹窗对美股只给价格、涨跌幅两种指标，并常驻“仅美股常规时段监控”。
+test('US alert jumps to the US page and the dialog says it only watches the regular session', () => {
+  assert.equal(alertJumpLabel('us'), '去美股页')
+  assert.match(alertTargetHref('us', 'AAPL'), /^#\/us/)
+  const src = readFileSync(new URL('./PriceAlerts.tsx', import.meta.url), 'utf8')
+  assert.match(src, /kind === 'us' && <p [^>]*data-alert-part="us-session">\{US_SESSION_NOTE\}<\/p>/)
+  assert.match(src, /alertMetricsFor\(kind\)\.map/)
+  assert.match(src, /item\.kind === 'us' && <span [^>]*>仅常规时段<\/span>/)
+})
+
+// v8-G4 跟进：美股页报价头挂上“设告警”（和 A 股、加密报价头同位），报价头常驻按钮 2 → 3 个。
+test('US quote header mounts the set-alert button next to watch', () => {
+  const src = readFileSync(new URL('./pages/us/USTerminal.tsx', import.meta.url), 'utf8')
+  assert.match(src, /import \{ USAlertButton \} from '\.\/USAlertButton'/)
+  assert.match(src, /<div className="us-qhead-act">[\s\S]*?加自选[\s\S]*?<USAlertButton code=\{code\} name=\{name\} \/>[\s\S]*?交易规则/)
+})
+
+// 1280 宽时三个按钮放不下，报价头会折成两行：1366 以下“设告警”只留图标（与加密报价头同一写法）。
+test('US set-alert button shrinks to an icon below 1366px so the quote header stays on one line', () => {
+  const src = readFileSync(new URL('./pages/us/USAlertButton.tsx', import.meta.url), 'utf8')
+  assert.match(src, /max-\[1366px\]:text-\[0px\]/)
+  assert.match(src, /title="设价格告警"/)
+})

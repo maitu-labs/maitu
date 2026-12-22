@@ -85,6 +85,11 @@ export type KlineProps = {
   fill?: boolean
   /** v7 K1：悬停时显示这根的信息框（默认显示）；小图（板块云图浮窗）关掉，只在价格轴标高低。 */
   hoverInfo?: boolean
+  /**
+   * 日线及以上：双击某根 K 线，或图表获得焦点时按 Enter（取十字线所在那根，没有十字线时取最新一根），回调这一天；
+   * at 为双击处的视口坐标（键盘打开时为图表中心）。分时 / 分钟线不触发。可选，不传时行为不变（目前只有 TradingView 渲染器支持）。
+   */
+  onBarActivate?: (date: string, at: { x: number; y: number }) => void
 }
 
 export type KlineRenderer = {

@@ -27,6 +27,9 @@ type fakeUSSource struct {
 	failActs  bool
 	gate      chan struct{}      // 非 nil 时 DailyBars 等它关闭再返回（模拟慢请求）
 	vols      map[string]float64 // 设了就按它返回 [from, to] 内各日的日线（成交量取这里的值），模拟上游当天成交量逐步补齐
+	// v8-G2：估值快照（us_valuation_test.go）。fundErr 非 nil 时 Fundamentals 返回它；fundReqs 记下每批请求
+	fundErr  error
+	fundReqs [][]string
 }
 
 func (f *fakeUSSource) Name() string      { return "fake-us" }

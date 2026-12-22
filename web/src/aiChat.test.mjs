@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aiPageContext, conversationMarkdown, createSSEParser, describeAIContext, noteTarget, normalizeToolCalls, publishAIContext, quickPrompts, stripThink, toolLabel } from './aiChat.ts'
+import { aiPageContext, conversationMarkdown, createSSEParser, describeAIContext, noteTarget, normalizeToolCalls, publishAIContext, quickPrompts, stripThink, technicalIndicatorTags, toolLabel } from './aiChat.ts'
 
 test('SSE 解析器处理任意切分、CRLF、注释与坏数据', () => {
   const events = []
@@ -48,6 +48,10 @@ test('研究笔记归属、导出 Markdown 与工具轨迹规范化', () => {
   assert.equal(noteTarget({ code: '510300', kind: 'fund' }), 'fund:510300')
   assert.equal(noteTarget({ portfolioId: 2 }), 'portfolio:2')
   assert.equal(noteTarget({ symbol: 'BTCUSDT' }), 'general')
+  // v8-G2：加密页的副驾记笔记，归到和加密页“笔记”标签同一个 crypto:<交易对>（不带交易所、不分现货永续）
+  assert.equal(noteTarget({ page: 'crypto', symbol: 'BTCUSDT', venue: 'okx', market: 'perp', period: '4h' }), 'crypto:BTCUSDT')
+  assert.equal(noteTarget({ page: 'crypto' }), 'general', '还没选交易对时不绑定')
+  assert.equal(noteTarget(aiPageContext('#/markets/crypto?symbol=ethusdt')), 'crypto:ETHUSDT', '从加密页地址解析出的上下文')
   const md = conversationMarkdown('茅台', [
     { role: 'user', content: '估值？' },
     { role: 'assistant', content: '偏低', tools: [{ tool: 'get_stock_profile', ok: true }, { tool: 'x_unknown', ok: false }] },
@@ -127,4 +131,44 @@ test('stripThink 只去掉正文开头的思考块（流式中途、截断、模
   }
   const md = conversationMarkdown('t', [{ role: 'assistant', content: '<think>x</think>答案' }])
   assert.ok(md.includes('答案') && !md.includes('think'))
+})
+
+test('v7：美股、加密页把当前证券带给副驾（12-21 主人反馈）', () => {
+  // 美股看盘：以前不认这个页，副驾不知道是哪只
+  assert.deepEqual(aiPageContext('#/us?code=baba'), { page: 'us', code: 'BABA', kind: 'us' })
+  assert.deepEqual(aiPageContext('#/us?code=BRK.B'), { page: 'us', code: 'BRK.B', kind: 'us' })
+  assert.deepEqual(aiPageContext('#/us?code=600519'), { page: 'us' })
+  assert.deepEqual(aiPageContext('#/us?code=<script>'), { page: 'us' })
+  // 页面发布的周期与指标合进来
+  publishAIContext('us', { kind: 'us', code: 'BABA', period: '1d', indicators: ['ma20', 'vol'] })
+  assert.deepEqual(aiPageContext('#/us?code=BABA'), { page: 'us', code: 'BABA', kind: 'us', period: '1d', indicators: ['ma20', 'vol'] })
+  publishAIContext('us', null)
+  // 加密：默认进页时地址里没有 symbol，靠页面发布
+  assert.deepEqual(aiPageContext('#/markets/crypto'), { page: 'crypto' })
+  publishAIContext('crypto', { symbol: 'BTCUSDT', venue: 'binance', market: 'spot', period: '4h' })
+  assert.deepEqual(aiPageContext('#/markets/crypto'), { page: 'crypto', symbol: 'BTCUSDT', venue: 'binance', market: 'spot', period: '4h' })
+  publishAIContext('crypto', null)
+  // 云图定位到某只股票
+  assert.deepEqual(aiPageContext('#/cloud?code=600519'), { page: 'cloud', code: '600519', kind: 'stock' })
+})
+
+test('v7：上下文标签、快捷提问与笔记归属认得美股和加密', () => {
+  assert.equal(describeAIContext({ page: 'us', kind: 'us', code: 'BABA', period: '1d' }), '美股 BABA · 日 K')
+  assert.equal(describeAIContext({ page: 'crypto', symbol: 'BTCUSDT', venue: 'binance', market: 'perp', period: '4h' }), 'BTCUSDT 币安 永续 · 4 小时')
+  assert.equal(describeAIContext({ page: 'quote', kind: 'stock', code: '600519' }), '股票 600519')
+  const us = quickPrompts({ page: 'us', kind: 'us', code: 'BABA' })
+  assert.ok(us[0].includes('BABA') && us.some((q) => q.includes('美股大盘')))
+  assert.ok(!us.some((q) => q.includes('大盘温度')), '美股页不给 A 股大盘温度的快捷提问')
+  assert.ok(quickPrompts({ page: 'crypto' }).some((q) => q.includes('加密市场')))
+  assert.equal(noteTarget({ page: 'us', kind: 'us', code: 'BABA' }), 'us:BABA')
+  assert.equal(toolLabel('get_us_security'), '美股个股')
+  assert.equal(toolLabel('get_crypto_market_overview'), '加密市场概况')
+})
+
+test('v7：图上开着的指标 → 上下文标签（服务端白名单的写法）', () => {
+  assert.deepEqual(technicalIndicatorTags({ ma: true, maPeriods: [5, 20, 60], boll: true, pane: 'volume' }), ['ma5', 'ma20', 'ma60', 'boll', 'vol'])
+  assert.deepEqual(technicalIndicatorTags({ ma: false, maPeriods: [5], boll: false, pane: 'macd' }), ['macd'])
+  assert.deepEqual(technicalIndicatorTags({ ma: true, maPeriods: [1, 2, 3, 4, 5, 6, 7, 8, 9], boll: true, pane: 'rsi' }).length, 8)
+  assert.deepEqual(technicalIndicatorTags({ ma: false, maPeriods: [], boll: false, pane: 'none' }), [])
+  assert.deepEqual(technicalIndicatorTags(null), [])
 })

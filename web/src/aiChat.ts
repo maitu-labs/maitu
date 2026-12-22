@@ -4,11 +4,17 @@ import { pageMeta, resolveHash } from './navigationModel.ts'
 
 export type AIPageContext = {
   page?: string
+  /** stock / fund / ofund / index（A 股）或 us（美股） */
   kind?: string
   code?: string
   accountId?: number
   portfolioId?: number
   symbol?: string
+  /** v7：页面上的界面选择（周期、加密交易所与现货 / 永续、图上开着的指标）。名称、现价由服务端查，不在这里传。 */
+  period?: string
+  venue?: string
+  market?: string
+  indicators?: string[]
 }
 
 export type ChatTool = {
@@ -73,13 +79,31 @@ export function createSSEParser(onEvent: (name: string, data: Record<string, unk
 // 页面主动发布的上下文（如模拟盘当前账户，不在 hash 中）。
 const published = new Map<string, AIPageContext>()
 
-/** 页面发布或清除自身的 AI 上下文（page 为路由首段）。 */
+/** v7：页面发布的上下文变了（切股、切周期），抽屉顶部的标签跟着刷新（只有 hashchange 时不够）。 */
+export const AI_CONTEXT_EVENT = 'mt-ai-context'
+
+/** 页面发布或清除自身的 AI 上下文（page 为页面键，见 navigationModel 的 PAGE_META.path）。 */
 export function publishAIContext(page: string, ctx: AIPageContext | null | undefined): void {
   if (ctx && Object.keys(ctx).length) published.set(page, { ...ctx })
   else published.delete(page)
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new CustomEvent(AI_CONTEXT_EVENT))
+}
+
+/**
+ * v7：图上开着的指标 → 上下文里的指标标签（服务端白名单：ma<n>、boll、vol、macd、rsi、kdj）。
+ * 参数是技术指标设置（kline/technicalPrefs 的 TechnicalPreferences），这里只读几个字段，免得这份纯逻辑引入图表模块。
+ */
+export function technicalIndicatorTags(prefs: { ma: boolean; maPeriods: number[]; boll: boolean; pane: string } | null | undefined): string[] {
+  if (!prefs) return []
+  const out = prefs.ma ? prefs.maPeriods.filter((n) => Number.isInteger(n) && n > 0 && n < 1000).map((n) => `ma${n}`) : []
+  if (prefs.boll) out.push('boll')
+  const pane = prefs.pane === 'volume' ? 'vol' : prefs.pane
+  if (['vol', 'macd', 'rsi', 'kdj'].includes(pane)) out.push(pane)
+  return out.slice(0, 8)
 }
 
 const STOCK_CODE = /^\d{6}$/
+const US_CODE = /^[A-Z][A-Z0-9]{0,9}(\.[A-Z0-9]{1,4})?$/
 const SYMBOL = /^[A-Za-z0-9]{1,20}(?:[-/_][A-Za-z0-9]{1,12}){0,2}$/
 const QUOTE_KINDS = ['stock', 'fund', 'ofund', 'index']
 
@@ -107,6 +131,14 @@ export function aiPageContext(hash: string | null | undefined): AIPageContext {
       ctx.code = code
       ctx.kind = QUOTE_KINDS.includes(kind) ? kind : 'stock'
     }
+  } else if (page === 'us') {
+    // v7：美股看盘 #/us?code=BABA（以前不认这个页，副驾不知道当前是哪只美股）
+    const code = (params.get('code') ?? '').trim().toUpperCase()
+    if (US_CODE.test(code)) { ctx.code = code; ctx.kind = 'us' }
+  } else if (page === 'cloud') {
+    // 云图定位到某只股票（⌘K“在云图里定位”的 #/cloud?code=600519）
+    const code = params.get('code') ?? ''
+    if (STOCK_CODE.test(code)) { ctx.code = code; ctx.kind = 'stock' }
   } else if (page === 'crypto') {
     const symbol = params.get('symbol') ?? ''
     if (SYMBOL.test(symbol)) ctx.symbol = symbol.toUpperCase()
@@ -121,14 +153,22 @@ export function aiPageContext(hash: string | null | undefined): AIPageContext {
   return extra ? { ...ctx, ...extra } : ctx
 }
 
+const VENUE_LABEL: Record<string, string> = { okx: 'OKX', binance: '币安' }
+const MARKET_LABEL: Record<string, string> = { spot: '现货', perp: '永续' }
+/** 与服务端 aiCtxPeriods 同一套周期键。 */
+const PERIOD_LABEL: Record<string, string> = {
+  ts: '分时', '5d': '五日', '1m': '1 分', '5m': '5 分', '15m': '15 分', '30m': '30 分', '60m': '60 分', '1h': '1 小时', '4h': '4 小时', '1d': '日 K', '1w': '周 K', '1M': '月 K',
+}
+
 /** 上下文的人读说明（用于抽屉顶部提示）。 */
 export function describeAIContext(ctx: AIPageContext | null | undefined): string {
   if (!ctx) return ''
   const parts: string[] = []
-  if (ctx.code) parts.push(`${ctx.kind === 'fund' ? '基金' : ctx.kind === 'ofund' ? '场外基金' : ctx.kind === 'index' ? '指数' : '股票'} ${ctx.code}`)
+  if (ctx.code) parts.push(`${ctx.kind === 'us' ? '美股' : ctx.kind === 'fund' ? '基金' : ctx.kind === 'ofund' ? '场外基金' : ctx.kind === 'index' ? '指数' : '股票'} ${ctx.code}`)
   if (ctx.accountId) parts.push(`模拟盘账户 #${ctx.accountId}`)
   if (ctx.portfolioId) parts.push(`组合 #${ctx.portfolioId}`)
-  if (ctx.symbol) parts.push(ctx.symbol)
+  if (ctx.symbol) parts.push([ctx.symbol, VENUE_LABEL[ctx.venue ?? ''], MARKET_LABEL[ctx.market ?? '']].filter(Boolean).join(' '))
+  if (ctx.period && PERIOD_LABEL[ctx.period]) parts.push(PERIOD_LABEL[ctx.period])
   return parts.join(' · ')
 }
 
@@ -213,7 +253,10 @@ export function quickPrompts(ctx: AIPageContext | null | undefined): string[] {
   }
   if (ctx?.page === 'sim') return ['复盘当前模拟盘账户的持仓集中度与近期交易', '当前持仓股近期有哪些风险事件？']
   if (ctx?.page === 'portfolio') return ['分析当前组合的行业归因与集中度', '组合持仓近期有哪些需要关注的公告与事件？']
+  if (ctx?.page === 'us' && code) return [`${code} 最近走势和均线位置怎么样？`, '美股大盘（标普、纳指）现在什么情况？', `${code} 和热门中概股比强还是弱？`]
+  if (ctx?.page === 'us') return ['美股大盘（标普、纳指）现在什么情况？', '热门中概股今天谁强谁弱？']
   if (ctx?.page === 'crypto' && ctx.symbol) return [`${ctx.symbol} 当前资金费率、持仓量与多空比是否过热？`, '加密市场当前整体情绪如何？']
+  if (ctx?.page === 'crypto') return ['加密市场当前整体情绪如何？', 'BTC 多周期趋势共振怎么样？']
   return ['今天大盘温度和宽基估值处于什么位置？', '按低估值高股息筛选 10 只股票', '最近的宏观利率与社融数据说明了什么？']
 }
 
@@ -234,16 +277,21 @@ export const TOOL_LABELS: Record<string, string> = {
   get_unusual_moves: '盘中异动',
   get_market_news: '全市场重要资讯',
   get_data_health: '数据健康',
+  get_us_security: '美股个股',
+  get_us_market_overview: '美股大盘',
+  get_crypto_market_overview: '加密市场概况',
 }
 
 export function toolLabel(name: string): string {
   return TOOL_LABELS[name] ?? name
 }
 
-/** 研究笔记归属：个股 → stock:代码，组合 → portfolio:id，其余 general。 */
+/** 研究笔记归属：个股 → stock:代码，美股 → us:代码，加密页 → crypto:交易对，组合 → portfolio:id，其余 general。 */
 export function noteTarget(ctx: AIPageContext | null | undefined): string {
   if (ctx?.code && (ctx.kind === 'stock' || !ctx.kind)) return `stock:${ctx.code}`
   if (ctx?.code && ctx.kind === 'fund') return `fund:${ctx.code}`
+  if (ctx?.code && ctx.kind === 'us') return `us:${ctx.code}` // 与美股页“笔记”标签同一个归属
+  if (ctx?.page === 'crypto' && ctx.symbol) return `crypto:${ctx.symbol}` // v8-G2：与加密页“笔记”标签同一个归属（不带交易所）
   if (ctx?.portfolioId) return `portfolio:${ctx.portfolioId}`
   return 'general'
 }

@@ -528,7 +528,7 @@ export type PluginsCatalogResp = {
 
 export type SecurityHit = { code: string; kind: 'stock' | 'fund' | 'ofund'; name: string; type?: string; hasData: boolean; delisted?: boolean }
 
-export type AlertTarget = { kind: 'stock' | 'fund' | 'crypto'; code: string; name: string }
+export type AlertTarget = { kind: 'stock' | 'fund' | 'crypto' | 'us'; code: string; name: string }
 export type AlertMetric = 'price' | 'change_pct' | 'pe_pct' | 'rsi14'
 export type PriceAlertInput = AlertTarget & {
   metric: AlertMetric; op: 'gte' | 'lte'; threshold: number; cooldownMin: number; enabled: boolean; note: string
@@ -841,6 +841,46 @@ export type LiveQuote = {
 /** V9b /minute：当日分时全量（第 i 个交易分钟，t 为该分钟结束时刻 Unix 秒；vol 为股）。 */
 export type MinuteResp = {
   kind: string; code: string; date: string; preClose: number; seq: number; synthetic: boolean; trading: boolean
+  points: { i: number; t: number; label: string; price: number; avg: number; vol: number }[]
+}
+
+/** 日 K 双击弹出的历史某一天分时（GET /api/securities/{kind}/{code}/minute-day、/api/crypto/minute-day）。 */
+export type MinuteDayResp = {
+  market: 'cn' | 'crypto' | 'us'
+  kind?: string
+  code: string
+  /** YYYY-MM-DD：A 股为北京时间交易日，加密为 UTC 日期，美股为美东日期 */
+  date: string
+  available: boolean
+  /** available 为 false 时的白话原因（停牌、非交易日、超出可回溯范围等） */
+  reason?: string
+  suspended?: boolean
+  /** 当天（A 股走“分时”页的实时分时；加密现取不缓存） */
+  live?: boolean
+  cached?: boolean
+  source?: string
+  /** cn：A 股 240 个分钟槽；utc24：加密 UTC 日 1440 个分钟槽；us：美股常规时段（见 sessionOpen、slots、tzOffset） */
+  session: 'cn' | 'utc24' | 'us'
+  /** 美股：常规时段开盘时刻（Unix 秒）、分钟槽数（390，提前收盘日 210）、美东相对 UTC 的偏移（秒） */
+  sessionOpen?: number
+  slots?: number
+  tzOffset?: number
+  /** 美股：试了几台扩展行情主站（取到时即命中第几台）；retryable 为 true 时“没取到”可能是暂时的，卡片给“重试”。 */
+  attempts?: number
+  retryable?: boolean
+  /** 价格口径提示（美股这一天之后发生过拆股时） */
+  priceNote?: string
+  preClose: number
+  preCloseNote?: string
+  open: number; high: number; low: number; close: number
+  change: number; changePct: number; amplitude: number
+  ohlcNote?: string
+  volume: number
+  amount: number
+  /** 均价线是否有意义（指数为 false） */
+  hasAvg: boolean
+  /** shares 股；amount 成交额（元，指数）；base 基础币数量（加密） */
+  volKind: 'shares' | 'amount' | 'base'
   points: { i: number; t: number; label: string; price: number; avg: number; vol: number }[]
 }
 /** V9b /ticks：逐笔成交（lots 为手；id 当日单调递增；focus=false 时 id 只在本次响应内有效）。 */
@@ -1849,4 +1889,72 @@ export type SimLive = {
   /** 现在提交的模拟委托在哪一天按收盘价成交（YYYY-MM-DD）。 */
   nextMatchDate: string
   note?: string
+}
+
+// v8-G5：合约指标里的主动买卖比、大户持仓多空比（/api/crypto/perp/{symbol}/derivatives 新增字段）。
+// 服务端只在最新一点不超过 6 小时（日粒度 3 个桶）时返回序列，否则为空数组、asOf 为 0；某个交易所不提供时也是空数组。
+export type DerivativesTakerPoint = { t: number; ratio: number; buyVol: Num; sellVol: Num }
+export type CryptoDerivativesFlow = {
+  taker?: DerivativesTakerPoint[]
+  topPosition?: DerivativesLSRPoint[]
+  asOf: { taker?: number; topPosition?: number }
+}
+
+// v8-G4：美股告警规则的监控状态与现价（GET /api/alerts/us-watch，键为美股代码）。
+export type USAlertWatchItem = {
+  /** paused：美股插件没装或已停用；closed：不在美股常规时段；stale：常规时段内取不到报价；waiting：开盘 10 分钟后仍只有停在昨收的报价；watching：监控中。 */
+  state: 'paused' | 'closed' | 'stale' | 'waiting' | 'watching'
+  message: string
+  /** 上次在常规时段内收到报价的时刻（Unix 毫秒，不论能否评估）。 */
+  lastAt?: number
+  quote?: USQuote
+}
+
+// ---- v8-G2：美股估值快照、美股与加密“概况” ----
+
+/** GET /api/securities/us/{code}/valuation。available=false 时报价头整条不出现；缺的字段为 null。 */
+export interface USValuation {
+  code: string
+  available: boolean
+  /** 金额单位见 currency */
+  marketCap?: number | null
+  /** 市值币种（清单里这只证券的币种，us-market 都是 USD） */
+  currency?: string
+  /** 正数；亏损时为 null 且 loss=true */
+  peTtm?: number | null
+  loss?: boolean
+  pb?: number | null
+  /** 百分数（0.33 表示 0.33%），不再乘 100 */
+  dividendYieldPct?: number | null
+  /** 插件给的数据日期（美东） */
+  asOf?: string
+  source?: string
+  /** 宿主取数时间（Unix 毫秒） */
+  fetchedAt?: number
+  /** 插件这次取不到，返回的是上次取到的 */
+  stale?: boolean
+}
+
+/** GET …/overview：百分数与报价的 pct 同口径（3.2 表示 3.2%）；算不出的为 null。日期是交易所口径（美股美东、加密 UTC）。 */
+export interface MarketOverview {
+  bars: number
+  firstDate: string
+  asOf: string
+  last: number | null
+  chg5: number | null
+  chg20: number | null
+  chg60: number | null
+  yearFrom?: string
+  chg1y: number | null
+  high52: number | null
+  high52Date?: string
+  low52: number | null
+  low52Date?: string
+  rangePos: number | null
+  fromHigh: number | null
+  maxDrawdown: number | null
+  maxDrawdownFrom?: string
+  maxDrawdownTo?: string
+  note?: string
+  venue?: string
 }

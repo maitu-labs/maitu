@@ -19,6 +19,7 @@ type series struct {
 	noTrade map[string]bool // 当前这根确定还没有成交（建出时增量已知为 0）
 
 	lastVol  float64 // 上一笔快照的累计成交量（算本笔增量）
+	lastAmt  float64 // 上一笔快照的累计成交额（指数分时的量柱是成交额，算本笔增量）
 	haveLast bool
 
 	ticks    []Tick
@@ -47,11 +48,19 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 	}
 	// 量额增量：换源时两边累计量可能差 1 手，负增量按 0 处理并重设基线。
 	known := s.haveLast // 第一笔快照的增量未知（不是 0）
-	dv := 0.0
+	dv, da := 0.0, 0.0
 	if s.haveLast {
 		dv = max(0, q.Volume-s.lastVol)
+		da = max(0, q.Amount-s.lastAmt)
+		// 换源的那一刻两个源的累计成交额可能差一截（成交量那边按手对齐，差得很小）：
+		// 成交额增量明显超出“成交量增量 × 累计均价”时按后者估，避免指数分时某一分钟的成交额柱突高（下次校准会盖掉）。
+		if s.lastVol > 0 && s.lastAmt > 0 {
+			if est := dv * s.lastAmt / s.lastVol; da > 3*est+1 {
+				da = est
+			}
+		}
 	}
-	s.lastVol, s.haveLast = q.Volume, true
+	s.lastVol, s.lastAmt, s.haveLast = q.Volume, q.Amount, true
 	if beforeAuctionMatch(at) || q.Volume <= 0 {
 		return res
 	}
@@ -60,7 +69,12 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 	if q.Volume > 0 && q.Kind != KindIndex {
 		avg = q.Amount / q.Volume
 	}
-	if p := s.touchPoint(idx, at, q.Price, avg, dv); p != nil {
+	// 分时点的量：个股、基金为成交量（股）；指数为成交额（元），与通达信指数分时同口径（见 minuteVol）。
+	pv := dv
+	if q.Kind == KindIndex {
+		pv = da
+	}
+	if p := s.touchPoint(idx, at, q.Price, avg, pv); p != nil {
 		res.points = append(res.points, *p)
 	}
 	for _, period := range Periods {
@@ -165,7 +179,7 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 	points := make([]MinutePoint, n, max(n, len(s.points)))
 	for i := range n {
 		end := minuteEnd(at, i+1)
-		points[i] = MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04"), Price: raw[i].Price, Avg: raw[i].Avg, Vol: float64(raw[i].Lots) * 100}
+		points[i] = MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04"), Price: raw[i].Price, Avg: raw[i].Avg, Vol: minuteVol(s.key, raw[i].Lots)}
 	}
 	// 合成侧已走到更后面的分钟（校准请求期间又来了快照）就保留这些点。
 	if len(s.points) > n {
@@ -193,7 +207,11 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 				cur.L = min(cur.L, p.Price)
 			}
 		}
-		cur.V = vol
+		// 指数分时点的量是成交额，不能拿来校准分钟 K 的成交量（指数分钟 K 的量仍按快照累计的成交量）。
+		// 已知局限：一根分钟 K 走到一半才开始看这只指数时，这一根的量只从开始看的那笔快照累计，偏小；换到下一根就正常。
+		if s.key.Kind != KindIndex {
+			cur.V = vol
+		}
 		out = append(out, BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Bar: *cur})
 	}
 	return out
@@ -215,6 +233,8 @@ func (s *series) minuteEvent(full bool, points []MinutePoint) MinuteEvent {
 
 // mergeTicks 把一次逐笔拉取（升序）并入缓冲：在新页里找缓冲末尾 k 条（k≤3）按序出现的最后位置，
 // 其后为新增。缓冲为空时整页都是新增。对不齐返回 aligned=false（新增超过一页，需要翻页）。
+// 新页比 k 条还短（数据源当天只有这几笔，如 09:25 集合竞价后只回撮合那 1 行）时，窗口允许被页首截断：
+// 页首几条与缓冲末尾对上即算对齐，不再因为凑不齐 k 条而整页重复追加。新页不短于 k 条时仍要求完整 k 条，与原来一致。
 func (s *series) mergeTicks(page []RawTick) (added []Tick, aligned bool) {
 	if len(page) == 0 {
 		return nil, true
@@ -223,17 +243,22 @@ func (s *series) mergeTicks(page []RawTick) (added []Tick, aligned bool) {
 	if n := len(s.ticks); n > 0 {
 		k := min(3, n)
 		tail := s.ticks[n-k:]
+		short := len(page) < k
 		start = -1
-		for i := len(page) - k; i >= 0; i-- {
+		for end := len(page) - 1; end >= 0; end-- {
+			m := min(k, end+1) // 以 page[end] 结尾、与缓冲末尾比对的条数
+			if m < k && !short {
+				break
+			}
 			match := true
-			for j := range k {
-				if !tickEqual(page[i+j], tail[j]) {
+			for j := range m {
+				if !tickEqual(page[end-m+1+j], tail[k-m+j]) {
 					match = false
 					break
 				}
 			}
 			if match {
-				start = i + k
+				start = end + 1
 				break
 			}
 		}
@@ -291,4 +316,14 @@ func (s *series) ticksSince(since uint64, limit int) (out []Tick, truncated bool
 		truncated = true
 	}
 	return out, truncated
+}
+
+// minuteVol 把通达信当日分时一个点的“量”换成 MinutePoint.Vol：个股、场内基金是手，换成股（× 100）；
+// 指数的这个字段实测是成交额（万元）——分钟合计 × 1 万 = 当天日线成交额（上证 2026-12-21：61642093 × 1 万 ≈ 6164.2 亿元），
+// 换成元。与历史分时（HistoryMinutePoints）同一口径；前端指数分时按成交额显示。
+func minuteVol(k Key, lots int) float64 {
+	if k.Kind == KindIndex {
+		return float64(lots) * 1e4
+	}
+	return float64(lots) * 100
 }
