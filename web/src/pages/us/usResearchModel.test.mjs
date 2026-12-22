@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  bjShortDate, bjShortTime, currencyUnit, estimateLine, finCaption, finCell, finColumns, finStaleLine, fmtBigMoney, fmtPctPoint, fmtPerShare,
+  bjShortDate, bjShortTime, currencyUnit, epsHiddenNote, estimateLine, estimateStatusLine, estimateTitle, finCaption, finCell, finColumns, finStaleLine, fmtBigMoney, fmtPctPoint, fmtPerShare,
   fmtYi, newsFootnote, stickyTab, withUSResearchTabs,
 } from './usResearchModel.ts'
 
@@ -42,12 +42,17 @@ test('v8-G3b: consensus line writes only the parts it has; nothing → no line',
     ratings: { strongBuy: 6, buy: 20, hold: 12, sell: 3, strongSell: 3 }, targetMean: 310, targetHigh: 360, targetLow: 200, targetCurrency: 'USD',
     asOf: '2026-12-20T02:00:00Z', source: 'yahoo',
   }
-  assert.equal(estimateLine(full), '一致预期（Yahoo，12-20）：本季 EPS $2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00')
-  // BABA：预期是 CNY，目标价是 USD
+  assert.equal(estimateLine(full), '一致预期（Yahoo，12-20）：本季 EPS 预期（分析师口径）$2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00')
+  // BABA（adr）：预期按每份 ADS、是 CNY，目标价是 USD
   assert.equal(
-    estimateLine({ ...full, epsEstimate: 15.01, revenueEstimate: 280000000000, currency: 'CNY', targetMean: 190, targetCurrency: 'USD', ratings: null }),
-    '一致预期（Yahoo，12-20）：本季 EPS 15.01 元人民币 · 营收 2,800.00 亿元人民币 · 目标均价 $190.00',
+    estimateLine({ ...full, epsEstimate: 15.01, revenueEstimate: 280000000000, currency: 'CNY', targetMean: 190, targetCurrency: 'USD', ratings: null }, true),
+    '一致预期（Yahoo，12-20）：本季 EPS 预期（每份 ADS，分析师口径）15.01 元人民币 · 营收 2,800.00 亿元人民币 · 目标均价 $190.00',
   )
+  // 口径的长说明只在悬停里
+  assert.match(estimateTitle(full), /经调整口径.*GAAP EPS 不同；对应财季结束于 2026-12-31$/)
+  assert.doesNotMatch(estimateTitle(full), /ADS/)
+  assert.match(estimateTitle(full, true), /按每份 ADS 计/)
+  assert.equal(estimateTitle(null), '')
   assert.equal(estimateLine({ ...full, epsEstimate: null, revenueEstimate: null, ratings: { strongBuy: 0, buy: 0, hold: 1, sell: 0, strongSell: 0 }, targetMean: null }),
     '一致预期（Yahoo，12-20）：评级 买入 0 / 持有 1 / 卖出 0')
   assert.equal(estimateLine({ epsEstimate: null, revenueEstimate: null, targetMean: null, targetHigh: null, targetLow: null, ratings: null }), '')
@@ -56,7 +61,7 @@ test('v8-G3b: consensus line writes only the parts it has; nothing → no line',
 
 test('v8-G3b: a column that is empty in every quarter is not shown; cells never show 0 for missing values', () => {
   const rows = [q({ revenue: 114477000000, revenueYoY: 7.9, eps: 1.85 }), q({ periodEnd: '2026-06-27', revenue: 94036000000, eps: null })]
-  assert.deepEqual(finColumns(rows).map((c) => c.label), ['营收', '营收同比', 'EPS'])
+  assert.deepEqual(finColumns(rows).map((c) => c.label), ['营收', '营收同比', 'EPS（GAAP）'])
   const [rev, yoy, eps] = finColumns(rows)
   assert.equal(finCell(rows[0], rev, true), '1,144.77')
   assert.equal(finCell(rows[0], rev, false), '1,144.77 亿美元', 'mixed currencies → unit in every cell')
@@ -64,13 +69,8 @@ test('v8-G3b: a column that is empty in every quarter is not shown; cells never 
   assert.equal(finCell(rows[1], yoy, true), '', 'missing → blank, not 0 or —')
   assert.equal(finCell(rows[1], eps, true), '')
   assert.deepEqual(finColumns([q()]), [])
-  // 各期币种一致：EPS 的单位进表头，格子只写数字（BABA 不再每格写“元”）
-  const baba = [q({ eps: 3.37, currency: 'CNY' })]
-  const [babaEps] = finColumns(baba, 'CNY')
-  assert.equal(babaEps.label, 'EPS（元人民币）')
-  assert.equal(finCell(baba[0], babaEps, true), '3.37')
-  assert.equal(finColumns(rows, 'USD')[2].label, 'EPS（美元）')
-  assert.equal(finCell(rows[0], finColumns(rows)[2], false), '$1.85', 'mixed currencies → unit in the cell')
+  assert.equal(finCell(rows[0], eps, true), '$1.85', 'EPS is only listed for USD reporters: $ in the cell')
+  assert.match(eps.title, /GAAP/)
 })
 
 test('v8-G3b: caption names unit, source and fetch date; a failed refresh keeps the old table and says why', () => {
@@ -119,4 +119,14 @@ test('v8-G3b: a tab that arrives late (news after 800 ms) never steals the selec
   assert.deepEqual(r, { tab: 'overview', settle: false })
   assert.deepEqual(stickyTab(null, 'AAPL', 'financials', f1, []), { tab: 'financials', settle: true })
   assert.deepEqual(stickyTab(null, 'X', null, []), { tab: null, settle: false })
+})
+
+test('v8-G3b follow-up: EPS hidden note and consensus status only say what is true', () => {
+  assert.equal(epsHiddenNote('adr'), 'EPS 按普通股计，与每份 ADS 的预期不可比，未列出')
+  assert.equal(epsHiddenNote('currency'), '财报币种与股价不同，EPS 未列出', 'TSM: do not claim it is an ADS')
+  assert.equal(epsHiddenNote(undefined), '')
+  assert.equal(estimateStatusLine(undefined), null, 'never synced / pending / ok → nothing')
+  assert.deepEqual(estimateStatusLine({ kind: 'failed', since: '2026-12-23T01:00:00Z', lastOk: '2026-12-22T09:00:00Z', reason: '插件的上游暂时不可用' }),
+    { text: '一致预期暂时取不到（12-23 起）· 上次取到：12-22', title: '插件的上游暂时不可用', warn: true })
+  assert.equal(estimateStatusLine({ kind: 'failed', since: '2026-12-23T01:00:00Z' }).text, '一致预期暂时取不到（12-23 起）', 'no previous data → no “上次取到”')
 })
