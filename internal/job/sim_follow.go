@@ -579,7 +579,9 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 			}
 		}
 		if err := r.followBinding(ctx, b, ev.def, ev.t, day, ev.refresh, now); err != nil && !errors.Is(err, store.ErrSimProposalChanged) {
-			delete(resolved, b.StrategyKey) // 这次没出成：留着记录，下次同步接着出
+			if !errors.Is(err, ErrSimRiskRejected) {
+				delete(resolved, b.StrategyKey) // 这次没出成：留着记录，下次同步接着出（被风控拦下的已经有结果，不算）
+			}
 			r.logf("✗ 模拟账户 %s 跟踪 %s：%v", names[b.AccountID], ev.def.Name, err)
 		}
 	}
