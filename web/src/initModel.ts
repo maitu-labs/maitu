@@ -34,7 +34,12 @@ export function formatDuration(seconds: number | undefined): string {
   return `约 ${s} 秒`
 }
 
-/** 全市场日线的完成比例（0–100）；没有清单时返回 null。 */
+/** 有进度条的阶段：全市场日线（只）与行业分类（个行业）。 */
+export function initHasProgress(phase: InitPhase): boolean {
+  return (phase.key === 'stocks' || phase.key === 'boards') && phase.state !== 'done' && phase.state !== 'skipped' && initPhasePercent(phase) !== null
+}
+
+/** 全市场日线、行业分类的完成比例（0–100）；没有清单时返回 null。 */
 export function initPhasePercent(phase: InitPhase): number | null {
   if (!phase.total || phase.total <= 0) return null
   return Math.max(0, Math.min(100, Math.round(((phase.done ?? 0) / phase.total) * 100)))

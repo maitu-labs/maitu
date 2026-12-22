@@ -18,7 +18,7 @@ const PRIMARY_OPTIONS: { value: Primary; label: string }[] = [{ value: 'auto', l
  * 加密行情设置（默认交易所、永续合约）。系统设置“数据与同步”里用，加密页的“交易所与代理”抽屉也挂它（P15）。
  * 改了立即生效（PATCH /api/config），提示里 5 秒内可撤销。不传 config 时自己读一次配置。
  */
-export function CryptoSettings({ config: shared, onConfig, title = '加密行情' }: { config?: AppConfig | null; onConfig?: (c: AppConfig) => void; title?: string }) {
+export function CryptoSettings({ config: shared, onConfig, title = '加密行情', collect = false }: { config?: AppConfig | null; onConfig?: (c: AppConfig) => void; title?: string; /** 显示“模块关着时仍采集”两行（设置页用；加密页抽屉里模块必然开着，不显示） */ collect?: boolean }) {
   const [own, setOwn] = useState<AppConfig | null>(null)
   const [loadError, setLoadError] = useState('')
   const config = shared ?? own
@@ -73,11 +73,24 @@ export function CryptoSettings({ config: shared, onConfig, title = '加密行情
     void run('symbols', { path: 'crypto.perp.symbols', value: next, previous: parseList(perp.symbolsText), label: symbolsText.title, valueText: next.join('、') })
   }
 
+  // v9 L13-C：后台采集默认跟随功能模块开关，这两行单独指定“模块关着也采”。
+  const collectRow = (section: 'crypto' | 'polymarket') => {
+    const path = `${section}.collect`
+    const text = settingText(path)
+    const current = config[section].collect ?? ''
+    return {
+      title: text.title, description: <Desc text={text.desc} more={text.more} />, checked: current === 'on', busy: busy === path,
+      onChange: (next: boolean) => { void run(path, { path, value: next ? 'on' : '', previous: current, label: text.title, valueText: next ? '开启' : '跟随模块' }) },
+    }
+  }
+
   return (
     <SettingGroup title={title} id="crypto-perp">
       <SettingRow settingKey="crypto.primary" title={primaryText.title} description={<Desc text={primaryText.desc} more={primaryText.more} />}
         control={<Segmented aria-label={primaryText.title} value={primary} options={PRIMARY_OPTIONS} disabled={busy === 'primary'}
           onChange={(v) => { void run('primary', { path: 'crypto.primary', value: v, previous: primary, label: primaryText.title, valueText: PRIMARY_OPTIONS.find((o) => o.value === v)?.label }) }} />} />
+      {collect && <SwitchRow settingKey="crypto.collect" {...collectRow('crypto')} />}
+      {collect && <SwitchRow settingKey="polymarket.collect" {...collectRow('polymarket')} />}
       <SwitchRow settingKey="crypto.perp.enabled" title={perpText.title} description={<Desc text={perpText.desc} more={perpText.more} />} checked={perp.enabled} busy={busy === 'perp'}
         onChange={togglePerp}>
         {perp.enabled && <a className="text-xs text-[var(--accent)] no-underline hover:underline" href="#/crypto">去加密行情看永续指标 →</a>}
