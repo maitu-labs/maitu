@@ -150,3 +150,16 @@ Object.assign(PAGE_HELP, DRAFT_PAGES)
 import { OVERVIEW_HELP } from './overview.ts'
 HELP_GROUPS.overview = OVERVIEW_HELP
 Object.assign(HELP, OVERVIEW_HELP)
+
+// ---- v8-G3a：美股财报日（报价头标签与风险地图上面那一行提示，见 pages/us/USEarningsBadge.tsx） ----
+HELP_GROUPS.usEarnings = {
+  'us-earnings-risk': {
+    title: '财报日提示',
+    what: '这只美股 7 天内有财报时，风险地图上面多一行：财报在几天后、美东哪天盘前还是盘后、日期是不是预估。',
+    aim: 'risk',
+    helps: '财报公布后常常跳空，可能直接越过止损价，止损不保证按止损价成交。持有的话，财报前想好要不要先减一部分。这行只是提示，不改止损和股数的算法。',
+    source: '美股插件从 Yahoo 取的财报日，每天北京时间 17:00–20:00 同步一次自选美股；日期是美东日期，取不到时报价头写原因和上次取到的日期。',
+    track: '只是日历信息，不是买卖信号，不进信号表现。',
+  },
+}
+Object.assign(HELP, HELP_GROUPS.usEarnings)
