@@ -5,6 +5,7 @@ import { usAlertWatchApi } from './api/endpoints'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
 import { useSystemNotifier } from './hooks/useSystemNotifier'
+import { useNotifyStatus } from './hooks/useNotifyStatus'
 import { alertNoticeContent } from './systemNotify'
 import { alertJumpLabel } from './alertNotify'
 import { ErrorBoundary } from './ui/ErrorBoundary'
@@ -539,6 +540,8 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
   const toast = useToast()
   // v7 N2：告警触发的提示可点进该证券的看盘页（加密进行情页）；系统通知开着时也走系统通知（与资讯同一个开关、同一套多标签页去重）。
   const sys = useSystemNotifier()
+  // 外壳先把推送渠道状态读进共享缓存（首屏由 bootstrap 预置），打开设告警弹窗时提示立即出现，不会晚一拍。
+  useNotifyStatus()
   const announce = (entry: PriceAlertLog, live: boolean) => {
     const href = alertTargetHref(entry.kind, entry.code)
     toast.info(entry.message, href ? { action: { label: alertJumpLabel(entry.kind), onClick: () => { location.hash = href } }, durationMs: 8000 } : undefined)

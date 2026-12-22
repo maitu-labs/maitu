@@ -108,7 +108,7 @@ export function NotifySettings({ config, onConfig }: {
 
   return (
     <div data-ux-block="notify-settings" data-help-key="notify-settings">
-      <ChannelHint feature="news" active={NOTIFY_ROWS.some((key) => value.thresholds[key] > 0)} className="px-4 pt-3" />
+      <ChannelHint feature="news" active={NOTIFY_ROWS.some((key) => value.thresholds[key] > 0)} className="px-4 py-2.5" />
       <SettingRow settingKey="news.notify.thresholds" title={thresholds.title} description={<Desc text={thresholds.desc} more={`${thresholds.more ?? ''}${LEVEL_NOTE}`} />}>
         <div className="setting-sublist">
           {NOTIFY_ROWS.map((key) => (

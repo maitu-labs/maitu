@@ -166,7 +166,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
           : state.channels.length === 0 && state.kinds.length > 0 && <button type="button" className="btn btn-ghost h-7 px-2.5 text-xs" onClick={() => { startAdd(); document.getElementById('notify-channels')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>
             <Plus className="h-3.5 w-3.5" aria-hidden />先添加机器人
           </button>}>
-        <ChannelHint feature="auto" active={autoOn} className="px-4 pt-3" />
+        <ChannelHint feature="auto" active={autoOn} className="px-4 py-2.5" />
         {auto('signals', state.signals ? { description: <Desc text={`自 ${state.since || '开启后'} 起推送新信号`} more={settingText('notify.signals').more} /> } : undefined)}
         {auto('daily')}
         <SettingRow title="试发一份收盘简报" description={<Desc text="发一份最新简报确认能收到" more="立即向已启用的机器人发送最新的收盘简报，确认格式和渠道都正常。" />}
@@ -182,7 +182,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
       <SettingGroup title="资讯推送到机器人">
         <SwitchRow settingKey="news.push.enabled" title={pushText.title} description={<Desc text={pushText.desc} more={pushText.more} />}
           badge="出厂默认：关" checked={pushOn} disabled={!config} busy={!config} onChange={(next) => { void togglePush(next) }} />
-        <ChannelHint feature="auto" active={pushOn} className="px-4 pb-3" />
+        <ChannelHint feature="auto" active={pushOn} className="px-4 py-2.5" />
       </SettingGroup>
 
       <SettingGroup title={channelsText.title} description={<Desc text={channelsText.desc} more={channelsText.more} />} id="notify-channels"
