@@ -17,11 +17,12 @@ import (
 type StrategyWatcher struct {
 	runner *Runner
 	dates  chan string
+	missed chan string // 启动检查：只补这天还没发过信号的策略
 	send   func(context.Context, notify.Message)
 }
 
 func NewStrategyWatcher(r *Runner, p *Pusher) *StrategyWatcher {
-	return &StrategyWatcher{runner: r, dates: make(chan string, 1), send: func(ctx context.Context, message notify.Message) {
+	return &StrategyWatcher{runner: r, dates: make(chan string, 1), missed: make(chan string, 1), send: func(ctx context.Context, message notify.Message) {
 		if p == nil {
 			return
 		}
@@ -43,6 +44,13 @@ func (w *StrategyWatcher) Run(ctx context.Context, afterEvaluation func(context.
 		select {
 		case <-ctx.Done():
 			return
+		case date := <-w.missed:
+			evalCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+			err := w.evaluateMissed(evalCtx, date)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				log.Printf("启动检查：策略收盘巡检 %s: %v", date, err)
+			}
 		case date := <-w.dates:
 			evalCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 			err := w.Evaluate(evalCtx, date)
@@ -67,6 +75,17 @@ func (w *StrategyWatcher) enqueue(now time.Time) {
 	case w.dates <- date:
 	default:
 	}
+}
+
+func (w *StrategyWatcher) enqueueMissed(date string) {
+	select {
+	case w.missed <- date:
+	default:
+	}
+}
+
+func (w *StrategyWatcher) evaluateMissed(ctx context.Context, date string) error {
+	return w.evaluate(ctx, date, func(item store.CustomStrategyItem) bool { return missedWatch(item, date) })
 }
 
 func (w *StrategyWatcher) Evaluate(ctx context.Context, date string) error {

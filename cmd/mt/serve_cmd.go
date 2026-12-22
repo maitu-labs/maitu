@@ -203,9 +203,6 @@ func cmdServe(args []string) error {
 	strategyWatcher := job.NewStrategyWatcher(a.runner, pusher)
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
-	if *schedule {
-		a.runner.Go(a.runner.RecheckHeldFollows) // 上次退出前没来得及重新评估的策略，数据已补齐就补评一次
-	}
 	a.runner.Go(webSrv.RunPriceAlerts)
 	// 美股日历、清单（每个美东日期一次）与日线（美东收盘定稿后）的后台同步，和 A 股同步一样受 -schedule 控制：
 	// -schedule=false（预览实例等）时不主动请求上游，只在看盘页打开某只美股时按需补它的日线（同一只 10 分钟最多一次）。
@@ -291,7 +288,10 @@ func cmdServe(args []string) error {
 	if *schedule {
 		scheduler := job.NewScheduler(a.runner, pusher)
 		scheduler.SetInitGate(initializer.CorePending)
-		a.runner.Go(scheduler.Run)
+		a.runner.Go(func(ctx context.Context) {
+			a.runner.RecheckHeldFollows(ctx) // 上次退出前没来得及重新评估的策略，数据已补齐就补评一次；做完再开始调度，不和每日同步抢任务槽
+			scheduler.Run(ctx)
+		})
 		a.runner.Go(job.NewTrackRecorder(a.runner).Run) // V6 信号战绩：选股预设留档、到期评估、预设回测
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
 		if a.crypto.Configured() || a.crypto.PerpConfigured() {

@@ -541,6 +541,18 @@ func TestRecheckHeldFollowsOnStart(t *testing.T) {
 		e.r.followSimAccounts(t.Context(), e.clock)
 		return e, pushed
 	}
+	// 启动检查；排给巡检循环的补巡检在这里直接做掉。
+	recheck := func(t *testing.T, e *holdEnv) {
+		t.Helper()
+		e.r.RecheckHeldFollows(t.Context())
+		select {
+		case date := <-e.r.strategyWatcher.missed:
+			if err := e.r.strategyWatcher.evaluateMissed(t.Context(), date); err != nil {
+				t.Fatal(err)
+			}
+		default:
+		}
+	}
 	// 只把日线和广度落库，分数和评估都没来得及做。
 	fillOnly := func(t *testing.T, e *holdEnv) {
 		t.Helper()
@@ -555,14 +567,14 @@ func TestRecheckHeldFollowsOnStart(t *testing.T) {
 	t.Run("补齐后补评一次", func(t *testing.T) {
 		e, pushed := setup(t)
 		thermoKey := CustomStrategyKey(e.thermo)
-		e.r.RecheckHeldFollows(t.Context())
+		recheck(t, e)
 		if got := e.proposals(t); len(got[keyLayered+"@2026-12-01"]) != 0 || len(*pushed) != 0 || e.holds(t)[keyLayered] == nil {
 			t.Fatalf("没补齐时照旧等：%+v %+v", got, *pushed)
 		}
 		fillOnly(t, e)
 		e.clock = at("2026-12-01", "18:30")
 		for range 2 {
-			e.r.RecheckHeldFollows(t.Context())
+			recheck(t, e)
 		}
 		got := e.proposals(t)
 		if len(got[keyLayered+"@2026-12-01"]) != 1 || len(got[thermoKey+"@2026-12-01"]) != 1 || len(*pushed) != 1 {
@@ -571,15 +583,51 @@ func TestRecheckHeldFollowsOnStart(t *testing.T) {
 		if h := e.holds(t)[keyLayered]; h != nil {
 			t.Fatalf("评估后清掉记录：%+v", h)
 		}
+		if s := e.r.Current(); s == nil || s.Kind != followRecheckKind || s.State != "done" {
+			t.Fatalf("补评要占任务槽、做完释放：%+v", s)
+		}
 		if n := len(e.r.strategyWatcher.dates); n != 0 {
 			t.Fatal("启动检查不排完整巡检，免得又触发盘后简报")
+		}
+	})
+	t.Run("同步在跑时跳过，由同步完成后的正常路径评估", func(t *testing.T) {
+		e, pushed := setup(t)
+		ctx := t.Context()
+		p, err := e.r.store.ActiveParams(ctx, e.clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		degraded := func() bool {
+			days, err := e.r.store.Scores(ctx, e.r.mkt.ID, p.Version(), "2026-12-01", "2026-12-01")
+			if err != nil || len(days) != 1 {
+				t.Fatalf("分数：%+v %v", days, err)
+			}
+			return days[0].Degraded
+		}
+		jobCtx, id, err := e.r.begin(ctx, fastSyncKind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fillOnly(t, e)
+		recheck(t, e)
+		if s := e.r.Current(); s.ID != id || s.Kind != fastSyncKind || s.State != "running" {
+			t.Fatalf("不能打断正在跑的同步：%+v", s)
+		}
+		if got := e.proposals(t); !degraded() || len(got[keyLayered+"@2026-12-01"]) != 0 || len(*pushed) != 0 {
+			t.Fatalf("同步在跑时不写分数、不评估：%+v %+v", got, *pushed)
+		}
+		state, detail := "done", "fixture"
+		e.r.score(jobCtx, &state, &detail)
+		e.r.finishDailySync(jobCtx, id, state, detail, false)
+		if got := e.proposals(t); degraded() || len(got[keyLayered+"@2026-12-01"]) != 1 || e.holds(t)[keyLayered] != nil {
+			t.Fatalf("同步完成后由正常路径评估一次：%+v", got)
 		}
 	})
 	t.Run("过了截止不补", func(t *testing.T) {
 		e, pushed := setup(t)
 		fillOnly(t, e)
 		e.clock = at("2026-12-01", "22:30")
-		e.r.RecheckHeldFollows(t.Context())
+		recheck(t, e)
 		if got := e.proposals(t); len(got[keyLayered+"@2026-12-01"]) != 0 || len(*pushed) != 0 {
 			t.Fatalf("过了截止：%+v %+v", got, *pushed)
 		}

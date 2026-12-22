@@ -223,48 +223,58 @@ func (r *Runner) hasFollowHold(ctx context.Context, day string) bool {
 	return false
 }
 
+// followRecheckKind 是启动补评的任务名。
+const followRecheckKind = "follow-recheck"
+
 // RecheckHeldFollows 在服务启动时补一次检查：全市场任务补齐了当天的数据，但进程在重新评估之前退出，
 // 而当天的每日同步又已经记为完成时，没有别的东西会再触发评估。
-// 只看本地数据，不完整的照旧等；过了截止时间的不补（见 holdFollow）。收盘巡检只补今天还没发过信号的策略，不重复推送，也不触发盘后简报。
+// 只看本地数据，不完整的照旧等；过了截止时间的不补（见 holdFollow）。
+// 重算分数和评估占用任务槽，和同步互斥，不会把按旧数据算的分数写回去。已有任务在跑就跳过：同步完成后本来就会重新评估。
+// 要在调度开始之前同步调用：补评只读本地、几秒做完，放到后台反而可能占着任务槽，让每日同步推迟 30 分钟。
+// 收盘巡检只补今天还没发过信号的策略，交给巡检循环做（不占任务槽），不重复推送，也不触发盘后简报。
 func (r *Runner) RecheckHeldFollows(ctx context.Context) {
 	now := r.now()
 	day := dailySyncDate(now)
 	if day == "" || ctx.Err() != nil || r.followClosed(ctx, day, now) {
 		return
 	}
-	missedWatch := func(item store.CustomStrategyItem) bool {
-		return item.WatchEnabled && item.LastSignalDate != day && usesTemperature(customStrategyDef(item))
-	}
 	items, err := r.store.ListCustomStrategies(ctx)
 	if err != nil {
 		log.Printf("启动检查：读取策略失败：%v", err)
 		return
 	}
-	held, watch := r.hasFollowHold(ctx, day), slices.ContainsFunc(items, missedWatch)
+	held := r.hasFollowHold(ctx, day)
+	watch := slices.ContainsFunc(items, func(item store.CustomStrategyItem) bool { return missedWatch(item, day) })
 	if !held && !watch {
 		return
 	}
-	// 也可能是在补齐之后、重算分数之前退出的：先按本地数据重算一次（幂等）。
-	res, err := Score(ctx, r.store, r.runtime(ctx).hub, r.mkt, now)
+	jobCtx, id, err := r.begin(ctx, followRecheckKind)
 	if err != nil {
-		log.Printf("启动检查：打分失败：%v", err)
+		log.Printf("启动检查：跳过，等正在运行的任务完成后重新评估：%v", err)
 		return
 	}
-	RecordScoreSignals(ctx, r.store, r.mkt.ID, res.params, res.days, res.allEvents, now)
-	if held {
-		r.followSimAccounts(ctx, now)
-		if !r.hasFollowHold(ctx, day) {
-			log.Printf("启动检查：%s 的数据已补齐，等待中的策略已重新评估", day)
+	state, detail := "done", "启动检查完成"
+	// 也可能是在补齐之后、重算分数之前退出的：先按本地数据重算一次（幂等）。
+	r.score(jobCtx, &state, &detail)
+	if held && state == "done" {
+		r.followSimAccounts(jobCtx, now)
+		if !r.hasFollowHold(jobCtx, day) {
+			detail = "当天数据已补齐，等待中的策略已重新评估"
 		}
 	}
+	status := r.finish(id, state, detail)
+	log.Printf("启动检查：%s（%s）", detail, status.State)
 	r.mu.Lock()
 	watcher := r.strategyWatcher
 	r.mu.Unlock()
-	if watch && watcher != nil {
-		if err := watcher.evaluate(ctx, day, missedWatch); err != nil && ctx.Err() == nil {
-			log.Printf("启动检查：策略收盘巡检 %s：%v", day, err)
-		}
+	if watch && watcher != nil && status.State == "done" {
+		watcher.enqueueMissed(day)
 	}
+}
+
+// missedWatch：开着收盘巡检、用到温度、date 这天还没发过信号的策略。
+func missedWatch(item store.CustomStrategyItem, date string) bool {
+	return item.WatchEnabled && item.LastSignalDate != date && usesTemperature(customStrategyDef(item))
 }
 
 // customStrategyDef 只带判断数据依赖要用的字段。
