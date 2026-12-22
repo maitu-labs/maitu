@@ -118,6 +118,23 @@ func dailySyncDomain(jobs []store.JobRun, now time.Time, trading, scheduleOff bo
 	return d
 }
 
+// lastFullStocks 返回最近一次成功的全市场日线任务的开始时刻（没有时为零值）。partial 也算：日线已同步完，只是打分降级。
+func (s *Server) lastFullStocks(ctx context.Context) time.Time {
+	jobs, err := s.store.RecentJobs(ctx, 40)
+	if err != nil {
+		return time.Time{}
+	}
+	for _, j := range jobs {
+		if j.Job != fullStocksJob || (j.Status != "done" && j.Status != "partial") {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, j.StartedAt); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
 func coreStepLabel(name string) string {
 	if name == coreSyncJob {
 		return "核心指标同步"
