@@ -155,7 +155,10 @@ type briefPosition struct {
 	Tier       string   // 中文估值档
 	Date       string
 	Excess     *float64 // 回测年化超额（小数）
-	Baseline   string   // 对照基线
+	// NoTemp（v7 H3）：最新交易日的温度没算出（缺两维及以上）；NoTempDims 是缺的维度名。仓位建议只按估值档与已有信号。
+	NoTemp     bool
+	NoTempDims []string
+	Baseline   string // 对照基线
 	From       string
 }
 
@@ -261,6 +264,9 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 		}
 	}
 	if pos := in.Position; pos != nil {
+		if pos.NoTemp {
+			p.Note(briefNoTempNote(pos.NoTempDims))
+		}
 		p.Add(tbAdvice, math.Round(pos.Weight*100), facts.UnitPct, pos.Date, briefPosSrc)
 		p.AddText(tbTier, pos.Tier, pos.Date, briefPosSrc)
 		if pos.PrevWeight != nil {
@@ -454,6 +460,14 @@ func (b briefFacts) minePoint(phase string, withPnL bool) string {
 	return out + "。"
 }
 
+// briefNoTempNote（v7 H3）：温度没算出那天的说明（不带数字，不参与核对）；规则版与 AI 都照这句写，不编温度。
+func briefNoTempNote(dims []string) string {
+	if len(dims) == 0 {
+		return "今天的温度没算出，仓位建议按估值档与已有信号"
+	}
+	return "今天的温度没算出（缺" + strings.Join(dims, "、") + "），仓位建议按估值档与已有信号"
+}
+
 // positionPoint 只复述规则结果：“仓位建议 60%[F12]（估值合理[F13]），与上一交易日相同[F14]；回测年化超额 +1.20 个百分点[F15]”。
 func (b briefFacts) positionPoint() string {
 	adv, ok := b.find(tbAdvice)
@@ -476,6 +490,11 @@ func (b briefFacts) positionPoint() string {
 	}
 	if tr, ok := b.find(tbTrack); ok {
 		out += "；这条规则回测年化超额 " + facts.Signed(tr.Value, 2) + " 个百分点" + cite(tr)
+	}
+	for _, n := range b.p.Notes {
+		if strings.HasPrefix(n, "今天的温度没算出") {
+			out += "；" + n
+		}
 	}
 	return out + "。"
 }
@@ -786,6 +805,9 @@ func (s *Server) computeBriefPosition(ctx context.Context, p engine.Params) *bri
 	}
 	last := days[len(days)-1]
 	out := &briefPosition{Weight: advice.Weight, Tier: briefTierLabel[advice.Tier], Date: last.Date}
+	if engine.NoScore(last) {
+		out.NoTemp, out.NoTempDims = true, engine.MissingDims(last, p.Weights)
+	}
 	if out.Tier == "" {
 		out.Tier = advice.Tier
 	}
