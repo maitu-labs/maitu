@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"sort"
 
@@ -124,6 +125,35 @@ func buildIndustryHeat(stocks map[string]job.HomeStock, primary map[string]store
 	return out
 }
 
+// boardsState 是缺行业分类时随云图、行业热力一起返回的同步进度。
+type boardsState struct {
+	Enabled bool `json:"enabled"` // 这台实例会不会自己同步（-schedule=false 时不会，也不能点“立即同步”）
+	job.BoardProgress
+}
+
+// missingBoards 写明为什么还没有行业分类、大约还要多久（云图、首页小图与行业热力共用同一句话）。
+func (s *Server) missingBoards(ctx context.Context, payload map[string]any) {
+	st := boardsState{}
+	if b := s.opt.Boards; b != nil {
+		st = boardsState{Enabled: true, BoardProgress: b.Progress(ctx)}
+		st.LastError = "" // 原始报错在数据健康里看
+	}
+	payload["available"], payload["reason"], payload["fix"], payload["boards"] = false, s.boardsReason(ctx), "sync.boards", st
+}
+
+// boardsReason 用一句话说明为什么还没有行业分类、大约还要多久。
+func (s *Server) boardsReason(ctx context.Context) string {
+	b := s.opt.Boards
+	if b == nil {
+		return "缺行业分类：这台实例没有启用板块同步（-schedule=false）"
+	}
+	p := b.Progress(ctx)
+	if p.Running {
+		return "正在同步行业分类：" + p.Text(s.now())
+	}
+	return "缺行业分类：" + p.Text(s.now())
+}
+
 // industryHeat GET /api/market/industry-heat?mine=1
 func (s *Server) industryHeat(w http.ResponseWriter, r *http.Request) {
 	s.startHome()
@@ -147,9 +177,7 @@ func (s *Server) industryHeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(primary) == 0 {
-		payload["available"] = false
-		payload["reason"] = "通达信行业板块成分还没有同步过，分不出每只股票属于哪个行业"
-		payload["fix"] = "sync.boards"
+		s.missingBoards(ctx, payload)
 		writeJSON(w, http.StatusOK, payload)
 		return
 	}
