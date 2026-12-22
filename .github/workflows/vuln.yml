@@ -1,0 +1,74 @@
+name: Vulnerabilities
+
+# 依赖漏洞检查。漏洞库每天在变，没改依赖的 PR 也可能突然变红，所以 PR 只在改到依赖时跑，
+# 其余靠合入 main 后和每周一的定时运行发现。不要设成必需检查（按路径触发）。
+#   - govulncheck：只在代码真的会调用到有漏洞的函数时失败；标准库漏洞靠升级 go.mod 里的 Go 版本修；
+#   - pnpm audit：高危（high、critical）才失败，更低的只列出来。
+on:
+  pull_request:
+    paths:
+      - go.mod
+      - go.sum
+      - web/package.json
+      - web/pnpm-lock.yaml
+      - .github/workflows/vuln.yml
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 1 * * 1' # 北京时间周一 09:23
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Vuln · govulncheck (CGO=${{ matrix.cgo }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 0 是正式产物，1 多出 DuckDB 那部分依赖。
+        cgo: ['0', '1']
+    env:
+      CGO_ENABLED: ${{ matrix.cgo }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  web:
+    name: Vuln · pnpm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11
+
+      # 只读 pnpm-lock.yaml，不用安装依赖。
+      - name: pnpm audit
+        run: |
+          pnpm --dir web audit || true
+          pnpm --dir web audit --audit-level high

@@ -1,0 +1,55 @@
+name: Quickstart
+
+# 照着 README 的“快速开始”在干净的 runner 上走一遍。
+#   - PR 改到 README 或镜像相关文件时：先从源码构建镜像顶替 README 里的 :latest，再原样执行命令；
+#   - 手动运行：可以勾选 published，直接拉已发布的 :latest，走真实用户的路径（发正式版之后用）。
+# 发版流水线（build-release.yml）在推送镜像之前也会跑同一个脚本。
+# 按路径触发，没改到这些文件的 PR 不会出现这个检查，所以不要设成必需检查。
+on:
+  pull_request:
+    paths:
+      - README.md
+      - Dockerfile
+      - Dockerfile.runtime
+      - .dockerignore
+      - .github/scripts/quickstart*
+      - .github/workflows/quickstart.yml
+  workflow_dispatch:
+    inputs:
+      published:
+        description: '拉已发布的 :latest，而不是从源码构建'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quickstart:
+    name: README quickstart
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image from source
+        if: ${{ !inputs.published }}
+        run: docker build -t mt-quickstart .
+
+      - name: Run README commands
+        env:
+          PUBLISHED: ${{ inputs.published }}
+        run: |
+          if [[ "$PUBLISHED" == true ]]; then
+            bash .github/scripts/quickstart-smoke.sh
+          else
+            bash .github/scripts/quickstart-smoke.sh mt-quickstart
+          fi

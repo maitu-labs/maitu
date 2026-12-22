@@ -34,6 +34,8 @@ RUN mkdir -p /rootfs/app/data /rootfs/usr/local/bin \
 
 FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 COPY --from=go-builder /rootfs/ /
+# 随附许可证：AGPL-3.0 全文，以及内嵌第三方组件的许可证原文。
+COPY LICENSE THIRD_PARTY_NOTICES /usr/share/doc/maitu/
 
 WORKDIR /app
 USER nonroot:nonroot
