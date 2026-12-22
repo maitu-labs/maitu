@@ -48,9 +48,12 @@ flowchart TB
 一条数据怎么走，以首页的温度为例：
 
 1. `internal/job` 的定时任务从上游拿到指数、估值等数据，存进 `internal/store`；
-2. `internal/job/score.go` 读出这些数据，交给 `internal/engine` 算分（纯计算，不碰数据库），再把结果存回去；
-3. 浏览器请求 `GET /api/overview`，`internal/web/scores.go` 从 `internal/store` 读出结果返回；
-4. 前端 `web/src/api/endpoints.ts` 的 `api.overview()` 拿到数据，`web/src/pages/today/TodayPage.tsx` 显示。
+2. `internal/job/score.go` 读出这些数据，经 `internal/strategy/thermometer` 交给 `internal/engine` 算分（纯计算，不碰数据库），再把结果存回去；
+3. 打开首页时，`web/src/pages/today/TodayPage.tsx` 调用 `api.homeBundle()`（定义在 `web/src/api/endpoints.ts`），用一个请求 `GET /api/home/bundle` 取齐首屏数据；
+4. `internal/web/home_bundle.go` 逐项调用各接口的处理函数，其中 `overview` 一项由 `internal/web/scores.go` 从 `internal/store` 读出打分结果；
+5. `TodayPage.tsx` 把这一项交给 `web/src/pages/today/PositionPanel.tsx` 显示。这一项没取到时，页面会单独请求 `GET /api/overview?recent=60`（`api.overviewRecent(60)`）。
+
+研究页 `web/src/pages/research/ValuationPage.tsx` 要看完整历史，直接调 `api.overview()`，后端是 `scores.go` 里的同一个处理函数。
 
 ## 2. 顶层目录
 
@@ -100,7 +103,7 @@ flowchart TB
 
 ### 4.1 `internal/web`：HTTP 接口
 
-路由集中登记在 `routes.go`，少数几条写在各自的文件里（`home_situations`、`mcp_remote`）。处理函数是 `*Server` 的方法。
+路由集中登记在 `routes.go`，少数几条写在别处：`home_situations`、`mcp_remote`，以及 `server.go` 里的健康检查、登录状态和 `/api/` 的挂载。处理函数是 `*Server` 的方法。
 
 | 组 | 文件 |
 | --- | --- |
@@ -208,6 +211,8 @@ flowchart TB
 
 整句的 `import type { X } from '…'` 不受限制，因为它在编译后就没有了。写成 `import { type X } from '…'` 仍算越界：编译后会留下一条空的 import。
 
+规则只认相对路径。以后引入 `@/…` 这类路径别名时，要同时扩这条规则，否则它会整体失效而不报错。
+
 另外 `web/eslint.config.js` 里还有几条更早的规则，例如 ECharts 只能经 `src/echarts.ts` 引入、AI 界面不能调用下单接口。
 
 ### 6.3 例外
@@ -223,6 +228,19 @@ flowchart TB
 - 新代码不要加例外。先看第 7 节有没有合适的位置；确实没有，在 PR 说明里写清理由再加。
 
 还有两处规则没有管到，知道即可：`charts/TimeShareChart.tsx` 用了 `pages/watch` 的计算，`settings/NotifyGroup.tsx` 用了 `pages/news` 的组件。
+
+把根目录的页面搬进 `pages/` 时还要注意：`ui/MessageCenter.tsx` 用了根目录的 `PriceAlerts.tsx`，`ui/StatusCapsule.tsx` 用了根目录的 `JobStatusPill.tsx`。
+这两个文件一旦搬进 `pages/`，就会变成 `ui/` 依赖 `pages/`，要先把共用的部分放到 `ui/` 或 `hooks/`。
+
+### 6.4 检查失败时看哪里
+
+| 检查 | CI 任务 | 对应的命令 |
+| --- | --- | --- |
+| 后端边界 | `Go · portable`、`Go · duckdb` | `go test ./internal/archtest` |
+| 前端边界 | `Web` 的 Lint 步骤 | `pnpm --dir web lint` |
+| 前端例外指向的文件还在不在 | `Web` 的 Test 步骤 | `pnpm --dir web test` |
+
+按 [AGENTS.md](../AGENTS.md) 的约定，测试和 lint 由 CI 跑，本地只做编译检查。
 
 ## 7. 新代码放哪里
 
