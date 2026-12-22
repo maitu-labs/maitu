@@ -48,6 +48,7 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'news.systemForeground', group: 'notify', title: '前台时也弹系统通知', desc: '页面在前台时也弹系统通知', more: '默认关：页面在前台时只用网页内的一行通知。只保存在这个浏览器。', keywords: '前台 系统通知 桌面通知' },
   { key: 'news.notify.quiet', group: 'notify', title: '免打扰时段', desc: '这段时间不弹也不推送', more: '北京时间，跨零点也可以。', keywords: '勿扰 夜间 静音 quiet' },
   { key: 'news.push.enabled', group: 'notify', title: '资讯推送到机器人', desc: '达到阈值的资讯也推到机器人', more: '只推标题、来源、时间与链接；同一事件只推一次，每个机器人 10 分钟最多 5 条，超出合并成一条摘要。', keywords: '推送 机器人 钉钉 飞书 资讯推送' },
+  { key: 'notify.log', group: 'notify', title: '最近发送记录', desc: '推送发出没有、为什么没发出', more: '连不上、超时、限流会自动重试，间隔越来越长；告警最多试 10 分钟，资讯和运维告警 30 分钟，简报和策略信号 2 小时，过了就不再发。地址或签名填错不会重试。', keywords: '推送记录 发送失败 重试 没收到' },
   { key: 'notify.channels', group: 'notify', title: '接收推送的机器人', desc: '钉钉、飞书、企业微信等', more: '也支持 Telegram（走“网络”里的海外出站代理）；在这里添加、测试和停用。', keywords: '机器人 渠道 webhook 钉钉 飞书 企业微信 telegram 添加机器人' },
 
   // ---- 数据与同步 ----

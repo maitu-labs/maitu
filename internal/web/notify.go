@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
@@ -44,7 +46,7 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 	for _, c := range chs {
 		out = append(out, s.maskChannel(c))
 	}
-	logs, err := s.store.RecentNotifyLogs(ctx, 20)
+	deliveries, err := s.store.RecentDeliveries(ctx, 30)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
@@ -69,7 +71,7 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"kinds":            notify.Kinds(),
 		"channels":         out,
-		"logs":             logs,
+		"deliveries":       deliveries,
 		"signals":          settings[job.SettingSignals] == "on",
 		"since":            settings[job.SettingSignalsSince],
 		"daily":            settings[job.SettingDaily] == "on",
@@ -99,6 +101,17 @@ func (s *Server) notifyStatus(w http.ResponseWriter, r *http.Request) {
 		job.NotifyStatus
 		NewsPush bool `json:"newsPush"`
 	}{st, cfg.News.Push.Enabled})
+}
+
+// notifyFailures GET /api/notify/failures：最近 24 小时最终没发出去的消息，页面据此在站内提示一次（看过的由浏览器记住）。
+// 固定路径、不带参数，便于随 /api/bootstrap 预读。
+func (s *Server) notifyFailures(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.FailedDeliveries(r.Context(), s.now().Add(-24*time.Hour), 20)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 type channelReq struct {
@@ -202,7 +215,7 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 		Title: "【脉图投研 · 渠道连通测试】",
 		Lines: []string{"这是一条测试消息，用于确认脉图投研推送渠道配置正确。", "发送时间：" + s.now().In(ds.Shanghai).Format("2006-01-02 15:04:05")},
 	}
-	res := s.pusher.SendTo(r.Context(), []store.NotifyChannel{c}, msg)[0]
+	res := s.pusher.DeliverTo(r.Context(), []store.NotifyChannel{c}, job.Outgoing{Key: fmt.Sprintf("test:%d:%d", c.ID, s.now().UnixNano()), Category: job.NotifyTest, Message: msg})[0]
 	writeJSON(w, http.StatusOK, res)
 }
 

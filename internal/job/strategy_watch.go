@@ -18,23 +18,19 @@ type StrategyWatcher struct {
 	runner *Runner
 	dates  chan string
 	missed chan string // 启动检查：只补这天还没发过信号的策略
-	send   func(context.Context, notify.Message)
+	send   func(context.Context, Outgoing)
 }
 
 func NewStrategyWatcher(r *Runner, p *Pusher) *StrategyWatcher {
-	return &StrategyWatcher{runner: r, dates: make(chan string, 1), missed: make(chan string, 1), send: func(ctx context.Context, message notify.Message) {
+	return &StrategyWatcher{runner: r, dates: make(chan string, 1), missed: make(chan string, 1), send: func(ctx context.Context, out Outgoing) {
 		if p == nil {
 			return
 		}
-		channels, err := p.enabledChannels(ctx)
-		if err != nil {
-			log.Printf("策略巡检通知渠道: %v", err)
-			return
+		if out.StrategyID > 0 {
+			out.Message.Link = p.StrategyLink(out.StrategyID)
 		}
-		for _, result := range p.SendTo(ctx, channels, message) {
-			if result.Error != "" {
-				log.Printf("策略巡检通知失败，渠道 ID %d", result.ID)
-			}
+		if _, err := p.Deliver(ctx, out); err != nil {
+			log.Printf("策略巡检通知渠道: %v", err)
 		}
 	}}
 }
@@ -129,7 +125,8 @@ func (w *StrategyWatcher) evaluate(ctx context.Context, date string, want func(s
 			continue
 		}
 		if created && w.send != nil {
-			w.send(ctx, notify.Message{Title: "策略收盘信号 · " + item.Name, Lines: []string{date, summary}})
+			w.send(ctx, Outgoing{Key: fmt.Sprintf("strategy:%d:%s:%s", item.ID, date, side), Category: NotifyStrategy, StrategyID: item.ID,
+				Message: notify.Message{Title: "策略收盘信号 · " + item.Name, Lines: []string{date, summary}}})
 		}
 	}
 	return errors.Join(failures...)

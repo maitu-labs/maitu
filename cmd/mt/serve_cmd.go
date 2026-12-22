@@ -204,6 +204,7 @@ func cmdServe(args []string) error {
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
 	a.runner.Go(webSrv.RunPriceAlerts)
+	a.runner.Go(pusher.RunDeliveries) // 外发消息的发送与重试；重启后从库里接着发，不受 -schedule 影响（告警也不受）
 	// 美股日历、清单（每个美东日期一次）与日线（美东收盘定稿后）的后台同步，和 A 股同步一样受 -schedule 控制：
 	// -schedule=false（预览实例等）时不主动请求上游，只在看盘页打开某只美股时按需补它的日线（同一只 10 分钟最多一次）。
 	if *schedule {

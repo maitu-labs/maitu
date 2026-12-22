@@ -8,7 +8,7 @@ import type { NotifyStatus } from './api/types.ts'
 export type PushFeature = 'alert' | 'news' | 'strategy' | 'timing' | 'auto' | 'pmProposal'
 
 export type ChannelHintText = {
-  reason: 'none' | 'disabled' | 'broken' | 'switch'
+  reason: 'none' | 'disabled' | 'broken' | 'failing' | 'switch'
   /** 现状：不配会怎样。 */
   text: string
   /** 链接文字。 */
@@ -32,6 +32,7 @@ const REASONS = {
   none: { action: '去配置手机推送', tip: '还没有接收推送的机器人；加一个飞书、企业微信、钉钉或 Telegram 机器人，手机就能收到。' },
   disabled: { action: '机器人已停用，去启用', tip: '已添加的机器人都停用了。' },
   broken: { action: '机器人发不出去，去检查', tip: '启用的机器人缺少必填项，或对应的通知插件已卸载。' },
+  failing: { action: '机器人最近没发出去，去检查', tip: '最近一次推送没有成功，原因在设置页的“最近发送记录”里；改好后点“发测试消息”，发出去了提示就消失。' },
 } as const
 
 /** 用户自己没打开的功能不提示：资讯推送到机器人默认关，出厂状态下不该一直催。 */

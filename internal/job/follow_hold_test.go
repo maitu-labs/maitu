@@ -207,7 +207,7 @@ func TestFollowWaitsForCompleteScoreThenProposesOnce(t *testing.T) {
 	}
 	watcher := NewStrategyWatcher(r, nil)
 	var pushed []notify.Message
-	watcher.send = func(_ context.Context, m notify.Message) { pushed = append(pushed, m) }
+	watcher.send = func(_ context.Context, o Outgoing) { pushed = append(pushed, o.Message) }
 	r.SetStrategyWatcher(watcher)
 
 	for range 2 {
@@ -536,7 +536,7 @@ func TestRecheckHeldFollowsOnStart(t *testing.T) {
 		}
 		watcher := NewStrategyWatcher(e.r, nil)
 		pushed := &[]notify.Message{}
-		watcher.send = func(_ context.Context, m notify.Message) { *pushed = append(*pushed, m) }
+		watcher.send = func(_ context.Context, o Outgoing) { *pushed = append(*pushed, o.Message) }
 		e.r.SetStrategyWatcher(watcher)
 		e.r.followSimAccounts(t.Context(), e.clock)
 		return e, pushed

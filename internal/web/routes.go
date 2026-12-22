@@ -227,6 +227,7 @@ func (s *Server) registerPluginRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/modules", s.auth(s.uiModulesGet))
 	api.HandleFunc("PUT /api/modules", s.auth(s.uiModulesSave))
 	api.HandleFunc("GET /api/notify", s.auth(s.notifyState))
+	api.HandleFunc("GET /api/notify/failures", s.auth(s.notifyFailures))
 	api.HandleFunc("GET /api/notify/status", s.auth(s.notifyStatus))
 	api.HandleFunc("POST /api/notify/settings", s.auth(s.saveNotifySettings))
 	api.HandleFunc("POST /api/notify/daily-test", s.auth(s.sendDailyTest))

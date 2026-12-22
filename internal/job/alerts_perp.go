@@ -207,11 +207,8 @@ func (e *AlertEngine) EvaluatePerp(ctx context.Context) error {
 		if e.hub != nil {
 			e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
 		}
-		select {
-		case e.delivery <- entry:
-		case <-ctx.Done():
-			failures = append(failures, ctx.Err())
-		}
+		kind, code := compositeTarget(alert)
+		e.push(ctx, entry, kind, code)
 	}
 	return errors.Join(failures...)
 }

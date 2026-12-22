@@ -1,0 +1,27 @@
+import { useCallback, useRef } from 'react'
+import { api } from '../api'
+import { FAILURE_SEEN_KEY, failureNotice } from '../notifyDelivery'
+import { readStorage, writeStorage } from '../safeStorage'
+import { settingHref } from '../settings/settingsIndex'
+import { useToast } from '../ui/Feedback'
+import { refreshNotifyStatus } from './useNotifyStatus'
+
+/**
+ * 外发消息最终没发出去时在站内提示一条，点“查看”进设置页的发送记录。返回的函数在连上推流时和收到 notify_failed 时调用：
+ * 页面没开着时失败的，打开后补提示一次；同一条在这个浏览器里只提示一次（多个标签页共用 localStorage）。
+ */
+export function usePushFailureNotice(): () => void {
+  const toast = useToast()
+  const busy = useRef(false)
+  return useCallback(() => {
+    if (busy.current) return
+    busy.current = true
+    api.notifyFailures().then(({ items }) => {
+      const notice = failureNotice(items, Number(readStorage(FAILURE_SEEN_KEY)) || 0)
+      if (!notice) return
+      writeStorage(FAILURE_SEEN_KEY, String(notice.seen))
+      refreshNotifyStatus()
+      toast.error(notice.text, { durationMs: 12_000, action: { label: '查看', onClick: () => { location.hash = settingHref('notify.log') } } })
+    }, () => { /* 读不到就等下次连上再看 */ }).finally(() => { busy.current = false })
+  }, [toast])
+}

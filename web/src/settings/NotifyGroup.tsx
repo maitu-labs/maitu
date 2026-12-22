@@ -6,6 +6,7 @@ import { useConfigPatch } from '../hooks/useConfigPatch'
 import { refreshNotifyStatus } from '../hooks/useNotifyStatus'
 import { readNewsPush } from '../newsLogic'
 import { EASIEST_KIND, FEISHU_STEPS, firstChannelKind } from '../notifyChannel'
+import { deliveryView } from '../notifyDelivery'
 import { NotifySettings } from '../pages/news/NotifySettings'
 import { ChannelHint } from '../ui/ChannelHint'
 import { useConfirm, useToast } from '../ui/Feedback'
@@ -89,6 +90,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
       toast.error(errorText(e))
     } finally {
       setDailyBusy(false)
+      load()
     }
   }
 
@@ -137,6 +139,8 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
     try {
       const r = await api.testChannel(c.id)
       setTests((t) => ({ ...t, [c.id]: { busy: false, ok: !r.error, error: r.error } }))
+      load()
+      refreshNotifyStatus()
     } catch (e) {
       setTests((t) => ({ ...t, [c.id]: { busy: false, error: errorText(e) } }))
     }
@@ -150,6 +154,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
   const editingKind = draft ? kindOf(draft.kind) : undefined
   const channelsText = settingText('notify.channels')
   const pushText = settingText('news.push.enabled')
+  const logText = settingText('notify.log')
 
   return (
     <>
@@ -243,19 +248,23 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
         </div>
       </SettingGroup>
 
-      {state.logs.length > 0 && (
-        <SettingGroup title="最近发送记录">
-          <div className="table-scroll">
+      {state.deliveries.length > 0 && (
+        <SettingGroup title={logText.title} description={<Desc text={logText.desc} more={logText.more} />}>
+          <div className="table-scroll" data-setting-key="notify.log">
             <table className="table static">
-              <thead><tr><th>时间</th><th>消息</th><th>结果</th></tr></thead>
+              <thead><tr><th>时间</th><th>消息</th><th>渠道</th><th>结果</th></tr></thead>
               <tbody>
-                {state.logs.map((l) => (
-                  <tr key={l.key}>
-                    <td className="mono nowrap">{bjDateTime(l.sentAt)}</td>
-                    <td>{l.title}</td>
-                    <td className="muted small">{l.result}</td>
-                  </tr>
-                ))}
+                {state.deliveries.map((d) => {
+                  const v = deliveryView(d)
+                  return (
+                    <tr key={d.id} data-status={d.status}>
+                      <td className="mono nowrap">{bjDateTime(d.createdAt)}</td>
+                      <td>{d.title}</td>
+                      <td>{d.channel}</td>
+                      <td className="small"><span className={v.tone === 'bad' ? 'bad-text font-semibold' : v.tone === 'ok' ? 'ok-text' : 'text-[var(--warn)]'}>{v.text}</span>{v.detail && <span className="muted"> · {v.detail}</span>}</td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
