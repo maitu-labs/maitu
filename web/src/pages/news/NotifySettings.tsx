@@ -9,6 +9,7 @@ import { currentSystemNotifyState, permissionOutcome, systemNotifyAvailable, sys
 import { useToast } from '../../ui/Feedback'
 import { settingText } from '../../settings/settingsIndex'
 import { Desc } from '../../settings/SettingInfo'
+import { ChannelHint } from '../../ui/ChannelHint'
 import { Segmented } from '../../ui/Segmented'
 import { TimeField } from '../../ui/TimeDateField'
 import { SettingRow, SwitchRow } from '../../ui/SettingRow'
@@ -107,6 +108,7 @@ export function NotifySettings({ config, onConfig }: {
 
   return (
     <div data-ux-block="notify-settings" data-help-key="notify-settings">
+      <ChannelHint feature="news" active={NOTIFY_ROWS.some((key) => value.thresholds[key] > 0)} className="px-4 py-2.5" />
       <SettingRow settingKey="news.notify.thresholds" title={thresholds.title} description={<Desc text={thresholds.desc} more={`${thresholds.more ?? ''}${LEVEL_NOTE}`} />}>
         <div className="setting-sublist">
           {NOTIFY_ROWS.map((key) => (
