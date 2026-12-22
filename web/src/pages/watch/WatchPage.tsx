@@ -605,7 +605,8 @@ function CNWatchPage() {
         )}
       </div>
     )
-      : sec.kind === 'index' ? (members.data ? <div className="wright"><IndexMembersCard data={members.data} /></div> : undefined)
+      : sec.kind === 'index' ? (members.data ? <div className="wright"><IndexMembersCard data={members.data} /></div>
+        : members.loading ? <div className="wright"><p className="mlist-note" role="status">正在加载成分涨跌…</p></div> : undefined)
         : sec.kind === 'ofund' ? <div className="wright"><OtcFundCard code={sec.code} funds={funds} /></div>
           : undefined
 

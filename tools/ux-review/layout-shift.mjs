@@ -21,8 +21,8 @@ export function installShiftLog() {
         const h = round(el.getBoundingClientRect().height)
         if (h > 0) above.push([el.dataset.uxBlock || String(el.className).split(' ')[0], h])
       }
-      const sig = `${round(r.top)}|${round(r.height)}|${JSON.stringify(above)}`
-      if (sig !== last) { last = sig; log.push({ t: Math.round(performance.now() - t0), top: round(r.top), height: round(r.height), above }) }
+      const sig = `${round(r.top)}|${round(r.height)}|${round(r.left)}|${round(r.width)}|${JSON.stringify(above)}`
+      if (sig !== last) { last = sig; log.push({ t: Math.round(performance.now() - t0), top: round(r.top), height: round(r.height), left: round(r.left), width: round(r.width), above }) }
     }
     requestAnimationFrame(frame)
   }
@@ -34,15 +34,15 @@ export function installShiftLog() {
   }
 }
 
-/** 图表区上边最多动了多少像素、动了几次，以及哪几块的高度变过。 */
+/** 图表区上边、左右两侧各最多动了多少像素，一共动了几次，以及上方哪几块的高度变过。 */
 export function summarizeShift({ log, cls }) {
-  const tops = log.map((x) => x.top)
-  const moves = log.filter((x, i) => i > 0 && Math.abs(x.top - log[i - 1].top) > 0.5)
+  const spread = (key) => { const v = log.map((x) => x[key]).filter(Number.isFinite); return v.length ? Math.round((Math.max(...v) - Math.min(...v)) * 10) / 10 : 0 }
+  const moves = log.filter((x, i) => i > 0 && ['top', 'left', 'width'].some((k) => Math.abs(x[k] - log[i - 1][k]) > 0.5))
   // 某一块还没出现时高度算 0：晚到的块（报价统计行）才看得出来。
   const heights = new Map(log.flatMap((x) => x.above.map(([k]) => [k, new Set()])))
   for (const x of log) { const seen = new Map(x.above); for (const [k, v] of heights) v.add(seen.get(k) ?? 0) }
   return {
-    frames: log.length, range: tops.length ? Math.round((Math.max(...tops) - Math.min(...tops)) * 10) / 10 : 0, moves: moves.length, lastMoveAt: moves.at(-1)?.t ?? 0, cls,
+    frames: log.length, range: spread('top'), sideRange: Math.max(spread('left'), spread('width')), moves: moves.length, lastMoveAt: moves.at(-1)?.t ?? 0, cls,
     changed: [...heights].filter(([, v]) => v.size > 1).map(([k, v]) => `${k} ${[...v].join('→')}`),
   }
 }

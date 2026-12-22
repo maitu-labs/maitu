@@ -31,7 +31,8 @@ export function useIndexMembers(code: string | null): { data: IndexMembers | nul
     const board = view ? memberBoard(cloud) : null
     return view && board ? { scopeName: view.name, board, refresh: refreshText(cloud) } : null
   }, [code, cloud])
-  if (!code || !scope || !cloud) return { data: null, loading: !!scope && q.loading }
+  // loading：有对应范围、数据还没到也没报错。右栏在这期间先占住，免得图表先变宽再变窄。
+  if (!code || !scope || !cloud) return { data: null, loading: !!scope && !q.error }
   return { data, loading: false }
 }
 

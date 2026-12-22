@@ -3907,7 +3907,7 @@ SCENARIOS.push({
   dims: ['A', 'E', 'G'],
   title: '打开看盘页、换标的，图表不被晚到的内容往下推',
   phase: 'any',
-  pass: '1726、1440、1280 三种宽度，A 股个股、ETF、指数、美股、加密：从报价头出现起图表区上边一直不动；同品种切换不动，换品种只在切换那一下动一次。等行情时统计行只有字段名，没有 0 和“—”',
+  pass: '1726、1440、1280 三种宽度，A 股个股、ETF、指数、美股、加密：从报价头出现起图表区的上边和左右都不动；同品种切换不动，换品种只在切换那一下动一次。等行情时统计行只有字段名，没有 0 和“—”',
   async run(h) {
     await h.page.addInitScript(installShiftLog)
     const read = () => h.page.evaluate(() => window.__uxShift.read()).then(summarizeShift)
@@ -3920,7 +3920,7 @@ SCENARIOS.push({
           await h.page.locator('main canvas').first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
           await h.page.waitForTimeout(2500)
           const opened = await read()
-          const text = (s) => `上边移动 ${s.range}px、${s.moves} 次${s.changed.length ? `（${s.changed.join('；')}）` : ''}，布局位移 ${s.cls}`
+          const text = (s) => `上边移动 ${s.range}px、横向 ${s.sideRange}px、共 ${s.moves} 次${s.changed.length ? `（${s.changed.join('；')}）` : ''}，布局位移 ${s.cls}`
           h.record(!opened.frames ? 'not-observed' : opened.moves ? 'fail' : 'pass', `${width} 宽 打开${c.name}`, opened.frames ? text(opened) : '没有图表区')
           if (!c.to || !opened.frames) continue
           await h.page.evaluate((to) => { window.__uxShift.reset(); location.hash = to }, c.to)

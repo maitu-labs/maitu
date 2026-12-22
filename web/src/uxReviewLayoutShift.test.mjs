@@ -12,13 +12,16 @@ test('summarizeShift reports how far the chart moved and which late block pushed
   assert.equal(s.range, 53.2)
   assert.equal(s.moves, 2)
   assert.equal(s.lastMoveAt, 900)
-  assert.deepEqual(s.changed, ['quote-head 71.8→73', 'qnote 0→23.5→0', 'quote-stats 0→52'])
+  assert.deepEqual(s.changed, ['quote-head 71.8→73', 'qnote 0→23.5', 'quote-stats 0→52'])
 })
 
 test('summarizeShift: a steady page has no moves; an empty log is not reported as a pass', () => {
   const one = summarizeShift({ cls: 0, log: [{ t: 0, top: 266.5, height: 399, above: [['wtabs', 32]] }] })
   assert.equal(one.moves, 0)
   assert.equal(one.frames, 1)
+  const side = summarizeShift({ cls: 0.2, log: [{ t: 0, top: 113, height: 500, left: 22, width: 1396, above: [] }, { t: 400, top: 113, height: 500, left: 263, width: 886, above: [] }] })
+  assert.equal(side.moves, 1, 'a side column that appears late moves the chart sideways')
+  assert.equal(side.sideRange, 510)
   assert.equal(summarizeShift({ cls: 0, log: [] }).frames, 0)
 })
 
