@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy/ 脚本的离线测试（CI 的 deploy-scripts job 执行，不需要 docker；有 root 或免密 sudo 时顺带跑 sync_test.sh）：
+# deploy/ 脚本的离线测试（CI 的 deploy-scripts job 执行，不需要 docker；有 root 或免密 sudo 时顺带跑 sync_test.sh 与 rollback_test.sh）：
 #   - deploy-wrapper.sh 只放行 <ref> / deploy <ref> / preview-up <PR> <ref> / preview-down <PR>（<ref> 为本仓库镜像的 digest），
 #     其余（空、tag、别的仓库、拼接命令、换行、多余空格、大写、前导 0 的编号）一律拒绝；
 #   - 放行时把各字段作为独立参数交给 sudo -n /srv/mt/deploy.sh（用 PATH 里的假 sudo 捕获）；
@@ -145,14 +145,16 @@ check "restore.sh 缺少参数" 64 "$?"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 
-# 脚本自同步需要 root（install -o root、属主检查），CI runner 有免密 sudo。
+# 脚本自同步与回滚演练需要 root（install -o root、chown、属主检查），CI runner 有免密 sudo。
 sync_rc=0
-if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
-	bash "$here/tests/sync_test.sh" || sync_rc=$?
-elif sudo -n true 2>/dev/null; then
-	sudo -n bash "$here/tests/sync_test.sh" || sync_rc=$?
-else
-	echo "SKIP: sync_test.sh 需要 root 或免密 sudo"
-fi
+for t in sync_test.sh rollback_test.sh; do
+	if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+		bash "$here/tests/$t" || sync_rc=$?
+	elif sudo -n true 2>/dev/null; then
+		sudo -n bash "$here/tests/$t" || sync_rc=$?
+	else
+		echo "SKIP: $t 需要 root 或免密 sudo"
+	fi
+done
 
 [[ $fail -eq 0 && $sync_rc -eq 0 ]]
