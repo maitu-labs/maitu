@@ -3805,3 +3805,70 @@ SCENARIOS.push({
     h.record(same ? 'pass' : 'info', '铃铛角标、资讯页、“与我相关”条数不变（资讯不入 news 表）', same ? pick(after) : `采集在跑，条数有变化：${pick(before)} → ${pick(after)}`)
   },
 })
+
+// v8-G6：首页“我的”里有情况的美股自选和加密关注。UX_Y10_EMPTY=1 时要求两组都空（不同数据的容器各跑一遍）。
+SCENARIOS.push({
+  id: 'Y10', suite: 'v8',
+  dims: ['A', 'B', 'D', 'G'],
+  title: '早上一屏看完美股和加密',
+  phase: 'any',
+  pass: '首页“我的”里：7 天内有财报的自选美股、过热或冰点亮着的币出现并写着原因，财报写美东日期和盘前盘后，隔夜涨跌写是哪天的；没有“—”、0 和空格子；“异动 N”只数 A 股；没有金额合计；点一条进对应页面；两组都没有情况时标题和行都不出现',
+  async run(h) {
+    await h.goto('#/today')
+    await h.find(['[data-ux-block="my-day"] .myday-kpis'], { timeout: 20000 })
+    const api = await h.apiJSON('/api/home/global')
+    const cryptoOn = (await h.apiJSON('/api/modules'))?.crypto === true
+    const us = api?.us ?? []
+    const crypto = cryptoOn ? api?.crypto ?? [] : []
+    const expected = us.length + crypto.length
+    const height = await h.page.evaluate(() => document.documentElement.scrollHeight)
+    h.record('info', '首页整页高度', `${height}px（美股 ${us.length} 条、加密 ${crypto.length} 条）`)
+    if (!expected && !api?.usNote) {
+      await h.page.waitForTimeout(2000)
+      const n = await h.page.locator('[data-ux-block="my-day-global"]').count()
+      h.record(n === 0 ? 'pass' : 'fail', '两组都没有情况时整块不出现', `${n} 个`)
+      await h.shotThemes('y10-empty')
+      return
+    }
+    if (process.env.UX_Y10_EMPTY === '1') h.record('fail', '这次应该两组都空', `美股 ${us.length}、加密 ${crypto.length}`)
+    const block = await h.find(['[data-ux-block="my-day-global"]'], { timeout: 10000 })
+    if (!block) { h.record('fail', '“美股 · 加密”', `接口有 ${expected} 条，页面没有`); return }
+    const view = await block.evaluate((root) => ({
+      text: root.innerText,
+      top: Math.round(root.getBoundingClientRect().top),
+      rows: Array.from(root.querySelectorAll('li')).map((li) => ({
+        sec: li.querySelector('[data-sec]')?.getAttribute('data-sec') ?? '',
+        name: li.querySelector('.myday-name')?.innerText.replace(/\s+/g, ' ').trim() ?? '',
+        cells: Array.from(li.querySelectorAll('.num')).map((c) => c.textContent.trim()),
+        reasons: Array.from(li.querySelectorAll('.reasons > .tag')).map((c) => c.textContent.trim()),
+      })),
+    }))
+    h.record('info', '这一组离视口顶部', `${view.top}px`)
+    const shown = Math.min(5, us.length) + Math.min(5, crypto.length)
+    h.record(view.rows.length === shown ? 'pass' : 'fail', '有情况的都列出来（每组最多 5 条）', `${view.rows.map((r) => `${r.name}：${r.reasons.join(' / ')}`).join('；')}`)
+    h.record(view.rows.every((r) => r.reasons.length > 0) ? 'pass' : 'fail', '每条写着原因', `${view.rows.length} 条`)
+    const dated = view.rows.flatMap((r) => r.reasons).filter((t) => /财报|隔夜|上个交易日/.test(t))
+    h.record(dated.every((t) => /美东 \d{2}-\d{2}/.test(t)) && dated.filter((t) => t.includes('财报')).every((t) => /盘前|盘后|时点未定|至/.test(t)) ? 'pass' : 'fail', '财报写美东日期和盘前盘后，隔夜涨跌写是哪天的', dated.join('；') || '没有这两类')
+    const { findPlaceholderCells } = await import('./checks.mjs')
+    const bad = findPlaceholderCells(view.rows.flatMap((r) => r.cells.map((text) => ({ where: r.sec, text }))))
+    h.record(bad.length === 0 ? 'pass' : 'fail', '没有“—”、0 和空格子（Y11）', bad.map((b) => `${b.where}「${b.text}」`).join('、') || '无')
+    h.record(!/合计|总计|共 ?[$¥]/.test(view.text) ? 'pass' : 'fail', '没有金额合计', '')
+    const myday = await h.apiJSON('/api/home/my-day')
+    const count = (await h.page.locator('[data-ux-block="my-day"] [role="tab"]', { hasText: '异动' }).first().locator('.mono').textContent().catch(() => ''))?.trim()
+    if (count) h.record(Number(count) === (myday?.counts?.flagged ?? 0) ? 'pass' : 'fail', '“异动 N”只数 A 股', `页签 ${count}，my-day ${myday?.counts?.flagged ?? 0}`)
+    await block.scrollIntoViewIfNeeded().catch(() => {})
+    await h.shotThemes('y10-home')
+    for (const [kind, hash] of [['us', '#/us'], ['crypto', '#/markets/crypto']]) {
+      const first = view.rows.find((r) => r.sec.startsWith(`${kind}:`))
+      if (!first) continue
+      const code = first.sec.split(':')[1]
+      await h.goto('#/today')
+      const li = await h.find([`[data-ux-block="my-day-global"] li:has([data-sec="${first.sec}"])`], { timeout: 20000 })
+      if (!li) { h.record('fail', `${code} 回到首页后还在`, '没找到'); continue }
+      await h.click(li, `点${first.name}这一行`)
+      await h.page.waitForTimeout(1500)
+      const now = await h.page.evaluate(() => location.hash)
+      h.record(now.startsWith(hash) && now.includes(code) ? 'pass' : 'fail', `点${first.name}进对应页面`, now)
+    }
+  },
+})
