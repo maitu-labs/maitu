@@ -219,7 +219,7 @@ func TestIdleClientsAreNotReused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.pool <- idleClient{old, time.Now().Add(-maxIdleReuse - time.Second)}
+	s.pool <- idleClient{old, time.Now().Add(-MaxIdleReuse - time.Second)}
 	c, err := s.client()
 	if err != nil {
 		t.Fatal(err)
