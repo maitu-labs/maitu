@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy.sh 遇到“新库给旧程序开”（v9 L10 数据结构版本号）的离线演练：真跑 deploy.sh / backup.sh / restore.sh，docker 与 curl 用假实现。
+# deploy.sh 遇到“新库给旧程序开”（v9 L10 数据结构版本号）的离线演练：真跑 deploy-wrapper.sh / deploy.sh / backup.sh / restore.sh，docker、curl、sudo 用假实现。
 # 需要 root（restore.sh 要 chown），由 scripts_test.sh 在有 root 或免密 sudo 时调用。
 # 另外覆盖：SSH 断线后照样跑完、健康等待上限、备份到升级到一半的库时告警。
 # 假程序：数据目录里的 schema 文件是库的版本，rows 是用户数据；旧镜像认识到 1，新镜像认识到 2，库更新时旧镜像一直重启。
@@ -17,7 +17,7 @@ chmod 755 "$sbx"
 mkdir -p "$sbx/bin"
 
 old="ghcr.io/mistquay/market-thermometer@sha256:$(printf 'a%.0s' {1..64})"
-new="ghcr.io/mistquay/market-thermometer@sha256:$(printf 'b%.0s' {1..64})"
+new="ghcr.io/maitu-labs/maitu@sha256:$(printf 'b%.0s' {1..64})"
 export SBX="$sbx" OLD_REF="$old"
 
 cat >"$sbx/bin/docker" <<'EOS'
@@ -90,7 +90,14 @@ cat >"$sbx/bin/curl" <<'EOS'
 [[ "$(cat "$SBX/state/running")" == true && "$(cat "$SBX/state/healthy")" == 1 ]] &&
 	(($(date +%s) >= $(cat "$SBX/state/healthy_at")))
 EOS
-chmod 755 "$sbx/bin/docker" "$sbx/bin/curl"
+# 真 sudo 会重置环境变量，这里只去掉脚本认的那一个；logger 不写系统日志。
+cat >"$sbx/bin/sudo" <<'EOS'
+#!/usr/bin/env bash
+[[ "$1" == -n ]] && shift
+exec env -u MT_HEALTH_TIMEOUT "$@"
+EOS
+printf '#!/bin/sh\nexit 0\n' >"$sbx/bin/logger"
+chmod 755 "$sbx"/bin/*
 export PATH="$sbx/bin:$PATH"
 # 脚本里的容器名是主实例的真名，绝不能误用真 docker。
 [[ "$(command -v docker)" == "$sbx/bin/docker" ]] || exit 1
@@ -113,6 +120,7 @@ new_case() {
 	rm -rf "${sbx:?}/home" "${sbx:?}/state"
 	install -d -m 755 "$sbx/home" "$sbx/home/deploy" "$sbx/home/data" "$sbx/state"
 	cp "$here"/*.sh "$here/compose.yaml" "$sbx/home/"
+	sed -i "s#/srv/mt/deploy.sh#$sbx/home/deploy.sh#" "$sbx/home/deploy-wrapper.sh"
 	printf 'MT_IMAGE=%s\n' "$old" >"$sbx/home/.env"
 	printf '%s\n' "$old" >"$sbx/home/deploy/current"
 	echo 1 >"$sbx/home/data/schema"
@@ -125,8 +133,9 @@ new_case() {
 	echo 0 >"$sbx/state/healthy_at"
 }
 
+# deploy <ref>：和 Actions 一样经 SSH 强制命令进入。
 deploy() {
-	bash "$sbx/home/deploy.sh" "$1" >"$sbx/out.log" 2>&1
+	SSH_ORIGINAL_COMMAND="deploy $1" bash "$sbx/home/deploy-wrapper.sh" >"$sbx/out.log" 2>&1
 	echo $?
 }
 
@@ -145,6 +154,7 @@ replaced() { find "$sbx/home" -maxdepth 1 -name 'data.replaced-*' | wc -l; }
 new_case fail-after
 check "升级后失败：退出码" 2 "$(deploy "$new")"
 expect "升级后失败" "$old" 1
+check "升级后失败：日志经 wrapper 传回" 1 "$(grep -c '部署失败，已恢复部署前快照并回滚' "$sbx/out.log")"
 check "升级后失败：失败现场保留一份" 1 "$(replaced)"
 check "升级后失败：有记录" 1 "$(grep -c 'after restoring' "$sbx/home/deploy/history.log")"
 
@@ -175,7 +185,7 @@ expect "主动降级" "$old" 1
 # 5. SSH 在刚开始恢复快照时断开：输出没人读了、前台进程也被杀，仍要恢复完并启动旧版本（否则停在恢复到一半，服务不可用）。
 new_case fail-after
 touch "$sbx/state/slow_stop"
-bash "$sbx/home/deploy.sh" "$new" > >(sed '/恢复部署前快照/q' >/dev/null; touch "$sbx/state/cut") 2>&1 &
+SSH_ORIGINAL_COMMAND="deploy $new" bash "$sbx/home/deploy-wrapper.sh" > >(sed '/恢复部署前快照/q' >/dev/null; touch "$sbx/state/cut") 2>&1 &
 fg=$!
 for _ in {1..60}; do
 	[[ -e "$sbx/state/cut" ]] && break
