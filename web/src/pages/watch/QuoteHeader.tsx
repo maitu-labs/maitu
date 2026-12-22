@@ -124,7 +124,8 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
   const dailyNote = extra.lastClose ? `${SECURITY_KIND_TEXT[sec.kind] ?? ''}${sec.kind === 'ofund' ? '按日公布净值' : '只有日线'} · 最近 ${extra.lastClose.date}` : ''
   return (
     <>
-      <div className="qhead" data-ux-block="quote-head">
+      {/* 外层是容器查询的容器：按钮在右侧还是第二行，看中间这一栏的宽度，不看窗口 */}
+      <div className="qhead-box" data-ux-block="quote-head"><div className="qhead">
         <div className="qhead-l">
           <div className="qhead-name">
             {prefix && <span className="sec-prefix" data-ux-block="sec-prefix" title={PREFIX_TITLE[prefix]}>{prefix}</span>}
@@ -151,11 +152,12 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
           {tradable && onQuickOrder && <button type="button" className="btn btn-ghost" onClick={onQuickOrder} title="右侧快捷下单（只下模拟单，经核心风控校验）">模拟下单</button>}
           {tradable && <StockDiagnosisButton code={sec.code} name={name} kind={sec.kind} className="btn btn-ghost" />}
         </div>}
-      </div>
+      </div></div>
       {realtime
-        ? <QuoteStats secKey={secKey} cells={statCells(sec.kind, live, extra, pos, extraPending)} waiting={!live} note={dailyNote}
+        ? <QuoteStats secKey={secKey} cells={statCells(sec.kind, live, extra, pos, extraPending)} waiting={!live} note={dailyNote || (extraPending ? '' : '暂时没有行情，本地也没有日线')}
             range52={`52 周区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（前复权，按本地日线；与概况同一口径）`} />
-        : <div className="qnote">{dailyNote || '\u00a0'}</div>}
+        // 日线还在取时先占一行；取完仍没有（本地一根日线都没有的场外基金）就收掉，不留空行
+        : (dailyNote || extraPending) && <div className="qnote">{dailyNote || '\u00a0'}</div>}
       {sec.kind === 'stock' && <StockToday code={sec.code} situations={situations} />}
     </>
   )

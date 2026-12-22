@@ -58,8 +58,10 @@
   .wtabs-nohit { padding: 6px 8px 2px; font-size: 12px; }
 
   /* 中：报价头 */
-  /* v7：报价头的高度只取决于品种和窗口宽度，不随晚到的标签、报价变化（否则下面的图表被推着跳）。
-     名称、价格各一行不折行；操作按钮宽屏在右侧，窄屏（见文件末尾 1399px）固定占第二行。 */
+  /* v7：报价头的高度只取决于品种和这一栏的宽度，不随晚到的标签、报价变化（否则下面的图表被推着跳）。
+     名称、价格各一行不折行；操作按钮：这一栏够宽时在右侧，不足 840px（1400 宽的窗口、左右栏都在）固定占第二行。
+     收起右栏后中间变宽，小窗口也能放在右侧。 */
+  .qhead-box { container: qhead / inline-size; }
   .qhead { display: flex; align-items: flex-start; gap: 6px 20px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
   .qhead-l { flex: 1 1 0; min-width: 0; }
   .qhead-name { display: flex; align-items: baseline; gap: 6px; }
@@ -265,16 +267,18 @@
   .qtoday-sit h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 600; }
   .qtoday-sit ul { display: grid; gap: 3px; margin: 0 0 4px; padding: 0; color: var(--ink-2); list-style: none; }
 
-  @media (max-width: 1399px) {
+  @container qhead (max-width: 839px) {
     .qhead { flex-wrap: wrap; }
     .qhead-l { flex-basis: 100%; }
+  }
+  @container qhead (max-width: 560px) {
+    .qhead-act { flex-wrap: wrap; margin-left: 0; }
   }
   @media (max-width: 1279px) {
     .qstats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
   @media (max-width: 1100px) {
     .qstats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .qhead-act { flex-wrap: wrap; margin-left: 0; }
     .sdiag-grid { grid-template-columns: minmax(0, 1fr); }
     .rmap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .qtoday-text { white-space: normal; }
