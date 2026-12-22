@@ -34,6 +34,11 @@ const REASONS = {
   broken: { action: '机器人发不出去，去检查', tip: '启用的机器人缺少必填项，或对应的通知插件已卸载。' },
 } as const
 
+/** 用户自己没打开的功能不提示：资讯推送到机器人默认关，出厂状态下不该一直催。 */
+function featureOff(feature: PushFeature, status: NotifyStatus): boolean {
+  return feature === 'news' && !status.newsPush
+}
+
 /** 这项功能要靠哪个总开关才会外发；开着时返回 null。 */
 function closedSwitch(feature: PushFeature, status: NotifyStatus): { action: string; settingKey: string; tip: string } | null {
   if (feature === 'pmProposal' && !status.opsAlerts) return { action: '去打开异常告警', settingKey: 'notify.opsAlerts', tip: '提案随“异常与中断告警”一起推送，这个开关没打开。' }
@@ -42,8 +47,7 @@ function closedSwitch(feature: PushFeature, status: NotifyStatus): { action: str
 
 /** 能外发时返回 null（不提示）；状态还没读到或读取失败也不提示，避免误报。 */
 export function channelHint(feature: PushFeature, status: NotifyStatus | null | undefined): ChannelHintText | null {
-  if (!status) return null
-  if (feature === 'news' && !status.newsPush) return null
+  if (!status || featureOff(feature, status)) return null
   const { text, tip } = FEATURES[feature]
   if (status.state !== 'ready') {
     const reason = REASONS[status.state]

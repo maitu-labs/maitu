@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
+import { claimHintScope, dismissHint, HINT_DISMISS_KEY, hintDismissed } from './channelHintPrefs.ts'
 import { channelHint, firstChannelKind } from './notifyChannel.ts'
 import { SETTING_ITEMS } from './settings/settingsIndex.ts'
 
@@ -43,6 +44,37 @@ test('勾了提案推送但总开关关着：指向总开关；资讯推送没�
   for (const state of ['none', 'disabled', 'broken']) assert.equal(channelHint('news', status(state, { newsPush: false })), null, state)
 })
 
+test('出厂状态（没有机器人、资讯推送关、运维告警关）：资讯不提示，告警照常提示', () => {
+  const factory = { state: 'none', usable: 0, opsAlerts: false, newsPush: false }
+  assert.equal(channelHint('news', factory), null)
+  assert.equal(html({ feature: 'news', status: factory }), '')
+  assert.equal(channelHint('alert', factory).reason, 'none')
+  assert.equal(channelHint('news', { ...factory, newsPush: true }).reason, 'none') // 打开了却没有机器人才提示
+})
+
+const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v) }, removeItem: (k) => { m.delete(k) } } }
+
+test('不再提示：按“功能 + 原因”记住，原因变了重新出现，不影响别的功能', () => {
+  const s = memory()
+  assert.equal(hintDismissed('alert', 'none', s), false)
+  dismissHint('alert', 'none', s)
+  assert.equal(hintDismissed('alert', 'none', s), true)
+  assert.equal(hintDismissed('alert', 'disabled', s), false)
+  assert.equal(hintDismissed('strategy', 'none', s), false)
+  dismissHint('strategy', 'none', s)
+  assert.equal(hintDismissed('alert', 'none', s), true)
+  s.setItem(HINT_DISMISS_KEY, '坏数据')
+  assert.equal(hintDismissed('alert', 'none', s), false)
+})
+
+test('多条策略只在一条上提示；原因变了重新选一条', () => {
+  const s = memory()
+  assert.equal(claimHintScope('strategy', 'none', '1', s), true)
+  assert.equal(claimHintScope('strategy', 'none', '2', s), false)
+  assert.equal(claimHintScope('strategy', 'none', '1', s), true)
+  assert.equal(claimHintScope('strategy', 'broken', '2', s), true)
+})
+
 test('提示去的设置项都登记过', () => {
   const keys = new Set(SETTING_ITEMS.map((item) => item.key))
   for (const key of ['notify.channels', 'notify.opsAlerts']) assert.ok(keys.has(key), key)
@@ -53,6 +85,7 @@ test('渲染：一行短句加直达链接，解释在悬浮里；配好后什�
   assert.match(markup, /data-channel-hint="alert"/)
   assert.match(markup, /只在页面打开时提醒 · <a [^>]*href="#\/system\/settings\?item=notify\.channels"[^>]*>去配置手机推送<\/a>/)
   assert.match(markup, /role="tooltip"[^>]*hidden/)
+  assert.match(markup, /<button type="button"[^>]*>不再提示<\/button>/)
   assert.equal(html({ feature: 'alert', status: status('ready') }), '')
   assert.equal(html({ feature: 'alert', status: undefined }), '')
 })

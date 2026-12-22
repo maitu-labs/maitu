@@ -181,7 +181,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
       <SettingGroup title="资讯推送到机器人">
         <SwitchRow settingKey="news.push.enabled" title={pushText.title} description={<Desc text={pushText.desc} more={pushText.more} />}
           badge="出厂默认：关" checked={pushOn} disabled={!config} busy={!config} onChange={(next) => { void togglePush(next) }} />
-        <ChannelHint feature="auto" active={pushOn} className="px-4 py-2.5" />
+        <ChannelHint feature="news" active={pushOn} className="px-4 py-2.5" />
       </SettingGroup>
 
       <SettingGroup title={channelsText.title} description={<Desc text={channelsText.desc} more={channelsText.more} />} id="notify-channels"
