@@ -122,3 +122,20 @@ export function humanizeReason(reason?: string | null): string {
     .replace(/冷却解除/g, '结束静默期')
     .replace(/冷却/g, '静默期')
 }
+
+/**
+ * v7 H3：最新交易日的温度没算出（启用的维度缺两个及以上，或当天输入没到）时，首页仓位卡和研究页估值概况共用这一句：
+ * “今日温度未算出（缺交投热度、两融杠杆）· 上一交易日 12-17：33.9°”。上一交易日的温度只作参考、写明日期，不冒充今天；
+ * 上一交易日也没有温度时只写前半句。blocked 是 /api/overview 的 temperatureBlocked（dims 是按当前权重缺数的维度）。
+ */
+export function temperatureMissingLine(
+  prev: { date?: string; tS: number | null } | undefined,
+  blocked: { dims?: readonly string[]; missing?: readonly string[]; cause?: string } | undefined,
+): { text: string; title: string } {
+  const why = blocked?.dims?.length ? `缺${blocked.dims.join('、')}` : blocked?.missing?.length ? `缺${blocked.missing.join('、')}` : '有指标尚未发布'
+  const ref = prev?.tS != null && Number.isFinite(prev.tS) && prev.date ? `上一交易日 ${prev.date.slice(5)}：${prev.tS.toFixed(1)}°` : ''
+  return {
+    text: `今日温度未算出（${why}）${ref ? `· ${ref}` : ''}`,
+    title: `启用的维度缺两个及以上、或当天的输入没到时不出温度：${why}${blocked?.cause ? `（${blocked.cause}）` : ''}。数据补齐后自动重算${ref ? '；上一交易日的温度只作参考' : ''}`,
+  }
+}
