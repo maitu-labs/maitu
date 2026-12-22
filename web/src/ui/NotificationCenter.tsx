@@ -7,7 +7,7 @@ import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
 import { useSystemNotifier } from '../hooks/useSystemNotifier'
 import { useNewsPrefs } from '../hooks/useNewsPrefs'
-import { TOAST_CRITICAL_SELECTORS, TOAST_SOFT_SELECTORS, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
+import { TOAST_CRITICAL_SELECTORS, TOAST_LIFT_SELECTORS, TOAST_SOFT_SELECTORS, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
 import { mergedNoticeContent, systemNoticeContent } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
@@ -325,7 +325,7 @@ export function NotificationCenter() {
       return out
     }
     // 三个角不再退回底部居中：先让开全部受保护区域，让不开只让关键区域（现价、五档、逐笔、下单），仍不行就留在原角。
-    const next = placeFullStack(prefs.toastPosition, viewport, prefs.toastMax, boxes(TOAST_CRITICAL_SELECTORS), boxes(TOAST_SOFT_SELECTORS))
+    const next = placeFullStack(prefs.toastPosition, viewport, prefs.toastMax, boxes(TOAST_CRITICAL_SELECTORS), boxes(TOAST_SOFT_SELECTORS), boxes(TOAST_LIFT_SELECTORS))
     setPlacement(cur => cur.position === next.position && cur.inset === next.inset && cur.lift === next.lift && cur.covers === next.covers ? cur : next)
   }, [prefs.toastPosition, prefs.toastMax])
   useLayoutEffect(() => { if (shownSig) place() }, [place, shownSig])

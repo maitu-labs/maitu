@@ -80,6 +80,23 @@ test('a chosen corner is never replaced by bottom-center: step aside vertically,
   assert.ok(TOAST_SOFT_SELECTORS.includes('.term-bottom-head') && !TOAST_CRITICAL_SELECTORS.includes('.term-bottom-head'))
 })
 
+// v9 L13-A（v7 终审 P2-10）：底部居中碰到今日页的“涨跌榜”折叠条时整摞往上挪，不左右移。
+test('bottom-center lifts above the rank fold bar on the today page, and only for that bar', async () => {
+  const { TOAST_LIFT_SELECTORS, placeFullStack } = await import('./toastPlacement.ts')
+  assert.deepEqual(TOAST_LIFT_SELECTORS, ['.today-rank > .panel-head'])
+  const fold = { left: 547, top: 852, right: 1030, bottom: 888 }
+  for (const max of [1, 3, 5]) {
+    const p = placeFullStack('bottom-center', VP, max, [], [], [fold])
+    assert.deepEqual([p.position, p.inset, p.covers], ['bottom-center', 0, 'none'])
+    assert.equal(stackBox('bottom-center', VP, 34, 0, p.lift).bottom, fold.top - 8, `${max} 条都停在折叠条上方 8px`)
+  }
+  assert.equal(placeStack('bottom-center', VP, 114, [], [], []).lift, 0, '别的页面不挪')
+  assert.equal(placeStack('bottom-center', VP, 114, [], [], [{ ...fold, top: 960, bottom: 996 }]).lift, 0, '折叠条在视口外')
+  assert.equal(placeStack('bottom-center', { width: 390, height: 844 }, 34, [], [], [{ left: 0, top: 800, right: 390, bottom: 840 }]).lift, 0, '窄屏一律贴底')
+  const css = readFileSync(new URL('./shell.css', import.meta.url), 'utf8')
+  assert.match(css, /\.notify-bar-row \{\s*position: fixed;\s*bottom: calc\(16px \+ var\(--notify-lift, 0px\)\);/)
+})
+
 test('several toasts at once: when over the limit the oldest folds first', () => {
   assert.deepEqual(overflowToFold(['a', 'b', 'c', 'd'], 3), ['a'])
   assert.deepEqual(overflowToFold(['a', 'b'], 3), [])
@@ -93,7 +110,7 @@ test('NotificationCenter renders up to toastMax bars, each with its own timer, a
   assert.match(src, /for \(const old of overflowToFold\(\[\.\.\.showing, toast\], max\)\)/)
   assert.match(src, /shown\.map\(toast => <ToastBar key=\{toast\.key\}/)
   assert.match(src, /data-position=\{placement\.position\}/)
-  assert.match(src, /placeFullStack\(prefs\.toastPosition, viewport, prefs\.toastMax, boxes\(TOAST_CRITICAL_SELECTORS\), boxes\(TOAST_SOFT_SELECTORS\)\)/)
+  assert.match(src, /placeFullStack\(prefs\.toastPosition, viewport, prefs\.toastMax, boxes\(TOAST_CRITICAL_SELECTORS\), boxes\(TOAST_SOFT_SELECTORS\), boxes\(TOAST_LIFT_SELECTORS\)\)/)
   assert.match(src, /'--notify-lift': `\$\{Math\.round\(placement\.lift\)\}px`/)
   assert.doesNotMatch(src, /data-fell-back/)
   const css = readFileSync(new URL('./shell.css', import.meta.url), 'utf8')

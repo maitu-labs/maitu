@@ -135,7 +135,7 @@
      层级低于顶栏（30）、弹窗、抽屉与 ⌘K；外层不接收点击，只有条本身可点、可关。 */
   .notify-bar-row {
     position: fixed;
-    bottom: 16px;
+    bottom: calc(16px + var(--notify-lift, 0px));
     left: 0;
     right: 0;
     z-index: 29;
