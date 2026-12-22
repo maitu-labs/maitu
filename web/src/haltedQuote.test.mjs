@@ -11,6 +11,7 @@ import { paletteQuoteText } from './paletteQuotes.ts'
 
 const { quoteStore } = await import('./hooks/quoteStore.ts')
 const { TickList } = await import('./pages/watch/DepthPanels.tsx')
+const { LivePrice, LiveChange } = await import('./screener/LiveQuote.tsx')
 const { WatchList } = await import('./pages/watch/WatchList.tsx')
 const h = React.createElement
 
@@ -75,4 +76,17 @@ test('通达信没有分时的中证指数直接进日 K，不给空的分时图
   assert.equal(hasMinuteChart('index', '000300'), true)
   assert.equal(hasMinuteChart('stock', '000922'), true, '同代码的佳电股份不受影响')
   assert.equal(initialPeriod('index', hasMinuteChart('index', '000922'), 'ts'), '1d')
+})
+
+test('选股页：停牌的行价格格写“停牌”，涨跌留空；收盘后报价日期不是今天的同样处理', () => {
+  const cell = (feed) => ReactDOMServer.renderToStaticMarkup(h(React.Fragment, null, h(LivePrice, { kind: 'stock', code: '603360', feed }), h(LiveChange, { kind: 'stock', code: '603360', feed })))
+  const keys = new Set(['stock:603360'])
+  quoteStore.apply({ ...halted, full: true, seq: 50, recvAt: 5000 }, 5000)
+  for (const closedDay of ['', '2026-12-22']) {
+    const html = cell({ keys, settled: true, closedDay })
+    assert.equal(html.match(/停牌/g)?.length >= 1, true)
+    assert.doesNotMatch(html, /0\.00%|13\.13/)
+  }
+  quoteStore.apply({ ...halted, halted: false, date: '2026-12-18', full: true, seq: 51, recvAt: 6000 }, 6000)
+  assert.match(cell({ keys, settled: true, closedDay: '2026-12-22' }), /停牌/)
 })

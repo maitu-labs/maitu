@@ -28,7 +28,7 @@ import NLQuery from './screener/NLQuery'
 import ConditionBacktest from './screener/ConditionBacktest'
 import './screener/screener.css'
 import { CONDITION_GROUPS, conditionChips, groupCounts, type ConditionGroup } from './screener/nlModel'
-import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, seedScreenerHidden } from './screener/liveModel'
+import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, rowNeedsQuote, sectionDay, seedScreenerHidden, type PriceMode } from './screener/liveModel'
 import { LiveBasis, LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from './screener/LiveQuote'
 
 type FilterState = ScreenerFilter
@@ -82,7 +82,10 @@ export default function Screener() {
   // v7 W4（方案 5.5）：默认列收窄到 1440 宽不横滚；第一次用 v7 的表格时写入默认隐藏列（在 DataTable 读偏好之前）。
   useState(() => seedScreenerHidden((k) => localStorage.getItem(k), (k, v) => localStorage.setItem(k, v)))
   // 是否交易时段：由 LiveGate 在状态切换时告诉本页（市场状态的时钟每秒走，不让整页跟着重绘）。
-  const [live, setLive] = useState(false)
+  // v9 L13-A：收盘后到零点是 close，价格列写今天的收盘价、保留“今日涨跌”，不退回上一个收盘日。
+  const [price, setPrice] = useState<{ mode: PriceMode; today: string }>({ mode: '', today: '' })
+  const onPriceMode = useCallback((mode: PriceMode, today: string) => setPrice({ mode, today }), [])
+  const live = price.mode === 'live'
   const [f, setF] = useState<FilterState>(restored.filter)
   const [activePreset, setActivePreset] = useState<string>(restored.preset)
   const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
@@ -354,28 +357,40 @@ export default function Screener() {
   )
   const isRanked = Boolean(f.factorWeights && data?.factorWeights)
   // v7 W4：交易时段当前页加“现价、今日涨跌”（实时推流，只订当前页前 25 只）；非交易时段换成“收盘价（截面日）”一列。
-  const feed = useScreenerLiveFeed(pageItems, live)
+  const feed = useScreenerLiveFeed(pageItems, price.mode, price.today)
   // 评审建议 2：方案或条件用到、但默认隐藏的指标列自动带出（最多 2 列）。
   const needed = useMemo(() => neededColumns(f), [f])
-  const asOfLabel = data?.asOf
+  const asOfLabel = useMemo(() => (isBacktest ? data?.asOf : sectionDay(allItems, data?.asOf)), [allItems, data?.asOf, isBacktest])
+  // 收盘后当天日线还没同步齐：多数行还是上一个交易日。逐行取价：有当天日线的用入库的收盘价，没有的用今天的收盘报价。
+  const closeFromQuote = price.mode === 'close' && !!asOfLabel && asOfLabel < price.today
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
       { key: 'watch', label: '自选', render: (r) => <button type="button" className="cursor-pointer border-0 bg-transparent p-1 text-[var(--ink-3)] hover:text-[var(--warn)]" title={r.watched ? '取消自选' : '加入自选'} aria-label={`自选 ${secLabel(r.code, r.name)}`} aria-pressed={!!r.watched} onClick={(e) => toggleWatch(r, e)}><Star className={`h-3.5 w-3.5 ${r.watched ? 'fill-[var(--warn)] text-[var(--warn)]' : ''}`} /></button>, sortable: false },
       { key: 'code', label: '名称 / 代码', render: (r) => <SecName className="font-medium text-[var(--ink)]" code={r.code} name={r.name} kind={r.kind} />, sortValue: (r) => r.code, sortable: false },
     ]
+    const changeColumn: DataColumn<ScreenerRow> = { key: 'liveChg', label: '今日涨跌', title: live ? '相对昨收的今日涨跌幅（盘中实时）' : '今天收盘相对昨收的涨跌幅', render: (r) => <LiveChange kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false }
     const liveColumns: DataColumn<ScreenerRow>[] = live ? [
       { key: 'livePrice', label: '现价', title: '盘中实时价（与看盘页同一份推流）；只订阅当前页前 25 只', render: (r) => <LivePrice kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false },
-      { key: 'liveChg', label: '今日涨跌', title: '相对昨收的今日涨跌幅（盘中实时）', render: (r) => <LiveChange kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false },
-    ] : []
+      changeColumn,
+    ] : price.mode === 'close' ? [changeColumn] : []
+    const closeColumn: DataColumn<ScreenerRow> = {
+      key: 'close', label: isBacktest ? '当时收盘' : closeColumnLabel(price.mode === 'close' ? price.today : asOfLabel),
+      title: isBacktest ? '历史截面那天的收盘价'
+        : closeFromQuote ? '今天 15:00 的收盘报价，当晚日线同步后换成入库的收盘价；没入库的只取当前页前 25 只'
+          : '截面日的收盘价（筛选和排序都按它）；交易时段这一列换成“现价、今日涨跌”',
+      render: (r) => (rowNeedsQuote(price.mode, r.date, price.today) ? <LivePrice kind={r.kind} code={r.code} feed={feed} /> : <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>),
+      sortValue: (r) => r.close, sortable: closeFromQuote ? false : undefined, className: 'num',
+    }
     if (isRanked) {
       columns.push(
+        ...(price.mode === 'close' ? [closeColumn] : []),
         ...liveColumns,
         { key: 'compositeScore', label: '综合得分', render: (r) => <span className="num mono font-semibold text-[var(--accent)]">{fmtNumber(r.compositeScore, 1) ?? '—'}</span>, sortValue: (r) => r.compositeScore, className: 'num', sortable: false },
         ...FACTORS.map(({ key, label, detail }) => ({ key: `factor:${key}`, label, render: (r: ScreenerRow) => <ValPctCell value={r.factorScores?.[key] ?? null} factor />, sortValue: (r: ScreenerRow) => r.factorScores?.[key], className: 'num', width: 92, sortable: false, title: detail } as DataColumn<ScreenerRow>)),
       )
     } else {
-      if (live) columns.push(...liveColumns)
-      else columns.push({ key: 'close', label: isBacktest ? '当时收盘' : closeColumnLabel(asOfLabel), title: isBacktest ? '历史截面那天的收盘价' : '截面日的收盘价（筛选和排序都按它）；交易时段这一列换成“现价、今日涨跌”', render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' })
+      if (!live) columns.push(closeColumn)
+      columns.push(...liveColumns)
       if (!isFundOnly) {
         columns.push(
           { key: 'mv', label: '总市值(亿)', title: glossary('totalMv'), render: (r) => r.totalMv == null ? '—' : fmtNumber(r.totalMv, 1), sortValue: (r) => r.totalMv, className: 'num mono' },
@@ -408,7 +423,7 @@ export default function Screener() {
     // v7 W4：操作列吸右（screener.css），列多时横滚也始终看得到。
     columns.push({ key: 'actions', label: '操作', className: 'screener-actions', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return needed.length ? columns.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : columns
-  }, [applyIndustry, asOfLabel, feed, isBacktest, isFundOnly, isRanked, live, needed, showFundamentalColumns, toggleWatch])
+  }, [applyIndustry, asOfLabel, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, price, showFundamentalColumns, toggleWatch])
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined
@@ -462,7 +477,7 @@ export default function Screener() {
 
   return (
     <div className="page">
-      <LiveGate historical={isBacktest} onChange={setLive} />
+      <LiveGate historical={isBacktest} onChange={onPriceMode} />
       <PageHeader title="选股" page="screener" actions={<>
         <a className="btn btn-ghost no-underline" href={FACTOR_RESEARCH_HREF} title="哪些选股因子在 A 股真正有效：一句话结论和图，原始统计在明细里"><FlaskConical className="h-3.5 w-3.5" />因子研究</a>
         <SetAlertButton />
@@ -795,9 +810,9 @@ export default function Screener() {
         <div className="panel-head flex-wrap border-b border-[var(--line)]">
           <strong>{resultTitle}{data ? ` 命中 ${data.total.toLocaleString()} 只` : ''}</strong>
           <HelpTip helpKey="screener-results" label="选股结果" />
-          {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {data.asOf || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
+          {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {asOfLabel || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
           {/* v7 W4：交易时段常驻的口径（不是说明）：筛选和排序按截面收盘，“现价、今日涨跌”两列是实时的。 */}
-          {live && data && <LiveBasis asOf={data.asOf} keys={feed.keys} />}
+          {price.mode && data && <LiveBasis asOf={asOfLabel} feed={feed} />}
           {data?.boardNote && <span className="text-xs text-[var(--warn)]">{data.boardNote}</span>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink)]">

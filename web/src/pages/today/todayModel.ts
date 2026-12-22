@@ -424,7 +424,7 @@ export function overnightTitle(groups: { label: string; items: { code: string; n
 
 /**
  * v5 W6：指数带“沪深成交额”下面的一行（短形式，键 值）：“放量 +8.61%”“缩量 −3.12%”（两位小数，与今日速览一致）；完整的比较口径放在悬停里（amountCompare 的原句）。
- * 只有上一交易日全天、还不能比时写“昨全天 1.10 万亿”；什么都没有时为空。
+ * 只有上一交易日全天、还不能比时写“12-21 全天 1.10 万亿”（写日期，不写“昨”：周一的上一交易日是周五）；什么都没有时为空。
  * v7 W1：asOf（扫描时刻）落在 9:30–9:35 时写“开盘统计中”，不写百分比。
  */
 export function amountCompareShort(amount: HomeAmountV4 | null | undefined, asOf?: string): { text: string; title: string; tone: Tone } {
@@ -437,7 +437,39 @@ export function amountCompareShort(amount: HomeAmountV4 | null | undefined, asOf
     // 两位小数：与今日速览（事实包百分比统一两位）同一写法，同一屏不会出现“−0.4%”和“0.35%”。
     return { text: `${r >= 0 ? '放量' : '缩量'} ${pctText(r, 2)}`, title: full.text, tone: full.tone }
   }
-  return { text: `昨全天 ${moneyText(amount.prevTotal)}`, title: full.text, tone: 'flat' }
+  return { text: `${amount.prevDay ? amount.prevDay.slice(5) : '上一交易日'} 全天 ${moneyText(amount.prevTotal)}`, title: full.text, tone: 'flat' }
+}
+
+/**
+ * v9 L13-A（v7 终审 P2-2）：成交额格右上角写的时刻。数据不是今天的（盘前、休市日看到的是上一交易日全天）时写“12-21 全天”，
+ * 不写扫描时刻——凌晨扫的那一轮写“01:05”会像今天已经成交了 1.36 万亿。
+ */
+export function amountWhen(amount: HomeAmountV4 | null | undefined, asOf: string | undefined, today: string): string {
+  if (amount?.dataDay && today && amount.dataDay !== today) return `${amount.dataDay.slice(5)} 全天`
+  return clockText(asOf, today)
+}
+
+/**
+ * v9 L13-A（v7 终审 P2-3）：今日速览和旁边的格子是否说反了——放量 / 缩量相反，或涨多跌少 / 跌多涨少相反。
+ * 速览里的方向取它引用的事实（标签见 insight_today.go 的 tbSameChg、tbFullChg、tbUp、tbDown），格子按 market。
+ */
+export function briefConflicts(facts: readonly { label: string; value: number }[] | null | undefined, market: Pick<HomeMarket, 'amount' | 'breadth' | 'asOf'> | null | undefined): boolean {
+  if (!facts?.length || !market) return false
+  const value = (label: string) => facts.find((f) => f.label === label)?.value
+  const said = value('成交额较上一交易日同一时刻') ?? value('成交额较上一交易日全天')
+  const cell = amountCompareShort(market.amount, market.asOf).tone
+  if (said != null && Math.abs(said) >= 0.005 && cell !== 'flat' && toneOf(said) !== cell) return true
+  const up = value('上涨家数')
+  const down = value('下跌家数')
+  const b = market.breadth
+  return up != null && down != null && !!b && (up - down) * (b.up - b.down) < 0
+}
+
+/** 速览的数据时刻：“2026-12-22 10:08” → “10:08”，不是今天的写“12-21 15:05”。 */
+export function briefClock(asOf: string | null | undefined, today: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/.exec(String(asOf ?? ''))
+  if (!m) return ''
+  return today && m[1] !== today ? `${m[1].slice(5)} ${m[2]}` : m[2]
 }
 
 /** 涨跌榜折叠行的标题（键 值）：“涨停 68 · 跌停 7 · 炸板率 18%”。 */

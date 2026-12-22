@@ -297,6 +297,36 @@ export function priceHeader(estimated: boolean, closeDate: string | null | undef
   return m ? `成本 / 收盘价（${m[1]}-${m[2]}）` : '成本 / 收盘价'
 }
 
+export type LiveBasis = 'live' | 'close' | 'daily'
+type BasisLike = { asOf: string; basis?: LiveBasis; day?: string }
+const monthDay = (date: string | null | undefined) => /^\d{4}-(\d{2}-\d{2})/.exec(String(date ?? ''))?.[1] ?? ''
+
+/** 金额口径的角标（v9 L13-A）：盘中“盘中估算 10:31”，收盘后“收盘 15:00”，当天日线入库后“收盘 12-22”。 */
+export function basisBadge(live: BasisLike): string {
+  if (live.basis === 'close') return '收盘 15:00'
+  if (live.basis === 'daily') return `收盘 ${monthDay(live.day)}`.trim()
+  return estimatedBadge(live.asOf)
+}
+
+/** 角标的悬停：这个数怎么来的，哪些格子还是上一个收盘日的。 */
+export function basisTip(basis: LiveBasis | undefined): string {
+  const rest = '净值曲线、回撤、超额和风控额度按上一个收盘价计算'
+  if (basis === 'close') return `按今天 15:00 的收盘报价计算，当晚日线同步后以入库的收盘价为准；${rest}，次日更新`
+  if (basis === 'daily') return `按今天已入库的收盘价计算；${rest}，次日更新`
+  return `按实时价估算，结算以收盘为准；${rest}`
+}
+
+/**
+ * /live 隔多久取一次（毫秒，null 不取）：交易时段 5 秒；收盘后到 15:06 仍 5 秒（收盘竞价的成交价可能晚几秒出来），
+ * 之后每分钟一次，等当天日线入库；入库后不再取。盘前、休市日不取。
+ */
+export function livePollMs(phase: string, live: { asOf: string; basis?: LiveBasis } | null | undefined): number | null {
+  if (ESTIMATED_PHASES.has(phase)) return 5000
+  if (phase !== 'closed' || live?.basis === 'daily') return null
+  const hm = /T(\d{2}:\d{2})/.exec(live?.asOf ?? '')?.[1] ?? ''
+  return hm !== '' && hm < '15:06' ? 5000 : 60_000
+}
+
 /** 没有可用实时价、按收盘价计的原因（GET /live 的 rows[].reason）。 */
 export type AtCloseReason = 'missing' | 'suspect' | 'halted' | 'exrights'
 export const AT_CLOSE_TEXT: Record<AtCloseReason, string> = { missing: '暂无报价', suspect: '报价待核', halted: '停牌', exrights: '今日除权' }
