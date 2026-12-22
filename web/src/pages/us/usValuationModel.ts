@@ -1,17 +1,17 @@
 // v8-G2（方案 4.5）：美股报价头的估值一条（市值、PE(TTM)、PB、股息率）。数字来自 /api/securities/us/{code}/valuation（腾讯口径），
 // 这里只格式化；哪一项没有哪一格不出现，四项都没有整条不出现（不写 0、不写“—”）。node --test 见 usValuationModel.test.mjs。
 import type { USValuation } from '../../api/types.ts'
+import { currencyName } from './currencyNames.ts'
 
 const num = (v: number | null | undefined): v is number => v != null && Number.isFinite(v) && v > 0
 
 const trim = (s: string) => s.replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1')
 
-const CURRENCY_UNIT: Record<string, string> = { USD: '美元', CNY: '元', HKD: '港元', EUR: '欧元', JPY: '日元', GBP: '英镑' }
 
 /** 市值写成中文量级，单位按币种（没给按美元）：3.9 万亿美元、1,380 亿美元、56.2 亿美元、8,500 万美元；不认识的币种写代码。 */
 export function fmtUSMarketCap(amount: number, currency = 'USD'): string {
   const code = (currency || 'USD').toUpperCase()
-  const unit = CURRENCY_UNIT[code] ?? ` ${code}`
+  const unit = code === 'CNY' ? '元' : currencyName(code) || ` ${code}`
   if (amount >= 1e12) return `${trim((amount / 1e12).toFixed(amount >= 1e13 ? 1 : 2))} 万亿${unit}`
   if (amount >= 1e10) return `${Math.round(amount / 1e8).toLocaleString('en-US')} 亿${unit}`
   if (amount >= 1e8) return `${trim((amount / 1e8).toFixed(1))} 亿${unit}`

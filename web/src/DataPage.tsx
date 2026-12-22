@@ -12,6 +12,7 @@ import { Modal } from './ui/Modal'
 import { ErrorState, LoadingState, EmptyState } from './ui/StateViews'
 import { DATA_HEALTH_EVENT, notifyDataHealthChanged, startHealthFix } from './ui/HealthDot'
 import { HEALTH_STATUS_TEXT, coverageText, groupDomains, healthTone } from './dataHealthModel'
+import { fixConfirmText } from './dataFixConfirm'
 import { anomalyBadge, anomalySections, type AnomalySection } from './dataAnomalyModel'
 import { fixQueue, fixSummary, runFixQueue } from './ui/dataBannerModel'
 import { DataMaintenance } from './DataMaintenance'
@@ -210,11 +211,11 @@ export default function DataPage() {
   })
 
   async function fixDomain(domain: DataHealthDomain) {
-    // v7 W1：单项修复先确认（说清做什么、大约多久），开始后进度在下方任务面板。
+    // v7 W1：单项修复先确认（说清做什么、大约多久、在哪看进度，见 dataFixConfirm.ts）。
     if (domain.fix) {
       const ok = await confirm({
         title: `${domain.fix.label}：${domain.label}`,
-        message: `${domain.fix.estimate ? `预计${domain.fix.estimate}。` : ''}在后台进行，进度见本页下方的任务面板；期间可以离开本页面。确定开始？`,
+        message: fixConfirmText(domain.fix),
         confirmText: domain.fix.label,
       })
       if (!ok) return

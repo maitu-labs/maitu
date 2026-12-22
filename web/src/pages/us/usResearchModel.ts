@@ -1,16 +1,17 @@
 // v8-G3b（方案 4.3、4.4）：美股“财务”“资讯”两个下方页签的纯函数（格式化、页签出现与锁定）。测试见 usResearchModel.test.mjs。
 // 数字全由服务端给，这里只格式化；没有的不占位（不写 0、不写“—”）。
 import type { USEstimate, USFinancialsResp, USFinQuarter, USNewsResp } from '../../api/types'
+import { currencyName } from './currencyNames.ts'
 
 // ---- 币种与金额 ----
 
-// 人民币写全称：美股页左栏写着“价格单位：美元”，只写“元”“亿元”容易和美元混（BABA 的预期是人民币、目标价是美元）
-const CURRENCY_UNIT: Record<string, string> = { USD: '美元', CNY: '元人民币', HKD: '港元', EUR: '欧元', JPY: '日元', GBP: '英镑' }
-
-/** 金额的单位词：USD → 美元；不认识的币种原样写代码（不默认美元）。 */
+/**
+ * 金额的单位词：USD → 美元、TWD → 新台币（currencyNames.ts）；不认识的币种原样写代码（不默认美元）。
+ * 人民币写全称：美股页左栏写着“价格单位：美元”，只写“元”“亿元”容易和美元混（BABA 的预期是人民币、目标价是美元）。
+ */
 export function currencyUnit(cur: string | undefined): string {
   if (!cur) return ''
-  return CURRENCY_UNIT[cur] ?? ` ${cur}`
+  return currencyName(cur) || ` ${cur}`
 }
 
 function group(n: number, digits: number): string {
@@ -103,13 +104,15 @@ export function estimateTitle(e: USEstimate | null | undefined, ads = false): st
 
 /**
  * 一致预期的同步状况（只在需要说的时候有一行）：
- *   - failed：确实同步失败 →“一致预期暂时取不到（12-23 起）· 上次取到：12-22”（没有上次的数据就只写前半句）；悬停写原因。
+ *   - failed：确实同步失败 →“一致预期暂时取不到（12-23 起）· 上次取到：12-22”（没有上次的数据就只写前半句）；悬停写原因；
+ *   - unsupported：插件不再提供（例如回滚到 0.1.1），上面那行是旧数据 →“一致预期不再更新 · 上次取到：12-22”。
  */
 export function estimateStatusLine(st: USFinancialsResp['estimateState']): { text: string; title: string; warn: boolean } | null {
   if (!st) return null
+  const last = bjShortDate(st.lastOk)
+  if (st.kind === 'unsupported') return { text: `一致预期不再更新${last ? ` · 上次取到：${last}` : ''}`, title: st.reason || '', warn: true }
   if (st.kind !== 'failed') return null
   const since = bjShortDate(st.since)
-  const last = bjShortDate(st.lastOk)
   return {
     text: `一致预期暂时取不到${since ? `（${since} 起）` : ''}${last ? `${since ? '' : ' '}· 上次取到：${last}` : ''}`,
     title: st.reason || '',
@@ -169,10 +172,35 @@ export function finCaption(r: USFinancialsResp): string {
 
 /** 最近一次没取到时的一行：“最近一次没取到（12-28 起）：东财 F10 暂时不可用；下面是 12-21 取到的数据”。 */
 export function finStaleLine(r: USFinancialsResp): string {
-  if (!r.state || r.state.status !== 'failed' || r.quarters.length === 0) return ''
-  const since = bjShortDate(r.state.failedSince)
+  if (!r.state || r.quarters.length === 0) return ''
   const got = bjShortDate(r.fetchedAt)
+  if (r.state.status === 'unsupported') return `季度财务不再更新${got ? ` · 上次取到：${got}` : ''}`
+  if (r.state.status !== 'failed') return ''
+  const since = bjShortDate(r.state.failedSince)
   return `最近一次没取到${since ? `（${since} 起）` : ''}：${r.state.reason || '原因不明'}${got ? `；下面是 ${got} 取到的数据` : ''}`
+}
+
+/**
+ * 没有季度表时写一行说明（v8 G7 P2-2：不要只有一致预期一行、也不说为什么）。
+ * waiting：还在等后台取；为 false 而接口仍说 pending，就是等够了还没取到。
+ */
+export function finEmptyLine(r: USFinancialsResp, waiting: boolean): string {
+  if (r.quarters.length > 0) return ''
+  if (r.pending) return waiting ? '正在取季度财务…' : '季度财务这次没取到，稍后再打开会重新取'
+  if (r.state?.status === 'failed') return `季度财务暂时取不到：${r.state.reason || '原因不明'}`
+  return r.estimate ? '没有查到这只股票的季度财务' : '没有查到这只股票的季度财务和一致预期'
+}
+
+/** 选中一只后停留多久才让服务端去取（↑↓ 快速扫列表时不触发），以及取的过程中隔多久再问、最多问几次。 */
+export const FIN_DWELL_MS = 800
+export const FIN_POLL_MS = 4_000
+export const FIN_MAX_POLLS = 20
+
+/** 收到一次结果后，下一次什么时候问、带不带 ensure；不用再问时为 null。asked：这只已经让服务端取过。 */
+export function finNextAsk(r: USFinancialsResp, polls: number, asked: boolean): { delay: number; ensure: boolean } | null {
+  if (r.needsFetch && !asked) return { delay: FIN_DWELL_MS, ensure: true }
+  if (r.pending && polls < FIN_MAX_POLLS) return { delay: FIN_POLL_MS, ensure: !!r.needsFetch }
+  return null
 }
 
 // ---- 资讯 ----
@@ -207,7 +235,7 @@ export type SettledTab<K extends string> = { code: string; tab: K }
 /**
  * 这只股票现在选哪个页签（晚到的页签不抢走选中）：
  *   - 这只已经落定过、落定的页签还在：用它（资讯 800 毫秒后才到，加上时不跳）；
- *   - 用户记住的页签还在“取数中”（pending，如读库很快的“财务”）：先显示第一个，不落定，取到后回到用户记住的；
+ *   - 用户记住的页签还在“取数中”（pending，见 pendingTabs：财务读库、3 秒以内的资讯）：先显示第一个，不落定，取到后回到用户记住的；
  *   - 否则：用户记住的还在就用它，不在退到第一个，并落定。
  * 返回 settle=true 时调用方把 {code, tab} 记下来；用户点页签时直接记成点的那个。
  */
@@ -220,6 +248,17 @@ export function stickyTab<K extends string>(
   if (chosen && pending.includes(chosen) && !has(chosen)) return { tab: first, settle: false }
   const tab = has(chosen) ? chosen : first
   return { tab, settle: tab != null }
+}
+
+/** 记住的页签是“资讯”时，最多等它多久再落到第一个页签（资讯要停留 800 毫秒后才问；插件慢时重试可能拖一分钟，不能一直不落定）。 */
+export const NEWS_WAIT_MS = 3_000
+
+/** 还在取、先不落定的页签：财务读库很快；资讯只在限定时间内算。undefined 表示还没有结果。 */
+export function pendingTabs(financials: unknown, news: unknown, newsWaiting: boolean): USResearchKey[] {
+  const out: USResearchKey[] = []
+  if (financials === undefined) out.push('financials')
+  if (news === undefined && newsWaiting) out.push('news')
+  return out
 }
 
 export const parseUSResearchKey = (v: string | null | undefined): USResearchKey | null => (v === 'financials' || v === 'news' ? v : null)

@@ -9,7 +9,7 @@
       "id": "market_source/us-market-fake",
       "name": "us-market-fake",
       "kind": "market_source",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "label": "美股行情（假数据，仅验收用）",
       "runtime": "binary",
       "path": "us-market-fake",

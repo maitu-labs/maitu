@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  bjShortDate, bjShortTime, currencyUnit, epsHiddenNote, estimateLine, estimateStatusLine, estimateTitle, finCaption, finCell, finColumns, finStaleLine, fmtBigMoney, fmtPctPoint, fmtPerShare,
-  fmtYi, newsFootnote, stickyTab, withUSResearchTabs,
+  bjShortDate, bjShortTime, currencyUnit, epsHiddenNote, estimateLine, estimateStatusLine, estimateTitle, finCaption, finCell, finColumns, finEmptyLine, finNextAsk, finStaleLine, fmtBigMoney, fmtPctPoint, fmtPerShare,
+  fmtYi, newsFootnote, pendingTabs, stickyTab, withUSResearchTabs, FIN_DWELL_MS, FIN_MAX_POLLS, FIN_POLL_MS, NEWS_WAIT_MS,
 } from './usResearchModel.ts'
+import { fmtUSMarketCap } from './usValuationModel.ts'
 
 const q = (over = {}) => ({ periodEnd: '2026-09-26', revenue: null, revenueYoY: null, netIncome: null, netIncomeYoY: null, eps: null, roe: null, grossMargin: null, currency: 'USD', ...over })
 
@@ -129,4 +130,61 @@ test('v8-G3b follow-up: EPS hidden note and consensus status only say what is tr
   assert.deepEqual(estimateStatusLine({ kind: 'failed', since: '2026-12-23T01:00:00Z', lastOk: '2026-12-22T09:00:00Z', reason: '插件的上游暂时不可用' }),
     { text: '一致预期暂时取不到（12-23 起）· 上次取到：12-22', title: '插件的上游暂时不可用', warn: true })
   assert.equal(estimateStatusLine({ kind: 'failed', since: '2026-12-23T01:00:00Z' }).text, '一致预期暂时取不到（12-23 起）', 'no previous data → no “上次取到”')
+})
+
+// ---- v8 G7 ----
+
+test('P2-5：新台币、港元、日元、欧元等写中文，估值也用同一张表；不认识的仍写代码', () => {
+  assert.equal(fmtBigMoney(1711868000000, 'TWD'), '17,118.68 亿新台币')
+  assert.deepEqual(['HKD', 'JPY', 'EUR', 'KRW', 'DKK', 'CAD'].map(currencyUnit), ['港元', '日元', '欧元', '韩元', '丹麦克朗', '加元'])
+  assert.equal(currencyUnit('XYZ'), ' XYZ')
+  assert.equal(finCaption({ quarters: [], currency: 'TWD', source: 'eastmoney' }), '金额单位：亿新台币 · 东财')
+  assert.equal(fmtUSMarketCap(3.2e12, 'TWD'), '3.2 万亿新台币')
+  assert.equal(fmtUSMarketCap(3.2e12, 'CNY'), '3.2 万亿元')
+})
+
+test('P2-1：记住的是“资讯”时先不落定，资讯到了就选它；等过时限或确认没有才退到第一个', () => {
+  const base = [{ key: 'overview', label: '概况' }, { key: 'readbar', label: 'K 线读盘' }]
+  const withNews = [...base, { key: 'news', label: '资讯' }]
+  assert.deepEqual(pendingTabs(undefined, undefined, true), ['financials', 'news'])
+  assert.deepEqual(pendingTabs(null, undefined, true), ['news'])
+  assert.deepEqual(pendingTabs(null, undefined, false), [], '等过 3 秒')
+  assert.deepEqual(pendingTabs(null, null, true), [], '确认没有资讯')
+  assert.ok(NEWS_WAIT_MS > 800, '要比停留的 800 毫秒长')
+  // 刷新或换一只：先显示概况但不落定 → 资讯到了选资讯
+  assert.deepEqual(stickyTab(null, 'AAPL', 'news', base, pendingTabs(null, undefined, true)), { tab: 'overview', settle: false })
+  assert.deepEqual(stickyTab(null, 'AAPL', 'news', withNews, pendingTabs(null, {}, true)), { tab: 'news', settle: true })
+  // 等过时限落定在概况，之后资讯才到也不抢
+  const late = stickyTab(null, 'AAPL', 'news', base, pendingTabs(null, undefined, false))
+  assert.deepEqual(late, { tab: 'overview', settle: true })
+  assert.deepEqual(stickyTab({ code: 'AAPL', tab: late.tab }, 'AAPL', 'news', withNews, []), { tab: 'overview', settle: false })
+  // 记住的是别的页签时不受影响
+  assert.deepEqual(stickyTab(null, 'AAPL', 'readbar', base, ['news']), { tab: 'readbar', settle: true })
+})
+
+test('P2-2：停留后才让服务端取，只带一次；取的过程中隔几秒再问，有上限', () => {
+  const r = (over) => ({ code: 'TSM', available: true, quarters: [], ...over })
+  assert.deepEqual(finNextAsk(r({ pending: true, needsFetch: true }), 0, false), { delay: FIN_DWELL_MS, ensure: true })
+  assert.deepEqual(finNextAsk(r({ pending: true, needsFetch: true }), 1, true), { delay: FIN_POLL_MS, ensure: true })
+  assert.deepEqual(finNextAsk(r({ pending: true }), 1, true), { delay: FIN_POLL_MS, ensure: false }, '只差一致预期')
+  assert.equal(finNextAsk(r({ pending: true, needsFetch: true }), FIN_MAX_POLLS, true), null)
+  assert.equal(finNextAsk(r({}), 0, false), null)
+  assert.deepEqual(finNextAsk(r({ needsFetch: true }), 0, false), { delay: FIN_DWELL_MS, ensure: true }, '有旧数据、过了 7 天：顺带刷新一次')
+  assert.equal(finNextAsk(r({ needsFetch: true }), 1, true), null, '不为刷新反复问')
+})
+
+test('P2-2：没有季度表时写一行说明', () => {
+  const r = (over) => ({ code: 'TSM', available: true, quarters: [], ...over })
+  assert.equal(finEmptyLine(r({ pending: true }), true), '正在取季度财务…')
+  assert.equal(finEmptyLine(r({ pending: true }), false), '季度财务这次没取到，稍后再打开会重新取')
+  assert.equal(finEmptyLine(r({ state: { status: 'failed', reason: '插件的上游限流' } }), false), '季度财务暂时取不到：插件的上游限流')
+  assert.equal(finEmptyLine(r({ estimate: { epsEstimate: 1 } }), false), '没有查到这只股票的季度财务')
+  assert.equal(finEmptyLine(r({}), false), '没有查到这只股票的季度财务和一致预期')
+  assert.equal(finEmptyLine(r({ quarters: [{ periodEnd: '2026-09-30' }] }), false), '')
+})
+
+test('P2-4：插件不再提供时，旧数据写“上次取到”', () => {
+  const q = [{ periodEnd: '2026-09-30' }, { periodEnd: '2026-06-30' }]
+  assert.equal(finStaleLine({ code: 'A', available: true, quarters: q, fetchedAt: '2026-12-21T13:00:00Z', state: { status: 'unsupported', reason: 'x' } }), '季度财务不再更新 · 上次取到：12-21')
+  assert.deepEqual(estimateStatusLine({ kind: 'unsupported', lastOk: '2026-12-22T09:00:00Z', reason: '当前的美股插件不提供一致预期' }), { text: '一致预期不再更新 · 上次取到：12-22', title: '当前的美股插件不提供一致预期', warn: true })
 })
