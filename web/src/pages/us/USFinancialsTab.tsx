@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import type { USFinancialsResp } from '../../api/types'
 import { usResearchApi } from '../../api/endpoints'
-import { estimateLine, finCaption, finCell, finColumns, finStaleLine } from './usResearchModel'
+import { epsHiddenNote, estimateLine, estimateStatusLine, estimateTitle, finCaption, finCell, finColumns, finStaleLine } from './usResearchModel'
 
 /** 取季度财务：undefined 表示还在取，null 表示没有（页签不出现），否则是数据（available=true）。 */
 export function useUSFinancials(code: string, skip = false): USFinancialsResp | null | undefined {
@@ -22,13 +22,19 @@ export function useUSFinancials(code: string, skip = false): USFinancialsResp | 
 }
 
 export function USFinancialsPanel({ data }: { data: USFinancialsResp }) {
-  const est = estimateLine(data.estimate)
-  const cols = finColumns(data.quarters, data.currency)
+  const ads = !!data.estimateAds
+  const est = estimateLine(data.estimate, ads)
+  const estState = estimateStatusLine(data.estimateState)
+  const epsNote = data.quarters.length > 0 ? epsHiddenNote(data.epsHidden) : ''
+  const cols = finColumns(data.quarters)
   const same = !!data.currency
   const stale = finStaleLine(data)
   return (
     <section className="text-sm" data-ux-block="us-financials" aria-label="财务">
-      {est && <p className="m-0 px-3 pt-2 pb-1.5 text-base text-[var(--ink-2)]" data-cell="estimate" data-asof={data.estimate?.asOf || data.estimate?.fetchedAt}>{est}</p>}
+      {est && <p className="m-0 px-3 pt-2 pb-1.5 text-base text-[var(--ink-2)]" data-cell="estimate" data-asof={data.estimate?.asOf || data.estimate?.fetchedAt} title={estimateTitle(data.estimate, ads)}>{est}</p>}
+      {estState && (
+        <p className={`m-0 px-3 ${est ? 'pb-1.5' : 'pt-2 pb-1.5'} text-xs ${estState.warn ? 'text-[var(--warn)]' : 'text-[var(--ink-3)]'}`} data-cell="estimate-state" title={estState.title || undefined} role={estState.warn ? 'status' : undefined}>{estState.text}</p>
+      )}
       {data.quarters.length > 0 && cols.length > 0 && (
         <div className="px-3 pt-1.5 pb-2" data-asof={data.fetchedAt}>
           {stale && <p className="m-0 mb-1 text-xs text-[var(--warn)]" role="status">{stale}</p>}
@@ -37,7 +43,7 @@ export function USFinancialsPanel({ data }: { data: USFinancialsResp }) {
             <thead>
               <tr>
                 <th scope="col">报告期</th>
-                {cols.map((c) => <th key={c.key} className="text-right" scope="col">{c.label}</th>)}
+                {cols.map((c) => <th key={c.key} className="text-right" scope="col" title={c.title}>{c.label}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -49,6 +55,7 @@ export function USFinancialsPanel({ data }: { data: USFinancialsResp }) {
               ))}
             </tbody>
           </table>
+          {epsNote && <p className="m-0 mt-1 text-xs text-[var(--ink-3)]" data-cell="eps-note">{epsNote}</p>}
         </div>
       )}
     </section>
