@@ -58,22 +58,29 @@
   .wtabs-nohit { padding: 6px 8px 2px; font-size: 12px; }
 
   /* 中：报价头 */
-  .qhead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 20px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
-  .qhead-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+  /* v7：报价头的高度只取决于品种和窗口宽度，不随晚到的标签、报价变化（否则下面的图表被推着跳）。
+     名称、价格各一行不折行；操作按钮宽屏在右侧，窄屏（见文件末尾 1399px）固定占第二行。 */
+  .qhead { display: flex; align-items: flex-start; gap: 6px 20px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+  .qhead-l { flex: 1 1 0; min-width: 0; }
+  .qhead-name { display: flex; align-items: baseline; gap: 6px; }
+  .qhead-name > * { flex: none; }
+  .qhead-name > .board-tags { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; height: 20px; overflow: hidden; }
   .qhead-name .nm { font-size: 16px; font-weight: 600; }
   .qhead-name .cd { color: var(--ink-3); font-family: var(--font-mono); font-size: 12px; }
-  .qhead-px { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 2px; }
+  .qhead-px { display: flex; align-items: baseline; gap: 4px 12px; min-height: 32px; margin-top: 2px; white-space: nowrap; }
   .qprice { padding: 0 4px; border-radius: 4px; font-family: var(--font-mono); font-size: 28px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .qchg { font-family: var(--font-mono); font-size: 16px; font-variant-numeric: tabular-nums; }
-  .qstatus { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .qstatus { display: inline-flex; min-width: 0; overflow: hidden; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .qstatus .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--ink-3); }
   .qstatus[data-tone="live"] .dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
   .qstatus[data-tone="warn"] { color: var(--warn); }
   .qstatus[data-tone="warn"] .dot { background: var(--warn); }
   .qstatus .sub { color: var(--ink-3); }
-  .qhead-act { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+  .qhead-act { display: flex; flex: none; gap: 6px; margin-left: auto; }
   .qhead-act .btn { height: 28px; padding: 0 10px; font-size: 12px; }
-  .qstats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px 16px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .qstats { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px 16px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .qstats > .is-pad { visibility: hidden; }
+  .qstats-note { position: absolute; inset: 0; display: flex; align-items: center; margin: 0; padding: 0 12px; color: var(--ink-3); }
   .qstats > div { display: flex; min-width: 0; justify-content: space-between; gap: 6px; }
   .qstats .k { color: var(--ink-3); white-space: nowrap; }
   .qstats .v { overflow: hidden; font-family: var(--font-mono); text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -172,7 +179,7 @@
 
   /* v4 P9：今天发生了什么（报价头下方一行，可展开）与 AI 诊断卡 */
   .qtoday { position: relative; border-bottom: 1px solid var(--line); font-size: 12px; }
-  .qtoday-line { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 5px 12px; }
+  .qtoday-line { display: flex; min-width: 0; min-height: 32px; align-items: center; gap: 8px; padding: 5px 12px; }
   .qtoday-line strong { color: var(--ink); font-size: 12px; font-weight: 600; white-space: nowrap; }
   .qtoday-text { min-width: 0; flex: 1; overflow: hidden; color: var(--ink-2); line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
   .qtoday-badge { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--ink-3); font-size: 11px; white-space: nowrap; }
@@ -258,12 +265,16 @@
   .qtoday-sit h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 600; }
   .qtoday-sit ul { display: grid; gap: 3px; margin: 0 0 4px; padding: 0; color: var(--ink-2); list-style: none; }
 
+  @media (max-width: 1399px) {
+    .qhead { flex-wrap: wrap; }
+    .qhead-l { flex-basis: 100%; }
+  }
   @media (max-width: 1279px) {
     .qstats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
   @media (max-width: 1100px) {
     .qstats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .qhead-act { margin-left: 0; }
+    .qhead-act { flex-wrap: wrap; margin-left: 0; }
     .sdiag-grid { grid-template-columns: minmax(0, 1fr); }
     .rmap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .qtoday-text { white-space: normal; }

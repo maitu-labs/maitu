@@ -575,7 +575,7 @@ function CNWatchPage() {
 
       {sec ? (
         <>
-          <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} watched={isWatched}
+          <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} extraPending={!data && !dataError} watched={isWatched}
             onToggleWatch={toggleWatch} fills={fills.length} situations={situations} onAlertSaved={() => { void alertsQ.refetch() }}
             onQuickOrder={() => { toggleQuick(true); window.setTimeout(() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50) }} />
           <ChartPanel sec={sec} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}

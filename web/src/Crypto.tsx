@@ -719,6 +719,8 @@ export default function Crypto() {
         {symbol && <span className="crypto-qhead-act" title="设价格告警"><SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 px-2.5 text-xs max-[1366px]:gap-0 max-[1366px]:px-1.5 max-[1366px]:text-[0px]" /></span>}
       </div>
 
+      {/* 配置还没取到时先占好工具条的高度，取到后图表不往下跳 */}
+      {!state && !error && <div className="crypto-toolbar is-loading" aria-hidden="true" />}
       {state?.configured && (
         <div className="crypto-toolbar" role="toolbar" aria-label="图表工具条" data-ux-block="crypto-toolbar">
           <div className="seg" role="group" aria-label="周期">
