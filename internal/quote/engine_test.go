@@ -584,6 +584,53 @@ func TestEngineTicksIncrementalAndSince(t *testing.T) {
 	}
 }
 
+// H4 P1-2：09:25 集合竞价撮合后数据源只回撮合那 1 行（比对齐用的 3 条还少）。
+// 以前对不齐就整页追加，同一笔撮合每次拉取都重复一行（ID 38、39、40…都是它）并标缺口；
+// 现在页首与缓冲末尾对上即算对齐，没有新增就不追加；开盘后第一笔连续竞价只追加那一笔、不标缺口。
+func TestEngineTicksShortPageNoDuplicate(t *testing.T) {
+	h := newHarness(t, "09:24:00")
+	for i := range 37 {
+		h.detail.ticks = append(h.detail.ticks, RawTick{Time: "09:2" + string(rune('0'+i%4)), Price: 1500 + float64(i), Lots: i + 1, Num: 1, Side: "buy"})
+	}
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.both(moutai, 1500, 1000)
+	h.pollFocus()
+	h.engine.detailOne(context.Background(), moutai)
+	if first := lastTickEvent(h.rec.take()); len(first.Ticks) != 37 {
+		t.Fatalf("first load: %d", len(first.Ticks))
+	}
+
+	auction := RawTick{Time: "09:25", Price: 1520, Lots: 92, Num: 30, Side: ""}
+	h.detail.mu.Lock()
+	h.detail.ticks = []RawTick{auction}
+	h.detail.mu.Unlock()
+	h.clock.set(sh("09:25:03"))
+	h.engine.detailOne(context.Background(), moutai)
+	if ev := lastTickEvent(h.rec.take()); len(ev.Ticks) != 1 || ev.Ticks[0].ID != 38 || ev.Ticks[0].Lots != 92 {
+		t.Fatalf("auction match: %+v", ev)
+	}
+	for i := range 5 { // 09:25–09:30 每次拉取都只回同一行：不能再追加
+		h.clock.set(h.clock.now().Add(3 * time.Second))
+		h.engine.detailOne(context.Background(), moutai)
+		if ev := lastTickEvent(h.rec.take()); len(ev.Ticks) != 0 {
+			t.Fatalf("pull %d duplicated the auction tick: %+v", i, ev)
+		}
+	}
+	if _, last, _, _ := h.engine.TicksSince(moutai, 0, 1000); last != 38 {
+		t.Fatalf("last id %d, want 38", last)
+	}
+
+	open := RawTick{Time: "09:30", Price: 1521, Lots: 5, Num: 2, Side: "buy"}
+	h.detail.mu.Lock()
+	h.detail.ticks = []RawTick{auction, open}
+	h.detail.mu.Unlock()
+	h.clock.set(sh("09:30:03"))
+	h.engine.detailOne(context.Background(), moutai)
+	if ev := lastTickEvent(h.rec.take()); len(ev.Ticks) != 1 || ev.Ticks[0].ID != 39 || ev.Ticks[0].Time != "09:30" || ev.Gap {
+		t.Fatalf("first continuous tick: %+v", ev)
+	}
+}
+
 func lastTickEvent(evs []recorded) TickEvent {
 	var out TickEvent
 	for _, ev := range evs {
