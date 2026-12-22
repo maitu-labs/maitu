@@ -3,6 +3,7 @@
 #
 # 用法：sudo /srv/mt/restore.sh <backup/xxx.tar.zst> [--no-start]
 #   默认：恢复前容器在运行则恢复后重新启动；--no-start 时保持停止（deploy.sh 回滚时使用）。
+# 和 deploy.sh 一样脱离 SSH 会话运行，断线后照样跑完，过程见 deploy/logs/restore-*.log。
 set -euo pipefail
 
 MT_HOME="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -15,6 +16,7 @@ start_after=1
 [[ -n "$archive" ]] || die "用法：$0 <backup.tar.zst> [--no-start]" 64
 
 require_root
+run_detached restore "$@"
 acquire_lock
 
 [[ -f "$archive" ]] || die "归档不存在：$archive"
@@ -44,12 +46,14 @@ if [[ -f "$staging/mt.db" ]] && command -v sqlite3 >/dev/null 2>&1; then
 	[[ "$check" == "ok" ]] || die "归档里的 mt.db 完整性检查失败：$check（原数据目录未改动，解压结果在 $staging）"
 fi
 
+# 两次改名紧挨着做，中间不写日志：停在中间时数据目录会不在原位。
+replaced=""
 if [[ -d "$DATA_DIR" ]]; then
 	replaced="$MT_HOME/data.replaced-$ts"
 	mv "$DATA_DIR" "$replaced"
-	log "原数据目录已保留为 $replaced"
 fi
 mv "$staging" "$DATA_DIR"
+[[ -z "$replaced" ]] || log "原数据目录已保留为 $replaced"
 log "已从 $archive 恢复 $DATA_DIR"
 
 if [[ $start_after == 1 && $was_running == 1 ]]; then

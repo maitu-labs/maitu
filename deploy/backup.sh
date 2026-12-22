@@ -60,6 +60,11 @@ fi
 if [[ -f "$stage/mt.db" ]] && command -v sqlite3 >/dev/null 2>&1; then
 	check="$(sqlite3 "$stage/mt.db" 'PRAGMA quick_check;' 2>&1 || true)"
 	[[ "$check" == "ok" ]] || die "mt.db 完整性检查失败：$check"
+	# 数据结构升级到一半的库（internal/store/schema_version.go）：备份本身完整，但旧版本程序打不开。
+	upgrading="$(sqlite3 "$stage/mt.db" "SELECT value FROM meta WHERE key='schema_upgrading_to';" 2>/dev/null || true)"
+	if [[ -n "$upgrading" ]]; then
+		log "WARN: 这份备份里的数据正升级到结构版本 ${upgrading//[^0-9]/}、还没做完，只有认识该版本的程序能打开，不能用来退回旧版本：$archive"
+	fi
 fi
 
 log "压缩为 $archive"

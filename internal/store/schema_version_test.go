@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -225,5 +226,19 @@ func TestInspectMetaReportsSchemaVersion(t *testing.T) {
 	d, err = InspectMeta(context.Background(), path)
 	if err != nil || d.Schema != SchemaVersion+1 || d.SchemaErr == nil {
 		t.Fatalf("%+v %v", d, err)
+	}
+}
+
+func TestSchemaFingerprint(t *testing.T) {
+	parts := []string{metaSchema, duckSchema, tickSchema}
+	for _, m := range (&Store{}).migrations() {
+		parts = append(parts, m.name)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	if got := hex.EncodeToString(sum[:8]); got != schemaFingerprint {
+		t.Fatalf(`建表语句或迁移名单变了，请在 internal/store/schema_version.go 里做两件事：
+1. 判断上一版程序打开升级后的库会不会读错或写坏数据（删改表或列、改主键或约束、改字段含义或单位、一次性改写数据）：
+   会，就把 SchemaVersion 加 1（现在是 %d）；只是新增表或可空列，或者只改了注释，就不用加。
+2. 把 schemaFingerprint 改成 %q（现在是 %q）。`, SchemaVersion, got, schemaFingerprint)
 	}
 }
