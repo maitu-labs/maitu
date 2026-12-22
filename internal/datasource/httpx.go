@@ -69,14 +69,26 @@ func getOnce(ctx context.Context, c *http.Client, url string, header map[string]
 		RecordSourceHealth(url, resp.StatusCode, time.Since(started), true)
 		// 429 与 IsBlocked 口径一致按限流处理，交给调用方的冷却 / 熔断，不在这里重试。
 		retry := resp.StatusCode >= 500 && resp.StatusCode != http.StatusNotImplemented
-		return nil, retry, &HTTPError{Status: resp.StatusCode}
+		return nil, retry, &HTTPError{Status: resp.StatusCode, Body: errorBodyPrefix(body)}
 	}
 	RecordSourceHealth(url, resp.StatusCode, time.Since(started), false)
 	return body, false, nil
 }
 
 // HTTPError 是非 200 响应。501（腾讯 WAF 拦截页）不重试。
-type HTTPError struct{ Status int }
+type HTTPError struct {
+	Status int
+	// Body 是响应正文的前 512 字节（只用于识别交易所业务错误码，如币安 -1121；不进日志、不回给前端）。
+	Body string
+}
+
+// errorBodyPrefix 截取错误响应正文的前 512 字节。
+func errorBodyPrefix(b []byte) string {
+	if len(b) > 512 {
+		b = b[:512]
+	}
+	return string(b)
+}
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("http %d", e.Status) }
 
