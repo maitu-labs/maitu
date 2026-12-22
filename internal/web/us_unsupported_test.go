@@ -119,6 +119,16 @@ func TestUSOldDataAfterPluginRollback(t *testing.T) {
 		!strings.HasSuffix(v["riskNote"].(string), "（插件不再更新财报日，这是上次取到的日期。）") {
 		t.Fatalf("报价头与风险提示：%v", v)
 	}
+	// 回滚之前正好在失败：仍按“不再更新”写，不写“暂时取不到”；14 天以外的不出现
+	check(st.SetIntlFetchState(ctx, "US", "AAPL", store.IntlDatasetEvents, store.IntlFetchFailed, "插件的上游暂时不可用", "", at))
+	if v := view("AAPL"); v["badge"] != "财报日不再更新 · 上次取到 01-28（预估）" || v["status"] != "unsupported" {
+		t.Fatalf("失败状态下回滚：%v", v)
+	}
+	srv.now = func() time.Time { return earnNow.AddDate(0, 0, -20) }
+	if v := view("AAPL"); v["badge"] != nil || v["next"] == nil {
+		t.Fatalf("离得远的不做常驻提示：%v", v)
+	}
+	srv.now = func() time.Time { return earnNow }
 	if v := view("MSFT"); v["badge"] != nil || v["riskNote"] != nil || v["failed"] != nil || v["ensuring"] != nil {
 		t.Fatalf("从没取到过的不出现：%v", v)
 	}

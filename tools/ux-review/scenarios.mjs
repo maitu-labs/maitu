@@ -4164,6 +4164,7 @@ SCENARIOS.push({
     const r = await save('1')
     if (r.status !== 200) { h.record('fail', '把假插件切到 0.1.1', `HTTP ${r.status} ${r.data?.error ?? ''}`); return }
     try {
+      await h.page.reload() // 财报日在页面里缓存 10 分钟，不重新加载会看到切换之前的
       await old('AAPL')
     } finally {
       const back = await save('')
