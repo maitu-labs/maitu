@@ -129,8 +129,11 @@
   .myday-list .reasons { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
   .myday-list .reasons .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .myday-list .myday-more { text-decoration: none; }
-  /* v8-G6：A 股各行下面的“美股 · 加密”（有情况才渲染）。整行可点：名称链接的 ::after 铺满一行，“详情”浮在上面照常能悬停和聚焦。 */
-  .myday-global-head { display: flex; align-items: center; gap: 6px; margin: 0; padding: 6px 12px 2px; color: var(--ink-2); font-size: 12px; font-weight: 600; }
+  /* v8-G6：A 股各行下面的“美股 · 加密”（有情况才渲染）。标题在被挤出滚动区时吸底；整行可点：名称链接的 ::after 铺满一行，“详情”浮在上面照常能悬停和聚焦。 */
+  .myday-global-head { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 6px; margin: -1px 0 0; padding: 4px 12px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+  .myday-global-jump { display: inline-flex; align-items: baseline; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-weight: 600; cursor: pointer; }
+  .myday-global-jump:hover { color: var(--accent); }
+  .myday-global { scroll-margin-top: 30px; }
   .myday-global > .myday-list > li { position: relative; grid-template-columns: 4px minmax(0, 1fr) minmax(76px, auto) 68px; }
   .myday-global > .myday-list > li:hover { background: var(--panel-2); }
   .myday-global-link { min-width: 0; color: var(--ink); text-decoration: none; }

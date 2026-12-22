@@ -1,7 +1,7 @@
 // v8-G6（方案 4.10）：“我的”里 A 股各行下面的“美股 · 加密”，只列有情况的美股自选和加密关注。
 // 普通请求，60 秒一次（切到后台停），不占实时推流的名额；没有情况、还没取到、取不到时整块不渲染，首页高度不变。
 // 不出现任何金额合计：美元不和人民币持仓加总。
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { homeGlobalApi } from '../../api/endpoints'
 import type { HomeGlobal, HomeGlobalRow } from '../../api/types'
 import { useUIModules } from '../../hooks/useUIModules'
@@ -22,15 +22,23 @@ export function GlobalRows() {
   const cryptoPalette = useCryptoPalette()
   // 偶尔一次取不到时留着上一次的（每行都写着数据日期），不闪没。
   useVisibilityPoll(() => homeGlobalApi.get().then(setData, () => {}), REFRESH_MS, { immediate: true })
+  const section = useRef<HTMLElement>(null)
   const groups = globalGroups(data, modules?.crypto === true)
   if (!groups) return null
+  const count = groups.us.length + groups.crypto.length
+  // 标题和列表是滚动区的两个直接子元素：A 股异动多、这一组被挤到下面时，标题吸在滚动区底部（today.css），一进来就看得到有几只，点它滚过去。
   return (
-    <section className="myday-global" data-ux-block="my-day-global" aria-label="美股和加密：有情况的">
-      <h3 className="myday-global-head">美股 · 加密 <HelpTip helpKey="my-day-global" label="美股 · 加密" /></h3>
-      <GlobalList rows={groups.us} palette={usPalette} />
-      {groups.note && <p className="today-warn" role="status" title={data?.usNoteTip}>{groups.note}</p>}
-      <GlobalList rows={groups.crypto} palette={cryptoPalette} />
-    </section>
+    <>
+      <h3 className="myday-global-head">
+        <button type="button" className="myday-global-jump" onClick={() => section.current?.scrollIntoView({ block: 'nearest' })}>美股 · 加密{count > 0 && <span className="mono">{count}</span>}</button>
+        <HelpTip helpKey="my-day-global" label="美股 · 加密" />
+      </h3>
+      <section ref={section} className="myday-global" data-ux-block="my-day-global" aria-label="美股和加密：有情况的">
+        <GlobalList rows={groups.us} palette={usPalette} />
+        {groups.note && <p className="today-warn" role="status" title={data?.usNoteTip}>{groups.note}</p>}
+        <GlobalList rows={groups.crypto} palette={cryptoPalette} />
+      </section>
+    </>
   )
 }
 
