@@ -466,10 +466,14 @@ export function cloudCompactKey(): string {
   return `market-cloud:all:mv:top${COMPACT_TOP}`
 }
 
-/** 轮询间隔：交易时段 60 秒（与全市场扫描同频）；还在扫描（没有快照、也不是缺行业分类）时 10 秒；其余不轮询。 */
-export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf'> | null | undefined): number | null {
+/**
+ * 轮询间隔：交易时段 60 秒（与全市场扫描同频）；还在扫描（没有快照）时 10 秒；缺行业分类时同步中 10 秒、等重试或等人点 30 秒
+ * （板块同步不是任务槽里的任务，没有结束事件，靠轮询自动出现）；其余不轮询。
+ */
+export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf' | 'boards'> | null | undefined): number | null {
   if (!data) return null
   if (data.phase === 'trading') return 60_000
+  if (!data.available && data.fix && data.boards?.enabled) return data.boards.running ? 10_000 : 30_000
   if (!data.available && !data.fix && !data.asOf) return 10_000
   return null
 }
@@ -583,16 +587,24 @@ export function scopeFixAction(view: Pick<CloudScopeView, 'key' | 'available'>):
 export type CloudStatus =
   | { kind: 'ok' }
   | { kind: 'scanning'; text: string }
-  | { kind: 'fix'; text: string; fix: string }
+  | { kind: 'fix'; text: string; fix: string; running: boolean; canSync: boolean }
   | { kind: 'unavailable'; text: string }
 
 /** 页面主体显示什么：扫描中、缺行业分类（给修复动作）、范围不可用、正常。 */
 export function cloudStatus(data: MarketCloud | null | undefined): CloudStatus {
   if (!data) return { kind: 'scanning', text: '正在加载云图…' }
   if (data.available && data.groups?.length) return { kind: 'ok' }
-  if (data.fix) return { kind: 'fix', text: data.reason || '缺行业分类', fix: data.fix }
+  if (data.fix) return { kind: 'fix', text: data.reason || '缺行业分类', fix: data.fix, running: data.boards?.running === true, canSync: data.boards?.enabled !== false && data.boards?.running !== true }
   if (!data.asOf) return { kind: 'scanning', text: data.reason || '正在扫描全市场，约 1 分钟' }
   return { kind: 'unavailable', text: data.reason || '这个范围暂时没有数据' }
+}
+
+/** 首页中栏：缺行业分类时显示的说明、能不能点“立即同步”、多久再看一次；画得出（或只是还在扫描）时为 null。 */
+export type CloudFix = { text: string; canSync: boolean; pollMs: number | null }
+export function cloudFixOf(data: MarketCloud | null | undefined): CloudFix | null {
+  const status = cloudStatus(data)
+  if (!data || status.kind !== 'fix') return null
+  return { text: status.text, canSync: status.canSync, pollMs: data.boards?.enabled ? (data.boards.running ? 10_000 : 30_000) : null }
 }
 
 /** 面积口径的说明：有折算或画不出的股票时写清只数（P4 遗留：北交所缺估值）。 */

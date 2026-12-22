@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudKey, cloudStatus, compactAsOf, decodeCloud, headText, hitTest,
+  BAND_LABELS, SCOPE_ORDER, SORT_ORDER, amountCompareText, bandOf, cloudFixOf, cloudKey, cloudStatus, compactAsOf, decodeCloud, headText, hitTest,
   layoutCloud, leaders, moneyText, pctText, refreshText, rowReader, scopeChange, scopeFixAction, scopeUnavailableText, searchStocks, sectorMembers,
   sideStatus, sizeNote, sizeNoteShort, sortMembers, sparkPaths, splitName, textEm, tileLabel, tileOf, tooltipParts, tooltipPosition,
 } from './cloudModel.ts'
@@ -311,10 +311,18 @@ test('scope copy: index change when quoted, weighted otherwise, honest reasons w
 
 test('status, refresh and amount-compare copy never invent numbers', () => {
   assert.equal(cloudStatus(null).kind, 'scanning')
-  assert.deepEqual(cloudStatus({ available: false, groups: [], fix: 'sync.boards', reason: '缺行业分类' }), { kind: 'fix', text: '缺行业分类', fix: 'sync.boards' })
+  assert.deepEqual(cloudStatus({ available: false, groups: [], fix: 'sync.boards', reason: '缺行业分类' }), { kind: 'fix', text: '缺行业分类', fix: 'sync.boards', running: false, canSync: true })
+  // v9 L13-C：同步中不再给“立即同步”；没启用板块同步的实例也不给。
+  const syncing = cloudStatus({ available: false, groups: [], fix: 'sync.boards', reason: '正在同步行业分类', boards: { enabled: true, running: true, ready: false } })
+  assert.deepEqual([syncing.running, syncing.canSync], [true, false])
+  assert.equal(cloudStatus({ available: false, groups: [], fix: 'sync.boards', boards: { enabled: false, running: false, ready: false } }).canSync, false)
   assert.equal(cloudStatus({ available: false, groups: [], fix: '', reason: '正在扫描全市场，约 1 分钟' }).kind, 'scanning')
   assert.equal(cloudStatus({ available: false, groups: [], fix: '', asOf: '2026-12-11T14:32:00+08:00', reason: '还没有自选' }).text, '还没有自选')
   assert.equal(cloudStatus({ available: true, groups: [{}], fix: '' }).kind, 'ok')
+  // 首页中栏：缺行业分类时写进度并定时再看；画得出时不占位。
+  assert.deepEqual(cloudFixOf({ available: false, groups: [], fix: 'sync.boards', reason: '正在同步行业分类', boards: { enabled: true, running: true, ready: false } }), { text: '正在同步行业分类', canSync: false, pollMs: 10_000 })
+  assert.deepEqual(cloudFixOf({ available: false, groups: [], fix: 'sync.boards', reason: '缺行业分类', boards: { enabled: true, running: false, ready: false } }), { text: '缺行业分类', canSync: true, pollMs: 30_000 })
+  assert.equal(cloudFixOf({ available: true, groups: [{}], fix: '' }), null)
   assert.equal(refreshText({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00' }), '最近刷新 14:32 · 每分钟一次')
   assert.equal(refreshText({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00' }), '已收盘 · 15:00 定格', 'a late scan still shows the close')
   assert.equal(refreshText({ phase: 'closed', asOf: '2026-12-11T14:58:00+08:00' }), '已收盘 · 14:58 定格', 'the last round before the close')
@@ -392,7 +400,10 @@ test('polling: every minute while trading, every 10 s while the first scan runs,
   const { cloudPollMs, cloudQueryKey } = await import('./cloudModel.ts')
   assert.equal(cloudPollMs({ phase: 'trading', available: true, fix: '', asOf: 'x' }), 60_000)
   assert.equal(cloudPollMs({ available: false, fix: '' }), 10_000)
-  assert.equal(cloudPollMs({ available: false, fix: 'sync.boards' }), null, 'missing boards will not fix itself by polling')
+  assert.equal(cloudPollMs({ available: false, fix: 'sync.boards' }), null, 'no board sync on this instance: polling cannot help')
+  assert.equal(cloudPollMs({ available: false, fix: 'sync.boards', boards: { enabled: false, running: false, ready: false } }), null)
+  assert.equal(cloudPollMs({ available: false, fix: 'sync.boards', boards: { enabled: true, running: true, ready: false } }), 10_000, 'the map appears by itself once industries are in')
+  assert.equal(cloudPollMs({ available: false, fix: 'sync.boards', boards: { enabled: true, running: false, ready: false } }), 30_000)
   assert.equal(cloudPollMs({ phase: 'closed', available: true, fix: '', asOf: 'x' }), null)
   assert.equal(cloudPollMs(null), null)
   assert.equal(cloudQueryKey('all', 'mv'), 'market-cloud:all:mv')

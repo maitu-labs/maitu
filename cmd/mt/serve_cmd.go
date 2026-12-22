@@ -146,6 +146,7 @@ func cmdServe(args []string) error {
 	// V3 首次初始化：-schedule=true 时发现核心历史为空或不全就自动开始；关闭定时任务时只响应手动开始。
 	initializer := job.NewInitializer(a.runner)
 	initializer.SetAuto(*schedule)
+	initializer.SetBoards(a.tdxBoardsIfScheduled(*schedule))
 	names := job.NewNameKeeper(a.runner, a.store)
 	// U2 美股：数据由插件（market_source，markets 含 US）提供；没装插件时同步循环什么都不做。
 	usMarket := job.NewUSMarket(a.store, ds.Env{Now: time.Now})

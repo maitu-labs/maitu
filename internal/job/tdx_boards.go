@@ -32,6 +32,8 @@ const (
 	tdxBoardCheckEvery          = time.Hour              // Run 检查周期（测试可注入更短值）
 	tdxBoardBackoffBase         = time.Hour              // 失败退避起点：1h、2h、4h…
 	tdxBoardBackoffMax          = 24 * time.Hour         // 失败退避上限
+	tdxBoardFreshBackoff        = 5 * time.Minute        // 本地还没有行业分类时的退避起点：5、10、20 分钟…（新装时云图和按行业选股都等着它）
+	tdxIndustryEstimate         = 4 * time.Minute        // 新装时行业分类（二级、一级）大约要多久；取到板块列表后按实际进度估
 	// SettingTDXBoardsSync 记录最近一次成功落库的 Unix 毫秒，重启后不重复同步。
 	SettingTDXBoardsSync = "tdx_boards.last_sync"
 )
@@ -69,6 +71,26 @@ type TDXBoardSyncer struct {
 	// levelsTried：本进程是否已尝试过同步（v4 P4 升级后库里还没有一级行业时，不等 24 小时、启动后补同步一次）。
 	levelsTried bool
 	nextRetry   time.Time // 失败退避的最早重试时刻；零值表示无退避
+	progress    boardProgress
+}
+
+// boardProgress 是正在进行（或最近一轮）的行业分类进度，只数二级、一级行业。
+type boardProgress struct {
+	startedAt   time.Time
+	membersAt   time.Time // 开始逐个取行业成分的时刻
+	done, total int
+	lastErr     string // 最近一轮的失败原因；成功后清空
+}
+
+// BoardProgress 是行业分类同步的对外进度（首页初始化清单、云图空态、数据健康）。
+type BoardProgress struct {
+	Running   bool   `json:"running"`
+	Ready     bool   `json:"ready"` // 本地已有行业分类
+	Done      int    `json:"done,omitempty"`
+	Total     int    `json:"total,omitempty"`
+	EtaSec    int64  `json:"etaSec,omitempty"` // 行业分类大约还要多久
+	RetryAt   string `json:"retryAt,omitempty"`
+	LastError string `json:"lastError,omitempty"`
 }
 
 func NewTDXBoardSyncer(st *store.Store) *TDXBoardSyncer {
@@ -91,24 +113,107 @@ func (s *TDXBoardSyncer) SetNewClient(fn func() (tdx.MACBoardClient, error)) {
 	s.newClient = fn
 }
 
+// Progress 返回行业分类的同步进度。
+func (s *TDXBoardSyncer) Progress(ctx context.Context) BoardProgress {
+	ready, err := s.store.HasIndustryLevel(ctx, 2)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, now := s.progress, s.now()
+	out := BoardProgress{Running: s.running, Ready: err == nil && ready}
+	if s.running {
+		out.Done, out.Total = p.done, p.total
+		left := tdxIndustryEstimate - now.Sub(p.startedAt)
+		if p.done >= 5 {
+			left = time.Duration(float64(now.Sub(p.membersAt)) / float64(p.done) * float64(p.total-p.done))
+		}
+		if !out.Ready {
+			out.EtaSec = int64(max(left, 10*time.Second).Seconds())
+		}
+		return out
+	}
+	out.LastError = p.lastErr
+	if s.nextRetry.After(now) {
+		out.RetryAt = s.nextRetry.UTC().Format(time.RFC3339)
+	}
+	return out
+}
+
+// InitPhaseBoards 是首次初始化清单里“行业分类”一行的 Key。它由本同步器在后台做，不占任务槽、不影响初始化何时结束。
+const InitPhaseBoards = "boards"
+
+// InitPhase 把行业分类的进度写成初始化清单的一行。
+func (s *TDXBoardSyncer) InitPhase(ctx context.Context) InitPhase {
+	p := s.Progress(ctx)
+	out := InitPhase{Key: InitPhaseBoards, Label: "行业分类", Unlocks: "云图、首页行业热力、按行业选股", Estimate: fmt.Sprintf("约 %d 分钟", int(tdxIndustryEstimate.Minutes())), State: PhasePending}
+	switch {
+	case p.Ready:
+		out.State, out.Detail = PhaseDone, "行业分类已就绪"
+		if p.Running {
+			out.Detail += "，概念板块还在后台同步"
+		}
+	case p.Running:
+		out.State, out.Done, out.Total = PhaseRunning, p.Done, p.Total
+		out.Detail = p.Text(s.now())
+	case p.LastError != "":
+		out.State, out.RetryAt, out.Detail = PhasePartial, p.RetryAt, p.Text(s.now())
+	}
+	return out
+}
+
+// Text 用一句话说明行业分类还没有的原因、大约还要多久。
+func (p BoardProgress) Text(now time.Time) string {
+	switch {
+	case p.Running:
+		text := "正在取行业列表"
+		if p.Total > 0 {
+			text = fmt.Sprintf("已取 %d / %d 个行业", p.Done, p.Total)
+		}
+		if p.EtaSec > 0 {
+			text += fmt.Sprintf("，大约还要 %d 分钟", (p.EtaSec+59)/60)
+		}
+		return text
+	case p.LastError != "":
+		text := "通达信这次没取到"
+		if at, err := time.Parse(time.RFC3339, p.RetryAt); err == nil {
+			layout := "15:04"
+			if at.In(ds.Shanghai).Format(time.DateOnly) != now.In(ds.Shanghai).Format(time.DateOnly) {
+				layout = "01-02 15:04"
+			}
+			text += "，" + at.In(ds.Shanghai).Format(layout) + " 自动重试"
+		}
+		return text
+	}
+	return fmt.Sprintf("还没有同步过，同步大约要 %d 分钟", int(tdxIndustryEstimate.Minutes()))
+}
+
 // Run 每天同步一次（挂服务生命周期 ctx，-schedule=false 时不会被启动）。
 // 启动时距上次成功落库不足 24 小时则跳过，避免重启重复请求。
 // RT2：同步失败（连接失败或未落库）后按 1h、2h、4h…最长 24h 指数退避，
 // 退避状态仅放内存（重启后重新计）；成功落库后清零，恢复每天一次。
 func (s *TDXBoardSyncer) Run(ctx context.Context) {
-	t := time.NewTicker(s.checkEvery)
-	defer t.Stop()
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		s.runOnce(ctx)
+		t := time.NewTimer(s.nextCheck())
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			return
 		case <-t.C:
 		}
 	}
+}
+
+// nextCheck：平时每 checkEvery 检查一次；失败重试的时刻更早（新装还没有行业分类）时到点就查。
+func (s *TDXBoardSyncer) nextCheck() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if left := s.nextRetry.Sub(s.now()); left > 0 && left < s.checkEvery {
+		return left
+	}
+	return s.checkEvery
 }
 
 // runOnce 执行一次检查：due 且已到退避时刻才同步一轮，并按结果更新退避状态（RT2）。
@@ -124,10 +229,18 @@ func (s *TDXBoardSyncer) runOnce(ctx context.Context) {
 		return
 	}
 	stats, err := s.SyncOnce(ctx)
+	if errors.Is(err, errBusySync) {
+		return // 用户点的“立即同步”正在跑
+	}
+	hasIndustry, herr := s.store.HasIndustryLevel(ctx, 2)
 	s.mu.Lock()
 	if err != nil || !stats.Persisted {
 		s.failStreak++
-		delay := s.backoffDelay()
+		base := tdxBoardBackoffBase
+		if herr == nil && !hasIndustry {
+			base = tdxBoardFreshBackoff
+		}
+		delay := s.backoffDelay(base)
 		s.nextRetry = s.now().Add(delay)
 		s.mu.Unlock()
 		s.logf("TDX 板块同步失败（保留旧数据，行业映射回退现有来源），%s 后重试：%v", delay, err)
@@ -138,9 +251,9 @@ func (s *TDXBoardSyncer) runOnce(ctx context.Context) {
 	}
 }
 
-// backoffDelay 按连续失败轮数计算退避时长：1h、2h、4h…封顶 24h（调用方持有 s.mu）。
-func (s *TDXBoardSyncer) backoffDelay() time.Duration {
-	delay := tdxBoardBackoffBase
+// backoffDelay 按连续失败轮数计算退避时长：base 起每次翻倍（平时 1h、2h、4h…），封顶 24h（调用方持有 s.mu）。
+func (s *TDXBoardSyncer) backoffDelay(base time.Duration) time.Duration {
+	delay := base
 	for i := 1; i < s.failStreak && delay < tdxBoardBackoffMax; i++ {
 		delay *= 2
 	}
@@ -172,23 +285,34 @@ func (s *TDXBoardSyncer) due(ctx context.Context) bool {
 
 // SyncOnce 执行一轮同步（mt tdx boards-sync 一次性命令与每日任务共用）。
 // 列表完整且未截断才落库；否则保留旧数据。MAC 连接失败直接返回错误，不触碰已有数据。
-func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
+//
+// v9 L13-C：本地还没有行业分类时（新装），二级、一级行业取完就先落一次库，云图、行业热力和按行业选股几分钟内可用，
+// 不等三级行业与概念板块（约占四分之三的时间）；整轮跑完再按原来的规则落全部。已有行业分类的实例仍是整轮一次落库。
+func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (stats TDXBoardStats, err error) {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
 		return TDXBoardStats{}, errBusySync
 	}
+	started := s.now()
 	s.running = true
 	s.levelsTried = true
+	s.progress = boardProgress{startedAt: started}
 	s.mu.Unlock()
-	started := s.now()
 	defer func() {
 		s.mu.Lock()
 		s.running = false
+		s.progress.lastErr = ""
+		if err != nil {
+			s.progress.lastErr = err.Error()
+		} else if !stats.Persisted && ctx.Err() == nil {
+			s.progress.lastErr = "本轮没有取完"
+		}
 		s.mu.Unlock()
 	}()
 
-	stats := TDXBoardStats{}
+	hasIndustry, herr := s.store.HasIndustryLevel(ctx, 2)
+	early := herr == nil && !hasIndustry
 	client, err := s.newClient()
 	if err != nil {
 		ds.RecordSourceHealth(tdxBoardHealthHost, 0, 0, true)
@@ -296,10 +420,22 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 	}
 	consecutiveFails := 0
 	aborted := false
+	s.mu.Lock()
+	s.progress.membersAt = s.now()
+	s.progress.total = len(boardsByKind[store.BoardIndustry]) + len(boardsByKind[store.BoardIndustryL1])
+	s.mu.Unlock()
 	for _, spec := range kinds {
+		if early && spec.kind == store.BoardIndustryL3 && !truncated && !aborted && ctx.Err() == nil {
+			s.persistIndustries(ctx, boardsByKind, completeKinds, members, synced)
+		}
 		for _, b := range boardsByKind[spec.kind] {
 			if truncated || aborted || ctx.Err() != nil {
 				break
+			}
+			if spec.kind == store.BoardIndustry || spec.kind == store.BoardIndustryL1 {
+				s.mu.Lock()
+				s.progress.done++
+				s.mu.Unlock()
 			}
 			codes, err := s.fetchBoardMembers(ctx, client, b.Code, pace)
 			if err != nil && !truncated && ctx.Err() == nil && reconnect() {
@@ -367,6 +503,30 @@ func (s *TDXBoardSyncer) SyncOnce(ctx context.Context) (TDXBoardStats, error) {
 	s.logf("TDX 板块同步完成：一级行业 %d、二级行业 %d、三级行业 %d、概念 %d、成员 %d 行、调用 %d 次、重连 %d 次、失败板块 %d、耗时 %dms",
 		stats.L1Boards, stats.IndustryBoards, stats.L3Boards, stats.ConceptBoards, stats.MemberRows, stats.Calls, stats.Reconnects, stats.FailedBoards, stats.DurationMS)
 	return stats, nil
+}
+
+// persistIndustries 把已取完的二级、一级行业先落库（只在本地还没有行业分类时）。失败只记日志：整轮结束时还会再落一次。
+// 不写最近同步时间：三级行业与概念板块还没取，这一轮失败时要照常重试。
+func (s *TDXBoardSyncer) persistIndustries(ctx context.Context, boardsByKind map[string][]tdx.MACBoard, completeKinds []string, members map[string][]string, synced []string) {
+	res := store.BoardSyncResult{Members: members, SyncedBoards: slices.Clone(synced), UpdatedAt: s.now().UnixMilli()}
+	for _, kind := range []string{store.BoardIndustry, store.BoardIndustryL1} {
+		if !slices.Contains(completeKinds, kind) {
+			continue
+		}
+		res.CompleteKinds = append(res.CompleteKinds, kind)
+		for _, b := range boardsByKind[kind] {
+			res.Boards = append(res.Boards, store.Board{Code: b.Code, Name: b.Name, Kind: kind})
+		}
+	}
+	if len(synced) == 0 || !slices.Contains(res.CompleteKinds, store.BoardIndustry) {
+		return
+	}
+	if err := s.store.ReplaceBoardSync(ctx, res); err != nil {
+		s.logf("TDX 行业分类提前落库失败（整轮结束时再落）：%v", err)
+		return
+	}
+	s.deriveParents(ctx)
+	s.logf("TDX 行业分类已先落库（%d 个行业），概念板块继续同步", len(synced))
 }
 
 // fetchBoardList 分页拉取一类板块列表。首页为空按失败处理（返回空记源健康）；

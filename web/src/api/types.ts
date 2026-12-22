@@ -199,7 +199,7 @@ export type Overview = {
 }
 export type InitPhaseState = 'pending' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'
 export type InitPhase = {
-  key: 'core' | 'names' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
+  key: 'core' | 'names' | 'boards' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
   detail?: string; attempts?: number; done?: number; total?: number; startedAt?: string; finishedAt?: string; retryAt?: string
 }
 /** V3 首次初始化（GET /api/init）。 */
@@ -1357,7 +1357,10 @@ export type MarketCloud = {
   scopes?: CloudScopeView[]; summary?: CloudSummary; counts?: { l1: number; l2: number; stocks: number }
   /** v4 P18：简称带交易所临时前缀（XD 等）的股票在加前缀之前的简称（code → 简称），只含记得的。 */
   plainNames?: Record<string, string>
+  /** v9 L13-C：缺行业分类（fix=sync.boards）时的同步进度；enabled=false 表示这台实例不同步板块。 */
+  boards?: BoardsProgress
 }
+export type BoardsProgress = { enabled: boolean; running: boolean; ready: boolean; done?: number; total?: number; etaSec?: number; retryAt?: string }
 export type MarketCloudSector = {
   code: string; name: string; level: number; fields: string[]; stocks: CloudStockRow[]
   /** 与 stocks 对齐：当天每分钟一点，相对昨收的万分比整数，缺口为 null。 */

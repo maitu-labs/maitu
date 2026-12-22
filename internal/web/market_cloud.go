@@ -586,9 +586,7 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(primary) == 0 {
-		base["available"] = false
-		base["reason"] = "缺行业分类：通达信行业板块成分还没有同步过"
-		base["fix"] = "sync.boards"
+		s.missingBoards(ctx, base)
 		writeJSON(w, http.StatusOK, base)
 		return
 	}
