@@ -26,7 +26,6 @@ sources:
     # 以下两个指标只能从东财 K 线（push2his，会封 IP）获取，择时层已不再使用，默认关闭（空列表 = 不同步）
     cn.csiall.turnover:   []
     cn.market.amount:     []
-  options: {}                       # 预留给来源的专属选项；目前内置的两个来源都没有可设的选项
 
 # 个股 / 场内基金日线数据源：按顺序回退，数据同步进本地库长期保存（市场广度等只从本地数据计算）。
 # stockdb：本地 free-stockdb（需先启动 stockdb.exe），提供证券清单与除权乘数；
@@ -77,7 +76,7 @@ crypto:
   history: {1d: 3000, 1h: 730, 15m: 180, 5m: 30, 1m: 14}   # 周期 → 首次回填天数（1m 供 5 分钟涨跌盘回测）
   every_min: 15                    # 同步间隔（分钟）
   proxy: false
-  options: {}                      # 目前只有 binance 有一项：{binance: {base: "https://…"}} 换行情地址
+  options: {}                      # 换币安行情地址用：{binance: {base: "https://…"}}
   perp:                            # 永续合约行情，默认关闭；开启后各项留空时用注释里的值
     enabled: false
     venues: []                     # [okx]，可选 okx、binance，按顺序回退
