@@ -151,10 +151,8 @@ func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
 
 // newsCodeKind 与前端 newsCodeKind 一致：场内基金代码段归 fund，其余按股票。
 func newsCodeKind(code string) string {
-	for _, prefix := range []string{"15", "16", "50", "51", "56", "58"} {
-		if strings.HasPrefix(code, prefix) {
-			return store.SecFund
-		}
+	if ds.IsExchangeFund(code) {
+		return store.SecFund
 	}
 	return store.SecStock
 }

@@ -117,13 +117,13 @@ func KindOf(code string) string {
 	return ""
 }
 
-// IsExchangeFund 判断是否为沪深场内基金代码（深市 15/16/18 开头，沪市 50/51/52/56/58 开头）。
+// IsExchangeFund 判断是否为沪深场内基金代码（深市 15/16/18 开头，沪市 50/51/52/53/55/56/58 开头）。
 func IsExchangeFund(code string) bool {
 	if len(code) != 6 {
 		return false
 	}
 	switch code[:2] {
-	case "15", "16", "18", "50", "51", "52", "56", "58":
+	case "15", "16", "18", "50", "51", "52", "53", "55", "56", "58":
 		return true
 	}
 	return false
@@ -149,10 +149,15 @@ func IsAShare(code string) bool {
 		return false
 	}
 	switch code[:3] {
-	case "000", "001", "002", "003", "300", "301", "600", "601", "603", "605", "688", "689":
+	case "000", "001", "002", "003", "300", "301", "302", "600", "601", "603", "605", "688", "689":
 		return true
 	}
 	return false
+}
+
+// IsChiNext 判断是否为创业板代码。302 是创业板公司重组更名后换用的号段（2025 年 300114 中航电测 → 302132 中航成飞）。
+func IsChiNext(code string) bool {
+	return len(code) == 6 && (code[:3] == "300" || code[:3] == "301" || code[:3] == "302")
 }
 
 // IsBeijingShare 识别北交所现行 920 号段和仍见于历史行情的旧号段。
