@@ -212,6 +212,9 @@ func (b aiToolBackend) CryptoMarketOverview(ctx context.Context) (any, error) {
 	if !s.opt.Crypto.Configured() {
 		return map[string]any{"available": false, "reason": "加密行情没有开启（设置里没有数据源或关注的交易对），本地没有加密数据"}, nil
 	}
+	if !s.opt.Modules.Crypto(ctx) {
+		return map[string]any{"available": false, "reason": "加密行情模块没有打开，后台没有在更新加密数据；在“系统设置 → 功能模块”打开后自动开始"}, nil
+	}
 	symbols := s.opt.Crypto.Symbols()
 	rows := []map[string]any{}
 	up, down := 0, 0

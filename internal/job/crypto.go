@@ -180,7 +180,7 @@ func (c *CryptoSyncer) Run(ctx context.Context) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if err := c.SyncOnce(ctx); err != nil && !errors.Is(err, errBusySync) {
+		if err := c.SyncOnce(ctx); err != nil && !errors.Is(err, errBusySync) && ctx.Err() == nil {
 			c.logf("加密行情同步：%v", err)
 		}
 	wait:

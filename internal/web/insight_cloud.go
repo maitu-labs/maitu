@@ -322,7 +322,7 @@ func (s *Server) cloudBriefPack(ctx context.Context, subject string) (*facts.Pac
 		return nil, err
 	}
 	if len(primary) == 0 {
-		p.Empty, p.Reason = true, "缺行业分类：通达信行业板块成分还没有同步过，同步后才能按行业写云图一句话"
+		p.Empty, p.Reason = true, s.boardsReason(ctx)+"。取完后按行业写云图一句话"
 		return p, nil
 	}
 	model := buildCloudModel(cloudModelInput{Stocks: snap.Stocks, Primary: primary, Parent: parent, L1Names: l1Names,
@@ -385,13 +385,22 @@ func (s *Server) cloudShareBase(ctx context.Context, snap *job.HomeMarketSnapsho
 	}
 	sums := map[string]float64{}
 	var all float64
+	covered := 0
 	for code, amount := range totals {
+		if _, ok := snap.Stocks[code]; !ok {
+			continue // 场内基金等不在全市场扫描里的不算进分母，与今天的占比同一口径
+		}
+		covered++
 		all += amount
 		if ind, ok := primary[code]; ok {
 			if l1 := parent[ind.Code]; l1 != "" {
 				sums[l1] += amount
 			}
 		}
+	}
+	// v9 L13-C：全市场日线补齐前只有一部分股票，平均占比不能代表全市场：不给，也不缓存。
+	if float64(covered) < job.HealthStockCoverageOK*float64(len(snap.Stocks)) {
+		return nil, ""
 	}
 	avg := map[string]float64{}
 	if all > 0 {
