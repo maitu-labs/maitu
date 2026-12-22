@@ -163,3 +163,8 @@ HELP_GROUPS.usEarnings = {
   },
 }
 Object.assign(HELP, HELP_GROUPS.usEarnings)
+
+// ---- v8-G3b：美股“财务”“资讯”页签与插件页的升级提示（help/usResearch.ts） ----
+import { US_RESEARCH_HELP } from './usResearch.ts'
+HELP_GROUPS.usResearch = US_RESEARCH_HELP
+Object.assign(HELP, US_RESEARCH_HELP)

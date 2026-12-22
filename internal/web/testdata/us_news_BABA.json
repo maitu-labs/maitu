@@ -1,0 +1,279 @@
+{
+ "_note": "腾讯个股资讯 2026-12-21 实录（插件仓库 plugins/us-market/testdata/tn_BABA.json），按 us-market 0.2.0 的 parseTencentNews / tencentMentions 转成 news.list 的返回形状；标题原样，未改动",
+ "items": [
+  {
+   "id": "nesSN20261221213145985883d7",
+   "title": "字节、阿里、可灵三国争霸，最大的对手竟是GPT？｜雷报",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221213145985883d7&s=b",
+   "source": "雷报",
+   "publishedAt": 1797858181000,
+   "lang": "zh",
+   "mentions": [
+    "BABAF",
+    "BABA",
+    "09988.HK",
+    "89988.HK"
+   ]
+  },
+  {
+   "id": "nesSN20261221204050b6274c35",
+   "title": "天弘基金那个一分钟说服阿里的人，转身了",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221204050b6274c35&s=b",
+   "source": "蓝筹企业评论",
+   "publishedAt": 1797856777000,
+   "lang": "zh",
+   "mentions": [
+    "BABAF",
+    "BABA",
+    "09988.HK",
+    "89988.HK"
+   ]
+  },
+  {
+   "id": "nesSN20261221200038a44520a9",
+   "title": "外卖“三国杀”，美团份额又悄悄回来了？",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221200038a44520a9&s=b",
+   "source": "华尔街见闻",
+   "publishedAt": 1797854127000,
+   "lang": "zh",
+   "mentions": [
+    "03690.HK",
+    "MPNGY"
+   ]
+  },
+  {
+   "id": "nesSN20261221204144a4452cb0",
+   "title": "又一机器人公司要IPO了！CFO曾任职华为、阿里",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221204144a4452cb0&s=b",
+   "source": "财能无界",
+   "publishedAt": 1797847200000,
+   "lang": "zh",
+   "mentions": [
+    "BABA",
+    "BABAF",
+    "09988.HK",
+    "89988.HK"
+   ]
+  },
+  {
+   "id": "nesSN20261221181207a69a5e06",
+   "title": "阿里巴巴盘前上涨3.12% MaaS ARR突破300亿元提前完成财年目标",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221181207a69a5e06&s=b",
+   "source": "金吾财讯",
+   "publishedAt": 1797846965000,
+   "lang": "zh",
+   "mentions": [
+    "BABA"
+   ]
+  },
+  {
+   "id": "nesSN20261221182717976cf50f",
+   "title": "韩国人发现，买中国货越来越方便了",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221182717976cf50f&s=b",
+   "source": "环球杂志",
+   "publishedAt": 1797846841000,
+   "lang": "zh"
+  },
+  {
+   "id": "nesSN202612211754489507eeee",
+   "title": "大睡理论盛行，阿里300亿有水分，视频模型扎堆发布，百度AI只剩算力｜爱分析锐评",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN202612211754489507eeee&s=b",
+   "source": "Ofweek维科网",
+   "publishedAt": 1797846760000,
+   "lang": "zh",
+   "mentions": [
+    "BABAF",
+    "BABA",
+    "09988.HK",
+    "89988.HK",
+    "09888.HK",
+    "BIDU"
+   ]
+  },
+  {
+   "id": "nesSN20261221165653985828d2",
+   "title": "苹果AI正式入华，阿里巴巴做成了一笔什么样的生意？",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221165653985828d2&s=b",
+   "source": "陆玖商业评论",
+   "publishedAt": 1797842400000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL",
+    "BABAF",
+    "BABA",
+    "09988.HK",
+    "89988.HK"
+   ]
+  },
+  {
+   "id": "nesSN20261221163930b626ffa7",
+   "title": "阿里云AI影像创作大赛开幕 23家平台同步开赛",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221163930b626ffa7&s=b",
+   "source": "上海证券报·中国证券网",
+   "publishedAt": 1797842280000,
+   "lang": "zh",
+   "mentions": [
+    "BABA",
+    "09988.HK"
+   ]
+  },
+  {
+   "id": "nesSN20261221152110976cb1ab",
+   "title": "优酷联合阿里云发布“AI影像激励计划”，优秀AI作品可按剧集、电影分账",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221152110976cb1ab&s=b",
+   "source": "猎云网",
+   "publishedAt": 1797837635000,
+   "lang": "zh",
+   "mentions": [
+    "09988.HK",
+    "BABA"
+   ]
+  },
+  {
+   "id": "nesSN20261221143009a444b0af",
+   "title": "张一鸣、马云押宝成功，字节阿里大模型分别进账500亿和300亿",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221143009a444b0af&s=b",
+   "source": "Ofweek维科网",
+   "publishedAt": 1797834393000,
+   "lang": "zh",
+   "mentions": [
+    "09988.HK",
+    "89988.HK",
+    "BABAF",
+    "BABA"
+   ]
+  },
+  {
+   "id": "nesSN202612211423169857f06f",
+   "title": "【券商聚焦】中金：字节阿里大模型ARR突破 国内外模型差距拉大",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN202612211423169857f06f&s=b",
+   "source": "金吾财讯",
+   "publishedAt": 1797833618000,
+   "lang": "zh",
+   "mentions": [
+    "BABAF",
+    "BABA",
+    "159260.SZ",
+    "159058.SZ",
+    "159016.SZ",
+    "159008.SZ",
+    "159692.SZ",
+    "562870.SH",
+    "560400.SH",
+    "560090.SH",
+    "516980.SH",
+    "516730.SH",
+    "516200.SH",
+    "515850.SH"
+   ]
+  },
+  {
+   "id": "nesSN20261221135814a444a721",
+   "title": "阿里云、智谱等多款产品上线“AI算力集市”，近千万消费者使用花呗买“算力”",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221135814a444a721&s=b",
+   "source": "新浪财经",
+   "publishedAt": 1797832694000,
+   "lang": "zh",
+   "mentions": [
+    "09988.HK",
+    "BABA",
+    "02513.HK"
+   ]
+  },
+  {
+   "id": "nesSN202612211350549857e68e",
+   "title": "阿里云发布智能媒体服务人声克隆基础版变更通知",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN202612211350549857e68e&s=b",
+   "source": "新浪财经",
+   "publishedAt": 1797832254000,
+   "lang": "zh",
+   "mentions": [
+    "09988.HK",
+    "BABA"
+   ]
+  },
+  {
+   "id": "nesSN20261221134741a444a458",
+   "title": "武汉一企业砸70亿元给芯片“盖楼”，阿里、美团相继入股；成立仅5年，“如今大资金都自己找上门”",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221134741a444a458&s=b",
+   "source": "长江日报",
+   "publishedAt": 1797831482000,
+   "lang": "zh",
+   "mentions": [
+    "589190.SH",
+    "588810.SH",
+    "588890.SH",
+    "588920.SH",
+    "588990.SH",
+    "589030.SH",
+    "589100.SH",
+    "589130.SH",
+    "589160.SH",
+    "159310.SZ",
+    "159325.SZ",
+    "159582.SZ",
+    "159599.SZ"
+   ]
+  },
+  {
+   "id": "nesSN20261221142111b626ce90",
+   "title": "卸任钉钉CEO半年后，陈航再创业",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221142111b626ce90&s=b",
+   "source": "界面新闻",
+   "publishedAt": 1797828212000,
+   "lang": "zh"
+  },
+  {
+   "id": "nesSN20261221112745976c6b46",
+   "title": "阿里云“万镜一刻”推出创作者计划",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221112745976c6b46&s=b",
+   "source": "新浪财经",
+   "publishedAt": 1797823665000,
+   "lang": "zh",
+   "mentions": [
+    "BABA",
+    "09988.HK"
+   ]
+  },
+  {
+   "id": "nesSN2026122112130795077ecc",
+   "title": "阿里来的刘鹏执掌山姆一年多，会员还买账吗？",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN2026122112130795077ecc&s=b",
+   "source": "财视传播",
+   "publishedAt": 1797822000000,
+   "lang": "zh",
+   "mentions": [
+    "BABAF",
+    "BABA",
+    "09988.HK",
+    "89988.HK"
+   ]
+  },
+  {
+   "id": "nesSN20261221102112a4446753",
+   "title": "圣诞行情来了？港股互联网指数涨超2% 腾讯、阿里、百度等走高",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221102112a4446753&s=b",
+   "source": "ETF全知道",
+   "publishedAt": 1797819124000,
+   "lang": "zh"
+  },
+  {
+   "id": "nesSN20261221100228976c4d9e",
+   "title": "都在盯GPT-6.3的时候，阿里悄悄站上了全球AI Coding的英雄位",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221100228976c4d9e&s=b",
+   "source": "天极网",
+   "publishedAt": 1797818459000,
+   "lang": "zh",
+   "mentions": [
+    "BABAF",
+    "BABA",
+    "09988.HK",
+    "89988.HK"
+   ]
+  }
+ ],
+ "query": {
+  "nameCn": "阿里巴巴",
+  "symbol": "BABA"
+ }
+}

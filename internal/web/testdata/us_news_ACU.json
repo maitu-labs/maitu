@@ -1,0 +1,226 @@
+{
+ "_note": "腾讯个股资讯 2026-12-21 实录（插件仓库 plugins/us-market/testdata/tn_ACU.json），按 us-market 0.2.0 的 parseTencentNews / tencentMentions 转成 news.list 的返回形状；标题原样，未改动",
+ "items": [
+  {
+   "id": "nesSN2026120210250794ec14a4",
+   "title": "ACME拉贾斯坦储能新增投运74.323MWh，商运日列为12月2日",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN2026120210250794ec14a4&s=b",
+   "source": "Ofweek光电信息网",
+   "publishedAt": 1796176800000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261202070405a718436a",
+   "title": "【GUVNL首个FDRE招标落地：ACME Solar获50MW光储风项目】",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261202070405a718436a&s=b",
+   "source": "上海有色网",
+   "publishedAt": 1796165988000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN2026112610281598cbe842",
+   "title": "【SMM快讯】印度ACME新增14.55兆瓦储能放电能力，Tata项目本批次26日商运",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN2026112610281598cbe842&s=b",
+   "source": "上海有色网",
+   "publishedAt": 1795660063000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261119143021a704b93e",
+   "title": "36亿美元重磅落地！印度ACME豪建76万吨绿色氨工厂，剑指2029年全球市场",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261119143021a704b93e&s=b",
+   "source": "全球氢能网",
+   "publishedAt": 1795069802000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261119115452a7048ac6",
+   "title": "【SMM快讯】印度ACME签署150兆瓦风光储购电协议，电价每度3.21卢比、供电期25年",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261119115452a7048ac6&s=b",
+   "source": "上海有色网",
+   "publishedAt": 1795060415000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN2026111219274398b6923c",
+   "title": "从收入大幅下滑到边际改善，合富中国的经营拐点出现了吗？",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN2026111219274398b6923c&s=b",
+   "source": "财报研究社Pro",
+   "publishedAt": 1794476375000,
+   "lang": "zh"
+  },
+  {
+   "id": "nesSN20261109090724a49e4c0e",
+   "title": "【ACME Solar将FY27 BESS投运目标上调至逾12GWh】",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261109090724a49e4c0e&s=b",
+   "source": "上海有色网",
+   "publishedAt": 1794186350000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261105225659b67be64a",
+   "title": "Acme创历史新高，Q3净利增80%业绩超预期",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261105225659b67be64a&s=b",
+   "source": "智选洞察",
+   "publishedAt": 1793890549000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261104231541a497c72e",
+   "title": "Acme创历史新高，Q3净利增80%超预期",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261104231541a497c72e&s=b",
+   "source": "智选洞察",
+   "publishedAt": 1793805270000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261104023822972417e9",
+   "title": "Acme创历史新高，逆势上涨显示基本面独立驱动",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261104023822972417e9&s=b",
+   "source": "智选洞察",
+   "publishedAt": 1793731082000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261030214105a48f9d17",
+   "title": "北京电控丨北方华创发布12英寸微波ECR等离子体刻蚀设备",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261030214105a48f9d17&s=b",
+   "source": "国资京京",
+   "publishedAt": 1793358565000,
+   "lang": "zh",
+   "mentions": [
+    "002371.SZ"
+   ]
+  },
+  {
+   "id": "nesSN20261029213909954f18c1",
+   "title": "Acme创历史新高，Q3净利增80%超预期",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261029213909954f18c1&s=b",
+   "source": "智选洞察",
+   "publishedAt": 1793281078000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN202610290250289719f261",
+   "title": "Freedom Capital Markets首予Acme United持有评级，目标价70美元",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN202610290250289719f261&s=b",
+   "source": "富途资讯",
+   "publishedAt": 1793208720000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261029010043a48be420",
+   "title": "Acme2026财年第三财季实现净利润3.44百万美元，同比增加81.05%",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261029010043a48be420&s=b",
+   "source": "市场透视",
+   "publishedAt": 1793206837000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261028114359a48ab0d5",
+   "title": "双登 & ACME 100MW/400MWh 储能项目完成调试",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261028114359a48ab0d5&s=b",
+   "source": "双登股份",
+   "publishedAt": 1793157922000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261027214923a6df91c2",
+   "title": "Acme盘中异动 急速拉升5.88%",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261027214923a6df91c2&s=b",
+   "source": "市场透视",
+   "publishedAt": 1793108963000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261027213920b66c0db0",
+   "title": "Acme创历史新高，Q3净利增80%收购整合显效",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261027213920b66c0db0&s=b",
+   "source": "智选洞察",
+   "publishedAt": 1793108291000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN2026102622024897ae644a",
+   "title": "Acme创历史新高，Q3营收预增15.6%业绩加速",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN2026102622024897ae644a&s=b",
+   "source": "智选洞察",
+   "publishedAt": 1793023298000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN2026102201400097a6818f",
+   "title": "Acme United将于10月27日盘前发布财报，一图速览分析师最新预测",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN2026102201400097a6818f&s=b",
+   "source": "富途资讯",
+   "publishedAt": 1792601101000,
+   "lang": "zh",
+   "mentions": [
+    "ACU"
+   ]
+  },
+  {
+   "id": "nesSN20261016153441a477001d",
+   "title": "合富中国：第二增长曲线ACME业务逐步迈入落地期",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261016153441a477001d&s=b",
+   "source": "中国证券网",
+   "publishedAt": 1792135964000,
+   "lang": "zh",
+   "mentions": [
+    "603122.SH",
+    "ACU"
+   ]
+  }
+ ],
+ "query": {
+  "symbol": "ACU"
+ }
+}
