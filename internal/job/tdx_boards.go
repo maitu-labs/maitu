@@ -33,7 +33,7 @@ const (
 	tdxBoardBackoffBase         = time.Hour              // 失败退避起点：1h、2h、4h…
 	tdxBoardBackoffMax          = 24 * time.Hour         // 失败退避上限
 	tdxBoardFreshBackoff        = 5 * time.Minute        // 本地还没有行业分类时的退避起点：5、10、20 分钟…（新装时云图和按行业选股都等着它）
-	tdxIndustryEstimate         = 4 * time.Minute        // 新装时行业分类（二级、一级）大约要多久；取到板块列表后按实际进度估
+	tdxIndustryEstimate         = 3 * time.Minute        // 新装时行业分类（二级、一级）大约要多久（测试机实测 2 分 5 秒）；开始取成分后按实际进度估
 	// SettingTDXBoardsSync 记录最近一次成功落库的 Unix 毫秒，重启后不重复同步。
 	SettingTDXBoardsSync = "tdx_boards.last_sync"
 )

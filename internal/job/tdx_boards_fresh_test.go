@@ -70,7 +70,7 @@ func TestTDXBoardFreshInstallPersistsIndustriesFirst(t *testing.T) {
 			p := row()
 			switch board {
 			case "881002": // 还在取二级行业
-				if len(primary) != 0 || p.State != PhaseRunning || p.Done != 2 || p.Total != 4 || !strings.Contains(p.Detail, "已取 2 / 4 个行业，大约还要 4 分钟") {
+				if len(primary) != 0 || p.State != PhaseRunning || p.Done != 2 || p.Total != 4 || !strings.Contains(p.Detail, "已取 2 / 4 个行业，大约还要 3 分钟") {
 					t.Errorf("取行业期间：%d 只已归类，%+v", len(primary), p)
 				}
 			case "882001", "885001": // 行业取完，三级与概念还在取

@@ -322,7 +322,7 @@ func (s *Server) cloudBriefPack(ctx context.Context, subject string) (*facts.Pac
 		return nil, err
 	}
 	if len(primary) == 0 {
-		p.Empty, p.Reason = true, "缺行业分类：通达信行业板块成分还没有同步过，同步后才能按行业写云图一句话"
+		p.Empty, p.Reason = true, s.boardsReason(ctx)+"。取完后按行业写云图一句话"
 		return p, nil
 	}
 	model := buildCloudModel(cloudModelInput{Stocks: snap.Stocks, Primary: primary, Parent: parent, L1Names: l1Names,

@@ -27,8 +27,12 @@ func TestHomeAmountNotComparedWhileStocksFilling(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seed(60)
 	snap := &job.HomeMarketSnapshot{AsOf: now, Day: "2026-12-22", Breadth: job.HomeBreadth{AmountSH: 6e11, AmountSZ: 7.6e11}}
+	if a := srv.homeAmountFor(snap); a.Filling || a.PrevDay != "" {
+		t.Fatalf("一只都没有、也没有任务在补：%+v", a)
+	}
+	seed(60)
+	srv.home.prevAmt.invalidate()
 
 	a := srv.homeAmountFor(snap)
 	if _, ok := a.Change(); ok || !a.Filling || a.PrevTotal != 0 || a.PrevDay != "" || a.DailyStocks != 60 || a.DailyNeed != job.HealthStockUniverseMin {

@@ -144,6 +144,7 @@ type homeAmount struct {
 	Daily      bool
 	// Filling（v9 L13-C）：上一交易日只有本地日线可用，但只数还不够代表全市场（新装后全市场日线要补几个小时）。
 	// 这时不给上一交易日的成交额，也不比放量缩量；DailyStocks、DailyNeed 是现有只数与门槛。
+	// 上一交易日一只都还没有、但后台正在补时同样算。
 	Filling                bool
 	DailyStocks, DailyNeed int
 }
@@ -190,10 +191,13 @@ func (s *Server) homeAmountFor(snap *job.HomeMarketSnapshot) homeAmount {
 		a.PrevDay, a.PrevTotal, a.Daily = pa.prevDay, pa.total, true
 	case a.Comparable:
 		a.PrevDay = day // 只有同一时刻可比，没有可靠的全天
-	case pa.stocks > 0 && match(pa.prevDay):
+	case pa.stocks > 0 && match(pa.prevDay), a.DataDay != "" && s.stocksFilling(context.Background()):
 		a.Filling = true
 	}
-	a.DailyStocks, a.DailyNeed = pa.stocks, pa.need
+	if match(pa.prevDay) {
+		a.DailyStocks = pa.stocks
+	}
+	a.DailyNeed = pa.need
 	return a
 }
 
@@ -358,6 +362,7 @@ func (s *Server) prevDayAmount(scanDay string) prevAmount {
 	if !ok {
 		return c.val
 	}
+	c.val.need = s.dailyAmountNeed(ctx)
 	c.val.dataDay, c.val.holiday = data.Format(time.DateOnly), !data.Equal(t)
 	if basis, err := s.store.PrevTradingDay(ctx, c.val.dataDay); err == nil {
 		c.val.basis = basis
@@ -365,7 +370,7 @@ func (s *Server) prevDayAmount(scanDay string) prevAmount {
 	before, _ := strconv.Atoi(data.Format("20060102"))
 	total, day, stocks, err := s.store.PrevDayStockAmount(ctx, before)
 	if err == nil && total > 0 && day > 0 {
-		c.val.prevDay, c.val.stocks, c.val.need = formatDayInt(day), stocks, s.dailyAmountNeed(ctx)
+		c.val.prevDay, c.val.stocks = formatDayInt(day), stocks
 		// v9 L13-C：全市场日线补齐前本地只有自选、核心 ETF 与已补到的几只，合计当全市场会写出“放量 +6719%”。
 		if stocks >= c.val.need {
 			c.val.total = total

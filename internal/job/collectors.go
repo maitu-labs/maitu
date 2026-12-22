@@ -216,7 +216,7 @@ func (s *CollectorSupervisor) Run(ctx context.Context) {
 		case <-done:
 		case it := <-exited:
 			it.cancel()
-			it.cancel = nil
+			it.cancel, it.noted = nil, true
 			running--
 			if ctx.Err() == nil {
 				s.logf("%s：已停止后台采集，已有数据保留", it.Name)

@@ -134,16 +134,24 @@ type boardsState struct {
 // missingBoards 写明为什么还没有行业分类、大约还要多久（云图、首页小图与行业热力共用同一句话）。
 func (s *Server) missingBoards(ctx context.Context, payload map[string]any) {
 	st := boardsState{}
-	reason := "缺行业分类：这台实例没有启用板块同步（-schedule=false）"
 	if b := s.opt.Boards; b != nil {
 		st = boardsState{Enabled: true, BoardProgress: b.Progress(ctx)}
-		reason = "缺行业分类：" + st.Text(s.now())
-		if st.Running {
-			reason = "正在同步行业分类：" + st.Text(s.now())
-		}
 		st.LastError = "" // 原始报错在数据健康里看
 	}
-	payload["available"], payload["reason"], payload["fix"], payload["boards"] = false, reason, "sync.boards", st
+	payload["available"], payload["reason"], payload["fix"], payload["boards"] = false, s.boardsReason(ctx), "sync.boards", st
+}
+
+// boardsReason 用一句话说明为什么还没有行业分类、大约还要多久。
+func (s *Server) boardsReason(ctx context.Context) string {
+	b := s.opt.Boards
+	if b == nil {
+		return "缺行业分类：这台实例没有启用板块同步（-schedule=false）"
+	}
+	p := b.Progress(ctx)
+	if p.Running {
+		return "正在同步行业分类：" + p.Text(s.now())
+	}
+	return "缺行业分类：" + p.Text(s.now())
 }
 
 // industryHeat GET /api/market/industry-heat?mine=1

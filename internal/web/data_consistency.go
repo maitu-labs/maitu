@@ -470,6 +470,9 @@ func amountDailyComplete(in amountDaily) bool {
 
 // stocksFilling 报告后台是不是正在补全市场日线（首次初始化的这一阶段没做完，或同步任务正在跑）。
 func (s *Server) stocksFilling(ctx context.Context) bool {
+	if s.runner == nil {
+		return false
+	}
 	if cur := s.runner.Current(); cur != nil && cur.State == "running" && slices.Contains(syncingDomains(cur.Kind), job.HealthDomainStocks) {
 		return true
 	}

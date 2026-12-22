@@ -532,7 +532,7 @@ func (s *Server) boardHealth(ctx context.Context, now time.Time) job.HealthDomai
 	}
 	if d.Status != job.HealthOK {
 		if s.opt.Boards != nil {
-			d.Fix = &job.HealthFix{Action: "sync.boards", Label: "重新同步板块", Estimate: "行业分类约 4 分钟，概念板块约 10–20 分钟（后台进行）"}
+			d.Fix = &job.HealthFix{Action: "sync.boards", Label: "重新同步板块", Estimate: "行业分类约 3 分钟，概念板块约 10–20 分钟（后台进行）"}
 		}
 		if h := s.hostHealth(ctx, "tdx-mac"); h != nil && !h.Healthy() {
 			e := &job.HealthError{Plain: "通达信板块接口最近一次请求失败", Raw: fmt.Sprintf("tdx-mac 最近状态 %d，耗时 %d ms", h.LastStatus, h.LastMs)}
