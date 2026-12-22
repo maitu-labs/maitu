@@ -26,7 +26,7 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 | `backup.sh` | `/srv/mt/backup.sh` | `backup.sh [daily\|predeploy]`，冷备 + zstd 压缩 |
 | `restore.sh` | `/srv/mt/restore.sh` | `restore.sh <归档> [--no-start]` |
 | `preview.sh` | `/srv/mt/preview.sh` | `preview.sh up <PR> <digest> \| down <PR> \| list`，PR 预览实例 |
-| `deploy-wrapper.sh` | `/srv/mt/deploy-wrapper.sh` | SSH 强制命令，只放行 `deploy` / `preview-up` / `preview-down` 三种格式、本仓库镜像的 digest |
+| `deploy-wrapper.sh` | `/srv/mt/deploy-wrapper.sh` | SSH 强制命令，只放行 `deploy` / `preview-up` / `preview-down` 三种格式、本项目镜像（新旧两个地址）的 digest |
 | `systemd/mt-backup.*` | `/etc/systemd/system/` | 每日 23:30（Asia/Shanghai）备份 |
 
 除 `env.example` 和 `systemd/` 外，上表的文件都打进了 DuckDB 镜像的 `/app/deploy`，**首次放置之后不用再手动更新**：`deploy.sh` 部署成功后会从新镜像里取出并替换服务器副本（见“二、部署”）。
@@ -101,7 +101,7 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
    command="/srv/mt/deploy-wrapper.sh",restrict,no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA… mt-deploy@github-actions
    ```
 
-   `mtdeploy` **不加入 docker 组**：它唯一能做的事就是经 wrapper 以 sudo 调用 `deploy.sh`，wrapper 只放行三种格式（单个空格分隔，`<ref>` 必须是 `ghcr.io/mistquay/market-thermometer@sha256:<64 位十六进制>`，PR 编号不以 0 开头、最多 6 位）：
+   `mtdeploy` **不加入 docker 组**：它唯一能做的事就是经 wrapper 以 sudo 调用 `deploy.sh`，wrapper 只放行三种格式（单个空格分隔，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`，其他地址一律拒绝；PR 编号不以 0 开头、最多 6 位）：
 
    | SSH 命令 | 实际执行 |
    |---|---|
@@ -126,11 +126,11 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 ## 二、部署
 
 - **自动**：合入 main → image.yml 成功 → deploy.yml 部署该次构建的 manifest digest。
-- **手动（GitHub）**：Actions → *Deploy (test server)* → Run workflow，填 `sha256:<digest>`（从 image.yml 的运行摘要复制）。
+- **手动（GitHub）**：Actions → *Deploy (test server)* → Run workflow，填 `sha256:<digest>`（从 image.yml 的运行摘要复制）。镜像包不随仓库转移，回滚到迁移前的版本时，“镜像地址”选 `ghcr.io/mistquay/market-thermometer`。
 - **手动（服务器）**：
 
   ```bash
-  sudo /srv/mt/deploy.sh ghcr.io/<owner>/market-thermometer@sha256:<digest>
+  sudo /srv/mt/deploy.sh ghcr.io/maitu-labs/maitu@sha256:<digest>
   cat /srv/mt/deploy/history.log
   ```
 
@@ -152,7 +152,7 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 - 镜像里没有 `/app/deploy`（本功能之前的镜像、CGO=0 的 `:nightly` / `:latest`）时保持现有脚本不变。回滚到这类旧 digest 不会把脚本退回旧版。
 - 只有主实例的 `deploy` 会同步。预览实例跑的是未合入的 PR 代码，**绝不**从预览镜像同步。
 
-> 这意味着：部署到测试机的 digest 里的脚本会以 root 身份在宿主机上运行。wrapper 只放行本仓库 GHCR 镜像的 digest，部署密钥只在 GitHub Secrets 里；同仓库 PR 的 `:pr-<N>` 镜像也在同一个仓库下，所以**不要手动把 PR 镜像 `deploy` 到主实例**，除非你审过它的 `deploy/` 改动。
+> 这意味着：部署到测试机的 digest 里的脚本会以 root 身份在宿主机上运行。wrapper 只放行本项目两个 GHCR 地址（新地址和迁移前的旧地址）的 digest，部署密钥只在 GitHub Secrets 里；同仓库 PR 的 `:pr-<N>` 镜像也在同一个仓库下，所以**不要手动把 PR 镜像 `deploy` 到主实例**，除非你审过它的 `deploy/` 改动。
 
 **旧服务器第一次启用**（WP-4 时放置的脚本还没有同步功能，也不认识 `deploy <ref>` / `preview-*` 格式）：按“一、3”把 `deploy/` 下的文件再 `install` 一遍即可（`.env` 不用动），之后由部署自动保持最新。
 
@@ -200,7 +200,7 @@ journalctl -t mt-deploy --since today          # wrapper 收到的请求
 journalctl -u mt-backup.service --since today  # 每日备份
 ```
 
-- 只清理本项目的旧镜像（`deploy.sh` 保留 current 和 previous），不要在共享服务器上执行 `docker system prune` / `docker image prune -a`。
+- 只清理本项目的旧镜像（`deploy.sh` 保留 current 和 previous，并且只看这次部署的那个镜像地址；换地址后旧地址剩下的镜像要按 ID 手动删），不要在共享服务器上执行 `docker system prune` / `docker image prune -a`。
 - DuckDB 镜像写出的 `market.duckdb` / `tick.duckdb` 与 CGO=0 镜像（`:nightly`、`:latest`）互不兼容，不要把同一个数据目录交给两种镜像。
 - 预览实例：`sudo /srv/mt/preview.sh list`；日志 `sudo docker logs --tail 200 mt-pr-<N>`；启动失败的日志在 `/srv/mt/deploy/logs/preview-pr-<N>-failed-*.log`。
 
@@ -226,7 +226,7 @@ sudo cat /srv/mt/preview/pr-<N>/data/setup-token     # 空库首次打开要设�
 手动管理（服务器上）：
 
 ```bash
-sudo /srv/mt/preview.sh up <PR> ghcr.io/mistquay/market-thermometer@sha256:<digest>
+sudo /srv/mt/preview.sh up <PR> ghcr.io/maitu-labs/maitu@sha256:<digest>
 sudo /srv/mt/preview.sh down <PR>
 ```
 
