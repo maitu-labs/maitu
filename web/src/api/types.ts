@@ -2059,6 +2059,12 @@ export type USFinancialsResp = {
   fetchedAt?: string
   /** 最近一次取失败时给出（页面写原因，照常显示上一次的数据）。 */
   state?: USFetchState
+  /** 一致预期按每份 ADS（清单类型是 adr）。 */
+  estimateAds?: boolean
+  /** 季度表不列 EPS 的原因：adr（东财按普通股，预期按每份 ADS）| currency（财报币种不是 USD）。 */
+  epsHidden?: 'adr' | 'currency'
+  /** 一致预期确实同步失败（failed）时给出；没有分析师覆盖、没同步过、还在取时不给。 */
+  estimateState?: { kind: 'failed'; since?: string; lastOk?: string; reason?: string }
 }
 
 // v8-G6：首页“我的”里有情况的美股自选和加密关注（只读，见 internal/web/home_global.go）。
