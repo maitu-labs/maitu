@@ -3899,7 +3899,7 @@ SCENARIOS.push({
       }
       if (api.estimateState) h.record(view.estState ? 'pass' : 'fail', `${code} 一致预期同步失败时写一行`, view.estState || '没有')
       else h.record(!view.estState ? 'pass' : 'fail', `${code} 一致预期正常时没有多余的提示`, view.estState || '无')
-      const unitWord = (c) => (c === 'USD' ? '美元' : c === 'CNY' ? '元人民币' : ` ${c}`)
+      const unitWord = (c) => ({ USD: '美元', CNY: '元人民币', TWD: '新台币', HKD: '港元', JPY: '日元', EUR: '欧元', GBP: '英镑' })[c] ?? ` ${c}`
       if (api.currency) h.record(view.caption.includes(`亿${unitWord(api.currency)}`) ? 'pass' : 'fail', `${code} 单位按返回的币种（${api.currency}）`, view.caption)
       const cells = view.rows.flatMap((r) => r.slice(1).map((text, i) => ({ where: `${code} ${r[0]} ${view.heads[i + 1]}`, text })))
       const bad = g3bPlaceholders(cells)

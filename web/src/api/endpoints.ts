@@ -813,8 +813,8 @@ export const usEarningsApi = {
 export const usResearchApi = {
   news: (code: string, signal?: AbortSignal) =>
     request<import('./types').USNewsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/news`, undefined, signal),
-  financials: (code: string, signal?: AbortSignal) =>
-    request<import('./types').USFinancialsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/financials`, undefined, signal),
+  financials: (code: string, signal?: AbortSignal, ensure = false) =>
+    request<import('./types').USFinancialsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/financials${ensure ? '?ensure=1' : ''}`, undefined, signal),
 }
 
 // v8-G6：首页“我的”里有情况的美股自选和加密关注（普通请求，60 秒一次，不占推流名额）。
