@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,9 @@ func run() error {
 	if *out == "" {
 		return errors.New("要用 -out 指定输出文件")
 	}
+	if *apply != "" && normPath(*apply) == normPath(*out) {
+		return errors.New("-out 和 -apply 不能是同一个文件，清单会被覆盖")
+	}
 	var approved []Item
 	if *apply != "" {
 		b, err := os.ReadFile(*apply)
@@ -64,15 +68,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	fmt.Println("仓库:", r.Repo)
 	if !*confirm {
 		summary(fresh)
 		return writeJSON(*out, fresh)
 	}
 	todo, skipped := Approved(approved, fresh)
+	results, late := execute(*dir, r, todo)
+	skipped = append(skipped, late...)
 	for _, it := range skipped {
 		fmt.Printf("跳过 %s %s: %s\n", it.Kind, it.Name, it.Reason)
 	}
-	results := execute(*dir, todo)
 	if err := writeJSON(*out, map[string]any{"results": results, "skipped": skipped}); err != nil {
 		return err
 	}
@@ -117,7 +123,8 @@ func summary(items []Item) {
 	}
 }
 
-func cmd(name string, args ...string) (string, error) {
+// cmd 运行外部命令。测试里会换成假的。
+var cmd = func(name string, args ...string) (string, error) {
 	c := exec.Command(name, args...)
 	var stderr strings.Builder
 	c.Stderr = &stderr
@@ -179,18 +186,9 @@ func collect(dir string, r *Rules) ([]Item, error) {
 	}
 	r.Repo, r.DefaultBranch = f[0], f[1]
 
-	raw, err := cmd("gh", "api", "--paginate", "repos/"+r.Repo+"/pulls?state=all&per_page=100", "--jq",
-		`.[]|{Number:.number,State:(if .merged_at then "merged" else .state end),Head:.head.ref,HeadRepo:(.head.repo.full_name // ""),HeadSHA:.head.sha,Base:.base.ref}`)
+	prs, err := pulls(r.Repo, "all")
 	if err != nil {
 		return nil, err
-	}
-	var prs []PR
-	for _, l := range lines(raw) {
-		var p PR
-		if err := json.Unmarshal([]byte(l), &p); err != nil {
-			return nil, err
-		}
-		prs = append(prs, p)
 	}
 
 	// 在临时裸仓库里取最新的远端引用和全部 PR 头提交，不动主克隆的引用。
@@ -244,6 +242,24 @@ func collect(dir string, r *Rules) ([]Item, error) {
 	return r.Plan(remote, local, wts, prs), nil
 }
 
+// pulls 取 PR 列表，state 是 all 或 open。
+func pulls(repo, state string) ([]PR, error) {
+	raw, err := cmd("gh", "api", "--paginate", "repos/"+repo+"/pulls?state="+state+"&per_page=100", "--jq",
+		`.[]|{Number:.number,State:(if .merged_at then "merged" else .state end),Head:.head.ref,HeadRepo:(.head.repo.full_name // ""),HeadSHA:.head.sha,Base:.base.ref}`)
+	if err != nil {
+		return nil, err
+	}
+	var prs []PR
+	for _, l := range lines(raw) {
+		var p PR
+		if err := json.Unmarshal([]byte(l), &p); err != nil {
+			return nil, err
+		}
+		prs = append(prs, p)
+	}
+	return prs, nil
+}
+
 func refs(dir string) ([]Branch, error) {
 	s, err := git(dir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")
 	if err != nil {
@@ -257,11 +273,8 @@ func refs(dir string) ([]Branch, error) {
 	return out, nil
 }
 
-func normPath(p string) string {
-	return strings.ToLower(filepath.ToSlash(filepath.Clean(p)))
-}
-
-func worktrees(dir string) ([]Worktree, error) {
+// listWorktrees 只读 git 的登记，不看内容和会话。
+func listWorktrees(dir string) ([]Worktree, error) {
 	s, err := git(dir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
@@ -286,48 +299,26 @@ func worktrees(dir string) ([]Worktree, error) {
 			w.Locked = true
 		}
 	}
+	return out, nil
+}
 
-	raw, err := cmd("orca", "worktree", "ps", "--limit", "1000", "--json")
+func worktrees(dir string) ([]Worktree, error) {
+	out, err := listWorktrees(dir)
 	if err != nil {
 		return nil, err
 	}
-	var ps struct {
-		Result struct {
-			Worktrees []struct {
-				Path              string
-				LiveTerminalCount int
-				Unverifiable      int   `json:"unverifiableTerminalCount"`
-				LastActivityAt    int64 `json:"lastActivityAt"`
-				Agents            []struct {
-					State     string
-					UpdatedAt int64
-				}
-			}
-		}
-	}
-	if err := json.Unmarshal([]byte(raw), &ps); err != nil {
-		return nil, fmt.Errorf("orca worktree ps: %w", err)
+	ss, err := loadSessions()
+	if err != nil {
+		return nil, err
 	}
 	return out, parallel(len(out), func(i int) error {
 		w := &out[i]
-		for _, o := range ps.Result.Worktrees {
-			if normPath(o.Path) != normPath(w.Path) {
-				continue
-			}
-			w.Known = true
-			w.Live += o.LiveTerminalCount + o.Unverifiable
-			last := o.LastActivityAt
-			for _, a := range o.Agents {
-				w.Agents = append(w.Agents, Agent{a.State})
-				last = max(last, a.UpdatedAt)
-			}
-			if t := time.UnixMilli(last); t.After(w.Activity) {
-				w.Activity = t
-			}
-		}
+		ss.fill(w)
 		var err error
-		w.Dirty, w.Ignored, err = contents(w.Path)
-		return err
+		if w.Dirty, w.Ignored, err = contents(w.Path); err != nil {
+			return fmt.Errorf("工作区 %s: %w", w.Path, err)
+		}
+		return nil
 	})
 }
 
@@ -344,25 +335,41 @@ func contents(dir string) (dirty int, ignored []string, err error) {
 	return dirty, ignored, err
 }
 
-// recheck 在收工作区之前再看一眼：前面的条目可能已经跑了几分钟。
-func recheck(it Item) error {
-	head, err := git(it.Name, "rev-parse", "HEAD")
+// skipError 表示“现在不满足规则，所以没删”，和执行失败分开统计。
+type skipError string
+
+func (e skipError) Error() string { return string(e) }
+
+// recheck 在收一个工作区之前按同样的规则重判：前面的条目可能已经跑了几分钟，
+// 这期间可能有人在里面新开了会话。会话最后查，离真正收掉最近。
+func recheck(dir string, r Rules, it Item) error {
+	list, err := listWorktrees(dir)
 	if err != nil {
 		return err
 	}
-	dirty, ignored, err := contents(it.Name)
-	if err != nil {
-		return err
-	}
-	if head != it.SHA || dirty > 0 {
-		return errors.New("提交号变了或有未提交的内容，不收")
-	}
-	for _, p := range ignored {
-		if !regenerable(p) {
-			return errors.New("有被忽略的文件，不收: " + p)
+	for _, w := range list {
+		if normPath(w.Path) != normPath(it.Name) {
+			continue
 		}
+		if w.Head != it.SHA || w.Branch != it.Branch {
+			return skipError("提交号或签出的分支变了")
+		}
+		if w.Dirty, w.Ignored, err = contents(w.Path); err != nil {
+			return err
+		}
+		ss, err := loadSessions()
+		if err != nil {
+			return fmt.Errorf("确认不了有没有会话，不收: %w", err)
+		}
+		ss.fill(&w)
+		r.Now = time.Now()
+		// 分支和提交号都没变，所以沿用分支原来的判定，只重判工作区本身。
+		if now := r.ClassifyWorktree(w, &Item{Delete: true}); !now.Delete {
+			return skipError("收之前重查不满足规则：" + now.Reason)
+		}
+		return nil
 	}
-	return nil
+	return skipError("已经不存在")
 }
 
 // Result 是一项删除的执行结果。
@@ -371,46 +378,72 @@ type Result struct {
 	Error string `json:"error,omitempty"`
 }
 
-// execute 按“工作区、本地分支、远端分支”的顺序执行。工作区没收掉时，
-// git 会拒绝删它签出的分支，所以不需要额外判断。
-func execute(dir string, items []Item) []Result {
-	var out []Result
+// execute 按“工作区、本地分支、远端分支”的顺序执行，返回执行结果和临时跳过的条目。
+func execute(dir string, r Rules, items []Item) (results []Result, skipped []Item) {
+	held := map[string]bool{} // 没收掉的工作区签出的分支
 	step := func(kind string, f func(Item) error) {
 		for _, it := range items {
 			if it.Kind != kind {
 				continue
 			}
+			err := f(it)
+			if err != nil && kind == "worktree" {
+				held[it.Branch] = true
+			}
+			var skip skipError
+			if errors.As(err, &skip) {
+				it.Delete, it.Reason = false, string(skip)
+				skipped = append(skipped, it)
+				continue
+			}
 			res := Result{Item: it}
-			if err := f(it); err != nil {
+			if err != nil {
 				res.Error = err.Error()
 			}
-			out = append(out, res)
+			results = append(results, res)
 		}
 	}
 	step("worktree", func(it Item) error {
-		if err := recheck(it); err != nil {
+		// orca worktree rm 不加 --force 也会主动停掉工作区里的终端和会话，
+		// 不能靠它拒绝，所以必须先自己确认没有会话。
+		if err := recheck(dir, r, it); err != nil {
 			return err
 		}
-		// 不加 --force：有未提交内容或确认不了会话已退出时让 Orca 拒绝。
 		_, err := cmd("orca", "worktree", "rm", "--worktree", "path:"+it.Name, "--json")
 		return err
 	})
 	step("local-branch", func(it Item) error {
+		if held[it.Name] {
+			return skipError("签出它的工作区没有收掉")
+		}
 		tip, err := git(dir, "rev-parse", "--verify", "refs/heads/"+it.Name)
 		if err != nil {
 			return err
 		}
 		if tip != it.SHA {
-			return errors.New("顶端变了，不删")
+			return skipError("顶端变了")
 		}
 		_, err = git(dir, "branch", "-D", "--", it.Name)
 		return err
 	})
+
+	// 开始之后可能有人用这些分支开了 PR。提交号没变时 lease 兜不住，所以整体再取一次。
+	var open []PR
+	var openErr error
+	if slices.ContainsFunc(items, func(it Item) bool { return it.Kind == "remote-branch" }) {
+		open, openErr = pulls(r.Repo, "open")
+	}
 	step("remote-branch", func(it Item) error {
+		if openErr != nil {
+			return fmt.Errorf("取不到在途 PR，不删: %w", openErr)
+		}
+		if s := r.openPRReason(it.Name, it.SHA, open); s != "" {
+			return skipError("删之前重查：" + s)
+		}
 		// 带提交号的 lease：远端顶端和清单不一致时由服务器端拒绝。
 		_, err := git(dir, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
 			"push", "--no-verify", "--force-with-lease=refs/heads/"+it.Name+":"+it.SHA, "origin", ":refs/heads/"+it.Name)
 		return err
 	})
-	return out
+	return results, skipped
 }

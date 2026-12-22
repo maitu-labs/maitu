@@ -43,6 +43,7 @@ type Worktree struct {
 	Live     int  // 活着的或无法确认的终端数
 	Agents   []Agent
 	Activity time.Time
+	Unsure   string // 非空表示终端、会话或活动时间读不到
 }
 
 // Item 是清单里的一行。Delete 为 false 时 Reason 写明为什么保留。
@@ -93,6 +94,14 @@ func (r Rules) openPRReason(name, tip string, prs []PR) string {
 	return ""
 }
 
+// into 在 PR 合进的不是默认分支时写明目标分支，提醒看清单的人。
+func (r Rules) into(p PR) string {
+	if p.Base == r.DefaultBranch {
+		return ""
+	}
+	return "（合进 " + p.Base + "，不是默认分支）"
+}
+
 // ClassifyRemote 判定远端分支：只有“同名 PR 已合并且顶端等于 PR 头提交”才可删。
 func (r Rules) ClassifyRemote(b Branch, prs []PR) Item {
 	it := Item{Kind: "remote-branch", Name: b.Name, SHA: b.Tip}
@@ -117,7 +126,7 @@ func (r Rules) ClassifyRemote(b Branch, prs []PR) Item {
 		if p.State == "merged" {
 			merged = true
 			if p.HeadSHA == b.Tip {
-				it.PR, it.Delete, it.Reason = p.Number, true, "PR 已合并，顶端等于 PR 头提交"
+				it.PR, it.Delete, it.Reason = p.Number, true, "PR 已合并，顶端等于 PR 头提交"+r.into(p)
 				return it
 			}
 		}
@@ -152,7 +161,7 @@ func (r Rules) localBranch(b Branch, prs []PR) Item {
 	for _, p := range prs {
 		byNum[p.Number] = p
 		if p.State == "merged" && p.HeadSHA == b.Tip {
-			it.PR, it.Delete, it.Reason = p.Number, true, "顶端是已合并 PR 的头提交"
+			it.PR, it.Delete, it.Reason = p.Number, true, "顶端是已合并 PR 的头提交"+r.into(p)
 			return it
 		}
 	}
@@ -163,7 +172,7 @@ func (r Rules) localBranch(b Branch, prs []PR) Item {
 	other := false
 	for _, n := range b.InPRs {
 		if byNum[n].State == "merged" {
-			it.PR, it.Delete, it.Reason = n, true, "顶端已包含在已合并 PR 的头提交里"
+			it.PR, it.Delete, it.Reason = n, true, "顶端已包含在已合并 PR 的头提交里"+r.into(byNum[n])
 			return it
 		}
 		other = true
@@ -209,6 +218,7 @@ func (r Rules) ClassifyWorktree(w Worktree, branch *Item) Item {
 	}
 	add(w.Locked, "已锁定")
 	add(!w.Known, "Orca 里没有登记")
+	add(w.Unsure != "", "无法确认有没有会话（"+w.Unsure+"）")
 	add(w.Live > 0, "有活着或无法确认的终端")
 	for _, a := range w.Agents {
 		if a.State != "done" {
