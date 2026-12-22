@@ -112,10 +112,10 @@ type idleClient struct {
 	at time.Time
 }
 
-// maxIdleReuse：闲置超过这么久的连接不再复用，直接新建。
+// MaxIdleReuse：闲置超过这么久的连接不再复用，直接新建。
 // 实测（2026-12-22，56 台内置主站）：绝大多数主站在连接空闲 60–70 秒后主动断开；而 gotdx 对 2 分钟内用过的连接
 // 不发心跳，发现不了。每天 17:30 极速同步拉完自选约 93 秒后才取证券清单，正好拿到已被断开的连接，首次必报 EOF。
-const maxIdleReuse = 30 * time.Second
+const MaxIdleReuse = 30 * time.Second
 
 const (
 	listAttempts = 3 // 证券清单：连接断开时最多换几台主站（清单失败会让整步同步失败）
@@ -127,7 +127,7 @@ func (s *Source) client() (*gotdx.Client, error) {
 	for {
 		select {
 		case x := <-s.pool:
-			if time.Since(x.at) <= maxIdleReuse {
+			if time.Since(x.at) <= MaxIdleReuse {
 				return x.c, nil
 			}
 			_ = x.c.Disconnect()

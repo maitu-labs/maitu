@@ -80,8 +80,19 @@ func TestSyncUsesRecentStockListWhenListFails(t *testing.T) {
 	if err := r.syncStocks(ctx); err != nil {
 		t.Fatalf("应当沿用昨天的清单继续同步：%v", err)
 	}
-	if src.barCalls.Load() != 2 || !strings.Contains(r.stockListNote, "2026-12-21") {
+	if src.barCalls.Load() != 2 || !strings.Contains(r.stockListNote, "2026-12-21 的清单，新股可能缺失") {
 		t.Fatalf("同步了 %d 只，说明 %q", src.barCalls.Load(), r.stockListNote)
+	}
+
+	if day, behind := StockListReuse(ctx, st); day != "2026-12-21" || behind != 1 {
+		t.Fatalf("沿用 %q，旧了 %d 个交易日", day, behind)
+	}
+	now = time.Date(2026, 12, 23, 17, 32, 0, 0, ds.Shanghai)
+	if err := r.syncStocks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if day, behind := StockListReuse(ctx, st); day != "2026-12-21" || behind != 2 {
+		t.Fatalf("沿用 %q，旧了 %d 个交易日", day, behind)
 	}
 
 	// 沿用不会刷新清单日期：过期后才失败，报错写明日期，不提没启动的 stockdb
@@ -99,6 +110,60 @@ func TestSyncUsesRecentStockListWhenListFails(t *testing.T) {
 	src.listErr = nil
 	if err := r.syncStocks(ctx); err != nil || r.stockListNote != "" {
 		t.Fatalf("err=%v note=%q", err, r.stockListNote)
+	}
+	if day, _ := StockListReuse(ctx, st); day != "" {
+		t.Fatalf("清单恢复后不应再提示沿用：%q", day)
+	}
+}
+
+func TestMarkStockListReused(t *testing.T) {
+	d := HealthDomain{Status: HealthOK, Detail: "5400 只证券都有名称"}
+	MarkStockListReused(&d, "2026-12-21", 1)
+	if d.Status != HealthOK || d.Fix != nil {
+		t.Fatalf("沿用 1 天以内不报：%+v", d)
+	}
+	MarkStockListReused(&d, "2026-12-21", 2)
+	if d.Status != HealthPartial || !strings.Contains(d.Detail, "2026-12-21") || !strings.Contains(d.Detail, "新股可能缺失") || d.Fix == nil || d.Fix.Action != "sync.stocks" {
+		t.Fatalf("沿用超过 1 天要报：%+v", d)
+	}
+	bad := HealthDomain{Status: HealthMissing, Detail: "还没有证券名称", Fix: &HealthFix{Action: "sync.names"}}
+	MarkStockListReused(&bad, "2026-12-21", 3)
+	if bad.Status != HealthMissing || bad.Fix.Action != "sync.names" || !strings.Contains(bad.Detail, "2026-12-21") {
+		t.Fatalf("更严重的问题保留，只补一句：%+v", bad)
+	}
+}
+
+// 清单正常、日线源中途坏掉：有历史的股票连续失败到上限就停；还没有日线的和基金失败不计数。
+func TestSyncStopsAfterConsecutiveStockFailures(t *testing.T) {
+	src := &flakyList{barsErr: errors.New("EOF")}
+	run := func(tasks []stockBarTask, ignore map[string]bool) (int64, error) {
+		st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		r := NewRunner(st, nil, market.CN, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		r.SetStocks([]ds.StockSource{src}, 2)
+		src.barCalls.Store(0)
+		changed := false
+		err = r.syncStockTasksUntil(r.withRuntime(context.Background()), context.Background(), tasks, &changed, false, stockMaxFails, ignore)
+		return src.barCalls.Load(), err
+	}
+	var stocks, funds []stockBarTask
+	ignore := map[string]bool{}
+	for i := range 600 {
+		stocks = append(stocks, stockBarTask{fmt.Sprintf("600%03d", i), ds.KindStock, "2026-12-01"})
+		funds = append(funds, stockBarTask{fmt.Sprintf("510%03d", i), ds.KindFund, "2026-12-01"})
+		ignore[stocks[i].code] = true
+	}
+	if n, err := run(stocks, nil); err == nil || !strings.Contains(err.Error(), "连续 200 只") || n > stockMaxFails+10 {
+		t.Fatalf("应当停在 200 只左右：请求 %d 次，err=%v", n, err)
+	}
+	if n, _ := run(stocks, ignore); n != 600 {
+		t.Fatalf("还没有日线的失败不应中断：请求 %d 次", n)
+	}
+	if n, err := run(funds, nil); n != 600 || err != nil {
+		t.Fatalf("基金失败不应中断：请求 %d 次，err=%v", n, err)
 	}
 }
 
