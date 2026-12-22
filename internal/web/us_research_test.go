@@ -370,6 +370,29 @@ func TestUSFinancialsEPSBasis(t *testing.T) {
 	if r := get("TSM"); r.Estimate == nil || r.Estimate.EPS != nil || r.Estimate.Revenue == nil {
 		t.Fatalf("TSM 一致预期不写 EPS、营收照写：%+v", r.Estimate)
 	}
+	// 2026-12-22 实查：SONY（清单类型 adr、财报 JPY）的 Yahoo EPS 预期是 USD，插件却标成 JPY；NVO（DKK）两边一致但尚未纳入。
+	// 只有 USD 和已查实一致的 CNY 照写 EPS，其余（不论是不是 adr）第一行不写 EPS，营收、评级、目标价照写
+	if _, err := st.UpsertIntlSecurities(ctx, []store.IntlSecurity{
+		{Market: "US", Symbol: "SONY", Exchange: "NYSE", NameCN: "索尼", Type: "adr", Currency: "USD", Lot: 1},
+		{Market: "US", Symbol: "NVO", Exchange: "NYSE", NameCN: "诺和诺德", Type: "stock", Currency: "USD", Lot: 1},
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for sym, cur := range map[string]string{"SONY": "JPY", "NVO": "DKK"} {
+		if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: sym, EpsEstimate: fin(0.39), RevenueEstimate: fin(3.9e12), Currency: cur,
+			TargetMean: fin(30), TargetCurrency: "USD", Source: "yahoo"}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := get("SONY"); r.Estimate == nil || r.Estimate.EPS != nil || r.Estimate.Revenue == nil || r.Estimate.TargetMean == nil || !r.EstimateADS {
+		t.Fatalf("SONY（adr、JPY）一致预期不写 EPS、其余照写：%+v estimate=%+v", r, r.Estimate)
+	}
+	if r := get("NVO"); r.Estimate == nil || r.Estimate.EPS != nil || r.Estimate.Revenue == nil {
+		t.Fatalf("NVO（DKK）一致预期不写 EPS：%+v", r.Estimate)
+	}
+	if !usEstimateEPSCurrencyOK("USD") || !usEstimateEPSCurrencyOK("CNY") || !usEstimateEPSCurrencyOK("") || usEstimateEPSCurrencyOK("JPY") || usEstimateEPSCurrencyOK("TWD") {
+		t.Fatal("usEstimateEPSCurrencyOK")
+	}
 	// 没有季度数据（没加自选）时按一致预期的币种判断，同样不写 EPS
 	if _, err := st.UpsertIntlSecurities(ctx, []store.IntlSecurity{{Market: "US", Symbol: "ASML", Exchange: "NASDAQ", NameCN: "阿斯麦", Type: "stock", Currency: "USD", Lot: 1}}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -425,9 +448,9 @@ func TestUSFinancialsEstimateStatus(t *testing.T) {
 		r.EstimateState.Reason != "插件的上游暂时不可用" {
 		t.Fatalf("失败时：estimate=%+v state=%+v", r.Estimate, r.EstimateState)
 	}
-	// 没有分析师覆盖（插件答 none）：写“没有”，不是“取不到”
+	// 没有分析师覆盖（插件答 none）属于“本来就没有”：不写“取不到”，也不另写一行
 	_ = st.SetIntlFetchState(ctx, "US", "ACU", store.IntlDatasetEstimates, store.IntlFetchNone, "", "", now)
-	if r := get("ACU"); r.Estimate != nil || r.EstimateState == nil || r.EstimateState.Kind != "none" {
-		t.Fatalf("没有覆盖：%+v", r.EstimateState)
+	if r := get("ACU"); r.Estimate != nil || r.EstimateState != nil {
+		t.Fatalf("没有覆盖时不应有状态：%+v", r.EstimateState)
 	}
 }

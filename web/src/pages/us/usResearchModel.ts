@@ -67,15 +67,15 @@ export function bjShortTime(ms: number | undefined): string {
 // ---- 一致预期（“财务”页签第一行） ----
 
 /**
- * “一致预期（Yahoo，12-20）：本季 EPS 预期（经调整）$2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00”。
- * ads（清单类型是 adr）时 EPS 写“本季 EPS 预期（每份 ADS，经调整）”。口径的长说明放悬停（estimateTitle），页面文字保持短。
+ * “一致预期（Yahoo，12-20）：本季 EPS 预期（分析师口径）$2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00”。
+ * ads（清单类型是 adr）时 EPS 写“本季 EPS 预期（每份 ADS，分析师口径）”。口径的长说明放悬停（estimateTitle），页面文字保持短。
  * 哪一段没有就不写哪一段；全没有返回空串（这一行不出现）。
  */
 export function estimateLine(e: USEstimate | null | undefined, ads = false): string {
   if (!e) return ''
   const parts: string[] = []
   const eps = fmtPerShare(e.epsEstimate, e.currency)
-  if (eps) parts.push(`本季 EPS 预期（${ads ? '每份 ADS，' : ''}经调整）${eps}`)
+  if (eps) parts.push(`本季 EPS 预期（${ads ? '每份 ADS，' : ''}分析师口径）${eps}`)
   const rev = fmtBigMoney(e.revenueEstimate, e.currency)
   if (rev) parts.push(`营收 ${rev}`)
   const r = e.ratings
@@ -103,12 +103,10 @@ export function estimateTitle(e: USEstimate | null | undefined, ads = false): st
 
 /**
  * 一致预期的同步状况（只在需要说的时候有一行）：
- *   - none：本来就没有分析师覆盖 →“没有一致预期”；
  *   - failed：确实同步失败 →“一致预期暂时取不到（12-23 起）· 上次取到：12-22”（没有上次的数据就只写前半句）；悬停写原因。
  */
 export function estimateStatusLine(st: USFinancialsResp['estimateState']): { text: string; title: string; warn: boolean } | null {
   if (!st) return null
-  if (st.kind === 'none') return { text: '没有一致预期', title: '没有分析师覆盖这只股票（Yahoo 没有一致预期）', warn: false }
   if (st.kind !== 'failed') return null
   const since = bjShortDate(st.since)
   const last = bjShortDate(st.lastOk)

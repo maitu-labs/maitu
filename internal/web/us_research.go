@@ -233,7 +233,13 @@ func usEPSBasis(secType string, quarters []usFinQuarter, estCurrency string) (hi
 	return "", false
 }
 
-// usEstimateStatus 是一致预期的同步状况：none = 本来就没有分析师覆盖；failed = 同步失败（since 起），lastOk 是上次取到的时间（没有为空）。
+// usEstimateEPSCurrencyOK：一致预期里的 EPS 币种可信（USD，或已查实与 Yahoo earningsCurrency 一致的 CNY）。币种为空时不当作不可信。
+func usEstimateEPSCurrencyOK(cur string) bool {
+	return cur == "" || cur == "USD" || cur == "CNY"
+}
+
+// usEstimateStatus 是一致预期的同步状况：只在确实同步失败（failed，since 起）时给；lastOk 是上次取到的时间（没有为空）。
+// 没有分析师覆盖属于“本来就没有”，不给（页面不写一行）。
 type usEstimateStatus struct {
 	Kind   string `json:"kind"`
 	Since  string `json:"since,omitempty"`
@@ -241,24 +247,16 @@ type usEstimateStatus struct {
 	Reason string `json:"reason,omitempty"` // G3a 的白话原因（悬停时显示）
 }
 
-// usEstimateStatusOf：只在确实同步失败、或确认没有覆盖时给；没同步过、还在取（pending）、正常时为 nil。
+// usEstimateStatusOf：只在确实同步失败时给；没同步过、还在取（pending）、正常、没有覆盖（none）时为 nil。
 func usEstimateStatusOf(est *store.IntlEstimate, st store.IntlFetchState, has bool) *usEstimateStatus {
-	if !has {
+	if !has || st.Status != store.IntlFetchFailed {
 		return nil
 	}
-	switch st.Status {
-	case store.IntlFetchFailed:
-		out := &usEstimateStatus{Kind: store.IntlFetchFailed, Since: st.FailedSince, Reason: st.Reason}
-		if est != nil {
-			out.LastOK = est.FetchedAt
-		}
-		return out
-	case store.IntlFetchNone, store.IntlFetchOK:
-		if est == nil { // 插件答 none，或记录里一样能显示的都没有
-			return &usEstimateStatus{Kind: store.IntlFetchNone}
-		}
+	out := &usEstimateStatus{Kind: store.IntlFetchFailed, Since: st.FailedSince, Reason: st.Reason}
+	if est != nil {
+		out.LastOK = est.FetchedAt
 	}
-	return nil
+	return out
 }
 
 // usFinQuarters 从库里的行挑出最近 max 个单季（库里已按报告期从新到旧），返回各期币种是否一致与最新的取数时间。
@@ -328,10 +326,11 @@ func (s *Server) securityUSFinancials(w http.ResponseWriter, r *http.Request) {
 				out.Quarters[i].EPS = nil
 			}
 		}
-		// 财报币种不是 USD、又不是 adr（TSM）：插件 0.2.0 把 financialCurrency 同时当成 EPS 和营收预期的币种，
-		// 而 Yahoo 的 TSM EPS 预期其实是每份 ADS 的美元（earningsCurrency=USD、营收是 TWD），协议只有一个 currency 字段表达不了。
-		// EPS 预期的币种和口径都不可靠：第一行不写 EPS，营收预期、评级、目标价照写。
-		if out.EPSHidden == usEPSHiddenCurrency && est != nil && est.EPS != nil {
+		// EPS 预期的币种：插件 0.2.0 把 financialCurrency 同时当成 EPS 和营收预期的币种（协议只有一个 currency 字段），
+		// 而 Yahoo earningsTrend 的 earningsCurrency 可能不同。2026-12-22 实查：TSM（TWD 财报）、TM、SONY（JPY 财报）的 EPS 预期是 USD；
+		// BABA、PDD、JD 的是 CNY，与财报一致；NVO 都是 DKK。所以只在币种是 USD 或已查实一致的 CNY 时写 EPS，
+		// 其余第一行不写 EPS（营收预期、评级、目标价照写），等协议加 epsCurrency 后再放开。
+		if est != nil && est.EPS != nil && !usEstimateEPSCurrencyOK(est.Currency) {
 			e := *est
 			e.EPS = nil
 			est = nil

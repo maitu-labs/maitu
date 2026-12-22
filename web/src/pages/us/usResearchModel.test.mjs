@@ -42,11 +42,11 @@ test('v8-G3b: consensus line writes only the parts it has; nothing → no line',
     ratings: { strongBuy: 6, buy: 20, hold: 12, sell: 3, strongSell: 3 }, targetMean: 310, targetHigh: 360, targetLow: 200, targetCurrency: 'USD',
     asOf: '2026-12-20T02:00:00Z', source: 'yahoo',
   }
-  assert.equal(estimateLine(full), '一致预期（Yahoo，12-20）：本季 EPS 预期（经调整）$2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00')
+  assert.equal(estimateLine(full), '一致预期（Yahoo，12-20）：本季 EPS 预期（分析师口径）$2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00')
   // BABA（adr）：预期按每份 ADS、是 CNY，目标价是 USD
   assert.equal(
     estimateLine({ ...full, epsEstimate: 15.01, revenueEstimate: 280000000000, currency: 'CNY', targetMean: 190, targetCurrency: 'USD', ratings: null }, true),
-    '一致预期（Yahoo，12-20）：本季 EPS 预期（每份 ADS，经调整）15.01 元人民币 · 营收 2,800.00 亿元人民币 · 目标均价 $190.00',
+    '一致预期（Yahoo，12-20）：本季 EPS 预期（每份 ADS，分析师口径）15.01 元人民币 · 营收 2,800.00 亿元人民币 · 目标均价 $190.00',
   )
   // 口径的长说明只在悬停里
   assert.match(estimateTitle(full), /经调整口径.*GAAP EPS 不同；对应财季结束于 2026-12-31$/)
@@ -126,7 +126,6 @@ test('v8-G3b follow-up: EPS hidden note and consensus status only say what is tr
   assert.equal(epsHiddenNote('currency'), '财报币种与股价不同，EPS 未列出', 'TSM: do not claim it is an ADS')
   assert.equal(epsHiddenNote(undefined), '')
   assert.equal(estimateStatusLine(undefined), null, 'never synced / pending / ok → nothing')
-  assert.deepEqual(estimateStatusLine({ kind: 'none' }), { text: '没有一致预期', title: '没有分析师覆盖这只股票（Yahoo 没有一致预期）', warn: false })
   assert.deepEqual(estimateStatusLine({ kind: 'failed', since: '2026-12-23T01:00:00Z', lastOk: '2026-12-22T09:00:00Z', reason: '插件的上游暂时不可用' }),
     { text: '一致预期暂时取不到（12-23 起）· 上次取到：12-22', title: '插件的上游暂时不可用', warn: true })
   assert.equal(estimateStatusLine({ kind: 'failed', since: '2026-12-23T01:00:00Z' }).text, '一致预期暂时取不到（12-23 起）', 'no previous data → no “上次取到”')

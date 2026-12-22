@@ -2061,6 +2061,6 @@ export type USFinancialsResp = {
   estimateAds?: boolean
   /** 季度表不列 EPS 的原因：adr（东财按普通股，预期按每份 ADS）| currency（财报币种不是 USD）。 */
   epsHidden?: 'adr' | 'currency'
-  /** 一致预期本来没有（none）或确实同步失败（failed）；其余情况不给。 */
-  estimateState?: { kind: 'none' | 'failed'; since?: string; lastOk?: string; reason?: string }
+  /** 一致预期确实同步失败（failed）时给出；没有分析师覆盖、没同步过、还在取时不给。 */
+  estimateState?: { kind: 'failed'; since?: string; lastOk?: string; reason?: string }
 }
