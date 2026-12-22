@@ -34,18 +34,18 @@ test('有能用的渠道就不提示；状态没读到也不提示', () => {
   }
 })
 
-test('渠道能用但这一类的总开关关着：只提示这一类，指向对应开关', () => {
+test('勾了提案推送但总开关关着：指向总开关；资讯推送没开是用户自己的选择，不提示', () => {
   const off = status('ready', { opsAlerts: false, newsPush: false })
-  assert.equal(channelHint('news', off).settingKey, 'news.push.enabled')
   assert.equal(channelHint('pmProposal', off).settingKey, 'notify.opsAlerts')
-  for (const feature of ['alert', 'strategy', 'timing', 'auto']) assert.equal(channelHint(feature, off), null)
+  for (const feature of ['alert', 'news', 'strategy', 'timing', 'auto']) assert.equal(channelHint(feature, off), null)
   // 没有渠道时先说渠道，不说开关
-  assert.equal(channelHint('news', status('none', { newsPush: false })).reason, 'none')
+  assert.equal(channelHint('pmProposal', status('none', { opsAlerts: false })).reason, 'none')
+  for (const state of ['none', 'disabled', 'broken']) assert.equal(channelHint('news', status(state, { newsPush: false })), null, state)
 })
 
 test('提示去的设置项都登记过', () => {
   const keys = new Set(SETTING_ITEMS.map((item) => item.key))
-  for (const key of ['notify.channels', 'news.push.enabled', 'notify.opsAlerts']) assert.ok(keys.has(key), key)
+  for (const key of ['notify.channels', 'notify.opsAlerts']) assert.ok(keys.has(key), key)
 })
 
 test('渲染：一行短句加直达链接，解释在悬浮里；配好后什么都不输出', () => {

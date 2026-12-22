@@ -1,6 +1,7 @@
 // 「开着提醒却没有推送渠道」的共用判断与文案（v9）。渠道能不能用由后端判一次（GET /api/notify/status，
 // internal/job/notify_status.go），这里只把状态翻成一句短提示和一个去处；各页用 ui/ChannelHint，不各写一份。
-// 告警、策略巡检、简报都固定发给所有启用的机器人，没有“按类选渠道”；只有资讯和运维告警另有总开关，关着时等于没有渠道。
+// 告警、策略巡检、简报都固定发给所有启用的机器人，没有“按类选渠道”；资讯推送默认关，关着是用户自己的选择，不提示；开着却没有可用渠道才提示。
+// Polymarket 提案的推送另受“异常与中断告警”总开关管，勾了提案推送而总开关没开时也提示。
 import type { NotifyStatus } from './api/types.ts'
 
 /** alert 盯盘与复合告警；news 资讯弹出；strategy 策略收盘监控；timing 择时信号；auto 简报等自动推送；pmProposal Polymarket 提案。 */
@@ -35,7 +36,6 @@ const REASONS = {
 
 /** 这项功能要靠哪个总开关才会外发；开着时返回 null。 */
 function closedSwitch(feature: PushFeature, status: NotifyStatus): { action: string; settingKey: string; tip: string } | null {
-  if (feature === 'news' && !status.newsPush) return { action: '去打开资讯推送', settingKey: 'news.push.enabled', tip: '机器人已配好，但“资讯推送到机器人”没打开。' }
   if (feature === 'pmProposal' && !status.opsAlerts) return { action: '去打开异常告警', settingKey: 'notify.opsAlerts', tip: '提案随“异常与中断告警”一起推送，这个开关没打开。' }
   return null
 }
@@ -43,6 +43,7 @@ function closedSwitch(feature: PushFeature, status: NotifyStatus): { action: str
 /** 能外发时返回 null（不提示）；状态还没读到或读取失败也不提示，避免误报。 */
 export function channelHint(feature: PushFeature, status: NotifyStatus | null | undefined): ChannelHintText | null {
   if (!status) return null
+  if (feature === 'news' && !status.newsPush) return null
   const { text, tip } = FEATURES[feature]
   if (status.state !== 'ready') {
     const reason = REASONS[status.state]
