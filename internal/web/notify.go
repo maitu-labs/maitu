@@ -19,16 +19,18 @@ import (
 type channelOut struct {
 	store.NotifyChannel
 	KindLabel string `json:"kindLabel"`
+	Usable    bool   `json:"usable"` // 启用且能发（job.Pusher.ChannelUsable）；启用却为 false 时设置页标“发不出去”
 }
 
-func maskChannel(c store.NotifyChannel) channelOut {
+func (s *Server) maskChannel(c store.NotifyChannel) channelOut {
+	usable := s.pusher.ChannelUsable(c)
 	k, ok := notify.Lookup(c.Kind)
 	if !ok { // 插件已移除：不知道哪些字段敏感，全部隐藏
 		c.Config = map[string]string{}
-		return channelOut{c, c.Kind}
+		return channelOut{c, c.Kind, usable}
 	}
 	c.Config = k.Mask(c.Config)
-	return channelOut{c, k.Label}
+	return channelOut{c, k.Label, usable}
 }
 
 func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +42,7 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]channelOut, 0, len(chs))
 	for _, c := range chs {
-		out = append(out, maskChannel(c))
+		out = append(out, s.maskChannel(c))
 	}
 	logs, err := s.store.RecentNotifyLogs(ctx, 20)
 	if err != nil {
@@ -78,6 +80,25 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 		"scheduleStart":    schedStart,
 		"scheduleDeadline": schedDeadline,
 	})
+}
+
+// notifyStatus GET /api/notify/status：推送渠道可用情况与总开关，告警弹窗等处据此提示“只在页面打开时提醒”。
+// 不含渠道配置；newsPush 是资讯推送开关（news.push.enabled），关着时资讯有渠道也不推。
+func (s *Server) notifyStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := s.pusher.Status(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	cfg, err := s.currentConfig(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		job.NotifyStatus
+		NewsPush bool `json:"newsPush"`
+	}{st, cfg.News.Push.Enabled})
 }
 
 type channelReq struct {
@@ -138,7 +159,7 @@ func (s *Server) saveChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(ctx, "notify.channel", strconv.FormatInt(id, 10), map[string]any{"kind": req.Kind, "name": name, "enabled": req.Enabled})
-	writeJSON(w, http.StatusOK, maskChannel(c))
+	writeJSON(w, http.StatusOK, s.maskChannel(c))
 }
 
 func (s *Server) channelByPath(w http.ResponseWriter, r *http.Request) (store.NotifyChannel, bool) {

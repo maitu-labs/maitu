@@ -13,6 +13,7 @@ import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './com
 import { mergeWatchSnapshot, missedAlertLogs, watchSnapshot } from './priceAlertsModel'
 import { ErrorState, LoadingState } from './ui/StateViews'
 import { SecName } from './ui/SecName'
+import { ChannelHint } from './ui/ChannelHint'
 import { HoverTip } from './ui/Term'
 import { hashHref } from './ui/stateViewsModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type QuoteSnap } from './hooks/quoteStore'
@@ -378,6 +379,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
         </div>
         <p className="muted m-0 text-xs">首次取值建立基线，穿越阈值时触发。{metric === 'pe_pct' || metric === 'rsi14' ? '收盘同步后检查。' : kind === 'crypto' ? '涨跌幅使用交易对的 24 小时变化。' : kind === 'us' ? (metric === 'change_pct' ? '涨跌幅相对上一个常规时段收盘。' : '') : '在 A 股交易时段检查。'}</p>
         {kind === 'us' && <p className="m-0 text-xs text-[var(--ink-2)]" data-alert-part="us-session">{US_SESSION_NOTE}</p>}
+        <ChannelHint feature="alert" />
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={target ? onClose : () => { setCreating(false); setError('') }}>取消</button>
           <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? '保存中…' : '保存告警'}</button>
@@ -389,6 +391,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
           </div>
           <button type="button" className="btn" disabled={loading} onClick={() => startEdit(null)}><BellPlus className="h-4 w-4" /> 新建告警</button>
         </div>
+        <ChannelHint feature="alert" />
         {loading ? <LoadingState inline label="正在读取告警…" className="px-3 py-3" /> : section === 'rules' ? (
           items.length === 0 ? <p className="muted text-sm">还没有盯盘告警。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
             {items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
