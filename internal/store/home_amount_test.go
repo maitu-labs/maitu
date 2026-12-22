@@ -15,7 +15,7 @@ func TestPrevDayStockAmount(t *testing.T) {
 	}
 	defer st.Close()
 	ctx := t.Context()
-	if total, day, err := st.PrevDayStockAmount(ctx, 20261211); err != nil || total != 0 || day != 0 {
+	if total, day, _, err := st.PrevDayStockAmount(ctx, 20261211); err != nil || total != 0 || day != 0 {
 		t.Fatalf("空库：%v %d %v", total, day, err)
 	}
 	row := func(date string, amount float64) ds.StockExt {
@@ -33,14 +33,17 @@ func TestPrevDayStockAmount(t *testing.T) {
 	if err := st.SaveStockExt(ctx, ext); err != nil {
 		t.Fatal(err)
 	}
-	total, day, err := st.PrevDayStockAmount(ctx, 20261211)
+	total, day, stocks, err := st.PrevDayStockAmount(ctx, 20261211)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if day != 20261210 || total != 14e8 {
 		t.Fatalf("12-11 之前最近一个交易日是 12-10，只算沪深 A 股：%v %d", total, day)
 	}
-	if total, day, err = st.PrevDayStockAmount(ctx, 20261210); err != nil || day != 20261209 || total != 1e8 {
+	if stocks != 4 {
+		t.Fatalf("合计里有成交额的沪深 A 股只数：%d，应为 4", stocks)
+	}
+	if total, day, _, err = st.PrevDayStockAmount(ctx, 20261210); err != nil || day != 20261209 || total != 1e8 {
 		t.Fatalf("12-10 之前：%v %d %v", total, day, err)
 	}
 }

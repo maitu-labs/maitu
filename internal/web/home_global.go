@@ -82,7 +82,7 @@ func (s *Server) homeGlobal(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := s.now()
 	resp := homeGlobalResponse{AsOf: now.In(ds.Shanghai).Format(time.RFC3339), US: []homeGlobalRow{}, Crypto: []homeGlobalRow{}}
-	us, crypto := s.usInstalled(), s.opt.Crypto.Configured()
+	us, crypto := s.usInstalled(), s.opt.Crypto.Configured() && s.opt.Modules.Crypto(ctx)
 	if us || crypto {
 		alerts := s.homeGlobalAlerts(ctx, now)
 		var wg sync.WaitGroup

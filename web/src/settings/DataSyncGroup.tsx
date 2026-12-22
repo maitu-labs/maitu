@@ -126,7 +126,7 @@ export function DataSyncGroup({ config, onConfig, onAudit }: { config: AppConfig
         <DataMaintenance onChanged={onAudit} />
       </SettingGroup>
 
-      <CryptoSettings config={config} onConfig={(c) => { onConfig(c); onAudit() }} />
+      <CryptoSettings collect config={config} onConfig={(c) => { onConfig(c); onAudit() }} />
     </>
   )
 }

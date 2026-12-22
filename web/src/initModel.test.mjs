@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatDuration, initHeadline, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
+import { formatDuration, initHasProgress, initHeadline, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
 
 const phase = (key, state, extra = {}) => ({ key, label: key, unlocks: '', estimate: '约 1 分钟', state, ...extra })
 const status = (state, phases, extra = {}) => ({ state, phases, needed: false, ...extra })
@@ -38,6 +38,16 @@ test('full-market phase shows coverage and ETA instead of a bare number', () => 
   assert.equal(initPhasePercent(phase('core', 'running')), null)
   assert.equal(initPhaseNote(phase('core', 'pending'), status('running', [])), '预计约 1 分钟')
   assert.equal(initPhaseNote(phase('names', 'partial', { detail: '只取到 0 条名称' }), status('running', [])), '只取到 0 条名称')
+})
+
+test('v9 L13-C: industry classification shows its own progress and note', () => {
+  const boards = phase('boards', 'running', { done: 12, total: 160, detail: '已取 12 / 160 个行业，大约还要 3 分钟' })
+  assert.equal(initPhasePercent(boards), 8)
+  assert.equal(initHasProgress(boards), true)
+  assert.equal(initPhaseNote(boards, status('running', [boards])), '已取 12 / 160 个行业，大约还要 3 分钟')
+  assert.equal(initHasProgress(phase('boards', 'running')), false, 'no bar before the list is in')
+  assert.equal(initHasProgress(phase('boards', 'done', { done: 160, total: 160 })), false)
+  assert.equal(initHasProgress(phase('core', 'running', { done: 1, total: 2 })), false)
 })
 
 test('durations', () => {
