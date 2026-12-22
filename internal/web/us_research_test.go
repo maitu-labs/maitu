@@ -357,6 +357,29 @@ func TestUSFinancialsEPSBasis(t *testing.T) {
 	if r := get("AAPL"); r.EPSHidden != "" || r.EstimateADS || r.Quarters[0].EPS == nil || *r.Quarters[0].EPS != 2.11 {
 		t.Fatalf("AAPL：%+v", r)
 	}
+	// 一致预期：BABA 的 EPS 照写（每份 ADS、CNY）；TSM 插件把 EPS 标成 TWD（Yahoo 实为每份 ADS 的美元），币种不可靠，第一行不写 EPS，营收预期照写
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "BABA", EpsEstimate: fin(15.01), RevenueEstimate: fin(3e11), Currency: "CNY", Source: "yahoo"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "TSM", EpsEstimate: fin(5.16), RevenueEstimate: fin(1.7e12), Currency: "TWD", Source: "yahoo"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if r := get("BABA"); r.Estimate == nil || r.Estimate.EPS == nil || *r.Estimate.EPS != 15.01 {
+		t.Fatalf("BABA 一致预期 EPS 应照写：%+v", r.Estimate)
+	}
+	if r := get("TSM"); r.Estimate == nil || r.Estimate.EPS != nil || r.Estimate.Revenue == nil {
+		t.Fatalf("TSM 一致预期不写 EPS、营收照写：%+v", r.Estimate)
+	}
+	// 没有季度数据（没加自选）时按一致预期的币种判断，同样不写 EPS
+	if _, err := st.UpsertIntlSecurities(ctx, []store.IntlSecurity{{Market: "US", Symbol: "ASML", Exchange: "NASDAQ", NameCN: "阿斯麦", Type: "stock", Currency: "USD", Lot: 1}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "ASML", EpsEstimate: fin(15.39), Currency: "EUR", TargetMean: fin(1967), TargetCurrency: "USD", Source: "yahoo"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if r := get("ASML"); r.EPSHidden != "currency" || r.Estimate == nil || r.Estimate.EPS != nil || r.Estimate.TargetMean == nil {
+		t.Fatalf("ASML（没有季度数据、预期 EUR）：%+v estimate=%+v", r, r.Estimate)
+	}
 }
 
 // v8-G3b 跟进：一致预期只在确实同步失败时写“取不到”；没有分析师覆盖写“没有”；没同步过、还在取时什么都不写。

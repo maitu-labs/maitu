@@ -218,9 +218,12 @@ const (
 
 // usEPSBasis 判断季度表的 EPS 能不能和一致预期并排。换算比例（每份 ADS 是几股）东财、Yahoo 都不给，
 // 而且一边是 GAAP、一边是经调整，换算了也不可比（BABA 2026-09-30：GAAP 每份 ADS 26.96 元，经调整 8.10 元），所以不换算，只决定列不列。
-func usEPSBasis(secType string, quarters []usFinQuarter) (hidden string, ads bool) {
+func usEPSBasis(secType string, quarters []usFinQuarter, estCurrency string) (hidden string, ads bool) {
 	if secType == "adr" {
 		return usEPSHiddenADR, true
+	}
+	if estCurrency != "" && estCurrency != "USD" { // 没有季度数据时也按一致预期的币种判断（TSM 未加自选）
+		return usEPSHiddenCurrency, false
 	}
 	for _, q := range quarters {
 		if q.Currency != "" && q.Currency != "USD" {
@@ -315,10 +318,25 @@ func (s *Server) securityUSFinancials(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(out.Quarters) > 0 || est != nil {
 		sec, _, _ := s.store.IntlSecurity(ctx, job.USMarketID, code)
-		out.EPSHidden, out.EstimateADS = usEPSBasis(sec.Type, out.Quarters)
+		estCur := ""
+		if est != nil {
+			estCur = est.Currency
+		}
+		out.EPSHidden, out.EstimateADS = usEPSBasis(sec.Type, out.Quarters, estCur)
 		if out.EPSHidden != "" {
 			for i := range out.Quarters {
 				out.Quarters[i].EPS = nil
+			}
+		}
+		// 财报币种不是 USD、又不是 adr（TSM）：插件 0.2.0 把 financialCurrency 同时当成 EPS 和营收预期的币种，
+		// 而 Yahoo 的 TSM EPS 预期其实是每份 ADS 的美元（earningsCurrency=USD、营收是 TWD），协议只有一个 currency 字段表达不了。
+		// EPS 预期的币种和口径都不可靠：第一行不写 EPS，营收预期、评级、目标价照写。
+		if out.EPSHidden == usEPSHiddenCurrency && est != nil && est.EPS != nil {
+			e := *est
+			e.EPS = nil
+			est = nil
+			if usEstimateShowable(e) {
+				est = &e
 			}
 		}
 	}
