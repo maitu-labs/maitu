@@ -1,8 +1,11 @@
 """发版、快速开始、镜像清理脚本的离线测试：python3 -m unittest discover -s .github/scripts/tests"""
 import datetime as dt
+import json
+import os
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import image_cleanup  # noqa: E402
@@ -179,6 +182,50 @@ class ImageCleanup(unittest.TestCase):
         self.assertEqual(self.doomed(versions, open_prs=[3], only_pr=1), {"a"})
         # 关闭后马上又打开的不删。
         self.assertEqual(self.doomed(versions, open_prs=[1, 3], only_pr=1), set())
+
+
+class FakeRequest:
+    """代替 image_cleanup.request：按地址返回数据，记下删除请求。"""
+
+    def __init__(self, routes):
+        self.routes, self.deleted = routes, []
+
+    def __call__(self, url, headers, method="GET"):
+        path = url.removeprefix("https://api.github.com")
+        if method == "DELETE":
+            self.deleted.append(path)
+            return b"", {}
+        if path not in self.routes:
+            raise image_cleanup.NotFound(url)
+        return json.dumps(self.routes[path]).encode(), {}
+
+
+class GitHubApi(unittest.TestCase):
+    def client(self, owner_type, routes):
+        fake = FakeRequest({"/users/Own": {"type": owner_type}, **routes})
+        for patcher in (
+            mock.patch.object(image_cleanup, "request", fake),
+            mock.patch.dict(os.environ, {"GITHUB_API_URL": "https://api.github.com"}),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return image_cleanup.GitHub("Own/Repo", "t"), fake
+
+    def test_package_path_by_owner_type(self):
+        self.assertEqual(self.client("User", {})[0].package, "/users/Own/packages/container/repo")
+        self.assertEqual(
+            self.client("Organization", {})[0].package, "/orgs/Own/packages/container/repo"
+        )
+
+    def test_delete_only_if_tags_unchanged(self):
+        base = "/orgs/Own/packages/container/repo/versions/"
+        raw = lambda *tags: {"id": 1, "name": "d", "created_at": "", "updated_at": "",
+                             "metadata": {"container": {"tags": list(tags)}}}
+        gh, fake = self.client("Organization", {base + "1": raw("pr-1"), base + "2": raw("main")})
+        self.assertTrue(gh.delete({"id": 1, "tags": ["pr-1"]}))
+        self.assertFalse(gh.delete({"id": 2, "tags": ["pr-1"]}))
+        self.assertFalse(gh.delete({"id": 3, "tags": []}))
+        self.assertEqual(fake.deleted, [base + "1"])
 
 
 if __name__ == "__main__":
