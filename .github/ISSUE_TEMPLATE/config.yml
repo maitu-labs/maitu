@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞
+    url: https://github.com/maitu-labs/maitu/security/advisories/new
+    about: 请私下报告，不要发公开 issue。
+  - name: 插件的问题
+    url: https://github.com/maitu-labs/maitu-plugins/issues
+    about: 美股、同花顺等插件的问题请提到插件仓库。
+  - name: 常见问题
+    url: https://github.com/maitu-labs/maitu#常见问题
+    about: 没有数据、被限流、忘了口令等，先看这里。

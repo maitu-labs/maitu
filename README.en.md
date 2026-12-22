@@ -1,0 +1,35 @@
+# Maitu (脉图投研)
+
+**A self-hosted research tool for China A-share investors. It shows how hot or cold the market is, and covers quotes and charts, stock screening, strategy backtests and paper trading. Your data stays on your own machine.**
+
+US stocks (via a plugin), crypto and an AI assistant are optional. Maitu does not connect to any broker and never places real orders. The user interface and most of the documentation are in Chinese; this page is only a short introduction.
+
+[Full README in Chinese](README.md)
+
+## Quick start
+
+You need a Linux machine with Docker, at least 2 GB of memory and 5 GB of free disk space.
+
+```bash
+mkdir -p maitu/data && cd maitu && sudo chown 65532:65532 data
+docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
+sudo cat data/setup-token
+```
+
+Open <http://127.0.0.1:8080>, paste the token printed by the last command, and set a password. Maitu then starts downloading data by itself. The home page is usable after a few minutes; history for the whole market takes several hours in the background.
+
+Do not expose the port to the internet before you have set a password.
+
+Single-file builds for Linux, Windows and macOS (Apple silicon) are on the [Releases](https://github.com/maitu-labs/maitu/releases) page.
+
+## Links
+
+- [Deployment](docs/deploy.md) · [Configuration](docs/configuration.md) · [Changelog](CHANGELOG.md)
+- [Official plugins](https://github.com/maitu-labs/maitu-plugins) · [Plugin protocol](docs/plugin-protocol.md)
+- [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
+
+## Disclaimer and license
+
+Data comes from free public endpoints that may change, be delayed or stop working. You are responsible for following each provider's terms. Nothing in Maitu is investment advice.
+
+Licensed under [AGPL-3.0](LICENSE): if you modify Maitu and let others use it over a network, you must offer them your modified source code. The plugin repository and SDK are MIT-licensed. Third-party components are listed in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

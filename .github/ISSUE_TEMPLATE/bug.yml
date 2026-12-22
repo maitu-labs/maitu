@@ -1,0 +1,51 @@
+name: 出错了
+description: 功能不正常、报错、数据明显不对
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 截图和日志里请先去掉口令、密钥、机器人地址、服务器地址和真实持仓。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 你做了什么，看到了什么，本来应该是什么样。数据不对时写清代码、日期、页面上的数和你认为正确的数。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎么重现
+      placeholder: |
+        1. 打开……
+        2. 点……
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 点右上角 ⚙，菜单最下面一行。
+      placeholder: v1.0.0 · abc1234
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: 怎么装的
+      options:
+        - Docker 镜像（:latest）
+        - Docker 镜像（-duckdb）
+        - 单文件程序
+        - 从源码构建
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 系统和浏览器
+      placeholder: Ubuntu 24.04，Chrome 140
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 有的话贴上来。Docker 用 `docker logs --tail 100 maitu`；数据源的问题可以附上 `mt doctor` 的输出。
+      render: text

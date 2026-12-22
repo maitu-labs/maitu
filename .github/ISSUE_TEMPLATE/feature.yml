@@ -1,0 +1,20 @@
+name: 想要一个功能
+description: 新功能，或者现有功能怎么改更好用
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 遇到了什么不方便
+      description: 先说你想完成什么事，现在卡在哪里。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望怎么样
+  - type: textarea
+    id: source
+    attributes:
+      label: 需要的数据从哪里来
+      description: 如果要用新的数据，写上免费、公开的来源。
