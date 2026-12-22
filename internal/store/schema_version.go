@@ -17,6 +17,10 @@ import (
 // 所以不要顺手加。
 const SchemaVersion = 1
 
+// schemaFingerprint 是三段建表语句与迁移名单的指纹，只给 TestSchemaFingerprint 用：改了结构或迁移却没想过要不要加版本号时，
+// 测试会失败。它看不到迁移函数内部的改动，那部分仍要靠上面的规则自己判断。
+const schemaFingerprint = "3f937d660d393f12"
+
 const (
 	schemaVersionKey = "schema_version"
 	// schemaUpgradingKey 在迁移开始前写入目标版本，全部成功后与版本号在同一事务里换掉。
@@ -41,7 +45,7 @@ func (e *SchemaTooNewError) Error() string {
 	if e.Interrupted {
 		what = fmt.Sprintf("更新版本的程序正在把这份数据升级到数据结构版本 %d，但没有做完（当前程序只认识到 %d）", e.Found, e.Known)
 	}
-	return what + "。为避免弄坏数据，当前程序没有打开它，也没有改动任何文件。" +
+	return what + "。为避免弄坏数据，当前程序没有打开它，也没有改动数据。" +
 		"请换回更新版本的程序；如果一定要用当前版本，请先用升级前的备份恢复整个数据目录。步骤见 docs/deploy.md 的“升级与降级”"
 }
 

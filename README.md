@@ -207,6 +207,7 @@ pnpm --dir web build
 
 ## 文档索引
 
+- [代码结构](docs/architecture.md) — 分层、大包里的文件分组、依赖边界、新代码该放哪里
 - [架构与温度计模型设计](docs/design.md) — 估值层 ERP、四维择时模型与历史回测基线
 - [部署与运维指南](docs/deploy.md) — Docker Compose（推荐）、Caddy HTTPS 反代、备份与二进制 + systemd 备选方式；第 9 节是插件的安装、升级、回滚、签名与排障
 - [A 股模拟盘口径说明](docs/sim.md) — 撮合规则、除权折算、成本与核心风控

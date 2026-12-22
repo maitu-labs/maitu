@@ -98,6 +98,68 @@ func Open(path string) (*Store, error) {
 	return OpenWithTick(path, "")
 }
 
+type migrationStep struct {
+	name string
+	f    func() error
+}
+
+// migrations 是启动时按顺序执行的迁移，每一步都可以重复执行。增删或改名后要更新 schemaFingerprint（schema_version.go）。
+func (st *Store) migrations() []migrationStep {
+	return []migrationStep{
+		{"scores", st.migrateScores},
+		{"index-ohlc", st.migrateIndexOHLC},
+		{"fundamental-source", st.migrateFundamentalSource},
+		{"breadth", st.migrateBreadth},
+		{"funds", st.migrateFunds},
+		{"notify", st.migrateNotify},
+		{"login-device", st.migrateLoginDevice},
+		{"securities", st.migrateSecurities},
+		{"portfolio", st.migratePortfolio},
+		{"sim", st.migrateSim},
+		{"pm", st.migratePM},
+		{"pmsim", st.migratePMSim},
+		{"pmsignal", st.migratePMSignal},
+		{"audit", st.migrateAudit},
+		{"api-token", st.migrateAPIToken},
+		{"pmproposal", st.migratePMProposal},
+		{"notes", st.migrateNotes},
+		{"research-brief", st.migrateResearchBriefs},
+		{"pmwhale", st.migratePMWhale},
+		{"stockwatch", st.migrateStockWatch},
+		{"screener-preset", st.migrateScreenerPresets},
+		{"custom-strategy", st.migrateCustomStrategy},
+		{"price-alerts", st.migrateAlerts},
+		{"composite-alerts", st.migrateCompositeAlerts},
+		{"multifactor", st.migrateMultiFactor},
+		{"corporate-events", st.migrateCorporateEvents},
+		{"appconfig", st.migrateAppConfig},
+		{"news-per-minute-v7", st.migrateNewsPerMinuteV7}, // v7 N1：资讯每分钟上限旧默认 3 → 不限制（一次性）
+		{"ai-usage", st.migrateAIUsage},
+		{"ai-chat", st.migrateAIChat},
+		{"ai-insight", st.migrateAIInsight}, // v4 P2 AI 解读缓存与按位置的每日上限
+		{"plugins", st.migratePlugins},
+		{"trade-calendar", st.migrateTradeCalendar},
+		{"market-calendar", st.migrateMarketCalendar},  // 方案 M1：非 A 股市场日历（美股等）
+		{"minute-day-cache", st.migrateMinuteDayCache}, // 日 K 双击弹出的历史某日分时缓存
+		{"source-health", st.migrateSourceHealth},
+		{"news", st.migrateNews},
+		{"tdx-boards", st.migrateBoards},
+		{"ths-datasets", st.migrateThs},            // T2 专题数据集（涨停池、异动原因、同花顺板块）
+		{"index-members", st.migrateIndexMembers},  // v4 P4 指数成分名单
+		{"news-category", st.migrateNewsCategory},  // 依赖 news 与 tdx-boards（行业板块名参与分类）
+		{"news-mine-held", st.migrateNewsMineHeld}, // v7 N2b：资讯“与我相关”纳入模拟盘持仓；依赖 news、sim、securities
+		{"signal-log", st.migrateSignalLog},
+		{"duckdb-legacy", st.migrateLegacyToDuckDB},
+		{"crypto-bar-venue-market", st.migrateCryptoBarVenueMarket},
+		{"crypto-oi-nullable", st.migrateCryptoOINullable},
+		{"stock-ext-ohlc", st.sanitizeStockDailyExt},
+		{"duckdb-tick-split", st.migrateTickSplitV1},
+		{"sqlite-post-migrate-vacuum", st.vacuumMetaAfterMigrationV1},
+		{"intl-events", st.migrateIntlEvents},         // v8-G3：美股财报日、一致预期与同步状态（mt.db，不进 corporate_event）
+		{"intl-financials", st.migrateIntlFinancials}, // v8-G3b：美股季度财务（取数状态用上一行 G3a 的 intl_fetch_state）
+	}
+}
+
 // OpenWithTick 打开三库冷热分层存储（tickOverride 为空或旧 .db 后缀时自动推导为独立 tick.duckdb）。
 func OpenWithTick(path, tickOverride string) (*Store, error) {
 	ctx := context.Background()
@@ -173,62 +235,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		return nil, fmt.Errorf("migrate tick schema: %w", err)
 	}
 	logAnalyticalSettings(duckPath, duck, tick)
-	for _, fn := range []struct {
-		name string
-		f    func() error
-	}{
-		{"scores", st.migrateScores},
-		{"index-ohlc", st.migrateIndexOHLC},
-		{"fundamental-source", st.migrateFundamentalSource},
-		{"breadth", st.migrateBreadth},
-		{"funds", st.migrateFunds},
-		{"notify", st.migrateNotify},
-		{"login-device", st.migrateLoginDevice},
-		{"securities", st.migrateSecurities},
-		{"portfolio", st.migratePortfolio},
-		{"sim", st.migrateSim},
-		{"pm", st.migratePM},
-		{"pmsim", st.migratePMSim},
-		{"pmsignal", st.migratePMSignal},
-		{"audit", st.migrateAudit},
-		{"api-token", st.migrateAPIToken},
-		{"pmproposal", st.migratePMProposal},
-		{"notes", st.migrateNotes},
-		{"research-brief", st.migrateResearchBriefs},
-		{"pmwhale", st.migratePMWhale},
-		{"stockwatch", st.migrateStockWatch},
-		{"screener-preset", st.migrateScreenerPresets},
-		{"custom-strategy", st.migrateCustomStrategy},
-		{"price-alerts", st.migrateAlerts},
-		{"composite-alerts", st.migrateCompositeAlerts},
-		{"multifactor", st.migrateMultiFactor},
-		{"corporate-events", st.migrateCorporateEvents},
-		{"appconfig", st.migrateAppConfig},
-		{"news-per-minute-v7", st.migrateNewsPerMinuteV7}, // v7 N1：资讯每分钟上限旧默认 3 → 不限制（一次性）
-		{"ai-usage", st.migrateAIUsage},
-		{"ai-chat", st.migrateAIChat},
-		{"ai-insight", st.migrateAIInsight}, // v4 P2 AI 解读缓存与按位置的每日上限
-		{"plugins", st.migratePlugins},
-		{"trade-calendar", st.migrateTradeCalendar},
-		{"market-calendar", st.migrateMarketCalendar},  // 方案 M1：非 A 股市场日历（美股等）
-		{"minute-day-cache", st.migrateMinuteDayCache}, // 日 K 双击弹出的历史某日分时缓存
-		{"source-health", st.migrateSourceHealth},
-		{"news", st.migrateNews},
-		{"tdx-boards", st.migrateBoards},
-		{"ths-datasets", st.migrateThs},            // T2 专题数据集（涨停池、异动原因、同花顺板块）
-		{"index-members", st.migrateIndexMembers},  // v4 P4 指数成分名单
-		{"news-category", st.migrateNewsCategory},  // 依赖 news 与 tdx-boards（行业板块名参与分类）
-		{"news-mine-held", st.migrateNewsMineHeld}, // v7 N2b：资讯“与我相关”纳入模拟盘持仓；依赖 news、sim、securities
-		{"signal-log", st.migrateSignalLog},
-		{"duckdb-legacy", st.migrateLegacyToDuckDB},
-		{"crypto-bar-venue-market", st.migrateCryptoBarVenueMarket},
-		{"crypto-oi-nullable", st.migrateCryptoOINullable},
-		{"stock-ext-ohlc", st.sanitizeStockDailyExt},
-		{"duckdb-tick-split", st.migrateTickSplitV1},
-		{"sqlite-post-migrate-vacuum", st.vacuumMetaAfterMigrationV1},
-		{"intl-events", st.migrateIntlEvents},         // v8-G3：美股财报日、一致预期与同步状态（mt.db，不进 corporate_event）
-		{"intl-financials", st.migrateIntlFinancials}, // v8-G3b：美股季度财务（取数状态用上一行 G3a 的 intl_fetch_state）
-	} {
+	for _, fn := range st.migrations() {
 		if err := fn.f(); err != nil {
 			closeAll()
 			return nil, fmt.Errorf("migrate %s: %w", fn.name, err)
