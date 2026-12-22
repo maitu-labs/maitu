@@ -2082,7 +2082,4 @@ export type HomeGlobal = {
   asOf: string
   us: HomeGlobalRow[]
   crypto: HomeGlobalRow[]
-  /** 自选美股的财报日取不到、也没有上次的日期时的一行说明。 */
-  usNote?: string
-  usNoteTip?: string
 }

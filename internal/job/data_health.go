@@ -99,6 +99,7 @@ const (
 	HealthDomainCrypto      = "crypto.klines"
 	HealthDomainValuation   = "stocks.valuation"
 	HealthDomainOHLC        = "stocks.ohlc"
+	HealthDomainUSEarnings  = "us.earnings" // v8：美股财报日与一致预期
 	// v5-D 数值一致性
 	HealthDomainOverseasPair = "consistency.overseas"
 	HealthDomainVolumeDrift  = "consistency.volume"

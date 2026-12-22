@@ -67,6 +67,9 @@ func (s *Server) dataHealthKey(ctx context.Context) string {
 		st := s.opt.Init.Status(ctx)
 		key += "|" + st.State + ":" + st.Current
 	}
+	if n := s.us.Earnings().RetryCount(); n > 0 { // 美股财报日的重试开始、有结果时
+		key += fmt.Sprintf("|us:%d", n)
+	}
 	return key
 }
 
@@ -139,6 +142,9 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	// 5. 资讯与实时行情
 	domains = append(domains, s.newsHealth(ctx, now), s.quoteHealth())
 	if d, ok := s.cryptoHealth(ctx, now); ok {
+		domains = append(domains, d)
+	}
+	if d, ok := s.usEarningsHealth(ctx, now); ok { // v8：美股财报日与一致预期（us_earnings_health.go）
 		domains = append(domains, d)
 	}
 
@@ -855,6 +861,7 @@ var (
 	errFixNoBoards     = fixUnavailableError{"这台实例没有启用板块同步（没有配置通达信板块数据源）"}
 	errFixNewsOff      = fixUnavailableError{"资讯抓取已关闭（启动参数 -news=off），开启后才能立即拉取"}
 	errFixCryptoOff    = fixUnavailableError{"加密行情模块没有开启或没有关注的交易对，到设置里开启后再同步"}
+	errFixUSOff        = fixUnavailableError{"美股插件没有安装或已停用，到插件页启用后再试"}
 	errFixNoWarmup     = fixUnavailableError{"这台实例没有启用后台任务，无法补齐指数"}
 )
 
@@ -1007,6 +1014,11 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		if !s.goBackground(func(ctx context.Context) { _ = c.SyncOnce(ctx); s.invalidateDataHealth() }) {
 			return res, errFixShuttingDown
 		}
+	case "sync.us-earnings":
+		if !s.usInstalled() {
+			return res, errFixUSOff
+		}
+		s.retryUSEarnings(ctx)
 	case "repair.index-offdays":
 		return s.repairIndexOffDays(ctx, res)
 	default:
