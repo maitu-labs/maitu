@@ -74,7 +74,7 @@ var layers = []layer{
 		"插件源与安装只管下载、验签和安装记录（安装记录存在 store 里）"},
 	{lBiz, []string{
 		"internal/backtest", "internal/breadth", "internal/doctor", "internal/engine", "internal/indicator", "internal/indicator/readbar",
-		"internal/market", "internal/perf", "internal/pmarb", "internal/pmeval", "internal/pmsim", "internal/pmstrat", "internal/portfolio",
+		"internal/market", "internal/numfmt", "internal/perf", "internal/pmarb", "internal/pmeval", "internal/pmsim", "internal/pmstrat", "internal/portfolio",
 		"internal/quality", "internal/screen", "internal/sim", "internal/strategy", "internal/strategy/*", "internal/valuation",
 	}, []string{lBiz, lDatasource, lPlugin},
 		"业务包只做计算：不依赖存储、任务、接口和插件宿主，才能在回测、任务、接口里共用并单独测试"},
