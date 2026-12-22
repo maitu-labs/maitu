@@ -208,6 +208,8 @@ func cmdServe(args []string) error {
 	// -schedule=false（预览实例等）时不主动请求上游，只在看盘页打开某只美股时按需补它的日线（同一只 10 分钟最多一次）。
 	if *schedule {
 		a.runner.Go(usMarket.Run)
+		// v8-G3b：美股季度财务每周同步（自选个股，每分钟最多一只，避开美股常规时段，见 job/us_financials.go）
+		a.runner.Go(job.SharedUSFinancials(a.store, usMarket).Run)
 	}
 	// v8-G3：美股财报日与一致预期（每日任务受 -schedule 控制；新加自选、看盘页的按需补取与 pending 重试任何时候都响应）
 	a.runner.Go(func(ctx context.Context) { usMarket.Earnings().Run(ctx, *schedule) })
