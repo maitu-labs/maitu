@@ -7,6 +7,7 @@ import type { HomeGlobal, HomeGlobalRow } from '../../api/types'
 import { useUIModules } from '../../hooks/useUIModules'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { useCryptoPalette, useUSStockPalette, type Market } from '../../marketPalette'
+import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { hashHref } from '../../ui/stateViewsModel'
 import { HoverTip } from '../../ui/Term'
@@ -25,7 +26,7 @@ export function GlobalRows() {
   if (!groups) return null
   return (
     <section className="myday-global" data-ux-block="my-day-global" aria-label="美股和加密：有情况的">
-      <h3 className="myday-global-head">美股 · 加密</h3>
+      <h3 className="myday-global-head">美股 · 加密 <HelpTip helpKey="my-day-global" label="美股 · 加密" /></h3>
       <GlobalList rows={groups.us} palette={usPalette} />
       {groups.note && <p className="today-warn" role="status" title={data?.usNoteTip}>{groups.note}</p>}
       <GlobalList rows={groups.crypto} palette={cryptoPalette} />

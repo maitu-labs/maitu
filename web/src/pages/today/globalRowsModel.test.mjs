@@ -9,7 +9,7 @@ const row = (over = {}) => ({ kind: 'us', code: 'AAPL', name: '苹果', price: 2
 test('v8-G6：两组都空、还没取到时整块不渲染；只有说明也要渲染', () => {
   assert.equal(globalGroups(null, true), null)
   assert.equal(globalGroups({ asOf: '', us: [], crypto: [] }, true), null)
-  assert.deepEqual(globalGroups({ asOf: '', us: [], crypto: [], usNote: '苹果的财报日暂时取不到' }, true), { us: [], crypto: [], note: '苹果的财报日暂时取不到' })
+  assert.deepEqual(globalGroups({ asOf: '', us: [], crypto: [], usNote: '财报日暂时取不到：苹果' }, true), { us: [], crypto: [], note: '财报日暂时取不到：苹果' })
   const btc = row({ kind: 'crypto', code: 'BTCUSDT' })
   assert.equal(globalGroups({ asOf: '', us: [], crypto: [btc] }, true).crypto.length, 1)
   assert.equal(globalGroups({ asOf: '', us: [], crypto: [btc] }, false), null, '加密模块关着时不列加密')

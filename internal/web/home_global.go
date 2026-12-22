@@ -245,9 +245,9 @@ func (s *Server) homeGlobalUS(ctx context.Context, now time.Time, alerts map[str
 		}
 		shown := strings.Join(names[:min(2, len(names))], "、")
 		if len(names) > 2 {
-			shown += fmt.Sprintf("等 %d 只", len(names))
+			shown += fmt.Sprintf(" 等 %d 只", len(names))
 		}
-		note = shown + "的财报日暂时取不到"
+		note = "财报日暂时取不到：" + shown
 		noteTip = strings.Join(names, "、") + "：财报日取不到，也没有上次取到的日期，不代表近期没有财报。点开个股看原因"
 	}
 	return rows, note, noteTip
@@ -291,7 +291,7 @@ func homeGlobalEarningsReason(v usEarningsView) homeGlobalReason {
 	r := homeGlobalReason{Kind: "earnings", Tone: "warn", Sev: 2, days: n.DaysUntil}
 	r.Text = n.ETLabel + "财报"
 	if n.InWindow {
-		r.Text += " · 预估"
+		r.Text = n.ETLabel + " 财报 · 预估"
 	} else {
 		if n.Timing != ds.EarningsBeforeOpen && n.Timing != ds.EarningsAfterClose {
 			r.Text = n.ETLabel + " 财报（时点未定）"
@@ -310,10 +310,26 @@ func homeGlobalEarningsReason(v usEarningsView) homeGlobalReason {
 	switch {
 	case n.InWindow:
 		when = "已在预估区间内，随时可能公布"
-	case n.DaysUntil > 0:
+	case n.DaysUntil == 1:
+		when = "明天"
+	case n.DaysUntil > 1:
 		when = fmt.Sprintf("%d 天后", n.DaysUntil)
 	}
-	r.Detail = when + "。" + v.Tip
+	if v.Failed {
+		r.Detail = when + "。" + v.Tip // 几点起失败、上次取到的日期、原因
+		return r
+	}
+	parts := []string{when}
+	if n.BJLabel != "" {
+		parts = append(parts, n.BJLabel)
+	}
+	if n.DateEnd != "" && !n.InWindow {
+		parts = append(parts, "预估区间 "+shortDate(n.Date)+" 至 "+shortDate(n.DateEnd))
+	}
+	if n.Source != "" {
+		parts = append(parts, usSourceName(n.Source)+" "+bjDay(n.FetchedAt)+" 取")
+	}
+	r.Detail = strings.Join(parts, " · ")
 	return r
 }
 

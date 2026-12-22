@@ -188,7 +188,7 @@ func TestHomeGlobalUSMorning(t *testing.T) {
 		t.Fatalf("不该有说明和加密：%v", resp)
 	}
 	wantNum(t, "TSLA pct 是百分数", rows[0]["pct"], -6.2)
-	if d := listAt("reasons")(rows[3])[0]["detail"].(string); !strings.HasPrefix(d, "7 天后。美东 12-28 盘后（北京 12-29 清晨）") {
+	if d := listAt("reasons")(rows[3])[0]["detail"].(string); d != "7 天后 · 北京 12-29 清晨 · Yahoo 12-22 取" {
 		t.Fatalf("悬停写北京时间：%s", d)
 	}
 }
@@ -258,8 +258,18 @@ func TestHomeGlobalEarningsFailed(t *testing.T) {
 	f.earnings("MSFT", "2027-01-28", "amc", &yes, store.IntlFetchFailed) // 上次取到的日期还远：不算取不到
 	f.watch("QQQ", "纳指100ETF", "etf")
 	f.earnings("QQQ", "", "", nil, store.IntlFetchNone)
+	f.watch("NIO", "蔚来", "adr") // 预估区间已经开始
+	if _, err := f.st.ReplaceIntlEarnings(t.Context(), job.USMarketID, "NIO", "2026-12-21",
+		[]ds.MarketEvent{{Symbol: "NIO", Type: "earnings", Date: "2026-12-20", DateEnd: "2026-12-26", Estimated: &yes, Source: "yahoo"}}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.earnings("NIO", "", "", nil, store.IntlFetchOK)
 	resp := f.get()
 	rows := listAt("us")(resp)
+	if len(rows) != 2 || rows[0]["code"] != "NIO" || globalTexts(rows[0]) != "美东 12-20 至 12-26 财报 · 预估" {
+		t.Fatalf("预估区间内：%v", rows)
+	}
+	rows = rows[1:]
 	if globalCodes(rows) != "AAPL" || globalTexts(rows[0]) != "美东 12-24 盘后财报 · 预估（上次取到）" || resp["usNote"] != nil {
 		t.Fatalf("有上次的日期：%v", resp)
 	}
@@ -268,7 +278,7 @@ func TestHomeGlobalEarningsFailed(t *testing.T) {
 		f.earnings(c[0], "", "", nil, store.IntlFetchFailed)
 	}
 	note, _ := f.get()["usNote"].(string)
-	if !strings.HasSuffix(note, "等 3 只的财报日暂时取不到") {
+	if !strings.HasPrefix(note, "财报日暂时取不到：") || !strings.HasSuffix(note, " 等 3 只") {
 		t.Fatalf("说明：%q", note)
 	}
 }
