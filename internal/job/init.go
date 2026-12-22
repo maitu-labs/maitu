@@ -658,6 +658,7 @@ func (r *Runner) initCore(ctx context.Context) phaseResult {
 	before := r.coreSnapshot(ctx)
 	state, detail := r.syncCoreMetrics(ctx, false, coreParallel)
 	r.score(ctx, &state, &detail)
+	r.followAfterRescore(ctx)
 	if ctx.Err() == nil {
 		r.mu.Lock()
 		callbacks := slices.Clone(r.onFastSync)
@@ -845,6 +846,7 @@ func (r *Runner) initDerived(ctx context.Context) phaseResult {
 		return phaseResult{state: "partial", detail: err.Error()}
 	}
 	r.score(ctx, &state, &detail)
+	r.followAfterRescore(ctx)
 	stats, err := r.store.StockStats(ctx)
 	if err == nil && stats.Last != "" && ctx.Err() == nil {
 		r.mu.Lock()

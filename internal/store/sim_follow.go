@@ -405,6 +405,23 @@ func (s *Store) SaveSimProposal(ctx context.Context, p SimProposal, now time.Tim
 	return saved, tx.Commit()
 }
 
+// ReplaceSimProposal 用重新评估的结果换掉当天还没处理的提案（待确认或无需调仓）。换一个新 id：
+// 页面上还开着旧清单时，按旧 id 批准会落空，不会把没看过的新清单批掉。已处理的返回 ErrSimProposalChanged。
+func (s *Store) ReplaceSimProposal(ctx context.Context, id int64, p SimProposal, now time.Time) (SimProposal, error) {
+	resolved := ""
+	if p.Status != "pending" {
+		resolved = ts(now)
+	}
+	saved, err := scanSimProposal(s.db.QueryRowContext(ctx, `UPDATE sim_proposal SET id=(SELECT MAX(id)+1 FROM sim_proposal),
+		plan_json=?,mode=?,status=?,reason=?,created_at=?,resolved_at=?,spec_version=?,check_status=?
+		WHERE id=? AND account_id=? AND status IN ('pending','no_orders') RETURNING `+simProposalColumns,
+		string(p.Plan), p.Mode, p.Status, p.Reason, ts(now), resolved, p.SpecVersion, p.CheckStatus, id, p.AccountID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return SimProposal{}, ErrSimProposalChanged
+	}
+	return saved, err
+}
+
 // DemoteAutoSimProposal 把一份待提交的自动模拟提案改成待你确认的提案审批（策略当天不再满足自动模拟的条件时）。
 func (s *Store) DemoteAutoSimProposal(ctx context.Context, accountID, id int64, reason string, now time.Time) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE sim_proposal SET mode='proposal', reason=? WHERE id=? AND account_id=? AND mode='auto_sim' AND status='pending'`,

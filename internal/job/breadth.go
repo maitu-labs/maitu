@@ -161,6 +161,7 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 		r.logf("✗ %v", err)
 	} else {
 		r.score(ctx, &state, &detail)
+		r.followAfterRescore(ctx)
 	}
 	if state == "done" || state == "partial" {
 		date := dailySyncDate(r.now())
@@ -473,6 +474,7 @@ func (r *Runner) RunDerivedLocal(ctx context.Context) (*Status, error) {
 		r.logf("✗ %v", err)
 	} else {
 		r.score(ctx, &state, &detail)
+		r.followAfterRescore(ctx)
 	}
 	return r.finish(id, state, detail), nil
 }

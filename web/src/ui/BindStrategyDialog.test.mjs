@@ -52,3 +52,10 @@ test('绑定行：上线以来的一句话带“上线”，不写分档；体�
   assert.equal(bindingCheckTag({ checkStatus: 'unsupported' }), null)
   assert.equal(bindingCheckTag({ checkStatus: 'pass' }), null)
 })
+
+test('v7：当天分数不完整时，策略跟踪那一行只写一句，解释放悬停', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../SimFollow.tsx', import.meta.url), 'utf8')
+  assert.match(src, /\{b\.hold && <p[^>]*data-field="hold" title=\{b\.hold\.tip\}>\{b\.hold\.text\}<\/p>\}/)
+  assert.match(src, /pv\.gap && /, '立即试算写明那天的数据不完整')
+})
