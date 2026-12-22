@@ -138,8 +138,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			missing = []string{}
 		}
 		cause, retryAt := s.blockedDetail(r.Context(), datasource.CNCSIAllAmount, datasource.CNHS300Close)
+		// v7 H3：缺的维度（按当前权重）：首页写“今天的温度还没算出（缺交投热度、两融杠杆）”。
+		dims := engine.MissingDims(days[n-1], p.Weights)
+		if dims == nil {
+			dims = []string{}
+		}
 		out["temperatureBlocked"] = map[string]any{
-			"reason": reason, "missing": missing, "cause": cause, "retryAt": retryAt,
+			"reason": reason, "missing": missing, "cause": cause, "retryAt": retryAt, "dims": dims,
 			"fix": map[string]string{"action": "sync-core", "label": "补齐", "estimate": "约 1–2 分钟"},
 		}
 	}

@@ -123,6 +123,9 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	}
 	// v7 W1：今日例行同步（极速同步与全市场日线各自成没成功、什么时候自动重试）
 	domains = append(domains, s.dailySyncHealth(ctx, now))
+	if d, ok := s.temperatureHealth(ctx, expected); ok {
+		domains = append(domains, d)
+	}
 	if d, ok := s.totalReturnHealth(ctx, expected); ok {
 		domains = append(domains, d)
 	}

@@ -683,7 +683,7 @@ func (s *Scheduler) tickWeekend(ctx context.Context, now time.Time) {
 	}
 }
 
-// laggedOnlyDegrade：date 这一天的分数降级、缺的维度全是用到滞后数据的维度（engine.LaggedDims），
+// laggedOnlyDegrade：date 这一天的分数降级或温度没算出、缺的维度全是用到滞后数据的维度（engine.LaggedDims），
 // 并且交投热度缺的时候当天的全市场成交额已经到了（不是当天输入没取到）。返回缺的维度名。
 func (s *Scheduler) laggedOnlyDegrade(ctx context.Context, date string) ([]string, bool) {
 	st := s.runner.store
@@ -692,7 +692,9 @@ func (s *Scheduler) laggedOnlyDegrade(ctx context.Context, date string) ([]strin
 		return nil, false
 	}
 	days, err := st.Scores(ctx, s.runner.mkt.ID, p.Version(), date, date)
-	if err != nil || len(days) == 0 || !days[0].Degraded {
+	// v7 H3：温度没算出（缺两维及以上）时同样适用——缺的全是滞后维度（交投热度、两融杠杆，流通市值与两融同源同限速、
+	// 要缺就一起缺）也按 H2 口径约 19:00 推送；缺的里有当天输入的维度才等到 22:00。
+	if err != nil || len(days) == 0 || !(days[0].Degraded || engine.NoScore(days[0])) {
 		return nil, false
 	}
 	missing := engine.MissingDims(days[0], p.Weights)
@@ -845,5 +847,6 @@ func (s *Scheduler) scoredToday(ctx context.Context, date string) (have, degrade
 	if err != nil || len(days) == 0 {
 		return false, false, err
 	}
-	return true, days[0].Degraded, nil
+	// v7 H3：温度没算出（缺两维及以上）不是“数据完整”：按缺当天输入处理，等重试到 22:00，截止时按降级推送并写明。
+	return true, days[0].Degraded || engine.NoScore(days[0]), nil
 }
