@@ -1749,6 +1749,8 @@ export type SimBindingInfo = {
   gone?: boolean
   ownedValue: number; ownedCodes: number
   target: SimTrackState | null
+  /** 最近一个收盘日因为分数或日线不完整没有评估：text 直接显示，tip 放悬停。 */
+  hold?: { date: string; text: string; tip: string; closed: boolean }
   nextEvalAt: string
   live: SimStrategyLive
 }
@@ -1759,6 +1761,8 @@ export type SimBindingPreview = RebalanceScopeInfo & {
   plan: SimPlan['plan'] & { prices?: Record<string, number> } & RebalanceScopeInfo
   date: string; nextEvalAt: string; checks: string[]; names: Record<string, string>
   checkStatus: SimCheckStatus; autoBlocked?: string; mode: SimBindingMode
+  /** 非空时那天的数据不完整（写明缺什么）。 */
+  gap?: string
 }
 /** 提案（v6）：带策略 key、名称、出提案时的体检结论与下一次评估时间。 */
 export type SimProposalV6 = Omit<SimProposal, 'mode' | 'plan'> & {
