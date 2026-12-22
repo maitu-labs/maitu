@@ -2,7 +2,7 @@
 // 指标网格（量比、换手等挂术语解释）；操作：自选 / 告警 / 模拟下单 / 个股诊断（v4 P9）；个股在网格下方显示“今天发生了什么”（v4 P9）。
 // v5 W3（方案 4.4、6.2）：名称走 XD 等前缀小标签、不截断；缺的指标显示“—”并悬停说明原因（不再另起一行小字）；
 // 近 30 天的异动原因并进“今天发生了什么”的展开里；个股和场内基金都是“个股诊断”（右侧抽屉）。
-import { memo, useEffect, useRef } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Star } from 'lucide-react'
 import { SECURITY_KIND_TEXT } from '../../fmt'
 import { useNow, type QuoteSnap } from '../../hooks/quoteStore'
@@ -16,7 +16,7 @@ import type { StockSituations } from '../../api/types'
 import { cleanSecName, NAME_PENDING, splitSecPrefix } from '../../ui/secNameModel'
 import { useMarketStatus } from '../../ui/MarketStatus'
 import { MissingValue } from '../../ui/StateViews'
-import { flashDir, headerMetrics, priceDigits, rangePosition, statusView } from './watchModel'
+import { flashDir, priceDigits, rangePosition, statCells, statusView, type StatCell } from './watchModel'
 
 export type HeaderExtra = {
   lastClose?: { date: string; close: number; prev: number } | null
@@ -49,17 +49,47 @@ const QuoteStatus = memo(function QuoteStatus({ snap, realtime }: { snap: QuoteS
   if (!realtime) return <span className="qstatus" data-tone="closed" data-ux-block="quote-status"><span className="dot" />没有盘中实时行情，显示最近收盘</span>
   const view = statusView(snap, stream, now, shanghaiToday(), market)
   return (
-    <span className="qstatus" data-tone={view.tone} data-ux-block="quote-status" title={view.detail || undefined} role="status">
+    <span className="qstatus" data-tone={view.tone} data-ux-block="quote-status" title={[view.text, view.detail].filter(Boolean).join(' · ')} role="status">
       <span className="dot" aria-hidden />{view.text}{view.detail && view.tone !== 'live' ? <span className="sub">· {view.detail}</span> : null}
     </span>
   )
 })
 
-export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch, onQuickOrder, fills, situations, onAlertSaved }: {
+/** 等行情这么久还没有快照，就在统计行的位置说明“只有日线”。 */
+const NO_QUOTE_AFTER_MS = 8000
+
+/** 当日统计：格子数由品种固定，行情晚到只填值、不改高度，下面的图表不被推动。 */
+function QuoteStats({ secKey, cells, waiting, note, range52 }: { secKey: string; cells: StatCell[]; waiting: boolean; note: string; range52: string }) {
+  const [gaveUp, setGaveUp] = useState('')
+  useEffect(() => {
+    if (!waiting) return
+    const t = window.setTimeout(() => setGaveUp(secKey), NO_QUOTE_AFTER_MS)
+    return () => window.clearTimeout(t)
+  }, [waiting, secKey])
+  const showNote = waiting && gaveUp === secKey && note !== ''
+  return (
+    <div className="qstats" data-ux-block="quote-stats" aria-busy={(waiting && !showNote) || undefined}>
+      {cells.map((c) => (
+        <div key={c.label} className={`${c.state === 'range' ? 'r52' : ''}${c.state === 'pad' || showNote ? ' is-pad' : ''}`.trim() || undefined} aria-hidden={c.state === 'pad' || showNote || undefined}
+          title={c.metric?.hint ?? (c.state === 'range' ? range52 : undefined)}>
+          <span className="k">{c.state === 'pad' ? '\u00a0' : c.metric?.term ? <Term k={c.metric.term}>{c.label}</Term> : c.label}</span>
+          {c.metric && <span className={`v ${c.metric.tone ?? ''}`}>{c.metric.value}</span>}
+          {c.range !== undefined && <span className="bar52" aria-label={`处于 52 周区间 ${Math.round(c.range)}% 位置`}><i style={{ left: `${c.range}%` }} /></span>}
+          {c.state === 'missing' && <span className="v"><MissingValue reason={`${c.label}需要本地日线扩展数据，数据健康页可补`} /></span>}
+        </div>
+      ))}
+      {showNote && <p className="qstats-note" role="status">{note}</p>}
+    </div>
+  )
+}
+
+export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, watched, onToggleWatch, onQuickOrder, fills, situations, onAlertSaved }: {
   sec: { kind: string; code: string; name: string }
   snap: QuoteSnap | undefined
   realtime: boolean
   extra: HeaderExtra
+  /** 本地日线还在加载：依赖它的格子（量比、估值、52 周）先留空，不当成缺失。 */
+  extraPending?: boolean
   watched: boolean | null
   onToggleWatch: () => void
   onQuickOrder?: () => void
@@ -91,13 +121,14 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
     void el.offsetWidth
     el.classList.add(dir === 'up' ? 'flash-up' : 'flash-down')
   }, [price, secKey])
-  const grid = live ? headerMetrics(live, sec.kind, extra) : null
   const pos = rangePosition(price, extra.lo52 ?? 0, extra.hi52 ?? 0)
   const tradable = sec.kind === 'stock' || sec.kind === 'fund'
+  const dailyNote = extra.lastClose ? `${SECURITY_KIND_TEXT[sec.kind] ?? ''}${sec.kind === 'ofund' ? '按日公布净值' : '只有日线'} · 最近 ${extra.lastClose.date}` : ''
   return (
     <>
-      <div className="qhead" data-ux-block="quote-head">
-        <div className="min-w-0">
+      {/* 外层是容器查询的容器：按钮在右侧还是第二行，看中间这一栏的宽度，不看窗口 */}
+      <div className="qhead-box" data-ux-block="quote-head"><div className="qhead">
+        <div className="qhead-l">
           <div className="qhead-name">
             {prefix && <span className="sec-prefix" data-ux-block="sec-prefix" title={PREFIX_TITLE[prefix]}>{prefix}</span>}
             <span className="nm">{shown || <span className="muted text-base font-medium">{NAME_PENDING}</span>}</span>
@@ -114,37 +145,21 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
             <QuoteStatus snap={snap} realtime={realtime} />
           </div>
         </div>
-        <div className="qhead-act">
-          {sec.kind !== 'index' && (
-            <button type="button" className="btn btn-ghost" onClick={onToggleWatch} disabled={watched === null} aria-pressed={watched === true}
-              title={watched ? '已在自选中，点击移出自选' : '加入自选'}>
-              <Star className={`h-3.5 w-3.5 text-[var(--warn)] ${watched ? 'fill-[var(--warn)]' : ''}`} aria-hidden />{watched ? '已自选' : '加自选'}
-            </button>
-          )}
+        {sec.kind !== 'index' && <div className="qhead-act">
+          <button type="button" className="btn btn-ghost" onClick={onToggleWatch} disabled={watched === null} aria-pressed={watched === true}
+            title={watched ? '已在自选中，点击移出自选' : '加入自选'}>
+            <Star className={`h-3.5 w-3.5 text-[var(--warn)] ${watched ? 'fill-[var(--warn)]' : ''}`} aria-hidden />{watched ? '已自选' : '加自选'}
+          </button>
           {tradable && <span className="inline-flex" data-ux-block="price-alert"><SetAlertButton target={{ kind: sec.kind as 'stock' | 'fund', code: sec.code, name: name || sec.code }} className="btn btn-ghost" onSaved={onAlertSaved} /></span>}
           {tradable && onQuickOrder && <button type="button" className="btn btn-ghost" onClick={onQuickOrder} title="右侧快捷下单（只下模拟单，经核心风控校验）">模拟下单</button>}
           {tradable && <StockDiagnosisButton code={sec.code} name={name} kind={sec.kind} className="btn btn-ghost" />}
-        </div>
-      </div>
-      {grid ? (
-        <>
-          <div className="qstats" data-ux-block="quote-stats">
-            {grid.metrics.map((m) => (
-              <div key={m.label} title={m.hint}><span className="k">{m.term ? <Term k={m.term}>{m.label}</Term> : m.label}</span><span className={`v ${m.tone ?? ''}`}>{m.value}</span></div>
-            ))}
-            {grid.missing.map((label) => (
-              <div key={label}><span className="k">{label}</span><span className="v"><MissingValue reason={`${label}需要本地日线扩展数据，数据健康页可补`} /></span></div>
-            ))}
-            {pos !== null && (
-              <div className="r52" title={`52 周区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（前复权，按本地日线；与概况同一口径）`}>
-                <span className="k">52 周</span><span className="bar52" aria-label={`处于 52 周区间 ${Math.round(pos)}% 位置`}><i style={{ left: `${pos}%` }} /></span>
-              </div>
-            )}
-          </div>
-        </>
-      ) : extra.lastClose ? (
-        <div className="qnote">{SECURITY_KIND_TEXT[sec.kind] ?? ''}{sec.kind === 'ofund' ? '按日公布净值' : '只有日线'} · 最近 {extra.lastClose.date}</div>
-      ) : null}
+        </div>}
+      </div></div>
+      {realtime
+        ? <QuoteStats secKey={secKey} cells={statCells(sec.kind, live, extra, pos, extraPending)} waiting={!live} note={dailyNote || (extraPending ? '' : '暂时没有行情，本地也没有日线')}
+            range52={`52 周区间 ${extra.lo52?.toFixed(d)} – ${extra.hi52?.toFixed(d)}（前复权，按本地日线；与概况同一口径）`} />
+        // 日线还在取时先占一行；取完仍没有（本地一根日线都没有的场外基金）就收掉，不留空行
+        : (dailyNote || extraPending) && <div className="qnote">{dailyNote || '\u00a0'}</div>}
       {sec.kind === 'stock' && <StockToday code={sec.code} situations={situations} />}
     </>
   )

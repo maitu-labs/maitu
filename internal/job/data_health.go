@@ -83,6 +83,9 @@ type HealthDomain struct {
 	Syncing   bool         `json:"syncing,omitempty"` // 正在由后台任务补齐：不计入总体状态
 	// Recover（v7 W1）：没有一键修复时写清楚什么时候、因为什么自动恢复（数据健康页“操作”列不留空）。
 	Recover string `json:"recover,omitempty"`
+	// Minor：影响很小（例如个别美股取不到财报日、其余正常），只在数据健康页列出，不计入总体状态与问题数，
+	// 首页横幅、顶栏不提示——点了重试也未必消得掉的提示不该一直挂着。
+	Minor bool `json:"minor,omitempty"`
 }
 
 // 非核心指标的数据域键。
@@ -99,6 +102,7 @@ const (
 	HealthDomainCrypto      = "crypto.klines"
 	HealthDomainValuation   = "stocks.valuation"
 	HealthDomainOHLC        = "stocks.ohlc"
+	HealthDomainUSEarnings  = "us.earnings" // v8：美股财报日与一致预期
 	// v5-D 数值一致性
 	HealthDomainOverseasPair = "consistency.overseas"
 	HealthDomainVolumeDrift  = "consistency.volume"
@@ -133,11 +137,11 @@ func HealthSeverity(status string) int {
 	return 0
 }
 
-// HealthRollup 返回总体状态（最严重的问题）与问题数；正在后台补齐的数据域不计入。
+// HealthRollup 返回总体状态（最严重的问题）与问题数；正在后台补齐的、影响很小的（Minor）数据域不计入。
 func HealthRollup(domains []HealthDomain) (status string, problems int) {
 	status = HealthOK
 	for _, d := range domains {
-		if d.Syncing || HealthSeverity(d.Status) == 0 {
+		if d.Syncing || d.Minor || HealthSeverity(d.Status) == 0 {
 			continue
 		}
 		problems++
