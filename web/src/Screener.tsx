@@ -28,7 +28,7 @@ import NLQuery from './screener/NLQuery'
 import ConditionBacktest from './screener/ConditionBacktest'
 import './screener/screener.css'
 import { CONDITION_GROUPS, conditionChips, groupCounts, type ConditionGroup } from './screener/nlModel'
-import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, seedScreenerHidden, type PriceMode } from './screener/liveModel'
+import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, rowNeedsQuote, sectionDay, seedScreenerHidden, type PriceMode } from './screener/liveModel'
 import { LiveBasis, LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from './screener/LiveQuote'
 
 type FilterState = ScreenerFilter
@@ -360,8 +360,8 @@ export default function Screener() {
   const feed = useScreenerLiveFeed(pageItems, price.mode, price.today)
   // 评审建议 2：方案或条件用到、但默认隐藏的指标列自动带出（最多 2 列）。
   const needed = useMemo(() => neededColumns(f), [f])
-  const asOfLabel = data?.asOf
-  // 收盘后当天日线还没同步：截面还是上一个交易日，价格先用今天的收盘报价；同步后（截面是今天）用入库的收盘价。
+  const asOfLabel = useMemo(() => (isBacktest ? data?.asOf : sectionDay(allItems, data?.asOf)), [allItems, data?.asOf, isBacktest])
+  // 收盘后当天日线还没同步齐：多数行还是上一个交易日。逐行取价：有当天日线的用入库的收盘价，没有的用今天的收盘报价。
   const closeFromQuote = price.mode === 'close' && !!asOfLabel && asOfLabel < price.today
   const screenerColumns = useMemo<DataColumn<ScreenerRow>[]>(() => {
     const columns: DataColumn<ScreenerRow>[] = [
@@ -372,18 +372,24 @@ export default function Screener() {
     const liveColumns: DataColumn<ScreenerRow>[] = live ? [
       { key: 'livePrice', label: '现价', title: '盘中实时价（与看盘页同一份推流）；只订阅当前页前 25 只', render: (r) => <LivePrice kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false },
       changeColumn,
-    ] : closeFromQuote ? [
-      { key: 'livePrice', label: closeColumnLabel(price.today), title: '今天 15:00 的收盘报价，当晚日线同步后换成入库的收盘价；只取当前页前 25 只', render: (r) => <LivePrice kind={r.kind} code={r.code} feed={feed} />, className: 'num', sortable: false },
-      changeColumn,
     ] : price.mode === 'close' ? [changeColumn] : []
+    const closeColumn: DataColumn<ScreenerRow> = {
+      key: 'close', label: isBacktest ? '当时收盘' : closeColumnLabel(price.mode === 'close' ? price.today : asOfLabel),
+      title: isBacktest ? '历史截面那天的收盘价'
+        : closeFromQuote ? '今天 15:00 的收盘报价，当晚日线同步后换成入库的收盘价；没入库的只取当前页前 25 只'
+          : '截面日的收盘价（筛选和排序都按它）；交易时段这一列换成“现价、今日涨跌”',
+      render: (r) => (rowNeedsQuote(price.mode, r.date, price.today) ? <LivePrice kind={r.kind} code={r.code} feed={feed} /> : <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>),
+      sortValue: (r) => r.close, sortable: closeFromQuote ? false : undefined, className: 'num',
+    }
     if (isRanked) {
       columns.push(
+        ...(price.mode === 'close' ? [closeColumn] : []),
         ...liveColumns,
         { key: 'compositeScore', label: '综合得分', render: (r) => <span className="num mono font-semibold text-[var(--accent)]">{fmtNumber(r.compositeScore, 1) ?? '—'}</span>, sortValue: (r) => r.compositeScore, className: 'num', sortable: false },
         ...FACTORS.map(({ key, label, detail }) => ({ key: `factor:${key}`, label, render: (r: ScreenerRow) => <ValPctCell value={r.factorScores?.[key] ?? null} factor />, sortValue: (r: ScreenerRow) => r.factorScores?.[key], className: 'num', width: 92, sortable: false, title: detail } as DataColumn<ScreenerRow>)),
       )
     } else {
-      if (!live && !closeFromQuote) columns.push({ key: 'close', label: isBacktest ? '当时收盘' : closeColumnLabel(asOfLabel), title: isBacktest ? '历史截面那天的收盘价' : '截面日的收盘价（筛选和排序都按它）；交易时段这一列换成“现价、今日涨跌”', render: (r) => <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>, sortValue: (r) => r.close, className: 'num' })
+      if (!live) columns.push(closeColumn)
       columns.push(...liveColumns)
       if (!isFundOnly) {
         columns.push(
@@ -804,9 +810,9 @@ export default function Screener() {
         <div className="panel-head flex-wrap border-b border-[var(--line)]">
           <strong>{resultTitle}{data ? ` 命中 ${data.total.toLocaleString()} 只` : ''}</strong>
           <HelpTip helpKey="screener-results" label="选股结果" />
-          {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {data.asOf || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
+          {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {asOfLabel || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
           {/* v7 W4：交易时段常驻的口径（不是说明）：筛选和排序按截面收盘，“现价、今日涨跌”两列是实时的。 */}
-          {price.mode && data && <LiveBasis asOf={data.asOf} feed={feed} />}
+          {price.mode && data && <LiveBasis asOf={asOfLabel} feed={feed} />}
           {data?.boardNote && <span className="text-xs text-[var(--warn)]">{data.boardNote}</span>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink)]">

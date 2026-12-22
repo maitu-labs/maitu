@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { SCREENER_DEFAULT_HIDDEN, SCREENER_TABLE_KEY, closeBasisText, closeColumnLabel, haltedToday, liveBasisText, priceMode, liveFeedCap, liveFeedItems, seedScreenerHidden, showLiveColumns } from './liveModel.ts'
+import { SCREENER_DEFAULT_HIDDEN, SCREENER_TABLE_KEY, closeBasisText, closeColumnLabel, haltedToday, rowNeedsQuote, sectionDay, liveBasisText, priceMode, liveFeedCap, liveFeedItems, seedScreenerHidden, showLiveColumns } from './liveModel.ts'
 import { backtestedOnText, beijingDay, readBacktestCache, wideHint, writeBacktestEntry, BACKTEST_CACHE_KEY, BACKTEST_CACHE_MAX } from './backtestCache.ts'
 
 const memory = (init = {}) => {
@@ -49,6 +49,19 @@ test('v9 L13-A 收盘后到零点仍有当天的价和涨跌；盘前、休市�
   assert.equal(haltedToday('2026-12-18', '2026-12-22'), true)
   assert.equal(haltedToday('2026-12-22', '2026-12-22'), false)
   assert.equal(haltedToday(undefined, '2026-12-22'), false)
+})
+
+// 评审容器实测（12-22 16:56 的库）：极速同步只写了几只，接口 asOf 已是 12-22，500 行里 498 行还是 12-21 的收盘价。
+test('v9 L13-A 只同步到几只时按每行自己的日期取价，截面日期按多数行', () => {
+  const rows = [...Array.from({ length: 8 }, () => ({ date: '2026-12-21' })), { date: '2026-12-22' }, { date: '2026-11-30' }]
+  assert.equal(sectionDay(rows, '2026-12-22'), '2026-12-21')
+  const synced = [...Array.from({ length: 8 }, () => ({ date: '2026-12-22' })), { date: '2026-11-30' }]
+  assert.equal(sectionDay(synced, '2026-12-22'), '2026-12-22', '停牌股不影响截面日期')
+  assert.equal(sectionDay([], '2026-12-22'), '2026-12-22')
+  assert.equal(sectionDay([], undefined), undefined)
+  assert.equal(rowNeedsQuote('close', '2026-12-21', '2026-12-22'), true)
+  assert.equal(rowNeedsQuote('close', '2026-12-22', '2026-12-22'), false)
+  assert.equal(rowNeedsQuote('', '2026-12-21', '2026-12-22'), false, '盘前、休市日、历史截面照旧显示截面日收盘价')
 })
 
 test('v7 W4 当前页订阅：只订个股和场内基金，去重，按页内顺序取前 N 只；没开引擎时少订', () => {

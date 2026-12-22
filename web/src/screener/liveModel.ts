@@ -62,6 +62,24 @@ export function priceMode(status: { tradingDay: boolean; phase: MarketPhase } | 
   return !historical && !!status && status.tradingDay && status.phase === 'closed' ? 'close' : ''
 }
 
+/**
+ * 截面实际是哪一天：按多数行自己的日线日期。接口的 asOf 是全库最新一天，收盘后极速同步先写进自选、持仓那几只时它就变成今天，
+ * 其余几千只还是上一个交易日的收盘；停牌股的日期更早，是少数。没有行时用 asOf。
+ */
+export function sectionDay(rows: readonly { date?: string }[], asOf: string | undefined): string | undefined {
+  const n = new Map<string, number>()
+  for (const r of rows) if (r.date) n.set(r.date, (n.get(r.date) ?? 0) + 1)
+  let best = asOf
+  let most = 0
+  for (const [date, count] of n) if (count > most || (count === most && date > (best ?? ''))) { best = date; most = count }
+  return best
+}
+
+/** 收盘后这一行还没有当天日线（没同步到，或停牌）：价格取收盘报价，不把更早的收盘价写成今天的。 */
+export function rowNeedsQuote(mode: PriceMode, rowDate: string | undefined, today: string): boolean {
+  return mode === 'close' && !!rowDate && !!today && rowDate < today
+}
+
 /** 收盘后、当天日线还没同步时，表头写明两个日期：“筛选条件按 12-21 收盘，价格为 12-22 收盘 15:00”；同步后同一天，不用写。 */
 export function closeBasisText(asOf: string | undefined, today: string): string {
   if (!asOf || asOf >= today) return ''
