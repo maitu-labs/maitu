@@ -99,6 +99,9 @@ func (s *Server) usEarningsFor(ctx context.Context, code string) (usEarningsView
 	if err != nil {
 		return view, err
 	}
+	if !s.usProvides(ds.MarketCapEvents) {
+		return buildUSEarningsOldView(view, rows, now), nil // 插件已不提供：只显示上次取到的，不补取
+	}
 	// 从没同步过，或最近一次同步已超过 30 小时（不在自选里的个股每日任务不管，打开时顺手刷新）：后台补取一次（同一只 10 分钟最多一次）
 	if !found || usEarningsStale(st.CheckedAt, now) {
 		view.Ensuring = s.us.Earnings().Ensure(code)
@@ -161,13 +164,15 @@ func buildUSEarningsView(view usEarningsView, st store.IntlFetchState, rows []st
 		}
 		if n.DateEnd != "" && !n.InWindow {
 			tip += " · 预估区间 " + n.Date[5:] + " 至 " + n.DateEnd[5:]
-		} else if n.InWindow {
+		}
+		// “预估 / 日期待确认”只写一次，后面是来源与取到的日期
+		if n.InWindow {
 			tip += " · 预估" // 给的是区间，日期一定还没确认
 		} else if q := usEstimatedWord(n.Estimated); q != "" {
 			tip += " · " + q
 		}
-		if src := usLastParen(n, true); src != "" {
-			tip += " · " + strings.Trim(src, "（）")
+		if src := usSourceNote(n); src != "" {
+			tip += " · " + src
 		}
 		view.Tip = tip
 	}
@@ -175,6 +180,35 @@ func buildUSEarningsView(view usEarningsView, st store.IntlFetchState, rows []st
 		view.RiskNote = usEarningsRiskNote(n)
 	}
 	return view
+}
+
+// usUnsupported 是“库里有旧数据，但现在的插件不提供这一类”的状态（例如从 0.2 回滚到 0.1.1）。
+const usUnsupported = "unsupported"
+
+// usProvides 判断现在的美股插件是否提供某项能力（ds.MarketCap*）；没装插件时为 false。
+func (s *Server) usProvides(capability string) bool {
+	src, _, ok := s.us.Source()
+	return ok && ds.MarketHasCapability(src, capability)
+}
+
+// buildUSEarningsOldView：插件不再提供财报日，库里还有以前取到的（v8 G7 P2-4）。写明是上次取到的，不当成最新的；
+// 从没取到过、或上次取到的都过去了时整块不出现（和从来没有这项能力的实例一样）。报价头仍只在 14 天以内出现，不做常驻提示。
+func buildUSEarningsOldView(view usEarningsView, rows []store.IntlEvent, now time.Time) usEarningsView {
+	v := buildUSEarningsView(view, store.IntlFetchState{Status: store.IntlFetchOK}, rows, now)
+	n := v.Next
+	if n == nil {
+		return view
+	}
+	v.Status, v.Failed = usUnsupported, true
+	v.Reason = "当前的美股插件不提供财报日，升级后恢复更新"
+	v.Tip = v.Reason + " · 上次取到：" + n.Date + usLastParen(n, true)
+	if v.Badge != "" {
+		v.Badge = "财报日不再更新 · 上次取到 " + n.Date[5:] + usEstimatedParen(n.Estimated)
+	}
+	if v.RiskNote != "" {
+		v.RiskNote += "（插件不再更新财报日，这是上次取到的日期。）"
+	}
+	return v
 }
 
 func usEarningsDayOf(e store.IntlEvent, today string) usEarningsDay {
@@ -311,6 +345,18 @@ func usLastParen(n *usEarningsDay, withSource bool) string {
 	return "（" + strings.Join(parts, "，") + "）"
 }
 
+// usSourceNote：“Yahoo，12-20 取”（不带“预估”）。
+func usSourceNote(n *usEarningsDay) string {
+	var parts []string
+	if n.Source != "" {
+		parts = append(parts, usSourceName(n.Source))
+	}
+	if at := bjDay(n.FetchedAt); at != "" {
+		parts = append(parts, at+" 取")
+	}
+	return strings.Join(parts, "，")
+}
+
 func usSourceName(src string) string {
 	switch strings.ToLower(src) {
 	case "yahoo":
@@ -404,6 +450,7 @@ func (s *Server) usCalendarItems(ctx context.Context, fromDate, toDate string) [
 	}
 	infos := s.usInfos(ctx, codes)
 	todayBJ := calendarDate(s.now().Unix())
+	current := s.usProvides(ds.MarketCapEvents)
 	for _, e := range rows {
 		day := usCalendarDay(e.Date, e.Timing)
 		label := "美东 " + e.Date[5:]
@@ -424,6 +471,9 @@ func (s *Server) usCalendarItems(ctx context.Context, fromDate, toDate string) [
 		}
 		if w := usEstimatedWord(e.Estimated); w != "" {
 			title += " · " + w
+		}
+		if !current {
+			title += " · 上次取到（插件不再更新）"
 		}
 		out = append(out, map[string]any{"id": "us:" + e.Symbol + ":" + e.Date, "kind": store.SecUS, "code": e.Symbol, "name": infos[e.Symbol].Name,
 			"type": usEarningsTypeCal, "title": title, "date": day, "dateLabel": label, "source": usSourceName(e.Source)})

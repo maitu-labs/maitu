@@ -32,11 +32,14 @@ func TestBuildUSEarningsViewBadgeAndRisk(t *testing.T) {
 			t.Fatalf("悬停应含 %q：%s", want, v.Tip)
 		}
 	}
+	if v.Tip != "美东 01-28 盘后（北京 01-29 清晨） · 预估 · Yahoo，01-20 取" { // “预估”只写一次（v8 G7 P2-3）
+		t.Fatalf("悬停整句：%s", v.Tip)
+	}
 	if v.RiskNote != "财报在 6 天后（美东 01-28 盘后，预估）。财报日可能跳空越过止损价，止损不保证按止损价成交。" {
 		t.Fatalf("risk: %q", v.RiskNote)
 	}
 	v = buildUSEarningsView(usEarningsView{}, ok, []store.IntlEvent{earnRow("2027-02-01", "bmo", nil)}, earnNow)
-	if v.Badge != "10 天后财报 · 日期待确认" || v.RiskNote != "" || !strings.Contains(v.Tip, "北京 02-01 晚上") {
+	if v.Badge != "10 天后财报 · 日期待确认" || v.RiskNote != "" || v.Tip != "美东 02-01 盘前（北京 02-01 晚上） · 日期待确认 · Yahoo，01-20 取" {
 		t.Fatalf("10 天：有标签、没有风险提示、日期待确认：%+v", v)
 	}
 	v = buildUSEarningsView(usEarningsView{}, ok, []store.IntlEvent{earnRow("2027-02-10", "", earnBool(false))}, earnNow)
@@ -85,7 +88,7 @@ func TestBuildUSEarningsViewInEstimatedWindow(t *testing.T) {
 	if !strings.HasPrefix(v.RiskNote, "财报在预估区间内（美东 01-20 至 01-24，预估）") || !strings.Contains(v.RiskNote, "止损不保证按止损价成交") {
 		t.Fatalf("区间内照出风险提示：%q", v.RiskNote)
 	}
-	if !strings.Contains(v.Tip, "美东 01-20 至 01-24") || strings.Contains(v.Tip, "北京") {
+	if v.Tip != "美东 01-20 至 01-24 · 预估 · Yahoo，01-20 取" {
 		t.Fatalf("悬停写区间，不写北京哪天：%q", v.Tip)
 	}
 	// 还没开始的区间照旧按起始日算“N 天后”
