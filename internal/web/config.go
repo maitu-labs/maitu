@@ -121,8 +121,8 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.authMu.Lock()
 	defer s.authMu.Unlock()
-	// 会话被盗用时，旧口令校验同样可被暴力尝试，与登录共用失败限流。
-	if !s.verifyAdminPassword(w, r, req.OldPassword, reauthText{empty: "请输入当前口令", blocked: reauthPrompt.blocked, wrong: "当前口令不正确", wrongStatus: http.StatusForbidden}) {
+	// 会话被盗用时，旧口令校验同样可被暴力尝试，同样有失败限流。
+	if !s.verifyAdminPassword(w, r, req.OldPassword, reauthText{empty: "请输入当前口令", wrong: "当前口令不正确", wrongStatus: http.StatusForbidden, signedIn: true}) {
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(np), bcrypt.DefaultCost)

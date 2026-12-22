@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/sync/singleflight"
 
 	"market-thermometer/internal/ai"
@@ -40,6 +41,7 @@ type Options struct {
 	PasswordHash       string
 	TrustProxy         bool                        // 是否信任反向代理传入的访客 IP（Cf-Connecting-IP / X-Real-IP，用于登录限速）与 X-Forwarded-Proto；还要求 RemoteAddr 属于 TrustedProxies
 	TrustedProxies     []netip.Prefix              // 可信反向代理网段；为空时默认 127.0.0.1/32 与 ::1/128
+	ClientIPHeader     string                      // 可信代理下只采信这一个访客 IP 头（见 ParseClientIPHeader）；为空时依次尝试 Cf-Connecting-IP、X-Real-IP
 	SetupToken         string                      // 首次初始化口令所需的一次性令牌；为空时只允许回环直连初始化（若开启）
 	SetupTokenFile     string                      // 令牌落盘路径，初始化成功后删除
 	SetupAllowLoopback bool                        // 允许本机回环直连（无代理转发头）免令牌初始化
@@ -85,6 +87,10 @@ type Server struct {
 	runner         *job.Runner
 	pusher         *job.Pusher
 	limiter        *loginLimiter
+	loginGate      *passwordGate                     // 登录口令校验的并发上限
+	reauthGate     *passwordGate                     // 已登录后二次确认的并发上限，与登录分开，登录被刷时不受影响
+	checkPassword  func(hash, password []byte) error // bcrypt 校验（测试可替换）
+	loginAudit     loginAudit
 	trustedProxies []netip.Prefix
 	ai             *ai.Runtime
 	aiTestGate     aiTestGate
@@ -162,7 +168,9 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		c := &http.Client{Timeout: 30 * time.Second}
 		pusher = job.NewPusher(st, notify.Env{HTTP: c, Proxy: c}, market.CN)
 	}
-	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
+	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), checkPassword: bcrypt.CompareHashAndPassword, startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
+	srv.loginGate = newPasswordGate(loginSlots(), passwordMaxWaiting, passwordMaxWait)
+	srv.reauthGate = newPasswordGate(1, passwordMaxWaiting, passwordMaxWait)
 	pusher.SetTrackLine(srv.pushTrackLine) // v6-W3：信号推送末尾附一行回测与上线表现（方案 0.5 C1）
 	srv.pmProposalCache.query = st.PMProposals
 	srv.trustedProxies = opt.TrustedProxies
@@ -287,8 +295,9 @@ func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
 	s.funding.configure(sources, proxy)
 }
 
-// Close 停止行情推流并回收盘中行情连接。
+// Close 停止行情推流并回收盘中行情连接，并补写还没落库的登录失败汇总。
 func (s *Server) Close() {
+	s.closeLoginAudit()
 	if s.quoteEngine != nil {
 		s.quoteEngine.Close()
 	}

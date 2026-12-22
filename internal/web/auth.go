@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"market-thermometer/internal/config"
@@ -18,10 +17,6 @@ import (
 const (
 	sessionCookie = "mt_session"
 	sessionTTL    = 7 * 24 * time.Hour
-
-	loginMaxFails       = 5
-	loginMaxGlobalFails = 30
-	loginWindow         = time.Minute
 )
 
 func newToken() string {
@@ -30,87 +25,6 @@ func newToken() string {
 		panic(err)
 	}
 	return hex.EncodeToString(b)
-}
-
-type failedAttempts struct {
-	count int
-	until time.Time
-}
-
-// loginLimiter 限制来源和全局的失败次数，按窗口清理过期来源。
-type loginLimiter struct {
-	mu        sync.Mutex
-	fails     map[string]failedAttempts
-	global    failedAttempts
-	nextSweep time.Time
-}
-
-func newLoginLimiter() *loginLimiter { return &loginLimiter{fails: map[string]failedAttempts{}} }
-
-func (l *loginLimiter) sweep(now time.Time) {
-	if now.Before(l.nextSweep) {
-		return
-	}
-	for ip, attempts := range l.fails {
-		if !now.Before(attempts.until) {
-			delete(l.fails, ip)
-		}
-	}
-	l.nextSweep = now.Add(loginWindow)
-}
-
-func (a failedAttempts) record(now time.Time) failedAttempts {
-	if !now.Before(a.until) {
-		a = failedAttempts{until: now.Add(loginWindow)}
-	}
-	a.count++
-	return a
-}
-
-// Blocked 返回该来源是否已被锁定，以及剩余锁定时间（只读，不计数）。
-func (l *loginLimiter) Blocked(ip string, exemptGlobal bool, now time.Time) (bool, time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.sweep(now)
-	left := l.blockedLocked(ip, exemptGlobal, now)
-	return left > 0, left
-}
-
-func (l *loginLimiter) blockedLocked(ip string, exemptGlobal bool, now time.Time) time.Duration {
-	var left time.Duration
-	if a := l.fails[ip]; a.count >= loginMaxFails {
-		left = max(left, a.until.Sub(now))
-	}
-	if !exemptGlobal && l.global.count >= loginMaxGlobalFails {
-		left = max(left, l.global.until.Sub(now))
-	}
-	return left
-}
-
-// Reserve 在校验口令之前原子地「检查是否锁定 + 预记一次失败」，杜绝并发请求同时越过检查；
-// 口令正确后调用 Release 撤销这次预记。exemptGlobal 仅对真实回环直连（非代理转发）为 true。
-func (l *loginLimiter) Reserve(ip string, exemptGlobal bool, now time.Time) (bool, time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.sweep(now)
-	if left := l.blockedLocked(ip, exemptGlobal, now); left > 0 {
-		return false, left
-	}
-	l.fails[ip] = l.fails[ip].record(now)
-	if !exemptGlobal {
-		l.global = l.global.record(now)
-	}
-	return true, 0
-}
-
-// Release 在口令校验成功后撤销 Reserve 预记的失败：清空该来源计数，并把全局计数退回一次。
-func (l *loginLimiter) Release(ip string, exemptGlobal bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.fails, ip)
-	if !exemptGlobal && l.global.count > 0 {
-		l.global.count--
-	}
 }
 
 func isLoopbackIP(raw string) bool {
@@ -167,13 +81,33 @@ func forwarded(r *http.Request) bool {
 	return false
 }
 
-// clientIPHeaders 是可信代理来源下按顺序采信的访客 IP 头：Cloudflare Tunnel 发 Cf-Connecting-IP，
+// clientIPHeaders 是可信代理来源下默认按顺序采信的访客 IP 头：Cloudflare Tunnel 发 Cf-Connecting-IP，
 // Caddy/Nginx 按文档配置发 X-Real-IP。X-Forwarded-For 的最左值可由客户端任意追加，不采信。
+// 反代只会覆盖自己发的那个头，另一个会原样透传客户端伪造的值，所以应当用 -client-ip-header 指定只认哪一个。
 var clientIPHeaders = []string{"Cf-Connecting-IP", "X-Real-IP"}
 
+// ParseClientIPHeader 解析 -client-ip-header：空或 auto 返回空串（按 clientIPHeaders 的顺序采信），否则必须是其中之一。
+func ParseClientIPHeader(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, "auto") {
+		return "", nil
+	}
+	for _, h := range clientIPHeaders {
+		if strings.EqualFold(raw, h) {
+			return h, nil
+		}
+	}
+	return "", fmt.Errorf("无效的访客 IP 头 %q（可选 auto、%s）", raw, strings.Join(clientIPHeaders, "、"))
+}
+
 // headerIP 解析单个 IP 头，只接受一个合法 IP（IPv4 映射的 IPv6 归一成 IPv4，与直连来源同桶）。
+// 同名头出现多次时分不清哪个是代理写的，不采信。
 func headerIP(r *http.Request, name string) (string, bool) {
-	addr, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get(name)))
+	values := r.Header.Values(name)
+	if len(values) != 1 {
+		return "", false
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(values[0]))
 	if err != nil || addr.Zone() != "" {
 		return "", false
 	}
@@ -198,12 +132,16 @@ func (s *Server) fromTrustedProxy(host string) bool {
 }
 
 // clientAddr 返回请求来源：只有开启 -trust-proxy 且 RemoteAddr 属于可信代理网段时，
-// 才按 clientIPHeaders 的顺序采信第一个合法的访客 IP；都没有时退回 RemoteAddr。
+// 才采信访客 IP 头：指定了 ClientIPHeader 就只认它，否则按 clientIPHeaders 的顺序取第一个合法的；都没有时退回 RemoteAddr。
 // 经代理转发的请求一律不算回环（loopback 只看真实 RemoteAddr 且无转发头）。
 func (s *Server) clientAddr(r *http.Request) clientAddr {
 	host := remoteHost(r)
 	if s.fromTrustedProxy(host) {
-		for _, h := range clientIPHeaders {
+		headers := clientIPHeaders
+		if s.opt.ClientIPHeader != "" {
+			headers = []string{s.opt.ClientIPHeader}
+		}
+		for _, h := range headers {
 			if ip, ok := headerIP(r, h); ok {
 				return clientAddr{ip: ip}
 			}

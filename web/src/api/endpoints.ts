@@ -170,9 +170,12 @@ import type { OnboardingResp, OnboardingUpdate, WatchPreviewResp } from './types
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** 服务端要求等多少秒后再试（登录与口令确认被限制时），没有就是 0。 */
+  retryAfterSec: number
+  constructor(status: number, message: string, retryAfterSec = 0) {
     super(message)
     this.status = status
+    this.retryAfterSec = retryAfterSec
   }
 }
 
@@ -225,7 +228,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   if (guard.timedOut()) throw new ApiError(408, `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请稍后重试`)
   if (!res.ok) {
     if (res.status === 401 && path !== '/api/auth/login') onUnauthorized()
-    throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? `HTTP ${res.status}`)
+    const failure = data as { error?: string; retryAfterSec?: number } | null
+    throw new ApiError(res.status, failure?.error ?? `HTTP ${res.status}`, failure?.retryAfterSec)
   }
   return data as T
 }

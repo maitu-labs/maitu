@@ -182,6 +182,10 @@ test('audit: other actions use templates, unknown ones still read as Chinese wit
   assert.equal(auditSentence({ at: '', actor: 'web', action: 'ui.modules', target: 'sidebar', detail: { modules: { sim: false } } }), '你关闭了功能模块「模拟交易」')
   assert.equal(auditSentence({ at: '', actor: 'web', action: 'data.freshness.settings', target: 'settings', detail: { 'schedule.full_stocks_mode': 'manual' } }), '你把全市场个股同步改为“仅手动”')
   assert.equal(auditSentence({ at: '', actor: 'web', action: 'auth.password', target: 'admin', detail: { changed: true } }), '你修改了登录密码')
+  const failed = (detail) => auditSentence({ at: '', actor: 'system', action: 'auth.login_failed', target: 'login', detail })
+  assert.equal(failed({ failures: 37, reauthFailures: 0, blocked: 10, busy: 2, sources: 6, slowed: true }), '系统记录到 37 次登录口令错误，来自 6 个地址，另拦下 12 次；失败异常多，已放慢登录')
+  assert.equal(failed({ failures: 1, reauthFailures: 2, blocked: 0, busy: 0, sources: 1, slowed: false }), '系统记录到 1 次登录口令错误、2 次操作确认口令错误，来自 1 个地址')
+  assert.equal(failed({ failures: 0, blocked: 3, sources: 1 }), '系统拦下了 3 次登录尝试，来自 1 个地址')
   assert.match(auditSentence({ at: '', actor: 'mcp', action: 'mcp.call', target: 'get_quote', detail: {} }), /^外部 AI 客户端/)
   for (const action of ['brand.new.thing', 'pm.something', 'storage.weird', 'zzz']) {
     const s = auditSentence({ at: '', actor: 'web', action, target: 'x', detail: { a: 1 } })
