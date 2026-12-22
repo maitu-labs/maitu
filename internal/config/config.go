@@ -562,6 +562,29 @@ func NormalizeHost(raw string) string {
 	return host
 }
 
+// AccessURL 返回从手机等其他设备打开本站用的地址（末尾不带 /），推送里的链接用它拼；没有可用的地址时返回空串。
+//   - 允许的主机名里第一个域名：按 https（域名都经反向代理接入，见 docs/deploy.md）；
+//     只在局域网里用的名字（没有点，或以 .local / .lan / .internal / .home / .arpa 结尾）不知道协议和端口，跳过；
+//   - 否则监听地址是具体的非回环 IP 时：http://IP:端口。
+func (c *Config) AccessURL() string {
+	for _, name := range c.AllowedHosts {
+		host := NormalizeHost(name)
+		if host == "" || net.ParseIP(host) != nil || !strings.Contains(host, ".") {
+			continue
+		}
+		switch host[strings.LastIndex(host, ".")+1:] {
+		case "local", "lan", "internal", "home", "arpa", "localhost":
+			continue
+		}
+		return "https://" + host
+	}
+	host, port, err := net.SplitHostPort(c.Listen)
+	if ip := net.ParseIP(host); err == nil && ip != nil && !ip.IsUnspecified() && !ip.IsLoopback() {
+		return "http://" + net.JoinHostPort(host, port)
+	}
+	return ""
+}
+
 // Clone 深拷贝配置。
 func (c *Config) Clone() *Config {
 	b, _ := json.Marshal(c)

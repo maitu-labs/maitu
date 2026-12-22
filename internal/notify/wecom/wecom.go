@@ -6,7 +6,6 @@ package wecom
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"unicode/utf8"
 
@@ -51,7 +50,7 @@ func (b *Bot) Send(ctx context.Context, m notify.Message) error {
 		return err
 	}
 	if resp.ErrCode != 0 {
-		return fmt.Errorf("企业微信返回错误 %d：%s", resp.ErrCode, resp.ErrMsg)
+		return notify.PlatformError("企业微信", resp.ErrCode, resp.ErrMsg, -1, 45009) // -1 系统繁忙，45009 发送太频繁
 	}
 	return nil
 }

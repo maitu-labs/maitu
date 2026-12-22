@@ -236,6 +236,11 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 			srv.liveQuotes.PublishNewsEvent(srv.newsEvent(newsHub, item))
 		})
 	}
+	if opt.Config != nil { // 主机名与监听地址改了要重启才生效（含 MT_ALLOWED_HOSTS 等启动参数），用启动时的有效值
+		accessURL := opt.Config.AccessURL()
+		pusher.SetAccessURL(func() string { return accessURL })
+	}
+	pusher.SetOnFailure(func() { srv.liveQuotes.Publish("alerts", job.LiveEvent{Type: "notify_failed", Data: map[string]any{}}) })
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
 	if opt.Crypto != nil {
 		srv.priceAlerts.SetPerpConfig(opt.Crypto.PerpConfig)

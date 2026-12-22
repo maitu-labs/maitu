@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
-import { claimHintScope, dismissHint, HINT_DISMISS_KEY, hintDismissed } from './channelHintPrefs.ts'
+import { claimHintScope, clearHintDismissed, dismissHint, HINT_DISMISS_KEY, hintDismissed } from './channelHintPrefs.ts'
 import { channelHint, firstChannelKind } from './notifyChannel.ts'
 import { SETTING_ITEMS } from './settings/settingsIndex.ts'
 
@@ -13,9 +13,9 @@ const html = (props) => ReactDOMServer.renderToStaticMarkup(React.createElement(
 const status = (state, over = {}) => ({ state, usable: state === 'ready' ? 1 : 0, opsAlerts: true, newsPush: true, ...over })
 const FEATURES = ['alert', 'news', 'strategy', 'timing', 'auto', 'pmProposal']
 
-test('没有渠道、都停用、都发不了：每类提醒都提示，链接都指向机器人设置', () => {
+test('没有渠道、都停用、都发不了、最近都没发出去：每类提醒都提示，链接都指向机器人设置', () => {
   for (const feature of FEATURES) {
-    for (const state of ['none', 'disabled', 'broken']) {
+    for (const state of ['none', 'disabled', 'broken', 'failing']) {
       const hint = channelHint(feature, status(state))
       assert.equal(hint?.reason, state, `${feature}/${state}`)
       assert.equal(hint.settingKey, 'notify.channels')
@@ -41,7 +41,7 @@ test('勾了提案推送但总开关关着：指向总开关；资讯推送没�
   for (const feature of ['alert', 'news', 'strategy', 'timing', 'auto']) assert.equal(channelHint(feature, off), null)
   // 没有渠道时先说渠道，不说开关
   assert.equal(channelHint('pmProposal', status('none', { opsAlerts: false })).reason, 'none')
-  for (const state of ['none', 'disabled', 'broken']) assert.equal(channelHint('news', status(state, { newsPush: false })), null, state)
+  for (const state of ['none', 'disabled', 'broken', 'failing']) assert.equal(channelHint('news', status(state, { newsPush: false })), null, state)
 })
 
 test('出厂状态（没有机器人、资讯推送关、运维告警关）：资讯不提示，告警照常提示', () => {
@@ -63,6 +63,9 @@ test('不再提示：按“功能 + 原因”记住，原因变了重新出现�
   assert.equal(hintDismissed('strategy', 'none', s), false)
   dismissHint('strategy', 'none', s)
   assert.equal(hintDismissed('alert', 'none', s), true)
+  clearHintDismissed('alert', s) // 恢复正常后忘掉，再坏要重新提示；别的功能不受影响
+  assert.equal(hintDismissed('alert', 'none', s), false)
+  assert.equal(hintDismissed('strategy', 'none', s), true)
   s.setItem(HINT_DISMISS_KEY, '坏数据')
   assert.equal(hintDismissed('alert', 'none', s), false)
 })

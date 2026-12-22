@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	_ "market-thermometer/internal/notify/dingtalk"
+	"market-thermometer/internal/store"
 	_ "market-thermometer/internal/strategy/thermometer"
 )
 
@@ -122,6 +124,51 @@ func TestNotifyStatusAPI(t *testing.T) {
 		t.Fatalf("disable: %d %s", w.Code, w.Body)
 	}
 	expect("disabled", "disabled", 0, true, true)
+}
+
+// 测试发送写进发送记录（不含正文），失败的测试不进“没发出去”的站内提示；真正外发的失败要进。
+func TestNotifyDeliveriesAPI(t *testing.T) {
+	h, st := newTestServerStore(t)
+	cookies := testAdminCookies(t, h)
+	ctx, now := context.Background(), time.Now()
+	add := func(key, category, status string) {
+		t.Helper()
+		d, _, err := st.AddDelivery(ctx, store.NotifyDelivery{Key: key, Category: category, ChannelID: 7, ChannelName: "群", Title: "标题 " + key, Message: `{"title":"正文"}`, Status: store.DeliverySending, Attempts: 1, CreatedAt: now.UnixMilli()}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Status, d.Error, d.UpdatedAt = status, "HTTP 500", now.UnixMilli()
+		if err := st.FinishDelivery(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("alert:1", "alert", store.DeliveryFailed)
+	add("test:1", "test", store.DeliveryFailed)
+	w := do(h, "GET", "/api/notify/failures", "", cookies, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "alert:1") || strings.Contains(w.Body.String(), "test:1") || strings.Contains(w.Body.String(), "正文") {
+		t.Fatalf("failures: %d %s", w.Code, w.Body)
+	}
+	add("test:2", "test", store.DeliverySent)
+	if w := do(h, "GET", "/api/notify/failures", "", cookies, ""); !strings.Contains(w.Body.String(), `"okAt":{"7":`) {
+		t.Fatalf("recovery time missing: %s", w.Body)
+	}
+	const origin = "http://mt.local"
+	if w := do(h, "GET", "/api/notify", "", cookies, ""); !strings.Contains(w.Body.String(), `"links":true`) {
+		t.Fatalf("links should default on: %s", w.Body)
+	}
+	if w := do(h, "POST", "/api/notify/settings", `{"links":false}`, cookies, origin); w.Code != 200 || !strings.Contains(w.Body.String(), `"links":false`) {
+		t.Fatalf("links off: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/api/notify/settings", `{"links":true}`, cookies, origin); w.Code != 200 || !strings.Contains(w.Body.String(), `"links":true`) {
+		t.Fatalf("links on: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/api/notify/failures", "", nil, ""); w.Code != 401 {
+		t.Fatalf("anonymous: %d", w.Code)
+	}
+	w = do(h, "GET", "/api/notify", "", cookies, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"deliveries":[{`) || !strings.Contains(w.Body.String(), "HTTP 500") || !strings.Contains(w.Body.String(), "test:1") {
+		t.Fatalf("state: %d %s", w.Code, w.Body)
+	}
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }

@@ -67,6 +67,7 @@ import type {
   TrackRecord,
   TrackRecordKind,
   NotifyChannel,
+  NotifyDelivery,
   NotifyStatus,
   NotifyState,
   Overview,
@@ -566,8 +567,10 @@ export const api = {
   saveUIModules: (modules: Record<string, boolean>) =>
     request<Record<string, boolean>>('PUT', '/api/modules', modules),
   notify: () => request<NotifyState>('GET', '/api/notify'),
+  /** live：刚收到失败事件，要最新的。带上参数就不会命中首屏 5 秒内的预置数据（按完整地址匹配，见 bootstrap.ts）。 */
+  notifyFailures: (live = false) => request<{ items: NotifyDelivery[]; okAt: Record<string, number> }>('GET', `/api/notify/failures${live ? '?live=1' : ''}`),
   notifyStatus: () => request<NotifyStatus>('GET', '/api/notify/status'),
-  saveNotifySettings: (body: { signals?: boolean; daily?: boolean; dailyBrief?: boolean; dailyBriefModel?: boolean; weekly?: boolean; opsAlerts?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
+  saveNotifySettings: (body: { signals?: boolean; daily?: boolean; dailyBrief?: boolean; dailyBriefModel?: boolean; weekly?: boolean; opsAlerts?: boolean; links?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
     request<NotifyState>('POST', '/api/notify/settings', body),
   sendDailyTest: () =>
     request<{ results: { id: number; name: string; kind: string; error?: string }[] }>('POST', '/api/notify/daily-test'),

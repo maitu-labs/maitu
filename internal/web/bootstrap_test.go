@@ -65,7 +65,7 @@ func TestBootstrapMatchesIndividualEndpoints(t *testing.T) {
 	if err := json.Unmarshal(resp.Auth, &auth); err != nil || !auth.Authenticated {
 		t.Fatalf("auth=%s", resp.Auth)
 	}
-	for _, name := range []string{"modules", "marketStatus", "job", "health", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "pm", "usStatus", "notifyStatus", "config"} {
+	for _, name := range []string{"modules", "marketStatus", "job", "health", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "pm", "usStatus", "notifyFailures", "notifyStatus", "config"} {
 		item, ok := resp.Items[name]
 		if !ok || item.Error != "" || len(item.Data) == 0 {
 			t.Fatalf("item %s: %+v", name, item)
@@ -75,7 +75,7 @@ func TestBootstrapMatchesIndividualEndpoints(t *testing.T) {
 		t.Fatalf("counts path: %q", got)
 	}
 	// 预置到前端请求层的数据必须与单独请求逐字节一致（时间相关的 marketStatus / health 不比）。
-	for _, name := range []string{"modules", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "job", "pm", "usStatus", "notifyStatus"} {
+	for _, name := range []string{"modules", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "job", "pm", "usStatus", "notifyFailures", "notifyStatus"} {
 		item := resp.Items[name]
 		w := do(h, http.MethodGet, item.Path, "", cookies, "")
 		if w.Code != http.StatusOK || !bytes.Equal(bytes.TrimSpace(w.Body.Bytes()), []byte(item.Data)) {

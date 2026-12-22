@@ -32,6 +32,8 @@ const (
 	SettingDailyBriefModel = "notify.daily_brief_model"
 	// SettingOpsAlerts：运维告警开关（"on" 为开），盘口采集中断、同步失败、熔断等异常立即推送。
 	SettingOpsAlerts = "notify.ops"
+	// SettingLinks：外发消息里带打开本站页面的链接，默认开，"off" 为关。
+	SettingLinks = "notify.links"
 	// SettingScheduleStart / SettingScheduleDeadline：A 股每日调度窗口（北京时间 HH:MM，默认 17:30 / 22:00）。
 	SettingScheduleStart    = "schedule.start"
 	SettingScheduleDeadline = "schedule.deadline"
@@ -84,10 +86,14 @@ type Pusher struct {
 	mkt   market.Market
 	now   func() time.Time
 	track TrackLineFunc
+
+	onFailure func()        // 有消息最终没发出去（SetOnFailure）
+	accessURL func() string // 本站访问地址（SetAccessURL），推送里的链接用它拼
+	wake      chan struct{} // 叫醒 RunDeliveries
 }
 
 func NewPusher(st *store.Store, env notify.Env, mkt market.Market) *Pusher {
-	return &Pusher{store: st, env: env, mkt: mkt, now: time.Now}
+	return &Pusher{store: st, env: env, mkt: mkt, now: time.Now, wake: make(chan struct{}, 1)}
 }
 
 // SetEnv 热更新推送环境的直连与代理 HTTP Client。
@@ -136,10 +142,17 @@ type ChannelResult struct {
 	Name  string `json:"name"`
 	Kind  string `json:"kind"`
 	Error string `json:"error,omitempty"`
+	// Retrying 为 true 表示这次没发出去，但已排进重试队列。
+	Retrying bool `json:"retrying,omitempty"`
 }
 
 // SendAlert 发送一条运维告警（受 SettingOpsAlerts 开关控制，按 key + 时间槽去重避免刷屏）。
 func (p *Pusher) SendAlert(ctx context.Context, key, title string, lines []string) {
+	p.SendAlertWithin(ctx, 0, key, title, lines)
+}
+
+// SendAlertWithin 同 SendAlert，但只在 ttl 内重试（例如限时确认的提案，过期再推没有意义）；ttl 为 0 用默认时限。
+func (p *Pusher) SendAlertWithin(ctx context.Context, ttl time.Duration, key, title string, lines []string) {
 	if p == nil {
 		return
 	}
@@ -162,39 +175,7 @@ func (p *Pusher) SendAlert(ctx context.Context, key, title string, lines []strin
 		Title: title,
 		Lines: append(append([]string(nil), lines...), "时间："+now.In(ds.Shanghai).Format("2006-01-02 15:04:05")),
 	}
-	results := p.SendTo(ctx, chs, msg)
-	ok, summary := 0, make([]string, 0, len(results))
-	for _, r := range results {
-		if r.Error == "" {
-			ok++
-			summary = append(summary, r.Name+"：成功")
-		} else {
-			summary = append(summary, r.Name+"："+r.Error)
-		}
-	}
-	if ok > 0 {
-		_ = p.store.LogNotify(ctx, store.NotifyLog{Key: dedupeKey, Title: msg.Title, Result: strings.Join(summary, "；")}, now)
-	}
-}
-
-// SendTo 向指定渠道发送消息（不检查开关、不去重；测试发送也用它）。
-func (p *Pusher) SendTo(ctx context.Context, chs []store.NotifyChannel, m notify.Message) []ChannelResult {
-	out := make([]ChannelResult, 0, len(chs))
-	env := p.getEnv()
-	for _, c := range chs {
-		r := ChannelResult{ID: c.ID, Name: c.Name, Kind: c.Kind}
-		n, err := notify.Build(c.Kind, c.Config, env)
-		if err == nil {
-			sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			err = n.Send(sctx, m)
-			cancel()
-		}
-		if err != nil {
-			r.Error = err.Error()
-		}
-		out = append(out, r)
-	}
-	return out
+	p.DeliverTo(ctx, chs, Outgoing{Key: dedupeKey, Category: NotifyOps, Message: msg, TTL: ttl})
 }
 
 // SendResearchBrief sends once per trade date and channel, retaining failed channels for another attempt.
@@ -213,13 +194,9 @@ func (p *Pusher) SendResearchBrief(ctx context.Context, date string, message not
 		if sent {
 			continue
 		}
-		result := p.SendTo(ctx, []store.NotifyChannel{c}, message)[0]
-		if result.Error != "" {
+		result := p.DeliverTo(ctx, []store.NotifyChannel{c}, Outgoing{Key: key, Category: NotifyDaily, Message: message, Again: true})[0]
+		if result.Error != "" && !result.Retrying {
 			failures = append(failures, fmt.Errorf("投研简报发送失败，渠道 ID %d", c.ID))
-			continue
-		}
-		if err := p.store.LogNotify(ctx, store.NotifyLog{Key: key, Title: message.Title, Result: c.Name + "：成功"}, p.now()); err != nil {
-			return errors.Join(append(failures, err)...)
 		}
 	}
 	return errors.Join(failures...)
@@ -227,12 +204,13 @@ func (p *Pusher) SendResearchBrief(ctx context.Context, date string, message not
 
 // PushReport 是一次推送检查的摘要。
 type PushReport struct {
-	Sent    []string // 已推送的消息标题
-	Skipped string   // 未推送的原因（开关关闭、无渠道等），仅供日志
+	Sent     []string // 已推送的消息标题
+	Retrying []string // 第一次没发出去、已排队重试的消息标题
+	Skipped  string   // 未推送的原因（开关关闭、无渠道等），仅供日志
 }
 
 // Dispatch 检查最新交易日的强提醒事件与周报，向全部已启用渠道推送尚未推送过的消息。
-// 只要有一个渠道发送成功就记为已推送（不再重发）；全部失败时不记录，下次调用重试。
+// 只要有一个渠道发送成功就算已推送；连不上、限流等由发送队列接着重试；全部渠道都不能重试（地址错等）时返回错误，下次调用再发。
 func (p *Pusher) Dispatch(ctx context.Context) (PushReport, error) {
 	var rep PushReport
 	signals, err := p.on(ctx, SettingSignals)
@@ -329,22 +307,25 @@ func (p *Pusher) Dispatch(ctx context.Context) (PushReport, error) {
 		if sent {
 			continue
 		}
-		results := p.SendTo(ctx, chs, km.msg)
-		ok, summary := 0, make([]string, 0, len(results))
+		results := p.DeliverTo(ctx, chs, Outgoing{Key: km.key, Category: NotifyDaily, Message: km.msg, Again: true})
+		ok, retrying, summary := 0, 0, make([]string, 0, len(results))
 		for _, r := range results {
-			if r.Error == "" {
+			switch {
+			case r.Error == "":
 				ok++
-				summary = append(summary, r.Name+"：成功")
-			} else {
+			case r.Retrying:
+				retrying++
+			default:
 				summary = append(summary, r.Name+"："+r.Error)
 			}
+		}
+		if ok == 0 && retrying > 0 {
+			rep.Retrying = append(rep.Retrying, km.msg.Title)
+			continue
 		}
 		if ok == 0 {
 			errs = append(errs, fmt.Errorf("%s 推送失败：%s", km.msg.Title, strings.Join(summary, "；")))
 			continue
-		}
-		if err := p.store.LogNotify(ctx, store.NotifyLog{Key: km.key, Title: km.msg.Title, Result: strings.Join(summary, "；")}, p.now()); err != nil {
-			return rep, err
 		}
 		rep.Sent = append(rep.Sent, km.msg.Title)
 	}
@@ -551,7 +532,7 @@ func (p *Pusher) SendDailyNow(ctx context.Context) ([]ChannelResult, error) {
 	}
 	events, _ := p.events(ctx, version)
 	msg := p.buildDailyMessage(ctx, days, events, phase, version, params.Weights)
-	return p.SendTo(ctx, chs, msg), nil
+	return p.DeliverTo(ctx, chs, Outgoing{Key: fmt.Sprintf("test:daily:%d", p.now().UnixNano()), Category: NotifyTest, Message: msg}), nil
 }
 
 func (p *Pusher) buildDailyMessage(ctx context.Context, days []engine.Day, events []storedEvent, phase, version string, weights [4]float64) notify.Message {

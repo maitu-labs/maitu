@@ -81,9 +81,10 @@ func (s *Server) bootstrapSources(since int64) []bootstrapSource {
 		{"newsImportant", bootstrapNotifyImportant, s.news},
 		{"alertWatch", "/api/alerts/watch-status", s.listAlertWatchStatuses},
 		{"alertLast", "/api/alerts/logs?limit=1", s.listPriceAlertLogs},
-		{"pm", "/api/pm", s.pmState},                           // v4 P5 导航按 Polymarket 是否配置决定是否显示入口
-		{"usStatus", "/api/us/status", s.usStatus},             // U2 美股入口按是否装了美股插件显示或隐藏
-		{"notifyStatus", "/api/notify/status", s.notifyStatus}, // v9 设告警弹窗打开时马上知道有没有推送渠道
+		{"pm", "/api/pm", s.pmState},                                 // v4 P5 导航按 Polymarket 是否配置决定是否显示入口
+		{"usStatus", "/api/us/status", s.usStatus},                   // U2 美股入口按是否装了美股插件显示或隐藏
+		{"notifyFailures", "/api/notify/failures", s.notifyFailures}, // 页面没开着时没发出去的推送，打开后提示一次
+		{"notifyStatus", "/api/notify/status", s.notifyStatus},       // v9 设告警弹窗打开时马上知道有没有推送渠道
 		{"config", "", s.bootstrapConfig},
 	}
 }

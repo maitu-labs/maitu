@@ -26,12 +26,12 @@ type fakePushMessage struct {
 	msg       notify.Message
 }
 
-func (f *fakePushSend) send(_ context.Context, chs []store.NotifyChannel, msg notify.Message) []ChannelResult {
+func (f *fakePushSend) send(_ context.Context, chs []store.NotifyChannel, o Outgoing) []ChannelResult {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]ChannelResult, 0, len(chs))
 	for _, ch := range chs {
-		f.sent = append(f.sent, fakePushMessage{channelID: ch.ID, msg: msg})
+		f.sent = append(f.sent, fakePushMessage{channelID: ch.ID, msg: o.Message})
 		out = append(out, ChannelResult{ID: ch.ID, Name: ch.Name, Kind: ch.Kind, Error: f.err})
 	}
 	return out

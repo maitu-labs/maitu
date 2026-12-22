@@ -1,6 +1,8 @@
 package job
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
@@ -101,6 +103,8 @@ func TestEvaluatePerpTriggersOnLocalDataAndDegradesSafely(t *testing.T) {
 	clock := now
 	engine := NewAlertEngine(st, hub, nil, func() time.Time { return clock })
 	perpCfg := config.CryptoPerp{Enabled: false, Venues: []string{"okx"}, Symbols: []string{"BTCUSDT"}, OIPeriod: "1H"}
+	var pushed []Outgoing
+	engine.send = func(_ context.Context, o Outgoing) { pushed = append(pushed, o) }
 	engine.SetPerpConfig(func() config.CryptoPerp { return perpCfg })
 	if err := engine.EvaluatePerp(ctx); err != nil {
 		t.Fatal(err)
@@ -118,13 +122,8 @@ func TestEvaluatePerpTriggersOnLocalDataAndDegradesSafely(t *testing.T) {
 	if err != nil || len(logs) != 1 || logs[0].AlertID != -alert.ID {
 		t.Fatalf("perp alert logs=%+v err=%v", logs, err)
 	}
-	select {
-	case entry := <-engine.delivery:
-		if entry.AlertID != -alert.ID {
-			t.Fatalf("delivery: %+v", entry)
-		}
-	default:
-		t.Fatal("perp alert not queued for multi-channel delivery")
+	if len(pushed) != 1 || pushed[0].Key != fmt.Sprintf("alert:%d", logs[0].ID) {
+		t.Fatalf("perp alert not queued for multi-channel delivery: %+v", pushed)
 	}
 	// 数据过期（13 小时后）：资金费率缺失，按不满足处理
 	clock = now.Add(13 * time.Hour)

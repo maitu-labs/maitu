@@ -35,6 +35,7 @@ func redactMetaBackup(ctx context.Context, path string) error {
 	for _, stmt := range []string{
 		`DELETE FROM app_config WHERE key='ai_secret'`,
 		`DELETE FROM notify_channel`,
+		`UPDATE notify_delivery SET status='failed', error='备份里不含推送渠道', message='' WHERE status<>'sent' AND status<>'failed'`,
 		`DELETE FROM web_session`,
 		`DELETE FROM login_device`,
 		`DELETE FROM api_token`,

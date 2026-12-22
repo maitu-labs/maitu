@@ -5,6 +5,7 @@ import { usAlertWatchApi } from './api/endpoints'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
 import { useSystemNotifier } from './hooks/useSystemNotifier'
+import { usePushFailureNotice } from './hooks/usePushFailureNotice'
 import { useNotifyStatus } from './hooks/useNotifyStatus'
 import { alertNoticeContent } from './systemNotify'
 import { alertJumpLabel } from './alertNotify'
@@ -564,7 +565,10 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
   // P9-B1：告警流挂在全局单连接上，切页重建连接存在短暂空窗（alerts 无快照回放）。
   // 非首次（重新）连接后补拉监控状态与最近触发日志，补齐空窗内漏推的告警。
   const lastLogId = useRef(0)
+  // 外发（机器人）最终没发出去的提示：连上时查一次，之后收到 notify_failed 再查。
+  const checkPushFailures = usePushFailureNotice()
   const refillAlerts = (first: boolean) => {
+    checkPushFailures()
     if (first) {
       if (lastLogId.current === 0) api.priceAlertLogs(1).then((items) => { lastLogId.current = Math.max(lastLogId.current, items[0]?.id ?? 0) }, () => {})
       return
@@ -579,12 +583,13 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
       for (const entry of missed.slice(-3)) announce(entry, false)
     }, () => {})
   }
-  useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus }>('alerts', {
+  useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus; notify_failed: unknown }>('alerts', {
     alert_triggered: (entry) => {
       lastLogId.current = Math.max(lastLogId.current, entry.id)
       updateAlertFeed((current) => ({ ...current, recent: entry, unread: bumpUnread(current) }))
       announce(entry, true)
     },
+    notify_failed: () => checkPushFailures(true),
     alert_watch_paused: (status) => {
       watchStatusEvents.current.add(status.topic)
       updateAlertFeed((current) => ({ ...current, watchStatuses: { ...current.watchStatuses, [status.topic]: status }, unread: bumpUnread(current) }))

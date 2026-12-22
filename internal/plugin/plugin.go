@@ -381,8 +381,17 @@ func Scrub(fields []Field, cfg map[string]string, err error) error {
 		if v := cfg[f.Key]; f.Secret && len(v) >= 4 {
 			msg = strings.ReplaceAll(msg, v, "***")
 			msg = strings.ReplaceAll(msg, url.QueryEscape(v), "***")
-			if u, perr := url.Parse(v); perr == nil && u.RawQuery != "" {
-				msg = strings.ReplaceAll(msg, u.RawQuery, "***")
+			if u, perr := url.Parse(v); perr == nil && u.Host != "" {
+				// 地址里真正的密钥是查询参数的值或路径最后一段；对方的错误文字可能只提这一截。
+				parts := []string{u.RawQuery, u.Path[strings.LastIndex(u.Path, "/")+1:]}
+				for _, vs := range u.Query() {
+					parts = append(parts, vs...)
+				}
+				for _, part := range parts {
+					if len(part) >= 8 {
+						msg = strings.ReplaceAll(msg, part, "***")
+					}
+				}
 			}
 		}
 	}

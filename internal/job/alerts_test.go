@@ -38,7 +38,7 @@ func TestAlertCrossingCooldownDisabledAndConcurrentDelivery(t *testing.T) {
 	defer release()
 	engine := NewAlertEngine(st, hub, nil, func() time.Time { return start })
 	pushes := make(chan notify.Message, 4)
-	engine.send = func(_ context.Context, msg notify.Message) { pushes <- msg }
+	engine.send = func(_ context.Context, o Outgoing) { pushes <- o.Message }
 	done := make(chan struct{})
 	go func() { defer close(done); engine.Run(ctx) }()
 	defer func() { cancel(); <-done }()
@@ -92,7 +92,7 @@ func TestAlertCrossingCooldownDisabledAndConcurrentDelivery(t *testing.T) {
 		}
 		select {
 		case push := <-pushes:
-			if len(push.Lines) != 1 || push.Lines[0] != logs[i].Message {
+			if len(push.Lines) != 2 || !strings.HasPrefix(push.Lines[1], "触发时间：") || push.Lines[0] != logs[i].Message {
 				t.Fatalf("unexpected notification %v", push)
 			}
 		case <-time.After(time.Second):

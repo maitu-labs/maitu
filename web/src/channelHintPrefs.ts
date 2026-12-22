@@ -24,6 +24,14 @@ export function dismissHint(feature: string, reason: string, storage: 'local' | 
   for (const listener of listeners) listener()
 }
 
+/** 恢复正常后忘掉“不再提示”：以后再坏是新情况，要重新提示。 */
+export function clearHintDismissed(feature: string, storage: 'local' | StorageLike = 'local'): void {
+  const { [feature]: reason, ...rest } = readMap(HINT_DISMISS_KEY, storage)
+  if (reason === undefined) return
+  writeStorage(HINT_DISMISS_KEY, JSON.stringify(rest), storage)
+  for (const listener of listeners) listener()
+}
+
 export function subscribeHintDismissed(listener: () => void): () => void {
   const onStorage = (e: StorageEvent) => { if (e.key === HINT_DISMISS_KEY || e.key === null) listener() }
   listeners.add(listener)

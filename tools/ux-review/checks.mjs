@@ -310,7 +310,7 @@ export const SHELL_API_KEYS = [
   '/api/auth/status', '/api/modules', '/api/market/status', '/api/jobs/current', '/api/data/health',
   '/api/news?category=mine&collapse=cluster&limit=20&minImportance=1&unread=1',
   '/api/news?category=all&collapse=cluster&limit=50&minImportance=2&unread=1',
-  '/api/alerts/watch-status', '/api/alerts/logs?limit=1', '/api/pm', '/api/us/status', '/api/notify/status',
+  '/api/alerts/watch-status', '/api/alerts/logs?limit=1', '/api/pm', '/api/us/status', '/api/notify/failures', '/api/notify/status',
 ]
 const SHELL_ANY_QUERY = ['/api/bootstrap', '/api/news/counts']
 /** 长连接与流式接口不计入首屏 API 数（SSE 一直挂着，计入会让数字随观察时长变化）。 */

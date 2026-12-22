@@ -38,7 +38,7 @@ func TestStrategyWatchSendsNewSignalOnce(t *testing.T) {
 	runner.now = func() time.Time { return now }
 	w := NewStrategyWatcher(runner, nil)
 	var messages []notify.Message
-	w.send = func(_ context.Context, m notify.Message) { messages = append(messages, m) }
+	w.send = func(_ context.Context, o Outgoing) { messages = append(messages, o.Message) }
 	eval := func() {
 		t.Helper()
 		if err := w.Evaluate(ctx, today); err != nil {
