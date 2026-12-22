@@ -435,8 +435,10 @@ export const api = {
   markNewsRead: (body: { ids?: string[]; all?: boolean; before?: number; category?: string; unread?: boolean }, since = 0) => request<NewsCounts>('POST', `/api/news/read${since > 0 ? `?since=${Math.floor(since)}` : ''}`, body),
   newsFeedback: (id: string, expected: string) => request<{ ok: boolean }>('POST', '/api/news/feedback', { id, expected }),
   newsQuotes: (codes: string[], signal?: AbortSignal) =>
-    request<Record<string, { price: number; changePct: number; trading: boolean; time: string }>>('GET', `/api/news/quotes?codes=${codes.slice(0, 50).join(',')}`, undefined, signal),
+    request<Record<string, { price: number; changePct: number; trading: boolean; time: string; halted?: boolean }>>('GET', `/api/news/quotes?codes=${codes.slice(0, 50).join(',')}`, undefined, signal),
   securityNews: (kind: string, code: string, limit = 100) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`),
+  /** 批量取一次报价（最多 160 只），keys 为 kind:code，指数带市场前缀（index:sh000300）。 */
+  quotesBatch: (keys: string[]) => requestList<LiveQuote>(`/api/quotes?keys=${encodeURIComponent(keys.join(','))}`),
   securityQuote: (kind: string, code: string) =>
     request<LiveQuote>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/quote`),
   securityIntraday: (kind: string, code: string, interval: string, offset = 0, limit = 320) =>

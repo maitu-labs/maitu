@@ -784,6 +784,8 @@ export type NewsItem = {
   id: string; source: string; ts: number; title: string; content: string; url: string; codes: string[]; tags: string[]; importance: number; clusterId: string; market: string; firstSeen: number; sources: string[]; llmSentiment?: string; llmSectors?: string[]; llmConfidence?: number
   // V11：规则分类、已读、与我相关（自选或持仓）、关联证券代码 → 名称（缺名时没有该键）
   category?: string; read?: boolean; mine?: boolean; names?: Record<string, string>
+  /** 个股资讯里并进这一条的其他来源的 id。 */
+  mergedIds?: string[]
 }
 export type NewsCount = { total: number; unread: number; important: number; urgent: number; unreadNotable: number }
 export type NewsCounts = { windowStart: number; all: NewsCount; mine: NewsCount; categories: Record<string, NewsCount>; notableSince: number }
@@ -837,6 +839,8 @@ export type LiveQuote = {
   bids?: QuoteLevel[]; asks?: QuoteLevel[]
   /** V9b 行情引擎字段：服务端收到快照的 Unix 毫秒、供数状态（live/backup/slow/closed）、序号。旧链路没有。 */
   recvAt?: number; feed?: string; seq?: number
+  /** 停牌 */
+  halted?: boolean
 }
 /** V9b /minute：当日分时全量（第 i 个交易分钟，t 为该分钟结束时刻 Unix 秒；vol 为股）。 */
 export type MinuteResp = {

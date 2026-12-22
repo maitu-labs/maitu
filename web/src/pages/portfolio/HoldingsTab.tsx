@@ -242,7 +242,7 @@ function LiveHoldingRow({ p, lr, src, equity, subscribed, stalled, trade }: {
   const shown = shownPrice(snap, stalled, lr)
   const digits = priceDigits(p.kind)
   const dayPct = shown.price != null && shown.preClose != null && shown.preClose > 0 ? shown.price / shown.preClose - 1 : null
-  const reason: AtCloseReason = lr?.reason ?? (shown.suspect ? 'suspect' : 'missing')
+  const reason: AtCloseReason = lr?.reason ?? (shown.suspect ? 'suspect' : snap?.halted ? 'halted' : 'missing')
   const why = AT_CLOSE_TEXT[reason]
   const whyTip = atCloseWhy(reason)
   const atCloseRow = !!lr && !lr.quoted && lr.value != null

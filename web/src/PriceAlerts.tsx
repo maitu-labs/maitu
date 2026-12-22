@@ -77,7 +77,7 @@ type QuoteTargetRef = { kind: AlertTarget['kind']; code: string }
 /** 行情快照 → 告警用的现价。快照的 changePct 是比率，这里换成百分数；昨收缺失时涨跌幅算不出。 */
 function snapQuote(snap: QuoteSnap | undefined): AlertQuote | undefined {
   if (!snap || !(snap.price > 0)) return undefined
-  return { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct * 100 : null, trading: snap.trading, time: snap.time }
+  return { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct * 100 : null, trading: snap.trading, time: snap.time, halted: snap.halted }
 }
 
 /**
@@ -163,7 +163,7 @@ function useRuleQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> {
     for (const t of cn) {
       const q = res[t.code]
       // 这个接口的 changePct 是比率，换成百分数。
-      if (q && q.price > 0) next[`${t.kind}:${t.code}`] = { price: q.price, changePct: q.changePct * 100, trading: q.trading, time: q.time }
+      if (q && q.price > 0) next[`${t.kind}:${t.code}`] = { price: q.price, changePct: q.changePct * 100, trading: q.trading, time: q.time, halted: q.halted }
     }
     setQuotes(next)
   }, cn.length ? 30_000 : null, { immediate: true, key })
@@ -195,7 +195,7 @@ function RuleDistance({ rule, quote }: { rule: PriceAlert; quote: AlertQuote | u
   return <div className="text-xs" data-alert-part="distance">
     {/* 规则表的现价批量取、约 30 秒一次，不是看盘页那条推流（v7-W3 评审第 3 条）。 */}
     <HoverTip tip={`约 30 秒刷新一次${quote.time ? `，行情时间 ${quote.time.slice(-8)}` : ''}`}><span className="mono" {...(rule.metric === 'price' ? livePriceAttrs(rule, quote.price) : {})}>{d.current}</span></HoverTip>
-    <span className="muted"> · </span>{d.tip ? <HoverTip tip={d.tip} className={`mono ${tone}`}>{d.distance}</HoverTip> : <span className={`mono ${tone}`}>{d.distance}</span>}
+    {d.distance && <span className="muted"> · </span>}{d.tip ? <HoverTip tip={d.tip} className={`mono ${tone}`}>{d.distance}</HoverTip> : <span className={`mono ${tone}`}>{d.distance}</span>}
   </div>
 }
 
@@ -213,9 +213,9 @@ function AlertTargetName({ kind, code, name }: { kind: string; code: string; nam
   return <SecName code={code} name={name} kind={kind} href={href} className="font-semibold" />
 }
 
-/** 触发记录的文字：服务端写成“600519 贵州茅台，价格 …”，名称已经在行首单独写了，去掉重复的前缀。 */
+/** 触发记录的文字：服务端写成“贵州茅台 600519，价格 …”（旧记录代码在前），名称已经在行首单独写了，去掉重复的前缀。 */
 function logDetail(item: PriceAlertLog): string {
-  for (const prefix of [`${item.code} ${item.name}，`, `${item.code} ，`, `${item.code}，`]) {
+  for (const prefix of [`${item.name} ${item.code}，`, `${item.code} ${item.name}，`, `${item.code} ，`, `${item.code}，`]) {
     if (item.message.startsWith(prefix)) return item.message.slice(prefix.length)
   }
   return item.message

@@ -25,6 +25,8 @@ export type QuoteSnap = {
   trading: boolean
   /** 报价待核：各源价格都偏离本地收盘过大（疑似单位错误），这笔不带价格。 */
   suspect: boolean
+  /** 停牌：价格是昨收、没有成交，页面写“停牌”，不写“交易中”和 0.00%。 */
+  halted: boolean
   source: string
   bids: QuoteLevel[]
   asks: QuoteLevel[]
@@ -55,6 +57,7 @@ function pick(msg: Record<string, unknown>): Partial<QuoteSnap> {
   for (const k of STR_FIELDS) if (typeof msg[k] === 'string') out[k] = msg[k]
   if (typeof msg.trading === 'boolean') out.trading = msg.trading
   if (typeof msg.suspect === 'boolean') out.suspect = msg.suspect
+  if (typeof msg.halted === 'boolean') out.halted = msg.halted
   const bids = levels(msg.bids)
   const asks = levels(msg.asks)
   if (bids) out.bids = bids
@@ -64,7 +67,7 @@ function pick(msg: Record<string, unknown>): Partial<QuoteSnap> {
 
 const EMPTY: Omit<QuoteSnap, 'kind' | 'code' | 'arrivedAt'> = {
   name: '', price: 0, preClose: 0, open: 0, high: 0, low: 0, change: 0, changePct: 0, volume: 0, amount: 0,
-  date: '', time: '', trading: false, suspect: false, source: '', bids: [], asks: [], recvAt: 0, feed: '', seq: 0,
+  date: '', time: '', trading: false, suspect: false, halted: false, source: '', bids: [], asks: [], recvAt: 0, feed: '', seq: 0,
 }
 
 /**

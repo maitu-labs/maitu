@@ -130,6 +130,7 @@ func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
 		ChangePct float64 `json:"changePct"`
 		Trading   bool    `json:"trading"`
 		Time      string  `json:"time"`
+		Halted    bool    `json:"halted,omitempty"`
 	}
 	out := map[string]newsQuote{}
 	if len(requests) == 0 {
@@ -143,7 +144,7 @@ func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, req := range requests {
 		if q, ok := quotes[req.Kind+":"+req.Code]; ok && q.Price > 0 {
-			out[req.Code] = newsQuote{Price: q.Price, ChangePct: q.ChangePct, Trading: q.Trading, Time: q.Time}
+			out[req.Code] = newsQuote{Price: q.Price, ChangePct: q.ChangePct, Trading: q.Trading, Time: q.Time, Halted: q.Halted}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

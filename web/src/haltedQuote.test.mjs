@@ -1,0 +1,63 @@
+import './test/registerTsx.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import React from 'react'
+import ReactDOMServer from 'react-dom/server'
+import { priceLabel, quoteText, triggerDistance } from './alertTargetModel.ts'
+import { mergeQuote } from './hooks/quoteStoreCore.ts'
+import { shownPrice } from './pages/portfolio/portfolioModel.ts'
+import { fillTabNames, statusView } from './pages/watch/watchModel.ts'
+import { paletteQuoteText } from './paletteQuotes.ts'
+
+const { quoteStore } = await import('./hooks/quoteStore.ts')
+const { WatchList } = await import('./pages/watch/WatchList.tsx')
+const h = React.createElement
+
+const halted = { kind: 'stock', code: '603360', name: '百傲化学', price: 13.13, preClose: 13.13, open: 0, high: 0, low: 0, change: 0, changePct: 0, volume: 0, amount: 0,
+  date: '2026-12-22', time: '2026-12-22 10:00:00', trading: true, source: 'tdx', recvAt: 1000, feed: 'live', seq: 5, suspect: false, halted: true }
+
+// v7 终审 P2-11：停牌的百傲化学报价头写“交易中”、涨跌 0.00%。报价头、列表、持仓、告警、⌘K 都写“停牌”。
+test('停牌：报价头写“停牌”，复牌后恢复', () => {
+  const now = 2000
+  const snap = mergeQuote(undefined, { ...halted, full: true }, now)
+  assert.equal(snap.halted, true)
+  assert.deepEqual(statusView(snap, 'connected', now, '2026-12-22'), { tone: 'closed', text: '停牌', detail: '' })
+  assert.equal(statusView({ ...snap, trading: false, feed: 'closed' }, 'connected', now, '2026-12-22').text, '停牌', '收盘后也写停牌')
+  const back = mergeQuote(snap, { kind: 'stock', code: '603360', halted: false, price: 14, seq: 6, recvAt: 1900 }, now, true)
+  assert.match(statusView(back, 'connected', now, '2026-12-22').text, /^交易中/, '增量推送能把停牌改回来')
+})
+
+test('停牌：告警规则、持仓、⌘K 同一个词，不写 0.00% 和距触发', () => {
+  const quote = { price: 13.13, changePct: 0, trading: true, time: halted.time, halted: true }
+  assert.equal(priceLabel(quote), '停牌')
+  assert.equal(quoteText('stock', quote), '停牌 13.13')
+  assert.deepEqual(triggerDistance({ kind: 'stock', metric: 'price', op: 'gte', threshold: 14 }, quote), { current: '停牌', distance: '', state: 'far' })
+  assert.equal(shownPrice(halted, false, { price: 13.13, preClose: 13.13, quoted: true }).price, null)
+  assert.deepEqual(paletteQuoteText('stock', halted), { price: '13.13', pct: '停牌', dir: 'flat' })
+})
+
+const list = (items, props = {}) => ReactDOMServer.renderToStaticMarkup(h(WatchList, {
+  groups: [{ key: 'watch', items }], cat: 'watch', onCat: () => {}, current: null, onOpen: () => {}, flags: new Map(), watchedReady: true, holdOff: false, onWatchAdded: () => {},
+  funds: { watched: [], infoCount: 0, configured: true, error: '', running: false, add: async () => true, remove: async () => true, sync: () => {}, search: async () => [] }, ...props,
+}))
+
+test('左栏：停牌的行写“停牌”；没有推送名额的行照样有价格和涨跌（P2-16）', () => {
+  quoteStore.apply({ ...halted, full: true }, 1000)
+  quoteStore.apply({ ...halted, code: '600036', name: '招商银行', price: 41.2, preClose: 40, halted: false, seq: 0, full: true }, 1000)
+  const html = list([{ kind: 'stock', code: '603360', name: '百傲化学' }, { kind: 'stock', code: '600036', name: '招商银行' }], { liveKeys: new Set() })
+  assert.match(html, /停牌/)
+  assert.doesNotMatch(html, /0\.00%/)
+  assert.doesNotMatch(html, /不推送/)
+  assert.match(html, /41\.20/)
+  assert.match(html, /\+3\.00%/)
+  assert.match(html, /1\/2/, '汇总只算有涨跌的')
+})
+
+// P2-4：深链打开指数时旁边的标签一直写“名称同步中 600519”。
+test('标签缺名称时用已知名称补，没有可补的原样返回', () => {
+  const tabs = [{ kind: 'stock', code: '600519', name: '' }, { kind: 'index', code: '000300', name: '沪深300' }]
+  assert.deepEqual(fillTabNames(tabs, () => '贵州茅台')[0], { kind: 'stock', code: '600519', name: '贵州茅台' })
+  assert.equal(fillTabNames(tabs, () => ''), tabs)
+  const named = [tabs[1]]
+  assert.equal(fillTabNames(named, () => '别的'), named)
+})

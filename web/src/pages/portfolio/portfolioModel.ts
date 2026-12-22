@@ -303,7 +303,7 @@ export const AT_CLOSE_TEXT: Record<AtCloseReason, string> = { missing: '暂无�
 const AT_CLOSE_WHY: Record<AtCloseReason, string> = {
   missing: '这一刻取不到实时报价（行情源失败）',
   suspect: '行情源的价格偏离本地收盘过大，暂不采用',
-  halted: '行情源的报价不是今天的，按停牌处理',
+  halted: '停牌，今天没有成交',
   exrights: '今天除权除息：持股数在收盘同步后才折算，按除权后的价算市值会偏低',
 }
 
@@ -325,7 +325,7 @@ export function atCloseWhy(reason: string | undefined): string {
   return AT_CLOSE_WHY[reason as AtCloseReason] ? `${AT_CLOSE_WHY[reason as AtCloseReason]}；市值按上一个收盘价计，今日盈亏不计` : ''
 }
 
-export type LiveQuoteLike = { price: number; preClose: number; time: string; suspect?: boolean }
+export type LiveQuoteLike = { price: number; preClose: number; time: string; suspect?: boolean; halted?: boolean }
 export type LiveRowLike = { price: number | null; preClose: number | null; quoted: boolean; suspect?: boolean; reason?: string; quoteTime?: string }
 export type ShownPrice = { price: number | null; preClose: number | null; time: string; from: 'push' | 'poll' | 'none'; suspect: boolean }
 
@@ -337,6 +337,7 @@ export type ShownPrice = { price: number | null; preClose: number | null; time: 
 export function shownPrice(push: LiveQuoteLike | null | undefined, streamStalled: boolean, row: LiveRowLike | null | undefined): ShownPrice {
   if (row?.suspect || (!streamStalled && push?.suspect)) return { price: null, preClose: null, time: '', from: 'none', suspect: true }
   if (row && !row.quoted && row.reason) return { price: null, preClose: null, time: '', from: 'none', suspect: false }
+  if (!streamStalled && push?.halted) return { price: null, preClose: null, time: '', from: 'none', suspect: false }
   if (push && !streamStalled && push.price > 0) return { price: push.price, preClose: push.preClose > 0 ? push.preClose : null, time: push.time, from: 'push', suspect: false }
   if (row?.quoted && row.price != null && row.price > 0) return { price: row.price, preClose: row.preClose, time: row.quoteTime ?? '', from: 'poll', suspect: false }
   return { price: null, preClose: null, time: '', from: 'none', suspect: false }

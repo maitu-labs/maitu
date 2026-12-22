@@ -73,7 +73,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, watched, onToggleWatch
   const live = snap && snap.price > 0 ? snap : undefined
   const price = live?.price ?? extra.lastClose?.close ?? 0
   const pre = live ? live.preClose : extra.lastClose?.prev ?? 0
-  const change = price > 0 && pre > 0 ? price - pre : null
+  const change = price > 0 && pre > 0 && !live?.halted ? price - pre : null // 停牌不写 0.00%
   const pct = change !== null && pre > 0 ? change / pre : null
   const tone = change === null ? '' : change > 0 ? 'up' : change < 0 ? 'down' : ''
   const priceRef = useRef<HTMLSpanElement>(null)

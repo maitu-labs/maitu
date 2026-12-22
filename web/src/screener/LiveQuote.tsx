@@ -94,6 +94,7 @@ export function LiveChange({ kind, code, feed }: { kind: string; code: string; f
   const snap = useQuoteSnap(subscribed ? key : null)
   const stalled = liveFeedState(useStreamStatus(), []).stalled
   if (!subscribed || !snap || !(snap.price > 0) || !(snap.preClose > 0)) return null
+  if (snap.halted) return <span className="muted">停牌</span>
   const v = snap.price / snap.preClose - 1
   const tone = stalled ? STALE : v > 0 ? 'up' : v < 0 ? 'down' : ''
   return <span className={`mono font-medium ${tone}`}>{`${v > 0 ? '+' : ''}${fmtNumber(v * 100, 2)}%`}</span>
