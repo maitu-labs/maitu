@@ -209,6 +209,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"stock-ext-ohlc", st.sanitizeStockDailyExt},
 		{"duckdb-tick-split", st.migrateTickSplitV1},
 		{"sqlite-post-migrate-vacuum", st.vacuumMetaAfterMigrationV1},
+		{"intl-events", st.migrateIntlEvents}, // v8-G3：美股财报日、一致预期与同步状态（mt.db，不进 corporate_event）
 	} {
 		if err := fn.f(); err != nil {
 			closeAll()

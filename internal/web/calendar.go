@@ -75,6 +75,9 @@ func (s *Server) eventCalendar(w http.ResponseWriter, r *http.Request) {
 	for _, event := range corporate {
 		items = append(items, map[string]any{"id": event.ID, "kind": event.Kind, "code": event.Code, "name": eventNames[event.Kind+":"+event.Code], "type": event.Type, "title": event.Title, "date": event.Date, "source": event.Source})
 	}
+	if !scoped {
+		items = append(items, s.usCalendarItems(r.Context(), fromDate, toDate)...) // v8-G3：自选美股的财报（类别 us，见 us_earnings.go）
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"from": fromDate, "to": toDate, "source": "local/csv/eastmoney_events", "syncAvailable": s.opt.Events != nil, "syncedAt": syncedAt, "fallback": "可点击「同步最新事件」联网拉取业绩预告、解禁、增减持、回购与机构调研，也可导入 CSV（kind,code,type,date,title）", "items": items})
 }
 
