@@ -12,16 +12,21 @@ import { refreshNotifyStatus } from './useNotifyStatus'
  */
 export function usePushFailureNotice(): () => void {
   const toast = useToast()
-  const busy = useRef(false)
-  return useCallback(() => {
-    if (busy.current) return
-    busy.current = true
+  const state = useRef({ busy: false, again: false })
+  return useCallback(function check() {
+    // 正在读的时候又来一条：读完再读一次，不能漏。
+    if (state.current.busy) { state.current.again = true; return }
+    state.current = { busy: true, again: false }
     api.notifyFailures().then(({ items }) => {
       const notice = failureNotice(items, Number(readStorage(FAILURE_SEEN_KEY)) || 0)
       if (!notice) return
       writeStorage(FAILURE_SEEN_KEY, String(notice.seen))
       refreshNotifyStatus()
       toast.error(notice.text, { durationMs: 12_000, action: { label: '查看', onClick: () => { location.hash = settingHref('notify.log') } } })
-    }, () => { /* 读不到就等下次连上再看 */ }).finally(() => { busy.current = false })
+    }, () => { /* 读不到就等下次连上再看 */ }).finally(() => {
+      const { again } = state.current
+      state.current = { busy: false, again: false }
+      if (again) check()
+    })
   }, [toast])
 }
