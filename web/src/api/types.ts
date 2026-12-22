@@ -2006,8 +2006,8 @@ export type USEarningsDay = {
 }
 export type USEarnings = {
   code: string
-  /** ok | none（ETF、指数，本来就没有）| pending | failed | ''（从没同步过） */
-  status: '' | 'ok' | 'none' | 'pending' | 'failed'
+  /** ok | none（ETF、指数，本来就没有）| pending | failed | unsupported（插件不再提供，下面是以前取到的）| ''（从没同步过） */
+  status: '' | 'ok' | 'none' | 'pending' | 'failed' | 'unsupported'
   next?: USEarningsDay
   /** 报价头那一格（14 天以内，或取不到时的一行）；没有时那一格不出现 */
   badge?: string
@@ -2043,7 +2043,7 @@ export type USNewsResp = {
   /** 插件上游慢（已在后台继续取）：几秒后再问一次。 */
   retryAfterSec?: number
 }
-export type USFetchState = { status: 'ok' | 'none' | 'pending' | 'failed'; reason?: string; failedSince?: string; lastOkAt?: string; checkedAt?: string }
+export type USFetchState = { status: 'ok' | 'none' | 'pending' | 'failed' | 'unsupported'; reason?: string; failedSince?: string; lastOkAt?: string; checkedAt?: string }
 export type USEstimate = {
   period?: string
   epsEstimate: number | null
@@ -2090,7 +2090,11 @@ export type USFinancialsResp = {
   /** 季度表不列 EPS 的原因：adr（东财按普通股，预期按每份 ADS）| currency（财报币种不是 USD）。 */
   epsHidden?: 'adr' | 'currency'
   /** 一致预期确实同步失败（failed）时给出；没有分析师覆盖、没同步过、还在取时不给。 */
-  estimateState?: { kind: 'failed'; since?: string; lastOk?: string; reason?: string }
+  estimateState?: { kind: 'failed' | 'unsupported'; since?: string; lastOk?: string; reason?: string }
+  /** 季度财务或一致预期还没有结果、正在取。 */
+  pending?: boolean
+  /** 季度财务该取了：停留后带 ensure=1 再问，服务端在后台取。 */
+  needsFetch?: boolean
 }
 
 // v8-G6：首页“我的”里有情况的美股自选和加密关注（只读，见 internal/web/home_global.go）。

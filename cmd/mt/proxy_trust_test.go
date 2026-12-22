@@ -8,6 +8,37 @@ import (
 	"market-thermometer/internal/web"
 )
 
+func TestResolveClientIPHeader(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    []string
+		env     string
+		want    string
+		wantErr bool
+	}{
+		{"default is auto", nil, "", "", false},
+		{"blank env keeps default", nil, "  ", "", false},
+		{"env", nil, "x-real-ip", "X-Real-IP", false},
+		{"flag beats env", []string{"-client-ip-header", "Cf-Connecting-IP"}, "X-Real-IP", "Cf-Connecting-IP", false},
+		{"explicit auto beats env", []string{"-client-ip-header", "auto"}, "X-Real-IP", "", false},
+		{"spoofable header rejected", nil, "X-Forwarded-For", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			header := fs.String("client-ip-header", "auto", "")
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			got, err := resolveClientIPHeader(fs, *header, func(string) string { return tc.env })
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("got %q, %v; want %q, err=%v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestResolveProxyTrust(t *testing.T) {
 	cases := []struct {
 		name      string

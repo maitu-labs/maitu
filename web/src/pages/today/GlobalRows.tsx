@@ -1,17 +1,18 @@
 // v8-G6（方案 4.10）：“我的”里 A 股各行下面的“美股 · 加密”，只列有情况的美股自选和加密关注。
 // 普通请求，60 秒一次（切到后台停），不占实时推流的名额；没有情况、还没取到、取不到时整块不渲染，首页高度不变。
 // 不出现任何金额合计：美元不和人民币持仓加总。
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { homeGlobalApi } from '../../api/endpoints'
 import type { HomeGlobal, HomeGlobalRow } from '../../api/types'
 import { useUIModules } from '../../hooks/useUIModules'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { useCryptoPalette, useUSStockPalette, type Market } from '../../marketPalette'
+import { useAlertFeed } from '../../PriceAlerts'
 import { HelpTip } from '../../ui/HelpTip'
 import { SecName } from '../../ui/SecName'
 import { hashHref } from '../../ui/stateViewsModel'
 import { HoverTip } from '../../ui/Term'
-import { foldRows, globalGroups, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass, pairLabel } from './globalRowsModel'
+import { foldRows, globalGroups, globalHeadText, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass, pairLabel } from './globalRowsModel'
 
 const REFRESH_MS = 60_000
 
@@ -21,7 +22,16 @@ export function GlobalRows() {
   const usPalette = useUSStockPalette()
   const cryptoPalette = useCryptoPalette()
   // 偶尔一次取不到时留着上一次的（每行都写着数据日期），不闪没。
-  useVisibilityPoll(() => homeGlobalApi.get().then(setData, () => {}), REFRESH_MS, { immediate: true })
+  const load = useCallback(() => homeGlobalApi.get().then(setData, () => {}), [])
+  useVisibilityPoll(load, REFRESH_MS, { immediate: true })
+  // 告警触发的推送一到就取一次（v8 G7 P2-8），不等下一个 60 秒。推送由外壳统一收（PriceAlerts 的 AlertCenter），这里不另订。
+  const alertId = useAlertFeed().recent?.id
+  const seenAlert = useRef(alertId)
+  useEffect(() => {
+    if (alertId === undefined || alertId === seenAlert.current) return
+    seenAlert.current = alertId
+    void load()
+  }, [alertId, load])
   const section = useRef<HTMLElement>(null)
   const groups = globalGroups(data, modules?.crypto === true)
   const shown = !!groups
@@ -34,12 +44,13 @@ export function GlobalRows() {
     return () => seen.disconnect()
   }, [shown])
   if (!groups) return null
-  const names = globalNames([...groups.us, ...groups.crypto])
-  // 标题和列表是滚动区的两个直接子元素：A 股异动多、这一组被挤到下面时，标题吸在滚动区底部（today.css）并写出是哪几只，一进来就看得到，点它滚过去；列表露出来后不再重复写名字。
+  const count = groups.us.length + groups.crypto.length
+  const head = globalHeadText(groups)
+  // 标题和列表是滚动区的两个直接子元素：A 股异动多、这一组被挤到下面时，标题吸在滚动区底部（today.css）并写出最要紧的一只和原因、其余几只的名字，一进来就看得到，点它滚过去；列表露出来后不再重复写。
   return (
     <>
       <h3 className="myday-global-head">
-        <button type="button" className="myday-global-jump" onClick={() => section.current?.scrollIntoView({ block: 'nearest' })}>美股 · 加密{names.length > 0 && <span className="mono">{names.length}</span>}{below && <span className="myday-global-names">{names.join('、')}</span>}</button>
+        <button type="button" className="myday-global-jump" onClick={() => section.current?.scrollIntoView({ block: 'nearest' })}>美股 · 加密{count > 0 && <span className="mono">{count}</span>}{below && <span className="myday-global-names" title={head}>{head}</span>}</button>
         <HelpTip helpKey="my-day-global" label="美股 · 加密" />
       </h3>
       <section ref={section} className="myday-global" data-ux-block="my-day-global" aria-label="美股和加密：有情况的">

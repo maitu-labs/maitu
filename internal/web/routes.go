@@ -7,6 +7,7 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/auth/setup", s.authSetup)
 	api.HandleFunc("POST /api/auth/login", s.login)
 	api.HandleFunc("POST /api/auth/logout", s.auth(s.logout))
+	api.HandleFunc("POST /api/auth/logout-all", s.auth(s.logoutAll))
 	api.HandleFunc("POST /api/auth/password", s.auth(s.authChangePassword))
 	api.HandleFunc("GET /api/config", s.auth(s.configGet))
 	api.HandleFunc("GET /api/workspace/export", s.auth(s.exportWorkspace))

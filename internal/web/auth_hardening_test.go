@@ -16,11 +16,11 @@ import (
 func TestLoopbackLoginFailuresDoNotTripGlobalLimiter(t *testing.T) {
 	l := newLoginLimiter()
 	now := time.Unix(0, 0)
-	for range loginMaxGlobalFails {
-		l.Reserve("127.0.0.1", true, now)
+	for i := range loginSlowThreshold * 2 {
+		l.Reserve(newLoginSource("127.0.0.1", true), now.Add(time.Duration(i)*loginWindow/loginMaxFails))
 	}
-	if blocked, _ := l.Blocked("192.168.1.5", false, now); blocked {
-		t.Fatal("loopback login failures exhausted the global limiter")
+	if l.site.count != 0 || !l.slowUntil.IsZero() {
+		t.Fatalf("loopback login failures slowed down the whole site: %+v until %v", l.site, l.slowUntil)
 	}
 }
 

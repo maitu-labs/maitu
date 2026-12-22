@@ -172,9 +172,15 @@ import type { OnboardingResp, OnboardingUpdate, WatchPreviewResp } from './types
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** 服务端要求等多少秒后再试（登录与口令确认被限制时），没有就是 0。 */
+  retryAfterSec: number
+  /** 被限制的原因（source / network / slow / busy），没有就是空串。 */
+  reason: string
+  constructor(status: number, message: string, retryAfterSec = 0, reason = '') {
     super(message)
     this.status = status
+    this.retryAfterSec = retryAfterSec
+    this.reason = reason
   }
 }
 
@@ -227,7 +233,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   if (guard.timedOut()) throw new ApiError(408, `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请稍后重试`)
   if (!res.ok) {
     if (res.status === 401 && path !== '/api/auth/login') onUnauthorized()
-    throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? `HTTP ${res.status}`)
+    const failure = data as { error?: string; retryAfterSec?: number; reason?: string } | null
+    throw new ApiError(res.status, failure?.error ?? `HTTP ${res.status}`, failure?.retryAfterSec, failure?.reason)
   }
   return data as T
 }
@@ -320,6 +327,8 @@ export const api = {
   me: () => request<{ ok: boolean }>('GET', '/api/auth/me'),
   login: (password: string) => request<{ ok: boolean }>('POST', '/api/auth/login', { password }),
   logout: () => request<{ ok: boolean }>('POST', '/api/auth/logout'),
+  /** 退出所有设备：撤销全部登录会话（含当前这个）与登录设备标识。 */
+  logoutAll: () => request<{ ok: boolean }>('POST', '/api/auth/logout-all'),
   metrics: () => requestList<Metric>('/api/metrics'),
   saveMetricRoute: (metric: string, sources: string[]) =>
     request<{ ok: boolean; route: string[] }>('PUT', '/api/metrics/route', { metric, sources }),
@@ -818,8 +827,8 @@ export const usEarningsApi = {
 export const usResearchApi = {
   news: (code: string, signal?: AbortSignal) =>
     request<import('./types').USNewsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/news`, undefined, signal),
-  financials: (code: string, signal?: AbortSignal) =>
-    request<import('./types').USFinancialsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/financials`, undefined, signal),
+  financials: (code: string, signal?: AbortSignal, ensure = false) =>
+    request<import('./types').USFinancialsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/financials${ensure ? '?ensure=1' : ''}`, undefined, signal),
 }
 
 // v8-G6：首页“我的”里有情况的美股自选和加密关注（普通请求，60 秒一次，不占推流名额）。

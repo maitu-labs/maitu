@@ -179,6 +179,19 @@ function pluginText(action: string, target: string, d: Detail): string {
   return `操作了插件${name}`
 }
 
+// 登录失败汇总（后端攒一段时间写一条）：“记录到 37 次登录口令错误，来自 6 个地址，另拦下 12 次；期间已放慢登录”。
+function loginFailedText(d: Detail): string {
+  const count = (v: unknown) => num(v) ?? 0
+  const parts = [
+    count(d.failures) ? `${count(d.failures)} 次登录口令错误` : '',
+    count(d.reauthFailures) ? `${count(d.reauthFailures)} 次操作确认口令错误` : '',
+  ].filter(Boolean)
+  const stopped = count(d.blocked) + count(d.busy)
+  const head = parts.length ? `记录到 ${parts.join('、')}` : `拦下了 ${stopped} 次登录尝试`
+  const from = count(d.sources) ? `，来自 ${count(d.sources)} 个地址` : ''
+  return `${head}${from}${parts.length && stopped ? `，另拦下 ${stopped} 次` : ''}${d.slowed === true ? '；失败异常多，已放慢登录' : ''}`
+}
+
 function modulesText(d: Detail): string {
   const modules = d.modules && typeof d.modules === 'object' ? (d.modules as Detail) : {}
   const name = (key: string) => MODULE_DEFS.find((m) => m.key === key)?.label ?? '一个模块'
@@ -212,6 +225,8 @@ export function auditPhrase(entry: AuditLike): string {
     case 'riskmap.settings': return '调整了风险地图参数（账户规模、每笔风险、止损与目标倍数）'
     case 'auth.setup': return '首次设置了登录口令'
     case 'auth.password': return '修改了登录密码'
+    case 'auth.logout_all': return '让所有设备退出了登录'
+    case 'auth.login_failed': return loginFailedText(d)
     case 'storage.compact': return `整理了数据库空间${num(d.savedBytes) ? `，释放 ${bytesText(num(d.savedBytes))}` : ''}`
     case 'storage.prune_tick': return num(d.keepDays) === 0 ? '清空了盘口历史库' : `清理了 ${num(d.keepDays) ?? ''} 天前的盘口历史${num(d.deleted) != null ? `（${num(d.deleted)} 条）` : ''}`
     case 'storage.backup_meta': return `下载了个人配置备份（${d.includeSecrets === true ? '含密钥' : '不含密钥'}）`
