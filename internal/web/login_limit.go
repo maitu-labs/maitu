@@ -144,6 +144,13 @@ func (l *loginLimiter) checkLocked(src loginSource, now time.Time) (limitReason,
 	return reason, left
 }
 
+// Slow 返回全站是否正在放慢。
+func (l *loginLimiter) Slow(now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return now.Before(l.slowUntil)
+}
+
 // Reserve 在校验口令之前原子地“检查是否要等 + 预记一次失败”，杜绝并发请求同时越过检查。
 // 口令正确后调用 Release，错误时调用 Fail；没有真正校验（没排到名额）时调用 Refund。
 func (l *loginLimiter) Reserve(src loginSource, now time.Time) (loginTicket, limitReason, time.Duration) {

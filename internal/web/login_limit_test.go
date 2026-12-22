@@ -381,7 +381,7 @@ func TestLoginFailuresAreAudited(t *testing.T) {
 		failures += int(r.Detail["failures"].(float64))
 		total += int(r.Detail["failures"].(float64) + r.Detail["blocked"].(float64))
 	}
-	if failures != checked || total != rounds*sources*loginMaxFails || rows[0].Detail["sources"] != float64(sources) {
+	if failures != checked || total != rounds*sources*loginMaxFails || rows[0].Detail["sources"] != float64(sources) || rows[0].Detail["slowed"] != true {
 		t.Fatalf("failures %d (want %d), total %d, latest %+v", failures, checked, total, rows[0].Detail)
 	}
 }

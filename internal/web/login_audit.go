@@ -44,10 +44,12 @@ const (
 )
 
 func (s *Server) noteLogin(ev loginEvent, source string, now time.Time) {
+	slow := s.limiter.Slow(now)
 	a := &s.loginAudit
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	t := &a.tally
+	t.slowed = t.slowed || slow // 放慢跨越多条汇总时，每一条都要写明
 	if t.sources == nil {
 		t.since, t.sources = now, map[string]int{}
 	}
@@ -76,7 +78,6 @@ func (s *Server) noteLoginSlowed(ctx context.Context, now time.Time) {
 	log.Printf("登录失败次数过多，已放慢登录：同一来源两次尝试至少间隔 %d 秒", int(loginSlowGap.Seconds()))
 	a := &s.loginAudit
 	a.mu.Lock()
-	a.tally.slowed = true
 	due := a.lastWrite.IsZero() || now.Sub(a.lastWrite) >= loginAuditEvery
 	a.mu.Unlock()
 	if due {
