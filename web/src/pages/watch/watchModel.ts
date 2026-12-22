@@ -412,3 +412,30 @@ export function keepOrder<T>(items: readonly T[], ids: readonly string[], idOf: 
   for (const it of items) if (byId.has(idOf(it))) out.push(it)
   return out
 }
+
+/** 左栏涨跌排序冻结的顺序：按哪种排序、哪个分类、几只已有行情时拍下的行 ID。 */
+export type SortFreeze = { sort: string; cat: string; ready: number; ids: string[] }
+
+/**
+ * H4 P1-3：暂停重排时要不要换一份冻结顺序。不暂停时为 null；换了排序、换了分类、
+ * 有行情的只数变了（切分类后行情陆续到齐）时按当前顺序重新拍一次，其余时候沿用原来那份。
+ */
+export function nextSortFreeze(prev: SortFreeze | null, held: boolean, key: Omit<SortFreeze, 'ids'>, ids: () => string[]): SortFreeze | null {
+  if (!held) return null
+  if (prev && prev.sort === key.sort && prev.cat === key.cat && prev.ready === key.ready) return prev
+  return { ...key, ids: ids() }
+}
+
+/** 冻结顺序是否适用于当前排序、分类与行情只数。 */
+export function sortFreezeApplies(f: SortFreeze | null, key: Omit<SortFreeze, 'ids'>): f is SortFreeze {
+  return !!f && f.sort === key.sort && f.cat === key.cat && f.ready === key.ready
+}
+
+/** 左栏列表行所在的容器（MarketList 的 .mlist-rows）；分类标签、排序按钮不算。 */
+export const WATCH_ROWS_SELECTOR = '.mlist-rows'
+
+/** 事件目标是否在列表行里（只有悬停或焦点在行上才暂停重排）。 */
+export function isWatchRowTarget(target: unknown): boolean {
+  const el = target as { closest?: (selector: string) => unknown } | null
+  return !!el && typeof el.closest === 'function' && !!el.closest(WATCH_ROWS_SELECTOR)
+}
