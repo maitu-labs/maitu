@@ -103,7 +103,7 @@ func (e *Engine) confirmHalts(ctx context.Context, keys []Key) {
 
 // confirmHaltsAsync 在后台确认（轮询用）：这一轮照常推送，下一轮带上结论，不拖慢行情。同一时间只跑一个。
 func (e *Engine) confirmHaltsAsync(keys []Key) {
-	if len(keys) == 0 || e.stampedSource() == nil {
+	if len(keys) == 0 || e.stampedSource() == nil || e.ctx.Err() != nil {
 		return
 	}
 	e.mu.Lock()
