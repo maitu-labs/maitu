@@ -211,8 +211,27 @@ func (p NewsPush) Normalized() NewsPush {
 
 var newsQuietPattern = regexp.MustCompile(`^(?:[01][0-9]|2[0-3]):[0-5][0-9]$`)
 
+// 后台采集开关（crypto.collect、polymarket.collect）：留空跟随功能模块开关（模块关着就不请求、不写库）。
+const (
+	CollectOn  = "on"  // 模块关着也采集
+	CollectOff = "off" // 一直不采集
+)
+
+func normalizeCollect(key string, v *string) error {
+	s := strings.ToLower(strings.TrimSpace(*v))
+	if s == "auto" {
+		s = ""
+	}
+	if s != "" && s != CollectOn && s != CollectOff {
+		return fmt.Errorf("%s 仅支持 auto（跟随模块开关）/on/off：%q", key, *v)
+	}
+	*v = s
+	return nil
+}
+
 // Polymarket 是预测市场数据配置。Source 为空时不同步。
 type Polymarket struct {
+	Collect     string   `yaml:"collect" json:"collect"`          // 后台采集：留空跟随模块开关，on 一直采，off 不采
 	Source      string   `yaml:"source" json:"source"`            // 数据插件名，目前只有 polymarket
 	Series      []string `yaml:"series" json:"series"`            // 同步的周期性系列，如 btc-up-or-down-15m
 	HistoryDays int      `yaml:"history_days" json:"historyDays"` // 系列已结算事件首次回溯天数，默认 14
@@ -240,6 +259,7 @@ type PMBook struct {
 
 // Crypto 是加密货币行情配置。Sources 按顺序回退；为空时不同步。
 type Crypto struct {
+	Collect  string                    `yaml:"collect" json:"collect"` // 后台采集：留空跟随模块开关，on 一直采，off 不采
 	Sources  []string                  `yaml:"sources" json:"sources"`
 	Primary  string                    `yaml:"primary" json:"primary"`
 	Symbols  []string                  `yaml:"symbols" json:"symbols"`    // 统一写法，如 BTCUSDT
@@ -384,6 +404,12 @@ func (c *Config) Normalize() error {
 	}
 	if _, err := time.Parse("2006-01-02", c.BackfillStart); err != nil {
 		return fmt.Errorf("backfill_start: %w", err)
+	}
+	if err := normalizeCollect("crypto.collect", &c.Crypto.Collect); err != nil {
+		return err
+	}
+	if err := normalizeCollect("polymarket.collect", &c.Polymarket.Collect); err != nil {
+		return err
 	}
 	if c.Polymarket.Strategy.DF < 0 || (c.Polymarket.Strategy.DF > 0 && c.Polymarket.Strategy.DF <= 2) {
 		return errors.New("polymarket.strategy.df 须为 0（正态）或 > 2（Student-t 厚尾，推荐 5–8）")

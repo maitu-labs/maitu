@@ -31,13 +31,11 @@ import (
 type app struct {
 	mu            sync.Mutex
 	reloadMu      sync.Mutex
-	serveCtx      context.Context // serve 的后台生命周期 ctx；非 nil 表示正在 serve（热启动后台同步用）
 	shutdownOnce  sync.Once
 	scheduleOn    bool
 	newsMode      string
 	newsConfigKey string
-	cryptoStarted bool
-	pmStarted     bool
+	collectors    *job.CollectorSupervisor // 加密、Polymarket 采集循环的启停（跟随模块开关）；非 serve 时为 nil
 
 	cfg        *config.Config
 	cfgSource  string
@@ -370,19 +368,9 @@ func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
 	}
 
 	a.mu.Lock()
-	if a.scheduleOn && a.serveCtx != nil {
-		if !a.cryptoStarted && (a.crypto.Configured() || a.crypto.PerpConfigured()) {
-			a.cryptoStarted = true
-			a.runner.Go(a.crypto.Run)
-			log.Printf("加密行情后台同步已热启动：%v", a.crypto.Symbols())
-		}
-		if !a.pmStarted && a.pm.Configured() {
-			a.pmStarted = true
-			a.runner.Go(a.pm.Run)
-			log.Printf("Polymarket 后台同步已热启动：%v", a.pm.Series())
-		}
-	}
+	collectors := a.collectors
 	a.mu.Unlock()
+	collectors.Wake() // 新配置了数据源、改了采集开关或插件点亮了模块：重新评估要不要采集
 	return nil
 }
 

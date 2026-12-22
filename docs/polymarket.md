@@ -72,6 +72,9 @@
 
 ### 3.1 盘口采集（`job.PMBookCollector`，配置 `polymarket.book`）
 
+`mt serve` 里的后台采集（事件与价格历史、盘口、套利扫描）跟随“Polymarket 预测市场”模块开关：模块关着就不请求、不写库，打开后自动开始，关掉后停下、已有数据保留。
+`polymarket.collect` 可以单独指定：`on` 模块关着也采，`off` 一直不采，留空或 `auto` 跟随模块。`crypto.collect` 同理（设了加密告警时照常采集）。规则见 `internal/job/collectors.go`。
+
 - **目标**：每个系列未结束的前两个市场（当前进行中的和下一个），每 30 秒从本地库刷新一次目标列表。目标依赖同步器写入的未结束事件。
 - **每 2.5 秒一轮**：
   - 一次 `POST /books` 取全部目标 Up 代币的盘口，每边存前 10 档；`hash` 没变的跳过；

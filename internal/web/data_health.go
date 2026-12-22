@@ -648,7 +648,7 @@ func (s *Server) quoteHealth() job.HealthDomain {
 }
 
 func (s *Server) cryptoHealth(ctx context.Context, now time.Time) (job.HealthDomain, bool) {
-	if !s.opt.Crypto.Configured() {
+	if !s.opt.Crypto.Configured() || !s.opt.Modules.Crypto(ctx) {
 		return job.HealthDomain{}, false
 	}
 	f, err := s.cryptoFreshness(ctx, now)
