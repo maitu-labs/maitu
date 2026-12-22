@@ -869,7 +869,7 @@ export default function Crypto() {
         right={state?.configured && symbol
           ? <CryptoRail symbol={symbol} intervals={IV_TEXT} interval={interval} chartIntervals={cryptoChartIntervals(state.intervals)} onPickInterval={setInterval_} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
             item={item} itemVenue={itemsMeta.venue} itemAt={itemsMeta.at} itemError={itemsError} onChanged={loadState} onOpenPerp={() => setBottomTab('perp')} />
-          : booting ? <div /> : undefined}
+          : booting || (state?.configured && state.symbols.length > 0) ? <div /> : undefined}
         bottomBar={bottomBar}
         bottom={bottom ?? <div />} />
       {drawerEl}
