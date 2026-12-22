@@ -154,7 +154,7 @@ func homeGlobalAlertReason(l store.PriceAlertLog, now time.Time, zoned bool) hom
 	}
 	msg := strings.TrimSpace(l.Message)
 	// 这一行已经有名称和代码，时间也写在前面：正文只留“价格 …（阈值 …）”。
-	body := strings.TrimPrefix(msg, l.Code+" "+l.Name+"，")
+	body := store.AlertMessageBody(msg, l.Code, l.Name)
 	body = strings.TrimPrefix(body, "复合告警：")
 	body, _, _ = strings.Cut(body, " · ")
 	text := "告警 "

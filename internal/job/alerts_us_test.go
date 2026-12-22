@@ -267,7 +267,7 @@ func TestUSPriceAlertTriggersOnlyInRegularSession(t *testing.T) {
 	if price.Value != 231 || pct.Value != -5 {
 		t.Fatalf("values = %v / %v, want 231 and -5 (percent)", price.Value, pct.Value)
 	}
-	for _, want := range []string{"AAPL 苹果，价格 $231.00（阈值 $230）", "美东 10:31", "北京 23:31", "行情延迟约 15 秒"} {
+	for _, want := range []string{"苹果 AAPL，价格 $231.00（阈值 $230）", "美东 10:31", "北京 23:31", "行情延迟约 15 秒"} {
 		if !strings.Contains(price.Message, want) {
 			t.Fatalf("price message %q missing %q", price.Message, want)
 		}
