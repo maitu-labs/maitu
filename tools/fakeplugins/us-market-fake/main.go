@@ -40,6 +40,7 @@ var secs = []sec{
 	{"BRK.B", "伯克希尔哈撒韦-B", "Berkshire Hathaway Inc. Class B", "stock", "NYSE", 468},
 	{"MULN", "", "Mullen Automotive Inc.", "stock", "NASDAQ", 0.4231},
 	{"BABA", "阿里巴巴", "Alibaba Group Holding Limited", "adr", "NYSE", 86},
+	{"TSM", "台积电", "Taiwan Semiconductor Manufacturing Co Ltd", "stock", "NYSE", 212},
 	{"PDD", "拼多多", "PDD Holdings Inc.", "adr", "NASDAQ", 104},
 	{"JD", "京东", "JD.com, Inc.", "adr", "NASDAQ", 36},
 	{"BIDU", "百度", "Baidu, Inc.", "adr", "NASDAQ", 86},
@@ -201,13 +202,13 @@ func main() {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 64<<10), 8<<20)
 	out := json.NewEncoder(os.Stdout)
-	delayed := map[string]bool{}
+	st := parseSettings(nil)
 	for in.Scan() {
 		var req rpcReq
 		if err := json.Unmarshal(in.Bytes(), &req); err != nil {
 			continue
 		}
-		res, rerr := handle(req, delayed)
+		res, rerr := handle(req, &st)
 		resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 		if rerr != nil {
 			resp["error"] = rerr
@@ -221,24 +222,21 @@ func main() {
 	}
 }
 
-func handle(req rpcReq, delayed map[string]bool) (any, *rpcErr) {
+func handle(req rpcReq, st *settings) (any, *rpcErr) {
 	var p map[string]any
 	_ = json.Unmarshal(req.Params, &p)
 	str := func(k string) string { v, _ := p[k].(string); return v }
 	num := func(k string) int64 { v, _ := p[k].(float64); return int64(v) }
 	now := time.Now()
+	if res, rerr, ok := handleV8(req.Method, p, *st, now); ok {
+		return res, rerr
+	}
 	switch req.Method {
 	case "initialize":
 		if cfg, ok := p["config"].(map[string]any); ok {
-			clear(delayed)
-			if v, _ := cfg["delayed"].(string); v != "" {
-				for _, s := range strings.Split(v, ",") {
-					delayed[strings.ToUpper(strings.TrimSpace(s))] = true
-				}
-			}
+			*st = parseSettings(cfg)
 		}
-		return map[string]any{"protocolVersion": 2, "markets": []string{"US"},
-			"capabilities": []string{"meta", "calendar", "securities", "search", "quotes", "bars.daily", "bars.intraday", "actions"}}, nil
+		return map[string]any{"protocolVersion": 2, "markets": []string{"US"}, "capabilities": st.capabilities()}, nil
 	case "health.check":
 		return map[string]any{"status": "ok", "message": "假数据插件，只用于验收，不访问网络", "upstreams": []any{}}, nil
 	case "shutdown":
@@ -273,7 +271,7 @@ func handle(req rpcReq, delayed map[string]bool) (any, *rpcErr) {
 		raw, _ := p["symbols"].([]any)
 		for _, r := range raw {
 			if s, ok := find(fmt.Sprint(r)); ok {
-				items = append(items, quoteOf(s, now, delayed))
+				items = append(items, quoteOf(s, now, st.delayed))
 			}
 		}
 		hint := 300
