@@ -15,6 +15,29 @@ export function marketStatusRefreshDelay(nextChange: string, serverNow: string):
   return Math.min(fallback, Math.max(1_000, next - now + 1_000))
 }
 
+/** 带收发时刻的取数结果：时钟对时只用这次请求自己的时刻（H4 P1-1）。 */
+export type Timed<T> = { data: T; sentAt: number; receivedAt: number }
+
+/** 包一层取数函数，记下请求发出与收到的本地时刻。 */
+export function timed<T>(fetcher: () => Promise<T>, now: () => number = Date.now): () => Promise<Timed<T>> {
+  return async () => {
+    const sentAt = now()
+    const data = await fetcher()
+    return { data, sentAt, receivedAt: now() }
+  }
+}
+
+/**
+ * 服务端时钟与本地时钟之差：服务端时间减去这次请求收发的中点。
+ * 不能用共享缓存的 updatedAt：多个调用方同时强制重取时，先回来的那次被后发的顶掉、不更新 updatedAt，
+ * 拿旧的 updatedAt 去减，顶栏时钟就快一个重取间隔（最多约 5 分钟）。服务端时间读不出时返回 null。
+ */
+export function serverClockOffset(serverNow: string, sentAt: number, receivedAt: number): number | null {
+  const server = Date.parse(serverNow)
+  if (!Number.isFinite(server) || !Number.isFinite(sentAt) || !Number.isFinite(receivedAt)) return null
+  return server - (sentAt + receivedAt) / 2
+}
+
 export type SpriteKeyEvent = {
   key: string
   ctrlKey?: boolean
