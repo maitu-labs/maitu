@@ -2,7 +2,7 @@
 
 **A self-hosted research tool for China A-share investors. It shows how hot or cold the market is, and covers quotes and charts, stock screening, strategy backtests and paper trading. Your data stays on your own machine.**
 
-US stocks (via a plugin), crypto and an AI assistant are optional. Maitu does not connect to any broker and never places real orders. The user interface and most of the documentation are in Chinese; this page is only a short introduction.
+US stocks (via a plugin), crypto and an AI assistant are optional. Maitu is single-user: one installation is for one person. Do not share your password; if a friend wants to use it, let them install their own copy. Maitu does not connect to any broker and never places real orders. The user interface and most of the documentation are in Chinese; this page is only a short introduction.
 
 [Full README in Chinese](README.md)
 
