@@ -103,12 +103,14 @@ func readFailure(domain, label, group string, err error) job.HealthDomain {
 
 func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthResponse {
 	expected := job.HealthExpectedDate(now)
-	res := dataHealthResponse{GeneratedAt: now.UTC().Format(time.RFC3339), Expected: expected}
+	// 页头与“全市场日线”：当天的全市场同步一完成就按当天算；其余各行仍按宽限，不提前报缺
+	stockDate := job.HealthStockDate(now, s.lastFullStocks(ctx))
+	res := dataHealthResponse{GeneratedAt: now.UTC().Format(time.RFC3339), Expected: stockDate}
 	hasStocks := s.runner.HasStockSource()
 	var domains []job.HealthDomain
 
 	// 1. 个股日线（先算：广度的修复动作取决于它）
-	stock := s.stockHealth(ctx, expected, hasStocks)
+	stock := s.stockHealth(ctx, stockDate, hasStocks)
 
 	// 2. 核心指标
 	inputs, err := job.CheckCoreInputs(ctx, s.store, s.hub, market.CN, job.HealthNow(now), hasStocks)
@@ -380,8 +382,10 @@ func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
 			refreshed = t.In(ds.Shanghai).Format("2006-01-02 15:04")
 		}
 	}
+	listDay, behind := job.StockListReuse(ctx, s.store)
 	d := job.NameHealthDomain(listed, named, refreshed)
 	d.Source = "通达信证券清单"
+	job.MarkStockListReused(&d, listDay, behind)
 	if d.Status != job.HealthOK {
 		d.LastError = job.DomainError(ctx, s.store, d.Domain, "")
 	}

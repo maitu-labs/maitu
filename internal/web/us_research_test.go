@@ -319,3 +319,138 @@ func TestUSFinancialsEstimateFromG3a(t *testing.T) {
 		t.Fatalf("两样都有时：%+v", r)
 	}
 }
+
+// v8-G3b 跟进：EPS 口径。一致预期（Yahoo）是每份 ADS、经调整；季度表（东财）是每股普通股、GAAP。
+//   - 清单类型是 adr（BABA）：季度表不列 EPS（epsHidden=adr），一致预期标“每份 ADS”；
+//   - 财报币种不是 USD、类型不是 adr（TSM 报 TWD）：季度表不列 EPS（epsHidden=currency），不断言是 ADS；
+//   - 美国公司（AAPL）：EPS 照常列出。
+func TestUSFinancialsEPSBasis(t *testing.T) {
+	_, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	mountResearchUS(t)
+	seedUSSecurities(t, st)
+	ctx := t.Context()
+	if _, err := st.UpsertIntlSecurities(ctx, []store.IntlSecurity{{Market: "US", Symbol: "TSM", Exchange: "NYSE", NameCN: "台积电", Type: "stock", Currency: "USD", Lot: 1}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	two := func(cur string, eps float64) []ds.MarketFinancial {
+		return []ds.MarketFinancial{
+			{PeriodEnd: "2026-09-30", PeriodType: ds.PeriodQuarter, Revenue: fin(1e11), EPS: fin(eps), Currency: cur, Source: "eastmoney"},
+			{PeriodEnd: "2026-06-30", PeriodType: ds.PeriodQuarter, Revenue: fin(9e10), EPS: fin(eps), Currency: cur, Source: "eastmoney"},
+		}
+	}
+	for sym, rows := range map[string][]ds.MarketFinancial{"BABA": two("CNY", 3.37), "TSM": two("TWD", 29.43), "AAPL": two("USD", 2.11)} {
+		if err := st.ReplaceIntlFinancials(ctx, "US", sym, rows, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(code string) usFinancialsResp {
+		return decodeUSFin(t, do(h, http.MethodGet, "/api/securities/us/"+code+"/financials", "", cookies, "").Body.Bytes())
+	}
+	if r := get("BABA"); r.EPSHidden != "adr" || !r.EstimateADS || r.Quarters[0].EPS != nil {
+		t.Fatalf("BABA（adr）：%+v", r)
+	}
+	if r := get("TSM"); r.EPSHidden != "currency" || r.EstimateADS || r.Quarters[0].EPS != nil {
+		t.Fatalf("TSM（TWD，类型 stock）：%+v", r)
+	}
+	if r := get("AAPL"); r.EPSHidden != "" || r.EstimateADS || r.Quarters[0].EPS == nil || *r.Quarters[0].EPS != 2.11 {
+		t.Fatalf("AAPL：%+v", r)
+	}
+	// 一致预期：BABA 的 EPS 照写（每份 ADS、CNY）；TSM 插件把 EPS 标成 TWD（Yahoo 实为每份 ADS 的美元），币种不可靠，第一行不写 EPS，营收预期照写
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "BABA", EpsEstimate: fin(15.01), RevenueEstimate: fin(3e11), Currency: "CNY", Source: "yahoo"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "TSM", EpsEstimate: fin(5.16), RevenueEstimate: fin(1.7e12), Currency: "TWD", Source: "yahoo"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if r := get("BABA"); r.Estimate == nil || r.Estimate.EPS == nil || *r.Estimate.EPS != 15.01 {
+		t.Fatalf("BABA 一致预期 EPS 应照写：%+v", r.Estimate)
+	}
+	if r := get("TSM"); r.Estimate == nil || r.Estimate.EPS != nil || r.Estimate.Revenue == nil {
+		t.Fatalf("TSM 一致预期不写 EPS、营收照写：%+v", r.Estimate)
+	}
+	// 2026-12-22 实查：SONY（清单类型 adr、财报 JPY）的 Yahoo EPS 预期是 USD，插件却标成 JPY；NVO（DKK）两边一致但尚未纳入。
+	// 只有 USD 和已查实一致的 CNY 照写 EPS，其余（不论是不是 adr）第一行不写 EPS，营收、评级、目标价照写
+	if _, err := st.UpsertIntlSecurities(ctx, []store.IntlSecurity{
+		{Market: "US", Symbol: "SONY", Exchange: "NYSE", NameCN: "索尼", Type: "adr", Currency: "USD", Lot: 1},
+		{Market: "US", Symbol: "NVO", Exchange: "NYSE", NameCN: "诺和诺德", Type: "stock", Currency: "USD", Lot: 1},
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for sym, cur := range map[string]string{"SONY": "JPY", "NVO": "DKK"} {
+		if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: sym, EpsEstimate: fin(0.39), RevenueEstimate: fin(3.9e12), Currency: cur,
+			TargetMean: fin(30), TargetCurrency: "USD", Source: "yahoo"}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := get("SONY"); r.Estimate == nil || r.Estimate.EPS != nil || r.Estimate.Revenue == nil || r.Estimate.TargetMean == nil || !r.EstimateADS {
+		t.Fatalf("SONY（adr、JPY）一致预期不写 EPS、其余照写：%+v estimate=%+v", r, r.Estimate)
+	}
+	if r := get("NVO"); r.Estimate == nil || r.Estimate.EPS != nil || r.Estimate.Revenue == nil {
+		t.Fatalf("NVO（DKK）一致预期不写 EPS：%+v", r.Estimate)
+	}
+	if !usEstimateEPSCurrencyOK("USD") || !usEstimateEPSCurrencyOK("CNY") || !usEstimateEPSCurrencyOK("") || usEstimateEPSCurrencyOK("JPY") || usEstimateEPSCurrencyOK("TWD") {
+		t.Fatal("usEstimateEPSCurrencyOK")
+	}
+	// 没有季度数据（没加自选）时按一致预期的币种判断，同样不写 EPS
+	if _, err := st.UpsertIntlSecurities(ctx, []store.IntlSecurity{{Market: "US", Symbol: "ASML", Exchange: "NASDAQ", NameCN: "阿斯麦", Type: "stock", Currency: "USD", Lot: 1}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "ASML", EpsEstimate: fin(15.39), Currency: "EUR", TargetMean: fin(1967), TargetCurrency: "USD", Source: "yahoo"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if r := get("ASML"); r.EPSHidden != "currency" || r.Estimate == nil || r.Estimate.EPS != nil || r.Estimate.TargetMean == nil {
+		t.Fatalf("ASML（没有季度数据、预期 EUR）：%+v estimate=%+v", r, r.Estimate)
+	}
+}
+
+// v8-G3b 跟进：一致预期只在确实同步失败时写“取不到”；没有分析师覆盖写“没有”；没同步过、还在取时什么都不写。
+func TestUSFinancialsEstimateStatus(t *testing.T) {
+	_, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	mountResearchUS(t)
+	seedUSSecurities(t, st)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	rows := []ds.MarketFinancial{
+		{PeriodEnd: "2026-09-26", PeriodType: ds.PeriodQuarter, Revenue: fin(1e11), Currency: "USD", Source: "eastmoney"},
+		{PeriodEnd: "2026-06-27", PeriodType: ds.PeriodQuarter, Revenue: fin(9e10), Currency: "USD", Source: "eastmoney"},
+	}
+	for _, sym := range []string{"AAPL", "ACU"} {
+		if err := st.ReplaceIntlFinancials(ctx, "US", sym, rows, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(code string) usFinancialsResp {
+		return decodeUSFin(t, do(h, http.MethodGet, "/api/securities/us/"+code+"/financials", "", cookies, "").Body.Bytes())
+	}
+	// 没同步过：不写
+	if r := get("AAPL"); r.EstimateState != nil {
+		t.Fatalf("没同步过不应有状态：%+v", r.EstimateState)
+	}
+	// 还在取（pending）：不写
+	_ = st.SetIntlFetchState(ctx, "US", "AAPL", store.IntlDatasetEstimates, store.IntlFetchPending, "", "", now)
+	if r := get("AAPL"); r.EstimateState != nil {
+		t.Fatalf("pending 不应有状态：%+v", r.EstimateState)
+	}
+	// 取到过，之后同步失败：照常给上次的数据，状态写开始失败的时间和上次取到的时间
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "AAPL", EpsEstimate: fin(2.92), Currency: "USD", Source: "yahoo"}, now); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetIntlFetchState(ctx, "US", "AAPL", store.IntlDatasetEstimates, store.IntlFetchOK, "", "", now)
+	if r := get("AAPL"); r.EstimateState != nil || r.Estimate == nil {
+		t.Fatalf("正常时不应有状态：%+v", r)
+	}
+	_ = st.SetIntlFetchState(ctx, "US", "AAPL", store.IntlDatasetEstimates, store.IntlFetchFailed, "插件的上游暂时不可用", "", now.Add(24*time.Hour))
+	r := get("AAPL")
+	if r.Estimate == nil || r.EstimateState == nil || r.EstimateState.Kind != "failed" || r.EstimateState.Since == "" || r.EstimateState.LastOK == "" ||
+		r.EstimateState.Reason != "插件的上游暂时不可用" {
+		t.Fatalf("失败时：estimate=%+v state=%+v", r.Estimate, r.EstimateState)
+	}
+	// 没有分析师覆盖（插件答 none）属于“本来就没有”：不写“取不到”，也不另写一行
+	_ = st.SetIntlFetchState(ctx, "US", "ACU", store.IntlDatasetEstimates, store.IntlFetchNone, "", "", now)
+	if r := get("ACU"); r.Estimate != nil || r.EstimateState != nil {
+		t.Fatalf("没有覆盖时不应有状态：%+v", r.EstimateState)
+	}
+}
