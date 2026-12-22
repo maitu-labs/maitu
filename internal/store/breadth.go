@@ -79,6 +79,25 @@ func (s *Store) UpsertStockList(ctx context.Context, stocks []ds.Stock, now time
 	return tx.Commit()
 }
 
+// StocksListedSince 返回 since 起写入过的在市证券：since 取最近一次成功取清单的时间时，就是那份清单
+// （加上此后加入的自选等），不含清单里已经没有的证券。
+func (s *Store) StocksListedSince(ctx context.Context, since time.Time) ([]ds.Stock, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT code, kind FROM stock_list WHERE updated_at >= ? AND delisted = 0 ORDER BY code`, ts(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ds.Stock
+	for rows.Next() {
+		var x ds.Stock
+		if err := rows.Scan(&x.Code, &x.Kind); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) StockList(ctx context.Context) ([]StockInfo, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT code, kind, delisted, COALESCE(last_date,0) FROM stock_list ORDER BY code`)
 	if err != nil {

@@ -2,7 +2,7 @@ import { fmtNumber } from '../fmt'
 // TradingView Lightweight Charts 渲染器（Apache-2.0）。V10：图上的 TradingView 标志会遮挡左下角的 K 线与成交量，
 // 改为关掉标志、在图表下方用一行小字给出 NOTICE 署名与链接（库的类型说明：二者满足其一即可）。
 // 实时场景：当前这根变化时只 series.update() 最后一根，换根时 update 新的一根，其余情况才 setData。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type LogicalRange, type MouseEventParams, type SeriesMarker, type Time,
@@ -14,28 +14,71 @@ import { initialVisibleFrom, klineUpdateMode, rafThrottle, tradeFocusBounds, typ
 import { ChartAttribution } from '../charts/ChartAttribution'
 import { priceOverlays } from './priceOverlays'
 import { hoverOverlay, type HoverOverlay } from './hoverOverlay'
-import { axisMarks, dateLabel, hoverBarAt, hoverRows, infoBoxSide, type HoverBar } from './hoverBar'
+import { axisMarks, dateLabel, hoverBarAt, hoverRows, infoBoxSide } from './hoverBar'
 import { HoverInfoBox } from './HoverInfoBox'
+import { barIndexByKey, extent, priceAxisTexts, volumeAxisTexts, widestNumber, widestStepped } from './hoverLayout'
+import { reserveAxisWidth } from './axisWidth'
+import { StableLegend, Widest } from './StableLegend'
+import { frameCommitter } from './hoverCommit'
 import { declutterMarkers } from './markers'
 import { levelEdges } from './levelEdges'
 
-type Legend = { hovered: boolean; last: boolean; bar: HoverBar | null; date: string; closeOnly?: boolean; o?: number; h?: number; l?: number; c?: number; v?: number; lines: { name: string; color: string; v: Num }[]; pane: { name: string; color: string; v: Num }[] }
+type LegendItem = { name: string; color: string; text: string }
+/** 图例一行的文字。sizer 用同一个结构，各项换成整份数据里最长的写法。 */
+type Legend = {
+  date: string; liveNote: boolean; lines: LegendItem[]; pane: LegendItem[]
+  ohl: { o: string; h: string; l: string } | null; closeOnly: boolean; c: string; v: string | null
+}
 
-/** hovered：这一根是鼠标所在的那根（不是“没在悬停、回落到最新一根”）。 */
-function legendAt(d: KlineData, i: number, hovered = false): Legend {
+const CLOSE_ONLY_TEXT = '开高低缺失（只有收盘价）'
+const PANE_DIGITS = 2
+
+function legendAt(d: KlineData, i: number): Legend {
   const closeOnly = !!d.closeOnly?.[i]
+  const o = closeOnly ? undefined : d.open?.[i] ?? undefined, v = d.volume?.[i] ?? undefined
   return {
-    hovered, last: i === d.dates.length - 1, bar: hoverBarAt(d, i),
-    date: d.dates[i], closeOnly,
-    o: closeOnly ? undefined : d.open?.[i] ?? undefined, h: closeOnly ? undefined : d.high?.[i] ?? undefined, l: closeOnly ? undefined : d.low?.[i] ?? undefined, c: d.close[i],
-    v: d.volume?.[i] ?? undefined,
-    lines: d.lines.map((x) => ({ name: x.name, color: x.color, v: x.data[i] })),
+    date: d.dates[i], liveNote: i === d.dates.length - 1, closeOnly,
+    lines: d.lines.map((x) => ({ name: x.name, color: x.color, text: fmt(x.data[i], d.digits) })),
     pane: [
-      ...d.pane?.lines.map((x) => ({ name: x.name, color: x.color, v: x.data[i] })) ?? [],
-      ...d.pane?.name === 'MACD' && d.pane.bars ? [{ name: d.pane.bars.name, color: d.pane.bars.colors[i], v: d.pane.bars.values[i] }] : [],
+      ...d.pane?.lines.map((x) => ({ name: x.name, color: x.color, text: fmt(x.data[i], PANE_DIGITS) })) ?? [],
+      ...d.pane?.name === 'MACD' && d.pane.bars ? [{ name: d.pane.bars.name, color: d.pane.bars.colors[i], text: fmt(d.pane.bars.values[i], PANE_DIGITS) }] : [],
     ],
+    ohl: o === undefined ? null : { o: fmt(o, d.digits), h: fmt(d.high?.[i], d.digits), l: fmt(d.low?.[i], d.digits) },
+    c: fmt(d.close[i], d.digits),
+    v: d.pane?.name === 'VOL' && v !== undefined ? fmtVol(v, d.volUnit) : null,
   }
 }
+
+/** 每一项都取整份数据里最长的写法：图例占位按它算，悬停到任何一根都不会多折一行。 */
+function widestLegend(d: KlineData): Legend {
+  const digits = d.digits ?? 3
+  const v = d.pane?.name === 'VOL' ? widestStepped(d.volume, (x) => fmtVol(x, d.volUnit), d.volUnit ? [Number.MIN_VALUE, 1e4] : [1e8]) : ''
+  return {
+    date: d.dates.reduce((a, b) => (b.length > a.length ? b : a), ''), liveNote: true, closeOnly: !!d.closeOnly?.some(Boolean),
+    lines: d.lines.map((x) => ({ name: x.name, color: x.color, text: widestNumber(x.data, digits) })),
+    pane: [
+      ...d.pane?.lines.map((x) => ({ name: x.name, color: x.color, text: widestNumber(x.data, PANE_DIGITS) })) ?? [],
+      ...d.pane?.name === 'MACD' && d.pane.bars ? [{ name: d.pane.bars.name, color: '', text: widestNumber(d.pane.bars.values, PANE_DIGITS) }] : [],
+    ],
+    ohl: d.open ? { o: widestNumber(d.open, digits), h: widestNumber(d.high, digits), l: widestNumber(d.low, digits) } : null,
+    c: widestNumber(d.close, digits),
+    v: v || null,
+  }
+}
+
+/** 悬停或缩放时价格轴上可能出现的最宽标签：主图的价格（含均线、布林、价位线），副图的成交量或指标值。 */
+function axisTexts(d: KlineData): string[] {
+  const digits = d.digits ?? 3
+  const pane = d.pane
+  return [
+    ...priceAxisTexts(extent(d.close, d.open, d.high, d.low, ...d.lines.map((x) => x.data)), digits),
+    ...priceAxisTexts(extent(d.priceLevels?.map((x) => x.price)), digits, 0),
+    ...pane?.name === 'VOL' ? volumeAxisTexts(extent(pane.bars?.values)?.max ?? 0)
+      : pane ? priceAxisTexts(extent(pane.bars?.values, pane.levels, ...pane.lines.map((x) => x.data)), PANE_DIGITS) : [],
+  ]
+}
+
+type Hover = { key: string; side: 'left' | 'right'; axisW: number; compact: boolean }
 
 const timeAt = (d: KlineData, i: number) => (d.times ? d.times[i] + (d.tz ?? 28_800) : d.dates[i]) as Time
 const timeKey = (t: Time) => typeof t === 'object'
@@ -48,9 +91,9 @@ const fmtVol = (x: number | undefined, unit?: string) => (x === undefined ? '—
 
 export default function LwcKline({ data, height, seriesKey, onReachLeft, loadingMore, palette = 'cn', onVisibleRange, onCrosshairDate, fill = false, hoverInfo = true, onBarActivate }: KlineProps) {
   const box = useRef<HTMLDivElement>(null)
-  const [legend, setLegend] = useState<Legend | null>(null)
-  // v7 K1：鼠标（或触屏长按）停在某一根上时信息框放哪边、价格轴多宽；null 表示没在悬停，图例显示最新一根。
-  const [hover, setHover] = useState<{ side: 'left' | 'right'; axisW: number; compact: boolean } | null>(null)
+  // v7 K1：鼠标（或触屏长按）停在哪一根（key）、信息框放哪边、价格轴多宽；null 表示没在悬停，图例显示最新一根。
+  // 浮窗与图例都在渲染时由这一个 key 和当前 data 算出来，不各存一份，数据更新后也不会对不上。
+  const [hover, setHover] = useState<Hover | null>(null)
   const hoverRef = useRef<HoverOverlay | null>(null)
   const paintHoverRef = useRef<() => void>(() => {})
   const applyMarkersRef = useRef<(force?: boolean) => void>(() => {})
@@ -176,7 +219,10 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     prevLenRef.current = 0
     lastLegendTime.current = null
     shapeRef.current = null
+    setHover(null)
 
+    const hoverCommit = frameCommitter<Hover | null>((next) => setHover((prev) => (next && prev && prev.key === next.key && prev.side === next.side
+      && prev.axisW === next.axisW && prev.compact === next.compact ? prev : next)))
     const crosshairThrottle = rafThrottle<string | null>((date) => onCrosshairDateRef.current?.(date))
     // 日线及以上才对外报告可见区间（分时/分钟线带 times，不联动）。
     const rangeThrottle = rafThrottle<LogicalRange | null>((range) => {
@@ -192,11 +238,9 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       const d = dataRef.current
       if (!d.dates.length) return
       lastLegendTime.current = p.time === undefined ? null : timeKey(p.time)
-      const i = lastLegendTime.current === null ? d.dates.length - 1 : indexRef.current.get(lastLegendTime.current)
-      if (i !== undefined && i >= 0 && i < d.dates.length) setLegend(legendAt(d, i, lastLegendTime.current !== null))
       if (!d.times) crosshairThrottle.push(p.time === undefined ? null : timeKey(p.time))
-      const next = lastLegendTime.current === null || !p.point ? null : { side: infoBoxSide(p.point.x, el.clientWidth), axisW: chart.priceScale('right').width() + 8, compact: el.clientHeight < 300 }
-      setHover((prev) => (next && prev && prev.side === next.side && prev.axisW === next.axisW && prev.compact === next.compact ? prev : next))
+      hoverCommit.push(lastLegendTime.current === null || !p.point ? null
+        : { key: lastLegendTime.current, side: infoBoxSide(p.point.x, el.clientWidth), axisW: chart.priceScale('right').width() + 8, compact: el.clientHeight < 300 })
       const onMain = (p.paneIndex ?? 0) === 0
       cursorPrice = onMain && p.point ? mainSeries.coordinateToPrice(p.point.y) : null
       if (!onMain !== crossLabelOn) {
@@ -228,6 +272,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     chart.subscribeDblClick(onDblClick)
 
     return () => {
+      hoverCommit.cancel()
       crosshairThrottle.cancel()
       rangeThrottle.cancel()
       chart.unsubscribeCrosshairMove(onMove)
@@ -261,6 +306,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       extra: [digits, data.lines.map((l) => l.name).join(','), pane?.name ?? '', pane?.lines.map((l) => l.name).join(',') ?? '',
         (pane?.levels ?? []).join(','), (data.markers ?? []).map((m) => `${m.date}${m.side}${m.text}`).join(',')].join('|'),
     }
+    reserveAxisWidth(chart, 'right', axisTexts(data))
     const mode = klineUpdateMode(shapeRef.current, shape)
     if (mode !== 'full') {
       try {
@@ -286,8 +332,6 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
         if (mode === 'append') indexRef.current.set(shape.last, i)
         shapeRef.current = shape
         prevLenRef.current = n
-        const hi = lastLegendTime.current ? indexRef.current.get(lastLegendTime.current) : undefined
-        setLegend(legendAt(data, hi ?? i, hi !== undefined))
         paintHoverRef.current()
         return
       } catch {
@@ -379,8 +423,6 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
       prevFirstKeyRef.current = newFirstKey
       prevLenRef.current = n
       shapeRef.current = shape
-      const hi = lastLegendTime.current ? idxMap.get(lastLegendTime.current) : undefined
-      setLegend(legendAt(data, hi ?? n - 1, hi !== undefined))
       paintHoverRef.current()
     } finally {
       // 延迟一帧释放，避免 setVisibleLogicalRange 触发的回调误判为用户拖动
@@ -412,8 +454,13 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   }, [chartKey, levelsKey])
 
   const barH = 30
-  // v7 K1：悬停时信息框给出这一根的开高低收、涨跌、振幅与量额，图例里的开高低收、量隐去（保留占位，图表不跳动），只留日期与指标值。
-  const boxOn = hoverInfo && !!hover && !!legend?.hovered && !!legend.bar
+  // v7 K1：悬停时信息框给出这一根的开高低收、涨跌、振幅与量额，图例里的开高低收、量隐去，只留日期与指标值；图例高度由 sizer 占位决定，不受影响。
+  const n = data.dates.length
+  const hoverIdx = barIndexByKey(data, hover?.key ?? null)
+  const bar = hoverIdx >= 0 ? hoverBarAt(data, hoverIdx) : null
+  const legend = n > 0 ? legendAt(data, hoverIdx >= 0 ? hoverIdx : n - 1) : null
+  const widest = useMemo(() => (data.dates.length > 0 ? widestLegend(data) : null), [data])
+  const boxOn = hoverInfo && !!hover && !!bar
   const { up: upColor, down: downColor } = marketPalette(palette)
   // 日线可以按 Enter 打开十字线所在那天（没有十字线时为最新一天）的分时，与双击同一个回调。
   const activatable = !!onBarActivate && !hasTimes
@@ -429,31 +476,11 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   return (
     <div className="flex flex-col" style={fill ? { flex: '1 1 auto', minHeight: 0 } : { height }}>
       {/* 独立顶部 OHLCV 信息条，避免遮挡 K 线顶部价格刻度 */}
-      {legend && (
-        <div className="flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--line)] bg-[var(--bg-subtle)]/60 px-3 py-1 text-xs mono">
-          <span className="font-medium text-[var(--ink)]">{legend.date}</span>
-          <span className="muted">{data.title}{data.liveNote && legend.last ? ` · ${data.liveNote}` : ''}</span>
-          {legend.lines.map((x) => (
-            <span key={x.name} style={{ color: x.color }}>
-              {x.name} {fmt(x.v, data.digits)}
-            </span>
-          ))}
-          {legend.pane.map((x) => <span key={x.name} style={{ color: x.color }}>{x.name} {fmt(x.v, 2)}</span>)}
-          <span className={`contents${boxOn ? ' [&>*]:invisible' : ''}`} aria-hidden={boxOn || undefined}>
-            {legend.closeOnly && <span className="muted" title="本地日线这一天只有收盘价，没有开高低与成交量；数据健康页可一键补齐">开高低缺失（只有收盘价）</span>}
-            {legend.o !== undefined && (
-              <span className="text-[var(--ink-2)]">
-                开 <strong className="text-[var(--ink)]">{fmt(legend.o, data.digits)}</strong>{' '}
-                高 <strong className="up">{fmt(legend.h, data.digits)}</strong>{' '}
-                低 <strong className="down">{fmt(legend.l, data.digits)}</strong>
-              </span>
-            )}
-            <span className="text-[var(--ink-2)]">
-              收 <strong className="text-[var(--ink)]">{fmt(legend.c, data.digits)}</strong>
-            </span>
-            {data.pane?.name === 'VOL' && legend.v !== undefined && <span className="muted">量 {fmtVol(legend.v, data.volUnit)}</span>}
-          </span>
-        </div>
+      {legend && widest && (
+        <StableLegend className="border-b border-[var(--line)] bg-[var(--bg-subtle)]/60" rowClassName="flex min-h-[29px] flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 text-xs mono"
+          sizer={<LegendRow data={data} legend={widest} sizer />}>
+          <LegendRow data={data} legend={legend} hideOhlc={boxOn} />
+        </StableLegend>
       )}
       <div className={`relative flex-1${activatable ? ' focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]' : ''}`} style={{ minHeight: fill ? 160 : Math.max(200, height - barH) }}
         tabIndex={activatable ? 0 : undefined} aria-label={activatable ? 'K 线图：双击某一根，或按 Enter 打开十字线所在那天（没有十字线时为最新一天）的分时' : undefined}
@@ -465,9 +492,9 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
           </div>
         )}
         <div ref={box} className="absolute inset-0 px-2 pb-1" />
-        {boxOn && legend?.bar && hover && (
-          <HoverInfoBox side={hover.side} compact={hover.compact} rightInset={hover.axisW} title={dateLabel(legend.bar.date)} up={upColor} down={downColor}
-            rows={hoverRows(legend.bar, digits, { volUnit: data.volUnit, currency: data.currency, live: !!data.liveNote && legend.last })}
+        {boxOn && bar && hover && (
+          <HoverInfoBox side={hover.side} compact={hover.compact} rightInset={hover.axisW} title={dateLabel(bar.date)} up={upColor} down={downColor}
+            rows={hoverRows(bar, digits, { volUnit: data.volUnit, currency: data.currency, live: !!data.liveNote && hoverIdx === n - 1 })}
             note={data.currency && data.currency !== '元' ? `价格单位：${data.currency}` : undefined} />
         )}
       </div>
@@ -476,3 +503,29 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
   )
 }
 
+/** 图例的内容。sizer 为占位的那一份：可能二选一的位置两种都摆上。悬停历史 K 线时“当前这根实时”只隐去、不收走，后面的数值不左右跳。 */
+function LegendRow({ data, legend, hideOhlc = false, sizer = false }: { data: KlineData; legend: Legend; hideOhlc?: boolean; sizer?: boolean }) {
+  const missing = <span className="muted" title={sizer ? undefined : '本地日线这一天只有收盘价，没有开高低与成交量；数据健康页可一键补齐'}>{CLOSE_ONLY_TEXT}</span>
+  const ohl = legend.ohl && (
+    <span className="text-[var(--ink-2)]">
+      开 <strong className="text-[var(--ink)]">{legend.ohl.o}</strong>{' '}
+      高 <strong className="up">{legend.ohl.h}</strong>{' '}
+      低 <strong className="down">{legend.ohl.l}</strong>
+    </span>
+  )
+  return (
+    <>
+      <span className="font-medium text-[var(--ink)]" data-legend-date={sizer ? undefined : ''}>{legend.date}</span>
+      <span className="muted">{data.title}{data.liveNote && <span className={legend.liveNote ? undefined : 'invisible'} aria-hidden={!legend.liveNote || undefined}>{` · ${data.liveNote}`}</span>}</span>
+      {legend.lines.map((x) => <span key={x.name} style={{ color: x.color }}>{x.name} {x.text}</span>)}
+      {legend.pane.map((x) => <span key={x.name} style={{ color: x.color }}>{x.name} {x.text}</span>)}
+      <span className={`contents${hideOhlc ? ' [&>*]:invisible' : ''}`} aria-hidden={hideOhlc || undefined}>
+        {sizer && legend.closeOnly && ohl ? <Widest options={[missing, ohl]} /> : <>{legend.closeOnly && missing}{ohl}</>}
+        <span className="text-[var(--ink-2)]">
+          收 <strong className="text-[var(--ink)]">{legend.c}</strong>
+        </span>
+        {legend.v !== null && <span className="muted">量 {legend.v}</span>}
+      </span>
+    </>
+  )
+}

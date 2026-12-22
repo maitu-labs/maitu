@@ -384,6 +384,7 @@ func (r *Runner) StartRepairCrossCheck(source string, gapCodes, recheck []string
 			r.logf("✗ %v", err)
 		} else if state == "done" && src != nil && len(gapCodes) > 0 {
 			r.score(ctx, &state, &detail)
+			r.followAfterRescore(ctx)
 		}
 		r.finish(id, state, detail)
 	}()
@@ -425,6 +426,7 @@ func (r *Runner) StartGapFill(source string, codes []string) (*Status, error) {
 			r.logf("✗ %v", err)
 		} else if n > 0 {
 			r.score(ctx, &state, &detail)
+			r.followAfterRescore(ctx)
 		}
 		r.finish(id, state, detail)
 	}()

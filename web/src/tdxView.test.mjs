@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { flowAmount, flowSignClass, beijingTimeLabel, inCnTradingSession, shouldAutoRefresh, topBoardValueText, splitBoardTags, industrySourceLabel, benchmarkSourceLabel, unusualDirClass, beijingDate, unusualFreshness, unusualCardState, unusualRefreshMs } from './tdxView.ts'
+import { flowAmount, flowSignClass, beijingTimeLabel, inCnTradingSession, shouldAutoRefresh, topBoardValueText, showConceptTotal, splitBoardTags, industrySourceLabel, benchmarkSourceLabel, unusualDirClass, beijingDate, unusualFreshness, unusualCardState, unusualRefreshMs } from './tdxView.ts'
 
 test('flowAmount 万/亿缩写与符号', () => {
   assert.equal(flowAmount(624425984), '6.2 亿')
@@ -135,4 +135,12 @@ test('unusualRefreshMs 采集中 2 秒、交易时段 10 秒、其余不刷新',
   assert.equal(unusualRefreshMs(null, session, false), 10000)
   assert.equal(unusualRefreshMs({ available: true }, closed, false), null)
   assert.equal(unusualRefreshMs({ available: true, warming: true }, session, true), null)
+})
+
+test('“概念 N”只在有概念没露出来时才写', () => {
+  assert.equal(showConceptTotal(2, 2, false), false)
+  assert.equal(showConceptTotal(2, 2, true), true)
+  assert.equal(showConceptTotal(9, 5, false), true)
+  assert.equal(showConceptTotal(0, 0, false), false)
+  assert.equal(showConceptTotal(0, 0, true), false, '只有行业、没有概念时不写“概念 0”')
 })

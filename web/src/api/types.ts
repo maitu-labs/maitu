@@ -646,6 +646,8 @@ export type DataHealthDomain = {
   fix?: { action: string; label: string; estimate?: string }
   /** 正在由后台任务（或首次初始化）补齐，不计入总体状态。 */
   syncing?: boolean
+  /** 影响很小（例如个别美股取不到财报日）：只在数据健康页列出，首页横幅与顶栏不提示、不计数。 */
+  minor?: boolean
 }
 /** GET /api/data/health */
 export type DataHealth = {
@@ -1747,6 +1749,8 @@ export type SimBindingInfo = {
   gone?: boolean
   ownedValue: number; ownedCodes: number
   target: SimTrackState | null
+  /** 最近一个收盘日因为分数或日线不完整没有评估：text 直接显示，tip 放悬停。 */
+  hold?: { date: string; text: string; tip: string; closed: boolean }
   nextEvalAt: string
   live: SimStrategyLive
 }
@@ -1757,6 +1761,8 @@ export type SimBindingPreview = RebalanceScopeInfo & {
   plan: SimPlan['plan'] & { prices?: Record<string, number> } & RebalanceScopeInfo
   date: string; nextEvalAt: string; checks: string[]; names: Record<string, string>
   checkStatus: SimCheckStatus; autoBlocked?: string; mode: SimBindingMode
+  /** 非空时那天的数据不完整（写明缺什么）。 */
+  gap?: string
 }
 /** 提案（v6）：带策略 key、名称、出提案时的体检结论与下一次评估时间。 */
 export type SimProposalV6 = Omit<SimProposal, 'mode' | 'plan'> & {
@@ -2057,4 +2063,35 @@ export type USFinancialsResp = {
   fetchedAt?: string
   /** 最近一次取失败时给出（页面写原因，照常显示上一次的数据）。 */
   state?: USFetchState
+  /** 一致预期按每份 ADS（清单类型是 adr）。 */
+  estimateAds?: boolean
+  /** 季度表不列 EPS 的原因：adr（东财按普通股，预期按每份 ADS）| currency（财报币种不是 USD）。 */
+  epsHidden?: 'adr' | 'currency'
+  /** 一致预期确实同步失败（failed）时给出；没有分析师覆盖、没同步过、还在取时不给。 */
+  estimateState?: { kind: 'failed'; since?: string; lastOk?: string; reason?: string }
+}
+
+// v8-G6：首页“我的”里有情况的美股自选和加密关注（只读，见 internal/web/home_global.go）。
+export type HomeGlobalReason = { kind: 'alert' | 'earnings' | 'signal' | 'move'; tone: string; text: string; detail?: string; sev: number }
+export type HomeGlobalRow = {
+  kind: 'us' | 'crypto'
+  code: string
+  name?: string
+  /** 美股证券类型：index 的点数前不写 $。 */
+  type?: string
+  /** 拿不到价格时没有这两项；pct 是百分数（−6.2 表示 −6.2%）。 */
+  price?: number
+  pct?: number
+  /** 价格的口径：“盘中”“美东 12-21 收盘”“24 小时”。 */
+  priceLabel?: string
+  priceTip?: string
+  /** 加密信号来自哪个交易所。 */
+  venue?: string
+  /** 已按“告警 > 财报 > 过热或冰点 > 大涨跌”排好。 */
+  reasons: HomeGlobalReason[]
+}
+export type HomeGlobal = {
+  asOf: string
+  us: HomeGlobalRow[]
+  crypto: HomeGlobalRow[]
 }

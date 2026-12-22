@@ -82,6 +82,15 @@ func (w *StrategyWatcher) Evaluate(ctx context.Context, date string) error {
 		if !item.WatchEnabled || (item.Spec.Rotation == nil && item.Spec.Target.IsCrypto()) {
 			continue // 加密策略不参与收盘巡检（开启时已拒绝，这里防御旧数据）
 		}
+		// v7：用到温度、当天分数降级或没算出的先不判断：按不完整的分数推一次，补齐后方向变了又会再推一次。
+		// 补齐重算后会再巡检（finishDailySync 与 followAfterRescore），那时只推最终结果。
+		if gap, err := w.runner.followGap(ctx, customStrategyDef(item), date); err != nil {
+			failures = append(failures, fmt.Errorf("策略 %d: %w", item.ID, err))
+			continue
+		} else if gap != "" {
+			log.Printf("策略收盘巡检 %s：策略 %d 先不判断，%s", date, item.ID, gap)
+			continue
+		}
 		side, summary, err := w.signal(ctx, item, date)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("策略 %d: %w", item.ID, err))
