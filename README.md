@@ -129,15 +129,6 @@ docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$
 
 备份里有你的 AI 密钥和机器人地址，存到别处之前先加密。反向代理、HTTPS、自动备份、恢复步骤见[部署说明](docs/deploy.md)。
 
-### 两种镜像怎么选
-
-| 镜像 | 分析引擎 | 适合 |
-|---|---|---|
-| `:latest`、`:vX.Y.Z` | SQLite | 大多数人。镜像小，内存占用低 |
-| `:latest-duckdb`、`:vX.Y.Z-duckdb` | DuckDB | 经常跑全市场回测和因子研究，机器有 4 GB 以上内存。大范围计算更快，另外支持导出 Parquet 快照 |
-
-功能基本相同，**最好一开始就选定**，因为两种镜像的行情库文件格式不同。已经用了 SQLite 版再换到 DuckDB 版时，先备份；第一次启动会自动转换，但很慢：全市场数据齐全时可能要几个小时，期间网页打不开，进度在 `docker logs` 里，不要中途停掉或换回旧镜像。从 DuckDB 换回 SQLite 不支持。Releases 里的单文件程序都是 SQLite 版。
-
 ## 接入外部 AI 工具（MCP）
 
 Claude Code、Cursor 等支持 MCP 的工具可以直接查询本地数据，一共 19 个工具，全部只读。用单文件程序时：
@@ -220,11 +211,11 @@ flowchart LR
 
 ## 许可证
 
-本仓库的代码按 [GNU AGPL-3.0](LICENSE) 发布。简单说：
+Copyright © 2026 Maitu Labs。本仓库的代码按 [GNU AGPL-3.0](LICENSE) 发布，仅此版本（`AGPL-3.0-only`）。简单说：
 
 - 可以自由使用、修改和分发，自己用不需要公开任何东西。
 - **如果你改了代码，并且让别人通过网络使用它，就必须向这些用户公开你修改后的源码。** 界面 ⚙ 菜单底部有“源码”链接，改过的版本请把它指向你自己的仓库（`web/src/sourceLink.ts`）。
 
-[官方插件仓库](https://github.com/maitu-labs/maitu-plugins)和其中的插件 SDK 按 MIT 发布。发布产物里包含的第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
+写插件不受上面的限制：[官方插件仓库](https://github.com/maitu-labs/maitu-plugins)和其中的 SDK 按 MIT 发布，本仓库的 [docs/plugin-protocol/](docs/plugin-protocol/LICENSE-MIT) 和 [examples/plugins/](examples/plugins/LICENSE-MIT) 两个目录也可以按 MIT 使用。发布产物里包含的第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
 
 感谢 [gotdx](https://github.com/bensema/gotdx)、[a-stock-data](https://github.com/simonlin1212/a-stock-data)、[DuckDB](https://duckdb.org/)、[modernc.org/sqlite](https://gitlab.com/cznic/sqlite)、[Apache ECharts](https://echarts.apache.org/)、[TradingView Lightweight Charts](https://www.tradingview.com/)，以及清单里的其他项目。

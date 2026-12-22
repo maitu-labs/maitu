@@ -19,7 +19,7 @@ const OUT = 'THIRD_PARTY_NOTICES'
 
 // 可以和 AGPL-3.0 的代码合在一起发布的许可证（依据 FSF 的许可证列表）。
 const COMPATIBLE = new Set(['MIT', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'Unicode-DFS-2016', 'OFL-1.1', 'BSL-1.0', 'MIT AND Apache-2.0', 'MIT AND BSD-3-Clause'])
-// 已知不兼容、等负责人决定怎么处理的组件；只放行这里列出的，新出现的照样报错。
+// 已知不兼容：只在不对外发布的 DuckDB 镜像里有（2026-12-22 决定）。只放行这里列出的，新出现的照样报错。
 const KNOWN_ISSUES = new Set(['DuckDB / TPC-H 数据生成器', 'DuckDB / TPC-DS 数据生成器'])
 
 const run = (cmd, args, env = {}) => execFileSync(cmd, args, { encoding: 'utf8', env: { ...process.env, ...env }, maxBuffer: 64 << 20, shell: cmd === 'pnpm' })
@@ -121,7 +121,7 @@ const duck = [
   ['yyjson', 'MIT', 'third_party/yyjson/LICENSE'],
   ['Zstandard', 'BSD-3-Clause', 'third_party/zstd/LICENSE'],
   ['TPC-H 数据生成器', 'TPC EULA', 'extension/tpch/dbgen/LICENSE'],
-  ['TPC-DS 数据生成器', 'TPC EULA', 'extension/tpcds/dsdgen/dsdgen-c/address.cpp'],
+  ['TPC-DS 数据生成器', 'TPC 保留全部权利', 'extension/tpcds/dsdgen/dsdgen-c/address.cpp'],
 ]
 const fetchText = async (path) => {
   const res = await fetch(`https://raw.githubusercontent.com/duckdb/duckdb/${DUCKDB_TAG}/${path}`)
@@ -151,11 +151,22 @@ const body = items.map((it, i) => {
 })
 const doc = `脉图投研 Maitu：第三方组件与许可证
 
-本项目自己的代码按 AGPL-3.0 发布，见 LICENSE。发布的程序和镜像里还包含下列第三方组件，
-它们各自按自己的许可证授权，版权归各自的作者。
+Copyright (C) 2026 Maitu Labs
+本项目自己的代码按 AGPL-3.0 发布（仅此版本，AGPL-3.0-only），见 LICENSE。发布的程序和镜像里还包含
+下列第三方组件，它们各自按自己的许可证授权，版权归各自的作者。
 
 由 tools/third-party-notices/generate.mjs 生成，不要手工修改。
-“仅 DuckDB 版”指带 DuckDB 引擎的镜像（CGO_ENABLED=1 构建）；单文件程序和普通镜像里没有这些组件。
+正式发布的单文件程序和镜像（:latest、:vX.Y.Z）只含标“全部”和“前端”的组件，都可以和 AGPL-3.0 的代码一起发布。
+
+标“仅 DuckDB 版”的组件只在 CGO_ENABLED=1 的构建里有，也就是项目自己测试机用的镜像（:main、:sha-*、:pr-*），
+它不是正式发布产物。请特别注意其中的 TPC-H、TPC-DS 数据生成器：它们随 DuckDB 的预编译库静态链接进来，
+本项目没有使用。TPC-H 部分适用 TPC 最终用户许可协议 2.2 版，它不是开源许可证，和 AGPL-3.0 不兼容，主要限制有：
+  - 再分发时必须沿用并附上该协议全文，标明 “THE TPC SOFTWARE IS AVAILABLE WITHOUT CHARGE FROM TPC.”，不得收费；
+  - 公开用它得出的性能结果有限制；
+  - TPC 保留全部权利，违反协议时可以终止授权。
+TPC-DS 部分的源文件只写明 TPC 保留全部权利，没有给出许可条款。两者原文都附在后面。
+以上是摘要，以原文为准。
+
 镜像的基础层是 distroless（Debian），其中系统文件的许可证在镜像的 /usr/share/doc 下。
 
 ${pad('组件', 52)}${pad('版本', 44)}${pad('许可证', 22)}用在

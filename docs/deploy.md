@@ -4,7 +4,7 @@
 >
 > 部署产物的存储是三个文件：`mt.db`（SQLite 主库）、`market.duckdb`（分析库）、`tick.duckdb`（高频盘口库），都在数据目录下。
 > 发布的二进制和 `:latest` / `:vX.Y.Z` / `:nightly` 镜像都是 `CGO_ENABLED=0` 构建，分析库走纯 Go SQLite 回退（启动日志显示 `分析引擎: sqlite-fallback`），
-> 功能与 DuckDB 版基本相同，大范围回测和因子计算慢一些，不支持 Parquet 快照导出（见 [README](../README.md#两种镜像怎么选)）。需要 DuckDB 引擎时用 `:main` / `:sha-<7位>` 镜像（`Dockerfile.duckdb`，`CGO_ENABLED=1`，见第 6.1 节），或用 `CGO_ENABLED=1` 从源码构建。
+> 功能与 DuckDB 引擎基本相同，大范围回测和因子计算慢一些，不支持 Parquet 快照导出。需要 DuckDB 引擎时，自己用 `CGO_ENABLED=1` 从源码构建（第 8 节）。`:main` / `:sha-<7位>` 是项目自己测试机用的镜像（第 6.1 节），不是正式发布产物。
 
 > ⚠️ **首次初始化管理员口令前，不要把端口暴露到公网。** 新实例在设置口令之前，谁先访问谁就能设置口令。
 
@@ -183,6 +183,8 @@ docker compose pull && docker compose up -d
    - 因为是 `CGO_ENABLED=0` 静态二进制，分析库走 SQLite 回退。
 
 ### 6.1 DuckDB 镜像与测试机自动部署
+
+> 这一节只给项目自己的测试机用。DuckDB 镜像不是正式发布产物，不建议下载使用：它静态链接了 DuckDB 自带的 TPC-H、TPC-DS 数据生成器，受 TPC 自己的协议约束，见 [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES)。
 
 | Workflow | 触发 | 作用 |
 |---|---|---|

@@ -32,8 +32,7 @@ body:
     attributes:
       label: 怎么装的
       options:
-        - Docker 镜像（:latest）
-        - Docker 镜像（-duckdb）
+        - Docker 镜像
         - 单文件程序
         - 从源码构建
     validations:

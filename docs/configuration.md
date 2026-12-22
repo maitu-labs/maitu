@@ -13,8 +13,8 @@
 | `MT_ALLOWED_HOSTS` | 允许用来访问的域名，逗号分隔。IP 地址自动允许 | 空 |
 | `MT_TRUST_PROXY` | 放在反向代理后面时设为 `true`，登录限速才能按真实访客 IP 计算。直接暴露端口时不要开 | `false` |
 | `MT_TRUSTED_PROXIES` | 可信代理的网段，逗号分隔 | `127.0.0.1/32,::1/128` |
-| `MT_DUCKDB_MEMORY_LIMIT` | DuckDB 每个库的内存上限，如 `2GB`。只对 DuckDB 版有效 | 按容器或本机内存自动算 |
-| `MT_DUCKDB_THREADS` | DuckDB 线程数。只对 DuckDB 版有效 | 按 CPU 限制自动算 |
+| `MT_DUCKDB_MEMORY_LIMIT` | DuckDB 每个库的内存上限，如 `2GB`。只在自己用 `CGO_ENABLED=1` 从源码构建时有效，发布的程序和镜像不用 | 按容器或本机内存自动算 |
+| `MT_DUCKDB_THREADS` | DuckDB 线程数。同上 | 按 CPU 限制自动算 |
 | `MT_RESEARCH_AI_BASE_URL`、`MT_RESEARCH_AI_MODEL`、`MT_RESEARCH_AI_API_KEY` | AI 模型的接口地址、模型名和密钥。只在网页里没填接口地址和模型名时使用，建议直接在网页里填 | 空 |
 | `MT_MCP_TOKEN` | 只给 `mt mcp -remote` 用：远程令牌，也可以用 `-token-file` | 空 |
 | `MT_TICK_DB` | 旧版盘口库路径，只在从很旧的版本迁移时用 | 空 |

@@ -35,11 +35,11 @@
 ### 升级与兼容
 
 - 升级会自动转换数据，但**不支持退回旧版本**。升级前请备份整个数据目录。
-- 从 SQLite 镜像换到 DuckDB 镜像时，第一次启动会自动转换行情库，原文件保留为备份。数据多时可能要几个小时，期间不能用，不要中途停掉。反过来不支持。
 
 ### 许可证
 
-- 主程序按 AGPL-3.0 发布，⚙ 菜单底部有版本号和对应的源码链接。插件仓库与 SDK 是 MIT。
+- 主程序按 AGPL-3.0 发布（仅此版本），版权人 Maitu Labs。⚙ 菜单底部有版本号和对应的源码链接。
+- 插件仓库与 SDK 是 MIT；本仓库的插件协议 Schema 和插件示例也可以按 MIT 使用。
 
 [未发布]: https://github.com/maitu-labs/maitu/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/maitu-labs/maitu/releases/tag/v1.0.0
