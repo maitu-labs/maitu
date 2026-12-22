@@ -10,6 +10,24 @@ export type WhatsNewRelease = { id: string; date: string; title: string; items: 
 
 export const WHATS_NEW: readonly WhatsNewRelease[] = [
   {
+    // v9 L13-C：后台采集跟随模块开关、行业分类提前就绪。
+    id: '2026.12-v9',
+    date: '2026-12-22',
+    title: 'v9：没打开的模块不再后台采集，新装几分钟就有云图',
+    items: [
+      {
+        title: '加密和 Polymarket 模块关着时，后台不再采集',
+        detail: '以前这两个模块关着，后台也一直在请求和占磁盘。现在采集跟随模块开关：关着就停，打开后自动开始。升级前模块关着的，升级后会停止采集，已有数据保留；你改过采集设置（例如交易对、盘口间隔）的照旧采集，可以在“数据与同步”里改。模块本来就开着的没有变化。',
+        href: pageHref('settings', { tab: 'modules' }), linkLabel: '看功能模块开关',
+      },
+      {
+        title: '新装后云图更早能用，还要多久写得清楚',
+        detail: '行业分类单独先取，几分钟就能画出云图和首页行业热力，不用等概念板块取完；首页初始化清单和云图页都写着进度和大约还要多久。全市场日线补齐之前，成交额不再和不完整的数据比放量、缩量。',
+        href: pageHref('cloud'), linkLabel: '去云图',
+      },
+    ],
+  },
+  {
     // v6-W7（方案 0.1 的五件事、5.3）：策略库、回测与上线分开、一句话生成策略、策略只动自己的仓位、持仓页分段。
     id: '2026.12-v6',
     date: '2026-12-19',

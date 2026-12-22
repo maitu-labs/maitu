@@ -123,10 +123,17 @@ func fileCheck(f store.FileDiagnosis, meta store.MetaDiagnosis, metaErr error) d
 	}
 	if f.Role == "meta" && f.Exists {
 		switch {
+		case meta.SchemaErr != nil:
+			c.Status, c.Detail = doctor.Fail, c.Detail+" · "+meta.SchemaErr.Error()
 		case metaErr != nil:
 			c.Status, c.Detail = doctor.Fail, c.Detail+" · 只读打开失败："+doctor.SafeText(metaErr.Error())
 		case meta.Exists:
 			c.Detail += fmt.Sprintf(" · 日志模式 %s · %d 张表", meta.JournalMode, meta.Tables)
+			if meta.Schema < store.SchemaVersion {
+				c.Detail += fmt.Sprintf(" · 数据结构下次启动时升级到版本 %d", store.SchemaVersion)
+			} else {
+				c.Detail += fmt.Sprintf(" · 数据结构版本 %d", meta.Schema)
+			}
 		}
 	}
 	c.Detail += " · " + f.Path

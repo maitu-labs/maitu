@@ -100,6 +100,11 @@ func Open(path string) (*Store, error) {
 
 // OpenWithTick 打开三库冷热分层存储（tickOverride 为空或旧 .db 后缀时自动推导为独立 tick.duckdb）。
 func OpenWithTick(path, tickOverride string) (*Store, error) {
+	ctx := context.Background()
+	schema, err := checkSchemaBeforeOpen(ctx, path)
+	if err != nil {
+		return nil, err
+	}
 	duckPath, tickPath := AnalyticalPaths(path, tickOverride)
 	openSQLite := func(p string, pragmas string) (*sql.DB, error) {
 		if p != ":memory:" && !strings.HasPrefix(p, "file::memory:") {
@@ -147,6 +152,17 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 	if _, err := db.Exec(metaSchema); err != nil {
 		closeAll()
 		return nil, fmt.Errorf("migrate meta: %w", err)
+	}
+	// 分析库被别的进程占用时要在写升级标记之前退出，否则一次打不开就会让旧程序也拒绝这个库。
+	for _, a := range []*sql.DB{duck, tick} {
+		if err := a.PingContext(ctx); err != nil {
+			closeAll()
+			return nil, fmt.Errorf("open analytical db (%s): %w", AnalyticalEngine, err)
+		}
+	}
+	if err := st.beginSchemaUpgrade(ctx, schema); err != nil {
+		closeAll()
+		return nil, fmt.Errorf("记录数据结构升级开始: %w", err)
 	}
 	if _, err := duck.Exec(duckSchema); err != nil {
 		closeAll()
@@ -216,6 +232,10 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 			closeAll()
 			return nil, fmt.Errorf("migrate %s: %w", fn.name, err)
 		}
+	}
+	if err := st.finishSchemaUpgrade(ctx, schema); err != nil {
+		closeAll()
+		return nil, fmt.Errorf("数据结构升级已执行但版本号没有写入，重新启动会接着完成: %w", err)
 	}
 	readDB, err := openSQLiteReadPool(path)
 	if err != nil {

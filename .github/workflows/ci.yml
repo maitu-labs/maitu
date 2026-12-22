@@ -1,18 +1,24 @@
 name: CI
 
-# PR 门禁：Go 双引擎测试 + 前端 test/lint/build。
+# PR 门禁：Go 双引擎测试 + 前端 test/lint/build + 部署脚本 + 密钥扫描。
 # 发布与镜像推送仍由 build-release.yml 负责。
+#   - PR：每次推送只跑这一遍，测的是与 main 合并后的结果；
+#   - push main：合入后再跑一遍，顺带写入 PR 能读到的依赖缓存；
+#   - 分支推送不触发，否则开着 PR 的分支每推一次会跑两遍。还没开 PR 又想先跑，用 workflow_dispatch 选分支。
+# 各 job 的 name 就是合并前必需检查的名字，不要随手改。
 on:
   pull_request:
   push:
-    branches-ignore: [main, master]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # main 上不取消进行中的运行，否则连续合并时会互相打断；排队中的旧运行仍会被更新的替掉。
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # ─────────────────────────────────────────────────────────────────
