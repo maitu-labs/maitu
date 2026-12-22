@@ -30,6 +30,8 @@ type NewsRecord struct {
 	Names map[string]string `json:"names,omitempty"`
 	// v4 P10：AI 摘要与影响判断（同簇任意来源已有的摘要）；没有摘要为 nil。是否展示由 web 层按 AI 开关决定。
 	AI *NewsAIDigest `json:"ai,omitempty"`
+	// MergedIDs：个股资讯里并进这一条的其他来源的 id（见 SecurityNews）。
+	MergedIDs []string `json:"mergedIds,omitempty"`
 }
 
 type NewsQuery struct {
@@ -410,10 +412,6 @@ func (s *Store) NewsByIDs(ctx context.Context, ids []string) ([]NewsRecord, erro
 		return []NewsRecord{}, nil
 	}
 	return s.News(ctx, NewsQuery{IDs: ids, Limit: len(ids)})
-}
-
-func (s *Store) SecurityNews(ctx context.Context, code string, limit int) ([]NewsRecord, error) {
-	return s.News(ctx, NewsQuery{Codes: []string{code}, Limit: limit})
 }
 
 // KeyNews 返回时间窗内 importance>=2 的簇主条目（与 collapse=cluster 同一排名口径），

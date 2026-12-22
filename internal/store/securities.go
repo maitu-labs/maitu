@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -29,7 +30,58 @@ func (s *Store) migrateSecurities() error {
 			return fmt.Errorf("security_name 加列 plain_name: %w", err)
 		}
 	}
+	return s.cleanStoredNames()
+}
+
+// cleanStoredNames 把库里已有的“五 粮 液”改成“五粮液”（通达信清单把三字简称用空格补齐到固定宽度）。
+// 新写入的由 SaveNames 规整；这里只在启动时处理存量，没有带空格的名称时不写库。
+func (s *Store) cleanStoredNames() error {
+	rows, err := s.db.Query(`SELECT code, name, plain_name FROM security_name WHERE name LIKE '% %' OR name LIKE '%　%' OR plain_name LIKE '% %' OR plain_name LIKE '%　%'`)
+	if err != nil {
+		return err
+	}
+	var dirty [][3]string
+	for rows.Next() {
+		var code, name, plain string
+		if err := rows.Scan(&code, &name, &plain); err != nil {
+			rows.Close()
+			return err
+		}
+		if n, p := CleanSecurityName(name), CleanSecurityName(plain); n != name || p != plain {
+			dirty = append(dirty, [3]string{code, n, p})
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, d := range dirty {
+		if _, err := s.db.Exec(`UPDATE security_name SET name=?, plain_name=? WHERE code=?`, d[1], d[2], d[0]); err != nil {
+			return fmt.Errorf("规整证券名称 %s: %w", d[0], err)
+		}
+	}
 	return nil
+}
+
+// CleanSecurityName 去掉首尾空白与汉字之间的空白（“五 粮 液”→“五粮液”，“万 科Ａ”→“万科Ａ”）；
+// 汉字与数字、字母之间的空格保留（“万家 180”）。与前端 cleanSecName 同一规则。
+func CleanSecurityName(name string) string {
+	rs := []rune(strings.TrimSpace(name))
+	out := make([]rune, 0, len(rs))
+	for i := 0; i < len(rs); i++ {
+		if unicode.IsSpace(rs[i]) {
+			j := i
+			for j < len(rs) && unicode.IsSpace(rs[j]) {
+				j++
+			}
+			if unicode.Is(unicode.Han, out[len(out)-1]) && unicode.Is(unicode.Han, rs[j]) {
+				i = j - 1
+				continue
+			}
+		}
+		out = append(out, rs[i])
+	}
+	return string(out)
 }
 
 // exchangeNamePrefix 是交易所在简称前临时加的标记：XD 除息、XR 除权、DR 除权除息（都只在当天），N 上市首日、C 上市初期。
@@ -113,7 +165,7 @@ func (s *Store) SaveNames(ctx context.Context, names map[string]string, now time
 	}
 	defer prefixed.Close()
 	for c, n := range names {
-		if n = strings.TrimSpace(n); c == "" || n == "" {
+		if n = CleanSecurityName(n); c == "" || n == "" {
 			continue
 		}
 		if p, base := SplitExchangeNamePrefix(n); p != "" {
@@ -298,7 +350,7 @@ func (s *Store) queryNames(ctx context.Context, query string, codes []string, ea
 				rows.Close()
 				return err
 			}
-			if name = strings.TrimSpace(name); name != "" {
+			if name = CleanSecurityName(name); name != "" {
 				each(code, name)
 			}
 		}
@@ -311,13 +363,17 @@ func (s *Store) queryNames(ctx context.Context, query string, codes []string, ea
 	return nil
 }
 
-// MissingNameCodes 返回在市清单与自选里还没有名称的场内证券代码（最多 limit 个），供后台补名。
+// MissingNameCodes 返回在市清单、自选、指数成分与板块成分里还没有名称的场内证券代码（最多 limit 个），供后台补名。
 func (s *Store) MissingNameCodes(ctx context.Context, limit int) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT code FROM (
 			SELECT w.code FROM stock_watch w WHERE w.kind NOT IN ('ofund','us')
 			UNION
 			SELECT l.code FROM stock_list l WHERE l.delisted=0
+			UNION
+			SELECT m.stock_code FROM index_member m
+			UNION
+			SELECT b.stock_code FROM board_member b
 		) c WHERE NOT EXISTS (SELECT 1 FROM security_name n WHERE n.code=c.code AND n.name<>'')
 		ORDER BY code LIMIT ?`, limit)
 	if err != nil {

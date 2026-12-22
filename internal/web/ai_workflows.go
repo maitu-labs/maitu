@@ -72,12 +72,10 @@ func (s *Server) securityName(ctx context.Context, code string) string {
 	return strings.TrimSpace(names[store.SecStock+":"+code])
 }
 
-// guessSecurityKind 按代码段粗分场内基金（51/52/56/58/15/16/18 开头）与股票，仅用于上下文说明。
+// guessSecurityKind 按代码段粗分场内基金与股票，仅用于上下文说明。
 func guessSecurityKind(code string) string {
-	for _, prefix := range []string{"51", "52", "56", "58", "15", "16", "18"} {
-		if strings.HasPrefix(code, prefix) {
-			return store.SecFund
-		}
+	if ds.IsExchangeFund(code) {
+		return store.SecFund
 	}
 	return store.SecStock
 }

@@ -53,7 +53,7 @@ var coreThemeETFs = []ThemeETF{
 func CoreThemeETFs() []ThemeETF { return slices.Clone(coreThemeETFs) }
 
 // 历史北交所存量代码与换号后的 920 代码都参与市场行情统计。
-const activeMarketStockCode = `'(?:000|001|002|003|300|301|600|601|603|605|688|689|920)[0-9]{3}|(?:43|83|87|88)[0-9]{4}'`
+const activeMarketStockCode = `'(?:000|001|002|003|300|301|302|600|601|603|605|688|689|920)[0-9]{3}|(?:43|83|87|88)[0-9]{4}'`
 
 // MarketBreadthDetail aggregates the latest locally available session through cutoff.
 func (s *Store) MarketBreadthDetail(ctx context.Context, cutoff string) (MarketBreadth, error) {
@@ -178,7 +178,7 @@ func marketReturn(close float64, baseline sql.NullFloat64) *float64 {
 func marketBucket(code string, current, previous float64) int {
 	limit := 0.10
 	switch code[:3] {
-	case "300", "301", "688", "689":
+	case "300", "301", "302", "688", "689":
 		limit = 0.20
 	default:
 		switch code[:2] {

@@ -135,7 +135,7 @@
      层级低于顶栏（30）、弹窗、抽屉与 ⌘K；外层不接收点击，只有条本身可点、可关。 */
   .notify-bar-row {
     position: fixed;
-    bottom: 16px;
+    bottom: calc(16px + var(--notify-lift, 0px));
     left: 0;
     right: 0;
     z-index: 29;
@@ -184,6 +184,8 @@
     pointer-events: auto;
     animation: notify-bar-in 0.15s cubic-bezier(0.2, 0, 0, 1);
   }
+  /* 抬到今日页“涨跌榜”折叠条上方时用小阴影：深色主题的大阴影向下伸约 30px，会把紧挨着的那一行文字压暗。 */
+  .notify-bar-row[data-lifted] .notify-bar { box-shadow: var(--shadow-sm); }
   .notify-bar.notify-urgent { border-left-color: var(--bad); }
   .notify-bar.notify-important { border-left-color: var(--warn); }
   .notify-bar.notify-general { border-left-color: var(--accent); }

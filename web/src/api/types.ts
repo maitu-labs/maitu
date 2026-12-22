@@ -38,7 +38,7 @@ export type Series = { metric: string; source: string; sourceLabel?: string; poi
 
 export type JobStatus = {
   id: number
-  kind: 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'ohlc-backfill' | 'ohlc-fill' | 'valuation' | 'derived' | 'fundamentals' | 'cn-index-warmup' | 'global-index-warmup'
+  kind: 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'follow-recheck' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'ohlc-backfill' | 'ohlc-fill' | 'valuation' | 'derived' | 'fundamentals' | 'cn-index-warmup' | 'global-index-warmup'
   phase?: 'core' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'
   cancelable?: boolean
   cancelRequested?: boolean
@@ -786,6 +786,8 @@ export type NewsItem = {
   id: string; source: string; ts: number; title: string; content: string; url: string; codes: string[]; tags: string[]; importance: number; clusterId: string; market: string; firstSeen: number; sources: string[]; llmSentiment?: string; llmSectors?: string[]; llmConfidence?: number
   // V11：规则分类、已读、与我相关（自选或持仓）、关联证券代码 → 名称（缺名时没有该键）
   category?: string; read?: boolean; mine?: boolean; names?: Record<string, string>
+  /** 个股资讯里并进这一条的其他来源的 id。 */
+  mergedIds?: string[]
 }
 export type NewsCount = { total: number; unread: number; important: number; urgent: number; unreadNotable: number }
 export type NewsCounts = { windowStart: number; all: NewsCount; mine: NewsCount; categories: Record<string, NewsCount>; notableSince: number }
@@ -839,6 +841,8 @@ export type LiveQuote = {
   bids?: QuoteLevel[]; asks?: QuoteLevel[]
   /** V9b 行情引擎字段：服务端收到快照的 Unix 毫秒、供数状态（live/backup/slow/closed）、序号。旧链路没有。 */
   recvAt?: number; feed?: string; seq?: number
+  /** 停牌 */
+  halted?: boolean
 }
 /** V9b /minute：当日分时全量（第 i 个交易分钟，t 为该分钟结束时刻 Unix 秒；vol 为股）。 */
 export type MinuteResp = {
@@ -1185,7 +1189,7 @@ export type HomeBreadth = {
   total: number; up: number; flat: number; down: number; halted: number
   limitUp: number; limitDown: number; broken: number; amountSH: number; amountSZ: number; amountBJ: number
 }
-export type HomeAmount = { today: number; sh: number; sz: number; bj: number; comparable: boolean; prevSame?: number; prevTotal?: number; prevDay?: string }
+export type HomeAmount = { today: number; sh: number; sz: number; bj: number; comparable: boolean; prevSame?: number; prevTotal?: number; prevDay?: string; /** 成交额所属的交易日（盘前、休市日是上一交易日）。 */ dataDay?: string }
 export type HomeMarket = {
   phase: MarketStatus
   indices: HomeIndexQuote[]; indicesAsOf: string; indicesError: string
@@ -1749,8 +1753,8 @@ export type SimBindingInfo = {
   gone?: boolean
   ownedValue: number; ownedCodes: number
   target: SimTrackState | null
-  /** 最近一个收盘日因为分数或日线不完整没有评估：text 直接显示，tip 放悬停。 */
-  hold?: { date: string; text: string; tip: string; closed: boolean }
+  /** 最近一个收盘日因为分数或日线不完整没有评估：text 直接显示，tip 放悬停；long 非空表示同一维连续两天以上取不到，单独醒目提示。 */
+  hold?: { date: string; text: string; tip: string; closed: boolean; long?: string }
   nextEvalAt: string
   live: SimStrategyLive
 }
@@ -1878,13 +1882,19 @@ export type SimLiveRow = {
   quoted: boolean; suspect?: boolean; quoteTime?: string
   /** quoted=false 时为什么按收盘价计：暂无报价、报价待核、停牌、今日除权。value、pnl 按 close 计，dayPnL 为空。 */
   reason?: 'missing' | 'suspect' | 'halted' | 'exrights'
+  /** price 是已入库的当天日线收盘价（收盘后同步到这一只了）。 */
+  daily?: boolean
 }
 export type SimLive = {
   asOf: string
   /** 与 /api/market/status 的 phase 同一套。 */
   phase: string; phaseLabel: string
-  /** 交易时段为 true：金额按实时价估算；false 时金额为空，页面显示收盘口径。 */
+  /** 金额按实时价估算（交易时段）。 */
   estimated: boolean
+  /** 金额的口径：live 实时价估算、close 收盘后按 15:00 的收盘报价、daily 当天日线已入库；没有时金额为空，页面显示账户视图的收盘口径。 */
+  basis?: 'live' | 'close' | 'daily'
+  /** 金额所属的日期（YYYY-MM-DD），basis 有值时才有。 */
+  day?: string
   cash: number
   equity: number | null; value: number | null; dayPnL: number | null; dayPnLPct: number | null; pnl: number | null; pnlPct: number | null
   rows: SimLiveRow[]

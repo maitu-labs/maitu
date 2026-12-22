@@ -163,3 +163,35 @@ test('brief phase tag follows the top bar before the open', () => {
   assert.equal(briefPhaseTitle(null, 'pre'), '今日')
 })
 
+
+// v9 L13-A（v7 终审 P2-2）：成交额格写明是哪天的；盘前看到的是上一交易日全天，不写凌晨那一轮的扫描时刻。
+test('turnover cell names the day it belongs to across the day', async () => {
+  const { amountWhen } = await import('./todayModel.ts')
+  const cell = (dataDay, asOf, today) => amountWhen({ today: 1.36e12, comparable: false, dataDay }, asOf, today)
+  assert.equal(cell('2026-12-21', '2026-12-22T01:05:47+08:00', '2026-12-22'), '12-21 全天', '盘前，凌晨扫的一轮')
+  assert.equal(cell('2026-12-18', '2026-12-18T15:06:00+08:00', '2026-12-21'), '12-18 全天', '周一盘前，快照留在周五')
+  assert.equal(cell('2026-12-22', '2026-12-22T10:06:21+08:00', '2026-12-22'), '10:06:21', '盘中')
+  assert.equal(cell('2026-12-22', '2026-12-22T11:31:02+08:00', '2026-12-22'), '11:31:02', '午休')
+  assert.equal(cell('2026-12-22', '2026-12-22T15:06:10+08:00', '2026-12-22'), '15:06:10', '收盘后')
+  assert.equal(cell('2026-12-18', '2026-12-19T10:00:00+08:00', '2026-12-19'), '12-18 全天', '周六')
+  assert.equal(amountWhen(undefined, '2026-12-22T10:06:21+08:00', '2026-12-22'), '10:06:21')
+})
+
+// v7 终审 P2-3：10:02 速览写“放量 1.48%”、成交额格写“缩量 −1.51%”。
+test('the brief conflicts with the cells only when the direction is opposite', async () => {
+  const { briefConflicts, briefClock } = await import('./todayModel.ts')
+  const facts = (chg, up, down) => [{ label: '上涨家数', value: up }, { label: '下跌家数', value: down }, ...(chg == null ? [] : [{ label: '成交额较上一交易日同一时刻', value: chg }])]
+  const market = (ratio, up, down, asOf = '2026-12-22T10:06:00+08:00') => ({ asOf, amount: { today: ratio * 1e12, comparable: true, prevSame: 1e12 }, breadth: { up, down, flat: 0 } })
+  assert.equal(briefConflicts(facts(1.48, 3000, 1800), market(0.9849, 3000, 1800)), true)
+  assert.equal(briefConflicts(facts(1.48, 3000, 1800), market(1.03, 2800, 2000)), false, '同方向，只是数值变了')
+  assert.equal(briefConflicts(facts(1.48, 3000, 1800), market(1.03, 1800, 3000)), true, '涨跌家数反过来')
+  assert.equal(briefConflicts(facts(null, 3000, 1800), market(0.9, 3000, 1800)), false, '速览没写放量缩量')
+  assert.equal(briefConflicts(facts(1.48, 3000, 1800), market(0.42, 3000, 1800, '2026-12-22T09:31:00+08:00')), false, '开盘头 5 分钟格子不写方向')
+  const closed = { asOf: '2026-12-22T15:06:00+08:00', amount: { today: 1.4e12, comparable: false, final: true, prevTotal: 1.36e12 }, breadth: { up: 3000, down: 1800, flat: 0 } }
+  assert.equal(briefConflicts([{ label: '成交额较上一交易日全天', value: -2 }], closed), true, '收盘后比全天')
+  assert.equal(briefConflicts([], closed), false)
+  assert.equal(briefConflicts(facts(1, 1, 0), null), false)
+  assert.equal(briefClock('2026-12-22 10:08', '2026-12-22'), '10:08')
+  assert.equal(briefClock('2026-12-21 15:05', '2026-12-22'), '12-21 15:05')
+  assert.equal(briefClock('', '2026-12-22'), '')
+})

@@ -19,7 +19,6 @@ import (
 	"github.com/bensema/gotdx/types"
 
 	ds "market-thermometer/internal/datasource"
-	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/datasource/tencent"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/quote"
@@ -62,9 +61,11 @@ type LiveQuote struct {
 	Trading   bool    `json:"trading"`
 	Source    string  `json:"source"`
 	// Suspect：行情引擎判定报价待核（各源价格都偏离本地收盘过大），Price 为 0、PreClose 为本地收盘。
-	Suspect bool         `json:"suspect,omitempty"`
-	Bids    []QuoteLevel `json:"bids,omitempty"`
-	Asks    []QuoteLevel `json:"asks,omitempty"`
+	Suspect bool `json:"suspect,omitempty"`
+	// Halted：停牌（与 quote.Quote.Halted 同口径）。
+	Halted bool         `json:"halted,omitempty"`
+	Bids   []QuoteLevel `json:"bids,omitempty"`
+	Asks   []QuoteLevel `json:"asks,omitempty"`
 }
 
 func (q LiveQuote) AlertSample() (float64, float64, time.Time, bool) {
@@ -73,7 +74,7 @@ func (q LiveQuote) AlertSample() (float64, float64, time.Time, bool) {
 	if q.PreClose <= 0 {
 		change = math.NaN()
 	}
-	return q.Price, change, at, q.Trading && err == nil
+	return q.Price, change, at, q.Trading && err == nil && !q.Halted
 }
 
 // idleIntraday 是一条归还的连接与归还时刻。
@@ -124,11 +125,11 @@ func (p *tdxIntradayPool) borrow() (*gotdx.Client, error) {
 	return c, nil
 }
 
-// takeIdle 取最近归还的一条空闲连接，没有时返回 nil。闲置超过 tdx.MaxIdleReuse 的一并断开丢掉：
+// takeIdle 取最近归还的一条空闲连接，没有时返回 nil。闲置超过 ds.TDXMaxIdleReuse 的一并断开丢掉：
 // 主站会断开空闲一分钟左右的连接，隔一会儿再点一只股票时用它，第一次必失败。
 func (p *tdxIntradayPool) takeIdle(now time.Time) *gotdx.Client {
 	p.mu.Lock()
-	fresh := slices.IndexFunc(p.idle, func(x idleIntraday) bool { return now.Sub(x.at) <= tdx.MaxIdleReuse })
+	fresh := slices.IndexFunc(p.idle, func(x idleIntraday) bool { return now.Sub(x.at) <= ds.TDXMaxIdleReuse })
 	if fresh < 0 {
 		fresh = len(p.idle)
 	}
@@ -509,6 +510,7 @@ func parseTencentQuote(kind, code, text string, now time.Time) (LiveQuote, error
 		Date:      dateStr,
 		Time:      timeStr,
 		Trading:   isCNTradingSession(now),
+		Halted:    kind != "index" && len(f) > 40 && strings.TrimSpace(f[40]) == quote.TencentHalted && open == 0 && pf(6) == 0,
 		Source:    "tencent",
 		Bids:      bids,
 		Asks:      asks,

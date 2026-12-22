@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+
+	"market-thermometer/internal/numfmt"
 )
 
 // CheckInput 是风控检查的输入：委托、账户状态、按最新收盘价估算的价格与待成交委托占用。
@@ -84,7 +86,7 @@ func (BasicChecker) Check(in CheckInput, p Params) error {
 	}
 	amount := o.Qty * price
 	if p.MaxOrderAmount > 0 && amount > p.MaxOrderAmount {
-		return fmt.Errorf("单笔金额约 %.0f 元，超过上限 %.0f 元", amount, p.MaxOrderAmount)
+		return fmt.Errorf("单笔金额约 %s 元，超过上限 %s 元", numfmt.Thousands(amount, 0), numfmt.Thousands(p.MaxOrderAmount, 0))
 	}
 	lot := float64(p.LotSize)
 	if o.Side == Buy {
@@ -94,7 +96,7 @@ func (BasicChecker) Check(in CheckInput, p Params) error {
 		_, amount, fee := orderAmounts(o, price, p)
 		need := amount + fee
 		if avail := in.State.Cash + in.BatchProceeds - in.PendingBuy; need > avail+1e-6 {
-			return fmt.Errorf("可用资金不足：约需 %.2f 元，可用 %.2f 元（已扣除待成交买单）", need, avail)
+			return fmt.Errorf("可用资金不足：约需 %s 元，可用 %s 元（已扣除待成交买单）", numfmt.Thousands(need, 2), numfmt.Thousands(avail, 2))
 		}
 		return nil
 	}

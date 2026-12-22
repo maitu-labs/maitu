@@ -95,7 +95,7 @@ export function safeExternalURL(value: string): string {
  * A 股股票（60/68、00/30、北交所 4/8/92）和指数都不以这些开头，所以 52（沪市新 ETF 段）、18（深市封闭式基金）加进来
  * 只会把原来误判成股票的基金认对。Go 侧对应 internal/quote/tdxunit.go 的 TDXFundCode（按市场判断）。
  */
-const EXCHANGE_FUND_PREFIX = /^(15|16|18|50|51|52|56|58)/
+const EXCHANGE_FUND_PREFIX = /^(15|16|18|50|51|52|53|55|56|58)/
 
 /** 6 位代码是不是场内基金（手输 #/watch/stock/510300 时按场内基金打开）。 */
 export const isExchangeFundCode = (code: string): boolean => /^\d{6}$/.test(code) && EXCHANGE_FUND_PREFIX.test(code)

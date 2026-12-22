@@ -276,6 +276,7 @@ func TestAtCloseReason(t *testing.T) {
 		{"正常", holdingMark{Price: 10.3, PreClose: 10}, LiveQuote{Date: today}, true, fresh, ""},
 		{"报价待核", holdingMark{Price: 10, PreClose: 10, Suspect: true}, LiveQuote{Date: today, Suspect: true}, true, fresh, "suspect"},
 		{"报价日期不是今天：停牌", holdingMark{Price: 10, PreClose: 9.9}, LiveQuote{Date: "2026-12-18"}, true, fresh, "halted"},
+		{"行情源标明停牌（日期是今天）", holdingMark{Price: 13.13, PreClose: 13.13}, LiveQuote{Date: today, Halted: true}, true, fresh, "halted"},
 		{"没有日期不判停牌", holdingMark{Price: 10.3, PreClose: 10}, LiveQuote{}, true, fresh, ""},
 		{"取不到", holdingMark{}, LiveQuote{}, false, fresh, "missing"},
 		{"有价没昨收", holdingMark{Price: 10.3}, LiveQuote{Date: today}, true, fresh, "missing"},
@@ -291,7 +292,7 @@ func TestAtCloseReason(t *testing.T) {
 	}
 }
 
-// 收盘后：estimated=false，不给金额，可卖数量与成交日照给；待成交的卖单从可卖里扣掉（与 sim.Checkers 同口径）。
+// 收盘后：estimated=false，金额按收盘报价（basis=close），可卖数量与成交日照给；待成交的卖单从可卖里扣掉（与 sim.Checkers 同口径）。
 func TestSimLiveAfterCloseAndSellable(t *testing.T) {
 	f := newHoldingsFixture(t)
 	days := recentWeekdays(time.Now(), 3)
@@ -299,14 +300,16 @@ func TestSimLiveAfterCloseAndSellable(t *testing.T) {
 	f.srv.now = func() time.Time { return now }
 	f.quotes["600000"] = LiveQuote{Price: 10.5, PreClose: 10.2, Time: "2026-12-21 15:00:00", Date: now.Format(time.DateOnly)}
 	resp := f.live(t)
-	if resp["estimated"] != false || resp["phase"] != "closed" || resp["equity"] != nil || resp["value"] != nil || resp["dayPnL"] != nil {
+	// v9 L13-A：收盘后用收盘报价给当天的数；这只夹具里 510300 没有报价，按上一个收盘价计
+	if resp["estimated"] != false || resp["phase"] != "closed" || resp["basis"] != "close" || resp["missing"] != float64(1) {
 		t.Fatalf("after close = %v", resp)
 	}
+	wantNum(t, "after close dayPnL", resp["dayPnL"], 300)
 	if resp["nextMatchDate"] == "" || resp["nextMatchDate"].(string) <= now.Format(time.DateOnly) {
 		t.Fatalf("nextMatchDate = %v", resp["nextMatchDate"])
 	}
 	mt := liveRowsByCode(resp)["600000"]
-	if mt["price"] != nil || mt["quoted"] != false || mt["closeDate"] != days[2] {
+	if mt["price"] != 10.5 || mt["quoted"] != true || mt["closeDate"] != days[2] {
 		t.Fatalf("after close row = %v", mt)
 	}
 	wantNum(t, "sellable", mt["sellable"], 1000)

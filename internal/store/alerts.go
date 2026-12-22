@@ -12,6 +12,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/numfmt"
 )
 
 const alertSchema = `
@@ -240,9 +241,27 @@ func (s *Store) ObservePriceAlertWith(ctx context.Context, a PriceAlert, value f
 	return entry, tx.Commit()
 }
 
+// secLabel 是后端拼句子时的证券写法：名称在前、代码在后（“贵州茅台 600519”）；没有名称（或名称就是代码）时只写代码。
+func secLabel(name, code string) string {
+	if name = CleanSecurityName(name); name == "" || name == code {
+		return code
+	}
+	return name + " " + code
+}
+
+// AlertMessageBody 去掉触发说明开头的证券名称与代码，只留“价格 …（阈值 …）”。旧记录是代码在前，两种写法都认。
+func AlertMessageBody(message, code, name string) string {
+	for _, head := range []string{secLabel(name, code), code + " " + name, code} {
+		if body, ok := strings.CutPrefix(message, head+"，"); ok {
+			return body
+		}
+	}
+	return message
+}
+
 func priceAlertMessage(a PriceAlert, value float64, extra AlertObserveExtra) string {
 	if a.Kind != "us" {
-		return fmt.Sprintf("%s %s，%s %g（阈值 %g）", a.Code, a.Name, alertMetricLabel(a.Metric), value, a.Threshold)
+		return fmt.Sprintf("%s，%s %s（阈值 %s）", secLabel(a.Name, a.Code), alertMetricLabel(a.Metric), numfmt.Thousands(value, -1), numfmt.Thousands(a.Threshold, -1))
 	}
 	// v8-G4：美股价格写到美分（不足 1 美元写到 0.0001），当日涨跌幅带百分号；时间与延迟说明接在后面。
 	var body string
@@ -253,9 +272,9 @@ func priceAlertMessage(a PriceAlert, value float64, extra AlertObserveExtra) str
 		if math.Abs(value) < 1 {
 			digits = 4
 		}
-		body = fmt.Sprintf("价格 %s%s（阈值 %s%g）", extra.PricePrefix, strconv.FormatFloat(value, 'f', digits, 64), extra.PricePrefix, a.Threshold)
+		body = fmt.Sprintf("价格 %s%s（阈值 %s%s）", extra.PricePrefix, numfmt.Thousands(value, digits), extra.PricePrefix, numfmt.Thousands(a.Threshold, -1))
 	}
-	message := fmt.Sprintf("%s %s，%s", a.Code, a.Name, body)
+	message := secLabel(a.Name, a.Code) + "，" + body
 	if extra.Note != "" {
 		message += " · " + extra.Note
 	}
@@ -286,6 +305,10 @@ func (s *Store) PriceAlertLogs(ctx context.Context, limit int) ([]PriceAlertLog,
 		var l PriceAlertLog
 		if err := rows.Scan(&l.ID, &l.AlertID, &l.Kind, &l.Code, &l.Name, &l.Metric, &l.Value, &l.Message, &l.TriggeredAt); err != nil {
 			return nil, err
+		}
+		// 改文案之前的记录是代码在前，读出来统一成“名称 代码，…”（不改库）。
+		if body := AlertMessageBody(l.Message, l.Code, l.Name); body != l.Message {
+			l.Message = secLabel(l.Name, l.Code) + "，" + body
 		}
 		out = append(out, l)
 	}

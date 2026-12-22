@@ -81,7 +81,7 @@ test('指数带成交额的短形式：放量 / 缩量 + 百分比，原句放�
   const { amountCompareShort, limitBrief } = await import('./todayModel.ts')
   assert.deepEqual(amountCompareShort({ today: 6.284e11, comparable: true, prevSame: 5.786e11 }), { text: '放量 +8.61%', title: '比上一交易日同时 多 8.61%', tone: 'up' })
   assert.deepEqual(amountCompareShort({ today: 1e12, comparable: false, prevTotal: 1.1e12, final: true }), { text: '缩量 −9.09%', title: '比上一交易日全天 少 9.09%', tone: 'down' })
-  assert.deepEqual(amountCompareShort({ today: 6e11, comparable: false, prevTotal: 1.1e12 }), { text: '昨全天 1.10 万亿', title: '上一交易日全天 1.10 万亿', tone: 'flat' })
+  assert.deepEqual(amountCompareShort({ today: 6e11, comparable: false, prevTotal: 1.1e12, prevDay: '2026-12-18' }), { text: '12-18 全天 1.10 万亿', title: '上一交易日全天 1.10 万亿', tone: 'flat' })
   assert.deepEqual(amountCompareShort({ today: 6e11, comparable: false }), { text: '', title: '', tone: 'flat' })
   assert.equal(limitBrief({ limitUp: 68, limitDown: 7, broken: 15 }), '涨停 68 · 跌停 7 · 炸板率 18%')
   assert.equal(limitBrief({ limitUp: 0, limitDown: 0, broken: 0 }), '涨停 0 · 跌停 0')

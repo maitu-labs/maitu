@@ -116,7 +116,7 @@ function MyDayItem({ row }: { row: MyDayRowV4 }) {
         <span className="tag tag-muted">{row.group === 'hold' ? '持仓' : '自选'}</span>
       </div>
       <span className={`num mono ${tone}`} data-live-price={row.price ?? undefined} data-live-sec={`${row.kind}:${row.code}`}>{priceText(row.price) || (row.quoteNote
-        ? <span className="text-[var(--warn)]" title="各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示；持仓市值按最近收盘估">{row.quoteNote}</span>
+        ? row.quoteNote === '停牌' ? <span className="text-[var(--ink-2)]">停牌</span> : <span className="text-[var(--warn)]" title="各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示；持仓市值按最近收盘估">{row.quoteNote}</span>
         : <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>)}</span>
       <span className={`num mono ${tone}`}>{pctText(row.pct)}</span>
       {reasons.length > 0 && <div className="reasons">

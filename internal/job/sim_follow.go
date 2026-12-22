@@ -475,11 +475,11 @@ func (r *Runner) PreviewSimBinding(ctx context.Context, accountID int64, key str
 	if err != nil {
 		return nil, err
 	}
-	gap, err := r.followGap(ctx, def, "")
+	gap, err := r.followGap(ctx, def, t.Date)
 	if err != nil {
 		return nil, err
 	}
-	return &BindingPreview{Plan: plan, Date: t.Date, NextEvalAt: NextEvalAt(ctx, r.store, now), CheckStatus: def.Check, AutoBlocked: AutoSimBlock(def), Mode: list[i].Mode, Gap: gap}, nil
+	return &BindingPreview{Plan: plan, Date: t.Date, NextEvalAt: NextEvalAt(ctx, r.store, now), CheckStatus: def.Check, AutoBlocked: AutoSimBlock(def), Mode: list[i].Mode, Gap: gap.Text}, nil
 }
 
 // ---------- 收盘跟随 ----------
@@ -595,7 +595,7 @@ func (r *Runner) holdFollow(ctx context.Context, bindings []store.SimBinding, de
 		return true, nil
 	}
 	gap, err := r.followGap(ctx, def, day)
-	if err != nil || gap == "" {
+	if err != nil || gap.Text == "" {
 		return false, err
 	}
 	if def.Kind == registry.KindMultiFactor && !decision {
@@ -613,8 +613,8 @@ func (r *Runner) holdFollow(ctx context.Context, bindings []store.SimBinding, de
 			return true, nil
 		}
 	}
-	r.logf("策略 %s 先不评估：今天%s，等补齐后再评估", def.Name, gap)
-	return true, r.store.SaveJSON(ctx, followHoldKey(def.Key), followHold{Date: day, SpecVersion: def.SpecVersion, Gap: gap,
+	r.logf("策略 %s 先不评估：今天%s，等补齐后再评估", def.Name, gap.Text)
+	return true, r.store.SaveJSON(ctx, followHoldKey(def.Key), followHold{Date: day, SpecVersion: def.SpecVersion, Gap: gap.Text, Long: gap.Long, Bars: gap.Bars,
 		Decision: def.Kind == registry.KindMultiFactor && decision})
 }
 
@@ -742,10 +742,10 @@ func (r *Runner) ApproveSimProposal(ctx context.Context, accountID, id int64, no
 		return nil, r.supersedeProposal(ctx, proposal, "策略在出提案之后改过，这份清单不再适用；下一个交易日收盘后按新版本重新生成", now)
 	}
 	// 最近一个收盘日的数据不完整：算不出可比的清单，也还没有新提案。只提示，不把这份提案标成已失效。
-	if gap, err := r.followGap(ctx, def, ""); err != nil {
+	if why, err := r.approveBlock(ctx, def, proposal, now); err != nil {
 		return nil, err
-	} else if gap != "" {
-		return nil, fmt.Errorf("最近一个交易日%s，暂时不能核对这份提案，补齐后再批准；提案照旧保留", gap)
+	} else if why != "" {
+		return nil, errors.New(why)
 	}
 	t, err := r.strategyTargetOf(ctx, def, now)
 	if err != nil {
