@@ -136,7 +136,7 @@ docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$
 | `:latest`、`:vX.Y.Z` | SQLite | 大多数人。镜像小，内存占用低 |
 | `:latest-duckdb`、`:vX.Y.Z-duckdb` | DuckDB | 经常跑全市场回测和因子研究，机器有 4 GB 以上内存。大范围计算更快，另外支持导出 Parquet 快照 |
 
-功能基本相同。**两种镜像的行情库文件格式不同**，换之前先备份：从 SQLite 换到 DuckDB 时，程序启动会自动转换；反过来不支持。Releases 里的单文件程序都是 SQLite 版。
+功能基本相同，**最好一开始就选定**，因为两种镜像的行情库文件格式不同。已经用了 SQLite 版再换到 DuckDB 版时，先备份；第一次启动会自动转换，但很慢：全市场数据齐全时可能要几个小时，期间网页打不开，进度在 `docker logs` 里，不要中途停掉或换回旧镜像。从 DuckDB 换回 SQLite 不支持。Releases 里的单文件程序都是 SQLite 版。
 
 ## 接入外部 AI 工具（MCP）
 
