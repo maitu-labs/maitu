@@ -276,6 +276,7 @@ func TestAtCloseReason(t *testing.T) {
 		{"正常", holdingMark{Price: 10.3, PreClose: 10}, LiveQuote{Date: today}, true, fresh, ""},
 		{"报价待核", holdingMark{Price: 10, PreClose: 10, Suspect: true}, LiveQuote{Date: today, Suspect: true}, true, fresh, "suspect"},
 		{"报价日期不是今天：停牌", holdingMark{Price: 10, PreClose: 9.9}, LiveQuote{Date: "2026-12-18"}, true, fresh, "halted"},
+		{"行情源标明停牌（日期是今天）", holdingMark{Price: 13.13, PreClose: 13.13}, LiveQuote{Date: today, Halted: true}, true, fresh, "halted"},
 		{"没有日期不判停牌", holdingMark{Price: 10.3, PreClose: 10}, LiveQuote{}, true, fresh, ""},
 		{"取不到", holdingMark{}, LiveQuote{}, false, fresh, "missing"},
 		{"有价没昨收", holdingMark{Price: 10.3}, LiveQuote{Date: today}, true, fresh, "missing"},

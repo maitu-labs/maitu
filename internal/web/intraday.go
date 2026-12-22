@@ -60,9 +60,11 @@ type LiveQuote struct {
 	Trading   bool    `json:"trading"`
 	Source    string  `json:"source"`
 	// Suspect：行情引擎判定报价待核（各源价格都偏离本地收盘过大），Price 为 0、PreClose 为本地收盘。
-	Suspect bool         `json:"suspect,omitempty"`
-	Bids    []QuoteLevel `json:"bids,omitempty"`
-	Asks    []QuoteLevel `json:"asks,omitempty"`
+	Suspect bool `json:"suspect,omitempty"`
+	// Halted：停牌（与 quote.Quote.Halted 同口径）。
+	Halted bool         `json:"halted,omitempty"`
+	Bids   []QuoteLevel `json:"bids,omitempty"`
+	Asks   []QuoteLevel `json:"asks,omitempty"`
 }
 
 func (q LiveQuote) AlertSample() (float64, float64, time.Time, bool) {
@@ -71,7 +73,7 @@ func (q LiveQuote) AlertSample() (float64, float64, time.Time, bool) {
 	if q.PreClose <= 0 {
 		change = math.NaN()
 	}
-	return q.Price, change, at, q.Trading && err == nil
+	return q.Price, change, at, q.Trading && err == nil && !q.Halted
 }
 
 // tdxIntradayPool 管理当前 Web 服务的分钟行情与盘口连接。
@@ -482,6 +484,7 @@ func parseTencentQuote(kind, code, text string, now time.Time) (LiveQuote, error
 		Date:      dateStr,
 		Time:      timeStr,
 		Trading:   isCNTradingSession(now),
+		Halted:    kind != "index" && len(f) > 40 && strings.TrimSpace(f[40]) == quote.TencentHalted && open == 0 && pf(6) == 0,
 		Source:    "tencent",
 		Bids:      bids,
 		Asks:      asks,

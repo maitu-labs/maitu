@@ -36,6 +36,10 @@ func TestMyDaySuspectQuoteSaysPending(t *testing.T) {
 	srv.home.quotes = func(ctx context.Context, items []keyedQuote, now time.Time) (map[string]LiveQuote, error) {
 		out := map[string]LiveQuote{}
 		for _, it := range items {
+			if it.Code == "603360" { // 停牌：报价是昨收、日期是今天
+				out[it.Key] = LiveQuote{Kind: it.Kind, Code: it.Code, Price: 13.13, PreClose: 13.13, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true, Halted: true}
+				continue
+			}
 			if it.Code == "510300" {
 				out[it.Key] = LiveQuote{Kind: it.Kind, Code: it.Code, PreClose: 4.078, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true, Suspect: true}
 				continue
@@ -46,13 +50,16 @@ func TestMyDaySuspectQuoteSaysPending(t *testing.T) {
 	}
 	ctx := t.Context()
 	now := time.Now()
-	if err := st.SaveNames(ctx, map[string]string{"600519": "贵州茅台", "510300": "沪深300ETF"}, now); err != nil {
+	if err := st.SaveNames(ctx, map[string]string{"600519": "贵州茅台", "510300": "沪深300ETF", "603360": "百傲化学"}, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.WatchStock(ctx, store.SecStock, "600519", now); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.WatchStock(ctx, store.SecFund, "510300", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WatchStock(ctx, store.SecStock, "603360", now); err != nil {
 		t.Fatal(err)
 	}
 	h := srv.Handler()
@@ -69,6 +76,9 @@ func TestMyDaySuspectQuoteSaysPending(t *testing.T) {
 	}
 	if etf["quoteNote"] != "报价待核" || etf["price"] != nil || etf["pct"] != nil {
 		t.Fatalf("suspect row must hide price and say 报价待核: %v", etf)
+	}
+	if ba := seen["603360"]; ba == nil || ba["quoteNote"] != "停牌" || ba["price"] != nil || ba["pct"] != nil {
+		t.Fatalf("停牌的行写“停牌”，不写昨收和 0.00%%：%v", ba)
 	}
 	if mt := seen["600519"]; mt == nil || mt["price"] != float64(1530) || mt["quoteNote"] != nil {
 		t.Fatalf("normal row unchanged: %v", mt)
