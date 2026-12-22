@@ -802,6 +802,11 @@ export const globalOverviewApi = {
       `/api/crypto/overview?symbol=${encodeURIComponent(symbol)}&venue=${encodeURIComponent(venue)}&market=${encodeURIComponent(market)}`, undefined, signal),
 }
 
+// v8-G3：美股财报日（只读库：报价头标签、风险地图提示、取不到时的一行原因，见 internal/web/us_earnings.go）。
+export const usEarningsApi = {
+  get: (code: string, signal?: AbortSignal) => request<import('./types').USEarnings>('GET', `/api/us/earnings/${encodeURIComponent(code)}`, undefined, signal),
+}
+
 // v8-G3b：美股个股资讯（选中停留 800 毫秒后才问；宿主只在内存缓存 10 分钟）与季度财务（读库）。
 export const usResearchApi = {
   news: (code: string, signal?: AbortSignal) =>

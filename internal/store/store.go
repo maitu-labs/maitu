@@ -209,9 +209,8 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		{"stock-ext-ohlc", st.sanitizeStockDailyExt},
 		{"duckdb-tick-split", st.migrateTickSplitV1},
 		{"sqlite-post-migrate-vacuum", st.vacuumMetaAfterMigrationV1},
-		// v8-G3（G3b）：美股季度财务；intl_fetch_state 的临时副本（与 G3a 同表，后合入的一方删掉自己那行）
-		{"intl-fetch-state-g3b", st.migrateIntlFetchStateG3b},
-		{"intl-financials", st.migrateIntlFinancials},
+		{"intl-events", st.migrateIntlEvents},         // v8-G3：美股财报日、一致预期与同步状态（mt.db，不进 corporate_event）
+		{"intl-financials", st.migrateIntlFinancials}, // v8-G3b：美股季度财务（取数状态用上一行 G3a 的 intl_fetch_state）
 	} {
 		if err := fn.f(); err != nil {
 			closeAll()

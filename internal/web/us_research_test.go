@@ -281,3 +281,41 @@ func TestUSWatchAddFetchesFinancials(t *testing.T) {
 		t.Fatalf("补取后：%+v", r)
 	}
 }
+
+// Fable 必须改 1：“财务”页签第一行读 G3a 的 intl_estimate。有一致预期时即使没有季度数据也出现（BABA：预期 CNY、目标价 USD）；
+// 一致预期里一样能显示的都没有（ETF 的空记录）时不算有，页签不因它出现。
+func TestUSFinancialsEstimateFromG3a(t *testing.T) {
+	_, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	mountResearchUS(t)
+	seedUSSecurities(t, st)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "BABA", Period: "2026-12-31", EpsEstimate: fin(15.01), RevenueEstimate: fin(280000000000),
+		Currency: "CNY", Ratings: &ds.MarketRatings{StrongBuy: 8, Buy: 29, Hold: 2, StrongSell: 1}, TargetMean: fin(190), TargetCurrency: "USD",
+		AsOf: "2026-12-22T09:00:00Z", Source: "yahoo"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "QQQ", Source: "yahoo"}, now); err != nil {
+		t.Fatal(err)
+	}
+	r := decodeUSFin(t, do(h, http.MethodGet, "/api/securities/us/BABA/financials", "", cookies, "").Body.Bytes())
+	e := r.Estimate
+	if !r.Available || e == nil || *e.EPS != 15.01 || e.Currency != "CNY" || e.TargetCurrency != "USD" || e.Ratings == nil || e.Ratings.Buy != 29 ||
+		e.AsOf != "2026-12-22T09:00:00Z" || e.Source != "yahoo" || len(r.Quarters) != 0 {
+		t.Fatalf("BABA 一致预期：%+v estimate=%+v", r, e)
+	}
+	if r := decodeUSFin(t, do(h, http.MethodGet, "/api/securities/us/QQQ/financials", "", cookies, "").Body.Bytes()); r.Available || r.Estimate != nil {
+		t.Fatalf("全空的一致预期不应让页签出现：%+v", r)
+	}
+	// 有季度数据也有一致预期：两样都给
+	if err := st.ReplaceIntlFinancials(ctx, "US", "BABA", []ds.MarketFinancial{
+		{PeriodEnd: "2026-09-30", PeriodType: ds.PeriodQuarter, Revenue: fin(271519000000), Currency: "CNY", Source: "eastmoney"},
+		{PeriodEnd: "2026-06-30", PeriodType: ds.PeriodQuarter, Revenue: fin(268953000000), Currency: "CNY", Source: "eastmoney"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if r := decodeUSFin(t, do(h, http.MethodGet, "/api/securities/us/BABA/financials", "", cookies, "").Body.Bytes()); r.Estimate == nil || len(r.Quarters) != 2 || r.Currency != "CNY" {
+		t.Fatalf("两样都有时：%+v", r)
+	}
+}

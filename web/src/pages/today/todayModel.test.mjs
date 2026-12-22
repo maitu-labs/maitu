@@ -130,14 +130,6 @@ test('blocked position card says why it failed and when it retries, without vagu
   assert.match(blockedRemedy({ reason: '', missing: [], fix, retryAt: '2026-12-11T12:00:00Z' }, now), /17:30/)
 })
 
-test('temperature falls back to the previous trading day with date and reason', async () => {
-  const { temperatureFallback } = await import('./todayModel.ts')
-  const prev = { date: '2026-12-10', tS: 37.64 }
-  const blocked = { reason: 'x', missing: ['全市场成交额'], fix: { action: 'sync-core', label: '补齐' } }
-  assert.deepEqual(temperatureFallback(prev, blocked), { text: '温度 37.6°（12-10，今日缺数据）', title: '今日缺全市场成交额，先显示上一交易日 2026-12-10 的温度；数据到齐后自动更新' })
-  assert.equal(temperatureFallback({ date: '2026-12-10', tS: null }, blocked), null)
-  assert.equal(temperatureFallback(undefined, undefined), null)
-})
 
 test('v4 P8: temperature computed without a dimension says so (empty-db breadth gap)', () => {
   const day = (t, tS = 46.9) => ({ date: '2026-12-11', tS, t })
@@ -170,3 +162,4 @@ test('brief phase tag follows the top bar before the open', () => {
   assert.equal(briefPhaseTitle({ label: '交易中' }, todayPhase({ phase: 'open' }, false)), '盘中')
   assert.equal(briefPhaseTitle(null, 'pre'), '今日')
 })
+

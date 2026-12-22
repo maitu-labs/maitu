@@ -173,34 +173,32 @@ type usFinQuarter struct {
 	Currency     string   `json:"currency,omitempty"`
 }
 
-// usEstimateView 是“财务”页签第一行的一致预期（字段与 G3a 的 store.IntlEstimate 的 JSON 一致）。
-type usEstimateView struct {
-	Period          string                `json:"period,omitempty"`
-	EPSEstimate     *float64              `json:"epsEstimate"`
-	RevenueEstimate *float64              `json:"revenueEstimate"`
-	Currency        string                `json:"currency,omitempty"`
-	Ratings         *ds.MarketRatings     `json:"ratings,omitempty"`
-	TargetMean      *float64              `json:"targetMean"`
-	TargetHigh      *float64              `json:"targetHigh"`
-	TargetLow       *float64              `json:"targetLow"`
-	TargetCurrency  string                `json:"targetCurrency,omitempty"`
-	AsOf            string                `json:"asOf,omitempty"`
-	Source          string                `json:"source,omitempty"`
-	FetchedAt       string                `json:"fetchedAt,omitempty"`
-	State           *store.IntlFetchState `json:"state,omitempty"`
+// usEstimateFor 读一只美股的一致预期（G3a 每日同步写进 intl_estimate，见 job/us_events.go），作为“财务”页签第一行。
+// 没有记录、或记录里一样能显示的都没有（EPS、营收预期、评级、目标均价全空）时返回 nil：这一行不出现。
+func (s *Server) usEstimateFor(ctx context.Context, code string) (*store.IntlEstimate, error) {
+	e, found, err := s.store.IntlEstimate(ctx, job.USMarketID, code)
+	if err != nil || !found || !usEstimateShowable(e) {
+		return nil, err
+	}
+	return &e, nil
 }
 
-// usEstimateFor 读一只美股的一致预期。G3a（intl_estimate）合入前恒为没有：财务页签第一行不出现。
-// 合入后换成读 s.store.IntlEstimate 与 IntlFetchStateOf(..., "estimates")。
-func (s *Server) usEstimateFor(_ context.Context, _ string) (*usEstimateView, error) {
-	return nil, nil
+// usEstimateShowable：至少有一段能写进那一行。
+func usEstimateShowable(e store.IntlEstimate) bool {
+	if e.EPS != nil || e.Revenue != nil || e.TargetMean != nil {
+		return true
+	}
+	if r := e.Ratings; r != nil && r.StrongBuy+r.Buy+r.Hold+r.Sell+r.StrongSell > 0 {
+		return true
+	}
+	return false
 }
 
 // usFinancialsResp 是季度财务接口的返回。
 type usFinancialsResp struct {
 	Code      string                `json:"code"`
 	Available bool                  `json:"available"`
-	Estimate  *usEstimateView       `json:"estimate,omitempty"`
+	Estimate  *store.IntlEstimate   `json:"estimate,omitempty"`
 	Quarters  []usFinQuarter        `json:"quarters"`
 	Currency  string                `json:"currency,omitempty"`  // 各期币种一致时给出（中概股可能是 CNY）
 	Source    string                `json:"source,omitempty"`    // eastmoney

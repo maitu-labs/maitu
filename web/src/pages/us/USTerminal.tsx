@@ -43,6 +43,7 @@ import { parseUSResearchKey, withUSResearchTabs, type USResearchKey } from './us
 import { useStickyTab, useUSResearch } from './useUSResearch'
 import { useUSValuation } from './USValuation'
 import { usValuationRowReserved } from './usValuationModel'
+import { USEarningsBadge } from './USEarningsBadge' // v8-G3
 import { usPageHref } from './usPageRoute'
 import { usTogglePeriod } from './usKeys'
 import { USAlertButton } from './USAlertButton' // v8-G4
@@ -234,6 +235,8 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
             <SecName code={code} name={name} kind="us" className="us-qname" />
             {nameEn && <span className="us-name-en" title="英文名">{nameEn}</span>}
             {info?.type && TYPE_LABEL[info.type] && info.type !== 'stock' && <span className="tag tag-muted">{TYPE_LABEL[info.type]}</span>}
+            {/* v8-G3：财报日（14 天以内或取不到时才有这一格；指数、ETF 没有） */}
+            <USEarningsBadge code={code} enabled={!isIndex && info?.type !== 'etf'} />
           </div>
           {price ? (
             <div className="us-qhead-px">

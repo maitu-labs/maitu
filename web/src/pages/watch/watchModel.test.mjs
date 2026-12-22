@@ -266,3 +266,43 @@ test('v7-W7 follow-up: hovering the list freezes the sort order; new rows go las
   }
   assert.ok(!isExchangeFundCode('51030'))
 })
+
+// H4 P1-3 复现：选了“涨幅”后点 ETF 分类，焦点留在分类标签上；以前整个左栏的焦点都算“暂停重排”，
+// 冻结的是行情还没到时的顺序，40 秒以上不排序。现在只认列表行上的悬停和焦点；行情到齐时也重新拍一次。
+test('H4 P1-3: only list rows pause re-sorting; switching category or quotes arriving re-sorts at once', async () => {
+  const { isWatchRowTarget, keepOrder, nextSortFreeze, sortFreezeApplies, sortWatchItems } = await import('./watchModel.ts')
+  const el = (inRows) => ({ closest: (sel) => (sel === '.mlist-rows' && inRows ? {} : null) })
+  assert.equal(isWatchRowTarget(el(false)), false, 'category tab / sort button does not pause')
+  assert.equal(isWatchRowTarget(el(true)), true, 'a row pauses')
+  assert.equal(isWatchRowTarget(null), false)
+
+  const etf = [{ code: 'a' }, { code: 'b' }, { code: 'c' }]
+  const id = (it) => it.code
+  const pct = new Map() // 刚切到 ETF：行情还没到
+  const order = () => sortWatchItems(etf, (it) => pct.get(it.code) ?? null, 'up')
+  const ready = () => etf.filter((it) => pct.has(it.code)).length
+  const key = () => ({ sort: 'up', cat: 'etf', ready: ready() })
+  const shown = (f) => (sortFreezeApplies(f, key()) ? keepOrder(order(), f.ids, id) : order()).map(id)
+
+  // 焦点在分类标签上：不暂停，行情一到就按涨幅排
+  let f = nextSortFreeze(null, isWatchRowTarget(el(false)), key(), () => order().map(id))
+  assert.equal(f, null)
+  pct.set('a', -0.01); pct.set('b', 0.02); pct.set('c', 0.05)
+  assert.deepEqual(shown(nextSortFreeze(f, false, key(), () => order().map(id))), ['c', 'b', 'a'])
+
+  // 鼠标停在行上、行情还没到齐时冻结；之后行情到齐，立即按新行情重排一次
+  pct.clear(); pct.set('a', 0.01)
+  f = nextSortFreeze(null, true, key(), () => order().map(id))
+  const before = shown(f)
+  pct.set('b', 0.02); pct.set('c', 0.05)
+  f = nextSortFreeze(f, true, key(), () => order().map(id))
+  assert.notDeepEqual(shown(f), before)
+  assert.deepEqual(shown(f), ['c', 'b', 'a'])
+  // 行情只数不变时保持冻结：价格再变也不跳
+  pct.set('a', 0.09)
+  const kept = nextSortFreeze(f, true, key(), () => order().map(id))
+  assert.equal(kept, f)
+  assert.deepEqual(shown(kept), ['c', 'b', 'a'])
+  // 换分类立即重排
+  assert.notEqual(nextSortFreeze(f, true, { ...key(), cat: 'watch' }, () => ['x']), f)
+})

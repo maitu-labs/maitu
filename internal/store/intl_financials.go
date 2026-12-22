@@ -8,7 +8,7 @@ package store
 //   - 每次取到非空结果时整只替换（插件给的就是最近 N 期的完整口径）；插件答“没有”或取不到时保留上一次的行。
 //
 // 取数状态（ok / none / pending / failed、原因、上次成功时间）记在 intl_fetch_state（dataset='financials'），
-// 与 G3a 的财报日、一致预期共用一张表（读写函数见 intl_fetch_state_g3b.go）。
+// 与 G3a 的财报日、一致预期共用一张表（读写函数见 intl_events.go）。
 
 import (
 	"context"

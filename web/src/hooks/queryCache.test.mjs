@@ -98,3 +98,33 @@ test('a fetcher that throws synchronously rejects instead of breaking the cache'
   assert.equal(cache.get('bad').fetching, false)
   assert.equal(await cache.fetch('bad', async () => 'fine'), 'fine')
 })
+
+test('H4 P1-1: force fetches with coalesceMs join an in-flight request started moments ago', async () => {
+  let now = 1000
+  const cache = createQueryCache({ now: () => now })
+  let calls = 0
+  const d = deferred()
+  const fetcher = () => { calls += 1; return d.promise }
+  const a = cache.fetch('k', fetcher, { force: true, coalesceMs: 2000 })
+  now += 500
+  const b = cache.fetch('k', fetcher, { force: true, coalesceMs: 2000 })
+  assert.equal(calls, 1, 'second force within coalesceMs shares the first request')
+  d.resolve('x')
+  assert.equal(await a, 'x')
+  assert.equal(await b, 'x')
+  assert.equal(cache.get('k').updatedAt, 1500)
+
+  const d2 = deferred()
+  const slow = () => { calls += 1; return d2.promise }
+  const c = cache.fetch('k', slow, { force: true, coalesceMs: 2000 })
+  now += 3000
+  const e = cache.fetch('k', async () => { calls += 1; return 'y' }, { force: true, coalesceMs: 2000 })
+  assert.equal(calls, 3, 'in-flight request older than coalesceMs is not joined')
+  assert.equal(await e, 'y')
+  d2.resolve('stale')
+  assert.equal(await c, 'stale')
+  assert.equal(cache.get('k').data, 'y', 'older request still does not overwrite the newer one')
+  const f = cache.fetch('k', async () => { calls += 1; return 'z' }, { force: true })
+  assert.equal(calls, 4, 'force without coalesceMs keeps the old behaviour')
+  assert.equal(await f, 'z')
+})
