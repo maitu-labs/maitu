@@ -478,9 +478,10 @@ func (e *AlertEngine) usOpenCached(ctx context.Context, now time.Time) (time.Tim
 	return time.Time{}, false
 }
 
-// cnDayStart 返回 at 所在北京日期的 A 股评估时段起点（09:15，集合竞价开始，与 datasource.InCNTradingSession 同口径）；
-// 那天按交易日历不是交易日时返回零值（不重置基线）。取 09:15 而不是 09:30：A 股报价从 09:15 起就参与评估，
-// 起点放在 09:30 会让 09:15–09:30 已取过的当天值在 09:30 后再被当成“新一天”重置一次，同一天推两次。
+// cnDayStart 返回 at 所在北京日期的“当日涨跌幅”基线起点（交易日北京时间 09:00）；那天按交易日历不是交易日时返回零值（不重置基线）。
+// 起点要早于当天任何可能参与评估的报价：A 股从 09:15 集合竞价起就评估（datasource.InCNTradingSession），
+// 而报价时间允许比服务器时钟早 2 分钟（09:15 时能收到 09:13 的帧）。起点放在 09:30 或 09:15，
+// 会让当天已取过的值在起点之后再被当成“新一天”重置一次，同一天推两次；前一个交易日的报价最晚 15:05，不会落在起点之后。
 // 交易日历读失败时按交易日处理：止损类提醒宁可按新的一天算，也不要整天不推。
 func (e *AlertEngine) cnDayStart(ctx context.Context, at time.Time) time.Time {
 	local := at.In(datasource.Shanghai)
@@ -497,7 +498,7 @@ func (e *AlertEngine) cnDayStart(ctx context.Context, at time.Time) time.Time {
 	if !c.open {
 		return time.Time{}
 	}
-	return time.Date(local.Year(), local.Month(), local.Day(), 9, 15, 0, 0, datasource.Shanghai)
+	return time.Date(local.Year(), local.Month(), local.Day(), 9, 0, 0, 0, datasource.Shanghai)
 }
 
 // usPricePrefix 是美股价格前的符号：个股、ETF 写 $，指数是点数不写。

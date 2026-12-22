@@ -19,7 +19,7 @@ func (q cnTestQuote) AlertSample() (float64, float64, time.Time, bool) {
 }
 
 // v7 H5：A 股“当日涨跌幅”跨交易日从 0 起算。前一天收在 −6%（阈值 ≤ −5%），次日开盘 −7% 要再推一次；
-// 同一天内（含 09:15–09:30 集合竞价时段已取过值）持续低于阈值只推一次；价格类规则不重置基线。
+// 同一天内（含 09:15 集合竞价起已取过值，以及报价时间比服务器时钟早、落在 09:15 之前的帧）持续低于阈值只推一次；价格类规则不重置基线。
 func TestCNChangePctAlertResetsBaselineEachTradingDay(t *testing.T) {
 	for _, kind := range []string{"stock", "fund", "index"} {
 		t.Run(kind, func(t *testing.T) {
@@ -78,9 +78,11 @@ func TestCNChangePctAlertResetsBaselineEachTradingDay(t *testing.T) {
 			frame(bjTime(2026, 12, 17, 10, 0), 103, -0.03) // 第一天（周四）：建基线
 			frame(bjTime(2026, 12, 17, 14, 59), 99, -0.06) // 收在 −6%：涨跌幅规则触发；价格 103 → 99 下穿 100 触发
 			expect("day 1 close", 1, 1)
-			frame(bjTime(2026, 12, 18, 9, 20), 98, -0.07)    // 第二天（周五）集合竞价 −7%：上一次是前一个交易日，按 0 算，再触发
-			expect("day 2 auction", 2, 1)                    // 价格 99 → 98 一直在 100 以下：价格类不重置基线，不触发
-			frame(bjTime(2026, 12, 18, 9, 31), 97.8, -0.072) // 09:30 开盘后：09:20 已是当天的值，不能再当成新一天重置
+			// 第二天（周五）第一帧：服务器 09:15 后收到、报价时间 09:14:30 的 −7%：上一次是前一个交易日，按 0 算，再触发
+			frame(bjTime(2026, 12, 18, 9, 14).Add(30*time.Second), 98, -0.07)
+			expect("day 2 first frame", 2, 1)                // 价格 99 → 98 一直在 100 以下：价格类不重置基线，不触发
+			frame(bjTime(2026, 12, 18, 9, 20), 97.9, -0.071) // 集合竞价：09:14:30 已是当天的值，不能再当成新一天重置
+			frame(bjTime(2026, 12, 18, 9, 31), 97.8, -0.072) // 09:30 开盘后：同上
 			frame(bjTime(2026, 12, 18, 10, 0), 97.5, -0.075) // 同一天继续下跌：不再触发
 			expect("day 2 same day", 2, 1)
 			frame(bjTime(2026, 12, 18, 10, 30), 100.5, -0.045) // 回到阈值上方
@@ -103,11 +105,11 @@ func TestCNDayStartFollowsTradingCalendar(t *testing.T) {
 		at   time.Time
 		want time.Time
 	}{
-		{bjTime(2026, 12, 18, 10, 0), bjTime(2026, 12, 18, 9, 15)},       // 周五交易日
-		{bjTime(2026, 12, 18, 9, 16).UTC(), bjTime(2026, 12, 18, 9, 15)}, // 传 UTC 时刻也按北京日期算
-		{bjTime(2026, 12, 19, 10, 0), time.Time{}},                       // 周六
-		{bjTime(2027, 1, 1, 10, 0), time.Time{}},                         // 元旦休市
-		{bjTime(2027, 1, 4, 9, 20), bjTime(2027, 1, 4, 9, 15)},           // 节后第一个交易日
+		{bjTime(2026, 12, 18, 10, 0), bjTime(2026, 12, 18, 9, 0)},       // 周五交易日
+		{bjTime(2026, 12, 18, 9, 16).UTC(), bjTime(2026, 12, 18, 9, 0)}, // 传 UTC 时刻也按北京日期算
+		{bjTime(2026, 12, 19, 10, 0), time.Time{}},                      // 周六
+		{bjTime(2027, 1, 1, 10, 0), time.Time{}},                        // 元旦休市
+		{bjTime(2027, 1, 4, 9, 20), bjTime(2027, 1, 4, 9, 0)},           // 节后第一个交易日
 	}
 	for _, c := range cases {
 		now = c.at
