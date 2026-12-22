@@ -216,6 +216,6 @@ Copyright © 2026 Maitu Labs。本仓库的代码按 [GNU AGPL-3.0](LICENSE) 发
 - 可以自由使用、修改和分发，自己用不需要公开任何东西。
 - **如果你改了代码，并且让别人通过网络使用它，就必须向这些用户公开你修改后的源码。** 界面 ⚙ 菜单底部有“源码”链接，改过的版本请把它指向你自己的仓库（`web/src/sourceLink.ts`）。
 
-写插件不受上面的限制：[官方插件仓库](https://github.com/maitu-labs/maitu-plugins)和其中的 SDK 按 MIT 发布，本仓库的 [docs/plugin-protocol/](docs/plugin-protocol/LICENSE-MIT) 和 [examples/plugins/](examples/plugins/LICENSE-MIT) 两个目录也可以按 MIT 使用。发布产物里包含的第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
+写插件不受上面的限制：[官方插件仓库](https://github.com/maitu-labs/maitu-plugins)和其中的 SDK 按 MIT 发布，本仓库的[插件协议](docs/plugin-protocol.md)（正文和 [Schema](docs/plugin-protocol/LICENSE-MIT)）与[插件示例](examples/plugins/LICENSE-MIT)也可以按 MIT 使用。发布产物里包含的第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
 
 感谢 [gotdx](https://github.com/bensema/gotdx)、[a-stock-data](https://github.com/simonlin1212/a-stock-data)、[DuckDB](https://duckdb.org/)、[modernc.org/sqlite](https://gitlab.com/cznic/sqlite)、[Apache ECharts](https://echarts.apache.org/)、[TradingView Lightweight Charts](https://www.tradingview.com/)，以及清单里的其他项目。

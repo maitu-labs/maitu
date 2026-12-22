@@ -1,9 +1,9 @@
-本目录（docs/plugin-protocol/，插件协议的 JSON Schema 与说明）采用双重许可：
+本目录（docs/plugin-protocol/，插件协议的 JSON Schema 与说明）和协议正文 docs/plugin-protocol.md 采用双重许可：
 可以按本仓库根目录的 AGPL-3.0 使用，也可以按下面的 MIT 许可证使用，任选其一。
 照着这里的内容写插件，不会因此受 AGPL-3.0 约束。
 
-This directory is dual-licensed: AGPL-3.0-only (see LICENSE in the repository
-root) or the MIT License below, at your option.
+This directory and docs/plugin-protocol.md are dual-licensed: AGPL-3.0-only
+(see LICENSE in the repository root) or the MIT License below, at your option.
 
 MIT License
 

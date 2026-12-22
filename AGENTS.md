@@ -8,7 +8,7 @@
 
 脉图投研 Maitu 是一个 **Go + React/TypeScript/Vite** 的本地量化投研终端，涵盖 A 股大盘温度计与估值雷达、全市场选股与分钟线看盘、策略库（一个信封、四种引擎：大盘择时 / 条件择时 / 轮动 / 多因子，一句话建策略与 5 项体检，回测与上线以来分开统计的信号表现）、组合优化与 Brinson 归因、A 股模拟盘与强制风控（多策略跟踪，按策略调仓只动自己范围内、归它名下的持仓）、实时新闻与事件日历、加密现货/永续与 Polymarket 分析、Web AI 投研副驾与标准 `mt mcp` 只读服务端。
 
-- 主仓库 `github.com/maitu-labs/maitu`（AGPL-3.0，仅此版本；版权人 Maitu Labs；`docs/plugin-protocol/` 与 `examples/plugins/` 也可按 MIT 使用），官方插件与 SDK 在 `github.com/maitu-labs/maitu-plugins`（MIT），镜像 `ghcr.io/maitu-labs/maitu`。
+- 主仓库 `github.com/maitu-labs/maitu`（AGPL-3.0，仅此版本；版权人 Maitu Labs；`docs/plugin-protocol.md`、`docs/plugin-protocol/` 与 `examples/plugins/` 也可按 MIT 使用），官方插件与 SDK 在 `github.com/maitu-labs/maitu-plugins`（MIT），镜像 `ghcr.io/maitu-labs/maitu`。
 - 以下名字沿用旧名、**不要改**：Go 模块路径 `market-thermometer`、二进制 `mt`、环境变量 `MT_*`、`data/mt.db` 等数据文件、容器名与 compose 项目名 `market-thermometer`、Cookie `mt_session`。改了会影响已有部署的数据和登录。
 
 ### 核心参考文档

@@ -32,4 +32,4 @@ Single-file builds for Linux, Windows and macOS (Apple silicon) are on the [Rele
 
 Data comes from free public endpoints that may change, be delayed or stop working. You are responsible for following each provider's terms. Nothing in Maitu is investment advice.
 
-Copyright © 2026 Maitu Labs. Licensed under [AGPL-3.0](LICENSE), this version only (`AGPL-3.0-only`): if you modify Maitu and let others use it over a network, you must offer them your modified source code. The plugin repository and SDK are MIT-licensed, and the `docs/plugin-protocol/` and `examples/plugins/` directories here may also be used under MIT. Third-party components are listed in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+Copyright © 2026 Maitu Labs. Licensed under [AGPL-3.0](LICENSE), this version only (`AGPL-3.0-only`): if you modify Maitu and let others use it over a network, you must offer them your modified source code. The plugin repository and SDK are MIT-licensed, and the plugin protocol (`docs/plugin-protocol.md`, `docs/plugin-protocol/`) and `examples/plugins/` here may also be used under MIT. Third-party components are listed in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

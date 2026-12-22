@@ -39,7 +39,7 @@
 ### 许可证
 
 - 主程序按 AGPL-3.0 发布（仅此版本），版权人 Maitu Labs。⚙ 菜单底部有版本号和对应的源码链接。
-- 插件仓库与 SDK 是 MIT；本仓库的插件协议 Schema 和插件示例也可以按 MIT 使用。
+- 插件仓库与 SDK 是 MIT；本仓库的插件协议（正文和 Schema）与插件示例也可以按 MIT 使用。
 
 [未发布]: https://github.com/maitu-labs/maitu/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/maitu-labs/maitu/releases/tag/v1.0.0

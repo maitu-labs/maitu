@@ -4,6 +4,8 @@
 > 协议有两个版本：**v1**（现有插件，清单不写 `protocolVersion`）和 **v2**（清单写 `protocolVersion: 2`）。v1 插件不用改一行就能继续用；v2 能力全部是“声明了才调用”。
 > **方法、参数与返回值以 JSON Schema 为准**：[`plugin-protocol/schema/`](plugin-protocol/schema/README.md)。主仓库测试会把 Schema 的示例解码进宿主的 Go 结构体（不允许未知字段），插件仓库 CI 比对两边 Schema 的哈希；本文只写 Schema 表达不了的约定（握手、错误码怎么处理、宿主怎么调用、口径）。
 > 安装、升级、回滚、签名与排障见 [deploy.md 第 9 节](deploy.md#9-插件)。
+>
+> **许可**：本文可以按本仓库的 AGPL-3.0 使用，也可以按 [MIT](plugin-protocol/LICENSE-MIT) 使用，任选其一。照着它写插件，不会因此受 AGPL-3.0 约束。
 
 ## 0. 现状与运行环境
 

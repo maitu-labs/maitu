@@ -54,7 +54,7 @@ pnpm --dir web typecheck      # 改了前端时
 
 ## 许可证
 
-提交代码即表示你有权提交这些内容，并同意按本仓库的 [AGPL-3.0](LICENSE) 发布；其中 `docs/plugin-protocol/` 和 `examples/plugins/` 两个目录的内容同时按 MIT 发布。新增或升级了会进入发布产物的依赖时，重新生成第三方清单：
+提交代码即表示你有权提交这些内容，并同意按本仓库的 [AGPL-3.0](LICENSE) 发布；其中 `docs/plugin-protocol.md`、`docs/plugin-protocol/` 和 `examples/plugins/` 的内容同时按 MIT 发布。新增或升级了会进入发布产物的依赖时，重新生成第三方清单：
 
 ```bash
 node tools/third-party-notices/generate.mjs
