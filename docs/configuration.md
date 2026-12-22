@@ -50,7 +50,7 @@
 | `mt sync` | 同步一次数据。服务运行时请在网页里操作，不要同时用命令行 |
 | `mt import-bars` | 导入自己准备的日线，见 [import.md](import.md) |
 | `mt mcp` | 给外部 AI 工具用的只读接口，见 [mcp-remote.md](mcp-remote.md) |
-| `mt config show` | 打印当前配置，密钥不显示 |
+| `mt config show` | 打印当前配置。不显示 AI 密钥和口令哈希，但代理地址里的账号口令、本机插件的设置会原样打印，发给别人前先检查 |
 | `mt version` | 版本号 |
 
 ## 3. 高级选项
