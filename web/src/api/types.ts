@@ -38,7 +38,7 @@ export type Series = { metric: string; source: string; sourceLabel?: string; poi
 
 export type JobStatus = {
   id: number
-  kind: 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'ohlc-backfill' | 'ohlc-fill' | 'valuation' | 'derived' | 'fundamentals' | 'cn-index-warmup' | 'global-index-warmup'
+  kind: 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'follow-recheck' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'ohlc-backfill' | 'ohlc-fill' | 'valuation' | 'derived' | 'fundamentals' | 'cn-index-warmup' | 'global-index-warmup'
   phase?: 'core' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'
   cancelable?: boolean
   cancelRequested?: boolean
@@ -1749,8 +1749,8 @@ export type SimBindingInfo = {
   gone?: boolean
   ownedValue: number; ownedCodes: number
   target: SimTrackState | null
-  /** 最近一个收盘日因为分数或日线不完整没有评估：text 直接显示，tip 放悬停。 */
-  hold?: { date: string; text: string; tip: string; closed: boolean }
+  /** 最近一个收盘日因为分数或日线不完整没有评估：text 直接显示，tip 放悬停；long 非空表示同一维连续两天以上取不到，单独醒目提示。 */
+  hold?: { date: string; text: string; tip: string; closed: boolean; long?: string }
   nextEvalAt: string
   live: SimStrategyLive
 }
