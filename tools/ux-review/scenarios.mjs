@@ -3683,6 +3683,53 @@ SCENARIOS.push({
   },
 })
 
+// v7：打开看盘页 1–2 秒后图表被晚到的报价统计行、概念标签、工具条往下推。UX_SCENARIOS=X22，只读。
+// 切换标的分两种：同品种切换图表一点不动；换品种时字段本来就不同，只允许在切换那一下动一次，之后不动。
+const SHIFT_CASES = [
+  { name: '个股', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=stock&code=600519' },
+  { name: 'ETF', open: '#/watch?kind=fund&code=510300', to: '#/watch?kind=fund&code=159915' },
+  { name: '指数', open: '#/watch?kind=index&code=000300', to: '#/watch?kind=index&code=000001' },
+  { name: '个股到指数', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=index&code=000300', cross: true },
+  { name: '美股', open: '#/us?code=AAPL', to: '#/us?code=MSFT' },
+  { name: '美股 ETF', open: '#/us?code=QQQ', to: '#/us?code=SPY' },
+  { name: '美股指数到个股', open: '#/us?code=SPX', to: '#/us?code=AAPL', cross: true },
+  { name: '加密', open: '#/crypto' },
+]
+
+SCENARIOS.push({
+  id: 'X22', suite: 'v7',
+  dims: ['A', 'E', 'G'],
+  title: '打开看盘页、换标的，图表不被晚到的内容往下推',
+  phase: 'any',
+  pass: '1726、1440、1280 三种宽度，A 股个股、ETF、指数、美股、加密：从报价头出现起图表区的上边和左右都不动；同品种切换不动，换品种只在切换那一下动一次。等行情时统计行只有字段名，没有 0 和“—”',
+  async run(h) {
+    await h.page.addInitScript(installShiftLog)
+    const read = () => h.page.evaluate(() => window.__uxShift.read()).then(summarizeShift)
+    try {
+      for (const width of HOVER_WIDTHS) {
+        await h.page.setViewportSize({ width, height: h.viewport.height })
+        for (const c of SHIFT_CASES) {
+          await h.page.goto('about:blank') // 每次都是真正的重新打开，不是站内跳转
+          await h.goto(c.open)
+          await h.page.locator('main canvas').first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
+          await h.page.waitForTimeout(2500)
+          const opened = await read()
+          const text = (s) => `上边移动 ${s.range}px、横向 ${s.sideRange}px、共 ${s.moves} 次${s.changed.length ? `（${s.changed.join('；')}）` : ''}，布局位移 ${s.cls}`
+          h.record(!opened.frames ? 'not-observed' : opened.moves ? 'fail' : 'pass', `${width} 宽 打开${c.name}`, opened.frames ? text(opened) : '没有图表区')
+          if (!c.to || !opened.frames) continue
+          await h.page.evaluate((to) => { window.__uxShift.reset(); location.hash = to }, c.to)
+          await h.page.waitForTimeout(4500)
+          const switched = await read()
+          h.record(switched.moves > (c.cross ? 1 : 0) ? 'fail' : 'pass', `${width} 宽 ${c.cross ? c.name : `${c.name}换一只`}`, text(switched))
+        }
+        await h.shot(`w${width}`)
+      }
+    } finally {
+      await h.page.setViewportSize(h.viewport)
+    }
+  },
+})
+
 // ---- v8-G3a：Y5 财报前决定要不要减仓（方案 v8 第 5.1 节；“取不到”一支由假插件 -32003 的 Go 测试覆盖，浏览器里设 UX_Y5_FAILED=1 时再验） ----
 SCENARIOS.push({
   id: 'Y5', suite: 'v8',
@@ -3889,49 +3936,71 @@ SCENARIOS.push({
   },
 })
 
-// v7：打开看盘页 1–2 秒后图表被晚到的报价统计行、概念标签、工具条往下推。UX_SCENARIOS=X22，只读。
-// 切换标的分两种：同品种切换图表一点不动；换品种时字段本来就不同，只允许在切换那一下动一次，之后不动。
-const SHIFT_CASES = [
-  { name: '个股', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=stock&code=600519' },
-  { name: 'ETF', open: '#/watch?kind=fund&code=510300', to: '#/watch?kind=fund&code=159915' },
-  { name: '指数', open: '#/watch?kind=index&code=000300', to: '#/watch?kind=index&code=000001' },
-  { name: '个股到指数', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=index&code=000300', cross: true },
-  { name: '美股', open: '#/us?code=AAPL', to: '#/us?code=MSFT' },
-  { name: '美股 ETF', open: '#/us?code=QQQ', to: '#/us?code=SPY' },
-  { name: '美股指数到个股', open: '#/us?code=SPX', to: '#/us?code=AAPL', cross: true },
-  { name: '加密', open: '#/crypto' },
-]
-
+// v8-G6：首页“我的”里有情况的美股自选和加密关注。UX_Y10_EMPTY=1 时要求两组都空（不同数据的容器各跑一遍）。
 SCENARIOS.push({
-  id: 'X22', suite: 'v7',
-  dims: ['A', 'E', 'G'],
-  title: '打开看盘页、换标的，图表不被晚到的内容往下推',
+  id: 'Y10', suite: 'v8',
+  dims: ['A', 'B', 'D', 'G'],
+  title: '早上一屏看完美股和加密',
   phase: 'any',
-  pass: '1726、1440、1280 三种宽度，A 股个股、ETF、指数、美股、加密：从报价头出现起图表区的上边和左右都不动；同品种切换不动，换品种只在切换那一下动一次。等行情时统计行只有字段名，没有 0 和“—”',
+  pass: '首页“我的”里：7 天内有财报的自选美股、过热或冰点亮着的币出现并写着原因，财报写美东日期和盘前盘后，隔夜涨跌写是哪天的；没有“—”、0 和空格子；“异动 N”只数 A 股；没有金额合计；点一条进对应页面；两组都没有情况时标题和行都不出现',
   async run(h) {
-    await h.page.addInitScript(installShiftLog)
-    const read = () => h.page.evaluate(() => window.__uxShift.read()).then(summarizeShift)
-    try {
-      for (const width of HOVER_WIDTHS) {
-        await h.page.setViewportSize({ width, height: h.viewport.height })
-        for (const c of SHIFT_CASES) {
-          await h.page.goto('about:blank') // 每次都是真正的重新打开，不是站内跳转
-          await h.goto(c.open)
-          await h.page.locator('main canvas').first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
-          await h.page.waitForTimeout(2500)
-          const opened = await read()
-          const text = (s) => `上边移动 ${s.range}px、横向 ${s.sideRange}px、共 ${s.moves} 次${s.changed.length ? `（${s.changed.join('；')}）` : ''}，布局位移 ${s.cls}`
-          h.record(!opened.frames ? 'not-observed' : opened.moves ? 'fail' : 'pass', `${width} 宽 打开${c.name}`, opened.frames ? text(opened) : '没有图表区')
-          if (!c.to || !opened.frames) continue
-          await h.page.evaluate((to) => { window.__uxShift.reset(); location.hash = to }, c.to)
-          await h.page.waitForTimeout(4500)
-          const switched = await read()
-          h.record(switched.moves > (c.cross ? 1 : 0) ? 'fail' : 'pass', `${width} 宽 ${c.cross ? c.name : `${c.name}换一只`}`, text(switched))
-        }
-        await h.shot(`w${width}`)
-      }
-    } finally {
-      await h.page.setViewportSize(h.viewport)
+    await h.goto('#/today')
+    await h.find(['[data-ux-block="my-day"] .myday-kpis'], { timeout: 20000 })
+    const api = await h.apiJSON('/api/home/global')
+    const cryptoOn = (await h.apiJSON('/api/modules'))?.crypto === true
+    const us = api?.us ?? []
+    const crypto = cryptoOn ? api?.crypto ?? [] : []
+    const expected = us.length + crypto.length
+    const height = await h.page.evaluate(() => document.documentElement.scrollHeight)
+    h.record('info', '首页整页高度', `${height}px（美股 ${us.length} 条、加密 ${crypto.length} 条）`)
+    if (!expected && !api?.usNote) {
+      await h.page.waitForTimeout(2000)
+      const n = await h.page.locator('[data-ux-block="my-day-global"]').count()
+      h.record(n === 0 ? 'pass' : 'fail', '两组都没有情况时整块不出现', `${n} 个`)
+      await h.shotThemes('y10-empty')
+      return
+    }
+    if (process.env.UX_Y10_EMPTY === '1') h.record('fail', '这次应该两组都空', `美股 ${us.length}、加密 ${crypto.length}`)
+    const block = await h.find(['[data-ux-block="my-day-global"]'], { timeout: 10000 })
+    if (!block) { h.record('fail', '“美股 · 加密”', `接口有 ${expected} 条，页面没有`); return }
+    const view = await block.evaluate((root) => ({
+      text: root.innerText,
+      top: Math.round(root.getBoundingClientRect().top),
+      rows: Array.from(root.querySelectorAll('li')).map((li) => ({
+        sec: li.querySelector('[data-sec]')?.getAttribute('data-sec') ?? '',
+        name: li.querySelector('.myday-name')?.innerText.replace(/\s+/g, ' ').trim() ?? '',
+        cells: Array.from(li.querySelectorAll('.num')).map((c) => c.textContent.trim()),
+        reasons: Array.from(li.querySelectorAll('.reasons > .tag')).map((c) => c.textContent.trim()),
+      })),
+    }))
+    h.record('info', '这一组离视口顶部', `${view.top}px`)
+    const head = await h.page.evaluate(() => { const el = document.querySelector('.myday-global-head'); const r = el?.getBoundingClientRect(); return el && { text: el.innerText.replace(/\s+/g, ' ').trim(), inView: r.top >= 0 && r.bottom <= innerHeight } })
+    h.record(head?.inView && (view.top < (h.page.viewportSize()?.height ?? 900) || view.rows[0]?.name.startsWith(head.text.split(' ').slice(4).join(' ').split('、')[0])) ? 'pass' : 'fail', '不滚动就看得到标题；列表在下面时标题写出是哪几只', head?.text ?? '没有标题')
+    const shown = Math.min(5, us.length) + Math.min(5, crypto.length)
+    h.record(view.rows.length === shown ? 'pass' : 'fail', '有情况的都列出来（每组最多 5 条）', `${view.rows.map((r) => `${r.name}：${r.reasons.join(' / ')}`).join('；')}`)
+    h.record(view.rows.every((r) => r.reasons.length > 0) ? 'pass' : 'fail', '每条写着原因', `${view.rows.length} 条`)
+    const dated = view.rows.flatMap((r) => r.reasons).filter((t) => /财报|隔夜|上个交易日/.test(t))
+    h.record(dated.every((t) => /美东 \d{2}-\d{2}/.test(t)) && dated.filter((t) => t.includes('财报')).every((t) => /盘前|盘后|时点未定|至/.test(t)) ? 'pass' : 'fail', '财报写美东日期和盘前盘后，隔夜涨跌写是哪天的', dated.join('；') || '没有这两类')
+    const { findPlaceholderCells } = await import('./checks.mjs')
+    const bad = findPlaceholderCells(view.rows.flatMap((r) => r.cells.map((text) => ({ where: r.sec, text }))))
+    h.record(bad.length === 0 ? 'pass' : 'fail', '没有“—”、0 和空格子（Y11）', bad.map((b) => `${b.where}「${b.text}」`).join('、') || '无')
+    h.record(!/合计|总计|共 ?[$¥]/.test(view.text) ? 'pass' : 'fail', '没有金额合计', '')
+    const myday = await h.apiJSON('/api/home/my-day')
+    const count = (await h.page.locator('[data-ux-block="my-day"] [role="tab"]', { hasText: '异动' }).first().locator('.mono').textContent().catch(() => ''))?.trim()
+    if (count) h.record(Number(count) === (myday?.counts?.flagged ?? 0) ? 'pass' : 'fail', '“异动 N”只数 A 股', `页签 ${count}，my-day ${myday?.counts?.flagged ?? 0}`)
+    await block.scrollIntoViewIfNeeded().catch(() => {})
+    await h.shotThemes('y10-home')
+    for (const [kind, hash] of [['us', '#/us'], ['crypto', '#/markets/crypto']]) {
+      const first = view.rows.find((r) => r.sec.startsWith(`${kind}:`))
+      if (!first) continue
+      const code = first.sec.split(':')[1]
+      await h.goto('#/today')
+      const li = await h.find([`[data-ux-block="my-day-global"] li:has([data-sec="${first.sec}"])`], { timeout: 20000 })
+      if (!li) { h.record('fail', `${code} 回到首页后还在`, '没找到'); continue }
+      await h.click(li, `点${first.name}这一行`)
+      await h.page.waitForTimeout(1500)
+      const now = await h.page.evaluate(() => location.hash)
+      h.record(now.startsWith(hash) && now.includes(code) ? 'pass' : 'fail', `点${first.name}进对应页面`, now)
     }
   },
 })
