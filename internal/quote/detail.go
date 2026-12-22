@@ -212,7 +212,8 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 		if s = e.series[k]; s != nil {
 			if !ok {
 				if added, ok = s.mergeTicks(rows); !ok {
-					added, gap = s.appendGap(rows), true
+					// 新页少于请求的条数说明数据源已回当天全部逐笔，整页追加也不会漏，不标缺口（H4 P1-2）。
+					added, gap = s.appendGap(rows), len(rows) >= tickCatchUp
 				}
 			}
 			s.tickAt = e.now()

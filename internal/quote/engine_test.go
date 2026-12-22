@@ -582,6 +582,13 @@ func TestEngineTicksIncrementalAndSince(t *testing.T) {
 	if _, _, truncated, _ := h.engine.TicksSince(moutai, 0, 10); !truncated {
 		t.Fatal("limit must mark truncated")
 	}
+
+	add(600) // 新增超过 500 条：翻页后仍对不齐，整页追加并标缺口（H4 P1-2 不改变这条）
+	h.clock.set(h.clock.now().Add(3 * time.Second))
+	h.engine.detailOne(context.Background(), moutai)
+	if over := lastTickEvent(h.rec.take()); len(over.Ticks) != 500 || !over.Gap {
+		t.Fatalf("overflow: %d gap %v", len(over.Ticks), over.Gap)
+	}
 }
 
 // H4 P1-2：09:25 集合竞价撮合后数据源只回撮合那 1 行（比对齐用的 3 条还少）。
@@ -606,7 +613,8 @@ func TestEngineTicksShortPageNoDuplicate(t *testing.T) {
 	h.detail.mu.Unlock()
 	h.clock.set(sh("09:25:03"))
 	h.engine.detailOne(context.Background(), moutai)
-	if ev := lastTickEvent(h.rec.take()); len(ev.Ticks) != 1 || ev.Ticks[0].ID != 38 || ev.Ticks[0].Lots != 92 {
+	// 缓冲里是撮合前的 37 笔、数据源只回撮合 1 行：对不上，整页追加；数据源已回当天全部（少于请求条数），不标缺口。
+	if ev := lastTickEvent(h.rec.take()); len(ev.Ticks) != 1 || ev.Ticks[0].ID != 38 || ev.Ticks[0].Lots != 92 || ev.Gap {
 		t.Fatalf("auction match: %+v", ev)
 	}
 	for i := range 5 { // 09:25–09:30 每次拉取都只回同一行：不能再追加
