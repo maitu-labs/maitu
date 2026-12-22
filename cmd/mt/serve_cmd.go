@@ -123,6 +123,8 @@ func cmdServe(args []string) error {
 	if a.pmBook != nil {
 		a.pmBook.OnAlert(pusher.SendAlert)
 	}
+	a.migrateCollect(context.Background())
+	gate := job.NewModuleGate(a.store, a.currentCfg)
 	pmBroker := pmtrade.NewRuntimeSim(a.store, a.pm.Source)
 	if a.shadow != nil {
 		a.shadow.WithBroker(pmBroker, pusher)
@@ -146,6 +148,7 @@ func cmdServe(args []string) error {
 	// V3 首次初始化：-schedule=true 时发现核心历史为空或不全就自动开始；关闭定时任务时只响应手动开始。
 	initializer := job.NewInitializer(a.runner)
 	initializer.SetAuto(*schedule)
+	initializer.SetBoards(a.tdxBoardsIfScheduled(*schedule))
 	names := job.NewNameKeeper(a.runner, a.store)
 	// U2 美股：数据由插件（market_source，markets 含 US）提供；没装插件时同步循环什么都不做。
 	usMarket := job.NewUSMarket(a.store, ds.Env{Now: time.Now})
@@ -185,6 +188,8 @@ func cmdServe(args []string) error {
 		Names:              names,
 		Events:             eventSyncer,
 		Init:               initializer,
+		Modules:            gate,
+		OnModules:          a.wakeCollectors,
 		Boards:             a.tdxBoardsIfScheduled(*schedule),
 		ScheduleOff:        !*schedule,
 		US:                 usMarket,
@@ -255,7 +260,6 @@ func cmdServe(args []string) error {
 	}
 
 	a.mu.Lock()
-	a.serveCtx = life.Context()
 	a.scheduleOn = *schedule
 	a.mu.Unlock()
 	a.crypto.AttachLifecycle(life.Context())
@@ -295,29 +299,8 @@ func cmdServe(args []string) error {
 		})
 		a.runner.Go(job.NewTrackRecorder(a.runner).Run) // V6 信号战绩：选股预设留档、到期评估、预设回测
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
-		if a.crypto.Configured() || a.crypto.PerpConfigured() {
-			a.mu.Lock()
-			a.cryptoStarted = true
-			a.mu.Unlock()
-			a.runner.Go(a.crypto.Run)
-			log.Printf("加密行情同步已启用：%v", a.crypto.Symbols())
-		}
-		if a.pm.Configured() {
-			a.mu.Lock()
-			a.pmStarted = true
-			a.mu.Unlock()
-			a.runner.Go(a.pm.Run)
-			log.Printf("Polymarket 同步已启用：%v", a.pm.Series())
-		}
-		if a.pmBook.Configured() {
-			a.runner.Go(a.pmBook.Run)
-			log.Printf("Polymarket 盘口采集已启用：每 %s", a.pmBook.Status().Every)
-		}
-		if pmArb != nil {
-			a.runner.Go(pmArb.Run)
-			log.Printf("Polymarket 后台套利扫描已启用：每 90s")
-		}
 	}
+	a.startServeCollectors(gate, pmArb, *schedule)
 	a.startServeTDXBoards(*schedule)
 	a.startServeCalendar(*schedule)
 	if *schedule {

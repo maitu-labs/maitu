@@ -199,7 +199,7 @@ export type Overview = {
 }
 export type InitPhaseState = 'pending' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'
 export type InitPhase = {
-  key: 'core' | 'names' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
+  key: 'core' | 'names' | 'boards' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
   detail?: string; attempts?: number; done?: number; total?: number; startedAt?: string; finishedAt?: string; retryAt?: string
 }
 /** V3 首次初始化（GET /api/init）。 */
@@ -270,8 +270,9 @@ export type AppConfig = {
   stocks: { sources: string[] | null; fundSources: string[] | null; skipFunds: boolean; concurrency: number; options: Record<string, Record<string, unknown>> }
   funds: { sources: string[] | null }
   plugins?: { dir: string; command: string[]; timeoutS: number; config?: Record<string, string>; disabled?: boolean }[] | null
-  crypto: { sources: string[] | null; symbols: string[] | null; history: Record<string, number>; everyMin: number; proxy: boolean; options: Record<string, Record<string, unknown>>; primary?: string; perp?: CryptoPerpConfig }
+  crypto: { /** 后台采集：空跟随模块开关，on 一直采，off 不采 */ collect?: string; sources: string[] | null; symbols: string[] | null; history: Record<string, number>; everyMin: number; proxy: boolean; options: Record<string, Record<string, unknown>>; primary?: string; perp?: CryptoPerpConfig }
   polymarket: {
+    collect?: string
     source: string; series: string[] | null; historyDays: number; everyMin: number; proxy: boolean
     book: { everyMs: number; levels: number; keepDays: number; series?: string[] | null; ws: boolean }
     strategy: { shadow: boolean; minEdge: number; df: number }
@@ -1352,7 +1353,7 @@ export type CloudScopeView = {
   key: CloudScopeKey; name: string; indexCode?: string; available: boolean; reason?: string
   count: number; pct: number; source?: string; updatedAt?: string
 }
-export type CloudAmountCompare = { basis: string; today: number; comparable: boolean; prevDay?: string; prevTotal?: number; prevSame?: number; delta?: number; prevSource?: 'daily'; final?: boolean }
+export type CloudAmountCompare = { basis: string; today: number; comparable: boolean; prevDay?: string; prevTotal?: number; prevSame?: number; delta?: number; prevSource?: 'daily'; final?: boolean; prevFilling?: boolean }
 export type CloudSummary = {
   count: number; up: number; flat: number; down: number; halted: number; amount: number; pct: number; noSize: number
   amountCompare?: CloudAmountCompare
@@ -1364,7 +1365,10 @@ export type MarketCloud = {
   scopes?: CloudScopeView[]; summary?: CloudSummary; counts?: { l1: number; l2: number; stocks: number }
   /** v4 P18：简称带交易所临时前缀（XD 等）的股票在加前缀之前的简称（code → 简称），只含记得的。 */
   plainNames?: Record<string, string>
+  /** v9 L13-C：缺行业分类（fix=sync.boards）时的同步进度；enabled=false 表示这台实例不同步板块。 */
+  boards?: BoardsProgress
 }
+export type BoardsProgress = { enabled: boolean; running: boolean; ready: boolean; done?: number; total?: number; etaSec?: number; retryAt?: string }
 export type MarketCloudSector = {
   code: string; name: string; level: number; fields: string[]; stocks: CloudStockRow[]
   /** 与 stocks 对齐：当天每分钟一点，相对昨收的万分比整数，缺口为 null。 */
@@ -1443,7 +1447,8 @@ export type BacktestRespWithBreakdown = BacktestResp & { breakdown?: Record<stri
 
 // ---- v4 P8：首页（GET /api/home/bundle 首屏一次取齐；市场带成交额兜底与“我的今天”每行一句原因）----
 /** 成交额：prevSource=daily 表示上一交易日全天来自本地日线（还没有分钟曲线）；final 表示这一轮扫描在收盘之后。 */
-export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean }
+/** prevFilling（v9 L13-C）：上一交易日的全市场日线还没补齐，不给上一交易日成交额，也不写放量缩量。 */
+export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean; prevFilling?: boolean }
 /** summary：规则合成的一句原因（最要紧的原因 + 同行业涨跌 + 其余原因），没有情况时为空。 */
 export type MyDayRowV4 = MyDayRow & { summary?: string }
 /** 与单独接口同一路径；失败时只有 error 与 status，前端对这一项回落单独请求。 */

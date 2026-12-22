@@ -75,6 +75,8 @@ export function patchLeafText(path: string, value: unknown): string {
     case 'news.notify.quietStart': return str(value) ? `把免打扰开始时间改为 ${str(value)}` : '取消了免打扰开始时间'
     case 'news.notify.quietEnd': return str(value) ? `把免打扰结束时间改为 ${str(value)}` : '取消了免打扰结束时间'
     case 'backfillStart': return `把历史数据回填起点改为 ${str(value) || '默认'}`
+    case 'crypto.collect': return value === 'on' ? '改为加密模块关着时也在后台采集' : '改为加密后台采集跟随模块开关'
+    case 'polymarket.collect': return value === 'on' ? '改为 Polymarket 模块关着时也在后台采集' : '改为 Polymarket 后台采集跟随模块开关'
     case 'crypto.primary': return `把加密默认交易所改为 ${CRYPTO_VENUE[str(value)] ?? str(value)}`
     case 'crypto.perp.enabled': return onOff(value, '加密永续合约行情')
     case 'crypto.perp.venues': return `把永续数据交易所改为 ${Array.isArray(value) && value.length ? value.map((v) => CRYPTO_VENUE[str(v)] ?? str(v)).join('、') : '（无）'}`

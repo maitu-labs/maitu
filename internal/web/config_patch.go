@@ -47,6 +47,7 @@ var configPatchPaths = []string{
 	"news.notify.quietStart",
 	"news.notify.quietEnd",
 
+	"crypto.collect",
 	"crypto.sources",
 	"crypto.primary",
 	"crypto.symbols",
@@ -60,6 +61,7 @@ var configPatchPaths = []string{
 	"crypto.perp.oiPeriod",
 	"crypto.perp.oiDays",
 
+	"polymarket.collect",
 	"polymarket.source",
 	"polymarket.series",
 	"polymarket.historyDays",

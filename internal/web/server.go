@@ -60,10 +60,14 @@ type Options struct {
 	Datasets           *job.DatasetSync            // T2 专题数据集（涨停池、异动原因）同步；为 nil 时相关模块一律不显示
 	// Quote 是 V9b 行情引擎（通达信主、腾讯备）；为 nil 时沿用旧的腾讯批量轮询。Server 负责关闭它。
 	Quote    *quote.Engine
-	Events   *job.EventSyncer    // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
-	Research *job.ResearchData   // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
-	Init     *job.Initializer    // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
-	Boards   *job.TDXBoardSyncer // V4 行业板块同步（数据健康中心一键修复）；为 nil 时板块只读、不提供修复
+	Events   *job.EventSyncer  // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
+	Research *job.ResearchData // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
+	// Modules 判断加密、Polymarket 的后台采集开不开（v9 L13-C，跟随模块开关）；nil 表示不受限制。
+	Modules *job.ModuleGate
+	// OnModules 在保存功能模块开关之后调用（后台采集随之启停）；可为 nil。
+	OnModules func()
+	Init      *job.Initializer    // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
+	Boards    *job.TDXBoardSyncer // V4 行业板块同步（数据健康中心一键修复）；为 nil 时板块只读、不提供修复
 	// ScheduleOff：服务以 -schedule=false 运行（没有每日例行同步与自动重试）。数据健康只在这时写“-schedule=false”的说明。
 	ScheduleOff  bool
 	US           *job.USMarket  // U2 美股数据服务（插件 market_source 提供数据）；为 nil 时按需创建一个不跑同步的实例
@@ -228,6 +232,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		srv.indexWarmup = job.NewIndexWarmup(runner, srv.warmRadar)
 		runner.OnStocksUpdated(srv.invalidateScreenerCache)
 		runner.OnStocksUpdated(srv.invalidateMarketBreadth)
+		runner.OnStocksUpdated(srv.home.prevAmt.invalidate)
 		job.RegisterFactorRankSync(runner, st)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)
@@ -288,7 +293,11 @@ func (s *Server) RunIndexWarmup(ctx context.Context) {
 }
 
 func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
-	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy, s.opt.Crypto.PerpConfig(), s.opt.Crypto.Primary())
+	if s.opt.Modules.Crypto(context.Background()) {
+		s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy, s.opt.Crypto.PerpConfig(), s.opt.Crypto.Primary())
+	} else { // 加密模块没有打开：不连交易所
+		s.liveQuotes.ConfigureCrypto(nil, nil, proxy, config.CryptoPerp{}, s.opt.Crypto.Primary())
+	}
 	s.funding.configure(sources, proxy)
 }
 

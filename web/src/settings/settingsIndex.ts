@@ -60,6 +60,8 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'maint.firstBackfill', group: 'data', title: '盘后自动首次回填', desc: '盘后自动补一次缺的数据', more: '缺失的财报与海外指数。', keywords: '回填 财报 海外指数' },
   { key: 'maint.fullStocksMode', group: 'data', title: '全市场个股同步', desc: '收盘后自动同步或只手动', more: '自动时收盘后延迟 90 秒同步全市场日线。', keywords: '全市场 个股 日线 手动' },
   { key: 'crypto.primary', group: 'data', title: '加密默认交易所', desc: '“自动”模式优先用哪家', more: '“自动”模式与旧版实时主题优先从哪个交易所取价。', keywords: '加密 交易所 okx 币安 binance 主交易所' },
+  { key: 'crypto.collect', group: 'data', title: '关闭加密模块时仍采集', desc: '默认跟随功能模块开关', more: '默认：加密行情模块关着时，后台不请求、不占磁盘，打开模块后自动开始；打开了 Polymarket 模块或设了加密告警时照常采集。打开这一项后，模块关着也一直采集。', keywords: '后台采集 加密 模块 磁盘 流量' },
+  { key: 'polymarket.collect', group: 'data', title: '关闭预测模块时仍采集', desc: '默认跟随功能模块开关', more: '默认：Polymarket 模块关着时，后台不采集事件与盘口、不占磁盘，打开模块后自动开始。打开这一项后，模块关着也一直采集。', keywords: '后台采集 polymarket 预测 盘口 模块 磁盘 流量' },
   { key: 'crypto.perp.enabled', group: 'data', title: '加密永续合约行情', desc: '资金费率、持仓量与基差', more: '含强平推流；只做行情分析，不下单。', keywords: '永续 合约 资金费率 持仓量 perp' },
   { key: 'crypto.perp.venues', group: 'data', title: '永续数据交易所', desc: '按顺序回退', more: '币安合约接口在境内通常需要海外出站代理。', keywords: '永续 交易所 okx 币安' },
   { key: 'crypto.perp.symbols', group: 'data', title: '永续监控品种', desc: '逗号分隔，如 BTCUSDT', keywords: '永续 品种 btc eth sol' },
