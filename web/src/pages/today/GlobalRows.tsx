@@ -1,7 +1,7 @@
 // v8-G6（方案 4.10）：“我的”里 A 股各行下面的“美股 · 加密”，只列有情况的美股自选和加密关注。
 // 普通请求，60 秒一次（切到后台停），不占实时推流的名额；没有情况、还没取到、取不到时整块不渲染，首页高度不变。
 // 不出现任何金额合计：美元不和人民币持仓加总。
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { homeGlobalApi } from '../../api/endpoints'
 import type { HomeGlobal, HomeGlobalRow } from '../../api/types'
 import { useUIModules } from '../../hooks/useUIModules'
@@ -59,6 +59,7 @@ function GlobalList({ rows, palette }: { rows: HomeGlobalRow[]; palette: Market 
 }
 
 function GlobalItem({ row, palette }: { row: HomeGlobalRow; palette: Market }) {
+  const tipId = useId()
   const reasons = row.reasons.slice(0, 2)
   const more = row.reasons.length - reasons.length
   const tips = globalRowTips(row)
@@ -66,6 +67,7 @@ function GlobalItem({ row, palette }: { row: HomeGlobalRow; palette: Market }) {
   const price = globalPriceText(row)
   const pct = globalPctText(row)
   const href = globalRowHref(row)
+  const label = row.kind === 'us' ? row.name || row.code : pairLabel(row.code)
   const sev = Math.max(...row.reasons.map((r) => r.sev))
   return (
     <li data-flagged="">
@@ -80,8 +82,9 @@ function GlobalItem({ row, palette }: { row: HomeGlobalRow; palette: Market }) {
       {pct && <span className={`num mono ${tone}`}>{pct}</span>}
       <div className="reasons">
         {reasons.map((r) => <span key={r.kind + r.text} className={`tag ${globalReasonClass(r.tone, palette)}`}>{r.text}</span>)}
-        <HoverTip tip={tips.map((line) => <span key={line} className="mt-tip-row">{line}</span>)} className="myday-more">
-          <span className="tag tag-muted">{more > 0 ? `+${more}` : '详情'}</span>
+        {/* “详情”悬停或聚焦看依据，点它和点这一行一样进对应页面。 */}
+        <HoverTip tip={tips.map((line) => <span key={line} className="mt-tip-row">{line}</span>)} className="myday-more" focusable={false} tipId={tipId}>
+          <a className="tag tag-muted no-underline" href={hashHref(href)} aria-describedby={tipId} aria-label={`${label} 详情`}>{more > 0 ? `+${more}` : '详情'}</a>
         </HoverTip>
       </div>
     </li>
