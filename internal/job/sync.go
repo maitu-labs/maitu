@@ -80,6 +80,7 @@ type Runner struct {
 	onFastSync           []func()
 	strategyWatcher      *StrategyWatcher
 	strategyIndexRetry   map[string]time.Time
+	stockListNote        string // 本次全市场同步沿用了旧证券清单时的说明（含清单日期），写进任务结果
 
 	// extMu / extPending：已从数据源取走、但还没落盘的扩展字段（保存失败时放回，下次一起提交，不丢开高低）。
 	extMu      sync.Mutex
