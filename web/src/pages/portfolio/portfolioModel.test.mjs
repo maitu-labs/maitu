@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, newsMentionsFund, holdingSources, orderSourceLabel, parsePortfolioTab,
   planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, outsideSellCodes, rebalanceRequest, unconfirmedOutsideSells,
-  ESTIMATED_PHASES, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, sellFraction, shownPrice, atCloseNote, atCloseTip, atCloseWhy } from './portfolioModel.ts'
+  ESTIMATED_PHASES, basisBadge, basisTip, livePollMs, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, sellFraction, shownPrice, atCloseNote, atCloseTip, atCloseWhy } from './portfolioModel.ts'
 import { holdingRows } from '../../simHoldings.ts'
 
 const positions = [
@@ -236,6 +236,25 @@ test('estimated badge, price header and the unpriced note', () => {
   assert.match(atCloseWhy('exrights'), /除权/)
   assert.equal(atCloseWhy(undefined), '')
   assert.ok(ESTIMATED_PHASES.has('open') && ESTIMATED_PHASES.has('lunch') && !ESTIMATED_PHASES.has('auction') && !ESTIMATED_PHASES.has('closed'))
+})
+
+// v9 L13-A（v7 终审 P2-19）
+test('basis badge and polling through the day', () => {
+  const live = (time, basis) => ({ asOf: `2026-12-22T${time}+08:00`, basis, day: basis ? '2026-12-22' : undefined })
+  assert.equal(basisBadge(live('10:31:05', 'live')), '盘中估算 10:31')
+  assert.equal(basisBadge(live('16:00:00', 'close')), '收盘 15:00')
+  assert.equal(basisBadge(live('19:00:00', 'daily')), '收盘 12-22')
+  assert.match(basisTip('close'), /15:00 的收盘报价/)
+  assert.match(basisTip('daily'), /已入库/)
+  assert.equal(livePollMs('pre', live('09:00:00')), null)
+  assert.equal(livePollMs('open', null), 5000)
+  assert.equal(livePollMs('lunch', live('12:00:00', 'live')), 5000)
+  assert.equal(livePollMs('closed', live('15:00:01', 'live')), 5000, '收盘价可能晚几秒出来')
+  assert.equal(livePollMs('closed', live('15:05:59', 'close')), 5000)
+  assert.equal(livePollMs('closed', live('15:06:00', 'close')), 60_000, '等日线入库')
+  assert.equal(livePollMs('closed', live('16:00:00')), 60_000, '收盘报价暂时取不到也继续试')
+  assert.equal(livePollMs('closed', live('19:00:00', 'daily')), null)
+  assert.equal(livePollMs('holiday', live('10:00:00')), null)
 })
 
 test('shown price: push first, the 5-second poll when the stream is down, nothing when suspect', () => {
