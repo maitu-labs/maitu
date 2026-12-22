@@ -4,7 +4,10 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: 截图和日志里请先去掉口令、密钥、机器人地址、服务器地址和真实持仓。
+      value: |
+        这里的内容所有人都能看到。截图和日志里请先去掉口令、密钥、机器人地址、服务器地址和真实持仓。
+
+        不是出错，只是想提意见或建议？用[这个更短的表](https://github.com/maitu-labs/maitu/issues/new?template=feature.yml)。
   - type: textarea
     id: what
     attributes:
@@ -23,7 +26,7 @@ body:
     id: version
     attributes:
       label: 版本
-      description: 点右上角 ⚙，菜单最下面一行。
+      description: 点右上角 ⚙，菜单最下面一行。从那里点“反馈问题”过来的会自动填好。
       placeholder: v1.0.0 · abc1234
     validations:
       required: true
