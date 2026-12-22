@@ -184,6 +184,8 @@
     pointer-events: auto;
     animation: notify-bar-in 0.15s cubic-bezier(0.2, 0, 0, 1);
   }
+  /* 抬到今日页“涨跌榜”折叠条上方时用小阴影：深色主题的大阴影向下伸约 30px，会把紧挨着的那一行文字压暗。 */
+  .notify-bar-row[data-lifted] .notify-bar { box-shadow: var(--shadow-sm); }
   .notify-bar.notify-urgent { border-left-color: var(--bad); }
   .notify-bar.notify-important { border-left-color: var(--warn); }
   .notify-bar.notify-general { border-left-color: var(--accent); }

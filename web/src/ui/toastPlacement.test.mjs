@@ -94,6 +94,7 @@ test('bottom-center lifts above the rank fold bar on the today page, and only fo
   assert.equal(placeStack('bottom-center', VP, 114, [], [], [{ ...fold, top: 960, bottom: 996 }]).lift, 0, '折叠条在视口外')
   assert.equal(placeStack('bottom-center', { width: 390, height: 844 }, 34, [], [], [{ left: 0, top: 800, right: 390, bottom: 840 }]).lift, 0, '窄屏一律贴底')
   const css = readFileSync(new URL('./shell.css', import.meta.url), 'utf8')
+  assert.match(css, /\.notify-bar-row\[data-lifted\] \.notify-bar \{ box-shadow: var\(--shadow-sm\); \}/, '大阴影会压暗折叠条的文字')
   assert.match(css, /\.notify-bar-row \{\s*position: fixed;\s*bottom: calc\(16px \+ var\(--notify-lift, 0px\)\);/)
 })
 

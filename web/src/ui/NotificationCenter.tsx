@@ -343,7 +343,7 @@ export function NotificationCenter() {
   // 新的一条在最靠边的位置（底部的在最下面，右上的在最上面），旧的往里挤。
   return (
     <div ref={rowRef} className="notify-bar-row" aria-label="资讯通知" aria-live="polite" role="region" data-notify-placement="float"
-      data-position={placement.position} data-wanted-position={prefs.toastPosition} data-covers={placement.covers}
+      data-position={placement.position} data-wanted-position={prefs.toastPosition} data-covers={placement.covers} data-lifted={placement.position === 'bottom-center' && placement.lift > 0 ? '' : undefined}
       style={{ '--notify-inset': `${Math.round(placement.inset)}px`, '--notify-lift': `${Math.round(placement.lift)}px` } as CSSProperties}>
       {shown.map(toast => <ToastBar key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onFold={() => fold(toast.key)} onOpen={href => open(toast, href)} />)}
     </div>
