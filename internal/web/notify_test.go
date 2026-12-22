@@ -70,4 +70,58 @@ func TestNotifyChannelsAPI(t *testing.T) {
 	}
 }
 
+// 告警弹窗等处的提示只看 /api/notify/status：没有渠道 → 能用 → 停用，状态跟着变，且不带渠道配置。
+func TestNotifyStatusAPI(t *testing.T) {
+	h, _ := newTestServerStore(t)
+	const origin = "http://mt.local"
+	if w := do(h, "GET", "/api/notify/status", "", nil, ""); w.Code != 401 {
+		t.Fatalf("anonymous: %d %s", w.Code, w.Body)
+	}
+	cookies := testAdminCookies(t, h)
+	expect := func(step, state string, usable int, newsPush, ops bool) {
+		t.Helper()
+		w := do(h, "GET", "/api/notify/status", "", cookies, "")
+		var got struct {
+			State     string `json:"state"`
+			Usable    int    `json:"usable"`
+			OpsAlerts bool   `json:"opsAlerts"`
+			NewsPush  bool   `json:"newsPush"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 {
+			t.Fatalf("%s: %d %s %v", step, w.Code, w.Body, err)
+		}
+		if got.State != state || got.Usable != usable || got.NewsPush != newsPush || got.OpsAlerts != ops {
+			t.Fatalf("%s: %+v", step, got)
+		}
+		if strings.Contains(w.Body.String(), "webhook") || strings.Contains(w.Body.String(), "0123456789") {
+			t.Fatalf("%s leaks channel config: %s", step, w.Body)
+		}
+	}
+	expect("empty", "none", 0, false, false)
+
+	const cfg = `"config":{"webhook":"https://oapi.dingtalk.com/robot/send?access_token=abcdef0123456789"}`
+	w := do(h, "POST", "/api/notify/channels", `{"kind":"dingtalk","name":"群",`+cfg+`,"enabled":true}`, cookies, origin)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"usable":true`) {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	expect("enabled", "ready", 1, false, false)
+
+	if w := do(h, "PATCH", "/api/config", `{"news":{"push":{"enabled":true}}}`, cookies, origin); w.Code != 200 {
+		t.Fatalf("news push: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/api/notify/settings", `{"opsAlerts":true}`, cookies, origin); w.Code != 200 {
+		t.Fatalf("ops alerts: %d %s", w.Code, w.Body)
+	}
+	expect("switches on", "ready", 1, true, true)
+
+	if w := do(h, "PUT", "/api/notify/channels/"+itoa(created.ID), `{"kind":"dingtalk","name":"群","config":{},"enabled":false}`, cookies, origin); w.Code != 200 || !strings.Contains(w.Body.String(), `"usable":false`) {
+		t.Fatalf("disable: %d %s", w.Code, w.Body)
+	}
+	expect("disabled", "disabled", 0, true, true)
+}
+
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }

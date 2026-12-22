@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useVisibilityPoll } from './hooks/useVisibilityPoll'
 import { Check, Fish, Plus, RefreshCw, Scale, ShieldCheck, Trash2, X } from 'lucide-react'
 import { api, type PMAccountView, type PMArbResp, type PMExecConfig, type PMProposal, type PMTrade, type PMWhale } from './api'
+import { ChannelHint } from './ui/ChannelHint'
 import { useConfirm, useToast } from './ui/Feedback'
 
 const inputCls =
@@ -210,8 +211,9 @@ export function ArbAndQueuePanel({ accounts }: { accounts: PMAccountView[] }) {
           <div className="flex flex-wrap items-center gap-4 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5">
             <label className="flex items-center gap-2 text-xs text-[var(--ink)]">
               <input type="checkbox" checked={exec.notify} onChange={(e) => setExec({ ...exec, notify: e.target.checked })} />
-              新提案同时发推送告警（需在设置页开启运维告警）
+              新提案同时发推送告警
             </label>
+            <ChannelHint feature="pmProposal" active={exec.mode === 'hitl' && exec.notify} />
             <span style={{ flex: 1 }} />
             <button className="btn btn-primary" onClick={saveExec}>
               保存策略模式
