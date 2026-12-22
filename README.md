@@ -15,18 +15,19 @@
 ```bash
 mkdir -p maitu/data && cd maitu && sudo chown 65532:65532 data
 docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
-sudo cat data/setup-token
+sleep 5; sudo cat data/setup-token
 ```
 
-第三行会打印一串初始化令牌（提示没有这个文件就等几秒再试）。然后：
+第三行会打印一串初始化令牌。如果提示没有这个文件，等几秒再运行一次。然后：
 
 1. 浏览器打开 <http://127.0.0.1:8080>，填上令牌，设置登录口令。
 2. 程序自动开始取数，首页会显示进度，不用点任何按钮。
 
 | 等多久 | 能用什么 |
 |---|---|
-| 几分钟 | 市场温度、估值、仓位建议、看盘、搜索 |
-| 几小时，后台进行 | 全市场选股、市场广度、因子研究。约 7,800 只证券要逐只取历史日线，可以暂停，重启后接着来 |
+| 1–4 分钟 | 市场温度、估值、仓位建议、看盘、搜索 |
+| 10–20 分钟 | 云图、行业涨跌。在云图页点“立即同步行业板块”可以马上开始 |
+| 几小时，后台进行 | 全市场选股、市场广度、因子研究。几千只证券要逐只取历史日线，可以暂停，重启后接着来 |
 
 想确认程序正常，运行 `docker exec maitu /usr/local/bin/mt healthcheck`，或者看 `http://127.0.0.1:8080/healthz` 有没有响应。
 

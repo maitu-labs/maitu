@@ -13,7 +13,7 @@ You need a Linux machine with Docker, at least 2 GB of memory and 5 GB of free d
 ```bash
 mkdir -p maitu/data && cd maitu && sudo chown 65532:65532 data
 docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
-sudo cat data/setup-token
+sleep 5; sudo cat data/setup-token
 ```
 
 Open <http://127.0.0.1:8080>, paste the token printed by the last command, and set a password. Maitu then starts downloading data by itself. The home page is usable after a few minutes; history for the whole market takes several hours in the background.
