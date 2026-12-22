@@ -658,6 +658,7 @@ func (r *Runner) initCore(ctx context.Context) phaseResult {
 	before := r.coreSnapshot(ctx)
 	state, detail := r.syncCoreMetrics(ctx, false, coreParallel)
 	r.score(ctx, &state, &detail)
+	r.followAfterRescore(ctx)
 	if ctx.Err() == nil {
 		r.mu.Lock()
 		callbacks := slices.Clone(r.onFastSync)
@@ -690,7 +691,7 @@ func (r *Runner) initNames(ctx context.Context) phaseResult {
 		case err != nil:
 			notes = append(notes, fmt.Sprintf("证券清单：%v", err))
 		case list != nil:
-			if err := r.store.UpsertStockList(ctx, list, r.now()); err != nil {
+			if err := r.saveStockList(ctx, list); err != nil {
 				return phaseResult{state: "failed", detail: err.Error()}
 			}
 			r.logf("✓ 证券清单：来自 %s，%d 只", from, len(list))
@@ -845,6 +846,7 @@ func (r *Runner) initDerived(ctx context.Context) phaseResult {
 		return phaseResult{state: "partial", detail: err.Error()}
 	}
 	r.score(ctx, &state, &detail)
+	r.followAfterRescore(ctx)
 	stats, err := r.store.StockStats(ctx)
 	if err == nil && stats.Last != "" && ctx.Err() == nil {
 		r.mu.Lock()

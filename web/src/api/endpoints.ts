@@ -814,3 +814,8 @@ export const usResearchApi = {
   financials: (code: string, signal?: AbortSignal) =>
     request<import('./types').USFinancialsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/financials`, undefined, signal),
 }
+
+// v8-G6：首页“我的”里有情况的美股自选和加密关注（普通请求，60 秒一次，不占推流名额）。
+export const homeGlobalApi = {
+  get: () => request<import('./types').HomeGlobal>('GET', '/api/home/global'),
+}

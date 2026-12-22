@@ -89,3 +89,59 @@ func TestJobPlain(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// 主实例 12-22：全市场日线 18:20 已补齐，18:21 数据健康仍写“日线应至 12-21”。同步完成后按当天算，完成前仍按上一交易日。
+func TestStockDateAdvancesWhenDailySyncDone(t *testing.T) {
+	at := func(hh, mm int) time.Time { return time.Date(2026, 12, 22, hh, mm, 0, 0, ds.Shanghai) }
+	h, st, _ := newHealthServer(t, at(18, 21))
+	cookies := testAdminCookies(t, h)
+	ctx := t.Context()
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600000", Kind: ds.KindStock}, {Code: "600001", Kind: ds.KindStock}}, at(18, 2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{
+		"600000": {{Date: "2026-12-21", Close: 1, Mult: 1}, {Date: "2026-12-22", Close: 1, Mult: 1}},
+		"600001": {{Date: "2026-12-21", Close: 1, Mult: 1}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.JobStart(ctx, fullStocksJob, at(18, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{store: st}
+	if got := job.HealthStockDate(at(18, 10), srv.lastFullStocks(ctx)); got != "2026-12-21" {
+		t.Fatalf("同步还在跑时按上一交易日，得到 %s", got)
+	}
+	if err := st.JobFinish(ctx, id, "done", "完成", at(18, 20)); err != nil {
+		t.Fatal(err)
+	}
+	res := getHealth(t, h, cookies)
+	d := healthDomain(t, res, job.HealthDomainStocks)
+	if res.Expected != "2026-12-22" || d.Expected != "2026-12-22" || d.Coverage == nil || *d.Coverage <= 0 {
+		t.Fatalf("同步完成后按当天：页头 %s，全市场日线 %+v", res.Expected, d)
+	}
+	if idx := healthDomain(t, res, job.HealthDomainCNIndices); idx.Expected != "2026-12-21" {
+		t.Fatalf("其余各行仍按宽限，不提前报缺：%+v", idx)
+	}
+}
+
+func TestHealthStockDate(t *testing.T) {
+	at := func(d, hh, mm int) time.Time { return time.Date(2026, 12, d, hh, mm, 0, 0, ds.Shanghai) }
+	for _, c := range []struct {
+		name        string
+		now, synced time.Time
+		want        string
+	}{
+		{"没有记录", at(22, 18, 21), time.Time{}, "2026-12-21"},
+		{"最近成功的是昨天", at(22, 18, 21), at(21, 18, 2), "2026-12-21"},
+		{"当天盘中手动同步过", at(22, 16, 0), at(22, 11, 0), "2026-12-21"},
+		{"当天已同步", at(22, 18, 21), at(22, 18, 2), "2026-12-22"},
+		{"过了宽限仍没同步", at(22, 18, 31), at(21, 18, 2), "2026-12-22"},
+		{"周六手动同步", at(26, 17, 0), at(26, 16, 0), "2026-12-25"},
+	} {
+		if got := job.HealthStockDate(c.now, c.synced); got != c.want {
+			t.Errorf("%s：%s，应为 %s", c.name, got, c.want)
+		}
+	}
+}

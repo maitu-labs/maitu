@@ -39,6 +39,15 @@ export const TODAY_HELP: Record<string, HelpEntry> = {
     trackPage: 'signals',
     terms: ['positionAdvice', 'mineRelated'],
   },
+  // v8-G6
+  'my-day-global': {
+    title: '美股 · 加密',
+    what: '“我的”里 A 股下面的一组，只列有情况的美股自选和加密关注，都没有时不出现。美股：7 天内有财报、一个交易日涨跌超过 5%；加密：杠杆过热或冰点、24 小时涨跌超过 8%；两边都包括 24 小时内触发过的告警。',
+    aim: 'risk',
+    helps: '早上一眼看到哪只美股快出财报、隔夜大涨大跌，哪个币杠杆过热，再决定要不要减仓；点一行进美股页或加密页。',
+    source: '财报日来自 Yahoo，日期都是美东日期，悬停有北京时间；美股价格来自美股插件；加密价格是本地 1 小时线，过热和冰点与合约指标面板同一份数据。每分钟刷新，不计入“异动 N”，也不和人民币持仓加总。',
+    track: '只提醒事实，不是买卖信号，没有战绩。',
+  },
   position: {
     title: '仓位建议',
     what: '按估值与市场温度等规则算出的建议股票仓位（例如 60%）。估值档的悬停写估值依据（如股债利差处在近 10 年的什么位置），仓位条的悬停写股票、现金的构成和用的规则；下面是这条建议的紧凑战绩徽章。',
@@ -142,10 +151,10 @@ export const TODAY_PAGES: Record<string, PageHelpEntry> = {
     steps: [
       '最上面：数据有问题时先出现一条琥珀色横幅，点“修复全部”按顺序修复，点“详情”去数据健康；没问题时不占位。下面是指数带（指数涨跌、成交额放量还是缩量、涨跌家数）。',
       '指数带下面两行：“今日速览”一句话说清今天该先看什么（数字悬停看出处，点“展开”看依据）；“隔夜美股”只在美股收盘后到 A 股开盘前出现，点这一行进美股看盘。',
-      '左栏“我的”：持仓盈亏、仓位和建议的差距；“异动 N”只列今天有情况的自选和持仓，原因徽章都来自服务端规则，悬停看一句原因；点名称进看盘。',
+      '左栏“我的”：持仓盈亏、仓位和建议的差距；“异动 N”只列今天有情况的自选和持仓，原因徽章都来自服务端规则，悬停看一句原因；点名称进看盘。美股自选、加密关注有情况时列在下面。',
       '中栏是行业云图小图，看钱往哪去，点“全屏云图”看个股；下面的涨跌榜默认折叠，标题上已写涨停、跌停和炸板率。',
       '右栏“该做什么”：仓位建议（大字 + 战绩徽章 + 按此调模拟盘）、本周与我相关的事件、标签组（重要资讯、值得关注、涨停连板或盘中异动，收盘后多一个今日复盘）。',
     ],
-    blocks: ['data-banner', 'market-strip', 'today-brief', 'overnight-us', 'my-day', 'cloud-compact', 'rank', 'position', 'week-events', 'important-news', 'watchworthy', 'situations', 'unusual', 'brief'],
+    blocks: ['data-banner', 'market-strip', 'today-brief', 'overnight-us', 'my-day', 'my-day-global', 'cloud-compact', 'rank', 'position', 'week-events', 'important-news', 'watchworthy', 'situations', 'unusual', 'brief'],
   },
 }

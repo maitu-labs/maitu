@@ -83,6 +83,9 @@ type HealthDomain struct {
 	Syncing   bool         `json:"syncing,omitempty"` // 正在由后台任务补齐：不计入总体状态
 	// Recover（v7 W1）：没有一键修复时写清楚什么时候、因为什么自动恢复（数据健康页“操作”列不留空）。
 	Recover string `json:"recover,omitempty"`
+	// Minor：影响很小（例如个别美股取不到财报日、其余正常），只在数据健康页列出，不计入总体状态与问题数，
+	// 首页横幅、顶栏不提示——点了重试也未必消得掉的提示不该一直挂着。
+	Minor bool `json:"minor,omitempty"`
 }
 
 // 非核心指标的数据域键。
@@ -99,6 +102,7 @@ const (
 	HealthDomainCrypto      = "crypto.klines"
 	HealthDomainValuation   = "stocks.valuation"
 	HealthDomainOHLC        = "stocks.ohlc"
+	HealthDomainUSEarnings  = "us.earnings" // v8：美股财报日与一致预期
 	// v5-D 数值一致性
 	HealthDomainOverseasPair = "consistency.overseas"
 	HealthDomainVolumeDrift  = "consistency.volume"
@@ -133,11 +137,11 @@ func HealthSeverity(status string) int {
 	return 0
 }
 
-// HealthRollup 返回总体状态（最严重的问题）与问题数；正在后台补齐的数据域不计入。
+// HealthRollup 返回总体状态（最严重的问题）与问题数；正在后台补齐的、影响很小的（Minor）数据域不计入。
 func HealthRollup(domains []HealthDomain) (status string, problems int) {
 	status = HealthOK
 	for _, d := range domains {
-		if d.Syncing || HealthSeverity(d.Status) == 0 {
+		if d.Syncing || d.Minor || HealthSeverity(d.Status) == 0 {
 			continue
 		}
 		problems++
@@ -150,6 +154,16 @@ func HealthRollup(domains []HealthDomain) (status string, problems int) {
 
 // HealthExpectedDate 返回健康判定用的应有交易日（含收盘后宽限，见 healthGrace）。
 func HealthExpectedDate(now time.Time) string { return expectedTradingDate(now.Add(-healthGrace)) }
+
+// HealthStockDate 是全市场日线的应有交易日：平时同 HealthExpectedDate；synced（最近一次成功的全市场日线任务的开始时刻，
+// 没有时为零值）已经覆盖到更新的交易日时按它算，当天同步完成后不必等到 18:30 才换日。
+func HealthStockDate(now, synced time.Time) string {
+	expected := HealthExpectedDate(now)
+	if synced.IsZero() || synced.After(now) {
+		return expected
+	}
+	return max(expected, expectedTradingDate(synced))
+}
 
 // HealthNow 是传给 CheckCoreInputs 的判定时刻（含宽限）。
 func HealthNow(now time.Time) time.Time { return now.Add(-healthGrace) }
@@ -493,6 +507,21 @@ func NameHealthDomain(listed, named int, refreshedAt string) HealthDomain {
 		d.Detail = fmt.Sprintf("%d 只证券都有名称", min(named, universe))
 	}
 	return d
+}
+
+// MarkStockListReused：沿用旧证券清单超过 1 个交易日时，在“证券清单与名称”里写明日期与影响。
+func MarkStockListReused(d *HealthDomain, day string, behind int) {
+	if day == "" || behind <= 1 {
+		return
+	}
+	text := fmt.Sprintf("证券清单已沿用 %s 的（旧了 %d 个交易日），此后上市的新股可能缺失", day, behind)
+	d.Affects = append(d.Affects, "全市场日线", "选股")
+	if HealthSeverity(d.Status) > 0 {
+		d.Detail += "；" + text
+		return
+	}
+	d.Status, d.Detail = HealthPartial, text
+	d.Fix = &HealthFix{Action: "sync.stocks", Label: "重新拉取清单", Estimate: "约 5 分钟"}
 }
 
 // DailyRefreshDomain：按“最近一次成功更新”判断每天更新一次的数据（行业板块等）。

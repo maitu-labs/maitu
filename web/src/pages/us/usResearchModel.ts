@@ -67,14 +67,15 @@ export function bjShortTime(ms: number | undefined): string {
 // ---- 一致预期（“财务”页签第一行） ----
 
 /**
- * “一致预期（Yahoo，12-20）：本季 EPS $2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00”。
+ * “一致预期（Yahoo，12-20）：本季 EPS 预期（分析师口径）$2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00”。
+ * ads（清单类型是 adr）时 EPS 写“本季 EPS 预期（每份 ADS，分析师口径）”。口径的长说明放悬停（estimateTitle），页面文字保持短。
  * 哪一段没有就不写哪一段；全没有返回空串（这一行不出现）。
  */
-export function estimateLine(e: USEstimate | null | undefined): string {
+export function estimateLine(e: USEstimate | null | undefined, ads = false): string {
   if (!e) return ''
   const parts: string[] = []
   const eps = fmtPerShare(e.epsEstimate, e.currency)
-  if (eps) parts.push(`本季 EPS ${eps}`)
+  if (eps) parts.push(`本季 EPS 预期（${ads ? '每份 ADS，' : ''}分析师口径）${eps}`)
   const rev = fmtBigMoney(e.revenueEstimate, e.currency)
   if (rev) parts.push(`营收 ${rev}`)
   const r = e.ratings
@@ -91,24 +92,55 @@ export function estimateLine(e: USEstimate | null | undefined): string {
   return `一致预期（${src}${day ? '，' + day : ''}）：${parts.join(' · ')}`
 }
 
+/** 一致预期那一行的悬停说明（口径）。 */
+export function estimateTitle(e: USEstimate | null | undefined, ads = false): string {
+  if (!e) return ''
+  const parts = ['Yahoo 汇总的分析师一致预期', 'EPS 多为经调整口径（不含一次性损益等），和财报里的 GAAP EPS 不同']
+  if (ads) parts.push('EPS 按每份 ADS 计（一份 ADS 对应若干股普通股）')
+  if (e.period) parts.push(`对应财季结束于 ${e.period}`)
+  return parts.join('；')
+}
+
+/**
+ * 一致预期的同步状况（只在需要说的时候有一行）：
+ *   - failed：确实同步失败 →“一致预期暂时取不到（12-23 起）· 上次取到：12-22”（没有上次的数据就只写前半句）；悬停写原因。
+ */
+export function estimateStatusLine(st: USFinancialsResp['estimateState']): { text: string; title: string; warn: boolean } | null {
+  if (!st) return null
+  if (st.kind !== 'failed') return null
+  const since = bjShortDate(st.since)
+  const last = bjShortDate(st.lastOk)
+  return {
+    text: `一致预期暂时取不到${since ? `（${since} 起）` : ''}${last ? `${since ? '' : ' '}· 上次取到：${last}` : ''}`,
+    title: st.reason || '',
+    warn: true,
+  }
+}
+
+/** 季度表不列 EPS 时，表下的一句话。 */
+export function epsHiddenNote(hidden: USFinancialsResp['epsHidden']): string {
+  if (hidden === 'adr') return 'EPS 按普通股计，与每份 ADS 的预期不可比，未列出'
+  if (hidden === 'currency') return '财报币种与股价不同，EPS 未列出'
+  return ''
+}
+
 // ---- 季度财务表 ----
 
-export type FinColumn = { key: keyof USFinQuarter; label: string; kind: 'money' | 'pct' | 'signedPct' | 'eps' }
+export type FinColumn = { key: keyof USFinQuarter; label: string; kind: 'money' | 'pct' | 'signedPct' | 'eps'; title?: string }
 
 const FIN_COLUMNS: FinColumn[] = [
   { key: 'revenue', label: '营收', kind: 'money' },
   { key: 'revenueYoY', label: '营收同比', kind: 'signedPct' },
   { key: 'netIncome', label: '净利润', kind: 'money' },
   { key: 'netIncomeYoY', label: '净利同比', kind: 'signedPct' },
-  { key: 'eps', label: 'EPS', kind: 'eps' },
+  { key: 'eps', label: 'EPS（GAAP）', kind: 'eps', title: '东财口径的基本每股收益（GAAP，按普通股计）；和上面一致预期的经调整 EPS 口径不同' },
   { key: 'roe', label: 'ROE（单季）', kind: 'pct' },
   { key: 'grossMargin', label: '毛利率', kind: 'pct' },
 ]
 
-/** 要显示的列：某一列整列为空就不显示。各期币种一致（currency 非空）时 EPS 的单位写进表头，格子里只写数字。 */
-export function finColumns(quarters: USFinQuarter[], currency?: string): FinColumn[] {
-  const unit = currencyUnit(currency).trim()
-  return FIN_COLUMNS.map((c) => (c.kind === 'eps' && unit ? { ...c, label: `EPS（${unit}）` } : c)).filter((c) => quarters.some((q) => {
+/** 要显示的列：某一列整列为空就不显示（不能和一致预期并排时服务端已把 EPS 清空，这一列随之不出现）。 */
+export function finColumns(quarters: USFinQuarter[]): FinColumn[] {
+  return FIN_COLUMNS.filter((c) => quarters.some((q) => {
     const v = q[c.key]
     return typeof v === 'number' && Number.isFinite(v)
   }))
@@ -121,7 +153,7 @@ export function finCell(q: USFinQuarter, c: FinColumn, sameCurrency: boolean): s
     case 'money': return sameCurrency ? fmtYi(v) : fmtBigMoney(v, q.currency)
     case 'pct': return fmtPctPoint(v)
     case 'signedPct': return fmtPctPoint(v, true)
-    case 'eps': return sameCurrency ? (v == null || !Number.isFinite(v) ? '' : group(v, 2)) : fmtPerShare(v, q.currency)
+    case 'eps': return fmtPerShare(v, q.currency) // 只在财报币种是 USD 时列出：$2.11
   }
 }
 

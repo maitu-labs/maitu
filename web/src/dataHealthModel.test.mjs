@@ -26,7 +26,7 @@ test('problems come first by severity, healthy domains are folded', () => {
   assert.deepEqual(groups.problems.map((x) => x.domain), ['c', 'd', 'e', 'b'])
   assert.deepEqual(groups.syncing.map((x) => x.domain), ['f'])
   assert.deepEqual(groups.healthy.map((x) => x.domain), ['a', 'g', 'h'])
-  assert.deepEqual(groupDomains(null), { problems: [], syncing: [], healthy: [] })
+  assert.deepEqual(groupDomains(null), { problems: [], syncing: [], minor: [], healthy: [] })
 })
 
 test('core scoring inputs lead even when other data is more severely broken', () => {
@@ -95,4 +95,16 @@ test('today temperature row only shows up in the anomaly table when it is not co
   assert.deepEqual(g1.healthy.map((d) => d.domain), ['core.temperature'])
   const missing = { ...ok, status: 'partial', detail: '2026-12-21 的温度没算出：缺「交投热度、两融杠杆」维度', fix: { action: 'sync.core', label: '立即补数' } }
   assert.deepEqual(groupDomains([missing]).problems.map((d) => d.domain), ['core.temperature'])
+})
+
+test('影响很小的项（minor）只进数据健康页：不算问题，横幅、摘要都不提', async () => {
+  const { bannerProblems } = await import('./ui/dataBannerModel.ts')
+  const us = d('us.earnings', 'partial', { minor: true, fix: { action: 'sync.us-earnings', label: '立即重试' } })
+  const groups = groupDomains([d('a', 'ok'), us])
+  assert.deepEqual([groups.problems.length, groups.minor.map((x) => x.domain), groups.healthy.length], [0, ['us.earnings'], 1])
+  const health = { domains: [d('a', 'ok'), us], status: 'ok', problems: 0, critical: false, initializing: false, expected: '2026-12-22', generatedAt: '' }
+  assert.deepEqual(bannerProblems(health), [])
+  assert.match(healthSummary(health), /^数据完整/)
+  assert.deepEqual(groupDomains([{ ...us, syncing: true }]).syncing.length, 1)
+  assert.deepEqual(groupDomains([{ ...us, minor: false }]).problems.length, 1)
 })
