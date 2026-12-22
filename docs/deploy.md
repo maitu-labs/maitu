@@ -4,7 +4,7 @@
 >
 > 部署产物的存储是三个文件：`mt.db`（SQLite 主库）、`market.duckdb`（分析库）、`tick.duckdb`（高频盘口库），都在数据目录下。
 > 发布的二进制和 `:latest` / `:vX.Y.Z` / `:nightly` 镜像都是 `CGO_ENABLED=0` 构建，分析库走纯 Go SQLite 回退（启动日志显示 `分析引擎: sqlite-fallback`），
-> 部分分析功能在此模式下不可用，能力差异见 [README](../README.md#分析引擎与发布产物)。需要 DuckDB 引擎时用 `:main` / `:sha-<7位>` 镜像（`Dockerfile.duckdb`，`CGO_ENABLED=1`，见第 6.1 节），或用 `CGO_ENABLED=1` 从源码构建。
+> 功能与 DuckDB 版基本相同，大范围回测和因子计算慢一些，不支持 Parquet 快照导出（见 [README](../README.md#两种镜像怎么选)）。需要 DuckDB 引擎时用 `:main` / `:sha-<7位>` 镜像（`Dockerfile.duckdb`，`CGO_ENABLED=1`，见第 6.1 节），或用 `CGO_ENABLED=1` 从源码构建。
 
 > ⚠️ **首次初始化管理员口令前，不要把端口暴露到公网。** 新实例在设置口令之前，谁先访问谁就能设置口令。
 
@@ -111,7 +111,7 @@ done
 - Web 设置页的「备份个人配置与笔记」需要再次输入管理员口令，默认剔除 AI 密钥、推送渠道、登录会话、代理凭据与插件配置中的密钥字段；勾选「包含密钥」并二次确认后才导出完整库。AI 副驾会话（包括为后续轮次回传而保存的模型思考内容）存在 `mt.db` 里，会随这两种备份一起导出。
 - 恢复：`docker compose stop`，用备份文件替换对应库，删除旧的 `*-wal`、`*-shm`，再 `docker compose start`。
 - 升级前先备份一次：启动时会自动执行表结构迁移，只换回旧镜像不一定能回滚成功。
-- 两种引擎的数据文件互不兼容：从 CGO=0 镜像换成 DuckDB 构建（或反过来）前，必须先备份并转换数据，不能直接复用同一个数据目录。
+- 两种引擎的数据文件格式不同。从 CGO=0 镜像换成 DuckDB 构建时，先备份整个数据目录，DuckDB 版第一次启动会自动转换 `market.duckdb` / `tick.duckdb`，原文件留为 `*.sqlite-fallback.bak`；反过来不支持，CGO=0 版遇到 DuckDB 文件会拒绝启动。
 
 ## 4. 首次启动自动初始化（V3）
 
@@ -283,12 +283,12 @@ ssh server 'sudo install -o mt -g mt -m 755 /tmp/mt.new /opt/mt/mt && sudo syste
 
 ### 9.1 官方插件源
 
-- 主程序内置官方源 `https://mistquay.github.io/market-thermometer-plugins/registry.json`（插件仓库 [market-thermometer-plugins](https://github.com/mistquay/market-thermometer-plugins) 的 GitHub Pages），不可删除。
+- 主程序内置官方源 `https://maitu-labs.github.io/maitu-plugins/registry.json`（插件仓库 [maitu-plugins](https://github.com/maitu-labs/maitu-plugins) 的 GitHub Pages），不可删除。
 - 启动时只登记、不联网，索引在管理员点插件页的 **“检查更新”** 时才拉取。新部署或升级主程序后，先点一次“检查更新”，才能看到官方源的新插件和新版本。
 - **签名**：索引 `registry.json` 带 minisign（Ed25519）签名 `registry.json.minisig`，主程序用内置公钥验签（`internal/plugin/market/trust.go`，最多同时内置 2 把，方便换钥）。验签失败、取不到签名、`serial` 比上次见过的小（疑似拿旧索引做降级）时都拒绝，并保留上一次验签通过的索引。索引里每个安装包都带 SHA256，安装时逐个核对。
-- **换钥**：当前内置的是测试密钥，主人之后换成自己的正式密钥。生成密钥、配置插件仓库 Secret、手工验签、换钥顺序都见插件仓库 README 的[“签名密钥与仓库配置”](https://github.com/mistquay/market-thermometer-plugins#签名密钥与仓库配置)。要点是先发一版同时内置新旧两把公钥的主程序，再让插件仓库改用新私钥重签，最后删掉旧公钥。顺序反了，已部署的主程序会拒绝新索引（见 9.4）。
+- **换钥**：当前内置的是测试密钥，主人之后换成自己的正式密钥。生成密钥、配置插件仓库 Secret、手工验签、换钥顺序都见插件仓库 README 的[“签名密钥与仓库配置”](https://github.com/maitu-labs/maitu-plugins#签名密钥与仓库配置)。要点是先发一版同时内置新旧两把公钥的主程序，再让插件仓库改用新私钥重签，最后删掉旧公钥。顺序反了，已部署的主程序会拒绝新索引（见 9.4）。
 - **第三方插件源**：在插件页添加，可以填对方的 minisign 公钥（填了就固定下来，之后按同样规则验签）。不填的是“未签名源”，安装时要二次确认，并写进操作记录。
-- **联网**：需要能访问 `mistquay.github.io`（索引）、`github.com` 和 `release-assets.githubusercontent.com`（Release 里的安装包，下载时会跳转过去）。配置了出站代理 `http_proxy`（第 5 节）时，插件源索引和安装包的下载也走这个代理，代理地址还会通过 `MT_HTTP_PROXY` 传给插件；A 股数据源仍然直连。
+- **联网**：需要能访问 `maitu-labs.github.io`（索引）、`github.com` 和 `release-assets.githubusercontent.com`（Release 里的安装包，下载时会跳转过去）。配置了出站代理 `http_proxy`（第 5 节）时，插件源索引和安装包的下载也走这个代理，代理地址还会通过 `MT_HTTP_PROXY` 传给插件；A 股数据源仍然直连。
 
 ### 9.2 安装、升级、回滚、卸载
 
@@ -327,7 +327,7 @@ ssh server 'sudo install -o mt -g mt -m 755 /tmp/mt.new /opt/mt/mt && sudo syste
 |---|---|---|
 | 插件页看不到官方源的新插件或新版本 | 索引只在点“检查更新”时拉取 | 点“检查更新”。刚发版时 Pages 部署要几分钟 |
 | “插件源索引……已拒绝并保留上一次的索引” | 签名不对：索引被改、下载不完整，或插件仓库已经换钥但主程序还没内置新公钥 | 先升级主程序。不要为了绕过而把官方源换成未签名源 |
-| “没有取到 registry.json.minisig” | 网络不通，或 Pages 正在部署 | 稍后再点“检查更新”，确认能访问 `mistquay.github.io` |
+| “没有取到 registry.json.minisig” | 网络不通，或 Pages 正在部署 | 稍后再点“检查更新”，确认能访问 `maitu-labs.github.io` |
 | “serial … 比上次见过的 … 更旧” | CDN 缓存了旧索引，或有人回放旧索引 | 过几分钟再检查；持续出现时核对插件仓库的 `pages` 工作流 |
 | “需要插件协议 vN”“需要先升级主程序” | 插件声明的协议版本或 `minHostVersion` 高于当前主程序 | 升级主程序，或安装旧一些的插件版本 |
 | 安装报 `fork/exec …/plugin: permission denied` | 数据卷带 `noexec` | 去掉 `noexec`（见 9.3） |

@@ -1,4 +1,4 @@
-# AGENTS.md — Market Thermometer（脉图投研）工程与协作规范
+# AGENTS.md — 脉图投研 Maitu 工程与协作规范
 
 > 本文件面向接手本仓库的编码 Agent（Codex、Claude Code、Antigravity 等）。动手改代码前请先通读本文件与 `README.md`。
 
@@ -6,11 +6,14 @@
 
 ## 1. 项目概览与核心文档
 
-`market-thermometer` 是一个 **Go + React/TypeScript/Vite** 的本地量化投研终端，涵盖 A 股大盘温度计与估值雷达、全市场选股与分钟线看盘、策略库（一个信封、四种引擎：大盘择时 / 条件择时 / 轮动 / 多因子，一句话建策略与 5 项体检，回测与上线以来分开统计的信号表现）、组合优化与 Brinson 归因、A 股模拟盘与强制风控（多策略跟踪，按策略调仓只动自己范围内、归它名下的持仓）、实时新闻与事件日历、加密现货/永续与 Polymarket 分析、Web AI 投研副驾与标准 `mt mcp` 只读服务端。
+脉图投研 Maitu 是一个 **Go + React/TypeScript/Vite** 的本地量化投研终端，涵盖 A 股大盘温度计与估值雷达、全市场选股与分钟线看盘、策略库（一个信封、四种引擎：大盘择时 / 条件择时 / 轮动 / 多因子，一句话建策略与 5 项体检，回测与上线以来分开统计的信号表现）、组合优化与 Brinson 归因、A 股模拟盘与强制风控（多策略跟踪，按策略调仓只动自己范围内、归它名下的持仓）、实时新闻与事件日历、加密现货/永续与 Polymarket 分析、Web AI 投研副驾与标准 `mt mcp` 只读服务端。
+
+- 主仓库 `github.com/maitu-labs/maitu`（AGPL-3.0），官方插件与 SDK 在 `github.com/maitu-labs/maitu-plugins`（MIT），镜像 `ghcr.io/maitu-labs/maitu`。
+- 以下名字沿用旧名、**不要改**：Go 模块路径 `market-thermometer`、二进制 `mt`、环境变量 `MT_*`、`data/mt.db` 等数据文件、容器名与 compose 项目名 `market-thermometer`、Cookie `mt_session`。改了会影响已有部署的数据和登录。
 
 ### 核心参考文档
 
-1. `README.md`：项目全景、架构图、快速开始、CLI 与 MCP 接入说明。
+1. `README.md`：写给使用者的产品说明，不写开发过程和内部包号；`docs/configuration.md`：环境变量、启动参数与高级选项。
 2. `docs/roadmap.md`：平台演进历史、核心与插件边界、交易安全红线。
 3. `docs/design.md`：温度计打分模型、数据源口径与回测基线。
 4. `docs/plugin-protocol.md`：外部子进程插件 JSON-RPC 2.0 协议规范。
@@ -46,6 +49,7 @@
    - **完整门禁（CI）**：由 `.github/workflows/ci.yml` 在 PR 上执行，包括 `CGO_ENABLED=0` 与 `CGO_ENABLED=1` 两种引擎下的 `go test -count=1 ./...`（CGO=1 加 `-race`）、前端 `pnpm --dir web test` / `lint` / `build`（0 error / 0 warning；保持 ECharts 单分块，禁止拆散内部 chunk）、gitleaks 密钥扫描（全历史 + 工作树，测试夹具的例外写在 `.gitleaks.toml`，按“规则 + 文件 + 值”精确放行）以及镜像冒烟。**合并前必须全绿。**
 4. **远端操作纪律**：
    - Agent 可以 `git push` 自己的功能分支并开 PR；禁止 push `main`，禁止 force push 或改写已有历史，禁止合并 PR，合并由负责人决定；
+   - 用户能感受到的变化写进 `CHANGELOG.md` 的“未发布”一段；新增、删除或改名配置项时同步 `config.example.yaml` 和 `docs/configuration.md`；进入发布产物的依赖有变动时重新运行 `node tools/third-party-notices/generate.mjs`；
    - 严禁将 `data/`、`config.yaml`、`mt.exe`、API Key、Webhook、Token、服务器 IP 或个人密钥加入 Git 跟踪。
 
 ---
@@ -70,4 +74,4 @@
 4. **东财与腾讯接口特性**：东财请求统一走进程级限速与 10 分钟冷却短路；腾讯分钟线与实时报价中科创板（`688`/`689`）成交量单位为股、其余板块为手，已统一换算为股。
 5. **`stock_daily_ext` 防御性 OHLC**：读取高低价时保持防御性夹紧（`high = max(high, open, close)`、`low = min(low, open, close)`）。
 6. **SQL 必须两种引擎都能跑**：`CGO_ENABLED=0` 时分析库（`market.duckdb` / `tick.duckdb`）走纯 Go SQLite 回退，DuckDB 专有语法（如 `QUALIFY`、`isfinite`、`VAR_POP`、`arg_max`、`greatest`、派生表列别名）在回退模式下会直接报错。写分析库 SQL 时只用两种引擎都支持的语法，或者按 `store.AnalyticalEngine` 分支（参考 `internal/store/ext.go`）。CI 会在 CGO=0 和 CGO=1 下分别测试。
-7. **两种引擎的数据文件互不兼容**：CGO=0 写出的 `market.duckdb` / `tick.duckdb` 实际是 SQLite 文件，DuckDB 版本无法直接打开，反之亦然。切换构建模式（例如从 CGO=0 镜像换成 DuckDB 镜像）前，必须先备份并转换数据，不能直接复用同一个数据目录。
+7. **两种引擎的数据文件互不兼容**：CGO=0 写出的 `market.duckdb` / `tick.duckdb` 实际是 SQLite 文件，格式与 DuckDB 文件不同。CGO=1 版启动时遇到 SQLite 文件会先备份为 `*.sqlite-fallback.bak` 再自动转换（`internal/store/engine_file.go`）；CGO=0 版遇到 DuckDB 文件直接拒绝启动。切换构建模式前先备份整个数据目录。
