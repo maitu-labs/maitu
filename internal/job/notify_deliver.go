@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
 )
@@ -35,7 +36,7 @@ const (
 
 var deliveryTTL = map[string]time.Duration{
 	NotifyAlert: 10 * time.Minute, NotifyNews: 30 * time.Minute, NotifyOps: 30 * time.Minute,
-	NotifyStrategy: 4 * time.Hour, NotifyDaily: 4 * time.Hour, // 收盘后 17:30 起，约到 22:00 的调度截止
+	NotifyStrategy: 4 * time.Hour, NotifyDaily: 4 * time.Hour, // 且不晚于当天的调度截止，见 expiry
 }
 
 // deliveryBackoff 是第 1、2、3…次失败后等多久再试；用完后一直按最后一档，直到超过时限放弃。
@@ -46,6 +47,7 @@ const (
 	sendShutdownGrace = 5 * time.Second
 	deliveryLease     = time.Minute // 认领有效期，须大于 sendTimeout
 	deliveryPoll      = 15 * time.Second
+	dailyGrace        = 10 * time.Minute
 	deliveryKeep      = 30 * 24 * time.Hour
 	lostReason        = "发送途中服务中断，不确定对方是否收到，没有重发"
 )
@@ -78,7 +80,7 @@ func (p *Pusher) Enqueue(ctx context.Context, out Outgoing) error {
 	}
 	var errs []error
 	for _, c := range chs {
-		_, _, err := p.addDelivery(ctx, c, out, store.DeliveryPending)
+		_, _, err := p.addDelivery(ctx, c, out, p.now())
 		errs = append(errs, err)
 	}
 	p.wakeDeliveries()
@@ -94,14 +96,32 @@ func (p *Pusher) Deliver(ctx context.Context, out Outgoing) ([]ChannelResult, er
 	return p.DeliverTo(ctx, chs, out), nil
 }
 
-// DeliverTo 同 Deliver，只发给指定渠道。
+// DeliverTo 同 Deliver，只发给指定渠道。先给所有渠道写好记录再逐个发：前一个刚发成功就重启时，后面的渠道有记录，重启后会补发。
 func (p *Pusher) DeliverTo(ctx context.Context, chs []store.NotifyChannel, out Outgoing) []ChannelResult {
+	type entry struct {
+		row   store.NotifyDelivery
+		added bool
+		err   error
+	}
+	entries := make([]entry, len(chs))
+	// 这一轮由本函数自己发，NextAt 留出发完全部渠道的时间，免得 RunDeliveries 抢着发。
+	hold := p.now().Add(time.Duration(len(chs))*sendTimeout + deliveryPoll)
+	for i, c := range chs {
+		e := &entries[i]
+		e.row, e.added, e.err = p.addDelivery(ctx, c, out, hold)
+	}
 	results := make([]ChannelResult, 0, len(chs))
-	for _, c := range chs {
+	for i, c := range chs {
 		r := ChannelResult{ID: c.ID, Name: c.Name, Kind: c.Kind}
-		row, added, err := p.addDelivery(ctx, c, out, store.DeliverySending)
-		if err == nil && added {
-			row = p.attempt(ctx, c, row)
+		row, err := entries[i].row, entries[i].err
+		if err == nil && entries[i].added && ctx.Err() == nil { // 正在关停就不再开始新的发送，留给重启后
+			now := p.now()
+			switch claimed, claimErr := p.store.ClaimDeliveryByID(ctx, row.ID, now, now.Add(deliveryLease)); {
+			case claimErr == nil:
+				row = p.attempt(ctx, c, claimed)
+			case !errors.Is(claimErr, sql.ErrNoRows): // ErrNoRows：发送循环已经接手，算在重试
+				err = claimErr
+			}
 		}
 		switch {
 		case err != nil:
@@ -110,31 +130,50 @@ func (p *Pusher) DeliverTo(ctx context.Context, chs []store.NotifyChannel, out O
 			r.Error = row.Error
 		case row.Status != store.DeliverySent:
 			r.Error, r.Retrying = row.Error, true
+			if r.Error == "" {
+				r.Error = "已排队，稍后发送"
+			}
 		}
 		results = append(results, r)
 	}
 	return results
 }
 
-func (p *Pusher) addDelivery(ctx context.Context, c store.NotifyChannel, out Outgoing, status string) (store.NotifyDelivery, bool, error) {
+// expiry 是这条消息最晚发到什么时候。每日这一类（简报、周报、择时信号、策略信号）不晚于当天的调度截止（默认 22:00），
+// 免得半夜才推到手机上；截止前后才登记的留 dailyGrace，至少能重试几次。
+func (p *Pusher) expiry(ctx context.Context, out Outgoing, now time.Time) time.Time {
+	at, ttl := out.At, out.TTL
+	if at.IsZero() {
+		at = now
+	}
+	if ttl > 0 {
+		return at.Add(ttl)
+	}
+	end := at.Add(deliveryTTL[out.Category])
+	if out.Category != NotifyDaily && out.Category != NotifyStrategy {
+		return end
+	}
+	local := now.In(ds.Shanghai)
+	_, deadline := scheduleWindow(ctx, p.store, 17*time.Hour+30*time.Minute, 22*time.Hour)
+	limit := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, ds.Shanghai).Add(deadline)
+	if grace := now.Add(dailyGrace); grace.After(limit) {
+		limit = grace
+	}
+	if end.After(limit) {
+		return limit
+	}
+	return end
+}
+
+func (p *Pusher) addDelivery(ctx context.Context, c store.NotifyChannel, out Outgoing, next time.Time) (store.NotifyDelivery, bool, error) {
 	body, err := json.Marshal(out.Message)
 	if err != nil {
 		return store.NotifyDelivery{}, false, err
 	}
 	now := p.now()
-	at, ttl := out.At, out.TTL
-	if at.IsZero() {
-		at = now
-	}
-	if ttl <= 0 {
-		ttl = deliveryTTL[out.Category]
-	}
-	d := store.NotifyDelivery{Key: out.Key, Category: out.Category, ChannelID: c.ID, ChannelName: c.Name, Title: deliveryTitle(out.Message), Message: string(body),
-		Status: status, CreatedAt: now.UnixMilli(), NextAt: now.UnixMilli(), ExpiresAt: at.Add(ttl).UnixMilli()}
-	if status == store.DeliverySending {
-		d.Attempts, d.NextAt = 1, now.Add(deliveryLease).UnixMilli()
-	}
-	return p.store.AddDelivery(ctx, d, out.Again)
+	return p.store.AddDelivery(ctx, store.NotifyDelivery{Key: out.Key, Category: out.Category, ChannelID: c.ID, ChannelName: c.Name,
+		Title: deliveryTitle(out.Message), Message: string(body), Status: store.DeliveryPending,
+		CreatedAt: now.UnixMilli(), NextAt: next.UnixMilli(), ExpiresAt: p.expiry(ctx, out, now).UnixMilli()}, out.Again)
 }
 
 // deliveryTitle 是发送记录里显示的标题：告警、资讯的标题都一样，带上正文第一行才分得清。
@@ -151,6 +190,9 @@ func (p *Pusher) attempt(ctx context.Context, c store.NotifyChannel, row store.N
 	var msg notify.Message
 	err := json.Unmarshal([]byte(row.Message), &msg)
 	if err == nil {
+		if !p.linksOn(ctx) { // 发送时再判断：关掉开关后，已经排着队的也不带
+			msg.Link = notify.Link{}
+		}
 		err = p.sendOnce(ctx, c, msg)
 	}
 	now := p.now()

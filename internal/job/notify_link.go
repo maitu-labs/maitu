@@ -1,12 +1,19 @@
 package job
 
 import (
+	"context"
 	"net/url"
 	"regexp"
 	"strconv"
 
 	"market-thermometer/internal/notify"
 )
+
+// linksOn 读“消息里带链接”开关，默认开。链接里有本站的访问地址，会写进第三方平台的消息；读不到设置时按关处理。
+func (p *Pusher) linksOn(ctx context.Context) bool {
+	v, err := p.store.Setting(ctx, SettingLinks)
+	return err == nil && v != "off"
+}
 
 // SetAccessURL 绑定本站访问地址（config.Config.AccessURL）；没绑定或返回空串时，推送里不带链接。
 func (p *Pusher) SetAccessURL(fn func() string) {

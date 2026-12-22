@@ -115,7 +115,7 @@ function configPatchText(d: Detail): string {
 
 const NOTIFY_NAME: Record<string, string> = {
   signals: '盘后择时信号提醒', daily: '每日收盘简报', dailyBrief: '每日投研简报', dailyBriefModel: '用 AI 模型整理投研简报',
-  weekly: '每周温度周报', opsAlerts: '异常与中断告警',
+  weekly: '每周温度周报', opsAlerts: '异常与中断告警', links: '消息里带链接',
 }
 
 function notifySettingsText(d: Detail): string {

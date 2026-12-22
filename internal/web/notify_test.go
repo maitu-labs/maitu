@@ -148,6 +148,20 @@ func TestNotifyDeliveriesAPI(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "alert:1") || strings.Contains(w.Body.String(), "test:1") || strings.Contains(w.Body.String(), "正文") {
 		t.Fatalf("failures: %d %s", w.Code, w.Body)
 	}
+	add("test:2", "test", store.DeliverySent)
+	if w := do(h, "GET", "/api/notify/failures", "", cookies, ""); !strings.Contains(w.Body.String(), `"okAt":{"7":`) {
+		t.Fatalf("recovery time missing: %s", w.Body)
+	}
+	const origin = "http://mt.local"
+	if w := do(h, "GET", "/api/notify", "", cookies, ""); !strings.Contains(w.Body.String(), `"links":true`) {
+		t.Fatalf("links should default on: %s", w.Body)
+	}
+	if w := do(h, "POST", "/api/notify/settings", `{"links":false}`, cookies, origin); w.Code != 200 || !strings.Contains(w.Body.String(), `"links":false`) {
+		t.Fatalf("links off: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/api/notify/settings", `{"links":true}`, cookies, origin); w.Code != 200 || !strings.Contains(w.Body.String(), `"links":true`) {
+		t.Fatalf("links on: %d %s", w.Code, w.Body)
+	}
 	if w := do(h, "GET", "/api/notify/failures", "", nil, ""); w.Code != 401 {
 		t.Fatalf("anonymous: %d", w.Code)
 	}

@@ -436,7 +436,7 @@ export type NotifyDelivery = {
 export type NotifyState = {
   kinds: NotifyKind[]; channels: NotifyChannel[]; deliveries: NotifyDelivery[]; signals: boolean; since: string; daily: boolean; weekly: boolean
   dailyBrief: boolean; dailyBriefModel: boolean
-  opsAlerts: boolean; scheduleStart: string; scheduleDeadline: string
+  opsAlerts: boolean; links: boolean; scheduleStart: string; scheduleDeadline: string
 }
 export type AuditEntry = { id: number; at: string; actor: string; action: string; target: string; detail: Record<string, unknown> }
 export type PMTickHealth = {

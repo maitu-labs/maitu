@@ -32,6 +32,8 @@ const (
 	SettingDailyBriefModel = "notify.daily_brief_model"
 	// SettingOpsAlerts：运维告警开关（"on" 为开），盘口采集中断、同步失败、熔断等异常立即推送。
 	SettingOpsAlerts = "notify.ops"
+	// SettingLinks：外发消息里带打开本站页面的链接，默认开，"off" 为关。
+	SettingLinks = "notify.links"
 	// SettingScheduleStart / SettingScheduleDeadline：A 股每日调度窗口（北京时间 HH:MM，默认 17:30 / 22:00）。
 	SettingScheduleStart    = "schedule.start"
 	SettingScheduleDeadline = "schedule.deadline"

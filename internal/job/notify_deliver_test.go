@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
@@ -20,11 +21,18 @@ var scripts struct {
 	sync.Mutex
 	errs map[string][]error
 	got  map[string][]notify.Message
+	hook func(id string) // 每次发送前调用（不持锁）
 }
 
 type scriptNotifier struct{ id string }
 
 func (n scriptNotifier) Send(_ context.Context, m notify.Message) error {
+	scripts.Lock()
+	hook := scripts.hook
+	scripts.Unlock()
+	if hook != nil {
+		hook(n.id)
+	}
 	scripts.Lock()
 	defer scripts.Unlock()
 	if q := scripts.errs[n.id]; len(q) > 0 {
@@ -229,6 +237,87 @@ func TestDeliveryLongTTLKeepsTrying(t *testing.T) {
 	took := time.UnixMilli(r.UpdatedAt).Sub(start)
 	if r.Status != store.DeliveryFailed || r.Attempts <= len(deliveryBackoff)+1 || took < 3*time.Hour+30*time.Minute || took > 4*time.Hour {
 		t.Fatalf("gave up after %v: %+v", took, r)
+	}
+}
+
+// 每日这一类不晚于当天的调度截止，免得半夜才推到手机上；告警不受影响。
+func TestDailyExpiryCappedAtScheduleDeadline(t *testing.T) {
+	e, ctx := newDeliverEnv(t), context.Background()
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 22, h, m, 0, 0, ds.Shanghai) }
+	for _, tc := range []struct {
+		name, category string
+		now, want      time.Time
+	}{
+		{"17:30 入队", NotifyDaily, at(17, 30), at(21, 30)},
+		{"21:30 重新入队", NotifyDaily, at(21, 30), at(22, 0)},
+		{"降级日 22:00 才发", NotifyDaily, at(22, 0), at(22, 10)},
+		{"策略信号同样封顶", NotifyStrategy, at(20, 0), at(22, 0)},
+		{"告警不封顶", NotifyAlert, at(23, 55), at(23, 55).Add(10 * time.Minute)},
+	} {
+		if got := e.p.expiry(ctx, Outgoing{Category: tc.category}, tc.now); !got.Equal(tc.want) {
+			t.Errorf("%s: %v want %v", tc.name, got.In(ds.Shanghai), tc.want)
+		}
+	}
+	if err := e.st.SetSetting(ctx, SettingScheduleDeadline, "20:30"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.p.expiry(ctx, Outgoing{Category: NotifyDaily}, at(19, 0)); !got.Equal(at(20, 30)) {
+		t.Errorf("custom deadline: %v", got.In(ds.Shanghai))
+	}
+}
+
+// 前一个渠道刚发成功进程就没了：后面的渠道已经有记录，重启后补发，前一个不重发。
+func TestDeliverToRecordsAllChannelsFirst(t *testing.T) {
+	e := newDeliverEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	_, firstID := e.channel(t, "先发")
+	second, secondID := e.channel(t, "后发")
+	scripts.Lock()
+	scripts.hook = func(id string) {
+		if id == firstID {
+			if r := e.record(t, second); r.Status != store.DeliveryPending || r.Attempts != 0 {
+				t.Errorf("second channel not recorded before the first send: %+v", r)
+			}
+			cancel() // 模拟这时关停
+		}
+	}
+	scripts.Unlock()
+	t.Cleanup(func() { scripts.Lock(); scripts.hook = nil; scripts.Unlock() })
+	res, err := e.p.Deliver(ctx, alertOut(e, "daily:1"))
+	if err != nil || len(res) != 2 || res[0].Error != "" || !res[1].Retrying {
+		t.Fatalf("results: %+v %v", res, err)
+	}
+	e.p = e.newPusher()
+	e.now = e.now.Add(2 * time.Minute)
+	e.drain(t)
+	if received(firstID) != 1 || received(secondID) != 1 {
+		t.Fatalf("first=%d second=%d", received(firstID), received(secondID))
+	}
+}
+
+// “消息里带链接”默认开；关掉后不带，已经排着队的也不带。
+func TestDeliveryLinkSwitch(t *testing.T) {
+	e, ctx := newDeliverEnv(t), context.Background()
+	_, id := e.channel(t, "群", nil, errHTTP500)
+	out := alertOut(e, "alert:1")
+	out.Message.Link = notify.Link{Text: "打开苹果", URL: "https://mt.example.com/#/us?code=AAPL"}
+	if _, err := e.p.Deliver(ctx, out); err != nil {
+		t.Fatal(err)
+	}
+	out.Key = "alert:2"
+	if res, _ := e.p.Deliver(ctx, out); !res[0].Retrying {
+		t.Fatalf("want retrying: %+v", res)
+	}
+	if err := e.st.SetSetting(ctx, SettingLinks, "off"); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(time.Minute)
+	e.drain(t)
+	scripts.Lock()
+	defer scripts.Unlock()
+	got := scripts.got[id]
+	if len(got) != 2 || got[0].Link.URL == "" || got[1].Link.URL != "" || strings.Contains(got[1].Markdown(), "mt.example.com") {
+		t.Fatalf("messages: %+v", got)
 	}
 }
 

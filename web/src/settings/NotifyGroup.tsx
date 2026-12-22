@@ -20,7 +20,7 @@ import { errorText } from './instantChange'
 import { useInstant } from './useInstant'
 import { Desc } from './SettingInfo'
 
-type AutoKey = 'signals' | 'daily' | 'dailyBrief' | 'dailyBriefModel' | 'weekly' | 'opsAlerts'
+type AutoKey = 'signals' | 'daily' | 'dailyBrief' | 'dailyBriefModel' | 'weekly' | 'opsAlerts' | 'links'
 type Draft = { id: number; kind: string; name: string; config: Record<string, string>; masked: Record<string, string>; enabled: boolean }
 
 /** 通知：自动消息（推到机器人）、资讯弹出阈值与免打扰、资讯推送开关、机器人渠道（在这里直接添加和测试）、最近发送记录。 */
@@ -247,6 +247,8 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
           )}
         </div>
       </SettingGroup>
+
+      <SettingGroup title="消息内容">{auto('links')}</SettingGroup>
 
       {state.deliveries.length > 0 && (
         <SettingGroup title={logText.title} description={<Desc text={logText.desc} more={logText.more} />}>

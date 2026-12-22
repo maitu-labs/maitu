@@ -93,6 +93,30 @@ func (s *Store) ClaimDelivery(ctx context.Context, channelID int64, now, lease t
 		RETURNING `+deliveryColumns, lease.UnixMilli(), now.UnixMilli(), channelID))
 }
 
+// ClaimDeliveryByID 认领刚登记的一条（不看 NextAt）；已被别处认领时返回 sql.ErrNoRows。
+func (s *Store) ClaimDeliveryByID(ctx context.Context, id int64, now, lease time.Time) (NotifyDelivery, error) {
+	return scanDelivery(s.db.QueryRowContext(ctx, `UPDATE notify_delivery SET status='sending', attempts=attempts+1, next_at=?, updated_at=?
+		WHERE id=? AND status='pending' RETURNING `+deliveryColumns, lease.UnixMilli(), now.UnixMilli(), id))
+}
+
+// LastDeliveredAt 返回各渠道最近一次发成功的时间（毫秒，含测试）。站内提示据此判断渠道是不是恢复过。
+func (s *Store) LastDeliveredAt(ctx context.Context) (map[int64]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT channel_id, MAX(updated_at) FROM notify_delivery WHERE status='sent' AND category<>'legacy' GROUP BY channel_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]int64{}
+	for rows.Next() {
+		var id, at int64
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		out[id] = at
+	}
+	return out, rows.Err()
+}
+
 // FinishDelivery 写入一次发送的结果；成功或放弃后清空正文。
 func (s *Store) FinishDelivery(ctx context.Context, d NotifyDelivery) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE notify_delivery SET status=?1, error=?2, next_at=?3, updated_at=?4, attempts=?6,

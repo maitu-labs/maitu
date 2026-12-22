@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS notify_delivery (
   UNIQUE(key, channel_id)
 );
 CREATE INDEX IF NOT EXISTS notify_delivery_due ON notify_delivery(status, next_at);
+CREATE INDEX IF NOT EXISTS notify_delivery_channel ON notify_delivery(channel_id, id);
 `
 
 func (s *Store) migrateNotify() error {
