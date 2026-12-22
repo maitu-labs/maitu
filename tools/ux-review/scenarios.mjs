@@ -3645,7 +3645,7 @@ SCENARIOS.push({
         : `${results.length} 处加横扫：图高 ${one(sweep.full.heights)}px，图例 ${one(sweep.full.legendHeights)}px，右轴 ${one(sweep.full.axes)}px${sweep.full.leftAxes[0] ? `，左轴 ${one(sweep.full.leftAxes)}px` : ''}，翻转 0 次`)
     }
     try {
-      await h.goto(`#/watch?code=${h.code}`)
+      await h.goto(`#/watch?kind=stock&code=${h.code}`)
       await tech({ boll: true })
       if (!(await openTab('日K'))) return h.record('not-observed', '日 K', '没有找到“日K”周期按钮')
       for (const width of HOVER_WIDTHS) {
