@@ -825,13 +825,74 @@ func TestSchedulerPushesLaggedOnlyDegradeAfterRetries(t *testing.T) {
 
 func TestDegradedLineNamesMissingDims(t *testing.T) {
 	nan := math.NaN()
-	if got := degradedLine(engine.Day{T: [4]float64{40, nan, 50, 60}}); !strings.Contains(got, "缺「两融杠杆」维度，按 3 维计算") || !strings.Contains(got, "次日发布") {
+	all := [4]float64{1, 1, 1, 1}
+	if got := degradedLine(engine.Day{T: [4]float64{40, nan, 50, 60}, TS: 40}, all); !strings.Contains(got, "缺「两融杠杆」维度，按 3 维计算") || !strings.Contains(got, "次日发布") {
 		t.Fatal(got)
 	}
-	if got := degradedLine(engine.Day{T: [4]float64{40, 30, nan, 60}}); !strings.Contains(got, "缺「市场广度」维度") || strings.Contains(got, "次日发布") {
+	if got := degradedLine(engine.Day{T: [4]float64{40, 30, nan, 60}, TS: 40}, all); !strings.Contains(got, "缺「市场广度」维度") || strings.Contains(got, "次日发布") {
 		t.Fatal(got)
 	}
-	if got := degradedLine(engine.Day{T: [4]float64{40, 30, 50, 60}}); !strings.Contains(got, "备用") {
+	if got := degradedLine(engine.Day{T: [4]float64{40, 30, 50, 60}, TS: 40}, all); !strings.Contains(got, "备用") {
 		t.Fatal(got)
+	}
+}
+
+// v7 H3：温度没算出（缺两维及以上）时推送直说今天没有温度；按实际权重算维数，权重为 0 的维度不算缺。
+func TestDegradedLineNoScoreAndWeights(t *testing.T) {
+	nan := math.NaN()
+	all := [4]float64{1, 1, 1, 1}
+	got := degradedLine(engine.Day{T: [4]float64{nan, nan, 50, 60}, TS: nan}, all)
+	if !strings.Contains(got, "今天的温度没算出（缺「交投热度、两融杠杆」维度；") || strings.Contains(got, "按 ") {
+		t.Fatal(got)
+	}
+	// 市场广度没启用（权重 0）：缺两融杠杆时是“按 2 维计算”，不把广度算作缺。
+	if got := degradedLine(engine.Day{T: [4]float64{40, nan, nan, 60}, TS: 40}, [4]float64{1, 1, 0, 1}); !strings.Contains(got, "缺「两融杠杆」维度，按 2 维计算") {
+		t.Fatal(got)
+	}
+	// 同一条推送里维度名统一一套。
+	if d := dims(engine.Day{T: [4]float64{1, 2, 3, 4}}); !strings.Contains(d, "交投热度 T1") || !strings.Contains(d, "两融杠杆 T2") || strings.Contains(d, "资金热度") {
+		t.Fatal(d)
+	}
+}
+
+// v7 H3：当天有分数行、但温度没算出——调度不当“数据完整”（按降级处理：等重试，截止时注明后推送）。
+func TestScoredTodayTreatsNoScoreAsIncomplete(t *testing.T) {
+	ctx := context.Background()
+	clock := at("2026-11-25", "17:30")
+	s, _ := newTestScheduler(t, &clock)
+	p, err := s.runner.store.ActiveParams(ctx, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nan := math.NaN()
+	day := engine.Day{Date: "2026-11-25", Close: 4000, T: [4]float64{nan, nan, 50, 60}, TS: nan, TBase: nan, TPct: nan}
+	if err := s.runner.store.ReplaceScores(ctx, s.runner.mkt.ID, p.Version(), []engine.Day{day}); err != nil {
+		t.Fatal(err)
+	}
+	have, degraded, err := s.scoredToday(ctx, "2026-11-25")
+	if err != nil || !have || !degraded {
+		t.Fatalf("温度没算出：have=%v degraded=%v err=%v", have, degraded, err)
+	}
+	// 缺的是交投热度、两融杠杆，但当天的成交额还没到：交投热度缺的是当天输入，等到 22:00。
+	if _, ok := s.laggedOnlyDegrade(ctx, "2026-11-25"); ok {
+		t.Fatal("当天成交额没到时不算只缺滞后数据")
+	}
+	// 当天成交额到了：缺的全是滞后维度（流通市值与两融同源同限速，一起缺），按 H2 口径约 19:00 推送。
+	if _, err := s.runner.store.UpsertPoints(ctx, ds.CNCSIAllAmount, "fixture", []ds.Point{{Date: "2026-11-25", Value: 1.2e12}}, clock); err != nil {
+		t.Fatal(err)
+	}
+	if dims, ok := s.laggedOnlyDegrade(ctx, "2026-11-25"); !ok || len(dims) != 2 {
+		t.Fatalf("温度没算出、缺的全是滞后维度：%v %v", dims, ok)
+	}
+	// 缺的里有当天输入的维度（市场广度、指数趋势）：等到 22:00。
+	day.T = [4]float64{40, 60, nan, nan}
+	if err := s.runner.store.ReplaceScores(ctx, s.runner.mkt.ID, p.Version(), []engine.Day{day}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.laggedOnlyDegrade(ctx, "2026-11-25"); ok {
+		t.Fatal("缺当天输入的维度时不走 19:00 推送")
+	}
+	if got := degradedLine(engine.Day{T: [4]float64{nan, nan, 50, 60}, TS: nan}, [4]float64{1, 1, 1, 1}); !strings.Contains(got, "次日发布") {
+		t.Fatalf("只缺滞后维度时推送说明原因：%s", got)
 	}
 }

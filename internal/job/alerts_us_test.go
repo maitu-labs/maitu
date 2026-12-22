@@ -452,3 +452,51 @@ func TestUSChangePctAlertResetsBaselineEachSession(t *testing.T) {
 		t.Fatalf("same day: change triggers %d, price triggers %d; want still 2, 1", p, pr)
 	}
 }
+
+// v7 H5：A 股的“数据源还没换日”防护不作用于美股。美股只评估常规时段内、不早于开盘的报价，
+// 次日开盘第一帧与前一天收盘的涨跌幅完全相等时照常按新的一个时段从 0 起算，推一次。
+func TestUSChangePctAlertNotHeldByRolloverGuard(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "us-equal-days.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	u := NewUSMarket(st, ds.Env{})
+	u.source = func() (ds.MarketSource, string, bool) { return &fakeUSSource{batch: 20}, "fake-us", true }
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return false })
+	defer hub.Close()
+	hub.SetUSMarket(u)
+	var now time.Time
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	rule, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: "us", Code: "AAPL", Name: "苹果", Metric: "change_pct", Op: "lte", Threshold: -5, Enabled: true}, nyTime(2026, 12, 17, 9, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := func(at time.Time, price, pct float64) {
+		t.Helper()
+		now = at.Add(10 * time.Second)
+		feedUS(t, engine, []store.PriceAlert{rule}, USQuote{Symbol: "AAPL", Price: price, PrevClose: price / (1 + pct/100), Pct: pct, TS: at.UnixMilli(), Session: "regular"})
+	}
+	count := func() int {
+		t.Helper()
+		logs, err := st.PriceAlertLogs(ctx, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(logs)
+	}
+	frame(nyTime(2026, 12, 17, 10, 0), 345, -3)
+	frame(nyTime(2026, 12, 17, 15, 59), 339, -6)
+	if n := count(); n != 1 {
+		t.Fatalf("day 1: %d triggers, want 1", n)
+	}
+	frame(nyTime(2026, 12, 18, 9, 31), 320, -6) // 次日开盘第一帧与昨天收盘的 −6% 完全相等：照常推
+	if n := count(); n != 2 {
+		t.Fatalf("day 2 open: %d triggers, want 2", n)
+	}
+	frame(nyTime(2026, 12, 18, 9, 40), 319, -6)
+	if n := count(); n != 2 {
+		t.Fatalf("same day: %d triggers, want still 2", n)
+	}
+}

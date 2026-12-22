@@ -23,6 +23,7 @@ test('calendar securities link to the watch page', () => {
   assert.equal(eventQuoteHref({ kind: 'stock', code: '600519' }), '#/watch?kind=stock&code=600519')
   assert.equal(eventQuoteHref({ kind: 'fund', code: '510300' }), '#/watch?kind=fund&code=510300')
   assert.equal(eventQuoteHref({ code: '000001' }), '#/watch?kind=stock&code=000001')
-  assert.equal(eventQuoteHref({ kind: 'us', code: 'AAPL' }), '')
+  assert.equal(eventQuoteHref({ kind: 'us', code: 'AAPL' }), '#/us?code=AAPL') // v8-G3：美股财报进美股页
+  assert.equal(eventQuoteHref({ kind: 'us', code: '600519' }), '')
   assert.equal(eventQuoteHref({ kind: 'stock' }), '')
 })
