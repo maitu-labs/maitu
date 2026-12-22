@@ -358,4 +358,7 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/securities/us/{code}/valuation", s.auth(s.securityUSValuation))
 	api.HandleFunc("GET /api/securities/us/{code}/overview", s.auth(s.securityUSOverview))
 	api.HandleFunc("GET /api/crypto/overview", s.auth(s.cryptoOverview))
+
+	// v8-G3：美股财报日（只读库；报价头标签、风险地图提示、取不到时的一行原因，见 us_earnings.go）。
+	api.HandleFunc("GET /api/us/earnings/{code}", s.auth(s.usEarnings))
 }

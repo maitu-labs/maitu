@@ -222,6 +222,8 @@ type MarketEvent struct {
 type MarketEvents struct {
 	Items []MarketEvent `json:"items"`
 	MarketBatchStatus
+	// Dropped 是宿主校验时丢掉过条目的代码与原因（v8-G3：留痕用，不来自插件、不进 JSON）。整只都被丢的同时在 Failed 里。
+	Dropped map[string]string `json:"-"`
 }
 
 // MarketRatings 是分析师评级分布（家数）。
