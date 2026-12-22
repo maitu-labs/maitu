@@ -169,7 +169,7 @@ func TestHomeGlobalUSMorning(t *testing.T) {
 		t.Fatalf("行的先后：%s", got)
 	}
 	want := map[string]string{
-		"TSLA": "告警 12-21 23:31 · 价格 $131.20（阈值 $130） | 隔夜 −6.2%（美东 12-21）",
+		"TSLA": "告警 北京 12-21 23:31 · 价格 $131.20（阈值 $130） | 隔夜 −6.2%（美东 12-21）",
 		"PAYX": "美东 12-22 盘前财报",
 		"NVDA": "美东 12-24 财报（时点未定） · 日期待确认 | 隔夜 +6.2%（美东 12-21）",
 		"AAPL": "美东 12-28 盘后财报 · 预估",
@@ -376,6 +376,43 @@ func TestHomeGlobalCrypto(t *testing.T) {
 		if r["price"] != nil || !strings.HasPrefix(globalTexts(r), "告警") || strings.Contains(globalTexts(r), "|") {
 			t.Fatalf("过期数据不该算有情况：%v", r)
 		}
+	}
+}
+
+// 告警时间：美股行标“北京”（旁边写着美东日期），今天触发的只写钟点也要标；加密行不标。复合告警也一样。
+func TestHomeGlobalAlertTimezone(t *testing.T) {
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, ds.Shanghai)
+	at := func(ts time.Time) store.PriceAlertLog {
+		return store.PriceAlertLog{Code: "NVDA", Name: "英伟达", Message: "NVDA 英伟达，价格 $131.20（阈值 $130） · 美东 10:56 · 北京 23:56", TriggeredAt: ts.UnixMilli()}
+	}
+	last, today := time.Date(2026, 12, 21, 23, 56, 0, 0, ds.Shanghai), time.Date(2026, 12, 22, 1, 5, 0, 0, ds.Shanghai)
+	for _, c := range []struct {
+		ts    time.Time
+		zoned bool
+		want  string
+	}{
+		{last, true, "告警 北京 12-21 23:56 · 价格 $131.20（阈值 $130）"},
+		{today, true, "告警 北京 01:05 · 价格 $131.20（阈值 $130）"},
+		{last, false, "告警 12-21 23:56 · 价格 $131.20（阈值 $130）"},
+	} {
+		if got := homeGlobalAlertReason(at(c.ts), now, c.zoned).Text; got != c.want {
+			t.Errorf("得到 %s\n应为 %s", got, c.want)
+		}
+	}
+
+	f := newGlobalFixture(t, now)
+	rule, err := f.st.SaveCompositeAlert(t.Context(), store.CompositeAlert{Name: "混合", Logic: "and", CooldownMin: 60, Enabled: true, EnabledSet: true,
+		Conditions: []store.AlertCondition{{Kind: "crypto", Code: "BTCUSDT", Metric: "price", Op: "gte", Threshold: 1}, {Kind: "crypto", Code: "ETHUSDT", Metric: "price", Op: "gte", Threshold: 1}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.RecordCompositeAlert(t.Context(), rule, today); err != nil {
+		t.Fatal(err)
+	}
+	f.trigger("us", "NVDA", "英伟达", 120, 131.2, last)
+	got := f.srv.homeGlobalAlerts(t.Context(), now)
+	if got["us"]["NVDA"].Text != "告警 北京 12-21 23:56 · 价格 $131.20（阈值 $130）" || got["crypto"]["BTCUSDT"].Text != "告警 01:05 · 混合" {
+		t.Fatalf("两类告警的时间写法：%+v", got)
 	}
 }
 

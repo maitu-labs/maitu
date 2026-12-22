@@ -116,11 +116,10 @@ func (s *Server) homeGlobalAlerts(ctx context.Context, now time.Time) map[string
 		if l.TriggeredAt < since {
 			continue
 		}
-		reason := homeGlobalAlertReason(l, now)
 		add := func(kind, code string) {
 			if byCode := out[kind]; byCode != nil && code != "" {
 				if _, seen := byCode[code]; !seen {
-					byCode[code] = reason
+					byCode[code] = homeGlobalAlertReason(l, now, kind == store.SecUS)
 				}
 			}
 		}
@@ -145,8 +144,9 @@ func (s *Server) homeGlobalAlerts(ctx context.Context, now time.Time) map[string
 	return out
 }
 
-// homeGlobalAlertReason：“告警 23:31 · 价格 $131.20（阈值 $130）”；不是今天（北京）触发的带日期。整句原文放悬停。
-func homeGlobalAlertReason(l store.PriceAlertLog, now time.Time) homeGlobalReason {
+// homeGlobalAlertReason：“告警 北京 12-21 23:31 · 价格 $131.20（阈值 $130）”；不是今天（北京）触发的带日期。整句原文放悬停。
+// 美股行旁边写着“美东 12-21 收盘”，告警时间要标“北京”；加密行没有别的时区，不标。
+func homeGlobalAlertReason(l store.PriceAlertLog, now time.Time, zoned bool) homeGlobalReason {
 	at := time.UnixMilli(l.TriggeredAt).In(ds.Shanghai)
 	layout := "15:04"
 	if at.Format(time.DateOnly) != now.In(ds.Shanghai).Format(time.DateOnly) {
@@ -157,7 +157,11 @@ func homeGlobalAlertReason(l store.PriceAlertLog, now time.Time) homeGlobalReaso
 	body := strings.TrimPrefix(msg, l.Code+" "+l.Name+"，")
 	body = strings.TrimPrefix(body, "复合告警：")
 	body, _, _ = strings.Cut(body, " · ")
-	text := "告警 " + at.Format(layout)
+	text := "告警 "
+	if zoned {
+		text += "北京 "
+	}
+	text += at.Format(layout)
 	if body = strings.TrimSpace(body); body != "" {
 		text += " · " + clipRunes(body, 30)
 	}
