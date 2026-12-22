@@ -14,6 +14,7 @@ import { StockDiagnosisButton } from './StockDiagnosis'
 import { StockToday } from './StockToday'
 import type { StockSituations } from '../../api/types'
 import { cleanSecName, NAME_PENDING, splitSecPrefix } from '../../ui/secNameModel'
+import { useMarketStatus } from '../../ui/MarketStatus'
 import { MissingValue } from '../../ui/StateViews'
 import { flashDir, headerMetrics, priceDigits, rangePosition, statusView } from './watchModel'
 
@@ -44,8 +45,9 @@ const MARKET_TAG = (kind: string, code: string) => {
 const QuoteStatus = memo(function QuoteStatus({ snap, realtime }: { snap: QuoteSnap | undefined; realtime: boolean }) {
   const now = useNow(500)
   const stream = useStreamStatus()
+  const { status: market } = useMarketStatus()
   if (!realtime) return <span className="qstatus" data-tone="closed" data-ux-block="quote-status"><span className="dot" />没有盘中实时行情，显示最近收盘</span>
-  const view = statusView(snap, stream, now, shanghaiToday())
+  const view = statusView(snap, stream, now, shanghaiToday(), market)
   return (
     <span className="qstatus" data-tone={view.tone} data-ux-block="quote-status" title={view.detail || undefined} role="status">
       <span className="dot" aria-hidden />{view.text}{view.detail && view.tone !== 'live' ? <span className="sub">· {view.detail}</span> : null}
