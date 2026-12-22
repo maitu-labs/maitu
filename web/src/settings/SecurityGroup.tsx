@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { api, ApiError } from '../api'
-import { useToast } from '../ui/Feedback'
+import { notifyUnauthorized } from '../api/endpoints'
+import { MIN_PASSWORD_CHARS, passwordTooShort } from '../loginWait'
+import { useConfirm, useToast } from '../ui/Feedback'
 import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow } from '../ui/SettingRow'
 import WorkspaceTransfer from '../WorkspaceTransfer'
@@ -14,13 +16,15 @@ export function SecurityGroup({ onAudit }: { onAudit: () => void }) {
   const [confirmPw, setConfirmPw] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [leaving, setLeaving] = useState(false)
   const toast = useToast()
-  const tooShort = newPw.length > 0 && newPw.trim().length < 8
+  const confirm = useConfirm()
+  const tooShort = newPw.length > 0 && passwordTooShort(newPw)
   const mismatch = confirmPw.length > 0 && newPw !== confirmPw
 
   const change = async () => {
     setError('')
-    if (newPw.trim().length < 8) return setError('新密码至少 8 位')
+    if (passwordTooShort(newPw)) return setError(`新密码至少 ${MIN_PASSWORD_CHARS} 位`)
     if (newPw !== confirmPw) return setError('两次输入的新密码不一样')
     setBusy(true)
     try {
@@ -37,7 +41,20 @@ export function SecurityGroup({ onAudit }: { onAudit: () => void }) {
     }
   }
 
+  const logoutAll = async () => {
+    if (!(await confirm({ title: '退出所有设备', message: '所有浏览器都会退出登录，包括现在这个，之后要重新输入密码。远程 MCP 令牌不受影响。', confirmText: '全部退出', danger: true }))) return
+    setLeaving(true)
+    try {
+      await api.logoutAll()
+      notifyUnauthorized()
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e))
+      setLeaving(false)
+    }
+  }
+
   const pw = settingText('security.password')
+  const all = settingText('security.logoutAll')
   return (
     <>
       <SettingGroup title={pw.title} description={<Desc text={pw.desc} more={pw.more} />}
@@ -51,12 +68,18 @@ export function SecurityGroup({ onAudit }: { onAudit: () => void }) {
         <div data-setting-key="security.password">
           <SettingRow title="当前密码" htmlFor="pw-old"
             control={<input id="pw-old" type="password" autoComplete="current-password" className="setting-input w-56" value={oldPw} onChange={(e) => setOldPw(e.target.value)} />} />
-          <SettingRow title="新密码" description={tooShort ? <span className="bad-text">至少 8 位</span> : '至少 8 位'} htmlFor="pw-new"
+          <SettingRow title="新密码" description={tooShort ? <span className="bad-text">至少 {MIN_PASSWORD_CHARS} 位</span> : `至少 ${MIN_PASSWORD_CHARS} 位，不能是常见密码`} htmlFor="pw-new"
             control={<input id="pw-new" type="password" autoComplete="new-password" className="setting-input w-56" aria-invalid={tooShort || undefined} value={newPw} onChange={(e) => setNewPw(e.target.value)} />} />
           <SettingRow title="再输一次新密码" description={mismatch ? <span className="bad-text">两次输入的不一样</span> : undefined} htmlFor="pw-confirm"
             control={<input id="pw-confirm" type="password" autoComplete="new-password" className="setting-input w-56" aria-invalid={mismatch || undefined} value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} />} />
         </div>
         {error && <p className="setting-error" role="alert">{error}</p>}
+      </SettingGroup>
+      <SettingGroup title="登录设备">
+        <div data-setting-key="security.logoutAll">
+          <SettingRow title={all.title} description={<Desc text={all.desc} more={all.more} />}
+            control={<button type="button" className="btn h-8 text-xs" disabled={leaving} onClick={() => void logoutAll()}>{leaving ? '正在退出…' : '全部退出'}</button>} />
+        </div>
       </SettingGroup>
       <SettingGroup title="投研工作区">
         <WorkspaceTransfer onRestored={onAudit} />

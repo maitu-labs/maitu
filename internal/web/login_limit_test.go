@@ -33,6 +33,7 @@ func limitServer(t *testing.T, opt Options) (s *Server, h http.Handler, st *stor
 	opt.PasswordHash = string(hash)
 	st = wp3Store(t)
 	s = New(opt, st, nil, nil)
+	s.loginHold = time.Millisecond
 	var offset atomic.Int64
 	base := time.Now()
 	s.now = func() time.Time { return base.Add(time.Duration(offset.Load())) }
@@ -249,14 +250,23 @@ func TestPasswordChecksAreBounded(t *testing.T) {
 	}
 }
 
+// occupyLoginGate 占住唯一的公共名额，并把排队时间缩到极短；返回释放函数。
+func occupyLoginGate(t *testing.T, s *Server) (release func()) {
+	t.Helper()
+	s.loginGate = newPasswordGate(steadyPace(1))
+	s.loginGate.maxWait = time.Millisecond
+	done := s.loginGate.Acquire(context.Background(), "attacker")
+	if done == nil {
+		t.Fatal("empty gate refused")
+	}
+	return func() { done(false) }
+}
+
 // 登录名额被占满时：新登录得到“太忙”且不算输错；已登录后的二次确认走单独名额，照常可用。
 func TestBusyLoginGateDoesNotCountOrBlockReauth(t *testing.T) {
 	s, h, _, _ := limitServer(t, Options{})
 	session := loginFrom(h, "203.0.113.70", rightLogin).Result().Cookies()
-	s.loginGate = newPasswordGate(1, 1, time.Millisecond)
-	if !s.loginGate.Acquire(context.Background()) {
-		t.Fatal("empty gate refused")
-	}
+	release := occupyLoginGate(t, s)
 	for i := range loginMaxFails * 2 {
 		w := loginFrom(h, "203.0.113.71", rightLogin)
 		if b := parseWait(t, w); w.Code != http.StatusTooManyRequests || b.Reason != "busy" || !strings.Contains(b.Error, "不算输错") {
@@ -267,7 +277,7 @@ func TestBusyLoginGateDoesNotCountOrBlockReauth(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("reauth while logins are busy = %d %s", w.Code, w.Body)
 	}
-	s.loginGate.Release()
+	release()
 	if w := loginFrom(h, "203.0.113.71", rightLogin); w.Code != http.StatusOK {
 		t.Fatalf("busy attempts were counted as failures: %d %s", w.Code, w.Body)
 	}

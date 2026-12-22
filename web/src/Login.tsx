@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Eye, EyeOff, Gauge, KeyRound, Lock, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { api, ApiError } from './api'
-import { loginWaitText, secondsLeft } from './loginWait'
+import { loginInQueue, loginWaitText, MIN_PASSWORD_CHARS, passwordTooShort, secondsLeft } from './loginWait'
 import { useTheme } from './theme'
 
 export default function Login({ needsSetup = false, onDone }: { needsSetup?: boolean; onDone: () => void }) {
@@ -15,6 +15,12 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
   // 被限制时的截止时刻（毫秒）与剩余秒数：倒计时期间不能提交，提示里的秒数跟着走。
   const [waitUntil, setWaitUntil] = useState(0)
   const [waitLeft, setWaitLeft] = useState(0)
+  const [queued, setQueued] = useState(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const { theme, toggleTheme } = useTheme()
 
   // 本机回环直连可免令牌；其余来源（含 Docker、反向代理）必须填写数据目录下 setup-token 文件中的初始化令牌（令牌不写入日志）。
@@ -47,8 +53,8 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
         setError('请填写初始化令牌')
         return
       }
-      if (password.trim().length < 8) {
-        setError('口令长度至少 8 位')
+      if (passwordTooShort(password)) {
+        setError(`口令至少 ${MIN_PASSWORD_CHARS} 位`)
         return
       }
       if (password !== confirmPwd) {
@@ -58,11 +64,17 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
     }
     setBusy(true)
     setError('')
+    // 服务端一次最多让请求等 15 秒，等得久就先告诉用户在排队。
+    const queueHint = needsSetup ? 0 : window.setTimeout(() => setQueued(true), 3000)
     try {
       if (needsSetup) {
         await api.authSetup(password, setupToken.trim())
       } else {
-        await api.login(password)
+        await loginInQueue(() => api.login(password), {
+          onQueued: () => setQueued(true),
+          sleep: (ms) => new Promise((resolve) => { window.setTimeout(resolve, ms) }),
+          active: () => mounted.current,
+        })
       }
       onDone()
     } catch (err) {
@@ -73,7 +85,9 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
       // 429 时口令没有被校验过，留着，等倒计时结束直接再点一次。
       if (!needsSetup && !(err instanceof ApiError && err.status === 429)) setPassword('')
     } finally {
+      window.clearTimeout(queueHint)
       setBusy(false)
+      setQueued(false)
     }
   }
 
@@ -138,7 +152,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
         <label className="field">
           <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink-2)]">
             <Lock className="h-3.5 w-3.5" />
-            {needsSetup ? '设置管理员口令（至少 8 位）' : '管理员口令'}
+            {needsSetup ? `设置管理员口令（至少 ${MIN_PASSWORD_CHARS} 位）` : '管理员口令'}
           </span>
           <div className="relative">
             <input
@@ -146,7 +160,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
               name="password"
               autoComplete={needsSetup ? 'new-password' : 'current-password'}
               autoFocus
-              placeholder={needsSetup ? '输入至少 8 位口令' : '输入访问口令'}
+              placeholder={needsSetup ? `输入至少 ${MIN_PASSWORD_CHARS} 位口令` : '输入访问口令'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full pr-10"
@@ -184,8 +198,14 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
           </div>
         )}
 
+        {queued && (
+          <div className="text-xs text-[var(--ink-2)]" role="status">
+            登录请求较多，已自动排队，轮到后会直接登录，请不要关闭页面。登录成功后，这台设备下次不用再排。
+          </div>
+        )}
+
         <button className="btn btn-primary h-10 w-full text-sm" disabled={busy || waitLeft > 0 || password === ''}>
-          {busy ? '处理中…' : waitLeft > 0 ? `${waitLeft} 秒后可再试` : needsSetup ? '初始化并进入终端' : '进入终端'}
+          {queued ? '排队中…' : busy ? '处理中…' : waitLeft > 0 ? `${waitLeft} 秒后可再试` : needsSetup ? '初始化并进入终端' : '进入终端'}
         </button>
       </form>
     </div>

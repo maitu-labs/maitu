@@ -224,6 +224,7 @@ CREATE TABLE job_run (id INTEGER PRIMARY KEY, job TEXT, trade_date TEXT, status 
 CREATE TABLE param_set (version TEXT PRIMARY KEY, name TEXT, params_json TEXT NOT NULL, is_active INT DEFAULT 0, created_at TEXT);
 CREATE TABLE notify_channel (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT, config_json TEXT NOT NULL, enabled INT DEFAULT 1);  -- webhook/secret 在 API 响应中打码
 CREATE TABLE web_session (token_hash TEXT PRIMARY KEY, created_at TEXT, expires_at TEXT);
+CREATE TABLE login_device (token_hash TEXT PRIMARY KEY, created_at TEXT, expires_at TEXT, last_used_at TEXT, returned INT, fails INT);  -- 登录成功过的设备，只影响登录排队
 ```
 
 - `params_version` 取配置参数的 hash。改参数后重算，新旧结果并存，方便对比。
@@ -341,7 +342,7 @@ Go 提供 JSON API，并通过 `embed` 托管前端构建产物，部署产物�
 | 设置 | 推送渠道的增删改和测试发送、调度时间 |
 
 - **鉴权**：部署在公网，必须登录。单管理员口令（bcrypt 哈希存在 config.yaml）+ HttpOnly、`SameSite=Lax` 会话 Cookie；
-  登录失败限速（按来源限制，全站失败多时只放慢不锁定，见 docs/deploy.md 1.1）；写接口校验 `Origin`；HTTPS 由反向代理（Caddy/Nginx）负责。
+  登录失败限速（按来源限制，全站失败多时只放慢不锁定，登录过的设备走单独名额，见 docs/deploy.md 1.1）；写接口校验 `Origin`；HTTPS 由反向代理（Caddy/Nginx）负责。
 - **安全边界**：exec 外部插件等同于执行任意命令，只能在 config.yaml 中配置，Web 不可修改；CSV 上传限制大小；
   推送渠道的 webhook、secret 在 API 响应中打码。
 - **配置的存放位置**：可以在 Web 上修改的内容（推送渠道、参数集、调度时间）存 DB；

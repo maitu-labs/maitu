@@ -223,6 +223,7 @@ export function auditPhrase(entry: AuditLike): string {
     case 'riskmap.settings': return '调整了风险地图参数（账户规模、每笔风险、止损与目标倍数）'
     case 'auth.setup': return '首次设置了登录口令'
     case 'auth.password': return '修改了登录密码'
+    case 'auth.logout_all': return '让所有设备退出了登录'
     case 'auth.login_failed': return loginFailedText(d)
     case 'storage.compact': return `整理了数据库空间${num(d.savedBytes) ? `，释放 ${bytesText(num(d.savedBytes))}` : ''}`
     case 'storage.prune_tick': return num(d.keepDays) === 0 ? '清空了盘口历史库' : `清理了 ${num(d.keepDays) ?? ''} 天前的盘口历史${num(d.deleted) != null ? `（${num(d.deleted)} 条）` : ''}`

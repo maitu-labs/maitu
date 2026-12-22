@@ -87,7 +87,9 @@ type Server struct {
 	runner         *job.Runner
 	pusher         *job.Pusher
 	limiter        *loginLimiter
-	loginGate      *passwordGate                     // 登录口令校验的并发上限
+	loginGate      *passwordGate                     // 登录口令校验的公共名额：来源之间轮转，放慢时每秒最多约 2 次
+	priorityGate   *passwordGate                     // 登录成功过的设备与回环直连的单独名额
+	loginHold      time.Duration                     // 放慢期间每次校验至少占用名额多久（测试缩短）
 	reauthGate     *passwordGate                     // 已登录后二次确认的并发上限，与登录分开，登录被刷时不受影响
 	checkPassword  func(hash, password []byte) error // bcrypt 校验（测试可替换）
 	loginAudit     loginAudit
@@ -169,8 +171,15 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		pusher = job.NewPusher(st, notify.Env{HTTP: c, Proxy: c}, market.CN)
 	}
 	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), checkPassword: bcrypt.CompareHashAndPassword, startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
-	srv.loginGate = newPasswordGate(loginSlots(), passwordMaxWaiting, passwordMaxWait)
-	srv.reauthGate = newPasswordGate(1, passwordMaxWaiting, passwordMaxWait)
+	srv.loginHold = loginSlowCheckHold
+	srv.loginGate = newPasswordGate(func() (int, time.Duration) {
+		if srv.limiter.Slow(srv.now()) {
+			return 1, srv.loginHold
+		}
+		return loginSlots(), 0
+	})
+	srv.priorityGate = newPasswordGate(steadyPace(1))
+	srv.reauthGate = newPasswordGate(steadyPace(1))
 	pusher.SetTrackLine(srv.pushTrackLine) // v6-W3：信号推送末尾附一行回测与上线表现（方案 0.5 C1）
 	srv.pmProposalCache.query = st.PMProposals
 	srv.trustedProxies = opt.TrustedProxies
@@ -406,9 +415,18 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	// 排队与校验不能拿着 authMu：登录被刷时会排十几秒，改口令要等它，其他登录又要等改口令。
+	hash, ok := s.checkAdminPassword(w, r, req.Password, loginText)
+	if !ok {
+		return
+	}
 	s.authMu.RLock()
 	defer s.authMu.RUnlock()
-	if !s.verifyAdminPassword(w, r, req.Password, loginText) {
+	if cur, err := s.passwordHash(r.Context()); err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	} else if cur != hash { // 校验期间口令被改过：旧口令不能再换到新会话
+		writeErr(w, http.StatusUnauthorized, "口令刚刚修改过，请用新口令登录")
 		return
 	}
 	token := newToken()
@@ -417,15 +435,34 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, r, token)
+	s.rememberDevice(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// logoutAll 退出所有设备：撤销全部会话（含当前这个），并作废全部设备标识。
+func (s *Server) logoutAll(w http.ResponseWriter, r *http.Request) {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	if err := s.store.DeleteAllSessions(r.Context()); err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.audit(r.Context(), "auth.logout_all", "admin", nil)
+	s.clearSessionCookie(w, r)
+	http.SetCookie(w, deviceCookieValue("", -1))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: s.requestIsHTTPS(r), SameSite: http.SameSiteLaxMode})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		_ = s.store.DeleteSession(r.Context(), c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: s.requestIsHTTPS(r), SameSite: http.SameSiteLaxMode})
+	s.clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

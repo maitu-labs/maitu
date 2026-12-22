@@ -93,7 +93,8 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'storage.migrationBackups', group: 'storage', title: '清理旧迁移备份', desc: '升级留下的旧库备份', more: '确认新版本正常后可以删掉。', keywords: '迁移 备份 清理' },
 
   // ---- 账户与安全 ----
-  { key: 'security.password', group: 'security', title: '修改登录密码', desc: '至少 8 位，加密存在本机', keywords: '密码 口令 登录 password' },
+  { key: 'security.password', group: 'security', title: '修改登录密码', desc: '至少 10 位，加密存在本机', more: '只对新设的密码要求，现在用的密码不受影响。改完后其他设备都要重新登录。', keywords: '密码 口令 登录 password' },
+  { key: 'security.logoutAll', group: 'security', title: '退出所有设备', desc: '让全部浏览器重新登录', more: '登录成功过的设备会被记住，有人大量试密码时不用排队；退出所有设备或改密码后全部重新计算。', keywords: '退出 登出 设备 会话 注销 logout' },
   { key: 'workspace.export', group: 'security', title: '导出投研工作区', desc: '导出成一个 JSON 文件', more: '含策略、参数集、组合、自选、选股预设、告警和笔记。', keywords: '导出 备份 工作区 json' },
   { key: 'workspace.import', group: 'security', title: '导入投研工作区', desc: '从导出的文件合并恢复', more: '已有的同一资产会跳过。', keywords: '导入 恢复 合并 工作区 json' },
 

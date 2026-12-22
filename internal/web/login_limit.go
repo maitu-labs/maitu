@@ -1,9 +1,7 @@
 package web
 
 import (
-	"context"
 	"net/netip"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +13,8 @@ import (
 //   - 单个 IPv6 /48：每个窗口最多 loginMaxNetFails 次失败。/48 很容易免费拿到，里面有 65536 个 /64，只按 /64 限制等于没限。
 //   - 全站：失败多时只放慢（同一来源两次尝试至少间隔 loginSlowGap），不锁定。
 //
-// bcrypt 的开销另由 passwordGate 限制并发。
+// 全站试口令的总速度与 bcrypt 的开销由 passwordGate 限制：放慢期间每秒最多约 2 次，来源之间公平轮转。
+// 登录成功过的设备（见 login_device.go）排队走优先名额，但单个来源与 /48 的限制照旧。
 const (
 	loginMaxFails      = 5
 	loginMaxNetFails   = 30
@@ -30,7 +29,7 @@ type limitReason string
 
 const (
 	limitNone    limitReason = ""
-	limitSource  limitReason = "source"  // 这个来源输错太多次
+	limitSource  limitReason = "source"  // 这个来源（或这台设备）输错太多次
 	limitNetwork limitReason = "network" // 所在 IPv6 /48 输错太多次
 	limitSlow    limitReason = "slow"    // 全站失败多，已放慢
 	limitBusy    limitReason = "busy"    // 正在校验的请求太多，没有轮到（不计失败）
@@ -52,11 +51,13 @@ func (a failedAttempts) record(now time.Time) failedAttempts {
 }
 
 // loginSource 是限制所用的来源：key 归并后的来源；network 仅 IPv6 有值；
-// exempt 为 true 时（回环直连、已登录后的二次确认）不计入全站失败，也不受全站放慢影响。
+// exempt 为 true 时（回环直连、已登录后的二次确认）不计入全站失败，也不受全站放慢影响；
+// known 为 true 时（登录成功过的设备）计入全站失败，但不要求两次尝试隔开 loginSlowGap。
 type loginSource struct {
 	key     string
 	network string
 	exempt  bool
+	known   bool
 }
 
 // newLoginSource 归一来源地址：IPv4 映射的 IPv6 还原成 IPv4，去掉 zone，IPv6 按 /64 归并。
@@ -138,7 +139,7 @@ func (l *loginLimiter) checkLocked(src loginSource, now time.Time) (limitReason,
 		}
 	}
 	// 只约束窗口内已经失败过的来源：没有失败记录的来源随时可以试一次。
-	if !src.exempt && now.Before(l.slowUntil) && a.count > 0 && now.Before(a.until) {
+	if !src.exempt && !src.known && now.Before(l.slowUntil) && a.count > 0 && now.Before(a.until) {
 		wait(limitSlow, a.last.Add(loginSlowGap).Sub(now))
 	}
 	return reason, left
@@ -219,49 +220,3 @@ func (l *loginLimiter) giveBackShared(t loginTicket) {
 		l.site.count--
 	}
 }
-
-const (
-	passwordMaxWaiting = 64              // 同时排队等校验的请求上限
-	passwordMaxWait    = 5 * time.Second // 最长排队时间
-	passwordBusyRetry  = 3 * time.Second // 没排到时建议多久后再试
-)
-
-// passwordGate 限制同时进行的 bcrypt 校验数，避免大量登录请求占满 CPU。排队有人数与时间上限。
-type passwordGate struct {
-	slots   chan struct{}
-	waiting chan struct{}
-	maxWait time.Duration
-}
-
-func newPasswordGate(slots, waiting int, maxWait time.Duration) *passwordGate {
-	return &passwordGate{slots: make(chan struct{}, slots), waiting: make(chan struct{}, waiting), maxWait: maxWait}
-}
-
-// loginSlots 是登录校验的并发上限：最多占一半的核，且不超过 2 个。
-func loginSlots() int { return max(1, min(2, runtime.GOMAXPROCS(0)/2)) }
-
-// Acquire 取得一个校验名额；排队已满、等太久或请求已断开时返回 false。
-func (g *passwordGate) Acquire(ctx context.Context) bool {
-	select {
-	case g.slots <- struct{}{}:
-		return true
-	default:
-	}
-	select {
-	case g.waiting <- struct{}{}:
-	default:
-		return false
-	}
-	defer func() { <-g.waiting }()
-	timer := time.NewTimer(g.maxWait)
-	defer timer.Stop()
-	select {
-	case g.slots <- struct{}{}:
-		return true
-	case <-timer.C:
-	case <-ctx.Done():
-	}
-	return false
-}
-
-func (g *passwordGate) Release() { <-g.slots }

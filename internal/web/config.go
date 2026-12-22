@@ -77,7 +77,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, setupTokenRequiredMsg)
 		return
 	}
-	pw, ok := newPasswordOK(w, req.Password, "口令长度至少 8 位")
+	pw, ok := newPasswordOK(w, req.Password)
 	if !ok {
 		return
 	}
@@ -102,6 +102,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), "auth.setup", "admin", map[string]any{"zeroConfig": true})
 	s.setSessionCookie(w, r, token)
+	s.rememberDevice(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -115,7 +116,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	np, ok := newPasswordOK(w, req.NewPassword, "新口令长度至少 8 位")
+	np, ok := newPasswordOK(w, req.NewPassword)
 	if !ok {
 		return
 	}
@@ -137,6 +138,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), "auth.password", "admin", map[string]any{"changed": true})
 	s.setSessionCookie(w, r, token)
+	s.rememberDevice(w, r) // 旧标识已随改口令全部作废，给当前设备重新发一个
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
