@@ -221,15 +221,12 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 		r.logf("✗ %v", err)
 	} else {
 		r.score(ctx, &state, &detail)
-<<<<<<< HEAD
-		r.followAfterRescore(ctx)
-=======
 		r.mu.Lock()
 		if r.stockListNote != "" {
 			detail += "；" + r.stockListNote
 		}
 		r.mu.Unlock()
->>>>>>> origin/main
+		r.followAfterRescore(ctx)
 	}
 	if state == "done" || state == "partial" {
 		date := dailySyncDate(r.now())
