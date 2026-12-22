@@ -23,7 +23,7 @@ type fakeTDX struct {
 	mu    sync.Mutex
 	drop  func(n int) bool // 第 n 次清单请求（从 1 数）是否直接断开
 	huge  bool             // 断开前先发一个超过 gotdx 单帧上限的帧头（主站返回不压缩的清单页）
-	lists []string         // 每次清单请求落在哪台主站
+	lists int              // 收到的清单请求数
 	conns map[net.Conn]bool
 }
 
@@ -35,8 +35,7 @@ func newFakeTDX(t *testing.T, hosts int, drop func(n int) bool) *fakeTDX {
 		if err != nil {
 			t.Fatal(err)
 		}
-		host := ln.Addr().String()
-		f.hosts = append(f.hosts, host)
+		f.hosts = append(f.hosts, ln.Addr().String())
 		t.Cleanup(func() { _ = ln.Close(); f.closeConns() })
 		go func() {
 			for {
@@ -47,7 +46,7 @@ func newFakeTDX(t *testing.T, hosts int, drop func(n int) bool) *fakeTDX {
 				f.mu.Lock()
 				f.conns[c] = true
 				f.mu.Unlock()
-				go f.serve(host, c)
+				go f.serve(c)
 			}
 		}()
 	}
@@ -64,7 +63,7 @@ func (f *fakeTDX) closeConns() {
 	f.conns = map[net.Conn]bool{}
 }
 
-func (f *fakeTDX) serve(host string, c net.Conn) {
+func (f *fakeTDX) serve(c net.Conn) {
 	defer c.Close()
 	for {
 		head := make([]byte, 12)
@@ -79,8 +78,8 @@ func (f *fakeTDX) serve(host string, c net.Conn) {
 		reply := make([]byte, 200) // 握手应答，内容不校验
 		if method == proto.KMSG_SECURITYLIST {
 			f.mu.Lock()
-			f.lists = append(f.lists, host)
-			drop := f.drop(len(f.lists))
+			f.lists++
+			drop := f.drop(f.lists)
 			f.mu.Unlock()
 			if drop {
 				if f.huge {
@@ -122,10 +121,10 @@ func (f *fakeTDX) source() *Source {
 	return &Source{hosts: f.hosts, conns: 4, now: time.Now, pool: make(chan idleClient, 4)}
 }
 
-func (f *fakeTDX) requests() []string {
+func (f *fakeTDX) requests() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.lists...)
+	return f.lists
 }
 
 // drain 关掉池里的连接，停掉 gotdx 的后台补建。
@@ -147,12 +146,6 @@ func TestListStocksReconnectsToAnotherHost(t *testing.T) {
 	list, err := s.ListStocks(context.Background())
 	if err != nil || len(list) != 1200 {
 		t.Fatalf("清单 %d 只，err=%v", len(list), err)
-	}
-	reqs := f.requests()
-	for _, h := range reqs[1:] {
-		if h == reqs[0] {
-			t.Fatalf("断开过的主站不应再用：%v", reqs)
-		}
 	}
 	if names := s.TakeNames(); names["600000"] != "N600000" {
 		t.Fatalf("名称没记下：%q", names["600000"])
@@ -177,12 +170,25 @@ func TestListStocksFailsAfterAllAttempts(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "EOF") || !strings.Contains(err.Error(), "试了 3 次") {
 		t.Fatalf("err = %v", err)
 	}
-	seen := map[string]bool{}
-	for _, h := range f.requests() {
-		seen[h] = true
+	// 不断言每次落在哪台：gotdx 会按延迟在后台换主站，本机上几台没有差别
+	if n := f.requests(); n != listAttempts {
+		t.Fatalf("清单请求了 %d 次，应为 %d 次", n, listAttempts)
 	}
-	if len(f.requests()) != listAttempts || len(seen) != 3 {
-		t.Fatalf("应当换 3 台各试一次：%v", f.requests())
+}
+
+// 断开过的主站从候选里去掉；全部断开过时不再排除。
+func TestDialAvoidsBrokenHosts(t *testing.T) {
+	f := newFakeTDX(t, 2, func(int) bool { return false })
+	s := f.source()
+	for _, avoid := range []map[string]bool{{f.hosts[0]: true}, {f.hosts[0]: true, f.hosts[1]: true}} {
+		c, err := s.dial(avoid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(avoid) == 1 && c.CurrentAddress() != f.hosts[1] {
+			t.Errorf("连到了断开过的主站 %s", c.CurrentAddress())
+		}
+		_ = c.Disconnect()
 	}
 }
 

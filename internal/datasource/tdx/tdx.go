@@ -177,6 +177,7 @@ func (s *Source) withClient(ctx context.Context, attempts int, fn func(*gotdx.Cl
 		}
 		addr := c.CurrentAddress()
 		ferr := fn(c)
+		broken := c.CurrentAddress()
 		s.release(c, ferr)
 		if ferr == nil || !connBroken(ferr) || ctx.Err() != nil {
 			return ferr
@@ -184,7 +185,8 @@ func (s *Source) withClient(ctx context.Context, attempts int, fn func(*gotdx.Cl
 		if try >= attempts {
 			return fmt.Errorf("%w（已换主站试了 %d 次）", ferr, try)
 		}
-		avoid[addr] = true
+		// gotdx 建连后可能在后台换到更快的主站，执行前后的地址都排除
+		avoid[addr], avoid[broken] = true, true
 		c, err = s.dial(avoid)
 	}
 }
