@@ -95,6 +95,7 @@ flowchart TB
 | 模拟盘 | `sim`（撮合和风控；所有下单都要过 `sim.Checkers`） |
 | 预测市场 | `pmsim`、`pmstrat`、`pmarb`、`pmeval` |
 | 数据质量与诊断 | `quality`、`doctor` |
+| 数字写法 | `numfmt`（告警提示、风控原因里给人看的数字） |
 
 ## 4. 三个大包里的分组
 
