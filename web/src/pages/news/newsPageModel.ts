@@ -1,6 +1,6 @@
 // V11 资讯页的纯逻辑（可被 node --test 直接导入）：路由参数、时间分组、级别筛选、键盘上下条。
 import { CATEGORY_FILTERS, type NewsCategoryFilter } from '../../notifyRules.ts'
-import { newsQuery, type NewsQueryOptions } from '../../newsLogic.ts'
+import { newsCodeKind, newsQuery, type NewsQueryOptions } from '../../newsLogic.ts'
 
 export type LevelFilter = 0 | 1 | 2 | 3
 export const LEVEL_OPTIONS: readonly { value: LevelFilter; label: string }[] = [
@@ -115,7 +115,7 @@ export function newsNoteDraft(
   if (item.url) lines.push(`原文：${item.url}`)
   lines.push('', '我的判断：')
   return {
-    target: code ? `${/^(15|16|50|51|56|58)/.test(code) ? 'fund' : 'stock'}:${code}` : 'general',
+    target: code ? `${newsCodeKind(code)}:${code}` : 'general',
     title: Array.from(item.headline).slice(0, 120).join(''),
     content: lines.join('\n'),
     tags: ['资讯', labels.category].filter(Boolean).join(','),

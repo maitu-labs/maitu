@@ -38,6 +38,7 @@ const (
 	FallbackDisabled      = "这个位置的 AI 解读已在设置里停用"
 	FallbackBudget        = "今天这个位置的 AI 额度已用完"
 	FallbackVoided        = "AI 输出里的数字没能和事实对上，已改用规则摘要"
+	FallbackOutdated      = "行情方向已经变了，先显示按最新数据写的规则摘要"
 	FallbackUnsafe        = "AI 输出未通过安全检查，已改用规则摘要"
 	FallbackFailed        = "AI 模型暂时不可用，已改用规则摘要"
 )
@@ -81,6 +82,9 @@ type Kind struct {
 	// Validate（可选）在数字核对通过后检查 AI 输出有没有越界（例如结论超出规则允许的范围）；
 	// 返回非空串时整段作废、退回规则版，返回值作为退回原因展示给用户。
 	Validate func(p *facts.Pack, text string) string
+	// Outdated（可选）判断刷新间隔内沿用的 AI 解读是否已和最新事实说反了（used 是生成当时的事实）：
+	// 返回 true 时改用最新事实的规则版，不重新调模型。
+	Outdated func(used []facts.Fact, current *facts.Pack) bool
 }
 
 // Store 是解读缓存与用量计数（*store.Store 实现）。
@@ -281,7 +285,11 @@ func (s *Service) Peek(ctx context.Context, kindName, subject string) (Insight, 
 		}
 		if latest != nil && s.Now().Sub(time.UnixMilli(latest.CreatedAt)) < k.Refresh {
 			if latest.Mode == ModeAI {
-				return s.recordInsight(k, latest, pack), nil
+				in := s.recordInsight(k, latest, pack)
+				if k.Outdated != nil && k.Outdated(in.Facts, pack) {
+					return s.ruleInsight(k, pack, FallbackOutdated, false), nil
+				}
+				return in, nil
 			}
 			return s.ruleInsight(k, pack, latest.Fallback, false), nil
 		}

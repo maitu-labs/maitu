@@ -32,7 +32,7 @@ export type StreamState = 'idle' | 'connecting' | 'connected' | 'reconnecting' |
 export type StatusTone = 'live' | 'warn' | 'closed' | 'pending'
 export type StatusView = { tone: StatusTone; text: string; detail: string }
 
-type StatusQuote = AgeInput & { time: string; date: string; trading: boolean; feed: string; source: string }
+type StatusQuote = AgeInput & { time: string; date: string; trading: boolean; feed: string; source: string; halted?: boolean }
 
 /**
  * 交易时段内按快照时刻细分的状态，与顶栏 /api/market/status 的时段同口径：
@@ -54,9 +54,10 @@ export const clockOf = (time: string): string => (time.length >= 19 ? time.slice
  * 价格旁的状态与延迟：
  *   交易中 · 10:42:15 · 1.2 秒前 · 通达信
  *   延迟 8 秒（超过 5 秒标黄）/ 推送中断 · 轮询中 / 备用源 / 行情源异常
+ *   盘前 · 最后快照 12-21 15:00:03（v9 L13-A：开盘前的状态用顶栏 /api/market/status 的说法，不写“已收盘”“未开盘”）
  *   午间休市 · 最后快照 11:30:00 / 已收盘 · 最后快照 15:00:03 / 已收盘 · 最后快照 12-10 15:00:03（不是今天）
  */
-export function statusView(q: StatusQuote | undefined, stream: StreamState, now: number, today: string): StatusView {
+export function statusView(q: StatusQuote | undefined, stream: StreamState, now: number, today: string, market?: { phase: string; label: string } | null): StatusView {
   if (!q) {
     if (stream === 'offline' || stream === 'reconnecting') return { tone: 'warn', text: '推送中断 · 轮询中', detail: '还没有收到快照' }
     return { tone: 'pending', text: '正在取实时快照…', detail: '' }
@@ -64,12 +65,14 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
   const clock = clockOf(q.time)
   const src = sourceText(q.source)
   if (q.feed === 'suspect') return { tone: 'warn', text: '报价待核 · 行情源价格异常', detail: '各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示，正常后自动恢复' }
+  if (q.halted) return { tone: 'closed', text: '停牌', detail: '' }
   if (!q.trading || q.feed === 'closed') {
     const hm = clock.slice(0, 5)
     const sameDay = q.date === today
     const when = sameDay ? clock : `${q.date.slice(5)} ${clock}`
+    if (market && (market.phase === 'pre' || market.phase === 'auction' || market.phase === 'preopen')) return { tone: 'closed', text: `${market.label} · 最后快照 ${when}`, detail: src }
     if (sameDay && hm >= '11:30' && hm < '13:00') return { tone: 'closed', text: `午间休市 · 最后快照 ${when}`, detail: src }
-    if (sameDay && hm < '09:30') return { tone: 'closed', text: `未开盘 · 最新快照 ${when}`, detail: src }
+    if (sameDay && hm < '09:30') return { tone: 'closed', text: `${hm < '09:15' ? '盘前' : sessionPhase(hm)} · 最后快照 ${when}`, detail: src }
     return { tone: 'closed', text: `已收盘 · 最后快照 ${when}`, detail: src }
   }
   const age = quoteAgeMs(q, now)
@@ -251,6 +254,13 @@ export function openTab(tabs: WatchTab[], next: WatchTab, maxTabs = 8): WatchTab
   return out.length > maxTabs ? out.slice(out.length - maxTabs) : out
 }
 
+/** 给还没有名称的标签补名称（非当前标签不会自己回写，刷新后会一直停在“名称同步中”）；没有可补的返回同一个数组。 */
+export function fillTabNames(tabs: WatchTab[], nameOf: (t: WatchTab) => string): WatchTab[] {
+  if (tabs.every((t) => t.name)) return tabs
+  const next = tabs.map((t) => { const name = t.name || nameOf(t); return name === t.name ? t : { ...t, name } })
+  return next.some((t, i) => t !== tabs[i]) ? next : tabs
+}
+
 /** 关掉一个标签，返回剩下的标签与应该切到的标签（关掉的是当前标签时切到右边一个，没有就左边一个）。 */
 export function closeTab(tabs: WatchTab[], key: string, activeKey: string): { tabs: WatchTab[]; next: WatchTab | null } {
   const idx = tabs.findIndex((t) => tabKey(t) === key)
@@ -274,6 +284,10 @@ export const PERIODS: { id: WatchPeriod; label: string }[] = [
 ]
 export const isMinutePeriod = (p: WatchPeriod): p is '1m' | '5m' | '15m' | '30m' | '60m' => p === '1m' || p === '5m' || p === '15m' || p === '30m' || p === '60m'
 export const isDailyPeriod = (p: WatchPeriod): p is '1d' | '1w' | '1M' => p === '1d' || p === '1w' || p === '1M'
+
+/** 通达信没有这几只中证指数的分时（2026-12-22 实测返回 0 点，中证1000、中证银行等都有）：只给日 / 周 / 月，不给空的分时页。 */
+const NO_MINUTE_INDICES = new Set(['000922', '000985'])
+export const hasMinuteChart = (kind: string, code: string): boolean => !(kind === 'index' && NO_MINUTE_INDICES.has(code))
 
 /** 某类标的能看哪些周期：指数只有分时与日/周/月（没有分钟 K 接口），场外基金只有日/周/月。 */
 export function periodsFor(kind: string, realtime: boolean): WatchPeriod[] {
@@ -371,7 +385,7 @@ export const WATCH_SORTS: { key: WatchSort; label: string }[] = [{ key: 'default
 export const parseWatchSort = (v: string | null | undefined): WatchSort => (v === 'up' || v === 'down' ? v : 'default')
 
 /**
- * 按今日涨跌排序（稳定）：涨幅从高到低、跌幅从低到高；还没有涨跌的（取价中、不推送、无实时）排在最后，保持原顺序。
+ * 按今日涨跌排序（稳定）：涨幅从高到低、跌幅从低到高；还没有涨跌的（取价中、停牌、无实时）排在最后，保持原顺序。
  * 默认排序原样返回同一个数组。
  */
 export function sortWatchItems<T>(items: readonly T[], pctOf: (item: T) => number | null | undefined, sort: WatchSort): readonly T[] {
@@ -394,13 +408,6 @@ export function sortWatchItems<T>(items: readonly T[], pctOf: (item: T) => numbe
  * 持仓页、选股页是别的路由（路由不保活，不和看盘页叠加）；持仓 5–20 只在它们自己的页面里也在 80 以内。
  */
 export const LIST_TOPIC_CAP = 60
-
-/** 左栏的推流说明：列表超过上限、或推流名额被占满时写一句，没有就是空串。 */
-export function feedNote(o: { realtime: number; subscribed: number; dropped: number }): string {
-  if (o.dropped > 0) return `推送名额已满，另有 ${o.dropped} 只没有实时价`
-  if (o.realtime > o.subscribed) return `共 ${o.realtime} 只，前 ${o.subscribed} 只推送实时价`
-  return ''
-}
 
 /** 外盘内盘的手数（v7-W7 紧凑写法，右栏窄时不折行）：8,520手、1.23万手、35.6万手、356万手。 */
 export function compactLots(n: number): string {

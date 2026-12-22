@@ -35,18 +35,51 @@ func QuoteNames(ctx context.Context, c *http.Client, codes []string) (map[string
 			parts = append(parts, "s_"+p+code)
 		}
 	}
+	text, err := namesText(ctx, c, parts)
+	if err != nil {
+		return nil, err
+	}
+	return parseQuoteNames(text), nil
+}
+
+// KeyedNames 按带市场前缀的代码（sh000922）查名称，返回同样的键。指数用它：000922 不带前缀时是深市的佳电股份。
+func KeyedNames(ctx context.Context, c *http.Client, keys []string) (map[string]string, error) {
+	out := map[string]string{}
+	for start := 0; start < len(keys); start += QuoteNamesBatch {
+		batch := keys[start:min(start+QuoteNamesBatch, len(keys))]
+		parts := make([]string, len(batch))
+		for i, k := range batch {
+			parts[i] = "s_" + k
+		}
+		text, err := namesText(ctx, c, parts)
+		if err != nil {
+			return out, err
+		}
+		for _, k := range batch {
+			if _, rest, ok := strings.Cut(text, "v_s_"+k+"=\""); ok {
+				line, _, _ := strings.Cut(rest, "\"")
+				if f := strings.Split(line, "~"); len(f) > 2 {
+					out[k] = strings.TrimSpace(f[1])
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func namesText(ctx context.Context, c *http.Client, parts []string) (string, error) {
 	if len(parts) == 0 {
-		return map[string]string{}, nil
+		return "", nil
 	}
 	body, err := ds.GetBodyOnce(ctx, c, "https://qt.gtimg.cn/q="+strings.Join(parts, ","), nil)
 	if err != nil {
-		return nil, fmt.Errorf("腾讯报价取名称：%w", err)
+		return "", fmt.Errorf("腾讯报价取名称：%w", err)
 	}
 	text, err := simplifiedchinese.GBK.NewDecoder().String(string(body))
 	if err != nil {
-		return nil, fmt.Errorf("腾讯报价取名称：GBK 解码：%w", err)
+		return "", fmt.Errorf("腾讯报价取名称：GBK 解码：%w", err)
 	}
-	return parseQuoteNames(text), nil
+	return text, nil
 }
 
 // parseQuoteNames 解析简版报价，返回 代码 → 名称；查无此代码的行（v_pv_none_match 等）忽略。

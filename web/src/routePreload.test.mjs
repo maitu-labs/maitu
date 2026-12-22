@@ -87,7 +87,7 @@ test('the boot script preloads the current page chunks', () => {
   const manifest = { f: ['/assets/WatchPage-a.js', '/assets/WatchPage-a.css', '/assets/TodayPage-b.js'], p: { quote: [0, 1], overview: [2] }, r: routePrefixes() }
   const watch = runBoot({ hash: '#/watch/stock/600519', manifest })
   assert.deepEqual(watch.head.map((el) => [el.rel, el.href]), [['modulepreload', '/assets/WatchPage-a.js'], ['preload', '/assets/WatchPage-a.css']])
-  assert.equal(watch.head[0].crossOrigin, '')
+  assert.ok(watch.head.every((el) => el.crossOrigin === ''), '样式表预加载也带 crossorigin，否则与 Vite 插入的样式表对不上，控制台报“预加载没用上”（P2-13）')
   assert.equal(watch.head[1].as, 'style')
   const today = runBoot({ hash: '', manifest })
   assert.deepEqual(today.head.map((el) => el.href), ['/assets/TodayPage-b.js'])

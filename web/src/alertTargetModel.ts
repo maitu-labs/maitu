@@ -10,7 +10,7 @@ export type AlertOp = 'gte' | 'lte'
  * 一只告警标的的现价：price 为最新价，changePct 为今日（加密为 24 小时）涨跌幅（百分数，1.2 表示 +1.2%）。
  * trading 为 false 表示非交易时段，价格是收盘价，显示成“收盘”。
  */
-export type AlertQuote = { price: number; changePct: number | null; trading?: boolean; time?: string }
+export type AlertQuote = { price: number; changePct: number | null; trading?: boolean; time?: string; halted?: boolean }
 
 /** 设告警弹窗的快捷预设（方案 5.4 节，只有这 5 个）：相对现价的百分比。正数设“上穿或达到”，负数设“下穿或达到”。 */
 export const PRICE_PRESETS = [3, 5, -3, -5, -8] as const
@@ -58,6 +58,7 @@ export function priceText(kind: AlertKind, price: number): string {
  * “现价”；非交易时段写“收盘”。午休（11:30–13:00）行情也标成非交易，但价格是上午收市价，写“午休”，不冒充收盘价。
  */
 export function priceLabel(quote: AlertQuote): string {
+  if (quote.halted) return '停牌'
   if (quote.trading !== false) return '现价'
   const m = /(\d{2}):(\d{2})(?::\d{2})?$/.exec(quote.time ?? '')
   const hm = m ? Number(m[1]) * 100 + Number(m[2]) : -1
@@ -67,7 +68,7 @@ export function priceLabel(quote: AlertQuote): string {
 /** 弹窗顶部的“现价 1,519.00（+0.17%）”；非交易时段写“收盘”。 */
 export function quoteText(kind: AlertKind, quote: AlertQuote): string {
   const price = `${priceLabel(quote)} ${priceText(kind, quote.price)}`
-  return quote.changePct == null || !Number.isFinite(quote.changePct) ? price : `${price}（${signedPct(quote.changePct)}）`
+  return quote.halted || quote.changePct == null || !Number.isFinite(quote.changePct) ? price : `${price}（${signedPct(quote.changePct)}）`
 }
 
 export type TriggerDistance = {
@@ -90,6 +91,8 @@ export const PASSED_TIP = '条件此刻已满足：告警只在穿越阈值的�
  */
 export function triggerDistance(rule: { kind: AlertKind; metric: string; op: AlertOp; threshold: number }, quote: AlertQuote | undefined): TriggerDistance | null {
   if (!quote || !Number.isFinite(quote.price) || quote.price <= 0) return null
+  // 停牌：价格不会动，告警也不评估，不写“距触发”。
+  if (quote.halted && (rule.metric === 'price' || rule.metric === 'change_pct')) return { current: '停牌', distance: '', state: 'far' }
   if (rule.metric === 'price') {
     const current = `${priceLabel(quote)} ${priceText(rule.kind, quote.price)}`
     const gap = (rule.threshold / quote.price - 1) * 100

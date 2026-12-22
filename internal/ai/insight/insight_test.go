@@ -391,3 +391,33 @@ func TestValidateRejectsOutOfBoundsOutput(t *testing.T) {
 		t.Fatalf("validate pass = %+v %v", in, err)
 	}
 }
+
+// v9 L13-A：刷新间隔内沿用的 AI 解读和最新事实说反了时，换成最新事实的规则版，不重新调模型；没说反照旧沿用。
+func TestOutdatedAIFallsBackToRule(t *testing.T) {
+	model := &fakeModel{configured: true, reply: goodReply}
+	svc, _, d := newService(t, model, time.Hour)
+	k := d.kind(time.Hour)
+	k.Name = "demo2"
+	k.Outdated = func(used []facts.Fact, current *facts.Pack) bool {
+		return used[0].Value > 2000 && current.Facts[0].Value < 2000
+	}
+	if err := svc.Register(k); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if in, err := svc.Generate(ctx, "demo2", "x", false); err != nil || in.Mode != ModeAI {
+		t.Fatalf("generate = %+v %v", in, err)
+	}
+	d.set(3000)
+	if in, err := svc.Peek(ctx, "demo2", "x"); err != nil || in.Mode != ModeAI || !in.FactsChanged {
+		t.Fatalf("same direction keeps the AI text: %+v %v", in, err)
+	}
+	d.set(1000)
+	in, err := svc.Peek(ctx, "demo2", "x")
+	if err != nil || in.Mode != ModeRule || in.Pending || in.Fallback != FallbackOutdated || !strings.Contains(in.Headline, "1,000") {
+		t.Fatalf("outdated = %+v %v", in, err)
+	}
+	if n := model.callCount(); n != 1 {
+		t.Fatalf("model calls = %d", n)
+	}
+}

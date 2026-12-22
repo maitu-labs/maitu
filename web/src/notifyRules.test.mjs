@@ -212,7 +212,7 @@ test('home page shows a compact top-right notice instead of only the bell', asyn
   assert.match(center, /className="notify-bar-row"[^>]*data-notify-placement="float"/)
   assert.doesNotMatch(center, /notify-stack/, 'no floating card stack any more')
   const css = readFileSync(new URL('./ui/shell.css', import.meta.url), 'utf8')
-  assert.match(css, /\.notify-bar-row \{[^}]*position: fixed;[^}]*bottom: 16px;[^}]*justify-content: center;[^}]*pointer-events: none;/)
+  assert.match(css, /\.notify-bar-row \{[^}]*position: fixed;[^}]*bottom: calc\(16px \+ var\(--notify-lift, 0px\)\);[^}]*justify-content: center;[^}]*pointer-events: none;/)
   assert.doesNotMatch(css, /\.notify-bar-row \{[^}]*\btop:/, 'not under the top bar any more')
   assert.match(css, /@keyframes notify-bar-in \{ from \{ opacity: 0; transform: translateY\(6px\)/, 'slides up from below')
   assert.doesNotMatch(css, /\.notify-bar-row \{[^}]*position: sticky;/, 'must not take space in the document flow')

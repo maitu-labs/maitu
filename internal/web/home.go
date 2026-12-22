@@ -161,6 +161,12 @@ func (s *Server) homeAmountFor(snap *job.HomeMarketSnapshot) homeAmount {
 	if a.DataDay == "" {
 		a.DataDay = snap.Day
 	}
+	if scanBeforeOpen(snap) && !pa.holiday && pa.basis != "" {
+		// v9 L13-A（v7 终审 P2-2）：交易日开盘前扫到的（例如凌晨部署后补扫的一轮）是上一交易日全天，记在那一天名下，不当成今天的成交额；
+		// 这时不比放量缩量。
+		a.DataDay, a.Final = pa.basis, true
+		return a
+	}
 	same, total, day, ok, fullDay := s.home.market.AmountCompare(a.DataDay, snap.AsOf)
 	// 基准日按交易日历定（数据日的上一个交易日）；日历读不到时退回“早于数据日的最近一天”。
 	basis := pa.basis
@@ -179,6 +185,11 @@ func (s *Server) homeAmountFor(snap *job.HomeMarketSnapshot) homeAmount {
 		a.PrevDay = day // 只有同一时刻可比，没有可靠的全天
 	}
 	return a
+}
+
+// scanBeforeOpen：这一轮是扫描日 9:25 集合竞价撮合之前扫的，今天还没有成交，数据是上一交易日的收盘。
+func scanBeforeOpen(snap *job.HomeMarketSnapshot) bool {
+	return snap.AsOf.In(ds.Shanghai).Format(time.DateOnly) == snap.Day && minuteOfDay(snap.AsOf) < 9*60+25
 }
 
 // homeBreadthView 是一轮全市场扫描的对外视图（家数、涨跌停、成交额与较上一交易日）。

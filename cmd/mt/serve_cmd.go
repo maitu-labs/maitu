@@ -288,7 +288,10 @@ func cmdServe(args []string) error {
 	if *schedule {
 		scheduler := job.NewScheduler(a.runner, pusher)
 		scheduler.SetInitGate(initializer.CorePending)
-		a.runner.Go(scheduler.Run)
+		a.runner.Go(func(ctx context.Context) {
+			a.runner.RecheckHeldFollows(ctx) // 上次退出前没来得及重新评估的策略，数据已补齐就补评一次；做完再开始调度，不和每日同步抢任务槽
+			scheduler.Run(ctx)
+		})
 		a.runner.Go(job.NewTrackRecorder(a.runner).Run) // V6 信号战绩：选股预设留档、到期评估、预设回测
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
 		if a.crypto.Configured() || a.crypto.PerpConfigured() {
