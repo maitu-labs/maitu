@@ -102,7 +102,12 @@ func (m holdingMark) amounts(qty float64) (value, dayPnL, prevValue float64, ok 
 //
 // 只读：账户用 job.PreviewSim 在内存里回放（不写撮合结果），不改 GET /api/sim/accounts/{id}、撮合、净值与风控。
 // 交易时段（即将开盘、交易中、午间休市、收盘竞价）按实时价估市值、今日盈亏和总资产（estimated=true）；
-// 其余时段 estimated=false，金额字段为空，页面照旧显示收盘口径。可卖数量与下一个成交日任何时段都给。
+// 其余时段 estimated=false。可卖数量与下一个成交日任何时段都给。
+//
+// v9 L13-A（v7 终审 P2-19）：交易日收盘后到零点也给当天的金额（basis=close / daily）。模拟盘回放只到昨天（docs/sim.md “撮合截止”），
+// 当天日线入库后账户视图仍停在上一个交易日，所以这一段不能退回账户视图，要在这里算：当天日线已入库的持仓按日线收盘价，
+// 还没入库的按 15:00 的收盘报价，逐只切换；停牌、除权日、报价待核的处理与盘中同一套（atCloseReason）。
+// 盘前、集合竞价与休市日金额为空，页面显示账户视图的收盘口径。
 
 type holdingsLiveRow struct {
 	Code string  `json:"code"`
@@ -126,15 +131,27 @@ type holdingsLiveRow struct {
 	// Reason：quoted=false 时为什么按收盘价计：missing 暂无报价 | suspect 报价待核 | halted 停牌 | exrights 今日除权。
 	Reason    string `json:"reason,omitempty"`
 	QuoteTime string `json:"quoteTime,omitempty"`
+	// Daily：price 是已入库的当天日线收盘价（收盘后日线同步到这一只了），不是报价。
+	Daily bool `json:"daily,omitempty"`
 }
+
+// 金额的口径（holdingsLiveResponse.Basis）。
+const (
+	liveBasisLive  = "live"  // 交易时段：实时价估算
+	liveBasisClose = "close" // 收盘后、当天日线还没到齐：15:00 的收盘报价
+	liveBasisDaily = "daily" // 收盘后、当天日线已入库
+)
 
 type holdingsLiveResponse struct {
 	AsOf       string `json:"asOf"`
 	Phase      string `json:"phase"` // 与 GET /api/market/status 同一套：holiday|pre|auction|preopen|open|lunch|closing|closed
 	PhaseLabel string `json:"phaseLabel"`
-	// Estimated：交易时段为 true，下面的金额按实时价估算；为 false 时金额为空，页面显示收盘口径。
-	Estimated bool    `json:"estimated"`
-	Cash      float64 `json:"cash"`
+	// Estimated：金额按实时价估算（交易时段；15:00 刚过、收盘价还没出来的几秒也算）。
+	Estimated bool `json:"estimated"`
+	// Basis：金额的口径 live | close | daily；为空时没有金额，页面显示账户视图的收盘口径。Day 是金额所属的日期。
+	Basis string  `json:"basis,omitempty"`
+	Day   string  `json:"day,omitempty"`
+	Cash  float64 `json:"cash"`
 	// Equity：现金 + 持仓市值。取到实时价的按实时价，其余（rows[].reason 非空）按本地收盘价计入，今日盈亏记 0、不进 DayPnLPct 的分母。
 	Equity    *float64          `json:"equity"`
 	Value     *float64          `json:"value"`
@@ -165,6 +182,46 @@ const simLiveMaxAge = 2 * time.Minute
 
 // estimatedPhases：按实时价估算的时段。集合竞价（09:15–09:25）的价格还在变、可撤单，不算；09:25 撮合后到收盘算。
 var estimatedPhases = map[string]bool{"preopen": true, "open": true, "lunch": true, "closing": true}
+
+// closeQuoteSettled 报告收盘报价是否已定格：行情引擎 15:05 之后才停止更新，这之后取到的就是收盘价；
+// 15:00–15:05 之间要每只报价的时间都到了 15:00（收盘竞价的成交价可能晚几秒才出来）。times 为 YYYY-MM-DD HH:MM:SS，空的不看。
+func closeQuoteSettled(now time.Time, times []string) bool {
+	local := now.In(ds.Shanghai)
+	if minuteOfDay(local) > 15*60+5 {
+		return true
+	}
+	for _, t := range times {
+		if len(t) >= 19 && t[11:19] < "15:00:00" {
+			return false
+		}
+	}
+	return true
+}
+
+// dailyMark 返回一只持仓按已入库的当天日线收盘价的估值价；15:30 定稿之前、当天没有日线（停牌、还没同步到）时 ok=false。
+// preClose 是当天报价给的昨收（报价可信时才传，否则传 0）：优先用它，与入库之前同一个数，切换时今日盈亏不变；
+// 没有时用前一根收盘 ÷ 除权乘数。
+func (s *Server) dailyMark(ctx context.Context, code string, preClose float64, now time.Time) (holdingMark, bool) {
+	today := now.In(ds.Shanghai).Format(time.DateOnly)
+	if ds.LatestFinalDate(now) != today {
+		return holdingMark{}, false
+	}
+	bars, err := s.store.StockBars(ctx, code, now.In(ds.Shanghai).AddDate(0, 0, -30).Format(time.DateOnly))
+	if err != nil || len(bars) == 0 {
+		return holdingMark{}, false
+	}
+	last := bars[len(bars)-1]
+	if last.Date != today || !(last.Close > 0) {
+		return holdingMark{}, false
+	}
+	if !(preClose > 0) && len(bars) > 1 {
+		preClose = bars[len(bars)-2].Close
+		if last.Mult > 0 {
+			preClose /= last.Mult
+		}
+	}
+	return holdingMark{Price: last.Close, PreClose: preClose}, true
+}
 
 // simOrdersPrint 是一个账户全部委托的指纹（编号、状态、数量），任何提交、撤单、撮合都会改变它。
 func simOrdersPrint(orders []sim.Order) string {
@@ -256,6 +313,21 @@ func atCloseReason(mark holdingMark, q LiveQuote, quoted bool, ref holdingRef, t
 	return ""
 }
 
+// dailyMarkSane：入库的当天收盘价同样过一次护栏（与报价同一套），离谱时不用它，仍按报价那一侧处理。
+func dailyMarkSane(m holdingMark, ref holdingRef) bool {
+	if !(ref.Close > 0) {
+		return true
+	}
+	ok, _ := quote.SanePriceAged(m.Price, m.PreClose, ref.Close, ref.Lag, ref.Limit)
+	return ok
+}
+
+// minuteOfDay 是北京时间当天的分钟数。
+func minuteOfDay(t time.Time) int {
+	l := t.In(ds.Shanghai)
+	return l.Hour()*60 + l.Minute()
+}
+
 var simLiveErrLog struct {
 	mu sync.Mutex
 	at time.Time
@@ -317,27 +389,41 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 			resp.CloseDate = p.PriceDate
 		}
 	}
-	if !resp.Estimated {
+	afterClose := st.Phase == "closed"
+	if !resp.Estimated && !afterClose {
 		return resp, nil
 	}
 	quotes, qerr := s.liveQuotesFor(ctx, secs)
 	today := local.Format(time.DateOnly)
 	snap := todaySnapshot(s.home.market.Status().Snapshot, today)
+	if afterClose && snap != nil && minuteOfDay(snap.AsOf) < 15*60 {
+		snap = nil // 收盘后不拿盘中那一轮扫描的价当收盘价
+	}
 	cost := map[string]float64{}
 	for _, p := range v.State.Positions {
 		cost[p.Code] = p.Cost
 	}
 	var value, dayPnL, prevValue, pnl, costSum float64
-	quotedRows := 0
+	quotedRows, dailyRows := 0, 0
+	var quoteTimes []string
 	for i := range resp.Rows {
 		row := &resp.Rows[i]
 		q, quoted := quotes[row.Kind+":"+row.Code]
 		ref := holdingRefFor(row.Kind, row.Code, row.Close, row.CloseDate, now)
 		mark := markHolding(q, quoted, snap, row.Code, ref)
+		if afterClose {
+			pre := 0.0
+			if quoted && !mark.Suspect && q.Date == today {
+				pre = q.PreClose
+			}
+			if m, ok := s.dailyMark(ctx, row.Code, pre, now); ok && dailyMarkSane(m, ref) {
+				mark, q, quoted, row.Daily = m, LiveQuote{}, false, true // 有当天日线：不是停牌，也不再看报价是否待核
+			}
+		}
 		c := cost[row.Code]
 		if reason := atCloseReason(mark, q, quoted, ref, today); reason != "" {
 			// 没有可用的实时价：按本地收盘价计入市值和总资产，今日盈亏记 0（Fable 评审 #153 第 1 条，方案 5.1 第 2 条已更正）
-			row.Reason = reason
+			row.Reason, row.Daily = reason, false
 			switch reason {
 			case "suspect":
 				row.Suspect = true
@@ -365,6 +451,11 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 		}
 		value, dayPnL, prevValue, pnl, costSum = value+val, dayPnL+d, prevValue+pv, pnl+val-c, costSum+c
 		quotedRows++
+		if row.Daily {
+			dailyRows++
+		} else {
+			quoteTimes = append(quoteTimes, mark.Time)
+		}
 	}
 	if qerr != nil {
 		logSimLiveQuoteErr(qerr, now)
@@ -372,10 +463,24 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 	if len(resp.Rows) > 0 && quotedRows == 0 {
 		// 一只都没取到：不出盘中合计，页面整体显示收盘口径。原始错误只进日志，不显示在页面上（Fable 评审 #153 第 2 条）
 		resp.Note = "实时报价暂时取不到，金额按收盘口径显示"
+		if afterClose {
+			resp.Note = "今天的收盘报价暂时取不到，金额按上一个收盘价显示"
+		}
 		for i := range resp.Rows {
 			resp.Rows[i].Value, resp.Rows[i].PnL, resp.Rows[i].PnLPct = nil, nil, nil
 		}
 		return resp, nil
+	}
+	resp.Day = today
+	switch {
+	case !afterClose:
+		resp.Basis = liveBasisLive
+	case dailyRows == quotedRows && dailyRows > 0:
+		resp.Basis = liveBasisDaily
+	case closeQuoteSettled(now, quoteTimes):
+		resp.Basis = liveBasisClose
+	default:
+		resp.Basis, resp.Estimated = liveBasisLive, true
 	}
 	resp.Value, resp.DayPnL, resp.PnL = floatPtr(value), floatPtr(dayPnL), floatPtr(pnl)
 	resp.Equity = floatPtr(v.State.Cash + value)

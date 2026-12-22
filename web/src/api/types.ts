@@ -1185,7 +1185,7 @@ export type HomeBreadth = {
   total: number; up: number; flat: number; down: number; halted: number
   limitUp: number; limitDown: number; broken: number; amountSH: number; amountSZ: number; amountBJ: number
 }
-export type HomeAmount = { today: number; sh: number; sz: number; bj: number; comparable: boolean; prevSame?: number; prevTotal?: number; prevDay?: string }
+export type HomeAmount = { today: number; sh: number; sz: number; bj: number; comparable: boolean; prevSame?: number; prevTotal?: number; prevDay?: string; /** 成交额所属的交易日（盘前、休市日是上一交易日）。 */ dataDay?: string }
 export type HomeMarket = {
   phase: MarketStatus
   indices: HomeIndexQuote[]; indicesAsOf: string; indicesError: string
@@ -1878,13 +1878,19 @@ export type SimLiveRow = {
   quoted: boolean; suspect?: boolean; quoteTime?: string
   /** quoted=false 时为什么按收盘价计：暂无报价、报价待核、停牌、今日除权。value、pnl 按 close 计，dayPnL 为空。 */
   reason?: 'missing' | 'suspect' | 'halted' | 'exrights'
+  /** price 是已入库的当天日线收盘价（收盘后同步到这一只了）。 */
+  daily?: boolean
 }
 export type SimLive = {
   asOf: string
   /** 与 /api/market/status 的 phase 同一套。 */
   phase: string; phaseLabel: string
-  /** 交易时段为 true：金额按实时价估算；false 时金额为空，页面显示收盘口径。 */
+  /** 金额按实时价估算（交易时段）。 */
   estimated: boolean
+  /** 金额的口径：live 实时价估算、close 收盘后按 15:00 的收盘报价、daily 当天日线已入库；没有时金额为空，页面显示账户视图的收盘口径。 */
+  basis?: 'live' | 'close' | 'daily'
+  /** 金额所属的日期（YYYY-MM-DD），basis 有值时才有。 */
+  day?: string
   cash: number
   equity: number | null; value: number | null; dayPnL: number | null; dayPnLPct: number | null; pnl: number | null; pnlPct: number | null
   rows: SimLiveRow[]

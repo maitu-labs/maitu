@@ -7,7 +7,7 @@ import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
 import { useSystemNotifier } from '../hooks/useSystemNotifier'
 import { useNewsPrefs } from '../hooks/useNewsPrefs'
-import { TOAST_CRITICAL_SELECTORS, TOAST_SOFT_SELECTORS, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
+import { TOAST_CRITICAL_SELECTORS, TOAST_LIFT_SELECTORS, TOAST_SOFT_SELECTORS, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
 import { mergedNoticeContent, systemNoticeContent } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
@@ -325,7 +325,7 @@ export function NotificationCenter() {
       return out
     }
     // 三个角不再退回底部居中：先让开全部受保护区域，让不开只让关键区域（现价、五档、逐笔、下单），仍不行就留在原角。
-    const next = placeFullStack(prefs.toastPosition, viewport, prefs.toastMax, boxes(TOAST_CRITICAL_SELECTORS), boxes(TOAST_SOFT_SELECTORS))
+    const next = placeFullStack(prefs.toastPosition, viewport, prefs.toastMax, boxes(TOAST_CRITICAL_SELECTORS), boxes(TOAST_SOFT_SELECTORS), boxes(TOAST_LIFT_SELECTORS))
     setPlacement(cur => cur.position === next.position && cur.inset === next.inset && cur.lift === next.lift && cur.covers === next.covers ? cur : next)
   }, [prefs.toastPosition, prefs.toastMax])
   useLayoutEffect(() => { if (shownSig) place() }, [place, shownSig])
@@ -343,7 +343,7 @@ export function NotificationCenter() {
   // 新的一条在最靠边的位置（底部的在最下面，右上的在最上面），旧的往里挤。
   return (
     <div ref={rowRef} className="notify-bar-row" aria-label="资讯通知" aria-live="polite" role="region" data-notify-placement="float"
-      data-position={placement.position} data-wanted-position={prefs.toastPosition} data-covers={placement.covers}
+      data-position={placement.position} data-wanted-position={prefs.toastPosition} data-covers={placement.covers} data-lifted={placement.position === 'bottom-center' && placement.lift > 0 ? '' : undefined}
       style={{ '--notify-inset': `${Math.round(placement.inset)}px`, '--notify-lift': `${Math.round(placement.lift)}px` } as CSSProperties}>
       {shown.map(toast => <ToastBar key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onFold={() => fold(toast.key)} onOpen={href => open(toast, href)} />)}
     </div>

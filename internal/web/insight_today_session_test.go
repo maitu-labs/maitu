@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"market-thermometer/internal/ai/facts"
 	"market-thermometer/internal/job"
 )
 
@@ -126,5 +127,29 @@ func TestTodayBriefSaysNoTemperature(t *testing.T) {
 	in := briefInput(briefPhaseLive)
 	if text := todayBriefRule(todayBriefFacts(in)); strings.Contains(text, "温度没算出") {
 		t.Fatalf("算出来的日子不写：\n%s", text)
+	}
+}
+
+// v9 L13-A（v7 终审 P2-3）：沿用中的 AI 速览和最新数据方向相反时算过时（10:02 速览“放量 1.48%”、成交额格“缩量 −1.51%”）。
+func TestTodayBriefOutdated(t *testing.T) {
+	pack := func(same *float64, up, down int) *facts.Pack {
+		in := briefInput(briefPhaseLive)
+		in.SameChg, in.Up, in.Down = same, up, down
+		return todayBriefFacts(in)
+	}
+	used := pack(fp(1.48), 3120, 1800).Facts
+	for _, c := range []struct {
+		name string
+		now  *facts.Pack
+		want bool
+	}{
+		{"放量变缩量", pack(fp(-1.51), 3120, 1800), true},
+		{"仍放量，只是数值变了", pack(fp(3.2), 2900, 2000), false},
+		{"涨多跌少变跌多涨少", pack(fp(1.5), 1900, 3000), true},
+		{"没有可比的数", pack(nil, 3120, 1800), false},
+	} {
+		if got := todayBriefOutdated(used, c.now); got != c.want {
+			t.Errorf("%s：%v，应为 %v", c.name, got, c.want)
+		}
 	}
 }

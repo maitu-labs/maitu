@@ -1,5 +1,5 @@
 import type { HomeMarket } from '../../api/types'
-import { amountCompareShort, arrow, brokenRate, clockText, countText, moneyText, pctText, toneOf } from './todayModel'
+import { amountCompareShort, amountWhen, arrow, brokenRate, countText, moneyText, pctText, toneOf } from './todayModel'
 import { Sparkline } from './Sparkline'
 import { HelpTip } from '../../ui/HelpTip'
 import { Term } from '../../ui/Term'
@@ -17,7 +17,8 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
   const indices = data?.indices ?? []
   const b = data?.sufficient ? data.breadth : undefined
   const cmp = amountCompareShort(data?.amount, data?.asOf)
-  const scanAt = clockText(data?.asOf, today)
+  const scanAt = amountWhen(data?.sufficient ? data.amount : null, data?.asOf, today)
+  const pastDay = !!data?.amount?.dataDay && !!today && data.amount.dataDay !== today
   const rate = b ? brokenRate(b) : null
   const traded = b ? b.up + b.flat + b.down : 0
   return (
@@ -46,7 +47,7 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
         <div className="idx-name"><span>沪深<Term k="turnoverValue">成交额</Term></span>{scanAt && <span className="mono text-[var(--ink-3)]">{scanAt}</span>}</div>
         {data?.sufficient && data.amount ? <>
           <div className="idx-val">{moneyText(data.amount.today)}</div>
-          {cmp.text ? <div className={`idx-chg ${cmp.tone}`} title={cmp.title}>{cmp.text}</div> : <div className="note" title="暂无上一交易日的成交额可比">—</div>}
+          {cmp.text ? <div className={`idx-chg ${cmp.tone}`} title={cmp.title}>{cmp.text}</div> : pastDay ? null : <div className="note" title="暂无上一交易日的成交额可比">—</div>}
           {data.amount.bj > 0 && <div className="note">北交所另有 {moneyText(data.amount.bj)}</div>}
         </> : <div className="note mt-1">{data?.reason || '正在扫描全市场行情…'}</div>}
       </div>
