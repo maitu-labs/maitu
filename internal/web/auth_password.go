@@ -1,7 +1,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -76,7 +78,8 @@ func (s *Server) verifyAdminPassword(w http.ResponseWriter, r *http.Request, raw
 	src, gate, failed := newLoginSource(c.ip, c.loopback || text.signedIn), s.loginGate, loginFailed
 	shown := src.key
 	if text.signedIn {
-		src.key, src.network = "reauth|"+src.key, ""
+		// 按会话计数而不是按地址：外人没有会话，挡不住主人；会话被盗用时换地址也绕不过限制。
+		src.key, src.network = "reauth|"+sessionKey(r), ""
 		gate, failed = s.reauthGate, reauthFailed
 	}
 	ticket, reason, left := s.limiter.Reserve(src, s.now())
@@ -99,8 +102,9 @@ func (s *Server) verifyAdminPassword(w http.ResponseWriter, r *http.Request, raw
 		s.limiter.Release(ticket)
 		return true
 	}
+	slowStarted := s.limiter.Fail(ticket, s.now())
 	s.noteLogin(failed, shown, s.now())
-	if ticket.slowStarted {
+	if slowStarted {
 		s.noteLoginSlowed(r.Context(), s.now())
 	}
 	if reason, left := s.limiter.Check(src, s.now()); reason != limitNone {
@@ -109,6 +113,16 @@ func (s *Server) verifyAdminPassword(w http.ResponseWriter, r *http.Request, raw
 		writeErr(w, text.wrongStatus, text.wrong)
 	}
 	return false
+}
+
+// sessionKey 是会话 Cookie 的哈希，用作二次确认的计数键（不在内存里留会话令牌原文）。
+func sessionKey(r *http.Request) string {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(c.Value))
+	return hex.EncodeToString(sum[:])
 }
 
 // writePasswordWait 写出“要等多久、为什么”：error 是给人看的一句话，reason 与 retryAfterSec 供页面倒计时。

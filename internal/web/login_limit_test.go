@@ -291,6 +291,47 @@ func TestLoginLockDoesNotBlockSignedInReauth(t *testing.T) {
 	}
 }
 
+// 会话被盗用时，换来源地址绕不过二次确认的限制。
+func TestReauthLimitFollowsSession(t *testing.T) {
+	_, h, _, _ := limitServer(t, Options{})
+	cookie := loginFrom(h, "203.0.113.90", rightLogin).Result().Cookies()[0]
+	for i := range loginMaxFails + 1 {
+		w := wp3Request(h, http.MethodPost, "/api/auth/password", `{"oldPassword":"wrong-guess","newPassword":"replacement-fixture"}`,
+			fmt.Sprintf("198.51.100.%d:7000", i+1), map[string]string{"Cookie": cookie.Name + "=" + cookie.Value})
+		if (w.Code == http.StatusTooManyRequests) != (i == loginMaxFails) {
+			t.Fatalf("attempt %d = %d %s", i, w.Code, w.Body)
+		}
+	}
+}
+
+// 只有确认的失败才会让全站放慢：没排到名额或口令正确的预记不算。
+func TestSlowModeStartsOnlyOnConfirmedFailure(t *testing.T) {
+	l, now := newLoginLimiter(), time.Unix(1000, 0)
+	reserve := func(i int) loginTicket {
+		ticket, reason, _ := l.Reserve(newLoginSource(fmt.Sprintf("198.51.100.%d", i), false), now)
+		if reason != limitNone {
+			t.Fatalf("source %d refused: %s", i, reason)
+		}
+		return ticket
+	}
+	for i := range loginSlowThreshold - 1 {
+		if l.Fail(reserve(i), now) {
+			t.Fatalf("slowed down after %d failures", i+1)
+		}
+	}
+	l.Refund(reserve(100))
+	l.Release(reserve(101))
+	if now.Before(l.slowUntil) {
+		t.Fatal("unconfirmed attempts slowed the site down")
+	}
+	if !l.Fail(reserve(102), now) || !now.Before(l.slowUntil) {
+		t.Fatal("threshold failure did not start slow mode")
+	}
+	if l.Fail(reserve(103), now) {
+		t.Fatal("slow mode reported as started twice")
+	}
+}
+
 func TestRefundKeepsEarlierFailures(t *testing.T) {
 	l, now := newLoginLimiter(), time.Unix(1000, 0)
 	src := newLoginSource("2001:db8::1", false)

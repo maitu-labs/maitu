@@ -83,8 +83,6 @@ type loginTicket struct {
 	netUntil  time.Time
 	siteUntil time.Time
 	prevLast  time.Time
-	// slowStarted：这次预记让全站进入放慢状态。
-	slowStarted bool
 }
 
 // loginLimiter 限制来源与全站的失败次数，按窗口清理过期来源。
@@ -147,7 +145,7 @@ func (l *loginLimiter) checkLocked(src loginSource, now time.Time) (limitReason,
 }
 
 // Reserve 在校验口令之前原子地“检查是否要等 + 预记一次失败”，杜绝并发请求同时越过检查。
-// 口令正确后调用 Release；没有真正校验（没排到名额）时调用 Refund。
+// 口令正确后调用 Release，错误时调用 Fail；没有真正校验（没排到名额）时调用 Refund。
 func (l *loginLimiter) Reserve(src loginSource, now time.Time) (loginTicket, limitReason, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -165,12 +163,21 @@ func (l *loginLimiter) Reserve(src loginSource, now time.Time) (loginTicket, lim
 	if !src.exempt {
 		l.site = l.site.record(now)
 		t.siteUntil = l.site.until
-		if l.site.count >= loginSlowThreshold {
-			t.slowStarted = !now.Before(l.slowUntil)
-			l.slowUntil = now.Add(loginSlowHold)
-		}
 	}
 	return t, limitNone, 0
+}
+
+// Fail 确认这次预记是口令错误。全站失败达到阈值时开始（或延长）放慢；返回是否刚刚从正常变为放慢。
+// 只在确认失败时判断：口令正确或没排到名额的尝试不会让全站放慢。
+func (l *loginLimiter) Fail(t loginTicket, now time.Time) (slowStarted bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if t.src.exempt || l.site.count < loginSlowThreshold {
+		return false
+	}
+	slowStarted = !now.Before(l.slowUntil)
+	l.slowUntil = now.Add(loginSlowHold)
+	return slowStarted
 }
 
 // Release 在口令正确后清空该来源的失败记录，并从网段与全站计数里退回这一次。
