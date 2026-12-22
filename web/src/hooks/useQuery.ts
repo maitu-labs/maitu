@@ -17,6 +17,7 @@ export const QUERY_KEYS = {
   dataHealth: 'data-health',
   marketStatus: 'market-status',
   shellConfig: 'shell-config',
+  notifyStatus: 'notify-status',
 } as const
 
 export type UseQueryOptions = {

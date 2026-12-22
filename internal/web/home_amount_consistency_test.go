@@ -14,6 +14,7 @@ import (
 // 都应是周五全天较周四全天。
 func TestHomeAmountSameOnBandAndBriefOnHoliday(t *testing.T) {
 	srv, _, st := newTestServerWithStore(t)
+	srv.home.dailyMin = 1 // 只种一两只股票，不测“只数够不够”（见 home_amount_filling_test.go）
 	row := func(date string, amount float64) ds.StockExt {
 		return ds.StockExt{Date: date, Open: 10, High: 11, Low: 9, Volume: 1e6, Amount: amount}
 	}
@@ -84,6 +85,7 @@ func TestHomeAmountSameOnBandAndBriefOnHoliday(t *testing.T) {
 // 基准日按交易日历定：本地日线晚同步一天时，不拿更早的一天凑数；上一交易日那天没扫到收盘的曲线不当全天用。
 func TestHomeAmountBasisFollowsCalendar(t *testing.T) {
 	srv, _, st := newTestServerWithStore(t)
+	srv.home.dailyMin = 1 // 只种一两只股票，不测“只数够不够”（见 home_amount_filling_test.go）
 	row := func(date string, amount float64) ds.StockExt {
 		return ds.StockExt{Date: date, Open: 10, High: 11, Low: 9, Volume: 1e6, Amount: amount}
 	}

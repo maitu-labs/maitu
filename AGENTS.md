@@ -72,3 +72,4 @@
 5. **`stock_daily_ext` 防御性 OHLC**：读取高低价时保持防御性夹紧（`high = max(high, open, close)`、`low = min(low, open, close)`）。
 6. **SQL 必须两种引擎都能跑**：`CGO_ENABLED=0` 时分析库（`market.duckdb` / `tick.duckdb`）走纯 Go SQLite 回退，DuckDB 专有语法（如 `QUALIFY`、`isfinite`、`VAR_POP`、`arg_max`、`greatest`、派生表列别名）在回退模式下会直接报错。写分析库 SQL 时只用两种引擎都支持的语法，或者按 `store.AnalyticalEngine` 分支（参考 `internal/store/ext.go`）。CI 会在 CGO=0 和 CGO=1 下分别测试。
 7. **两种引擎的数据文件互不兼容**：CGO=0 写出的 `market.duckdb` / `tick.duckdb` 实际是 SQLite 文件，DuckDB 版本无法直接打开，反之亦然。切换构建模式（例如从 CGO=0 镜像换成 DuckDB 镜像）前，必须先备份并转换数据，不能直接复用同一个数据目录。
+8. **数据结构版本号**：`internal/store/schema_version.go` 的 `SchemaVersion` 记在 `mt.db` 的 `meta` 表，三个库共用一个；库的版本更高时程序拒绝启动。改动会让上一版程序读错或写坏数据时（删改表或列、改主键或约束、改字段含义或单位、一次性改写数据）必须加 1；只新增表或可空列不用加。加过 1 并部署过的 PR 不能直接 revert，见 `docs/deploy.md` 第 6 节。

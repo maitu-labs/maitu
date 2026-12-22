@@ -1,7 +1,7 @@
 services:
   mt:
-    # 将 <OWNER> 替换为你的 GitHub 用户名（全部小写）；测试最新开发版可改为 :nightly
-    image: ghcr.io/<owner>/market-thermometer:latest
+    # 测试最新开发版可改为 :nightly；用自己 fork 构建的镜像时换成 ghcr.io/<owner>/<repo>（全部小写）
+    image: ghcr.io/maitu-labs/maitu:latest
     container_name: market-thermometer
     restart: unless-stopped
     ports:

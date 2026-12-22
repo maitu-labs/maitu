@@ -11,7 +11,8 @@
 #   2. 停止当前容器，做部署前快照（backup.sh predeploy）。启动时会自动执行不可逆的表结构迁移，
 #      只换回旧镜像不一定能回滚，所以必须先备份；
 #   3. 把 .env 的 MT_IMAGE 换成新 digest，compose up -d，轮询 /healthz（默认最多 180 秒）；
-#   4. 失败：切回上一个 digest（deploy/current）；旧版本也起不来时恢复部署前快照再启动旧版本；
+#   4. 失败：切回上一个 digest（deploy/current）；旧版本也起不来时恢复部署前快照再启动旧版本。
+#      新版本已经升级过数据结构时，旧版本会主动拒绝打开（docs/deploy.md“升级与降级”），走的就是恢复快照这条路；
 #   5. 成功：从新镜像的 /app/deploy 取出服务器脚本，校验后原子替换 $MT_HOME 下的副本（sync_scripts）。
 #      同步失败只记告警，不影响已成功的部署；镜像里没有 /app/deploy（旧版本、CGO=0 镜像）时保持现有脚本。
 #

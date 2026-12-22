@@ -301,6 +301,11 @@ func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessD
 		m.Detail = "加密行情数据源未启用。"
 		return m, nil
 	}
+	if !s.opt.Modules.Crypto(ctx) {
+		m.Status = "disabled"
+		m.Detail = "加密行情模块没有打开，后台不采集；已有数据保留。"
+		return m, nil
+	}
 	symbols, intervals := c.Symbols(), c.Intervals()
 	venues := c.Venues()
 	m.Total, m.Detail = len(symbols)*len(intervals), "按已配置交易对和归档周期统计。"

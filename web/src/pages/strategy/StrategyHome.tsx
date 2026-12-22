@@ -4,6 +4,7 @@ import type { SignalOverview, SignalRow } from '../../api/types'
 import { signalApi } from '../../api/endpoints'
 import Signals from '../../Signals'
 import { AIInsightCard } from '../../ui/AIInsight'
+import { ChannelHint } from '../../ui/ChannelHint'
 import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip, Term } from '../../ui/Term'
 import { PageHeader } from '../../ui/PageHeader'
@@ -184,6 +185,7 @@ export default function StrategyHome() {
         error={error || undefined} onRetry={() => load(horizon)}
         loading={!error && !data} loadingLabel="正在汇总信号表现…">
         {data && <OverviewTable data={data} onPush={onPush} />}
+        <ChannelHint feature="timing" active={!!data?.rows.some((row) => row.push.configurable && row.push.enabled && row.push.master)} className="px-3 py-2" />
         {pushError && <p role="alert" className="m-0 px-3 py-2 text-xs text-[var(--warn)]">推送开关没改成：{pushError}</p>}
       </Panel>
 
