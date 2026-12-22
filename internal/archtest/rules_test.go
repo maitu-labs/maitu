@@ -18,6 +18,7 @@ type layer struct {
 const (
 	lEntry      = "装配入口"
 	lTool       = "验收工具"
+	lRepoTool   = "独立工具"
 	lWeb        = "接口层"
 	lJob        = "任务层"
 	lMCP        = "MCP 服务端"
@@ -44,6 +45,8 @@ var layers = []layer{
 		"cmd/mt 是装配入口，只有它可以依赖所有包"},
 	{lTool, []string{"tools/fakeplugins/us-market-fake"}, []string{lBiz},
 		"假插件是独立进程，只借用业务包里的市场日历，不碰主程序的存储和接口"},
+	{lRepoTool, []string{"tools/repo-cleanup"}, nil,
+		"仓库维护脚本和主程序无关，不依赖任何内部包"},
 	{lWeb, []string{"internal/web"},
 		[]string{lJob, lMCP, lAI, lAITools, lAIInsight, lStore, lStoreSvc, lPlugin, lPluginExt, lPluginMkt, lBiz, lQuote, lDatasource, lBase},
 		"HTTP 接口不该认识具体的上游厂商：取数放进任务层或数据源公共层，接口只读结果"},
