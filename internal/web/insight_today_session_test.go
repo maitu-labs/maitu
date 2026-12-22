@@ -105,3 +105,26 @@ func TestBriefPhaseWithTrades(t *testing.T) {
 		t.Fatalf("还没扫到今天的成交时不写“现在……”：\n%s", text)
 	}
 }
+
+// v7 H3：温度没算出（缺两维及以上）那天，今日速览照常复述规则仓位，并直说今天没有温度、缺哪几维，不编温度数字；规则句能过核对。
+// 盘前、盘后的规则句里有仓位这一条（盘中只留前三条要点，仓位在第四条；说明照样进事实包给模型）。
+func TestTodayBriefSaysNoTemperature(t *testing.T) {
+	for _, phase := range []string{briefPhasePre, briefPhasePost} {
+		in := briefInput(phase)
+		in.Final, in.NoTrades = phase == briefPhasePost, phase == briefPhasePre
+		in.Position.NoTemp, in.Position.NoTempDims = true, []string{"交投热度", "两融杠杆"}
+		p := todayBriefFacts(in)
+		if !slices.Contains(p.Notes, "今天的温度没算出（缺交投热度、两融杠杆），仓位建议按估值档与已有信号") {
+			t.Fatalf("%s：要有说明：%v", phase, p.Notes)
+		}
+		text := todayBriefRule(p)
+		if !strings.Contains(text, "仓位建议（规则）60%") || !strings.Contains(text, "今天的温度没算出（缺交投热度、两融杠杆）") || strings.Contains(text, "°") {
+			t.Fatalf("%s：\n%s", phase, text)
+		}
+		mustCite(t, phase, p, text)
+	}
+	in := briefInput(briefPhaseLive)
+	if text := todayBriefRule(todayBriefFacts(in)); strings.Contains(text, "温度没算出") {
+		t.Fatalf("算出来的日子不写：\n%s", text)
+	}
+}

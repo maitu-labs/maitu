@@ -274,12 +274,6 @@ export function blockedRemedy(blocked: DataBlocked | undefined, now: Date = new 
  * 今日温度还算不出来（常见于收盘后、中证或东财当天数据还没发布）时，显示上一交易日的温度并注明日期和原因，
  * 不只写“暂时算不出”。上一交易日也没有温度时返回 null，由调用方显示原因。
  */
-export function temperatureFallback(prev: DayScore | undefined, blocked: DataBlocked | undefined): { text: string; title: string } | null {
-  const reason = blocked?.missing?.length ? `今日缺${blocked.missing.join('、')}` : '今日有指标尚未发布'
-  if (prev?.tS == null || !prev.date) return null
-  return { text: `温度 ${prev.tS.toFixed(1)}°（${prev.date.slice(5)}，今日缺数据）`, title: `${reason}，先显示上一交易日 ${prev.date} 的温度；数据到齐后自动更新` }
-}
-
 // ---- v4 P8 ----
 
 /** 首页“今日一句话”的解读类型（后端 internal/web/insight_today.go）。 */
