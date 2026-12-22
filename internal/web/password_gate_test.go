@@ -8,6 +8,13 @@ import (
 	"time"
 )
 
+// gateState 加锁读取排队器的内部计数。
+func gateState(g *passwordGate) (live, waiting, running, turns int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.live), g.waiting, g.running, len(g.turns)
+}
+
 func slowPace() (int, time.Duration) { return 1, loginSlowCheckHold }
 
 // hammer 让 key 这个来源一直发登录请求（每次都输错），没轮到就隔 gateBusyRetry 再来；grants 收到每次轮到的来源。
@@ -146,12 +153,12 @@ func TestGateKeepsPlaceAcrossRetries(t *testing.T) {
 			t.Fatalf("served %s then %s", a, b)
 		}
 		time.Sleep(gatePlaceTTL + time.Second)
-		if len(g.live) != 0 || g.waiting != 0 || g.running != 0 {
-			t.Fatalf("leaked state: %d live, %d waiting, %d running", len(g.live), g.waiting, g.running)
+		if live, waiting, running, _ := gateState(g); live != 0 || waiting != 0 || running != 0 {
+			t.Fatalf("leaked state: %d live, %d waiting, %d running", live, waiting, running)
 		}
 		g.Acquire(t.Context(), "later")(false)
-		if len(g.turns) != 1 {
-			t.Fatalf("%d stale turns kept", len(g.turns))
+		if _, _, _, turns := gateState(g); turns != 1 {
+			t.Fatalf("%d stale turns kept", turns)
 		}
 	})
 }
@@ -169,8 +176,8 @@ func TestGateReturnsSlotOnCancel(t *testing.T) {
 		}
 		start := time.Now()
 		done := g.Acquire(t.Context(), "next")
-		if done == nil || time.Since(start) != 0 || g.running != 1 || g.waiting != 0 {
-			t.Fatalf("slot leaked: running=%d waiting=%d", g.running, g.waiting)
+		if _, waiting, running, _ := gateState(g); done == nil || time.Since(start) != 0 || running != 1 || waiting != 0 {
+			t.Fatalf("slot leaked: running=%d waiting=%d", running, waiting)
 		}
 		done(false)
 	})

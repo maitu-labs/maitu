@@ -197,7 +197,10 @@ func TestLoginDuringDistributedAttack(t *testing.T) {
 		})
 	}
 	defer func() { cancel(); wg.Wait() }()
-	for s.queueLength() < gateMaxWaiting/2 {
+	for {
+		if _, waiting, _, _ := gateState(s.loginGate); waiting >= gateMaxWaiting/2 {
+			break
+		}
 		time.Sleep(time.Millisecond)
 	}
 	before := checks.Load()
@@ -218,10 +221,4 @@ func TestLoginDuringDistributedAttack(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-}
-
-func (s *Server) queueLength() int {
-	s.loginGate.mu.Lock()
-	defer s.loginGate.mu.Unlock()
-	return s.loginGate.waiting
 }
