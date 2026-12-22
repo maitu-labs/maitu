@@ -77,7 +77,7 @@ var layers = []layer{
 		"业务包只做计算：不依赖存储、任务、接口和插件宿主，才能在回测、任务、接口里共用并单独测试"},
 	{lQuote, []string{"internal/quote", "internal/quote/probe"}, []string{lQuote, lTDXLib},
 		"行情引擎自己连行情服务器，不依赖其他内部包"},
-	{lDatasource, []string{"internal/datasource"}, []string{lTDXLib},
+	{lDatasource, []string{"internal/datasource"}, nil,
 		"数据源公共层定义标准类型和限速，不认识具体厂商"},
 	{lUpstream, []string{"internal/datasource/*"}, []string{lDatasource, lPlugin, lTDXLib},
 		"每个上游适配包只管一个厂商，厂商之间互不依赖"},
@@ -118,6 +118,8 @@ var exceptions = []exception{
 
 	{"internal/ai/insight/insight.go", "internal/store", "读写解读缓存、用量计数"},
 	{"internal/plugin/ext/adapters.go", "internal/datasource/csindex", "插件返回的中证指数行情复用 csindex 的行类型和共享缓存"},
+
+	{"internal/datasource/index_fallback.go", "github.com/bensema/gotdx", "官方指数源不可用时，用通达信行情补宽基指数日线"},
 
 	// 同一厂商的兄弟包。
 	{"internal/datasource/news/cninfo_notice.go", "internal/datasource/cninfo", "巨潮公告作为一个新闻来源，复用巨潮客户端"},
