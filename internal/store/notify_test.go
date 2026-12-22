@@ -81,7 +81,7 @@ func TestNotifyDeliveryStore(t *testing.T) {
 	if err := s.importNotifyLog(); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.RecentDeliveries(ctx, 10)
+	rows, err := s.RecentDeliveries(ctx, 10, now)
 	if err != nil || len(rows) != 1 || rows[0].Title != "旧记录" || rows[0].Status != DeliverySent || rows[0].CreatedAt/1000 != now.Add(-time.Hour).Unix() {
 		t.Fatalf("import: %+v %v", rows, err)
 	}
@@ -109,6 +109,14 @@ func TestNotifyDeliveryStore(t *testing.T) {
 	}
 	if sent, _ := s.NotifySent(ctx, "k"); sent {
 		t.Fatal("failed should not count as sent")
+	}
+	newer := d
+	newer.Key, newer.CreatedAt = "newer", now.Add(time.Minute).UnixMilli()
+	if _, _, err := s.AddDelivery(ctx, newer, false); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.RecentDeliveries(ctx, 1, now.Add(-time.Hour)); err != nil || len(rows) != 2 || rows[0].Key != "newer" || rows[1].Key != "k" {
+		t.Fatalf("recent failure pushed out of the list: %+v %v", rows, err)
 	}
 	if _, added, err := s.AddDelivery(ctx, d, false); err != nil || added {
 		t.Fatalf("failed row restarted without again: %v %v", added, err)

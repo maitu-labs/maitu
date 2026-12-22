@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
-import { claimHintScope, dismissHint, HINT_DISMISS_KEY, hintDismissed } from './channelHintPrefs.ts'
+import { claimHintScope, clearHintDismissed, dismissHint, HINT_DISMISS_KEY, hintDismissed } from './channelHintPrefs.ts'
 import { channelHint, firstChannelKind } from './notifyChannel.ts'
 import { SETTING_ITEMS } from './settings/settingsIndex.ts'
 
@@ -63,6 +63,9 @@ test('不再提示：按“功能 + 原因”记住，原因变了重新出现�
   assert.equal(hintDismissed('strategy', 'none', s), false)
   dismissHint('strategy', 'none', s)
   assert.equal(hintDismissed('alert', 'none', s), true)
+  clearHintDismissed('alert', s) // 恢复正常后忘掉，再坏要重新提示；别的功能不受影响
+  assert.equal(hintDismissed('alert', 'none', s), false)
+  assert.equal(hintDismissed('strategy', 'none', s), true)
   s.setItem(HINT_DISMISS_KEY, '坏数据')
   assert.equal(hintDismissed('alert', 'none', s), false)
 })

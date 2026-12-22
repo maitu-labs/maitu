@@ -46,7 +46,7 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 	for _, c := range chs {
 		out = append(out, s.maskChannel(c))
 	}
-	deliveries, err := s.store.RecentDeliveries(ctx, 30)
+	deliveries, err := s.store.RecentDeliveries(ctx, 30, s.now().Add(-24*time.Hour))
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

@@ -106,9 +106,11 @@ func (s *Store) FailLostDeliveries(ctx context.Context, reason string, now time.
 		WHERE status='sending' AND next_at<=? RETURNING `+deliveryColumns, reason, now.UnixMilli(), now.UnixMilli())
 }
 
-// RecentDeliveries 返回最近的发送记录，新的在前。
-func (s *Store) RecentDeliveries(ctx context.Context, limit int) ([]NotifyDelivery, error) {
-	return s.deliveries(ctx, `SELECT `+deliveryColumns+` FROM notify_delivery ORDER BY created_at DESC, id DESC LIMIT ?`, limit)
+// RecentDeliveries 返回最近 limit 条发送记录，新的在前；failedSince 之后没发出去的一律带上，不会被大量资讯推送挤掉。
+func (s *Store) RecentDeliveries(ctx context.Context, limit int, failedSince time.Time) ([]NotifyDelivery, error) {
+	return s.deliveries(ctx, `SELECT `+deliveryColumns+` FROM notify_delivery
+		WHERE id IN (SELECT id FROM notify_delivery ORDER BY created_at DESC, id DESC LIMIT ?) OR (status='failed' AND category<>'test' AND updated_at>=?)
+		ORDER BY created_at DESC, id DESC`, limit, failedSince.UnixMilli())
 }
 
 // FailedDeliveries 返回 since 之后放弃的消息，最近放弃的在前；用户自己点的测试、试发当场就能看到结果，不算。

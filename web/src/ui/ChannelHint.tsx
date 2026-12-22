@@ -1,7 +1,7 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { BellOff } from 'lucide-react'
 import type { NotifyStatus } from '../api/types'
-import { claimHintScope, dismissHint, hintDismissed, subscribeHintDismissed } from '../channelHintPrefs'
+import { claimHintScope, clearHintDismissed, dismissHint, hintDismissed, subscribeHintDismissed } from '../channelHintPrefs'
 import { useNotifyStatus } from '../hooks/useNotifyStatus'
 import { channelHint, type PushFeature } from '../notifyChannel'
 import { InfoTip } from '../settings/SettingInfo'
@@ -19,6 +19,8 @@ type Props = {
 export function ChannelHintView({ feature, status, className, scope }: Props & { status: NotifyStatus | null | undefined }) {
   const hint = channelHint(feature, status)
   const reason = hint?.reason ?? ''
+  const recovered = status?.state === 'ready' && !hint
+  useEffect(() => { if (recovered) clearHintDismissed(feature) }, [recovered, feature])
   const hidden = useSyncExternalStore(subscribeHintDismissed,
     () => reason !== '' && (hintDismissed(feature, reason) || (scope !== undefined && !claimHintScope(feature, reason, scope))),
     () => false)

@@ -35,10 +35,10 @@ const (
 
 var deliveryTTL = map[string]time.Duration{
 	NotifyAlert: 10 * time.Minute, NotifyNews: 30 * time.Minute, NotifyOps: 30 * time.Minute,
-	NotifyStrategy: 2 * time.Hour, NotifyDaily: 2 * time.Hour,
+	NotifyStrategy: 4 * time.Hour, NotifyDaily: 4 * time.Hour, // 收盘后 17:30 起，约到 22:00 的调度截止
 }
 
-// deliveryBackoff 是第 1、2、3…次失败后等多久再试；用完或超过时限就放弃。
+// deliveryBackoff 是第 1、2、3…次失败后等多久再试；用完后一直按最后一档，直到超过时限放弃。
 var deliveryBackoff = []time.Duration{10 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 30 * time.Minute}
 
 const (
@@ -164,10 +164,8 @@ func (p *Pusher) attempt(ctx context.Context, c store.NotifyChannel, row store.N
 		row.Status, row.Error = store.DeliveryFailed, truncateText(err.Error(), 200)
 	default:
 		row.Status, row.Error = store.DeliveryPending, truncateText(err.Error(), 200)
-		if row.Attempts <= len(deliveryBackoff) {
-			next = now.Add(max(deliveryBackoff[row.Attempts-1], after))
-		}
-		if row.Attempts > len(deliveryBackoff) || next.UnixMilli() > row.ExpiresAt {
+		next = now.Add(max(deliveryBackoff[min(row.Attempts, len(deliveryBackoff))-1], after))
+		if next.UnixMilli() > row.ExpiresAt {
 			row.Status = store.DeliveryFailed
 			row.Error = fmt.Sprintf("试了 %d 次没发出去，已超过有效时间，不再重试。最后一次：%s", row.Attempts, row.Error)
 		}

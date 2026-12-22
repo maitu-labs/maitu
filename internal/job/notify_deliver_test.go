@@ -104,7 +104,7 @@ func (e *deliverEnv) drain(t *testing.T) {
 
 func (e *deliverEnv) record(t *testing.T, channel int64) store.NotifyDelivery {
 	t.Helper()
-	rows, err := e.st.RecentDeliveries(context.Background(), 50)
+	rows, err := e.st.RecentDeliveries(context.Background(), 50, e.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,6 +206,29 @@ func TestDeliveryGivesUpAfterTTL(t *testing.T) {
 	}
 	if received(id) != 0 || e.failures != 1 {
 		t.Fatalf("received=%d failures=%d", received(id), e.failures)
+	}
+}
+
+// 简报时限长：退避表用完后按最后一档继续试，到时限才放弃。
+func TestDeliveryLongTTLKeepsTrying(t *testing.T) {
+	e := newDeliverEnv(t)
+	errs := make([]error, 50)
+	for i := range errs {
+		errs[i] = errHTTP500
+	}
+	ch, _ := e.channel(t, "一直坏", errs...)
+	start := e.now
+	if err := e.p.Enqueue(context.Background(), Outgoing{Key: "daily:1", Category: NotifyDaily, Message: notify.Message{Title: "收盘简报"}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 * 360 {
+		e.drain(t)
+		e.now = e.now.Add(10 * time.Second)
+	}
+	r := e.record(t, ch)
+	took := time.UnixMilli(r.UpdatedAt).Sub(start)
+	if r.Status != store.DeliveryFailed || r.Attempts <= len(deliveryBackoff)+1 || took < 3*time.Hour+30*time.Minute || took > 4*time.Hour {
+		t.Fatalf("gave up after %v: %+v", took, r)
 	}
 }
 
