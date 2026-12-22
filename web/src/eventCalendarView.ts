@@ -1,5 +1,5 @@
 // P10-A2：事件日历展示用纯函数（无 DOM / 网络依赖），行为测试见 eventCalendarView.test.mjs。
-import type { CalendarEvent, EventSyncReport } from './api'
+import type { CalendarEvent, CalendarEventUS, EventSyncReport } from './api'
 
 export const EVENT_TYPE_LABELS: Record<string, string> = {
   earnings_forecast: '业绩预告',
@@ -8,6 +8,7 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   buyback: '股票回购',
   institution_survey: '机构调研',
   dividend: '除权除息',
+  us_earnings: '美股财报', // v8-G3：自选美股的财报日（kind=us）
 }
 
 export const SYNC_SCOPES: { value: 'watchlist' | 'market'; label: string }[] = [
@@ -82,4 +83,11 @@ export function eventSourceLabel(item: Pick<CalendarEvent, 'source' | 'series'> 
   const source = (item?.source ?? '').trim()
   if (!source) return item?.series ? 'Polymarket' : ''
   return EVENT_SOURCE_LABELS[source.toLowerCase()] ?? source
+}
+
+// ---- v8-G3：事件日历里的美股财报（kind=us）----
+
+/** 日期列的文字：美股财报写美东日期（“美东 01-28”，接口给的 dateLabel），其余照旧写日期。 */
+export function eventDateText(item: CalendarEventUS, day: string): string {
+  return item.kind === 'us' && item.dateLabel ? item.dateLabel : day
 }

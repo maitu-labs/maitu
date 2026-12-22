@@ -242,3 +242,9 @@ func TestMissingDims(t *testing.T) {
 		t.Fatalf("不缺：%v", got)
 	}
 }
+
+func TestNoScore(t *testing.T) {
+	if !NoScore(Day{TS: math.NaN()}) || NoScore(Day{TS: 31.1}) {
+		t.Fatal("NoScore")
+	}
+}

@@ -3,7 +3,8 @@
 // 2. “自选 + 持仓 · 今天以后”为 0 条时，下面接着显示同一批证券近 14 天已发生的事件。
 import type { CalendarEvent } from './api/types'
 import { eventDay, isPredictionEvent } from './pages/news/calendarFilter.ts'
-import { isQuoteTarget, quoteHash } from './quoteTargets.ts'
+import { isQuoteTarget, isUSTarget, quoteHash } from './quoteTargets.ts'
+import { usPageHref } from './pages/us/usPageRoute.ts'
 
 export const RECENT_DAYS = 14
 
@@ -27,8 +28,9 @@ export function recentPastEvents(items: CalendarEvent[] | null | undefined, toda
     .map(({ item }) => item)
 }
 
-/** 日历里一只证券的看盘地址；没有类别时按股票。不是看盘页能打开的证券返回空串。 */
+/** 日历里一只证券的看盘地址；没有类别时按股票。不是看盘页能打开的证券返回空串。v8-G3：美股财报（kind=us）进美股页。 */
 export function eventQuoteHref(item: Pick<CalendarEvent, 'kind' | 'code'>): string {
+  if (item.kind === 'us') return item.code && isUSTarget('us', item.code) ? usPageHref(item.code) : ''
   const kind = item.kind || 'stock'
   const code = item.code ?? ''
   return code && isQuoteTarget(kind, code) ? quoteHash({ kind, code }) : ''
