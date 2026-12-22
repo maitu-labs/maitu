@@ -98,9 +98,10 @@ export function anomalySections(problems: DataHealthDomain[], syncing: DataHealt
   return [...byGroup].map(([group, rows]) => ({ group, rows }))
 }
 
-/** 页头状态徽标：“4 项异常”“初始化中”“全部正常”。 */
-export function anomalyBadge(problemCount: number, initializing: boolean): { text: string; tone: 'warn' | 'ok' | 'muted' } {
+/** 页头状态徽标：“4 项异常”“初始化中”“个别数据缺失”（只有影响很小的项）“全部正常”。 */
+export function anomalyBadge(problemCount: number, initializing: boolean, minorCount = 0): { text: string; tone: 'warn' | 'ok' | 'muted' } {
   if (problemCount > 0) return { text: `${problemCount} 项异常`, tone: 'warn' }
   if (initializing) return { text: '初始化中', tone: 'muted' }
+  if (minorCount > 0) return { text: '个别数据缺失', tone: 'muted' }
   return { text: '全部正常', tone: 'ok' }
 }

@@ -14,8 +14,12 @@ package tdx
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,7 +71,7 @@ func init() {
 		if len(s.hosts) == 0 {
 			return nil, fmt.Errorf("tdx: 没有可用的服务器地址")
 		}
-		s.pool = make(chan *gotdx.Client, s.conns)
+		s.pool = make(chan idleClient, s.conns)
 		return s, nil
 	})
 }
@@ -90,7 +94,7 @@ type Source struct {
 	hosts []string
 	conns int
 	now   func() time.Time
-	pool  chan *gotdx.Client // 空闲连接；出错的连接直接丢弃
+	pool  chan idleClient // 空闲连接；出错的、闲置太久的直接丢弃
 
 	fin *tdxfin.Client // 专业财务数据文件（估值原料，见 valuation.go）
 
@@ -102,14 +106,44 @@ type Source struct {
 
 func (s *Source) Name() string { return Name }
 
-// client 取一个空闲连接，没有则新建（随机选起始服务器，分散压力）。
+// idleClient 是归还到池里的连接与归还时刻。
+type idleClient struct {
+	c  *gotdx.Client
+	at time.Time
+}
+
+// MaxIdleReuse：闲置超过这么久的连接不再复用，直接新建。
+// 实测（2026-12-22，56 台内置主站）：绝大多数主站在连接空闲 60–70 秒后主动断开；而 gotdx 对 2 分钟内用过的连接
+// 不发心跳，发现不了。每天 17:30 极速同步拉完自选约 93 秒后才取证券清单，正好拿到已被断开的连接，首次必报 EOF。
+const MaxIdleReuse = 30 * time.Second
+
+const (
+	listAttempts = 3 // 证券清单：连接断开时最多换几台主站（清单失败会让整步同步失败）
+	barAttempts  = 2 // 单只证券：同上，再失败由调用方回退到次级数据源
+)
+
+// client 取一个空闲连接，没有则新建。
 func (s *Source) client() (*gotdx.Client, error) {
-	select {
-	case c := <-s.pool:
-		return c, nil
-	default:
+	for {
+		select {
+		case x := <-s.pool:
+			if time.Since(x.at) <= MaxIdleReuse {
+				return x.c, nil
+			}
+			_ = x.c.Disconnect()
+		default:
+			return s.dial(nil)
+		}
 	}
-	hosts := append([]string(nil), s.hosts...)
+}
+
+// dial 新建连接（随机选起始服务器，分散压力）。avoid 是刚断开过的主站：gotdx 会在给它的地址里随机挑，
+// 所以要从地址表里去掉才能保证换一台；全部试过时不再排除。
+func (s *Source) dial(avoid map[string]bool) (*gotdx.Client, error) {
+	hosts := slices.DeleteFunc(slices.Clone(s.hosts), func(h string) bool { return avoid[h] })
+	if len(hosts) == 0 {
+		hosts = slices.Clone(s.hosts)
+	}
 	rand.Shuffle(len(hosts), func(i, j int) { hosts[i], hosts[j] = hosts[j], hosts[i] })
 	c := gotdx.New(gotdx.WithTCPAddress(hosts[0]), gotdx.WithTCPAddressPool(hosts[1:]...), gotdx.WithTimeoutSec(10))
 	if _, err := c.Connect(); err != nil {
@@ -126,10 +160,44 @@ func (s *Source) release(c *gotdx.Client, err error) {
 		return
 	}
 	select {
-	case s.pool <- c:
+	case s.pool <- idleClient{c, time.Now()}:
 	default:
 		_ = c.Disconnect()
 	}
+}
+
+// withClient 用一个连接执行 fn；连接断开（EOF、重置、超时）或帧超限时换一台主站新建连接，从头重做，最多 attempts 次。
+// 重试不从池里取：同一批归还的空闲连接往往一起被断开。
+func (s *Source) withClient(ctx context.Context, attempts int, fn func(*gotdx.Client) error) error {
+	c, err := s.client()
+	avoid := map[string]bool{}
+	for try := 1; ; try++ {
+		if err != nil {
+			return err // 拨号时 gotdx 已把全部主站试过一遍
+		}
+		addr := c.CurrentAddress()
+		ferr := fn(c)
+		broken := c.CurrentAddress()
+		s.release(c, ferr)
+		if ferr == nil || !connBroken(ferr) || ctx.Err() != nil {
+			return ferr
+		}
+		if try >= attempts {
+			return fmt.Errorf("%w（已换主站试了 %d 次）", ferr, try)
+		}
+		// gotdx 建连后可能在后台换到更快的主站，执行前后的地址都排除
+		avoid[addr], avoid[broken] = true, true
+		c, err = s.dial(avoid)
+	}
+}
+
+// connBroken 判断错误是否来自连接或这台主站（换一台可能成功），而不是数据内容的问题。
+// ErrBadData 也算：个别主站返回不压缩的清单页（1600 条约 59 KB），超过 gotdx 的单帧上限（2026-12-22 实测遇到）。
+func connBroken(err error) bool {
+	var ne net.Error
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, types.ErrBadData) ||
+		errors.As(err, &ne) || strings.Contains(err.Error(), "no available connection")
 }
 
 func market(code string) uint8 {
@@ -231,12 +299,11 @@ func listMarkets(ctx context.Context, page securityPager, markets []uint8) ([]ds
 func (s *Source) ListStocks(ctx context.Context) (out []ds.Stock, err error) {
 	started := time.Now()
 	defer func() { ds.RecordTCPHealth(ctx, ds.TDXHealthHost, started, err) }()
-	c, err := s.client()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { s.release(c, err) }()
-	out, names, err := listMarkets(ctx, clientPager(c), []uint8{listMarketSZ, listMarketSH})
+	var names map[string]string
+	err = s.withClient(ctx, listAttempts, func(c *gotdx.Client) (err error) {
+		out, names, err = listMarkets(ctx, clientPager(c), []uint8{listMarketSZ, listMarketSH})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -254,12 +321,10 @@ func (s *Source) ListStocks(ctx context.Context) (out []ds.Stock, err error) {
 func (s *Source) ListNames(ctx context.Context) (names map[string]string, err error) {
 	started := time.Now()
 	defer func() { ds.RecordTCPHealth(ctx, ds.TDXHealthHost, started, err) }()
-	c, err := s.client()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { s.release(c, err) }()
-	_, names, err = listMarkets(ctx, clientPager(c), []uint8{listMarketSZ, listMarketSH, listMarketBJ})
+	err = s.withClient(ctx, listAttempts, func(c *gotdx.Client) (err error) {
+		_, names, err = listMarkets(ctx, clientPager(c), []uint8{listMarketSZ, listMarketSH, listMarketBJ})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -300,21 +365,25 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 	}
 	started := time.Now()
 	defer func() { ds.RecordTCPHealth(ctx, ds.TDXHealthHost, started, err) }()
-	c, err := s.client()
+	var raw []proto.SecurityBar
+	var x *proto.GetXDXRInfoReply
+	err = s.withClient(ctx, barAttempts, func(c *gotdx.Client) (err error) {
+		if raw, err = s.daily(ctx, c, code, from); err != nil {
+			return fmt.Errorf("tdx %s：%w", code, err)
+		}
+		if len(raw) == 0 {
+			return nil
+		}
+		if x, err = c.GetXDXRInfo(market(code), code); err != nil {
+			return fmt.Errorf("tdx %s 除权：%w", code, err)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer func() { s.release(c, err) }()
-	raw, err := s.daily(ctx, c, code, from)
-	if err != nil {
-		return nil, fmt.Errorf("tdx %s：%w", code, err)
-	}
 	if len(raw) == 0 {
 		return nil, nil // 已退市或尚未上市：没有日线
-	}
-	x, err := c.GetXDXRInfo(market(code), code)
-	if err != nil {
-		return nil, fmt.Errorf("tdx %s 除权：%w", code, err)
 	}
 	all, ext := build(raw, events(x.List))
 	if ds.KindOf(code) == ds.KindStock {
