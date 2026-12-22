@@ -342,9 +342,9 @@ export default function DataPage() {
     [series, currentName, format, chartTheme],
   )
   const groups = groupDomains(health?.domains)
-  const attention = [...groups.problems, ...groups.syncing]
-  const sections = anomalySections(groups.problems, groups.syncing)
-  const badge = anomalyBadge(groups.problems.length, !!health?.initializing)
+  const attention = [...groups.problems, ...groups.minor, ...groups.syncing]
+  const sections = anomalySections([...groups.problems, ...groups.minor], groups.syncing)
+  const badge = anomalyBadge(groups.problems.length, !!health?.initializing, groups.minor.length)
   const queue = fixQueue(groups.problems)
 
   // 修复全部：和首页横幅同一套顺序（dataBannerModel），等上一个修复接口返回再发下一个，遵守东财限速与冷却。

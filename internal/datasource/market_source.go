@@ -399,6 +399,13 @@ func MarketSourceFor(market string, env Env) (src MarketSource, name string, ok 
 	return nil, "", false
 }
 
+// MarketHasCapability 判断市场数据源是否提供某项能力（MarketCap*），不发起调用。外部插件按协商结果或清单判断
+// （美股插件 0.1.1 没有 events、estimates）；没实现 HasCapability 的内置数据源算提供。
+func MarketHasCapability(src MarketSource, capability string) bool {
+	c, ok := src.(interface{ HasCapability(string) bool })
+	return !ok || c.HasCapability(capability)
+}
+
 func providesMarket(s MarketSource, market string) bool {
 	for _, mk := range s.Markets() {
 		if strings.EqualFold(mk, market) {

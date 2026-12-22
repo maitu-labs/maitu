@@ -646,6 +646,8 @@ export type DataHealthDomain = {
   fix?: { action: string; label: string; estimate?: string }
   /** 正在由后台任务（或首次初始化）补齐，不计入总体状态。 */
   syncing?: boolean
+  /** 影响很小（例如个别美股取不到财报日）：只在数据健康页列出，首页横幅与顶栏不提示、不计数。 */
+  minor?: boolean
 }
 /** GET /api/data/health */
 export type DataHealth = {
@@ -2088,7 +2090,4 @@ export type HomeGlobal = {
   asOf: string
   us: HomeGlobalRow[]
   crypto: HomeGlobalRow[]
-  /** 自选美股的财报日取不到、也没有上次的日期时的一行说明。 */
-  usNote?: string
-  usNoteTip?: string
 }

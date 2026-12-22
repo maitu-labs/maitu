@@ -3970,7 +3970,7 @@ SCENARIOS.push({
     const expected = us.length + crypto.length
     const height = await h.page.evaluate(() => document.documentElement.scrollHeight)
     h.record('info', '首页整页高度', `${height}px（美股 ${us.length} 条、加密 ${crypto.length} 条）`)
-    if (!expected && !api?.usNote) {
+    if (!expected) {
       await h.page.waitForTimeout(2000)
       const n = await h.page.locator('[data-ux-block="my-day-global"]').count()
       h.record(n === 0 ? 'pass' : 'fail', '两组都没有情况时整块不出现', `${n} 个`)
