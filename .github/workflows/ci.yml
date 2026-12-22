@@ -203,10 +203,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
 
       # CI 日志是公开的，两步都必须带 --redact，命中时只打印文件、行号、提交和规则名。
+      # -m 展开合并提交：只在合并提交里出现、随后又删掉的密钥也要拦住。
       - name: Scan history
-        run: '"$RUNNER_TEMP/gitleaks" git . --no-banner --redact --verbose --log-opts=HEAD'
+        run: '"$RUNNER_TEMP/gitleaks" git . --no-banner --redact --verbose --log-opts="-m HEAD"'
 
-      # git log 不展开合并提交的差异，再扫一遍工作树补上解决冲突时写进来的内容。
+      # 不依赖提交历史，直接看最终检出的内容，作为历史扫描之外的兜底。
       - name: Scan working tree
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/gitleaks" dir . --no-banner --redact --verbose'
