@@ -462,6 +462,7 @@ func (s *Server) usWatchAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.us.Earnings().Ensure(code) // v8-G3：新加自选补取一次财报日与一致预期（后台，不阻塞）
+	s.usFinancialsOnWatch(code)  // v8-G3b：新加自选时补取一次季度财务（后台，见 us_research.go）
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "code": code})
 }
 

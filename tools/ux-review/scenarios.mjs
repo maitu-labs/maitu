@@ -3736,3 +3736,154 @@ SCENARIOS.push({
     if (process.env.UX_Y5_FAILED !== '1') h.record('not-observed', '插件回 -32003 时写“财报日暂时取不到”', '见 internal/job/us_events_test.go 与 internal/web/us_earnings_test.go；临时容器换假插件后设 UX_Y5_FAILED=1 再验')
   },
 })
+
+// ---- v8-G3b：Y6 对照预期看财务、Y7 隔夜大涨大跌时找原因（方案 5.1），以及 Y11 里本包那部分（插件 0.1.1 时两个页签不出现、插件页有升级提示）。
+// UX_SCENARIOS=Y6,Y7。只读；接口有数据而页面没有页签时记“未观察”。
+
+/** 美股下方页签的文字（G2 起 tablist 的 aria-label 为“美股资料”）。 */
+async function g3bUSTabs(h) {
+  return (await h.page.locator('[role="tablist"][aria-label="美股资料"] [role="tab"]').allInnerTexts().catch(() => [])).map((t) => t.trim())
+}
+
+async function g3bOpenTab(h, label) {
+  const tab = h.page.locator('[role="tablist"][aria-label="美股资料"] [role="tab"]', { hasText: label }).first()
+  if (!(await tab.count().catch(() => 0))) return false
+  await h.click(tab, `点“${label}”`)
+  await h.page.waitForTimeout(600)
+  return true
+}
+
+/** 新增块里的占位符格子：“—”、“-”、0（空白格是“这一期没有这一项”，只计数，不算占位符）。 */
+function g3bPlaceholders(cells) {
+  return cells.filter((c) => /^(—|-|–|0|0\.0+|0(\.0+)?%|\$0(\.0+)?)$/.test(c.text.trim()))
+}
+
+/** 插件 0.1.1（没声明 v8 能力）时：两个页签不出现、插件页有一行升级提示（Y11 本包部分）。 */
+async function g3bOldPlugin(h, code) {
+  const plugins = await h.apiJSON('/api/plugins')
+  const us = (plugins?.items ?? []).find((p) => p.kind === 'market_source' && p.name === 'us-market' && p.installed)
+  const caps = us?.capabilities ?? []
+  if (!us || caps.includes('news') || caps.includes('financials')) return false
+  await h.goto(`#/us?code=${code}`)
+  await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+  await h.page.waitForTimeout(2500)
+  const tabs = await g3bUSTabs(h)
+  h.record(!tabs.includes('财务') && !tabs.includes('资讯') ? 'pass' : 'fail', '插件 0.1.1：没有“财务”“资讯”页签、不报错', tabs.join(' / '))
+  await h.goto('#/system/plugins')
+  const hint = await h.find(['[data-ux-block="plugin-upgrade-hint"]'], { timeout: 10000 })
+  const text = hint ? (await hint.innerText()).trim() : ''
+  h.record(text === '升级到 0.2 可看财报日、资讯和季度财务' ? 'pass' : 'fail', '插件页有一行升级提示', text || '没有')
+  if (hint) await h.shotThemes('y11-plugin-upgrade-hint', { locator: hint })
+  return true
+}
+
+SCENARIOS.push({
+  id: 'Y6', suite: 'v8',
+  dims: ['A', 'D', 'G'],
+  title: '对照预期看财务',
+  phase: 'any',
+  pass: 'AAPL“财务”标签第一行是一致预期（带来源和日期）；下面是近 4–8 个单季，2026-09-26 那期营收是 1144.77 亿美元而不是 4788.34 亿；BABA 的单位按返回的币种写；没有财务数据的 ETF 没有这个标签；新增块里没有“—”和 0',
+  async run(h) {
+    const st = await h.apiJSON('/api/us/status')
+    if (!st?.installed) { h.record('not-observed', '美股财务', '没装美股插件：财务标签本来就不出现'); return }
+    if (await g3bOldPlugin(h, 'AAPL')) return
+    for (const code of ['AAPL', 'BABA', 'QQQ']) {
+      const api = await h.apiJSON(`/api/securities/us/${code}/financials`)
+      await h.goto(`#/us?code=${code}`)
+      await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+      // 页签随这只的数据到达才出现（评审容器 1 核时切换要几秒）：有数据的等到“财务”出现，最多 10 秒；没有数据的等 3 秒再看
+      let tabs = await g3bUSTabs(h)
+      for (let i = 0; i < (api?.available ? 20 : 6) && !(api?.available && tabs.includes('财务')); i++) {
+        await h.page.waitForTimeout(500)
+        tabs = await g3bUSTabs(h)
+      }
+      if (!api?.available) {
+        h.record(!tabs.includes('财务') ? 'pass' : 'fail', `${code} 没有财务数据时没有“财务”标签`, tabs.join(' / '))
+        continue
+      }
+      if (!(await g3bOpenTab(h, '财务'))) { h.record('not-observed', `${code}“财务”标签`, `接口有数据但页面没有这个标签（挂载行等 G2 合入后加）：${tabs.join(' / ')}`); continue }
+      h.record(tabs.length <= 5 ? 'pass' : 'fail', '下方标签最多 5 个', tabs.join(' / '))
+      const block = await h.find(['[data-ux-block="us-financials"]'], { timeout: 8000 })
+      if (!block) { h.record('fail', `${code} 财务块`, '没有找到'); continue }
+      const view = await block.evaluate((root) => ({
+        estimate: root.querySelector('[data-cell="estimate"]')?.textContent?.trim() ?? '',
+        caption: root.querySelector('caption')?.textContent?.trim() ?? '',
+        rows: Array.from(root.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.querySelectorAll('th,td')).map((c) => c.textContent.trim())),
+        heads: Array.from(root.querySelectorAll('thead th')).map((c) => c.textContent.trim()),
+      }))
+      if (api.estimate) h.record(/^一致预期（Yahoo，\d{2}-\d{2}）：/.test(view.estimate) ? 'pass' : 'fail', `${code} 第一行是一致预期，带来源和日期`, view.estimate || '没有')
+      else h.record('info', `${code} 一致预期`, '接口没有一致预期（这只还没同步过，或 Yahoo 没有），这一行不出现')
+      h.record(view.rows.length >= 2 && view.rows.length <= 8 ? 'pass' : 'fail', `${code} 近 4–8 个单季`, `${view.rows.length} 期：${view.rows.map((r) => r[0]).join('、')}`)
+      const revCol = view.heads.indexOf('营收')
+      if (code === 'AAPL' && revCol > 0) {
+        const row = view.rows.find((r) => r[0] === '2026-09-26')
+        h.record(row ? (row[revCol] === '1,144.77' ? 'pass' : 'fail') : 'info', 'AAPL 2026-09-26 营收是单季 1144.77 亿美元，不是全年 4788.34 亿',
+          row ? `「${row[revCol]}」· ${view.caption}` : '这一期不在表里')
+      }
+      if (api.currency) h.record(view.caption.includes(`亿${api.currency === 'USD' ? '美元' : api.currency === 'CNY' ? '元人民币' : api.currency}`) ? 'pass' : 'fail', `${code} 单位按返回的币种（${api.currency}）`, view.caption)
+      const cells = view.rows.flatMap((r) => r.slice(1).map((text, i) => ({ where: `${code} ${r[0]} ${view.heads[i + 1]}`, text })))
+      const bad = g3bPlaceholders(cells)
+      h.record(bad.length === 0 ? 'pass' : 'fail', `${code} 财务表没有“—”和 0（Y11）`, bad.length ? bad.map((b) => `${b.where}「${b.text}」`).join('、') : `${cells.filter((c) => c.text).length} 格有值，${cells.filter((c) => !c.text).length} 格这一期没有`)
+      if (code !== 'QQQ') await h.shotThemes(`y6-${code.toLowerCase()}-financials`, { locator: h.page.locator('[data-ux-block="us-financials"]').first() })
+    }
+  },
+})
+
+SCENARIOS.push({
+  id: 'Y7', suite: 'v8',
+  dims: ['A', 'D', 'F'],
+  title: '隔夜大涨大跌时找原因',
+  phase: 'any',
+  pass: 'AAPL 资讯每一条标题都含“苹果”或 AAPL；ACU 没有资讯标签；BABA 有结果；标签旁有“按名称匹配，可能含顺带提及”；外链都是 http 或 https；铃铛角标、资讯页、“与我相关”在打开资讯标签前后条数不变；资讯晚到时已选中的标签不跳',
+  async run(h) {
+    const st = await h.apiJSON('/api/us/status')
+    if (!st?.installed) { h.record('not-observed', '美股资讯', '没装美股插件：资讯标签本来就不出现'); return }
+    if (await g3bOldPlugin(h, 'AAPL')) return
+    const before = await h.apiJSON('/api/news/counts')
+    for (const [code, name] of [['AAPL', '苹果'], ['BABA', '阿里巴巴'], ['ACU', '']]) {
+      await h.goto(`#/us?code=${code}`)
+      await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+      const tabs0 = await g3bUSTabs(h)
+      const sel0 = (await h.page.locator('[role="tablist"][aria-label="美股资料"] [role="tab"][aria-selected="true"]').first().innerText().catch(() => '')).trim()
+      await h.page.waitForTimeout(6000) // 停留 800 毫秒后才问；插件冷启动可能先回 -32003，前端 5 秒后再问
+      const tabs = await g3bUSTabs(h)
+      const sel = (await h.page.locator('[role="tablist"][aria-label="美股资料"] [role="tab"][aria-selected="true"]').first().innerText().catch(() => '')).trim()
+      const api = await h.apiJSON(`/api/securities/us/${code}/news`)
+      if (!name) {
+        h.record(!tabs.includes('资讯') && !api?.available ? 'pass' : 'fail', `${code}（没有中文名）没有资讯标签`, `${tabs.join(' / ')}；接口 available=${api?.available}`)
+        continue
+      }
+      if (!tabs.includes('资讯')) {
+        h.record(api?.available ? 'not-observed' : 'info', `${code} 资讯标签`, api?.available ? '接口有结果但页面没有标签（挂载行等 G2 合入后加）' : `接口没有结果（${api?.retryAfterSec ? '插件还在取' : '过滤后为空或取不到'}）`)
+        continue
+      }
+      h.record(!tabs0.includes('资讯') || sel === sel0 ? 'pass' : 'fail', `${code} 资讯标签晚到时选中的标签不跳`, `之前选中「${sel0}」，之后「${sel}」`)
+      await g3bOpenTab(h, '资讯')
+      const view = await h.page.evaluate(() => {
+        const root = document.querySelector('[data-ux-block="us-news"]')
+        return {
+          note: document.querySelector('[data-ux-block="us-news-note"]')?.textContent?.trim() ?? '',
+          titles: Array.from(root?.querySelectorAll('li') ?? []).map((li) => (li.querySelector('a,span.flex-1')?.textContent ?? '').trim()),
+          hrefs: Array.from(root?.querySelectorAll('a') ?? []).map((a) => a.getAttribute('href') ?? ''),
+          asof: root?.getAttribute('data-asof') ?? '',
+          text: root?.innerText ?? '',
+        }
+      })
+      h.record(view.titles.length > 0 ? 'pass' : 'fail', `${code} 有结果`, `${view.titles.length} 条`)
+      if (code === 'AAPL') {
+        const off = view.titles.filter((t) => !t.includes('苹果') && !/\bAAPL\b/.test(t))
+        h.record(off.length === 0 ? 'pass' : 'fail', 'AAPL 每一条标题都含“苹果”或 AAPL', off.length ? off.join('；') : `${view.titles.length} 条都含`)
+      }
+      h.record(/按名称.*匹配，可能含顺带提及 · 来源腾讯/.test(view.note) ? 'pass' : 'fail', '标签旁有“按名称匹配，可能含顺带提及”', view.note || '没有')
+      const badHref = view.hrefs.filter((x) => !/^https?:\/\//.test(x))
+      h.record(badHref.length === 0 ? 'pass' : 'fail', '外链都是 http 或 https', badHref.length ? badHref.join(' ') : `${view.hrefs.length} 个链接`)
+      h.record(!view.asof || /\d{2}-\d{2} \d{2}:\d{2}/.test(view.text) ? 'pass' : 'fail', '带 data-asof 的块写着时间', view.text.slice(-30))
+      if (code === 'AAPL') await h.shotThemes('y7-aapl-news', { locator: h.page.locator('[data-ux-block="us-news"]').first() })
+    }
+    const after = await h.apiJSON('/api/news/counts')
+    // 只比条数（返回里的 windowStart 随时间走）；新闻采集在跑时条数本来就会变，不能归因，记 info（Go 测试 TestUSNewsEndpoint 断言 news 表不变）
+    const pick = (c) => JSON.stringify({ all: c?.all ?? null, mine: c?.mine ?? null })
+    const same = pick(before) === pick(after)
+    h.record(same ? 'pass' : 'info', '铃铛角标、资讯页、“与我相关”条数不变（资讯不入 news 表）', same ? pick(after) : `采集在跑，条数有变化：${pick(before)} → ${pick(after)}`)
+  },
+})

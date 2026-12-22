@@ -1,0 +1,238 @@
+{
+ "_note": "腾讯个股资讯 2026-12-21 实录（插件仓库 plugins/us-market/testdata/tn_AAPL.json），按 us-market 0.2.0 的 parseTencentNews / tencentMentions 转成 news.list 的返回形状；标题原样，未改动",
+ "items": [
+  {
+   "id": "nesSN20261221210045985878bc",
+   "title": "爱施德：拟向苹果公司申请60亿元赊销额度并提供交叉担保",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221210045985878bc&s=b",
+   "source": "每日经济新闻",
+   "publishedAt": 1797857895000,
+   "lang": "zh",
+   "mentions": [
+    "002416.SZ",
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221195537976d134d",
+   "title": "Evercore ISI：维持苹果跑赢大盘评级，中国AI功能落地被视作积极信号",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221195537976d134d&s=b",
+   "source": "格隆汇",
+   "publishedAt": 1797854123000,
+   "lang": "zh",
+   "mentions": [
+    "EVR",
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221202802976d1dce",
+   "title": "京东方“抢跑”iPad Air OLED",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221202802976d1dce&s=b",
+   "source": "PDPI",
+   "publishedAt": 1797850761000,
+   "lang": "zh",
+   "mentions": [
+    "000725.SZ",
+    "200725.SZ"
+   ]
+  },
+  {
+   "id": "nesSN20261221184413976cfb74",
+   "title": "华为 MatePad Mini 开更鸿蒙 7“130”新版本，率先支持苹果 Apple Watch 互联",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221184413976cfb74&s=b",
+   "source": "IT之家",
+   "publishedAt": 1797849758000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221185322a4450b8f",
+   "title": "苹果与三星被曝下调明年折叠屏手机目标 因内存危机",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221185322a4450b8f&s=b",
+   "source": "手机中国",
+   "publishedAt": 1797849540000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221184044a69a6795",
+   "title": "SpaceX 联手博通研发 AI 芯片；苹果明年春季将发 3 款新机；沃尔沃汽车引入人形机器人",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221184044a69a6795&s=b",
+   "source": "霞光社",
+   "publishedAt": 1797849120000,
+   "lang": "zh",
+   "mentions": [
+    "DSPC",
+    "ELOL",
+    "LOFD",
+    "SPCX",
+    "AVGO",
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221184106b627278f",
+   "title": "上交会·信息站 | 集成电路领域动态信息简报（第十四期）",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221184106b627278f&s=b",
+   "source": "投资上海",
+   "publishedAt": 1797847500000,
+   "lang": "zh",
+   "mentions": [
+    "512480.SH",
+    "512760.SH",
+    "513310.SH",
+    "516350.SH",
+    "516920.SH",
+    "562820.SH",
+    "588200.SH",
+    "588290.SH",
+    "588810.SH",
+    "588890.SH",
+    "588920.SH",
+    "588990.SH"
+   ]
+  },
+  {
+   "id": "nesSN20261221191222b627316c",
+   "title": "苹果CEO特努斯：iPhone的发展远未到尽头，仍将持续进化",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221191222b627316c&s=b",
+   "source": "环球Tech",
+   "publishedAt": 1797845105000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN202612211739339507e9eb",
+   "title": "iPhone 18元旦前后量产：外观设计变了 工艺却开倒车",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN202612211739339507e9eb&s=b",
+   "source": "驱动之家",
+   "publishedAt": 1797844800000,
+   "lang": "zh"
+  },
+  {
+   "id": "nesSN202612211701299507dd1d",
+   "title": "适配苹果 iPhone Duo 机型：米哈游《崩坏：星穹铁道》4.8 版本开启预下载",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN202612211701299507dd1d&s=b",
+   "source": "IT之家",
+   "publishedAt": 1797843646000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN2026122116591398582987",
+   "title": "大屏刷短剧、苹果设备互传，华为智慧屏这次更新很“实用”",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN2026122116591398582987&s=b",
+   "source": "智电网",
+   "publishedAt": 1797843545000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221165154a444e389",
+   "title": "苹果头显控制器专利曝光：翻腕并注视可调出虚拟菜单",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221165154a444e389&s=b",
+   "source": "安兔兔",
+   "publishedAt": 1797842676000,
+   "lang": "zh"
+  },
+  {
+   "id": "nesSN20261221213442a69a9d94",
+   "title": "摩根大通维持苹果买入评级，维持目标价355美元",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221213442a69a9d94&s=b",
+   "source": "富途资讯",
+   "publishedAt": 1797841920000,
+   "lang": "zh",
+   "mentions": [
+    "JPM-C",
+    "JPM",
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221163937976cd033",
+   "title": "苹果CarPlay Ultra扩展名单曝光：12家接入 奥迪奔驰退出",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221163937976cd033&s=b",
+   "source": "手机中国",
+   "publishedAt": 1797841350000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221150407a69a1bf2",
+   "title": "2026iPhone充电器怎么选：按机型功率、认证与设备数量逐项对照",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221150407a69a1bf2&s=b",
+   "source": "中关村在线",
+   "publishedAt": 1797834552000,
+   "lang": "zh"
+  },
+  {
+   "id": "nesSN202612211427439507a55e",
+   "title": "苹果Siri或转向端侧AI智能体 招聘信息透露研发方向",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN202612211427439507a55e&s=b",
+   "source": "ITBEAR科技资讯",
+   "publishedAt": 1797834244000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221140738976c9a63",
+   "title": "高通下一代旗舰放弃LPDDR6，内存带宽退回两代前水平",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221140738976c9a63&s=b",
+   "source": "TechWeb.com.cn",
+   "publishedAt": 1797833256000,
+   "lang": "zh",
+   "mentions": [
+    "QCOM"
+   ]
+  },
+  {
+   "id": "nesSN20261221133802950796d4",
+   "title": "iPhone官宣停产，一个时代结束了",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221133802950796d4&s=b",
+   "source": "投资界",
+   "publishedAt": 1797831300000,
+   "lang": "zh"
+  },
+  {
+   "id": "nesSN202612211304489857d9e0",
+   "title": "特努斯回应苹果AI节奏：产品体验优先于技术参数",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN202612211304489857d9e0&s=b",
+   "source": "ITBEAR科技资讯",
+   "publishedAt": 1797829172000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL"
+   ]
+  },
+  {
+   "id": "nesSN20261221134137a69a03c1",
+   "title": "请前苹果大师造神机，OpenAI憋出天价甜甜圈！临发售急了：快塞个办公功能！",
+   "url": "https://gu.qq.com/resources/shy/news/detail-v2/index.html#/index?id=nesSN20261221134137a69a03c1&s=b",
+   "source": "图灵边界",
+   "publishedAt": 1797827433000,
+   "lang": "zh",
+   "mentions": [
+    "AAPL"
+   ]
+  }
+ ],
+ "query": {
+  "nameCn": "苹果",
+  "symbol": "AAPL"
+ }
+}
