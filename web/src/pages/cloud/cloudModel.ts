@@ -515,6 +515,7 @@ export function amountCompareText(cmp: CloudAmountCompare | undefined, asOf?: st
       // v7 W1：括号里的原因收进悬停，左栏这一行不折成两行（900 高视口要给“云图一句话”留位置）。
       return { text: `上一交易日全天 ${moneyText(cmp.prevTotal)}`, tone: '', title: '同一时刻的数据还没攒够，先写上一交易日全天' }
     }
+    if (cmp.prevFilling) return { text: '较上一交易日：日线补齐中，暂不比较', tone: '', title: '本地还没有上一交易日的全市场日线，补齐后才和它比放量、缩量' }
     return { text: cmp.prevDay ? '较昨日同时：上一交易日同一时刻的数据还没攒够' : '较昨日同时：暂无上一交易日数据', tone: '' }
   }
   const word = cmp.delta >= 0 ? '放量' : '缩量'

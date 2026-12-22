@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -24,6 +25,8 @@ type homeState struct {
 	loopOnce sync.Once
 	myday    mydayCache
 	prevAmt  prevAmountCache
+	// dailyMin 替换“本地日线够不够代表全市场”的只数门槛（只给测试用）；0 表示按 dailyAmountNeed 计算。
+	dailyMin int
 	brief    todayBriefSchedule
 	// quotes 批量取腾讯报价；为 nil 时用 s.intraday（测试注入假实现，不联网）。
 	quotes func(ctx context.Context, items []keyedQuote, now time.Time) (map[string]LiveQuote, error)
@@ -139,6 +142,10 @@ type homeAmount struct {
 	Comparable bool
 	Final      bool
 	Daily      bool
+	// Filling（v9 L13-C）：上一交易日只有本地日线可用，但只数还不够代表全市场（新装后全市场日线要补几个小时）。
+	// 这时不给上一交易日的成交额，也不比放量缩量；DailyStocks、DailyNeed 是现有只数与门槛。
+	Filling                bool
+	DailyStocks, DailyNeed int
 }
 
 // Change 是放量 / 缩量的比例（小数）；没有可比基准时 ok=false。
@@ -183,7 +190,10 @@ func (s *Server) homeAmountFor(snap *job.HomeMarketSnapshot) homeAmount {
 		a.PrevDay, a.PrevTotal, a.Daily = pa.prevDay, pa.total, true
 	case a.Comparable:
 		a.PrevDay = day // 只有同一时刻可比，没有可靠的全天
+	case pa.stocks > 0 && match(pa.prevDay):
+		a.Filling = true
 	}
+	a.DailyStocks, a.DailyNeed = pa.stocks, pa.need
 	return a
 }
 
@@ -211,6 +221,9 @@ func (s *Server) homeBreadthView(snap *job.HomeMarketSnapshot) map[string]any {
 	}
 	if a.Final {
 		amount["final"] = true // 今天的成交额已是全天（收盘后或休市日）
+	}
+	if a.Filling {
+		amount["prevFilling"] = true // 上一交易日的全市场日线还没补齐：不写放量缩量
 	}
 	return map[string]any{
 		"breadth": b, "amount": amount, "asOf": rfc3339OrEmpty(snap.AsOf), "day": snap.Day, "pages": snap.Pages,
@@ -289,9 +302,24 @@ type prevAmount struct {
 	holiday bool   // 扫描日休市
 	// basis 是交易日历上 dataDay 的上一个交易日：成交额对比的基准日只能是它（本地日线晚同步一天时不拿更早的一天凑数）。
 	basis string
+	// stocks 是 prevDay 那天本地有成交额的沪深 A 股只数，need 是代表全市场至少要有的只数；不够时 total 为 0。
+	stocks, need int
 }
 
-// prevAmountCache 缓存兜底结果，每个扫描日查一次库；查不到时 10 分钟后再试。
+// dailyAmountNeed：本地日线某一天的合计能代表沪深全市场，至少要有多少只股票：在市沪深 A 股的 95%；
+// 清单还没取全时按 A 股在市只数的下限算（与数据健康的全市场日线同一组门槛）。
+func (s *Server) dailyAmountNeed(ctx context.Context) int {
+	if s.home.dailyMin > 0 {
+		return s.home.dailyMin
+	}
+	listed, err := s.store.ListedMainStocks(ctx)
+	if err != nil {
+		listed = 0
+	}
+	return max(job.HealthStockUniverseMin, int(math.Ceil(job.HealthStockCoverageOK*float64(listed))))
+}
+
+// prevAmountCache 缓存兜底结果，每个扫描日查一次库；查不到或只数不够时 10 分钟后再试，全市场日线有更新时立即重查。
 type prevAmountCache struct {
 	mu  sync.Mutex
 	day string // 扫描日
@@ -335,9 +363,20 @@ func (s *Server) prevDayAmount(scanDay string) prevAmount {
 		c.val.basis = basis
 	}
 	before, _ := strconv.Atoi(data.Format("20060102"))
-	total, day, err := s.store.PrevDayStockAmount(ctx, before)
+	total, day, stocks, err := s.store.PrevDayStockAmount(ctx, before)
 	if err == nil && total > 0 && day > 0 {
-		c.val.total, c.val.prevDay = total, formatDayInt(day)
+		c.val.prevDay, c.val.stocks, c.val.need = formatDayInt(day), stocks, s.dailyAmountNeed(ctx)
+		// v9 L13-C：全市场日线补齐前本地只有自选、核心 ETF 与已补到的几只，合计当全市场会写出“放量 +6719%”。
+		if stocks >= c.val.need {
+			c.val.total = total
+		}
 	}
 	return c.val
+}
+
+// invalidate 让下一次读取重新查库（全市场日线写进了新的行）。
+func (c *prevAmountCache) invalidate() {
+	c.mu.Lock()
+	c.day = ""
+	c.mu.Unlock()
 }

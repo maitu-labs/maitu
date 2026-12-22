@@ -324,6 +324,7 @@ test('status, refresh and amount-compare copy never invent numbers', () => {
   assert.equal(amountCompareText({ basis: '沪深两市', today: 1.7e12, comparable: true, delta: -2e10 }).text, '较昨日同时 −200 亿 缩量')
   assert.match(amountCompareText({ basis: '沪深两市', today: 1e12, comparable: false, prevDay: '2026-12-10' }).text, /还没攒够/)
   assert.match(amountCompareText(undefined).text, /只有全市场口径/)
+  assert.equal(amountCompareText({ basis: '沪深两市', today: 1.36e12, comparable: false, final: true, prevFilling: true }).text, '较上一交易日：日线补齐中，暂不比较')
   // v4 P17：没有同一时刻曲线时与今日页同一口径：收盘后比上一交易日全天，盘中只写上一交易日全天。
   assert.deepEqual(amountCompareText({ basis: '沪深两市', today: 1.2e12, comparable: false, prevDay: '2026-12-10', prevTotal: 1.1e12, prevSource: 'daily', final: true }), { text: '较上一交易日全天 +1,000 亿 放量', tone: 'up' })
   assert.match(amountCompareText({ basis: '沪深两市', today: 6e11, comparable: false, prevDay: '2026-12-10', prevTotal: 1.1e12, prevSource: 'daily' }).text, /^上一交易日全天 1\.10 万亿/)

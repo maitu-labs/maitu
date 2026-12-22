@@ -223,6 +223,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		srv.indexWarmup = job.NewIndexWarmup(runner, srv.warmRadar)
 		runner.OnStocksUpdated(srv.invalidateScreenerCache)
 		runner.OnStocksUpdated(srv.invalidateMarketBreadth)
+		runner.OnStocksUpdated(srv.home.prevAmt.invalidate)
 		job.RegisterFactorRankSync(runner, st)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)

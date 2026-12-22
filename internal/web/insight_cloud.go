@@ -385,13 +385,22 @@ func (s *Server) cloudShareBase(ctx context.Context, snap *job.HomeMarketSnapsho
 	}
 	sums := map[string]float64{}
 	var all float64
+	covered := 0
 	for code, amount := range totals {
+		if _, ok := snap.Stocks[code]; !ok {
+			continue // 场内基金等不在全市场扫描里的不算进分母，与今天的占比同一口径
+		}
+		covered++
 		all += amount
 		if ind, ok := primary[code]; ok {
 			if l1 := parent[ind.Code]; l1 != "" {
 				sums[l1] += amount
 			}
 		}
+	}
+	// v9 L13-C：全市场日线补齐前只有一部分股票，平均占比不能代表全市场：不给，也不缓存。
+	if float64(covered) < job.HealthStockCoverageOK*float64(len(snap.Stocks)) {
+		return nil, ""
 	}
 	avg := map[string]float64{}
 	if all > 0 {

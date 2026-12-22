@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -430,13 +431,15 @@ const amountSourceTolerance = 0.03
 // v7 W1：数据日的本地日线要先同步齐才比。交易日收盘后到例行同步（17:30 起）跑完之前，本地日线里当天只有极速同步
 // 写进去的自选、持仓与核心 ETF（12-21 17:17 主实例只有 125 亿），拿它和全市场扫描的全天比会报“差 10758%”。
 // 当天的日线行数不到上一交易日的 95% 时只写“等今天的日线同步完再核对”，不算可疑。
+//
+// v9 L13-C：全市场日线补齐前（新装后几个小时）本地日线的合计不代表全市场，两个来源都不拿它比，显示“正在补齐”。
 func (s *Server) amountConsistency(ctx context.Context) job.HealthDomain {
 	snap := s.home.market.Status().Snapshot
 	if snap == nil {
 		return amountDomain(nil, amountDaily{})
 	}
 	a := s.homeAmountFor(snap)
-	var in amountDaily
+	in := amountDaily{Running: a.Filling && s.stocksFilling(ctx)}
 	if a.PrevDay != "" && !a.Daily {
 		in.Prev = s.stockAmountOn(ctx, a.PrevDay)
 	}
@@ -456,14 +459,33 @@ func (s *Server) amountConsistency(ctx context.Context) job.HealthDomain {
 type amountDaily struct {
 	Prev, Data          float64
 	DataRows, BasisRows int
+	Running             bool // 后台正在补全市场日线
 }
 
-// amountDailyComplete：数据日的本地日线是否已经同步齐（行数达到上一交易日的 95%；上一交易日也没有时按 A 股在市只数的下限）。
+// amountDailyComplete：数据日的本地日线是否已经同步齐：行数达到上一交易日的 95%，并且不少于 A 股在市只数的下限
+// （新装时两天都只有几十行，只看比例会当成已经齐了）。
 func amountDailyComplete(in amountDaily) bool {
-	if in.BasisRows > 0 {
-		return float64(in.DataRows) >= job.HealthStockCoverageOK*float64(in.BasisRows)
+	return in.DataRows >= job.HealthStockUniverseMin && float64(in.DataRows) >= job.HealthStockCoverageOK*float64(in.BasisRows)
+}
+
+// stocksFilling 报告后台是不是正在补全市场日线（首次初始化的这一阶段没做完，或同步任务正在跑）。
+func (s *Server) stocksFilling(ctx context.Context) bool {
+	if cur := s.runner.Current(); cur != nil && cur.State == "running" && slices.Contains(syncingDomains(cur.Kind), job.HealthDomainStocks) {
+		return true
 	}
-	return in.DataRows >= job.HealthStockUniverseMin
+	if s.opt.Init == nil {
+		return false
+	}
+	st := s.opt.Init.Status(ctx)
+	if st.State != job.InitRunning {
+		return false
+	}
+	for _, p := range st.Phases {
+		if p.Key == "stocks" {
+			return p.State == job.PhasePending || p.State == job.PhaseRunning || p.State == job.PhasePartial
+		}
+	}
+	return false
 }
 
 // amountRecover：不能一键修的情况写清楚什么时候自动恢复。
@@ -483,6 +505,16 @@ func amountDomain(a *homeAmount, in amountDaily) job.HealthDomain {
 		return d
 	}
 	d.Latest = a.DataDay
+	if a.Filling {
+		lack := fmt.Sprintf("上一交易日本地只有 %d 只股票的日线（至少要 %d 只才能代表全市场）", a.DailyStocks, a.DailyNeed)
+		if in.Running {
+			// 影响只是暂时不比：标成“补齐中”，不计入问题。
+			d.Status, d.Syncing, d.Detail = job.HealthPartial, true, "正在补齐全市场日线："+lack+"，补齐前不比放量缩量"
+			return d
+		}
+		d.Status, d.Detail = job.HealthIdle, lack+"，先不比放量缩量；全市场日线补齐后自动恢复"
+		return d
+	}
 	if a.PrevDay == "" {
 		d.Status, d.Detail = job.HealthIdle, "还没有上一交易日的成交额，暂时比不了"
 		return d
@@ -523,7 +555,7 @@ func amountDomain(a *homeAmount, in amountDaily) job.HealthDomain {
 	return d
 }
 
-// stockAmountOn 是本地日线里某一天的沪深 A 股全天成交额（没有那一天时为 0；10 分钟缓存）。
+// stockAmountOn 是本地日线里某一天的沪深 A 股全天成交额（没有那一天、或只数不够代表全市场时为 0；10 分钟缓存）。
 func (s *Server) stockAmountOn(ctx context.Context, day string) float64 {
 	return s.stockAmountOnRows(ctx, day, -1)
 }
@@ -543,11 +575,11 @@ func (s *Server) stockAmountOnRows(ctx context.Context, day string, rows int) fl
 	}
 	c.mu.Unlock()
 	before, _ := strconv.Atoi(t.AddDate(0, 0, 1).Format("20060102"))
-	total, d, err := s.store.PrevDayStockAmount(ctx, before)
+	total, d, stocks, err := s.store.PrevDayStockAmount(ctx, before)
 	if err != nil {
 		return 0
 	}
-	if formatDayInt(d) != day {
+	if formatDayInt(d) != day || stocks < s.dailyAmountNeed(ctx) {
 		total = 0
 	}
 	c.mu.Lock()

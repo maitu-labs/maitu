@@ -1345,7 +1345,7 @@ export type CloudScopeView = {
   key: CloudScopeKey; name: string; indexCode?: string; available: boolean; reason?: string
   count: number; pct: number; source?: string; updatedAt?: string
 }
-export type CloudAmountCompare = { basis: string; today: number; comparable: boolean; prevDay?: string; prevTotal?: number; prevSame?: number; delta?: number; prevSource?: 'daily'; final?: boolean }
+export type CloudAmountCompare = { basis: string; today: number; comparable: boolean; prevDay?: string; prevTotal?: number; prevSame?: number; delta?: number; prevSource?: 'daily'; final?: boolean; prevFilling?: boolean }
 export type CloudSummary = {
   count: number; up: number; flat: number; down: number; halted: number; amount: number; pct: number; noSize: number
   amountCompare?: CloudAmountCompare
@@ -1436,7 +1436,8 @@ export type BacktestRespWithBreakdown = BacktestResp & { breakdown?: Record<stri
 
 // ---- v4 P8：首页（GET /api/home/bundle 首屏一次取齐；市场带成交额兜底与“我的今天”每行一句原因）----
 /** 成交额：prevSource=daily 表示上一交易日全天来自本地日线（还没有分钟曲线）；final 表示这一轮扫描在收盘之后。 */
-export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean }
+/** prevFilling（v9 L13-C）：上一交易日的全市场日线还没补齐，不给上一交易日成交额，也不写放量缩量。 */
+export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean; prevFilling?: boolean }
 /** summary：规则合成的一句原因（最要紧的原因 + 同行业涨跌 + 其余原因），没有情况时为空。 */
 export type MyDayRowV4 = MyDayRow & { summary?: string }
 /** 与单独接口同一路径；失败时只有 error 与 status，前端对这一项回落单独请求。 */

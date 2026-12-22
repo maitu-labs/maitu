@@ -706,6 +706,9 @@ func (s *Server) cloudAmountCompare(snap *job.HomeMarketSnapshot) map[string]any
 	if a.Final {
 		cmp["final"] = true
 	}
+	if a.Filling {
+		cmp["prevFilling"] = true
+	}
 	return cmp
 }
 
