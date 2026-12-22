@@ -423,7 +423,9 @@ export type ScoreSeries = {
 
 export type NotifyField = { key: string; label: string; help?: string; type?: string; secret?: boolean; required?: boolean }
 export type NotifyKind = { name: string; label: string; fields: NotifyField[] }
-export type NotifyChannel = { id: number; kind: string; kindLabel: string; name: string; config: Record<string, string>; enabled: boolean }
+export type NotifyChannel = { id: number; kind: string; kindLabel: string; name: string; config: Record<string, string>; enabled: boolean; usable?: boolean }
+/** 推送渠道可用情况（GET /api/notify/status）：没有 / 都停用 / 启用的都发不了 / 至少一个能发，以及两个另有总开关的类别。 */
+export type NotifyStatus = { state: 'none' | 'disabled' | 'broken' | 'ready'; usable: number; opsAlerts: boolean; newsPush: boolean }
 export type NotifyLog = { key: string; title: string; result: string; sentAt: string }
 export type NotifyState = {
   kinds: NotifyKind[]; channels: NotifyChannel[]; logs: NotifyLog[]; signals: boolean; since: string; daily: boolean; weekly: boolean
