@@ -273,7 +273,7 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
   return (
     <div className="wl-side" data-ux-block="watchlist" data-sort-paused={held || undefined}
       onMouseOver={(e) => setHovered(isWatchRowTarget(e.target))} onMouseLeave={() => setHovered(false)}
-      onFocus={(e) => setFocused(isWatchRowTarget(e.target))} onBlur={(e) => setFocused(isWatchRowTarget(e.relatedTarget))}>
+      onFocus={(e) => setFocused(isWatchRowTarget(e.target))} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null) || !isWatchRowTarget(e.relatedTarget)) setFocused(false) }}>
       <MarketList
         aria-label="自选列表"
         rows={rows}
