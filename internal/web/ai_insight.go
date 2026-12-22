@@ -349,7 +349,7 @@ func (s *Server) marketBriefPack(ctx context.Context, subject string) (*facts.Pa
 	if health := s.cachedDataHealth(ctx); health.Problems > 0 {
 		var labels []string
 		for _, d := range health.Domains {
-			if d.Status != "ok" && !d.Syncing && len(labels) < 4 {
+			if d.Status != "ok" && !d.Syncing && !d.Minor && len(labels) < 4 {
 				labels = append(labels, d.Label)
 			}
 		}

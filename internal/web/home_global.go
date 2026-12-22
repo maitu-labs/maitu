@@ -75,9 +75,6 @@ type homeGlobalResponse struct {
 	AsOf   string          `json:"asOf"`
 	US     []homeGlobalRow `json:"us"`
 	Crypto []homeGlobalRow `json:"crypto"`
-	// USNote：有自选美股的财报日取不到、也没有上次取到的日期时写一行（安全类信息，方案 0.4 节：不能和“近期没有财报”长得一样）。
-	USNote    string `json:"usNote,omitempty"`
-	USNoteTip string `json:"usNoteTip,omitempty"`
 }
 
 // homeGlobal 是 GET /api/home/global。
@@ -90,7 +87,7 @@ func (s *Server) homeGlobal(w http.ResponseWriter, r *http.Request) {
 		alerts := s.homeGlobalAlerts(ctx, now)
 		var wg sync.WaitGroup
 		if us {
-			wg.Go(func() { resp.US, resp.USNote, resp.USNoteTip = s.homeGlobalUS(ctx, now, alerts[store.SecUS]) })
+			wg.Go(func() { resp.US = s.homeGlobalUS(ctx, now, alerts[store.SecUS]) })
 		}
 		if crypto {
 			wg.Go(func() { resp.Crypto = s.homeGlobalCrypto(ctx, now, alerts["crypto"]) })
@@ -170,8 +167,8 @@ func homeGlobalAlertReason(l store.PriceAlertLog, now time.Time, zoned bool) hom
 
 // ---- 美股 ----
 
-func (s *Server) homeGlobalUS(ctx context.Context, now time.Time, alerts map[string]homeGlobalReason) (rows []homeGlobalRow, note, noteTip string) {
-	rows = []homeGlobalRow{}
+func (s *Server) homeGlobalUS(ctx context.Context, now time.Time, alerts map[string]homeGlobalReason) []homeGlobalRow {
+	rows := []homeGlobalRow{}
 	watched, err := s.store.IntlWatched(ctx, store.SecUS)
 	if err != nil {
 		log.Printf("web: home global us watch: %v", err)
@@ -186,10 +183,10 @@ func (s *Server) homeGlobalUS(ctx context.Context, now time.Time, alerts map[str
 		}
 	}
 	if len(codes) == 0 {
-		return rows, "", ""
+		return rows
 	}
 	infos := s.usInfos(ctx, codes)
-	earnings, failed := s.homeGlobalEarnings(ctx, now, codes)
+	earnings := s.homeGlobalEarnings(ctx, now, codes)
 
 	qctx, cancel := context.WithTimeout(ctx, homeGlobalQuoteTimeout)
 	quotes, _, _ := s.us.Quotes(qctx, codes) // 取不到时用本地日线
@@ -242,51 +239,35 @@ func (s *Server) homeGlobalUS(ctx context.Context, now time.Time, alerts map[str
 		}
 	}
 	sortHomeGlobal(rows)
-	if len(failed) > 0 {
-		names := make([]string, 0, len(failed))
-		for _, code := range failed {
-			names = append(names, cmp.Or(infos[code].Name, code))
-		}
-		shown := strings.Join(names[:min(2, len(names))], "、")
-		if len(names) > 2 {
-			shown += fmt.Sprintf(" 等 %d 只", len(names))
-		}
-		note = "财报日暂时取不到：" + shown
-		noteTip = strings.Join(names, "、") + "：财报日取不到，也没有上次取到的日期，不代表近期没有财报。点开个股看原因"
-	}
-	return rows, note, noteTip
+	return rows
 }
 
-// homeGlobalEarnings 批量读财报日：7 天内的写成原因；取不到、又没有上次取到的日期的单独返回。不触发补取（每日任务管自选）。
-func (s *Server) homeGlobalEarnings(ctx context.Context, now time.Time, codes []string) (map[string]homeGlobalReason, []string) {
+// homeGlobalEarnings 批量读财报日：7 天内的写成原因。不触发补取（每日任务管自选）；一直取不到时由数据健康报（us_earnings_health.go）。
+func (s *Server) homeGlobalEarnings(ctx context.Context, now time.Time, codes []string) map[string]homeGlobalReason {
 	out := map[string]homeGlobalReason{}
 	states, err := s.store.IntlFetchStates(ctx, job.USMarketID, store.IntlDatasetEvents)
 	if err != nil {
 		log.Printf("web: home global earnings: %v", err)
-		return out, nil
+		return out
 	}
 	today := market.USMeta.LocalDate(now)
-	until := now.AddDate(2, 0, 0).Format(time.DateOnly) // 看得到更远的下一次：有日期就不算“取不到”
+	until := now.AddDate(0, 0, homeGlobalEarningsDays+1).Format(time.DateOnly)
 	events, err := s.store.IntlEarningsBetween(ctx, job.USMarketID, codes, today, until)
 	if err != nil {
 		log.Printf("web: home global earnings: %v", err)
-		return out, nil
+		return out
 	}
 	byCode := map[string][]store.IntlEvent{}
 	for _, e := range events {
 		byCode[e.Symbol] = append(byCode[e.Symbol], e)
 	}
-	var failed []string
 	for _, code := range codes {
 		v := buildUSEarningsView(usEarningsView{Code: code}, states[code], byCode[code], now)
-		switch {
-		case v.Next == nil && v.Failed:
-			failed = append(failed, code)
-		case v.Next != nil && v.Next.DaysUntil <= homeGlobalEarningsDays:
+		if v.Next != nil && v.Next.DaysUntil <= homeGlobalEarningsDays {
 			out[code] = homeGlobalEarningsReason(v)
 		}
 	}
-	return out, failed
+	return out
 }
 
 // homeGlobalEarningsReason：“美东 12-24 盘后财报 · 预估”。日期是美东日期；盘前还是盘后不知道时写“时点未定”。

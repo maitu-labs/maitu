@@ -52,6 +52,11 @@ export function splitBoardTags(names: string[], max = 5): { visible: string[]; e
   return { visible, extraCount: extra.length, extraLabel: extra.length > 0 ? `+${extra.length}` : '', extraTitle: extra.join('、') }
 }
 
+/** 标签后面要不要写“概念 N”：概念全都露出来时是重复的，不写；有没列进来的、或因为放不下被收起的才写总数。 */
+export function showConceptTotal(total: number, listed: number, clipped: boolean): boolean {
+  return total > listed || (total > 0 && clipped)
+}
+
 // 行业来源中文映射（holdings[].industrySource）。
 export function industrySourceLabel(source: string | undefined): string {
   const labels: Record<string, string> = { tdx: '通达信', etf: '行业 ETF', none: '未映射' }

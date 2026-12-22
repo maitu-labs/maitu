@@ -6,10 +6,9 @@ import { foldRows, globalGroups, globalNames, globalPctText, globalPriceText, gl
 
 const row = (over = {}) => ({ kind: 'us', code: 'AAPL', name: '苹果', price: 202, pct: 1, reasons: [{ kind: 'earnings', tone: 'warn', text: '美东 12-24 盘后财报', detail: '2 天后', sev: 2 }], ...over })
 
-test('v8-G6：两组都空、还没取到时整块不渲染；只有说明也要渲染', () => {
+test('v8-G6：两组都空、还没取到时整块不渲染', () => {
   assert.equal(globalGroups(null, true), null)
   assert.equal(globalGroups({ asOf: '', us: [], crypto: [] }, true), null)
-  assert.deepEqual(globalGroups({ asOf: '', us: [], crypto: [], usNote: '财报日暂时取不到：苹果' }, true), { us: [], crypto: [], note: '财报日暂时取不到：苹果' })
   const btc = row({ kind: 'crypto', code: 'BTCUSDT' })
   assert.equal(globalGroups({ asOf: '', us: [], crypto: [btc] }, true).crypto.length, 1)
   assert.equal(globalGroups({ asOf: '', us: [], crypto: [btc] }, false), null, '加密模块关着时不列加密')

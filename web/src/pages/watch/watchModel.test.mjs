@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  ageText, bookStats, closeTab, elapsedTradingMinutes, flashDir, headerMetrics, initialPeriod, lotsText, openTab, parsePeriod,
+  ageText, bookStats, closeTab, elapsedTradingMinutes, flashDir, headerMetrics, initialPeriod, lotsText, openTab, parsePeriod, statCells, statLabels,
   parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, togglePeriod, volumeRatio, watchSummary, yuanText,
 } from './watchModel.ts'
 
@@ -302,4 +302,31 @@ test('H4 P1-3: only list rows pause re-sorting; switching category or quotes arr
   assert.deepEqual(shown(kept), ['c', 'b', 'a'])
   // 换分类立即重排
   assert.notEqual(nextSortFreeze(f, true, { ...key(), cat: 'watch' }, () => ['x']), f)
+})
+
+test('stat row keeps one cell count per kind, so a late quote never changes its height', () => {
+  const quote = { price: 1566.14, preClose: 1525.4, open: 1530, high: 1571.88, low: 1526.1, volume: 2_840_000, amount: 4.41e9, time: '2026-12-10 10:00:00', date: '2026-12-10' }
+  const extra = { pastVols: [2.4e6, 2.4e6, 2.4e6, 2.4e6, 2.4e6], peTtm: 22.6, totalMv: 19700, floatMv: 19700 }
+  const halted = { ...quote, open: 0, high: 0, low: 0, volume: 0, amount: 0 }
+  for (const [kind, n] of [['stock', 12], ['fund', 9], ['index', 8]]) {
+    assert.equal(statLabels(kind).length, n)
+    const all = [statCells(kind, undefined, {}, null, true), statCells(kind, quote, {}, null, true), statCells(kind, quote, extra, 40, false), statCells(kind, quote, {}, null, false), statCells(kind, halted, extra, 40, false)]
+    for (const cells of all) assert.equal(cells.length, n, kind)
+    assert.deepEqual(all[2].map((c) => c.label), statLabels(kind), 'full data fills the same cells in the same order')
+    assert.ok(all[2].every((c) => c.state === 'value' || c.state === 'range'))
+  }
+})
+
+test('stat row: waiting cells carry no value, a dash only means the data is really missing', () => {
+  const quote = { price: 10, preClose: 10, open: 10, high: 10.2, low: 9.9, volume: 1e6, amount: 1e7, time: '2026-12-10 10:00:00', date: '2026-12-10' }
+  assert.ok(statCells('stock', undefined, {}, null, true).every((c) => c.state === 'waiting' && !c.metric))
+  const state = (cells) => Object.fromEntries(cells.map((c) => [c.label, c.state]))
+  const loading = state(statCells('stock', quote, {}, null, true))
+  assert.equal(loading['今开'], 'value')
+  assert.equal(loading['市盈率 TTM'], 'waiting')
+  assert.equal(loading['52 周'], 'waiting')
+  const loaded = state(statCells('stock', quote, {}, null, false))
+  assert.equal(loaded['市盈率 TTM'], 'missing')
+  assert.equal(loaded['52 周'], undefined, 'no 52-week range: the cell is an invisible pad, not a dash')
+  assert.equal(statCells('fund', { ...quote, open: 0, high: 0, low: 0 }, {}, 50, false).filter((c) => c.state === 'pad').length, 4)
 })

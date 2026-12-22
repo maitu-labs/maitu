@@ -165,6 +165,39 @@ export function headerMetrics(q: MetricQuote, kind: string, extra: MetricExtra =
   return { metrics, missing }
 }
 
+/** 报价头统计行的一格：有值、缺（悬停说明原因）、还在取（只写字段名，值留空）、补位（整格不可见，只占高度）。 */
+export type StatCell = { label: string; metric?: Metric; range?: number; state: 'value' | 'range' | 'missing' | 'waiting' | 'pad' }
+
+/** 各品种统计行固定有哪些格：指数没有量比，ETF 没有换手与估值。格子数固定，这一块的高度就只取决于品种和窗口宽度。 */
+export function statLabels(kind: string): string[] {
+  const base = ['今开', '最高', '最低', '昨收', '成交量', '成交额', '振幅']
+  if (kind !== 'index') base.push('量比')
+  if (kind === 'stock') base.push('换手', '市盈率 TTM', '总市值')
+  return [...base, '52 周']
+}
+
+/**
+ * 统计行的格子。行情（q）或本地日线（extraPending）还没到时先把字段名摆好，值留空——不写 0，也不写“—”（那表示确实没有）。
+ * 停牌等没有今开、最高、最低的，这几格不显示，在末尾补看不见的格子：高度不变，图表不被推动。
+ */
+export function statCells(kind: string, q: MetricQuote | undefined, extra: MetricExtra, range: number | null, extraPending: boolean): StatCell[] {
+  const labels = statLabels(kind)
+  if (!q) return labels.map((label) => ({ label, state: 'waiting' }))
+  const { metrics, missing } = headerMetrics(q, kind, extra)
+  const byLabel = new Map(metrics.map((m) => [m.label, m]))
+  const lacks = new Set(missing.map((label) => (label === '市盈率' ? '市盈率 TTM' : label)))
+  const cells: StatCell[] = []
+  for (const label of labels) {
+    const metric = byLabel.get(label)
+    if (metric) cells.push({ label, metric, state: 'value' })
+    else if (label === '52 周' && range !== null) cells.push({ label, range, state: 'range' })
+    else if (extraPending && (lacks.has(label) || label === '52 周')) cells.push({ label, state: 'waiting' })
+    else if (lacks.has(label)) cells.push({ label, state: 'missing' })
+  }
+  while (cells.length < labels.length) cells.push({ label: `pad-${cells.length}`, state: 'pad' })
+  return cells
+}
+
 /** 52 周区间位置（0–100）。 */
 export function rangePosition(price: number, lo: number, hi: number): number | null {
   if (!(hi > lo) || !(price > 0)) return null

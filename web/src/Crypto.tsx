@@ -685,6 +685,7 @@ export default function Crypto() {
   const stamp = cryptoHeadStamp({ tickTime: liveTick?.time, lastT: bars.at(-1)?.t ?? meta?.lastT, intervalMs: IV_MS[interval] ?? 60_000, now: Date.now() })
 
   // 交易所与现货 / 永续放在左栏顶部（低频切换；评审 4.4），图表工具条只留周期与指标，保持一行。
+  const booting = !state && !error
   const venueControls = state?.configured ? (
     <div className="crypto-venue" data-ux-block="crypto-venue">
       <div className="seg" role="group" aria-label="交易所">
@@ -719,6 +720,8 @@ export default function Crypto() {
         {symbol && <span className="crypto-qhead-act" title="设价格告警"><SetAlertButton target={{ kind: 'crypto', code: symbol, name: '' }} className="btn h-7 px-2.5 text-xs max-[1366px]:gap-0 max-[1366px]:px-1.5 max-[1366px]:text-[0px]" /></span>}
       </div>
 
+      {/* 配置还没取到时先占好工具条的高度，取到后图表不往下跳 */}
+      {booting && <div className="crypto-toolbar is-loading" aria-hidden="true" />}
       {state?.configured && (
         <div className="crypto-toolbar" role="toolbar" aria-label="图表工具条" data-ux-block="crypto-toolbar">
           <div className="seg" role="group" aria-label="周期">
@@ -860,12 +863,13 @@ export default function Crypto() {
           ? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" /><CryptoMarketList symbols={symbols} active={symbol} ticks={ticks} snapshots={snapshots} followedItems={followedItems} venue={venue}
             listError={itemsError} palette={palette} controls={venueControls} onSelect={selectSymbol} onFollow={(s) => { void follow(s) }} onUnfollow={(s) => { void unfollow(s) }}
             onReorder={(id, target) => { void reorder(id, target) }} /></>
-          : undefined}
+          // 配置还没取到时左右栏先占好宽度，取到后中间的图表不横着跳
+          : booting ? <><WorkspaceSegment path="crypto" className="crypto-ws-seg" /><p className="mlist-note" role="status">正在加载…</p></> : undefined}
         main={main}
         right={state?.configured && symbol
           ? <CryptoRail symbol={symbol} intervals={IV_TEXT} interval={interval} chartIntervals={cryptoChartIntervals(state.intervals)} onPickInterval={setInterval_} syncing={!!running} market={palette} perpEnabled={!!state.perpEnabled} perpSymbols={state.perpSymbols ?? []}
             item={item} itemVenue={itemsMeta.venue} itemAt={itemsMeta.at} itemError={itemsError} onChanged={loadState} onOpenPerp={() => setBottomTab('perp')} />
-          : undefined}
+          : booting || (state?.configured && state.symbols.length > 0) ? <div /> : undefined}
         bottomBar={bottomBar}
         bottom={bottom ?? <div />} />
       {drawerEl}

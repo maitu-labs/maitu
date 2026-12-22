@@ -9,6 +9,7 @@
 import { formatFIds, marketPhase } from './checks.mjs'
 import { V6_SCENARIOS, recordV6Gates } from './scenarios-v6.mjs'
 import { chartGeometry, hoverPoints, installHoverSampler, sampleHoverPoints, sweepHover, sweepWidths } from './kline-hover.mjs'
+import { installShiftLog, summarizeShift } from './layout-shift.mjs'
 
 const UNUSUAL = ['[data-ux-block="unusual"]', 'section:has-text("盘中异动")', '.panel:has-text("盘中异动")']
 const NEWS_BELL = ['[data-ux-block="news-bell"]', 'header button:has-text("资讯")', 'header button:has-text("快讯")', 'header button[aria-label*="通知"]']
@@ -3682,6 +3683,53 @@ SCENARIOS.push({
   },
 })
 
+// v7：打开看盘页 1–2 秒后图表被晚到的报价统计行、概念标签、工具条往下推。UX_SCENARIOS=X22，只读。
+// 切换标的分两种：同品种切换图表一点不动；换品种时字段本来就不同，只允许在切换那一下动一次，之后不动。
+const SHIFT_CASES = [
+  { name: '个股', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=stock&code=600519' },
+  { name: 'ETF', open: '#/watch?kind=fund&code=510300', to: '#/watch?kind=fund&code=159915' },
+  { name: '指数', open: '#/watch?kind=index&code=000300', to: '#/watch?kind=index&code=000001' },
+  { name: '个股到指数', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=index&code=000300', cross: true },
+  { name: '美股', open: '#/us?code=AAPL', to: '#/us?code=MSFT' },
+  { name: '美股 ETF', open: '#/us?code=QQQ', to: '#/us?code=SPY' },
+  { name: '美股指数到个股', open: '#/us?code=SPX', to: '#/us?code=AAPL', cross: true },
+  { name: '加密', open: '#/crypto' },
+]
+
+SCENARIOS.push({
+  id: 'X22', suite: 'v7',
+  dims: ['A', 'E', 'G'],
+  title: '打开看盘页、换标的，图表不被晚到的内容往下推',
+  phase: 'any',
+  pass: '1726、1440、1280 三种宽度，A 股个股、ETF、指数、美股、加密：从报价头出现起图表区的上边和左右都不动；同品种切换不动，换品种只在切换那一下动一次。等行情时统计行只有字段名，没有 0 和“—”',
+  async run(h) {
+    await h.page.addInitScript(installShiftLog)
+    const read = () => h.page.evaluate(() => window.__uxShift.read()).then(summarizeShift)
+    try {
+      for (const width of HOVER_WIDTHS) {
+        await h.page.setViewportSize({ width, height: h.viewport.height })
+        for (const c of SHIFT_CASES) {
+          await h.page.goto('about:blank') // 每次都是真正的重新打开，不是站内跳转
+          await h.goto(c.open)
+          await h.page.locator('main canvas').first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
+          await h.page.waitForTimeout(2500)
+          const opened = await read()
+          const text = (s) => `上边移动 ${s.range}px、横向 ${s.sideRange}px、共 ${s.moves} 次${s.changed.length ? `（${s.changed.join('；')}）` : ''}，布局位移 ${s.cls}`
+          h.record(!opened.frames ? 'not-observed' : opened.moves ? 'fail' : 'pass', `${width} 宽 打开${c.name}`, opened.frames ? text(opened) : '没有图表区')
+          if (!c.to || !opened.frames) continue
+          await h.page.evaluate((to) => { window.__uxShift.reset(); location.hash = to }, c.to)
+          await h.page.waitForTimeout(4500)
+          const switched = await read()
+          h.record(switched.moves > (c.cross ? 1 : 0) ? 'fail' : 'pass', `${width} 宽 ${c.cross ? c.name : `${c.name}换一只`}`, text(switched))
+        }
+        await h.shot(`w${width}`)
+      }
+    } finally {
+      await h.page.setViewportSize(h.viewport)
+    }
+  },
+})
+
 // ---- v8-G3a：Y5 财报前决定要不要减仓（方案 v8 第 5.1 节；“取不到”一支由假插件 -32003 的 Go 测试覆盖，浏览器里设 UX_Y5_FAILED=1 时再验） ----
 SCENARIOS.push({
   id: 'Y5', suite: 'v8',
@@ -3922,7 +3970,7 @@ SCENARIOS.push({
     const expected = us.length + crypto.length
     const height = await h.page.evaluate(() => document.documentElement.scrollHeight)
     h.record('info', '首页整页高度', `${height}px（美股 ${us.length} 条、加密 ${crypto.length} 条）`)
-    if (!expected && !api?.usNote) {
+    if (!expected) {
       await h.page.waitForTimeout(2000)
       const n = await h.page.locator('[data-ux-block="my-day-global"]').count()
       h.record(n === 0 ? 'pass' : 'fail', '两组都没有情况时整块不出现', `${n} 个`)

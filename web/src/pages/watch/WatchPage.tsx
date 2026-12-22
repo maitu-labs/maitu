@@ -612,7 +612,7 @@ function CNWatchPage() {
 
       {sec ? (
         <>
-          <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} watched={isWatched}
+          <QuoteHeader sec={{ kind: sec.kind, code: sec.code, name }} snap={snap} realtime={realtime} extra={extra} extraPending={!data && !dataError} watched={isWatched}
             onToggleWatch={toggleWatch} fills={fills.length} situations={situations} onAlertSaved={() => { void alertsQ.refetch() }}
             onQuickOrder={() => { toggleQuick(true); window.setTimeout(() => quickRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50) }} />
           <ChartPanel sec={sec} realtime={realtime} period={view} periods={allowed} onPeriod={setPeriod} data={data} mode={mode} onMode={setMode}
@@ -642,7 +642,8 @@ function CNWatchPage() {
         )}
       </div>
     )
-      : sec.kind === 'index' ? (members.data ? <div className="wright"><IndexMembersCard data={members.data} /></div> : undefined)
+      : sec.kind === 'index' ? (members.data ? <div className="wright"><IndexMembersCard data={members.data} /></div>
+        : members.loading ? <div className="wright"><p className="mlist-note" role="status">正在加载成分涨跌…</p></div> : undefined)
         : sec.kind === 'ofund' ? <div className="wright"><OtcFundCard code={sec.code} funds={funds} /></div>
           : undefined
 
