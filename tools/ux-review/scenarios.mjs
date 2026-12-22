@@ -3700,12 +3700,12 @@ SCENARIOS.push({
   dims: ['A', 'D', 'G'],
   title: '对照预期看财务',
   phase: 'any',
-  pass: 'AAPL“财务”标签第一行是一致预期（带来源和日期）；下面是近 4–8 个单季，2026-09-26 那期营收是 1144.77 亿美元而不是 4788.34 亿；BABA 的单位按返回的币种写；没有财务数据的 ETF 没有这个标签；新增块里没有“—”和 0',
+  pass: 'AAPL“财务”标签第一行是一致预期（带来源和日期）；下面是近 4–8 个单季，2026-09-26 那期营收是 1144.77 亿美元而不是 4788.34 亿；BABA 的单位按返回的币种写；没有财务数据的 ETF 没有这个标签；新增块里没有“—”和 0。EPS 口径（v8-G3b 跟进）：美国公司（AAPL）第一行写“本季 EPS 预期（经调整）”、表头“EPS（GAAP）”；ADR（BABA）第一行写“每份 ADS，经调整”、季度表不列 EPS 并写明按普通股计；财报币种不是美元的（TSM）不断言是 ADS、季度表不列 EPS',
   async run(h) {
     const st = await h.apiJSON('/api/us/status')
     if (!st?.installed) { h.record('not-observed', '美股财务', '没装美股插件：财务标签本来就不出现'); return }
     if (await g3bOldPlugin(h, 'AAPL')) return
-    for (const code of ['AAPL', 'BABA', 'QQQ']) {
+    for (const code of ['AAPL', 'BABA', 'TSM', 'QQQ']) {
       const api = await h.apiJSON(`/api/securities/us/${code}/financials`)
       await h.goto(`#/us?code=${code}`)
       await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
@@ -3728,6 +3728,8 @@ SCENARIOS.push({
         caption: root.querySelector('caption')?.textContent?.trim() ?? '',
         rows: Array.from(root.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.querySelectorAll('th,td')).map((c) => c.textContent.trim())),
         heads: Array.from(root.querySelectorAll('thead th')).map((c) => c.textContent.trim()),
+        epsNote: root.querySelector('[data-cell="eps-note"]')?.textContent?.trim() ?? '',
+        estState: root.querySelector('[data-cell="estimate-state"]')?.textContent?.trim() ?? '',
       }))
       if (api.estimate) h.record(/^一致预期（Yahoo，\d{2}-\d{2}）：/.test(view.estimate) ? 'pass' : 'fail', `${code} 第一行是一致预期，带来源和日期`, view.estimate || '没有')
       else h.record('info', `${code} 一致预期`, '接口没有一致预期（这只还没同步过，或 Yahoo 没有），这一行不出现')
@@ -3738,7 +3740,21 @@ SCENARIOS.push({
         h.record(row ? (row[revCol] === '1,144.77' ? 'pass' : 'fail') : 'info', 'AAPL 2026-09-26 营收是单季 1144.77 亿美元，不是全年 4788.34 亿',
           row ? `「${row[revCol]}」· ${view.caption}` : '这一期不在表里')
       }
-      if (api.currency) h.record(view.caption.includes(`亿${api.currency === 'USD' ? '美元' : api.currency === 'CNY' ? '元人民币' : api.currency}`) ? 'pass' : 'fail', `${code} 单位按返回的币种（${api.currency}）`, view.caption)
+      // EPS 口径：一致预期（Yahoo）经调整、ADR 按每份 ADS；季度表（东财）GAAP、按普通股。不可比时季度表不列 EPS
+      const hasEpsCol = view.heads.some((x) => x.startsWith('EPS'))
+      const estEps = view.estimate.match(/本季 EPS 预期（[^）]*）/)?.[0] ?? ''
+      if (!api.epsHidden) {
+        h.record(!hasEpsCol || view.heads.includes('EPS（GAAP）') ? 'pass' : 'fail', `${code}（美国公司）EPS 列写明 GAAP`, view.heads.join(' / '))
+        if (estEps) h.record(estEps === '本季 EPS 预期（经调整）' ? 'pass' : 'fail', `${code} 一致预期 EPS 写明经调整、不写 ADS`, estEps)
+      } else {
+        const want = api.epsHidden === 'adr' ? 'EPS 按普通股计，与每份 ADS 的预期不可比，未列出' : '财报币种与股价不同，EPS 未列出'
+        h.record(!hasEpsCol && view.epsNote === want ? 'pass' : 'fail', `${code}（${api.epsHidden === 'adr' ? 'ADR' : '财报币种不是美元'}）季度表不列 EPS 并写明原因`, `表头 ${view.heads.join(' / ')}；表下「${view.epsNote}」`)
+        if (estEps) h.record(estEps === (api.epsHidden === 'adr' ? '本季 EPS 预期（每份 ADS，经调整）' : '本季 EPS 预期（经调整）') ? 'pass' : 'fail', `${code} 一致预期 EPS 的口径`, estEps)
+      }
+      if (api.estimateState) h.record(view.estState ? 'pass' : 'fail', `${code} 一致预期${api.estimateState.kind === 'none' ? '没有覆盖时写“没有一致预期”' : '同步失败时写一行'}`, view.estState || '没有')
+      else h.record(!view.estState ? 'pass' : 'fail', `${code} 一致预期正常时没有多余的提示`, view.estState || '无')
+      const unitWord = (c) => (c === 'USD' ? '美元' : c === 'CNY' ? '元人民币' : ` ${c}`)
+      if (api.currency) h.record(view.caption.includes(`亿${unitWord(api.currency)}`) ? 'pass' : 'fail', `${code} 单位按返回的币种（${api.currency}）`, view.caption)
       const cells = view.rows.flatMap((r) => r.slice(1).map((text, i) => ({ where: `${code} ${r[0]} ${view.heads[i + 1]}`, text })))
       const bad = g3bPlaceholders(cells)
       h.record(bad.length === 0 ? 'pass' : 'fail', `${code} 财务表没有“—”和 0（Y11）`, bad.length ? bad.map((b) => `${b.where}「${b.text}」`).join('、') : `${cells.filter((c) => c.text).length} 格有值，${cells.filter((c) => !c.text).length} 格这一期没有`)

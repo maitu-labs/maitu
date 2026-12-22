@@ -204,6 +204,58 @@ type usFinancialsResp struct {
 	Source    string                `json:"source,omitempty"`    // eastmoney
 	FetchedAt string                `json:"fetchedAt,omitempty"` // 这批数据的取数时间（RFC3339 UTC）
 	State     *store.IntlFetchState `json:"state,omitempty"`     // 季度财务的取数状态（failed 时页面写原因）
+	// v8-G3b 跟进：EPS 口径。一致预期（Yahoo）是每份 ADS、经调整；季度表（东财）是每股普通股、GAAP。两边不可比时季度表不列 EPS。
+	EstimateADS   bool              `json:"estimateAds,omitempty"`   // 一致预期按每份 ADS（清单类型是 adr）
+	EPSHidden     string            `json:"epsHidden,omitempty"`     // 季度表不列 EPS 的原因：adr | currency
+	EstimateState *usEstimateStatus `json:"estimateState,omitempty"` // 一致预期“本来没有”或“同步失败”（其余情况不给）
+}
+
+// 季度表不列 EPS 的原因。
+const (
+	usEPSHiddenADR      = "adr"      // 清单类型是 adr：东财 EPS 按普通股计，预期按每份 ADS（BABA 1 ADS = 8 股），不并排
+	usEPSHiddenCurrency = "currency" // 财报币种不是 USD（如 TSM 报 TWD，也可能是直接上市的外国普通股）：不断言是 ADS，也不并排
+)
+
+// usEPSBasis 判断季度表的 EPS 能不能和一致预期并排。换算比例（每份 ADS 是几股）东财、Yahoo 都不给，
+// 而且一边是 GAAP、一边是经调整，换算了也不可比（BABA 2026-09-30：GAAP 每份 ADS 26.96 元，经调整 8.10 元），所以不换算，只决定列不列。
+func usEPSBasis(secType string, quarters []usFinQuarter) (hidden string, ads bool) {
+	if secType == "adr" {
+		return usEPSHiddenADR, true
+	}
+	for _, q := range quarters {
+		if q.Currency != "" && q.Currency != "USD" {
+			return usEPSHiddenCurrency, false
+		}
+	}
+	return "", false
+}
+
+// usEstimateStatus 是一致预期的同步状况：none = 本来就没有分析师覆盖；failed = 同步失败（since 起），lastOk 是上次取到的时间（没有为空）。
+type usEstimateStatus struct {
+	Kind   string `json:"kind"`
+	Since  string `json:"since,omitempty"`
+	LastOK string `json:"lastOk,omitempty"`
+	Reason string `json:"reason,omitempty"` // G3a 的白话原因（悬停时显示）
+}
+
+// usEstimateStatusOf：只在确实同步失败、或确认没有覆盖时给；没同步过、还在取（pending）、正常时为 nil。
+func usEstimateStatusOf(est *store.IntlEstimate, st store.IntlFetchState, has bool) *usEstimateStatus {
+	if !has {
+		return nil
+	}
+	switch st.Status {
+	case store.IntlFetchFailed:
+		out := &usEstimateStatus{Kind: store.IntlFetchFailed, Since: st.FailedSince, Reason: st.Reason}
+		if est != nil {
+			out.LastOK = est.FetchedAt
+		}
+		return out
+	case store.IntlFetchNone, store.IntlFetchOK:
+		if est == nil { // 插件答 none，或记录里一样能显示的都没有
+			return &usEstimateStatus{Kind: store.IntlFetchNone}
+		}
+	}
+	return nil
 }
 
 // usFinQuarters 从库里的行挑出最近 max 个单季（库里已按报告期从新到旧），返回各期币种是否一致与最新的取数时间。
@@ -260,6 +312,18 @@ func (s *Server) securityUSFinancials(w http.ResponseWriter, r *http.Request) {
 		if st, has, err := s.store.IntlFetchStateOf(ctx, job.USMarketID, code, store.IntlFinancialsDataset); err == nil && has && st.Status == store.IntlFetchFailed {
 			out.State = &st
 		}
+	}
+	if len(out.Quarters) > 0 || est != nil {
+		sec, _, _ := s.store.IntlSecurity(ctx, job.USMarketID, code)
+		out.EPSHidden, out.EstimateADS = usEPSBasis(sec.Type, out.Quarters)
+		if out.EPSHidden != "" {
+			for i := range out.Quarters {
+				out.Quarters[i].EPS = nil
+			}
+		}
+	}
+	if st, has, err := s.store.IntlFetchStateOf(ctx, job.USMarketID, code, store.IntlDatasetEstimates); err == nil {
+		out.EstimateState = usEstimateStatusOf(est, st, has)
 	}
 	out.Estimate = est
 	out.Available = est != nil || len(out.Quarters) > 0

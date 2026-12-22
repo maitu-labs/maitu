@@ -319,3 +319,92 @@ func TestUSFinancialsEstimateFromG3a(t *testing.T) {
 		t.Fatalf("两样都有时：%+v", r)
 	}
 }
+
+// v8-G3b 跟进：EPS 口径。一致预期（Yahoo）是每份 ADS、经调整；季度表（东财）是每股普通股、GAAP。
+//   - 清单类型是 adr（BABA）：季度表不列 EPS（epsHidden=adr），一致预期标“每份 ADS”；
+//   - 财报币种不是 USD、类型不是 adr（TSM 报 TWD）：季度表不列 EPS（epsHidden=currency），不断言是 ADS；
+//   - 美国公司（AAPL）：EPS 照常列出。
+func TestUSFinancialsEPSBasis(t *testing.T) {
+	_, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	mountResearchUS(t)
+	seedUSSecurities(t, st)
+	ctx := t.Context()
+	if _, err := st.UpsertIntlSecurities(ctx, []store.IntlSecurity{{Market: "US", Symbol: "TSM", Exchange: "NYSE", NameCN: "台积电", Type: "stock", Currency: "USD", Lot: 1}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	two := func(cur string, eps float64) []ds.MarketFinancial {
+		return []ds.MarketFinancial{
+			{PeriodEnd: "2026-09-30", PeriodType: ds.PeriodQuarter, Revenue: fin(1e11), EPS: fin(eps), Currency: cur, Source: "eastmoney"},
+			{PeriodEnd: "2026-06-30", PeriodType: ds.PeriodQuarter, Revenue: fin(9e10), EPS: fin(eps), Currency: cur, Source: "eastmoney"},
+		}
+	}
+	for sym, rows := range map[string][]ds.MarketFinancial{"BABA": two("CNY", 3.37), "TSM": two("TWD", 29.43), "AAPL": two("USD", 2.11)} {
+		if err := st.ReplaceIntlFinancials(ctx, "US", sym, rows, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(code string) usFinancialsResp {
+		return decodeUSFin(t, do(h, http.MethodGet, "/api/securities/us/"+code+"/financials", "", cookies, "").Body.Bytes())
+	}
+	if r := get("BABA"); r.EPSHidden != "adr" || !r.EstimateADS || r.Quarters[0].EPS != nil {
+		t.Fatalf("BABA（adr）：%+v", r)
+	}
+	if r := get("TSM"); r.EPSHidden != "currency" || r.EstimateADS || r.Quarters[0].EPS != nil {
+		t.Fatalf("TSM（TWD，类型 stock）：%+v", r)
+	}
+	if r := get("AAPL"); r.EPSHidden != "" || r.EstimateADS || r.Quarters[0].EPS == nil || *r.Quarters[0].EPS != 2.11 {
+		t.Fatalf("AAPL：%+v", r)
+	}
+}
+
+// v8-G3b 跟进：一致预期只在确实同步失败时写“取不到”；没有分析师覆盖写“没有”；没同步过、还在取时什么都不写。
+func TestUSFinancialsEstimateStatus(t *testing.T) {
+	_, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	mountResearchUS(t)
+	seedUSSecurities(t, st)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	rows := []ds.MarketFinancial{
+		{PeriodEnd: "2026-09-26", PeriodType: ds.PeriodQuarter, Revenue: fin(1e11), Currency: "USD", Source: "eastmoney"},
+		{PeriodEnd: "2026-06-27", PeriodType: ds.PeriodQuarter, Revenue: fin(9e10), Currency: "USD", Source: "eastmoney"},
+	}
+	for _, sym := range []string{"AAPL", "ACU"} {
+		if err := st.ReplaceIntlFinancials(ctx, "US", sym, rows, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(code string) usFinancialsResp {
+		return decodeUSFin(t, do(h, http.MethodGet, "/api/securities/us/"+code+"/financials", "", cookies, "").Body.Bytes())
+	}
+	// 没同步过：不写
+	if r := get("AAPL"); r.EstimateState != nil {
+		t.Fatalf("没同步过不应有状态：%+v", r.EstimateState)
+	}
+	// 还在取（pending）：不写
+	_ = st.SetIntlFetchState(ctx, "US", "AAPL", store.IntlDatasetEstimates, store.IntlFetchPending, "", "", now)
+	if r := get("AAPL"); r.EstimateState != nil {
+		t.Fatalf("pending 不应有状态：%+v", r.EstimateState)
+	}
+	// 取到过，之后同步失败：照常给上次的数据，状态写开始失败的时间和上次取到的时间
+	if err := st.UpsertIntlEstimate(ctx, "US", ds.MarketEstimate{Symbol: "AAPL", EpsEstimate: fin(2.92), Currency: "USD", Source: "yahoo"}, now); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetIntlFetchState(ctx, "US", "AAPL", store.IntlDatasetEstimates, store.IntlFetchOK, "", "", now)
+	if r := get("AAPL"); r.EstimateState != nil || r.Estimate == nil {
+		t.Fatalf("正常时不应有状态：%+v", r)
+	}
+	_ = st.SetIntlFetchState(ctx, "US", "AAPL", store.IntlDatasetEstimates, store.IntlFetchFailed, "插件的上游暂时不可用", "", now.Add(24*time.Hour))
+	r := get("AAPL")
+	if r.Estimate == nil || r.EstimateState == nil || r.EstimateState.Kind != "failed" || r.EstimateState.Since == "" || r.EstimateState.LastOK == "" ||
+		r.EstimateState.Reason != "插件的上游暂时不可用" {
+		t.Fatalf("失败时：estimate=%+v state=%+v", r.Estimate, r.EstimateState)
+	}
+	// 没有分析师覆盖（插件答 none）：写“没有”，不是“取不到”
+	_ = st.SetIntlFetchState(ctx, "US", "ACU", store.IntlDatasetEstimates, store.IntlFetchNone, "", "", now)
+	if r := get("ACU"); r.Estimate != nil || r.EstimateState == nil || r.EstimateState.Kind != "none" {
+		t.Fatalf("没有覆盖：%+v", r.EstimateState)
+	}
+}
