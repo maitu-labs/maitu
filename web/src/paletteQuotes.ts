@@ -46,10 +46,11 @@ export function paletteQuoteStale(stream: string, snap: { time?: string; arrived
  * 写法用全站 fmt 的 price / signedPct（不加千分位，和看盘报价头一致；Fable 评审 #145 第 4 条）。
  * 没有价格、或报价待核（H1：各源都偏离本地收盘过大，suspect）时返回 null（不显示）；没有昨收时只写价格。
  */
-export function paletteQuoteText(kind: string, snap: { price: number; preClose: number; suspect?: boolean } | undefined | null): { price: string; pct: string; dir: 'up' | 'down' | 'flat' } | null {
+export function paletteQuoteText(kind: string, snap: { price: number; preClose: number; suspect?: boolean; halted?: boolean } | undefined | null): { price: string; pct: string; dir: 'up' | 'down' | 'flat' } | null {
   if (!snap || snap.suspect || !(snap.price > 0)) return null
   const digits = kind === 'fund' ? 3 : 2
   const price = fmtPrice(snap.price, digits)
+  if (snap.halted) return { price, pct: '停牌', dir: 'flat' }
   if (!(snap.preClose > 0)) return { price, pct: '', dir: 'flat' }
   const chg = snap.price / snap.preClose - 1
   // 四舍五入到 0.00% 的按平盘写（不出现“-0.00%”）

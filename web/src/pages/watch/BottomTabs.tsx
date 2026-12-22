@@ -11,6 +11,8 @@ import { useLatest } from '../../hooks/useLatest'
 import { pageHref } from '../../navigationModel'
 import { beijingTimeLabel, flowAmount, flowSignClass } from '../../tdxView'
 import { safeExternalURL } from '../../newsLogic'
+import { sourceLabel } from '../../newsStore'
+import { sourceCount } from '../../notifyRules'
 import { eventSourceLabel } from '../../eventCalendarView'
 import { HelpTip } from '../../ui/HelpTip'
 import { MissingBlock } from '../../ui/StateViews'
@@ -175,7 +177,7 @@ function EventsSection({ events, alerts }: { events: CalendarEvent[] | null; ale
 
 function NewsSection({ code, kind, news, focus }: { code: string; kind: string; news: NewsItem[]; focus: string }) {
   const focusRef = useRef<HTMLLIElement>(null)
-  const isFocused = (item: NewsItem) => focus !== '' && (item.id === focus || (item.clusterId !== '' && item.clusterId === focus))
+  const isFocused = (item: NewsItem) => focus !== '' && (item.id === focus || (item.clusterId !== '' && item.clusterId === focus) || !!item.mergedIds?.includes(focus))
   const ordered = useMemo(() => {
     const i = news.findIndex(isFocused)
     return i <= 0 ? news : [news[i], ...news.slice(0, i), ...news.slice(i + 1)]
@@ -196,6 +198,7 @@ function NewsSection({ code, kind, news, focus }: { code: string; kind: string; 
               <span className="t">{bjDateTime(item.ts, { year: false, seconds: false })}</span>
               {item.importance >= 2 && <span className="tag tag-hot mr-1">重要</span>}
               {safeExternalURL(item.url ?? '') ? <a href={safeExternalURL(item.url ?? '')} target="_blank" rel="noopener noreferrer">{item.title}</a> : item.title}
+              {sourceCount(item.sources, item.source) > 1 && <span className="muted ml-1.5 text-[11px]" title={[...new Set([...item.sources, item.source])].map(sourceLabel).join('、')}>{sourceCount(item.sources, item.source)} 个来源</span>}
             </li>
           )
         })}

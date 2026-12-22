@@ -46,6 +46,7 @@ var MajorIndices = []MajorIndexDef{
 	{Code: "000688", Market: "sh", Name: "科创50", Short: "科创50", Color: "#dc2626"},
 	{Code: "000905", Market: "sh", Name: "中证500", Short: "中证500", Color: "#0891b2"},
 	{Code: "000852", Market: "sh", Name: "中证1000", Short: "中证1000", Color: "#16a34a"},
+	{Code: "000922", Market: "sh", Name: "中证红利", Short: "中证红利", Color: "#be185d"},
 	{Code: "000985", Market: "sh", Name: "中证全指（全A代表）", Short: "中证全指", Color: "#ca8a04"},
 }
 

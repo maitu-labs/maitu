@@ -338,7 +338,7 @@ const ChiNextRegistrationDate = "2020-08-24"
 // PriceLimitRateOn 是按日期的涨跌幅限制（回测与读盘历史 K 线用）：创业板在 2020-08-24 之前是 10%（ST 5%）。
 // ST 状态只能按现在的简称判断（历史上戴帽摘帽的日期不在本地库里）。
 func PriceLimitRateOn(code, name, date string) float64 {
-	if (strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301")) && date != "" && date < ChiNextRegistrationDate {
+	if ds.IsChiNext(code) && date != "" && date < ChiNextRegistrationDate {
 		n := strings.TrimSpace(strings.ToUpper(name))
 		for _, prefix := range []string{"ST", "*ST", "SST", "S*ST"} {
 			if strings.HasPrefix(n, prefix) {
@@ -356,7 +356,7 @@ func priceLimitRate(code, name string) float64 {
 	if ds.IsBeijingShare(code) {
 		return .30
 	}
-	if strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301") || strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689") {
+	if ds.IsChiNext(code) || strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689") {
 		return .20
 	}
 	for _, prefix := range []string{"ST", "*ST", "SST", "S*ST"} {

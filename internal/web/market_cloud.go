@@ -77,7 +77,7 @@ func cloudScopeMatch(key, code string, st job.HomeStock) bool {
 	case "sz":
 		return st.Market != tdx.MarketSH && st.Market != tdx.MarketBJ
 	case "cyb":
-		return strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301") || strings.HasPrefix(code, "302")
+		return ds.IsChiNext(code)
 	case "kcb":
 		return strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689")
 	case "bj":

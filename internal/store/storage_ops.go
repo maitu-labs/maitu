@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 // SnapshotInfo 描述本地已导出的一个 Parquet 投研数据快照包。
@@ -290,7 +292,7 @@ func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time
 					var maxD int
 					if rows.Scan(&code, &maxD) == nil {
 						kind := "stock"
-						if strings.HasPrefix(code, "51") || strings.HasPrefix(code, "56") || strings.HasPrefix(code, "58") || strings.HasPrefix(code, "15") || strings.HasPrefix(code, "16") {
+						if ds.IsExchangeFund(code) {
 							kind = "fund"
 						}
 						_, _ = tx.ExecContext(ctx, `INSERT INTO stock_list(code,kind,delisted,last_date,source,updated_at)

@@ -124,7 +124,8 @@ type Server struct {
 	// consistency 是数据健康“数值一致性”的后台检查结果；intradayProbe 联网核对分时根数（只在正式运行时设置，测试可替换）。
 	consistency          consistencyState
 	intradayProbe        func(ctx context.Context, now time.Time) []intradayCount
-	quoteEngine          *quote.Engine // V9b 行情引擎（可为 nil）
+	quoteEngine          *quote.Engine                                                       // V9b 行情引擎（可为 nil）
+	indexNames           func(ctx context.Context, keys []string) (map[string]string, error) // 内置名单之外的指数名称（sh000922 → 中证红利）
 	tdxMonitor           *job.TDXMonitor
 	datasets             *job.DatasetSync
 	names                *job.NameKeeper
@@ -203,6 +204,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 	srv.usIntraday.items = map[string]usIntradayEntry{}
 	if opt.Quote != nil {
 		srv.quoteEngine = opt.Quote
+		srv.indexNames = job.FetchIndexNames
 		opt.Quote.SetNames(srv.quoteNames)
 		srv.liveQuotes.SetQuoteEngine(opt.Quote)
 	}

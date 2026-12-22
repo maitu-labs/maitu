@@ -298,12 +298,12 @@ func todaySnapshot(snap *job.HomeMarketSnapshot, today string) *job.HomeMarketSn
 const exRightsDrop = 0.995
 
 // atCloseReason 判断一只持仓这一刻有没有可用的实时价；没有时返回按收盘价计的原因：
-// suspect 报价待核、halted 停牌（报价日期不是今天）、missing 暂无报价、exrights 今日除权。有可用实时价时返回 ""。
+// suspect 报价待核、halted 停牌（行情源标明停牌，或报价日期不是今天）、missing 暂无报价、exrights 今日除权。有可用实时价时返回 ""。
 func atCloseReason(mark holdingMark, q LiveQuote, quoted bool, ref holdingRef, today string) string {
 	switch {
 	case mark.Suspect:
 		return "suspect"
-	case quoted && q.Date != "" && q.Date != today:
+	case quoted && (q.Halted || q.Date != "" && q.Date != today):
 		return "halted"
 	case !(mark.Price > 0) || !(mark.PreClose > 0):
 		return "missing"

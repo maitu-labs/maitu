@@ -53,7 +53,7 @@ func TestDataFreshnessReportsSixDomainsAndConsidersReleaseLag(t *testing.T) {
 		current, total int
 	}{
 		{"core", "fresh", 6, 6}, {"stocks", "partial", 1, 2}, {"fundamentals", "partial", 1, 2},
-		{"cn-indices", "partial", 1, 8}, {"global-indices", "lagging", 0, 7}, {"crypto", "fresh", 1, 1},
+		{"cn-indices", "partial", 1, 9}, {"global-indices", "lagging", 0, 7}, {"crypto", "fresh", 1, 1},
 	} {
 		got := domains[i]
 		if got.Key != want.key || got.Status != want.status || got.Current != want.current || got.Total != want.total {

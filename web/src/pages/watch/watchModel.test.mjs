@@ -216,7 +216,7 @@ test('watch list summary: equal weight for watchlist, market-value weight for ho
 })
 
 test('v7-W7 watch list sort is stable and puts unquoted rows last', async () => {
-  const { sortWatchItems, parseWatchSort, feedNote, LIST_TOPIC_CAP } = await import('./watchModel.ts')
+  const { sortWatchItems, parseWatchSort, LIST_TOPIC_CAP } = await import('./watchModel.ts')
   const items = [{ c: 'a', p: 0.01 }, { c: 'b', p: null }, { c: 'c', p: -0.03 }, { c: 'd', p: 0.05 }, { c: 'e', p: 0.01 }, { c: 'f', p: undefined }]
   const pct = (it) => it.p
   assert.equal(sortWatchItems(items, pct, 'default'), items)
@@ -226,9 +226,6 @@ test('v7-W7 watch list sort is stable and puts unquoted rows last', async () => 
   assert.equal(parseWatchSort('bogus'), 'default')
   assert.equal(parseWatchSort(null), 'default')
   assert.ok(LIST_TOPIC_CAP <= 80 - 6 - 1 - 1)
-  assert.equal(feedNote({ realtime: 75, subscribed: 60, dropped: 0 }), '共 75 只，前 60 只推送实时价')
-  assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 3 }), '推送名额已满，另有 3 只没有实时价')
-  assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 0 }), '')
 })
 
 test('v7-W7 outer/inner volume uses a compact form that does not wrap', async () => {

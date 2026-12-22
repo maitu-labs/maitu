@@ -352,10 +352,13 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		if suspect {
 			// 报价待核：行情源价格不可信，不显示现价与涨跌；持仓市值按本地收盘估（今日盈亏记 0），仓位不被错价带偏
 			row.QuoteNote = "报价待核"
+		} else if quoted && q.Halted {
+			// 停牌：不显示昨收当现价、也不写 0.00%；持仓市值按昨收估，今日盈亏 0
+			row.QuoteNote = "停牌"
 		} else {
 			row.QuoteTime = mark.Time
 		}
-		if price > 0 && !suspect {
+		if price > 0 && row.QuoteNote == "" {
 			row.Price = floatPtr(price)
 			if pre > 0 {
 				row.PreClose = floatPtr(pre)
@@ -373,7 +376,7 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 				quotedHold = false
 			}
 		}
-		if suspect {
+		if row.QuoteNote != "" {
 			price, pre = 0, 0 // 涨跌、均线等原因不按估值用的收盘价算
 		}
 		row.Reasons = append(row.Reasons, moveReasons(m.Code, row.Name, price, pre)...)

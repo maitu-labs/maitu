@@ -72,6 +72,9 @@ export function LiveBasis({ asOf, feed }: { asOf: string | undefined; feed: Live
   )
 }
 
+/** 停牌：行情源标明停牌，或收盘后报价的日期还不是今天。价格格写“停牌”，涨跌留空。 */
+const isHalted = (snap: { halted?: boolean; date: string } | undefined, feed: LiveFeed): boolean => !!snap?.halted || (!!feed.closedDay && haltedToday(snap?.date, feed.closedDay))
+
 const digits = (kind: string) => (kind === 'fund' ? 3 : 2)
 const NOT_SUBSCRIBED = '超出当前页的实时订阅上限（开了行情引擎时每页前 25 只，没开时前 12 只）：翻到这一行所在的页，或把每页条数调回 25'
 const STALE = 'text-[var(--ink-3)]'
@@ -83,7 +86,7 @@ export function LivePrice({ kind, code, feed }: { kind: string; code: string; fe
   const snap = useQuoteSnap(subscribed ? key : null)
   const stalled = liveFeedState(useStreamStatus(), []).stalled && !feed.closedDay
   if (!subscribed) return <span className="muted" title={NOT_SUBSCRIBED}>—</span>
-  if (feed.closedDay && haltedToday(snap?.date, feed.closedDay)) return <span className="muted text-[11px]" title="行情源的报价不是今天的，按停牌处理">停牌</span>
+  if (isHalted(snap, feed)) return <span className="muted text-[11px]" title="今天停牌，没有成交">停牌</span>
   if (!snap || !(snap.price > 0)) {
     return feed.settled
       ? <span className="muted text-[11px]" title="订阅后几秒内没有收到这只证券的行情：可能停牌或暂无成交">无报价</span>
@@ -104,7 +107,7 @@ export function LiveChange({ kind, code, feed }: { kind: string; code: string; f
   const subscribed = feed.keys.has(key)
   const snap = useQuoteSnap(subscribed ? key : null)
   const stalled = liveFeedState(useStreamStatus(), []).stalled && !feed.closedDay
-  if (!subscribed || !snap || !(snap.price > 0) || !(snap.preClose > 0) || (feed.closedDay && haltedToday(snap.date, feed.closedDay))) return null
+  if (!subscribed || !snap || !(snap.price > 0) || !(snap.preClose > 0) || isHalted(snap, feed)) return null
   const v = snap.price / snap.preClose - 1
   const tone = stalled ? STALE : v > 0 ? 'up' : v < 0 ? 'down' : ''
   return <span className={`mono font-medium ${tone}`}>{`${v > 0 ? '+' : ''}${fmtNumber(v * 100, 2)}%`}</span>

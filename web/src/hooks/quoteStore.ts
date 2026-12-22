@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { api } from '../api'
-import { createQuoteStore, type QuoteSnap } from './quoteStoreCore'
+import { createQuoteStore, quoteKey, type QuoteSnap } from './quoteStoreCore'
 import { useLiveStream } from './useLiveStream'
+import { useVisibilityPoll } from './useVisibilityPoll'
 
 export { quoteKey, type QuoteSnap } from './quoteStoreCore'
 
@@ -35,6 +36,21 @@ export function useQuoteFeed(items: FeedItem[], options: { fallbackMs?: number; 
     await Promise.all(targets.map((it) => api.securityQuote(it.kind, it.code).then((q) => { quoteStore.apply(q, Date.now()) }, () => {})))
     return {}
   }, { fallbackMs: options.fallbackMs, onReconnect: options.onReconnect, priority: options.priority })
+}
+
+/**
+ * 低频批量取价：没有推送名额的证券每 intervalMs 取一次（GET /api/quotes），写进同一个 quoteStore；后台标签页暂停。
+ * 每轮只取 due 挑出来的（刚取过的不重复取）；列表变化时立即补一次。
+ */
+export function useQuotePoll(items: readonly FeedItem[], options: { intervalMs: number; batch: number; due: (items: readonly FeedItem[], arrivedAt: (it: FeedItem) => number | undefined, now: number) => FeedItem[] }) {
+  const key = items.map((it) => quoteKey(it.kind, it.code)).join(',')
+  useVisibilityPoll(async () => {
+    const due = options.due(items, (it) => quoteStore.get(quoteKey(it.kind, it.code))?.arrivedAt, Date.now())
+    for (let i = 0; i < due.length; i += options.batch) {
+      const rows = await api.quotesBatch(due.slice(i, i + options.batch).map((it) => quoteKey(it.kind, it.code))).catch(() => [])
+      for (const q of rows) quoteStore.apply(q, Date.now())
+    }
+  }, items.length ? options.intervalMs : null, { immediate: true, key })
 }
 
 /** 每 intervalMs 毫秒刷新一次的“现在”（用于“N 秒前”）。用 setTimeout 链而不是 setInterval；后台标签页不刷新。 */
