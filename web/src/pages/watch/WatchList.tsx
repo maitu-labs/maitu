@@ -21,7 +21,7 @@ import { stepItem, TERMINAL_KEY_BLOCKERS, terminalKey } from '../../ui/terminalK
 import { readStorage, writeStorage } from '../../safeStorage'
 import { engineCode, hasRealtime } from './liveModel'
 import type { OtcFunds } from './otcFunds'
-import { keepOrder, parseWatchSort, priceDigits, sortWatchItems, WATCH_SORTS, watchSummary, type SecRef, type SummaryItem, type WatchSort } from './watchModel'
+import { isWatchRowTarget, keepOrder, nextSortFreeze, parseWatchSort, priceDigits, sortFreezeApplies, sortWatchItems, WATCH_SORTS, watchSummary, type SecRef, type SortFreeze, type SummaryItem, type WatchSort } from './watchModel'
 import { rowId, WATCH_CATS, type RowFlag, type WatchCat } from './watchTerminalModel'
 
 /** qty：持仓数量（kind:code → 股数），有它时汇总行按持仓市值加权。 */
@@ -175,19 +175,24 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
   const sortable = cat !== 'fund'
   const fed = (it: SecRef) => !liveKeys || liveKeys.has(quoteKey(it.kind, engineCode(it.kind, it.code)))
   const raw = group?.items
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- now：每 5 秒按 quoteStore 里的最新涨跌重排一次（行内价格各自订阅，不随之重绘）
-  const sorted = useMemo(() => (sortable ? sortWatchItems(raw ?? [], (it) => pctOf(it, fed), sort) : raw ?? []) as SecRef[], [raw, sort, sortable, liveKeys, now])
-  // v7-W7 跟进（Fable 评审建议 1）：鼠标停在左栏上或键盘焦点在左栏里时暂停重排，按停下那一刻的顺序摆；离开后再按最新涨跌排。
-  // 换排序方式、换分类时立即按新的方式排一次，再接着暂停。
+  // ready：有行情的只数（切分类后行情陆续到齐时据此重排，H4 P1-3）
+  const { sorted, ready } = useMemo(() => {
+    const list = raw ?? []
+    if (!sortable) return { sorted: list as SecRef[], ready: 0 }
+    return { sorted: sortWatchItems(list, (it) => pctOf(it, fed), sort) as SecRef[], ready: list.filter((it) => pctOf(it, fed) != null).length }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- now：每 5 秒按 quoteStore 里的最新涨跌重排一次（行内价格各自订阅，不随之重绘）
+  }, [raw, sort, sortable, liveKeys, now])
+  // v7-W7 跟进（Fable 评审建议 1）：鼠标停在列表行上或键盘焦点在列表行上时暂停重排，按停下那一刻的顺序摆；离开后再按最新涨跌排。
+  // H4 P1-3：只认列表行（分类标签、排序按钮上的焦点和悬停不算），否则点了分类后焦点留在标签上，冻结的是行情还没到时的顺序；
+  // 换排序方式、换分类、有行情的只数变了（行情陆续到齐）时立即按新的顺序排一次，再接着暂停。
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const held = (hovered || focused) && sortable && sort !== 'default'
-  const [frozen, setFrozen] = useState<{ sort: WatchSort; cat: WatchCat; ids: string[] } | null>(null)
+  const [frozen, setFrozen] = useState<SortFreeze | null>(null)
   useEffect(() => {
-    if (!held) { setFrozen(null); return }
-    setFrozen((f) => (f && f.sort === sort && f.cat === cat ? f : { sort, cat, ids: sorted.map(rowId) }))
-  }, [held, sort, cat, sorted])
-  const items = useMemo(() => (frozen && frozen.sort === sort && frozen.cat === cat ? keepOrder(sorted, frozen.ids, rowId) : sorted), [frozen, sort, cat, sorted])
+    setFrozen((f) => nextSortFreeze(f, held, { sort, cat, ready }, () => sorted.map(rowId)))
+  }, [held, sort, cat, ready, sorted])
+  const items = useMemo(() => (sortFreezeApplies(frozen, { sort, cat, ready }) ? keepOrder(sorted, frozen.ids, rowId) : sorted), [frozen, sort, cat, ready, sorted])
   const [pasting, setPasting] = useState(false)
   const [fq, setFq] = useState('')
   const [hits, setHits] = useState<FundInfo[]>([])
@@ -267,8 +272,8 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
 
   return (
     <div className="wl-side" data-ux-block="watchlist" data-sort-paused={held || undefined}
-      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false) }}>
+      onMouseOver={(e) => setHovered(isWatchRowTarget(e.target))} onMouseLeave={() => setHovered(false)}
+      onFocus={(e) => setFocused(isWatchRowTarget(e.target))} onBlur={(e) => setFocused(isWatchRowTarget(e.relatedTarget))}>
       <MarketList
         aria-label="自选列表"
         rows={rows}
