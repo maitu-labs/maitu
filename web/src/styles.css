@@ -1393,6 +1393,12 @@ body:has(.mobile-drawer[open]) { overflow: hidden; }
   .sec-stack { gap: 1px; line-height: 1.25; }
   .sec-stack .sec-line { display: inline-flex; align-items: baseline; min-width: 0; }
   .sec-stack .sec-code { color: var(--ink-3); font-size: 11px; line-height: 14px; }
+  /* v7：高度不随悬停变化的图例行（StableLegend）：sizer 占位撑高，显示的内容叠在上面、不参与布局。 */
+  .legend-stable { position: relative; flex: none; }
+  .legend-stable-sizer { visibility: hidden; pointer-events: none; }
+  .legend-stable > .legend-stable-live { position: absolute; inset: 0; }
+  .legend-stable-widest { display: inline-grid; }
+  .legend-stable-widest > * { grid-area: 1 / 1; white-space: nowrap; }
   /* v7 K1：K 线悬停信息框（同花顺式），固定在图的上角、和鼠标分在两边；不接收指针事件，不挡十字线。 */
   .kline-hoverbox {
     position: absolute; top: 6px; z-index: 6; min-width: 132px; max-width: min(200px, 46%);
