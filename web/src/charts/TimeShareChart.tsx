@@ -60,15 +60,18 @@ type Slot = { time: UTCTimestamp; p?: MinutePoint; prev: number }
 type Legend = { label: string; price?: number; avg?: number; vol?: number; pct?: number }
 type Hover = { side: 'left' | 'right'; leftW: number; rightW: number; compact: boolean }
 
-/** 图例每一项在这份数据里最长的写法（占位用）；还没有成交时只有时刻和“等待成交”。 */
-function widestTexts(days: TsDay[], base: number, digits: number, scale: number, custom: boolean) {
+/**
+ * 图例每一项在这份数据里最长的写法（占位用）；还没有成交时只有时刻和“等待成交”。
+ * 悬停到没有成交的分钟时写“等待成交”，比价格宽一点，但同时少了涨跌幅、均价和量，整行仍比占位短。
+ */
+function widestTexts(days: TsDay[], base: number, digits: number, scale: number, session: TsSession, slotLabel?: Props['slotLabel']) {
   const day = days.length > 1 ? '00-00 ' : ''
   const pts = days.flatMap((d) => d.points).filter((p) => p.price > 0)
   const prices = pts.map((p) => p.price), avgs = pts.map((p) => p.avg).filter((x) => x > 0)
-  const e = extent(prices)
+  const e = extent(prices), last = days.at(-1)
   return {
-    // slotLabel（liveSlotLabel）给的写法：正在走的那一分钟带秒，开盘前写“09:25 撮合”。
-    labels: custom ? [`${day}00:00:00`, `${day}09:25 撮合`] : [`${day}00:00`],
+    // slotLabel 只改最后一天的个别分钟（正在走的那一分钟带秒，开盘前写“09:25 撮合”），有才占位。
+    labels: [`${day}00:00`, ...last ? session.slots(last.date).flatMap((t) => { const s = slotLabel?.(t); return s ? [`${day}${s}`] : [] }) : []],
     price: e ? widestNumber(prices, digits) : null,
     pct: e && base > 0 ? [e.min, e.max].map((x) => pctText((x / base - 1) * 100)) : null,
     avg: avgs.length ? widestNumber(avgs, digits) : null,
@@ -315,13 +318,13 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
 
   const base = basePreClose
   const baseName = days.length > 1 ? '基准' : '昨收'
-  const widest = useMemo(() => widestTexts(days, basePreClose, digits, volume.scale, !!slotLabel), [days, basePreClose, digits, volume.scale, slotLabel])
+  const widest = useMemo(() => widestTexts(days, basePreClose, digits, volume.scale, session, slotLabel), [days, basePreClose, digits, volume.scale, session, slotLabel])
   const boxOn = !!hover && legend?.price !== undefined
   return (
     <div className={`wchart ${className}`.trim()}>
       <StableLegend rowClassName="wchart-legend" sizer={<>
         <b><Widest options={widest.labels} /></b>
-        <span><i />价格 <b><Widest options={['等待成交', widest.price]} /></b></span>
+        <span><i />价格 <b>{widest.price ?? '等待成交'}</b></span>
         {widest.pct && <span><Widest options={widest.pct} /></span>}
         {widest.avg !== null && <span><i />均价 <b>{widest.avg}</b></span>}
         {base > 0 && <span><i />{baseName} <b>{base.toFixed(digits)}</b></span>}

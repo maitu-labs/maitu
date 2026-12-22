@@ -477,7 +477,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     <div className="flex flex-col" style={fill ? { flex: '1 1 auto', minHeight: 0 } : { height }}>
       {/* 独立顶部 OHLCV 信息条，避免遮挡 K 线顶部价格刻度 */}
       {legend && widest && (
-        <StableLegend className="border-b border-[var(--line)] bg-[var(--bg-subtle)]/60" rowClassName="flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 text-xs mono"
+        <StableLegend className="border-b border-[var(--line)] bg-[var(--bg-subtle)]/60" rowClassName="flex min-h-[29px] flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 text-xs mono"
           sizer={<LegendRow data={data} legend={widest} sizer />}>
           <LegendRow data={data} legend={legend} hideOhlc={boxOn} />
         </StableLegend>
