@@ -175,10 +175,15 @@ func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float
 //   - DayStart 是当天评估时段的起点（美股为常规时段开盘时刻；A 股为交易日北京时间 09:00，早于集合竞价，非交易日不传）：“当日涨跌幅”每天从 0 重新算，上一次取值早于它时把上一次按 0 处理——
 //     否则第一天收在 −6%、第二天开盘直接 −7% 时，“上一次”已经满足条件，不算穿越，整天都不会再推送。
 //     从没取过值的规则仍是“首次取值只建基线”；冷却时间照常生效；价格类规则不受影响。
+//   - RolloverGuardUntil 是“数据源还没换日”防护的截止时刻（v7 H5，只有 A 股传，为当天 09:30）：上一次取值早于 DayStart、
+//     这一帧取值时刻早于它、且涨跌幅与上一次完全相等时，这一帧跳过（不重置、不比较、不更新 last_observed_at）。
+//     过了截止时刻照常重置并比较——连续两天一字跌停时次日每一帧都与前一天收盘相等，防护不能挡一整天。
+//     美股不传：美股只评估常规时段内、不早于当天开盘的报价，不存在开盘前回前一天行情的帧。
 type AlertObserveExtra struct {
-	PricePrefix string
-	Note        string
-	DayStart    time.Time
+	PricePrefix        string
+	Note               string
+	DayStart           time.Time
+	RolloverGuardUntil time.Time
 }
 
 // ObservePriceAlertWith 同 ObservePriceAlert，按 extra 补充文案、重置当日涨跌幅的基线。
@@ -210,9 +215,10 @@ func (s *Store) ObservePriceAlertWith(ctx context.Context, a PriceAlert, value f
 		return v <= a.Threshold
 	}
 	if a.Metric == "change_pct" && last.Valid && !extra.DayStart.IsZero() && lastObserved < extra.DayStart.UnixMilli() {
-		if value == last.Float64 {
-			// v7 H5：新一天的第一帧和上一次取值一模一样，多半是数据源还没换日（例如通达信报价时间取服务器时钟，
-			// 开盘后仍回前一天的涨跌幅）。这一帧不重置、不比较，也不更新 last_observed_at，等下一帧再按新的一天算。
+		if value == last.Float64 && observed.Before(extra.RolloverGuardUntil) {
+			// v7 H5：开盘前新一天的帧和上一次取值一模一样，多半是数据源还没换日（例如通达信报价时间取服务器时钟，
+			// 集合竞价时仍回前一天的涨跌幅）。这一帧不重置、不比较，也不更新 last_observed_at，等下一帧再按新的一天算。
+			// 截止时刻（RolloverGuardUntil）之后照常重置：连续一字跌停时次日的值本来就与前一天相等。
 			return nil, nil
 		}
 		last.Float64 = 0 // v8-G4：新的一个常规时段，当日涨跌幅从 0 起算

@@ -192,3 +192,49 @@ func TestCNChangePctAlertWaitsForDataSourceDayRollover(t *testing.T) {
 	frame(bjTime(2026, 12, 18, 10, 0), -0.072)
 	expect("day 2 same day", 2)
 }
+
+// v7 H5 防护的时间上限：连续两天一字跌停时，次日每一帧都与前一天收盘的取值完全相等。防护只在 09:30 之前生效，
+// 09:30 及以后照常按新的一天重置并比较，推一次；之后同一天不再推。
+func TestCNChangePctRolloverGuardEndsAtOpen(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "cn-limit-down.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	defer hub.Close()
+	var now time.Time
+	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	rule, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: "stock", Code: "600000", Name: "测试", Metric: "change_pct", Op: "lte", Threshold: -5, Enabled: true}, bjTime(2026, 12, 17, 9, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := func(at time.Time, ratio float64) {
+		t.Helper()
+		now = at.Add(5 * time.Second)
+		events := make(chan LiveEvent, 1)
+		events <- LiveEvent{Type: "quote", Data: cnTestQuote{price: 9, ratio: ratio, at: at}}
+		close(events)
+		healthy := false
+		engine.watch(ctx, "quote:stock:600000", alertWatchRules{alerts: []store.PriceAlert{rule}}, events, 1, &healthy)
+	}
+	expect := func(step string, want int) {
+		t.Helper()
+		logs, err := st.PriceAlertLogs(ctx, 20)
+		if err != nil || len(logs) != want {
+			t.Fatalf("%s: %d triggers (%v), want %d", step, len(logs), err, want)
+		}
+	}
+
+	frame(bjTime(2026, 12, 17, 10, 0), -0.03)
+	frame(bjTime(2026, 12, 17, 14, 59), -0.10) // 第一天跌停收 −10%：推一次
+	expect("day 1 close", 1)
+	frame(bjTime(2026, 12, 18, 9, 20), -0.10) // 次日集合竞价 −10%，与昨天相等：开盘前按“数据源还没换日”跳过
+	expect("day 2 before open", 1)
+	frame(bjTime(2026, 12, 18, 9, 30), -0.10) // 09:30 起照常重置：仍是 −10%，推一次
+	expect("day 2 open", 2)
+	frame(bjTime(2026, 12, 18, 9, 40), -0.10) // 同一天继续封跌停：不再推
+	frame(bjTime(2026, 12, 18, 14, 0), -0.10)
+	expect("day 2 same day", 2)
+}
