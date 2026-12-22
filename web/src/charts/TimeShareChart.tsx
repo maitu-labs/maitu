@@ -242,7 +242,7 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
       const span = spanRef.current
       reserveAxisWidth(chart, 'left', priceAxisTexts({ min: basePreClose * (1 - span), max: basePreClose * (1 + span) }, digits, 0.1))
       const pctTexts = priceAxisTexts({ min: -span * 100, max: span * 100 }, 2, 0.1).flatMap((t) => [`+${t.replace('-', '')}%`, `−${t.replace('-', '')}%`])
-      reserveAxisWidth(chart, 'right', [...pctTexts, ...volumeAxisTexts((extent(slots.map((s) => s.p?.vol))?.max ?? 0) * volume.scale)])
+      reserveAxisWidth(chart, 'right', [...pctTexts, ...volumeAxisTexts((extent(slots.map((s) => s.p?.vol))?.max ?? 0) * volume.scale, 0)])
     }
     const up = css('--cn-up'), down = css('--cn-down'), flat = css('--ink-3')
     const point = (s: Slot) => s.p
@@ -287,6 +287,8 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
     // 横轴固定为全部分钟槽（盘中实测发现：fixRightEdge 与 fitContent 都只按有值的点算右边界，
     // 开盘半小时的分时会被挤到最右侧一小段；改为显式把可见范围设成第一个到最后一个分钟槽）
     chartRef.current?.timeScale().setVisibleLogicalRange({ from: 0, to: Math.max(1, slots.length - 1) })
+    // 图表库在标签变窄时不会自己收窄价格轴，要等下一次整体重排；不在这里排好，第一次悬停时轴宽会缩一下、整张图右移。
+    chartRef.current?.applyOptions({})
     renderedRef.current = { key, sigs }
     if (baseLineRef.current) price.removePriceLine(baseLineRef.current)
     baseLineRef.current = basePreClose > 0

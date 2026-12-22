@@ -65,6 +65,7 @@ export function priceAxisTexts(range: { min: number; max: number } | null, digit
  * 成交量轴（Lightweight Charts 的 volume 格式：K / M / B，两位小数）上可能出现的最宽标签。
  * 光标在副图里从下往上移，会从低一档走到最高一档，低一档的“999.99K”可能比最高档的“1.20M”宽，所以两档都要；
  * 底边在 0 线下面一点，那里的标签还带负号（“-682.92K”），图表库算轴宽时也会量它。
+ * pad 传 0 表示这条轴不标光标所在的量（分时图），只留刻度的宽度，不留负号。
  */
 export function volumeAxisTexts(max: number, pad = SCALE_PAD): string[] {
   if (!(max > 0) || !Number.isFinite(max)) return []
@@ -73,7 +74,7 @@ export function volumeAxisTexts(max: number, pad = SCALE_PAD): string[] {
   let k = 0
   while (k < units.length - 1 && top >= units[k + 1][0] * 0.995) k++
   const texts = [`${zeros(Math.max(1, top / units[k][0]))}.00${units[k][1]}`]
-  if (k > 0) texts.push(`-000.00${units[k - 1][1]}`)
+  if (k > 0) texts.push(`${pad > 0 ? '-' : ''}000.00${units[k - 1][1]}`)
   return texts
 }
 

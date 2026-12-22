@@ -42,6 +42,7 @@ test('priceAxisTexts covers the labels at the padded ends of the scale, includin
 test('volumeAxisTexts reserves the top unit and a negative three-digit label of the unit below (the pane bottom sits under zero)', () => {
   assert.deepEqual(volumeAxisTexts(98e6), ['000.00M', '-000.00K'])
   assert.deepEqual(volumeAxisTexts(1.2e6), ['0.00M', '-000.00K'])
+  assert.deepEqual(volumeAxisTexts(98e6, 0), ['00.00M', '000.00K'], 'an axis without a cursor label needs no room for the minus sign')
   assert.deepEqual(volumeAxisTexts(300), ['000.00'])
   assert.deepEqual(volumeAxisTexts(0.4), ['0.00'])
   assert.deepEqual(volumeAxisTexts(0), [])
