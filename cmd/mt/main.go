@@ -15,7 +15,6 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -23,6 +22,8 @@ import (
 	_ "time/tzdata"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"market-thermometer/internal/web"
 
 	_ "market-thermometer/internal/datasource/binance" // X2：注册内置币安源（现货镜像降级 + 永续），与 okx 一样优先于同名外部插件
 	_ "market-thermometer/internal/derived/ma200"
@@ -112,14 +113,14 @@ func usage() {
 }
 
 func cmdHashPW() error {
-	fmt.Fprint(os.Stderr, "输入管理员口令（至少 8 位）：")
+	fmt.Fprint(os.Stderr, "输入管理员口令（至少 10 位）：")
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil && line == "" {
 		return err
 	}
 	pw := strings.TrimRight(line, "\r\n")
-	if len(pw) < 8 {
-		return errors.New("口令至少 8 位")
+	if err := web.CheckNewPassword(pw); err != nil {
+		return err
 	}
 	h, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
 	if err != nil {

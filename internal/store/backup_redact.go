@@ -13,7 +13,7 @@ import (
 
 // BackupMetaRedactedTo 生成剔除密钥的元数据库备份（Web 下载默认使用）：
 //   - 删除 app_config 中的 ai_secret 行（AI 密钥）；
-//   - 清空 notify_channel（推送渠道的 Webhook / Token）、web_session（会话令牌哈希）与 api_token（远程 MCP 令牌哈希）；
+//   - 清空 notify_channel（推送渠道的 Webhook / Token）、web_session（会话令牌哈希）、login_device（设备标识哈希）与 api_token（远程 MCP 令牌哈希）；
 //   - 去掉主配置 httpProxy 中的用户名与口令；
 //   - 置空 *.options、plugins[].config、插件市场安装记录与插件设置中键名像密钥的字段（与 /api/config 掩码同一判断）。
 //
@@ -36,6 +36,7 @@ func redactMetaBackup(ctx context.Context, path string) error {
 		`DELETE FROM app_config WHERE key='ai_secret'`,
 		`DELETE FROM notify_channel`,
 		`DELETE FROM web_session`,
+		`DELETE FROM login_device`,
 		`DELETE FROM api_token`,
 	} {
 		if _, err := db.ExecContext(ctx, stmt); err != nil && !isNoSuchTable(err) {

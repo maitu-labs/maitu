@@ -60,10 +60,21 @@ func resolveProxyTrust(fs *flag.FlagSet, trustProxy bool, trustedProxies string,
 	return trustProxy, proxies, nil
 }
 
+// resolveClientIPHeader 合并 -client-ip-header 与 MT_CLIENT_IP_HEADER，优先级同 resolveProxyTrust。
+func resolveClientIPHeader(fs *flag.FlagSet, value string, getenv func(string) string) (string, error) {
+	explicit := false
+	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "client-ip-header" })
+	if v := strings.TrimSpace(getenv("MT_CLIENT_IP_HEADER")); !explicit && v != "" {
+		value = v
+	}
+	return web.ParseClientIPHeader(value)
+}
+
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	trustProxy := fs.Bool("trust-proxy", false, "信任反向代理传入的访客 IP（Cf-Connecting-IP / X-Real-IP）与 X-Forwarded-Proto（部署在 Caddy/Nginx/Cloudflare Tunnel 之后时开启；仅对 -trusted-proxies 网段内的来源生效；也可用 MT_TRUST_PROXY）")
 	trustedProxies := fs.String("trusted-proxies", web.DefaultTrustedProxies, "可信反向代理网段（逗号分隔的 CIDR 或 IP）；只有来自这些地址的请求才采信代理头（也可用 MT_TRUSTED_PROXIES）")
+	clientIPHeader := fs.String("client-ip-header", "auto", "可信反向代理下只采信哪个访客 IP 头：Cf-Connecting-IP（Cloudflare Tunnel）或 X-Real-IP（Caddy/Nginx）；auto 依次尝试两者（也可用 MT_CLIENT_IP_HEADER）")
 	setupLoopback := fs.Bool("setup-loopback", true, "允许本机回环直连（未经反代）免 setup token 初始化管理员口令")
 	schedule := fs.Bool("schedule", true, "启用每日定时同步与推送（交易日 17:30 起，22:00 截止）")
 	newsMode := fs.String("news", "auto", "新闻采集模式：auto 跟随 schedule，on 强制开启，off 强制关闭")
@@ -90,6 +101,10 @@ func cmdServe(args []string) error {
 	defer ext.CloseAll()
 	defer a.shutdownBackground() // 早退路径同样先停后台任务再关库（幂等）
 	trust, proxies, err := resolveProxyTrust(fs, *trustProxy, *trustedProxies, os.Getenv)
+	if err != nil {
+		return err
+	}
+	ipHeader, err := resolveClientIPHeader(fs, *clientIPHeader, os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -161,6 +176,7 @@ func cmdServe(args []string) error {
 		PasswordHash:       a.cfg.AdminPasswordHash,
 		TrustProxy:         trust,
 		TrustedProxies:     proxies,
+		ClientIPHeader:     ipHeader,
 		SetupToken:         setupToken,
 		SetupTokenFile:     setupTokenFile,
 		SetupAllowLoopback: *setupLoopback,

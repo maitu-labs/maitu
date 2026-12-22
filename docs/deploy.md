@@ -37,11 +37,29 @@ ssh -L 8080:127.0.0.1:8080 <user>@<server>
 常用参数（写在 compose 的 `command` 里，例如 `command: ["serve", "-trust-proxy", "-log", "/app/data/serve.log"]`）：
 
 - `-trust-proxy`（或环境变量 `MT_TRUST_PROXY=true`）：登录限速按访客 IP 计数，必须在反代之后才开。只有来源属于 `-trusted-proxies` 的请求，才按 `Cf-Connecting-IP` → `X-Real-IP` 的顺序取访客 IP，并采信 `X-Forwarded-Proto`；`X-Forwarded-For` 一律不采信。反代要设置 `X-Real-IP`（见第 2 节）或是 Cloudflare Tunnel（见第 2.1 节）。直接暴露端口时不要开，否则客户端可以伪造 IP 绕过限速。
+- `-client-ip-header`（或环境变量 `MT_CLIENT_IP_HEADER`）：可信反代下只采信哪一个访客 IP 头。Cloudflare Tunnel 填 `Cf-Connecting-IP`，Caddy / Nginx 填 `X-Real-IP`，另一个头即使带了也忽略；默认 `auto` 依次尝试两者。反代只覆盖自己发的那个头，另一个会原样透传客户端伪造的值，所以**经 Caddy / Nginx 时必须填 `X-Real-IP`**，否则客户端自带的 `Cf-Connecting-IP` 会被优先采信，换着填就能绕过按来源的限制。
 - `-trusted-proxies`（或环境变量 `MT_TRUSTED_PROXIES`）：可信反代的来源网段，逗号分隔的 CIDR 或 IP，默认 `127.0.0.1/32,::1/128`（只认同机直接监听回环的反代）。Docker 端口映射进容器的请求来源是 docker 网关，需要填该网络的网段，见第 2.1 节。命令行参数优先于环境变量，环境变量为空视为未设置。
 - `-schedule=false`：关闭内置的每日任务（交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止，完成后推送；极速同步部分失败时的处理见 docs/design.md“调度”），也关闭美股插件的后台同步（日历、清单、日线），只在看盘页打开某只美股时按需补它的日线。只有在别处负责同步时才关。
 - `-news=auto|on|off`：新闻采集默认跟随 `-schedule`。副本或开发服务使用 `-schedule=false -news=on` 才会轮询新闻源，`-news=off` 强制关闭新闻请求。
 - `-log <path>`：日志写入文件（按 20MB 轮转，保留 5 份），为空时输出到容器标准错误。
 - `MT_ALLOWED_HOSTS`：反代域名，逗号分隔。IP 字面量与 `localhost` 自动允许；域名必须加入，否则同源校验会拒绝请求。
+
+### 1.1 登录失败的限制
+
+| 范围 | 规则 | 超出后 |
+|---|---|---|
+| 单个来源地址（IPv6 按 /64 归并） | 1 分钟内最多输错 5 次 | 该来源等到这 1 分钟结束 |
+| 单个 IPv6 /48 | 1 分钟内最多输错 30 次 | 该网段等到这 1 分钟结束 |
+| 登录成功过的设备 | 每台 1 分钟最多输错 5 次；累计输错 20 次（登录成功清零）标识作废 | 等到这 1 分钟结束；作废后按普通来源处理 |
+| 全站 | 1 分钟内输错满 30 次 | 只放慢，不锁定：之后 5 分钟内，同一来源输错后要隔 30 秒才能再试；公共名额降到 1 个、每次至少占半秒，全站试口令最多约每秒 2 次 |
+| 口令校验（bcrypt）并发 | 公共名额平时最多占一半的核、不超过 2 个；登录过的设备与本机直连、登录后的口令确认各有 1 个单独名额 | 排队，见下 |
+
+- **登录成功过的设备优先**：登录成功时浏览器会得到一个长期随机标识（`mt_device`，HttpOnly、Secure、SameSite=Strict，只随登录请求发送，180 天有效，最多记 10 台，服务端只存哈希）。带着有效标识的登录走单独名额，全站被人试口令时不用和外人排队。它不能代替口令，单个来源与 /48 的限制照旧。改口令或在“设置 → 账户与安全”点“退出所有设备”时全部作废。局域网明文 HTTP 存不下 Secure Cookie，不发标识。
+- **新设备按来源轮转**：公共名额按来源排队（IPv6 按 /48），每个来源一次只轮到一个请求，刚输错过的来源排在新来源后面，发再多请求也不会多占。没轮到的来源保留位置 30 秒，登录页会自动接着排。有 K 个来源排在前面时最多等约 K 轮（放慢时约 K/2 秒）：40 个来源约 20 秒以内，300 个来源约 2 分钟。同时超过 1 万个来源时记不下新的位置，不再保证。
+- 已登录的会话不受影响；登录后的口令确认（改口令、装插件、签发令牌、备份）单独计数、单独排队。
+- 页面会写明原因并倒计时；接口返回 `reason`（`source` / `network` / `slow` / `busy`）、`retryAfterSec` 与 `Retry-After` 头。
+- 失败次数在“设置 → 操作记录 → 登录与密码”里看：开始放慢时立即记一条，之后最多每 30 分钟汇总一条，含错误次数、来源数、次数最多的来源和被拦次数；打开操作记录时会先写入最新的次数。
+- 新设的口令至少 10 位，并拒绝约 1000 个常见口令；已有口令不受影响。经 Cloudflare 暴露时仍建议加 Access（见第 2.1 节）。
 
 ## 2. Caddy 反代（自动 HTTPS）
 
@@ -57,7 +75,8 @@ mt.example.com {
 }
 ```
 
-- `header_up -Cf-Connecting-IP` 删掉客户端自带的同名头：程序在可信代理下优先采信它，不经 Cloudflare 的反代不删就能被客户端伪造。Nginx 对应写 `proxy_set_header Cf-Connecting-IP "";` 与 `proxy_set_header X-Real-IP $remote_addr;`。
+- **必须**设 `MT_CLIENT_IP_HEADER=X-Real-IP`（或 `-client-ip-header X-Real-IP`），程序就只认 Caddy / Nginx 写的这个头。
+- `header_up -Cf-Connecting-IP` 删掉客户端自带的同名头：这是第二道保险：没有指定 `-client-ip-header` 时程序优先采信它，不删就能被客户端伪造。Nginx 对应写 `proxy_set_header Cf-Connecting-IP "";` 与 `proxy_set_header X-Real-IP $remote_addr;`。
 - 必须把域名加入允许的 Host：compose 中设置 `MT_ALLOWED_HOSTS: mt.example.com`，并在 `command` 里加 `-trust-proxy`；二进制方式用 `-allowed-hosts mt.example.com -trust-proxy`（见第 7.3 节）。
 - 大陆服务器的域名需要 ICP 备案，80 / 443 端口才能正常访问。
 - 安全组只开放 22、80、443，不要开放 8080。
@@ -66,13 +85,13 @@ mt.example.com {
 
 ### 2.1 经 Cloudflare Tunnel 暴露
 
-`cloudflared` 跑在宿主机、转发到回环端口时，程序看到的来源都是 docker 网关，不配置的话所有公网访客共用一个登录限速桶，别人输错口令会把管理员一起锁住。步骤（测试机的完整版本见 `deploy/README-deploy.md` 第七节）：
+`cloudflared` 跑在宿主机、转发到回环端口时，程序看到的来源都是 docker 网关，不配置的话所有公网访客共用一个登录限速桶，别人输错口令会把管理员的新登录一起挡住。步骤（测试机的完整版本见 `deploy/README-deploy.md` 第七节）：
 
 1. 先经 SSH 隧道或本机设好管理员口令，再开隧道。
 2. cloudflared ingress 的 `service` 指向 `http://127.0.0.1:<宿主机端口>`，不要改写 Host（不设 `httpHostHeader`）。
 3. `MT_ALLOWED_HOSTS=<你的域名>`。
 4. 查出容器所在 docker 网络的网段：`docker network ls` 找到网络名，再 `docker network inspect <网络名> --format '{{range .IPAM.Config}}{{.Subnet}} gw={{.Gateway}}{{"\n"}}{{end}}'`。
-5. compose 环境变量设 `MT_TRUST_PROXY=true`、`MT_TRUSTED_PROXIES=<该网段或网关 IP>`（`deploy/compose.yaml` 已从 `.env` 透传这两项，留空时行为不变），重建容器生效。
+5. compose 环境变量设 `MT_TRUST_PROXY=true`、`MT_TRUSTED_PROXIES=<该网段或网关 IP>`（`deploy/compose.yaml` 已从 `.env` 透传这两项，留空时行为不变），建议同时设 `MT_CLIENT_IP_HEADER=Cf-Connecting-IP`，重建容器生效。
 6. 建议在 Cloudflare Zero Trust 给该域名加 Access 应用，只放行自己；若同一域名给远程 MCP 用，`/api/mcp` 需要 Service Token 或单独的放行策略。
 
 Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可信；宿主机上能直接连该端口的进程则可以伪造，只在可信的机器上这样配置。网段填错或网络重建后变化时，只是退回到共用一个桶，不会放宽安全性。

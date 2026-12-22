@@ -112,6 +112,7 @@ func (st *Store) migrations() []migrationStep {
 		{"breadth", st.migrateBreadth},
 		{"funds", st.migrateFunds},
 		{"notify", st.migrateNotify},
+		{"login-device", st.migrateLoginDevice},
 		{"securities", st.migrateSecurities},
 		{"portfolio", st.migratePortfolio},
 		{"sim", st.migrateSim},
@@ -533,7 +534,11 @@ func (s *Store) DeleteSession(ctx context.Context, token string) error {
 
 func (s *Store) DeleteAllSessions(ctx context.Context) error { return deleteAllSessions(ctx, s.db) }
 
+// deleteAllSessions 撤销全部登录会话，并作废全部设备标识。
 func deleteAllSessions(ctx context.Context, db sqliteExecutor) error {
-	_, err := db.ExecContext(ctx, `DELETE FROM web_session`)
+	if _, err := db.ExecContext(ctx, `DELETE FROM web_session`); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `DELETE FROM login_device`)
 	return err
 }

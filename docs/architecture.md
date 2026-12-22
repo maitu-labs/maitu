@@ -109,7 +109,7 @@ flowchart TB
 | 组 | 文件 |
 | --- | --- |
 | 服务外壳 | `server`、`routes`、`bootstrap`（外壳首屏数据）、`stream`（SSE）、`jobs_stream`、`init`、`onboarding`、`version`、`http_helpers`、`flight`、`api_gzip`、`static_gzip` |
-| 登录与审计 | `auth*`、`audit` |
+| 登录与审计 | `auth*`、`login_*`（来源限制、登录设备标识、失败汇总）、`password_*`（校验排队、新口令规则）、`audit` |
 | 设置与系统 | `config*`、`plugin*`、`notify*`、`alerts`、`mcp_remote`、`workspace`、`storage` |
 | 数据健康 | `data_*`、`quality`、`source_health` |
 | 首页今日 | `home*`、`industry_heat`、`global_market`、`market_status`、`market_breadth` |
@@ -154,7 +154,7 @@ flowchart TB
 | 组 | 文件 |
 | --- | --- |
 | 打开、迁移、引擎差异 | `store`（建表和迁移列表）、`dialect`、`duck_*`、`engine_file`、`migrate_duck`、`migration_backups`、`bulk`、`storage_ops`、`doctor`、`backup_redact` |
-| 配置与系统 | `appconfig`、`api_token`、`audit`、`notify`、`onboarding`、`plugins`、`workspace*` |
+| 配置与系统 | `appconfig`、`login_device`、`api_token`、`audit`、`notify`、`onboarding`、`plugins`、`workspace*` |
 | A 股证券与行情 | `securities`、`pinyin`、`ext`、`stock_returns`、`dividend_adjust`、`ohlc_gaps`、`minute_day`、`tdx_pack`、`trade_calendar`、`home_amount`、`breadth`、`market_breadth` |
 | 指数、行业、市值 | `index_*`、`industry_tree`、`boards`、`market_caps`、`cloud_share` |
 | 打分、估值、因子、基金 | `scores`、`fundamental`、`valuation`、`factor_*`、`funds` |

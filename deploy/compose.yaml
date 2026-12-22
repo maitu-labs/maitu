@@ -4,6 +4,7 @@
 #   MT_HOST_PORT  宿主机回环端口，默认 8080
 #   MT_MEM_LIMIT  内存上限，默认 6g，按机器剩余内存调整
 #   MT_TRUST_PROXY / MT_TRUSTED_PROXIES  可选，经 Cloudflare Tunnel 等反代访问时采信访客 IP，留空与不写一致
+#   MT_CLIENT_IP_HEADER  可选，只认哪一个访客 IP 头（Cf-Connecting-IP 或 X-Real-IP），留空时依次尝试
 name: market-thermometer
 
 services:
@@ -24,6 +25,7 @@ services:
       # 留空时不信任任何代理头（默认只认回环上的反代，容器里等于不生效），见 README-deploy.md 第七节。
       MT_TRUST_PROXY: ${MT_TRUST_PROXY:-}
       MT_TRUSTED_PROXIES: ${MT_TRUSTED_PROXIES:-}
+      MT_CLIENT_IP_HEADER: ${MT_CLIENT_IP_HEADER:-}
     volumes:
       # 归属 65532:65532（distroless nonroot）。DuckDB 镜像写出的数据文件与 CGO=0 镜像互不兼容。
       - ./data:/app/data
