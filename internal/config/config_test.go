@@ -208,3 +208,31 @@ func TestCryptoPrimaryNormalize(t *testing.T) {
 		t.Fatal("非法 primary 应报错")
 	}
 }
+
+// 旧 config.yaml 里已经从示例删掉的配置项、以及程序从不认识的项，都不能让导入失败。
+func TestLoadToleratesRemovedAndUnknownKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	old := `listen: 127.0.0.1:9090
+retired_top_level: 1
+sources:
+  enabled: [eastmoney]
+  options: {eastmoney: {interval_ms: 300}}
+stocks:
+  source: tencent
+crypto:
+  options: {okx: {base: "https://example.com"}}
+ai:
+  provider: deepseek
+  retired_field: true
+`
+	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("旧配置文件应能照常读入：%v", err)
+	}
+	if c.Listen != "127.0.0.1:9090" || len(c.Stocks.SourceList()) != 1 || c.Stocks.SourceList()[0] != "tencent" {
+		t.Fatalf("旧配置里仍有效的项没有读到：listen=%q stocks=%v", c.Listen, c.Stocks.SourceList())
+	}
+}
