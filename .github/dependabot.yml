@@ -18,6 +18,11 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
+      # DuckDB 一律不自动升级，由人单独做：
+      #   - 上游的版本号写法会绕过上面的大版本限制，例如 duckdb-go v2.20001.0 其实是 DuckDB 2.0.1；
+      #   - 升级牵涉数据文件格式，可能退不回旧版本；
+      #   - 新版可能把 TPC 组件链接进来，它的许可证和 AGPL-3.0 不兼容（见 .github/scripts/check-no-tpc.sh）。
+      - dependency-name: 'github.com/duckdb/*'
 
   - package-ecosystem: npm
     directory: /web
