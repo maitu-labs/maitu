@@ -168,7 +168,13 @@ export function headerMetrics(q: MetricQuote, kind: string, extra: MetricExtra =
 }
 
 /** 报价头统计行的一格：有值、缺（悬停说明原因）、还在取（只写字段名，值留空）、补位（整格不可见，只占高度）。 */
-export type StatCell = { label: string; metric?: Metric; range?: number; state: 'value' | 'range' | 'missing' | 'waiting' | 'pad' }
+export type StatCell = { label: string; metric?: Metric; range?: number; /** 缺的原因（悬停说明） */ reason?: string; state: 'value' | 'range' | 'missing' | 'waiting' | 'pad' }
+
+/** 量比、换手要有成交才算得出：停牌、还没开盘时缺它们不是缺数据，不叫人去补。 */
+function missingReason(label: string, q: MetricQuote): string {
+  if (!(q.volume > 0) && (label === '量比' || label === '换手')) return `今天还没有成交，算不出${label}`
+  return `${label}需要本地日线扩展数据，数据健康页可补`
+}
 
 /** 各品种统计行固定有哪些格：指数没有量比，ETF 没有换手与估值。格子数固定，这一块的高度就只取决于品种和窗口宽度。 */
 export function statLabels(kind: string): string[] {
@@ -194,7 +200,7 @@ export function statCells(kind: string, q: MetricQuote | undefined, extra: Metri
     if (metric) cells.push({ label, metric, state: 'value' })
     else if (label === '52 周' && range !== null) cells.push({ label, range, state: 'range' })
     else if (extraPending && (lacks.has(label) || label === '52 周')) cells.push({ label, state: 'waiting' })
-    else if (lacks.has(label)) cells.push({ label, state: 'missing' })
+    else if (lacks.has(label)) cells.push({ label, state: 'missing', reason: missingReason(label, q) })
   }
   while (cells.length < labels.length) cells.push({ label: `pad-${cells.length}`, state: 'pad' })
   return cells

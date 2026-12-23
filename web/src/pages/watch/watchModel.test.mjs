@@ -345,3 +345,12 @@ test('stat row: waiting cells carry no value, a dash only means the data is real
   assert.equal(loaded['52 周'], undefined, 'no 52-week range: the cell is an invisible pad, not a dash')
   assert.equal(statCells('fund', { ...quote, open: 0, high: 0, low: 0 }, {}, 50, false).filter((c) => c.state === 'pad').length, 4)
 })
+
+test('stat row: a halted stock misses volume ratio and turnover because nothing traded, not because data is missing', () => {
+  const quote = { price: 14.75, preClose: 14.75, open: 0, high: 0, low: 0, volume: 0, amount: 0, time: '2026-12-23 10:19:00', date: '2026-12-23' }
+  const reason = (q, label) => statCells('stock', q, {}, null, false).find((c) => c.label === label)?.reason
+  assert.equal(reason(quote, '量比'), '今天还没有成交，算不出量比')
+  assert.equal(reason(quote, '换手'), '今天还没有成交，算不出换手')
+  assert.match(reason(quote, '总市值'), /数据健康页可补/)
+  assert.match(reason({ ...quote, open: 14.8, high: 15, low: 14.7, volume: 1e6, amount: 1.5e7 }, '换手'), /数据健康页可补/)
+})
