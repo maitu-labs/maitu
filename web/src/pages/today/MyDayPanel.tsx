@@ -3,7 +3,7 @@ import type { MyDay, MyDayRowV4 } from '../../api/types'
 import { pageHref } from '../../navigationModel'
 import { quoteHash } from '../../quoteTargets'
 import { onTabListKeyDown } from '../../ui/tabKeys'
-import { noTradeNote } from '../../quoteChange'
+import { blankBefore, noTradeNote } from '../../quoteChange'
 import { Panel } from '../../ui/Panel'
 import { SecName } from '../../ui/SecName'
 import { HoverTip } from '../../ui/Term'
@@ -42,6 +42,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   const sourceNotes = Object.values(data?.sources ?? {}).filter((s) => s && !s.available && s.reason).map((s) => s!.reason)
   // 开盘前、休市日报价还是上一交易日的：标明是哪天，不写成今天的盈亏，也不把刷新时刻当成报价时刻
   const past = pastQuoteDay(all, today).slice(5)
+  const blankDay = blankBefore(all.map((r) => ({ time: r.quoteTime })))
   const asOf = !data ? '' : past ? `${past} 收盘` : clockText(data.asOf, today)
   const tabs = data && mine > 0 ? (
     <div className="today-tabs" role="tablist" aria-label="我的：筛选" onKeyDown={(e) => onTabListKeyDown(e)}>
@@ -87,7 +88,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         <div className="myday-body" role="tabpanel" aria-label={TABS.find((t) => t.key === tab)?.label}>
           {view.rows.length === 0
             ? <p className="today-empty">{tab === 'hold' ? '模拟盘没有持仓' : past ? 'A 股自选和持仓上一交易日以来都没有情况' : 'A 股自选和持仓今天都没有情况'}</p>
-            : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} today={today} past={past !== ''} />)}</ul>}
+            : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} today={today} blankDay={blankDay} />)}</ul>}
           {tab === 'flagged' && view.quiet > 0 && (
             <button type="button" className="today-more" aria-expanded={showQuiet} onClick={() => setShowQuiet((v) => !v)}>
               {showQuiet ? '收起没有变化的' : `其余 ${view.quiet} 只无变化`}
@@ -103,8 +104,8 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
 }
 
 /** 一行：名称、现价、涨跌、原因。导出供测试直接渲染。 */
-export function MyDayItem({ row, today, past }: { row: MyDayRowV4; today: string; past: boolean }) {
-  const change = rowChange(row, today, past)
+export function MyDayItem({ row, today, blankDay }: { row: MyDayRowV4; today: string; blankDay: string }) {
+  const change = rowChange(row, blankDay)
   const tone = toneOf(change.state === 'value' ? change.pct : null)
   const flagged = isFlagged(row)
   const reasons = row.reasons.slice(0, 2)

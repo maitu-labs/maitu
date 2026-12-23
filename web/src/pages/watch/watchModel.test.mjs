@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   ageText, bookStats, closeTab, elapsedTradingMinutes, flashDir, headerMetrics, initialPeriod, lotsText, openTab, parsePeriod, statCells, statLabels,
-  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, latestQuoteDay, summaryDay, summaryPct, togglePeriod, volumeRatio, watchSummary, yuanText,
+  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, summaryPct, summaryScope, togglePeriod, volumeRatio, watchSummary, yuanText,
 } from './watchModel.ts'
 
 const q = (over = {}) => ({
@@ -357,11 +357,11 @@ test('stat row: a halted stock misses volume ratio and turnover because nothing 
   assert.match(reason({ ...quote, open: 14.8, high: 15, low: 14.7, volume: 1e6, amount: 1.5e7, halted: false }, '换手'), /数据健康页可补/)
 })
 
-test('the watch list summary names the day when no quote is from today', () => {
-  const day = (dates, today) => summaryDay(latestQuoteDay(dates), today)
-  assert.equal(day(['2026-12-22', '2026-12-22', undefined], '2026-12-23'), '12-22', 'before the open')
-  assert.equal(day(['2026-12-18', '2026-12-23'], '2026-12-23'), '今日', 'one halted stock does not matter')
-  assert.equal(day(['2026-12-25'], '2026-12-26'), '12-25', 'Saturday')
+test('the watch list summary names the day when a counted quote is not from today', () => {
+  const day = (times, today, extra = {}) => summaryScope(times.map((t) => t && { time: t, date: t.slice(0, 10), price: 11, preClose: 10, open: 10, volume: 100, ...extra }), today).day
+  assert.equal(day(['2026-12-22 16:14:48', '2026-12-22 16:14:49', undefined], '2026-12-23'), '12-22', 'before the open')
+  assert.equal(day(['2026-12-18 15:00:00', '2026-12-23 10:00:00'], '2026-12-23', { trading: true }), '今日', 'trading: an older quote is left out')
+  assert.equal(day(['2026-12-25 16:14:21'], '2026-12-26'), '12-25', 'Saturday')
   assert.equal(day([undefined], '2026-12-23'), '今日', 'waiting for quotes')
 })
 
@@ -370,11 +370,11 @@ test('the summary never mixes an older day into 今日', () => {
   const snap = (time, price, preClose) => ({ time, date: time.slice(0, 10), price, preClose })
   const old = snap('2026-12-22 16:14:48', 1530, 1500.93)
   const empty = snap('2026-12-23 09:11:26', 4.032, 4.032)
-  const real = snap('2026-12-23 09:31:00', 4.05, 4.032)
+  const real = { ...snap('2026-12-23 09:31:00', 4.05, 4.032), trading: true }
   const sum = (snaps) => {
-    const day = latestQuoteDay(snaps.map((s) => s.date))
-    const s = watchSummary(snaps.map((q, i) => ({ kind: 'stock', code: String(i), name: '', pct: summaryPct(q, day) })), false)
-    return [summaryDay(day, '2026-12-23'), s.pct === null ? null : Number(s.pct.toFixed(4)), s.quoted]
+    const { blank, day } = summaryScope(snaps, '2026-12-23')
+    const s = watchSummary(snaps.map((q, i) => ({ kind: 'stock', code: String(i), name: '', pct: summaryPct(q, blank) })), false)
+    return [day, s.pct === null ? null : Number(s.pct.toFixed(4)), s.quoted]
   }
   assert.deepEqual(sum([old, empty]), ['今日', null, 0], 'waits for quotes instead of showing +1.94%')
   assert.deepEqual(sum([old, real]), ['今日', 0.0045, 1], 'only today’s quote counts')

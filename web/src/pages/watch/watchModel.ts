@@ -1,6 +1,6 @@
 import type { GlossaryKey } from '../../glossary'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
-import { changeValue, clockOf, noTrade } from '../../quoteChange.ts'
+import { blankBefore, changeValue, clockOf, noTrade } from '../../quoteChange.ts'
 
 export { clockOf, noTrade, noTradeNote } from '../../quoteChange.ts'
 // V10：看盘页的展示口径（纯函数，便于 node --test）。
@@ -350,23 +350,26 @@ export type WatchSummary = {
   top: SummaryTop[]
 }
 
-/** 汇总行按哪一天算：全部快照里最新的日期；还没有快照时为空。 */
-export function latestQuoteDay(dates: readonly (string | undefined)[]): string {
-  let latest = ''
-  for (const d of dates) if (d && d > latest) latest = d
-  return latest
-}
+type SummarySnap = { price: number; preClose: number; time: string; date: string; trading?: boolean; halted?: boolean; kind?: string; open?: number; volume?: number }
 
-/** 汇总行的日期写法：不是今天的（开盘前、休市日）写那一天“12-22”，否则写“今日”。 */
-export function summaryDay(day: string, today: string): string {
-  return day && day < today ? day.slice(5) : '今日'
+/**
+ * 汇总行算哪些、写哪一天。blank：日期早于它的不算进去——最新那条是 9:15 前的空报价，或已经在交易（写“今日”就不能混进昨天的）；
+ * 周末、隔夜日期不齐时都算。day：算进去的报价里有早于今天的，写那一天“12-22”，否则写“今日”。
+ */
+export function summaryScope(snaps: readonly (SummarySnap | undefined)[], today: string): { blank: string; day: string } {
+  let newest: SummarySnap | undefined
+  for (const q of snaps) if (q && (!newest || q.time > newest.time)) newest = q
+  const blank = blankBefore(snaps) || (newest?.trading ? newest.date : '')
+  let past = ''
+  for (const q of snaps) if (q && q.date < today && q.date > past && summaryPct(q, blank) !== null) past = q.date
+  return { blank, day: past ? past.slice(5) : '今日' }
 }
 
 /**
- * 一只证券算进汇总的涨跌（比率）；停牌、9:15 前的空报价、当天没有成交、没有昨收时为 null。日期早于 day（汇总按的那一天）的也不算：
+ * 一只证券算进汇总的涨跌（比率）；停牌、9:15 前的空报价、当天没有成交、没有昨收时为 null。日期早于 day（summaryScope 的 blank）的也不算：
  * 9:10–9:15 有的已经是今天的空报价、有的还是昨天的，写“今日”就不能把昨天的涨跌算进去。
  */
-export function summaryPct(snap: { price: number; preClose: number; time: string; date: string; halted?: boolean; kind?: string; open?: number; volume?: number } | undefined, day: string): number | null {
+export function summaryPct(snap: SummarySnap | undefined, day: string): number | null {
   return changeValue(snap, day)
 }
 

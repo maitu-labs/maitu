@@ -269,9 +269,9 @@ export function holdingsWaiting(rows: readonly Pick<MyDayRow, 'group' | 'quoteTi
   return isPreOpenQuote(latest)
 }
 
-/** 一行的涨跌（全站同一判断）；整栏已经是今天的数时，还停在更早日期的那几行留空（免得和今天的混在一起）。past 是整栏的过去日期。 */
-export function rowChange(row: Pick<MyDayRow, 'pct' | 'quoteTime' | 'noTrade'>, today: string, past: boolean): QuoteChange {
-  return quoteChange({ changePct: row.pct, time: row.quoteTime, noTrade: row.noTrade }, past ? '' : today)
+/** 一行的涨跌（全站同一判断）。day：日期早于它的行留空，由 quoteChange 的 blankBefore 给（只有 9:10–9:15 新旧报价混在一起时才有）。 */
+export function rowChange(row: Pick<MyDayRow, 'pct' | 'quoteTime' | 'noTrade'>, day: string): QuoteChange {
+  return quoteChange({ changePct: row.pct, time: row.quoteTime, noTrade: row.noTrade }, day)
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */

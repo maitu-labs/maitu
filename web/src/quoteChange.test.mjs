@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
-import { changeValue, quoteChange } from './quoteChange.ts'
+import { blankBefore, changeValue, quoteChange } from './quoteChange.ts'
 import { applyQuotes, rowChange } from './pages/today/todayModel.ts'
 import { statCells } from './pages/watch/watchModel.ts'
 import { paletteQuoteText } from './paletteQuotes.ts'
@@ -46,6 +46,39 @@ test('9:10–9:15 自选列表：还停在昨天的那一行不写昨天的涨�
   assert.match(mixed, /1530\.00/, '价格照常显示')
 })
 
+// 通达信报价盖的是收到时刻（internal/quote/tdx.go）：周末、隔夜它的日期比腾讯的新，但数还是上一交易日收盘的，不能因此把整列清空。
+test('隔夜、周末：一只走通达信、其余走腾讯，涨跌照常显示，汇总写上一交易日', () => {
+  const list = (items) => html(h(WatchList, { groups: [{ key: 'watch', items }], cat: 'watch', onCat() {}, current: null, onOpen() {}, flags: new Map(), watchedReady: true, holdOff: false, onWatchAdded() {},
+    funds: { watched: [], infoCount: 0, configured: true, error: '', running: false, add: async () => true, remove: async () => true, sync() {}, search: async () => [] } }))
+  const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)
+  const last = new Date(Date.now() - 16 * 3600e3).toISOString().slice(0, 10)
+  let seq = 100
+  for (const clock of ['00:10:00', '02:00:00', '08:59:00', '09:05:00', '14:00:00', '23:30:00']) {
+    const put = (code, price, preClose, time, source) => quoteStore.apply({ ...traded({ kind: 'stock', code, name: code, price, preClose, open: preClose, volume: 1e6, date: time.slice(0, 10), time, trading: false, source }), seq: ++seq, recvAt: 1000 + seq, full: true }, 1000 + seq)
+    put('601398', 8.81, 8.73, `${last} 16:14:27`, 'tencent')
+    put('601318', 54.9, 54.26, `${last} 16:14:45`, 'tencent')
+    put('000651', 39.5, 39.38, `${today} ${clock}`, 'tdx')
+    const out = list(['601398', '601318', '000651'].map((code) => ({ kind: 'stock', code, name: code })))
+    for (const pct of [/\+0\.92%/, /\+1\.18%/, /\+0\.30%/]) assert.match(out, pct, `${clock} ${pct}`)
+    assert.match(out, /3\/3/, clock)
+    assert.match(out, new RegExp(`${last.slice(5)} 等权`), `${clock}：汇总里有上一交易日的，不写“今日”`)
+  }
+})
+
+test('只有最新那条是 9:00–9:15 的空报价时，更早日期的行才留空', () => {
+  const old = { time: '2026-12-22 16:14:48', open: 1500, volume: 100 }
+  const at = (clock, over = {}) => blankBefore([old, undefined, { time: `${day} ${clock}`, open: 0, volume: 0, ...over }])
+  assert.equal(at('09:11:26'), day)
+  assert.equal(at('09:14:59'), day)
+  assert.equal(at('09:15:00'), '', '集合竞价开始后都会刷新')
+  assert.equal(at('09:11:26', { open: 39.4, volume: 1e6 }), '', '带着成交量：上一交易日的收盘')
+  assert.equal(at('02:00:00'), '', '隔夜，通达信补的零成交证券')
+  assert.equal(at('14:00:00'), '', '周末')
+  assert.equal(blankBefore([old, old]), '')
+  assert.equal(blankBefore([undefined]), '')
+  assert.equal(blankBefore([old, { time: `${day} 09:11:26` }]), day, '今日页的行不带成交量')
+})
+
 test('零成交：选股页、⌘K、资讯页、今日页“我的”都写“无成交”，不写 0.00%', () => {
   quoteStore.apply({ ...quote(), seq: 3, full: true }, 1000)
   const row = { kind: 'fund', code: '160105', name: '南方积配LOF', group: 'watch', price: 1.141, preClose: 1.141, pct: 0, quoteTime: `${day} 09:40:16`, noTrade: true, sev: 0, reasons: [] }
@@ -53,7 +86,7 @@ test('零成交：选股页、⌘K、资讯页、今日页“我的”都写“�
     ['选股页', html(h(LiveChange, { kind: 'fund', code: '160105', feed: { keys: new Set(['fund:160105']), settled: true, closedDay: '' } }))],
     ['⌘K', paletteQuoteText('fund', quote()).pct],
     ['资讯页', html(h(QuoteChange, { quote: { price: 1.141, changePct: 0, trading: true, time: `${day} 09:40:16`, noTrade: true } }))],
-    ['今日页', html(h(MyDayItem, { row, today: day, past: false }))],
+    ['今日页', html(h(MyDayItem, { row, today: day, blankDay: '' }))],
   ]) {
     assert.match(out, /无成交/, where)
     assert.doesNotMatch(out, /0\.00%/, where)
@@ -69,7 +102,7 @@ test('今日页：有了第一笔成交，哪怕价格没变，也从“无成�
   const d = { rows: [{ kind: 'fund', code: '160105', group: 'watch', price: 1.141, preClose: 1.141, pct: 0, quoteTime: `${day} 09:40:16`, noTrade: true, sev: 0, reasons: [] }], holdings: {}, counts: {}, sources: {}, asOf: '' }
   assert.equal(applyQuotes(d, [{ kind: 'fund', code: '160105', price: 1.141, preClose: 1.141, time: `${day} 09:41:00`, noTrade: true }]), d)
   const next = applyQuotes(d, [{ kind: 'fund', code: '160105', price: 1.141, preClose: 1.141, time: `${day} 09:42:00` }])
-  assert.deepEqual(rowChange(next.rows[0], day, false), { state: 'value', pct: 0 })
+  assert.deepEqual(rowChange(next.rows[0], ''), { state: 'value', pct: 0 })
 })
 
 test('9:15–9:30 缺量比、换手：写明在等开盘、等成交，不叫人去补数据', () => {

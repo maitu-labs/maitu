@@ -22,6 +22,21 @@ export function noTradeNote(q: { date: string; time: string; halted?: boolean },
   return { price: `${day}没有成交，价格是前一次收盘`, chart: `${day}没有成交，没有分时` }
 }
 
+/** 9:15 前的空报价：时刻在 9:15 前，而且没有成交。带着成交量的是上一交易日的收盘（通达信报价的时刻是收到它的时间，隔夜也会早于 9:15）。 */
+function isEmptyQuote(q: { time: string; open?: number; volume?: number }): boolean {
+  return isPreOpenQuote(q.time) && !((q.open ?? 0) > 0) && !((q.volume ?? 0) > 0)
+}
+
+/**
+ * 同一个列表里，日期早于哪一天的行要留空涨跌；为空表示都照常写。只有最新那条是 9:00–9:15 的空报价时才有：
+ * 行情源换到了今天，还停在昨天的行不能和它混着写。周末、隔夜某只由通达信补报价时，它的日期也会比其余的新，那不算，涨跌都照常。
+ */
+export function blankBefore(quotes: readonly ({ time?: string; open?: number; volume?: number } | undefined)[]): string {
+  let newest: { time: string; open?: number; volume?: number } | undefined
+  for (const q of quotes) if (q?.time && (!newest || q.time > newest.time)) newest = { ...q, time: q.time }
+  return newest && isEmptyQuote(newest) && clockOf(newest.time) >= '09:00' ? newest.time.slice(0, 10) : ''
+}
+
 export type ChangeQuote = {
   kind?: string; price?: number | null; preClose?: number | null
   /** 涨跌（比率）；没有给昨收时用它。 */
@@ -37,14 +52,14 @@ const NONE: QuoteChange = { state: 'none' }
 
 /**
  * 顺序：停牌（9:15 之前也写）→ 日期早于 day 的留空（9:10–9:15 同一个列表里有的已经是今天的空报价、有的还是昨天的）→
- * 9:15 之前的空报价留空 → 当天没有成交写“无成交”→ 涨跌。day 为空时不比日期。
+ * 9:15 之前的空报价留空 → 当天没有成交写“无成交”→ 涨跌。day 由 blankBefore 给，为空时不比日期。
  */
 export function quoteChange(q: ChangeQuote | null | undefined, day = ''): QuoteChange {
   if (!q) return NONE
   if (q.halted) return { state: 'halted', text: '停牌' }
   const time = q.time ?? ''
   if (day && time && time.slice(0, 10) < day) return NONE
-  if (isPreOpenQuote(time)) return NONE
+  if (isEmptyQuote({ time, open: q.open, volume: q.volume })) return NONE
   if (q.noTrade || noTrade({ kind: q.kind, price: q.price ?? 0, open: q.open, volume: q.volume, time })) return { state: 'noTrade', text: '无成交' }
   const pct = q.preClose == null ? q.changePct : q.preClose > 0 && (q.price ?? 0) > 0 ? q.price! / q.preClose - 1 : null
   return pct != null && Number.isFinite(pct) ? { state: 'value', pct } : NONE
