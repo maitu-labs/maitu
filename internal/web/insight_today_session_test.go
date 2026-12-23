@@ -179,3 +179,14 @@ func TestTodayBriefPnLDay(t *testing.T) {
 		}
 	}
 }
+
+// 09:11 的空报价（今天的日期、涨跌全是 0）：速览不写持仓盈亏。
+func TestTodayBriefPnLWaitsForAuction(t *testing.T) {
+	for quoteTime, want := range map[string]bool{"2026-12-23 09:11:26": false, "2026-12-23 09:15:03": true, "2026-12-22 16:14:21": true} {
+		md := &mydayResponse{AsOf: "2026-12-23T09:16:00+08:00", Counts: map[string]int{"mine": 1, "hold": 1}, Holdings: mydayHoldings{Available: true, Count: 1, DayPnL: fp(0)},
+			Rows: []mydayRow{{Group: mydayGroupHold, Code: "510300", QuoteTime: quoteTime}}}
+		if m, _ := briefMineFrom(md); (m.PnL != nil) != want {
+			t.Errorf("%s：有盈亏=%v，应为 %v", quoteTime, m.PnL != nil, want)
+		}
+	}
+}

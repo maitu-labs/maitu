@@ -9,8 +9,9 @@ import { HoverTip } from '../../ui/Term'
 import { hashHref } from '../../ui/stateViewsModel'
 import {
   REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionPair, priceText, rowSummary, signedMoney, toneOf,
-  type MyDayTab, pastQuoteDay,
+  holdingsWaiting, pastQuoteDay, type MyDayTab,
 } from './todayModel'
+import { isPreOpenQuote } from '../../preOpenQuote'
 import { GlobalRows } from './GlobalRows'
 
 const TABS: { key: MyDayTab; label: string }[] = [{ key: 'flagged', label: '异动' }, { key: 'hold', label: '持仓' }, { key: 'all', label: '全部' }]
@@ -59,7 +60,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
       <div className="myday-kpis">
         <div>
           <div className="k">{past ? `持仓 ${past} 盈亏` : '持仓今日盈亏'}</div>
-          {h?.available && h.count > 0 && h.dayPnL != null
+          {holdingsWaiting(all) ? <div className="v v-note" title="集合竞价 9:15 开始后才有今天的报价">等待开盘</div> : h?.available && h.count > 0 && h.dayPnL != null
             ? <div className={`v ${toneOf(h.dayPnL)}`} title={past ? `今天还没有报价：这是 ${past} 收盘相对它前一天的变动` : '模拟盘持仓按昨收到现价的变动计算'}>{signedMoney(h.dayPnL)}{h.dayPnLPct != null && <span className="xs"> {pctText(h.dayPnLPct)}</span>}</div>
             : <div className="v v-note" title={h?.note || undefined}>{h ? (h.accounts ? '模拟盘空仓' : '没有模拟盘账户') : ''}</div>}
         </div>
@@ -102,7 +103,8 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
 }
 
 function MyDayItem({ row }: { row: MyDayRowV4 }) {
-  const tone = toneOf(row.pct)
+  const pct = isPreOpenQuote(row.quoteTime) ? null : row.pct
+  const tone = toneOf(pct)
   const flagged = isFlagged(row)
   const reasons = row.reasons.slice(0, 2)
   // 悬停：后端合成的一句原因 + 每条原因的时间、文字、细节（都来自接口）。整行悬停（鼠标）和行尾的“+N / 详情”（键盘可聚焦）都能看到。
@@ -120,7 +122,7 @@ function MyDayItem({ row }: { row: MyDayRowV4 }) {
       <span className={`num mono ${tone}`} data-live-price={row.price ?? undefined} data-live-sec={`${row.kind}:${row.code}`}>{priceText(row.price) || (row.quoteNote
         ? row.quoteNote === '停牌' ? <span className="text-[var(--ink-2)]">停牌</span> : <span className="text-[var(--warn)]" title="各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示；持仓市值按最近收盘估">{row.quoteNote}</span>
         : <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>)}</span>
-      <span className={`num mono ${tone}`}>{pctText(row.pct)}</span>
+      <span className={`num mono ${tone}`}>{pctText(pct)}</span>
       {reasons.length > 0 && <div className="reasons">
         {reasons.map((r, i) => r.href
           ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{r.text}</a>

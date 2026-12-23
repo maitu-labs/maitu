@@ -9,6 +9,7 @@ import { quoteKey, quoteStore, useNow, useQuoteSnap } from '../../hooks/quoteSto
 import { useStreamStatus } from '../../hooks/streamHub'
 import { stalledNote } from '../../alertTargetModel'
 import { fmtNumber } from '../../fmt'
+import { isPreOpenQuote } from '../../preOpenQuote'
 import { beijingDate } from '../../tdxView'
 import { pageHref } from '../../navigationModel'
 import type { FundInfo, WatchedFund, WatchPreviewItem } from '../../api/types'
@@ -61,7 +62,7 @@ function StreamPrice({ kind, code, price, time }: { kind: string; code: string; 
 const LiveChange = memo(function LiveChange({ kind, code }: { kind: string; code: string }) {
   const snap = useQuoteSnap(hasRealtime(kind, code) ? quoteKey(kind, engineCode(kind, code)) : null)
   if (snap?.halted) return <span className="wait">停牌</span>
-  if (!snap || !(snap.price > 0) || !(snap.preClose > 0)) return null
+  if (!snap || !(snap.price > 0) || !(snap.preClose > 0) || isPreOpenQuote(snap.time)) return null
   const chg = (snap.price / snap.preClose - 1) * 100
   return <span className={chg > 0 ? 'up' : chg < 0 ? 'down' : ''}>{pctText(chg)}</span>
 })
@@ -73,7 +74,7 @@ function SummaryRow({ group, onOpen }: { group: WatchGroup; onOpen: (item: SecRe
   const now = useNow(3000)
   const items: SummaryItem[] = group.items.map((it) => {
     const snap = hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code))) : undefined
-    const pct = snap && !snap.halted && snap.preClose > 0 && snap.price > 0 ? snap.price / snap.preClose - 1 : null
+    const pct = snap && !snap.halted && !isPreOpenQuote(snap.time) && snap.preClose > 0 && snap.price > 0 ? snap.price / snap.preClose - 1 : null
     const qty = group.qty?.[`${it.kind}:${it.code}`]
     return { kind: it.kind, code: it.code, name: cleanSecName(it.code, snap?.name || it.name), pct, weight: qty && snap && snap.price > 0 ? qty * snap.price : null }
   })
@@ -136,7 +137,7 @@ function FundTools({ funds, query, hits, onAdd }: { funds: OtcFunds; query: stri
 function pctOf(it: SecRef): number | null {
   if (!hasRealtime(it.kind, it.code)) return null
   const snap = quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code)))
-  return snap && !snap.halted && snap.price > 0 && snap.preClose > 0 ? snap.price / snap.preClose - 1 : null
+  return snap && !snap.halted && !isPreOpenQuote(snap.time) && snap.price > 0 && snap.preClose > 0 ? snap.price / snap.preClose - 1 : null
 }
 
 /** 列表头：排序切换；推流中断时写价格停在哪一刻（v7-W7）。 */

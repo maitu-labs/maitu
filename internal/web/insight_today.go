@@ -758,20 +758,35 @@ func briefMineFrom(md *mydayResponse) (briefMine, []string) {
 	if h := md.Holdings; h.Available && h.Count > 0 {
 		m.PnL = h.DayPnL
 		m.PnLPrev = holdQuotesPast(md)
+		if holdQuotesWaiting(md) {
+			m.PnL = nil // 今天还没有行情，不写“今日盈亏 0 元”
+		}
 	}
 	m.StockWeight = md.Holdings.StockWeight
 	return m, events
 }
 
-// holdQuotesPast 报告持仓的报价是不是都早于今天（开盘前、休市日拿到的是上一交易日收盘）；行上没有报价时间时按今天算。
-func holdQuotesPast(md *mydayResponse) bool {
+// latestHoldQuote 是持仓行里最新的报价时刻（YYYY-MM-DD HH:MM:SS），都没有时为空。
+func latestHoldQuote(md *mydayResponse) string {
 	latest := ""
 	for _, row := range md.Rows {
-		if row.Group == mydayGroupHold && len(row.QuoteTime) >= 10 {
-			latest = max(latest, row.QuoteTime[:10])
+		if row.Group == mydayGroupHold {
+			latest = max(latest, row.QuoteTime)
 		}
 	}
-	return latest != "" && len(md.AsOf) >= 10 && latest < md.AsOf[:10]
+	return latest
+}
+
+// holdQuotesWaiting 报告持仓报价是不是集合竞价（9:15）之前的空报价：行情源 9:10 左右换到今天，价格还是昨收、涨跌全是 0。
+func holdQuotesWaiting(md *mydayResponse) bool {
+	t := latestHoldQuote(md)
+	return len(t) >= 16 && t[11:16] < "09:15"
+}
+
+// holdQuotesPast 报告持仓的报价是不是都早于今天（开盘前、休市日拿到的是上一交易日收盘）；行上没有报价时间时按今天算。
+func holdQuotesPast(md *mydayResponse) bool {
+	t := latestHoldQuote(md)
+	return len(t) >= 10 && len(md.AsOf) >= 10 && t[:10] < md.AsOf[:10]
 }
 
 // reasonWords 把原因标签压成不带数字的词（“大跌、有公告、跌破 20 日线”）：数字都在事实里另有出处，

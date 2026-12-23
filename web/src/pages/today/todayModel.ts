@@ -1,6 +1,7 @@
 // V8 首页“今日”的纯逻辑（可被 node --test 直接导入）：状态判定、数字格式、每个面板第一行的一句结论。
 // 原则（方案第 4 节）：结论先行；不用 0 和“—”冒充数据；真实的 0 要配时间戳。
 import { bjDateTime } from '../../fmt.ts'
+import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
 
 export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
@@ -255,6 +256,12 @@ export function pastQuoteDay(rows: readonly Pick<MyDayRow, 'group' | 'quoteTime'
     if (d > day) day = d
   }
   return day && today && day < today ? day : ''
+}
+
+/** 持仓的报价都还是集合竞价之前的空报价：盈亏写“等待开盘”，不写 0 元。 */
+export function holdingsWaiting(rows: readonly Pick<MyDayRow, 'group' | 'quoteTime'>[]): boolean {
+  const held = rows.filter((r) => r.group === 'hold' && r.quoteTime)
+  return held.length > 0 && held.every((r) => isPreOpenQuote(r.quoteTime))
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */
