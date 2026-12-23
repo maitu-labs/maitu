@@ -2,7 +2,6 @@
 import type { Num } from './common.ts'
 
 export type FundInfo = { code: string; name: string; type: string }
-export type FundNAV = { date: string; nav: number; accNav: number }
 export type WatchedFund = FundInfo & { first: string; last: string; count: number; nav: number; accNav: number; addedAt: string }
 export type IndustryAttribution = { asOf: string; benchmark: number; benchmarkLabel?: string; portfolio?: number; warning?: string; items: { category: string; portfolioWeight: number; benchmarkWeight: number; portfolioReturn: number; benchmarkReturn: number; benchmarkReturnSource?: string; allocationEffect: number; selectionEffect: number; interactionEffect: number; activeContribution: number }[]; holdings?: { code: string; kind: string; name?: string; weight: number; industry: string; industrySource: string }[] }
 export type PortfolioItem = { kind: string; code: string; weight: number; name?: string }
