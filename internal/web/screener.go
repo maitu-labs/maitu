@@ -439,7 +439,7 @@ func (s *Server) loadScreener(ctx context.Context, refresh bool) ([]store.Screen
 	if refresh {
 		key += "|refresh"
 	}
-	built, err := sharedLoad(ctx, &c.flight, key, screenerBuildTimeout, func(ctx context.Context) (screenerBuild, error) {
+	built, err := sharedLoad(ctx, s, &c.flight, key, screenerBuildTimeout, func(ctx context.Context) (screenerBuild, error) {
 		rows, asOf, err := s.store.BuildScreenerSnapshot(ctx)
 		if err != nil {
 			return screenerBuild{}, err
