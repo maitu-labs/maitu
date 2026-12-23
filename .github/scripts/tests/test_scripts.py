@@ -3,7 +3,10 @@ import datetime as dt
 import json
 import os
 import pathlib
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -99,6 +102,7 @@ class ReleaseNotes(unittest.TestCase):
         out = release_notes.render(CHANGELOG, README, "v1.1.0", "ghcr.io/a/b", "abc", "now")
         self.assertIn("-p 127.0.0.1:8080:8080 ghcr.io/a/b:v1.1.0", out)
         self.assertIn("setup-token", out)
+        self.assertIn("`ghcr.io/a/b:v1.1.0-duckdb`", out)
         self.assertNotIn("预发布", out)
         rc = release_notes.render(CHANGELOG, README, "v1.0.0-rc.1", "ghcr.io/a/b", "abc", "now")
         self.assertIn("预发布", rc)
@@ -130,7 +134,8 @@ class ImageCleanup(unittest.TestCase):
     deployed = ver("cur", "test-server", days=40)
 
     def test_never_deletes_other_tags(self):
-        keep = ["v1.0.0", "1.0.0", "1.0", "latest", "v1.0.0-rc.1", "nightly", "main",
+        keep = ["v1.0.0", "1.0.0", "1.0", "latest", "v1.0.0-rc.1",
+                "v1.0.0-duckdb", "v1.0.0-rc.1-duckdb", "latest-duckdb", "nightly", "main",
                 "test-server", "test-server-previous", "pr-x", "pr-01", "sha-123", "sha-12345678"]
         versions = [ver(f"d{i}", t, days=400) for i, t in enumerate(keep)]
         self.assertEqual(self.doomed(versions), set())
@@ -226,6 +231,26 @@ class GitHubApi(unittest.TestCase):
         self.assertFalse(gh.delete({"id": 2, "tags": ["pr-1"]}))
         self.assertFalse(gh.delete({"id": 3, "tags": []}))
         self.assertEqual(fake.deleted, [base + "1"])
+
+
+class CheckNoTpc(unittest.TestCase):
+    def check(self, content):
+        script = pathlib.Path(__file__).resolve().parent.parent / "check-no-tpc.sh"
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "mt").write_bytes(content)
+            return subprocess.run(
+                [shutil.which("bash"), script.as_posix(), "mt"], cwd=d, capture_output=True
+            ).returncode
+
+    def test_detects_linked_extension(self):
+        icu = b"\x00N6duckdb12IcuExtensionE\x00\xff"
+        self.assertEqual(self.check(icu + b"dsdgen tpch_queries"), 0)
+        self.assertEqual(self.check(icu + b"N6duckdb13TpchExtensionE\x00"), 1)
+        self.assertEqual(self.check(icu + b"N6duckdb14TpcdsExtensionE\x00"), 1)
+
+    def test_fails_without_control(self):
+        self.assertEqual(self.check(b"no duckdb here"), 1)
+        self.assertEqual(self.check(b""), 1)
 
 
 if __name__ == "__main__":

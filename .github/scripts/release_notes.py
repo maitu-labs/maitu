@@ -43,7 +43,7 @@ def changelog_body(changelog, tag):
 def render(changelog, readme, tag, image, commit, build_date):
     parts = []
     if "-" in tag:
-        parts.append("> 这是预发布版本，供试用和验证，`:latest` 不会指向它。\n")
+        parts.append("> 这是预发布版本，供试用和验证，`:latest` 和 `:latest-duckdb` 不会指向它。\n")
     parts.append(changelog_body(changelog, tag) + "\n")
     run = quickstart.with_image(quickstart.extract(readme), f"{image}:{tag}")
     parts.append(
@@ -51,9 +51,12 @@ def render(changelog, readme, tag, image, commit, build_date):
         "Docker（linux/amd64、linux/arm64）。只允许本机访问，最后一行打印初始化令牌，"
         "打开 <http://127.0.0.1:8080> 填上令牌、设置口令：\n\n"
         f"```bash\n{run.rstrip()}\n```\n\n"
+        f"全市场数据多、常跑回测和多因子的，可以用 DuckDB 版，镜像换成 `{image}:{tag}-duckdb`。"
+        "两种的数据文件不能直接互换：普通版换到 DuckDB 版会自动转换，但可能要几个小时；"
+        "DuckDB 版不能换回普通版。\n\n"
         "已经在用旧版本的，先看 README 的“升级与备份”。\n\n"
         "单文件程序：下方附件有 Linux（amd64、arm64）、Windows（amd64）、macOS（arm64），"
-        "用 `SHA256SUMS.txt` 核对。压缩包和镜像（`/usr/share/doc/maitu/`）里都附有 "
+        "都是普通版，用 `SHA256SUMS.txt` 核对。压缩包和两种镜像（`/usr/share/doc/maitu/`）里都附有 "
         "LICENSE 和 THIRD_PARTY_NOTICES。\n"
     )
     parts.append(f"提交 `{commit}`，构建于 {build_date}。\n")

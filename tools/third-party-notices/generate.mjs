@@ -11,8 +11,7 @@
 //     升级 duckdb-go 时同步改 DUCKDB_TAG（对应关系见 duckdb-go-bindings 的 README），并核对下面的组件表。
 //     duckdb-go-bindings 的静态库文件里还有 TPC-H、TPC-DS 数据生成器（libtpch_extension.a、libtpcds_extension.a，
 //     适用 TPC 自己的协议，和 AGPL-3.0 不兼容），但没有代码引用它们，链接后的程序里没有（v1.4.5 实查过），所以不列。
-//     升级后要重查：在程序里搜符号名 TpchExtension、TpcdsExtension，应为 0 处；用 IcuExtension 作对照，应有多处。
-//     不要用 dsdgen、tpch_queries 这些字样判断，它们也出现在 DuckDB 核心的扩展名对照表里。
+//     每次构建 DuckDB 版镜像时，.github/scripts/check-no-tpc.sh 都会查成品程序，混进来就失败。
 // 遇到不在 COMPATIBLE 里的许可证会列在最后并以退出码 1 结束，需要人工判断。
 import { execFile, execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -157,10 +156,9 @@ Copyright (C) 2026 Maitu Labs
 下列第三方组件，它们各自按自己的许可证授权，版权归各自的作者。
 
 由 tools/third-party-notices/generate.mjs 生成，不要手工修改。
-正式发布的单文件程序和镜像（:latest、:vX.Y.Z）只含标“全部”和“前端”的组件，都可以和 AGPL-3.0 的代码一起发布。
-
-标“仅 DuckDB 版”的组件只在 CGO_ENABLED=1 的构建里有，也就是项目自己测试机用的镜像（:main、:sha-*、:pr-*），
-它不是正式发布产物。
+单文件程序和普通版镜像（:latest、:vX.Y.Z、:nightly）只含标“全部”和“前端”的组件。
+DuckDB 版镜像（:latest-duckdb、:vX.Y.Z-duckdb，以及开发用的 :main、:sha-*、:pr-*）还含标“仅 DuckDB 版”的组件。
+这些组件都可以和 AGPL-3.0 的代码一起发布。
 
 镜像的基础层是 distroless（Debian），其中系统文件的许可证在镜像的 /usr/share/doc 下。
 

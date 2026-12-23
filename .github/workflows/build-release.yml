@@ -1,9 +1,13 @@
 name: Build & Release
 
-# 正式产物：不带 DuckDB 的多架构镜像 + 4 个平台的单文件程序，都随附 LICENSE 和 THIRD_PARTY_NOTICES。
-#   - push main：滚动更新 nightly（:nightly 镜像 + nightly 预发布）；
-#   - 手动触发：发正式版。先把 CHANGELOG 里对应版本那一段写好，发版说明取自那里。勾选 dry_run 只演练，不推送任何东西。
-# 带 DuckDB 的镜像含许可证不兼容的 TPC 组件，不是正式产物，只由 image.yml 推 :main / :sha-* / :pr-* 供测试机用。
+# 正式产物，都随附 LICENSE 和 THIRD_PARTY_NOTICES：
+#   - 普通版镜像（SQLite，CGO_ENABLED=0）：:vX.Y.Z、:X.Y.Z、:X.Y、:latest；
+#   - DuckDB 版镜像（CGO_ENABLED=1，duckdb-image.yml 构建）：:vX.Y.Z-duckdb、:latest-duckdb；
+#   - 4 个平台的单文件程序（SQLite）。
+# 触发：
+#   - push main：滚动更新 nightly（:nightly 镜像 + nightly 预发布），不出 DuckDB 版（image.yml 已经推 :main）；
+#   - 手动触发：发正式版。先把 CHANGELOG 里对应版本那一段写好，发版说明取自那里。勾选 dry_run 只演练，不推送任何东西；
+#   - 候选版（v1.0.0-rc.1）不动 :latest 和 :latest-duckdb。
 on:
   push:
     branches: [master, main]
@@ -64,6 +68,7 @@ jobs:
       minor_version: ${{ steps.calc.outputs.minor_version }}
       is_nightly: ${{ steps.calc.outputs.is_nightly }}
       prerelease: ${{ steps.calc.outputs.prerelease }}
+      duckdb_tags: ${{ steps.calc.outputs.duckdb_tags }}
       commit: ${{ steps.calc.outputs.commit }}
       build_date: ${{ steps.calc.outputs.build_date }}
     steps:
@@ -152,6 +157,13 @@ jobs:
           echo "is_nightly=false" >> "$GITHUB_OUTPUT"
           echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
           echo "Resolved release version: ${NEXT_TAG} (prerelease=${IS_PRE})"
+
+          DUCKDB_TAGS="${NEXT_TAG}-duckdb"
+          if [[ "${IS_PRE}" != "true" ]]; then
+            DUCKDB_TAGS+=" latest-duckdb"
+          fi
+          echo "duckdb_tags=${DUCKDB_TAGS}" >> "$GITHUB_OUTPUT"
+          echo "DuckDB image tags: ${DUCKDB_TAGS}"
 
           if [[ "${IS_PRE}" != "true" && "${GITHUB_REF}" != refs/heads/main && "${INPUT_DRY_RUN}" != "true" ]]; then
             echo "::error::正式版只能从 main 发，当前是 ${GITHUB_REF}"
@@ -354,11 +366,33 @@ jobs:
         run: bash .github/scripts/quickstart-smoke.sh mt-release-smoke
 
   # ─────────────────────────────────────────────────────────────────
-  # 4. Stage 3：复用预编译二进制，封装并推送 amd64 + arm64 Docker 镜像
+  # 4. 正式版的 DuckDB 版镜像：与 image.yml 同一套构建和冒烟，只是版本号和标签不同
+  #    排在普通版推送之前：它构建更久、更容易出问题，失败时 :latest 还没动过。
+  # ─────────────────────────────────────────────────────────────────
+  duckdb:
+    name: Stage 3 · DuckDB Image
+    needs: [version, smoke]
+    if: needs.version.outputs.is_nightly == 'false'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/duckdb-image.yml
+    with:
+      push: ${{ !inputs.dry_run }}
+      version: ${{ needs.version.outputs.version }}
+      tags: ${{ needs.version.outputs.duckdb_tags }}
+
+  # ─────────────────────────────────────────────────────────────────
+  # 5. Stage 3：复用预编译二进制，封装并推送 amd64 + arm64 Docker 镜像
   # ─────────────────────────────────────────────────────────────────
   build-docker:
     name: Stage 3 · Package & Push Multi-Arch Docker Image
-    needs: [version, build-binaries, smoke]
+    needs: [version, build-binaries, smoke, duckdb]
+    # nightly 不跑 duckdb。只要依赖里有被跳过的，后面的任务默认都会跟着跳过，所以这里和 release 都逐个写明条件。
+    if: >-
+      !cancelled() &&
+      needs.smoke.result == 'success' &&
+      (needs.duckdb.result == 'success' || needs.version.outputs.is_nightly == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -452,24 +486,16 @@ jobs:
           TAGS: ${{ steps.tags.outputs.list }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          set -euo pipefail
-          DOCKER_CONFIG="$(mktemp -d)"
-          export DOCKER_CONFIG
-          while read -r t; do
-            [[ -n "$t" ]] || continue
-            got="$(docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest)" || {
-              echo "::error::不登录拉不到 $t，检查镜像包是不是公开的"; exit 1; }
-            [[ "$got" == "$DIGEST" ]] || { echo "::error::$t 指向 $got，不是刚推送的 $DIGEST"; exit 1; }
-            echo "$t → $got ✓"
-          done <<<"$TAGS"
+          mapfile -t tags <<<"$TAGS"
+          bash .github/scripts/verify-public.sh "$DIGEST" "${tags[@]}"
 
   # ─────────────────────────────────────────────────────────────────
-  # 5. Stage 4：发布独立二进制 GitHub Release（含校验和与镜像拉取命令）
+  # 6. Stage 4：发布独立二进制 GitHub Release（含校验和与镜像拉取命令）
   # ─────────────────────────────────────────────────────────────────
   release:
     name: Stage 4 · Publish GitHub Release
     needs: [version, build-binaries, build-docker]
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !cancelled() && !inputs.dry_run && needs.build-docker.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -562,7 +588,7 @@ jobs:
           fi
 
   # ─────────────────────────────────────────────────────────────────
-  # 6. 用完就删本次运行的中间产物（约 71 MB），否则合并多的日子会撑满账号的产物空间
+  # 7. 用完就删本次运行的中间产物（约 71 MB），否则合并多的日子会撑满账号的产物空间
   #    - 只在取用产物的任务都成功后才删；
   #    - dry_run 不删：演练不建 Release，要从产物里下载压缩包检查，1 天后自己过期；
   #    - 有任务失败或运行被取消就不删，留给“重跑失败任务”用，1 天后自己过期；
@@ -572,7 +598,8 @@ jobs:
   # ─────────────────────────────────────────────────────────────────
   cleanup-artifacts:
     name: Clean up artifacts of this run
-    needs: [build-binaries, smoke, build-docker, release]
+    # duckdb 只在 nightly 里会被跳过；build-docker 成功就说明它没失败，不用另写条件。
+    needs: [build-binaries, smoke, duckdb, build-docker, release]
     # 现在没有 PR 触发；最后一条防的是以后加上：fork 的 PR 令牌只读，删不了。
     if: >-
       !cancelled() &&

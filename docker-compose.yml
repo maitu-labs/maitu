@@ -17,7 +17,7 @@ services:
       # MT_ALLOWED_HOSTS: research.example.com
     volumes:
       # 持久化主库（mt.db）、分析库（market.duckdb）、高频盘口库（tick.duckdb）与日志
-      # 当前镜像为 CGO_ENABLED=0 构建，market.duckdb / tick.duckdb 实际是 SQLite 格式，与 DuckDB 版本的数据文件互不兼容
+      # :latest 是普通版（SQLite），market.duckdb / tick.duckdb 实际是 SQLite 格式，和 DuckDB 版（:latest-duckdb）的数据文件不能直接互换
       # 镜像以 distroless nonroot (65532:65532) 运行；若宿主机挂载目录无写权限可执行: chown -R 65532:65532 ./data
       - ./data:/app/data
     # 若部署在 Caddy / Nginx 反向代理之后，可取消下方注释启用 -trust-proxy

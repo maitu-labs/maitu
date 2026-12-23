@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 0 是正式产物，1 多出 DuckDB 那部分依赖。
+        # 0 是普通版和单文件程序，1 是 DuckDB 版，多出 DuckDB 那部分依赖。
         cgo: ['0', '1']
     env:
       CGO_ENABLED: ${{ matrix.cgo }}
