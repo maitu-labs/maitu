@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { ChevronsLeft, ChevronsRight, Maximize2, Minimize2, Pin } from 'lucide-react'
 import { readStorage, writeStorage } from '../safeStorage'
 import {
@@ -34,6 +34,7 @@ export type TerminalLayoutProps = {
  * - 下方面板默认 216px，可拖动分隔条调整高度；“展开 / 收起”或双击、回车在 216 ↔ 440 之间切换；高度记在 localStorage。
  * - 分隔条支持键盘：↑↓ 调整（Shift 一次 40px），Home / End 最矮 / 最高，Enter 切换。
  * - 窗口不宽于 1366px（1280 档）时右栏可以折叠成右侧的一条窄轨，点开以抽屉形式盖在主图上（Esc 或点外面收起）。
+ * - 窄屏（<1024px）上下排、整页滚动，顺序是主图、列表、资料、右栏；在列表或右栏里换了标的，页面滚回报价头。
  * 只负责布局；数据、标签页与快捷键由页面自己管。样式在 ui/terminal.css（经 styles.css 引入）。
  */
 export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKey = 'default', leftLabel = '标的列表', rightLabel = '盘口与实况', bottomLabel = '资料', className, style, mainMin }: TerminalLayoutProps) {
@@ -113,11 +114,17 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
   const expandTo = clampBottom(BOTTOM_EXPANDED, maxH)
   const canExpand = expandTo > BOTTOM_DEFAULT
 
+  // 窄屏时列表和右栏在图表下面：点了一只标的，把报价头滚回来，否则看不出换了什么。
+  const onPick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!(event.target as Element).closest('.mlist-row, .term-right a[href^="#/"]')) return
+    if (window.matchMedia('(max-width: 1023px)').matches) event.currentTarget.scrollIntoView({ block: 'start' })
+  }
+
   const vars = { '--term-left': `${LEFT_WIDTH}px`, '--term-right': `${RIGHT_WIDTH}px`, '--term-bottom': `${height}px`, ...style } as CSSProperties
   return (
     <div className={cx('term', !left && 'no-left', !right && 'no-right', !!right && collapsed && 'is-right-collapsed', peek && 'is-right-peek', className)}
       style={vars} data-terminal={storageKey} data-ux-block="terminal">
-      <div className="term-grid">
+      <div className="term-grid" onClick={onPick}>
         {left && <aside className="term-left" aria-label={leftLabel}>{left}</aside>}
         <div className="term-center" ref={centerRef}>
           <div className="term-main">{main}</div>

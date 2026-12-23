@@ -116,6 +116,30 @@
     .term.is-right-collapsed.is-right-peek .term-right { transform: none; visibility: visible; transition: transform 150ms var(--ease-out-quick); }
   }
 
+  /* 窄屏（<1024px，与云图页同一断点）：三栏放不下（390 宽时中间只剩 24px），改成上下排、整页滚动：
+     报价与图表 → 标的列表（限高，自己滚动）→ 资料 → 右栏。右栏不折叠，下方面板不拖高度。各页的根元素、图表高度写在各自的 css 里。 */
+  @media (max-width: 1023px) {
+    .term { height: auto; }
+    .term .term-grid { display: flex; flex-direction: column; gap: var(--term-gap); height: auto; scroll-margin-top: 56px; }
+    .term .term-center { display: contents; }
+    .term .term-main { order: 1; flex: none; overflow: visible; background: var(--panel); }
+    .term .term-left { order: 2; height: min(360px, 50vh); }
+    .term .term-bottom { order: 3; height: auto; border-top: 0; background: var(--panel); }
+    .term .term-bottom-body { overflow-y: visible; }
+    .term .term-split, .term .term-bottom-head > .term-icon-btn, .term .term-right-tools { display: none; }
+    .term.is-right-collapsed .term-rail { display: none; }
+    .term .term-right, .term.is-right-collapsed .term-right {
+      position: static;
+      order: 4;
+      width: auto;
+      overflow-y: visible;
+      border-left: 0;
+      box-shadow: none;
+      transform: none;
+      visibility: visible;
+    }
+  }
+
   /* ---- MarketList：看盘左栏 ---- */
   .mlist { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .mlist-search { display: flex; flex: none; align-items: center; gap: 6px; margin: 8px 8px 0; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--ink-3); }
