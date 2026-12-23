@@ -19,6 +19,8 @@
     .ph-asset:nth-child(3) { border-left: 0; }
     .ph-asset:nth-child(n + 3) { border-top: 1px solid var(--line); }
   }
+  /* 手机宽度：右边的小字折到下一行，不压住旁边一格 */
+  @media (max-width: 639px) { .ph-asset-k { flex-wrap: wrap; gap: 0 8px; } }
 
   /* 风控一行。 */
   .ph-risk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 40px; padding: 4px 12px; font-size: 12px; }
