@@ -82,40 +82,13 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var (
-		rows      []store.ScreenerRow
-		asOf      string
-		elapsedMs int64
-	)
-	if asOfReq != "" {
-		began := time.Now()
-		rows, asOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOfReq)
-		elapsedMs = time.Since(began).Milliseconds()
-	} else {
-		rows, asOf, elapsedMs, err = s.loadScreener(ctx, refresh)
-	}
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
-		return
-	}
-	watchedList, _ := s.store.StockWatched(ctx)
-	wSet := map[string]bool{}
-	for _, w := range watchedList {
-		wSet[w.Kind+":"+w.Code] = true
-	}
-
 	// 筛选条件解析与过滤共用 store.ScreenerMatcher（多因子回测的逐期股票池过滤用同一实现）。
 	filter := screen.FromQuery(q)
-	if filter.Kind == "" {
-		filter.Kind = "stock"
-	}
-	// 通达信主行业与行业内估值分位：先在全市场计算再筛选；板块成分只有当前快照，历史截面时在响应中披露。
-	primary, boardErr := s.primaryIndustries(ctx)
-	if boardErr != nil && (filter.Industry != "" || filter.Board != "") {
-		writeInternal(w, http.StatusInternalServerError, boardErr)
+	if err := filter.Check(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	matcher, err := s.store.NewScreenerMatcher(ctx, filter, wSet)
+	res, err := s.runScreen(ctx, filter, asOfReq, refresh)
 	if err != nil {
 		var notFound *store.BoardNotFoundError
 		if errors.As(err, &notFound) {
@@ -125,8 +98,7 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	matched, industryStats := matcher.Apply(rows, primary)
-	industryFilter, boardFilter := matcher.Industry, matcher.Board
+	rows, matched, asOf, elapsedMs := res.Rows, res.Matched, res.AsOf, res.ElapsedMs
 
 	sortKey := q.Get("sort")
 	if sortKey == "" {
@@ -178,7 +150,8 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		"asOf":                asOf,
 		"universe":            len(rows),
 		"total":               total,
-		"watched":             len(watchedList),
+		"watched":             res.Watched,
+		"pricing":             res.Pricing,
 		"elapsedMs":           elapsedMs,
 		"items":               matched,
 		"backtest":            backtest,
@@ -192,14 +165,14 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		response["factorWeights"] = weights
 		response["neutralFactors"] = neutralFactors
 	}
-	response["industryCoverage"] = len(industryStats)
-	if industryFilter != nil {
-		response["industry"] = industryFilter
+	response["industryCoverage"] = res.IndustryCount
+	if res.Industry != nil {
+		response["industry"] = res.Industry
 	}
-	if boardFilter != nil {
-		response["board"] = boardFilter
+	if res.Board != nil {
+		response["board"] = res.Board
 	}
-	if asOfReq != "" && len(industryStats) > 0 {
+	if asOfReq != "" && res.IndustryCount > 0 {
 		response["boardNote"] = "行业与板块成分为当前通达信快照，历史截面按当前成分归类（含后视信息）"
 	}
 	writeJSON(w, http.StatusOK, response)

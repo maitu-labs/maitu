@@ -50,6 +50,9 @@ func (h HomeStock) Amp() (float64, bool) {
 	return (h.High - h.Low) / h.PreClose, true
 }
 
+// NoTrade 报告停牌或今天还没有成交（此时 Price 不是今天的价）。
+func (h HomeStock) NoTrade() bool { return h.Price <= 0 || h.Amount <= 0 }
+
 // Pct 返回涨跌幅（小数）；昨收无效时 ok=false。
 func (h HomeStock) Pct() (float64, bool) {
 	if h.PreClose <= 0 || h.Price <= 0 {
@@ -468,7 +471,7 @@ func SummarizeMarket(items []tdx.ListQuote, names map[string]string) (map[string
 		default:
 			b.AmountSZ += q.Amount
 		}
-		if q.Price <= 0 || q.Amount <= 0 {
+		if s.NoTrade() {
 			b.Halted++
 			continue
 		}

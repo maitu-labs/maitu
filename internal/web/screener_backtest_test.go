@@ -12,7 +12,7 @@ import (
 
 func TestScreenerBacktestSpecFromFilters(t *testing.T) {
 	spec, ranking, code, msg := sbtSpec(screenerBacktestRequest{
-		Filters: map[string]string{"kind": "stock", "mvMin": "100", "divYieldMin": "3", "amtMin": "5000", "industry": "881389", "turnoverMin": "9"},
+		Filters: map[string]string{"kind": "stock", "mvMin": "100", "divYieldMin": "3", "amtMin": "5000", "industry": "881389", "volRatioMin": "9"},
 		Sort:    "divYieldTtm",
 	}, "2026-12-11")
 	if code != 0 {

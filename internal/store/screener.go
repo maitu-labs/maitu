@@ -16,6 +16,8 @@ type ScreenerRow struct {
 	Name           string             `json:"name"`
 	Date           string             `json:"date"`
 	Close          float64            `json:"close"`
+	Ret1           *float64           `json:"ret1"`       // 当日涨跌幅（小数，除权已还原）；盘中由 Web 层换成实时涨跌，当天没有成交时为空
+	Turnover       *float64           `json:"turnover"`   // 最近交易日换手率（%）＝ 成交量 ÷ 流通股本
 	Ret20          *float64           `json:"ret20"`      // 近 20 交易日复权涨跌幅
 	Ret60          *float64           `json:"ret60"`      // 近 60 交易日复权涨跌幅
 	AboveMA200     *bool              `json:"aboveMa200"` // 复权收盘价是否站上 MA200
@@ -42,6 +44,18 @@ type ScreenerRow struct {
 	IndustryCode  string   `json:"industryCode,omitempty"`
 	IndustryPEPct *float64 `json:"industryPePct,omitempty"`
 	IndustryPBPct *float64 `json:"industryPbPct,omitempty"`
+	// 以下由 Web 层在请求时填写（不写入快照）：筛选用的不复权价格、它的时间、最近交易日有没有成交。
+	Price   float64 `json:"price,omitempty"`
+	PriceAt string  `json:"priceAt,omitempty"` // 实时价为 YYYY-MM-DD HH:MM:SS，收盘价为 YYYY-MM-DD
+	NoTrade bool    `json:"noTrade,omitempty"` // 停牌或当天没有成交：Price 是更早那天（PriceAt）的收盘价
+}
+
+// EffectivePrice 是筛选、排序用的不复权价格：有实时价时用实时价，否则用最近收盘价。
+func (r ScreenerRow) EffectivePrice() float64 {
+	if r.Price > 0 {
+		return r.Price
+	}
+	return r.Close
 }
 
 // BuildScreenerSnapshot 利用 DuckDB 窗口函数一次性扫描全市场最新 205 根日线及 5 年估值分位。
@@ -152,6 +166,8 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 	// 2. 向量化单次扫描：全市场最新估值/市值/成交额与近 5 年 PE/PB 历史分位计数
 	type extAgg struct {
 		pe, pb, totalMV, amount sql.NullFloat64
+		floatMV, volume         sql.NullFloat64
+		valD, amtD              sql.NullInt64 // 估值、成交各自所在的交易日
 		peLE, peN, pbLE, pbN    int
 	}
 	extByCode := make(map[string]extAgg, len(metas))
@@ -163,22 +179,22 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 			SELECT DISTINCT code FROM stock_daily_ext WHERE d <= ? AND d >= ?
 		),
 		latest_val AS (
-			SELECT code, d, pe_ttm, pb, total_mv,
+			SELECT code, d, pe_ttm, pb, total_mv, float_mv,
 			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
 			FROM stock_daily_ext
 			WHERE d <= ? AND d >= ? AND (pe_ttm IS NOT NULL OR pb IS NOT NULL OR total_mv IS NOT NULL)
 		),
 		lv1 AS (
-			SELECT code, d, pe_ttm, pb, total_mv FROM latest_val WHERE rn = 1
+			SELECT code, d, pe_ttm, pb, total_mv, float_mv FROM latest_val WHERE rn = 1
 		),
 		latest_amt AS (
-			SELECT code, amount,
+			SELECT code, d, amount, volume,
 			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
 			FROM stock_daily_ext
 			WHERE d <= ? AND d >= ? AND amount > 0
 		),
 		la1 AS (
-			SELECT code, amount FROM latest_amt WHERE rn = 1
+			SELECT code, d, amount, volume FROM latest_amt WHERE rn = 1
 		),
 		win5y AS (
 			SELECT e.code,
@@ -191,7 +207,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 			WHERE e.d >= ? AND e.d <= ? AND (e.pe_ttm > 0 OR e.pb > 0) AND e.d >= lv1.d - 50000 AND e.d <= lv1.d
 			GROUP BY e.code
 		)
-		SELECT c.code, lv1.pe_ttm, lv1.pb, lv1.total_mv, la1.amount,
+		SELECT c.code, lv1.pe_ttm, lv1.pb, lv1.total_mv, la1.amount, lv1.float_mv, la1.volume, lv1.d, la1.d,
 		       COALESCE(w.pe_le, 0), COALESCE(w.pe_n, 0), COALESCE(w.pb_le, 0), COALESCE(w.pb_n, 0)
 		FROM codes c
 		LEFT JOIN lv1 ON lv1.code = c.code
@@ -204,7 +220,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 	for extRows.Next() {
 		var code string
 		var ea extAgg
-		if err := extRows.Scan(&code, &ea.pe, &ea.pb, &ea.totalMV, &ea.amount, &ea.peLE, &ea.peN, &ea.pbLE, &ea.pbN); err != nil {
+		if err := extRows.Scan(&code, &ea.pe, &ea.pb, &ea.totalMV, &ea.amount, &ea.floatMV, &ea.volume, &ea.valD, &ea.amtD, &ea.peLE, &ea.peN, &ea.pbLE, &ea.pbN); err != nil {
 			extRows.Close()
 			return nil, "", err
 		}
@@ -258,6 +274,9 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 			row.DivYieldTTM = new(round4(100 * cash / row.Close))
 		}
 		lastH := hfq[n-1]
+		if n > 1 && hfq[n-2] > 0 {
+			row.Ret1 = new(round4(lastH/hfq[n-2] - 1))
+		}
 		if n > 20 && hfq[n-1-20] > 0 {
 			v := round4(lastH/hfq[n-1-20] - 1)
 			row.Ret20 = &v
@@ -290,6 +309,20 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 			if ea.amount.Valid && ea.amount.Float64 > 0 {
 				v := math.Round(ea.amount.Float64/1e4*10) / 10
 				row.Amount = &v
+			}
+			// 换手率只在最后一根日线当天有成交量时算；估值日之后有过除权就不算（流通股本可能变了）。
+			if ea.volume.Float64 > 0 && ea.floatMV.Float64 > 0 && int(ea.amtD.Int64) == buf[n-1].d {
+				valD, shares := int(ea.valD.Int64), 0.0
+				for i := n - 1; i >= 0 && buf[i].d >= valD; i-- {
+					if buf[i].d == valD && buf[i].c > 0 {
+						shares = ea.floatMV.Float64 / buf[i].c
+					} else if math.Abs(buf[i].m-1) > 1e-6 {
+						break
+					}
+				}
+				if shares > 0 {
+					row.Turnover = new(math.Round(ea.volume.Float64/shares*1e4) / 100)
+				}
 			}
 			if ea.pe.Valid {
 				v := math.Round(ea.pe.Float64*100) / 100

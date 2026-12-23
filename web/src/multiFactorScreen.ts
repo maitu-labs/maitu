@@ -2,15 +2,17 @@
 // 与选股页「历史截面」同口径、同一份过滤实现。这里只做类型转换、URL 解析与展示文案（纯函数，node --test 见 multiFactorScreen.test.mjs）。
 import type { MultiFactorScreen } from './api'
 import type { ScreenerFilter } from './screenerFilters'
+import { marketLabel } from './screener/nlModel.ts'
 
 /** 数值条件（与选股页查询参数同名）。 */
 export const SCREEN_NUMBER_KEYS = [
+  'priceMin', 'priceMax', 'chgMin', 'chgMax', 'turnoverMin', 'turnoverMax', 'amtMax',
   'peMin', 'peMax', 'pbMin', 'pbMax', 'pePctMax', 'pbPctMax', 'mvMin', 'mvMax', 'ret20Min', 'ret20Max',
   'roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax', 'vol20Max', 'industryPePctMax',
 ] as const satisfies readonly (keyof MultiFactorScreen)[]
 
-const SCREEN_TEXT_KEYS = ['q', 'industry', 'board'] as const satisfies readonly (keyof MultiFactorScreen)[]
-const TEXT_LIMITS: Record<(typeof SCREEN_TEXT_KEYS)[number], number> = { q: 40, industry: 64, board: 64 }
+const SCREEN_TEXT_KEYS = ['q', 'industry', 'board', 'prefix', 'market'] as const satisfies readonly (keyof MultiFactorScreen)[]
+const TEXT_LIMITS: Record<(typeof SCREEN_TEXT_KEYS)[number], number> = { q: 40, industry: 64, board: 64, prefix: 40, market: 40 }
 
 function num(v: unknown): number | undefined {
   if (typeof v === 'string' && v.trim() === '') return undefined
@@ -68,6 +70,12 @@ export function describeScreen(screen: MultiFactorScreen | undefined, names: Rec
   if (!s) return []
   const chips: ScreenChip[] = [
     { label: s.q ? `代码 / 名称含「${s.q}」` : '', keys: ['q'] },
+    { label: s.prefix ? `代码 ${s.prefix} 开头` : '', keys: ['prefix'] },
+    { label: s.market ? marketLabel(s.market) : '', keys: ['market'] },
+    { label: range('价格', s.priceMin, s.priceMax, ' 元'), keys: ['priceMin', 'priceMax'] },
+    { label: range('当日涨跌', s.chgMin, s.chgMax, '%'), keys: ['chgMin', 'chgMax'] },
+    { label: range('换手率', s.turnoverMin, s.turnoverMax, '%'), keys: ['turnoverMin', 'turnoverMax'] },
+    { label: range('成交额', undefined, s.amtMax, ' 万'), keys: ['amtMax'] },
     { label: range('ROE', s.roeMin, undefined, '%'), keys: ['roeMin'] },
     { label: range('股息率', s.divYieldMin, undefined, '%'), keys: ['divYieldMin'] },
     { label: range('净利润同比', s.profitYoYMin, undefined, '%'), keys: ['profitYoYMin'] },

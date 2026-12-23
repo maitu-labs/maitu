@@ -604,6 +604,8 @@ export type ScreenerRow = {
   roe: Num; divYieldTtm: Num; profitYoY: Num; debtRatio: Num; vol20: Num
   industry?: string; industryCode?: string; industryPePct?: number | null; industryPbPct?: number | null
   compositeScore?: number; factorScores?: FactorWeights
+  /** 当日涨跌幅（小数）与换手率（%）；price 是筛选用的不复权价，priceAt 是它的时间，noTrade 表示停牌或当天没有成交。 */
+  ret1?: Num; turnover?: Num; price?: number; priceAt?: string; noTrade?: boolean
 }
 export type ScreenerHorizonStat = {
   days: number; sample: number; avgRet: Num; medianRet: Num; winRate: Num; benchRet: Num; alpha: Num
@@ -676,6 +678,8 @@ export type ScreenerResp = {
   backtest?: ScreenerBacktestSummary | null
   factorWeights?: FactorWeights
   neutralFactors?: (keyof FactorWeights)[]
+  /** 价格条件用的是哪一刻的价：live 实时价（at 为行情时间）、close 收盘价（at 为收盘日）；section 是其余指标的截面日。 */
+  pricing?: { basis: 'live' | 'close'; at: string; section: string; noTrade: number }
   fundamentalCoverage: { covered: number; total: number }
   /** V13：估值（市值 / PE / PB）与股息率的覆盖；valuationSource 为当前是否配置了估值数据源。 */
   valuationCoverage?: { covered: number; total: number }
@@ -1164,7 +1168,8 @@ export type StockBoards = { code: string; industry: { code: string; name: string
 
 /** 多因子回测的选股条件（与选股页查询参数同名），后端在每个决策日按当日截面逐期过滤股票池。 */
 export type MultiFactorScreen = {
-  q?: string; industry?: string; board?: string
+  q?: string; industry?: string; board?: string; prefix?: string; market?: string
+  priceMin?: number; priceMax?: number; chgMin?: number; chgMax?: number; turnoverMin?: number; turnoverMax?: number; amtMax?: number
   peMin?: number; peMax?: number; pbMin?: number; pbMax?: number; pePctMax?: number; pbPctMax?: number
   mvMin?: number; mvMax?: number; ret20Min?: number; ret20Max?: number
   roeMin?: number; divYieldMin?: number; profitYoYMin?: number; debtRatioMax?: number; vol20Max?: number

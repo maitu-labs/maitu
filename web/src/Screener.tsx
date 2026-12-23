@@ -18,7 +18,8 @@ import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, f
 import { SecName } from './ui/SecName'
 import { secLabel } from './ui/secNameModel'
 import { TrackRecordChip } from './ui/TrackRecordChip'
-import { pageHref } from './navigationModel'
+import { pageHref, resolveHash } from './navigationModel'
+import { replaceHashQuery } from './hashRoute'
 import { glossary } from './glossary'
 import { HelpTip } from './ui/HelpTip'
 import { PageHeader } from './ui/PageHeader'
@@ -27,13 +28,16 @@ import { Term } from './ui/Term'
 import NLQuery from './screener/NLQuery'
 import ConditionBacktest from './screener/ConditionBacktest'
 import './screener/screener.css'
-import { CONDITION_GROUPS, conditionChips, groupCounts, type ConditionGroup } from './screener/nlModel'
+import { CONDITION_GROUPS, conditionChips, filterFromParams, groupCounts, marketLabel, MARKETS, type ConditionGroup } from './screener/nlModel'
 import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, rowNeedsQuote, sectionDay, seedScreenerHidden, type PriceMode } from './screener/liveModel'
 import { LiveBasis, LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from './screener/LiveQuote'
 
 type FilterState = ScreenerFilter
 
 const INIT: FilterState = SCREENER_INIT
+
+/** 条件或排序用到价格、当日涨跌：这两项盘中按实时价筛，口径句要写明时间。 */
+const pricedBy = (f: FilterState) => Boolean(f.priceMin || f.priceMax || f.chgMin || f.chgMax || ['price', 'close', 'chg'].includes(f.sort))
 
 /** 因子研究已移到研究区（V13，方案 2.6）。 */
 const FACTOR_RESEARCH_HREF = pageHref('factors')
@@ -76,9 +80,19 @@ function ValPctCell({ value, factor = false }: { value: number | null; factor?: 
   )
 }
 
+/** 地址参数里的选股条件；不是选股页、没带条件时为 null。 */
+function linkedFilter(): FilterState | null {
+  const { page, query } = resolveHash(location.hash)
+  return page === 'screener' && query ? filterFromParams(Object.fromEntries(new URLSearchParams(query))) : null
+}
+
 export default function Screener() {
   // WP-8 U10：条件、选中的方案与 TopN 存在 sessionStorage，切页或刷新后恢复，“重置条件”回到默认。
-  const [restored] = useState(() => readScreenerSession())
+  // v9：从问 AI 或别处带条件进来（#/screener?priceMin=3.5&…）时以地址里的条件为准。
+  const [restored] = useState(() => {
+    const linked = linkedFilter()
+    return linked ? { ...readScreenerSession(), filter: linked, preset: '' } : readScreenerSession()
+  })
   // v7 W4（方案 5.5）：默认列收窄到 1440 宽不横滚；第一次用 v7 的表格时写入默认隐藏列（在 DataTable 读偏好之前）。
   useState(() => seedScreenerHidden((k) => localStorage.getItem(k), (k, v) => localStorage.setItem(k, v)))
   // 是否交易时段：由 LiveGate 在状态切换时告诉本页（市场状态的时钟每秒走，不让整页跟着重绘）。
@@ -118,6 +132,20 @@ export default function Screener() {
     if (!code) return
     setActivePreset('')
     setF((cur) => ({ ...cur, kind: 'stock', industry: code }))
+  }, [])
+  // 地址里的条件用过就从地址栏去掉（之后改条件、刷新都以本标签页记住的为准）；已经在选股页时再点入口也生效。
+  useEffect(() => {
+    const strip = () => { if (location.hash.includes('?')) replaceHashQuery('screener', Object.fromEntries([...new URLSearchParams(location.hash.split('?')[1]).keys()].map((k) => [k, null]))) }
+    const onHash = () => {
+      const linked = linkedFilter()
+      if (!linked) return
+      setActivePreset('')
+      setF(linked)
+      strip()
+    }
+    if (linkedFilter()) strip()
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
   }, [])
   const mounted = useRef(false)
   const requestNumber = useRef(0)
@@ -161,6 +189,9 @@ export default function Screener() {
     if (st.mvMin) params.mvMin = st.mvMin
     if (st.mvMax) params.mvMax = st.mvMax
     if (st.amtMin) params.amtMin = st.amtMin
+    for (const key of ['amtMax', 'priceMin', 'priceMax', 'chgMin', 'chgMax', 'turnoverMin', 'turnoverMax', 'prefix', 'market'] as const) {
+      if (st[key].trim()) params[key] = st[key].trim()
+    }
     if (st.aboveMa200) params.aboveMa200 = st.aboveMa200
     if (st.watched) params.watched = '1'
     if (st.ret20Min) params.ret20Min = st.ret20Min
@@ -378,7 +409,7 @@ export default function Screener() {
       title: isBacktest ? '历史截面那天的收盘价'
         : closeFromQuote ? '今天 15:00 的收盘报价，当晚日线同步后换成入库的收盘价；没入库的只取当前页前 25 只'
           : '截面日的收盘价（筛选和排序都按它）；交易时段这一列换成“现价、今日涨跌”',
-      render: (r) => (rowNeedsQuote(price.mode, r.date, price.today) ? <LivePrice kind={r.kind} code={r.code} feed={feed} /> : <span className="mono">{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}</span>),
+      render: (r) => (rowNeedsQuote(price.mode, r.date, price.today) ? <LivePrice kind={r.kind} code={r.code} feed={feed} /> : <span className="mono" title={r.noTrade ? `停牌或当天没有成交，这是 ${r.date} 的收盘价` : undefined}>{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}{r.noTrade && !isBacktest && <span className="muted ml-1 text-[11px]">{r.date.slice(5)}</span>}</span>),
       sortValue: (r) => r.close, sortable: closeFromQuote ? false : undefined, className: 'num',
     }
     if (isRanked) {
@@ -416,6 +447,8 @@ export default function Screener() {
         columns.push(
           { key: 'ret60', label: '60日涨跌', render: (r) => fmtPct(r.ret60), sortValue: (r) => r.ret60, className: 'num mono' },
           { key: 'distMa200', label: '相对MA200', title: '收盘价相对 200 日均线的偏离：正数在均线上方（长期趋势向上），负数在下方', render: (r) => r.distMa200 == null ? '—' : <span className={r.distMa200 >= 0 ? 'up font-medium' : 'down font-medium'}>{r.distMa200 >= 0 ? '+' : ''}{fmtNumber(r.distMa200 * 100, 1)}%</span>, sortValue: (r) => r.distMa200, className: 'num mono' },
+          // 只在按换手率筛或排时带出，不占默认列宽。
+          ...(f.turnoverMin || f.turnoverMax || f.sort === 'turnover' ? [{ key: 'turnover', label: '换手率', render: (r: ScreenerRow) => r.turnover == null ? '—' : `${fmtNumber(r.turnover, 2)}%`, sortValue: (r: ScreenerRow) => r.turnover, className: 'num mono' }] : []),
           { key: 'amount', label: '成交额(万)', title: glossary('turnoverValue'), render: (r) => r.amount == null ? '—' : r.amount.toLocaleString('zh-CN', { maximumFractionDigits: 0 }), sortValue: (r) => r.amount, className: 'num mono text-[var(--ink-2)]' },
         )
       }
@@ -423,7 +456,7 @@ export default function Screener() {
     // v7 W4：操作列吸右（screener.css），列多时横滚也始终看得到。
     columns.push({ key: 'actions', label: '操作', className: 'screener-actions', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return needed.length ? columns.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : columns
-  }, [applyIndustry, asOfLabel, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, price, showFundamentalColumns, toggleWatch])
+  }, [applyIndustry, asOfLabel, f.sort, f.turnoverMax, f.turnoverMin, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, price, showFundamentalColumns, toggleWatch])
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined
@@ -584,7 +617,7 @@ export default function Screener() {
           {f.factorWeights && <span className="tag tag-muted">综合打分</span>}
           {f.asOf && <span className="tag tag-warn">历史截面 {f.asOf}</span>}
         </summary>
-        {/* 收起时不渲染面板内容：首屏少几十个输入框（展开后按五组排列） */}
+        {/* 收起时不渲染面板内容：首屏少几十个输入框（展开后分组排列） */}
         {customOpen && <>
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] px-4 py-2.5">
           <HelpTip helpKey="custom-conditions" label="自定义条件" />
@@ -612,6 +645,33 @@ export default function Screener() {
         {f.factorWeights && <div className="border-t border-[var(--line)] p-3"><ScreenerFactors weights={f.factorWeights} onChange={factorWeights => patchFilter({ factorWeights })}
           count={isRanked ? allItems.length : 0} topN={topN} setTopN={setTopN} onWatch={() => void applyTop('watch')} onPortfolio={() => void applyTop('portfolio')}
           pending={busy || applyingTop || appliedFilters.current !== JSON.stringify(f)} neutralFactors={data?.neutralFactors} /></div>}
+
+        <fieldset className={groupCls}>
+          {groupHead('price')}
+          <div className={gridCls}>
+            {([['priceMin', 'priceMax', '价格（元）'], ['chgMin', 'chgMax', '当日涨跌 (%)']] as const).map(([lo, hi, label]) => (
+              <div key={lo} className={fieldCls} role="group" aria-label={label}>
+                <span>{label}</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <input className={inputCls} inputMode="decimal" aria-label={`${label}最低`} placeholder="最低" value={f[lo]} onChange={(e) => patchFilter({ [lo]: e.target.value })} />
+                  <input className={inputCls} inputMode="decimal" aria-label={`${label}最高`} placeholder="最高" value={f[hi]} onChange={(e) => patchFilter({ [hi]: e.target.value })} />
+                </div>
+              </div>
+            ))}
+            <label className={fieldCls}>
+              <span>上市板块</span>
+              <select className={inputCls} value={f.market} onChange={(e) => patchFilter({ market: e.target.value, kind: e.target.value ? 'stock' : f.kind })}>
+                <option value="">不限</option>
+                {f.market && !MARKETS.some(([key]) => key === f.market) && <option value={f.market}>{marketLabel(f.market)}</option>}
+                {MARKETS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <label className={fieldCls}>
+              <span>代码开头</span>
+              <input className={inputCls} inputMode="numeric" maxLength={40} placeholder="如 00" value={f.prefix} onChange={(e) => patchFilter({ prefix: e.target.value })} />
+            </label>
+          </div>
+        </fieldset>
 
         <fieldset className={groupCls}>
           {groupHead('valuation')}
@@ -654,10 +714,15 @@ export default function Screener() {
                 <input className={inputCls} placeholder="最大市值" value={f.mvMax} onChange={(e) => patchFilter({ mvMax: e.target.value })} />
               </div>
             </label>
-            <label className={fieldCls}>
-              <span>当日成交额 ≥（万元）</span>
-              <input className={inputCls} inputMode="decimal" placeholder="如 5000（5000 万）" value={f.amtMin} onChange={(e) => patchFilter({ amtMin: e.target.value })} />
-            </label>
+            {([['amtMin', 'amtMax', '成交额（万元）'], ['turnoverMin', 'turnoverMax', '换手率 (%)']] as const).map(([lo, hi, label]) => (
+              <div key={lo} className={fieldCls} role="group" aria-label={label}>
+                <span>{label}</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <input className={inputCls} inputMode="decimal" aria-label={`${label}最低`} placeholder="最低" value={f[lo]} onChange={(e) => patchFilter({ [lo]: e.target.value })} />
+                  <input className={inputCls} inputMode="decimal" aria-label={`${label}最高`} placeholder="最高" value={f[hi]} onChange={(e) => patchFilter({ [hi]: e.target.value })} />
+                </div>
+              </div>
+            ))}
           </div>
         </fieldset>
 
@@ -812,7 +877,7 @@ export default function Screener() {
           <HelpTip helpKey="screener-results" label="选股结果" />
           {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {asOfLabel || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
           {/* v7 W4：交易时段常驻的口径（不是说明）：筛选和排序按截面收盘，“现价、今日涨跌”两列是实时的。 */}
-          {price.mode && data && <LiveBasis asOf={asOfLabel} feed={feed} />}
+          {price.mode && data && <LiveBasis asOf={asOfLabel} feed={feed} priceAt={pricedBy(f) && data.pricing?.basis === 'live' ? data.pricing.at : ''} />}
           {data?.boardNote && <span className="text-xs text-[var(--warn)]">{data.boardNote}</span>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink)]">

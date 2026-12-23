@@ -103,6 +103,82 @@ func TestScreenerMatcherConditionsAndMissingData(t *testing.T) {
 	}
 }
 
+// 价格区间含端点、按不复权价比较；有实时价时用实时价；前缀与上市板块可以组合。
+func TestScreenerMatcherPricePrefixAndMarket(t *testing.T) {
+	st := openFactorStore(t)
+	rows := []ScreenerRow{
+		{Code: "000001", Kind: "stock", Close: 3.5, Ret1: new(0.07)},
+		{Code: "002001", Kind: "stock", Close: 4.5, Ret1: new(-0.03), Turnover: new(2.0)},
+		{Code: "000003", Kind: "stock", Close: 4.51},
+		{Code: "000004", Kind: "stock", Close: 4.4, Price: 4.84}, // 盘中已涨出区间
+		{Code: "300001", Kind: "stock", Close: 4},
+		{Code: "600001", Kind: "stock", Close: 4},
+		{Code: "688001", Kind: "stock", Close: 4},
+		{Code: "920001", Kind: "stock", Close: 4},
+		{Code: "159001", Kind: "fund", Close: 4},
+		{Code: "000009", Kind: "stock"}, // 没有价格
+	}
+	for _, c := range []struct {
+		name string
+		f    screen.Filter
+		want []string
+	}{
+		{"上下限含端点", screen.Filter{PriceMin: new(3.5), PriceMax: new(4.5), Prefix: "00", Market: "main"}, []string{"000001", "002001"}},
+		{"只有下限", screen.Filter{PriceMin: new(4.51)}, []string{"000003", "000004"}},
+		{"空区间", screen.Filter{PriceMin: new(3.6), PriceMax: new(3.9)}, nil},
+		{"主板含沪市", screen.Filter{PriceMax: new(4.0), Market: "main"}, []string{"000001", "600001"}},
+		{"多个板块", screen.Filter{Market: "chinext,star"}, []string{"300001", "688001"}},
+		{"北交所", screen.Filter{Market: "bse"}, []string{"920001"}},
+		{"前缀与板块矛盾", screen.Filter{Prefix: "00", Market: "star"}, nil},
+		{"多个前缀", screen.Filter{Prefix: "30, 68"}, []string{"300001", "688001"}},
+		{"板块条件排除基金", screen.Filter{Kind: "all", Market: "main", PriceMin: new(4.0), PriceMax: new(4.0)}, []string{"600001"}},
+		{"涨跌幅端点", screen.Filter{ChgMin: new(7.0), ChgMax: new(7.0)}, []string{"000001"}},
+		{"换手率", screen.Filter{TurnoverMin: new(2.0), TurnoverMax: new(2.0)}, []string{"002001"}},
+	} {
+		m, err := st.NewScreenerMatcher(t.Context(), c.f, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matched, _ := m.Apply(rows, nil)
+		var got []string
+		for _, r := range matched {
+			got = append(got, r.Code)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// 快照里的价格是不复权收盘价；当日涨跌还原除权；换手率只在有当天成交量和流通市值时算。
+func TestScreenerSnapshotRawPriceChangeAndTurnover(t *testing.T) {
+	st := openFactorStore(t)
+	ctx := t.Context()
+	upsertKinds(t, st, map[string]string{"000001": "stock", "000002": "stock"})
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{
+		"000001": {{Date: "2026-12-10", Close: 10, Mult: 1}, {Date: "2026-12-11", Close: 4.2, Mult: 2.5}}, // 除权日：还原后涨 5%
+		"000002": {{Date: "2026-12-10", Close: 5, Mult: 1}, {Date: "2026-12-11", Close: 5, Mult: 1}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{
+		"000001": {{Date: "2026-12-11", Volume: 3e6, Amount: 1.26e7, FloatMV: new(4.2e8)}},
+		"000002": {{Date: "2026-12-11", Volume: 1e6, Amount: 5e6}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := st.BuildScreenerSnapshotAt(ctx, "2026-12-11")
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows=%d %v", len(rows), err)
+	}
+	if r := rows[0]; r.Close != 4.2 || r.Ret1 == nil || *r.Ret1 != 0.05 || r.Turnover == nil || *r.Turnover != 3 {
+		t.Errorf("000001: %+v ret1=%v turnover=%v", r, r.Ret1, r.Turnover)
+	}
+	if rows[1].Turnover != nil {
+		t.Errorf("no float cap must leave turnover empty: %v", *rows[1].Turnover)
+	}
+}
+
 // 多因子回测的逐期选股过滤只用决策日及以前的数据：决策日之后的估值、市值与价格变化不影响该日的筛选结果。
 func TestMultiFactorScreenCodesUseOnlyDataUpToDecisionDate(t *testing.T) {
 	st := openFactorStore(t)

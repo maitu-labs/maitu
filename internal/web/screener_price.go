@@ -1,0 +1,161 @@
+package web
+
+import (
+	"context"
+	"maps"
+
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/screen"
+	"market-thermometer/internal/store"
+)
+
+// 选股的价格口径（v9）：价格与当日涨跌取全市场扫描的实时价（盘中每分钟一轮，收盘后定格）；没有扫描结果、
+// 或当天日线已经入库时用入库的收盘价。两种都是不复权的真实价格，并逐行带上时间。
+// 停牌或当天没有成交的股票不拿昨收冒充现价：保留更早那天的收盘价和日期，标 noTrade，涨跌留空。
+
+// screenPricing 说明这次筛选用的价格。
+type screenPricing struct {
+	Basis   string `json:"basis"`   // live 实时价 | close 收盘价
+	At      string `json:"at"`      // live 为行情时间 YYYY-MM-DD HH:MM:SS，close 为收盘日 YYYY-MM-DD
+	Section string `json:"section"` // 其余指标（市值、PE、成交额、换手等）的截面日
+	NoTrade int    `json:"noTrade"` // 命中的里面停牌或当天没有成交的只数
+}
+
+// sectionDays 按多数行的日线日期给出每类证券的截面日。库里最新一天可能只同步了自选那几只，不能直接用它。
+func sectionDays(rows []store.ScreenerRow) map[string]string {
+	counts := map[string]map[string]int{}
+	for _, r := range rows {
+		if counts[r.Kind] == nil {
+			counts[r.Kind] = map[string]int{}
+		}
+		counts[r.Kind][r.Date]++
+	}
+	out := map[string]string{}
+	for kind, days := range counts {
+		best := ""
+		for d := range maps.Keys(days) {
+			if best == "" || days[d] > days[best] || (days[d] == days[best] && d > best) {
+				best = d
+			}
+		}
+		out[kind] = best
+	}
+	return out
+}
+
+// priceScreenerRows 返回带价格口径的新切片（不改入参，入参是共享缓存）。liveDay 是扫描数据所属的交易日，为空表示不用实时价。
+func priceScreenerRows(rows []store.ScreenerRow, snap *job.HomeMarketSnapshot, liveDay string) ([]store.ScreenerRow, screenPricing) {
+	section := sectionDays(rows)
+	pricing := screenPricing{Basis: "close", Section: section[store.SecStock]}
+	if pricing.Section == "" {
+		pricing.Section = section[store.SecFund]
+	}
+	pricing.At = pricing.Section
+	at := ""
+	if snap != nil && liveDay != "" {
+		at = snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04:05")
+	}
+	out := make([]store.ScreenerRow, len(rows))
+	for i, r := range rows {
+		r.Price, r.PriceAt = r.Close, r.Date
+		live := false
+		if at != "" && r.Kind == store.SecStock && liveDay > r.Date {
+			if q, ok := snap.Stocks[r.Code]; ok {
+				live, pricing.Basis, pricing.At = true, "live", at
+				r.NoTrade, r.Ret1 = q.NoTrade(), nil
+				if !r.NoTrade {
+					r.Price, r.PriceAt = q.Price, at
+					if pct, ok := q.Pct(); ok {
+						r.Ret1 = new(round4(pct))
+					}
+				}
+			}
+		}
+		if !live && r.Date < section[r.Kind] {
+			r.NoTrade, r.Ret1 = true, nil
+		}
+		out[i] = r
+	}
+	return out, pricing
+}
+
+// liveScreenSnapshot 返回可用于选股的全市场扫描与它所属的交易日；开盘前扫到的是上一交易日的数据，不算今天的价。
+func (s *Server) liveScreenSnapshot(ctx context.Context) (*job.HomeMarketSnapshot, string) {
+	snap := s.home.market.Status().Snapshot
+	if snap == nil {
+		return nil, ""
+	}
+	at := snap.AsOf.In(ds.Shanghai)
+	if at.Hour()*60+at.Minute() < 9*60+25 {
+		return nil, ""
+	}
+	if data, ok := s.lastTradingDayOnOrBefore(ctx, at); !ok || data.Format(time.DateOnly) != snap.Day {
+		return nil, ""
+	}
+	return snap, snap.Day
+}
+
+// screenResult 是一次选股的完整结果（未分页）。
+type screenResult struct {
+	Rows          []store.ScreenerRow // 筛选前的全部证券
+	Matched       []store.ScreenerRow
+	AsOf          string
+	ElapsedMs     int64
+	Watched       int
+	IndustryCount int
+	Industry      *store.Board
+	Board         *store.Board
+	Pricing       screenPricing
+}
+
+// runScreen 执行筛选（未排序）：选股页与 AI / MCP 的 query_screener 共用。asOf 非空时看历史截面，价格就是那天的收盘价。
+// 行业 / 板块不存在时返回 *store.BoardNotFoundError。
+func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf string, refresh bool) (*screenResult, error) {
+	res := &screenResult{}
+	var err error
+	if asOf != "" {
+		began := time.Now()
+		res.Rows, res.AsOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOf)
+		res.ElapsedMs = time.Since(began).Milliseconds()
+	} else {
+		res.Rows, res.AsOf, res.ElapsedMs, err = s.loadScreener(ctx, refresh)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if asOf != "" {
+		res.Rows, res.Pricing = priceScreenerRows(res.Rows, nil, "")
+	} else {
+		snap, day := s.liveScreenSnapshot(ctx)
+		res.Rows, res.Pricing = priceScreenerRows(res.Rows, snap, day)
+	}
+	watchedList, _ := s.store.StockWatched(ctx)
+	watched := map[string]bool{}
+	for _, w := range watchedList {
+		watched[w.Kind+":"+w.Code] = true
+	}
+	res.Watched = len(watchedList)
+	if filter.Kind == "" {
+		filter.Kind = "stock"
+	}
+	// 通达信主行业与行业内估值分位：先在全市场计算再筛选；板块成分只有当前快照，历史截面时在响应中披露。
+	primary, boardErr := s.primaryIndustries(ctx)
+	if boardErr != nil && (filter.Industry != "" || filter.Board != "") {
+		return nil, boardErr
+	}
+	matcher, err := s.store.NewScreenerMatcher(ctx, filter, watched)
+	if err != nil {
+		return nil, err
+	}
+	matched, stats := matcher.Apply(res.Rows, primary)
+	res.Matched, res.IndustryCount, res.Industry, res.Board = matched, len(stats), matcher.Industry, matcher.Board
+	for _, r := range matched {
+		if r.NoTrade {
+			res.Pricing.NoTrade++
+		}
+	}
+	return res, nil
+}

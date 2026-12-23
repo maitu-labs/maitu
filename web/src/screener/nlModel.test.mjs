@@ -3,7 +3,7 @@ import test from 'node:test'
 import { SCREENER_INIT } from '../screenerFilters.ts'
 import {
   CONDITION_GROUPS, NUMBER_CHIPS, applyDraft, backtestKey, backtestProgressText, backtestRequest, chipFromAI, chipNotes,
-  conditionChips, draftFromNL, editChipValue, groupCounts, removeChip, understoodText,
+  conditionChips, draftFromNL, editChipValue, filterFromParams, groupCounts, screenerLinks, screenerQuery, removeChip, understoodText,
 } from './nlModel.ts'
 
 const s15 = {
@@ -24,14 +24,34 @@ test('an NL draft carries only the parsed conditions — no hidden default marke
   assert.deepEqual(conditionChips(onlyIndustry).map((c) => c.id), ['industry'])
 })
 
+test('AI 查过的条件变成选股页入口：条件、排序一致，翻页只算一组，不带默认市值下限', () => {
+  const call = (args, ok = true) => ({ tool: 'query_screener', args: JSON.stringify(args), ok })
+  const cond = { priceMin: 3.5, priceMax: 4.5, prefix: '00', market: 'main', sort: 'price', asc: true }
+  const links = screenerLinks([call(cond), call({ ...cond, offset: 50, limit: 50 }), call({ priceMin: 9, priceMax: 1 }, false), { tool: 'get_stock_profile', args: '{}', ok: true }, { tool: 'query_screener', args: '{"priceMin":3', ok: true }])
+  assert.equal(links.length, 1)
+  assert.equal(links[0].label, '代码 00 开头 · 主板 · 价格 3.5–4.5 元')
+  const f = filterFromParams(Object.fromEntries(new URLSearchParams(links[0].query)))
+  assert.deepEqual([f.priceMin, f.priceMax, f.prefix, f.market, f.mvMin, f.sort, f.desc], ['3.5', '4.5', '00', 'main', '', 'price', '0'])
+  const other = filterFromParams(Object.fromEntries(new URLSearchParams(screenerLinks([call({ keyword: '银行', concept: '破净', aboveMa200: false, watchedOnly: true })])[0].query)))
+  assert.deepEqual([other.q, other.board, other.aboveMa200, other.watched, other.desc], ['银行', '破净', '0', true, '1'])
+})
+
+test('地址参数：没有条件时不动当前筛选，乱填的值丢掉', () => {
+  assert.equal(filterFromParams({}), null)
+  assert.equal(filterFromParams({ priceMin: 'abc', foo: '1' }), null)
+  assert.equal(filterFromParams({ priceMin: '3', sort: '<script>' }).sort, 'mv')
+  const f = filterFromParams({ priceMin: '3', turnoverMax: '5', amtMax: '9000' })
+  assert.equal(screenerQuery(f), 'kind=stock&priceMin=3&turnoverMax=5&amtMax=9000&sort=mv&desc=1')
+})
+
 test('unknown keys and non-numeric values from the server are dropped from the draft', () => {
-  const draft = draftFromNL({ filters: { turnoverMin: '5', peMax: 'abc', pbMax: '2', aboveMa200: 'yes', watched: '1', kind: 'crypto' } })
+  const draft = draftFromNL({ filters: { volRatioMin: '5', peMax: 'abc', pbMax: '2', aboveMa200: 'yes', watched: '1', kind: 'crypto' } })
   assert.equal(draft.pbMax, '2')
   assert.equal(draft.peMax, '')
   assert.equal(draft.aboveMa200, '')
   assert.equal(draft.watched, true)
   assert.equal(draft.kind, 'stock')
-  assert.equal('turnoverMin' in draft, false)
+  assert.equal('volRatioMin' in draft, false)
 })
 
 test('chips can be removed and edited, and the sent filter follows the chips exactly', () => {
@@ -62,7 +82,7 @@ test('notes and AI marks follow the remaining chips', () => {
 })
 
 test('conditions fall into the five groups; ranges count once', () => {
-  assert.deepEqual(CONDITION_GROUPS.map((g) => g.label), ['估值', '规模', '走势', '财务', '行业'])
+  assert.deepEqual(CONDITION_GROUPS.map((g) => g.label), ['价格与板块', '估值', '规模', '走势', '财务', '行业'])
   const f = { ...SCREENER_INIT, peMin: '0', peMax: '20', pbMax: '1', amtMin: '5000', aboveMa200: '1', roeMin: '10', industry: '881394' }
   const chips = conditionChips(f)
   assert.deepEqual(groupCounts(chips), { valuation: 2, size: 2, trend: 1, finance: 1, industry: 1 })

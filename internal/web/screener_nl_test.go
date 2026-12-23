@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -129,7 +130,7 @@ func TestNLRulesReportUnsupportedAndLeftovers(t *testing.T) {
 	if _, ok := res.Filters["ret20Min"]; ok {
 		t.Fatalf("60-day window must not become ret20: %v", res.Filters)
 	}
-	if len(res.Ignored) != 3 || len(left) != 0 {
+	if res.Filters["turnoverMin"] != "5" || len(res.Ignored) != 2 || len(left) != 0 {
 		t.Fatalf("ignored=%+v leftover=%q", res.Ignored, left)
 	}
 	for _, ig := range res.Ignored {
@@ -149,6 +150,27 @@ func TestNLRulesReportUnsupportedAndLeftovers(t *testing.T) {
 	}
 	if res, _ := nlParseRules("帮我找一下", boards); !strings.HasPrefix(nlUnderstood(res), "没有识别出") {
 		t.Fatalf("empty understood: %q", nlUnderstood(res))
+	}
+}
+
+// 价格、代码开头与上市板块：约数按上下各 12.5% 取区间；“股价低于 200 日均线”不能当成 200 元。
+func TestNLRulesPricePrefixAndMarket(t *testing.T) {
+	boards := nlTestBoards(true)
+	for text, want := range map[string]map[string]string{
+		"4元左右、00开头的主板股票":    {"priceMin": "3.5", "priceMax": "4.5", "prefix": "00", "market": "main"},
+		"股价在3到5元之间的创业板":     {"priceMin": "3", "priceMax": "5", "market": "chinext"},
+		"股价不超过10元，今日涨幅大于3%": {"priceMax": "10", "chgMin": "3"},
+		"股价低于200日均线":        {"aboveMa200": "0"},
+		"科创板和北交所":           {"market": "star,bse"},
+	} {
+		res, left := nlParseRules(text, boards)
+		delete(res.Filters, "kind")
+		if !maps.Equal(res.Filters, want) || len(left) != 0 {
+			t.Errorf("%q: filters=%v leftover=%q, want %v", text, res.Filters, left, want)
+		}
+		if !nlFiltersValid(res.Filters) {
+			t.Errorf("%q: filters fail validation", text)
+		}
 	}
 }
 
@@ -174,6 +196,8 @@ func TestNLWhitelistMatchesScreenFromQuery(t *testing.T) {
 	q.Set("industry", "银行")
 	q.Set("board", "芯片")
 	q.Set("kind", "stock")
+	q.Set("prefix", "00")
+	q.Set("market", "main")
 	f := screen.FromQuery(q)
 	raw, _ := json.Marshal(f)
 	var parsed map[string]any
@@ -195,7 +219,7 @@ func TestNLWhitelistMatchesScreenFromQuery(t *testing.T) {
 			t.Errorf("missing label for %s", k)
 		}
 	}
-	if nlFiltersValid(map[string]string{"turnoverMin": "5"}) {
+	if nlFiltersValid(map[string]string{"volRatioMin": "5"}) {
 		t.Fatal("unknown key must be rejected")
 	}
 }
@@ -207,7 +231,7 @@ func TestNLModelOutputIsValidatedAndClipped(t *testing.T) {
 		t.Fatalf("leftover %q", left)
 	}
 	out, err := nlParseModelOutput("```json\n" + `{"conditions":[
-		{"phrase":"换手活跃","key":"turnoverMin","value":3},
+		{"phrase":"换手活跃","key":"volRatioMin","value":3},
 		{"phrase":"换手活跃","key":"divYieldMin","value":500},
 		{"phrase":"市净率小于2","key":"pbMax","value":5},
 		{"phrase":"编造的片段","key":"roeMin","value":"12"},
@@ -228,7 +252,7 @@ func TestNLModelOutputIsValidatedAndClipped(t *testing.T) {
 	if _, ok := res.Filters["divYieldMin"]; ok {
 		t.Fatal("out-of-range value must be dropped")
 	}
-	if _, ok := res.Filters["turnoverMin"]; ok {
+	if _, ok := res.Filters["volRatioMin"]; ok {
 		t.Fatal("unknown key must be dropped")
 	}
 	if res.Filters["board"] != "881385" || res.Sources["board"] != "ai" {
@@ -296,7 +320,7 @@ func TestScreenerNLModelPathBudgetAndCache(t *testing.T) {
 	model = &chatModel{respond: func(n int, w http.ResponseWriter, _ *http.Request) {
 		reply := "我觉得应该选银行"
 		if n == 1 {
-			reply = "```json\n" + `{"conditions":[{"phrase":"换手活跃","key":"amtMin","value":50000},{"phrase":"换手活跃","key":"turnoverMin","value":3}],
+			reply = "```json\n" + `{"conditions":[{"phrase":"换手活跃","key":"amtMin","value":50000},{"phrase":"换手活跃","key":"volRatioMin","value":3}],
 				"unsupported":[{"phrase":"管理层靠谱","reason":"没有管理层数据"}]}` + "\n```"
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"model": "chat-model", "choices": []any{map[string]any{"message": map[string]any{"content": reply}}},
@@ -322,7 +346,7 @@ func TestScreenerNLModelPathBudgetAndCache(t *testing.T) {
 		res.Filters["mvMin"] != "100" || res.Sources["mvMin"] != "rule" || res.Fallback != "" {
 		t.Fatalf("model result %+v", res)
 	}
-	if _, ok := res.Filters["turnoverMin"]; ok {
+	if _, ok := res.Filters["volRatioMin"]; ok {
 		t.Fatal("unknown key from the model must be dropped")
 	}
 	if !strings.Contains(fmt.Sprint(res.Ignored), "没有管理层数据") {
