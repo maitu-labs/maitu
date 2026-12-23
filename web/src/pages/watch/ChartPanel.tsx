@@ -14,10 +14,10 @@ import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
 import { useBarFeed, useMinuteFeed } from './feeds'
 import {
-  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily, withLiveToday,
+  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily, withLiveToday, withoutDay,
   type BarEvent, type DailyRow, type LiveBar,
 } from './liveModel'
-import { PERIODS, isDailyPeriod, isMinutePeriod, priceDigits, type WatchPeriod } from './watchModel'
+import { PERIODS, isDailyPeriod, isMinutePeriod, noTradeToday, priceDigits, type WatchPeriod } from './watchModel'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { riskLevels, type PriceLevel } from './planModel'
 import { useReadbar } from './RiskMapCard'
@@ -41,6 +41,12 @@ function useSlotLabel(sec: Sec, date: string) {
   return useCallback((slotEnd: number) => liveSlotLabel(slotEnd, date, snapTime), [date, snapTime])
 }
 
+/** 今天一笔都没成交（含停牌）时返回今天的日期，否则为空：行情源这时给的分时点和 K 线都是昨收占位，不画。 */
+function useIdleDay(sec: Sec): string {
+  const snap = useQuoteSnap(quoteKey(sec.kind, sec.ecode))
+  return snap && noTradeToday(snap) ? snap.date : ''
+}
+
 function TimeSharePanel({ sec, preCloseHint, levels }: { sec: Sec; preCloseHint: number; levels: PriceLevel[] }) {
   const { state, error, loading } = useMinuteFeed(sec.kind, sec.ecode, true)
   const snap = useQuoteSnap(quoteKey(sec.kind, sec.ecode))
@@ -48,6 +54,7 @@ function TimeSharePanel({ sec, preCloseHint, levels }: { sec: Sec; preCloseHint:
   const pre = state?.preClose || snap?.preClose || preCloseHint
   const days = useMemo<TsDay[]>(() => (date ? [{ date, preClose: pre, points: state?.points ?? [] }] : []), [date, pre, state])
   const slotLabel = useSlotLabel(sec, date)
+  if (snap && noTradeToday(snap)) return <Message>{snap.halted ? '今天停牌，没有分时' : '今天还没有成交，成交后显示分时'}</Message>
   if (!days.length) {
     if (loading) return <Message>正在取当日分时…</Message>
     return <Message>{error ? `分时暂时取不到：${error}。推送恢复后自动补上。` : '还没有当日分时数据（开盘后第一笔成交出现）。'}</Message>
@@ -63,6 +70,7 @@ function FiveDayPanel({ sec, daily, levels }: { sec: Sec; daily: SecuritySeries 
   const [error, setError] = useState('')
   const { state } = useMinuteFeed(sec.kind, sec.ecode, true)
   const slotLabel = useSlotLabel(sec, state?.date ?? '')
+  const idleDay = useIdleDay(sec)
   useEffect(() => {
     let alive = true
     setBars(null)
@@ -85,8 +93,9 @@ function FiveDayPanel({ sec, daily, levels }: { sec: Sec; daily: SecuritySeries 
       return i > 0 ? daily.close[i - 1] : 0
     }
     // 今天用实时分时替换（更及时，且带真实均价）；指数的量沿用 1 分钟 K（实时点的量是成交额），见 withLiveToday。
-    return withLiveToday(daysFromMinuteBars(bars, closeBefore, 5), state, sec.kind === 'index')
-  }, [bars, daily, state, sec.kind])
+    const real = withoutDay(bars, idleDay)
+    return withLiveToday(daysFromMinuteBars(real, closeBefore, 5), idleDay ? null : state, sec.kind === 'index')
+  }, [bars, daily, state, sec.kind, idleDay])
   if (!bars) return <Message>正在取五日分时…</Message>
   if (!days.length) return <Message>{error || '没有最近 5 个交易日的分钟数据'}</Message>
   return <TimeShareChart days={days} basePreClose={days[0].preClose} digits={priceDigits(sec.kind)} avgNote="前几日均价按分钟收盘价估算" levels={levels} slotLabel={slotLabel} />
@@ -99,7 +108,9 @@ const MINUTE_LABEL: Record<string, string> = { '1m': '1 分钟', '5m': '5 分钟
 function MinuteKlinePanel({ sec, period, technical, levels }: { sec: Sec; period: '1m' | '5m' | '15m' | '30m' | '60m'; technical: ReturnType<typeof useTechnicalSettings>[0]; levels: PriceLevel[] }) {
   const toast = useToast()
   const chartTheme = useChartTheme()
-  const [bars, setBars] = useState<LiveBar[]>([])
+  const [allBars, setBars] = useState<LiveBar[]>([])
+  const idleDay = useIdleDay(sec)
+  const bars = useMemo(() => withoutDay(allBars, idleDay), [allBars, idleDay])
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [loadingMore, setLoadingMore] = useState(false)
@@ -169,10 +180,10 @@ function MinuteKlinePanel({ sec, period, technical, levels }: { sec: Sec; period
     return withTechnicalIndicators({
       dates: bars.map((b) => b.label), times: bars.map((b) => b.t), tz: 28_800,
       close: bars.map((b) => b.c), open: bars.map((b) => b.o), high: bars.map((b) => b.h), low: bars.map((b) => b.l), volume: bars.map((b) => b.v),
-      title: `${MINUTE_LABEL[period]} K 线`, liveNote: '当前这根实时', digits: priceDigits(sec.kind), currency: sec.kind === 'index' ? undefined : '元',
+      title: `${MINUTE_LABEL[period]} K 线`, liveNote: idleDay ? undefined : '当前这根实时', digits: priceDigits(sec.kind), currency: sec.kind === 'index' ? undefined : '元',
       priceLevels: levels.length ? levels : undefined,
     }, technical)
-  }, [bars, technical, period, sec.kind, chartTheme, levels])
+  }, [bars, idleDay, technical, period, sec.kind, chartTheme, levels])
   if (state === 'loading') return <Message>正在取 {MINUTE_LABEL[period]} K 线…</Message>
   if (state === 'error') return <Message>{MINUTE_LABEL[period]} K 线暂时取不到：{error}</Message>
   if (!data) return <Message>还没有 {MINUTE_LABEL[period]} K 线</Message>
@@ -224,7 +235,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
   // 当前这根日 K：优先用引擎合成的日 K（含真实成交量），没有时用快照的开高低收
   useBarFeed(sec.kind, sec.ecode, '1d', realtime, useCallback((ev: BarEvent) => setBarLive(ev.bar), []))
   const live = useMemo(() => {
-    if (!snap || !(snap.price > 0) || !snap.date) return null
+    if (!snap || !(snap.price > 0) || !snap.date || noTradeToday(snap)) return null
     const lastDate = data.dates[data.dates.length - 1] ?? ''
     if (!(snap.date > lastDate || (snap.date === lastDate && snap.trading))) return null
     if (barLive && barLive.label === snap.date) return { date: snap.date, o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume), a: snap.amount, pc: snap.preClose }

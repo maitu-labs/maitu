@@ -32,7 +32,7 @@ export type StreamState = 'idle' | 'connecting' | 'connected' | 'reconnecting' |
 export type StatusTone = 'live' | 'warn' | 'closed' | 'pending'
 export type StatusView = { tone: StatusTone; text: string; detail: string }
 
-type StatusQuote = AgeInput & { time: string; date: string; trading: boolean; feed: string; source: string; halted?: boolean }
+type StatusQuote = AgeInput & { time: string; date: string; trading: boolean; feed: string; source: string; halted?: boolean; kind?: string; price?: number; open?: number; volume?: number }
 
 /**
  * 交易时段内按快照时刻细分的状态，与顶栏 /api/market/status 的时段同口径：
@@ -66,14 +66,15 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
   const src = sourceText(q.source)
   if (q.feed === 'suspect') return { tone: 'warn', text: '报价待核 · 行情源价格异常', detail: '各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示，正常后自动恢复' }
   if (q.halted) return { tone: 'closed', text: '停牌', detail: '' }
+  const idle = q.date === today && noTradeToday(q)
   if (!q.trading || q.feed === 'closed') {
     const hm = clock.slice(0, 5)
     const sameDay = q.date === today
     const when = sameDay ? clock : `${q.date.slice(5)} ${clock}`
     if (market && (market.phase === 'pre' || market.phase === 'auction' || market.phase === 'preopen')) return { tone: 'closed', text: `${market.label} · 最后快照 ${when}`, detail: src }
-    if (sameDay && hm >= '11:30' && hm < '13:00') return { tone: 'closed', text: `午间休市 · 最后快照 ${when}`, detail: src }
+    if (sameDay && hm >= '11:30' && hm < '13:00') return { tone: 'closed', text: `午间休市 · ${idle ? '今天还没有成交' : `最后快照 ${when}`}`, detail: src }
     if (sameDay && hm < '09:30') return { tone: 'closed', text: `${hm < '09:15' ? '盘前' : sessionPhase(hm)} · 最后快照 ${when}`, detail: src }
-    return { tone: 'closed', text: `已收盘 · 最后快照 ${when}`, detail: src }
+    return { tone: 'closed', text: `已收盘 · ${idle ? '今天没有成交' : `最后快照 ${when}`}`, detail: src }
   }
   const age = quoteAgeMs(q, now)
   const parts = [`${sessionPhase(clock.slice(0, 5))} · ${clock}`, ageText(age)]
@@ -81,8 +82,17 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
   if (stream !== 'connected' && stream !== 'idle') return { tone: 'warn', text: '推送中断 · 轮询中', detail: parts.join(' · ') }
   if (q.feed === 'slow') return { tone: 'warn', text: `行情源异常 · 延迟 ${Math.round(age / 1000)} 秒`, detail: '主备源都失败，每 10 秒重试' }
   if (age > 5000) return { tone: 'warn', text: `延迟 ${Math.round(age / 1000)} 秒`, detail: parts.join(' · ') }
+  if (idle) return { tone: 'closed', text: '今天还没有成交 · 价格是昨收', detail: '' } // 冷门基金：快照是刚收到的，价格却是昨天的，不能写成实时价
   if (q.feed === 'backup') return { tone: 'live', text: parts.join(' · '), detail: '主源暂不可用，备用源约 3 秒一档' }
   return { tone: 'live', text: parts.join(' · '), detail: '' }
+}
+
+/**
+ * 9:30 之后（或停牌）今天一笔都没成交：没有开盘价、成交量为 0，行情源给的“现价”就是昨收。
+ * 这时不写涨跌、不写“交易中”，也不画今天的分时和 K 线。指数不算；开盘前与集合竞价不算（价格是试撮价）。
+ */
+export function noTradeToday(q: { kind?: string; price?: number; open?: number; volume?: number; time: string; halted?: boolean } | undefined): boolean {
+  return !!q && q.kind !== 'index' && (q.price ?? 0) > 0 && q.open === 0 && q.volume === 0 && (!!q.halted || clockOf(q.time) >= '09:30')
 }
 
 /** 成交量（股）→ “2.84 万手”。 */

@@ -219,6 +219,11 @@ export function withLiveDaily(rows: DailyRow[], live: { date: string; o: number;
   return rows
 }
 
+/** 去掉某一天的分钟 K（label 为 YYYY-MM-DD HH:MM）；day 为空时原样返回。今天还没有成交时，行情源仍会给昨收占位的分钟 K，画出来就是假的。 */
+export function withoutDay<T extends { label: string }>(bars: T[], day: string): T[] {
+  return day && bars.some((b) => b.label.startsWith(day)) ? bars.filter((b) => !b.label.startsWith(day)) : bars
+}
+
 /** “HH:MM”（该分钟结束时刻）→ 交易分钟序号 0–239；9:30 及以前的集合竞价并入第 0 分钟；午休与盘后返回 -1。 */
 export function minuteIndexOfClock(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number)
