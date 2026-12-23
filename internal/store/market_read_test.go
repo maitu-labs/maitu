@@ -179,3 +179,74 @@ func TestMarketWALReclaimed(t *testing.T) {
 		t.Errorf("正常关闭后还留着 %d 字节的 -wal", size())
 	}
 }
+
+// 这些函数的 SQL 都拼了 sqlByCode / sqlEdgeDay 或共用的条件片段：在空库和有数据的库上都要真正执行得通。
+func TestRewrittenQueriesRun(t *testing.T) {
+	ctx, day := context.Background(), "2025-02-13"
+	for _, seeded := range []bool{false, true} {
+		s := openTemp(t)
+		if seeded {
+			seedDays(t, s)
+		}
+		rows := map[string]int{}
+		run := func(name string, f func() (int, error)) {
+			t.Helper()
+			n, err := f()
+			if err != nil {
+				t.Errorf("%s（有数据=%v）：%v", name, seeded, err)
+			}
+			rows[name] = n
+		}
+		run("StockStats", func() (int, error) { _, err := s.StockStats(ctx); return 1, err })
+		run("PrevDayStockAmount", func() (int, error) { _, _, n, err := s.PrevDayStockAmount(ctx, 20250301); return n, err })
+		run("ListedMainStocks", func() (int, error) { _, err := s.ListedMainStocks(ctx); return 1, err })
+		run("RecentAmountTotals", func() (int, error) { m, _, _, err := s.RecentAmountTotals(ctx, 20250301, 20); return len(m), err })
+		run("ZeroVolumeStockDays", func() (int, error) { _, _, _, err := s.ZeroVolumeStockDays(ctx, 5); return 1, err })
+		run("StockDayCounts", func() (int, error) { m, err := s.StockDayCounts(ctx, day); return m[day], err })
+		run("StockBarsOnDate", func() (int, error) { m, err := s.StockBarsOnDate(ctx, day); return len(m), err })
+		run("LatestStockBarsBefore", func() (int, error) { m, err := s.LatestStockBarsBefore(ctx, day, 30); return len(m), err })
+		run("MarketCapBases", func() (int, error) { _, err := s.MarketCapBases(ctx, day); return 1, err })
+		run("ValuationTargets", func() (int, error) { v, err := s.ValuationTargets(ctx, "2025-01-01"); return len(v), err })
+		run("ValuationCoverageAt", func() (int, error) { c, err := s.ValuationCoverageAt(ctx, day); return c.Stocks, err })
+		run("factorResearchDataVersion", func() (int, error) { _, _, err := s.factorResearchDataVersion(ctx); return 1, err })
+		run("barDays", func() (int, error) { _, last, err := s.barDays(ctx); return last, err })
+		for name, n := range rows {
+			if seeded && n == 0 {
+				t.Errorf("%s：有数据时不该是空结果", name)
+			}
+		}
+	}
+}
+
+// 估值覆盖里“最后一天有估值”的日期下界要按日历往前推：1 月往前两个月是去年 11 月，不是“去年 99 月”。
+func TestValuationCoverageAcrossYear(t *testing.T) {
+	for date, want := range map[string]int{"2027-01-05": 20261105, "2027-02-10": 20261210, "2026-12-23": 20261023, "": 0} {
+		if got := monthsBefore(date, 2); got != want {
+			t.Errorf("monthsBefore(%q) = %d，应为 %d", date, got, want)
+		}
+	}
+	s, ctx, mv := openTemp(t), context.Background(), 1e9
+	if err := s.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {{Date: "2026-06-30", TotalMV: &mv}, {Date: "2026-12-30", TotalMV: &mv}}}); err != nil {
+		t.Fatal(err)
+	}
+	if cov, err := s.ValuationCoverageAt(ctx, "2027-01-05"); err != nil || cov.Latest != "2026-12-30" {
+		t.Errorf("最后估值日 = %q err=%v，应为 2026-12-30", cov.Latest, err)
+	}
+}
+
+// 行情库提交后任务被取消：版本号照样要加，否则按版本缓存的结果会一直是旧的。
+func TestDataVersionSurvivesCancel(t *testing.T) {
+	s := openTemp(t)
+	before, err := s.screenerDataVersion(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.bumpScreenerDataVersion(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := s.screenerDataVersion(context.Background()); err != nil || after == before {
+		t.Errorf("版本号没有变：%s → %s err=%v", before, after, err)
+	}
+}

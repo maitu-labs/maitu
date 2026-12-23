@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -224,12 +225,11 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 	if err != nil {
 		return err
 	}
+	// 日线已经提交：日期索引没推进成功也要加版本号，否则按版本缓存的结果会一直是旧的。
 	for _, b := range batches {
-		if err := s.advanceStockLastDates(ctx, b.source, b.last); err != nil {
-			return err
-		}
+		err = errors.Join(err, s.advanceStockLastDates(ctx, b.source, b.last))
 	}
-	return s.bumpScreenerDataVersion(ctx)
+	return errors.Join(err, s.bumpScreenerDataVersion(ctx))
 }
 
 // advanceStockLastDates 推进 SQLite 里的日期索引（供下次增量续传）。DuckDB 已提交：即使请求同时取消也要写完。

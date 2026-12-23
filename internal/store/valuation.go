@@ -416,6 +416,15 @@ type ValuationCoverage struct {
 	ShareCodes         int    // 有股本记录的股票数
 }
 
+// monthsBefore 返回 date（YYYY-MM-DD）往前 n 个月的那一天（YYYYMMDD），跨年照常；日期无效时为 0。
+func monthsBefore(date string, n int) int {
+	t, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return 0
+	}
+	return dateInt(t.AddDate(0, -n, 0).Format(time.DateOnly))
+}
+
 // ValuationCoverageAt 统计 date 当天的估值覆盖。
 func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (ValuationCoverage, error) {
 	cov := ValuationCoverage{Date: date}
@@ -451,7 +460,7 @@ func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (Valuation
 	}
 	var last sql.NullInt64
 	// 先只看最近两个月，没有再查全部：基金没有估值，不加下界时每只都要翻完全部历史。
-	for _, since := range []int{dateInt(date) - 200, 0} {
+	for _, since := range []int{monthsBefore(date, 2), 0} {
 		if err := s.duckRead.QueryRowContext(ctx, sqlEdgeDay("MAX", "stock_daily_ext", "d>=? AND total_mv IS NOT NULL"), since).Scan(&last); err != nil {
 			return cov, err
 		}
