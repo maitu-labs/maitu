@@ -67,6 +67,17 @@ func TestAlertTopicsAcrossMarkets(t *testing.T) {
 	}
 }
 
+// 订阅的主题要和行情总线推送的主题对得上，否则告警静默不触发。
+func TestAlertTopicsMatchPublishedTopics(t *testing.T) {
+	if code, ok := IsUSQuoteTopic(alertTopic("us", "AAPL")); !ok || code != "AAPL" {
+		t.Errorf("美股主题不能被行情总线识别：%q %v", code, ok)
+	}
+	hub := &LiveQuoteHub{}
+	if keys := hub.cryptoTopicKeysLocked("binance", "spot", "BTCUSDT"); !slices.Contains(keys, alertTopic("crypto", "BTCUSDT")) {
+		t.Errorf("加密主题不在推送的主题里：%v", keys)
+	}
+}
+
 func topicList(topic string) []string {
 	if topic == "" {
 		return nil
