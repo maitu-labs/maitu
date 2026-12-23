@@ -58,16 +58,6 @@ func UnregisterFund(name string) {
 	delete(fundReg, name)
 }
 
-func RegisteredFunds() []string {
-	fundMu.RLock()
-	defer fundMu.RUnlock()
-	out := make([]string, 0, len(fundReg))
-	for k := range fundReg {
-		out = append(out, k)
-	}
-	return out
-}
-
 // BuildFund 按名称构造基金插件。
 func BuildFund(name string, env Env) (FundSource, error) {
 	fundMu.RLock()

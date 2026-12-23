@@ -58,5 +58,3 @@ export function PageHeader({ title, page, summary, actions, badge, className }: 
     </header>
   )
 }
-
-export default PageHeader

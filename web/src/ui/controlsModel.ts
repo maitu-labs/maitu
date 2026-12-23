@@ -1,4 +1,4 @@
-// v4 P3 交互组件的纯函数（Switch / Segmented / FilePicker / HelpTip / ShortcutsHelp / 即时生效设置），可在 Node 里测试。
+// v4 P3 交互组件的纯函数（Switch / Segmented / FilePicker / HelpTip / ? 键 / 即时生效设置），可在 Node 里测试。
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法，不 import 任何 TSX）。
 
 // ---- Segmented：方向键在可用选项间循环移动 ----
@@ -89,7 +89,7 @@ export function placePopover(anchor: Rect, pop: { width: number; height: number 
   return { top: anchor.top - gap - pop.height, left, side: 'above' }
 }
 
-// ---- ShortcutsHelp：? 键 ----
+// ---- ? 键：打开帮助中心（onboarding/OnboardingTopbar） ----
 
 export type HotkeyEvent = { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; isComposing?: boolean; defaultPrevented?: boolean; editable: boolean; dialogOpen: boolean }
 

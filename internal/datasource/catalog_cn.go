@@ -12,8 +12,8 @@ const (
 	CNHS300TRClose          MetricID = "cn.hs300.tr_close"
 	CNHS300PE               MetricID = "cn.hs300.pe_ttm"
 	CNBondY10               MetricID = "cn.bond.y10"
-	CNCSIAllTurnover        MetricID = "cn.csiall.turnover" // 已停用（兼容旧单测常量）
-	CNMarketAmount          MetricID = "cn.market.amount"   // 已停用（兼容旧单测常量）
+	CNCSIAllTurnover        MetricID = "cn.csiall.turnover" // 已停用：示例与默认路由都置空，不取数
+	CNMarketAmount          MetricID = "cn.market.amount"   // 已停用：示例与默认路由都置空，不取数
 	CNCSIAllAmount          MetricID = "cn.csiall.amount"
 	CNMarginBuy             MetricID = "cn.margin.buy_amount"
 	CNMarketFloatMV         MetricID = "cn.market.float_mv"
@@ -37,7 +37,7 @@ func init() {
 			Note: "交易所次日（T+1）发布"},
 		{ID: CNBreadthMA200, Market: "CN", Name: "全A站上200日均线占比", Unit: "%", Derived: true,
 			Note: "由本地个股日线自动计算（无需外部接口配置）"},
-		// 旧版弃用指标标记为 Deprecated，不在 Web 数据管理页展示，仅保留定义供历史兼容
+		// 已停用的指标标记为 Deprecated，不在数据页展示；定义与空路由要留着：东财仍声明能提供它们，删掉空路由会重新取数
 		{ID: CNCSIAllTurnover, Market: "CN", Name: "中证全指换手率（已停用）", Unit: "%", Deprecated: true},
 		{ID: CNMarketAmount, Market: "CN", Name: "沪深两市成交额（已停用）", Unit: "元", Deprecated: true},
 	} {

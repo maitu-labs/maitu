@@ -3,7 +3,7 @@
 // 结构参照 GPT-6.3 Astra 的信号格式（MIT）：结论、价位、理由、顾虑、失效条件、可能失败、下一步。
 import type { AIInsight, RiskMap } from '../../api/types'
 
-/** 计划要点的小节（与后端 plan.go 的 planSections 一致）。 */
+/** 计划要点的小节（与后端 plan.go 规则版文本里的前缀一致）。 */
 export const PLAN_SECTIONS = ['价位', '涨跌停', '缺的条件', '理由', '顾虑', '失效条件', '可能失败', '下一步'] as const
 
 export type PlanSection = { title: string; text: string }

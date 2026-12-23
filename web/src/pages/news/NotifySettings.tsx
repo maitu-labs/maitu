@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, type AppConfig, type AppConfigSaveResp } from '../../api'
+import { api, type AppConfig } from '../../api'
 import { useConfigPatch } from '../../hooks/useConfigPatch'
 import { useNews } from '../../newsStore'
 import { CATEGORY_HINT, CATEGORY_LABEL, NOTIFY_ROWS, PER_MINUTE_OPTIONS, THRESHOLD_OPTIONS, perMinuteLabel, readNewsNotify, type NewsNotifyConfig, type NotifyRowKey } from '../../notifyRules'
@@ -34,8 +34,6 @@ export function NotifySettings({ config, onConfig }: {
   config?: AppConfig | null
   /** 每次即时保存（含撤销）后收到服务端最新配置。 */
   onConfig?: (config: AppConfig) => void
-  /** @deprecated 即时生效后没有“保存”这一步，不再调用；保留只为兼容旧调用方。 */
-  onSaved?: (r: AppConfigSaveResp) => void
 }) {
   const { notify, setNotify } = useNews()
   const [value, setValue] = useState<NewsNotifyConfig>(() => (config ? readNewsNotify(config) : notify))

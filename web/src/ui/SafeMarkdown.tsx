@@ -73,8 +73,6 @@ export const SafeMarkdown = memo(function SafeMarkdown({ text, className = '' }:
   return <div className={`text-[13px] break-words text-[var(--ink-2)] ${className}`}>{blocks.map((block, i) => <Block key={i} block={block} />)}</div>
 })
 
-export default SafeMarkdown
-
 /** v4 P2：安全渲染一段行内 Markdown（AI 解读的结论与要点；粗体、代码、http/https 链接），同样不使用 dangerouslySetInnerHTML。 */
 export const SafeInline = memo(function SafeInline({ text }: { text: string }) {
   const nodes = useMemo(() => parseInline(text), [text])

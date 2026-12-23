@@ -135,5 +135,3 @@ export function DataBanner({ when = 'any', className }: { when?: BannerWhen; cla
   return <DataBannerView health={query.data} when={when} progress={progress} summary={results ? fixSummary(results) : undefined}
     results={results} retrying={retrying} onFixAll={() => void fixAll()} onRetry={(key) => void retry(key)} className={className} />
 }
-
-export default DataBanner

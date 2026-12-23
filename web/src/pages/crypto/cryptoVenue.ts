@@ -6,7 +6,6 @@ export type { CryptoKlineMeta }
 export type StoredVenueMarket = { venue: string | null; market: string | null }
 
 export const VENUE_LABEL: Record<string, string> = { auto: '自动', okx: 'OKX', binance: '币安' }
-export const MARKET_LABEL: Record<string, string> = { spot: '现货', perp: '永续' }
 
 const VENUES: unknown[] = ['auto', 'okx', 'binance']
 const MARKETS: unknown[] = ['spot', 'perp']

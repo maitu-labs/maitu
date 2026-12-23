@@ -236,9 +236,6 @@ func addPlanFacts(p *facts.Pack, rb *stockReadbar, d planDecision, status string
 
 // ---- 规则版文本 ----
 
-// 计划要点的前缀（前端按它们拆成小节）。
-var planSections = []string{"价位", "涨跌停", "缺的条件", "理由", "顾虑", "失效条件", "可能失败", "下一步"}
-
 func yuan(f facts.Fact) string { return trimNum(f.Value) + " 元" + cite(f) }
 
 // stockPlanRule 是交易计划的规则版：每个数字带 [F#]，结论不超过规则允许的范围。

@@ -455,7 +455,7 @@ function NewsFeed() {
 
       {settingsOpen && (
         <Modal title="通知设置" description="哪些资讯弹出来，其余只进资讯页和铃铛" size="xl" onClose={() => setSettingsOpen(false)}>
-          <NotifySettings onSaved={() => setSettingsOpen(false)} />
+          <NotifySettings />
         </Modal>
       )}
     </>

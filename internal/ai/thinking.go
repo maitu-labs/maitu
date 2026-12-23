@@ -360,20 +360,3 @@ type ThinkingInfo struct {
 	Reasoning        bool   `json:"reasoning,omitempty"`        // 回复里带了思考内容
 	ReasoningTokens  *int   `json:"reasoningTokens,omitempty"`  // 服务商报告的思考 token 数（没报告时为空）
 }
-
-// ThinkingLabel 是档位的中文名。
-func ThinkingLabel(level string) string {
-	switch level {
-	case ThinkOff:
-		return "关闭"
-	case ThinkLow:
-		return "低"
-	case ThinkMedium:
-		return "中"
-	case ThinkHigh:
-		return "高"
-	case ThinkAuto:
-		return "跟随服务商默认"
-	}
-	return level
-}

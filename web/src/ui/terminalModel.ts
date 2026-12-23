@@ -5,8 +5,6 @@
 /** 三栏宽度（px）：左 240、右 268（方案 2.1、5.5）。 */
 export const LEFT_WIDTH = 240
 export const RIGHT_WIDTH = 268
-/** 窗口不宽于这个值时右栏可以折叠成抽屉（1280 档；1366 笔记本同样适用）。 */
-export const RIGHT_COLLAPSE_MAX_WIDTH = 1366
 
 /** 下方面板：默认 216、一键切到 440；拖拽范围 120–640（另受容器高度限制，中间主图至少留 MAIN_MIN）。 */
 export const BOTTOM_DEFAULT = 216

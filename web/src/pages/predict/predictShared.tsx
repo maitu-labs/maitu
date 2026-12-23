@@ -2,7 +2,6 @@ import { bjDateTime, fmtNumber } from '../../fmt'
 import type { PMEvent, PMMarket, BookSnap, PricePoint } from '../../api'
 import { SpinnerBlock } from '../../ui/StateViews'
 
-export const pad = (n: number) => String(n).padStart(2, '0')
 export function when(iso: string | number) {
   const d = typeof iso === 'number' ? new Date(iso * 1000) : new Date(iso)
   if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '—'

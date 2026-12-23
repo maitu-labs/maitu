@@ -114,8 +114,7 @@ export function clusterKey(item: { id: string; clusterId?: string }): string {
   return item.clusterId || item.id
 }
 
-/** 重要（及达到阈值的一般）8 秒后自动收起；紧急的展开 URGENT_FOLD_MS 后收进“还有 N 条通知”。 */
-export const TOAST_AUTO_HIDE_MS = 8_000
+/** 只有紧急的常驻：展开 URGENT_FOLD_MS 后收进“还有 N 条通知”；其余的到时自动收起。 */
 export function toastSticky(importance: number): boolean {
   return importance >= 3
 }
