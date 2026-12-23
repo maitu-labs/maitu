@@ -235,3 +235,19 @@ export function usQuoteTopics(code: string, ...lists: string[][]): string {
 export function usReady(status: Pick<USSecurityStatus, 'state'> | null | undefined): boolean {
   return status?.state === 'ready'
 }
+
+/**
+ * 站内换了代码、新状态还没回来（要等报价，慢时 3–5 秒）时，三栏先用这份：代码是新的，时段、规则、来源沿用上一份（全市场一样），
+ * 报价、自选、证券资料一律不带上一只的——否则从个股切到 ETF，“财务”页签会多留几秒。
+ * 内置分组里的指数和 ETF 类型已知，先写上，页签与报价头一步到位；别的代码类型留空，等状态回来。
+ */
+export function pendingUSStatus(prev: USSecurityStatus, code: string, error?: unknown): USSecurityStatus {
+  const inGroup = (refs: USRef[]) => refs.find((r) => r.code === code)
+  const index = inGroup(US_INDICES)
+  const known = index ?? inGroup(US_ETFS)
+  return {
+    ...prev, code, available: false, watched: undefined, quote: undefined,
+    security: known ? { code, name: known.name, nameEn: '', type: index ? 'index' : 'etf' } : undefined,
+    quoteError: error ? (error instanceof Error && error.message) || '读取失败，稍后再试' : undefined,
+  }
+}

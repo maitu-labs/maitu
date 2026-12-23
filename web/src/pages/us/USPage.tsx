@@ -8,7 +8,7 @@ import { useTerminalHost } from '../../ui/useTerminalHost'
 import { lastUSCode } from '../watch/usTarget'
 import { USTerminal } from './USTerminal'
 import { USUnavailable } from './USUnavailable'
-import { usReady } from './usPageModel'
+import { pendingUSStatus, usReady } from './usPageModel'
 import { usPageCode } from './usPageRoute'
 import '../watch/watch.css' // 风险地图（RiskMapCard，A 股看盘的组件）用到的样式只在这份文件里；直接打开 #/us 时也要加载
 import './us.css'
@@ -25,8 +25,8 @@ export function USView({ code }: { code: string }) {
     return () => ctrl.abort()
   }, [code, attempt])
   const host = useTerminalHost()
-  // 站内切换代码时先留着上一只的三栏（新代码的状态回来后再换），不整页闪成“正在读取”。
-  const ready = code !== '' && usReady(status) ? status : null
+  // 站内切换代码时三栏不卸载（不整页闪成“正在读取”），但立刻换成新代码：状态没回来之前用 pendingUSStatus，不显示上一只的内容。
+  const ready = code !== '' && status && usReady(status) ? (status.code === code ? status : pendingUSStatus(status, code, error)) : null
   const current = code !== '' && status?.code === code ? status : null
   return (
     <div ref={host} className="us-host" data-ux-block="us-page">

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  fmtSignedChange, fmtVolume, overnightItems, parseUSGroup, pickUSGroup, upDownCount, US_GROUPS, usBoardMeta, usQuoteStats,
+  fmtSignedChange, fmtVolume, overnightItems, parseUSGroup, pendingUSStatus, pickUSGroup, upDownCount, US_GROUPS, usBoardMeta, usQuoteStats,
   usQuoteTopics, usReadbarCards, usReady, usRefName, usRow, usRows, usRulesLine, usSessionLine, usTodayText,
 } from './usPageModel.ts'
+import { usResearchSkip } from './usResearchModel.ts'
 
 const quote = (over = {}) => ({ symbol: 'QQQ', price: 677.9, prevClose: 667.39, change: 10.51, pct: 1.57, open: 664.88, high: 678, low: 663.33, volume: 64_390_000, ts: 1, date: '2026-12-18', delayed: false, session: 'closed', ...over })
 
@@ -114,4 +115,20 @@ test('v5 W4: plugin state, bottom tabs and live topics', () => {
   assert.equal(usReady(null), false)
   // 下方页签的解析与回退见 ui/bottomTabsModel.test.mjs（v8-G2）
   assert.equal(usQuoteTopics('QQQ', ['QQQ', 'SPY'], ['SPX']), 'us:quote:QQQ,us:quote:SPY,us:quote:SPX')
+})
+
+test('switching codes shows the new security at once: nothing of the previous one leaks into the interim status', () => {
+  const prev = {
+    kind: 'us', code: 'AAPL', market: 'US', state: 'ready', available: true, source: 'us-market', watched: true, quote: quote({ symbol: 'AAPL' }), quoteError: '旧的错误',
+    security: { code: 'AAPL', name: '苹果', nameEn: 'Apple Inc.', type: 'stock' }, rules: { name: '美股' }, today: { date: '2026-12-18', open: true },
+  }
+  const qqq = pendingUSStatus(prev, 'QQQ')
+  assert.equal(qqq.code, 'QQQ')
+  assert.deepEqual(qqq.security, { code: 'QQQ', name: '纳指100ETF', nameEn: '', type: 'etf' })
+  assert.equal(usResearchSkip(qqq.security.type), true, 'an ETF has no 财务 tab from the first frame')
+  assert.deepEqual([qqq.quote, qqq.watched, qqq.quoteError], [undefined, undefined, undefined])
+  assert.deepEqual([qqq.rules, qqq.today, qqq.source, usReady(qqq)], [prev.rules, prev.today, 'us-market', true], 'market-wide parts stay, the three columns stay mounted')
+  assert.equal(pendingUSStatus(prev, 'SPX').security.type, 'index')
+  assert.equal(pendingUSStatus(prev, 'MSFT').security, undefined, 'unknown type is not guessed from the previous security')
+  assert.equal(pendingUSStatus(prev, 'MSFT', new Error('网络断了')).quoteError, '网络断了')
 })
