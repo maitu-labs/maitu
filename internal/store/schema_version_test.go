@@ -230,7 +230,7 @@ func TestInspectMetaReportsSchemaVersion(t *testing.T) {
 }
 
 func TestSchemaFingerprint(t *testing.T) {
-	parts := []string{metaSchema, duckSchema, tickSchema}
+	parts := []string{metaSchema, duckSchema, tickSchema, notifySchema}
 	for _, m := range (&Store{}).migrations() {
 		parts = append(parts, m.name)
 	}
