@@ -214,6 +214,9 @@
     .today-market > .today-cloud { min-height: 320px; }
     .myday-list > li { grid-template-columns: 4px minmax(0, 1fr) auto auto; }
     .today-brief-more { margin-left: 0; }
+    /* 结论单独占一行：和时段、时刻、按钮挤在一行时只剩几个字宽 */
+    .today-brief-row { flex-wrap: wrap; }
+    .today-brief-head { flex-basis: 100%; order: 1; }
     .myday-kpis .v { font-size: 13px; }
   }
 }

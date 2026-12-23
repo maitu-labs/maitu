@@ -44,21 +44,23 @@ var briefPhaseLabel = map[string]string{briefPhasePre: "盘前", briefPhaseLive:
 
 // 事实标签（规则模板按标签取数；模型看到的也是这些白话标签）。
 const (
-	tbUp          = "上涨家数"
-	tbDown        = "下跌家数"
-	tbLimitUp     = "涨停家数"
-	tbLimitDown   = "跌停家数"
-	tbAmount      = "沪深成交额"
-	tbSameChg     = "成交额较上一交易日同一时刻"
-	tbFullChg     = "成交额较上一交易日全天"
-	tbPrevTotal   = "上一交易日全天成交额"
-	tbIndexTag    = "（指数涨跌幅）"
-	tbGainTag     = "（领涨一级行业）"
-	tbLoseTag     = "（领跌一级行业）"
-	tbMine        = "自选和持仓"
-	tbFlagged     = "今天有情况的自选和持仓"
-	tbStockPctTag = "（今日涨跌幅）"
-	tbStockWhyTag = "（今天的情况）"
+	tbUp              = "上涨家数"
+	tbDown            = "下跌家数"
+	tbLimitUp         = "涨停家数"
+	tbLimitDown       = "跌停家数"
+	tbAmount          = "沪深成交额"
+	tbSameChg         = "成交额较上一交易日同一时刻"
+	tbFullChg         = "成交额较上一交易日全天"
+	tbPrevTotal       = "上一交易日全天成交额"
+	tbIndexTag        = "（指数涨跌幅）"
+	tbGainTag         = "（领涨一级行业）"
+	tbLoseTag         = "（领跌一级行业）"
+	tbMine            = "自选和持仓"
+	tbFlagged         = "今天有情况的自选和持仓"
+	tbFlaggedPrev     = "上一交易日以来有情况的自选和持仓" // 开盘前、休市日：列的是上一交易日的涨跌和之后的消息
+	tbStockPctTag     = "（今日涨跌幅）"
+	tbStockWhyTag     = "（今天的情况）"
+	tbStockWhyPrevTag = "（上一交易日以来的情况）"
 	// 开盘前、休市日：报价还是上一交易日的，个股涨跌不写成今天的
 	tbStockPctPrevTag = "（上一交易日涨跌幅）"
 	briefPrevDay      = "上一交易日"
@@ -94,6 +96,8 @@ func init() {
 			Rule:  todayBriefRule,
 			// v9 L13-A（v7 终审 P2-3）：成交额格、家数格约 1 分钟更新一次，沿用中的 AI 速览不能和它们说反话。
 			Outdated: todayBriefOutdated,
+			// 周五深夜生成的那份，周六零点后不再沿用：它写的是“今天普跌”“今天有情况的”。
+			SameDay: true,
 		}
 	})
 }
@@ -256,7 +260,11 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 	m := in.Mine
 	if m.Total > 0 {
 		p.Add(tbMine, float64(m.Total), facts.UnitShares, m.AsOf, briefMineSrc)
-		p.Add(tbFlagged, float64(m.Flagged), facts.UnitShares, m.AsOf, briefMineSrc)
+		flaggedLabel, whyTag := tbFlagged, tbStockWhyTag
+		if in.Phase == briefPhasePre || in.Holiday {
+			flaggedLabel, whyTag = tbFlaggedPrev, tbStockWhyPrevTag
+		}
+		p.Add(flaggedLabel, float64(m.Flagged), facts.UnitShares, m.AsOf, briefMineSrc)
 		for i, st := range m.Top {
 			if i >= 3 {
 				break
@@ -269,7 +277,7 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 				}
 				p.Add(who+tag, *st.Pct, facts.UnitPct, cmp.Or(st.AsOf, m.AsOf), "实时行情")
 			}
-			p.AddText(who+tbStockWhyTag, st.Tags, m.AsOf, briefMineSrc)
+			p.AddText(who+whyTag, st.Tags, m.AsOf, briefMineSrc)
 		}
 		if m.PnL != nil {
 			label := tbPnL
@@ -344,6 +352,14 @@ func (b briefFacts) pnl() (facts.Fact, bool) {
 		return f, true
 	}
 	return b.find(tbPnLPrev)
+}
+
+// flagged 是有情况的只数；prev 为 true 表示按上一交易日以来算（开盘前、休市日）。
+func (b briefFacts) flagged() (f facts.Fact, prev bool) {
+	if f, ok := b.find(tbFlagged); ok {
+		return f, false
+	}
+	return b.find(tbFlaggedPrev)
 }
 
 func (b briefFacts) tagged(tag string) []facts.Fact {
@@ -441,8 +457,8 @@ func (b briefFacts) indexPoint() string {
 // stockList：“贵州茅台 −6.10%[F9]（大跌、有公告[F10]）、…”。
 func (b briefFacts) stockList() string {
 	var parts []string
-	for _, why := range b.tagged(tbStockWhyTag) {
-		who := strings.TrimSuffix(why.Label, tbStockWhyTag)
+	for _, why := range append(b.tagged(tbStockWhyTag), b.tagged(tbStockWhyPrevTag)...) {
+		who := strings.TrimSuffix(strings.TrimSuffix(why.Label, tbStockWhyTag), tbStockWhyPrevTag)
 		name := who
 		if i := strings.Index(who, "（"); i > 0 {
 			name = who[:i]
@@ -464,17 +480,21 @@ func (b briefFacts) minePoint(phase string, withPnL bool) string {
 	if !ok {
 		return ""
 	}
-	flagged, _ := b.find(tbFlagged)
+	flagged, prev := b.flagged()
+	since := "今天"
+	if prev && phase != briefPhasePre {
+		since = briefPrevDay + "以来" // 休市日
+	}
 	head := "我的股票：自选和持仓 " + facts.Count(total.Value) + " 只" + cite(total)
 	var out string
 	if flagged.Value <= 0 {
-		when := "今天"
+		when := since
 		if phase == briefPhasePre {
 			when = "昨晚到今晨"
 		}
 		out = head + when + "都没有需要留意的情况" + cite(flagged)
 	} else {
-		when := "今天"
+		when := since
 		if phase == briefPhasePre {
 			when = "" // 开盘前列的是上一交易日的涨跌和昨晚以来的消息
 		}
@@ -567,7 +587,7 @@ func todayBriefRule(p *facts.Pack) string {
 		} else {
 			head = "盘前：全市场行情还在扫描"
 		}
-		if flagged, ok := b.find(tbFlagged); ok && flagged.Value > 0 {
+		if flagged, _ := b.flagged(); flagged.Value > 0 {
 			head += "；你的自选和持仓里有情况的 " + facts.Count(flagged.Value) + " 只" + cite(flagged) + "，先看它们"
 		}
 		points = nonEmpty(b.minePoint(phase, true), b.eventPoint(), b.positionPoint(), b.industryPoint(), b.indexPoint())
@@ -662,9 +682,7 @@ func (s *Server) briefAmountInput(in *todayBriefInput, snap *job.HomeMarketSnaps
 	}
 	in.PrevTotal, in.PrevDay = a.PrevTotal, a.PrevDay
 	in.Final = a.Final
-	if s.prevDayAmount(snap.Day).holiday {
-		in.Holiday = !s.isTradingToday()
-	}
+	in.Holiday = !s.isTradingToday() // 服务一直开着时，周六的快照还是周五收盘那一轮，也要认出今天休市
 }
 
 // isTradingToday：今天（北京时间）是不是交易日。只读（lastTradingDayOnOrBefore 不写交易日历）；日历读失败时按交易日处理，
@@ -700,6 +718,7 @@ func (s *Server) todayBriefPack(ctx context.Context, phase string) (*facts.Pack,
 		in.Up, in.Down, in.LimitUp, in.LimitDown = b.Up, b.Down, b.LimitUp, b.LimitDown
 		s.briefAmountInput(&in, snap, st.NoTrades)
 	} else {
+		in.Holiday = !s.isTradingToday()
 		s.home.market.Kick()
 	}
 	maxAge := time.Minute
@@ -760,7 +779,7 @@ func briefMineFrom(md *mydayResponse) (briefMine, []string) {
 			if st.Name == "" {
 				st.Name = row.Code
 			}
-			if row.Pct != nil && !preOpenQuoteTime(row.QuoteTime) {
+			if row.Pct != nil && !preOpenQuoteTime(row.QuoteTime) && !row.NoTrade {
 				v := pct2(*row.Pct)
 				st.Pct = &v
 			}

@@ -1232,6 +1232,8 @@ export type MyDayRow = {
   price: number | null; preClose: number | null; pct: number | null; quoteTime?: string
   /** v7 H1：报价待核等说明；有说明时 price 为空，持仓市值按本地收盘估。 */
   quoteNote?: string
+  /** 报价那一天没有成交：price 是前一次收盘，涨跌写“无成交”。 */
+  noTrade?: boolean
   qty?: number; value?: number | null; dayPnL?: number | null; sev: number; reasons: MyDayReason[]
   /** 今天“有情况”（零星大单异动不算）；旧接口没有该字段时按“有原因”判断。 */
   flagged?: boolean
@@ -1245,7 +1247,7 @@ export type MyDay = {
   rows: MyDayRow[]; holdings: MyDayHoldings
   sources: Partial<Record<'unusual' | 'quotes', { available: boolean; reason?: string }>>
 }
-export type MyDayQuote = { kind: string; code: string; price: number; preClose: number; pct?: number; time: string }
+export type MyDayQuote = { kind: string; code: string; price: number; preClose: number; pct?: number; time: string; noTrade?: boolean }
 export type WatchworthyItem = {
   code: string; name: string; price: number | null; pct: number | null; preset: string; presetLabel: string; newEntry: boolean; rank: number; tradeDate: string
   track: { excessCAGR: number; cagr: number; maxDD: number; from: string; to: string; rebalances: number; liveN: number; liveExcess: number | null }

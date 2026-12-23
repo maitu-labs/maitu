@@ -85,6 +85,8 @@ type Kind struct {
 	// Outdated（可选）判断刷新间隔内沿用的 AI 解读是否已和最新事实说反了（used 是生成当时的事实）：
 	// 返回 true 时改用最新事实的规则版，不重新调模型。
 	Outdated func(used []facts.Fact, current *facts.Pack) bool
+	// SameDay：刷新间隔内的解读也只在生成的那一天（北京时间）沿用。写着“今天”的解读过了零点就不对了。
+	SameDay bool
 }
 
 // Store 是解读缓存与用量计数（*store.Store 实现）。
@@ -201,7 +203,9 @@ func (s *Service) kind(name string) (Kind, bool) {
 var cst = time.FixedZone("CST", 8*3600)
 
 // Day 返回北京时间日期（用量按自然日计）。
-func (s *Service) Day() string { return s.Now().In(cst).Format(time.DateOnly) }
+func (s *Service) Day() string { return s.dayOf(s.Now()) }
+
+func (s *Service) dayOf(t time.Time) string { return t.In(cst).Format(time.DateOnly) }
 
 // UsageKey 是 kind 在 ai_usage_daily 里的用途名。
 func UsageKey(kind string) string { return "insight:" + kind }
@@ -283,7 +287,7 @@ func (s *Service) Peek(ctx context.Context, kindName, subject string) (Insight, 
 		if err != nil {
 			return Insight{}, err
 		}
-		if latest != nil && s.Now().Sub(time.UnixMilli(latest.CreatedAt)) < k.Refresh {
+		if latest != nil && s.Now().Sub(time.UnixMilli(latest.CreatedAt)) < k.Refresh && (!k.SameDay || s.dayOf(time.UnixMilli(latest.CreatedAt)) == s.Day()) {
 			if latest.Mode == ModeAI {
 				in := s.recordInsight(k, latest, pack)
 				if k.Outdated != nil && k.Outdated(in.Facts, pack) {

@@ -223,8 +223,9 @@ func nlChineseNumber(s string) (float64, bool) {
 // ---- 规则解析 ----
 
 const (
-	nlNum  = `(-?\d+(?:\.\d+)?)`
-	nlUnit = `(万亿元|万亿|亿元|亿|万元|万|个百分点|百分点|个点|%|倍|成|元|点)?`
+	nlNum = `(-?\d+(?:\.\d+)?)`
+	// 末尾几个没有指标能用（除了成交额的“块”）：认出来才知道单位对不上，不会把“跌了 3 块”“跌了 3 天”当成 3%。
+	nlUnit = `(万亿元|万亿|亿元|亿|万元|万|个百分点|百分点|个点|%|倍|成|元|点|块钱|块|毛钱|毛|个交易日|天|周|个月)?`
 	nlGE   = `及以上|或以上|以上|之上|大于等于|大于|高于|超过|超出|不低于|不少于|不小于|至少|起码|多于|>=|≥|>|起`
 	nlLE   = `及以下|或以下|以下|之下|小于等于|小于|低于|不超过|不高于|不大于|不到|至多|最多|以内|之内|少于|<=|≤|<|内`
 )
@@ -280,7 +281,7 @@ func nlWanUnit(v float64, unit string) (float64, bool) {
 		return v * 1e4, true
 	case "万亿", "万亿元":
 		return v * 1e8, true
-	case "元":
+	case "元", "块", "块钱":
 		return v / 1e4, true
 	}
 	return 0, false
@@ -307,8 +308,8 @@ var nlMetrics = []nlMetric{
 	{label: "股息率", alts: `股息收益率|股息率|股息|分红率|息率`, min: "divYieldMin", defaultMin: true, convert: nlPercentUnit},
 	{label: "ROE", alts: `roe|净资产收益率`, min: "roeMin", defaultMin: true, convert: nlPercentUnit},
 	{label: "净利润同比", alts: `净利润同比(?:增长率?|增速)?|净利润(?:增长率?|增速)|净利(?:润)?(?:增长率?|增速)|利润(?:增长率?|增速)|业绩(?:增长率?|增速)`, min: "profitYoYMin", defaultMin: true, convert: nlPercentUnit},
-	{label: "负债率", alts: `资产负债率|负债率`, max: "debtRatioMax", convert: nlPercentUnit},
-	{label: "20日年化波动", alts: `(?:20日)?(?:年化)?波动率|(?:20日)?年化波动`, max: "vol20Max", convert: nlPercentUnit},
+	{label: "负债率", alts: `资产负债率|负债率|负债`, max: "debtRatioMax", convert: nlPercentUnit},
+	{label: "20日年化波动", alts: `(?:20日)?(?:年化)?波动率|(?:20日)?年化波动|波动`, max: "vol20Max", convert: nlPercentUnit},
 	{label: "近20日涨跌", alts: nlRetWindow + `(?:涨跌幅|涨跌|涨幅|跌幅|涨了|跌了|上涨|下跌)|` + nlRetWindow + `|(?:近期|最近)(?:的)?(?:涨跌幅|涨幅|跌幅)|20日涨跌幅?|涨跌幅|涨幅|跌幅|涨了|跌了`, min: "ret20Min", max: "ret20Max", defaultMin: true, convert: nlPercentUnit, signed: true},
 }
 
@@ -520,10 +521,15 @@ func nlParseFloat(s string) (float64, bool) {
 
 func (p *nlParser) parseMetrics() {
 	for _, mr := range nlMetricRes {
-		for {
-			loc := mr.forward.FindStringSubmatchIndex(p.text)
+		for from := 0; ; {
+			loc := mr.forward.FindStringSubmatchIndex(p.text[from:])
 			if loc == nil {
 				break
+			}
+			for i := range loc {
+				if loc[i] >= 0 {
+					loc[i] += from
+				}
 			}
 			g := func(i int) string {
 				if loc[2*i] < 0 {
@@ -532,6 +538,10 @@ func (p *nlParser) parseMetrics() {
 				return p.text[loc[2*i]:loc[2*i+1]]
 			}
 			phrase := p.text[loc[0]:loc[1]]
+			if (g(1) == "负债" || g(1) == "波动") && nlVagueLeadRe.MatchString(p.text[:loc[0]]) {
+				from = loc[3] // “低负债 5 元以下”：“低负债”自成一句，后面的数字说的不是它
+				continue
+			}
 			if p.ignoreNegated(loc[0], loc[1]) {
 				continue
 			}
@@ -547,8 +557,9 @@ func (p *nlParser) parseMetrics() {
 				}
 			}
 			if !p.applyMetric(mr.metric, g(1), phrase, cmp, v1, g(4), v2, g(6)) {
-				// 单位不适用（例如“市值 3%”）：只遮住指标词，避免死循环，剩下的交给兜底。
-				p.consume(loc[2], loc[3])
+				if !p.unitMismatch(mr.metric, phrase, g(4)+g(6), loc[0], loc[1]) {
+					p.consume(loc[2], loc[3]) // 只遮住指标词，避免死循环，剩下的交给兜底
+				}
 				continue
 			}
 			p.consume(loc[0], loc[1])
@@ -565,12 +576,37 @@ func (p *nlParser) parseMetrics() {
 			}
 			v1, _ := nlParseFloat(g(1))
 			if !p.applyMetric(mr.metric, g(4), phrase, nlCmp(g(3)), v1, g(2), nil, "") {
-				p.consume(loc[8], loc[9])
+				if !p.unitMismatch(mr.metric, phrase, g(2), loc[0], loc[1]) {
+					p.consume(loc[8], loc[9])
+				}
 				continue
 			}
 			p.consume(loc[0], loc[1])
 		}
 	}
+}
+
+// nlVagueLeadRe：“低负债”“高波动”里的那个字。
+var nlVagueLeadRe = regexp.MustCompile(`[低高小大少]$`)
+
+// unitMismatch：数字带了单位、但和指标对不上（“跌了 3 块以上”“负债低于 50 亿元”）时不设条件，整句列为已忽略并说明按什么单位筛。
+// 没写单位的（“股价低于 200 日均线”）、价格，和前面有“低 / 高”自成一句的（“低市盈率 5 元以下”）返回 false，照旧交给兜底。
+func (p *nlParser) unitMismatch(m nlMetric, phrase, unit string, start, end int) bool {
+	if unit == "" || m.min == "priceMin" || nlVagueLeadRe.MatchString(p.text[:start]) {
+		return false
+	}
+	want := "百分比"
+	switch m.label {
+	case "PE(TTM)", "PB":
+		want = "倍数"
+	case "总市值":
+		want = "亿元"
+	case "成交额":
+		want = "万元"
+	}
+	p.ignored = append(p.ignored, nlIgnored{Text: phrase, Reason: m.label + "按" + want + "筛，这里的单位对不上，已忽略"})
+	p.consume(start, end)
+	return true
 }
 
 func (p *nlParser) parseUnsupported() {

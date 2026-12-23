@@ -2,6 +2,7 @@
 // 原则（方案第 4 节）：结论先行；不用 0 和“—”冒充数据；真实的 0 要配时间戳。
 import { bjDateTime } from '../../fmt.ts'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
+import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
 import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
 
 export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
@@ -224,12 +225,12 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   let changed = false
   const rows = d.rows.map((r) => {
     const q = by.get(`${r.kind}:${r.code}`)
-    if (!q || !(q.price > 0) || q.price === r.price) return r
+    if (!q || !(q.price > 0) || (q.price === r.price && !!q.noTrade === !!r.noTrade)) return r
     changed = true
     const pct = q.preClose > 0 ? q.price / q.preClose - 1 : r.pct
     const dayPnL = r.group === 'hold' && r.qty && q.preClose > 0 ? r.qty * (q.price - q.preClose) : r.dayPnL
     const value = r.group === 'hold' && r.qty ? r.qty * q.price : r.value
-    return { ...r, price: q.price, preClose: q.preClose || r.preClose, pct, quoteTime: q.time || r.quoteTime, dayPnL, value }
+    return { ...r, price: q.price, preClose: q.preClose || r.preClose, pct, quoteTime: q.time || r.quoteTime, noTrade: q.noTrade, dayPnL, value }
   })
   if (!changed) return d
   // 持仓三项跟着报价一起动：每只持仓都有报价时重算市值与今日盈亏，现金不变。
@@ -268,11 +269,9 @@ export function holdingsWaiting(rows: readonly Pick<MyDayRow, 'group' | 'quoteTi
   return isPreOpenQuote(latest)
 }
 
-/** 一行的涨跌：空报价不写；整栏已经是今天的数时，还停在更早日期的那几行也不写（免得和今天的混在一起）。past 是整栏的过去日期。 */
-export function rowPct(row: Pick<MyDayRow, 'pct' | 'quoteTime'>, today: string, past: boolean): number | null {
-  if (isPreOpenQuote(row.quoteTime)) return null
-  if (!past && today && row.quoteTime && row.quoteTime.slice(0, 10) < today) return null
-  return row.pct
+/** 一行的涨跌（全站同一判断）。day：日期早于它的行留空，由 quoteChange 的 blankBefore 给（只有 9:10–9:15 新旧报价混在一起时才有）。 */
+export function rowChange(row: Pick<MyDayRow, 'pct' | 'quoteTime' | 'noTrade'>, day: string): QuoteChange {
+  return quoteChange({ changePct: row.pct, time: row.quoteTime, noTrade: row.noTrade }, day)
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */

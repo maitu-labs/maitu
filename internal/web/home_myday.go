@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/indicator/readbar"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/quote"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
@@ -49,12 +50,14 @@ type mydayRow struct {
 	Pct       *float64 `json:"pct"` // 小数
 	QuoteTime string   `json:"quoteTime,omitempty"`
 	// QuoteNote：报价待核等说明（v7 H1）；有说明时 Price 为空，持仓市值按本地收盘估。
-	QuoteNote string        `json:"quoteNote,omitempty"`
-	Qty       float64       `json:"qty,omitempty"`
-	Value     *float64      `json:"value,omitempty"`
-	DayPnL    *float64      `json:"dayPnL,omitempty"`
-	Sev       int           `json:"sev"`
-	Reasons   []mydayReason `json:"reasons"`
+	QuoteNote string `json:"quoteNote,omitempty"`
+	// NoTrade：报价那一天没有成交，Price 是前一次收盘；页面写“无成交”，不写 0.00%。
+	NoTrade bool          `json:"noTrade,omitempty"`
+	Qty     float64       `json:"qty,omitempty"`
+	Value   *float64      `json:"value,omitempty"`
+	DayPnL  *float64      `json:"dayPnL,omitempty"`
+	Sev     int           `json:"sev"`
+	Reasons []mydayReason `json:"reasons"`
 	// Flagged：今天“有情况”。只有零星大单异动（大盘股天天都有）不算，严重度 ≥2 或有异动以外的原因才算。
 	Flagged bool `json:"flagged"`
 	// v4 P8：一句话原因（规则合成）：最要紧的原因 + 所属行业涨跌 + 其余原因，标签就是依据。没有情况时为空。
@@ -357,6 +360,7 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 			row.QuoteNote = "停牌"
 		} else {
 			row.QuoteTime = mark.Time
+			row.NoTrade = quoted && noTradeQuote(q)
 		}
 		if price > 0 && row.QuoteNote == "" {
 			row.Price = floatPtr(price)
@@ -970,6 +974,12 @@ func shortClock(t string) string {
 	return t
 }
 
+// noTradeQuote 报告报价那一天 9:30 之后一笔都没成交：没有开盘价、成交量为 0，“现价”就是前一次收盘。停牌另有标记，指数不算。
+// 前端同一条规则：web/src/quoteChange.ts 的 noTrade，改一处要一起改。
+func noTradeQuote(q LiveQuote) bool {
+	return !q.Halted && q.Kind != quote.KindIndex && q.Price > 0 && q.Open == 0 && q.Volume == 0 && len(q.Time) >= 16 && q.Time[11:16] >= "09:30"
+}
+
 // mydayQuotes 返回“我的”证券的实时报价（myday 主题推送用）。取不到时返回 nil（不推空数据）。
 func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	mine, _, _ := s.loadMine(ctx)
@@ -987,12 +997,15 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	out := make([]map[string]any, 0, len(quotes))
 	for _, m := range mine {
 		q, ok := quotes[m.Kind+":"+m.Code]
-		if !ok || q.Price <= 0 {
-			continue
+		if !ok || q.Price <= 0 || q.Halted {
+			continue // 停牌的行写“停牌”，推昨收价会把它盖成 0.00%
 		}
 		item := map[string]any{"kind": m.Kind, "code": m.Code, "price": q.Price, "preClose": q.PreClose, "time": q.Time}
 		if q.PreClose > 0 {
 			item["pct"] = q.Price/q.PreClose - 1
+		}
+		if noTradeQuote(q) {
+			item["noTrade"] = true
 		}
 		out = append(out, item)
 	}

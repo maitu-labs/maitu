@@ -9,7 +9,7 @@ import { quoteKey, quoteStore, useNow, useQuoteSnap } from '../../hooks/quoteSto
 import { useStreamStatus } from '../../hooks/streamHub'
 import { stalledNote } from '../../alertTargetModel'
 import { fmtNumber } from '../../fmt'
-import { isPreOpenQuote } from '../../preOpenQuote'
+import { blankBefore, changeValue, noTradeNote, quoteChange } from '../../quoteChange'
 import { beijingDate } from '../../tdxView'
 import { pageHref } from '../../navigationModel'
 import type { FundInfo, WatchedFund, WatchPreviewItem } from '../../api/types'
@@ -26,7 +26,7 @@ import { engineCode, hasRealtime } from './liveModel'
 import type { OtcFunds } from './otcFunds'
 import { createSortHold, type SortHold } from './sortHold'
 import { useVisibleRows } from './useVisibleRows'
-import { isWatchRowTarget, keepOrder, latestQuoteDay, nextSortFreeze, noTrade, noTradeNote, parseWatchSort, priceDigits, sortFreezeApplies, sortWatchItems, WATCH_SORTS, summaryDay, summaryPct, watchSummary, type SecRef, type SortFreeze, type SummaryItem, type WatchSort } from './watchModel'
+import { isWatchRowTarget, keepOrder, nextSortFreeze, parseWatchSort, priceDigits, sortFreezeApplies, sortWatchItems, WATCH_SORTS, summaryPct, summaryScope, watchSummary, type SecRef, type SortFreeze, type SummaryItem, type WatchSort } from './watchModel'
 import { rowId, WATCH_CATS, type RowFlag, type WatchCat } from './watchTerminalModel'
 
 /** qty：持仓数量（kind:code → 股数），有它时汇总行按持仓市值加权。 */
@@ -59,12 +59,13 @@ function StreamPrice({ kind, code, price, time }: { kind: string; code: string; 
   )
 }
 
-const LiveChange = memo(function LiveChange({ kind, code }: { kind: string; code: string }) {
+/** day：日期早于它的行不写涨跌（quoteChange 的 blankBefore：9:10–9:15 新旧报价混在一起时才有）。 */
+const LiveChange = memo(function LiveChange({ kind, code, day }: { kind: string; code: string; day: string }) {
   const snap = useQuoteSnap(hasRealtime(kind, code) ? quoteKey(kind, engineCode(kind, code)) : null)
-  if (snap?.halted) return <span className="wait">停牌</span>
-  if (snap && noTrade(snap)) return <span className="wait" title={noTradeNote(snap, beijingDate(Date.now())).price}>无成交</span>
-  if (!snap || !(snap.price > 0) || !(snap.preClose > 0) || isPreOpenQuote(snap.time)) return null
-  const chg = (snap.price / snap.preClose - 1) * 100
+  const change = quoteChange(snap, day)
+  if (change.state === 'none') return null
+  if (change.state !== 'value') return <span className="wait" title={snap && change.state === 'noTrade' ? noTradeNote(snap, beijingDate(Date.now())).price : undefined}>{change.text}</span>
+  const chg = change.pct * 100
   return <span className={chg > 0 ? 'up' : chg < 0 ? 'down' : ''}>{pctText(chg)}</span>
 })
 
@@ -73,16 +74,15 @@ const contribText = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.ab
 /** v4 P9：列表汇总行——当日加权涨跌（自选等权、持仓按市值加权）与贡献最大的 3 只；每 3 秒按最新快照重算。 */
 function SummaryRow({ group, onOpen }: { group: WatchGroup; onOpen: (item: SecRef) => void }) {
   const now = useNow(3000)
-  const snaps = group.items.map((it) => (hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code))) : undefined))
-  const quoteDay = latestQuoteDay(snaps.map((q) => q?.date))
+  const snaps = group.items.map(snapOf)
+  const { blank, day } = summaryScope(snaps, beijingDate(now))
   const items: SummaryItem[] = group.items.map((it, i) => {
     const snap = snaps[i]
-    const pct = summaryPct(snap, quoteDay)
+    const pct = summaryPct(snap, blank)
     const qty = group.qty?.[`${it.kind}:${it.code}`]
     return { kind: it.kind, code: it.code, name: cleanSecName(it.code, snap?.name || it.name), pct, weight: qty && snap && snap.price > 0 ? qty * snap.price : null }
   })
   const s = watchSummary(items, !!group.qty)
-  const day = summaryDay(quoteDay, beijingDate(now))
   const tone = s.pct === null ? '' : s.pct > 0 ? 'up' : s.pct < 0 ? 'down' : ''
   return (
     <div className="wl-sum" data-ux-block="watchlist-summary" aria-label="列表汇总">
@@ -136,12 +136,10 @@ function FundTools({ funds, query, hits, onAdd }: { funds: OtcFunds; query: stri
   )
 }
 
-/** 今日涨跌（比率），排序用；没有快照、停牌或当天没有成交时为 null（排在最后）。 */
-function pctOf(it: SecRef): number | null {
-  if (!hasRealtime(it.kind, it.code)) return null
-  const snap = quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code)))
-  return snap && !snap.halted && !isPreOpenQuote(snap.time) && !noTrade(snap) && snap.price > 0 && snap.preClose > 0 ? snap.price / snap.preClose - 1 : null
-}
+const snapOf = (it: SecRef) => (hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code))) : undefined)
+
+/** 今日涨跌（比率），排序用；行上不写涨跌的（没有快照、停牌、无成交、报价日期更早）为 null（排在最后）。 */
+const pctOf = (day: string) => (it: SecRef): number | null => changeValue(snapOf(it), day)
 
 /** 列表头：排序切换；推流中断时写价格停在哪一刻（v7-W7）。 */
 function ListHead({ sort, onSort, note }: { sort: WatchSort; onSort: (s: WatchSort) => void; note: string }) {
@@ -189,7 +187,8 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
   const { sorted, ready } = useMemo(() => {
     const list = raw ?? []
     if (!sortable) return { sorted: list as SecRef[], ready: 0 }
-    return { sorted: sortWatchItems(list, pctOf, sort) as SecRef[], ready: list.filter((it) => pctOf(it) != null).length }
+    const pct = pctOf(blankBefore(list.map(snapOf)))
+    return { sorted: sortWatchItems(list, pct, sort) as SecRef[], ready: list.filter((it) => pct(it) != null).length }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- now：每 5 秒按 quoteStore 里的最新涨跌重排一次（行内价格各自订阅，不随之重绘）
   }, [raw, sort, sortable, now])
   // v7-W7 跟进（Fable 评审建议 1）：鼠标停在列表行上或键盘焦点在列表行上时暂停重排，按停下那一刻的顺序摆；离开后再按最新涨跌排。
@@ -247,6 +246,7 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const blankDay = blankBefore(items.map(snapOf))
   const rows: MarketListRow[] = items.map((it) => {
     const id = rowId(it)
     const snapName = hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code)))?.name : ''
@@ -255,7 +255,7 @@ export function WatchList({ groups, cat, onCat, current, onOpen, flags, funds, w
     return {
       id, code: it.code, name: cleanSecName(it.code, it.name || fund?.name || snapName),
       price: otc ? (fund?.count ? <span title="单位净值">{fmtNumber(fund.nav, 4)}</span> : <span className="wait">未同步</span>) : <LivePrice kind={it.kind} code={it.code} fed={fed(it)} />,
-      changeText: otc ? (fund?.count ? <span title="最新净值日期">{fund.last.slice(5)}</span> : '') : <LiveChange kind={it.kind} code={it.code} />,
+      changeText: otc ? (fund?.count ? <span title="最新净值日期">{fund.last.slice(5)}</span> : '') : <LiveChange kind={it.kind} code={it.code} day={blankDay} />,
       flag: flags.get(id) ?? null,
     }
   })

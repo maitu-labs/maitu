@@ -653,6 +653,7 @@
     backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--line);
   }
+  @media (max-width: 639px) { .topbar { gap: 8px; padding: 0 8px; } }
   @media (min-width: 1024px) { .topbar { gap: 16px; padding: 0 16px; } }
   .topnav { flex-shrink: 0; align-items: center; gap: 2px; }
   .topnav-link {

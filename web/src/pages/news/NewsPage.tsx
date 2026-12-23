@@ -10,7 +10,7 @@ import { sourceLabel, useNews } from '../../newsStore'
 import { CATEGORY_FILTERS, CATEGORY_HINT, CATEGORY_LABEL, NEWS_CATEGORIES, categoryLabel, clusterKey, codeKind, importanceLabel, securityNewsHref, sourceCount, type NewsCategoryFilter } from '../../notifyRules'
 import { Modal } from '../../ui/Modal'
 import { PageHeader } from '../../ui/PageHeader'
-import { isPreOpenQuote } from '../../preOpenQuote'
+import { noTrade } from '../../quoteChange'
 import { SecName } from '../../ui/SecName'
 import { cleanSecName } from '../../ui/secNameModel'
 import { EmptyState, ErrorState, LoadingState } from '../../ui/StateViews'
@@ -25,7 +25,8 @@ import { HelpTip } from '../../ui/HelpTip'
 import { aiStatusTag, digestView, trackShort } from './newsAIModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap } from '../../hooks/quoteStore'
 import { useStreamStatus } from '../../hooks/streamHub'
-import { LEVEL_OPTIONS, NEWS_CATEGORY_KEY, canMergeNow, storedNewsCategory, streamQuoteUsable, withRememberedCategory, changeText, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
+import { QuoteChange, type Quote } from './QuoteChange'
+import { LEVEL_OPTIONS, NEWS_CATEGORY_KEY, canMergeNow, storedNewsCategory, streamQuoteUsable, withRememberedCategory, effectiveSelection, groupByTime, matchesFeed, mergeHead, newsListCacheKey, newsRouteHash, newsTabHash, parseNewsRoute, parseNewsTab, stepSelection, type NewsPageState, type NewsTab } from './newsPageModel'
 import { useNewsPrefs } from '../../hooks/useNewsPrefs'
 import { readStorage, writeStorage } from '../../safeStorage'
 import './news.css'
@@ -38,7 +39,6 @@ import './news.css'
 
 const EventCalendar = lazy(() => import('../../EventCalendar'))
 
-type Quote = { price: number; changePct: number; trading: boolean; time: string; halted?: boolean }
 const PAGE = 50
 
 function useRoute(hasMine: boolean): [NewsPageState, (next: Partial<NewsPageState>) => void] {
@@ -76,13 +76,6 @@ function useNewsQuotes(codes: string[]): Record<string, Quote> {
     } catch { /* 行情源失败时只是不显示涨跌 */ }
   }, 30_000, { immediate: true, key })
   return quotes
-}
-
-function QuoteChange({ quote }: { quote?: Quote }) {
-  if (!quote || isPreOpenQuote(quote.time)) return null
-  if (quote.halted) return <span className="muted text-[11px]">停牌</span>
-  const cls = quote.changePct > 0 ? 'text-[var(--cn-up)]' : quote.changePct < 0 ? 'text-[var(--cn-down)]' : 'text-[var(--ink-2)]'
-  return <span className={`mono text-[11px] ${cls}`} title={quote.time ? `行情时间 ${quote.time}` : undefined}>{changeText(quote.changePct)}</span>
 }
 
 /** 级别标签：普通（0）不打标签，列表里只有紧急、重要、一般三种。 */
@@ -519,10 +512,10 @@ function DetailSecurities({ item, codes, quotes }: { item: NewsItemWithAI; codes
 function LiveQuote({ kind, code, fallback }: { kind: string; code: string; fallback?: Quote }) {
   const snap = useQuoteSnap(quoteKey(kind, code))
   if (!snap || !(snap.price > 0) || snap.suspect) return <QuoteChange quote={fallback} />
-  const quote: Quote = { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct : NaN, trading: snap.trading, time: snap.time, halted: snap.halted }
+  const quote: Quote = { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct : NaN, trading: snap.trading, time: snap.time, halted: snap.halted, noTrade: noTrade(snap) }
   return <>
     <span className="mono text-[11px]" data-live-price={String(snap.price)} data-live-sec={`${kind}:${code}`} title={snap.time ? `行情时间 ${snap.time}（实时推送）` : undefined}>{snap.price.toFixed(kind === 'fund' ? 3 : 2)}</span>
-    {Number.isFinite(quote.changePct) && <QuoteChange quote={quote} />}
+    <QuoteChange quote={quote} />
   </>
 }
 

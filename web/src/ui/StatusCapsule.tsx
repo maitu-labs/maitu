@@ -52,7 +52,7 @@ export function StatusCapsule() {
       <button type="button" className="status-capsule" aria-haspopup="dialog" aria-expanded={open} aria-label={view.label} title={view.label}
         data-ux-block="health-dot" data-status={feed.health?.status ?? (feed.failed ? 'missing' : 'pending')} onClick={() => setOpen((value) => !value)}>
         <span className={`status-dot ${status?.live ? 'live' : 'idle'}`} aria-hidden />
-        <span className="mono tabular-nums" data-ux-block="market-status" data-phase={status?.phase}>{view.text}</span>
+        <span className="mono tabular-nums" data-ux-block="market-status" data-phase={status?.phase}>{view.text}{view.text && ' '}<span className={view.text ? 'status-capsule-clock' : undefined}>{view.clock}</span></span>
         {view.warn && <span className={`status-capsule-warn ${view.warnTone === 'bad' ? 'bad' : ''}`}>{view.warn}</span>}
         {summary && (
           <span className="status-capsule-job" aria-hidden>
