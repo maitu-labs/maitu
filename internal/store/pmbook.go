@@ -46,21 +46,21 @@ func decodeLevels(s string) []ds.BookLevel {
 // PMBookKey 返回代币在盘口表里的短键（运行在独立高频库 s.tick 上，不占用主投研库写锁）。
 func (s *Store) PMBookKey(ctx context.Context, token string) (int64, error) {
 	var id int64
-	if err := s.tick.QueryRowContext(ctx, `SELECT id FROM pm_book_token WHERE token=?`, token).Scan(&id); err == nil {
+	if err := s.tickRead.QueryRowContext(ctx, `SELECT id FROM pm_book_token WHERE token=?`, token).Scan(&id); err == nil {
 		return id, nil
 	}
 	s.tickWriteMu.Lock()
 	defer s.tickWriteMu.Unlock()
-	if err := s.tick.QueryRowContext(ctx, `SELECT id FROM pm_book_token WHERE token=?`, token).Scan(&id); err == nil {
+	if err := s.tickRead.QueryRowContext(ctx, `SELECT id FROM pm_book_token WHERE token=?`, token).Scan(&id); err == nil {
 		return id, nil
 	}
-	if err := s.tick.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM pm_book_token`).Scan(&id); err != nil {
+	if err := s.tickRead.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM pm_book_token`).Scan(&id); err != nil {
 		return 0, err
 	}
 	if _, err := s.tick.ExecContext(ctx, `INSERT INTO pm_book_token(id, token) VALUES(?, ?) ON CONFLICT(token) DO NOTHING`, id, token); err != nil {
 		return 0, err
 	}
-	err := s.tick.QueryRowContext(ctx, `SELECT id FROM pm_book_token WHERE token=?`, token).Scan(&id)
+	err := s.tickRead.QueryRowContext(ctx, `SELECT id FROM pm_book_token WHERE token=?`, token).Scan(&id)
 	return id, err
 }
 
@@ -145,7 +145,7 @@ func (s *Store) PMBooks(ctx context.Context, token string, from, to int64, limit
 	if limit <= 0 {
 		limit = 100_000
 	}
-	rows, err := s.tick.QueryContext(ctx, `SELECT b.t, b.bids, b.asks FROM pm_book b JOIN pm_book_token k ON k.id=b.k
+	rows, err := s.tickRead.QueryContext(ctx, `SELECT b.t, b.bids, b.asks FROM pm_book b JOIN pm_book_token k ON k.id=b.k
 		WHERE k.token=? AND b.t>=? AND b.t<=? ORDER BY b.t LIMIT ?`, token, from, to, limit)
 	if err != nil {
 		return nil, err
@@ -170,7 +170,7 @@ func (s *Store) PMBookAtOrAfter(ctx context.Context, token string, atMs, maxMs i
 	}
 	var x PMBookSnap
 	var bids, asks string
-	err := s.tick.QueryRowContext(ctx, `SELECT b.t, b.bids, b.asks FROM pm_book b JOIN pm_book_token k ON k.id=b.k
+	err := s.tickRead.QueryRowContext(ctx, `SELECT b.t, b.bids, b.asks FROM pm_book b JOIN pm_book_token k ON k.id=b.k
 		WHERE k.token=? AND b.t>=? AND b.t<=? ORDER BY b.t ASC LIMIT 1`, token, atMs, maxMs).Scan(&x.T, &bids, &asks)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PMBookSnap{}, false, nil
@@ -185,7 +185,7 @@ func (s *Store) PMBookAtOrAfter(ctx context.Context, token string, atMs, maxMs i
 func (s *Store) PMBookAtOrBefore(ctx context.Context, token string, atMs int64) (PMBookSnap, bool, error) {
 	var x PMBookSnap
 	var bids, asks string
-	err := s.tick.QueryRowContext(ctx, `SELECT b.t, b.bids, b.asks FROM pm_book b JOIN pm_book_token k ON k.id=b.k
+	err := s.tickRead.QueryRowContext(ctx, `SELECT b.t, b.bids, b.asks FROM pm_book b JOIN pm_book_token k ON k.id=b.k
 		WHERE k.token=? AND b.t<=? ORDER BY b.t DESC LIMIT 1`, token, atMs).Scan(&x.T, &bids, &asks)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PMBookSnap{}, false, nil
@@ -199,7 +199,7 @@ func (s *Store) PMBookAtOrBefore(ctx context.Context, token string, atMs int64) 
 
 func (s *Store) PMSpotBefore(ctx context.Context, symbol string, atMs int64) (PMSpot, bool, error) {
 	var x PMSpot
-	err := s.tick.QueryRowContext(ctx, `SELECT symbol, t, p FROM pm_spot WHERE symbol=? AND t<=? ORDER BY t DESC LIMIT 1`, symbol, atMs).
+	err := s.tickRead.QueryRowContext(ctx, `SELECT symbol, t, p FROM pm_spot WHERE symbol=? AND t<=? ORDER BY t DESC LIMIT 1`, symbol, atMs).
 		Scan(&x.Symbol, &x.T, &x.P)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PMSpot{}, false, nil
@@ -211,7 +211,7 @@ func (s *Store) PMSpots(ctx context.Context, symbol string, from, to int64) ([]P
 	if to == 0 {
 		to = 1 << 62
 	}
-	rows, err := s.tick.QueryContext(ctx, `SELECT symbol, t, p FROM pm_spot WHERE symbol=? AND t>=? AND t<=? ORDER BY t`, symbol, from, to)
+	rows, err := s.tickRead.QueryContext(ctx, `SELECT symbol, t, p FROM pm_spot WHERE symbol=? AND t>=? AND t<=? ORDER BY t`, symbol, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -253,14 +253,14 @@ type PMBookStats struct {
 
 func (s *Store) PMBookStatsAll(ctx context.Context) (PMBookStats, error) {
 	var x PMBookStats
-	err := s.tick.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MIN(t),0), COALESCE(MAX(t),0) FROM pm_book`).Scan(&x.Books, &x.First, &x.Last)
+	err := s.tickRead.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MIN(t),0), COALESCE(MAX(t),0) FROM pm_book`).Scan(&x.Books, &x.First, &x.Last)
 	if err != nil {
 		return x, err
 	}
-	if err = s.tick.QueryRowContext(ctx, `SELECT COUNT(*) FROM pm_book_token`).Scan(&x.Tokens); err != nil {
+	if err = s.tickRead.QueryRowContext(ctx, `SELECT COUNT(*) FROM pm_book_token`).Scan(&x.Tokens); err != nil {
 		return x, err
 	}
-	err = s.tick.QueryRowContext(ctx, `SELECT COUNT(*) FROM pm_spot`).Scan(&x.Spots)
+	err = s.tickRead.QueryRowContext(ctx, `SELECT COUNT(*) FROM pm_spot`).Scan(&x.Spots)
 	return x, err
 }
 
@@ -284,7 +284,7 @@ func (s *Store) PMTickHealthStats(ctx context.Context, symbol string, sinceMs in
 // PMTickHealthInWindow 统计 [fromMs, endMs) 内的现货心跳间隔。
 func (s *Store) PMTickHealthInWindow(ctx context.Context, symbol string, fromMs, endMs int64) (PMTickHealth, error) {
 	h := PMTickHealth{Symbol: symbol}
-	rows, err := s.tick.QueryContext(ctx, `SELECT t FROM pm_spot WHERE symbol=? AND t>=? AND t<? ORDER BY t`, symbol, fromMs, endMs)
+	rows, err := s.tickRead.QueryContext(ctx, `SELECT t FROM pm_spot WHERE symbol=? AND t>=? AND t<? ORDER BY t`, symbol, fromMs, endMs)
 	if err != nil {
 		return h, err
 	}

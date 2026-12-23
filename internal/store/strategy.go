@@ -782,7 +782,7 @@ func (s *Store) StrategyDataDate(ctx context.Context) (string, error) {
 	}
 	out := stats.Last
 	var idx sql.NullString
-	if err := s.duck.QueryRowContext(ctx, `SELECT max(date) FROM index_bar WHERE code='000300'`).Scan(&idx); err != nil {
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT max(date) FROM index_bar WHERE code='000300'`).Scan(&idx); err != nil {
 		return out, err
 	}
 	if idx.Valid && idx.String > out {

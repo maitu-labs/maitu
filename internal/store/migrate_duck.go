@@ -40,6 +40,12 @@ func DefaultTickDuckPath(mainPath string) string {
 const duckSchema = `
 CREATE TABLE IF NOT EXISTS analytical_migration (name VARCHAR PRIMARY KEY);
 
+-- 行情库自身的小统计（目前只有普通版用：日线的最早、最晚日期，见 bar_days.go）。
+CREATE TABLE IF NOT EXISTS market_meta (
+  key   TEXT PRIMARY KEY,
+  value BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS raw_metric (
   metric     TEXT NOT NULL,
   trade_date TEXT NOT NULL,
@@ -287,7 +293,7 @@ func (s *Store) migrateCryptoBarVenueMarket() error {
 	defer s.duckWriteMu.Unlock()
 
 	var done bool
-	if err := s.duck.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM analytical_migration WHERE name=?)`, cryptoBarVenueMarketMigration).Scan(&done); err != nil {
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM analytical_migration WHERE name=?)`, cryptoBarVenueMarketMigration).Scan(&done); err != nil {
 		return err
 	}
 	if done {
@@ -359,7 +365,7 @@ func (s *Store) migrateCryptoOINullable() error {
 	ctx := context.Background()
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
-	rows, err := s.duck.QueryContext(ctx, `PRAGMA table_info('crypto_oi')`)
+	rows, err := s.duckRead.QueryContext(ctx, `PRAGMA table_info('crypto_oi')`)
 	if err != nil {
 		return err
 	}

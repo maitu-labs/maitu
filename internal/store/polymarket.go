@@ -227,7 +227,7 @@ type PMSeriesStats struct {
 func (s *Store) PMSeriesStatsAll(ctx context.Context) ([]PMSeriesStats, error) {
 	// 从 DuckDB 一次取出已有价格历史的 token 集合
 	hasPrice := map[string]bool{}
-	if tRows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT token FROM pm_price`); err == nil {
+	if tRows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT token FROM pm_price`); err == nil {
 		for tRows.Next() {
 			var tok string
 			if tRows.Scan(&tok) == nil {
@@ -344,7 +344,7 @@ func (s *Store) PMPrices(ctx context.Context, token string, from, to int64) ([]d
 	if to == 0 {
 		to = 1 << 62
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT t, p FROM pm_price WHERE token=? AND t>=? AND t<=? ORDER BY t`, token, from, to)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT t, p FROM pm_price WHERE token=? AND t>=? AND t<=? ORDER BY t`, token, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +362,7 @@ func (s *Store) PMPrices(ctx context.Context, token string, from, to int64) ([]d
 
 func (s *Store) HasPMPrices(ctx context.Context, token string) (bool, error) {
 	var n int
-	err := s.duck.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM pm_price WHERE token=? LIMIT 1) t`, token).Scan(&n)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM pm_price WHERE token=? LIMIT 1) t`, token).Scan(&n)
 	return n > 0, err
 }
 

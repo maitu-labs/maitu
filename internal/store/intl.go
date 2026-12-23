@@ -155,7 +155,7 @@ func scanIntlSecurity(sc interface{ Scan(...any) error }) (IntlSecurity, error) 
 
 // IntlSecurity 读一只证券；没有记录时 found 为 false。
 func (s *Store) IntlSecurity(ctx context.Context, market, symbol string) (IntlSecurity, bool, error) {
-	it, err := scanIntlSecurity(s.duck.QueryRowContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security WHERE market=? AND symbol=?`, market, symbol))
+	it, err := scanIntlSecurity(s.duckRead.QueryRowContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security WHERE market=? AND symbol=?`, market, symbol))
 	if err == sql.ErrNoRows {
 		return IntlSecurity{}, false, nil
 	}
@@ -167,7 +167,7 @@ func (s *Store) IntlSecurity(ctx context.Context, market, symbol string) (IntlSe
 
 // IntlSecurities 读一个市场的全部证券（按代码排序）。
 func (s *Store) IntlSecurities(ctx context.Context, market string) ([]IntlSecurity, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security WHERE market=? ORDER BY symbol`, market)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security WHERE market=? ORDER BY symbol`, market)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +236,7 @@ func (s *Store) IntlBars(ctx context.Context, market, symbol, from, to string) (
 	if to == "" {
 		to = "9999-12-31"
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT d,COALESCE(open,0),COALESCE(high,0),COALESCE(low,0),close,COALESCE(volume,0),COALESCE(amount,0),source
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT d,COALESCE(open,0),COALESCE(high,0),COALESCE(low,0),close,COALESCE(volume,0),COALESCE(amount,0),source
 		FROM intl_bar WHERE market=? AND symbol=? AND d>=? AND d<=? ORDER BY d`, market, symbol, from, to)
 	if err != nil {
 		return nil, err
@@ -302,7 +302,7 @@ func (s *Store) UpsertIntlActions(ctx context.Context, market, symbol, source st
 
 // IntlActions 读一只证券的公司行动（按除权日升序）。
 func (s *Store) IntlActions(ctx context.Context, market, symbol string) ([]IntlAction, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT ex_date,COALESCE(split_ratio,0),COALESCE(cash_div,0),source FROM intl_action
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT ex_date,COALESCE(split_ratio,0),COALESCE(cash_div,0),source FROM intl_action
 		WHERE market=? AND symbol=? ORDER BY ex_date`, market, symbol)
 	if err != nil {
 		return nil, err
@@ -322,7 +322,7 @@ func (s *Store) IntlActions(ctx context.Context, market, symbol string) ([]IntlA
 // IntlLastBarDate 返回一只证券本地日线的最后日期（交易所当地日期）；没有日线时返回空串。
 func (s *Store) IntlLastBarDate(ctx context.Context, market, symbol string) (string, error) {
 	var d sql.NullString
-	if err := s.duck.QueryRowContext(ctx, `SELECT MAX(d) FROM intl_bar WHERE market=? AND symbol=?`, market, symbol).Scan(&d); err != nil {
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(d) FROM intl_bar WHERE market=? AND symbol=?`, market, symbol).Scan(&d); err != nil {
 		return "", err
 	}
 	return d.String, nil
@@ -338,7 +338,7 @@ func (s *Store) IntlSecuritiesBySymbols(ctx context.Context, market string, symb
 		for _, sym := range chunk {
 			args = append(args, sym)
 		}
-		rows, err := s.duck.QueryContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security WHERE market=? AND symbol IN (`+
+		rows, err := s.duckRead.QueryContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security WHERE market=? AND symbol IN (`+
 			strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")+`)`, args...)
 		if err != nil {
 			return nil, err
@@ -370,7 +370,7 @@ func (s *Store) SearchIntlSecurities(ctx context.Context, market, q string, limi
 	}
 	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace
 	upper, lower := strings.ToUpper(q), strings.ToLower(q)
-	rows, err := s.duck.QueryContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT `+intlSecurityCols+` FROM intl_security
 		WHERE market=? AND delisted=0 AND (UPPER(symbol) LIKE ? ESCAPE '\' OR name_cn LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE ? ESCAPE '\')
 		ORDER BY CASE WHEN UPPER(symbol)=? OR name_cn=? THEN 0 WHEN UPPER(symbol) LIKE ? ESCAPE '\' OR name_cn LIKE ? ESCAPE '\' THEN 1 ELSE 2 END, LENGTH(symbol), symbol
 		LIMIT ?`,

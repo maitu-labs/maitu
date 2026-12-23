@@ -97,7 +97,7 @@ func (s *Store) MarketBreadthDetail(ctx context.Context, cutoff string) (MarketB
 	 max(adjusted) FILTER(WHERE rn=6), max(adjusted) FILTER(WHERE rn=21),
 	 avg(adjusted) FILTER(WHERE rn<=20), avg(adjusted) FILTER(WHERE rn<=60), avg(adjusted)
 	FROM adjusted GROUP BY code,is_stock`
-	rows, err := s.duck.QueryContext(ctx, query, args...)
+	rows, err := s.duckRead.QueryContext(ctx, query, args...)
 	if err != nil {
 		return MarketBreadth{}, err
 	}

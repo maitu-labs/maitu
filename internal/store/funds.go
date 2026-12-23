@@ -123,12 +123,12 @@ func (s *Store) WatchedFunds(ctx context.Context) ([]WatchedFund, error) {
 	for i := range out {
 		var first, last sql.NullInt64
 		var cnt int
-		_ = s.duck.QueryRowContext(ctx, `SELECT MIN(d), MAX(d), COUNT(*) FROM fund_nav WHERE code=?`, out[i].Code).Scan(&first, &last, &cnt)
+		_ = s.duckRead.QueryRowContext(ctx, `SELECT MIN(d), MAX(d), COUNT(*) FROM fund_nav WHERE code=?`, out[i].Code).Scan(&first, &last, &cnt)
 		out[i].Count = cnt
 		if first.Valid && first.Int64 > 0 {
 			out[i].First = intDate(int(first.Int64))
 			out[i].Last = intDate(int(last.Int64))
-			_ = s.duck.QueryRowContext(ctx, `SELECT nav, acc_nav FROM fund_nav WHERE code=? ORDER BY d DESC LIMIT 1`, out[i].Code).Scan(&out[i].NAV, &out[i].AccNAV)
+			_ = s.duckRead.QueryRowContext(ctx, `SELECT nav, acc_nav FROM fund_nav WHERE code=? ORDER BY d DESC LIMIT 1`, out[i].Code).Scan(&out[i].NAV, &out[i].AccNAV)
 		}
 	}
 	return out, nil
@@ -181,7 +181,7 @@ func (s *Store) SaveFundNAV(ctx context.Context, code, source string, navs []ds.
 }
 
 func (s *Store) FundNAV(ctx context.Context, code string) ([]ds.FundNAV, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT d, nav, acc_nav FROM fund_nav WHERE code=? ORDER BY d`, code)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT d, nav, acc_nav FROM fund_nav WHERE code=? ORDER BY d`, code)
 	if err != nil {
 		return nil, err
 	}

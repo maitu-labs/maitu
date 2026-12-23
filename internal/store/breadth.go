@@ -204,6 +204,15 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 			s.duckWriteMu.Unlock()
 			return err
 		}
+		first, last := b.flat[0].d, b.flat[0].d
+		for _, r := range b.flat {
+			first, last = min(first, r.d), max(last, r.d)
+		}
+		if err := noteBarDaysTx(ctx, dtx, first, last); err != nil {
+			dtx.Rollback()
+			s.duckWriteMu.Unlock()
+			return err
+		}
 	}
 	if err := upsertStockExtTx(ctx, dtx, extRows, false); err != nil {
 		dtx.Rollback()
@@ -249,7 +258,7 @@ func (s *Store) advanceStockLastDates(ctx context.Context, source string, lastBy
 }
 
 func (s *Store) StockBars(ctx context.Context, code, after string) ([]ds.StockBar, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT d, close, mult FROM stock_bar WHERE code=? AND d>? ORDER BY d`, code, dateInt(after))
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT d, close, mult FROM stock_bar WHERE code=? AND d>? ORDER BY d`, code, dateInt(after))
 	if err != nil {
 		return nil, err
 	}
@@ -289,8 +298,7 @@ func (s *Store) StockStats(ctx context.Context) (StockStats, error) {
 	}
 	if last > 0 {
 		st.Last = intDate(last)
-		var first int
-		if err := s.duck.QueryRowContext(ctx, `SELECT COALESCE(MIN(d),0) FROM stock_bar`).Scan(&first); err == nil && first > 0 {
+		if first, _, err := s.barDays(ctx); err == nil && first > 0 {
 			st.First = intDate(first)
 		}
 	}
@@ -309,7 +317,7 @@ func (s *Store) BarCoverage(ctx context.Context, funds bool) (covered, total int
 }
 
 func (s *Store) BreadthStates(ctx context.Context) (map[string]string, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, state_json FROM breadth_state`)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, state_json FROM breadth_state`)
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +401,7 @@ func (s *Store) SaveBreadth(ctx context.Context, states map[string]string, c bre
 }
 
 func (s *Store) BreadthCounts(ctx context.Context) ([]string, breadth.Counts, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT trade_date, above, total FROM breadth_count ORDER BY trade_date`)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT trade_date, above, total FROM breadth_count ORDER BY trade_date`)
 	if err != nil {
 		return nil, nil, err
 	}

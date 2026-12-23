@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -140,11 +141,9 @@ func (s *Store) factorResearchQuery(ctx context.Context, from, to string) (facto
 }
 
 func (s *Store) factorResearchCacheHit(ctx context.Context, q factorResearchQueryKey) (FactorResearch, bool) {
-	if err := s.ensureFactorResearchCache(ctx); err != nil {
-		return FactorResearch{}, false
-	}
+	// 表还没建时查询报错，按没有缓存处理；不在这里建表：建表要抢写锁，同步写库时页面会跟着等。
 	var cached string
-	if err := s.duck.QueryRowContext(ctx, `SELECT payload FROM factor_research_cache WHERE cache_key=?`, q.key).Scan(&cached); err != nil {
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT payload FROM factor_research_cache WHERE cache_key=?`, q.key).Scan(&cached); err != nil {
 		return FactorResearch{}, false
 	}
 	var out FactorResearch
@@ -159,14 +158,26 @@ func (s *Store) factorResearchCacheHit(ctx context.Context, q factorResearchQuer
 
 // factorResearchDataVersion 由日线、财报、分红的最新日期组成缓存版本，新数据同步后自动失效；同时返回日线最新一天（yyyymmdd）。
 func (s *Store) factorResearchDataVersion(ctx context.Context) (int64, string, error) {
-	var maxBar sql.NullInt64
-	var maxFund, maxDiv sql.NullString
-	var bars int64
-	if err := s.duck.QueryRowContext(ctx, `SELECT (SELECT MAX(d) FROM stock_bar), (SELECT COUNT(*) FROM stock_bar),
-		(SELECT MAX(published_at) FROM stock_fundamental), (SELECT MAX(ex_date) FROM stock_cash_dividend)`).Scan(&maxBar, &bars, &maxFund, &maxDiv); err != nil {
+	_, last, err := s.barDays(ctx)
+	if err != nil {
 		return 0, "", err
 	}
-	return maxBar.Int64, fmt.Sprintf("%s|%d.%d|%s|%s", factorResearchCacheVersion, maxBar.Int64, bars, maxFund.String, maxDiv.String), nil
+	var maxFund, maxDiv sql.NullString
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT (SELECT MAX(published_at) FROM stock_fundamental), (SELECT MAX(ex_date) FROM stock_cash_dividend)`).Scan(&maxFund, &maxDiv); err != nil {
+		return 0, "", err
+	}
+	// 普通版（SQLite）数一遍行数要读完整条索引，磁盘慢时要几十秒；改用数据版本号，每次写入日线、估值或财报都会加 1。
+	var count string
+	if duckDialect() {
+		var bars int64
+		if err := s.duckRead.QueryRowContext(ctx, `SELECT COUNT(*) FROM stock_bar`).Scan(&bars); err != nil {
+			return 0, "", err
+		}
+		count = strconv.FormatInt(bars, 10)
+	} else if count, err = s.screenerDataVersion(ctx); err != nil {
+		return 0, "", err
+	}
+	return int64(last), fmt.Sprintf("%s|%d.%s|%s|%s", factorResearchCacheVersion, last, count, maxFund.String, maxDiv.String), nil
 }
 
 // ---- v7-W5：最近一次结果落在 mt.db，数据更新后进页先显示它，后台算完再换 ----
@@ -233,6 +244,9 @@ func (s *Store) ensureFactorResearchCache(ctx context.Context) error {
 
 // saveFactorResearchCache 写入当前版本结果并清理旧数据版本的缓存（写锁内执行）。
 func (s *Store) saveFactorResearchCache(ctx context.Context, version, key, payload string) {
+	if err := s.ensureFactorResearchCache(ctx); err != nil {
+		return
+	}
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
 	prefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(version+"|") + "%"
@@ -265,7 +279,7 @@ type factorFundamental struct {
 
 // loadFactorFundamentals 读取全部财报，按 report_date DESC 排列，便于按观察日挑选最新已发布报告期。
 func (s *Store) loadFactorFundamentals(ctx context.Context) (map[string][]factorFundamental, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, report_date, published_at, roe, div_yield_ttm, net_profit_yoy
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, report_date, published_at, roe, div_yield_ttm, net_profit_yoy
 		FROM stock_fundamental ORDER BY code, report_date DESC`)
 	if err != nil {
 		return nil, err
@@ -341,7 +355,7 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 		m.f20,m.f40,m.f60,m.f80,m.f100,m.f120,m.f140,m.f160,m.f180,m.f200,m.f220,m.f240
 	FROM m LEFT JOIN stock_daily_ext e ON e.code=m.code AND e.d=m.d`
 		args := append(append([]any{fromD, toD}, codeArgs...), monthArgs...)
-		rows, err := s.duck.QueryContext(ctx, query, args...)
+		rows, err := s.duckRead.QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -606,7 +620,7 @@ const factorResearchBatch = 600
 
 // factorMonthEnds 返回 [fromD, toD] 内每个月最后一个有有效收盘价的交易日（全部证券合计）。
 func (s *Store) factorMonthEnds(ctx context.Context, fromD, toD int) ([]int, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT MAX(d) FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0 AND `+sqlIsFinite("close")+`
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT MAX(d) FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0 AND `+sqlIsFinite("close")+`
 		GROUP BY SUBSTR(CAST(d AS VARCHAR),1,6) ORDER BY 1`, fromD, toD)
 	if err != nil {
 		return nil, err

@@ -147,7 +147,7 @@ func normalizeKlineTo(to int64) int64 {
 }
 
 func (s *Store) queryKlines(ctx context.Context, where string, args []any) ([]ds.Kline, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT t, open, high, low, close, volume, quote FROM crypto_bar `+where+` ORDER BY t`, args...)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT t, open, high, low, close, volume, quote FROM crypto_bar `+where+` ORDER BY t`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func (s *Store) queryPreferredKlines(ctx context.Context, venues []string, marke
 			args = append(args, venue)
 		}
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT venue, t, open, high, low, close, volume, quote FROM crypto_bar WHERE `+where+` ORDER BY t`, args...)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT venue, t, open, high, low, close, volume, quote FROM crypto_bar WHERE `+where+` ORDER BY t`, args...)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -288,7 +288,7 @@ func (s *Store) klinesBefore(ctx context.Context, venues []string, market, symbo
 				args = append(args, venue)
 			}
 		}
-		if err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE `+where, args...).Scan(&maxT); err != nil {
+		if err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE `+where, args...).Scan(&maxT); err != nil {
 			return nil, "", err
 		}
 		upper = maxT.Int64
@@ -331,7 +331,7 @@ func (s *Store) KlinesBefore(ctx context.Context, symbol, interval string, to in
 
 func (s *Store) KlineLastForVenue(ctx context.Context, venue, market, symbol, interval string) (int64, error) {
 	var t sql.NullInt64
-	err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE venue=? AND market=? AND symbol=? AND interval=?`, venue, market, symbol, interval).Scan(&t)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE venue=? AND market=? AND symbol=? AND interval=?`, venue, market, symbol, interval).Scan(&t)
 	return t.Int64, err
 }
 
@@ -352,7 +352,7 @@ func (s *Store) KlineLastMarket(ctx context.Context, market, symbol, interval st
 		}
 	}
 	var maxT sql.NullInt64
-	if err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE `+where, args...).Scan(&maxT); err != nil {
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_bar WHERE `+where, args...).Scan(&maxT); err != nil {
 		return 0, err
 	}
 	return maxT.Int64, nil
@@ -370,7 +370,7 @@ type KlineCoverage struct {
 }
 
 func (s *Store) KlineCoverages(ctx context.Context) ([]KlineCoverage, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT venue, market, symbol, interval, MIN(t), MAX(t), COUNT(*), MAX(source)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT venue, market, symbol, interval, MIN(t), MAX(t), COUNT(*), MAX(source)
 		FROM crypto_bar GROUP BY venue, market, symbol, interval ORDER BY venue, market, symbol, interval`)
 	if err != nil {
 		return nil, err

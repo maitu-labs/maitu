@@ -218,7 +218,7 @@ func (s *Store) SearchSecurities(ctx context.Context, q string, limit int) ([]Se
 		return out, nil
 	}
 	hasFundNAV := map[string]bool{}
-	if navRows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT code FROM fund_nav`); err == nil {
+	if navRows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT code FROM fund_nav`); err == nil {
 		for navRows.Next() {
 			var c string
 			if navRows.Scan(&c) == nil {

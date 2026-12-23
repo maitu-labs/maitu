@@ -128,7 +128,7 @@ func pendingDividendUpsertSQL() (prefix, suffix string) {
 }
 
 func (s *Store) FundamentalCodes(ctx context.Context, reportDate string) (map[string]bool, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT code FROM stock_fundamental WHERE (?='' OR report_date=?)`, reportDate, reportDate)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT code FROM stock_fundamental WHERE (?='' OR report_date=?)`, reportDate, reportDate)
 	if err != nil {
 		return nil, err
 	}
@@ -146,12 +146,12 @@ func (s *Store) FundamentalCodes(ctx context.Context, reportDate string) (map[st
 
 func (s *Store) LatestDividendDate(ctx context.Context) (string, error) {
 	var date string
-	err := s.duck.QueryRowContext(ctx, `SELECT coalesce(max(ex_date),'') FROM stock_cash_dividend`).Scan(&date)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT coalesce(max(ex_date),'') FROM stock_cash_dividend`).Scan(&date)
 	return date, err
 }
 
 func (s *Store) FundamentalsForStock(ctx context.Context, code string) ([]ds.Fundamental, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio FROM stock_fundamental
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio FROM stock_fundamental
 		WHERE code=? ORDER BY published_at,report_date`, code)
 	if err != nil {
 		return nil, err
@@ -160,7 +160,7 @@ func (s *Store) FundamentalsForStock(ctx context.Context, code string) ([]ds.Fun
 }
 
 func (s *Store) fundamentalsAt(ctx context.Context, date string) (map[string]ds.Fundamental, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio FROM (
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio FROM (
 		SELECT *, ROW_NUMBER() OVER(PARTITION BY code ORDER BY report_date DESC) AS rn FROM stock_fundamental WHERE published_at < ?
 	) q WHERE rn=1`, date)
 	if err != nil {
@@ -191,7 +191,7 @@ func scanFundamentals(rows *sql.Rows) ([]ds.Fundamental, error) {
 }
 
 func (s *Store) CashDividendsForStock(ctx context.Context, code string) ([]ds.CashDividend, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT ex_date,cash_per_share FROM stock_cash_dividend WHERE code=? ORDER BY ex_date`, code)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT ex_date,cash_per_share FROM stock_cash_dividend WHERE code=? ORDER BY ex_date`, code)
 	if err != nil {
 		return nil, err
 	}
