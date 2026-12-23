@@ -127,9 +127,9 @@ func (p *Pusher) DeliverTo(ctx context.Context, chs []store.NotifyChannel, out O
 		case err != nil:
 			r.Error = "登记发送记录失败：" + err.Error()
 		case row.Status == store.DeliveryFailed:
-			r.Error = row.Error
+			r.Error, r.Detail = row.Error, row.Detail
 		case row.Status != store.DeliverySent:
-			r.Error, r.Retrying = row.Error, true
+			r.Error, r.Detail, r.Retrying = row.Error, row.Detail, true
 			if r.Error == "" {
 				r.Error = "已排队，稍后发送"
 			}
@@ -197,6 +197,7 @@ func (p *Pusher) attempt(ctx context.Context, c store.NotifyChannel, row store.N
 	}
 	now := p.now()
 	next := now
+	row.Detail = errorDetail(err)
 	switch retry, after := notify.Retryable(err); {
 	case err == nil:
 		row.Status, row.Error = store.DeliverySent, ""
@@ -215,6 +216,15 @@ func (p *Pusher) attempt(ctx context.Context, c store.NotifyChannel, row store.N
 	return p.finish(ctx, row, next, now)
 }
 
+// errorDetail 取对方返回的原文；没有原文（自己写的说明、配置没填全）时为空。
+func errorDetail(err error) string {
+	var se *notify.SendError
+	if !errors.As(err, &se) {
+		return ""
+	}
+	return truncateText(se.Detail, 300)
+}
+
 // finish 写入结果并返回更新后的行。关停时 ctx 已取消，结果仍要写进去，否则重启后会当成“发送途中中断”。
 func (p *Pusher) finish(ctx context.Context, row store.NotifyDelivery, next, now time.Time) store.NotifyDelivery {
 	row.NextAt, row.UpdatedAt = next.UnixMilli(), now.UnixMilli()
@@ -230,10 +240,10 @@ func (p *Pusher) finish(ctx context.Context, row store.NotifyDelivery, next, now
 	}
 	switch row.Status {
 	case store.DeliveryPending:
-		log.Printf("推送失败，渠道 ID %d，第 %d 次，%v 后重试：%s", row.ChannelID, row.Attempts, next.Sub(now), row.Error)
+		log.Printf("推送失败，渠道 ID %d，第 %d 次，%v 后重试：%s %s", row.ChannelID, row.Attempts, next.Sub(now), row.Error, row.Detail)
 		p.wakeDeliveries()
 	case store.DeliveryFailed:
-		log.Printf("推送没有发出，渠道 ID %d：%s", row.ChannelID, row.Error)
+		log.Printf("推送没有发出，渠道 ID %d：%s %s", row.ChannelID, row.Error, row.Detail)
 		if row.Category != NotifyTest {
 			p.notifyFailure()
 		}

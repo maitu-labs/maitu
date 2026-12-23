@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -297,8 +298,10 @@ func TestNotifierPlugin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Send(context.Background(), notify.Message{Title: "t"}); err == nil || !strings.Contains(err.Error(), "missing token") {
-		t.Fatalf("want plugin error, got %v", err)
+	// 给人看的一句话不照抄插件的原文，原文在 Detail 里
+	var se *notify.SendError
+	if err := n.Send(context.Background(), notify.Message{Title: "t"}); !errors.As(err, &se) || se.Retry || !strings.Contains(se.Detail, "missing token") || strings.Contains(se.Msg, "missing token") {
+		t.Fatalf("want plugin error, got %+v", err)
 	}
 	n, _ = notify.Build("demo_notify", map[string]string{"token": "abc"}, notify.Env{})
 	if err := n.Send(context.Background(), notify.Message{Title: "t"}); err != nil {

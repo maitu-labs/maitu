@@ -180,7 +180,14 @@ func (s scrubbed) Send(ctx context.Context, m Message) error {
 		return nil
 	}
 	retry, after := Retryable(err) // 先分类再脱敏：脱敏后只剩文字
-	return &SendError{Msg: s.k.scrub(err, s.cfg).Error(), Retry: retry, After: after}
+	detail := ""
+	var se *SendError
+	if errors.As(err, &se) {
+		detail = se.Detail
+	}
+	clean := func(text string) string { return maskSign(MaskURLs(s.k.scrub(errors.New(text), s.cfg).Error())) }
+	// 必须先对完整原文脱敏再截断：先截断的话，跨在截断处的密钥只剩前半段，按配置值认不出来，会原样留下。
+	return &SendError{Msg: clean(err.Error()), Detail: truncate(clean(detail), detailMax), Retry: retry, After: after}
 }
 
 // CheckURL 校验 webhook：必须是 https 且主机在白名单内（防止把请求发往任意地址）。
@@ -200,7 +207,11 @@ func CheckURL(raw string, hosts ...string) error {
 	return fmt.Errorf("webhook 域名必须是 %s", strings.Join(hosts, " / "))
 }
 
+// detailMax 是对方原文最多留多少字（脱敏之后）。
+const detailMax = 200
+
 // PostJSON 以 JSON 发送 body，HTTP 状态非 2xx 时报错，响应体解码到 out。
+// 错误的 Detail 是完整响应体（最多 1MB），还没脱敏，由 scrubbed.Send 擦掉密钥后再截短；不要在这里截断。
 func PostJSON(ctx context.Context, c *http.Client, url string, body, out any) error {
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -218,22 +229,22 @@ func PostJSON(ctx context.Context, c *http.Client, url string, body, out any) er
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode/100 != 2 {
-		return statusError(resp, truncate(raw, 200))
+		return statusError(resp, string(raw))
 	}
 	if err != nil {
 		return transportError(err)
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("响应解析失败：%s", truncate(raw, 200))
+			return &SendError{Msg: "对方返回的内容看不懂，不确定有没有收到", Detail: string(raw)} // 对方已回 200，可能收下了，不重发
 		}
 	}
 	return nil
 }
 
-func truncate(b []byte, n int) string {
-	if r := []rune(string(b)); len(r) > n {
+func truncate(s string, n int) string {
+	if r := []rune(s); len(r) > n {
 		return string(r[:n]) + "…"
 	}
-	return string(b)
+	return s
 }

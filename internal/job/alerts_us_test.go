@@ -268,7 +268,7 @@ func TestUSPriceAlertTriggersOnlyInRegularSession(t *testing.T) {
 	if price.Value != 231 || pct.Value != -5 {
 		t.Fatalf("values = %v / %v, want 231 and -5 (percent)", price.Value, pct.Value)
 	}
-	for _, want := range []string{"苹果 AAPL，价格 $231.00（阈值 $230）", "美东 10:31", "北京 23:31", "行情延迟约 15 秒"} {
+	for _, want := range []string{"苹果 AAPL，价格 $231.00（阈值 $230）", "报价 美东 10:31 · 北京 23:31", "行情延迟约 15 秒"} {
 		if !strings.Contains(price.Message, want) {
 			t.Fatalf("price message %q missing %q", price.Message, want)
 		}
@@ -315,23 +315,25 @@ func TestUSAlertNote(t *testing.T) {
 		now  time.Time
 		want string
 	}{
-		{USQuote{}, soon, "美东 10:31 · 北京 23:31"},
-		{USQuote{Delayed: true, DelaySec: 15}, soon, "美东 10:31 · 北京 23:31 · 行情延迟约 15 秒"},
-		{USQuote{Delayed: true, DelaySec: 900}, at.Add(16 * time.Minute), "美东 10:31 · 北京 23:31 · 行情延迟约 15 分钟"},
-		{USQuote{Delayed: true}, soon, "美东 10:31 · 北京 23:31 · 行情有延迟"},
+		{USQuote{}, soon, ""},
+		{USQuote{Delayed: true, DelaySec: 15}, soon, "行情延迟约 15 秒"},
+		{USQuote{Delayed: true, DelaySec: 900}, at.Add(16 * time.Minute), "行情延迟约 15 分钟"},
+		{USQuote{Delayed: true}, soon, "行情有延迟"},
 		// 报价比现在早 15 分钟以上（不算插件标的延迟）：注明是几分钟前的报价，免得当成刚发生。
-		{USQuote{}, at.Add(14 * time.Minute), "美东 10:31 · 北京 23:31"},
-		{USQuote{}, at.Add(62 * time.Minute), "美东 10:31 · 北京 23:31 · 报价为 62 分钟前"},
-		{USQuote{Delayed: true, DelaySec: 900}, at.Add(31 * time.Minute), "美东 10:31 · 北京 23:31 · 行情延迟约 15 分钟 · 报价为 31 分钟前"},
+		{USQuote{}, at.Add(14 * time.Minute), ""},
+		{USQuote{}, at.Add(62 * time.Minute), "报价为 62 分钟前"},
+		{USQuote{Delayed: true, DelaySec: 900}, at.Add(31 * time.Minute), "行情延迟约 15 分钟 · 报价为 31 分钟前"},
 	} {
 		if got := usAlertNote(tc.q, at, tc.now); got != tc.want {
 			t.Errorf("note = %q, want %q", got, tc.want)
 		}
 	}
-	// 夏令时：美东 10:31 是北京 22:31。
-	dst := nyTime(2027, 6, 1, 10, 31)
-	if got := usAlertNote(USQuote{}, dst, dst); got != "美东 10:31 · 北京 22:31" {
-		t.Errorf("DST note = %q", got)
+	// 站内文案里的两个时间写明是报价的时间；夏令时美东 10:31 是北京 22:31。
+	if got := usQuoteTime(at); got != "报价 美东 10:31 · 北京 23:31" {
+		t.Errorf("quote time = %q", got)
+	}
+	if got := usQuoteTime(nyTime(2027, 6, 1, 10, 31)); got != "报价 美东 10:31 · 北京 22:31" {
+		t.Errorf("DST quote time = %q", got)
 	}
 }
 
@@ -499,5 +501,55 @@ func TestUSChangePctAlertNotHeldByRolloverGuard(t *testing.T) {
 	frame(nyTime(2026, 12, 18, 9, 40), 319, -6)
 	if n := count(); n != 2 {
 		t.Fatalf("same day: %d triggers, want still 2", n)
+	}
+}
+
+// 外发消息里只有一个时间，三个市场同一写法：触发时间写明北京，美股附美东；报价时间只留在站内记录，并写明是报价。
+func TestAlertPushHasOneLabeledTime(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "push-time.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub := NewLiveQuoteHub(nil, nil, func() bool { return true })
+	defer hub.Close()
+	engine := NewAlertEngine(st, hub, nil, time.Now)
+	var pushed []Outgoing
+	engine.send = func(_ context.Context, o Outgoing) { pushed = append(pushed, o) }
+
+	quoted := nyTime(2026, 12, 21, 10, 53) // 报价 23:53，触发在 23:54:10
+	now := quoted.Add(70 * time.Second)
+	extra := store.AlertObserveExtra{PricePrefix: "$", QuoteTime: usQuoteTime(quoted), Note: usAlertNote(USQuote{Delayed: true, DelaySec: 15}, quoted, now)}
+	for _, tc := range []struct {
+		kind, code, name string
+		extra            store.AlertObserveExtra
+		body, when       string
+	}{
+		{"us", "AAPL", "苹果", extra, "苹果 AAPL，价格 $101.00（阈值 $100） · 行情延迟约 15 秒", "触发时间：北京 12-21 23:54:10（美东 10:54）"},
+		{"stock", "600519", "贵州茅台", store.AlertObserveExtra{}, "贵州茅台 600519，价格 101（阈值 100）", "触发时间：北京 12-21 23:54:10"},
+		{"crypto", "BTCUSDT", "", store.AlertObserveExtra{}, "BTCUSDT，价格 101（阈值 100）", "触发时间：北京 12-21 23:54:10"},
+	} {
+		pushed = nil
+		rule, err := st.SavePriceAlert(ctx, store.PriceAlert{Kind: tc.kind, Code: tc.code, Name: tc.name, Metric: "price", Op: "gte", Threshold: 100, CooldownMin: 60, Enabled: true}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, price := range []float64{99, 101} {
+			if err := engine.observeWith(ctx, rule, price, quoted.Add(time.Duration(i-1)*time.Second), now, tc.extra); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(pushed) != 1 || len(pushed[0].Message.Lines) != 2 || pushed[0].Message.Lines[0] != tc.body || pushed[0].Message.Lines[1] != tc.when {
+			t.Fatalf("%s: %+v", tc.kind, pushed)
+		}
+		logs, err := st.PriceAlertLogs(ctx, 1)
+		if err != nil || len(logs) != 1 || strings.Contains(logs[0].Message, "报价 美东 10:53 · 北京 23:53") != (tc.kind == "us") {
+			t.Fatalf("%s 站内记录: %+v %v", tc.kind, logs, err)
+		}
+	}
+	// 北京过了零点，美东还是前一天：带上日期。
+	if got := alertTriggerTime(time.Date(2026, 12, 23, 0, 30, 0, 0, ds.Shanghai), true); got != "触发时间：北京 12-23 00:30:00（美东 12-22 11:30）" {
+		t.Fatalf("after midnight: %q", got)
 	}
 }

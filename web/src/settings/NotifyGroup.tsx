@@ -6,7 +6,7 @@ import { useConfigPatch } from '../hooks/useConfigPatch'
 import { refreshNotifyStatus } from '../hooks/useNotifyStatus'
 import { readNewsPush } from '../newsLogic'
 import { EASIEST_KIND, FEISHU_STEPS, firstChannelKind } from '../notifyChannel'
-import { deliveryView } from '../notifyDelivery'
+import { deliveryView, rawTip } from '../notifyDelivery'
 import { NotifySettings } from '../pages/news/NotifySettings'
 import { ChannelHint } from '../ui/ChannelHint'
 import { useConfirm, useToast } from '../ui/Feedback'
@@ -31,7 +31,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
   const [draft, setDraft] = useState<Draft | null>(null)
   const [draftBusy, setDraftBusy] = useState(false)
   const [draftError, setDraftError] = useState('')
-  const [tests, setTests] = useState<Record<number, { busy: boolean; error?: string; ok?: boolean }>>({})
+  const [tests, setTests] = useState<Record<number, { busy: boolean; error?: string; detail?: string; ok?: boolean }>>({})
   const [dailyBusy, setDailyBusy] = useState(false)
   const [pushOn, setPushOn] = useState(() => readNewsPush(config).enabled)
   const instant = useInstant()
@@ -138,7 +138,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
     setTests((t) => ({ ...t, [c.id]: { busy: true } }))
     try {
       const r = await api.testChannel(c.id)
-      setTests((t) => ({ ...t, [c.id]: { busy: false, ok: !r.error, error: r.error } }))
+      setTests((t) => ({ ...t, [c.id]: { busy: false, ok: !r.error, error: r.error, detail: r.detail } }))
       load()
       refreshNotifyStatus()
     } catch (e) {
@@ -202,7 +202,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
             const summary = (kindOf(c.kind)?.fields ?? []).map((f) => `${f.label}：${c.config[f.key] || '—'}`).join(' · ')
             return (
               <SettingRow key={c.id} title={c.name} badge={!c.enabled ? '已停用' : c.usable === false ? '发不出去' : '已启用'}
-                description={<>{summary ? <Desc text={c.kindLabel} more={summary} /> : c.kindLabel}{t && !t.busy && (t.ok ? <span className="ok-text"> · 测试消息已发出</span> : <span className="bad-text"> · <Desc text="发送失败" more={t.error} /></span>)}</>}
+                description={<>{summary ? <Desc text={c.kindLabel} more={summary} /> : c.kindLabel}{t && !t.busy && (t.ok ? <span className="ok-text"> · 测试消息已发出</span> : <span className="bad-text"> · <Desc text={`发送失败：${t.error}`} more={rawTip(t.detail)} /></span>)}</>}
                 control={<>
                   <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" disabled={t?.busy} onClick={() => { void test(c) }}><Send className="h-3.5 w-3.5" aria-hidden />{t?.busy ? '发送中…' : '发测试消息'}</button>
                   <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs" disabled={!!draft} onClick={() => startEdit(c)}>编辑</button>
@@ -263,7 +263,7 @@ export function NotifyGroup({ config, onConfig, onAudit }: { config: AppConfig |
                       <td className="mono nowrap">{bjDateTime(d.createdAt)}</td>
                       <td>{d.title}</td>
                       <td>{d.channel}</td>
-                      <td className="small"><span className={v.tone === 'bad' ? 'bad-text font-semibold' : v.tone === 'ok' ? 'ok-text' : 'text-[var(--warn)]'}>{v.text}</span>{v.detail && <span className="muted"> · {v.detail}</span>}</td>
+                      <td className="small"><span className={v.tone === 'bad' ? 'bad-text font-semibold' : v.tone === 'ok' ? 'ok-text' : 'text-[var(--warn)]'}>{v.text}</span>{v.detail && <span className="muted"> · <Desc text={v.detail} more={v.raw} /></span>}</td>
                     </tr>
                   )
                 })}

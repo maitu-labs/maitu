@@ -40,14 +40,15 @@ func (b *Bot) Send(ctx context.Context, m notify.Message) error {
 	body := map[string]any{"chat_id": b.chatID, "text": m.Text(), "disable_web_page_preview": true}
 	var resp struct {
 		OK          bool   `json:"ok"`
+		ErrorCode   int    `json:"error_code"`
 		Description string `json:"description"`
 	}
-	// 非 2xx 时（如 chat 不存在返回 400）错误信息里带有响应体中的 description
+	// 非 2xx 时（如 chat 不存在返回 400）由 PostJSON 按响应体里的 description 说明原因
 	if err := notify.PostJSON(ctx, b.http, b.base+"/bot"+b.token+"/sendMessage", body, &resp); err != nil {
 		return err
 	}
 	if !resp.OK {
-		return fmt.Errorf("Telegram 返回错误：%s", resp.Description)
+		return notify.PlatformError("Telegram", resp.ErrorCode, resp.Description, 429)
 	}
 	return nil
 }

@@ -431,6 +431,8 @@ export type NotifyStatus = { state: 'none' | 'disabled' | 'broken' | 'failing' |
 export type NotifyDelivery = {
   id: number; category: string; channelId: number; channel: string; title: string
   status: 'pending' | 'sending' | 'sent' | 'failed'; attempts: number; error?: string
+  /** 对方返回的原文（服务端已擦掉渠道地址与密钥），只放悬停。 */
+  detail?: string
   createdAt: number; updatedAt: number; nextAt: number; expiresAt: number
 }
 export type NotifyState = {
