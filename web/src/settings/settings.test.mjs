@@ -236,7 +236,7 @@ test('v5 W10: the modules group has a “美股（由插件提供）” row that
 })
 
 test('v5 W10: settings pages render no group-level explanations and no resident “改了就生效” line', async () => {
-  for (const file of ['settings/SettingsPage.tsx', 'settings/NotifyGroup.tsx', 'settings/DataSyncGroup.tsx', 'settings/CryptoSettings.tsx', 'settings/NetworkGroup.tsx', 'settings/StorageGroup.tsx', 'settings/SecurityGroup.tsx', 'settings/GeneralSettings.tsx', 'settings/RiskMapSettings.tsx', 'ModuleSwitches.tsx']) {
+  for (const file of ['settings/SettingsPage.tsx', 'settings/NotifyGroup.tsx', 'settings/DataSyncGroup.tsx', 'settings/CryptoSettings.tsx', 'settings/NetworkGroup.tsx', 'settings/StorageGroup.tsx', 'settings/SecurityGroup.tsx', 'settings/GeneralSettings.tsx', 'settings/RiskMapSettings.tsx', 'settings/ModuleSwitches.tsx']) {
     const text = await readFile(join(SRC, file), 'utf8')
     assert.doesNotMatch(text, /<SettingGroup[^>]*\sdescription="/, `${file}: group descriptions go into ⓘ`)
     assert.doesNotMatch(text, /5 秒内可以撤销/, `${file}: the undo hint is a one-time toast now`)

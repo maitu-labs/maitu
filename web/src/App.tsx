@@ -3,7 +3,7 @@ import { Bot, Gauge, LogOut, Menu, Monitor, Moon, Search, Sun, X } from 'lucide-
 import { api, setUnauthorizedHandler } from './api'
 import { useTheme } from './theme'
 import type { PaletteAction } from './CommandPalette'
-import Login from './Login'
+import Login from './pages/login/Login'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import { SpinnerBlock } from './ui/StateViews'
 import { OverviewDataContext } from './overviewContext'
@@ -41,7 +41,7 @@ import { usePrefetch } from './hooks/usePrefetch'
 const TodayPage = lazy(() => import('./pages/today/TodayPage'))
 const CloudPage = lazy(() => import('./pages/cloud/CloudPage')) // v4 P6
 const ValuationPage = lazy(() => import('./pages/research/ValuationPage'))
-const DataPage = lazy(() => import('./DataPage'))
+const DataPage = lazy(() => import('./pages/data/DataPage'))
 const StrategyHome = lazy(() => import('./pages/strategy/StrategyHome'))
 // v6：策略库（W6）、策略编辑页与高级工具（W6）、一句话建策略（W4b）。旧的“策略回测”页在 W7 删掉，旧地址跳到这几页。
 const LibraryPage = lazy(() => import('./pages/strategy/library/LibraryPage'))
@@ -49,16 +49,16 @@ const LibraryPage = lazy(() => import('./pages/strategy/library/LibraryPage'))
 const StrategyEditPage = lazy(() => import('./pages/strategy/edit/EditPage'))
 const StrategyToolsPage = lazy(() => import('./pages/strategy/edit/ToolsPage'))
 const DraftPage = lazy(() => import('./pages/strategy/draft/DraftPage'))
-const Settings = lazy(() => import('./Settings'))
-const Plugins = lazy(() => import('./Plugins'))
-const Portfolio = lazy(() => import('./Portfolio'))
+const Settings = lazy(() => import('./settings/Settings'))
+const Plugins = lazy(() => import('./pages/plugins/Plugins'))
+const Portfolio = lazy(() => import('./pages/portfolio/Portfolio'))
 const Quote = lazy(() => import('./pages/watch/WatchPage'))
 const USPage = lazy(() => import('./pages/us/USPage')) // v5 W2：美股一级入口 #/us
-const Screener = lazy(() => import('./Screener'))
-const Sim = lazy(() => import('./Sim'))
-const NotesPage = lazy(() => import('./NotesPage'))
-const Crypto = lazy(() => import('./Crypto'))
-const Predict = lazy(() => import('./Predict'))
+const Screener = lazy(() => import('./pages/screener/Screener'))
+const Sim = lazy(() => import('./pages/portfolio/Sim'))
+const NotesPage = lazy(() => import('./pages/notes/NotesPage'))
+const Crypto = lazy(() => import('./pages/crypto/Crypto'))
+const Predict = lazy(() => import('./pages/predict/Predict'))
 const NewsPage = lazy(() => import('./pages/news/NewsPage'))
 const FactorsPage = lazy(() => import('./pages/research/FactorsPage'))
 // P10-C1：AI 副驾抽屉只在打开时加载。

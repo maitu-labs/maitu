@@ -1,0 +1,75 @@
+// V3 首次初始化进度的纯展示逻辑（无 React 依赖，供 node --test 直接导入）。
+import type { InitPhase, InitPhaseState, InitStatus } from '../../api/types'
+
+export const INIT_PHASE_STATE_TEXT: Record<InitPhaseState, string> = {
+  pending: '等待中',
+  running: '进行中',
+  done: '已完成',
+  partial: '部分完成，稍后自动重试',
+  failed: '多次重试仍失败',
+  skipped: '已跳过',
+}
+
+/** 初始化进行中或暂停时需要展示进度。 */
+export function initVisible(status: InitStatus | null | undefined): boolean {
+  return status?.state === 'running' || status?.state === 'paused'
+}
+
+/**
+ * 各阶段“有结果”的状态签名：某个阶段结束（含部分完成），或部分完成的阶段重试后变成完成时签名会变，
+ * 页面据此重新加载数据。只比较数量会漏掉“部分完成 → 完成”。
+ */
+export function initSettledSignature(status: InitStatus | null | undefined): string {
+  return (status?.phases ?? [])
+    .filter((phase) => phase.state === 'done' || phase.state === 'partial' || phase.state === 'skipped' || phase.state === 'failed')
+    .map((phase) => `${phase.key}:${phase.state}`)
+    .join(',')
+}
+
+export function formatDuration(seconds: number | undefined): string {
+  const s = Math.round(seconds ?? 0)
+  if (s <= 0) return ''
+  if (s >= 3600) return `约 ${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`
+  if (s >= 60) return `约 ${Math.ceil(s / 60)} 分钟`
+  return `约 ${s} 秒`
+}
+
+/** 有进度条的阶段：全市场日线（只）与行业分类（个行业）。 */
+export function initHasProgress(phase: InitPhase): boolean {
+  return (phase.key === 'stocks' || phase.key === 'boards') && phase.state !== 'done' && phase.state !== 'skipped' && initPhasePercent(phase) !== null
+}
+
+/** 全市场日线、行业分类的完成比例（0–100）；没有清单时返回 null。 */
+export function initPhasePercent(phase: InitPhase): number | null {
+  if (!phase.total || phase.total <= 0) return null
+  return Math.max(0, Math.min(100, Math.round(((phase.done ?? 0) / phase.total) * 100)))
+}
+
+/** 一行结论：现在在做什么、做到哪了。 */
+export function initHeadline(status: InitStatus): string {
+  const total = status.phases.length
+  const settled = status.phases.filter((phase) => phase.state === 'done' || phase.state === 'skipped').length
+  const current = status.phases.find((phase) => phase.key === status.current) ?? status.phases.find((phase) => phase.state === 'running')
+  switch (status.state) {
+    case 'running':
+      return current ? `正在初始化：${current.label}（已完成 ${settled}/${total} 个阶段）` : `初始化进行中（已完成 ${settled}/${total} 个阶段）`
+    case 'paused':
+      return `初始化已暂停（已完成 ${settled}/${total} 个阶段），已写入的数据保留`
+    case 'done':
+      return status.phases.some((phase) => phase.state === 'failed') ? '初始化结束，个别阶段未成功' : '初始化完成'
+    default:
+      return status.needed ? '还没有核心历史数据，需要先初始化' : '数据已就绪'
+  }
+}
+
+/** 某个阶段的说明：进度、预计耗时或最近的结果。 */
+export function initPhaseNote(phase: InitPhase, status: InitStatus): string {
+  if (phase.key === 'stocks' && phase.total && phase.state !== 'done' && phase.state !== 'skipped') {
+    const eta = formatDuration(status.etaSec)
+    return `已有日线 ${phase.done ?? 0} / ${phase.total} 只${eta ? ` · 预计还需${eta}` : ''}`
+  }
+  const expected = phase.estimate.startsWith('约') ? `预计${phase.estimate}` : `预计 ${phase.estimate}`
+  if (phase.state === 'pending') return expected
+  if (phase.state === 'running') return phase.detail || expected
+  return phase.detail ?? ''
+}

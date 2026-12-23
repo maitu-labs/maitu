@@ -16,21 +16,21 @@ export const ROUTE_MODULES: Record<string, string> = {
   quote: 'pages/watch/WatchPage',
   us: 'pages/us/USPage', // v5 W2
   news: 'pages/news/NewsPage',
-  screener: 'Screener',
+  screener: 'pages/screener/Screener',
   library: 'pages/strategy/library/LibraryPage', // v6-W7：旧“策略回测”页删掉，策略默认落在策略库
   'strategy-edit': 'pages/strategy/edit/EditPage',
   'strategy-new': 'pages/strategy/draft/DraftPage',
   signals: 'pages/strategy/StrategyHome',
-  sim: 'Sim',
-  portfolio: 'Portfolio',
+  sim: 'pages/portfolio/Sim',
+  portfolio: 'pages/portfolio/Portfolio',
   valuation: 'pages/research/ValuationPage',
   factors: 'pages/research/FactorsPage',
-  notes: 'NotesPage',
-  crypto: 'Crypto',
-  predict: 'Predict',
-  data: 'DataPage',
-  plugins: 'Plugins',
-  settings: 'Settings',
+  notes: 'pages/notes/NotesPage',
+  crypto: 'pages/crypto/Crypto',
+  predict: 'pages/predict/Predict',
+  data: 'pages/data/DataPage',
+  plugins: 'pages/plugins/Plugins',
+  settings: 'settings/Settings',
 }
 
 /** 注入页面的预加载表：f 为去重后的文件列表（站点绝对路径），p 为页面 → 文件下标，r 为 hash 前缀 → 页面。 */

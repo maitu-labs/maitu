@@ -5,8 +5,8 @@ import { replaceHashQuery } from '../../../hashRoute'
 import { PageHeader } from '../../../ui/PageHeader'
 import { BACKTEST_WORKBENCHES } from '../workbenches'
 
-const TemperatureLab = lazy(() => import('../../../TemperatureLab'))
-const ComboWorkbench = lazy(() => import('../../../ComboWorkbench'))
+const TemperatureLab = lazy(() => import('../backtest/TemperatureLab'))
+const ComboWorkbench = lazy(() => import('../backtest/ComboWorkbench'))
 
 type Tool = 'lab' | 'combo'
 const readTool = (): Tool => (new URLSearchParams(location.hash.split('?')[1] ?? '').get('tool') === 'combo' ? 'combo' : 'lab')

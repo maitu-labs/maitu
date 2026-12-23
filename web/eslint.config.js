@@ -89,7 +89,7 @@ export default [
     rules: { 'no-restricted-syntax': ['error', ...NO_HTML_INJECTION] },
   },
   {
-    files: ['**/src/CryptoPerpPanel.js', '**/src/PredictEventDetail.js'],
+    files: ['**/src/pages/crypto/CryptoPerpPanel.js', '**/src/pages/predict/PredictEventDetail.js'],
     rules: { 'no-restricted-syntax': syntax(...NO_HEX_COLORS) },
   },
   {
@@ -99,7 +99,7 @@ export default [
   },
   {
     // 预测市场首页与路由只能懒加载 PMSim（事件详情页内的下单票据除外，它本身已懒加载）。
-    files: ['**/src/Predict.js', '**/src/PredictHome.js'],
+    files: ['**/src/pages/predict/Predict.js', '**/src/pages/predict/PredictHome.js'],
     rules: { 'no-restricted-imports': imports({ regex: '^\\./PMSim(\\.[jt]sx?)?$', caseSensitive: true, message: 'PMSim 必须懒加载。' }) },
   },
   {

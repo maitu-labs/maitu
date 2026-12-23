@@ -102,7 +102,7 @@ test('推荐先配飞书；没有飞书渠道时用第一种', () => {
 test('会外发的各处都用同一个组件，没有自己再数一遍渠道', () => {
   const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
   assert.equal(read('./PriceAlerts.tsx').match(/<ChannelHint feature="alert" \/>/g)?.length, 2, '设告警表单和规则表各一处')
-  for (const [file, feature] of [['./StrategyWatch.tsx', 'strategy'], ['./PMArbQueue.tsx', 'pmProposal'], ['./pages/strategy/StrategyHome.tsx', 'timing'], ['./pages/news/NotifySettings.tsx', 'news'], ['./settings/NotifyGroup.tsx', 'auto']]) {
+  for (const [file, feature] of [['./pages/strategy/backtest/StrategyWatch.tsx', 'strategy'], ['./pages/predict/PMArbQueue.tsx', 'pmProposal'], ['./pages/strategy/StrategyHome.tsx', 'timing'], ['./pages/news/NotifySettings.tsx', 'news'], ['./settings/NotifyGroup.tsx', 'auto']]) {
     assert.match(read(file), new RegExp(`<ChannelHint feature="${feature}"`), file)
   }
   assert.doesNotMatch(read('./settings/NotifyGroup.tsx'), /filter\(\(c\) => c\.enabled\)/)

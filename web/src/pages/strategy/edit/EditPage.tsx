@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { strategyApi } from '../../../api/endpoints'
-import { parseEditPrefill } from '../../../backtestRoute'
+import { parseEditPrefill } from '../backtest/backtestRoute'
 import { HOME_STRATEGY_KEY, pageHref } from '../../../navigationModel'
 import { PageHeader } from '../../../ui/PageHeader'
 import StrategyEditor from './StrategyEditor'

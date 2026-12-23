@@ -1,4 +1,4 @@
-import type { Workbench } from '../../backtestRoute'
+import type { Workbench } from './backtest/backtestRoute'
 
 /**
  * v5 W8（方案 5.1、6.6）：策略回测的 6 个工作台。回测页的分段控件和信号战绩页的回测入口共用这一份；

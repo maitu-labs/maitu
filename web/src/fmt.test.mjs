@@ -60,7 +60,7 @@ test('beijingStamp formats epoch ms in Asia/Shanghai', async () => {
 
 test('crypto page does not format times as UTC', async () => {
   const { readFileSync } = await import('node:fs')
-  const src = readFileSync(new URL('./Crypto.tsx', import.meta.url), 'utf8')
+  const src = readFileSync(new URL('./pages/crypto/Crypto.tsx', import.meta.url), 'utf8')
   assert.doesNotMatch(src, /toISOString\(\)\.slice/)
   assert.doesNotMatch(src, /tz: 0\b/)
 })

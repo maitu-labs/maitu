@@ -3,7 +3,7 @@ import { ArrowLeft, Copy, MoreHorizontal, Pencil, Save, Wand2 } from 'lucide-rea
 import { draftApi, strategyApi, strategySpecBody } from '../../../api/endpoints'
 import type { SimBindingMode } from '../../../api'
 import type { CustomSpec, FullParams, MultiFactorSpec, RotationSpec, StrategyItem, StrategyKind } from '../../../api/types'
-import type { BacktestTarget } from '../../../backtestRoute'
+import type { BacktestTarget } from '../backtest/backtestRoute'
 import { pageHref } from '../../../navigationModel'
 import { useConfirm, useToast } from '../../../ui/Feedback'
 import { HelpTip } from '../../../ui/HelpTip'
@@ -20,10 +20,10 @@ import '../library/library.css'
 
 // v6-W6（方案 6.2）：策略编辑页。四种 kind 共用一个页头（名称、类型、来源、版本、首页在用、复制并修改、保存、设为首页在用、
 // 上模拟盘跟踪），下面是各自原有的工作台；工作台只去掉了模板区、已保存下拉和自己的保存按钮，回测请求的参数和默认值不动。
-const ThermoWorkbench = lazy(() => import('../../../Backtest').then((m) => ({ default: m.ThermoWorkbench })))
-const CustomStrategy = lazy(() => import('../../../CustomStrategy'))
-const RotationStrategy = lazy(() => import('../../../RotationStrategy'))
-const MultiFactorBacktest = lazy(() => import('../../../MultiFactorBacktest'))
+const ThermoWorkbench = lazy(() => import('../backtest/Backtest').then((m) => ({ default: m.ThermoWorkbench })))
+const CustomStrategy = lazy(() => import('../backtest/CustomStrategy'))
+const RotationStrategy = lazy(() => import('../backtest/RotationStrategy'))
+const MultiFactorBacktest = lazy(() => import('../backtest/MultiFactorBacktest'))
 
 /** 旧地址带进来的预填（只给新建用）：自定义回测的标的、轮动池、选股带来的多因子条件。 */
 export type EditorPrefill = { target?: BacktestTarget; pool?: string[]; mf?: Partial<MultiFactorSpec> }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type AppConfig } from '../api'
 import { useConfigPatch } from '../hooks/useConfigPatch'
-import { DEFAULT_PERP_SYMBOLS, PERP_VENUES, parseList, readPerpForm, validatePerpForm } from '../settingsConfig'
+import { DEFAULT_PERP_SYMBOLS, PERP_VENUES, parseList, readPerpForm, validatePerpForm } from './settingsConfig'
 import { Segmented } from '../ui/Segmented'
 import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow, SwitchRow } from '../ui/SettingRow'

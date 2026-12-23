@@ -1,7 +1,7 @@
 // v6 W5（方案 6.5、D9）：持仓页分层的展示逻辑——页内分段、持仓来源、今日待办、持仓动态与调仓预览的“目标之外 / 不会动”两组持仓。
 // 纯函数，node --test 见 portfolioModel.test.mjs。只读接口返回的数据，不改任何下单、撤单、风控的请求与校验。
 import type { RebalanceScopeInfo, SimHoldingOwners, SimOrder, SimPosition, SimProposal, SimRebalanceScopedBody } from '../../api'
-import type { HoldingRow } from '../../simHoldings.ts'
+import type { HoldingRow } from './simHoldings.ts'
 
 // ---------- 页内分段：持仓 ｜ 策略跟踪 ｜ 复盘 ｜ 目标组合 ----------
 

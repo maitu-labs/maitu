@@ -7,7 +7,7 @@ import { SecName } from '../../ui/SecName'
 import { pageHref } from '../../navigationModel'
 import { safeExternalURL } from '../../newsLogic'
 import { eventTypeLabel, syncSummary } from '../../eventCalendarView'
-import { holdingEventsView } from '../../simHoldings'
+import { holdingEventsView } from './simHoldings'
 import { NOTHING_TODO, holdingFeed, proposalTitle, todayTodo, type SourcedProposal } from './portfolioModel'
 import { ProposalDrawer } from './RebalanceDrawer'
 

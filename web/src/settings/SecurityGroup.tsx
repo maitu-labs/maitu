@@ -5,7 +5,7 @@ import { MIN_PASSWORD_CHARS, passwordTooShort } from '../loginWait'
 import { useConfirm, useToast } from '../ui/Feedback'
 import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow } from '../ui/SettingRow'
-import WorkspaceTransfer from '../WorkspaceTransfer'
+import WorkspaceTransfer from './WorkspaceTransfer'
 import { settingText } from './settingsIndex'
 import { Desc } from './SettingInfo'
 
