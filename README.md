@@ -12,7 +12,7 @@
 
 ## 快速开始
 
-需要一台装了 Docker 的 Linux 机器，内存 2 GB 以上，磁盘留出 5 GB。
+需要一台装了 Docker 的 Linux 机器（x86 或 ARM 都行），内存 2 GB 以上，磁盘留出数据量的两倍以上：全市场数据取齐后有好几 GB，升级前还要再备份一份。
 
 ```bash
 mkdir -p maitu/data && cd maitu && sudo chown 65532:65532 data
@@ -33,16 +33,26 @@ sleep 5; sudo cat data/setup-token
 | 几分钟 | 市场温度、估值、仓位建议、看盘、搜索、云图 |
 | 几小时，后台进行 | 全市场选股、市场广度、因子研究。几千只证券要逐只取历史日线，可以暂停，重启后接着来 |
 
-**两种镜像怎么选：** 默认用上面的普通版（`:latest`，SQLite 引擎）；全市场数据多、常跑回测和多因子的，用 DuckDB 版（把 `:latest` 换成 `:latest-duckdb`）。两种的数据文件不能直接互换，最好一开始就选定：普通版换到 DuckDB 版时，第一次启动会自动转换，但可能要几个小时；DuckDB 版不能换回普通版。换之前先备份，做法见[部署说明第 3 节](docs/deploy.md#3-数据备份)。
+**8080 被别的程序占用了？** 先运行 `docker rm maitu`，再把命令里的 `-p 127.0.0.1:8080:8080` 改成 `-p 127.0.0.1:8090:8080`，之后打开 <http://127.0.0.1:8090>。
 
-想确认程序正常，运行 `docker exec maitu /usr/local/bin/mt healthcheck`，或者看 `http://127.0.0.1:8080/healthz` 有没有响应。
+**网页打不开？** 先运行 `docker logs --tail 20 maitu`，最后几行会写明原因。想确认程序正常，运行 `docker exec maitu /usr/local/bin/mt healthcheck`。
 
-> **设置口令之前，不要把端口开放到公网。** 上面的命令只允许本机访问。程序装在远程服务器上时，先在自己电脑上运行 `ssh -L 8080:127.0.0.1:8080 用户名@服务器`，再打开同一个地址。
+> **设置登录口令之前，不要把端口开放到公网。** 上面的命令只允许本机访问。程序装在远程服务器上时，先在自己电脑上运行 `ssh -L 8080:127.0.0.1:8080 用户名@服务器`，再打开同一个地址。
+
+<details>
+<summary><b>两种镜像怎么选</b>（多数人用上面默认的就行）</summary>
+
+- **普通版**（`:latest`，SQLite 引擎）：默认用这个。
+- **DuckDB 版**（把 `:latest` 换成 `:latest-duckdb`）：全市场数据多、常跑回测和多因子的用这个。
+
+两种的数据文件不能直接互换，最好一开始就选定。普通版换到 DuckDB 版时，第一次启动会自动转换，可能要几个小时。**这期间网页打不开，用 `docker logs -f maitu` 看进度，不要中途停掉或换回普通版。** DuckDB 版不能换回普通版。换之前先备份，做法见[部署说明第 3 节](docs/deploy.md#3-数据备份)。
+
+</details>
 
 <details>
 <summary><b>不用 Docker：直接运行单个程序文件</b></summary>
 
-从 [Releases](https://github.com/maitu-labs/maitu/releases) 下载对应系统的压缩包（Linux、Windows、Apple 芯片的 macOS）和 `SHA256SUMS.txt`，核对后解压运行。以 Linux 为例：
+从 [Releases](https://github.com/maitu-labs/maitu/releases) 下载对应系统的压缩包（Linux、Windows、Apple 芯片的 macOS）和 `SHA256SUMS.txt`，核对后解压运行。压缩包里有三个文件：程序 `mt`（Windows 是 `mt.exe`）、`LICENSE` 和 `THIRD_PARTY_NOTICES`。以 Linux 为例，ARM 机器把 `linux_amd64` 换成 `linux_arm64`：
 
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
@@ -52,12 +62,25 @@ tar -xzf mt_*_linux_amd64.tar.gz
 
 浏览器打开 <http://127.0.0.1:8080>。在本机直接访问不需要初始化令牌。数据存在当前目录的 `data/` 里。
 
+启动失败时看窗口里最后一行。写着 `address already in use` 就是 8080 被占用了，换个端口：`./mt serve -listen 127.0.0.1:8090`，之后打开 <http://127.0.0.1:8090>。以后每次启动都要带上这个参数。
+
 </details>
 
 <details>
 <summary><b>用 Docker Compose</b></summary>
 
 仓库里的 [docker-compose.yml](docker-compose.yml) 可以直接用，步骤见[部署说明第 1 节](docs/deploy.md#1-docker-compose推荐)。
+
+这样装的容器不叫 `maitu`，本页后面的 `docker … maitu` 命令要换成下面的写法，在 `docker-compose.yml` 所在的目录里运行：
+
+| 要做的事 | 命令 |
+|---|---|
+| 停止、启动 | `docker compose stop`、`docker compose start` |
+| 看日志 | `docker compose logs --tail 20 mt`，持续看加 `-f` |
+| 自检 | `docker compose exec mt /usr/local/bin/mt healthcheck` |
+| 升级 | 先 `docker compose stop` 并备份 `data`，再 `docker compose pull && docker compose up -d` |
+| 忘了登录口令、恢复备份 | 步骤相同，只把其中的 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
+| 换端口 | 把 `docker-compose.yml` 里的 `127.0.0.1:8080:8080` 改成 `127.0.0.1:8090:8080`，再 `docker compose up -d` |
 
 </details>
 
@@ -71,13 +94,13 @@ tar -xzf mt_*_linux_amd64.tar.gz
 | **选股** | 按价格、涨跌幅、市值、估值、质量、红利、动量等条件筛全市场，可以只看某个板块，也可以用一句话描述条件；能看这组条件过去的表现 |
 | **资讯** | 汇总十来个快讯和公告来源，相同的新闻合并，按重要程度弹出；带业绩预告、解禁、增减持日历 |
 | **策略** | 内置 13 条策略，也可以自己建，或者写一句话生成。每条都能回测，并做防止“只在历史上好看”的体检。回测成绩和上线以来的真实成绩分开显示 |
-| **持仓** ＊ | A 股模拟盘：按 T+1、整手、佣金、印花税撮合，一个账户可以同时跟踪多条策略，下单前强制过风控，有一键暂停 |
+| **持仓** ＊（开关叫“模拟交易”） | A 股模拟盘：按 T+1、整手、佣金、印花税撮合，一个账户可以同时跟踪多条策略，下单前强制过风控，有一键暂停 |
 | **研究** | 指数估值、因子研究、研究笔记 ＊ |
 | **美股**（装插件后出现） | 美股报价、分时、日 K、估值、财报日和价格告警。只做行情和描述，不给买入信号 |
 | **加密** ＊ | 币安、OKX 的现货与永续行情、资金费率、持仓量；Polymarket 预测市场的行情和模拟交易 |
 | **AI 助手**（填了模型才用） | 解释今天发生了什么、诊断个股、挑策略的毛病。只能读数据，不能下单，也不能改设置 |
 
-带 ＊ 的默认关闭，在“系统设置 → 功能模块”里打开。
+带 ＊ 的默认关闭，在“系统设置 → 功能模块”里打开。“持仓”一直在顶部导航里，没打开时点进去也能直接启用。
 
 <table>
 <tr>
@@ -128,12 +151,22 @@ tar -xzf mt_*_linux_amd64.tar.gz
 升级时程序会自动转换数据，**之后旧版本可能拒绝打开这份数据**，所以先备份。在快速开始建的 `maitu` 目录里：
 
 ```bash
-docker stop maitu && sudo cp -a data "data-backup-$(date +%Y%m%d)"
+docker stop maitu && sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"
 docker pull ghcr.io/maitu-labs/maitu:latest && docker rm maitu
 docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
 ```
 
-备份里有你的 AI 密钥和机器人地址，存到别处之前先加密。反向代理、HTTPS、自动备份、恢复步骤见[部署说明](docs/deploy.md)。
+要恢复时，把第二行的目录名换成你的备份：
+
+```bash
+docker stop maitu && sudo mv data data-old
+sudo cp -a data-backup-20260101-0930 data
+docker start maitu
+```
+
+确认没问题后再删 `data-old`。如果是升级后想退回旧版本，恢复之后还要用旧版本的镜像（例如 `:v1.0.0`）重建容器，否则新版本一启动又会转换一次。
+
+备份里有你的 AI 密钥和机器人地址，存到别处之前先加密。反向代理、HTTPS、每天自动备份见[部署说明](docs/deploy.md)。
 
 ## 接入外部 AI 工具（MCP）
 
@@ -177,10 +210,11 @@ flowchart LR
 
 **选股页说数据不足。** 全市场日线还没取完，进度在首页和数据健康页。
 
-**忘了口令。** 重新设一个就行，其他数据不受影响。设好新口令后，所有设备上原来的登录都会失效，要用新口令重新登录。
+<a id="forgot-password"></a>
+**忘了登录口令。** 重新设一个就行，其他数据不受影响。设好新口令后，所有设备上原来的登录都会失效，要用新口令重新登录。
 
 <details>
-<summary>Docker 安装：重设口令的步骤</summary>
+<summary>Docker 安装：重设登录口令的步骤</summary>
 
 在快速开始建的 `maitu` 目录里依次运行。镜像里没有 `sqlite3`，要装在宿主机上（Debian、Ubuntu：`sudo apt install sqlite3`）。
 
@@ -197,7 +231,7 @@ sleep 5; sudo cat data/setup-token
 </details>
 
 <details>
-<summary>单文件程序：重设口令的步骤</summary>
+<summary>单文件程序：重设登录口令的步骤</summary>
 
 1. 停掉正在运行的 `mt`（在它的窗口里按 Ctrl+C）。
 2. 在程序所在的目录里运行下面两行。没有 `sqlite3` 的话先装上，Windows 可以从 [sqlite.org](https://www.sqlite.org/download.html) 下载命令行工具；Windows 上备份直接在文件管理器里复制 `data` 文件夹里的 `mt.db`。

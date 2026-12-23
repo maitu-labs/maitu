@@ -7,7 +7,7 @@
 > 功能与 DuckDB 引擎基本相同，大范围回测和因子计算慢一些，不支持 Parquet 快照导出。全市场数据多、常跑回测和多因子的，用 DuckDB 版：`:latest-duckdb` / `:vX.Y.Z-duckdb`（启动日志显示 `分析引擎: duckdb`）。
 > 两种的数据文件不能直接互换，换之前先看第 3 节。`:main` / `:sha-<7位>` 是开发版的 DuckDB 镜像，给项目自己的测试机用（第 7.1 节）。
 
-> ⚠️ **首次初始化管理员口令前，不要把端口暴露到公网。** 新实例在设置口令之前，谁先访问谁就能设置口令。
+> ⚠️ **首次设置登录口令前，不要把端口暴露到公网。** 新实例在设置登录口令之前，谁先访问谁就能设置。
 
 ## 1. Docker Compose（推荐）
 
@@ -24,16 +24,16 @@ docker compose up -d
 docker compose logs -f mt        # 确认“分析引擎: …”和监听地址
 ```
 
-**初始化口令**：端口只绑在服务器本机，从自己电脑上通过 SSH 隧道或 Tailscale 等内网通道访问：
+**设置登录口令**：端口只绑在服务器本机，从自己电脑上通过 SSH 隧道或 Tailscale 等内网通道访问：
 
 ```bash
 ssh -L 8080:127.0.0.1:8080 <user>@<server>
-# 然后在本机浏览器打开 http://127.0.0.1:8080 设置管理员口令
+# 然后在本机浏览器打开 http://127.0.0.1:8080 设置登录口令
 ```
 
 **初始化令牌（setup token）**：尚未设置口令时，`mt serve` 启动时在数据目录生成一次性令牌文件 `setup-token`（权限 0600），日志只提示文件路径，不打印令牌本身。Docker 部署时在宿主机直接读挂载卷里的文件：`sudo cat data/setup-token`，把内容填进初始化页面。设置成功后文件自动删除、令牌失效。口令设置前重启会沿用已有令牌（文件必须是普通文件、权限不对组和其他用户开放、内容格式正确，否则重新生成）；想作废令牌时，停服务后删除该文件再启动。只有本机回环直连（未经反向代理、未开 `-trust-proxy`）的请求可以免令牌，`mt serve -setup-loopback=false` 可关闭这项放行。Docker 的端口映射到容器内时来源不是回环，因此始终需要令牌。
 
-口令设置完成后，再按第 2 节配置反代，对外提供 HTTPS。
+登录口令设置完成后，再按第 2 节配置反代，对外提供 HTTPS。
 
 常用参数（写在 compose 的 `command` 里，例如 `command: ["serve", "-trust-proxy", "-log", "/app/data/serve.log"]`）：
 
@@ -60,7 +60,7 @@ ssh -L 8080:127.0.0.1:8080 <user>@<server>
 - 已登录的会话不受影响；登录后的口令确认（改口令、装插件、签发令牌、备份）单独计数、单独排队。
 - 页面会写明原因并倒计时；接口返回 `reason`（`source` / `network` / `slow` / `busy`）、`retryAfterSec` 与 `Retry-After` 头。
 - 失败次数在“设置 → 操作记录 → 登录与密码”里看：开始放慢时立即记一条，之后最多每 30 分钟汇总一条，含错误次数、来源数、次数最多的来源和被拦次数；打开操作记录时会先写入最新的次数。
-- 新设的口令至少 10 位，并拒绝约 1000 个常见口令；已有口令不受影响。经 Cloudflare 暴露时仍建议加 Access（见第 2.1 节）。
+- 新设的登录口令至少 10 位，并拒绝约 1000 个常见口令；已有的不受影响。经 Cloudflare 暴露时仍建议加 Access（见第 2.1 节）。
 
 ## 2. Caddy 反代（自动 HTTPS）
 
@@ -88,7 +88,7 @@ mt.example.com {
 
 `cloudflared` 跑在宿主机、转发到回环端口时，程序看到的来源都是 docker 网关，不配置的话所有公网访客共用一个登录限速桶，别人输错口令会把管理员的新登录一起挡住。步骤（测试机的完整版本见 `deploy/README-deploy.md` 第七节）：
 
-1. 先经 SSH 隧道或本机设好管理员口令，再开隧道。
+1. 先经 SSH 隧道或本机设好登录口令，再开隧道。
 2. cloudflared ingress 的 `service` 指向 `http://127.0.0.1:<宿主机端口>`，不要改写 Host（不设 `httpHostHeader`）。
 3. `MT_ALLOWED_HOSTS=<你的域名>`。
 4. 查出容器所在 docker 网络的网段：`docker network ls` 找到网络名，再 `docker network inspect <网络名> --format '{{range .IPAM.Config}}{{.Subnet}} gw={{.Gateway}}{{"\n"}}{{end}}'`。
@@ -106,7 +106,26 @@ Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可�
 
 ## 3. 数据备份
 
-数据目录下有三个库：
+**最简单的办法是停下来整个目录一起备份**，两种镜像都适用，也包含插件。在 compose 所在的目录里：
+
+```bash
+docker compose stop
+sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"
+docker compose start
+```
+
+恢复时把第三行的目录名换成你的备份，确认没问题后再删 `data-old`：
+
+```bash
+docker compose stop
+sudo mv data data-old
+sudo cp -a data-backup-20260101-0930 data
+docker compose start
+```
+
+用 README 的 `docker run` 安装的，把 `docker compose stop` / `start` 换成 `docker stop maitu` / `docker start maitu`。
+
+不想停服务时，可以逐个备份数据库文件，也适合每天自动跑。数据目录下有三个库：
 
 | 文件 | 内容 | 备份方式 |
 |---|---|---|
@@ -127,11 +146,23 @@ done
 ```
 
 - 每天 23:30 备份（在 22:00 调度截止之后），保留 14 天，异地保存前用 `zstd -T0` 压缩。
-- **备份文件含敏感数据**：`mt.db` 中有 AI 密钥、推送渠道的 Webhook 与 Secret、管理员口令哈希。异地备份必须先加密（例如 `age` 或 `rclone crypt`）。
-- Web 设置页的「备份个人配置与笔记」需要再次输入管理员口令，默认剔除 AI 密钥、推送渠道、登录会话、代理凭据与插件配置中的密钥字段；勾选「包含密钥」并二次确认后才导出完整库。AI 副驾会话（包括为后续轮次回传而保存的模型思考内容）存在 `mt.db` 里，会随这两种备份一起导出。
-- 恢复：`docker compose stop`，用备份文件替换对应库，删除旧的 `*-wal`、`*-shm`，再 `docker compose start`。
+- **备份文件含敏感数据**：`mt.db` 中有 AI 密钥、推送渠道的 Webhook 与 Secret、登录口令哈希。异地备份必须先加密（例如 `age` 或 `rclone crypt`）。
+- Web 设置页的「备份个人配置与笔记」需要再次输入登录口令，默认剔除 AI 密钥、推送渠道、登录会话、代理凭据与插件配置中的密钥字段；勾选「包含密钥」并二次确认后才导出完整库。AI 副驾会话（包括为后续轮次回传而保存的模型思考内容）存在 `mt.db` 里，会随这两种备份一起导出。
+- 用上面逐个备份出来的文件恢复（日期换成你的，三个库用同一天的）：
+
+  ```bash
+  docker compose stop
+  sudo mv data data-old && sudo mkdir data
+  sudo cp backup/mt-2026-01-01.db data/mt.db
+  sudo cp backup/market-2026-01-01.db data/market.duckdb
+  sudo cp backup/tick-2026-01-01.db data/tick.duckdb
+  sudo cp -a data-old/plugins data/        # 没装过插件会提示找不到，忽略即可
+  sudo chown -R 65532:65532 data
+  docker compose start
+  ```
+
 - 升级前先备份一次：启动时会自动升级数据结构，之后旧版本可能拒绝打开（第 6 节）。三个库要一起备份、一起恢复，不要只换回其中一个。
-- 两种引擎的数据文件格式不同。从 CGO=0 镜像换成 DuckDB 构建时，先备份整个数据目录，DuckDB 版第一次启动会自动转换 `market.duckdb` / `tick.duckdb`，原文件留为 `*.sqlite-fallback.bak`。转换在开始监听之前进行，速度较慢（1 核实测约 1,200 行/秒，全市场数据齐全时可能要几个小时），进度看启动日志。中途停掉后，再用 DuckDB 版启动会重新转换；**不要改用 CGO=0 版启动**，它会在原位置新建一个空的行情库，要先把 `.bak` 改回原名。反过来不支持，CGO=0 版遇到 DuckDB 文件会拒绝启动。
+- 两种引擎的数据文件格式不同。从 CGO=0 镜像换成 DuckDB 构建时，先备份整个数据目录，DuckDB 版第一次启动会自动转换 `market.duckdb` / `tick.duckdb`，原文件留为 `*.sqlite-fallback.bak`。转换在开始监听之前进行，速度较慢（1 核实测约 1,200 行/秒，全市场数据齐全时可能要几个小时），期间网页打不开，进度看 `docker compose logs -f mt`。磁盘要能再放下一份行情库。中途停掉后，再用 DuckDB 版启动会重新转换。**不要中途改用 CGO=0 版启动**，它会在原位置新建一个空的行情库，看起来像数据全没了；其实原数据还在 `.bak` 里。已经这样做了，就停服务，把新建的空 `market.duckdb`（以及同名的 `-wal`、`-shm`）移出数据目录，再用 DuckDB 版启动，会从 `.bak` 重新转换。反过来不支持，CGO=0 版遇到 DuckDB 文件会拒绝启动。
 
 ## 4. 首次启动自动初始化（V3）
 
@@ -351,7 +382,7 @@ sudo useradd --system --home /opt/mt --shell /usr/sbin/nologin mt
 sudo mkdir -p /opt/mt/data && sudo chown -R mt:mt /opt/mt
 ```
 
-不需要 `config.yaml`：全部配置保存在 `mt.db`，首次访问 Web 时设置管理员口令。旧版 `config.yaml` 可以通过 `mt serve -c config.yaml` 在库内尚无配置时一次性导入。
+不需要 `config.yaml`：全部配置保存在 `mt.db`，首次访问 Web 时设置登录口令。旧版 `config.yaml` 可以通过 `mt serve -c config.yaml` 在库内尚无配置时一次性导入。
 
 ### 8.3 systemd
 
@@ -386,7 +417,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now mt
 journalctl -u mt -f        # 调度、推送的日志都在这里（“调度：…”开头）
 ```
 
-- 监听 `127.0.0.1:8080`，由第 2 节的 Caddy 对外提供 HTTPS。初始化口令同样通过 SSH 隧道完成（见第 1 节）。
+- 监听 `127.0.0.1:8080`，由第 2 节的 Caddy 对外提供 HTTPS。设置登录口令同样通过 SSH 隧道完成（见第 1 节）。
 - 参数说明见第 1 节；`-trust-proxy` 只在反代之后开启。
 - 首次部署可以先在本机跑完回填，再把数据目录拷上去（见第 3、4 节），不用在服务器上从零回填。
 
@@ -418,10 +449,10 @@ ssh server 'sudo install -o mt -g mt -m 755 /tmp/mt.new /opt/mt/mt && sudo syste
 
 | 操作 | 插件页入口 | 说明 |
 |---|---|---|
-| 安装 | 插件卡片“安装” | 需要再输一次管理员口令。依次是：下载当前平台的压缩包 → 核对 SHA256 → 核对包内 `plugin.json` 的 ID、类型、版本与索引一致 → 检查协议版本与 `minHostVersion` → Linux 下检查是静态链接的 ELF → 用临时进程调用 `initialize` 和 `health.check` → 通过后才挂载、写库。任何一步失败都不留下安装记录 |
+| 安装 | 插件卡片“安装” | 需要再输一次登录口令。依次是：下载当前平台的压缩包 → 核对 SHA256 → 核对包内 `plugin.json` 的 ID、类型、版本与索引一致 → 检查协议版本与 `minHostVersion` → Linux 下检查是静态链接的 ELF → 用临时进程调用 `initialize` 和 `health.check` → 通过后才挂载、写库。任何一步失败都不留下安装记录 |
 | 升级 | 有新版本时卡片显示“升级” | 新版本装到单独的版本目录，健康检查通过才切换并停掉旧进程；不通过时继续用旧版本，并提示原因。插件配置随升级保留。主程序不会自动升级插件 |
 | 安装指定版本 | 卡片上的版本按钮 | 从索引保留的历史版本里选（官方源每个插件保留最近 5 个版本），检查同上 |
-| 回滚 | “回滚到 vX.Y.Z” | 切回上一个版本，同样先做健康检查。需要再输一次管理员口令。回滚后要回到原版本，点“升级”；插件源里已没有更新的版本时，按钮写“切回 vX.Y.Z” |
+| 回滚 | “回滚到 vX.Y.Z” | 切回上一个版本，同样先做健康检查。需要再输一次登录口令。回滚后要回到原版本，点“升级”；插件源里已没有更新的版本时，按钮写“切回 vX.Y.Z” |
 | 卸载 | “卸载” | 停止子进程，删除该插件的目录（含全部旧版本）和安装记录；已入库的数据保留，之后可以重新安装 |
 | 填写设置 | 卡片上的“配置”，或“待填写设置”提示里的“去填写” | 需要 Key 的插件（如同花顺金融数据）装好后卡片状态是“待填写设置”，写明缺什么；填好保存即生效，不用重启。Key 等 `secret` 项只存在本机 `mt.db` 的插件安装记录里，页面上打码显示，不进日志 |
 
