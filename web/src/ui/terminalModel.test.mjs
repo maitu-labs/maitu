@@ -184,3 +184,13 @@ test('FlashCell renders a stable wrapper (no flash on first paint)', () => {
   assert.equal(html(h(FlashCell, { value: 10 }, '10.00')), '<span class="mt-flash">10.00</span>')
   assert.equal(html(h(FlashCell, { value: 10, as: 'td', className: 'num' }, '10.00')), '<td class="mt-flash num">10.00</td>')
 })
+
+test('only a click that really switches the security scrolls the page back on narrow screens', async () => {
+  const { switchesSecurity } = await import('./terminalModel.ts')
+  const row = (current) => ({ getAttribute: (name) => (name === 'aria-current' ? current : null) })
+  assert.equal(switchesSecurity({ closest: () => row(null) }), true)
+  assert.equal(switchesSecurity({ closest: () => row('true') }), false, 'the active row')
+  assert.equal(switchesSecurity({ closest: () => null }), false, 'star, tabs, search box…')
+  const markup = html(h(MarketList, { market: 'cn', rows: [{ id: 'a', code: '600519', name: '贵州茅台', kind: 'stock', starred: true }], activeId: '', onSelect() {}, onStar() {} }))
+  assert.match(markup, /<button[^>]*class="mlist-row"(?:(?!<button).)*?<\/button>.*?<button[^>]*class="mlist-star/s, 'the star is a sibling of the row button, not inside it')
+})

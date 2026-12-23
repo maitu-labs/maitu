@@ -3,7 +3,7 @@ import { ChevronsLeft, ChevronsRight, Maximize2, Minimize2, Pin } from 'lucide-r
 import { readStorage, writeStorage } from '../safeStorage'
 import {
   BOTTOM_DEFAULT, BOTTOM_EXPANDED, BOTTOM_MAX, BOTTOM_MIN, LEFT_WIDTH, RIGHT_WIDTH, bottomKeyHeight, bottomMax, bottomStorageKey, clampBottom, dragBottom, isBottomExpanded,
-  parseStoredBottom, parseStoredCollapsed, rightStorageKey, toggleBottom,
+  parseStoredBottom, parseStoredCollapsed, rightStorageKey, switchesSecurity, toggleBottom,
 } from './terminalModel'
 import { cx } from './stateViewsModel'
 
@@ -116,7 +116,7 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
 
   // 窄屏时列表和右栏在图表下面：点了一只标的，把报价头滚回来，否则看不出换了什么。
   const onPick = (event: MouseEvent<HTMLDivElement>) => {
-    if (!(event.target as Element).closest('.mlist-row, .term-right a[href^="#/"]')) return
+    if (event.ctrlKey || event.metaKey || event.shiftKey || !switchesSecurity(event.target as Element)) return
     if (window.matchMedia('(max-width: 1023px)').matches) event.currentTarget.scrollIntoView({ block: 'start' })
   }
 
