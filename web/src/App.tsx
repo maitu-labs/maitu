@@ -37,6 +37,7 @@ import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT } from './onboarding/useOnboardi
 // v4 P16：首屏快照（乐观登录）与路由预取。
 import { clearSnapshots, readShellSnapshot, saveShellSnapshot } from './shellSnapshot'
 import { usePrefetch } from './hooks/usePrefetch'
+import { authAfterUnauthorized, type Auth } from './authState'
 
 const TodayPage = lazy(() => import('./pages/today/TodayPage'))
 const CloudPage = lazy(() => import('./pages/cloud/CloudPage')) // v4 P6
@@ -65,8 +66,6 @@ const FactorsPage = lazy(() => import('./pages/research/FactorsPage'))
 const AIDrawer = lazy(() => import('./ui/AIDrawer'))
 // P9-B4：命令面板只在打开时加载。
 const CommandPalette = lazy(() => import('./CommandPalette'))
-
-type Auth = 'checking' | 'setup' | 'in' | 'out'
 
 type PageDef = {
   path: string
@@ -180,8 +179,10 @@ export default function App() {
   useEffect(() => { modulesRef.current = modules }, [modules])
 
   useEffect(() => {
-    setUnauthorizedHandler(() => { clearSnapshots(); setAuth('out') })
+    let known = false // 服务端已经说清楚登录状态
+    setUnauthorizedHandler(() => { clearSnapshots(); setAuth((current) => authAfterUnauthorized(current, known)) })
     const settle = (next: Auth) => {
+      known = true
       if (next === 'in') saveShellSnapshot()
       else clearSnapshots()
       setAuth(next)
@@ -264,7 +265,8 @@ export default function App() {
   }, [auth])
 
   // v4 P5：命令面板页面项与顶栏同口径（Polymarket 数据源未配置时不列）。
-  const navModules = useNavModules(modules)
+  // 登录前 App 也会渲染到这里：没登录就不问美股插件，否则回 401。
+  const navModules = useNavModules(modules, auth === 'in')
   // v4 P16：顶栏悬停预取下一页的分块与首个接口，空闲时低优先级预取各入口页分块。
   const prefetchPages = useMemo(() => topNavItems(navModules).map((item) => item.entry), [navModules])
   usePrefetch({ enabled: auth === 'in', path, pages: prefetchPages })
