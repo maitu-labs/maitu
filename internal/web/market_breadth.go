@@ -52,7 +52,7 @@ func (s *Server) loadMarketBreadth(ctx context.Context) (store.MarketBreadth, er
 	gen := cache.gen
 	cache.mu.Unlock()
 	key := strconv.FormatUint(gen, 10) + "|" + cutoff
-	return sharedLoad(ctx, &cache.flight, key, marketBreadthBuildTimeout, func(ctx context.Context) (store.MarketBreadth, error) {
+	return sharedLoad(ctx, s, &cache.flight, key, marketBreadthBuildTimeout, func(ctx context.Context) (store.MarketBreadth, error) {
 		result, err := s.store.MarketBreadthDetail(ctx, cutoff)
 		if err != nil {
 			return store.MarketBreadth{}, err

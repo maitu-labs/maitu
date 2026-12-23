@@ -30,9 +30,9 @@ func (s *Store) MarketCapBases(ctx context.Context, beforeDay string) (map[strin
 	}
 	hi := dateInt(beforeDay)
 	lo := dateInt(end.AddDate(0, 0, -marketCapLookback).Format(time.DateOnly))
-	rows, err := s.duck.QueryContext(ctx, `SELECT e.code, e.d, e.total_mv, e.float_mv, b.close
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT e.code, e.d, e.total_mv, e.float_mv, b.close
 		FROM stock_daily_ext e
-		JOIN (SELECT code, MAX(d) AS md FROM stock_daily_ext WHERE d < ? AND d >= ? AND total_mv > 0 GROUP BY code) m
+		JOIN (SELECT x.code, MAX(x.d) AS md FROM `+sqlByCode("stock_daily_ext", "x")+` WHERE x.d < ? AND x.d >= ? AND x.total_mv > 0 GROUP BY x.code) m
 		  ON m.code = e.code AND m.md = e.d
 		LEFT JOIN stock_bar b ON b.code = e.code AND b.d = e.d`, hi, lo)
 	if err != nil {

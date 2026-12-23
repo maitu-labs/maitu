@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -317,7 +318,8 @@ func (s *Server) dailyAmountNeed(ctx context.Context) int {
 		return s.home.dailyMin
 	}
 	listed, err := s.store.ListedMainStocks(ctx)
-	if err != nil {
+	if err != nil { // 门槛会退回固定下限，不完整的合计可能被当成全市场，要留下痕迹
+		log.Printf("web: 读取在市沪深 A 股只数失败，上一交易日成交额的门槛按固定下限 %d 只算：%v", job.HealthStockUniverseMin, err)
 		listed = 0
 	}
 	return max(job.HealthStockUniverseMin, int(math.Ceil(job.HealthStockCoverageOK*float64(listed))))

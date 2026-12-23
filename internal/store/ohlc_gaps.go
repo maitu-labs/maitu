@@ -34,7 +34,7 @@ func (s OHLCGapSummary) Missing() int {
 // SQLite 回退下联表 1700 万行要几十秒）。扩展行几乎总有对应日线，计数差就是缺开高低的根数。
 func (s *Store) StockOHLCGapSummary(ctx context.Context) (OHLCGapSummary, error) {
 	var out OHLCGapSummary
-	rows, err := s.duck.QueryContext(ctx, `SELECT b.code, b.n, COALESCE(e.n, 0) FROM
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, b.n, COALESCE(e.n, 0) FROM
 		(SELECT code, COUNT(*) AS n FROM stock_bar GROUP BY code) b
 		LEFT JOIN (SELECT code, COUNT(*) AS n FROM stock_daily_ext WHERE high > 0 GROUP BY code) e ON e.code = b.code`)
 	if err != nil {
@@ -83,7 +83,7 @@ func (s *Store) StockOHLCGaps(ctx context.Context, codes []string) ([]OHLCGap, e
 			args = append(args, c)
 		}
 	}
-	rows, err := s.duck.QueryContext(ctx, q+` GROUP BY b.code ORDER BY b.code`, args...)
+	rows, err := s.duckRead.QueryContext(ctx, q+` GROUP BY b.code ORDER BY b.code`, args...)
 	if err != nil {
 		return nil, err
 	}

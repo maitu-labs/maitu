@@ -174,7 +174,7 @@ func (s *Store) BuildFactorRanks(ctx context.Context, asOf string) (int, error) 
 // StockFactorRank returns a rank only for the requested completed cross-section date.
 func (s *Store) StockFactorRank(ctx context.Context, code string, date time.Time) (*float64, error) {
 	var rank sql.NullFloat64
-	err := s.duck.QueryRowContext(ctx, `SELECT rank FROM factor_rank_daily WHERE code=? AND as_of=?`, code, date.Format(time.DateOnly)).Scan(&rank)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT rank FROM factor_rank_daily WHERE code=? AND as_of=?`, code, date.Format(time.DateOnly)).Scan(&rank)
 	if err != nil || !rank.Valid {
 		if err == sql.ErrNoRows {
 			return nil, nil

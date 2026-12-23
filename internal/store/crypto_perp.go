@@ -122,7 +122,7 @@ func (s *Store) FundingRates(ctx context.Context, venue, symbol string, from, to
 		where += ` AND venue=?`
 		args = append(args, venue)
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT venue,t,rate FROM crypto_funding `+where+` ORDER BY t,venue`, args...)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT venue,t,rate FROM crypto_funding `+where+` ORDER BY t,venue`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +150,7 @@ func (s *Store) OpenInterests(ctx context.Context, venue, symbol, period string,
 		where += ` AND period=?`
 		args = append(args, period)
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT venue,period,t,oi,oi_usd FROM crypto_oi `+where+` ORDER BY t,venue,period`, args...)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT venue,period,t,oi,oi_usd FROM crypto_oi `+where+` ORDER BY t,venue,period`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -169,21 +169,21 @@ func (s *Store) OpenInterests(ctx context.Context, venue, symbol, period string,
 // LastFundingRateT 返回该交易所该品种最新资金费率结算时间，无数据为 0。
 func (s *Store) LastFundingRateT(ctx context.Context, venue, symbol string) (int64, error) {
 	var t sql.NullInt64
-	err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_funding WHERE venue=? AND symbol=?`, venue, symbol).Scan(&t)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_funding WHERE venue=? AND symbol=?`, venue, symbol).Scan(&t)
 	return t.Int64, err
 }
 
 // LastOpenInterestT 返回该交易所该品种该粒度最新持仓量时间，无数据为 0。
 func (s *Store) LastOpenInterestT(ctx context.Context, venue, symbol, period string) (int64, error) {
 	var t sql.NullInt64
-	err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_oi WHERE venue=? AND symbol=? AND period=?`, venue, symbol, period).Scan(&t)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_oi WHERE venue=? AND symbol=? AND period=?`, venue, symbol, period).Scan(&t)
 	return t.Int64, err
 }
 
 // KlineFirstForVenue 返回指定交易所与市场最早一根 K 线的时间，无数据为 0（永续历史回填进度判断用）。
 func (s *Store) KlineFirstForVenue(ctx context.Context, venue, market, symbol, interval string) (int64, error) {
 	var t sql.NullInt64
-	err := s.duck.QueryRowContext(ctx, `SELECT MIN(t) FROM crypto_bar WHERE venue=? AND market=? AND symbol=? AND interval=?`, venue, market, symbol, interval).Scan(&t)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT MIN(t) FROM crypto_bar WHERE venue=? AND market=? AND symbol=? AND interval=?`, venue, market, symbol, interval).Scan(&t)
 	return t.Int64, err
 }
 
@@ -209,7 +209,7 @@ func (s *Store) PerpCounts(ctx context.Context) (PerpResetCounts, error) {
 		{&c.LSR, `SELECT COUNT(*) FROM crypto_lsr`},
 		{&c.Flow, `SELECT COUNT(*) FROM crypto_flow`},
 	} {
-		if err := s.duck.QueryRowContext(ctx, q.sql).Scan(q.dst); err != nil {
+		if err := s.duckRead.QueryRowContext(ctx, q.sql).Scan(q.dst); err != nil {
 			return c, err
 		}
 	}

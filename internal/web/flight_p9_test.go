@@ -12,6 +12,8 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/store/storetest"
 )
@@ -36,13 +38,13 @@ func TestSharedLoadDetachesLeaderCancelAndReturnsOnWaiterCancel(t *testing.T) {
 	var follower int
 	var followerErr error
 	var wg sync.WaitGroup
-	wg.Go(func() { _, leaderErr = sharedLoad(leaderCtx, &g, "k", time.Minute, fn) })
+	wg.Go(func() { _, leaderErr = sharedLoad(leaderCtx, &Server{}, &g, "k", time.Minute, fn) })
 	time.Sleep(20 * time.Millisecond)
-	wg.Go(func() { follower, followerErr = sharedLoad(context.Background(), &g, "k", time.Minute, fn) })
+	wg.Go(func() { follower, followerErr = sharedLoad(context.Background(), &Server{}, &g, "k", time.Minute, fn) })
 	waiterCtx, cancelWaiter := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancelWaiter()
 	began := time.Now()
-	if _, err := sharedLoad(waiterCtx, &g, "k", time.Minute, fn); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > time.Second {
+	if _, err := sharedLoad(waiterCtx, &Server{}, &g, "k", time.Minute, fn); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > time.Second {
 		t.Fatalf("超时等待方应立即返回 ctx 错误: %v（%v）", err, time.Since(began))
 	}
 	cancelLeader()
@@ -168,4 +170,33 @@ func TestInvalidateScreenerCacheDoesNotBlockReaders(t *testing.T) {
 	}
 	release()
 	wg.Wait()
+}
+
+// 停机时共享构建要跟着取消，并且等它退出后才算停完：关库时不能还有查询占着连接。
+func TestSharedLoadStopsOnShutdown(t *testing.T) {
+	runner := job.NewRunner(nil, nil, market.Market{}, time.Time{})
+	s := &Server{runner: runner}
+	var g singleflight.Group
+	started, exited := make(chan struct{}), make(chan struct{})
+	go func() {
+		_, _ = sharedLoad(context.Background(), s, &g, "k", time.Minute, func(ctx context.Context) (int, error) {
+			close(started)
+			<-ctx.Done()
+			time.Sleep(50 * time.Millisecond)
+			close(exited)
+			return 0, ctx.Err()
+		})
+	}()
+	<-started
+	if err := runner.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	default:
+		t.Error("停机返回时共享构建还没退出")
+	}
+	if _, err := sharedLoad(context.Background(), s, &g, "k2", time.Minute, func(context.Context) (int, error) { return 1, nil }); !errors.Is(err, errShuttingDown) {
+		t.Errorf("停机后不应再开始新的构建：%v", err)
+	}
 }

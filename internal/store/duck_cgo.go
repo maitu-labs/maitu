@@ -18,6 +18,9 @@ import (
 
 const AnalyticalEngine = "duckdb"
 
+// openAnalyticalReadPool：DuckDB 的连接池本来就能并发读，不另开只读池。
+func openAnalyticalReadPool(string) (*sql.DB, error) { return nil, nil }
+
 // which 决定按哪个库的份额设 memory_limit（见 duck_memory.go）。
 func openAnalyticalDB(path string, which analyticalDB) (*sql.DB, error) {
 	dsn := ""

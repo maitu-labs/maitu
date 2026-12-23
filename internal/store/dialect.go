@@ -24,6 +24,11 @@ func sqlIsFinite(expr string) string {
 	if duckDialect() {
 		return "isfinite(" + expr + ")"
 	}
+	return sqliteFinite(expr)
+}
+
+// sqliteFinite 是 sqlIsFinite 的 SQLite 写法。
+func sqliteFinite(expr string) string {
 	return "(" + expr + " BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308)"
 }
 
@@ -40,6 +45,39 @@ func sqlActiveMarketStock(code string) string {
 	}
 	return `(length(` + code + `)=6 AND ltrim(` + code + `,'0123456789')='' AND (substr(` + code + `,1,3) IN (` +
 		activeMarketStockPrefixes3 + `) OR substr(` + code + `,1,2) IN (` + activeMarketStockPrefixes2 + `)))`
+}
+
+// sqlByCode 返回按证券逐只定位的 FROM 片段，别名为 alias，只用于主键以 (code, d) 开头的表，配合 d 上的条件使用。
+// 主键以 code 开头，只给日期的查询在 SQLite 里要读完整条索引（一千七百多万行，磁盘慢时要几十秒）；这里先用索引跳着取出代码清单，
+// 再逐只定位到那几行。CROSS JOIN 在 SQLite 里固定了先后次序。DuckDB 按列扫描本来就快，直接用原表。
+func sqlByCode(table, alias string) string {
+	if duckDialect() {
+		return table + " " + alias
+	}
+	return sqliteCodes(table) + ` code_list CROSS JOIN ` + table + ` ` + alias + ` ON ` + alias + `.code=code_list.code`
+}
+
+// sqlEdgeDay 返回求 table 里满足 cond 的最早（MIN）或最晚（MAX）日期的查询；cond 为空表示不限。
+func sqlEdgeDay(fn, table, cond string) string {
+	if duckDialect() {
+		if cond != "" {
+			cond = " WHERE " + cond
+		}
+		return `SELECT ` + fn + `(d) FROM ` + table + cond
+	}
+	if cond != "" {
+		cond = " AND " + cond
+	}
+	order := map[string]string{"MIN": "", "MAX": " DESC"}[fn]
+	return `SELECT ` + fn + `((SELECT d FROM ` + table + ` WHERE code=code_list.code` + cond + ` ORDER BY d` + order + ` LIMIT 1)) FROM ` + sqliteCodes(table) + ` code_list`
+}
+
+// sqliteCodes 是取出 table 里全部代码的子查询：每次用索引跳到下一个代码，约 7,500 次定位。
+func sqliteCodes(table string) string {
+	return `(WITH RECURSIVE next_code(code) AS (
+		SELECT MIN(code) FROM ` + table + `
+		UNION ALL SELECT (SELECT MIN(code) FROM ` + table + ` WHERE code > next_code.code) FROM next_code WHERE next_code.code IS NOT NULL
+	) SELECT code FROM next_code WHERE code IS NOT NULL)`
 }
 
 // sqlStddevSampOver 返回窗口内样本标准差（n<2 时为 NULL）。over 为完整的 "OVER (...)" 子句。

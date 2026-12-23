@@ -79,7 +79,7 @@ func (s *Store) UpsertIndexBars(ctx context.Context, code, source string, bars [
 }
 
 func (s *Store) IndexBars(ctx context.Context, code, from, to string) ([]ds.IndexDailyBar, string, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT date,close,COALESCE(open,0),COALESCE(high,0),COALESCE(low,0),source
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT date,close,COALESCE(open,0),COALESCE(high,0),COALESCE(low,0),source
 		FROM index_bar WHERE code=? AND date BETWEEN ? AND ? ORDER BY date`, code, from, to)
 	if err != nil {
 		return nil, "", err

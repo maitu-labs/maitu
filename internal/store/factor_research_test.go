@@ -82,7 +82,15 @@ func insertFactorBars(t *testing.T, st *Store, code string, bars []factorBar, of
 		tx.Rollback()
 		t.Fatal(err)
 	}
+	// 与正式的写入一样：同一事务里记最早、最晚日期，提交后数据版本加 1。
+	if err := noteBarDaysTx(context.Background(), tx, factorDay(offset), factorDay(offset+len(bars)-1)); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
 	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.bumpScreenerDataVersion(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -200,7 +200,7 @@ func (s *Store) StockExt(ctx context.Context, code string) ([]ds.StockExt, error
 func (s *Store) StockExtAfter(ctx context.Context, code, after string) ([]ds.StockExt, error) {
 	high, low := stockExtBounds()
 	// 只有估值、没有开高低的行（日线来源不带扩展字段，估值推算补的行）高价返回 0：调用方按“没有 OHLC”处理。
-	rows, err := s.duck.QueryContext(ctx, `SELECT e.d,COALESCE(e.open,0),CASE WHEN e.open IS NULL AND e.high IS NULL THEN 0 ELSE `+high+` END,`+low+`,COALESCE(e.volume,0),COALESCE(e.amount,0),
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT e.d,COALESCE(e.open,0),CASE WHEN e.open IS NULL AND e.high IS NULL THEN 0 ELSE `+high+` END,`+low+`,COALESCE(e.volume,0),COALESCE(e.amount,0),
 		e.pe_ttm,e.pb,e.total_mv,e.float_mv FROM stock_daily_ext e LEFT JOIN stock_bar b ON b.code=e.code AND b.d=e.d
 		WHERE e.code=? AND e.d>? ORDER BY e.d`, code, dateInt(after))
 	if err != nil {
@@ -232,7 +232,7 @@ func nptr(x sql.NullFloat64) *float64 {
 
 func (s *Store) ExtStats(ctx context.Context) (codes, rows int, first, last string, err error) {
 	var a, b sql.NullInt64
-	err = s.duck.QueryRowContext(ctx, `SELECT COUNT(DISTINCT code), COUNT(*), MIN(d), MAX(d) FROM stock_daily_ext`).Scan(&codes, &rows, &a, &b)
+	err = s.duckRead.QueryRowContext(ctx, `SELECT COUNT(DISTINCT code), COUNT(*), MIN(d), MAX(d) FROM stock_daily_ext`).Scan(&codes, &rows, &a, &b)
 	if a.Valid {
 		first, last = intDate(int(a.Int64)), intDate(int(b.Int64))
 	}
@@ -242,7 +242,7 @@ func (s *Store) ExtStats(ctx context.Context) (codes, rows int, first, last stri
 // ExtCoveredFrom 返回估值扩展字段已覆盖到 from 之后首根日线的股票。只有开高低收、没有 PE / PB 的行
 // （例如 tdx 日常同步写入的）不算覆盖，否则这些股票会被回填永久跳过。
 func (s *Store) ExtCoveredFrom(ctx context.Context, from string) (map[string]bool, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT e.code
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT e.code
 		FROM (SELECT code, MIN(d) AS m FROM stock_daily_ext WHERE pe_ttm IS NOT NULL OR pb IS NOT NULL GROUP BY code) e
 		JOIN (SELECT code, MIN(d) AS mb FROM stock_bar WHERE d >= ? GROUP BY code) b ON e.code = b.code
 		WHERE e.m <= b.mb`, dateInt(from))

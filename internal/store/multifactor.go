@@ -104,7 +104,7 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 	if err != nil {
 		return nil, err
 	}
-	rows, err := m.s.duck.QueryContext(ctx, `
+	rows, err := m.s.duckRead.QueryContext(ctx, `
 		WITH w AS (
 			SELECT code, d, close,
 			       close * exp(SUM(ln(CASE WHEN mult > 0 THEN mult ELSE 1 END)) OVER (PARTITION BY code ORDER BY d ROWS UNBOUNDED PRECEDING)) AS adj,
@@ -236,7 +236,7 @@ func (m *MultiFactorSource) Bars(ctx context.Context, codes []string, from, to s
 	for _, c := range codes {
 		args = append(args, c)
 	}
-	rows, err := m.s.duck.QueryContext(ctx, `SELECT code, d, close, mult FROM stock_bar WHERE d >= ? AND d <= ? AND code IN (`+
+	rows, err := m.s.duckRead.QueryContext(ctx, `SELECT code, d, close, mult FROM stock_bar WHERE d >= ? AND d <= ? AND code IN (`+
 		strings.TrimSuffix(strings.Repeat("?,", len(codes)), ",")+`) ORDER BY code, d`, args...)
 	if err != nil {
 		return nil, err
@@ -283,7 +283,7 @@ func (m *MultiFactorSource) Delistings(ctx context.Context) (map[string]string, 
 		return out, nil
 	}
 	// 退市股票未记录最后交易日时，以本地日线的最后一天为准
-	bars, err := m.s.duck.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_bar WHERE code IN (`+
+	bars, err := m.s.duckRead.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_bar WHERE code IN (`+
 		strings.TrimSuffix(strings.Repeat("?,", len(unknown)), ",")+`) GROUP BY code`, unknown...)
 	if err != nil {
 		return nil, err

@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store/storetest"
@@ -46,5 +47,26 @@ func TestPrevDayStockAmount(t *testing.T) {
 	}
 	if total, day, _, err = st.PrevDayStockAmount(ctx, 20261210); err != nil || day != 20261209 || total != 1e8 {
 		t.Fatalf("12-10 之前：%v %d %v", total, day, err)
+	}
+}
+
+// 在市沪深 A 股只数：不含北交所、基金、退市。它是上面“够不够代表全市场”的分母，查询出错时门槛会悄悄变低。
+func TestListedMainStocks(t *testing.T) {
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "listed.db"), Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := t.Context()
+	if n, err := st.ListedMainStocks(ctx); err != nil || n != 0 {
+		t.Fatalf("空清单：%d %v", n, err)
+	}
+	list := []ds.Stock{{Code: "600000", Kind: SecStock}, {Code: "688981", Kind: SecStock}, {Code: "000001", Kind: SecStock}, {Code: "300750", Kind: SecStock},
+		{Code: "920000", Kind: SecStock}, {Code: "510300", Kind: SecFund}, {Code: "600001", Kind: SecStock, Delisted: true}}
+	if err := st.UpsertStockList(ctx, list, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.ListedMainStocks(ctx); err != nil || n != 4 {
+		t.Fatalf("在市沪深 A 股 = %d err=%v，应为 4", n, err)
 	}
 }

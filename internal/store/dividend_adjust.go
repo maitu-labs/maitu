@@ -151,7 +151,7 @@ func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActio
 	if t, err := time.Parse(time.DateOnly, intDate(fromD)); err == nil {
 		lookbackD = dateInt(t.AddDate(0, 0, -30).Format(time.DateOnly))
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, d, mult, COALESCE(prev_close, 0) FROM (
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, mult, COALESCE(prev_close, 0) FROM (
 		SELECT code, d, mult, LAG(close) OVER (PARTITION BY code ORDER BY d) AS prev_close
 		FROM stock_bar WHERE d >= ? AND d <= ?
 	) q WHERE mult > 0 AND ABS(mult - 1) > 1e-9`, lookbackD, toD)
@@ -174,7 +174,7 @@ func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActio
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	divs, err := s.duck.QueryContext(ctx, `SELECT code, ex_date, cash_per_share FROM stock_cash_dividend WHERE ex_date >= ? AND ex_date <= ?`, intDate(fromD), intDate(toD))
+	divs, err := s.duckRead.QueryContext(ctx, `SELECT code, ex_date, cash_per_share FROM stock_cash_dividend WHERE ex_date >= ? AND ex_date <= ?`, intDate(fromD), intDate(toD))
 	if err != nil {
 		return nil, err
 	}

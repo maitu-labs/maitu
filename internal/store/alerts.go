@@ -325,7 +325,7 @@ func (s *Store) PriceAlertLogs(ctx context.Context, limit int) ([]PriceAlertLog,
 
 func (s *Store) StockPEPercentile(ctx context.Context, code string, date time.Time) (*float64, error) {
 	var rank sql.NullFloat64
-	err := s.duck.QueryRowContext(ctx, `WITH current_pe AS (
+	err := s.duckRead.QueryRowContext(ctx, `WITH current_pe AS (
 		SELECT pe_ttm FROM stock_daily_ext WHERE code=? AND d=? AND pe_ttm>0
 	) SELECT CASE WHEN count(*)>=60 THEN round(100.0 * count(*) FILTER (WHERE e.pe_ttm<=c.pe_ttm) / count(*), 1) END
 	FROM stock_daily_ext e CROSS JOIN current_pe c WHERE e.code=? AND e.d BETWEEN ? AND ? AND e.pe_ttm>0`,

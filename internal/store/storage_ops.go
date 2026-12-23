@@ -210,7 +210,7 @@ func (s *Store) ExportParquetSnapshot(ctx context.Context, label string, now tim
 	tables := map[string]int{}
 	for _, tbl := range parquetTables {
 		var cnt int
-		if err := s.duck.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl.name).Scan(&cnt); err != nil || cnt == 0 {
+		if err := s.duckRead.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl.name).Scan(&cnt); err != nil || cnt == 0 {
 			continue
 		}
 		outFile := filepath.ToSlash(filepath.Join(dir, tbl.name+".parquet"))
@@ -276,13 +276,13 @@ func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time
 			return imported, fmt.Errorf("导入 %s 失败: %w", tbl.name, err)
 		}
 		var cnt int
-		_ = s.duck.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM read_parquet('%s')", escaped)).Scan(&cnt)
+		_ = s.duckRead.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM read_parquet('%s')", escaped)).Scan(&cnt)
 		imported[tbl.name] = cnt
 	}
 
 	// 若导入了 stock_bar，自动同步更新 SQLite stock_list 的最新交易日，确保选股器立即可用
 	if imported["stock_bar"] > 0 {
-		rows, err := s.duck.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_bar GROUP BY code`)
+		rows, err := s.duckRead.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_bar GROUP BY code`)
 		if err == nil {
 			tx, txErr := s.db.BeginTx(ctx, nil)
 			if txErr == nil {
