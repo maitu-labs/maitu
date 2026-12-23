@@ -1,4 +1,3 @@
-import type { Num } from './api'
 
 export function fmtNumber(value: number | null | undefined, digits = 2): string {
   return value == null || !Number.isFinite(value) ? '—' : value.toFixed(digits)
@@ -7,7 +6,6 @@ export function round(value: number, digits = 2): number {
   const factor = 10 ** digits
   return Math.round(value * factor) / factor
 }
-export function num(value: number | null | undefined, digits = 2): string { return fmtNumber(value, digits) }
 /** 不带正号的百分比（权重、仓位、胜率、波动等）。 */
 export function pct(value: number | null | undefined, digits = 1): string { return value == null || !Number.isFinite(value) ? '—' : `${(value * 100).toFixed(digits)}%` }
 /** 涨跌方向 class（up/down/空串），|x| < eps 视为持平。 */
@@ -39,7 +37,6 @@ export function bigNum(value: number | null | undefined, digits = 1): string {
   if (abs >= 1e4) return `${(value / 1e4).toFixed(digits)} 万`
   return value.toLocaleString('zh-CN', { maximumFractionDigits: digits })
 }
-export function isFiniteNum(value: Num): value is number { return value != null && Number.isFinite(value) }
 
 // v4 P18（复评 P2-7）：加密页的时间与顶栏时钟、Polymarket 页一致，一律按北京时间显示（不用 toISOString 的 UTC，也不跟浏览器时区）。
 // 全站口径：时刻一律按北京时间显示。不要对 Date 直接用 toLocaleTimeString / toLocaleString / getHours 等，

@@ -7,7 +7,7 @@ import { jobPollMs } from './jobStatusCore'
 
 /**
  * v4 P18（复评 P2-6）：后台任务状态全站只有一份（共享缓存 JOBS_KEY）。
- * - 外壳（JobStatusPill）挂 useJobStatusFeed：订阅推送的 jobs 主题，状态一变服务端就推过来；推送断开时才退回轮询；
+ * - 外壳（JobStatusPill 的 useRunningJob）挂 useJobStatusFeed：订阅推送的 jobs 主题，状态一变服务端就推过来；推送断开时才退回轮询；
  * - 页面（数据同步、基金、组合）用 useCurrentJob 读同一份，不再各自每秒请求 /api/jobs/current。
  * 首次的值来自外壳 bootstrap 预置（不发请求）。
  */

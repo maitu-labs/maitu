@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
-import { LoaderCircle } from 'lucide-react'
+import { useState } from 'react'
 import { api, type JobStatus } from './api'
 import { JOB_TEXT, jobETA, jobLogView, jobPhaseLabel, jobProgress } from './jobLabels'
 import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishQuiet, jobFinishToast } from './jobEvents'
@@ -64,37 +63,4 @@ export function JobDetails({ job, onNavigate }: { job: JobStatus; onNavigate: ()
       {job.cancelable && <button type="button" className="btn" disabled={canceling} onClick={cancel}>{canceling ? '正在取消…' : '取消任务'}</button>}
     </div>
   </>
-}
-
-/** 顶栏任务胶囊（v5 W2 起并入状态胶囊；这个组件保留给其他位置复用，与状态胶囊不要同时挂载，否则结束提示会弹两次）。 */
-export default function JobStatusPill() {
-  const [expanded, setExpanded] = useState<number | null>(null)
-  const box = useRef<HTMLDivElement>(null)
-  const job = useRunningJob()
-  const open = job !== null && expanded === job.id
-
-  useEffect(() => {
-    if (!open) return
-    const pointer = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) setExpanded(null) }
-    const keyboard = (event: KeyboardEvent) => { if (event.key === 'Escape') setExpanded(null) }
-    document.addEventListener('pointerdown', pointer)
-    document.addEventListener('keydown', keyboard)
-    return () => { document.removeEventListener('pointerdown', pointer); document.removeEventListener('keydown', keyboard) }
-  }, [open])
-
-  if (!job) return null
-  const { phase, progress, eta } = jobSummary(job)
-  return <div className="relative shrink-0" ref={box}>
-    <button type="button" aria-label={`后台任务：${phase}${progress ? ` ${progress}` : ''}`} title={`后台任务：${phase}${progress ? ` ${progress}` : ''}${eta ? `，${eta}` : ''}`} aria-expanded={open} aria-controls="global-job-details"
-      onClick={() => setExpanded(open ? null : job.id)}
-      className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-2 text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)]">
-      <LoaderCircle size={13} className="animate-spin text-[var(--accent)] motion-reduce:animate-none" aria-hidden />
-      <span className="hidden max-w-40 truncate min-[1600px]:inline">{job.cancelRequested ? '正在取消' : phase}</span>
-      {progress && <span className="tabular-nums">{progress}</span>}
-      {eta && <span className="hidden min-[1760px]:inline tabular-nums">{eta}</span>}
-    </button>
-    {open && <section id="global-job-details" aria-label="同步任务进度" className="fixed top-12 right-3 z-50 mt-2 w-[min(22rem,calc(100vw-1.5rem))] rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-3 shadow-[var(--shadow-md)] sm:absolute sm:top-full sm:right-0">
-      <JobDetails job={job} onNavigate={() => setExpanded(null)} />
-    </section>}
-  </div>
 }

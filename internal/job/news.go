@@ -849,12 +849,6 @@ func maxNewsInt(a, b int) int {
 	}
 	return b
 }
-func abs64(a, b int64) int64 {
-	if a > b {
-		return a - b
-	}
-	return b - a
-}
 func strconv64(v int64) string { return time.UnixMilli(v).UTC().Format(time.RFC3339Nano) }
 func uniqueStrings(in []string) []string {
 	seen := map[string]bool{}

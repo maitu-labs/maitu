@@ -169,7 +169,7 @@ export type MultiFactorResult = {
 export type MultiFactorStrategy = { id: number; name: string; spec: MultiFactorSpec; createdAt: string; updatedAt: string }
 export type MultiFactorProposal = { plan: SimPlan['plan']; date: string; picks: MultiFactorPick[]; universe: number; confirm: string; names: Record<string, string> }
 
-// ---- v6-W3：信号表现（GET /api/track-record/overview 的两段结构，方案 4.6）。旧字段 tier / tierReason / counts 保留一个版本，新页面不读 ----
+// ---- v6-W3：信号表现（GET /api/track-record/overview 的两段结构，方案 4.6） ----
 // v6-W7：v5 信号总览的旧类型（TrackOverview / TrackOverviewRow / TrackTier，带分档）删掉；/api/track-record/overview 的两段结构见下面的 SignalOverview。
 export type SignalGroup = 'market' | 'strategy' | 'screener' | 'event'
 /** 回测段：比率为 null 表示不适用或算不出；*Of 是悬停里的口径。verdict：win 跑赢 / lose 跑输 / none 没有回测。 */

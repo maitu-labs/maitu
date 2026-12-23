@@ -148,12 +148,6 @@ func (s *Store) DeletePluginSource(ctx context.Context, id string) error {
 	return err
 }
 
-// DeleteBuiltinPluginSource 只删除命中旧版默认地址的内置源，保留手动修改及安装记录。
-func (s *Store) DeleteBuiltinPluginSource(ctx context.Context, id, url string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM plugin_source WHERE id=? AND builtin=1 AND url=?`, id, url)
-	return err
-}
-
 // InstalledPluginRecord 是本地已安装的一个独立插件记录。
 type InstalledPluginRecord struct {
 	ID          string            `json:"id"`

@@ -1,5 +1,5 @@
 // 就地帮助注册表（v4 方案第 9 节②）：键与页面上的 data-ux-block 一致，一份内容同时给
-// 面板标题的 ⓘ（ui/HelpTip）、页面标题旁的“这页怎么用”（ui/PageHelp）、? 快捷键面板（ui/ShortcutsHelp）、
+// 面板标题的 ⓘ（ui/HelpTip）、页面标题旁的“这页怎么用”（ui/PageHelp）、? 打开的帮助中心（onboarding/HelpCenter）、
 // ⌘K 搜索（P13）和 AI 的“页面说明”用。条目按页面拆在 help/<页面>.ts，各页面包只改自己页面的文件。
 // 帮助注册表覆盖率由 help/registry.test.mjs 兜底：代码里每个 data-ux-block 都必须有条目。
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法，运行时导入写 .ts 扩展名）。

@@ -179,5 +179,3 @@ export function MarketList({ rows, activeId, onSelect, tabs, tab, onTabChange, s
     </div>
   )
 }
-
-export default MarketList

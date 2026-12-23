@@ -42,12 +42,6 @@ function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Prom
   return p
 }
 
-/** 预取：悬停去抖期间先发请求，浮窗出现时多半已经到了。 */
-export function prefetchCloudTooltip(code: string, sector: string, asOf: string) {
-  void cached(klineCache, code, () => api.marketCloudKline(code)).catch(() => undefined)
-  if (sector) void cached(sectorCache, `${sector}|${asOf}`, () => api.marketCloudSector(sector)).catch(() => undefined)
-}
-
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 
 /** 本地日线 → K 线数据：用 150 根算 MA5/10/30，画最近 120 根（前 30 根只给均线热身）。 */

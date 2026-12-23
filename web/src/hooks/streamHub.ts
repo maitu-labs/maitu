@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { hasFetch, rawRequest } from '../api/rawRequest'
 import { createStreamHub, type StreamSource, type StreamStatus } from './streamHubCore'
 
-export type { StreamStatus, StreamSubscription, StreamHandler, StreamStats } from './streamHubCore'
+export type { StreamStatus } from './streamHubCore'
 export { STREAM_PRIORITY } from './streamHubCore'
 
 // P9-B1：全站唯一的 SSE 总线。任意页面并发 /api/stream 恒 ≤ 1 条。

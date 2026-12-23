@@ -4,7 +4,6 @@ package strategy
 
 import (
 	"fmt"
-	"sort"
 	"sync"
 
 	"market-thermometer/internal/engine"
@@ -53,16 +52,4 @@ func Get(name string) (Strategy, error) {
 		return nil, fmt.Errorf("策略 %q 未注册", name)
 	}
 	return s, nil
-}
-
-// Names 返回已注册的策略名。
-func Names() []string {
-	mu.RLock()
-	defer mu.RUnlock()
-	var out []string
-	for n := range reg {
-		out = append(out, n)
-	}
-	sort.Strings(out)
-	return out
 }

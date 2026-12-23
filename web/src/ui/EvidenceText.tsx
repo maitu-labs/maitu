@@ -151,5 +151,3 @@ export function EvidenceText({ headline, points = [], lines = [], facts, basis, 
     </div>
   )
 }
-
-export default EvidenceText

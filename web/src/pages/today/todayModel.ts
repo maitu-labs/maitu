@@ -156,14 +156,6 @@ export function heatConclusion(groups: HeatGroup[] | null | undefined): { lead: 
   return { lead: ups.map(fmt).join('、'), lag: downs.map(fmt).join('、') }
 }
 
-/** 热力图颜色：红涨绿跌，±3% 封顶；返回 CSS color-mix 表达式（取主题 token，不写死色值）。 */
-export function heatColor(pct: number): string {
-  const v = Math.max(-0.03, Math.min(0.03, Number.isFinite(pct) ? pct : 0))
-  const k = Math.round((Math.abs(v) / 0.03) * 85) + 10
-  if (Math.abs(v) < 0.0005) return 'var(--heat-flat)'
-  return `color-mix(in srgb, ${v > 0 ? 'var(--cn-up)' : 'var(--cn-down)'} ${k}%, var(--heat-flat))`
-}
-
 export const REASON_TONE_CLASS: Record<string, string> = {
   up: 'tag-up', down: 'tag-down', warn: 'tag-warn', bad: 'tag-bad', info: 'tag-info', '': 'tag-muted',
 }

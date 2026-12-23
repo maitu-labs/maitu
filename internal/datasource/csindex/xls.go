@@ -25,15 +25,14 @@ const (
 )
 
 type cfb struct {
-	data      []byte
-	secSize   int
-	miniSize  int
-	fat       []uint32
-	miniFAT   []uint32
-	miniData  []byte
-	miniCut   uint32
-	dirChain  []byte
-	dirLoaded bool
+	data     []byte
+	secSize  int
+	miniSize int
+	fat      []uint32
+	miniFAT  []uint32
+	miniData []byte
+	miniCut  uint32
+	dirChain []byte
 }
 
 func le16(b []byte, off int) uint16 { return binary.LittleEndian.Uint16(b[off:]) }

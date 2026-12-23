@@ -235,17 +235,12 @@ func (m *Manager) SetReloadHook(fn func(ctx context.Context) error) {
 	m.onReload = fn
 }
 
-const retiredDefaultSource = "https://github.com/market-thermometer/market-thermometer-plugins.git"
-
 // Init 挂载已经安装的插件。插件源和新安装由管理员显式配置。
 func (m *Manager) Init(ctx context.Context) error {
 	if err := os.MkdirAll(m.baseDir, 0o755); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(m.cacheDir, 0o755); err != nil {
-		return err
-	}
-	if err := m.store.DeleteBuiltinPluginSource(ctx, OfficialSourceID, retiredDefaultSource); err != nil {
 		return err
 	}
 	if err := m.ensureOfficialSource(ctx); err != nil {

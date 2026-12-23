@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, ApiError, type DataHealth, type DataHealthDomain } from '../api'
 import { QUERY_KEYS, queryCache, useQuery } from '../hooks/useQuery'
 import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { pageHref } from '../navigationModel'
-import { HEALTH_STATUS_TEXT, domainReason, groupDomains, healthDot, healthSummary } from '../dataHealthModel'
+import { HEALTH_STATUS_TEXT, domainReason, groupDomains, healthSummary } from '../dataHealthModel'
 import { useToast } from './Feedback'
 
 /** 数据健康有变化（例如在数据健康页点了修复）时广播，顶栏状态点立即刷新。 */
@@ -32,7 +32,7 @@ export async function startHealthFix(domain: DataHealthDomain): Promise<string> 
 }
 
 /**
- * 数据健康的取数、轮询与一键修复（v5 W2 起状态胶囊与 HealthDot 共用）。
+ * 数据健康的取数、轮询与一键修复（顶栏状态胶囊 StatusCapsule 用）。
  * 数据来自 /api/data/health（后端缓存 60 秒），标签页可见时每分钟刷新；修复后 3 分钟内每 5 秒刷新。
  * 只能挂一个轮询方：顶栏的状态胶囊。
  */
@@ -124,40 +124,5 @@ export function HealthProblems({ feed, onNavigate }: { feed: DataHealthFeed; onN
         打开数据健康页 →
       </a>
     </>
-  )
-}
-
-/**
- * V4 顶栏数据状态点（方案 11.3）：绿 / 黄 / 红（仓位建议依赖的数据缺失）/ 蓝（首次初始化中）。
- * v5 W2 起顶栏改用状态胶囊（StatusCapsule，同一份取数与修复逻辑），这个组件保留给其他位置复用。
- */
-export function HealthDot() {
-  const [open, setOpen] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
-  const feed = useDataHealthFeed()
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    const onPointer = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false) }
-    window.addEventListener('keydown', onKey)
-    document.addEventListener('pointerdown', onPointer)
-    return () => { window.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onPointer) }
-  }, [open])
-
-  const dot = healthDot(feed.health, feed.failed)
-  return (
-    <div ref={box} className="relative">
-      <button type="button" className="topbar-btn" aria-label={dot.label} title={dot.label} aria-expanded={open} aria-haspopup="dialog"
-        data-ux-block="health-dot" data-status={dot.status} onClick={() => setOpen((value) => !value)}>
-        <span className={`status-dot ${dot.tone}`} aria-hidden />
-        <span className="hidden xl:inline">数据</span>
-      </button>
-      {open && (
-        <div role="dialog" aria-label="数据状态" className="topbar-pop right-0 w-[min(380px,calc(100vw-1.5rem))]">
-          <HealthProblems feed={feed} onNavigate={() => setOpen(false)} />
-        </div>
-      )}
-    </div>
   )
 }

@@ -74,5 +74,3 @@ export function BacktestBreakdown({ breakdown, strategyLabel }: { breakdown: BtB
     </section>
   )
 }
-
-export default BacktestBreakdown

@@ -33,5 +33,3 @@ export function PortfolioSegment({ current, portfolios }: { current: SegmentKey 
     </span>
   )
 }
-
-export default PortfolioSegment

@@ -2,7 +2,6 @@ package datasource
 
 import (
 	"fmt"
-	"sort"
 	"sync"
 )
 
@@ -26,18 +25,6 @@ func UnregisterNews(name string) {
 	newsMu.Lock()
 	defer newsMu.Unlock()
 	delete(newsReg, name)
-}
-
-// RegisteredNews 返回已挂载的外部新闻源名称（排序后）。
-func RegisteredNews() []string {
-	newsMu.RLock()
-	defer newsMu.RUnlock()
-	out := make([]string, 0, len(newsReg))
-	for k := range newsReg {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // BuildNews 按名称构造外部新闻源。

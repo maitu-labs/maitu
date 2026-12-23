@@ -92,7 +92,8 @@ func TestMarketLifecycleWithLocalSource(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := st.SavePluginSource(ctx, store.PluginSourceRecord{ID: "official", URL: retiredDefaultSource, Builtin: true}); err != nil {
+	// 很旧的备份里可能还有最早的默认源地址：Init 要把它改写成现在的官方源。
+	if err := st.SavePluginSource(ctx, store.PluginSourceRecord{ID: "official", URL: "https://github.com/market-thermometer/market-thermometer-plugins.git", Builtin: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mgr.AddSource(ctx, "local", fixture, ""); err == nil {
