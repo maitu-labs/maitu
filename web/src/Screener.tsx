@@ -636,7 +636,7 @@ export default function Screener() {
         {customOpen && <>
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] px-4 py-2.5">
           <HelpTip helpKey="custom-conditions" label="自定义条件" />
-          <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-2)]">
+          <label className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-[var(--ink-2)]">
             证券类别
             <select className={inputCls + ' w-auto'} value={f.kind} onChange={(e) => patchFilter({ kind: e.target.value as FilterState['kind'] })}>
               <option value="stock">A 股股票</option>
@@ -644,7 +644,7 @@ export default function Screener() {
               <option value="all">全部</option>
             </select>
           </label>
-          <label className="inline-flex min-w-48 flex-1 items-center gap-1.5 text-xs text-[var(--ink-2)]">
+          <label className="inline-flex min-w-60 flex-1 items-center gap-1.5 text-xs whitespace-nowrap text-[var(--ink-2)]">
             代码 / 名称
             <input className={inputCls} placeholder="如 600519 或 银行（自动筛选）" value={f.q} onChange={(e) => patchFilter({ q: e.target.value })} />
           </label>

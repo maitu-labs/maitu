@@ -1,5 +1,13 @@
 name: Build & Release
 
+# 正式产物，都随附 LICENSE 和 THIRD_PARTY_NOTICES：
+#   - 普通版镜像（SQLite，CGO_ENABLED=0）：:vX.Y.Z、:X.Y.Z、:X.Y、:latest；
+#   - DuckDB 版镜像（CGO_ENABLED=1，duckdb-image.yml 构建）：:vX.Y.Z-duckdb、:latest-duckdb；
+#   - 4 个平台的单文件程序（SQLite）。
+# 触发：
+#   - push main：滚动更新 nightly（:nightly 镜像 + nightly 预发布），不出 DuckDB 版（image.yml 已经推 :main）；
+#   - 手动触发：发正式版。先把 CHANGELOG 里对应版本那一段写好，发版说明取自那里。勾选 dry_run 只演练，不推送任何东西；
+#   - 候选版（v1.0.0-rc.1）不动 :latest 和 :latest-duckdb。
 on:
   push:
     branches: [master, main]
@@ -24,10 +32,15 @@ on:
         required: false
         type: boolean
         default: false
+      dry_run:
+        description: '演练：照常构建、打包、冒烟、生成发版说明，但不推镜像、不打 tag、不建 Release'
+        required: false
+        type: boolean
+        default: false
 
+# 默认只读，需要写权限的 job 各自声明。
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
@@ -36,6 +49,8 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  # 不上传构建记录（*.dockerbuild）：默认每次构建传一份、留 90 天，没人用，只占产物空间。
+  DOCKER_BUILD_RECORD_UPLOAD: 'false'
 
 jobs:
   # ─────────────────────────────────────────────────────────────────
@@ -53,13 +68,15 @@ jobs:
       minor_version: ${{ steps.calc.outputs.minor_version }}
       is_nightly: ${{ steps.calc.outputs.is_nightly }}
       prerelease: ${{ steps.calc.outputs.prerelease }}
+      duckdb_tags: ${{ steps.calc.outputs.duckdb_tags }}
       commit: ${{ steps.calc.outputs.commit }}
       build_date: ${{ steps.calc.outputs.build_date }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Compute version & tags
         id: calc
@@ -69,6 +86,7 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_BUMP: ${{ inputs.bump }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
@@ -140,6 +158,46 @@ jobs:
           echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
           echo "Resolved release version: ${NEXT_TAG} (prerelease=${IS_PRE})"
 
+          DUCKDB_TAGS="${NEXT_TAG}-duckdb"
+          if [[ "${IS_PRE}" != "true" ]]; then
+            DUCKDB_TAGS+=" latest-duckdb"
+          fi
+          echo "duckdb_tags=${DUCKDB_TAGS}" >> "$GITHUB_OUTPUT"
+          echo "DuckDB image tags: ${DUCKDB_TAGS}"
+
+          if [[ "${IS_PRE}" != "true" && "${GITHUB_REF}" != refs/heads/main && "${INPUT_DRY_RUN}" != "true" ]]; then
+            echo "::error::正式版只能从 main 发，当前是 ${GITHUB_REF}"
+            exit 1
+          fi
+
+      # 排在所有构建和推送之前：缺许可证文件、CHANGELOG 没写好、README 快速开始不合格，都在这里就停下。
+      - name: Check license files
+        run: |
+          for f in LICENSE THIRD_PARTY_NOTICES; do
+            test -s "$f" || { echo "::error::缺少 $f，发布的程序和镜像必须随附"; exit 1; }
+          done
+
+      - name: Release notes from CHANGELOG
+        if: steps.calc.outputs.is_nightly == 'false'
+        shell: bash
+        env:
+          TAG: ${{ steps.calc.outputs.tag }}
+          COMMIT: ${{ steps.calc.outputs.commit }}
+          BUILD_DATE: ${{ steps.calc.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_notes.py --tag "$TAG" --image "ghcr.io/${GITHUB_REPOSITORY,,}" \
+            --commit "$COMMIT" --build-date "$BUILD_DATE" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release notes
+        if: steps.calc.outputs.is_nightly == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          retention-days: 1
+
   # ─────────────────────────────────────────────────────────────────
   # 1. Stage 1：构建前端产物（internal/webui/dist）
   # ─────────────────────────────────────────────────────────────────
@@ -149,15 +207,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -172,7 +230,7 @@ jobs:
           pnpm --dir web build
 
       - name: Upload webui dist artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: webui-dist
           path: internal/webui/dist
@@ -188,16 +246,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Restore frontend dist into internal/webui/dist
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webui-dist
           path: internal/webui/dist
 
       - name: Setup Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -219,57 +277,134 @@ jobs:
           set -euo pipefail
           LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}"
           mkdir -p dist/linux/amd64 dist/linux/arm64 dist/release
+          DOCS=(LICENSE THIRD_PARTY_NOTICES)
 
           # Linux amd64 & arm64（既用于 Docker 镜像封装，也作为独立二进制发 Release）
           for ARCH in amd64 arm64; do
             echo "==> Building linux/${ARCH}"
             CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" go build -trimpath -ldflags "${LDFLAGS}" -o "dist/linux/${ARCH}/mt" ./cmd/mt
-            tar -C "dist/linux/${ARCH}" -czf "dist/release/mt_${VERSION}_linux_${ARCH}.tar.gz" mt
+            tar -czf "dist/release/mt_${VERSION}_linux_${ARCH}.tar.gz" -C "dist/linux/${ARCH}" mt -C "$PWD" "${DOCS[@]}"
           done
 
           # Windows amd64
           echo "==> Building windows/amd64"
           mkdir -p dist/windows/amd64
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" -o dist/windows/amd64/mt.exe ./cmd/mt
-          (cd dist/windows/amd64 && zip -q "../../release/mt_${VERSION}_windows_amd64.zip" mt.exe)
+          zip -qj "dist/release/mt_${VERSION}_windows_amd64.zip" dist/windows/amd64/mt.exe "${DOCS[@]}"
 
           # macOS arm64 (Apple Silicon)
           echo "==> Building darwin/arm64"
           mkdir -p dist/darwin/arm64
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "${LDFLAGS}" -o dist/darwin/arm64/mt ./cmd/mt
-          tar -C dist/darwin/arm64 -czf "dist/release/mt_${VERSION}_darwin_arm64.tar.gz" mt
+          tar -czf "dist/release/mt_${VERSION}_darwin_arm64.tar.gz" -C dist/darwin/arm64 mt -C "$PWD" "${DOCS[@]}"
+
+          # 4 个平台齐全，每个包里正好是程序和两份许可证文件。
+          for F in linux_amd64.tar.gz linux_arm64.tar.gz darwin_arm64.tar.gz windows_amd64.zip; do
+            A="dist/release/mt_${VERSION}_${F}"
+            if [[ "$F" == *.zip ]]; then BIN=mt.exe; LIST="$(unzip -Z1 "$A")"; else BIN=mt; LIST="$(tar -tzf "$A")"; fi
+            WANT="$(printf '%s\n' "${DOCS[@]}" "$BIN" | sort)"
+            [[ "$(sort <<<"$LIST")" == "$WANT" ]] || { echo "::error::$A 里的文件不对："; echo "$LIST"; exit 1; }
+          done
 
           # 生成校验和文件
           (cd dist/release && sha256sum * > SHA256SUMS.txt)
           ls -lh dist/release
 
       - name: Upload Linux binaries for Docker packaging
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docker-binaries
           path: dist/linux
           retention-days: 1
 
+      # 只给本次运行的 release job 取用，长期下载以 Release 附件为准，所以只留 1 天（最短值）。
       - name: Upload release archives & checksums
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
           path: dist/release
-          retention-days: 14
+          retention-days: 1
 
   # ─────────────────────────────────────────────────────────────────
-  # 3. Stage 3：复用预编译二进制，封装并推送 amd64 + arm64 Docker 镜像
+  # 3. 推送之前先冒烟：两个架构各在原生 runner 上封装镜像，原样执行 README 的快速开始
+  # ─────────────────────────────────────────────────────────────────
+  smoke:
+    name: Quickstart Smoke (${{ matrix.arch }})
+    needs: [version, build-binaries]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download prebuilt Linux binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docker-binaries
+          path: dist/linux
+
+      - name: Package image locally
+        run: docker build -f Dockerfile.runtime -t mt-release-smoke .
+
+      - name: License files in image
+        run: |
+          cid="$(docker create mt-release-smoke)"
+          docker cp "$cid:/usr/share/doc/maitu/." "$RUNNER_TEMP/doc"
+          docker rm "$cid" >/dev/null
+          for f in LICENSE THIRD_PARTY_NOTICES; do cmp "$f" "$RUNNER_TEMP/doc/$f"; done
+
+      - name: Run README quickstart
+        run: bash .github/scripts/quickstart-smoke.sh mt-release-smoke
+
+  # ─────────────────────────────────────────────────────────────────
+  # 4. 正式版的 DuckDB 版镜像：与 image.yml 同一套构建和冒烟，只是版本号和标签不同
+  #    排在普通版推送之前：它构建更久、更容易出问题，失败时 :latest 还没动过。
+  # ─────────────────────────────────────────────────────────────────
+  duckdb:
+    name: Stage 3 · DuckDB Image
+    needs: [version, smoke]
+    if: needs.version.outputs.is_nightly == 'false'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/duckdb-image.yml
+    with:
+      push: ${{ !inputs.dry_run }}
+      version: ${{ needs.version.outputs.version }}
+      tags: ${{ needs.version.outputs.duckdb_tags }}
+
+  # ─────────────────────────────────────────────────────────────────
+  # 5. Stage 3：复用预编译二进制，封装并推送 amd64 + arm64 Docker 镜像
   # ─────────────────────────────────────────────────────────────────
   build-docker:
     name: Stage 3 · Package & Push Multi-Arch Docker Image
-    needs: [version, build-binaries]
+    needs: [version, build-binaries, smoke, duckdb]
+    # nightly 不跑 duckdb。只要依赖里有被跳过的，后面的任务默认都会跟着跳过，所以这里和 release 都逐个写明条件。
+    if: >-
+      !cancelled() &&
+      needs.smoke.result == 'success' &&
+      (needs.duckdb.result == 'success' || needs.version.outputs.is_nightly == 'true')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download prebuilt Linux amd64/arm64 binaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: docker-binaries
           path: dist/linux
@@ -278,10 +413,11 @@ jobs:
         run: chmod +x dist/linux/amd64/mt dist/linux/arm64/mt
 
       - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Login to GitHub Container Registry (GHCR)
-        uses: docker/login-action@v4
+        if: ${{ !inputs.dry_run }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -323,16 +459,18 @@ jobs:
           printf '  - %s\n' "${TAGS[@]}"
 
       - name: Build and push multi-arch image (linux/amd64, linux/arm64)
-        uses: docker/build-push-action@v7
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile.runtime
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ !inputs.dry_run }}
           tags: ${{ steps.tags.outputs.list }}
           labels: |
-            org.opencontainers.image.title=market-thermometer
-            org.opencontainers.image.description=A-share market thermometer, research & Polymarket paper trading terminal
+            org.opencontainers.image.title=maitu
+            org.opencontainers.image.description=脉图投研 Maitu：本地运行的 A 股投研工具
+            org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -340,24 +478,45 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # 用户是不登录直接拉的。包如果是私有的，在建 Release 之前就停下。
+      - name: Verify anonymous pull
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          TAGS: ${{ steps.tags.outputs.list }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mapfile -t tags <<<"$TAGS"
+          bash .github/scripts/verify-public.sh "$DIGEST" "${tags[@]}"
+
   # ─────────────────────────────────────────────────────────────────
-  # 4. Stage 4：发布独立二进制 GitHub Release（含校验和与镜像拉取命令）
+  # 6. Stage 4：发布独立二进制 GitHub Release（含校验和与镜像拉取命令）
   # ─────────────────────────────────────────────────────────────────
   release:
     name: Stage 4 · Publish GitHub Release
     needs: [version, build-binaries, build-docker]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.build-docker.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Download release assets
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
           path: dist/release
+
+      - name: Download release notes
+        if: needs.version.outputs.is_nightly == 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: dist/notes
 
       - name: Create/update tag & publish Release
         shell: bash
@@ -411,33 +570,11 @@ jobs:
                 --prerelease
             fi
           else
-            # 正式版本：创建并推送 SemVer Tag，发布带自动变更日志的 Release
+            # 正式版本：创建并推送 SemVer Tag，发布 Release，说明取自 CHANGELOG（version job 生成）
             git tag -a "${TAG}" -m "Release ${TAG}"
             git push origin "refs/tags/${TAG}"
 
-            NOTES_FILE="$(mktemp)"
-            {
-              printf '%s\n' \
-                "### 发布版本 \`${TAG}\`" \
-                "" \
-                "- **提交**：\`${COMMIT}\`（构建于 \`${BUILD_DATE}\`）" \
-                "- **多架构 Docker 镜像**（\`linux/amd64\` + \`linux/arm64\`）：" \
-                '  ```bash' \
-                "  docker pull ${IMG}:${TAG}"
-              if [[ "${PRERELEASE}" != "true" ]]; then
-                printf '%s\n' "  docker pull ${IMG}:latest"
-              fi
-              printf '%s\n' \
-                '  ```' \
-                "- **快速运行（零配置，首次打开网页设置管理员口令）**：" \
-                '  ```bash' \
-                "  docker run -d --name market-thermometer \\" \
-                "    -p 8080:8080 -v \$(pwd)/data:/app/data \\" \
-                "    ${IMG}:${TAG}" \
-                '  ```'
-            } > "${NOTES_FILE}"
-
-            EXTRA_ARGS=(--generate-notes)
+            EXTRA_ARGS=()
             if [[ "${PRERELEASE}" == "true" ]]; then
               EXTRA_ARGS+=(--prerelease)
             else
@@ -446,6 +583,59 @@ jobs:
 
             gh release create "${TAG}" dist/release/* \
               --title "${TAG}" \
-              --notes-file "${NOTES_FILE}" \
+              --notes-file dist/notes/release-notes.md \
               "${EXTRA_ARGS[@]}"
+          fi
+
+  # ─────────────────────────────────────────────────────────────────
+  # 7. 用完就删本次运行的中间产物（约 71 MB），否则合并多的日子会撑满账号的产物空间
+  #    - 只在取用产物的任务都成功后才删；
+  #    - dry_run 不删：演练不建 Release，要从产物里下载压缩包检查，1 天后自己过期；
+  #    - 有任务失败或运行被取消就不删，留给“重跑失败任务”用，1 天后自己过期；
+  #    - 走到这里时 release 已经结束，Release 附件和 SHA256SUMS.txt 都传完了；
+  #    - 只删产物，不删运行记录。清理过的运行要重跑，得选“重跑所有任务”。
+  #    失败只提醒，不影响构建结果，不要设成必需检查。
+  # ─────────────────────────────────────────────────────────────────
+  cleanup-artifacts:
+    name: Clean up artifacts of this run
+    # duckdb 只在 nightly 里会被跳过；build-docker 成功就说明它没失败，不用另写条件。
+    needs: [build-binaries, smoke, duckdb, build-docker, release]
+    # 现在没有 PR 触发；最后一条防的是以后加上：fork 的 PR 令牌只读，删不了。
+    if: >-
+      !cancelled() &&
+      !inputs.dry_run &&
+      needs.build-binaries.result == 'success' &&
+      needs.smoke.result == 'success' &&
+      needs.build-docker.result == 'success' &&
+      needs.release.result == 'success' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Delete artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          # 先列全再删，边翻页边删会漏。
+          ids="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].id')" || {
+            echo "::warning::列不出本次运行的产物，这次不清理，1 天后自动过期"
+            exit 0
+          }
+          deleted=0
+          failed=0
+          for id in $ids; do
+            if gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" --silent; then
+              deleted=$((deleted + 1))
+            else
+              failed=$((failed + 1))
+            fi
+          done
+          echo "删了 $deleted 个产物"
+          if [[ $failed != 0 ]]; then
+            echo "::warning::$failed 个产物没删掉，1 天后自动过期"
           fi

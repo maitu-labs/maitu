@@ -441,8 +441,12 @@ func nlCmp(s string) int {
 
 // applyMetric 把一次数值匹配写进条件；返回 false 表示这次匹配不适用（单位不对、方向不支持）。
 func (p *nlParser) applyMetric(m nlMetric, word, phrase string, cmp int, v1 float64, u1 string, v2 *float64, u2 string) bool {
-	if v2 != nil && u1 == "" && u2 == "元" { // “股价 3 到 5 元”
-		u1 = u2
+	if v2 != nil && u1 == "" && u2 != "" { // “3 到 5 亿元”：前一个数用后面的单位；“5000 到 1 万亿”那样会变成倒挂的不套用
+		a, ok1 := m.convert(v1, u2)
+		b, ok2 := m.convert(*v2, u2)
+		if ok1 && ok2 && a <= b {
+			u1 = u2
+		}
 	}
 	a, ok := m.convert(v1, u1)
 	if !ok {
@@ -575,6 +579,9 @@ func (p *nlParser) parseUnsupported() {
 			phrase := p.text[loc[0]:loc[1]]
 			if strings.ContainsRune(phrase, 0) {
 				continue
+			}
+			if head := p.text[:loc[0]]; (strings.HasSuffix(head, "高") || strings.HasSuffix(head, "低")) && (strings.HasPrefix(phrase, "股息") || strings.HasPrefix(phrase, "分红")) {
+				continue // “高股息的 5 元以下股票”：5 元说的是股价
 			}
 			p.ignored = append(p.ignored, nlIgnored{Text: phrase, Reason: u.reason})
 			p.consume(loc[0], loc[1])
