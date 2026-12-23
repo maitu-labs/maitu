@@ -112,7 +112,7 @@ func (s *Store) stockDaysWithBars(ctx context.Context, dates []string) (map[stri
 		missing = append(missing, n)
 	}
 	if len(missing) > 0 {
-		rows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT d FROM stock_bar WHERE d IN (?`+strings.Repeat(",?", len(missing)-1)+`)`, missing...)
+		rows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT b.d FROM `+sqlByCode("stock_bar", "b")+` WHERE b.d IN (?`+strings.Repeat(",?", len(missing)-1)+`)`, missing...)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +151,7 @@ func (s *Store) FindIndexOffDays(ctx context.Context) (IndexOffDayReport, error)
 	for i, c := range offDayReferenceCodes {
 		args[i] = c
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT date FROM index_bar WHERE code IN (?`+strings.Repeat(",?", len(args)-1)+`)`, args...)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT date FROM index_bar WHERE code IN (?`+strings.Repeat(",?", len(args)-1)+`)`, args...)
 	if err != nil {
 		return rep, err
 	}
@@ -253,7 +253,7 @@ func (s *Store) FindIndexOffDays(ctx context.Context) (IndexOffDayReport, error)
 
 // scanIndexOffDayRows 扫两张表，把 reason 非空的行（连同原值）放进 out。
 func (s *Store) scanIndexOffDayRows(ctx context.Context, checked *int, reason func(string) string, out *[]IndexOffDayRow) error {
-	bars, err := s.duck.QueryContext(ctx, `SELECT code, source, date, close, open, high, low FROM index_bar WHERE code NOT LIKE 'global:%'`)
+	bars, err := s.duckRead.QueryContext(ctx, `SELECT code, source, date, close, open, high, low FROM index_bar WHERE code NOT LIKE 'global:%'`)
 	if err != nil {
 		return err
 	}
@@ -279,7 +279,7 @@ func (s *Store) scanIndexOffDayRows(ctx context.Context, checked *int, reason fu
 	for i, m := range IndexOffDayMetrics {
 		margs[i] = string(m)
 	}
-	metrics, err := s.duck.QueryContext(ctx, `SELECT metric, source, trade_date, value FROM raw_metric WHERE metric IN (?`+strings.Repeat(",?", len(margs)-1)+`)`, margs...)
+	metrics, err := s.duckRead.QueryContext(ctx, `SELECT metric, source, trade_date, value FROM raw_metric WHERE metric IN (?`+strings.Repeat(",?", len(margs)-1)+`)`, margs...)
 	if err != nil {
 		return err
 	}

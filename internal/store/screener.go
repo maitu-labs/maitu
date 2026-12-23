@@ -78,7 +78,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 	if asOfOverride != "" {
 		reqD := dateInt(asOfOverride)
 		var snapD sql.NullInt64
-		if err := s.duck.QueryRowContext(ctx, `SELECT MAX(d) FROM stock_bar WHERE d <= ?`, reqD).Scan(&snapD); err != nil {
+		if err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(d) FROM stock_bar WHERE d <= ?`, reqD).Scan(&snapD); err != nil {
 			return nil, "", err
 		}
 		if !snapD.Valid || snapD.Int64 == 0 {
@@ -139,7 +139,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 		c, m float64
 	}
 	barsByCode := make(map[string][]barPt, len(metas))
-	barRows, err := s.duck.QueryContext(ctx, `
+	barRows, err := s.duckRead.QueryContext(ctx, `
 		SELECT code, d, close, mult FROM (
 			SELECT code, d, close, mult, ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
 			FROM stock_bar WHERE d <= ? AND d >= ?
@@ -174,7 +174,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 	// 只扫最近两年的扩展行找“最新”（快照本就跳过 45 天没有日线的证券），分位窗口只扫 7 年内且有估值的行：
 	// 全市场估值回填后扩展表有上千万行估值，不加下界时每个历史截面（预设回测每期一次）要多花数秒。
 	recentInt, windowInt := asOfInt-20000, asOfInt-70000
-	extRows, err := s.duck.QueryContext(ctx, `
+	extRows, err := s.duckRead.QueryContext(ctx, `
 		WITH codes AS (
 			SELECT DISTINCT code FROM stock_daily_ext WHERE d <= ? AND d >= ?
 		),
@@ -355,7 +355,7 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 
 func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string, bool, error) {
 	var asOf sql.NullString
-	if err := s.duck.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT max(as_of) FROM screener_snapshot`).Scan(&asOf); err != nil || !asOf.Valid || asOf.String == "" {
 		return nil, "", false, err
 	}
 	version, err := s.screenerDataVersion(ctx)
@@ -370,7 +370,7 @@ func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string
 	if err != nil {
 		return nil, asOf.String, false, err
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT row_json FROM screener_snapshot WHERE as_of=? ORDER BY code`, asOf.String)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT row_json FROM screener_snapshot WHERE as_of=? ORDER BY code`, asOf.String)
 	if err != nil {
 		return nil, "", false, err
 	}

@@ -37,7 +37,7 @@ func (s *Store) StockReturns20D(ctx context.Context, codes []string) (map[string
 			SELECT code, d, close, mult, ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
 			FROM stock_bar WHERE code IN (%s)
 		) t WHERE rn <= 21 ORDER BY code, d ASC`, strings.Join(ph, ","))
-	rows, err := s.duck.QueryContext(ctx, q, args...)
+	rows, err := s.duckRead.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

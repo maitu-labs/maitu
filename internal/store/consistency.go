@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -21,7 +22,7 @@ func (s *Store) ZeroVolumeCryptoBars(ctx context.Context, since, before int64, i
 	for _, iv := range intervals {
 		args = append(args, iv)
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT venue, market, symbol, interval, COUNT(*) FROM crypto_bar
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT venue, market, symbol, interval, COUNT(*) FROM crypto_bar
 		WHERE t>=? AND t<? AND volume<=0 AND interval IN (`+strings.TrimSuffix(strings.Repeat("?,", len(intervals)), ",")+`)
 		GROUP BY venue, market, symbol, interval ORDER BY COUNT(*) DESC, symbol, interval`, args...)
 	if err != nil {
@@ -42,12 +43,13 @@ func (s *Store) ZeroVolumeCryptoBars(ctx context.Context, since, before int64, i
 // ZeroVolumeStockDays 返回本地最新一个交易日里“有开盘价或成交额、成交量却 ≤0”的个股日线（前后矛盾），
 // 最多给 limit 个代码作样例。停牌股没有扩展行，不会被算进来。
 func (s *Store) ZeroVolumeStockDays(ctx context.Context, limit int) (string, int, []string, error) {
-	var d int
-	if err := s.duck.QueryRowContext(ctx, `SELECT COALESCE(MAX(d),0) FROM stock_daily_ext`).Scan(&d); err != nil || d == 0 {
+	var last sql.NullInt64
+	if err := s.duckRead.QueryRowContext(ctx, sqlEdgeDay("MAX", "stock_daily_ext", "")).Scan(&last); err != nil || last.Int64 == 0 {
 		return "", 0, nil, err
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT code FROM stock_daily_ext
-		WHERE d=? AND COALESCE(volume,0)<=0 AND (COALESCE(amount,0)>0 OR COALESCE(open,0)>0) ORDER BY code`, d)
+	d := int(last.Int64)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT e.code FROM `+sqlByCode("stock_daily_ext", "e")+`
+		WHERE e.d=? AND COALESCE(e.volume,0)<=0 AND (COALESCE(e.amount,0)>0 OR COALESCE(e.open,0)>0) ORDER BY e.code`, d)
 	if err != nil {
 		return "", 0, nil, err
 	}

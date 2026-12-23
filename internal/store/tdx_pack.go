@@ -14,7 +14,7 @@ type StockBarRef struct {
 
 // StockBarsOnDate 返回 date 当天已存在的全部个股 / 基金日线。
 func (s *Store) StockBarsOnDate(ctx context.Context, date string) (map[string]StockBarRef, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, close, mult FROM stock_bar WHERE d=?`, dateInt(date))
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, b.close, b.mult FROM `+sqlByCode("stock_bar", "b")+` WHERE b.d=?`, dateInt(date))
 	if err != nil {
 		return nil, err
 	}
@@ -39,9 +39,9 @@ func (s *Store) LatestStockBarsBefore(ctx context.Context, date string, lookback
 	}
 	since := day.AddDate(0, 0, -lookbackDays).Format(time.DateOnly)
 	// (code, d) 为主键，row_number()=1 即每个代码窗口内日期最大的一根，等价于 max(d) + arg_max(close, d)，两种分析引擎通用。
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, d, close FROM (
-		SELECT code, d, close, row_number() OVER (PARTITION BY code ORDER BY d DESC) AS rn
-		FROM stock_bar WHERE d<? AND d>=?
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, close FROM (
+		SELECT b.code, b.d, b.close, row_number() OVER (PARTITION BY b.code ORDER BY b.d DESC) AS rn
+		FROM `+sqlByCode("stock_bar", "b")+` WHERE b.d<? AND b.d>=?
 	) AS latest WHERE rn=1`, dateInt(date), dateInt(since))
 	if err != nil {
 		return nil, err

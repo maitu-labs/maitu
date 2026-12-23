@@ -50,11 +50,16 @@ CREATE TABLE IF NOT EXISTS web_session (
 );
 `
 
+// marketReadConns 是普通版行情库的只读连接数。
+const marketReadConns = 8
+
 type Store struct {
 	db                *sql.DB    // SQLite 元数据小库（单连接，承载全部写入）
 	readDB            *sql.DB    // SQLite 只读连接池（WAL 并发读，不被长写事务阻塞）；:memory: 时与 db 相同
 	duck              *sql.DB    // DuckDB 投研时序主仓（日线/估值/宏观/基金/加密）
 	tick              *sql.DB    // DuckDB 高频盘口专用库（pm_book / pm_spot）
+	duckRead          *sql.DB    // 行情库读取：普通版（SQLite）的文件库是独立只读连接池，其余情况与 duck 相同
+	tickRead          *sql.DB    // 盘口库读取，同上
 	duckWriteMu       sync.Mutex // 串行化投研主库写入事务
 	tickWriteMu       sync.Mutex // 独立串行化高频盘口库写入事务（不阻塞主库）
 	simOrdersMu       sync.Mutex // 模拟盘的风控快照与委托提交必须串行
@@ -198,7 +203,8 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("open tick db (%s): %w", AnalyticalEngine, err)
 	}
-	st := &Store{db: db, readDB: db, duck: duck, tick: tick, path: path, duckPath: duckPath, tickPath: tickPath}
+	st := &Store{db: db, readDB: db, duck: duck, tick: tick, duckRead: duck, tickRead: tick,
+		path: path, duckPath: duckPath, tickPath: tickPath}
 	closeAll := func() {
 		tick.Close()
 		duck.Close()
@@ -243,10 +249,27 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		closeAll()
 		return nil, fmt.Errorf("open sqlite read pool: %w", err)
 	}
-	if readDB == nil {
-		readDB = db
+	if readDB != nil {
+		st.readDB = readDB
 	}
-	st.readDB = readDB
+	duckRead, err := openAnalyticalReadPool(duckPath)
+	if err != nil {
+		st.Close()
+		return nil, fmt.Errorf("open market read pool: %w", err)
+	}
+	if duckRead != nil {
+		duckRead.SetMaxOpenConns(marketReadConns)
+		duckRead.SetMaxIdleConns(marketReadConns / 2)
+		st.duckRead = duckRead
+	}
+	tickRead, err := openAnalyticalReadPool(tickPath)
+	if err != nil {
+		st.Close()
+		return nil, fmt.Errorf("open tick read pool: %w", err)
+	}
+	if tickRead != nil {
+		st.tickRead = tickRead
+	}
 	return st, nil
 }
 
@@ -268,8 +291,11 @@ func openSQLiteReadPool(path string) (*sql.DB, error) {
 
 func (s *Store) Close() error {
 	var e0, e1, e2, e3 error
-	if s.readDB != nil && s.readDB != s.db {
-		e0 = s.readDB.Close()
+	// 先关只读池，最后关写连接：最后一个连接关闭时 SQLite 才会把 WAL 并回主文件。
+	for _, p := range [][2]*sql.DB{{s.readDB, s.db}, {s.duckRead, s.duck}, {s.tickRead, s.tick}} {
+		if p[0] != nil && p[0] != p[1] {
+			e0 = errors.Join(e0, p[0].Close())
+		}
 	}
 	if s.tick != nil {
 		e1 = s.tick.Close()
@@ -281,16 +307,6 @@ func (s *Store) Close() error {
 		e3 = s.db.Close()
 	}
 	return errors.Join(e0, e1, e2, e3)
-}
-
-func (s *Store) Ping(ctx context.Context) error {
-	if err := s.db.PingContext(ctx); err != nil {
-		return err
-	}
-	if err := s.duck.PingContext(ctx); err != nil {
-		return err
-	}
-	return s.tick.PingContext(ctx)
 }
 
 // Paths 返回 SQLite 元数据库与高频 Tick 库路径。
@@ -364,7 +380,7 @@ type Coverage struct {
 }
 
 func (s *Store) Coverage(ctx context.Context) ([]Coverage, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT metric, source, MIN(trade_date), MAX(trade_date), COUNT(*), MAX(fetched_at)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT metric, source, MIN(trade_date), MAX(trade_date), COUNT(*), MAX(fetched_at)
 		FROM raw_metric GROUP BY metric, source ORDER BY metric, source`)
 	if err != nil {
 		return nil, err
@@ -383,19 +399,19 @@ func (s *Store) Coverage(ctx context.Context) ([]Coverage, error) {
 
 func (s *Store) LastDate(ctx context.Context, metric ds.MetricID) (string, error) {
 	var d sql.NullString
-	err := s.duck.QueryRowContext(ctx, `SELECT MAX(trade_date) FROM raw_metric WHERE metric=?`, string(metric)).Scan(&d)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(trade_date) FROM raw_metric WHERE metric=?`, string(metric)).Scan(&d)
 	return d.String, err
 }
 
 func (s *Store) HasMetricDate(ctx context.Context, metric ds.MetricID, date string) (bool, error) {
 	var exists bool
-	err := s.duck.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM raw_metric WHERE metric=? AND trade_date=?)`, string(metric), date).Scan(&exists)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM raw_metric WHERE metric=? AND trade_date=?)`, string(metric), date).Scan(&exists)
 	return exists, err
 }
 
 func (s *Store) LatestPoint(ctx context.Context, metric ds.MetricID) (ds.Point, bool, error) {
 	var p ds.Point
-	err := s.duck.QueryRowContext(ctx, `SELECT trade_date, value FROM raw_metric WHERE metric=? ORDER BY trade_date DESC LIMIT 1`, string(metric)).Scan(&p.Date, &p.Value)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT trade_date, value FROM raw_metric WHERE metric=? ORDER BY trade_date DESC LIMIT 1`, string(metric)).Scan(&p.Date, &p.Value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, false, nil
 	}
@@ -406,7 +422,7 @@ func (s *Store) LatestPoint(ctx context.Context, metric ds.MetricID) (ds.Point, 
 func (s *Store) LatestHS300PEForDisplay(ctx context.Context, date string) (ds.Point, bool, error) {
 	var p ds.Point
 	var source string
-	err := s.duck.QueryRowContext(ctx, `SELECT trade_date,value,source FROM raw_metric
+	err := s.duckRead.QueryRowContext(ctx, `SELECT trade_date,value,source FROM raw_metric
 		WHERE metric=? AND value>0 AND trade_date<=? AND (source<>? OR trade_date=?)
 		ORDER BY trade_date DESC, CASE WHEN source='csindex' THEN 0 WHEN source=? THEN 2 ELSE 1 END, source LIMIT 1`,
 		string(ds.CNHS300PE), date, ds.HS300PEFallbackSource, date, ds.HS300PEFallbackSource).Scan(&p.Date, &p.Value, &source)
@@ -420,7 +436,7 @@ func (s *Store) Series(ctx context.Context, metric ds.MetricID, source, from, to
 	if to == "" {
 		to = "9999-12-31"
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT trade_date, value FROM raw_metric
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT trade_date, value FROM raw_metric
 		WHERE metric=? AND source=? AND trade_date>=? AND trade_date<=? ORDER BY trade_date`,
 		string(metric), source, from, to)
 	if err != nil {

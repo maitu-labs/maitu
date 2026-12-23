@@ -107,7 +107,7 @@ type shareKey struct {
 
 // ShareCodes 返回已有股本记录的股票。
 func (s *Store) ShareCodes(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT code FROM stock_share`)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT code FROM stock_share`)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ type FinFileState struct {
 
 // FinFiles 返回已入库的财报文件（文件名 → 哈希与入库时间）。
 func (s *Store) FinFiles(ctx context.Context) (map[string]FinFileState, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT name, hash, synced_at FROM fin_file`)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT name, hash, synced_at FROM fin_file`)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func finFundamentalRows(reports []ds.FinReport, now time.Time) [][]any {
 // FinReportStats 返回已入库财报的股票数与最新报告期。
 func (s *Store) FinReportStats(ctx context.Context) (codes int, latest string, err error) {
 	var p sql.NullInt64
-	err = s.duck.QueryRowContext(ctx, `SELECT COUNT(DISTINCT code), MAX(period) FROM stock_fin_report`).Scan(&codes, &p)
+	err = s.duckRead.QueryRowContext(ctx, `SELECT COUNT(DISTINCT code), MAX(period) FROM stock_fin_report`).Scan(&codes, &p)
 	if p.Valid && p.Int64 > 0 {
 		latest = intDate(int(p.Int64))
 	}
@@ -232,7 +232,7 @@ type ValuationTarget struct {
 // ValuationTargets 返回 from 之后有日线的股票（只含 A 股，不含场内基金）及其估值进度，按代码排序。
 func (s *Store) ValuationTargets(ctx context.Context, from string) ([]ValuationTarget, error) {
 	bars := map[string]int{}
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_bar WHERE d >= ? GROUP BY code`, dateInt(from))
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, MAX(b.d) FROM `+sqlByCode("stock_bar", "b")+` WHERE b.d >= ? GROUP BY b.code`, dateInt(from))
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +252,7 @@ func (s *Store) ValuationTargets(ctx context.Context, from string) ([]ValuationT
 		return nil, err
 	}
 	vals := map[string]int{}
-	rows, err = s.duck.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_daily_ext WHERE total_mv IS NOT NULL GROUP BY code`)
+	rows, err = s.duckRead.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_daily_ext WHERE total_mv IS NOT NULL GROUP BY code`)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +299,7 @@ func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from ma
 		}
 	}
 	in := `code IN (` + placeholders(len(codes)) + `)`
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, d, close FROM stock_bar WHERE `+in+` AND d >= ? ORDER BY code, d`, append(slices.Clone(args), minFrom)...)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, close FROM stock_bar WHERE `+in+` AND d >= ? ORDER BY code, d`, append(slices.Clone(args), minFrom)...)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +318,7 @@ func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from ma
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = s.duck.QueryContext(ctx, `SELECT code, d, kind, total_shares, float_shares, bonus FROM stock_share WHERE `+in+` ORDER BY code, d, kind DESC`, args...)
+	rows, err = s.duckRead.QueryContext(ctx, `SELECT code, d, kind, total_shares, float_shares, bonus FROM stock_share WHERE `+in+` ORDER BY code, d, kind DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +340,7 @@ func (s *Store) LoadValuationInputs(ctx context.Context, codes []string, from ma
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = s.duck.QueryContext(ctx, `SELECT code, period, published, np_parent, equity_parent, total_shares FROM stock_fin_report WHERE `+in+` ORDER BY code, period`, args...)
+	rows, err = s.duckRead.QueryContext(ctx, `SELECT code, period, published, np_parent, equity_parent, total_shares FROM stock_fin_report WHERE `+in+` ORDER BY code, period`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -416,11 +416,20 @@ type ValuationCoverage struct {
 	ShareCodes         int    // 有股本记录的股票数
 }
 
+// monthsBefore 返回 date（YYYY-MM-DD）往前 n 个月的那一天（YYYYMMDD），跨年照常；日期无效时为 0。
+func monthsBefore(date string, n int) int {
+	t, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return 0
+	}
+	return dateInt(t.AddDate(0, -n, 0).Format(time.DateOnly))
+}
+
 // ValuationCoverageAt 统计 date 当天的估值覆盖。
 func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (ValuationCoverage, error) {
 	cov := ValuationCoverage{Date: date}
-	rows, err := s.duck.QueryContext(ctx, `SELECT b.code, e.total_mv IS NOT NULL, e.pb IS NOT NULL, e.pe_ttm IS NOT NULL
-		FROM stock_bar b LEFT JOIN stock_daily_ext e ON e.code=b.code AND e.d=b.d WHERE b.d=?`, dateInt(date))
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, e.total_mv IS NOT NULL, e.pb IS NOT NULL, e.pe_ttm IS NOT NULL
+		FROM `+sqlByCode("stock_bar", "b")+` LEFT JOIN stock_daily_ext e ON e.code=b.code AND e.d=b.d WHERE b.d=?`, dateInt(date))
 	if err != nil {
 		return cov, err
 	}
@@ -450,8 +459,14 @@ func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (Valuation
 		return cov, err
 	}
 	var last sql.NullInt64
-	if err := s.duck.QueryRowContext(ctx, `SELECT MAX(d) FROM stock_daily_ext WHERE total_mv IS NOT NULL`).Scan(&last); err != nil {
-		return cov, err
+	// 先只看最近两个月，没有再查全部：基金没有估值，不加下界时每只都要翻完全部历史。
+	for _, since := range []int{monthsBefore(date, 2), 0} {
+		if err := s.duckRead.QueryRowContext(ctx, sqlEdgeDay("MAX", "stock_daily_ext", "d>=? AND total_mv IS NOT NULL"), since).Scan(&last); err != nil {
+			return cov, err
+		}
+		if last.Valid {
+			break
+		}
 	}
 	if last.Valid && last.Int64 > 0 {
 		cov.Latest = intDate(int(last.Int64))
@@ -459,6 +474,6 @@ func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (Valuation
 	if cov.FinCodes, cov.FinLatest, err = s.FinReportStats(ctx); err != nil {
 		return cov, err
 	}
-	err = s.duck.QueryRowContext(ctx, `SELECT COUNT(DISTINCT code) FROM stock_share`).Scan(&cov.ShareCodes)
+	err = s.duckRead.QueryRowContext(ctx, `SELECT COUNT(DISTINCT code) FROM stock_share`).Scan(&cov.ShareCodes)
 	return cov, err
 }

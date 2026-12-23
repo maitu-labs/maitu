@@ -37,14 +37,14 @@ type FreshFundamentalCoverage struct {
 
 func (s *Store) FreshFundamentalCoverage(ctx context.Context, expected string) (FreshFundamentalCoverage, error) {
 	var out FreshFundamentalCoverage
-	err := s.duck.QueryRowContext(ctx, `SELECT coalesce(max(report_date),''), coalesce(min(report_date),''), (SELECT coalesce(max(ex_date),'') FROM stock_cash_dividend),
+	err := s.duckRead.QueryRowContext(ctx, `SELECT coalesce(max(report_date),''), coalesce(min(report_date),''), (SELECT coalesce(max(ex_date),'') FROM stock_cash_dividend),
 	 count(DISTINCT code), count(DISTINCT code) FILTER(WHERE report_date>=?) FROM stock_fundamental`, expected).
 		Scan(&out.Report, &out.First, &out.Dividend, &out.Covered, &out.Current)
 	return out, err
 }
 
 func (s *Store) LatestIndexDates(ctx context.Context) (map[string]string, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, max(date) FROM index_bar GROUP BY code`)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, max(date) FROM index_bar GROUP BY code`)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (s *Store) StockDayCounts(ctx context.Context, dates ...string) (map[string
 			continue
 		}
 		var n int
-		if err := s.duck.QueryRowContext(ctx, `SELECT count(*) FROM stock_bar WHERE d=?`, dateInt(date)).Scan(&n); err != nil {
+		if err := s.duckRead.QueryRowContext(ctx, `SELECT count(*) FROM `+sqlByCode("stock_bar", "b")+` WHERE b.d=?`, dateInt(date)).Scan(&n); err != nil {
 			return nil, err
 		}
 		out[date] = n
@@ -85,7 +85,7 @@ func (s *Store) StockDayCounts(ctx context.Context, dates ...string) (map[string
 
 // LatestMetricPoints 返回某指标某来源最近 n 个点（按日期升序），用于跳变检查。
 func (s *Store) LatestMetricPoints(ctx context.Context, metric ds.MetricID, source string, n int) ([]ds.Point, error) {
-	rows, err := s.duck.QueryContext(ctx, `SELECT trade_date, value FROM raw_metric WHERE metric=? AND source=?
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT trade_date, value FROM raw_metric WHERE metric=? AND source=?
 		ORDER BY trade_date DESC LIMIT ?`, string(metric), source, n)
 	if err != nil {
 		return nil, err

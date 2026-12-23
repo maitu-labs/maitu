@@ -77,7 +77,7 @@ func (s *Store) LongShorts(ctx context.Context, venue, symbol, period string, fr
 		where += ` AND period=?`
 		args = append(args, period)
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT venue,period,t,ratio,long_pct,short_pct FROM crypto_lsr `+where+` ORDER BY t,venue,period`, args...)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT venue,period,t,ratio,long_pct,short_pct FROM crypto_lsr `+where+` ORDER BY t,venue,period`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +96,6 @@ func (s *Store) LongShorts(ctx context.Context, venue, symbol, period string, fr
 // LastLongShortT 返回该交易所该品种该粒度最新多空账户比时间，无数据为 0。
 func (s *Store) LastLongShortT(ctx context.Context, venue, symbol, period string) (int64, error) {
 	var t sql.NullInt64
-	err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_lsr WHERE venue=? AND symbol=? AND period=?`, venue, symbol, period).Scan(&t)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_lsr WHERE venue=? AND symbol=? AND period=?`, venue, symbol, period).Scan(&t)
 	return t.Int64, err
 }

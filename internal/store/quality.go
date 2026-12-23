@@ -47,7 +47,7 @@ func (s *Store) StockDates(ctx context.Context, kind, from string) (map[string][
 		return map[string][]string{}, nil
 	}
 
-	rows, err := s.duck.QueryContext(ctx, `SELECT code, d FROM stock_bar WHERE d>=? ORDER BY code, d`, dateInt(from))
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d FROM stock_bar WHERE d>=? ORDER BY code, d`, dateInt(from))
 	if err != nil {
 		return nil, err
 	}
@@ -119,6 +119,9 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 		}
 		k, _ := r.RowsAffected()
 		n += int(k)
+		if err := noteBarDaysTx(ctx, tx, dateInt(b.Date), dateInt(b.Date)); err != nil {
+			return 0, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err

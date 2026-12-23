@@ -82,7 +82,7 @@ func (s *Store) CryptoFlows(ctx context.Context, venue, symbol, kind, period str
 	if err := validFlowKind(kind); err != nil {
 		return nil, err
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT t,ratio,long_side,short_side FROM crypto_flow WHERE venue=? AND symbol=? AND kind=? AND period=? AND t>=? AND t<? ORDER BY t`,
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT t,ratio,long_side,short_side FROM crypto_flow WHERE venue=? AND symbol=? AND kind=? AND period=? AND t>=? AND t<? ORDER BY t`,
 		venue, symbol, kind, period, from, normalizeKlineTo(to))
 	if err != nil {
 		return nil, err
@@ -102,6 +102,6 @@ func (s *Store) CryptoFlows(ctx context.Context, venue, symbol, kind, period str
 // LastCryptoFlowT 返回一种序列最新一条的时间，无数据为 0。
 func (s *Store) LastCryptoFlowT(ctx context.Context, venue, symbol, kind, period string) (int64, error) {
 	var t sql.NullInt64
-	err := s.duck.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_flow WHERE venue=? AND symbol=? AND kind=? AND period=?`, venue, symbol, kind, period).Scan(&t)
+	err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(t) FROM crypto_flow WHERE venue=? AND symbol=? AND kind=? AND period=?`, venue, symbol, kind, period).Scan(&t)
 	return t.Int64, err
 }

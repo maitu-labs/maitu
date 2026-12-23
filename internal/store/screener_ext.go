@@ -98,7 +98,7 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 	asOfInt := dateInt(asOf)
 	horizons := []int{20, 60, 120}
 	calendar := make([]int, 0, 120)
-	calRows, err := s.duck.QueryContext(ctx, `SELECT DISTINCT d FROM stock_bar WHERE d > ? ORDER BY d LIMIT 120`, asOfInt)
+	calRows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT d FROM stock_bar WHERE d > ? ORDER BY d LIMIT 120`, asOfInt)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 			FROM stock_bar
 			WHERE d <= ? AND code IN (%s) AND close > 0
 		) t WHERE d > %d OR rn = 1 ORDER BY code, d ASC`, strings.Join(placeholders, ","), asOfInt)
-	bRows, err := s.duck.QueryContext(ctx, q, args...)
+	bRows, err := s.duckRead.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +363,7 @@ func (s *Store) SectorETFRadar(ctx context.Context) ([]SectorETFRow, string, err
 			WHERE code IN (%s)
 		) t WHERE rn <= 750 ORDER BY code, d ASC`, strings.Join(placeholders, ","))
 
-	rows, err := s.duck.QueryContext(ctx, q, args...)
+	rows, err := s.duckRead.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -412,7 +412,7 @@ func (s *Store) SectorETFRadar(ctx context.Context) ([]SectorETFRow, string, err
 						SELECT code, d, close, mult, ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
 						FROM stock_bar WHERE code IN (%s)
 					) t WHERE rn <= 750 ORDER BY code, d ASC`, strings.Join(ph, ","))
-				if er, err := s.duck.QueryContext(ctx, eq, ea...); err == nil {
+				if er, err := s.duckRead.QueryContext(ctx, eq, ea...); err == nil {
 					for er.Next() {
 						var code string
 						var bp barPt

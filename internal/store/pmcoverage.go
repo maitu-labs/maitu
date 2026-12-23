@@ -29,7 +29,7 @@ func (s *Store) PMTwoSidedBookCoverage(ctx context.Context, windows []PMBookWind
 			args = append(args, index, window.Token, window.From, window.End)
 		}
 		values := strings.Repeat("(?,?,?,?),", len(batch)-1) + "(?,?,?,?)"
-		rows, err := s.tick.QueryContext(ctx, `WITH intervals(i, token, from_t, end_t) AS (VALUES `+values+`),
+		rows, err := s.tickRead.QueryContext(ctx, `WITH intervals(i, token, from_t, end_t) AS (VALUES `+values+`),
 			observations AS (
 				SELECT w.i, w.end_t, b.t,
 					coalesce(lag(b.t) OVER (PARTITION BY w.i ORDER BY b.t), w.from_t) AS prev_t

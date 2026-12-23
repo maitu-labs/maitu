@@ -14,14 +14,15 @@ const mainStockCode = `(code LIKE '60%' OR code LIKE '68%' OR code LIKE '00%' OR
 // 只读；SQL 只用两种分析库引擎都支持的语法（MAX、SUM、COUNT、COALESCE、LIKE）。
 func (s *Store) PrevDayStockAmount(ctx context.Context, before int) (total float64, day, stocks int, err error) {
 	var d sql.NullInt64
-	if err := s.duck.QueryRowContext(ctx, `SELECT MAX(d) FROM stock_daily_ext WHERE d<?`, before).Scan(&d); err != nil {
+	if err := s.duckRead.QueryRowContext(ctx, sqlEdgeDay("MAX", "stock_daily_ext", "d<?"), before).Scan(&d); err != nil {
 		return 0, 0, 0, err
 	}
 	if !d.Valid || d.Int64 <= 0 {
 		return 0, 0, 0, nil
 	}
 	var sum sql.NullFloat64
-	err = s.duck.QueryRowContext(ctx, `SELECT SUM(COALESCE(amount,0)), COUNT(CASE WHEN amount>0 THEN 1 END) FROM stock_daily_ext WHERE d=? AND `+mainStockCode, d.Int64).
+	err = s.duckRead.QueryRowContext(ctx, `SELECT SUM(COALESCE(amount,0)), COUNT(CASE WHEN amount>0 THEN 1 END) FROM (
+		SELECT e.code AS code, e.amount AS amount FROM `+sqlByCode("stock_daily_ext", "e")+` WHERE e.d=?) AS amounts WHERE `+mainStockCode, d.Int64).
 		Scan(&sum, &stocks)
 	if err != nil {
 		return 0, 0, 0, err

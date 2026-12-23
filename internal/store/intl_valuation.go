@@ -83,7 +83,7 @@ func (s *Store) IntlValuations(ctx context.Context, market, symbol, from, to str
 	if to == "" {
 		to = "9999-12-31"
 	}
-	rows, err := s.duck.QueryContext(ctx, `SELECT symbol,d,market_cap,pe_ttm,pb,dividend_yield,source
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT symbol,d,market_cap,pe_ttm,pb,dividend_yield,source
 		FROM intl_valuation WHERE market=? AND symbol=? AND d>=? AND d<=? ORDER BY d`, market, symbol, from, to)
 	if err != nil {
 		return nil, err
