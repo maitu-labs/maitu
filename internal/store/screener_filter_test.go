@@ -162,7 +162,7 @@ func TestScreenerSnapshotRawPriceChangeAndTurnover(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{
-		"000001": {{Date: "2026-12-11", Volume: 3e6, Amount: 1.26e7, FloatMV: new(4.2e8)}},
+		"000001": {{Date: "2026-12-11", Volume: 3e6, Amount: 1.26e7, TotalMV: new(8.4e8), FloatMV: new(4.2e8)}},
 		"000002": {{Date: "2026-12-11", Volume: 1e6, Amount: 5e6}},
 	}); err != nil {
 		t.Fatal(err)

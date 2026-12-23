@@ -81,11 +81,11 @@ test('notes and AI marks follow the remaining chips', () => {
   assert.equal(chipFromAI(chips[0], s15.sources), false)
 })
 
-test('conditions fall into the five groups; ranges count once', () => {
+test('conditions fall into the groups; ranges count once', () => {
   assert.deepEqual(CONDITION_GROUPS.map((g) => g.label), ['价格与板块', '估值', '规模', '走势', '财务', '行业'])
   const f = { ...SCREENER_INIT, peMin: '0', peMax: '20', pbMax: '1', amtMin: '5000', aboveMa200: '1', roeMin: '10', industry: '881394' }
   const chips = conditionChips(f)
-  assert.deepEqual(groupCounts(chips), { valuation: 2, size: 2, trend: 1, finance: 1, industry: 1 })
+  assert.deepEqual(groupCounts(chips), { price: 0, valuation: 2, size: 2, trend: 1, finance: 1, industry: 1 })
   assert.equal(chips.length, 7)
   // 默认条件“总市值 ≥50 亿”本身也算一个已选条件
   assert.deepEqual(conditionChips(SCREENER_INIT).map((c) => c.label), ['总市值 ≥ 50 亿'])
