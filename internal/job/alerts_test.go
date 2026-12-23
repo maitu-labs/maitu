@@ -760,6 +760,11 @@ func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) 
 	_, stopSide := hub.Subscribe(topic)
 	defer stopSide()
 	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	if engine.watchRetryBase != time.Second {
+		t.Fatalf("默认重试间隔应从 1 秒起：%v", engine.watchRetryBase)
+	}
+	// 退避是 1、2、4、8 倍间隔：按 1/5 缩短，比例不变，不必真等 15 秒。
+	engine.watchRetryBase = 200 * time.Millisecond
 	runDone := make(chan struct{})
 	go func() {
 		defer close(runDone)
@@ -784,10 +789,10 @@ func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) 
 	quote := repeatedPanicAlertQuote{panicNow: panicNow, panics: panics}
 	panicNow.Store(true)
 	hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: quote}, "")
-	threeSecondCount := make(chan int32, 1)
+	earlyCount := make(chan int32, 1) // 前 3 个重试间隔内的次数
 	go func() {
-		time.Sleep(3 * time.Second)
-		threeSecondCount <- panics.Load()
+		time.Sleep(600 * time.Millisecond)
+		earlyCount <- panics.Load()
 	}()
 	paused := false
 	deadline = time.After(20 * time.Second)
@@ -801,8 +806,8 @@ func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) 
 			t.Fatalf("watch did not enter isolation, panics=%d", panics.Load())
 		}
 	}
-	if got := <-threeSecondCount; got > 3 {
-		t.Fatalf("repeated panic hot loop: got %d panics in 3 seconds", got)
+	if got := <-earlyCount; got > 3 {
+		t.Fatalf("repeated panic hot loop: got %d panics in 3 retry intervals", got)
 	}
 
 	panicNow.Store(false)

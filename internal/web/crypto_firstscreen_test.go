@@ -67,6 +67,7 @@ func TestCryptoKlinesFirstScreenBlockingSource(t *testing.T) {
 		resp := httptest.NewRecorder()
 		h.ServeHTTP(resp, req)
 		done <- resp
+		close(done) // 正文取走结果后，收尾里的 <-done 不必再等满 5 秒
 	}()
 	t.Cleanup(func() {
 		close(release)
@@ -111,6 +112,7 @@ func TestCryptoKlinesFirstScreenHeldWriteLock(t *testing.T) {
 		resp := httptest.NewRecorder()
 		h.ServeHTTP(resp, req)
 		done <- resp
+		close(done) // 正文取走结果后，收尾里的 <-done 不必再等满 5 秒
 	}()
 	t.Cleanup(func() {
 		release()

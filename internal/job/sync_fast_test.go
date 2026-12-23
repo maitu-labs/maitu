@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,7 +242,7 @@ func TestAmountFallbackUsesScaledGuozhengA(t *testing.T) {
 // slowMarginSource：两融融资买入额要 2.8 秒才回来（东财限速串行下的实际情形），比极速同步主源 2.5 秒预算长。
 type slowMarginSource struct {
 	recordingCoreSource
-	delay time.Duration
+	delay atomic.Int64 // 纳秒
 }
 
 func (s *slowMarginSource) Provides() []ds.MetricID {
@@ -253,7 +254,7 @@ func (s *slowMarginSource) Fetch(ctx context.Context, id ds.MetricID, from, to t
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(s.delay):
+		case <-time.After(time.Duration(s.delay.Load())):
 		}
 	}
 	return s.recordingCoreSource.Fetch(ctx, id, from, to)
@@ -269,7 +270,7 @@ func TestFastSyncFetchesLaggedMetricsOutsideTheBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	src := &slowMarginSource{recordingCoreSource: recordingCoreSource{name: "test-slow-margin", from: map[ds.MetricID]time.Time{}}, delay: 2800 * time.Millisecond}
+	src := &slowMarginSource{recordingCoreSource: recordingCoreSource{name: "test-slow-margin", from: map[ds.MetricID]time.Time{}}}
 	ds.Register(src.name, func(ds.Env) (ds.Source, error) { return src, nil })
 	t.Cleanup(func() { ds.Unregister(src.name) })
 	hub, err := ds.NewHub(ds.Env{}, []string{src.name}, nil, nil)
@@ -281,6 +282,7 @@ func TestFastSyncFetchesLaggedMetricsOutsideTheBudget(t *testing.T) {
 	if _, err := r.RunSyncFast(t.Context()); err != nil { // 空库：升级为完整同步，先把历史拉齐
 		t.Fatal(err)
 	}
+	src.delay.Store(int64(2800 * time.Millisecond)) // 只有要验证的极速同步这次才慢
 	status, err := r.RunSyncFast(t.Context())
 	if err != nil {
 		t.Fatal(err)
