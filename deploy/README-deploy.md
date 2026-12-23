@@ -169,7 +169,7 @@ ssh -N -L 8080:127.0.0.1:<MT_HOST_PORT> <管理账号>@<服务器> -p <SSH端口
 # 浏览器打开 http://127.0.0.1:8080
 ```
 
-首次打开要设置管理员口令，需要一次性初始化令牌：
+首次打开要设置登录口令，需要一次性初始化令牌：
 
 ```bash
 sudo cat /srv/mt/data/setup-token
@@ -182,7 +182,7 @@ sudo cat /srv/mt/data/setup-token
 - `backup.sh daily`：每天 23:30（北京时间）由 `mt-backup.timer` 执行，保留 14 天。
 - `backup.sh predeploy`：`deploy.sh` 每次切换前自动执行，保留最近 5 份。
 - DuckDB 文件在进程打开时不能直接复制，所以备份是**冷备**：容器先停，复制到暂存目录后立刻重启（停机只有复制耗时），再在容器外检查 `mt.db` 完整性、压缩。
-- **备份里有 AI 密钥、Webhook、管理员口令哈希**，归档权限 600；拷到异地前先加密（`age`、`rclone crypt` 等）。
+- **备份里有 AI 密钥、Webhook、登录口令哈希**，归档权限 600；拷到异地前先加密（`age`、`rclone crypt` 等）。
 
 恢复：
 
@@ -224,7 +224,7 @@ journalctl -u mt-backup.service --since today  # 每日备份
 ```bash
 sudo /srv/mt/preview.sh list                         # 看端口
 ssh -N -L 8081:127.0.0.1:<预览端口> <管理账号>@<服务器> -p <SSH端口>
-sudo cat /srv/mt/preview/pr-<N>/data/setup-token     # 空库首次打开要设置管理员口令
+sudo cat /srv/mt/preview/pr-<N>/data/setup-token     # 空库首次打开要设置登录口令
 ```
 
 手动管理（服务器上）：
@@ -238,7 +238,7 @@ workflow 失败或被取消时可能留下实例，定期用 `preview.sh list` �
 
 ## 七、经 Cloudflare Tunnel 暴露
 
-适用于 `cloudflared` 跑在宿主机、把公网域名转发到 `127.0.0.1:<MT_HOST_PORT>` 的情况。**先用 SSH 隧道设好管理员口令，再开隧道**（未初始化前谁先访问谁就能设口令，虽然要 setup token，也不要冒这个险）。
+适用于 `cloudflared` 跑在宿主机、把公网域名转发到 `127.0.0.1:<MT_HOST_PORT>` 的情况。**先用 SSH 隧道设好登录口令，再开隧道**（未初始化前谁先访问谁就能设口令，虽然要 setup token，也不要冒这个险）。
 
 容器经 docker 端口映射收到的请求，来源地址都是 docker 网关；不做下面的配置时，所有公网访客共用一个登录限速桶，别人连续输错口令时，你的新登录也会一起被挡住。
 
