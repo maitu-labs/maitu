@@ -1295,7 +1295,7 @@ export type RiskMap = {
   settings: RiskSettings
 }
 /** 规则结论：可买 / 观望 / 放弃；评分没通过回测时最多观望。 */
-export type PlanDecision = { decision: 'LONG' | 'WAIT' | 'SKIP'; label: string; confidence: number; blocks: string[]; missing: string[] }
+export type PlanDecision = { decision: 'LONG' | 'WAIT' | 'SKIP'; label: string; blocks: string[]; missing: string[] }
 export type SecurityReadbar = {
   code: string; kind: string; name: string; asOf: string
   /** 市场（CN / US）与价格币种（CNY / USD）。 */

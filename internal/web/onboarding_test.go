@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,7 +170,11 @@ func TestOnboardingNotifyTuned(t *testing.T) {
 func TestParsePastedCodes(t *testing.T) {
 	text := "代码\t名称\nSH600519 贵州茅台\nsz000001,平安银行；300750.SZ\n1601318\n0000858\n2830799\n600519\n20261211 202612\n159915、(510300)"
 	var got []string
-	for _, c := range parsePastedCodes(text) {
+	codes, names := parsePastedCodes(text)
+	if len(names) != 2 || names[0].Text != "贵州茅台" || names[1].Text != "平安银行" {
+		t.Fatalf("names: %+v（表头不算名称）", names)
+	}
+	for _, c := range codes {
 		got = append(got, c.Code+"/"+c.Market)
 	}
 	want := []string{"600519/sh", "000001/sz", "300750/sz", "601318/sh", "000858/sz", "830799/bj", "202612/", "159915/", "510300/"}
@@ -222,5 +227,52 @@ func TestOnboardingWatchPreview(t *testing.T) {
 	w = do(h, "POST", "/api/onboarding/watch-preview", `{"text":"SH000001"}`, cookies, "http://mt.local")
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Items) != 0 || len(got.Skipped) != 1 || got.Skipped[0].Reason != "指数或其他市场的代码，暂不支持加自选" {
 		t.Fatalf("index code: %s", w.Body)
+	}
+}
+
+// 只写名称的一行也能认；认不出的要列出来，不能不声不响丢掉（L14 演练第 18 条）。
+func TestOnboardingWatchPreviewByName(t *testing.T) {
+	h, st := newTestServerStore(t)
+	cookies := testAdminCookies(t, h)
+	ctx, now := t.Context(), time.Now()
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600519", Kind: "stock"}, {Code: "600036", Kind: "stock"}, {Code: "000002", Kind: "stock"},
+		{Code: "600087", Kind: "stock", Delisted: true}, {Code: "510300", Kind: "fund"}, {Code: "159919", Kind: "fund"}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveNames(ctx, map[string]string{"600519": "贵州茅台", "600036": "招商银行", "000002": "万  科Ａ", "600087": "退市长油", "510300": "沪深300ETF", "159919": "沪深300ETF"}, now); err != nil {
+		t.Fatal(err)
+	}
+	preview := func(text string) (codes, skipped string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"text": text})
+		w := do(h, "POST", "/api/onboarding/watch-preview", string(body), cookies, "http://mt.local")
+		var got struct {
+			Items   []watchPreviewItem `json:"items"`
+			Skipped []watchPreviewSkip `json:"skipped"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("%d %s %v", w.Code, w.Body, err)
+		}
+		var a, b []string
+		for _, it := range got.Items {
+			a = append(a, it.Code)
+		}
+		for _, it := range got.Skipped {
+			b = append(b, it.Token)
+		}
+		return strings.Join(a, ","), strings.Join(b, ",")
+	}
+	for _, c := range []struct{ name, text, codes, skipped string }{
+		{"演练里的写法", "600519\n招商银行\n999999", "600519,600036", "999999"},
+		{"一行多只", "贵州茅台、招商银行", "600519,600036", ""},
+		{"代码与名称混在一行", "600519,招商银行", "600519,600036", ""},
+		{"名称里有空格、全角字母", "万 科A", "000002", ""},
+		{"导出的表格：名称和行业不重复加、不报错", "代码\t名称\t现价\t所属行业\r\n600036\t招商银行\t41.2\t银行", "600036", ""},
+		{"名称认不出要说", "招商银行\n不存在的公司", "600036", "不存在的公司"},
+		{"重名、退市", "沪深300ETF\n退市长油", "", "沪深300ETF,退市长油"},
+	} {
+		if codes, skipped := preview(c.text); codes != c.codes || skipped != c.skipped {
+			t.Errorf("%s：加入 %q、没有加入 %q，应为 %q、%q", c.name, codes, skipped, c.codes, c.skipped)
+		}
 	}
 }

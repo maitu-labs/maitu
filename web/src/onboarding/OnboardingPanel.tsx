@@ -4,7 +4,7 @@ import { ArrowRight, CheckCircle2, Circle, X } from 'lucide-react'
 import { HelpCard } from '../ui/HelpTip'
 import { useHelpRegistry } from '../ui/helpLoader'
 import { useToast } from '../ui/Feedback'
-import { DAILY_ROUTINE, isDone, itemDetail, onboardingProgress, visibleItems, type OnboardingItem, type OnboardingState } from './onboardingModel'
+import { DAILY_ROUTINE, isDone, itemDetail, checklistTitle, onboardingProgress, visibleItems, type OnboardingItem, type OnboardingState } from './onboardingModel'
 import { markOnboarding, refreshOnboarding, updateOnboarding } from './useOnboarding'
 
 const PasteWatchDialog = lazy(() => import('./PasteWatchDialog'))
@@ -107,7 +107,7 @@ export default function OnboardingPanel({ state, openPaste, anchor, onClose }: {
       </section>
 
       <section aria-label="上手要做的事">
-        <h3>上手 {items.length} 件事</h3>
+        <h3>{checklistTitle(items)}</h3>
         <ol className="onb-items">
           {items.map((item) => {
             const done = isDone(state, item.key)

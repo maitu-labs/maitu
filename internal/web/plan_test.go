@@ -34,7 +34,7 @@ func planFixture(total int, complete, setup bool, regime string, f ...int) *stoc
 
 func TestDecidePlan(t *testing.T) {
 	setup := planFixture(80, true, true, readbar.RegimeTrendUp, 20, 20, 20, 12, 8)
-	if d := decidePlan(setup, scoreStatusPending); d.Decision != planWait || d.Label != "观望" || d.Blocks[0] != "score_unverified" || d.Confidence != 80 {
+	if d := decidePlan(setup, scoreStatusPending); d.Decision != planWait || d.Label != "观望" || d.Blocks[0] != "score_unverified" {
 		t.Fatalf("评分未验证时最多观望：%+v", d)
 	}
 	if d := decidePlan(setup, scoreStatusFailed); d.Decision != planWait || d.Blocks[0] != "score_failed" || !strings.Contains(d.Missing[0], "未通过回测") {
@@ -51,21 +51,13 @@ func TestDecidePlan(t *testing.T) {
 	if d := decidePlan(setup, scoreStatusPassed); d.Decision != planLong || d.Label != "可买" || len(d.Blocks) != 0 {
 		t.Fatalf("达标且当天上穿应为可买：%+v", d)
 	}
-	// 有因子低于 12 分：置信度最高 80；全部对齐时可以超过 80。
-	aligned := planFixture(90, true, true, readbar.RegimeRange, 20, 20, 20, 14, 16)
-	if d := decidePlan(aligned, scoreStatusPassed); d.Confidence != 90 {
-		t.Fatalf("全部对齐的置信度 = %d", d.Confidence)
-	}
-	if d := decidePlan(planFixture(90, true, true, readbar.RegimeRange, 20, 20, 20, 20, 10), scoreStatusPassed); d.Confidence != 80 {
-		t.Fatalf("有弱项时置信度应封顶 80：%d", d.Confidence)
-	}
 	if d := decidePlan(planFixture(75, true, false, readbar.RegimeRange, 20, 20, 20, 5, 10), scoreStatusPassed); d.Decision != planWait || d.Blocks[0] != "not_fresh_cross" {
 		t.Fatalf("不是当天上穿：%+v", d)
 	}
 	if d := decidePlan(planFixture(55, true, false, readbar.RegimeRange, 20, 15, 10, 0, 10), scoreStatusPassed); d.Blocks[0] != "below_threshold" {
 		t.Fatalf("没到阈值：%+v", d)
 	}
-	if d := decidePlan(planFixture(66, false, false, readbar.RegimeRange, 20, 20, 10, 6, 10), scoreStatusPassed); d.Blocks[0] != "score_incomplete" || d.Confidence != 40 {
+	if d := decidePlan(planFixture(66, false, false, readbar.RegimeRange, 20, 20, 10, 6, 10), scoreStatusPassed); d.Blocks[0] != "score_incomplete" {
 		t.Fatalf("评分不完整：%+v", d)
 	}
 	if d := decidePlan(planFixture(85, true, true, readbar.RegimeHighVol, 20, 20, 20, 15, 10), scoreStatusPassed); d.Decision != planSkip || d.Label != "放弃" || d.Blocks[0] != "high_vol" {
@@ -106,7 +98,7 @@ func TestStockPlanRuleOnRealSeries(t *testing.T) {
 		rule := stockPlanRule(p)
 		assertPlanClean(t, status, rule, p)
 		head, points := insight.Split(rule)
-		if !strings.Contains(head, "置信度") {
+		if head == "" || strings.Contains(rule, "置信度") {
 			t.Fatalf("headline = %q", head)
 		}
 		if status != scoreStatusPassed && strings.Contains(head, "可买") {
@@ -140,10 +132,10 @@ func TestStockPlanRuleOnRealSeries(t *testing.T) {
 
 func TestStockPlanValidate(t *testing.T) {
 	p := stockPlanPackFrom(facts.NewPack(stockPlanKind, "600519"), planFixture(80, true, true, readbar.RegimeTrendUp, 20, 20, 20, 12, 8), scoreStatusPending)
-	if r := stockPlanValidate(p, "结论：可买（置信度 80 分[F1]）。\n- 理由：趋势 20 分。"); !strings.Contains(r, "更积极") {
+	if r := stockPlanValidate(p, "结论：可买。\n- 理由：趋势 20 分。"); !strings.Contains(r, "更积极") {
 		t.Fatalf("AI 升级结论应被拒：%q", r)
 	}
-	if r := stockPlanValidate(p, "结论：观望（置信度 80 分[F1]）。"); r != "" {
+	if r := stockPlanValidate(p, "结论：观望。"); r != "" {
 		t.Fatalf("同级结论应通过：%q", r)
 	}
 	if r := stockPlanValidate(p, "结论：放弃。"); r != "" {

@@ -7,6 +7,9 @@ export function sourceHref(commit?: string | null): string {
   return /^[0-9a-f]{7,40}$/i.test(commit ?? '') ? `${SOURCE_REPO}/tree/${commit}` : SOURCE_REPO
 }
 
+/** 忘了登录口令：README 常见问题里有按安装方式写的重设步骤。 */
+export const FORGOT_PASSWORD_HREF = `${SOURCE_REPO}#常见问题`
+
 /** 版本号的显示文字，例如“v1.0.0 · abc1234”；没有注入提交号时只有版本号。 */
 export function versionText(version: string, commit?: string | null): string {
   return commit && commit !== 'none' ? `${version} · ${commit.slice(0, 7)}` : version

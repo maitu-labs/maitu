@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // v4 P14：上手清单与“新功能”已读版本（方案第 9 节①④）。
@@ -65,6 +66,51 @@ func (s *Store) StockWatchCount(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM stock_watch WHERE kind<>'us'`).Scan(&n)
 	return n, err
+}
+
+// ListedByName 按名称（完全一致，忽略空格与英文大小写）查在市的股票与场内基金；重名时返回多只，查不到的名称不返回。
+// 键是 NormalizeSecurityName 之后的名称。
+func (s *Store) ListedByName(ctx context.Context, names []string) (map[string][]Security, error) {
+	want := make(map[string]bool, len(names))
+	for _, n := range names {
+		if key := NormalizeSecurityName(n); key != "" {
+			want[key] = true
+		}
+	}
+	out := map[string][]Security{}
+	if len(want) == 0 {
+		return out, nil
+	}
+	// 名称里夹着全角、半角空格（“万 科Ａ”），没法直接用等号查；清单约 8,000 行，取出来比对即可。
+	rows, err := s.db.QueryContext(ctx, `SELECT l.code, l.kind, n.name FROM stock_list l JOIN security_name n ON n.code=l.code
+		WHERE l.delisted=0 AND l.kind IN ('stock','fund') ORDER BY l.code`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var x Security
+		if err := rows.Scan(&x.Code, &x.Kind, &x.Name); err != nil {
+			return nil, err
+		}
+		if key := NormalizeSecurityName(x.Name); want[key] {
+			out[key] = append(out[key], x)
+		}
+	}
+	return out, rows.Err()
+}
+
+// NormalizeSecurityName 去掉全部空格、全角字母数字转半角、英文转大写，用于按名称比对。
+func NormalizeSecurityName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '！' && r <= '～' {
+			r -= '！' - '!'
+		}
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return unicode.ToUpper(r)
+	}, name)
 }
 
 // ListedSecurities 按代码查证券清单（stock_list）里的股票与场内基金，带名称；查不到的代码不返回。

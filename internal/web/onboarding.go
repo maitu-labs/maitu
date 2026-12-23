@@ -237,6 +237,7 @@ type pastedCode struct {
 	Code   string
 	Market string // sh / sz / bj / ""
 	Token  string
+	Line   int // 所在的行
 }
 
 var (
@@ -245,6 +246,9 @@ var (
 	rePasteTDX      = regexp.MustCompile(`^([012])(\d{6})$`)
 	rePastePlain    = regexp.MustCompile(`^\d{6}$`)
 	rePasteSplit    = regexp.MustCompile(`[\s,，;；、|]+`)
+	rePasteHan      = regexp.MustCompile(`\p{Han}`)
+	// 自选导出的表头：整行只有这些词时不当成名称。
+	rePasteHeader = regexp.MustCompile(`\S*(代码|名称)\S*|最新价?|现价|涨幅%?|涨跌幅?%?|成交[量额]|换手率?%?|市盈率?|所属行业|行业`)
 )
 
 // parsePastedCodes 从粘贴的文本里取证券代码，支持：
@@ -252,11 +256,27 @@ var (
 //   - 带市场前缀或后缀（SH600519、sz000001、600519.SH、600519.SS）——同花顺、东财等自选导出的常见写法；
 //   - 通达信自选板块文件（.blk / .EBK）的 7 位写法：首位 1 沪、0 深、2 北（1600519）。
 //
-// 名称、表头、日期等其它内容忽略；同一代码只保留第一次出现。
-func parsePastedCodes(text string) []pastedCode {
-	var out []pastedCode
+// 含汉字的词当作名称放进 names（L14 演练第 18 条：只写名称的一行也要认，认不出要说出来）；
+// 表头、日期、价格等其它内容忽略；同一代码只保留第一次出现。
+func parsePastedCodes(text string) (out []pastedCode, names []pastedName) {
 	seen := map[string]bool{}
-	for _, tok := range rePasteSplit.Split(text, -1) {
+	for line, row := range strings.Split(text, "\n") {
+		if strings.Contains(row, "代码") || strings.Contains(row, "名称") {
+			row = rePasteHeader.ReplaceAllString(row, " ")
+		}
+		out, names = parsePastedRow(row, line, seen, out, names)
+	}
+	return out, names
+}
+
+// pastedName 是粘贴文本里的一个名称；Line 是它所在的行，Row 是整行文字（名称里带空格的，例如“万 科A”，要按整行查）。
+type pastedName struct {
+	Text, Row string
+	Line      int
+}
+
+func parsePastedRow(row string, line int, seen map[string]bool, out []pastedCode, names []pastedName) ([]pastedCode, []pastedName) {
+	for _, tok := range rePasteSplit.Split(row, -1) {
 		tok = strings.Trim(tok, "\"'()（）[]【】<>《》")
 		if tok == "" {
 			continue
@@ -271,6 +291,9 @@ func parsePastedCodes(text string) []pastedCode {
 		} else if rePastePlain.MatchString(tok) {
 			code = tok
 		} else {
+			if rePasteHan.MatchString(tok) {
+				names = append(names, pastedName{Text: tok, Row: row, Line: line})
+			}
 			continue
 		}
 		if market == "ss" {
@@ -280,9 +303,9 @@ func parsePastedCodes(text string) []pastedCode {
 			continue
 		}
 		seen[code] = true
-		out = append(out, pastedCode{Code: code, Market: market, Token: tok})
+		out = append(out, pastedCode{Code: code, Market: market, Token: tok, Line: line})
 	}
-	return out
+	return out, names
 }
 
 // codeMarket 按 A 股代码段判断交易所（股票与场内基金）：6/5/9 沪，0/1/2/3 深，4/8/92 北。
@@ -318,7 +341,7 @@ func (s *Server) onboardingWatchPreview(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &req, 64<<10) {
 		return
 	}
-	codes := parsePastedCodes(req.Text)
+	codes, names := parsePastedCodes(req.Text)
 	const maxItems = 100
 	truncated := false
 	if len(codes) > maxItems*2 {
@@ -358,6 +381,46 @@ func (s *Server) onboardingWatchPreview(w http.ResponseWriter, r *http.Request) 
 			truncated = true
 		default:
 			items = append(items, watchPreviewItem{Kind: sec.Kind, Code: sec.Code, Name: sec.Name, Watched: watched[sec.Kind+":"+sec.Code]})
+		}
+	}
+	// 名称：已经按代码认出来的那一行里，名称只是说明，不重复加；其余的按名称查，查不到就列进“没有加入”。
+	added, lines := map[string]bool{}, map[int]bool{}
+	for _, it := range items {
+		added[it.Code] = true
+	}
+	for _, c := range codes {
+		lines[c.Line] = true
+	}
+	if len(names) > maxItems*2 {
+		names, truncated = names[:maxItems*2], true
+	}
+	texts := make([]string, 0, len(names)*2)
+	for _, n := range names {
+		texts = append(texts, n.Text, n.Row)
+	}
+	byName, err := s.store.ListedByName(ctx, texts)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	for _, n := range names {
+		match := byName[store.NormalizeSecurityName(n.Text)]
+		if whole := byName[store.NormalizeSecurityName(n.Row)]; len(whole) == 1 {
+			match = whole
+		}
+		switch {
+		case len(match) == 1 && added[match[0].Code]:
+		case len(match) == 1 && len(items) >= maxItems:
+			truncated = true
+		case len(match) == 1:
+			sec := match[0]
+			added[sec.Code] = true
+			items = append(items, watchPreviewItem{Kind: sec.Kind, Code: sec.Code, Name: sec.Name, Watched: watched[sec.Kind+":"+sec.Code]})
+		case lines[n.Line]:
+		case len(match) > 1:
+			skipped = append(skipped, watchPreviewSkip{Token: n.Text, Reason: "有几只同名的证券，请改用代码"})
+		default:
+			skipped = append(skipped, watchPreviewSkip{Token: n.Text, Reason: "没有叫这个名字的股票或场内基金，请核对名称或改用代码"})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "skipped": skipped, "truncated": truncated})

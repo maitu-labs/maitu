@@ -19,7 +19,7 @@ type passwordHashLoader interface {
 	LoadAdminPasswordHash(ctx context.Context) (string, error)
 }
 
-// prepareSetupToken 在尚未设置管理员口令时生成一次性初始化令牌并写入 <dataDir>/setup-token（0600）。
+// prepareSetupToken 在尚未设置登录口令时生成一次性初始化令牌并写入 <dataDir>/setup-token（0600）。
 // 令牌本身绝不写入日志（AGENTS.md：Token 不得出现在日志），日志只提示文件路径。
 // 已有口令时删除遗留的令牌文件并返回空值。
 // 尚未设置口令且令牌文件已存在、格式正确、是普通文件且未对组/其他用户开放时，重启后复用同一令牌，
@@ -33,7 +33,7 @@ func prepareSetupToken(ctx context.Context, st passwordHashLoader, configHash, d
 	}
 	hash, err := st.LoadAdminPasswordHash(ctx)
 	if err != nil {
-		log.Printf("读取管理员口令状态失败，暂不生成初始化令牌：%v", err)
+		log.Printf("读取登录口令状态失败，暂不生成初始化令牌：%v", err)
 		return "", ""
 	}
 	if hash != "" {
@@ -41,7 +41,7 @@ func prepareSetupToken(ctx context.Context, st passwordHashLoader, configHash, d
 		return "", ""
 	}
 	if token = readReusableSetupToken(path); token != "" {
-		log.Printf("尚未设置管理员口令：沿用数据目录中已有的初始化令牌 %s（权限 0600，初始化成功后自动删除）。请浏览器访问 http://%s 完成初始化", path, listen)
+		log.Printf("尚未设置登录口令：沿用数据目录中已有的初始化令牌 %s（权限 0600，初始化成功后自动删除）。请浏览器访问 http://%s 完成初始化", path, listen)
 		return token, path
 	}
 	b := make([]byte, setupTokenBytes)
@@ -54,7 +54,7 @@ func prepareSetupToken(ctx context.Context, st passwordHashLoader, configHash, d
 		log.Printf("写入初始化令牌文件 %s 失败：%v；本次启动只能从本机回环直连初始化口令（-setup-loopback），或修复数据目录权限后重启", path, err)
 		return "", ""
 	}
-	log.Printf("首次启动：尚未设置管理员口令。请浏览器访问 http://%s ，填写初始化令牌完成初始化；令牌保存在 %s（权限 0600，Docker 部署可在宿主机读取挂载卷中的同名文件，初始化成功后自动删除）", listen, path)
+	log.Printf("首次启动：尚未设置登录口令。请浏览器访问 http://%s ，填写初始化令牌完成初始化；令牌保存在 %s（权限 0600，Docker 部署可在宿主机读取挂载卷中的同名文件，初始化成功后自动删除）", listen, path)
 	return token, path
 }
 

@@ -1,4 +1,4 @@
-// 风险地图卡（个股诊断弹窗与“K 线读盘”页签共用）：结论（可买 / 观望 / 放弃）+ 置信度，价位与仓位表，涨跌停提示，
+// 风险地图卡（个股诊断弹窗与“K 线读盘”页签共用）：结论（可买 / 观望 / 放弃），价位与仓位表，涨跌停提示，
 // 再加缺的条件、理由、顾虑、失效条件、可能失败、下一步。价位与仓位由服务端规则计算；文字部分配了 AI 时由模型写，
 // 模型只能在规则结论基础上降级。评分没通过回测前不出“可买”，卡上写明“评分尚未经回测验证，仅作描述”。
 import { useState } from 'react'
@@ -44,7 +44,6 @@ export function RiskMapView({ data, plan, kind, busy = false, onRegenerate }: {
       <div className="rmap-head">
         <h4 className="rmap-title">风险地图 · 只做多 <HelpTip helpKey="risk-map" label="风险地图" /></h4>
         <span className={`rmap-badge ${decisionTone(word)}`} data-decision={word}>{word}</span>
-        <span className="muted">置信度 {data.plan.confidence}</span>
         {ready && <span className="qtoday-badge" data-insight-mode={ready.mode}>{planModeText(ready)}</span>}
         {ready?.configured && onRegenerate && (
           <button type="button" className="btn btn-ghost ml-auto h-7 px-2 text-xs" disabled={busy || ready.pending} onClick={onRegenerate} title="重新生成会计入当日 AI 额度">重新生成</button>
