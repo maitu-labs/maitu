@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { ESLint } from 'eslint'
+import { DIRECT_FETCH_SITES } from '../eslint-rules/direct-fetch-sites.js'
 import { LAYER_EXCEPTIONS } from '../eslint-rules/layer-exceptions.js'
 
 // 架构守卫由 eslint.config.js 执行（lint 脚本检查 tsc 编译到 .lint-dist 的 JS）。
@@ -240,4 +241,33 @@ test('layer exceptions match the code exactly: used ones pass, stale ones fail',
     assert.ok(existsSync(join(root, 'src', e.from)), `例外里的 ${e.from} 已不存在，请从 eslint-rules/layer-exceptions.js 删掉`)
     assert.ok(e.why?.trim(), `例外 ${e.from} → ${e.to} 没有写原因`)
   }
+})
+
+// v9 L9-b：直接 fetch 只许出现在 api/。
+test('fetch is only called inside api/', async () => {
+  for (const file of ['aiChatClient.js', 'hooks/streamHub.js', 'pages/watch/WatchPage.js', 'pages/predict/Predict.js', 'pages/crypto/CryptoPerpPanel.js', 'settings/NotifyGroup.js', 'echarts.js']) {
+    await assertFlags(file, `export const load = () => fetch('/api/x')`, 'no-restricted-globals')
+  }
+  await assertFlags('hooks/useX.js', `const f = fetch
+export const load = () => f('/api/x')`, 'no-restricted-globals')
+  for (const object of ['window', 'globalThis', 'self']) await assertFlags('hooks/useX.js', `export const load = () => ${object}.fetch('/api/x')`, 'no-restricted-properties')
+
+  await assertClean('api/rawRequest.js', `export const rawRequest = (path, init) => fetch(path, init)`)
+  // 同名的方法和自己声明的 fetch 不算。
+  await assertClean('hooks/useX.js', `import { queryCache } from './useQuery'
+export const reload = (key, load, q) => { void queryCache.fetch(key, load); return q.refetch() }
+export const run = (fetch) => fetch('x')`)
+})
+
+test('direct fetch sites are exactly the registered ones', () => {
+  const src = join(root, 'src')
+  const files = readdirSync(src, { recursive: true }).map((f) => `src/${String(f).replaceAll('\\', '/')}`).filter((f) => /\.tsx?$/.test(f))
+  const found = {}
+  for (const file of [...files, 'index.html']) {
+    // 只数真正的调用：await / return / 赋值 / 三元 / 箭头后面的 fetch(；类型声明和 xxx.fetch( 不算。
+    const n = readFileSync(join(root, file), 'utf8').match(/(?:\bawait|\breturn|[?:=>(])\s*fetch\(/g)?.length ?? 0
+    if (n) found[file] = n
+  }
+  assert.deepEqual(found, Object.fromEntries(DIRECT_FETCH_SITES.map((s) => [s.file, s.count])))
+  for (const s of DIRECT_FETCH_SITES) assert.ok(s.why?.trim(), `${s.file} 没有写原因`)
 })

@@ -58,6 +58,14 @@ const LAZY_ONLY = {
 }
 const GLOBAL_IMPORT_PATTERNS = [ECHARTS_ONLY_VIA_REGISTRY, LAZY_ONLY]
 
+// ---- 直接 fetch 守卫（v9 L9-b）：api/ 以外不许写 fetch，免得漏掉 401、超时和错误处理 ----
+// 单独用这两条规则，不放进 no-restricted-syntax：下面的块会整体覆盖那条规则，容易漏。
+const FETCH_MESSAGE = '请求统一走 api 层：普通接口用 api.*；流式响应这类 api.* 做不到的用 api/rawRequest.ts。api/ 内的直接调用登记在 eslint-rules/direct-fetch-sites.js。'
+const NO_DIRECT_FETCH = {
+  'no-restricted-globals': ['error', { name: 'fetch', message: FETCH_MESSAGE }],
+  'no-restricted-properties': ['error', ...['window', 'globalThis', 'self'].map((object) => ({ object, property: 'fetch', message: FETCH_MESSAGE }))],
+}
+
 const syntax = (...extra) => ['error', ...GLOBAL_SYNTAX, ...extra]
 const imports = (...extra) => ['error', { patterns: [...GLOBAL_IMPORT_PATTERNS, ...extra] }]
 
@@ -76,7 +84,13 @@ export default [
       'local/layer-boundaries': 'error',
       'no-restricted-syntax': syntax(),
       'no-restricted-imports': imports(),
+      ...NO_DIRECT_FETCH,
     },
+  },
+  {
+    // api 层自己要发请求；每一处登记在 eslint-rules/direct-fetch-sites.js。
+    files: ['**/src/api/**/*.js'],
+    rules: { 'no-restricted-globals': 'off', 'no-restricted-properties': 'off' },
   },
   {
     // 唯一允许直接引入 echarts 的注册模块。

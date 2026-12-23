@@ -231,6 +231,9 @@ flowchart TB
 
 规则只认相对路径。以后引入 `@/…` 这类路径别名时，要同时扩这条规则，否则它会整体失效而不报错。
 
+**请求只从 `api/` 发出。** `src/api/` 以外不许写 `fetch`：普通接口用 `api.*`，流式响应这类 `api.*` 做不到的用 `api/rawRequest.ts`。
+`api/` 里和 `index.html` 里的每一处直接调用登记在 `web/eslint-rules/direct-fetch-sites.js`，写了不走统一客户端的原因；多一处、少一处测试都会失败。
+
 另外 `web/eslint.config.js` 里还有几条更早的规则，例如 ECharts 只能经 `src/echarts.ts` 引入、AI 界面不能调用下单接口。
 
 ### 6.3 例外
@@ -255,8 +258,8 @@ flowchart TB
 | 检查 | CI 任务 | 对应的命令 |
 | --- | --- | --- |
 | 后端边界 | `Go · portable`、`Go · duckdb` | `go test ./internal/archtest` |
-| 前端边界 | `Web` 的 Lint 步骤 | `pnpm --dir web lint` |
-| 前端例外指向的文件还在不在 | `Web` 的 Test 步骤 | `pnpm --dir web test` |
+| 前端边界、直接 `fetch` | `Web` 的 Lint 步骤 | `pnpm --dir web lint` |
+| 前端例外指向的文件还在不在、直接 `fetch` 与登记是否一致 | `Web` 的 Test 步骤 | `pnpm --dir web test` |
 
 按 [AGENTS.md](../AGENTS.md) 的约定，测试和 lint 由 CI 跑，本地只做编译检查。
 
