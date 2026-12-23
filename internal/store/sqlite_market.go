@@ -208,14 +208,27 @@ func (c *sqliteScan) screenerExt(ctx context.Context, codes []string, asOf int, 
 
 // lastValuationDays 取每只证券最后一天有估值（总市值）的日期，没有的不在结果里。
 func (c *sqliteScan) lastValuationDays(ctx context.Context, codes []string) (map[string]int, error) {
+	return c.lastDays(ctx, codes, `SELECT d FROM stock_daily_ext WHERE code=? AND total_mv IS NOT NULL ORDER BY d DESC LIMIT 1`)
+}
+
+// lastBarDays 取 from 起有日线的证券各自的最后一天。
+func (c *sqliteScan) lastBarDays(ctx context.Context, from int) (map[string]int, error) {
+	codes, err := c.codes(ctx, "stock_bar")
+	if err != nil {
+		return nil, err
+	}
+	return c.lastDays(ctx, codes, `SELECT d FROM stock_bar WHERE code=? AND d>=? ORDER BY d DESC LIMIT 1`, from)
+}
+
+func (c *sqliteScan) lastDays(ctx context.Context, codes []string, query string, args ...any) (map[string]int, error) {
 	days := make([]int, len(codes))
 	err := c.each(ctx, codes, func(ctx context.Context, tx *sql.Tx) (func(int, string) error, error) {
-		st, err := prepareAll(ctx, tx, `SELECT d FROM stock_daily_ext WHERE code=? AND total_mv IS NOT NULL ORDER BY d DESC LIMIT 1`)
+		st, err := prepareAll(ctx, tx, query)
 		if err != nil {
 			return nil, err
 		}
 		return func(i int, code string) error {
-			if err := st[0].QueryRowContext(ctx, code).Scan(&days[i]); err != nil && err != sql.ErrNoRows {
+			if err := st[0].QueryRowContext(ctx, append([]any{code}, args...)...).Scan(&days[i]); err != nil && err != sql.ErrNoRows {
 				return err
 			}
 			return nil

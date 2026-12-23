@@ -233,35 +233,19 @@ type ValuationTarget struct {
 
 // ValuationTargets 返回 from 之后有日线的股票（只含 A 股，不含场内基金）及其估值进度，按代码排序。
 func (s *Store) ValuationTargets(ctx context.Context, from string) ([]ValuationTarget, error) {
-	bars := map[string]int{}
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, MAX(b.d) FROM `+sqlByCode("stock_bar", "b")+` WHERE b.d >= ? GROUP BY b.code`, dateInt(from))
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var c string
-		var d int
-		if err := rows.Scan(&c, &d); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if ds.KindOf(c) == ds.KindStock {
-			bars[c] = d
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	var vals map[string]int
+	var bars, vals map[string]int
+	var err error
 	if duckDialect() {
-		vals, err = s.lastValuationDaysSQL(ctx)
-	} else {
+		if bars, err = s.lastBarDaysSQL(ctx, dateInt(from)); err == nil {
+			vals, err = s.lastValuationDaysSQL(ctx)
+		}
+	} else if bars, err = s.sqliteScan().lastBarDays(ctx, dateInt(from)); err == nil {
 		vals, err = s.sqliteScan().lastValuationDays(ctx, slices.Sorted(maps.Keys(bars)))
 	}
 	if err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(bars, func(code string, _ int) bool { return ds.KindOf(code) != ds.KindStock })
 	out := make([]ValuationTarget, 0, len(bars))
 	for c, d := range bars {
 		out = append(out, ValuationTarget{Code: c, LastBar: d, LastVal: vals[c]})
@@ -272,7 +256,16 @@ func (s *Store) ValuationTargets(ctx context.Context, from string) ([]ValuationT
 
 // lastValuationDaysSQL 返回每只证券最后一天有估值（总市值）的日期。
 func (s *Store) lastValuationDaysSQL(ctx context.Context) (map[string]int, error) {
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_daily_ext WHERE total_mv IS NOT NULL GROUP BY code`)
+	return s.lastDaysSQL(ctx, `SELECT code, MAX(d) FROM stock_daily_ext WHERE total_mv IS NOT NULL GROUP BY code`)
+}
+
+// lastBarDaysSQL 返回 from（YYYYMMDD）起有日线的证券各自的最后一天。
+func (s *Store) lastBarDaysSQL(ctx context.Context, from int) (map[string]int, error) {
+	return s.lastDaysSQL(ctx, `SELECT code, MAX(d) FROM stock_bar WHERE d >= ? GROUP BY code`, from)
+}
+
+func (s *Store) lastDaysSQL(ctx context.Context, query string, args ...any) (map[string]int, error) {
+	rows, err := s.duckRead.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

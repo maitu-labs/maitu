@@ -298,6 +298,10 @@ func TestSQLiteScanEmpty(t *testing.T) {
 
 func TestLastValuationDays(t *testing.T) {
 	f, ctx := newScanFixture(t), context.Background()
+	from := f.days[len(f.days)-60]
+	if got, want := must(f.scan.lastBarDays(ctx, from))(t), must(f.s.lastBarDaysSQL(ctx, from))(t); len(want) == 0 || !maps.Equal(got, want) {
+		t.Errorf("最后日线日：%d 只，应为 %d 只，或日期不同", len(got), len(want))
+	}
 	got, want := must(f.scan.lastValuationDays(ctx, f.codes))(t), must(f.s.lastValuationDaysSQL(ctx))(t)
 	for _, code := range f.codes {
 		if got[code] != want[code] {
