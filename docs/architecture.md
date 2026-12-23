@@ -10,7 +10,7 @@
 ```mermaid
 flowchart TB
     subgraph FE["web/src（React，构建后嵌进二进制）"]
-        Pages["页面<br/>pages/ 和根目录的页面"]
+        Pages["页面<br/>pages/ 和 settings/"]
         Shared["公共部分<br/>ui/ · hooks/ · charts/ · kline/"]
         Client["接口客户端<br/>api/"]
         Pages --> Shared
