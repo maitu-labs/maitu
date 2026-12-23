@@ -18,9 +18,18 @@ export type ScreenerFilter = {
   pbMax: string
   pePctMax: string
   pbPctMax: string
+  priceMin: string
+  priceMax: string
+  chgMin: string
+  chgMax: string
+  turnoverMin: string
+  turnoverMax: string
+  prefix: string
+  market: string
   mvMin: string
   mvMax: string
   amtMin: string
+  amtMax: string
   aboveMa200: '' | '1' | '0'
   watched: boolean
   ret20Min: string
@@ -45,9 +54,11 @@ export const SCREENER_INIT: ScreenerFilter = {
   pbMax: '',
   pePctMax: '',
   pbPctMax: '',
+  priceMin: '', priceMax: '', chgMin: '', chgMax: '', turnoverMin: '', turnoverMax: '', prefix: '', market: '',
   mvMin: '50',
   mvMax: '',
   amtMin: '',
+  amtMax: '',
   aboveMa200: '',
   watched: false,
   ret20Min: '',

@@ -160,6 +160,29 @@ func IsChiNext(code string) bool {
 	return len(code) == 6 && (code[:3] == "300" || code[:3] == "301" || code[:3] == "302")
 }
 
+// 上市板块（选股按板块筛选用）。
+const (
+	BoardMain    = "main"    // 沪深主板
+	BoardChiNext = "chinext" // 创业板
+	BoardStar    = "star"    // 科创板
+	BoardBSE     = "bse"     // 北交所
+)
+
+// ListingBoard 按代码号段返回股票的上市板块；不是 A 股股票代码时返回空。
+func ListingBoard(code string) string {
+	switch {
+	case IsBeijingShare(code):
+		return BoardBSE
+	case !IsAShare(code):
+		return ""
+	case IsChiNext(code):
+		return BoardChiNext
+	case code[:3] == "688" || code[:3] == "689":
+		return BoardStar
+	}
+	return BoardMain
+}
+
 // IsBeijingShare 识别北交所现行 920 号段和仍见于历史行情的旧号段。
 func IsBeijingShare(code string) bool {
 	if len(code) != 6 {

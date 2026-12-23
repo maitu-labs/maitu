@@ -28,7 +28,7 @@ func (s *Store) bumpScreenerDataVersion(ctx context.Context) error {
 
 // screenerAlgoVersion 跟在数据版本后面组成快照版本：选股的计算口径变了（例如 v5-D 股息率 TTM 不再重复计入下一年同期）
 // 时改它，升级后已存的快照自动作废、按新口径重算，不用等下一次数据同步。
-const screenerAlgoVersion = "a2"
+const screenerAlgoVersion = "a3"
 
 func (s *Store) screenerDataVersion(ctx context.Context) (string, error) {
 	var value string

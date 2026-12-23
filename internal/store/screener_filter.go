@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/screen"
 )
 
@@ -91,12 +92,15 @@ type ScreenerMatcher struct {
 	Board        *Board // 板块条件解析出的板块（未设置为 nil）
 	boardMembers map[string]bool
 	watched      map[string]bool
+	prefixes     []string
+	markets      []string
 }
 
 // NewScreenerMatcher 解析筛选条件；watched 为自选集合（键为 kind:code），nil 表示没有自选。
 // 行业 / 板块不存在时返回 *BoardNotFoundError。
 func (s *Store) NewScreenerMatcher(ctx context.Context, f screen.Filter, watched map[string]bool) (*ScreenerMatcher, error) {
-	m := &ScreenerMatcher{f: f, kind: f.Kind, keyword: strings.ToLower(strings.TrimSpace(f.Q)), watched: watched}
+	m := &ScreenerMatcher{f: f, kind: f.Kind, keyword: strings.ToLower(strings.TrimSpace(f.Q)), watched: watched,
+		prefixes: screen.SplitList(f.Prefix), markets: screen.SplitList(f.Market)}
 	if m.kind == "" {
 		m.kind = "stock"
 	}
@@ -167,11 +171,21 @@ func (m *ScreenerMatcher) Match(row ScreenerRow) bool {
 	if m.keyword != "" && !strings.Contains(strings.ToLower(row.Code), m.keyword) && !strings.Contains(strings.ToLower(row.Name), m.keyword) {
 		return false
 	}
-	pct := func(p *float64) *float64 { // Ret20 为小数，条件为百分数
+	if len(m.prefixes) > 0 && !slices.ContainsFunc(m.prefixes, func(p string) bool { return strings.HasPrefix(row.Code, p) }) {
+		return false
+	}
+	if len(m.markets) > 0 && (row.Kind != "stock" || !slices.Contains(m.markets, ds.ListingBoard(row.Code))) {
+		return false
+	}
+	pct := func(p *float64) *float64 { // 涨跌为小数，条件为百分数；取整避免 0.07×100 这类误差漏掉端点
 		if p == nil {
 			return nil
 		}
-		return new(*p * 100)
+		return new(round4(*p * 100))
+	}
+	var price *float64
+	if v := row.EffectivePrice(); v > 0 {
+		price = new(round4(v))
 	}
 	for _, c := range []struct {
 		value, limit *float64
@@ -181,7 +195,10 @@ func (m *ScreenerMatcher) Match(row ScreenerRow) bool {
 		{row.PB, f.PBMin, false}, {row.PB, f.PBMax, true},
 		{row.PEPct5Y, f.PEPctMax, true}, {row.PBPct5Y, f.PBPctMax, true},
 		{row.TotalMV, f.MVMin, false}, {row.TotalMV, f.MVMax, true},
-		{row.Amount, f.AmtMin, false},
+		{row.Amount, f.AmtMin, false}, {row.Amount, f.AmtMax, true},
+		{price, f.PriceMin, false}, {price, f.PriceMax, true},
+		{pct(row.Ret1), f.ChgMin, false}, {pct(row.Ret1), f.ChgMax, true},
+		{row.Turnover, f.TurnoverMin, false}, {row.Turnover, f.TurnoverMax, true},
 		{pct(row.Ret20), f.Ret20Min, false}, {pct(row.Ret20), f.Ret20Max, true},
 		{row.ROE, f.ROEMin, false}, {row.DivYieldTTM, f.DivYieldMin, false}, {row.ProfitYoY, f.ProfitYoYMin, false},
 		{row.DebtRatio, f.DebtRatioMax, true}, {row.Vol20, f.Vol20Max, true},

@@ -104,6 +104,7 @@ type Server struct {
 	configSaveMu   sync.Mutex   // 串行化整份配置与 AI 配置的读-改-写
 	aiToolsOnce    sync.Once
 	aiTools        *tools.Registry
+	aiScreens      aiScreenPages // query_screener 翻页沿用的名单
 	// v7 跟进：副驾页面事实的内存缓存（插件慢时顶到 3 秒上限就读上一次的结果）与美股大盘工具的短缓存。
 	aiFacts      aiFactsCache
 	aiUSOverview aiOverviewCache
