@@ -26,7 +26,7 @@ import { engineCode, hasRealtime } from './liveModel'
 import type { OtcFunds } from './otcFunds'
 import { createSortHold, type SortHold } from './sortHold'
 import { useVisibleRows } from './useVisibleRows'
-import { isWatchRowTarget, keepOrder, nextSortFreeze, parseWatchSort, priceDigits, sortFreezeApplies, sortWatchItems, WATCH_SORTS, summaryDay, watchSummary, type SecRef, type SortFreeze, type SummaryItem, type WatchSort } from './watchModel'
+import { isWatchRowTarget, keepOrder, latestQuoteDay, nextSortFreeze, parseWatchSort, priceDigits, sortFreezeApplies, sortWatchItems, WATCH_SORTS, summaryDay, summaryPct, watchSummary, type SecRef, type SortFreeze, type SummaryItem, type WatchSort } from './watchModel'
 import { rowId, WATCH_CATS, type RowFlag, type WatchCat } from './watchTerminalModel'
 
 /** qty：持仓数量（kind:code → 股数），有它时汇总行按持仓市值加权。 */
@@ -72,14 +72,16 @@ const contribText = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.ab
 /** v4 P9：列表汇总行——当日加权涨跌（自选等权、持仓按市值加权）与贡献最大的 3 只；每 3 秒按最新快照重算。 */
 function SummaryRow({ group, onOpen }: { group: WatchGroup; onOpen: (item: SecRef) => void }) {
   const now = useNow(3000)
-  const items: SummaryItem[] = group.items.map((it) => {
-    const snap = hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code))) : undefined
-    const pct = snap && !snap.halted && !isPreOpenQuote(snap.time) && snap.preClose > 0 && snap.price > 0 ? snap.price / snap.preClose - 1 : null
+  const snaps = group.items.map((it) => (hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code))) : undefined))
+  const quoteDay = latestQuoteDay(snaps.map((q) => q?.date))
+  const items: SummaryItem[] = group.items.map((it, i) => {
+    const snap = snaps[i]
+    const pct = summaryPct(snap, quoteDay)
     const qty = group.qty?.[`${it.kind}:${it.code}`]
     return { kind: it.kind, code: it.code, name: cleanSecName(it.code, snap?.name || it.name), pct, weight: qty && snap && snap.price > 0 ? qty * snap.price : null }
   })
   const s = watchSummary(items, !!group.qty)
-  const day = summaryDay(group.items.map((it) => (hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code)))?.date : undefined)), beijingDate(now))
+  const day = summaryDay(quoteDay, beijingDate(now))
   const tone = s.pct === null ? '' : s.pct > 0 ? 'up' : s.pct < 0 ? 'down' : ''
   return (
     <div className="wl-sum" data-ux-block="watchlist-summary" aria-label="列表汇总">

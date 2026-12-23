@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,14 +59,17 @@ const (
 	tbFlagged     = "今天有情况的自选和持仓"
 	tbStockPctTag = "（今日涨跌幅）"
 	tbStockWhyTag = "（今天的情况）"
-	tbPnL         = "模拟盘持仓今日盈亏"
-	tbPnLPrev     = "模拟盘持仓上一交易日盈亏" // 开盘前、休市日：报价还是上一交易日的
-	tbStockWeight = "模拟盘股票仓位"
-	tbAdvice      = "建议仓位（规则结果）"
-	tbPrevAdvice  = "上一交易日建议仓位（规则结果）"
-	tbTier        = "估值档"
-	tbTrack       = "仓位规则回测年化超额"
-	tbEventTag    = "（今明两天的公司事件）"
+	// 开盘前、休市日：报价还是上一交易日的，个股涨跌不写成今天的
+	tbStockPctPrevTag = "（上一交易日涨跌幅）"
+	briefPrevDay      = "上一交易日"
+	tbPnL             = "模拟盘持仓今日盈亏"
+	tbPnLPrev         = "模拟盘持仓上一交易日盈亏" // 开盘前、休市日：报价还是上一交易日的
+	tbStockWeight     = "模拟盘股票仓位"
+	tbAdvice          = "建议仓位（规则结果）"
+	tbPrevAdvice      = "上一交易日建议仓位（规则结果）"
+	tbTier            = "估值档"
+	tbTrack           = "仓位规则回测年化超额"
+	tbEventTag        = "（今明两天的公司事件）"
 )
 
 func init() {
@@ -140,7 +144,9 @@ type briefPct struct {
 
 type briefStock struct {
 	Name, Code string
-	Pct        *float64 // 百分数
+	Pct        *float64 // 百分数；9:15 前的空报价为 nil
+	Prev       bool     // Pct 与大涨大跌是上一交易日的
+	AsOf       string   // Pct 的报价时刻（2006-01-02 15:04），没有时用“我的今天”的时刻
 	Tags       string   // 不带数字的原因词（“大跌、有公告、跌破 20 日线”），完整原因在“我的今天”列表里
 }
 
@@ -148,6 +154,7 @@ type briefMine struct {
 	Total, Flagged int
 	Top            []briefStock // 最要紧的前 3 只
 	PnL            *float64     // 元
+	PnLAsOf        string       // PnL 的报价时刻
 	PnLPrev        bool         // PnL 是上一交易日的（持仓报价都不是今天的）
 	StockWeight    *float64     // 0–1
 	AsOf           string
@@ -256,7 +263,11 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 			}
 			who := st.Name + "（" + st.Code + "）"
 			if st.Pct != nil {
-				p.Add(who+tbStockPctTag, *st.Pct, facts.UnitPct, m.AsOf, "实时行情")
+				tag := tbStockPctTag
+				if st.Prev {
+					tag = tbStockPctPrevTag
+				}
+				p.Add(who+tag, *st.Pct, facts.UnitPct, cmp.Or(st.AsOf, m.AsOf), "实时行情")
 			}
 			p.AddText(who+tbStockWhyTag, st.Tags, m.AsOf, briefMineSrc)
 		}
@@ -265,7 +276,7 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 			if m.PnLPrev {
 				label = tbPnLPrev
 			}
-			p.Add(label, math.Round(*m.PnL), facts.UnitYuan, m.AsOf, "模拟盘持仓（按昨收到现价）")
+			p.Add(label, math.Round(*m.PnL), facts.UnitYuan, cmp.Or(m.PnLAsOf, m.AsOf), "模拟盘持仓（按昨收到现价）")
 		}
 		if m.StockWeight != nil {
 			p.Add(tbStockWeight, math.Round(*m.StockWeight*1000)/10, facts.UnitPct, m.AsOf, "模拟盘股票市值 ÷ 账户总资产")
@@ -439,6 +450,8 @@ func (b briefFacts) stockList() string {
 		part := name
 		if pct, ok := b.find(who + tbStockPctTag); ok {
 			part += " " + facts.Pct(pct.Value) + cite(pct)
+		} else if pct, ok := b.find(who + tbStockPctPrevTag); ok {
+			part += " " + briefPrevDay + " " + facts.Pct(pct.Value) + cite(pct)
 		}
 		parts = append(parts, part+"（"+why.Text+cite(why)+"）")
 	}
@@ -461,7 +474,11 @@ func (b briefFacts) minePoint(phase string, withPnL bool) string {
 		}
 		out = head + when + "都没有需要留意的情况" + cite(flagged)
 	} else {
-		out = head + "里今天有情况的 " + facts.Count(flagged.Value) + " 只" + cite(flagged)
+		when := "今天"
+		if phase == briefPhasePre {
+			when = "" // 开盘前列的是上一交易日的涨跌和昨晚以来的消息
+		}
+		out = head + "里" + when + "有情况的 " + facts.Count(flagged.Value) + " 只" + cite(flagged)
 		if list := b.stockList(); list != "" {
 			out += "：" + list
 		}
@@ -735,11 +752,15 @@ func briefMineFrom(md *mydayResponse) (briefMine, []string) {
 	var events []string
 	for _, row := range md.Rows {
 		if row.Flagged && len(m.Top) < 3 {
-			st := briefStock{Name: row.Name, Code: row.Code, Tags: reasonWords(row.Reasons)}
+			prev := quoteDayBefore(row.QuoteTime, md.AsOf)
+			st := briefStock{Name: row.Name, Code: row.Code, Tags: reasonWords(row.Reasons, prev), Prev: prev}
+			if len(row.QuoteTime) >= 16 {
+				st.AsOf = row.QuoteTime[:16]
+			}
 			if st.Name == "" {
 				st.Name = row.Code
 			}
-			if row.Pct != nil {
+			if row.Pct != nil && !preOpenQuoteTime(row.QuoteTime) {
 				v := pct2(*row.Pct)
 				st.Pct = &v
 			}
@@ -758,6 +779,9 @@ func briefMineFrom(md *mydayResponse) (briefMine, []string) {
 	if h := md.Holdings; h.Available && h.Count > 0 {
 		m.PnL = h.DayPnL
 		m.PnLPrev = holdQuotesPast(md)
+		if t := latestHoldQuote(md); len(t) >= 16 {
+			m.PnLAsOf = t[:16]
+		}
 		if holdQuotesWaiting(md) {
 			m.PnL = nil // 今天还没有行情，不写“今日盈亏 0 元”
 		}
@@ -777,21 +801,31 @@ func latestHoldQuote(md *mydayResponse) string {
 	return latest
 }
 
-// holdQuotesWaiting 报告持仓报价是不是集合竞价（9:15）之前的空报价：行情源 9:10 左右换到今天，价格还是昨收、涨跌全是 0。
-func holdQuotesWaiting(md *mydayResponse) bool {
-	t := latestHoldQuote(md)
+// preOpenQuoteTime 报告一份报价（YYYY-MM-DD HH:MM:SS）是不是集合竞价（9:15）之前的空报价：行情源 9:10 左右换到今天，
+// 价格还是昨收、涨跌和成交量全是 0。前端同一条规则：web/src/preOpenQuote.ts 的 isPreOpenQuote，改一处要一起改。
+func preOpenQuoteTime(t string) bool {
 	return len(t) >= 16 && t[11:16] < "09:15"
+}
+
+// quoteDayBefore 报告报价的日期早于 asOf（RFC3339，北京时间）那一天；没有报价时间时为 false。
+func quoteDayBefore(quoteTime, asOf string) bool {
+	return len(quoteTime) >= 10 && len(asOf) >= 10 && quoteTime[:10] < asOf[:10]
+}
+
+// holdQuotesWaiting 看持仓里最新的一条报价：是空报价就还没有今天的盈亏（前端 todayModel.ts 的 holdingsWaiting 同一口径）。
+func holdQuotesWaiting(md *mydayResponse) bool {
+	return preOpenQuoteTime(latestHoldQuote(md))
 }
 
 // holdQuotesPast 报告持仓的报价是不是都早于今天（开盘前、休市日拿到的是上一交易日收盘）；行上没有报价时间时按今天算。
 func holdQuotesPast(md *mydayResponse) bool {
-	t := latestHoldQuote(md)
-	return len(t) >= 10 && len(md.AsOf) >= 10 && t[:10] < md.AsOf[:10]
+	return quoteDayBefore(latestHoldQuote(md), md.AsOf)
 }
 
 // reasonWords 把原因标签压成不带数字的词（“大跌、有公告、跌破 20 日线”）：数字都在事实里另有出处，
 // 一句话里引用原因时不再重复数字，避免核对不过。
-func reasonWords(rs []mydayReason) string {
+// prev：涨跌是上一交易日的（开盘前、休市日），大涨大跌前面写明。
+func reasonWords(rs []mydayReason, prev bool) string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(w string) {
@@ -804,6 +838,9 @@ func reasonWords(rs []mydayReason) string {
 		switch r.Kind {
 		case "move":
 			w := strings.TrimSpace(strings.TrimRight(r.Text, "0123456789.% "))
+			if prev && w != "" {
+				w = briefPrevDay + w
+			}
 			add(w)
 		case "alert":
 			add("告警触发")

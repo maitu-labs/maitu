@@ -336,11 +336,25 @@ export type WatchSummary = {
   top: SummaryTop[]
 }
 
-/** 汇总行的日期：快照都不是今天的（开盘前、休市日）时写那一天“12-22”，否则写“今日”。 */
-export function summaryDay(dates: readonly (string | undefined)[], today: string): string {
+/** 汇总行按哪一天算：全部快照里最新的日期；还没有快照时为空。 */
+export function latestQuoteDay(dates: readonly (string | undefined)[]): string {
   let latest = ''
   for (const d of dates) if (d && d > latest) latest = d
-  return latest && latest < today ? latest.slice(5) : '今日'
+  return latest
+}
+
+/** 汇总行的日期写法：不是今天的（开盘前、休市日）写那一天“12-22”，否则写“今日”。 */
+export function summaryDay(day: string, today: string): string {
+  return day && day < today ? day.slice(5) : '今日'
+}
+
+/**
+ * 一只证券算进汇总的涨跌（比率）；停牌、9:15 前的空报价、没有昨收时为 null。日期早于 day（汇总按的那一天）的也不算：
+ * 9:10–9:15 有的已经是今天的空报价、有的还是昨天的，写“今日”就不能把昨天的涨跌算进去。
+ */
+export function summaryPct(snap: { price: number; preClose: number; time: string; date: string; halted?: boolean } | undefined, day: string): number | null {
+  if (!snap || snap.halted || isPreOpenQuote(snap.time) || !(snap.preClose > 0) || !(snap.price > 0)) return null
+  return snap.date && snap.date < day ? null : snap.price / snap.preClose - 1
 }
 
 /**

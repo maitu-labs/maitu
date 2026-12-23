@@ -258,10 +258,21 @@ export function pastQuoteDay(rows: readonly Pick<MyDayRow, 'group' | 'quoteTime'
   return day && today && day < today ? day : ''
 }
 
-/** 持仓的报价都还是集合竞价之前的空报价：盈亏写“等待开盘”，不写 0 元。 */
+/**
+ * 持仓盈亏写“等待开盘”，不写 0 元、也不把昨天的写成今天的：看持仓里最新的一条报价，是集合竞价之前的空报价就算
+ * （与后端今日速览的 holdQuotesWaiting 同一口径）。开盘前每只证券只取一次报价，9:10 前取过的那几只还是昨天的，所以不能要求全部是空报价。
+ */
 export function holdingsWaiting(rows: readonly Pick<MyDayRow, 'group' | 'quoteTime'>[]): boolean {
-  const held = rows.filter((r) => r.group === 'hold' && r.quoteTime)
-  return held.length > 0 && held.every((r) => isPreOpenQuote(r.quoteTime))
+  let latest = ''
+  for (const r of rows) if (r.group === 'hold' && r.quoteTime && r.quoteTime > latest) latest = r.quoteTime
+  return isPreOpenQuote(latest)
+}
+
+/** 一行的涨跌：空报价不写；整栏已经是今天的数时，还停在更早日期的那几行也不写（免得和今天的混在一起）。past 是整栏的过去日期。 */
+export function rowPct(row: Pick<MyDayRow, 'pct' | 'quoteTime'>, today: string, past: boolean): number | null {
+  if (isPreOpenQuote(row.quoteTime)) return null
+  if (!past && today && row.quoteTime && row.quoteTime.slice(0, 10) < today) return null
+  return row.pct
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { isPreOpenQuote } from './preOpenQuote.ts'
 import { statCells, statLabels } from './pages/watch/watchModel.ts'
-import { holdingsWaiting } from './pages/today/todayModel.ts'
+import { holdingsWaiting, pastQuoteDay, rowPct } from './pages/today/todayModel.ts'
 
 // 主实例 2026-12-23 09:11：指数、自选、报价头涨跌全是 0.00%，成交量 0 手，持仓今日盈亏 0 元。
 test('quotes stamped before the call auction carry no market data yet', () => {
@@ -26,6 +26,18 @@ test('stat row waits instead of printing 0 lots and 0 yuan, with the same cell c
   }
   const live = statCells('stock', { ...q, volume: 100, amount: 153000, time: '2026-12-23 09:31:00' }, {}, null, false)
   assert.equal(live.find((c) => c.label === '成交量').state, 'value')
+})
+
+// 9:05 看过 A（报价还是 12-22 的），9:11 打开今日页，B 是今天的空报价：不能写“持仓今日盈亏”加 A 昨天的数。
+test('an empty quote next to yesterday’s quote waits for the open', () => {
+  const rows = [{ group: 'hold', quoteTime: '2026-12-22 16:14:48', pct: -0.07 }, { group: 'hold', quoteTime: '2026-12-23 09:11:26', pct: 0 }]
+  const past = pastQuoteDay(rows, '2026-12-23')
+  assert.equal(past, '')
+  assert.equal(holdingsWaiting(rows), true)
+  assert.deepEqual(rows.map((r) => rowPct(r, '2026-12-23', past !== '')), [null, null])
+  assert.equal(rowPct(rows[0], '2026-12-23', true), -0.07, 'the whole panel is dated 12-22: keep it')
+  assert.equal(rowPct({ quoteTime: '2026-12-23 10:00:00', pct: 0.01 }, '2026-12-23', false), 0.01)
+  assert.equal(rowPct({ pct: 0.01 }, '2026-12-23', false), 0.01, 'no quote time')
 })
 
 test('holdings PnL waits until a holding has a real quote', () => {

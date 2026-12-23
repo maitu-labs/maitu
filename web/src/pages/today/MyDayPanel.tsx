@@ -9,9 +9,8 @@ import { HoverTip } from '../../ui/Term'
 import { hashHref } from '../../ui/stateViewsModel'
 import {
   REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionPair, priceText, rowSummary, signedMoney, toneOf,
-  holdingsWaiting, pastQuoteDay, type MyDayTab,
+  holdingsWaiting, pastQuoteDay, rowPct, type MyDayTab,
 } from './todayModel'
-import { isPreOpenQuote } from '../../preOpenQuote'
 import { GlobalRows } from './GlobalRows'
 
 const TABS: { key: MyDayTab; label: string }[] = [{ key: 'flagged', label: '异动' }, { key: 'hold', label: '持仓' }, { key: 'all', label: '全部' }]
@@ -87,7 +86,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         <div className="myday-body" role="tabpanel" aria-label={TABS.find((t) => t.key === tab)?.label}>
           {view.rows.length === 0
             ? <p className="today-empty">{tab === 'hold' ? '模拟盘没有持仓' : 'A 股自选和持仓今天都没有情况'}</p>
-            : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} />)}</ul>}
+            : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} today={today} past={past !== ''} />)}</ul>}
           {tab === 'flagged' && view.quiet > 0 && (
             <button type="button" className="today-more" aria-expanded={showQuiet} onClick={() => setShowQuiet((v) => !v)}>
               {showQuiet ? '收起没有变化的' : `其余 ${view.quiet} 只无变化`}
@@ -102,8 +101,8 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   )
 }
 
-function MyDayItem({ row }: { row: MyDayRowV4 }) {
-  const pct = isPreOpenQuote(row.quoteTime) ? null : row.pct
+function MyDayItem({ row, today, past }: { row: MyDayRowV4; today: string; past: boolean }) {
+  const pct = rowPct(row, today, past)
   const tone = toneOf(pct)
   const flagged = isFlagged(row)
   const reasons = row.reasons.slice(0, 2)

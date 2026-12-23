@@ -10,6 +10,7 @@ import { sourceLabel, useNews } from '../../newsStore'
 import { CATEGORY_FILTERS, CATEGORY_HINT, CATEGORY_LABEL, NEWS_CATEGORIES, categoryLabel, clusterKey, codeKind, importanceLabel, securityNewsHref, sourceCount, type NewsCategoryFilter } from '../../notifyRules'
 import { Modal } from '../../ui/Modal'
 import { PageHeader } from '../../ui/PageHeader'
+import { isPreOpenQuote } from '../../preOpenQuote'
 import { SecName } from '../../ui/SecName'
 import { cleanSecName } from '../../ui/secNameModel'
 import { EmptyState, ErrorState, LoadingState } from '../../ui/StateViews'
@@ -78,7 +79,7 @@ function useNewsQuotes(codes: string[]): Record<string, Quote> {
 }
 
 function QuoteChange({ quote }: { quote?: Quote }) {
-  if (!quote) return null
+  if (!quote || isPreOpenQuote(quote.time)) return null
   if (quote.halted) return <span className="muted text-[11px]">停牌</span>
   const cls = quote.changePct > 0 ? 'text-[var(--cn-up)]' : quote.changePct < 0 ? 'text-[var(--cn-down)]' : 'text-[var(--ink-2)]'
   return <span className={`mono text-[11px] ${cls}`} title={quote.time ? `行情时间 ${quote.time}` : undefined}>{changeText(quote.changePct)}</span>

@@ -77,6 +77,8 @@ func TestCalibrateSkipsPreOpenPlaceholder(t *testing.T) {
 	}{
 		{"盘前占位", at(9, 2), placeholder, 0},
 		{"集合竞价占位", at(9, 20), placeholder, 0},
+		{"9:24 占位", at(9, 24), placeholder, 0},
+		{"9:25 撮合后", at(9, 25), placeholder, 1},
 		{"按上一交易日日期校准", time.Date(2026, 12, 22, 0, 0, 0, 0, Shanghai), placeholder, 0},
 		{"开盘第一分钟还没成交", at(9, 30), placeholder, 1},
 		{"开盘第一分钟有成交", at(9, 30), []RawMinute{{Price: 1531, Avg: 1531, Lots: 20}}, 1},
