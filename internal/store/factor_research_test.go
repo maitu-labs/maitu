@@ -11,10 +11,11 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestFactorResearchQueryRunsOnEmptyDuckDB(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "factor.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "factor.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestFactorResearchTurnoverChangesTopQuintile(t *testing.T) {
 
 func openFactorStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "factor.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "factor.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

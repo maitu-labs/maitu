@@ -15,6 +15,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeGlobalUS：按代码给报价的假美股插件；代码不在表里就不返回；err 非空时报价失败。
@@ -284,7 +285,7 @@ func TestHomeGlobalEarningsFailed(t *testing.T) {
 
 func globalCryptoFixture(t *testing.T, now time.Time) *globalFixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "g.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "g.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

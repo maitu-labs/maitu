@@ -14,6 +14,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/doctor"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeDoctorProbes 替换真实上游探测（CI 没有外网），测试结束后恢复。
@@ -31,7 +32,7 @@ func okProbe(name, host string) doctor.Probe {
 func newDoctorDB(t *testing.T, mutate func(*config.Config)) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "mt.db")
-	st, err := store.Open(path)
+	st, err := storetest.Open(t, path, store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

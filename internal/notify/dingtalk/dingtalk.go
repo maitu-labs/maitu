@@ -9,7 +9,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -67,7 +66,7 @@ func (b *Bot) Send(ctx context.Context, m notify.Message) error {
 		return err
 	}
 	if resp.ErrCode != 0 {
-		return fmt.Errorf("钉钉返回错误 %d：%s", resp.ErrCode, resp.ErrMsg)
+		return notify.PlatformError("钉钉", resp.ErrCode, resp.ErrMsg, -1, 130101) // -1 系统繁忙，130101 发送太频繁
 	}
 	return nil
 }

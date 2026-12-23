@@ -49,7 +49,7 @@ type pushWindow struct {
 type NewsPusher struct {
 	store    *store.Store
 	channels func(context.Context) ([]store.NotifyChannel, error)
-	send     func(context.Context, []store.NotifyChannel, notify.Message) []ChannelResult
+	send     func(context.Context, []store.NotifyChannel, Outgoing) []ChannelResult
 	now      func() time.Time
 	cfgFn    func() config.NewsPush
 	notifyFn func() config.NewsNotify
@@ -74,7 +74,7 @@ func NewNewsPusher(st *store.Store, p *Pusher) *NewsPusher {
 	}
 	if p != nil {
 		np.channels = p.enabledChannels
-		np.send = p.SendTo
+		np.send = p.DeliverTo
 	}
 	return np
 }
@@ -230,7 +230,7 @@ func (p *NewsPusher) handle(ctx context.Context, item ds.NewsItem) {
 	for _, ch := range chs {
 		w := p.windowFor(ctx, ch, now)
 		if w.count < newsPushWindowLimit {
-			if p.deliver(ctx, ch, msg) {
+			if p.deliver(ctx, ch, key, msg) {
 				w.count++
 				anyOK = true
 				results = append(results, ch.Name+"：成功")
@@ -306,23 +306,20 @@ func (p *NewsPusher) flushWindow(ctx context.Context, ch store.NotifyChannel, w 
 	items := w.pending
 	w.pending = nil
 	msg := newsPushSummaryMessage(items)
-	if p.deliver(ctx, ch, msg) {
+	key := fmt.Sprintf("news:summary:%d:%d", ch.ID, w.start.UnixMilli())
+	if p.deliver(ctx, ch, key, msg) {
 		p.addStats(func(s *NewsPushStats) { s.Summarized += int64(len(items)) })
-	}
-	if !p.cfg().DryRun {
-		key := fmt.Sprintf("news:summary:%d:%d", ch.ID, w.start.UnixMilli())
-		_ = p.store.LogNotify(ctx, store.NotifyLog{Key: key, Title: msg.Title, Result: ch.Name + "：摘要"}, now)
 	}
 }
 
-// deliver 发送单渠道消息；dry-run 只打印不发送。
-func (p *NewsPusher) deliver(ctx context.Context, ch store.NotifyChannel, msg notify.Message) bool {
+// deliver 发送单渠道消息；已发出或已排队重试都算成功（不再放进摘要，免得发两遍）；dry-run 只打印不发送。
+func (p *NewsPusher) deliver(ctx context.Context, ch store.NotifyChannel, key string, msg notify.Message) bool {
 	if p.cfg().DryRun {
 		log.Printf("[新闻推送 dry-run] 渠道 %s：%s", ch.Name, strings.Join(append([]string{msg.Title}, msg.Lines...), " | "))
 		return true
 	}
-	results := p.send(ctx, []store.NotifyChannel{ch}, msg)
-	if len(results) > 0 && results[0].Error == "" {
+	results := p.send(ctx, []store.NotifyChannel{ch}, Outgoing{Key: key, Category: NotifyNews, Message: msg})
+	if len(results) > 0 && (results[0].Error == "" || results[0].Retrying) {
 		return true
 	}
 	if len(results) > 0 {
@@ -346,6 +343,8 @@ func NewsSourceLabel(source string) string {
 	return source
 }
 
+const newsPushTitle = "突发新闻"
+
 // newsPushMessage 只推标题、来源中文名、时间和链接，不推正文。
 // 标题是不可信文本：按纯文本处理，Markdown 控制字符中和为全角；链接只允许 http/https。
 func newsPushMessage(item ds.NewsItem) notify.Message {
@@ -357,7 +356,7 @@ func newsPushMessage(item ds.NewsItem) notify.Message {
 	if u := safeNewsPushURL(item.URL); u != "" {
 		lines = append(lines, u)
 	}
-	return notify.Message{Title: "突发新闻", Lines: lines}
+	return notify.Message{Title: newsPushTitle, Lines: lines}
 }
 
 func newsPushSummaryMessage(items []ds.NewsItem) notify.Message {

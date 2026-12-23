@@ -10,12 +10,13 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v4 P18（复评 P2-4）：按簇合并改为分批倒序扫之后，结果要与“每个簇取最新一条（ts、id 最大）→ 按翻页游标过滤 → 倒序取前 N”
 // 完全一致。参照结果用不合并的查询取出全部满足条件的行，在测试里按定义算，和实现的扫法相互独立。
 func TestNewsCollapseMatchesGroupMaxDefinition(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

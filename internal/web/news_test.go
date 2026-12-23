@@ -17,10 +17,11 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestNewsAPIAuthPaginationAndStreamWhitelist(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "news-web.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-web.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestNewsAPIAuthPaginationAndStreamWhitelist(t *testing.T) {
 }
 
 func TestNewsAPISinceUsesFirstSeenOrder(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "news-since.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-since.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +122,7 @@ func TestNewsAPISinceUsesFirstSeenOrder(t *testing.T) {
 // RL0a：旧前端把游标 id 双重编码（%253A 经 URL.Query 解码后仍为 %3A），
 // 后端需再解一次，使 after/before 与明文游标结果一致。
 func TestNewsCursorLegacyDoubleEncoding(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "news-cursor.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-cursor.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

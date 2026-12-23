@@ -83,6 +83,11 @@ test('指数带成交额的短形式：放量 / 缩量 + 百分比，原句放�
   assert.deepEqual(amountCompareShort({ today: 1e12, comparable: false, prevTotal: 1.1e12, final: true }), { text: '缩量 −9.09%', title: '比上一交易日全天 少 9.09%', tone: 'down' })
   assert.deepEqual(amountCompareShort({ today: 6e11, comparable: false, prevTotal: 1.1e12, prevDay: '2026-12-18' }), { text: '12-18 全天 1.10 万亿', title: '上一交易日全天 1.10 万亿', tone: 'flat' })
   assert.deepEqual(amountCompareShort({ today: 6e11, comparable: false }), { text: '', title: '', tone: 'flat' })
+  // v9 L13-C：新装后上一交易日的全市场日线还没补齐，写“补齐中”，不写放量缩量。
+  const filling = amountCompareShort({ today: 1.36e12, comparable: false, final: true, prevFilling: true })
+  assert.equal(filling.text, '上一交易日补齐中')
+  assert.equal(filling.tone, 'flat')
+  assert.doesNotMatch(filling.text, /放量|缩量/)
   assert.equal(limitBrief({ limitUp: 68, limitDown: 7, broken: 15 }), '涨停 68 · 跌停 7 · 炸板率 18%')
   assert.equal(limitBrief({ limitUp: 0, limitDown: 0, broken: 0 }), '涨停 0 · 跌停 0')
   assert.equal(limitBrief(undefined), '')

@@ -18,6 +18,7 @@ func fp(v float64) *float64 { return &v }
 // 成交额“较上一交易日”兜底：没有上一交易日的分钟曲线时用本地日线的上一交易日全天；周末扫到的是周五收盘，和周四比；收盘后标 final。
 func TestHomeBreadthPrevDayFallback(t *testing.T) {
 	srv, _, st := newTestServerWithStore(t)
+	srv.home.dailyMin = 1 // 只种一两只股票，不测“只数够不够”（见 home_amount_filling_test.go）
 	row := func(date string, amount float64) ds.StockExt {
 		return ds.StockExt{Date: date, Open: 10, High: 11, Low: 9, Volume: 1e6, Amount: amount}
 	}
@@ -51,6 +52,7 @@ func TestHomeBreadthPrevDayFallback(t *testing.T) {
 // 而是和今日页一样比上一交易日全天（final）；盘中只给上一交易日全天，不比放量缩量。
 func TestCloudAmountComparePrevDayFallback(t *testing.T) {
 	srv, _, st := newTestServerWithStore(t)
+	srv.home.dailyMin = 1 // 只种一两只股票，不测“只数够不够”（见 home_amount_filling_test.go）
 	row := func(date string, amount float64) ds.StockExt {
 		return ds.StockExt{Date: date, Open: 10, High: 11, Low: 9, Volume: 1e6, Amount: amount}
 	}

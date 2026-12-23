@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { SCREENER_DEFAULT_HIDDEN, SCREENER_TABLE_KEY, closeBasisText, closeColumnLabel, haltedToday, rowNeedsQuote, sectionDay, liveBasisText, priceMode, liveFeedCap, liveFeedItems, seedScreenerHidden, showLiveColumns } from './liveModel.ts'
+import { pricedBasisText, SCREENER_DEFAULT_HIDDEN, SCREENER_TABLE_KEY, closeBasisText, closeColumnLabel, haltedToday, rowNeedsQuote, sectionDay, liveBasisText, priceMode, liveFeedCap, liveFeedItems, seedScreenerHidden, showLiveColumns } from './liveModel.ts'
 import { backtestedOnText, beijingDay, readBacktestCache, wideHint, writeBacktestEntry, BACKTEST_CACHE_KEY, BACKTEST_CACHE_MAX } from './backtestCache.ts'
 
 const memory = (init = {}) => {
@@ -207,3 +207,7 @@ test('v7 W4 评审 2：方案或条件用到的默认隐藏列自动带出，排
 })
 
 const SCREENER_INIT_LIKE = { sort: 'mv', mvMin: '50', peMin: '', peMax: '', pbMin: '', pbMax: '', pePctMax: '', pbPctMax: '', industryPePctMax: '', roeMin: '', divYieldMin: '', profitYoYMin: '', debtRatioMax: '', amtMin: '' }
+
+test('用了价格条件时写明价格是哪一刻的、其余是哪天的', () => {
+  assert.equal(pricedBasisText('2026-12-22', '2026-12-23 14:32:05'), '价格、涨跌按 14:32 的价筛，其余按 12-22 收盘')
+})

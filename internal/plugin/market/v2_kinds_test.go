@@ -9,12 +9,13 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // 协议 v2 的新类型（market_source）能从插件源安装：按索引条目安装时只校验 ID，不要求条目里带 protocolVersion。
 func TestMarketInstallsV2MarketSource(t *testing.T) {
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	st, err := storetest.Open(t, filepath.Join(dir, "test.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

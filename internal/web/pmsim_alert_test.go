@@ -13,6 +13,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type testNotifier func(context.Context, notify.Message) error
@@ -20,7 +21,7 @@ type testNotifier func(context.Context, notify.Message) error
 func (f testNotifier) Send(ctx context.Context, m notify.Message) error { return f(ctx, m) }
 
 func TestPMHaltAlertSurvivesRequestCancellation(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "alerts.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "alerts.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

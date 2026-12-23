@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestParseTencentKeyedHandlesEqualsAndMarket(t *testing.T) {
@@ -169,7 +170,7 @@ func (fakeHomeScan) Close() error { return nil }
 
 // 首页接口与 V1 契约：返回的证券都带名称（行业热力、我的今天、值得关注），市场带在没扫完时写清原因而不是给 0。
 func TestHomeEndpoints(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "home.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "home.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

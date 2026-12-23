@@ -69,7 +69,9 @@ funds:
 
 # 加密货币行情（7×24）：K 线同步进本地库，供加密页与 Polymarket 短期涨跌盘策略使用。
 # 大陆网络连不上币安 / OKX：在海外服务器运行，或设 proxy: true 经 http_proxy 访问。sources 留空就不同步。
+# 后台采集默认跟随“加密行情”模块开关：模块关着就不请求、不占磁盘（打开了 Polymarket 模块或设了加密告警时照常采集）。
 crypto:
+  collect: auto                    # auto 跟随模块开关；on 模块关着也采；off 不采
   sources: [binance, okx]          # 按顺序回退
   primary: auto                    # “自动”时优先用哪家：auto / okx / binance
   symbols: [BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT]
@@ -108,7 +110,9 @@ news:
 
 # Polymarket（只读行情）：周期性系列的已结算事件与 1 分钟价格历史（短期涨跌盘策略研究用），以及在预测市场页关注的事件。
 # 下单受地区限制，交易部分部署在海外服务器（见 docs/polymarket.md）；这里只读不受影响。
+# 后台采集（含盘口）默认跟随“Polymarket 预测市场”模块开关。
 polymarket:
+  collect: auto                    # auto 跟随模块开关；on 模块关着也采；off 不采
   source: polymarket
   series: [btc-up-or-down-5m, btc-up-or-down-15m, btc-up-or-down-hourly, eth-up-or-down-5m, eth-up-or-down-15m, eth-up-or-down-hourly]
   history_days: 14                 # 系列首次回溯天数（每轮最多补 2,400 个市场的价格历史，首次回填分多轮完成）

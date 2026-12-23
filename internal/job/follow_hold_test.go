@@ -17,6 +17,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 	"market-thermometer/internal/strategy/registry"
 )
 
@@ -130,7 +131,7 @@ func (e *holdEnv) holds(t *testing.T) map[string]*FollowHoldInfo {
 func followHoldFixture(t *testing.T) *holdEnv {
 	t.Helper()
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "hold.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "hold.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestFollowWaitsForCompleteScoreThenProposesOnce(t *testing.T) {
 	}
 	watcher := NewStrategyWatcher(r, nil)
 	var pushed []notify.Message
-	watcher.send = func(_ context.Context, m notify.Message) { pushed = append(pushed, m) }
+	watcher.send = func(_ context.Context, o Outgoing) { pushed = append(pushed, o.Message) }
 	r.SetStrategyWatcher(watcher)
 
 	for range 2 {
@@ -536,7 +537,7 @@ func TestRecheckHeldFollowsOnStart(t *testing.T) {
 		}
 		watcher := NewStrategyWatcher(e.r, nil)
 		pushed := &[]notify.Message{}
-		watcher.send = func(_ context.Context, m notify.Message) { *pushed = append(*pushed, m) }
+		watcher.send = func(_ context.Context, o Outgoing) { *pushed = append(*pushed, o.Message) }
 		e.r.SetStrategyWatcher(watcher)
 		e.r.followSimAccounts(t.Context(), e.clock)
 		return e, pushed

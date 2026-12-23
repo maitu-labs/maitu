@@ -22,15 +22,31 @@ import (
 
 // Message 是一条推送消息。Lines 中允许使用 **粗体**，各渠道自行适配格式。
 type Message struct {
-	Title string
-	Lines []string
+	Title string   `json:"title"`
+	Lines []string `json:"lines"`
+	// Link 是正文末尾“打开××”的链接（本站页面）；URL 为空时不带。
+	Link Link `json:"link,omitzero"`
+}
+
+// Link 是一条带文字的链接。
+type Link struct {
+	Text string `json:"text"`
+	URL  string `json:"url"`
+}
+
+// Body 返回正文各行（Markdown），有链接时附在最后一行。
+func (m Message) Body() []string {
+	if m.Link.URL == "" {
+		return m.Lines
+	}
+	return append(append([]string(nil), m.Lines...), "["+m.Link.Text+"]("+m.Link.URL+")")
 }
 
 // Markdown 渲染为通用 Markdown：标题加粗，正文每行一段。
 func (m Message) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**%s**", m.Title)
-	for _, l := range m.Lines {
+	for _, l := range m.Body() {
 		b.WriteString("\n\n")
 		b.WriteString(l)
 	}
@@ -40,6 +56,9 @@ func (m Message) Markdown() string {
 // Text 渲染为纯文本（去掉粗体标记）。
 func (m Message) Text() string {
 	lines := append([]string{m.Title}, m.Lines...)
+	if m.Link.URL != "" { // 纯文本渠道（Telegram）认不出 Markdown 链接，直接写地址
+		lines = append(lines, m.Link.Text+"："+m.Link.URL)
+	}
 	return strings.ReplaceAll(strings.Join(lines, "\n"), "**", "")
 }
 
@@ -156,7 +175,12 @@ type scrubbed struct {
 }
 
 func (s scrubbed) Send(ctx context.Context, m Message) error {
-	return s.k.scrub(s.n.Send(ctx, m), s.cfg)
+	err := s.n.Send(ctx, m)
+	if err == nil {
+		return nil
+	}
+	retry, after := Retryable(err) // 先分类再脱敏：脱敏后只剩文字
+	return &SendError{Msg: s.k.scrub(err, s.cfg).Error(), Retry: retry, After: after}
 }
 
 // CheckURL 校验 webhook：必须是 https 且主机在白名单内（防止把请求发往任意地址）。
@@ -189,15 +213,15 @@ func PostJSON(ctx context.Context, c *http.Client, url string, body, out any) er
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	resp, err := c.Do(req)
 	if err != nil {
-		return err
+		return transportError(err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("http %d: %s", resp.StatusCode, truncate(raw, 200))
+		return statusError(resp, truncate(raw, 200))
+	}
+	if err != nil {
+		return transportError(err)
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {

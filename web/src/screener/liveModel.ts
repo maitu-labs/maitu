@@ -126,6 +126,12 @@ export function liveBasisText(asOf: string | undefined): string {
   return `筛选条件按${m ? ` ${m[1]}-${m[2]} ` : '上一交易日'}收盘，现价为实时`
 }
 
+/** 用了价格或当日涨跌条件时的口径：“价格、涨跌按 14:32 的价筛，其余按 12-22 收盘”。priceAt 为 YYYY-MM-DD HH:MM:SS。 */
+export function pricedBasisText(asOf: string | undefined, priceAt: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})/.exec(asOf ?? '')
+  return `价格、涨跌按 ${priceAt.slice(11, 16)} 的价筛，其余按${m ? ` ${m[1]}-${m[2]} ` : '上一交易日'}收盘`
+}
+
 // ---- v7 W4 评审修改（Fable #144）----
 
 /**
@@ -153,7 +159,7 @@ export const NO_QUOTE_AFTER_MS = 8000
 /** 条件字段 → 默认隐藏的指标列。 */
 const CONDITION_COLUMNS: readonly [string, string][] = [
   ['pbMin', 'pb'], ['pbMax', 'pb'], ['pbPctMax', 'pbPct'], ['industryPePctMax', 'industryPePct'],
-  ['divYieldMin', 'divYieldTtm'], ['roeMin', 'roe'], ['profitYoYMin', 'profitYoY'], ['debtRatioMax', 'debtRatio'], ['amtMin', 'amount'],
+  ['divYieldMin', 'divYieldTtm'], ['roeMin', 'roe'], ['profitYoYMin', 'profitYoY'], ['debtRatioMax', 'debtRatio'], ['amtMin', 'amount'], ['amtMax', 'amount'],
 ]
 
 /** 带出的指标列上限：默认 11 列加 2 列在 1440 宽仍不横滚（评审实测）。 */

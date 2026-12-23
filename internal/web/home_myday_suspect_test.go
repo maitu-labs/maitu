@@ -16,11 +16,12 @@ import (
 	"market-thermometer/internal/quote"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v7 H1：行情引擎判定报价待核（各源价格都偏离本地收盘过大）时，“我的今天”这一行不显示现价与涨跌，写明“报价待核”。
 func TestMyDaySuspectQuoteSaysPending(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "home.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "home.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestMyDaySuspectQuoteSaysPending(t *testing.T) {
 
 // v7 H1 跟进：持仓的报价待核时，持仓市值按本地收盘估、今日盈亏记 0，仓位不被错价带偏（以前只测了自选行）。
 func TestMyDaySuspectHoldingValuedAtLocalClose(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "home.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "home.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +179,7 @@ func (s scaledSource) Quotes(_ context.Context, _ quote.Lane, keys []quote.Key) 
 
 // v7 H1 跟进：引擎里没有 5 秒内快照时，REST /quote 兜底也经引擎取（过价格护栏），不再直连上游把错价交给页面。
 func TestSecurityQuoteRESTGoesThroughGuard(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "rt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "rt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

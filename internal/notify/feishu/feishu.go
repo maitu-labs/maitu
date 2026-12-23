@@ -9,7 +9,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,7 +52,7 @@ func (b *Bot) Send(ctx context.Context, m notify.Message) error {
 		"card": map[string]any{
 			"header": map[string]any{"title": map[string]string{"tag": "plain_text", "content": m.Title}},
 			"elements": []any{
-				map[string]string{"tag": "markdown", "content": strings.Join(m.Lines, "\n")},
+				map[string]string{"tag": "markdown", "content": strings.Join(m.Body(), "\n")},
 			},
 		},
 	}
@@ -70,7 +69,7 @@ func (b *Bot) Send(ctx context.Context, m notify.Message) error {
 		return err
 	}
 	if resp.Code != 0 {
-		return fmt.Errorf("飞书返回错误 %d：%s", resp.Code, resp.Msg)
+		return notify.PlatformError("飞书", resp.Code, resp.Msg, 11232) // 11232：发送太频繁
 	}
 	return nil
 }

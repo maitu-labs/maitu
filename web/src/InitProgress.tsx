@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, CircleDashed, CircleSlash, LoaderCircle, Pause, Play, TriangleAlert } from 'lucide-react'
 import { api, type InitPhase, type InitStatus } from './api'
-import { INIT_PHASE_STATE_TEXT, initHeadline, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel'
+import { INIT_PHASE_STATE_TEXT, initHasProgress, initHeadline, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel'
 import { ErrorState } from './ui/StateViews'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
@@ -97,8 +97,6 @@ export function InitProgress({ variant, onPhaseSettled }: { variant: 'full' | 'c
   )
 
   if (variant === 'compact') {
-    const stocks = status.phases.find((phase) => phase.key === 'stocks')
-    const percent = stocks ? initPhasePercent(stocks) : null
     return (
       <section className="notice flex flex-wrap items-center gap-x-3 gap-y-1.5" aria-label="初始化进度" role="status">
         <LoaderCircle className={`h-4 w-4 shrink-0 text-[var(--accent)] ${status.state === 'running' ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden />
@@ -108,7 +106,7 @@ export function InitProgress({ variant, onPhaseSettled }: { variant: 'full' | 'c
             <li key={phase.key} className="flex items-center gap-1" title={`${INIT_PHASE_STATE_TEXT[phase.state]} · 解锁：${phase.unlocks}${phase.detail ? ` · ${phase.detail}` : ''}`}>
               <PhaseIcon phase={phase} />
               <span className={phase.state === 'done' ? 'text-[var(--ink)]' : 'text-[var(--ink-2)]'}>{phase.label}</span>
-              {phase.key === 'stocks' && percent !== null && phase.state !== 'done' && <span className="mono text-[var(--ink-3)]">{percent}%</span>}
+              {initHasProgress(phase) && <span className="mono text-[var(--ink-3)]">{initPhasePercent(phase)}%</span>}
             </li>
           ))}
         </ol>
@@ -143,8 +141,8 @@ export function InitProgress({ variant, onPhaseSettled }: { variant: 'full' | 'c
                 <span className="text-xs text-[var(--ink-2)]">解锁：{phase.unlocks}</span>
                 <span className={`ml-auto text-xs ${phase.state === 'partial' || phase.state === 'failed' ? 'text-[var(--warn)]' : 'text-[var(--ink-3)]'}`}>{INIT_PHASE_STATE_TEXT[phase.state]}</span>
               </div>
-              {phase.key === 'stocks' && percent !== null && phase.state !== 'done' && phase.state !== 'skipped' && (
-                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--line)]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label="全市场日线进度">
+              {initHasProgress(phase) && percent !== null && (
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--line)]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={`${phase.label}进度`}>
                   <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${percent}%` }} />
                 </div>
               )}

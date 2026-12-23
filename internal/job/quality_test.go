@@ -13,6 +13,7 @@ import (
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // srcStocks 是一个返回固定日线的数据源；fail 时报错。
@@ -39,7 +40,7 @@ func (s *srcStocks) Bars(_ context.Context, code, from, _ string) ([]ds.StockBar
 
 func TestQualityAndCrossCheck(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func (o *orderStocks) Bars(ctx context.Context, code, from, to string) ([]ds.Sto
 
 func TestSyncEmptyFirst(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +209,7 @@ func (d *downList) Bars(context.Context, string, string, string) ([]ds.StockBar,
 
 func TestSyncSkipsWhenListSourceDown(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +281,7 @@ func (e *extStocks) TakeExt() map[string][]ds.StockExt {
 
 func TestExtBackfill(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +317,7 @@ func TestExtBackfill(t *testing.T) {
 // tdx 写入的开高低收不含 PE / PB：回填必须跳过 tdx、改用 stockdb，且这些股票不能被判为“已覆盖”。
 func TestExtBackfillUsesValuationSource(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

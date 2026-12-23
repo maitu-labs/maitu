@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v4 P6：近 N 个交易日成交额合计（云图一句话的“成交占比”基数）。两种分析库引擎都要能跑（CI 分别在 CGO=0 / 1 下测）。
 func TestRecentAmountTotals(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "share.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "share.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

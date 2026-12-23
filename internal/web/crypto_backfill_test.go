@@ -14,6 +14,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // backfillBlockSource 是阻塞到 ctx 结束的现货桩源，供 409/取消测试。
@@ -31,7 +32,7 @@ func TestCryptoBackfillREST(t *testing.T) {
 	// 清理顺序（t.Cleanup 后进先出）：取消生命周期 → 等回填 goroutine 退出 → 关闭存储 → 最后才删 TempDir；
 	// 否则 Windows 下 backfill-web-market.duckdb 仍被占用，TempDir RemoveAll 报 unlinkat 失败。
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "backfill-web.db"))
+	st, err := storetest.Open(t, filepath.Join(dir, "backfill-web.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -316,7 +316,7 @@ func (p *PMShadow) dispatchExec(ctx context.Context, cfg PMExecConfig, sigs []st
 				if s.Outcome == 1 {
 					side = "Down"
 				}
-				pusher.SendAlert(ctx, fmt.Sprintf("pm-prop-%s-%d", s.Cond, s.Outcome), "🔔【Polymarket 待确认提案】"+s.Slug, []string{
+				pusher.SendAlertWithin(ctx, time.Duration(cfg.TTLSec)*time.Second, fmt.Sprintf("pm-prop-%s-%d", s.Cond, s.Outcome), "🔔【Polymarket 待确认提案】"+s.Slug, []string{
 					fmt.Sprintf("方向：%s｜模型 %.1f%% vs 卖一 %.1f¢｜净 Edge +%.1f¢", side, s.P*100, s.Ask*100, s.Edge*100),
 					fmt.Sprintf("建议金额：$%.2f｜剩余 %ds｜起始价来源：%s（%d 秒内可在网页批准）", usd, s.Tau, s.KSrc, cfg.TTLSec),
 				})

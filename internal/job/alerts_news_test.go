@@ -8,6 +8,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestCompositeNewsImportantValidation(t *testing.T) {
@@ -38,7 +39,7 @@ func TestCompositeNewsImportantValidation(t *testing.T) {
 
 func TestDailyCompositeNewsImportantTriggersOnceAndRespectsWindow(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "news-alert.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-alert.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

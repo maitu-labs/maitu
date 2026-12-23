@@ -224,6 +224,7 @@ CREATE TABLE job_run (id INTEGER PRIMARY KEY, job TEXT, trade_date TEXT, status 
 CREATE TABLE param_set (version TEXT PRIMARY KEY, name TEXT, params_json TEXT NOT NULL, is_active INT DEFAULT 0, created_at TEXT);
 CREATE TABLE notify_channel (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT, config_json TEXT NOT NULL, enabled INT DEFAULT 1);  -- webhook/secret 在 API 响应中打码
 CREATE TABLE web_session (token_hash TEXT PRIMARY KEY, created_at TEXT, expires_at TEXT);
+CREATE TABLE login_device (token_hash TEXT PRIMARY KEY, created_at TEXT, expires_at TEXT, last_used_at TEXT, returned INT, fails INT);  -- 登录成功过的设备，只影响登录排队
 ```
 
 - `params_version` 取配置参数的 hash。改参数后重算，新旧结果并存，方便对比。
@@ -341,7 +342,7 @@ Go 提供 JSON API，并通过 `embed` 托管前端构建产物，部署产物�
 | 设置 | 推送渠道的增删改和测试发送、调度时间 |
 
 - **鉴权**：部署在公网，必须登录。单管理员口令（bcrypt 哈希存在 config.yaml）+ HttpOnly、`SameSite=Lax` 会话 Cookie；
-  登录失败限速；写接口校验 `Origin`；HTTPS 由反向代理（Caddy/Nginx）负责。
+  登录失败限速（按来源限制，全站失败多时只放慢不锁定，登录过的设备走单独名额，见 docs/deploy.md 1.1）；写接口校验 `Origin`；HTTPS 由反向代理（Caddy/Nginx）负责。
 - **安全边界**：exec 外部插件等同于执行任意命令，只能在 config.yaml 中配置，Web 不可修改；CSV 上传限制大小；
   推送渠道的 webhook、secret 在 API 响应中打码。
 - **配置的存放位置**：可以在 Web 上修改的内容（推送渠道、参数集、调度时间）存 DB；
@@ -391,6 +392,13 @@ Go 提供 JSON API，并通过 `embed` 托管前端构建产物，部署产物�
 ## 7. 推送
 
 - 渠道：钉钉机器人（加签）、飞书机器人（签名校验）、企业微信群机器人、Telegram Bot。统一渲染 Markdown，各渠道做格式适配。
+- **发送与重试**：所有外发（告警、策略信号、简报、资讯、运维告警、提案）都经 `job.Pusher.Deliver` / `Enqueue`，每条消息在每个渠道一行，先写 `notify_delivery` 再发。
+  - 连不上、超时、HTTP 5xx / 408 / 429、平台限流可重试，间隔 10 秒、30 秒、1 分、2 分、5 分……递增，最长 30 分钟；地址错、签名错等不重试。只重试没发成功的渠道。
+  - 时限：告警 10 分钟，资讯和运维告警 30 分钟，简报、周报、策略信号 4 小时且不晚于当天的调度截止（默认 22:00，截止前后才登记的多给 10 分钟），Polymarket 提案按提案有效期；过了就放弃并写明原因。
+  - 等待重试的消息重启后接着发。发送途中进程没了，不知道对方收没收到，记为失败、不重发。超时重试有极小概率重复（对方收到了但没来得及回应）。
+  - 记录里没有渠道地址和密钥，保留 30 天；最终没发出去时站内提示，同一渠道同一原因只提示一次，恢复后再坏才重新提示。
+  - 消息里的链接用“允许的主机名”里第一个域名按 https 拼；没有域名而监听地址是具体的局域网 IP 时用它，都没有就不带链接。链接会把访问域名写进第三方平台的消息，通知设置里的“消息里带链接”可以关掉（默认开）。
+- **没有可用渠道时要提示**：渠道能不能用只在 `job.Pusher.Status` 判一次（启用，且插件在、必填项齐全；能用的渠道最近一次都没发出去时另算一种状态），经 `GET /api/notify/status` 给前端；设告警、策略监控、简报等开着却发不出去的地方统一用 `web/src/ui/ChannelHint.tsx` 提示一行。新增会外发的功能时也接这个组件。
 - **静默规则**：无事件的日子不推送；每周五收盘后发一条周报（温度走势、估值档、各维度得分）。
 - **强提醒**：`ARMED_*`、`BUY_DIP`、`SELL_PEAK`、`VALUATION_TIER_CHANGE`。
 - **措辞原则**：只做客观描述，不出现"高胜率""建议建仓"等字样；附带该类信号的回测统计（样本数、历史 60 日收益中位数）。

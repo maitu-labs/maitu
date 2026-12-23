@@ -25,6 +25,7 @@ import (
 	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // ---- 测试夹具 ----
@@ -68,7 +69,7 @@ func (h *fakeHost) url(path string) string { return h.srv.URL + path }
 func newP3Manager(t *testing.T, h *fakeHost) (*Manager, *store.Store, string) {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	st, err := storetest.Open(t, filepath.Join(dir, "test.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

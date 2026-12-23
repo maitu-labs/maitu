@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
@@ -19,16 +21,18 @@ import (
 type channelOut struct {
 	store.NotifyChannel
 	KindLabel string `json:"kindLabel"`
+	Usable    bool   `json:"usable"` // 启用且能发（job.Pusher.ChannelUsable）；启用却为 false 时设置页标“发不出去”
 }
 
-func maskChannel(c store.NotifyChannel) channelOut {
+func (s *Server) maskChannel(c store.NotifyChannel) channelOut {
+	usable := s.pusher.ChannelUsable(c)
 	k, ok := notify.Lookup(c.Kind)
 	if !ok { // 插件已移除：不知道哪些字段敏感，全部隐藏
 		c.Config = map[string]string{}
-		return channelOut{c, c.Kind}
+		return channelOut{c, c.Kind, usable}
 	}
 	c.Config = k.Mask(c.Config)
-	return channelOut{c, k.Label}
+	return channelOut{c, k.Label, usable}
 }
 
 func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
@@ -40,15 +44,15 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]channelOut, 0, len(chs))
 	for _, c := range chs {
-		out = append(out, maskChannel(c))
+		out = append(out, s.maskChannel(c))
 	}
-	logs, err := s.store.RecentNotifyLogs(ctx, 20)
+	deliveries, err := s.store.RecentDeliveries(ctx, 30, s.now().Add(-24*time.Hour))
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
 	settings := map[string]string{}
-	for _, k := range []string{job.SettingSignals, job.SettingSignalsSince, job.SettingDaily, job.SettingDailyBrief, job.SettingDailyBriefModel, job.SettingWeekly, job.SettingOpsAlerts, job.SettingScheduleStart, job.SettingScheduleDeadline} {
+	for _, k := range []string{job.SettingSignals, job.SettingSignalsSince, job.SettingDaily, job.SettingDailyBrief, job.SettingDailyBriefModel, job.SettingWeekly, job.SettingOpsAlerts, job.SettingLinks, job.SettingScheduleStart, job.SettingScheduleDeadline} {
 		v, err := s.store.Setting(ctx, k)
 		if err != nil {
 			writeInternal(w, http.StatusInternalServerError, err)
@@ -67,7 +71,7 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"kinds":            notify.Kinds(),
 		"channels":         out,
-		"logs":             logs,
+		"deliveries":       deliveries,
 		"signals":          settings[job.SettingSignals] == "on",
 		"since":            settings[job.SettingSignalsSince],
 		"daily":            settings[job.SettingDaily] == "on",
@@ -75,9 +79,46 @@ func (s *Server) notifyState(w http.ResponseWriter, r *http.Request) {
 		"dailyBriefModel":  settings[job.SettingDailyBriefModel] == "on",
 		"weekly":           settings[job.SettingWeekly] == "on",
 		"opsAlerts":        settings[job.SettingOpsAlerts] == "on",
+		"links":            settings[job.SettingLinks] != "off", // 默认开
 		"scheduleStart":    schedStart,
 		"scheduleDeadline": schedDeadline,
 	})
+}
+
+// notifyStatus GET /api/notify/status：推送渠道可用情况与总开关，告警弹窗等处据此提示“只在页面打开时提醒”。
+// 不含渠道配置；newsPush 是资讯推送开关（news.push.enabled），关着时资讯有渠道也不推。
+func (s *Server) notifyStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := s.pusher.Status(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	cfg, err := s.currentConfig(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		job.NotifyStatus
+		NewsPush bool `json:"newsPush"`
+	}{st, cfg.News.Push.Enabled})
+}
+
+// notifyFailures GET /api/notify/failures：最近 24 小时最终没发出去的消息，页面据此在站内提示（同一渠道同一原因
+// 只提示一次，由浏览器记住）；okAt 是各渠道最近一次发成功的时间，恢复后再坏会重新提示。
+// 固定路径、不带参数，便于随 /api/bootstrap 预读。
+func (s *Server) notifyFailures(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.FailedDeliveries(r.Context(), s.now().Add(-24*time.Hour), 20)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	okAt, err := s.store.LastDeliveredAt(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "okAt": okAt})
 }
 
 type channelReq struct {
@@ -138,7 +179,7 @@ func (s *Server) saveChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(ctx, "notify.channel", strconv.FormatInt(id, 10), map[string]any{"kind": req.Kind, "name": name, "enabled": req.Enabled})
-	writeJSON(w, http.StatusOK, maskChannel(c))
+	writeJSON(w, http.StatusOK, s.maskChannel(c))
 }
 
 func (s *Server) channelByPath(w http.ResponseWriter, r *http.Request) (store.NotifyChannel, bool) {
@@ -181,7 +222,7 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 		Title: "【脉图投研 · 渠道连通测试】",
 		Lines: []string{"这是一条测试消息，用于确认脉图投研推送渠道配置正确。", "发送时间：" + s.now().In(ds.Shanghai).Format("2006-01-02 15:04:05")},
 	}
-	res := s.pusher.SendTo(r.Context(), []store.NotifyChannel{c}, msg)[0]
+	res := s.pusher.DeliverTo(r.Context(), []store.NotifyChannel{c}, job.Outgoing{Key: fmt.Sprintf("test:%d:%d", c.ID, s.now().UnixNano()), Category: job.NotifyTest, Message: msg})[0]
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -204,6 +245,7 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 		DailyBriefModel  *bool   `json:"dailyBriefModel"`
 		Weekly           *bool   `json:"weekly"`
 		OpsAlerts        *bool   `json:"opsAlerts"`
+		Links            *bool   `json:"links"`
 		ScheduleStart    *string `json:"scheduleStart"`
 		ScheduleDeadline *string `json:"scheduleDeadline"`
 	}
@@ -270,6 +312,17 @@ func (s *Server) saveNotifySettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		changes["opsAlerts"] = *req.OpsAlerts
+	}
+	if req.Links != nil {
+		v := "off"
+		if *req.Links {
+			v = "on"
+		}
+		if err := s.store.SetSetting(ctx, job.SettingLinks, v); err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		}
+		changes["links"] = *req.Links
 	}
 	if req.ScheduleStart != nil || req.ScheduleDeadline != nil {
 		stStr := "17:30"

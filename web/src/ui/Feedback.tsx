@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
+import { toastTop, TOAST_TOP_PX } from './feedbackPlacement'
 
 export type ToastKind = 'success' | 'error' | 'warn' | 'info'
 
@@ -71,9 +72,12 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     setHosts((current) => [...current.filter((item) => item !== host), host])
     return () => setHosts((current) => current.filter((item) => item !== host))
   }, [])
+  useEffect(() => { showing.current = toasts.length }, [toasts])
   const [dialog, setDialog] = useState<ConfirmRequest | null>(null)
   const pending = useRef<ConfirmRequest | null>(null)
   const nextId = useRef(1)
+  const showing = useRef(0) // 正显示几条轻提示
+  const [top, setTop] = useState(TOAST_TOP_PX)
   const dialogRef = useRef<HTMLDialogElement>(null)
   const cancelBtnRef = useRef<HTMLButtonElement>(null)
   const confirmBtnRef = useRef<HTMLButtonElement>(null)
@@ -86,6 +90,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     (kind: ToastKind, message: string, options?: ToastOptions) => {
       if (!message) return
       const id = nextId.current++
+      // 首页有待修复横幅时挪到它下面，不盖住“修复全部”“详情”。只在一条都没显示时量：已经显示的不能在点击过程中移动。
+      if (showing.current === 0) setTop(toastTop(document.querySelector('.mt-data-banner')?.getBoundingClientRect()))
       setToasts((cur) => [...cur.slice(-3), { id, kind, message, action: options?.action }])
       window.setTimeout(() => dismiss(id), options?.durationMs ?? (kind === 'error' ? 5200 : 3400))
     },
@@ -148,7 +154,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
 
       {/* 右上角 Toast 轻提示堆叠；有模态弹窗打开时渲染进最上层弹窗（见 useToastHost）；消息中心打开时让到它左边（ui/shell.css） */}
       {portalInto(hosts.at(-1), <div
-        className="mt-toast-stack pointer-events-none fixed top-16 right-4 left-4 z-[60] flex flex-col gap-2 sm:left-auto sm:w-96 sm:max-w-sm"
+        className="mt-toast-stack pointer-events-none fixed top-(--toast-top) right-4 left-4 z-[60] flex flex-col gap-2 sm:left-auto sm:w-96 sm:max-w-sm"
+        style={{ '--toast-top': `${top}px` } as CSSProperties}
         aria-live="polite"
         aria-relevant="additions"
       >

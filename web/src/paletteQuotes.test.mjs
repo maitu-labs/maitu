@@ -54,3 +54,8 @@ test('v7：推流断开时价格标“推送中断，价格停在 时:分:秒”
   assert.equal(paletteQuoteStale('offline', { time: '' }), '推送中断')
   assert.equal(paletteQuoteStale('offline', undefined), '')
 })
+
+test('⌘K shows the price without 0.00% before the call auction starts', () => {
+  assert.deepEqual(paletteQuoteText('stock', { price: 1530, preClose: 1530, time: '2026-12-23 09:11:26' }), { price: '1530.00', pct: '', dir: 'flat' })
+  assert.equal(paletteQuoteText('stock', { price: 1530, preClose: 1530, time: '2026-12-23 09:31:00' }).pct, '0.00%')
+})

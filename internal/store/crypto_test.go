@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestCryptoBarVenueMarketMigrationIsIdempotent(t *testing.T) {
@@ -60,7 +61,7 @@ PRIMARY KEY(symbol, interval, t));`)
 
 func TestCryptoBarsKeepSourcesAndPreferredFallback(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestCryptoBarsKeepSourcesAndPreferredFallback(t *testing.T) {
 
 func TestCompatibleCryptoReadsMergeVenuesByTimestamp(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

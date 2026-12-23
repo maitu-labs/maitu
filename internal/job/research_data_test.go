@@ -15,6 +15,7 @@ import (
 	"market-thermometer/internal/datasource/cninfo"
 	"market-thermometer/internal/datasource/research"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type fakeResearch struct {
@@ -66,7 +67,7 @@ func (f *fakeResearch) Announcements(context.Context, string, int) ([]cninfo.Ann
 
 func seedCYQStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "rd.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "rd.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

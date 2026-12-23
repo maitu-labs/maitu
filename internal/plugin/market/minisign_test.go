@@ -139,9 +139,10 @@ func TestMinisignTestSignerRoundTrip(t *testing.T) {
 	}
 }
 
-func TestOfficialTestKeyID(t *testing.T) {
+// OfficialPublicKeys 会悄悄跳过解析不了的条目，所以这里要断言把数和密钥 ID，不能只看编译通过。
+func TestOfficialKeyID(t *testing.T) {
 	keys := OfficialPublicKeys()
-	if len(keys) == 0 || keys[0].KeyIDHex() != "FE15898B30F1F254" {
-		t.Fatalf("official keys = %+v", keys)
+	if len(keys) != 1 || len(officialPublicKeys) != 1 || keys[0].KeyIDHex() != "FE15898B30F1F254" {
+		t.Fatalf("official keys = %+v（内置 %d 条）", keys, len(officialPublicKeys))
 	}
 }

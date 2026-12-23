@@ -234,6 +234,13 @@ func TestUSFinancialsEndpoint(t *testing.T) {
 	if !r.Available || r.Currency != "CNY" || r.Quarters[0].Currency != "CNY" {
 		t.Fatalf("BABA 应按返回的币种：%+v", r)
 	}
+	for _, c := range []string{"ACU", "MSFT"} { // 都查过、确认没有（没查过的另见 TestUSFinancialsOnOpen）
+		for _, dataset := range []string{store.IntlFinancialsDataset, store.IntlDatasetEstimates} {
+			if err := st.SetIntlFetchState(ctx, "US", c, dataset, store.IntlFetchNone, "", "", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for _, c := range []string{"ACU", "QQQ", "MSFT"} { // 单季只有 1 期 / 没有数据：不出现
 		if r := decodeUSFin(t, do(h, http.MethodGet, "/api/securities/us/"+c+"/financials", "", cookies, "").Body.Bytes()); r.Available || len(r.Quarters) != 0 {
 			t.Fatalf("%s 不应出现财务：%+v", c, r)

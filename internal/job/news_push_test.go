@@ -12,6 +12,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakePushSend 是只记录不发送的假通知器；所有测试带超时，避免死锁。
@@ -26,12 +27,12 @@ type fakePushMessage struct {
 	msg       notify.Message
 }
 
-func (f *fakePushSend) send(_ context.Context, chs []store.NotifyChannel, msg notify.Message) []ChannelResult {
+func (f *fakePushSend) send(_ context.Context, chs []store.NotifyChannel, o Outgoing) []ChannelResult {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]ChannelResult, 0, len(chs))
 	for _, ch := range chs {
-		f.sent = append(f.sent, fakePushMessage{channelID: ch.ID, msg: msg})
+		f.sent = append(f.sent, fakePushMessage{channelID: ch.ID, msg: o.Message})
 		out = append(out, ChannelResult{ID: ch.ID, Name: ch.Name, Kind: ch.Kind, Error: f.err})
 	}
 	return out
@@ -82,7 +83,7 @@ func TestNewsPushTriggerBranches(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+			st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +100,7 @@ func TestNewsPushTriggerBranches(t *testing.T) {
 }
 
 func TestNewsPushImportanceUpgradeTriggersOnce(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func TestNewsPushImportanceUpgradeTriggersOnce(t *testing.T) {
 }
 
 func TestNewsPushSameClusterOnlyOnce(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestNewsPushSameClusterOnlyOnce(t *testing.T) {
 }
 
 func TestNewsPushRestartDoesNotRepeat(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +160,7 @@ func TestNewsPushRestartDoesNotRepeat(t *testing.T) {
 }
 
 func TestNewsPushRateLimitMergesSummary(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ func TestNewsPushRateLimitMergesSummary(t *testing.T) {
 }
 
 func TestNewsPushRateLimitPerChannel(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +226,7 @@ func TestNewsPushRateLimitPerChannel(t *testing.T) {
 }
 
 func TestNewsPushQuietSkipsWithoutBackfill(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +251,7 @@ func TestNewsPushQuietSkipsWithoutBackfill(t *testing.T) {
 }
 
 func TestNewsPushDisabledNeverSends(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +269,7 @@ func TestNewsPushDisabledNeverSends(t *testing.T) {
 }
 
 func TestNewsPushSubmitDoesNotBlockWhenFull(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +293,7 @@ func TestNewsPushSubmitDoesNotBlockWhenFull(t *testing.T) {
 }
 
 func TestNewsPushRunLifecycle(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +363,7 @@ func TestSanitizeNewsMarkdownNeutralizesWithoutBackslashes(t *testing.T) {
 }
 
 func TestNewsPushDryRunDoesNotSendOrLog(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +387,7 @@ func TestNewsPushDryRunDoesNotSendOrLog(t *testing.T) {
 }
 
 func TestNewsPushDrainFlushesPending(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +409,7 @@ func TestNewsPushDrainFlushesPending(t *testing.T) {
 }
 
 func TestNewsPushFailedSendRetriedInSummary(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +433,7 @@ func TestNewsPushFailedSendRetriedInSummary(t *testing.T) {
 }
 
 func TestNewsHubFetchOnceSubmitsToPusher(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push-fetch.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push-fetch.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +477,7 @@ func TestNewsPushUsesSharedNotifyThresholds(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+			st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -502,7 +503,7 @@ func TestNewsPushUsesSharedNotifyThresholds(t *testing.T) {
 
 // 配置里还没有 news.notify（未经 Normalize 推导）时，机器人推送沿用 news.push 的旧阈值，不会突然换成默认矩阵。
 func TestNewsPushFallsBackToPushThresholdsWithoutNotify(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "push.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "push.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

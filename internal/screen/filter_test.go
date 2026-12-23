@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +27,28 @@ func TestFromQueryMatchesScreenerParams(t *testing.T) {
 	}
 	if !f.Active() || !f.UsesCurrentState() {
 		t.Error("filter with conditions should be active and flag current-state conditions")
+	}
+}
+
+func TestCheckRangesPrefixAndMarket(t *testing.T) {
+	for query, want := range map[string]string{
+		"priceMin=5&priceMax=4":         "价格下限 5 高于上限 4",
+		"turnoverMin=3&turnoverMax=2.5": "换手率下限 3 高于上限 2.5",
+		"prefix=0a":                     "代码前缀",
+		"market=nasdaq":                 "上市板块只支持",
+	} {
+		q, _ := url.ParseQuery(query)
+		f := FromQuery(q)
+		if err := f.Check(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", query, err, want)
+		}
+	}
+	for _, query := range []string{"priceMin=4&priceMax=4", "priceMin=4", "prefix=00，60、300&market=main,star", ""} {
+		q, _ := url.ParseQuery(query)
+		f := FromQuery(q)
+		if err := f.Check(); err != nil {
+			t.Errorf("%s: %v", query, err)
+		}
 	}
 }
 

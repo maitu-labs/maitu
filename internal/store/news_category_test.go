@@ -7,6 +7,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestClassifyNewsRules(t *testing.T) {
@@ -41,7 +42,7 @@ func TestClassifyNewsRules(t *testing.T) {
 }
 
 func TestNewsCategoryStoredAndRecomputed(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeMAC 是脚本化的 MAC 板块客户端（不真连网络）：按 start/pageSize 切片返回，
@@ -66,7 +67,7 @@ func (f *fakeMAC) callCount() int {
 
 func newBoardSyncer(t *testing.T, f *fakeMAC, maxCalls int) (*TDXBoardSyncer, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "tdx-boards.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tdx-boards.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +367,7 @@ func TestTDXBoardBackoffDelayProgression(t *testing.T) {
 	want := []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 16 * time.Hour, 24 * time.Hour, 24 * time.Hour}
 	for i, w := range want {
 		s.failStreak = i + 1
-		if got := s.backoffDelay(); got != w {
+		if got := s.backoffDelay(tdxBoardBackoffBase); got != w {
 			t.Fatalf("failStreak=%d 退避 = %v, want %v", i+1, got, w)
 		}
 	}
@@ -382,7 +383,11 @@ func TestTDXBoardSyncRunOnceBackoffAndReset(t *testing.T) {
 		},
 		members: map[string][]tdx.MACMember{"880001": macMembers("600000"), "885001": macMembers("600000")},
 	}
-	s, _ := newBoardSyncer(t, f, 3000)
+	s, st := newBoardSyncer(t, f, 3000)
+	// 已有行业分类的实例（没有时退避从 5 分钟起，见 TestTDXBoardFreshInstallRetriesSoon）。
+	if err := st.ReplaceBoardSync(context.Background(), store.BoardSyncResult{Boards: []store.Board{{Code: "880001", Name: "银行", Kind: store.BoardIndustry}}, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
 	nowVal := time.Unix(1700000000, 0)
 	s.now = func() time.Time { return nowVal }
 	attempts := 0

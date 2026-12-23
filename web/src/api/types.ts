@@ -199,7 +199,7 @@ export type Overview = {
 }
 export type InitPhaseState = 'pending' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'
 export type InitPhase = {
-  key: 'core' | 'names' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
+  key: 'core' | 'names' | 'boards' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
   detail?: string; attempts?: number; done?: number; total?: number; startedAt?: string; finishedAt?: string; retryAt?: string
 }
 /** V3 首次初始化（GET /api/init）。 */
@@ -270,8 +270,9 @@ export type AppConfig = {
   stocks: { sources: string[] | null; fundSources: string[] | null; skipFunds: boolean; concurrency: number; options: Record<string, Record<string, unknown>> }
   funds: { sources: string[] | null }
   plugins?: { dir: string; command: string[]; timeoutS: number; config?: Record<string, string>; disabled?: boolean }[] | null
-  crypto: { sources: string[] | null; symbols: string[] | null; history: Record<string, number>; everyMin: number; proxy: boolean; options: Record<string, Record<string, unknown>>; primary?: string; perp?: CryptoPerpConfig }
+  crypto: { /** 后台采集：空跟随模块开关，on 一直采，off 不采 */ collect?: string; sources: string[] | null; symbols: string[] | null; history: Record<string, number>; everyMin: number; proxy: boolean; options: Record<string, Record<string, unknown>>; primary?: string; perp?: CryptoPerpConfig }
   polymarket: {
+    collect?: string
     source: string; series: string[] | null; historyDays: number; everyMin: number; proxy: boolean
     book: { everyMs: number; levels: number; keepDays: number; series?: string[] | null; ws: boolean }
     strategy: { shadow: boolean; minEdge: number; df: number }
@@ -423,12 +424,19 @@ export type ScoreSeries = {
 
 export type NotifyField = { key: string; label: string; help?: string; type?: string; secret?: boolean; required?: boolean }
 export type NotifyKind = { name: string; label: string; fields: NotifyField[] }
-export type NotifyChannel = { id: number; kind: string; kindLabel: string; name: string; config: Record<string, string>; enabled: boolean }
-export type NotifyLog = { key: string; title: string; result: string; sentAt: string }
+export type NotifyChannel = { id: number; kind: string; kindLabel: string; name: string; config: Record<string, string>; enabled: boolean; usable?: boolean }
+/** 推送渠道可用情况（GET /api/notify/status）：没有 / 都停用 / 启用的都发不了 / 最近一次都没发出去 / 至少一个能发，以及两个另有总开关的类别。 */
+export type NotifyStatus = { state: 'none' | 'disabled' | 'broken' | 'failing' | 'ready'; usable: number; opsAlerts: boolean; newsPush: boolean }
+/** 一条外发消息在一个渠道上的发送情况（时间为毫秒）；不含渠道地址与密钥。 */
+export type NotifyDelivery = {
+  id: number; category: string; channelId: number; channel: string; title: string
+  status: 'pending' | 'sending' | 'sent' | 'failed'; attempts: number; error?: string
+  createdAt: number; updatedAt: number; nextAt: number; expiresAt: number
+}
 export type NotifyState = {
-  kinds: NotifyKind[]; channels: NotifyChannel[]; logs: NotifyLog[]; signals: boolean; since: string; daily: boolean; weekly: boolean
+  kinds: NotifyKind[]; channels: NotifyChannel[]; deliveries: NotifyDelivery[]; signals: boolean; since: string; daily: boolean; weekly: boolean
   dailyBrief: boolean; dailyBriefModel: boolean
-  opsAlerts: boolean; scheduleStart: string; scheduleDeadline: string
+  opsAlerts: boolean; links: boolean; scheduleStart: string; scheduleDeadline: string
 }
 export type AuditEntry = { id: number; at: string; actor: string; action: string; target: string; detail: Record<string, unknown> }
 export type PMTickHealth = {
@@ -596,6 +604,8 @@ export type ScreenerRow = {
   roe: Num; divYieldTtm: Num; profitYoY: Num; debtRatio: Num; vol20: Num
   industry?: string; industryCode?: string; industryPePct?: number | null; industryPbPct?: number | null
   compositeScore?: number; factorScores?: FactorWeights
+  /** 当日涨跌幅（小数）与换手率（%）；price 是筛选用的不复权价，priceAt 是它的时间，noTrade 表示停牌或当天没有成交。 */
+  ret1?: Num; turnover?: Num; price?: number; priceAt?: string; noTrade?: boolean
 }
 export type ScreenerHorizonStat = {
   days: number; sample: number; avgRet: Num; medianRet: Num; winRate: Num; benchRet: Num; alpha: Num
@@ -668,6 +678,10 @@ export type ScreenerResp = {
   backtest?: ScreenerBacktestSummary | null
   factorWeights?: FactorWeights
   neutralFactors?: (keyof FactorWeights)[]
+  /** 选了但本地一只都没有的上市板块名称。 */
+  noDataMarkets?: string[]
+  /** 价格条件用的是哪一刻的价：live 实时价（at 为行情时间）、close 收盘价（at 为收盘日）；section 是其余指标的截面日。 */
+  pricing?: { basis: 'live' | 'close'; at: string; section: string; noTrade: number }
   fundamentalCoverage: { covered: number; total: number }
   /** V13：估值（市值 / PE / PB）与股息率的覆盖；valuationSource 为当前是否配置了估值数据源。 */
   valuationCoverage?: { covered: number; total: number }
@@ -1156,7 +1170,8 @@ export type StockBoards = { code: string; industry: { code: string; name: string
 
 /** 多因子回测的选股条件（与选股页查询参数同名），后端在每个决策日按当日截面逐期过滤股票池。 */
 export type MultiFactorScreen = {
-  q?: string; industry?: string; board?: string
+  q?: string; industry?: string; board?: string; prefix?: string; market?: string
+  priceMin?: number; priceMax?: number; chgMin?: number; chgMax?: number; turnoverMin?: number; turnoverMax?: number; amtMax?: number
   peMin?: number; peMax?: number; pbMin?: number; pbMax?: number; pePctMax?: number; pbPctMax?: number
   mvMin?: number; mvMax?: number; ret20Min?: number; ret20Max?: number
   roeMin?: number; divYieldMin?: number; profitYoYMin?: number; debtRatioMax?: number; vol20Max?: number
@@ -1345,7 +1360,7 @@ export type CloudScopeView = {
   key: CloudScopeKey; name: string; indexCode?: string; available: boolean; reason?: string
   count: number; pct: number; source?: string; updatedAt?: string
 }
-export type CloudAmountCompare = { basis: string; today: number; comparable: boolean; prevDay?: string; prevTotal?: number; prevSame?: number; delta?: number; prevSource?: 'daily'; final?: boolean }
+export type CloudAmountCompare = { basis: string; today: number; comparable: boolean; prevDay?: string; prevTotal?: number; prevSame?: number; delta?: number; prevSource?: 'daily'; final?: boolean; prevFilling?: boolean }
 export type CloudSummary = {
   count: number; up: number; flat: number; down: number; halted: number; amount: number; pct: number; noSize: number
   amountCompare?: CloudAmountCompare
@@ -1357,7 +1372,10 @@ export type MarketCloud = {
   scopes?: CloudScopeView[]; summary?: CloudSummary; counts?: { l1: number; l2: number; stocks: number }
   /** v4 P18：简称带交易所临时前缀（XD 等）的股票在加前缀之前的简称（code → 简称），只含记得的。 */
   plainNames?: Record<string, string>
+  /** v9 L13-C：缺行业分类（fix=sync.boards）时的同步进度；enabled=false 表示这台实例不同步板块。 */
+  boards?: BoardsProgress
 }
+export type BoardsProgress = { enabled: boolean; running: boolean; ready: boolean; done?: number; total?: number; etaSec?: number; retryAt?: string }
 export type MarketCloudSector = {
   code: string; name: string; level: number; fields: string[]; stocks: CloudStockRow[]
   /** 与 stocks 对齐：当天每分钟一点，相对昨收的万分比整数，缺口为 null。 */
@@ -1436,7 +1454,8 @@ export type BacktestRespWithBreakdown = BacktestResp & { breakdown?: Record<stri
 
 // ---- v4 P8：首页（GET /api/home/bundle 首屏一次取齐；市场带成交额兜底与“我的今天”每行一句原因）----
 /** 成交额：prevSource=daily 表示上一交易日全天来自本地日线（还没有分钟曲线）；final 表示这一轮扫描在收盘之后。 */
-export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean }
+/** prevFilling（v9 L13-C）：上一交易日的全市场日线还没补齐，不给上一交易日成交额，也不写放量缩量。 */
+export type HomeAmountV4 = HomeAmount & { prevSource?: 'daily'; final?: boolean; prevFilling?: boolean }
 /** summary：规则合成的一句原因（最要紧的原因 + 同行业涨跌 + 其余原因），没有情况时为空。 */
 export type MyDayRowV4 = MyDayRow & { summary?: string }
 /** 与单独接口同一路径；失败时只有 error 与 status，前端对这一项回落单独请求。 */
@@ -1994,8 +2013,8 @@ export type USEarningsDay = {
 }
 export type USEarnings = {
   code: string
-  /** ok | none（ETF、指数，本来就没有）| pending | failed | ''（从没同步过） */
-  status: '' | 'ok' | 'none' | 'pending' | 'failed'
+  /** ok | none（ETF、指数，本来就没有）| pending | failed | unsupported（插件不再提供，下面是以前取到的）| ''（从没同步过） */
+  status: '' | 'ok' | 'none' | 'pending' | 'failed' | 'unsupported'
   next?: USEarningsDay
   /** 报价头那一格（14 天以内，或取不到时的一行）；没有时那一格不出现 */
   badge?: string
@@ -2031,7 +2050,7 @@ export type USNewsResp = {
   /** 插件上游慢（已在后台继续取）：几秒后再问一次。 */
   retryAfterSec?: number
 }
-export type USFetchState = { status: 'ok' | 'none' | 'pending' | 'failed'; reason?: string; failedSince?: string; lastOkAt?: string; checkedAt?: string }
+export type USFetchState = { status: 'ok' | 'none' | 'pending' | 'failed' | 'unsupported'; reason?: string; failedSince?: string; lastOkAt?: string; checkedAt?: string }
 export type USEstimate = {
   period?: string
   epsEstimate: number | null
@@ -2078,7 +2097,11 @@ export type USFinancialsResp = {
   /** 季度表不列 EPS 的原因：adr（东财按普通股，预期按每份 ADS）| currency（财报币种不是 USD）。 */
   epsHidden?: 'adr' | 'currency'
   /** 一致预期确实同步失败（failed）时给出；没有分析师覆盖、没同步过、还在取时不给。 */
-  estimateState?: { kind: 'failed'; since?: string; lastOk?: string; reason?: string }
+  estimateState?: { kind: 'failed' | 'unsupported'; since?: string; lastOk?: string; reason?: string }
+  /** 季度财务或一致预期还没有结果、正在取。 */
+  pending?: boolean
+  /** 季度财务该取了：停留后带 ensure=1 再问，服务端在后台取。 */
+  needsFetch?: boolean
 }
 
 // v8-G6：首页“我的”里有情况的美股自选和加密关注（只读，见 internal/web/home_global.go）。

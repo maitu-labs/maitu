@@ -13,7 +13,7 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM golang:1.27-bookworm AS go-builder
+FROM golang:1.27.5-bookworm AS go-builder
 ARG VERSION=dev
 ARG COMMIT=none
 ARG BUILD_DATE=unknown

@@ -52,6 +52,7 @@ func (s *Server) audits(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
+	s.flushLoginAudit(r.Context()) // 登录失败是攒着写的，打开操作记录时先落库，看到的就是最新次数
 	list, err := s.store.RecentAudits(r.Context(), q.Get("action"), limit)
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)

@@ -12,6 +12,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeFlowSource 在 fakePerpSource 之上实现两个 v8-G5 可选能力，记录请求窗口。
@@ -98,7 +99,7 @@ func TestPerpSyncFlowIncremental(t *testing.T) {
 // 合约指标聚合：两条序列新鲜时随接口返回，已触发信号的理由末尾追加两句；超过 6 小时没更新整条不返回、理由不加。
 func TestLoadCryptoDerivativesFlow(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "deriv-flow.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "deriv-flow.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

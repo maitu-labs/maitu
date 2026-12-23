@@ -17,6 +17,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/csindex"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestRadar403PreservesLastSuccessfulSnapshot(t *testing.T) {
@@ -58,7 +59,7 @@ func TestRadar403PreservesLastSuccessfulSnapshot(t *testing.T) {
 
 func TestRadarPriceFallbackAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "t.db")
-	st, err := store.Open(path)
+	st, err := storetest.Open(t, path, store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

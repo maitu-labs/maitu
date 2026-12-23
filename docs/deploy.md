@@ -37,11 +37,29 @@ ssh -L 8080:127.0.0.1:8080 <user>@<server>
 常用参数（写在 compose 的 `command` 里，例如 `command: ["serve", "-trust-proxy", "-log", "/app/data/serve.log"]`）：
 
 - `-trust-proxy`（或环境变量 `MT_TRUST_PROXY=true`）：登录限速按访客 IP 计数，必须在反代之后才开。只有来源属于 `-trusted-proxies` 的请求，才按 `Cf-Connecting-IP` → `X-Real-IP` 的顺序取访客 IP，并采信 `X-Forwarded-Proto`；`X-Forwarded-For` 一律不采信。反代要设置 `X-Real-IP`（见第 2 节）或是 Cloudflare Tunnel（见第 2.1 节）。直接暴露端口时不要开，否则客户端可以伪造 IP 绕过限速。
+- `-client-ip-header`（或环境变量 `MT_CLIENT_IP_HEADER`）：可信反代下只采信哪一个访客 IP 头。Cloudflare Tunnel 填 `Cf-Connecting-IP`，Caddy / Nginx 填 `X-Real-IP`，另一个头即使带了也忽略；默认 `auto` 依次尝试两者。反代只覆盖自己发的那个头，另一个会原样透传客户端伪造的值，所以**经 Caddy / Nginx 时必须填 `X-Real-IP`**，否则客户端自带的 `Cf-Connecting-IP` 会被优先采信，换着填就能绕过按来源的限制。
 - `-trusted-proxies`（或环境变量 `MT_TRUSTED_PROXIES`）：可信反代的来源网段，逗号分隔的 CIDR 或 IP，默认 `127.0.0.1/32,::1/128`（只认同机直接监听回环的反代）。Docker 端口映射进容器的请求来源是 docker 网关，需要填该网络的网段，见第 2.1 节。命令行参数优先于环境变量，环境变量为空视为未设置。
 - `-schedule=false`：关闭内置的每日任务（交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止，完成后推送；极速同步部分失败时的处理见 docs/design.md“调度”），也关闭美股插件的后台同步（日历、清单、日线），只在看盘页打开某只美股时按需补它的日线。只有在别处负责同步时才关。
 - `-news=auto|on|off`：新闻采集默认跟随 `-schedule`。副本或开发服务使用 `-schedule=false -news=on` 才会轮询新闻源，`-news=off` 强制关闭新闻请求。
 - `-log <path>`：日志写入文件（按 20MB 轮转，保留 5 份），为空时输出到容器标准错误。
 - `MT_ALLOWED_HOSTS`：反代域名，逗号分隔。IP 字面量与 `localhost` 自动允许；域名必须加入，否则同源校验会拒绝请求。
+
+### 1.1 登录失败的限制
+
+| 范围 | 规则 | 超出后 |
+|---|---|---|
+| 单个来源地址（IPv6 按 /64 归并） | 1 分钟内最多输错 5 次 | 该来源等到这 1 分钟结束 |
+| 单个 IPv6 /48 | 1 分钟内最多输错 30 次 | 该网段等到这 1 分钟结束 |
+| 登录成功过的设备 | 每台 1 分钟最多输错 5 次；累计输错 20 次（登录成功清零）标识作废 | 等到这 1 分钟结束；作废后按普通来源处理 |
+| 全站 | 1 分钟内输错满 30 次 | 只放慢，不锁定：之后 5 分钟内，同一来源输错后要隔 30 秒才能再试；公共名额降到 1 个、每次至少占半秒，全站试口令最多约每秒 2 次 |
+| 口令校验（bcrypt）并发 | 公共名额平时最多占一半的核、不超过 2 个；登录过的设备与本机直连、登录后的口令确认各有 1 个单独名额 | 排队，见下 |
+
+- **登录成功过的设备优先**：登录成功时浏览器会得到一个长期随机标识（`mt_device`，HttpOnly、Secure、SameSite=Strict，只随登录请求发送，180 天有效，最多记 10 台，服务端只存哈希）。带着有效标识的登录走单独名额，全站被人试口令时不用和外人排队。它不能代替口令，单个来源与 /48 的限制照旧。改口令或在“设置 → 账户与安全”点“退出所有设备”时全部作废。局域网明文 HTTP 存不下 Secure Cookie，不发标识。
+- **新设备按来源轮转**：公共名额按来源排队（IPv6 按 /48），每个来源一次只轮到一个请求，刚输错过的来源排在新来源后面，发再多请求也不会多占。没轮到的来源保留位置 30 秒，登录页会自动接着排。有 K 个来源排在前面时最多等约 K 轮（放慢时约 K/2 秒）：40 个来源约 20 秒以内，300 个来源约 2 分钟。同时超过 1 万个来源时记不下新的位置，不再保证。
+- 已登录的会话不受影响；登录后的口令确认（改口令、装插件、签发令牌、备份）单独计数、单独排队。
+- 页面会写明原因并倒计时；接口返回 `reason`（`source` / `network` / `slow` / `busy`）、`retryAfterSec` 与 `Retry-After` 头。
+- 失败次数在“设置 → 操作记录 → 登录与密码”里看：开始放慢时立即记一条，之后最多每 30 分钟汇总一条，含错误次数、来源数、次数最多的来源和被拦次数；打开操作记录时会先写入最新的次数。
+- 新设的口令至少 10 位，并拒绝约 1000 个常见口令；已有口令不受影响。经 Cloudflare 暴露时仍建议加 Access（见第 2.1 节）。
 
 ## 2. Caddy 反代（自动 HTTPS）
 
@@ -57,7 +75,8 @@ mt.example.com {
 }
 ```
 
-- `header_up -Cf-Connecting-IP` 删掉客户端自带的同名头：程序在可信代理下优先采信它，不经 Cloudflare 的反代不删就能被客户端伪造。Nginx 对应写 `proxy_set_header Cf-Connecting-IP "";` 与 `proxy_set_header X-Real-IP $remote_addr;`。
+- **必须**设 `MT_CLIENT_IP_HEADER=X-Real-IP`（或 `-client-ip-header X-Real-IP`），程序就只认 Caddy / Nginx 写的这个头。
+- `header_up -Cf-Connecting-IP` 删掉客户端自带的同名头：这是第二道保险：没有指定 `-client-ip-header` 时程序优先采信它，不删就能被客户端伪造。Nginx 对应写 `proxy_set_header Cf-Connecting-IP "";` 与 `proxy_set_header X-Real-IP $remote_addr;`。
 - 必须把域名加入允许的 Host：compose 中设置 `MT_ALLOWED_HOSTS: mt.example.com`，并在 `command` 里加 `-trust-proxy`；二进制方式用 `-allowed-hosts mt.example.com -trust-proxy`（见第 7.3 节）。
 - 大陆服务器的域名需要 ICP 备案，80 / 443 端口才能正常访问。
 - 安全组只开放 22、80、443，不要开放 8080。
@@ -66,13 +85,13 @@ mt.example.com {
 
 ### 2.1 经 Cloudflare Tunnel 暴露
 
-`cloudflared` 跑在宿主机、转发到回环端口时，程序看到的来源都是 docker 网关，不配置的话所有公网访客共用一个登录限速桶，别人输错口令会把管理员一起锁住。步骤（测试机的完整版本见 `deploy/README-deploy.md` 第七节）：
+`cloudflared` 跑在宿主机、转发到回环端口时，程序看到的来源都是 docker 网关，不配置的话所有公网访客共用一个登录限速桶，别人输错口令会把管理员的新登录一起挡住。步骤（测试机的完整版本见 `deploy/README-deploy.md` 第七节）：
 
 1. 先经 SSH 隧道或本机设好管理员口令，再开隧道。
 2. cloudflared ingress 的 `service` 指向 `http://127.0.0.1:<宿主机端口>`，不要改写 Host（不设 `httpHostHeader`）。
 3. `MT_ALLOWED_HOSTS=<你的域名>`。
 4. 查出容器所在 docker 网络的网段：`docker network ls` 找到网络名，再 `docker network inspect <网络名> --format '{{range .IPAM.Config}}{{.Subnet}} gw={{.Gateway}}{{"\n"}}{{end}}'`。
-5. compose 环境变量设 `MT_TRUST_PROXY=true`、`MT_TRUSTED_PROXIES=<该网段或网关 IP>`（`deploy/compose.yaml` 已从 `.env` 透传这两项，留空时行为不变），重建容器生效。
+5. compose 环境变量设 `MT_TRUST_PROXY=true`、`MT_TRUSTED_PROXIES=<该网段或网关 IP>`（`deploy/compose.yaml` 已从 `.env` 透传这两项，留空时行为不变），建议同时设 `MT_CLIENT_IP_HEADER=Cf-Connecting-IP`，重建容器生效。
 6. 建议在 Cloudflare Zero Trust 给该域名加 Access 应用，只放行自己；若同一域名给远程 MCP 用，`/api/mcp` 需要 Service Token 或单独的放行策略。
 
 Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可信；宿主机上能直接连该端口的进程则可以伪造，只在可信的机器上这样配置。网段填错或网络重建后变化时，只是退回到共用一个桶，不会放宽安全性。
@@ -110,7 +129,7 @@ done
 - **备份文件含敏感数据**：`mt.db` 中有 AI 密钥、推送渠道的 Webhook 与 Secret、管理员口令哈希。异地备份必须先加密（例如 `age` 或 `rclone crypt`）。
 - Web 设置页的「备份个人配置与笔记」需要再次输入管理员口令，默认剔除 AI 密钥、推送渠道、登录会话、代理凭据与插件配置中的密钥字段；勾选「包含密钥」并二次确认后才导出完整库。AI 副驾会话（包括为后续轮次回传而保存的模型思考内容）存在 `mt.db` 里，会随这两种备份一起导出。
 - 恢复：`docker compose stop`，用备份文件替换对应库，删除旧的 `*-wal`、`*-shm`，再 `docker compose start`。
-- 升级前先备份一次：启动时会自动执行表结构迁移，只换回旧镜像不一定能回滚成功。
+- 升级前先备份一次：启动时会自动升级数据结构，之后旧版本可能拒绝打开（第 6 节）。三个库要一起备份、一起恢复，不要只换回其中一个。
 - 两种引擎的数据文件格式不同。从 CGO=0 镜像换成 DuckDB 构建时，先备份整个数据目录，DuckDB 版第一次启动会自动转换 `market.duckdb` / `tick.duckdb`，原文件留为 `*.sqlite-fallback.bak`。转换在开始监听之前进行，速度较慢（1 核实测约 1,200 行/秒，全市场数据齐全时可能要几个小时），进度看启动日志。中途停掉后，再用 DuckDB 版启动会重新转换；**不要改用 CGO=0 版启动**，它会在原位置新建一个空的行情库，要先把 `.bak` 改回原名。反过来不支持，CGO=0 版遇到 DuckDB 文件会拒绝启动。
 
 ## 4. 首次启动自动初始化（V3）
@@ -154,13 +173,90 @@ stocks:
 - 通达信协议是逆向得来的，数据没有使用授权，服务器地址也可能变化。自用没问题；对外商用应换成有授权的付费源。
 - `http_proxy` 只用于需要出境的请求（Telegram、加密行情、Polymarket、AI、插件下载等，插件见第 9 节），大陆服务器直连不了 `api.telegram.org`。可以填海外 HTTP 代理，或者不用 Telegram 渠道。A 股数据源一律直连。
 
-## 6. 升级
+## 6. 升级与降级
+
+**升级**：先备份整个数据目录（第 3 节），再换镜像：
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-启动时会自动迁移表结构，并按生效参数重算得分。升级前先备份（第 3 节）。生产环境建议在 compose 里固定镜像 digest（或版本标签），而不是 `:latest`，便于回滚。
+启动时会自动升级数据结构，并按生效参数重算得分。生产环境建议在 compose 里固定镜像 digest（或版本标签），而不是 `:latest`，便于退回。
+
+**数据只会向前升级，不支持直接降级。** `mt.db` 里记着数据结构版本号，三个库共用一个。程序启动时先看这个号，再决定要不要碰数据：
+
+| 库的情况 | 程序怎么做 |
+|---|---|
+| 没有版本号（加这个功能之前的版本写的） | 正常升级，全部成功后写入版本号 |
+| 版本号比程序低 | 同上 |
+| 版本号相同 | 正常启动 |
+| 版本号比程序高 | 拒绝启动，说明原因和办法，不改动数据 |
+| 更新版本的程序升级到一半没做完 | 同上；换回那个更新的版本启动，会接着做完 |
+
+不是每次发版都会改版本号。版本号没变时，换回旧版本可以直接启动。
+
+**看到“这份数据已经被更新版本的程序升级过”时**，两个办法选一个：
+
+1. 换回更新的版本。数据没有被动过，换回去就能用。
+2. 一定要用旧版本：停服务，把整个数据目录换成**升级前**的备份，再启动旧版本。升级之后新增的数据会丢。
+
+用 `deploy/` 脚本部署的机器，主动降级按这个顺序做（`--no-start` 不能省，否则新版本会先启动，把刚恢复的库又升级一遍）：
+
+```bash
+sudo ls -lt /srv/mt/backup/                    # 找升级前的 predeploy-*（保留 5 份）或 daily-*（保留 14 天）
+sudo /srv/mt/restore.sh /srv/mt/backup/<升级前的备份>.tar.zst --no-start
+sudo /srv/mt/deploy.sh <旧版本的 digest 引用>    # 上一个版本记在 /srv/mt/deploy/previous
+```
+
+**自动部署失败时**，`deploy.sh` 不需要人工参与也能恢复服务：
+
+| 情况 | 结果 | 退出码 |
+|---|---|---|
+| 新版本启动失败，还没开始升级数据（或这次升级不涉及数据结构） | 换回旧版本，数据不动 | 1 |
+| 新版本升级了数据之后才失败，或升级到一半 | 旧版本拒绝打开，自动恢复部署前快照，再启动旧版本 | 2 |
+| 新版本已经在用，又去部署一个旧版本 | 旧版本拒绝打开，自动换回正在用的版本，数据不动 | 1 |
+
+部署前快照是停掉旧版本之后、启动新版本之前做的，所以第二种情况丢的只有新版本试运行那几分钟写入的数据。恢复需要和数据目录一样大的空闲磁盘；失败现场保留在 `data.replaced-<时间>`，确认后手动删除，否则会一直占空间。
+
+**恢复要多久。** 按主实例 2026-12-22 的数据估算（数据目录 3.3 GB，备份归档约 1.1 GB）：
+
+| 步骤 | 用时 | 来源 |
+|---|---|---|
+| 部署前快照（复制 + 压缩） | 约 41 秒 | 当天部署日志 |
+| 校验归档 | 约 14 秒 | 实测 |
+| 解压、检查、换目录 | 约 30–45 秒 | 按复制同样数据的速度估算，没有实测 |
+
+一次“升级后失败、恢复快照”的部署，如果新版本要等满 180 秒才判失败，总共约 5–6 分钟；每一步都等到上限（停容器 60 秒、三次健康等待各 180 秒）约 14 分钟（不含拉镜像；正好撞上每日备份时还要等它做完，现在不到 1 分钟，上限 15 分钟）。正常都在 `deploy.yml` 的 30 分钟以内。备份加恢复大约每 GB 30 秒，数据涨到现在的 5 倍也还够。
+
+**SSH 中途断开不影响部署。** `deploy.sh` 和 `restore.sh` 在服务器上脱离 SSH 会话运行，网络断开、Actions 超时或被取消时，服务器上的过程照样跑完（以前会在下一次写日志时被杀，可能停在恢复到一半）。这时 Actions 显示失败，不代表部署失败，要到服务器上看结果：
+
+```bash
+tail -n 3 /srv/mt/deploy/history.log              # 最终结果；还没有新的一行就是还在跑
+sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过程
+```
+
+手动执行时按 Ctrl+C 也只是不再看日志，不会停止部署。不要去杀服务器上的 `deploy.sh`，等它跑完再处理。服务器重启或断电仍会中断：如果数据目录不见了，把 `data.replaced-<时间>` 改名回 `data`，或者重新运行 `restore.sh`。
+
+**升级数据要很久的版本怎么部署。** 新版本默认要在 180 秒内通过健康检查，数据升级也算在内，超时就按失败处理并恢复快照。需要更久时：
+
+1. 先在数据副本上跑一遍，量出升级用时。
+2. 选不影响使用的时段，升级期间服务不可用。
+3. 在服务器的 `/srv/mt/.env` 里写 `MT_HEALTH_TIMEOUT=<秒数>`，取实测用时的 2–3 倍，再照常合并或触发部署。自动部署也会用这个值。
+4. 部署成功后删掉这一行，恢复默认的 180 秒，否则以后启动失败要等更久才回滚。
+
+这个值超过约 20 分钟（1200 秒）时，失败回滚的总时间可能超过 Actions 的 30 分钟，页面会显示失败，以服务器上的 `history.log` 为准。
+
+**备份告警**：`backup.sh` 遇到升级到一半的库会照常备份，并在日志里写一行 `WARN`，说明这份备份只有哪个结构版本以上的程序能打开。退回旧版本时不要用这样的备份。
+
+把一个改过版本号的提交从 `main` 上撤销（revert）等于部署旧版本：服务不会停，但之后每次部署都会失败，直到先按上面的步骤恢复升级前的备份，或者改成再发一个修复版本。
+
+**命令行工具**：
+
+- `mt mcp`（本地模式）、`mt config show` 和其他会打开本地库的命令，遇到更新的库同样拒绝，退出码 1，原因写到标准错误；`mt mcp` 的标准输出不会混进这句话。
+- 这些命令遇到旧库会像 `mt serve` 一样升级它。旧版本的服务还在用某个数据目录时，不要拿新版本的命令行去开同一个目录，否则服务下次重启会被拒绝。
+- `mt doctor` 照常运行，把“库太新”报成失败项（退出码 1）。
+- `mt healthcheck` 和 `mt mcp -remote` 不打开本地库，不受影响。程序拒绝启动时没有端口在监听，`mt healthcheck` 自然是失败。
+- 网页上的导出和备份由运行中的服务提供，服务能启动就能用。导出的 `mt.db` 带着版本号，恢复时按同样的规则检查。
 
 ## 7. GitHub Actions 多架构构建发布
 
@@ -198,6 +294,7 @@ docker compose pull && docker compose up -d
 - PR 预览：同仓库 PR 打上 `preview` 标签后，`preview.yml` / `image.yml` 在测试机上部署 `mt-pr-<编号>`（127.0.0.1 独立端口、空库、`-schedule=false -news=off`、最多 2 个），去掉标签或关闭 PR 时销毁。
 - 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。没有 Variables，也不使用 Environment 审批（无人值守部署）。
 - `:sha-<7位>` 和 `:main` 只属于 DuckDB 镜像；nightly 只推 `:nightly`。DuckDB 镜像的数据文件与 CGO=0 镜像互不兼容（见第 3 节）。
+- 2026-12-23 起，仓库在 `maitu-labs/maitu`，上面这些工作流构建的镜像推到 `ghcr.io/maitu-labs/maitu`。迁移前的仓库地址 `mistquay/market-thermometer` 由 GitHub 自动跳转到新地址；迁移前构建的镜像仍留在 `ghcr.io/mistquay/market-thermometer`，新地址里没有，回滚到那些版本时按上表在“镜像地址”里选旧地址。
 
 ## 8. 备选：二进制 + systemd
 
@@ -288,7 +385,8 @@ ssh server 'sudo install -o mt -g mt -m 755 /tmp/mt.new /opt/mt/mt && sudo syste
 - 主程序内置官方源 `https://maitu-labs.github.io/maitu-plugins/registry.json`（插件仓库 [maitu-plugins](https://github.com/maitu-labs/maitu-plugins) 的 GitHub Pages），不可删除。
 - 启动时只登记、不联网，索引在管理员点插件页的 **“检查更新”** 时才拉取。新部署或升级主程序后，先点一次“检查更新”，才能看到官方源的新插件和新版本。
 - **签名**：索引 `registry.json` 带 minisign（Ed25519）签名 `registry.json.minisig`，主程序用内置公钥验签（`internal/plugin/market/trust.go`，最多同时内置 2 把，方便换钥）。验签失败、取不到签名、`serial` 比上次见过的小（疑似拿旧索引做降级）时都拒绝，并保留上一次验签通过的索引。索引里每个安装包都带 SHA256，安装时逐个核对。
-- **换钥**：当前内置的是测试密钥，主人之后换成自己的正式密钥。生成密钥、配置插件仓库 Secret、手工验签、换钥顺序都见插件仓库 README 的[“签名密钥与仓库配置”](https://github.com/maitu-labs/maitu-plugins#签名密钥与仓库配置)。要点是先发一版同时内置新旧两把公钥的主程序，再让插件仓库改用新私钥重签，最后删掉旧公钥。顺序反了，已部署的主程序会拒绝新索引（见 9.4）。
+- **签名密钥**：内置的公钥（密钥 ID `FE15898B30F1F254`）就是官方插件源正在使用的那把。私钥只在插件仓库的 Actions Secret 里，没有备份。签名只能证明索引来自官方插件仓库、没有被改过；信不信任这个来源、装不装插件，由你自己决定。
+- **换钥**：只在私钥丢失或泄露时才需要。生成密钥、配置插件仓库 Secret、手工验签、换钥顺序都见插件仓库 README 的[“签名密钥与仓库配置”](https://github.com/maitu-labs/maitu-plugins#签名密钥与仓库配置)。要点是先发一版同时内置新旧两把公钥的主程序，再让插件仓库改用新私钥重签，最后删掉旧公钥。顺序反了，已部署的主程序会拒绝新索引（见 9.4）。
 - **第三方插件源**：在插件页添加，可以填对方的 minisign 公钥（填了就固定下来，之后按同样规则验签）。不填的是“未签名源”，安装时要二次确认，并写进操作记录。
 - **联网**：需要能访问 `maitu-labs.github.io`（索引）、`github.com` 和 `release-assets.githubusercontent.com`（Release 里的安装包，下载时会跳转过去）。配置了出站代理 `http_proxy`（第 5 节）时，插件源索引和安装包的下载也走这个代理，代理地址还会通过 `MT_HTTP_PROXY` 传给插件；A 股数据源仍然直连。
 

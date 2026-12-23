@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/sync/singleflight"
 
 	"market-thermometer/internal/ai"
@@ -40,6 +41,7 @@ type Options struct {
 	PasswordHash       string
 	TrustProxy         bool                        // 是否信任反向代理传入的访客 IP（Cf-Connecting-IP / X-Real-IP，用于登录限速）与 X-Forwarded-Proto；还要求 RemoteAddr 属于 TrustedProxies
 	TrustedProxies     []netip.Prefix              // 可信反向代理网段；为空时默认 127.0.0.1/32 与 ::1/128
+	ClientIPHeader     string                      // 可信代理下只采信这一个访客 IP 头（见 ParseClientIPHeader）；为空时依次尝试 Cf-Connecting-IP、X-Real-IP
 	SetupToken         string                      // 首次初始化口令所需的一次性令牌；为空时只允许回环直连初始化（若开启）
 	SetupTokenFile     string                      // 令牌落盘路径，初始化成功后删除
 	SetupAllowLoopback bool                        // 允许本机回环直连（无代理转发头）免令牌初始化
@@ -60,10 +62,14 @@ type Options struct {
 	Datasets           *job.DatasetSync            // T2 专题数据集（涨停池、异动原因）同步；为 nil 时相关模块一律不显示
 	// Quote 是 V9b 行情引擎（通达信主、腾讯备）；为 nil 时沿用旧的腾讯批量轮询。Server 负责关闭它。
 	Quote    *quote.Engine
-	Events   *job.EventSyncer    // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
-	Research *job.ResearchData   // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
-	Init     *job.Initializer    // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
-	Boards   *job.TDXBoardSyncer // V4 行业板块同步（数据健康中心一键修复）；为 nil 时板块只读、不提供修复
+	Events   *job.EventSyncer  // P10-A2 事件日历联网同步；为 nil 时同步接口返回 503
+	Research *job.ResearchData // P10-A3 按需投研深度信源；为 nil 时相关接口返回 503
+	// Modules 判断加密、Polymarket 的后台采集开不开（v9 L13-C，跟随模块开关）；nil 表示不受限制。
+	Modules *job.ModuleGate
+	// OnModules 在保存功能模块开关之后调用（后台采集随之启停）；可为 nil。
+	OnModules func()
+	Init      *job.Initializer    // V3 首次初始化；为 nil 时 /api/init 只报告是否需要初始化
+	Boards    *job.TDXBoardSyncer // V4 行业板块同步（数据健康中心一键修复）；为 nil 时板块只读、不提供修复
 	// ScheduleOff：服务以 -schedule=false 运行（没有每日例行同步与自动重试）。数据健康只在这时写“-schedule=false”的说明。
 	ScheduleOff  bool
 	US           *job.USMarket  // U2 美股数据服务（插件 market_source 提供数据）；为 nil 时按需创建一个不跑同步的实例
@@ -85,6 +91,12 @@ type Server struct {
 	runner         *job.Runner
 	pusher         *job.Pusher
 	limiter        *loginLimiter
+	loginGate      *passwordGate                     // 登录口令校验的公共名额：来源之间轮转，放慢时每秒最多约 2 次
+	priorityGate   *passwordGate                     // 登录成功过的设备与回环直连的单独名额
+	loginHold      time.Duration                     // 放慢期间每次校验至少占用名额多久（测试缩短）
+	reauthGate     *passwordGate                     // 已登录后二次确认的并发上限，与登录分开，登录被刷时不受影响
+	checkPassword  func(hash, password []byte) error // bcrypt 校验（测试可替换）
+	loginAudit     loginAudit
 	trustedProxies []netip.Prefix
 	ai             *ai.Runtime
 	aiTestGate     aiTestGate
@@ -92,6 +104,7 @@ type Server struct {
 	configSaveMu   sync.Mutex   // 串行化整份配置与 AI 配置的读-改-写
 	aiToolsOnce    sync.Once
 	aiTools        *tools.Registry
+	aiScreens      aiScreenPages // query_screener 翻页沿用的名单
 	// v7 跟进：副驾页面事实的内存缓存（插件慢时顶到 3 秒上限就读上一次的结果）与美股大盘工具的短缓存。
 	aiFacts      aiFactsCache
 	aiUSOverview aiOverviewCache
@@ -162,7 +175,16 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		c := &http.Client{Timeout: 30 * time.Second}
 		pusher = job.NewPusher(st, notify.Env{HTTP: c, Proxy: c}, market.CN)
 	}
-	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
+	srv := &Server{opt: opt, stockSource: opt.StockSource, store: st, hub: hub, runner: runner, pusher: pusher, limiter: newLoginLimiter(), checkPassword: bcrypt.CompareHashAndPassword, startedAt: time.Now(), now: time.Now, sessionCheckInterval: 60 * time.Second}
+	srv.loginHold = loginSlowCheckHold
+	srv.loginGate = newPasswordGate(func() (int, time.Duration) {
+		if srv.limiter.Slow(srv.now()) {
+			return 1, srv.loginHold
+		}
+		return loginSlots(), 0
+	})
+	srv.priorityGate = newPasswordGate(steadyPace(1))
+	srv.reauthGate = newPasswordGate(steadyPace(1))
 	pusher.SetTrackLine(srv.pushTrackLine) // v6-W3：信号推送末尾附一行回测与上线表现（方案 0.5 C1）
 	srv.pmProposalCache.query = st.PMProposals
 	srv.trustedProxies = opt.TrustedProxies
@@ -215,6 +237,11 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 			srv.liveQuotes.PublishNewsEvent(srv.newsEvent(newsHub, item))
 		})
 	}
+	if opt.Config != nil { // 主机名与监听地址改了要重启才生效（含 MT_ALLOWED_HOSTS 等启动参数），用启动时的有效值
+		accessURL := opt.Config.AccessURL()
+		pusher.SetAccessURL(func() string { return accessURL })
+	}
+	pusher.SetOnFailure(func() { srv.liveQuotes.Publish("alerts", job.LiveEvent{Type: "notify_failed", Data: map[string]any{}}) })
 	srv.priceAlerts = job.NewAlertEngine(st, srv.liveQuotes, pusher, func() time.Time { return srv.now() })
 	if opt.Crypto != nil {
 		srv.priceAlerts.SetPerpConfig(opt.Crypto.PerpConfig)
@@ -223,6 +250,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		srv.indexWarmup = job.NewIndexWarmup(runner, srv.warmRadar)
 		runner.OnStocksUpdated(srv.invalidateScreenerCache)
 		runner.OnStocksUpdated(srv.invalidateMarketBreadth)
+		runner.OnStocksUpdated(srv.home.prevAmt.invalidate)
 		job.RegisterFactorRankSync(runner, st)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)
@@ -283,12 +311,17 @@ func (s *Server) RunIndexWarmup(ctx context.Context) {
 }
 
 func (s *Server) ConfigureLiveCrypto(sources []string, proxy string) {
-	s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy, s.opt.Crypto.PerpConfig(), s.opt.Crypto.Primary())
+	if s.opt.Modules.Crypto(context.Background()) {
+		s.liveQuotes.ConfigureCrypto(sources, s.opt.Crypto.Symbols(), proxy, s.opt.Crypto.PerpConfig(), s.opt.Crypto.Primary())
+	} else { // 加密模块没有打开：不连交易所
+		s.liveQuotes.ConfigureCrypto(nil, nil, proxy, config.CryptoPerp{}, s.opt.Crypto.Primary())
+	}
 	s.funding.configure(sources, proxy)
 }
 
-// Close 停止行情推流并回收盘中行情连接。
+// Close 停止行情推流并回收盘中行情连接，并补写还没落库的登录失败汇总。
 func (s *Server) Close() {
+	s.closeLoginAudit()
 	if s.quoteEngine != nil {
 		s.quoteEngine.Close()
 	}
@@ -397,9 +430,18 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	// 排队与校验不能拿着 authMu：登录被刷时会排十几秒，改口令要等它，其他登录又要等改口令。
+	hash, ok := s.checkAdminPassword(w, r, req.Password, loginText)
+	if !ok {
+		return
+	}
 	s.authMu.RLock()
 	defer s.authMu.RUnlock()
-	if !s.verifyAdminPassword(w, r, req.Password, loginText) {
+	if cur, err := s.passwordHash(r.Context()); err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	} else if cur != hash { // 校验期间口令被改过：旧口令不能再换到新会话
+		writeErr(w, http.StatusUnauthorized, "口令刚刚修改过，请用新口令登录")
 		return
 	}
 	token := newToken()
@@ -408,15 +450,34 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, r, token)
+	s.rememberDevice(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// logoutAll 退出所有设备：撤销全部会话（含当前这个），并作废全部设备标识。
+func (s *Server) logoutAll(w http.ResponseWriter, r *http.Request) {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	if err := s.store.DeleteAllSessions(r.Context()); err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.audit(r.Context(), "auth.logout_all", "admin", nil)
+	s.clearSessionCookie(w, r)
+	http.SetCookie(w, deviceCookieValue("", -1))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: s.requestIsHTTPS(r), SameSite: http.SameSiteLaxMode})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		_ = s.store.DeleteSession(r.Context(), c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: s.requestIsHTTPS(r), SameSite: http.SameSiteLaxMode})
+	s.clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

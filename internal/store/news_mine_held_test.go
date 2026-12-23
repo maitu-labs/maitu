@@ -8,12 +8,13 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/sim"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v7 N2b：资讯“与我相关”纳入模拟盘持仓；场内基金只收标题里带它名称或代码的资讯（v6.1 P2-4）。
 func TestNewsMineIncludesSimHoldings(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

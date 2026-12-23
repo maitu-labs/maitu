@@ -17,6 +17,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func decodeBootstrap(t *testing.T, w *httptest.ResponseRecorder) bootstrapResponse {
@@ -65,7 +66,7 @@ func TestBootstrapMatchesIndividualEndpoints(t *testing.T) {
 	if err := json.Unmarshal(resp.Auth, &auth); err != nil || !auth.Authenticated {
 		t.Fatalf("auth=%s", resp.Auth)
 	}
-	for _, name := range []string{"modules", "marketStatus", "job", "health", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "pm", "usStatus", "config"} {
+	for _, name := range []string{"modules", "marketStatus", "job", "health", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "pm", "usStatus", "notifyFailures", "notifyStatus", "config"} {
 		item, ok := resp.Items[name]
 		if !ok || item.Error != "" || len(item.Data) == 0 {
 			t.Fatalf("item %s: %+v", name, item)
@@ -75,7 +76,7 @@ func TestBootstrapMatchesIndividualEndpoints(t *testing.T) {
 		t.Fatalf("counts path: %q", got)
 	}
 	// 预置到前端请求层的数据必须与单独请求逐字节一致（时间相关的 marketStatus / health 不比）。
-	for _, name := range []string{"modules", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "job", "pm", "usStatus"} {
+	for _, name := range []string{"modules", "newsCounts", "newsMine", "newsImportant", "alertWatch", "alertLast", "job", "pm", "usStatus", "notifyFailures", "notifyStatus"} {
 		item := resp.Items[name]
 		w := do(h, http.MethodGet, item.Path, "", cookies, "")
 		if w.Code != http.StatusOK || !bytes.Equal(bytes.TrimSpace(w.Body.Bytes()), []byte(item.Data)) {
@@ -174,7 +175,7 @@ func TestBootstrapHealthServesRecentCacheAndRefreshes(t *testing.T) {
 
 // v5 F2（复评 P2-8）：托管前端时，服务启动后在后台先算一次数据健康，部署后第一次打开页面时 bootstrap 直接给缓存。
 func TestServerWarmsDataHealthAtStartup(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "warm.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "warm.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

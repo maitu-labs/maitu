@@ -82,7 +82,7 @@ func (s *Server) homeGlobal(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := s.now()
 	resp := homeGlobalResponse{AsOf: now.In(ds.Shanghai).Format(time.RFC3339), US: []homeGlobalRow{}, Crypto: []homeGlobalRow{}}
-	us, crypto := s.usInstalled(), s.opt.Crypto.Configured()
+	us, crypto := s.usInstalled(), s.opt.Crypto.Configured() && s.opt.Modules.Crypto(ctx)
 	if us || crypto {
 		alerts := s.homeGlobalAlerts(ctx, now)
 		var wg sync.WaitGroup
@@ -257,12 +257,18 @@ func (s *Server) homeGlobalEarnings(ctx context.Context, now time.Time, codes []
 		log.Printf("web: home global earnings: %v", err)
 		return out
 	}
+	current := s.usProvides(ds.MarketCapEvents) // 插件不再提供时写“（上次取到）”
 	byCode := map[string][]store.IntlEvent{}
 	for _, e := range events {
 		byCode[e.Symbol] = append(byCode[e.Symbol], e)
 	}
 	for _, code := range codes {
-		v := buildUSEarningsView(usEarningsView{Code: code}, states[code], byCode[code], now)
+		v := usEarningsView{Code: code}
+		if current {
+			v = buildUSEarningsView(v, states[code], byCode[code], now)
+		} else {
+			v = buildUSEarningsOldView(v, byCode[code], now)
+		}
 		if v.Next != nil && v.Next.DaysUntil <= homeGlobalEarningsDays {
 			out[code] = homeGlobalEarningsReason(v)
 		}

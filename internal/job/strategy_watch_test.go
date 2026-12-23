@@ -11,11 +11,12 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestStrategyWatchSendsNewSignalOnce(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestStrategyWatchSendsNewSignalOnce(t *testing.T) {
 	runner.now = func() time.Time { return now }
 	w := NewStrategyWatcher(runner, nil)
 	var messages []notify.Message
-	w.send = func(_ context.Context, m notify.Message) { messages = append(messages, m) }
+	w.send = func(_ context.Context, o Outgoing) { messages = append(messages, o.Message) }
 	eval := func() {
 		t.Helper()
 		if err := w.Evaluate(ctx, today); err != nil {

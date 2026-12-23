@@ -9,6 +9,7 @@ import (
 
 	"market-thermometer/internal/datasource/szse"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type fakeCalendar struct {
@@ -36,7 +37,7 @@ func monthDays(y int, m time.Month) []szse.Day {
 }
 
 func TestCalendarSyncerP10(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "cal.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cal.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

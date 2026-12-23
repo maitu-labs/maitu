@@ -7,13 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 // RT1：个股 20 日复权收益与板块成分等权收益（本地日线，不发网络请求）。
 
 func openReturnsStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "returns.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "returns.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

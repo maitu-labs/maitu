@@ -12,6 +12,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // errStocks 是每次都返回同一个错误的个股数据源（模拟没配 Key 的参考源）。
@@ -30,7 +31,7 @@ func (s *errStocks) Bars(context.Context, string, string, string) ([]ds.StockBar
 // 补缺只插入本地缺的交易日并记来源，不覆盖已有数据；不在 stocks.sources 里也能被一键补缺找到。
 func TestCrossCheckReferenceSources(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

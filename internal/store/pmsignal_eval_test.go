@@ -3,11 +3,13 @@ package store
 import (
 	"path/filepath"
 	"testing"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestPMSignalsForEvalReadsTheWholeFixedWindow(t *testing.T) {
 	ctx := t.Context()
-	st, err := Open(filepath.Join(t.TempDir(), "eval.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "eval.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

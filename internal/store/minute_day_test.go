@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestMinuteDayCacheRoundTripAndCap(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "md.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "md.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

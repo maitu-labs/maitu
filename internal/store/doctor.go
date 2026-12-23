@@ -142,6 +142,8 @@ type MetaDiagnosis struct {
 	Tables       int               `json:"tables"`
 	ConfigSource string            `json:"configSource"` // 空表示库里还没有配置
 	Config       *config.Config    `json:"-"`
+	Schema       int               `json:"schemaVersion"` // 0 表示没有记录（v9 L10 之前的程序写的库）
+	SchemaErr    error             `json:"-"`             // 非 nil 时本程序会拒绝打开这个库
 	SourceHealth []ds.SourceHealth `json:"sourceHealth"`
 }
 
@@ -169,6 +171,11 @@ func InspectMeta(ctx context.Context, path string) (MetaDiagnosis, error) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table'`).Scan(&d.Tables); err != nil {
 		return d, fmt.Errorf("读取 mt.db 表结构：%w", err)
 	}
+	schema, err := readSchemaState(ctx, db)
+	if err == nil {
+		err = schema.check(SchemaVersion)
+	}
+	d.Schema, d.SchemaErr = schema.version, err
 	if sqliteHasTable(ctx, db, "app_config") {
 		var raw, source string
 		err := db.QueryRowContext(ctx, `SELECT value_json, source FROM app_config WHERE key='main'`).Scan(&raw, &source)

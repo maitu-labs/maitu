@@ -8,11 +8,12 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestCryptoResonanceAggregatesClosedHourlyBars(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "crypto.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "crypto.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

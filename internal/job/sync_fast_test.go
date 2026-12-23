@@ -8,12 +8,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // recordingCoreSource 记录每个指标的请求起点，并按请求区间返回工作日数据。
@@ -44,7 +46,7 @@ func (s *recordingCoreSource) Fetch(_ context.Context, id ds.MetricID, from, to 
 
 func newFastSyncRunner(t *testing.T, now time.Time, start time.Time) (*Runner, *store.Store, *recordingCoreSource) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "fast.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "fast.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +114,7 @@ func (s laggingAmountSource) Fetch(context.Context, ds.MetricID, time.Time, time
 // V3：主源成功但落后于应有交易日时，用备用源补齐尾部，温度不因成交额晚到而空白。
 func TestSyncFillsLaggingTailFromFallback(t *testing.T) {
 	now := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	st, err := store.Open(filepath.Join(t.TempDir(), "tail.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tail.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +168,7 @@ func (s partialSource) Fetch(context.Context, ds.MetricID, time.Time, time.Time)
 // V3：主源中途被封时先保存已拿到的部分历史，下次从断点续拉。
 func TestSyncSavesPartialHistory(t *testing.T) {
 	now := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	st, err := store.Open(filepath.Join(t.TempDir(), "partial.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "partial.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +242,7 @@ func TestAmountFallbackUsesScaledGuozhengA(t *testing.T) {
 // slowMarginSource：两融融资买入额要 2.8 秒才回来（东财限速串行下的实际情形），比极速同步主源 2.5 秒预算长。
 type slowMarginSource struct {
 	recordingCoreSource
-	delay time.Duration
+	delay atomic.Int64 // 纳秒
 }
 
 func (s *slowMarginSource) Provides() []ds.MetricID {
@@ -252,7 +254,7 @@ func (s *slowMarginSource) Fetch(ctx context.Context, id ds.MetricID, from, to t
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(s.delay):
+		case <-time.After(time.Duration(s.delay.Load())):
 		}
 	}
 	return s.recordingCoreSource.Fetch(ctx, id, from, to)
@@ -263,12 +265,12 @@ func (s *slowMarginSource) Fetch(ctx context.Context, id ds.MetricID, from, to t
 func TestFastSyncFetchesLaggedMetricsOutsideTheBudget(t *testing.T) {
 	now := time.Date(2026, 12, 21, 17, 30, 0, 0, ds.Shanghai)
 	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	st, err := store.Open(filepath.Join(t.TempDir(), "lag.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "lag.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	src := &slowMarginSource{recordingCoreSource: recordingCoreSource{name: "test-slow-margin", from: map[ds.MetricID]time.Time{}}, delay: 2800 * time.Millisecond}
+	src := &slowMarginSource{recordingCoreSource: recordingCoreSource{name: "test-slow-margin", from: map[ds.MetricID]time.Time{}}}
 	ds.Register(src.name, func(ds.Env) (ds.Source, error) { return src, nil })
 	t.Cleanup(func() { ds.Unregister(src.name) })
 	hub, err := ds.NewHub(ds.Env{}, []string{src.name}, nil, nil)
@@ -280,6 +282,7 @@ func TestFastSyncFetchesLaggedMetricsOutsideTheBudget(t *testing.T) {
 	if _, err := r.RunSyncFast(t.Context()); err != nil { // 空库：升级为完整同步，先把历史拉齐
 		t.Fatal(err)
 	}
+	src.delay.Store(int64(2800 * time.Millisecond)) // 只有要验证的极速同步这次才慢
 	status, err := r.RunSyncFast(t.Context())
 	if err != nil {
 		t.Fatal(err)

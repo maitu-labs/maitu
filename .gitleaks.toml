@@ -89,7 +89,10 @@ regexes = ['''^sk-fixture-abcdefgh1234$''']
 description = "通知渠道脱敏测试的假 access_token"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^internal/notify/notify_test\.go$''']
+paths = [
+  '''^internal/notify/notify_test\.go$''',
+  '''^internal/notify/errors_test\.go$''',
+]
 regexes = ['''^abcdef123456$''']
 
 [[allowlists]]

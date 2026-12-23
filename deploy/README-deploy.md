@@ -138,7 +138,11 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 
 `deploy.sh` 的退出码：`0` 成功；`1` 失败，已回到原版本（首次部署失败则服务停止）；`2` 回滚时旧版本也起不来，已恢复部署前快照（或仍未恢复），**需要人工检查**；`64` 参数错误。
 
-健康检查默认等 180 秒，手动执行时可用 `sudo MT_HEALTH_TIMEOUT=300 /srv/mt/deploy.sh …` 调整。
+新版本升级过数据结构后才启动失败时，旧版本会拒绝打开升级过的库，`deploy.sh` 随即恢复部署前快照并启动旧版本，退出码 `2`。服务会自己恢复，要做的是看 `deploy/history.log` 和失败日志，确认后删掉 `/srv/mt/data.replaced-<时间>`（失败现场，和数据目录一样大）。各种情况的完整说明和主动降级的步骤见 [docs/deploy.md 第 6 节](../docs/deploy.md#6-升级与降级)。
+
+健康检查默认等 180 秒。要调整时在 `.env` 里写 `MT_HEALTH_TIMEOUT=<秒数>`（自动部署和预览实例都用这个值），手动执行也可以临时用 `sudo MT_HEALTH_TIMEOUT=300 /srv/mt/deploy.sh …`。升级数据要很久的版本怎么部署，见 [docs/deploy.md 第 6 节](../docs/deploy.md#6-升级与降级)。
+
+`deploy.sh` 和 `restore.sh` 脱离 SSH 会话运行：断线、Actions 超时或取消都不会让它停在半路。前提是 systemd-logind 的 `KillUserProcesses` 没有打开（Ubuntu 默认关闭，测试机已确认，设置在 `/etc/systemd/logind.conf`）。过程日志在 `/srv/mt/deploy/logs/run-*.log` 和 `restore-*.log`（root 600，各保留最近 20 份），结果看 `deploy/history.log`。
 
 ### 服务器脚本自同步
 
@@ -236,7 +240,7 @@ workflow 失败或被取消时可能留下实例，定期用 `preview.sh list` �
 
 适用于 `cloudflared` 跑在宿主机、把公网域名转发到 `127.0.0.1:<MT_HOST_PORT>` 的情况。**先用 SSH 隧道设好管理员口令，再开隧道**（未初始化前谁先访问谁就能设口令，虽然要 setup token，也不要冒这个险）。
 
-容器经 docker 端口映射收到的请求，来源地址都是 docker 网关；不做下面的配置时，所有公网访客共用一个登录限速桶，别人连续输错口令会把你也锁住一分钟。
+容器经 docker 端口映射收到的请求，来源地址都是 docker 网关；不做下面的配置时，所有公网访客共用一个登录限速桶，别人连续输错口令时，你的新登录也会一起被挡住。
 
 1. **cloudflared ingress**：`service` 指向 `http://127.0.0.1:<MT_HOST_PORT>`，不要设置 `httpHostHeader`（保持访客原始 Host，程序的同源校验要求 `Origin` 与 `Host` 一致）。
 2. **允许的 Host**：在 `/srv/mt/.env` 填 `MT_ALLOWED_HOSTS=<你的域名>`（多个用逗号分隔），否则请求会被 Host 校验拒绝。
@@ -252,14 +256,15 @@ workflow 失败或被取消时可能留下实例，定期用 `preview.sh list` �
    ```
    MT_TRUST_PROXY=true
    MT_TRUSTED_PROXIES=<上面查到的 Subnet>
+   MT_CLIENT_IP_HEADER=Cf-Connecting-IP
    ```
 
    然后 `sudo /srv/mt/deploy.sh <当前 digest>`（或等下一次自动部署）让容器带上新变量。也可以只填网关地址（`gw=` 后面那个 IP）。不要填 `0.0.0.0/0` 或整段公网地址。
-4. **效果**：只有来源属于 `MT_TRUSTED_PROXIES` 的请求，程序才按 `Cf-Connecting-IP` → `X-Real-IP` 的顺序取访客 IP，并采信 `X-Forwarded-Proto`（决定会话 Cookie 是否带 `Secure`）；`X-Forwarded-For` 的最左值可伪造，一律不采信。来源不在网段内时，这些头全部忽略。两项留空时行为与以前完全一致。
+4. **效果**：只有来源属于 `MT_TRUSTED_PROXIES` 的请求，程序才按 `Cf-Connecting-IP` → `X-Real-IP` 的顺序取访客 IP（填了 `MT_CLIENT_IP_HEADER` 就只认那一个），并采信 `X-Forwarded-Proto`（决定会话 Cookie 是否带 `Secure`）；`X-Forwarded-For` 的最左值可伪造，一律不采信。来源不在网段内时，这些头全部忽略。两项留空时行为与以前完全一致。
 5. **注意**：
    - 宿主机上任何能连 `127.0.0.1:<MT_HOST_PORT>` 的进程都会被当成可信代理，可以伪造访客 IP。测试机只放可信的服务。
    - docker 网络被删除重建（如首次部署失败时的 `compose down`）后网段可能变化。网段对不上时只是退回“所有访客共用一个桶”，不会放宽安全性；重新查一次填回即可。
    - SSH 隧道访问不带 `Cf-Connecting-IP`，仍按网关地址计数，不影响使用。
 6. **建议加 Cloudflare Access**：在 Cloudflare Zero Trust 里给这个域名建一个 Access 应用（邮箱验证码或身份提供商登录），只放行自己，登录页就不会暴露给整个公网。若同一域名还给远程 MCP 客户端用（`mt mcp -remote <url>/api/mcp`），要给 `/api/mcp` 配 Service Token 或单独的放行策略，否则 MCP 请求会被 Access 拦截。
 
-**负责人手动验证**：开启后从一个网络连续输错口令 5 次被锁，再换另一个网络（例如手机流量）仍能正常登录；登录后在浏览器开发者工具里确认 `mt_session` Cookie 带 `Secure`。
+**负责人手动验证**：开启后从一个网络连续输错口令 5 次被锁，再换另一个网络（例如手机流量）仍能正常登录；“设置 → 操作记录 → 登录与密码”里能看到这几次失败；登录后在浏览器开发者工具里确认 `mt_session` Cookie 带 `Secure`。
