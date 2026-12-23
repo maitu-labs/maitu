@@ -359,7 +359,10 @@ jobs:
           docker rm "$cid" >/dev/null
           for f in LICENSE THIRD_PARTY_NOTICES; do cmp "$f" "$RUNNER_TEMP/doc/$f"; done
 
+      # arm64 的 runner 没有 Chrome，浏览器检查只在 amd64 上做（两个架构嵌的是同一份网页）。
       - name: Run README quickstart
+        env:
+          SKIP_BROWSER: ${{ matrix.arch == 'arm64' && '1' || '' }}
         run: bash .github/scripts/quickstart-smoke.sh mt-release-smoke
 
   # ─────────────────────────────────────────────────────────────────
