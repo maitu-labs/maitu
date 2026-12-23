@@ -3,13 +3,14 @@ import type { MyDay, MyDayRowV4 } from '../../api/types'
 import { pageHref } from '../../navigationModel'
 import { quoteHash } from '../../quoteTargets'
 import { onTabListKeyDown } from '../../ui/tabKeys'
+import { noTradeNote } from '../../quoteChange'
 import { Panel } from '../../ui/Panel'
 import { SecName } from '../../ui/SecName'
 import { HoverTip } from '../../ui/Term'
 import { hashHref } from '../../ui/stateViewsModel'
 import {
   REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionPair, priceText, rowSummary, signedMoney, toneOf,
-  holdingsWaiting, pastQuoteDay, rowPct, type MyDayTab,
+  holdingsWaiting, pastQuoteDay, rowChange, type MyDayTab,
 } from './todayModel'
 import { GlobalRows } from './GlobalRows'
 
@@ -85,7 +86,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
       ) : (
         <div className="myday-body" role="tabpanel" aria-label={TABS.find((t) => t.key === tab)?.label}>
           {view.rows.length === 0
-            ? <p className="today-empty">{tab === 'hold' ? '模拟盘没有持仓' : 'A 股自选和持仓今天都没有情况'}</p>
+            ? <p className="today-empty">{tab === 'hold' ? '模拟盘没有持仓' : past ? 'A 股自选和持仓上一交易日以来都没有情况' : 'A 股自选和持仓今天都没有情况'}</p>
             : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} today={today} past={past !== ''} />)}</ul>}
           {tab === 'flagged' && view.quiet > 0 && (
             <button type="button" className="today-more" aria-expanded={showQuiet} onClick={() => setShowQuiet((v) => !v)}>
@@ -101,9 +102,10 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   )
 }
 
-function MyDayItem({ row, today, past }: { row: MyDayRowV4; today: string; past: boolean }) {
-  const pct = rowPct(row, today, past)
-  const tone = toneOf(pct)
+/** 一行：名称、现价、涨跌、原因。导出供测试直接渲染。 */
+export function MyDayItem({ row, today, past }: { row: MyDayRowV4; today: string; past: boolean }) {
+  const change = rowChange(row, today, past)
+  const tone = toneOf(change.state === 'value' ? change.pct : null)
   const flagged = isFlagged(row)
   const reasons = row.reasons.slice(0, 2)
   // 悬停：后端合成的一句原因 + 每条原因的时间、文字、细节（都来自接口）。整行悬停（鼠标）和行尾的“+N / 详情”（键盘可聚焦）都能看到。
@@ -121,7 +123,8 @@ function MyDayItem({ row, today, past }: { row: MyDayRowV4; today: string; past:
       <span className={`num mono ${tone}`} data-live-price={row.price ?? undefined} data-live-sec={`${row.kind}:${row.code}`}>{priceText(row.price) || (row.quoteNote
         ? row.quoteNote === '停牌' ? <span className="text-[var(--ink-2)]">停牌</span> : <span className="text-[var(--warn)]" title="各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示；持仓市值按最近收盘估">{row.quoteNote}</span>
         : <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>)}</span>
-      <span className={`num mono ${tone}`}>{pctText(pct)}</span>
+      <span className={`num mono ${tone}`}>{change.state === 'value' ? pctText(change.pct)
+        : change.state === 'noTrade' ? <span className="text-[var(--ink-3)]" title={noTradeNote({ date: row.quoteTime?.slice(0, 10) ?? '', time: row.quoteTime ?? '' }, today).price}>{change.text}</span> : ''}</span>
       {reasons.length > 0 && <div className="reasons">
         {reasons.map((r, i) => r.href
           ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{r.text}</a>

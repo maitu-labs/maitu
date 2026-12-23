@@ -204,3 +204,40 @@ func TestSecurityQuoteRESTGoesThroughGuard(t *testing.T) {
 		t.Fatalf("REST quote must be the guarded suspect placeholder: %v", q)
 	}
 }
+
+// 今天一笔都没成交：价格是昨收，标 noTrade（页面写“无成交”），推送也带；速览不写“今日涨跌 0.00%”。有成交、开盘前、停牌不标。
+func TestMyDayNoTrade(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		q    LiveQuote
+		want bool
+	}{
+		{"零成交", LiveQuote{Price: 1.141, PreClose: 1.141, Time: "2026-12-23 09:40:16"}, true},
+		{"收盘后仍零成交", LiveQuote{Price: 1.141, PreClose: 1.141, Time: "2026-12-23 15:00:03"}, true},
+		{"有成交、平盘", LiveQuote{Price: 1.141, PreClose: 1.141, Open: 1.141, Volume: 100, Time: "2026-12-23 09:40:16"}, false},
+		{"9:15 前的空报价", LiveQuote{Price: 1.141, PreClose: 1.141, Time: "2026-12-23 09:11:26"}, false},
+		{"集合竞价", LiveQuote{Price: 1.15, PreClose: 1.141, Time: "2026-12-23 09:29:59"}, false},
+		{"停牌另有标记", LiveQuote{Price: 1.141, PreClose: 1.141, Halted: true, Time: "2026-12-23 09:40:16"}, false},
+		{"指数", LiveQuote{Kind: "index", Price: 3600, PreClose: 3600, Time: "2026-12-23 09:40:16"}, false},
+	} {
+		if got := noTradeQuote(c.q); got != c.want {
+			t.Errorf("%s：%v，应为 %v", c.name, got, c.want)
+		}
+	}
+	f := newHoldingsFixture(t)
+	f.quotes["600000"] = LiveQuote{Price: 10.2, PreClose: 10.2, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
+	f.quotes["510300"] = LiveQuote{Price: 4.05, PreClose: 4.05, Open: 4.05, Volume: 100, Time: "2026-12-21 10:00:00", Date: "2026-12-21", Trading: true}
+	rows := mydayRowsByCode(f.myDay(t))
+	if rows["600000"]["noTrade"] != true || rows["600000"]["price"] != 10.2 || rows["510300"]["noTrade"] != nil {
+		t.Fatalf("rows = %v", rows)
+	}
+	for _, it := range f.srv.mydayQuotes(t.Context()) {
+		if want := it["code"] == "600000"; (it["noTrade"] == true) != want {
+			t.Fatalf("推送 = %v", it)
+		}
+	}
+	md := &mydayResponse{AsOf: "2026-12-23T10:00:00+08:00", Counts: map[string]int{"mine": 1, "flagged": 1}, Rows: []mydayRow{{Group: mydayGroupWatch, Code: "160105", Pct: fp(0), NoTrade: true, Flagged: true, QuoteTime: "2026-12-23 09:59:00"}}}
+	if m, _ := briefMineFrom(md); m.Top[0].Pct != nil {
+		t.Fatalf("速览不写零成交的 0.00%%：%v", *m.Top[0].Pct)
+	}
+}

@@ -131,6 +131,7 @@ func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
 		Trading   bool    `json:"trading"`
 		Time      string  `json:"time"`
 		Halted    bool    `json:"halted,omitempty"`
+		NoTrade   bool    `json:"noTrade,omitempty"` // 当天没有成交，price 是前一次收盘
 	}
 	out := map[string]newsQuote{}
 	if len(requests) == 0 {
@@ -144,7 +145,7 @@ func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, req := range requests {
 		if q, ok := quotes[req.Kind+":"+req.Code]; ok && q.Price > 0 {
-			out[req.Code] = newsQuote{Price: q.Price, ChangePct: q.ChangePct, Trading: q.Trading, Time: q.Time, Halted: q.Halted}
+			out[req.Code] = newsQuote{Price: q.Price, ChangePct: q.ChangePct, Trading: q.Trading, Time: q.Time, Halted: q.Halted, NoTrade: noTradeQuote(q)}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

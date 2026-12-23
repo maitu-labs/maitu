@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { isPreOpenQuote } from './preOpenQuote.ts'
 import { statCells, statLabels } from './pages/watch/watchModel.ts'
-import { holdingsWaiting, pastQuoteDay, rowPct } from './pages/today/todayModel.ts'
+import { holdingsWaiting, pastQuoteDay, rowChange } from './pages/today/todayModel.ts'
 
 // 主实例 2026-12-23 09:11：指数、自选、报价头涨跌全是 0.00%，成交量 0 手，持仓今日盈亏 0 元。
 test('quotes stamped before the call auction carry no market data yet', () => {
@@ -34,6 +34,7 @@ test('an empty quote next to yesterday’s quote waits for the open', () => {
   const past = pastQuoteDay(rows, '2026-12-23')
   assert.equal(past, '')
   assert.equal(holdingsWaiting(rows), true)
+  const rowPct = (...a) => { const c = rowChange(...a); return c.state === 'value' ? c.pct : null }
   assert.deepEqual(rows.map((r) => rowPct(r, '2026-12-23', past !== '')), [null, null])
   assert.equal(rowPct(rows[0], '2026-12-23', true), -0.07, 'the whole panel is dated 12-22: keep it')
   assert.equal(rowPct({ quoteTime: '2026-12-23 10:00:00', pct: 0.01 }, '2026-12-23', false), 0.01)
