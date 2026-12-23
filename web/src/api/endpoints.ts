@@ -257,7 +257,7 @@ async function downloadMetaBackup(password: string, includeSecrets: boolean): Pr
       throw new ApiError(res.status, data?.error ?? `HTTP ${res.status}`)
     }
     const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')
-    return { blob: await res.blob(), fileName: match?.[1] ?? 'maitou-meta.db' }
+    return { blob: await res.blob(), fileName: match?.[1] ?? 'maitu-meta.db' }
   } catch (err) {
     if (guard.timedOut()) throw new ApiError(408, `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请稍后重试`)
     throw err

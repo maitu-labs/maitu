@@ -76,13 +76,20 @@ func cmdServe(args []string) error {
 	trustedProxies := fs.String("trusted-proxies", web.DefaultTrustedProxies, "可信反向代理网段（逗号分隔的 CIDR 或 IP）；只有来自这些地址的请求才采信代理头（也可用 MT_TRUSTED_PROXIES）")
 	clientIPHeader := fs.String("client-ip-header", "auto", "可信反向代理下只采信哪个访客 IP 头：Cf-Connecting-IP（Cloudflare Tunnel）或 X-Real-IP（Caddy/Nginx）；auto 依次尝试两者（也可用 MT_CLIENT_IP_HEADER）")
 	setupLoopback := fs.Bool("setup-loopback", true, "允许本机回环直连（未经反代）免 setup token 初始化管理员口令")
-	schedule := fs.Bool("schedule", true, "启用每日定时同步与推送（交易日 17:30 起，22:00 截止）")
+	schedule := fs.Bool("schedule", true, "启用每日定时同步与推送（交易日默认 17:30 起、22:00 截止，可在网页的系统设置里改）")
 	newsMode := fs.String("news", "auto", "新闻采集模式：auto 跟随 schedule，on 强制开启，off 强制关闭")
 	logFile := fs.String("log", "", "日志文件路径（自动按 20MB 轮转，保留 5 份；为空输出到 stderr）")
 	a, err := setup(fs, args)
 	if err != nil {
 		return err
 	}
+	// 先占端口再做别的：取数、生成初始化令牌都在后面。到 Serve 之前连上来的浏览器会等着，不会被拒绝。
+	ln, err := openListener(a.cfg.Listen)
+	if err != nil {
+		a.store.Close()
+		return err
+	}
+	defer ln.Close()
 	if err := a.startServeNews(*schedule, *newsMode); err != nil {
 		a.store.Close()
 		return err
@@ -314,7 +321,8 @@ func cmdServe(args []string) error {
 			scheduler.Run(ctx)
 		})
 		a.runner.Go(job.NewTrackRecorder(a.runner).Run) // V6 信号战绩：选股预设留档、到期评估、预设回测
-		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
+		from, until := scheduler.Window(context.Background())
+		log.Printf("定时任务已启用：交易日 %s 同步，不完整时每 30 分钟重试，%s 截止", from, until)
 	}
 	a.startServeCollectors(gate, pmArb, *schedule)
 	a.startServeTDXBoards(*schedule)
@@ -323,7 +331,7 @@ func cmdServe(args []string) error {
 		a.runner.Go(eventSyncer.Run) // P10-A2：每天 18:00 后同步一次自选 + 持仓事件
 	}
 	log.Printf("mt %s (%s) listening on http://%s  允许的 Host: %v  已启用指标源: %v  分析引擎: %s", version, commit, a.cfg.Listen, a.cfg.AllowedHosts, a.hub.Sources(), store.AnalyticalEngine)
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	<-shutdownDone
