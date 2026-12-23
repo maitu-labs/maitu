@@ -76,7 +76,7 @@ function QuoteStats({ secKey, cells, waiting, note, range52 }: { secKey: string;
           <span className="k">{c.state === 'pad' ? '\u00a0' : c.metric?.term ? <Term k={c.metric.term}>{c.label}</Term> : c.label}</span>
           {c.metric && <span className={`v ${c.metric.tone ?? ''}`}>{c.metric.value}</span>}
           {c.range !== undefined && <span className="bar52" aria-label={`处于 52 周区间 ${Math.round(c.range)}% 位置`}><i style={{ left: `${c.range}%` }} /></span>}
-          {c.state === 'missing' && <span className="v"><MissingValue reason={`${c.label}需要本地日线扩展数据，数据健康页可补`} /></span>}
+          {c.state === 'missing' && <span className="v"><MissingValue reason={c.reason} /></span>}
         </div>
       ))}
       {showNote && <p className="qstats-note" role="status">{note}</p>}
