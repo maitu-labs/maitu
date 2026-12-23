@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useId, useState, type ReactN
 import { BellOff, BellRing } from 'lucide-react'
 import type { SignalOverview, SignalRow } from '../../api/types'
 import { signalApi } from '../../api/endpoints'
-import Signals from '../../Signals'
+import Signals from './Signals'
 import { AIInsightCard } from '../../ui/AIInsight'
 import { ChannelHint } from '../../ui/ChannelHint'
 import { HelpTip } from '../../ui/HelpTip'

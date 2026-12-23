@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AI_MODEL_SETTINGS_HREF, DEFAULT_SETTINGS_TAB, LEGACY_SETTINGS_TABS, MODULE_SETTINGS_HREF, SETTINGS_TABS, SETTINGS_TAB_HINT, SETTINGS_TAB_LABEL, isSettingsHash, parseSettingsItem, parseSettingsTab, settingsTabHash } from './settingsTab.ts'
-import { PERP_SETTINGS_HREF } from './cryptoPerp.ts'
+import { PERP_SETTINGS_HREF } from './pages/crypto/cryptoPerp.ts'
 import { pageHref } from './navigationModel.ts'
 
 test('settings tab is parsed from the hash query and falls back to the notify group (the most used one)', () => {

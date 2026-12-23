@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { metricOptions, normalizeCondition, opsFor, isPerpMetric, perpAlertPreset, describeCondition } from './compositeConditions.ts'
-import { normalizeCryptoSymbol, cryptoTarget, cryptoRuleIssues } from './cryptoTarget.ts'
+import { normalizeCryptoSymbol, cryptoTarget, cryptoRuleIssues } from './pages/strategy/backtest/cryptoTarget.ts'
 
 test('永续指标只对加密交易对可选，共振信号阈值决定比较符', () => {
   const crypto = { kind: 'crypto', code: 'BTCUSDT', metric: 'price', op: 'gte', threshold: 0 }

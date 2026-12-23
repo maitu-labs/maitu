@@ -7,7 +7,7 @@ import test from 'node:test'
 const src = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('日历表里的证券带看盘链接，空态回落近 14 天', () => {
-  const s = src('./EventCalendar.tsx')
+  const s = src('./pages/news/EventCalendar.tsx')
   assert.match(s, /<SecName [^>]*href=\{eventQuoteHref\(item\) \|\| undefined\}/)
   assert.match(s, /recentPastEvents\(items, today\)/)
   assert.match(s, /近 \{RECENT_DAYS\} 天已发生/)
@@ -24,7 +24,7 @@ test('估值雷达：气泡点击与表行名称进指数看盘，ETF 来自接�
 })
 
 test('看盘行业标签进云图定位本股，概念标签保持文字', () => {
-  const s = src('./StockBoardTags.tsx')
+  const s = src('./pages/watch/StockBoardTags.tsx')
   assert.match(s, /<a className="tag tag-muted[^"]*" href=\{pageHref\('cloud', \{ code \}\)\}/)
   assert.match(s, /tags\.visible\.map\(\(name, index\) => <span /)
 })
@@ -55,7 +55,7 @@ test('设告警：现价一行、5 个预设、规则名称在前带距触发、
 })
 
 test('研究笔记：绑定对象用证券搜索，不再手敲 stock:600519', () => {
-  const s = src('./NotesPage.tsx')
+  const s = src('./pages/notes/NotesPage.tsx')
   assert.match(s, /<NoteTargetPicker target=\{editing\.target\}/)
   assert.match(s, /api\.searchSecurities\(kw\)/)
   assert.doesNotMatch(s, /绑定对象（如 stock:600519/)

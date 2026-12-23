@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const { autoSimBlockReason, bindBlockReason, bindTargetNote, nextEvalText, BIND_MODES, DEFAULT_BIND_ALLOC } = await import('./BindStrategyDialog.tsx')
-const { bindingLiveText, bindingCheckTag } = await import('../SimFollow.tsx')
+const { bindingLiveText, bindingCheckTag } = await import('../pages/portfolio/SimFollow.tsx')
 
 const rule = (over = {}) => ({ key: 'cs:1', kind: 'rule', kindLabel: '条件择时', source: 'user', name: '均线', summary: '', target: { kind: 'stock', code: '600000', name: '浦发银行' }, copyable: true, hidden: false, check: null, bindings: [], ...over })
 
@@ -55,7 +55,7 @@ test('绑定行：上线以来的一句话带“上线”，不写分档；体�
 
 test('v7：当天分数不完整时，策略跟踪那一行只写一句，解释放悬停', async () => {
   const { readFileSync } = await import('node:fs')
-  const src = readFileSync(new URL('../SimFollow.tsx', import.meta.url), 'utf8')
+  const src = readFileSync(new URL('../pages/portfolio/SimFollow.tsx', import.meta.url), 'utf8')
   assert.match(src, /\{b\.hold && <p[^>]*data-field="hold" title=\{b\.hold\.tip\}>\{b\.hold\.text\}<\/p>\}/)
   assert.match(src, /b\.hold\?\.long && <span className="tag tag-bad"[^>]*title="[^"]*数据健康/, '连续多天取不到时单独醒目提示')
   assert.match(src, /pv\.gap && /, '立即试算写明那天的数据不完整')

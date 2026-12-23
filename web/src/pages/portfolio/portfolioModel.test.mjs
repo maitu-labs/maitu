@@ -4,7 +4,7 @@ import {
   NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, newsMentionsFund, holdingSources, orderSourceLabel, parsePortfolioTab,
   planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, outsideSellCodes, rebalanceRequest, unconfirmedOutsideSells,
   ESTIMATED_PHASES, basisBadge, basisTip, livePollMs, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, sellFraction, shownPrice, atCloseNote, atCloseTip, atCloseWhy } from './portfolioModel.ts'
-import { holdingRows } from '../../simHoldings.ts'
+import { holdingRows } from './simHoldings.ts'
 
 const positions = [
   { code: '510300', kind: 'fund', qty: 30000, cost: 120000, price: 4.078, priceDate: '2026-12-18', value: 122340, pnl: 2340 },

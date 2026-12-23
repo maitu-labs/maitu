@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Wifi } from 'lucide-react'
 import { api, ApiError, type AppConfigResp, type AppConfigSaveResp } from '../api'
-import { saveResultMessage, withNetworkDraft, type NetworkDraft } from '../settingsConfig'
+import { saveResultMessage, withNetworkDraft, type NetworkDraft } from './settingsConfig'
 import { useConfirm, useToast } from '../ui/Feedback'
 import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow } from '../ui/SettingRow'

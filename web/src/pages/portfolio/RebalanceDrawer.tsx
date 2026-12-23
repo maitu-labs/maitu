@@ -11,7 +11,7 @@ import { TrackRecordChip } from '../../ui/TrackRecordChip'
 import { AIScreenButton } from '../../ui/AIWorkflowButtons'
 import { RebalancePreview, rebalanceConfirmText } from '../../ui/RebalancePreview'
 import { pageHref } from '../../navigationModel'
-import { planRejections, rebalancePlacedMessage, rebalanceProblem, type RebalanceProblem } from '../../simHoldings'
+import { planRejections, rebalancePlacedMessage, rebalanceProblem, type RebalanceProblem } from './simHoldings'
 import { matchDateText, outsideSellCodes, planScopeInfo, rebalanceRequest, unconfirmedOutsideSells } from './portfolioModel'
 
 export type RebalanceMode = 'advice' | 'portfolio' | 'thermo_pf'

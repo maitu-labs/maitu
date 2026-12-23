@@ -54,7 +54,7 @@ test('KPI 标签到术语的映射都指向存在的解释', async () => {
 test('backtest comparison headers use plain words; the jargon stays in the hover text', async () => {
   const { readFile } = await import('node:fs/promises')
   const { LABEL_TERMS } = await import('./glossary.ts')
-  const src = await readFile(new URL('./Backtest.tsx', import.meta.url), 'utf8')
+  const src = await readFile(new URL('./pages/strategy/backtest/Backtest.tsx', import.meta.url), 'utf8')
   for (const jargon of ['>Sortino<', '>Calmar<', '>信息比率<']) assert.ok(!src.includes(jargon), `header still says ${jargon}`)
   assert.equal(LABEL_TERMS['下跌风险比'], 'sortino')
   assert.equal(LABEL_TERMS['收益回撤比'], 'calmar')

@@ -438,7 +438,7 @@ func (r *Runtime) markReasoning(s Settings) {
 	r.thinkers[s.BaseURL+"\x00"+s.Model] = true
 }
 
-// kindTitle 是失败类型的白话短名（与前端 web/src/aiSettings.ts 的 AI_FAIL_TITLE 对应）。
+// kindTitle 是失败类型的白话短名（与前端 web/src/settings/aiSettings.ts 的 AI_FAIL_TITLE 对应）。
 var kindTitle = map[string]string{
 	KindNetwork: "网络连不上", KindTimeout: "超时", KindAuth: "密钥无效", KindModel: "模型 id 不存在", KindAddress: "接口地址不对",
 	KindRateLimit: "被服务商限流", KindBalance: "余额不足", KindQuota: "本地配额用完", KindBadRequest: "服务商拒绝请求",

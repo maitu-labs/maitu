@@ -33,8 +33,8 @@ test('the manifest lists each page chunk with its static deps but not what the e
     'assets/TodayPage-c.js': { type: 'chunk', fileName: 'assets/TodayPage-c.js', isDynamicEntry: true, facadeModuleId: 'D:\\repo\\web\\src\\pages\\today\\TodayPage.tsx', imports: ['assets/react-b.js', 'assets/echarts-d.js', 'assets/fmt-e.js'], viteMetadata: { importedCss: new Set(['assets/TodayPage-c.css']) } },
     'assets/echarts-d.js': { type: 'chunk', fileName: 'assets/echarts-d.js', imports: ['assets/fmt-e.js'] },
     'assets/fmt-e.js': { type: 'chunk', fileName: 'assets/fmt-e.js', imports: [] },
-    'assets/Sim-f.js': { type: 'chunk', fileName: 'assets/Sim-f.js', isDynamicEntry: true, facadeModuleId: '/repo/web/src/Sim.tsx', imports: ['assets/fmt-e.js'] },
-    'assets/SimFollow-g.js': { type: 'chunk', fileName: 'assets/SimFollow-g.js', isDynamicEntry: true, facadeModuleId: '/repo/web/src/SimFollow.tsx', imports: [] },
+    'assets/Sim-f.js': { type: 'chunk', fileName: 'assets/Sim-f.js', isDynamicEntry: true, facadeModuleId: '/repo/web/src/pages/portfolio/Sim.tsx', imports: ['assets/fmt-e.js'] },
+    'assets/SimFollow-g.js': { type: 'chunk', fileName: 'assets/SimFollow-g.js', isDynamicEntry: true, facadeModuleId: '/repo/web/src/pages/portfolio/SimFollow.tsx', imports: [] },
     'assets/logo.svg': { type: 'asset', fileName: 'assets/logo.svg' },
   }
   const manifest = buildRoutePreloadManifest(bundle)

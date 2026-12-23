@@ -41,7 +41,7 @@ export function MissingDeps({ id }) { useEffect(() => { console.log(id) }, []); 
 test('background polling must use useVisibilityPoll instead of setInterval', async () => {
   const poll = `import { useEffect } from 'react'
 export function Page({ load }) { useEffect(() => { const t = setInterval(load, 5000); return () => clearInterval(t) }, [load]); return null }`
-  for (const file of ['DataPage.js', 'PMArbQueue.js', 'Portfolio.js', 'hooks/useSomething.js']) await assertFlags(file, poll, 'no-restricted-syntax')
+  for (const file of ['pages/data/DataPage.js', 'pages/predict/PMArbQueue.js', 'pages/portfolio/Portfolio.js', 'hooks/useSomething.js']) await assertFlags(file, poll, 'no-restricted-syntax')
   await assertFlags('Funds.js', 'export const start = (f) => window.setInterval(f, 1000)', 'no-restricted-syntax')
   // 存量例外与同名变量不受影响。
   await assertClean('TdxMonitorCards.js', poll)
@@ -50,10 +50,10 @@ export function Q() { const [iv, setInterval_] = useState('1d'); setInterval_(iv
 })
 
 test('untrusted content is never injected as HTML', async () => {
-  await assertFlags('HoldingsNews.js', `import { jsx } from 'react/jsx-runtime'
+  await assertFlags('pages/portfolio/HoldingsNews.js', `import { jsx } from 'react/jsx-runtime'
 export const Card = ({ html }) => jsx('div', { dangerouslySetInnerHTML: { __html: html } })`, 'no-restricted-syntax')
   await assertFlags('ui/SafeMarkdown.js', `export const put = (el, html) => { el.innerHTML = html }`, 'no-restricted-syntax')
-  await assertFlags('QuoteResearchExt.js', `export const put = (el, html) => el.insertAdjacentHTML('beforeend', html)`, 'no-restricted-syntax')
+  await assertFlags('pages/watch/QuoteResearchExt.js', `export const put = (el, html) => el.insertAdjacentHTML('beforeend', html)`, 'no-restricted-syntax')
   // 豁免 setInterval 的文件仍然禁止 HTML 注入。
   await assertFlags('TdxMonitorCards.js', `export const put = (el, html) => { el.innerHTML = html }`, 'no-restricted-syntax')
 })
@@ -76,9 +76,9 @@ test('heavy panels stay lazy-loaded', async () => {
     ['App.js', './CommandPalette'], ['App.js', './ui/AIDrawer'],
     // v4 P14：上手清单面板、帮助与新功能、粘贴代码加自选都只在打开时加载（旧 OnboardingModal 已删除）。
     ['onboarding/OnboardingTopbar.js', './OnboardingPanel'], ['onboarding/OnboardingTopbar.js', './HelpCenter'], ['onboarding/OnboardingPanel.js', './PasteWatchDialog'],
-    ['Predict.js', './PredictHome'], ['Predict.js', './PredictEventDetail'], ['PredictHome.js', './PMEval'], ['PredictHome.js', './PMArbQueue'],
-    ['Backtest.js', './MultiFactorBacktest'], ['ui/AIWorkflowButtons.js', './AIWorkflowModal'], ['Quote.js', './ui/AIWorkflowModal'],
-    ['PredictHome.js', './PMSim'], ['Predict.js', './PMSim'],
+    ['pages/predict/Predict.js', './PredictHome'], ['pages/predict/Predict.js', './PredictEventDetail'], ['pages/predict/PredictHome.js', './PMEval'], ['pages/predict/PredictHome.js', './PMArbQueue'],
+    ['pages/strategy/edit/StrategyEditor.js', '../backtest/MultiFactorBacktest'], ['ui/AIWorkflowButtons.js', './AIWorkflowModal'], ['Quote.js', './ui/AIWorkflowModal'],
+    ['pages/predict/PredictHome.js', './PMSim'], ['pages/predict/Predict.js', './PMSim'],
   ]) {
     await assertFlags(file, `import Panel from '${source}'
 export default Panel`, 'no-restricted-imports')
@@ -89,7 +89,7 @@ export default Panel`, 'no-restricted-imports')
 export const CommandPalette = lazy(() => import('./CommandPalette'))
 export const OnboardingPanel = lazy(() => import('./onboarding/OnboardingPanel'))`)
   // 事件详情页本身已懒加载，可以静态引用 PMSim 里的下单票据。
-  await assertClean('PredictEventDetail.js', `import { OrderTicket } from './PMSim'
+  await assertClean('pages/predict/PredictEventDetail.js', `import { OrderTicket } from './PMSim'
 export default OrderTicket`)
 })
 
@@ -107,15 +107,15 @@ export const run = () => ${call}`, 'no-restricted-syntax')
   }
   await assertFlags('ui/AIDrawer.js', `import { api } from '../api'
 export const run = () => api.placeSimOrders(1, 'manual', [])`, 'no-restricted-syntax')
-  await assertClean('Sim.js', `import { api } from './api'
+  await assertClean('pages/portfolio/Sim.js', `import { api } from '../../api'
 export const run = () => api.placeSimOrders(1, 'manual', [])`)
 })
 
 test('perp and prediction panels take colors from theme tokens', async () => {
-  for (const file of ['CryptoPerpPanel.js', 'PredictEventDetail.js']) {
+  for (const file of ['pages/crypto/CryptoPerpPanel.js', 'pages/predict/PredictEventDetail.js']) {
     await assertFlags(file, `export const color = '#ef4444'`, 'no-restricted-syntax')
   }
-  await assertClean('CryptoPerpPanel.js', `export const color = (css) => css('--cn-up')`)
+  await assertClean('pages/crypto/CryptoPerpPanel.js', `export const color = (css) => css('--cn-up')`)
 })
 
 test('external links go through safeExternalURL/safeHref and carry rel="noopener"', async () => {

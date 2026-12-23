@@ -66,7 +66,7 @@ Strategy {
 说明：
 
 - 3 条温度计内置策略：`thermo-valuation` 用 `engine.CalibratedParams()`，`thermo-layered` 用 `engine.LegacyCalibratedParams()`（只差 `position.rule`），`thermo-signal` 取 `backtest.Run` 的“温度计信号持仓”线。库里参数等于这两组内置参数的 `param_set` 行显示为内置，不进“我的”。
-- 6 条条件择时模板原是 `GET /api/custom-strategies` 的 `templates`（原样搬来，只去掉“越跌越买”的“（推荐）”）；v6-W7 起这个字段删掉了，内置策略只从 `/api/strategies` 读。3 条轮动模板原在 `web/src/RotationStrategy.tsx`。
+- 6 条条件择时模板原是 `GET /api/custom-strategies` 的 `templates`（原样搬来，只去掉“越跌越买”的“（推荐）”）；v6-W7 起这个字段删掉了，内置策略只从 `/api/strategies` 读。3 条轮动模板原在 `web/src/pages/strategy/backtest/RotationStrategy.tsx`。
 - **“买入持有”不是策略，是基准**，不在目录里。
 - 卡片摘要与 compare 里，温度计策略按“下一交易日收盘成交、单边万 5”回测，和 `builtin:ma200` 同口径。
 

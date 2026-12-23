@@ -37,7 +37,7 @@ import './news.css'
  * v5 W7（方案 6.5）：页头“资讯 ｜ 日历”两个分段，日历是原事件日历（#/news?tab=calendar）；没选中时右侧默认显示第一条。
  */
 
-const EventCalendar = lazy(() => import('../../EventCalendar'))
+const EventCalendar = lazy(() => import('./EventCalendar'))
 
 const PAGE = 50
 

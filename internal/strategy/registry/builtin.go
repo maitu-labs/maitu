@@ -55,7 +55,7 @@ func customDefaults(s backtest.CustomSpec) *backtest.CustomSpec {
 	return &s
 }
 
-// rotationDefaults 与 web/src/RotationStrategy.tsx 的 defaults 相同（3 个轮动模板由此展开）。
+// rotationDefaults 与 web/src/pages/strategy/backtest/RotationStrategy.tsx 的 defaults 相同（3 个轮动模板由此展开）。
 func rotationDefaults() backtest.RotationSpec {
 	return backtest.RotationSpec{
 		Universe: []string{"510300", "159915", "588000"}, Lookback: 20, Factor: "roc", Frequency: "weekly", Every: 5,
@@ -177,7 +177,7 @@ func Builtins() []Builtin {
 				PositionPct: 1.0, StopLossPct: 7,
 			}),
 		},
-		// 以下 3 条原是 web/src/RotationStrategy.tsx 的轮动模板。
+		// 以下 3 条原是 web/src/pages/strategy/backtest/RotationStrategy.tsx 的轮动模板。
 		{Slug: "rotation-size-momentum", Name: "大小盘动量轮动", Kind: KindRotation, Copyable: true, Rotation: &sizeMomentum},
 		{Slug: "rotation-all-weather", Name: "股债金全天候动量", Kind: KindRotation, Copyable: true, Rotation: &allWeather},
 		{Slug: "rotation-dividend-growth", Name: "红利＋成长双轮驱动", Kind: KindRotation, Copyable: true, Rotation: &dividendGrowth},

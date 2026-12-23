@@ -125,7 +125,7 @@ test('insight card title drops “AI” when no model is configured', () => {
 })
 
 test('cards whose title says “AI” also give a rule-mode title', () => {
-  for (const file of ['../Backtest.tsx', '../pages/strategy/StrategyHome.tsx', '../pages/cloud/CloudSidebar.tsx', '../Sim.tsx', '../CryptoPerpView.tsx']) {
+  for (const file of ['../pages/strategy/backtest/Backtest.tsx', '../pages/strategy/StrategyHome.tsx', '../pages/cloud/CloudSidebar.tsx', '../pages/portfolio/Sim.tsx', '../pages/crypto/CryptoPerpView.tsx']) {
     const src = readFileSync(new URL(file, import.meta.url), 'utf8')
     for (const m of src.matchAll(/<AIInsightCard\b[^>]*>/g)) {
       if (/title="[^"]*AI/.test(m[0])) assert.match(m[0], /ruleTitle="[^"]*"/, `${file}: ${m[0]}`)

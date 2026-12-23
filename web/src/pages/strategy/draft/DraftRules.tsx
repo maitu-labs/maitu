@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react'
 import type { CustomRule, CustomSpec, RotationSpec, StrategyIndex } from '../../../api/types'
-import { IndexOptions, RULE_DEFS, RuleRow } from '../../../CustomStrategyRules'
+import { IndexOptions, RULE_DEFS, RuleRow } from '../backtest/CustomStrategyRules'
 
 // v6-W4b：草稿页左栏的“规则片”（方案 6.3）。条件行复用 CustomStrategyRules 的 RuleRow（只读引用，不改它）；
 // 改动交给页面，页面延迟 600ms 再回测并生成新版本。

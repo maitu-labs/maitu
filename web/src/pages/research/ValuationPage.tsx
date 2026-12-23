@@ -24,7 +24,7 @@ import ResearchBrief from '../../ResearchBrief'
 import EChart, { type EChartsOption } from '../../EChart'
 import { EVENT_TEXT, fmt, humanizeReason, PHASE_TEXT, TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, temperatureMissingLine, valuationWindowLabel, zoneOf } from '../../temperature'
 import { useChartTheme } from '../../hooks/useChartTheme'
-import MarketBreadthPanel from '../../MarketBreadth'
+import MarketBreadthPanel from './MarketBreadth'
 import { useLatest } from '../../hooks/useLatest'
 import { useJobFinished } from '../../hooks/useJobFinished'
 import { EmptyState, ErrorState, InsufficientState, MissingBlock, MissingValue, SpinnerBlock } from '../../ui/StateViews'
@@ -32,17 +32,17 @@ import { PageHeader } from '../../ui/PageHeader'
 import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip, Term } from '../../ui/Term'
 import { isInsufficient } from '../../ui/stateViewsModel'
-import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarMissingSentence, splitRadarRows } from '../../overviewInsufficient'
+import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarMissingSentence, splitRadarRows } from './overviewInsufficient'
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { replaceHashQuery } from '../../hashRoute'
 import { HOME_STRATEGY_KEY, isPageHash, pageHref } from '../../navigationModel'
-import { DataBlockedNotice } from '../../PositionBlocked'
+import { DataBlockedNotice } from './PositionBlocked'
 import { TrackRecordChip } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
 import { VALUATION_TABS, modelMissingReason, readValuationRoute, scoreDayFor, type ValuationTab } from './valuationModel'
 
 // v5 W9：原“估值与历史”页的图表并入本页“历史”标签（按需加载，不进估值页首屏分块）。
-const HistoryCharts = lazy(() => import('../../History').then((m) => ({ default: m.HistoryCharts })))
+const HistoryCharts = lazy(() => import('./History').then((m) => ({ default: m.HistoryCharts })))
 
 type GaugeZone = { from: number; to: number; color: string; label?: string }
 const overviewTabs = VALUATION_TABS

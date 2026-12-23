@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 const src = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 
 test('选股：方案是一行标签，每个标签只挂一个紧凑战绩徽章；结果表带 screener-result 标记且排在条件区之后、紧跟方案', () => {
-  const s = src('./Screener.tsx')
+  const s = src('./pages/screener/Screener.tsx')
   const presetBlock = s.slice(s.indexOf('data-ux-block="preset"'), s.indexOf('data-ux-block="preset"') + 600)
   assert.equal((presetBlock.match(/<TrackRecordChip\b/g) ?? []).length, 1)
   assert.match(presetBlock, /<TrackRecordChip kind="screener" subject=\{p\.id\} compact \/>/)
@@ -37,25 +37,25 @@ test('信号表现：表格带 signal-table 标记，表头分“历史回测”
 })
 
 test('回测：6 个工作台都套同一个“左参数 + 右结果”骨架，日期统一用 DateField，参网格与母组合懒加载', () => {
-  for (const file of ['./Backtest.tsx', './CustomStrategy.tsx', './RotationStrategy.tsx', './MultiFactorBacktest.tsx', './TemperatureLab.tsx', './ComboWorkbench.tsx']) {
+  for (const file of ['./pages/strategy/backtest/Backtest.tsx', './pages/strategy/backtest/CustomStrategy.tsx', './pages/strategy/backtest/RotationStrategy.tsx', './pages/strategy/backtest/MultiFactorBacktest.tsx', './pages/strategy/backtest/TemperatureLab.tsx', './pages/strategy/backtest/ComboWorkbench.tsx']) {
     const s = src(file)
     assert.match(s, /<BacktestWorkbench workbench="(thermo|custom|rotation|multifactor|lab|combo)"/, file)
     assert.doesNotMatch(s, /type="date"/, `${file} 还有浏览器原生日期框`)
   }
   // v6-W7：参数网格和母组合只在策略库的“高级工具”页（#/strategy/tools）里，旧地址跳到 ?tool=lab|combo。
   const tools = src('./pages/strategy/edit/ToolsPage.tsx')
-  assert.match(tools, /const TemperatureLab = lazy\(\(\) => import\('\.\.\/\.\.\/\.\.\/TemperatureLab'\)\)/)
-  assert.match(tools, /const ComboWorkbench = lazy\(\(\) => import\('\.\.\/\.\.\/\.\.\/ComboWorkbench'\)\)/)
+  assert.match(tools, /const TemperatureLab = lazy\(\(\) => import\('\.\.\/backtest\/TemperatureLab'\)\)/)
+  assert.match(tools, /const ComboWorkbench = lazy\(\(\) => import\('\.\.\/backtest\/ComboWorkbench'\)\)/)
   assert.match(tools, /<TemperatureLab \/>/)
-  assert.doesNotMatch(src('./Backtest.tsx'), /export default function Backtest/, 'v6-W7：旧的“策略回测”页删掉了')
+  assert.doesNotMatch(src('./pages/strategy/backtest/Backtest.tsx'), /export default function Backtest/, 'v6-W7：旧的“策略回测”页删掉了')
 })
 
 test('轮动标的池按“名称 + 代码”显示，多因子只列非 0 的因子', () => {
-  const rot = src('./RotationStrategy.tsx')
+  const rot = src('./pages/strategy/backtest/RotationStrategy.tsx')
   assert.match(rot, /<SecName code=\{code\} name=\{nameOf\(code\)\} \/>/)
   assert.match(rot, /poolName\(code, indexNames, fundNames\)/, "名称按后端认标的的先后取")
   assert.doesNotMatch(rot, /codes\.split/, '标的池不再是一串代码文本')
-  const mf = src('./MultiFactorBacktest.tsx')
+  const mf = src('./pages/strategy/backtest/MultiFactorBacktest.tsx')
   assert.match(mf, /visibleFactorKeys\(spec\.weights, extraFactors\)/)
   assert.match(mf, /\+ 加因子/)
   assert.doesNotMatch(mf, /MF_FACTORS\.map\(\(\[key, label\]\) => \(\s*<label/, '不再一排列出全部因子')

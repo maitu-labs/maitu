@@ -15,13 +15,13 @@ test('valuation page has a “历史” tab that ?tab=history opens (v5 plan 5.3
 })
 
 test('the history tab reuses the old history page charts without the page shell', () => {
-  const history = read('../../History.tsx')
+  const history = read('./History.tsx')
   const body = history.slice(history.indexOf('export function HistoryCharts'))
   assert.ok(body.length > 0, 'History.tsx exports HistoryCharts')
   assert.match(body, /<ERPChart modelERP=\{modelERP\} \/>/, '股债利差历史在标签里，并带模型分位并排对照')
   assert.doesNotMatch(body, /<h1|className="sub|className="page"/, '标签里不再有页面标题和介绍句')
   const page = read('./ValuationPage.tsx')
-  assert.match(page, /lazy\(\(\) => import\('\.\.\/\.\.\/History'\)/, '历史图表按需加载')
+  assert.match(page, /lazy\(\(\) => import\('\.\/History'\)/, '历史图表按需加载')
   assert.match(page, /section === 'history' && <Suspense/)
 })
 
