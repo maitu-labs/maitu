@@ -1,14 +1,11 @@
 name: Image (DuckDB)
 
-# DuckDB 版（CGO_ENABLED=1）多架构镜像：
-#   - arm64 在 ubuntu-24.04-arm、amd64 在 ubuntu-latest 上原生构建（Dockerfile.duckdb），不交叉编译、不用 QEMU；
-#   - 每个架构先 load 到本机跑冒烟（/healthz、分析引擎、setup-token、mt healthcheck、mt mcp tools/list），通过后才按 digest 推送；
-#   - merge 用 docker buildx imagetools create 合成多架构 manifest：
+# 开发用的 DuckDB 版（CGO_ENABLED=1）多架构镜像，构建和冒烟的步骤在 duckdb-image.yml（发版也用它）：
 #       push main          → :main、:sha-<7 位>，并上传 deploy-image artifact（manifest digest），供 deploy.yml 部署；
 #       workflow_dispatch  → :sha-<7 位>（在 main 上运行时再加 :main）；
 #       同仓库 PR          → :pr-<编号>；PR 带 preview 标签时 preview job 把这次的 digest 部署成预览实例 mt-pr-<编号>
 #                            （打标签 / 去标签 / 关闭 PR 由 preview.yml 处理）；fork PR 只构建和冒烟，不推送、不预览。
-# nightly / 正式版的 CGO=0 镜像仍由 build-release.yml 负责（:nightly、:latest、:vX.Y.Z）。
+# nightly 和正式版的镜像（含正式的 DuckDB 版 :vX.Y.Z-duckdb、:latest-duckdb）由 build-release.yml 负责。
 on:
   push:
     branches: [main]
@@ -24,188 +21,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    name: Build & smoke (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-          - arch: amd64
-            runner: ubuntu-latest
-    env:
-      # fork PR 拿不到可写 token，只构建和冒烟。
-      PUSH: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+  image:
+    name: DuckDB image
+    uses: ./.github/workflows/duckdb-image.yml
+    with:
+      # fork PR 和 dependabot 拿不到可写 token，只构建和冒烟。
+      push: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' }}
 
-      - name: Compute metadata
-        id: meta
-        shell: bash
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          short="${HEAD_SHA::7}"
-          {
-            echo "image=ghcr.io/${GITHUB_REPOSITORY,,}"
-            echo "commit=${short}"
-            echo "version=main-${short}"
-            echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build image (load for smoke test)
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile.duckdb
-          platforms: linux/${{ matrix.arch }}
-          load: true
-          push: false
-          provenance: false
-          tags: mt-smoke:${{ matrix.arch }}
-          build-args: |
-            VERSION=${{ steps.meta.outputs.version }}
-            COMMIT=${{ steps.meta.outputs.commit }}
-            BUILD_DATE=${{ steps.meta.outputs.build_date }}
-          cache-from: type=gha,scope=duckdb-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=duckdb-${{ matrix.arch }}
-
-      - name: Smoke test (healthz, engine, setup-token, mcp tools/list)
-        run: bash .github/scripts/image-smoke.sh "mt-smoke:${{ matrix.arch }}" duckdb
-
-      - name: Login to GHCR
-        if: env.PUSH == 'true'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # 与上一步同一个 builder、同样的输入，全部命中缓存，只是把同一份产物按 digest 推送。
-      - name: Push by digest
-        id: push
-        if: env.PUSH == 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile.duckdb
-          platforms: linux/${{ matrix.arch }}
-          provenance: false
-          build-args: |
-            VERSION=${{ steps.meta.outputs.version }}
-            COMMIT=${{ steps.meta.outputs.commit }}
-            BUILD_DATE=${{ steps.meta.outputs.build_date }}
-          labels: |
-            org.opencontainers.image.title=market-thermometer
-            org.opencontainers.image.description=market-thermometer (DuckDB engine, CGO_ENABLED=1)
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha || github.sha }}
-            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
-          outputs: type=image,name=${{ steps.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=duckdb-${{ matrix.arch }}
-
-      - name: Export digest
-        if: env.PUSH == 'true'
-        shell: bash
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          set -euo pipefail
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::非法 digest: $DIGEST"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/digests"
-          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
-
-      - name: Upload digest
-        if: env.PUSH == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: digests-${{ matrix.arch }}
-          path: ${{ runner.temp }}/digests/*
-          if-no-files-found: error
-          retention-days: 1
-
-  merge:
-    name: Publish multi-arch manifest
-    needs: build
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]'
+  digest:
+    name: Save digest for deploy
+    needs: image
+    if: needs.image.outputs.digest != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      digest: ${{ steps.manifest.outputs.digest }}
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - name: Download digests
-        uses: actions/download-artifact@v8
-        with:
-          pattern: digests-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/digests
-
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Create manifest list
-        id: manifest
-        shell: bash
+      - name: Write digest
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          tags=()
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            tags+=("$image:pr-$PR_NUMBER")
-          else
-            tags+=("$image:sha-${HEAD_SHA::7}")
-            if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
-              tags+=("$image:main")
-            fi
-          fi
-          sources=()
-          cd "$RUNNER_TEMP/digests"
-          for d in *; do
-            sources+=("$image@sha256:$d")
-          done
-          [[ ${#sources[@]} -eq 2 ]] || { echo "::error::需要 2 个架构的 digest，实际 ${#sources[@]} 个"; exit 1; }
-          args=()
-          for t in "${tags[@]}"; do args+=(-t "$t"); done
-          docker buildx imagetools create "${args[@]}" "${sources[@]}"
-          digest="$(docker buildx imagetools inspect "${tags[0]}" --format '{{json .Manifest}}' | jq -r .digest)"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::无法解析 manifest digest: $digest"; exit 1; }
-          docker buildx imagetools inspect "$image@$digest"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          mkdir -p "$RUNNER_TEMP/deploy-image"
-          printf '%s\n' "$digest" > "$RUNNER_TEMP/deploy-image/digest"
-          {
-            echo "### 镜像已发布"
-            echo ""
-            echo "- 引用：\`$image@$digest\`"
-            printf -- '- 标签：%s\n' "$(printf '`%s` ' "${tags[@]}")"
-            echo "- 引擎：DuckDB（CGO_ENABLED=1），linux/amd64 + linux/arm64"
-          } >> "$GITHUB_STEP_SUMMARY"
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest"
 
-      # deploy.yml 在 workflow_run 中下载这个 artifact，按 digest 部署，不按标签解析。
+      # deploy.yml 在 workflow_run 中下载这个 artifact，按 digest 部署，不按标签解析；
+      # preview.yml 在 PR 打标签时也来取，那时可能已过去很多天，所以留 30 天。只有约 200 字节，不占空间。
       - name: Upload deploy-image artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deploy-image
-          path: ${{ runner.temp }}/deploy-image/digest
+          path: ${{ runner.temp }}/digest
           if-no-files-found: error
           retention-days: 30
 
@@ -213,7 +55,7 @@ jobs:
   # 且头提交没变，就把这次的 manifest digest 部署成 mt-pr-<编号>。与 preview.yml 共用并发组，按顺序执行。
   preview:
     name: Update PR preview
-    needs: merge
+    needs: image
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -246,7 +88,7 @@ jobs:
 
       - name: Checkout repository
         if: steps.gate.outputs.deploy == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
@@ -255,7 +97,7 @@ jobs:
         if: steps.gate.outputs.deploy == 'true'
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          DIGEST: ${{ needs.merge.outputs.digest }}
+          DIGEST: ${{ needs.image.outputs.digest }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}

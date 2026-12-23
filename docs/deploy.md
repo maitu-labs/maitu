@@ -3,8 +3,9 @@
 > 推荐方式是 **Docker Compose**（第 1 节）。老的“二进制 + systemd”方式保留为备选（第 7 节）。
 >
 > 部署产物的存储是三个文件：`mt.db`（SQLite 主库）、`market.duckdb`（分析库）、`tick.duckdb`（高频盘口库），都在数据目录下。
-> 发布的二进制和 `:latest` / `:vX.Y.Z` / `:nightly` 镜像都是 `CGO_ENABLED=0` 构建，分析库走纯 Go SQLite 回退（启动日志显示 `分析引擎: sqlite-fallback`），
-> 功能与 DuckDB 引擎基本相同，大范围回测和因子计算慢一些，不支持 Parquet 快照导出。需要 DuckDB 引擎时，自己用 `CGO_ENABLED=1` 从源码构建（第 8 节）。`:main` / `:sha-<7位>` 是项目自己测试机用的镜像（第 6.1 节），不是正式发布产物。
+> 正式版有两种镜像。默认用普通版：`:latest` / `:vX.Y.Z`（以及 `:nightly` 和 Releases 里的单文件程序）是 `CGO_ENABLED=0` 构建，分析库走纯 Go SQLite 回退（启动日志显示 `分析引擎: sqlite-fallback`），
+> 功能与 DuckDB 引擎基本相同，大范围回测和因子计算慢一些，不支持 Parquet 快照导出。全市场数据多、常跑回测和多因子的，用 DuckDB 版：`:latest-duckdb` / `:vX.Y.Z-duckdb`（启动日志显示 `分析引擎: duckdb`）。
+> 两种的数据文件不能直接互换，换之前先看第 3 节。`:main` / `:sha-<7位>` 是开发版的 DuckDB 镜像，给项目自己的测试机用（第 6.1 节）。
 
 > ⚠️ **首次初始化管理员口令前，不要把端口暴露到公网。** 新实例在设置口令之前，谁先访问谁就能设置口令。
 
@@ -264,23 +265,30 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 
 1. **四阶段流水线**
    - `Stage 1 · build-web`：Node 24 + pnpm 构建前端，上传 `internal/webui/dist` 产物。
-   - `Stage 2 · build-binaries`：下载前端产物并嵌入 Go，执行 `gofmt` / `go vet` / `go test`，以 `CGO_ENABLED=0` 交叉编译 `linux/amd64`、`linux/arm64`、`windows/amd64`、`darwin/arm64` 单文件二进制并生成 `SHA256SUMS.txt`。
+   - `Stage 2 · build-binaries`：下载前端产物并嵌入 Go，执行 `gofmt` / `go vet` / `go test`，以 `CGO_ENABLED=0` 交叉编译 `linux/amd64`、`linux/arm64`、`windows/amd64`、`darwin/arm64` 单文件二进制并生成 `SHA256SUMS.txt`。每个压缩包里都有程序、`LICENSE` 和 `THIRD_PARTY_NOTICES`。
+   - `smoke`：在 amd64、arm64 原生 runner 上封装镜像，原样执行 README“快速开始”的命令，`/healthz` 和 `mt healthcheck` 都通过才往下走。
+   - `Stage 3 · duckdb`（只在发正式版和候选版时跑）：调用 `duckdb-image.yml`，用 `Dockerfile.duckdb` 在两个架构上原生构建 DuckDB 版，冒烟通过后推送 `:vX.Y.Z-duckdb` 和 `:latest-duckdb`。冒烟里会检查许可证文件齐全、程序里没有 TPC 组件。
    - `Stage 3 · build-docker`：直接复用 Stage 2 产出的 `linux/amd64` 与 `linux/arm64` 二进制，通过 `Dockerfile.runtime` 封装推送 `linux/amd64,linux/arm64` 多架构镜像至 GHCR（`ghcr.io/<owner>/<repo>`）。
-   - `Stage 4 · release`：将 Stage 2 的独立二进制包与校验和发布到 GitHub Release。
+   - `Stage 4 · release`：将 Stage 2 的独立二进制包与校验和发布到 GitHub Release。正式版的说明取自 `CHANGELOG.md` 对应版本那一段，后面附上 README 的安装命令（镜像换成这个版本）。
 
 2. **版本触发规则**
    - **默认推送 `master` / `main`**：仅打 `nightly` 滚动版本（Docker 标签 `:nightly`；GitHub Release 滚动覆盖 `nightly` Pre-release）。
    - **手动运行 Action（`workflow_dispatch`）**：
-     - `version` 留空：基于仓库最新正式 SemVer tag（`vX.Y.Z`）按 `bump`（`patch` / `minor` / `major`，无历史 tag 时默认 `v0.1.0`）自动递增，自动打 tag、发正式 Release 并推送 `:vX.Y.Z`、`:X.Y.Z`、`:X.Y`、`:latest` 镜像；
-     - `version` 填写指定版本号（如 `v1.2.0` 或 `1.2.0`）：校验格式与去重后直接按指定版本发布。
+     - `version` 留空：基于仓库最新正式 SemVer tag（`vX.Y.Z`）按 `bump`（`patch` / `minor` / `major`，无历史 tag 时默认 `v0.1.0`）自动递增，自动打 tag、发正式 Release 并推送 `:vX.Y.Z`、`:X.Y.Z`、`:X.Y`、`:latest` 镜像，以及 DuckDB 版的 `:vX.Y.Z-duckdb`、`:latest-duckdb`；
+     - `version` 填写指定版本号（如 `v1.2.0` 或 `1.2.0`）：校验格式与去重后直接按指定版本发布；
+     - 带后缀的版本（如 `v1.0.0-rc.1`）自动标为预发布，不移动 `:latest` 和 `:latest-duckdb`；正式版只能从 `main` 发；
+     - 勾选 `dry_run` 只演练：照常构建、打包、冒烟、生成说明，不推镜像、不打 tag、不建 Release。
+   - 发正式版之前：在 `CHANGELOG.md` 写好这一版，把标题里的“待发布”改成日期。没写或没改，流水线第一步就会失败。
 
 3. **镜像说明**
    - 基于 `gcr.io/distroless/static-debian12:nonroot`（无 shell、自带 CA 证书、Go 二进制内嵌 `time/tzdata` 与 `mt healthcheck`），内置 `MT_DB=/app/data/mt.db`、`MT_LISTEN=0.0.0.0:8080`、`TZ=Asia/Shanghai`，以非 root 用户（UID/GID `65532`）运行。
    - 因为是 `CGO_ENABLED=0` 静态二进制，分析库走 SQLite 回退。
+   - DuckDB 版基于 `distroless/cc-debian12:nonroot`，环境变量、端口和用户都一样。
+   - 两种镜像都在 `/usr/share/doc/maitu/` 下附有 `LICENSE` 和 `THIRD_PARTY_NOTICES`。
 
 ### 6.1 DuckDB 镜像与测试机自动部署
 
-> 这一节只给项目自己的测试机用。DuckDB 镜像不是正式发布产物，不建议下载使用。
+> 这一节讲开发版的 DuckDB 镜像和项目自己的测试机。自己部署请用正式版的 `:latest-duckdb`。它们用同一套构建和冒烟（`duckdb-image.yml`），只是版本号和标签不同。
 
 | Workflow | 触发 | 作用 |
 |---|---|---|
@@ -292,9 +300,21 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 - 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`、`preview-up <PR> <ref>`、`preview-down <PR>` 三种严格格式，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`。
 - `deploy.sh` 部署成功后会从新镜像的 `/app/deploy` 校验并原子替换服务器上的脚本与 compose 文件（失败只告警，不影响部署），服务器脚本不用再手动更新。
 - PR 预览：同仓库 PR 打上 `preview` 标签后，`preview.yml` / `image.yml` 在测试机上部署 `mt-pr-<编号>`（127.0.0.1 独立端口、空库、`-schedule=false -news=off`、最多 2 个），去掉标签或关闭 PR 时销毁。
-- 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。没有 Variables，也不使用 Environment 审批（无人值守部署）。
-- `:sha-<7位>` 和 `:main` 只属于 DuckDB 镜像；nightly 只推 `:nightly`。DuckDB 镜像的数据文件与 CGO=0 镜像互不兼容（见第 3 节）。
+- 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。Variables 只有可选的 `IMAGE_CLEANUP_DELETE`（见 6.2 节），不使用 Environment 审批（无人值守部署）。
+- `:sha-<7位>` 和 `:main` 只属于开发版 DuckDB 镜像；nightly 只推 `:nightly`，不出 DuckDB 版。DuckDB 镜像的数据文件与 CGO=0 镜像互不兼容（见第 3 节）。
+- 部署成功后，`deploy.yml` 把测试机当前和上一个版本标为 `:test-server`、`:test-server-previous`，清理时据此保留。在服务器上手工执行 `deploy.sh` 或 `restore.sh` 不会更新这两个标签。
 - 2026-12-23 起，仓库在 `maitu-labs/maitu`，上面这些工作流构建的镜像推到 `ghcr.io/maitu-labs/maitu`。迁移前的仓库地址 `mistquay/market-thermometer` 由 GitHub 自动跳转到新地址；迁移前构建的镜像仍留在 `ghcr.io/mistquay/market-thermometer`，新地址里没有，回滚到那些版本时按上表在“镜像地址”里选旧地址。
+
+### 6.2 镜像清理、漏洞检查与依赖更新
+
+| Workflow | 触发 | 作用 |
+|---|---|---|
+| `image-cleanup.yml`（*Image cleanup*） | PR 关闭、每天、手动 | `:pr-<编号>` 在 PR 关闭时删；`:sha-*` 留最近 20 个；无标签的超过 7 天删（多架构镜像的组成部分除外）；其他标签（两种镜像的正式版、`latest`、`latest-duckdb`、`nightly`、`main`、`test-server*`）永不删 |
+| `vuln.yml`（*Vulnerabilities*） | PR 改到依赖、push main、每周一、手动 | `govulncheck`（两种引擎）与 `pnpm audit`（high 以上才失败） |
+| `quickstart.yml`（*Quickstart*） | PR 改到 README 或镜像文件、手动 | 原样执行 README“快速开始”。勾选 `published` 时直接拉已发布的 `:latest` |
+
+- **镜像清理默认只列不删。** 看过运行日志里的清单没问题后，在 **Settings → Secrets and variables → Actions → Variables** 新建 `IMAGE_CLEANUP_DELETE`，值为 `true`，才会真删；删掉这个变量就回到只列。没有 `:test-server` 标签时，`:sha-*` 和无标签版本一个都不删。
+- 依赖更新由 `.github/dependabot.yml` 每周一合成一个 PR，不含大版本。工作流里的动作都固定到提交号，`ci.yml` 会检查。
 
 ## 8. 备选：二进制 + systemd
 

@@ -5,10 +5,9 @@ Copyright (C) 2026 Maitu Labs
 下列第三方组件，它们各自按自己的许可证授权，版权归各自的作者。
 
 由 tools/third-party-notices/generate.mjs 生成，不要手工修改。
-正式发布的单文件程序和镜像（:latest、:vX.Y.Z）只含标“全部”和“前端”的组件，都可以和 AGPL-3.0 的代码一起发布。
-
-标“仅 DuckDB 版”的组件只在 CGO_ENABLED=1 的构建里有，也就是项目自己测试机用的镜像（:main、:sha-*、:pr-*），
-它不是正式发布产物。
+单文件程序和普通版镜像（:latest、:vX.Y.Z、:nightly）只含标“全部”和“前端”的组件。
+DuckDB 版镜像（:latest-duckdb、:vX.Y.Z-duckdb，以及开发用的 :main、:sha-*、:pr-*）还含标“仅 DuckDB 版”的组件。
+这些组件都可以和 AGPL-3.0 的代码一起发布。
 
 镜像的基础层是 distroless（Debian），其中系统文件的许可证在镜像的 /usr/share/doc 下。
 

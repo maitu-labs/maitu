@@ -21,6 +21,8 @@ sleep 5; sudo cat data/setup-token
 
 Open <http://127.0.0.1:8080>, paste the token printed by the last command, and set a password. Maitu then starts downloading data by itself. The home page is usable after a few minutes; history for the whole market takes several hours in the background.
 
+**Which image?** Use the default `:latest` (SQLite engine) unless you keep a lot of whole-market data and often run backtests and multi-factor research; in that case use the DuckDB build, `:latest-duckdb`. The two builds cannot share data files. Moving from the default image to DuckDB converts your data on first start, which can take hours; moving back is not supported. Back up the `data` directory first.
+
 Do not expose the port to the internet before you have set a password.
 
 Single-file builds for Linux, Windows and macOS (Apple silicon) are on the [Releases](https://github.com/maitu-labs/maitu/releases) page.

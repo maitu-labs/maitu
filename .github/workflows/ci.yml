@@ -31,10 +31,10 @@ jobs:
       CGO_ENABLED: '0'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -65,17 +65,17 @@ jobs:
       CGO_ENABLED: '1'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       # internal/plugin/ext 的 Python 示例测试需要真实解释器，否则会被跳过。
       - name: Setup Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
 
@@ -118,15 +118,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -161,7 +161,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: bash -n
         run: for f in deploy/*.sh deploy/tests/*.sh .github/scripts/*.sh; do bash -n "$f"; done
@@ -177,6 +177,17 @@ jobs:
           MT_IMAGE=example.invalid/mt@sha256:$(printf '%064d' 0) MT_PREVIEW_NAME=mt-pr-1 MT_PREVIEW_PR=1 \
             MT_HOST_PORT=18181 MT_MEM_LIMIT=1g MT_PREVIEW_DATA=/tmp/mt-pr-1 \
             docker compose -p mt-pr-1 -f deploy/compose.preview.yaml --env-file /dev/null config -q
+
+      - name: Workflow script tests
+        run: python3 -m unittest discover -s .github/scripts/tests
+
+      # 标签可以被改指到别的提交，提交号不会。升级由 dependabot 每周提。
+      - name: Actions pinned to commit SHA
+        run: |
+          if grep -rnE '^\s*(- )?uses:' .github/workflows | grep -vE 'uses: (\./|[^@ ]+@[0-9a-f]{40}( |$))'; then
+            echo "::error::上面的动作没有固定到完整提交号"
+            exit 1
+          fi
 
       # 含 sync_test.sh（runner 有免密 sudo）。
       - name: Script tests
