@@ -188,6 +188,18 @@ func TestTodayBriefSameTimeAndEdges(t *testing.T) {
 	if !strings.HasPrefix(text, "结论：最近一个交易日") || strings.Count(text, "持仓今日盈亏") != 1 {
 		t.Fatalf("休市日回顾最近一个交易日、盈亏不重复：\n%s", text)
 	}
+	if !strings.Contains(text, "里上一交易日以来有情况的 2 只") || strings.Contains(text, "今天有情况") {
+		t.Fatalf("休市日“有情况”说明是上一交易日以来的：\n%s", text)
+	}
+	for _, f := range p.Facts {
+		if f.Label == tbFlagged || strings.HasSuffix(f.Label, tbStockWhyTag) {
+			t.Fatalf("给模型的事实也不写今天：%s", f.Label)
+		}
+	}
+	in.Mine.Flagged, in.Mine.Top = 0, nil
+	if text = todayBriefRule(todayBriefFacts(in)); !strings.Contains(text, "上一交易日以来都没有需要留意的情况") {
+		t.Fatalf("休市日没有情况时：\n%s", text)
+	}
 
 	// 全市场还没扫完，只有我的股票。
 	in = briefInput(briefPhaseLive)

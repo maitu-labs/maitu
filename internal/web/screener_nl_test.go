@@ -447,3 +447,30 @@ func TestScreenerNLModelPathBudgetAndCache(t *testing.T) {
 		t.Fatalf("budget: %+v (%d calls)", over, model.count())
 	}
 }
+
+// 单位对不上就不设条件并说明；“负债低于 40%”按写的数设，不被“负债低”这种说法抢走。
+func TestNLRulesUnitMismatch(t *testing.T) {
+	boards := nlTestBoards(true)
+	for text, reason := range map[string]string{
+		"跌了3块以上": "百分比", "跌了5毛以上": "百分比", "跌了3天以上": "百分比", "涨幅超过5元": "百分比", "今天跌了2块以上": "百分比", "跌了1到2块": "百分比",
+		"负债低于50亿元": "百分比", "负债小于50亿": "百分比", "负债率低于50亿元": "百分比", "波动小于2元": "百分比", "股息率超过3元": "百分比", "50亿元以下的负债": "百分比",
+		"市值100元以上": "亿元", "市盈率低于20元": "倍数",
+	} {
+		res, left := nlParseRules(text, boards)
+		if len(res.Filters) != 1 || len(left) != 0 || len(res.Ignored) != 1 || !strings.Contains(res.Ignored[0].Reason, "按"+reason+"筛，这里的单位对不上") {
+			t.Errorf("%q: filters=%v ignored=%+v leftover=%q", text, res.Filters, res.Ignored, left)
+		}
+	}
+	for text, want := range map[string]map[string]string{
+		"跌了3%以上": {"ret20Max": "-3"}, "跌了3个点以上": {"ret20Max": "-3"}, "跌了3成": {"ret20Max": "-30"},
+		"负债低于40%": {"debtRatioMax": "40"}, "负债低于50": {"debtRatioMax": "50"}, "负债比较低": {"debtRatioMax": "50"}, "低负债5元以下": {"debtRatioMax": "50"},
+		"低负债，5元以下": {"debtRatioMax": "50", "priceMax": "5"}, "波动小于20%": {"vol20Max": "20"}, "波动比较小": {"vol20Max": "25"}, "低波动5元以下": {"vol20Max": "25"},
+		"成交额5000块以上": {"amtMin": "0.5"}, "股价低于200日均线": {"aboveMa200": "0"}, "跌了3块以上，市值100亿以上": {"mvMin": "100"},
+	} {
+		res, left := nlParseRules(text, boards)
+		delete(res.Filters, "kind")
+		if !maps.Equal(res.Filters, want) {
+			t.Errorf("%q: %v, want %v (ignored %+v, leftover %q)", text, res.Filters, want, res.Ignored, left)
+		}
+	}
+}

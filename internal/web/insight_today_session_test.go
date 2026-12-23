@@ -31,6 +31,8 @@ func TestTodayBriefHolidayFollowsCalendar(t *testing.T) {
 		{"交易日 09:26（竞价撮合了、扫描还没扫到成交）", at("2026-12-21", 9, 26), &job.HomeMarketSnapshot{AsOf: at("2026-12-18", 15, 0), Day: "2026-12-18"}, true, briefPhasePre, false},
 		{"交易日 10:00", at("2026-12-21", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-21", 10, 0), Day: "2026-12-21"}, false, briefPhaseLive, false},
 		{"周六 10:00", at("2026-12-19", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-19", 10, 0), Day: "2026-12-19"}, false, briefPhasePost, true},
+		{"周六 10:00（服务一直开着，快照还是周五收盘）", at("2026-12-19", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-18", 15, 6), Day: "2026-12-18"}, false, briefPhasePost, true},
+		{"周五 16:00", at("2026-12-18", 16, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-18", 15, 6), Day: "2026-12-18"}, false, briefPhasePost, false},
 		{"周六 10:00（扫描说还没有成交）", at("2026-12-19", 10, 0), &job.HomeMarketSnapshot{AsOf: at("2026-12-19", 10, 0), Day: "2026-12-19"}, true, briefPhasePost, true},
 	}
 	for _, c := range cases {
