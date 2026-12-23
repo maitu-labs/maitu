@@ -96,6 +96,8 @@ func init() {
 			Rule:  todayBriefRule,
 			// v9 L13-A（v7 终审 P2-3）：成交额格、家数格约 1 分钟更新一次，沿用中的 AI 速览不能和它们说反话。
 			Outdated: todayBriefOutdated,
+			// 周五深夜生成的那份，周六零点后不再沿用：它写的是“今天普跌”“今天有情况的”。
+			SameDay: true,
 		}
 	})
 }

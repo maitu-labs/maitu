@@ -422,3 +422,41 @@ func TestOutdatedAIFallsBackToRule(t *testing.T) {
 		t.Fatalf("model calls = %d", n)
 	}
 }
+
+// 写着“今天”的解读过了零点（北京时间）就不沿用，哪怕还在刷新间隔内；没设 SameDay 的照旧。
+func TestSameDayInsightExpiresAtMidnight(t *testing.T) {
+	model := &fakeModel{configured: true, reply: goodReply}
+	svc, _, d := newService(t, model, 90*time.Minute)
+	k := d.kind(90 * time.Minute)
+	k.Name, k.SameDay = "demo2", true
+	if err := svc.Register(k); err != nil {
+		t.Fatal(err)
+	}
+	beijing := func(day, hh, mm int) time.Time {
+		return time.Date(2026, 12, day, hh, mm, 0, 0, time.FixedZone("CST", 8*3600))
+	}
+	now := beijing(25, 23, 0) // 周五
+	svc.Now = func() time.Time { return now }
+	for _, kind := range []string{"demo", "demo2"} {
+		if in, err := svc.Generate(t.Context(), kind, "post", false); err != nil || in.Mode != ModeAI {
+			t.Fatalf("generate %s = %+v %v", kind, in, err)
+		}
+	}
+	d.set(3000) // 事实变了，只能靠刷新间隔沿用
+	for _, c := range []struct {
+		at         time.Time
+		kind, mode string
+	}{
+		{beijing(25, 23, 59), "demo2", ModeAI},
+		{beijing(26, 0, 1), "demo2", ModeRule},
+		{beijing(26, 0, 1), "demo", ModeAI},
+	} {
+		now = c.at
+		if in, err := svc.Peek(t.Context(), c.kind, "post"); err != nil || in.Mode != c.mode {
+			t.Errorf("%s %s：mode=%s err=%v，应为 %s", c.at.Format("01-02 15:04"), c.kind, in.Mode, err, c.mode)
+		}
+	}
+	if n := model.callCount(); n != 2 {
+		t.Fatalf("Peek 不调模型：%d", n)
+	}
+}
