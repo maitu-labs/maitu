@@ -77,6 +77,7 @@ flowchart TB
 | AI | `internal/ai`（模型客户端）、`ai/facts`（事实包和引用核对）、`ai/insight`（页面上的 AI 解读）、`ai/tools`（只读工具） | 模型调用；工具全部只读 |
 | MCP | `internal/mcpserver` | 把 `ai/tools` 的只读工具提供给外部 AI 客户端 |
 | 存储层 | `internal/store` | 建表、迁移、全部 SQL |
+| 存储测试夹具 | `internal/store/storetest` | 只给测试用：复制一份迁移好的空库再打开，正式代码不许依赖 |
 | 带存储的服务包 | `internal/pmtrade`、`internal/derived`、`internal/derived/ma200`、`internal/importer` | 小块独立功能，直接读写存储 |
 | 插件 | `internal/plugin`（清单、注册表）← `plugin/ext`（进程、协议）← `plugin/market`（插件源、安装、验签） | 外部插件的宿主 |
 | 业务包 | 见下表 | 只做计算，输入输出都是参数 |
@@ -251,6 +252,7 @@ flowchart TB
 | 定时拉数据、后台任务 | `internal/job/<组>_*.go` |
 | 一个计算（指标、打分、统计） | 对应的业务包，写成纯函数；没有合适的包就新建 `internal/<名字>/` |
 | 新表、新查询 | `internal/store/<组>_*.go`；新表在 `store.go` 的迁移列表里加一项，要能重复执行，两种引擎都要能跑 |
+| 要开库的测试 | 用 `storetest.Open(t, 路径, store.Open)`：从零建库在 `-race` 下约 1 秒，复制迁移好的空库约 0.1 秒。只有测建库、迁移、版本号、文件格式的测试才直接调 `store.Open` |
 | 新接口 | `internal/web/<组>_*.go`，在 `routes.go` 登记；前端在 `api/endpoints.ts` 和 `api/types.ts` 加对应的函数和类型 |
 | 接口需要的上游数据 | 在 `internal/job` 取好存库，或在 `internal/job` 提供按需拉取的函数，接口层只调用它 |
 | 给 AI 和 MCP 加工具 | `internal/ai/tools/catalog.go` 声明，`internal/web/ai_tools*.go` 实现；只能读 |
