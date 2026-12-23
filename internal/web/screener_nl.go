@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,20 +56,24 @@ var nlNumberKeys = map[string][2]float64{
 	"pbMin": {-100, 1000}, "pbMax": {-100, 1000},
 	"pePctMax": {0, 100}, "pbPctMax": {0, 100}, "industryPePctMax": {0, 100},
 	"mvMin": {0, 1e6}, "mvMax": {0, 1e6}, // 亿元
-	"amtMin":   {0, 1e8},                               // 万元
+	"priceMin": {0, 1e5}, "priceMax": {0, 1e5}, // 元
+	"chgMin": {-100, 1000}, "chgMax": {-100, 1000}, "turnoverMin": {0, 100}, "turnoverMax": {0, 100}, // %
+	"amtMin": {0, 1e8}, "amtMax": {0, 1e8}, // 万元
 	"ret20Min": {-100, 1000}, "ret20Max": {-100, 1000}, // %
 	"roeMin": {-100, 100}, "divYieldMin": {0, 100}, "profitYoYMin": {-1000, 10000},
 	"debtRatioMax": {0, 100}, "vol20Max": {0, 500},
 }
 
 // nlTextKeys 是允许输出的非数值条件。
-var nlTextKeys = map[string]bool{"kind": true, "aboveMa200": true, "watched": true, "industry": true, "board": true}
+var nlTextKeys = map[string]bool{"kind": true, "aboveMa200": true, "watched": true, "industry": true, "board": true, "prefix": true, "market": true}
 
 // nlKeyLabel 是条件的白话名（“我理解的是”与忽略提示用）。
 var nlKeyLabel = map[string]string{
 	"peMin": "PE(TTM)", "peMax": "PE(TTM)", "pbMin": "PB", "pbMax": "PB", "pePctMax": "5年PE分位", "pbPctMax": "5年PB分位",
 	"industryPePctMax": "行业内PE分位", "mvMin": "总市值", "mvMax": "总市值", "amtMin": "成交额", "ret20Min": "近20日涨跌",
 	"ret20Max": "近20日涨跌", "roeMin": "ROE", "divYieldMin": "股息率", "profitYoYMin": "净利润同比", "debtRatioMax": "负债率",
+	"priceMin": "价格", "priceMax": "价格", "chgMin": "当日涨跌", "chgMax": "当日涨跌", "turnoverMin": "换手率", "turnoverMax": "换手率",
+	"amtMax": "成交额", "prefix": "代码开头", "market": "上市板块",
 	"vol20Max": "20日年化波动", "kind": "证券类别", "aboveMa200": "200日均线", "watched": "只看自选", "industry": "行业", "board": "板块",
 }
 
@@ -274,6 +279,9 @@ func nlWanUnit(v float64, unit string) (float64, bool) {
 	return 0, false
 }
 
+// nlYuanUnit：价格必须带“元”，免得把“股价低于 200 日均线”当成 200 元。
+func nlYuanUnit(v float64, unit string) (float64, bool) { return v, unit == "元" }
+
 // nlRetWindow 是“近 20 个交易日”的说法（涨跌条件只有这一个窗口）。
 const nlRetWindow = `(?:近|最近|过去|前)?(?:20(?:个)?(?:交易日|日|天)|1个?月)(?:内|以来|里|来)?(?:的)?`
 
@@ -284,8 +292,11 @@ var nlMetrics = []nlMetric{
 	{label: "5年PB分位", alts: `(?:pb|市净率)(?:的)?(?:近?5年|历史)?(?:历史)?(?:分位数?|百分位)`, max: "pbPctMax", convert: nlPercentUnit},
 	{label: "PE(TTM)", alts: `(?:动态|滚动)?市盈率(?:\(ttm\)|ttm)?|pe(?:\(ttm\)|ttm)?|p/e`, min: "peMin", max: "peMax", convert: nlRatioUnit},
 	{label: "PB", alts: `市净率|pb|p/b`, min: "pbMin", max: "pbMax", convert: nlRatioUnit},
+	{label: "价格", alts: `最新价|收盘价|股价|现价|价格`, min: "priceMin", max: "priceMax", convert: nlYuanUnit},
+	{label: "换手率", alts: `换手率`, min: "turnoverMin", max: "turnoverMax", defaultMin: true, convert: nlPercentUnit},
+	{label: "当日涨跌", alts: `(?:今天|今日|当天|当日)(?:的)?(?:涨跌幅|涨跌|涨幅|跌幅|涨了|跌了|上涨|下跌)`, min: "chgMin", max: "chgMax", defaultMin: true, convert: nlPercentUnit, signed: true},
 	{label: "总市值", alts: `总市值|市值`, min: "mvMin", max: "mvMax", defaultMin: true, convert: nlYiUnit},
-	{label: "成交额", alts: `(?:日|当日|每日|今日)?成交(?:金)?额`, min: "amtMin", defaultMin: true, convert: nlWanUnit},
+	{label: "成交额", alts: `(?:日|当日|每日|今日)?成交(?:金)?额`, min: "amtMin", max: "amtMax", defaultMin: true, convert: nlWanUnit},
 	{label: "股息率", alts: `股息收益率|股息率|股息|分红率|息率`, min: "divYieldMin", defaultMin: true, convert: nlPercentUnit},
 	{label: "ROE", alts: `roe|净资产收益率`, min: "roeMin", defaultMin: true, convert: nlPercentUnit},
 	{label: "净利润同比", alts: `净利润同比(?:增长率?|增速)?|净利润(?:增长率?|增速)|净利(?:润)?(?:增长率?|增速)|利润(?:增长率?|增速)|业绩(?:增长率?|增速)`, min: "profitYoYMin", defaultMin: true, convert: nlPercentUnit},
@@ -373,9 +384,11 @@ var nlUnsupported = []struct {
 	re     *regexp.Regexp
 	reason string
 }{
+	// 其他以元计的说法（每股收益、分红、目标价等）不是股价，带数字一起忽略。
+	{regexp.MustCompile(`(?:每股(?:收益|盈利|净资产|分红|股利|派息|现金流|未分配利润|公积金)?|收益|盈利|净资产|分红|派息|派现|股息|股利|eps|(?:目标|发行|行权|成本|转股|增发|定增|回购|买入|建议|合理|涨停|跌停|开盘|最高|最低)(?:股价|价格|价)|均价|昨收)(?:的)?(?:在|约|大约|大概|为|是|要)*(?:` + nlGE + `|` + nlLE + `)?` + nlNum + `(?:(?:元|块)?(?:到|至|-|~)` + nlNum + `)?(?:元|块)钱?(?:左右|上下|附近|之间|` + nlGE + `|` + nlLE + `)*`), "选股页只能按股价筛，这项暂不支持，已忽略"},
 	{regexp.MustCompile(`(?:剔除|排除|去掉|不要|非)\s*\*?st(?:股)?|\*?st股?`), "选股页暂不支持按 ST 过滤（多因子回测里可以剔除 ST），已忽略"},
 	{regexp.MustCompile(`(?:近|最近|过去)?(?:(?:[2-9]|1[0-9]|[3-9][0-9]|[1-9][0-9]{2,})(?:个)?(?:交易日|日|天)|(?:[2-9]|1[0-2])个?月|(?:1|半|[2-9])年|(?:1|[2-9])?周)(?:内|以来|里|来)?(?:的)?(?:涨跌幅|涨跌|涨幅|跌幅|涨了|跌了|上涨|下跌|没怎么跌|没跌|大涨|大跌)(?:在)?(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:(?:到|至|-|~)` + nlNum + nlUnit + `(?:之间)?)?(?:` + nlGE + `|` + nlLE + `)?)?`), "涨跌条件只支持近 20 个交易日，已忽略"},
-	{regexp.MustCompile(`(?:换手率|量比|市销率|peg|毛利率|营收增速|营业收入|现金流|北向|主力|资金流入|机构持仓|分析师)(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:` + nlGE + `|` + nlLE + `)?)?`), "选股页还没有这项数据，暂不支持，已忽略"},
+	{regexp.MustCompile(`(?:量比|市销率|peg|毛利率|营收增速|营业收入|现金流|北向|主力|资金流入|机构持仓|分析师)(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:` + nlGE + `|` + nlLE + `)?)?`), "选股页还没有这项数据，暂不支持，已忽略"},
 }
 
 // nlFiller 是可以忽略的连接词与客套话。
@@ -421,12 +434,15 @@ func nlCmp(s string) int {
 
 // applyMetric 把一次数值匹配写进条件；返回 false 表示这次匹配不适用（单位不对、方向不支持）。
 func (p *nlParser) applyMetric(m nlMetric, word, phrase string, cmp int, v1 float64, u1 string, v2 *float64, u2 string) bool {
+	if v2 != nil && u1 == "" && u2 == "元" { // “股价 3 到 5 元”
+		u1 = u2
+	}
 	a, ok := m.convert(v1, u1)
 	if !ok {
 		return false
 	}
 	drop := m.signed && (strings.Contains(word, "跌幅") || strings.Contains(word, "跌了") || strings.Contains(word, "下跌")) && !strings.Contains(word, "涨跌")
-	if m.signed && !strings.Contains(word, "20") && !strings.Contains(word, "月") {
+	if m.min == "ret20Min" && !strings.Contains(word, "20") && !strings.Contains(word, "月") {
 		defer func() {
 			for _, k := range []string{m.min, m.max} {
 				if p.res.Phrases[k] == phrase && p.res.Notes[k] == "" {
@@ -780,6 +796,7 @@ func nlParseRules(text string, boards []store.BoardWithCount) (*screenerNLResult
 		Notes: map[string]string{}, Boards: map[string]nlBoard{}, Ignored: []nlIgnored{}, Mode: "rule"}
 	p := &nlParser{text: nlNormalize(text), res: res, boards: boards}
 	p.parseUnsupported()
+	p.parseListing()
 	p.parseMetrics()
 	p.parseVague()
 	p.parseBoards()
@@ -821,8 +838,23 @@ func nlUnderstood(res *screenerNLResult) string {
 	if f["board"] != "" {
 		parts = append(parts, "板块："+boardName(f["board"]))
 	}
+	if f["prefix"] != "" {
+		parts = append(parts, "代码 "+strings.Join(screen.SplitList(f["prefix"]), "、")+" 开头")
+	}
+	if f["market"] != "" {
+		var names []string
+		for _, m := range screen.Markets {
+			if slices.Contains(screen.SplitList(f["market"]), m.Key) {
+				names = append(names, m.Label)
+			}
+		}
+		parts = append(parts, strings.Join(names, "、"))
+	}
+	rng("价格", "priceMin", "priceMax", " 元")
+	rng("当日涨跌", "chgMin", "chgMax", "%")
+	rng("换手率", "turnoverMin", "turnoverMax", "%")
 	rng("总市值", "mvMin", "mvMax", " 亿")
-	rng("成交额", "amtMin", "", " 万")
+	rng("成交额", "amtMin", "amtMax", " 万")
 	rng("PE(TTM)", "peMin", "peMax", " 倍")
 	rng("PB", "pbMin", "pbMax", "")
 	rng("5年PE分位", "", "pePctMax", "%")
@@ -854,7 +886,9 @@ func nlUnderstood(res *screenerNLResult) string {
 const nlModelSystem = `你是 A 股选股条件解析器。用户的一句话里有一部分规则解析不了，请把这部分翻译成选股条件。
 只能使用下列条件键（数值一律是数字，不带单位）：
 peMin/peMax 市盈率 PE(TTM) 倍数；pbMin/pbMax 市净率；pePctMax/pbPctMax PE/PB 在自己近 5 年的分位上限（0–100）；
-industryPePctMax 行业内 PE 分位上限（0–100）；mvMin/mvMax 总市值（亿元）；amtMin 当日成交额下限（万元）；
+industryPePctMax 行业内 PE 分位上限（0–100）；mvMin/mvMax 总市值（亿元）；amtMin/amtMax 最近交易日成交额（万元）；
+priceMin/priceMax 价格（元）；chgMin/chgMax 当日涨跌幅（%，跌为负）；turnoverMin/turnoverMax 换手率（%）；
+prefix 代码开头几位数字（如 "00"）；market 上市板块 "main" 主板 / "chinext" 创业板 / "star" 科创板 / "bse" 北交所；
 ret20Min/ret20Max 近 20 个交易日涨跌幅（%，跌为负）；roeMin ROE 下限（%）；divYieldMin 股息率下限（%）；
 profitYoYMin 净利润同比下限（%）；debtRatioMax 资产负债率上限（%）；vol20Max 20 日年化波动上限（%）；
 aboveMa200 "1" 站上 200 日均线 / "0" 低于；kind "stock" 或 "fund"；watched true 只看自选；
@@ -915,6 +949,16 @@ func nlValidValue(key string, raw json.RawMessage) (string, bool) {
 		if json.Unmarshal(raw, &s) == nil && (s == "stock" || s == "fund") {
 			return s, true
 		}
+	case "prefix", "market":
+		var s string
+		if json.Unmarshal(raw, &s) != nil || strings.TrimSpace(s) == "" {
+			return "", false
+		}
+		f := screen.Filter{Prefix: s}
+		if key == "market" {
+			f = screen.Filter{Market: s}
+		}
+		return strings.Join(screen.SplitList(s), ","), f.Check() == nil
 	case "watched":
 		var b bool
 		if json.Unmarshal(raw, &b) == nil && b {

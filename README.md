@@ -41,7 +41,7 @@
 
 ### 6. Web AI 投研副驾 & 标准 MCP 只读服务端
 - **网页一站式配置（告别环境变量）**：在「系统设置 → AI」里填写任意 OpenAI 兼容接口的接口地址（通常以 /v1 结尾）、模型 id 和 API Key，不预置任何厂商；没配置模型时各处显示规则摘要，照常可用；API Key 独立持久化并全程脱敏（只进不出、换主机须重填、保存即热生效），支持连通性测试与每日配额限制。“思考档位”默认关闭：短任务（资讯打标、一句话建策略/选股、盘后简报、白话解读）固定关闭思考，只有副驾、调仓提案排雷、个股诊断、复盘医生、回测收益解释跟随设置；按接口地址识别常见服务商发对应的思考参数，服务商不接受时自动退一级并记住，另有“附加请求参数（JSON）”兜底。
-- **统一 19 个只读本地投研工具**：多轮 Tool Calling + SSE 流式编排，外部文本统一隔离包裹防 Prompt Injection，绝不暴露下单或写配置权限：
+- **统一 19 个只读本地投研工具**：多轮 Tool Calling + SSE 流式编排，外部文本统一隔离包裹防 Prompt Injection，绝不暴露下单或写配置权限（`query_screener` 可按价格、涨跌幅、成交额、换手率、市值、PE 区间与代码前缀、上市板块筛选，返回总数并可翻页）：
   - `get_market_overview` / `get_stock_profile` / `get_stock_news_and_events` / `get_stock_research_and_qa`
   - `query_screener` / `get_portfolio_and_sim` / `get_crypto_derivatives` / `get_macro_snapshot`
   - `run_custom_backtest_preview` / `run_multifactor_preview` / `search_research_notes`

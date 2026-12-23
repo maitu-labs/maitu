@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -129,7 +130,7 @@ func TestNLRulesReportUnsupportedAndLeftovers(t *testing.T) {
 	if _, ok := res.Filters["ret20Min"]; ok {
 		t.Fatalf("60-day window must not become ret20: %v", res.Filters)
 	}
-	if len(res.Ignored) != 3 || len(left) != 0 {
+	if res.Filters["turnoverMin"] != "5" || len(res.Ignored) != 2 || len(left) != 0 {
 		t.Fatalf("ignored=%+v leftover=%q", res.Ignored, left)
 	}
 	for _, ig := range res.Ignored {
@@ -149,6 +150,100 @@ func TestNLRulesReportUnsupportedAndLeftovers(t *testing.T) {
 	}
 	if res, _ := nlParseRules("帮我找一下", boards); !strings.HasPrefix(nlUnderstood(res), "没有识别出") {
 		t.Fatalf("empty understood: %q", nlUnderstood(res))
+	}
+}
+
+// 价格、代码开头与上市板块：约数按上下各 12.5% 取区间；“股价低于 200 日均线”不能当成 200 元。
+func TestNLRulesPricePrefixAndMarket(t *testing.T) {
+	boards := nlTestBoards(true)
+	for text, want := range map[string]map[string]string{
+		"4元左右、00开头的主板股票":    {"priceMin": "3.5", "priceMax": "4.5", "prefix": "00", "market": "main"},
+		"股价在3到5元之间的创业板":     {"priceMin": "3", "priceMax": "5", "market": "chinext"},
+		"股价不超过10元，今日涨幅大于3%": {"priceMax": "10", "chgMin": "3"},
+		"股价低于200日均线":        {"aboveMa200": "0"},
+		"科创板和北交所":           {"market": "star,bse"},
+	} {
+		res, left := nlParseRules(text, boards)
+		delete(res.Filters, "kind")
+		if !maps.Equal(res.Filters, want) || len(left) != 0 {
+			t.Errorf("%q: filters=%v leftover=%q, want %v", text, res.Filters, left, want)
+		}
+		if !nlFiltersValid(res.Filters) {
+			t.Errorf("%q: filters fail validation", text)
+		}
+	}
+}
+
+// 排除板块换成选其余板块；说不清或排除后不剩的不设条件，列为已忽略。
+func TestNLRulesExcludeMarkets(t *testing.T) {
+	boards := nlTestBoards(true)
+	for text, want := range map[string]string{
+		"不要创业板":            "main,star,bse",
+		"剔除科创板和北交所":        "main,chinext",
+		"非主板":              "chinext,star,bse",
+		"不含北交所的股票":         "main,chinext,star",
+		"不要创业板、科创板、北交所":    "main",
+		"除了创业板以外":          "main,star,bse",
+		"主板以外的":            "chinext,star,bse",
+		"创业板和科创板都不要":       "main,bse",
+		"创业板，科创板都不要":       "main,bse",
+		"北交所除外":            "main,chinext,star",
+		"不看好科创板":           "main,chinext,bse",
+		"我没有创业板权限":         "main,star,bse",
+		"要主板，不要创业板":        "main",
+		"只要主板":             "main",
+		"特别看主板":            "main",
+		"有没有主板的股票":         "main",
+		"剔除ST的创业板":         "chinext",
+		"主板和创业板":           "main,chinext",
+		"不要创业板，主板":         "", // 只隔逗号，说不清主板是要还是不要
+		"不限主板":             "",
+		"不要主板以外的":          "",
+		"不要主板、创业板、科创板、北交所": "",
+	} {
+		res, _ := nlParseRules(text, boards)
+		if res.Filters["market"] != want {
+			t.Errorf("%q: market=%q, want %q", text, res.Filters["market"], want)
+		}
+		if want == "" && len(res.Ignored) != 1 {
+			t.Errorf("%q: must explain what was ignored: %+v", text, res.Ignored)
+		}
+	}
+	res, left := nlParseRules("4元左右，不要创业板", boards)
+	if !strings.Contains(res.Notes["market"], "只选主板、科创板、北交所") || !strings.Contains(nlUnderstood(res), "主板、科创板、北交所") || len(left) != 0 {
+		t.Errorf("notes=%v understood=%q leftover=%q", res.Notes, nlUnderstood(res), left)
+	}
+}
+
+// 其他以元计的说法不是股价；“低于 4 元左右”按上限；指数名不是上市板块。
+func TestNLRulesAboutPriceAndIndexNames(t *testing.T) {
+	boards := nlTestBoards(true)
+	for text, want := range map[string]map[string]string{
+		"每股收益4元左右":        {},
+		"分红1元左右":          {},
+		"目标价20元左右":        {},
+		"回购价格不超过10元":      {},
+		"发行价格在3到5元之间":     {},
+		"涨停价4元左右":         {},
+		"低于4元左右":          {"priceMax": "4"},
+		"股价低于4元左右":        {"priceMax": "4"},
+		"股价不低于4元左右":       {"priceMin": "4"},
+		"帮我找4元左右的股票":      {"priceMin": "3.5", "priceMax": "4.5"},
+		"分红1元左右，股价10元左右":  {"priceMin": "8.75", "priceMax": "11.25"},
+		"创业板指成分股":         {},
+		"科创板50":           {},
+		"创业板指数":           {},
+		"科创板，市值50亿以上":     {"market": "star", "mvMin": "50"},
+		"市值50亿以上的科创板50成分": {"mvMin": "50"},
+	} {
+		res, left := nlParseRules(text, boards)
+		delete(res.Filters, "kind")
+		if !maps.Equal(res.Filters, want) {
+			t.Errorf("%q: filters=%v, want %v", text, res.Filters, want)
+		}
+		if len(want) == 0 && len(res.Ignored)+len(left) == 0 {
+			t.Errorf("%q: silently dropped", text)
+		}
 	}
 }
 
@@ -174,6 +269,8 @@ func TestNLWhitelistMatchesScreenFromQuery(t *testing.T) {
 	q.Set("industry", "银行")
 	q.Set("board", "芯片")
 	q.Set("kind", "stock")
+	q.Set("prefix", "00")
+	q.Set("market", "main")
 	f := screen.FromQuery(q)
 	raw, _ := json.Marshal(f)
 	var parsed map[string]any
@@ -195,7 +292,7 @@ func TestNLWhitelistMatchesScreenFromQuery(t *testing.T) {
 			t.Errorf("missing label for %s", k)
 		}
 	}
-	if nlFiltersValid(map[string]string{"turnoverMin": "5"}) {
+	if nlFiltersValid(map[string]string{"volRatioMin": "5"}) {
 		t.Fatal("unknown key must be rejected")
 	}
 }
@@ -207,7 +304,7 @@ func TestNLModelOutputIsValidatedAndClipped(t *testing.T) {
 		t.Fatalf("leftover %q", left)
 	}
 	out, err := nlParseModelOutput("```json\n" + `{"conditions":[
-		{"phrase":"换手活跃","key":"turnoverMin","value":3},
+		{"phrase":"换手活跃","key":"volRatioMin","value":3},
 		{"phrase":"换手活跃","key":"divYieldMin","value":500},
 		{"phrase":"市净率小于2","key":"pbMax","value":5},
 		{"phrase":"编造的片段","key":"roeMin","value":"12"},
@@ -228,7 +325,7 @@ func TestNLModelOutputIsValidatedAndClipped(t *testing.T) {
 	if _, ok := res.Filters["divYieldMin"]; ok {
 		t.Fatal("out-of-range value must be dropped")
 	}
-	if _, ok := res.Filters["turnoverMin"]; ok {
+	if _, ok := res.Filters["volRatioMin"]; ok {
 		t.Fatal("unknown key must be dropped")
 	}
 	if res.Filters["board"] != "881385" || res.Sources["board"] != "ai" {
@@ -296,7 +393,7 @@ func TestScreenerNLModelPathBudgetAndCache(t *testing.T) {
 	model = &chatModel{respond: func(n int, w http.ResponseWriter, _ *http.Request) {
 		reply := "我觉得应该选银行"
 		if n == 1 {
-			reply = "```json\n" + `{"conditions":[{"phrase":"换手活跃","key":"amtMin","value":50000},{"phrase":"换手活跃","key":"turnoverMin","value":3}],
+			reply = "```json\n" + `{"conditions":[{"phrase":"换手活跃","key":"amtMin","value":50000},{"phrase":"换手活跃","key":"volRatioMin","value":3}],
 				"unsupported":[{"phrase":"管理层靠谱","reason":"没有管理层数据"}]}` + "\n```"
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"model": "chat-model", "choices": []any{map[string]any{"message": map[string]any{"content": reply}}},
@@ -322,7 +419,7 @@ func TestScreenerNLModelPathBudgetAndCache(t *testing.T) {
 		res.Filters["mvMin"] != "100" || res.Sources["mvMin"] != "rule" || res.Fallback != "" {
 		t.Fatalf("model result %+v", res)
 	}
-	if _, ok := res.Filters["turnoverMin"]; ok {
+	if _, ok := res.Filters["volRatioMin"]; ok {
 		t.Fatal("unknown key from the model must be dropped")
 	}
 	if !strings.Contains(fmt.Sprint(res.Ignored), "没有管理层数据") {

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Bot, CheckCircle2, Loader2, MessageSquarePlus, NotebookPen, Send, Square, Trash2, User, Wrench, XCircle } from 'lucide-react'
+import { Bot, CheckCircle2, Loader2, MessageSquarePlus, NotebookPen, Send, SlidersHorizontal, Square, Trash2, User, Wrench, XCircle } from 'lucide-react'
 import { api, type AISessionInfo } from '../api'
 import { aiSessionWhen, toolLabel, type ChatTool } from '../aiChat'
 import { useConfirm, useToast } from './Feedback'
 import { AI_MODEL_SETTINGS_HREF } from '../settingsTab'
+import { pageHref } from '../navigationModel'
+import { screenerLinks } from '../screener/nlModel'
 import { SafeMarkdown } from './SafeMarkdown'
 import type { ChatMessage } from './useAIChat'
 
@@ -176,6 +178,11 @@ export function AIMessages({ messages, onSaveNote }: { messages: ChatMessage[]; 
               <ToolBadges tools={m.tools} />
               {m.content ? <SafeMarkdown text={m.content} /> : m.streaming ? <div className="flex items-center gap-1.5 text-xs text-[var(--ink-3)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />思考中…</div> : null}
               {m.streaming && m.content && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-[var(--accent)] align-middle" aria-hidden />}
+              {!m.streaming && screenerLinks(m.tools).map((link) => (
+                <a key={link.query} href={pageHref('screener', link.query)} className="btn btn-ghost mt-1.5 h-auto min-h-7 max-w-full justify-start gap-1.5 px-2 py-1 text-xs no-underline" data-screener-link="">
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden /><span className="min-w-0 text-left break-words whitespace-normal">在选股页打开：{link.label || '全部股票'}</span>
+                </a>
+              ))}
               <ErrorLine message={m} />
               {onSaveNote && !m.streaming && m.content && !m.error && !m.stopped && (
                 <div className="mt-1.5 flex justify-end">

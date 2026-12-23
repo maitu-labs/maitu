@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/screen"
 )
 
 // Backend 是工具读取数据的只读后端（由 internal/web 用现有查询能力实现）。
@@ -57,6 +58,17 @@ type ScreenerQuery struct {
 	DebtRatioMax     *float64 `json:"debtRatioMax,omitempty"`
 	MVMin            *float64 `json:"mvMin,omitempty"`
 	MVMax            *float64 `json:"mvMax,omitempty"`
+	PriceMin         *float64 `json:"priceMin,omitempty"`
+	PriceMax         *float64 `json:"priceMax,omitempty"`
+	ChgMin           *float64 `json:"chgMin,omitempty"`
+	ChgMax           *float64 `json:"chgMax,omitempty"`
+	AmtMin           *float64 `json:"amtMin,omitempty"`
+	AmtMax           *float64 `json:"amtMax,omitempty"`
+	TurnoverMin      *float64 `json:"turnoverMin,omitempty"`
+	TurnoverMax      *float64 `json:"turnoverMax,omitempty"`
+	Vol20Max         *float64 `json:"vol20Max,omitempty"`
+	Prefix           string   `json:"prefix,omitempty"`
+	Market           string   `json:"market,omitempty"`
 	Ret20Min         *float64 `json:"ret20Min,omitempty"`
 	Ret20Max         *float64 `json:"ret20Max,omitempty"`
 	AboveMA200       *bool    `json:"aboveMa200,omitempty"`
@@ -64,6 +76,23 @@ type ScreenerQuery struct {
 	Sort             string   `json:"sort,omitempty"`
 	Asc              bool     `json:"asc,omitempty"`
 	Limit            int      `json:"limit,omitempty"`
+	Offset           int      `json:"offset,omitempty"`
+}
+
+// Filter 换成选股页同一套筛选条件。
+func (q ScreenerQuery) Filter() screen.Filter {
+	f := screen.Filter{
+		Kind: q.Kind, Q: q.Keyword, Industry: q.Industry, Board: q.Concept, Prefix: q.Prefix, Market: q.Market, Watched: q.WatchedOnly,
+		PriceMin: q.PriceMin, PriceMax: q.PriceMax, ChgMin: q.ChgMin, ChgMax: q.ChgMax, AmtMin: q.AmtMin, AmtMax: q.AmtMax,
+		TurnoverMin: q.TurnoverMin, TurnoverMax: q.TurnoverMax, MVMin: q.MVMin, MVMax: q.MVMax,
+		PEMin: q.PEMin, PEMax: q.PEMax, PBMin: q.PBMin, PBMax: q.PBMax, PEPctMax: q.PEPctMax, PBPctMax: q.PBPctMax, IndustryPEPctMax: q.IndustryPEPctMax,
+		ROEMin: q.ROEMin, DivYieldMin: q.DivYieldMin, ProfitYoYMin: q.ProfitYoYMin, DebtRatioMax: q.DebtRatioMax,
+		Ret20Min: q.Ret20Min, Ret20Max: q.Ret20Max, Vol20Max: q.Vol20Max,
+	}
+	if q.AboveMA200 != nil {
+		f.AboveMA200 = map[bool]string{true: "1", false: "0"}[*q.AboveMA200]
+	}
+	return f
 }
 
 // PortfolioQuery 指定要展开的组合或模拟账户（0 表示只列清单）。
@@ -84,7 +113,7 @@ var ReadOnlyToolNames = []string{
 }
 
 const (
-	maxScreenerRows   = 20
+	maxScreenerRows   = 100 // 实际给多少行还受单工具字节上限约束（见 internal/web/ai_tools_screener.go）
 	maxMultiFactorPer = 36
 	// 带选股筛选条件时每期还要重建一次全市场选股截面，只读试算的期数上限更低
 	maxMultiFactorScreenPer = 18
@@ -93,7 +122,7 @@ const (
 var (
 	stockCode   = regexp.MustCompile(`^[0-9]{6}$`)
 	cryptoPair  = regexp.MustCompile(`^[A-Z0-9]{2,15}USDT$`)
-	screenSorts = []string{"mv", "pe", "pb", "pePct", "pbPct", "roe", "divYieldTtm", "profitYoY", "debtRatio", "vol20", "ret20", "ret60", "distMa200", "amount", "industryPePct", "industryPbPct", "close"}
+	screenSorts = []string{"mv", "pe", "pb", "pePct", "pbPct", "roe", "divYieldTtm", "profitYoY", "debtRatio", "vol20", "ret20", "ret60", "distMa200", "amount", "industryPePct", "industryPbPct", "price", "close", "chg", "turnover"}
 	qaParts     = []string{"reports", "qa", "lhb"}
 )
 
@@ -203,11 +232,21 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 			},
 		},
 		Tool{
-			Name:        "query_screener",
-			Description: "本地全市场选股器：按估值（PE/PB 及 5 年分位、行业内分位）、财报（ROE/股息率/利润增速/负债率）、市值（亿元）、近 20 日涨跌（%）、MA200、通达信行业/概念筛选并排序，返回 TopN（最多 20 条）。",
+			Name: "query_screener",
+			Description: "本地全市场选股器：按价格、当日涨跌幅、成交额、换手率、市值、PE/PB 区间，代码前缀、上市板块（主板/创业板/科创板/北交所），估值分位、财报（ROE/股息率/利润增速/负债率）、近 20 日涨跌、MA200、通达信行业/概念筛选，可按任一列升降序排列。" +
+				"返回 total（符合条件的总数）与 summary（共 N 只，已给 M 只）；没列全时条件不变、用 nextOffset 作 offset 继续取。上下限都含端点。" +
+				"价格不复权：盘中是实时价，否则是最近收盘价，priceBasis 与 priceTime 写明口径和时间；备注列标出停牌或当天无成交的股票。" +
+				"“4 元左右、00 开头的主板”应传 priceMin=3.5、priceMax=4.5、prefix=\"00\"、market=\"main\"，不要排序后人工翻找。",
 			Parameters: schema(`{"type":"object","properties":{
 "kind":{"type":"string","enum":["stock","fund","all"],"description":"默认 stock"},
-"keyword":{"type":"string","description":"代码或名称片段"},
+"keyword":{"type":"string","description":"代码或名称片段（按代码开头筛用 prefix）"},
+"priceMin":{"type":"number","minimum":0,"description":"价格下限（元，不复权）"},"priceMax":{"type":"number","minimum":0},
+"prefix":{"type":"string","description":"代码前缀，如 00；多个用逗号分隔"},
+"market":{"type":"string","description":"上市板块：main 主板 / chinext 创业板 / star 科创板 / bse 北交所，多个用逗号分隔"},
+"chgMin":{"type":"number","description":"当日涨跌幅下限（%）"},"chgMax":{"type":"number"},
+"amtMin":{"type":"number","description":"最近交易日成交额下限（万元）"},"amtMax":{"type":"number"},
+"turnoverMin":{"type":"number","description":"最近交易日换手率下限（%）"},"turnoverMax":{"type":"number"},
+"vol20Max":{"type":"number","description":"20 日年化波动上限（%）"},
 "industry":{"type":"string","description":"通达信行业名或代码"},
 "concept":{"type":"string","description":"通达信概念/板块名或代码"},
 "peMin":{"type":"number"},"peMax":{"type":"number"},"pbMin":{"type":"number"},"pbMax":{"type":"number"},
@@ -218,9 +257,10 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 "mvMin":{"type":"number","description":"总市值下限（亿元）"},"mvMax":{"type":"number"},
 "ret20Min":{"type":"number","description":"近 20 日涨跌幅下限（%）"},"ret20Max":{"type":"number"},
 "aboveMa200":{"type":"boolean"},"watchedOnly":{"type":"boolean","description":"仅自选"},
-"sort":{"type":"string","enum":["mv","pe","pb","pePct","pbPct","roe","divYieldTtm","profitYoY","debtRatio","vol20","ret20","ret60","distMa200","amount","industryPePct","industryPbPct","close"]},
+"sort":{"type":"string","enum":["mv","pe","pb","pePct","pbPct","roe","divYieldTtm","profitYoY","debtRatio","vol20","ret20","ret60","distMa200","amount","industryPePct","industryPbPct","price","close","chg","turnover"],"description":"默认 mv 总市值；price 价格，chg 当日涨跌幅，amount 成交额，turnover 换手率"},
 "asc":{"type":"boolean","description":"升序，默认降序"},
-"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
+"limit":{"type":"integer","minimum":1,"maximum":100,"description":"每页条数，默认 50；一次装不下时会少给并写明"},
+"offset":{"type":"integer","minimum":0,"description":"从第几只之后开始（翻页用上次的 nextOffset）"}},"additionalProperties":false}`),
 			Execute: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var q ScreenerQuery
 				if err := DecodeArgs(args, &q); err != nil {
@@ -241,7 +281,14 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 						return nil, &ArgError{Msg: "关键词过长"}
 					}
 				}
-				q.Limit = clampInt(q.Limit, 10, 1, maxScreenerRows)
+				f := q.Filter()
+				if err := f.Validate(); err != nil {
+					return nil, &ArgError{Msg: err.Error()}
+				}
+				if q.Offset < 0 {
+					return nil, &ArgError{Msg: "offset 不能为负"}
+				}
+				q.Limit = clampInt(q.Limit, 50, 1, maxScreenerRows)
 				return b.QueryScreener(ctx, q)
 			},
 		},
@@ -419,6 +466,8 @@ func multiFactorTool(b Backend) Tool {
 "q":{"type":"string","description":"代码/名称关键字"},"industry":{"type":"string","description":"通达信行业代码或名称"},"board":{"type":"string","description":"通达信行业/概念板块代码或名称"},
 "peMin":{"type":"number"},"peMax":{"type":"number"},"pbMin":{"type":"number"},"pbMax":{"type":"number"},
 "pePctMax":{"type":"number","description":"近 5 年 PE 分位上限 0–100"},"pbPctMax":{"type":"number","description":"近 5 年 PB 分位上限 0–100"},"industryPePctMax":{"type":"number","description":"行业内 PE 分位上限 0–100"},
+"priceMin":{"type":"number","description":"当日不复权收盘价下限（元）"},"priceMax":{"type":"number"},"chgMin":{"type":"number","description":"当日涨跌幅下限（%）"},"chgMax":{"type":"number"},
+"turnoverMin":{"type":"number","description":"换手率下限（%）"},"turnoverMax":{"type":"number"},"prefix":{"type":"string","description":"代码前缀，如 00"},"market":{"type":"string","description":"main 主板 / chinext 创业板 / star 科创板 / bse 北交所，多个用逗号分隔"},
 "mvMin":{"type":"number","description":"总市值下限（亿元）"},"mvMax":{"type":"number"},"ret20Min":{"type":"number","description":"前 20 日涨跌下限（%）"},"ret20Max":{"type":"number"},
 "roeMin":{"type":"number"},"divYieldMin":{"type":"number"},"profitYoYMin":{"type":"number"},"debtRatioMax":{"type":"number"},"vol20Max":{"type":"number","description":"20 日年化波动上限（%）"},
 "aboveMa200":{"type":"string","enum":["1","0"],"description":"1 站上 MA200，0 位于下方"},"watched":{"type":"boolean","description":"仅自选（按当前自选清单）"}},"additionalProperties":false}},"required":["from","weights"],"additionalProperties":false}`),
