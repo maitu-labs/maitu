@@ -236,6 +236,13 @@ func TestMyDayNoTrade(t *testing.T) {
 			t.Fatalf("推送 = %v", it)
 		}
 	}
+	// 停牌的不推价格：接口给“停牌”，几秒后的推送不能把它盖成“10.20 0.00%”
+	halted := f.quotes["600000"]
+	halted.Halted = true
+	f.quotes["600000"] = halted
+	if items := f.srv.mydayQuotes(t.Context()); len(items) != 1 || items[0]["code"] != "510300" {
+		t.Fatalf("停牌的不推：%v", items)
+	}
 	md := &mydayResponse{AsOf: "2026-12-23T10:00:00+08:00", Counts: map[string]int{"mine": 1, "flagged": 1}, Rows: []mydayRow{{Group: mydayGroupWatch, Code: "160105", Pct: fp(0), NoTrade: true, Flagged: true, QuoteTime: "2026-12-23 09:59:00"}}}
 	if m, _ := briefMineFrom(md); m.Top[0].Pct != nil {
 		t.Fatalf("速览不写零成交的 0.00%%：%v", *m.Top[0].Pct)

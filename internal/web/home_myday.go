@@ -997,8 +997,8 @@ func (s *Server) mydayQuotes(ctx context.Context) []map[string]any {
 	out := make([]map[string]any, 0, len(quotes))
 	for _, m := range mine {
 		q, ok := quotes[m.Kind+":"+m.Code]
-		if !ok || q.Price <= 0 {
-			continue
+		if !ok || q.Price <= 0 || q.Halted {
+			continue // 停牌的行写“停牌”，推昨收价会把它盖成 0.00%
 		}
 		item := map[string]any{"kind": m.Kind, "code": m.Code, "price": q.Price, "preClose": q.PreClose, "time": q.Time}
 		if q.PreClose > 0 {

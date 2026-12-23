@@ -68,8 +68,8 @@
   /* 手机宽度：顶栏放不下时刻（悬停和读屏文字里仍有），间距收紧，390 宽不横向溢出。 */
   @media (max-width: 639px) {
     .status-capsule-clock { display: none; }
-    .status-capsule { padding: 0 7px; }
-    .shell-utils { gap: 4px; }
+    .status-capsule { gap: 4px; padding: 0 7px; }
+    .shell-utils, .topbar-right { gap: 4px; }
   }
   .status-capsule-warn.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
   .status-capsule-job { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); }
