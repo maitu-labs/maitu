@@ -752,7 +752,7 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 			// 指数阶段做过一轮仍有缺的（多半是境外行情源连不上）：初始化期间不算异常，例行同步之后会自动再试。
 			for _, key := range []string{job.HealthDomainCNIndices, job.HealthDomainGlobal} {
 				if _, ok := busy[key]; !ok {
-					busy[key] = "这次没有取全，例行同步之后自动再试"
+					busy[key] = "还没有全部更新到最新，之后会自动再试"
 				}
 			}
 		}
