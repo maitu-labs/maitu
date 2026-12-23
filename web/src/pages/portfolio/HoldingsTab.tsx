@@ -8,6 +8,8 @@ import { quoteKey, quoteStore, useQuoteFeed, useQuoteSnap } from '../../hooks/qu
 import { useStreamStatus } from '../../hooks/streamHub'
 import { useQuery } from '../../hooks/useQuery'
 import { liveFeedCap, liveFeedItems, liveFeedState } from '../../screener/liveModel'
+import { noTradeNote } from '../../quoteChange'
+import { beijingDate } from '../../tdxView'
 import { SecName } from '../../ui/SecName'
 import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip } from '../../ui/Term'
@@ -16,7 +18,7 @@ import { FlashCell } from '../../ui/FlashCell'
 import { EmptyState } from '../../ui/StateViews'
 import { readStorage, writeStorage } from '../../safeStorage'
 import {
-  basisBadge, basisTip, feedNote, groupHoldingsBySource, holdingSources, matchDateText, priceHeader, shownPrice, sourceText, atCloseNote, atCloseTip, atCloseWhy, AT_CLOSE_TEXT, type AtCloseReason,
+  basisBadge, basisTip, feedNote, groupHoldingsBySource, holdingSources, matchDateText, priceHeader, shownChange, shownPrice, sourceText, atCloseNote, atCloseTip, atCloseWhy, AT_CLOSE_TEXT, type AtCloseReason,
 } from './portfolioModel'
 
 const simDir = (x: number | null | undefined) => dir(x, 0.005)
@@ -251,7 +253,8 @@ function LiveHoldingRow({ p, lr, src, equity, subscribed, stalled, basis, trade 
   const snap = useQuoteSnap(subscribed ? quoteKey(p.kind, p.code) : null)
   const shown = shownPrice(live ? snap : null, stalled, lr)
   const digits = priceDigits(p.kind)
-  const dayPct = shown.price != null && shown.preClose != null && shown.preClose > 0 ? shown.price / shown.preClose - 1 : null
+  const change = shownChange(p.kind, shown, snap, lr)
+  const dayPct = change.state === 'value' ? change.pct : null
   const reason: AtCloseReason = lr?.reason ?? (shown.suspect ? 'suspect' : snap?.halted ? 'halted' : 'missing')
   const why = AT_CLOSE_TEXT[reason]
   const whyTip = atCloseWhy(reason)
@@ -278,7 +281,11 @@ function LiveHoldingRow({ p, lr, src, equity, subscribed, stalled, basis, trade 
         title={[atCloseRow ? `按上一个收盘价 ${fmtNumber(p.price, digits)}（${p.priceDate}）计` : '', weight != null ? `占${live ? '盘中估算' : ''}总资产 ${pct(weight, 1)}` : ''].filter(Boolean).join('；') || undefined}>
         {lr?.value != null ? <span className={atCloseRow ? 'text-[var(--ink-2)]' : ''}>{money(lr.value)}</span> : ''}
       </td>
-      <td className={`num mono nowrap ${dir(dayPct)}`}>{dayPct != null ? signedPct(dayPct, 2) : ''}</td>
+      <td className={`num mono nowrap ${dir(dayPct)}`}>
+        {change.state === 'noTrade'
+          ? <span className="muted text-[11px]" title={noTradeNote({ date: shown.time.slice(0, 10), time: shown.time }, beijingDate(Date.now())).price}>{change.text}</span>
+          : dayPct != null ? signedPct(dayPct, 2) : ''}
+      </td>
       <td className={`num mono nowrap ${dir(lr?.pct)}`} data-estimated={tagged}>{lr?.dayPnL != null ? signedMoney(lr.dayPnL) : ''}</td>
       <td className={`num mono nowrap ${simDir(lr?.pnlPct)}`} data-estimated={tagged} title={lr?.pnlPct != null ? `浮动盈亏 ${signedPct(lr.pnlPct, 2)}（相对成本）` : undefined}>
         {lr?.pnl != null ? <>{signedMoney(lr.pnl)}{lr.pnlPct != null && <span className="small ml-1.5 ph-pnl-pct">{signedPct(lr.pnlPct, 2)}</span>}</> : ''}

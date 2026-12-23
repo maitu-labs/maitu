@@ -2,6 +2,7 @@
 // 纯函数，node --test 见 portfolioModel.test.mjs。只读接口返回的数据，不改任何下单、撤单、风控的请求与校验。
 import type { RebalanceScopeInfo, SimHoldingOwners, SimOrder, SimPosition, SimProposal, SimRebalanceScopedBody } from '../../api'
 import type { HoldingRow } from './simHoldings.ts'
+import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
 
 // ---------- 页内分段：持仓 ｜ 策略跟踪 ｜ 复盘 ｜ 目标组合 ----------
 
@@ -355,8 +356,8 @@ export function atCloseWhy(reason: string | undefined): string {
   return AT_CLOSE_WHY[reason as AtCloseReason] ? `${AT_CLOSE_WHY[reason as AtCloseReason]}；市值按上一个收盘价计，今日盈亏不计` : ''
 }
 
-export type LiveQuoteLike = { price: number; preClose: number; time: string; suspect?: boolean; halted?: boolean }
-export type LiveRowLike = { price: number | null; preClose: number | null; quoted: boolean; suspect?: boolean; reason?: string; quoteTime?: string }
+export type LiveQuoteLike = { price: number; preClose: number; time: string; open?: number; volume?: number; suspect?: boolean; halted?: boolean }
+export type LiveRowLike = { price: number | null; preClose: number | null; quoted: boolean; suspect?: boolean; reason?: string; quoteTime?: string; noTrade?: boolean }
 export type ShownPrice = { price: number | null; preClose: number | null; time: string; from: 'push' | 'poll' | 'none'; suspect: boolean }
 
 /**
@@ -371,6 +372,13 @@ export function shownPrice(push: LiveQuoteLike | null | undefined, streamStalled
   if (push && !streamStalled && push.price > 0) return { price: push.price, preClose: push.preClose > 0 ? push.preClose : null, time: push.time, from: 'push', suspect: false }
   if (row?.quoted && row.price != null && row.price > 0) return { price: row.price, preClose: row.preClose, time: row.quoteTime ?? '', from: 'poll', suspect: false }
   return { price: null, preClose: null, time: '', from: 'none', suspect: false }
+}
+
+/** “今日涨跌”写什么：全站同一处判断（quoteChange）。推送的价看快照的开盘价和成交量，/live 的价看接口判好的 noTrade。没有现价时留空。 */
+export function shownChange(kind: string, shown: ShownPrice, push: LiveQuoteLike | null | undefined, row: LiveRowLike | null | undefined): QuoteChange {
+  if (shown.price == null) return { state: 'none' }
+  const trade = shown.from === 'push' ? { open: push?.open, volume: push?.volume } : { noTrade: row?.noTrade }
+  return quoteChange({ kind, price: shown.price, preClose: shown.preClose, time: shown.time, ...trade })
 }
 
 /**

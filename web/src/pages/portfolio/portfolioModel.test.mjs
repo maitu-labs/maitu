@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   NOTHING_TODO, groupHoldingsBySource, recentTradingStart, holdingFeed, newsMentionsFund, holdingSources, orderSourceLabel, parsePortfolioTab,
   planScopeInfo, portfolioSegments, portfolioTabQuery, proposalTitle, sourceText, todayTodo, outsideSellCodes, rebalanceRequest, unconfirmedOutsideSells,
-  ESTIMATED_PHASES, basisBadge, basisTip, livePollMs, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, sellFraction, shownPrice, atCloseNote, atCloseTip, atCloseWhy } from './portfolioModel.ts'
+  ESTIMATED_PHASES, basisBadge, basisTip, livePollMs, estimatedBadge, feedNote, matchDateText, matchSentence, priceHeader, sellFraction, shownChange, shownPrice, atCloseNote, atCloseTip, atCloseWhy } from './portfolioModel.ts'
 import { holdingRows } from './simHoldings.ts'
 
 const positions = [
@@ -267,6 +267,19 @@ test('shown price: push first, the 5-second poll when the stream is down, nothin
   assert.equal(shownPrice({ ...push, suspect: true, price: 0 }, false, row).price, null)
   assert.equal(shownPrice(null, false, { price: null, preClose: null, quoted: false }).from, 'none')
   assert.equal(shownPrice(push, false, { price: null, preClose: null, quoted: false, reason: 'halted' }).price, null, 'valued at close → no live price next to a close-based value')
+})
+
+test('today change says 无成交 instead of 0.00% when nothing has traded today', () => {
+  const still = { price: 93.3, preClose: 93.3, time: '2026-12-21 10:00:03', open: 0, volume: 0 }
+  const row = { price: 93.3, preClose: 93.3, quoted: true, quoteTime: '2026-12-21 10:00:00' }
+  const change = (push, stalled, r) => shownChange('stock', shownPrice(push, stalled, r), push, r)
+  assert.deepEqual(change(still, false, row), { state: 'noTrade', text: '无成交' }, 'pushed snapshot')
+  assert.deepEqual(change(null, false, { ...row, noTrade: true }), { state: 'noTrade', text: '无成交' }, 'price from /live')
+  assert.deepEqual(change(still, true, { ...row, noTrade: true }), { state: 'noTrade', text: '无成交' }, 'push down → /live')
+  assert.deepEqual(change({ ...still, open: 93.1, volume: 500 }, false, row), { state: 'value', pct: 0 }, 'traded and flat is a real 0.00%')
+  assert.deepEqual(change(null, false, row), { state: 'value', pct: 0 })
+  assert.deepEqual(change({ ...still, halted: true }, false, row), { state: 'none' }, 'halted is written in the price cell')
+  assert.deepEqual(change(null, false, { price: null, preClose: null, quoted: false }), { state: 'none' })
 })
 
 test('feed note says the push is down and whether prices still move', () => {
