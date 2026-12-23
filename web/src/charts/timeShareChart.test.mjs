@@ -17,3 +17,8 @@ test('v5 W11: the right-axis note lives in an ⓘ (L1), only estimate notes stay
   assert.match(src, /<HoverTip tip=\{`右轴是相对/)
   assert.match(src, /aria-label="坐标轴说明"/)
 })
+
+test('a new snapshot time refreshes the canvas crosshair label together with the legend', () => {
+  const src = readFileSync(new URL('./TimeShareChart.tsx', import.meta.url), 'utf8')
+  assert.match(src, /setLegend\(legendRef\.current\(hoverRef\.current\)\)\s+priceRef\.current\?\.applyOptions\(\{\}\)\s+\}, \[slotLabel\]\)/)
+})

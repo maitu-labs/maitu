@@ -298,7 +298,11 @@ export default function TimeShareChart({ days, basePreClose, digits, avgNote, cl
   }, [days, basePreClose, theme, digits, session, volume])
 
   // v7-W7：快照时刻变了（正在走的那一分钟的显示时刻跟着变）时刷新图例。
-  useEffect(() => { setLegend(legendRef.current(hoverRef.current)) }, [slotLabel])
+  // 画布上的十字线时间标签要图表自己重算才会变：快照先到、分钟数据晚到一两秒时，不催一下它会停在上一个时刻，和图例、浮窗对不上。
+  useEffect(() => {
+    setLegend(legendRef.current(hoverRef.current))
+    priceRef.current?.applyOptions({})
+  }, [slotLabel])
 
   // 3. v7-W7：持仓成本线、价格告警线（与数据更新分开；图表重建后重画）。超出价格区间的在主图边缘画箭头标签。
   const levelsKey = JSON.stringify(levels ?? [])
