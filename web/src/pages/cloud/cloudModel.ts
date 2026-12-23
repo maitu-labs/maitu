@@ -193,11 +193,6 @@ export function decodeCloud(data: Pick<MarketCloud, 'groups' | 'fields' | 'size'
   return { groups, stocks, sectors, approx, hidden, size }
 }
 
-/** 一级 / 二级行业（含“其他”）的节点，按代码找。 */
-export function findGroup(data: CloudData, code: string): CloudGroup | undefined {
-  return data.groups.find((g) => g.code === code)
-}
-
 // ---------- 颜色分档 ----------
 
 /** 7 档（百分数）：≤−4、−4~−2、−2~−0.5、±0.5、0.5~2、2~4、≥4；停牌为 −1（中性灰）。与 styles.css 的 --cloud-b0…b6 对应。 */
