@@ -399,7 +399,7 @@ var nlUnsupported = []struct {
 }
 
 // nlFiller 是可以忽略的连接词与客套话。
-var nlFiller = regexp.MustCompile(`^(?:的|股票|个股|公司|标的|股|a股|找出?|帮我|请|麻烦|筛选?出?|选出?|挑出?|给我|一下|一些|几只|哪些|有|和|跟|与|及|并且|而且|同时|以及|还要|还得|要求|需要|要|是|在|里|中|其中|并|且|再|都|也|那些|这些|看看|看|特别|有没有|但是?|不过|把|想|其他|其它|里面|列出|推荐)+$`)
+var nlFiller = regexp.MustCompile(`^(?:的|股票|个股|公司|标的|股|a股|找出?|帮我|请|麻烦|筛选?出?|选出?|挑出?|给我|一下|一些|几只|哪些|有|和|跟|与|及|并且|而且|同时|以及|还要|还得|要求|需要|要|是|在|里|中|其中|并|且|再|都|也|那些|这些|看看|看|特别|有没有|了|我|但是?|不过|把|想|其他|其它|里面|列出|推荐)+$`)
 
 // nlParser 保存一次解析的中间状态。
 type nlParser struct {
@@ -954,6 +954,11 @@ func (p *nlParser) applyModel(out nlModelOut, segments []string) {
 			mark(phrase)
 			continue
 		}
+		if slices.Contains([]string{"exclude", "industry", "board", "market"}, c.Key) && p.phraseUnclear(phrase) || c.Key == "market" && p.phraseNegated(phrase) {
+			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: nlUnclearReason(label)})
+			mark(phrase)
+			continue
+		}
 		if c.Key == "exclude" || ((c.Key == "industry" || c.Key == "board") && p.phraseNegated(phrase)) {
 			var name string
 			if json.Unmarshal(c.Value, &name) == nil && strings.TrimSpace(name) != "" {
@@ -991,7 +996,9 @@ func (p *nlParser) applyModel(out nlModelOut, segments []string) {
 	}
 	if out.Industry != nil && strings.TrimSpace(out.Industry.Name) != "" {
 		phrase := nlPhrase(out.Industry.Phrase, original, out.Industry.Name)
-		if p.phraseNegated(phrase) {
+		if p.phraseUnclear(phrase) {
+			p.ignored = append(p.ignored, nlIgnored{Text: phrase, Reason: nlUnclearReason(phrase)})
+		} else if p.phraseNegated(phrase) {
 			if !p.exclude(out.Industry.Name, phrase, "ai") {
 				p.ignored = append(p.ignored, nlIgnored{Text: phrase, Reason: p.excludeMiss(nlTruncate(out.Industry.Name, 20))})
 			}

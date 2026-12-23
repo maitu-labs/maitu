@@ -2,6 +2,8 @@ package web
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,6 +113,84 @@ func TestNLRulesExcludeIndustries(t *testing.T) {
 	}
 }
 
+// 否定叠否定不猜：不设条件，写明没看清；只有“不要非银行股”意思确定，按只要处理。
+func TestNLRulesDoubleNegation(t *testing.T) {
+	boards := nlExcludeBoards()
+	for _, text := range []string{
+		"不排除银行", "不能没有银行", "不是不要银行", "没有不要银行", // 评审给的
+		"不要排除银行", "别排除银行股", "没说不要银行", "没必要剔除银行", "不用特意去掉银行", "不一定要排除银行", "并非不要银行", "不得不买银行", "不会不买银行",
+		"不排除非银行", "没有非银行股", "银行不要排除", "银行股不是不要", "银行不能不要", "非银行不买", "是不是银行", "要不要银行",
+		"不一定要银行", "不介意银行", "别把银行排除", "不要把银行去掉", "不将银行剔除，", "非要银行不可", "别把创业板剔除", "别把ST去掉", "不排除银行和地产", "不是不要教培和银行", "不要非银行和地产", "不要小盘股和非银行股", "不是不要银行，地产", "不排除电商",
+		"不排除创业板", "不能没有创业板", "不是不要创业板", "没有不要创业板", "创业板不要排除", "不排除创业板和银行",
+		"不排除ST", "不能没有ST", "不是不要ST", "没有不要ST", "不排除ST和银行", "不要非ST和银行",
+	} {
+		res, _ := nlParseRules(text, boards)
+		if len(res.Filters) != 1 || res.Filters["kind"] != "stock" { // 只有默认的证券类别
+			t.Errorf("%q must not set a condition: %v", text, res.Filters)
+		}
+		if !slices.ContainsFunc(res.Ignored, func(ig nlIgnored) bool { return strings.Contains(ig.Reason, "没看清") }) {
+			t.Errorf("%q must say it was unclear: %+v", text, res.Ignored)
+		}
+	}
+	for text, want := range map[string]map[string]string{
+		"不要非银行股":       {"board": xBank},
+		"排除非银行":        {"board": xBank},
+		"不要非主板":        {"market": "main"},
+		"不要非创业板的股票":    {"market": "chinext"},
+		"不要非银金融":       {"exclude": "881393"}, // 板块名自己带“非”
+		"不要非金属材料":      {"exclude": "881104"},
+		"不排除银行，不要地产":   {"exclude": xEstate}, // 说清楚的那一半照常
+		"不要银行，不排除地产":   {"exclude": xBank},
+		"不是不要创业板，不要ST": {"exclude": xST},
+		// 只有一层否定的，不能误伤
+		"能不能不要银行":      {"exclude": xBank},
+		"有没有不含银行的":     {"exclude": xBank},
+		"特别不要银行":       {"exclude": xBank},
+		"特别排除银行":       {"exclude": xBank},
+		"不如不要银行":       {"exclude": xBank},
+		"不但不要银行":       {"exclude": xBank},
+		"不仅要排除银行":      {"exclude": xBank},
+		"不再买银行":        {"exclude": xBank},
+		"不太想要银行":       {"exclude": xBank},
+		"不能有银行":        {"exclude": xBank},
+		"拒绝银行":         {"exclude": xBank},
+		"无银行、无ST":      {"exclude": xBank + "," + xST},
+		"请把银行排除掉":      {"exclude": xBank},
+		"不要银行了":        {"exclude": xBank},
+		"银行可以不要":       {"exclude": xBank},
+		"银行就不要了":       {"exclude": xBank},
+		"不要银行不要地产":     {"exclude": xBank + "," + xEstate},
+		"剔除ST，剔除非主板":   {"exclude": xST, "market": "main"},
+		"不要ST非银行":      {"exclude": xST + "," + xBank},
+		"特别看好银行":       {"board": xBank},
+		"别的不要只要银行":     {"board": xBank},
+		"银行股不要太贵":      {"board": xBank},
+		"不要太贵的银行股":     {"board": xBank},
+		"银行不要，地产要":     {"exclude": xBank, "board": xEstate},
+		"不碰地产，回避白酒":    {"exclude": xEstate + "," + xLiquor},
+		"除了银行和地产，其他都要": {"exclude": xBank + "," + xEstate},
+	} {
+		res, _ := nlParseRules(text, boards)
+		delete(res.Filters, "kind")
+		if !maps.Equal(res.Filters, want) {
+			t.Errorf("%q: filters=%v, want %v (ignored %+v)", text, res.Filters, want, res.Ignored)
+		}
+	}
+	if res, _ := nlParseRules("不要非ST股", boards); res.Filters["exclude"] != "" || len(res.Ignored) != 1 || !strings.Contains(res.Ignored[0].Reason, "只看 ST") {
+		t.Errorf("only-ST is unsupported: %v %+v", res.Filters, res.Ignored)
+	}
+	// 说法比行业名窄时，条件里写的是实际去掉的行业。
+	if res, _ := nlParseRules("不要医疗", boards); !strings.Contains(nlUnderstood(res), "不含医药医疗") || !strings.Contains(res.Notes["exclude"], "去掉医药医疗") {
+		t.Errorf("must show the industry actually removed: %q %v", nlUnderstood(res), res.Notes)
+	}
+	// 数值与笼统条件同样不听反。
+	for _, text := range []string{"不排除小盘股", "不是不要市盈率大于50倍的"} {
+		if res, _ := nlParseRules(text, boards); len(res.Filters) != 1 || len(res.Ignored) != 1 {
+			t.Errorf("%q: %v %+v", text, res.Filters, res.Ignored)
+		}
+	}
+}
+
 // 没认出来或说不清的，不设条件、也绝不当成“只要”，并且说明。
 func TestNLRulesExcludeReportsWhatWasNotRecognised(t *testing.T) {
 	boards := nlExcludeBoards()
@@ -158,6 +238,27 @@ func TestNLRulesExcludeReportsWhatWasNotRecognised(t *testing.T) {
 	res, _ := nlParseRules("不要ST和银行", nlTestBoards(true))
 	if res.Filters["exclude"] != xBank || len(res.Ignored) != 1 || !strings.Contains(res.Ignored[0].Reason, "没有按 ST 过滤") {
 		t.Errorf("%v %+v", res.Filters, res.Ignored)
+	}
+}
+
+// 原话否定叠否定时，模型写成只要或排除都不采用。
+func TestNLModelCannotResolveDoubleNegation(t *testing.T) {
+	boards := nlExcludeBoards()
+	for _, out := range []string{
+		`{"industry":{"phrase":"卖房子的","name":"房地产"}}`,
+		`{"conditions":[{"phrase":"不排除卖房子的","key":"exclude","value":"房地产"}]}`,
+		`{"conditions":[{"phrase":"卖房子的","key":"board","value":"房地产"}]}`,
+	} {
+		res, left := nlParseRules("不排除卖房子的", boards)
+		var parsed nlModelOut
+		if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		p := &nlParser{res: res, boards: boards}
+		p.applyModel(parsed, left)
+		if len(res.Filters) != 1 || len(p.ignored) != 1 || !strings.Contains(p.ignored[0].Reason, "没看清") {
+			t.Errorf("%s: filters=%v ignored=%+v", out, res.Filters, p.ignored)
+		}
 	}
 }
 
