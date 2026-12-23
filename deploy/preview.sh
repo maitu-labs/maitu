@@ -219,7 +219,7 @@ cmd_up() {
 	fi
 
 	log "拉取镜像 $ref"
-	docker pull -q "$ref" >/dev/null || die "拉取 $ref 失败，未做任何改动"
+	pull_image "$ref" || die "拉取 $ref 失败，未做任何改动"
 
 	install -d -m 755 -o root -g root "$dir"
 	if [[ ! -d "$dir/data" ]]; then

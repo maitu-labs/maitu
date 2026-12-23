@@ -212,6 +212,32 @@ class ReleaseState(unittest.TestCase):
         self.assertFalse(self.move("v1.0.0-rc.1"))
         self.assertIsNone(self.digest("latest"))
 
+    # ---- Release 要不要标成 Latest ----
+    def is_latest(self, tag):
+        self.assertTrue(self.run_script("is-latest", tag), self.output)
+        return self.output.strip()
+
+    def test_release_latest_follows_same_rule_as_image(self):
+        self.tag("v1.0.9", self.old)
+        self.tag("v1.0.10", self.new)
+        self.tag("v1.1.0-rc.1", self.new)
+        self.assertEqual(self.is_latest("v1.0.10"), "true")
+        self.assertEqual(self.is_latest("v1.0.9"), "false")
+        self.assertEqual(self.is_latest("v1.1.0-rc.1"), "false")
+        self.tag("v1.1.0", self.new)
+        self.tag("v1.0.11", self.new)
+        self.assertEqual(self.is_latest("v1.0.11"), "false")
+
+    def test_is_latest_fails_if_remote_unreadable(self):
+        shutil.rmtree(self.dir / "origin.git")
+        self.assertFalse(self.run_script("is-latest", "v1.0.0"))
+
+    def test_workflow_always_passes_explicit_latest(self):
+        text = (SCRIPT.parent.parent / "workflows" / "build-release.yml").read_text(encoding="utf-8")
+        self.assertIn('release-state.sh is-latest "${TAG}"', text)
+        self.assertIn('EXTRA_ARGS+=("--latest=${LATEST}")', text)
+        self.assertNotIn("(--latest)", text)
+
 
 if __name__ == "__main__":
     unittest.main()

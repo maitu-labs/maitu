@@ -232,6 +232,14 @@ func TestSimLiveDuringSession(t *testing.T) {
 	wantNum(t, "value with one halted", resp["value"], value)
 	wantNum(t, "dayPnL with one halted", resp["dayPnL"], 300)
 
+	// 当天没有成交：价格是昨收，标 noTrade，页面写“无成交”而不是 0.00%；有成交的不标
+	f.quotes["510300"] = LiveQuote{Kind: "fund", Price: 4.05, PreClose: 4.05, Time: now.Format(time.DateOnly) + " 10:00:00", Date: now.Format(time.DateOnly)}
+	f.quotes["600000"] = LiveQuote{Kind: "stock", Price: 10.5, PreClose: 10.2, Open: 10.3, Volume: 100, Time: now.Format(time.DateOnly) + " 10:00:00", Date: now.Format(time.DateOnly)}
+	resp = f.live(t)
+	if rows := liveRowsByCode(resp); rows["510300"]["noTrade"] != true || rows["510300"]["quoted"] != true || rows["600000"]["noTrade"] != nil {
+		t.Fatalf("no-trade rows = %v", rows)
+	}
+
 	// 一只都取不到：不出盘中合计，写固定文案（不带上游错误原文）
 	delete(f.quotes, "510300")
 	delete(f.quotes, "600000")

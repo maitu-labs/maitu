@@ -17,9 +17,9 @@ import (
 // 所以不要顺手加。
 const SchemaVersion = 1
 
-// schemaFingerprint 是三段建表语句与迁移名单的指纹，只给 TestSchemaFingerprint 用：改了结构或迁移却没想过要不要加版本号时，
+// schemaFingerprint 是建表语句（metaSchema、duckSchema、tickSchema、notifySchema）与迁移名单的指纹，只给 TestSchemaFingerprint 用：改了结构或迁移却没想过要不要加版本号时，
 // 测试会失败。它看不到迁移函数内部的改动，那部分仍要靠上面的规则自己判断。
-const schemaFingerprint = "3f937d660d393f12"
+const schemaFingerprint = "a06005d72014bca7"
 
 const (
 	schemaVersionKey = "schema_version"

@@ -164,7 +164,8 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
   )
 
   // 报价头
-  const info = initial.security
+  // 状态没回来之前（pendingUSStatus）先用自选里存的名称与类型
+  const info = initial.security ?? watch?.find((w) => w.code === code)
   const isIndex = info?.type === 'index' // 指数是点数，不写 $、没有成交量
   const name = usRefName(code, info?.name, info?.nameEn)
   const nameEn = info?.nameEn && info.nameEn !== info.name ? cleanSecName(code, info.nameEn, 'us') : ''
@@ -173,6 +174,8 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
   const stats = usQuoteStats(quote, isIndex)
   // v8-G2：估值一行先占好高度（ETF、指数在腾讯口径下本来没有估值，不占），估值晚到半秒也不把下面的图表往下挤
   const valRow = usValuationRowReserved(info?.type) || valuation.length > 0
+  // 报价还在路上时，统计一行同样先占一行高度
+  const statsRow = stats.length > 0 || (!quote && !initial.quoteError)
   const price = quote?.price
   const digits = usDigits(price ?? 0)
   const isWatched = watch ? watched.has(code) : initial.watched ?? false
@@ -269,10 +272,10 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
           </button>
         </div>
       </header>
-      {(stats.length > 0 || valRow) && (
+      {(statsRow || valRow) && (
         <div className="us-statsbox">
-          {stats.length > 0 && (
-            <dl className="us-stats">
+          {statsRow && (
+            <dl className="us-stats us-quote-stats" aria-label="报价统计">
               {stats.map((s) => <div key={s.key}><dt>{s.label}</dt><dd className="mono">{s.value}</dd></div>)}
             </dl>
           )}

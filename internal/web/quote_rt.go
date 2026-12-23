@@ -12,7 +12,7 @@ import (
 )
 
 // quoteNames 是行情引擎的名称查询：个股与场内基金查证券名称表（查不到时后台补名）。
-// 指数不能查那张表（只按 6 位代码存：000922 是佳电股份，不是中证红利），引擎内置名单里没有的向腾讯按带市场前缀的代码问。
+// 指数不能查那张表（只按 6 位代码存：000922 是佳电股份，不是中证红利）：先用引擎内置的名单，名单里没有的向腾讯按带市场前缀的代码问。
 func (s *Server) quoteNames(ctx context.Context, keys []quote.Key) map[quote.Key]string {
 	items := make([]store.Security, 0, len(keys))
 	for _, k := range keys {
@@ -29,7 +29,12 @@ func (s *Server) quoteNames(ctx context.Context, keys []quote.Key) map[quote.Key
 	}
 	var indices []string
 	for _, k := range keys {
-		if k.Kind == quote.KindIndex && quote.IndexName(k.Code) == "" {
+		if k.Kind != quote.KindIndex {
+			continue
+		}
+		if name := quote.IndexName(k.Code); name != "" {
+			out[k] = name
+		} else {
 			indices = append(indices, k.Code)
 		}
 	}

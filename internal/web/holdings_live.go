@@ -133,6 +133,8 @@ type holdingsLiveRow struct {
 	QuoteTime string `json:"quoteTime,omitempty"`
 	// Daily：price 是已入库的当天日线收盘价（收盘后日线同步到这一只了），不是报价。
 	Daily bool `json:"daily,omitempty"`
+	// NoTrade：当天还没有成交，price 就是昨收（同今日页）；页面涨跌写“无成交”，不写 0.00%。
+	NoTrade bool `json:"noTrade,omitempty"`
 }
 
 // 金额的口径（holdingsLiveResponse.Basis）。
@@ -443,7 +445,7 @@ func (s *Server) loadSimLive(ctx context.Context, id int64) (*holdingsLiveRespon
 			continue
 		}
 		val, d, pv, _ := mark.amounts(row.Qty)
-		row.Quoted, row.QuoteTime = true, mark.Time
+		row.Quoted, row.QuoteTime, row.NoTrade = true, mark.Time, quoted && noTradeQuote(q)
 		row.Price, row.PreClose, row.Pct = floatPtr(mark.Price), floatPtr(mark.PreClose), floatPtr(mark.Price/mark.PreClose-1)
 		row.Value, row.DayPnL, row.PnL = floatPtr(val), floatPtr(d), floatPtr(val-c)
 		if c > 0 {

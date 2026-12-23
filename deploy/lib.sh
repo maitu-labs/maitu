@@ -80,6 +80,19 @@ stop_container() {
 	fi
 }
 
+# pull_image <ref>：拉取镜像，每次最多 MT_PULL_TIMEOUT 秒，失败或超时重试一次（已下载的层会接着用）；都不成功返回 1。
+# 上限 420 秒：两次加起来不到 15 分钟，排队等锁的备份（MT_LOCK_WAIT 默认 900 秒）不会因此超时。环境变量只给测试和手动执行用。
+pull_image() {
+	local n limit="${MT_PULL_TIMEOUT:-420}"
+	for n in 1 2; do
+		if timeout -k 10 "$limit" docker pull -q "$1" >/dev/null; then
+			return 0
+		fi
+		[[ $n == 2 ]] || log "拉取失败或超过 $limit 秒，重试一次"
+	done
+	return 1
+}
+
 # env_get <KEY>：读取 .env 中的值（去掉首尾引号），不存在时输出空串。
 env_get() {
 	local v

@@ -162,6 +162,8 @@ export type SimLiveRow = {
   reason?: 'missing' | 'suspect' | 'halted' | 'exrights'
   /** price 是已入库的当天日线收盘价（收盘后同步到这一只了）。 */
   daily?: boolean
+  /** 当天还没有成交，price 就是昨收：涨跌写“无成交”，不写 0.00%。 */
+  noTrade?: boolean
 }
 export type SimLive = {
   asOf: string

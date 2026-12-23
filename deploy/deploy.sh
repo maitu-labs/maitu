@@ -7,7 +7,7 @@
 # sudoers 只放行本脚本，所以预览也经由这里进入；参数在这里和 preview.sh 里各校验一次。
 #
 # 流程：
-#   1. 拉取新镜像（失败则什么都不改，退出 1）；
+#   1. 拉取新镜像（有超时，重试一次；仍失败则什么都不改，退出 1）；
 #   2. 停止当前容器，做部署前快照（backup.sh predeploy）。启动时会自动执行不可逆的表结构迁移，
 #      只换回旧镜像不一定能回滚，所以必须先备份；
 #   3. 把 .env 的 MT_IMAGE 换成新 digest，compose up -d，轮询 /healthz（默认最多 180 秒）；
@@ -150,7 +150,7 @@ prune_images() {
 log "部署 $ref（当前：${current:-无}）"
 
 log "拉取镜像"
-docker pull -q "$ref" >/dev/null || die "拉取 $ref 失败，未做任何改动"
+pull_image "$ref" || die "拉取 $ref 失败，未做任何改动"
 
 snapshot=""
 if [[ -n "$(find "$DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then

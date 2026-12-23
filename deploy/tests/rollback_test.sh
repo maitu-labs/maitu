@@ -55,7 +55,15 @@ boot() {
 	fi
 }
 case "$1" in
-pull | rm | logs) ;;
+pull)
+	echo pull >>"$s/pulls"
+	case "$(get pull_mode)" in
+	hang) exec sleep 30 ;;
+	hang-once) [[ "$(wc -l <"$s/pulls")" -ge 2 ]] || exec sleep 30 ;;
+	fail) exit 1 ;;
+	esac
+	;;
+rm | logs) ;;
 create) echo fakecid ;;
 cp)
 	echo "Could not find the file /app/deploy" >&2
@@ -217,7 +225,22 @@ echo 'MT_HEALTH_TIMEOUT=30m' >>"$sbx/home/.env"
 check "上限写错：退出码" 64 "$(deploy "$new")"
 expect "上限写错" "$old" 1
 
-# 7. 备份到升级到一半的库时告警，正常的库不告警。
+# 7. 拉镜像卡住：到时限就停，重试一次；仍不行时什么都不动，当前版本继续运行。
+for mode in hang fail; do
+	new_case ok
+	echo "$mode" >"$sbx/state/pull_mode"
+	check "拉取 $mode：退出码" 1 "$(MT_PULL_TIMEOUT=1 deploy "$new")"
+	expect "拉取 $mode" "$old" 1
+	check "拉取 $mode：试了两次" 2 "$(wc -l <"$sbx/state/pulls")"
+	check "拉取 $mode：提示不变" 1 "$(grep -c '拉取 .* 失败，未做任何改动' "$sbx/out.log")"
+	check "拉取 $mode：没有停服务做快照" 0 "$(find "$sbx/home" -name 'predeploy-*' | wc -l)"
+done
+new_case ok
+echo hang-once >"$sbx/state/pull_mode"
+check "第二次拉取成功：退出码" 0 "$(MT_PULL_TIMEOUT=1 deploy "$new")"
+expect "第二次拉取成功" "$new" 2
+
+# 8. 备份到升级到一半的库时告警，正常的库不告警。
 new_case ok
 sqlite3 "$sbx/home/data/mt.db" "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES('schema_version','1');"
 bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1

@@ -6,7 +6,8 @@ name: Build & Release
 #   - 4 个平台的单文件程序（SQLite）。
 # 触发：
 #   - push main：滚动更新 nightly（:nightly 镜像 + nightly 预发布），不出 DuckDB 版（image.yml 已经推 :main）；
-#   - 手动触发：发正式版。先把 CHANGELOG 里对应版本那一段写好，发版说明取自那里。勾选 dry_run 只演练，不推送任何东西；
+#   - 手动触发：发正式版。先把 CHANGELOG 里对应版本那一段写好，发版说明取自那里。不要手工建同名草稿，
+#     发版时会把它删掉重建。勾选 dry_run 只演练，不推送任何东西；
 #   - 候选版（v1.0.0-rc.1）不动 :latest 和 :latest-duckdb。
 # 发到一半失败：到那次运行里点“重跑失败任务”；产物过期（1 天）后点“重跑所有任务”，用的还是当时那个提交。
 on:
@@ -587,12 +588,15 @@ jobs:
               gh api -X DELETE "repos/${REPO}/releases/${ID}" --silent
             done <<< "${FOUND}"
 
+            # 是不是 Latest 和镜像 :latest 用同一个比较：给旧版本补发修订版时不抢，候选版永远不是。
+            # 不能省略 --latest：省略时 GitHub 按日期和版本自己判断。
+            LATEST="$(bash .github/scripts/release-state.sh is-latest "${TAG}")"
             EXTRA_ARGS=()
             if [[ "${PRERELEASE}" == "true" ]]; then
               EXTRA_ARGS+=(--prerelease)
-            else
-              EXTRA_ARGS+=(--latest)
+              LATEST=false
             fi
+            EXTRA_ARGS+=("--latest=${LATEST}")
 
             gh release create "${TAG}" dist/release/* \
               --title "${TAG}" \

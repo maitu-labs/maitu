@@ -7,6 +7,8 @@
 #       打 git tag 并推送；远端已有且指向这个提交就跳过，指向别的提交则报错。
 #   release-state.sh move-latest <tag> <镜像地址> <普通版 digest> <DuckDB 版 digest>
 #       最后一步：把 :X.Y、:latest 和 :latest-duckdb 移到这个版本。已经有更高的正式版时不往回移。
+#   release-state.sh is-latest <tag>
+#       输出 true 或 false：这个版本是不是最高的正式版。建 Release 时用它决定要不要标成 Latest，与 move-latest 同一个比较。
 # check 要设 GH_TOKEN（只读即可）。读远端失败一律当错误处理，不当成“不存在”。
 set -euo pipefail
 
@@ -76,6 +78,19 @@ push_tag() {
 	git push origin "refs/tags/$tag"
 }
 
+# stable_tags：远端全部正式版的 tag，从低到高。候选版不算。
+stable_tags() {
+	local out
+	out="$(git ls-remote origin 'refs/tags/v*')" || die "读不到远端的 git tag"
+	sed -nE 's#^.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<<"$out" | sort -V
+}
+
+is_latest() {
+	local tag="$1" stable
+	stable="$(stable_tags)"
+	if [[ -n "$stable" && "$(tail -n 1 <<<"$stable")" == "$tag" ]]; then echo true; else echo false; fi
+}
+
 move_latest() {
 	local tag="$1" image="$2" plain="$3" duckdb="$4" stable minor here d
 	[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$tag 不是正式版，不能移动 :latest"
@@ -83,8 +98,7 @@ move_latest() {
 		[[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || die "digest 不对：$d"
 	done
 	here="$(dirname "$0")"
-	stable="$(git ls-remote origin 'refs/tags/v*')" || die "读不到远端的 git tag"
-	stable="$(sed -nE 's#^.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<<"$stable" | sort -V)"
+	stable="$(stable_tags)"
 	minor="${tag%.*}"
 
 	# 先确认两个版本号标签都在、还指向这次的构建，再动 latest。
@@ -113,6 +127,7 @@ case "$cmd/$#" in
 check/3) check "$@" ;;
 push-tag/2) push_tag "$@" ;;
 move-latest/4) move_latest "$@" ;;
+is-latest/1) is_latest "$@" ;;
 *)
 	echo "用法见脚本开头" >&2
 	exit 64
