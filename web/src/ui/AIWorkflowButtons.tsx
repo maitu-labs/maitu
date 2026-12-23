@@ -23,18 +23,6 @@ export function stockDiagnoseRequest(code: string, name?: string, kind = 'stock'
   return { mode: 'stream', title: `AI 深度体检 · ${label}`, path: '/api/ai/diagnose/stock', body: { code }, prompt: `请对 ${label} 做一次 AI 深度体检。`, noteTarget: `${kind === 'fund' ? 'fund' : 'stock'}:${code}` }
 }
 
-/** 场内基金的「AI 深度体检」（A 股个股在看盘页用结构化的“AI 诊断”卡，见 pages/watch/StockDiagnosis）。 */
-export function AIDiagnoseStockButton({ code, name, kind = 'stock', className = '' }: { code: string; name?: string; kind?: string; className?: string }) {
-  const [open, modal] = useWorkflow()
-  return <>
-    <button type="button" className={`${BTN} ${className}`} title="调用估值、资金流、公告、研报与互动问答等只读工具生成体检报告"
-      onClick={() => open(stockDiagnoseRequest(code, name, kind))}>
-      <Stethoscope className="h-3.5 w-3.5" />AI 深度体检
-    </button>
-    {modal}
-  </>
-}
-
 /** 模拟盘 / 组合页「AI 复盘医生」。 */
 export function AIDiagnosePortfolioButton({ accountId, portfolioId, className = '' }: { accountId?: number; portfolioId?: number; className?: string }) {
   const [open, modal] = useWorkflow()

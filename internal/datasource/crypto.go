@@ -66,16 +66,6 @@ func UnregisterKline(name string) {
 	delete(klineReg, name)
 }
 
-func RegisteredKlines() []string {
-	klineMu.RLock()
-	defer klineMu.RUnlock()
-	out := make([]string, 0, len(klineReg))
-	for k := range klineReg {
-		out = append(out, k)
-	}
-	return out
-}
-
 // BuildKline 按名称构造加密 K 线插件。
 func BuildKline(name string, env Env) (KlineSource, error) {
 	klineMu.RLock()

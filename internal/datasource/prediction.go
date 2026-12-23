@@ -178,16 +178,6 @@ func UnregisterPrediction(name string) {
 	delete(predReg, name)
 }
 
-func RegisteredPredictions() []string {
-	predMu.RLock()
-	defer predMu.RUnlock()
-	out := make([]string, 0, len(predReg))
-	for k := range predReg {
-		out = append(out, k)
-	}
-	return out
-}
-
 // BuildPrediction 按名称构造预测市场插件。
 func BuildPrediction(name string, env Env) (PredictionSource, error) {
 	predMu.RLock()

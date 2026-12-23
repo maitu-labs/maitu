@@ -18,7 +18,6 @@ export function cryptoTarget(symbol: string, venue = '', market = 'spot'): Custo
 
 // 加密标的不可用的 A 股专属规则类型（与后端 backtest.cryptoOnlyAShareRules 一致）。
 const UNSUPPORTED_LABELS: Record<string, string> = { thermo: '大盘温度', valuation: '大盘估值分位', pe: 'PE', pb: 'PB', roe: '净资产收益率', div_yield: '滚动股息率', profit_yoy: '净利润同比', debt_ratio: '资产负债率' }
-export const CRYPTO_UNSUPPORTED_RULES: string[] = Object.keys(UNSUPPORTED_LABELS)
 
 // 返回不适用于加密标的的条件名称（去重，中文）。
 export function cryptoRuleIssues(spec: Pick<CustomSpec, 'target' | 'buyRules' | 'sellRules'> | null | undefined): string[] {

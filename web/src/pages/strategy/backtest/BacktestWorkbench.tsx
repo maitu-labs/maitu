@@ -65,5 +65,3 @@ export function BacktestWorkbench({ workbench, paramsTitle, paramsActions, param
     </div>
   )
 }
-
-export default BacktestWorkbench

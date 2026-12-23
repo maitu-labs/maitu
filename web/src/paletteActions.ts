@@ -208,11 +208,8 @@ export function actionEntries(query: string, env: ActionEnv, target?: PaletteTar
 
 // ---- 设置项 ----
 
-/**
- * 设置项直接用 v4 P7 的设置项注册表（settings/settingsIndex.ts）：与设置页每一行的 data-setting-key 同一套键，
- * 跳转链接 #/system/settings?tab=<分组>&item=<键> 打开分组并滚到那一行高亮。这里只按命令面板的 matchScore 排序。
- */
-export type PaletteSetting = SettingItem
+// 设置项直接用 v4 P7 的设置项注册表（settings/settingsIndex.ts）：与设置页每一行的 data-setting-key 同一套键，
+// 跳转链接 #/system/settings?tab=<分组>&item=<键> 打开分组并滚到那一行高亮。这里只按命令面板的 matchScore 排序。
 
 /** 设置项的跳转链接（默认分组“通知”不写 ?tab=）。 */
 export function settingEntryHref(item: Pick<SettingItem, 'key'>): string {

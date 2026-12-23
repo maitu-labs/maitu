@@ -2,7 +2,7 @@
 // 页面上每一行的标题与说明都从这里取（settingText），搜索、⌘K 跳转与体验评审都按同一个键（data-setting-key）定位，避免文案漂移。
 // 纯数据 + 纯函数：需能被 node --test 直接导入（只用可擦除的类型语法，不 import 任何 TSX）。
 import { MODULE_DEFS } from '../moduleCatalog.ts'
-import { SETTINGS_TAB_HINT, SETTINGS_TAB_LABEL, SETTINGS_TABS, settingsTabHash, type SettingsTab } from '../settingsTab.ts'
+import { SETTINGS_TAB_LABEL, settingsTabHash, type SettingsTab } from '../settingsTab.ts'
 
 export type SettingItem = {
   /** 设置项键 = 页面上那一行的 data-setting-key（即时生效的项与 PATCH /api/config 的路径一致）。 */
@@ -187,9 +187,4 @@ export function searchSettings(query: string, limit = 12, items: readonly Settin
     scored.push({ item, score, order })
   })
   return scored.sort((a, b) => a.score - b.score || a.order - b.order).slice(0, limit).map((s) => s.item)
-}
-
-/** 分组的搜索摘要：分组名 + 一句话说明（左侧导航与 ⌘K 的“设置分组”项）。 */
-export function settingsGroups(): { key: SettingsTab; label: string; hint: string }[] {
-  return SETTINGS_TABS.map((key) => ({ key, label: SETTINGS_TAB_LABEL[key], hint: SETTINGS_TAB_HINT[key] }))
 }

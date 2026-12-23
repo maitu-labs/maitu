@@ -48,15 +48,6 @@ var eventNames = map[string]string{
 // StructureEventName 返回结构事件中文描述；NONE 返回空串。
 func StructureEventName(e string) string { return eventNames[e] }
 
-var stackNames = map[string]string{
-	Bullish: "多头排列（快 > 中 > 慢）",
-	Bearish: "空头排列（快 < 中 < 慢）",
-	Mixed:   "交错",
-}
-
-// StackName 返回均线排列中文名。
-func StackName(s string) string { return stackNames[s] }
-
 var htfNames = map[string]string{
 	HTFUp:   "上一根周线收在 50 周均线上方",
 	HTFDown: "上一根周线收在 50 周均线下方",
