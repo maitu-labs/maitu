@@ -66,7 +66,7 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
   const src = sourceText(q.source)
   if (q.feed === 'suspect') return { tone: 'warn', text: '报价待核 · 行情源价格异常', detail: '各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示，正常后自动恢复' }
   if (q.halted) return { tone: 'closed', text: '停牌', detail: '' }
-  const idle = q.date === today && noTradeToday(q)
+  const idle = q.date === today && noTrade(q)
   if (!q.trading || q.feed === 'closed') {
     const hm = clock.slice(0, 5)
     const sameDay = q.date === today
@@ -88,11 +88,20 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
 }
 
 /**
- * 9:30 之后（或停牌）今天一笔都没成交：没有开盘价、成交量为 0，行情源给的“现价”就是昨收。
- * 这时不写涨跌、不写“交易中”，也不画今天的分时和 K 线。指数不算；开盘前与集合竞价不算（价格是试撮价）。
+ * 快照那一天 9:30 之后（或停牌）一笔都没成交：没有开盘价、成交量为 0，行情源给的“现价”就是前一次收盘。
+ * 这时不写涨跌、不写“交易中”，也不画那一天的分时和 K 线。指数不算；开盘前与集合竞价不算（价格是试撮价）。
+ * 只看快照自己，不比对今天：周末、次日盘前看到的是上一交易日的快照，那天的假 K 线同样不能画；要写“今天”的文字用 noTradeNote。
  */
-export function noTradeToday(q: { kind?: string; price?: number; open?: number; volume?: number; time: string; halted?: boolean } | undefined): boolean {
+export function noTrade(q: { kind?: string; price?: number; open?: number; volume?: number; time: string; halted?: boolean } | undefined): boolean {
   return !!q && q.kind !== 'index' && (q.price ?? 0) > 0 && q.open === 0 && q.volume === 0 && (!!q.halted || clockOf(q.time) >= '09:30')
+}
+
+/** 零成交的说明：price 用于价格旁，chart 用于分时的位置。快照不是今天的写那天的日期，不写“今天”；收盘后不写“还没有”。 */
+export function noTradeNote(q: { date: string; time: string; halted?: boolean }, today: string): { price: string; chart: string } {
+  const day = q.date === today ? '今天' : `${q.date.slice(5)} `
+  if (q.halted) return { price: `${day}停牌，价格是前一次收盘`, chart: `${day}停牌，没有分时` }
+  if (q.date === today && clockOf(q.time) < '15:00') return { price: '今天还没有成交，价格是昨收', chart: '今天还没有成交，成交后显示分时' }
+  return { price: `${day}没有成交，价格是前一次收盘`, chart: `${day}没有成交，没有分时` }
 }
 
 /** 成交量（股）→ “2.84 万手”。 */

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
 import { withoutDay } from './pages/watch/liveModel.ts'
-import { noTradeToday, statusView } from './pages/watch/watchModel.ts'
+import { noTrade, noTradeNote, statusView } from './pages/watch/watchModel.ts'
 
 const { quoteStore } = await import('./hooks/quoteStore.ts')
 const { WatchList } = await import('./pages/watch/WatchList.tsx')
@@ -16,7 +16,7 @@ const cold = { kind: 'fund', code: '160105', name: '南方积配LOF', price: 1.1
 const day = '2026-12-23'
 
 test('零成交：不写“交易中”和几秒前，写明价格是昨收；有成交后恢复', () => {
-  assert.equal(noTradeToday(cold), true)
+  assert.equal(noTrade(cold), true)
   assert.deepEqual(statusView(cold, 'connected', 2600, day), { tone: 'closed', text: '今天还没有成交 · 价格是昨收', detail: '' })
   assert.match(statusView({ ...cold, open: 1.13, price: 1.13, volume: 100 }, 'connected', 2600, day).text, /^交易中/)
   assert.equal(statusView({ ...cold, trading: false, feed: 'closed', time: `${day} 11:30:05` }, 'connected', 0, day).text, '午间休市 · 今天还没有成交')
@@ -25,10 +25,29 @@ test('零成交：不写“交易中”和几秒前，写明价格是昨收；�
 })
 
 test('零成交：开盘前、集合竞价和指数不算；昨天的快照不写成“今天”', () => {
-  assert.equal(noTradeToday({ ...cold, time: `${day} 09:20:00` }), false)
-  assert.equal(noTradeToday({ ...cold, kind: 'index' }), false)
-  assert.equal(noTradeToday(undefined), false)
+  assert.equal(noTrade({ ...cold, time: `${day} 09:20:00` }), false)
+  assert.equal(noTrade({ ...cold, kind: 'index' }), false)
+  assert.equal(noTrade(undefined), false)
   assert.match(statusView({ ...cold, trading: false, feed: 'closed', date: '2026-12-22', time: '2026-12-22 15:00:03' }, 'connected', 0, day).text, /最后快照/)
+})
+
+test('零成交：9:29 不算，9:30 起算', () => {
+  assert.equal(noTrade({ ...cold, time: `${day} 09:29:59` }), false)
+  assert.equal(noTrade({ ...cold, time: `${day} 09:30:00` }), true)
+  assert.match(statusView({ ...cold, time: `${day} 09:29:59` }, 'connected', 2600, day).text, /^即将开盘/)
+  assert.match(statusView({ ...cold, time: `${day} 09:30:00` }, 'connected', 2600, day).text, /^今天还没有成交/)
+})
+
+// 周末、次日盘前打开：快照还是上一交易日的。那天的假 K 线照样不画，但不能写“今天”。
+test('昨天的快照：仍算零成交（不画假 K 线、不写 0.00%），文字写那天的日期', () => {
+  const old = { ...cold, date: '2026-12-22', time: '2026-12-22 15:00:03', trading: false, feed: 'closed' }
+  assert.equal(noTrade(old), true)
+  assert.deepEqual(noTradeNote(old, day), { price: '12-22 没有成交，价格是前一次收盘', chart: '12-22 没有成交，没有分时' })
+  assert.deepEqual(noTradeNote({ ...old, halted: true }, day), { price: '12-22 停牌，价格是前一次收盘', chart: '12-22 停牌，没有分时' })
+  assert.equal(statusView(old, 'connected', 0, day).text, '已收盘 · 最后快照 12-22 15:00:03')
+  assert.equal(noTradeNote(cold, day).chart, '今天还没有成交，成交后显示分时')
+  assert.equal(noTradeNote({ ...cold, time: `${day} 15:00:03` }, day).chart, '今天没有成交，没有分时', '收盘后不再写“还没有”')
+  assert.equal(noTradeNote({ ...cold, halted: true }, day).chart, '今天停牌，没有分时')
 })
 
 test('零成交：不画行情源给的今天的占位分钟 K，前几天的保留', () => {

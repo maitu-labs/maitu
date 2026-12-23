@@ -12,12 +12,13 @@ import { DayMinuteCard } from '../../charts/DayMinuteCard'
 import { INDEX_AMOUNT_VOLUME } from '../../charts/dayMinuteModel'
 import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
+import { beijingDate } from '../../tdxView'
 import { useBarFeed, useMinuteFeed } from './feeds'
 import {
   aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily, withLiveToday, withoutDay,
   type BarEvent, type DailyRow, type LiveBar,
 } from './liveModel'
-import { PERIODS, isDailyPeriod, isMinutePeriod, noTradeToday, priceDigits, type WatchPeriod } from './watchModel'
+import { PERIODS, isDailyPeriod, isMinutePeriod, noTrade, noTradeNote, priceDigits, type WatchPeriod } from './watchModel'
 import { readStorage, writeStorage } from '../../safeStorage'
 import { riskLevels, type PriceLevel } from './planModel'
 import { useReadbar } from './RiskMapCard'
@@ -41,10 +42,10 @@ function useSlotLabel(sec: Sec, date: string) {
   return useCallback((slotEnd: number) => liveSlotLabel(slotEnd, date, snapTime), [date, snapTime])
 }
 
-/** 今天一笔都没成交（含停牌）时返回今天的日期，否则为空：行情源这时给的分时点和 K 线都是昨收占位，不画。 */
+/** 快照那一天一笔都没成交（含停牌）时返回那天的日期，否则为空：行情源给的那天的分时点和 K 线都是前收占位，不画。 */
 function useIdleDay(sec: Sec): string {
   const snap = useQuoteSnap(quoteKey(sec.kind, sec.ecode))
-  return snap && noTradeToday(snap) ? snap.date : ''
+  return snap && noTrade(snap) ? snap.date : ''
 }
 
 function TimeSharePanel({ sec, preCloseHint, levels }: { sec: Sec; preCloseHint: number; levels: PriceLevel[] }) {
@@ -54,7 +55,7 @@ function TimeSharePanel({ sec, preCloseHint, levels }: { sec: Sec; preCloseHint:
   const pre = state?.preClose || snap?.preClose || preCloseHint
   const days = useMemo<TsDay[]>(() => (date ? [{ date, preClose: pre, points: state?.points ?? [] }] : []), [date, pre, state])
   const slotLabel = useSlotLabel(sec, date)
-  if (snap && noTradeToday(snap)) return <Message>{snap.halted ? '今天停牌，没有分时' : '今天还没有成交，成交后显示分时'}</Message>
+  if (snap && noTrade(snap)) return <Message>{noTradeNote(snap, beijingDate(Date.now())).chart}</Message>
   if (!days.length) {
     if (loading) return <Message>正在取当日分时…</Message>
     return <Message>{error ? `分时暂时取不到：${error}。推送恢复后自动补上。` : '还没有当日分时数据（开盘后第一笔成交出现）。'}</Message>
@@ -235,7 +236,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
   // 当前这根日 K：优先用引擎合成的日 K（含真实成交量），没有时用快照的开高低收
   useBarFeed(sec.kind, sec.ecode, '1d', realtime, useCallback((ev: BarEvent) => setBarLive(ev.bar), []))
   const live = useMemo(() => {
-    if (!snap || !(snap.price > 0) || !snap.date || noTradeToday(snap)) return null
+    if (!snap || !(snap.price > 0) || !snap.date || noTrade(snap)) return null
     const lastDate = data.dates[data.dates.length - 1] ?? ''
     if (!(snap.date > lastDate || (snap.date === lastDate && snap.trading))) return null
     if (barLive && barLive.label === snap.date) return { date: snap.date, o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume), a: snap.amount, pc: snap.preClose }
