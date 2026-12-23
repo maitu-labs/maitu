@@ -1,7 +1,7 @@
 import { fmtNumber } from './fmt'
 import { ArrowUpRight } from 'lucide-react'
 import type { MarketBreadth, Num } from './api'
-import { BREADTH_IMPACT, FULL_MARKET_BACKFILL, missingSummary, splitByData, THEME_ETF_REMEDY } from './insufficientCopy'
+import { BREADTH_IMPACT, missingSummary, splitByData, THEME_ETF_REMEDY } from './insufficientCopy'
 import { InsufficientState, ErrorState, LoadingState } from './ui/StateViews'
 import { isInsufficient } from './ui/stateViewsModel'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
@@ -44,8 +44,8 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
             title="全市场样本不足，暂不显示涨跌家数与站上均线"
             missing={data.reason}
             impact={BREADTH_IMPACT}
-            remedy={FULL_MARKET_BACKFILL.remedy}
-            eta={FULL_MARKET_BACKFILL.eta}
+            remedy={backfill.remedy}
+            eta={backfill.eta}
             action={backfill.action}
             secondary={{ label: '查看同步进度', href: '#/data' }}
           />
@@ -92,7 +92,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
             missing={`${themes.missing.length} 只核心主题 ETF 都没有本地日线（${themes.missing.slice(0, 4).map((item) => item.name).join('、')}${themes.missing.length > 4 ? ' 等' : ''}）`}
             impact="看不到各主题近 1 / 5 / 20 日的冷热对比"
             remedy={THEME_ETF_REMEDY}
-            eta={FULL_MARKET_BACKFILL.eta}
+            eta={backfill.eta}
             action={backfill.action}
             secondary={{ label: '查看同步进度', href: '#/data' }}
           /> : <>
