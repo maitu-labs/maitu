@@ -13,7 +13,7 @@ import (
 	"market-thermometer/internal/config"
 )
 
-// app_config 保存数据库化的全部应用配置与管理员口令哈希，使服务可以脱离 config.yaml 零配置启动。
+// app_config 保存数据库化的全部应用配置与登录口令哈希，使服务可以脱离 config.yaml 零配置启动。
 func (s *Store) migrateAppConfig() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS app_config (
 		key        TEXT PRIMARY KEY,

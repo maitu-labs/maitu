@@ -119,7 +119,7 @@ func (s *Server) storagePruneTick(w http.ResponseWriter, r *http.Request) {
 }
 
 // storageBackupMeta 在线生成并下载个人配置元数据库（mt.db）快照备份。
-// 必须再次输入管理员口令；默认剔除 AI 密钥、推送渠道与会话等密钥数据，显式 includeSecrets 才导出完整库。
+// 必须再次输入登录口令；默认剔除 AI 密钥、推送渠道与会话等密钥数据，显式 includeSecrets 才导出完整库。
 func (s *Server) storageBackupMeta(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req struct {

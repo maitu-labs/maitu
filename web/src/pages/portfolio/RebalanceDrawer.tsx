@@ -44,7 +44,7 @@ export function RebalanceMenu({ disabled, onPick }: { disabled: boolean; onPick:
         模拟调仓
         <ChevronDown className="h-3.5 w-3.5" />
       </summary>
-      <div className="absolute right-0 z-30 mt-1 grid min-w-52 gap-0.5 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-1 shadow-[var(--shadow-md)]" role="menu">
+      <div className="absolute right-0 z-30 max-sm:right-auto max-sm:left-0 mt-1 grid min-w-52 gap-0.5 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] p-1 shadow-[var(--shadow-md)]" role="menu">
         {MODES.map((m) => (
           <button key={m.key} type="button" role="menuitem" className="btn btn-ghost justify-start" title={m.hint} onClick={() => { close(); onPick(m.key) }}>{m.label}</button>
         ))}

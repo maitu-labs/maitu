@@ -3,6 +3,8 @@
 
 @layer components {
   .data-anomaly-table td { vertical-align: middle; }
+  /* 手机宽度：原因一列不再挤成一字一行（表格本来就能左右滑） */
+  @media (max-width: 639px) { .data-anomaly-table td:nth-child(3) { min-width: 200px; } }
   .data-anomaly-table .data-anomaly-group th {
     background: var(--panel-2);
     color: var(--ink-2);

@@ -141,7 +141,7 @@ func pluginInstallResponse(res pmarket.InstallResult) map[string]any {
 	return map[string]any{"ok": true, "installed": pmarket.MaskRecord(res.Record), "previous": res.Previous}
 }
 
-// rollbackPlugin 回滚到上一个版本（同样先做健康检查再切换），需要再次输入管理员口令。
+// rollbackPlugin 回滚到上一个版本（同样先做健康检查再切换），需要再次输入登录口令。
 func (s *Server) rollbackPlugin(w http.ResponseWriter, r *http.Request) {
 	if s.opt.PluginManager == nil {
 		writeErr(w, http.StatusServiceUnavailable, "插件市场管理器未启用")
@@ -245,7 +245,7 @@ func (s *Server) addPluginSource(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请填写插件源地址（Git 仓库地址或 registry.json 地址）")
 		return
 	}
-	// 插件源决定了可安装的可执行代码来源，与安装插件一样要求再次输入管理员口令。
+	// 插件源决定了可安装的可执行代码来源，与安装插件一样要求再次输入登录口令。
 	if !s.verifyAdminPassword(w, r, req.Password, reauthPrompt) {
 		return
 	}

@@ -144,7 +144,9 @@
     .news-filters { position: static; }
     .news-cats { display: flex; flex-wrap: wrap; gap: 4px; }
     .news-cat { width: auto; }
-    .news-list-body { max-height: none; }
+    /* 正文在列表下面：列表限高、自己滚动，点一条就滚到正文（NewsPage 的 openRow） */
+    .news-list-body { max-height: 60vh; }
+    .news-detail { scroll-margin-top: 56px; }
     .news-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .news-kpis > div { border-left: 0; border-top: 1px solid var(--line); }
     .news-kpis > div:first-child, .news-kpis > div:nth-child(2) { border-top: 0; }

@@ -13,7 +13,7 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// P3：回滚与安装一样要再次输入管理员口令；插件目录里带内置官方源。
+// P3：回滚与安装一样要再次输入登录口令；插件目录里带内置官方源。
 func TestPluginRollbackRequiresPasswordAndOfficialSourceListed(t *testing.T) {
 	st := wp3Store(t)
 	hash, _ := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
