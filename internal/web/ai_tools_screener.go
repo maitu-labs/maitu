@@ -24,7 +24,7 @@ const (
 	// aiScreenBudget 给行数据与说明留的字节数（注册表上限 tools.MaxOutputBytes，再长会被截断）。
 	aiScreenBudget = tools.MaxOutputBytes - 256
 	aiScreenKeep   = 10 * time.Minute
-	aiScreenMax    = 8
+	aiScreenMax    = 4
 )
 
 // aiScreenPages 保存最近几次查询的完整排序结果：盘中价格每分钟在变，翻页沿用第一页那一刻的名单，不重不漏。
