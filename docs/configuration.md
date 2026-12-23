@@ -13,6 +13,7 @@
 | `MT_ALLOWED_HOSTS` | 允许用来访问的域名，逗号分隔。IP 地址自动允许 | 空 |
 | `MT_TRUST_PROXY` | 放在反向代理后面时设为 `true`，登录限速才能按真实访客 IP 计算。直接暴露端口时不要开 | `false` |
 | `MT_TRUSTED_PROXIES` | 可信代理的网段，逗号分隔 | `127.0.0.1/32,::1/128` |
+| `MT_CLIENT_IP_HEADER` | 反向代理用哪个头传访客 IP：Caddy、Nginx **必须**填 `X-Real-IP`，Cloudflare Tunnel 填 `Cf-Connecting-IP` | `auto`，两个依次尝试 |
 | `MT_DUCKDB_MEMORY_LIMIT` | DuckDB 每个库的内存上限，如 `2GB`。只在自己用 `CGO_ENABLED=1` 从源码构建时有效，发布的程序和镜像不用 | 按容器或本机内存自动算 |
 | `MT_DUCKDB_THREADS` | DuckDB 线程数。同上 | 按 CPU 限制自动算 |
 | `MT_RESEARCH_AI_BASE_URL`、`MT_RESEARCH_AI_MODEL`、`MT_RESEARCH_AI_API_KEY` | AI 模型的接口地址、模型名和密钥。只在网页里没填接口地址和模型名时使用，建议直接在网页里填 | 空 |
@@ -33,7 +34,7 @@
 | `-db` | 同 `MT_DB` | |
 | `-listen` | 同 `MT_LISTEN` | |
 | `-allowed-hosts` | 同 `MT_ALLOWED_HOSTS`，两处的值合并 | |
-| `-trust-proxy`、`-trusted-proxies` | 同对应的环境变量 | |
+| `-trust-proxy`、`-trusted-proxies`、`-client-ip-header` | 同对应的环境变量 | |
 | `-schedule` | 是否每天自动同步、推送，以及首次启动自动取数 | `true` |
 | `-news` | 资讯采集：`auto` 跟随 `-schedule`，`on` 或 `off` 强制开关 | `auto` |
 | `-setup-loopback` | 在本机直接访问时，首次设置口令免初始化令牌 | `true` |
@@ -68,5 +69,5 @@
 ## 4. 不同功能的开关
 
 - **每日同步时间**：默认交易日 17:30 开始，当天数据不齐时每 30 分钟重试，22:00 截止。用到市场温度的策略要等数据算齐，大约 17:50 出提案。
-- **功能模块**：模拟盘、组合、笔记、加密货币和 Polymarket 默认关闭，在“系统设置 → 功能模块”里打开。关掉只是隐藏页面，数据不会丢，**后台的加密与 Polymarket 行情采集也不会停**。完全不需要时，按第 3 节把 `crypto.sources` 设为 `[]`、`polymarket.source` 设为 `""`、`polymarket.book.every_ms` 设为 `0`。
+- **功能模块**：模拟盘、组合、笔记、加密货币和 Polymarket 默认关闭，在“系统设置 → 功能模块”里打开。关掉后页面隐藏，已有数据保留。加密和 Polymarket 模块关着时，后台也不采集；两种情况例外：Polymarket 在采集，或有启用中的加密告警时，加密行情照常采集。想让它不跟随模块开关，在“系统设置 → 数据与同步”里改，或用配置项 `crypto.collect`、`polymarket.collect`（`auto` 跟随，`on` 一直采，`off` 不采）。
 - **代理**：“海外出站代理”只用于境外的推送、资讯、加密行情、AI 和插件下载。A 股数据源始终直连。
