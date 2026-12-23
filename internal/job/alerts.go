@@ -367,24 +367,13 @@ func (e *AlertEngine) alertTopics(alerts []store.PriceAlert, composites []store.
 			continue
 		}
 		a.LastTriggeredAt = 0 // Delivery updates do not change a subscription.
-		if a.Kind == "us" {   // v8-G4：美股走美股报价主题，不能落进下面的 quote:{kind}:{code}（那是 A 股轮询器）
-			topic := USQuoteTopicPrefix + a.Code
-			rules := topics[topic]
-			rules.alerts = append(rules.alerts, a)
-			topics[topic] = rules
-		} else if a.Kind == "crypto" {
-			if cryptoConfigured && slices.Contains(cryptoSymbols, a.Code) {
-				topic := "crypto:" + a.Code
-				rules := topics[topic]
-				rules.alerts = append(rules.alerts, a)
-				topics[topic] = rules
-			}
-		} else {
-			topic := "quote:" + a.Kind + ":" + a.Code
-			rules := topics[topic]
-			rules.alerts = append(rules.alerts, a)
-			topics[topic] = rules
+		if a.Kind == "crypto" && (!cryptoConfigured || !slices.Contains(cryptoSymbols, a.Code)) {
+			continue
 		}
+		topic := alertTopic(a.Kind, a.Code)
+		rules := topics[topic]
+		rules.alerts = append(rules.alerts, a)
+		topics[topic] = rules
 	}
 	for topic, rules := range e.compositeTopics(composites) {
 		current := topics[topic]
@@ -626,16 +615,10 @@ func (e *AlertEngine) compositeTopics(alerts []store.CompositeAlert) map[string]
 			if (condition.Metric != "price" && condition.Metric != "change_pct") || strings.TrimSpace(condition.Code) == "" {
 				continue
 			}
-			topic := ""
-			if condition.Kind == "crypto" {
-				if checkCrypto && (!cryptoConfigured || !slices.Contains(cryptoSymbols, condition.Code)) {
-					continue
-				}
-				topic = "crypto:" + condition.Code
-			} else if condition.Kind == "stock" || condition.Kind == "fund" || condition.Kind == "index" {
-				topic = "quote:" + condition.Kind + ":" + condition.Code
+			if condition.Kind == "crypto" && checkCrypto && (!cryptoConfigured || !slices.Contains(cryptoSymbols, condition.Code)) {
+				continue
 			}
-			if topic != "" && !seen[topic] {
+			if topic := compositeTopic(condition); topic != "" && !seen[topic] {
 				topics[topic] = append(topics[topic], alert)
 				seen[topic] = true
 			}
@@ -865,12 +848,24 @@ func safeCompositeSatisfied(e *AlertEngine, alert store.CompositeAlert, topic st
 	return e.compositeSatisfiedForTopic(alert, topic, price, change, at), nil
 }
 
-func compositeTopic(condition store.AlertCondition) string {
-	if condition.Kind == "crypto" {
-		return "crypto:" + condition.Code
+// alertTopic 拼出盯盘告警要订阅的主题，与 LiveQuoteHub 推送的主题一致：
+// 美股 us:quote:{代码}，加密 crypto:{交易对}，其余 quote:{类别}:{代码}（A 股轮询器）。
+func alertTopic(kind, code string) string {
+	switch kind {
+	case "us": // v8-G4：不能落进 quote:，那是 A 股轮询器
+		return USQuoteTopicPrefix + code
+	case "crypto":
+		return "crypto:" + code
+	default:
+		return "quote:" + kind + ":" + code
 	}
-	if condition.Kind == "stock" || condition.Kind == "fund" || condition.Kind == "index" {
-		return "quote:" + condition.Kind + ":" + condition.Code
+}
+
+// compositeTopic 是组合告警里一个条件的主题；组合告警只支持个股、基金、指数和加密，其余返回空串（不订阅）。
+func compositeTopic(condition store.AlertCondition) string {
+	switch condition.Kind {
+	case "stock", "fund", "index", "crypto":
+		return alertTopic(condition.Kind, condition.Code)
 	}
 	return ""
 }
