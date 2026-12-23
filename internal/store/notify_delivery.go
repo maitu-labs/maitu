@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"market-thermometer/internal/notify"
 )
 
 // 外发消息的发送队列，也是设置页“最近发送记录”的数据：每条消息在每个渠道上一行，先落库再发，等待重试期间重启不丢。
@@ -42,6 +44,7 @@ const deliveryColumns = `id, key, category, channel_id, channel_name, title, mes
 func scanDelivery(row interface{ Scan(...any) error }) (NotifyDelivery, error) {
 	var d NotifyDelivery
 	err := row.Scan(&d.ID, &d.Key, &d.Category, &d.ChannelID, &d.ChannelName, &d.Title, &d.Message, &d.Status, &d.Attempts, &d.Error, &d.Detail, &d.CreatedAt, &d.UpdatedAt, &d.NextAt, &d.ExpiresAt)
+	d.Error = notify.MaskURLs(d.Error) // 早先的失败记录把对方原文直接写在这里，可能留着渠道的域名和路径
 	return d, err
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,5 +156,33 @@ func TestNotifyDeliveryDetailColumnAdded(t *testing.T) {
 	}
 	if rows, err = s.RecentDeliveries(ctx, 1, time.Now()); err != nil || rows[0].Detail != "对方原文" {
 		t.Fatalf("detail: %+v %v", rows, err)
+	}
+}
+
+// 早先的失败记录把对方原文写在 error 里：读出来时网址（含转义写法、已打码的）都换掉，其余文字不动。
+func TestOldDeliveryErrorURLsMasked(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	for i, raw := range []string{
+		`试了 6 次没发出去。最后一次：HTTP 500：{"url":"https://open.feishu.cn/open-apis/bot/v2/hook/***"}`,
+		`HTTP 502：{"url":"https:\/\/oapi.dingtalk.com\/robot\/send?***"}`,
+	} {
+		if _, err := s.db.Exec(`INSERT INTO notify_delivery(key,category,channel_id,channel_name,title,message,status,attempts,error,created_at,updated_at,next_at,expires_at)
+			VALUES(?,'alert',1,'群','t','','failed',6,?,?,1,0,0)`, i, raw, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.FailedDeliveries(ctx, time.UnixMilli(0), 10)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows: %+v %v", rows, err)
+	}
+	for _, r := range rows {
+		for _, leak := range []string{"feishu.cn", "dingtalk.com", "open-apis", "robot", "http"} {
+			if strings.Contains(r.Error, leak) {
+				t.Errorf("%q still in %q", leak, r.Error)
+			}
+		}
+		if !strings.Contains(r.Error, "HTTP 50") || !strings.Contains(r.Error, "网址已隐藏") {
+			t.Errorf("rest of the text lost: %q", r.Error)
+		}
 	}
 }

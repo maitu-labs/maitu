@@ -63,7 +63,7 @@ func transportError(err error) error {
 func statusError(resp *http.Response, body string) error {
 	code := resp.StatusCode
 	e := &SendError{Detail: strings.TrimSpace(body), Retry: code >= 500 || code == http.StatusTooManyRequests || code == http.StatusRequestTimeout}
-	why := knownReason(e.Detail) // Telegram 用 4xx 加一句说明报业务错误
+	why := knownReason(truncate(e.Detail, detailMax)) // 只看开头，免得在整页 HTML 里撞上关键字。Telegram 用 4xx 加一句说明报业务错误
 	switch {
 	case code >= 500:
 		why = "对方服务器出错"
@@ -130,5 +130,10 @@ func PlatformError(platform string, code int, msg string, retryCodes ...int) err
 
 var anyURL = regexp.MustCompile(`(?i)https?:\\?/\\?/[^\s"'<>，。）]+`)
 
-// maskURLs 把原文里的网址整个换掉：对方可能把请求地址原样或转义后（https:\/\/…）写回来，按配置值逐字替换认不全。
-func maskURLs(s string) string { return anyURL.ReplaceAllString(s, "（网址已隐藏）") }
+// MaskURLs 把原文里的网址整个换掉：对方可能把请求地址原样或转义后（https:\/\/…）写回来，按配置值逐字替换认不全。
+func MaskURLs(s string) string { return anyURL.ReplaceAllString(s, "（网址已隐藏）") }
+
+// signValue 认请求签名（钉钉在地址里、飞书在正文里）：每次现算，不在渠道配置里，按配置值擦不到。
+var signValue = regexp.MustCompile(`(?i)(\bsign["'\\]*\s*[:=]\s*["'\\]*)[A-Za-z0-9+/=%_\\-]{16,}`)
+
+func maskSign(s string) string { return signValue.ReplaceAllString(s, "${1}***") }
