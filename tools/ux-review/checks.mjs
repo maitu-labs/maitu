@@ -1150,3 +1150,12 @@ export function findAsOfWithoutDate(blocks) {
   return (blocks ?? []).filter((b) => String(b?.asof ?? '').trim() && !ASOF_VISIBLE.test(String(b?.text ?? '')))
     .map((b) => ({ where: String(b.where ?? ''), asof: String(b.asof) }))
 }
+
+/**
+ * UX_BLOCK_AI 要拦的请求：/api/ai/ 全部，加上首页首屏聚合 /api/home/bundle——它在服务端顺带取 AI 摘要，
+ * 而且在别的页面上也会被导航预取触发，只拦 /api/ai/ 挡不住。下半屏（part=lower）没有 AI，不拦。
+ */
+export function triggersModel(url) {
+  const u = new URL(url, 'http://127.0.0.1')
+  return u.pathname.startsWith('/api/ai/') || (u.pathname === '/api/home/bundle' && u.searchParams.get('part') !== 'lower')
+}
