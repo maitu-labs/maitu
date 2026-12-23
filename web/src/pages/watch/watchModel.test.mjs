@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   ageText, bookStats, closeTab, elapsedTradingMinutes, flashDir, headerMetrics, initialPeriod, lotsText, openTab, parsePeriod, statCells, statLabels,
-  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, togglePeriod, volumeRatio, watchSummary, yuanText,
+  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, latestQuoteDay, summaryDay, summaryPct, togglePeriod, volumeRatio, watchSummary, yuanText,
 } from './watchModel.ts'
 
 const q = (over = {}) => ({
@@ -344,4 +344,30 @@ test('stat row: waiting cells carry no value, a dash only means the data is real
   assert.equal(loaded['市盈率 TTM'], 'missing')
   assert.equal(loaded['52 周'], undefined, 'no 52-week range: the cell is an invisible pad, not a dash')
   assert.equal(statCells('fund', { ...quote, open: 0, high: 0, low: 0 }, {}, 50, false).filter((c) => c.state === 'pad').length, 4)
+})
+
+test('the watch list summary names the day when no quote is from today', () => {
+  const day = (dates, today) => summaryDay(latestQuoteDay(dates), today)
+  assert.equal(day(['2026-12-22', '2026-12-22', undefined], '2026-12-23'), '12-22', 'before the open')
+  assert.equal(day(['2026-12-18', '2026-12-23'], '2026-12-23'), '今日', 'one halted stock does not matter')
+  assert.equal(day(['2026-12-25'], '2026-12-26'), '12-25', 'Saturday')
+  assert.equal(day([undefined], '2026-12-23'), '今日', 'waiting for quotes')
+})
+
+// 9:10–9:15：A 在 9:10 前取过报价（还是 12-22 的），B 刚订阅、已经是今天的空报价。写“今日”，就不能算进 A 昨天的涨跌。
+test('the summary never mixes an older day into 今日', () => {
+  const snap = (time, price, preClose) => ({ time, date: time.slice(0, 10), price, preClose })
+  const old = snap('2026-12-22 16:14:48', 1530, 1500.93)
+  const empty = snap('2026-12-23 09:11:26', 4.032, 4.032)
+  const real = snap('2026-12-23 09:31:00', 4.05, 4.032)
+  const sum = (snaps) => {
+    const day = latestQuoteDay(snaps.map((s) => s.date))
+    const s = watchSummary(snaps.map((q, i) => ({ kind: 'stock', code: String(i), name: '', pct: summaryPct(q, day) })), false)
+    return [summaryDay(day, '2026-12-23'), s.pct === null ? null : Number(s.pct.toFixed(4)), s.quoted]
+  }
+  assert.deepEqual(sum([old, empty]), ['今日', null, 0], 'waits for quotes instead of showing +1.94%')
+  assert.deepEqual(sum([old, real]), ['今日', 0.0045, 1], 'only today’s quote counts')
+  assert.deepEqual(sum([old, old]), ['12-22', 0.0194, 2])
+  assert.equal(summaryPct({ ...real, halted: true }, '2026-12-23'), null)
+  assert.equal(summaryPct(undefined, ''), null)
 })

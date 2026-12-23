@@ -9,6 +9,8 @@ import { quoteKey, quoteStore, useNow, useQuoteSnap } from '../../hooks/quoteSto
 import { useStreamStatus } from '../../hooks/streamHub'
 import { stalledNote } from '../../alertTargetModel'
 import { fmtNumber } from '../../fmt'
+import { isPreOpenQuote } from '../../preOpenQuote'
+import { beijingDate } from '../../tdxView'
 import { pageHref } from '../../navigationModel'
 import type { FundInfo, WatchedFund, WatchPreviewItem } from '../../api/types'
 import { FlashCell } from '../../ui/FlashCell'
@@ -24,7 +26,7 @@ import { engineCode, hasRealtime } from './liveModel'
 import type { OtcFunds } from './otcFunds'
 import { createSortHold, type SortHold } from './sortHold'
 import { useVisibleRows } from './useVisibleRows'
-import { isWatchRowTarget, keepOrder, nextSortFreeze, parseWatchSort, priceDigits, sortFreezeApplies, sortWatchItems, WATCH_SORTS, watchSummary, type SecRef, type SortFreeze, type SummaryItem, type WatchSort } from './watchModel'
+import { isWatchRowTarget, keepOrder, latestQuoteDay, nextSortFreeze, parseWatchSort, priceDigits, sortFreezeApplies, sortWatchItems, WATCH_SORTS, summaryDay, summaryPct, watchSummary, type SecRef, type SortFreeze, type SummaryItem, type WatchSort } from './watchModel'
 import { rowId, WATCH_CATS, type RowFlag, type WatchCat } from './watchTerminalModel'
 
 /** qty：持仓数量（kind:code → 股数），有它时汇总行按持仓市值加权。 */
@@ -60,7 +62,7 @@ function StreamPrice({ kind, code, price, time }: { kind: string; code: string; 
 const LiveChange = memo(function LiveChange({ kind, code }: { kind: string; code: string }) {
   const snap = useQuoteSnap(hasRealtime(kind, code) ? quoteKey(kind, engineCode(kind, code)) : null)
   if (snap?.halted) return <span className="wait">停牌</span>
-  if (!snap || !(snap.price > 0) || !(snap.preClose > 0)) return null
+  if (!snap || !(snap.price > 0) || !(snap.preClose > 0) || isPreOpenQuote(snap.time)) return null
   const chg = (snap.price / snap.preClose - 1) * 100
   return <span className={chg > 0 ? 'up' : chg < 0 ? 'down' : ''}>{pctText(chg)}</span>
 })
@@ -69,19 +71,22 @@ const contribText = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.ab
 
 /** v4 P9：列表汇总行——当日加权涨跌（自选等权、持仓按市值加权）与贡献最大的 3 只；每 3 秒按最新快照重算。 */
 function SummaryRow({ group, onOpen }: { group: WatchGroup; onOpen: (item: SecRef) => void }) {
-  useNow(3000)
-  const items: SummaryItem[] = group.items.map((it) => {
-    const snap = hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code))) : undefined
-    const pct = snap && !snap.halted && snap.preClose > 0 && snap.price > 0 ? snap.price / snap.preClose - 1 : null
+  const now = useNow(3000)
+  const snaps = group.items.map((it) => (hasRealtime(it.kind, it.code) ? quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code))) : undefined))
+  const quoteDay = latestQuoteDay(snaps.map((q) => q?.date))
+  const items: SummaryItem[] = group.items.map((it, i) => {
+    const snap = snaps[i]
+    const pct = summaryPct(snap, quoteDay)
     const qty = group.qty?.[`${it.kind}:${it.code}`]
     return { kind: it.kind, code: it.code, name: cleanSecName(it.code, snap?.name || it.name), pct, weight: qty && snap && snap.price > 0 ? qty * snap.price : null }
   })
   const s = watchSummary(items, !!group.qty)
+  const day = summaryDay(quoteDay, beijingDate(now))
   const tone = s.pct === null ? '' : s.pct > 0 ? 'up' : s.pct < 0 ? 'down' : ''
   return (
     <div className="wl-sum" data-ux-block="watchlist-summary" aria-label="列表汇总">
       <div className="wl-sum-main">
-        <span className="k" title={s.weighted ? '按持仓数量 × 现价加权' : '自选没有仓位，按每只同等权重平均'}>{s.weighted ? '今日加权' : '今日等权'}</span>
+        <span className="k" title={s.weighted ? '按持仓数量 × 现价加权' : '自选没有仓位，按每只同等权重平均'}>{day === '今日' ? day : `${day} `}{s.weighted ? '加权' : '等权'}</span>
         <b className={`mono ${tone}`}>{s.pct === null ? '等待行情' : signedPct(s.pct)}</b>
         <span className="k mono">{s.quoted}/{s.total}</span>
       </div>
@@ -89,7 +94,7 @@ function SummaryRow({ group, onOpen }: { group: WatchGroup; onOpen: (item: SecRe
         <div className="wl-sum-top" title="对汇总涨跌的贡献（百分点）：权重 × 当日涨跌，几只相加等于汇总涨跌">
           <span className="k">贡献</span>
           {s.top.map((t) => (
-            <button key={`${t.kind}:${t.code}`} type="button" onClick={() => onOpen({ kind: t.kind, code: t.code, name: t.name })} title={`${t.name || t.code} ${t.code}：今日 ${signedPct(t.pct)}，贡献 ${contribText(t.contrib)} 个百分点`}>
+            <button key={`${t.kind}:${t.code}`} type="button" onClick={() => onOpen({ kind: t.kind, code: t.code, name: t.name })} title={`${t.name || t.code} ${t.code}：${day} ${signedPct(t.pct)}，贡献 ${contribText(t.contrib)} 个百分点`}>
               <SecShortName code={t.code} name={t.name} className="n" /><span className={`mono ${t.contrib > 0 ? 'up' : 'down'}`}>{contribText(t.contrib)}</span>
             </button>
           ))}
@@ -134,7 +139,7 @@ function FundTools({ funds, query, hits, onAdd }: { funds: OtcFunds; query: stri
 function pctOf(it: SecRef): number | null {
   if (!hasRealtime(it.kind, it.code)) return null
   const snap = quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code)))
-  return snap && !snap.halted && snap.price > 0 && snap.preClose > 0 ? snap.price / snap.preClose - 1 : null
+  return snap && !snap.halted && !isPreOpenQuote(snap.time) && snap.price > 0 && snap.preClose > 0 ? snap.price / snap.preClose - 1 : null
 }
 
 /** 列表头：排序切换；推流中断时写价格停在哪一刻（v7-W7）。 */
