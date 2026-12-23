@@ -2,7 +2,7 @@ name: DuckDB image (reusable)
 
 # DuckDB 版（CGO_ENABLED=1）多架构镜像的构建、冒烟和发布，由两处调用：
 #   - image.yml：push main、PR、手动，出 :main / :sha-<7 位> / :pr-<编号>；
-#   - build-release.yml：正式发版，出 :vX.Y.Z-duckdb 和 :latest-duckdb。
+#   - build-release.yml：正式发版，出 :vX.Y.Z-duckdb（:latest-duckdb 由它最后统一移动）。
 # 步骤：
 #   - arm64 在 ubuntu-24.04-arm、amd64 在 ubuntu-latest 上原生构建（Dockerfile.duckdb），不交叉编译、不用 QEMU；
 #   - 每个架构先 load 到本机跑冒烟（.github/scripts/image-smoke.sh），通过后才按 digest 推送；
@@ -174,6 +174,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check release state before tagging
+        if: inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version }}
+        run: bash .github/scripts/release-state.sh check "$TAG" "$GITHUB_SHA" "ghcr.io/${GITHUB_REPOSITORY,,}"
+
       - name: Create manifest list
         id: manifest
         shell: bash
@@ -214,7 +221,10 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::无法解析 manifest digest: $digest"; exit 1; }
           docker buildx imagetools inspect "$image@$digest"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          bash "$GITHUB_WORKSPACE/.github/scripts/verify-public.sh" "$digest" "${tags[@]}"
+          if [[ -n "$VERSION" ]]; then
+            # 只在发版时查：测试机部署自己会拉镜像，拉不到会报错，不用在这里多一道关卡。
+            bash "$GITHUB_WORKSPACE/.github/scripts/verify-public.sh" "$digest" "${tags[@]}"
+          fi
           {
             echo "### 镜像已发布"
             echo ""
