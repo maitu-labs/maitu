@@ -185,7 +185,7 @@ func TestPriceScreenerRowsLiveAndNoTrade(t *testing.T) {
 		t.Errorf("synced row keeps its close: %+v", r)
 	}
 	q := tools.ScreenerQuery{Sort: "turnover", Limit: 10}
-	if cols := buildAIScreenResult(&screenResult{Rows: got, Matched: got, Pricing: pricing}, got, q, q.Filter()).Columns; !slices.Contains(cols, "换手率(%) 12-10") {
+	if cols := buildAIScreenResult(&screenResult{Universe: len(got), Matched: got, Pricing: pricing}, got, q, q.Filter(), nil).Columns; !slices.Contains(cols, "换手率(%) 12-10") {
 		t.Errorf("turnover column must carry its own day: %v", cols)
 	}
 	if got[4].PriceAt != "2026-12-10" || got[4].NoTrade {
@@ -197,6 +197,138 @@ func TestPriceScreenerRowsLiveAndNoTrade(t *testing.T) {
 	if !strings.Contains(pricingText(pricing), "盘中实时价") || !strings.Contains(pricingText(pricing), "10:30:05") {
 		t.Errorf("text %q", pricingText(pricing))
 	}
+}
+
+// 日线全部入库、只剩停牌股不在今天：整次仍按收盘价，正常行没有备注，列名不带日期。
+func TestPriceScreenerRowsAllSyncedExceptHalted(t *testing.T) {
+	rows := []store.ScreenerRow{
+		{Code: "000001", Kind: "stock", Date: "2026-12-11", Close: 4.4, Ret1: new(0.1)},
+		{Code: "000002", Kind: "stock", Date: "2026-12-11", Close: 5, Ret1: new(0.0)},
+		{Code: "000003", Kind: "stock", Date: "2026-12-11", Close: 6, Ret1: new(0.0)},
+		{Code: "000004", Kind: "stock", Date: "2026-12-09", Close: 4, Ret1: new(0.01)}, // 停牌
+	}
+	snap := &job.HomeMarketSnapshot{Day: "2026-12-11", AsOf: time.Date(2026, 12, 11, 15, 5, 30, 0, ds.Shanghai), Stocks: map[string]job.HomeStock{
+		"000001": {Price: 4.4, PreClose: 4, Amount: 1}, "000002": {Price: 5, PreClose: 5, Amount: 1}, "000003": {Price: 6, PreClose: 6, Amount: 1},
+		"000004": {Price: 4, PreClose: 4},
+	}}
+	got, pricing := priceScreenerRows(rows, snap, "2026-12-11")
+	if want := (screenPricing{Basis: "close", At: "2026-12-11", Section: "2026-12-11"}); pricing != want {
+		t.Fatalf("pricing %+v, want %+v", pricing, want)
+	}
+	if r := got[3]; !r.NoTrade || r.Price != 4 || r.PriceAt != "2026-12-09" || r.Ret1 != nil {
+		t.Errorf("halted row %+v", r)
+	}
+	q := tools.ScreenerQuery{Sort: "turnover", Limit: 10}
+	normal := buildAIScreenResult(&screenResult{Universe: 4, Matched: got[:3], Pricing: pricing}, got[:3], q, q.Filter(), nil)
+	if slices.Contains(normal.Columns, "备注") || !slices.Contains(normal.Columns, "换手率(%)") || !strings.Contains(normal.PriceBasis, "2026-12-11 的收盘价") {
+		t.Errorf("synced day must read as closing prices: %v %q", normal.Columns, normal.PriceBasis)
+	}
+	// 个别股票当天日线没同步到：它自己用报价并写明时间，不改整次的口径。
+	delete(snap.Stocks, "000004")
+	rows[2].Date = "2026-12-10"
+	got, pricing = priceScreenerRows(rows, snap, "2026-12-11")
+	if pricing.Basis != "close" || got[2].PriceAt != "2026-12-11 15:05:30" {
+		t.Fatalf("%+v %+v", pricing, got[2])
+	}
+	one := buildAIScreenResult(&screenResult{Universe: 4, Matched: got[2:3], Pricing: pricing}, got[2:3], q, q.Filter(), nil)
+	if note, _ := one.Rows[0][len(one.Columns)-1].(string); !strings.Contains(note, "15:05:30 的报价") {
+		t.Errorf("unsynced row must carry its own time: %v", one.Rows[0])
+	}
+}
+
+func TestScreenLiveDayGates(t *testing.T) {
+	srv, _ := newToolServer(t)
+	for _, c := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Date(2026, 12, 11, 9, 24, 59, 0, ds.Shanghai), ""}, // 周五 9:25 前还是上一交易日的数据
+		{time.Date(2026, 12, 11, 9, 25, 0, 0, ds.Shanghai), "2026-12-11"},
+		{time.Date(2026, 12, 11, 20, 0, 0, 0, ds.Shanghai), "2026-12-11"},
+		{time.Date(2026, 12, 12, 10, 0, 0, 0, ds.Shanghai), ""}, // 周六扫到的是周五收盘
+	} {
+		snap := &job.HomeMarketSnapshot{AsOf: c.at, Day: c.at.Format(time.DateOnly)}
+		if got := srv.screenLiveDay(t.Context(), snap); got != c.want {
+			t.Errorf("%s: %q, want %q", c.at, got, c.want)
+		}
+	}
+}
+
+// 盘中翻页：第一页之后价格全变了，后面几页仍沿用第一页那一刻的名单；过期或被挤掉后按最新价格重算并说明。
+func TestScreenerToolPagesSurviveMovingPrices(t *testing.T) {
+	srv, st := newToolServer(t)
+	seedScreenTool(t, st)
+	now := time.Date(2026, 12, 14, 10, 0, 30, 0, ds.Shanghai)
+	srv.now = func() time.Time { return now }
+	quote := func(at time.Time, price func(i int) float64) {
+		stocks := map[string]job.HomeStock{}
+		for i := range 230 {
+			stocks[fmt.Sprintf("%06d", i+1)] = job.HomeStock{Price: price(i), PreClose: 4, Amount: 1e6}
+		}
+		srv.home.market.SeedSnapshot(&job.HomeMarketSnapshot{Day: "2026-12-14", AsOf: at, Stocks: stocks})
+	}
+	page := func(offset int) screenToolOut {
+		return callScreenTool(t, srv, fmt.Sprintf(`{"priceMin":3.5,"priceMax":4.5,"prefix":"0000,0001,0002","sort":"price","asc":true,"limit":40,"offset":%d}`, offset))
+	}
+	up := func(i int) float64 { return float64(351+i) / 100 }
+	down := func(i int) float64 { return float64(351+229-i) / 100 }
+	want := func(price func(int) float64) (codes []string) {
+		for i := range 230 {
+			if p := price(i); p >= 3.5 && p <= 4.5 {
+				codes = append(codes, fmt.Sprintf("%06d", i+1))
+			}
+		}
+		return codes
+	}
+
+	quote(now, up)
+	first := page(0)
+	if first.Total != 100 || first.PriceTime != "2026-12-14 10:00:30" {
+		t.Fatalf("%+v", first)
+	}
+	got := codesOf(first.Rows)
+	now = now.Add(time.Minute)
+	quote(now, down) // 涨跌互换：原来的名单此刻全在区间外
+	for offset := first.NextOffset; offset != 0; {
+		out := page(offset)
+		if out.PriceTime != first.PriceTime || len(out.Notes) != 0 {
+			t.Fatalf("offset %d must stay on the first page's list: %q %v", offset, out.PriceTime, out.Notes)
+		}
+		got = append(got, codesOf(out.Rows)...)
+		offset = out.NextOffset
+	}
+	if !slices.Equal(got, want(up)) {
+		t.Fatalf("pages repeat or miss rows after prices moved: %v", got)
+	}
+	for _, it := range srv.aiScreens.items {
+		if it.res.Rows != nil || it.res.Universe != 234 {
+			t.Fatalf("cache must keep the list and the count only: rows=%d universe=%d", len(it.res.Rows), it.res.Universe)
+		}
+	}
+
+	stale := func(name string, out screenToolOut) {
+		t.Helper()
+		if out.PriceTime != now.Format("2006-01-02 15:04:05") || len(out.Notes) != 1 || !strings.Contains(out.Notes[0], "按最新价格重新筛过") {
+			t.Fatalf("%s: %q %v", name, out.PriceTime, out.Notes)
+		}
+	}
+	// 过期：第一页 10 分钟后再翻。
+	now = now.Add(aiScreenKeep)
+	quote(now, down)
+	stale("expired", page(40))
+	if out := page(80); len(out.Notes) != 0 {
+		t.Fatalf("the recomputed list serves the following pages: %v", out.Notes)
+	}
+	// 淘汰：又查了别的条件，这一条被挤掉。
+	for i := range aiScreenMax {
+		now = now.Add(time.Second)
+		callScreenTool(t, srv, fmt.Sprintf(`{"priceMin":%d}`, i+1))
+	}
+	if len(srv.aiScreens.items) != aiScreenMax {
+		t.Fatalf("cache holds %d lists", len(srv.aiScreens.items))
+	}
+	quote(now, down)
+	stale("evicted", page(40))
 }
 
 func TestScreenerAPIPriceRange(t *testing.T) {

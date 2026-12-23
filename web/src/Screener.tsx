@@ -413,15 +413,24 @@ export default function Screener() {
       render: (r) => (rowNeedsQuote(price.mode, r.date, price.today) ? <LivePrice kind={r.kind} code={r.code} feed={feed} /> : <span className="mono" title={r.noTrade ? `停牌或当天没有成交，这是 ${r.date} 的收盘价` : undefined}>{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}{r.noTrade && !isBacktest && <span className="muted ml-1 text-[11px]">{r.date.slice(5)}</span>}</span>),
       sortValue: (r) => r.close, sortable: closeFromQuote ? false : undefined, className: 'num',
     }
+    // 按价格筛或排、且用的是实时价时，把筛选那一刻的价单独列出来：“现价”只订阅前 25 只，而且之后还会变。
+    const pricedAt = pricedBy(f) && data?.pricing?.basis === 'live' ? data.pricing.at.slice(11, 16) : ''
+    const pricedColumn: DataColumn<ScreenerRow>[] = pricedAt ? [{
+      key: 'filterPrice', label: `筛选价（${pricedAt}）`, title: '筛选用的价：全市场每分钟扫一轮；停牌或当天没有成交的是更早那天的收盘价',
+      render: (r) => <span className="mono">{fmtNumber(r.price ?? r.close, r.kind === 'fund' ? 3 : 2)}{r.priceAt && r.priceAt.length <= 10 && <span className="muted ml-1 text-[11px]">{r.priceAt.slice(5)}</span>}</span>,
+      sortValue: (r) => r.price ?? r.close, className: 'num', sortable: false,
+    }] : []
     if (isRanked) {
       columns.push(
         ...(price.mode === 'close' ? [closeColumn] : []),
+        ...pricedColumn,
         ...liveColumns,
         { key: 'compositeScore', label: '综合得分', render: (r) => <span className="num mono font-semibold text-[var(--accent)]">{fmtNumber(r.compositeScore, 1) ?? '—'}</span>, sortValue: (r) => r.compositeScore, className: 'num', sortable: false },
         ...FACTORS.map(({ key, label, detail }) => ({ key: `factor:${key}`, label, render: (r: ScreenerRow) => <ValPctCell value={r.factorScores?.[key] ?? null} factor />, sortValue: (r: ScreenerRow) => r.factorScores?.[key], className: 'num', width: 92, sortable: false, title: detail } as DataColumn<ScreenerRow>)),
       )
     } else {
       if (!live) columns.push(closeColumn)
+      columns.push(...pricedColumn)
       columns.push(...liveColumns)
       if (!isFundOnly) {
         columns.push(
@@ -457,7 +466,7 @@ export default function Screener() {
     // v7 W4：操作列吸右（screener.css），列多时横滚也始终看得到。
     columns.push({ key: 'actions', label: '操作', className: 'screener-actions', render: (r) => <div className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}><a href={`#/quote/${r.kind}/${r.code}`} className="btn btn-ghost h-7 px-1.5" title="查看 K 线" aria-label={`查看 ${secLabel(r.code, r.name)} K 线`}><CandlestickChart className="h-3.5 w-3.5" /></a><a href={`#/sim?code=${encodeURIComponent(r.code)}&name=${encodeURIComponent(r.name || '')}`} className="btn btn-ghost h-7 px-1.5" title="带入模拟盘" aria-label={`${secLabel(r.code, r.name)} 带入模拟盘`}><Wallet className="h-3.5 w-3.5" /></a></div>, sortable: false })
     return needed.length ? columns.map((c) => (needed.includes(c.key) ? { ...c, key: neededKey(c.key) } : c)) : columns
-  }, [applyIndustry, asOfLabel, f.sort, f.turnoverMax, f.turnoverMin, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, price, showFundamentalColumns, toggleWatch])
+  }, [applyIndustry, asOfLabel, data?.pricing, f, closeFromQuote, feed, isBacktest, isFundOnly, isRanked, live, needed, price, showFundamentalColumns, toggleWatch])
 
   const activeDef = findPreset(activePreset)
   const activeCustom = activePreset.startsWith('custom:') ? customPresets.find((p) => `custom:${p.id}` === activePreset) : undefined

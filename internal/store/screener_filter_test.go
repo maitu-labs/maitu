@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/screen"
 )
@@ -176,6 +177,53 @@ func TestScreenerSnapshotRawPriceChangeAndTurnover(t *testing.T) {
 	}
 	if rows[1].Turnover != nil {
 		t.Errorf("no float cap must leave turnover empty: %v", *rows[1].Turnover)
+	}
+}
+
+// 决策日停牌的股票在截面里还带着更早交易日的涨跌幅和换手率，可能满足条件；但它当天没有日线，选股时一律剔除，不会买进。
+func TestMultiFactorScreenNeverPicksHaltedStock(t *testing.T) {
+	st := openFactorStore(t)
+	ctx := t.Context()
+	codes := []string{"600001", "600002", "600003", "600004"}
+	kinds, ext := map[string]string{}, map[string][]ds.StockExt{}
+	for i, code := range codes {
+		kinds[code] = "stock"
+		last := 30
+		if i == 0 {
+			last = 29 // 600001 决策日停牌
+		}
+		var bars []factorBar
+		for d := range last + 1 {
+			price := 10.0
+			if d == last {
+				price = 11 // 各自最后一个交易日都涨 10%、换手 20%
+			}
+			bars = append(bars, factorBar{close: price, mult: 1})
+		}
+		insertFactorBars(t, st, code, bars, 0)
+		ext[code] = []ds.StockExt{{Date: intDate(factorDay(last)), Volume: 2e7, Amount: 2.2e8, TotalMV: new(1.1e9), FloatMV: new(1.1e9)}}
+	}
+	upsertKinds(t, st, kinds)
+	if err := st.SaveStockExt(ctx, ext); err != nil {
+		t.Fatal(err)
+	}
+	date := intDate(factorDay(30))
+	spec := backtest.MultiFactorSpec{Weights: map[string]float64{"momentum": 100}, TopN: 10, Weighting: "equal", Screen: &screen.Filter{ChgMin: new(9.0), TurnoverMin: new(15.0)}}
+	cross, err := backtest.MultiFactorCross(ctx, st.MultiFactorSource(intDate(factorDay(0)), date), spec, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cross) == 0 {
+		t.Fatal("conditions should match the traded stocks")
+	}
+	picks, _, _ := backtest.SelectMultiFactor(cross, spec)
+	var got []string
+	for _, p := range picks {
+		got = append(got, p.Code)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, codes[1:]) {
+		t.Fatalf("picks %v, want %v", got, codes[1:])
 	}
 }
 

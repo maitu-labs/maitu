@@ -52,7 +52,9 @@ func (p *aiScreenPages) put(key string, res *screenResult, now time.Time) {
 	if p.items == nil {
 		p.items = map[string]aiScreenPage{}
 	}
-	p.items[key] = aiScreenPage{at: now, res: res}
+	kept := *res // 只留名单和只数，不留整份全市场行
+	kept.Rows, kept.Matched = nil, slices.Clip(slices.Clone(res.Matched))
+	p.items[key] = aiScreenPage{at: now, res: &kept}
 	for len(p.items) > aiScreenMax {
 		oldest := ""
 		for k, it := range p.items {
@@ -159,10 +161,12 @@ func (b aiToolBackend) QueryScreener(ctx context.Context, q tools.ScreenerQuery)
 	raw, _ := json.Marshal(cond)
 	key, now := string(raw), s.now()
 	var res *screenResult
+	recomputed := false
 	if q.Offset > 0 {
 		res = s.aiScreens.get(key, now)
 	}
 	if res == nil {
+		recomputed = q.Offset > 0
 		var err error
 		if res, err = s.runScreen(ctx, filter, "", false); err != nil {
 			var notFound *store.BoardNotFoundError
@@ -181,10 +185,14 @@ func (b aiToolBackend) QueryScreener(ctx context.Context, q tools.ScreenerQuery)
 	from := min(q.Offset, len(res.Matched))
 	page := slices.Clone(res.Matched[from:min(from+q.Limit, len(res.Matched))])
 	fillScreenerNames(ctx, s, page)
-	return buildAIScreenResult(res, page, q, filter), nil
+	var notes []string
+	if recomputed {
+		notes = append(notes, "前面几页的名单已过期，这一页按最新价格重新筛过，可能与前面重复或漏掉；要完整名单请从 offset=0 重新取")
+	}
+	return buildAIScreenResult(res, page, q, filter, notes), nil
 }
 
-func buildAIScreenResult(res *screenResult, page []store.ScreenerRow, q tools.ScreenerQuery, filter screen.Filter) aiScreenResult {
+func buildAIScreenResult(res *screenResult, page []store.ScreenerRow, q tools.ScreenerQuery, filter screen.Filter, notes []string) aiScreenResult {
 	used := map[string]bool{q.Sort: true}
 	rawFilter, _ := json.Marshal(filter)
 	var set map[string]any
@@ -204,6 +212,8 @@ func buildAIScreenResult(res *screenResult, page []store.ScreenerRow, q tools.Sc
 		switch {
 		case r.NoTrade:
 			return "停牌或当天无成交，价格是 " + r.PriceAt + " 收盘价"
+		case r.PriceAt != mainAt && len(r.PriceAt) > len(time.DateOnly):
+			return "当天日线还没入库，价格是 " + r.PriceAt + " 的报价"
 		case r.PriceAt != mainAt:
 			return "价格是 " + r.PriceAt + " 收盘价"
 		}
@@ -214,7 +224,7 @@ func buildAIScreenResult(res *screenResult, page []store.ScreenerRow, q tools.Sc
 	}
 	total := len(res.Matched)
 	out := aiScreenResult{Total: total, Offset: q.Offset, PriceBasis: pricingText(res.Pricing), PriceTime: res.Pricing.At,
-		NoTrade: res.Pricing.NoTrade, Universe: len(res.Rows), Rows: [][]any{}}
+		NoTrade: res.Pricing.NoTrade, Universe: res.Universe, Notes: notes, Rows: [][]any{}}
 	for _, label := range res.NoData {
 		out.Notes = append(out.Notes, "本地没有"+label+"股票的日线，这个板块筛不了，0 只不代表没有")
 	}

@@ -174,6 +174,79 @@ func TestNLRulesPricePrefixAndMarket(t *testing.T) {
 	}
 }
 
+// 排除板块换成选其余板块；说不清或排除后不剩的不设条件，列为已忽略。
+func TestNLRulesExcludeMarkets(t *testing.T) {
+	boards := nlTestBoards(true)
+	for text, want := range map[string]string{
+		"不要创业板":            "main,star,bse",
+		"剔除科创板和北交所":        "main,chinext",
+		"非主板":              "chinext,star,bse",
+		"不含北交所的股票":         "main,chinext,star",
+		"不要创业板、科创板、北交所":    "main",
+		"除了创业板以外":          "main,star,bse",
+		"主板以外的":            "chinext,star,bse",
+		"创业板和科创板都不要":       "main,bse",
+		"创业板，科创板都不要":       "main,bse",
+		"北交所除外":            "main,chinext,star",
+		"不看好科创板":           "main,chinext,bse",
+		"我没有创业板权限":         "main,star,bse",
+		"要主板，不要创业板":        "main",
+		"只要主板":             "main",
+		"特别看主板":            "main",
+		"有没有主板的股票":         "main",
+		"剔除ST的创业板":         "chinext",
+		"主板和创业板":           "main,chinext",
+		"不要创业板，主板":         "", // 只隔逗号，说不清主板是要还是不要
+		"不限主板":             "",
+		"不要主板以外的":          "",
+		"不要主板、创业板、科创板、北交所": "",
+	} {
+		res, _ := nlParseRules(text, boards)
+		if res.Filters["market"] != want {
+			t.Errorf("%q: market=%q, want %q", text, res.Filters["market"], want)
+		}
+		if want == "" && len(res.Ignored) != 1 {
+			t.Errorf("%q: must explain what was ignored: %+v", text, res.Ignored)
+		}
+	}
+	res, left := nlParseRules("4元左右，不要创业板", boards)
+	if !strings.Contains(res.Notes["market"], "只选主板、科创板、北交所") || !strings.Contains(nlUnderstood(res), "主板、科创板、北交所") || len(left) != 0 {
+		t.Errorf("notes=%v understood=%q leftover=%q", res.Notes, nlUnderstood(res), left)
+	}
+}
+
+// 其他以元计的说法不是股价；“低于 4 元左右”按上限；指数名不是上市板块。
+func TestNLRulesAboutPriceAndIndexNames(t *testing.T) {
+	boards := nlTestBoards(true)
+	for text, want := range map[string]map[string]string{
+		"每股收益4元左右":        {},
+		"分红1元左右":          {},
+		"目标价20元左右":        {},
+		"回购价格不超过10元":      {},
+		"发行价格在3到5元之间":     {},
+		"涨停价4元左右":         {},
+		"低于4元左右":          {"priceMax": "4"},
+		"股价低于4元左右":        {"priceMax": "4"},
+		"股价不低于4元左右":       {"priceMin": "4"},
+		"帮我找4元左右的股票":      {"priceMin": "3.5", "priceMax": "4.5"},
+		"分红1元左右，股价10元左右":  {"priceMin": "8.75", "priceMax": "11.25"},
+		"创业板指成分股":         {},
+		"科创板50":           {},
+		"创业板指数":           {},
+		"科创板，市值50亿以上":     {"market": "star", "mvMin": "50"},
+		"市值50亿以上的科创板50成分": {"mvMin": "50"},
+	} {
+		res, left := nlParseRules(text, boards)
+		delete(res.Filters, "kind")
+		if !maps.Equal(res.Filters, want) {
+			t.Errorf("%q: filters=%v, want %v", text, res.Filters, want)
+		}
+		if len(want) == 0 && len(res.Ignored)+len(left) == 0 {
+			t.Errorf("%q: silently dropped", text)
+		}
+	}
+}
+
 func TestNLChineseNumerals(t *testing.T) {
 	for in, want := range map[string]string{"一百亿": "100亿", "近二十天": "近20天", "两千亿": "2000亿", "三个点": "3个点", "十五倍": "15倍", "筛一下": "筛一下", "一些": "一些"} {
 		if got := nlNormalize(in); got != want {

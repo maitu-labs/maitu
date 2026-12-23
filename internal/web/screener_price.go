@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"slices"
-
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -60,14 +59,18 @@ func priceScreenerRows(rows []store.ScreenerRow, snap *job.HomeMarketSnapshot, l
 		at = snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04:05")
 	}
 	out := make([]store.ScreenerRow, len(rows))
+	liveRows, synced := 0, 0 // 真用了实时价的行数；当天日线已经入库、用收盘价的行数
 	for i, r := range rows {
 		r.Price, r.PriceAt = r.Close, r.Date
 		live := false
-		if at != "" && r.Kind == store.SecStock && liveDay > r.Date {
+		if at != "" && r.Kind == store.SecStock && liveDay <= r.Date {
+			synced++
+		} else if at != "" && r.Kind == store.SecStock {
 			if q, ok := snap.Stocks[r.Code]; ok {
-				live, pricing.Basis, pricing.At = true, "live", at
+				live = true
 				r.NoTrade, r.Ret1 = q.NoTrade(), nil
 				if !r.NoTrade {
+					liveRows++
 					r.Price, r.PriceAt = q.Price, at
 					if pct, ok := q.Pct(); ok {
 						r.Ret1 = new(round4(pct))
@@ -80,6 +83,10 @@ func priceScreenerRows(rows []store.ScreenerRow, snap *job.HomeMarketSnapshot, l
 		}
 		out[i] = r
 	}
+	// 口径写多数行用的那种：当天日线入库后只剩停牌股（或个别没同步到的）不在今天，整次仍是收盘价，少数行自己带时间。
+	if liveRows > 0 && liveRows >= synced {
+		pricing.Basis, pricing.At = "live", at
+	}
 	return out, pricing
 }
 
@@ -89,19 +96,28 @@ func (s *Server) liveScreenSnapshot(ctx context.Context) (*job.HomeMarketSnapsho
 	if snap == nil {
 		return nil, ""
 	}
+	if day := s.screenLiveDay(ctx, snap); day != "" {
+		return snap, day
+	}
+	return nil, ""
+}
+
+// screenLiveDay 返回扫描数据所属的交易日；开盘前（9:25 之前）与休市日扫到的不是当天的价，返回空。
+func (s *Server) screenLiveDay(ctx context.Context, snap *job.HomeMarketSnapshot) string {
 	at := snap.AsOf.In(ds.Shanghai)
 	if at.Hour()*60+at.Minute() < 9*60+25 {
-		return nil, ""
+		return ""
 	}
 	if data, ok := s.lastTradingDayOnOrBefore(ctx, at); !ok || data.Format(time.DateOnly) != snap.Day {
-		return nil, ""
+		return ""
 	}
-	return snap, snap.Day
+	return snap.Day
 }
 
 // screenResult 是一次选股的完整结果（未分页）。
 type screenResult struct {
-	Rows          []store.ScreenerRow // 筛选前的全部证券
+	Rows          []store.ScreenerRow // 筛选前的全部证券（翻页缓存里不留）
+	Universe      int                 // 筛选前的只数
 	Matched       []store.ScreenerRow
 	AsOf          string
 	ElapsedMs     int64
@@ -134,6 +150,7 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 		snap, day := s.liveScreenSnapshot(ctx)
 		res.Rows, res.Pricing = priceScreenerRows(res.Rows, snap, day)
 	}
+	res.Universe = len(res.Rows)
 	watchedList, _ := s.store.StockWatched(ctx)
 	watched := map[string]bool{}
 	for _, w := range watchedList {

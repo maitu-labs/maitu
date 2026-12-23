@@ -384,6 +384,8 @@ var nlUnsupported = []struct {
 	re     *regexp.Regexp
 	reason string
 }{
+	// 其他以元计的说法（每股收益、分红、目标价等）不是股价，带数字一起忽略。
+	{regexp.MustCompile(`(?:每股(?:收益|盈利|净资产|分红|股利|派息|现金流|未分配利润|公积金)?|收益|盈利|净资产|分红|派息|派现|股息|股利|eps|(?:目标|发行|行权|成本|转股|增发|定增|回购|买入|建议|合理|涨停|跌停|开盘|最高|最低)(?:股价|价格|价)|均价|昨收)(?:的)?(?:在|约|大约|大概|为|是|要)*(?:` + nlGE + `|` + nlLE + `)?` + nlNum + `(?:(?:元|块)?(?:到|至|-|~)` + nlNum + `)?(?:元|块)钱?(?:左右|上下|附近|之间|` + nlGE + `|` + nlLE + `)*`), "选股页只能按股价筛，这项暂不支持，已忽略"},
 	{regexp.MustCompile(`(?:剔除|排除|去掉|不要|非)\s*\*?st(?:股)?|\*?st股?`), "选股页暂不支持按 ST 过滤（多因子回测里可以剔除 ST），已忽略"},
 	{regexp.MustCompile(`(?:近|最近|过去)?(?:(?:[2-9]|1[0-9]|[3-9][0-9]|[1-9][0-9]{2,})(?:个)?(?:交易日|日|天)|(?:[2-9]|1[0-2])个?月|(?:1|半|[2-9])年|(?:1|[2-9])?周)(?:内|以来|里|来)?(?:的)?(?:涨跌幅|涨跌|涨幅|跌幅|涨了|跌了|上涨|下跌|没怎么跌|没跌|大涨|大跌)(?:在)?(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:(?:到|至|-|~)` + nlNum + nlUnit + `(?:之间)?)?(?:` + nlGE + `|` + nlLE + `)?)?`), "涨跌条件只支持近 20 个交易日，已忽略"},
 	{regexp.MustCompile(`(?:量比|市销率|peg|毛利率|营收增速|营业收入|现金流|北向|主力|资金流入|机构持仓|分析师)(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:` + nlGE + `|` + nlLE + `)?)?`), "选股页还没有这项数据，暂不支持，已忽略"},
@@ -550,53 +552,6 @@ func (p *nlParser) parseMetrics() {
 				continue
 			}
 			p.consume(loc[0], loc[1])
-		}
-	}
-}
-
-var (
-	nlAboutPriceRe = regexp.MustCompile(`(?:最新价|收盘价|股价|现价|价格)?(?:在|大约|大概|约)?(\d+(?:\.\d+)?)(?:元|块)钱?(?:左右|上下|附近)`)
-	nlPrefixRe     = regexp.MustCompile(`(?:股票)?(?:代码)?(?:以|是)?(\d{1,6})(?:开头|打头)`)
-	nlMarketRe     = regexp.MustCompile(`(?:沪深|a股)?(主板|创业板|科创板|北交所)(?:的)?(?:股票|股)?`)
-)
-
-// parseListing 识别约数价格（“4 元左右”按上下各 12.5% 取区间）、代码开头与上市板块。
-func (p *nlParser) parseListing() {
-	if loc := nlAboutPriceRe.FindStringSubmatchIndex(p.text); loc != nil {
-		phrase := p.text[loc[0]:loc[1]]
-		if v, ok := nlParseFloat(p.text[loc[2]:loc[3]]); ok && v > 0 {
-			lo, hi := nlFormat(math.Round(v*87.5)/100), nlFormat(math.Round(v*112.5)/100)
-			p.set("priceMin", lo, "rule", phrase)
-			p.set("priceMax", hi, "rule", phrase)
-			p.res.Notes["priceMin"] = "“" + phrase + "”按 " + lo + "–" + hi + " 元理解"
-			p.consume(loc[0], loc[1])
-		}
-	}
-	for _, d := range []struct {
-		key   string
-		re    *regexp.Regexp
-		value func(string) string
-	}{
-		{"prefix", nlPrefixRe, func(s string) string { return s }},
-		{"market", nlMarketRe, func(s string) string {
-			for _, m := range screen.Markets {
-				if m.Label == s {
-					return m.Key
-				}
-			}
-			return ""
-		}},
-	} {
-		var values, phrases []string
-		for _, loc := range d.re.FindAllStringSubmatchIndex(p.text, -1) {
-			if v := d.value(p.text[loc[2]:loc[3]]); v != "" && !slices.Contains(values, v) {
-				values = append(values, v)
-			}
-			phrases = append(phrases, p.text[loc[0]:loc[1]])
-			p.consume(loc[0], loc[1])
-		}
-		if len(values) > 0 {
-			p.set(d.key, strings.Join(values, ","), "rule", strings.Join(phrases, "、"))
 		}
 	}
 }

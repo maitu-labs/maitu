@@ -584,6 +584,13 @@ func (h *HomeMarket) SeedAmountCurves(todayDay string, today []AmountPoint, prev
 	h.mu.Unlock()
 }
 
+// SeedSnapshot 直接设置最近一轮扫描结果（测试注入，不联网）。
+func (h *HomeMarket) SeedSnapshot(snap *HomeMarketSnapshot) {
+	h.mu.Lock()
+	h.snap = snap
+	h.mu.Unlock()
+}
+
 // SetNewClient 替换扫描客户端构造函数（测试注入假实现，不联网）。
 func (h *HomeMarket) SetNewClient(fn func() tdx.MarketScanClient) {
 	h.mu.Lock()
