@@ -169,3 +169,19 @@ test('the push-failure bar shares the news stack without entering its queue, lim
   assert.match(src, /role="alert" data-ux-block="bar-notice"/)
   assert.match(src, /setFolded\(\{ count: folded\.length/, '铃铛只数资讯')
 })
+
+// 真机上量到的：选右上时先弹在 165px，之后上手清单、待修复横幅画出来，市场概况落到 158–232px，正好压在下面。
+test('content that arrives later and slides under the bar triggers a re-place; otherwise the bar stays put', async () => {
+  const { coversAny, placeFullStack } = await import('./toastPlacement.ts')
+  const early = placeFullStack('right-top', VP, 3, [{ left: 0, top: 0, right: 1440, bottom: 48 }, { left: 21, top: 66, right: 1419, bottom: 157 }])
+  assert.equal(stackBox('right-top', VP, 34, early.inset, early.lift).top, 165)
+  const settled = [{ left: 21, top: 158, right: 1419, bottom: 232 }]
+  assert.equal(coversAny(early, VP, 3, settled), true)
+  const moved = placeFullStack('right-top', VP, 3, settled)
+  assert.equal(coversAny(moved, VP, 3, settled), false)
+  assert.equal(stackBox('right-top', VP, 34, moved.inset, moved.lift).top, 240)
+  assert.equal(coversAny(moved, VP, 3, [{ left: 21, top: 100, right: 1419, bottom: 174 }]), false, '往上收了不算盖住，不跳回去')
+  const src = readFileSync(new URL('./NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(src, /setInterval\(\(\) => place\(true\), 500\)/)
+  assert.match(src, /onlyIfCovered && row\.matches\(':hover'\)/)
+})

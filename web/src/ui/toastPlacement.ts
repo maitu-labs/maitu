@@ -165,3 +165,12 @@ export function fullStackHeight(count: number): number {
 export function placeFullStack(position: ToastPosition, viewport: { width: number; height: number }, max: number, critical: readonly Box[], soft: readonly Box[] = [], under: readonly Box[] = []): Placement {
   return placeStack(position, viewport, fullStackHeight(effectiveToastMax(position, max)), critical, soft, under)
 }
+
+/**
+ * 现在这个位置（按满摞高度）有没有盖住 boxes 里的任何一块。页面内容是陆续画出来的：弹出时还没有的数据横幅、市场概况后来把关键数字推到这一摞下面，
+ * 显示期间要复查；只有真盖住了才重新找位置，没盖住就不动，免得用户正要点的那条跳开。
+ */
+export function coversAny(at: Placement, viewport: { width: number; height: number }, max: number, boxes: readonly Box[]): boolean {
+  const box = stackBox(at.position, viewport, fullStackHeight(effectiveToastMax(at.position, max)), at.inset, at.lift)
+  return boxes.some(b => overlaps(box, b))
+}

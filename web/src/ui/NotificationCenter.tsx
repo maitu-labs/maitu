@@ -7,7 +7,7 @@ import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
 import { useSystemNotifier } from '../hooks/useSystemNotifier'
 import { useNewsPrefs } from '../hooks/useNewsPrefs'
-import { TOAST_CRITICAL_SELECTORS, TOAST_LIFT_SELECTORS, TOAST_SOFT_SELECTORS, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
+import { TOAST_CRITICAL_SELECTORS, TOAST_LIFT_SELECTORS, TOAST_SOFT_SELECTORS, coversAny, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
 import { mergedNoticeContent, systemNoticeContent } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
 import { hashHref } from './stateViewsModel'
@@ -317,9 +317,9 @@ export function NotificationCenter() {
   useEffect(() => onBarNotice(next => setNotice(current => ({ ...next, id: (current?.id ?? 0) + 1 }))), [])
   const closeNotice = useCallback(() => setNotice(null), [])
   const shownSig = [...shown.map(toast => toast.key), ...(notice ? [`notice-${notice.id}`] : [])].join('|')
-  const place = useCallback(() => {
+  const place = useCallback((onlyIfCovered = false) => {
     const row = rowRef.current
-    if (!row) return
+    if (!row || (onlyIfCovered && row.matches(':hover'))) return // 鼠标在上面时不挪
     const viewport = { width: window.innerWidth, height: window.innerHeight }
     const boxes = (selectors: readonly string[]) => {
       const out: Box[] = []
@@ -332,15 +332,19 @@ export function NotificationCenter() {
     }
     // 三个角不再退回底部居中：先让开全部受保护区域，让不开只让关键区域（现价、五档、逐笔、下单），仍不行就留在原角。
     const next = placeFullStack(prefs.toastPosition, viewport, prefs.toastMax, boxes(TOAST_CRITICAL_SELECTORS), boxes(TOAST_SOFT_SELECTORS), boxes(TOAST_LIFT_SELECTORS))
-    setPlacement(cur => cur.position === next.position && cur.inset === next.inset && cur.lift === next.lift && cur.covers === next.covers ? cur : next)
+    const critical = onlyIfCovered ? boxes(TOAST_CRITICAL_SELECTORS) : []
+    setPlacement(cur => (onlyIfCovered && !coversAny(cur, viewport, prefs.toastMax, critical)) || cur.position === next.position && cur.inset === next.inset && cur.lift === next.lift && cur.covers === next.covers ? cur : next)
   }, [prefs.toastPosition, prefs.toastMax])
   useLayoutEffect(() => { if (shownSig) place() }, [place, shownSig])
   useEffect(() => {
     if (!shownSig) return
-    const later = () => window.setTimeout(place, 400) // 换页后等新页面画出来再量
-    window.addEventListener('resize', place)
+    const later = () => window.setTimeout(() => place(), 400) // 换页后等新页面画出来再量
+    const onResize = () => place()
+    // 刚打开页面时内容还在往下推：显示期间每半秒看一次，关键数字被推到这一摞下面了才挪。
+    const recheck = window.setInterval(() => place(true), 500)
+    window.addEventListener('resize', onResize)
     window.addEventListener('hashchange', later)
-    return () => { window.removeEventListener('resize', place); window.removeEventListener('hashchange', later) }
+    return () => { window.clearInterval(recheck); window.removeEventListener('resize', onResize); window.removeEventListener('hashchange', later) }
   }, [place, shownSig])
 
   if (shown.length === 0 && !notice) return null
