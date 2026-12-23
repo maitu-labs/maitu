@@ -13,6 +13,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestInitAPI(t *testing.T) {
@@ -26,7 +27,7 @@ func TestInitAPI(t *testing.T) {
 		t.Fatalf("start without initializer: %d %s", w.Code, w.Body)
 	}
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "init.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "init.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

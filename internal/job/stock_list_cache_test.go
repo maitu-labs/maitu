@@ -13,6 +13,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // flakyList：清单可以单独失败、日线可以单独失败的数据源。
@@ -54,7 +55,7 @@ func stockCodes(n int) []ds.Stock {
 
 func TestSyncUsesRecentStockListWhenListFails(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestMarkStockListReused(t *testing.T) {
 func TestSyncStopsAfterConsecutiveStockFailures(t *testing.T) {
 	src := &flakyList{barsErr: errors.New("EOF")}
 	run := func(tasks []stockBarTask, ignore map[string]bool) (int64, error) {
-		st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+		st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +171,7 @@ func TestSyncStopsAfterConsecutiveStockFailures(t *testing.T) {
 // 清单和日线都取不到时提前停下，不把全市场逐只试一遍。
 func TestSyncWithCachedListStopsWhenBarsAreDown(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

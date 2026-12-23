@@ -10,6 +10,7 @@ import (
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func inputByRole(inputs []CoreInput, role market.Role) CoreInput {
@@ -94,7 +95,7 @@ func TestValuationBlockModes(t *testing.T) {
 
 func TestMetricFromRefetchesShortHistory(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "from.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "from.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

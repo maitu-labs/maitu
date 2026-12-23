@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v7 终审 P2-7：同一件事被几个来源各发一遍时合并成一条，来源取并集；簇号不同但同题同时的也合并；隔几天的例行同题公告不合并。
 func TestSecurityNewsMergesSameStory(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

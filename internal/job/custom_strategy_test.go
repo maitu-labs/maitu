@@ -13,11 +13,12 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestCustomBacktestSendsIndexHighAndLowToPlugin(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "strategy.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "strategy.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func TestPlanFromStrategyRejectsUnmappedIndex(t *testing.T) {
 // P9-A2：个股自定义策略的滚动股息率需按送转折算到当前股本口径。
 func TestCustomBacktestDividendYieldAdjustsBonusShares(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "strategy.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "strategy.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

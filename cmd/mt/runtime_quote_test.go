@@ -8,11 +8,12 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v7 H1：行情引擎价格护栏的参考收盘取本地 stock_bar 最近一根（不复权收盘与日期）；没有日线时 close 为 0、不报错。
 func TestLocalRefClose(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

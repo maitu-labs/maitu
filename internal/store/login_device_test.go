@@ -6,11 +6,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 func deviceStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "device.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "device.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

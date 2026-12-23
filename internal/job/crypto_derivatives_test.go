@@ -9,6 +9,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // X4：资金费率年化按相邻时间差中位数推算（8h→×1095，4h→×2190），单点间隔未知置 null。
@@ -32,7 +33,7 @@ func TestBuildDerivativesFundingAnnualized(t *testing.T) {
 // X4：基差按同一 venue 1h 永续/现货对齐，缺现货跳过，basisPct=basis/spot，不年化。
 func TestBuildDerivativesBasis(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "deriv.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "deriv.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestEvalFreeze(t *testing.T) {
 // X4：LoadCryptoDerivatives 聚合资金费率/持仓量叠加价/基差/多空比与 asOf；无数据返回空数组。
 func TestLoadCryptoDerivatives(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "deriv.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "deriv.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func TestLoadCryptoDerivatives(t *testing.T) {
 // RQ4：资金费率只有一个点（年化为 null）且缺 OI/基差时，信号均为 insufficient，不能当作触发。
 func TestDerivativesSignalsInsufficientSingleFundingPoint(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "deriv-single.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "deriv-single.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

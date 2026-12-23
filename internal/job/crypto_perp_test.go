@@ -14,6 +14,7 @@ import (
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakePerpSource 记录每次调用的 [from,to) 窗口，供断言增量与回填口径。
@@ -65,7 +66,7 @@ func (f *fakePerpSource) OpenInterestHistory(_ context.Context, _, _ string, fro
 
 func newPerpSyncer(t *testing.T, now time.Time, srcs []ds.KlineSource, perp config.CryptoPerp, perpSrcs []ds.KlineSource) (*CryptoSyncer, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "perp-sync.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "perp-sync.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

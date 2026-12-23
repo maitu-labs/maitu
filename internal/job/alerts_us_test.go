@@ -13,6 +13,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 var usNY = func() *time.Location {
@@ -199,7 +200,7 @@ func feedUS(t *testing.T, engine *AlertEngine, rules []store.PriceAlert, quotes 
 // 文案写 $、美东和北京两个时间、行情延迟；涨跌幅规则按百分数比较。
 func TestUSPriceAlertTriggersOnlyInRegularSession(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "us-alerts.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "us-alerts.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestUSPriceAlertTriggersOnlyInRegularSession(t *testing.T) {
 // 指数是点数：文案不写 $。
 func TestUSIndexAlertMessageHasNoDollar(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "us-index.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "us-index.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +396,7 @@ func TestUSAlertEngineKeepsPollerOnlyDuringSession(t *testing.T) {
 // 同一天后面的 −7.5% 不再触发。价格类规则不重置（昨天 339、今天开盘 330、阈值 337，照常按穿越触发）。
 func TestUSChangePctAlertResetsBaselineEachSession(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "us-two-days.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "us-two-days.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +458,7 @@ func TestUSChangePctAlertResetsBaselineEachSession(t *testing.T) {
 // 次日开盘第一帧与前一天收盘的涨跌幅完全相等时照常按新的一个时段从 0 起算，推一次。
 func TestUSChangePctAlertNotHeldByRolloverGuard(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "us-equal-days.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "us-equal-days.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

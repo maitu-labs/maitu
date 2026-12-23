@@ -10,11 +10,12 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // 境内宽基指数只差几个时，数据状态要写明是哪几个、停在哪天，而不只是“7 / 8 个已更新”。
 func TestIndexHealthNamesLaggingIndices(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestLaggingSummary(t *testing.T) {
 // v5 终审 P2-10：index_bar 里的沪深300 停在核心指标落后的那天（合并读已到最新时不再补 index_bar），
 // 而核心指标“沪深300 收盘价”已到最新：数据健康要按合并后的日期算，不能报“沪深300（停在 …）”。
 func TestIndexHealthHS300UsesCoreCloseWhenIndexBarLags(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

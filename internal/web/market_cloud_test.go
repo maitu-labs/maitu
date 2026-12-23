@@ -21,6 +21,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // ---- 纯函数 ----
@@ -155,7 +156,7 @@ func (fakeCloudScan) IndustryL1Boards() ([]tdx.BoardQuote, error) {
 func (fakeCloudScan) Close() error { return nil }
 
 func TestMarketCloudEndpoints(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "cloud.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cloud.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

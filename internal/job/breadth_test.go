@@ -13,6 +13,7 @@ import (
 	"market-thermometer/internal/derived/ma200"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeStocks：两只在市股票 + 一只已退市股票，K 线随 upTo 增长，模拟每天有新数据。
@@ -70,7 +71,7 @@ func tradingDays(n int) []string {
 
 func TestBreadthSyncIncrementalAndOffline(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestBreadthSyncIncrementalAndOffline(t *testing.T) {
 // 数据源事后修正近期数据：再次同步应覆盖本地旧值。
 func TestSyncRevisitsRecentDays(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestSyncRevisitsRecentDays(t *testing.T) {
 
 func TestSyncSkipsUpToDateAndOnDemandFetch(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

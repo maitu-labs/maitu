@@ -19,6 +19,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type stubQuoteSource struct{}
@@ -35,7 +36,7 @@ func (stubQuoteSource) Quotes(context.Context, quote.Lane, []quote.Key) (map[quo
 // newEngineStreamServer 起一个挂了行情引擎（不启动轮询，事件由测试直接发布）的服务。
 func newEngineStreamServer(t *testing.T) (*Server, http.Handler) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "stream-quote.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "stream-quote.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"market-thermometer/internal/datasource/events"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type fakeEvents struct {
@@ -39,7 +40,7 @@ func (f *fakeEvents) Fetch(ctx context.Context, kind events.Kind, q events.Query
 
 func TestEventSyncerP10(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "events.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "events.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,7 @@ func TestEventSyncerP10(t *testing.T) {
 }
 
 func TestEventSyncerBusy(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "events-busy.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "events-busy.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

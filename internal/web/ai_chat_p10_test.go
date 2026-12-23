@@ -20,6 +20,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // chatModel 是按请求序号脚本化应答的假 OpenAI 兼容服务，记录每次请求体。
@@ -81,7 +82,7 @@ func toolChunk(id, name, args string) string {
 func newChatServer(t *testing.T, modelURL string, mutate func(*config.AI)) (http.Handler, []*http.Cookie, *store.Store, *Server) {
 	t.Helper()
 	clearAIEnv(t)
-	st, err := store.Open(filepath.Join(t.TempDir(), "chat.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "chat.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

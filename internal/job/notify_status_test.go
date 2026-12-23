@@ -9,6 +9,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 
 	_ "market-thermometer/internal/notify/wecom"
 )
@@ -33,7 +34,7 @@ func TestPusherStatus(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+			st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 			if err != nil {
 				t.Fatal(err)
 			}

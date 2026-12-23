@@ -16,12 +16,13 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // newBriefNewsServer 构造固定时钟的简报测试服务（2026-12-04 16:00 北京时间，已收盘）。
 func newBriefNewsServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "brief-news.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "brief-news.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

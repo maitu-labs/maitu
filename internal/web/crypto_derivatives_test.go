@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func derivativesServer(t *testing.T, st *store.Store, perp config.CryptoPerp, now time.Time) http.Handler {
@@ -40,7 +41,7 @@ func enabledPerpCfg() config.CryptoPerp {
 // X4：derivatives REST 鉴权、400 校验（永续未启用/品种或 venue 未配置/days 越界）、200 小驼峰字段与空数组。
 func TestCryptoPerpDerivativesREST(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "deriv-web.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "deriv-web.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +173,7 @@ func TestCryptoPerpDerivativesREST(t *testing.T) {
 // X4：resonance 新增 derivatives 字段——永续未启用为 null 且旧字段不变；启用后非 null 且旧字段仍不变。
 func TestCryptoResonanceDerivatives(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "resonance-web.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "resonance-web.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

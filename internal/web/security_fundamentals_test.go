@@ -14,11 +14,12 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func watchTestServer(t *testing.T) (*store.Store, http.Handler, []*http.Cookie) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

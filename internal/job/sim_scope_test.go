@@ -12,6 +12,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // S3a 重放（审计场景 3）：账户里有 4 只手工买入的个股，把一条沪深300（510300）策略放进模拟盘，
@@ -25,7 +26,7 @@ func s3aFixture(t *testing.T) (*Runner, time.Time, store.CustomStrategyItem) {
 	t.Helper()
 	ctx := t.Context()
 	now := time.Date(2026, 12, 1, 18, 0, 0, 0, ds.Shanghai)
-	st, err := store.Open(filepath.Join(t.TempDir(), "s3a.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "s3a.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

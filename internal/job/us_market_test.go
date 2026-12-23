@@ -11,6 +11,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeUSSource 是内存里的假 market_source（U1 的口径：指数不带 ^、maxBatch、session=closed）。
@@ -101,7 +102,7 @@ func (f *fakeUSSource) Actions(context.Context, string, string, string) ([]ds.Co
 
 func newUSTest(t *testing.T, now time.Time) (*USMarket, *fakeUSSource, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "us.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "us.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

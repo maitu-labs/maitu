@@ -8,11 +8,12 @@ import (
 
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestAppConfigRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "cfg.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cfg.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func TestAppConfigRoundTrip(t *testing.T) {
 // P9-A3：Stocks.Options 中的数值经 app_config JSON 往返后变为 float64，OptInt 必须仍能读出。
 func TestAppConfigStockOptionNumbersRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "cfg.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cfg.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,12 +16,13 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // X2：永续只读 REST——资金费率/持仓量小驼峰输出，K 线 market=perp 与默认 spot 隔离，未登录 401。
 func TestCryptoPerpREST(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "perp-web.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "perp-web.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

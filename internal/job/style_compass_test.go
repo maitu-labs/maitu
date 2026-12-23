@@ -10,11 +10,12 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestStyleCompassLocalPairsAndFallback(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "market.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "market.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestStyleCompassLocalPairsAndFallback(t *testing.T) {
 }
 
 func TestStyleCompassCombinesLegacyClosesAndFlagsDelayedPairs(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "market.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "market.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

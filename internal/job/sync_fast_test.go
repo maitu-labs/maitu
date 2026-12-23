@@ -14,6 +14,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // recordingCoreSource 记录每个指标的请求起点，并按请求区间返回工作日数据。
@@ -44,7 +45,7 @@ func (s *recordingCoreSource) Fetch(_ context.Context, id ds.MetricID, from, to 
 
 func newFastSyncRunner(t *testing.T, now time.Time, start time.Time) (*Runner, *store.Store, *recordingCoreSource) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "fast.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "fast.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func (s laggingAmountSource) Fetch(context.Context, ds.MetricID, time.Time, time
 // V3：主源成功但落后于应有交易日时，用备用源补齐尾部，温度不因成交额晚到而空白。
 func TestSyncFillsLaggingTailFromFallback(t *testing.T) {
 	now := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	st, err := store.Open(filepath.Join(t.TempDir(), "tail.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tail.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func (s partialSource) Fetch(context.Context, ds.MetricID, time.Time, time.Time)
 // V3：主源中途被封时先保存已拿到的部分历史，下次从断点续拉。
 func TestSyncSavesPartialHistory(t *testing.T) {
 	now := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	st, err := store.Open(filepath.Join(t.TempDir(), "partial.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "partial.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +264,7 @@ func (s *slowMarginSource) Fetch(ctx context.Context, id ds.MetricID, from, to t
 func TestFastSyncFetchesLaggedMetricsOutsideTheBudget(t *testing.T) {
 	now := time.Date(2026, 12, 21, 17, 30, 0, 0, ds.Shanghai)
 	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	st, err := store.Open(filepath.Join(t.TempDir(), "lag.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "lag.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

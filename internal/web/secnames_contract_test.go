@@ -15,6 +15,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // V1 契约：凡是返回证券的接口，每一项都带非空 name 且不等于代码（名称缺失时 name 为空并后台补名）。
@@ -70,7 +71,7 @@ var secNameEndpoints = []secNameEndpoint{
 
 func newSecNameServer(t *testing.T, f tdx.MonitorClient) (http.Handler, *store.Store, *job.NameKeeper) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "secname.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "secname.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

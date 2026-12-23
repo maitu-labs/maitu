@@ -13,6 +13,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type countingNewsSource struct {
@@ -37,7 +38,7 @@ func (f fakeNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string, e
 }
 
 func TestNewsHubDedupAndImportance(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestNewsHubDedupAndImportance(t *testing.T) {
 }
 
 func TestNewsHubPublishesOnlyNewOrUpgradedItems(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestNewsTitleSimilarityUsesOverlapForDifferentLengths(t *testing.T) {
 }
 
 func TestNewsHubBackfillsImportanceToExistingClusterMembers(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "importance-cluster.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "importance-cluster.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestNewsHubBackfillsImportanceToExistingClusterMembers(t *testing.T) {
 }
 
 func TestNewsInterestErrorsDoNotCacheEmptySet(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "interest-error.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "interest-error.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestNewsInterestErrorsDoNotCacheEmptySet(t *testing.T) {
 }
 
 func TestNewsReportsExposeConfiguredUnknownSource(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "reports.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "reports.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +190,7 @@ func TestEastmoneyColumnsShareOneNewsSourceFamily(t *testing.T) {
 }
 
 func TestNewsHubReconfigureStopsOldSourceAndStartsNewSource(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func TestNewsHubReconfigureStopsOldSourceAndStartsNewSource(t *testing.T) {
 }
 
 func TestNewsHubStartsAfterReconfigureFromDisabledSources(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +275,7 @@ func TestNewsHubStartsAfterReconfigureFromDisabledSources(t *testing.T) {
 }
 
 func TestNewsHubReconfigureGenerationsStopWithinTimeout(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "generation.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "generation.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +298,7 @@ func TestNewsHubReconfigureGenerationsStopWithinTimeout(t *testing.T) {
 }
 
 func TestNewsHubCleanupUsesCurrentRetention(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "cleanup.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cleanup.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +371,7 @@ func TestScoreNewsDigestTitlesNeverReachThree(t *testing.T) {
 }
 
 func TestNewsHubWallstreetcnClusterKeepsOnlyFirstScoreTwo(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "wscn-dedup.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "wscn-dedup.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +399,7 @@ func TestNewsHubWallstreetcnClusterKeepsOnlyFirstScoreTwo(t *testing.T) {
 }
 
 func TestNewsHubWallstreetcnDedupAgainstExistingCluster(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "wscn-existing.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "wscn-existing.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +426,7 @@ func TestNewsHubWallstreetcnDedupAgainstExistingCluster(t *testing.T) {
 }
 
 func TestNewsHubWallstreetcnRefetchDoesNotDedupItself(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "wscn-refetch.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "wscn-refetch.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +492,7 @@ func (s *failingNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, strin
 
 // 常驻轮询的每一轮都要更新该源的最近结果；否则数据健康会把所有在正常拉取的源都当成“未知或未生效、拉取失败”。
 func TestNewsRunLoopRecordsPerSourceReports(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +532,7 @@ func TestNewsRunLoopRecordsPerSourceReports(t *testing.T) {
 }
 
 func TestNewsHubClustersLateAndBracketedSources(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "late.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "late.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +569,7 @@ func TestNewsHubClustersLateAndBracketedSources(t *testing.T) {
 }
 
 func TestNewsHubClustersAcrossCodeSpellings(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "codes.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "codes.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

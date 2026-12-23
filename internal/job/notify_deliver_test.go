@@ -14,6 +14,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // scriptNotifier 按渠道配置的 id 取脚本：每次发送弹出一个结果，用完后都成功。
@@ -67,7 +68,7 @@ type deliverEnv struct {
 
 func newDeliverEnv(t *testing.T) *deliverEnv {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

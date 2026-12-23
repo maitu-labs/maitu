@@ -15,6 +15,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 var errTDXFail = errors.New("连接被拒")
@@ -41,7 +42,7 @@ func (f *fakeTDXClient) Close() error                              { return nil 
 
 func newTDXTestServer(t *testing.T, f tdx.MonitorClient) (http.Handler, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "tdx.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tdx.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +242,7 @@ func TestTDXTopBoardREST(t *testing.T) {
 }
 
 func TestTDXMonitorNilReturnsUnavailable(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "tdx-nil.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tdx-nil.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

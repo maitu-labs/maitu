@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // cnTestQuote 是测试用的 A 股报价（与 quote.Quote / web.LiveQuote 同口径：涨跌幅为比率，告警引擎 ×100）。
@@ -24,7 +25,7 @@ func TestCNChangePctAlertResetsBaselineEachTradingDay(t *testing.T) {
 	for _, kind := range []string{"stock", "fund", "index"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
-			st, err := store.Open(filepath.Join(t.TempDir(), "cn-two-days.db"))
+			st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cn-two-days.db"), store.Open)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +95,7 @@ func TestCNChangePctAlertResetsBaselineEachTradingDay(t *testing.T) {
 
 // 前一天收在阈值外、次日没有跌破阈值时不推；非交易日（周末、法定休市）不给起点，基线不重置。
 func TestCNDayStartFollowsTradingCalendar(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "cn-calendar.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cn-calendar.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +151,7 @@ func TestCNDayStartFollowsTradingCalendar(t *testing.T) {
 // −7% 能推出来本身就说明前两帧没有更新 last_observed_at（否则它会和当天的 −6% 比较，不算穿越）。
 func TestCNChangePctAlertWaitsForDataSourceDayRollover(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "cn-stale.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cn-stale.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +198,7 @@ func TestCNChangePctAlertWaitsForDataSourceDayRollover(t *testing.T) {
 // 09:30 及以后照常按新的一天重置并比较，推一次；之后同一天不再推。
 func TestCNChangePctRolloverGuardEndsAtOpen(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "cn-limit-down.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cn-limit-down.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

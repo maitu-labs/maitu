@@ -13,11 +13,12 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestCustomBacktestSupportsCNAndGlobalIndicesAndCustomBenchmark(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "indices.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "indices.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestCustomBacktestSupportsCNAndGlobalIndicesAndCustomBenchmark(t *testing.T
 
 func TestStrategyIndexFetchesAndPersistsMissingGlobalHistory(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "index-fetch.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "index-fetch.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

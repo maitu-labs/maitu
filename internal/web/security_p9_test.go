@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestIsHTTPSOnlyTrustsForwardedProtoBehindProxy(t *testing.T) {
@@ -38,7 +39,7 @@ func TestIsHTTPSOnlyTrustsForwardedProtoBehindProxy(t *testing.T) {
 
 func newSecurityTestServer(t *testing.T, trustProxy bool) http.Handler {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "sec.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "sec.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

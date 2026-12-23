@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type webFakeEvents struct{ fail bool }
@@ -29,7 +30,7 @@ func (f webFakeEvents) Fetch(_ context.Context, kind events.Kind, _ events.Query
 
 func newEventsServer(t *testing.T, fetch job.EventFetcher) (http.Handler, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

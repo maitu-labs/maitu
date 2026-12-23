@@ -11,6 +11,7 @@ import (
 	"market-thermometer/internal/config"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // errKlines 是一个总失败的交易所：notListed 时按数据源的口径包上 ds.ErrSymbolNotListed（币安 -1121 / OKX 51001），
@@ -34,7 +35,7 @@ func (f *errKlines) Price(context.Context, string) (float64, error) { return 0, 
 
 func newUnlistedSyncer(t *testing.T, sources []ds.KlineSource, symbols []string, history map[string]int, now *time.Time) (*CryptoSyncer, *[]string) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
