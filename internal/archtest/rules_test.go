@@ -26,6 +26,7 @@ const (
 	lAITools    = "AI 只读工具"
 	lAIInsight  = "AI 解读"
 	lStore      = "存储层"
+	lStoreTest  = "存储测试夹具"
 	lStoreSvc   = "带存储的服务包"
 	lPlugin     = "插件清单"
 	lPluginExt  = "插件进程与协议"
@@ -63,6 +64,8 @@ var layers = []layer{
 		"AI 解读只读事实包和模型，不依赖任务层和接口层"},
 	{lStore, []string{"internal/store"}, []string{lBiz, lDatasource, lBase, lDBDriver},
 		"存储层只认识业务包的类型，不依赖使用它的上层"},
+	{lStoreTest, []string{"internal/store/storetest"}, nil,
+		"只给测试用的开库夹具，不依赖任何内部包，存储包自己的测试也能用；正式代码不许依赖它"},
 	{lStoreSvc, []string{"internal/pmtrade", "internal/derived", "internal/derived/*", "internal/importer"},
 		[]string{lStoreSvc, lStore, lBiz, lPlugin, lDatasource},
 		"这几个服务包可以读写存储，但不能依赖任务层和接口层"},

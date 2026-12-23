@@ -11,6 +11,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type blockedStockSync struct {
@@ -34,7 +35,7 @@ func (s *blockedStockSync) Bars(ctx context.Context, code, _, _ string) ([]ds.St
 
 func TestCancelStockSyncWaitsForWorkerAndDropsPendingWrites(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "cancel.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cancel.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +103,7 @@ func TestCancelStockSyncWaitsForWorkerAndDropsPendingWrites(t *testing.T) {
 }
 
 func TestJobETAResetsWithPhase(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "eta.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "eta.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestStockBatchAndSingleFallback(t *testing.T) {
 	for _, unsupported := range []bool{false, true} {
 		t.Run(fmt.Sprint(unsupported), func(t *testing.T) {
 			ctx := t.Context()
-			st, err := store.Open(filepath.Join(t.TempDir(), "batch.db"))
+			st, err := storetest.Open(t, filepath.Join(t.TempDir(), "batch.db"), store.Open)
 			if err != nil {
 				t.Fatal(err)
 			}

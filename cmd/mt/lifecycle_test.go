@@ -12,12 +12,13 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // M5：serve 关停时信号处理与 defer 会并发调用 shutdownBackground；两次调用都要等到后台写库全部结束
 // 才返回，之后关库不会再有写入。
 func TestShutdownBackgroundWaitsForWritesBeforeStoreClose(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "serve-shutdown.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "serve-shutdown.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func newTestServer(t *testing.T) http.Handler {
@@ -58,7 +59,7 @@ func TestMetricCoverageMergesOverlappingDates(t *testing.T) {
 
 func newTestServerStore(t *testing.T) (http.Handler, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

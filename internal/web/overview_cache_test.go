@@ -13,12 +13,13 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v4 P18（复评 P2-4）：/api/overview 按数据版本缓存。同一版本回放同样的字节；写指标、改参数、任何非 GET 的 API 请求、
 // 跨过“应有的最近交易日”切换点，版本都会变，下一次请求重算。
 func TestOverviewCacheInvalidatesOnDataConfigAndTime(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

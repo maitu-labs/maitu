@@ -11,6 +11,7 @@ import (
 
 	"market-thermometer/internal/config"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestLoopbackLoginFailuresDoNotTripGlobalLimiter(t *testing.T) {
@@ -25,7 +26,7 @@ func TestLoopbackLoginFailuresDoNotTripGlobalLimiter(t *testing.T) {
 }
 
 func TestAuthHostAndFramePolicy(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "auth.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "auth.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func TestAuthHostAndFramePolicy(t *testing.T) {
 }
 
 func TestHostAllowlistAcceptsIPLiteralAndConfiguredHost(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "auth-hosts.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "auth-hosts.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestChangePasswordRotatesAllSessions(t *testing.T) {
 }
 
 func TestOnlyOneConcurrentSetupSucceeds(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "auth.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "auth.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

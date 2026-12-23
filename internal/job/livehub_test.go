@@ -188,6 +188,7 @@ func TestLiveQuoteHubBatchesStockTopics(t *testing.T) {
 		return map[string]any{"stock:600519": 1, "fund:513180": 2}, nil
 	})
 	h.stockEvery = 30 * time.Millisecond
+	h.quoteIdleGrace = 10 * time.Millisecond // 下面的 wg.Wait 要等轮询器停，默认宽限 5 秒
 	t.Cleanup(h.Close)
 	a, stopA := h.Subscribe("quote:stock:600519")
 	b, stopB := h.Subscribe("quote:fund:513180")
@@ -296,6 +297,7 @@ func TestLiveQuoteHubBatchErrorCountsAsFailure(t *testing.T) {
 		return nil, errors.New("腾讯批量报价解析出 0 条（请求 1 只）")
 	})
 	h.stockEvery = 20 * time.Millisecond
+	h.quoteIdleGrace = 10 * time.Millisecond // 下面的 wg.Wait 要等轮询器停，默认宽限 5 秒
 	t.Cleanup(h.Close)
 	ch, stop := h.Subscribe("quote:stock:600519")
 	deadline := time.Now().Add(2 * time.Second)

@@ -9,11 +9,12 @@ import (
 	"market-thermometer/internal/config"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func collectApp(t *testing.T, cfg *config.Config) *app {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "collect.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "collect.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

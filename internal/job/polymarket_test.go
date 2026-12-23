@@ -10,6 +10,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakePM：一个 15 分钟系列，结束时间每 15 分钟一个，now 之前的已结算。
@@ -93,7 +94,7 @@ func (f *fakePM) Books(_ context.Context, tokens []string) ([]ds.Book, error) {
 
 func TestPMSync(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestPMSync(t *testing.T) {
 // 结束后晚一轮才标记关闭的事件：第二轮要更新为已结算并有赢家。
 func TestPMSyncLateClose(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestPMSyncLateClose(t *testing.T) {
 
 func TestPMSyncMetadataForCapture(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestPMSyncMetadataForCapture(t *testing.T) {
 // 中途失败不能留下空洞：第一轮只存下最新一页就失败，第二轮要补齐到回溯起点。
 func TestPMSyncResumeAfterFailure(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

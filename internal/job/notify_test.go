@@ -14,6 +14,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeBox 记录 fake 渠道收到的消息；fail 非空时发送失败。
@@ -77,7 +78,7 @@ func seedScores(t *testing.T, st *store.Store, n int, evs []engine.Event) string
 
 func TestDispatch(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func TestMoney(t *testing.T) {
 // 观察、警戒与正式信号都不推，估值档切换照推；总开关仍然管着这一行。
 func TestDispatchTimingTrackLineAndRowSwitch(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

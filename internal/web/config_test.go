@@ -16,10 +16,11 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestZeroConfigSetupAndHotReload(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "zero.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "zero.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 }
 
 func TestConfigSavePreservesExplicitNewsDisabled(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "news-config.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-config.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestConfigSavePreservesExplicitNewsDisabled(t *testing.T) {
 
 // RV2：新闻配置保存后实际会热生效（cmd/mt 的 a.news.Reconfigure），hotReloadKeys 应包含 news。
 func TestConfigHotReloadKeysIncludeNews(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "hot-reload-keys.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "hot-reload-keys.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

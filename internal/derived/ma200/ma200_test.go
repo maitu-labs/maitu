@@ -12,6 +12,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/derived"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // tradingDays 返回从 2020-01-02 起的 n 个工作日。
@@ -36,7 +37,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

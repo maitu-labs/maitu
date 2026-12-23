@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v4 P15：插件市场为空时，Polymarket 也能直接用内置数据源（与 notify_builtin 同一做法）。
@@ -121,7 +122,7 @@ func (b *blockingPM) Events(context.Context, ds.PMEventQuery) ([]ds.PMEvent, err
 
 // 一键启用后热重建已经自动开始同步，页面再请求“立即同步”时按已受理返回（202），不让页面出现 409。
 func TestPMSyncWhileRunningIsAccepted(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

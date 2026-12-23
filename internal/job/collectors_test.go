@@ -10,6 +10,7 @@ import (
 
 	"market-thermometer/internal/config"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // 开关关着时采集循环一次都不跑；打开后马上开始，关掉后停下，再打开重新开始；同一个循环不会并行跑两份。
@@ -90,7 +91,7 @@ func TestCollectorSupervisorFollowsSwitch(t *testing.T) {
 }
 
 func TestModuleGate(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "gate.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "gate.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // blockingSource 的 Klines 无视 ctx，一直阻塞到 release 关闭（模拟数据源不遵守 ctx）。
@@ -32,7 +33,7 @@ func (blockingSource) Price(context.Context, string) (float64, error) { return 0
 
 func firstScreenServer(t *testing.T, src ds.KlineSource) (*store.Store, http.Handler, []*http.Cookie, time.Time) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "firstscreen.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "firstscreen.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +67,7 @@ func TestCryptoKlinesFirstScreenBlockingSource(t *testing.T) {
 		resp := httptest.NewRecorder()
 		h.ServeHTTP(resp, req)
 		done <- resp
+		close(done) // 正文取走结果后，收尾里的 <-done 不必再等满 5 秒
 	}()
 	t.Cleanup(func() {
 		close(release)
@@ -110,6 +112,7 @@ func TestCryptoKlinesFirstScreenHeldWriteLock(t *testing.T) {
 		resp := httptest.NewRecorder()
 		h.ServeHTTP(resp, req)
 		done <- resp
+		close(done) // 正文取走结果后，收尾里的 <-done 不必再等满 5 秒
 	}()
 	t.Cleanup(func() {
 		release()

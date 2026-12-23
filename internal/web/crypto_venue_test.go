@@ -17,6 +17,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // venueStubSource 是记录调用的现货桩源：按窗口返回固定 K 线，不发网络请求。
@@ -45,7 +46,7 @@ func (v venueStubSource) Price(context.Context, string) (float64, error) { retur
 // X3：venue 参数单一交易所读取、回退规则、lastT 与元数据接口。
 func TestCryptoKlinesVenueSelection(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "venue-web.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "venue-web.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

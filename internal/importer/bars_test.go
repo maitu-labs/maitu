@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestParseAndImport(t *testing.T) {
@@ -16,7 +17,7 @@ func TestParseAndImport(t *testing.T) {
 	if err != nil || len(bars) != 2 || bars["510300"][1].Date != "2026-11-25" || bars["510300"][0].Mult != 1 {
 		t.Fatalf("parse: %v %v", bars, err)
 	}
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

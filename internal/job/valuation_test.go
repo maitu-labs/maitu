@@ -12,6 +12,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // valSource 是带估值原料的假个股数据源（像 tdx：拉日线时顺带记下股本）。
@@ -55,7 +56,7 @@ func (v *valSource) TakeShares() map[string][]ds.ShareChange {
 func newValuationRunner(t *testing.T) (*Runner, *store.Store, *valSource) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,11 +4,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 // P3：固定的公钥不会被空值冲掉，serial 只增不减，签名状态只随新的缓存索引更新；安装记录带上一个版本。
 func TestPluginSourcePinnedKeyAndSerial(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "p3.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "p3.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

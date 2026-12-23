@@ -14,6 +14,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type cancelTestStocks struct{}
@@ -28,7 +29,7 @@ func (cancelTestStocks) Bars(context.Context, string, string, string) ([]ds.Stoc
 }
 
 func TestCancelJobRouteAuthenticatesAndAudits(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "jobs.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

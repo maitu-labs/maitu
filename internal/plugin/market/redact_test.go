@@ -11,12 +11,13 @@ import (
 	"time"
 
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // T3：插件配置里的密钥（同花顺 API Key 等）不能出现在安装 / 升级 / 回滚的响应、错误信息和插件页的最近错误里。
 func TestInstalledRecordAndErrorsNeverCarrySecrets(t *testing.T) {
 	const secret = "sk-test-0123456789abcdefSECRET"
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "test.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

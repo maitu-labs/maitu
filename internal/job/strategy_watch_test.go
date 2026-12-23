@@ -11,11 +11,12 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestStrategyWatchSendsNewSignalOnce(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

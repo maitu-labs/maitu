@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func shAt(date, clock string) time.Time {
@@ -173,7 +174,7 @@ func TestEvaluateScreenerBasketAndUnusualDirection(t *testing.T) {
 
 func openTrackStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "track.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "track.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

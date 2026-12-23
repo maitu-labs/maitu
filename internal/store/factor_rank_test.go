@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestFactorCompositeRanksAreDeterministic(t *testing.T) {
@@ -51,7 +53,7 @@ func TestPercentileRanksHandlesTiesInOneSortedPass(t *testing.T) {
 }
 
 func TestStockFactorRankDoesNotUseValuationPercentileFallback(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "factor-rank.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "factor-rank.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +68,7 @@ func TestStockFactorRankDoesNotUseValuationPercentileFallback(t *testing.T) {
 }
 
 func TestStockFactorRankReadsExactDateAndPrunesOldRows(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "factor-rank-data.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "factor-rank-data.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

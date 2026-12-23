@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v4 P8：首页市场带“较上一交易日全天”的兜底基数。两种分析库引擎都要能跑（CI 分别在 CGO=0 / 1 下测）。
 func TestPrevDayStockAmount(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "amount.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "amount.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

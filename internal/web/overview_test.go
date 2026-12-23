@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v8-G2：概况的共用函数（方案 4.6、5.2 节要求的 4 根、60 根、美股满一年、加密不满一年、加密 400 根）。
@@ -216,7 +217,7 @@ func (*overviewKlineSource) Price(context.Context, string) (float64, error) { re
 
 func cryptoOverviewServer(t *testing.T, src ds.KlineSource, now time.Time) (*store.Store, http.Handler, []*http.Cookie) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "overview.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "overview.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

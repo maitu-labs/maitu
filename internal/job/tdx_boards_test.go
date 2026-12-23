@@ -13,6 +13,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeMAC 是脚本化的 MAC 板块客户端（不真连网络）：按 start/pageSize 切片返回，
@@ -66,7 +67,7 @@ func (f *fakeMAC) callCount() int {
 
 func newBoardSyncer(t *testing.T, f *fakeMAC, maxCalls int) (*TDXBoardSyncer, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "tdx-boards.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tdx-boards.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

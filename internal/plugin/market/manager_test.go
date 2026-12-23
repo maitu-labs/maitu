@@ -17,11 +17,12 @@ import (
 	"market-thermometer/internal/plugin"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestMarketRejectsInsecureSourcesAndUnsignedDownloads(t *testing.T) {
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	st, err := storetest.Open(t, filepath.Join(dir, "test.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestMarketRejectsInsecureSourcesAndUnsignedDownloads(t *testing.T) {
 
 func TestMarketRejectsMismatchedManifestBeforeInstall(t *testing.T) {
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	st, err := storetest.Open(t, filepath.Join(dir, "test.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func TestMarketRejectsMismatchedManifestBeforeInstall(t *testing.T) {
 
 func TestMarketLifecycleWithLocalSource(t *testing.T) {
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	st, err := storetest.Open(t, filepath.Join(dir, "test.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestMarketLifecycleWithLocalSource(t *testing.T) {
 // RN5：外部插件与内置源同名时，Init 跳过并打印说明性日志，不按挂载失败处理。
 func TestMarketInitSkipsBuiltinShadowedPlugin(t *testing.T) {
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	st, err := storetest.Open(t, filepath.Join(dir, "test.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

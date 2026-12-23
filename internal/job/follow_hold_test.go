@@ -17,6 +17,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 	"market-thermometer/internal/strategy/registry"
 )
 
@@ -130,7 +131,7 @@ func (e *holdEnv) holds(t *testing.T) map[string]*FollowHoldInfo {
 func followHoldFixture(t *testing.T) *holdEnv {
 	t.Helper()
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "hold.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "hold.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v7 W6：今日页“我的今天”的持仓合计（市值、今日盈亏、总资产、仓位）在抽成共享函数前后逐字段不变。
@@ -32,7 +33,7 @@ type holdingsFixture struct {
 
 func newHoldingsFixture(t *testing.T) *holdingsFixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "holdings.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "holdings.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

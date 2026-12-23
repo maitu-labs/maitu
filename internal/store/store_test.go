@@ -9,11 +9,12 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/store/storetest"
 )
 
 func openTemp(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	s, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

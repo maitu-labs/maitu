@@ -13,11 +13,12 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func openNamesStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "names.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "names.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

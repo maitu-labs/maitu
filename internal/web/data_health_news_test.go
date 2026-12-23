@@ -12,6 +12,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type failingNewsSource struct{ name string }
@@ -23,7 +24,7 @@ func (f failingNewsSource) Fetch(context.Context, string) ([]ds.NewsItem, string
 
 // v7 W1：资讯源有失败时，数据健康那一行写出失败的源名和上次收到它的资讯的时间（以前只写“1 个资讯源最近一次拉取失败”）。
 func TestNewsHealthNamesFailedSource(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

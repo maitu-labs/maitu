@@ -11,6 +11,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // refExtStocks 是带开高低扩展字段的参考源（模拟同花顺 ths-finance 的 stocks.bars 顺带返回 ext）。
@@ -97,7 +98,7 @@ func TestDecideOHLCFill(t *testing.T) {
 // T3 收尾：指定日期核对不受 365 天窗口限制；按点补开高低只补本地只有收盘价、来源收盘价一致的日子，不覆盖已有开高低。
 func TestCrossCheckPointsAndFill(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,11 +13,12 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v6.1 P2-9：GET /api/version 返回构建时注入的版本号、提交号、构建时间和分析引擎；要登录。
 func TestVersionEndpoint(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "v.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "v.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

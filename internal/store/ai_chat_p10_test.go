@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestAIChatSessionsCascadeAndOrder(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "ai-chat.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "ai-chat.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

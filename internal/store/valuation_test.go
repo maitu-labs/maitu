@@ -7,6 +7,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 	"market-thermometer/internal/valuation"
 )
 
@@ -16,7 +17,7 @@ func vf(v float64) *float64 { return &v }
 // 读取时高价为 0（按“没有 OHLC”处理）。
 func TestValuationStoreRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestValuationStoreRoundTrip(t *testing.T) {
 // 公告日缺失时用法定披露截止日。
 func TestSaveFinFileWritesFundamentals(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

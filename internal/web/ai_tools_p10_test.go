@@ -21,11 +21,12 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func newToolServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "tools.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tools.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

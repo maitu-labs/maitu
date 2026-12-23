@@ -12,6 +12,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestNilLifecycleRunsUntracked(t *testing.T) {
@@ -55,7 +56,7 @@ func TestLifecycleShutdownTimesOutAndRejectsNewWork(t *testing.T) {
 // M5：Shutdown 取消正在运行的任务与经 Go 启动的后台循环，并等到它们（包括收尾写库）全部结束才返回；
 // 返回之后不会再有写库操作，关库是安全的。-race 下由 WaitGroup 建立先后关系。
 func TestRunnerShutdownWaitsForJobsAndBackgroundWrites(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "shutdown.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "shutdown.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +152,7 @@ func TestRunnerShutdownWaitsForJobsAndBackgroundWrites(t *testing.T) {
 
 // 零值 Runner（部分测试直接构造）不跟踪生命周期，begin/finish 仍然可用。
 func TestZeroRunnerBeginFinishWithoutLifecycle(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "zero.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "zero.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

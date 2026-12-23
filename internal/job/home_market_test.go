@@ -11,6 +11,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tdx"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type fakeScanClient struct {
@@ -260,7 +261,7 @@ func TestHomeMarketScanBeforeOpenKeepsPreviousSnapshot(t *testing.T) {
 
 // 旧版本在周六记过一条“周六”曲线（数据其实是周五的）：重启加载时丢掉，周一不会拿“周六”当上一交易日。
 func TestLoadCurvesDropsHolidayCurves(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "curves.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "curves.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +282,7 @@ func TestLoadCurvesDropsHolidayCurves(t *testing.T) {
 
 // 周末重启：保存的周五（今天）与周四（上一条）都留着，周六看周五较周四仍有曲线可用（以前重启时把周四挤掉了）。
 func TestLoadCurvesKeepsBothTradingDaysAcrossRestart(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "curves2.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "curves2.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
