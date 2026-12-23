@@ -162,21 +162,30 @@ done
   ```
 
 - 升级前先备份一次：启动时会自动升级数据结构，之后旧版本可能拒绝打开（第 6 节）。三个库要一起备份、一起恢复，不要只换回其中一个。
-- 两种引擎的数据文件格式不同。从 CGO=0 镜像换成 DuckDB 构建时，先备份整个数据目录，DuckDB 版第一次启动会自动转换 `market.duckdb` / `tick.duckdb`，原文件留为 `*.sqlite-fallback.bak`。转换在开始监听之前进行，速度较慢（1 核实测约 1,200 行/秒，全市场数据齐全时可能要几个小时），期间网页打不开，进度看 `docker compose logs -f mt`。磁盘要能再放下一份行情库。中途停掉后，再用 DuckDB 版启动会重新转换。**不要中途改用 CGO=0 版启动**，它会在原位置新建一个空的行情库，看起来像数据全没了；其实原数据还在 `.bak` 里。已经这样做了，就停服务，把新建的空 `market.duckdb`（以及同名的 `-wal`、`-shm`）移出数据目录，再用 DuckDB 版启动，会从 `.bak` 重新转换。反过来不支持，CGO=0 版遇到 DuckDB 文件会拒绝启动。
+- 两种引擎的数据文件格式不同。从 CGO=0 镜像换成 DuckDB 构建时，先备份整个数据目录，DuckDB 版第一次启动会自动转换 `market.duckdb` / `tick.duckdb`，原文件留为 `*.sqlite-fallback.bak`。速度较慢（1 核实测约 1,200 行/秒，全市场数据齐全时可能要几个小时），磁盘要能再放下一份行情库。期间网页显示“正在转换行情库，请等待”，转完自动打开，`/healthz` 返回 503；进度看 `docker compose logs -f mt`。中途停掉后，再用 DuckDB 版启动会从备份重新转换；这时改用 CGO=0 版会拒绝启动，数据还在 `.bak` 里。
+- 转换完成后想换回普通版（CGO=0）：它读不了 DuckDB 文件，会拒绝启动并写明办法。可以改用转换前的备份，转换之后新取的行情不在里面，启动后会自动补。先备份整个数据目录，再运行下面几行，然后把镜像换回 `:latest`，`docker compose up -d`：
+
+  ```bash
+  docker compose stop
+  mkdir -p duckdb-old && sudo mv data/market.duckdb* data/tick.duckdb* duckdb-old/
+  sudo mv duckdb-old/market.duckdb.sqlite-fallback.bak data/market.duckdb
+  sudo mv duckdb-old/tick.duckdb.sqlite-fallback.bak data/tick.duckdb
+  ```
 
 ## 4. 首次启动自动初始化（V3）
 
-空库启动（`-schedule=true`，默认）后不需要点任何同步按钮：服务发现核心指标历史为空或不全，就自动分七个阶段补齐数据，每完成一个阶段解锁对应功能，首页显示进度。
+空库启动（`-schedule=true`，默认）后不需要点任何同步按钮：服务发现核心指标历史为空或不全，就自动分八个阶段补齐数据，每完成一个阶段解锁对应功能，首页显示进度。
 
 | 阶段 | 内容 | 解锁 |
 |---|---|---|
 | 1 核心指标 | 7 项指标完整历史（不套极速同步的预算） | 温度、估值、仓位建议 |
 | 2 证券清单与名称 | 通达信三市场清单 | 证券名称、搜索 |
-| 3 自选、持仓与核心 ETF | 这些标的的日线 | 看盘、我的今天 |
-| 4 全市场日线 | 按 5 分钟分片回填，并发不超过 4，可暂停、可续传 | 选股、市场广度、因子 |
-| 5 个股估值 | 通达信股本与专业财务数据按本地日线推算市值、PE(TTM)、PB，同时写入 2013 年以来的财报历史（见 [valuation.md](valuation.md)） | 选股市值与估值、财务因子、预设回测 |
-| 6 财报与分红（东财） | 重点股票（市值前 300 只与自选、持仓）最近几期财报与确认的现金分红 | 财报类预设的最近几期 |
-| 7 广度与因子快照 | 覆盖率 ≥95% 后计算广度、重算温度、生成因子排名 | 温度第四维、选股方案 |
+| 3 自选、持仓与核心 ETF | 这些标的的日线 | 看盘、首页“我的” |
+| 4 指数日线 | 境内宽基和海外指数的日线 | 指数走势、风格罗盘、全球市场 |
+| 5 全市场日线 | 按 5 分钟分片回填，并发不超过 4，可暂停、可续传 | 选股、市场广度、因子 |
+| 6 个股估值 | 通达信股本与专业财务数据按本地日线推算市值、PE(TTM)、PB，同时写入 2013 年以来的财报历史（见 [valuation.md](valuation.md)） | 选股市值与估值、财务因子、预设回测 |
+| 7 财报与分红（东财） | 重点股票（市值前 300 只与自选、持仓）最近几期财报与确认的现金分红 | 财报类预设的最近几期 |
+| 8 广度与因子快照 | 覆盖率 ≥95% 后计算广度、重算温度、生成因子排名 | 温度第四维、选股方案 |
 
 - 状态落在 `mt.db`，重启后接着做；阶段失败按 1/5/15/30/60 分钟退避重试（全市场阶段只数连续无进展的失败），不挡住后面的阶段。
 - 接口：`GET /api/init` 查看进度，`POST /api/init/start|pause|resume` 开始、暂停、继续。`-schedule=false` 时不自动开始，只响应手动开始（首页与新手向导会给出“开始初始化”按钮）。
@@ -346,7 +355,7 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 |---|---|---|
 | `image-cleanup.yml`（*Image cleanup*） | PR 关闭、每天、手动 | `:pr-<编号>` 在 PR 关闭时删；`:sha-*` 留最近 20 个；无标签的超过 7 天删（多架构镜像的组成部分除外）；其他标签（两种镜像的正式版、`latest`、`latest-duckdb`、`nightly`、`main`、`test-server*`）永不删 |
 | `vuln.yml`（*Vulnerabilities*） | PR 改到依赖、push main、每周一、手动 | `govulncheck`（两种引擎）与 `pnpm audit`（high 以上才失败） |
-| `quickstart.yml`（*Quickstart*） | PR 改到 README 或镜像文件、手动 | 原样执行 README“快速开始”。勾选 `published` 时直接拉已发布的 `:latest` |
+| `quickstart.yml`（*Quickstart*） | 每个 PR、手动 | 从源码构建镜像，原样执行 README“快速开始”，再用真实浏览器设登录口令、登录。它的检查 `README quickstart` 是合入 `main` 的必需检查。手动运行时勾选 `published` 时直接拉已发布的 `:latest` |
 
 - **镜像清理默认只列不删。** 看过运行日志里的清单没问题后，在 **Settings → Secrets and variables → Actions → Variables** 新建 `IMAGE_CLEANUP_DELETE`，值为 `true`，才会真删；删掉这个变量就回到只列。没有 `:test-server` 标签时，`:sha-*` 和无标签版本一个都不删。
 - 依赖更新由 `.github/dependabot.yml` 每周一合成一个 PR，不含大版本。工作流里的动作都固定到提交号，`ci.yml` 会检查。
