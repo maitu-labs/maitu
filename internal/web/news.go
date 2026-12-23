@@ -130,6 +130,7 @@ func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
 		ChangePct float64 `json:"changePct"`
 		Trading   bool    `json:"trading"`
 		Time      string  `json:"time"`
+		Halted    bool    `json:"halted,omitempty"`
 	}
 	out := map[string]newsQuote{}
 	if len(requests) == 0 {
@@ -143,7 +144,7 @@ func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, req := range requests {
 		if q, ok := quotes[req.Kind+":"+req.Code]; ok && q.Price > 0 {
-			out[req.Code] = newsQuote{Price: q.Price, ChangePct: q.ChangePct, Trading: q.Trading, Time: q.Time}
+			out[req.Code] = newsQuote{Price: q.Price, ChangePct: q.ChangePct, Trading: q.Trading, Time: q.Time, Halted: q.Halted}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -151,10 +152,8 @@ func (s *Server) newsQuotes(w http.ResponseWriter, r *http.Request) {
 
 // newsCodeKind 与前端 newsCodeKind 一致：场内基金代码段归 fund，其余按股票。
 func newsCodeKind(code string) string {
-	for _, prefix := range []string{"15", "16", "50", "51", "56", "58"} {
-		if strings.HasPrefix(code, prefix) {
-			return store.SecFund
-		}
+	if ds.IsExchangeFund(code) {
+		return store.SecFund
 	}
 	return store.SecStock
 }

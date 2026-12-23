@@ -10,7 +10,7 @@ import { InitProgress } from '../../InitProgress'
 import { OverviewDataContext } from '../../overviewContext'
 import { pageHref } from '../../navigationModel'
 import { CloudMapCompact } from '../cloud/CloudCompact'
-import { cloudCompactKey, COMPACT_TOP } from '../cloud/cloudModel'
+import { cloudCompactKey, cloudFixOf, COMPACT_TOP, type CloudFix } from '../cloud/cloudModel'
 import ResearchBrief from '../../ResearchBrief'
 import { useCoreSyncFix } from '../../useCoreSyncFix'
 import { useToast } from '../../ui/Feedback'
@@ -74,7 +74,12 @@ export default function TodayPage() {
   const [primed, setPrimed] = useState<Primed | null>(null)
   const [lower, setLower] = useState<LowerPrimed | null>(null)
   // 云图画不出、需要先同步行业板块时（首次初始化），中栏写清缺什么并给“同步”按钮，而不是空白骨架。
-  const [cloudFix, setCloudFix] = useState('')
+  const [cloudFix, setCloudFix] = useState<CloudFix | null>(null)
+  const retryCloud = useCallback(() => api.marketCloudTop(COMPACT_TOP).then((c) => {
+    const fix = cloudFixOf(c)
+    if (!fix) queryCache.set(cloudCompactKey(), c)
+    setCloudFix(fix)
+  }, () => {}), [])
   const [todoTab, setTodoTab] = useState<TodoTabKey>('news')
   const coreFix = useCoreSyncFix()
   const toast = useToast()
@@ -125,7 +130,7 @@ export default function TodayPage() {
       // 云图小图与云图页共用同一个缓存 key（同一接口、同一参数的完整数据），挂载时不再取一次。
       const cloud = bundleData(it.cloud)
       if (cloud) queryCache.set(cloudCompactKey(), cloud)
-      setCloudFix(cloud && !cloud.available && cloud.fix ? cloud.reason || '还没有同步通达信行业板块' : '')
+      setCloudFix(cloudFixOf(cloud))
       setPrimed({ brief: bundleData(it.brief) ?? null, track: bundleData(it.track) })
     }, () => {
       if (!alive) return
@@ -154,12 +159,10 @@ export default function TodayPage() {
   // 任何后台同步结束（初始化阶段、修复、收盘同步）都刷新首页；云图原来缺行业板块时看看现在能不能画了。
   useJobFinished(() => {
     reloadAll()
-    if (cloudFix) {
-      void api.marketCloudTop(COMPACT_TOP).then((c) => {
-        if (c.available || !c.fix) { queryCache.set(cloudCompactKey(), c); setCloudFix('') }
-      }, () => {})
-    }
+    if (cloudFix) void retryCloud()
   })
+  // v9 L13-C：行业分类由后台单独同步，没有任务结束事件：缺的时候定时看，进度随之更新，取完自动换成云图。
+  useVisibilityPoll(() => retryCloud(), cloudFix ? cloudFix.pollMs : null)
   useVisibilityPoll(() => loadStatus(), 60_000)
 
   const live = !!status?.live || status?.phase === 'auction' || status?.phase === 'preopen'
@@ -182,12 +185,13 @@ export default function TodayPage() {
     setFixing(domain.domain)
     try {
       toast.success(await startHealthFix(domain))
+      if (domain.domain === 'boards.industry') void retryCloud() // 马上换成同步进度
     } catch (e) {
       toast.error(errText(e))
     } finally {
       setFixing('')
     }
-  }, [toast])
+  }, [toast, retryCloud])
   const fixByKey = useCallback((key: string) => {
     const domain = health?.domains.find((d) => d.domain === key)
     if (domain) void fixDomain(domain)
@@ -247,7 +251,7 @@ export default function TodayPage() {
       <MarketStrip data={market ?? (snapAllowed && marketSnap ? marketSnap.market : null)} today={today}
         snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} onLimit={openLimit} />
       <div className={`today-lines ${overnight ? 'has-us' : ''}`}>
-        <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={briefPhaseTitle(status, phase)} fallback={conclusion} note={note || undefined} />
+        <TodayBrief initial={primed ? primed.brief : undefined} phaseTitle={briefPhaseTitle(status, phase)} fallback={conclusion} note={note || undefined} market={market} today={today} />
         {overnight && <OvernightUSLine data={overnight} />}
       </div>
       <div className="today-cols">
@@ -256,8 +260,8 @@ export default function TodayPage() {
           {primed && cloudFix ? (
             <Panel title="行业云图" helpKey="cloud-compact" data-ux-block="cloud-compact" className="today-cloud"
               actions={<a className="text-xs text-[var(--accent)]" href={pageHref('cloud')}>全屏云图 →</a>}>
-              <MissingBlock className="m-3" reason={cloudFix}
-                action={{ label: fixing === 'boards.industry' ? '正在开始…' : '同步行业板块', onClick: () => fixByKey('boards.industry'), disabled: !!fixing }} />
+              <MissingBlock className="m-3" reason={cloudFix.text}
+                action={cloudFix.canSync ? { label: fixing === 'boards.industry' ? '正在开始…' : '立即同步', onClick: () => fixByKey('boards.industry'), disabled: !!fixing } : null} />
             </Panel>
           ) : primed ? <CloudMapCompact className="today-cloud" />
             : <section className="panel today-cloud" aria-label="行业云图" aria-busy="true"><LoadingState rows={4} label="正在加载行业云图…" className="p-3" /></section>}

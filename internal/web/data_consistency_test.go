@@ -116,6 +116,19 @@ func TestAmountDomain(t *testing.T) {
 	if d := amountDomain(&mon, amountDaily{Data: 1.1e12, DataRows: 5300, BasisRows: 5310}); d.Status != job.HealthSuspect || d.Recover == "" {
 		t.Fatalf("同步齐了还差 20%%：%+v", d)
 	}
+	// v9 L13-C：新装后两天都只有几十行，比例够了也不算齐，不比。
+	if d := amountDomain(&mon, amountDaily{Data: 2e10, DataRows: 41, BasisRows: 41}); d.Status != job.HealthOK || !strings.Contains(d.Detail, "还没同步完") {
+		t.Fatalf("两天都只有几十行：%+v", d)
+	}
+	filling := homeAmount{Today: 1.36e12, DataDay: "2026-12-21", Final: true, Filling: true, DailyStocks: 41, DailyNeed: 4900}
+	if d := amountDomain(&filling, amountDaily{Running: true}); !d.Syncing || !strings.Contains(d.Detail, "正在补齐全市场日线") || !strings.Contains(d.Detail, "41 只") {
+		t.Fatalf("补齐中：%+v", d)
+	} else if status, n := job.HealthRollup([]job.HealthDomain{d}); status != job.HealthOK || n != 0 {
+		t.Fatalf("补齐中不计入问题：%s %d", status, n)
+	}
+	if d := amountDomain(&filling, amountDaily{}); d.Syncing || d.Status != job.HealthIdle || strings.Contains(d.Detail, "正在") {
+		t.Fatalf("没有任务在补时不写“正在补齐”，也不算问题：%+v", d)
+	}
 	// 上一交易日的分钟曲线与日线对不上：不能一键修，写清楚下一个交易日自动消失。
 	if d := amountDomain(&ok, amountDaily{Prev: 1.0e12}); d.Status != job.HealthSuspect || !strings.Contains(d.Recover, "下个交易日") {
 		t.Fatalf("分钟曲线对不上：%+v", d)
@@ -124,7 +137,7 @@ func TestAmountDomain(t *testing.T) {
 	for _, c := range []struct {
 		in   amountDaily
 		want bool
-	}{{amountDaily{DataRows: 5045, BasisRows: 5310}, true}, {amountDaily{DataRows: 5040, BasisRows: 5310}, false}, {amountDaily{DataRows: 4100}, true}, {amountDaily{DataRows: 41}, false}} {
+	}{{amountDaily{DataRows: 5045, BasisRows: 5310}, true}, {amountDaily{DataRows: 5040, BasisRows: 5310}, false}, {amountDaily{DataRows: 4100}, true}, {amountDaily{DataRows: 41}, false}, {amountDaily{DataRows: 41, BasisRows: 41}, false}} {
 		if got := amountDailyComplete(c.in); got != c.want {
 			t.Errorf("%+v → %v，应为 %v", c.in, got, c.want)
 		}

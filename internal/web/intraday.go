@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,9 +61,11 @@ type LiveQuote struct {
 	Trading   bool    `json:"trading"`
 	Source    string  `json:"source"`
 	// Suspect：行情引擎判定报价待核（各源价格都偏离本地收盘过大），Price 为 0、PreClose 为本地收盘。
-	Suspect bool         `json:"suspect,omitempty"`
-	Bids    []QuoteLevel `json:"bids,omitempty"`
-	Asks    []QuoteLevel `json:"asks,omitempty"`
+	Suspect bool `json:"suspect,omitempty"`
+	// Halted：停牌（与 quote.Quote.Halted 同口径）。
+	Halted bool         `json:"halted,omitempty"`
+	Bids   []QuoteLevel `json:"bids,omitempty"`
+	Asks   []QuoteLevel `json:"asks,omitempty"`
 }
 
 func (q LiveQuote) AlertSample() (float64, float64, time.Time, bool) {
@@ -71,14 +74,20 @@ func (q LiveQuote) AlertSample() (float64, float64, time.Time, bool) {
 	if q.PreClose <= 0 {
 		change = math.NaN()
 	}
-	return q.Price, change, at, q.Trading && err == nil
+	return q.Price, change, at, q.Trading && err == nil && !q.Halted
+}
+
+// idleIntraday 是一条归还的连接与归还时刻。
+type idleIntraday struct {
+	c  *gotdx.Client
+	at time.Time
 }
 
 // tdxIntradayPool 管理当前 Web 服务的分钟行情与盘口连接。
 type tdxIntradayPool struct {
 	mu     sync.Mutex
 	closed bool
-	idle   []*gotdx.Client
+	idle   []idleIntraday // 按归还时间升序
 	http   *http.Client
 }
 
@@ -92,13 +101,10 @@ func (p *tdxIntradayPool) borrow() (*gotdx.Client, error) {
 		p.mu.Unlock()
 		return nil, errors.New("分钟行情服务已关闭")
 	}
-	if n := len(p.idle); n > 0 {
-		c := p.idle[n-1]
-		p.idle = p.idle[:n-1]
-		p.mu.Unlock()
+	p.mu.Unlock()
+	if c := p.takeIdle(time.Now()); c != nil {
 		return c, nil
 	}
-	p.mu.Unlock()
 	hosts := append([]string(nil), gotdx.MainHostAddresses()...)
 	if len(hosts) == 0 {
 		return nil, fmt.Errorf("无可用通达信行情服务器")
@@ -119,10 +125,32 @@ func (p *tdxIntradayPool) borrow() (*gotdx.Client, error) {
 	return c, nil
 }
 
+// takeIdle 取最近归还的一条空闲连接，没有时返回 nil。闲置超过 ds.TDXMaxIdleReuse 的一并断开丢掉：
+// 主站会断开空闲一分钟左右的连接，隔一会儿再点一只股票时用它，第一次必失败。
+func (p *tdxIntradayPool) takeIdle(now time.Time) *gotdx.Client {
+	p.mu.Lock()
+	fresh := slices.IndexFunc(p.idle, func(x idleIntraday) bool { return now.Sub(x.at) <= ds.TDXMaxIdleReuse })
+	if fresh < 0 {
+		fresh = len(p.idle)
+	}
+	stale := slices.Clone(p.idle[:fresh])
+	p.idle = slices.Delete(p.idle, 0, fresh)
+	var c *gotdx.Client
+	if n := len(p.idle); n > 0 {
+		c = p.idle[n-1].c
+		p.idle = slices.Delete(p.idle, n-1, n)
+	}
+	p.mu.Unlock()
+	for _, x := range stale {
+		_ = x.c.Disconnect()
+	}
+	return c
+}
+
 func (p *tdxIntradayPool) release(c *gotdx.Client, err error) {
 	p.mu.Lock()
 	if err == nil && !p.closed && len(p.idle) < 3 {
-		p.idle = append(p.idle, c)
+		p.idle = append(p.idle, idleIntraday{c, time.Now()})
 		p.mu.Unlock()
 		return
 	}
@@ -147,8 +175,8 @@ func (p *tdxIntradayPool) close() {
 	idle := p.idle
 	p.idle = nil
 	p.mu.Unlock()
-	for _, c := range idle {
-		_ = c.Disconnect()
+	for _, x := range idle {
+		_ = x.c.Disconnect()
 	}
 	p.http.CloseIdleConnections()
 }
@@ -482,6 +510,7 @@ func parseTencentQuote(kind, code, text string, now time.Time) (LiveQuote, error
 		Date:      dateStr,
 		Time:      timeStr,
 		Trading:   isCNTradingSession(now),
+		Halted:    kind != "index" && len(f) > 40 && strings.TrimSpace(f[40]) == quote.TencentHalted && open == 0 && pf(6) == 0,
 		Source:    "tencent",
 		Bids:      bids,
 		Asks:      asks,

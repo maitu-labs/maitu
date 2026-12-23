@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/bensema/gotdx/proto"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 // fakeTDX 是假的通达信主站群：握手照常应答，证券清单请求按 drop 决定断开还是应答（深、沪各 600 只，一页取完）。
@@ -219,7 +221,7 @@ func TestIdleClientsAreNotReused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.pool <- idleClient{old, time.Now().Add(-maxIdleReuse - time.Second)}
+	s.pool <- idleClient{old, time.Now().Add(-ds.TDXMaxIdleReuse - time.Second)}
 	c, err := s.client()
 	if err != nil {
 		t.Fatal(err)

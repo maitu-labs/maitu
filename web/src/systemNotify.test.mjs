@@ -65,13 +65,15 @@ test('claimNotice: without Web Locks the first tab to claim an event wins; claim
   assert.equal(claimNotice({ bad: null, worse: { tab: 'x' } }, 'k', 't', 5).ok, true, '脏数据不报错')
 })
 
-test('notice content: title has level and source, body is headline + summary, tag dedupes the event', () => {
+test('notice content: title has level and headline, body is summary + source, tag dedupes the event', () => {
   const content = systemNoticeContent({ id: 'cls:1', clusterId: 'k9', title: '【央行宣布降准】', content: '央行宣布下调存款准备金率 0.5 个百分点。', importance: 3, source: 'cls_telegraph' }, '财联社')
-  assert.equal(content.title, '紧急 · 财联社')
-  assert.match(content.body, /^央行宣布降准\n央行宣布下调/)
+  assert.equal(content.title, '紧急 · 央行宣布降准', '标题写发生了什么，不是“级别 · 来源”')
+  assert.match(content.body, /^央行宣布下调.*\n来源：财联社$/)
   assert.equal(content.tag, 'mt-news-k9', '同一事件不同来源同一个 tag：浏览器只保留一条')
   assert.equal(systemNoticeContent({ id: 'x', title: 'a', importance: 2, source: 's' }, 'S').tag, 'mt-news-x')
-  assert.equal(systemNoticeContent({ id: 'x', title: '重'.repeat(400), importance: 1, source: 's' }, 'S').body.length, 180)
+  const long = systemNoticeContent({ id: 'x', title: '重'.repeat(400), content: '文'.repeat(400), importance: 1, source: 's' }, 'S')
+  assert.ok(long.title.length <= 90 && long.body.length <= 180, `${long.title.length} ${long.body.length}`)
+  assert.match(long.body, /来源：S$/, '正文截断时来源仍在')
   assert.equal(mergedNoticeContent(4).tag, 'mt-news-merged')
   assert.match(mergedNoticeContent(4).body, /另有 4 条/)
   // 点击打开资讯页的这一条详情（不是看盘页）。

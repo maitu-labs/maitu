@@ -1,6 +1,7 @@
 // V8 首页“今日”的纯逻辑（可被 node --test 直接导入）：状态判定、数字格式、每个面板第一行的一句结论。
 // 原则（方案第 4 节）：结论先行；不用 0 和“—”冒充数据；真实的 0 要配时间戳。
 import { bjDateTime } from '../../fmt.ts'
+import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
 
 export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
@@ -115,6 +116,10 @@ export function amountCompare(amount: HomeAmountV4 | null | undefined, asOf?: st
   }
   return { text: '', tone: 'flat' }
 }
+
+/** v9 L13-C：新装后上一交易日的全市场日线还没补齐时，成交额下面写这一句，不写放量缩量。 */
+export const AMOUNT_FILLING_TEXT = '上一交易日补齐中'
+export const AMOUNT_FILLING_TITLE = '本地还没有上一交易日的全市场日线，补齐后才和它比放量、缩量'
 
 /** 炸板率 = 炸板 ÷（涨停 + 炸板）；没有触板的股票时为 null。 */
 export function brokenRate(b: HomeBreadth): number | null {
@@ -237,6 +242,37 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   const cash = h.equity != null && h.value != null ? h.equity - h.value : null
   const equity = cash != null ? cash + value : null
   return { ...d, rows, holdings: { ...h, value, dayPnL, dayPnLPct: prev > 0 ? dayPnL / prev : h.dayPnLPct, equity, stockWeight: equity && equity > 0 ? value / equity : h.stockWeight } }
+}
+
+/**
+ * “我的”里的报价是哪一天的（YYYY-MM-DD）：持仓行（没有持仓时看全部行）里最新的报价日期。今天的，或行上没有报价时间时返回空。
+ * 开盘前和休市日拿到的还是上一交易日的报价，持仓盈亏和涨跌都是那一天的，不能写成今天的。
+ */
+export function pastQuoteDay(rows: readonly Pick<MyDayRow, 'group' | 'quoteTime'>[], today: string): string {
+  const held = rows.filter((r) => r.group === 'hold' && r.quoteTime)
+  let day = ''
+  for (const r of held.length ? held : rows) {
+    const d = /^\d{4}-\d{2}-\d{2}/.exec(r.quoteTime ?? '')?.[0] ?? ''
+    if (d > day) day = d
+  }
+  return day && today && day < today ? day : ''
+}
+
+/**
+ * 持仓盈亏写“等待开盘”，不写 0 元、也不把昨天的写成今天的：看持仓里最新的一条报价，是集合竞价之前的空报价就算
+ * （与后端今日速览的 holdQuotesWaiting 同一口径）。开盘前每只证券只取一次报价，9:10 前取过的那几只还是昨天的，所以不能要求全部是空报价。
+ */
+export function holdingsWaiting(rows: readonly Pick<MyDayRow, 'group' | 'quoteTime'>[]): boolean {
+  let latest = ''
+  for (const r of rows) if (r.group === 'hold' && r.quoteTime && r.quoteTime > latest) latest = r.quoteTime
+  return isPreOpenQuote(latest)
+}
+
+/** 一行的涨跌：空报价不写；整栏已经是今天的数时，还停在更早日期的那几行也不写（免得和今天的混在一起）。past 是整栏的过去日期。 */
+export function rowPct(row: Pick<MyDayRow, 'pct' | 'quoteTime'>, today: string, past: boolean): number | null {
+  if (isPreOpenQuote(row.quoteTime)) return null
+  if (!past && today && row.quoteTime && row.quoteTime.slice(0, 10) < today) return null
+  return row.pct
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */
@@ -424,11 +460,12 @@ export function overnightTitle(groups: { label: string; items: { code: string; n
 
 /**
  * v5 W6：指数带“沪深成交额”下面的一行（短形式，键 值）：“放量 +8.61%”“缩量 −3.12%”（两位小数，与今日速览一致）；完整的比较口径放在悬停里（amountCompare 的原句）。
- * 只有上一交易日全天、还不能比时写“昨全天 1.10 万亿”；什么都没有时为空。
+ * 只有上一交易日全天、还不能比时写“12-21 全天 1.10 万亿”（写日期，不写“昨”：周一的上一交易日是周五）；什么都没有时为空。
  * v7 W1：asOf（扫描时刻）落在 9:30–9:35 时写“开盘统计中”，不写百分比。
  */
 export function amountCompareShort(amount: HomeAmountV4 | null | undefined, asOf?: string): { text: string; title: string; tone: Tone } {
   const full = amountCompare(amount, asOf)
+  if (!full.text && amount?.prevFilling) return { text: AMOUNT_FILLING_TEXT, title: AMOUNT_FILLING_TITLE, tone: 'flat' }
   if (!full.text || !amount) return { text: '', title: '', tone: 'flat' }
   if (full.text === OPENING_WARMUP_TEXT) return { text: OPENING_WARMUP_TEXT, title: OPENING_WARMUP_TITLE, tone: 'flat' }
   const base = amount.comparable && amount.prevSame && amount.prevSame > 0 ? amount.prevSame : amount.final && amount.prevTotal ? amount.prevTotal : 0
@@ -437,7 +474,39 @@ export function amountCompareShort(amount: HomeAmountV4 | null | undefined, asOf
     // 两位小数：与今日速览（事实包百分比统一两位）同一写法，同一屏不会出现“−0.4%”和“0.35%”。
     return { text: `${r >= 0 ? '放量' : '缩量'} ${pctText(r, 2)}`, title: full.text, tone: full.tone }
   }
-  return { text: `昨全天 ${moneyText(amount.prevTotal)}`, title: full.text, tone: 'flat' }
+  return { text: `${amount.prevDay ? amount.prevDay.slice(5) : '上一交易日'} 全天 ${moneyText(amount.prevTotal)}`, title: full.text, tone: 'flat' }
+}
+
+/**
+ * v9 L13-A（v7 终审 P2-2）：成交额格右上角写的时刻。数据不是今天的（盘前、休市日看到的是上一交易日全天）时写“12-21 全天”，
+ * 不写扫描时刻——凌晨扫的那一轮写“01:05”会像今天已经成交了 1.36 万亿。
+ */
+export function amountWhen(amount: HomeAmountV4 | null | undefined, asOf: string | undefined, today: string): string {
+  if (amount?.dataDay && today && amount.dataDay !== today) return `${amount.dataDay.slice(5)} 全天`
+  return clockText(asOf, today)
+}
+
+/**
+ * v9 L13-A（v7 终审 P2-3）：今日速览和旁边的格子是否说反了——放量 / 缩量相反，或涨多跌少 / 跌多涨少相反。
+ * 速览里的方向取它引用的事实（标签见 insight_today.go 的 tbSameChg、tbFullChg、tbUp、tbDown），格子按 market。
+ */
+export function briefConflicts(facts: readonly { label: string; value: number }[] | null | undefined, market: Pick<HomeMarket, 'amount' | 'breadth' | 'asOf'> | null | undefined): boolean {
+  if (!facts?.length || !market) return false
+  const value = (label: string) => facts.find((f) => f.label === label)?.value
+  const said = value('成交额较上一交易日同一时刻') ?? value('成交额较上一交易日全天')
+  const cell = amountCompareShort(market.amount, market.asOf).tone
+  if (said != null && Math.abs(said) >= 0.005 && cell !== 'flat' && toneOf(said) !== cell) return true
+  const up = value('上涨家数')
+  const down = value('下跌家数')
+  const b = market.breadth
+  return up != null && down != null && !!b && (up - down) * (b.up - b.down) < 0
+}
+
+/** 速览的数据时刻：“2026-12-22 10:08” → “10:08”，不是今天的写“12-21 15:05”。 */
+export function briefClock(asOf: string | null | undefined, today: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/.exec(String(asOf ?? ''))
+  if (!m) return ''
+  return today && m[1] !== today ? `${m[1].slice(5)} ${m[2]}` : m[2]
 }
 
 /** 涨跌榜折叠行的标题（键 值）：“涨停 68 · 跌停 7 · 炸板率 18%”。 */

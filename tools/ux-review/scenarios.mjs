@@ -9,6 +9,7 @@
 import { formatFIds, marketPhase } from './checks.mjs'
 import { V6_SCENARIOS, recordV6Gates } from './scenarios-v6.mjs'
 import { chartGeometry, hoverPoints, installHoverSampler, sampleHoverPoints, sweepHover, sweepWidths } from './kline-hover.mjs'
+import { installShiftLog, summarizeShift } from './layout-shift.mjs'
 
 const UNUSUAL = ['[data-ux-block="unusual"]', 'section:has-text("盘中异动")', '.panel:has-text("盘中异动")']
 const NEWS_BELL = ['[data-ux-block="news-bell"]', 'header button:has-text("资讯")', 'header button:has-text("快讯")', 'header button[aria-label*="通知"]']
@@ -2479,7 +2480,7 @@ SCENARIOS.push({
   dims: ['A', 'B', 'C', 'F'],
   title: '盘中用选股页找今天在动的票',
   phase: 'any',
-  pass: '进页 10 秒内没有回测请求；默认列不横滚、操作列可见；交易时段有“现价、今日涨跌”且在跳，否则是“收盘价（日期）”一列；点“回测这组条件”才开始回测，回测过的条件再进来直接显示结果',
+  pass: '进页 10 秒内没有回测请求；默认列不横滚、操作列可见；交易时段有“现价、今日涨跌”且在跳，收盘后到零点是“收盘价（今天）、今日涨跌”，其余是“收盘价（日期）”一列；点“回测这组条件”才开始回测，回测过的条件再进来直接显示结果',
   async run(h) {
     const posts = []
     const onRequest = (req) => {
@@ -2524,6 +2525,7 @@ SCENARIOS.push({
       } else {
         const close = layout.heads.find((t) => /^收盘价（\d{2}-\d{2}）$/.test(t))
         h.record(close && !layout.heads.includes('现价') ? 'pass' : 'fail', '非交易时段是“收盘价（日期）”一列', close || layout.heads.join(' | '))
+        if (status?.tradingDay && status?.phase === 'closed') h.record(close === `收盘价（${String(status.date).slice(5)}）` && layout.heads.includes('今日涨跌') ? 'pass' : 'fail', '收盘后是今天的收盘价，并保留“今日涨跌”', layout.heads.join(' | '))
         h.record('not-observed', '交易时段的现价跳动', `${status?.label ?? '市场状态未知'}，换交易时段再跑`)
       }
       const row = h.page.locator('[data-ux-block="condition-backtest"]').first()
@@ -3015,7 +3017,7 @@ SCENARIOS.push({
   dims: ['A', 'B', 'G'],
   title: '盘中打开持仓页看自己赚了还是亏了',
   phase: 'any',
-  pass: '交易时段：现价与今日页同一时刻的价一致（差一个刷新周期以内）；资产条“今日”与今日页“持仓今日盈亏”相差不超过一个刷新周期的波动；总资产角标“盘中估算 hh:mm”；价格 10 秒内至少更新一次。收盘后：列头写“收盘价（日期）”、没有“盘中估算”，数字与收盘口径一致。1440、1280 宽持仓表不横滚',
+  pass: '交易时段：现价与今日页同一时刻的价一致（差一个刷新周期以内）；资产条“今日”与今日页“持仓今日盈亏”相差不超过一个刷新周期的波动；总资产角标“盘中估算 hh:mm”；价格 10 秒内至少更新一次。收盘后到零点：列头写“收盘价（今天）”并保留“今日涨跌、今日盈亏”，总资产角标“收盘 15:00”或（日线入库后）“收盘 mm-dd”，没有“盘中估算”，今日盈亏与今日页一致；盘前、休市日按上一个收盘日。1440、1280 宽持仓表不横滚',
   async run(h) {
     await h.goto('#/portfolio')
     const table = await h.find([`${W6_HOLD} table`], { timeout: 15000 })
@@ -3053,6 +3055,20 @@ SCENARIOS.push({
       h.record(lp.mismatches.length || lp.unlabeled ? 'fail' : 'pass', '价格一致（7.2 第 1 项）', `${lp.checked} 个现价元素、${lp.groups} 只证券；不一致 ${lp.mismatches.map((m) => `${m.sec} ${m.min}–${m.max}`).join('、') || '0'}`)
       const est = evaluateEstimated(await h.page.evaluate(extractEstimated))
       h.record(est.checked && !est.missing.length ? 'pass' : 'fail', '盘中标注（7.2 第 2 项）', `${est.checked} 个盘中金额；没标注的 ${est.missing.map((m) => `${m.where}:${m.text}`).join('、') || '0'}`)
+    } else if (acc.live?.basis === 'close' || acc.live?.basis === 'daily') {
+      // v9 L13-A：收盘后用收盘报价，当天日线入库后换成入库的收盘价，当天的盈亏一直在
+      const day = String(acc.live.day ?? '').slice(5)
+      const badge = acc.live.basis === 'close' ? '收盘 15:00' : `收盘 ${day}`
+      h.record(a.heads.includes(`成本 / 收盘价（${day}）`) && a.heads.includes('今日涨跌') && a.heads.includes('今日盈亏') ? 'pass' : 'fail', '收盘后列头“收盘价（今天）”与“今日涨跌、今日盈亏”', a.heads.join(' | '))
+      h.record(strip.includes(badge) && !/盘中估算/.test(strip + holdText) ? 'pass' : 'fail', `总资产角标“${badge}”，没有“盘中估算”`, strip.slice(0, 80))
+      h.record(/截至 \d{2}-\d{2} 收盘/.test(strip) ? 'pass' : 'fail', '总收益写明截至哪天', strip.slice(0, 140))
+      const shown = Number(acc.live.equity).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      h.record(strip.includes(shown) ? 'pass' : 'fail', '总资产与接口一致', `接口 ${shown}（${acc.live.basis}）`)
+      const myday = await h.apiJSON('/api/home/my-day')
+      if (acc.accounts === 1 && myday?.holdings?.available && !acc.live.atClose) {
+        const gap = Math.abs(acc.live.dayPnL - myday.holdings.dayPnL)
+        h.record(gap < 0.01 ? 'pass' : 'fail', '收盘后今日盈亏与今日页一致', `持仓页 ${acc.live.dayPnL.toFixed(2)}，今日页 ${myday.holdings.dayPnL.toFixed(2)}`)
+      } else h.record('info', '收盘后今日盈亏与今日页一致', acc.live.atClose ? `有 ${acc.live.atClose} 只按上一个收盘价计，不可比` : '多个账户或今日页持仓合计暂不可用')
     } else {
       const head = a.heads.find((t) => /^成本 \/ 收盘价（\d{2}-\d{2}）$/.test(t))
       h.record(head && !a.heads.includes('今日盈亏') ? 'pass' : 'fail', '非交易时段列头“收盘价（日期）”', a.heads.join(' | '))
@@ -3682,6 +3698,53 @@ SCENARIOS.push({
   },
 })
 
+// v7：打开看盘页 1–2 秒后图表被晚到的报价统计行、概念标签、工具条往下推。UX_SCENARIOS=X22，只读。
+// 切换标的分两种：同品种切换图表一点不动；换品种时字段本来就不同，只允许在切换那一下动一次，之后不动。
+const SHIFT_CASES = [
+  { name: '个股', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=stock&code=600519' },
+  { name: 'ETF', open: '#/watch?kind=fund&code=510300', to: '#/watch?kind=fund&code=159915' },
+  { name: '指数', open: '#/watch?kind=index&code=000300', to: '#/watch?kind=index&code=000001' },
+  { name: '个股到指数', open: '#/watch?kind=stock&code=002472', to: '#/watch?kind=index&code=000300', cross: true },
+  { name: '美股', open: '#/us?code=AAPL', to: '#/us?code=MSFT' },
+  { name: '美股 ETF', open: '#/us?code=QQQ', to: '#/us?code=SPY' },
+  { name: '美股指数到个股', open: '#/us?code=SPX', to: '#/us?code=AAPL', cross: true },
+  { name: '加密', open: '#/crypto' },
+]
+
+SCENARIOS.push({
+  id: 'X22', suite: 'v7',
+  dims: ['A', 'E', 'G'],
+  title: '打开看盘页、换标的，图表不被晚到的内容往下推',
+  phase: 'any',
+  pass: '1726、1440、1280 三种宽度，A 股个股、ETF、指数、美股、加密：从报价头出现起图表区的上边和左右都不动；同品种切换不动，换品种只在切换那一下动一次。等行情时统计行只有字段名，没有 0 和“—”',
+  async run(h) {
+    await h.page.addInitScript(installShiftLog)
+    const read = () => h.page.evaluate(() => window.__uxShift.read()).then(summarizeShift)
+    try {
+      for (const width of HOVER_WIDTHS) {
+        await h.page.setViewportSize({ width, height: h.viewport.height })
+        for (const c of SHIFT_CASES) {
+          await h.page.goto('about:blank') // 每次都是真正的重新打开，不是站内跳转
+          await h.goto(c.open)
+          await h.page.locator('main canvas').first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {})
+          await h.page.waitForTimeout(2500)
+          const opened = await read()
+          const text = (s) => `上边移动 ${s.range}px、横向 ${s.sideRange}px、共 ${s.moves} 次${s.changed.length ? `（${s.changed.join('；')}）` : ''}，布局位移 ${s.cls}`
+          h.record(!opened.frames ? 'not-observed' : opened.moves ? 'fail' : 'pass', `${width} 宽 打开${c.name}`, opened.frames ? text(opened) : '没有图表区')
+          if (!c.to || !opened.frames) continue
+          await h.page.evaluate((to) => { window.__uxShift.reset(); location.hash = to }, c.to)
+          await h.page.waitForTimeout(4500)
+          const switched = await read()
+          h.record(switched.moves > (c.cross ? 1 : 0) ? 'fail' : 'pass', `${width} 宽 ${c.cross ? c.name : `${c.name}换一只`}`, text(switched))
+        }
+        await h.shot(`w${width}`)
+      }
+    } finally {
+      await h.page.setViewportSize(h.viewport)
+    }
+  },
+})
+
 // ---- v8-G3a：Y5 财报前决定要不要减仓（方案 v8 第 5.1 节；“取不到”一支由假插件 -32003 的 Go 测试覆盖，浏览器里设 UX_Y5_FAILED=1 时再验） ----
 SCENARIOS.push({
   id: 'Y5', suite: 'v8',
@@ -3758,7 +3821,20 @@ function g3bPlaceholders(cells) {
   return cells.filter((c) => /^(—|-|–|0|0\.0+|0(\.0+)?%|\$0(\.0+)?)$/.test(c.text.trim()))
 }
 
-/** 插件 0.1.1（没声明 v8 能力）时：两个页签不出现、插件页有一行升级提示（Y11 本包部分）。 */
+/**
+ * 插件没有 v8 能力时的下方页签：没有“资讯”；“财务”只在库里留着以前取到的数据时出现，并写明“上次取到”（v8 G7 P2-4）。
+ * 页面要先停在 #/us?code=<code>。
+ */
+async function g7OldPluginTabs(h, code) {
+  const tabs = await g3bUSTabs(h)
+  const fin = await h.apiJSON(`/api/securities/us/${code}/financials`)
+  h.record(!tabs.includes('资讯') && tabs.includes('财务') === !!fin?.available ? 'pass' : 'fail', '插件没有 v8 能力：没有“资讯”；没有旧数据时也没有“财务”', `${tabs.join(' / ')}；库里${fin?.available ? '有' : '没有'}以前的财务数据`)
+  if (!fin?.available || !(await g3bOpenTab(h, '财务'))) return
+  const notes = await h.page.locator('[data-ux-block="us-financials"] [data-cell="fin-state"], [data-ux-block="us-financials"] [data-cell="estimate-state"]').allInnerTexts()
+  h.record(notes.length > 0 && notes.every((t) => /不再更新 · 上次取到：\d{2}-\d{2}/.test(t)) ? 'pass' : 'fail', '“财务”里的旧数据写明上次取到的日期', notes.join('；') || '没有写')
+}
+
+/** 插件 0.1.1（没声明 v8 能力）时：没有“资讯”页签、旧数据写明日期、插件页有一行升级提示（Y11 本包部分）。 */
 async function g3bOldPlugin(h, code) {
   const plugins = await h.apiJSON('/api/plugins')
   const us = (plugins?.items ?? []).find((p) => p.kind === 'market_source' && p.name === 'us-market' && p.installed)
@@ -3767,8 +3843,7 @@ async function g3bOldPlugin(h, code) {
   await h.goto(`#/us?code=${code}`)
   await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
   await h.page.waitForTimeout(2500)
-  const tabs = await g3bUSTabs(h)
-  h.record(!tabs.includes('财务') && !tabs.includes('资讯') ? 'pass' : 'fail', '插件 0.1.1：没有“财务”“资讯”页签、不报错', tabs.join(' / '))
+  await g7OldPluginTabs(h, code)
   await h.goto('#/system/plugins')
   const hint = await h.find(['[data-ux-block="plugin-upgrade-hint"]'], { timeout: 10000 })
   const text = hint ? (await hint.innerText()).trim() : ''
@@ -3782,13 +3857,14 @@ SCENARIOS.push({
   dims: ['A', 'D', 'G'],
   title: '对照预期看财务',
   phase: 'any',
-  pass: 'AAPL“财务”标签第一行是一致预期（带来源和日期）；下面是近 4–8 个单季，2026-09-26 那期营收是 1144.77 亿美元而不是 4788.34 亿；BABA 的单位按返回的币种写；没有财务数据的 ETF 没有这个标签；新增块里没有“—”和 0',
+  pass: 'AAPL“财务”标签第一行是一致预期（带来源和日期）；下面是近 4–8 个单季，2026-09-26 那期营收是 1144.77 亿美元而不是 4788.34 亿；BABA 的单位按返回的币种写；没有财务数据的 ETF 没有这个标签；新增块里没有“—”和 0。EPS 口径（v8-G3b 跟进）：美国公司（AAPL）第一行写“本季 EPS 预期（分析师口径）”、表头“EPS（GAAP）”；ADR（BABA）第一行写“每份 ADS，分析师口径”、季度表不列 EPS 并写明按普通股计；财报币种不是美元的（TSM）不断言是 ADS、季度表不列 EPS、第一行也不写 EPS；EPS 预期币种不是 USD、CNY 的（SONY、TM）第一行不写 EPS',
   async run(h) {
     const st = await h.apiJSON('/api/us/status')
     if (!st?.installed) { h.record('not-observed', '美股财务', '没装美股插件：财务标签本来就不出现'); return }
     if (await g3bOldPlugin(h, 'AAPL')) return
-    for (const code of ['AAPL', 'BABA', 'QQQ']) {
-      const api = await h.apiJSON(`/api/securities/us/${code}/financials`)
+    for (const code of ['AAPL', 'BABA', 'TSM', 'QQQ']) {
+      let api = await h.apiJSON(`/api/securities/us/${code}/financials`)
+      const firstOpen = !!api?.pending
       await h.goto(`#/us?code=${code}`)
       await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
       // 页签随这只的数据到达才出现（评审容器 1 核时切换要几秒）：有数据的等到“财务”出现，最多 10 秒；没有数据的等 3 秒再看
@@ -3805,14 +3881,34 @@ SCENARIOS.push({
       h.record(tabs.length <= 5 ? 'pass' : 'fail', '下方标签最多 5 个', tabs.join(' / '))
       const block = await h.find(['[data-ux-block="us-financials"]'], { timeout: 8000 })
       if (!block) { h.record('fail', `${code} 财务块`, '没有找到'); continue }
+      // 不在自选里的第一次打开：页签先在、写“正在取”，后台取到后换成季度表；页签不能先没有后出现、也不能中途消失（v8 G7 P2-2）
+      const emptyLine = () => block.locator('[data-cell="fin-empty"]').innerText({ timeout: 500 }).catch(() => '')
+      if (firstOpen) {
+        const seen = await emptyLine()
+        let steady = true
+        for (let i = 0; i < 45 && /正在取/.test(await emptyLine()); i++) {
+          await h.page.waitForTimeout(2000)
+          steady = steady && (await g3bUSTabs(h)).includes('财务')
+        }
+        h.record(steady ? 'pass' : 'fail', `${code} 第一次打开：“财务”页签一直在`, `开始「${seen || '已有季度表'}」，之后「${(await emptyLine()) || '季度表'}」`)
+        api = (await h.apiJSON(`/api/securities/us/${code}/financials`)) ?? api
+      }
       const view = await block.evaluate((root) => ({
         estimate: root.querySelector('[data-cell="estimate"]')?.textContent?.trim() ?? '',
         caption: root.querySelector('caption')?.textContent?.trim() ?? '',
         rows: Array.from(root.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.querySelectorAll('th,td')).map((c) => c.textContent.trim())),
         heads: Array.from(root.querySelectorAll('thead th')).map((c) => c.textContent.trim()),
+        epsNote: root.querySelector('[data-cell="eps-note"]')?.textContent?.trim() ?? '',
+        estState: root.querySelector('[data-cell="estimate-state"]')?.textContent?.trim() ?? '',
       }))
-      if (api.estimate) h.record(/^一致预期（Yahoo，\d{2}-\d{2}）：/.test(view.estimate) ? 'pass' : 'fail', `${code} 第一行是一致预期，带来源和日期`, view.estimate || '没有')
+      if (api.estimate) h.record(/^一致预期（[^（），]+，\d{2}-\d{2}）：/.test(view.estimate) ? 'pass' : 'fail', `${code} 第一行是一致预期，带来源和日期`, view.estimate || '没有')
       else h.record('info', `${code} 一致预期`, '接口没有一致预期（这只还没同步过，或 Yahoo 没有），这一行不出现')
+      if (!(api.quarters?.length > 0)) { // 接口没有季度表：页面写一行说明，不当成“少了几期”
+        const line = await emptyLine()
+        h.record(line ? 'pass' : 'fail', `${code} 没有季度表时写一行说明`, line || '没有写')
+        await h.shotThemes(`y6-${code.toLowerCase()}-financials`, { locator: h.page.locator('[data-ux-block="us-financials"]').first() })
+        continue
+      }
       h.record(view.rows.length >= 2 && view.rows.length <= 8 ? 'pass' : 'fail', `${code} 近 4–8 个单季`, `${view.rows.length} 期：${view.rows.map((r) => r[0]).join('、')}`)
       const revCol = view.heads.indexOf('营收')
       if (code === 'AAPL' && revCol > 0) {
@@ -3820,7 +3916,22 @@ SCENARIOS.push({
         h.record(row ? (row[revCol] === '1,144.77' ? 'pass' : 'fail') : 'info', 'AAPL 2026-09-26 营收是单季 1144.77 亿美元，不是全年 4788.34 亿',
           row ? `「${row[revCol]}」· ${view.caption}` : '这一期不在表里')
       }
-      if (api.currency) h.record(view.caption.includes(`亿${api.currency === 'USD' ? '美元' : api.currency === 'CNY' ? '元人民币' : api.currency}`) ? 'pass' : 'fail', `${code} 单位按返回的币种（${api.currency}）`, view.caption)
+      // EPS 口径：一致预期（Yahoo）分析师口径、ADR 按每份 ADS；季度表（东财）GAAP、按普通股。不可比时季度表不列 EPS
+      const hasEpsCol = view.heads.some((x) => x.startsWith('EPS'))
+      const estEps = view.estimate.match(/本季 EPS 预期（[^）]*）/)?.[0] ?? ''
+      if (!api.epsHidden) {
+        h.record(!hasEpsCol || view.heads.includes('EPS（GAAP）') ? 'pass' : 'fail', `${code}（美国公司）EPS 列写明 GAAP`, view.heads.join(' / '))
+        if (estEps) h.record(estEps === '本季 EPS 预期（分析师口径）' ? 'pass' : 'fail', `${code} 一致预期 EPS 写明分析师口径、不写 ADS`, estEps)
+      } else {
+        const want = api.epsHidden === 'adr' ? 'EPS 按普通股计，与每份 ADS 的预期不可比，未列出' : '财报币种与股价不同，EPS 未列出'
+        h.record(!hasEpsCol && view.epsNote === want ? 'pass' : 'fail', `${code}（${api.epsHidden === 'adr' ? 'ADR' : '财报币种不是美元'}）季度表不列 EPS 并写明原因`, `表头 ${view.heads.join(' / ')}；表下「${view.epsNote}」`)
+        if (api.epsHidden === 'adr') { if (estEps) h.record(estEps === '本季 EPS 预期（每份 ADS，分析师口径）' ? 'pass' : 'fail', `${code} 一致预期 EPS 按每份 ADS`, estEps) }
+        else if (view.estimate) h.record(!/EPS/.test(view.estimate) ? 'pass' : 'fail', `${code} 一致预期不写 EPS（插件给的 EPS 币种不可靠）`, view.estimate)
+      }
+      if (api.estimateState) h.record(view.estState ? 'pass' : 'fail', `${code} 一致预期同步失败时写一行`, view.estState || '没有')
+      else h.record(!view.estState ? 'pass' : 'fail', `${code} 一致预期正常时没有多余的提示`, view.estState || '无')
+      const unitWord = (c) => ({ USD: '美元', CNY: '元人民币', TWD: '新台币', HKD: '港元', JPY: '日元', EUR: '欧元', GBP: '英镑' })[c] ?? ` ${c}`
+      if (api.currency) h.record(view.caption.includes(`亿${unitWord(api.currency)}`) ? 'pass' : 'fail', `${code} 单位按返回的币种（${api.currency}）`, view.caption)
       const cells = view.rows.flatMap((r) => r.slice(1).map((text, i) => ({ where: `${code} ${r[0]} ${view.heads[i + 1]}`, text })))
       const bad = g3bPlaceholders(cells)
       h.record(bad.length === 0 ? 'pass' : 'fail', `${code} 财务表没有“—”和 0（Y11）`, bad.length ? bad.map((b) => `${b.where}「${b.text}」`).join('、') : `${cells.filter((c) => c.text).length} 格有值，${cells.filter((c) => !c.text).length} 格这一期没有`)
@@ -3857,8 +3968,18 @@ SCENARIOS.push({
         h.record(api?.available ? 'not-observed' : 'info', `${code} 资讯标签`, api?.available ? '接口有结果但页面没有标签（挂载行等 G2 合入后加）' : `接口没有结果（${api?.retryAfterSec ? '插件还在取' : '过滤后为空或取不到'}）`)
         continue
       }
-      h.record(!tabs0.includes('资讯') || sel === sel0 ? 'pass' : 'fail', `${code} 资讯标签晚到时选中的标签不跳`, `之前选中「${sel0}」，之后「${sel}」`)
+      // 上一只点过“资讯”就记住了：资讯到了（3 秒以内）应回到资讯；没记住时晚到的页签不抢选中
+      const remembered = (await h.page.evaluate(() => localStorage.getItem('mt-us-bottom-tab')).catch(() => null)) === 'news'
+      if (remembered) h.record(sel === '资讯' ? 'pass' : 'info', `${code} 记住的是“资讯”时，换一只也回到资讯`, `之后选中「${sel}」${sel === '资讯' ? '' : '（资讯超过 3 秒才到时留在第一个）'}`)
+      else h.record(!tabs0.includes('资讯') || sel === sel0 ? 'pass' : 'fail', `${code} 资讯标签晚到时选中的标签不跳`, `之前选中「${sel0}」，之后「${sel}」`)
       await g3bOpenTab(h, '资讯')
+      if (code === 'AAPL') {
+        await h.page.reload()
+        await h.find(['[data-ux-block="us-quote"]'], { timeout: 15000 })
+        const back = await h.find(['[data-ux-block="us-news"]'], { timeout: 6000 })
+        h.record(back ? 'pass' : 'fail', '记住“资讯”后刷新，仍在资讯（v8 G7 P2-1）', back ? '资讯' : '没有回到资讯')
+        if (!back) await g3bOpenTab(h, '资讯')
+      }
       const view = await h.page.evaluate(() => {
         const root = document.querySelector('[data-ux-block="us-news"]')
         return {
@@ -3905,7 +4026,7 @@ SCENARIOS.push({
     const expected = us.length + crypto.length
     const height = await h.page.evaluate(() => document.documentElement.scrollHeight)
     h.record('info', '首页整页高度', `${height}px（美股 ${us.length} 条、加密 ${crypto.length} 条）`)
-    if (!expected && !api?.usNote) {
+    if (!expected) {
       await h.page.waitForTimeout(2000)
       const n = await h.page.locator('[data-ux-block="my-day-global"]').count()
       h.record(n === 0 ? 'pass' : 'fail', '两组都没有情况时整块不出现', `${n} 个`)
@@ -3927,7 +4048,8 @@ SCENARIOS.push({
     }))
     h.record('info', '这一组离视口顶部', `${view.top}px`)
     const head = await h.page.evaluate(() => { const el = document.querySelector('.myday-global-head'); const r = el?.getBoundingClientRect(); return el && { text: el.innerText.replace(/\s+/g, ' ').trim(), inView: r.top >= 0 && r.bottom <= innerHeight } })
-    h.record(head?.inView && (view.top < (h.page.viewportSize()?.height ?? 900) || view.rows[0]?.name.startsWith(head.text.split(' ').slice(4).join(' ').split('、')[0])) ? 'pass' : 'fail', '不滚动就看得到标题；列表在下面时标题写出是哪几只', head?.text ?? '没有标题')
+    const bare = (s) => String(s ?? '').replace(/\s+/g, '')
+    h.record(head?.inView && (view.top < (h.page.viewportSize()?.height ?? 900) || view.rows.some((r) => r.reasons[0] && bare(head.text).includes(`：${bare(r.reasons[0])}`))) ? 'pass' : 'fail', '不滚动就看得到标题；列表在下面时标题写出最要紧的一只和原因', head?.text ?? '没有标题')
     const shown = Math.min(5, us.length) + Math.min(5, crypto.length)
     h.record(view.rows.length === shown ? 'pass' : 'fail', '有情况的都列出来（每组最多 5 条）', `${view.rows.map((r) => `${r.name}：${r.reasons.join(' / ')}`).join('；')}`)
     h.record(view.rows.every((r) => r.reasons.length > 0) ? 'pass' : 'fail', '每条写着原因', `${view.rows.length} 条`)
@@ -3953,6 +4075,215 @@ SCENARIOS.push({
       await h.page.waitForTimeout(1500)
       const now = await h.page.evaluate(() => location.hash)
       h.record(now.startsWith(hash) && now.includes(code) ? 'pass' : 'fail', `点${first.name}进对应页面`, now)
+    }
+  },
+})
+
+// ---- v8 G7 P2-11：Y4 版本错开、Y11 没数据不满屏 0、Y12 夜间一致性。
+// Y4、Y11 看“当前这台实例”的状态，默认只读；装着假插件（tools/fakeplugins/us-market-fake）且 UX_ALLOW_WRITE=1 时，Y4 会把它切到
+// “按 0.1.1 运行”再看一遍，看完切回来。Y12 只在美股常规时段（北京 22:30–05:00）有意义，盘外记“未观察”。
+
+/** 新增块里的“值”格子与可见文字（美股页、加密页、首页通用；页面上没有的块不出现在结果里）。 */
+async function g7NewBlocks(h) {
+  return h.page.evaluate(() => {
+    const cells = []
+    const add = (where, root, selector) => { for (const el of root?.querySelectorAll(selector) ?? []) if (el.getClientRects().length) cells.push({ where, text: el.textContent.trim() }) }
+    add('估值', document.querySelector('[data-ux-block="us-watch"]'), '.us-stats dd')
+    add('概况', document.querySelector('[data-ux-block="overview"]'), '[data-cell] b')
+    add('首页美股 · 加密', document.querySelector('[data-ux-block="my-day-global"]'), '.num, .reasons > .tag')
+    const texts = [...document.querySelectorAll('[data-ux-block="us-financials"], [data-ux-block="us-news"], [data-ux-block="us-earnings-risk"], [data-ux-block="us-unavailable"], [data-ux-block="my-day-global"]')].map((el) => el.innerText)
+    return { cells, texts, main: document.querySelector('main')?.innerText ?? '' }
+  })
+}
+
+/** 逐页看：新增块没有占位符，页面没有原始错误串。pages：[[名称, hash, 等哪个元素]]。 */
+async function g7WalkPages(h, pages, what) {
+  const { findPlaceholderCells, findRawErrors } = await import('./checks.mjs')
+  for (const [name, hash, ready] of pages) {
+    await h.goto(hash)
+    await h.find(ready, { timeout: 15000 })
+    await h.page.waitForTimeout(3000)
+    const view = await g7NewBlocks(h)
+    const bad = findPlaceholderCells(view.cells)
+    h.record(bad.length === 0 ? 'pass' : 'fail', `${what} · ${name}：新增块里没有“—”、0 和空格子`, bad.length ? bad.map((b) => `${b.where}「${b.text}」`).join('、') : `${view.cells.length} 格`)
+    const raw = [...findRawErrors(view.main).map((x) => `${x.key}「${x.snippet}」`), ...(view.main.match(/-320\d\d/g) ?? [])]
+    h.record(raw.length === 0 ? 'pass' : 'fail', `${what} · ${name}：没有原始错误串`, raw.join('；') || '无')
+  }
+}
+
+const G7_US_READY = ['[data-ux-block="us-quote"]', '[data-ux-block="us-unavailable"]']
+const G7_PAGES = [
+  ['美股页 AAPL', '#/us?code=AAPL', G7_US_READY],
+  ['美股页 QQQ', '#/us?code=QQQ', G7_US_READY],
+  ['加密页', '#/markets/crypto?symbol=BTCUSDT', ['.crypto-pair', '[data-ux-block="crypto-archive"]', 'main']],
+  ['首页', '#/today', ['[data-ux-block="my-day"] .myday-kpis']],
+]
+
+/** 正在运行的美股插件（清单里的一项）：装了但停用的不算；没有时为 undefined。 */
+async function g7USPlugin(h) {
+  return ((await h.apiJSON('/api/plugins'))?.items ?? []).find((p) => p.kind === 'market_source' && /^us-market/.test(p.name ?? '') && p.installed && p.enabled !== false)
+}
+
+SCENARIOS.push({
+  id: 'Y4', suite: 'v8',
+  dims: ['B', 'D', 'G'],
+  title: '插件和主程序版本错开也不出错',
+  phase: 'any',
+  pass: '新主程序配没有 v8 能力的插件：美股页、首页没有原始错误、没有空页签，没有“资讯”；以前取到过的财报日和财务写“上次取到”，从没取到过的不出现；插件页有一行升级提示。四种搭配的契约测试在 internal/plugin/ext/market_v8_test.go',
+  async run(h) {
+    const us = await g7USPlugin(h)
+    if (!us) { h.record('not-observed', '版本错开', '没装美股插件'); return }
+    const old = async (code) => {
+      await g7WalkPages(h, G7_PAGES, '插件没有 v8 能力')
+      await h.goto(`#/us?code=${code}`)
+      await h.find(G7_US_READY, { timeout: 15000 })
+      await h.page.waitForTimeout(2500)
+      await g7OldPluginTabs(h, code)
+      const v = await h.apiJSON(`/api/us/earnings/${code}`)
+      const badge = (await h.page.locator('[data-ux-block="us-quote"] [data-flag^="us-earnings"]').first().innerText({ timeout: 1000 }).catch(() => '')).trim()
+      h.record(badge === (v?.badge ?? '') && (!badge || /不再更新 · 上次取到/.test(badge)) ? 'pass' : 'fail', '报价头的旧财报日写“上次取到”，没有就不出现', badge || '不出现')
+      await h.shotThemes('y4-old-plugin')
+    }
+    const caps = us.capabilities ?? []
+    if (!['events', 'estimates', 'news', 'financials'].some((c) => caps.includes(c))) {
+      await old('AAPL')
+      await h.goto('#/system/plugins')
+      const hint = await h.find(['[data-ux-block="plugin-upgrade-hint"]'], { timeout: 10000 })
+      h.record(hint ? 'pass' : 'fail', '插件页有一行升级提示', hint ? (await hint.innerText()).trim() : '没有')
+      return
+    }
+    await g7WalkPages(h, G7_PAGES, '插件有 v8 能力')
+    if (us.name !== 'us-market-fake' || !h.allowWrite) {
+      h.record('not-observed', '新主程序配旧插件', '当前插件有 v8 能力；装假插件并设 UX_ALLOW_WRITE=1 时会切到“按 0.1.1 运行”再看')
+      return
+    }
+    // 先让假插件把 AAPL 的数据写进库，再切旧：这样看到的是“回滚后留着旧数据”
+    await h.goto('#/us?code=AAPL')
+    for (let i = 0; i < 30 && (await h.apiJSON('/api/securities/us/AAPL/financials'))?.pending; i++) await h.page.waitForTimeout(2000)
+    const save = (legacy) => h.apiSend('PUT', '/api/plugins/market_source/us-market-fake', { enabled: true, config: { legacy, down: '', delayed: '' } })
+    const r = await save('1')
+    if (r.status !== 200) { h.record('fail', '把假插件切到 0.1.1', `HTTP ${r.status} ${r.data?.error ?? ''}`); return }
+    try {
+      await h.page.reload() // 财报日在页面里缓存 10 分钟，不重新加载会看到切换之前的
+      await old('AAPL')
+    } finally {
+      const back = await save('')
+      h.record(back.status === 200 ? 'pass' : 'fail', '假插件已切回', `HTTP ${back.status}`)
+    }
+  },
+})
+
+SCENARIOS.push({
+  id: 'Y11', suite: 'v8',
+  dims: ['B', 'F'],
+  title: '没数据不满屏 0',
+  phase: 'any',
+  pass: '没装美股插件、插件没有 v8 能力、没开永续这几种状态下，美股页、加密页、首页的新增块里“—”、0、空格子数量为 0，没有原始错误串；没有的整块不出现',
+  async run(h) {
+    const st = await h.apiJSON('/api/us/status')
+    const us = await g7USPlugin(h)
+    const crypto = await h.apiJSON('/api/crypto')
+    const plugin = !st?.installed ? (st?.pluginState === 'disabled' ? '插件停用' : '没装插件') : (us?.capabilities ?? []).includes('events') ? '插件有 v8 能力' : '插件没有 v8 能力'
+    const what = `${plugin}、永续${crypto?.perpEnabled ? '开' : '关'}`
+    h.record('info', '这台实例的状态', what)
+    await g7WalkPages(h, G7_PAGES, what)
+    if (!st?.installed) {
+      await h.goto('#/today')
+      await h.find(['[data-ux-block="my-day"] .myday-kpis'], { timeout: 15000 })
+      const rows = (await h.apiJSON('/api/home/global'))?.us ?? []
+      const shown = await h.page.locator('[data-ux-block="my-day-global"] [data-sec^="us:"]').count()
+      h.record(rows.length === 0 && shown === 0 ? 'pass' : 'fail', '没有插件时首页没有美股行', `接口 ${rows.length} 条，页面 ${shown} 条`)
+    }
+    if (!crypto?.perpEnabled) {
+      await h.goto('#/markets/crypto?symbol=BTCUSDT')
+      await h.page.waitForTimeout(2500)
+      const tabs = (await h.page.locator('[role="tablist"][aria-label="资料"] [role="tab"]').allInnerTexts().catch(() => [])).map((t) => t.trim())
+      h.record(!tabs.includes('合约指标') ? 'pass' : 'fail', '没开永续时没有“合约指标”页签', tabs.join(' / ') || '没有页签')
+    }
+    h.record('info', '其余状态', '换插件状态或永续开关后各跑一遍（三种状态要分开跑）')
+  },
+})
+
+SCENARIOS.push({
+  id: 'Y12', suite: 'v8',
+  dims: ['A', 'B', 'G'],
+  title: '夜间一致性',
+  phase: 'any',
+  pass: '美股常规时段内 1 分钟之内，2 只自选美股在报价头、设告警弹窗、告警规则表、首页“我的”四处的价格两两相差不超过 0.5%；7 天内有财报的，报价头、事件日历、首页是同一个日期',
+  async run(h) {
+    const st = await h.apiJSON('/api/us/status')
+    if (!st?.installed) { h.record('not-observed', '夜间一致性', '没装美股插件'); return }
+    if (!st.today?.trading) { h.record('not-observed', '夜间一致性', '现在不是美股常规时段（北京冬令时 22:30–05:00）'); return }
+    const { evaluateLivePrices } = await import('./checks.mjs')
+    const watch = ((await h.apiJSON('/api/us/watch'))?.items ?? []).filter((it) => it.type !== 'index').map((it) => it.code)
+    const codes = (process.env.UX_Y12_CODES ? process.env.UX_Y12_CODES.toUpperCase().split(',').map((s) => s.trim()).filter(Boolean) : watch).slice(0, 2)
+    if (codes.length === 0) { h.record('not-observed', '夜间一致性', '自选里没有美股个股或 ETF，设 UX_Y12_CODES 指定'); return }
+    // 规则表要有规则才有价格：只在允许写入时临时加一条远离现价的（不会触发），看完删掉
+    const added = []
+    const rules = (await h.apiJSON('/api/alerts')) ?? []
+    const read = async (where, root) => root.evaluate((el, w) => [...el.querySelectorAll('[data-live-sec^="us:"]')].map((x) => ({ sec: x.getAttribute('data-live-sec'), price: Number(x.getAttribute('data-live-price')), where: w })), where).catch(() => [])
+    try {
+      if (h.allowWrite) {
+        for (const code of codes.filter((c) => !rules.some((r) => r.kind === 'us' && r.code === c && r.metric === 'price'))) {
+          const r = await h.apiSend('POST', '/api/alerts', { kind: 'us', code, name: code, metric: 'price', op: 'lte', threshold: 0.01, cooldownMin: 60, enabled: true, note: 'Y12 临时' })
+          if (r.data?.id) added.push(r.data.id)
+        }
+      }
+      const started = Date.now()
+      const prices = []
+      for (const code of codes) {
+        await h.goto(`#/us?code=${encodeURIComponent(code)}`)
+        await h.find(['[data-ux-block="us-quote"] .us-qhead-px'], { timeout: 15000 })
+        await h.page.waitForTimeout(1200)
+        const head = await h.page.locator('[data-ux-block="us-quote"] .us-qhead-px').first().innerText()
+        prices.push({ sec: `us:${code}`, price: Number((head.replace(/,/g, '').match(/\d+(\.\d+)?/) ?? [])[0]), where: '报价头' })
+        const btn = h.page.locator('[data-ux-block="us-quote"] [data-ux-block="price-alert"] button').first()
+        if (await btn.count()) {
+          await h.click(btn, `${code} 设告警`)
+          const dialog = h.page.locator('dialog[open]').first()
+          await dialog.locator('[data-alert-part="quote"] [data-live-price]').first().waitFor({ timeout: 8000 }).catch(() => {})
+          prices.push(...(await read('设告警弹窗', dialog)).filter((x) => x.sec === `us:${code}`))
+          await h.page.keyboard.press('Escape')
+        }
+      }
+      await h.goto('#/today')
+      if (await h.find(['[data-ux-block="my-day-global"]'], { timeout: 12000 })) prices.push(...(await read('首页', h.page.locator('.myday-body').first())).filter((x) => codes.includes(x.sec.slice(3))))
+      await h.click(h.page.locator('[data-ux-block="news-bell"]').first(), '打开消息中心')
+      await h.click(h.page.locator('[data-ux-block="message-center"] [role="tab"]', { hasText: '告警' }).first(), '告警')
+      await h.page.waitForTimeout(500)
+      const list = h.page.locator('[data-ux-block="alerts-tab"] [role="tab"], [data-ux-block="alerts-tab"] button', { hasText: '规则' }).first()
+      if (await list.count()) await h.click(list, '规则')
+      await h.page.waitForTimeout(2500)
+      prices.push(...(await read('告警规则表', h.page.locator('[data-ux-block="message-center"]').first())).filter((x) => codes.includes(x.sec.slice(3))))
+      const seconds = Math.round((Date.now() - started) / 1000)
+      h.record(seconds <= 60 ? 'pass' : 'info', '四处在 1 分钟之内读完', `${seconds} 秒`)
+      const res = evaluateLivePrices(prices)
+      for (const code of codes) {
+        const own = prices.filter((x) => x.sec === `us:${code}`)
+        const places = [...new Set(own.map((x) => x.where))]
+        const diff = res.mismatches.find((m) => m.sec === `us:${code}`)
+        h.record(own.length < 2 ? 'not-observed' : diff ? 'fail' : 'pass', `${code} 各处价格相差不超过 0.5%`, own.map((x) => `${x.where} ${x.price}`).join('，'))
+        const missing = ['报价头', '设告警弹窗', '告警规则表', '首页'].filter((w) => !places.includes(w))
+        if (missing.length) h.record('info', `${code} 没读到的地方`, `${missing.join('、')}（首页只列有情况的；规则表要有这只的价格规则）`)
+      }
+      // 财报日三处同一天
+      const cal = ((await h.apiJSON('/api/calendar/events'))?.items ?? []).filter((it) => it.kind === 'us')
+      const home = (await h.apiJSON('/api/home/global'))?.us ?? []
+      let dated = 0
+      for (const code of [...new Set([...codes, ...watch])]) {
+        const next = (await h.apiJSON(`/api/us/earnings/${encodeURIComponent(code)}`))?.next
+        if (!next || next.daysUntil > 7) continue
+        dated++
+        const day = next.date.slice(5)
+        const inCal = cal.find((it) => it.code === code)?.dateLabel ?? ''
+        const inHome = home.find((it) => it.code === code)?.reasons.find((x) => x.kind === 'earnings')?.text ?? ''
+        const listed = watch.includes(code)
+        h.record(!listed || (inCal.includes(day) && inHome.includes(day)) ? 'pass' : 'fail', `${code} 财报日三处一致`, `报价头 ${day}；日历「${inCal || '无'}」；首页「${inHome || '无'}」${listed ? '' : '（不在自选里，日历和首页不列）'}`)
+      }
+      if (!dated) h.record('not-observed', '财报日三处一致', '自选里没有 7 天内的财报')
+    } finally {
+      for (const id of added) await h.apiSend('DELETE', `/api/alerts/${id}`)
+      if (added.length) h.record('info', '临时告警规则已删除', `${added.length} 条`)
     }
   },
 })

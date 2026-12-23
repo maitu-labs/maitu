@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, CircleHelp, RotateCw, Sparkles } from 'lucide-react'
 import { api } from '../../api'
-import type { AIInsight } from '../../api/types'
+import type { AIInsight, HomeMarket } from '../../api/types'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { Basis, CitedText } from '../../ui/AIInsight'
 import { factMap, fallbackNote, insightBadge, shouldPoll } from '../../ui/aiInsightModel'
 import { HelpDrawer } from '../../ui/HelpDrawer'
 import { HelpTip } from '../../ui/HelpTip'
-import { TODAY_BRIEF_KIND } from './todayModel'
+import { TODAY_BRIEF_KIND, briefClock, briefConflicts } from './todayModel'
 
 /**
  * v5 W6（方案 6.1）：“今日速览”一行（和隔夜美股并排）：时段标签 + 一句结论（数字淡虚线、悬停看出处，正文没有 F 角标）+ “规则摘要 / AI 解读”；
@@ -16,8 +16,10 @@ import { TODAY_BRIEF_KIND } from './todayModel'
  * 点“展开”看 3 条要点与依据。盘前写昨日回顾与今天要先看的事，盘中写现在市场在做什么，盘后写今天发生了什么、仓位有没有变。
  * 首屏数据来自 /api/home/bundle（initial）；后台还在生成 AI 版时每 4 秒看一次。没配模型时显示规则摘要并给“去配置”。
  * 解读还没准备好或取不到时退回 fallback（市场带的一句话），不留空。外部文本只按纯文本渲染。
+ * v9 L13-A（v7 终审 P2-3）：市场带每来一轮新扫描（market.asOf 变）就重取一次，规则摘要因此和旁边的格子是同一份数据；
+ * 写明数据时刻；方向和格子相反时（重取还没回来的那一下）先写市场带的一句话，同一屏不出现两个说法。
  */
-export function TodayBrief({ initial, phaseTitle, fallback, note }: {
+export function TodayBrief({ initial, phaseTitle, fallback, note, market, today = '' }: {
   /** bundle 里的解读；undefined 表示 bundle 还没回来，null 表示 bundle 里这一项失败（自己再取一次）。 */
   initial: AIInsight | null | undefined
   phaseTitle: string
@@ -25,6 +27,9 @@ export function TodayBrief({ initial, phaseTitle, fallback, note }: {
   fallback: string
   /** 时段说明（午休、初始化中、休市）：放在时段标签的悬停里。 */
   note?: string
+  /** 市场带当前的数据：用来重取和核对方向。 */
+  market?: HomeMarket | null
+  today?: string
 }) {
   const [insight, setInsight] = useState<AIInsight | null>(initial ?? null)
   const [error, setError] = useState<unknown>(null)
@@ -55,6 +60,16 @@ export function TodayBrief({ initial, phaseTitle, fallback, note }: {
     setPolls((n) => n + 1)
     return load()
   }, shouldPoll(insight, polls) ? 4000 : null)
+  // 新一轮扫描到了：重取（只读缓存与规则摘要，不会因此多调模型）。标签页在后台时不取，回来后由下一轮补上。
+  const scanAt = market?.asOf ?? ''
+  const seenScan = useRef('')
+  useEffect(() => {
+    if (!scanAt || !insight || seenScan.current === scanAt) return
+    const first = seenScan.current === ''
+    if (!first && document.visibilityState === 'hidden') return
+    seenScan.current = scanAt
+    if (!first) void load()
+  }, [scanAt, insight, load])
   // 跨时段（盘前 → 盘中 → 盘后）时重新取：每 10 分钟看一次（命中服务端缓存，不调模型）。
   useVisibilityPoll(() => load(), insight ? 600_000 : null)
 
@@ -72,7 +87,10 @@ export function TodayBrief({ initial, phaseTitle, fallback, note }: {
   }
 
   const facts = factMap(insight?.facts ?? [])
-  const usable = !!insight && !insight.empty && !!insight.headline
+  const ready = !!insight && !insight.empty && !!insight.headline
+  const conflict = ready && fallback !== '' && briefConflicts(insight!.facts, market)
+  const usable = ready && !conflict
+  const clock = usable ? briefClock(insight!.asOf, today) : ''
   const why = insight ? fallbackNote(insight) : ''
   return (
     <section className={`today-line today-brief ${open ? 'is-open' : ''}`} data-ux-block="ai-insight" aria-label="今日速览" aria-busy={initial === undefined}>
@@ -87,7 +105,8 @@ export function TodayBrief({ initial, phaseTitle, fallback, note }: {
                   : <span className="text-[var(--ink-3)]">{error ? '今日一句话暂时取不到，稍后自动重试' : '正在扫描全市场行情…'}</span>}
         </p>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          {insight && !insight.empty && (
+          {clock && <span className="mono text-[11px] whitespace-nowrap text-[var(--ink-3)]" title="这句话用的数据时刻" data-brief-asof="">{clock}</span>}
+          {insight && !insight.empty && !conflict && (
             <span data-insight-mode={insight.mode}
               className={`rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap ${insight.mode === 'ai' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--panel-2)] text-[var(--ink-3)]'}`}>
               {insightBadge(insight)}

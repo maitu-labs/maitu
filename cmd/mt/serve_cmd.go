@@ -60,10 +60,21 @@ func resolveProxyTrust(fs *flag.FlagSet, trustProxy bool, trustedProxies string,
 	return trustProxy, proxies, nil
 }
 
+// resolveClientIPHeader 合并 -client-ip-header 与 MT_CLIENT_IP_HEADER，优先级同 resolveProxyTrust。
+func resolveClientIPHeader(fs *flag.FlagSet, value string, getenv func(string) string) (string, error) {
+	explicit := false
+	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "client-ip-header" })
+	if v := strings.TrimSpace(getenv("MT_CLIENT_IP_HEADER")); !explicit && v != "" {
+		value = v
+	}
+	return web.ParseClientIPHeader(value)
+}
+
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	trustProxy := fs.Bool("trust-proxy", false, "信任反向代理传入的访客 IP（Cf-Connecting-IP / X-Real-IP）与 X-Forwarded-Proto（部署在 Caddy/Nginx/Cloudflare Tunnel 之后时开启；仅对 -trusted-proxies 网段内的来源生效；也可用 MT_TRUST_PROXY）")
 	trustedProxies := fs.String("trusted-proxies", web.DefaultTrustedProxies, "可信反向代理网段（逗号分隔的 CIDR 或 IP）；只有来自这些地址的请求才采信代理头（也可用 MT_TRUSTED_PROXIES）")
+	clientIPHeader := fs.String("client-ip-header", "auto", "可信反向代理下只采信哪个访客 IP 头：Cf-Connecting-IP（Cloudflare Tunnel）或 X-Real-IP（Caddy/Nginx）；auto 依次尝试两者（也可用 MT_CLIENT_IP_HEADER）")
 	setupLoopback := fs.Bool("setup-loopback", true, "允许本机回环直连（未经反代）免 setup token 初始化管理员口令")
 	schedule := fs.Bool("schedule", true, "启用每日定时同步与推送（交易日 17:30 起，22:00 截止）")
 	newsMode := fs.String("news", "auto", "新闻采集模式：auto 跟随 schedule，on 强制开启，off 强制关闭")
@@ -90,6 +101,10 @@ func cmdServe(args []string) error {
 	defer ext.CloseAll()
 	defer a.shutdownBackground() // 早退路径同样先停后台任务再关库（幂等）
 	trust, proxies, err := resolveProxyTrust(fs, *trustProxy, *trustedProxies, os.Getenv)
+	if err != nil {
+		return err
+	}
+	ipHeader, err := resolveClientIPHeader(fs, *clientIPHeader, os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -123,6 +138,8 @@ func cmdServe(args []string) error {
 	if a.pmBook != nil {
 		a.pmBook.OnAlert(pusher.SendAlert)
 	}
+	a.migrateCollect(context.Background())
+	gate := job.NewModuleGate(a.store, a.currentCfg)
 	pmBroker := pmtrade.NewRuntimeSim(a.store, a.pm.Source)
 	if a.shadow != nil {
 		a.shadow.WithBroker(pmBroker, pusher)
@@ -146,6 +163,7 @@ func cmdServe(args []string) error {
 	// V3 首次初始化：-schedule=true 时发现核心历史为空或不全就自动开始；关闭定时任务时只响应手动开始。
 	initializer := job.NewInitializer(a.runner)
 	initializer.SetAuto(*schedule)
+	initializer.SetBoards(a.tdxBoardsIfScheduled(*schedule))
 	names := job.NewNameKeeper(a.runner, a.store)
 	// U2 美股：数据由插件（market_source，markets 含 US）提供；没装插件时同步循环什么都不做。
 	usMarket := job.NewUSMarket(a.store, ds.Env{Now: time.Now})
@@ -158,6 +176,7 @@ func cmdServe(args []string) error {
 		PasswordHash:       a.cfg.AdminPasswordHash,
 		TrustProxy:         trust,
 		TrustedProxies:     proxies,
+		ClientIPHeader:     ipHeader,
 		SetupToken:         setupToken,
 		SetupTokenFile:     setupTokenFile,
 		SetupAllowLoopback: *setupLoopback,
@@ -185,6 +204,8 @@ func cmdServe(args []string) error {
 		Names:              names,
 		Events:             eventSyncer,
 		Init:               initializer,
+		Modules:            gate,
+		OnModules:          a.wakeCollectors,
 		Boards:             a.tdxBoardsIfScheduled(*schedule),
 		ScheduleOff:        !*schedule,
 		US:                 usMarket,
@@ -204,6 +225,7 @@ func cmdServe(args []string) error {
 	a.runner.SetStrategyWatcher(strategyWatcher)
 	a.runner.Go(func(ctx context.Context) { strategyWatcher.Run(ctx, webSrv.PushResearchBriefAfterSync) })
 	a.runner.Go(webSrv.RunPriceAlerts)
+	a.runner.Go(pusher.RunDeliveries) // 外发消息的发送与重试；重启后从库里接着发，不受 -schedule 影响（告警也不受）
 	// 美股日历、清单（每个美东日期一次）与日线（美东收盘定稿后）的后台同步，和 A 股同步一样受 -schedule 控制：
 	// -schedule=false（预览实例等）时不主动请求上游，只在看盘页打开某只美股时按需补它的日线（同一只 10 分钟最多一次）。
 	if *schedule {
@@ -254,7 +276,6 @@ func cmdServe(args []string) error {
 	}
 
 	a.mu.Lock()
-	a.serveCtx = life.Context()
 	a.scheduleOn = *schedule
 	a.mu.Unlock()
 	a.crypto.AttachLifecycle(life.Context())
@@ -288,32 +309,14 @@ func cmdServe(args []string) error {
 	if *schedule {
 		scheduler := job.NewScheduler(a.runner, pusher)
 		scheduler.SetInitGate(initializer.CorePending)
-		a.runner.Go(scheduler.Run)
+		a.runner.Go(func(ctx context.Context) {
+			a.runner.RecheckHeldFollows(ctx) // 上次退出前没来得及重新评估的策略，数据已补齐就补评一次；做完再开始调度，不和每日同步抢任务槽
+			scheduler.Run(ctx)
+		})
 		a.runner.Go(job.NewTrackRecorder(a.runner).Run) // V6 信号战绩：选股预设留档、到期评估、预设回测
 		log.Printf("定时任务已启用：交易日 17:30 同步，不完整时每 30 分钟重试，22:00 截止")
-		if a.crypto.Configured() || a.crypto.PerpConfigured() {
-			a.mu.Lock()
-			a.cryptoStarted = true
-			a.mu.Unlock()
-			a.runner.Go(a.crypto.Run)
-			log.Printf("加密行情同步已启用：%v", a.crypto.Symbols())
-		}
-		if a.pm.Configured() {
-			a.mu.Lock()
-			a.pmStarted = true
-			a.mu.Unlock()
-			a.runner.Go(a.pm.Run)
-			log.Printf("Polymarket 同步已启用：%v", a.pm.Series())
-		}
-		if a.pmBook.Configured() {
-			a.runner.Go(a.pmBook.Run)
-			log.Printf("Polymarket 盘口采集已启用：每 %s", a.pmBook.Status().Every)
-		}
-		if pmArb != nil {
-			a.runner.Go(pmArb.Run)
-			log.Printf("Polymarket 后台套利扫描已启用：每 90s")
-		}
 	}
+	a.startServeCollectors(gate, pmArb, *schedule)
 	a.startServeTDXBoards(*schedule)
 	a.startServeCalendar(*schedule)
 	if *schedule {

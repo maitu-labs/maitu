@@ -114,12 +114,12 @@ test('watch quick order uses the server match date (nextMatchDate) like the port
 
 // v7-W7 跟进：左栏悬停或聚焦时暂停涨跌重排（按停下那一刻的顺序摆），离开后再排。
 // H4 P1-3：只认列表行上的悬停和焦点（分类标签、排序按钮不算）。
-test('watch list pauses re-sorting while a list row is hovered or focused', async () => {
+// P2-15：暂停有时限（sortHold.test.mjs），不再看焦点还在不在行上。
+test('watch list pauses re-sorting on row activity, not on lingering focus', async () => {
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('./WatchList.tsx', import.meta.url), 'utf8')
-  assert.match(src, /onMouseOver=\{\(e\) => setHovered\(isWatchRowTarget\(e\.target\)\)\} onMouseLeave=\{\(\) => setHovered\(false\)\}/)
-  assert.match(src, /onFocus=\{\(e\) => setFocused\(isWatchRowTarget\(e\.target\)\)\}/)
-  assert.match(src, /onBlur=\{\(e\) => \{ if \(!e\.currentTarget\.contains\(e\.relatedTarget/)
+  assert.match(src, /onClickCapture=\{\(e\) => \{ if \(isWatchRowTarget\(e\.target\)\) holdRef\.current\?\.act\(\) \}\}/)
+  assert.match(src, /onMouseMove=\{\(e\) => \{ if \(isWatchRowTarget\(e\.target\)\) holdRef\.current\?\.hover\(/)
+  assert.doesNotMatch(src, /onFocus=/)
   assert.match(src, /keepOrder\(sorted, frozen\.ids, rowId\)/)
-  assert.doesNotMatch(src, /onMouseEnter=\{\(\) => setHovered\(true\)\}/)
 })

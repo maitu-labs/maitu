@@ -48,6 +48,8 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'news.systemForeground', group: 'notify', title: '前台时也弹系统通知', desc: '页面在前台时也弹系统通知', more: '默认关：页面在前台时只用网页内的一行通知。只保存在这个浏览器。', keywords: '前台 系统通知 桌面通知' },
   { key: 'news.notify.quiet', group: 'notify', title: '免打扰时段', desc: '这段时间不弹也不推送', more: '北京时间，跨零点也可以。', keywords: '勿扰 夜间 静音 quiet' },
   { key: 'news.push.enabled', group: 'notify', title: '资讯推送到机器人', desc: '达到阈值的资讯也推到机器人', more: '只推标题、来源、时间与链接；同一事件只推一次，每个机器人 10 分钟最多 5 条，超出合并成一条摘要。', keywords: '推送 机器人 钉钉 飞书 资讯推送' },
+  { key: 'notify.links', group: 'notify', title: '消息里带链接', desc: '点开直接看对应的证券或策略', more: '链接里有本站的访问地址（域名），会写进发到飞书、钉钉、企业微信、Telegram 的消息，平台和群里的人都能看到。没配域名时不带链接。', keywords: '链接 域名 访问地址 隐私' },
+  { key: 'notify.log', group: 'notify', title: '最近发送记录', desc: '推送发出没有、为什么没发出', more: '连不上、超时、限流会自动重试，间隔越来越长；告警最多试 10 分钟，资讯和运维告警 30 分钟，简报和策略信号试到每日同步的截止时间（默认 22:00），过了就不再发。地址或签名填错不会重试。', keywords: '推送记录 发送失败 重试 没收到' },
   { key: 'notify.channels', group: 'notify', title: '接收推送的机器人', desc: '钉钉、飞书、企业微信等', more: '也支持 Telegram（走“网络”里的海外出站代理）；在这里添加、测试和停用。', keywords: '机器人 渠道 webhook 钉钉 飞书 企业微信 telegram 添加机器人' },
 
   // ---- 数据与同步 ----
@@ -59,6 +61,8 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'maint.firstBackfill', group: 'data', title: '盘后自动首次回填', desc: '盘后自动补一次缺的数据', more: '缺失的财报与海外指数。', keywords: '回填 财报 海外指数' },
   { key: 'maint.fullStocksMode', group: 'data', title: '全市场个股同步', desc: '收盘后自动同步或只手动', more: '自动时收盘后延迟 90 秒同步全市场日线。', keywords: '全市场 个股 日线 手动' },
   { key: 'crypto.primary', group: 'data', title: '加密默认交易所', desc: '“自动”模式优先用哪家', more: '“自动”模式与旧版实时主题优先从哪个交易所取价。', keywords: '加密 交易所 okx 币安 binance 主交易所' },
+  { key: 'crypto.collect', group: 'data', title: '关闭加密模块时仍采集', desc: '默认跟随功能模块开关', more: '默认：加密行情模块关着时，后台不请求、不占磁盘，打开模块后自动开始；打开了 Polymarket 模块或设了加密告警时照常采集。打开这一项后，模块关着也一直采集。', keywords: '后台采集 加密 模块 磁盘 流量' },
+  { key: 'polymarket.collect', group: 'data', title: '关闭预测模块时仍采集', desc: '默认跟随功能模块开关', more: '默认：Polymarket 模块关着时，后台不采集事件与盘口、不占磁盘，打开模块后自动开始。打开这一项后，模块关着也一直采集。', keywords: '后台采集 polymarket 预测 盘口 模块 磁盘 流量' },
   { key: 'crypto.perp.enabled', group: 'data', title: '加密永续合约行情', desc: '资金费率、持仓量与基差', more: '含强平推流；只做行情分析，不下单。', keywords: '永续 合约 资金费率 持仓量 perp' },
   { key: 'crypto.perp.venues', group: 'data', title: '永续数据交易所', desc: '按顺序回退', more: '币安合约接口在境内通常需要海外出站代理。', keywords: '永续 交易所 okx 币安' },
   { key: 'crypto.perp.symbols', group: 'data', title: '永续监控品种', desc: '逗号分隔，如 BTCUSDT', keywords: '永续 品种 btc eth sol' },
@@ -93,7 +97,8 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'storage.migrationBackups', group: 'storage', title: '清理旧迁移备份', desc: '升级留下的旧库备份', more: '确认新版本正常后可以删掉。', keywords: '迁移 备份 清理' },
 
   // ---- 账户与安全 ----
-  { key: 'security.password', group: 'security', title: '修改登录密码', desc: '至少 8 位，加密存在本机', keywords: '密码 口令 登录 password' },
+  { key: 'security.password', group: 'security', title: '修改登录密码', desc: '至少 10 位，加密存在本机', more: '只对新设的密码要求，现在用的密码不受影响。改完后其他设备都要重新登录。', keywords: '密码 口令 登录 password' },
+  { key: 'security.logoutAll', group: 'security', title: '退出所有设备', desc: '让全部浏览器重新登录', more: '登录成功过的设备会被记住，有人大量试密码时不用排队；退出所有设备或改密码后全部重新计算。', keywords: '退出 登出 设备 会话 注销 logout' },
   { key: 'workspace.export', group: 'security', title: '导出投研工作区', desc: '导出成一个 JSON 文件', more: '含策略、参数集、组合、自选、选股预设、告警和笔记。', keywords: '导出 备份 工作区 json' },
   { key: 'workspace.import', group: 'security', title: '导入投研工作区', desc: '从导出的文件合并恢复', more: '已有的同一资产会跳过。', keywords: '导入 恢复 合并 工作区 json' },
 

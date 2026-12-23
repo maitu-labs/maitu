@@ -10,7 +10,7 @@ package job
 //   - 取到的行整只替换写进 intl_financial；空结果和失败都保留上一次的行（页面写明取数日期）；
 //   - 插件还是 0.1.1（没声明 financials 能力）时什么都不写，1 小时后再看插件是否升级。
 // 状态记在 intl_fetch_state（dataset='financials'），页面据此写“取数时间”和取不到的原因。
-// 新加自选时由 FetchOnWatch 补取一次（-schedule=false 的实例也会补）。
+// 新加自选时由 FetchOnWatch 补取一次（-schedule=false 的实例也会补）；打开不在自选里的个股页时由 EnsureOnOpen 补取（us_financials_open.go）。
 
 import (
 	"context"
@@ -51,6 +51,8 @@ type USFinancials struct {
 	pending          map[string]int // 代码 → 连续 pending 次数（取到、确认没有或记 failed 后清零）
 	unsupportedUntil time.Time
 	running          bool
+	open             usFinOpenState // 打开非自选个股时的按需补取（us_financials_open.go）
+	openGap          time.Duration  // 按需补取两次之间的间隔（零值 usFinOpenGap，测试改短）
 }
 
 // NewUSFinancials 创建季度财务同步服务。

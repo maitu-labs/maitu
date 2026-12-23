@@ -119,9 +119,15 @@ type Scheduler struct {
 // SetInitGate 让每日同步在首次初始化的核心阶段做完一轮之前让路。
 func (s *Scheduler) SetInitGate(pending func(ctx context.Context) bool) { s.initCorePending = pending }
 
+// 每日同步默认 17:30 开始、22:00 截止（可在设置里改，见 scheduleWindow）。
+const (
+	defaultScheduleStart    = 17*time.Hour + 30*time.Minute
+	defaultScheduleDeadline = 22 * time.Hour
+)
+
 func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	s := &Scheduler{
-		Start: 17*time.Hour + 30*time.Minute, Deadline: 22 * time.Hour, Retry: 30 * time.Minute,
+		Start: defaultScheduleStart, Deadline: defaultScheduleDeadline, Retry: 30 * time.Minute,
 		runner: r, pusher: p, now: time.Now, logf: log.Printf,
 		firstBackfillTimeout: 30 * time.Minute,
 	}
@@ -488,17 +494,7 @@ func (s *Scheduler) window(ctx context.Context) (start, deadline time.Duration) 
 	if s.runner == nil || s.runner.store == nil {
 		return
 	}
-	if v, err := s.runner.store.Setting(ctx, SettingScheduleStart); err == nil {
-		if d, ok := ParseHHMM(v); ok {
-			start = d
-		}
-	}
-	if v, err := s.runner.store.Setting(ctx, SettingScheduleDeadline); err == nil {
-		if d, ok := ParseHHMM(v); ok && d > start {
-			deadline = d
-		}
-	}
-	return
+	return scheduleWindow(ctx, s.runner.store, start, deadline)
 }
 
 func (s *Scheduler) tick(ctx context.Context) {
@@ -646,6 +642,8 @@ func (s *Scheduler) tick(ctx context.Context) {
 		return
 	case err != nil:
 		s.logf("调度：推送出错（已到截止时间，不再重试）：%v", err)
+	case len(rep.Retrying) > 0:
+		s.logf("调度：已推送 %d 条，%d 条没发出去、正在重试：%v", len(rep.Sent), len(rep.Retrying), rep.Retrying)
 	case len(rep.Sent) > 0:
 		s.logf("调度：已推送 %d 条：%v", len(rep.Sent), rep.Sent)
 	case rep.Skipped != "":

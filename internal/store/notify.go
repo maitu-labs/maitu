@@ -13,11 +13,22 @@ const notifySchema = `
 CREATE TABLE IF NOT EXISTS notify_log (
   key TEXT PRIMARY KEY, title TEXT NOT NULL, result TEXT NOT NULL, sent_at TEXT NOT NULL
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS notify_delivery (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, category TEXT NOT NULL,
+  channel_id INTEGER NOT NULL, channel_name TEXT NOT NULL, title TEXT NOT NULL, message TEXT NOT NULL,
+  status TEXT NOT NULL, attempts INTEGER NOT NULL, error TEXT NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, next_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+  UNIQUE(key, channel_id)
+);
+CREATE INDEX IF NOT EXISTS notify_delivery_due ON notify_delivery(status, next_at);
+CREATE INDEX IF NOT EXISTS notify_delivery_channel ON notify_delivery(channel_id, id);
 `
 
 func (s *Store) migrateNotify() error {
-	_, err := s.db.Exec(notifySchema)
-	return err
+	if _, err := s.db.Exec(notifySchema); err != nil {
+		return err
+	}
+	return s.importNotifyLog()
 }
 
 // NotifyChannel 是一个推送渠道。Config 为渠道插件声明的字段（含 webhook、secret 等敏感值，对外输出前必须打码）。
@@ -93,7 +104,7 @@ func (s *Store) DeleteNotifyChannel(ctx context.Context, id int64) error {
 	return err
 }
 
-// NotifyLog 是一条推送记录。Key 唯一标识一条消息（如 event:CN:2026-11-25:BUY_DIP），用于去重。
+// NotifyLog 是一条去重记录（页面上的发送记录在 notify_delivery）。Key 唯一标识一条消息（如 event:CN:2026-11-25:BUY_DIP），用于去重。
 type NotifyLog struct {
 	Key    string `json:"key"`
 	Title  string `json:"title"`
@@ -101,10 +112,11 @@ type NotifyLog struct {
 	SentAt string `json:"sentAt"`
 }
 
-// NotifySent 判断该消息是否已推送过。
+// NotifySent 判断该消息是否已推送过：有渠道已发出，或还在发送、等待重试（由重试接着发，调用方不用再发一遍）。
 func (s *Store) NotifySent(ctx context.Context, key string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notify_log WHERE key=?`, key).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM notify_log WHERE key=?1)
+		+ (SELECT COUNT(*) FROM notify_delivery WHERE key=?1 AND status<>'failed')`, key).Scan(&n)
 	return n > 0, err
 }
 
@@ -114,24 +126,6 @@ func (s *Store) LogNotify(ctx context.Context, l NotifyLog, now time.Time) error
 		ON CONFLICT(key) DO UPDATE SET title=excluded.title, result=excluded.result, sent_at=excluded.sent_at`,
 		l.Key, l.Title, l.Result, ts(now))
 	return err
-}
-
-// RecentNotifyLogs 返回最近的推送记录。
-func (s *Store) RecentNotifyLogs(ctx context.Context, limit int) ([]NotifyLog, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT key, title, result, sent_at FROM notify_log ORDER BY sent_at DESC LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []NotifyLog{}
-	for rows.Next() {
-		var l NotifyLog
-		if err := rows.Scan(&l.Key, &l.Title, &l.Result, &l.SentAt); err != nil {
-			return nil, err
-		}
-		out = append(out, l)
-	}
-	return out, rows.Err()
 }
 
 // Setting 读取设置项（存 meta 表）；不存在时返回 ""。

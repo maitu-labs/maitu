@@ -10,7 +10,9 @@ import { sourceLabel, useNews } from '../../newsStore'
 import { CATEGORY_FILTERS, CATEGORY_HINT, CATEGORY_LABEL, NEWS_CATEGORIES, categoryLabel, clusterKey, codeKind, importanceLabel, securityNewsHref, sourceCount, type NewsCategoryFilter } from '../../notifyRules'
 import { Modal } from '../../ui/Modal'
 import { PageHeader } from '../../ui/PageHeader'
+import { isPreOpenQuote } from '../../preOpenQuote'
 import { SecName } from '../../ui/SecName'
+import { cleanSecName } from '../../ui/secNameModel'
 import { EmptyState, ErrorState, LoadingState } from '../../ui/StateViews'
 import { TrackRecordChip } from '../../ui/TrackRecordChip'
 import { hashHref } from '../../ui/stateViewsModel'
@@ -36,7 +38,7 @@ import './news.css'
 
 const EventCalendar = lazy(() => import('../../EventCalendar'))
 
-type Quote = { price: number; changePct: number; trading: boolean; time: string }
+type Quote = { price: number; changePct: number; trading: boolean; time: string; halted?: boolean }
 const PAGE = 50
 
 function useRoute(hasMine: boolean): [NewsPageState, (next: Partial<NewsPageState>) => void] {
@@ -77,7 +79,8 @@ function useNewsQuotes(codes: string[]): Record<string, Quote> {
 }
 
 function QuoteChange({ quote }: { quote?: Quote }) {
-  if (!quote) return null
+  if (!quote || isPreOpenQuote(quote.time)) return null
+  if (quote.halted) return <span className="muted text-[11px]">停牌</span>
   const cls = quote.changePct > 0 ? 'text-[var(--cn-up)]' : quote.changePct < 0 ? 'text-[var(--cn-down)]' : 'text-[var(--ink-2)]'
   return <span className={`mono text-[11px] ${cls}`} title={quote.time ? `行情时间 ${quote.time}` : undefined}>{changeText(quote.changePct)}</span>
 }
@@ -516,7 +519,7 @@ function DetailSecurities({ item, codes, quotes }: { item: NewsItemWithAI; codes
 function LiveQuote({ kind, code, fallback }: { kind: string; code: string; fallback?: Quote }) {
   const snap = useQuoteSnap(quoteKey(kind, code))
   if (!snap || !(snap.price > 0) || snap.suspect) return <QuoteChange quote={fallback} />
-  const quote: Quote = { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct : NaN, trading: snap.trading, time: snap.time }
+  const quote: Quote = { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct : NaN, trading: snap.trading, time: snap.time, halted: snap.halted }
   return <>
     <span className="mono text-[11px]" data-live-price={String(snap.price)} data-live-sec={`${kind}:${code}`} title={snap.time ? `行情时间 ${snap.time}（实时推送）` : undefined}>{snap.price.toFixed(kind === 'fund' ? 3 : 2)}</span>
     {Number.isFinite(quote.changePct) && <QuoteChange quote={quote} />}
@@ -564,7 +567,7 @@ function NewsDetail({ item, quotes, ai, onToggleRead }: { item: NewsItemWithAI; 
       <div className="news-history" data-ux-block="news-track-record" data-help-key="news-track-record">
         <div className="mb-1 flex items-center gap-1 text-sm font-semibold">同类事件之后发生了什么<HelpTip helpKey="news-track-record" label="同类事件之后发生了什么" /></div>
         <TrackRecordChip kind="news" horizon={5} />
-        {firstCode && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"><span className="muted">只看 {item.names?.[firstCode] ?? firstCode}：</span><TrackRecordChip kind="news" subject={firstCode} horizon={5} /></div>}
+        {firstCode && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"><span className="muted">只看 {cleanSecName(firstCode, item.names?.[firstCode]) || firstCode}：</span><TrackRecordChip kind="news" subject={firstCode} horizon={5} /></div>}
       </div>
       <NewsActions item={item} />
       <div className="news-actions">

@@ -4,6 +4,7 @@ package engine
 
 import (
 	"math"
+	"slices"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/indicator"
@@ -101,6 +102,22 @@ func MissingDims(d Day, weights [4]float64) []string {
 		}
 	}
 	return out
+}
+
+// LatestMissingDims 是 days 最后一天启用了、已经开始有数据、当天却缺数的维度名。比 MissingDims 多看一条
+// “从原始序列第一次有值起才算已开始”（与 Compute 判降级同一口径）：整段都没有数据的维度不算缺。
+func LatestMissingDims(days []Day, weights [4]float64) []string {
+	if len(days) == 0 {
+		return nil
+	}
+	for k := range weights {
+		if weights[k] > 0 && !slices.ContainsFunc(days, func(d Day) bool {
+			return !math.IsNaN([4]float64{d.Heat, d.Leverage, d.Breadth, d.RMix}[k])
+		}) {
+			weights[k] = 0
+		}
+	}
+	return MissingDims(days[len(days)-1], weights)
 }
 
 // NoScore（v7 H3）：这一天的择时温度没算出来（启用的维度缺两个及以上，或只启用的那一个缺）。

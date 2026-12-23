@@ -139,6 +139,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
               {b.kindLabel && <span className="tag tag-muted">{b.kindLabel}</span>}
               {b.source && <span className="tag tag-muted">{SOURCE_TEXT[b.source] ?? b.source}</span>}
               {check && <span className={`tag ${check.tone}`}>{check.text}</span>}
+              {b.hold?.long && <span className="tag tag-bad" data-field="hold-long" title="补齐之前不会出新提案。到“系统 → 数据健康”看原因并补数。">{b.hold.long}</span>}
               {b.gone && <span className="tag tag-bad">策略已删除</span>}
             </div>
             <div className="muted flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
@@ -149,6 +150,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
               <span data-field="next-eval">下次评估 {nextEvalText(b.nextEvalAt) || '下一个交易日收盘后'}</span>
               <span data-evidence="live">{bindingLiveText(b)}</span>
             </div>
+            {b.hold && <p className="m-0 text-xs text-[var(--warn)]" data-field="hold" title={b.hold.tip}>{b.hold.text}</p>}
             {b.migrated && <p className="m-0 text-xs text-[var(--warn)]" data-field="migrated">从旧的单策略跟随迁来，资金上限沿用 100%（整个账户）；可以点“修改”调低，让它只用一部分资金。</p>}
             {b.mode === 'auto_sim' && b.autoBlocked && <p className="m-0 text-xs text-[var(--warn)]">收盘时改出提案，需要你确认：{b.autoBlocked}</p>}
             <div className="flex flex-wrap gap-2">
@@ -159,7 +161,7 @@ export function SimFollowPanel({ view, reload }: { view: SimView; reload: () => 
             </div>
             {typeof pv === 'string' && pv !== '' && <ErrorState error={pv} />}
             {pv && typeof pv === 'object' && <div className="grid gap-1">
-              <p className="muted m-0 text-xs">立即试算：按 {pv.date} 收盘算出的清单，只预览，不生成提案、不下单。</p>
+              <p className="muted m-0 text-xs">立即试算：按 {pv.date} 收盘算出的清单，只预览，不生成提案、不下单。{pv.gap && <span className="text-[var(--warn)]" data-field="gap"> 那天{pv.gap}，只供参考。</span>}</p>
               <RebalancePreview orders={pv.plan.orders} info={pv} names={pv.names} prices={pv.plan.prices} checks={pv.checks} note={pv.plan.note} date={pv.date} />
             </div>}
           </div>

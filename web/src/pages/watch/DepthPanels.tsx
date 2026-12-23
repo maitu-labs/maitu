@@ -52,7 +52,7 @@ export const OrderBook = memo(function OrderBook({ kind, ecode, ticks, onPickPri
           </tbody>
         </table>
       ) : (
-        <div className="wpad muted text-xs">{!snap ? '正在取五档…' : snap.trading ? '这一笔快照没有带盘口，下一笔到达后显示。' : '非交易时段没有挂单；开盘前集合竞价开始后显示五档。'}</div>
+        <div className="wpad muted text-xs">{!snap ? '正在取五档…' : snap.halted ? '停牌，没有挂单' : snap.trading ? '这一笔快照没有带盘口，下一笔到达后显示。' : '非交易时段没有挂单；开盘前集合竞价开始后显示五档。'}</div>
       )}
       {side.n > 0 && (side.buy > 0 || side.sell > 0) && (
         <div className="ob-foot" title={`按已载入的最近 ${side.n} 笔逐笔成交统计（主动买为外盘、主动卖为内盘）`}>
@@ -64,7 +64,7 @@ export const OrderBook = memo(function OrderBook({ kind, ecode, ticks, onPickPri
   )
 })
 
-export function TickList({ kind, feed, preClose }: { kind: string; feed: TickFeed; preClose: number }) {
+export function TickList({ kind, feed, preClose, halted = false }: { kind: string; feed: TickFeed; preClose: number; halted?: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const d = priceDigits(kind)
   const newest = feed.ticks[feed.ticks.length - 1]?.id ?? 0
@@ -77,7 +77,7 @@ export function TickList({ kind, feed, preClose }: { kind: string; feed: TickFee
   const fresh = seen.current
   useEffect(() => { seen.current = newest }, [newest])
   // 集合竞价 0 手的虚拟撮合合并成一行“竞价试撮”
-  const list = collapseAuctionTicks(feed.ticks).slice(-120).reverse()
+  const list = halted ? [] : collapseAuctionTicks(feed.ticks).slice(-120).reverse() // 停牌时行情源仍可能给一行 0 手的占位
   return (
     <section className="panel flex flex-1 flex-col" aria-label="逐笔成交" data-ux-block="ticks">
       <div className="panel-head border-b border-[var(--line)]">
@@ -87,7 +87,7 @@ export function TickList({ kind, feed, preClose }: { kind: string; feed: TickFee
       {!feed.available ? (
         <div className="wpad muted text-xs">{feed.reason || '这只证券没有逐笔成交'}</div>
       ) : list.length === 0 ? (
-        <div className="wpad muted text-xs">{feed.loading ? '正在取逐笔成交…' : feed.reason ? `逐笔暂时取不到：${feed.reason}` : '今天还没有成交'}</div>
+        <div className="wpad muted text-xs">{feed.loading ? '正在取逐笔成交…' : halted ? '停牌，没有成交' : feed.reason ? `逐笔暂时取不到：${feed.reason}` : '今天还没有成交'}</div>
       ) : (
         <div ref={box} className="ticks" role="log" aria-label="最新逐笔在最上面">
           {list.map((t) => (

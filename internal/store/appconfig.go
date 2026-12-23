@@ -146,7 +146,7 @@ func (s *Store) LoadAdminPasswordHash(ctx context.Context) (string, error) {
 	return doc.PasswordHash, nil
 }
 
-// SaveAdminPasswordHash 保存管理员 bcrypt 口令哈希到数据库。
+// SaveAdminPasswordHash 保存管理员 bcrypt 口令哈希到数据库，并作废全部设备标识。
 func (s *Store) SaveAdminPasswordHash(ctx context.Context, hash string, now time.Time) error {
 	b, err := json.Marshal(map[string]string{"passwordHash": hash})
 	if err != nil {
@@ -155,10 +155,14 @@ func (s *Store) SaveAdminPasswordHash(ctx context.Context, hash string, now time
 	_, err = s.db.ExecContext(ctx, `INSERT INTO app_config(key, value_json, source, updated_at) VALUES('auth', ?, 'db', ?)
 		ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`,
 		string(b), ts(now))
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM login_device`)
 	return err
 }
 
-// SetAdminPasswordSession 写入口令哈希、撤销旧会话并建立当前会话，全部在同一事务内完成。
+// SetAdminPasswordSession 写入口令哈希、撤销旧会话与设备标识并建立当前会话，全部在同一事务内完成。
 // initialize 为 true 时只允许首次初始化，已存在口令时返回 sql.ErrNoRows。
 func (s *Store) SetAdminPasswordSession(ctx context.Context, hash, token string, now time.Time, ttl time.Duration, initialize bool) error {
 	b, err := json.Marshal(map[string]string{"passwordHash": hash})

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  ageText, bookStats, closeTab, elapsedTradingMinutes, flashDir, headerMetrics, initialPeriod, lotsText, openTab, parsePeriod,
-  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, togglePeriod, volumeRatio, watchSummary, yuanText,
+  ageText, bookStats, closeTab, elapsedTradingMinutes, flashDir, headerMetrics, initialPeriod, lotsText, openTab, parsePeriod, statCells, statLabels,
+  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, latestQuoteDay, summaryDay, summaryPct, togglePeriod, volumeRatio, watchSummary, yuanText,
 } from './watchModel.ts'
 
 const q = (over = {}) => ({
@@ -52,10 +52,25 @@ test('status line outside trading hours: closed, lunch break, before open, previ
   assert.equal(closed.text, '已收盘 · 最后快照 15:00:03')
   assert.equal(closed.detail, '腾讯')
   assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 11:30:01' }), 'connected', 0, '2026-12-10').text, '午间休市 · 最后快照 11:30:01')
-  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 09:25:03' }), 'connected', 0, '2026-12-10').text, '未开盘 · 最新快照 09:25:03')
+  assert.equal(statusView(q({ trading: false, feed: 'closed', time: '2026-12-10 09:25:03' }), 'connected', 0, '2026-12-10').text, '即将开盘 · 最后快照 09:25:03')
   assert.equal(statusView(q({ trading: false, feed: 'closed', date: '2026-12-10', time: '2026-12-10 15:00:03' }), 'connected', 0, '2026-12-11').text, '已收盘 · 最后快照 12-10 15:00:03')
   // 旧链路没有 feed 字段，只看 trading
   assert.equal(statusView(q({ trading: false, feed: '', time: '2026-12-10 15:00:03' }), 'connected', 0, '2026-12-10').tone, 'closed')
+})
+
+test('before the open the header uses the top bar wording, never 已收盘 or 未开盘', () => {
+  const pre = { phase: 'pre', label: '盘前' }
+  const old = q({ trading: false, feed: 'closed', date: '2026-12-21', time: '2026-12-21 16:14:41' })
+  assert.equal(statusView(old, 'connected', 0, '2026-12-22', pre).text, '盘前 · 最后快照 12-21 16:14:41')
+  const fresh = q({ trading: false, feed: 'closed', date: '2026-12-22', time: '2026-12-22 09:10:18' })
+  assert.equal(statusView(fresh, 'connected', 0, '2026-12-22', pre).text, '盘前 · 最后快照 09:10:18')
+  assert.equal(statusView(fresh, 'connected', 0, '2026-12-22').text, '盘前 · 最后快照 09:10:18', 'same word before the market status arrives')
+  assert.equal(statusView(old, 'connected', 0, '2026-12-22', { phase: 'preopen', label: '即将开盘' }).text, '即将开盘 · 最后快照 12-21 16:14:41')
+  // 其余时段照旧
+  const at = (time, phase, label) => statusView(q({ trading: false, feed: 'closed', date: '2026-12-22', time: `2026-12-22 ${time}` }), 'connected', 0, '2026-12-22', { phase, label }).text
+  assert.equal(at('11:30:01', 'lunch', '午间休市'), '午间休市 · 最后快照 11:30:01')
+  assert.equal(at('15:00:03', 'closed', '已收盘'), '已收盘 · 最后快照 15:00:03')
+  assert.equal(statusView(old, 'connected', 0, '2026-12-26', { phase: 'holiday', label: '休市' }).text, '已收盘 · 最后快照 12-21 16:14:41')
 })
 
 test('volume, money and trading-minute formatting', () => {
@@ -201,7 +216,7 @@ test('watch list summary: equal weight for watchlist, market-value weight for ho
 })
 
 test('v7-W7 watch list sort is stable and puts unquoted rows last', async () => {
-  const { sortWatchItems, parseWatchSort, feedNote, LIST_TOPIC_CAP } = await import('./watchModel.ts')
+  const { sortWatchItems, parseWatchSort, LIST_TOPIC_CAP } = await import('./watchModel.ts')
   const items = [{ c: 'a', p: 0.01 }, { c: 'b', p: null }, { c: 'c', p: -0.03 }, { c: 'd', p: 0.05 }, { c: 'e', p: 0.01 }, { c: 'f', p: undefined }]
   const pct = (it) => it.p
   assert.equal(sortWatchItems(items, pct, 'default'), items)
@@ -211,9 +226,6 @@ test('v7-W7 watch list sort is stable and puts unquoted rows last', async () => 
   assert.equal(parseWatchSort('bogus'), 'default')
   assert.equal(parseWatchSort(null), 'default')
   assert.ok(LIST_TOPIC_CAP <= 80 - 6 - 1 - 1)
-  assert.equal(feedNote({ realtime: 75, subscribed: 60, dropped: 0 }), '共 75 只，前 60 只推送实时价')
-  assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 3 }), '推送名额已满，另有 3 只没有实时价')
-  assert.equal(feedNote({ realtime: 40, subscribed: 40, dropped: 0 }), '')
 })
 
 test('v7-W7 outer/inner volume uses a compact form that does not wrap', async () => {
@@ -305,4 +317,57 @@ test('H4 P1-3: only list rows pause re-sorting; switching category or quotes arr
   assert.deepEqual(shown(kept), ['c', 'b', 'a'])
   // 换分类立即重排
   assert.notEqual(nextSortFreeze(f, true, { ...key(), cat: 'watch' }, () => ['x']), f)
+})
+
+test('stat row keeps one cell count per kind, so a late quote never changes its height', () => {
+  const quote = { price: 1566.14, preClose: 1525.4, open: 1530, high: 1571.88, low: 1526.1, volume: 2_840_000, amount: 4.41e9, time: '2026-12-10 10:00:00', date: '2026-12-10' }
+  const extra = { pastVols: [2.4e6, 2.4e6, 2.4e6, 2.4e6, 2.4e6], peTtm: 22.6, totalMv: 19700, floatMv: 19700 }
+  const halted = { ...quote, open: 0, high: 0, low: 0, volume: 0, amount: 0 }
+  for (const [kind, n] of [['stock', 12], ['fund', 9], ['index', 8]]) {
+    assert.equal(statLabels(kind).length, n)
+    const all = [statCells(kind, undefined, {}, null, true), statCells(kind, quote, {}, null, true), statCells(kind, quote, extra, 40, false), statCells(kind, quote, {}, null, false), statCells(kind, halted, extra, 40, false)]
+    for (const cells of all) assert.equal(cells.length, n, kind)
+    assert.deepEqual(all[2].map((c) => c.label), statLabels(kind), 'full data fills the same cells in the same order')
+    assert.ok(all[2].every((c) => c.state === 'value' || c.state === 'range'))
+  }
+})
+
+test('stat row: waiting cells carry no value, a dash only means the data is really missing', () => {
+  const quote = { price: 10, preClose: 10, open: 10, high: 10.2, low: 9.9, volume: 1e6, amount: 1e7, time: '2026-12-10 10:00:00', date: '2026-12-10' }
+  assert.ok(statCells('stock', undefined, {}, null, true).every((c) => c.state === 'waiting' && !c.metric))
+  const state = (cells) => Object.fromEntries(cells.map((c) => [c.label, c.state]))
+  const loading = state(statCells('stock', quote, {}, null, true))
+  assert.equal(loading['今开'], 'value')
+  assert.equal(loading['市盈率 TTM'], 'waiting')
+  assert.equal(loading['52 周'], 'waiting')
+  const loaded = state(statCells('stock', quote, {}, null, false))
+  assert.equal(loaded['市盈率 TTM'], 'missing')
+  assert.equal(loaded['52 周'], undefined, 'no 52-week range: the cell is an invisible pad, not a dash')
+  assert.equal(statCells('fund', { ...quote, open: 0, high: 0, low: 0 }, {}, 50, false).filter((c) => c.state === 'pad').length, 4)
+})
+
+test('the watch list summary names the day when no quote is from today', () => {
+  const day = (dates, today) => summaryDay(latestQuoteDay(dates), today)
+  assert.equal(day(['2026-12-22', '2026-12-22', undefined], '2026-12-23'), '12-22', 'before the open')
+  assert.equal(day(['2026-12-18', '2026-12-23'], '2026-12-23'), '今日', 'one halted stock does not matter')
+  assert.equal(day(['2026-12-25'], '2026-12-26'), '12-25', 'Saturday')
+  assert.equal(day([undefined], '2026-12-23'), '今日', 'waiting for quotes')
+})
+
+// 9:10–9:15：A 在 9:10 前取过报价（还是 12-22 的），B 刚订阅、已经是今天的空报价。写“今日”，就不能算进 A 昨天的涨跌。
+test('the summary never mixes an older day into 今日', () => {
+  const snap = (time, price, preClose) => ({ time, date: time.slice(0, 10), price, preClose })
+  const old = snap('2026-12-22 16:14:48', 1530, 1500.93)
+  const empty = snap('2026-12-23 09:11:26', 4.032, 4.032)
+  const real = snap('2026-12-23 09:31:00', 4.05, 4.032)
+  const sum = (snaps) => {
+    const day = latestQuoteDay(snaps.map((s) => s.date))
+    const s = watchSummary(snaps.map((q, i) => ({ kind: 'stock', code: String(i), name: '', pct: summaryPct(q, day) })), false)
+    return [summaryDay(day, '2026-12-23'), s.pct === null ? null : Number(s.pct.toFixed(4)), s.quoted]
+  }
+  assert.deepEqual(sum([old, empty]), ['今日', null, 0], 'waits for quotes instead of showing +1.94%')
+  assert.deepEqual(sum([old, real]), ['今日', 0.0045, 1], 'only today’s quote counts')
+  assert.deepEqual(sum([old, old]), ['12-22', 0.0194, 2])
+  assert.equal(summaryPct({ ...real, halted: true }, '2026-12-23'), null)
+  assert.equal(summaryPct(undefined, ''), null)
 })

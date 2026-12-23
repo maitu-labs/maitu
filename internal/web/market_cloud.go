@@ -77,7 +77,7 @@ func cloudScopeMatch(key, code string, st job.HomeStock) bool {
 	case "sz":
 		return st.Market != tdx.MarketSH && st.Market != tdx.MarketBJ
 	case "cyb":
-		return strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301") || strings.HasPrefix(code, "302")
+		return ds.IsChiNext(code)
 	case "kcb":
 		return strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689")
 	case "bj":
@@ -586,9 +586,7 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(primary) == 0 {
-		base["available"] = false
-		base["reason"] = "缺行业分类：通达信行业板块成分还没有同步过"
-		base["fix"] = "sync.boards"
+		s.missingBoards(ctx, base)
 		writeJSON(w, http.StatusOK, base)
 		return
 	}
@@ -705,6 +703,9 @@ func (s *Server) cloudAmountCompare(snap *job.HomeMarketSnapshot) map[string]any
 	}
 	if a.Final {
 		cmp["final"] = true
+	}
+	if a.Filling {
+		cmp["prevFilling"] = true
 	}
 	return cmp
 }

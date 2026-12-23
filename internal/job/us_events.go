@@ -82,6 +82,7 @@ func (e *USEarnings) Run(ctx context.Context, daily bool) {
 	e.mu.Lock()
 	e.daily = daily
 	e.mu.Unlock()
+	e.resumeRetries(ctx)
 	every := e.every
 	if every <= 0 {
 		every = time.Minute

@@ -211,6 +211,6 @@ func (s *Server) previewSimBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := planResponse(p.Plan)
 	resp["plan"], resp["date"], resp["nextEvalAt"], resp["checks"], resp["names"] = p.Plan, p.Date, p.NextEvalAt, checks, s.planNames(ctx, p.Plan)
-	resp["checkStatus"], resp["autoBlocked"], resp["mode"] = p.CheckStatus, p.AutoBlocked, p.Mode
+	resp["checkStatus"], resp["autoBlocked"], resp["mode"], resp["gap"] = p.CheckStatus, p.AutoBlocked, p.Mode, p.Gap
 	writeJSON(w, http.StatusOK, resp)
 }

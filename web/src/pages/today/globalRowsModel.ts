@@ -16,16 +16,30 @@ export function foldRows<T>(rows: T[], open: boolean, max = GLOBAL_ROWS_MAX): { 
 }
 
 /** 要显示的两组；都没有内容时为 null，整块不渲染。加密模块关着时不列加密（点进去是“模块已停用”）。 */
-export function globalGroups(data: HomeGlobal | null | undefined, cryptoOn: boolean): { us: HomeGlobalRow[]; crypto: HomeGlobalRow[]; note: string } | null {
+export function globalGroups(data: HomeGlobal | null | undefined, cryptoOn: boolean): { us: HomeGlobalRow[]; crypto: HomeGlobalRow[] } | null {
   const us = data?.us ?? []
   const crypto = cryptoOn ? data?.crypto ?? [] : []
-  const note = data?.usNote ?? ''
-  return us.length || crypto.length || note ? { us, crypto, note } : null
+  return us.length || crypto.length ? { us, crypto } : null
 }
 
 /** 简称：美股用名称（英文名去掉公司后缀，没有名称时用代码），加密用交易对。 */
 export function globalNames(rows: Pick<HomeGlobalRow, 'kind' | 'code' | 'name'>[]): string[] {
   return rows.map((r) => (r.kind === 'us' ? cleanSecName(r.code, r.name, 'us') || r.code : pairLabel(r.code)))
+}
+
+const REASON_RANK: Record<string, number> = { alert: 0, earnings: 1, signal: 2, move: 3 }
+
+/**
+ * 吸底标题上的一句（v8 G7 P2-8）：最要紧的一只和它的第一个原因，后面是其余几只的名字——“苹果：告警 北京 22:52 · 价格 $345.13（阈值 $345）；阿里巴巴、BTC/USDT”。
+ * 两组各自已按要紧程度排好（服务端），这里只比两组的第一条：告警 > 财报 > 过热或冰点 > 大涨跌，一样时美股在前。
+ */
+export function globalHeadText({ us, crypto }: { us: HomeGlobalRow[]; crypto: HomeGlobalRow[] }): string {
+  const rank = (r: HomeGlobalRow | undefined) => (r ? REASON_RANK[r.reasons[0]?.kind] ?? 9 : 99)
+  const top = rank(crypto[0]) < rank(us[0]) ? crypto[0] : us[0]
+  if (!top) return ''
+  const rest = globalNames([...us, ...crypto].filter((r) => r !== top))
+  const reason = top.reasons[0]?.text
+  return `${globalNames([top])[0]}${reason ? `：${reason}` : ''}${rest.length ? `；${rest.join('、')}` : ''}`
 }
 
 /** 点进去的页面：美股页选中这只；加密页选中这个交易对，信号亮着时直接到那个交易所的永续。 */

@@ -135,7 +135,7 @@
      层级低于顶栏（30）、弹窗、抽屉与 ⌘K；外层不接收点击，只有条本身可点、可关。 */
   .notify-bar-row {
     position: fixed;
-    bottom: 16px;
+    bottom: calc(16px + var(--notify-lift, 0px));
     left: 0;
     right: 0;
     z-index: 29;
@@ -184,6 +184,8 @@
     pointer-events: auto;
     animation: notify-bar-in 0.15s cubic-bezier(0.2, 0, 0, 1);
   }
+  /* 抬到今日页“涨跌榜”折叠条上方时用小阴影：深色主题的大阴影向下伸约 30px，会把紧挨着的那一行文字压暗。 */
+  .notify-bar-row[data-lifted] .notify-bar { box-shadow: var(--shadow-sm); }
   .notify-bar.notify-urgent { border-left-color: var(--bad); }
   .notify-bar.notify-important { border-left-color: var(--warn); }
   .notify-bar.notify-general { border-left-color: var(--accent); }
@@ -239,7 +241,7 @@
 }
 
 /* 消息中心打开时，右上角的轻提示（Feedback 的 .mt-toast-stack）让到弹层左边，不盖住“资讯 / 告警”标签头（复评 P2-9）。
-   轻提示的位置是 Tailwind 工具类（top-16 right-4），所以这条规则放在 utilities 层、用更高的选择器优先级覆盖。
+   轻提示的位置是 Tailwind 工具类（top-(--toast-top) right-4，纵向位置见 feedbackPlacement.ts），所以这条规则放在 utilities 层、用更高的选择器优先级覆盖。
    宽度放不下两者并排时（< 900px）改到弹层下方的底部，不再压住弹层。 */
 @layer utilities {
   body:has(.msg-center) .mt-toast-stack { right: calc(min(420px, 100vw - 1.5rem) + 24px); }

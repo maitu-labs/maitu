@@ -363,6 +363,8 @@ type BindingInfo struct {
 	// 最近一次收盘评估的目标（没有评估过为 nil）。
 	Target     *TrackState `json:"target"`
 	NextEvalAt string      `json:"nextEvalAt"`
+	// Hold 非空表示最近一个收盘日因为分数或日线不完整没有评估（一句话 + 悬停解释）。
+	Hold *FollowHoldInfo `json:"hold,omitempty"`
 	// Live 是这条策略按当前版本的上线记录（20 日口径）。
 	Live StrategyLive `json:"live"`
 }
@@ -399,6 +401,9 @@ func (r *Runner) SimBindingsView(ctx context.Context, accountID int64, now time.
 		default:
 			info.StrategyName, info.Kind, info.KindLabel, info.Source = def.Name, def.Kind, registry.KindLabel(def.Kind), def.Source
 			info.SpecVersion, info.CheckStatus, info.AutoBlocked = def.SpecVersion, def.Check, AutoSimBlock(def)
+			if info.Hold, err = r.followHoldInfo(ctx, b, def.SpecVersion, now); err != nil {
+				return nil, err
+			}
 			if info.Live, err = LiveStrategyRecord(ctx, r.store, cal, def.Key, def.SpecVersion, true, TrackDefaultHorizon); err != nil {
 				return nil, err
 			}
@@ -444,6 +449,8 @@ type BindingPreview struct {
 	CheckStatus string         `json:"checkStatus"`
 	AutoBlocked string         `json:"autoBlocked,omitempty"`
 	Mode        string         `json:"mode"`
+	// Gap 非空时那天的数据不完整（写明缺什么），试算结果只供参考。
+	Gap string `json:"gap,omitempty"`
 }
 
 // PreviewSimBinding 立即试算一条绑定（周末也能算：用最近一个已收盘交易日）。
@@ -468,7 +475,11 @@ func (r *Runner) PreviewSimBinding(ctx context.Context, accountID int64, key str
 	if err != nil {
 		return nil, err
 	}
-	return &BindingPreview{Plan: plan, Date: t.Date, NextEvalAt: NextEvalAt(ctx, r.store, now), CheckStatus: def.Check, AutoBlocked: AutoSimBlock(def), Mode: list[i].Mode}, nil
+	gap, err := r.followGap(ctx, def, t.Date)
+	if err != nil {
+		return nil, err
+	}
+	return &BindingPreview{Plan: plan, Date: t.Date, NextEvalAt: NextEvalAt(ctx, r.store, now), CheckStatus: def.Check, AutoBlocked: AutoSimBlock(def), Mode: list[i].Mode, Gap: gap.Text}, nil
 }
 
 // ---------- 收盘跟随 ----------
@@ -502,8 +513,17 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 		t        strategyTarget
 		ok       bool
 		decision bool // 多因子：今天是调仓决策日
+		refresh  bool // 今天先被拦下、刚补齐：当天已有的未处理提案按最终结果换掉
 	}
 	done := map[string]evaluated{}
+	resolved := map[string]bool{} // 补齐并评估过的策略：提案出好以后清掉拦截记录
+	defer func() {
+		for key := range resolved {
+			if err := r.store.SetSetting(ctx, followHoldKey(key), ""); err != nil {
+				r.logf("✗ 策略 %s 清除“等补齐”记录：%v", key, err)
+			}
+		}
+	}()
 	for _, b := range bindings {
 		if ctx.Err() != nil {
 			return
@@ -515,20 +535,34 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 			if err == nil {
 				err = bindable(def) // 恢复备份等途径进来的、不能上模拟盘的绑定（参照用策略等）不跟
 			}
+			var hold followHold
+			var held, waiting bool // held：有还没补评估的拦截记录；waiting：这次仍不评估
+			if err == nil {
+				hold, held, err = loadFollowHold(ctx, r.store, def.Key, def.SpecVersion)
+			}
 			if err == nil {
 				ev.def, ev.decision = def, true
+				if def.Kind == registry.KindMultiFactor {
+					// 多因子按回测的调仓节奏：决策日才记信号；提案见 mfDue（决策日、新绑定、上一期还没提交时出）。
+					// 决策日那天被拦下、没补上的，下一次评估仍按决策日处理，不然要干等一期。
+					if ev.decision, err = r.mfDecisionDay(ctx, *def.MF, day); err == nil && held && hold.Decision {
+						ev.decision = true
+					}
+				}
+			}
+			if err == nil {
+				waiting, err = r.holdFollow(ctx, bindings, def, ev.decision, hold, held, day, now)
+			}
+			if err == nil && !waiting {
 				var t strategyTarget
 				if t, err = r.strategyTargetOf(ctx, def, now); err == nil && t.Date == day {
-					ev.t, ev.ok = t, true
-					if def.Kind == registry.KindMultiFactor {
-						// 多因子按回测的调仓节奏：决策日才记信号；提案见 mfDue（决策日、新绑定、上一期还没提交时出）。
-						if ev.decision, err = r.mfDecisionDay(ctx, *def.MF, day); err != nil {
-							ev.ok = false
-						}
-					}
-					if ev.ok && ev.decision {
+					ev.t, ev.ok, ev.refresh = t, true, held && hold.Date == day
+					if ev.decision {
 						RecordStrategySignal(ctx, r.store, def, t, now)
 					}
+				}
+				if held && (ev.ok || !hold.Decision) {
+					resolved[b.StrategyKey] = true
 				}
 			}
 			if err != nil && !errors.Is(err, ErrValuationUnknown) {
@@ -544,10 +578,44 @@ func (r *Runner) followSimAccounts(ctx context.Context, now time.Time) {
 				continue
 			}
 		}
-		if err := r.followBinding(ctx, b, ev.def, ev.t, day, now); err != nil && !errors.Is(err, store.ErrSimProposalChanged) {
+		if err := r.followBinding(ctx, b, ev.def, ev.t, day, ev.refresh, now); err != nil && !errors.Is(err, store.ErrSimProposalChanged) {
+			if !errors.Is(err, ErrSimRiskRejected) {
+				delete(resolved, b.StrategyKey) // 这次没出成：留着记录，下次同步接着出（被风控拦下的已经有结果，不算）
+			}
 			r.logf("✗ 模拟账户 %s 跟踪 %s：%v", names[b.AccountID], ev.def.Name, err)
 		}
 	}
+}
+
+// holdFollow 判断这条策略今天是不是还不能评估：用到的数据当天不完整（见 followGap）就记下来等补齐；
+// 今天被拦下过、又过了截止时间的，补齐了当天也不再出。不评估时已有的待确认提案原样保留。
+func (r *Runner) holdFollow(ctx context.Context, bindings []store.SimBinding, def StrategyDef, decision bool, hold followHold, held bool, day string, now time.Time) (bool, error) {
+	if held && hold.Date == day && r.followClosed(ctx, day, now) {
+		r.logf("策略 %s 今天不再评估：%s，截止前没补齐；下一个交易日照常评估", def.Name, hold.Gap)
+		return true, nil
+	}
+	gap, err := r.followGap(ctx, def, day)
+	if err != nil || gap.Text == "" {
+		return false, err
+	}
+	if def.Kind == registry.KindMultiFactor && !decision {
+		// 今天本来就不出提案的多因子不用提示“等补齐”。
+		due := false
+		for _, b := range bindings {
+			if b.StrategyKey != def.Key || b.Mode == store.SimFollowTrack || due {
+				continue
+			}
+			if due, err = r.mfDue(ctx, b, day); err != nil {
+				return false, err
+			}
+		}
+		if !due {
+			return true, nil
+		}
+	}
+	r.logf("策略 %s 先不评估：今天%s，等补齐后再评估", def.Name, gap.Text)
+	return true, r.store.SaveJSON(ctx, followHoldKey(def.Key), followHold{Date: day, SpecVersion: def.SpecVersion, Gap: gap.Text, Long: gap.Long, Bars: gap.Bars,
+		Decision: def.Kind == registry.KindMultiFactor && decision})
 }
 
 // mfDue 判断多因子绑定在非决策日要不要出提案：刚绑上还没出过提案、或者上一期的提案还没提交成（待确认、被作废、
@@ -573,21 +641,23 @@ func (r *Runner) mfDue(ctx context.Context, b store.SimBinding, day string) (boo
 
 // followBinding 为一条绑定出当天的提案；自动模拟的绑定在策略满足条件时直接经核心风控提交。
 // 自动模拟但策略不满足条件（AI 来源、体检未通过或未体检）的，当天改出提案并写明原因，不自动下单。
-func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def StrategyDef, t strategyTarget, day string, now time.Time) error {
+// refresh：今天的数据刚补齐，当天已有、还没处理的提案（按不完整的数据出的）清单变了就换成最终结果。
+func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def StrategyDef, t strategyTarget, day string, refresh bool, now time.Time) error {
 	unlock := r.store.LockSimOrders()
 	defer unlock()
 	proposal, err := r.store.DailySimProposal(ctx, b.AccountID, b.StrategyKey, day)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if proposal.ID != 0 && (proposal.Mode != store.SimFollowAuto || proposal.Status != "pending") {
+	refresh = refresh && (proposal.Status == "pending" || proposal.Status == "no_orders")
+	if proposal.ID != 0 && !refresh && (proposal.Mode != store.SimFollowAuto || proposal.Status != "pending") {
 		return nil
 	}
 	plan, err := r.planTarget(ctx, b.AccountID, t, StrategyRef{Key: b.StrategyKey, Name: def.Name, AllocPct: b.AllocPct}, now)
 	if err != nil {
 		return err
 	}
-	if proposal.ID == 0 {
+	if proposal.ID == 0 || (refresh && !sameSimProposal(plan, proposal)) {
 		encoded, err := json.Marshal(plan)
 		if err != nil {
 			return err
@@ -602,8 +672,13 @@ func (r *Runner) followBinding(ctx context.Context, b store.SimBinding, def Stra
 		if len(plan.Orders) == 0 {
 			status = "no_orders"
 		}
-		proposal, err = r.store.SaveSimProposal(ctx, store.SimProposal{AccountID: b.AccountID, StrategyKey: b.StrategyKey, SignalDate: day, Plan: encoded,
-			Mode: mode, Status: status, Reason: reason, SpecVersion: def.SpecVersion, CheckStatus: def.Check}, now)
+		next := store.SimProposal{AccountID: b.AccountID, StrategyKey: b.StrategyKey, SignalDate: day, Plan: encoded,
+			Mode: mode, Status: status, Reason: reason, SpecVersion: def.SpecVersion, CheckStatus: def.Check}
+		if proposal.ID == 0 {
+			proposal, err = r.store.SaveSimProposal(ctx, next, now)
+		} else {
+			proposal, err = r.store.ReplaceSimProposal(ctx, proposal.ID, next, now)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -665,6 +740,12 @@ func (r *Runner) ApproveSimProposal(ctx context.Context, accountID, id int64, no
 	}
 	if proposal.SpecVersion != "" && proposal.SpecVersion != def.SpecVersion {
 		return nil, r.supersedeProposal(ctx, proposal, "策略在出提案之后改过，这份清单不再适用；下一个交易日收盘后按新版本重新生成", now)
+	}
+	// 最近一个收盘日的数据不完整：算不出可比的清单，也还没有新提案。只提示，不把这份提案标成已失效。
+	if why, err := r.approveBlock(ctx, def, proposal, now); err != nil {
+		return nil, err
+	} else if why != "" {
+		return nil, errors.New(why)
 	}
 	t, err := r.strategyTargetOf(ctx, def, now)
 	if err != nil {

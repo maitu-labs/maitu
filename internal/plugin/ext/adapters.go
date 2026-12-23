@@ -685,10 +685,13 @@ func (n *notifier) Send(ctx context.Context, m notify.Message) error {
 		"config":   n.cfg,
 		"proxy":    n.proxy,
 		"title":    m.Title,
-		"lines":    m.Lines,
+		"lines":    m.Body(),
 		"markdown": m.Markdown(),
 		"text":     m.Text(),
 	}
 	err := n.p.Call(ctx, "notify.send", params, nil)
+	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrUpstreamDown) { // 过一会儿再发可能成功
+		return &notify.SendError{Msg: unwrapRPC(err).Error(), Retry: true, After: RetryAfter(err)}
+	}
 	return unwrapRPC(err)
 }

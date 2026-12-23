@@ -24,7 +24,7 @@ test('P2-4 持仓：账户名旁只有一个 ⓘ，费率参数放在起止日�
 })
 
 test('P2-9 轻提示：消息中心打开时让到弹层左边，不盖住“资讯 / 告警”标签头', () => {
-  assert.match(src('./ui/Feedback.tsx'), /className="mt-toast-stack pointer-events-none fixed top-16 right-4/)
+  assert.match(src('./ui/Feedback.tsx'), /className="mt-toast-stack pointer-events-none fixed top-\(--toast-top\) right-4/)
   const css = src('./ui/shell.css')
   const utilities = css.slice(css.lastIndexOf('@layer utilities'))
   assert.match(utilities, /body:has\(\.msg-center\) \.mt-toast-stack \{ right: calc\(min\(420px, 100vw - 1\.5rem\) \+ 24px\); \}/)

@@ -67,6 +67,13 @@ func (s *Server) dataHealthKey(ctx context.Context) string {
 		st := s.opt.Init.Status(ctx)
 		key += "|" + st.State + ":" + st.Current
 	}
+	if b := s.opt.Boards; b != nil { // 行业板块不是任务槽里的任务：开始、行业分类就绪、结束时也要重算
+		p := b.Progress(ctx)
+		key += fmt.Sprintf("|b:%v:%v", p.Running, p.Ready)
+	}
+	if n := s.us.Earnings().RetryCount(); n > 0 { // 美股财报日的重试开始、有结果时
+		key += fmt.Sprintf("|us:%d", n)
+	}
 	return key
 }
 
@@ -103,12 +110,14 @@ func readFailure(domain, label, group string, err error) job.HealthDomain {
 
 func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthResponse {
 	expected := job.HealthExpectedDate(now)
-	res := dataHealthResponse{GeneratedAt: now.UTC().Format(time.RFC3339), Expected: expected}
+	// 页头与“全市场日线”：当天的全市场同步一完成就按当天算；其余各行仍按宽限，不提前报缺
+	stockDate := job.HealthStockDate(now, s.lastFullStocks(ctx))
+	res := dataHealthResponse{GeneratedAt: now.UTC().Format(time.RFC3339), Expected: stockDate}
 	hasStocks := s.runner.HasStockSource()
 	var domains []job.HealthDomain
 
 	// 1. 个股日线（先算：广度的修复动作取决于它）
-	stock := s.stockHealth(ctx, expected, hasStocks)
+	stock := s.stockHealth(ctx, stockDate, hasStocks)
 
 	// 2. 核心指标
 	inputs, err := job.CheckCoreInputs(ctx, s.store, s.hub, market.CN, job.HealthNow(now), hasStocks)
@@ -139,6 +148,9 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	// 5. 资讯与实时行情
 	domains = append(domains, s.newsHealth(ctx, now), s.quoteHealth())
 	if d, ok := s.cryptoHealth(ctx, now); ok {
+		domains = append(domains, d)
+	}
+	if d, ok := s.usEarningsHealth(ctx, now); ok { // v8：美股财报日与一致预期（us_earnings_health.go）
 		domains = append(domains, d)
 	}
 
@@ -380,8 +392,10 @@ func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
 			refreshed = t.In(ds.Shanghai).Format("2006-01-02 15:04")
 		}
 	}
+	listDay, behind := job.StockListReuse(ctx, s.store)
 	d := job.NameHealthDomain(listed, named, refreshed)
 	d.Source = "通达信证券清单"
+	job.MarkStockListReused(&d, listDay, behind)
 	if d.Status != job.HealthOK {
 		d.LastError = job.DomainError(ctx, s.store, d.Domain, "")
 	}
@@ -513,10 +527,12 @@ func (s *Server) boardHealth(ctx context.Context, now time.Time) job.HealthDomai
 	d = job.DailyRefreshDomain(d, count, last, now, 48*time.Hour)
 	if d.Status == job.HealthMissing {
 		d.Detail = "还没有同步行业与概念板块"
+	} else if last.IsZero() && d.Status != job.HealthOK { // 新装：行业分类已先落库，概念板块这一轮还没取完
+		d.Status, d.Detail = job.HealthPartial, "行业分类已就绪，概念板块还没有同步完"
 	}
 	if d.Status != job.HealthOK {
 		if s.opt.Boards != nil {
-			d.Fix = &job.HealthFix{Action: "sync.boards", Label: "重新同步板块", Estimate: "约 10–20 分钟（后台进行）"}
+			d.Fix = &job.HealthFix{Action: "sync.boards", Label: "重新同步板块", Estimate: "行业分类约 3 分钟，概念板块约 10–20 分钟（后台进行）"}
 		}
 		if h := s.hostHealth(ctx, "tdx-mac"); h != nil && !h.Healthy() {
 			e := &job.HealthError{Plain: "通达信板块接口最近一次请求失败", Raw: fmt.Sprintf("tdx-mac 最近状态 %d，耗时 %d ms", h.LastStatus, h.LastMs)}
@@ -632,7 +648,7 @@ func (s *Server) quoteHealth() job.HealthDomain {
 }
 
 func (s *Server) cryptoHealth(ctx context.Context, now time.Time) (job.HealthDomain, bool) {
-	if !s.opt.Crypto.Configured() {
+	if !s.opt.Crypto.Configured() || !s.opt.Modules.Crypto(ctx) {
 		return job.HealthDomain{}, false
 	}
 	f, err := s.cryptoFreshness(ctx, now)
@@ -707,6 +723,9 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 		for _, key := range syncingDomains(cur.Kind) {
 			busy[key] = "后台正在同步"
 		}
+	}
+	if s.opt.Boards != nil && s.opt.Boards.Progress(ctx).Running {
+		busy[job.HealthDomainBoards] = "后台正在同步"
 	}
 	if s.opt.Init != nil {
 		st := s.opt.Init.Status(ctx)
@@ -805,6 +824,8 @@ func (s *Server) dataHealthFix(w http.ResponseWriter, r *http.Request) {
 		msg := "后台正在运行其他同步任务，等它结束后再点一次“" + domain.Fix.Label + "”"
 		if domain.Fix.Action == "sync.crypto" {
 			msg = "加密行情正在同步，完成后状态会自动更新；没有好转再点一次“" + domain.Fix.Label + "”"
+		} else if domain.Fix.Action == "sync.boards" {
+			msg = "行业板块正在同步，完成后会自动出现，不用再点"
 		} else if cur := s.runner.Current(); cur != nil && strings.HasPrefix(cur.Kind, "init-") {
 			msg = "首次初始化正在占用后台任务，几秒后再点一次“" + domain.Fix.Label + "”"
 		}
@@ -855,6 +876,7 @@ var (
 	errFixNoBoards     = fixUnavailableError{"这台实例没有启用板块同步（没有配置通达信板块数据源）"}
 	errFixNewsOff      = fixUnavailableError{"资讯抓取已关闭（启动参数 -news=off），开启后才能立即拉取"}
 	errFixCryptoOff    = fixUnavailableError{"加密行情模块没有开启或没有关注的交易对，到设置里开启后再同步"}
+	errFixUSOff        = fixUnavailableError{"美股插件没有安装或已停用，到插件页启用后再试"}
 	errFixNoWarmup     = fixUnavailableError{"这台实例没有启用后台任务，无法补齐指数"}
 )
 
@@ -976,6 +998,9 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		if boards == nil {
 			return res, errFixNoBoards
 		}
+		if boards.Progress(ctx).Running {
+			return res, job.ErrBusy
+		}
 		if !s.goBackground(func(ctx context.Context) {
 			if _, err := boards.SyncOnce(ctx); err == nil {
 				s.invalidateDataHealth()
@@ -1007,6 +1032,11 @@ func (s *Server) runHealthFix(ctx context.Context, d job.HealthDomain) (dataHeal
 		if !s.goBackground(func(ctx context.Context) { _ = c.SyncOnce(ctx); s.invalidateDataHealth() }) {
 			return res, errFixShuttingDown
 		}
+	case "sync.us-earnings":
+		if !s.usInstalled() {
+			return res, errFixUSOff
+		}
+		s.retryUSEarnings(ctx)
 	case "repair.index-offdays":
 		return s.repairIndexOffDays(ctx, res)
 	default:

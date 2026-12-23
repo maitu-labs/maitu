@@ -5,29 +5,36 @@ import { quoteKey, quoteStore, useQuoteFeed, useQuoteSnap } from '../hooks/quote
 import { useStreamStatus } from '../hooks/streamHub'
 import { useQuery } from '../hooks/useQuery'
 import { FlashCell } from '../ui/FlashCell'
+import { isPreOpenQuote } from '../preOpenQuote'
 import { useMarketStatus } from '../ui/MarketStatus'
-import { NO_QUOTE_AFTER_MS, liveBasisText, liveFeedCap, liveFeedItems, liveFeedState, showLiveColumns, stalledText } from './liveModel'
+import { NO_QUOTE_AFTER_MS, liveBasisText, liveFeedCap, liveFeedItems, liveFeedState, closeBasisText, haltedToday, priceMode, stalledText, type PriceMode } from './liveModel'
 
 // v7 W4（方案 5.5）：交易时段选股表当前页的“现价、今日涨跌”。取全站共享的实时推流（与看盘页同一份快照），
 // 只订阅当前页前 25 只；不在交易时段时不订阅、也不显示这两列（换成“收盘价（日期）”）。
 // 推流断开（重连中、降级）时两列变灰，表头口径后面写“推送中断，价格停在 hh:mm:ss”，恢复后自动变回。
 
 /**
- * 交易时段开关。市场状态的钩子每秒走一次时钟，放在这个不渲染任何东西的小组件里，
- * 只在“是否交易时段”变了时通知选股页，整页不跟着每秒重绘。
+ * 价格列口径的开关。市场状态的钩子每秒走一次时钟，放在这个不渲染任何东西的小组件里，
+ * 只在口径（盘中 / 收盘后 / 其他）或日期变了时通知选股页，整页不跟着每秒重绘。
  */
-export function LiveGate({ historical, onChange }: { historical: boolean; onChange: (live: boolean) => void }) {
+export function LiveGate({ historical, onChange }: { historical: boolean; onChange: (mode: PriceMode, today: string) => void }) {
   const { status } = useMarketStatus()
-  const live = showLiveColumns(status, historical)
-  useEffect(() => { onChange(live) }, [live, onChange])
+  const mode = priceMode(status, historical)
+  const today = status?.date ?? ''
+  useEffect(() => { onChange(mode, today) }, [mode, today, onChange])
   return null
 }
 
-/** 当前页的订阅：keys 是实际订阅了哪些证券（kind:code）；settled 表示订阅已超过 8 秒，还没快照的写“无报价”。 */
-export type LiveFeed = { keys: ReadonlySet<string>; settled: boolean }
+/**
+ * 当前页的订阅：keys 是实际订阅了哪些证券（kind:code）；settled 表示订阅已超过 8 秒，还没快照的写“无报价”。
+ * closedDay：收盘后为今天的日期（价格已定格，推流断了也不算停住；快照不是今天的写“停牌”），盘中为空。
+ */
+export type LiveFeed = { keys: ReadonlySet<string>; settled: boolean; closedDay: string }
 
 /** 订阅当前页的行情（翻页、改条件时退订旧的）。 */
-export function useScreenerLiveFeed(rows: readonly { kind: string; code: string }[], enabled: boolean): LiveFeed {
+export function useScreenerLiveFeed(rows: readonly { kind: string; code: string }[], mode: PriceMode, today: string): LiveFeed {
+  const enabled = mode !== ''
+  const closedDay = mode === 'close' ? today : ''
   const status = useQuery<{ enabled: boolean }>(enabled ? 'quote-engine-status' : null, () => quoteStatusApi.get(), { staleMs: 600_000 })
   // 引擎状态还没读到时先不订（避免没开引擎时一下订满，整条推流被拒）；读不到按没开引擎少订。
   const engine: boolean | null | undefined = status.data ? status.data.enabled : status.error ? null : undefined
@@ -41,7 +48,7 @@ export function useScreenerLiveFeed(rows: readonly { kind: string; code: string 
     const t = window.setTimeout(() => setSettledFor(keys), NO_QUOTE_AFTER_MS)
     return () => window.clearTimeout(t)
   }, [keys])
-  return useMemo(() => ({ keys, settled: settledFor === keys }), [keys, settledFor])
+  return useMemo(() => ({ keys, settled: settledFor === keys, closedDay }), [keys, settledFor, closedDay])
 }
 
 /** 推流是否中断、价格停在哪一刻（按这一页订阅的快照取最新行情时间）。 */
@@ -52,8 +59,12 @@ function useFeedState(keys: ReadonlySet<string>) {
 }
 
 /** 结果表头旁常驻的口径句；推流中断时后面接“推送中断，价格停在 hh:mm:ss”。 */
-export function LiveBasis({ asOf, keys }: { asOf: string | undefined; keys: ReadonlySet<string> }) {
-  const state = useFeedState(keys)
+export function LiveBasis({ asOf, feed }: { asOf: string | undefined; feed: LiveFeed }) {
+  const state = useFeedState(feed.keys)
+  if (feed.closedDay) {
+    const text = closeBasisText(asOf, feed.closedDay)
+    return text ? <span className="text-xs text-[var(--ink-2)]" data-close-basis="">{text}</span> : null
+  }
   return (
     <span className="text-xs text-[var(--ink-2)]" data-live-basis="">
       {liveBasisText(asOf)}
@@ -61,6 +72,9 @@ export function LiveBasis({ asOf, keys }: { asOf: string | undefined; keys: Read
     </span>
   )
 }
+
+/** 停牌：行情源标明停牌，或收盘后报价的日期还不是今天。价格格写“停牌”，涨跌留空。 */
+const isHalted = (snap: { halted?: boolean; date: string } | undefined, feed: LiveFeed): boolean => !!snap?.halted || (!!feed.closedDay && haltedToday(snap?.date, feed.closedDay))
 
 const digits = (kind: string) => (kind === 'fund' ? 3 : 2)
 const NOT_SUBSCRIBED = '超出当前页的实时订阅上限（开了行情引擎时每页前 25 只，没开时前 12 只）：翻到这一行所在的页，或把每页条数调回 25'
@@ -71,8 +85,9 @@ export function LivePrice({ kind, code, feed }: { kind: string; code: string; fe
   const key = quoteKey(kind, code)
   const subscribed = feed.keys.has(key)
   const snap = useQuoteSnap(subscribed ? key : null)
-  const stalled = liveFeedState(useStreamStatus(), []).stalled
+  const stalled = liveFeedState(useStreamStatus(), []).stalled && !feed.closedDay
   if (!subscribed) return <span className="muted" title={NOT_SUBSCRIBED}>—</span>
+  if (isHalted(snap, feed)) return <span className="muted text-[11px]" title="今天停牌，没有成交">停牌</span>
   if (!snap || !(snap.price > 0)) {
     return feed.settled
       ? <span className="muted text-[11px]" title="订阅后几秒内没有收到这只证券的行情：可能停牌或暂无成交">无报价</span>
@@ -92,8 +107,8 @@ export function LiveChange({ kind, code, feed }: { kind: string; code: string; f
   const key = quoteKey(kind, code)
   const subscribed = feed.keys.has(key)
   const snap = useQuoteSnap(subscribed ? key : null)
-  const stalled = liveFeedState(useStreamStatus(), []).stalled
-  if (!subscribed || !snap || !(snap.price > 0) || !(snap.preClose > 0)) return null
+  const stalled = liveFeedState(useStreamStatus(), []).stalled && !feed.closedDay
+  if (!subscribed || !snap || !(snap.price > 0) || !(snap.preClose > 0) || isPreOpenQuote(snap.time) || isHalted(snap, feed)) return null
   const v = snap.price / snap.preClose - 1
   const tone = stalled ? STALE : v > 0 ? 'up' : v < 0 ? 'down' : ''
   return <span className={`mono font-medium ${tone}`}>{`${v > 0 ? '+' : ''}${fmtNumber(v * 100, 2)}%`}</span>

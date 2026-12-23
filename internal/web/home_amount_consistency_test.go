@@ -14,6 +14,7 @@ import (
 // 都应是周五全天较周四全天。
 func TestHomeAmountSameOnBandAndBriefOnHoliday(t *testing.T) {
 	srv, _, st := newTestServerWithStore(t)
+	srv.home.dailyMin = 1 // 只种一两只股票，不测“只数够不够”（见 home_amount_filling_test.go）
 	row := func(date string, amount float64) ds.StockExt {
 		return ds.StockExt{Date: date, Open: 10, High: 11, Low: 9, Volume: 1e6, Amount: amount}
 	}
@@ -84,6 +85,7 @@ func TestHomeAmountSameOnBandAndBriefOnHoliday(t *testing.T) {
 // 基准日按交易日历定：本地日线晚同步一天时，不拿更早的一天凑数；上一交易日那天没扫到收盘的曲线不当全天用。
 func TestHomeAmountBasisFollowsCalendar(t *testing.T) {
 	srv, _, st := newTestServerWithStore(t)
+	srv.home.dailyMin = 1 // 只种一两只股票，不测“只数够不够”（见 home_amount_filling_test.go）
 	row := func(date string, amount float64) ds.StockExt {
 		return ds.StockExt{Date: date, Open: 10, High: 11, Low: 9, Volume: 1e6, Amount: amount}
 	}
@@ -117,5 +119,35 @@ func TestHomeAmountBasisFollowsCalendar(t *testing.T) {
 	srv.home.market.SeedAmountCurves("2026-12-11", full, "2026-12-10", []job.AmountPoint{{Minute: 10 * 60, Amount: 3e11}, {Minute: 14 * 60, Amount: 8e11}})
 	if a := srv.homeAmountFor(snap); !a.Final || a.PrevDay != "2026-12-10" || a.PrevTotal != 11e11 || !a.Daily {
 		t.Fatalf("没扫到收盘的曲线不当全天：%+v", a)
+	}
+}
+
+// v7 终审 P2-2：交易日开盘前扫到的成交额是上一交易日全天，记在那一天名下；周末、盘中、收盘后不变。
+func TestHomeAmountDataDayBeforeOpen(t *testing.T) {
+	srv, _, _ := newTestServerWithStore(t)
+	for _, c := range []struct {
+		name    string
+		asOf    time.Time
+		dataDay string
+		final   bool
+	}{
+		{"周二 01:05（凌晨部署后补扫）", at("2026-12-22", 1, 5), "2026-12-21", true},
+		{"周一 08:28（上一交易日是周五）", at("2026-12-21", 8, 28), "2026-12-18", true},
+		{"周日快照留到周一盘前", at("2026-12-20", 10, 0), "2026-12-18", true},
+		{"竞价撮合后 09:26", at("2026-12-22", 9, 26), "2026-12-22", false},
+		{"盘中 10:00", at("2026-12-22", 10, 0), "2026-12-22", false},
+		{"午休 12:00", at("2026-12-22", 12, 0), "2026-12-22", false},
+		{"收盘后 15:06", at("2026-12-22", 15, 6), "2026-12-22", true},
+		{"周六 10:00", at("2026-12-19", 10, 0), "2026-12-18", true},
+	} {
+		srv.now = func() time.Time { return c.asOf }
+		snap := &job.HomeMarketSnapshot{AsOf: c.asOf, Day: c.asOf.Format(time.DateOnly), Breadth: job.HomeBreadth{AmountSH: 6e11, AmountSZ: 7.6e11}}
+		a := srv.homeAmountFor(snap)
+		if a.DataDay != c.dataDay || a.Final != c.final || a.Today != 1.36e12 {
+			t.Errorf("%s：%+v，数据日应为 %s、全天=%v", c.name, a, c.dataDay, c.final)
+		}
+		if _, ok := a.Change(); ok && scanBeforeOpen(snap) {
+			t.Errorf("%s：开盘前不比放量缩量", c.name)
+		}
 	}
 }

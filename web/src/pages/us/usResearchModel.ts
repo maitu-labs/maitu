@@ -1,16 +1,17 @@
 // v8-G3b（方案 4.3、4.4）：美股“财务”“资讯”两个下方页签的纯函数（格式化、页签出现与锁定）。测试见 usResearchModel.test.mjs。
 // 数字全由服务端给，这里只格式化；没有的不占位（不写 0、不写“—”）。
 import type { USEstimate, USFinancialsResp, USFinQuarter, USNewsResp } from '../../api/types'
+import { currencyName } from './currencyNames.ts'
 
 // ---- 币种与金额 ----
 
-// 人民币写全称：美股页左栏写着“价格单位：美元”，只写“元”“亿元”容易和美元混（BABA 的预期是人民币、目标价是美元）
-const CURRENCY_UNIT: Record<string, string> = { USD: '美元', CNY: '元人民币', HKD: '港元', EUR: '欧元', JPY: '日元', GBP: '英镑' }
-
-/** 金额的单位词：USD → 美元；不认识的币种原样写代码（不默认美元）。 */
+/**
+ * 金额的单位词：USD → 美元、TWD → 新台币（currencyNames.ts）；不认识的币种原样写代码（不默认美元）。
+ * 人民币写全称：美股页左栏写着“价格单位：美元”，只写“元”“亿元”容易和美元混（BABA 的预期是人民币、目标价是美元）。
+ */
 export function currencyUnit(cur: string | undefined): string {
   if (!cur) return ''
-  return CURRENCY_UNIT[cur] ?? ` ${cur}`
+  return currencyName(cur) || ` ${cur}`
 }
 
 function group(n: number, digits: number): string {
@@ -67,14 +68,15 @@ export function bjShortTime(ms: number | undefined): string {
 // ---- 一致预期（“财务”页签第一行） ----
 
 /**
- * “一致预期（Yahoo，12-20）：本季 EPS $2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00”。
+ * “一致预期（Yahoo，12-20）：本季 EPS 预期（分析师口径）$2.35 · 营收 1,380.00 亿美元 · 评级 买入 26 / 持有 12 / 卖出 6 · 目标均价 $310.00”。
+ * ads（清单类型是 adr）时 EPS 写“本季 EPS 预期（每份 ADS，分析师口径）”。口径的长说明放悬停（estimateTitle），页面文字保持短。
  * 哪一段没有就不写哪一段；全没有返回空串（这一行不出现）。
  */
-export function estimateLine(e: USEstimate | null | undefined): string {
+export function estimateLine(e: USEstimate | null | undefined, ads = false): string {
   if (!e) return ''
   const parts: string[] = []
   const eps = fmtPerShare(e.epsEstimate, e.currency)
-  if (eps) parts.push(`本季 EPS ${eps}`)
+  if (eps) parts.push(`本季 EPS 预期（${ads ? '每份 ADS，' : ''}分析师口径）${eps}`)
   const rev = fmtBigMoney(e.revenueEstimate, e.currency)
   if (rev) parts.push(`营收 ${rev}`)
   const r = e.ratings
@@ -91,24 +93,57 @@ export function estimateLine(e: USEstimate | null | undefined): string {
   return `一致预期（${src}${day ? '，' + day : ''}）：${parts.join(' · ')}`
 }
 
+/** 一致预期那一行的悬停说明（口径）。 */
+export function estimateTitle(e: USEstimate | null | undefined, ads = false): string {
+  if (!e) return ''
+  const parts = ['Yahoo 汇总的分析师一致预期', 'EPS 多为经调整口径（不含一次性损益等），和财报里的 GAAP EPS 不同']
+  if (ads) parts.push('EPS 按每份 ADS 计（一份 ADS 对应若干股普通股）')
+  if (e.period) parts.push(`对应财季结束于 ${e.period}`)
+  return parts.join('；')
+}
+
+/**
+ * 一致预期的同步状况（只在需要说的时候有一行）：
+ *   - failed：确实同步失败 →“一致预期暂时取不到（12-23 起）· 上次取到：12-22”（没有上次的数据就只写前半句）；悬停写原因；
+ *   - unsupported：插件不再提供（例如回滚到 0.1.1），上面那行是旧数据 →“一致预期不再更新 · 上次取到：12-22”。
+ */
+export function estimateStatusLine(st: USFinancialsResp['estimateState']): { text: string; title: string; warn: boolean } | null {
+  if (!st) return null
+  const last = bjShortDate(st.lastOk)
+  if (st.kind === 'unsupported') return { text: `一致预期不再更新${last ? ` · 上次取到：${last}` : ''}`, title: st.reason || '', warn: true }
+  if (st.kind !== 'failed') return null
+  const since = bjShortDate(st.since)
+  return {
+    text: `一致预期暂时取不到${since ? `（${since} 起）` : ''}${last ? `${since ? '' : ' '}· 上次取到：${last}` : ''}`,
+    title: st.reason || '',
+    warn: true,
+  }
+}
+
+/** 季度表不列 EPS 时，表下的一句话。 */
+export function epsHiddenNote(hidden: USFinancialsResp['epsHidden']): string {
+  if (hidden === 'adr') return 'EPS 按普通股计，与每份 ADS 的预期不可比，未列出'
+  if (hidden === 'currency') return '财报币种与股价不同，EPS 未列出'
+  return ''
+}
+
 // ---- 季度财务表 ----
 
-export type FinColumn = { key: keyof USFinQuarter; label: string; kind: 'money' | 'pct' | 'signedPct' | 'eps' }
+export type FinColumn = { key: keyof USFinQuarter; label: string; kind: 'money' | 'pct' | 'signedPct' | 'eps'; title?: string }
 
 const FIN_COLUMNS: FinColumn[] = [
   { key: 'revenue', label: '营收', kind: 'money' },
   { key: 'revenueYoY', label: '营收同比', kind: 'signedPct' },
   { key: 'netIncome', label: '净利润', kind: 'money' },
   { key: 'netIncomeYoY', label: '净利同比', kind: 'signedPct' },
-  { key: 'eps', label: 'EPS', kind: 'eps' },
+  { key: 'eps', label: 'EPS（GAAP）', kind: 'eps', title: '东财口径的基本每股收益（GAAP，按普通股计）；和上面一致预期的经调整 EPS 口径不同' },
   { key: 'roe', label: 'ROE（单季）', kind: 'pct' },
   { key: 'grossMargin', label: '毛利率', kind: 'pct' },
 ]
 
-/** 要显示的列：某一列整列为空就不显示。各期币种一致（currency 非空）时 EPS 的单位写进表头，格子里只写数字。 */
-export function finColumns(quarters: USFinQuarter[], currency?: string): FinColumn[] {
-  const unit = currencyUnit(currency).trim()
-  return FIN_COLUMNS.map((c) => (c.kind === 'eps' && unit ? { ...c, label: `EPS（${unit}）` } : c)).filter((c) => quarters.some((q) => {
+/** 要显示的列：某一列整列为空就不显示（不能和一致预期并排时服务端已把 EPS 清空，这一列随之不出现）。 */
+export function finColumns(quarters: USFinQuarter[]): FinColumn[] {
+  return FIN_COLUMNS.filter((c) => quarters.some((q) => {
     const v = q[c.key]
     return typeof v === 'number' && Number.isFinite(v)
   }))
@@ -121,7 +156,7 @@ export function finCell(q: USFinQuarter, c: FinColumn, sameCurrency: boolean): s
     case 'money': return sameCurrency ? fmtYi(v) : fmtBigMoney(v, q.currency)
     case 'pct': return fmtPctPoint(v)
     case 'signedPct': return fmtPctPoint(v, true)
-    case 'eps': return sameCurrency ? (v == null || !Number.isFinite(v) ? '' : group(v, 2)) : fmtPerShare(v, q.currency)
+    case 'eps': return fmtPerShare(v, q.currency) // 只在财报币种是 USD 时列出：$2.11
   }
 }
 
@@ -137,10 +172,35 @@ export function finCaption(r: USFinancialsResp): string {
 
 /** 最近一次没取到时的一行：“最近一次没取到（12-28 起）：东财 F10 暂时不可用；下面是 12-21 取到的数据”。 */
 export function finStaleLine(r: USFinancialsResp): string {
-  if (!r.state || r.state.status !== 'failed' || r.quarters.length === 0) return ''
-  const since = bjShortDate(r.state.failedSince)
+  if (!r.state || r.quarters.length === 0) return ''
   const got = bjShortDate(r.fetchedAt)
+  if (r.state.status === 'unsupported') return `季度财务不再更新${got ? ` · 上次取到：${got}` : ''}`
+  if (r.state.status !== 'failed') return ''
+  const since = bjShortDate(r.state.failedSince)
   return `最近一次没取到${since ? `（${since} 起）` : ''}：${r.state.reason || '原因不明'}${got ? `；下面是 ${got} 取到的数据` : ''}`
+}
+
+/**
+ * 没有季度表时写一行说明（v8 G7 P2-2：不要只有一致预期一行、也不说为什么）。
+ * waiting：还在等后台取；为 false 而接口仍说 pending，就是等够了还没取到。
+ */
+export function finEmptyLine(r: USFinancialsResp, waiting: boolean): string {
+  if (r.quarters.length > 0) return ''
+  if (r.pending) return waiting ? '正在取季度财务…' : '季度财务这次没取到，稍后再打开会重新取'
+  if (r.state?.status === 'failed') return `季度财务暂时取不到：${r.state.reason || '原因不明'}`
+  return r.estimate ? '没有查到这只股票的季度财务' : '没有查到这只股票的季度财务和一致预期'
+}
+
+/** 选中一只后停留多久才让服务端去取（↑↓ 快速扫列表时不触发），以及取的过程中隔多久再问、最多问几次。 */
+export const FIN_DWELL_MS = 800
+export const FIN_POLL_MS = 4_000
+export const FIN_MAX_POLLS = 20
+
+/** 收到一次结果后，下一次什么时候问、带不带 ensure；不用再问时为 null。asked：这只已经让服务端取过。 */
+export function finNextAsk(r: USFinancialsResp, polls: number, asked: boolean): { delay: number; ensure: boolean } | null {
+  if (r.needsFetch && !asked) return { delay: FIN_DWELL_MS, ensure: true }
+  if (r.pending && polls < FIN_MAX_POLLS) return { delay: FIN_POLL_MS, ensure: !!r.needsFetch }
+  return null
 }
 
 // ---- 资讯 ----
@@ -175,7 +235,7 @@ export type SettledTab<K extends string> = { code: string; tab: K }
 /**
  * 这只股票现在选哪个页签（晚到的页签不抢走选中）：
  *   - 这只已经落定过、落定的页签还在：用它（资讯 800 毫秒后才到，加上时不跳）；
- *   - 用户记住的页签还在“取数中”（pending，如读库很快的“财务”）：先显示第一个，不落定，取到后回到用户记住的；
+ *   - 用户记住的页签还在“取数中”（pending，见 pendingTabs：财务读库、3 秒以内的资讯）：先显示第一个，不落定，取到后回到用户记住的；
  *   - 否则：用户记住的还在就用它，不在退到第一个，并落定。
  * 返回 settle=true 时调用方把 {code, tab} 记下来；用户点页签时直接记成点的那个。
  */
@@ -188,6 +248,17 @@ export function stickyTab<K extends string>(
   if (chosen && pending.includes(chosen) && !has(chosen)) return { tab: first, settle: false }
   const tab = has(chosen) ? chosen : first
   return { tab, settle: tab != null }
+}
+
+/** 记住的页签是“资讯”时，最多等它多久再落到第一个页签（资讯要停留 800 毫秒后才问；插件慢时重试可能拖一分钟，不能一直不落定）。 */
+export const NEWS_WAIT_MS = 3_000
+
+/** 还在取、先不落定的页签：财务读库很快；资讯只在限定时间内算。undefined 表示还没有结果。 */
+export function pendingTabs(financials: unknown, news: unknown, newsWaiting: boolean): USResearchKey[] {
+  const out: USResearchKey[] = []
+  if (financials === undefined) out.push('financials')
+  if (news === undefined && newsWaiting) out.push('news')
+  return out
 }
 
 export const parseUSResearchKey = (v: string | null | undefined): USResearchKey | null => (v === 'financials' || v === 'news' ? v : null)

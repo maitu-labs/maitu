@@ -29,8 +29,8 @@ type AlertEngine struct {
 	watchFailures     chan watchSignal
 	watchRetryBase    time.Duration
 	dates             chan string
-	delivery          chan store.PriceAlertLog
-	send              func(context.Context, notify.Message)
+	send              func(context.Context, Outgoing)
+	link              func(kind, code, name string) notify.Link
 	watchLoopHook     func()
 	watchStatusMu     sync.RWMutex
 	watchStatuses     map[string]AlertWatchStatus
@@ -91,21 +91,44 @@ type alertWatchRules struct {
 
 func NewAlertEngine(st *store.Store, hub *LiveQuoteHub, pusher *Pusher, now func() time.Time) *AlertEngine {
 	return &AlertEngine{store: st, hub: hub, now: now, watchRetryBase: time.Second, reload: make(chan struct{}, 1), watchFailures: make(chan watchSignal, 16), dates: make(chan string, 1), watchStatuses: map[string]AlertWatchStatus{}, compositeRules: map[int64]store.CompositeAlert{}, compositeReadings: map[int64]map[int]compositeReading{},
-		delivery: make(chan store.PriceAlertLog, 64), send: func(ctx context.Context, msg notify.Message) {
+		link: pusher.SecurityLink,
+		// 只登记进发送队列（先落库），不在评估循环里等网络；发送与重试见 notify_deliver.go。
+		send: func(ctx context.Context, out Outgoing) {
 			if pusher == nil {
 				return
 			}
-			channels, err := pusher.enabledChannels(ctx)
-			if err != nil {
-				log.Printf("盯盘告警读取通知渠道: %v", err)
-				return
-			}
-			for _, result := range pusher.SendTo(ctx, channels, msg) {
-				if result.Error != "" {
-					log.Printf("盯盘告警发送失败，渠道 ID %d", result.ID)
-				}
+			// 触发记录已经写了，正在关停也要登记完，重启后才接得上。
+			if err := pusher.Enqueue(context.WithoutCancel(ctx), out); err != nil {
+				log.Printf("盯盘告警登记推送失败: %v", err)
 			}
 		}}
+}
+
+const alertPushTitle = "盯盘告警"
+
+// push 把一条触发记录交给外发：带触发时刻（重试后可能晚到几分钟）和对应证券页面的链接；kind、code 为空时不带链接。
+func (e *AlertEngine) push(ctx context.Context, entry store.PriceAlertLog, kind, code string) {
+	at := time.UnixMilli(entry.TriggeredAt)
+	name := entry.Name
+	if name == "" || entry.Kind == "composite" {
+		name = code
+	}
+	e.send(ctx, Outgoing{Key: fmt.Sprintf("alert:%d", entry.ID), Category: NotifyAlert, At: at, Message: notify.Message{
+		Title: alertPushTitle,
+		Lines: []string{entry.Message, "触发时间：" + at.In(shanghaiLocation()).Format("01-02 15:04:05")},
+		Link:  e.link(kind, code, name),
+	}})
+}
+
+// compositeTarget 返回复合告警对应的证券：所有条件都是同一只时才有，跨证券的不知道该打开哪一页。
+func compositeTarget(a store.CompositeAlert) (kind, code string) {
+	for i, c := range a.Conditions {
+		if i > 0 && (c.Kind != kind || c.Code != code) {
+			return "", ""
+		}
+		kind, code = c.Kind, c.Code
+	}
+	return kind, code
 }
 
 func (e *AlertEngine) Reload() {
@@ -126,17 +149,6 @@ func (e *AlertEngine) Run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
-	wg.Go(func() {
-		for ctx.Err() == nil {
-			select {
-			case <-ctx.Done():
-			case entry := <-e.delivery:
-				pushCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				e.send(pushCtx, notify.Message{Title: "盯盘告警", Lines: []string{entry.Message}})
-				cancel()
-			}
-		}
-	})
 	wg.Go(func() { e.runPerpLoop(ctx) })
 	wg.Go(func() {
 		for ctx.Err() == nil {
@@ -745,10 +757,8 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 				}
 				RecordCompositeAlertSignal(ctx, e.store, composite, entry, now)
 				e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
-				select {
-				case e.delivery <- entry:
-				case <-ctx.Done():
-				}
+				kind, code := compositeTarget(composite)
+				e.push(ctx, entry, kind, code)
 			}
 			if !*healthy {
 				*healthy = true
@@ -852,10 +862,7 @@ func (e *AlertEngine) observeWith(ctx context.Context, rule store.PriceAlert, va
 	}
 	RecordAlertSignal(ctx, e.store, *entry, now)
 	e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: *entry}, "")
-	select {
-	case e.delivery <- *entry:
-	case <-ctx.Done():
-	}
+	e.push(ctx, *entry, entry.Kind, entry.Code)
 	return nil
 }
 
@@ -1049,11 +1056,8 @@ func (e *AlertEngine) evaluateCompositeDailyWithValueMode(ctx context.Context, d
 		}
 		RecordCompositeAlertSignal(ctx, e.store, alert, entry, e.now())
 		e.hub.publish("alerts", nil, LiveEvent{Type: "alert_triggered", Data: entry}, "")
-		select {
-		case e.delivery <- entry:
-		case <-ctx.Done():
-			failures = append(failures, ctx.Err())
-		}
+		kind, code := compositeTarget(alert)
+		e.push(ctx, entry, kind, code)
 	}
 	return errors.Join(failures...)
 }

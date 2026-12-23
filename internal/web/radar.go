@@ -70,7 +70,7 @@ type radarRow struct {
 	// ETF：模拟盘里对应的场内 ETF（job.IndexETF，没有映射时省略），估值雷达表行多一个链接（v7-W3）。
 	ETF     string `json:"etf,omitempty"`
 	ETFName string `json:"etfName,omitempty"`
-	// Watchable：看盘页能打开这只指数（有日线来源，ds.LookupStrategyIndex 认得）。不认得的（如 000922）点进去是半空页，前端不做成链接（v7-W3 评审第 4 条）。
+	// Watchable：看盘页能打开这只指数（有日线来源，ds.LookupStrategyIndex 认得）。不认得的点进去是半空页，前端不做成链接（v7-W3 评审第 4 条）。
 	Watchable bool `json:"watchable,omitempty"`
 }
 

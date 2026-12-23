@@ -26,7 +26,7 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 | `backup.sh` | `/srv/mt/backup.sh` | `backup.sh [daily\|predeploy]`，冷备 + zstd 压缩 |
 | `restore.sh` | `/srv/mt/restore.sh` | `restore.sh <归档> [--no-start]` |
 | `preview.sh` | `/srv/mt/preview.sh` | `preview.sh up <PR> <digest> \| down <PR> \| list`，PR 预览实例 |
-| `deploy-wrapper.sh` | `/srv/mt/deploy-wrapper.sh` | SSH 强制命令，只放行 `deploy` / `preview-up` / `preview-down` 三种格式、本仓库镜像的 digest |
+| `deploy-wrapper.sh` | `/srv/mt/deploy-wrapper.sh` | SSH 强制命令，只放行 `deploy` / `preview-up` / `preview-down` 三种格式、本项目镜像（新旧两个地址）的 digest |
 | `systemd/mt-backup.*` | `/etc/systemd/system/` | 每日 23:30（Asia/Shanghai）备份 |
 
 除 `env.example` 和 `systemd/` 外，上表的文件都打进了 DuckDB 镜像的 `/app/deploy`，**首次放置之后不用再手动更新**：`deploy.sh` 部署成功后会从新镜像里取出并替换服务器副本（见“二、部署”）。
@@ -101,7 +101,7 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
    command="/srv/mt/deploy-wrapper.sh",restrict,no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA… mt-deploy@github-actions
    ```
 
-   `mtdeploy` **不加入 docker 组**：它唯一能做的事就是经 wrapper 以 sudo 调用 `deploy.sh`，wrapper 只放行三种格式（单个空格分隔，`<ref>` 必须是 `ghcr.io/mistquay/market-thermometer@sha256:<64 位十六进制>`，PR 编号不以 0 开头、最多 6 位）：
+   `mtdeploy` **不加入 docker 组**：它唯一能做的事就是经 wrapper 以 sudo 调用 `deploy.sh`，wrapper 只放行三种格式（单个空格分隔，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`，其他地址一律拒绝；PR 编号不以 0 开头、最多 6 位）：
 
    | SSH 命令 | 实际执行 |
    |---|---|
@@ -126,11 +126,11 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 ## 二、部署
 
 - **自动**：合入 main → image.yml 成功 → deploy.yml 部署该次构建的 manifest digest。
-- **手动（GitHub）**：Actions → *Deploy (test server)* → Run workflow，填 `sha256:<digest>`（从 image.yml 的运行摘要复制）。
+- **手动（GitHub）**：Actions → *Deploy (test server)* → Run workflow，填 `sha256:<digest>`（从 image.yml 的运行摘要复制）。镜像包不随仓库转移，回滚到迁移前的版本时，“镜像地址”选 `ghcr.io/mistquay/market-thermometer`。
 - **手动（服务器）**：
 
   ```bash
-  sudo /srv/mt/deploy.sh ghcr.io/<owner>/market-thermometer@sha256:<digest>
+  sudo /srv/mt/deploy.sh ghcr.io/maitu-labs/maitu@sha256:<digest>
   cat /srv/mt/deploy/history.log
   ```
 
@@ -138,7 +138,11 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 
 `deploy.sh` 的退出码：`0` 成功；`1` 失败，已回到原版本（首次部署失败则服务停止）；`2` 回滚时旧版本也起不来，已恢复部署前快照（或仍未恢复），**需要人工检查**；`64` 参数错误。
 
-健康检查默认等 180 秒，手动执行时可用 `sudo MT_HEALTH_TIMEOUT=300 /srv/mt/deploy.sh …` 调整。
+新版本升级过数据结构后才启动失败时，旧版本会拒绝打开升级过的库，`deploy.sh` 随即恢复部署前快照并启动旧版本，退出码 `2`。服务会自己恢复，要做的是看 `deploy/history.log` 和失败日志，确认后删掉 `/srv/mt/data.replaced-<时间>`（失败现场，和数据目录一样大）。各种情况的完整说明和主动降级的步骤见 [docs/deploy.md 第 6 节](../docs/deploy.md#6-升级与降级)。
+
+健康检查默认等 180 秒。要调整时在 `.env` 里写 `MT_HEALTH_TIMEOUT=<秒数>`（自动部署和预览实例都用这个值），手动执行也可以临时用 `sudo MT_HEALTH_TIMEOUT=300 /srv/mt/deploy.sh …`。升级数据要很久的版本怎么部署，见 [docs/deploy.md 第 6 节](../docs/deploy.md#6-升级与降级)。
+
+`deploy.sh` 和 `restore.sh` 脱离 SSH 会话运行：断线、Actions 超时或取消都不会让它停在半路。前提是 systemd-logind 的 `KillUserProcesses` 没有打开（Ubuntu 默认关闭，测试机已确认，设置在 `/etc/systemd/logind.conf`）。过程日志在 `/srv/mt/deploy/logs/run-*.log` 和 `restore-*.log`（root 600，各保留最近 20 份），结果看 `deploy/history.log`。
 
 ### 服务器脚本自同步
 
@@ -152,7 +156,7 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 - 镜像里没有 `/app/deploy`（本功能之前的镜像、CGO=0 的 `:nightly` / `:latest`）时保持现有脚本不变。回滚到这类旧 digest 不会把脚本退回旧版。
 - 只有主实例的 `deploy` 会同步。预览实例跑的是未合入的 PR 代码，**绝不**从预览镜像同步。
 
-> 这意味着：部署到测试机的 digest 里的脚本会以 root 身份在宿主机上运行。wrapper 只放行本仓库 GHCR 镜像的 digest，部署密钥只在 GitHub Secrets 里；同仓库 PR 的 `:pr-<N>` 镜像也在同一个仓库下，所以**不要手动把 PR 镜像 `deploy` 到主实例**，除非你审过它的 `deploy/` 改动。
+> 这意味着：部署到测试机的 digest 里的脚本会以 root 身份在宿主机上运行。wrapper 只放行本项目两个 GHCR 地址（新地址和迁移前的旧地址）的 digest，部署密钥只在 GitHub Secrets 里；同仓库 PR 的 `:pr-<N>` 镜像也在同一个仓库下，所以**不要手动把 PR 镜像 `deploy` 到主实例**，除非你审过它的 `deploy/` 改动。
 
 **旧服务器第一次启用**（WP-4 时放置的脚本还没有同步功能，也不认识 `deploy <ref>` / `preview-*` 格式）：按“一、3”把 `deploy/` 下的文件再 `install` 一遍即可（`.env` 不用动），之后由部署自动保持最新。
 
@@ -200,7 +204,7 @@ journalctl -t mt-deploy --since today          # wrapper 收到的请求
 journalctl -u mt-backup.service --since today  # 每日备份
 ```
 
-- 只清理本项目的旧镜像（`deploy.sh` 保留 current 和 previous），不要在共享服务器上执行 `docker system prune` / `docker image prune -a`。
+- 只清理本项目的旧镜像（`deploy.sh` 保留 current 和 previous，并且只看这次部署的那个镜像地址；换地址后旧地址剩下的镜像要按 ID 手动删），不要在共享服务器上执行 `docker system prune` / `docker image prune -a`。
 - DuckDB 镜像写出的 `market.duckdb` / `tick.duckdb` 与 CGO=0 镜像（`:nightly`、`:latest`）互不兼容，不要把同一个数据目录交给两种镜像。
 - 预览实例：`sudo /srv/mt/preview.sh list`；日志 `sudo docker logs --tail 200 mt-pr-<N>`；启动失败的日志在 `/srv/mt/deploy/logs/preview-pr-<N>-failed-*.log`。
 
@@ -226,7 +230,7 @@ sudo cat /srv/mt/preview/pr-<N>/data/setup-token     # 空库首次打开要设�
 手动管理（服务器上）：
 
 ```bash
-sudo /srv/mt/preview.sh up <PR> ghcr.io/mistquay/market-thermometer@sha256:<digest>
+sudo /srv/mt/preview.sh up <PR> ghcr.io/maitu-labs/maitu@sha256:<digest>
 sudo /srv/mt/preview.sh down <PR>
 ```
 
@@ -236,7 +240,7 @@ workflow 失败或被取消时可能留下实例，定期用 `preview.sh list` �
 
 适用于 `cloudflared` 跑在宿主机、把公网域名转发到 `127.0.0.1:<MT_HOST_PORT>` 的情况。**先用 SSH 隧道设好管理员口令，再开隧道**（未初始化前谁先访问谁就能设口令，虽然要 setup token，也不要冒这个险）。
 
-容器经 docker 端口映射收到的请求，来源地址都是 docker 网关；不做下面的配置时，所有公网访客共用一个登录限速桶，别人连续输错口令会把你也锁住一分钟。
+容器经 docker 端口映射收到的请求，来源地址都是 docker 网关；不做下面的配置时，所有公网访客共用一个登录限速桶，别人连续输错口令时，你的新登录也会一起被挡住。
 
 1. **cloudflared ingress**：`service` 指向 `http://127.0.0.1:<MT_HOST_PORT>`，不要设置 `httpHostHeader`（保持访客原始 Host，程序的同源校验要求 `Origin` 与 `Host` 一致）。
 2. **允许的 Host**：在 `/srv/mt/.env` 填 `MT_ALLOWED_HOSTS=<你的域名>`（多个用逗号分隔），否则请求会被 Host 校验拒绝。
@@ -252,14 +256,15 @@ workflow 失败或被取消时可能留下实例，定期用 `preview.sh list` �
    ```
    MT_TRUST_PROXY=true
    MT_TRUSTED_PROXIES=<上面查到的 Subnet>
+   MT_CLIENT_IP_HEADER=Cf-Connecting-IP
    ```
 
    然后 `sudo /srv/mt/deploy.sh <当前 digest>`（或等下一次自动部署）让容器带上新变量。也可以只填网关地址（`gw=` 后面那个 IP）。不要填 `0.0.0.0/0` 或整段公网地址。
-4. **效果**：只有来源属于 `MT_TRUSTED_PROXIES` 的请求，程序才按 `Cf-Connecting-IP` → `X-Real-IP` 的顺序取访客 IP，并采信 `X-Forwarded-Proto`（决定会话 Cookie 是否带 `Secure`）；`X-Forwarded-For` 的最左值可伪造，一律不采信。来源不在网段内时，这些头全部忽略。两项留空时行为与以前完全一致。
+4. **效果**：只有来源属于 `MT_TRUSTED_PROXIES` 的请求，程序才按 `Cf-Connecting-IP` → `X-Real-IP` 的顺序取访客 IP（填了 `MT_CLIENT_IP_HEADER` 就只认那一个），并采信 `X-Forwarded-Proto`（决定会话 Cookie 是否带 `Secure`）；`X-Forwarded-For` 的最左值可伪造，一律不采信。来源不在网段内时，这些头全部忽略。两项留空时行为与以前完全一致。
 5. **注意**：
    - 宿主机上任何能连 `127.0.0.1:<MT_HOST_PORT>` 的进程都会被当成可信代理，可以伪造访客 IP。测试机只放可信的服务。
    - docker 网络被删除重建（如首次部署失败时的 `compose down`）后网段可能变化。网段对不上时只是退回“所有访客共用一个桶”，不会放宽安全性；重新查一次填回即可。
    - SSH 隧道访问不带 `Cf-Connecting-IP`，仍按网关地址计数，不影响使用。
 6. **建议加 Cloudflare Access**：在 Cloudflare Zero Trust 里给这个域名建一个 Access 应用（邮箱验证码或身份提供商登录），只放行自己，登录页就不会暴露给整个公网。若同一域名还给远程 MCP 客户端用（`mt mcp -remote <url>/api/mcp`），要给 `/api/mcp` 配 Service Token 或单独的放行策略，否则 MCP 请求会被 Access 拦截。
 
-**负责人手动验证**：开启后从一个网络连续输错口令 5 次被锁，再换另一个网络（例如手机流量）仍能正常登录；登录后在浏览器开发者工具里确认 `mt_session` Cookie 带 `Secure`。
+**负责人手动验证**：开启后从一个网络连续输错口令 5 次被锁，再换另一个网络（例如手机流量）仍能正常登录；“设置 → 操作记录 → 登录与密码”里能看到这几次失败；登录后在浏览器开发者工具里确认 `mt_session` Cookie 带 `Secure`。

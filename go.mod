@@ -1,6 +1,6 @@
 module market-thermometer
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/bensema/gotdx v0.0.0-20261117143548-6a4221e51414

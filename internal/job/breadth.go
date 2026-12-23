@@ -12,6 +12,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/derived"
+	"market-thermometer/internal/store"
 )
 
 const (
@@ -24,10 +25,13 @@ const (
 	fallbackLimit = 50
 	// settingStockListAt：最近一次成功取到证券清单的时间。不用 stock_list.updated_at 的最大值：加自选、导入也会写它。
 	settingStockListAt = "stocks.list_at"
+	// settingStockListReused：清单源不可用、沿用旧清单时记下时间，清单恢复后清空（数据健康据此提示新股可能缺失）。
+	settingStockListReused = "stocks.list_reused_at"
 	// stockListMaxAge：清单源不可用时，最近一次成功的清单在这段时间内可以沿用（新上市的证券等清单恢复后再加入）。
 	stockListMaxAge = 7 * 24 * time.Hour
-	// cachedListMaxFails：沿用旧清单时连续这么多只都失败，说明日线源也不可用，停下等重试，不把全市场逐只试一遍。
+	// 连续这么多只股票都失败，说明日线源不可用，停下等重试，不把全市场逐只试一遍。沿用旧清单时清单源刚失败过，门槛更低。
 	cachedListMaxFails = 40
+	stockMaxFails      = 200
 )
 
 // ErrNoStockSource 表示未配置个股数据源。
@@ -88,7 +92,27 @@ func (r *Runner) saveStockList(ctx context.Context, list []ds.Stock) error {
 	if err := r.store.UpsertStockList(ctx, list, now); err != nil {
 		return err
 	}
-	return r.store.SetSetting(ctx, settingStockListAt, now.UTC().Format(time.RFC3339))
+	return r.store.SetSettings(ctx, map[string]string{settingStockListAt: now.UTC().Format(time.RFC3339), settingStockListReused: ""})
+}
+
+// StockListReuse 返回正在沿用的旧证券清单的日期，与最近一次沿用时它已旧了几个交易日；没有沿用时 day 为空。
+// 按交易日算：周一沿用上周五的清单只算 1 天。
+func StockListReuse(ctx context.Context, st *store.Store) (day string, behind int) {
+	reused, err := st.Setting(ctx, settingStockListReused)
+	if err != nil || reused == "" {
+		return "", 0
+	}
+	listed, err := st.Setting(ctx, settingStockListAt)
+	if err != nil {
+		return "", 0
+	}
+	from, err1 := time.Parse(time.RFC3339, listed)
+	to, err2 := time.Parse(time.RFC3339, reused)
+	if err1 != nil || err2 != nil {
+		return "", 0
+	}
+	day = from.In(ds.Shanghai).Format(time.DateOnly)
+	return day, tradingDaysAfter(day, to.In(ds.Shanghai).Format(time.DateOnly))
 }
 
 // cachedStockList 返回最近一次成功的证券清单与它的日期；没有记录过时 day 为空，超过 stockListMaxAge 时 list 为空。
@@ -226,6 +250,7 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 			detail += "；" + r.stockListNote
 		}
 		r.mu.Unlock()
+		r.followAfterRescore(ctx)
 	}
 	if state == "done" || state == "partial" {
 		date := dailySyncDate(r.now())
@@ -295,8 +320,11 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 			}
 			return fmt.Errorf("证券清单不可用%s，已保留本地日线和市场广度：%w", why, err)
 		}
-		note = fmt.Sprintf("证券清单没取到，沿用 %s 的清单", day)
-		r.logf("%s（%d 只；新上市证券等清单恢复后加入）：%v", note, len(cached), err)
+		if err := r.store.SetSetting(ctx, settingStockListReused, r.now().UTC().Format(time.RFC3339)); err != nil {
+			return err
+		}
+		note = fmt.Sprintf("证券清单没取到，沿用 %s 的清单，新股可能缺失", day)
+		r.logf("%s（%d 只，清单恢复后补上）：%v", note, len(cached), err)
 		srcList, listFrom = cached, day+" 的清单"
 	}
 	r.mu.Lock()
@@ -367,21 +395,22 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 	if len(tasks) == 0 {
 		return nil
 	}
-	maxFails := 0
 	if note != "" {
-		maxFails = cachedListMaxFails
+		return r.syncStockTasksUntil(ctx, saveCtx, tasks, &changed, false, cachedListMaxFails, nil)
 	}
-	return r.syncStockTasksUntil(ctx, saveCtx, tasks, &changed, false, maxFails)
+	// 本地还没有日线的排在最前，其中可能有一批数据源本来就取不到的，不计入，否则每次都停在它们这里
+	return r.syncStockTasksUntil(ctx, saveCtx, tasks, &changed, false, stockMaxFails, empty)
 }
 
 type stockBarTask struct{ code, kind, from string }
 
 func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTask, changed *bool, priority bool) error {
-	return r.syncStockTasksUntil(ctx, saveCtx, tasks, changed, priority, 0)
+	return r.syncStockTasksUntil(ctx, saveCtx, tasks, changed, priority, 0, nil)
 }
 
-// syncStockTasksUntil 同 syncStockTasks；maxFails > 0 时连续失败这么多只就提前结束（已拉到的照常写入）。
-func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stockBarTask, changed *bool, priority bool, maxFails int) error {
+// syncStockTasksUntil 同 syncStockTasks；maxFails > 0 时连续这么多只股票失败就提前结束（已拉到的照常写入）。
+// 只数股票：基金的来源可以单独配置，失败只影响基金本身。ignore 里的代码失败不计数。
+func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stockBarTask, changed *bool, priority bool, maxFails int, ignore map[string]bool) error {
 	if len(tasks) == 0 {
 		return nil
 	}
@@ -460,13 +489,18 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 	}
 	began := r.now()
 	for res := range results {
-		if res.err == nil {
+		switch {
+		case res.kind != ds.KindStock:
+		case res.err == nil:
 			streak = 0
-		} else if streak++; maxFails > 0 && streak >= maxFails {
+		case !ignore[res.code]:
+			streak++
+		}
+		if maxFails > 0 && streak >= maxFails {
 			if err := flush(); err != nil {
 				return err
 			}
-			return fmt.Errorf("证券清单和日线都取不到，连续 %d 只失败后停止：%w", streak, res.err)
+			return fmt.Errorf("日线数据源不可用，连续 %d 只股票失败后停止（已拉到的保留，下次继续）：%w", streak, res.err)
 		}
 		switch {
 		case res.err != nil:
@@ -577,6 +611,7 @@ func (r *Runner) RunDerivedLocal(ctx context.Context) (*Status, error) {
 		r.logf("✗ %v", err)
 	} else {
 		r.score(ctx, &state, &detail)
+		r.followAfterRescore(ctx)
 	}
 	return r.finish(id, state, detail), nil
 }

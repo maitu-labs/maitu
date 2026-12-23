@@ -74,6 +74,8 @@ test('header badge counts anomalies', () => {
   assert.deepEqual(anomalyBadge(4, false), { text: '4 项异常', tone: 'warn' })
   assert.deepEqual(anomalyBadge(0, true), { text: '初始化中', tone: 'muted' })
   assert.deepEqual(anomalyBadge(0, false), { text: '全部正常', tone: 'ok' })
+  assert.deepEqual(anomalyBadge(0, false, 1), { text: '个别数据缺失', tone: 'muted' })
+  assert.deepEqual(anomalyBadge(2, false, 1), { text: '2 项异常', tone: 'warn' })
 })
 
 test('data page: first screen is the anomaly table; logs and maintenance tools are folded', () => {

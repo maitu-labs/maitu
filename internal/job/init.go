@@ -120,6 +120,9 @@ type Initializer struct {
 	wake    chan struct{}
 	yield   chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
 
+	// boards 在后台单独同步行业分类（不占任务槽）；只在状态里多列一行进度，不参与阶段推进。nil 表示没有启用。
+	boards *TDXBoardSyncer
+
 	// run 执行一个阶段（测试可替换）；默认调用 Runner 上的实现。
 	run func(ctx context.Context, key string) phaseResult
 	// scheduleDue 报告每日同步是否正等着任务槽（全市场分片在此期间让路）。
@@ -154,6 +157,9 @@ func (in *Initializer) YieldSlot() bool {
 
 // SetAuto 设置是否在启动时自动开始（-schedule=false 时不主动联网）。
 func (in *Initializer) SetAuto(auto bool) { in.auto = auto }
+
+// SetBoards 让初始化清单带上行业分类的进度（nil：没有启用板块同步，不列）。
+func (in *Initializer) SetBoards(b *TDXBoardSyncer) { in.boards = b }
 
 func freshPhases() []InitPhase {
 	phases := slices.Clone(initPhaseDefs)
@@ -274,6 +280,11 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 			st.Phases[i].Done, st.Phases[i].Total = stats.WithBars, stats.Stocks
 			st.EtaSec = in.stockETA(stats.WithBars, stats.Stocks)
 		}
+	}
+	if in.boards != nil {
+		// 排在“全市场日线”之前：它几分钟就好，全市场日线要几个小时。
+		at := slices.IndexFunc(st.Phases, func(p InitPhase) bool { return p.Key == "stocks" })
+		st.Phases = slices.Insert(st.Phases, max(at, 0), in.boards.InitPhase(ctx))
 	}
 	return st
 }
@@ -658,6 +669,7 @@ func (r *Runner) initCore(ctx context.Context) phaseResult {
 	before := r.coreSnapshot(ctx)
 	state, detail := r.syncCoreMetrics(ctx, false, coreParallel)
 	r.score(ctx, &state, &detail)
+	r.followAfterRescore(ctx)
 	if ctx.Err() == nil {
 		r.mu.Lock()
 		callbacks := slices.Clone(r.onFastSync)
@@ -845,6 +857,7 @@ func (r *Runner) initDerived(ctx context.Context) phaseResult {
 		return phaseResult{state: "partial", detail: err.Error()}
 	}
 	r.score(ctx, &state, &detail)
+	r.followAfterRescore(ctx)
 	stats, err := r.store.StockStats(ctx)
 	if err == nil && stats.Last != "" && ctx.Err() == nil {
 		r.mu.Lock()

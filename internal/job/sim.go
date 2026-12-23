@@ -17,6 +17,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/numfmt"
 	"market-thermometer/internal/perf"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
@@ -348,10 +349,10 @@ func placeSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 var ErrSimRiskRejected = errors.New("模拟委托未通过风控")
 
 // checkSimOrders 规整委托字段（就地修改 orders）并逐笔执行 sim.Checkers，返回与 orders 对齐的拒绝原因（通过为 nil）。
-// 第二个返回值是无法开始检查的错误（数量不合法、代码无效、读库失败）。
-func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]error, error) {
+// 第二个返回值是委托里证券的简称（代码 → 简称，取不到的没有）；第三个是无法开始检查的错误（数量不合法、代码无效、读库失败）。
+func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]error, map[string]string, error) {
 	if len(orders) == 0 || len(orders) > 100 {
-		return nil, errors.New("一次须提交 1–100 笔委托")
+		return nil, nil, errors.New("一次须提交 1–100 笔委托")
 	}
 	var codes []string
 	for i := range orders {
@@ -359,7 +360,7 @@ func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 		o.Code = strings.TrimSpace(o.Code)
 		o.Kind = simSecurityKind(o.Code)
 		if o.Kind == "" {
-			return nil, fmt.Errorf("%q 不是沪深京 A 股或场内基金代码（场外基金不支持模拟交易）", o.Code)
+			return nil, nil, fmt.Errorf("%q 不是沪深京 A 股或场内基金代码（场外基金不支持模拟交易）", o.Code)
 		}
 		o.Source, o.PlacedDate, o.Status = source, now.In(ds.Shanghai).Format("2006-01-02"), sim.StatusPending
 		o.Qty = math.Round(o.Qty*10000) / 10000
@@ -367,7 +368,7 @@ func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 	}
 	v, prices, err := LoadSim(ctx, st, hub, mkt, id, codes, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var pending []sim.Order
 	for _, o := range v.Orders {
@@ -377,11 +378,11 @@ func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 	}
 	rules, err := st.SimRiskRules(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	names, err := simRiskNames(ctx, st, orders, rules)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	today := now.In(ds.Shanghai).Format("2006-01-02")
 	errs := make([]error, len(orders))
@@ -395,12 +396,12 @@ func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 		}
 		accepted = append(accepted, o)
 	}
-	return errs, nil
+	return errs, names, nil
 }
 
 // validateSimOrders 校验一批委托：任何一笔未通过 sim.Checkers 就返回包含全部拒绝原因的错误（整批不提交）。
 func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) error {
-	errs, err := checkSimOrders(ctx, st, hub, mkt, id, orders, source, now)
+	errs, names, err := checkSimOrders(ctx, st, hub, mkt, id, orders, source, now)
 	if err != nil {
 		return err
 	}
@@ -408,7 +409,7 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 	for i, e := range errs {
 		if e != nil {
 			o := orders[i]
-			rejected = append(rejected, fmt.Errorf("第 %d 笔（%s %s %.0f）：%w", i+1, sideText(o.Side), o.Code, o.Qty, e))
+			rejected = append(rejected, fmt.Errorf("第 %d 笔（%s %s %s 股）：%w", i+1, sideText(o.Side), sim.SecLabel(names[o.Code], o.Code), numfmt.Thousands(o.Qty, -1), e))
 		}
 	}
 	if len(rejected) > 0 {
@@ -423,7 +424,7 @@ func validateSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt ma
 func PreviewSimOrderChecks(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, orders []sim.Order, source string, now time.Time) ([]string, error) {
 	unlock := st.LockSimOrders()
 	defer unlock()
-	errs, err := checkSimOrders(ctx, st, hub, mkt, id, slices.Clone(orders), source, now)
+	errs, _, err := checkSimOrders(ctx, st, hub, mkt, id, slices.Clone(orders), source, now)
 	if err != nil {
 		return nil, err
 	}
@@ -458,24 +459,19 @@ func AdviceTargets(st sim.State, weight float64, proxy string) []sim.Target {
 	return out
 }
 
-// simRiskNames 在开启 ST 限制时读取买入证券的本地简称。
+// simRiskNames 读取委托里证券的本地简称：禁买 ST 的判断与拦截原因里的“名称 代码”都用它。
 func simRiskNames(ctx context.Context, st *store.Store, orders []sim.Order, rules sim.RiskRules) (map[string]string, error) {
 	out := map[string]string{}
-	if !rules.RejectST {
-		return out, nil
-	}
-	var items []store.Security
+	items := make([]store.Security, 0, len(orders))
 	for _, o := range orders {
-		if o.Side == sim.Buy && o.Kind == ds.KindStock {
-			items = append(items, store.Security{Kind: store.SecStock, Code: o.Code})
-		}
-	}
-	if len(items) == 0 {
-		return out, nil
+		items = append(items, store.Security{Kind: o.Kind, Code: o.Code})
 	}
 	names, err := st.SecurityNames(ctx, items)
 	if err != nil {
-		return nil, err
+		if !rules.RejectST {
+			return out, nil // 只是拦截原因里少个名称，不影响检查
+		}
+		return nil, err // 禁买 ST 要靠简称判断，读不到就不能放行
 	}
 	for _, it := range items {
 		out[it.Code] = names[it.Kind+":"+it.Code]

@@ -2,14 +2,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { foldRows, globalGroups, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass } from './globalRowsModel.ts'
+import { foldRows, globalGroups, globalHeadText, globalNames, globalPctText, globalPriceText, globalReasonClass, globalRowHref, globalRowTips, globalToneClass } from './globalRowsModel.ts'
 
 const row = (over = {}) => ({ kind: 'us', code: 'AAPL', name: '苹果', price: 202, pct: 1, reasons: [{ kind: 'earnings', tone: 'warn', text: '美东 12-24 盘后财报', detail: '2 天后', sev: 2 }], ...over })
 
-test('v8-G6：两组都空、还没取到时整块不渲染；只有说明也要渲染', () => {
+test('v8-G6：两组都空、还没取到时整块不渲染', () => {
   assert.equal(globalGroups(null, true), null)
   assert.equal(globalGroups({ asOf: '', us: [], crypto: [] }, true), null)
-  assert.deepEqual(globalGroups({ asOf: '', us: [], crypto: [], usNote: '财报日暂时取不到：苹果' }, true), { us: [], crypto: [], note: '财报日暂时取不到：苹果' })
   const btc = row({ kind: 'crypto', code: 'BTCUSDT' })
   assert.equal(globalGroups({ asOf: '', us: [], crypto: [btc] }, true).crypto.length, 1)
   assert.equal(globalGroups({ asOf: '', us: [], crypto: [btc] }, false), null, '加密模块关着时不列加密')
@@ -24,6 +23,19 @@ test('v8-G6：每组最多 5 条，多的折成“还有 n 只”', () => {
 
 test('v8-G6：标题里的简称——没有名称用代码，加密用交易对', () => {
   assert.deepEqual(globalNames([row(), row({ code: 'PAYX', name: 'Paychex, Inc.' }), row({ code: 'NEWX', name: '' }), { kind: 'crypto', code: 'BTCUSDT' }]), ['苹果', 'Paychex', 'NEWX', 'BTC/USDT'])
+})
+
+test('v8 G7 P2-8：吸底标题写最要紧的一只和原因，其余写名字', () => {
+  const alert = { kind: 'alert', tone: 'bad', text: '告警 北京 22:52 · 价格 $345.13（阈值 $345）', sev: 3 }
+  const move = { kind: 'move', tone: 'down', text: '24 小时 −10.2%', sev: 2 }
+  const btc = (reason) => row({ kind: 'crypto', code: 'BTCUSDT', reasons: [reason] })
+  assert.equal(globalHeadText({ us: [row({ reasons: [alert] })], crypto: [] }), '苹果：告警 北京 22:52 · 价格 $345.13（阈值 $345）')
+  assert.equal(globalHeadText({ us: [row(), row({ code: 'BABA', name: '阿里巴巴' })], crypto: [btc(move)] }), '苹果：美东 12-24 盘后财报；阿里巴巴、BTC/USDT')
+  assert.equal(globalHeadText({ us: [row()], crypto: [btc(alert)] }).split('；')[0], 'BTC/USDT：告警 北京 22:52 · 价格 $345.13（阈值 $345）', '加密的告警比美股的财报要紧')
+  assert.equal(globalHeadText({ us: [], crypto: [btc(move)] }), 'BTC/USDT：24 小时 −10.2%')
+  assert.equal(globalHeadText({ us: [], crypto: [] }), '')
+  const src = readFileSync(new URL('./GlobalRows.tsx', import.meta.url), 'utf8')
+  assert.match(src, /useAlertFeed\(\)\.recent\?\.id/, '告警推送一到就取一次')
 })
 
 test('v8-G6：点进对应页面；信号亮着时到那个交易所的永续', () => {

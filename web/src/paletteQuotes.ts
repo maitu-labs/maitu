@@ -3,6 +3,7 @@
 // 代码换算照看盘页 liveModel.engineCode（指数带市场前缀，sh000001 与平安银行 000001 分开），只读引用。
 // 只给证券组里前 PALETTE_QUOTE_LIMIT 只 A 股股票、场内 ETF、指数订阅；美股、加密、场外基金本轮不带价。
 // 输入停 PALETTE_QUOTE_DELAY 毫秒再订阅，换词换订阅，面板关了（组件卸载）退订；取不到就不显示，不写“—”。
+import { isPreOpenQuote } from './preOpenQuote.ts'
 import { engineCode, hasRealtime } from './pages/watch/liveModel.ts'
 import { bjClock, price as fmtPrice, signedPct } from './fmt.ts'
 
@@ -46,11 +47,12 @@ export function paletteQuoteStale(stream: string, snap: { time?: string; arrived
  * 写法用全站 fmt 的 price / signedPct（不加千分位，和看盘报价头一致；Fable 评审 #145 第 4 条）。
  * 没有价格、或报价待核（H1：各源都偏离本地收盘过大，suspect）时返回 null（不显示）；没有昨收时只写价格。
  */
-export function paletteQuoteText(kind: string, snap: { price: number; preClose: number; suspect?: boolean } | undefined | null): { price: string; pct: string; dir: 'up' | 'down' | 'flat' } | null {
+export function paletteQuoteText(kind: string, snap: { price: number; preClose: number; time?: string; suspect?: boolean; halted?: boolean } | undefined | null): { price: string; pct: string; dir: 'up' | 'down' | 'flat' } | null {
   if (!snap || snap.suspect || !(snap.price > 0)) return null
   const digits = kind === 'fund' ? 3 : 2
   const price = fmtPrice(snap.price, digits)
-  if (!(snap.preClose > 0)) return { price, pct: '', dir: 'flat' }
+  if (snap.halted) return { price, pct: '停牌', dir: 'flat' }
+  if (!(snap.preClose > 0) || isPreOpenQuote(snap.time)) return { price, pct: '', dir: 'flat' }
   const chg = snap.price / snap.preClose - 1
   // 四舍五入到 0.00% 的按平盘写（不出现“-0.00%”）
   if (Math.abs(chg) < 0.00005) return { price, pct: signedPct(0, 2), dir: 'flat' }

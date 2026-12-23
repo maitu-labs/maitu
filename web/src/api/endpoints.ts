@@ -67,6 +67,8 @@ import type {
   TrackRecord,
   TrackRecordKind,
   NotifyChannel,
+  NotifyDelivery,
+  NotifyStatus,
   NotifyState,
   Overview,
   PMAccountView,
@@ -170,9 +172,15 @@ import type { OnboardingResp, OnboardingUpdate, WatchPreviewResp } from './types
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** 服务端要求等多少秒后再试（登录与口令确认被限制时），没有就是 0。 */
+  retryAfterSec: number
+  /** 被限制的原因（source / network / slow / busy），没有就是空串。 */
+  reason: string
+  constructor(status: number, message: string, retryAfterSec = 0, reason = '') {
     super(message)
     this.status = status
+    this.retryAfterSec = retryAfterSec
+    this.reason = reason
   }
 }
 
@@ -225,7 +233,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   if (guard.timedOut()) throw new ApiError(408, `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请稍后重试`)
   if (!res.ok) {
     if (res.status === 401 && path !== '/api/auth/login') onUnauthorized()
-    throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? `HTTP ${res.status}`)
+    const failure = data as { error?: string; retryAfterSec?: number; reason?: string } | null
+    throw new ApiError(res.status, failure?.error ?? `HTTP ${res.status}`, failure?.retryAfterSec, failure?.reason)
   }
   return data as T
 }
@@ -318,6 +327,8 @@ export const api = {
   me: () => request<{ ok: boolean }>('GET', '/api/auth/me'),
   login: (password: string) => request<{ ok: boolean }>('POST', '/api/auth/login', { password }),
   logout: () => request<{ ok: boolean }>('POST', '/api/auth/logout'),
+  /** 退出所有设备：撤销全部登录会话（含当前这个）与登录设备标识。 */
+  logoutAll: () => request<{ ok: boolean }>('POST', '/api/auth/logout-all'),
   metrics: () => requestList<Metric>('/api/metrics'),
   saveMetricRoute: (metric: string, sources: string[]) =>
     request<{ ok: boolean; route: string[] }>('PUT', '/api/metrics/route', { metric, sources }),
@@ -435,8 +446,10 @@ export const api = {
   markNewsRead: (body: { ids?: string[]; all?: boolean; before?: number; category?: string; unread?: boolean }, since = 0) => request<NewsCounts>('POST', `/api/news/read${since > 0 ? `?since=${Math.floor(since)}` : ''}`, body),
   newsFeedback: (id: string, expected: string) => request<{ ok: boolean }>('POST', '/api/news/feedback', { id, expected }),
   newsQuotes: (codes: string[], signal?: AbortSignal) =>
-    request<Record<string, { price: number; changePct: number; trading: boolean; time: string }>>('GET', `/api/news/quotes?codes=${codes.slice(0, 50).join(',')}`, undefined, signal),
+    request<Record<string, { price: number; changePct: number; trading: boolean; time: string; halted?: boolean }>>('GET', `/api/news/quotes?codes=${codes.slice(0, 50).join(',')}`, undefined, signal),
   securityNews: (kind: string, code: string, limit = 100) => requestList<NewsItem>(`/api/securities/${kind}/${encodeURIComponent(code)}/news?limit=${limit}`),
+  /** 批量取一次报价（最多 160 只），keys 为 kind:code，指数带市场前缀（index:sh000300）。 */
+  quotesBatch: (keys: string[]) => requestList<LiveQuote>(`/api/quotes?keys=${encodeURIComponent(keys.join(','))}`),
   securityQuote: (kind: string, code: string) =>
     request<LiveQuote>('GET', `/api/securities/${encodeURIComponent(kind)}/${encodeURIComponent(code)}/quote`),
   securityIntraday: (kind: string, code: string, interval: string, offset = 0, limit = 320) =>
@@ -554,7 +567,10 @@ export const api = {
   saveUIModules: (modules: Record<string, boolean>) =>
     request<Record<string, boolean>>('PUT', '/api/modules', modules),
   notify: () => request<NotifyState>('GET', '/api/notify'),
-  saveNotifySettings: (body: { signals?: boolean; daily?: boolean; dailyBrief?: boolean; dailyBriefModel?: boolean; weekly?: boolean; opsAlerts?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
+  /** live：刚收到失败事件，要最新的。带上参数就不会命中首屏 5 秒内的预置数据（按完整地址匹配，见 bootstrap.ts）。 */
+  notifyFailures: (live = false) => request<{ items: NotifyDelivery[]; okAt: Record<string, number> }>('GET', `/api/notify/failures${live ? '?live=1' : ''}`),
+  notifyStatus: () => request<NotifyStatus>('GET', '/api/notify/status'),
+  saveNotifySettings: (body: { signals?: boolean; daily?: boolean; dailyBrief?: boolean; dailyBriefModel?: boolean; weekly?: boolean; opsAlerts?: boolean; links?: boolean; scheduleStart?: string; scheduleDeadline?: string }) =>
     request<NotifyState>('POST', '/api/notify/settings', body),
   sendDailyTest: () =>
     request<{ results: { id: number; name: string; kind: string; error?: string }[] }>('POST', '/api/notify/daily-test'),
@@ -811,8 +827,8 @@ export const usEarningsApi = {
 export const usResearchApi = {
   news: (code: string, signal?: AbortSignal) =>
     request<import('./types').USNewsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/news`, undefined, signal),
-  financials: (code: string, signal?: AbortSignal) =>
-    request<import('./types').USFinancialsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/financials`, undefined, signal),
+  financials: (code: string, signal?: AbortSignal, ensure = false) =>
+    request<import('./types').USFinancialsResp>('GET', `/api/securities/us/${encodeURIComponent(code)}/financials${ensure ? '?ensure=1' : ''}`, undefined, signal),
 }
 
 // v8-G6：首页“我的”里有情况的美股自选和加密关注（普通请求，60 秒一次，不占推流名额）。

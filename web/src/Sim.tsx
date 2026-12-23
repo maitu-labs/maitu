@@ -19,7 +19,8 @@ import { HoverTip } from './ui/Term'
 import { PortfolioSegment } from './PortfolioSegment'
 import { useUIModules } from './hooks/useUIModules'
 import { simParamsText } from './portfolioView'
-import { ESTIMATED_PHASES, parsePortfolioTab, type PortfolioTab } from './pages/portfolio/portfolioModel'
+import { useJobFinished } from './hooks/useJobFinished'
+import { livePollMs, parsePortfolioTab, type PortfolioTab } from './pages/portfolio/portfolioModel'
 import { AssetStrip, HoldingsTable, type HoldingTrade } from './pages/portfolio/HoldingsTab'
 import TodayTodo from './pages/portfolio/TodayTodo'
 import SimQuickOrder, { parseSimQuery, type QuickOrderPrefill } from './pages/portfolio/SimQuickOrder'
@@ -30,7 +31,6 @@ import './pages/portfolio/portfolio.css'
 const currentTab = () => parsePortfolioTab(resolveHash(location.hash).query)
 
 /** v7 W6：交易时段每 5 秒取一次盘中估值（后台标签页暂停），其余时段不轮询，只在进页、换账户、下单后和状态切换时取一次。 */
-const LIVE_POLL_MS = 5000
 
 /**
  * 市场状态的钩子每秒走一次时钟；放在这个不渲染任何东西的小组件里，只在状态（盘前、交易中、已收盘……）变了时通知持仓页，
@@ -107,9 +107,10 @@ export default function Sim() {
       if (task.current()) { setLive({ id: selected, data }); setLiveFailed(false) }
     }, () => { if (task.current()) setLiveFailed(true) })
   }, [selected, liveRequest])
-  // 进页、换账户、账户视图重载（下单、撤单后）与市场状态切换时取一次；交易时段在“持仓”分段每 5 秒一次。
+  // 进页、换账户、账户视图重载（下单、撤单后）与市场状态切换时取一次；在“持仓”分段定时取（盘中 5 秒，收盘后等日线入库每分钟）。
   useEffect(() => { void loadLive() }, [loadLive, viewState, phase])
-  useVisibilityPoll(() => loadLive(), ESTIMATED_PHASES.has(phase) && tab === 'holdings' ? LIVE_POLL_MS : null)
+  useVisibilityPoll(() => loadLive(), tab === 'holdings' ? livePollMs(phase, live) : null)
+  useJobFinished(() => { void loadLive() }) // 收盘后的日线同步完成：换成入库的收盘价
   const onTrade = useCallback((t: HoldingTrade) => {
     const lot = viewState?.account.params.lotSize || 100
     setPrefill({ code: t.code, name: t.name, side: t.side, qty: t.side === 'sell' ? t.sellable : lot, seq: Date.now() })

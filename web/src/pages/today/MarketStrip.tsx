@@ -1,5 +1,6 @@
 import type { HomeMarket } from '../../api/types'
-import { amountCompareShort, arrow, brokenRate, clockText, countText, moneyText, pctText, toneOf } from './todayModel'
+import { amountCompareShort, amountWhen, arrow, brokenRate, countText, moneyText, pctText, toneOf } from './todayModel'
+import { isPreOpenQuote } from '../../preOpenQuote'
 import { Sparkline } from './Sparkline'
 import { HelpTip } from '../../ui/HelpTip'
 import { Term } from '../../ui/Term'
@@ -17,7 +18,8 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
   const indices = data?.indices ?? []
   const b = data?.sufficient ? data.breadth : undefined
   const cmp = amountCompareShort(data?.amount, data?.asOf)
-  const scanAt = clockText(data?.asOf, today)
+  const scanAt = amountWhen(data?.sufficient ? data.amount : null, data?.asOf, today)
+  const pastDay = !!data?.amount?.dataDay && !!today && data.amount.dataDay !== today
   const rate = b ? brokenRate(b) : null
   const traded = b ? b.up + b.flat + b.down : 0
   return (
@@ -27,7 +29,9 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
       <HelpTip helpKey="market-strip" label="市场概况" className="today-strip-help" />
       {indices.map((q) => {
         const has = q.price > 0
-        const tone = toneOf(q.pct)
+        const idle = isPreOpenQuote(q.time)
+        const tone = idle ? 'flat' : toneOf(q.pct)
+        const day = q.time?.slice(0, 10) ?? ''
         return (
           <div key={q.code} title={has ? `${q.name} ${q.code} · ${q.time || ''}` : undefined}>
             {/* v7 W1：指数卡点进该指数的看盘页（整张卡是一个链接，外层 div 留给各列的边框规则）。 */}
@@ -35,7 +39,8 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
               <div className="idx-name"><span>{q.name}</span><span className="mono text-[var(--ink-3)]">{q.code}</span></div>
               {has ? <>
                 <div className={`idx-val ${tone}`} data-live-price={q.price} data-live-sec={`index:${q.code}`}>{q.price.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                <div className={`idx-chg ${tone}`}>{arrow(q.pct)} {pctText(q.pct)}</div>
+                {/* 开盘前、休市日是上一交易日的涨跌，写明日期；9:15 前的空报价写“昨收” */}
+                <div className={`idx-chg ${tone}`}>{idle ? '昨收' : <>{arrow(q.pct)} {pctText(q.pct)}{day && today && day < today && <span className="ml-1.5 font-normal text-[var(--ink-3)]">{day.slice(5)}</span>}</>}</div>
                 <Sparkline points={q.spark} base={q.preClose} tone={tone} />
               </> : <div className="note mt-1">{data?.indicesError ? '报价暂时取不到，自动重试中' : '正在取报价…'}</div>}
             </a>
@@ -46,7 +51,7 @@ export function MarketStrip({ data, today, snapshot, onLimit }: {
         <div className="idx-name"><span>沪深<Term k="turnoverValue">成交额</Term></span>{scanAt && <span className="mono text-[var(--ink-3)]">{scanAt}</span>}</div>
         {data?.sufficient && data.amount ? <>
           <div className="idx-val">{moneyText(data.amount.today)}</div>
-          {cmp.text ? <div className={`idx-chg ${cmp.tone}`} title={cmp.title}>{cmp.text}</div> : <div className="note" title="暂无上一交易日的成交额可比">—</div>}
+          {cmp.text ? <div className={`idx-chg ${cmp.tone}`} title={cmp.title}>{cmp.text}</div> : pastDay ? null : <div className="note" title="暂无上一交易日的成交额可比">—</div>}
           {data.amount.bj > 0 && <div className="note">北交所另有 {moneyText(data.amount.bj)}</div>}
         </> : <div className="note mt-1">{data?.reason || '正在扫描全市场行情…'}</div>}
       </div>

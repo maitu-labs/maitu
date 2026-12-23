@@ -90,7 +90,7 @@ func TestStreamLiveClosesAfterSessionDeletion(t *testing.T) {
 	srv.sessionCheckInterval = 10 * time.Millisecond
 	h := srv.Handler()
 	cookies := testAdminCookies(t, h)
-	if len(cookies) != 1 {
+	if len(cookies) == 0 || cookies[0].Name != sessionCookie {
 		t.Fatalf("login cookies = %d", len(cookies))
 	}
 	ts := httptest.NewServer(h)

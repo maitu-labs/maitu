@@ -6,6 +6,9 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/numfmt"
 )
 
 // RiskRules 是模拟盘的全局核心风控规则（所有账户共用，持久化在 meta 表）。
@@ -71,7 +74,7 @@ func IsSTName(name string) bool {
 // RiskContext 是风控规则检查所需的当日账户上下文。
 type RiskContext struct {
 	Rules       RiskRules
-	Name        string  // 证券简称（识别 ST）
+	Name        string  // 证券简称（识别 ST，拦截原因里写在代码前面）
 	DailyOrders int     // 当日已提交的委托笔数（含同批次排在前面的）
 	DailyBuy    float64 // 当日已提交买入的估算金额（含同批次排在前面的；已撤、已拒不计）
 	HeldValue   float64 // 该证券现有持仓 + 待成交买入（含同批次）按最新价估算的市值
@@ -146,25 +149,37 @@ func (RiskChecker) Check(in CheckInput, _ Params) error {
 		return nil
 	}
 	if slices.Contains(r.Blacklist, o.Code) {
-		return fmt.Errorf("%s 在风控黑名单中，禁止买入", o.Code)
+		return fmt.Errorf("%s 在风控黑名单中，禁止买入", in.Risk.label(o.Code))
 	}
 	if len(r.Whitelist) > 0 && !slices.Contains(r.Whitelist, o.Code) {
-		return fmt.Errorf("%s 不在风控白名单中，禁止买入", o.Code)
+		return fmt.Errorf("%s 不在风控白名单中，禁止买入", in.Risk.label(o.Code))
 	}
-	if r.RejectST && IsSTName(in.Risk.Name) {
-		return fmt.Errorf("%s（%s）为风险警示或退市整理股，风控禁止买入", o.Code, in.Risk.Name)
+	if r.RejectST && o.Kind != ds.KindFund && IsSTName(in.Risk.Name) {
+		return fmt.Errorf("%s 为风险警示或退市整理股，风控禁止买入", in.Risk.label(o.Code))
 	}
 	amount := o.Qty * in.Price
 	if r.MaxDailyBuy > 0 && in.Risk.DailyBuy+amount > r.MaxDailyBuy+1e-6 {
-		return fmt.Errorf("当日累计买入约 %.0f 元，加上本笔 %.0f 元超过单日上限 %.0f 元", in.Risk.DailyBuy, amount, r.MaxDailyBuy)
+		return fmt.Errorf("当日累计买入约 %s 元，加上本笔 %s 元超过单日上限 %s 元",
+			numfmt.Thousands(in.Risk.DailyBuy, 0), numfmt.Thousands(amount, 0), numfmt.Thousands(r.MaxDailyBuy, 0))
 	}
 	if r.MaxPositionPct > 0 && in.State.Equity > 0 {
 		pct := (in.Risk.HeldValue + amount) / in.State.Equity * 100
 		if pct > r.MaxPositionPct+1e-9 {
-			return fmt.Errorf("买入后 %s 持仓约占总资产 %.1f%%，超过单标的上限 %.1f%%", o.Code, pct, r.MaxPositionPct)
+			return fmt.Errorf("买入后 %s 持仓约占总资产 %.1f%%，超过单标的上限 %.1f%%", in.Risk.label(o.Code), pct, r.MaxPositionPct)
 		}
 	}
 	return nil
+}
+
+// label 是拦截原因里的证券写法：“贵州茅台 600519”；取不到简称时只写代码。
+func (rc RiskContext) label(code string) string { return SecLabel(rc.Name, code) }
+
+// SecLabel 名称在前、代码在后；没有名称时只写代码。
+func SecLabel(name, code string) string {
+	if name == "" || name == code {
+		return code
+	}
+	return name + " " + code
 }
 
 func haltSuffix(r RiskRules) string {

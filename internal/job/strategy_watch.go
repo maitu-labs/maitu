@@ -17,23 +17,20 @@ import (
 type StrategyWatcher struct {
 	runner *Runner
 	dates  chan string
-	send   func(context.Context, notify.Message)
+	missed chan string // 启动检查：只补这天还没发过信号的策略
+	send   func(context.Context, Outgoing)
 }
 
 func NewStrategyWatcher(r *Runner, p *Pusher) *StrategyWatcher {
-	return &StrategyWatcher{runner: r, dates: make(chan string, 1), send: func(ctx context.Context, message notify.Message) {
+	return &StrategyWatcher{runner: r, dates: make(chan string, 1), missed: make(chan string, 1), send: func(ctx context.Context, out Outgoing) {
 		if p == nil {
 			return
 		}
-		channels, err := p.enabledChannels(ctx)
-		if err != nil {
-			log.Printf("策略巡检通知渠道: %v", err)
-			return
+		if out.StrategyID > 0 {
+			out.Message.Link = p.StrategyLink(out.StrategyID)
 		}
-		for _, result := range p.SendTo(ctx, channels, message) {
-			if result.Error != "" {
-				log.Printf("策略巡检通知失败，渠道 ID %d", result.ID)
-			}
+		if _, err := p.Deliver(ctx, out); err != nil {
+			log.Printf("策略巡检通知渠道: %v", err)
 		}
 	}}
 }
@@ -43,6 +40,13 @@ func (w *StrategyWatcher) Run(ctx context.Context, afterEvaluation func(context.
 		select {
 		case <-ctx.Done():
 			return
+		case date := <-w.missed:
+			evalCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+			err := w.evaluateMissed(evalCtx, date)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				log.Printf("启动检查：策略收盘巡检 %s: %v", date, err)
+			}
 		case date := <-w.dates:
 			evalCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 			err := w.Evaluate(evalCtx, date)
@@ -69,7 +73,23 @@ func (w *StrategyWatcher) enqueue(now time.Time) {
 	}
 }
 
+func (w *StrategyWatcher) enqueueMissed(date string) {
+	select {
+	case w.missed <- date:
+	default:
+	}
+}
+
+func (w *StrategyWatcher) evaluateMissed(ctx context.Context, date string) error {
+	return w.evaluate(ctx, date, func(item store.CustomStrategyItem) bool { return missedWatch(item, date) })
+}
+
 func (w *StrategyWatcher) Evaluate(ctx context.Context, date string) error {
+	return w.evaluate(ctx, date, func(store.CustomStrategyItem) bool { return true })
+}
+
+// evaluate 只巡检 want 选中的策略。
+func (w *StrategyWatcher) evaluate(ctx context.Context, date string, want func(store.CustomStrategyItem) bool) error {
 	items, err := w.runner.store.ListCustomStrategies(ctx)
 	if err != nil {
 		return err
@@ -79,8 +99,17 @@ func (w *StrategyWatcher) Evaluate(ctx context.Context, date string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !item.WatchEnabled || (item.Spec.Rotation == nil && item.Spec.Target.IsCrypto()) {
+		if !item.WatchEnabled || !want(item) || (item.Spec.Rotation == nil && item.Spec.Target.IsCrypto()) {
 			continue // 加密策略不参与收盘巡检（开启时已拒绝，这里防御旧数据）
+		}
+		// v7：用到温度、当天分数降级或没算出的先不判断：按不完整的分数推一次，补齐后方向变了又会再推一次。
+		// 补齐重算后会再巡检（finishDailySync 与 followAfterRescore），那时只推最终结果。
+		if gap, err := w.runner.followGap(ctx, customStrategyDef(item), date); err != nil {
+			failures = append(failures, fmt.Errorf("策略 %d: %w", item.ID, err))
+			continue
+		} else if gap.Text != "" {
+			log.Printf("策略收盘巡检 %s：策略 %d 先不判断，%s", date, item.ID, gap.Text)
+			continue
 		}
 		side, summary, err := w.signal(ctx, item, date)
 		if err != nil {
@@ -96,7 +125,8 @@ func (w *StrategyWatcher) Evaluate(ctx context.Context, date string) error {
 			continue
 		}
 		if created && w.send != nil {
-			w.send(ctx, notify.Message{Title: "策略收盘信号 · " + item.Name, Lines: []string{date, summary}})
+			w.send(ctx, Outgoing{Key: fmt.Sprintf("strategy:%d:%s:%s", item.ID, date, side), Category: NotifyStrategy, StrategyID: item.ID,
+				Message: notify.Message{Title: "策略收盘信号 · " + item.Name, Lines: []string{date, summary}}})
 		}
 	}
 	return errors.Join(failures...)

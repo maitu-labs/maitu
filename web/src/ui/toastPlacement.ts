@@ -1,7 +1,8 @@
 // v7 N3：资讯弹出的位置（主人 12-21：“弹出的位置也做成可配置的，比如右上角、右下角”）。可被 node --test 直接导入。
 //
 // 四个位置：底部居中（默认）、右下、右上、左下。悬浮不占文档流（N1）。
-// - 底部居中：N1 已在 5 个页面、1440 与 1280 两种宽度验过不碰受保护区域，不再挪；
+// - 底部居中：N1 已在 5 个页面、1440 与 1280 两种宽度验过不碰受保护区域，不左右挪；只有今日页最下面的“涨跌榜”折叠条
+//   （TOAST_LIFT_SELECTORS）会被盖住，碰到时整摞往上挪到它上面（v9 L13-A，v7 终审 P2-10）；
 // - 三个角（v7 N3 修复，主人 12-21 晚：“已经调整成右下了，但在看盘页看加密货币时它在正下方弹出来了”）：
 //   用户选的角一定被尊重，任何页面都不再退回底部居中。在所选的角里按顺序找位置：
 //     1. 原位；2. 同一侧半屏内横向让开（靠右的往左、靠左的往右）；3. 同一角纵向让开（底部的往上挪到挡住它的区域之上，
@@ -32,6 +33,8 @@ export const TOAST_CRITICAL_SELECTORS = [
 export const TOAST_SOFT_SELECTORS = [
   '.mt-page-header-actions', '.wtabs', '.wtabs-search', '.term-bottom-head', '[data-ux-block="breadth"]', '[data-notify-avoid]',
 ]
+/** 底部居中也要让开的（只往上挪）：今日页“涨跌榜”折叠条那一行，不含展开后的榜单。 */
+export const TOAST_LIFT_SELECTORS = ['.today-rank > .panel-head']
 /** 全部受保护区域（关键 + 次要）。 */
 export const TOAST_AVOID_SELECTORS = [...TOAST_CRITICAL_SELECTORS, ...TOAST_SOFT_SELECTORS]
 
@@ -47,7 +50,7 @@ export function stackBox(position: ToastPosition, viewport: { width: number; hei
   if (position === 'bottom-center') {
     const w = Math.min(480, W - 2 * TOAST_EDGE)
     const left = (W - w) / 2
-    return { left, right: left + w, top: H - TOAST_EDGE - height, bottom: H - TOAST_EDGE }
+    return { left, right: left + w, top: H - TOAST_EDGE - height - lift, bottom: H - TOAST_EDGE - lift }
   }
   const w = cornerWidth(W)
   const top = position === 'right-top' ? TOAST_TOP + lift : H - TOAST_EDGE - height - lift
@@ -103,12 +106,21 @@ function findSpot(position: ToastPosition, viewport: { width: number; height: nu
   return null
 }
 
+/** 底部居中往上挪多少才不碰 under；挪到屏幕上半边就不挪了（折叠条已经滚到中间，盖不住多久）。 */
+function liftAbove(viewport: { width: number; height: number }, height: number, under: readonly Box[]): number {
+  const hits = under.filter(b => overlaps(stackBox('bottom-center', viewport, height), b))
+  if (hits.length === 0) return 0
+  const lift = viewport.height - TOAST_EDGE - (Math.min(...hits.map(b => b.top)) - 8)
+  return stackBox('bottom-center', viewport, height, 0, lift).top >= viewport.height / 2 ? lift : 0
+}
+
 /**
  * 算出这一摞放在哪（三个角不再退回底部居中）：先避开全部受保护区域（critical + soft）找；找不到只避开关键区域找；
  * 还找不到就留在原角（covers = 'critical'）。avoid 只传视口里看得见的区域。
  */
-export function placeStack(position: ToastPosition, viewport: { width: number; height: number }, height: number, critical: readonly Box[], soft: readonly Box[] = []): Placement {
-  if (position === 'bottom-center' || viewport.width < TOAST_NARROW_PX) return { position, inset: 0, lift: 0, covers: 'none' }
+export function placeStack(position: ToastPosition, viewport: { width: number; height: number }, height: number, critical: readonly Box[], soft: readonly Box[] = [], under: readonly Box[] = []): Placement {
+  if (viewport.width < TOAST_NARROW_PX) return { position, inset: 0, lift: 0, covers: 'none' }
+  if (position === 'bottom-center') return { position, inset: 0, lift: liftAbove(viewport, height, under), covers: 'none' }
   const all = findSpot(position, viewport, height, [...critical, ...soft])
   if (all) return { position, ...all, covers: 'none' }
   const keyOnly = findSpot(position, viewport, height, critical)
@@ -150,6 +162,6 @@ export function fullStackHeight(count: number): number {
  * 整摞横移或退回底部居中，用户正要点的那条会跳开。按满摞算后，同一页面、同一窗口大小下位置只有一个结果，
  * 来几条都在同一个地方堆；窗口大小变化和换页时才重算。
  */
-export function placeFullStack(position: ToastPosition, viewport: { width: number; height: number }, max: number, critical: readonly Box[], soft: readonly Box[] = []): Placement {
-  return placeStack(position, viewport, fullStackHeight(effectiveToastMax(position, max)), critical, soft)
+export function placeFullStack(position: ToastPosition, viewport: { width: number; height: number }, max: number, critical: readonly Box[], soft: readonly Box[] = [], under: readonly Box[] = []): Placement {
+  return placeStack(position, viewport, fullStackHeight(effectiveToastMax(position, max)), critical, soft, under)
 }

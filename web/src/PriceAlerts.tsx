@@ -5,6 +5,8 @@ import { usAlertWatchApi } from './api/endpoints'
 import { useLiveStream } from './hooks/useLiveStream'
 import { useToast } from './ui/Feedback'
 import { useSystemNotifier } from './hooks/useSystemNotifier'
+import { usePushFailureNotice } from './hooks/usePushFailureNotice'
+import { useNotifyStatus } from './hooks/useNotifyStatus'
 import { alertNoticeContent } from './systemNotify'
 import { alertJumpLabel } from './alertNotify'
 import { ErrorBoundary } from './ui/ErrorBoundary'
@@ -13,6 +15,7 @@ import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './com
 import { mergeWatchSnapshot, missedAlertLogs, watchSnapshot } from './priceAlertsModel'
 import { ErrorState, LoadingState } from './ui/StateViews'
 import { SecName } from './ui/SecName'
+import { ChannelHint } from './ui/ChannelHint'
 import { HoverTip } from './ui/Term'
 import { hashHref } from './ui/stateViewsModel'
 import { quoteKey, useQuoteFeed, useQuoteSnap, type QuoteSnap } from './hooks/quoteStore'
@@ -77,7 +80,7 @@ type QuoteTargetRef = { kind: AlertTarget['kind']; code: string }
 /** 行情快照 → 告警用的现价。快照的 changePct 是比率，这里换成百分数；昨收缺失时涨跌幅算不出。 */
 function snapQuote(snap: QuoteSnap | undefined): AlertQuote | undefined {
   if (!snap || !(snap.price > 0)) return undefined
-  return { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct * 100 : null, trading: snap.trading, time: snap.time }
+  return { price: snap.price, changePct: snap.preClose > 0 ? snap.changePct * 100 : null, trading: snap.trading, time: snap.time, halted: snap.halted }
 }
 
 /**
@@ -163,7 +166,7 @@ function useRuleQuotes(targets: QuoteTargetRef[]): Record<string, AlertQuote> {
     for (const t of cn) {
       const q = res[t.code]
       // 这个接口的 changePct 是比率，换成百分数。
-      if (q && q.price > 0) next[`${t.kind}:${t.code}`] = { price: q.price, changePct: q.changePct * 100, trading: q.trading, time: q.time }
+      if (q && q.price > 0) next[`${t.kind}:${t.code}`] = { price: q.price, changePct: q.changePct * 100, trading: q.trading, time: q.time, halted: q.halted }
     }
     setQuotes(next)
   }, cn.length ? 30_000 : null, { immediate: true, key })
@@ -195,7 +198,7 @@ function RuleDistance({ rule, quote }: { rule: PriceAlert; quote: AlertQuote | u
   return <div className="text-xs" data-alert-part="distance">
     {/* 规则表的现价批量取、约 30 秒一次，不是看盘页那条推流（v7-W3 评审第 3 条）。 */}
     <HoverTip tip={`约 30 秒刷新一次${quote.time ? `，行情时间 ${quote.time.slice(-8)}` : ''}`}><span className="mono" {...(rule.metric === 'price' ? livePriceAttrs(rule, quote.price) : {})}>{d.current}</span></HoverTip>
-    <span className="muted"> · </span>{d.tip ? <HoverTip tip={d.tip} className={`mono ${tone}`}>{d.distance}</HoverTip> : <span className={`mono ${tone}`}>{d.distance}</span>}
+    {d.distance && <span className="muted"> · </span>}{d.tip ? <HoverTip tip={d.tip} className={`mono ${tone}`}>{d.distance}</HoverTip> : <span className={`mono ${tone}`}>{d.distance}</span>}
   </div>
 }
 
@@ -213,9 +216,9 @@ function AlertTargetName({ kind, code, name }: { kind: string; code: string; nam
   return <SecName code={code} name={name} kind={kind} href={href} className="font-semibold" />
 }
 
-/** 触发记录的文字：服务端写成“600519 贵州茅台，价格 …”，名称已经在行首单独写了，去掉重复的前缀。 */
+/** 触发记录的文字：服务端写成“贵州茅台 600519，价格 …”（旧记录代码在前），名称已经在行首单独写了，去掉重复的前缀。 */
 function logDetail(item: PriceAlertLog): string {
-  for (const prefix of [`${item.code} ${item.name}，`, `${item.code} ，`, `${item.code}，`]) {
+  for (const prefix of [`${item.name} ${item.code}，`, `${item.code} ${item.name}，`, `${item.code} ，`, `${item.code}，`]) {
     if (item.message.startsWith(prefix)) return item.message.slice(prefix.length)
   }
   return item.message
@@ -378,6 +381,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
         </div>
         <p className="muted m-0 text-xs">首次取值建立基线，穿越阈值时触发。{metric === 'pe_pct' || metric === 'rsi14' ? '收盘同步后检查。' : kind === 'crypto' ? '涨跌幅使用交易对的 24 小时变化。' : kind === 'us' ? (metric === 'change_pct' ? '涨跌幅相对上一个常规时段收盘。' : '') : '在 A 股交易时段检查。'}</p>
         {kind === 'us' && <p className="m-0 text-xs text-[var(--ink-2)]" data-alert-part="us-session">{US_SESSION_NOTE}</p>}
+        <ChannelHint feature="alert" />
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={target ? onClose : () => { setCreating(false); setError('') }}>取消</button>
           <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? '保存中…' : '保存告警'}</button>
@@ -389,6 +393,7 @@ function AlertManager({ target, onClose, recent, watchStatuses = [], startWithFo
           </div>
           <button type="button" className="btn" disabled={loading} onClick={() => startEdit(null)}><BellPlus className="h-4 w-4" /> 新建告警</button>
         </div>
+        <ChannelHint feature="alert" />
         {loading ? <LoadingState inline label="正在读取告警…" className="px-3 py-3" /> : section === 'rules' ? (
           items.length === 0 ? <p className="muted text-sm">还没有盯盘告警。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">
             {items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
@@ -536,6 +541,8 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
   const toast = useToast()
   // v7 N2：告警触发的提示可点进该证券的看盘页（加密进行情页）；系统通知开着时也走系统通知（与资讯同一个开关、同一套多标签页去重）。
   const sys = useSystemNotifier()
+  // 外壳先把推送渠道状态读进共享缓存（首屏由 bootstrap 预置），打开设告警弹窗时提示立即出现，不会晚一拍。
+  useNotifyStatus()
   const announce = (entry: PriceAlertLog, live: boolean) => {
     const href = alertTargetHref(entry.kind, entry.code)
     toast.info(entry.message, href ? { action: { label: alertJumpLabel(entry.kind), onClick: () => { location.hash = href } }, durationMs: 8000 } : undefined)
@@ -558,7 +565,10 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
   // P9-B1：告警流挂在全局单连接上，切页重建连接存在短暂空窗（alerts 无快照回放）。
   // 非首次（重新）连接后补拉监控状态与最近触发日志，补齐空窗内漏推的告警。
   const lastLogId = useRef(0)
+  // 外发（机器人）最终没发出去的提示：连上时查一次，之后收到 notify_failed 再查。
+  const checkPushFailures = usePushFailureNotice()
   const refillAlerts = (first: boolean) => {
+    checkPushFailures()
     if (first) {
       if (lastLogId.current === 0) api.priceAlertLogs(1).then((items) => { lastLogId.current = Math.max(lastLogId.current, items[0]?.id ?? 0) }, () => {})
       return
@@ -573,12 +583,13 @@ export function AlertCenter({ createOpen, createTarget, onCreateClose }: { creat
       for (const entry of missed.slice(-3)) announce(entry, false)
     }, () => {})
   }
-  useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus }>('alerts', {
+  useLiveStream<{ alert_triggered: PriceAlertLog; alert_watch_paused: AlertWatchStatus; alert_watch_resumed: AlertWatchStatus; notify_failed: unknown }>('alerts', {
     alert_triggered: (entry) => {
       lastLogId.current = Math.max(lastLogId.current, entry.id)
       updateAlertFeed((current) => ({ ...current, recent: entry, unread: bumpUnread(current) }))
       announce(entry, true)
     },
+    notify_failed: () => checkPushFailures(true),
     alert_watch_paused: (status) => {
       watchStatusEvents.current.add(status.topic)
       updateAlertFeed((current) => ({ ...current, watchStatuses: { ...current.watchStatuses, [status.topic]: status }, unread: bumpUnread(current) }))
