@@ -103,8 +103,10 @@ export type StatusCapsuleInput = {
 }
 
 export type StatusCapsuleView = {
-  /** 胶囊正文：“休市 10:39”。 */
+  /** 胶囊正文：“休市”，还没读到市场状态时为空。 */
   text: string
+  /** 正文后面的时刻：“10:39”；手机宽度不显示（shell.css）。 */
+  clock: string
   /** 异常小标签：“4 异常”；没有异常时为空。 */
   warn: string
   warnTone: 'warn' | 'bad' | ''
@@ -117,7 +119,6 @@ export type StatusCapsuleView = {
  * 数字全部来自接口：市场状态 /api/market/status，异常数 /api/data/health，任务 /api/jobs。
  */
 export function statusCapsuleView(input: StatusCapsuleInput): StatusCapsuleView {
-  const market = input.marketLabel ? `${input.marketLabel} ${input.clock}` : input.clock
   const warn = input.problems > 0 ? `${input.problems} 异常` : input.healthFailed ? '状态未知' : ''
   const warnTone: StatusCapsuleView['warnTone'] = input.problems > 0 ? (input.critical ? 'bad' : 'warn') : input.healthFailed ? 'warn' : ''
   const parts = [input.marketLabel ? `A 股${input.marketLabel}，北京时间 ${input.clock}` : `北京时间 ${input.clock}`]
@@ -126,7 +127,7 @@ export function statusCapsuleView(input: StatusCapsuleInput): StatusCapsuleView 
   else if (input.initializing) parts.push('数据首次初始化中')
   else parts.push('数据正常')
   if (input.job) parts.push(`后台任务：${input.job.phase}${input.job.progress ? ` ${input.job.progress}` : ''}`)
-  return { text: market, warn, warnTone, label: `${parts.join('；')}。点开看详情与修复` }
+  return { text: input.marketLabel ?? '', clock: input.clock, warn, warnTone, label: `${parts.join('；')}。点开看详情与修复` }
 }
 
 export type MessageTab = 'news' | 'alerts'
