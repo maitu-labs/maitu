@@ -39,7 +39,7 @@ func TestPingWhileBusy(t *testing.T) {
 func TestPingReportsBrokenFile(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing.db")
-	if err := pingSQLiteFile(context.Background(), missing); err == nil {
+	if err := pingSQLiteFile(context.Background(), missing, time.Second); err == nil {
 		t.Error("文件不存在时应报错")
 	}
 	if ok, _ := fileExists(missing); ok {
@@ -49,7 +49,7 @@ func TestPingReportsBrokenFile(t *testing.T) {
 	if err := os.WriteFile(broken, []byte("这不是一个数据库文件，只是一段够长的文字，用来冒充损坏的文件头。这不是一个数据库文件。"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := pingSQLiteFile(context.Background(), broken); err == nil {
+	if err := pingSQLiteFile(context.Background(), broken, time.Second); err == nil {
 		t.Error("文件损坏时应报错")
 	}
 	s := openTemp(t)
@@ -59,5 +59,22 @@ func TestPingReportsBrokenFile(t *testing.T) {
 	s.path = broken
 	if err := s.Ping(context.Background()); err == nil {
 		t.Error("有一个库坏了，整体应报错")
+	}
+}
+
+// 规定时间内没读完算忙，不算坏；文件不在仍然报错。
+func TestPingTimeoutIsBusy(t *testing.T) {
+	s := openTemp(t)
+	if err := pingSQLiteFile(context.Background(), s.path, time.Nanosecond); err != nil {
+		t.Errorf("超时应算忙：%v", err)
+	}
+	if err := pingSQLiteFile(context.Background(), s.path+".none", time.Nanosecond); err == nil {
+		t.Error("文件不在时，再急也要报错")
+	}
+	if err := s.duck.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Ping(context.Background()); err == nil {
+		t.Error("连接已关闭时应报错")
 	}
 }

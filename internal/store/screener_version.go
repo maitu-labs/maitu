@@ -16,8 +16,12 @@ const (
 	screenerHistoryDays = 30
 )
 
-// bumpScreenerDataVersion 在写入选股用到的数据后调用。minDay 是这批数据里最早的日期（YYYYMMDD），说不清时传 0，按改动了历史处理。
+// bumpScreenerDataVersion 在行情库提交之后调用。两个库没法放进同一个事务，所以不跟着请求或同步任务取消：
+// 数据已经写进去了，版本号没加的话，按版本缓存的结果（选股快照、因子研究）会一直是旧的。
+// minDay 是这批数据里最早的日期（YYYYMMDD），说不清时传 0，按改动了历史处理。
 func (s *Store) bumpScreenerDataVersion(ctx context.Context, minDay int) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

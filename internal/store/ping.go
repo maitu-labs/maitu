@@ -5,20 +5,22 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// pingTimeout 是探测一个库的上限：三个库依次探测，合计要小于容器健康检查的 5 秒。
+// pingTimeout 是探测一个库的上限。三个库同时探测，合计也在这个时间上下，小于 /healthz 处理函数的 3 秒和容器健康检查的 5 秒。
 const pingTimeout = time.Second
 
-// Ping 检查三个库还能不能用。库忙（长查询、长写入占着连接）不算坏：普通版的 SQLite 文件另开一个连接去读文件头，
-// 不和业务查询排队；DuckDB 与内存库共用连接池，池子占满时按“忙”处理。文件打不开、损坏时返回错误。
+// Ping 检查三个库还能不能用。库忙不算坏：普通版的 SQLite 文件另开一个连接去读表清单，不和业务查询排队，磁盘太忙没读完也算忙；
+// DuckDB 与内存库共用连接池，池子占满时按“忙”处理。连接已关闭、文件不在、打不开或损坏时返回错误。
 func (s *Store) Ping(ctx context.Context) error {
-	for _, d := range []struct {
+	dbs := []struct {
 		name, path string
 		db         *sql.DB
 		sqlite     bool
@@ -26,27 +28,54 @@ func (s *Store) Ping(ctx context.Context) error {
 		{"mt.db", s.path, s.db, true},
 		{"market", s.duckPath, s.duck, !duckDialect()},
 		{"tick", s.tickPath, s.tick, !duckDialect()},
-	} {
-		wait := pingTimeout
-		onFile := d.sqlite && !isMemoryPath(d.path)
-		if onFile {
-			wait = 100 * time.Millisecond // 只看连接池有没有关掉；能不能读由下面的独立连接判断，不在这里排队
-		}
-		err := pingPool(ctx, d.db, wait)
-		if err == nil && onFile {
-			err = pingSQLiteFile(ctx, d.path)
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", d.name, err)
-		}
 	}
-	return nil
+	errs := make([]error, len(dbs))
+	var wg sync.WaitGroup
+	for i, d := range dbs {
+		wg.Go(func() {
+			var err error
+			if d.sqlite && !isMemoryPath(d.path) {
+				// 先看连接池有没有关掉（关了立刻报错；忙就不等），再用独立的连接读文件。
+				if err = pingPool(ctx, d.db, 50*time.Millisecond); err == nil {
+					err = pingSQLiteFile(ctx, d.path, pingTimeout)
+				}
+			} else {
+				err = pingPool(ctx, d.db, pingTimeout)
+			}
+			if err != nil {
+				errs[i] = fmt.Errorf("%s: %w", d.name, err)
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
-// pingSQLiteFile 用一个临时连接打开文件并读一次表清单。mode=rw：文件不在时报错，不会新建空库。
-func pingSQLiteFile(ctx context.Context, path string) error {
-	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
-	defer cancel()
+// pingSQLiteFile 用一个临时连接打开文件并读一次表清单，最多等 wait；没等到结果算忙，返回 nil。
+func pingSQLiteFile(ctx context.Context, path string, wait time.Duration) error {
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	done := make(chan error, 1)
+	// 放在单独的 goroutine 里：卡在读盘上的调用不响应取消，不能让健康检查跟着一起等。
+	go func() {
+		defer cancel()
+		done <- readSQLiteSchema(ctx, path)
+	}()
+	select {
+	case err := <-done:
+		if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil // 到点才返回的错误是被打断的，不是文件坏了
+		}
+		return err
+	case <-time.After(wait):
+		return nil
+	}
+}
+
+// readSQLiteSchema：mode=rw，文件不在时报错，不会新建空库；被别的连接锁住不算错。
+func readSQLiteSchema(ctx context.Context, path string) error {
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=rw&_pragma=query_only(1)")
 	if err != nil {
 		return err
