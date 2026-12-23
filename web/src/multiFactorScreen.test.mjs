@@ -39,5 +39,8 @@ test('行业 / 板块 / 自选 / 关键字按当前值筛选，需要提示后�
   assert.equal(screenUsesCurrentState({ peMax: 20, mvMin: 50 }), false)
   assert.equal(screenUsesCurrentState({ industry: '880471' }), true)
   assert.equal(screenUsesCurrentState({ watched: true }), true)
+  assert.equal(screenUsesCurrentState({ exclude: '881385' }), true)
+  assert.deepEqual(describeScreen({ exclude: '881385,881417' }, { 881385: '银行' }).map((c) => c.label), ['不含 银行、881417'])
+  assert.deepEqual(screenFromScreenerFilter({ exclude: '881385', mvMin: '50' }), { exclude: '881385', mvMin: 50 })
   assert.equal(screenUsesCurrentState(undefined), false)
 })

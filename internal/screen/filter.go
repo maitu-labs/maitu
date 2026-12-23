@@ -48,7 +48,9 @@ type Filter struct {
 	Board            string   `json:"board,omitempty"`      // 通达信行业 / 概念板块代码或名称
 	IndustryPEPctMax *float64 `json:"industryPePctMax,omitempty"`
 	Prefix           string   `json:"prefix,omitempty"` // 代码前缀，多个用逗号分隔（如 00 或 000,002）
-	Market           string   `json:"market,omitempty"` // 上市板块：main 主板 / chinext 创业板 / star 科创板 / bse 北交所，多个用逗号分隔
+	// Exclude 是要去掉的行业 / 概念（代码或名称，多个用逗号分隔）：先按其他条件取，再去掉这些；没有行业信息的股票保留。
+	Exclude string `json:"exclude,omitempty"`
+	Market  string `json:"market,omitempty"` // 上市板块：main 主板 / chinext 创业板 / star 科创板 / bse 北交所，多个用逗号分隔
 }
 
 // Market 是一个上市板块的取值与名称。
@@ -56,6 +58,9 @@ type Market struct{ Key, Label string }
 
 // Markets 是上市板块的全部取值（与 datasource.ListingBoard 一致）。
 var Markets = []Market{{"main", "主板"}, {"chinext", "创业板"}, {"star", "科创板"}, {"bse", "北交所"}}
+
+// MaxExclude 是一次最多排除几个行业或概念。
+const MaxExclude = 20
 
 // SplitList 拆开逗号分隔的多个取值（全角逗号、顿号、空白也算分隔）。
 func SplitList(s string) []string {
@@ -73,6 +78,7 @@ func FromQuery(q url.Values) Filter {
 		Board:      strings.TrimSpace(q.Get("board")),
 		Prefix:     strings.TrimSpace(q.Get("prefix")),
 		Market:     strings.TrimSpace(q.Get("market")),
+		Exclude:    strings.TrimSpace(q.Get("exclude")),
 	}
 	for key, dst := range f.numbers() {
 		*dst = optFloat(q.Get(key))
@@ -110,7 +116,7 @@ func (f *Filter) Active() bool {
 	if f == nil {
 		return false
 	}
-	if f.Q != "" || f.AboveMA200 != "" || f.Watched || f.Industry != "" || f.Board != "" || f.Prefix != "" || f.Market != "" {
+	if f.Q != "" || f.AboveMA200 != "" || f.Watched || f.Industry != "" || f.Board != "" || f.Prefix != "" || f.Market != "" || f.Exclude != "" {
 		return true
 	}
 	for _, p := range f.numbers() {
@@ -124,7 +130,7 @@ func (f *Filter) Active() bool {
 // UsesCurrentState 报告条件是否依赖只有当前值的数据（行业 / 板块成分、自选清单、名称关键字），
 // 历史截面上按当前值筛选，存在后视偏差。
 func (f *Filter) UsesCurrentState() bool {
-	return f != nil && (f.Q != "" || f.Watched || f.Industry != "" || f.Board != "" || f.IndustryPEPctMax != nil)
+	return f != nil && (f.Q != "" || f.Watched || f.Industry != "" || f.Board != "" || f.Exclude != "" || f.IndustryPEPctMax != nil)
 }
 
 // Validate 校验取值范围并去掉首尾空白（严格校验，供回测与 MCP 使用；选股页查询参数走宽松的 FromQuery）。
@@ -161,6 +167,15 @@ func (f *Filter) Check() error {
 	for _, p := range prefixes {
 		if len(p) > 6 || strings.Trim(p, "0123456789") != "" {
 			return errors.New("代码前缀须为 1–6 位数字，例如 00 或 600")
+		}
+	}
+	excluded := SplitList(f.Exclude)
+	if len(excluded) > MaxExclude {
+		return errors.New("排除的行业或概念最多 " + strconv.Itoa(MaxExclude) + " 个")
+	}
+	for _, name := range excluded {
+		if utf8.RuneCountInString(name) > 30 {
+			return errors.New("排除的行业或概念名称过长")
 		}
 	}
 	for _, key := range SplitList(f.Market) {

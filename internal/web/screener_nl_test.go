@@ -271,6 +271,7 @@ func TestNLWhitelistMatchesScreenFromQuery(t *testing.T) {
 	q.Set("kind", "stock")
 	q.Set("prefix", "00")
 	q.Set("market", "main")
+	q.Set("exclude", "银行")
 	f := screen.FromQuery(q)
 	raw, _ := json.Marshal(f)
 	var parsed map[string]any

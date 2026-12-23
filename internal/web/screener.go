@@ -91,8 +91,9 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	res, err := s.runScreen(ctx, filter, asOfReq, refresh)
 	if err != nil {
 		var notFound *store.BoardNotFoundError
-		if errors.As(err, &notFound) {
-			writeErr(w, http.StatusBadRequest, notFound.Error())
+		var unknown *store.ExcludeNotFoundError
+		if errors.As(err, &notFound) || errors.As(err, &unknown) {
+			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -166,6 +167,9 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		response["neutralFactors"] = neutralFactors
 	}
 	response["industryCoverage"] = res.IndustryCount
+	if len(res.Excluded) > 0 {
+		response["excluded"], response["noIndustry"] = res.Excluded, res.NoIndustry
+	}
 	if len(res.NoData) > 0 {
 		response["noDataMarkets"] = res.NoData
 	}

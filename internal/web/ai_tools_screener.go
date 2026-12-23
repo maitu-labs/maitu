@@ -107,7 +107,7 @@ var aiScreenColumns = []aiScreenColumn{
 	numColumn("近20日(%)", func(r store.ScreenerRow) *float64 { return r.Ret20 }, 100, 1, "ret20"),
 	numColumn("近60日(%)", func(r store.ScreenerRow) *float64 { return r.Ret60 }, 100, 1, "ret60"),
 	numColumn("相对MA200(%)", func(r store.ScreenerRow) *float64 { return r.DistMA200 }, 100, 1, "distMa200", "aboveMa200"),
-	{label: "行业", keys: []string{"industry", "board"}, value: func(r store.ScreenerRow) any { return r.Industry }},
+	{label: "行业", keys: []string{"industry", "board", "exclude"}, value: func(r store.ScreenerRow) any { return r.Industry }},
 }
 
 // aiScreenResult 的字段顺序就是给模型看的顺序：先写共几只、给了几只，再给名单。
@@ -170,8 +170,9 @@ func (b aiToolBackend) QueryScreener(ctx context.Context, q tools.ScreenerQuery)
 		var err error
 		if res, err = s.runScreen(ctx, filter, "", false); err != nil {
 			var notFound *store.BoardNotFoundError
-			if errors.As(err, &notFound) {
-				return nil, &tools.UserError{Msg: notFound.Error()}
+			var unknown *store.ExcludeNotFoundError
+			if errors.As(err, &notFound) || errors.As(err, &unknown) {
+				return nil, &tools.UserError{Msg: err.Error()}
 			}
 			return nil, err
 		}
@@ -225,6 +226,17 @@ func buildAIScreenResult(res *screenResult, page []store.ScreenerRow, q tools.Sc
 	total := len(res.Matched)
 	out := aiScreenResult{Total: total, Offset: q.Offset, PriceBasis: pricingText(res.Pricing), PriceTime: res.Pricing.At,
 		NoTrade: res.Pricing.NoTrade, Universe: res.Universe, Notes: notes, Rows: [][]any{}}
+	if len(res.Excluded) > 0 {
+		names := make([]string, len(res.Excluded))
+		for i, b := range res.Excluded {
+			names[i] = b.Name
+		}
+		note := "已排除：" + strings.Join(names, "、")
+		if res.NoIndustry > 0 {
+			note += fmt.Sprintf("；有 %d 只没有行业信息，已保留", res.NoIndustry)
+		}
+		out.Notes = append(out.Notes, note)
+	}
 	for _, label := range res.NoData {
 		out.Notes = append(out.Notes, "本地没有"+label+"股票的日线，这个板块筛不了，0 只不代表没有")
 	}

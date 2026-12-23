@@ -65,7 +65,7 @@ var nlNumberKeys = map[string][2]float64{
 }
 
 // nlTextKeys 是允许输出的非数值条件。
-var nlTextKeys = map[string]bool{"kind": true, "aboveMa200": true, "watched": true, "industry": true, "board": true, "prefix": true, "market": true}
+var nlTextKeys = map[string]bool{"kind": true, "aboveMa200": true, "watched": true, "industry": true, "board": true, "prefix": true, "market": true, "exclude": true}
 
 // nlKeyLabel 是条件的白话名（“我理解的是”与忽略提示用）。
 var nlKeyLabel = map[string]string{
@@ -73,7 +73,7 @@ var nlKeyLabel = map[string]string{
 	"industryPePctMax": "行业内PE分位", "mvMin": "总市值", "mvMax": "总市值", "amtMin": "成交额", "ret20Min": "近20日涨跌",
 	"ret20Max": "近20日涨跌", "roeMin": "ROE", "divYieldMin": "股息率", "profitYoYMin": "净利润同比", "debtRatioMax": "负债率",
 	"priceMin": "价格", "priceMax": "价格", "chgMin": "当日涨跌", "chgMax": "当日涨跌", "turnoverMin": "换手率", "turnoverMax": "换手率",
-	"amtMax": "成交额", "prefix": "代码开头", "market": "上市板块",
+	"amtMax": "成交额", "prefix": "代码开头", "market": "上市板块", "exclude": "排除行业",
 	"vol20Max": "20日年化波动", "kind": "证券类别", "aboveMa200": "200日均线", "watched": "只看自选", "industry": "行业", "board": "板块",
 }
 
@@ -117,7 +117,10 @@ type screenerNLResult struct {
 // ---- 文本规范化 ----
 
 // nlNormalize 全角转半角、统一破折号、小写、去空白，把中文数字换成阿拉伯数字（只换紧跟单位或量词的数字）。
-func nlNormalize(text string) string {
+func nlNormalize(text string) string { return nlNormalizeText(text, false) }
+
+// nlNormalizeText：keepList 时顿号原样保留（与逗号同长，两种结果逐字节对齐），用来区分并列与断句。
+func nlNormalizeText(text string, keepList bool) string {
 	var b strings.Builder
 	for _, r := range text {
 		if r >= 0xFF01 && r <= 0xFF5E { // 全角 ASCII（含 ％（）～－，）
@@ -128,7 +131,11 @@ func nlNormalize(text string) string {
 		switch r {
 		case '—', '–', '−':
 			r = '-'
-		case '。', '；', ';', '!', '?', ',', '、':
+		case '、':
+			if !keepList {
+				r = '，'
+			}
+		case '。', '；', ';', '!', '?', ',':
 			r = '，'
 		}
 		if unicode.IsSpace(r) {
@@ -386,13 +393,13 @@ var nlUnsupported = []struct {
 }{
 	// 其他以元计的说法（每股收益、分红、目标价等）不是股价，带数字一起忽略。
 	{regexp.MustCompile(`(?:每股(?:收益|盈利|净资产|分红|股利|派息|现金流|未分配利润|公积金)?|收益|盈利|净资产|分红|派息|派现|股息|股利|eps|(?:目标|发行|行权|成本|转股|增发|定增|回购|买入|建议|合理|涨停|跌停|开盘|最高|最低)(?:股价|价格|价)|均价|昨收)(?:的)?(?:在|约|大约|大概|为|是|要)*(?:` + nlGE + `|` + nlLE + `)?` + nlNum + `(?:(?:元|块)?(?:到|至|-|~)` + nlNum + `)?(?:元|块)钱?(?:左右|上下|附近|之间|` + nlGE + `|` + nlLE + `)*`), "选股页只能按股价筛，这项暂不支持，已忽略"},
-	{regexp.MustCompile(`(?:剔除|排除|去掉|不要|非)\s*\*?st(?:股)?|\*?st股?`), "选股页暂不支持按 ST 过滤（多因子回测里可以剔除 ST），已忽略"},
+
 	{regexp.MustCompile(`(?:近|最近|过去)?(?:(?:[2-9]|1[0-9]|[3-9][0-9]|[1-9][0-9]{2,})(?:个)?(?:交易日|日|天)|(?:[2-9]|1[0-2])个?月|(?:1|半|[2-9])年|(?:1|[2-9])?周)(?:内|以来|里|来)?(?:的)?(?:涨跌幅|涨跌|涨幅|跌幅|涨了|跌了|上涨|下跌|没怎么跌|没跌|大涨|大跌)(?:在)?(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:(?:到|至|-|~)` + nlNum + nlUnit + `(?:之间)?)?(?:` + nlGE + `|` + nlLE + `)?)?`), "涨跌条件只支持近 20 个交易日，已忽略"},
 	{regexp.MustCompile(`(?:量比|市销率|peg|毛利率|营收增速|营业收入|现金流|北向|主力|资金流入|机构持仓|分析师)(?:(?:` + nlGE + `|` + nlLE + `)?` + nlNum + nlUnit + `(?:` + nlGE + `|` + nlLE + `)?)?`), "选股页还没有这项数据，暂不支持，已忽略"},
 }
 
 // nlFiller 是可以忽略的连接词与客套话。
-var nlFiller = regexp.MustCompile(`^(?:的|股票|个股|公司|标的|股|a股|找出?|帮我|请|麻烦|筛选?出?|选出?|挑出?|给我|一下|一些|几只|哪些|有|和|跟|与|及|并且|而且|同时|以及|还要|还得|要求|需要|要|是|在|里|中|其中|并|且|再|都|也|那些|这些|看看|列出|推荐)+$`)
+var nlFiller = regexp.MustCompile(`^(?:的|股票|个股|公司|标的|股|a股|找出?|帮我|请|麻烦|筛选?出?|选出?|挑出?|给我|一下|一些|几只|哪些|有|和|跟|与|及|并且|而且|同时|以及|还要|还得|要求|需要|要|是|在|里|中|其中|并|且|再|都|也|那些|这些|看看|看|特别|有没有|了|我|但是?|不过|把|想|其他|其它|里面|列出|推荐)+$`)
 
 // nlParser 保存一次解析的中间状态。
 type nlParser struct {
@@ -521,6 +528,9 @@ func (p *nlParser) parseMetrics() {
 				return p.text[loc[2*i]:loc[2*i+1]]
 			}
 			phrase := p.text[loc[0]:loc[1]]
+			if p.ignoreNegated(loc[0], loc[1]) {
+				continue
+			}
 			cmp := nlCmp(g(2))
 			if cmp == 0 {
 				cmp = nlCmp(g(7))
@@ -546,6 +556,9 @@ func (p *nlParser) parseMetrics() {
 			}
 			g := func(i int) string { return p.text[loc[2*i]:loc[2*i+1]] }
 			phrase := p.text[loc[0]:loc[1]]
+			if p.ignoreNegated(loc[0], loc[1]) {
+				continue
+			}
 			v1, _ := nlParseFloat(g(1))
 			if !p.applyMetric(mr.metric, g(4), phrase, nlCmp(g(3)), v1, g(2), nil, "") {
 				p.consume(loc[8], loc[9])
@@ -569,11 +582,29 @@ func (p *nlParser) parseUnsupported() {
 	}
 }
 
+// ignoreNegated：“不要小盘股”“不要市盈率大于 50 的”不能按没有“不要”理解，列为已忽略。
+func (p *nlParser) ignoreNegated(start, end int) bool {
+	word, not := p.negatedAt(start)
+	if not {
+		p.ignored = append(p.ignored, nlIgnored{Text: word + p.text[start:end], Reason: "暂不支持排除这类条件，已忽略；可以直接说想要的范围"})
+		p.consume(start, end) // 否定词留着：后面并列的说法也是不要（“不要小盘股和银行”）
+	}
+	return not
+}
+
 func (p *nlParser) parseVague() {
 	for _, v := range nlVagues {
 		for _, loc := range v.re.FindAllStringIndex(p.text, -1) {
 			phrase := p.text[loc[0]:loc[1]]
 			if strings.ContainsRune(phrase, 0) {
+				continue
+			}
+			if v.values["kind"] == "fund" {
+				if _, not := p.negatedAt(loc[0]); not { // “不要 ETF”：本来就只选股票
+					p.consume(loc[0], loc[1])
+					continue
+				}
+			} else if p.ignoreNegated(loc[0], loc[1]) {
 				continue
 			}
 			keys := make([]string, 0, len(v.values))
@@ -589,31 +620,6 @@ func (p *nlParser) parseVague() {
 			p.consume(loc[0], loc[1])
 		}
 	}
-}
-
-// nlIndustryAliases 是行业的常见口语说法 → 板块名（按顺序找，第一个存在的为准）。
-var nlIndustryAliases = []struct {
-	words   []string
-	targets []string
-}{
-	{[]string{"银行"}, []string{"银行"}},
-	{[]string{"券商", "证券"}, []string{"证券"}},
-	{[]string{"保险"}, []string{"保险"}},
-	{[]string{"白酒"}, []string{"白酒", "白酒概念", "酿酒"}},
-	{[]string{"啤酒", "酒类"}, []string{"酿酒"}},
-	{[]string{"芯片"}, []string{"半导体", "芯片"}},
-	{[]string{"房地产", "地产"}, []string{"房地产", "房地产开发"}},
-	{[]string{"煤炭", "煤矿"}, []string{"煤炭", "煤炭开采"}},
-	{[]string{"电力", "电力股"}, []string{"电力"}},
-	{[]string{"军工"}, []string{"国防军工", "军工", "军工电子"}},
-	{[]string{"中药"}, []string{"中药"}},
-	{[]string{"医药", "制药"}, []string{"医药生物", "医药", "化学制药"}},
-	{[]string{"家电"}, []string{"家用电器", "家电", "白色家电"}},
-	{[]string{"钢铁"}, []string{"钢铁", "普钢"}},
-	{[]string{"汽车"}, []string{"汽车", "乘用车"}},
-	{[]string{"光伏"}, []string{"光伏设备", "光伏"}},
-	{[]string{"游戏"}, []string{"游戏"}},
-	{[]string{"高速公路", "公路"}, []string{"公路铁路"}},
 }
 
 // nlIndustrySuffix 是行业说法后常跟的字（一起算进原话片段）。
@@ -689,69 +695,6 @@ func (p *nlParser) applyBoard(b nlBoard, alts []nlBoard, phrase, source string) 
 	return true
 }
 
-func (p *nlParser) parseBoards() {
-	if len(p.boards) == 0 {
-		return
-	}
-	type hit struct {
-		start, end int
-		target     []string
-	}
-	var hits []hit
-	// 口语别名
-	for _, a := range nlIndustryAliases {
-		for _, w := range a.words {
-			re := regexp.MustCompile(regexp.QuoteMeta(w) + nlIndustrySuffix)
-			for _, loc := range re.FindAllStringIndex(p.text, -1) {
-				hits = append(hits, hit{loc[0], loc[1], a.targets})
-			}
-		}
-	}
-	// 板块原名（两个字以上），长的优先
-	names := make([]string, 0, len(p.boards))
-	seen := map[string]bool{}
-	for _, b := range p.boards {
-		n := strings.ToLower(b.Name)
-		if utf8.RuneCountInString(n) >= 2 && !seen[n] {
-			seen[n] = true
-			names = append(names, n)
-		}
-	}
-	sort.Slice(names, func(i, j int) bool { return len(names[i]) > len(names[j]) })
-	for _, n := range names {
-		re := regexp.MustCompile(regexp.QuoteMeta(n) + nlIndustrySuffix)
-		for _, loc := range re.FindAllStringIndex(p.text, -1) {
-			hits = append(hits, hit{loc[0], loc[1], []string{n}})
-		}
-	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		if hits[i].start != hits[j].start {
-			return hits[i].start < hits[j].start
-		}
-		return hits[i].end > hits[j].end
-	})
-	lastEnd := -1
-	for _, h := range hits {
-		if h.start < lastEnd || strings.ContainsRune(p.text[h.start:h.end], 0) {
-			continue
-		}
-		phrase := p.text[h.start:h.end]
-		resolved := false
-		for _, t := range h.target {
-			if b, alts, ok := p.resolveBoardLower(t); ok {
-				p.applyBoard(b, alts, phrase, "rule")
-				resolved = true
-				break
-			}
-		}
-		if !resolved {
-			continue
-		}
-		p.consume(h.start, h.end)
-		lastEnd = h.end
-	}
-}
-
 // resolveBoardLower 用小写名称查板块（板块名里有英文字母时，文本已小写）。
 func (p *nlParser) resolveBoardLower(name string) (nlBoard, []nlBoard, bool) {
 	for _, b := range p.boards {
@@ -765,9 +708,9 @@ func (p *nlParser) resolveBoardLower(name string) (nlBoard, []nlBoard, bool) {
 // leftovers 返回没识别的片段（去掉连接词与客套话）。
 func (p *nlParser) leftovers() []string {
 	var out []string
-	for _, seg := range strings.FieldsFunc(p.text, func(r rune) bool { return r == 0 || r == '，' || r == '(' || r == ')' }) {
+	for _, seg := range strings.FieldsFunc(p.text, func(r rune) bool { return r == 0 || r == '，' || r == '、' || r == '(' || r == ')' }) {
 		seg = strings.Trim(seg, "的和与及且并、，-~:：\"'“”")
-		if seg == "" || nlFiller.MatchString(seg) {
+		if seg == "" || nlFiller.MatchString(seg) || nlNotStartRe.FindString(seg) == seg { // 只剩“不要”：它管的说法已经处理过
 			continue
 		}
 		// 去掉首尾的连接词再看
@@ -799,7 +742,7 @@ func nlParseRules(text string, boards []store.BoardWithCount) (*screenerNLResult
 	p.parseListing()
 	p.parseMetrics()
 	p.parseVague()
-	p.parseBoards()
+	p.parseEntities()
 	res.Ignored = append(res.Ignored, p.ignored...)
 	// 行业 / 板块条件只对股票有效（与选股页切换行业时自动切到股票一致）。
 	if _, ok := res.Filters["kind"]; !ok {
@@ -837,6 +780,13 @@ func nlUnderstood(res *screenerNLResult) string {
 	}
 	if f["board"] != "" {
 		parts = append(parts, "板块："+boardName(f["board"]))
+	}
+	if f["exclude"] != "" {
+		var names []string
+		for _, code := range screen.SplitList(f["exclude"]) {
+			names = append(names, boardName(code))
+		}
+		parts = append(parts, "不含"+strings.Join(names, "、"))
 	}
 	if f["prefix"] != "" {
 		parts = append(parts, "代码 "+strings.Join(screen.SplitList(f["prefix"]), "、")+" 开头")
@@ -892,7 +842,8 @@ prefix 代码开头几位数字（如 "00"）；market 上市板块 "main" 主�
 ret20Min/ret20Max 近 20 个交易日涨跌幅（%，跌为负）；roeMin ROE 下限（%）；divYieldMin 股息率下限（%）；
 profitYoYMin 净利润同比下限（%）；debtRatioMax 资产负债率上限（%）；vol20Max 20 日年化波动上限（%）；
 aboveMa200 "1" 站上 200 日均线 / "0" 低于；kind "stock" 或 "fund"；watched true 只看自选；
-industry 行业或概念板块的中文名称（只写名称，系统会去本地板块表核对）。
+industry 只要的行业或概念板块的中文名称（只写名称，系统会去本地板块表核对）；
+exclude 要排除的行业或概念名称（“不要…”“除了…”“剔除…”一律用它，绝不能写成 industry），一个名称一条。
 没有对应条件键的说法一律放进 unsupported，不要编造新键，不要给买卖建议。
 只输出一个 JSON 对象，不要 Markdown：
 {"conditions":[{"phrase":"原话片段","key":"条件键","value":数字或字符串}],"industry":{"phrase":"原话片段","name":"板块名"},"unsupported":[{"phrase":"原话片段","reason":"一句话原因"}]}
@@ -981,7 +932,7 @@ func nlPhrase(phrase, original, fallback string) string {
 func (p *nlParser) applyModel(out nlModelOut, segments []string) {
 	covered := map[string]bool{}
 	mark := func(phrase string) {
-		n := nlNormalize(phrase)
+		n := strings.TrimSuffix(nlNormalize(phrase), "的")
 		for _, seg := range segments {
 			if n != "" && (strings.Contains(seg, n) || strings.Contains(n, seg)) {
 				covered[seg] = true
@@ -1000,6 +951,23 @@ func (p *nlParser) applyModel(out nlModelOut, segments []string) {
 		}
 		if _, known := nlNumberKeys[c.Key]; !known && !nlTextKeys[c.Key] {
 			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: "暂不支持，已忽略"})
+			mark(phrase)
+			continue
+		}
+		if slices.Contains([]string{"exclude", "industry", "board", "market"}, c.Key) && p.phraseUnclear(phrase) || c.Key == "market" && p.phraseNegated(phrase) {
+			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: nlUnclearReason(label)})
+			mark(phrase)
+			continue
+		}
+		if c.Key == "exclude" || ((c.Key == "industry" || c.Key == "board") && p.phraseNegated(phrase)) {
+			var name string
+			if json.Unmarshal(c.Value, &name) == nil && strings.TrimSpace(name) != "" {
+				for _, item := range screen.SplitList(name) {
+					if !p.exclude(item, label, "ai") {
+						p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: p.excludeMiss(nlTruncate(item, 20))})
+					}
+				}
+			}
 			mark(phrase)
 			continue
 		}
@@ -1028,7 +996,13 @@ func (p *nlParser) applyModel(out nlModelOut, segments []string) {
 	}
 	if out.Industry != nil && strings.TrimSpace(out.Industry.Name) != "" {
 		phrase := nlPhrase(out.Industry.Phrase, original, out.Industry.Name)
-		if b, alts, ok := p.resolveBoard(strings.TrimSpace(out.Industry.Name)); ok {
+		if p.phraseUnclear(phrase) {
+			p.ignored = append(p.ignored, nlIgnored{Text: phrase, Reason: nlUnclearReason(phrase)})
+		} else if p.phraseNegated(phrase) {
+			if !p.exclude(out.Industry.Name, phrase, "ai") {
+				p.ignored = append(p.ignored, nlIgnored{Text: phrase, Reason: p.excludeMiss(nlTruncate(out.Industry.Name, 20))})
+			}
+		} else if b, alts, ok := p.resolveBoard(strings.TrimSpace(out.Industry.Name)); ok {
 			p.applyBoard(b, alts, phrase, "ai")
 		} else {
 			p.ignored = append(p.ignored, nlIgnored{Text: phrase, Reason: "本地板块表里没有“" + nlTruncate(out.Industry.Name, 20) + "”，已忽略"})
@@ -1049,7 +1023,7 @@ func (p *nlParser) applyModel(out nlModelOut, segments []string) {
 	}
 	for _, seg := range segments {
 		if !covered[seg] {
-			p.ignored = append(p.ignored, nlIgnored{Text: seg, Reason: "暂不支持，已忽略"})
+			p.ignored = append(p.ignored, nlIgnored{Text: seg, Reason: p.leftoverReason(seg)})
 		}
 	}
 }
@@ -1087,7 +1061,7 @@ func nlParseModelOutput(text string) (nlModelOut, error) {
 func nlCacheKey(text string, segments []string) (subject, hash string) {
 	sum := sha256.Sum256([]byte(nlNormalize(text)))
 	subject = "t" + hex.EncodeToString(sum[:8])
-	h := sha256.Sum256([]byte("v1|" + strings.Join(segments, "|")))
+	h := sha256.Sum256([]byte("v2|" + strings.Join(segments, "|")))
 	return subject, hex.EncodeToString(h[:12])
 }
 
@@ -1189,7 +1163,7 @@ func (s *Server) screenerNL(w http.ResponseWriter, r *http.Request) {
 		model, fallback := s.nlAskModel(ctx, p, segments)
 		if fallback != "" {
 			for _, seg := range segments {
-				p.ignored = append(p.ignored, nlIgnored{Text: seg, Reason: "暂不支持，已忽略"})
+				p.ignored = append(p.ignored, nlIgnored{Text: seg, Reason: p.leftoverReason(seg)})
 			}
 			if fallback == insight.FallbackNotConfigured {
 				fallback = "还没有配置 AI 模型，规则解析不了的说法已忽略"
