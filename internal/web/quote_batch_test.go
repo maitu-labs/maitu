@@ -45,8 +45,8 @@ func TestQuotesBatch(t *testing.T) {
 	}
 	h := srv.Handler()
 	cookies := testAdminCookies(t, h)
-	rows := getJSON(t, h, cookies, "/api/quotes?keys=stock:600519,stock:603360,index:sz399986,stock:600519").([]any)
-	if len(rows) != 3 {
+	rows := getJSON(t, h, cookies, "/api/quotes?keys=stock:600519,stock:603360,index:sz399986,stock:600519,index:sh000300").([]any)
+	if len(rows) != 4 {
 		t.Fatalf("rows = %v", rows)
 	}
 	mt, ba, idx := rows[0].(map[string]any), rows[1].(map[string]any), rows[2].(map[string]any)
@@ -58,6 +58,9 @@ func TestQuotesBatch(t *testing.T) {
 	}
 	if idx["name"] != "中证银行" {
 		t.Fatalf("指数名称：%v", idx)
+	}
+	if hs := rows[3].(map[string]any); hs["name"] != "沪深300" { // 没有人在看的内置指数：行情源不给名称，用本地名单
+		t.Fatalf("内置指数名称：%v", hs)
 	}
 	for _, bad := range []string{"stock:abc", "index:000300", "stock:" + strings.Repeat("6", 7)} {
 		rec := do(h, http.MethodGet, "/api/quotes?keys="+bad, "", cookies, "")
