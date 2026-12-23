@@ -49,10 +49,12 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      ref: ${{ steps.ref.outputs.ref }}
     steps:
       - name: Download deploy-image artifact
         if: github.event_name == 'workflow_run'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: deploy-image
           path: ${{ runner.temp }}/deploy-image
@@ -87,7 +89,7 @@ jobs:
 
       # 只取 .github/scripts/deploy-ssh.sh；workflow_run 下签出的是默认分支（main）。
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
@@ -111,3 +113,33 @@ jobs:
           echo "### 已部署到测试机" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "\`$REF\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # 记下测试机当前和上一个版本，image-cleanup.yml 据此不删它们，规则见 .github/scripts/tag-deployed.sh。
+  # 单独一个 job，不让带部署密钥的 job 拿到写镜像包的权限。
+  # 服务器上手工执行 deploy.sh 或 restore.sh 不经过这里，标签不会跟着变。
+  record:
+    name: Tag deployed image
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Move test-server tags
+        env:
+          REF: ${{ needs.deploy.outputs.ref }}
+        run: bash .github/scripts/tag-deployed.sh "ghcr.io/${GITHUB_REPOSITORY,,}" "$REF"

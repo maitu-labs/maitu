@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# 镜像冒烟测试（image.yml 在推送前对每个架构执行）：
+# DuckDB 版镜像的冒烟测试（duckdb-image.yml 在推送前对每个架构执行）：
 #   1. 空数据目录启动 serve，/healthz 在 120 秒内返回 200；
 #   2. 日志里的分析引擎与期望一致（防止 CGO 悄悄没生效而退回 sqlite-fallback）；
 #   3. 生成了 WP-3 的一次性初始化令牌文件 setup-token；
 #   4. 容器内 mt healthcheck 成功；
 #   5. 另一个独立数据目录上 mt mcp 的 tools/list 返回非空工具列表
 #      （CGO=1 下 mcp 与 serve 争 DuckDB 文件锁，所以不能共用数据目录）；
-#   6. /app/deploy 里的服务器脚本与仓库 deploy/ 一致（清单、内容、root 属主与权限）。
+#   6. /app/deploy 里的服务器脚本与仓库 deploy/ 一致（清单、内容、root 属主与权限）；
+#   7. 镜像里附有 LICENSE 和 THIRD_PARTY_NOTICES，程序里没有混进 TPC 组件（check-no-tpc.sh）。
 # 用法：image-smoke.sh <image> [expected-engine，默认 duckdb]
 set -euo pipefail
 
@@ -91,6 +92,8 @@ repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 cid="$(docker create "$image")"
 mkdir -p "$work/deploy"
 docker cp "$cid:/app/deploy/." "$work/deploy"
+docker cp "$cid:/usr/share/doc/maitu/." "$work/doc"
+docker cp "$cid:/usr/local/bin/mt" "$work/mt"
 perms="$(docker export "$cid" | tar --numeric-owner -tvf - | grep ' app/deploy/' || true)"
 docker rm "$cid" >/dev/null
 mapfile -t sync_files < <(sed -n '/^readonly SYNC_FILES=(/,/^)/p' "$repo_root/deploy/lib.sh" | grep -oE '[A-Za-z0-9._-]+:[0-7]{3}')
@@ -114,3 +117,10 @@ for e in "${sync_files[@]}"; do
 	[[ "$line" == "$want_perm 0/0 "* ]] || { echo "::error::镜像里的 $name 权限或属主不对：$line"; exit 1; }
 done
 echo "/app/deploy: ${#sync_files[@]} 个文件 ✓"
+
+echo "==> 许可证文件与 TPC 组件"
+for f in LICENSE THIRD_PARTY_NOTICES; do
+	cmp "$repo_root/$f" "$work/doc/$f" || { echo "::error::镜像里的 /usr/share/doc/maitu/$f 缺失或与仓库不一致"; exit 1; }
+done
+echo "LICENSE、THIRD_PARTY_NOTICES ✓"
+bash "$repo_root/.github/scripts/check-no-tpc.sh" "$work/mt"

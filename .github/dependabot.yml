@@ -1,0 +1,46 @@
+# 依赖更新：每周一提一个 PR，四类依赖合在一起。
+# 大版本升级不自动提，免得一项不兼容卡住整个 PR，由人单独做。安全更新由 GitHub 另开 PR，不受这里限制。
+version: 2
+
+multi-ecosystem-groups:
+  weekly:
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Shanghai
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    patterns: ['*']
+    multi-ecosystem-group: weekly
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: npm
+    directory: /web
+    patterns: ['*']
+    multi-ecosystem-group: weekly
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  # 动作按提交号固定，这里会连同后面注释里的版本号一起更新。
+  - package-ecosystem: github-actions
+    directory: /
+    patterns: ['*']
+    multi-ecosystem-group: weekly
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  # Dockerfile、Dockerfile.duckdb、Dockerfile.runtime 的基础镜像。
+  - package-ecosystem: docker
+    directory: /
+    patterns: ['*']
+    multi-ecosystem-group: weekly
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
