@@ -3,15 +3,22 @@
 import type { NotifyDelivery } from './api/types.ts'
 import { bjClock } from './fmt.ts'
 
-export type DeliveryView = { tone: 'ok' | 'warn' | 'bad'; text: string; detail: string }
+/** raw 是对方返回的原文，页面放悬停；没有时为空。 */
+export type DeliveryView = { tone: 'ok' | 'warn' | 'bad'; text: string; detail: string; raw: string }
+
+/** 悬停里的原文；没有原文时为空（不出 ⓘ）。 */
+export function rawTip(detail: string | undefined): string {
+  return detail ? `对方返回的原文：${detail}` : ''
+}
 
 export function deliveryView(d: NotifyDelivery): DeliveryView {
+  const raw = d.status === 'sent' ? '' : rawTip(d.detail)
   const times = d.attempts > 1 ? `，共试 ${d.attempts} 次` : ''
   switch (d.status) {
-    case 'sent': return { tone: 'ok', text: '已发出', detail: d.attempts > 1 ? `第 ${d.attempts} 次发出` : '' }
-    case 'failed': return { tone: 'bad', text: '没发出去', detail: `${d.error || '原因未知'}${d.error?.includes('试了') ? '' : times}` }
-    case 'sending': return { tone: 'warn', text: '发送中', detail: d.attempts > 1 ? `第 ${d.attempts} 次` : '' }
-    default: return { tone: 'warn', text: d.attempts > 0 ? `${bjClock(d.nextAt)} 重试` : '等待发送', detail: d.error ? `第 ${d.attempts} 次失败：${d.error}` : '' }
+    case 'sent': return { tone: 'ok', text: '已发出', detail: d.attempts > 1 ? `第 ${d.attempts} 次发出` : '', raw }
+    case 'failed': return { tone: 'bad', text: '没发出去', detail: `${d.error || '原因未知'}${d.error?.includes('试了') ? '' : times}`, raw }
+    case 'sending': return { tone: 'warn', text: '发送中', detail: d.attempts > 1 ? `第 ${d.attempts} 次` : '', raw }
+    default: return { tone: 'warn', text: d.attempts > 0 ? `${bjClock(d.nextAt)} 重试` : '等待发送', detail: d.error ? `第 ${d.attempts} 次失败：${d.error}` : '', raw }
   }
 }
 

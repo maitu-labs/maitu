@@ -75,6 +75,14 @@ export const SHELL_HELP: Record<string, HelpEntry> = {
     trackPage: 'news',
     terms: ['newsImportance', 'mineRelated'],
   },
+  'bar-notice': {
+    title: '没推送出去的提示',
+    what: '告警、简报等消息推到手机时最终没发出去，在这里说一声，点“查看”看是哪个渠道、什么原因。停 12 秒，悬停时暂停，可点 × 关掉。',
+    aim: 'risk',
+    helps: '免得以为手机会收到，其实没发出去。同一渠道同一原因只提示一次，发成功过再坏才重新提示。',
+    source: '发送记录存在本地数据库；弹出位置与资讯弹出相同，在“系统设置 → 通知”里改。',
+    track: '不涉及信号，没有战绩。',
+  },
   'notification-collapsed': {
     title: '已收起的弹出条',
     what: '紧急资讯展开 3 秒后、或同时到达太多时，收进消息中心；铃铛上的红点表示有收起的紧急资讯，打开“资讯”标签就算看过了。',

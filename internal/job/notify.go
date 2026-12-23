@@ -142,6 +142,8 @@ type ChannelResult struct {
 	Name  string `json:"name"`
 	Kind  string `json:"kind"`
 	Error string `json:"error,omitempty"`
+	// Detail 是对方返回的原文（已擦掉渠道地址与密钥）。
+	Detail string `json:"detail,omitempty"`
 	// Retrying 为 true 表示这次没发出去，但已排进重试队列。
 	Retrying bool `json:"retrying,omitempty"`
 }

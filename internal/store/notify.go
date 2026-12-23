@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS notify_log (
 CREATE TABLE IF NOT EXISTS notify_delivery (
   id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, category TEXT NOT NULL,
   channel_id INTEGER NOT NULL, channel_name TEXT NOT NULL, title TEXT NOT NULL, message TEXT NOT NULL,
-  status TEXT NOT NULL, attempts INTEGER NOT NULL, error TEXT NOT NULL,
+  status TEXT NOT NULL, attempts INTEGER NOT NULL, error TEXT NOT NULL, detail TEXT,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, next_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
   UNIQUE(key, channel_id)
 );
@@ -26,6 +26,9 @@ CREATE INDEX IF NOT EXISTS notify_delivery_channel ON notify_delivery(channel_id
 
 func (s *Store) migrateNotify() error {
 	if _, err := s.db.Exec(notifySchema); err != nil {
+		return err
+	}
+	if err := s.addColumnIfMissing("notify_delivery", "detail", "TEXT"); err != nil { // #208 建的表没有这一列
 		return err
 	}
 	return s.importNotifyLog()

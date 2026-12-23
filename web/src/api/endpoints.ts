@@ -594,7 +594,7 @@ export const api = {
   saveChannel: (id: number, c: ChannelInput) =>
     id ? request<NotifyChannel>('PUT', `/api/notify/channels/${id}`, c) : request<NotifyChannel>('POST', '/api/notify/channels', c),
   deleteChannel: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notify/channels/${id}`),
-  testChannel: (id: number) => request<{ id: number; name: string; error?: string }>('POST', `/api/notify/channels/${id}/test`),
+  testChannel: (id: number) => request<{ id: number; name: string; error?: string; detail?: string }>('POST', `/api/notify/channels/${id}/test`),
   crypto: (signal?: AbortSignal) => request<CryptoState>('GET', '/api/crypto', undefined, signal),
   cryptoMinuteDay: (symbol: string, date: string, venue = 'auto', signal?: AbortSignal) =>
     request<MinuteDayResp>('GET', `/api/crypto/minute-day?symbol=${encodeURIComponent(symbol)}&date=${encodeURIComponent(date)}&venue=${encodeURIComponent(venue)}`, undefined, signal),

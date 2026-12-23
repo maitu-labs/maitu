@@ -25,9 +25,9 @@ export const TOAST_NARROW_PX = 640
 /** 角上一摞的宽度（底部居中仍是 N1 的 480px）。 */
 export const TOAST_CORNER_WIDTH = 400
 
-/** 关键区域：顶栏、报价头里的现价（A 股、加密、美股）与 A 股的今开 / 最高 / 最低 / 昨收一行、五档、逐笔、快捷下单。角上的弹出尽量不盖，实在找不到位置才盖。 */
+/** 关键区域：顶栏、首页市场概况那一排（指数、沪深成交额、涨跌家数）、报价头里的现价（A 股、加密、美股）与 A 股的今开 / 最高 / 最低 / 昨收一行、五档、逐笔、快捷下单。角上的弹出尽量不盖，实在找不到位置才盖。 */
 export const TOAST_CRITICAL_SELECTORS = [
-  'header.topbar', '.qhead-px', '[data-ux-block="quote-stats"]', '.crypto-price', '.us-qhead-px', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]', '[data-ux-block="quick-order"]',
+  'header.topbar', '[data-ux-block="market-strip"]', '.qhead-px', '[data-ux-block="quote-stats"]', '.crypto-price', '.us-qhead-px', '[data-ux-block="orderbook"]', '[data-ux-block="ticks"]', '[data-ux-block="quick-order"]',
 ]
 /** 次要区域：能让开就让开，让不开时可以盖。 */
 export const TOAST_SOFT_SELECTORS = [
@@ -164,4 +164,13 @@ export function fullStackHeight(count: number): number {
  */
 export function placeFullStack(position: ToastPosition, viewport: { width: number; height: number }, max: number, critical: readonly Box[], soft: readonly Box[] = [], under: readonly Box[] = []): Placement {
   return placeStack(position, viewport, fullStackHeight(effectiveToastMax(position, max)), critical, soft, under)
+}
+
+/**
+ * 现在这个位置（按满摞高度）有没有盖住 boxes 里的任何一块。页面内容是陆续画出来的：弹出时还没有的数据横幅、市场概况后来把关键数字推到这一摞下面，
+ * 显示期间要复查；只有真盖住了才重新找位置，没盖住就不动，免得用户正要点的那条跳开。
+ */
+export function coversAny(at: Placement, viewport: { width: number; height: number }, max: number, boxes: readonly Box[]): boolean {
+  const box = stackBox(at.position, viewport, fullStackHeight(effectiveToastMax(at.position, max)), at.inset, at.lift)
+  return boxes.some(b => overlaps(box, b))
 }

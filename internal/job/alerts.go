@@ -106,16 +106,35 @@ func NewAlertEngine(st *store.Store, hub *LiveQuoteHub, pusher *Pusher, now func
 
 const alertPushTitle = "盯盘告警"
 
-// push 把一条触发记录交给外发：带触发时刻（重试后可能晚到几分钟）和对应证券页面的链接；kind、code 为空时不带链接。
+// alertTriggerTime 是外发消息里唯一的时间，A 股、美股、加密一致：“触发时间：北京 12-23 22:54:10”，美股后面附美东时间（日期不同时带日期）。
+// 不写报价时间：两个时间并排看不出各是什么，延迟行情下还会差几分钟；延迟本身在正文里写明。
+func alertTriggerTime(at time.Time, us bool) string {
+	bj := at.In(datasource.Shanghai)
+	text := "触发时间：北京 " + bj.Format("01-02 15:04:05")
+	if us {
+		ny, layout := at.In(market.USMeta.Location()), "15:04"
+		if ny.Day() != bj.Day() {
+			layout = "01-02 15:04"
+		}
+		text += "（美东 " + ny.Format(layout) + "）"
+	}
+	return text
+}
+
+// push 把一条触发记录交给外发：带触发时间（重试后可能晚到几分钟）和对应证券页面的链接；kind、code 为空时不带链接。
 func (e *AlertEngine) push(ctx context.Context, entry store.PriceAlertLog, kind, code string) {
 	at := time.UnixMilli(entry.TriggeredAt)
 	name := entry.Name
 	if name == "" || entry.Kind == "composite" {
 		name = code
 	}
+	text := entry.Push
+	if text == "" {
+		text = entry.Message
+	}
 	e.send(ctx, Outgoing{Key: fmt.Sprintf("alert:%d", entry.ID), Category: NotifyAlert, At: at, Message: notify.Message{
 		Title: alertPushTitle,
-		Lines: []string{entry.Message, "触发时间：" + at.In(shanghaiLocation()).Format("01-02 15:04:05")},
+		Lines: []string{text, alertTriggerTime(at, entry.Kind == "us")},
 		Link:  e.link(kind, code, name),
 	}})
 }
@@ -446,25 +465,30 @@ func usAlertSample(q USQuote, now, open time.Time, inSession bool) (price float6
 // usStaleQuoteAfter：触发用的报价比现在早这么久以上（扣掉插件标的延迟）时，文案注明报价是几分钟前的，免得当成刚发生。
 const usStaleQuoteAfter = 15 * time.Minute
 
-// usAlertNote 是美股告警文案末尾的两个时间（美东、北京）和延迟说明：“美东 10:31 · 北京 23:31 · 行情延迟约 15 秒”。
+// usQuoteTime 是美股告警站内文案里的报价时间：“报价 美东 10:31 · 北京 23:31”。写明是报价的时间：触发记录旁边另有触发时间，延迟行情下两者会差几分钟。
+func usQuoteTime(at time.Time) string {
+	return "报价 美东 " + at.In(market.USMeta.Location()).Format("15:04") + " · 北京 " + at.In(datasource.Shanghai).Format("15:04")
+}
+
+// usAlertNote 是美股告警文案末尾的延迟说明：“行情延迟约 15 秒”；没有延迟时为空。
 // 报价比现在早 15 分钟以上（不算插件标的延迟）时再加“报价为 N 分钟前”（例如上游断了一阵、恢复前的最后一帧）。
 func usAlertNote(q USQuote, at, now time.Time) string {
-	note := "美东 " + at.In(market.USMeta.Location()).Format("15:04") + " · 北京 " + at.In(datasource.Shanghai).Format("15:04")
+	var notes []string
 	if q.Delayed {
 		switch {
 		case q.DelaySec >= 60:
-			note += fmt.Sprintf(" · 行情延迟约 %d 分钟", q.DelaySec/60)
+			notes = append(notes, fmt.Sprintf("行情延迟约 %d 分钟", q.DelaySec/60))
 		case q.DelaySec > 0:
-			note += fmt.Sprintf(" · 行情延迟约 %d 秒", q.DelaySec)
+			notes = append(notes, fmt.Sprintf("行情延迟约 %d 秒", q.DelaySec))
 		default:
-			note += " · 行情有延迟"
+			notes = append(notes, "行情有延迟")
 		}
 	}
 	delay := time.Duration(max(q.DelaySec, 0)) * time.Second
 	if age := now.Sub(at); age >= usStaleQuoteAfter+delay {
-		note += fmt.Sprintf(" · 报价为 %d 分钟前", int(age/time.Minute))
+		notes = append(notes, fmt.Sprintf("报价为 %d 分钟前", int(age/time.Minute)))
 	}
-	return note
+	return strings.Join(notes, " · ")
 }
 
 // usOpenCached 同 usRegularOpen，但当天的常规时段按美东日期缓存（10 分钟内不重读日历）：watch 每收到一帧都要判断一次。
@@ -706,7 +730,7 @@ func (e *AlertEngine) watch(ctx context.Context, topic string, rules alertWatchR
 						p := e.usPricePrefix(ctx, usQuote.Symbol)
 						usPrefix = &p
 					}
-					extra = store.AlertObserveExtra{PricePrefix: *usPrefix, Note: usAlertNote(usQuote, at, now), DayStart: open}
+					extra = store.AlertObserveExtra{PricePrefix: *usPrefix, QuoteTime: usQuoteTime(at), Note: usAlertNote(usQuote, at, now), DayStart: open}
 				}
 			} else if _, isCN := event.Data.(alertQuote); isCN && sampled {
 				// v7 H5：A 股（股票、场内基金、指数）的涨跌幅也是“当日”口径，跨交易日要从 0 起算，否则前一天收在阈值外、次日开盘继续在阈值外时整天不推。

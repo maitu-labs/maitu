@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"market-thermometer/internal/notify"
 )
 
 // 外发消息的发送队列，也是设置页“最近发送记录”的数据：每条消息在每个渠道上一行，先落库再发，等待重试期间重启不丢。
@@ -29,18 +31,20 @@ type NotifyDelivery struct {
 	Message     string `json:"-"` // 待发正文（JSON）
 	Status      string `json:"status"`
 	Attempts    int    `json:"attempts"`
-	Error       string `json:"error,omitempty"`
+	Error       string `json:"error,omitempty"`  // 给人看的原因
+	Detail      string `json:"detail,omitempty"` // 对方返回的原文（已擦掉渠道地址与密钥），页面放悬停
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`
 	NextAt      int64  `json:"nextAt"`
 	ExpiresAt   int64  `json:"expiresAt"`
 }
 
-const deliveryColumns = `id, key, category, channel_id, channel_name, title, message, status, attempts, error, created_at, updated_at, next_at, expires_at`
+const deliveryColumns = `id, key, category, channel_id, channel_name, title, message, status, attempts, error, COALESCE(detail,''), created_at, updated_at, next_at, expires_at`
 
 func scanDelivery(row interface{ Scan(...any) error }) (NotifyDelivery, error) {
 	var d NotifyDelivery
-	err := row.Scan(&d.ID, &d.Key, &d.Category, &d.ChannelID, &d.ChannelName, &d.Title, &d.Message, &d.Status, &d.Attempts, &d.Error, &d.CreatedAt, &d.UpdatedAt, &d.NextAt, &d.ExpiresAt)
+	err := row.Scan(&d.ID, &d.Key, &d.Category, &d.ChannelID, &d.ChannelName, &d.Title, &d.Message, &d.Status, &d.Attempts, &d.Error, &d.Detail, &d.CreatedAt, &d.UpdatedAt, &d.NextAt, &d.ExpiresAt)
+	d.Error = notify.MaskURLs(d.Error) // 早先的失败记录把对方原文直接写在这里，可能留着渠道的域名和路径
 	return d, err
 }
 
@@ -49,7 +53,7 @@ func scanDelivery(row interface{ Scan(...any) error }) (NotifyDelivery, error) {
 func (s *Store) AddDelivery(ctx context.Context, d NotifyDelivery, again bool) (row NotifyDelivery, added bool, err error) {
 	q := `INSERT INTO notify_delivery(key,category,channel_id,channel_name,title,message,status,attempts,error,created_at,updated_at,next_at,expires_at)
 		VALUES(?,?,?,?,?,?,?,?,'',?,?,?,?) ON CONFLICT(key,channel_id) DO UPDATE SET
-		channel_name=excluded.channel_name, title=excluded.title, message=excluded.message, status=excluded.status, attempts=excluded.attempts, error='',
+		channel_name=excluded.channel_name, title=excluded.title, message=excluded.message, status=excluded.status, attempts=excluded.attempts, error='', detail=NULL,
 		created_at=excluded.created_at, updated_at=excluded.updated_at, next_at=excluded.next_at, expires_at=excluded.expires_at
 		WHERE ? AND notify_delivery.status='failed' RETURNING ` + deliveryColumns
 	row, err = scanDelivery(s.db.QueryRowContext(ctx, q, d.Key, d.Category, d.ChannelID, d.ChannelName, d.Title, d.Message, d.Status, d.Attempts,
@@ -119,8 +123,8 @@ func (s *Store) LastDeliveredAt(ctx context.Context) (map[int64]int64, error) {
 
 // FinishDelivery 写入一次发送的结果；成功或放弃后清空正文。
 func (s *Store) FinishDelivery(ctx context.Context, d NotifyDelivery) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE notify_delivery SET status=?1, error=?2, next_at=?3, updated_at=?4, attempts=?6,
-		message=CASE WHEN ?1 IN ('sent','failed') THEN '' ELSE message END WHERE id=?5`, d.Status, d.Error, d.NextAt, d.UpdatedAt, d.ID, d.Attempts)
+	_, err := s.db.ExecContext(ctx, `UPDATE notify_delivery SET status=?1, error=?2, next_at=?3, updated_at=?4, attempts=?6, detail=?7,
+		message=CASE WHEN ?1 IN ('sent','failed') THEN '' ELSE message END WHERE id=?5`, d.Status, d.Error, d.NextAt, d.UpdatedAt, d.ID, d.Attempts, d.Detail)
 	return err
 }
 

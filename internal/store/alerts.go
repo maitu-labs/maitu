@@ -54,6 +54,8 @@ type PriceAlertLog struct {
 	Value       float64 `json:"value"`
 	Message     string  `json:"message"`
 	TriggeredAt int64   `json:"triggeredAt"`
+	// Push 是外发消息用的正文：不带报价时间，只有刚触发的那条有（不入库）；为空时用 Message。
+	Push string `json:"-"`
 }
 
 var alertCode = regexp.MustCompile(`^[A-Z0-9]{4,24}$`)
@@ -172,7 +174,8 @@ func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float
 }
 
 // AlertObserveExtra 是一次取值的补充（v8-G4 美股加入；v7 H5 起 A 股也传 DayStart）。加密不传，判断与文案都和原来逐字相同。
-//   - PricePrefix 写在价格前（美股个股、ETF 为 $，指数是点数不写）；Note 接在文案末尾（美东与北京两个时间、延迟与报价时间说明）。只有美股传。
+//   - PricePrefix 写在价格前（美股个股、ETF 为 $，指数是点数不写）；QuoteTime（“报价 美东 10:31 · 北京 23:31”）与 Note（延迟说明）
+//     依次接在站内文案末尾，外发消息另写触发时间，不带 QuoteTime（见 PriceAlertLog.Push）。只有美股传。
 //   - DayStart 是当天评估时段的起点（美股为常规时段开盘时刻；A 股为交易日北京时间 09:00，早于集合竞价，非交易日不传）：“当日涨跌幅”每天从 0 重新算，上一次取值早于它时把上一次按 0 处理——
 //     否则第一天收在 −6%、第二天开盘直接 −7% 时，“上一次”已经满足条件，不算穿越，整天都不会再推送。
 //     从没取过值的规则仍是“首次取值只建基线”；冷却时间照常生效；价格类规则不受影响。
@@ -182,6 +185,7 @@ func (s *Store) ObservePriceAlert(ctx context.Context, a PriceAlert, value float
 //     美股不传：美股只评估常规时段内、不早于当天开盘的报价，不存在开盘前回前一天行情的帧。
 type AlertObserveExtra struct {
 	PricePrefix        string
+	QuoteTime          string
 	Note               string
 	DayStart           time.Time
 	RolloverGuardUntil time.Time
@@ -230,6 +234,8 @@ func (s *Store) ObservePriceAlertWith(ctx context.Context, a PriceAlert, value f
 		message := priceAlertMessage(a, value, extra)
 		entry = &PriceAlertLog{AlertID: a.ID, Kind: a.Kind, Code: a.Code, Name: a.Name, Metric: a.Metric,
 			Value: value, Message: message, TriggeredAt: triggered}
+		extra.QuoteTime = ""
+		entry.Push = priceAlertMessage(a, value, extra)
 		if err := tx.QueryRowContext(ctx, `INSERT INTO price_alert_log(alert_id,kind,code,name,metric,value,message,triggered_at)
 			VALUES(?,?,?,?,?,?,?,?) RETURNING id`, a.ID, a.Kind, a.Code, a.Name, a.Metric, value, message, triggered).Scan(&entry.ID); err != nil {
 			return nil, err
@@ -275,8 +281,10 @@ func priceAlertMessage(a PriceAlert, value float64, extra AlertObserveExtra) str
 		body = fmt.Sprintf("价格 %s%s（阈值 %s%s）", extra.PricePrefix, numfmt.Thousands(value, digits), extra.PricePrefix, numfmt.Thousands(a.Threshold, -1))
 	}
 	message := secLabel(a.Name, a.Code) + "，" + body
-	if extra.Note != "" {
-		message += " · " + extra.Note
+	for _, part := range []string{extra.QuoteTime, extra.Note} {
+		if part != "" {
+			message += " · " + part
+		}
 	}
 	return message
 }
