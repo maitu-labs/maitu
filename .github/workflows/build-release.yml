@@ -560,3 +560,53 @@ jobs:
               --notes-file dist/notes/release-notes.md \
               "${EXTRA_ARGS[@]}"
           fi
+
+  # ─────────────────────────────────────────────────────────────────
+  # 6. 用完就删本次运行的中间产物（约 71 MB），否则合并多的日子会撑满账号的产物空间
+  #    - 只在取用产物的任务都成功后才删；dry_run 时 release 被跳过，也算正常；
+  #    - 有任务失败或运行被取消就不删，留给“重跑失败任务”用，1 天后自己过期；
+  #    - 走到这里时 release 已经结束，Release 附件和 SHA256SUMS.txt 都传完了；
+  #    - 只删产物，不删运行记录。清理过的运行要重跑，得选“重跑所有任务”。
+  #    失败只提醒，不影响构建结果，不要设成必需检查。
+  # ─────────────────────────────────────────────────────────────────
+  cleanup-artifacts:
+    name: Clean up artifacts of this run
+    needs: [build-binaries, smoke, build-docker, release]
+    # 现在没有 PR 触发；最后一条防的是以后加上：fork 的 PR 令牌只读，删不了。
+    if: >-
+      !cancelled() &&
+      needs.build-binaries.result == 'success' &&
+      needs.smoke.result == 'success' &&
+      needs.build-docker.result == 'success' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Delete artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          # 先列全再删，边翻页边删会漏。
+          ids="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].id')" || {
+            echo "::warning::列不出本次运行的产物，这次不清理，1 天后自动过期"
+            exit 0
+          }
+          deleted=0
+          failed=0
+          for id in $ids; do
+            if gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" --silent; then
+              deleted=$((deleted + 1))
+            else
+              failed=$((failed + 1))
+            fi
+          done
+          echo "删了 $deleted 个产物"
+          if [[ $failed != 0 ]]; then
+            echo "::warning::$failed 个产物没删掉，1 天后自动过期"
+          fi
