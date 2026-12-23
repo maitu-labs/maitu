@@ -23,6 +23,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # 不上传构建记录（*.dockerbuild）：默认每次构建传一份、留 90 天，没人用，只占产物空间。
+  DOCKER_BUILD_RECORD_UPLOAD: 'false'
+
 jobs:
   build:
     name: Build & smoke (${{ matrix.arch }})
@@ -200,7 +204,8 @@ jobs:
             echo "- 引擎：DuckDB（CGO_ENABLED=1），linux/amd64 + linux/arm64"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # deploy.yml 在 workflow_run 中下载这个 artifact，按 digest 部署，不按标签解析。
+      # deploy.yml 在 workflow_run 中下载这个 artifact，按 digest 部署，不按标签解析；
+      # preview.yml 在 PR 打标签时也来取，那时可能已过去很多天，所以留 30 天。只有约 200 字节，不占空间。
       - name: Upload deploy-image artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

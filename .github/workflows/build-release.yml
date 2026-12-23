@@ -45,6 +45,8 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  # 不上传构建记录（*.dockerbuild）：默认每次构建传一份、留 90 天，没人用，只占产物空间。
+  DOCKER_BUILD_RECORD_UPLOAD: 'false'
 
 jobs:
   # ─────────────────────────────────────────────────────────────────
@@ -182,7 +184,7 @@ jobs:
         with:
           name: release-notes
           path: ${{ runner.temp }}/release-notes.md
-          retention-days: 14
+          retention-days: 1
 
   # ─────────────────────────────────────────────────────────────────
   # 1. Stage 1：构建前端产物（internal/webui/dist）
@@ -303,12 +305,13 @@ jobs:
           path: dist/linux
           retention-days: 1
 
+      # 只给本次运行的 release job 取用，长期下载以 Release 附件为准，所以只留 1 天（最短值）。
       - name: Upload release archives & checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
           path: dist/release
-          retention-days: 14
+          retention-days: 1
 
   # ─────────────────────────────────────────────────────────────────
   # 3. 推送之前先冒烟：两个架构各在原生 runner 上封装镜像，原样执行 README 的快速开始
