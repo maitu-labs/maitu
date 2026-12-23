@@ -154,7 +154,7 @@ flowchart TB
 
 | 组 | 文件 |
 | --- | --- |
-| 打开、迁移、引擎差异 | `store`（建表和迁移列表）、`dialect`、`duck_*`、`engine_file`、`migrate_duck`、`migration_backups`、`bulk`、`storage_ops`、`doctor`、`backup_redact` |
+| 打开、迁移、引擎差异 | `store`（建表和迁移列表）、`dialect`、`duck_*`、`engine_file`、`migrate_duck`、`migration_backups`、`bulk`、`storage_ops`、`doctor`、`backup_redact`、`ping`（探活）、`bar_days`（日线最早、最晚日期） |
 | 配置与系统 | `appconfig`、`login_device`、`api_token`、`audit`、`notify`、`onboarding`、`plugins`、`workspace*` |
 | A 股证券与行情 | `securities`、`pinyin`、`ext`、`stock_returns`、`dividend_adjust`、`ohlc_gaps`、`minute_day`、`tdx_pack`、`trade_calendar`、`home_amount`、`breadth`、`market_breadth` |
 | 指数、行业、市值 | `index_*`、`industry_tree`、`boards`、`market_caps`、`cloud_share` |
