@@ -81,11 +81,6 @@ func (s *Store) DataGeneration() uint64 { return s.dataGen.Load() }
 
 func (s *Store) bumpData() { s.dataGen.Add(1) }
 
-// DefaultTickPath 由主库路径推导高频盘口库路径（如 data/mt.db → data/tick.duckdb）。
-func DefaultTickPath(path string) string {
-	return DefaultTickDuckPath(path)
-}
-
 // HoldDuckWriteLock 占用投研主库写锁并返回释放函数，供测试模拟启动预热等写入占锁、
 // 验证读路径不被写锁阻塞（RP1）。生产代码不应调用。
 func (s *Store) HoldDuckWriteLock() func() {

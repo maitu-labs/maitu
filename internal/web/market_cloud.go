@@ -336,18 +336,17 @@ func cloudStockRow(code, name string, st job.HomeStock) []any {
 // cloudState 是云图接口的进程内缓存。挂在包级表上（按 *Server 区分）而不是 Server 结构体：
 // v4 批次 0 多个工作包并行改 server.go，这里避免碰同一文件；行为与字段放在 Server 上等价。
 type cloudState struct {
-	mu        sync.Mutex
-	stamp     string                 // 板块版本（BoardStamp）
-	primary   map[string]store.Board // 个股 → 主行业
-	parent    map[string]string      // 二级 → 一级
-	l1Names   map[string]string
-	l2Names   map[string]string
-	l2Level   map[string]int // 行业代码 → 层级（sector 接口校验）
-	namesAt   time.Time      // names 对应的快照时间
-	names     map[string]string
-	payloads  map[string]*cloudPayload
-	syncer    *job.IndexMemberSyncer
-	syncerErr error
+	mu       sync.Mutex
+	stamp    string                 // 板块版本（BoardStamp）
+	primary  map[string]store.Board // 个股 → 主行业
+	parent   map[string]string      // 二级 → 一级
+	l1Names  map[string]string
+	l2Names  map[string]string
+	l2Level  map[string]int // 行业代码 → 层级（sector 接口校验）
+	namesAt  time.Time      // names 对应的快照时间
+	names    map[string]string
+	payloads map[string]*cloudPayload
+	syncer   *job.IndexMemberSyncer
 }
 
 type cloudPayload struct {

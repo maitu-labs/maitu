@@ -122,17 +122,6 @@ func percentileRanks(values []float64) []float64 {
 	return out
 }
 
-func percentileRank(values []float64, value float64) float64 {
-	if len(values) <= 1 {
-		return 50
-	}
-	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
-	lower := sort.SearchFloat64s(sorted, value)
-	upper := sort.Search(len(sorted), func(index int) bool { return sorted[index] > value })
-	return 100 * float64(lower+upper-1) / (2 * float64(len(sorted)-1))
-}
-
 // SaveFactorRanks writes one daily cross-section and retains the latest 30 calendar days.
 func (s *Store) SaveFactorRanks(ctx context.Context, asOf string, ranks map[string]float64) error {
 	date, err := time.Parse(time.DateOnly, asOf)
