@@ -563,7 +563,8 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────
   # 6. 用完就删本次运行的中间产物（约 71 MB），否则合并多的日子会撑满账号的产物空间
-  #    - 只在取用产物的任务都成功后才删；dry_run 时 release 被跳过，也算正常；
+  #    - 只在取用产物的任务都成功后才删；
+  #    - dry_run 不删：演练不建 Release，要从产物里下载压缩包检查，1 天后自己过期；
   #    - 有任务失败或运行被取消就不删，留给“重跑失败任务”用，1 天后自己过期；
   #    - 走到这里时 release 已经结束，Release 附件和 SHA256SUMS.txt 都传完了；
   #    - 只删产物，不删运行记录。清理过的运行要重跑，得选“重跑所有任务”。
@@ -575,10 +576,11 @@ jobs:
     # 现在没有 PR 触发；最后一条防的是以后加上：fork 的 PR 令牌只读，删不了。
     if: >-
       !cancelled() &&
+      !inputs.dry_run &&
       needs.build-binaries.result == 'success' &&
       needs.smoke.result == 'success' &&
       needs.build-docker.result == 'success' &&
-      (needs.release.result == 'success' || needs.release.result == 'skipped') &&
+      needs.release.result == 'success' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
