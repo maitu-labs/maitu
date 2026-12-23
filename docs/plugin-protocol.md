@@ -24,7 +24,7 @@
 
   ```json
   {
-    "schema": 2, "id": "official", "name": "market-thermometer 官方插件源", "serial": 6, "updatedAt": "2026-12-17T21:32:55Z",
+    "schema": 2, "id": "official", "name": "脉图官方插件源", "serial": 6, "updatedAt": "2026-12-17T21:32:55Z",
     "plugins": [{
       "id": "market_source/us-market", "name": "us-market", "kind": "market_source", "label": "美股行情",
       "runtime": "binary", "protocolVersion": 2,

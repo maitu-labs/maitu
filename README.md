@@ -20,6 +20,9 @@ docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$
 sleep 5; sudo cat data/setup-token
 ```
 
+<!-- 发布 v1.0.0 时删掉这一段（L11 交付说明第 8 节） -->
+> **v1.0.0 正式发布前，`:latest` 还拉不到。** 想先试用，把上面命令里的 `:latest` 换成 `:nightly`（每日构建版）。
+
 第三行会打印一串初始化令牌。如果提示没有这个文件，等几秒再运行一次。然后：
 
 1. 浏览器打开 <http://127.0.0.1:8080>，填上令牌，设置登录口令（至少 10 位）。
@@ -87,7 +90,7 @@ tar -xzf mt_*_linux_amd64.tar.gz
 
 **关于“市场温度”。** 它用沪深 300 的股债利差（股票收益率减去国债收益率）判断贵不贵，再用成交、融资、市场广度和涨跌强弱判断冷热。公式和当天每一步的数字都能在页面上点开看。算法与回测见 [docs/design.md](docs/design.md)。
 
-**关于策略提案的时间。** 收盘后要等当天数据算齐，用到市场温度的策略大约每个交易日 17:50 出提案；只看估值或均线的策略会早一些。到 22:00 数据仍不齐，当天就不出，页面会写明缺什么。
+**关于策略提案的时间。** 用到市场温度的策略，要等当天全市场数据算齐才出提案：默认 17:30 开始同步，我们的测试机上大约要再等 20 分钟，网络和机器不同会有差别。只看估值或均线的策略会早一些。到 22:00 数据仍不齐，当天就不出，页面会写明缺什么。
 
 ## 配置
 
@@ -172,7 +175,39 @@ flowchart LR
 
 **选股页说数据不足。** 全市场日线还没取完，进度在首页和数据健康页。
 
-**忘了口令。** 停掉程序，备份 `data/mt.db`，再用 SQLite 工具对它执行 `DELETE FROM app_config WHERE key = 'auth'`，启动后会重新要求设置口令，其他数据不受影响。
+**忘了口令。** 重新设一个就行，其他数据不受影响。设好新口令后，所有设备上原来的登录都会失效，要用新口令重新登录。
+
+<details>
+<summary>Docker 安装：重设口令的步骤</summary>
+
+在快速开始建的 `maitu` 目录里依次运行。镜像里没有 `sqlite3`，要装在宿主机上（Debian、Ubuntu：`sudo apt install sqlite3`）。
+
+```bash
+docker stop maitu
+mkdir -p mt-db-backup && sudo cp -a data/mt.db* mt-db-backup/
+sudo sqlite3 data/mt.db "DELETE FROM app_config WHERE key = 'auth';"
+docker start maitu
+sleep 5; sudo cat data/setup-token
+```
+
+最后一行打印新的初始化令牌。打开网页，填上令牌，设置新口令（至少 10 位）。确认能登录后，可以删掉 `mt-db-backup`。
+
+</details>
+
+<details>
+<summary>单文件程序：重设口令的步骤</summary>
+
+1. 停掉正在运行的 `mt`（在它的窗口里按 Ctrl+C）。
+2. 在程序所在的目录里运行下面两行。没有 `sqlite3` 的话先装上，Windows 可以从 [sqlite.org](https://www.sqlite.org/download.html) 下载命令行工具；Windows 上备份直接在文件管理器里复制 `data` 文件夹里的 `mt.db`。
+
+   ```bash
+   mkdir -p mt-db-backup && cp data/mt.db* mt-db-backup/
+   sqlite3 data/mt.db "DELETE FROM app_config WHERE key = 'auth';"
+   ```
+
+3. 重新运行 `./mt serve`，在本机打开 <http://127.0.0.1:8080>，直接设置新口令，不需要令牌。
+
+</details>
 
 **能用来实盘交易吗？** 不能。没有接任何券商，所有下单都是模拟。
 
@@ -180,7 +215,7 @@ flowchart LR
 
 **数据会传到外面吗？** 程序没有统计和上报。它只会访问数据源、你自己配置的 AI 服务和机器人，以及检查和安装插件时访问 GitHub。用 AI 时，相关的行情、资讯和你的持仓、笔记可能会作为上下文发给那个 AI 服务。
 
-**macOS 或 Windows 上能用 Docker 跑吗？** 可以用 Docker Desktop，跳过 `chown` 那一步，令牌直接打开 `data/setup-token` 看。
+**macOS 或 Windows 上能用 Docker 跑吗？** 应该可以用 Docker Desktop，**但我们没有实测过**。照快速开始做，跳过 `chown` 那一步，令牌直接打开 `data/setup-token` 看。遇到问题欢迎反馈。
 
 ## 数据来源与使用条款
 
