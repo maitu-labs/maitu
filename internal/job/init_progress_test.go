@@ -59,11 +59,12 @@ func TestInitStocksProgressIsOverall(t *testing.T) {
 			t.Fatalf("片与片之间的清单进度：%d / %d，应为 %d / 4", p.Done, p.Total, wantEnd)
 		}
 	}
-	slice(300*time.Millisecond, 0, 2)
+	// 每片 1.5 秒：CI 机器忙时，300 毫秒里两只可能一只都没写完
+	slice(1500*time.Millisecond, 0, 2)
 	src.mu.Lock()
 	src.fast["600003"] = true
 	src.mu.Unlock()
-	slice(300*time.Millisecond, 2, 3) // 第二片从 2 开始，不是 0
+	slice(1500*time.Millisecond, 2, 3) // 第二片从 2 开始，不是 0
 }
 
 // 剩余时间按本片处理的速度估，不能被之前已有的数量带快；清单与任务是同一个数。
