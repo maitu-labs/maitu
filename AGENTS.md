@@ -26,7 +26,7 @@
 
 ### 架构基线
 
-- **三库冷热分层**（`CGO_ENABLED=1` 启用 DuckDB；`CGO_ENABLED=0` 自动回退纯 Go SQLite，文件名不变但实际是 SQLite 格式。发布二进制与 `:latest` / `:nightly` 镜像为 `CGO_ENABLED=0`；测试机自动部署用的 `:main` / `:sha-<7位>` 镜像由 `Dockerfile.duckdb` 以 `CGO_ENABLED=1` 构建，含不兼容 AGPL-3.0 的 TPC 组件，**不作为正式发布产物，不要写进 README 和发版说明**）：
+- **三库冷热分层**（`CGO_ENABLED=1` 启用 DuckDB；`CGO_ENABLED=0` 自动回退纯 Go SQLite，文件名不变但实际是 SQLite 格式。发布二进制与 `:latest` / `:nightly` 镜像为 `CGO_ENABLED=0`；测试机自动部署用的 `:main` / `:sha-<7位>` 镜像由 `Dockerfile.duckdb` 以 `CGO_ENABLED=1` 构建，**不作为正式发布产物，不要写进 README 和发版说明**）：
   - `data/mt.db`（SQLite WAL + 独立只读连接池）：元数据、配置（`app_config`，AI 密钥独立存于 `ai_secret`）、策略与监控、模拟盘与风控、新闻、板块、事件、笔记、AI 会话、审计日志。
   - `data/market.duckdb`（DuckDB）：全市场 A 股/ETF 日线（`stock_bar`、`stock_daily_ext`）、宽基与海外指数日线（`index_bar`）、财报与分红（`stock_fundamental`、`stock_cash_dividend`）、加密现货/永续 K 线与衍生品、因子截面快照。
   - `data/tick.duckdb`（DuckDB）：Polymarket 高频盘口与现货快照（`pm_book`、`pm_book_token`、`pm_spot`）。

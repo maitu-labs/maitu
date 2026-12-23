@@ -280,7 +280,7 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 
 ### 6.1 DuckDB 镜像与测试机自动部署
 
-> 这一节只给项目自己的测试机用。DuckDB 镜像不是正式发布产物，不建议下载使用：它静态链接了 DuckDB 自带的 TPC-H、TPC-DS 数据生成器，受 TPC 自己的协议约束，见 [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES)。
+> 这一节只给项目自己的测试机用。DuckDB 镜像不是正式发布产物，不建议下载使用。
 
 | Workflow | 触发 | 作用 |
 |---|---|---|

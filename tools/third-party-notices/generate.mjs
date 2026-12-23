@@ -9,6 +9,10 @@
 //   - 嵌入的数据：常见口令表（internal/web/common_passwords.txt）取自 SecLists，联网取它的许可证；
 //   - DuckDB：只有带 DuckDB 的构建才有，它静态链接的组件按 DUCKDB_TAG 从 DuckDB 仓库取许可证。
 //     升级 duckdb-go 时同步改 DUCKDB_TAG（对应关系见 duckdb-go-bindings 的 README），并核对下面的组件表。
+//     duckdb-go-bindings 的静态库文件里还有 TPC-H、TPC-DS 数据生成器（libtpch_extension.a、libtpcds_extension.a，
+//     适用 TPC 自己的协议，和 AGPL-3.0 不兼容），但没有代码引用它们，链接后的程序里没有（v1.4.5 实查过），所以不列。
+//     升级后要重查：在程序里搜符号名 TpchExtension、TpcdsExtension，应为 0 处；用 IcuExtension 作对照，应有多处。
+//     不要用 dsdgen、tpch_queries 这些字样判断，它们也出现在 DuckDB 核心的扩展名对照表里。
 // 遇到不在 COMPATIBLE 里的许可证会列在最后并以退出码 1 结束，需要人工判断。
 import { execFile, execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -20,8 +24,6 @@ const OUT = 'THIRD_PARTY_NOTICES'
 
 // 可以和 AGPL-3.0 的代码合在一起发布的许可证（依据 FSF 的许可证列表）。
 const COMPATIBLE = new Set(['MIT', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'Unicode-DFS-2016', 'OFL-1.1', 'BSL-1.0', 'MIT AND Apache-2.0', 'MIT AND BSD-3-Clause'])
-// 已知不兼容：只在不对外发布的 DuckDB 镜像里有（2026-12-22 决定）。只放行这里列出的，新出现的照样报错。
-const KNOWN_ISSUES = new Set(['DuckDB / TPC-H 数据生成器', 'DuckDB / TPC-DS 数据生成器'])
 
 const run = (cmd, args, env = {}) => execFileSync(cmd, args, { encoding: 'utf8', env: { ...process.env, ...env }, maxBuffer: 64 << 20, shell: cmd === 'pnpm' })
 const read = (path) => readFileSync(path, 'utf8').replaceAll('\r\n', '\n').trim()
@@ -121,14 +123,11 @@ const duck = [
   ['vergesort', 'MIT', 'third_party/vergesort/LICENSE'],
   ['yyjson', 'MIT', 'third_party/yyjson/LICENSE'],
   ['Zstandard', 'BSD-3-Clause', 'third_party/zstd/LICENSE'],
-  ['TPC-H 数据生成器', 'TPC EULA', 'extension/tpch/dbgen/LICENSE'],
-  ['TPC-DS 数据生成器', 'TPC 保留全部权利', 'extension/tpcds/dsdgen/dsdgen-c/address.cpp'],
 ]
 const fetchText = async (path, repo = `duckdb/duckdb/${DUCKDB_TAG}`) => {
   const res = await fetch(`https://raw.githubusercontent.com/${repo}/${path}`)
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`)
-  const text = (await res.text()).replaceAll('\r\n', '\n').trim()
-  return path.endsWith('.cpp') ? text.slice(0, text.indexOf('*/') + 2) : text // TPC-DS 的声明写在每个源文件开头
+  return (await res.text()).replaceAll('\r\n', '\n').trim()
 }
 items.push({ name: 'SecLists（常见口令表，有删改）', version: '-', license: 'MIT', where: '全部', texts: [await fetchText('LICENSE', 'danielmiessler/SecLists/master')] })
 items.push(...await Promise.all(duck.map(async ([name, license, ...paths]) => {
@@ -161,14 +160,7 @@ Copyright (C) 2026 Maitu Labs
 正式发布的单文件程序和镜像（:latest、:vX.Y.Z）只含标“全部”和“前端”的组件，都可以和 AGPL-3.0 的代码一起发布。
 
 标“仅 DuckDB 版”的组件只在 CGO_ENABLED=1 的构建里有，也就是项目自己测试机用的镜像（:main、:sha-*、:pr-*），
-它不是正式发布产物，但放在公开的镜像仓库里，任何人都能拉取；拉取或使用前请先确认能接受下面的条款。
-请特别注意其中的 TPC-H、TPC-DS 数据生成器：它们随 DuckDB 的预编译库静态链接进来，
-本项目没有使用。TPC-H 部分适用 TPC 最终用户许可协议 2.2 版，它不是开源许可证，和 AGPL-3.0 不兼容，主要限制有：
-  - 再分发时必须沿用并附上该协议全文，标明 “THE TPC SOFTWARE IS AVAILABLE WITHOUT CHARGE FROM TPC.”，不得收费；
-  - 公开用它得出的性能结果有限制；
-  - TPC 保留全部权利，违反协议时可以终止授权。
-TPC-DS 部分的源文件只写明 TPC 保留全部权利，没有给出许可条款。两者原文都附在后面。
-以上是摘要，以原文为准。
+它不是正式发布产物。
 
 镜像的基础层是 distroless（Debian），其中系统文件的许可证在镜像的 /usr/share/doc 下。
 
@@ -186,6 +178,6 @@ writeFileSync(OUT, doc)
 const bad = items.filter((it) => !COMPATIBLE.has(it.license))
 const missing = items.filter((it) => it.texts.length === 0)
 console.log(`${OUT}：${items.length} 个组件，${(doc.length / 1024).toFixed(0)} KB`)
-for (const it of bad) console.log(`需要人工判断：${it.name}（${it.license}）${KNOWN_ISSUES.has(it.name) ? '，已登记' : ''}`)
+for (const it of bad) console.log(`需要人工判断：${it.name}（${it.license}）`)
 for (const it of missing) console.log(`没有找到许可证原文：${it.name}`)
-if (missing.length || bad.some((it) => !KNOWN_ISSUES.has(it.name))) process.exitCode = 1
+if (missing.length || bad.length) process.exitCode = 1
