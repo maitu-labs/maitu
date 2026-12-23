@@ -210,11 +210,11 @@ func TestReasonWordsHaveNoNumbers(t *testing.T) {
 	got := reasonWords([]mydayReason{
 		{Kind: "move", Text: "大跌 6.1%"}, {Kind: "unusual", Text: "异动 ×15"}, {Kind: "news", Text: "公告：重大资产重组"},
 		{Kind: "ma", Text: "跌破 20 日线"}, {Kind: "volume", Text: "放量 2.3 倍"},
-	})
+	}, false)
 	if got != "大跌、盘中异动、有公告" {
 		t.Fatalf("最多 3 个词、不带数字：%q", got)
 	}
-	if got := reasonWords([]mydayReason{{Kind: "event", Text: "明天 解禁"}, {Kind: "ma", Text: "跌破 60 日线"}}); got != "解禁、跌破 60 日线" {
+	if got := reasonWords([]mydayReason{{Kind: "event", Text: "明天 解禁"}, {Kind: "ma", Text: "跌破 60 日线"}}, false); got != "解禁、跌破 60 日线" {
 		t.Fatalf("事件与均线：%q", got)
 	}
 }

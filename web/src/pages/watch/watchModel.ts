@@ -1,4 +1,5 @@
 import type { GlossaryKey } from '../../glossary'
+import { isPreOpenQuote } from '../../preOpenQuote.ts'
 // V10：看盘页的展示口径（纯函数，便于 node --test）。
 // 产品原则 8：交易时段标明数据时间和延迟，做不到实时就写“延迟 N 秒”，不伪装。
 
@@ -32,7 +33,7 @@ export type StreamState = 'idle' | 'connecting' | 'connected' | 'reconnecting' |
 export type StatusTone = 'live' | 'warn' | 'closed' | 'pending'
 export type StatusView = { tone: StatusTone; text: string; detail: string }
 
-type StatusQuote = AgeInput & { time: string; date: string; trading: boolean; feed: string; source: string; halted?: boolean }
+type StatusQuote = AgeInput & { time: string; date: string; trading: boolean; feed: string; source: string; halted?: boolean; kind?: string; price?: number; open?: number; volume?: number }
 
 /**
  * 交易时段内按快照时刻细分的状态，与顶栏 /api/market/status 的时段同口径：
@@ -66,14 +67,15 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
   const src = sourceText(q.source)
   if (q.feed === 'suspect') return { tone: 'warn', text: '报价待核 · 行情源价格异常', detail: '各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示，正常后自动恢复' }
   if (q.halted) return { tone: 'closed', text: '停牌', detail: '' }
+  const idle = q.date === today && noTrade(q)
   if (!q.trading || q.feed === 'closed') {
     const hm = clock.slice(0, 5)
     const sameDay = q.date === today
     const when = sameDay ? clock : `${q.date.slice(5)} ${clock}`
     if (market && (market.phase === 'pre' || market.phase === 'auction' || market.phase === 'preopen')) return { tone: 'closed', text: `${market.label} · 最后快照 ${when}`, detail: src }
-    if (sameDay && hm >= '11:30' && hm < '13:00') return { tone: 'closed', text: `午间休市 · 最后快照 ${when}`, detail: src }
+    if (sameDay && hm >= '11:30' && hm < '13:00') return { tone: 'closed', text: `午间休市 · ${idle ? '今天还没有成交' : `最后快照 ${when}`}`, detail: src }
     if (sameDay && hm < '09:30') return { tone: 'closed', text: `${hm < '09:15' ? '盘前' : sessionPhase(hm)} · 最后快照 ${when}`, detail: src }
-    return { tone: 'closed', text: `已收盘 · 最后快照 ${when}`, detail: src }
+    return { tone: 'closed', text: `已收盘 · ${idle ? '今天没有成交' : `最后快照 ${when}`}`, detail: src }
   }
   const age = quoteAgeMs(q, now)
   const parts = [`${sessionPhase(clock.slice(0, 5))} · ${clock}`, ageText(age)]
@@ -81,8 +83,26 @@ export function statusView(q: StatusQuote | undefined, stream: StreamState, now:
   if (stream !== 'connected' && stream !== 'idle') return { tone: 'warn', text: '推送中断 · 轮询中', detail: parts.join(' · ') }
   if (q.feed === 'slow') return { tone: 'warn', text: `行情源异常 · 延迟 ${Math.round(age / 1000)} 秒`, detail: '主备源都失败，每 10 秒重试' }
   if (age > 5000) return { tone: 'warn', text: `延迟 ${Math.round(age / 1000)} 秒`, detail: parts.join(' · ') }
+  if (idle) return { tone: 'closed', text: '今天还没有成交 · 价格是昨收', detail: '' } // 冷门基金：快照是刚收到的，价格却是昨天的，不能写成实时价
   if (q.feed === 'backup') return { tone: 'live', text: parts.join(' · '), detail: '主源暂不可用，备用源约 3 秒一档' }
   return { tone: 'live', text: parts.join(' · '), detail: '' }
+}
+
+/**
+ * 快照那一天 9:30 之后（或停牌）一笔都没成交：没有开盘价、成交量为 0，行情源给的“现价”就是前一次收盘。
+ * 这时不写涨跌、不写“交易中”，也不画那一天的分时和 K 线。指数不算；开盘前与集合竞价不算（价格是试撮价）。
+ * 只看快照自己，不比对今天：周末、次日盘前看到的是上一交易日的快照，那天的假 K 线同样不能画；要写“今天”的文字用 noTradeNote。
+ */
+export function noTrade(q: { kind?: string; price?: number; open?: number; volume?: number; time: string; halted?: boolean } | undefined): boolean {
+  return !!q && q.kind !== 'index' && (q.price ?? 0) > 0 && q.open === 0 && q.volume === 0 && (!!q.halted || clockOf(q.time) >= '09:30')
+}
+
+/** 零成交的说明：price 用于价格旁，chart 用于分时的位置。快照不是今天的写那天的日期，不写“今天”；收盘后不写“还没有”。 */
+export function noTradeNote(q: { date: string; time: string; halted?: boolean }, today: string): { price: string; chart: string } {
+  const day = q.date === today ? '今天' : `${q.date.slice(5)} `
+  if (q.halted) return { price: `${day}停牌，价格是前一次收盘`, chart: `${day}停牌，没有分时` }
+  if (q.date === today && clockOf(q.time) < '15:00') return { price: '今天还没有成交，价格是昨收', chart: '今天还没有成交，成交后显示分时' }
+  return { price: `${day}没有成交，价格是前一次收盘`, chart: `${day}没有成交，没有分时` }
 }
 
 /** 成交量（股）→ “2.84 万手”。 */
@@ -126,7 +146,7 @@ export function volumeRatio(todayVol: number, pastVols: (number | null | undefin
 /** term：指标名挂的术语解释（glossary 键），报价头渲染成 <Term>。 */
 export type Metric = { label: string; value: string; tone?: 'up' | 'down' | ''; hint?: string; term?: GlossaryKey }
 
-type MetricQuote = { price: number; preClose: number; open: number; high: number; low: number; volume: number; amount: number; time: string; date: string }
+type MetricQuote = { price: number; preClose: number; open: number; high: number; low: number; volume: number; amount: number; time: string; date: string; kind?: string; halted?: boolean }
 /** peDate：市盈率取自哪一天（本地估值数据可能晚于日线几天甚至几周才同步）；lastDate：本地日线最后一天。 */
 type MetricExtra = { pastVols?: (number | null)[]; peTtm?: number | null; peDate?: string; lastDate?: string; totalMv?: number | null; floatMv?: number | null }
 
@@ -170,11 +190,13 @@ export function headerMetrics(q: MetricQuote, kind: string, extra: MetricExtra =
 /** 报价头统计行的一格：有值、缺（悬停说明原因）、还在取（只写字段名，值留空）、补位（整格不可见，只占高度）。 */
 export type StatCell = { label: string; metric?: Metric; range?: number; /** 缺的原因（悬停说明） */ reason?: string; state: 'value' | 'range' | 'missing' | 'waiting' | 'pad' }
 
-/** 量比、换手要有成交才算得出：停牌、还没开盘时缺它们不是缺数据，不叫人去补。 */
+/** 量比、换手要有成交才算得出：停牌、当天没有成交（noTrade）时缺它们不是缺数据，不叫人去补。 */
 function missingReason(label: string, q: MetricQuote): string {
-  if (!(q.volume > 0) && (label === '量比' || label === '换手')) return `今天还没有成交，算不出${label}`
+  if (noTrade(q) && (label === '量比' || label === '换手')) return `${q.halted ? '停牌' : '当天'}没有成交，算不出${label}`
   return `${label}需要本地日线扩展数据，数据健康页可补`
 }
+
+const TRADED_CELLS: ReadonlySet<string> = new Set(['今开', '最高', '最低', '成交量', '成交额', '振幅', '量比', '换手'])
 
 /** 各品种统计行固定有哪些格：指数没有量比，ETF 没有换手与估值。格子数固定，这一块的高度就只取决于品种和窗口宽度。 */
 export function statLabels(kind: string): string[] {
@@ -195,7 +217,9 @@ export function statCells(kind: string, q: MetricQuote | undefined, extra: Metri
   const byLabel = new Map(metrics.map((m) => [m.label, m]))
   const lacks = new Set(missing.map((label) => (label === '市盈率' ? '市盈率 TTM' : label)))
   const cells: StatCell[] = []
+  const idle = isPreOpenQuote(q.time) // 今天还没有行情：由成交算出来的格子留空，不写 0
   for (const label of labels) {
+    if (idle && TRADED_CELLS.has(label)) { cells.push({ label, state: 'waiting' }); continue }
     const metric = byLabel.get(label)
     if (metric) cells.push({ label, metric, state: 'value' })
     else if (label === '52 周' && range !== null) cells.push({ label, range, state: 'range' })
@@ -335,6 +359,27 @@ export type WatchSummary = {
   weighted: boolean
   /** 对汇总涨跌贡献最大的 3 只（按贡献绝对值），contrib 为贡献（小数，相加等于 pct）。 */
   top: SummaryTop[]
+}
+
+/** 汇总行按哪一天算：全部快照里最新的日期；还没有快照时为空。 */
+export function latestQuoteDay(dates: readonly (string | undefined)[]): string {
+  let latest = ''
+  for (const d of dates) if (d && d > latest) latest = d
+  return latest
+}
+
+/** 汇总行的日期写法：不是今天的（开盘前、休市日）写那一天“12-22”，否则写“今日”。 */
+export function summaryDay(day: string, today: string): string {
+  return day && day < today ? day.slice(5) : '今日'
+}
+
+/**
+ * 一只证券算进汇总的涨跌（比率）；停牌、9:15 前的空报价、当天没有成交、没有昨收时为 null。日期早于 day（汇总按的那一天）的也不算：
+ * 9:10–9:15 有的已经是今天的空报价、有的还是昨天的，写“今日”就不能把昨天的涨跌算进去。
+ */
+export function summaryPct(snap: { price: number; preClose: number; time: string; date: string; halted?: boolean; kind?: string; open?: number; volume?: number } | undefined, day: string): number | null {
+  if (!snap || snap.halted || isPreOpenQuote(snap.time) || noTrade(snap) || !(snap.preClose > 0) || !(snap.price > 0)) return null
+  return snap.date && snap.date < day ? null : snap.price / snap.preClose - 1
 }
 
 /**

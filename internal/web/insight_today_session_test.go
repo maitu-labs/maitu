@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -153,3 +154,85 @@ func TestTodayBriefOutdated(t *testing.T) {
 		}
 	}
 }
+
+// 主实例 2026-12-23 08:57（盘前）：报价还是 12-22 的，持仓盈亏却写成“今日盈亏 +1,393 元”。按报价自己的日期写。
+func TestTodayBriefPnLDay(t *testing.T) {
+	for _, c := range []struct {
+		name, asOf, quote, phase string
+		prev                     bool
+	}{
+		{"盘前，报价是昨天的", "2026-12-23T08:57:35+08:00", "2026-12-22 16:14:21", briefPhasePre, true},
+		{"盘中", "2026-12-23T10:00:00+08:00", "2026-12-23 09:59:58", briefPhaseLive, false},
+		{"午休", "2026-12-23T12:00:00+08:00", "2026-12-23 11:30:00", briefPhaseLive, false},
+		{"收盘后", "2026-12-23T19:00:00+08:00", "2026-12-23 16:14:21", briefPhasePost, false},
+		{"周六", "2026-12-26T10:00:00+08:00", "2026-12-25 16:14:21", briefPhasePost, true},
+		{"没有报价时间", "2026-12-23T10:00:00+08:00", "", briefPhaseLive, false},
+	} {
+		md := &mydayResponse{AsOf: c.asOf, Counts: map[string]int{"mine": 2, "hold": 2}, Holdings: mydayHoldings{Available: true, Count: 2, DayPnL: fp(1393)},
+			Rows: []mydayRow{{Group: mydayGroupHold, Code: "510300", QuoteTime: c.quote}, {Group: mydayGroupHold, Code: "000333", QuoteTime: ""}}}
+		in := briefInput(c.phase)
+		in.Mine, _ = briefMineFrom(md)
+		p := todayBriefFacts(in)
+		text := todayBriefRule(p)
+		mustCite(t, c.name, p, text)
+		if in.Mine.PnLPrev != c.prev || strings.Contains(text, tbPnL) == c.prev || strings.Contains(text, tbPnLPrev) != c.prev {
+			t.Fatalf("%s：prev=%v\n%s", c.name, in.Mine.PnLPrev, text)
+		}
+	}
+}
+
+// 09:11 的空报价（今天的日期、涨跌全是 0）：速览不写持仓盈亏。
+func TestTodayBriefPnLWaitsForAuction(t *testing.T) {
+	for quoteTime, want := range map[string]bool{"2026-12-23 09:11:26": false, "2026-12-23 09:15:03": true, "2026-12-22 16:14:21": true} {
+		md := &mydayResponse{AsOf: "2026-12-23T09:16:00+08:00", Counts: map[string]int{"mine": 1, "hold": 1}, Holdings: mydayHoldings{Available: true, Count: 1, DayPnL: fp(0)},
+			Rows: []mydayRow{{Group: mydayGroupHold, Code: "510300", QuoteTime: quoteTime}}}
+		if m, _ := briefMineFrom(md); (m.PnL != nil) != want {
+			t.Errorf("%s：有盈亏=%v，应为 %v", quoteTime, m.PnL != nil, want)
+		}
+	}
+}
+
+// 9:10–9:15 混着两种报价：一只还是昨天的（9:10 前取过），一只已经是今天的空报价。看最新一条，不写盈亏；
+// 前端 preOpenQuote.test.mjs、watchModel.test.mjs 有同一个组合。
+func TestTodayBriefMixedPreOpenQuotes(t *testing.T) {
+	md := &mydayResponse{AsOf: "2026-12-23T09:11:41+08:00", Counts: map[string]int{"mine": 2, "hold": 2}, Holdings: mydayHoldings{Available: true, Count: 2, DayPnL: fp(-660)},
+		Rows: []mydayRow{{Group: mydayGroupHold, Code: "510300", QuoteTime: "2026-12-22 16:14:49"}, {Group: mydayGroupHold, Code: "000333", QuoteTime: "2026-12-23 09:11:26"}}}
+	if m, _ := briefMineFrom(md); m.PnL != nil {
+		t.Fatalf("混着昨天的报价时不写今日盈亏：%v", *m.PnL)
+	}
+}
+
+// 个股涨跌也按报价自己的日期写：盘前、休市日是上一交易日的，9:11 的空报价不写，盘中、午休、收盘后是今天的。
+func TestTodayBriefStockMoveDay(t *testing.T) {
+	for _, c := range []struct {
+		name, asOf, quote, phase, has, not string
+	}{
+		{"盘前", "2026-12-23T08:57:35+08:00", "2026-12-22 16:14:21", briefPhasePre, "望变电气 上一交易日 −7.03%", "今日涨跌幅"},
+		{"9:11 空报价", "2026-12-23T09:11:41+08:00", "2026-12-23 09:11:26", briefPhasePre, "望变电气（", "涨跌幅"},
+		{"盘中", "2026-12-23T10:00:00+08:00", "2026-12-23 09:59:58", briefPhaseLive, "望变电气 −7.03%", briefPrevDay + "大跌"},
+		{"午休", "2026-12-23T12:00:00+08:00", "2026-12-23 11:30:00", briefPhaseLive, "望变电气 −7.03%", briefPrevDay + "大跌"},
+		{"收盘后", "2026-12-23T19:00:00+08:00", "2026-12-23 16:14:21", briefPhasePost, "望变电气 −7.03%", briefPrevDay + "大跌"},
+		{"周六", "2026-12-26T10:00:00+08:00", "2026-12-25 16:14:21", briefPhasePost, "上一交易日大跌", "今日涨跌幅"},
+	} {
+		md := &mydayResponse{AsOf: c.asOf, Counts: map[string]int{"mine": 1, "flagged": 1}, Rows: []mydayRow{{Group: mydayGroupWatch, Code: "603191", Name: "望变电气", Pct: fp(-0.0703), QuoteTime: c.quote,
+			Flagged: true, Reasons: []mydayReason{{Kind: "move", Text: "大跌 7.0%", Sev: 2}}}}}
+		in := briefInput(c.phase)
+		in.Mine, _ = briefMineFrom(md)
+		p := todayBriefFacts(in)
+		text := todayBriefRule(p)
+		mustCite(t, c.name, p, text)
+		for _, f := range p.Facts {
+			if strings.HasPrefix(f.Label, "望变电气") {
+				text += "\n" + f.Label + f.Text
+			}
+		}
+		if !strings.Contains(strings.ReplaceAll(citeRe.ReplaceAllString(text, ""), "**", ""), c.has) || strings.Contains(text, c.not) {
+			t.Errorf("%s：应含 %q、不含 %q：\n%s", c.name, c.has, c.not, text)
+		}
+		if c.phase == briefPhasePre && strings.Contains(text, "今天有情况") {
+			t.Errorf("%s：开盘前不写“今天有情况的”：\n%s", c.name, text)
+		}
+	}
+}
+
+var citeRe = regexp.MustCompile(`\[F\d+\]`)

@@ -1,6 +1,7 @@
 // V8 首页“今日”的纯逻辑（可被 node --test 直接导入）：状态判定、数字格式、每个面板第一行的一句结论。
 // 原则（方案第 4 节）：结论先行；不用 0 和“—”冒充数据；真实的 0 要配时间戳。
 import { bjDateTime } from '../../fmt.ts'
+import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
 
 export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
@@ -241,6 +242,37 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   const cash = h.equity != null && h.value != null ? h.equity - h.value : null
   const equity = cash != null ? cash + value : null
   return { ...d, rows, holdings: { ...h, value, dayPnL, dayPnLPct: prev > 0 ? dayPnL / prev : h.dayPnLPct, equity, stockWeight: equity && equity > 0 ? value / equity : h.stockWeight } }
+}
+
+/**
+ * “我的”里的报价是哪一天的（YYYY-MM-DD）：持仓行（没有持仓时看全部行）里最新的报价日期。今天的，或行上没有报价时间时返回空。
+ * 开盘前和休市日拿到的还是上一交易日的报价，持仓盈亏和涨跌都是那一天的，不能写成今天的。
+ */
+export function pastQuoteDay(rows: readonly Pick<MyDayRow, 'group' | 'quoteTime'>[], today: string): string {
+  const held = rows.filter((r) => r.group === 'hold' && r.quoteTime)
+  let day = ''
+  for (const r of held.length ? held : rows) {
+    const d = /^\d{4}-\d{2}-\d{2}/.exec(r.quoteTime ?? '')?.[0] ?? ''
+    if (d > day) day = d
+  }
+  return day && today && day < today ? day : ''
+}
+
+/**
+ * 持仓盈亏写“等待开盘”，不写 0 元、也不把昨天的写成今天的：看持仓里最新的一条报价，是集合竞价之前的空报价就算
+ * （与后端今日速览的 holdQuotesWaiting 同一口径）。开盘前每只证券只取一次报价，9:10 前取过的那几只还是昨天的，所以不能要求全部是空报价。
+ */
+export function holdingsWaiting(rows: readonly Pick<MyDayRow, 'group' | 'quoteTime'>[]): boolean {
+  let latest = ''
+  for (const r of rows) if (r.group === 'hold' && r.quoteTime && r.quoteTime > latest) latest = r.quoteTime
+  return isPreOpenQuote(latest)
+}
+
+/** 一行的涨跌：空报价不写；整栏已经是今天的数时，还停在更早日期的那几行也不写（免得和今天的混在一起）。past 是整栏的过去日期。 */
+export function rowPct(row: Pick<MyDayRow, 'pct' | 'quoteTime'>, today: string, past: boolean): number | null {
+  if (isPreOpenQuote(row.quoteTime)) return null
+  if (!past && today && row.quoteTime && row.quoteTime.slice(0, 10) < today) return null
+  return row.pct
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */
