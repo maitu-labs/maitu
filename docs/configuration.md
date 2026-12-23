@@ -37,7 +37,7 @@
 | `-trust-proxy`、`-trusted-proxies`、`-client-ip-header` | 同对应的环境变量 | |
 | `-schedule` | 是否每天自动同步、推送，以及首次启动自动取数 | `true` |
 | `-news` | 资讯采集：`auto` 跟随 `-schedule`，`on` 或 `off` 强制开关 | `auto` |
-| `-setup-loopback` | 在本机直接访问时，首次设置口令免初始化令牌 | `true` |
+| `-setup-loopback` | 在本机直接访问时，首次设置登录口令免初始化令牌 | `true` |
 | `-log` | 日志写到文件，按 20 MB 切分，保留 5 份 | 空，输出到终端 |
 | `-c` | 用 YAML 文件的配置运行，见第 3 节 | 空 |
 | `-tick-db` | 同 `MT_TICK_DB` | |
@@ -51,7 +51,7 @@
 | `mt sync` | 同步一次数据。服务运行时请在网页里操作，不要同时用命令行 |
 | `mt import-bars` | 导入自己准备的日线，见 [import.md](import.md) |
 | `mt mcp` | 给外部 AI 工具用的只读接口，见 [mcp-remote.md](mcp-remote.md) |
-| `mt config show` | 打印当前配置。不显示 AI 密钥和口令哈希，但代理地址里的账号口令、本机插件的设置会原样打印，发给别人前先检查 |
+| `mt config show` | 打印当前配置。不显示 AI 密钥和登录口令的哈希，但代理地址里的账号口令、本机插件的设置会原样打印，发给别人前先检查 |
 | `mt version` | 版本号 |
 
 ## 3. 高级选项
@@ -64,9 +64,9 @@
 
 也可以每次用 `mt serve -c config.yaml` 启动，直接按文件运行。全新安装时，把 `config.yaml` 放在运行目录下，第一次启动会自动导入一次，之后不再读它。
 
-文件里写了 `admin_password_hash` 又用 `-c` 启动时，重设口令还要把文件里这一项清空，否则仍用文件里的口令。
+文件里写了 `admin_password_hash` 又用 `-c` 启动时，重设登录口令还要把文件里这一项清空，否则仍用文件里的那个。
 
-`config.yaml` 里可能有口令哈希和密钥，不要提交到 Git，也不要发给别人。
+`config.yaml` 里可能有登录口令的哈希和密钥，不要提交到 Git，也不要发给别人。
 
 ## 4. 不同功能的开关
 

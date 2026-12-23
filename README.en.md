@@ -8,7 +8,7 @@ US stocks (via a plugin), crypto and an AI assistant are optional. Maitu is sing
 
 ## Quick start
 
-You need a Linux machine with Docker, at least 2 GB of memory and 5 GB of free disk space.
+You need a Linux machine (x86 or ARM) with Docker, at least 2 GB of memory, and free disk space of at least twice the size of the data. The full market history takes several GB, and you need room for a backup before each upgrade.
 
 ```bash
 mkdir -p maitu/data && cd maitu && sudo chown 65532:65532 data
@@ -21,11 +21,37 @@ sleep 5; sudo cat data/setup-token
 
 Open <http://127.0.0.1:8080>, paste the token printed by the last command, and set a password. Maitu then starts downloading data by itself. The home page is usable after a few minutes; history for the whole market takes several hours in the background.
 
-**Which image?** Use the default `:latest` (SQLite engine) unless you keep a lot of whole-market data and often run backtests and multi-factor research; in that case use the DuckDB build, `:latest-duckdb`. The two builds cannot share data files. Moving from the default image to DuckDB converts your data on first start, which can take hours; moving back is not supported. Back up the `data` directory first.
+**Port 8080 already in use?** Run `docker rm maitu`, change `-p 127.0.0.1:8080:8080` to `-p 127.0.0.1:8090:8080`, and open port 8090 instead.
+
+**Page does not open?** Run `docker logs --tail 20 maitu` first; the last lines give the reason (in Chinese).
+
+**Which image?** Use the default `:latest` (SQLite engine) unless you keep a lot of whole-market data and often run backtests and multi-factor research; in that case use the DuckDB build, `:latest-duckdb`. The two builds cannot share data files. Moving from the default image to DuckDB converts your data on first start, which can take hours. Until it finishes, the page shows a “please wait” notice in Chinese, then opens by itself. Follow the progress with `docker logs -f maitu`, and do not stop it or switch back halfway. You cannot simply switch back to the default image afterwards. Back up the `data` directory first.
 
 Do not expose the port to the internet before you have set a password.
 
-Single-file builds for Linux, Windows and macOS (Apple silicon) are on the [Releases](https://github.com/maitu-labs/maitu/releases) page.
+Single-file builds for Linux (`linux_amd64`, or `linux_arm64` for ARM machines), Windows and macOS (Apple silicon) are on the [Releases](https://github.com/maitu-labs/maitu/releases) page. Each archive contains the program `mt`, `LICENSE` and `THIRD_PARTY_NOTICES`. If port 8080 is in use, the program exits at once and says so (in Chinese); run `./mt serve -listen 127.0.0.1:8090` instead.
+
+If you installed with [Docker Compose](docker-compose.yml), the container is not called `maitu`. Use `docker compose stop`, `docker compose start` and `docker compose logs --tail 20 mt` instead of the commands on this page.
+
+## Back up, upgrade and restore
+
+Run these in the `maitu` directory. An upgrade may convert your data, and older versions may then refuse to open it, so back up first.
+
+```bash
+docker stop maitu && sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"
+docker pull ghcr.io/maitu-labs/maitu:latest && docker rm maitu
+docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
+```
+
+To restore, use the name of your own backup in the second line:
+
+```bash
+docker stop maitu && sudo mv data data-old
+sudo cp -a data-backup-20260101-0930 data
+docker start maitu
+```
+
+With Docker Compose, upgrade with `docker compose pull && docker compose up -d` after the backup.
 
 ## Forgot your password?
 
