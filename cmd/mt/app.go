@@ -63,6 +63,22 @@ func defaultDBPath() string {
 	return "data/mt.db"
 }
 
+// startupListen 是库还没打开时就能知道的监听地址，优先级与 setup 里一致：命令行、MT_LISTEN、YAML、库里的设置、默认值。
+func startupListen(flagValue string, yamlCfg *config.Config, dbPath string) string {
+	for _, v := range []string{flagValue, os.Getenv("MT_LISTEN")} {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	if yamlCfg != nil {
+		return yamlCfg.Listen
+	}
+	if v := store.PeekListen(context.Background(), dbPath); v != "" {
+		return v
+	}
+	return config.Default().Listen
+}
+
 func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	cfgPath := fs.String("c", "", "可选：旧版 YAML 配置文件导入路径（留空则零配置启动，完全从数据库读取配置）")
 	dbFlag := fs.String("db", "", "SQLite 主数据库路径（默认 data/mt.db，时序库自动落盘至同目录 market.duckdb）")
@@ -102,7 +118,18 @@ func setup(fs *flag.FlagSet, args []string) (*app, error) {
 	if dir := filepath.Dir(dbPath); dir != "" && dir != "." {
 		_ = os.MkdirAll(dir, 0o755)
 	}
+	stopConverting := func() {}
+	if fs.Name() == "serve" {
+		store.BeforeConvert = func() error {
+			stop, err := serveConverting(startupListen(*listenFlag, yamlCfg, dbPath))
+			if err == nil {
+				stopConverting = stop
+			}
+			return err
+		}
+	}
 	st, err := store.OpenWithTick(dbPath, tickPath)
+	stopConverting() // 让出端口，随后由正式的服务接着用
 	if err != nil {
 		if _, tooNew := errors.AsType[*store.SchemaTooNewError](err); tooNew {
 			return nil, err // 先于下面按 "lock" 字样的猜测判断：原话已经说明原因和办法

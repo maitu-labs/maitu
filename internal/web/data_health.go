@@ -705,6 +705,8 @@ func syncingDomains(kind string) []string {
 		return []string{job.HealthDomainStocks}
 	case "ohlc-backfill":
 		return []string{job.HealthDomainOHLC}
+	case "init-indices":
+		return []string{job.HealthDomainCNIndices, job.HealthDomainGlobal}
 	case "cn-index-warmup":
 		return []string{job.HealthDomainCNIndices}
 	case "global-index-warmup":
@@ -747,6 +749,12 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 					}
 				}
 			}
+			// 指数阶段做过一轮仍有缺的（多半是境外行情源连不上）：初始化期间不算异常，例行同步之后会自动再试。
+			for _, key := range []string{job.HealthDomainCNIndices, job.HealthDomainGlobal} {
+				if _, ok := busy[key]; !ok {
+					busy[key] = "还没有全部更新到最新，之后会自动再试"
+				}
+			}
 		}
 	}
 	for i := range domains {
@@ -769,6 +777,8 @@ func initPhaseDomains(phase string) []string {
 		return []string{"core.hs300_close", "core.hs300_pe", "core.bond_y10", "core.amount", "core.float_mv", "core.margin_buy", "core.hs300_tr"}
 	case "names":
 		return []string{job.HealthDomainNames}
+	case "indices":
+		return []string{job.HealthDomainCNIndices, job.HealthDomainGlobal}
 	case "stocks", "derived":
 		return []string{job.HealthDomainStocks, "core.breadth"}
 	case "valuation":

@@ -46,6 +46,10 @@ type Status struct {
 	CancelRequested bool      `json:"cancelRequested,omitempty"`
 	// FailedMetrics：这次核心指标同步没取到的指标 ID（v7 W1：调度据此判断缺的项进不进当天打分）。
 	FailedMetrics []string `json:"failedMetrics,omitempty"`
+
+	// planned、processed 是本次要处理和已处理的数量，只用来估算剩余时间；为 0 时按 Total、Done 估。
+	// 首次回填分片执行，Total、Done 是整体进度（不随分片重新计数），不能直接当本次的速度用。
+	planned, processed int
 }
 
 // Runner 串行执行后台任务：同一时刻只允许一个。
@@ -177,10 +181,14 @@ func (r *Runner) Current() *Status {
 	}
 	c := *r.cur
 	c.Log = append([]string(nil), r.cur.Log...)
-	if c.State == "running" && !c.CancelRequested && c.Done > 0 && c.Done < c.Total && c.Current != "score" {
+	left, handled := c.Total-c.Done, c.Done
+	if c.planned > 0 {
+		left, handled = c.planned-c.processed, c.processed
+	}
+	if c.State == "running" && !c.CancelRequested && handled > 0 && left > 0 && c.Current != "score" {
 		elapsed := r.now().Sub(r.phaseStartedAt).Seconds()
 		if elapsed > 0 {
-			c.EtaSec = max(1, int64(elapsed*float64(c.Total-c.Done)/float64(c.Done)))
+			c.EtaSec = max(1, int64(elapsed*float64(left)/float64(handled)))
 		}
 	}
 	return &c

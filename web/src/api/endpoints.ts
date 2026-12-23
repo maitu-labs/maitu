@@ -239,7 +239,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   return data as T
 }
 
-// backupMeta 以 POST 下载元数据库备份（需再次输入管理员口令；默认剔除密钥）。返回文件内容与服务端给出的文件名。
+// backupMeta 以 POST 下载元数据库备份（需再次输入登录口令；默认剔除密钥）。返回文件内容与服务端给出的文件名。
 async function downloadMetaBackup(password: string, includeSecrets: boolean): Promise<{ blob: Blob; fileName: string }> {
   const timeoutMs = requestTimeoutMs('/api/storage/backup-meta')
   const guard = withTimeout(undefined, timeoutMs)
@@ -257,7 +257,7 @@ async function downloadMetaBackup(password: string, includeSecrets: boolean): Pr
       throw new ApiError(res.status, data?.error ?? `HTTP ${res.status}`)
     }
     const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')
-    return { blob: await res.blob(), fileName: match?.[1] ?? 'maitou-meta.db' }
+    return { blob: await res.blob(), fileName: match?.[1] ?? 'maitu-meta.db' }
   } catch (err) {
     if (guard.timedOut()) throw new ApiError(408, `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请稍后重试`)
     throw err
@@ -313,7 +313,7 @@ export const api = {
   testAI: (body: AIProbeBody) => request<AIProbeResult>('POST', '/api/ai/test', body),
   aiCalls: () => request<{ calls: AICallRecord[] }>('GET', '/api/ai/calls'),
   aiTools: () => request<AIToolsResp>('GET', '/api/ai/tools'),
-  // WP-13 远程只读 MCP 令牌：签发需再次输入管理员口令，明文只在签发响应中出现一次。
+  // WP-13 远程只读 MCP 令牌：签发需再次输入登录口令，明文只在签发响应中出现一次。
   mcpTokens: () => request<MCPTokenList>('GET', '/api/mcp/tokens'),
   issueMCPToken: (name: string, expiresDays: number, password: string) =>
     request<MCPTokenIssued>('POST', '/api/mcp/tokens', { name, expiresDays, password }),

@@ -42,7 +42,7 @@ export const AUDIT_FILTERS: readonly { value: string; label: string }[] = [
   { value: 'ai', label: 'AI' },
   { value: 'data', label: '数据修复与维护' },
   { value: 'storage', label: '存储与备份' },
-  { value: 'auth', label: '登录与密码' },
+  { value: 'auth', label: '登录与口令' },
   { value: 'plugin', label: '插件' },
   { value: 'mcp', label: 'MCP 令牌与调用' },
   { value: 'sim', label: '模拟盘' },
@@ -224,7 +224,7 @@ export function auditPhrase(entry: AuditLike): string {
     case 'ai.insight.limits': return '调整了 AI 各位置的每日次数上限'
     case 'riskmap.settings': return '调整了风险地图参数（账户规模、每笔风险、止损与目标倍数）'
     case 'auth.setup': return '首次设置了登录口令'
-    case 'auth.password': return '修改了登录密码'
+    case 'auth.password': return '修改了登录口令'
     case 'auth.logout_all': return '让所有设备退出了登录'
     case 'auth.login_failed': return loginFailedText(d)
     case 'storage.compact': return `整理了数据库空间${num(d.savedBytes) ? `，释放 ${bytesText(num(d.savedBytes))}` : ''}`

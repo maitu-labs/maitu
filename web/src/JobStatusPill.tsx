@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { api, type JobStatus } from './api'
-import { JOB_TEXT, jobETA, jobLogView, jobPhaseLabel } from './jobLabels'
+import { JOB_TEXT, jobETA, jobLogView, jobPhaseLabel, jobProgress } from './jobLabels'
 import { JOB_FINISHED_EVENT, jobFinishedDetail, jobFinishQuiet, jobFinishToast } from './jobEvents'
 import { JOBS_KEY, useJobFinishedTransition, useJobStatusFeed } from './hooks/jobStatus'
 import { queryCache } from './hooks/useQuery'
@@ -33,7 +33,7 @@ export function useRunningJob(): JobStatus | null {
 
 /** 任务的阶段、进度（a/b）与预计剩余时间。 */
 export function jobSummary(job: JobStatus): { phase: string; progress: string; eta: string } {
-  return { phase: jobPhaseLabel(job), progress: job.total > 0 ? `${job.done}/${job.total}` : '', eta: jobETA(job) }
+  return { phase: jobPhaseLabel(job), progress: jobProgress(job), eta: jobETA(job) }
 }
 
 /** 运行中任务的详情：阶段、进度条、最近日志、取消。 */

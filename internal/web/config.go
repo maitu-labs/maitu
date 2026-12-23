@@ -21,7 +21,7 @@ import (
 	"market-thermometer/internal/config"
 )
 
-// passwordHash 优先返回数据库里的管理员口令哈希，回退到启动 Options（兼容单测与旧方式）。
+// passwordHash 优先返回数据库里的登录口令哈希，回退到启动 Options（兼容单测与旧方式）。
 func (s *Server) passwordHash(ctx context.Context) (string, error) {
 	if h, err := s.store.LoadAdminPasswordHash(ctx); err != nil {
 		return "", err
@@ -31,7 +31,7 @@ func (s *Server) passwordHash(ctx context.Context) (string, error) {
 	return s.opt.PasswordHash, nil
 }
 
-// authStatus 无鉴权接口：告知前端是否已初始化管理员口令、初始化是否需要 setup token，以及当前浏览器是否已登录。
+// authStatus 无鉴权接口：告知前端是否已初始化登录口令、初始化是否需要 setup token，以及当前浏览器是否已登录。
 func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 	h, err := s.passwordHash(r.Context())
 	if err != nil {
@@ -53,7 +53,7 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 
 const setupTokenRequiredMsg = "初始化令牌缺失或不正确：请查看数据目录下的 setup-token 文件（启动日志会提示其路径）"
 
-// authSetup 首次零配置启动初始化管理员口令（仅当库内尚无口令时允许调用一次）。
+// authSetup 首次零配置启动初始化登录口令（仅当库内尚无口令时允许调用一次）。
 // 必须携带启动时生成的一次性 setup token；本机回环直连（且未经反代）可按配置免令牌。
 func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 	cur, err := s.passwordHash(r.Context())
@@ -62,7 +62,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cur != "" {
-		writeErr(w, http.StatusConflict, "管理员口令已初始化，请直接登录")
+		writeErr(w, http.StatusConflict, "登录口令已初始化，请直接登录")
 		return
 	}
 	var req struct {
@@ -89,7 +89,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	token := newToken()
 	if err := s.store.SetAdminPasswordSession(r.Context(), string(hash), token, now, sessionTTL, true); errors.Is(err, sql.ErrNoRows) {
-		writeErr(w, http.StatusConflict, "管理员口令已初始化，请直接登录")
+		writeErr(w, http.StatusConflict, "登录口令已初始化，请直接登录")
 		return
 	} else if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
@@ -106,7 +106,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// authChangePassword 修改管理员口令（须校验当前口令）。
+// authChangePassword 修改登录口令（须校验当前口令）。
 func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		OldPassword string `json:"oldPassword"`

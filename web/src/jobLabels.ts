@@ -1,4 +1,5 @@
 import type { JobStatus } from './api'
+import { percentOf } from './initModel.ts'
 import { plainError } from './ui/stateViewsModel.ts'
 
 export const JOB_TEXT: Record<string, string> = {
@@ -8,7 +9,7 @@ export const JOB_TEXT: Record<string, string> = {
   crosscheck: '多源交叉核对', gapfill: '补齐个股日线缺口', names: '更新股票与基金名称',
   'ext-backfill': '回填 K 线与估值指标', 'ohlc-backfill': '补齐日线开高低与成交量', 'ohlc-fill': '按日期补开高低（参考源）', valuation: '补齐个股估值', fundamentals: '同步财报与现金分红',
   'cn-index-warmup': '补齐境内宽基与估值雷达', 'global-index-warmup': '补齐海外与宏观指数', derived: '本地重算派生指标', 'follow-recheck': '启动时补评策略',
-  'init-core': '初始化：核心指标', 'init-names': '初始化：证券清单与名称', 'init-watchlist': '初始化：自选与持仓',
+  'init-core': '初始化：核心指标', 'init-names': '初始化：证券清单与名称', 'init-watchlist': '初始化：自选与持仓', 'init-indices': '初始化：指数日线',
   'init-stocks': '初始化：全市场日线', 'init-valuation': '初始化：个股估值', 'init-fundamentals': '初始化：财报与分红', 'init-derived': '初始化：广度与因子快照',
 }
 
@@ -16,12 +17,23 @@ export function jobPhaseLabel(job: JobStatus) {
   switch (job.phase) {
     case 'core': return job.current === 'score' ? '重算市场温度' : '同步核心指标'
     case 'watchlist': return '同步自选与持仓'
+    case 'indices': return '同步指数日线'
     case 'stocks': return '后台个股同步'
     case 'valuation': return '计算个股估值'
     case 'fundamentals': return '同步财报与分红'
     case 'derived': return job.current === 'score' ? '重算市场温度' : '计算本地派生指标'
     default: return JOB_TEXT[job.kind] ?? job.kind
   }
+}
+
+/**
+ * 顶栏显示的进度。首次初始化的全市场日线用整体百分比（与首页清单、选股页同一个数）；
+ * 个股估值分片执行、每片重新计数，数字会倒退，不显示。其余任务写“已做 / 总数”。
+ */
+export function jobProgress(job: Pick<JobStatus, 'kind' | 'done' | 'total'>): string {
+  if (job.total <= 0 || job.kind === 'init-valuation') return ''
+  if (job.kind === 'init-stocks') return `${percentOf(job.done, job.total)}%`
+  return `${job.done}/${job.total}`
 }
 
 export function jobETA(job: JobStatus) {

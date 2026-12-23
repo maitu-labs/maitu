@@ -38,8 +38,8 @@ export type Series = { metric: string; source: string; sourceLabel?: string; poi
 
 export type JobStatus = {
   id: number
-  kind: 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'follow-recheck' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'ohlc-backfill' | 'ohlc-fill' | 'valuation' | 'derived' | 'fundamentals' | 'cn-index-warmup' | 'global-index-warmup'
-  phase?: 'core' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'
+  kind: `init-${string}` | 'sync' | 'sync-core' | 'sync-fast' | 'daily-maintenance' | 'follow-recheck' | 'backfill' | 'breadth' | 'breadth-backfill' | 'funds' | 'crosscheck' | 'gapfill' | 'names' | 'ext-backfill' | 'ohlc-backfill' | 'ohlc-fill' | 'valuation' | 'derived' | 'fundamentals' | 'cn-index-warmup' | 'global-index-warmup'
+  phase?: 'core' | 'watchlist' | 'indices' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'
   cancelable?: boolean
   cancelRequested?: boolean
   etaSec?: number
@@ -199,7 +199,7 @@ export type Overview = {
 }
 export type InitPhaseState = 'pending' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'
 export type InitPhase = {
-  key: 'core' | 'names' | 'boards' | 'watchlist' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
+  key: 'core' | 'names' | 'boards' | 'watchlist' | 'indices' | 'stocks' | 'valuation' | 'fundamentals' | 'derived'; label: string; unlocks: string; estimate: string; state: InitPhaseState
   detail?: string; attempts?: number; done?: number; total?: number; startedAt?: string; finishedAt?: string; retryAt?: string
 }
 /** V3 首次初始化（GET /api/init）。 */
@@ -1295,7 +1295,7 @@ export type RiskMap = {
   settings: RiskSettings
 }
 /** 规则结论：可买 / 观望 / 放弃；评分没通过回测时最多观望。 */
-export type PlanDecision = { decision: 'LONG' | 'WAIT' | 'SKIP'; label: string; confidence: number; blocks: string[]; missing: string[] }
+export type PlanDecision = { decision: 'LONG' | 'WAIT' | 'SKIP'; label: string; blocks: string[]; missing: string[] }
 export type SecurityReadbar = {
   code: string; kind: string; name: string; asOf: string
   /** 市场（CN / US）与价格币种（CNY / USD）。 */

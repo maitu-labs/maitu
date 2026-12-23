@@ -50,8 +50,8 @@ type reauthText struct {
 }
 
 var (
-	loginText    = reauthText{empty: "请输入管理员口令", wrong: "口令错误", wrongStatus: http.StatusUnauthorized}
-	reauthPrompt = reauthText{empty: "请重新输入管理员口令", wrong: "管理员口令错误", wrongStatus: http.StatusForbidden, signedIn: true}
+	loginText    = reauthText{empty: "请输入登录口令", wrong: "口令错误", wrongStatus: http.StatusUnauthorized}
+	reauthPrompt = reauthText{empty: "请重新输入登录口令", wrong: "登录口令错误", wrongStatus: http.StatusForbidden, signedIn: true}
 )
 
 // verifyAdminPassword 是已登录后的二次确认（修改口令、安装插件、添加插件源、签发令牌、备份元数据库）。
@@ -79,7 +79,7 @@ func (s *Server) checkAdminPassword(w http.ResponseWriter, r *http.Request, raw 
 		return "", false
 	}
 	if hash == "" {
-		writeErr(w, http.StatusPreconditionRequired, "尚未初始化管理员口令，请先设置口令")
+		writeErr(w, http.StatusPreconditionRequired, "尚未初始化登录口令，请先设置口令")
 		return "", false
 	}
 	c := s.clientAddr(r)

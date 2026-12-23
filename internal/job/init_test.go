@@ -77,7 +77,7 @@ func phaseState(st InitStatus, key string) InitPhase {
 	return InitPhase{}
 }
 
-// 空库自动开始：七个阶段按顺序作为独立任务执行，状态落库。
+// 空库自动开始：八个阶段按顺序作为独立任务执行，状态落库。
 func TestInitializerAutoStartsOnEmptyCoreAndRunsPhasesInOrder(t *testing.T) {
 	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
 	in, _, st, fake := newTestInitializer(t, &clock)
@@ -92,11 +92,11 @@ func TestInitializerAutoStartsOnEmptyCoreAndRunsPhasesInOrder(t *testing.T) {
 		t.Fatalf("auto start: %+v", in.Status(t.Context()))
 	}
 	stepUntilDone(t, in, 14)
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "stocks", "valuation", "fundamentals", "derived"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "valuation", "fundamentals", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	jobs, err := st.RecentJobs(t.Context(), 10)
-	if err != nil || len(jobs) != 7 || jobs[0].Job != "init-derived" || jobs[1].Job != "init-fundamentals" || jobs[2].Job != "init-valuation" || jobs[6].Job != "init-core" {
+	if err != nil || len(jobs) != 8 || jobs[0].Job != "init-derived" || jobs[1].Job != "init-fundamentals" || jobs[2].Job != "init-valuation" || jobs[7].Job != "init-core" {
 		t.Fatalf("each phase is its own job: %+v %v", jobs, err)
 	}
 	// 重启后读到“已完成”，不会再次自动开始。
@@ -114,7 +114,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 	fake.results["names"] = []phaseResult{{state: "partial", detail: "名称源 502"}}
 	fake.results["stocks"] = []phaseResult{{state: "done", detail: "本片结束", more: true}}
 	in.Start(t.Context(), "测试")
-	for range 8 {
+	for range 9 {
 		in.step(t.Context())
 	}
 	st := in.Status(t.Context())
@@ -122,7 +122,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 		t.Fatalf("names: %+v", names)
 	}
 	// 全市场第一片没做完，第二片完成；广度与因子要等全市场结束。
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "stocks", "stocks", "valuation", "fundamentals", "derived"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "stocks", "valuation", "fundamentals", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	if st.State != InitRunning {
@@ -134,7 +134,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 	restarted := NewInitializer(r)
 	restarted.logf, restarted.run, restarted.scheduleDue = t.Logf, fake.run, func(context.Context) bool { return false }
 	stepUntilDone(t, restarted, 5)
-	if got := fake.calls(); got[len(got)-1] != "names" || len(got) != 9 {
+	if got := fake.calls(); got[len(got)-1] != "names" || len(got) != 10 {
 		t.Fatalf("after restart: %v", got)
 	}
 	if names := phaseState(restarted.Status(t.Context()), "names"); names.State != PhaseDone {
@@ -158,10 +158,10 @@ func TestInitializerWaitsForBusyRunnerAndDailySync(t *testing.T) {
 	r.finish(id, "done", "")
 	due := true
 	in.scheduleDue = func(context.Context) bool { return due }
-	for range 3 {
+	for range 5 {
 		in.step(t.Context())
 	}
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices"}) {
 		t.Fatalf("stocks must yield to the daily sync: %v", got)
 	}
 	due = false
@@ -324,8 +324,8 @@ func TestInitializerStockFailuresResetOnProgress(t *testing.T) {
 		fake.results["stocks"] = append(fake.results["stocks"], phaseResult{state: "partial", detail: "清单源超时", progress: true})
 	}
 	in.Start(t.Context(), "测试")
-	for range 3 {
-		in.step(t.Context()) // core、names、watchlist
+	for range 4 {
+		in.step(t.Context()) // core、names、watchlist、indices
 	}
 	for range initMaxAttempts + 2 {
 		in.step(t.Context())
@@ -418,7 +418,7 @@ func TestInitializerUpgradeRunsNewPhasesOnly(t *testing.T) {
 		t.Fatalf("upgrade must resume initialization: %+v", s)
 	}
 	stepUntilDone(t, in, 5)
-	if got := fake.calls(); !slices.Equal(got, []string{"valuation", "fundamentals"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"indices", "valuation", "fundamentals"}) {
 		t.Fatalf("only the new phases run: %v", got)
 	}
 	// 再次启动：都做过了，保持完成。

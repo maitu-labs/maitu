@@ -33,7 +33,6 @@ import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip, Term } from '../../ui/Term'
 import { isInsufficient } from '../../ui/stateViewsModel'
 import { DIM_INPUT_ROLES, VALUATION_INPUT_ROLES, lackingInputs, lackingSentence, radarMissingSentence, splitRadarRows } from '../../overviewInsufficient'
-import { FULL_MARKET_BACKFILL } from '../../insufficientCopy'
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { replaceHashQuery } from '../../hashRoute'
 import { HOME_STRATEGY_KEY, isPageHash, pageHref } from '../../navigationModel'
@@ -889,8 +888,8 @@ export default function ValuationPage() {
                   <InsufficientState compact title="行业 ETF 样本不足，排不出冷热"
                     missing={sectors.reason}
                     impact="看不到哪些行业处在低位、哪些已经过热"
-                    remedy={`${FULL_MARKET_BACKFILL.remedy.replace('个股日线', '日线')}（回填会一并拉取场内 ETF）`}
-                    eta={FULL_MARKET_BACKFILL.eta}
+                    remedy={`${backfill.remedy.replace('个股日线', '日线')}（回填会一并拉取场内 ETF）`}
+                    eta={backfill.eta}
                     action={backfill.action}
                     secondary={{ label: '查看同步进度', href: '#/data' }} />
                   {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
