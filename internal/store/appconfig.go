@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -59,6 +60,27 @@ func (s *Store) LoadAppConfig(ctx context.Context) (cfg *config.Config, source, 
 		log.Printf("读取 AI 密钥失败，按未设置处理")
 	}
 	return cfg, source, updatedAt, true, nil
+}
+
+// PeekListen 不打开整个库、只读地看一眼库里设置的监听地址；没有库、没有设置或读不出来时返回空字符串。
+// 分析库转换期间正式的库还没打开，临时页面靠它决定监听哪里。
+func PeekListen(ctx context.Context, path string) string {
+	if exists, err := fileExists(path); isMemoryPath(path) || err != nil || !exists {
+		return ""
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return ""
+	}
+	defer db.Close()
+	var raw string
+	var cfg struct {
+		Listen string `json:"listen"`
+	}
+	if db.QueryRowContext(ctx, `SELECT value_json FROM app_config WHERE key='main'`).Scan(&raw) != nil || json.Unmarshal([]byte(raw), &cfg) != nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.Listen)
 }
 
 // SaveAppConfig 将完整配置持久化到数据库（不含密码哈希，密码哈希由 SaveAdminPasswordHash 单独存储）。

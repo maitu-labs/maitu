@@ -297,6 +297,17 @@ func (s *Store) StockStats(ctx context.Context) (StockStats, error) {
 	return st, nil
 }
 
+// BarCoverage 是全市场日线回填的整体进度：已有日线的证券数与要取日线的证券总数（股票，funds 为 true 时加场内基金）。
+// 已退市且已有日线的不会再取，两边都不算。
+func (s *Store) BarCoverage(ctx context.Context, funds bool) (covered, total int, err error) {
+	q := `SELECT COALESCE(SUM(last_date IS NOT NULL),0), COUNT(*) FROM stock_list WHERE NOT (delisted=1 AND last_date IS NOT NULL)`
+	if !funds {
+		q += ` AND kind='stock'`
+	}
+	err = s.db.QueryRowContext(ctx, q).Scan(&covered, &total)
+	return covered, total, err
+}
+
 func (s *Store) BreadthStates(ctx context.Context) (map[string]string, error) {
 	rows, err := s.duck.QueryContext(ctx, `SELECT code, state_json FROM breadth_state`)
 	if err != nil {

@@ -60,7 +60,7 @@ test('risk-based quantity: whole lots, capped by cash, zero when not enough', ()
 const readbar = (patch = {}) => ({
   code: '600519', kind: 'stock', name: '贵州茅台', asOf: '2026-12-11', pending: false, stale: false,
   reading: { candle: {}, recent: { candles: [] } }, facts: [], notes: [], lines: ['x'],
-  risk: risk(), plan: { decision: 'WAIT', label: '观望', confidence: 55, blocks: ['score_unverified'], missing: ['评分尚未经回测验证，仅作描述'] },
+  risk: risk(), plan: { decision: 'WAIT', label: '观望', blocks: ['score_unverified'], missing: ['评分尚未经回测验证，仅作描述'] },
   scoreStatus: 'pending', scoreStatusText: '评分尚未经回测验证，仅作描述',
   ...patch,
 })
@@ -91,7 +91,7 @@ test('risk map view without ATR and without data', () => {
   const r = (props) => ReactDOMServer.renderToStaticMarkup(React.createElement(RiskMapView, { kind: 'stock', plan: null, ...props }))
   assert.equal(r({ data: null }), '')
   assert.match(r({ data: readbar({ risk: null }) }), /算不出 ATR/)
-  assert.match(r({ data: readbar({ scoreStatusText: '' , plan: { decision: 'LONG', label: '可买', confidence: 85, blocks: [], missing: [] } }) }), /data-decision="可买"/)
+  assert.match(r({ data: readbar({ scoreStatusText: '' , plan: { decision: 'LONG', label: '可买', blocks: [], missing: [] } }) }), /data-decision="可买"/)
 })
 
 // 方案 U3：美股风险地图（美元、1 股起买、没有涨跌停）。
@@ -110,7 +110,7 @@ test('US risk rows use dollars and single-share lots', () => {
   assert.equal(riskFootText(risk()), '按账户 100,000 元、每笔风险 1%、止损 1.5 倍 ATR 计算，100 股一手向下取整')
   // 卡片：美元口径、调整参数指向美股账户规模、没有涨跌停提示。
   const data = { code: 'NVDA', kind: 'us', name: '英伟达', market: 'US', currency: 'USD', tradable: true, asOf: '2026-12-16', risk: us,
-    plan: { decision: 'WAIT', label: '观望', confidence: 60, blocks: ['score_unverified'], missing: ['评分尚未经回测验证，仅作描述'] },
+    plan: { decision: 'WAIT', label: '观望', blocks: ['score_unverified'], missing: ['评分尚未经回测验证，仅作描述'] },
     scoreStatus: 'pending', scoreStatusText: '评分尚未经回测验证，仅作描述', pending: false, stale: false,
     reading: { candle: {}, score: { total: 60, factors: [], complete: true } }, facts: [], notes: [], lines: ['阳线'] }
   const html = ReactDOMServer.renderToStaticMarkup(React.createElement(RiskMapView, { data, plan: null, kind: 'us' }))

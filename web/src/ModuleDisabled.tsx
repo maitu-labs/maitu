@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { PowerOff } from 'lucide-react'
 import { api } from './api'
 import { MODULE_DEFS } from './moduleCatalog'
+import { pageHref } from './navigationModel'
 import { ErrorState } from './ui/StateViews'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
@@ -33,7 +34,7 @@ export function ModuleDisabled({ moduleKey, pageLabel, onEnabled }: { moduleKey:
         <h1 className="m-0 text-base font-semibold">「{pageLabel}」所在的功能未启用</h1>
         <p className="m-0 max-w-[520px] text-sm text-[var(--ink-2)]">
           {def ? `${def.label}：${def.desc}` : '该功能模块当前处于关闭状态。'}
-          {' '}启用后顶部导航会出现对应入口，随时可在「系统设置 → 账户 → 功能模块」里关闭。
+          {' '}启用后就能用「{pageLabel}」。以后想关，到<a className="text-[var(--accent)]" href={pageHref('settings', { tab: 'modules' })}>「系统设置 → 功能模块」</a>关掉{def ? `「${def.label}」` : '它'}。
         </p>
         {def?.pluginHint && <p className="muted m-0 text-xs">{def.pluginHint}</p>}
         <div className="flex flex-wrap items-center justify-center gap-2">

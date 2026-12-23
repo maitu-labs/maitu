@@ -11,12 +11,13 @@ const PLACEHOLDER = `每行一个，或用逗号、空格隔开，例如：
 600519
 SZ000001
 300750.SZ
+招商银行
 1601318（通达信自选文件的写法）`
 
 /**
  * 粘贴代码批量加自选（自选为空时的下一步）：先预览认出的证券和名称，确认后才写入。
  * 认得同花顺、东方财富导出的 SH600519 / 600519.SH，通达信 .blk 文件的 1600519，以及纯 6 位代码；
- * 只加入本地证券清单里有的股票和场内基金（指数、日期之类的 6 位数字不会被当成代码）。
+ * 只写名称也行，要和简称完全一致。只加入本地证券清单里有的股票和场内基金（指数、日期之类的 6 位数字不会被当成代码）。
  */
 export default function PasteWatchDialog({ onClose, onAdded }: { onClose: () => void; /** 加入成功后回调（看盘页用它把新加的证券放进自选列表）。 */ onAdded?: (items: WatchPreviewItem[]) => void }) {
   const [text, setText] = useState('')
@@ -66,7 +67,7 @@ export default function PasteWatchDialog({ onClose, onAdded }: { onClose: () => 
       </div>}>
       <div className="onb-paste grid gap-3">
         <label className="grid gap-1 text-xs text-[var(--ink-2)]">
-          代码列表
+          代码或名称
           <textarea value={text} placeholder={PLACEHOLDER} spellCheck={false} onChange={(event) => { setText(event.target.value); setPreview(null) }} />
         </label>
         {error != null && <ErrorState title="识别失败" error={error} className="m-0" />}

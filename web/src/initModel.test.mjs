@@ -34,7 +34,7 @@ test('headline says what is happening in plain words', () => {
 test('full-market phase shows coverage and ETA instead of a bare number', () => {
   const stocks = phase('stocks', 'running', { done: 1200, total: 5400 })
   assert.equal(initPhasePercent(stocks), 22)
-  assert.equal(initPhaseNote(stocks, status('running', [stocks], { etaSec: 3 * 3600 + 25 * 60 })), '已有日线 1200 / 5400 只 · 预计还需约 3 小时 25 分')
+  assert.equal(initPhaseNote(stocks, status('running', [stocks], { etaSec: 3 * 3600 + 25 * 60 })), '已有日线 1200 / 5400 只（含场内基金） · 预计还需约 3 小时 25 分')
   assert.equal(initPhasePercent(phase('core', 'running')), null)
   assert.equal(initPhaseNote(phase('core', 'pending'), status('running', [])), '预计约 1 分钟')
   assert.equal(initPhaseNote(phase('names', 'partial', { detail: '只取到 0 条名称' }), status('running', [])), '只取到 0 条名称')
@@ -42,7 +42,7 @@ test('full-market phase shows coverage and ETA instead of a bare number', () => 
 
 test('v9 L13-C: industry classification shows its own progress and note', () => {
   const boards = phase('boards', 'running', { done: 12, total: 160, detail: '已取 12 / 160 个行业，大约还要 3 分钟' })
-  assert.equal(initPhasePercent(boards), 8)
+  assert.equal(initPhasePercent(boards), 7)
   assert.equal(initHasProgress(boards), true)
   assert.equal(initPhaseNote(boards, status('running', [boards])), '已取 12 / 160 个行业，大约还要 3 分钟')
   assert.equal(initHasProgress(phase('boards', 'running')), false, 'no bar before the list is in')

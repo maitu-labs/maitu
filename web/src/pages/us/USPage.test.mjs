@@ -91,7 +91,7 @@ const candle = (patch = {}) => ({
 })
 const readbar = (patch = {}) => ({
   code: 'QQQ', kind: 'us', name: '纳指100ETF', asOf: '2026-12-18', market: 'US', currency: 'USD', tradable: true, pending: false, stale: false,
-  risk: null, plan: { decision: 'WAIT', label: '观望', confidence: 40, blocks: [], missing: [] }, scoreStatus: 'failed', scoreStatusText: '',
+  risk: null, plan: { decision: 'WAIT', label: '观望', blocks: [], missing: [] }, scoreStatus: 'failed', scoreStatusText: '',
   reading: { candle: candle(), recent: { candles: [], bull: 3, bear: 2, flat: 0, unknown: 0, changePct: 5.83 }, score: { total: 0, factors: [], complete: true } },
   facts: [{ id: 'F1', label: 'K 线｜收盘位置', value: 100, unit: '%', asOf: '2026-12-18', source: '本地日线' }],
   notes: [], lines: ['阳线，收在全天振幅的 100% 高位[F1]。', '摆动结构：高低点同步抬升。'],

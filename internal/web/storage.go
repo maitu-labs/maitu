@@ -110,7 +110,7 @@ func (s *Server) storageBackupMeta(w http.ResponseWriter, r *http.Request) {
 	if req.IncludeSecrets {
 		suffix = "-full"
 	}
-	fileName := fmt.Sprintf("maitou-meta-%s%s.db", s.now().In(ds.Shanghai).Format("20060102-150405"), suffix)
+	fileName := fmt.Sprintf("maitu-meta-%s%s.db", s.now().In(ds.Shanghai).Format("20060102-150405"), suffix)
 	dstFile := filepath.Join(tmpDir, fileName)
 	backup := s.store.BackupMetaRedactedTo
 	if req.IncludeSecrets {

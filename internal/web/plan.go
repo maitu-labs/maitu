@@ -6,7 +6,7 @@ package web
 //     仓位按设置页的账户规模与每笔风险% 计算、100 股一手向下取整；止损或目标超出下一交易日涨跌停价时提示。
 //   - 结论只有可买 / 观望 / 放弃。五因子评分还没通过回测时最多给“观望”，并写明“评分尚未经回测验证，仅作描述”；
 //     达标后才放开“可买”（readbarScoreStatus）。
-//   - 规则版与 AI 版同一结构：结论 + 置信度，价位、缺的条件、理由（≤3）、顾虑（≤3）、失效条件、可能失败、下一步。
+//   - 规则版与 AI 版同一结构：结论，价位、缺的条件、理由（≤3）、顾虑（≤3）、失效条件、可能失败、下一步。
 //     AI 只能在规则结论基础上降级（可买 → 观望 / 放弃），不能升级；越界整段作废、退回规则版（insight.Kind.Validate）。
 
 import (
@@ -78,14 +78,13 @@ var planBlockText = map[string]string{
 
 // planDecision 是规则结论（接口与事实包共用）。
 type planDecision struct {
-	Decision   string   `json:"decision"` // LONG | WAIT | SKIP
-	Label      string   `json:"label"`    // 可买 | 观望 | 放弃
-	Confidence int      `json:"confidence"`
-	Blocks     []string `json:"blocks"`  // 卡住结论的原因代码，按重要性排序
-	Missing    []string `json:"missing"` // 白话
+	Decision string   `json:"decision"` // LONG | WAIT | SKIP
+	Label    string   `json:"label"`    // 可买 | 观望 | 放弃
+	Blocks   []string `json:"blocks"`   // 卡住结论的原因代码，按重要性排序
+	Missing  []string `json:"missing"`  // 白话
 }
 
-// decidePlan 给出规则结论。置信度 = 五因子分数；评分不完整时最高 40，有因子低于 12 分或前方摆动高点挡在第一目标之前时最高 80。
+// decidePlan 给出规则结论。以前还带一个“置信度”，其实就是五因子分数封顶后的值，容易被当成把握有多大，已去掉（L14 演练第 19 条）。
 func decidePlan(rb *stockReadbar, status string) planDecision {
 	d := planDecision{Decision: planWait, Blocks: []string{}, Missing: []string{}}
 	finish := func() planDecision {
@@ -101,19 +100,6 @@ func decidePlan(rb *stockReadbar, status string) planDecision {
 	}
 	r := rb.Reading
 	sc := r.Score
-	conf := sc.Total
-	if !sc.Complete {
-		conf = min(conf, 40)
-	}
-	for _, f := range sc.Factors {
-		if f.Score < 12 {
-			conf = min(conf, 80)
-		}
-	}
-	if blockedByLevel(rb) {
-		conf = min(conf, 80)
-	}
-	d.Confidence = max(conf, 0)
 	switch {
 	case r.Regime == readbar.RegimeHighVol:
 		d.Blocks = append(d.Blocks, "high_vol")
@@ -176,7 +162,6 @@ const planPrefix = "交易计划｜"
 
 const (
 	plDecision  = "规则结论"
-	plConf      = "置信度"
 	plStatus    = "评分验证"
 	plMissing   = "还缺的条件"
 	plScore     = "五因子分数"
@@ -204,7 +189,6 @@ func addPlanFacts(p *facts.Pack, rb *stockReadbar, d planDecision, status string
 	}
 	src := "规则计算（readbar 五因子与风险地图）"
 	p.AddText(planPrefix+plDecision, d.Label, day, src)
-	p.Add(planPrefix+plConf, float64(d.Confidence), "分", day, "置信度 = 五因子分数；有缺项最高 40，有因子低于 12 分或前方摆动高点挡路最高 80")
 	if t := scoreStatusText(status); t != "" {
 		p.AddText(planPrefix+plStatus, t, day, "回测报告见 docs/ux-review")
 	}
@@ -265,9 +249,8 @@ func stockPlanRule(p *facts.Pack) string {
 	if !ok {
 		return "结论：观望，数据不足，暂时给不出交易计划。"
 	}
-	conf, _ := pl(plConf)
 	missing, hasMissing := pl(plMissing)
-	head := "结论：" + dec.Text + "（置信度 " + facts.Count(conf.Value) + " 分" + cite(conf) + "）"
+	head := "结论：" + dec.Text
 	if hasMissing {
 		first, _, _ := strings.Cut(missing.Text, "；")
 		head += "：" + first + cite(missing)
@@ -464,7 +447,7 @@ const (
 )
 
 const stockPlanInstruction = `为这只股票写一份只做多的交易计划（结构参照 Astra 信号格式）。本任务的输出格式以这里为准（覆盖通用输出格式里的“2–4 行”）：
-第一行以“结论：”开头：结论只能是“可买”“观望”“放弃”之一，不能比事实包里“交易计划｜规则结论”更积极（规则是观望时只能写观望或放弃）；括号里照抄置信度并引用，例如“结论：观望（置信度 55 分[F3]）：……”。观望时说清还缺哪个条件。
+第一行以“结论：”开头：结论只能是“可买”“观望”“放弃”之一，不能比事实包里“交易计划｜规则结论”更积极（规则是观望时只能写观望或放弃），例如“结论：观望：……”。不要写置信度、把握或概率。观望时说清还缺哪个条件。
 随后依次写这几行，每行以“- ”开头：“价位：”（照抄参考入场、止损、第一目标、第二目标并引用，不写股数）、“缺的条件：”（结论是观望或放弃时写）、“理由：”（最多 3 条，用“；”分隔）、“顾虑：”（最多 3 条）、“失效条件：”、“可能失败：”（这笔为什么可能失败）、“下一步：”（下一根日 K 看什么）。
 本任务例外：可以写结论和事实包里的入场、止损、第一目标、第二目标价位；但不要写“目标价”“目标位”，用“第一目标”“第二目标”；不写买卖股数，不保证收益，不编造事实包里没有的价位。`
 

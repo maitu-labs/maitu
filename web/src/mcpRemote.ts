@@ -90,6 +90,6 @@ export function validateIssueForm(name: string, password: string): string {
   const trimmed = name.trim()
   if (!trimmed) return '请填写令牌名称（如：办公室笔记本）'
   if ([...trimmed].length > 40) return '名称不超过 40 个字符'
-  if (!password) return '请重新输入管理员口令'
+  if (!password) return '请重新输入登录口令'
   return ''
 }

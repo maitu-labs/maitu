@@ -204,7 +204,7 @@ type todayBriefInput struct {
 
 const (
 	briefScanSrc  = "通达信全市场扫描"
-	briefMineSrc  = "自选、组合与模拟盘（首页“我的今天”同源）"
+	briefMineSrc  = "自选、组合与模拟盘（首页“我的”同源）"
 	briefPosSrc   = "温度计规则（首页“仓位建议”同源）"
 	briefTrackSrc = "温度计回测（信号表现同源）"
 )

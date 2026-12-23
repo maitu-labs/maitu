@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -17,7 +18,7 @@ import (
 // 分析库（market.duckdb / tick.duckdb）两种引擎的数据文件互不兼容：
 //   - CGO=0 的 SQLite 回退版本写出的 *.duckdb 实际是 SQLite 文件；
 //   - CGO=1 的 DuckDB 版本写出的是 DuckDB 原生文件。
-// 打开前先读文件头：CGO=0 遇到 DuckDB 文件直接拒绝启动；CGO=1 遇到 SQLite 文件则
+// 打开前先读文件头：CGO=0 遇到 DuckDB 文件、或只剩转换前的备份时拒绝启动；CGO=1 遇到 SQLite 文件则
 // 备份为 *.sqlite-fallback.bak 后逐表转换为 DuckDB 文件。
 
 type analyticalFileFormat int
@@ -87,24 +88,116 @@ func fileExists(path string) (bool, error) {
 	return false, err
 }
 
-// prepareAnalyticalFile 在打开分析库前检测文件格式与当前引擎是否匹配，必要时拒绝或转换。
-func prepareAnalyticalFile(path string) error {
-	if isMemoryPath(path) {
-		return nil
-	}
-	format, err := sniffAnalyticalFile(path)
-	if err != nil {
-		return fmt.Errorf("检测分析库文件格式 %s: %w", path, err)
+// BeforeConvert 在第一个文件开始转换之前调用一次（mt serve 借此在网页上提示“正在转换”）；返回错误时不转换，文件都不动。
+var BeforeConvert func() error
+
+// prepareAnalyticalFiles 在打开分析库前检测全部文件的格式与当前引擎是否匹配，必要时拒绝或转换。
+// 两个文件一起看：拒绝时一次说全，不让人处理完一个再撞上另一个。
+func prepareAnalyticalFiles(paths ...string) error {
+	files := make([]analyticalFile, 0, len(paths))
+	for _, path := range paths {
+		if isMemoryPath(path) {
+			continue
+		}
+		f, err := inspectAnalyticalFile(path)
+		if err != nil {
+			return fmt.Errorf("检测分析库文件格式 %s: %w", path, err)
+		}
+		files = append(files, f)
 	}
 	if AnalyticalEngine != "duckdb" {
-		if format == analyticalFileDuckDB {
-			return fmt.Errorf("分析库 %s 由 DuckDB 版本（CGO_ENABLED=1 构建 / DuckDB 镜像）创建，"+
-				"当前是纯 Go SQLite 回退版本（CGO_ENABLED=0），无法读取该文件。处理办法：① 改用 DuckDB 版本启动同一数据目录；"+
-				"② 或先停止服务，把 %s（及同名 .wal 文件）移出数据目录后再启动，本版本会新建空库，需重新同步行情数据", path, filepath.Base(path))
+		return checkFallbackFiles(files)
+	}
+	if BeforeConvert != nil && slices.ContainsFunc(files, analyticalFile.needsConvert) {
+		if err := BeforeConvert(); err != nil {
+			return err
 		}
+	}
+	for _, f := range files {
+		if err := convertSQLiteFallbackFile(f.path, f.format); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// analyticalFile 是一个分析库文件在打开之前的样子。
+type analyticalFile struct {
+	path   string
+	format analyticalFileFormat
+	exists bool
+	backup bool // 有转换前留下的 *.sqlite-fallback.bak
+}
+
+func inspectAnalyticalFile(path string) (f analyticalFile, err error) {
+	f.path = path
+	if f.format, err = sniffAnalyticalFile(path); err != nil {
+		return f, err
+	}
+	if f.exists, err = fileExists(path); err != nil {
+		return f, err
+	}
+	f.backup, err = fileExists(path + sqliteFallbackBackupSuffix)
+	return f, err
+}
+
+// needsConvert：DuckDB 版要转换这个文件（SQLite 格式），或接着做上次没做完的转换（只剩备份）。两者都在时会报错，不转换。
+func (f analyticalFile) needsConvert() bool {
+	return f.format == analyticalFileSQLite && !f.backup || !f.exists && f.backup
+}
+
+func (f analyticalFile) restoreHint() string {
+	name := filepath.Base(f.path)
+	return name + sqliteFallbackBackupSuffix + " 改名为 " + name
+}
+
+// checkFallbackFiles 是普通版（SQLite）启动前的检查：
+//   - 有 DuckDB 格式的文件：读不了，拒绝启动；
+//   - 正式文件不在、只剩转换前的备份：转换没做完。拒绝启动，不能不声不响新建空库，那样看起来像数据全丢了；
+//   - 正式文件能用、旁边还有备份：照常启动，日志里提醒一句。
+func checkFallbackFiles(files []analyticalFile) error {
+	var duck, orphan, restore []string
+	for _, f := range files {
+		name := filepath.Base(f.path)
+		switch {
+		case f.format == analyticalFileDuckDB:
+			duck = append(duck, name)
+		case !f.exists && f.backup:
+			orphan = append(orphan, name)
+		case f.backup:
+			log.Printf("注意：数据目录里还有转换前的备份 %s。如果行情数据看起来是空的，多半是换过版本后新建了空库：可以先停掉程序，把 %s 移走，再把备份改回这个名字；数据正常就不用管它",
+				name+sqliteFallbackBackupSuffix, name)
+		}
+		// 正在用的好文件不列进来：照着改名会把它覆盖掉。
+		if f.backup && (f.format == analyticalFileDuckDB || !f.exists) {
+			restore = append(restore, f.restoreHint())
+		}
+	}
+	if len(duck)+len(orphan) == 0 {
 		return nil
 	}
-	return convertSQLiteFallbackFile(path, format)
+	dir := filepath.Dir(files[0].path)
+	var b strings.Builder
+	if len(duck) > 0 {
+		fmt.Fprintf(&b, "行情库是 DuckDB 版写的，现在运行的是普通版（SQLite），读不了，没有启动，也没有改动任何文件。\n  数据目录 %s 里读不了的文件：%s\n", dir, strings.Join(duck, "、"))
+	} else {
+		fmt.Fprintf(&b, "行情库上次转换成 DuckDB 没有做完，普通版没有启动，免得新建空库、看起来像数据全丢了。\n  数据都在备份里（数据目录 %s）\n", dir)
+	}
+	b.WriteString("  办法一：换回 DuckDB 版启动（镜像标签带 -duckdb）")
+	if len(orphan) > 0 {
+		b.WriteString("，会从备份重新转换")
+	}
+	b.WriteString("。\n  办法二：继续用普通版。先停掉程序")
+	if len(duck) > 0 {
+		fmt.Fprintf(&b, "，把 %s（连同同名的 .wal）一起移出数据目录", strings.Join(duck, "、"))
+	}
+	if len(restore) > 0 {
+		fmt.Fprintf(&b, "，再把转换前的备份改回原名，可以先试这个办法：%s。转换之后新取的行情不在备份里，启动后会自动补", strings.Join(restore, "，"))
+	} else {
+		b.WriteString("，再启动会新建空库，要重新同步行情")
+	}
+	b.WriteString("。")
+	return errors.New(b.String())
 }
 
 // convertSQLiteFallbackFile 把 SQLite 回退版本留下的分析库转换为 DuckDB 文件（仅 DuckDB 引擎调用）。

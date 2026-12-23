@@ -7,7 +7,6 @@ import { backtestConclusion } from './backtestConclusion'
 import { BacktestConclusion } from './ui/BacktestConclusion'
 import { TermLabel } from './ui/Term'
 import { isInsufficient } from './ui/stateViewsModel'
-import { FULL_MARKET_BACKFILL } from './insufficientCopy'
 import { useFullMarketBackfill } from './useFullMarketBackfill'
 import EChart, { type EChartsOption } from './EChart'
 import { useChartTheme } from './hooks/useChartTheme'
@@ -203,8 +202,8 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
             base: { label: '沪深300', cagr: result.summary.benchCAGR }, insufficient: isInsufficient(sufficiency),
           })} actions={<AIBacktestReviewButton kind="multifactor" className="btn-ghost h-7 px-2 text-xs" report={multiFactorReport(result)} metrics={{ summary: result.summary, spec: result.spec, rebalances: result.rebalances.length, avgTurnover: result.rebalances.length ? result.rebalances.reduce((sum, x) => sum + x.turnover, 0) / result.rebalances.length : 0 }} warnings={result.warnings} />} />
           <BacktestSufficiencyNotice value={sufficiency}
-            remedy={`${FULL_MARKET_BACKFILL.remedy}；选股条件很窄时，也可以放宽条件或减少持股数`}
-            eta={FULL_MARKET_BACKFILL.eta}
+            remedy={`${backfill.remedy}；选股条件很窄时，也可以放宽条件或减少持股数`}
+            eta={backfill.eta}
             action={backfill.action} />
           {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}
           {edit.compare}
