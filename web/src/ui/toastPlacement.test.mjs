@@ -143,3 +143,29 @@ test('placement uses the full-stack height, so the first toast never jumps when 
   assert.doesNotMatch(src, /row\.getBoundingClientRect\(\)\.height/, '不再按当前实际高度算')
   assert.match(src, /const maxShown = effectiveToastMax\(prefs\.toastPosition, prefs\.toastMax\)/)
 })
+
+// v8 复验 9.3：“没推送到…”原来固定在右上角，盖住首页的沪深成交额、涨跌家数。现在和资讯同一摞，跟着用户选的位置，并让开市场概况那一排。
+test('home market strip is never covered: right-top drops below it, the other positions keep their spot', async () => {
+  const { placeFullStack } = await import('./toastPlacement.ts')
+  assert.ok(TOAST_CRITICAL_SELECTORS.includes('[data-ux-block="market-strip"]'))
+  assert.match(readFileSync(new URL('../pages/today/MarketStrip.tsx', import.meta.url), 'utf8'), /data-ux-block="market-strip"/)
+  for (const viewport of [VP, { width: 1280, height: 720 }]) {
+    const bar = { left: 0, top: 0, right: viewport.width, bottom: 48 }
+    const strip = { left: 22, top: 112, right: viewport.width - 22, bottom: 214 }
+    for (const pos of ['bottom-center', 'right-bottom', 'right-top', 'left-bottom']) {
+      const p = placeFullStack(pos, viewport, 3, [bar, strip])
+      const box = stackBox(pos, viewport, 114, p.inset, p.lift)
+      assert.equal(p.position, pos, '仍在用户选的那一角')
+      assert.ok(box.bottom <= strip.top || box.top >= strip.bottom, `${viewport.width} ${pos} 盖住了市场概况：${JSON.stringify(box)}`)
+      if (pos !== 'right-top') assert.deepEqual([p.inset, p.lift], [0, 0], `${pos} 原位就碰不到`)
+    }
+  }
+})
+
+test('the push-failure bar shares the news stack without entering its queue, limits or bell counts', () => {
+  const src = readFileSync(new URL('./NotificationCenter.tsx', import.meta.url), 'utf8')
+  assert.match(src, /\{shown\.map\([^\n]+\n\s*\{notice && <NoticeBar key=\{notice\.id\}/, '同一个容器，放在最靠边')
+  assert.match(src, /if \(shown\.length === 0 && !notice\) return null/)
+  assert.match(src, /role="alert" data-ux-block="bar-notice"/)
+  assert.match(src, /setFolded\(\{ count: folded\.length/, '铃铛只数资讯')
+})

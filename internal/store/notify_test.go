@@ -125,3 +125,35 @@ func TestNotifyDeliveryStore(t *testing.T) {
 		t.Fatalf("again: %v %v", added, err)
 	}
 }
+
+// #208 建的表没有 detail 列：启动时补上，旧记录照常读；旧程序按列名写入也不受影响。
+func TestNotifyDeliveryDetailColumnAdded(t *testing.T) {
+	s, ctx := openTemp(t), context.Background()
+	if _, err := s.db.Exec(`ALTER TABLE notify_delivery DROP COLUMN detail`); err != nil {
+		t.Fatal(err)
+	}
+	insert := `INSERT INTO notify_delivery(key,category,channel_id,channel_name,title,message,status,attempts,error,created_at,updated_at,next_at,expires_at)
+		VALUES(?,'alert',1,'群','t','','failed',1,'HTTP 500',1,1,0,0)`
+	if _, err := s.db.Exec(insert, "before"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // 可重复执行
+		if err := s.migrateNotify(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(insert, "old-program"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.RecentDeliveries(ctx, 10, time.Now())
+	if err != nil || len(rows) != 2 || rows[0].Detail != "" {
+		t.Fatalf("rows: %+v %v", rows, err)
+	}
+	rows[0].Detail = "对方原文"
+	if err := s.FinishDelivery(ctx, rows[0]); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err = s.RecentDeliveries(ctx, 1, time.Now()); err != nil || rows[0].Detail != "对方原文" {
+		t.Fatalf("detail: %+v %v", rows, err)
+	}
+}

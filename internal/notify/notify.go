@@ -180,7 +180,13 @@ func (s scrubbed) Send(ctx context.Context, m Message) error {
 		return nil
 	}
 	retry, after := Retryable(err) // 先分类再脱敏：脱敏后只剩文字
-	return &SendError{Msg: s.k.scrub(err, s.cfg).Error(), Retry: retry, After: after}
+	detail := ""
+	var se *SendError
+	if errors.As(err, &se) {
+		detail = se.Detail
+	}
+	clean := func(text string) string { return maskURLs(s.k.scrub(errors.New(text), s.cfg).Error()) }
+	return &SendError{Msg: clean(err.Error()), Detail: clean(detail), Retry: retry, After: after}
 }
 
 // CheckURL 校验 webhook：必须是 https 且主机在白名单内（防止把请求发往任意地址）。
@@ -225,7 +231,7 @@ func PostJSON(ctx context.Context, c *http.Client, url string, body, out any) er
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("响应解析失败：%s", truncate(raw, 200))
+			return &SendError{Msg: "对方返回的内容看不懂，不确定有没有收到", Detail: truncate(raw, 200)} // 对方已回 200，可能收下了，不重发
 		}
 	}
 	return nil

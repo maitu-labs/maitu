@@ -3,6 +3,7 @@ import { api } from '../api'
 import { FAILURE_SEEN_KEY, failureNotice, parseFailureSeen } from '../notifyDelivery'
 import { readStorage, writeStorage } from '../safeStorage'
 import { settingHref } from '../settings/settingsIndex'
+import { BAR_NOTICE_MS, showBarNotice } from '../ui/barNotice'
 import { useToast } from '../ui/Feedback'
 import { refreshNotifyStatus } from './useNotifyStatus'
 
@@ -22,7 +23,11 @@ export function usePushFailureNotice(): (live?: boolean) => void {
       if (!notice) return
       writeStorage(FAILURE_SEEN_KEY, JSON.stringify(notice.seen))
       refreshNotifyStatus()
-      toast.error(notice.text, { durationMs: 12_000, action: { label: '查看', onClick: () => { location.hash = settingHref('notify.log') } } })
+      // 平时走悬浮条：跟着用户选的弹出位置，不盖首页的市场概况。有弹窗开着时悬浮条在遮罩下面，改用会进弹窗的轻提示。
+      const href = settingHref('notify.log')
+      if (document.querySelector('dialog[open]') || !showBarNotice({ text: notice.text, href, action: '查看' })) {
+        toast.error(notice.text, { durationMs: BAR_NOTICE_MS, action: { label: '查看', onClick: () => { location.hash = href } } })
+      }
     }, () => { /* 读不到就等下次连上再看 */ }).finally(() => {
       const { again } = state.current
       state.current = { busy: false, again: false }

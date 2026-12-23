@@ -691,7 +691,10 @@ func (n *notifier) Send(ctx context.Context, m notify.Message) error {
 	}
 	err := n.p.Call(ctx, "notify.send", params, nil)
 	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrUpstreamDown) { // 过一会儿再发可能成功
-		return &notify.SendError{Msg: unwrapRPC(err).Error(), Retry: true, After: RetryAfter(err)}
+		return &notify.SendError{Msg: "通知插件说对方暂时收不了", Detail: unwrapRPC(err).Error(), Retry: true, After: RetryAfter(err)}
 	}
-	return unwrapRPC(err)
+	if err != nil {
+		return &notify.SendError{Msg: "通知插件没有发出去", Detail: unwrapRPC(err).Error()}
+	}
+	return nil
 }

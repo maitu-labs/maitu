@@ -16,6 +16,7 @@ import {
   loneItem, planNotify, rememberSeen, skipQueue, sourceCount, toastSticky,
 } from '../notifyRules'
 import { NOTIFY_BAR_MS } from '../topBarModel'
+import { BAR_NOTICE_MS, onBarNotice, type BarNotice } from './barNotice'
 import './notify.css'
 import './shell.css'
 
@@ -310,7 +311,12 @@ export function NotificationCenter() {
   // 在布局阶段量好再画，不会先闪到默认位置；换页、改窗口大小时重算。
   const rowRef = useRef<HTMLDivElement>(null)
   const [placement, setPlacement] = useState<Placement>({ position: prefs.toastPosition, inset: 0, lift: 0, covers: 'none' })
-  const shownSig = shown.map(toast => toast.key).join('|')
+  // 非资讯的一条提示（“没推送到…”，见 barNotice.ts）：和资讯同一摞、同一位置，不进资讯的去重、限频、条数和铃铛计数；
+  // 同时最多一条，放在最靠边，停留期间资讯在它里侧进出，它不跟着动。资讯也满条时这一摞会比预留的高出一条。
+  const [notice, setNotice] = useState<(BarNotice & { id: number }) | null>(null)
+  useEffect(() => onBarNotice(next => setNotice(current => ({ ...next, id: (current?.id ?? 0) + 1 }))), [])
+  const closeNotice = useCallback(() => setNotice(null), [])
+  const shownSig = [...shown.map(toast => toast.key), ...(notice ? [`notice-${notice.id}`] : [])].join('|')
   const place = useCallback(() => {
     const row = rowRef.current
     if (!row) return
@@ -337,7 +343,7 @@ export function NotificationCenter() {
     return () => { window.removeEventListener('resize', place); window.removeEventListener('hashchange', later) }
   }, [place, shownSig])
 
-  if (shown.length === 0) return null
+  if (shown.length === 0 && !notice) return null
   // v7 N1：悬浮层（position: fixed，不占文档流）：出现、消失时页面任何元素都不移动；页面往下滚时也看得到。
   // 每条 3 秒后收起（紧急的收进消息中心），悬停那一条时暂停它的计时，右侧 × 随时关掉。
   // 新的一条在最靠边的位置（底部的在最下面，右上的在最上面），旧的往里挤。
@@ -346,11 +352,13 @@ export function NotificationCenter() {
       data-position={placement.position} data-wanted-position={prefs.toastPosition} data-covers={placement.covers} data-lifted={placement.position === 'bottom-center' && placement.lift > 0 ? '' : undefined}
       style={{ '--notify-inset': `${Math.round(placement.inset)}px`, '--notify-lift': `${Math.round(placement.lift)}px` } as CSSProperties}>
       {shown.map(toast => <ToastBar key={toast.key} toast={toast} onDismiss={() => dismiss(toast.key)} onFold={() => fold(toast.key)} onOpen={href => open(toast, href)} />)}
+      {notice && <NoticeBar key={notice.id} notice={notice} onDone={closeNotice} />}
     </div>
   )
 }
 
-function ToastBar({ toast, onDismiss, onFold, onOpen }: { toast: Toast; onDismiss: () => void; onFold: () => void; onOpen: (href?: string) => void }) {
+/** 一条悬浮条的倒计时：悬停、聚焦或标签页在后台时暂停，回来接着算；到点调用 onEnd。 */
+function useBarTimer(ms: number, onEnd: () => void) {
   const [paused, setPaused] = useState(false)
   // 标签页在后台时不计时（回来后接着算），免得紧急通知在没人看的时候就收起了。
   const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden')
@@ -359,21 +367,39 @@ function ToastBar({ toast, onDismiss, onFold, onOpen }: { toast: Toast; onDismis
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [])
-  const remaining = useRef(NOTIFY_BAR_MS)
+  const remaining = useRef(ms)
   const startedAt = useRef(0)
   useEffect(() => {
     if (paused || !visible) return
     startedAt.current = Date.now()
-    // 紧急：到点收进消息中心（铃铛红点）；其余：到点收掉（仍在消息中心的资讯标签里）。
-    const timer = window.setTimeout(toast.sticky ? onFold : onDismiss, remaining.current)
+    const timer = window.setTimeout(onEnd, remaining.current)
     return () => { window.clearTimeout(timer); remaining.current -= Date.now() - startedAt.current }
-  }, [toast.sticky, paused, visible, onDismiss, onFold])
+  }, [paused, visible, onEnd])
+  const hover = { onMouseEnter: () => setPaused(true), onMouseLeave: () => setPaused(false), onFocus: () => setPaused(true), onBlur: () => setPaused(false) }
+  return { stopped: paused || !visible, hover }
+}
+
+/** 非资讯的一条提示：文字 + 去处 + 关闭。读屏立即念出来（role=alert）。 */
+function NoticeBar({ notice, onDone }: { notice: BarNotice; onDone: () => void }) {
+  const { stopped, hover } = useBarTimer(BAR_NOTICE_MS, onDone)
+  return (
+    <div className="notify-bar notify-urgent" role="alert" data-ux-block="bar-notice" {...hover}>
+      <span className="notify-bar-text" title={notice.text}>{notice.text}</span>
+      <a className="notify-bar-action" href={hashHref(notice.href)} onClick={onDone}>{notice.action}</a>
+      <button type="button" className="notify-close" aria-label="关闭提示" onClick={onDone}><X className="h-3.5 w-3.5" aria-hidden /></button>
+      <span className={`notify-bar-timer ${stopped ? 'paused' : ''}`} style={{ animationDuration: `${BAR_NOTICE_MS}ms` }} aria-hidden />
+    </div>
+  )
+}
+
+function ToastBar({ toast, onDismiss, onFold, onOpen }: { toast: Toast; onDismiss: () => void; onFold: () => void; onOpen: (href?: string) => void }) {
+  // 紧急：到点收进消息中心（铃铛红点）；其余：到点收掉（仍在消息中心的资讯标签里）。
+  const { stopped, hover } = useBarTimer(NOTIFY_BAR_MS, toast.sticky ? onFold : onDismiss)
 
   const onBarClick = (event: MouseEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest('a,button')) return
     onOpen()
   }
-  const hover = { onMouseEnter: () => setPaused(true), onMouseLeave: () => setPaused(false), onFocus: () => setPaused(true), onBlur: () => setPaused(false) }
   // 单条资讯；合并条或汇总里只有 1 条时也按这一条显示（不写“另有 1 条资讯”）。
   const single = (toast.kind === 'item' ? toast.item : undefined) ?? loneItem(toast.items)
   const importance = single ? single.importance : toast.items.some(item => item.importance >= 3) ? 3 : 2
@@ -390,7 +416,7 @@ function ToastBar({ toast, onDismiss, onFold, onOpen }: { toast: Toast; onDismis
       {count > 1 && <span className="notify-bar-time">{count} 个来源</span>}
       <span className="notify-bar-time mono">{hm(single ? single.ts : toast.createdAt)}</span>
       <button type="button" className="notify-close" aria-label="关闭通知" onClick={onDismiss}><X className="h-3.5 w-3.5" aria-hidden /></button>
-      <span className={`notify-bar-timer ${paused || !visible ? 'paused' : ''}`} aria-hidden />
+      <span className={`notify-bar-timer ${stopped ? 'paused' : ''}`} aria-hidden />
     </article>
   )
 }

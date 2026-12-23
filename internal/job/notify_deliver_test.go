@@ -130,7 +130,7 @@ func alertOut(e *deliverEnv, key string) Outgoing {
 	return Outgoing{Key: key, Category: NotifyAlert, At: e.now, Message: notify.Message{Title: alertPushTitle, Lines: []string{"苹果 AAPL，价格 $300"}}}
 }
 
-var errHTTP500 = &notify.SendError{Msg: "HTTP 500", Retry: true}
+var errHTTP500 = &notify.SendError{Msg: "HTTP 500", Detail: `{"error":"boom"}`, Retry: true}
 
 // 终审现象：第一次回 500 就丢。现在要重试到成功，另一个已成功的渠道不重发。
 func TestDeliveryRetriesOnlyFailedChannel(t *testing.T) {
@@ -142,7 +142,7 @@ func TestDeliveryRetriesOnlyFailedChannel(t *testing.T) {
 	}
 	e.drain(t)
 	r := e.record(t, bad)
-	if r.Status != store.DeliveryPending || r.Attempts != 1 || r.Error != "HTTP 500" || r.NextAt != e.now.Add(10*time.Second).UnixMilli() {
+	if r.Status != store.DeliveryPending || r.Attempts != 1 || r.Error != "HTTP 500" || r.Detail != `{"error":"boom"}` || r.NextAt != e.now.Add(10*time.Second).UnixMilli() {
 		t.Fatalf("after first failure: %+v", r)
 	}
 	if r := e.record(t, good); r.Status != store.DeliverySent || !strings.Contains(r.Title, "AAPL") {
@@ -160,7 +160,7 @@ func TestDeliveryRetriesOnlyFailedChannel(t *testing.T) {
 	}
 	e.now = e.now.Add(30 * time.Second)
 	e.drain(t)
-	if r := e.record(t, bad); r.Status != store.DeliverySent || r.Attempts != 3 || r.Error != "" {
+	if r := e.record(t, bad); r.Status != store.DeliverySent || r.Attempts != 3 || r.Error != "" || r.Detail != "" {
 		t.Fatalf("not recovered: %+v", r)
 	}
 	// 同一条再登记也不重发
@@ -398,7 +398,7 @@ func TestDeliveryTestMessageOnce(t *testing.T) {
 	ch, _ := e.channel(t, "群", errHTTP500)
 	c, _ := e.st.NotifyChannel(context.Background(), ch)
 	res := e.p.DeliverTo(context.Background(), []store.NotifyChannel{c}, Outgoing{Key: "test:1", Category: NotifyTest, Message: notify.Message{Title: "测试"}})
-	if res[0].Error != "HTTP 500" || res[0].Retrying || e.record(t, ch).Status != store.DeliveryFailed || e.failures != 0 {
+	if res[0].Error != "HTTP 500" || res[0].Detail == "" || res[0].Retrying || e.record(t, ch).Status != store.DeliveryFailed || e.failures != 0 {
 		t.Fatalf("test send: %+v %+v", res, e.record(t, ch))
 	}
 	if failed, err := e.st.FailedDeliveries(context.Background(), e.now.Add(-time.Hour), 10); err != nil || len(failed) != 0 {

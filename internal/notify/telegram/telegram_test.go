@@ -57,7 +57,7 @@ func TestBusinessError(t *testing.T) {
 	}))
 	defer srv.Close()
 	b := &Bot{base: srv.URL, token: "1:A", chatID: "x", http: srv.Client()}
-	if err := b.Send(context.Background(), notify.Message{Title: "T"}); err == nil || !strings.Contains(err.Error(), "chat not found") {
+	if err := b.Send(context.Background(), notify.Message{Title: "T"}); err == nil || !strings.Contains(err.Error(), "找不到接收的会话") {
 		t.Fatalf("want business error, got %v", err)
 	}
 }
