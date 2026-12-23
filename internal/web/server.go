@@ -271,16 +271,18 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		if runner != nil {
 			srv.goBackground(func(ctx context.Context) { srv.cachedDataHealth(ctx) })
 		}
-		srv.goBackground(func(ctx context.Context) {
-			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			defer cancel()
-			if _, _, _, err := srv.loadScreener(ctx, false); err != nil {
-				log.Printf("选股快照预热失败：%v", err)
-			}
-			if _, err := srv.loadMarketBreadth(ctx); err != nil {
-				log.Printf("市场广度预热失败：%v", err)
-			}
-		})
+		if store.AnalyticalEngine == "duckdb" { // 普通版由 RunAnalyticsWarmup 做：同步后也重算，并给用户让路
+			srv.goBackground(func(ctx context.Context) {
+				ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+				defer cancel()
+				if _, _, _, err := srv.loadScreener(ctx, false); err != nil {
+					log.Printf("选股快照预热失败：%v", err)
+				}
+				if _, err := srv.loadMarketBreadth(ctx); err != nil {
+					log.Printf("市场广度预热失败：%v", err)
+				}
+			})
+		}
 	}
 	return srv
 }
