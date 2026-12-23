@@ -40,10 +40,6 @@
   .us-statsbox > .us-stats { padding: 0; border-bottom: 0; }
   .us-statsbox > .us-quote-stats { min-height: 16px; }
   .us-statsbox > .us-val { min-height: 16px; margin-top: 4px; }
-  @media (max-width: 767px) {
-    .us-qhead-name { flex-wrap: wrap; grid-column: 1 / -1; }
-    .us-qhead-act { grid-row: 3; grid-column: 1 / -1; justify-content: flex-end; margin-top: 4px; }
-  }
 
   .us-tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
   .us-tools .seg button { height: 24px; padding: 0 8px; font-size: var(--text-sm); }
@@ -102,4 +98,14 @@
   .us-rules-dl li { padding-left: 0; }
   .page-help[data-ux-block="us-rules"] p { margin: 0 0 6px; color: var(--ink-2); font-size: var(--text-base); line-height: 1.65; }
   .us-warn { color: var(--warn); }
+
+  /* 窄屏：三栏改成上下排（ui/terminal.css），根元素随内容变高，图表给固定高度 */
+  @media (max-width: 1023px) {
+    .us-host, .us-main { height: auto; }
+    .us-chart { flex: none; height: 360px; }
+  }
+  @media (max-width: 767px) {
+    .us-qhead-name { flex-wrap: wrap; grid-column: 1 / -1; }
+    .us-qhead-act { grid-row: 3; grid-column: 1 / -1; justify-content: flex-end; margin-top: 4px; }
+  }
 }

@@ -10,6 +10,8 @@
 .draft-input-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .draft-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .draft-chips .mt-chip { font-size: 0.8125rem; }
+/* 手机宽度：长例句折成两行时标签跟着变高 */
+@media (max-width: 639px) { .draft-chips:not(.draft-chips-compact) .mt-chip { height: auto; min-height: 24px; } }
 .draft-rules { display: grid; gap: 10px; }
 .draft-rule-group { display: grid; gap: 6px; }
 .draft-unrecognized {

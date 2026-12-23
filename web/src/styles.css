@@ -597,6 +597,8 @@
     border-radius: var(--radius);
     gap: 2px;
   }
+  /* 手机宽度：一排按钮放不下时折行，不被面板边缘切掉（看盘的“月K”、副图的 KDJ） */
+  @media (max-width: 639px) { .seg { flex-wrap: wrap; } }
   .seg button {
     height: 24px;
     padding: 0 10px;

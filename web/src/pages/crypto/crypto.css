@@ -78,4 +78,11 @@
     .crypto-qhead > * { flex: none; white-space: nowrap; }
     .crypto-qhead > .crypto-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   }
+  /* 窄屏：三栏改成上下排（ui/terminal.css），根元素随内容变高，图表给固定高度；报价头放不下时折行，“设告警”不被挤出屏幕 */
+  @media (max-width: 1023px) {
+    .crypto-host, .crypto-main { height: auto; }
+    .crypto-chart { flex: none; height: 380px; }
+    .crypto-qhead { flex-wrap: wrap; }
+    .crypto-toolbar > * { flex: 0 1 auto; min-width: 0; }
+  }
 }

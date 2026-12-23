@@ -315,6 +315,7 @@ function NewsFeed() {
     return () => { alive = false }
   }, [selectedID, items, detailItem, loading])
 
+  const detailRef = useRef<HTMLElement>(null)
   const select = useCallback((item: NewsItemWithAI) => {
     setRoute({ id: item.id })
     if (!item.read) {
@@ -322,6 +323,12 @@ function NewsFeed() {
       void markRead([item.id]).catch(() => { /* 下次刷新再同步 */ })
     }
   }, [markRead, setRoute])
+
+  /** 点列表里的一条：窄屏时正文在列表下面，滚过去，否则看不出点开了。 */
+  const openRow = (item: NewsItemWithAI) => {
+    select(item)
+    if (window.matchMedia('(max-width: 1023px)').matches) detailRef.current?.scrollIntoView({ block: 'start' })
+  }
 
   const toggleRead = useCallback((item: NewsItemWithAI) => {
     const next = !item.read
@@ -440,14 +447,14 @@ function NewsFeed() {
                   : groups.map(group => (
                     <div key={group.label}>
                       <div className="news-group">{group.label}</div>
-                      {group.items.map(item => <NewsRow key={item.id} item={item} selected={item.id === selectedID} fresh={highlight.has(item.id)} quotes={quotes} ai={aiState} onSelect={() => select(item)} />)}
+                      {group.items.map(item => <NewsRow key={item.id} item={item} selected={item.id === selectedID} fresh={highlight.has(item.id)} quotes={quotes} ai={aiState} onSelect={() => openRow(item)} />)}
                     </div>
                   ))}
             {hasMore && items.length > 0 && <div className="p-3"><button type="button" className="btn btn-ghost h-7 text-xs" disabled={loadingMore} onClick={() => { void loadMore() }}>{loadingMore ? '加载中…' : '加载更早的资讯'}</button></div>}
           </div>
         </section>
 
-        <section className="panel news-detail" aria-label="资讯详情" data-ux-block="news-detail" data-help-key="news-detail">
+        <section ref={detailRef} className="panel news-detail" aria-label="资讯详情" data-ux-block="news-detail" data-help-key="news-detail">
           {selected ? <NewsDetail item={selected} quotes={quotes} ai={aiState} onToggleRead={() => toggleRead(selected)} />
             : <div className="p-4"><EmptyState title={loading ? '正在加载资讯' : '这里没有可显示的资讯'} action={null} /></div>}
         </section>

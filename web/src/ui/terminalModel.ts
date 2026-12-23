@@ -139,3 +139,11 @@ export function flashDirection(prev: number | null | undefined, next: number | n
   if (prev == null || next == null || !Number.isFinite(prev) || !Number.isFinite(next) || prev === next) return null
   return next > prev ? 'up' : 'down'
 }
+
+/**
+ * 这次点击是不是换了标的：点在列表行或右栏的站内链接上，而且不是当前这一只。行里的收藏星标与行按钮并列（见 MarketList），不算。
+ */
+export function switchesSecurity(target: Pick<Element, 'closest'>): boolean {
+  const row = target.closest('.mlist-row, .term-right a[href^="#/"]')
+  return !!row && !row.getAttribute('aria-current')
+}

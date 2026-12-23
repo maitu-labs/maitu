@@ -307,7 +307,7 @@ func (s *Server) mcpTokenList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": list, "endpoint": "/api/mcp"})
 }
 
-// mcpTokenIssue POST /api/mcp/tokens：再次输入管理员口令后签发令牌，明文只在本次响应中返回。
+// mcpTokenIssue POST /api/mcp/tokens：再次输入登录口令后签发令牌，明文只在本次响应中返回。
 func (s *Server) mcpTokenIssue(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name        string `json:"name"`

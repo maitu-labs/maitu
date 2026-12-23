@@ -284,6 +284,17 @@
     .qtoday-text { white-space: normal; }
   }
 
+  /* 窄屏：三栏改成上下排（ui/terminal.css），根元素随内容变高，图表与逐笔给固定高度 */
+  @media (max-width: 1023px) {
+    .wterm-host, .watch-main { height: auto; }
+    .wchart { flex: none; height: 380px; }
+    .wright > [data-ux-block="ticks"] { flex: none; height: 320px; }
+  }
+  @media (max-width: 639px) {
+    .qstats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .qhead-px { flex-wrap: wrap; }
+  }
+
   /* v7-W7：左栏排序切换与推送说明 */
   .wl-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
   .wl-head .seg { padding: 2px; }
