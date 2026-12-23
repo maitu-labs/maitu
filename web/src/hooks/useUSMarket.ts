@@ -10,8 +10,9 @@ export function invalidateUSStatus() {
   queryCache.invalidate(US_STATUS_KEY)
 }
 
-export function useUSMarket() {
-  const query = useQuery(US_STATUS_KEY, () => api.usStatus(), { staleMs: 60_000 })
+/** enabled=false（还没登录）时不发请求，按没装处理。 */
+export function useUSMarket(enabled = true) {
+  const query = useQuery(enabled ? US_STATUS_KEY : null, () => api.usStatus(), { staleMs: 60_000 })
   const status = query.data ?? null
   return { status, installed: status?.installed === true }
 }

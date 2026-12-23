@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# 快速开始冒烟：在干净的 runner 上原样执行 README“快速开始”的 Docker 命令，等 /healthz 通，再跑 mt healthcheck。
+# 快速开始冒烟：在干净的 runner 上原样执行 README“快速开始”的 Docker 命令，等 /healthz 通，跑 mt healthcheck，
+# 最后用真实浏览器设口令、登录（quickstart_browser.py）。
 # 用法：quickstart-smoke.sh [本地镜像]
 #   带参数：先把这个本地镜像打上 README 里的镜像名，docker run 直接用它（发版前、PR 上用，此时正式镜像还不存在）；
 #   不带参数：docker run 自己去拉 README 里的镜像，也就是真实用户的路径（发版后用）。
+# 环境变量 SKIP_BROWSER=1：跳过浏览器检查。只给没有 Chrome 的 arm64 runner 用，同一份网页在 amd64 上查过。
 # 会占用 8080 端口、创建名为 maitu 的容器，只在一次性的 runner 上跑。
 # 初始化令牌不打进日志：命令的标准输出只存文件，这里只报告令牌文件在不在。
 set -euo pipefail
@@ -68,3 +70,11 @@ fi
 bind="$(docker inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostIp}} {{end}}{{end}}' "$name")"
 [[ "$bind" == "127.0.0.1 " ]] || fail "端口绑定不是只有 127.0.0.1：$bind"
 echo "端口只绑 127.0.0.1 ✓"
+
+if [[ "${SKIP_BROWSER:-}" == 1 ]]; then
+	echo "跳过浏览器检查（SKIP_BROWSER=1）"
+	exit 0
+fi
+# 令牌文件归容器用户，权限 0600，复制一份给浏览器检查读。
+sudo install -m 600 -o "$(id -u)" "$work/maitu/data/setup-token" "$work/token"
+python3 "$root/.github/scripts/quickstart_browser.py" "http://127.0.0.1:8080/" "$work/token" || fail "浏览器里设不了口令或登录不了，原因见上一行"
