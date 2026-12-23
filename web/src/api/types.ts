@@ -678,6 +678,8 @@ export type ScreenerResp = {
   backtest?: ScreenerBacktestSummary | null
   factorWeights?: FactorWeights
   neutralFactors?: (keyof FactorWeights)[]
+  /** 选了但本地一只都没有的上市板块名称。 */
+  noDataMarkets?: string[]
   /** 价格条件用的是哪一刻的价：live 实时价（at 为行情时间）、close 收盘价（at 为收盘日）；section 是其余指标的截面日。 */
   pricing?: { basis: 'live' | 'close'; at: string; section: string; noTrade: number }
   fundamentalCoverage: { covered: number; total: number }

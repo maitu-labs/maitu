@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"maps"
+	"slices"
 
 	"time"
 
@@ -109,6 +110,7 @@ type screenResult struct {
 	Industry      *store.Board
 	Board         *store.Board
 	Pricing       screenPricing
+	NoData        []string // 条件选了、但本地一只都没有的上市板块名称（例如还没有北交所日线）
 }
 
 // runScreen 执行筛选（未排序）：选股页与 AI / MCP 的 query_screener 共用。asOf 非空时看历史截面，价格就是那天的收盘价。
@@ -152,6 +154,14 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 	}
 	matched, stats := matcher.Apply(res.Rows, primary)
 	res.Matched, res.IndustryCount, res.Industry, res.Board = matched, len(stats), matcher.Industry, matcher.Board
+	for _, key := range screen.SplitList(filter.Market) {
+		if slices.ContainsFunc(res.Rows, func(r store.ScreenerRow) bool { return ds.ListingBoard(r.Code) == key }) {
+			continue
+		}
+		if i := slices.IndexFunc(screen.Markets, func(m screen.Market) bool { return m.Key == key }); i >= 0 {
+			res.NoData = append(res.NoData, screen.Markets[i].Label)
+		}
+	}
 	for _, r := range matched {
 		if r.NoTrade {
 			res.Pricing.NoTrade++

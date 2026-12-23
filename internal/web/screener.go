@@ -166,6 +166,9 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		response["neutralFactors"] = neutralFactors
 	}
 	response["industryCoverage"] = res.IndustryCount
+	if len(res.NoData) > 0 {
+		response["noDataMarkets"] = res.NoData
+	}
 	if res.Industry != nil {
 		response["industry"] = res.Industry
 	}

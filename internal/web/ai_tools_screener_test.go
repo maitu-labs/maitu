@@ -184,6 +184,10 @@ func TestPriceScreenerRowsLiveAndNoTrade(t *testing.T) {
 	if r := got[2]; r.Price != 4.1 || r.PriceAt != "2026-12-11" || r.NoTrade {
 		t.Errorf("synced row keeps its close: %+v", r)
 	}
+	q := tools.ScreenerQuery{Sort: "turnover", Limit: 10}
+	if cols := buildAIScreenResult(&screenResult{Rows: got, Matched: got, Pricing: pricing}, got, q, q.Filter()).Columns; !slices.Contains(cols, "换手率(%) 12-10") {
+		t.Errorf("turnover column must carry its own day: %v", cols)
+	}
 	if got[4].PriceAt != "2026-12-10" || got[4].NoTrade {
 		t.Errorf("fund %+v", got[4])
 	}

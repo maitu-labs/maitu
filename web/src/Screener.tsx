@@ -377,6 +377,7 @@ export default function Screener() {
   const emptyKind = screenerEmptyKind(busy, !!data, error)
   const resultEmpty = emptyKind === 'loading' ? <LoadingState inline label="正在筛选…" className="justify-center" />
     : emptyKind === 'failed' ? '这次没有筛出结果（见上方错误提示），可点右上角“刷新”重试'
+    : data?.noDataMarkets?.length ? `本地还没有${data.noDataMarkets.join('、')}股票的日线，暂时筛不了`
     : '没有符合条件的证券，可放宽筛选条件后重试'
   const coverage = data?.fundamentalCoverage
   const showFundamentalColumns = !!coverage?.covered

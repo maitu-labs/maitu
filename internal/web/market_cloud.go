@@ -105,7 +105,7 @@ type cloudBreadth struct {
 }
 
 func (b *cloudBreadth) add(st job.HomeStock) {
-	if st.Price <= 0 || st.Amount <= 0 {
+	if st.NoTrade() {
 		b.Halted++
 		return
 	}

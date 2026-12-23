@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"market-thermometer/internal/ai/tools"
-	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 )
@@ -216,17 +215,16 @@ func buildAIScreenResult(res *screenResult, page []store.ScreenerRow, q tools.Sc
 	total := len(res.Matched)
 	out := aiScreenResult{Total: total, Offset: q.Offset, PriceBasis: pricingText(res.Pricing), PriceTime: res.Pricing.At,
 		NoTrade: res.Pricing.NoTrade, Universe: len(res.Rows), Rows: [][]any{}}
-	for _, m := range screen.SplitList(filter.Market) {
-		if !slices.ContainsFunc(res.Rows, func(r store.ScreenerRow) bool { return ds.ListingBoard(r.Code) == m }) {
-			for _, def := range screen.Markets {
-				if def.Key == m {
-					out.Notes = append(out.Notes, "本地没有"+def.Label+"股票的日线，这个板块筛不了，0 只不代表没有")
-				}
-			}
-		}
+	for _, label := range res.NoData {
+		out.Notes = append(out.Notes, "本地没有"+label+"股票的日线，这个板块筛不了，0 只不代表没有")
 	}
 	for _, c := range cols {
-		out.Columns = append(out.Columns, c.label)
+		label := c.label
+		// 价格是今天的，成交额、换手率还是上一个截面日的：列名写明日期，不让人当成今天的。
+		if res.Pricing.Basis == "live" && len(res.Pricing.Section) == 10 && (strings.HasPrefix(label, "成交额") || strings.HasPrefix(label, "换手率")) {
+			label += " " + res.Pricing.Section[5:]
+		}
+		out.Columns = append(out.Columns, label)
 	}
 	// 先按最长的说明算固定部分，再逐行累计，装不下就停。
 	out.Summary, out.NextOffset, out.Returned = screenSummary(total, q.Offset, max(0, len(page)-1)), total, len(page)
