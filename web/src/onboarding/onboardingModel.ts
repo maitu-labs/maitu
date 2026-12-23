@@ -42,7 +42,7 @@ export const WATCH_TARGET = 3
 export const ONBOARDING_ITEMS: readonly OnboardingItem[] = [
   {
     key: 'watchlist', title: `加 ${WATCH_TARGET} 只自选`,
-    why: '告诉系统你关心哪些股票：首页“我的今天”、资讯“与我相关”、异动和公告提醒都围绕自选和持仓。',
+    why: '告诉系统你关心哪些股票：首页“我的”、资讯“与我相关”、异动和公告提醒都围绕自选和持仓。',
     href: pageHref('screener'), hrefLabel: '从选股方案添加',
   },
   {
@@ -83,7 +83,7 @@ export type RoutineStep = { when: string; title: string; detail: string; href: s
 export const DAILY_ROUTINE: readonly RoutineStep[] = [
   {
     when: '开盘前', title: '今日：定今天几成仓',
-    detail: '看市场温度和仓位建议，决定今天总仓位该加、该减还是不动；再看“我的今天”里持仓和自选有没有公告、异动。',
+    detail: '看市场温度和仓位建议，决定今天总仓位该加、该减还是不动；再看“我的”里持仓和自选有没有公告、异动。',
     href: pageHref('overview'), linkLabel: '去今日',
   },
   {
@@ -107,6 +107,12 @@ export function visibleItems(pages: ReadonlySet<string> = KNOWN_PAGES): Onboardi
 
 export function isDone(state: Pick<OnboardingState, 'done'> | undefined, key: OnboardingKey): boolean {
   return Boolean(state?.done?.[key])
+}
+
+/** 清单标题的件数与进度分母一致，可选项单独说：“上手 6 件事，另有 1 件可选”。 */
+export function checklistTitle(items: readonly OnboardingItem[]): string {
+  const optional = items.filter((item) => item.optional).length
+  return `上手 ${items.length - optional} 件事${optional ? `，另有 ${optional} 件可选` : ''}`
 }
 
 export type OnboardingProgress = { done: number; total: number; next: OnboardingItem | null; complete: boolean }

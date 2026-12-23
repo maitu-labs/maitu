@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +204,9 @@ func TestInitPhaseDomainsOnlyCoverUnfinishedWork(t *testing.T) {
 		if strings.HasPrefix(key, "core.hs300") {
 			t.Fatalf("stocks phase must not hide core metrics: %v", key)
 		}
+	}
+	if got := initPhaseDomains("indices"); !slices.Equal(got, []string{job.HealthDomainCNIndices, job.HealthDomainGlobal}) {
+		t.Fatalf("indices phase: %v", got)
 	}
 	if initPhaseDomains("watchlist") != nil {
 		t.Fatal("watchlist phase does not own a health domain")

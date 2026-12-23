@@ -141,7 +141,7 @@ export default function MCPRemoteAccess({ copy }: { copy: (text: string, label: 
           </select>
         </label>
         <label className="flex flex-col gap-1 text-[var(--ink-2)]">
-          <span>重新输入管理员口令</span>
+          <span>重新输入登录口令</span>
           <input type="password" autoComplete="current-password" className="input h-8 w-44" value={password} disabled={busy} onChange={(e) => setPassword(e.target.value)} />
         </label>
         <button type="submit" className="btn btn-primary h-8" disabled={busy || !name.trim() || !password}>

@@ -668,7 +668,7 @@ export default function Plugins() {
               <Plus className="h-4 w-4 text-[var(--accent)]" />
               <strong>添加 HTTPS 插件源</strong>
             </div>
-            {/* v5 W10（方案 6.8）：源的三项填在第一行，管理员口令和“添加并拉取”单独一行，不再挤在一起。 */}
+            {/* v5 W10（方案 6.8）：源的三项填在第一行，登录口令和“添加并拉取”单独一行，不再挤在一起。 */}
             <div className="grid grid-cols-1 gap-3.5 p-5 md:grid-cols-[200px_1fr_1fr] md:items-end">
               <label className="field">
                 <span>源名称（可选）</span>
@@ -691,7 +691,7 @@ export default function Plugins() {
             </div>
             <div className="flex flex-wrap items-end gap-3.5 border-t border-[var(--line)] px-5 py-4">
               <label className="field w-full sm:w-64">
-                <span>重新输入管理员口令</span>
+                <span>重新输入登录口令</span>
                 <input type="password" autoComplete="current-password" value={srcPassword} onChange={(e) => setSrcPassword(e.target.value)} />
               </label>
               <button type="button" className="btn btn-primary h-9" disabled={addingSrc || !srcURL.trim() || !srcPassword} onClick={addSource}>
@@ -830,7 +830,7 @@ function InstallPluginDialog({ plugin, mode, busy, onClose, onInstall }: {
           </label>
         )}
         <label className="field">
-          <span>重新输入管理员口令</span>
+          <span>重新输入登录口令</span>
           <input type="password" autoComplete="current-password" value={password} disabled={busy} required onChange={(e) => setPassword(e.target.value)} />
         </label>
         {error && <ErrorState error={error} />}

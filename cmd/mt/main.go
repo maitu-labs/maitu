@@ -113,7 +113,7 @@ func usage() {
 }
 
 func cmdHashPW() error {
-	fmt.Fprint(os.Stderr, "输入管理员口令（至少 10 位）：")
+	fmt.Fprint(os.Stderr, "输入登录口令（至少 10 位）：")
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil && line == "" {
 		return err

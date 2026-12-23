@@ -80,14 +80,141 @@ func TestOpenRejectsDuckDBFileInSQLiteFallback(t *testing.T) {
 				st.Close()
 				t.Fatal("SQLite 回退版本打开 DuckDB 文件应拒绝启动")
 			}
-			if !strings.Contains(err.Error(), "DuckDB 版本") || !strings.Contains(err.Error(), "处理办法") {
-				t.Fatalf("错误信息应说明文件由 DuckDB 版本创建并给出处理办法：%v", err)
+			if !strings.Contains(err.Error(), "DuckDB 版写的") || !strings.Contains(err.Error(), "办法一") || !strings.Contains(err.Error(), "重新同步") {
+				t.Fatalf("错误信息应说明文件由 DuckDB 版创建并给出办法：%v", err)
 			}
 			got, readErr := os.ReadFile(target)
 			if readErr != nil || !bytes.Equal(got, content) {
 				t.Fatalf("被拒绝的 DuckDB 文件不应被改动：err=%v", readErr)
 			}
 		})
+	}
+}
+
+// 普通版拒绝启动时一次说全两个文件，并给出把 .bak 改回来的办法（L14 演练第 8 条）。
+func TestFallbackRefusalListsBothFiles(t *testing.T) {
+	if AnalyticalEngine == "duckdb" {
+		t.Skip("只有普通版会拒绝")
+	}
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	for _, p := range []string{DefaultDuckPath(mainPath), DefaultTickDuckPath(mainPath)} {
+		fakeDuckDBFile(t, p)
+		if err := os.WriteFile(p+sqliteFallbackBackupSuffix, []byte("bak"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := Open(mainPath)
+	if err == nil {
+		st.Close()
+		t.Fatal("应拒绝启动")
+	}
+	for _, want := range []string{"market.duckdb、tick.duckdb", "可以先试",
+		"market.duckdb.sqlite-fallback.bak 改名为 market.duckdb", "tick.duckdb.sqlite-fallback.bak 改名为 tick.duckdb"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("提示里缺少 %q：\n%v", want, err)
+		}
+	}
+}
+
+// 转换没做完、只剩备份时，普通版不能新建空库（第 9 条）；改回原名之后能照常打开，数据还在。
+func TestFallbackDoesNotCreateEmptyOverUnfinishedConversion(t *testing.T) {
+	if AnalyticalEngine == "duckdb" {
+		t.Skip("DuckDB 版会接着转换")
+	}
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	market := DefaultDuckPath(mainPath)
+	bak := market + sqliteFallbackBackupSuffix
+	writeSQLiteFallbackFile(t, bak, duckSchema, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES ('600000',20260105,10,1,'test')`)
+	if err := os.WriteFile(market+convertingSuffix, []byte("half"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(mainPath)
+	if err == nil {
+		st.Close()
+		t.Fatal("只剩备份时应拒绝启动")
+	}
+	if !strings.Contains(err.Error(), "没有做完") || !strings.Contains(err.Error(), "改名为 market.duckdb") || strings.Contains(err.Error(), "tick.duckdb") {
+		t.Fatalf("提示：%v", err)
+	}
+	if exists, _ := fileExists(market); exists {
+		t.Fatal("不能新建空库")
+	}
+	if err := os.Rename(bak, market); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = Open(mainPath); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var n int
+	if err := st.duck.QueryRow(`SELECT count(*) FROM stock_bar`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("改回原名后数据应还在：%d %v", n, err)
+	}
+}
+
+// 正式文件能用、旁边还有旧备份：照常启动；另一个文件要处理时，不能教人用旧备份覆盖这个好文件。
+func TestFallbackRefusalLeavesGoodFileAlone(t *testing.T) {
+	if AnalyticalEngine == "duckdb" {
+		t.Skip("只有普通版会拒绝")
+	}
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	tick := DefaultTickDuckPath(mainPath)
+	writeSQLiteFallbackFile(t, tick, tickSchema)
+	if err := os.WriteFile(tick+sqliteFallbackBackupSuffix, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for _, sfx := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(DefaultDuckPath(mainPath) + sfx)
+	}
+	fakeDuckDBFile(t, DefaultDuckPath(mainPath))
+	st, err = Open(mainPath)
+	if err == nil {
+		st.Close()
+		t.Fatal("应拒绝启动")
+	}
+	if strings.Contains(err.Error(), "tick.duckdb") {
+		t.Fatalf("tick.duckdb 是好的，不该出现：%v", err)
+	}
+}
+
+// DuckDB 版：转换前先通知一次（两个文件都要转也只一次）；通知失败（端口被占）时文件都不动。
+func TestBeforeConvertRunsOnceAndCanAbort(t *testing.T) {
+	if AnalyticalEngine != "duckdb" {
+		t.Skip("普通版不转换")
+	}
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	market, tick := DefaultDuckPath(mainPath), DefaultTickDuckPath(mainPath)
+	seedSQLiteFallbackFiles(t, market, tick)
+	t.Cleanup(func() { BeforeConvert = nil })
+	BeforeConvert = func() error { return os.ErrPermission }
+	if st, err := Open(mainPath); err == nil {
+		st.Close()
+		t.Fatal("通知失败时应停下")
+	}
+	for _, p := range []string{market, tick} {
+		if f, err := sniffAnalyticalFile(p); err != nil || f != analyticalFileSQLite {
+			t.Fatalf("%s 不应改动：%v %v", p, f, err)
+		}
+	}
+	calls := 0
+	BeforeConvert = func() error { calls++; return nil }
+	st, err := Open(mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertConvertedAnalyticalData(t, st)
+	st.Close()
+	if st, err = Open(mainPath); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if calls != 1 {
+		t.Fatalf("只在需要转换的那次启动通知一次：%d", calls)
 	}
 }
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { jobLogLine, jobLogView } from './jobLabels.ts'
+import { jobLogLine, jobLogView, jobProgress } from './jobLabels.ts'
 
 // v4 P16（方案 2.7）：数据健康页任务日志不直接显示英文原始错误，白话在前、原文折叠。
 test('jobLogLine：context deadline exceeded 换成白话，保留时间与 ✗', () => {
@@ -45,4 +45,12 @@ test('jobLogView：至少一行被改写时才给原始日志', () => {
 
 test('jobLogLine：成功的 HTTP 状态不当作错误', () => {
   for (const line of ['✓ 东财：HTTP 200，120 条', '✓ 中证官网 status 200']) assert.deepEqual(jobLogLine(line), { text: line })
+})
+
+test('L14 16: the first backfill shows one overall percentage that does not go backwards', () => {
+  assert.equal(jobProgress({ kind: 'init-stocks', done: 662, total: 7862 }), '8%')
+  assert.equal(jobProgress({ kind: 'init-stocks', done: 7861, total: 7862 }), '99%', 'not 100% before it is done')
+  assert.equal(jobProgress({ kind: 'init-valuation', done: 5, total: 90 }), '', 'recounts every slice')
+  assert.equal(jobProgress({ kind: 'crosscheck', done: 5, total: 90 }), '5/90')
+  assert.equal(jobProgress({ kind: 'names', done: 0, total: 0 }), '')
 })

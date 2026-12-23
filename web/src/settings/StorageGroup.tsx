@@ -171,8 +171,8 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
           control={<button type="button" className="btn h-8 px-3 text-xs" aria-expanded={backupOpen} onClick={() => setBackupOpen((v) => !v)}><Download className="h-3.5 w-3.5" aria-hidden />备份…</button>}>
           {backupOpen && (
             <form className="setting-inline pt-1 text-xs" onSubmit={(e) => { e.preventDefault(); void downloadBackup() }}>
-              <label className="sr-only" htmlFor="backup-pw">再输一次登录密码</label>
-              <input id="backup-pw" type="password" autoComplete="current-password" className="setting-input w-48" placeholder="再输一次登录密码" value={backupPw} disabled={busy === 'backup'} onChange={(e) => setBackupPw(e.target.value)} />
+              <label className="sr-only" htmlFor="backup-pw">再输一次登录口令</label>
+              <input id="backup-pw" type="password" autoComplete="current-password" className="setting-input w-48" placeholder="再输一次登录口令" value={backupPw} disabled={busy === 'backup'} onChange={(e) => setBackupPw(e.target.value)} />
               <span className="setting-inline text-[var(--ink-2)]">
                 <Switch size="sm" checked={backupSecrets} disabled={busy === 'backup'} onChange={setBackupSecrets} aria-label="备份里包含密钥" />
                 包含密钥（AI 密钥、机器人、代理账号）

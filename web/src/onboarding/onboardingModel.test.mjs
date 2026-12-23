@@ -3,8 +3,7 @@ import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import {
   AI_SETTINGS_HREF, CLIENT_MARKS, DAILY_ROUTINE, NOTIFY_SETTINGS_HREF, ONBOARDING_ITEMS, POSITION_HELP_KEYS,
-  RETURN_REFRESH_MS, itemDetail, markForClick, marksForRoute, onboardingPlacement, onboardingProgress, pendingMarks, QUOTE_MARK_RETRIES, shouldRefreshOnReturn, shouldRetryRouteMark, visibleItems, withMarks,
-} from './onboardingModel.ts'
+  RETURN_REFRESH_MS, itemDetail, markForClick, marksForRoute, onboardingPlacement, onboardingProgress, pendingMarks, QUOTE_MARK_RETRIES, shouldRefreshOnReturn, shouldRetryRouteMark, visibleItems, withMarks, checklistTitle } from './onboardingModel.ts'
 
 const state = (done = {}, extra = {}) => ({ done, ready: true, facts: { watchCount: 0, alertCount: 0, notifyTuned: false, aiConfigured: false }, ...extra })
 
@@ -110,4 +109,9 @@ test('看盘页停留到点时还没有代码：每秒重看，最多 5 次；�
   assert.equal(shouldRetryRouteMark('quote', QUOTE_MARK_RETRIES), false)
   assert.equal(shouldRetryRouteMark('cloud', 0), false)
   assert.deepEqual(marksForRoute('quote', '#/watch?kind=stock&code=002594'), ['quote'])
+})
+
+test('L14 17: the checklist title counts the same items as the progress', () => {
+  assert.equal(checklistTitle(visibleItems()), '上手 6 件事，另有 1 件可选')
+  assert.equal(onboardingProgress(undefined).total, 6)
 })

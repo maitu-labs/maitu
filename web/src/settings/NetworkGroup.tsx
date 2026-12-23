@@ -35,7 +35,7 @@ export function NetworkGroup({ resp, onSaved, onAudit }: { resp: AppConfigResp; 
     const confirmPublic = listen !== (resp.config.listen ?? resp.defaults.listen) && listen.includes(':') && !loopback
     if (confirmPublic && !(await confirm({
       title: '确认开放网络访问',
-      message: `访问地址 ${listen} 重启后允许其他设备访问。请只在受信任的网络里这样做，并确认已经设置了登录密码。`,
+      message: `访问地址 ${listen} 重启后允许其他设备访问。请只在受信任的网络里这样做，并确认已经设置了登录口令。`,
       confirmText: '确认保存',
       danger: true,
     }))) return

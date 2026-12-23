@@ -383,6 +383,14 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 		empty[s.Code] = s.LastDate == ""
 	}
 	sort.SliceStable(tasks, func(i, j int) bool { return empty[tasks[i].code] && !empty[tasks[j].code] })
+	var base *stockCoverage
+	if cur := r.Current(); cur != nil && cur.Kind == "init-stocks" {
+		covered, total, err := r.store.BarCoverage(ctx, !cfg.skipFunds)
+		if err != nil {
+			return err
+		}
+		base = &stockCoverage{covered: covered, total: total, empty: empty}
+	}
 	if listFrom == "" {
 		listFrom = "本地"
 	}
@@ -396,27 +404,40 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool) (e
 		return nil
 	}
 	if note != "" {
-		return r.syncStockTasksUntil(ctx, saveCtx, tasks, &changed, false, cachedListMaxFails, nil)
+		return r.syncStockTasksUntil(ctx, saveCtx, tasks, &changed, false, cachedListMaxFails, nil, base)
 	}
 	// 本地还没有日线的排在最前，其中可能有一批数据源本来就取不到的，不计入，否则每次都停在它们这里
-	return r.syncStockTasksUntil(ctx, saveCtx, tasks, &changed, false, stockMaxFails, empty)
+	return r.syncStockTasksUntil(ctx, saveCtx, tasks, &changed, false, stockMaxFails, empty, base)
 }
 
 type stockBarTask struct{ code, kind, from string }
 
+// stockCoverage 是首次回填一片开始时的整体进度：已有日线的证券数、全部证券数，以及哪些还没有日线。
+type stockCoverage struct {
+	covered, total int
+	empty          map[string]bool
+}
+
 func (r *Runner) syncStockTasks(ctx, saveCtx context.Context, tasks []stockBarTask, changed *bool, priority bool) error {
-	return r.syncStockTasksUntil(ctx, saveCtx, tasks, changed, priority, 0, nil)
+	return r.syncStockTasksUntil(ctx, saveCtx, tasks, changed, priority, 0, nil, nil)
 }
 
 // syncStockTasksUntil 同 syncStockTasks；maxFails > 0 时连续这么多只股票失败就提前结束（已拉到的照常写入）。
+// base 不为 nil 时，进度按“已有日线的证券 / 全部证券”显示（首次回填分片执行，每片重新计数看起来像在倒退）。
 // 只数股票：基金的来源可以单独配置，失败只影响基金本身。ignore 里的代码失败不计数。
-func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stockBarTask, changed *bool, priority bool, maxFails int, ignore map[string]bool) error {
+func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stockBarTask, changed *bool, priority bool, maxFails int, ignore map[string]bool, base *stockCoverage) error {
 	if len(tasks) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	r.fallbacks.Store(0)
-	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(tasks), 0, "stocks" })
+	r.update(func(s *Status) {
+		s.Total, s.Done, s.Current = len(tasks), 0, "stocks"
+		if base != nil {
+			s.Total, s.Done, s.planned, s.processed = base.total, base.covered, len(tasks), 0
+		}
+	})
+	defer r.update(func(s *Status) { s.planned, s.processed = 0, 0 })
 
 	type result struct {
 		code, kind, src string
@@ -481,7 +502,7 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 		return nil
 	}
 	var failed []string
-	failedStocks, stockTasks, streak := 0, 0, 0
+	failedStocks, stockTasks, streak, handled := 0, 0, 0, 0
 	for _, t := range tasks {
 		if t.kind == ds.KindStock {
 			stockTasks++
@@ -520,17 +541,23 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 			bySrc[res.src]++
 			pending++
 		}
-		var done int
+		handled++
 		r.update(func(s *Status) {
-			s.Done++
-			done = s.Done
+			if base == nil {
+				s.Done++
+				return
+			}
+			s.processed++
+			if len(res.bars) > 0 && base.empty[res.code] {
+				s.Done++
+			}
 		})
 		if pending >= stockBatch {
 			if err := flush(); err != nil {
 				return err
 			}
-			if done > 0 && done%(stockBatch*5) < stockBatch {
-				r.logf("… 已同步 %d / %d 只（%v）", done, len(tasks), r.now().Sub(began).Round(time.Second))
+			if handled%(stockBatch*5) < stockBatch {
+				r.logf("… 已同步 %d / %d 只（%v）", handled, len(tasks), r.now().Sub(began).Round(time.Second))
 			}
 		}
 	}

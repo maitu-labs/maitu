@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Eye, EyeOff, Gauge, KeyRound, Lock, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { api, ApiError } from '../../api'
 import { loginInQueue, loginWaitText, MIN_PASSWORD_CHARS, passwordTooShort, secondsLeft } from '../../loginWait'
+import { safeHref } from '../../ui/markdownModel'
+import { FORGOT_PASSWORD_HREF } from '../../sourceLink'
 import { useTheme } from '../../theme'
 
 export default function Login({ needsSetup = false, onDone }: { needsSetup?: boolean; onDone: () => void }) {
@@ -122,10 +124,10 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
           </span>
           <div>
             <h1 className="m-0 text-lg font-semibold tracking-tight text-[var(--ink)]">
-              {needsSetup ? '脉图投研 · 初始化口令' : '脉图投研 · Market Terminal'}
+              {needsSetup ? '脉图投研 · 设置登录口令' : '脉图投研 · Market Terminal'}
             </h1>
             <p className="mt-1 text-xs text-[var(--ink-2)]">
-              {needsSetup ? (tokenRequired ? '首次初始化需填写初始化令牌：见数据目录下的 setup-token 文件（Docker 部署在宿主机读取挂载目录中的 data/setup-token，启动日志会提示路径）' : '零配置模式已就绪，请设置管理员访问口令（bcrypt 存库）') : '本地多市场量化投研、选股回测与模拟交易终端'}
+              {needsSetup ? (tokenRequired ? '第一次使用，请设置登录口令。先填初始化令牌：它在数据目录下的 setup-token 文件里，Docker 部署在宿主机上看挂载目录中的 data/setup-token' : '第一次使用，请设置登录口令') : '本地多市场量化投研、选股回测与模拟交易终端'}
             </p>
           </div>
         </div>
@@ -152,7 +154,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
         <label className="field">
           <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink-2)]">
             <Lock className="h-3.5 w-3.5" />
-            {needsSetup ? `设置管理员口令（至少 ${MIN_PASSWORD_CHARS} 位）` : '管理员口令'}
+            {needsSetup ? `登录口令（至少 ${MIN_PASSWORD_CHARS} 位）` : '登录口令'}
           </span>
           <div className="relative">
             <input
@@ -160,7 +162,7 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
               name="password"
               autoComplete={needsSetup ? 'new-password' : 'current-password'}
               autoFocus
-              placeholder={needsSetup ? `输入至少 ${MIN_PASSWORD_CHARS} 位口令` : '输入访问口令'}
+              placeholder={needsSetup ? `输入至少 ${MIN_PASSWORD_CHARS} 位口令` : '输入登录口令'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full pr-10"
@@ -179,12 +181,12 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
 
         {needsSetup && (
           <label className="field">
-            <span className="text-xs font-medium text-[var(--ink-2)]">确认口令</span>
+            <span className="text-xs font-medium text-[var(--ink-2)]">再输一次登录口令</span>
             <input
               type={showPwd ? 'text' : 'password'}
               name="confirmPassword"
               autoComplete="new-password"
-              placeholder="再次输入口令"
+              placeholder="和上面一样"
               value={confirmPwd}
               onChange={(e) => setConfirmPwd(e.target.value)}
               className="w-full"
@@ -205,8 +207,14 @@ export default function Login({ needsSetup = false, onDone }: { needsSetup?: boo
         )}
 
         <button className="btn btn-primary h-10 w-full text-sm" disabled={busy || waitLeft > 0 || password === ''}>
-          {queued ? '排队中…' : busy ? '处理中…' : waitLeft > 0 ? `${waitLeft} 秒后可再试` : needsSetup ? '初始化并进入终端' : '进入终端'}
+          {queued ? '排队中…' : busy ? '处理中…' : waitLeft > 0 ? `${waitLeft} 秒后可再试` : needsSetup ? '设好并进入' : '进入终端'}
         </button>
+
+        {!needsSetup && (
+          <a className="text-center text-xs text-[var(--ink-2)] underline-offset-2 hover:underline" href={safeHref(FORGOT_PASSWORD_HREF)} target="_blank" rel="noopener noreferrer">
+            忘了口令？看重设步骤
+          </a>
+        )}
       </form>
     </div>
   )

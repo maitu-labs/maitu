@@ -1,6 +1,6 @@
 import { fmtNumber } from '../../fmt'
 import type { FactorResearchResp } from '../../api'
-import { FACTOR_RESEARCH_IMPACT, FULL_MARKET_BACKFILL } from '../../insufficientCopy'
+import { FACTOR_RESEARCH_IMPACT } from '../../insufficientCopy'
 import { InsufficientState, MissingBlock } from '../../ui/StateViews'
 import { HelpTip } from '../../ui/HelpTip'
 import { Term } from '../../ui/Term'
@@ -72,8 +72,8 @@ export default function FactorResearchPanel({ research }: { research: FactorRese
         title="样本不足，因子研究暂时给不出结论"
         missing={research.reason || `样本只有 ${research.samples.toLocaleString()} 行，各因子的统计全部为 0`}
         impact={FACTOR_RESEARCH_IMPACT}
-        remedy={FULL_MARKET_BACKFILL.remedy}
-        eta={FULL_MARKET_BACKFILL.eta}
+        remedy={backfill.remedy}
+        eta={backfill.eta}
         action={backfill.action}
         secondary={{ label: '查看同步进度', href: '#/data' }}
       />

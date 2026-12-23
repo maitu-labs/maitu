@@ -147,7 +147,7 @@ func TestSyncStopsAfterConsecutiveStockFailures(t *testing.T) {
 		r.SetStocks([]ds.StockSource{src}, 2)
 		src.barCalls.Store(0)
 		changed := false
-		err = r.syncStockTasksUntil(r.withRuntime(context.Background()), context.Background(), tasks, &changed, false, stockMaxFails, ignore)
+		err = r.syncStockTasksUntil(r.withRuntime(context.Background()), context.Background(), tasks, &changed, false, stockMaxFails, ignore, nil)
 		return src.barCalls.Load(), err
 	}
 	var stocks, funds []stockBarTask

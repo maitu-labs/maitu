@@ -16,16 +16,17 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// 首次初始化（V3）：mt serve 启动时发现核心历史为空或不全，就自动分七个阶段补齐数据，不需要用户点任何按钮。
+// 首次初始化（V3）：mt serve 启动时发现核心历史为空或不全，就自动分八个阶段补齐数据，不需要用户点任何按钮。
 // 每个阶段是一个独立的后台任务（kind=init-<阶段>），完成即解锁对应功能；状态落在 settings，重启后接着做。
 //
 //	1 core      核心指标完整历史（不套极速同步的 4.5 秒预算）→ 温度、估值、仓位建议
 //	2 names     证券清单与名称                             → 名称、搜索
 //	3 watchlist 自选、持仓与核心 ETF 日线                   → 看盘、我的今天
-//	4 stocks    全市场日线（分片执行、可暂停、可续传、限并发）→ 选股、广度、因子
-//	5 valuation 个股估值（股本 × 本地日线、按公告日对齐的财报，分片执行、可暂停）→ 选股市值与 PE/PB、价值因子
-//	6 fundamentals 东财财报与现金分红（重点股票最近几期；全市场财报历史已在第 5 阶段由通达信写入）
-//	7 derived   广度、温度重算与因子快照                     → 温度第四维、选股方案
+//	4 indices   境内宽基与海外指数日线                       → 指数走势、风格罗盘、全球市场
+//	5 stocks    全市场日线（分片执行、可暂停、可续传、限并发）→ 选股、广度、因子
+//	6 valuation 个股估值（股本 × 本地日线、按公告日对齐的财报，分片执行、可暂停）→ 选股市值与 PE/PB、价值因子
+//	7 fundamentals 东财财报与现金分红（重点股票最近几期；全市场财报历史已在第 6 阶段由通达信写入）
+//	8 derived   广度、温度重算与因子快照                     → 温度第四维、选股方案
 const (
 	SettingInitState = "init.state"
 
@@ -47,7 +48,8 @@ const (
 	initStockMaxConc  = 4                // 全市场回填的并发上限（不超过配置的并发；实测瓶颈是通达信往返延迟，不是 CPU/内存）
 	initStockMinSlice = 30 * time.Second // 为了给更早的阶段或每日同步让路而缩短分片时，至少跑这么久
 	initMaxAttempts   = 5
-	initNamesMin      = 1000 // 名称少于这么多条视为名称还没取到
+	initIndexTimeout  = 2 * time.Minute // 指数日线每一组（境内、海外）的总时限
+	initNamesMin      = 1000            // 名称少于这么多条视为名称还没取到
 )
 
 // initRetryDelay：失败或部分完成后的重试间隔（第 n 次失败后等待）。
@@ -85,7 +87,8 @@ type InitStatus struct {
 var initPhaseDefs = []InitPhase{
 	{Key: "core", Label: "核心指标", Unlocks: "温度、估值、仓位建议", Estimate: "1–4 分钟"},
 	{Key: "names", Label: "证券清单与名称", Unlocks: "证券名称、搜索", Estimate: "约 1 分钟"},
-	{Key: "watchlist", Label: "自选、持仓与核心 ETF", Unlocks: "看盘、我的今天", Estimate: "1–2 分钟"},
+	{Key: "watchlist", Label: "自选、持仓与核心 ETF", Unlocks: "看盘、首页“我的”", Estimate: "1–2 分钟"},
+	{Key: "indices", Label: "指数日线", Unlocks: "指数走势、风格罗盘、全球市场", Estimate: "约 1 分钟"},
 	{Key: "stocks", Label: "全市场日线", Unlocks: "选股、市场广度、因子", Estimate: "数小时（后台进行）"},
 	{Key: "valuation", Label: "个股估值", Unlocks: "选股市值与 PE/PB、价值因子、预设回测", Estimate: "约 1–1.5 小时（后台进行）"},
 	{Key: "fundamentals", Label: "财报与分红（东财）", Unlocks: "重点股票最近几期财报、确认的现金分红", Estimate: "约 10–30 分钟（后台进行）"},
@@ -110,15 +113,15 @@ type Initializer struct {
 	decided   atomic.Bool // autoStart 已做过决定（开始或不开始）；之后 idle 状态不再拦每日同步
 	stockRest time.Duration
 
-	mu      sync.Mutex
-	status  InitStatus
-	loaded  bool
-	current string
-	waiting string
-	rate    stockRate
-	slice   time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
-	wake    chan struct{}
-	yield   chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
+	mu       sync.Mutex
+	status   InitStatus
+	loaded   bool
+	current  string
+	waiting  string
+	stockETA int64         // 最近一次估出的全市场日线剩余秒数：两片之间沿用
+	slice    time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
+	wake     chan struct{}
+	yield    chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
 
 	// boards 在后台单独同步行业分类（不占任务槽）；只在状态里多列一行进度，不参与阶段推进。nil 表示没有启用。
 	boards *TDXBoardSyncer
@@ -127,11 +130,6 @@ type Initializer struct {
 	run func(ctx context.Context, key string) phaseResult
 	// scheduleDue 报告每日同步是否正等着任务槽（全市场分片在此期间让路）。
 	scheduleDue func(ctx context.Context) bool
-}
-
-type stockRate struct {
-	at   time.Time
-	done int
 }
 
 func NewInitializer(r *Runner) *Initializer {
@@ -276,10 +274,7 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 		if st.Phases[i].Key != "stocks" || (st.Phases[i].State != PhaseRunning && st.Phases[i].State != PhasePending && st.Phases[i].State != PhasePartial) {
 			continue
 		}
-		if stats, err := in.store.StockStats(ctx); err == nil && stats.Stocks > 0 {
-			st.Phases[i].Done, st.Phases[i].Total = stats.WithBars, stats.Stocks
-			st.EtaSec = in.stockETA(stats.WithBars, stats.Stocks)
-		}
+		st.Phases[i].Done, st.Phases[i].Total, st.EtaSec = in.stockProgress(ctx)
 	}
 	if in.boards != nil {
 		// 排在“全市场日线”之前：它几分钟就好，全市场日线要几个小时。
@@ -289,19 +284,27 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 	return st
 }
 
-// stockETA 用本次进程内观测到的回填速度估算剩余时间；样本太少时不估算。
-func (in *Initializer) stockETA(done, total int) int64 {
+// stockProgress 是全市场日线的整体进度与剩余秒数。这一阶段的任务正在跑时直接用任务的数，
+// 顶栏、数据健康、首页清单与选股页看到的是同一份；两片之间用库里的数，剩余时间沿用上一片估的。
+func (in *Initializer) stockProgress(ctx context.Context) (done, total int, eta int64) {
+	if in.runner != nil {
+		if cur := in.runner.Current(); cur != nil && cur.State == "running" && cur.Kind == "init-stocks" && cur.planned > 0 {
+			in.mu.Lock()
+			defer in.mu.Unlock()
+			if cur.EtaSec > 0 {
+				in.stockETA = cur.EtaSec
+			}
+			return cur.Done, cur.Total, in.stockETA
+		}
+	}
+	funds := in.runner == nil || !in.runner.runtime(ctx).skipFunds
+	done, total, err := in.store.BarCoverage(ctx, funds)
+	if err != nil {
+		return 0, 0, 0
+	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	if in.rate.at.IsZero() || done <= in.rate.done || total <= done {
-		return 0
-	}
-	elapsed := in.now().Sub(in.rate.at).Seconds()
-	if elapsed < 60 {
-		return 0
-	}
-	perSec := float64(done-in.rate.done) / elapsed
-	return int64(float64(total-done) / perSec)
+	return done, total, in.stockETA
 }
 
 // Start 开始（或重新开始）初始化：未完成的阶段重新排队，失败计数清零。
@@ -613,6 +616,8 @@ func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
 		return r.initNames(ctx)
 	case "watchlist":
 		return r.initWatchlist(ctx)
+	case "indices":
+		return r.initIndices(ctx)
 	case "stocks":
 		in.mu.Lock()
 		slice := in.slice
@@ -625,13 +630,6 @@ func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
 		default:
 		}
 		res := r.initStocks(ctx, slice, in.yield)
-		if stats, err := in.store.StockStats(ctx); err == nil {
-			in.mu.Lock()
-			if in.rate.at.IsZero() {
-				in.rate = stockRate{at: in.now(), done: stats.WithBars}
-			}
-			in.mu.Unlock()
-		}
 		return res
 	case "valuation":
 		in.mu.Lock()
@@ -739,6 +737,40 @@ func (r *Runner) initWatchlist(ctx context.Context) phaseResult {
 		return phaseResult{state: "partial", detail: err.Error()}
 	}
 	return phaseResult{state: "done", detail: "自选、持仓与核心 ETF 日线已就绪"}
+}
+
+// initIndices 补境内宽基与海外指数的日线。平时它们靠收盘后的例行同步更新，新装时第一次要等到下一个交易日晚上，
+// 期间数据健康会一直报缺失，所以放进初始化。只差海外指数时算完成：境外行情源在部分网络下一直连不上，
+// 不能让后面的阶段一直等它重试；例行同步之后还会自动再试（tickFirstBackfill、tickGlobalIndices）。
+func (r *Runner) initIndices(ctx context.Context) phaseResult {
+	return r.warmIndices(ctx, NewIndexWarmup(r, nil))
+}
+
+func (r *Runner) warmIndices(ctx context.Context, w *IndexWarmup) phaseResult {
+	r.update(func(s *Status) { s.Phase = "indices" })
+	warm := func(global bool) error {
+		r.update(func(s *Status) { s.Done = 0 })
+		ctx, cancel := context.WithTimeout(ctx, initIndexTimeout)
+		defer cancel()
+		return w.warm(ctx, global, "", func(total int, name string, done bool) {
+			r.update(func(s *Status) {
+				s.Total, s.Current = total, name
+				if done {
+					s.Done++
+				}
+			})
+		})
+	}
+	cnErr := warm(false)
+	globalErr := warm(true)
+	switch {
+	case cnErr != nil:
+		return phaseResult{state: "partial", detail: "境内指数没有取全：" + cnErr.Error()}
+	case globalErr != nil:
+		r.logf("海外指数没有取全：%v", globalErr)
+		return phaseResult{state: "done", detail: "境内指数已就绪；海外指数没有取全，例行同步之后自动再试"}
+	}
+	return phaseResult{state: "done", detail: "境内与海外指数日线已就绪"}
 }
 
 // initStocks 回填一片全市场日线：最多运行 slice，并发不超过 initStockMaxConc。

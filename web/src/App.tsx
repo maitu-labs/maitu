@@ -310,7 +310,7 @@ export default function App() {
         location.hash = pageHref('valuation', { tab: 'brief', date: report.date, revision: String(Date.now()) })
       }, (err: Error) => toast.error(err.message))
     } },
-    // v4 P14：旧的 3 步新手向导换成上手清单（每天看哪里 + 7 件事）；功能模块开关在⌘K“设置项”里。
+    // v4 P14：旧的 3 步新手向导换成上手清单（每天看哪里 + 上手要做的几件事）；功能模块开关在⌘K“设置项”里。
     { key: 'guide', title: '上手清单：每天看哪里', search: 'guide onboarding checklist 新手 向导 上手 清单 入门 怎么用 每天看哪里', run: () => { window.dispatchEvent(new CustomEvent(OPEN_ONBOARDING_EVENT)) } },
     { key: 'help', title: '帮助与新功能（快捷键、这页怎么用）', search: 'help whats new shortcuts 帮助 新功能 更新 快捷键 这页怎么用 说明', run: () => { window.dispatchEvent(new CustomEvent(OPEN_HELP_EVENT)) } },
     { key: 'workspace', title: '导出投研工作区 JSON', search: 'export workspace 备份 下载', run: () => {

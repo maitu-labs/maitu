@@ -497,6 +497,13 @@ func (s *Scheduler) window(ctx context.Context) (start, deadline time.Duration) 
 	return scheduleWindow(ctx, s.runner.store, start, deadline)
 }
 
+// Window 返回当前生效的每日同步开始与截止时间（HH:MM，北京时间），启动日志用。
+func (s *Scheduler) Window(ctx context.Context) (from, until string) {
+	start, deadline := s.window(ctx)
+	hhmm := func(d time.Duration) string { return fmt.Sprintf("%02d:%02d", int(d.Hours()), int(d.Minutes())%60) }
+	return hhmm(start), hhmm(deadline)
+}
+
 func (s *Scheduler) tick(ctx context.Context) {
 	now := s.now().In(ds.Shanghai)
 	s.tickGlobalIndices(ctx, now)

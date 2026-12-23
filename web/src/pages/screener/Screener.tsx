@@ -9,7 +9,6 @@ import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFact
 import { multiFactorHref, prefillFromScreener } from '../../multiFactor'
 import DataTable, { type DataColumn } from '../../ui/DataTable'
 import { EmptyState, InsufficientState, LoadingState, type InsufficientStateProps } from '../../ui/StateViews'
-import { FULL_MARKET_BACKFILL } from '../../insufficientCopy'
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
 import { screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
@@ -487,7 +486,7 @@ export default function Screener() {
     }
     if (g.need === 'valuation') {
       const source = data?.valuationSource === true
-      return { ...base, remedy: source ? VALUATION_FILL.remedy : VALUATION_FILL.noSource, eta: source ? VALUATION_FILL.eta : undefined,
+      return { ...base, remedy: source ? valuationFill.remedy : VALUATION_FILL.noSource, eta: source ? valuationFill.eta : undefined,
         action: source ? valuationFill.action : { label: '去掉估值条件再筛', onClick: dropValuationFilters },
         secondary: source ? { label: '去掉估值条件再筛', onClick: dropValuationFilters } : { label: '查看数据健康', href: '#/data' } }
     }
@@ -942,8 +941,8 @@ export default function Screener() {
               title={noMarketData ? '还没有全市场行情，暂时选不了股' : '样本池太小，结果不能代表全市场'}
               missing={`选股样本池只有 ${data?.universe.toLocaleString() ?? 0} 只（全市场个股约 5000 只）`}
               impact={allItems.length > 0 ? '下面的结果只在这几只里排序，没命中的不代表不符合条件' : '“没有符合条件的证券”不代表条件太严，而是本地还没有这些股票的日线'}
-              remedy={FULL_MARKET_BACKFILL.remedy}
-              eta={FULL_MARKET_BACKFILL.eta}
+              remedy={backfill.remedy}
+              eta={backfill.eta}
               action={backfill.action}
               secondary={{ label: '查看同步进度', href: '#/data' }} />
             {backfill.notice && <p className="muted m-0 text-xs" role="status">{backfill.notice}</p>}

@@ -1,5 +1,5 @@
 // V3 首次初始化进度的纯展示逻辑（无 React 依赖，供 node --test 直接导入）。
-import type { InitPhase, InitPhaseState, InitStatus } from '../../api/types'
+import type { InitPhase, InitPhaseState, InitStatus } from './api/types'
 
 export const INIT_PHASE_STATE_TEXT: Record<InitPhaseState, string> = {
   pending: '等待中',
@@ -34,6 +34,11 @@ export function formatDuration(seconds: number | undefined): string {
   return `约 ${s} 秒`
 }
 
+/** 完成比例（0–100）。向下取整：没做完时不会显示 100%。 */
+export function percentOf(done: number, total: number): number {
+  return Math.max(0, Math.min(100, Math.floor((done / total) * 100)))
+}
+
 /** 有进度条的阶段：全市场日线（只）与行业分类（个行业）。 */
 export function initHasProgress(phase: InitPhase): boolean {
   return (phase.key === 'stocks' || phase.key === 'boards') && phase.state !== 'done' && phase.state !== 'skipped' && initPhasePercent(phase) !== null
@@ -42,7 +47,7 @@ export function initHasProgress(phase: InitPhase): boolean {
 /** 全市场日线、行业分类的完成比例（0–100）；没有清单时返回 null。 */
 export function initPhasePercent(phase: InitPhase): number | null {
   if (!phase.total || phase.total <= 0) return null
-  return Math.max(0, Math.min(100, Math.round(((phase.done ?? 0) / phase.total) * 100)))
+  return percentOf(phase.done ?? 0, phase.total)
 }
 
 /** 一行结论：现在在做什么、做到哪了。 */
@@ -66,7 +71,7 @@ export function initHeadline(status: InitStatus): string {
 export function initPhaseNote(phase: InitPhase, status: InitStatus): string {
   if (phase.key === 'stocks' && phase.total && phase.state !== 'done' && phase.state !== 'skipped') {
     const eta = formatDuration(status.etaSec)
-    return `已有日线 ${phase.done ?? 0} / ${phase.total} 只${eta ? ` · 预计还需${eta}` : ''}`
+    return `已有日线 ${phase.done ?? 0} / ${phase.total} 只（含场内基金）${eta ? ` · 预计还需${eta}` : ''}`
   }
   const expected = phase.estimate.startsWith('约') ? `预计${phase.estimate}` : `预计 ${phase.estimate}`
   if (phase.state === 'pending') return expected

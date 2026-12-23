@@ -30,7 +30,7 @@ const TAB_ICON: Record<SettingsTab, LucideIcon> = {
 
 /**
  * v4 P7 系统设置（方案 7.10、2.4）：左侧九个分组 + 顶部搜索，右侧一次显示一个分组。
- * 开关与选项改了立即生效（提示里 5 秒内可撤销）；网络、AI 密钥与登录密码这三处显式保存，每组最多一个“保存”。
+ * 开关与选项改了立即生效（提示里 5 秒内可撤销）；网络、AI 密钥与登录口令这三处显式保存，每组最多一个“保存”。
  * 地址：#/system/settings?tab=<分组>&item=<设置项>，旧的 ?tab= 名都还能用（settingsTab.ts）。
  */
 export default function SettingsPage() {
@@ -182,7 +182,7 @@ function SettingsSearch({ onPick }: { onPick: (item: SettingItem) => void }) {
       <Search size={14} aria-hidden />
       <input type="search" role="combobox" aria-expanded={showList} aria-controls="settings-search-results" aria-autocomplete="list"
         aria-activedescendant={showList && results[active] ? `settings-hit-${active}` : undefined}
-        aria-label="搜索设置" placeholder="搜索设置，例如“免打扰”“资讯源”“密码”" value={query}
+        aria-label="搜索设置" placeholder="搜索设置，例如“免打扰”“资讯源”“口令”" value={query}
         onChange={(e) => { setQuery(e.target.value); setActive(0); setOpen(true) }} onFocus={() => setOpen(true)}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)} onKeyDown={onKeyDown} />
       {showList && (

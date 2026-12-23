@@ -59,7 +59,7 @@ export async function applyInstant<T>(change: InstantChange<T>, toast: InstantTo
 // ---- v5 W10（D2c）：设置页顶部常驻的“改了就生效”提示，改成第一次修改时弹一次 ----
 
 export const FIRST_CHANGE_KEY = 'mt-settings-first-change-hint'
-export const FIRST_CHANGE_TEXT = '设置改了就生效，提示里 5 秒内可以撤销；只有网络、AI 密钥和登录密码要点“保存”。'
+export const FIRST_CHANGE_TEXT = '设置改了就生效，提示里 5 秒内可以撤销；只有网络、AI 密钥和登录口令要点“保存”。'
 
 /** 这个浏览器里第一次改设置时调用 show 一次并记住；以后不再弹。返回这次是否弹了。 */
 export function firstChangeHint(show: (text: string) => void, storage: StorageArea | StorageLike = 'local'): boolean {

@@ -599,12 +599,12 @@ func yuanYi(v float64) string { return fmt.Sprintf("%.0f 亿", v/1e8) }
 // volumeConsistency：首页“放量”倍数在休市时段是否随时钟变化（见 recordVolumePrint）。
 func (s *Server) volumeConsistency(ctx context.Context) job.HealthDomain {
 	d := job.HealthDomain{Domain: job.HealthDomainVolumeDrift, Label: "放量倍数（休市时段不变）", Group: job.HealthGroupConsistency,
-		Affects: []string{"首页我的今天", "K 线读盘"}}
+		Affects: []string{"首页“我的”", "K 线读盘"}}
 	day, n, drifts := s.home.myday.volumePrint()
 	d.Latest = day
 	switch {
 	case n == 0:
-		d.Status, d.Detail = job.HealthIdle, "收盘后或休市日打开首页“我的今天”后开始记录"
+		d.Status, d.Detail = job.HealthIdle, "收盘后或休市日打开首页“我的”后开始记录"
 	case len(drifts) > 0:
 		parts := make([]string, 0, 3)
 		for _, dr := range drifts[max(0, len(drifts)-3):] {

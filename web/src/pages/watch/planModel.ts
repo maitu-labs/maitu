@@ -1,6 +1,6 @@
 // 风险地图与交易计划的纯函数（计划要点按前缀拆节、价位表、K 线图上的价位线、按风险算股数）。单测见 planModel.test.mjs。
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法）。
-// 结构参照 GPT-6.3 Astra 的信号格式（MIT）：结论、置信度、价位、理由、顾虑、失效条件、可能失败、下一步。
+// 结构参照 GPT-6.3 Astra 的信号格式（MIT）：结论、价位、理由、顾虑、失效条件、可能失败、下一步。
 import type { AIInsight, RiskMap } from '../../api/types'
 
 /** 计划要点的小节（与后端 plan.go 的 planSections 一致）。 */
