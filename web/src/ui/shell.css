@@ -74,6 +74,8 @@
   .status-capsule-warn.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
   .status-capsule-job { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); }
   .status-pop { right: 0; width: min(400px, calc(100vw - 1.5rem)); padding: 0; }
+  /* 手机宽度：胶囊不在最右边，按它的右边缘对齐会有一截在屏幕外；改成相对顶栏左右各留 0.75rem（顶栏有 backdrop-filter，是 fixed 的定位参照） */
+  @media (max-width: 639px) { .topbar-pop.status-pop { position: fixed; top: 52px; right: 0.75rem; left: 0.75rem; width: auto; } }
   .status-pop-section { padding: 10px 12px; border-top: 1px solid var(--line); }
   .status-pop-section:first-child { border-top: 0; }
   .status-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 12px; }

@@ -83,5 +83,6 @@
     .crypto-host, .crypto-main { height: auto; }
     .crypto-chart { flex: none; height: 380px; }
     .crypto-qhead { flex-wrap: wrap; }
+    .crypto-toolbar > * { flex: 0 1 auto; min-width: 0; }
   }
 }

@@ -292,6 +292,7 @@
   }
   @media (max-width: 639px) {
     .qstats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .qhead-px { flex-wrap: wrap; }
   }
 
   /* v7-W7：左栏排序切换与推送说明 */
