@@ -1,11 +1,11 @@
 # 部署说明
 
-> 推荐方式是 **Docker Compose**（第 1 节）。老的“二进制 + systemd”方式保留为备选（第 7 节）。
+> 推荐方式是 **Docker Compose**（第 1 节）。老的“二进制 + systemd”方式保留为备选（第 8 节）。
 >
 > 部署产物的存储是三个文件：`mt.db`（SQLite 主库）、`market.duckdb`（分析库）、`tick.duckdb`（高频盘口库），都在数据目录下。
 > 正式版有两种镜像。默认用普通版：`:latest` / `:vX.Y.Z`（以及 `:nightly` 和 Releases 里的单文件程序）是 `CGO_ENABLED=0` 构建，分析库走纯 Go SQLite 回退（启动日志显示 `分析引擎: sqlite-fallback`），
 > 功能与 DuckDB 引擎基本相同，大范围回测和因子计算慢一些，不支持 Parquet 快照导出。全市场数据多、常跑回测和多因子的，用 DuckDB 版：`:latest-duckdb` / `:vX.Y.Z-duckdb`（启动日志显示 `分析引擎: duckdb`）。
-> 两种的数据文件不能直接互换，换之前先看第 3 节。`:main` / `:sha-<7位>` 是开发版的 DuckDB 镜像，给项目自己的测试机用（第 6.1 节）。
+> 两种的数据文件不能直接互换，换之前先看第 3 节。`:main` / `:sha-<7位>` 是开发版的 DuckDB 镜像，给项目自己的测试机用（第 7.1 节）。
 
 > ⚠️ **首次初始化管理员口令前，不要把端口暴露到公网。** 新实例在设置口令之前，谁先访问谁就能设置口令。
 
@@ -78,7 +78,7 @@ mt.example.com {
 
 - **必须**设 `MT_CLIENT_IP_HEADER=X-Real-IP`（或 `-client-ip-header X-Real-IP`），程序就只认 Caddy / Nginx 写的这个头。
 - `header_up -Cf-Connecting-IP` 删掉客户端自带的同名头：这是第二道保险：没有指定 `-client-ip-header` 时程序优先采信它，不删就能被客户端伪造。Nginx 对应写 `proxy_set_header Cf-Connecting-IP "";` 与 `proxy_set_header X-Real-IP $remote_addr;`。
-- 必须把域名加入允许的 Host：compose 中设置 `MT_ALLOWED_HOSTS: mt.example.com`，并在 `command` 里加 `-trust-proxy`；二进制方式用 `-allowed-hosts mt.example.com -trust-proxy`（见第 7.3 节）。
+- 必须把域名加入允许的 Host：compose 中设置 `MT_ALLOWED_HOSTS: mt.example.com`，并在 `command` 里加 `-trust-proxy`；二进制方式用 `-allowed-hosts mt.example.com -trust-proxy`（见第 8.3 节）。
 - 大陆服务器的域名需要 ICP 备案，80 / 443 端口才能正常访问。
 - 安全组只开放 22、80、443，不要开放 8080。
 - Caddy 默认透传 `Host`，程序的同源校验（写接口检查 `Origin` 与 `Host` 一致）不需要额外配置。
@@ -267,9 +267,10 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
    - `Stage 1 · build-web`：Node 24 + pnpm 构建前端，上传 `internal/webui/dist` 产物。
    - `Stage 2 · build-binaries`：下载前端产物并嵌入 Go，执行 `gofmt` / `go vet` / `go test`，以 `CGO_ENABLED=0` 交叉编译 `linux/amd64`、`linux/arm64`、`windows/amd64`、`darwin/arm64` 单文件二进制并生成 `SHA256SUMS.txt`。每个压缩包里都有程序、`LICENSE` 和 `THIRD_PARTY_NOTICES`。
    - `smoke`：在 amd64、arm64 原生 runner 上封装镜像，原样执行 README“快速开始”的命令，`/healthz` 和 `mt healthcheck` 都通过才往下走。
-   - `Stage 3 · duckdb`（只在发正式版和候选版时跑）：调用 `duckdb-image.yml`，用 `Dockerfile.duckdb` 在两个架构上原生构建 DuckDB 版，冒烟通过后推送 `:vX.Y.Z-duckdb` 和 `:latest-duckdb`。冒烟里会检查许可证文件齐全、程序里没有 TPC 组件。
+   - `Stage 3 · duckdb`（只在发正式版和候选版时跑）：调用 `duckdb-image.yml`，用 `Dockerfile.duckdb` 在两个架构上原生构建 DuckDB 版，冒烟通过后推送 `:vX.Y.Z-duckdb`。冒烟里会检查许可证文件齐全、程序里没有 TPC 组件。
    - `Stage 3 · build-docker`：直接复用 Stage 2 产出的 `linux/amd64` 与 `linux/arm64` 二进制，通过 `Dockerfile.runtime` 封装推送 `linux/amd64,linux/arm64` 多架构镜像至 GHCR（`ghcr.io/<owner>/<repo>`）。
    - `Stage 4 · release`：将 Stage 2 的独立二进制包与校验和发布到 GitHub Release。正式版的说明取自 `CHANGELOG.md` 对应版本那一段，后面附上 README 的安装命令（镜像换成这个版本）。
+   - `Stage 5 · latest`（只在正式版时跑）：两种镜像的版本号标签都推送成功、不登录也拉得到、Release 也建好之后，才一起移动 `:X.Y`、`:latest`、`:latest-duckdb`。前面哪一步失败，用户拉 `:latest` 拿到的都还是上一版。
 
 2. **版本触发规则**
    - **默认推送 `master` / `main`**：仅打 `nightly` 滚动版本（Docker 标签 `:nightly`；GitHub Release 滚动覆盖 `nightly` Pre-release）。
@@ -279,6 +280,9 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
      - 带后缀的版本（如 `v1.0.0-rc.1`）自动标为预发布，不移动 `:latest` 和 `:latest-duckdb`；正式版只能从 `main` 发；
      - 勾选 `dry_run` 只演练：照常构建、打包、冒烟、生成说明，不推镜像、不打 tag、不建 Release。
    - 发正式版之前：在 `CHANGELOG.md` 写好这一版，把标题里的“待发布”改成日期。没写或没改，流水线第一步就会失败。
+   - 一次只发一个正式版。正在发时再触发的会排队，只留最后触发的那一个，中间的会被取消。
+   - **发到一半失败**：先看失败原因，处理好后到那次运行里点“重跑失败任务”（Re-run failed jobs）。已经推送的镜像、打好的 git tag、建好的 Release 会跳过或接着用。中间产物只留 1 天，过期后改点“重跑所有任务”（Re-run all jobs），它用的还是当时那个提交。不要重新手动触发：那会用 main 的最新提交。
+   - **流水线说 git tag 或镜像标签已存在、属于别的提交**：上次没发完，之后代码又变了。换一个新版本号发；已经推出去的版本号不要覆盖。
 
 3. **镜像说明**
    - 基于 `gcr.io/distroless/static-debian12:nonroot`（无 shell、自带 CA 证书、Go 二进制内嵌 `time/tzdata` 与 `mt healthcheck`），内置 `MT_DB=/app/data/mt.db`、`MT_LISTEN=0.0.0.0:8080`、`TZ=Asia/Shanghai`，以非 root 用户（UID/GID `65532`）运行。
@@ -286,7 +290,7 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
    - DuckDB 版基于 `distroless/cc-debian12:nonroot`，环境变量、端口和用户都一样。
    - 两种镜像都在 `/usr/share/doc/maitu/` 下附有 `LICENSE` 和 `THIRD_PARTY_NOTICES`。
 
-### 6.1 DuckDB 镜像与测试机自动部署
+### 7.1 DuckDB 镜像与测试机自动部署
 
 > 这一节讲开发版的 DuckDB 镜像和项目自己的测试机。自己部署请用正式版的 `:latest-duckdb`。它们用同一套构建和冒烟（`duckdb-image.yml`），只是版本号和标签不同。
 
@@ -300,12 +304,12 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 - 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`、`preview-up <PR> <ref>`、`preview-down <PR>` 三种严格格式，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`。
 - `deploy.sh` 部署成功后会从新镜像的 `/app/deploy` 校验并原子替换服务器上的脚本与 compose 文件（失败只告警，不影响部署），服务器脚本不用再手动更新。
 - PR 预览：同仓库 PR 打上 `preview` 标签后，`preview.yml` / `image.yml` 在测试机上部署 `mt-pr-<编号>`（127.0.0.1 独立端口、空库、`-schedule=false -news=off`、最多 2 个），去掉标签或关闭 PR 时销毁。
-- 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。Variables 只有可选的 `IMAGE_CLEANUP_DELETE`（见 6.2 节），不使用 Environment 审批（无人值守部署）。
+- 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。Variables 只有可选的 `IMAGE_CLEANUP_DELETE`（见 7.2 节），不使用 Environment 审批（无人值守部署）。
 - `:sha-<7位>` 和 `:main` 只属于开发版 DuckDB 镜像；nightly 只推 `:nightly`，不出 DuckDB 版。DuckDB 镜像的数据文件与 CGO=0 镜像互不兼容（见第 3 节）。
 - 部署成功后，`deploy.yml` 把测试机当前和上一个版本标为 `:test-server`、`:test-server-previous`，清理时据此保留。在服务器上手工执行 `deploy.sh` 或 `restore.sh` 不会更新这两个标签。
 - 2026-12-23 起，仓库在 `maitu-labs/maitu`，上面这些工作流构建的镜像推到 `ghcr.io/maitu-labs/maitu`。迁移前的仓库地址 `mistquay/market-thermometer` 由 GitHub 自动跳转到新地址；迁移前构建的镜像仍留在 `ghcr.io/mistquay/market-thermometer`，新地址里没有，回滚到那些版本时按上表在“镜像地址”里选旧地址。
 
-### 6.2 镜像清理、漏洞检查与依赖更新
+### 7.2 镜像清理、漏洞检查与依赖更新
 
 | Workflow | 触发 | 作用 |
 |---|---|---|
@@ -320,7 +324,7 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 
 不使用 Docker 时，可以直接运行单个二进制。
 
-### 7.1 获取二进制
+### 8.1 获取二进制
 
 从 GitHub Release 下载（`CGO_ENABLED=0`，SQLite 回退引擎），或从源码构建：
 
@@ -334,7 +338,7 @@ CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o mt ./cmd/mt
 
 PowerShell 下设置环境变量：`$env:CGO_ENABLED='0'; $env:GOOS='linux'; $env:GOARCH='amd64'; go build ...`，构建完记得 `Remove-Item Env:CGO_ENABLED, Env:GOOS, Env:GOARCH`。
 
-### 7.2 目录与用户
+### 8.2 目录与用户
 
 ```
 /opt/mt/
@@ -349,7 +353,7 @@ sudo mkdir -p /opt/mt/data && sudo chown -R mt:mt /opt/mt
 
 不需要 `config.yaml`：全部配置保存在 `mt.db`，首次访问 Web 时设置管理员口令。旧版 `config.yaml` 可以通过 `mt serve -c config.yaml` 在库内尚无配置时一次性导入。
 
-### 7.3 systemd
+### 8.3 systemd
 
 `/etc/systemd/system/mt.service`：
 
@@ -386,7 +390,7 @@ journalctl -u mt -f        # 调度、推送的日志都在这里（“调度：
 - 参数说明见第 1 节；`-trust-proxy` 只在反代之后开启。
 - 首次部署可以先在本机跑完回填，再把数据目录拷上去（见第 3、4 节），不用在服务器上从零回填。
 
-### 7.4 备份与升级
+### 8.4 备份与升级
 
 - 备份同第 3 节，把路径换成 `/opt/mt/data`，用 `sudo -u mt sqlite3 ...` 执行；可以写成 `/etc/cron.d/mt-backup` 每天 23:30 运行。恢复时用 `systemctl stop mt` / `start mt`。
 - 升级：
