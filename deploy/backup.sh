@@ -7,7 +7,7 @@
 #
 # DuckDB 文件在进程打开期间不能直接复制，所以采用“冷备”：容器在运行就先停止，复制到暂存目录后立即
 # 重新启动（停机时间只有复制耗时），再在容器外做 mt.db 完整性检查和 zstd 压缩。
-# 备份里有 AI 密钥、Webhook、管理员口令哈希，归档权限 600，异地保存前必须加密（docs/deploy.md 第 3 节）。
+# 备份里有 AI 密钥、Webhook、登录口令哈希，归档权限 600，异地保存前必须加密（docs/deploy.md 第 3 节）。
 set -euo pipefail
 
 MT_HOME="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"

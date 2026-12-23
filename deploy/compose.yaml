@@ -12,7 +12,7 @@ services:
     image: ${MT_IMAGE:?MT_IMAGE 未设置，请用 deploy.sh 部署}
     container_name: market-thermometer
     restart: unless-stopped
-    # 只绑定宿主机回环地址：首次初始化管理员口令前绝不能暴露到公网，访问走 SSH 隧道（见 README-deploy.md）。
+    # 只绑定宿主机回环地址：首次初始化登录口令前绝不能暴露到公网，访问走 SSH 隧道（见 README-deploy.md）。
     ports:
       - "127.0.0.1:${MT_HOST_PORT:-8080}:8080"
     mem_limit: ${MT_MEM_LIMIT:-6g}

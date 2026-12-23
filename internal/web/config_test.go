@@ -55,7 +55,7 @@ func TestZeroConfigSetupAndHotReload(t *testing.T) {
 		t.Fatalf("expected uninitialized, got %+v", stResp)
 	}
 
-	// 2. 通过 /api/auth/setup 初始化管理员口令并自动获得登录 Cookie
+	// 2. 通过 /api/auth/setup 初始化登录口令并自动获得登录 Cookie
 	req := httptest.NewRequest("POST", "http://localhost/api/auth/setup", bytes.NewBufferString(`{"password":"zeroconfig123","setupToken":"fixture-setup-token"}`))
 	req.Header.Set("Origin", "http://localhost")
 	req.Host = "localhost"

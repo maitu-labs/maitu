@@ -5,7 +5,7 @@ services:
     container_name: market-thermometer
     restart: unless-stopped
     ports:
-      # 只绑定宿主机回环地址：首次初始化管理员口令前，不要把端口暴露到公网。
+      # 只绑定宿主机回环地址：首次初始化登录口令前，不要把端口暴露到公网。
       # 对外访问请走 Tailscale 等内网通道，或在宿主机上用 Caddy / Nginx 反代并启用 HTTPS。
       - "127.0.0.1:8080:8080"
     environment:
