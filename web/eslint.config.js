@@ -1,5 +1,6 @@
 import reactHooks from 'eslint-plugin-react-hooks'
 import safeExternalLink from './eslint-rules/safe-external-link.js'
+import directRequests from './eslint-rules/direct-requests.js'
 import emptyStateAction from './eslint-rules/empty-state-action.js'
 import layerBoundaries from './eslint-rules/layer-boundaries.js'
 
@@ -58,21 +59,13 @@ const LAZY_ONLY = {
 }
 const GLOBAL_IMPORT_PATTERNS = [ECHARTS_ONLY_VIA_REGISTRY, LAZY_ONLY]
 
-// ---- 直接 fetch 守卫（v9 L9-b）：api/ 以外不许写 fetch，免得漏掉 401、超时和错误处理 ----
-// 单独用这两条规则，不放进 no-restricted-syntax：下面的块会整体覆盖那条规则，容易漏。
-const FETCH_MESSAGE = '请求统一走 api 层：普通接口用 api.*；流式响应这类 api.* 做不到的用 api/rawRequest.ts。api/ 内的直接调用登记在 eslint-rules/direct-fetch-sites.js。'
-const NO_DIRECT_FETCH = {
-  'no-restricted-globals': ['error', { name: 'fetch', message: FETCH_MESSAGE }],
-  'no-restricted-properties': ['error', ...['window', 'globalThis', 'self'].map((object) => ({ object, property: 'fetch', message: FETCH_MESSAGE }))],
-}
-
 const syntax = (...extra) => ['error', ...GLOBAL_SYNTAX, ...extra]
 const imports = (...extra) => ['error', { patterns: [...GLOBAL_IMPORT_PATTERNS, ...extra] }]
 
 export default [
   {
     files: ['**/*.js'],
-    plugins: { 'react-hooks': reactHooks, local: { rules: { 'safe-external-link': safeExternalLink, 'empty-state-action': emptyStateAction, 'layer-boundaries': layerBoundaries } } },
+    plugins: { 'react-hooks': reactHooks, local: { rules: { 'safe-external-link': safeExternalLink, 'empty-state-action': emptyStateAction, 'layer-boundaries': layerBoundaries, 'direct-requests': directRequests } } },
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
@@ -82,15 +75,11 @@ export default [
       'local/empty-state-action': 'error',
       // v9 L4：ui/ 不依赖 api 和 pages/，页面区之间互不依赖；现有例外见 eslint-rules/layer-exceptions.js。
       'local/layer-boundaries': 'error',
+      // v9 L9-b：fetch、EventSource 等原生请求接口只能用在登记过的地方，见 eslint-rules/direct-request-sites.js。
+      'local/direct-requests': 'error',
       'no-restricted-syntax': syntax(),
       'no-restricted-imports': imports(),
-      ...NO_DIRECT_FETCH,
     },
-  },
-  {
-    // api 层自己要发请求；每一处登记在 eslint-rules/direct-fetch-sites.js。
-    files: ['**/src/api/**/*.js'],
-    rules: { 'no-restricted-globals': 'off', 'no-restricted-properties': 'off' },
   },
   {
     // 唯一允许直接引入 echarts 的注册模块。
