@@ -117,5 +117,3 @@ export function HelpDrawer({ page, title = '这页怎么用', children, onClose 
     </dialog>
   )
 }
-
-export default HelpDrawer

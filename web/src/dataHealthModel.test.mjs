@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { coverageText, domainReason, groupDomains, healthDot, healthSummary, healthTone, isProblem } from './dataHealthModel.ts'
+import { coverageText, domainReason, groupDomains, healthSummary, healthTone, isProblem } from './dataHealthModel.ts'
 
 const d = (domain, status, extra = {}) => ({ domain, label: domain, group: 'g', status, coverage: null, affects: [], ...extra })
 const health = (domains, extra = {}) => {
@@ -40,24 +40,6 @@ test('numeric consistency problems are listed after feeds and before other data'
     d('资讯源', 'partial', { group: '资讯与行情' }), d('分时根数', 'idle', { group: '数值一致性' })])
   assert.deepEqual(groups.problems.map((x) => x.domain), ['资讯源', '放量倍数', '海外指数'])
   assert.deepEqual(groups.healthy.map((x) => x.domain), ['分时根数'], 'no sample yet is not a problem')
-})
-
-test('top bar dot: stale is yellow, red only when position advice is blocked', () => {
-  assert.deepEqual(healthDot(null), { tone: 'pending', label: '数据状态：读取中' })
-  assert.equal(healthDot(null, true).tone, 'missing')
-  const ok = healthDot(health([d('a', 'ok')]))
-  assert.equal(ok.tone, 'ok')
-  assert.equal(ok.status, 'ok')
-  const stale = healthDot(health([d('a', 'ok'), d('b', 'stale')]))
-  assert.equal(stale.tone, 'stale')
-  assert.equal(stale.status, 'stale')
-  assert.equal(stale.label, '数据状态：1 项需要处理')
-  assert.equal(healthDot(health([d('a', 'missing')])).tone, 'stale', 'missing non-critical data is yellow')
-  assert.equal(healthDot(health([d('a', 'missing')], { critical: true })).tone, 'missing')
-  assert.equal(healthDot(health([d('a', 'suspect')])).tone, 'suspect')
-  const init = healthDot(health([d('a', 'missing', { syncing: true })], { initializing: true, initPhase: '核心指标' }))
-  assert.equal(init.tone, 'syncing')
-  assert.match(init.label, /初始化中（核心指标）/)
 })
 
 test('one-line summary names the first problem and its plain reason', () => {

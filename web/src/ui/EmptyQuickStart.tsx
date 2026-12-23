@@ -43,5 +43,3 @@ export function EmptyQuickStart({ label = '快捷加入', items, max = 8, classN
     </div>
   )
 }
-
-export default EmptyQuickStart

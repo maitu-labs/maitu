@@ -201,7 +201,6 @@ export function findGroup(data: CloudData, code: string): CloudGroup | undefined
 // ---------- 颜色分档 ----------
 
 /** 7 档（百分数）：≤−4、−4~−2、−2~−0.5、±0.5、0.5~2、2~4、≥4；停牌为 −1（中性灰）。与 styles.css 的 --cloud-b0…b6 对应。 */
-export const BAND_EDGES = [-4, -2, -0.5, 0.5, 2, 4]
 export const BAND_LABELS = ['≤−4%', '−4~−2%', '−2~−0.5%', '±0.5%', '0.5~2%', '2~4%', '≥4%']
 
 export function bandOf(pct: number | null | undefined): number {
@@ -219,10 +218,6 @@ export function bandOf(pct: number | null | undefined): number {
 // ---------- 布局 ----------
 
 export type Rect = { x: number; y: number; w: number; h: number }
-export type CloudTile =
-  | (Rect & { kind: 'group'; code: string; head: Rect | null })
-  | (Rect & { kind: 'sector'; code: string; group: string; head: Rect | null })
-  | (Rect & { kind: 'stock'; code: string; sector: string; group: string })
 
 export type CloudLayout = {
   width: number
@@ -816,12 +811,6 @@ export function leaders(data: CloudData, n = 3): { up: CloudGroup[]; down: Cloud
     busiest: sectors.slice(0, n),
   }
 }
-
-/** 一级行业成分里的二级行业（浮窗与放大视图用）。 */
-export function sectorsOf(data: CloudData, groupCode: string): CloudSector[] {
-  return findGroup(data, groupCode)?.sectors ?? []
-}
-
 
 /** v7 W1：“自选与持仓”只含股票——场内基金（ETF 等）不在云图里，只数会比自选和持仓的总数少。 */
 export const MINE_SCOPE_NOTE = '只含股票，场内基金（ETF 等）不在云图里'

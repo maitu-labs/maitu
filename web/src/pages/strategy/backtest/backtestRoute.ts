@@ -4,13 +4,6 @@ import { parsePrefill } from '../../../multiFactor'
 // v6-W7：旧的“策略回测”页删掉；工作台键只给 BacktestWorkbench 的 data-workbench 和高级工具页用，旧地址的跳转在 navigationModel.strategyCompat。
 export type Workbench = 'thermo' | 'custom' | 'rotation' | 'multifactor' | 'lab' | 'combo'
 
-const WORKBENCHES: readonly Workbench[] = ['thermo', 'custom', 'rotation', 'multifactor', 'lab', 'combo']
-
-/** 地址里的 workbench 参数是不是认得的工作台（thermo 是缺省，地址里不写）。 */
-export function isWorkbench(value: string | null | undefined): value is Workbench {
-  return WORKBENCHES.includes(value as Workbench)
-}
-
 /** v4 P12：自定义回测的预填标的（P13 命令面板“回测这只”生成 ?target=stock:600519）。 */
 export type BacktestTarget = { kind: 'stock' | 'fund'; code: string }
 

@@ -748,7 +748,6 @@
   }
   .topbar-menu-item:hover { color: var(--ink); background: var(--panel-2); text-decoration: none; }
   .topbar-menu-item.on { color: var(--accent); background: var(--accent-soft); }
-  .mkt-status { align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
   .status-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
   .status-dot.ok { background: var(--ok); }
   .status-dot.stale, .status-dot.partial, .status-dot.suspect { background: var(--warn); }
@@ -1048,7 +1047,7 @@ body:has(.mobile-drawer[open]) { overflow: hidden; }
   .research-print-sheet th { border-bottom: 1.5px solid #53657c; background: #eef3f8; print-color-adjust: exact; }
 }
 
-/* v4 P3：设置与帮助组件（ui/Switch、SettingRow、SettingGroup、Segmented、FilePicker、HelpTip、PageHelp、ShortcutsHelp）。
+/* v4 P3：设置与帮助组件（ui/Switch、SettingRow、SettingGroup、Segmented、FilePicker、HelpTip、PageHelp）。
    只用主题 token；各状态的对比度由 ui/controlsContrast.test.mjs 校验（文字 ≥ 4.5:1，控件边界与滑块 ≥ 3:1）。 */
 @layer components {
   /* 开关：关 = --ink-3 轨道 + --panel 滑块；开 = --accent 轨道 + --accent-ink 滑块 */

@@ -37,5 +37,3 @@ export function FlashCell({ value, children, className, palette = 'cn', as: Tag 
 
   return <Tag ref={(el: HTMLElement | null) => { ref.current = el }} className={cx('mt-flash', className)}>{children}</Tag>
 }
-
-export default FlashCell

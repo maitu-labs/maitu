@@ -159,5 +159,3 @@ export function TerminalLayout({ left, main, right, bottom, bottomBar, storageKe
     </div>
   )
 }
-
-export default TerminalLayout
