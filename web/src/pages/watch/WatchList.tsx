@@ -26,7 +26,7 @@ import { engineCode, hasRealtime } from './liveModel'
 import type { OtcFunds } from './otcFunds'
 import { createSortHold, type SortHold } from './sortHold'
 import { useVisibleRows } from './useVisibleRows'
-import { isWatchRowTarget, keepOrder, latestQuoteDay, nextSortFreeze, parseWatchSort, priceDigits, sortFreezeApplies, sortWatchItems, WATCH_SORTS, summaryDay, summaryPct, watchSummary, type SecRef, type SortFreeze, type SummaryItem, type WatchSort } from './watchModel'
+import { isWatchRowTarget, keepOrder, latestQuoteDay, nextSortFreeze, noTrade, noTradeNote, parseWatchSort, priceDigits, sortFreezeApplies, sortWatchItems, WATCH_SORTS, summaryDay, summaryPct, watchSummary, type SecRef, type SortFreeze, type SummaryItem, type WatchSort } from './watchModel'
 import { rowId, WATCH_CATS, type RowFlag, type WatchCat } from './watchTerminalModel'
 
 /** qty：持仓数量（kind:code → 股数），有它时汇总行按持仓市值加权。 */
@@ -62,6 +62,7 @@ function StreamPrice({ kind, code, price, time }: { kind: string; code: string; 
 const LiveChange = memo(function LiveChange({ kind, code }: { kind: string; code: string }) {
   const snap = useQuoteSnap(hasRealtime(kind, code) ? quoteKey(kind, engineCode(kind, code)) : null)
   if (snap?.halted) return <span className="wait">停牌</span>
+  if (snap && noTrade(snap)) return <span className="wait" title={noTradeNote(snap, beijingDate(Date.now())).price}>无成交</span>
   if (!snap || !(snap.price > 0) || !(snap.preClose > 0) || isPreOpenQuote(snap.time)) return null
   const chg = (snap.price / snap.preClose - 1) * 100
   return <span className={chg > 0 ? 'up' : chg < 0 ? 'down' : ''}>{pctText(chg)}</span>
@@ -135,11 +136,11 @@ function FundTools({ funds, query, hits, onAdd }: { funds: OtcFunds; query: stri
   )
 }
 
-/** 今日涨跌（比率），排序用；没有快照或停牌时为 null（排在最后）。 */
+/** 今日涨跌（比率），排序用；没有快照、停牌或当天没有成交时为 null（排在最后）。 */
 function pctOf(it: SecRef): number | null {
   if (!hasRealtime(it.kind, it.code)) return null
   const snap = quoteStore.get(quoteKey(it.kind, engineCode(it.kind, it.code)))
-  return snap && !snap.halted && !isPreOpenQuote(snap.time) && snap.price > 0 && snap.preClose > 0 ? snap.price / snap.preClose - 1 : null
+  return snap && !snap.halted && !isPreOpenQuote(snap.time) && !noTrade(snap) && snap.price > 0 && snap.preClose > 0 ? snap.price / snap.preClose - 1 : null
 }
 
 /** 列表头：排序切换；推流中断时写价格停在哪一刻（v7-W7）。 */

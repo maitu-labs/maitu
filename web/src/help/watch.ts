@@ -57,7 +57,7 @@ export const WATCH_HELP: Record<string, HelpEntry> = {
   },
   'quote-status': {
     title: '行情状态',
-    what: '现价旁的小标签：实时、延迟 N 秒、已收盘或停牌。',
+    what: '现价旁的小标签：实时、延迟 N 秒、已收盘、停牌或今天还没有成交（这时价格是昨收）。',
     aim: 'risk',
     helps: '价格不是实时的时候会直接告诉你延迟多少秒，避免按旧价格下判断。',
     source: '按最近一笔行情的时间与交易时段计算。',
