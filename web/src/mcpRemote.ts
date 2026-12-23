@@ -15,7 +15,7 @@ export type MCPToken = {
 export type MCPTokenList = { tokens: MCPToken[]; endpoint: string }
 export type MCPTokenIssued = { token: string; info: MCPToken }
 
-export const MCP_REMOTE_SERVER_NAME = 'market-thermometer-remote'
+export const MCP_REMOTE_SERVER_NAME = 'maitu-remote'
 export const MCP_TOKEN_FILE_PLACEHOLDER = '<令牌文件路径>'
 export const MCP_TOKEN_PLACEHOLDER = '<在此粘贴令牌>'
 export const MCP_LOCAL_BINARY = 'mt'

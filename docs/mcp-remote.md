@@ -26,7 +26,7 @@ AI 客户端 ──stdio──► 本机 mt mcp -remote ──HTTPS + Bearer 令
 
 ```bash
 # Claude Code
-claude mcp add market-thermometer-remote -- mt mcp -remote https://mt.example.com/api/mcp -token-file /path/to/mt-mcp-token
+claude mcp add maitu-remote -- mt mcp -remote https://mt.example.com/api/mcp -token-file /path/to/mt-mcp-token
 ```
 
 或在 `mcpServers` 配置里用环境变量传令牌：
@@ -34,7 +34,7 @@ claude mcp add market-thermometer-remote -- mt mcp -remote https://mt.example.co
 ```json
 {
   "mcpServers": {
-    "market-thermometer-remote": {
+    "maitu-remote": {
       "command": "mt",
       "args": ["mcp", "-remote", "https://mt.example.com/api/mcp"],
       "env": { "MT_MCP_TOKEN": "<在此粘贴令牌>" }
