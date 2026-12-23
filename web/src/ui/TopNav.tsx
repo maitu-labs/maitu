@@ -59,10 +59,11 @@ function usePredictReady(enabled: boolean): boolean | undefined {
 /**
  * 导航用的模块开关：Polymarket 数据源未配置时只在导航里隐藏 Polymarket 子页；
  * v5 W2：美股插件可用时才有“美股”入口（与看盘页标签栏同一个判断，hooks/useUSMarket）。
+ * signedIn=false（App 在登录前也会调用）：两个状态都要登录才能读，不发请求。
  */
-export function useNavModules(modules: Record<string, boolean>): Record<string, boolean> {
-  const { installed: usInstalled } = useUSMarket()
-  return navModules(modules, usePredictReady(modules.predict === true), usInstalled)
+export function useNavModules(modules: Record<string, boolean>, signedIn = true): Record<string, boolean> {
+  const { installed: usInstalled } = useUSMarket(signedIn)
+  return navModules(modules, usePredictReady(signedIn && modules.predict === true), usInstalled)
 }
 
 /** 关闭弹出菜单：Escape、点击菜单外部。 */
