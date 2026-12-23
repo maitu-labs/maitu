@@ -332,72 +332,6 @@ func (b aiToolBackend) StockResearchQA(ctx context.Context, code string, parts [
 	return out, nil
 }
 
-func (b aiToolBackend) QueryScreener(ctx context.Context, q tools.ScreenerQuery) (any, error) {
-	values := url.Values{}
-	values.Set("kind", q.Kind)
-	values.Set("limit", strconv.Itoa(q.Limit))
-	set := func(key string, v *float64) {
-		if v != nil {
-			values.Set(key, strconv.FormatFloat(*v, 'f', -1, 64))
-		}
-	}
-	set("peMin", q.PEMin)
-	set("peMax", q.PEMax)
-	set("pbMin", q.PBMin)
-	set("pbMax", q.PBMax)
-	set("pePctMax", q.PEPctMax)
-	set("pbPctMax", q.PBPctMax)
-	set("industryPePctMax", q.IndustryPEPctMax)
-	set("roeMin", q.ROEMin)
-	set("divYieldMin", q.DivYieldMin)
-	set("profitYoYMin", q.ProfitYoYMin)
-	set("debtRatioMax", q.DebtRatioMax)
-	set("mvMin", q.MVMin)
-	set("mvMax", q.MVMax)
-	set("ret20Min", q.Ret20Min)
-	set("ret20Max", q.Ret20Max)
-	if q.Keyword != "" {
-		values.Set("q", q.Keyword)
-	}
-	if q.Industry != "" {
-		values.Set("industry", q.Industry)
-	}
-	if q.Concept != "" {
-		values.Set("board", q.Concept)
-	}
-	if q.AboveMA200 != nil {
-		values.Set("aboveMa200", map[bool]string{true: "1", false: "0"}[*q.AboveMA200])
-	}
-	if q.WatchedOnly {
-		values.Set("watched", "1")
-	}
-	if q.Sort != "" {
-		values.Set("sort", q.Sort)
-	}
-	if q.Asc {
-		values.Set("desc", "0")
-	}
-	var resp struct {
-		AsOf     string              `json:"asOf"`
-		Universe int                 `json:"universe"`
-		Total    int                 `json:"total"`
-		Items    []store.ScreenerRow `json:"items"`
-		Industry any                 `json:"industry"`
-		Board    any                 `json:"board"`
-	}
-	if err := b.s.innerGET(ctx, b.s.screener, "/api/screener?"+values.Encode(), nil, &resp); err != nil {
-		return nil, err
-	}
-	for i := range resp.Items {
-		resp.Items[i].FactorScores = nil
-	}
-	return map[string]any{
-		"asOf": resp.AsOf, "universe": resp.Universe, "matched": resp.Total, "items": resp.Items,
-		"industry": resp.Industry, "concept": resp.Board,
-		"units": "totalMv 亿元；amount 万元；ret20/ret60/distMa200 为小数；pePct5Y/pbPct5Y/industryPePct 为 0–100 分位；roe/divYieldTtm/profitYoY/debtRatio 为 %",
-	}, nil
-}
-
 func (b aiToolBackend) PortfolioSim(ctx context.Context, q tools.PortfolioQuery) (any, error) {
 	s := b.s
 	out := map[string]any{}
@@ -646,7 +580,7 @@ func (s *Server) aiToolsList(w http.ResponseWriter, r *http.Request) {
 		dbPath = abs
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"serverName": "market-thermometer",
+		"serverName": mcpServerName,
 		"tools":      list,
 		"command":    command,
 		"args":       []string{"mcp", "-db", dbPath},

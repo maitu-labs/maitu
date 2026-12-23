@@ -12,11 +12,12 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func cryptoBacktestFixture(t *testing.T) (*Runner, time.Time) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "crypto-bt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "crypto-bt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

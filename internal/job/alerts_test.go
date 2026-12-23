@@ -16,12 +16,13 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/notify"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestAlertCrossingCooldownDisabledAndConcurrentDelivery(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "alerts.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "alerts.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestAlertCrossingCooldownDisabledAndConcurrentDelivery(t *testing.T) {
 	defer release()
 	engine := NewAlertEngine(st, hub, nil, func() time.Time { return start })
 	pushes := make(chan notify.Message, 4)
-	engine.send = func(_ context.Context, msg notify.Message) { pushes <- msg }
+	engine.send = func(_ context.Context, o Outgoing) { pushes <- o.Message }
 	done := make(chan struct{})
 	go func() { defer close(done); engine.Run(ctx) }()
 	defer func() { cancel(); <-done }()
@@ -92,7 +93,7 @@ func TestAlertCrossingCooldownDisabledAndConcurrentDelivery(t *testing.T) {
 		}
 		select {
 		case push := <-pushes:
-			if len(push.Lines) != 1 || push.Lines[0] != logs[i].Message {
+			if len(push.Lines) != 2 || !strings.HasPrefix(push.Lines[1], "触发时间：") || push.Lines[0] != logs[i].Message {
 				t.Fatalf("unexpected notification %v", push)
 			}
 		case <-time.After(time.Second):
@@ -103,7 +104,7 @@ func TestAlertCrossingCooldownDisabledAndConcurrentDelivery(t *testing.T) {
 
 func TestDailyAlertsReadOnlyFinalDatedLocalIndicators(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "daily-alerts.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "daily-alerts.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestDailyAlertsReadOnlyFinalDatedLocalIndicators(t *testing.T) {
 
 func TestDailyCompositeAlertsEvaluateMovingAverageAndRSI(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "composite-daily.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "composite-daily.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +190,7 @@ func TestDailyCompositeAlertsEvaluateMovingAverageAndRSI(t *testing.T) {
 
 func TestDailyCompositeEvaluationClaimsMixedRealtimeAndCloseRule(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "composite-mixed-daily.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "composite-mixed-daily.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +230,7 @@ func TestDailyCompositeEvaluationClaimsMixedRealtimeAndCloseRule(t *testing.T) {
 
 func TestDailyCompositeAlertRetriesAfterMissingBars(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "composite-retry.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "composite-retry.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +284,7 @@ func TestDailyCompositeAlertRetriesAfterMissingBars(t *testing.T) {
 
 func TestDailyCompositeFactorRankTriggersWhenDailyRankExists(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "factor-rank-alert.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "factor-rank-alert.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +314,7 @@ func TestDailyCompositeFactorRankTriggersWhenDailyRankExists(t *testing.T) {
 
 func TestDailyCompositeFactorRankDoesNotTriggerWithoutDailyRank(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "factor-rank-missing-alert.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "factor-rank-missing-alert.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +393,7 @@ func TestCompositeStockDailyValueReturnsNilWhenLatestCloseIsInvalid(t *testing.T
 
 func TestDailyRSIReturnsNilWhenLatestStockCloseIsInvalid(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "daily-rsi-invalid-close.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "daily-rsi-invalid-close.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +424,7 @@ func TestDailyRSIReturnsNilWhenLatestStockCloseIsInvalid(t *testing.T) {
 
 func TestCompositeDailyChangePctUsesFrontAdjustedSeries(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "change-pct-adjusted.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "change-pct-adjusted.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +447,7 @@ func TestCompositeDailyChangePctUsesFrontAdjustedSeries(t *testing.T) {
 
 func TestCompositeCrossUsesPreviousTradingBarBeyondSevenDays(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "cross-gap.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cross-gap.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +512,7 @@ func TestCompositeCrossRequiresAnActualCrossing(t *testing.T) {
 
 func TestCompositeThermoTierSupportsIndexConditions(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "thermo-index.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "thermo-index.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +536,7 @@ func TestCompositeThermoTierSupportsIndexConditions(t *testing.T) {
 
 func TestCompositeDailyValueDistinguishesMissingDailyQuote(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "unsupported-daily.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "unsupported-daily.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +552,7 @@ func TestCompositeDailyValueDistinguishesMissingDailyQuote(t *testing.T) {
 
 func TestCompositeDailyEvaluationContinuesAfterRuleError(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "composite-rule-error.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "composite-rule-error.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +586,7 @@ func TestCompositeDailyEvaluationContinuesAfterRuleError(t *testing.T) {
 
 func TestCompositeDailyEvaluationContinuesAfterRulePanic(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "composite-rule-panic.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "composite-rule-panic.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -658,7 +659,7 @@ func (q panicOnceAlertQuote) AlertSample() (float64, float64, time.Time, bool) {
 func TestAlertWatchResubscribesAfterPanic(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch-recover.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch-recover.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -736,7 +737,7 @@ func (q repeatedPanicAlertQuote) AlertSample() (float64, float64, time.Time, boo
 func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch-isolation.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch-isolation.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -759,6 +760,11 @@ func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) 
 	_, stopSide := hub.Subscribe(topic)
 	defer stopSide()
 	engine := NewAlertEngine(st, hub, nil, func() time.Time { return now })
+	if engine.watchRetryBase != time.Second {
+		t.Fatalf("默认重试间隔应从 1 秒起：%v", engine.watchRetryBase)
+	}
+	// 退避是 1、2、4、8 倍间隔：按 1/5 缩短，比例不变，不必真等 15 秒。
+	engine.watchRetryBase = 200 * time.Millisecond
 	runDone := make(chan struct{})
 	go func() {
 		defer close(runDone)
@@ -783,10 +789,10 @@ func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) 
 	quote := repeatedPanicAlertQuote{panicNow: panicNow, panics: panics}
 	panicNow.Store(true)
 	hub.publish(topic, nil, LiveEvent{Type: "stock_quote", Data: quote}, "")
-	threeSecondCount := make(chan int32, 1)
+	earlyCount := make(chan int32, 1) // 前 3 个重试间隔内的次数
 	go func() {
-		time.Sleep(3 * time.Second)
-		threeSecondCount <- panics.Load()
+		time.Sleep(600 * time.Millisecond)
+		earlyCount <- panics.Load()
 	}()
 	paused := false
 	deadline = time.After(20 * time.Second)
@@ -800,8 +806,8 @@ func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) 
 			t.Fatalf("watch did not enter isolation, panics=%d", panics.Load())
 		}
 	}
-	if got := <-threeSecondCount; got > 3 {
-		t.Fatalf("repeated panic hot loop: got %d panics in 3 seconds", got)
+	if got := <-earlyCount; got > 3 {
+		t.Fatalf("repeated panic hot loop: got %d panics in 3 retry intervals", got)
 	}
 
 	panicNow.Store(false)
@@ -834,7 +840,7 @@ func TestAlertWatchIsolatesRepeatedPanicAndResumesAfterRuleChange(t *testing.T) 
 func TestAlertWatchIsolationSurvivesTradingSessionSwitch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch-session-switch.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch-session-switch.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -920,7 +926,7 @@ func TestAlertWatchIsolationSurvivesTradingSessionSwitch(t *testing.T) {
 func TestAlertWatchClearsPausedStatusWhenRuleIsDeleted(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch-delete-status.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch-delete-status.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1012,7 +1018,7 @@ paused:
 func TestAlertWatchRuleChangeDoesNotAnnounceRecoveryBeforeIsolation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch-rule-change-retry.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch-rule-change-retry.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1088,7 +1094,7 @@ func TestAlertWatchRuleChangeDoesNotAnnounceRecoveryBeforeIsolation(t *testing.T
 func TestAlertWatchStopsRetryLoopWhenRuleIsDeleted(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch-delete-retry.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch-delete-retry.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1161,7 +1167,7 @@ func TestAlertWatchStopsRetryLoopWhenRuleIsDeleted(t *testing.T) {
 func TestAlertWatchDoesNotSpinWhenRetrySucceedsOutsideTradingHours(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "watch-off-hours-retry.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "watch-off-hours-retry.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1250,7 +1256,7 @@ func TestRealtimeCompositeRuleComparisonIgnoresDailyEvaluationDate(t *testing.T)
 
 func TestRealtimeCompositeIsNotClaimedByDailyEvaluation(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "realtime-daily-claim.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "realtime-daily-claim.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

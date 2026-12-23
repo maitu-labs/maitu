@@ -8,12 +8,13 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 	"market-thermometer/internal/valuation"
 )
 
 func openOHLCStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

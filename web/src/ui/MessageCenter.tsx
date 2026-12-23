@@ -7,6 +7,7 @@ import { messageBadge, messageCenterTab, type MessageTab } from '../topBarModel'
 import { ErrorBoundary } from './ErrorBoundary'
 import { NewsTab } from './NewsBell'
 import { streamHub, useStreamStatus } from '../hooks/streamHub'
+import { keepsMessageCenterOpen } from './messageCenterModel'
 import { hasMarketTopic, streamDotView } from './streamDotModel'
 import { HoverTip } from './Term'
 import { useMarketStatus } from './MarketStatus'
@@ -50,7 +51,7 @@ export function MessageCenter() {
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node | null
       if (!target || panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
-      if (target instanceof Element && target.closest('dialog, [role="dialog"], [role="alertdialog"]')) return
+      if (target instanceof Element && keepsMessageCenterOpen(target)) return
       setOpen(false)
     }
     // 跳到看盘页或资讯页后收起，不盖住落地页（V0 评审 S4）。

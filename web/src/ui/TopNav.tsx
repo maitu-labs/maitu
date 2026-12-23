@@ -12,6 +12,8 @@ import { DENSITY_LABEL } from '../densityMode'
 import { hasUnreadWhatsNew } from '../help/whatsNew'
 import { onboardingProgress } from '../onboarding/onboardingModel'
 import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT, useOnboarding } from '../onboarding/useOnboarding'
+import { safeHref } from './markdownModel'
+import { feedbackHref, sourceHref, versionText } from '../sourceLink'
 import { fetchDataHealth } from './HealthDot'
 import { systemMenuProgress } from '../topBarModel'
 import './shell.css'
@@ -133,7 +135,7 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
   // 数据健康与状态胶囊共用一份缓存（QUERY_KEYS.dataHealth），这里只读异常数。
   const health = useQuery<DataHealth>(QUERY_KEYS.dataHealth, fetchDataHealth, { staleMs: 60_000 }).data
   const problems = groupDomains(health?.domains).problems.length
-  // v6.1 P2-9：菜单底部一行版本号（打开菜单时才取，1 小时内不重取）。
+  // v6.1 P2-9：菜单底部一行版本号（打开菜单时才取，1 小时内不重取），右侧是这个版本的源码链接（AGPL-3.0 第 13 条）和“反馈问题”。
   const build = useQuery<VersionInfo>(open ? 'app-version' : null, () => versionApi.get(), { staleMs: 3_600_000 }).data
   const fire = (event: string) => { setOpen(false); window.dispatchEvent(new CustomEvent(event)) }
   return (
@@ -174,9 +176,17 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
             <LogOut className="h-3.5 w-3.5" aria-hidden />退出登录
           </button>
           {build && (
-            <div className="mono px-2 pt-1 text-[11px] text-[var(--ink-3)]" data-app-version={build.version} data-app-commit={build.commit}
-              title={`构建于 ${build.buildDate} · 分析引擎 ${build.engine}`}>
-              版本 {build.version}{build.commit && build.commit !== 'none' ? ` · ${build.commit.slice(0, 7)}` : ''}
+            <div className="flex flex-wrap items-baseline gap-x-2 px-2 pt-1 text-[11px] text-[var(--ink-3)]" data-app-version={build.version} data-app-commit={build.commit}>
+              <span className="mono" title={`构建于 ${build.buildDate} · 分析引擎 ${build.engine}`}>
+                版本 {versionText(build.version, build.commit)}
+              </span>
+              {/* noreferrer 不能去掉：不把本机或自建服务器的地址带给 GitHub。 */}
+              <span className="ml-auto flex shrink-0 gap-2">
+                <a role="menuitem" href={safeHref(sourceHref(build.commit))} target="_blank" rel="noopener noreferrer" title="这个版本的源代码（AGPL-3.0）"
+                  className="text-inherit underline-offset-2 hover:underline">源码</a>
+                <a role="menuitem" href={safeHref(feedbackHref(build.version, build.commit))} target="_blank" rel="noopener noreferrer" title="打开 GitHub 填写，只自动带上版本号"
+                  className="text-inherit underline-offset-2 hover:underline">反馈问题</a>
+              </span>
             </div>
           )}
         </div>

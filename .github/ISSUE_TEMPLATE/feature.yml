@@ -1,0 +1,29 @@
+name: 意见和建议
+description: 想要新功能，或者觉得哪里不好用
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: 这里的内容所有人都能看到，请不要写口令、密钥、服务器地址和真实持仓。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 遇到了什么不方便
+      description: 先说你想完成什么事，现在卡在哪里。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望怎么样
+  - type: textarea
+    id: source
+    attributes:
+      label: 需要的数据从哪里来
+      description: 如果要用新的数据，写上免费、公开的来源。
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 可以不填。点右上角 ⚙，菜单最下面一行。
+      placeholder: v1.0.0 · abc1234

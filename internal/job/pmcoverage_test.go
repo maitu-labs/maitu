@@ -7,11 +7,12 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestPMEvalCoverageChecksBothFeedsInTheSameWindow(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "coverage.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "coverage.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

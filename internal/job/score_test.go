@@ -11,6 +11,7 @@ import (
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type historicalMetricSource string
@@ -25,7 +26,7 @@ func (s historicalMetricSource) Fetch(context.Context, ds.MetricID, time.Time, t
 
 func TestLoadDaysMergesLongHistoryAndFallbackTail(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "history.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "history.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestLoadDaysMergesLongHistoryAndFallbackTail(t *testing.T) {
 
 func TestMetricSeriesUsesDeterministicOrderForUnlistedSources(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "priority.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "priority.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

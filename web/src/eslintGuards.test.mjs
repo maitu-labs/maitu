@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { existsSync } from 'node:fs'
 import { ESLint } from 'eslint'
+import { LAYER_EXCEPTIONS } from '../eslint-rules/layer-exceptions.js'
 
 // 架构守卫由 eslint.config.js 执行（lint 脚本检查 tsc 编译到 .lint-dist 的 JS）。
 // 这里用真实配置对反例代码做 lint，确认守卫仍然生效、且不误伤合法写法。
@@ -188,4 +190,54 @@ import * as SV from './ui/StateViews'
   _jsx(EmptyState, { ...props }),
   _jsx('div', { className: 'empty', children: '别的组件不受影响' }),
 ]`)
+})
+
+// v9 L4：目录边界。例外按（文件, 目标）登记，所以反例都用没登记的文件。
+test('ui/ does not import api or pages/, and page areas do not import each other', async () => {
+  const rule = 'local/layer-boundaries'
+  for (const [file, code] of [
+    ['ui/Panel.js', `import { api } from '../api'\nexport default api`],
+    ['ui/Panel.js', `import { api } from '../api.js'\nexport default api`],
+    ['ui/Panel.js', `import { versionApi } from '../api/endpoints'\nexport default versionApi`],
+    ['ui/Panel.js', `import { fmt } from '../pages/watch/watchModel'\nexport default fmt`],
+    ['ui/Panel.js', `export { fmt } from '../pages/watch/watchModel'`],
+    ['ui/Panel.js', `export * from '../pages/watch/watchModel'`],
+    ['ui/Panel.js', `export const load = () => import('../pages/watch/WatchPage')`],
+    ['pages/news/NewsPage.js', `import { x } from '../today/todayModel'\nexport default x`],
+    ['pages/news/NewsPage.js', `import '../today/today.css'`],
+    ['pages/news/NewsPage.js', `export const load = () => import('../today/TodayPage')`],
+    // 子目录里 '../../x' 才是跨区。
+    ['pages/watch/tabs/ReadbarTab.js', `import { x } from '../../us/usPageModel'\nexport default x`],
+    // 登记过的文件 import 没登记的目标，仍然报错。
+    ['pages/us/USPage.js', `import { x } from '../today/todayModel'\nexport default x`],
+  ]) {
+    const messages = await lint(file, code)
+    assert.ok(messages.some((m) => m.ruleId === rule && m.messageId === 'crossed'), `${file} should be flagged: ${code}`)
+  }
+
+  await assertClean('ui/Panel.js', `import { useQuery } from '../hooks/useQuery'
+import { Modal } from './Modal'
+import { fmt } from '../fmt'
+export default [useQuery, Modal, fmt]`)
+  await assertClean('pages/watch/tabs/ReadbarTab.js', `import { x } from '../readbarModel'
+import { api } from '../../../api'
+import { Panel } from '../../../ui/Panel'
+export default [x, api, Panel]`)
+  await assertClean('App.js', `import { lazy } from 'react'
+export const TodayPage = lazy(() => import('./pages/today/TodayPage'))`)
+})
+
+test('layer exceptions match the code exactly: used ones pass, stale ones fail', async () => {
+  // 登记过的 import 放行；import 没了，例外就要跟着删。
+  await assertClean('ui/NewsBell.js', `import { api } from '../api'\nexport default api`)
+  const stale = await lint('ui/NewsBell.js', `export default 1`)
+  assert.deepEqual(stale.map((m) => m.messageId), ['stale'], JSON.stringify(stale))
+
+  // 文件被删掉或改名时，lint 不会再扫到它，靠这里发现。
+  const keys = LAYER_EXCEPTIONS.map((e) => `${e.from} → ${e.to}`)
+  assert.equal(new Set(keys).size, keys.length, '例外重复登记')
+  for (const e of LAYER_EXCEPTIONS) {
+    assert.ok(existsSync(join(root, 'src', e.from)), `例外里的 ${e.from} 已不存在，请从 eslint-rules/layer-exceptions.js 删掉`)
+    assert.ok(e.why?.trim(), `例外 ${e.from} → ${e.to} 没有写原因`)
+  }
 })

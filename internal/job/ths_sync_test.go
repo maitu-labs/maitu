@@ -11,6 +11,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeDatasetSource 是测试用的 dataset_source：按数据集返回固定的行或错误（行已是宿主清洗后的类型）。
@@ -104,7 +105,7 @@ type thsHarness struct {
 
 func newTHSHarness(t *testing.T) *thsHarness {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ths.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "ths.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

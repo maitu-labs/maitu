@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func newTestServer(t *testing.T) http.Handler {
@@ -58,7 +59,7 @@ func TestMetricCoverageMergesOverlappingDates(t *testing.T) {
 
 func newTestServerStore(t *testing.T) (http.Handler, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestAuthFlow(t *testing.T) {
 		t.Fatalf("login: %d %s", w.Code, w.Body)
 	}
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
+	if len(cookies) == 0 || cookies[0].Name != sessionCookie || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
 		t.Fatalf("cookie %+v", cookies)
 	}
 	if w := do(h, "GET", "/api/metrics", "", cookies, ""); w.Code != 200 || !strings.Contains(w.Body.String(), "cn.hs300.close") || strings.Contains(w.Body.String(), `"route":null`) {

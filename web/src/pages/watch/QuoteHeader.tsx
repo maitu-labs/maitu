@@ -14,9 +14,10 @@ import { StockDiagnosisButton } from './StockDiagnosis'
 import { StockToday } from './StockToday'
 import type { StockSituations } from '../../api/types'
 import { cleanSecName, NAME_PENDING, splitSecPrefix } from '../../ui/secNameModel'
+import { isPreOpenQuote } from '../../preOpenQuote'
 import { useMarketStatus } from '../../ui/MarketStatus'
 import { MissingValue } from '../../ui/StateViews'
-import { flashDir, priceDigits, rangePosition, statCells, statusView, type StatCell } from './watchModel'
+import { flashDir, noTrade, priceDigits, rangePosition, statCells, statusView, type StatCell } from './watchModel'
 
 export type HeaderExtra = {
   lastClose?: { date: string; close: number; prev: number } | null
@@ -75,7 +76,7 @@ function QuoteStats({ secKey, cells, waiting, note, range52 }: { secKey: string;
           <span className="k">{c.state === 'pad' ? '\u00a0' : c.metric?.term ? <Term k={c.metric.term}>{c.label}</Term> : c.label}</span>
           {c.metric && <span className={`v ${c.metric.tone ?? ''}`}>{c.metric.value}</span>}
           {c.range !== undefined && <span className="bar52" aria-label={`处于 52 周区间 ${Math.round(c.range)}% 位置`}><i style={{ left: `${c.range}%` }} /></span>}
-          {c.state === 'missing' && <span className="v"><MissingValue reason={`${c.label}需要本地日线扩展数据，数据健康页可补`} /></span>}
+          {c.state === 'missing' && <span className="v"><MissingValue reason={c.reason} /></span>}
         </div>
       ))}
       {showNote && <p className="qstats-note" role="status">{note}</p>}
@@ -105,7 +106,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
   const live = snap && snap.price > 0 ? snap : undefined
   const price = live?.price ?? extra.lastClose?.close ?? 0
   const pre = live ? live.preClose : extra.lastClose?.prev ?? 0
-  const change = price > 0 && pre > 0 && !live?.halted ? price - pre : null // 停牌不写 0.00%
+  const change = price > 0 && pre > 0 && !live?.halted && !isPreOpenQuote(live?.time) && !noTrade(live) ? price - pre : null // 停牌、开盘前的空报价、当天没有成交都不写 0.00%
   const pct = change !== null && pre > 0 ? change / pre : null
   const tone = change === null ? '' : change > 0 ? 'up' : change < 0 ? 'down' : ''
   const priceRef = useRef<HTMLSpanElement>(null)

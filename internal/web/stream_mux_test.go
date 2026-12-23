@@ -19,11 +19,12 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func newStreamTestServer(t *testing.T) (*Server, http.Handler) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "stream-mux.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "stream-mux.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

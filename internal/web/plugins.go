@@ -317,6 +317,10 @@ func (s *Server) uiModulesSave(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	if s.opt.OnModules != nil {
+		s.opt.OnModules()
+	}
+	s.invalidateDataHealth()
 	mods, _ := s.store.UIModules(r.Context())
 	s.audit(r.Context(), "ui.modules", "sidebar", map[string]any{"modules": req})
 	writeJSON(w, http.StatusOK, mods)

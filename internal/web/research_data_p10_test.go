@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type webFakeResearch struct{ calls atomic.Int32 }
@@ -55,7 +56,7 @@ func (f *webFakeResearch) Announcements(context.Context, string, int) ([]cninfo.
 
 func newResearchServer(t *testing.T, src job.ResearchSources) http.Handler {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

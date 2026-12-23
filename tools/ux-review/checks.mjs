@@ -310,7 +310,7 @@ export const SHELL_API_KEYS = [
   '/api/auth/status', '/api/modules', '/api/market/status', '/api/jobs/current', '/api/data/health',
   '/api/news?category=mine&collapse=cluster&limit=20&minImportance=1&unread=1',
   '/api/news?category=all&collapse=cluster&limit=50&minImportance=2&unread=1',
-  '/api/alerts/watch-status', '/api/alerts/logs?limit=1', '/api/pm', '/api/us/status',
+  '/api/alerts/watch-status', '/api/alerts/logs?limit=1', '/api/pm', '/api/us/status', '/api/notify/failures', '/api/notify/status',
 ]
 const SHELL_ANY_QUERY = ['/api/bootstrap', '/api/news/counts']
 /** 长连接与流式接口不计入首屏 API 数（SSE 一直挂着，计入会让数字随观察时长变化）。 */
@@ -1149,4 +1149,13 @@ const ASOF_VISIBLE = /(\d{4}-)?\d{1,2}-\d{1,2}|(?<!\d)\d{1,2}:\d{2}(?!\d)/
 export function findAsOfWithoutDate(blocks) {
   return (blocks ?? []).filter((b) => String(b?.asof ?? '').trim() && !ASOF_VISIBLE.test(String(b?.text ?? '')))
     .map((b) => ({ where: String(b.where ?? ''), asof: String(b.asof) }))
+}
+
+/**
+ * UX_BLOCK_AI 要拦的请求：/api/ai/ 全部，加上首页首屏聚合 /api/home/bundle——它在服务端顺带取 AI 摘要，
+ * 而且在别的页面上也会被导航预取触发，只拦 /api/ai/ 挡不住。下半屏（part=lower）没有 AI，不拦。
+ */
+export function triggersModel(url) {
+  const u = new URL(url, 'http://127.0.0.1')
+  return u.pathname.startsWith('/api/ai/') || (u.pathname === '/api/home/bundle' && u.searchParams.get('part') !== 'lower')
 }

@@ -11,6 +11,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeEarnSource 是只实现财报日、一致预期的假美股插件（v8-G3）；其余方法不会被调用。
@@ -59,7 +60,7 @@ func (f *fakeEarnSource) asked() []string {
 
 func newEarnTest(t *testing.T, now *time.Time, src *fakeEarnSource) (*USEarnings, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "us.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "us.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

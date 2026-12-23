@@ -14,13 +14,14 @@ import (
 	"market-thermometer/internal/screen"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // multiFactorFixture：6 只股票 90 个交易日的合成行情，A 动量最强；Z 第 60 个交易日后退市。
 func multiFactorFixture(t *testing.T) (*Runner, []string, time.Time) {
 	t.Helper()
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "mf.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mf.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

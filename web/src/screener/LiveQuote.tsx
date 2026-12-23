@@ -5,8 +5,9 @@ import { quoteKey, quoteStore, useQuoteFeed, useQuoteSnap } from '../hooks/quote
 import { useStreamStatus } from '../hooks/streamHub'
 import { useQuery } from '../hooks/useQuery'
 import { FlashCell } from '../ui/FlashCell'
+import { isPreOpenQuote } from '../preOpenQuote'
 import { useMarketStatus } from '../ui/MarketStatus'
-import { NO_QUOTE_AFTER_MS, liveBasisText, liveFeedCap, liveFeedItems, liveFeedState, closeBasisText, haltedToday, priceMode, stalledText, type PriceMode } from './liveModel'
+import { NO_QUOTE_AFTER_MS, liveBasisText, pricedBasisText, liveFeedCap, liveFeedItems, liveFeedState, closeBasisText, haltedToday, priceMode, stalledText, type PriceMode } from './liveModel'
 
 // v7 W4（方案 5.5）：交易时段选股表当前页的“现价、今日涨跌”。取全站共享的实时推流（与看盘页同一份快照），
 // 只订阅当前页前 25 只；不在交易时段时不订阅、也不显示这两列（换成“收盘价（日期）”）。
@@ -58,15 +59,15 @@ function useFeedState(keys: ReadonlySet<string>) {
 }
 
 /** 结果表头旁常驻的口径句；推流中断时后面接“推送中断，价格停在 hh:mm:ss”。 */
-export function LiveBasis({ asOf, feed }: { asOf: string | undefined; feed: LiveFeed }) {
+export function LiveBasis({ asOf, feed, priceAt = '' }: { asOf: string | undefined; feed: LiveFeed; priceAt?: string }) {
   const state = useFeedState(feed.keys)
   if (feed.closedDay) {
-    const text = closeBasisText(asOf, feed.closedDay)
+    const text = priceAt ? pricedBasisText(asOf, priceAt) : closeBasisText(asOf, feed.closedDay)
     return text ? <span className="text-xs text-[var(--ink-2)]" data-close-basis="">{text}</span> : null
   }
   return (
     <span className="text-xs text-[var(--ink-2)]" data-live-basis="">
-      {liveBasisText(asOf)}
+      {priceAt ? pricedBasisText(asOf, priceAt) : liveBasisText(asOf)}
       {state.stalled && <span className="ml-1.5 font-medium text-[var(--warn)]" role="status" data-live-stalled="">{stalledText(state)}</span>}
     </span>
   )
@@ -107,7 +108,7 @@ export function LiveChange({ kind, code, feed }: { kind: string; code: string; f
   const subscribed = feed.keys.has(key)
   const snap = useQuoteSnap(subscribed ? key : null)
   const stalled = liveFeedState(useStreamStatus(), []).stalled && !feed.closedDay
-  if (!subscribed || !snap || !(snap.price > 0) || !(snap.preClose > 0) || isHalted(snap, feed)) return null
+  if (!subscribed || !snap || !(snap.price > 0) || !(snap.preClose > 0) || isPreOpenQuote(snap.time) || isHalted(snap, feed)) return null
   const v = snap.price / snap.preClose - 1
   const tone = stalled ? STALE : v > 0 ? 'up' : v < 0 ? 'down' : ''
   return <span className={`mono font-medium ${tone}`}>{`${v > 0 ? '+' : ''}${fmtNumber(v * 100, 2)}%`}</span>

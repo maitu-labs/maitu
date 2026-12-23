@@ -15,7 +15,7 @@ test('v8-G2: market cap is written in Chinese magnitudes', () => {
   assert.equal(fmtUSMarketCap(3.9e12, 'USD'), '3.9 万亿美元')
   assert.equal(fmtUSMarketCap(1.38e11, 'HKD'), '1,380 亿港元')
   assert.equal(fmtUSMarketCap(5.62e9, 'cny'), '56.2 亿元')
-  assert.equal(fmtUSMarketCap(5.62e9, 'SGD'), '56.2 亿 SGD')
+  assert.equal(fmtUSMarketCap(5.62e9, 'PEN'), '56.2 亿 PEN')
 })
 
 test('v8-G2: AAPL shows all four with the Tencent caliber on hover; dividend yield is already a percentage', () => {

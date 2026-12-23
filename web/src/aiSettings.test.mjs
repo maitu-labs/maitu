@@ -88,11 +88,11 @@ test('MCP snippets carry the executable and db path from /api/ai/tools', async (
   const { mcpServersJSON, claudeCodeCommand } = await import('./aiSettings.ts')
   const exe = String.raw`D:\apps\mt\mt.exe`
   const db = String.raw`D:\data dir\mt.db`
-  const resp = { serverName: 'market-thermometer', tools: [], command: exe, args: ['mcp', '-db', db] }
+  const resp = { serverName: 'maitu', tools: [], command: exe, args: ['mcp', '-db', db] }
   const parsed = JSON.parse(mcpServersJSON(resp))
-  assert.deepEqual(parsed, { mcpServers: { 'market-thermometer': { command: exe, args: ['mcp', '-db', db] } } })
-  assert.equal(claudeCodeCommand(resp), `claude mcp add market-thermometer -- "${exe}" mcp -db "${db}"`)
-  assert.equal(claudeCodeCommand({ ...resp, command: '/usr/local/bin/mt', args: ['mcp', '-db', '/srv/mt.db'] }), 'claude mcp add market-thermometer -- /usr/local/bin/mt mcp -db /srv/mt.db')
+  assert.deepEqual(parsed, { mcpServers: { 'maitu': { command: exe, args: ['mcp', '-db', db] } } })
+  assert.equal(claudeCodeCommand(resp), `claude mcp add maitu -- "${exe}" mcp -db "${db}"`)
+  assert.equal(claudeCodeCommand({ ...resp, command: '/usr/local/bin/mt', args: ['mcp', '-db', '/srv/mt.db'] }), 'claude mcp add maitu -- /usr/local/bin/mt mcp -db /srv/mt.db')
   assert.equal(mcpServersJSON(null), '')
   assert.equal(claudeCodeCommand(null), '')
 })

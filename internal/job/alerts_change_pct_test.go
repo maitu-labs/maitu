@@ -8,6 +8,7 @@ import (
 
 	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // v7-W3：盘中“涨跌幅 (%)”告警的口径。A 股、ETF、指数快照的 ChangePct 是比率，告警阈值是百分数；
@@ -50,7 +51,7 @@ func TestAlertSampleChangeIsPercent(t *testing.T) {
 // 端到端：A 股涨跌幅 ≥4% 的规则，快照从 +3% 走到 +5% 时触发一次，记录里的值是百分数 5。
 func TestStockChangePctAlertTriggersOnPercentThreshold(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "change-pct.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "change-pct.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

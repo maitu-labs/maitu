@@ -1,231 +1,259 @@
-# Market Thermometer（脉图投研）
+# 脉图投研 Maitu
 
-> **本地优先（Local-First）、单二进制零外部运维依赖的全栈量化投研与 AI 副驾终端**  
-> 基于 **Go + DuckDB / SQLite + React 19 / TypeScript / Vite** 构建，集 A 股大盘温度计、全市场选股与看盘、多策略与多因子截面回测、组合归因与模拟交易、实时新闻与复合告警、加密现货/永续与预测市场分析、以及 **Web AI 投研副驾 + 标准 MCP 只读服务端**于一体。
+**装在你自己电脑或服务器上的 A 股投研工具：看大盘冷热、看盘、选股、回测策略、跑模拟盘，数据都存在本地。**
 
----
+给自己做研究的个人投资者用。不用注册账号，不用买数据，装好后自动从公开渠道取数。美股、加密货币和 AI 助手按需打开。它不会替你在真实账户里下单。
 
-## 核心特性
+> **目前是单用户版：一份程序给一个人用。** 只有一个登录口令，拿到它的人能看到并改动你的全部数据和设置，所以不要分享给别人。想给朋友用，请让对方自己装一份。
 
-### 1. A 股大盘择时与估值雷达
-- **市场温度计**：以沪深 300 股债利差（ERP = `1/PE(T-1) − Y10(T-1)`）为核心估值锚，叠加换手率、融资占比、MA200 市场广度与双周期 RSI 四维择时状态机，白盒展示每日推导公式与分层目标仓位。
-- **参数网格（原温度计实验室，在策略库“高级工具”里）**：支持参数网格搜索、Walk-Forward 样本外滚动检验、二维参数热力图、维度消融与扰动稳健性检验。
-- **多宽基估值雷达与跨市场对比**：覆盖沪深 300 / 300 全收益 / 中证 500 / 中证 1000 / 中证红利 / 科创 50、风格比价、行业 ETF 热度以及美港股与宏观利率（社融 / PMI / LPR / 中债收益率曲线）。
+[English](README.en.md) ｜ [更新记录](CHANGELOG.md) ｜ [部署说明](docs/deploy.md) ｜ [问题反馈](https://github.com/maitu-labs/maitu/issues)
 
-### 2. 全市场选股、看盘与深度数据
-- **本地秒级选股器**：基于 DuckDB 六因子综合秩分位（估值 / PB / 质量 / 红利 / 成长 / 低波 / 动量）、近 5 年 PE/PB 历史分位与通达信行业/概念板块筛选（含行业内估值分位），支持单日历史截面后验与月度因子 Rank IC / IR / 五分位分层研究。
-- **三栏看盘工作区**：日线（前后复权）与 `1m`–`60m` 分钟线、五档盘口、SSE 实时报价、K 线与估值联动、模拟成交与重要新闻打点，支持 ECharts / Lightweight Charts 切换与左拖无感回溯。
-- **个股深度研究扩展**：纯本地计算**筹码分布（CYQ）**，按需拉取研报与机构一致预期（东财 + 新浪备胎）、投资者互动问答（深市互动易 / 沪市上证 e 互动）、巨潮公告与龙虎榜（含官方备胎）。
-- **多源数据底座**：纯 Go 原生直连免费公开数据源（通达信行情/MAC 板块/官网 HTTP 盘后包、腾讯、中证、深交所官方交易日历、东财、新浪、财联社、巨潮等），统一限速、熔断与源健康观测。
-
-### 3. 策略库、组合优化与模拟交易
-- **策略库**（顶栏“策略”，[docs/strategy.md](docs/strategy.md)）：内置策略、你建的和 AI 生成的策略在一张列表里，一个信封、四种引擎。每张卡标明哪些数字是“回测”、哪些是“上线以来”；内置策略只读，可“复制并修改”、可隐藏。打开一条策略进入它的编辑页（规则白话、公式、回测、对比、体检、上线记录）：
-  - **大盘择时（温度计）**：三种持仓规则（估值档、估值底仓 + 温度计加减仓、温度计信号），样本内外对比、交易成本与滑点敏感度；可“设为首页在用”，确认框列出全部影响；
-  - **条件择时**：20 种条件的单标的规则，支持 A 股 / ETF / 指数与**加密现货/永续**，内置分批建仓、冷却期、止盈/止损/移动止盈、参数扫描、Walk-Forward 与蒙特卡洛压力检验；
-  - **轮动**：ETF / 宽基动量轮动；
-  - **多因子**：多股截面组合回测，严格 T 日点时决策、T+1 复权收盘成交、中途退市清算、单行业持股上限与双边成本，支持从选股器一键带入。
-- **一句话建策略与体检**：用一句话描述买卖条件，生成受限的规则 JSON（没配模型时用本地规则解析），回测并做 5 项防过拟合体检（交易次数、样本外、参数扰动、成本加倍、常识），每改一句留一个版本并排比较。
-- **信号表现**：每类信号（仓位、择时、选股方案、资讯、个股事件、我的策略）回测和上线以来分两组列，各写各的结论；上线满 30 个到期样本才给结论。
-- **高级工具**：参数网格和多策略母组合。
-- **组合分析与优化**：定期/阈值再平衡（含双边成本与逐期守恒归因）、定投模拟、Ledoit-Wolf 收缩协方差优化（风险平价 / 最小方差 / 最大夏普）、压力情景测试与通达信三级回退 Brinson 行业归因。
-- **A 股模拟盘与强制核心风控**（顶栏“持仓”：持仓 ｜ 策略跟踪 ｜ 复盘 ｜ 目标组合）：一个账户可以跟踪多条策略，每条有资金上限和方式（只记录 / 提案审批 / 自动模拟，AI 生成或体检未通过的策略不能自动模拟）；按策略调仓只买卖它范围内、归它名下的持仓，预览里列出不会动的持仓。委托回放制撮合（T+1、整手、佣金印花税、滑点、除权、涨跌停），内置**全局一键熔断**、单日买入上限、单标的持仓占比上限、单日笔数上限、黑白名单与禁买 ST 规则，全链路记录审计日志。
-
-### 4. 实时新闻、事件日历与复合告警
-- **实时快讯与公告**：内置 10+ 免费新闻与公告源（东财 7×24、新浪、华尔街见闻、同花顺、财联社电报、东财/巨潮公告、OKX 公告、CoinDesk/Cointelegraph RSS 等），支持跨源聚类去重、可解释重要度（0–3）打分、全站快讯抽屉与分级保留清理。
-- **事件驱动日历**：自动同步业绩预告、限售解禁、股东增减持、股票回购与机构调研，并兼容自定义 CSV 导入。
-- **复合条件告警与推送**：支持行情、收盘因子、重要新闻与加密永续指标的多条件组合告警，接入钉钉、飞书、企业微信、Telegram 与静默时段限频推送。
-
-### 5. 加密多交易所与 Polymarket 预测市场
-- **加密现货与永续分析（只读）**：支持 Binance（自动降级 Vision 公共镜像防 451）与 OKX 现货/永续 K 线、资金费率年化、持仓量（OI）、期现基差、多空账户比、实时强平流及「杠杆过热 / 冰点」共振信号与告警。
-- **Polymarket 工具箱**：盘口与现货实时采集、Student-t 肥尾定价评估、时间聚类延迟回放（Taker/Maker）、二元与 NegRisk 套利监控、鲸鱼成交流及模拟盘分级执行（`shadow` → `hitl` → `auto_sim`）。
-
-### 6. Web AI 投研副驾 & 标准 MCP 只读服务端
-- **网页一站式配置（告别环境变量）**：在「系统设置 → AI」里填写任意 OpenAI 兼容接口的接口地址（通常以 /v1 结尾）、模型 id 和 API Key，不预置任何厂商；没配置模型时各处显示规则摘要，照常可用；API Key 独立持久化并全程脱敏（只进不出、换主机须重填、保存即热生效），支持连通性测试与每日配额限制。“思考档位”默认关闭：短任务（资讯打标、一句话建策略/选股、盘后简报、白话解读）固定关闭思考，只有副驾、调仓提案排雷、个股诊断、复盘医生、回测收益解释跟随设置；按接口地址识别常见服务商发对应的思考参数，服务商不接受时自动退一级并记住，另有“附加请求参数（JSON）”兜底。
-- **统一 19 个只读本地投研工具**：多轮 Tool Calling + SSE 流式编排，外部文本统一隔离包裹防 Prompt Injection，绝不暴露下单或写配置权限：
-  - `get_market_overview` / `get_stock_profile` / `get_stock_news_and_events` / `get_stock_research_and_qa`
-  - `query_screener` / `get_portfolio_and_sim` / `get_crypto_derivatives` / `get_macro_snapshot`
-  - `run_custom_backtest_preview` / `run_multifactor_preview` / `search_research_notes`
-  - `get_track_record` / `get_market_cloud_summary` / `get_unusual_moves` / `get_market_news` / `get_data_health`（v4：信号表现（回测与上线以来分开）、行业云图摘要、盘中异动、全市场重要资讯、数据健康）
-  - `get_us_security` / `get_us_market_overview` / `get_crypto_market_overview`（v7：美股个股与美股大盘需装美股插件，加密市场读本地已同步数据；美股、加密页面的副驾以各自市场为大盘背景）
-- **全站副驾与四大场景**：顶栏「问 AI」抽屉与全屏模式（左栏历史会话；旧地址 `#/research/ai` 自动打开全屏）（会话持久化、工具轨迹折叠、安全无 HTML 注入渲染、导出与一键存研究笔记）+ 顶栏上下文抽屉 + 四大业务场景一键入口（看盘**AI 深度体检**、模拟盘/组合**AI 复盘医生**、回测**AI 过拟合挑刺**、调仓提案**规则+AI 排雷检查**）。
-- **标准 MCP Server（`mt mcp`）**：直接复用同一套 19 个只读工具，通过 stdio JSON-RPC 2.0 供 Claude Code、Antigravity、Cursor 等外部 AI 客户端接入。
-
-### 7. 可选插件：美股与同花顺金融数据
-- **外部插件与官方插件源**：插件是独立子进程，经 stdio JSON-RPC 2.0（协议 v1 / v2）只返回数据，不打开任何数据库文件。主程序内置[官方插件源](https://github.com/mistquay/market-thermometer-plugins)，索引带 minisign（Ed25519）签名、安装包逐个核对 SHA256；按版本目录安装，新版本先过健康检查才切换，可一键回滚，不会自动升级。默认不装任何插件，**没装时相关入口一个都不出现**。在「系统 → 插件」里安装。
-- **美股行情（`us-market`）**：美股看盘（报价、分时、5 分钟、日 K）、自选、中英文搜索，首页“隔夜美股”卡（美股收盘后到 A 股开盘前，看主要指数、中概股和纳指 ETF 的收盘涨跌）；K 线读盘与风险地图按美股规则（1 股起买、没有涨跌停、美元）。数据来自 Yahoo、腾讯、东财等免费公开接口，**不是交易所授权数据**，插件持续三方比对、发现变慢就降级。五因子评分在美股上单独回测没有达标（[报告](docs/ux-review/2026-12-18-us-readbar.md)），页面**只作描述，不出买入信号**；美股不进选股、云图和模拟盘。
-- **同花顺金融数据（`ths-finance`）**：要自己用同花顺账号申请 Key，填在插件设置里（不填时插件不发任何请求，同花顺模块整块隐藏）。填好后首页“今天哪些股票有情况”合并涨停、炸板、跌停与异动原因，看盘页显示个股近 30 天的异动原因；日线只作参考源做交叉核对与补缺，不覆盖主源。真 Key 下的权限、更新时间与限流还在核实中。
-
----
-
-## 系统架构
-
-```mermaid
-flowchart TB
-    Web["React 19 + Vite SPA<br/>(embed 进单一二进制 · 单连接 SSE 总线 /api/stream?mux=1)"]
-    MCP["外部 AI 客户端<br/>(Claude Code / Antigravity / Cursor)"]
-
-    subgraph Core["mt 单一 Go 二进制"]
-        API["Web Server & Auth<br/>(Cookie 会话 / 限流 / 审计)"]
-        AI["AI Agent & MCP Server<br/>(多轮 Tool Calling · 19 个只读工具)"]
-        Engine["投研计算核心<br/>(温度计 / 选股 / CYQ / 策略回测与体检 / 组合 / 核心风控)"]
-        Jobs["调度与实时总线<br/>(LiveQuoteHub / NewsHub / AlertEngine / Sync)"]
-        PluginHost["插件宿主<br/>(内置 Go 源 + stdio JSON-RPC 2.0 外部插件：美股、同花顺等)"]
-    end
-
-    subgraph Storage["三库冷热分层（零 CGO 模式分析库回退纯 Go SQLite）"]
-        Meta["data/mt.db (SQLite WAL)<br/>配置 / 策略 / 模拟盘 / 新闻 / 板块 / 笔记 / AI 会话"]
-        Duck["data/market.duckdb (DuckDB)<br/>全市场日线 / 估值 / 财报分红 / 加密 K 线 / 因子截面"]
-        Tick["data/tick.duckdb (DuckDB)<br/>Polymarket 高频盘口与现货快照"]
-    end
-
-    Web <-->|"REST + 单条复用 SSE"| API
-    MCP <-->|"stdio JSON-RPC (mt mcp)"| AI
-    API --> Engine
-    API --> AI
-    API --> Jobs
-    AI --> Engine
-    Jobs --> PluginHost
-    Engine --> Storage
-    Jobs --> Storage
-```
-
----
+![首页“今日”：指数、市场温度、仓位建议和今天要看的事](docs/images/today.png)
 
 ## 快速开始
 
-### 环境要求
-- **Go 1.27+**（与 `go.mod` 一致；启用 DuckDB 分析引擎时需本机 C 编译器并设置 `CGO_ENABLED=1`；无 C 环境可设 `CGO_ENABLED=0` 回退纯 Go SQLite 模式，能力差异见下表）
-- **Node.js 20+** 与 **pnpm**（仓库只提供 `pnpm-lock.yaml`，用于构建前端静态资源）
-
-### 分析引擎与发布产物
-
-| 产物 | 构建方式 | 分析引擎 |
-|---|---|---|
-| GitHub Release 二进制（Linux / Windows / macOS） | `CGO_ENABLED=0` | SQLite 回退（`sqlite-fallback`） |
-| GHCR Docker 镜像 `:latest` / `:vX.Y.Z` / `:nightly`（`docker-compose.yml`） | `CGO_ENABLED=0` | SQLite 回退（`sqlite-fallback`） |
-| GHCR Docker 镜像 `:main` / `:sha-<7位>`（`Dockerfile.duckdb`，测试机自动部署用，见 [deploy/README-deploy.md](deploy/README-deploy.md)） | `CGO_ENABLED=1`，arm64 / amd64 原生构建 | DuckDB |
-| 本机源码构建，`CGO_ENABLED=1` | 需 C 编译器 | DuckDB |
-
-启动日志里的“分析引擎: …”会显示当前实际使用的引擎。两种引擎的差异：
-
-- **SQL 兼容性**：部分分析 SQL 目前只在 DuckDB 下可用，SQLite 回退模式下首页市场广度、因子研究、多因子截面回测与调仓提案、通达信盘后包同步、现金分红写入、Polymarket 评估覆盖率等功能会报错或不可用（正在修复）。需要完整功能时请用 `CGO_ENABLED=1` 从源码构建。
-- **并发与性能**：SQLite 回退模式下分析库只有 1 个连接，读请求要排在写请求后面；DuckDB 模式为 4 个连接的列式引擎，大范围回测与截面查询更快。
-- **Parquet 快照导出**：仅 DuckDB 模式支持。
-- **数据文件不通用**：两种模式都使用 `market.duckdb` / `tick.duckdb` 文件名，但回退模式写出的实际是 SQLite 文件，与 DuckDB 文件互不兼容，切换模式前先备份，不要直接复用同一个数据目录。
-- **进程并存**：DuckDB 模式下文件有独占写锁，`mt mcp` 不能与运行中的 `mt serve` 同时打开同一数据目录（见下文 MCP 提示）。
-
-### 1. 从源码构建与启动
+需要一台装了 Docker 的 Linux 机器，内存 2 GB 以上，磁盘留出 5 GB。
 
 ```bash
-# 1. 构建前端产物（输出至 internal/webui/dist，由 Go embed 打入二进制）
-cd web
-pnpm install
-pnpm build
-cd ..
+mkdir -p maitu/data && cd maitu && sudo chown 65532:65532 data
+docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
+sleep 5; sudo cat data/setup-token
+```
 
-# 2. 编译单一可执行文件（推荐开启 CGO 以启用 DuckDB 冷热分层）
-# Linux / macOS:
-CGO_ENABLED=1 go build -trimpath -o mt ./cmd/mt
-# Windows PowerShell:
-# $env:CGO_ENABLED="1"; go build -trimpath -o mt.exe ./cmd/mt
+<!-- 发布 v1.0.0 时删掉这一段（L11 交付说明第 8 节） -->
+> **v1.0.0 正式发布前，`:latest` 还拉不到。** 想先试用，把上面命令里的 `:latest` 换成 `:nightly`（每日构建版）。
 
-# 3. 零配置启动（无需手工准备 config.yaml）
+第三行会打印一串初始化令牌。如果提示没有这个文件，等几秒再运行一次。然后：
+
+1. 浏览器打开 <http://127.0.0.1:8080>，填上令牌，设置登录口令（至少 10 位）。
+2. 程序自动开始取数，首页会显示进度，不用点任何按钮。
+
+| 等多久 | 能用什么 |
+|---|---|
+| 几分钟 | 市场温度、估值、仓位建议、看盘、搜索、云图 |
+| 几小时，后台进行 | 全市场选股、市场广度、因子研究。几千只证券要逐只取历史日线，可以暂停，重启后接着来 |
+
+想确认程序正常，运行 `docker exec maitu /usr/local/bin/mt healthcheck`，或者看 `http://127.0.0.1:8080/healthz` 有没有响应。
+
+> **设置口令之前，不要把端口开放到公网。** 上面的命令只允许本机访问。程序装在远程服务器上时，先在自己电脑上运行 `ssh -L 8080:127.0.0.1:8080 用户名@服务器`，再打开同一个地址。
+
+<details>
+<summary><b>不用 Docker：直接运行单个程序文件</b></summary>
+
+从 [Releases](https://github.com/maitu-labs/maitu/releases) 下载对应系统的压缩包（Linux、Windows、Apple 芯片的 macOS）和 `SHA256SUMS.txt`，核对后解压运行。以 Linux 为例：
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar -xzf mt_*_linux_amd64.tar.gz
 ./mt serve
 ```
 
-启动后浏览器访问 `http://127.0.0.1:8080`：
-1. 首次打开会引导设置管理员口令（bcrypt 哈希保存在 `data/mt.db`）；
-2. 进入首页即可一键同步核心市场数据，或在「数据同步」页同步全市场行情、通达信板块、事件日历与交易日历；
-3. 进入 **系统设置 → AI 投研配置** 选择模型预设并填入 API Key，点「测试连接」并保存即可启用全站 AI 副驾。
+浏览器打开 <http://127.0.0.1:8080>。在本机直接访问不需要初始化令牌。数据存在当前目录的 `data/` 里。
 
-### 2. Docker 运行
+</details>
+
+<details>
+<summary><b>用 Docker Compose</b></summary>
+
+仓库里的 [docker-compose.yml](docker-compose.yml) 可以直接用，步骤见[部署说明第 1 节](docs/deploy.md#1-docker-compose推荐)。
+
+</details>
+
+## 能做什么
+
+| 页面 | 用来干什么 |
+|---|---|
+| **今日** | 一屏看完今天的市场：指数、市场温度、参考仓位、自选股里谁有情况、行业涨跌、重要资讯 |
+| **A 股看盘** | 日线、分钟线、实时分时、五档和逐笔；K 线旁边有估值、资金流、筹码分布、研报、公告、龙虎榜；可以设价格告警 |
+| **云图** | 全市场一张图，面积是市值，颜色是涨跌，从行业点到个股 |
+| **选股** | 按价格、涨跌幅、市值、估值、质量、红利、动量等条件筛全市场，可以只看某个板块，也可以用一句话描述条件；能看这组条件过去的表现 |
+| **资讯** | 汇总十来个快讯和公告来源，相同的新闻合并，按重要程度弹出；带业绩预告、解禁、增减持日历 |
+| **策略** | 内置 13 条策略，也可以自己建，或者写一句话生成。每条都能回测，并做防止“只在历史上好看”的体检。回测成绩和上线以来的真实成绩分开显示 |
+| **持仓** ＊ | A 股模拟盘：按 T+1、整手、佣金、印花税撮合，一个账户可以同时跟踪多条策略，下单前强制过风控，有一键暂停 |
+| **研究** | 指数估值、因子研究、研究笔记 ＊ |
+| **美股**（装插件后出现） | 美股报价、分时、日 K、估值、财报日和价格告警。只做行情和描述，不给买入信号 |
+| **加密** ＊ | 币安、OKX 的现货与永续行情、资金费率、持仓量；Polymarket 预测市场的行情和模拟交易 |
+| **AI 助手**（填了模型才用） | 解释今天发生了什么、诊断个股、挑策略的毛病。只能读数据，不能下单，也不能改设置 |
+
+带 ＊ 的默认关闭，在“系统设置 → 功能模块”里打开。
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/watch.png" alt="A 股看盘页：左边选股票，中间看图，右边看五档和逐笔"><br>A 股看盘</td>
+<td width="50%"><img src="docs/images/cloud.png" alt="云图：面积是市值，颜色是涨跌"><br>云图</td>
+</tr>
+<tr>
+<td><img src="docs/images/strategy.png" alt="策略库：每条策略分开写回测和上线以来的成绩"><br>策略库</td>
+<td><img src="docs/images/portfolio.png" alt="持仓页：名为“演示账户”的模拟盘"><br>模拟盘（演示账户）</td>
+</tr>
+</table>
+
+**关于“市场温度”。** 它用沪深 300 的股债利差（股票收益率减去国债收益率）判断贵不贵，再用成交、融资、市场广度和涨跌强弱判断冷热。公式和当天每一步的数字都能在页面上点开看。算法与回测见 [docs/design.md](docs/design.md)。
+
+**关于策略提案的时间。** 用到市场温度的策略，要等当天全市场数据算齐才出提案：默认 17:30 开始同步，我们的测试机上大约要再等 20 分钟，网络和机器不同会有差别。只看估值或均线的策略会早一些。到 22:00 数据仍不齐，当天就不出，页面会写明缺什么。
+
+## 配置
+
+日常设置都在网页右上角 **⚙ → 系统设置** 里改，存在本地数据库，不需要配置文件。最常用的几项：
+
+| 要做的事 | 在哪里改 |
+|---|---|
+| 接入 AI 模型 | 系统设置 → AI：填接口地址、模型名和密钥。支持任何兼容 OpenAI 接口的服务，默认关闭 |
+| 把提醒推送到手机 | 系统设置 → 通知：添加钉钉、飞书、企业微信或 Telegram 机器人 |
+| 改每天自动同步的时间 | 系统设置 → 数据与同步：默认交易日 17:30 开始，22:00 截止 |
+| 访问境外数据源、Telegram | 系统设置 → 网络：填海外出站代理。A 股数据始终直连，不走代理 |
+| 用域名访问 | 设环境变量 `MT_ALLOWED_HOSTS=你的域名`，并在前面放一个带 HTTPS 的反向代理，做法见[部署说明第 2 节](docs/deploy.md#2-caddy-反代自动-https) |
+| 关掉用不到的页面 | 系统设置 → 功能模块 |
+| 备份个人数据 | 系统设置 → 存储与备份；要备份行情数据，见下面的“升级与备份” |
+
+全部环境变量、启动参数和高级选项见 [docs/configuration.md](docs/configuration.md)。
+
+## 插件
+
+默认一个都不装。在 **⚙ → 插件** 里安装，安装包有签名和校验，可以升级，也可以切回上一个版本。
+
+| 官方插件 | 作用 | 要准备什么 |
+|---|---|---|
+| `us-market` | 美股行情 | 不需要账号。数据来自免费公开接口，可能有延迟 |
+| `ths-finance` | 同花顺金融数据：涨停、炸板、异动原因 | 自己向同花顺申请 Key |
+
+源码在 [maitu-labs/maitu-plugins](https://github.com/maitu-labs/maitu-plugins)。想自己写插件，看[插件协议](docs/plugin-protocol.md)。
+
+> 插件是会在你机器上运行的程序。只安装你信任的来源。
+
+## 升级与备份
+
+升级时程序会自动转换数据，**之后旧版本可能拒绝打开这份数据**，所以先备份。在快速开始建的 `maitu` 目录里：
 
 ```bash
-docker compose up -d
+docker stop maitu && sudo cp -a data "data-backup-$(date +%Y%m%d)"
+docker pull ghcr.io/maitu-labs/maitu:latest && docker rm maitu
+docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
 ```
 
-默认只在宿主机 `127.0.0.1:8080` 上提供服务，数据持久化至 `./data`；镜像为 `CGO_ENABLED=0` 构建，使用 SQLite 回退引擎（见上文能力差异）。**首次初始化管理员口令前，不要把端口暴露到公网**。如需远程访问，请走 Tailscale 等内网通道，或用反代域名访问并设置 `MT_ALLOWED_HOSTS`、启用 `-trust-proxy`（详见 [部署指南](docs/deploy.md)，经 Cloudflare Tunnel 暴露见其第 2.1 节）。
+备份里有你的 AI 密钥和机器人地址，存到别处之前先加密。反向代理、HTTPS、自动备份、恢复步骤见[部署说明](docs/deploy.md)。
 
-### 3. 常用命令行速查
+## 接入外部 AI 工具（MCP）
 
-```bash
-mt serve [-db data/mt.db] [-listen 127.0.0.1:8080] [-schedule=true] [-news=auto]
-mt sync [-db data/mt.db]                 # 一次性同步核心指标与行情
-mt calendar sync [-db data/mt.db]        # 同步深交所官方交易日历
-mt tdx boards-sync [-db data/mt.db]      # 同步通达信行业/概念板块
-mt tdx pack-sync [-db data/mt.db]        # 拉取通达信官网盘后全市场日线包
-mt valuation [-db data/mt.db] [-full]    # 补齐个股估值（通达信股本与专业财务数据 × 本地日线，见 docs/valuation.md）
-mt news fetch [-db data/mt.db]           # 执行一轮实时快讯抓取
-mt crypto perp-sync [-db data/mt.db]     # 同步加密永续 K 线 / 资金费率 / OI / 多空比
-mt mcp [-db data/mt.db]                  # 以标准 stdio MCP Server 模式运行只读投研工具
-mt mcp -remote https://host/api/mcp -token-file <path>  # 远程只读 MCP：stdio 转发到服务器，不打开本地数据库
-mt doctor [-db data/mt.db] [-json] [-offline]  # 只读诊断：三库文件与引擎格式、代理设置、各免费上游一次轻量探测；全部健康退出码 0
-mt probe realtime [-focus 600519] [-out report.json]  # 只读实测（交易时段手动运行）：通达信与腾讯批量报价、分时、逐笔、排序行情、MAC 异动与板块的耗时与字段，不打开数据库
-```
-
-### 4. 接入外部 AI 客户端（MCP）
-
-在 Claude Code、Antigravity 或 Cursor 的 MCP 配置中加入：
+Claude Code、Cursor 等支持 MCP 的工具可以直接查询本地数据，一共 19 个工具，全部只读。用单文件程序时：
 
 ```json
 {
   "mcpServers": {
-    "market-thermometer": {
-      "command": "/path/to/mt",
-      "args": ["mcp", "-db", "/path/to/data/mt.db"]
-    }
+    "maitu": { "command": "/path/to/mt", "args": ["mcp", "-db", "/path/to/data/mt.db"] }
   }
 }
 ```
 
-> **提示**：由于 DuckDB 文件锁限制，在 `CGO_ENABLED=1` 模式下，`mt mcp` 暂不支持与正在运行的 `mt serve` 同时打开同一个数据库目录；建议停止 `mt serve` 后调用或指向只读副本（设置页「AI 投研配置 → MCP 外部客户端接入」也提供一键复制配置）。
+程序在服务器上、AI 工具在自己电脑上时，在“系统设置 → AI”里签发一个只读令牌，按 [docs/mcp-remote.md](docs/mcp-remote.md) 配置。注意其中两个工具会返回你的持仓和笔记。
 
-**远程模式**：数据在服务器上、AI 客户端在另一台电脑上时，在服务器设置页签发只读 Bearer 令牌（需再输口令，只显示一次，可吊销），然后在客户端电脑运行 `mt mcp -remote https://<服务器>/api/mcp -token-file <令牌文件>`。远程模式不打开任何本地数据库，也就没有上面的文件锁问题。注意 `get_portfolio_and_sim` 与 `search_research_notes` 会返回持仓、模拟盘和研究笔记等私人数据。详见 [docs/mcp-remote.md](docs/mcp-remote.md)。
+## 架构
 
----
+整个程序是一个 Go 编译出来的文件，网页也在里面。数据存在三个本地文件里，除此之外不依赖别的服务。
 
-## 开发与测试
-
-本地只做编译检查，完整测试由 CI（`.github/workflows/ci.yml`）在 PR 上执行，协作规则见 [AGENTS.md](AGENTS.md)。
-
-```bash
-# 本地门禁：格式、编译与静态检查
-gofmt -l ./cmd ./internal
-go build ./...
-go vet ./...
-pnpm --dir web typecheck
-
-# 完整门禁（CI 执行，也可在本地按需手动运行）
-CGO_ENABLED=0 go test -count=1 ./...
-CGO_ENABLED=1 go test -race -count=1 ./...
-pnpm --dir web test
-pnpm --dir web lint
-pnpm --dir web build
+```mermaid
+flowchart LR
+    Src["公开数据源<br/>行情 · 指数 · 公告 · 资讯"] --> Jobs
+    Plugin["插件（独立进程，可选）<br/>美股 · 同花顺"] --> Jobs
+    subgraph mt["mt（单个程序）"]
+        Jobs["定时同步<br/>实时行情 · 告警"] --> DB[("本地数据库<br/>mt.db · market.duckdb · tick.duckdb")]
+        DB --> Calc["计算<br/>温度 · 选股 · 回测 · 模拟盘与风控"]
+        Calc --> Web["网页与接口"]
+    end
+    Web --> Browser["浏览器"]
+    Web --> MCP["AI 工具（MCP，只读）"]
+    Web -. "填了模型才用" .-> LLM["你自己的 AI 模型服务"]
 ```
 
----
+代码怎么组织见 [docs/architecture.md](docs/architecture.md)。
 
-## 文档索引
+## 常见问题
 
-- [架构与温度计模型设计](docs/design.md) — 估值层 ERP、四维择时模型与历史回测基线
-- [部署与运维指南](docs/deploy.md) — Docker Compose（推荐）、Caddy HTTPS 反代、备份与二进制 + systemd 备选方式；第 9 节是插件的安装、升级、回滚、签名与排障
-- [A 股模拟盘口径说明](docs/sim.md) — 撮合规则、除权折算、成本与核心风控
-- [个股估值口径](docs/valuation.md) — 总市值、PE(TTM)、PB、股息率的免费数据来源、点时口径与实测误差
-- [A 股盘中行情引擎](docs/quote-engine.md) — 通达信主腾讯备、焦点 1.5 秒、分时与当前 K 服务端合成、逐笔增量、SSE 主题与节流、配置与实测
-- [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议 v1 / v2：握手、错误码、`health.check`、`market_source` 与 `dataset_source`；方法与字段以 [JSON Schema](docs/plugin-protocol/schema/README.md) 为准。官方插件、Go SDK 与插件模板在 [market-thermometer-plugins](https://github.com/mistquay/market-thermometer-plugins)
-- [外部数据导入格式](docs/import.md) — 自定义 CSV 日线与事件导入说明
-- [Polymarket 模块文档](docs/polymarket.md) — 盘口采集、公允定价、评估回放与套利监控
-- [交易时段实时链路实测](docs/realtime-probe.md) — 行情源耗时、批量上限、快照新鲜度与 SSE 推送延迟，行情引擎选源与定频的依据
-- [平台演进路线图](docs/roadmap.md) — 核心与插件边界、交易安全红线与各阶段演进记录
-- [产品体验评审](docs/ux-review/README.md) — 评审人设、评分维度、场景 S1–S25 与历次报告
+**首页没有温度或仓位建议。** 首次启动要等几分钟。之后还没有，点首页上的“补齐”，或到 ⚙ → 数据健康看是哪一项没取到。中证指数官网会拦截一部分服务器的 IP，这时沪深 300 市盈率取不到，程序会明确写“缺沪深300 市盈率”，不会用别的数顶替。
 
----
+**提示被限流，或者某个来源取不到。** 数据来自免费公开接口，请求多了会被对方临时限制。程序会自动放慢、换备用来源、过一会儿再试，一般不用处理。不要反复点同步。
 
-## 开源致谢
+**选股页说数据不足。** 全市场日线还没取完，进度在首页和数据健康页。
 
-- 公开 A 股数据源接口规范（通达信盘后包、深交所官方日历、财联社电报本地签名、巨潮公告、事件驱动日历、研报/互动问答/龙虎榜/宏观利率以及本地筹码分布 CYQ 算法）参考自 [simonlin1212/a-stock-data](https://github.com/simonlin1212/a-stock-data)（Apache-2.0 License），特此致谢。
-- 感谢 [bensema/gotdx](https://github.com/bensema/gotdx)、[duckdb/duckdb-go](https://github.com/duckdb/duckdb-go)、[modernc.org/sqlite](https://gitlab.com/cznic/sqlite)、[Apache ECharts](https://echarts.apache.org/) 与 [Lightweight Charts](https://github.com/tradingview/lightweight-charts) 等优秀开源项目。
+**忘了口令。** 重新设一个就行，其他数据不受影响。设好新口令后，所有设备上原来的登录都会失效，要用新口令重新登录。
 
-## 免责声明
+<details>
+<summary>Docker 安装：重设口令的步骤</summary>
 
-本项目仅用于个人量化投研、数据可视化与技术学习，**不构成任何投资建议**。系统默认仅提供只读分析与模拟盘验证，不包含实盘自动下单能力；任何基于本项目数据或模型做出的投资决策，风险由使用者自行承担。
+在快速开始建的 `maitu` 目录里依次运行。镜像里没有 `sqlite3`，要装在宿主机上（Debian、Ubuntu：`sudo apt install sqlite3`）。
+
+```bash
+docker stop maitu
+mkdir -p mt-db-backup && sudo cp -a data/mt.db* mt-db-backup/
+sudo sqlite3 data/mt.db "DELETE FROM app_config WHERE key = 'auth';"
+docker start maitu
+sleep 5; sudo cat data/setup-token
+```
+
+最后一行打印新的初始化令牌。打开网页，填上令牌，设置新口令（至少 10 位）。确认能登录后，可以删掉 `mt-db-backup`。
+
+</details>
+
+<details>
+<summary>单文件程序：重设口令的步骤</summary>
+
+1. 停掉正在运行的 `mt`（在它的窗口里按 Ctrl+C）。
+2. 在程序所在的目录里运行下面两行。没有 `sqlite3` 的话先装上，Windows 可以从 [sqlite.org](https://www.sqlite.org/download.html) 下载命令行工具；Windows 上备份直接在文件管理器里复制 `data` 文件夹里的 `mt.db`。
+
+   ```bash
+   mkdir -p mt-db-backup && cp data/mt.db* mt-db-backup/
+   sqlite3 data/mt.db "DELETE FROM app_config WHERE key = 'auth';"
+   ```
+
+3. 重新运行 `./mt serve`，在本机打开 <http://127.0.0.1:8080>，直接设置新口令，不需要令牌。
+
+</details>
+
+**能用来实盘交易吗？** 不能。没有接任何券商，所有下单都是模拟。
+
+**有问题或建议去哪里说？** 点 ⚙ 菜单底部的“反馈问题”，会打开 GitHub 的填写页面，需要 GitHub 账号。只自动带上版本号，其他内容由你自己写。那里的内容是公开的，不要写口令、密钥和真实持仓。
+
+**数据会传到外面吗？** 程序没有统计和上报。它只会访问数据源、你自己配置的 AI 服务和机器人，以及检查和安装插件时访问 GitHub。用 AI 时，相关的行情、资讯和你的持仓、笔记可能会作为上下文发给那个 AI 服务。
+
+**macOS 或 Windows 上能用 Docker 跑吗？** 应该可以用 Docker Desktop，**但我们没有实测过**。照快速开始做，跳过 `chown` 那一步，令牌直接打开 `data/setup-token` 看。遇到问题欢迎反馈。
+
+## 数据来源与使用条款
+
+| 来源 | 用来取什么 |
+|---|---|
+| 通达信 | A 股与场内基金的清单、日线、分钟线、实时行情、板块、财务数据 |
+| 腾讯财经 | A 股实时报价和日线的备用来源 |
+| 中证指数 | 指数点位、市盈率、成交额 |
+| 东方财富 | 国债收益率、融资融券、基金净值、财报与分红、公告、快讯、研报、龙虎榜 |
+| 巨潮资讯、深交所、上交所 | 公告、投资者问答、交易日历 |
+| 中国人民银行、国家统计局、中债 | 社融、LPR、PMI、收益率曲线 |
+| 财联社、新浪、华尔街见闻、同花顺、CoinDesk、Cointelegraph | 快讯（金十可选，默认关闭） |
+| Yahoo Finance | 境外指数；美股插件的行情 |
+| 币安、OKX、Polymarket | 加密货币与预测市场行情 |
+| 同花顺金融数据（插件） | 涨停、异动原因等，需要自己的 Key |
+
+使用前请了解：
+
+- 这些大多是公开网页或客户端在用的接口，**不是数据方正式承诺提供的服务**，随时可能变化、限流或失效，数据也可能延迟或出错。
+- 本项目只在你的机器上抓取和计算，**不转发、不分发任何数据**，也不附带数据。
+- 各来源的数据归其权利人所有。请自行遵守它们的使用条款和访问频率限制；用于商业用途前，请先取得数据方的授权。
+- 代码里保留了对第三方闭源软件 `stockdb` 的兼容。本项目不提供、不启动它，没有它不影响使用。
+
+## 不构成投资建议
+
+本项目只用于个人研究和技术学习。页面上的温度、仓位、信号、回测结果和 AI 生成的内容**都不是投资建议**，也不保证准确。历史回测不代表未来收益。根据本项目做出的任何投资决定，风险由你自己承担。
+
+## 参与开发
+
+提问题和改代码前请看 [CONTRIBUTING.md](CONTRIBUTING.md)。发现安全漏洞请按 [SECURITY.md](SECURITY.md) 私下报告，不要发公开 issue。
+
+## 许可证
+
+Copyright © 2026 Maitu Labs。本仓库的代码按 [GNU AGPL-3.0](LICENSE) 发布，仅此版本（`AGPL-3.0-only`）。简单说：
+
+- 可以自由使用、修改和分发，自己用不需要公开任何东西。
+- **如果你改了代码，并且让别人通过网络使用它，就必须向这些用户公开你修改后的源码。** 界面 ⚙ 菜单底部有“源码”链接，改过的版本请把它指向你自己的仓库（`web/src/sourceLink.ts`）。
+
+写插件不受上面的限制：[官方插件仓库](https://github.com/maitu-labs/maitu-plugins)和其中的 SDK 按 MIT 发布，本仓库的[插件协议](docs/plugin-protocol.md)（正文和 [Schema](docs/plugin-protocol/LICENSE-MIT)）与[插件示例](examples/plugins/LICENSE-MIT)也可以按 MIT 使用。发布产物里包含的第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
+
+感谢 [gotdx](https://github.com/bensema/gotdx)、[a-stock-data](https://github.com/simonlin1212/a-stock-data)、[DuckDB](https://duckdb.org/)、[modernc.org/sqlite](https://gitlab.com/cznic/sqlite)、[Apache ECharts](https://echarts.apache.org/)、[TradingView Lightweight Charts](https://www.tradingview.com/)，以及清单里的其他项目。

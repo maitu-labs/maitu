@@ -16,12 +16,13 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // newCloudTestServer 起一个带假全市场扫描（fakeCloudScan）、不联网的服务，供 v4 P6 的云图测试用。
 func newCloudTestServer(t *testing.T) (*Server, *store.Store, http.Handler, []*http.Cookie) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "cloud-p6.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cloud-p6.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // ---- P9-A4：singleflight 取代持锁扫库，等待方可响应 ctx.Done() ----
@@ -60,7 +61,7 @@ func TestSharedLoadDetachesLeaderCancelAndReturnsOnWaiterCancel(t *testing.T) {
 }
 
 func TestLoadScreenerWaiterHonorsContextWhileBuilding(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "s.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestLoadScreenerWaiterHonorsContextWhileBuilding(t *testing.T) {
 }
 
 func TestLoadScreenerInvalidationDropsInFlightResult(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "s.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestLoadScreenerInvalidationDropsInFlightResult(t *testing.T) {
 
 // 失效操作等待投研写锁（清理持久化快照）期间，不得持有缓存锁拖住读请求。
 func TestInvalidateScreenerCacheDoesNotBlockReaders(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "s.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

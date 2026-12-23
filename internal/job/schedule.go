@@ -642,6 +642,8 @@ func (s *Scheduler) tick(ctx context.Context) {
 		return
 	case err != nil:
 		s.logf("调度：推送出错（已到截止时间，不再重试）：%v", err)
+	case len(rep.Retrying) > 0:
+		s.logf("调度：已推送 %d 条，%d 条没发出去、正在重试：%v", len(rep.Sent), len(rep.Retrying), rep.Retrying)
 	case len(rep.Sent) > 0:
 		s.logf("调度：已推送 %d 条：%v", len(rep.Sent), rep.Sent)
 	case rep.Skipped != "":

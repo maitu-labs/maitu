@@ -223,7 +223,7 @@ export function aiStatusText(resp: AIConfigResp | null | undefined): string {
 /** mcpServers JSON 片段（Antigravity / Cursor / Claude Desktop 通用格式）。 */
 export function mcpServersJSON(resp: AIToolsResp | null | undefined): string {
   if (!resp) return ''
-  const name = resp.serverName || 'market-thermometer'
+  const name = resp.serverName || 'maitu'
   return JSON.stringify({ mcpServers: { [name]: { command: resp.command, args: resp.args ?? [] } } }, null, 2)
 }
 
@@ -232,7 +232,7 @@ const shellQuote = (value: string) => (/^[A-Za-z0-9_./:\-]+$/.test(value) ? valu
 /** Claude Code 一行添加命令。 */
 export function claudeCodeCommand(resp: AIToolsResp | null | undefined): string {
   if (!resp) return ''
-  const name = resp.serverName || 'market-thermometer'
+  const name = resp.serverName || 'maitu'
   return ['claude', 'mcp', 'add', name, '--', resp.command, ...(resp.args ?? [])].map(shellQuote).join(' ')
 }
 

@@ -25,7 +25,7 @@ test('停牌：报价头写“停牌”，复牌后恢复', () => {
   assert.equal(snap.halted, true)
   assert.deepEqual(statusView(snap, 'connected', now, '2026-12-22'), { tone: 'closed', text: '停牌', detail: '' })
   assert.equal(statusView({ ...snap, trading: false, feed: 'closed' }, 'connected', now, '2026-12-22').text, '停牌', '收盘后也写停牌')
-  const back = mergeQuote(snap, { kind: 'stock', code: '603360', halted: false, price: 14, seq: 6, recvAt: 1900 }, now, true)
+  const back = mergeQuote(snap, { kind: 'stock', code: '603360', halted: false, price: 14, open: 13.5, volume: 100, seq: 6, recvAt: 1900 }, now, true)
   assert.match(statusView(back, 'connected', now, '2026-12-22').text, /^交易中/, '增量推送能把停牌改回来')
 })
 
@@ -45,7 +45,7 @@ const list = (items, props = {}) => ReactDOMServer.renderToStaticMarkup(h(WatchL
 
 test('左栏：停牌的行写“停牌”；没有推送名额的行照样有价格和涨跌（P2-16）', () => {
   quoteStore.apply({ ...halted, full: true }, 1000)
-  quoteStore.apply({ ...halted, code: '600036', name: '招商银行', price: 41.2, preClose: 40, halted: false, seq: 0, full: true }, 1000)
+  quoteStore.apply({ ...halted, code: '600036', name: '招商银行', price: 41.2, preClose: 40, open: 40.5, volume: 100, halted: false, seq: 0, full: true }, 1000)
   const html = list([{ kind: 'stock', code: '603360', name: '百傲化学' }, { kind: 'stock', code: '600036', name: '招商银行' }], { liveKeys: new Set() })
   assert.match(html, /停牌/)
   assert.doesNotMatch(html, /0\.00%/)

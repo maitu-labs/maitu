@@ -14,6 +14,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestSimFollowProposalsDeduplicateAndApprovalIsAtomic(t *testing.T) {
@@ -122,7 +123,7 @@ func simFollowFixture(t *testing.T) (*Runner, time.Time, int64) {
 	t.Helper()
 	ctx := t.Context()
 	now := time.Date(2026, 12, 1, 18, 0, 0, 0, ds.Shanghai)
-	st, err := store.Open(filepath.Join(t.TempDir(), "sim-follow.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "sim-follow.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

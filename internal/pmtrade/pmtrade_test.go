@@ -12,6 +12,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/pmsim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type fakeSrc struct{ book ds.Book }
@@ -56,7 +57,7 @@ func TestConcurrentBrokersRespectAccountLimits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			st, err := store.Open(filepath.Join(t.TempDir(), "orders.db"))
+			st, err := storetest.Open(t, filepath.Join(t.TempDir(), "orders.db"), store.Open)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +125,7 @@ func TestConcurrentBrokersRespectAccountLimits(t *testing.T) {
 
 func TestSimBroker(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "t.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func TestSimBroker(t *testing.T) {
 func TestSimProposalApprovalKeepsOrderAndDecisionTogether(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "proposal.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "proposal.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

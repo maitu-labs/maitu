@@ -77,7 +77,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, setupTokenRequiredMsg)
 		return
 	}
-	pw, ok := newPasswordOK(w, req.Password, "口令长度至少 8 位")
+	pw, ok := newPasswordOK(w, req.Password)
 	if !ok {
 		return
 	}
@@ -102,6 +102,7 @@ func (s *Server) authSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), "auth.setup", "admin", map[string]any{"zeroConfig": true})
 	s.setSessionCookie(w, r, token)
+	s.rememberDevice(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -115,14 +116,14 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	np, ok := newPasswordOK(w, req.NewPassword, "新口令长度至少 8 位")
+	np, ok := newPasswordOK(w, req.NewPassword)
 	if !ok {
 		return
 	}
 	s.authMu.Lock()
 	defer s.authMu.Unlock()
-	// 会话被盗用时，旧口令校验同样可被暴力尝试，与登录共用失败限流。
-	if !s.verifyAdminPassword(w, r, req.OldPassword, reauthText{empty: "请输入当前口令", blocked: reauthPrompt.blocked, wrong: "当前口令不正确", wrongStatus: http.StatusForbidden}) {
+	// 会话被盗用时，旧口令校验同样可被暴力尝试，同样有失败限流。
+	if !s.verifyAdminPassword(w, r, req.OldPassword, reauthText{empty: "请输入当前口令", wrong: "当前口令不正确", wrongStatus: http.StatusForbidden, signedIn: true}) {
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(np), bcrypt.DefaultCost)
@@ -137,6 +138,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), "auth.password", "admin", map[string]any{"changed": true})
 	s.setSessionCookie(w, r, token)
+	s.rememberDevice(w, r) // 旧标识已随改口令全部作废，给当前设备重新发一个
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

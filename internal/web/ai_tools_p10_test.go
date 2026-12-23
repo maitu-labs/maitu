@@ -21,11 +21,12 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func newToolServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "tools.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tools.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestAIToolsEndpointListsReadOnlyToolsAndMCPCommand(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	if resp.ServerName != "market-thermometer" || len(resp.Tools) != len(tools.ReadOnlyToolNames) || resp.Command == "" || len(resp.Args) != 3 || resp.Args[0] != "mcp" || resp.Args[1] != "-db" || !filepath.IsAbs(resp.Args[2]) {
+	if resp.ServerName != "maitu" || len(resp.Tools) != len(tools.ReadOnlyToolNames) || resp.Command == "" || len(resp.Args) != 3 || resp.Args[0] != "mcp" || resp.Args[1] != "-db" || !filepath.IsAbs(resp.Args[2]) {
 		t.Fatalf("resp = %+v", resp)
 	}
 }

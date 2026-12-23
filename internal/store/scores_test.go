@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"market-thermometer/internal/engine"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestSaveParamsKeepsExistingNameAndActivationOnVersionConflict(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "scores.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "scores.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

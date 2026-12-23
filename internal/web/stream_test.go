@@ -17,10 +17,11 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestStreamNewsReceivesCamelCasePayload(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "news-stream.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-stream.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func TestStreamNewsReceivesCamelCasePayload(t *testing.T) {
 }
 
 func TestStreamLiveClosesAfterSessionDeletion(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "stream.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "stream.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestStreamLiveClosesAfterSessionDeletion(t *testing.T) {
 	srv.sessionCheckInterval = 10 * time.Millisecond
 	h := srv.Handler()
 	cookies := testAdminCookies(t, h)
-	if len(cookies) != 1 {
+	if len(cookies) == 0 || cookies[0].Name != sessionCookie {
 		t.Fatalf("login cookies = %d", len(cookies))
 	}
 	ts := httptest.NewServer(h)
@@ -129,7 +130,7 @@ func TestStreamLiveClosesAfterSessionDeletion(t *testing.T) {
 
 // X3：SSE 新主题白名单——crypto:VENUE:MARKET:SYM 合法，非法 venue/market/品种 400，旧主题仍兼容。
 func TestStreamCryptoVenueTopics(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "venue-stream.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "venue-stream.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestStreamCryptoVenueTopics(t *testing.T) {
 
 // X4：强平主题 crypto:liq:VENUE:SYM 白名单——永续启用且品种已配置才放行，否则 400。
 func TestStreamLiquidationTopics(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "liq-stream.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "liq-stream.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

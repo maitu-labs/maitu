@@ -7,11 +7,12 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 func openNewsReadStore(t *testing.T) (*Store, time.Time) {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,11 +7,12 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestPMSignalsBySlugAndOrders(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "test.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

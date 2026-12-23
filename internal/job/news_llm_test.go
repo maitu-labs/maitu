@@ -15,6 +15,7 @@ import (
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeNewsLLMComplete 用 httptest 假模型服务（OpenAI 兼容形状）构造补全函数；
@@ -71,7 +72,7 @@ func fakeNewsLLMComplete(t *testing.T, reply func() string, calls *atomic.Int32,
 
 func newTaggerStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "news-llm.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-llm.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +176,7 @@ func TestNewsTaggerDisabledMakesNoRequest(t *testing.T) {
 // N8：每日上限存库，跨进程重启（重新 Open）不重置；达到上限后不再调用模型。
 func TestNewsTaggerDailyQuotaPersistsAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "quota.db")
-	st, err := store.Open(path)
+	st, err := storetest.Open(t, path, store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,10 +8,11 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestNewsStorageAndRetention(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func TestNewsStorageAndRetention(t *testing.T) {
 }
 
 func TestNewsSaveIsIdempotentAndPreservesClusterImportance(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestNewsSaveIsIdempotentAndPreservesClusterImportance(t *testing.T) {
 }
 
 func TestNewsCompoundCursorAndRetentionDeletesCodes(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func TestNewsCompoundCursorAndRetentionDeletesCodes(t *testing.T) {
 }
 
 func TestNewsSinceOrdersByFirstSeenAndCanCollapseClusters(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestNewsSinceOrdersByFirstSeenAndCanCollapseClusters(t *testing.T) {
 }
 
 func TestNewsCollapseBeforeDeduplicatesBeforeApplyingLimit(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "news-collapse.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-collapse.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestNewsCollapseBeforeDeduplicatesBeforeApplyingLimit(t *testing.T) {
 }
 
 func TestNewsAfterCursorAdvancesWithinSharedFirstSeen(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "news-after.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-after.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +179,7 @@ func TestNewsAfterCursorAdvancesWithinSharedFirstSeen(t *testing.T) {
 }
 
 func TestNewsSinceTSOrdersRecentRowsByTimestamp(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "news-recent-order.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-recent-order.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +197,7 @@ func TestNewsSinceTSOrdersRecentRowsByTimestamp(t *testing.T) {
 }
 
 func TestNewsRetentionProtectsPortfolioCodesForOneYear(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +217,7 @@ func TestNewsRetentionProtectsPortfolioCodesForOneYear(t *testing.T) {
 }
 
 func TestNewsRetentionDeletesProtectedItemsAfterOneYear(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "news-retention-year.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-retention-year.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +237,7 @@ func TestNewsRetentionDeletesProtectedItemsAfterOneYear(t *testing.T) {
 }
 
 func TestNewsWatchedFilterMatchesWatchlistAndPortfolio(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "news-watched.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "news-watched.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +259,7 @@ func TestNewsWatchedFilterMatchesWatchlistAndPortfolio(t *testing.T) {
 }
 
 func TestNewsCodeMigrationNormalizesLegacyPrefixesAndDropsBoards(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +281,7 @@ func TestNewsCodeMigrationNormalizesLegacyPrefixesAndDropsBoards(t *testing.T) {
 }
 
 func TestNewsMigrationNormalizesItemCodesAndDoesNotLeaveInvalidValues(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +310,7 @@ func TestNewsMigrationNormalizesItemCodesAndDoesNotLeaveInvalidValues(t *testing
 
 // N8：KeyNews 时间窗、关联优先排序、同簇主条目与条数上限。
 func TestKeyNewsWindowOrderDedupAndLimit(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "keynews.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "keynews.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +361,7 @@ func TestKeyNewsWindowOrderDedupAndLimit(t *testing.T) {
 
 // N8：LLM 标签列只加列迁移，旧库数据保留，重复迁移幂等。
 func TestNewsLLMColumnsMigrationKeepsLegacyRows(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "legacy-llm.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "legacy-llm.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

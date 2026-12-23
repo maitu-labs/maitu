@@ -10,11 +10,12 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/datasource/tdxpack"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestTDXPackSyncerP10(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "pack.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "pack.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

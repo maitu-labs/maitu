@@ -13,13 +13,14 @@ import (
 	"market-thermometer/internal/pmsim"
 	"market-thermometer/internal/pmtrade"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
 func TestPMProposalApprovalAndSettlementAPI(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(filepath.Join(t.TempDir(), "approval.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "approval.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

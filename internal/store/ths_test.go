@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 func openThsStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "ths.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "ths.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

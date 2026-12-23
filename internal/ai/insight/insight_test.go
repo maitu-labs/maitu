@@ -13,6 +13,7 @@ import (
 	"market-thermometer/internal/ai"
 	"market-thermometer/internal/ai/facts"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type fakeModel struct {
@@ -102,7 +103,7 @@ const goodReply = "## 结论：上涨 3,120 家[F1]，成交 1.71 万亿元[F3]�
 
 func newService(t *testing.T, model *fakeModel, refresh time.Duration) (*Service, *store.Store, *demo) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +364,7 @@ func TestSplitHeadlineAndPoints(t *testing.T) {
 // Kind.Validate：数字核对通过但越界的 AI 输出整段作废，退回规则版并写明原因；通过时照常是 AI 版。
 func TestValidateRejectsOutOfBoundsOutput(t *testing.T) {
 	model := &fakeModel{configured: true, reply: goodReply}
-	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

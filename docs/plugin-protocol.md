@@ -4,11 +4,13 @@
 > 协议有两个版本：**v1**（现有插件，清单不写 `protocolVersion`）和 **v2**（清单写 `protocolVersion: 2`）。v1 插件不用改一行就能继续用；v2 能力全部是“声明了才调用”。
 > **方法、参数与返回值以 JSON Schema 为准**：[`plugin-protocol/schema/`](plugin-protocol/schema/README.md)。主仓库测试会把 Schema 的示例解码进宿主的 Go 结构体（不允许未知字段），插件仓库 CI 比对两边 Schema 的哈希；本文只写 Schema 表达不了的约定（握手、错误码怎么处理、宿主怎么调用、口径）。
 > 安装、升级、回滚、签名与排障见 [deploy.md 第 9 节](deploy.md#9-插件)。
+>
+> **许可**：本文可以按本仓库的 AGPL-3.0 使用，也可以按 [MIT](plugin-protocol/LICENSE-MIT) 使用，任选其一。照着它写插件，不会因此受 AGPL-3.0 约束。
 
 ## 0. 现状与运行环境
 
-- 官方插件在 [`mistquay/market-thermometer-plugins`](https://github.com/mistquay/market-thermometer-plugins)：Go SDK（`sdk/go/mtplugin`，处理握手、错误码、`health.check`、限速）、与本仓库逐字节一致的 Schema（`sdk/schema/`）、新插件模板，以及官方插件 `us-market`（美股行情，`market_source`）、`ths-finance`（同花顺金融数据，`dataset_source` + `stock_source`，要自己申请 Key）、`hello`（联调示例）。写新插件请从那里的模板开始。
-- 官方插件源 `https://mistquay.github.io/market-thermometer-plugins/registry.json` 内置在主程序里，索引带 minisign 签名（见 §1）。默认不装任何插件。
+- 官方插件在 [`maitu-labs/maitu-plugins`](https://github.com/maitu-labs/maitu-plugins)：Go SDK（`sdk/go/mtplugin`，处理握手、错误码、`health.check`、限速）、与本仓库逐字节一致的 Schema（`sdk/schema/`）、新插件模板，以及官方插件 `us-market`（美股行情，`market_source`）、`ths-finance`（同花顺金融数据，`dataset_source` + `stock_source`，要自己申请 Key）、`hello`（联调示例）。写新插件请从那里的模板开始。
+- 官方插件源 `https://maitu-labs.github.io/maitu-plugins/registry.json` 内置在主程序里，索引带 minisign 签名（见 §1）。默认不装任何插件。
 - 本仓库只带单文件 Python SDK `examples/plugins/sdk/mtplugin.py` 和几个 v1 示例（见 §9），用于本机开发。
 - 官方镜像是 distroless（没有 shell、Python、Go）：镜像里**只能运行静态编译的二进制插件**（`CGO_ENABLED=0`）。`runtime: python` 只适合本机运行，官方源不收 Python 插件。
 - 插件只返回数据，入库一律由宿主做。插件**不得**打开 `data/mt.db`、`data/market.duckdb`、`data/tick.duckdb`；自己的缓存只能放在 `data/plugin-cache/<插件名>/`。
@@ -18,11 +20,11 @@
 
 插件源在 Web「系统 → 插件 → 插件源管理」里添加（HTTPS 的 `…/registry.json` 或 Git 仓库），本机目录用 CLI 登记：`mt plugin add-source [-name 名称] <目录>`。官方插件源内置、不可删除。
 
-- **格式**：官方源用 schema 2，完整定义见插件仓库的 [`sdk/schema/registry.schema.json`](https://github.com/mistquay/market-thermometer-plugins/blob/main/sdk/schema/registry.schema.json)。每个插件有 `versions`（从新到旧，官方源最多保留 5 个，每个版本带 `protocolVersion`、`minHostVersion` 和各平台的 `url` + `sha256`），同时平铺最新版本的 `version`、`downloads`；索引带递增的 `serial`。主程序也认只有平铺 `version` + `downloads` 的 schema 1（视为只有一个版本），不认识更高的 schema 时拒绝并提示升级主程序。
+- **格式**：官方源用 schema 2，完整定义见插件仓库的 [`sdk/schema/registry.schema.json`](https://github.com/maitu-labs/maitu-plugins/blob/main/sdk/schema/registry.schema.json)。每个插件有 `versions`（从新到旧，官方源最多保留 5 个，每个版本带 `protocolVersion`、`minHostVersion` 和各平台的 `url` + `sha256`），同时平铺最新版本的 `version`、`downloads`；索引带递增的 `serial`。主程序也认只有平铺 `version` + `downloads` 的 schema 1（视为只有一个版本），不认识更高的 schema 时拒绝并提示升级主程序。
 
   ```json
   {
-    "schema": 2, "id": "official", "name": "market-thermometer 官方插件源", "serial": 6, "updatedAt": "2026-12-17T21:32:55Z",
+    "schema": 2, "id": "official", "name": "脉图官方插件源", "serial": 6, "updatedAt": "2026-12-17T21:32:55Z",
     "plugins": [{
       "id": "market_source/us-market", "name": "us-market", "kind": "market_source", "label": "美股行情",
       "runtime": "binary", "protocolVersion": 2,
@@ -216,7 +218,7 @@ v1 类型（除 `news_source` 外）没有 Schema，字段以宿主代码 `inter
 
 **只加能力，不升协议版本。** 给 `market_source` 加方法时只新增可选能力，已有方法的字段一个都不改，协议版本仍是 2，插件的 `minHostVersion` 不用抬。能力是“声明了才调用”，所以四种搭配都不出错：新主程序配老插件（没声明新能力）→ 宿主不调用，返回“不支持”，对应的块不出现；老主程序配新插件 → 老主程序不认识新能力名（协商只去空、去重、限长，不按名单过滤），不调用，其余照旧。契约测试见 `internal/plugin/ext/market_v8_test.go`。
 
-参数与返回见 [`market_source.schema.json`](plugin-protocol/schema/market_source.schema.json)。`us-market` 的上游路由、延迟判断与代码换算见插件仓库的 [`plugins/us-market/README.md`](https://github.com/mistquay/market-thermometer-plugins/blob/main/plugins/us-market/README.md)。
+参数与返回见 [`market_source.schema.json`](plugin-protocol/schema/market_source.schema.json)。`us-market` 的上游路由、延迟判断与代码换算见插件仓库的 [`plugins/us-market/README.md`](https://github.com/maitu-labs/maitu-plugins/blob/main/plugins/us-market/README.md)。
 
 口径与校验：
 

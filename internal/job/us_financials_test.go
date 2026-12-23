@@ -12,6 +12,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/plugin/ext"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // finFakeSource 是只实现 financials.quarterly 的假插件：resp 按代码给结果或错误，calls 记下每次请求。
@@ -47,7 +48,7 @@ func aaplRows() []ds.MarketFinancial {
 
 func newFinTest(t *testing.T, now *time.Time) (*USFinancials, *finFakeSource, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "fin.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "fin.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

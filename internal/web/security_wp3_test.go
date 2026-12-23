@@ -18,13 +18,14 @@ import (
 	"market-thermometer/internal/config"
 	pmarket "market-thermometer/internal/plugin/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 const wp3SetupToken = "fixture-setup-token"
 
 func wp3Store(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "wp3.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "wp3.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

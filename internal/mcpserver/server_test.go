@@ -58,7 +58,7 @@ func startSession(t *testing.T) *session {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	srv := New(testRegistry(), "market-thermometer", "test")
+	srv := New(testRegistry(), "maitu", "test")
 	done := make(chan error, 1)
 	go func() {
 		done <- srv.Serve(t.Context(), inR, outW)
@@ -111,7 +111,7 @@ func TestStdioProtocolEndToEnd(t *testing.T) {
 		Instructions    string         `json:"instructions"`
 	}
 	_ = json.Unmarshal(r.Result, &init)
-	if string(r.ID) != "1" || init.ProtocolVersion != "2025-03-26" || init.Capabilities["tools"] == nil || init.ServerInfo["name"] != "market-thermometer" || !strings.Contains(init.Instructions, "只读") {
+	if string(r.ID) != "1" || init.ProtocolVersion != "2025-03-26" || init.Capabilities["tools"] == nil || init.ServerInfo["name"] != "maitu" || !strings.Contains(init.Instructions, "只读") {
 		t.Fatalf("initialize = %s", r.Result)
 	}
 	s.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`) // 通知：不回复

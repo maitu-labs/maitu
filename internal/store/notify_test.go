@@ -45,9 +45,6 @@ func TestNotifyLogAndSettings(t *testing.T) {
 	if sent, _ := s.NotifySent(ctx, "k"); !sent {
 		t.Fatal("not marked sent")
 	}
-	if logs, err := s.RecentNotifyLogs(ctx, 10); err != nil || len(logs) != 1 || logs[0].Title != "t" {
-		t.Fatalf("logs: %v %v", logs, err)
-	}
 	if v, err := s.Setting(ctx, "notify.signals"); err != nil || v != "" {
 		t.Fatalf("default setting: %q %v", v, err)
 	}
@@ -72,5 +69,59 @@ func TestSaveStockExtKeepsValuation(t *testing.T) {
 	got, err := s.StockExt(ctx, "600000")
 	if err != nil || len(got) != 1 || got[0].High != 2.5 || got[0].PETTM == nil || *got[0].PETTM != 6.89 {
 		t.Fatalf("ext: %+v %v", got, err)
+	}
+}
+
+// 升级时把旧发送记录搬过来；去重仍认旧记录；等待重试的算“已在发”，放弃的不算。
+func TestNotifyDeliveryStore(t *testing.T) {
+	s, ctx, now := openTemp(t), context.Background(), time.Now()
+	if err := s.LogNotify(ctx, NotifyLog{Key: "old", Title: "旧记录", Result: "群：成功"}, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.importNotifyLog(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.RecentDeliveries(ctx, 10, now)
+	if err != nil || len(rows) != 1 || rows[0].Title != "旧记录" || rows[0].Status != DeliverySent || rows[0].CreatedAt/1000 != now.Add(-time.Hour).Unix() {
+		t.Fatalf("import: %+v %v", rows, err)
+	}
+	d := NotifyDelivery{Key: "k", Category: "alert", ChannelID: 1, ChannelName: "群", Title: "t", Message: "{}", Status: DeliveryPending, CreatedAt: now.UnixMilli(), NextAt: now.UnixMilli()}
+	row, added, err := s.AddDelivery(ctx, d, false)
+	if err != nil || !added {
+		t.Fatalf("add: %v %v", added, err)
+	}
+	if _, added, err := s.AddDelivery(ctx, d, true); err != nil || added {
+		t.Fatalf("pending row must not restart: %v %v", added, err)
+	}
+	if sent, _ := s.NotifySent(ctx, "k"); !sent {
+		t.Fatal("pending should count as handled")
+	}
+	claimed, err := s.ClaimDelivery(ctx, 1, now, now.Add(time.Minute))
+	if err != nil || claimed.ID != row.ID || claimed.Attempts != 1 {
+		t.Fatalf("claim: %+v %v", claimed, err)
+	}
+	if _, err := s.ClaimDelivery(ctx, 1, now, now.Add(time.Minute)); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("claimed twice: %v", err)
+	}
+	claimed.Status, claimed.Error, claimed.UpdatedAt = DeliveryFailed, "x", now.UnixMilli()
+	if err := s.FinishDelivery(ctx, claimed); err != nil {
+		t.Fatal(err)
+	}
+	if sent, _ := s.NotifySent(ctx, "k"); sent {
+		t.Fatal("failed should not count as sent")
+	}
+	newer := d
+	newer.Key, newer.CreatedAt = "newer", now.Add(time.Minute).UnixMilli()
+	if _, _, err := s.AddDelivery(ctx, newer, false); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.RecentDeliveries(ctx, 1, now.Add(-time.Hour)); err != nil || len(rows) != 2 || rows[0].Key != "newer" || rows[1].Key != "k" {
+		t.Fatalf("recent failure pushed out of the list: %+v %v", rows, err)
+	}
+	if _, added, err := s.AddDelivery(ctx, d, false); err != nil || added {
+		t.Fatalf("failed row restarted without again: %v %v", added, err)
+	}
+	if _, added, err := s.AddDelivery(ctx, d, true); err != nil || !added {
+		t.Fatalf("again: %v %v", added, err)
 	}
 }

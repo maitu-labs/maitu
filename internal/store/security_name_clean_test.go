@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestCleanSecurityName(t *testing.T) {
@@ -46,7 +48,7 @@ func TestSecurityNamesWithoutPadding(t *testing.T) {
 
 // 指数成分、板块成分里缺名称的证券也交给后台补名，不只看自选和在市清单。
 func TestMissingNameCodesIncludesMembers(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

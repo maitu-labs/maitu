@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // fakeHomeCloud 换上假扫描客户端与假指数报价，并阻止后台扫描循环启动（测试里用 seedHomeCloud 手动扫）。
@@ -48,7 +49,7 @@ func seedHomeCloud(t *testing.T, srv *Server, st *store.Store) {
 // v4 P2：5 个新工具只读——调用前后 mt.db 的 data_version 不变（独立只读连接观察其他连接的提交），输出是完整 JSON 且外部文本被隔离。
 func TestV4ToolsAreReadOnlyAndShaped(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tools.db")
-	st, err := store.Open(path)
+	st, err := storetest.Open(t, path, store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

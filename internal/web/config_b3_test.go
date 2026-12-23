@@ -19,11 +19,12 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func newConfigTestServer(t *testing.T, onReload func(context.Context) error) (http.Handler, *http.Cookie, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "config-b3.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "config-b3.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

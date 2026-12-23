@@ -20,6 +20,7 @@ import (
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/quote"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // ---------------- 纯函数 ----------------
@@ -389,7 +390,7 @@ func TestBuildCryptoMinuteDay(t *testing.T) {
 }
 
 func TestCryptoMinuteDayHandler(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "cmd.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cmd.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

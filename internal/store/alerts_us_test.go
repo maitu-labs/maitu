@@ -3,6 +3,8 @@ package store
 import (
 	"path/filepath"
 	"testing"
+
+	"market-thermometer/internal/store/storetest"
 )
 
 // v8-G4：美股告警的规则校验与触发文案。
@@ -81,7 +83,7 @@ func TestAlertMessageBody(t *testing.T) {
 
 // 改文案之前写进库里的触发记录（代码在前）读出来也是名称在前；复合告警原样。
 func TestPriceAlertLogsOldWording(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "mt.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), Open)
 	if err != nil {
 		t.Fatal(err)
 	}

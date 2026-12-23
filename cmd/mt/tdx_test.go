@@ -12,6 +12,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // countingMAC 只计数并返回错误（列表失败），不真连网络。
@@ -29,7 +30,7 @@ func (c *countingMAC) Close() error { return nil }
 
 // T1：-schedule=false 不启动 TDX 板块同步（不对外请求）；true 时启动并请求。
 func TestServeTDXBoardsFollowsSchedule(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "tdx-serve.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "tdx-serve.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}

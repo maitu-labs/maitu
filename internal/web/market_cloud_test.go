@@ -21,6 +21,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 // ---- 纯函数 ----
@@ -155,7 +156,7 @@ func (fakeCloudScan) IndustryL1Boards() ([]tdx.BoardQuote, error) {
 func (fakeCloudScan) Close() error { return nil }
 
 func TestMarketCloudEndpoints(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "cloud.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "cloud.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,9 +191,15 @@ func TestMarketCloudEndpoints(t *testing.T) {
 	srv.home.market.ScanNow(ctx)
 	// 行业没同步：给出修复动作。
 	resp = getJSON(t, h, cookies, "/api/market/cloud").(map[string]any)
-	if resp["available"] != false || resp["fix"] != "sync.boards" {
+	if resp["available"] != false || resp["fix"] != "sync.boards" || resp["boards"].(map[string]any)["enabled"] != false || !strings.Contains(resp["reason"].(string), "没有启用板块同步") {
 		t.Fatalf("缺行业分类：%v", resp)
 	}
+	srv.opt.Boards = job.NewTDXBoardSyncer(st) // 启用了板块同步、还没开始：写大约要多久，页面据此给“立即同步”
+	resp = getJSON(t, h, cookies, "/api/market/cloud").(map[string]any)
+	if b := resp["boards"].(map[string]any); b["enabled"] != true || b["running"] != false || !strings.Contains(resp["reason"].(string), "同步大约要") {
+		t.Fatalf("还没同步过：%v", resp)
+	}
+	srv.opt.Boards = nil
 	seedCloudBoards(t, st, now)
 	if err := st.SaveNames(ctx, map[string]string{"601398": "工商银行", "600036": "招商银行", "688981": "中芯国际", "300750": "宁德时代"}, now); err != nil {
 		t.Fatal(err)

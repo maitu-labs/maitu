@@ -9,6 +9,7 @@ import (
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 type snapshotStockSource struct {
@@ -28,7 +29,7 @@ func (f *snapshotStockSource) ListStocks(ctx context.Context) ([]ds.Stock, error
 }
 
 func TestStockSyncKeepsSourcesAcrossReload(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "fixture.db"))
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "fixture.db"), store.Open)
 	if err != nil {
 		t.Fatal(err)
 	}
