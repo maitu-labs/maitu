@@ -1,14 +1,18 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
 // storageState 返回三库冷热分层存储统计、高频盘口统计与本地 Parquet 快照列表。
@@ -45,10 +49,40 @@ func (s *Server) storageCleanupBackups(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, report)
 }
 
-// storageCompact 执行三库空间整理（SQLite VACUUM + DuckDB CHECKPOINT）。
+// compactWait：整理超过这么久就先告诉页面“在后台继续”，不让请求一直挂到超时。
+const compactWait = 100 * time.Second
+
+// storageCompact 执行三库空间整理（SQLite VACUUM + DuckDB CHECKPOINT；普通版第一次整理还会改造行情库的存法，全市场数据要十来分钟）。
+// 在后台跑完：页面中途关掉也不白做，程序退出时取消并退回原样。
 func (s *Server) storageCompact(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	rep, err := s.store.CompactStorage(ctx)
+	if !s.compacting.CompareAndSwap(false, true) {
+		writeJSON(w, http.StatusAccepted, map[string]any{"running": true})
+		return
+	}
+	var rep store.CompactReport
+	var err error
+	done := make(chan struct{})
+	if !s.goBackground(func(ctx context.Context) {
+		defer close(done)
+		defer s.compacting.Store(false)
+		rep, err = s.store.CompactStorage(ctx)
+		if err != nil {
+			log.Printf("web: 整理存储失败：%v", err)
+		}
+	}) {
+		s.compacting.Store(false)
+		writeErr(w, http.StatusServiceUnavailable, "服务正在关闭")
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(compactWait):
+		writeJSON(w, http.StatusAccepted, map[string]any{"running": true})
+		return
+	case <-ctx.Done():
+		return
+	}
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

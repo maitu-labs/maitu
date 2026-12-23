@@ -323,7 +323,7 @@ func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label strin
 		if sqliteFallbackSkipTables[t.name] {
 			continue
 		}
-		if _, err := dst.ExecContext(ctx, t.ddl); err != nil {
+		if _, err := dst.ExecContext(ctx, strings.TrimSuffix(t.ddl, withoutRowid)); err != nil { // DuckDB 没有 WITHOUT ROWID
 			return total, fmt.Errorf("建表 %s: %w", t.name, err)
 		}
 		cols, err := sqliteTableColumns(ctx, src, t.name)

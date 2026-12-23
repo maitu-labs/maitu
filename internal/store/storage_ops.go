@@ -35,7 +35,8 @@ func (s *Store) totalStorageBytes() int64 {
 	return fileWithWALSize(s.path) + fileWithWALSize(s.duckPath) + fileWithWALSize(s.tickPath)
 }
 
-// CompactStorage 对 SQLite 元数据库执行 VACUUM + WAL 截断，并对两个 DuckDB 库执行 CHECKPOINT 刷盘合并。
+// CompactStorage 对 SQLite 元数据库执行 VACUUM + WAL 截断，并对两个 DuckDB 库执行 CHECKPOINT 刷盘合并；
+// 普通版的行情库是 SQLite，改成按主键聚簇存放并回收空间（clustered.go），全市场数据要十来分钟，期间可以看、不能写入新行情。
 func (s *Store) CompactStorage(ctx context.Context) (CompactReport, error) {
 	began := time.Now()
 	before := s.totalStorageBytes()
@@ -58,6 +59,11 @@ func (s *Store) CompactStorage(ctx context.Context) (CompactReport, error) {
 		s.tickWriteMu.Unlock()
 		if e2 != nil {
 			return CompactReport{}, fmt.Errorf("tick duckdb checkpoint: %w", e2)
+		}
+	}
+	if AnalyticalEngine != "duckdb" && !isMemoryPath(s.duckPath) {
+		if err := s.compactSQLiteMarket(ctx); err != nil {
+			return CompactReport{}, fmt.Errorf("整理行情库: %w", err)
 		}
 	}
 	after := s.totalStorageBytes()

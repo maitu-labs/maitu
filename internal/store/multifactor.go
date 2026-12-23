@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +31,7 @@ type MultiFactorSource struct {
 	meta    map[string]mfMeta // 股票（含已退市）→ 简称、行业
 	primary map[string]Board  // 股票 → 当前通达信主行业（选股筛选的行业条件与行业内分位用）
 	action  *CorpActions
+	saved   []screen.Filter // 逐期筛选结果要落库的条件（SaveScreens），空表示不落库
 }
 
 type mfMeta struct {
@@ -96,15 +99,71 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 		return nil, err
 	}
 	d := dateInt(date)
-	winStart := dateInt(at.AddDate(0, 0, -130).Format(time.DateOnly)) // 约 85 个交易日，覆盖 60 日动量
-	// 估值取决策日及以前 30 个自然日内最新一条（扩展数据常比日线晚一天入库），成交额取同一窗口（约 20 个交易日）均值
-	amtStart := dateInt(at.AddDate(0, 0, -30).Format(time.DateOnly))
-	// 先读财报截面再开主查询：SQLite 回退模式下分析库只有 1 个连接，持有未关闭的 rows 时再查询会死锁。
 	fundamentals, err := m.s.fundamentalsAt(ctx, date)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := m.s.duckRead.QueryContext(ctx, `
+	var rows []crossRow
+	if duckDialect() {
+		rows, err = m.s.crossRowsSQL(ctx, at)
+	} else {
+		rows, err = m.s.sqliteScan().crossSection(ctx, slices.Sorted(maps.Keys(m.meta)), at)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := []backtest.MFStock{}
+	for _, r := range rows {
+		code, closeV := r.code, r.close
+		meta, ok := m.meta[code]
+		if !ok {
+			continue // 只保留股票（剔除场内基金与未登记代码）
+		}
+		st := backtest.MFStock{Code: code, Name: meta.name, Industry: meta.industry, Traded: r.lastD == d, Close: closeV, AvgAmount: r.amount.Float64}
+		if r.p20.Valid && r.p20.Float64 > 0 {
+			st.Ret20 = new(r.p0/r.p20.Float64 - 1)
+		}
+		if r.p60.Valid && r.p60.Float64 > 0 {
+			st.Ret60 = new(r.p0/r.p60.Float64 - 1)
+		}
+		if r.var20.Valid && r.n20 >= 15 {
+			st.Vol20 = new(math.Sqrt(max(0, r.var20.Float64)*242) * 100)
+		}
+		if r.pe.Valid {
+			st.PE = new(r.pe.Float64)
+		}
+		if r.pb.Valid {
+			st.PB = new(r.pb.Float64)
+		}
+		if f, ok := fundamentals[code]; ok {
+			st.ROE, st.DebtRatio, st.ProfitYoY, st.DivYield = f.ROE, f.DebtRatio, f.ProfitYoY, f.DivYieldTTM
+		}
+		if closeV > 0 {
+			// 与选股器一致：近 12 个月现金分红按送转折算到当日股本口径
+			if cash := m.action.CashTTM(code, date); cash > 0 {
+				st.DivYield = new(cash / closeV * 100)
+			}
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// crossRow 是一只证券在决策日的行情与估值（p20 / p60 是 20 / 60 个交易日前的复权价）。
+type crossRow struct {
+	code                            string
+	lastD, n20                      int
+	close, p0                       float64
+	p20, p60, var20, pe, pb, amount sql.NullFloat64
+}
+
+// crossRowsSQL 用一条查询取全市场截面（DuckDB 版的取法；测试里也用来核对逐只取数的结果）。
+func (s *Store) crossRowsSQL(ctx context.Context, at time.Time) ([]crossRow, error) {
+	d := dateInt(at.Format(time.DateOnly))
+	winStart := dateInt(at.AddDate(0, 0, -130).Format(time.DateOnly)) // 约 85 个交易日，覆盖 60 日动量
+	// 估值取决策日及以前 30 个自然日内最新一条（扩展数据常比日线晚一天入库），成交额取同一窗口（约 20 个交易日）均值
+	amtStart := dateInt(at.AddDate(0, 0, -30).Format(time.DateOnly))
+	rows, err := s.duckRead.QueryContext(ctx, `
 		WITH w AS (
 			SELECT code, d, close,
 			       close * exp(SUM(ln(CASE WHEN mult > 0 THEN mult ELSE 1 END)) OVER (PARTITION BY code ORDER BY d ROWS UNBOUNDED PRECEDING)) AS adj,
@@ -141,45 +200,13 @@ func (m *MultiFactorSource) CrossSection(ctx context.Context, date string) ([]ba
 		return nil, err
 	}
 	defer rows.Close()
-	out := []backtest.MFStock{}
+	var out []crossRow
 	for rows.Next() {
-		var code string
-		var lastD, n20 int
-		var closeV, p0 float64
-		var p20, p60, var20, pe, pb, amount sql.NullFloat64
-		if err := rows.Scan(&code, &lastD, &closeV, &p0, &p20, &p60, &var20, &n20, &pe, &pb, &amount); err != nil {
+		var r crossRow
+		if err := rows.Scan(&r.code, &r.lastD, &r.close, &r.p0, &r.p20, &r.p60, &r.var20, &r.n20, &r.pe, &r.pb, &r.amount); err != nil {
 			return nil, err
 		}
-		meta, ok := m.meta[code]
-		if !ok {
-			continue // 只保留股票（剔除场内基金与未登记代码）
-		}
-		st := backtest.MFStock{Code: code, Name: meta.name, Industry: meta.industry, Traded: lastD == d, Close: closeV, AvgAmount: amount.Float64}
-		if p20.Valid && p20.Float64 > 0 {
-			st.Ret20 = new(p0/p20.Float64 - 1)
-		}
-		if p60.Valid && p60.Float64 > 0 {
-			st.Ret60 = new(p0/p60.Float64 - 1)
-		}
-		if var20.Valid && n20 >= 15 {
-			st.Vol20 = new(math.Sqrt(max(0, var20.Float64)*242) * 100)
-		}
-		if pe.Valid {
-			st.PE = new(pe.Float64)
-		}
-		if pb.Valid {
-			st.PB = new(pb.Float64)
-		}
-		if f, ok := fundamentals[code]; ok {
-			st.ROE, st.DebtRatio, st.ProfitYoY, st.DivYield = f.ROE, f.DebtRatio, f.ProfitYoY, f.DivYieldTTM
-		}
-		if closeV > 0 {
-			// 与选股器一致：近 12 个月现金分红按送转折算到当日股本口径
-			if cash := m.action.CashTTM(code, date); cash > 0 {
-				st.DivYield = new(cash / closeV * 100)
-			}
-		}
-		out = append(out, st)
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }
@@ -196,6 +223,9 @@ func (m *MultiFactorSource) ScreenCodes(ctx context.Context, date string, f scre
 		return nil, err
 	}
 	f.Kind = "stock"
+	if codes, ok, err := m.savedScreen(ctx, date, f); ok || err != nil {
+		return codes, err
+	}
 	var watched map[string]bool
 	if f.Watched {
 		list, err := m.s.StockWatched(ctx)
@@ -211,7 +241,7 @@ func (m *MultiFactorSource) ScreenCodes(ctx context.Context, date string, f scre
 	if err != nil {
 		return nil, err
 	}
-	rows, asOf, err := m.s.BuildScreenerSnapshotAt(ctx, date)
+	rows, asOf, err := m.s.buildScreenerSnapshot(ctx, date, f.PEPctMax != nil || f.PBPctMax != nil)
 	if err != nil {
 		return nil, err
 	}

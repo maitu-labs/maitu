@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { AlertTriangle, CircleSlash, Clock, Hourglass, RotateCw } from 'lucide-react'
 import { cx, hashHref, plainError, type HashHref } from './stateViewsModel'
 import { HoverTip } from './Term'
@@ -220,16 +220,32 @@ export type LoadingStateProps = {
   label?: string
   /** 行内模式：小 Spinner + 文案，用于面板内部的短加载。 */
   inline?: boolean
+  /** 行内模式：等了 3 秒还没好时换成这一句，说明在算什么、大概要多久。 */
+  slowLabel?: string
   className?: string
 }
 
+const SLOW_MS = 3000
+
+/** 等待超过 3 秒后返回 slowLabel，之前返回 label。 */
+function useSlowLabel(label: string, slowLabel?: string) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!slowLabel) return
+    const timer = window.setTimeout(() => setSlow(true), SLOW_MS)
+    return () => window.clearTimeout(timer)
+  }, [slowLabel])
+  return slow && slowLabel ? slowLabel : label
+}
+
 /** 加载状态：默认是骨架屏（参考首页 OverviewSkeleton），inline 时是一行 Spinner + 文案。 */
-export function LoadingState({ rows = 2, label = '正在加载…', inline = false, className = '' }: LoadingStateProps) {
+export function LoadingState({ rows = 2, label = '正在加载…', inline = false, slowLabel, className = '' }: LoadingStateProps) {
+  const text = useSlowLabel(label, inline ? slowLabel : undefined)
   if (inline) {
     return (
       <div className={cx('flex items-center gap-2 text-xs text-[var(--ink-2)]', className)} role="status">
         <Spinner size="sm" />
-        <span>{label}</span>
+        <span>{text}</span>
       </div>
     )
   }

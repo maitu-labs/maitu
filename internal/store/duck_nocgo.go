@@ -33,6 +33,9 @@ func openAnalyticalDB(path string, _ analyticalDB) (*sql.DB, error) {
 	return db, nil
 }
 
+// marketSchema 是新建行情库用的建表语句：两张大表按主键聚簇存放（见 clustered.go）。
+func marketSchema() string { return clusteredSchema(duckSchema) }
+
 // openAnalyticalReadPool 打开行情库 / 盘口库的只读连接池：WAL 模式下读不挡写、写不挡读，一条慢查询也不再占住唯一的连接。
 // 迁移全部做完后才打开；内存库没法跨连接共享，返回 nil，由调用方继续用写连接。
 func openAnalyticalReadPool(path string) (*sql.DB, error) { return openSQLiteReadPool(path) }

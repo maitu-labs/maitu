@@ -151,27 +151,18 @@ func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActio
 	if t, err := time.Parse(time.DateOnly, intDate(fromD)); err == nil {
 		lookbackD = dateInt(t.AddDate(0, 0, -30).Format(time.DateOnly))
 	}
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, mult, COALESCE(prev_close, 0) FROM (
-		SELECT code, d, mult, LAG(close) OVER (PARTITION BY code ORDER BY d) AS prev_close
-		FROM stock_bar WHERE d >= ? AND d <= ?
-	) q WHERE mult > 0 AND ABS(mult - 1) > 1e-9`, lookbackD, toD)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var code string
-		var d int
-		var mult, prev float64
-		if err := rows.Scan(&code, &d, &mult, &prev); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	add := func(code string, d int, mult, prev float64) {
 		if d >= fromD {
 			out.addBarInt(code, d, mult, prev)
 		}
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	var err error
+	if duckDialect() {
+		err = s.multEventsSQL(ctx, lookbackD, toD, add)
+	} else {
+		err = s.sqliteScan().multEvents(ctx, lookbackD, toD, add)
+	}
+	if err != nil {
 		return nil, err
 	}
 	divs, err := s.duckRead.QueryContext(ctx, `SELECT code, ex_date, cash_per_share FROM stock_cash_dividend WHERE ex_date >= ? AND ex_date <= ?`, intDate(fromD), intDate(toD))
@@ -188,4 +179,26 @@ func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActio
 		out.AddDividend(code, ex, cash)
 	}
 	return out, divs.Err()
+}
+
+// multEventsSQL 用一条窗口查询取全市场的除权日与前收（DuckDB 版的取法；测试里也用来核对逐只取数的结果）。
+func (s *Store) multEventsSQL(ctx context.Context, fromD, toD int, add func(code string, d int, mult, prev float64)) error {
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, mult, COALESCE(prev_close, 0) FROM (
+		SELECT code, d, mult, LAG(close) OVER (PARTITION BY code ORDER BY d) AS prev_close
+		FROM stock_bar WHERE d >= ? AND d <= ?
+	) q WHERE mult > 0 AND ABS(mult - 1) > 1e-9`, fromD, toD)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		var d int
+		var mult, prev float64
+		if err := rows.Scan(&code, &d, &mult, &prev); err != nil {
+			return err
+		}
+		add(code, d, mult, prev)
+	}
+	return rows.Err()
 }

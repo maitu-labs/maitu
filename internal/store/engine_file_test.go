@@ -247,7 +247,7 @@ func TestOpenKeepsSQLiteFallbackFileInSQLiteFallback(t *testing.T) {
 
 func seedSQLiteFallbackFiles(t *testing.T, marketPath, tickPath string) {
 	t.Helper()
-	writeSQLiteFallbackFile(t, marketPath, duckSchema,
+	writeSQLiteFallbackFile(t, marketPath, clusteredSchema(duckSchema), // 新建的普通版行情库是聚簇存放的
 		`INSERT INTO stock_bar(code,d,close,mult,source) VALUES ('600000',20260105,10.5,1,'test'),('600000',20260106,10.8,1.1,'test'),('000001',20260105,12,1,'test')`,
 		`INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share) VALUES ('600000','2026-06-01','',0.3)`,
 		`INSERT INTO crypto_bar(symbol,interval,t,open,high,low,close,volume,quote,source) VALUES ('BTCUSDT','1d',1700000000000,1,2,0.5,1.5,10,15,'binance')`,

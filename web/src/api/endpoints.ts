@@ -554,7 +554,7 @@ export const api = {
   cleanupMigrationBackups: (names: string[]) =>
     request<{ deleted: string[]; failed: string[]; bytes: number }>('POST', '/api/storage/cleanup-backups', { names }),
   compactStorage: () =>
-    request<{ report: { beforeBytes: number; afterBytes: number; savedBytes: number; elapsedMs: number }; engineStats: EngineStats }>('POST', '/api/storage/compact'),
+    request<{ running: true } | { running?: undefined; report: { beforeBytes: number; afterBytes: number; savedBytes: number; elapsedMs: number }; engineStats: EngineStats }>('POST', '/api/storage/compact'),
   pruneTickHistory: (keepDays: number) =>
     request<{ deleted: number; engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number } }>('POST', '/api/storage/prune-tick', { keepDays }),
   exportParquetSnapshot: (label = '') =>

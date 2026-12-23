@@ -82,6 +82,10 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
 
   const compact = () => run('compact', async () => {
     const res = await api.compactStorage()
+    if (res.running) {
+      toast.success('数据比较多，正在后台继续整理，要十来分钟。页面照常能看，新行情等整理完再写入')
+      return
+    }
     setEng(res.engineStats)
     toast.success(res.report.savedBytes > 100 * 1024 ? `整理完成，释放 ${formatBytes(res.report.savedBytes)}` : '整理完成，已经没有可回收的空间')
   })

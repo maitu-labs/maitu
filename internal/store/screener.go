@@ -65,6 +65,12 @@ func (s *Store) BuildScreenerSnapshot(ctx context.Context) ([]ScreenerRow, strin
 
 // BuildScreenerSnapshotAt 按指定历史交易日截面（asOfOverride 为空时取最新交易日）构建全市场无未来函数快照。
 func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string) ([]ScreenerRow, string, error) {
+	return s.buildScreenerSnapshot(ctx, asOfOverride, true)
+}
+
+// buildScreenerSnapshot 同 BuildScreenerSnapshotAt；withPct 为 false 时普通版不算近 5 年 PE / PB 分位（占大半时间），
+// 只给筛选条件用不到分位的历史截面用。
+func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, withPct bool) ([]ScreenerRow, string, error) {
 	if asOfOverride == "" {
 		if rows, asOf, ok, err := s.LoadScreenerSnapshot(ctx); err != nil || ok {
 			return rows, asOf, err
@@ -77,14 +83,14 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 	var asOfInt int
 	if asOfOverride != "" {
 		reqD := dateInt(asOfOverride)
-		var snapD sql.NullInt64
-		if err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(d) FROM stock_bar WHERE d <= ?`, reqD).Scan(&snapD); err != nil {
+		snapD, err := s.maxBarDay(ctx, reqD)
+		if err != nil {
 			return nil, "", err
 		}
-		if !snapD.Valid || snapD.Int64 == 0 {
+		if snapD == 0 {
 			return []ScreenerRow{}, asOfOverride, nil
 		}
-		asOfInt = int(snapD.Int64)
+		asOfInt = snapD
 	} else {
 		var maxD sql.NullInt64
 		if err := s.db.QueryRowContext(ctx, `SELECT MAX(last_date) FROM stock_list WHERE delisted=0 AND last_date IS NOT NULL`).Scan(&maxD); err != nil {
@@ -115,14 +121,12 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 		lastD            int
 	}
 	var metas []meta
-	metaIdx := map[string]int{}
 	for rows.Next() {
 		var m meta
 		if err := rows.Scan(&m.code, &m.kind, &m.name, &m.lastD); err != nil {
 			rows.Close()
 			return nil, "", err
 		}
-		metaIdx[m.code] = len(metas)
 		metas = append(metas, m)
 	}
 	rows.Close()
@@ -133,101 +137,16 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 		return []ScreenerRow{}, asOf, nil
 	}
 
-	// 1. 向量化单次扫描：利用窗口函数取每只证券截至 asOfInt 的最新 205 根日线（升序输出供链式复权）
-	type barPt struct {
-		d    int
-		c, m float64
+	codes := make([]string, len(metas))
+	for i, m := range metas {
+		codes[i] = m.code
 	}
-	barsByCode := make(map[string][]barPt, len(metas))
-	barRows, err := s.duckRead.QueryContext(ctx, `
-		SELECT code, d, close, mult FROM (
-			SELECT code, d, close, mult, ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
-			FROM stock_bar WHERE d <= ? AND d >= ?
-		) t WHERE rn <= 205 ORDER BY code, d ASC`, asOfInt, asOfInt-20000) // 205 根日线不到一年；两年下界避免每个历史截面扫全部日线
+	barsByCode, err := s.screenerBars(ctx, codes, asOfInt)
 	if err != nil {
 		return nil, "", err
 	}
-	for barRows.Next() {
-		var code string
-		var bp barPt
-		if err := barRows.Scan(&code, &bp.d, &bp.c, &bp.m); err != nil {
-			barRows.Close()
-			return nil, "", err
-		}
-		if _, ok := metaIdx[code]; ok {
-			barsByCode[code] = append(barsByCode[code], bp)
-		}
-	}
-	barRows.Close()
-	if err := barRows.Err(); err != nil {
-		return nil, "", err
-	}
-
-	// 2. 向量化单次扫描：全市场最新估值/市值/成交额与近 5 年 PE/PB 历史分位计数
-	type extAgg struct {
-		pe, pb, totalMV, amount sql.NullFloat64
-		floatMV, volume         sql.NullFloat64
-		valD, amtD              sql.NullInt64 // 估值、成交各自所在的交易日
-		peLE, peN, pbLE, pbN    int
-	}
-	extByCode := make(map[string]extAgg, len(metas))
-	// 只扫最近两年的扩展行找“最新”（快照本就跳过 45 天没有日线的证券），分位窗口只扫 7 年内且有估值的行：
-	// 全市场估值回填后扩展表有上千万行估值，不加下界时每个历史截面（预设回测每期一次）要多花数秒。
-	recentInt, windowInt := asOfInt-20000, asOfInt-70000
-	extRows, err := s.duckRead.QueryContext(ctx, `
-		WITH codes AS (
-			SELECT DISTINCT code FROM stock_daily_ext WHERE d <= ? AND d >= ?
-		),
-		latest_val AS (
-			SELECT code, d, pe_ttm, pb, total_mv, float_mv,
-			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
-			FROM stock_daily_ext
-			WHERE d <= ? AND d >= ? AND (pe_ttm IS NOT NULL OR pb IS NOT NULL OR total_mv IS NOT NULL)
-		),
-		lv1 AS (
-			SELECT code, d, pe_ttm, pb, total_mv, float_mv FROM latest_val WHERE rn = 1
-		),
-		latest_amt AS (
-			SELECT code, d, amount, volume,
-			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
-			FROM stock_daily_ext
-			WHERE d <= ? AND d >= ? AND amount > 0
-		),
-		la1 AS (
-			SELECT code, d, amount, volume FROM latest_amt WHERE rn = 1
-		),
-		win5y AS (
-			SELECT e.code,
-			       COALESCE(SUM(CASE WHEN e.pe_ttm > 0 AND lv1.pe_ttm > 0 AND e.pe_ttm <= lv1.pe_ttm THEN 1 ELSE 0 END), 0) AS pe_le,
-			       COALESCE(SUM(CASE WHEN e.pe_ttm > 0 THEN 1 ELSE 0 END), 0) AS pe_n,
-			       COALESCE(SUM(CASE WHEN e.pb > 0 AND lv1.pb > 0 AND e.pb <= lv1.pb THEN 1 ELSE 0 END), 0) AS pb_le,
-			       COALESCE(SUM(CASE WHEN e.pb > 0 THEN 1 ELSE 0 END), 0) AS pb_n
-			FROM stock_daily_ext e
-			JOIN lv1 ON lv1.code = e.code
-			WHERE e.d >= ? AND e.d <= ? AND (e.pe_ttm > 0 OR e.pb > 0) AND e.d >= lv1.d - 50000 AND e.d <= lv1.d
-			GROUP BY e.code
-		)
-		SELECT c.code, lv1.pe_ttm, lv1.pb, lv1.total_mv, la1.amount, lv1.float_mv, la1.volume, lv1.d, la1.d,
-		       COALESCE(w.pe_le, 0), COALESCE(w.pe_n, 0), COALESCE(w.pb_le, 0), COALESCE(w.pb_n, 0)
-		FROM codes c
-		LEFT JOIN lv1 ON lv1.code = c.code
-		LEFT JOIN la1 ON la1.code = c.code
-		LEFT JOIN win5y w ON w.code = c.code
-	`, asOfInt, recentInt, asOfInt, recentInt, asOfInt, recentInt, windowInt, asOfInt)
+	extByCode, err := s.screenerExts(ctx, codes, asOfInt, withPct || asOfOverride == "")
 	if err != nil {
-		return nil, "", err
-	}
-	for extRows.Next() {
-		var code string
-		var ea extAgg
-		if err := extRows.Scan(&code, &ea.pe, &ea.pb, &ea.totalMV, &ea.amount, &ea.floatMV, &ea.volume, &ea.valD, &ea.amtD, &ea.peLE, &ea.peN, &ea.pbLE, &ea.pbN); err != nil {
-			extRows.Close()
-			return nil, "", err
-		}
-		extByCode[code] = ea
-	}
-	extRows.Close()
-	if err := extRows.Err(); err != nil {
 		return nil, "", err
 	}
 
@@ -351,6 +270,130 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 		_ = s.saveScreenerSnapshot(ctx, asOf, out, dataVersion)
 	}
 	return out, asOf, nil
+}
+
+// maxBarDay 返回 stock_bar 里不晚于 upTo 的最大交易日；没有时为 0。
+func (s *Store) maxBarDay(ctx context.Context, upTo int) (int, error) {
+	if !duckDialect() {
+		return s.sqliteScan().maxDay(ctx, upTo)
+	}
+	var d sql.NullInt64
+	err := s.duckRead.QueryRowContext(ctx, `SELECT MAX(d) FROM stock_bar WHERE d <= ?`, upTo).Scan(&d)
+	return int(d.Int64), err
+}
+
+// screenerBar 是选股快照用到的一根日线。
+type screenerBar struct {
+	d    int
+	c, m float64
+}
+
+// screenerBars 取每只证券截至 asOf 的最新 205 根日线（升序，供链式复权）。codes 之外的证券可能也在结果里。
+func (s *Store) screenerBars(ctx context.Context, codes []string, asOf int) (map[string][]screenerBar, error) {
+	// 205 根日线不到一年；两年下界避免每个历史截面扫全部日线
+	if !duckDialect() {
+		return s.sqliteScan().recentBars(ctx, codes, asOf-20000, asOf, 205)
+	}
+	return s.screenerBarsSQL(ctx, asOf)
+}
+
+// screenerBarsSQL 用一条窗口查询取全市场（DuckDB 版的取法；测试里也用来核对逐只取数的结果）。
+func (s *Store) screenerBarsSQL(ctx context.Context, asOf int) (map[string][]screenerBar, error) {
+	rows, err := s.duckRead.QueryContext(ctx, `
+		SELECT code, d, close, mult FROM (
+			SELECT code, d, close, mult, ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
+			FROM stock_bar WHERE d <= ? AND d >= ?
+		) t WHERE rn <= 205 ORDER BY code, d ASC`, asOf, asOf-20000)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]screenerBar{}
+	for rows.Next() {
+		var code string
+		var b screenerBar
+		if err := rows.Scan(&code, &b.d, &b.c, &b.m); err != nil {
+			return nil, err
+		}
+		out[code] = append(out[code], b)
+	}
+	return out, rows.Err()
+}
+
+// screenerExt 是一只证券最近的估值、成交，以及近 5 年 PE / PB 历史分位计数。
+type screenerExt struct {
+	pe, pb, totalMV, amount sql.NullFloat64
+	floatMV, volume         sql.NullFloat64
+	valD, amtD              sql.NullInt64 // 估值、成交各自所在的交易日
+	peLE, peN, pbLE, pbN    int
+}
+
+func (s *Store) screenerExts(ctx context.Context, codes []string, asOf int, withPct bool) (map[string]screenerExt, error) {
+	if !duckDialect() {
+		return s.sqliteScan().screenerExt(ctx, codes, asOf, withPct)
+	}
+	return s.screenerExtsSQL(ctx, asOf)
+}
+
+// screenerExtsSQL 用一条查询取全市场（用途同 screenerBarsSQL）。
+func (s *Store) screenerExtsSQL(ctx context.Context, asOf int) (map[string]screenerExt, error) {
+	// 只扫最近两年的扩展行找“最新”（快照本就跳过 45 天没有日线的证券），分位窗口只扫 7 年内且有估值的行：
+	// 全市场估值回填后扩展表有上千万行估值，不加下界时每个历史截面（预设回测每期一次）要多花数秒。
+	recent, window := asOf-20000, asOf-70000
+	rows, err := s.duckRead.QueryContext(ctx, `
+		WITH codes AS (
+			SELECT DISTINCT code FROM stock_daily_ext WHERE d <= ? AND d >= ?
+		),
+		latest_val AS (
+			SELECT code, d, pe_ttm, pb, total_mv, float_mv,
+			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
+			FROM stock_daily_ext
+			WHERE d <= ? AND d >= ? AND (pe_ttm IS NOT NULL OR pb IS NOT NULL OR total_mv IS NOT NULL)
+		),
+		lv1 AS (
+			SELECT code, d, pe_ttm, pb, total_mv, float_mv FROM latest_val WHERE rn = 1
+		),
+		latest_amt AS (
+			SELECT code, d, amount, volume,
+			       ROW_NUMBER() OVER (PARTITION BY code ORDER BY d DESC) AS rn
+			FROM stock_daily_ext
+			WHERE d <= ? AND d >= ? AND amount > 0
+		),
+		la1 AS (
+			SELECT code, d, amount, volume FROM latest_amt WHERE rn = 1
+		),
+		win5y AS (
+			SELECT e.code,
+			       COALESCE(SUM(CASE WHEN e.pe_ttm > 0 AND lv1.pe_ttm > 0 AND e.pe_ttm <= lv1.pe_ttm THEN 1 ELSE 0 END), 0) AS pe_le,
+			       COALESCE(SUM(CASE WHEN e.pe_ttm > 0 THEN 1 ELSE 0 END), 0) AS pe_n,
+			       COALESCE(SUM(CASE WHEN e.pb > 0 AND lv1.pb > 0 AND e.pb <= lv1.pb THEN 1 ELSE 0 END), 0) AS pb_le,
+			       COALESCE(SUM(CASE WHEN e.pb > 0 THEN 1 ELSE 0 END), 0) AS pb_n
+			FROM stock_daily_ext e
+			JOIN lv1 ON lv1.code = e.code
+			WHERE e.d >= ? AND e.d <= ? AND (e.pe_ttm > 0 OR e.pb > 0) AND e.d >= lv1.d - 50000 AND e.d <= lv1.d
+			GROUP BY e.code
+		)
+		SELECT c.code, lv1.pe_ttm, lv1.pb, lv1.total_mv, la1.amount, lv1.float_mv, la1.volume, lv1.d, la1.d,
+		       COALESCE(w.pe_le, 0), COALESCE(w.pe_n, 0), COALESCE(w.pb_le, 0), COALESCE(w.pb_n, 0)
+		FROM codes c
+		LEFT JOIN lv1 ON lv1.code = c.code
+		LEFT JOIN la1 ON la1.code = c.code
+		LEFT JOIN win5y w ON w.code = c.code
+	`, asOf, recent, asOf, recent, asOf, recent, window, asOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]screenerExt{}
+	for rows.Next() {
+		var code string
+		var e screenerExt
+		if err := rows.Scan(&code, &e.pe, &e.pb, &e.totalMV, &e.amount, &e.floatMV, &e.volume, &e.valD, &e.amtD, &e.peLE, &e.peN, &e.pbLE, &e.pbN); err != nil {
+			return nil, err
+		}
+		out[code] = e
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) LoadScreenerSnapshot(ctx context.Context) ([]ScreenerRow, string, bool, error) {
