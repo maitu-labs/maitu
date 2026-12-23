@@ -1,4 +1,5 @@
 import type { GlossaryKey } from '../../glossary'
+import { isPreOpenQuote } from '../../preOpenQuote.ts'
 // V10：看盘页的展示口径（纯函数，便于 node --test）。
 // 产品原则 8：交易时段标明数据时间和延迟，做不到实时就写“延迟 N 秒”，不伪装。
 
@@ -189,6 +190,8 @@ export function headerMetrics(q: MetricQuote, kind: string, extra: MetricExtra =
 /** 报价头统计行的一格：有值、缺（悬停说明原因）、还在取（只写字段名，值留空）、补位（整格不可见，只占高度）。 */
 export type StatCell = { label: string; metric?: Metric; range?: number; state: 'value' | 'range' | 'missing' | 'waiting' | 'pad' }
 
+const TRADED_CELLS: ReadonlySet<string> = new Set(['今开', '最高', '最低', '成交量', '成交额', '振幅', '量比', '换手'])
+
 /** 各品种统计行固定有哪些格：指数没有量比，ETF 没有换手与估值。格子数固定，这一块的高度就只取决于品种和窗口宽度。 */
 export function statLabels(kind: string): string[] {
   const base = ['今开', '最高', '最低', '昨收', '成交量', '成交额', '振幅']
@@ -208,7 +211,9 @@ export function statCells(kind: string, q: MetricQuote | undefined, extra: Metri
   const byLabel = new Map(metrics.map((m) => [m.label, m]))
   const lacks = new Set(missing.map((label) => (label === '市盈率' ? '市盈率 TTM' : label)))
   const cells: StatCell[] = []
+  const idle = isPreOpenQuote(q.time) // 今天还没有行情：由成交算出来的格子留空，不写 0
   for (const label of labels) {
+    if (idle && TRADED_CELLS.has(label)) { cells.push({ label, state: 'waiting' }); continue }
     const metric = byLabel.get(label)
     if (metric) cells.push({ label, metric, state: 'value' })
     else if (label === '52 周' && range !== null) cells.push({ label, range, state: 'range' })
@@ -348,6 +353,27 @@ export type WatchSummary = {
   weighted: boolean
   /** 对汇总涨跌贡献最大的 3 只（按贡献绝对值），contrib 为贡献（小数，相加等于 pct）。 */
   top: SummaryTop[]
+}
+
+/** 汇总行按哪一天算：全部快照里最新的日期；还没有快照时为空。 */
+export function latestQuoteDay(dates: readonly (string | undefined)[]): string {
+  let latest = ''
+  for (const d of dates) if (d && d > latest) latest = d
+  return latest
+}
+
+/** 汇总行的日期写法：不是今天的（开盘前、休市日）写那一天“12-22”，否则写“今日”。 */
+export function summaryDay(day: string, today: string): string {
+  return day && day < today ? day.slice(5) : '今日'
+}
+
+/**
+ * 一只证券算进汇总的涨跌（比率）；停牌、9:15 前的空报价、当天没有成交、没有昨收时为 null。日期早于 day（汇总按的那一天）的也不算：
+ * 9:10–9:15 有的已经是今天的空报价、有的还是昨天的，写“今日”就不能把昨天的涨跌算进去。
+ */
+export function summaryPct(snap: { price: number; preClose: number; time: string; date: string; halted?: boolean; kind?: string; open?: number; volume?: number } | undefined, day: string): number | null {
+  if (!snap || snap.halted || isPreOpenQuote(snap.time) || noTrade(snap) || !(snap.preClose > 0) || !(snap.price > 0)) return null
+  return snap.date && snap.date < day ? null : snap.price / snap.preClose - 1
 }
 
 /**

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
 import { withoutDay } from './pages/watch/liveModel.ts'
-import { noTrade, noTradeNote, statusView } from './pages/watch/watchModel.ts'
+import { noTrade, noTradeNote, statusView, summaryPct } from './pages/watch/watchModel.ts'
 
 const { quoteStore } = await import('./hooks/quoteStore.ts')
 const { WatchList } = await import('./pages/watch/WatchList.tsx')
@@ -66,4 +66,9 @@ test('零成交：左栏涨跌写“无成交”，不计入汇总', () => {
   assert.match(html, /无成交/)
   assert.doesNotMatch(html, /0\.00%/)
   assert.match(html, /0\/1/)
+})
+
+test('零成交：汇总不算这一只（不当成 0.00% 拉低平均），有成交后算进去', () => {
+  assert.equal(summaryPct(cold, day), null)
+  assert.equal(summaryPct({ ...cold, open: 1.13, volume: 100, price: 1.149 }, day)?.toFixed(4), '0.0070')
 })

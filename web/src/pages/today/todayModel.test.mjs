@@ -195,3 +195,15 @@ test('the brief conflicts with the cells only when the direction is opposite', a
   assert.equal(briefClock('2026-12-21 15:05', '2026-12-22'), '12-21 15:05')
   assert.equal(briefClock('', '2026-12-22'), '')
 })
+
+// 主实例 2026-12-23 08:57（盘前）：“持仓今日盈亏 +1,393 元”其实是 12-22 的。
+test('holdings PnL names its day when the quotes are not from today', async () => {
+  const { pastQuoteDay } = await import('./todayModel.ts')
+  const hold = (quoteTime) => ({ group: 'hold', quoteTime })
+  assert.equal(pastQuoteDay([hold('2026-12-22 16:14:21'), hold('2026-12-22 16:14:49')], '2026-12-23'), '2026-12-22', '盘前')
+  assert.equal(pastQuoteDay([hold('2026-12-18 15:00:00'), hold('2026-12-23 09:20:03')], '2026-12-23'), '', '一只停牌，其余是今天的')
+  assert.equal(pastQuoteDay([hold('2026-12-25 16:14:21')], '2026-12-26'), '2026-12-25', '周六')
+  assert.equal(pastQuoteDay([hold(undefined)], '2026-12-23'), '')
+  assert.equal(pastQuoteDay([{ group: 'watch', quoteTime: '2026-12-22 16:14:21' }], '2026-12-23'), '2026-12-22', '没有持仓时看自选')
+  assert.equal(pastQuoteDay([hold('2026-12-22 16:14:21')], ''), '', '还不知道今天是哪天')
+})

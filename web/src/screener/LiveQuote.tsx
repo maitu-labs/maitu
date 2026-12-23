@@ -5,6 +5,7 @@ import { quoteKey, quoteStore, useQuoteFeed, useQuoteSnap } from '../hooks/quote
 import { useStreamStatus } from '../hooks/streamHub'
 import { useQuery } from '../hooks/useQuery'
 import { FlashCell } from '../ui/FlashCell'
+import { isPreOpenQuote } from '../preOpenQuote'
 import { useMarketStatus } from '../ui/MarketStatus'
 import { NO_QUOTE_AFTER_MS, liveBasisText, liveFeedCap, liveFeedItems, liveFeedState, closeBasisText, haltedToday, priceMode, stalledText, type PriceMode } from './liveModel'
 
@@ -107,7 +108,7 @@ export function LiveChange({ kind, code, feed }: { kind: string; code: string; f
   const subscribed = feed.keys.has(key)
   const snap = useQuoteSnap(subscribed ? key : null)
   const stalled = liveFeedState(useStreamStatus(), []).stalled && !feed.closedDay
-  if (!subscribed || !snap || !(snap.price > 0) || !(snap.preClose > 0) || isHalted(snap, feed)) return null
+  if (!subscribed || !snap || !(snap.price > 0) || !(snap.preClose > 0) || isPreOpenQuote(snap.time) || isHalted(snap, feed)) return null
   const v = snap.price / snap.preClose - 1
   const tone = stalled ? STALE : v > 0 ? 'up' : v < 0 ? 'down' : ''
   return <span className={`mono font-medium ${tone}`}>{`${v > 0 ? '+' : ''}${fmtNumber(v * 100, 2)}%`}</span>

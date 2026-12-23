@@ -63,3 +63,31 @@ func TestIndexAmountJumpOnSourceSwitchIsCapped(t *testing.T) {
 		t.Fatalf("normal delta after the switch: %v", got)
 	}
 }
+
+// 主实例 2026-12-23 09:02（盘前）：茅台分时图在今天 09:31 有一个昨收价的点（量 0），看上去像今天已经涨了 1.94%。
+func TestCalibrateSkipsPreOpenPlaceholder(t *testing.T) {
+	k := Key{KindStock, "600519"}
+	at := func(hh, mm int) time.Time { return time.Date(2026, 12, 23, hh, mm, 0, 0, Shanghai) }
+	placeholder := []RawMinute{{Price: 1530, Avg: 1530}}
+	for _, c := range []struct {
+		name string
+		at   time.Time
+		raw  []RawMinute
+		want int
+	}{
+		{"盘前占位", at(9, 2), placeholder, 0},
+		{"集合竞价占位", at(9, 20), placeholder, 0},
+		{"9:24 占位", at(9, 24), placeholder, 0},
+		{"9:25 撮合后", at(9, 25), placeholder, 1},
+		{"按上一交易日日期校准", time.Date(2026, 12, 22, 0, 0, 0, 0, Shanghai), placeholder, 0},
+		{"开盘第一分钟还没成交", at(9, 30), placeholder, 1},
+		{"开盘第一分钟有成交", at(9, 30), []RawMinute{{Price: 1531, Avg: 1531, Lots: 20}}, 1},
+		{"收盘后整天", at(16, 0), make([]RawMinute, 240), 240},
+	} {
+		s := newSeries(k, "2026-12-23")
+		s.calibrate(c.raw, c.at)
+		if len(s.points) != c.want || !s.calibrated {
+			t.Errorf("%s：%d 个点，应为 %d（calibrated=%v）", c.name, len(s.points), c.want, s.calibrated)
+		}
+	}
+}

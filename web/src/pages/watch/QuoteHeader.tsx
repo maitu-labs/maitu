@@ -14,6 +14,7 @@ import { StockDiagnosisButton } from './StockDiagnosis'
 import { StockToday } from './StockToday'
 import type { StockSituations } from '../../api/types'
 import { cleanSecName, NAME_PENDING, splitSecPrefix } from '../../ui/secNameModel'
+import { isPreOpenQuote } from '../../preOpenQuote'
 import { useMarketStatus } from '../../ui/MarketStatus'
 import { MissingValue } from '../../ui/StateViews'
 import { flashDir, noTrade, priceDigits, rangePosition, statCells, statusView, type StatCell } from './watchModel'
@@ -105,7 +106,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
   const live = snap && snap.price > 0 ? snap : undefined
   const price = live?.price ?? extra.lastClose?.close ?? 0
   const pre = live ? live.preClose : extra.lastClose?.prev ?? 0
-  const change = price > 0 && pre > 0 && !live?.halted && !noTrade(live) ? price - pre : null // 停牌、当天没有成交不写 0.00%
+  const change = price > 0 && pre > 0 && !live?.halted && !isPreOpenQuote(live?.time) && !noTrade(live) ? price - pre : null // 停牌、开盘前的空报价、当天没有成交都不写 0.00%
   const pct = change !== null && pre > 0 ? change / pre : null
   const tone = change === null ? '' : change > 0 ? 'up' : change < 0 ? 'down' : ''
   const priceRef = useRef<HTMLSpanElement>(null)

@@ -175,6 +175,11 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 	if len(raw) == 0 {
 		return nil
 	}
+	if len(raw) == 1 && raw[0].Lots == 0 && beforeAuctionMatch(at) {
+		// 开盘前通达信返回一个占位点（量 0，价格是昨天的收盘价）：不当成今天 9:31 的分时。标记已校准，开盘前不反复请求。
+		s.calibrated, s.calibAt = true, at
+		return nil
+	}
 	n := min(len(raw), sessionMinutes)
 	points := make([]MinutePoint, n, max(n, len(s.points)))
 	for i := range n {

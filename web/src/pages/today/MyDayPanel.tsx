@@ -9,7 +9,7 @@ import { HoverTip } from '../../ui/Term'
 import { hashHref } from '../../ui/stateViewsModel'
 import {
   REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionPair, priceText, rowSummary, signedMoney, toneOf,
-  type MyDayTab,
+  holdingsWaiting, pastQuoteDay, rowPct, type MyDayTab,
 } from './todayModel'
 import { GlobalRows } from './GlobalRows'
 
@@ -39,7 +39,9 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   const pos = positionPair(h?.stockWeight, suggested)
   // 只有接口说某个来源不可用时才露出（数据异常属于常驻白名单），原因原文来自接口。
   const sourceNotes = Object.values(data?.sources ?? {}).filter((s) => s && !s.available && s.reason).map((s) => s!.reason)
-  const asOf = data ? clockText(data.asOf, today) : ''
+  // 开盘前、休市日报价还是上一交易日的：标明是哪天，不写成今天的盈亏，也不把刷新时刻当成报价时刻
+  const past = pastQuoteDay(all, today).slice(5)
+  const asOf = !data ? '' : past ? `${past} 收盘` : clockText(data.asOf, today)
   const tabs = data && mine > 0 ? (
     <div className="today-tabs" role="tablist" aria-label="我的：筛选" onKeyDown={(e) => onTabListKeyDown(e)}>
       {TABS.map((t) => (
@@ -56,9 +58,9 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
       loading={!data && !error} loadingLabel="正在汇总自选和持仓…" error={!data && error ? error : undefined} onRetry={onRetry}>
       <div className="myday-kpis">
         <div>
-          <div className="k">持仓今日盈亏</div>
-          {h?.available && h.count > 0 && h.dayPnL != null
-            ? <div className={`v ${toneOf(h.dayPnL)}`} title="模拟盘持仓按昨收到现价的变动计算">{signedMoney(h.dayPnL)}{h.dayPnLPct != null && <span className="xs"> {pctText(h.dayPnLPct)}</span>}</div>
+          <div className="k">{past ? `持仓 ${past} 盈亏` : '持仓今日盈亏'}</div>
+          {holdingsWaiting(all) ? <div className="v v-note" title="集合竞价 9:15 开始后才有今天的报价">等待开盘</div> : h?.available && h.count > 0 && h.dayPnL != null
+            ? <div className={`v ${toneOf(h.dayPnL)}`} title={past ? `今天还没有报价：这是 ${past} 收盘相对它前一天的变动` : '模拟盘持仓按昨收到现价的变动计算'}>{signedMoney(h.dayPnL)}{h.dayPnLPct != null && <span className="xs"> {pctText(h.dayPnLPct)}</span>}</div>
             : <div className="v v-note" title={h?.note || undefined}>{h ? (h.accounts ? '模拟盘空仓' : '没有模拟盘账户') : ''}</div>}
         </div>
         <div>
@@ -84,7 +86,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         <div className="myday-body" role="tabpanel" aria-label={TABS.find((t) => t.key === tab)?.label}>
           {view.rows.length === 0
             ? <p className="today-empty">{tab === 'hold' ? '模拟盘没有持仓' : 'A 股自选和持仓今天都没有情况'}</p>
-            : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} />)}</ul>}
+            : <ul className="myday-list">{view.rows.map((row) => <MyDayItem key={`${row.kind}:${row.code}`} row={row} today={today} past={past !== ''} />)}</ul>}
           {tab === 'flagged' && view.quiet > 0 && (
             <button type="button" className="today-more" aria-expanded={showQuiet} onClick={() => setShowQuiet((v) => !v)}>
               {showQuiet ? '收起没有变化的' : `其余 ${view.quiet} 只无变化`}
@@ -99,8 +101,9 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   )
 }
 
-function MyDayItem({ row }: { row: MyDayRowV4 }) {
-  const tone = toneOf(row.pct)
+function MyDayItem({ row, today, past }: { row: MyDayRowV4; today: string; past: boolean }) {
+  const pct = rowPct(row, today, past)
+  const tone = toneOf(pct)
   const flagged = isFlagged(row)
   const reasons = row.reasons.slice(0, 2)
   // 悬停：后端合成的一句原因 + 每条原因的时间、文字、细节（都来自接口）。整行悬停（鼠标）和行尾的“+N / 详情”（键盘可聚焦）都能看到。
@@ -118,7 +121,7 @@ function MyDayItem({ row }: { row: MyDayRowV4 }) {
       <span className={`num mono ${tone}`} data-live-price={row.price ?? undefined} data-live-sec={`${row.kind}:${row.code}`}>{priceText(row.price) || (row.quoteNote
         ? row.quoteNote === '停牌' ? <span className="text-[var(--ink-2)]">停牌</span> : <span className="text-[var(--warn)]" title="各行情源给出的价格都偏离本地收盘过大（疑似单位错误），暂不显示；持仓市值按最近收盘估">{row.quoteNote}</span>
         : <span className="text-[var(--ink-3)]" title="暂时取不到报价">无报价</span>)}</span>
-      <span className={`num mono ${tone}`}>{pctText(row.pct)}</span>
+      <span className={`num mono ${tone}`}>{pctText(pct)}</span>
       {reasons.length > 0 && <div className="reasons">
         {reasons.map((r, i) => r.href
           ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{r.text}</a>
