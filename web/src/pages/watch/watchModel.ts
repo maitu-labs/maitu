@@ -146,7 +146,7 @@ export function volumeRatio(todayVol: number, pastVols: (number | null | undefin
 /** term：指标名挂的术语解释（glossary 键），报价头渲染成 <Term>。 */
 export type Metric = { label: string; value: string; tone?: 'up' | 'down' | ''; hint?: string; term?: GlossaryKey }
 
-type MetricQuote = { price: number; preClose: number; open: number; high: number; low: number; volume: number; amount: number; time: string; date: string }
+type MetricQuote = { price: number; preClose: number; open: number; high: number; low: number; volume: number; amount: number; time: string; date: string; kind?: string; halted?: boolean }
 /** peDate：市盈率取自哪一天（本地估值数据可能晚于日线几天甚至几周才同步）；lastDate：本地日线最后一天。 */
 type MetricExtra = { pastVols?: (number | null)[]; peTtm?: number | null; peDate?: string; lastDate?: string; totalMv?: number | null; floatMv?: number | null }
 
@@ -188,7 +188,13 @@ export function headerMetrics(q: MetricQuote, kind: string, extra: MetricExtra =
 }
 
 /** 报价头统计行的一格：有值、缺（悬停说明原因）、还在取（只写字段名，值留空）、补位（整格不可见，只占高度）。 */
-export type StatCell = { label: string; metric?: Metric; range?: number; state: 'value' | 'range' | 'missing' | 'waiting' | 'pad' }
+export type StatCell = { label: string; metric?: Metric; range?: number; /** 缺的原因（悬停说明） */ reason?: string; state: 'value' | 'range' | 'missing' | 'waiting' | 'pad' }
+
+/** 量比、换手要有成交才算得出：停牌、当天没有成交（noTrade）时缺它们不是缺数据，不叫人去补。 */
+function missingReason(label: string, q: MetricQuote): string {
+  if (noTrade(q) && (label === '量比' || label === '换手')) return `${q.halted ? '停牌' : '当天'}没有成交，算不出${label}`
+  return `${label}需要本地日线扩展数据，数据健康页可补`
+}
 
 const TRADED_CELLS: ReadonlySet<string> = new Set(['今开', '最高', '最低', '成交量', '成交额', '振幅', '量比', '换手'])
 
@@ -218,7 +224,7 @@ export function statCells(kind: string, q: MetricQuote | undefined, extra: Metri
     if (metric) cells.push({ label, metric, state: 'value' })
     else if (label === '52 周' && range !== null) cells.push({ label, range, state: 'range' })
     else if (extraPending && (lacks.has(label) || label === '52 周')) cells.push({ label, state: 'waiting' })
-    else if (lacks.has(label)) cells.push({ label, state: 'missing' })
+    else if (lacks.has(label)) cells.push({ label, state: 'missing', reason: missingReason(label, q) })
   }
   while (cells.length < labels.length) cells.push({ label: `pad-${cells.length}`, state: 'pad' })
   return cells

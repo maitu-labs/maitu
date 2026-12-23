@@ -346,6 +346,17 @@ test('stat row: waiting cells carry no value, a dash only means the data is real
   assert.equal(statCells('fund', { ...quote, open: 0, high: 0, low: 0 }, {}, 50, false).filter((c) => c.state === 'pad').length, 4)
 })
 
+test('stat row: a halted stock misses volume ratio and turnover because nothing traded, not because data is missing', () => {
+  const quote = { price: 14.75, preClose: 14.75, open: 0, high: 0, low: 0, volume: 0, amount: 0, time: '2026-12-23 10:19:00', date: '2026-12-23', halted: true }
+  const reason = (q, label) => statCells('stock', q, {}, null, false).find((c) => c.label === label)?.reason
+  assert.equal(reason(quote, '量比'), '停牌没有成交，算不出量比')
+  assert.equal(reason(quote, '换手'), '停牌没有成交，算不出换手')
+  assert.equal(reason({ ...quote, halted: false }, '量比'), '当天没有成交，算不出量比')
+  assert.equal(statCells('stock', { ...quote, halted: false, time: '2026-12-23 09:11:00' }, {}, null, false).find((c) => c.label === '量比').state, 'waiting', 'before the open the cell stays blank')
+  assert.match(reason(quote, '总市值'), /数据健康页可补/)
+  assert.match(reason({ ...quote, open: 14.8, high: 15, low: 14.7, volume: 1e6, amount: 1.5e7, halted: false }, '换手'), /数据健康页可补/)
+})
+
 test('the watch list summary names the day when no quote is from today', () => {
   const day = (dates, today) => summaryDay(latestQuoteDay(dates), today)
   assert.equal(day(['2026-12-22', '2026-12-22', undefined], '2026-12-23'), '12-22', 'before the open')
