@@ -380,12 +380,13 @@ ssh server 'sudo install -o mt -g mt -m 755 /tmp/mt.new /opt/mt/mt && sudo syste
 
 ### 9.1 官方插件源
 
-- 主程序内置官方源 `https://mistquay.github.io/market-thermometer-plugins/registry.json`（插件仓库 [market-thermometer-plugins](https://github.com/mistquay/market-thermometer-plugins) 的 GitHub Pages），不可删除。
+- 主程序内置官方源 `https://maitu-labs.github.io/maitu-plugins/registry.json`（插件仓库 [maitu-plugins](https://github.com/maitu-labs/maitu-plugins) 的 GitHub Pages），不可删除。
 - 启动时只登记、不联网，索引在管理员点插件页的 **“检查更新”** 时才拉取。新部署或升级主程序后，先点一次“检查更新”，才能看到官方源的新插件和新版本。
 - **签名**：索引 `registry.json` 带 minisign（Ed25519）签名 `registry.json.minisig`，主程序用内置公钥验签（`internal/plugin/market/trust.go`，最多同时内置 2 把，方便换钥）。验签失败、取不到签名、`serial` 比上次见过的小（疑似拿旧索引做降级）时都拒绝，并保留上一次验签通过的索引。索引里每个安装包都带 SHA256，安装时逐个核对。
-- **换钥**：当前内置的是测试密钥，主人之后换成自己的正式密钥。生成密钥、配置插件仓库 Secret、手工验签、换钥顺序都见插件仓库 README 的[“签名密钥与仓库配置”](https://github.com/mistquay/market-thermometer-plugins#签名密钥与仓库配置)。要点是先发一版同时内置新旧两把公钥的主程序，再让插件仓库改用新私钥重签，最后删掉旧公钥。顺序反了，已部署的主程序会拒绝新索引（见 9.4）。
+- **签名密钥**：内置的公钥（密钥 ID `FE15898B30F1F254`）就是官方插件源正在使用的那把。私钥只在插件仓库的 Actions Secret 里，没有备份。签名只能证明索引来自官方插件仓库、没有被改过；信不信任这个来源、装不装插件，由你自己决定。
+- **换钥**：只在私钥丢失或泄露时才需要。生成密钥、配置插件仓库 Secret、手工验签、换钥顺序都见插件仓库 README 的[“签名密钥与仓库配置”](https://github.com/maitu-labs/maitu-plugins#签名密钥与仓库配置)。要点是先发一版同时内置新旧两把公钥的主程序，再让插件仓库改用新私钥重签，最后删掉旧公钥。顺序反了，已部署的主程序会拒绝新索引（见 9.4）。
 - **第三方插件源**：在插件页添加，可以填对方的 minisign 公钥（填了就固定下来，之后按同样规则验签）。不填的是“未签名源”，安装时要二次确认，并写进操作记录。
-- **联网**：需要能访问 `mistquay.github.io`（索引）、`github.com` 和 `release-assets.githubusercontent.com`（Release 里的安装包，下载时会跳转过去）。配置了出站代理 `http_proxy`（第 5 节）时，插件源索引和安装包的下载也走这个代理，代理地址还会通过 `MT_HTTP_PROXY` 传给插件；A 股数据源仍然直连。
+- **联网**：需要能访问 `maitu-labs.github.io`（索引）、`github.com` 和 `release-assets.githubusercontent.com`（Release 里的安装包，下载时会跳转过去）。配置了出站代理 `http_proxy`（第 5 节）时，插件源索引和安装包的下载也走这个代理，代理地址还会通过 `MT_HTTP_PROXY` 传给插件；A 股数据源仍然直连。
 
 ### 9.2 安装、升级、回滚、卸载
 
@@ -424,7 +425,7 @@ ssh server 'sudo install -o mt -g mt -m 755 /tmp/mt.new /opt/mt/mt && sudo syste
 |---|---|---|
 | 插件页看不到官方源的新插件或新版本 | 索引只在点“检查更新”时拉取 | 点“检查更新”。刚发版时 Pages 部署要几分钟 |
 | “插件源索引……已拒绝并保留上一次的索引” | 签名不对：索引被改、下载不完整，或插件仓库已经换钥但主程序还没内置新公钥 | 先升级主程序。不要为了绕过而把官方源换成未签名源 |
-| “没有取到 registry.json.minisig” | 网络不通，或 Pages 正在部署 | 稍后再点“检查更新”，确认能访问 `mistquay.github.io` |
+| “没有取到 registry.json.minisig” | 网络不通，或 Pages 正在部署 | 稍后再点“检查更新”，确认能访问 `maitu-labs.github.io` |
 | “serial … 比上次见过的 … 更旧” | CDN 缓存了旧索引，或有人回放旧索引 | 过几分钟再检查；持续出现时核对插件仓库的 `pages` 工作流 |
 | “需要插件协议 vN”“需要先升级主程序” | 插件声明的协议版本或 `minHostVersion` 高于当前主程序 | 升级主程序，或安装旧一些的插件版本 |
 | 安装报 `fork/exec …/plugin: permission denied` | 数据卷带 `noexec` | 去掉 `noexec`（见 9.3） |

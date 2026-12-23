@@ -51,7 +51,7 @@
 - **标准 MCP Server（`mt mcp`）**：直接复用同一套 19 个只读工具，通过 stdio JSON-RPC 2.0 供 Claude Code、Antigravity、Cursor 等外部 AI 客户端接入。
 
 ### 7. 可选插件：美股与同花顺金融数据
-- **外部插件与官方插件源**：插件是独立子进程，经 stdio JSON-RPC 2.0（协议 v1 / v2）只返回数据，不打开任何数据库文件。主程序内置[官方插件源](https://github.com/mistquay/market-thermometer-plugins)，索引带 minisign（Ed25519）签名、安装包逐个核对 SHA256；按版本目录安装，新版本先过健康检查才切换，可一键回滚，不会自动升级。默认不装任何插件，**没装时相关入口一个都不出现**。在「系统 → 插件」里安装。
+- **外部插件与官方插件源**：插件是独立子进程，经 stdio JSON-RPC 2.0（协议 v1 / v2）只返回数据，不打开任何数据库文件。主程序内置[官方插件源](https://github.com/maitu-labs/maitu-plugins)，索引带 minisign（Ed25519）签名、安装包逐个核对 SHA256；按版本目录安装，新版本先过健康检查才切换，可一键回滚，不会自动升级。默认不装任何插件，**没装时相关入口一个都不出现**。在「系统 → 插件」里安装。
 - **美股行情（`us-market`）**：美股看盘（报价、分时、5 分钟、日 K）、自选、中英文搜索，首页“隔夜美股”卡（美股收盘后到 A 股开盘前，看主要指数、中概股和纳指 ETF 的收盘涨跌）；K 线读盘与风险地图按美股规则（1 股起买、没有涨跌停、美元）。数据来自 Yahoo、腾讯、东财等免费公开接口，**不是交易所授权数据**，插件持续三方比对、发现变慢就降级。五因子评分在美股上单独回测没有达标（[报告](docs/ux-review/2026-12-18-us-readbar.md)），页面**只作描述，不出买入信号**；美股不进选股、云图和模拟盘。
 - **同花顺金融数据（`ths-finance`）**：要自己用同花顺账号申请 Key，填在插件设置里（不填时插件不发任何请求，同花顺模块整块隐藏）。填好后首页“今天哪些股票有情况”合并涨停、炸板、跌停与异动原因，看盘页显示个股近 30 天的异动原因；日线只作参考源做交叉核对与补缺，不覆盖主源。真 Key 下的权限、更新时间与限流还在核实中。
 
@@ -213,7 +213,7 @@ pnpm --dir web build
 - [A 股模拟盘口径说明](docs/sim.md) — 撮合规则、除权折算、成本与核心风控
 - [个股估值口径](docs/valuation.md) — 总市值、PE(TTM)、PB、股息率的免费数据来源、点时口径与实测误差
 - [A 股盘中行情引擎](docs/quote-engine.md) — 通达信主腾讯备、焦点 1.5 秒、分时与当前 K 服务端合成、逐笔增量、SSE 主题与节流、配置与实测
-- [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议 v1 / v2：握手、错误码、`health.check`、`market_source` 与 `dataset_source`；方法与字段以 [JSON Schema](docs/plugin-protocol/schema/README.md) 为准。官方插件、Go SDK 与插件模板在 [market-thermometer-plugins](https://github.com/mistquay/market-thermometer-plugins)
+- [外部插件协议规范](docs/plugin-protocol.md) — stdio JSON-RPC 2.0 插件协议 v1 / v2：握手、错误码、`health.check`、`market_source` 与 `dataset_source`；方法与字段以 [JSON Schema](docs/plugin-protocol/schema/README.md) 为准。官方插件、Go SDK 与插件模板在 [maitu-plugins](https://github.com/maitu-labs/maitu-plugins)
 - [外部数据导入格式](docs/import.md) — 自定义 CSV 日线与事件导入说明
 - [Polymarket 模块文档](docs/polymarket.md) — 盘口采集、公允定价、评估回放与套利监控
 - [交易时段实时链路实测](docs/realtime-probe.md) — 行情源耗时、批量上限、快照新鲜度与 SSE 推送延迟，行情引擎选源与定频的依据

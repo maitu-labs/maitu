@@ -169,7 +169,7 @@
 
 - **插件独立仓库、美股与同花顺（2026-12-17 至 12-18）**：
   - **协议 v2**：版本协商、一个进程多个角色（`provides`）、`market_source` 与 `dataset_source`、标准错误码（未配置、无权限、限流、上游不可用）、`health.check` 并入数据健康；v1 插件不用改。方法与字段以 `docs/plugin-protocol/schema/` 为准，插件仓库 CI 比对哈希。
-  - **官方插件仓库与插件源**：[`market-thermometer-plugins`](https://github.com/mistquay/market-thermometer-plugins) 放 Go SDK、Schema 与官方插件；registry.json 用 minisign 签名，主程序内置公钥、防回放（`serial`）；按版本目录安装，健康检查通过才切换，可回滚，不自动升级（运维见 `docs/deploy.md` 第 9 节）。
+  - **官方插件仓库与插件源**：[`maitu-plugins`](https://github.com/maitu-labs/maitu-plugins) 放 Go SDK、Schema 与官方插件；registry.json 用 minisign 签名，主程序内置公钥、防回放（`serial`）；按版本目录安装，健康检查通过才切换，可回滚，不自动升级（运维见 `docs/deploy.md` 第 9 节）。
   - **美股（`us-market`，只读）**：看盘、自选、搜索、报价推流、首页隔夜美股；日线美东 17:00 定稿；读盘与风险地图按美股规则，五因子在美股独立回测未达标，只作描述。不做选股、云图、模拟盘。
   - **同花顺金融数据（`ths-finance`，要自填 Key）**：首页“今天哪些股票有情况”、个股异动原因、日线参考源交叉核对。真 Key 核实（权限、更新时间、限流）待做。
   - **边界不变**：现有 A 股数据源、加密、Polymarket、推送渠道都留在核心；同名时内置优先。
