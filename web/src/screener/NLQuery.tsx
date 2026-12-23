@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { Check, Pencil, Search, Sparkles, X } from 'lucide-react'
+import { Ban, Check, Pencil, Search, Sparkles, X } from 'lucide-react'
 import { api, type ScreenerNLResp } from '../api'
 import type { ScreenerFilter } from '../screenerFilters'
 import { Panel } from '../ui/Panel'
@@ -135,12 +135,13 @@ export default function NLQuery({ current, onApply }: Props) {
           {chips.length > 0 && (
             <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0" aria-label="解析出的条件（可修改、可删除）">
               {chips.map((chip) => (
-                <li key={chip.id} data-ux-block="condition-chip" data-help-key="condition-chip" className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--panel)] py-0.5 pr-1 pl-2.5 text-xs text-[var(--ink)]">
+                <li key={chip.id} data-ux-block="condition-chip" data-help-key="condition-chip" className={`inline-flex items-center gap-1 rounded-full border py-0.5 pr-1 pl-2.5 text-xs text-[var(--ink)] ${chip.exclude ? 'condition-exclude' : 'border-[var(--line-strong)] bg-[var(--panel)]'}`}>
                   {editing === chip.id ? (
                     <ChipEditor chip={chip} draft={draft} names={names} alternatives={chip.id === 'industry' ? industryCandidates : []}
                       onSave={(next) => { setDraft(next); setEditing('') }} onCancel={() => setEditing('')} />
                   ) : (
                     <>
+                      {chip.exclude && <Ban className="h-3 w-3 text-[var(--bad)]" aria-hidden />}
                       <span>{chip.label}</span>
                       {chipFromAI(chip, resp.sources) && <span className="tag tag-cold px-1 text-[10px]" title="这一项是 AI 理解的，请核对">AI</span>}
                       {(NUMBER_CHIPS.some((d) => d.id === chip.id) || (chip.id === 'industry' && industryCandidates.length > 1)) && (

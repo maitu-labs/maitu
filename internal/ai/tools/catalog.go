@@ -69,6 +69,7 @@ type ScreenerQuery struct {
 	Vol20Max         *float64 `json:"vol20Max,omitempty"`
 	Prefix           string   `json:"prefix,omitempty"`
 	Market           string   `json:"market,omitempty"`
+	Exclude          string   `json:"exclude,omitempty"`
 	Ret20Min         *float64 `json:"ret20Min,omitempty"`
 	Ret20Max         *float64 `json:"ret20Max,omitempty"`
 	AboveMA200       *bool    `json:"aboveMa200,omitempty"`
@@ -82,7 +83,7 @@ type ScreenerQuery struct {
 // Filter 换成选股页同一套筛选条件。
 func (q ScreenerQuery) Filter() screen.Filter {
 	f := screen.Filter{
-		Kind: q.Kind, Q: q.Keyword, Industry: q.Industry, Board: q.Concept, Prefix: q.Prefix, Market: q.Market, Watched: q.WatchedOnly,
+		Kind: q.Kind, Q: q.Keyword, Industry: q.Industry, Board: q.Concept, Prefix: q.Prefix, Market: q.Market, Exclude: q.Exclude, Watched: q.WatchedOnly,
 		PriceMin: q.PriceMin, PriceMax: q.PriceMax, ChgMin: q.ChgMin, ChgMax: q.ChgMax, AmtMin: q.AmtMin, AmtMax: q.AmtMax,
 		TurnoverMin: q.TurnoverMin, TurnoverMax: q.TurnoverMax, MVMin: q.MVMin, MVMax: q.MVMax,
 		PEMin: q.PEMin, PEMax: q.PEMax, PBMin: q.PBMin, PBMax: q.PBMax, PEPctMax: q.PEPctMax, PBPctMax: q.PBPctMax, IndustryPEPctMax: q.IndustryPEPctMax,
@@ -236,7 +237,8 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 			Description: "本地全市场选股器：按价格、当日涨跌幅、成交额、换手率、市值、PE/PB 区间，代码前缀、上市板块（主板/创业板/科创板/北交所），估值分位、财报（ROE/股息率/利润增速/负债率）、近 20 日涨跌、MA200、通达信行业/概念筛选，可按任一列升降序排列。" +
 				"返回 total（符合条件的总数）与 summary（共 N 只，已给 M 只）；没列全时条件不变、用 nextOffset 作 offset 继续取。上下限都含端点。" +
 				"价格不复权：盘中是实时价，否则是最近收盘价，priceBasis 与 priceTime 写明口径和时间；备注列标出停牌或当天无成交的股票。" +
-				"“4 元左右、00 开头的主板”应传 priceMin=3.5、priceMax=4.5、prefix=\"00\"、market=\"main\"，不要排序后人工翻找。",
+				"“4 元左右、00 开头的主板”应传 priceMin=3.5、priceMax=4.5、prefix=\"00\"、market=\"main\"，不要排序后人工翻找。" +
+				"用户说“不要银行”“除了券商”时放进 exclude，绝不能放进 industry 或 concept（那是只要这些）。",
 			Parameters: schema(`{"type":"object","properties":{
 "kind":{"type":"string","enum":["stock","fund","all"],"description":"默认 stock"},
 "keyword":{"type":"string","description":"代码或名称片段（按代码开头筛用 prefix）"},
@@ -249,6 +251,7 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 "vol20Max":{"type":"number","description":"20 日年化波动上限（%）"},
 "industry":{"type":"string","description":"通达信行业名或代码"},
 "concept":{"type":"string","description":"通达信概念/板块名或代码"},
+"exclude":{"type":"string","description":"要排除的行业或概念名称，多个用逗号分隔，如 银行,地产；不要 ST 用 ST板块。先按 industry/concept 取，再去掉这些"},
 "peMin":{"type":"number"},"peMax":{"type":"number"},"pbMin":{"type":"number"},"pbMax":{"type":"number"},
 "pePctMax":{"type":"number","description":"近 5 年 PE 分位上限 0–100"},"pbPctMax":{"type":"number"},
 "industryPePctMax":{"type":"number","description":"行业内 PE 分位上限 0–100"},
@@ -463,7 +466,7 @@ func multiFactorTool(b Backend) Tool {
 "weighting":{"type":"string","enum":["equal","inv_vol"]},"excludeST":{"type":"boolean"},"minAvgAmount":{"type":"number","description":"近 20 日日均成交额下限（万元）"},
 "maxPerIndustry":{"type":"integer","minimum":0,"maximum":50},"costBps":{"type":"number"},
 "screen":{"type":"object","description":"选股条件（与选股页同口径，均为可选；百分比字段单位为 %，市值单位亿元）","properties":{
-"q":{"type":"string","description":"代码/名称关键字"},"industry":{"type":"string","description":"通达信行业代码或名称"},"board":{"type":"string","description":"通达信行业/概念板块代码或名称"},
+"q":{"type":"string","description":"代码/名称关键字"},"industry":{"type":"string","description":"通达信行业代码或名称"},"board":{"type":"string","description":"通达信行业/概念板块代码或名称"},"exclude":{"type":"string","description":"要排除的行业或概念，多个用逗号分隔"},
 "peMin":{"type":"number"},"peMax":{"type":"number"},"pbMin":{"type":"number"},"pbMax":{"type":"number"},
 "pePctMax":{"type":"number","description":"近 5 年 PE 分位上限 0–100"},"pbPctMax":{"type":"number","description":"近 5 年 PB 分位上限 0–100"},"industryPePctMax":{"type":"number","description":"行业内 PE 分位上限 0–100"},
 "priceMin":{"type":"number","description":"当日不复权收盘价下限（元）"},"priceMax":{"type":"number"},"chgMin":{"type":"number","description":"当日涨跌幅下限（%）"},"chgMax":{"type":"number"},

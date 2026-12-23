@@ -52,6 +52,23 @@ func TestCheckRangesPrefixAndMarket(t *testing.T) {
 	}
 }
 
+func TestExcludeCondition(t *testing.T) {
+	q, _ := url.ParseQuery("exclude=+881385%2C白酒+")
+	f := FromQuery(q)
+	if f.Exclude != "881385,白酒" || !f.Active() || !f.UsesCurrentState() || f.Check() != nil {
+		t.Fatalf("%+v", f)
+	}
+	for _, bad := range []string{strings.Repeat("银行,", MaxExclude+1), strings.Repeat("长", 31)} {
+		if (&Filter{Exclude: bad}).Check() == nil {
+			t.Errorf("accepted %d runes", len([]rune(bad)))
+		}
+	}
+	// 旧方案没有这一项：输出不多出字段，回测任务的编号不变。
+	if b, _ := json.Marshal(Filter{MVMin: new(50.0)}); string(b) != `{"mvMin":50}` {
+		t.Fatalf("json %s", b)
+	}
+}
+
 func TestActiveAndValidate(t *testing.T) {
 	var nilFilter *Filter
 	if nilFilter.Active() || (&Filter{Kind: "stock"}).Active() {

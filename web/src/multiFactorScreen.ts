@@ -2,7 +2,7 @@
 // 与选股页「历史截面」同口径、同一份过滤实现。这里只做类型转换、URL 解析与展示文案（纯函数，node --test 见 multiFactorScreen.test.mjs）。
 import type { MultiFactorScreen } from './api'
 import type { ScreenerFilter } from './screenerFilters'
-import { marketLabel } from './screener/nlModel.ts'
+import { marketLabel, splitList } from './screener/nlModel.ts'
 
 /** 数值条件（与选股页查询参数同名）。 */
 export const SCREEN_NUMBER_KEYS = [
@@ -11,8 +11,8 @@ export const SCREEN_NUMBER_KEYS = [
   'roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax', 'vol20Max', 'industryPePctMax',
 ] as const satisfies readonly (keyof MultiFactorScreen)[]
 
-const SCREEN_TEXT_KEYS = ['q', 'industry', 'board', 'prefix', 'market'] as const satisfies readonly (keyof MultiFactorScreen)[]
-const TEXT_LIMITS: Record<(typeof SCREEN_TEXT_KEYS)[number], number> = { q: 40, industry: 64, board: 64, prefix: 40, market: 40 }
+const SCREEN_TEXT_KEYS = ['q', 'industry', 'board', 'exclude', 'prefix', 'market'] as const satisfies readonly (keyof MultiFactorScreen)[]
+const TEXT_LIMITS: Record<(typeof SCREEN_TEXT_KEYS)[number], number> = { q: 40, industry: 64, board: 64, exclude: 640, prefix: 40, market: 40 }
 
 function num(v: unknown): number | undefined {
   if (typeof v === 'string' && v.trim() === '') return undefined
@@ -91,6 +91,7 @@ export function describeScreen(screen: MultiFactorScreen | undefined, names: Rec
     { label: range('前20日涨跌', s.ret20Min, s.ret20Max, '%'), keys: ['ret20Min', 'ret20Max'] },
     { label: s.industry ? `行业 ${names[s.industry] ?? s.industry}` : '', keys: ['industry'] },
     { label: s.board ? `板块 ${names[s.board] ?? s.board}` : '', keys: ['board'] },
+    { label: s.exclude ? `不含 ${splitList(s.exclude).map((c) => names[c] ?? c).join('、')}` : '', keys: ['exclude'] },
     { label: range('行内PE分位', undefined, s.industryPePctMax, '%'), keys: ['industryPePctMax'] },
   ]
   return chips.filter((c) => c.label)
@@ -106,5 +107,5 @@ export function withoutScreenKeys(screen: MultiFactorScreen | undefined, keys: (
 
 /** 条件里是否有只能按当前值筛选的项（行业 / 板块成分、自选、名称关键字），回测页据此提示后视偏差。 */
 export function screenUsesCurrentState(screen: MultiFactorScreen | undefined): boolean {
-  return Boolean(screen && (screen.q || screen.watched || screen.industry || screen.board || screen.industryPePctMax !== undefined))
+  return Boolean(screen && (screen.q || screen.watched || screen.industry || screen.board || screen.exclude || screen.industryPePctMax !== undefined))
 }

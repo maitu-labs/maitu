@@ -689,6 +689,8 @@ export type ScreenerResp = {
   valuationSource?: boolean
   industryCoverage?: number; boardNote?: string
   industry?: BoardInfo; board?: BoardInfo
+  /** 按条件去掉的行业 / 概念；noIndustry 是命中的股票里没有行业信息、因此保留的只数。 */
+  excluded?: BoardInfo[]; noIndustry?: number
 }
 export type BoardInfo = { code: string; name: string; kind: 'industry' | 'concept'; updatedAt: number }
 export type BoardWithCount = BoardInfo & { members: number }
@@ -1170,7 +1172,7 @@ export type StockBoards = { code: string; industry: { code: string; name: string
 
 /** 多因子回测的选股条件（与选股页查询参数同名），后端在每个决策日按当日截面逐期过滤股票池。 */
 export type MultiFactorScreen = {
-  q?: string; industry?: string; board?: string; prefix?: string; market?: string
+  q?: string; industry?: string; board?: string; exclude?: string; prefix?: string; market?: string
   priceMin?: number; priceMax?: number; chgMin?: number; chgMax?: number; turnoverMin?: number; turnoverMax?: number; amtMax?: number
   peMin?: number; peMax?: number; pbMin?: number; pbMax?: number; pePctMax?: number; pbPctMax?: number
   mvMin?: number; mvMax?: number; ret20Min?: number; ret20Max?: number
