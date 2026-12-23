@@ -1,11 +1,12 @@
 // 生成仓库根目录的 THIRD_PARTY_NOTICES：列出真正进入发布产物的第三方组件，并附上许可证原文。
 //
-// 用法（在仓库根目录，先 pnpm --dir web install；需要联网取 DuckDB 自带组件的许可证）：
+// 用法（在仓库根目录，先 pnpm --dir web install；需要联网取 DuckDB 自带组件和 SecLists 的许可证）：
 //   node tools/third-party-notices/generate.mjs
 //
 // 口径：
 //   - Go：对每个发布平台、两种引擎分别跑 go list -deps ./cmd/mt，只算真正编译进去的模块（go.mod 里多出来的不算）；
 //   - 前端：pnpm licenses list --prod，加上产物里带的 Tailwind 样式、Vite / Rolldown 运行时代码和两个字体；
+//   - 嵌入的数据：常见口令表（internal/web/common_passwords.txt）取自 SecLists，联网取它的许可证；
 //   - DuckDB：只有带 DuckDB 的构建才有，它静态链接的组件按 DUCKDB_TAG 从 DuckDB 仓库取许可证。
 //     升级 duckdb-go 时同步改 DUCKDB_TAG（对应关系见 duckdb-go-bindings 的 README），并核对下面的组件表。
 // 遇到不在 COMPATIBLE 里的许可证会列在最后并以退出码 1 结束，需要人工判断。
@@ -123,14 +124,15 @@ const duck = [
   ['TPC-H 数据生成器', 'TPC EULA', 'extension/tpch/dbgen/LICENSE'],
   ['TPC-DS 数据生成器', 'TPC 保留全部权利', 'extension/tpcds/dsdgen/dsdgen-c/address.cpp'],
 ]
-const fetchText = async (path) => {
-  const res = await fetch(`https://raw.githubusercontent.com/duckdb/duckdb/${DUCKDB_TAG}/${path}`)
+const fetchText = async (path, repo = `duckdb/duckdb/${DUCKDB_TAG}`) => {
+  const res = await fetch(`https://raw.githubusercontent.com/${repo}/${path}`)
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`)
   const text = (await res.text()).replaceAll('\r\n', '\n').trim()
   return path.endsWith('.cpp') ? text.slice(0, text.indexOf('*/') + 2) : text // TPC-DS 的声明写在每个源文件开头
 }
+items.push({ name: 'SecLists（常见口令表，有删改）', version: '-', license: 'MIT', where: '全部', texts: [await fetchText('LICENSE', 'danielmiessler/SecLists/master')] })
 items.push(...await Promise.all(duck.map(async ([name, license, ...paths]) => {
-  const texts = await Promise.all(paths.map(fetchText))
+  const texts = await Promise.all(paths.map((path) => fetchText(path)))
   const found = detect(texts[0])
   if (found !== '未识别' && !found.includes(license)) console.warn(`核对：DuckDB / ${name} 表里写 ${license}，原文像 ${found}`)
   return { name: `DuckDB / ${name}`, version: `随 DuckDB ${DUCKDB_TAG}`, license, where: '仅 DuckDB 版', texts }

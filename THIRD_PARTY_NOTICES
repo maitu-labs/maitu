@@ -20,7 +20,7 @@ TPC-DS 部分的源文件只写明 TPC 保留全部权利，没有给出许可�
 镜像的基础层是 distroless（Debian），其中系统文件的许可证在镜像的 /usr/share/doc 下。
 
 组件                                                版本                                        许可证                用在
-Go 标准库与运行时                                   go1.27.4                                    BSD-3-Clause          全部
+Go 标准库与运行时                                   go1.27.5                                    BSD-3-Clause          全部
 github.com/bensema/gotdx                            v0.0.0-20261117143548-6a4221e51414          MIT                   全部
 github.com/duckdb/duckdb-go-bindings                v0.3.5                                      MIT                   仅 DuckDB 版
 github.com/duckdb/duckdb-go-bindings/lib/linux-amd64 v0.3.5                                      MIT                   仅 DuckDB 版
@@ -56,6 +56,7 @@ tailwindcss（生成的样式）                           4.3.5                
 tslib                                               2.3.0                                       0BSD                  前端
 vite（按需加载的运行时代码）                        8.3.8                                       MIT                   前端
 zrender                                             6.1.0                                       BSD-3-Clause          前端
+SecLists（常见口令表，有删改）                      -                                           MIT                   全部
 DuckDB / ICU（排序规则与时区）                      随 DuckDB v1.4.5                            Unicode-DFS-2016      仅 DuckDB 版
 DuckDB / jemalloc                                   随 DuckDB v1.4.5                            BSD-2-Clause          仅 DuckDB 版
 DuckDB / ALP                                        随 DuckDB v1.4.5                            MIT                   仅 DuckDB 版
@@ -94,7 +95,7 @@ DuckDB / TPC-DS 数据生成器                          随 DuckDB v1.4.5      
   Apache-2.0 全文见下面 echarts 一项。
 
 ================================================================================
-1. Go 标准库与运行时 go1.27.4
+1. Go 标准库与运行时 go1.27.5
 许可证：BSD-3-Clause　用在：全部
 ================================================================================
 
@@ -1931,7 +1932,34 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-37. DuckDB / ICU（排序规则与时区） 随 DuckDB v1.4.5
+37. SecLists（常见口令表，有删改） -
+许可证：MIT　用在：全部
+================================================================================
+
+MIT License
+
+Copyright (c) 2018 Daniel Miessler
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+38. DuckDB / ICU（排序规则与时区） 随 DuckDB v1.4.5
 许可证：Unicode-DFS-2016　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2351,7 +2379,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-38. DuckDB / jemalloc 随 DuckDB v1.4.5
+39. DuckDB / jemalloc 随 DuckDB v1.4.5
 许可证：BSD-2-Clause　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2384,7 +2412,7 @@ ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 --------------------------------------------------------------------------------
 
 ================================================================================
-39. DuckDB / ALP 随 DuckDB v1.4.5
+40. DuckDB / ALP 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2411,7 +2439,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-40. DuckDB / brotli 随 DuckDB v1.4.5
+41. DuckDB / brotli 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2436,7 +2464,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-41. DuckDB / concurrentqueue 随 DuckDB v1.4.5
+42. DuckDB / concurrentqueue 随 DuckDB v1.4.5
 许可证：BSD-2-Clause　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2503,7 +2531,7 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-42. DuckDB / fast_float 随 DuckDB v1.4.5
+43. DuckDB / fast_float 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2532,7 +2560,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-43. DuckDB / FastPFor 随 DuckDB v1.4.5
+44. DuckDB / FastPFor 随 DuckDB v1.4.5
 许可证：Apache-2.0　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2729,7 +2757,7 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-44. DuckDB / fmt 随 DuckDB v1.4.5
+45. DuckDB / fmt 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2762,7 +2790,7 @@ source code, you may redistribute such embedded portions in such object form
 without including the above copyright and permission notices.
 
 ================================================================================
-45. DuckDB / FSST 随 DuckDB v1.4.5
+46. DuckDB / FSST 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2789,7 +2817,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-46. DuckDB / cpp-httplib 随 DuckDB v1.4.5
+47. DuckDB / cpp-httplib 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2816,7 +2844,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-47. DuckDB / HyperLogLog（Art.sy、Redis） 随 DuckDB v1.4.5
+48. DuckDB / HyperLogLog（Art.sy、Redis） 随 DuckDB v1.4.5
 许可证：MIT AND BSD-3-Clause　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2841,7 +2869,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-48. DuckDB / jaro_winkler 随 DuckDB v1.4.5
+49. DuckDB / jaro_winkler 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2867,7 +2895,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-49. DuckDB / libpg_query 随 DuckDB v1.4.5
+50. DuckDB / libpg_query 随 DuckDB v1.4.5
 许可证：BSD-3-Clause　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2901,7 +2929,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-50. DuckDB / LZ4 随 DuckDB v1.4.5
+51. DuckDB / LZ4 随 DuckDB v1.4.5
 许可证：BSD-2-Clause　用在：仅 DuckDB 版
 ================================================================================
 
@@ -2931,7 +2959,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-51. DuckDB / Mbed TLS 随 DuckDB v1.4.5
+52. DuckDB / Mbed TLS 随 DuckDB v1.4.5
 许可证：Apache-2.0　用在：仅 DuckDB 版
 ================================================================================
 
@@ -3490,7 +3518,7 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 
 ================================================================================
-52. DuckDB / miniz 随 DuckDB v1.4.5
+53. DuckDB / miniz 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -3518,7 +3546,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-53. DuckDB / Parquet 格式定义 随 DuckDB v1.4.5
+54. DuckDB / Parquet 格式定义 随 DuckDB v1.4.5
 许可证：Apache-2.0　用在：仅 DuckDB 版
 ================================================================================
 
@@ -3740,7 +3768,7 @@ Home page: https://github.com/twitter/elephant-bird
 License: http://www.apache.org/licenses/LICENSE-2.0
 
 ================================================================================
-54. DuckDB / PCG 随 DuckDB v1.4.5
+55. DuckDB / PCG 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -3765,7 +3793,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-55. DuckDB / pdqsort 随 DuckDB v1.4.5
+56. DuckDB / pdqsort 随 DuckDB v1.4.5
 许可证：BSD-3-Clause　用在：仅 DuckDB 版
 ================================================================================
 
@@ -3787,7 +3815,7 @@ applications, and to alter it and redistribute it freely, subject to the followi
 3. This notice may not be removed or altered from any source distribution.
 
 ================================================================================
-56. DuckDB / RE2 随 DuckDB v1.4.5
+57. DuckDB / RE2 随 DuckDB v1.4.5
 许可证：BSD-3-Clause　用在：仅 DuckDB 版
 ================================================================================
 
@@ -3820,7 +3848,7 @@ applications, and to alter it and redistribute it freely, subject to the followi
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-57. DuckDB / ska_sort 随 DuckDB v1.4.5
+58. DuckDB / ska_sort 随 DuckDB v1.4.5
 许可证：BSL-1.0　用在：仅 DuckDB 版
 ================================================================================
 
@@ -3829,7 +3857,7 @@ Copyright Malte Skarupke 2016.
     (See http://www.boost.org/LICENSE_1_0.txt)
 
 ================================================================================
-58. DuckDB / skiplist 随 DuckDB v1.4.5
+59. DuckDB / skiplist 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -3856,7 +3884,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-59. DuckDB / Snappy 随 DuckDB v1.4.5
+60. DuckDB / Snappy 随 DuckDB v1.4.5
 许可证：BSD-3-Clause　用在：仅 DuckDB 版
 ================================================================================
 
@@ -3916,7 +3944,7 @@ Some of the benchmark data in testdata/ is licensed differently:
    (http://www.gutenberg.org/ebooks/53).
 
 ================================================================================
-60. DuckDB / t-digest 随 DuckDB v1.4.5
+61. DuckDB / t-digest 随 DuckDB v1.4.5
 许可证：Apache-2.0　用在：仅 DuckDB 版
 ================================================================================
 
@@ -4132,7 +4160,7 @@ The C++ version herein is a derivative of the Java version.  It was written by D
 The main modifications are 1) higher performance multi- t-digest merging and 2) faster quantile() and cdf() computation.
 
 ================================================================================
-61. DuckDB / Apache Thrift 随 DuckDB v1.4.5
+62. DuckDB / Apache Thrift 随 DuckDB v1.4.5
 许可证：Apache-2.0　用在：仅 DuckDB 版
 ================================================================================
 
@@ -4376,7 +4404,7 @@ For the lib/nodejs/lib/thrift/json_parse.js:
 --------------------------------------------------
 
 ================================================================================
-62. DuckDB / utf8proc 随 DuckDB v1.4.5
+63. DuckDB / utf8proc 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -4475,7 +4503,7 @@ registered in some jurisdictions. All other trademarks and registered
 trademarks mentioned herein are the property of their respective owners.
 
 ================================================================================
-63. DuckDB / vergesort 随 DuckDB v1.4.5
+64. DuckDB / vergesort 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -4502,7 +4530,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-64. DuckDB / yyjson 随 DuckDB v1.4.5
+65. DuckDB / yyjson 随 DuckDB v1.4.5
 许可证：MIT　用在：仅 DuckDB 版
 ================================================================================
 
@@ -4529,7 +4557,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-65. DuckDB / Zstandard 随 DuckDB v1.4.5
+66. DuckDB / Zstandard 随 DuckDB v1.4.5
 许可证：BSD-3-Clause　用在：仅 DuckDB 版
 ================================================================================
 
@@ -4565,7 +4593,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-66. DuckDB / TPC-H 数据生成器 随 DuckDB v1.4.5
+67. DuckDB / TPC-H 数据生成器 随 DuckDB v1.4.5
 许可证：TPC EULA　用在：仅 DuckDB 版
 ================================================================================
 
@@ -4891,7 +4919,7 @@ or negligently) upon which You relied upon entering this Agreement,
 unless such untrue statement or representation was made fraudulently.
 
 ================================================================================
-67. DuckDB / TPC-DS 数据生成器 随 DuckDB v1.4.5
+68. DuckDB / TPC-DS 数据生成器 随 DuckDB v1.4.5
 许可证：TPC 保留全部权利　用在：仅 DuckDB 版
 ================================================================================
 
