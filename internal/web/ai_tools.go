@@ -580,7 +580,7 @@ func (s *Server) aiToolsList(w http.ResponseWriter, r *http.Request) {
 		dbPath = abs
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"serverName": "market-thermometer",
+		"serverName": mcpServerName,
 		"tools":      list,
 		"command":    command,
 		"args":       []string{"mcp", "-db", dbPath},

@@ -1,16 +1,20 @@
-# 复制为 config.yaml 后修改。config.yaml 含口令哈希，已被 .gitignore 排除。
+# 可选的配置文件。平时不需要它：日常设置都在网页“系统设置”里改，存在数据库。
+# 只有要改网页上没有的高级选项时才用，用法见 docs/configuration.md 第 3 节。
+# 复制为 config.yaml 后修改，不要删段落（删掉的段落多半等于不启用）。config.yaml 可能含口令哈希和密钥，已被 .gitignore 排除。
+# 除了特别注明的，下面的值都等于程序的内置默认值。
 
 listen: 127.0.0.1:8080        # 公网部署时放在 Caddy/Nginx 之后，由反代负责 HTTPS
+allowed_hosts: []             # 允许用来访问的域名，如 [research.example.com]；IP 地址自动允许
 db_path: data/mt.db
-# tick_db_path: data/mt-tick.db # 高频盘口/现货快照独立 SQLite 路径；留空时由 db_path 自动推导
+# tick_db_path: data/mt-tick.db # 只在从旧版迁移时用：旧的盘口 SQLite 库路径，启动时自动迁进 tick.duckdb
 admin_password_hash: ""       # 运行 `mt hashpw` 生成
-http_proxy: ""                # 仅用于需要代理的出站请求（如 Telegram），A股数据源直连
+http_proxy: ""                # 只用于境外的推送、资讯、加密行情、AI 和插件下载；A 股数据源直连
 backfill_start: 2005-01-01    # 全量回填起点
 
 sources:
-  enabled: [eastmoney, csindex]   # 为空则启用全部内置插件
+  enabled: [eastmoney, csindex]   # 为空则启用全部内置来源
   # 指标 → 数据源优先级；主源失败时依次尝试下一个。只有口径一致的来源才能放在同一指标下。
-  # 未列出的指标按"所有提供它的插件"路由。
+  # 未列出的指标按“所有提供它的来源”依次尝试。
   routes:
     cn.hs300.close:       [csindex, eastmoney]   # 收盘价各源一致，可回退；东财 K 线易被封 IP，放在后面
     cn.hs300.tr_close:    [csindex]              # 沪深300全收益指数（H00300，含分红再投）
@@ -22,7 +26,6 @@ sources:
     # 以下两个指标只能从东财 K 线（push2his，会封 IP）获取，择时层已不再使用，默认关闭（空列表 = 不同步）
     cn.csiall.turnover:   []
     cn.market.amount:     []
-  options: {}
 
 # 个股 / 场内基金日线数据源：按顺序回退，数据同步进本地库长期保存（市场广度等只从本地数据计算）。
 # stockdb：本地 free-stockdb（需先启动 stockdb.exe），提供证券清单与除权乘数；
@@ -42,6 +45,7 @@ stocks:
     tdx:
       connections: 4                  # 同时打开的连接数
       # hosts: "1.2.3.4:7709,5.6.7.8:7709"   # 空为内置服务器列表
+      # finance_url: ""                      # 专业财务数据的下载地址；空为通达信官方地址
     stockdb:
       url: http://127.0.0.1:7899
     tencent:
@@ -53,33 +57,56 @@ stocks:
 funds:
   sources: [eastmoney]
 
-# 外部进程插件（协议见 docs/plugin-protocol.md）。可执行文件与参数只能在这里配置，Web 不能修改。
+# 本机插件（协议见 docs/plugin-protocol.md），用于自己开发调试。官方插件请在网页“系统 → 插件”里安装，不用写在这里。
+# 要运行的程序和参数只能在这里配置，网页上不能改。
 # plugins:
 #   - dir: examples/plugins/csv_source      # 含 plugin.json 的插件目录，也是进程的工作目录
 #     command: [python, -I, main.py]
 #     timeout_s: 60
+#     pool_size: 1                          # 同时运行几个进程；0 用默认值
+#     disabled: false
 #     config: {path: sample.csv}
 
 # 加密货币行情（7×24）：K 线同步进本地库，供加密页与 Polymarket 短期涨跌盘策略使用。
-# 大陆网络连不上币安 / OKX：在海外服务器运行，或设 proxy: true 经 http_proxy 访问。
+# 大陆网络连不上币安 / OKX：在海外服务器运行，或设 proxy: true 经 http_proxy 访问。sources 留空就不同步。
 # 后台采集默认跟随“加密行情”模块开关：模块关着就不请求、不占磁盘（打开了 Polymarket 模块或设了加密告警时照常采集）。
 crypto:
   collect: auto                    # auto 跟随模块开关；on 模块关着也采；off 不采
   sources: [binance, okx]          # 按顺序回退
+  primary: auto                    # “自动”时优先用哪家：auto / okx / binance
   symbols: [BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT]
   history: {1d: 3000, 1h: 730, 15m: 180, 5m: 30, 1m: 14}   # 周期 → 首次回填天数（1m 供 5 分钟涨跌盘回测）
-  every_min: 15                    # mt serve 内的同步间隔
+  every_min: 15                    # 同步间隔（分钟）
   proxy: false
+  options: {}                      # 换币安行情地址用：{binance: {base: "https://…"}}
+  perp:                            # 永续合约行情，默认关闭；开启后各项留空时用注释里的值
+    enabled: false
+    venues: []                     # [okx]，可选 okx、binance，按顺序回退
+    symbols: []                    # [BTCUSDT, ETHUSDT, SOLUSDT]
+    history: {}                    # {1h: 180, 1d: 1000}，周期 → 首次回填天数
+    funding_days: 0                # 180，资金费率回填天数
+    oi_period: ""                  # 1H，持仓量粒度：5m / 1H / 1D
+    oi_days: 0                     # 30，持仓量回填天数；5m 最多 2 天，1H 最多 30 天，1D 最多 180 天
 
-# 实时新闻采集。金十默认关闭，其他内置源按 phase8 文档启用。
+# 资讯采集。可选来源还有 jin10（金十）、cninfo_notice（巨潮公告）、tdx_unusual（盘中异动），默认不开。
 news:
   enabled: true
-  sources: [eastmoney_101, eastmoney_102, sina_724, wallstreetcn, ths_724, eastmoney_notice, okx_announce, coindesk_rss, cointelegraph_rss]
-  retention:
+  sources: [eastmoney_101, eastmoney_102, sina_724, wallstreetcn, ths_724, eastmoney_notice, okx_announce, coindesk_rss, cointelegraph_rss, cls_telegraph]
+  retention:                       # 保留天数：普通、重要、公告
     default_days: 7
     important_days: 365
     announcement_days: 365
   proxy: false
+  llmTags: false                   # 用 AI 给资讯写摘要、判断影响（要先配好 AI）
+  push:
+    enabled: false                 # 把达到阈值的资讯推送到机器人
+    dry_run: false                 # 只记录、不真的发送，测试用
+  notify:                          # 网页弹出和机器人推送共用。阈值：0 不弹，1 一般以上，2 重要以上，3 仅紧急
+    thresholds: {mine: 1, macro: 2, announcement: 2, industry: 3, overseas: 3, crypto: 0, market: 3}
+    mine_boost: true               # 与自选、持仓有关的资讯，阈值降一级
+    per_minute: 0                  # 网页每分钟最多弹几条，0 为不限
+    quiet_start: ""                # 免打扰时段，如 "22:30" 到 "07:30"，北京时间
+    quiet_end: ""
 
 # Polymarket（只读行情）：周期性系列的已结算事件与 1 分钟价格历史（短期涨跌盘策略研究用），以及在预测市场页关注的事件。
 # 下单受地区限制，交易部分部署在海外服务器（见 docs/polymarket.md）；这里只读不受影响。
@@ -95,9 +122,34 @@ polymarket:
     every_ms: 2500
     levels: 10                     # 每边保存的档数
     keep_days: 14                  # 保留天数
-    ws: false                      # true：启用币安与 CLOB WebSocket 实时推送（断线自动回退 REST）
+    ws: true                       # 用 WebSocket 接收实时推送，断线自动改为轮询；false 为只轮询
     # series: [btc-up-or-down-5m]  # 默认与上面的 series 相同
   strategy:                       # 短期涨跌盘公允概率策略（需要 book）
     shadow: true                   # 影子模式：每轮采集后计算 P(Up)，与盘口比较，只记录信号、不下单
     min_edge: 0.03                 # 记录信号的最小预期收益（每股美元，已扣手续费）
-    df: 0                          # Student-t 肥尾自由度（0 = 正态；推荐 5–8 缓解加密短周期极端反转过自信）
+    df: 6                          # Student-t 自由度：0 为正态分布，或大于 2；推荐 5–8，减少对极端行情的过度自信
+
+# AI 模型（任何兼容 OpenAI 接口的服务）。建议在网页“系统设置 → AI”里填，密钥会单独存放。
+ai:
+  enabled: false
+  base_url: ""                     # 通常以 /v1 结尾
+  model: ""
+  # api_key: ""                    # 不建议写在文件里
+  timeout_sec: 60                  # 最多 600
+  temperature: 0.2                 # 0–2
+  max_tool_steps: 8                # 一次对话最多查几轮数据，最多 20
+  daily_limit: 100                 # 每天最多调用次数
+  use_proxy: false                 # 经 http_proxy 访问
+  thinking: "off"                  # 思考档位：off / low / medium / high / auto
+  extra_body: ""                   # 附加请求参数，JSON 对象文本
+
+# A 股盘中行情（说明见 docs/quote-engine.md）。0 或留空用注释里的默认值，超出范围会自动收到范围内。
+realtime:
+  disabled: false                  # true：只用腾讯批量报价轮询，没有逐笔
+  focus_ms: 0                      # 1500，正在看的股票多久刷新一次（1000–10000）
+  list_ms: 0                       # 3000，自选和指数（2000–30000）
+  tick_ms: 0                       # 3000，逐笔（2000–30000）
+  calibrate_sec: 0                 # 60，分时校准（30–300）
+  max_focus: 0                     # 4，同时按最高频率刷新几只（1–8）
+  sources: []                      # [tdx, tencent]，优先顺序
+  tdx_hosts: []                    # 通达信行情服务器，如 ["1.2.3.4:7709"]，空为内置列表

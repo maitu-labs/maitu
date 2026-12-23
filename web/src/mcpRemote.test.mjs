@@ -16,10 +16,10 @@ test('remote templates use the page origin and placeholders, never a real token'
   const parsed = JSON.parse(remoteMCPServersJSON(url))
   assert.deepEqual(parsed, {
     mcpServers: {
-      'market-thermometer-remote': { command: 'mt', args: ['mcp', '-remote', url], env: { MT_MCP_TOKEN: MCP_TOKEN_PLACEHOLDER } },
+      'maitu-remote': { command: 'mt', args: ['mcp', '-remote', url], env: { MT_MCP_TOKEN: MCP_TOKEN_PLACEHOLDER } },
     },
   })
-  assert.equal(remoteClaudeCodeCommand(url), 'claude mcp add market-thermometer-remote -- mt mcp -remote https://mt.example.com/api/mcp -token-file "<令牌文件路径>"')
+  assert.equal(remoteClaudeCodeCommand(url), 'claude mcp add maitu-remote -- mt mcp -remote https://mt.example.com/api/mcp -token-file "<令牌文件路径>"')
   assert.doesNotMatch(remoteMCPServersJSON(url) + remoteClaudeCodeCommand(url), /mt_[0-9a-f]{16,}/)
 })
 

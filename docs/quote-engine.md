@@ -61,7 +61,7 @@
 
 数据健康中心的“实时行情源”改为读引擎的统计：每轮一个样本，拿到快照即成功。来源标签显示实际使用的源。
 
-## 5. 配置（`config.yaml` 的 `realtime:`，均可省略）
+## 5. 配置（`realtime` 一段，均可省略；网页上没有，改法见 [configuration.md](configuration.md) 第 3 节）
 
 ```yaml
 realtime:
