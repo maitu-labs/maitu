@@ -1,6 +1,7 @@
 // P10-C1：AI 副驾流式请求。不走 request()（其 180 秒超时与 res.json() 不适合长流）；
-// 只在发送提问时建立 fetch 流，结束或 AbortController 中止即释放连接。
+// 只在发送提问时建立流，结束或 AbortController 中止即释放连接。
 import { ApiError, notifyUnauthorized } from './api/endpoints'
+import { rawRequest } from './api/rawRequest'
 import { createSSEParser } from './aiChat'
 
 export class AIRequestError extends ApiError {
@@ -17,13 +18,7 @@ export type AIStreamHandler = (name: string, data: Record<string, unknown>) => v
 
 /** POST 并按 SSE 读取事件；非流式响应（未配置、参数错误、限流等）抛出 AIRequestError。 */
 export async function streamAI(path: string, body: unknown, signal: AbortSignal, onEvent: AIStreamHandler): Promise<void> {
-  const res = await fetch(path, {
-    method: 'POST',
-    credentials: 'same-origin',
-    signal,
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify(body),
-  })
+  const res = await rawRequest(path, { method: 'POST', json: body, accept: 'text/event-stream', signal })
   const type = res.headers.get('Content-Type') ?? ''
   if (!res.ok || !type.includes('text/event-stream') || !res.body) {
     const data = (await res.json().catch(() => null)) as { error?: string; reason?: string; settingsHref?: string } | null

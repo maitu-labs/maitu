@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { hasFetch, rawRequest } from '../api/rawRequest'
 import { createStreamHub, type StreamSource, type StreamStatus } from './streamHubCore'
 
 export type { StreamStatus, StreamSubscription, StreamHandler, StreamStats } from './streamHubCore'
@@ -11,14 +12,9 @@ export const streamHub = createStreamHub({
   clearTimeout: (id) => window.clearTimeout(id as number),
   isHidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
   // v4 P1：订阅变化时在连接内改订阅，不断开重连（看盘页冷加载从 3 条 /api/stream 降为 1 条）。
-  // 直接用 fetch：经 api 层的写请求会清掉 bootstrap 预置数据，而改订阅与数据无关。
-  updateTopics: typeof fetch === 'undefined' ? undefined : async (id: string, topics: string[]) => {
-    const res = await fetch('/api/stream/topics', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, topics }),
-    })
+  // 用 rawRequest：经 api.* 的写请求会清掉 bootstrap 预置数据，401 还会退出登录，而改订阅与数据、登录都无关，失败就退回断开重连。
+  updateTopics: !hasFetch ? undefined : async (id: string, topics: string[]) => {
+    const res = await rawRequest('/api/stream/topics', { method: 'POST', json: { id, topics } })
     // 读完响应体：不读的话 HTTP/1.1 下这条连接一直被占着，请求也一直算“进行中”（页面永远到不了网络空闲）。
     await res.text().catch(() => '')
     return res.ok
