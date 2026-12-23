@@ -172,17 +172,33 @@ flowchart TB
 
 ## 5. 前端 `web/src`
 
-页面正在从根目录往 `pages/` 搬，所以两种放法并存：`pages/<区>/` 是新的，根目录里的 `Backtest.tsx`、`Crypto.tsx`、`Screener.tsx` 等是还没搬的老页面。
+页面都在 `pages/<区>/` 下（设置页例外，在 `settings/`）。根目录只留外壳，以及多个页面共用的组件和纯计算。
 
 | 目录 | 内容 |
 | --- | --- |
 | `App.tsx`、`main.tsx` | 外壳和路由；页面都用 `lazy()` 按需加载 |
-| `pages/<区>/` | 页面。现有 `cloud`（云图）、`news`（资讯）、`portfolio`（组合）、`research`（研究）、`strategy`（策略）、`today`（首页）、`us`（美股）、`watch`（看盘） |
+| 根目录其余文件 | 多处共用的部分：导航和路由（`navigationModel.ts`、`routePreload.ts`）、命令面板（`CommandPalette.tsx`、`palette*.ts`）、告警（`PriceAlerts.tsx`、`alert*.ts`）、资讯状态（`newsStore.tsx`、`notify*.ts`）、报价和数字写法（`quoteChange.ts`、`fmt.ts`）、主题和图表底座（`theme.tsx`、`EChart.tsx`）等 |
+| `pages/<区>/` | 页面，以及只有这个区用的组件、模型、样式和测试，见下表 |
 | `ui/` | 各页共用的组件 |
 | `hooks/` | 共用 hook 和它们背后的缓存、推流连接 |
-| `api/` | 接口客户端：`endpoints.ts` 是全部接口，`types.ts` 是类型。其他地方从 `src/api.ts` 引入 |
+| `api/` | 接口客户端：`endpoints.ts` 是全部接口；类型按领域放在 `types/<领域>.ts`，`types.ts` 只做转出。其他地方从 `src/api.ts` 引入 |
 | `charts/`、`kline/` | 分时图、K 线图 |
-| `screener/`、`settings/`、`onboarding/`、`help/` | 选股、设置、上手引导、帮助文字 |
+| `settings/` | 设置页，以及别处也用的设置项组件（`SettingInfo.tsx`、`useInstant.ts` 等） |
+| `screener/` | 选股页的几块组件和模型；一句话选股、实时报价的模型别处也用。页面本身在 `pages/screener/` |
+| `onboarding/`、`help/` | 上手引导、帮助文字 |
+
+页面区：
+
+| 区 | 内容 |
+| --- | --- |
+| `today` | 首页 |
+| `watch`、`us`、`crypto` | A 股看盘、美股、加密 |
+| `cloud`、`screener`、`research` | 云图；选股；估值、历史走势、因子研究 |
+| `strategy` | 策略：信号总览、策略库 `library/`、编辑 `edit/`、一句话建策略 `draft/`，各引擎的回测界面 `backtest/` |
+| `portfolio` | 组合与模拟盘（两者共用持仓表和分段切换，所以在一个区） |
+| `news`、`notes` | 资讯与事件日历；研究笔记 |
+| `predict` | 预测市场和预测模拟盘 |
+| `data`、`plugins`、`login` | 数据健康；插件；登录 |
 
 约定：计算写在 `*Model.ts` 里，不依赖 React，旁边放同名的 `*.test.mjs`；组件只管显示。
 
@@ -231,8 +247,8 @@ flowchart TB
 
 还有两处规则没有管到，知道即可：`charts/TimeShareChart.tsx` 用了 `pages/watch` 的计算，`settings/NotifyGroup.tsx` 用了 `pages/news` 的组件。
 
-把根目录的页面搬进 `pages/` 时还要注意：`ui/MessageCenter.tsx` 用了根目录的 `PriceAlerts.tsx`，`ui/StatusCapsule.tsx` 用了根目录的 `JobStatusPill.tsx`。
-这两个文件一旦搬进 `pages/`，就会变成 `ui/` 依赖 `pages/`，要先把共用的部分放到 `ui/` 或 `hooks/`。
+根目录的 `PriceAlerts.tsx`（`ui/MessageCenter.tsx` 在用）和 `JobStatusPill.tsx`（`ui/StatusCapsule.tsx` 在用）不要搬进 `pages/`：
+一搬就变成 `ui/` 依赖 `pages/`。要搬就先把共用的部分放到 `ui/` 或 `hooks/`。
 
 ### 6.4 检查失败时看哪里
 
@@ -253,13 +269,13 @@ flowchart TB
 | 一个计算（指标、打分、统计） | 对应的业务包，写成纯函数；没有合适的包就新建 `internal/<名字>/` |
 | 新表、新查询 | `internal/store/<组>_*.go`；新表在 `store.go` 的迁移列表里加一项，要能重复执行，两种引擎都要能跑 |
 | 要开库的测试 | 用 `storetest.Open(t, 路径, store.Open)`：从零建库在 `-race` 下约 1 秒，复制迁移好的空库约 0.1 秒。只有测建库、迁移、版本号、文件格式的测试才直接调 `store.Open` |
-| 新接口 | `internal/web/<组>_*.go`，在 `routes.go` 登记；前端在 `api/endpoints.ts` 和 `api/types.ts` 加对应的函数和类型 |
+| 新接口 | `internal/web/<组>_*.go`，在 `routes.go` 登记；前端在 `api/endpoints.ts` 加函数，在 `api/types/<领域>.ts` 加类型 |
 | 接口需要的上游数据 | 在 `internal/job` 取好存库，或在 `internal/job` 提供按需拉取的函数，接口层只调用它 |
 | 给 AI 和 MCP 加工具 | `internal/ai/tools/catalog.go` 声明，`internal/web/ai_tools*.go` 实现；只能读 |
 | 模拟盘规则 | `internal/sim`；任何下单入口都要经过 `sim.Checkers` |
 | 新的推送渠道 | `internal/notify/<渠道>/` |
 | 新的命令行子命令 | `cmd/mt/<名字>_cmd.go` |
-| 新页面 | `web/src/pages/<区>/`，在 `App.tsx` 用 `lazy()` 挂上；不要再往 `web/src` 根目录加页面 |
+| 新页面 | `web/src/pages/<区>/`，在 `App.tsx` 用 `lazy()` 挂上，在 `routePreload.ts` 加一行预加载；不要往 `web/src` 根目录加页面 |
 | 两个页面都要用的东西 | 组件放 `ui/`，取数和状态放 `hooks/`，纯计算放 `src` 下的公共 `.ts` 文件 |
 
 新建 Go 包时要在 `internal/archtest/rules_test.go` 里给它选一层，否则测试会失败。拿不准时先按业务包写：它限制最严，以后放宽容易。
