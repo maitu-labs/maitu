@@ -195,11 +195,19 @@ func (t *TrackRecorder) recordScreener(ctx context.Context) (int, error) {
 
 // PresetTop 按预设条件筛选并排序，返回前 n 只（与选股页同一份过滤与排序实现）。
 func PresetTop(ctx context.Context, st *store.Store, p screen.Preset, rows []store.ScreenerRow, n int) ([]store.ScreenerRow, error) {
-	matcher, err := st.NewScreenerMatcher(ctx, p.Filter(), nil)
+	filter := p.Filter()
+	matcher, err := st.NewScreenerMatcher(ctx, filter, nil)
 	if err != nil {
 		return nil, err
 	}
-	matched, _ := matcher.Apply(rows, nil)
+	// 按二级行业的“只要”“排除”与行业内分位都靠主行业判断，少了它排除会悄悄不生效。
+	var primary map[string]store.Board
+	if filter.Industry != "" || filter.Exclude != "" || filter.IndustryPEPctMax != nil {
+		if primary, err = st.AllPrimaryIndustries(ctx); err != nil {
+			return nil, err
+		}
+	}
+	matched, _ := matcher.Apply(rows, primary)
 	key, desc := p.Sort()
 	store.SortScreenerRows(matched, key, desc)
 	if len(matched) > n {

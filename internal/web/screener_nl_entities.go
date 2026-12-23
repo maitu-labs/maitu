@@ -85,6 +85,10 @@ var (
 	nlAskRe      = regexp.MustCompile(`(?:能不能|可不可以|能否|可否|有没有)$`)
 	nlDoubleRe   = regexp.MustCompile(`(?:不|没|非|别|未|勿|莫|无)` + nlNotAux + nlNotCore)
 	nlConnTailRe = regexp.MustCompile(nlConn + `$`)
+	// “银行要不要都行”“银行可有可无”“有没有银行都行”：两边都可以，不设条件。
+	nlEitherWayRe    = regexp.MustCompile(`^(?:的)?(?:股票|个股|股)?(?:(?:要不要|买不买|选不选|看不看|有没有|有无)(?:(?:都|也)?(?:行|可以|无所谓|没关系|随便)|，|、|\x00|$)|(?:就|也|都)?(?:可以|可)没有|可有可无|(?:都|也)?(?:无所谓|随便))`)
+	nlEitherWayEndRe = regexp.MustCompile(`^(?:的)?(?:股票|个股|股)?(?:都|也)(?:行|可以|无所谓|没关系|随便)`)
+	nlMayRe          = regexp.MustCompile(`(?:可以|可|允许)$`)
 	// “别把银行排除”：外层的否定隔着“把”。
 	nlOuterBaRe = regexp.MustCompile(`(?:不|没|别|未|勿|莫|无)` + nlNotAux + `$`)
 	// “非要银行不可”：是一定要。
@@ -122,6 +126,9 @@ const (
 func nlJudge(before, word string) (pol nlPolarity, start int) {
 	if strings.HasPrefix(word, "别") && strings.HasSuffix(before, "特") || (strings.HasPrefix(word, "没") || strings.HasPrefix(word, "无")) && strings.HasSuffix(before, "有") {
 		return nlPolarityNone, len(before)
+	}
+	if may := nlMayRe.FindString(before); may != "" && strings.HasPrefix(word, "没") { // “可以没有银行”
+		return nlPolarityUnclear, len(before) - len(may)
 	}
 	before = strings.TrimSuffix(before, nlAskRe.FindString(before))
 	if r := []rune(word); len(r) > 1 && r[0] == '不' && strings.HasSuffix(before, string(r[1])) { // “是不是”“要不要”
@@ -329,7 +336,13 @@ func (p *nlParser) groupEntities(ents []nlEntity) []nlEntityGroup {
 		if strings.HasSuffix(head, "把") || strings.HasSuffix(head, "将") {
 			ba = nlOuterBaRe.FindString(head)
 		}
+		either := nlEitherWayRe.FindString(tail)
+		if either == "" && (strings.HasSuffix(head, "有没有") || strings.HasSuffix(head, "有无")) {
+			either = nlEitherWayEndRe.FindString(tail)
+		}
 		switch {
+		case either != "":
+			g.unclear, g.marked, g.end = true, true, last+len(strings.TrimRight(either, "，、\x00"))
 		case strings.HasPrefix(headWord, "非") && nlMustTailRe.MatchString(tail):
 			g.unclear, g.end = true, last+len(nlMustTailRe.FindString(tail))
 		case ba != "" && nlNotTailRe.MatchString(tail):
