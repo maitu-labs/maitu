@@ -13,7 +13,5 @@ export type LHBRecord = { date: string; code: string; name?: string; reason?: st
 export type StockLHB = { days: number; items: LHBRecord[] }
 export type CninfoAnnouncement = { id: string; code: string; name: string; title: string; category: string; ts: number; date: string; url: string; pdfUrl?: string }
 export type ResearchExtResp = { code: string; parts: { cyq?: ResearchPart<CYQData>; reports?: ResearchPart<ResearchReports>; qa?: ResearchPart<ResearchQAResult>; lhb?: ResearchPart<StockLHB>; announcements?: ResearchPart<CninfoAnnouncement[]> } }
-export type MarketLHB = { date: string; source: 'eastmoney' | 'szse'; partial: boolean; total: number; note?: string; items: LHBRecord[] }
-export type MacroCN = Record<'socialFinancing' | 'pmi' | 'lpr' | 'treasuryCurve', ResearchPart>
 export type ResearchNote = { id: number; target: string; title: string; content: string; tags: string; createdAt: string; updatedAt: string }
 export type ResearchBrief = { date: string; sections: { title: string; lines: string[] }[]; narrative?: string; modelError?: string; modelUsed?: boolean; createdAt?: string }

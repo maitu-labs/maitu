@@ -27,10 +27,7 @@ import type {
   BtConfig,
   CalendarEvent,
   EventSyncReport,
-  MacroCN,
-  MarketLHB,
   ResearchExtResp,
-  ResearchPart,
   ChannelInput,
   ComboResult,
   ComboRun,
@@ -54,7 +51,6 @@ import type {
   FreshnessSettings,
   FullParams,
   FundInfo,
-  FundNAV,
   IndustryAttribution,
   IntradayResp,
   JobRun,
@@ -116,20 +112,15 @@ import type {
   SignalsResp,
   SimAccount,
   SimAttribution,
-  SimFollowMode,
   SimJournalStats,
   SimOrderInput,
   SimParams,
   SimRiskRules,
   MultiFactorSpec,
   MultiFactorResult,
-  MultiFactorStrategy,
-  MultiFactorProposal,
   BoardWithCount,
   SimPlan,
   SimProposal,
-  SimStrategyInput,
-  SimStrategyPreview,
   SimView,
   SnapshotInfo,
   SourceHealth,
@@ -307,7 +298,6 @@ export const api = {
   appConfig: () => request<AppConfigResp>('GET', '/api/config'),
   saveAppConfig: (cfg: AppConfig, confirmPublic = false) =>
     request<AppConfigSaveResp>('PUT', '/api/config', { ...cfg, confirmPublic }),
-  resetAppConfig: () => request<AppConfigSaveResp>('POST', '/api/config/reset'),
   aiConfig: () => request<AIConfigResp>('GET', '/api/ai/config'),
   saveAIConfig: (body: AIConfigSaveBody) => request<AIConfigResp>('PUT', '/api/ai/config', body),
   testAI: (body: AIProbeBody) => request<AIProbeResult>('POST', '/api/ai/test', body),
@@ -364,8 +354,6 @@ export const api = {
   params: () => request<ParamsResp>('GET', '/api/params'),
   saveParams: (name: string, params: FullParams, activate: boolean) =>
     request<{ version: string }>('POST', '/api/params', { name, params, activate }),
-  deleteParams: (version: string) =>
-    request<{ ok: boolean }>('DELETE', `/api/params/${encodeURIComponent(version)}`),
   backtest: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
     request<BacktestResp>('POST', '/api/backtest', { params: explicitThermoParams(params), config }, signal),
   robust: (params: FullParams | null, config: Pick<BtConfig, 'from' | 'split' | 'costBps' | 'execLag' | 'riskFree' | 'cashYield' | 'cashRate' | 'benchmark'>, signal?: AbortSignal) =>
@@ -378,11 +366,6 @@ export const api = {
     request<{ items: CustomStrategyItem[]; plugins: { name: string; label: string }[]; indices: StrategyIndex[] }>('GET', '/api/custom-strategies', undefined, signal),
   rotationBacktest: (spec: RotationSpec) => request<Sufficiency & RotationResult>('POST', '/api/backtest/rotation', spec),
   comboBacktest: (spec: ComboRun) => request<Sufficiency & ComboResult>('POST', '/api/backtest/combo', spec),
-  saveCustomStrategy: (body: { id?: number; name: string; description?: string; spec: CustomSpec | { rotation: RotationSpec } }) =>
-    body.id
-      ? request<{ id: number }>('PUT', `/api/custom-strategies/${body.id}`, body)
-      : request<{ id: number }>('POST', '/api/custom-strategies', body),
-  deleteCustomStrategy: (id: number) => request<{ ok: boolean }>('DELETE', `/api/custom-strategies/${id}`),
   setStrategyWatch: (id: number, enabled: boolean) => request<{ enabled: boolean }>('PATCH', `/api/custom-strategies/${id}/watch`, { enabled }),
   runCustomBacktest: (spec: CustomSpec, signal?: AbortSignal) =>
     request<Sufficiency & { result: CustomBacktestResult; elapsedMs: number }>('POST', '/api/backtest/custom', spec, signal),
@@ -395,7 +378,6 @@ export const api = {
   searchFunds: (q: string) => requestList<FundInfo>(`/api/funds/search?q=${encodeURIComponent(q)}`),
   watchFund: (code: string) => request<{ ok: boolean }>('POST', '/api/funds/watch', { code }),
   unwatchFund: (code: string) => request<{ ok: boolean }>('DELETE', `/api/funds/watch/${encodeURIComponent(code)}`),
-  fundNAV: (code: string, signal?: AbortSignal) => requestList<FundNAV>(`/api/funds/${encodeURIComponent(code)}/nav`, signal),
   startFunds: () => request<JobStatus>('POST', '/api/jobs/funds'),
   jobs: () => requestList<JobRun>('/api/jobs'),
   quality: () => request<QualityReport>('GET', '/api/quality'),
@@ -502,7 +484,6 @@ export const api = {
   importWorkspace: (mode: 'preview' | 'merge', workspace: unknown, selection: WorkspaceGroup[], confirm?: string) =>
     request<WorkspaceImportReport>('POST', '/api/workspace/import', { mode, workspace, selection, confirm }),
   saveFreshnessSettings: (patch: Partial<FreshnessSettings>) => request<FreshnessSettings>('PUT', '/api/data/freshness/settings', patch),
-  startIndexWarmup: (scope: 'cn-indices' | 'global-indices') => request<JobStatus>('POST', `/api/data/freshness/${scope}/sync`, {}),
   stockWatch: () => requestList<{ kind: 'stock' | 'fund' | 'ofund'; code: string; name: string }>('/api/stocks/watch'),
   watchStocks: (items: Pick<ScreenerRow, 'kind' | 'code'>[]) => request<{ added: number }>('POST', '/api/stocks/watch/bulk', items),
   watchStock: (kind: string, code: string) => request<{ ok: boolean }>('POST', '/api/stocks/watch', { kind, code }),
@@ -522,10 +503,6 @@ export const api = {
     n.id ? request<ResearchNote>('PUT', `/api/notes/${n.id}`, n) : request<ResearchNote>('POST', '/api/notes', n),
   deleteNote: (id: number) => request<{ ok: boolean }>('DELETE', `/api/notes/${id}`),
   multiFactorBacktest: (spec: MultiFactorSpec, signal?: AbortSignal) => request<Sufficiency & { result: MultiFactorResult; elapsedMs: number }>('POST', '/api/multifactor/backtest', spec, signal),
-  multiFactorStrategies: () => request<{ items: MultiFactorStrategy[] }>('GET', '/api/multifactor/strategies'),
-  saveMultiFactorStrategy: (item: { id?: number; name: string; spec: MultiFactorSpec }) => request<MultiFactorStrategy>('POST', '/api/multifactor/strategies', item),
-  deleteMultiFactorStrategy: (id: number) => request<{ ok: boolean }>('DELETE', `/api/multifactor/strategies/${id}`),
-  simFromMultiFactor: (id: number, strategyId: number, confirm = '') => request<MultiFactorProposal & { ids?: number[] }>('POST', `/api/sim/accounts/${id}/from-multifactor`, confirm ? { strategyId, confirm } : { strategyId }),
   simRisk: () => request<SimRiskRules>('GET', '/api/sim/risk'),
   saveSimRisk: (rules: SimRiskRules) => request<SimRiskRules>('PUT', '/api/sim/risk', rules),
   simHalt: (halted: boolean, reason = '') => request<SimRiskRules>('POST', '/api/sim/halt', { halted, reason }),
@@ -533,7 +510,6 @@ export const api = {
   createSimAccount: (a: { name: string; cash: number; start: string; params: SimParams }) => request<{ id: number }>('POST', '/api/sim/accounts', a),
   simAccount: (id: number, signal?: AbortSignal) => request<SimView>('GET', `/api/sim/accounts/${id}`, undefined, signal),
   deleteSimAccount: (id: number) => request<{ ok: boolean }>('DELETE', `/api/sim/accounts/${id}`),
-  setSimFollow: (id: number, strategyId: number, mode: SimFollowMode) => request<{ ok: boolean }>('PUT', `/api/sim/accounts/${id}/follow`, { strategyId, mode }),
   simProposals: (id: number) => requestList<SimProposal>(`/api/sim/accounts/${id}/proposals`),
   approveSimProposal: (id: number, proposal: number) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/approve`, {}),
   dismissSimProposal: (id: number, proposal: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/proposals/${proposal}/dismiss`, {}),
@@ -544,8 +520,6 @@ export const api = {
   cancelSimOrder: (id: number, oid: number) => request<{ ok: boolean }>('POST', `/api/sim/accounts/${id}/orders/${oid}/cancel`),
   planSimRebalance: (id: number, body: { portfolioId?: number; strategyCode?: string; useThermometer?: boolean; followAdvice?: boolean }) =>
     request<SimPlan>('POST', `/api/sim/accounts/${id}/rebalance`, body),
-  previewSimStrategy: (id: number, body: SimStrategyInput) => request<SimStrategyPreview>('POST', `/api/sim/accounts/${id}/from-strategy`, body),
-  confirmSimStrategy: (id: number, body: SimStrategyInput, confirm: string) => request<{ ids: number[] }>('POST', `/api/sim/accounts/${id}/from-strategy`, { ...body, confirm }),
   pluginsCatalog: () => request<PluginsCatalogResp>('GET', '/api/plugins'),
   installPlugin: (sourceId: string, id: string, password: string, opts: { version?: string; allowUnsigned?: boolean } = {}) =>
     request<{ ok: boolean; previous?: string }>('POST', '/api/plugins/install', { sourceId, id, password, version: opts.version ?? '', allowUnsigned: !!opts.allowUnsigned }),
@@ -656,8 +630,6 @@ export const api = {
   pmHalt: (on: boolean) => request<{ on: boolean }>('POST', '/api/pm/halt', { on }),
   // ---- 通达信监控（T2）----
   researchExt: (code: string, parts: string[], signal?: AbortSignal) => request<ResearchExtResp>('GET', `/api/securities/stock/${encodeURIComponent(code)}/research-ext?parts=${encodeURIComponent(parts.join(','))}`, undefined, signal),
-  macroCN: (signal?: AbortSignal) => request<MacroCN>('GET', '/api/macro/cn', undefined, signal),
-  dragonTiger: (date?: string, signal?: AbortSignal) => request<ResearchPart<MarketLHB>>('GET', `/api/market/dragon-tiger${date ? `?date=${encodeURIComponent(date)}` : ''}`, undefined, signal),
   tdxCapitalFlow: (code: string, signal?: AbortSignal) => request<TdxCapitalFlow>('GET', `/api/tdx/capital-flow?code=${encodeURIComponent(code)}`, undefined, signal),
   tdxUnusual: (limit = 20, signal?: AbortSignal, opts: { mineOnly?: boolean } = {}) => request<TdxUnusualResp>('GET', `/api/tdx/unusual?limit=${limit}&mine=1${opts.mineOnly ? '&mineOnly=1' : ''}`, undefined, signal),
   tdxTopBoard: (type: string, limit = 10, signal?: AbortSignal) => request<TdxTopBoardResp>('GET', `/api/tdx/top-board?type=${encodeURIComponent(type)}&limit=${limit}`, undefined, signal),
@@ -667,7 +639,6 @@ export const api = {
     request<AIInsight>('GET', `/api/ai/insight?kind=${encodeURIComponent(kind)}&subject=${encodeURIComponent(subject)}`, undefined, signal),
   regenerateAIInsight: (kind: string, subject: string) => request<AIInsight>('POST', '/api/ai/insight', { kind, subject, force: true }),
   aiUsage: () => request<AIUsage>('GET', '/api/ai/usage'),
-  saveAIInsightLimits: (limits: Record<string, number>) => request<AIUsage>('PUT', '/api/ai/usage/limits', { limits }),
   // ---- v4 P3：设置项即时生效（JSON Merge Patch，只放行可热生效的白名单路径；被拒时 400 写明原因）----
   patchAppConfig: (patch: AppConfigPatch) => request<AppConfigPatchResp>('PATCH', '/api/config', patch),
   // ---- v4 P6：云图页（数据接口在 P4）----

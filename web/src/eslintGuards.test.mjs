@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { ESLint } from 'eslint'
-import { DIRECT_FETCH_SITES } from '../eslint-rules/direct-fetch-sites.js'
+import { DIRECT_REQUEST_SITES } from '../eslint-rules/direct-request-sites.js'
+import directRequests from '../eslint-rules/direct-requests.js'
 import { LAYER_EXCEPTIONS } from '../eslint-rules/layer-exceptions.js'
 
 // 架构守卫由 eslint.config.js 执行（lint 脚本检查 tsc 编译到 .lint-dist 的 JS）。
@@ -243,31 +244,75 @@ test('layer exceptions match the code exactly: used ones pass, stale ones fail',
   }
 })
 
-// v9 L9-b：直接 fetch 只许出现在 api/。
-test('fetch is only called inside api/', async () => {
-  for (const file of ['aiChatClient.js', 'hooks/streamHub.js', 'pages/watch/WatchPage.js', 'pages/predict/Predict.js', 'pages/crypto/CryptoPerpPanel.js', 'settings/NotifyGroup.js', 'echarts.js']) {
-    await assertFlags(file, `export const load = () => fetch('/api/x')`, 'no-restricted-globals')
-  }
-  await assertFlags('hooks/useX.js', `const f = fetch
-export const load = () => f('/api/x')`, 'no-restricted-globals')
-  for (const object of ['window', 'globalThis', 'self']) await assertFlags('hooks/useX.js', `export const load = () => ${object}.fetch('/api/x')`, 'no-restricted-properties')
+// v9 L9-b：原生请求接口（fetch、EventSource、XMLHttpRequest、WebSocket、sendBeacon）只能用在登记过的地方，处数要正好。
+const DIRECT = 'local/direct-requests'
+const directIssues = (messages) => messages.filter((m) => m.ruleId === DIRECT).map((m) => m.messageId)
 
-  await assertClean('api/rawRequest.js', `export const rawRequest = (path, init) => fetch(path, init)`)
-  // 同名的方法和自己声明的 fetch 不算。
+test('native request APIs are flagged wherever they are not registered', async () => {
+  for (const file of ['aiChatClient.js', 'hooks/streamHub.js', 'pages/watch/WatchPage.js', 'pages/predict/Predict.js', 'pages/crypto/CryptoPerpPanel.js', 'settings/NotifyGroup.js', 'echarts.js', 'api/timeouts.js']) {
+    const issues = directIssues(await lint(file, `export const load = () => fetch('/api/x')`))
+    assert.ok(issues.includes('direct'), `${file}: ${issues}`)
+  }
+  for (const code of [
+    `const f = fetch\nexport const load = () => f('/api/x')`,
+    `const { fetch: f } = window\nexport const load = () => f('/api/x')`,
+    ...['window', 'globalThis', 'self'].map((host) => `export const load = () => ${host}.fetch('/api/x')`),
+    `export const load = () => window['fetch']('/api/x')`,
+    `export const load = () => window?.fetch?.('/api/x')`,
+    `export const open = () => new EventSource('/api/stream')`,
+    `export const open = () => new window.EventSource('/api/stream')`,
+    `export const open = () => new XMLHttpRequest()`,
+    `export const open = () => new WebSocket('wss://example.com')`,
+    `export const send = (body) => navigator.sendBeacon('/api/x', body)`,
+  ]) assert.deepEqual(directIssues(await lint('hooks/useX.js', code)), ['direct'], code)
+
+  // 同名的方法、自己声明的名字、typeof 判断、注释和字符串都不算。
   await assertClean('hooks/useX.js', `import { queryCache } from './useQuery'
+// fetch('/api/x')；new EventSource('/api/x')
+/* window.fetch('/api/x') */
 export const reload = (key, load, q) => { void queryCache.fetch(key, load); return q.refetch() }
-export const run = (fetch) => fetch('x')`)
+export const run = (fetch) => fetch('x')
+export const text = "fetch('/api/x')"
+export const has = typeof fetch !== 'undefined' && typeof window.EventSource !== 'undefined'
+export const env = { fetch: (path) => path }`)
 })
 
-test('direct fetch sites are exactly the registered ones', () => {
-  const src = join(root, 'src')
-  const files = readdirSync(src, { recursive: true }).map((f) => `src/${String(f).replaceAll('\\', '/')}`).filter((f) => /\.tsx?$/.test(f))
-  const found = {}
-  for (const file of [...files, 'index.html']) {
-    // 只数真正的调用：await / return / 赋值 / 三元 / 箭头后面的 fetch(；类型声明和 xxx.fetch( 不算。
-    const n = readFileSync(join(root, file), 'utf8').match(/(?:\bawait|\breturn|[?:=>(])\s*fetch\(/g)?.length ?? 0
-    if (n) found[file] = n
+test('registered files must use exactly the registered number: every way of writing a call counts, comments do not', async () => {
+  // api/prefetch.ts 登记了 1 处 fetch。
+  for (const call of [
+    `fetch(u).then((r) => r.json())`, `void fetch(u)`, `a && fetch(u)`, `window.fetch(u)`,
+    `(async () => { await fetch(u) })()`, `a ? fetch(u) : null`, `[fetch(u)]`, `run(fetch(u))`, `(() => fetch(u))()`, `fetch.call(null, u)`,
+  ]) {
+    const body = (n) => `// 说明：fetch(u) 失败时静默\nexport function go(a, u, run) {\n${`  ${call.startsWith('(') || call.startsWith('[') ? ';' : ''}${call}\n`.repeat(n)}}`
+    assert.deepEqual(directIssues(await lint('api/prefetch.js', body(1))), [], call)
+    assert.deepEqual(directIssues(await lint('api/prefetch.js', body(2))), ['count'], `多一处：${call}`)
   }
-  assert.deepEqual(found, Object.fromEntries(DIRECT_FETCH_SITES.map((s) => [s.file, s.count])))
-  for (const s of DIRECT_FETCH_SITES) assert.ok(s.why?.trim(), `${s.file} 没有写原因`)
+  assert.deepEqual(directIssues(await lint('api/prefetch.js', `// fetch(u)\nexport const x = 1`)), ['count'], '只剩注释：登记该删了')
+  assert.deepEqual(directIssues(await lint('api/prefetch.js', `export const go = (u) => { fetch(u); new XMLHttpRequest() }`)), ['direct'], '登记只对写明的接口有效')
+
+  const hub = (n) => `export const env = { create: typeof EventSource === 'undefined' ? null : (url) => ${n > 1 ? '[new EventSource(url), new EventSource(url)]' : 'new EventSource(url)'} }`
+  assert.deepEqual(directIssues(await lint('hooks/streamHub.js', hub(1))), [])
+  assert.deepEqual(directIssues(await lint('hooks/streamHub.js', hub(2))), ['count'])
+})
+
+test('the request registry itself is sound, and index.html matches it', async () => {
+  const keys = DIRECT_REQUEST_SITES.map((s) => `${s.file} ${s.api}`)
+  assert.equal(new Set(keys).size, keys.length, '重复登记')
+  for (const s of DIRECT_REQUEST_SITES) {
+    assert.ok(existsSync(join(root, s.file)), `登记的 ${s.file} 已不存在，请从 eslint-rules/direct-request-sites.js 删掉`)
+    assert.ok(s.why?.trim(), `${s.file} 没有写原因`)
+    if (s.api === 'fetch') assert.match(s.file, /^(src\/api\/|index\.html$)/, 'fetch 只能用在 api/ 和 index.html')
+  }
+
+  // index.html 不经过 lint 脚本：取出内联脚本，用同一条规则检查。
+  const html = readFileSync(join(root, 'index.html'), 'utf8')
+  const scripts = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1])
+  assert.ok(scripts.length >= 2, '找到内联脚本')
+  const inline = new ESLint({
+    cwd: root, overrideConfigFile: true,
+    overrideConfig: [{ files: ['**/*.html'], languageOptions: { sourceType: 'script' }, plugins: { local: { rules: { 'direct-requests': directRequests } } }, rules: { [DIRECT]: 'error' } }],
+  })
+  const check = async (code) => (await inline.lintText(code, { filePath: join(root, 'index.html') }))[0].messages
+  assert.deepEqual(await check(scripts.join('\n;')), [])
+  assert.deepEqual(directIssues(await check(`${scripts.join('\n;')}\n;fetch('/api/x')`)), ['count'])
 })

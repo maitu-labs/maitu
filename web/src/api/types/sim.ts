@@ -43,7 +43,6 @@ export type SimView = {
 }
 export type SimOrderInput = { code: string; side: 'buy' | 'sell'; qty: number; note?: string }
 export type SimStrategyInput = { strategyId: number } | { spec: CustomSpec | { rotation: RotationSpec } }
-export type SimStrategyPreview = { plan: SimPlan['plan']; date: string; confirm: string }
 export type SimPlan = {
   plan: { targets: { Code: string; Kind: string; Weight: number }[]; orders: SimOrderInput[]; note: string }
   strategy: { date: string; tier: string; base: number; overlay: number; weight: number; lastSignal?: string } | null

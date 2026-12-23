@@ -1,7 +1,6 @@
 // 策略库：自定义、轮动、多因子、体检、信号表现。
 import type { RiskFreeMode } from './backtest.ts'
 import type { Num } from './common.ts'
-import type { SimPlan } from './sim.ts'
 
 export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'news' | 'unusual' | 'news_ai'
 export type TrackRecordVerdict = 'beats_baseline' | 'lags_baseline' | 'insufficient'
@@ -166,8 +165,6 @@ export type MultiFactorResult = {
   summary: MultiFactorSummary; yearly: YearlyStat[]; rebalances: MultiFactorRebalance[]
   liquidations: { code: string; lastDate: string; date: string; value: number }[]; warnings: string[]
 }
-export type MultiFactorStrategy = { id: number; name: string; spec: MultiFactorSpec; createdAt: string; updatedAt: string }
-export type MultiFactorProposal = { plan: SimPlan['plan']; date: string; picks: MultiFactorPick[]; universe: number; confirm: string; names: Record<string, string> }
 
 // ---- v6-W3：信号表现（GET /api/track-record/overview 的两段结构，方案 4.6） ----
 // v6-W7：v5 信号总览的旧类型（TrackOverview / TrackOverviewRow / TrackTier，带分档）删掉；/api/track-record/overview 的两段结构见下面的 SignalOverview。
