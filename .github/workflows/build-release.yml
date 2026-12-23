@@ -8,6 +8,7 @@ name: Build & Release
 #   - push main：滚动更新 nightly（:nightly 镜像 + nightly 预发布），不出 DuckDB 版（image.yml 已经推 :main）；
 #   - 手动触发：发正式版。先把 CHANGELOG 里对应版本那一段写好，发版说明取自那里。勾选 dry_run 只演练，不推送任何东西；
 #   - 候选版（v1.0.0-rc.1）不动 :latest 和 :latest-duckdb。
+# 发到一半失败：到那次运行里点“重跑失败任务”；产物过期（1 天）后点“重跑所有任务”，用的还是当时那个提交。
 on:
   push:
     branches: [master, main]
@@ -43,7 +44,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  # 正式版共用一组，一次只发一个，后来的排队（GitHub 只留最后一个排队的）；演练各跑各的；nightly 按分支，新的顶掉旧的。
+  group: ${{ github.workflow }}-${{ github.event_name != 'workflow_dispatch' && github.ref || inputs.dry_run && github.run_id || 'release' }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
@@ -65,10 +67,8 @@ jobs:
       version: ${{ steps.calc.outputs.version }}
       tag: ${{ steps.calc.outputs.tag }}
       short_version: ${{ steps.calc.outputs.short_version }}
-      minor_version: ${{ steps.calc.outputs.minor_version }}
       is_nightly: ${{ steps.calc.outputs.is_nightly }}
       prerelease: ${{ steps.calc.outputs.prerelease }}
-      duckdb_tags: ${{ steps.calc.outputs.duckdb_tags }}
       commit: ${{ steps.calc.outputs.commit }}
       build_date: ${{ steps.calc.outputs.build_date }}
     steps:
@@ -101,7 +101,6 @@ jobs:
             echo "version=${VER}" >> "$GITHUB_OUTPUT"
             echo "tag=nightly" >> "$GITHUB_OUTPUT"
             echo "short_version=${VER}" >> "$GITHUB_OUTPUT"
-            echo "minor_version=" >> "$GITHUB_OUTPUT"
             echo "is_nightly=true" >> "$GITHUB_OUTPUT"
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
             echo "Resolved nightly build: ${VER}"
@@ -117,10 +116,6 @@ jobs:
               echo "::error::非法版本号 '${INPUT_VERSION}'，请使用 SemVer 格式（例如 v1.2.3 或 1.2.3-rc.1）"
               exit 1
             fi
-            if git rev-parse -q --verify "refs/tags/${MANUAL}" >/dev/null; then
-              echo "::error::Tag '${MANUAL}' 已存在，请指定新版本号或留空自动递增"
-              exit 1
-            fi
             NEXT_TAG="${MANUAL}"
           else
             LATEST_TAG="$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
@@ -131,6 +126,9 @@ jobs:
                 minor) NEXT_TAG="v0.1.0" ;;
                 *)     NEXT_TAG="v0.1.0" ;;
               esac
+            elif [[ "$(git rev-parse "${LATEST_TAG}^{commit}")" == "$(git rev-parse HEAD)" ]]; then
+              # 上次打完 tag 没发完：同一个提交接着用这个版本号，不再递增。
+              NEXT_TAG="${LATEST_TAG}"
             else
               IFS='.' read -r MAJ MIN PAT <<< "${LATEST_TAG#v}"
               case "${BUMP}" in
@@ -144,7 +142,6 @@ jobs:
           fi
 
           SHORT_VER="${NEXT_TAG#v}"
-          MINOR_VER="$(echo "${SHORT_VER}" | cut -d'.' -f1,2)"
           IS_PRE="${INPUT_PRERELEASE}"
           if [[ "${NEXT_TAG}" == *-* ]]; then
             IS_PRE="true"
@@ -153,22 +150,22 @@ jobs:
           echo "version=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
           echo "tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
           echo "short_version=${SHORT_VER}" >> "$GITHUB_OUTPUT"
-          echo "minor_version=${MINOR_VER}" >> "$GITHUB_OUTPUT"
           echo "is_nightly=false" >> "$GITHUB_OUTPUT"
           echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
           echo "Resolved release version: ${NEXT_TAG} (prerelease=${IS_PRE})"
-
-          DUCKDB_TAGS="${NEXT_TAG}-duckdb"
-          if [[ "${IS_PRE}" != "true" ]]; then
-            DUCKDB_TAGS+=" latest-duckdb"
-          fi
-          echo "duckdb_tags=${DUCKDB_TAGS}" >> "$GITHUB_OUTPUT"
-          echo "DuckDB image tags: ${DUCKDB_TAGS}"
 
           if [[ "${IS_PRE}" != "true" && "${GITHUB_REF}" != refs/heads/main && "${INPUT_DRY_RUN}" != "true" ]]; then
             echo "::error::正式版只能从 main 发，当前是 ${GITHUB_REF}"
             exit 1
           fi
+
+      # 早点停下，不白构建。推送镜像前（duckdb、build-docker）还会各查一次：“重跑失败任务”不会重跑这里。
+      - name: Check release state
+        if: steps.calc.outputs.is_nightly == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.calc.outputs.tag }}
+        run: bash .github/scripts/release-state.sh check "$TAG" "$GITHUB_SHA" "ghcr.io/${GITHUB_REPOSITORY,,}"
 
       # 排在所有构建和推送之前：缺许可证文件、CHANGELOG 没写好、README 快速开始不合格，都在这里就停下。
       - name: Check license files
@@ -380,7 +377,7 @@ jobs:
     with:
       push: ${{ !inputs.dry_run }}
       version: ${{ needs.version.outputs.version }}
-      tags: ${{ needs.version.outputs.duckdb_tags }}
+      tags: ${{ format('{0}-duckdb', needs.version.outputs.tag) }}
 
   # ─────────────────────────────────────────────────────────────────
   # 5. Stage 3：复用预编译二进制，封装并推送 amd64 + arm64 Docker 镜像
@@ -397,6 +394,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -429,11 +428,8 @@ jobs:
         env:
           IMAGE_LOWER: ${{ env.REGISTRY }}/${{ github.repository }}
           IS_NIGHTLY: ${{ needs.version.outputs.is_nightly }}
-          PRERELEASE: ${{ needs.version.outputs.prerelease }}
           TAG: ${{ needs.version.outputs.tag }}
           SHORT_VER: ${{ needs.version.outputs.short_version }}
-          MINOR_VER: ${{ needs.version.outputs.minor_version }}
-          COMMIT: ${{ needs.version.outputs.commit }}
         run: |
           set -euo pipefail
           IMG="$(echo "${IMAGE_LOWER}" | tr '[:upper:]' '[:lower:]')"
@@ -444,10 +440,7 @@ jobs:
           else
             TAGS+=("${IMG}:${TAG}")
             TAGS+=("${IMG}:${SHORT_VER}")
-            if [[ "${PRERELEASE}" != "true" ]]; then
-              TAGS+=("${IMG}:${MINOR_VER}")
-              TAGS+=("${IMG}:latest")
-            fi
+            # :X.Y 和 :latest 留到最后的 latest 任务一起移动。
           fi
           {
             echo "image=${IMG}"
@@ -457,6 +450,13 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Target Docker tags:"
           printf '  - %s\n' "${TAGS[@]}"
+
+      - name: Check release state before push
+        if: ${{ !inputs.dry_run && needs.version.outputs.is_nightly == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: bash .github/scripts/release-state.sh check "$TAG" "$GITHUB_SHA" "ghcr.io/${GITHUB_REPOSITORY,,}"
 
       - name: Build and push multi-arch image (linux/amd64, linux/arm64)
         id: push
@@ -480,7 +480,7 @@ jobs:
 
       # 用户是不登录直接拉的。包如果是私有的，在建 Release 之前就停下。
       - name: Verify anonymous pull
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && needs.version.outputs.is_nightly == 'false' }}
         shell: bash
         env:
           TAGS: ${{ steps.tags.outputs.list }}
@@ -570,9 +570,19 @@ jobs:
                 --prerelease
             fi
           else
-            # 正式版本：创建并推送 SemVer Tag，发布 Release，说明取自 CHANGELOG（version job 生成）
-            git tag -a "${TAG}" -m "Release ${TAG}"
-            git push origin "refs/tags/${TAG}"
+            # 正式版本：打 tag、建 Release，说明取自 CHANGELOG（version job 生成）。两步都能重跑：
+            # tag 已指向这个提交就跳过；Release 已发布（gh 传完附件才发布）就跳过，只剩草稿就删掉重建。
+            bash .github/scripts/release-state.sh push-tag "${TAG}" "${GITHUB_SHA}"
+
+            FOUND="$(gh api --paginate "repos/${REPO}/releases?per_page=100" --jq ".[] | select(.tag_name == \"${TAG}\") | [.id, .draft] | @tsv")"
+            while read -r ID DRAFT; do
+              [[ -n "${ID}" ]] || continue
+              if [[ "${DRAFT}" == "false" ]]; then
+                echo "Release ${TAG} 已经发布，跳过"
+                exit 0
+              fi
+              gh api -X DELETE "repos/${REPO}/releases/${ID}" --silent
+            done <<< "${FOUND}"
 
             EXTRA_ARGS=()
             if [[ "${PRERELEASE}" == "true" ]]; then
@@ -588,27 +598,59 @@ jobs:
           fi
 
   # ─────────────────────────────────────────────────────────────────
-  # 7. 用完就删本次运行的中间产物（约 71 MB），否则合并多的日子会撑满账号的产物空间
-  #    - 只在取用产物的任务都成功后才删；
-  #    - dry_run 不删：演练不建 Release，要从产物里下载压缩包检查，1 天后自己过期；
-  #    - 有任务失败或运行被取消就不删，留给“重跑失败任务”用，1 天后自己过期；
-  #    - 走到这里时 release 已经结束，Release 附件和 SHA256SUMS.txt 都传完了；
-  #    - 只删产物，不删运行记录。清理过的运行要重跑，得选“重跑所有任务”。
-  #    失败只提醒，不影响构建结果，不要设成必需检查。
+  # 7. 最后一步：两种镜像的版本号标签都推送并验证过、Release 也建好之后，才移动 :X.Y、:latest、:latest-duckdb
+  #    前面任何一步失败，用户拉 :latest 拿到的仍是上一版。失败了可以“重跑失败任务”，不需要重新构建。
+  # ─────────────────────────────────────────────────────────────────
+  latest:
+    name: Stage 5 · Move latest Tags
+    needs: [version, duckdb, build-docker, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.version.outputs.prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Move latest and latest-duckdb
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          PLAIN: ${{ needs.build-docker.outputs.digest }}
+          DUCKDB: ${{ needs.duckdb.outputs.digest }}
+        run: bash .github/scripts/release-state.sh move-latest "$TAG" "ghcr.io/${GITHUB_REPOSITORY,,}" "$PLAIN" "$DUCKDB"
+
+  # ─────────────────────────────────────────────────────────────────
+  # 8. 用完就删本次运行的中间产物（约 71 MB），否则合并多的日子会撑满账号的产物空间
+  #    - nightly 不管成功、失败还是被取消都删：下一次合并会重新构建。要重跑得选“重跑所有任务”；
+  #    - 正式版全部成功才删，有失败就留着给“重跑失败任务”用，1 天后自己过期；
+  #    - dry_run 不删：演练不建 Release，要从产物里下载压缩包检查。
+  #    只删产物，不删运行记录。失败只提醒，不影响构建结果，不要设成必需检查。
   # ─────────────────────────────────────────────────────────────────
   cleanup-artifacts:
     name: Clean up artifacts of this run
-    # duckdb 只在 nightly 里会被跳过；build-docker 成功就说明它没失败，不用另写条件。
-    needs: [build-binaries, smoke, duckdb, build-docker, release]
-    # 现在没有 PR 触发；最后一条防的是以后加上：fork 的 PR 令牌只读，删不了。
+    # 列全所有任务：运行被取消时也要等它们都停了再删。
+    needs: [version, build-web, build-binaries, smoke, duckdb, build-docker, release, latest]
+    # nightly 用触发方式判断，version 失败时拿不到它的输出。latest 在候选版里会被跳过。
+    # 现在没有 PR 触发；fork 的 PR 令牌只读，删不了，所以只列出 push 和手动两种。
     if: >-
-      !cancelled() &&
-      !inputs.dry_run &&
-      needs.build-binaries.result == 'success' &&
-      needs.smoke.result == 'success' &&
-      needs.build-docker.result == 'success' &&
-      needs.release.result == 'success' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      always() && (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && !inputs.dry_run && !cancelled() &&
+          needs.release.result == 'success' &&
+          (needs.latest.result == 'success' || needs.latest.result == 'skipped'))
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true
