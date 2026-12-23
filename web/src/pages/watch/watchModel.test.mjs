@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   ageText, bookStats, closeTab, elapsedTradingMinutes, flashDir, headerMetrics, initialPeriod, lotsText, openTab, parsePeriod, statCells, statLabels,
-  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, togglePeriod, volumeRatio, watchSummary, yuanText,
+  parseTabs, periodsFor, quickQty, quoteAgeMs, rangePosition, statusView, stepIndex, summaryDay, togglePeriod, volumeRatio, watchSummary, yuanText,
 } from './watchModel.ts'
 
 const q = (over = {}) => ({
@@ -344,4 +344,11 @@ test('stat row: waiting cells carry no value, a dash only means the data is real
   assert.equal(loaded['市盈率 TTM'], 'missing')
   assert.equal(loaded['52 周'], undefined, 'no 52-week range: the cell is an invisible pad, not a dash')
   assert.equal(statCells('fund', { ...quote, open: 0, high: 0, low: 0 }, {}, 50, false).filter((c) => c.state === 'pad').length, 4)
+})
+
+test('the watch list summary names the day when no quote is from today', () => {
+  assert.equal(summaryDay(['2026-12-22', '2026-12-22', undefined], '2026-12-23'), '12-22', 'before the open')
+  assert.equal(summaryDay(['2026-12-18', '2026-12-23'], '2026-12-23'), '今日', 'one halted stock does not matter')
+  assert.equal(summaryDay(['2026-12-25'], '2026-12-26'), '12-25', 'Saturday')
+  assert.equal(summaryDay([undefined], '2026-12-23'), '今日', 'waiting for quotes')
 })

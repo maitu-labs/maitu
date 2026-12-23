@@ -331,6 +331,13 @@ export type WatchSummary = {
   top: SummaryTop[]
 }
 
+/** 汇总行的日期：快照都不是今天的（开盘前、休市日）时写那一天“12-22”，否则写“今日”。 */
+export function summaryDay(dates: readonly (string | undefined)[], today: string): string {
+  let latest = ''
+  for (const d of dates) if (d && d > latest) latest = d
+  return latest && latest < today ? latest.slice(5) : '今日'
+}
+
 /**
  * 当日加权涨跌与贡献最大的 3 只。useWeights=true（持仓）时按 weight（市值）加权，缺权重或权重全为 0 时退回等权；
  * 没有行情的不参与计算，界面写“M/N 只有行情”。
