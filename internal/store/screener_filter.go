@@ -88,12 +88,15 @@ type ScreenerMatcher struct {
 	f            screen.Filter
 	kind         string
 	keyword      string
-	Industry     *Board // 行业条件解析出的板块（未设置为 nil）
-	Board        *Board // 板块条件解析出的板块（未设置为 nil）
+	Industry     *Board  // 行业条件解析出的板块（未设置为 nil）
+	Board        *Board  // 板块条件解析出的板块（未设置为 nil）
+	Excluded     []Board // 要去掉的行业 / 概念
 	boardMembers map[string]bool
-	watched      map[string]bool
-	prefixes     []string
-	markets      []string
+	// 二级行业按主行业判断（与“只要某行业”同一口径），其余按成分判断。
+	excludedIndustry, excludedStock map[string]bool
+	watched                         map[string]bool
+	prefixes                        []string
+	markets                         []string
 }
 
 // NewScreenerMatcher 解析筛选条件；watched 为自选集合（键为 kind:code），nil 表示没有自选。
@@ -130,6 +133,24 @@ func (s *Store) NewScreenerMatcher(ctx context.Context, f screen.Filter, watched
 			m.boardMembers[c] = true
 		}
 	}
+	excluded, err := s.ExcludeBoards(ctx, screen.SplitList(f.Exclude))
+	if err != nil {
+		return nil, err
+	}
+	m.Excluded, m.excludedIndustry, m.excludedStock = excluded, map[string]bool{}, map[string]bool{}
+	for _, b := range excluded {
+		if b.Kind == BoardIndustry {
+			m.excludedIndustry[b.Code] = true
+			continue
+		}
+		members, err := s.BoardMembers(ctx, b.Code)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range members {
+			m.excludedStock[c] = true
+		}
+	}
 	return m, nil
 }
 
@@ -160,6 +181,9 @@ func (m *ScreenerMatcher) Match(row ScreenerRow) bool {
 		return false
 	}
 	if m.boardMembers != nil && (row.Kind != "stock" || !m.boardMembers[row.Code]) {
+		return false
+	}
+	if row.Kind == "stock" && (m.excludedStock[row.Code] || row.IndustryCode != "" && m.excludedIndustry[row.IndustryCode]) {
 		return false
 	}
 	if f.IndustryPEPctMax != nil && (row.IndustryPEPct == nil || *row.IndustryPEPct > *f.IndustryPEPctMax) {

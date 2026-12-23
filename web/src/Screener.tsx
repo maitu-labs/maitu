@@ -1,6 +1,6 @@
 import { fmtNumber } from './fmt'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, FlaskConical, History, RefreshCw, RotateCcw, SlidersHorizontal, Star, Wallet, X } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Ban, BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, FlaskConical, History, RefreshCw, RotateCcw, SlidersHorizontal, Star, Wallet, X } from 'lucide-react'
 import { api, ApiError, type ScreenerPreset, type ScreenerResp, type ScreenerRow, type BoardWithCount } from './api'
 import { useConfirm, useToast } from './ui/Feedback'
 import { useJobFinished } from './hooks/useJobFinished'
@@ -28,7 +28,7 @@ import { Term } from './ui/Term'
 import NLQuery from './screener/NLQuery'
 import ConditionBacktest from './screener/ConditionBacktest'
 import './screener/screener.css'
-import { CONDITION_GROUPS, conditionChips, filterFromParams, groupCounts, marketLabel, MARKETS, type ConditionGroup } from './screener/nlModel'
+import { CONDITION_GROUPS, conditionChips, filterFromParams, groupCounts, marketLabel, MARKETS, MAX_EXCLUDE, removeChip, splitList, type ConditionGroup } from './screener/nlModel'
 import { SCREENER_TABLE_KEY, closeColumnLabel, neededColumns, neededKey, plainKey, rowNeedsQuote, sectionDay, seedScreenerHidden, type PriceMode } from './screener/liveModel'
 import { LiveBasis, LiveChange, LiveGate, LivePrice, useScreenerLiveFeed } from './screener/LiveQuote'
 
@@ -128,6 +128,9 @@ export default function Screener() {
   // 板块代码 → 名称（条件片显示名称；一句话选股可能选中一级、三级行业，它们走“板块”参数）。
   const [nlBoardNames, setNLBoardNames] = useState<Record<string, string>>({})
   const boardNames = useMemo(() => ({ ...nlBoardNames, ...Object.fromEntries(boards.map((b) => [b.code, b.name])) }), [boards, nlBoardNames])
+  // 可排除的行业 / 概念：一级行业最常用，放最前。
+  const excludeGroups = useMemo(() => ([['industry_l1', '一级行业'], ['industry', '二级行业'], ['concept', '概念']] as const)
+    .map(([kind, label]) => ({ label, items: boards.filter((b) => (b.kind as string) === kind) })).filter((g) => g.items.length > 0), [boards])
   const applyIndustry = useCallback((code: string) => {
     if (!code) return
     setActivePreset('')
@@ -198,6 +201,7 @@ export default function Screener() {
     if (st.ret20Max) params.ret20Max = st.ret20Max
     if (st.industry) params.industry = st.industry
     if (st.board) params.board = st.board
+    if (st.exclude) params.exclude = st.exclude
     if (st.industryPePctMax) params.industryPePctMax = st.industryPePctMax
     if (refresh) params.refresh = '1'
     api
@@ -493,6 +497,7 @@ export default function Screener() {
   }
   // v4 P11：已选条件（区间算一项，默认的“市值 ≥50 亿”也算）；自定义条件面板默认收起，只显示“已选 N 个条件”。
   const chips = conditionChips(f, boardNames)
+  const excludeChips = chips.filter((c) => c.exclude)
   const conditionCount = chips.length
   const perGroup = groupCounts(chips)
   const [customOpen, setCustomOpen] = useState(false)
@@ -623,7 +628,7 @@ export default function Screener() {
           <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
           <strong>自定义条件</strong>
           <span className="text-xs text-[var(--ink-2)]">已选 {conditionCount} 个条件</span>
-          {chips.length > 0 && <span className="muted min-w-0 flex-1 truncate text-xs" title={chips.map((c) => c.label).join('、')}>{chips.map((c) => c.label).join(' · ')}</span>}
+          {chips.length > 0 && <span className="muted min-w-0 flex-1 truncate text-xs" title={chips.map((c) => c.label).join('、')}>{chips.map((c, i) => <Fragment key={c.id}>{i > 0 && ' · '}<span className={c.exclude ? 'font-medium text-[var(--bad)]' : undefined}>{c.label}</span></Fragment>)}</span>}
           {f.factorWeights && <span className="tag tag-muted">综合打分</span>}
           {f.asOf && <span className="tag tag-warn">历史截面 {f.asOf}</span>}
         </summary>
@@ -800,6 +805,24 @@ export default function Screener() {
                 {concepts.map((b) => <option key={b.code} value={b.code}>{b.name}（{b.members}）</option>)}
               </select>
             </label>
+            <div className={fieldCls + ' sm:col-span-2'}>
+              <label className="flex flex-col gap-1">
+                <span>排除行业 / 概念</span>
+                <select className={inputCls} value="" disabled={excludeGroups.length === 0 || splitList(f.exclude).length >= MAX_EXCLUDE}
+                  onChange={(e) => e.target.value && patchFilter({ exclude: [...splitList(f.exclude), e.target.value].join(','), kind: f.kind === 'fund' ? 'stock' : f.kind })}>
+                  <option value="">添加要排除的…</option>
+                  {excludeGroups.map((g) => <optgroup key={g.label} label={g.label}>
+                    {g.items.filter((b) => !splitList(f.exclude).includes(b.code)).map((b) => <option key={b.code} value={b.code}>{b.name}（{b.members}）</option>)}
+                  </optgroup>)}
+                </select>
+              </label>
+              {excludeChips.length > 0 && <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0" aria-label="已排除的行业 / 概念">
+                {excludeChips.map((c) => <li key={c.id} className="condition-exclude inline-flex max-w-full items-center gap-1 rounded-full border py-0.5 pr-1 pl-2 text-xs text-[var(--ink)]">
+                  <Ban className="h-3 w-3 shrink-0 text-[var(--bad)]" aria-hidden /><span className="truncate">{c.label}</span>
+                  <button type="button" className="rounded-full p-0.5 text-[var(--ink-3)] hover:text-[var(--bad)]" aria-label={`不再排除：${c.label.replace('不含 ', '')}`} onClick={() => { setActivePreset(''); setF((cur) => removeChip(cur, c)) }}><X className="h-3 w-3" /></button>
+                </li>)}
+              </ul>}
+            </div>
           </div>
         </fieldset>
 
@@ -888,6 +911,7 @@ export default function Screener() {
           {data && <span className="muted mono text-xs">{isBacktest ? '历史截面' : '截面'} {asOfLabel || '—'} · 全市场 {data.universe.toLocaleString()} 只</span>}
           {/* v7 W4：交易时段常驻的口径（不是说明）：筛选和排序按截面收盘，“现价、今日涨跌”两列是实时的。 */}
           {price.mode && data && <LiveBasis asOf={asOfLabel} feed={feed} priceAt={pricedBy(f) && data.pricing?.basis === 'live' ? data.pricing.at : ''} />}
+          {data?.excluded?.length ? <span className="text-xs text-[var(--ink-2)]" data-excluded=""><strong className="font-medium text-[var(--bad)]">不含 {data.excluded.map((b) => b.name).join('、')}</strong>{data.noIndustry ? `（${data.noIndustry} 只没有行业信息，已保留）` : ''}</span> : null}
           {data?.boardNote && <span className="text-xs text-[var(--warn)]">{data.boardNote}</span>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[var(--ink)]">

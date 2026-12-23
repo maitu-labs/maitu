@@ -22,11 +22,14 @@ export type ConditionKey =
   | 'priceMin' | 'priceMax' | 'chgMin' | 'chgMax' | 'turnoverMin' | 'turnoverMax'
   | 'mvMin' | 'mvMax' | 'amtMin' | 'amtMax' | 'ret20Min' | 'ret20Max' | 'vol20Max'
   | 'roeMin' | 'divYieldMin' | 'profitYoYMin' | 'debtRatioMax'
-  | 'industry' | 'board' | 'prefix' | 'market' | 'aboveMa200' | 'q'
+  | 'industry' | 'board' | 'exclude' | 'prefix' | 'market' | 'aboveMa200' | 'q'
+
+/** 一次最多排除几个行业 / 概念（与后端 screen.MaxExclude 一致）。 */
+export const MAX_EXCLUDE = 20
 
 /** 上市板块（与后端 screen.Markets 一致）。 */
 export const MARKETS: readonly (readonly [string, string])[] = [['main', '主板'], ['chinext', '创业板'], ['star', '科创板'], ['bse', '北交所']]
-const splitList = (v: string) => v.split(/[,，、\s]+/).filter(Boolean)
+export const splitList = (v: string) => v.split(/[,，、\s]+/).filter(Boolean)
 /** “main,star” → “主板、科创板”。 */
 export const marketLabel = (v: string) => splitList(v).map((k) => MARKETS.find(([key]) => key === k)?.[1] ?? k).join('、')
 
@@ -42,6 +45,8 @@ export type ConditionChip = {
   group: ConditionGroup | 'other'
   label: string
   keys: (keyof ScreenerFilter)[]
+  /** 排除条件：一个行业 / 概念一片，value 是它的代码（界面用不同颜色，删除时只去掉这一个）。 */
+  exclude?: string
 }
 
 type ChipDef = { id: string; group: ConditionGroup; name: string; lo?: ConditionKey; hi?: ConditionKey; unit: string }
@@ -87,6 +92,9 @@ export function conditionChips(f: Partial<ScreenerFilter>, names: Record<string,
   if (filled(f.market)) out.push({ id: 'market', group: 'price', label: marketLabel(f.market!), keys: ['market'] })
   if (filled(f.industry)) out.push({ id: 'industry', group: 'industry', label: `行业：${names[f.industry!] ?? f.industry}`, keys: ['industry'] })
   if (filled(f.board)) out.push({ id: 'board', group: 'industry', label: `板块：${names[f.board!] ?? f.board}`, keys: ['board'] })
+  if (filled(f.exclude)) {
+    for (const code of splitList(f.exclude!)) out.push({ id: `exclude:${code}`, group: 'industry', label: `不含 ${names[code] ?? code}`, keys: ['exclude'], exclude: code })
+  }
   for (const d of NUMBER_CHIPS) {
     const lo = d.lo && filled(f[d.lo]) ? String(f[d.lo]).trim() : ''
     const hi = d.hi && filled(f[d.hi]) ? String(f[d.hi]).trim() : ''
@@ -110,6 +118,7 @@ export function groupCounts(chips: ConditionChip[]): Record<ConditionGroup, numb
 /** 删掉一个条件片：清空它的字段（证券类别回到股票）。 */
 export function removeChip(f: ScreenerFilter, chip: ConditionChip): ScreenerFilter {
   const next: ScreenerFilter = { ...f }
+  if (chip.exclude) return { ...next, exclude: splitList(f.exclude).filter((c) => c !== chip.exclude).join(',') }
   for (const key of chip.keys) {
     if (key === 'kind') next.kind = 'stock'
     else if (key === 'watched') next.watched = false
@@ -131,6 +140,7 @@ export function draftFromNL(resp: Pick<ScreenerNLResp, 'filters'>): ScreenerFilt
     const v = src[key]
     if (typeof v === 'string' && v.trim() && [...v.trim()].length <= 64) draft[key] = v.trim()
   }
+  if (typeof src.exclude === 'string') draft.exclude = splitList(src.exclude).filter((v) => [...v].length <= 30).slice(0, MAX_EXCLUDE).join(',')
   if (src.kind === 'fund' || src.kind === 'stock' || src.kind === 'all') draft.kind = src.kind
   if (src.aboveMa200 === '1' || src.aboveMa200 === '0') draft.aboveMa200 = src.aboveMa200
   if (src.watched === '1') draft.watched = true
@@ -151,7 +161,7 @@ export function filterFromParams(src: Record<string, unknown>): ScreenerFilter |
 /** 选股条件 → 选股页地址参数（与 /api/screener 同名）。 */
 export function screenerQuery(f: ScreenerFilter): string {
   const p = new URLSearchParams({ kind: f.kind })
-  for (const key of [...NUMBER_KEYS, 'q', 'industry', 'board', 'prefix', 'market', 'aboveMa200'] as const) if (filled(f[key])) p.set(key, f[key].trim())
+  for (const key of [...NUMBER_KEYS, 'q', 'industry', 'board', 'exclude', 'prefix', 'market', 'aboveMa200'] as const) if (filled(f[key])) p.set(key, f[key].trim())
   if (f.watched) p.set('watched', '1')
   p.set('sort', f.sort)
   p.set('desc', f.desc)
@@ -221,7 +231,7 @@ export function editChipValue(f: ScreenerFilter, key: ConditionKey, raw: string)
 export function backtestRequest(f: ScreenerFilter): ScreenerBacktestRequest {
   const filters: Record<string, string> = { kind: f.kind }
   for (const key of NUMBER_KEYS) if (filled(f[key])) filters[key] = f[key].trim()
-  for (const key of ['q', 'industry', 'board', 'prefix', 'market'] as const) if (filled(f[key])) filters[key] = f[key].trim()
+  for (const key of ['q', 'industry', 'board', 'exclude', 'prefix', 'market'] as const) if (filled(f[key])) filters[key] = f[key].trim()
   if (f.aboveMa200) filters.aboveMa200 = f.aboveMa200
   if (f.watched) filters.watched = '1'
   const req: ScreenerBacktestRequest = { filters, sort: f.sort }

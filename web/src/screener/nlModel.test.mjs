@@ -36,6 +36,23 @@ test('AI 查过的条件变成选股页入口：条件、排序一致，翻页�
   assert.deepEqual([other.q, other.board, other.aboveMa200, other.watched, other.desc], ['银行', '破净', '0', true, '1'])
 })
 
+test('排除的行业：一个一片、单独删除，随条件一起发出去；旧方案没有这一项照常', () => {
+  const draft = draftFromNL({ filters: { exclude: '881385,881417', market: 'main' } })
+  const chips = conditionChips(draft, { 881385: '银行', 881417: '房地产' })
+  assert.deepEqual(chips.map((c) => [c.label, c.exclude ?? '']), [['主板', ''], ['不含 银行', '881385'], ['不含 房地产', '881417']])
+  assert.equal(understoodText(chips), '我理解的是：主板、不含 银行、不含 房地产。')
+  assert.equal(groupCounts(chips).industry, 2)
+  assert.equal(removeChip(draft, chips[1]).exclude, '881417')
+  assert.equal(backtestRequest(draft).filters.exclude, '881385,881417')
+  assert.equal(filterFromParams(Object.fromEntries(new URLSearchParams(screenerQuery(draft)))).exclude, '881385,881417')
+  assert.equal(screenerLinks([{ tool: 'query_screener', args: '{"exclude":"银行、地产"}', ok: true }])[0].label, '不含 银行 · 不含 地产')
+  const old = { ...SCREENER_INIT }
+  delete old.exclude
+  assert.deepEqual(conditionChips(old).map((c) => c.id), ['mv'])
+  assert.equal('exclude' in backtestRequest(old).filters, false)
+  assert.equal(draftFromNL({ filters: { exclude: Array.from({ length: 30 }, (_, i) => `b${i}`).join(',') } }).exclude.split(',').length, 20)
+})
+
 test('地址参数：没有条件时不动当前筛选，乱填的值丢掉', () => {
   assert.equal(filterFromParams({}), null)
   assert.equal(filterFromParams({ priceMin: 'abc', foo: '1' }), null)

@@ -125,6 +125,8 @@ type screenResult struct {
 	IndustryCount int
 	Industry      *store.Board
 	Board         *store.Board
+	Excluded      []store.Board // 按条件去掉的行业 / 概念
+	NoIndustry    int           // 有排除条件时，命中的股票里没有行业信息、因此保留的只数
 	Pricing       screenPricing
 	NoData        []string // 条件选了、但本地一只都没有的上市板块名称（例如还没有北交所日线）
 }
@@ -162,7 +164,7 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 	}
 	// 通达信主行业与行业内估值分位：先在全市场计算再筛选；板块成分只有当前快照，历史截面时在响应中披露。
 	primary, boardErr := s.primaryIndustries(ctx)
-	if boardErr != nil && (filter.Industry != "" || filter.Board != "") {
+	if boardErr != nil && (filter.Industry != "" || filter.Board != "" || filter.Exclude != "") {
 		return nil, boardErr
 	}
 	matcher, err := s.store.NewScreenerMatcher(ctx, filter, watched)
@@ -171,6 +173,14 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 	}
 	matched, stats := matcher.Apply(res.Rows, primary)
 	res.Matched, res.IndustryCount, res.Industry, res.Board = matched, len(stats), matcher.Industry, matcher.Board
+	res.Excluded = matcher.Excluded
+	// 只排除概念（含 ST）时，没有行业信息不影响判断，不用说。
+	byIndustry := slices.ContainsFunc(res.Excluded, func(b store.Board) bool { return b.Kind != store.BoardConcept })
+	for _, r := range matched {
+		if byIndustry && r.Kind == store.SecStock && r.IndustryCode == "" {
+			res.NoIndustry++
+		}
+	}
 	for _, key := range screen.SplitList(filter.Market) {
 		if slices.ContainsFunc(res.Rows, func(r store.ScreenerRow) bool { return ds.ListingBoard(r.Code) == key }) {
 			continue

@@ -159,6 +159,29 @@ func TestScreenerToolPriceRangePagesAndTotals(t *testing.T) {
 	}
 }
 
+// AI / MCP 的排除：说明去掉了哪些、有几只没有行业信息；认不出的名称报错，不悄悄忽略。
+func TestScreenerToolExclude(t *testing.T) {
+	srv, st := newToolServer(t)
+	seedScreenTool(t, st)
+	if err := st.ReplaceBoardSync(t.Context(), store.BoardSyncResult{
+		Boards:       []store.Board{{Code: "881386", Name: "全国性银行", Kind: store.BoardIndustry}, {Code: "881418", Name: "房地产开发", Kind: store.BoardIndustry}, {Code: "880952", Name: "新能源车", Kind: store.BoardConcept}},
+		Members:      map[string][]string{"881386": {"600001"}, "881418": {"300001"}, "880952": {"688001"}},
+		SyncedBoards: []string{"881386", "881418", "880952"}, CompleteKinds: []string{store.BoardIndustry, store.BoardConcept}, UpdatedAt: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := callScreenTool(t, srv, `{"exclude":"银行、地产","prefix":"3,6","sort":"price"}`)
+	if !slices.Equal(codesOf(out.Rows), []string{"688001"}) || len(out.Notes) != 1 || !strings.Contains(out.Notes[0], "已排除：全国性银行、房地产开发；有 1 只没有行业信息，已保留") || !slices.Contains(out.Columns, "行业") {
+		t.Fatalf("%+v", out)
+	}
+	if out := callScreenTool(t, srv, `{"industry":"房地产开发","exclude":"银行"}`); !slices.Equal(codesOf(out.Rows), []string{"300001"}) || strings.Contains(out.Notes[0], "没有行业信息") {
+		t.Fatalf("%+v", out)
+	}
+	if _, err := srv.AIToolRegistry().Call(t.Context(), "query_screener", json.RawMessage(`{"exclude":"新能源"}`)); err == nil || !strings.Contains(err.Error(), "没识别出要排除的“新能源”，相近的有：新能源车") {
+		t.Fatalf("unknown name: %v", err)
+	}
+}
+
 // 盘中：用扫描的实时价和时间；没有成交的保留更早的收盘价并标出；当天日线已入库后回到收盘价。
 func TestPriceScreenerRowsLiveAndNoTrade(t *testing.T) {
 	rows := []store.ScreenerRow{

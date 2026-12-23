@@ -59,7 +59,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   const { onSpec } = edit
   useEffect(() => { onSpec({ ...spec, weights: cleanWeights(spec.weights) }) }, [spec, onSpec])
   // 选股条件里的行业 / 板块是代码，展示时换成名称（未同步板块时原样显示代码）
-  const needBoardNames = Boolean(spec.screen?.industry || spec.screen?.board)
+  const needBoardNames = Boolean(spec.screen?.industry || spec.screen?.board || spec.screen?.exclude)
   const [boardNames, setBoardNames] = useState<Record<string, string>>({})
   useEffect(() => {
     if (!needBoardNames) return

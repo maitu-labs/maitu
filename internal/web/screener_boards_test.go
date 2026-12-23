@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +80,15 @@ func TestScreenerFiltersByIndustryAndConceptBoard(t *testing.T) {
 	}
 	if code, res := get("industry=880999"); code != http.StatusOK || res.Total != 1 || res.Items[0].Code != "000001" {
 		t.Fatalf("industry by code: %d %+v", code, res)
+	}
+	if code, res := get("exclude=" + "%E9%93%B6%E8%A1%8C"); code != http.StatusOK || res.Total != 1 || res.Items[0].Code != "000001" {
+		t.Fatalf("exclude industry: %d %+v", code, res)
+	}
+	if code, res := get("board=880500&exclude=880471"); code != http.StatusOK || res.Total != 1 || res.Items[0].Code != "000001" {
+		t.Fatalf("only first, then exclude: %d %+v", code, res)
+	}
+	if w := do(h, http.MethodGet, "/api/screener?exclude=%E5%85%83%E5%AE%87%E5%AE%99", "", cookies, ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "没识别出要排除的“元宇宙”") {
+		t.Fatalf("unknown exclude must say so: %d %s", w.Code, w.Body)
 	}
 	if code, res := get("board=880500"); code != http.StatusOK || res.Total != 2 {
 		t.Fatalf("concept board: %d total=%d", code, res.Total)

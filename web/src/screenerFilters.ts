@@ -36,6 +36,8 @@ export type ScreenerFilter = {
   ret20Max: string
   industry: string
   board: string
+  /** 要去掉的行业 / 概念代码，逗号分隔。 */
+  exclude: string
   industryPePctMax: string
   sort: string
   desc: '1' | '0'
@@ -65,6 +67,7 @@ export const SCREENER_INIT: ScreenerFilter = {
   ret20Max: '',
   industry: '',
   board: '',
+  exclude: '',
   industryPePctMax: '',
   sort: 'mv',
   desc: '1',
