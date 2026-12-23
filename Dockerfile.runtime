@@ -4,7 +4,7 @@
 #   - 最终阶段基于 gcr.io/distroless/static-debian12:nonroot，零 RUN 指令、自带 CA 证书、
 #     二进制内嵌 time/tzdata 与 mt healthcheck，极速产出最小化 amd64 + arm64 镜像。
 
-FROM --platform=$BUILDPLATFORM alpine:3.21 AS prep
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS prep
 ARG TARGETARCH
 RUN mkdir -p /rootfs/app/data /rootfs/usr/local/bin \
     && chown -R 65532:65532 /rootfs/app
