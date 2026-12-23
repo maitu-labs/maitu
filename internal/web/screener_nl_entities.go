@@ -85,6 +85,9 @@ var (
 	nlNotItemRe   = regexp.MustCompile(nlNotCore + nlNotGlue + `([^，\x00]{2,30})`)
 )
 
+// nlLeadRe 是否定词前面的虚词：“也不要…”“但是别选…”。
+var nlLeadRe = regexp.MustCompile(`^(?:但是?|不过|也|还|并且|而且|更|最好|就是|请|我|想|再)+`)
+
 // nlSTBoard 是通达信的 ST 概念板块。
 const nlSTBoard = "ST板块"
 
@@ -486,7 +489,7 @@ func (p *nlParser) parseExcludedNames() {
 
 // leftoverReason 说明一段没识别的说法；“不要…”开头的明确写没有排除，不只说暂不支持。
 func (p *nlParser) leftoverReason(seg string) string {
-	seg = strings.TrimPrefix(strings.TrimPrefix(seg, "但是"), "但")
+	seg = nlLeadRe.ReplaceAllString(seg, "")
 	if m := nlNotStartRe.FindString(seg); m != "" && len(m) < len(seg) {
 		word := seg[len(m):]
 		_, near := store.ResolveExcludeBoards(p.plainBoards(), strings.TrimSuffix(word, nlItemTailRe.FindString(word)))

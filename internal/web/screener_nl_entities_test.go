@@ -147,7 +147,7 @@ func TestNLRulesExcludeReportsWhatWasNotRecognised(t *testing.T) {
 		}
 	}
 	// 整句没认出来：留给模型；没有模型时写明没有排除，并给相近名称。
-	for text, want := range map[string]string{"不要元宇宙": "没有排除它", "金融股": "暂不支持", "不要新能源": "新能源车", "不要消费": "消费电子"} {
+	for text, want := range map[string]string{"不要元宇宙": "没有排除它", "也不要元宇宙公司": "没有排除它", "但是别选元宇宙": "没有排除它", "金融股": "暂不支持", "不要新能源": "新能源车", "不要消费": "消费电子"} {
 		res, left := nlParseRules(text, boards)
 		p := &nlParser{res: res, boards: boards}
 		if len(left) != 1 || res.Filters["exclude"] != "" || !strings.Contains(p.leftoverReason(left[0]), want) {
