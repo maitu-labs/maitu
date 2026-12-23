@@ -7,6 +7,7 @@ import { newsHeadline } from '../newsLogic'
 import { sourceLabel, useNews } from '../newsStore'
 import { useSystemNotifier } from '../hooks/useSystemNotifier'
 import { useNewsPrefs } from '../hooks/useNewsPrefs'
+import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { TOAST_CRITICAL_SELECTORS, TOAST_LIFT_SELECTORS, TOAST_SOFT_SELECTORS, coversAny, effectiveToastMax, overflowToFold, placeFullStack, type Box, type Placement } from './toastPlacement'
 import { mergedNoticeContent, systemNoticeContent } from '../systemNotify'
 import { readStorageJSON, writeStorageJSON } from '../safeStorage'
@@ -340,12 +341,12 @@ export function NotificationCenter() {
     if (!shownSig) return
     const later = () => window.setTimeout(() => place(), 400) // 换页后等新页面画出来再量
     const onResize = () => place()
-    // 刚打开页面时内容还在往下推：显示期间每半秒看一次，关键数字被推到这一摞下面了才挪。
-    const recheck = window.setInterval(() => place(true), 500)
     window.addEventListener('resize', onResize)
     window.addEventListener('hashchange', later)
-    return () => { window.clearInterval(recheck); window.removeEventListener('resize', onResize); window.removeEventListener('hashchange', later) }
+    return () => { window.removeEventListener('resize', onResize); window.removeEventListener('hashchange', later) }
   }, [place, shownSig])
+  // 刚打开页面时内容还在往下推：显示期间每半秒看一次，关键数字被推到这一摞下面了才挪。
+  useVisibilityPoll(async () => place(true), shownSig ? 500 : null)
 
   if (shown.length === 0 && !notice) return null
   // v7 N1：悬浮层（position: fixed，不占文档流）：出现、消失时页面任何元素都不移动；页面往下滚时也看得到。

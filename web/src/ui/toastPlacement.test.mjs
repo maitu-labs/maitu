@@ -182,6 +182,6 @@ test('content that arrives later and slides under the bar triggers a re-place; o
   assert.equal(stackBox('right-top', VP, 34, moved.inset, moved.lift).top, 240)
   assert.equal(coversAny(moved, VP, 3, [{ left: 21, top: 100, right: 1419, bottom: 174 }]), false, '往上收了不算盖住，不跳回去')
   const src = readFileSync(new URL('./NotificationCenter.tsx', import.meta.url), 'utf8')
-  assert.match(src, /setInterval\(\(\) => place\(true\), 500\)/)
+  assert.match(src, /useVisibilityPoll\(async \(\) => place\(true\), shownSig \? 500 : null\)/)
   assert.match(src, /onlyIfCovered && row\.matches\(':hover'\)/)
 })
