@@ -9,7 +9,7 @@ import { HoverTip } from '../../ui/Term'
 import { hashHref } from '../../ui/stateViewsModel'
 import {
   REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionPair, priceText, rowSummary, signedMoney, toneOf,
-  type MyDayTab,
+  type MyDayTab, pastQuoteDay,
 } from './todayModel'
 import { GlobalRows } from './GlobalRows'
 
@@ -39,7 +39,9 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
   const pos = positionPair(h?.stockWeight, suggested)
   // 只有接口说某个来源不可用时才露出（数据异常属于常驻白名单），原因原文来自接口。
   const sourceNotes = Object.values(data?.sources ?? {}).filter((s) => s && !s.available && s.reason).map((s) => s!.reason)
-  const asOf = data ? clockText(data.asOf, today) : ''
+  // 开盘前、休市日报价还是上一交易日的：标明是哪天，不写成今天的盈亏，也不把刷新时刻当成报价时刻
+  const past = pastQuoteDay(all, today).slice(5)
+  const asOf = !data ? '' : past ? `${past} 收盘` : clockText(data.asOf, today)
   const tabs = data && mine > 0 ? (
     <div className="today-tabs" role="tablist" aria-label="我的：筛选" onKeyDown={(e) => onTabListKeyDown(e)}>
       {TABS.map((t) => (
@@ -56,9 +58,9 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
       loading={!data && !error} loadingLabel="正在汇总自选和持仓…" error={!data && error ? error : undefined} onRetry={onRetry}>
       <div className="myday-kpis">
         <div>
-          <div className="k">持仓今日盈亏</div>
+          <div className="k">{past ? `持仓 ${past} 盈亏` : '持仓今日盈亏'}</div>
           {h?.available && h.count > 0 && h.dayPnL != null
-            ? <div className={`v ${toneOf(h.dayPnL)}`} title="模拟盘持仓按昨收到现价的变动计算">{signedMoney(h.dayPnL)}{h.dayPnLPct != null && <span className="xs"> {pctText(h.dayPnLPct)}</span>}</div>
+            ? <div className={`v ${toneOf(h.dayPnL)}`} title={past ? `今天还没有报价：这是 ${past} 收盘相对它前一天的变动` : '模拟盘持仓按昨收到现价的变动计算'}>{signedMoney(h.dayPnL)}{h.dayPnLPct != null && <span className="xs"> {pctText(h.dayPnLPct)}</span>}</div>
             : <div className="v v-note" title={h?.note || undefined}>{h ? (h.accounts ? '模拟盘空仓' : '没有模拟盘账户') : ''}</div>}
         </div>
         <div>

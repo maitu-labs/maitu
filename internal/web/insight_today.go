@@ -59,6 +59,7 @@ const (
 	tbStockPctTag = "（今日涨跌幅）"
 	tbStockWhyTag = "（今天的情况）"
 	tbPnL         = "模拟盘持仓今日盈亏"
+	tbPnLPrev     = "模拟盘持仓上一交易日盈亏" // 开盘前、休市日：报价还是上一交易日的
 	tbStockWeight = "模拟盘股票仓位"
 	tbAdvice      = "建议仓位（规则结果）"
 	tbPrevAdvice  = "上一交易日建议仓位（规则结果）"
@@ -147,6 +148,7 @@ type briefMine struct {
 	Total, Flagged int
 	Top            []briefStock // 最要紧的前 3 只
 	PnL            *float64     // 元
+	PnLPrev        bool         // PnL 是上一交易日的（持仓报价都不是今天的）
 	StockWeight    *float64     // 0–1
 	AsOf           string
 }
@@ -259,7 +261,11 @@ func todayBriefFacts(in todayBriefInput) *facts.Pack {
 			p.AddText(who+tbStockWhyTag, st.Tags, m.AsOf, briefMineSrc)
 		}
 		if m.PnL != nil {
-			p.Add(tbPnL, math.Round(*m.PnL), facts.UnitYuan, m.AsOf, "模拟盘持仓（按昨收到现价）")
+			label := tbPnL
+			if m.PnLPrev {
+				label = tbPnLPrev
+			}
+			p.Add(label, math.Round(*m.PnL), facts.UnitYuan, m.AsOf, "模拟盘持仓（按昨收到现价）")
 		}
 		if m.StockWeight != nil {
 			p.Add(tbStockWeight, math.Round(*m.StockWeight*1000)/10, facts.UnitPct, m.AsOf, "模拟盘股票市值 ÷ 账户总资产")
@@ -319,6 +325,14 @@ func (b briefFacts) find(label string) (facts.Fact, bool) {
 		}
 	}
 	return facts.Fact{}, false
+}
+
+// pnl 是持仓盈亏（今天的，或开盘前、休市日上一交易日的）。
+func (b briefFacts) pnl() (facts.Fact, bool) {
+	if f, ok := b.find(tbPnL); ok {
+		return f, true
+	}
+	return b.find(tbPnLPrev)
 }
 
 func (b briefFacts) tagged(tag string) []facts.Fact {
@@ -452,12 +466,12 @@ func (b briefFacts) minePoint(phase string, withPnL bool) string {
 			out += "：" + list
 		}
 	}
-	if pnl, ok := b.find(tbPnL); ok && withPnL {
+	if pnl, ok := b.pnl(); ok && withPnL {
 		sign := ""
 		if pnl.Value > 0 {
 			sign = "+"
 		}
-		out += "；模拟盘持仓今日盈亏 " + sign + facts.Money(pnl.Value) + cite(pnl)
+		out += "；" + pnl.Label + " " + sign + facts.Money(pnl.Value) + cite(pnl)
 	}
 	return out + "。"
 }
@@ -559,12 +573,12 @@ func todayBriefRule(p *facts.Pack) string {
 		} else {
 			head = "收盘后：全市场行情还在扫描"
 		}
-		if pnl, ok := b.find(tbPnL); ok {
+		if pnl, ok := b.pnl(); ok {
 			sign := ""
 			if pnl.Value > 0 {
 				sign = "+"
 			}
-			head += "；你的模拟盘持仓今日盈亏 " + sign + facts.Money(pnl.Value) + cite(pnl)
+			head += "；你的" + pnl.Label + " " + sign + facts.Money(pnl.Value) + cite(pnl)
 		}
 		points = nonEmpty(b.minePoint(phase, false), b.positionPoint(), b.industryPoint(), b.indexPoint())
 	}
@@ -743,9 +757,21 @@ func briefMineFrom(md *mydayResponse) (briefMine, []string) {
 	}
 	if h := md.Holdings; h.Available && h.Count > 0 {
 		m.PnL = h.DayPnL
+		m.PnLPrev = holdQuotesPast(md)
 	}
 	m.StockWeight = md.Holdings.StockWeight
 	return m, events
+}
+
+// holdQuotesPast 报告持仓的报价是不是都早于今天（开盘前、休市日拿到的是上一交易日收盘）；行上没有报价时间时按今天算。
+func holdQuotesPast(md *mydayResponse) bool {
+	latest := ""
+	for _, row := range md.Rows {
+		if row.Group == mydayGroupHold && len(row.QuoteTime) >= 10 {
+			latest = max(latest, row.QuoteTime[:10])
+		}
+	}
+	return latest != "" && len(md.AsOf) >= 10 && latest < md.AsOf[:10]
 }
 
 // reasonWords 把原因标签压成不带数字的词（“大跌、有公告、跌破 20 日线”）：数字都在事实里另有出处，

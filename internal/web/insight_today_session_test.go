@@ -153,3 +153,29 @@ func TestTodayBriefOutdated(t *testing.T) {
 		}
 	}
 }
+
+// 主实例 2026-12-23 08:57（盘前）：报价还是 12-22 的，持仓盈亏却写成“今日盈亏 +1,393 元”。按报价自己的日期写。
+func TestTodayBriefPnLDay(t *testing.T) {
+	for _, c := range []struct {
+		name, asOf, quote, phase string
+		prev                     bool
+	}{
+		{"盘前，报价是昨天的", "2026-12-23T08:57:35+08:00", "2026-12-22 16:14:21", briefPhasePre, true},
+		{"盘中", "2026-12-23T10:00:00+08:00", "2026-12-23 09:59:58", briefPhaseLive, false},
+		{"午休", "2026-12-23T12:00:00+08:00", "2026-12-23 11:30:00", briefPhaseLive, false},
+		{"收盘后", "2026-12-23T19:00:00+08:00", "2026-12-23 16:14:21", briefPhasePost, false},
+		{"周六", "2026-12-26T10:00:00+08:00", "2026-12-25 16:14:21", briefPhasePost, true},
+		{"没有报价时间", "2026-12-23T10:00:00+08:00", "", briefPhaseLive, false},
+	} {
+		md := &mydayResponse{AsOf: c.asOf, Counts: map[string]int{"mine": 2, "hold": 2}, Holdings: mydayHoldings{Available: true, Count: 2, DayPnL: fp(1393)},
+			Rows: []mydayRow{{Group: mydayGroupHold, Code: "510300", QuoteTime: c.quote}, {Group: mydayGroupHold, Code: "000333", QuoteTime: ""}}}
+		in := briefInput(c.phase)
+		in.Mine, _ = briefMineFrom(md)
+		p := todayBriefFacts(in)
+		text := todayBriefRule(p)
+		mustCite(t, c.name, p, text)
+		if in.Mine.PnLPrev != c.prev || strings.Contains(text, tbPnL) == c.prev || strings.Contains(text, tbPnLPrev) != c.prev {
+			t.Fatalf("%s：prev=%v\n%s", c.name, in.Mine.PnLPrev, text)
+		}
+	}
+}

@@ -243,6 +243,20 @@ export function applyQuotes(d: MyDay, quotes: MyDayQuote[]): MyDay {
   return { ...d, rows, holdings: { ...h, value, dayPnL, dayPnLPct: prev > 0 ? dayPnL / prev : h.dayPnLPct, equity, stockWeight: equity && equity > 0 ? value / equity : h.stockWeight } }
 }
 
+/**
+ * “我的”里的报价是哪一天的（YYYY-MM-DD）：持仓行（没有持仓时看全部行）里最新的报价日期。今天的，或行上没有报价时间时返回空。
+ * 开盘前和休市日拿到的还是上一交易日的报价，持仓盈亏和涨跌都是那一天的，不能写成今天的。
+ */
+export function pastQuoteDay(rows: readonly Pick<MyDayRow, 'group' | 'quoteTime'>[], today: string): string {
+  const held = rows.filter((r) => r.group === 'hold' && r.quoteTime)
+  let day = ''
+  for (const r of held.length ? held : rows) {
+    const d = /^\d{4}-\d{2}-\d{2}/.exec(r.quoteTime ?? '')?.[0] ?? ''
+    if (d > day) day = d
+  }
+  return day && today && day < today ? day : ''
+}
+
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */
 export function watchTrackText(item: Watchworthy['items'][number]): string {
   const t = item.track
