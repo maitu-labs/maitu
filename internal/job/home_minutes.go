@@ -55,7 +55,7 @@ func (b *MinuteBook) Record(day string, at time.Time, stocks map[string]HomeStoc
 		b.series = make(map[string]*[MinuteSlots]float32, len(stocks))
 	}
 	for code, st := range stocks {
-		if st.Price <= 0 || st.Amount <= 0 { // 停牌或还没成交：这一分钟留空
+		if st.NoTrade() { // 停牌或还没成交：这一分钟留空
 			continue
 		}
 		s := b.series[code]

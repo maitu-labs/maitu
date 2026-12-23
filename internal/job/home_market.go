@@ -50,6 +50,9 @@ func (h HomeStock) Amp() (float64, bool) {
 	return (h.High - h.Low) / h.PreClose, true
 }
 
+// NoTrade 报告停牌或今天还没有成交（此时 Price 不是今天的价）。
+func (h HomeStock) NoTrade() bool { return h.Price <= 0 || h.Amount <= 0 }
+
 // Pct 返回涨跌幅（小数）；昨收无效时 ok=false。
 func (h HomeStock) Pct() (float64, bool) {
 	if h.PreClose <= 0 || h.Price <= 0 {
@@ -468,7 +471,7 @@ func SummarizeMarket(items []tdx.ListQuote, names map[string]string) (map[string
 		default:
 			b.AmountSZ += q.Amount
 		}
-		if q.Price <= 0 || q.Amount <= 0 {
+		if s.NoTrade() {
 			b.Halted++
 			continue
 		}
@@ -578,6 +581,13 @@ func compareCurve(prev amountCurve, minute int) (same, total float64, day string
 func (h *HomeMarket) SeedAmountCurves(todayDay string, today []AmountPoint, prevDay string, prev []AmountPoint) {
 	h.mu.Lock()
 	h.curves = amountCurves{Today: amountCurve{Day: todayDay, Points: today}, Prev: amountCurve{Day: prevDay, Points: prev}}
+	h.mu.Unlock()
+}
+
+// SeedSnapshot 直接设置最近一轮扫描结果（测试注入，不联网）。
+func (h *HomeMarket) SeedSnapshot(snap *HomeMarketSnapshot) {
+	h.mu.Lock()
+	h.snap = snap
 	h.mu.Unlock()
 }
 

@@ -69,8 +69,17 @@ func ScreenerSortValue(r ScreenerRow, key string) (float64, bool) {
 		if r.IndustryPBPct != nil {
 			return *r.IndustryPBPct, true
 		}
-	case "close":
-		return r.Close, true
+	case "chg":
+		if r.Ret1 != nil {
+			return *r.Ret1, true
+		}
+	case "turnover":
+		if r.Turnover != nil {
+			return *r.Turnover, true
+		}
+	case "close", "price":
+		v := r.EffectivePrice()
+		return v, v > 0
 	default: // mv
 		if r.TotalMV != nil {
 			return *r.TotalMV, true

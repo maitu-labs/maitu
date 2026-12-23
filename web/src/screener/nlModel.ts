@@ -4,12 +4,13 @@
 import type { ScreenerBacktestRequest, ScreenerNLResp } from '../api'
 import { SCREENER_INIT, type ScreenerFilter } from '../screenerFilters.ts'
 
-/** 自定义条件的五个分组（方案 7.5）。 */
-export type ConditionGroup = 'valuation' | 'size' | 'trend' | 'finance' | 'industry'
+/** 自定义条件的分组（方案 7.5）。 */
+export type ConditionGroup = 'price' | 'valuation' | 'size' | 'trend' | 'finance' | 'industry'
 
 export const CONDITION_GROUPS: { id: ConditionGroup; label: string; hint: string }[] = [
+  { id: 'price', label: '价格与板块', hint: '' },
   { id: 'valuation', label: '估值', hint: 'PE、PB 与它们在自己近 5 年、在行业里的位置' },
-  { id: 'size', label: '规模', hint: '总市值与当日成交额' },
+  { id: 'size', label: '规模', hint: '总市值、成交额与换手率' },
   { id: 'trend', label: '走势', hint: '近 20 日涨跌、200 日均线与波动' },
   { id: 'finance', label: '财务', hint: 'ROE、股息率、净利润同比与负债率（来自财报与分红）' },
   { id: 'industry', label: '行业', hint: '通达信行业与概念板块' },
@@ -18,11 +19,19 @@ export const CONDITION_GROUPS: { id: ConditionGroup; label: string; hint: string
 /** 条件里的字符串字段（不含排序、条数、历史截面与综合打分）。 */
 export type ConditionKey =
   | 'peMin' | 'peMax' | 'pbMin' | 'pbMax' | 'pePctMax' | 'pbPctMax' | 'industryPePctMax'
-  | 'mvMin' | 'mvMax' | 'amtMin' | 'ret20Min' | 'ret20Max' | 'vol20Max'
+  | 'priceMin' | 'priceMax' | 'chgMin' | 'chgMax' | 'turnoverMin' | 'turnoverMax'
+  | 'mvMin' | 'mvMax' | 'amtMin' | 'amtMax' | 'ret20Min' | 'ret20Max' | 'vol20Max'
   | 'roeMin' | 'divYieldMin' | 'profitYoYMin' | 'debtRatioMax'
-  | 'industry' | 'board' | 'aboveMa200' | 'q'
+  | 'industry' | 'board' | 'prefix' | 'market' | 'aboveMa200' | 'q'
+
+/** 上市板块（与后端 screen.Markets 一致）。 */
+export const MARKETS: readonly (readonly [string, string])[] = [['main', '主板'], ['chinext', '创业板'], ['star', '科创板'], ['bse', '北交所']]
+const splitList = (v: string) => v.split(/[,，、\s]+/).filter(Boolean)
+/** “main,star” → “主板、科创板”。 */
+export const marketLabel = (v: string) => splitList(v).map((k) => MARKETS.find(([key]) => key === k)?.[1] ?? k).join('、')
 
 export const NUMBER_KEYS = [
+  'priceMin', 'priceMax', 'chgMin', 'chgMax', 'turnoverMin', 'turnoverMax', 'amtMax',
   'peMin', 'peMax', 'pbMin', 'pbMax', 'pePctMax', 'pbPctMax', 'industryPePctMax', 'mvMin', 'mvMax', 'amtMin',
   'ret20Min', 'ret20Max', 'vol20Max', 'roeMin', 'divYieldMin', 'profitYoYMin', 'debtRatioMax',
 ] as const satisfies readonly ConditionKey[]
@@ -39,13 +48,16 @@ type ChipDef = { id: string; group: ConditionGroup; name: string; lo?: Condition
 
 /** 数值条件的定义（顺序即条件片的顺序）。 */
 export const NUMBER_CHIPS: ChipDef[] = [
+  { id: 'price', group: 'price', name: '价格', lo: 'priceMin', hi: 'priceMax', unit: ' 元' },
+  { id: 'chg', group: 'price', name: '当日涨跌', lo: 'chgMin', hi: 'chgMax', unit: '%' },
   { id: 'pe', group: 'valuation', name: 'PE(TTM)', lo: 'peMin', hi: 'peMax', unit: ' 倍' },
   { id: 'pb', group: 'valuation', name: 'PB', lo: 'pbMin', hi: 'pbMax', unit: '' },
   { id: 'pePct', group: 'valuation', name: '5年PE分位', hi: 'pePctMax', unit: '%' },
   { id: 'pbPct', group: 'valuation', name: '5年PB分位', hi: 'pbPctMax', unit: '%' },
   { id: 'industryPePct', group: 'valuation', name: '行业内PE分位', hi: 'industryPePctMax', unit: '%' },
   { id: 'mv', group: 'size', name: '总市值', lo: 'mvMin', hi: 'mvMax', unit: ' 亿' },
-  { id: 'amt', group: 'size', name: '成交额', lo: 'amtMin', unit: ' 万' },
+  { id: 'amt', group: 'size', name: '成交额', lo: 'amtMin', hi: 'amtMax', unit: ' 万' },
+  { id: 'turnover', group: 'size', name: '换手率', lo: 'turnoverMin', hi: 'turnoverMax', unit: '%' },
   { id: 'ret20', group: 'trend', name: '近20日涨跌', lo: 'ret20Min', hi: 'ret20Max', unit: '%' },
   { id: 'vol20', group: 'trend', name: '20日年化波动', hi: 'vol20Max', unit: '%' },
   { id: 'roe', group: 'finance', name: 'ROE', lo: 'roeMin', unit: '%' },
@@ -71,6 +83,8 @@ export function conditionChips(f: Partial<ScreenerFilter>, names: Record<string,
   if (f.kind === 'fund') out.push({ id: 'kind', group: 'other', label: '场内基金（ETF/LOF）', keys: ['kind'] })
   if (f.kind === 'all') out.push({ id: 'kind', group: 'other', label: '股票和场内基金', keys: ['kind'] })
   if (filled(f.q)) out.push({ id: 'q', group: 'other', label: `代码 / 名称含「${f.q!.trim()}」`, keys: ['q'] })
+  if (filled(f.prefix)) out.push({ id: 'prefix', group: 'price', label: `代码 ${splitList(f.prefix!).join('、')} 开头`, keys: ['prefix'] })
+  if (filled(f.market)) out.push({ id: 'market', group: 'price', label: marketLabel(f.market!), keys: ['market'] })
   if (filled(f.industry)) out.push({ id: 'industry', group: 'industry', label: `行业：${names[f.industry!] ?? f.industry}`, keys: ['industry'] })
   if (filled(f.board)) out.push({ id: 'board', group: 'industry', label: `板块：${names[f.board!] ?? f.board}`, keys: ['board'] })
   for (const d of NUMBER_CHIPS) {
@@ -88,7 +102,7 @@ export function conditionChips(f: Partial<ScreenerFilter>, names: Record<string,
 
 /** 每个分组已设几项（“估值 2”）。 */
 export function groupCounts(chips: ConditionChip[]): Record<ConditionGroup, number> {
-  const out: Record<ConditionGroup, number> = { valuation: 0, size: 0, trend: 0, finance: 0, industry: 0 }
+  const out: Record<ConditionGroup, number> = { price: 0, valuation: 0, size: 0, trend: 0, finance: 0, industry: 0 }
   for (const c of chips) if (c.group !== 'other') out[c.group]++
   return out
 }
@@ -113,7 +127,7 @@ export function draftFromNL(resp: Pick<ScreenerNLResp, 'filters'>): ScreenerFilt
     const v = src[key]
     if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) draft[key] = v.trim()
   }
-  for (const key of ['industry', 'board'] as const) {
+  for (const key of ['industry', 'board', 'prefix', 'market'] as const) {
     const v = src[key]
     if (typeof v === 'string' && v.trim() && [...v.trim()].length <= 64) draft[key] = v.trim()
   }
@@ -121,6 +135,48 @@ export function draftFromNL(resp: Pick<ScreenerNLResp, 'filters'>): ScreenerFilt
   if (src.aboveMa200 === '1' || src.aboveMa200 === '0') draft.aboveMa200 = src.aboveMa200
   if (src.watched === '1') draft.watched = true
   return draft
+}
+
+/** 地址参数或 AI 工具参数带来的条件 → 完整选股条件：只含给出的条件（不带默认的“市值 ≥50 亿”），排序跟着走。没有任何条件时返回 null。 */
+export function filterFromParams(src: Record<string, unknown>): ScreenerFilter | null {
+  const filters: Record<string, string> = {}
+  for (const [k, v] of Object.entries(src)) if (typeof v === 'string' || typeof v === 'number') filters[k] = String(v)
+  const next = draftFromNL({ filters })
+  if (filters.q?.trim()) next.q = filters.q.trim().slice(0, 40)
+  if (/^[A-Za-z0-9]{1,20}$/.test(filters.sort ?? '')) next.sort = filters.sort
+  next.desc = filters.desc === '0' ? '0' : '1'
+  return conditionChips(next).length || filters.sort ? next : null
+}
+
+/** 选股条件 → 选股页地址参数（与 /api/screener 同名）。 */
+export function screenerQuery(f: ScreenerFilter): string {
+  const p = new URLSearchParams({ kind: f.kind })
+  for (const key of [...NUMBER_KEYS, 'q', 'industry', 'board', 'prefix', 'market', 'aboveMa200'] as const) if (filled(f[key])) p.set(key, f[key].trim())
+  if (f.watched) p.set('watched', '1')
+  p.set('sort', f.sort)
+  p.set('desc', f.desc)
+  return p.toString()
+}
+
+export type ScreenerLink = { query: string; label: string }
+
+/** 问 AI 用选股器查过的条件 → “在选股页打开”的入口：翻页（offset、limit）算同一组，最多给 3 组。 */
+export function screenerLinks(tools: readonly { tool: string; args: string; ok?: boolean }[]): ScreenerLink[] {
+  const out: ScreenerLink[] = []
+  for (const t of tools) {
+    if (t.tool !== 'query_screener' || !t.ok) continue
+    let a: Record<string, unknown>
+    try { a = JSON.parse(t.args) as Record<string, unknown> } catch { continue }
+    if (!a || typeof a !== 'object') continue
+    const f = filterFromParams({
+      ...a, q: a.keyword, board: a.concept, watched: a.watchedOnly === true ? '1' : '', sort: a.sort || 'mv', desc: a.asc === true ? '0' : '1',
+      aboveMa200: a.aboveMa200 === true ? '1' : a.aboveMa200 === false ? '0' : '',
+    })
+    if (!f) continue
+    const query = screenerQuery(f)
+    if (!out.some((x) => x.query === query)) out.push({ query, label: conditionChips(f).map((c) => c.label).join(' · ') })
+  }
+  return out.slice(-3)
 }
 
 /** 把草稿套到当前选股：条件全部换成草稿的，保留历史截面日期与排序、条数；不带综合打分。 */
@@ -165,7 +221,7 @@ export function editChipValue(f: ScreenerFilter, key: ConditionKey, raw: string)
 export function backtestRequest(f: ScreenerFilter): ScreenerBacktestRequest {
   const filters: Record<string, string> = { kind: f.kind }
   for (const key of NUMBER_KEYS) if (filled(f[key])) filters[key] = f[key].trim()
-  for (const key of ['q', 'industry', 'board'] as const) if (filled(f[key])) filters[key] = f[key].trim()
+  for (const key of ['q', 'industry', 'board', 'prefix', 'market'] as const) if (filled(f[key])) filters[key] = f[key].trim()
   if (f.aboveMa200) filters.aboveMa200 = f.aboveMa200
   if (f.watched) filters.watched = '1'
   const req: ScreenerBacktestRequest = { filters, sort: f.sort }
