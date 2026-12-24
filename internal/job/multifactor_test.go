@@ -16,6 +16,7 @@ import (
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/store/storetest"
+	"market-thermometer/internal/strategy/registry"
 )
 
 // multiFactorFixture：6 只股票 90 个交易日的合成行情，A 动量最强；Z 第 60 个交易日后退市。
@@ -259,6 +260,17 @@ func TestMultiFactorWaitsForFullMarketDay(t *testing.T) {
 	if _, _, _, err := r.mfTarget(ctx, spec, now); err == nil || !strings.Contains(err.Error(), today+" 的全市场日线还没同步完（完整的到 "+prev+"）") {
 		t.Fatalf("当天日线不全时不给调仓目标：%v", err)
 	}
+	gap := func() string {
+		t.Helper()
+		g, err := r.followGap(ctx, StrategyDef{Kind: registry.KindMultiFactor, MF: &spec}, today)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.Text
+	}
+	if gap() == "" {
+		t.Fatal("自动跟踪应先等补齐")
+	}
 	for code := range bars {
 		bars[code] = []ds.StockBar{{Date: today, Close: 10, Mult: 1}}
 	}
@@ -268,5 +280,8 @@ func TestMultiFactorWaitsForFullMarketDay(t *testing.T) {
 	end(today)
 	if target, _, _, err := r.mfTarget(ctx, spec, now); err != nil || target.Date != today {
 		t.Fatalf("同步做完后照常：%+v %v", target, err)
+	}
+	if g := gap(); g != "" {
+		t.Fatalf("同步做完后不再等：%s", g)
 	}
 }

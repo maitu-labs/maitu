@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"math"
+	"time"
 )
 
 // 本地日线某一天能代表全市场的门槛。数据健康的“全市场日线”、首页的上一交易日成交额用的也是这一组（见 job.HealthStock*）。
@@ -41,18 +42,11 @@ func (s *Store) fullMarketDay(ctx context.Context) (int, error) {
 		}
 		return days[i]
 	}
-	full := dayFor(max(StockUniverseMin, int(math.Ceil(StockCoverageOK*float64(total)))))
-	// 一直取不到新数据的股票（退市后还留在清单里、数据源没有）超过 5% 时，上面会停在很久以前。
-	// 所以最多比“市场广度够用”的那一天早一个交易日，再早就用那一天。
+	full := dayFor(int(math.Ceil(StockCoverageOK * float64(total))))
+	// 早就没有新日线的股票（退市后还留在清单里、数据源没有）超过 5% 时，上面会停在很久以前：
+	// 比“市场广度够用”的那一天还早 screenerMaxStaleDays 天以上，就用那一天。
 	usable := dayFor(breadthNeed(total))
-	if usable == full {
-		return full, nil
-	}
-	prev, err := s.PrevTradingDay(ctx, intDate(usable))
-	if err != nil {
-		return 0, err
-	}
-	if full < dateInt(prev) {
+	if asOf, err := time.Parse(time.DateOnly, intDate(usable)); err == nil && staleDays(asOf, full) > screenerMaxStaleDays {
 		return usable, nil
 	}
 	return full, nil
