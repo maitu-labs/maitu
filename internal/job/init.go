@@ -119,6 +119,7 @@ type Initializer struct {
 	current  string
 	waiting  string
 	stockETA int64         // 最近一次估出的全市场日线剩余秒数：两片之间沿用
+	valuing  string        // 最近一次的估值进度（valuationProgress）：两片之间沿用
 	slice    time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
 	wake     chan struct{}
 	yield    chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
@@ -288,6 +289,11 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 	}
 	// 正在执行的阶段带上实时进度；全市场日线额外估算剩余时间。
 	for i := range st.Phases {
+		if st.Phases[i].Key == "valuation" && st.Phases[i].State == PhaseRunning {
+			if now := in.valuationNow(); now != "" {
+				st.Phases[i].Detail = now
+			}
+		}
 		if st.Phases[i].Key != "stocks" || (st.Phases[i].State != PhaseRunning && st.Phases[i].State != PhasePending && st.Phases[i].State != PhasePartial) {
 			continue
 		}
@@ -299,6 +305,20 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 		st.Phases = slices.Insert(st.Phases, max(at, 0), in.boards.InitPhase(ctx))
 	}
 	return st
+}
+
+// valuationNow 是估值阶段现在做到哪了；两片之间沿用上一片最后的进度。
+func (in *Initializer) valuationNow() string {
+	text := ""
+	if cur := in.runner.Current(); cur != nil && cur.State == "running" && cur.Kind == "init-valuation" {
+		text = valuationProgress(cur)
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if text != "" {
+		in.valuing = text
+	}
+	return in.valuing
 }
 
 // stockProgress 是全市场日线的整体进度与剩余秒数。这一阶段的任务正在跑时直接用任务的数，
