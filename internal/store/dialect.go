@@ -34,7 +34,7 @@ func sqliteFinite(expr string) string {
 
 // activeMarketStockPrefixes3 / activeMarketStockPrefixes2 与 activeMarketStockCode 正则保持一致。
 const (
-	activeMarketStockPrefixes3 = `'000','001','002','003','300','301','600','601','603','605','688','689','920'`
+	activeMarketStockPrefixes3 = `'000','001','002','003','300','301','302','600','601','603','605','688','689','920'`
 	activeMarketStockPrefixes2 = `'43','83','87','88'`
 )
 

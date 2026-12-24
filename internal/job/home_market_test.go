@@ -300,3 +300,69 @@ func TestLoadCurvesKeepsBothTradingDaysAcrossRestart(t *testing.T) {
 		t.Fatalf("周六重启后周五较周四：%v %v %v", total, day, full)
 	}
 }
+
+// 新装当天收盘后只扫一轮，那时名称和估值还没同步：ST 会按 10% 判断、云图没有市值。等本地有了，用同一份行情补算，不重新联网。
+func TestHomeMarketFillsNamesAndCapsAfterEarlyScan(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 23, 23, 39, 0, 0, ds.Shanghai)
+	h := NewHomeMarket(st)
+	h.gap = 0
+	h.logf = func(string, ...any) {}
+	h.now = func() time.Time { return now }
+	scans, pushed := 0, 0
+	h.OnSnapshot(func(*HomeMarketSnapshot) { pushed++ })
+	h.SetNewClient(func() tdx.MarketScanClient {
+		scans++
+		return &fakeScanClient{pages: [][]tdx.ListQuote{{
+			{Market: tdx.MarketSH, Code: "600000", Price: 10.5, PreClose: 10, High: 10.6, Low: 10, Amount: 1e6},
+			{Market: tdx.MarketSZ, Code: "000002", Price: 9.5, PreClose: 10, High: 10, Low: 9.5, Amount: 1e6},
+		}}}
+	})
+	h.ScanNow(ctx)
+	first := h.Status().Snapshot
+	if first == nil || first.Breadth.LimitDown != 0 || first.CapsDay != 0 || !first.lacksBases() {
+		t.Fatalf("名称和估值都还没有：%+v", first)
+	}
+	h.fillBases(ctx)
+	if h.Status().Snapshot != first || pushed != 1 {
+		t.Fatal("本地还没有新数据时不应换快照、不应推送")
+	}
+
+	if err := st.SaveNames(ctx, map[string]string{"600000": "浦发银行", "000002": "*ST 测试"}, now); err != nil {
+		t.Fatal(err)
+	}
+	h.fillBases(ctx)
+	second := h.Status().Snapshot
+	if second.Breadth.LimitDown != 1 || second.Breadth.Down != first.Breadth.Down || second.Breadth.AmountSZ != first.Breadth.AmountSZ || !second.AsOf.Equal(first.AsOf) || pushed != 2 {
+		t.Fatalf("有名称后 ST 应按 5%% 判断，其余不变：%+v", second.Breadth)
+	}
+
+	mv := 1e9
+	bar := func(code string) map[string][]ds.StockBar {
+		return map[string][]ds.StockBar{code: {{Date: "2026-12-22", Close: 10, Mult: 1}}}
+	}
+	for _, code := range []string{"600000", "000002"} {
+		if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"test": bar(code)}, map[string][]ds.StockExt{code: {{Date: "2026-12-22", TotalMV: &mv, FloatMV: &mv}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.fillBases(ctx)
+	if h.Status().Snapshot != second {
+		t.Fatal("没到重试间隔不应反复查市值")
+	}
+	now = now.Add(homeCapsRetry)
+	h.fillBases(ctx)
+	third := h.Status().Snapshot
+	if third.CapsDay != 20261222 || third.Stocks["600000"].TotalMV <= 0 || third.Breadth.LimitDown != 1 || third.lacksBases() || pushed != 3 {
+		t.Fatalf("有估值后应补上市值：%+v %+v", third, third.Stocks)
+	}
+	h.fillBases(ctx)
+	if h.Status().Snapshot != third || scans != 1 {
+		t.Fatalf("补齐后不应再动，也不应重新联网：扫了 %d 次", scans)
+	}
+}
