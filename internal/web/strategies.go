@@ -1167,7 +1167,7 @@ func (s *Server) runStrategyStats(ctx context.Context) {
 			q.mu.Unlock()
 			return
 		}
-		s.computeStrategyStat(ctx, j)
+		s.computeStrategyStat(job.BackgroundCompute(ctx), j)
 		q.mu.Lock()
 		delete(q.queued, j.id())
 		q.current = ""

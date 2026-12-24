@@ -107,6 +107,7 @@ func NewTrackRecorder(r *Runner) *TrackRecorder {
 
 // Run 启动后先跑一次，之后每 15 分钟一次，直到 ctx 结束。
 func (t *TrackRecorder) Run(ctx context.Context) {
+	ctx = BackgroundCompute(ctx)        // 预设回测给用户点的计算让路
 	timer := time.NewTimer(time.Minute) // 让启动时的初始化与打分先跑
 	defer timer.Stop()
 	for {

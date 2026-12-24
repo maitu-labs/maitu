@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -181,12 +182,30 @@ func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActio
 	return out, divs.Err()
 }
 
-// multEventsSQL 用一条窗口查询取全市场的除权日与前收（DuckDB 版的取法；测试里也用来核对逐只取数的结果）。
+// multEventsBatch 是 multEventsSQL 每批的证券数。
+const multEventsBatch = 600
+
+// multEventsSQL 用窗口查询按证券分批取全市场的除权日与前收（DuckDB 版的取法；测试里也用来核对逐只取数的结果）。
+// DuckDB 做窗口计算要把参与的行都放进内存，memory_limit 又管不住这部分：全市场十几年一次算完，单这一条就要约 1GB，
+// 2GB 的容器里会把程序撑到被系统杀掉。窗口本来就按证券分区，分批结果相同，内存降到约 400MB，也不更慢（2026-12-24 实测）。
 func (s *Store) multEventsSQL(ctx context.Context, fromD, toD int, add func(code string, d int, mult, prev float64)) error {
+	codes, err := s.barCodes(ctx)
+	if err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(codes, multEventsBatch) {
+		if err := s.multEventsBetween(ctx, fromD, toD, batch[0], batch[len(batch)-1], add); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) multEventsBetween(ctx context.Context, fromD, toD int, first, last string, add func(code string, d int, mult, prev float64)) error {
 	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, mult, COALESCE(prev_close, 0) FROM (
 		SELECT code, d, mult, LAG(close) OVER (PARTITION BY code ORDER BY d) AS prev_close
-		FROM stock_bar WHERE d >= ? AND d <= ?
-	) q WHERE mult > 0 AND ABS(mult - 1) > 1e-9`, fromD, toD)
+		FROM stock_bar WHERE d >= ? AND d <= ? AND code BETWEEN ? AND ?
+	) q WHERE mult > 0 AND ABS(mult - 1) > 1e-9`, fromD, toD, first, last)
 	if err != nil {
 		return err
 	}
@@ -201,4 +220,22 @@ func (s *Store) multEventsSQL(ctx context.Context, fromD, toD int, add func(code
 		add(code, d, mult, prev)
 	}
 	return rows.Err()
+}
+
+// barCodes 返回有日线的全部证券代码，从小到大。
+func (s *Store) barCodes(ctx context.Context) ([]string, error) {
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT code FROM stock_bar ORDER BY code`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var codes []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		codes = append(codes, code)
+	}
+	return codes, rows.Err()
 }

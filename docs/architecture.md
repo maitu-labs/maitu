@@ -117,7 +117,7 @@ flowchart TB
 | 温度计与估值雷达 | `scores`、`overview_cache`、`radar`、`erp`、`temperature_lab`、`style_compass`、`model_health` |
 | A 股看盘 | `intraday`、`minute_day*`（历史分时，含美股）、`quote_*`、`readbar`、`plan`、`security_fundamentals`、`research_data`、`secnames`、`boards`、`tdx`、`holdings_live` |
 | 云图 | `market_cloud*` |
-| 选股 | `screener*` |
+| 选股、因子研究 | `screener*`、`factor_research` |
 | 策略与回测 | `strategies`、`strategy_*`、`backtest*`、`custom_strategy`、`multifactor`、`combo`、`track_*` |
 | 组合、基金、模拟盘 | `portfolio`、`funds`、`sim*` |
 | 资讯、日历、笔记 | `news*`、`calendar`、`events_sync`、`research_brief`、`notes` |
@@ -141,7 +141,7 @@ flowchart TB
 | 首页 | `home_*` |
 | 告警与推送 | `alerts*`、`notify`、`news_push` |
 | 资讯 | `news`、`news_llm` |
-| 策略、回测、组合 | `strategy_*`、`custom_strategy`、`multifactor`、`rotation`、`combo`、`portfolio`、`track_record*` |
+| 策略、回测、组合 | `strategy_*`、`custom_strategy`、`multifactor`、`rotation`、`combo`、`portfolio`、`track_record*`、`compute_gate`（吃内存的全市场计算排队） |
 | 模拟盘 | `sim*`、`follow_hold`（分数不全时先不出跟随提案） |
 | 美股 | `us_*` |
 | 加密 | `crypto*`、`custom_crypto` |

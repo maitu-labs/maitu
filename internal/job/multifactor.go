@@ -15,49 +15,19 @@ import (
 	"market-thermometer/internal/store"
 )
 
-// multiFactorSlots：容器内存限制低于 store.SmallContainerMemory（3GB）时，多因子回测全进程同一时刻只跑一次（网页回测、策略对比、卡片摘要、
-// 选股回测、AI 工具都经过 RunMultiFactorBacktest）。每次回测要逐期从 DuckDB 读全市场截面，并发时内存叠加、还互相抢 CPU。
-// 实测（2026-12-19，主实例数据副本，2GB / 1 CPU 容器）：编辑页同时发“回测 + 对比”两次多因子，要么 DuckDB 报
-// Out of Memory（memory_limit 用满），要么两次都拖过 170 秒超时；排队后先到的一次约 82 秒完成，后到的接着跑。
-// 不限内存或更大的容器（主实例 4GB）不排队、行为不变：那里预设回测、选股回测等后台任务单次可达 10 分钟，
-// 排队会让网页上的回测等到超时。
-// multiFactorSlots 为 nil 时不排队。
-var multiFactorSlots = newMultiFactorSlots(store.ContainerMemoryLimit())
-
-func newMultiFactorSlots(containerLimit int64) chan struct{} {
-	if containerLimit > 0 && containerLimit < store.SmallContainerMemory {
-		return make(chan struct{}, 1)
-	}
-	return nil
-}
-
-// ErrMultiFactorBusy：排队等到请求超时仍没轮到（前面还有一次多因子回测在跑），不是本次回测本身太慢。
-var ErrMultiFactorBusy = errors.New("前面还有一次多因子回测在跑（小内存部署同一时刻只跑一次），排队超时，请稍后再试")
-
-// acquireMultiFactorSlot 排队等待多因子回测的执行权；slots 为 nil 时直接放行。请求取消时立即放弃排队；
-// 等到超时返回 ErrMultiFactorBusy。
-func acquireMultiFactorSlot(ctx context.Context, slots chan struct{}) (func(), error) {
-	if slots == nil {
-		return func() {}, nil
-	}
-	select {
-	case slots <- struct{}{}:
-		return func() { <-slots }, nil
-	case <-ctx.Done():
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, ErrMultiFactorBusy
-		}
-		return nil, ctx.Err()
-	}
-}
-
-// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。小内存容器里同一时刻只跑一次（见 multiFactorSlots）。
+// RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。小内存容器里和因子研究共用一个名额，
+// 同一时刻只算一份（见 compute_gate.go）。
 func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.MultiFactorSpec) (backtest.MultiFactorResult, error) {
 	return r.runMultiFactor(ctx, spec, nil)
 }
 
-// preparePresetScreens 在占用回测名额之前，把预设回测各决策日的筛选结果逐期算好并落库：这一步最慢，放在名额外面，
-// 小内存容器里用户自己的回测不用等它。返回这次算出（或已经有）的期数与总期数；同一期重复调用直接用库里的结果。
+// multiFactorTask 是多因子类计算的排队任务；ctx 带 BackgroundCompute 标记时按后台任务排。
+func multiFactorTask(ctx context.Context, label string) *ComputeTask {
+	return &ComputeTask{gate: heavyGate, label: label, background: isBackgroundCompute(ctx)}
+}
+
+// preparePresetScreens 在回测之前，把预设回测各决策日的筛选结果逐期算好并落库。这一步最慢，每一期单独排一次队：
+// 小内存容器里不和别的计算叠着占内存，用户点了什么就让路，算好的期数留着。返回这次算出（或已经有）的期数与总期数；同一期重复调用直接用库里的结果。
 func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFactorSpec) (done, total int, err error) {
 	cal, bench, err := r.multiFactorCalendar(ctx)
 	if err != nil {
@@ -67,7 +37,10 @@ func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFa
 	src := r.store.MultiFactorSource(spec.From, spec.To)
 	src.SaveScreens(presetScreenFilters())
 	for _, d := range days {
-		if _, err := src.ScreenCodes(ctx, d, *spec.Screen); err != nil {
+		if err := multiFactorTask(ctx, "选股预设回测").Run(ctx, func(ctx context.Context) error {
+			_, err := src.ScreenCodes(ctx, d, *spec.Screen)
+			return err
+		}); err != nil {
 			return done, len(days), err
 		}
 		done++
@@ -80,18 +53,21 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 	if err := spec.Validate(); err != nil {
 		return backtest.MultiFactorResult{}, err
 	}
-	release, err := acquireMultiFactorSlot(ctx, multiFactorSlots)
+	var out backtest.MultiFactorResult
+	err := multiFactorTask(ctx, "多因子回测").Run(ctx, func(ctx context.Context) error {
+		cal, bench, err := r.multiFactorCalendar(ctx)
+		if err != nil {
+			return err
+		}
+		src := r.store.MultiFactorSource(spec.From, spec.To)
+		src.SaveScreens(saved)
+		out, err = backtest.RunMultiFactor(ctx, src, spec, cal, bench)
+		return err
+	})
 	if err != nil {
 		return backtest.MultiFactorResult{}, err
 	}
-	defer release()
-	cal, bench, err := r.multiFactorCalendar(ctx)
-	if err != nil {
-		return backtest.MultiFactorResult{}, err
-	}
-	src := r.store.MultiFactorSource(spec.From, spec.To)
-	src.SaveScreens(saved)
-	return backtest.RunMultiFactor(ctx, src, spec, cal, bench)
+	return out, nil
 }
 
 func (r *Runner) multiFactorCalendar(ctx context.Context) ([]string, map[string]float64, error) {

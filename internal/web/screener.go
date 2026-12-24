@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -183,125 +182,6 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		response["boardNote"] = "行业与板块成分为当前通达信快照，历史截面按当前成分归类（含后视信息）"
 	}
 	writeJSON(w, http.StatusOK, response)
-}
-
-// factorResearchResponse 是因子研究接口的返回：结果本身，加 v7-W5 的“这份是不是最新、后台在不在更新”。
-type factorResearchResponse struct {
-	store.FactorResearch
-	// Stale 表示这是上一次算好的结果（数据日期是 asOf），本地数据已经更新，最新一期在后台计算。
-	Stale bool `json:"stale"`
-	// Updating 表示后台正在算最新一期；页面隔几秒重取，算完 stale 变 false。
-	Updating bool `json:"updating"`
-	// UpdateError 是后台上一次计算失败的原因（已脱敏）；页面照旧显示上次结果。
-	UpdateError string `json:"updateError,omitempty"`
-	ComputedAt  string `json:"computedAt,omitempty"`
-}
-
-// factorResearchFlights 记录正在后台计算的区间（同一区间只算一份），以及上一次后台计算的错误。
-type factorResearchFlights struct {
-	mu      sync.Mutex
-	running map[string]chan struct{}
-	errs    map[string]string
-}
-
-var factorResearchFlightMap sync.Map // *Server → *factorResearchFlights
-
-func (s *Server) factorResearchFlights() *factorResearchFlights {
-	f, _ := factorResearchFlightMap.LoadOrStore(s, &factorResearchFlights{running: map[string]chan struct{}{}, errs: map[string]string{}})
-	return f.(*factorResearchFlights)
-}
-
-// startFactorResearch 在后台算一段区间（不跟请求的生命周期走：页面关掉也算完并落缓存）；已经在算就返回同一个完成信号。
-func (s *Server) startFactorResearch(from, to string) (<-chan struct{}, bool) {
-	f := s.factorResearchFlights()
-	key := from + "|" + to
-	f.mu.Lock()
-	if done, ok := f.running[key]; ok {
-		f.mu.Unlock()
-		return done, true
-	}
-	done := make(chan struct{})
-	f.running[key] = done
-	f.mu.Unlock()
-	finish := func(errText string) {
-		f.mu.Lock()
-		delete(f.running, key)
-		if errText == "" {
-			delete(f.errs, key)
-		} else {
-			f.errs[key] = errText
-		}
-		f.mu.Unlock()
-		close(done)
-	}
-	if !s.goBackground(func(ctx context.Context) {
-		if _, err := s.store.FactorResearchMonthly(ctx, from, to); err != nil {
-			log.Printf("web: factor research %s: %v", key, err)
-			finish("最新一期没有算出来，稍后再试")
-			return
-		}
-		finish("")
-	}) {
-		finish("服务正在关闭")
-		return done, false
-	}
-	return done, true
-}
-
-func (s *Server) factorResearchState(from, to string) (running bool, errText string) {
-	f := s.factorResearchFlights()
-	key := from + "|" + to
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	_, running = f.running[key]
-	return running, f.errs[key]
-}
-
-// GET /api/screener/factor-research：当前数据已经算过就直接返回；没算过但有上一次的结果时先返回上一次的（stale=true），
-// 同时在后台算最新一期；一次都没算过时等这次算完（首次约 1–2 分钟）。
-func (s *Server) factorResearch(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	from, to := strings.TrimSpace(r.URL.Query().Get("from")), strings.TrimSpace(r.URL.Query().Get("to"))
-	if out, ok, err := s.store.FactorResearchCached(ctx, from, to); err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
-		return
-	} else if ok {
-		writeJSON(w, http.StatusOK, factorResearchResponse{FactorResearch: out})
-		return
-	}
-	last, ok, err := s.store.FactorResearchLastResult(ctx, from, to)
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
-		return
-	}
-	if ok {
-		running, errText := s.factorResearchState(from, to)
-		if !running {
-			_, running = s.startFactorResearch(from, to)
-		}
-		writeJSON(w, http.StatusOK, factorResearchResponse{FactorResearch: last.Result, Stale: true, Updating: running, UpdateError: errText, ComputedAt: last.ComputedAt})
-		return
-	}
-	done, _ := s.startFactorResearch(from, to)
-	select {
-	case <-done:
-	case <-ctx.Done():
-		return
-	}
-	if out, ok, err := s.store.FactorResearchCached(ctx, from, to); err == nil && ok {
-		writeJSON(w, http.StatusOK, factorResearchResponse{FactorResearch: out})
-		return
-	}
-	// 算的过程中数据又更新了（版本变了）：先给刚算完的这份，标成上一次的结果。
-	if last, ok, err := s.store.FactorResearchLastResult(ctx, from, to); err == nil && ok {
-		writeJSON(w, http.StatusOK, factorResearchResponse{FactorResearch: last.Result, Stale: true, ComputedAt: last.ComputedAt})
-		return
-	}
-	_, errText := s.factorResearchState(from, to)
-	if errText == "" {
-		errText = "因子研究没有算出结果"
-	}
-	writeErr(w, http.StatusInternalServerError, errText)
 }
 
 func (s *Server) screenerPresetsList(w http.ResponseWriter, r *http.Request) {
