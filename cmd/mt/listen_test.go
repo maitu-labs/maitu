@@ -48,6 +48,7 @@ func TestConvertingPage(t *testing.T) {
 	}
 	addr := free.Addr().String()
 	free.Close()
+	t.Cleanup(func() { store.OnConvertProgress = nil })
 	stop, err := serveConverting(addr)
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +68,10 @@ func TestConvertingPage(t *testing.T) {
 	}
 	if code, body := get("/healthz"); code != http.StatusServiceUnavailable || !strings.Contains(body, `"ok":false`) {
 		t.Errorf("健康检查：%d %s", code, body)
+	}
+	store.OnConvertProgress(store.ConvertProgress{Library: "行情库", Percent: 45, Elapsed: 100 * time.Second, Remaining: 125 * time.Second})
+	if _, body := get("/healthz"); !strings.Contains(body, `"progress":"行情库已完成 45%，已用 1 分钟，大约还要 3 分钟"`) {
+		t.Errorf("应带上进度和剩余时间：%s", body)
 	}
 	stop()
 	ln, err := openListener(addr)

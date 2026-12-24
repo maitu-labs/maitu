@@ -115,11 +115,20 @@ func prepareAnalyticalFiles(paths ...string) error {
 	}
 	for _, f := range files {
 		if err := convertSQLiteFallbackFile(f.path, f.format); err != nil {
+			if failed, ok := errors.AsType[*convertStepError](err); ok {
+				return convertFailure(files, failed.err)
+			}
 			return err
 		}
 	}
 	return nil
 }
+
+// convertStepError 是搬数据、核对或落盘这一步出的错：备份已经留好，正式文件还没有生成。
+type convertStepError struct{ err error }
+
+func (e *convertStepError) Error() string { return e.err.Error() }
+func (e *convertStepError) Unwrap() error { return e.err }
 
 // analyticalFile 是一个分析库文件在打开之前的样子。
 type analyticalFile struct {
@@ -274,25 +283,54 @@ func importSQLiteFallbackBackup(path, bak string) error {
 	if err != nil {
 		return err
 	}
-	total, err := copySQLiteFallbackTables(ctx, src, dst, path)
+	total, err := copySQLiteFallbackTables(ctx, src, dst, libraryLabel(path))
+	if err == nil {
+		// 改成正式名字之前，数据必须都在主文件里：主文件和 .wal 要分两次改名，中间断电的话正式文件会缺一截，却被当成已经转好。
+		if _, err = dst.ExecContext(ctx, "CHECKPOINT"); err != nil {
+			err = fmt.Errorf("落盘（CHECKPOINT）: %w", err)
+		}
+	}
 	if cerr := dst.Close(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		err = dropEmptyWAL(tmp + ".wal")
+	}
 	if err != nil {
-		return fmt.Errorf("SQLite 回退分析库转换失败（原数据保留在 %s，下次启动会重试）: %w", bak, err)
+		return &convertStepError{err}
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp+".wal", path+".wal"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return &convertStepError{err}
 	}
 	log.Printf("store/duckdb: %s 已由 SQLite 回退格式转换为 DuckDB，共 %d 行，耗时 %v；原文件保留在 %s，确认无误后可自行删除",
 		path, total, time.Since(began).Round(time.Millisecond), bak)
 	return nil
 }
 
-func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label string) (int, error) {
+// dropEmptyWAL 确认落盘之后 .wal 已经不在或是空的；里面还有内容就报错。
+func dropEmptyWAL(path string) error {
+	st, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.Size() > 0 {
+		return fmt.Errorf("落盘之后 %s 里还有 %d 字节没有并进主文件", filepath.Base(path), st.Size())
+	}
+	return os.Remove(path)
+}
+
+// libraryLabel 是日志和等待页上对这个文件的叫法。
+func libraryLabel(path string) string {
+	if strings.HasPrefix(filepath.Base(path), "tick") {
+		return tickDB.String()
+	}
+	return marketDB.String()
+}
+
+func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label string) (int64, error) {
 	type object struct{ name, ddl string }
 	load := func(kind string) ([]object, error) {
 		rows, err := src.QueryContext(ctx, `SELECT name, sql FROM sqlite_master WHERE type=? AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid`, kind)
@@ -318,29 +356,44 @@ func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label strin
 	if err != nil {
 		return 0, err
 	}
-	total := 0
+	type job struct {
+		object
+		cols []string
+	}
+	jobs, cells := make([]job, 0, len(tables)), int64(0)
 	for _, t := range tables {
 		if sqliteFallbackSkipTables[t.name] {
 			continue
 		}
+		cols, err := sqliteTableColumns(ctx, src, t.name)
+		if err != nil {
+			return 0, err
+		}
+		rows, err := estimateRows(ctx, src, t.name)
+		if err != nil {
+			return 0, err
+		}
+		jobs, cells = append(jobs, job{t, cols}), cells+rows*int64(len(cols))
+	}
+	meter := newConvertMeter(label, cells)
+	total := int64(0)
+	for _, t := range jobs {
 		if _, err := dst.ExecContext(ctx, t.ddl); err != nil {
 			return total, fmt.Errorf("建表 %s: %w", t.name, err)
 		}
-		cols, err := sqliteTableColumns(ctx, src, t.name)
-		if err != nil {
-			return total, err
-		}
-		if len(cols) == 0 {
+		if len(t.cols) == 0 {
 			continue
 		}
-		list := strings.Join(cols, ",")
-		batch := max(1, min(1000, 30000/len(cols)))
-		n, err := copyTableStream(ctx, src, dst, label, quoteIdent(t.name), list,
-			"INSERT INTO "+quoteIdent(t.name)+"("+list+")", len(cols), batch)
+		began := time.Now()
+		n, err := convertTable(ctx, src, dst, t.name, t.cols, label, func(rows int64) { meter.step(t.name, rows*int64(len(t.cols))) })
 		if err != nil {
-			return total, err
+			return total, fmt.Errorf("表 %s: %w", t.name, err)
 		}
+		meter.done += n * int64(len(t.cols))
 		total += n
+		if n > 0 {
+			log.Printf("store/duckdb: %s 已转换并核对 %d 行，用时 %v", t.name, n, time.Since(began).Round(100*time.Millisecond))
+		}
 	}
 	for _, ix := range indexes {
 		if _, err := dst.ExecContext(ctx, ix.ddl); err != nil {
@@ -350,6 +403,7 @@ func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label strin
 	return total, nil
 }
 
+// sqliteTableColumns 按建表顺序返回列名（没有加引号）。
 func sqliteTableColumns(ctx context.Context, db *sql.DB, table string) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
 	if err != nil {
@@ -362,7 +416,7 @@ func sqliteTableColumns(ctx context.Context, db *sql.DB, table string) ([]string
 		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		cols = append(cols, quoteIdent(name))
+		cols = append(cols, name)
 	}
 	return cols, rows.Err()
 }
