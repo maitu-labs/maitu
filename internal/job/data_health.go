@@ -485,7 +485,7 @@ func stockFixEstimate(missing int) string {
 	case missing <= 1500:
 		return "约 30 分钟（后台进行）"
 	default:
-		return "数小时（后台进行，可随时离开）"
+		return "几十分钟到几小时，看网络快慢（后台进行，可随时离开）"
 	}
 }
 

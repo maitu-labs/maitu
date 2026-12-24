@@ -89,7 +89,7 @@ var initPhaseDefs = []InitPhase{
 	{Key: "names", Label: "证券清单与名称", Unlocks: "证券名称、搜索", Estimate: "约 1 分钟"},
 	{Key: "watchlist", Label: "自选、持仓与核心 ETF", Unlocks: "看盘、首页“我的”", Estimate: "1–2 分钟"},
 	{Key: "indices", Label: "指数日线", Unlocks: "指数走势、风格罗盘、全球市场", Estimate: "约 1 分钟"},
-	{Key: "stocks", Label: "全市场日线", Unlocks: "选股、市场广度、因子", Estimate: "数小时（后台进行）"},
+	{Key: "stocks", Label: "全市场日线", Unlocks: "选股、市场广度、因子", Estimate: "几十分钟到几小时，看网络快慢（后台进行）"},
 	{Key: "valuation", Label: "个股估值", Unlocks: "选股市值与 PE/PB、价值因子、预设回测", Estimate: "约 1–1.5 小时（后台进行）"},
 	{Key: "fundamentals", Label: "财报与分红（东财）", Unlocks: "重点股票最近几期财报、确认的现金分红", Estimate: "约 10–30 分钟（后台进行）"},
 	{Key: "derived", Label: "广度与因子快照", Unlocks: "温度第四维、选股方案", Estimate: "几分钟"},
@@ -277,7 +277,7 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 		st.Phases[i].Done, st.Phases[i].Total, st.EtaSec = in.stockProgress(ctx)
 	}
 	if in.boards != nil {
-		// 排在“全市场日线”之前：它几分钟就好，全市场日线要几个小时。
+		// 排在“全市场日线”之前：它几分钟就好，全市场日线要几十分钟到几小时。
 		at := slices.IndexFunc(st.Phases, func(p InitPhase) bool { return p.Key == "stocks" })
 		st.Phases = slices.Insert(st.Phases, max(at, 0), in.boards.InitPhase(ctx))
 	}

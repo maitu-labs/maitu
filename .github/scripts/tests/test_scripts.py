@@ -107,6 +107,29 @@ class ReleaseNotes(unittest.TestCase):
         rc = release_notes.render(CHANGELOG, README, "v1.0.0-rc.1", "ghcr.io/a/b", "abc", "now")
         self.assertIn("预发布", rc)
 
+    def test_relative_links_point_to_the_tag(self):
+        text = CHANGELOG.replace(
+            "- 一条。",
+            "- 见[部署说明](docs/deploy.md#3-数据备份)、[说明](./README.md)、[外部](https://example.invalid/a)、"
+            "[本页](#新增)、[邮件](mailto:a@example.invalid)，写法是 `[名](docs/x.md)`。",
+        )
+        out = release_notes.render(text, README, "v1.1.0", "ghcr.io/a/b", "abc", "now")
+        self.assertIn("[部署说明](https://github.com/a/b/blob/v1.1.0/docs/deploy.md#3-数据备份)", out)
+        self.assertIn("[说明](https://github.com/a/b/blob/v1.1.0/README.md)", out)
+        for kept in (
+            "[外部](https://example.invalid/a)",
+            "[本页](#新增)",
+            "[邮件](mailto:a@example.invalid)",
+            "`[名](docs/x.md)`",
+        ):
+            self.assertIn(kept, out)
+
+    def test_real_changelog_has_no_relative_links_left(self):
+        root = pathlib.Path(__file__).resolve().parents[3]
+        changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+        out = release_notes.render(changelog, README, "v1.0.0-rc.1", "ghcr.io/a/b", "abc", "now")
+        self.assertNotRegex(out, r"\]\((?!https?://|#)")
+
 
 NOW = dt.datetime(2027, 1, 31, tzinfo=dt.timezone.utc)
 

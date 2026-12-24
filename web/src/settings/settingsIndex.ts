@@ -91,7 +91,7 @@ const BASE_ITEMS: SettingItem[] = [
   // ---- 存储与备份 ----
   { key: 'storage.overview', group: 'storage', title: '本地数据库', desc: '三个数据库各存什么、多大', more: '行情库、盘口库、个人配置库各存什么、占多大。', keywords: '存储 空间 数据库 大小 duckdb sqlite' },
   { key: 'storage.backupMeta', group: 'storage', title: '备份个人配置与笔记', desc: '下载个人配置库，默认不含密钥', more: '含自选、策略、组合、笔记与设置，以及 AI 副驾会话（含模型的思考内容）。', keywords: '备份 导出 下载 配置库' },
-  { key: 'storage.compact', group: 'storage', title: '整理空间', desc: '回收删除后留下的空间', more: '整理三个数据库，不改动任何数据。普通版的旧库第一次整理会换成更省空间的存法，全市场数据要十几分钟，期间能看、不能写入新行情；要空出的磁盘大约是现在行情库的两倍，不够时不会开始。', keywords: '瘦身 压缩 整理 vacuum 空间' },
+  { key: 'storage.compact', group: 'storage', title: '整理空间', desc: '回收删除后留下的空间', more: '整理三个数据库，不改动任何数据。普通版的旧库第一次整理会换成更省空间的存法，全市场数据要十几分钟到半小时（看机器忙不忙），期间能看、不能写入新行情；要空出的磁盘大约是现在行情库的两倍，不够时不会开始。', keywords: '瘦身 压缩 整理 vacuum 空间' },
   { key: 'storage.snapshot', group: 'storage', title: '行情数据快照', desc: '打包历史行情，重装时快速恢复', more: '日线与估值等历史数据打包成快照，换电脑或重装时几秒恢复。', keywords: 'parquet 快照 迁移 导出 导入 恢复' },
   { key: 'storage.pruneTick', group: 'storage', title: '清理盘口历史', desc: '删除较早的盘口快照', more: 'Polymarket 盘口历史；行情与持仓不受影响。', keywords: '清理 清空 盘口 高频 tick' },
   { key: 'storage.migrationBackups', group: 'storage', title: '清理旧迁移备份', desc: '升级留下的旧库备份', more: '确认新版本正常后可以删掉。', keywords: '迁移 备份 清理' },
