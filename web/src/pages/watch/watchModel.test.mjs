@@ -44,6 +44,8 @@ test('status line when the push stream is down: polling is called out', () => {
   assert.match(down.detail, /10:42:15/)
   assert.equal(statusView(undefined, 'offline', 0, '2026-12-10').text, '推送中断 · 轮询中')
   assert.equal(statusView(undefined, 'connecting', 0, '2026-12-10').tone, 'pending')
+  assert.equal(statusView(undefined, 'connected', 0, '2026-12-10', null, '2026-12-09').text, '12-09 收盘 · 正在取实时快照…', '先显示的是昨天的收盘和涨跌')
+  assert.match(statusView(undefined, 'offline', 0, '2026-12-10', null, '2026-12-09').detail, /价格是 12-09 收盘/)
 })
 
 test('status line outside trading hours: closed, lunch break, before open, previous day', () => {
