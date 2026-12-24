@@ -111,7 +111,7 @@ func compactErrorText(err error) string {
 	return "整理没有做完，数据没有丢，可以再试一次；原因见程序日志"
 }
 
-// storageCompact 执行三库空间整理（SQLite VACUUM + DuckDB CHECKPOINT；普通版的旧库还会改造行情库的存法，全市场数据要十来分钟）。
+// storageCompact 执行三库空间整理（SQLite VACUUM + DuckDB CHECKPOINT；普通版的旧库还会改造行情库的存法，全市场数据要十几分钟）。
 // 在后台跑完：页面中途关掉也不白做，程序退出时取消并退回原样。很快做完就直接返回结果，否则返回 running，页面再查状态。
 func (s *Server) storageCompact(w http.ResponseWriter, r *http.Request) {
 	if !s.compact.start(s.now()) {

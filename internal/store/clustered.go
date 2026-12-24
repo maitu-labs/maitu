@@ -15,7 +15,7 @@ import (
 // 普通版行情库里两张最大的表（日线、日线扩展）按主键 (code, d) 聚簇存放（SQLite 的 WITHOUT ROWID）。
 // 普通的 SQLite 表把行按写入先后存，主键另放一份索引：同样的数据要多占约四成空间，取一只证券的连续几百天要在表里来回跳。
 // 实测全市场 1,772 万行：3.2 GB → 2.3 GB，选股首次计算快约三分之一。
-// 新建的库直接这样存；已有的库照常能用，由用户在“整理空间”里改造，不在启动时做（全市场要十来分钟）。读写语句不用区分两种存法。
+// 新建的库直接这样存；已有的库照常能用，由用户在“整理空间”里改造，不在启动时做（全市场要十几分钟）。读写语句不用区分两种存法。
 
 const withoutRowid = " WITHOUT ROWID"
 
@@ -55,8 +55,8 @@ type marketCompactPlan struct {
 	need   int64    // 预计要多占的磁盘
 }
 
-// planMarketCompact 判断要做什么、要多少磁盘。搬表和 VACUUM 期间，-wal 与临时文件最多各放一份整理后的行情库，
-// 所以要的是整理后大小的约 2 倍。旧存法改造后约为原来的 0.75 倍（全量实测 3,042 MB → 2,285 MB），按原数据量的 1.6 倍算，留一点余量。
+// planMarketCompact 判断要做什么、要多少磁盘。VACUUM 时 -wal 与临时文件各放一份整理后的行情库；旧存法的库搬表时主文件还会先变大。
+// 全量实测旧存法 3,079 MB 的库（整理后 2,179 MB）最多多占约 5.6 GB，是原数据量的 1.8 倍；新存法的库是 2 倍。统一按 2.1 倍算。
 func (s *Store) planMarketCompact(ctx context.Context) (p marketCompactPlan, err error) {
 	for _, table := range clusteredTables {
 		var ddl string
@@ -79,9 +79,12 @@ func (s *Store) planMarketCompact(ctx context.Context) (p marketCompactPlan, err
 	live := (pages - free) * pageSize
 	switch {
 	case len(p.legacy) > 0:
-		p.vacuum, p.need = true, live*8/5
+		p.vacuum = true
 	case free*pageSize >= vacuumMinFree && free*vacuumMinRatio >= pages:
-		p.vacuum, p.need = true, live*2
+		p.vacuum = true
+	}
+	if p.vacuum {
+		p.need = live * 21 / 10
 	}
 	return p, nil
 }

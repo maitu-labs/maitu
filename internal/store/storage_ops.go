@@ -38,7 +38,7 @@ func (s *Store) totalStorageBytes() int64 {
 }
 
 // CompactStorage 对 SQLite 元数据库执行 VACUUM + WAL 截断，并对两个 DuckDB 库执行 CHECKPOINT 刷盘合并；
-// 普通版的行情库是 SQLite，改成按主键聚簇存放并回收空间（clustered.go），全市场数据要十来分钟，期间可以看、不能写入新行情。
+// 普通版的行情库是 SQLite，改成按主键聚簇存放并回收空间（clustered.go），全市场数据要十几分钟，期间可以看、不能写入新行情。
 // 磁盘不够时返回 *DiskSpaceError，什么都不动。
 func (s *Store) CompactStorage(ctx context.Context) (CompactReport, error) {
 	began := time.Now()
