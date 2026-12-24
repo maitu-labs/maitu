@@ -13,7 +13,7 @@ export function USRulesBody({ status }: { status: Pick<USSecurityStatus, 'today'
     <div className="page-help" data-ux-block="us-rules">
       <dl className="us-rules-dl">
         {t?.date && <><dt>今天（美东 {t.date}）</dt><dd>{usTodayText(t)}</dd></>}
-        {next && <><dt>下一个特殊日</dt><dd>{next}</dd></>}
+        {next && <><dt>休市预告</dt><dd>{next}</dd></>}
         <dt>交易时段</dt><dd>{status.rules.session}</dd>
         <dt>交易规则</dt><dd>{usRulesText(status.rules)}</dd>
         {status.rules.notes?.length ? <><dt>提醒</dt><dd><ul>{status.rules.notes.map((n) => <li key={n}>{n}</li>)}</ul></dd></> : null}
