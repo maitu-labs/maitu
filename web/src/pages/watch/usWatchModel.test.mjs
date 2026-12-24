@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usSourceLabel } from './usWatchModel.ts'
+import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usIntradayPollMs, usSourceLabel } from './usWatchModel.ts'
 
 test('分钟 K 悬停：北京时间为主，附美东时间；夏令时按时区库换算，不写死时差', () => {
   // 冬令时：北京 12-18 22:31 = 美东 12-18 09:31
@@ -39,14 +39,27 @@ test('实时报价并进分钟 K：同一根更新收盘与高低，跨周期新
   assert.equal(mergeQuoteIntoBars(bars, { price: 12, ts: -5, session: 'regular' }, m), bars)
 })
 
-test('盘中把报价并成日 K 的今天这根（美东日期），收盘后不动', () => {
+test('把报价并成日 K 的当天这根（美东日期）：收盘后保留到正式日线写进来，正式日线不改', () => {
   const d = { dates: ['2026-12-16', '2026-12-17'], open: [1, 2], high: [2, 3], low: [1, 2], close: [1.5, 2.5], volume: [10, 20] }
   const today = mergeQuoteIntoDaily(d, { price: 2.8, date: '2026-12-18', open: 2.6, high: 2.9, low: 2.5, volume: 7, session: 'regular' })
   assert.deepEqual(today.dates, ['2026-12-16', '2026-12-17', '2026-12-18'])
   assert.deepEqual([today.open[2], today.high[2], today.low[2], today.close[2], today.volume[2]], [2.6, 2.9, 2.5, 2.8, 7])
   const same = mergeQuoteIntoDaily(d, { price: 3.5, date: '2026-12-17', session: 'regular' })
   assert.deepEqual([same.dates.length, same.close[1], same.high[1]], [2, 3.5, 3.5])
-  assert.equal(mergeQuoteIntoDaily(d, { price: 9, date: '2026-12-18', session: 'closed' }), d)
+  // 收盘后、日线同步之前：当天这根照样在（2026-12-25 02:06 苹果日 K 退回 12-23，报价头却已是 12-24 收盘价）
+  const closed = mergeQuoteIntoDaily(d, { price: 2.9, date: '2026-12-18', open: 2.6, high: 3, low: 2.5, volume: 9, session: 'closed' })
+  assert.deepEqual([closed.dates.at(-1), closed.open[2], closed.high[2], closed.low[2], closed.close[2], closed.volume[2]], ['2026-12-18', 2.6, 3, 2.5, 2.9, 9])
+  // 正式日线写进来以后以它为准；比日线旧的报价不动
+  assert.equal(mergeQuoteIntoDaily(d, { price: 9, date: '2026-12-17', session: 'closed' }), d)
+  assert.equal(mergeQuoteIntoDaily(d, { price: 9, date: '2026-12-16', session: 'closed' }), d)
+})
+
+test('分钟 K 轮询：盘中 30 秒；刚收盘接着取到最后一分钟补齐；平时不轮询', () => {
+  assert.equal(usIntradayPollMs(true, null), 30_000)
+  assert.equal(usIntradayPollMs(false, { trading: true }), 30_000) // 上一次是盘中取的：收盘后至少再取一次
+  assert.equal(usIntradayPollMs(false, { trading: false, settling: true }), 60_000)
+  assert.equal(usIntradayPollMs(false, { trading: false, settling: false }), null)
+  assert.equal(usIntradayPollMs(false, null), null)
 })
 
 test('报价状态：盘中写北京与美东时间，收盘后写已收盘与美东日期', () => {

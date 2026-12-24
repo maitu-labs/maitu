@@ -7,7 +7,7 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import LwcKline from '../../kline/LwcKline'
 import type { KlineData } from '../../kline/kline'
 import { withTechnicalIndicators, type useTechnicalSettings } from '../../kline/TechnicalControls'
-import { bjEtLabel, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDigits, type USBar } from '../watch/usWatchModel'
+import { bjEtLabel, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDigits, usIntradayPollMs, type USBar } from '../watch/usWatchModel'
 import { useUSDayMinute } from './USDayMinute'
 
 const NO_DATES: readonly string[] = []
@@ -34,7 +34,7 @@ function USIntradayChart({ code, period, quote, trading, technical, palette }: C
     api.usIntraday(code, period).then((r) => { if (id === req.current) { setRes(r); setError('') } }, (e: Error) => { if (id === req.current && first) setError(e.message) })
   }, [code, period])
   useEffect(() => { load(true) }, [load])
-  useVisibilityPoll(() => load(false), trading ? 30_000 : null)
+  useVisibilityPoll(() => load(false), usIntradayPollMs(trading, res))
   const periodMs = period === '1m' ? 60_000 : 300_000
   const bars = useMemo<USBar[]>(() => mergeQuoteIntoBars(res?.code === code && res.period === period ? res.bars : [], quote, periodMs), [res, code, period, quote, periodMs])
   const data = useMemo<KlineData | null>(() => {
