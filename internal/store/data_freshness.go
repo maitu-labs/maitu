@@ -72,12 +72,15 @@ func (s *Store) NameCoverage(ctx context.Context) (listed, named int, err error)
 // StockDayCounts 返回指定交易日各有多少只证券有日线（覆盖率骤降检查）；没有日线的日期计 0。
 func (s *Store) StockDayCounts(ctx context.Context, dates ...string) (map[string]int, error) {
 	out := make(map[string]int, len(dates))
+	if !duckDialect() {
+		return s.sqliteScan().dayCounts(ctx, dates)
+	}
 	for _, date := range dates {
 		if date == "" {
 			continue
 		}
 		var n int
-		if err := s.duckRead.QueryRowContext(ctx, `SELECT count(*) FROM `+sqlByCode("stock_bar", "b")+` WHERE b.d=?`, dateInt(date)).Scan(&n); err != nil {
+		if err := s.duckRead.QueryRowContext(ctx, `SELECT count(*) FROM stock_bar WHERE d=?`, dateInt(date)).Scan(&n); err != nil {
 			return nil, err
 		}
 		out[date] = n

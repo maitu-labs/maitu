@@ -27,7 +27,7 @@ PR 带 preview 标签 → image.yml / preview.yml → deploy-wrapper.sh → sudo
 | `restore.sh` | `/srv/mt/restore.sh` | `restore.sh <归档> [--no-start]` |
 | `preview.sh` | `/srv/mt/preview.sh` | `preview.sh up <PR> <digest> \| down <PR> \| list`，PR 预览实例 |
 | `deploy-wrapper.sh` | `/srv/mt/deploy-wrapper.sh` | SSH 强制命令，只放行 `deploy` / `preview-up` / `preview-down` 三种格式、本项目镜像（新旧两个地址）的 digest |
-| `systemd/mt-backup.*` | `/etc/systemd/system/` | 每日 23:30（Asia/Shanghai）备份 |
+| `systemd/mt-backup.*` | `/etc/systemd/system/` | 每日 05:30（Asia/Shanghai）备份 |
 
 除 `env.example` 和 `systemd/` 外，上表的文件都打进了 DuckDB 镜像的 `/app/deploy`，**首次放置之后不用再手动更新**：`deploy.sh` 部署成功后会从新镜像里取出并替换服务器副本（见“二、部署”）。
 
@@ -179,7 +179,7 @@ sudo cat /srv/mt/data/setup-token
 
 ## 四、备份与恢复
 
-- `backup.sh daily`：每天 23:30（北京时间）由 `mt-backup.timer` 执行，保留 14 天。
+- `backup.sh daily`：每天 05:30（北京时间，A 股、美股都不在盘中）由 `mt-backup.timer` 执行，保留 14 天。
 - `backup.sh predeploy`：`deploy.sh` 每次切换前自动执行，保留最近 5 份。
 - DuckDB 文件在进程打开时不能直接复制，所以备份是**冷备**：容器先停，复制到暂存目录后立刻重启（停机只有复制耗时），再在容器外检查 `mt.db` 完整性、压缩。
 - **备份里有 AI 密钥、Webhook、登录口令哈希**，归档权限 600；拷到异地前先加密（`age`、`rclone crypt` 等）。
