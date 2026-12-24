@@ -1,20 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Download, HardDriveDownload, PackagePlus, Sparkles, Trash2 } from 'lucide-react'
-import { api, ApiError, type AppConfigResp, type EngineStats } from '../api'
-import { bjDateTime, fmtNumber } from '../fmt'
+import { api, ApiError, type AppConfigResp, type EngineStats, type StorageCompact } from '../api'
+import { bjDateTime } from '../fmt'
+import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { useConfirm, useToast } from '../ui/Feedback'
 import { SettingGroup } from '../ui/SettingGroup'
 import { SettingRow } from '../ui/SettingRow'
 import { Switch } from '../ui/Switch'
 import { settingText } from './settingsIndex'
 import { Desc } from './SettingInfo'
+import { compactSummary, formatBytes } from './storageCompactText'
 
-export function formatBytes(n?: number) {
-  if (!n || n <= 0) return '0 MB'
-  if (n >= 1024 * 1024 * 1024) return `${fmtNumber(n / (1024 * 1024 * 1024), 2)} GB`
-  if (n >= 1024 * 1024) return `${fmtNumber(n / (1024 * 1024), 1)} MB`
-  return `${fmtNumber(n / 1024, 0)} KB`
-}
+const COMPACT_POLL_MS = 5000
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : String(e))
 
@@ -26,6 +23,7 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
   const [eng, setEng] = useState<EngineStats | null>(resp.engineStats ?? null)
   const [tickBooks, setTickBooks] = useState(0)
   const [migrationBackups, setMigrationBackups] = useState<{ name: string; bytes: number }[]>([])
+  const [compactState, setCompactState] = useState<StorageCompact | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [snapLabel, setSnapLabel] = useState('')
@@ -40,6 +38,7 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
       setEng(st.engineStats)
       setTickBooks(st.tickStats?.books ?? 0)
       setMigrationBackups(st.migrationBackups ?? [])
+      setCompactState(st.compact ?? null)
     }, () => {})
   }, [])
   useEffect(load, [load])
@@ -82,13 +81,14 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
 
   const compact = () => run('compact', async () => {
     const res = await api.compactStorage()
-    if (res.running) {
-      toast.success('数据比较多，正在后台继续整理，要十来分钟。页面照常能看，新行情等整理完再写入')
-      return
-    }
-    setEng(res.engineStats)
-    toast.success(res.report.savedBytes > 100 * 1024 ? `整理完成，释放 ${formatBytes(res.report.savedBytes)}` : '整理完成，已经没有可回收的空间')
+    if (res.engineStats) setEng(res.engineStats)
+    setCompactState(res.compact)
   })
+
+  // 整理转到后台后隔几秒查一次，做完或没做成都显示在按钮下面。
+  const compacting = compactState?.state === 'running'
+  useVisibilityPoll(load, compacting && COMPACT_POLL_MS)
+  const compactLine = compactSummary(compactState)
 
   const exportSnapshot = () => run('export', async () => {
     const res = await api.exportParquetSnapshot(snapLabel.trim())
@@ -187,7 +187,9 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
           )}
         </SettingRow>
         <SettingRow settingKey="storage.compact" title={compactText.title} description={<Desc text={compactText.desc} more={compactText.more} />}
-          control={<button type="button" className="btn h-8 px-3 text-xs" disabled={!!busy} onClick={() => { void compact() }}><Sparkles className="h-3.5 w-3.5" aria-hidden />{busy === 'compact' ? '整理中…' : '开始整理'}</button>} />
+          control={<button type="button" className="btn h-8 px-3 text-xs" disabled={!!busy || compacting} onClick={() => { void compact() }}><Sparkles className="h-3.5 w-3.5" aria-hidden />{busy === 'compact' || compacting ? '整理中…' : '开始整理'}</button>}>
+          {compactLine && <p className={`m-0 text-xs ${compactLine.failed ? 'text-[var(--danger)]' : 'text-[var(--ink-2)]'}`} role="status" data-compact={compactState?.state}>{compactLine.text}</p>}
+        </SettingRow>
         <SettingRow settingKey="storage.snapshot" title={snapshot.title} description={<Desc text={snapshot.desc} more={`${snapshot.more ?? ''}只含行情历史，个人数据用上面的备份；保存在 data/snapshots/（Parquet 列式压缩）。`} />}
           control={<span className="setting-inline">
             <input className="setting-input w-40" placeholder="备注（英文，可不填）" aria-label="快照备注" value={snapLabel} onChange={(e) => setSnapLabel(e.target.value.replace(/[^A-Za-z0-9._-]/g, ''))} />

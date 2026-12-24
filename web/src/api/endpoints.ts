@@ -45,7 +45,7 @@ import type {
   CustomStrategyItem,
   DiagnosticsConfig,
   ERPHistory,
-  EngineStats,
+  EngineStats, StorageCompact,
   FactorResearchResp,
   FreshnessReport,
   FreshnessSettings,
@@ -549,12 +549,12 @@ export const api = {
   sendDailyTest: () =>
     request<{ results: { id: number; name: string; kind: string; error?: string }[] }>('POST', '/api/notify/daily-test'),
   storageState: () =>
-    request<{ engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number }; migrationBackups: { name: string; bytes: number }[] }>('GET', '/api/storage'),
+    request<{ engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number }; migrationBackups: { name: string; bytes: number }[]; compact: StorageCompact }>('GET', '/api/storage'),
   backupMeta: downloadMetaBackup,
   cleanupMigrationBackups: (names: string[]) =>
     request<{ deleted: string[]; failed: string[]; bytes: number }>('POST', '/api/storage/cleanup-backups', { names }),
   compactStorage: () =>
-    request<{ running: true } | { running?: undefined; report: { beforeBytes: number; afterBytes: number; savedBytes: number; elapsedMs: number }; engineStats: EngineStats }>('POST', '/api/storage/compact'),
+    request<{ compact: StorageCompact; engineStats?: EngineStats }>('POST', '/api/storage/compact'),
   pruneTickHistory: (keepDays: number) =>
     request<{ deleted: number; engineStats: EngineStats; tickStats: { books: number; tokens: number; spots: number; first: number; last: number } }>('POST', '/api/storage/prune-tick', { keepDays }),
   exportParquetSnapshot: (label = '') =>

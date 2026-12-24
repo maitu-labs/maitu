@@ -115,7 +115,7 @@ type Server struct {
 
 	pmSim            *pmtrade.Sim // 预测市场模拟盘；未配置预测市场时为 nil
 	stockSource      string       // 个股数据源名称，仅用于展示
-	compacting       atomic.Bool  // “整理存储”正在进行
+	compact          compactJob   // 最近一次“整理空间”
 	screenerCache    screenerCache
 	warmupScan       atomic.Pointer[store.BackgroundScan] // 正在进行的后台预算（warmup.go）
 	boardIndex       boardIndex

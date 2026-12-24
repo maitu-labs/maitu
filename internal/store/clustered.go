@@ -2,14 +2,20 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // 普通版行情库里两张最大的表（日线、日线扩展）按主键 (code, d) 聚簇存放（SQLite 的 WITHOUT ROWID）。
 // 普通的 SQLite 表把行按写入先后存，主键另放一份索引：同样的数据要多占约四成空间，取一只证券的连续几百天要在表里来回跳。
 // 实测全市场 1,772 万行：3.2 GB → 2.3 GB，选股首次计算快约三分之一。
-// 新建的库直接这样存；已有的库照常能用，由用户在“整理存储”里改造，不在启动时做（全市场要六七分钟）。读写语句不用区分两种存法。
+// 新建的库直接这样存；已有的库照常能用，由用户在“整理空间”里改造，不在启动时做（全市场要十来分钟）。读写语句不用区分两种存法。
 
 const withoutRowid = " WITHOUT ROWID"
 
@@ -28,44 +34,99 @@ func clusteredSchema(schema string) string {
 	return schema
 }
 
-// compactSQLiteMarket 把还是旧存法的大表改成聚簇存放，再回收空间。每张表在一个事务里换：
-// 中途失败、取消或断电都会退回原样；磁盘要能再放下一份行情库。
-func (s *Store) compactSQLiteMarket(ctx context.Context) error {
-	s.duckWriteMu.Lock()
-	defer s.duckWriteMu.Unlock()
+// 已经是新存法的库，空闲页同时达到这两个门槛才整库重写：为几兆空间重写两个多 GB、挡住写入十来分钟不值得。
+const (
+	vacuumMinFree  = 16 << 20
+	vacuumMinRatio = 10 // 空闲页至少占文件的 1/10
+)
+
+// 行情库这次整理做了什么（CompactReport.Market）。
+const (
+	CompactClustered  = "clustered"  // 改成了新存法，并回收空间
+	CompactVacuumed   = "vacuumed"   // 已是新存法，回收了空闲空间
+	CompactSkipped    = "skipped"    // 已是新存法，没有值得回收的空间，没有重写
+	CompactCheckpoint = "checkpoint" // DuckDB 版：合并落盘
+)
+
+// marketCompactPlan 是整理普通版行情库之前看到的情况。
+type marketCompactPlan struct {
+	legacy []string // 还是旧存法的表
+	vacuum bool     // 要不要整库重写
+	need   int64    // 预计要多占的磁盘
+}
+
+// planMarketCompact 判断要做什么、要多少磁盘。搬表和 VACUUM 期间，-wal 与临时文件最多各放一份整理后的行情库，
+// 所以要的是整理后大小的约 2 倍。旧存法改造后约为原来的 0.75 倍（全量实测 3,042 MB → 2,285 MB），按原数据量的 1.6 倍算，留一点余量。
+func (s *Store) planMarketCompact(ctx context.Context) (p marketCompactPlan, err error) {
 	for _, table := range clusteredTables {
 		var ddl string
 		if err := s.duck.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&ddl); err != nil {
-			return err
+			return p, err
 		}
-		if strings.HasSuffix(ddl, withoutRowid) {
-			continue
+		if !strings.HasSuffix(ddl, withoutRowid) {
+			p.legacy = append(p.legacy, table)
 		}
-		cols, err := sqliteTableColumns(ctx, s.duck, table)
-		if err != nil {
-			return err
+	}
+	var pageSize, pages, free int64
+	for _, q := range []struct {
+		pragma string
+		dst    *int64
+	}{{"page_size", &pageSize}, {"page_count", &pages}, {"freelist_count", &free}} {
+		if err := s.duck.QueryRowContext(ctx, `PRAGMA `+q.pragma).Scan(q.dst); err != nil {
+			return p, err
 		}
-		if err := s.clusterTable(ctx, table, ddl[strings.Index(ddl, "("):], strings.Join(cols, ",")); err != nil {
-			return fmt.Errorf("%s: %w", table, err)
+	}
+	live := (pages - free) * pageSize
+	switch {
+	case len(p.legacy) > 0:
+		p.vacuum, p.need = true, live*8/5
+	case free*pageSize >= vacuumMinFree && free*vacuumMinRatio >= pages:
+		p.vacuum, p.need = true, live*2
+	}
+	return p, nil
+}
+
+// compactSQLiteMarket 把还是旧存法的大表改成聚簇存放，再回收空间；调用方持有写锁。每张表在一个事务里换：
+// 中途失败、取消或断电都会退回原样，已经换好的表不受影响，下次整理接着做剩下的。
+func (s *Store) compactSQLiteMarket(ctx context.Context, p marketCompactPlan) (string, error) {
+	if !p.vacuum {
+		return CompactSkipped, nil
+	}
+	for _, table := range p.legacy {
+		if err := clusterSQLiteTable(ctx, s.duck, table); err != nil {
+			return "", fmt.Errorf("%s: %w", table, err)
 		}
 	}
 	if _, err := s.duck.ExecContext(ctx, `VACUUM`); err != nil {
-		return err
+		return "", err
 	}
-	_, err := s.duck.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
-	return err
+	if _, err := s.duck.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		return "", err
+	}
+	if len(p.legacy) > 0 {
+		return CompactClustered, nil
+	}
+	return CompactVacuumed, nil
 }
 
-// clusterTable 用 columns（建表语句里括号起的部分）新建聚簇表，按主键顺序搬过去后换名。
-func (s *Store) clusterTable(ctx context.Context, table, columns, list string) error {
-	tx, err := s.duck.BeginTx(ctx, nil)
+// clusterSQLiteTable 按原来的列与约束新建聚簇表，按主键顺序搬过去后换名。
+func clusterSQLiteTable(ctx context.Context, db *sql.DB, table string) error {
+	var ddl string
+	if err := db.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&ddl); err != nil {
+		return err
+	}
+	cols, err := sqliteTableColumns(ctx, db, table)
+	if err != nil {
+		return err
+	}
+	list, tmp := strings.Join(cols, ","), table+"_clustered"
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	tmp := table + "_clustered"
 	for _, q := range []string{
-		`CREATE TABLE ` + tmp + ` ` + columns + withoutRowid,
+		`CREATE TABLE ` + tmp + ` ` + ddl[strings.Index(ddl, "("):] + withoutRowid,
 		`INSERT INTO ` + tmp + `(` + list + `) SELECT ` + list + ` FROM ` + table + ` ORDER BY code, d`,
 		`DROP TABLE ` + table,
 		`ALTER TABLE ` + tmp + ` RENAME TO ` + table,
@@ -75,4 +136,29 @@ func (s *Store) clusterTable(ctx context.Context, table, columns, list string) e
 		}
 	}
 	return tx.Commit()
+}
+
+// DiskSpaceError：剩余磁盘不够整理，什么都没有动。Error() 直接给用户看。
+type DiskSpaceError struct{ Need, Free int64 }
+
+func (e *DiskSpaceError) Error() string {
+	gb := func(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/(1<<30)) }
+	return fmt.Sprintf("磁盘空间不够，没有开始整理，数据没有动：大约需要空出 %s，现在剩 %s，还差 %s。清理磁盘后再试", gb(e.Need), gb(e.Free), gb(e.Need-e.Free))
+}
+
+// diskFree 返回目录所在磁盘的可用空间；系统不支持查询时 ok=false。测试会替换它。
+var diskFree = diskFreeBytes
+
+// useDataDirForTemp 让 SQLite 的临时文件写在数据目录。默认写系统临时目录：容器里那是 /tmp，不在数据卷上，
+// VACUUM 要在那里放一整份行情库，检查过数据盘的空间也没有用。这个设置对整个进程生效，SQLite 内部有锁。
+func (s *Store) useDataDirForTemp(ctx context.Context) error {
+	dir := filepath.ToSlash(filepath.Dir(s.path))
+	_, err := s.db.ExecContext(ctx, `PRAGMA temp_store_directory='`+strings.ReplaceAll(dir, "'", "''")+`'`)
+	return err
+}
+
+// IsDiskFull 判断错误是不是磁盘写满。
+func IsDiskFull(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_FULL
 }

@@ -29,6 +29,8 @@ type CompactReport struct {
 	AfterBytes  int64 `json:"afterBytes"`
 	SavedBytes  int64 `json:"savedBytes"`
 	ElapsedMs   int64 `json:"elapsedMs"`
+	// Market 是行情库这次做了什么（Compact* 常量）；内存库为空。
+	Market string `json:"market,omitempty"`
 }
 
 func (s *Store) totalStorageBytes() int64 {
@@ -37,11 +39,33 @@ func (s *Store) totalStorageBytes() int64 {
 
 // CompactStorage 对 SQLite 元数据库执行 VACUUM + WAL 截断，并对两个 DuckDB 库执行 CHECKPOINT 刷盘合并；
 // 普通版的行情库是 SQLite，改成按主键聚簇存放并回收空间（clustered.go），全市场数据要十来分钟，期间可以看、不能写入新行情。
+// 磁盘不够时返回 *DiskSpaceError，什么都不动。
 func (s *Store) CompactStorage(ctx context.Context) (CompactReport, error) {
 	began := time.Now()
 	before := s.totalStorageBytes()
+	onFile, sqliteMarket := !isMemoryPath(s.path), AnalyticalEngine != "duckdb" && !isMemoryPath(s.duckPath)
+	var plan marketCompactPlan
+	if sqliteMarket {
+		// 从检查磁盘到整理完一直占着写锁：中间不能有大批写入把空间用掉。
+		s.duckWriteMu.Lock()
+		defer s.duckWriteMu.Unlock()
+		var err error
+		if plan, err = s.planMarketCompact(ctx); err != nil {
+			return CompactReport{}, fmt.Errorf("整理行情库: %w", err)
+		}
+	}
+	if onFile {
+		need := plan.need + 2*fileWithWALSize(s.path)
+		if free, ok := diskFree(filepath.Dir(s.path)); ok && free < need {
+			return CompactReport{}, &DiskSpaceError{Need: need, Free: free}
+		}
+		if err := s.useDataDirForTemp(ctx); err != nil {
+			return CompactReport{}, fmt.Errorf("设置临时目录: %w", err)
+		}
+	}
 
-	if s.path != "" && s.path != ":memory:" && !strings.HasPrefix(s.path, "file::memory:") {
+	market := ""
+	if onFile {
 		if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
 			return CompactReport{}, fmt.Errorf("sqlite vacuum: %w", err)
 		}
@@ -60,9 +84,11 @@ func (s *Store) CompactStorage(ctx context.Context) (CompactReport, error) {
 		if e2 != nil {
 			return CompactReport{}, fmt.Errorf("tick duckdb checkpoint: %w", e2)
 		}
+		market = CompactCheckpoint
 	}
-	if AnalyticalEngine != "duckdb" && !isMemoryPath(s.duckPath) {
-		if err := s.compactSQLiteMarket(ctx); err != nil {
+	if sqliteMarket {
+		var err error
+		if market, err = s.compactSQLiteMarket(ctx, plan); err != nil {
 			return CompactReport{}, fmt.Errorf("整理行情库: %w", err)
 		}
 	}
@@ -73,6 +99,7 @@ func (s *Store) CompactStorage(ctx context.Context) (CompactReport, error) {
 		AfterBytes:  after,
 		SavedBytes:  saved,
 		ElapsedMs:   time.Since(began).Milliseconds(),
+		Market:      market,
 	}, nil
 }
 
