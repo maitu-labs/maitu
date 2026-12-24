@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -248,5 +250,22 @@ func TestDataVersionSurvivesCancel(t *testing.T) {
 	}
 	if after, err := s.screenerDataVersion(context.Background()); err != nil || after == before {
 		t.Errorf("版本号没有变：%s → %s err=%v", before, after, err)
+	}
+}
+
+// 两种引擎判断“参与市场统计的 A 股代码”用的写法不同（正则 / 前缀清单），认的代码必须一样。普通版曾漏掉 302 开头的创业板。
+func TestActiveMarketStockMatchesPattern(t *testing.T) {
+	s := openTemp(t)
+	want := regexp.MustCompile(`^(?:` + strings.Trim(activeMarketStockCode, `'`) + `)$`)
+	for i := range 1000 {
+		for _, code := range []string{fmt.Sprintf("%03d132", i), fmt.Sprintf("%03d13", i), fmt.Sprintf("%03dA32", i)} {
+			var got bool
+			if err := s.duck.QueryRow(`SELECT `+sqlActiveMarketStock("c")+` FROM (SELECT CAST(? AS VARCHAR) AS c) AS q`, code).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want.MatchString(code) {
+				t.Fatalf("%s：得到 %v，应为 %v", code, got, !got)
+			}
+		}
 	}
 }
