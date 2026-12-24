@@ -59,9 +59,11 @@ func (s *Store) CompactStorage(ctx context.Context) (CompactReport, error) {
 		if free, ok := diskFree(filepath.Dir(s.path)); ok && free < need {
 			return CompactReport{}, &DiskSpaceError{Need: need, Free: free}
 		}
-		if err := s.useDataDirForTemp(ctx); err != nil {
+		restore, err := s.useDataDirForTemp(ctx)
+		if err != nil {
 			return CompactReport{}, fmt.Errorf("设置临时目录: %w", err)
 		}
+		defer restore()
 	}
 
 	market := ""

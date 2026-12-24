@@ -149,12 +149,18 @@ func (e *DiskSpaceError) Error() string {
 // diskFree 返回目录所在磁盘的可用空间；系统不支持查询时 ok=false。测试会替换它。
 var diskFree = diskFreeBytes
 
-// useDataDirForTemp 让 SQLite 的临时文件写在数据目录。默认写系统临时目录：容器里那是 /tmp，不在数据卷上，
-// VACUUM 要在那里放一整份行情库，检查过数据盘的空间也没有用。这个设置对整个进程生效，SQLite 内部有锁。
-func (s *Store) useDataDirForTemp(ctx context.Context) error {
-	dir := filepath.ToSlash(filepath.Dir(s.path))
-	_, err := s.db.ExecContext(ctx, `PRAGMA temp_store_directory='`+strings.ReplaceAll(dir, "'", "''")+`'`)
-	return err
+// useDataDirForTemp 让 SQLite 的临时文件写在数据目录，返回还原函数。默认写系统临时目录：容器里那是 /tmp，不在数据卷上，
+// VACUUM 要在那里放一整份行情库，检查过数据盘的空间也没有用。这个设置对整个进程生效（SQLite 内部有锁），
+// 所以只在整理期间用，做完必须还原，不影响其他查询。
+func (s *Store) useDataDirForTemp(ctx context.Context) (restore func(), err error) {
+	set := func(ctx context.Context, dir string) error {
+		_, err := s.db.ExecContext(ctx, `PRAGMA temp_store_directory='`+strings.ReplaceAll(dir, "'", "''")+`'`)
+		return err
+	}
+	if err := set(ctx, filepath.ToSlash(filepath.Dir(s.path))); err != nil {
+		return nil, err
+	}
+	return func() { _ = set(context.WithoutCancel(ctx), "") }, nil
 }
 
 // IsDiskFull 判断错误是不是磁盘写满。

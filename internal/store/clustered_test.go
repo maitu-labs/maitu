@@ -144,9 +144,21 @@ func TestCompactChecksDisk(t *testing.T) {
 	if rep, err := s.CompactStorage(ctx); err != nil || rep.Market != CompactClustered {
 		t.Fatalf("空间够时应能整理：%+v %v", rep, err)
 	}
-	var tmp string
-	if err := s.db.QueryRow(`PRAGMA temp_store_directory`).Scan(&tmp); err != nil || tmp != filepath.ToSlash(filepath.Dir(path)) {
-		t.Errorf("SQLite 临时目录 = %q err=%v，应为数据目录", tmp, err)
+	// 临时目录对整个进程生效：整理期间是数据目录，做完要还原，不能影响之后的查询。
+	tempDir := func() string { return strings.Join(column(t, s.db, `PRAGMA temp_store_directory`), "") }
+	if got := tempDir(); got != "" {
+		t.Errorf("整理完临时目录还是 %q，应已还原", got)
+	}
+	restore, err := s.useDataDirForTemp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tempDir(); got != filepath.ToSlash(filepath.Dir(path)) {
+		t.Errorf("整理期间的临时目录 = %q，应为数据目录", got)
+	}
+	restore()
+	if got := tempDir(); got != "" {
+		t.Errorf("还原后临时目录 = %q", got)
 	}
 	if free, ok := real(filepath.Dir(path)); !ok || free <= 0 {
 		t.Errorf("查不到可用空间：%d %v", free, ok)
