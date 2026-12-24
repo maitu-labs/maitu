@@ -6,6 +6,8 @@ export type USSecurityStatus = {
   kind: 'us'; code: string; market: string; state: 'plugin_missing' | 'ready' | string; available: boolean; title?: string; message?: string
   rules: { name: string; currency: string; symbol?: string; tz: string; session: string; lotSize: number; priceLimit: boolean; sameDaySell: boolean; notes?: string[] }
   today: USSessionToday
+  /** 下一个休市日或提前收盘日（普通周末不算）。 */
+  nextSpecialDay?: USSessionToday
   source?: string; security?: USSecurityInfo; watched?: boolean; quote?: USQuote; quoteError?: string; pollHintSec?: number; badge?: USBadge
   /** 插件自己的数据授权说明、最近一次同步的问题、插件规则与宿主不一致之处（页面“数据”一栏显示）。 */
   dataLicense?: string; syncError?: string; metaDiffs?: string[]

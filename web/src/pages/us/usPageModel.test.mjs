@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   fmtSignedChange, fmtVolume, overnightItems, parseUSGroup, pendingUSStatus, pickUSGroup, upDownCount, US_GROUPS, usBoardMeta, usQuoteStats,
-  usQuoteTopics, usReadbarCards, usReady, usRefName, usRow, usRows, usRulesLine, usSessionLine, usTodayText,
+  usNextSpecialLine, usNextSpecialText, usQuoteTopics, usReadbarCards, usReady, usRefName, usRow, usRows, usRulesLine, usSessionLine, usTodayText,
 } from './usPageModel.ts'
 import { usResearchSkip } from './usResearchModel.ts'
 
@@ -80,6 +80,19 @@ test('v5 W4: the two-line session strip comes from the status API (today + rules
   assert.equal(usRulesLine(rules), '1 股起 · 无涨跌停 · 当天可卖 · 美元')
   assert.equal(usTodayText({ date: '2026-12-25', open: false, reason: '圣诞节' }), '休市（圣诞节）')
   assert.equal(usTodayText({ ...today, trading: true }), '开市，北京时间 12-18 22:30 开盘、12-19 05:00 收盘 · 正在交易')
+})
+
+test('下一个休市日或提前收盘日：抽屉一直写，时段条只在 7 天以内写', () => {
+  const today = { date: '2026-12-24', open: true, earlyClose: '13:00' }
+  const xmas = { date: '2026-12-25', open: false, reason: '圣诞节' }
+  assert.equal(usNextSpecialText(xmas), '美东 12-25（周五）休市：圣诞节')
+  assert.equal(usNextSpecialLine(today, xmas), '美东 12-25 · 休市（圣诞节）')
+  const early = { date: '2026-11-27', open: true, earlyClose: '13:00', reason: '感恩节次日', openAt: '2026-11-27 22:30', closeAt: '2026-11-28 02:00' }
+  assert.equal(usNextSpecialText(early), '美东 11-27（周五）13:00 提前收盘：感恩节次日，北京时间 11-28 02:00 收盘')
+  assert.equal(usNextSpecialLine({ date: '2026-11-26', open: false }, early), '美东 11-27 · 13:00 提前收盘（感恩节次日）')
+  assert.equal(usNextSpecialLine({ date: '2026-11-19', open: true }, early), '', '8 天以后的不占时段条')
+  assert.equal(usNextSpecialText(undefined), '')
+  assert.equal(usNextSpecialLine(today, undefined), '')
 })
 
 const candle = (over = {}) => ({
