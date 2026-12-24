@@ -274,7 +274,7 @@ func importSQLiteFallbackBackup(path, bak string) error {
 	if err != nil {
 		return err
 	}
-	total, err := copySQLiteFallbackTables(ctx, src, dst, path)
+	total, err := copySQLiteFallbackTables(ctx, src, dst, libraryLabel(path))
 	if cerr := dst.Close(); err == nil {
 		err = cerr
 	}
@@ -292,7 +292,15 @@ func importSQLiteFallbackBackup(path, bak string) error {
 	return nil
 }
 
-func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label string) (int, error) {
+// libraryLabel 是日志和等待页上对这个文件的叫法。
+func libraryLabel(path string) string {
+	if strings.HasPrefix(filepath.Base(path), "tick") {
+		return tickDB.String()
+	}
+	return marketDB.String()
+}
+
+func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label string) (int64, error) {
 	type object struct{ name, ddl string }
 	load := func(kind string) ([]object, error) {
 		rows, err := src.QueryContext(ctx, `SELECT name, sql FROM sqlite_master WHERE type=? AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid`, kind)
@@ -318,29 +326,44 @@ func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label strin
 	if err != nil {
 		return 0, err
 	}
-	total := 0
+	type job struct {
+		object
+		cols []string
+	}
+	jobs, cells := make([]job, 0, len(tables)), int64(0)
 	for _, t := range tables {
 		if sqliteFallbackSkipTables[t.name] {
 			continue
 		}
+		cols, err := sqliteTableColumns(ctx, src, t.name)
+		if err != nil {
+			return 0, err
+		}
+		rows, err := estimateRows(ctx, src, t.name)
+		if err != nil {
+			return 0, err
+		}
+		jobs, cells = append(jobs, job{t, cols}), cells+rows*int64(len(cols))
+	}
+	meter := newConvertMeter(label, cells)
+	total := int64(0)
+	for _, t := range jobs {
 		if _, err := dst.ExecContext(ctx, t.ddl); err != nil {
 			return total, fmt.Errorf("建表 %s: %w", t.name, err)
 		}
-		cols, err := sqliteTableColumns(ctx, src, t.name)
-		if err != nil {
-			return total, err
-		}
-		if len(cols) == 0 {
+		if len(t.cols) == 0 {
 			continue
 		}
-		list := strings.Join(cols, ",")
-		batch := max(1, min(1000, 30000/len(cols)))
-		n, err := copyTableStream(ctx, src, dst, label, quoteIdent(t.name), list,
-			"INSERT INTO "+quoteIdent(t.name)+"("+list+")", len(cols), batch)
+		began := time.Now()
+		n, err := convertTable(ctx, src, dst, t.name, t.cols, label, func(rows int64) { meter.step(t.name, rows*int64(len(t.cols))) })
 		if err != nil {
-			return total, err
+			return total, fmt.Errorf("表 %s: %w", t.name, err)
 		}
+		meter.done += n * int64(len(t.cols))
 		total += n
+		if n > 0 {
+			log.Printf("store/duckdb: %s 已转换并核对 %d 行，用时 %v", t.name, n, time.Since(began).Round(100*time.Millisecond))
+		}
 	}
 	for _, ix := range indexes {
 		if _, err := dst.ExecContext(ctx, ix.ddl); err != nil {
@@ -350,6 +373,7 @@ func copySQLiteFallbackTables(ctx context.Context, src, dst *sql.DB, label strin
 	return total, nil
 }
 
+// sqliteTableColumns 按建表顺序返回列名（没有加引号）。
 func sqliteTableColumns(ctx context.Context, db *sql.DB, table string) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
 	if err != nil {
@@ -362,7 +386,7 @@ func sqliteTableColumns(ctx context.Context, db *sql.DB, table string) ([]string
 		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		cols = append(cols, quoteIdent(name))
+		cols = append(cols, name)
 	}
 	return cols, rows.Err()
 }
