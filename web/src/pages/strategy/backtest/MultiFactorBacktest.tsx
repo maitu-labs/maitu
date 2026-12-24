@@ -11,6 +11,7 @@ import { isInsufficient } from '../../../ui/stateViewsModel'
 import { useFullMarketBackfill } from '../../../useFullMarketBackfill'
 import EChart, { type EChartsOption } from '../../../EChart'
 import { useChartTheme } from '../../../hooks/useChartTheme'
+import { useVisibilityPoll } from '../../../hooks/useVisibilityPoll'
 import { MF_FACTORS, carriedFromScreener, cleanWeights, defaultMultiFactorSpec, summaryTiles, totalWeight, visibleFactorKeys } from '../../../multiFactor'
 import { describeScreen, screenUsesCurrentState, withoutScreenKeys } from '../../../multiFactorScreen'
 import { AIBacktestReviewButton } from '../../../ui/AIWorkflowButtons'
@@ -56,7 +57,10 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   const [error, setError] = useState('')
   const [openRebalance, setOpenRebalance] = useState<string>('')
   const [resultTab, setResultTab] = useState<'nav' | 'yearly' | 'rebalances'>('nav')
+  const [runId, setRunId] = useState('')
   const [waitText, setWaitText] = useState('')
+  useVisibilityPoll(({ active }) => api.multiFactorWait(runId).then((w) => { if (active()) setWaitText(queueWaitText(w.queuedBehind, w.waitedSec)) }, () => {}),
+    busy ? WAIT_POLL_MS : null, { key: runId })
   const abort = useRef<AbortController | null>(null)
   useEffect(() => () => abort.current?.abort(), [])
   // 页头的保存按当前 spec（权重去掉 0）提交：每次改动都报给编辑页。
@@ -91,19 +95,16 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
     setBusy(true)
     setError('')
     setWaitText('')
-    const run = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const poll = window.setInterval(() => {
-      api.multiFactorWait(run, ctrl.signal).then((w) => { if (abort.current === ctrl) setWaitText(queueWaitText(w.queuedBehind, w.waitedSec)) }, () => {})
-    }, WAIT_POLL_MS)
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    setRunId(id)
     try {
-      const r = await api.multiFactorBacktest({ ...spec, weights }, ctrl.signal, run)
+      const r = await api.multiFactorBacktest({ ...spec, weights }, ctrl.signal, id)
       setResult(r.result)
       setSufficiency(r)
       setElapsed(r.elapsedMs)
     } catch (e) {
       if (!ctrl.signal.aborted) setError(e instanceof ApiError ? e.message : String(e))
     } finally {
-      window.clearInterval(poll)
       if (abort.current === ctrl) setBusy(false)
     }
   }

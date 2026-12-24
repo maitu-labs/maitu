@@ -505,7 +505,7 @@ export const api = {
   /** run 是页面给这次回测起的编号，排队时凭它查 multiFactorWait。 */
   multiFactorBacktest: (spec: MultiFactorSpec, signal?: AbortSignal, run = '') => request<Sufficiency & { result: MultiFactorResult; elapsedMs: number }>('POST', `/api/multifactor/backtest?run=${encodeURIComponent(run)}`, spec, signal),
   /** 这次回测是不是还在排队：queuedBehind 是前面在算什么，没有在排队时为空。 */
-  multiFactorWait: (run: string, signal?: AbortSignal) => request<{ queuedBehind: string; waitedSec: number }>('GET', `/api/multifactor/backtest/wait?run=${encodeURIComponent(run)}`, undefined, signal),
+  multiFactorWait: (run: string) => request<{ queuedBehind: string; waitedSec: number }>('GET', `/api/multifactor/backtest/wait?run=${encodeURIComponent(run)}`),
   simRisk: () => request<SimRiskRules>('GET', '/api/sim/risk'),
   saveSimRisk: (rules: SimRiskRules) => request<SimRiskRules>('PUT', '/api/sim/risk', rules),
   simHalt: (halted: boolean, reason = '') => request<SimRiskRules>('POST', '/api/sim/halt', { halted, reason }),
