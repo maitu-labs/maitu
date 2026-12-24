@@ -109,7 +109,7 @@ export function CloudSidebar({ data, decoded, scope, size, indexPct, onScope, on
           )}
         </div>
       )}
-      <AIInsightCard kind="cloud_brief" subject="cn" title="云图一句话" className="cloud-side-ai" />
+      <AIInsightCard kind="cloud_brief" subject="cn" title="云图一句话" className="cloud-side-ai" dataKey={data?.available ? data.asOf : ''} />
     </aside>
   )
 }
