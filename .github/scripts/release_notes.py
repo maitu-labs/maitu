@@ -68,6 +68,8 @@ def render(changelog, readme, tag, image, commit, build_date):
         "Docker（linux/amd64、linux/arm64）。只允许本机访问，最后一行打印初始化令牌，"
         "打开 <http://127.0.0.1:8080> 填上令牌、设置口令：\n\n"
         f"```bash\n{run.rstrip()}\n```\n\n"
+        "启动后要等几秒令牌文件才会出现，提示没有这个文件时，过几秒再运行一次最后一行。"
+        "8080 被占用、要换端口重来时，先运行 `docker rm maitu`，再改命令里的端口。\n\n"
         f"经常跑回测和因子研究、想更快的，可以用 DuckDB 版（内存 4 GB），镜像换成 `{image}:{tag}-duckdb`。"
         "两种的数据文件不能直接互换：普通版换到 DuckDB 版，第一次启动会自动转换，全市场数据通常几分钟到十几分钟；"
         "DuckDB 版不能直接换回普通版。\n\n"
