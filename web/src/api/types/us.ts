@@ -23,7 +23,7 @@ export type USStatus = { installed: boolean; source?: string; dataLicense?: stri
 /** 美股日 K：日期为美东当地日期，价格按拆股前复权。 */
 export type USDaily = { code: string; dates: string[]; open: number[]; high: number[]; low: number[]; close: number[]; volume: number[]; adjusted: string; splits?: { date: string; ratio: number; estimated?: boolean }[]; note?: string }
 export type USIntradayBar = { t: number; o: number; h: number; l: number; c: number; v: number }
-export type USIntraday = { code: string; period: string; bars: USIntradayBar[]; sessions: { open: number; close: number }[]; trading: boolean; date: string }
+export type USIntraday = { code: string; period: string; bars: USIntradayBar[]; sessions: { open: number; close: number }[]; trading: boolean; /** 刚收盘（15 分钟内），最后一分钟可能还没补齐。 */ settling?: boolean; date: string }
 export type USHit = USSecurityInfo & { kind: 'us' }
 export type USWatchItem = { kind: 'us'; code: string; name: string; nameEn: string; type?: string; addedAt: string }
 export type USOvernightItem = { code: string; name: string; type?: string; close: number; prevClose: number; pct: number; date: string }
