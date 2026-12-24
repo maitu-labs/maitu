@@ -571,10 +571,7 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 	if st.Snapshot == nil {
 		s.home.market.Kick()
 		base["available"] = false
-		base["reason"] = "正在扫描全市场，约 1 分钟"
-		if st.LastError != "" {
-			base["reason"] = "全市场行情暂时取不到（通达信排序行情），稍后自动重试"
-		}
+		base["reason"] = noSnapshotReason(st, "画出云图")
 		writeJSON(w, http.StatusOK, base)
 		return
 	}
@@ -858,7 +855,7 @@ func (s *Server) marketCloudSector(w http.ResponseWriter, r *http.Request) {
 	if st.Snapshot == nil {
 		s.home.market.Kick()
 		payload["available"] = false
-		payload["reason"] = "正在扫描全市场，约 1 分钟"
+		payload["reason"] = noSnapshotReason(st, "列出成分股")
 		writeJSON(w, http.StatusOK, payload)
 		return
 	}
