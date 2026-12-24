@@ -213,8 +213,8 @@ func (t *ComputeTask) Run(ctx context.Context, fn func(ctx context.Context) erro
 		limits := computeLimitsOf(ctx)
 		limits.granted()
 		err := t.runGranted(ctx, fn)
-		if err != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-			return context.DeadlineExceeded
+		if cause := computeStopped(ctx); err != nil && (errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, ErrComputeBusy)) {
+			return cause // 计算到点；或排队到点的同时刚好轮到
 		}
 		if err == nil || ctx.Err() != nil || !errors.Is(err, errComputeYield) {
 			return err

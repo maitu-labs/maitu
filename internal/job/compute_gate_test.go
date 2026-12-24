@@ -397,3 +397,37 @@ func TestComputeLimitsWithoutGate(t *testing.T) {
 		t.Fatalf("应从现在起计 1 分钟：%v %v", d, ok)
 	}
 }
+
+// 页面切走或取消：排队的立即撤掉，报取消而不是排队太久。排队到点的同时刚好轮到，也要说明是排队。
+func TestComputeLimitsCancelWhileQueued(t *testing.T) {
+	g := useHeavyGate(t)
+	in, finish, done := hold(t, testTask(g, "因子研究", false))
+	recv(t, in, "占住名额")
+	parent, leave := context.WithCancel(context.Background())
+	ctx, cancel := WithComputeLimits(parent, time.Minute, time.Minute)
+	defer cancel()
+	task := testTask(g, "多因子回测", false)
+	got := make(chan error, 1)
+	go func() {
+		got <- task.Run(ctx, func(context.Context) error { t.Error("取消后不应开始"); return nil })
+	}()
+	waitQueued(t, task)
+	leave()
+	if err := recv(t, got, "取消后退出"); !errors.Is(err, context.Canceled) || errors.Is(err, ErrComputeBusy) {
+		t.Fatalf("应报取消：%v", err)
+	}
+	g.mu.Lock()
+	n := len(g.waiting)
+	g.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("还留在队里：%d", n)
+	}
+	finish()
+	recv(t, done, "结束")
+
+	raced, stop := context.WithCancelCause(context.Background())
+	err := testTask(g, "多因子回测", false).Run(raced, func(ctx context.Context) error { stop(ErrComputeBusy); return ctx.Err() })
+	if !errors.Is(err, ErrComputeBusy) {
+		t.Fatalf("应说明是排队太久：%v", err)
+	}
+}

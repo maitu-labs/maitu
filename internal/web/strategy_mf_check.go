@@ -24,7 +24,7 @@ var multiFactorStatTimeout = 10 * time.Minute
 var errMultiFactorCheckSync = errors.New("多因子体检要跑两次全市场回测（约几分钟），只对已保存的方案做：保存后随策略库卡片在后台计算，算完卡片和编辑页会显示")
 
 // multiFactorStatAndCheck 跑原方案回测得到卡片摘要，再跑一次成本加倍，得到 3 项体检（落库用的 JSON）。
-// 原方案回测失败时返回错误（摘要写原因、体检留空）；成本加倍那次失败时只记日志，体检留空。排队太久没轮到时返回 job.ErrComputeBusy。
+// 原方案回测失败时返回错误（摘要写原因、体检留空）；成本加倍那次失败时只记日志，体检留空。原方案排队太久没轮到时返回 job.ErrComputeBusy。
 func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrategy, dataDate string) (registry.BacktestSummary, json.RawMessage, error) {
 	if it.mf == nil {
 		return registry.BacktestSummary{}, nil, errors.New("多因子方案不存在")
@@ -43,9 +43,6 @@ func (s *Server) multiFactorStatAndCheck(ctx context.Context, it *resolvedStrate
 	dctx, cancel := job.WithComputeLimits(ctx, multiFactorStatTimeout, multiFactorStatTimeout)
 	doubled, err := s.runner.RunMultiFactorBacktest(dctx, doubledSpec)
 	cancel()
-	if errors.Is(err, job.ErrComputeBusy) {
-		return registry.BacktestSummary{}, nil, err // 没轮到：整条下次重算，不留下没有体检的结果
-	}
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("web: multifactor check %s: 成本加倍回测失败：%v", it.env.Key, err)
