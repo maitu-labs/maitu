@@ -165,17 +165,11 @@ func (a homeAmount) Change() (float64, bool) {
 
 func (s *Server) homeAmountFor(snap *job.HomeMarketSnapshot) homeAmount {
 	b := snap.Breadth
-	pa := s.prevDayAmount(snap.Day)
-	a := homeAmount{Today: b.AmountSH + b.AmountSZ, DataDay: pa.dataDay, Final: s.scanFinal(snap)}
-	if a.DataDay == "" {
-		a.DataDay = snap.Day
-	}
-	if scanBeforeOpen(snap) && !pa.holiday && pa.basis != "" {
-		// v9 L13-A（v7 终审 P2-2）：交易日开盘前扫到的（例如凌晨部署后补扫的一轮）是上一交易日全天，记在那一天名下，不当成今天的成交额；
-		// 这时不比放量缩量。
-		a.DataDay, a.Final = pa.basis, true
-		return a
-	}
+	// 数据日是行情所属的交易日：休市日、开盘前扫到的（例如凌晨重启后补扫的一轮）是上一交易日全天，记在那一天名下，
+	// 也和那一天的上一交易日比。
+	day := s.snapQuoteDay(snap)
+	pa := s.prevDayAmount(day)
+	a := homeAmount{Today: b.AmountSH + b.AmountSZ, DataDay: day, Final: scanFinal(snap, day)}
 	same, total, day, ok, fullDay := s.home.market.AmountCompare(a.DataDay, snap.AsOf)
 	// 基准日按交易日历定（数据日的上一个交易日）；日历读不到时退回“早于数据日的最近一天”。
 	basis := pa.basis
@@ -200,6 +194,26 @@ func (s *Server) homeAmountFor(snap *job.HomeMarketSnapshot) homeAmount {
 	}
 	a.DailyNeed = pa.need
 	return a
+}
+
+// snapQuoteDay 是这一轮行情所属的交易日。扫描时已写在快照里；没有时（测试注入的快照）按同一规则推。
+func (s *Server) snapQuoteDay(snap *job.HomeMarketSnapshot) string {
+	if snap.QuoteDay != "" {
+		return snap.QuoteDay
+	}
+	t, err := time.ParseInLocation(time.DateOnly, snap.Day, ds.Shanghai)
+	if err != nil {
+		return snap.Day
+	}
+	if scanBeforeOpen(snap) {
+		t = t.AddDate(0, 0, -1)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if day, ok := s.lastTradingDayOnOrBefore(ctx, t); ok {
+		return day.Format(time.DateOnly)
+	}
+	return snap.Day
 }
 
 // scanBeforeOpen：这一轮是扫描日 9:25 集合竞价撮合之前扫的，今天还没有成交，数据是上一交易日的收盘。
@@ -283,22 +297,17 @@ func (s *Server) homeMarket(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
-// scanFinal 报告这一轮扫描的成交额是否已是全天：交易日收盘之后，或扫描日休市（扫到的是最近一个交易日的收盘）。
-func (s *Server) scanFinal(snap *job.HomeMarketSnapshot) bool {
+// scanFinal 报告这一轮扫描的成交额是否已是全天：quoteDay（行情所属的交易日）收盘之后才扫的。
+func scanFinal(snap *job.HomeMarketSnapshot, quoteDay string) bool {
 	local := snap.AsOf.In(ds.Shanghai)
-	if local.Format(time.DateOnly) == snap.Day && local.Hour()*60+local.Minute() >= 15*60 {
-		return true
-	}
-	return s.prevDayAmount(snap.Day).holiday
+	return local.Format(time.DateOnly) != quoteDay || local.Hour()*60+local.Minute() >= 15*60
 }
 
-// prevAmount 是扫描日的“上一交易日全天成交额”兜底结果。
+// prevAmount 是某个交易日的“上一交易日全天成交额”兜底结果。
 type prevAmount struct {
 	total   float64
 	prevDay string
-	dataDay string // 扫描到的数据所属交易日：扫描日是交易日时就是它，休市日是此前最近一个交易日
-	holiday bool   // 扫描日休市
-	// basis 是交易日历上 dataDay 的上一个交易日：成交额对比的基准日只能是它（本地日线晚同步一天时不拿更早的一天凑数）。
+	// basis 是交易日历上的上一个交易日：成交额对比的基准日只能是它（本地日线晚同步一天时不拿更早的一天凑数）。
 	basis string
 	// stocks 是 prevDay 那天本地有成交额的沪深 A 股只数，need 是代表全市场至少要有的只数；不够时 total 为 0。
 	stocks, need int
@@ -318,10 +327,10 @@ func (s *Server) dailyAmountNeed(ctx context.Context) int {
 	return max(job.HealthStockUniverseMin, int(math.Ceil(job.HealthStockCoverageOK*float64(listed))))
 }
 
-// prevAmountCache 缓存兜底结果，每个扫描日查一次库；查不到或只数不够时 10 分钟后再试，全市场日线有更新时立即重查。
+// prevAmountCache 缓存兜底结果，每个数据日查一次库；查不到或只数不够时 10 分钟后再试，全市场日线有更新时立即重查。
 type prevAmountCache struct {
 	mu  sync.Mutex
-	day string // 扫描日
+	day string // 数据日
 	at  time.Time
 	val prevAmount
 }
@@ -337,29 +346,23 @@ func (s *Server) lastTradingDayOnOrBefore(ctx context.Context, day time.Time) (t
 	return t, err == nil
 }
 
-// prevDayAmount：扫描日（YYYY-MM-DD）的数据所属交易日之前最近一个交易日的沪深 A 股全天成交额（本地 stock_daily_ext）。
-// 周末、节假日扫到的是最近一个交易日的收盘，和它前一个交易日比（例如周六看周五较周四）。
-func (s *Server) prevDayAmount(scanDay string) prevAmount {
-	t, err := time.ParseInLocation(time.DateOnly, scanDay, ds.Shanghai)
+// prevDayAmount：数据日（行情所属的交易日，YYYY-MM-DD）之前最近一个交易日的沪深 A 股全天成交额（本地 stock_daily_ext）。
+// 周末、节假日看的是最近一个交易日的收盘，和它前一个交易日比（例如周六看周五较周四）。
+func (s *Server) prevDayAmount(dataDay string) prevAmount {
+	data, err := time.ParseInLocation(time.DateOnly, dataDay, ds.Shanghai)
 	if err != nil {
 		return prevAmount{}
 	}
 	c := &s.home.prevAmt
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.day == scanDay && (c.val.total > 0 || s.now().Sub(c.at) < 10*time.Minute) {
+	if c.day == dataDay && (c.val.total > 0 || s.now().Sub(c.at) < 10*time.Minute) {
 		return c.val
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	c.day, c.at, c.val = scanDay, s.now(), prevAmount{}
-	data, ok := s.lastTradingDayOnOrBefore(ctx, t)
-	if !ok {
-		return c.val
-	}
-	c.val.need = s.dailyAmountNeed(ctx)
-	c.val.dataDay, c.val.holiday = data.Format(time.DateOnly), !data.Equal(t)
-	if basis, err := s.store.PrevTradingDay(ctx, c.val.dataDay); err == nil {
+	c.day, c.at, c.val = dataDay, s.now(), prevAmount{need: s.dailyAmountNeed(ctx)}
+	if basis, err := s.store.PrevTradingDay(ctx, dataDay); err == nil {
 		c.val.basis = basis
 	}
 	before, _ := strconv.Atoi(data.Format("20060102"))

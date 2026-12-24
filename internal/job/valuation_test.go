@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,10 +28,15 @@ type valSource struct {
 	listErr   error
 	failFiles map[string]bool
 	collected map[string][]ds.ShareChange
+	// onDownload 在下载每个财报文件时调用。
+	onDownload func(ds.FinFile)
 }
 
 func (v *valSource) FinFiles(context.Context) ([]ds.FinFile, error) { return v.files, v.listErr }
 func (v *valSource) FinReports(_ context.Context, f ds.FinFile) ([]ds.FinReport, error) {
+	if v.onDownload != nil {
+		v.onDownload(f)
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.downloads = append(v.downloads, f.Name)
@@ -299,5 +305,40 @@ func TestRunValuationReparsesOldFinFiles(t *testing.T) {
 	src.downloads = nil
 	if _, err := r.RunValuation(ctx, false); err != nil || len(src.downloads) != 0 {
 		t.Fatalf("second run must not re-download: %v %v", src.downloads, err)
+	}
+}
+
+// 初始化的估值阶段先下载财报文件，首页要看得到做到第几个；分片续做时接着数，不从 0 开始。
+func TestInitValuationShowsFileProgress(t *testing.T) {
+	r, st, src := newValuationRunner(t)
+	if err := st.UpsertStockList(t.Context(), []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}}, r.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(t.Context(), "tdx", src.bars); err != nil { // 有清单之后再写一次，登记最后日期
+		t.Fatal(err)
+	}
+	in := NewInitializer(r)
+	in.logf, in.now = t.Logf, r.now
+	in.Start(t.Context(), "测试")
+	in.mu.Lock()
+	for i := range in.status.Phases {
+		if in.status.Phases[i].Key != "valuation" {
+			in.status.Phases[i].State = PhaseSkipped
+		}
+	}
+	in.mu.Unlock()
+	detail := func() string { return phaseState(in.Status(t.Context()), "valuation").Detail }
+	// 上一片已经下好一个
+	if err := st.SaveFinFile(t.Context(), ds.FinFile{Name: "gpcw20230930.zip", Period: "2023-09-30", Hash: finParseVersion + "a"}, src.reports["gpcw20230930.zip"], r.now()); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	src.onDownload = func(ds.FinFile) { seen = append(seen, detail()) }
+	in.step(t.Context())
+	if want := []string{"正在下载财报文件 1 / 3", "正在下载财报文件 2 / 3"}; !slices.Equal(seen, want) {
+		t.Fatalf("下载时的说明 %v，应为 %v；%+v", seen, want, in.Status(t.Context()))
+	}
+	if got := phaseState(in.Status(t.Context()), "valuation"); got.State != PhaseDone || strings.Contains(got.Detail, "正在") {
+		t.Fatalf("做完后：%+v", got)
 	}
 }
