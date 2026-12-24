@@ -211,6 +211,7 @@ func TestSimulationUsesBoardLimitsAndRoundedPrice(t *testing.T) {
 		code, name  string
 		prev, close float64
 		want        string
+		before      bool // 主板 ST 放宽之前
 	}{
 		{code: "600000", prev: 10, close: 10.99, want: StatusFilled},
 		{code: "600000", prev: .31, close: .34, want: StatusExpired},
@@ -218,12 +219,17 @@ func TestSimulationUsesBoardLimitsAndRoundedPrice(t *testing.T) {
 		{code: "688001", prev: 10, close: 12, want: StatusExpired},
 		{code: "920001", prev: 10, close: 12.50, want: StatusFilled},
 		{code: "830001", prev: 10, close: 13, want: StatusExpired},
-		{code: "600000", name: "*ST 测试", prev: 10, close: 10.5, want: StatusExpired},
-		{code: "600000", name: "ST 测试", prev: 10, close: 10.49, want: StatusFilled},
+		{code: "600000", name: "*ST 测试", prev: 10, close: 10.5, want: StatusExpired, before: true},
+		{code: "600000", name: "ST 测试", prev: 10, close: 10.49, want: StatusFilled, before: true},
+		{code: "600000", name: "*ST 测试", prev: 10, close: 10.5, want: StatusFilled},
+		{code: "600000", name: "ST 测试", prev: 10, close: 11, want: StatusExpired},
 	} {
 		p := noSlip()
 		p.CheckPriceLimit, p.ExpireDays = true, 1
 		dates := []string{"2026-11-26", "2026-11-27"}
+		if tt.before { // 主板 ST 放宽之前
+			dates = []string{"2026-07-02", "2026-07-03"}
+		}
 		result, _ := Replay(Input{Start: dates[0], Cash: 10000, Params: p, Calendar: dates,
 			Names:  map[string]string{tt.code: tt.name},
 			Bars:   map[string][]ds.StockBar{tt.code: {{Date: dates[0], Close: tt.prev, Mult: 1}, {Date: dates[1], Close: tt.close, Mult: 1}}},
@@ -232,46 +238,46 @@ func TestSimulationUsesBoardLimitsAndRoundedPrice(t *testing.T) {
 			t.Errorf("%s %.2f -> %.2f got %s, want %s", tt.code, tt.prev, tt.close, result[0].Status, tt.want)
 		}
 	}
-	if !AtPriceLimit("600000", "ST 测试", Sell, 10, 4.75, 2) || AtPriceLimit("600000", "ST 测试", Sell, 10, 4.76, 2) {
+	if !AtPriceLimit("600000", "ST 测试", "2026-07-03", Sell, 10, 4.75, 2) || AtPriceLimit("600000", "ST 测试", "2026-07-03", Sell, 10, 4.76, 2) {
 		t.Fatal("incorrect split-adjusted ST down-limit price")
 	}
 }
 
 func TestAtPriceLimitUsesIntegerCentRounding(t *testing.T) {
-	if !AtPriceLimit("600000", "", Buy, 1.15, 1.27, 1) || AtPriceLimit("600000", "", Buy, 1.15, 1.26, 1) {
+	if !AtPriceLimit("600000", "", "2026-11-27", Buy, 1.15, 1.27, 1) || AtPriceLimit("600000", "", "2026-11-27", Buy, 1.15, 1.26, 1) {
 		t.Fatal("1.15 * 1.10 must round to a 1.27 limit-up price")
 	}
 	for prevUnits := int64(100); prevUnits <= 20000; prevUnits++ {
 		up := (prevUnits*110 + 50) / 100
 		down := (prevUnits*90 + 50) / 100
-		if AtPriceLimit("600000", "", Buy, float64(prevUnits)/100, float64(up-1)/100, 1) || !AtPriceLimit("600000", "", Buy, float64(prevUnits)/100, float64(up)/100, 1) {
+		if AtPriceLimit("600000", "", "2026-11-27", Buy, float64(prevUnits)/100, float64(up-1)/100, 1) || !AtPriceLimit("600000", "", "2026-11-27", Buy, float64(prevUnits)/100, float64(up)/100, 1) {
 			t.Fatalf("buy limit mismatch at %.2f -> %d", float64(prevUnits)/100, up)
 		}
-		if AtPriceLimit("600000", "", Sell, float64(prevUnits)/100, float64(down+1)/100, 1) || !AtPriceLimit("600000", "", Sell, float64(prevUnits)/100, float64(down)/100, 1) {
+		if AtPriceLimit("600000", "", "2026-11-27", Sell, float64(prevUnits)/100, float64(down+1)/100, 1) || !AtPriceLimit("600000", "", "2026-11-27", Sell, float64(prevUnits)/100, float64(down)/100, 1) {
 			t.Fatalf("sell limit mismatch at %.2f -> %d", float64(prevUnits)/100, down)
 		}
 	}
 }
 
 func TestSTBoardLimitUsesBoardBeforeSTRate(t *testing.T) {
-	if AtPriceLimit("300001", "ST 创业板", Buy, 10, 10.8, 1) {
+	if AtPriceLimit("300001", "ST 创业板", "2026-11-27", Buy, 10, 10.8, 1) {
 		t.Fatal("ST创业板 should not use the 5% main-board limit")
 	}
-	if !AtPriceLimit("300001", "ST 创业板", Buy, 10, 12, 1) {
+	if !AtPriceLimit("300001", "ST 创业板", "2026-11-27", Buy, 10, 12, 1) {
 		t.Fatal("ST创业板 should use the 20% board limit")
 	}
 }
 
 func TestSTBeijingBoardKeepsThirtyPercentLimit(t *testing.T) {
-	if AtPriceLimit("830001", "ST 北交所", Buy, 10, 10.5, 1) {
+	if AtPriceLimit("830001", "ST 北交所", "2026-11-27", Buy, 10, 10.5, 1) {
 		t.Fatal("ST北交所 should not use the main-board 5% limit")
 	}
-	if !AtPriceLimit("830001", "ST 北交所", Buy, 10, 13, 1) {
+	if !AtPriceLimit("830001", "ST 北交所", "2026-11-27", Buy, 10, 13, 1) {
 		t.Fatal("ST北交所 should retain the 30% board limit")
 	}
 }
 
-func TestPriceLimitRateOnChiNextHistory(t *testing.T) {
+func TestPriceLimitRateOnHistory(t *testing.T) {
 	for _, c := range []struct {
 		code, name, date string
 		want             float64
@@ -283,9 +289,50 @@ func TestPriceLimitRateOnChiNextHistory(t *testing.T) {
 		{"600519", "贵州茅台", "2010-01-04", 0.10},
 		{"688981", "中芯国际", "2021-01-04", 0.20},
 		{"600000", "ST 某某", "2015-01-05", 0.05},
+		// 主板 ST、*ST：2026-07-06 起 10%
+		{"600000", "ST 某某", "2026-07-03", 0.05},
+		{"600000", "ST 某某", "2026-07-06", 0.10},
+		{"002514", "*ST宝馨", "2026-07-03", 0.05},
+		{"002514", "*ST宝馨", "2026-07-06", 0.10},
+		{"000001", "平安银行", "2026-07-03", 0.10},
+		{"600000", "ST 某某", "", 0.10}, // 现行规则
+		// 创业板、科创板、北交所的 ST 前后都按板块幅度
+		{"300001", "ST 某某", "2026-07-03", 0.20},
+		{"300001", "ST 某某", "2026-07-06", 0.20},
+		{"688001", "*ST 某某", "2026-07-03", 0.20},
+		{"688001", "*ST 某某", "2026-07-06", 0.20},
+		{"920001", "ST 某某", "2026-07-03", 0.30},
+		{"920001", "ST 某某", "2026-07-06", 0.30},
 	} {
 		if got := PriceLimitRateOn(c.code, c.name, c.date); got != c.want {
 			t.Fatalf("PriceLimitRateOn(%s,%s,%s) = %v, want %v", c.code, c.name, c.date, got, c.want)
+		}
+	}
+}
+
+// 主板 ST 跌 5%–10%：2026-07-06 起没到跌停，能卖出；之前是跌停，卖不出去。
+func TestReplaySellsMainBoardSTBelowOldLimit(t *testing.T) {
+	for _, tt := range []struct {
+		days  [3]string
+		close float64
+		want  string
+	}{
+		{[3]string{"2026-07-06", "2026-07-07", "2026-07-08"}, 9.30, StatusFilled},
+		{[3]string{"2026-07-06", "2026-07-07", "2026-07-08"}, 9.00, StatusExpired},
+		{[3]string{"2026-07-01", "2026-07-02", "2026-07-03"}, 9.50, StatusExpired},
+	} {
+		p := noSlip()
+		p.CheckPriceLimit, p.ExpireDays = true, 1
+		d := tt.days
+		orders, _ := Replay(Input{Start: d[0], Cash: 10000, Params: p, Calendar: d[:],
+			Names: map[string]string{"600000": "*ST 测试"},
+			Bars:  map[string][]ds.StockBar{"600000": {{Date: d[0], Close: 10, Mult: 1}, {Date: d[1], Close: 10, Mult: 1}, {Date: d[2], Close: tt.close, Mult: 1}}},
+			Orders: []Order{
+				{ID: 1, Code: "600000", Kind: "stock", Side: Buy, Qty: 100, PlacedDate: d[0], Status: StatusPending},
+				{ID: 2, Code: "600000", Kind: "stock", Side: Sell, Qty: 100, PlacedDate: d[1], Status: StatusPending},
+			}})
+		if orders[0].Status != StatusFilled || orders[1].Status != tt.want {
+			t.Errorf("%s 收 %.2f：买 %s，卖 %s（应为 %s）%s", d[2], tt.close, orders[0].Status, orders[1].Status, tt.want, orders[1].Reason)
 		}
 	}
 }
