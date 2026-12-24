@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"slices"
 
 	"strings"
@@ -51,6 +52,7 @@ const (
 	usEnsureFailRetry     = time.Minute      // 按需补日线失败后多久可以再试
 	usSyncRetry           = 10 * time.Minute // 同步失败后的退避
 	usBarsMaxRounds       = 3                // 同一定稿日日线同步最多失败几轮，之后照常写完成
+	usPrevCloseTolerance  = 1e-4             // 指数昨收与本地收盘相差超过万分之一才算对不上（小数位数不同不算）
 )
 
 // USQuote 是宿主对外（推流、接口）的一条美股报价：插件报价加上涨跌、名称由调用方补。
@@ -78,11 +80,17 @@ func usQuoteFrom(q ds.Quote) USQuote {
 	if q.TS > 0 {
 		out.Date = market.USMeta.LocalDate(time.UnixMilli(q.TS))
 	}
-	if q.PrevClose > 0 {
-		out.Change = q.Price - q.PrevClose
-		out.Pct = out.Change / q.PrevClose * 100
+	return out.withPrevClose(q.PrevClose)
+}
+
+// withPrevClose 换上昨收并重算涨跌额、涨跌幅（昨收缺失时都为 0）。
+func (q USQuote) withPrevClose(prev float64) USQuote {
+	q.PrevClose, q.Change, q.Pct = prev, 0, 0
+	if prev > 0 {
+		q.Change = q.Price - prev
+		q.Pct = q.Change / prev * 100
 	}
-	return out
+	return q
 }
 
 type usCachedQuote struct {
@@ -241,9 +249,13 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 			continue
 		}
 		hint = max(hint, snap.PollHintSec)
+		fixed := make([]USQuote, len(snap.Items))
+		for i, q := range snap.Items {
+			fixed[i] = u.fixIndexPrevClose(ctx, usQuoteFrom(q))
+		}
 		u.mu.Lock()
-		for _, q := range snap.Items {
-			uq := usQuoteFrom(q)
+		for i, q := range snap.Items {
+			uq := fixed[i]
 			out[q.Symbol] = uq
 			u.quotes[q.Symbol] = usCachedQuote{q: uq, at: now}
 		}
@@ -260,6 +272,30 @@ func (u *USMarket) Quotes(ctx context.Context, symbols []string) (map[string]USQ
 		return nil, hint, firstErr
 	}
 	return out, hint, nil
+}
+
+// fixIndexPrevClose 核对核心指数的昨收：Yahoo 的分钟接口有时给的是再前一天的收盘（2026-12-23 标普500 给了 12-21 的，
+// +0.82% 显示成 +0.40%）。本地有报价日期的上一个开市日（按交易日历）那根已定稿的日线，而且和报价给的昨收对不上时，
+// 换成本地收盘并重算涨跌。本地落后、缺那一天、日历对不上时不能确认，保留原值。个股和 ETF 有拆股、除权，不在这里改。
+func (u *USMarket) fixIndexPrevClose(ctx context.Context, q USQuote) USQuote {
+	if !(q.PrevClose > 0) || !slices.Contains(USOvernightIndices, q.Symbol) || !u.Day(ctx, q.Date).Open {
+		return q
+	}
+	d, err := time.Parse(time.DateOnly, q.Date)
+	if err != nil {
+		return q
+	}
+	prev := u.lastOpenDay(ctx, d.AddDate(0, 0, -1).Format(time.DateOnly))
+	if prev > market.USMeta.LatestFinalDate(u.now()) {
+		return q
+	}
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	bars, err := u.st.IntlBars(qctx, USMarketID, q.Symbol, prev, prev)
+	if err != nil || len(bars) != 1 || !(bars[0].Close > 0) || math.Abs(q.PrevClose/bars[0].Close-1) <= usPrevCloseTolerance {
+		return q
+	}
+	return q.withPrevClose(bars[0].Close)
 }
 
 // ErrUSNotInstalled 表示没有安装提供美股数据的插件。
