@@ -3,7 +3,7 @@
 import { bjDateTime } from '../../fmt.ts'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
-import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
+import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayReason, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
 
 export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
 
@@ -264,6 +264,20 @@ export function holdingsWaiting(rows: readonly Pick<MyDayRow, 'group' | 'quoteTi
 /** 一行的涨跌（全站同一判断）。day：日期早于它的行留空，由 quoteChange 的 blankBefore 给（只有 9:10–9:15 新旧报价混在一起时才有）。 */
 export function rowChange(row: Pick<MyDayRow, 'pct' | 'quoteTime' | 'noTrade'>, day: string): QuoteChange {
   return quoteChange({ changePct: row.pct, time: row.quoteTime, noTrade: row.noTrade }, day)
+}
+
+/** 这一行的报价还停在 day（同 rowChange）之前时，返回那一天（MM-DD）；否则为空。 */
+export function staleDay(quoteTime: string | undefined, day: string): string {
+  const d = (quoteTime ?? '').slice(0, 10)
+  return day && d && d < day ? d.slice(5) : ''
+}
+
+/**
+ * 原因标签的文字。涨跌停、大涨大跌、站上或跌破均线是按这一行的报价算的：报价还停在更早的日期时（stale，9:10–9:15 新旧报价混在一起），
+ * 前面写上那一天，“跌停”才不会被当成今天的。公告、资讯等不按报价算，照原样。
+ */
+export function reasonText(r: Pick<MyDayReason, 'kind' | 'text'>, stale: string): string {
+  return stale && (r.kind === 'move' || r.kind === 'ma') ? `${stale} ${r.text}` : r.text
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */

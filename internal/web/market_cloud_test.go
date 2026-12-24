@@ -188,6 +188,13 @@ func TestMarketCloudEndpoints(t *testing.T) {
 	if resp["available"] != false || !strings.Contains(resp["reason"].(string), "正在扫描") {
 		t.Fatalf("没扫完：%v", resp)
 	}
+	// 开盘前重启：扫过了但全是零成交，写等 9:25，不写“约 1 分钟”。
+	if got := noSnapshotReason(job.HomeMarketStatus{NoTrades: true}, "画出云图"); got != "今天还没有成交，集合竞价撮合（9:25）后画出云图" {
+		t.Fatalf("开盘前：%s", got)
+	}
+	if got := noSnapshotReason(job.HomeMarketStatus{NoTrades: true, LastError: "x"}, "画出云图"); !strings.Contains(got, "暂时取不到") {
+		t.Fatalf("扫描失败优先说失败：%s", got)
+	}
 	srv.home.market.ScanNow(ctx)
 	// 行业没同步：给出修复动作。
 	resp = getJSON(t, h, cookies, "/api/market/cloud").(map[string]any)

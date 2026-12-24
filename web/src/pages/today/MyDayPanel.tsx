@@ -10,7 +10,7 @@ import { HoverTip } from '../../ui/Term'
 import { hashHref } from '../../ui/stateViewsModel'
 import {
   REASON_TONE_CLASS, clockText, defaultMyDayTab, isFlagged, moneyText, myDayTabCounts, myDayTabRows, pctText, positionPair, priceText, rowSummary, signedMoney, toneOf,
-  holdingsWaiting, pastQuoteDay, rowChange, type MyDayTab,
+  holdingsWaiting, pastQuoteDay, reasonText, rowChange, staleDay, type MyDayTab,
 } from './todayModel'
 import { GlobalRows } from './GlobalRows'
 
@@ -110,8 +110,10 @@ export function MyDayItem({ row, today, blankDay }: { row: MyDayRowV4; today: st
   const flagged = isFlagged(row)
   const reasons = row.reasons.slice(0, 2)
   // 悬停：后端合成的一句原因 + 每条原因的时间、文字、细节（都来自接口）。整行悬停（鼠标）和行尾的“+N / 详情”（键盘可聚焦）都能看到。
-  const summary = rowSummary(row)
-  const lines = row.reasons.map((r) => [r.time, r.text, r.detail].filter(Boolean).join(' '))
+  const stale = staleDay(row.quoteTime, blankDay)
+  const said = rowSummary(row)
+  const summary = said && stale ? `按 ${stale} 收盘：${said}` : said
+  const lines = row.reasons.map((r) => [r.time, reasonText(r, stale), r.detail].filter(Boolean).join(' '))
   const title = [summary, ...lines].filter(Boolean).join('\n')
   const more = row.reasons.length - reasons.length
   return (
@@ -128,8 +130,8 @@ export function MyDayItem({ row, today, blankDay }: { row: MyDayRowV4; today: st
         : change.state === 'noTrade' ? <span className="text-[var(--ink-3)]" title={noTradeNote({ date: row.quoteTime?.slice(0, 10) ?? '', time: row.quoteTime ?? '' }, today).price}>{change.text}</span> : ''}</span>
       {reasons.length > 0 && <div className="reasons">
         {reasons.map((r, i) => r.href
-          ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{r.text}</a>
-          : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`}>{r.text}</span>)}
+          ? <a key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'} no-underline`} href={hashHref(r.href)}>{reasonText(r, stale)}</a>
+          : <span key={i} className={`tag ${REASON_TONE_CLASS[r.tone] ?? 'tag-muted'}`}>{reasonText(r, stale)}</span>)}
         {(more > 0 || summary) && (
           <HoverTip tip={<>{summary && <span className="mt-tip-label">{summary}</span>}{lines.map((l, i) => <span key={i} className="mt-tip-row">{l}</span>)}</>} className="myday-more">
             <span className="tag tag-muted">{more > 0 ? `+${more}` : '详情'}</span>
