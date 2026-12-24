@@ -26,6 +26,7 @@ const (
 	homeScanEvery    = 60 * time.Second
 	homeScanGap      = 120 * time.Millisecond // 翻页间隔（V9a：≥100ms）
 	homeScanMaxPages = 120                    // 单轮上限（全部 A 股约 70 页），防止异常时无限翻页
+	homeCapsRetry    = 5 * time.Minute        // 市值基数没取到（新装时估值还没同步）时，隔多久再试
 	homeCurveSetting = "home_market.amount_curve"
 )
 
@@ -88,6 +89,13 @@ type HomeMarketSnapshot struct {
 	BoardsL1 []tdx.BoardQuote
 	// CapsDay 是市值换算基数所在的交易日（YYYYMMDD）中最常见的一天；为 0 表示没有估值数据。
 	CapsDay int
+	// named 是汇总时查得到名称的股票数：判断 ST 的 5% 涨跌停要靠名称。
+	named int
+}
+
+// lacksBases 报告汇总这份快照时，本地是不是还缺大半证券名称或全部市值基数（新装当天还没同步到）。
+func (s *HomeMarketSnapshot) lacksBases() bool {
+	return s.named*10 < len(s.Stocks)*9 || s.CapsDay == 0
 }
 
 // HomeMarketStatus 是扫描器的状态（接口里写清楚数据新不新、为什么）。
@@ -145,7 +153,7 @@ type HomeMarket struct {
 	capsMu   sync.Mutex // 保护下面四项（扫描协程与 ScanNow 可能并发）
 	caps     map[string]store.MarketCapBase
 	capsFor  string    // 基数对应的扫描日
-	capsTry  time.Time // 最近一次加载尝试（失败后 30 分钟再试）
+	capsTry  time.Time // 最近一次加载尝试（失败或为空时隔 homeCapsRetry 再试）
 	capsMode int       // 基数里最常见的基数日
 }
 
@@ -222,6 +230,8 @@ func (h *HomeMarket) Run(ctx context.Context) {
 		}
 		if h.due(ctx) {
 			h.scanOnce(ctx)
+		} else {
+			h.fillBases(ctx)
 		}
 		if !timer.Stop() {
 			select {
@@ -375,6 +385,14 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 			h.logf("一级行业板块行情失败（云图按成分估算）：%v", err)
 		}
 	}
+	now := h.now()
+	snap := &HomeMarketSnapshot{AsOf: now, Day: now.In(ds.Shanghai).Format(time.DateOnly), Boards: boards, Pages: pages, BoardsL1: boardsL1}
+	h.summarize(ctx, snap, all)
+	return snap, nil
+}
+
+// summarize 用本地的证券名称与市值基数，把行情汇总进 snap。
+func (h *HomeMarket) summarize(ctx context.Context, snap *HomeMarketSnapshot, all []tdx.ListQuote) {
 	names := map[string]string{}
 	if h.st != nil && len(all) > 0 {
 		items := make([]store.Security, 0, len(all))
@@ -387,16 +405,46 @@ func (h *HomeMarket) scan(ctx context.Context, c tdx.MarketScanClient) (*HomeMar
 			}
 		}
 	}
-	now := h.now()
-	day := now.In(ds.Shanghai).Format(time.DateOnly)
-	stocks, breadth := SummarizeMarket(all, names)
-	caps, capsDay := h.capBases(ctx, day)
-	ApplyIntradayCaps(stocks, caps)
-	return &HomeMarketSnapshot{AsOf: now, Day: day, Breadth: breadth, Stocks: stocks, Boards: boards, Pages: pages, BoardsL1: boardsL1, CapsDay: capsDay}, nil
+	snap.Stocks, snap.Breadth = SummarizeMarket(all, names)
+	snap.named = len(names)
+	caps, capsDay := h.capBases(ctx, snap.Day)
+	ApplyIntradayCaps(snap.Stocks, caps)
+	snap.CapsDay = capsDay
+}
+
+// fillBases 补算“扫得太早”的快照：新装当天，收盘后的行情只扫一轮，那时证券名称和估值往往还没同步，
+// ST 股会按 10% 判断涨跌停，云图面积只能用成交额。等本地有了，用同一份行情重新汇总，不联网、不改数据时间。
+func (h *HomeMarket) fillBases(ctx context.Context) {
+	h.mu.RLock()
+	snap := h.snap
+	h.mu.RUnlock()
+	if h.st == nil || snap == nil || !snap.lacksBases() {
+		return
+	}
+	all := make([]tdx.ListQuote, 0, len(snap.Stocks))
+	for code, s := range snap.Stocks {
+		all = append(all, tdx.ListQuote{Market: s.Market, Code: code, Price: s.Price, PreClose: s.PreClose, High: s.High, Low: s.Low, Amount: s.Amount})
+	}
+	next := *snap
+	h.summarize(ctx, &next, all)
+	if next.named <= snap.named && next.CapsDay == snap.CapsDay {
+		return
+	}
+	h.mu.Lock()
+	if h.snap != snap { // 这期间又扫了新的一轮
+		h.mu.Unlock()
+		return
+	}
+	h.snap = &next
+	hooks := append([]func(*HomeMarketSnapshot){}, h.onSnap...)
+	h.mu.Unlock()
+	for _, fn := range hooks {
+		fn(&next)
+	}
 }
 
 // capBases 返回扫描日 day 的市值换算基数：每个扫描日加载一次（扫描协程内，不在请求路径上），
-// 加载失败或为空时 30 分钟后再试，期间沿用上一份。
+// 加载失败或为空时隔 homeCapsRetry 再试，期间沿用上一份。
 func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store.MarketCapBase, int) {
 	if h.st == nil {
 		return nil, 0
@@ -406,7 +454,7 @@ func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store
 	if h.capsFor == day && len(h.caps) > 0 {
 		return h.caps, h.capsMode
 	}
-	if h.capsFor == day && h.now().Sub(h.capsTry) < 30*time.Minute {
+	if h.capsFor == day && h.now().Sub(h.capsTry) < homeCapsRetry {
 		return h.caps, h.capsMode
 	}
 	h.capsTry = h.now()
