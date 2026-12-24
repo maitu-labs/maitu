@@ -19,7 +19,7 @@ const SchemaVersion = 1
 
 // schemaFingerprint 是建表语句（metaSchema、duckSchema、tickSchema、notifySchema）与迁移名单的指纹，只给 TestSchemaFingerprint 用：改了结构或迁移却没想过要不要加版本号时，
 // 测试会失败。它看不到迁移函数内部的改动，那部分仍要靠上面的规则自己判断。
-const schemaFingerprint = "b32d7861657653c0"
+const schemaFingerprint = "b824842ab73cb03f"
 
 const (
 	schemaVersionKey = "schema_version"

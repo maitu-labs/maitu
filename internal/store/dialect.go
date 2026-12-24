@@ -80,6 +80,14 @@ func sqliteCodes(table string) string {
 	) SELECT code FROM next_code WHERE code IS NOT NULL)`
 }
 
+// isActiveMarketStock 与 sqlActiveMarketStock 同一规则。
+func isActiveMarketStock(code string) bool {
+	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
+		return false
+	}
+	return strings.Contains(activeMarketStockPrefixes3, "'"+code[:3]+"'") || strings.Contains(activeMarketStockPrefixes2, "'"+code[:2]+"'")
+}
+
 // sqlStddevSampOver 返回窗口内样本标准差（n<2 时为 NULL）。over 为完整的 "OVER (...)" 子句。
 // SQLite 没有 STDDEV_SAMP，用 Σx²、Σx、n 计算并在开方前夹到 0，避免浮点抵消出现负数。
 func sqlStddevSampOver(expr, over string) string {

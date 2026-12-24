@@ -27,9 +27,9 @@ func TestFactorResearchQueryRunsOnEmptyDuckDB(t *testing.T) {
 
 func TestFactorResearchDecayUsesRankICPerHorizon(t *testing.T) {
 	items := []factorItem{
-		{value: 1, returns: [12]sql.NullFloat64{{Float64: .1, Valid: true}, {Float64: .2, Valid: true}}},
-		{value: 2, returns: [12]sql.NullFloat64{{Float64: .2, Valid: true}, {Float64: .1, Valid: true}}},
-		{value: 3, returns: [12]sql.NullFloat64{{Float64: .3, Valid: true}, {Float64: .3, Valid: true}}},
+		{value: 1, returns: &[12]sql.NullFloat64{{Float64: .1, Valid: true}, {Float64: .2, Valid: true}}},
+		{value: 2, returns: &[12]sql.NullFloat64{{Float64: .2, Valid: true}, {Float64: .1, Valid: true}}},
+		{value: 3, returns: &[12]sql.NullFloat64{{Float64: .3, Valid: true}, {Float64: .3, Valid: true}}},
 	}
 	if got := rankCorrelationAt(items, 0); got <= 0.9 {
 		t.Fatalf("horizon 0 rank IC = %v", got)
@@ -90,7 +90,7 @@ func insertFactorBars(t *testing.T, st *Store, code string, bars []factorBar, of
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.bumpScreenerDataVersion(context.Background()); err != nil {
+	if err := st.bumpScreenerDataVersion(context.Background(), 0); err != nil {
 		t.Fatal(err)
 	}
 }

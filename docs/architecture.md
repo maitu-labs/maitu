@@ -154,13 +154,14 @@ flowchart TB
 
 | 组 | 文件 |
 | --- | --- |
-| 打开、迁移、引擎差异 | `store`（建表和迁移列表）、`dialect`、`duck_*`、`engine_file`、`migrate_duck`、`migration_backups`、`bulk`、`storage_ops`、`doctor`、`backup_redact`、`ping`（探活）、`bar_days`（日线最早、最晚日期） |
+| 打开、迁移、引擎差异 | `store`（建表和迁移列表）、`dialect`、`duck_*`、`engine_file`、`migrate_duck`、`migration_backups`、`bulk`、`storage_ops`、`doctor`、`backup_redact`、`ping`（探活）、`bar_days`（日线最早、最晚日期）、`clustered`（普通版大表的聚簇存放与改造） |
 | 配置与系统 | `appconfig`、`login_device`、`api_token`、`audit`、`notify`、`onboarding`、`plugins`、`workspace*` |
 | A 股证券与行情 | `securities`、`pinyin`、`ext`、`stock_returns`、`dividend_adjust`、`ohlc_gaps`、`minute_day`、`tdx_pack`、`trade_calendar`、`home_amount`、`breadth`、`market_breadth` |
 | 指数、行业、市值 | `index_*`、`industry_tree`、`boards`、`market_caps`、`cloud_share` |
 | 打分、估值、因子、基金 | `scores`、`fundamental`、`valuation`、`factor_*`、`funds` |
 | 数据质量 | `quality`、`consistency`、`data_freshness`、`source_health` |
-| 选股与自选 | `screener*`、`stockwatch` |
+| 选股与自选 | `screener*`、`stockwatch`、`preset_screen`（内置方案回测的逐期筛选结果） |
+| 普通版的全市场扫描 | `sqlite_scan`（名额、前后台让路、与 SQLite 逐位一致的求和）、`sqlite_market`（各条查询的逐只取数；DuckDB 用的原 SQL 在调用处，函数名以 `SQL` 结尾） |
 | 策略与信号 | `strategy`、`custom_strategy`、`multifactor`、`signal_*`、`sufficiency` |
 | 组合与模拟盘 | `portfolio`、`sim*`、`risk_map` |
 | 告警 | `alerts`、`composite_alerts` |

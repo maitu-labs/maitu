@@ -9,9 +9,17 @@ import (
 
 const screenerDataVersionKey = "screener.data_version"
 
+// screenerHistoryKey：只有改动早于 screenerHistoryDays 天的数据时才加 1。每天的增量同步不会让很久以前的历史截面过时，
+// 存下来的历史筛选结果（preset_screen.go）按它判断还能不能用。
+const (
+	screenerHistoryKey  = "screener.history_version"
+	screenerHistoryDays = 30
+)
+
 // bumpScreenerDataVersion 在行情库提交之后调用。两个库没法放进同一个事务，所以不跟着请求或同步任务取消：
 // 数据已经写进去了，版本号没加的话，按版本缓存的结果（选股快照、因子研究）会一直是旧的。
-func (s *Store) bumpScreenerDataVersion(ctx context.Context) error {
+// minDay 是这批数据里最早的日期（YYYYMMDD），说不清时传 0，按改动了历史处理。
+func (s *Store) bumpScreenerDataVersion(ctx context.Context, minDay int) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -28,7 +36,26 @@ func (s *Store) bumpScreenerDataVersion(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, screenerDataVersionKey, strconv.FormatInt(version+1, 10)); err != nil {
 		return err
 	}
+	if minDay < screenerHistoryBefore(time.Now()) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,'1') ON CONFLICT(key) DO UPDATE SET value=CAST(meta.value AS INTEGER)+1`, screenerHistoryKey); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// screenerHistoryBefore：早于这一天的数据算历史（YYYYMMDD）。
+func screenerHistoryBefore(now time.Time) int {
+	return dateInt(now.AddDate(0, 0, -screenerHistoryDays).Format(time.DateOnly))
+}
+
+func (s *Store) screenerHistoryVersion(ctx context.Context) (string, error) {
+	value := "0"
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, screenerHistoryKey).Scan(&value)
+	if err == sql.ErrNoRows {
+		err = nil
+	}
+	return value + "+" + screenerAlgoVersion, err
 }
 
 // screenerAlgoVersion 跟在数据版本后面组成快照版本：选股的计算口径变了（例如 v5-D 股息率 TTM 不再重复计入下一年同期）
@@ -42,4 +69,9 @@ func (s *Store) screenerDataVersion(ctx context.Context) (string, error) {
 		return "0+" + screenerAlgoVersion, nil
 	}
 	return value + "+" + screenerAlgoVersion, err
+}
+
+// AnalyticsVersion 是选股、市场广度等全市场计算所依赖数据的版本，任何一次写入都会变。
+func (s *Store) AnalyticsVersion(ctx context.Context) (string, error) {
+	return s.screenerDataVersion(ctx)
 }

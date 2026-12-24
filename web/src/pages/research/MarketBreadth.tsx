@@ -36,7 +36,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
       <HelpTip helpKey="market-breadth" label="市场赚钱效应与主题 ETF 热度" />
       {data?.asOf && <span className="muted ml-auto text-xs mono">截至 <time dateTime={data.asOf}>{data.asOf}</time></span>}
     </div>
-    {error ? <ErrorState error={error} className="mx-4 my-3" /> : !data ? <LoadingState inline label="正在汇总本地日线…" className="px-3 py-3" /> : (
+    {error ? <ErrorState error={error} className="mx-4 my-3" /> : !data ? <LoadingState inline label="正在汇总本地日线…" slowLabel="正在逐只统计全市场涨跌和近 200 日均线，第一次要几秒到十几秒，之后直接显示…" className="px-3 py-3" /> : (
       <div className="grid divide-y divide-[var(--line)] xl:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] xl:divide-x xl:divide-y-0">
         {breadthInsufficient ? <div className="grid content-start gap-2 p-4">
           <InsufficientState

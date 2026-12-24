@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -307,10 +309,51 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 		return nil, err
 	}
 	fromD, toD := dateInt(from)-10000, dateInt(to)
+	codes := slices.Sorted(maps.Keys(stocks))
+	var all []factorResearchRow
+	if duckDialect() {
+		all, err = s.factorRowsSQL(ctx, codes, fromD, toD)
+	} else {
+		all, err = s.sqliteScan().factorRows(ctx, codes, fromD, toD)
+	}
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].date < all[j].date })
+
+	funds, err := s.loadFactorFundamentals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	actions, err := s.loadCorpActions(ctx, fromD-10000, toD)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		r := &all[i]
+		day := intDate(dateInt(r.date))
+		// 同日多份公告（如年报与一季报同日发布）只取已发布的最新报告期，保证单标的单月末仅一行。
+		for _, f := range funds[r.code] {
+			if f.published < day {
+				r.values[2], r.values[3], r.values[4] = f.roe, f.div, f.yoy
+				break
+			}
+		}
+		if !r.values[3].Valid && r.close > 0 {
+			if cash := actions.CashTTM(r.code, day); cash > 0 {
+				r.values[3] = sql.NullFloat64{Float64: 100 * cash / r.close, Valid: true}
+			}
+		}
+	}
+	return all, nil
+}
+
+// factorRowsSQL 用窗口查询分批计算（DuckDB 版的取法；测试里也用来核对逐只取数的结果）。
+func (s *Store) factorRowsSQL(ctx context.Context, codes []string, fromD, toD int) ([]factorResearchRow, error) {
 	// 月末取全部证券在当月最后一个有收盘价的交易日（与原先一次性计算同口径），先单独算出来；
 	// 窗口计算按股票分批：窗口都按代码分区，分批结果与一次性计算相同，但内存只要几分之一
 	// （全市场 11 年一次性计算在限 4GB 的容器里超过 DuckDB 内存上限，2026-12-11 实测）。
-	monthEnds, err := s.factorMonthEnds(ctx, fromD, toD)
+	monthEnds, err := s.factorMonthEndsSQL(ctx, fromD, toD)
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +364,6 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 	for i, d := range monthEnds {
 		monthArgs[i] = d
 	}
-	codes := slices.Sorted(maps.Keys(stocks))
 	var all []factorResearchRow
 	for batch := range slices.Chunk(codes, factorResearchBatch) {
 		codeArgs := make([]any, len(batch))
@@ -369,7 +411,7 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 				rows.Close()
 				return nil, err
 			}
-			if !stocks[r.code] || !(adj > 0) {
+			if !(adj > 0) {
 				continue
 			}
 			if mom20.Valid && mom60.Valid && mom20.Float64 > 0 && mom60.Float64 > 0 {
@@ -387,32 +429,6 @@ func (s *Store) loadFactorResearchRows(ctx context.Context, from, to string) ([]
 			return nil, err
 		}
 		rows.Close()
-	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].date < all[j].date })
-
-	funds, err := s.loadFactorFundamentals(ctx)
-	if err != nil {
-		return nil, err
-	}
-	actions, err := s.loadCorpActions(ctx, fromD-10000, toD)
-	if err != nil {
-		return nil, err
-	}
-	for i := range all {
-		r := &all[i]
-		day := intDate(dateInt(r.date))
-		// 同日多份公告（如年报与一季报同日发布）只取已发布的最新报告期，保证单标的单月末仅一行。
-		for _, f := range funds[r.code] {
-			if f.published < day {
-				r.values[2], r.values[3], r.values[4] = f.roe, f.div, f.yoy
-				break
-			}
-		}
-		if !r.values[3].Valid && r.close > 0 {
-			if cash := actions.CashTTM(r.code, day); cash > 0 {
-				r.values[3] = sql.NullFloat64{Float64: 100 * cash / r.close, Valid: true}
-			}
-		}
 	}
 	return all, nil
 }
@@ -458,67 +474,73 @@ func aggregateFactorResearch(from, to string, all []factorResearchRow) FactorRes
 	previousTop := make([]map[string]bool, len(factorResearchSpecs))
 	turnoverPeriods := make([]int, len(factorResearchSpecs))
 	decayMonths := make([][12]int, len(factorResearchSpecs))
-	for _, month := range months {
-		monthRows := byMonth[month]
-		for fi, spec := range factorResearchSpecs {
-			items := make([]factorItem, 0, len(monthRows))
-			for _, row := range monthRows {
-				v := row.values[fi]
-				if !v.Valid || math.IsNaN(v.Float64) || math.IsInf(v.Float64, 0) {
+	// 各因子互不影响，分开并行算；每个因子内部仍按月份先后累加，结果与逐月逐因子计算逐位相同。
+	var wg sync.WaitGroup
+	for fi, spec := range factorResearchSpecs {
+		wg.Go(func() {
+			for _, month := range months {
+				monthRows := byMonth[month]
+				items := make([]factorItem, 0, len(monthRows))
+				for ri := range monthRows {
+					row := &monthRows[ri]
+					v := row.values[fi]
+					if !v.Valid || math.IsNaN(v.Float64) || math.IsInf(v.Float64, 0) {
+						continue
+					}
+					if spec.positive && v.Float64 <= 0 {
+						continue
+					}
+					if !row.returns[0].Valid {
+						continue
+					}
+					score := v.Float64
+					if spec.lowerBetter {
+						score = -score
+					}
+					items = append(items, factorItem{code: row.code, value: score, returns: &row.returns})
+				}
+				out.Factors[fi].SampleCount += len(items)
+				if len(items) < 10 {
 					continue
 				}
-				if spec.positive && v.Float64 <= 0 {
-					continue
+				slices.SortStableFunc(items, func(a, b factorItem) int { return cmp.Compare(a.value, b.value) })
+				ic := rankCorrelation(items)
+				out.Factors[fi].RankIC += ic
+				out.Factors[fi].IR += ic * ic
+				out.Factors[fi].Months++
+				if ic > 0 {
+					out.Factors[fi].HitRate++
 				}
-				if !row.returns[0].Valid {
-					continue
+				top := make(map[string]bool)
+				for _, item := range items[4*len(items)/5:] {
+					top[item.code] = true
 				}
-				score := v.Float64
-				if spec.lowerBetter {
-					score = -score
+				if previousTop[fi] != nil {
+					out.Factors[fi].Turnover += turnoverRate(previousTop[fi], top)
+					turnoverPeriods[fi]++
 				}
-				items = append(items, factorItem{code: row.code, value: score, returns: row.returns})
-			}
-			out.Factors[fi].SampleCount += len(items)
-			if len(items) < 10 {
-				continue
-			}
-			sort.SliceStable(items, func(a, b int) bool { return items[a].value < items[b].value })
-			ic := rankCorrelation(items)
-			out.Factors[fi].RankIC += ic
-			out.Factors[fi].IR += ic * ic
-			out.Factors[fi].Months++
-			if ic > 0 {
-				out.Factors[fi].HitRate++
-			}
-			top := make(map[string]bool)
-			for _, item := range items[4*len(items)/5:] {
-				top[item.code] = true
-			}
-			if previousTop[fi] != nil {
-				out.Factors[fi].Turnover += turnoverRate(previousTop[fi], top)
-				turnoverPeriods[fi]++
-			}
-			previousTop[fi] = top
-			for q := 0; q < 5; q++ {
-				lo, hi := q*len(items)/5, (q+1)*len(items)/5
-				if hi <= lo {
-					continue
+				previousTop[fi] = top
+				for q := 0; q < 5; q++ {
+					lo, hi := q*len(items)/5, (q+1)*len(items)/5
+					if hi <= lo {
+						continue
+					}
+					sum := 0.0
+					for _, item := range items[lo:hi] {
+						sum += item.returns[0].Float64
+					}
+					out.Factors[fi].Quintiles[q] += sum / float64(hi-lo)
 				}
-				sum := 0.0
-				for _, item := range items[lo:hi] {
-					sum += item.returns[0].Float64
-				}
-				out.Factors[fi].Quintiles[q] += sum / float64(hi-lo)
-			}
-			for m := 0; m < 12; m++ {
-				if n := validReturnCount(items, m); n >= 2 {
-					out.Factors[fi].Decay[m] += rankCorrelationAt(items, m)
-					decayMonths[fi][m]++
+				for m := 0; m < 12; m++ {
+					if n := validReturnCount(items, m); n >= 2 {
+						out.Factors[fi].Decay[m] += rankCorrelationAt(items, m)
+						decayMonths[fi][m]++
+					}
 				}
 			}
-		}
+		})
 	}
+	wg.Wait()
 	for i := range out.Factors {
 		f := &out.Factors[i]
 		if f.Months > 0 {
@@ -544,7 +566,7 @@ func aggregateFactorResearch(from, to string, all []factorResearchRow) FactorRes
 type factorItem struct {
 	code    string
 	value   float64
-	returns [12]sql.NullFloat64
+	returns *[12]sql.NullFloat64
 }
 
 func rankCorrelation(items []factorItem) float64 {
@@ -555,20 +577,15 @@ func rankCorrelationAt(items []factorItem, horizon int) float64 {
 	if horizon < 0 || horizon >= 12 {
 		return 0
 	}
-	valid := make([]factorItem, 0, len(items))
+	ys := make([]float64, 0, len(items))
 	for _, item := range items {
-		if item.returns[horizon].Valid {
-			valid = append(valid, item)
+		if r := &item.returns[horizon]; r.Valid {
+			ys = append(ys, r.Float64)
 		}
 	}
-	items = valid
-	n := len(items)
+	n := len(ys)
 	if n < 2 {
 		return 0
-	}
-	ys := make([]float64, n)
-	for i, item := range items {
-		ys[i] = item.returns[horizon].Float64
 	}
 	sorted := append([]float64(nil), ys...)
 	sort.Float64s(sorted)
@@ -618,8 +635,8 @@ func maxFloat(a, b float64) float64 {
 // factorResearchBatch 是因子研究窗口计算每批的股票数。
 const factorResearchBatch = 600
 
-// factorMonthEnds 返回 [fromD, toD] 内每个月最后一个有有效收盘价的交易日（全部证券合计）。
-func (s *Store) factorMonthEnds(ctx context.Context, fromD, toD int) ([]int, error) {
+// factorMonthEndsSQL 返回 [fromD, toD] 内每个月最后一个有有效收盘价的交易日（全部证券合计）。
+func (s *Store) factorMonthEndsSQL(ctx context.Context, fromD, toD int) ([]int, error) {
 	rows, err := s.duckRead.QueryContext(ctx, `SELECT MAX(d) FROM stock_bar WHERE d BETWEEN ? AND ? AND close>0 AND `+sqlIsFinite("close")+`
 		GROUP BY SUBSTR(CAST(d AS VARCHAR),1,6) ORDER BY 1`, fromD, toD)
 	if err != nil {

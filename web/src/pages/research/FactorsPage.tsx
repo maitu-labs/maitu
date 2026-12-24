@@ -91,7 +91,7 @@ export default function FactorsPage() {
       {error && !research
         ? <ErrorState title="因子研究计算失败" error={error} onRetry={() => load(true)} />
         : busy && !research
-          ? <section className="panel"><LoadingState inline className="px-4 py-5" label="第一次统计因子表现，约需 1–2 分钟（之后进页直接显示上次的结果）…" />{waitText && <p className="m-0 px-4 pb-4 text-xs text-[var(--ink-2)]" data-factor-wait="" role="status">{waitText}</p>}</section>
+          ? <section className="panel"><LoadingState inline className="px-4 py-5" label="正在逐只统计全市场各月的因子和之后的收益，第一次要一两分钟（之后进页直接显示上次的结果）…" />{waitText && <p className="m-0 px-4 pb-4 text-xs text-[var(--ink-2)]" data-factor-wait="" role="status">{waitText}</p>}</section>
           : research && <FactorResearchPanel research={research} />}
     </div>
   )

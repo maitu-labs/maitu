@@ -29,7 +29,7 @@ func TestMultEventsBatchesMatchSingleQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	if err := s.multEvents(ctx, 20260105, 20260108, func(code string, d int, mult, prev float64) {
+	if err := s.multEventsSQL(ctx, 20260105, 20260108, func(code string, d int, mult, prev float64) {
 		got = append(got, fmt.Sprintf("%s %d %.2f %.0f", code, d, mult, prev))
 	}); err != nil {
 		t.Fatal(err)

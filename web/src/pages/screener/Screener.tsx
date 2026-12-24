@@ -58,6 +58,9 @@ function endedReportQuarters(now: Date) {
   return Array.from({ length: 24 }, (_, i) => new Date(Date.UTC(year, quarterStartMonth - 3 * i, 0)).toISOString().slice(0, 10))
 }
 
+// 快照还没建好时第一次筛选要等一会儿：说明在算什么。
+const SCREEN_SLOW = '正在汇总全市场近一年日线和近 5 年估值分位，第一次可能要十几秒，之后直接用算好的结果…'
+
 const inputCls =
   'h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs mono text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none'
 
@@ -378,7 +381,7 @@ export default function Screener() {
   // V5：样本池只有几只（全市场日线没回填）时，“没命中”不代表条件太严，要说清缺数据。
   const thinPool = !!data && !isBacktest && screenerPoolTooThin(data.universe, isFundOnly)
   const emptyKind = screenerEmptyKind(busy, !!data, error)
-  const resultEmpty = emptyKind === 'loading' ? <LoadingState inline label="正在筛选…" className="justify-center" />
+  const resultEmpty = emptyKind === 'loading' ? <LoadingState inline label="正在筛选…" slowLabel={SCREEN_SLOW} className="justify-center" />
     : emptyKind === 'failed' ? '这次没有筛出结果（见上方错误提示），可点右上角“刷新”重试'
     : data?.noDataMarkets?.length ? `本地还没有${data.noDataMarkets.join('、')}股票的日线，暂时筛不了`
     : '没有符合条件的证券，可放宽筛选条件后重试'

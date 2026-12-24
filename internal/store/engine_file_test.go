@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	ds "market-thermometer/internal/datasource"
 )
 
 // fakeDuckDBFile 构造一个文件头与 DuckDB 原生文件一致（偏移 8 处为 "DUCK"）的文件。
@@ -247,7 +249,7 @@ func TestOpenKeepsSQLiteFallbackFileInSQLiteFallback(t *testing.T) {
 
 func seedSQLiteFallbackFiles(t *testing.T, marketPath, tickPath string) {
 	t.Helper()
-	writeSQLiteFallbackFile(t, marketPath, duckSchema,
+	writeSQLiteFallbackFile(t, marketPath, clusteredSchema(duckSchema), // 新建的普通版行情库是聚簇存放的
 		`INSERT INTO stock_bar(code,d,close,mult,source) VALUES ('600000',20260105,10.5,1,'test'),('600000',20260106,10.8,1.1,'test'),('000001',20260105,12,1,'test')`,
 		`INSERT INTO stock_cash_dividend(code,ex_date,report_date,cash_per_share) VALUES ('600000','2026-06-01','',0.3)`,
 		`INSERT INTO crypto_bar(symbol,interval,t,open,high,low,close,volume,quote,source) VALUES ('BTCUSDT','1d',1700000000000,1,2,0.5,1.5,10,15,'binance')`,
@@ -359,5 +361,56 @@ func TestOpenRefusesToOverwriteSQLiteFallbackBackup(t *testing.T) {
 	}
 	if format, _ := sniffAnalyticalFile(market); format != analyticalFileSQLite {
 		t.Fatalf("原 SQLite 文件不应被改动：%v", format)
+	}
+}
+
+// “整理空间”换名以后，SQLite 记下的建表语句是 CREATE TABLE "stock_bar" (…) WITHOUT ROWID：表名带引号、结尾是 SQLite 专有写法，也要转得成 DuckDB。
+func TestConvertCompactedMarketToDuckDB(t *testing.T) {
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	market := DefaultDuckPath(mainPath)
+	writeSQLiteFallbackFile(t, market, duckSchema,
+		`INSERT INTO stock_bar(code,d,close,mult,source) VALUES ('600000',20260105,10.5,1,'test'),('600000',20260106,10.8,1.1,'test'),('000001',20260105,12,1,'test')`,
+		`INSERT INTO stock_daily_ext(code,d,open,pe_ttm) VALUES ('600000',20260105,10.1,NULL),('000001',20260105,11.9,5.5)`)
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(market))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range clusteredTables {
+		if err := clusterSQLiteTable(context.Background(), db, table); err != nil {
+			t.Fatal(err)
+		}
+		var ddl string
+		if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name=?`, table).Scan(&ddl); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(ddl, `CREATE TABLE "`+table+`"`) || !strings.HasSuffix(ddl, withoutRowid) {
+			t.Fatalf("夹具和真实整理后的写法不同：%s", ddl)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(mainPath) // DuckDB 版在这里转换；普通版直接打开
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for query, want := range map[string]int{
+		`SELECT count(*) FROM stock_bar`: 3,
+		`SELECT count(*) FROM stock_bar WHERE code='600000' AND d=20260106 AND close=10.8 AND mult=1.1`: 1,
+		`SELECT count(*) FROM stock_daily_ext WHERE pe_ttm IS NULL`:                                     1,
+	} {
+		var n int
+		if err := st.duck.QueryRow(query).Scan(&n); err != nil || n != want {
+			t.Errorf("%s = %d err=%v，应为 %d", query, n, err, want)
+		}
+	}
+	// 主键还在：同一天再写一次是覆盖，不是多一行
+	if err := st.SaveStockBars(context.Background(), "t", map[string][]ds.StockBar{"600000": {{Date: "2026-01-06", Close: 11, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := st.duck.QueryRow(`SELECT count(*) FROM stock_bar`).Scan(&n); err != nil || n != 3 {
+		t.Errorf("覆盖写入后 %d 行 err=%v，应为 3 行", n, err)
 	}
 }

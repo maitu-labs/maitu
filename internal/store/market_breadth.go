@@ -62,7 +62,76 @@ func (s *Store) MarketBreadthDetail(ctx context.Context, cutoff string) (MarketB
 		MovingAverage: []MABreadth{{Period: 20}, {Period: 60}, {Period: 200}},
 		Themes:        append([]ThemeETF{}, coreThemeETFs...),
 	}
-	args := []any{dateInt(cutoff), dateInt(cutoff)}
+	rows, err := s.breadthRows(ctx, dateInt(cutoff))
+	if err != nil {
+		return MarketBreadth{}, err
+	}
+	themeIndex := make(map[string]int, len(out.Themes))
+	for i, row := range out.Themes {
+		themeIndex[row.Code] = i
+	}
+	var latestETF string
+	for _, r := range rows {
+		code, count, current, averages := r.code, r.count, r.current, r.averages
+		previous, fifth, twentieth := r.previous, r.fifth, r.twentieth
+		day := intDate(r.date)
+		if r.stock {
+			out.AsOf = day
+			out.StockCount++
+			if previous.Valid && previous.Float64 > 0 {
+				out.ComparedCount++
+				out.Distribution[marketBucket(code, current, previous.Float64)].Count++
+			}
+			for i, avg := range averages {
+				if count >= out.MovingAverage[i].Period {
+					out.MovingAverage[i].Coverage++
+					if current-avg > current*1e-10 {
+						out.MovingAverage[i].Above++
+					}
+				}
+			}
+			continue
+		}
+		row := &out.Themes[themeIndex[code]]
+		row.Date = day
+		latestETF = max(latestETF, day)
+		row.Ret1D, row.Ret5D, row.Ret20D = marketReturn(current, previous), marketReturn(current, fifth), marketReturn(current, twentieth)
+		if count >= 20 {
+			row.DistMA20 = marketReturn(current, sql.NullFloat64{Float64: averages[0], Valid: true})
+		}
+	}
+	if out.AsOf == "" {
+		out.AsOf = latestETF
+	}
+	out.ListedCount = s.listedStockCount(ctx)
+	out.Sufficiency = breadthSufficiency(out.ComparedCount, out.ListedCount)
+	return out, nil
+}
+
+// breadthRow 是一只证券的广度统计：最新一天，以及前 1、5、20 个交易日的复权价与 20 / 60 / 200 日均价。
+type breadthRow struct {
+	code                       string
+	stock                      bool
+	date, count                int
+	current                    float64
+	previous, fifth, twentieth sql.NullFloat64
+	averages                   [3]float64
+}
+
+func (s *Store) breadthRows(ctx context.Context, cutoff int) ([]breadthRow, error) {
+	if !duckDialect() {
+		themes := make([]string, len(coreThemeETFs))
+		for i, t := range coreThemeETFs {
+			themes[i] = t.Code
+		}
+		return s.sqliteScan().breadth(ctx, cutoff, themes)
+	}
+	return s.breadthRowsSQL(ctx, cutoff)
+}
+
+// breadthRowsSQL 用一条查询统计全市场（DuckDB 版的取法；测试里也用来核对逐只取数的结果）。
+func (s *Store) breadthRowsSQL(ctx context.Context, cutoff int) ([]breadthRow, error) {
+	args := []any{cutoff, cutoff}
 	vars := make([]string, len(coreThemeETFs))
 	for i, row := range coreThemeETFs {
 		vars[i] = "?"
@@ -99,60 +168,18 @@ func (s *Store) MarketBreadthDetail(ctx context.Context, cutoff string) (MarketB
 	FROM adjusted GROUP BY code,is_stock`
 	rows, err := s.duckRead.QueryContext(ctx, query, args...)
 	if err != nil {
-		return MarketBreadth{}, err
+		return nil, err
 	}
 	defer rows.Close()
-	themeIndex := make(map[string]int, len(out.Themes))
-	for i, row := range out.Themes {
-		themeIndex[row.Code] = i
-	}
-	var latestETF string
+	var out []breadthRow
 	for rows.Next() {
-		var code string
-		var stock bool
-		var date, count int
-		var current float64
-		var previous, fifth, twentieth sql.NullFloat64
-		var averages [3]float64
-		if err := rows.Scan(&code, &stock, &date, &count, &current, &previous, &fifth, &twentieth, &averages[0], &averages[1], &averages[2]); err != nil {
-			return MarketBreadth{}, err
+		var r breadthRow
+		if err := rows.Scan(&r.code, &r.stock, &r.date, &r.count, &r.current, &r.previous, &r.fifth, &r.twentieth, &r.averages[0], &r.averages[1], &r.averages[2]); err != nil {
+			return nil, err
 		}
-		day := intDate(date)
-		if stock {
-			out.AsOf = day
-			out.StockCount++
-			if previous.Valid && previous.Float64 > 0 {
-				out.ComparedCount++
-				out.Distribution[marketBucket(code, current, previous.Float64)].Count++
-			}
-			for i, avg := range averages {
-				if count >= out.MovingAverage[i].Period {
-					out.MovingAverage[i].Coverage++
-					if current-avg > current*1e-10 {
-						out.MovingAverage[i].Above++
-					}
-				}
-			}
-			continue
-		}
-		row := &out.Themes[themeIndex[code]]
-		row.Date = day
-		latestETF = max(latestETF, day)
-		row.Ret1D, row.Ret5D, row.Ret20D = marketReturn(current, previous), marketReturn(current, fifth), marketReturn(current, twentieth)
-		if count >= 20 {
-			row.DistMA20 = marketReturn(current, sql.NullFloat64{Float64: averages[0], Valid: true})
-		}
+		out = append(out, r)
 	}
-	if out.AsOf == "" {
-		out.AsOf = latestETF
-	}
-	if err := rows.Err(); err != nil {
-		return MarketBreadth{}, err
-	}
-	rows.Close()
-	out.ListedCount = s.listedStockCount(ctx)
-	out.Sufficiency = breadthSufficiency(out.ComparedCount, out.ListedCount)
-	return out, nil
+	return out, rows.Err()
 }
 
 // listedStockCount 返回证券清单里在市个股数；查询失败按 0 处理（只影响覆盖率分母，门槛仍有绝对下限）。

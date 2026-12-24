@@ -1,0 +1,136 @@
+package job
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
+	"market-thermometer/internal/screen"
+	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
+)
+
+// 预设回测算到一半被打断，再接着算完：入选明细与一次跑完完全相同，净值只允许累加次序造成的末位误差；已经存下的期数不重算。
+func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "resume.db")
+	st, err := storetest.Open(t, path, store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var days []string
+	for d := time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC); d.Year() < 2025; d = d.AddDate(0, 0, 1) {
+		if w := d.Weekday(); w != time.Saturday && w != time.Sunday {
+			days = append(days, d.Format(time.DateOnly))
+		}
+	}
+	bars, ext, list, points := map[string][]ds.StockBar{}, map[string][]ds.StockExt{}, []ds.Stock{}, []ds.Point{}
+	for k, day := range days {
+		points = append(points, ds.Point{Date: day, Value: 3500 + 200*math.Sin(float64(k)/40)})
+	}
+	for i := range 60 {
+		code := fmt.Sprintf("600%03d", i)
+		list = append(list, ds.Stock{Code: code, Kind: store.SecStock})
+		for k, day := range days {
+			c := math.Round((10+float64(i)/7+3*math.Sin(float64(k+i*11)/25))*100) / 100
+			pe, pb, mv := c, 0.4+0.6*math.Abs(math.Sin(float64(k+i*17)/60)), c*1e9
+			bars[code] = append(bars[code], ds.StockBar{Date: day, Close: c, Mult: 1})
+			ext[code] = append(ext[code], ds.StockExt{Date: day, Open: c, High: c, Low: c, Volume: 1e6, Amount: 1e8, PETTM: &pe, PB: &pb, TotalMV: &mv})
+		}
+	}
+	if err := st.UpsertStockList(ctx, list, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"t": bars}, ext); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", points, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	hub, _ := ds.NewHub(ds.Env{}, []string{}, nil, nil)
+	r := NewRunner(st, hub, market.CN, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC))
+	preset, ok := screen.FindPreset("deep-pb") // 股价低于净资产：每期入选的股票都在变
+	if !ok {
+		t.Fatal("没有这个预设")
+	}
+	spec, _ := PresetBacktestSpec(preset, "2023-06-01", "2024-11-29")
+
+	full, err := r.RunMultiFactorBacktest(ctx, spec) // 对照：不存逐期结果，一次跑完
+	if err != nil {
+		t.Fatal(err)
+	}
+	picked := map[string]bool{}
+	for _, reb := range full.Rebalances {
+		for _, p := range reb.Picks {
+			picked[p.Code] = true
+		}
+	}
+	if len(full.Rebalances) < 12 || len(picked) < 20 {
+		t.Fatalf("夹具没有意义：%d 期、共选过 %d 只", len(full.Rebalances), len(picked))
+	}
+
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	saved := func() (n int) {
+		if err := db.QueryRow(`SELECT COUNT(DISTINCT d) FROM preset_screen_step`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if saved() != 0 {
+		t.Fatal("对照那次不该存下逐期结果")
+	}
+	bctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() { // 存下几期之后打断
+		for bctx.Err() == nil {
+			var n int
+			if db.QueryRow(`SELECT COUNT(DISTINCT d) FROM preset_screen_step`).Scan(&n) == nil && n >= 3 {
+				cancel()
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	_, total, err := r.preparePresetScreens(bctx, spec)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("应在中途被打断，得到 %v", err)
+	}
+	before := saved()
+	if before < 3 || before >= total {
+		t.Fatalf("打断时存了 %d / %d 期，没有停在中途", before, total)
+	}
+
+	if done, _, err := r.preparePresetScreens(ctx, spec); err != nil || done != total || saved() != total {
+		t.Fatalf("接着算：%d / %d 期，存了 %d 期，err=%v", done, total, saved(), err)
+	}
+	resumed, err := r.runMultiFactor(ctx, spec, presetScreenFilters())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resumed.Rebalances) != len(full.Rebalances) || !reflect.DeepEqual(resumed.Dates, full.Dates) {
+		t.Fatalf("期数或日期不同：%d / %d", len(resumed.Rebalances), len(full.Rebalances))
+	}
+	for i := range full.Rebalances {
+		a, b := full.Rebalances[i], resumed.Rebalances[i]
+		if a.Decision != b.Decision || a.Universe != b.Universe || !reflect.DeepEqual(a.Picks, b.Picks) {
+			t.Errorf("%s 入选不同：\n一次跑完 %+v\n接着跑完 %+v", a.Decision, a.Picks, b.Picks)
+		}
+	}
+	for i := range full.Equity {
+		if math.Abs(full.Equity[i]-resumed.Equity[i]) > 1e-12*full.Equity[i] {
+			t.Fatalf("%s 净值不同：%v / %v", full.Dates[i], full.Equity[i], resumed.Equity[i])
+		}
+	}
+}

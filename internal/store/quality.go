@@ -127,7 +127,7 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 		return 0, err
 	}
 	if n > 0 {
-		if err := s.bumpScreenerDataVersion(ctx); err != nil {
+		if err := s.bumpScreenerDataVersion(ctx, 0); err != nil {
 			return 0, err
 		}
 	}

@@ -227,7 +227,7 @@ export function auditPhrase(entry: AuditLike): string {
     case 'auth.password': return '修改了登录口令'
     case 'auth.logout_all': return '让所有设备退出了登录'
     case 'auth.login_failed': return loginFailedText(d)
-    case 'storage.compact': return `整理了数据库空间${num(d.savedBytes) ? `，释放 ${bytesText(num(d.savedBytes))}` : ''}`
+    case 'storage.compact': return typeof d.error === 'string' ? `整理数据库空间没有完成：${d.error}` : `整理了数据库空间${num(d.savedBytes) ? `，释放 ${bytesText(num(d.savedBytes))}` : ''}`
     case 'storage.prune_tick': return num(d.keepDays) === 0 ? '清空了盘口历史库' : `清理了 ${num(d.keepDays) ?? ''} 天前的盘口历史${num(d.deleted) != null ? `（${num(d.deleted)} 条）` : ''}`
     case 'storage.backup_meta': return `下载了个人配置备份（${d.includeSecrets === true ? '含密钥' : '不含密钥'}）`
     case 'storage.cleanup_backups': return `清理了旧迁移备份${num(d.bytes) ? `，释放 ${bytesText(num(d.bytes))}` : ''}`

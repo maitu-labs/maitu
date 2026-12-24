@@ -54,6 +54,15 @@ export type SnapshotInfo = {
   tables: Record<string, number>
 }
 
+/** 最近一次“整理空间”：state 为空表示程序启动后还没整理过；error 可以直接显示。 */
+export type StorageCompact = {
+  state: '' | 'running' | 'done' | 'failed'
+  startedAt?: string
+  finishedAt?: string
+  report?: { beforeBytes: number; afterBytes: number; savedBytes: number; elapsedMs: number; market?: 'clustered' | 'vacuumed' | 'skipped' | 'checkpoint' }
+  error?: string
+}
+
 export type EngineStats = {
   metaEngine: string
   metaPath: string

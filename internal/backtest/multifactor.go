@@ -475,6 +475,26 @@ func multiFactorDecisions(cal []string, freq string) []int {
 	return out
 }
 
+func sessionDays(spec MultiFactorSpec, cal []string, bench map[string]float64) []string {
+	var days []string
+	for _, d := range cal {
+		if d >= spec.From && (spec.To == "" || d <= spec.To) && bench[d] > 0 {
+			days = append(days, d)
+		}
+	}
+	return days
+}
+
+// DecisionDays 返回回测会选股的决策日，供调用方提前把逐期截面算好（决策日休市时回测会顺延一天，那一期仍在回测里算）。
+func DecisionDays(spec MultiFactorSpec, cal []string, bench map[string]float64) []string {
+	days := sessionDays(spec, cal, bench)
+	var out []string
+	for _, i := range multiFactorDecisions(days, spec.Rebalance) {
+		out = append(out, days[i])
+	}
+	return out
+}
+
 type mfHolding struct {
 	value     float64
 	lastClose float64
@@ -486,12 +506,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 	if err := spec.Validate(); err != nil {
 		return MultiFactorResult{}, err
 	}
-	var days []string
-	for _, d := range cal {
-		if d >= spec.From && (spec.To == "" || d <= spec.To) && bench[d] > 0 {
-			days = append(days, d)
-		}
-	}
+	days := sessionDays(spec, cal, bench)
 	if len(days) < 3 {
 		return MultiFactorResult{}, errors.New("回测区间内的交易日不足")
 	}
