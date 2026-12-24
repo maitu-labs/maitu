@@ -44,8 +44,10 @@ export function CloudMapCompact({ height, className = '' }: { height?: number; c
             label={`行业云图小图：${decoded.groups.length} 个一级行业。打开全屏云图看个股详情。`} />
         ) : failed ? (
           <p className="cloud-state">云图暂时取不到，<a href={pageHref('cloud')}>打开全屏云图</a>重试</p>
+        ) : data && status.kind !== 'ok' ? (
+          <p className="cloud-state px-3 text-center" role="status">{status.text}</p>
         ) : (
-          <LoadingState rows={3} label={status.kind === 'ok' ? '正在加载云图…' : status.text} />
+          <LoadingState rows={3} label="正在加载云图…" />
         )}
       </div>
       <div className="cloud-compact-hint" role="status">{decoded && hit ? compactHint(decoded, hit) : ''}</div>
