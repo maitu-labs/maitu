@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,9 +83,13 @@ func TestValueConverters(t *testing.T) {
 		{"INTEGER", int64(1) << 40, nil}, {"INTEGER", 1.5, nil}, {"INTEGER", "x", nil},
 		{"BIGINT", int64(1700000000000), int64(1700000000000)},
 		{"DOUBLE", int64(3), 3.0}, {"DOUBLE", 0.1, 0.1}, {"DOUBLE", "2.5", 2.5}, {"DOUBLE", "abc", nil},
-		{"VARCHAR", "平安银行", "平安银行"}, {"VARCHAR", []byte("ab"), "ab"}, {"VARCHAR", int64(600000), "600000"},
+		{"VARCHAR", "平安银行", "平安银行"}, {"VARCHAR", []byte("ab"), "ab"}, {"VARCHAR", int64(600000), "600000"}, {"VARCHAR", 0.5, "0.5"},
+		{"VARCHAR", "前\x00后", "前\x00后"}, {"VARCHAR", "", ""}, {"VARCHAR", "坏\xff字", nil},
 	} {
 		got, err := converterFor(c.typ)(c.in)
+		if raw, ok := got.([]byte); ok {
+			got = string(raw)
+		}
 		if c.want == nil {
 			if err == nil {
 				t.Errorf("%s ← %v 应报错，得到 %v", c.typ, c.in, got)
@@ -166,6 +173,135 @@ func TestConvertTableCopiesEveryRow(t *testing.T) {
 	}
 	if _, err := dst.Exec(`INSERT INTO q(code,d) SELECT code,d FROM q LIMIT 1`); err == nil {
 		t.Fatal("主键应当还在")
+	}
+}
+
+// 文字里的 \x00 要整段保留（按 C 字符串写会丢掉后半截），空文字不变成空值，无穷大原样过去。
+func TestConvertTableKeepsNULBytesAndInf(t *testing.T) {
+	if AnalyticalEngine != "duckdb" {
+		t.Skip("仅 DuckDB 版执行转换")
+	}
+	ctx := context.Background()
+	ddl := `CREATE TABLE q (id INTEGER PRIMARY KEY, note VARCHAR, v DOUBLE)`
+	src, dst := openConvertPair(t, ddl)
+	if _, err := src.Exec(`INSERT INTO q VALUES (1, CAST(x'61006200' AS TEXT), 9e999), (2, '', -9e999), (3, '一段超过十二个字节、会存到堆上的文字'||char(0)||'尾巴', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dst.Exec(ddl); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := convertTable(ctx, src, dst, "q", []string{"id", "note", "v"}, "行情库", func(int64) {}); err != nil || n != 3 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	for id, want := range map[int]struct {
+		note string
+		v    float64
+	}{1: {"a\x00b\x00", math.Inf(1)}, 2: {"", math.Inf(-1)}, 3: {"一段超过十二个字节、会存到堆上的文字\x00尾巴", 0}} {
+		var note sql.NullString
+		var v float64
+		if err := dst.QueryRow(`SELECT note, v FROM q WHERE id=?`, id).Scan(&note, &v); err != nil || !note.Valid || note.String != want.note || v != want.v {
+			t.Errorf("%d：得到 %q %v（%v），应为 %q %v", id, note.String, v, err, want.note, want.v)
+		}
+	}
+}
+
+// 主键重复：整张表报错，并认得出是数据本身的问题；原来是悄悄丢掉后面那行。
+func TestConvertTableRejectsDuplicateKeys(t *testing.T) {
+	if AnalyticalEngine != "duckdb" {
+		t.Skip("仅 DuckDB 版执行转换")
+	}
+	src, dst := openConvertPair(t, `CREATE TABLE q (code VARCHAR, d INTEGER, v DOUBLE)`)
+	if _, err := src.Exec(`INSERT INTO q VALUES ('600000',20261223,1),('600000',20261224,2),('600000',20261223,3)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dst.Exec(`CREATE TABLE q (code VARCHAR, d INTEGER, v DOUBLE, PRIMARY KEY(code, d))`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := convertTable(context.Background(), src, dst, "q", []string{"code", "d", "v"}, "行情库", func(int64) {})
+	if err == nil || !isConvertDataError(err) {
+		t.Fatalf("主键重复应报错，并归为数据本身的问题：%v", err)
+	}
+	var n int
+	if err := dst.QueryRow(`SELECT count(*) FROM q`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("没提交的部分应撤掉：%d %v", n, err)
+	}
+}
+
+// 转换失败的提示：写明原因、原来的数据在哪、怎么换回普通版。数据本身的问题不叫人反复重试；已经转好的库要先移走。
+func TestConvertFailureTellsHowToGoBack(t *testing.T) {
+	dir := t.TempDir()
+	market, tick := filepath.Join(dir, "market.duckdb"), filepath.Join(dir, "tick.duckdb")
+	writeSQLiteFallbackFile(t, market+sqliteFallbackBackupSuffix, `CREATE TABLE a(x INTEGER)`)
+	writeSQLiteFallbackFile(t, tick+sqliteFallbackBackupSuffix, `CREATE TABLE a(x INTEGER)`)
+	fakeDuckDBFile(t, market)
+	files := []analyticalFile{{path: market}, {path: tick}}
+	bad := convertFailure(files, fmt.Errorf("表 pm_book: %w", &convertDataError{errors.New("第 2 行 v 列：“坏”不是数字")})).Error()
+	for _, want := range []string{"第 2 行 v 列", "再启动还会在同一处失败", "原来的数据没有动", dir, "先移走 market.duckdb，",
+		"market.duckdb.sqlite-fallback.bak 改名为 market.duckdb", "tick.duckdb.sqlite-fallback.bak 改名为 tick.duckdb", "普通版"} {
+		if !strings.Contains(bad, want) {
+			t.Errorf("缺少 %q：\n%s", want, bad)
+		}
+	}
+	cause := errors.New("no space left on device")
+	full := convertFailure(files, cause)
+	if !errors.Is(full, cause) || !strings.Contains(full.Error(), "会从备份重新转换") || strings.Contains(full.Error(), "同一处失败") {
+		t.Errorf("磁盘满应说明处理后会重新转：\n%s", full)
+	}
+}
+
+func TestDropEmptyWAL(t *testing.T) {
+	wal := filepath.Join(t.TempDir(), "a.wal")
+	if err := dropEmptyWAL(wal); err != nil {
+		t.Fatalf("没有 .wal 是正常的：%v", err)
+	}
+	if err := os.WriteFile(wal, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropEmptyWAL(wal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wal); !os.IsNotExist(err) {
+		t.Fatal("空的 .wal 应清掉")
+	}
+	if err := os.WriteFile(wal, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropEmptyWAL(wal); err == nil {
+		t.Fatal(".wal 里还有内容时不能当作转好了")
+	}
+}
+
+// 坏数据从启动一路走到用户看到的提示：正式文件没有生成，备份完好，改回原名就能继续用普通版。
+func TestOpenExplainsFailedConversion(t *testing.T) {
+	if AnalyticalEngine != "duckdb" {
+		t.Skip("仅 DuckDB 版执行转换")
+	}
+	mainPath := filepath.Join(t.TempDir(), "mt.db")
+	market, tick := DefaultDuckPath(mainPath), DefaultTickDuckPath(mainPath)
+	seedSQLiteFallbackFiles(t, market, tick)
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(market))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE stock_bar SET close='坏数据' WHERE code='000001'`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	st, err := Open(mainPath)
+	if err == nil {
+		st.Close()
+		t.Fatal("坏数据应转换失败")
+	}
+	for _, want := range []string{"表 stock_bar", "close 列", "再启动还会在同一处失败", "market.duckdb.sqlite-fallback.bak 改名为 market.duckdb"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("缺少 %q：\n%v", want, err)
+		}
+	}
+	if _, err := os.Stat(market); !os.IsNotExist(err) {
+		t.Fatal("失败时不应生成正式文件")
+	}
+	if f, err := sniffAnalyticalFile(market + sqliteFallbackBackupSuffix); err != nil || f != analyticalFileSQLite {
+		t.Fatalf("备份应完好：%v %v", f, err)
 	}
 }
 

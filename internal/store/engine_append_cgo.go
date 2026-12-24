@@ -82,7 +82,7 @@ func appendTable(ctx context.Context, src, dst *sql.DB, table string, cols []str
 				continue
 			}
 			if args[i], err = convert[i](v); err != nil {
-				return counts, true, fmt.Errorf("第 %d 行 %s 列：%w", counts[0]+1, cols[i], err)
+				return counts, true, &convertDataError{fmt.Errorf("第 %d 行 %s 列：%w", counts[0]+1, cols[i], err)}
 			}
 			counts[i+1]++
 		}

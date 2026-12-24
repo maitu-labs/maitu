@@ -3,12 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // 普通版（SQLite）的行情库转成 DuckDB 文件时怎么搬数据、怎么核对、怎么报进度。文件的改名、备份与续转在 engine_file.go。
@@ -147,9 +150,9 @@ func verifyConverted(ctx context.Context, dst *sql.DB, table string, cols []stri
 			continue
 		}
 		if i == 0 {
-			return fmt.Errorf("核对没通过：读出 %d 行，写进去 %d 行", want[0], got[0])
+			return &convertDataError{fmt.Errorf("核对没通过：读出 %d 行，写进去 %d 行", want[0], got[0])}
 		}
-		return fmt.Errorf("核对没通过：%s 列读出 %d 个值，写进去 %d 个", cols[i-1], want[i], got[i])
+		return &convertDataError{fmt.Errorf("核对没通过：%s 列读出 %d 个值，写进去 %d 个", cols[i-1], want[i], got[i])}
 	}
 	return nil
 }
@@ -199,7 +202,7 @@ func converterFor(duckType string) valueConverter {
 	case "DOUBLE":
 		return func(v any) (any, error) { return toFloat64(v) }
 	case "VARCHAR":
-		return func(v any) (any, error) { return toText(v) }
+		return toText
 	}
 	return nil
 }
@@ -230,16 +233,78 @@ func toFloat64(v any) (float64, error) {
 	return 0, fmt.Errorf("%v（%T）不是数字", v, v)
 }
 
-func toText(v any) (string, error) {
+// toText 返回字节串：追加器对 string 按 C 字符串处理，遇到 \x00 会把后半截悄悄丢掉，对 []byte 才按长度写。
+// DuckDB 的文字列只收合法的 UTF-8，不合法的报错，不替换也不丢字。
+func toText(v any) (any, error) {
+	var text []byte
 	switch x := v.(type) {
 	case string:
-		return x, nil
+		text = []byte(x)
 	case []byte:
-		return string(x), nil
+		text = x
 	case int64:
-		return strconv.FormatInt(x, 10), nil
+		text = strconv.AppendInt(nil, x, 10)
 	case float64:
-		return strconv.FormatFloat(x, 'g', -1, 64), nil
+		text = strconv.AppendFloat(nil, x, 'g', -1, 64)
+	default:
+		return nil, fmt.Errorf("%v（%T）不是文字", v, v)
 	}
-	return "", fmt.Errorf("%v（%T）不是文字", v, v)
+	if !utf8.Valid(text) {
+		return nil, fmt.Errorf("%q 不是合法的 UTF-8 文字", text)
+	}
+	return text, nil
 }
+
+// convertDataError 是数据本身的问题：再启动还会在同一处失败，重试没有用。
+type convertDataError struct{ err error }
+
+func (e *convertDataError) Error() string { return e.err.Error() }
+func (e *convertDataError) Unwrap() error { return e.err }
+
+// isConvertDataError 判断转换失败是不是数据本身的问题：值转不了、核对不过，或违反主键、非空约束。
+func isConvertDataError(err error) bool {
+	if _, ok := errors.AsType[*convertDataError](err); ok {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "constraint")
+}
+
+// convertFailure 说明一次转换失败：错在哪、原来的数据在哪、怎么换回普通版继续用。
+func convertFailure(files []analyticalFile, cause error) error {
+	var b strings.Builder
+	b.WriteString("行情库转换成 DuckDB 没有成功，程序没有启动。原来的数据没有动，都在备份里。\n  原因：")
+	b.WriteString(cause.Error())
+	if isConvertDataError(cause) {
+		b.WriteString("\n  这是数据本身的问题，再启动还会在同一处失败，不用反复重试。")
+	} else {
+		b.WriteString("\n  处理好上面的原因后再启动（例如磁盘满了先腾出空间），会从备份重新转换。")
+	}
+	var move, restore []string
+	for _, f := range files {
+		path := f.path
+		f, err := inspectAnalyticalFile(path) // 转换过程中文件改过名，重新看一遍
+		if err != nil || !f.backup {
+			continue
+		}
+		if f.exists {
+			move = append(move, filepath.Base(path))
+		}
+		restore = append(restore, f.restoreHint())
+	}
+	if len(restore) > 0 {
+		fmt.Fprintf(&b, "\n  想先用回普通版：停掉程序，在数据目录 %s 里", filepath.Dir(files[0].path))
+		if len(move) > 0 {
+			fmt.Fprintf(&b, "先移走 %s，再", strings.Join(move, "、"))
+		}
+		fmt.Fprintf(&b, "把 %s，然后换成普通版启动（镜像标签不带 -duckdb）。", strings.Join(restore, "，"))
+	}
+	return &convertFailedError{b.String(), cause}
+}
+
+type convertFailedError struct {
+	text  string
+	cause error
+}
+
+func (e *convertFailedError) Error() string { return e.text }
+func (e *convertFailedError) Unwrap() error { return e.cause }

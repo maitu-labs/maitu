@@ -115,11 +115,20 @@ func prepareAnalyticalFiles(paths ...string) error {
 	}
 	for _, f := range files {
 		if err := convertSQLiteFallbackFile(f.path, f.format); err != nil {
+			if failed, ok := errors.AsType[*convertStepError](err); ok {
+				return convertFailure(files, failed.err)
+			}
 			return err
 		}
 	}
 	return nil
 }
+
+// convertStepError 是搬数据、核对或落盘这一步出的错：备份已经留好，正式文件还没有生成。
+type convertStepError struct{ err error }
+
+func (e *convertStepError) Error() string { return e.err.Error() }
+func (e *convertStepError) Unwrap() error { return e.err }
 
 // analyticalFile 是一个分析库文件在打开之前的样子。
 type analyticalFile struct {
@@ -275,21 +284,42 @@ func importSQLiteFallbackBackup(path, bak string) error {
 		return err
 	}
 	total, err := copySQLiteFallbackTables(ctx, src, dst, libraryLabel(path))
+	if err == nil {
+		// 改成正式名字之前，数据必须都在主文件里：主文件和 .wal 要分两次改名，中间断电的话正式文件会缺一截，却被当成已经转好。
+		if _, err = dst.ExecContext(ctx, "CHECKPOINT"); err != nil {
+			err = fmt.Errorf("落盘（CHECKPOINT）: %w", err)
+		}
+	}
 	if cerr := dst.Close(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		err = dropEmptyWAL(tmp + ".wal")
+	}
 	if err != nil {
-		return fmt.Errorf("SQLite 回退分析库转换失败（原数据保留在 %s，下次启动会重试）: %w", bak, err)
+		return &convertStepError{err}
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp+".wal", path+".wal"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return &convertStepError{err}
 	}
 	log.Printf("store/duckdb: %s 已由 SQLite 回退格式转换为 DuckDB，共 %d 行，耗时 %v；原文件保留在 %s，确认无误后可自行删除",
 		path, total, time.Since(began).Round(time.Millisecond), bak)
 	return nil
+}
+
+// dropEmptyWAL 确认落盘之后 .wal 已经不在或是空的；里面还有内容就报错。
+func dropEmptyWAL(path string) error {
+	st, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.Size() > 0 {
+		return fmt.Errorf("落盘之后 %s 里还有 %d 字节没有并进主文件", filepath.Base(path), st.Size())
+	}
+	return os.Remove(path)
 }
 
 // libraryLabel 是日志和等待页上对这个文件的叫法。
