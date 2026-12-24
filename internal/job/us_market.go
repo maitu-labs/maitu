@@ -203,6 +203,41 @@ func (u *USMarket) Day(ctx context.Context, date string) market.Day {
 	return day
 }
 
+// usSpecialDaysAhead 是找下一个休市日或提前收盘日最多往后看几天（一年里最长的间隔约 80 天：劳动节到感恩节）。
+const usSpecialDaysAhead = 120
+
+// NextSpecialDay 返回美东日期 after 之后第一个休市日或提前收盘日（普通周末不算），日历口径与 Day 相同：表里有的以表为准，其余按 NYSE 规则。
+func (u *USMarket) NextSpecialDay(ctx context.Context, after string) (market.Day, bool) {
+	d, err := time.Parse(time.DateOnly, after)
+	if err != nil {
+		return market.Day{}, false
+	}
+	from, to := d.AddDate(0, 0, 1).Format(time.DateOnly), d.AddDate(0, 0, usSpecialDaysAhead).Format(time.DateOnly)
+	days, err := market.NYSECalendar(from, to)
+	if err != nil {
+		return market.Day{}, false
+	}
+	known := map[string]market.Day{}
+	if u != nil && u.st != nil {
+		rows, _ := u.st.MarketCalendarDays(ctx, USMarketID, from, to) // 读不到就只按规则
+		for _, r := range rows {
+			known[r.Date] = r.MarketDay
+		}
+	}
+	for _, day := range days {
+		if k, ok := known[day.Date]; ok {
+			day = k
+		}
+		if t, err := time.Parse(time.DateOnly, day.Date); err != nil || t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
+			continue
+		}
+		if !day.Open || day.EarlyClose != "" {
+			return day, true
+		}
+	}
+	return market.Day{}, false
+}
+
 // InRegularSession 判断 t 是否在美股常规交易时段内（按当天日历，含提前收盘的实际钟点）。
 func (u *USMarket) InRegularSession(ctx context.Context, t time.Time) bool {
 	m := &market.USMeta

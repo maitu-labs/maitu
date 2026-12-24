@@ -6,6 +6,8 @@ export type USSecurityStatus = {
   kind: 'us'; code: string; market: string; state: 'plugin_missing' | 'ready' | string; available: boolean; title?: string; message?: string
   rules: { name: string; currency: string; symbol?: string; tz: string; session: string; lotSize: number; priceLimit: boolean; sameDaySell: boolean; notes?: string[] }
   today: USSessionToday
+  /** 下一个休市日或提前收盘日（普通周末不算）。 */
+  nextSpecialDay?: USSessionToday
   source?: string; security?: USSecurityInfo; watched?: boolean; quote?: USQuote; quoteError?: string; pollHintSec?: number; badge?: USBadge
   /** 插件自己的数据授权说明、最近一次同步的问题、插件规则与宿主不一致之处（页面“数据”一栏显示）。 */
   dataLicense?: string; syncError?: string; metaDiffs?: string[]
@@ -23,7 +25,7 @@ export type USStatus = { installed: boolean; source?: string; dataLicense?: stri
 /** 美股日 K：日期为美东当地日期，价格按拆股前复权。 */
 export type USDaily = { code: string; dates: string[]; open: number[]; high: number[]; low: number[]; close: number[]; volume: number[]; adjusted: string; splits?: { date: string; ratio: number; estimated?: boolean }[]; note?: string }
 export type USIntradayBar = { t: number; o: number; h: number; l: number; c: number; v: number }
-export type USIntraday = { code: string; period: string; bars: USIntradayBar[]; sessions: { open: number; close: number }[]; trading: boolean; date: string }
+export type USIntraday = { code: string; period: string; bars: USIntradayBar[]; sessions: { open: number; close: number }[]; trading: boolean; /** 刚收盘（15 分钟内），最后一分钟可能还没补齐。 */ settling?: boolean; date: string }
 export type USHit = USSecurityInfo & { kind: 'us' }
 export type USWatchItem = { kind: 'us'; code: string; name: string; nameEn: string; type?: string; addedAt: string }
 export type USOvernightItem = { code: string; name: string; type?: string; close: number; prevClose: number; pct: number; date: string }

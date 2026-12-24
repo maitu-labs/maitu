@@ -102,14 +102,15 @@ export function mergeQuoteIntoBars(bars: USBar[], q: { price: number; ts: number
 export type USDailyRows = { dates: string[]; open: number[]; high: number[]; low: number[]; close: number[]; volume: number[] }
 
 /**
- * 盘中把实时报价并成日 K 的“今天这根”（日期是报价的美东日期）：最后一根就是今天时更新收盘与高低，否则追加一根。
- * 只在 session=regular 且报价日期不早于最后一根时生效；收盘后以同步回来的日线为准。
+ * 把报价并成日 K 的“当天这根”（日期是报价的美东日期）：
+ *   - 日线里还没有这一天：追加一根。收盘后照样追加，直到正式日线同步回来（美东 17:00 之后），当天这根不会先出现又消失；
+ *   - 日线最后一根就是这一天：盘中更新收盘与高低，收盘后以同步回来的正式日线为准，不改。
  */
 export function mergeQuoteIntoDaily(d: USDailyRows, q: { price: number; date: string; open?: number; high?: number; low?: number; volume?: number; session?: string } | null | undefined): USDailyRows {
-  if (!q || q.session !== 'regular' || !(q.price > 0) || !q.date || !d.dates.length) return d
+  if (!q || !(q.price > 0) || !q.date || !d.dates.length) return d
   const n = d.dates.length
   const lastDate = d.dates[n - 1]
-  if (q.date < lastDate) return d
+  if (q.date < lastDate || (q.date === lastDate && q.session !== 'regular')) return d
   const o = q.open && q.open > 0 ? q.open : q.price
   const h = Math.max(q.high && q.high > 0 ? q.high : q.price, q.price, o)
   const l = Math.min(q.low && q.low > 0 ? q.low : q.price, q.price, o)
@@ -120,6 +121,12 @@ export function mergeQuoteIntoDaily(d: USDailyRows, q: { price: number; date: st
   return {
     dates: [...d.dates, q.date], open: [...d.open, o], high: [...d.high, h], low: [...d.low, l], close: [...d.close, q.price], volume: [...d.volume, q.volume ?? 0],
   }
+}
+
+/** 分钟 K 要不要接着轮询、隔多久：盘中 30 秒；刚收盘、最后一分钟可能还没补齐时 60 秒；其余不轮询。 */
+export function usIntradayPollMs(trading: boolean, res: { trading: boolean; settling?: boolean } | null | undefined): number | null {
+  if (trading || res?.trading) return 30_000
+  return res?.settling ? 60_000 : null
 }
 
 /** 报价状态行：盘中写美东时间，收盘后写“已收盘（美东 MM-DD）”。 */

@@ -104,3 +104,35 @@ func TestUSMarketDayPrefersCalendarTable(t *testing.T) {
 		t.Fatalf("按表里的实际钟点：提前收盘 12:00 = 北京次日 01:00：%+v", got)
 	}
 }
+
+// 2026-12-25 凌晨（美东还是 12-24）页面没有提示次日圣诞休市：接口要给出下一个休市日或提前收盘日，普通周末不算。
+func TestUSNextSpecialDay(t *testing.T) {
+	srv, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	mountFakeUS(t, webFakeUS{})
+	next := func(now time.Time) map[string]any {
+		t.Helper()
+		srv.now = func() time.Time { return now }
+		w := do(h, http.MethodGet, "/api/securities/us/AAPL", "", cookies, "")
+		day, _ := usDecode(t, w.Body.String())["nextSpecialDay"].(map[string]any)
+		return day
+	}
+	bj := ds.Shanghai
+	if d := next(time.Date(2026, 12, 25, 2, 5, 0, 0, bj)); d["date"] != "2026-12-25" || d["open"] != false || d["reason"] != "圣诞节" {
+		t.Fatalf("平安夜收盘后应提示圣诞休市：%v", d)
+	}
+	// 12-26、12-27 是周末，跳过；下一个是元旦
+	if d := next(time.Date(2026, 12, 25, 20, 0, 0, 0, bj)); d["date"] != "2027-01-01" || d["open"] != false {
+		t.Fatalf("圣诞当天应提示元旦：%v", d)
+	}
+	if d := next(time.Date(2026, 11, 27, 1, 0, 0, 0, bj)); d["date"] != "2026-11-27" || d["earlyClose"] != "13:00" || d["closeAt"] != "2026-11-28 02:00" {
+		t.Fatalf("感恩节当天应提示次日提前收盘：%v", d)
+	}
+	// 表里手动补的临时休市优先
+	if err := st.UpsertMarketCalendar(t.Context(), "US", []ds.MarketDay{{Date: "2026-12-29", Open: false, Note: "临时休市"}}, "manual", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if d := next(time.Date(2026, 12, 25, 20, 0, 0, 0, bj)); d["date"] != "2026-12-29" || d["reason"] != "临时休市" {
+		t.Fatalf("应以日历表为准：%v", d)
+	}
+}
