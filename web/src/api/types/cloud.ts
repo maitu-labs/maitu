@@ -21,7 +21,7 @@ export type CloudSummary = {
 }
 export type MarketCloud = {
   scope: CloudScopeKey; size: CloudSizeKey; fields: string[]; groups: CloudNode[]; scanning: boolean; fix: string
-  available: boolean; reason?: string; asOf?: string; day?: string; phase?: 'trading' | 'closed' | 'offhours'
+  available: boolean; reason?: string; asOf?: string; day?: string; /** 行情所属的交易日：休市日、开盘前是上一交易日。 */ quoteDay?: string; phase?: 'trading' | 'closed' | 'offhours'
   boardsLive?: boolean; l1Live?: boolean; capsDay?: string; capsFilling?: boolean; stale?: boolean; staleReason?: string; note?: string
   scopes?: CloudScopeView[]; summary?: CloudSummary; counts?: { l1: number; l2: number; stocks: number }
   /** v4 P18：简称带交易所临时前缀（XD 等）的股票在加前缀之前的简称（code → 简称），只含记得的。 */

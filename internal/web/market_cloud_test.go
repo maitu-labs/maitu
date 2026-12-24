@@ -540,3 +540,59 @@ func TestMarketCloudFollowsPartialBackfill(t *testing.T) {
 	srv.home.market.FillNow(ctx)
 	check("没有再变多", 1, false)
 }
+
+// newCloudServer：行业分类与名称就绪、不联网、不起后台扫描的云图服务。
+func newCloudServer(t *testing.T) (*Server, http.Handler, *store.Store, []*http.Cookie) {
+	t.Helper()
+	srv, h, st := newTestServerWithStore(t)
+	srv.home.market.SetNewClient(func() tdx.MarketScanClient { return fakeCloudScan{} })
+	srv.home.market.Start(func(func(context.Context)) bool { return true })
+	fetchErr := func(context.Context, string) ([]string, error) { return nil, errors.New("测试不联网") }
+	srv.cloudState().syncer.SetFetchers(fetchErr, fetchErr)
+	seedCloudBoards(t, st, time.Now())
+	return srv, h, st, testAdminCookies(t, h)
+}
+
+// 同一轮快照过了零点：时段变了要给新结果（不能还是“已收盘”的缓存），并写明行情是哪天的。
+func TestMarketCloudQuoteDayAfterMidnight(t *testing.T) {
+	srv, h, _, cookies := newCloudServer(t)
+	stocks := map[string]job.HomeStock{"601398": {Market: tdx.MarketSH, Price: 7.7, PreClose: 7, Amount: 10e8}}
+	now := at("2026-12-24", 23, 50)
+	srv.now = func() time.Time { return now }
+	srv.home.market.SeedSnapshot(&job.HomeMarketSnapshot{AsOf: at("2026-12-24", 15, 6), Day: "2026-12-24", QuoteDay: "2026-12-24", Stocks: stocks})
+	check := func(step, phase string) {
+		t.Helper()
+		if resp := getJSON(t, h, cookies, "/api/market/cloud").(map[string]any); resp["phase"] != phase || resp["quoteDay"] != "2026-12-24" {
+			t.Errorf("%s：时段 %v、行情日 %v，应为 %s、2026-12-24", step, resp["phase"], resp["quoteDay"], phase)
+		}
+	}
+	check("零点前", "closed")
+	now = at("2026-12-25", 2, 7)
+	check("过了零点", "offhours")
+	srv.home.market.SeedSnapshot(&job.HomeMarketSnapshot{AsOf: at("2026-12-25", 1, 59), Day: "2026-12-25", QuoteDay: "2026-12-24", Stocks: stocks})
+	check("零点后重启补扫", "offhours")
+}
+
+// 初始化暂停着也算“市值还会补上”：点“继续”以后，暂停时打开的页面才会接着来取。
+func TestMarketCloudCapsFillingWhilePaused(t *testing.T) {
+	srv, h, _, cookies := newCloudServer(t)
+	ctx := t.Context()
+	srv.home.market.ScanNow(ctx)
+	for range 2 {
+		srv.home.market.FillNow(ctx) // 本地没有估值：不会自己再变多
+	}
+	filling := func() any { return getJSON(t, h, cookies, "/api/market/cloud").(map[string]any)["capsFilling"] }
+	if got := filling(); got != false {
+		t.Fatalf("没有初始化在补：%v", got)
+	}
+	in := job.NewInitializer(srv.runner)
+	srv.opt.Init = in
+	in.Start(ctx, "测试")
+	if got := filling(); got != true {
+		t.Fatalf("初始化进行中：%v", got)
+	}
+	in.Pause(ctx)
+	if got := filling(); got != true {
+		t.Fatalf("初始化暂停：%v，应为 true", got)
+	}
+}
