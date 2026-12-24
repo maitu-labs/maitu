@@ -53,3 +53,23 @@ func TestRotationLimitDownBlocksSell(t *testing.T) {
 		t.Fatalf("limit blocked = %d, want 1", res.LimitBlocked)
 	}
 }
+
+// 创业板 ETF 每天涨 10% 不是涨停，照常买进；涨 20% 才买不进。
+func TestRotationChiNextFundUsesWideLimit(t *testing.T) {
+	named := func(name string, closes ...float64) []CustomSeriesPoint {
+		out := rawSeries(closes...)
+		for i := range out {
+			out[i].Name = name
+		}
+		return out
+	}
+	other := rawSeries(100, 99, 98, 97, 96, 95, 94)
+	ten := RunRotation(rotationLimitSpec(), map[string][]CustomSeriesPoint{"510300": other, "159915": named("创业板ETF易方达", 100, 110, 121, 133.1, 146.41, 161.051, 177.156)})
+	if ten.LimitBlocked != 0 || ten.Weights["159915"][3] != 1 {
+		t.Fatalf("+10%%: blocked=%d weights=%v", ten.LimitBlocked, ten.Weights["159915"])
+	}
+	twenty := RunRotation(rotationLimitSpec(), map[string][]CustomSeriesPoint{"510300": other, "159915": named("创业板ETF易方达", 100, 120, 144, 172.8, 207.36, 248.832, 298.598)})
+	if twenty.LimitBlocked != 4 {
+		t.Fatalf("+20%%: blocked=%d, want 4", twenty.LimitBlocked)
+	}
+}
