@@ -35,6 +35,29 @@ const (
 	valuationDailyBudget = 10 * time.Minute
 )
 
+// 估值任务三步各自的 Status.Current。
+const (
+	finFileCurrent = "财报 " // 后面跟报告期
+	sharesCurrent  = "股本变迁"
+	computeCurrent = "估值计算"
+)
+
+// valuationProgress 是估值任务现在做到哪了的一句话；还没有数字（例如正在取清单）时为空。
+func valuationProgress(s *Status) string {
+	if s.Total <= 0 {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(s.Current, finFileCurrent):
+		return fmt.Sprintf("正在下载财报文件 %d / %d", s.Done, s.Total)
+	case s.Current == sharesCurrent:
+		return fmt.Sprintf("正在补股本记录 %d / %d 只", s.Done, s.Total)
+	case s.Current == computeCurrent:
+		return fmt.Sprintf("正在计算估值 %d / %d 只", s.Done, s.Total)
+	}
+	return ""
+}
+
 // ErrNoValuationInputs 表示没有能提供估值原料（股本与财报）的数据源。
 var ErrNoValuationInputs = errors.New("没有能提供估值原料的数据源：请在 stocks.sources 中启用 tdx（通达信，提供股本与财报，由本地日线推算估值），或启用在清单 capabilities 中声明 valuation 的数据源")
 
@@ -206,8 +229,13 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		return false, err
 	}
 	var todo []ds.FinFile
+	total := 0
 	for _, f := range files {
-		if f.Period >= valuationFinFrom && finFileDue(f, known[f.Name], r.now()) {
+		if f.Period < valuationFinFrom {
+			continue
+		}
+		total++
+		if finFileDue(f, known[f.Name], r.now()) {
 			todo = append(todo, f)
 		}
 	}
@@ -215,13 +243,15 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		return true, nil
 	}
 	r.logf("个股估值：财报文件 %d 个需要下载（%s 至 %s）", len(todo), todo[0].Period, todo[len(todo)-1].Period)
-	r.update(func(s *Status) { s.Total, s.Done = len(todo), 0 })
+	// 进度按全部报告期算：首次回填分片执行，每片从头数的话数字会倒退。剩余时间仍按这次要下载的估。
+	r.update(func(s *Status) { s.Total, s.Done, s.planned, s.processed = total, total-len(todo), len(todo), 0 })
+	defer r.update(func(s *Status) { s.planned, s.processed = 0, 0 })
 	missing := 0
 	for _, f := range todo {
 		if ctx.Err() != nil {
 			return false, nil
 		}
-		r.update(func(s *Status) { s.Current = "财报 " + f.Period })
+		r.update(func(s *Status) { s.Current = finFileCurrent + f.Period })
 		reports, err := src.FinReports(ctx, f)
 		if err == nil && len(reports) == 0 {
 			err = errors.New("文件里没有任何股票")
@@ -243,7 +273,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 			return false, err
 		}
 		res.files++
-		r.update(func(s *Status) { s.Done++ })
+		r.update(func(s *Status) { s.Done, s.processed = s.Done+1, s.processed+1 })
 	}
 	return missing == 0, nil
 }
@@ -264,7 +294,7 @@ func (r *Runner) syncShares(ctx, saveCtx context.Context, src ds.ValuationSource
 		return nil
 	}
 	r.logf("个股估值：%d 只股票还没有股本记录，逐只补齐", len(codes))
-	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes), 0, "股本变迁" })
+	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes), 0, sharesCurrent })
 	conc := min(max(1, r.runtime(ctx).stockConc), valuationShareConc)
 	jobs := make(chan string)
 	var mu sync.Mutex
@@ -352,7 +382,7 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 		return nil
 	}
 	r.logf("个股估值：%d 只股票需要计算", len(codes))
-	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes), 0, "估值计算" })
+	r.update(func(s *Status) { s.Total, s.Done, s.Current = len(codes), 0, computeCurrent })
 	defer func() {
 		if res.rows > 0 {
 			r.stocksUpdated()

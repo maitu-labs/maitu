@@ -324,9 +324,9 @@ test('status, refresh and amount-compare copy never invent numbers', () => {
   assert.deepEqual(cloudFixOf({ available: false, groups: [], fix: 'sync.boards', reason: '缺行业分类', boards: { enabled: true, running: false, ready: false } }), { text: '缺行业分类', canSync: true, pollMs: 30_000 })
   assert.equal(cloudFixOf({ available: true, groups: [{}], fix: '' }), null)
   assert.equal(refreshText({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00' }), '最近刷新 14:32 · 每分钟一次')
-  assert.equal(refreshText({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00' }), '已收盘 · 15:00 定格', 'a late scan still shows the close')
-  assert.equal(refreshText({ phase: 'closed', asOf: '2026-12-11T14:58:00+08:00' }), '已收盘 · 14:58 定格', 'the last round before the close')
-  assert.equal(refreshText({ phase: 'offhours', asOf: '2026-12-10T23:01:00+08:00', day: '2026-12-10' }), '非交易时段 · 最近一个交易日收盘定格')
+  assert.equal(refreshText({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00', quoteDay: '2026-12-11' }), '已收盘 · 12-11 收盘定格')
+  assert.equal(refreshText({ phase: 'offhours', asOf: '2026-12-25T02:07:00+08:00', day: '2026-12-25', quoteDay: '2026-12-24' }), '非交易时段 · 12-24 收盘定格')
+  assert.equal(refreshText({ phase: 'trading', asOf: '2026-12-25T02:07:00+08:00', quoteDay: '2026-12-24', note: '今天还没开盘' }), '今天还没开盘 · 12-24 收盘定格')
   assert.match(refreshText({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00', stale: true }), /扫描失败/)
   assert.deepEqual(amountCompareText({ basis: '沪深两市', today: 1.7e12, comparable: true, delta: 4.61e10 }), { text: '较昨日同时 +461 亿 放量', tone: 'up' })
   assert.equal(amountCompareText({ basis: '沪深两市', today: 1.7e12, comparable: true, delta: -2e10 }).text, '较昨日同时 −200 亿 缩量')
@@ -476,9 +476,9 @@ test('cloud deep links wait for the full map instead of the top-12 placeholder',
 
 test('v5 W6: compact cloud head shows only time and state (≤12 chars), full refresh text goes to the hover', () => {
   assert.equal(compactAsOf({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00' }), '14:32')
-  assert.equal(compactAsOf({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00' }), '15:00 收盘')
-  assert.equal(compactAsOf({ phase: 'closed', asOf: '2026-12-11T14:58:00+08:00' }), '14:58 收盘')
-  assert.equal(compactAsOf({ phase: 'offhours', asOf: '2026-12-10T23:01:00+08:00' }), '最近收盘')
+  assert.equal(compactAsOf({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00', quoteDay: '2026-12-11' }), '12-11 收盘')
+  assert.equal(compactAsOf({ phase: 'offhours', asOf: '2026-12-25T02:07:00+08:00', quoteDay: '2026-12-24' }), '12-24 收盘', '过了零点写数据是哪天的')
+  assert.equal(compactAsOf({ phase: 'trading', asOf: '2026-12-25T02:07:00+08:00', quoteDay: '2026-12-24', note: '今天还没开盘' }), '12-24 收盘', '9:25 撮合前还是上一交易日')
   assert.equal(compactAsOf({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00', stale: true }), '14:32 未更新')
   assert.equal(compactAsOf({ phase: 'trading' }), '')
   assert.equal(compactAsOf(null), '')
@@ -486,8 +486,8 @@ test('v5 W6: compact cloud head shows only time and state (≤12 chars), full re
 
 test('v5 W6 (6.9): the sidebar keeps one status tag; the full refresh text goes to its hover', () => {
   assert.deepEqual(sideStatus({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00' }), { text: '盘中 14:32', warn: false })
-  assert.deepEqual(sideStatus({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00' }), { text: '已收盘', warn: false })
-  assert.deepEqual(sideStatus({ phase: 'offhours', asOf: '2026-12-10T23:01:00+08:00' }), { text: '休市', warn: false })
+  assert.deepEqual(sideStatus({ phase: 'closed', asOf: '2026-12-11T23:22:00+08:00', quoteDay: '2026-12-11' }), { text: '12-11 收盘', warn: false })
+  assert.deepEqual(sideStatus({ phase: 'offhours', asOf: '2026-12-25T02:07:00+08:00', quoteDay: '2026-12-24' }), { text: '12-24 收盘', warn: false })
   assert.deepEqual(sideStatus({ phase: 'trading', asOf: '2026-12-11T14:32:05+08:00', stale: true }), { text: '14:32 未更新', warn: true })
   assert.deepEqual(sideStatus({ phase: 'trading' }), { text: '', warn: false })
 })

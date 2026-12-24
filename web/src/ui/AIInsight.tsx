@@ -6,7 +6,7 @@ import { useVisibilityPoll } from '../hooks/useVisibilityPoll'
 import { ErrorState } from './StateViews'
 import { HelpTip } from './HelpTip'
 import { EvidenceBasis, EvidenceInline, EvidenceToggle } from './EvidenceText'
-import { factMap, fallbackNote, insightBadge, shouldPoll, insightTitle } from './aiInsightModel'
+import { factMap, fallbackNote, insightBadge, shouldPoll, shouldReloadEmpty, insightTitle } from './aiInsightModel'
 
 // v4 P2：统一的 AI 解读卡（方案 8.3）。结论 + 要点；v5 起 [F#] 引用走 EvidenceText：前面的数字加淡虚线，悬停或聚焦显示原值、日期与来源，不再显示角标；
 // “规则摘要 / AI 解读 · 模型 · 生成于 14:32”；“依据”展开整份事实包；“重新生成”（计入当日额度）；没配模型时给“去配置”。
@@ -104,17 +104,24 @@ export function AIInsightView({ title: aiTitle, ruleTitle, insight, error, busy 
   )
 }
 
-/** 带数据加载的解读卡：GET 读缓存（没有就先给规则摘要，后台生成时自动轮询）；“重新生成”走 POST。 */
-export function AIInsightCard({ kind, subject, title, ruleTitle, className }: { kind: string; subject: string; title: string; ruleTitle?: string; className?: string }) {
+/**
+ * 带数据加载的解读卡：GET 读缓存（没有就先给规则摘要，后台生成时自动轮询）；“重新生成”走 POST。
+ * dataKey：页面数据的标识，见 shouldReloadEmpty。
+ */
+export function AIInsightCard({ kind, subject, title, ruleTitle, className, dataKey = '' }: { kind: string; subject: string; title: string; ruleTitle?: string; className?: string; dataKey?: string }) {
   const [insight, setInsight] = useState<AIInsight | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [basisOpen, setBasisOpen] = useState(false)
   const [polls, setPolls] = useState(0)
   const seq = useRef(0)
+  const loadedKey = useRef('')
+  const latestKey = useRef(dataKey)
+  useEffect(() => { latestKey.current = dataKey })
 
   const load = useCallback(async () => {
     const my = ++seq.current
+    loadedKey.current = latestKey.current
     try {
       const data = await api.aiInsight(kind, subject)
       if (my === seq.current) { setInsight(data); setError(null) }
@@ -128,6 +135,8 @@ export function AIInsightCard({ kind, subject, title, ruleTitle, className }: { 
     setPolls(0)
     void load()
   }, [load])
+
+  useEffect(() => { if (shouldReloadEmpty(insight, loadedKey.current, dataKey)) void load() }, [insight, dataKey, load])
 
   useVisibilityPoll(() => {
     setPolls((n) => n + 1)

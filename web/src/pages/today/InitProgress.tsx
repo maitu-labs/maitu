@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, CircleDashed, CircleSlash, LoaderCircle, Pause, Play, TriangleAlert } from 'lucide-react'
 import { api, type InitPhase, type InitStatus } from '../../api'
-import { INIT_PHASE_STATE_TEXT, initHasProgress, initHeadline, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from '../../initModel'
+import { INIT_PHASE_STATE_TEXT, initHasProgress, initHeadline, initNow, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from '../../initModel'
 import { ErrorState } from '../../ui/StateViews'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
@@ -110,7 +110,7 @@ export function InitProgress({ variant, onPhaseSettled }: { variant: 'full' | 'c
             </li>
           ))}
         </ol>
-        {status.waiting && <span className="muted text-xs">{status.waiting}</span>}
+        {(status.waiting || initNow(status)) && <span className="muted text-xs tabular-nums">{status.waiting || initNow(status)}</span>}
         <div className="ml-auto">{controls}</div>
         {error && <span className="error text-xs" role="alert">{error}</span>}
       </section>
