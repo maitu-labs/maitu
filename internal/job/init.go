@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
@@ -47,6 +46,7 @@ const (
 	initStockRest     = 15 * time.Second // 两片之间的间隔
 	initStockMaxConc  = 4                // 全市场回填的并发上限（不超过配置的并发；实测瓶颈是通达信往返延迟，不是 CPU/内存）
 	initStockMinSlice = 30 * time.Second // 为了给更早的阶段或每日同步让路而缩短分片时，至少跑这么久
+	initSyncMargin    = time.Minute      // 每日同步开始前这么久就不再起新的分片，留给收尾写库
 	initMaxAttempts   = 5
 	initIndexTimeout  = 2 * time.Minute // 指数日线每一组（境内、海外）的总时限
 	initNamesMin      = 1000            // 名称少于这么多条视为名称还没取到
@@ -130,6 +130,8 @@ type Initializer struct {
 	run func(ctx context.Context, key string) phaseResult
 	// scheduleDue 报告每日同步是否正等着任务槽（全市场分片在此期间让路）。
 	scheduleDue func(ctx context.Context) bool
+	// nextDailySync 是今天的每日同步下一次在什么时候跑（Scheduler.NextSync）；nil 表示没有启用定时任务。
+	nextDailySync func(ctx context.Context) (time.Time, bool)
 }
 
 func NewInitializer(r *Runner) *Initializer {
@@ -155,6 +157,11 @@ func (in *Initializer) YieldSlot() bool {
 
 // SetAuto 设置是否在启动时自动开始（-schedule=false 时不主动联网）。
 func (in *Initializer) SetAuto(auto bool) { in.auto = auto }
+
+// SetDailySync 接上每日同步的下一次时刻，全市场分片据此让路。要在 Run 之前调用。
+func (in *Initializer) SetDailySync(next func(ctx context.Context) (time.Time, bool)) {
+	in.nextDailySync = next
+}
 
 // SetBoards 让初始化清单带上行业分类的进度（nil：没有启用板块同步，不列）。
 func (in *Initializer) SetBoards(b *TDXBoardSyncer) { in.boards = b }
@@ -473,7 +480,11 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 
 	sliced := key == "stocks" || key == "valuation"
 	if sliced && in.scheduleDue(ctx) {
-		in.setWaiting("每日同步正在进行，全市场回填稍后继续")
+		if cur := in.runner.Current(); cur != nil && cur.State == "running" {
+			in.setWaiting("其他后台任务正在运行，结束后自动继续")
+		} else {
+			in.setWaiting("每日同步马上开始，做完后接着回填全市场")
+		}
 		return 0
 	}
 	if sliced {
@@ -570,50 +581,22 @@ func (in *Initializer) stockSliceLimit(ctx context.Context, idx int) time.Durati
 			limit = min(limit, at.Sub(now))
 		}
 	}
-	if start, ok := in.dailySyncStart(ctx); ok {
-		limit = min(limit, start.Sub(now))
+	if in.nextDailySync != nil {
+		if at, ok := in.nextDailySync(ctx); ok {
+			limit = min(limit, at.Add(-initSyncMargin).Sub(now))
+		}
 	}
 	return max(limit, initStockMinSlice)
 }
 
-// dailySyncStart 返回今天每日同步的开始时刻（仅当今天还没同步、且开始时刻在将来）。
-func (in *Initializer) dailySyncStart(ctx context.Context) (time.Time, bool) {
-	now := in.now().In(ds.Shanghai)
-	if wd := now.Weekday(); wd == time.Saturday || wd == time.Sunday {
-		return time.Time{}, false
-	}
-	s := &Scheduler{Start: 17*time.Hour + 30*time.Minute, Deadline: 22 * time.Hour, runner: in.runner}
-	start, _ := s.window(ctx)
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ds.Shanghai)
-	at := midnight.Add(start)
-	if !now.Before(at) {
-		return time.Time{}, false
-	}
-	if done, err := in.store.Setting(ctx, SettingScheduleDone); err != nil || done >= now.Format(time.DateOnly) {
-		return time.Time{}, false
-	}
-	return at, true
-}
-
-// dailySyncDue：工作日调度窗口内、当天的每日同步还没成功时，全市场分片让出任务槽。
+// dailySyncDue：每日同步马上就要开始时，全市场分片让出任务槽，等它先跑；它已经在跑时任务槽本来就占着。
+// 离下一次还早（撞上别的任务、或部分失败后等着重试）时照常回填，只把分片缩短到那之前结束。
 func (in *Initializer) dailySyncDue(ctx context.Context) bool {
-	now := in.now().In(ds.Shanghai)
-	if wd := now.Weekday(); wd == time.Saturday || wd == time.Sunday {
-		return false
+	if in.nextDailySync == nil {
+		return false // 没有启用定时任务
 	}
-	today := now.Format(time.DateOnly)
-	s := &Scheduler{Start: 17*time.Hour + 30*time.Minute, Deadline: 22 * time.Hour, runner: in.runner}
-	start, deadline := s.window(ctx)
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ds.Shanghai)
-	if now.Before(midnight.Add(start)) || !now.Before(midnight.Add(deadline)) {
-		return false
-	}
-	done, err := in.store.Setting(ctx, SettingScheduleDone)
-	if err != nil || done >= today {
-		return false
-	}
-	success, err := in.store.Setting(ctx, settingFastSuccess)
-	return err == nil && success != today
+	at, ok := in.nextDailySync(ctx)
+	return ok && !in.now().Before(at.Add(-initSyncMargin))
 }
 
 // runPhase 在 Runner 任务里执行一个阶段。

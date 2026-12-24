@@ -223,7 +223,10 @@ func TestInitStocksSkipsWithoutStockSource(t *testing.T) {
 // 全市场分片在更早阶段快到重试时间、或每日同步快开始时缩短，给它们让路。
 func TestStockSliceLimitYieldsToRetriesAndDailySync(t *testing.T) {
 	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai) // 周四
-	in, _, _, _ := newTestInitializer(t, &clock)
+	in, r, _, _ := newTestInitializer(t, &clock)
+	s := NewScheduler(r, nil)
+	s.now = func() time.Time { return clock }
+	in.SetDailySync(s.NextSync)
 	in.Start(t.Context(), "测试")
 	in.mu.Lock()
 	defer in.mu.Unlock()
@@ -237,10 +240,10 @@ func TestStockSliceLimitYieldsToRetriesAndDailySync(t *testing.T) {
 	}
 	in.status.Phases[0].State, in.status.Phases[0].RetryAt = PhaseDone, ""
 	clock = time.Date(2026, 12, 10, 17, 28, 0, 0, ds.Shanghai)
-	if got := in.stockSliceLimit(t.Context(), 3); got != 2*time.Minute {
-		t.Fatalf("daily sync starts at 17:30: %v", got)
+	if got := in.stockSliceLimit(t.Context(), 3); got != time.Minute {
+		t.Fatalf("daily sync starts at 17:30, slice ends a minute before: %v", got)
 	}
-	clock = time.Date(2026, 12, 10, 17, 29, 50, 0, ds.Shanghai)
+	clock = time.Date(2026, 12, 10, 17, 28, 50, 0, ds.Shanghai)
 	if got := in.stockSliceLimit(t.Context(), 3); got != initStockMinSlice {
 		t.Fatalf("minimum slice: %v", got)
 	}

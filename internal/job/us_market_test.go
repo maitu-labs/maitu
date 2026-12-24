@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,6 +26,7 @@ type fakeUSSource struct {
 	failBars  map[string]bool
 	hint      int
 	session   string
+	items     map[string]ds.Quote // 有这一只时按它返回报价
 	failActs  bool
 	gate      chan struct{}      // 非 nil 时 DailyBars 等它关闭再返回（模拟慢请求）
 	vols      map[string]float64 // 设了就按它返回 [from, to] 内各日的日线（成交量取这里的值），模拟上游当天成交量逐步补齐
@@ -64,6 +66,10 @@ func (f *fakeUSSource) Quotes(_ context.Context, _ string, symbols []string) (ds
 	f.mu.Unlock()
 	items := make([]ds.Quote, 0, len(symbols))
 	for i, s := range symbols {
+		if q, ok := f.items[s]; ok {
+			items = append(items, q)
+			continue
+		}
 		items = append(items, ds.Quote{Symbol: s, Price: 110 + float64(i), PrevClose: 100, TS: time.Date(2026, 12, 17, 20, 59, 0, 0, time.UTC).UnixMilli(), Session: f.session})
 	}
 	return ds.QuoteSnapshot{PollHintSec: f.hint, Items: items}, nil
@@ -547,5 +553,60 @@ func TestUSMarketStatusSaysDisabledVersusMissing(t *testing.T) {
 	var none *USMarket
 	if st := none.Status(t.Context()); st.Installed || st.PluginState != ds.MarketSourceMissing {
 		t.Fatalf("nil service: %+v", st)
+	}
+}
+
+// Yahoo 分钟接口把标普500 的昨收给成再前一天的（12-24 实测）：本地有上一个开市日的收盘就用它，涨跌一起重算；不能确认时保留原值。
+func TestUSIndexPrevCloseFromLocalBars(t *testing.T) {
+	const wrong = 7349.16 // 12-21 的收盘
+	et := func(day, h, m int) time.Time {
+		return time.Date(2026, 12, day, h, m, 0, 0, time.FixedZone("EST", -5*3600))
+	}
+	bars := map[string]float64{"2026-12-18": 7301.33, "2026-12-21": 7349.16, "2026-12-22": 7318.07, "2026-12-23": 7378.44, "2026-12-24": 7390}
+	upTo := func(last string, skip ...string) []store.IntlBar {
+		var out []store.IntlBar
+		for d, c := range bars {
+			if d <= last && !slices.Contains(skip, d) {
+				out = append(out, store.IntlBar{Date: d, Close: c})
+			}
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name, symbol, session string
+		now, ts               time.Time
+		price, prev           float64
+		local                 []store.IntlBar
+		want                  float64 // 期望的昨收
+	}{
+		{"盘前（报价是上一场收盘）", "SPX", "closed", et(24, 9, 20), et(23, 16, 0), 7378.44, wrong, upTo("2026-12-23"), 7318.07},
+		{"盘中（昨收是上一场）", "SPX", "regular", et(23, 11, 0), et(23, 11, 0), 7360, wrong, upTo("2026-12-22"), 7318.07},
+		{"盘后，当天那根还没同步", "SPX", "closed", et(23, 16, 30), et(23, 16, 0), 7378.44, wrong, upTo("2026-12-22"), 7318.07},
+		{"周末看周五：昨收是周四", "DJI", "closed", et(20, 12, 0), et(18, 16, 0), 7301.33, 7000, []store.IntlBar{{Date: "2026-12-17", Close: 7196.6}, {Date: "2026-12-18", Close: 7301.33}}, 7196.6},
+		{"圣诞休市后的周一：昨收是平安夜", "SPX", "regular", et(28, 11, 0), et(28, 11, 0), 7400, 7378.44, upTo("2026-12-24"), 7390},
+		{"本来就对，小数位数不同", "SPX", "regular", et(23, 11, 0), et(23, 11, 0), 7360, 7318.0698, upTo("2026-12-22"), 7318.0698},
+		{"本地落后一天", "SPX", "regular", et(23, 11, 0), et(23, 11, 0), 7360, wrong, upTo("2026-12-21"), wrong},
+		{"本地缺上一场那一天", "SPX", "closed", et(24, 9, 20), et(23, 16, 0), 7378.44, wrong, upTo("2026-12-23", "2026-12-22"), wrong},
+		{"上一场还没定稿的那根不能用", "SPX", "regular", et(23, 11, 0), et(24, 9, 31), 7360, wrong, upTo("2026-12-23"), wrong},
+		{"个股不改（有拆股）", "AAPL", "regular", et(23, 11, 0), et(23, 11, 0), 100, 50, []store.IntlBar{{Date: "2026-12-22", Close: 200}}, 50},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u, src, st := newUSTest(t, c.now)
+			if _, err := st.UpsertIntlBars(t.Context(), USMarketID, c.symbol, "test", c.local); err != nil {
+				t.Fatal(err)
+			}
+			src.items = map[string]ds.Quote{c.symbol: {Symbol: c.symbol, Price: c.price, PrevClose: c.prev, TS: c.ts.UnixMilli(), Session: c.session}}
+			got, _, err := u.Quotes(t.Context(), []string{c.symbol})
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := got[c.symbol]
+			if q.PrevClose != c.want || math.Abs(q.Change-(c.price-c.want)) > 1e-9 || math.Abs(q.Pct-(c.price/c.want-1)*100) > 1e-9 {
+				t.Fatalf("昨收应为 %v：%+v", c.want, q)
+			}
+			if again, _, _ := u.Quotes(t.Context(), []string{c.symbol}); again[c.symbol] != q {
+				t.Fatalf("缓存里也应是改过的：%+v", again[c.symbol])
+			}
+		})
 	}
 }
