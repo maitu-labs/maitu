@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"market-thermometer/internal/backtest"
@@ -25,6 +26,11 @@ func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 170*time.Second)
 	defer cancel()
 	began := time.Now()
+	ctx, wait := job.WatchCompute(ctx)
+	if run := r.URL.Query().Get("run"); run != "" && len(run) <= multiFactorRunMaxLen {
+		multiFactorWaits.Store(run, wait)
+		defer multiFactorWaits.Delete(run)
+	}
 	result, err := s.runner.RunMultiFactorBacktest(ctx, spec)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -37,6 +43,25 @@ func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {
 	sufficiency := multiFactorSufficiency(result)
 	writeJSON(w, http.StatusOK, map[string]any{"result": result, "elapsedMs": time.Since(began).Milliseconds(),
 		"sufficient": sufficiency.Sufficient, "reason": sufficiency.Reason})
+}
+
+// multiFactorWaits 记着正在进行的多因子回测：页面给这次请求起的编号 → 排队情况。回测本身是一次长请求，排队时页面另外来问。
+var multiFactorWaits sync.Map // string → *job.ComputeWait
+
+const multiFactorRunMaxLen = 64
+
+// GET /api/multifactor/backtest/wait?run=编号：这次回测是不是还在排队、前面在算什么、等了多久。
+// 已经在算、已经结束或编号不认识时 queuedBehind 为空。
+func (s *Server) multiFactorWait(w http.ResponseWriter, r *http.Request) {
+	out := struct {
+		QueuedBehind string `json:"queuedBehind"`
+		WaitedSec    int    `json:"waitedSec"`
+	}{}
+	if v, ok := multiFactorWaits.Load(r.URL.Query().Get("run")); ok {
+		behind, waited := v.(*job.ComputeWait).Queued()
+		out.QueuedBehind, out.WaitedSec = behind, int(waited.Seconds())
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) multiFactorStrategies(w http.ResponseWriter, r *http.Request) {

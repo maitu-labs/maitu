@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"market-thermometer/internal/backtest"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/screen"
 )
 
@@ -77,19 +78,22 @@ type screenerBacktestSummary struct {
 
 // screenerBacktestJob 是一个条件回测任务。
 type screenerBacktestJob struct {
-	ID          string                   `json:"id"`
-	State       string                   `json:"state"`    // queued | running | done | failed
-	Position    int                      `json:"position"` // 排队时前面还有几个任务（含正在跑的）
-	ElapsedMs   int64                    `json:"elapsedMs"`
-	EstimateSec int                      `json:"estimateSec"`
-	Error       string                   `json:"error,omitempty"`
-	Result      *screenerBacktestSummary `json:"result,omitempty"`
+	ID          string `json:"id"`
+	State       string `json:"state"`    // queued | running | done | failed
+	Position    int    `json:"position"` // 排队时前面还有几个任务（含正在跑的）
+	ElapsedMs   int64  `json:"elapsedMs"`
+	EstimateSec int    `json:"estimateSec"`
+	// QueuedBehind 非空时已经轮到这个任务，但还在等别的计算让出名额，写的是前面在算什么。
+	QueuedBehind string                   `json:"queuedBehind,omitempty"`
+	Error        string                   `json:"error,omitempty"`
+	Result       *screenerBacktestSummary `json:"result,omitempty"`
 
 	spec       backtest.MultiFactorSpec
 	ranking    string
 	queuedAt   time.Time
 	startedAt  time.Time
 	finishedAt time.Time
+	wait       *job.ComputeWait
 }
 
 type screenerBacktestQueue struct {
@@ -120,6 +124,9 @@ func (q *screenerBacktestQueue) snapshot(j *screenerBacktestJob, now time.Time) 
 		}
 	case "running":
 		out.ElapsedMs = now.Sub(j.startedAt).Milliseconds()
+		if j.wait != nil {
+			out.QueuedBehind, _ = j.wait.Queued()
+		}
 	default:
 		if !j.startedAt.IsZero() {
 			out.ElapsedMs = j.finishedAt.Sub(j.startedAt).Milliseconds()
@@ -167,6 +174,13 @@ func (q *screenerBacktestQueue) next(now time.Time) *screenerBacktestJob {
 	return j
 }
 
+// watch 记下任务的排队情况，供 snapshot 查询。
+func (q *screenerBacktestQueue) watch(j *screenerBacktestJob, wait *job.ComputeWait) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	j.wait = wait
+}
+
 // finish 记录结果并淘汰过旧的已完成任务。
 func (q *screenerBacktestQueue) finish(j *screenerBacktestJob, result *screenerBacktestSummary, errText string, now time.Time, keep bool) {
 	q.mu.Lock()
@@ -209,6 +223,8 @@ func (s *Server) runScreenerBacktests() {
 				return
 			}
 			bctx, cancel := context.WithTimeout(ctx, sbtTimeout)
+			bctx, wait := job.WatchCompute(bctx)
+			q.watch(j, wait)
 			res, err := s.runner.RunMultiFactorBacktest(bctx, j.spec)
 			timedOut := errors.Is(bctx.Err(), context.DeadlineExceeded)
 			cancel()

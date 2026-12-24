@@ -4,6 +4,7 @@ import { Play, X } from 'lucide-react'
 import { api, ApiError, type MultiFactorRebalance, type MultiFactorResult, type MultiFactorScreen, type MultiFactorSpec, type Sufficiency } from '../../../api'
 import { BacktestSufficiencyNotice } from './BacktestSufficiencyNotice'
 import { backtestConclusion } from '../../../backtestConclusion'
+import { queueWaitText } from '../../../computeWait'
 import { BacktestConclusion } from '../../../ui/BacktestConclusion'
 import { TermLabel } from '../../../ui/Term'
 import { isInsufficient } from '../../../ui/stateViewsModel'
@@ -22,6 +23,9 @@ import type { WorkbenchEdit } from '../edit/editModel'
 
 // P9-C4 多股多因子截面回测工作台：本地全市场复权日线 + 估值 / 财报 / 分红 + 通达信主行业，
 // 决策日 T 选股、T+1 收盘调仓，严格无未来函数；方案可保存并在模拟盘生成当期调仓提案。
+
+// 回测进行中隔这么久问一次是不是还在排队。
+const WAIT_POLL_MS = 3000
 
 // blockedText 汇总一次调仓中停牌与涨跌停导致的未成交标的。
 function blockedText(r: MultiFactorRebalance) {
@@ -52,6 +56,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
   const [error, setError] = useState('')
   const [openRebalance, setOpenRebalance] = useState<string>('')
   const [resultTab, setResultTab] = useState<'nav' | 'yearly' | 'rebalances'>('nav')
+  const [waitText, setWaitText] = useState('')
   const abort = useRef<AbortController | null>(null)
   useEffect(() => () => abort.current?.abort(), [])
   // 页头的保存按当前 spec（权重去掉 0）提交：每次改动都报给编辑页。
@@ -85,14 +90,20 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
     abort.current = ctrl
     setBusy(true)
     setError('')
+    setWaitText('')
+    const run = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const poll = window.setInterval(() => {
+      api.multiFactorWait(run, ctrl.signal).then((w) => { if (abort.current === ctrl) setWaitText(queueWaitText(w.queuedBehind, w.waitedSec)) }, () => {})
+    }, WAIT_POLL_MS)
     try {
-      const r = await api.multiFactorBacktest({ ...spec, weights }, ctrl.signal)
+      const r = await api.multiFactorBacktest({ ...spec, weights }, ctrl.signal, run)
       setResult(r.result)
       setSufficiency(r)
       setElapsed(r.elapsedMs)
     } catch (e) {
       if (!ctrl.signal.aborted) setError(e instanceof ApiError ? e.message : String(e))
     } finally {
+      window.clearInterval(poll)
       if (abort.current === ctrl) setBusy(false)
     }
   }
@@ -193,6 +204,7 @@ export default function MultiFactorBacktest({ edit, prefill }: { edit: Workbench
       </>}>
       <p className="m-0 text-xs text-[var(--ink-3)]" title="决策日 T 只用 T 收盘及以前数据（财报须早于 T 发布），T+1 收盘按复权价调仓；股票池含已退市股票。">无未来函数：T 日选股、T+1 收盘调仓，含已退市股票</p>
       {error && <ErrorState error={error} />}
+      {busy && waitText && <p className="m-0 text-xs text-[var(--ink-2)]" role="status" data-compute-wait="">{waitText}</p>}
       {!result && !error && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">{busy ? '正在逐期计算截面并调仓…' : '在左栏设好区间和因子权重后点“运行回测”。'}</div>}
 
       {result && (

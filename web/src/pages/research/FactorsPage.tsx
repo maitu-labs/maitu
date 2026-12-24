@@ -6,15 +6,12 @@ import FactorResearchPanel from './FactorResearchPanel'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
 import { pageHref } from '../../navigationModel'
 import { PageHeader } from '../../ui/PageHeader'
-import { factorAsOfText, factorWaitText } from './factorsModel'
+import { factorAsOfText, factorWaitText, nextFactorPoll, POLL_MAX, type FactorPolls } from './factorsModel'
 
 type Research = FactorResearchResp & FactorResearchFreshness
 
-// 后台算最新一期时隔几秒重取一次；最多约 5 分钟（首次全量约 1–2 分钟，ARM 小机器更慢）。
+// 后台在算时隔几秒重取一次；最多取几次见 factorsModel。
 const POLL_MS = 5000
-const POLL_MAX = 60
-// 一次都没算过时要等到有结果为止，前面可能还有别的计算在排：最多约 30 分钟。
-const PENDING_POLL_MAX = 360
 
 /**
  * V16：研究区“因子研究”（#/research/factors）。结果面板复用选股页的 FactorResearchPanel，
@@ -28,35 +25,27 @@ export default function FactorsPage() {
   const [waiting, setWaiting] = useState<FactorResearchFreshness | null>(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
-  const polls = useRef(0)
+  const polls = useRef<FactorPolls>({ pending: 0, stale: 0 })
   const timer = useRef(0)
   const alive = useRef(true)
 
   const load = useCallback((manual: boolean) => {
     window.clearTimeout(timer.current)
-    if (manual) polls.current = 0
+    if (manual) polls.current = { pending: 0, stale: 0 }
     setBusy(true)
     setError('')
     let pending = false
     api.factorResearch().then((r) => {
       if (!alive.current) return // 已经离开这一页：不再接着问，排队的那份由后端撤掉
       const next = r as Research
-      if (next.pending) {
-        if (polls.current >= PENDING_POLL_MAX) {
-          setError('等了很久还没算完，稍后再点重试')
-          return
-        }
+      const poll = nextFactorPoll(next, polls.current)
+      polls.current = poll.polls
+      if (poll.again) timer.current = window.setTimeout(() => load(false), POLL_MS)
+      if (!next.pending) setResearch(next)
+      else if (poll.again) {
         pending = true
-        polls.current += 1
         setWaiting(next)
-        timer.current = window.setTimeout(() => load(false), POLL_MS)
-        return
-      }
-      setResearch(next)
-      if (next.stale && next.updating && polls.current < POLL_MAX) {
-        polls.current += 1
-        timer.current = window.setTimeout(() => load(false), POLL_MS)
-      }
+      } else setError('等了很久还没算完，稍后再点重试')
     }, (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => {
       if (pending) return
       setWaiting(null)
@@ -74,7 +63,7 @@ export default function FactorsPage() {
   }, [load])
 
   const waitText = factorWaitText(waiting)
-  const asOf = research ? factorAsOfText(research, polls.current >= POLL_MAX) : ''
+  const asOf = research ? factorAsOfText(research, polls.current.stale >= POLL_MAX) : ''
 
   return (
     <div className="page" data-ux-block="factor-research">

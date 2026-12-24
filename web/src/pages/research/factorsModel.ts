@@ -1,4 +1,5 @@
 import type { FactorResearchFreshness } from '../../api/types'
+import { queueWaitText, waitedText } from '../../computeWait.ts'
 
 /**
  * v7-W5：因子研究页顶部那一行。数据日期写成 mm-dd：
@@ -24,7 +25,22 @@ export function factorAsOfText(r: { asOf?: string } & FactorResearchFreshness, p
 export function factorWaitText(r: FactorResearchFreshness | null): string {
   if (!r?.pending) return ''
   const sec = r.waitedSec ?? 0
-  const waited = sec >= 60 ? `已等 ${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : sec >= 5 ? `已等 ${sec} 秒` : ''
-  if (r.queuedBehind) return `前面还有一份${r.queuedBehind}在算，这一份在排队${waited && `，${waited}`}`
-  return waited
+  return queueWaitText(r.queuedBehind, sec) || waitedText(sec)
+}
+
+// 旧结果在更新时最多再取约 5 分钟（首次全量约 1–2 分钟，ARM 小机器更慢）。
+export const POLL_MAX = 60
+// 一次都没算过时要等到有结果为止，前面可能还有别的计算在排：最多约 30 分钟。
+export const PENDING_POLL_MAX = 360
+
+/** 已经接着问了几次。两种等待分开计：等第一份结果等久了，不能占掉之后等最新一期的次数。 */
+export type FactorPolls = { pending: number; stale: number }
+
+/** 取到 r 之后还要不要过几秒再问，以及新的计数。 */
+export function nextFactorPoll(r: FactorResearchFreshness, polls: FactorPolls): { again: boolean; polls: FactorPolls } {
+  if (r.pending) {
+    return polls.pending < PENDING_POLL_MAX ? { again: true, polls: { ...polls, pending: polls.pending + 1 } } : { again: false, polls }
+  }
+  if (r.stale && r.updating && polls.stale < POLL_MAX) return { again: true, polls: { ...polls, stale: polls.stale + 1 } }
+  return { again: false, polls }
 }

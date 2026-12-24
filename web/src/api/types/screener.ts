@@ -89,6 +89,8 @@ export type ScreenerBacktestJob = {
   position: number
   elapsedMs: number
   estimateSec: number
+  /** state=running 时非空：已经轮到这个任务，但还在等别的计算算完，写的是前面在算什么。 */
+  queuedBehind?: string
   error?: string
   result?: ScreenerConditionBacktest
 }
