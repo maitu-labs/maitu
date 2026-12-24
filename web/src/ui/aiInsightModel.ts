@@ -100,6 +100,11 @@ export function shouldPoll(insight: Pick<AIInsight, 'mode' | 'pending'> | null, 
   return !!insight && insight.mode === 'rule' && insight.pending && polls < maxPolls
 }
 
+/** 卡片还写着“数据没准备好”，而页面数据在它上次取数之后变过：该重新取一次。已经有内容时不跟着刷新，免得盘中反复触发 AI 生成。 */
+export function shouldReloadEmpty(insight: Pick<AIInsight, 'empty'> | null, loadedKey: string, dataKey: string): boolean {
+  return insight?.empty === true && dataKey !== '' && dataKey !== loadedKey
+}
+
 /** 按编号查事实。 */
 export function factMap(facts: AIInsightFact[]): Map<string, AIInsightFact> {
   return new Map((facts ?? []).map((f) => [f.id, f]))

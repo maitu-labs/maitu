@@ -520,44 +520,38 @@ export function amountCompareText(cmp: CloudAmountCompare | undefined, asOf?: st
 
 const hhmm = (iso: string | undefined) => (iso ? /T(\d{2}:\d{2})/.exec(iso)?.[1] ?? '' : '')
 
-/**
- * 刷新状态：盘中“最近刷新 14:32 · 每分钟一次”；收盘后“已收盘 · 15:00 定格”（收盘后再扫到的仍是收盘价，时刻写 15:00，
- * 收盘前最后一轮更早时写那一轮的时刻）；非交易时段写清是哪天的收盘。
- */
-export function refreshText(data: Pick<MarketCloud, 'phase' | 'asOf' | 'day' | 'stale' | 'note'> | null | undefined): string {
+type CloudWhen = Pick<MarketCloud, 'phase' | 'asOf' | 'quoteDay' | 'stale' | 'note'> | null | undefined
+
+/** 现在画的是已收盘的一天：收盘后、非交易时段，或交易日 9:25 撮合前（note 非空，还是上一交易日的数据）。 */
+const settled = (data: NonNullable<CloudWhen>) => data.phase !== 'trading' || !!data.note
+
+/** 数据所属交易日的收盘：“12-24 收盘”。过了零点、周末页面还开着也不会看错是哪天的。 */
+const closeOf = (data: NonNullable<CloudWhen>) => (data.quoteDay ? `${data.quoteDay.slice(5)} 收盘` : '最近收盘')
+
+/** 刷新状态（悬停里的完整说明）：盘中“最近刷新 14:32 · 每分钟一次”；其余“12-24 收盘定格”，开盘前先说明还没开盘。 */
+export function refreshText(data: CloudWhen): string {
   if (!data?.asOf) return ''
   const t = hhmm(data.asOf)
   if (data.stale) return `最近刷新 ${t} · 最近一轮扫描失败，显示上一轮`
-  if (data.phase === 'trading') return `最近刷新 ${t} · 每分钟一次`
-  if (data.phase === 'closed') return `已收盘 · ${t && t < '15:00' ? t : '15:00'} 定格`
-  // 快照的 day 是扫描时刻所在的日期（周末扫到的是周五收盘），这里不写日期，免得把周六写成交易日。
-  return '非交易时段 · 最近一个交易日收盘定格'
+  if (!settled(data)) return `最近刷新 ${t} · 每分钟一次`
+  if (data.phase === 'trading') return `今天还没开盘 · ${closeOf(data)}定格`
+  return `${data.phase === 'closed' ? '已收盘' : '非交易时段'} · ${closeOf(data)}定格`
 }
 
-/**
- * v5 W6：首页小图面板头的“时间”（不超过 12 个字，只写时间与状态；完整的 refreshText 放在悬停里）：
- * 盘中“14:32”，收盘后“15:00 收盘”，非交易时段“最近收盘”，最近一轮失败“14:32 未更新”。
- */
-export function compactAsOf(data: Pick<MarketCloud, 'phase' | 'asOf' | 'stale'> | null | undefined): string {
+/** 首页小图面板头的“时间”（不超过 12 个字，完整的 refreshText 在悬停里）：盘中“14:32”，其余“12-24 收盘”，最近一轮失败“14:32 未更新”。 */
+export function compactAsOf(data: CloudWhen): string {
   if (!data?.asOf) return ''
   const t = hhmm(data.asOf)
   if (data.stale) return `${t} 未更新`
-  if (data.phase === 'trading') return t
-  if (data.phase === 'closed') return `${t && t < '15:00' ? t : '15:00'} 收盘`
-  return '最近收盘'
+  return settled(data) ? closeOf(data) : t
 }
 
-/**
- * v5 W6（方案 6.9）：云图左栏顶部只留一个状态标签（完整说明 refreshText 在悬停里）：
- * 盘中“盘中 14:32”，收盘后“已收盘”，其余“休市”；最近一轮扫描失败“14:32 未更新”（warn）；还没有快照时为空。
- */
-export function sideStatus(data: Pick<MarketCloud, 'phase' | 'asOf' | 'stale'> | null | undefined): { text: string; warn: boolean } {
+/** 云图左栏顶部的状态标签（完整说明 refreshText 在悬停里）：盘中“盘中 14:32”，其余“12-24 收盘”；最近一轮扫描失败“14:32 未更新”（warn）；还没有快照时为空。 */
+export function sideStatus(data: CloudWhen): { text: string; warn: boolean } {
   if (!data?.asOf) return { text: '', warn: false }
   const t = hhmm(data.asOf)
   if (data.stale) return { text: `${t} 未更新`, warn: true }
-  if (data.phase === 'trading') return { text: `盘中 ${t}`, warn: false }
-  if (data.phase === 'closed') return { text: '已收盘', warn: false }
-  return { text: '休市', warn: false }
+  return { text: settled(data) ? closeOf(data) : `盘中 ${t}`, warn: false }
 }
 
 /** 面积折算的短标签（“折算 361 只”），完整的 sizeNote 放在它的悬停里；没有折算或隐藏的股票时为空。 */
