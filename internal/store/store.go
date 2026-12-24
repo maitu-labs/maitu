@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS web_session (
 // marketReadConns 是普通版行情库的只读连接数。
 const marketReadConns = 8
 
+// metaReadConns 是元数据库的只读连接数：首屏一次并发读十几项，其中三项资讯查询较重，留够余量给登录检查。
+const metaReadConns = 8
+
 type Store struct {
 	db                *sql.DB    // SQLite 元数据小库（单连接，承载全部写入）
 	readDB            *sql.DB    // SQLite 只读连接池（WAL 并发读，不被长写事务阻塞）；:memory: 时与 db 相同
@@ -92,6 +95,16 @@ func (s *Store) bumpData() { s.dataGen.Add(1) }
 func (s *Store) HoldDuckWriteLock() func() {
 	s.duckWriteMu.Lock()
 	return s.duckWriteMu.Unlock
+}
+
+// HoldWriteConn 占用元数据库唯一的写连接并返回释放函数，供测试模拟“一次提交在等磁盘落盘”，
+// 验证首屏的只读查询不受影响。生产代码不应调用。
+func (s *Store) HoldWriteConn(ctx context.Context) (func(), error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = conn.Close() }, nil
 }
 
 // Open 打开（必要时创建）SQLite 元数据库、DuckDB 投研主库与 DuckDB 高频盘口库。
@@ -285,8 +298,8 @@ func openSQLiteReadPool(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(2)
+	db.SetMaxOpenConns(metaReadConns)
+	db.SetMaxIdleConns(metaReadConns / 2)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	return db, nil
 }

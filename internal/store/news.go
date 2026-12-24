@@ -378,7 +378,7 @@ FROM news_item n WHERE ` + strings.Join(where, " AND ")
 	}
 	query += ` ORDER BY ` + order + ` LIMIT ?`
 	args = append(args, q.Limit)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.readDB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -471,7 +471,7 @@ func (s *Store) fillNewsSources(ctx context.Context, out []NewsRecord) error {
 	for i, id := range clusterIDs {
 		clusterArgs[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT cluster_id,source FROM news_item WHERE cluster_id IN (`+ph+`) GROUP BY cluster_id,source ORDER BY cluster_id,source`, clusterArgs...)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT cluster_id,source FROM news_item WHERE cluster_id IN (`+ph+`) GROUP BY cluster_id,source ORDER BY cluster_id,source`, clusterArgs...)
 	if err != nil {
 		return err
 	}
@@ -765,7 +765,7 @@ func (s *Store) newsCollapsedIDs(ctx context.Context, where string, whereArgs []
 		}
 		query += ` ORDER BY n.ts DESC,n.id DESC LIMIT ?`
 		args = append(args, batch)
-		rows, err := s.db.QueryContext(ctx, query, args...)
+		rows, err := s.readDB.QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, err
 		}

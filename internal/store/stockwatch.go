@@ -112,7 +112,7 @@ func (s *Store) UnwatchStock(ctx context.Context, kind, code string) error {
 // IntlWatched 返回某个海外证券类别（目前只有美股 us）的自选，按加入时间倒序。名称在分析库的 intl_security 里，
 // 不能跨库 JOIN，由调用方补；这里 Name 为空。
 func (s *Store) IntlWatched(ctx context.Context, kind string) ([]StockWatch, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT kind, code, added_at FROM stock_watch WHERE kind=? ORDER BY added_at DESC`, kind)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT kind, code, added_at FROM stock_watch WHERE kind=? ORDER BY added_at DESC`, kind)
 	if err != nil {
 		return nil, err
 	}

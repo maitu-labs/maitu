@@ -45,7 +45,7 @@ type NotifyChannel struct {
 
 // NotifyChannels 返回全部渠道（按 ID 升序）。
 func (s *Store) NotifyChannels(ctx context.Context) ([]NotifyChannel, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, COALESCE(name,''), config_json, enabled FROM notify_channel ORDER BY id`)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT id, kind, COALESCE(name,''), config_json, enabled FROM notify_channel ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func (s *Store) LogNotify(ctx context.Context, l NotifyLog, now time.Time) error
 // Setting 读取设置项（存 meta 表）；不存在时返回 ""。
 func (s *Store) Setting(ctx context.Context, key string) (string, error) {
 	var v string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, key).Scan(&v)
+	err := s.readDB.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, key).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
