@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -325,7 +327,7 @@ func TestHomeMarketFillsNamesAndCapsAfterEarlyScan(t *testing.T) {
 	})
 	h.ScanNow(ctx)
 	first := h.Status().Snapshot
-	if first == nil || first.Breadth.LimitDown != 0 || first.CapsDay != 0 || !first.lacksBases() {
+	if first == nil || first.Breadth.LimitDown != 0 || first.CapsDay != 0 || !first.lacksNames() || !first.LacksCaps() {
 		t.Fatalf("名称和估值都还没有：%+v", first)
 	}
 	h.fillBases(ctx)
@@ -358,11 +360,145 @@ func TestHomeMarketFillsNamesAndCapsAfterEarlyScan(t *testing.T) {
 	now = now.Add(homeCapsRetry)
 	h.fillBases(ctx)
 	third := h.Status().Snapshot
-	if third.CapsDay != 20261222 || third.Stocks["600000"].TotalMV <= 0 || third.Breadth.LimitDown != 1 || third.lacksBases() || pushed != 3 {
+	if third.CapsDay != 20261222 || third.Stocks["600000"].TotalMV <= 0 || third.Breadth.LimitDown != 1 || third.lacksNames() || third.LacksCaps() || pushed != 3 {
 		t.Fatalf("有估值后应补上市值：%+v %+v", third, third.Stocks)
 	}
 	h.fillBases(ctx)
 	if h.Status().Snapshot != third || scans != 1 {
 		t.Fatalf("补齐后不应再动，也不应重新联网：扫了 %d 次", scans)
+	}
+}
+
+// 新装当天估值分批入库：补算赶在中途时只有一部分股票有市值，其余入库后要接着补上；少数一直没有估值的不会让它没完没了地查。
+func TestHomeMarketKeepsFillingCapsWhileValuationLands(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 23, 23, 39, 0, 0, ds.Shanghai)
+	h := NewHomeMarket(st)
+	h.gap = 0
+	h.logf = func(string, ...any) {}
+	h.now = func() time.Time { return now }
+	names := map[string]string{}
+	var page []tdx.ListQuote
+	for i := range 10 {
+		code := fmt.Sprintf("60000%d", i)
+		names[code] = "测试" + code
+		page = append(page, tdx.ListQuote{Market: tdx.MarketSH, Code: code, Price: 10, PreClose: 10, High: 10, Low: 10, Amount: 1e6})
+	}
+	if err := st.SaveNames(ctx, names, now); err != nil {
+		t.Fatal(err)
+	}
+	h.SetNewClient(func() tdx.MarketScanClient { return &fakeScanClient{pages: [][]tdx.ListQuote{page}} })
+	mv := 1e9
+	land := func(from, to int) { // 估值入库一批
+		t.Helper()
+		bars, ext := map[string][]ds.StockBar{}, map[string][]ds.StockExt{}
+		for _, q := range page[from:to] {
+			bars[q.Code] = []ds.StockBar{{Date: "2026-12-22", Close: 10, Mult: 1}}
+			ext[q.Code] = []ds.StockExt{{Date: "2026-12-22", TotalMV: &mv, FloatMV: &mv}}
+		}
+		if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"test": bars}, ext); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capped := func() (n int) {
+		for _, s := range h.Status().Snapshot.Stocks {
+			if s.TotalMV > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	h.ScanNow(ctx)
+	land(0, 3)
+	now = now.Add(homeCapsRetry)
+	h.fillBases(ctx)
+	if n := capped(); n != 3 {
+		t.Fatalf("中途补算应有 3 只：%d", n)
+	}
+	land(3, 9)
+	now = now.Add(homeCapsRetry)
+	h.fillBases(ctx)
+	if n := capped(); n != 9 {
+		t.Fatalf("其余入库后应接着补上，有市值的 %d 只", n)
+	}
+
+	// 剩下 1 只一直没有估值：再取一次没有变多就停，之后不再查库、不换快照。
+	if !h.Status().CapsPending {
+		t.Fatal("刚变多过，应再取一次")
+	}
+	for range 3 {
+		now = now.Add(homeCapsRetry)
+		h.fillBases(ctx)
+	}
+	last := h.Status().Snapshot
+	if st := h.Status(); st.CapsPending || !last.LacksCaps() || h.capsDue(last.Day) {
+		t.Fatalf("没有再变多应停下：%+v", st.CapsPending)
+	}
+	tried := h.capsTry
+	now = now.Add(24 * time.Hour)
+	h.fillBases(ctx)
+	if h.capsTry != tried || h.Status().Snapshot != last {
+		t.Fatal("停下后不应再查")
+	}
+
+	// 停下以后估值又写入了一段（两片之间隔了很久）：不等重试间隔，下一次就补上。
+	land(9, 10)
+	h.CapsUpdated()
+	h.fillBases(ctx)
+	if s := h.Status().Snapshot; capped() != 10 || s.LacksCaps() || s.Version() == last.Version() || !s.AsOf.Equal(last.AsOf) {
+		t.Fatalf("新写入的应补上：%d 只，%s", capped(), s.Version())
+	}
+}
+
+// 盘中扫描也一样：估值中途取到的基数不会用一整天；同一天里市值日期只会往后走一次，不会来回变。
+func TestHomeMarketCapBasesRefreshDuringSession(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, ds.Shanghai)
+	h := NewHomeMarket(st)
+	h.now = func() time.Time { return now }
+	mv := 1e9
+	land := func(day string, codes ...string) {
+		t.Helper()
+		ext := map[string][]ds.StockExt{}
+		for _, c := range codes {
+			ext[c] = []ds.StockExt{{Date: day, TotalMV: &mv, FloatMV: &mv}}
+		}
+		if err := st.SaveStockExt(ctx, ext); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := []string{"600000", "600001", "600002"}
+	land("2026-12-21", all...)
+	var modes []int
+	step := func(wantLen int) {
+		t.Helper()
+		now = now.Add(homeCapsRetry)
+		caps, mode := h.capBases(ctx, "2026-12-23")
+		if len(caps) != wantLen {
+			t.Fatalf("基数 %d 只，应为 %d", len(caps), wantLen)
+		}
+		modes = append(modes, mode)
+	}
+	step(3)
+	for _, c := range all { // 上一交易日的估值一批一批到
+		land("2026-12-22", c)
+		h.CapsUpdated()
+		step(3)
+	}
+	land("2026-12-23", all...) // 当天的估值收盘后入库，不用来换算当天
+	h.CapsUpdated()
+	step(3)
+	if want := []int{20261221, 20261221, 20261222, 20261222, 20261222}; !slices.Equal(modes, want) {
+		t.Fatalf("市值日期 %v，应为 %v", modes, want)
 	}
 }

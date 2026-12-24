@@ -483,6 +483,9 @@ func TestMarketCloudRefreshesAfterBackfill(t *testing.T) {
 	if s := sector(); !strings.Contains(s, "工商银行") {
 		t.Errorf("补算后行业浮窗应有名称：%s", s)
 	}
+	if resp := getJSON(t, h, cookies, paths[0]).(map[string]any); resp["capsFilling"] != false {
+		t.Errorf("都有市值了，页面不用再取：%v", resp["capsFilling"])
+	}
 	cs := srv.cloudState()
 	cs.mu.Lock()
 	n := len(cs.payloads)
@@ -490,4 +493,50 @@ func TestMarketCloudRefreshesAfterBackfill(t *testing.T) {
 	if n != len(paths) {
 		t.Errorf("补算前的缓存应清掉，还有 %d 份", n)
 	}
+}
+
+// 估值分批入库，补算赶在中途：每补一次，云图都要拿到新结果（市值日期没变，不能命中上一次的缓存）；
+// 一直没有估值的股票不让页面没完没了地重取。
+func TestMarketCloudFollowsPartialBackfill(t *testing.T) {
+	srv, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	ctx, now := t.Context(), time.Now()
+	srv.home.market.SetNewClient(func() tdx.MarketScanClient { return fakeCloudScan{} })
+	srv.home.market.Start(func(func(context.Context)) bool { return true }) // 不起后台扫描循环，下面手动扫
+	fetchErr := func(context.Context, string) ([]string, error) { return nil, errors.New("测试不联网") }
+	srv.cloudState().syncer.SetFetchers(fetchErr, fetchErr)
+	seedCloudBoards(t, st, now)
+	if err := st.SaveNames(ctx, map[string]string{"601398": "工商银行", "600036": "招商银行", "688981": "中芯国际", "300750": "宁德时代"}, now); err != nil {
+		t.Fatal(err)
+	}
+	srv.home.market.ScanNow(ctx)
+	day := now.In(ds.Shanghai).AddDate(0, 0, -1).Format(time.DateOnly)
+	land := func(code string) {
+		t.Helper()
+		mv := 1e12
+		if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"fixture": {code: {{Date: day, Close: 10, Mult: 1}}}},
+			map[string][]ds.StockExt{code: {{Date: day, TotalMV: &mv, FloatMV: &mv}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(step string, noSize float64, filling bool) {
+		t.Helper()
+		for _, p := range []string{"/api/market/cloud", "/api/market/cloud?scope=all&size=mv&top=12"} {
+			resp := getJSON(t, h, cookies, p).(map[string]any)
+			if got := resp["summary"].(map[string]any)["noSize"]; got != noSize || resp["capsFilling"] != filling {
+				t.Fatalf("%s %s：没有市值的 %v 只（应为 %v），还在补 %v（应为 %v）", step, p, got, noSize, resp["capsFilling"], filling)
+			}
+		}
+	}
+	land("601398")
+	srv.home.market.FillNow(ctx)
+	check("第一批", 3, true)
+	land("600036")
+	srv.home.market.FillNow(ctx)
+	check("第二批", 2, true)
+	land("688981")
+	srv.home.market.FillNow(ctx)
+	check("第三批", 1, true)
+	srv.home.market.FillNow(ctx)
+	check("没有再变多", 1, false)
 }

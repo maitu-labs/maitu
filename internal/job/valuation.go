@@ -356,6 +356,12 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 	defer func() {
 		if res.rows > 0 {
 			r.stocksUpdated()
+			r.mu.Lock()
+			callbacks := slices.Clone(r.onValuationUpdated)
+			r.mu.Unlock()
+			for _, fn := range callbacks {
+				fn()
+			}
 		}
 	}()
 	for part := range slices.Chunk(codes, valuationBatch) {

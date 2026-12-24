@@ -231,6 +231,16 @@ func (in *Initializer) Needed(ctx context.Context) bool {
 	return err == nil && !CoreHistoryReady(inputs)
 }
 
+// Filling 报告首次初始化正在进行、并且 key 这一阶段还没做完。只看内存里的状态，不像 Status 那样查库，可以每次请求都问。
+func (in *Initializer) Filling(ctx context.Context, key string) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.load(ctx)
+	return in.status.State == InitRunning && slices.ContainsFunc(in.status.Phases, func(p InitPhase) bool {
+		return p.Key == key && (p.State == PhasePending || p.State == PhaseRunning || p.State == PhasePartial)
+	})
+}
+
 // CorePending 报告首次初始化的“核心指标”阶段是否还没开始做或正在做（含即将自动开始的空库）。
 // 每日同步在这段时间里让路：空库上它会自动升级成完整同步，和初始化的核心阶段重复，还会占住任务槽
 // 让核心阶段多等几分钟（全新部署在 17:30 后启动时，首页 5 分钟内出不了温度和仓位）。

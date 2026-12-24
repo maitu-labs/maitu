@@ -470,25 +470,18 @@ func amountDailyComplete(in amountDaily) bool {
 
 // stocksFilling 报告后台是不是正在补全市场日线（首次初始化的这一阶段没做完，或同步任务正在跑）。
 func (s *Server) stocksFilling(ctx context.Context) bool {
+	return s.domainFilling(ctx, job.HealthDomainStocks, "stocks")
+}
+
+// domainFilling 报告某个数据域是不是正在补：有这个域的后台任务在跑，或首次初始化的 phase 阶段还没做完。
+func (s *Server) domainFilling(ctx context.Context, domain, phase string) bool {
 	if s.runner == nil {
 		return false
 	}
-	if cur := s.runner.Current(); cur != nil && cur.State == "running" && slices.Contains(syncingDomains(cur.Kind), job.HealthDomainStocks) {
+	if cur := s.runner.Current(); cur != nil && cur.State == "running" && slices.Contains(syncingDomains(cur.Kind), domain) {
 		return true
 	}
-	if s.opt.Init == nil {
-		return false
-	}
-	st := s.opt.Init.Status(ctx)
-	if st.State != job.InitRunning {
-		return false
-	}
-	for _, p := range st.Phases {
-		if p.Key == "stocks" {
-			return p.State == job.PhasePending || p.State == job.PhaseRunning || p.State == job.PhasePartial
-		}
-	}
-	return false
+	return s.opt.Init != nil && s.opt.Init.Filling(ctx, phase)
 }
 
 // amountRecover：不能一键修的情况写清楚什么时候自动恢复。
