@@ -309,10 +309,7 @@ func (s *Server) cloudBriefPack(ctx context.Context, subject string) (*facts.Pac
 	st := s.home.market.Status()
 	if st.Snapshot == nil {
 		s.home.market.Kick()
-		p.Empty, p.Reason = true, "正在扫描全市场行情（约 1 分钟），扫完就能写出云图一句话"
-		if st.LastError != "" {
-			p.Reason = "全市场行情暂时取不到（通达信排序行情），稍后自动重试"
-		}
+		p.Empty, p.Reason = true, noSnapshotReason(st, "写出云图一句话")
 		return p, nil
 	}
 	snap := st.Snapshot

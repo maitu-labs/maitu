@@ -119,3 +119,16 @@ test('9:15–9:30 缺量比、换手：写明在等开盘、等成交，不叫�
   assert.match(reason({ time: `${day} 09:20:03` }, '换手', {}), /数据健康页可补/)
   assert.equal(reason({ time: `${day} 10:00:00` }, '量比'), '当天没有成交，算不出量比')
 })
+
+test('今日页 9:10–9:15：报价还停在昨天的那一行，“跌停”“跌破均线”写明是哪天的', () => {
+  const reasons = [{ kind: 'move', tone: 'down', text: '跌停', sev: 3 }, { kind: 'ma', tone: 'warn', text: '跌破 60 日线', sev: 2 }]
+  const row = (quoteTime, list = reasons) => ({ kind: 'stock', code: '603360', name: 'ST百傲', group: 'watch', price: 11.82, preClose: 13.13, pct: -0.0998, quoteTime, sev: 3, reasons: list, summary: '跌停：没查到今天的相关公告' })
+  const mixed = html(h(MyDayItem, { row: row('2026-12-22 16:14:49'), today: day, blankDay: day }))
+  assert.match(mixed, />12-22 跌停</)
+  assert.match(mixed, />12-22 跌破 60 日线</)
+  assert.match(mixed, /按 12-22 收盘：跌停：/, '悬停里的一句原因')
+  const news = html(h(MyDayItem, { row: row('2026-12-22 16:14:49', [{ kind: 'news', tone: 'info', text: '公告：复牌', sev: 1 }]), today: day, blankDay: day }))
+  assert.match(news, />公告：复牌</, '公告不按报价算，不加日期')
+  assert.match(html(h(MyDayItem, { row: row(`${day} 10:00:00`), today: day, blankDay: '' })), />跌停</, '今天的照原样')
+  assert.match(html(h(MyDayItem, { row: row('2026-12-22 16:14:49'), today: day, blankDay: '' })), />跌停</, '整栏都是昨天的，标题已写“12-22 收盘”')
+})

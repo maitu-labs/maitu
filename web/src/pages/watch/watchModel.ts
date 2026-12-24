@@ -58,10 +58,11 @@ export function sessionPhase(hm: string): string {
  *   盘前 · 最后快照 12-21 15:00:03（v9 L13-A：开盘前的状态用顶栏 /api/market/status 的说法，不写“已收盘”“未开盘”）
  *   午间休市 · 最后快照 11:30:00 / 已收盘 · 最后快照 15:00:03 / 已收盘 · 最后快照 12-10 15:00:03（不是今天）
  */
-export function statusView(q: StatusQuote | undefined, stream: StreamState, now: number, today: string, market?: { phase: string; label: string } | null): StatusView {
+export function statusView(q: StatusQuote | undefined, stream: StreamState, now: number, today: string, market?: { phase: string; label: string } | null, closeDay = ''): StatusView {
   if (!q) {
-    if (stream === 'offline' || stream === 'reconnecting') return { tone: 'warn', text: '推送中断 · 轮询中', detail: '还没有收到快照' }
-    return { tone: 'pending', text: '正在取实时快照…', detail: '' }
+    const close = closeDay ? `${closeDay.slice(5)} 收盘` : '' // 快照到之前先显示本地最近一根日线的收盘和涨跌，写明是哪天的
+    if (stream === 'offline' || stream === 'reconnecting') return { tone: 'warn', text: '推送中断 · 轮询中', detail: close ? `还没有收到快照，价格是 ${close}` : '还没有收到快照' }
+    return { tone: 'pending', text: close ? `${close} · 正在取实时快照…` : '正在取实时快照…', detail: '' }
   }
   const clock = clockOf(q.time)
   const src = sourceText(q.source)
