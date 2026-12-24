@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"os"
 	"os/exec"
@@ -149,8 +150,14 @@ func load(spec Spec, sourcePoolSize int) (*Process, error) {
 		p.workers = append(p.workers, &processWorker{Process: p})
 	}
 	p.idle = append(p.idle, p.workers...)
-	if n := m.Concurrency(); n > 1 && spec.PoolSize == 1 {
-		p.mux = newProcessMux(p.workers[0], n)
+	if n := m.Concurrency(); n > 1 {
+		if spec.PoolSize == 1 {
+			p.mux = newProcessMux(p.workers[0], n)
+		} else {
+			msg := fmt.Sprintf("pool_size 设为 %d，清单的 maxConcurrency %d 不生效：每个进程一次只处理一个请求", spec.PoolSize, n)
+			log.Printf("插件 %s：%s", m.Name, msg)
+			p.logStderr("[宿主] " + msg)
+		}
 	}
 	return p, nil
 }

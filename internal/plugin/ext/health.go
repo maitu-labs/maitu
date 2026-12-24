@@ -77,10 +77,10 @@ func (p *Process) CheckHealth(ctx context.Context) (HealthState, bool) {
 	}
 	worker, roundTrip := p.workers[0], (func(context.Context, string, any, any) error)(nil)
 	if p.mux != nil {
-		if !p.mux.running() {
+		if !p.mux.running() || !p.mux.tryAcquire() { // 名额都占着说明插件正忙，这次跳过，不排队也不记失败
 			return p.LastHealth(), false
 		}
-		roundTrip = p.mux.call
+		roundTrip = p.mux.callInSlot
 	} else {
 		if worker = p.tryBorrowRunning(); worker == nil {
 			return p.LastHealth(), false

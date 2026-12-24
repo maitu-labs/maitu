@@ -54,6 +54,10 @@ func TestHelperMuxProcess(t *testing.T) {
 			os.Exit(3)
 		case "bogus":
 			reply(987654, "result", map[string]any{})
+		case "deaf": // 不再读标准输入，进程还在：之后的写入会失败
+			_ = os.Stdin.Close()
+			reply(req.ID, "result", map[string]any{})
+			time.Sleep(20 * time.Second)
 		case "health.check":
 			reply(req.ID, "result", map[string]any{"status": "ok"})
 		case "shutdown":
@@ -256,5 +260,134 @@ func TestMuxManyCallersWithCancels(t *testing.T) {
 	}
 	if n := len(p.mux.slots); n != 0 {
 		t.Fatalf("还有 %d 个名额没归还", n)
+	}
+}
+
+// 响应恰好在到期那一刻到达：请求已经答完，超时回调晚一步执行时不能把正常的进程结束掉。
+func TestMuxLateTimeoutKeepsProcess(t *testing.T) {
+	p := muxPlugin(t, `,"maxConcurrency":2`, 20*time.Second)
+	pid := callSleep(t, p, 0).PID
+	p.mux.mu.Lock()
+	run, id := p.mux.run, p.mux.nextID
+	p.mux.mu.Unlock()
+	p.mux.expire(run, id, "sleep")
+	if got := callSleep(t, p, 0).PID; got != pid {
+		t.Fatalf("已答完的请求不应再触发超时：%d → %d", pid, got)
+	}
+}
+
+// 名额占满时跳过健康检查：不排队，不把上一次的结果改成失败。
+func TestMuxHealthSkippedWhenFull(t *testing.T) {
+	p := muxPlugin(t, `,"maxConcurrency":2`, 20*time.Second)
+	callSleep(t, p, 0)
+	if st, ok := p.CheckHealth(t.Context()); !ok || st.Status != HealthOK {
+		t.Fatalf("空闲时应检查：%+v %v", st, ok)
+	}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() { _ = p.Call(t.Context(), "sleep", time.Second, nil) })
+	}
+	waitForProbeStarts(t, p, time.Second, 2)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if st, ok := p.CheckHealth(ctx); ok || st.Status != HealthOK || st.Error != "" {
+		t.Fatalf("名额满时应跳过并保留上次结果：%+v %v", st, ok)
+	}
+	wg.Wait()
+	if _, ok := p.CheckHealth(t.Context()); !ok {
+		t.Fatal("空出来以后应照常检查")
+	}
+}
+
+// pool_size 大于 1 时 maxConcurrency 不生效：要留一行说明。
+func TestMuxIgnoredWithPoolSizeIsLogged(t *testing.T) {
+	spec := helperSpec(t, `{"name":"mux","kind":"strategy","version":"1","protocolVersion":2,"maxConcurrency":4}`, time.Second)
+	spec.PoolSize = 2
+	p, err := Load(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := strings.Join(p.Status().Stderr, "\n"); p.mux != nil || !strings.Contains(out, "maxConcurrency 4 不生效") {
+		t.Fatalf("应走进程池并写明原因：%q", out)
+	}
+}
+
+// 有调用在执行、有调用在排队时改配置：它们都照常完成，之后的调用用新配置的新进程。
+func TestMuxSetConfigWaitsForQueuedCalls(t *testing.T) {
+	p := muxPlugin(t, `,"maxConcurrency":2`, 20*time.Second)
+	old := callSleep(t, p, 0)
+	results := make(chan sleepResult, 6)
+	for range 6 { // 2 个执行，4 个排队
+		go func() {
+			var r sleepResult
+			if err := p.Call(t.Context(), "sleep", 200*time.Millisecond, &r); err != nil {
+				t.Errorf("改配置不应打断已经来的调用：%v", err)
+			}
+			results <- r
+		}()
+	}
+	waitForProbeStarts(t, p, 200*time.Millisecond, 2)
+	time.Sleep(50 * time.Millisecond) // 让其余 4 个排上队
+	p.SetConfig(map[string]string{"mode": "reloaded"})
+	for range 6 {
+		if r := <-results; r.PID != old.PID || r.Mode != "" {
+			t.Errorf("排在改配置之前的调用应由旧进程答：%+v", r)
+		}
+	}
+	if r := callSleep(t, p, 0); r.PID == old.PID || r.Mode != "reloaded" {
+		t.Fatalf("之后应换成新配置的进程：%+v", r)
+	}
+	if n := len(p.mux.slots); n != 0 {
+		t.Fatalf("名额没归还：%d", n)
+	}
+}
+
+// Close：等正在执行的调用完成；被放弃的请求占满名额时也不会一直等。
+func TestMuxClose(t *testing.T) {
+	p := muxPlugin(t, `,"maxConcurrency":2`, 20*time.Second)
+	callSleep(t, p, 0)
+	running := make(chan error, 1)
+	go func() { running <- p.Call(t.Context(), "sleep", 300*time.Millisecond, nil) }()
+	waitForProbeStarts(t, p, 300*time.Millisecond, 1)
+	p.Close()
+	if err := <-running; err != nil {
+		t.Fatalf("关闭应等执行中的调用完成：%v", err)
+	}
+	if st := p.Status(); st.Running || len(p.mux.slots) != 0 {
+		t.Fatalf("关闭后：%+v，名额 %d", st, len(p.mux.slots))
+	}
+
+	p = muxPlugin(t, `,"maxConcurrency":2`, 20*time.Second)
+	callSleep(t, p, 0)
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		_ = p.Call(ctx, "sleep", 15*time.Second, nil)
+		cancel()
+	}
+	start := time.Now()
+	p.Close()
+	if d := time.Since(start); d > 6*time.Second || p.Status().Running || len(p.mux.slots) != 0 {
+		t.Fatalf("被放弃的请求不应拖住关闭：%v，%+v", d, p.Status())
+	}
+}
+
+// 插件不再读标准输入：写入失败时结束进程，正在进行的请求一起报错，下次调用重新启动。
+func TestMuxWriteFailureRestarts(t *testing.T) {
+	p := muxPlugin(t, `,"maxConcurrency":4`, 20*time.Second)
+	pid := callSleep(t, p, 0).PID
+	other := make(chan error, 1)
+	go func() { other <- p.Call(t.Context(), "sleep", 10*time.Second, nil) }()
+	waitForProbeStarts(t, p, 10*time.Second, 1)
+	if err := p.Call(t.Context(), "deaf", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Call(t.Context(), "sleep", 0, nil); err == nil || !strings.Contains(err.Error(), "写入插件失败") {
+		t.Fatalf("应报写入失败：%v", err)
+	}
+	if err := <-other; err == nil {
+		t.Fatal("正在进行的请求也应报错")
+	}
+	if got := callSleep(t, p, 0).PID; got == pid || len(p.mux.slots) != 0 {
+		t.Fatalf("应换成新进程并归还名额：%d → %d，名额 %d", pid, got, len(p.mux.slots))
 	}
 }

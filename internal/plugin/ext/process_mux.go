@@ -114,6 +114,21 @@ func (m *processMux) call(ctx context.Context, method string, params, result any
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	return m.callInSlot(ctx, method, params, result)
+}
+
+// tryAcquire 有空名额时占一个并返回 true（之后用 callInSlot），名额满时立即返回 false。
+func (m *processMux) tryAcquire() bool {
+	select {
+	case m.slots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// callInSlot 同 call，调用方已经占了一个名额；名额由这里归还。
+func (m *processMux) callInSlot(ctx context.Context, method string, params, result any) error {
 	run, err := m.ensure(ctx)
 	if err != nil {
 		<-m.slots
@@ -135,10 +150,7 @@ func (m *processMux) call(ctx context.Context, method string, params, result any
 		return fmt.Errorf("插件进程在调用 %s 时退出", method)
 	}
 	run.pending[id] = c
-	timeout := m.w.spec.Timeout
-	c.timer = time.AfterFunc(timeout, func() {
-		m.kill(run, fmt.Errorf("调用 %s 超时（%v），已结束插件进程：%w", method, timeout, context.DeadlineExceeded))
-	})
+	c.timer = time.AfterFunc(m.w.spec.Timeout, func() { m.expire(run, id, method) })
 	m.mu.Unlock()
 	// 大请求可能堵在管道写入，放到协程里写，调用方照样能按期返回。
 	go func() {
@@ -190,10 +202,19 @@ func (m *processMux) demux(run *muxRun, lines <-chan []byte) {
 	m.kill(run, errors.New("插件进程在处理请求时退出"))
 }
 
+// expire 在请求 id 到了单次调用期限时结束进程。响应恰好在到期那一刻到达时，请求已经答完，进程是好的，不结束。
+func (m *processMux) expire(run *muxRun, id int64, method string) {
+	m.killIf(run, fmt.Errorf("调用 %s 超时（%v），已结束插件进程：%w", method, m.w.spec.Timeout, context.DeadlineExceeded),
+		func() bool { return run.pending[id] != nil })
+}
+
 // kill 结束 run 对应的进程，正在进行的请求都返回 err。run 已经不是当前进程时什么都不做。
-func (m *processMux) kill(run *muxRun, err error) {
+func (m *processMux) kill(run *muxRun, err error) { m.killIf(run, err, nil) }
+
+// killIf 同 kill，但 cond（持有 mu 时调用，可为 nil）不成立时什么都不做。
+func (m *processMux) killIf(run *muxRun, err error, cond func() bool) {
 	m.mu.Lock()
-	if m.run != run {
+	if m.run != run || (cond != nil && !cond()) {
 		m.mu.Unlock()
 		return
 	}
