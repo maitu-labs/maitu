@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -400,5 +401,93 @@ func seedCloudBoards(t *testing.T, st *store.Store, now time.Time) {
 	}
 	if _, err := st.DeriveIndustryParents(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 新装当天：名称和市值还没到时有人打开过云图，补算不改行情时间，之后再请求必须是补算后的结果。
+func TestMarketCloudRefreshesAfterBackfill(t *testing.T) {
+	srv, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	ctx, now := t.Context(), time.Now()
+	srv.home.market.SetNewClient(func() tdx.MarketScanClient { return fakeCloudScan{} })
+	srv.home.market.Start(func(func(context.Context)) bool { return true }) // 不起后台扫描循环，下面手动扫
+	fetchErr := func(context.Context, string) ([]string, error) { return nil, errors.New("测试不联网") }
+	srv.cloudState().syncer.SetFetchers(fetchErr, fetchErr)
+	seedCloudBoards(t, st, now)
+	srv.home.market.ScanNow(ctx)
+
+	paths := []string{"/api/market/cloud", "/api/market/cloud?scope=all&size=mv&top=12", "/api/market/cloud?scope=sh&size=float"}
+	// 返回行情时间、市值日期，以及云图里有名称、有总市值的股票数。
+	read := func(path string) (asOf, capsDay string, named, withMV, noSize int) {
+		t.Helper()
+		resp := getJSON(t, h, cookies, path).(map[string]any)
+		if resp["available"] != true {
+			t.Fatalf("%s：%v", path, resp)
+		}
+		mvCol := slices.Index(resp["fields"].([]any), any("mv"))
+		for _, g := range resp["groups"].([]any) {
+			for _, c := range g.(map[string]any)["children"].([]any) {
+				for _, row := range c.(map[string]any)["stocks"].([]any) {
+					if cols := row.([]any); cols[1] != "" {
+						named++
+					}
+					if mv, _ := row.([]any)[mvCol].(float64); mv > 0 {
+						withMV++
+					}
+				}
+			}
+		}
+		return resp["asOf"].(string), resp["capsDay"].(string), named, withMV, int(resp["summary"].(map[string]any)["noSize"].(float64))
+	}
+	want := map[string]int{paths[0]: 4, paths[1]: 4, paths[2]: 3}
+	before := map[string]string{}
+	for _, p := range paths {
+		asOf, capsDay, named, withMV, noSize := read(p)
+		if capsDay != "" || named != 0 || withMV != 0 || noSize != want[p] {
+			t.Fatalf("%s 补算前：市值日期 %q，有名称 %d、有市值 %d、没有面积 %d", p, capsDay, named, withMV, noSize)
+		}
+		before[p] = asOf
+	}
+	sector := func() string {
+		raw, _ := json.Marshal(getJSON(t, h, cookies, "/api/market/cloud/sector?code=881386"))
+		return string(raw)
+	}
+	if s := sector(); strings.Contains(s, "工商银行") {
+		t.Fatalf("补算前行业浮窗：%s", s)
+	}
+
+	day := now.In(ds.Shanghai).AddDate(0, 0, -1).Format(time.DateOnly)
+	mv := 1e12
+	bars, ext := map[string][]ds.StockBar{}, map[string][]ds.StockExt{}
+	for _, code := range []string{"601398", "600036", "688981", "300750"} {
+		bars[code] = []ds.StockBar{{Date: day, Close: 10, Mult: 1}}
+		ext[code] = []ds.StockExt{{Date: day, TotalMV: &mv, FloatMV: &mv}}
+	}
+	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"fixture": bars}, ext); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveNames(ctx, map[string]string{"601398": "工商银行", "600036": "招商银行", "688981": "中芯国际", "300750": "宁德时代"}, now); err != nil {
+		t.Fatal(err)
+	}
+	srv.home.market.FillNow(ctx)
+
+	for _, p := range paths {
+		asOf, capsDay, named, withMV, noSize := read(p)
+		if asOf != before[p] {
+			t.Fatalf("%s 补算不应改行情时间：%s → %s", p, before[p], asOf)
+		}
+		if capsDay != day || named != want[p] || withMV != want[p] || noSize != 0 {
+			t.Errorf("%s 补算后：市值日期 %q，有名称 %d、有市值 %d、没有面积 %d", p, capsDay, named, withMV, noSize)
+		}
+	}
+	if s := sector(); !strings.Contains(s, "工商银行") {
+		t.Errorf("补算后行业浮窗应有名称：%s", s)
+	}
+	cs := srv.cloudState()
+	cs.mu.Lock()
+	n := len(cs.payloads)
+	cs.mu.Unlock()
+	if n != len(paths) {
+		t.Errorf("补算前的缓存应清掉，还有 %d 份", n)
 	}
 }
