@@ -250,6 +250,12 @@ func cmdServe(args []string) error {
 	}
 	a.runner.Go(func(ctx context.Context) { job.RunSourceHealthFlush(ctx, a.store, job.SourceHealthFlushInterval) })
 	a.runner.Go(func(ctx context.Context) { ext.RunHealthChecks(ctx, time.Minute) }) // 插件协议 v2：health.check
+	var scheduler *job.Scheduler
+	if *schedule {
+		scheduler = job.NewScheduler(a.runner, pusher)
+		scheduler.SetInitGate(initializer.CorePending)
+		initializer.SetDailySync(scheduler.NextSync) // 要在初始化开始之前接上
+	}
 	a.runner.Go(initializer.Run)
 	// T2：专题数据集（涨停池、异动原因、板块）同步；没有安装提供方插件时什么也不做。
 	// 不启用定时任务时懒启动：有人打开首页第三行或看盘页之后才开始。
@@ -315,8 +321,6 @@ func cmdServe(args []string) error {
 		}
 	}
 	if *schedule {
-		scheduler := job.NewScheduler(a.runner, pusher)
-		scheduler.SetInitGate(initializer.CorePending)
 		a.runner.Go(func(ctx context.Context) {
 			a.runner.RecheckHeldFollows(ctx) // 上次退出前没来得及重新评估的策略，数据已补齐就补评一次；做完再开始调度，不和每日同步抢任务槽
 			scheduler.Run(ctx)

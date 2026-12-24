@@ -111,6 +111,7 @@ type Scheduler struct {
 	// initCorePending 返回 true 时本轮不做每日同步（首次初始化的核心阶段还没做完一轮，见 Initializer.CorePending）。
 	initCorePending func(ctx context.Context) bool
 
+	tryMu       sync.Mutex // 保护 nextTry：初始化也来问下一次什么时候跑（NextSync）
 	nextTry     time.Time
 	weekMu      sync.Mutex
 	nextWeekTry time.Time
@@ -124,6 +125,9 @@ const (
 	defaultScheduleStart    = 17*time.Hour + 30*time.Minute
 	defaultScheduleDeadline = 22 * time.Hour
 )
+
+// initBusyRetry：每日同步撞上首次初始化时隔多久再试。比调度的一分钟节拍短，保证下一次检查就试。
+const initBusyRetry = 30 * time.Second
 
 func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	s := &Scheduler{
@@ -515,7 +519,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 	today := now.Format("2006-01-02")
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ds.Shanghai)
 	start, dl := s.window(ctx)
-	if now.Before(midnight.Add(start)) || now.Before(s.nextTry) {
+	if now.Before(midnight.Add(start)) || now.Before(s.nextAttempt()) {
 		return
 	}
 	if done, err := s.runner.store.Setting(ctx, SettingScheduleDone); err != nil || done >= today {
@@ -558,6 +562,12 @@ func (s *Scheduler) tick(ctx context.Context) {
 	}
 	if err := syncErr; err != nil {
 		if errors.Is(err, ErrBusy) {
+			if cur := s.runner.Current(); !final && cur != nil && strings.HasPrefix(cur.Kind, "init-") {
+				// 撞上首次初始化的一段：它每段几分钟，马上到点时会让出来（见 Initializer.dailySyncDue），下一分钟就再试。
+				s.logf("调度：首次初始化正在运行，下一分钟再试")
+				s.retryAfter(now, deadline, initBusyRetry)
+				return
+			}
 			s.logf("调度：已有任务在运行，%v 后重试", s.Retry)
 		} else {
 			s.logf("调度：同步出错：%v", err)
@@ -828,11 +838,40 @@ func (s *Scheduler) nextFastPartialRetry(ctx context.Context, today string) (int
 }
 
 // retryLater 安排下一次尝试，不晚于截止时间（截止时刻还会再试最后一次）。
-func (s *Scheduler) retryLater(now, deadline time.Time) {
-	s.nextTry = now.Add(s.Retry)
+func (s *Scheduler) retryLater(now, deadline time.Time) { s.retryAfter(now, deadline, s.Retry) }
+
+func (s *Scheduler) retryAfter(now, deadline time.Time, d time.Duration) {
+	s.tryMu.Lock()
+	defer s.tryMu.Unlock()
+	s.nextTry = now.Add(d)
 	if s.nextTry.After(deadline) {
 		s.nextTry = deadline
 	}
+}
+
+func (s *Scheduler) nextAttempt() time.Time {
+	s.tryMu.Lock()
+	defer s.tryMu.Unlock()
+	return s.nextTry
+}
+
+// NextSync 返回今天的每日同步下一次在什么时候跑（到点后一分钟内开始）；今天已经处理完、或是周末时 ok=false。
+// 工作日休市要等调度第一次检查才记为处理完，在那之前按会跑算。
+func (s *Scheduler) NextSync(ctx context.Context) (at time.Time, ok bool) {
+	now := s.now().In(ds.Shanghai)
+	if wd := now.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		return time.Time{}, false
+	}
+	today := now.Format(time.DateOnly)
+	if done, err := s.runner.store.Setting(ctx, SettingScheduleDone); err != nil || done >= today {
+		return time.Time{}, false
+	}
+	start, _ := s.window(ctx)
+	at = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ds.Shanghai).Add(start)
+	if next := s.nextAttempt(); next.After(at) {
+		at = next
+	}
+	return at, true
 }
 
 func (s *Scheduler) finish(ctx context.Context, today string) {
