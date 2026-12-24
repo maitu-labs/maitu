@@ -362,7 +362,7 @@ func (a *rotationAsset) limitBlocked(date, side string) bool {
 	if !ok || p.RawClose <= 0 || a.prevRaw <= 0 || ds.KindOf(a.code) == "" {
 		return false
 	}
-	return priceLimitBlocked(a.code, "", side, CustomSeriesPoint{RawClose: a.prevRaw}, p)
+	return priceLimitBlocked(a.code, p.Name, side, CustomSeriesPoint{RawClose: a.prevRaw}, p)
 }
 
 // executeRotation 以 date 收盘调仓到目标权重。停牌，或需要加仓却涨停、需要减仓却跌停的标的本次不调整（保持原持仓），

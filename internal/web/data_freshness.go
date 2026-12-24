@@ -293,6 +293,10 @@ func (m *freshnessDomain) classify() {
 	}
 }
 
+// cryptoSyncGrace：下一根 K 线收盘后，要等下一轮同步（间隔见 CryptoSyncer.Every）才取得到，再给这一轮留出取数的时间。
+// 超过“一个周期 + 同步间隔 + 这段时间”还没有新的一根才算停更；只按一个周期算的话，每到整点都会误报几分钟。
+const cryptoSyncGrace = 5 * time.Minute
+
 func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessDomain, error) {
 	m := freshnessDomain{Key: "crypto", Name: "加密行情"}
 	c := s.opt.Crypto
@@ -306,7 +310,7 @@ func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessD
 		m.Detail = "加密行情模块没有打开，后台不采集；已有数据保留。"
 		return m, nil
 	}
-	symbols, intervals := c.Symbols(), c.Intervals()
+	symbols, intervals, grace := c.Symbols(), c.Intervals(), c.Every()+cryptoSyncGrace
 	venues := c.Venues()
 	m.Total, m.Detail = len(symbols)*len(intervals), "按已配置交易对和归档周期统计。"
 	rows, err := s.store.KlineCoverages(ctx)
@@ -339,7 +343,7 @@ func (s *Server) cryptoFreshness(ctx context.Context, now time.Time) (freshnessD
 			closed := time.UnixMilli(last).Add(duration)
 			at := closed.In(ds.Shanghai).Format("2006-01-02 15:04")
 			m.Latest = max(m.Latest, at)
-			if !closed.After(now) && now.Sub(closed) <= max(duration, 30*time.Minute) {
+			if !closed.After(now) && now.Sub(closed) <= max(duration+grace, 30*time.Minute) {
 				m.Current++
 			} else {
 				m.Lagging = append(m.Lagging, symbol+" "+interval+" 停在 "+at)

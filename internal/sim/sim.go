@@ -331,7 +331,8 @@ func round(x float64, digits int) float64 {
 
 // 涨跌幅限制的历次变化（生效日为首个交易日）。规则只写在 PriceLimitRateOn 一处。
 const (
-	// ChiNextRegistrationDate：创业板改革并试点注册制，涨跌幅由 10%（ST 5%）放宽到 20%。
+	// ChiNextRegistrationDate：创业板改革并试点注册制，涨跌幅由 10%（ST 5%）放宽到 20%，
+	// 创业板、科创板相关基金同时由 10% 放宽到 20%。
 	ChiNextRegistrationDate = "2020-08-24"
 	// MainBoardSTLimitDate：沪深主板 ST、*ST 由 5% 放宽到 10%，与主板其他股票一致。
 	// 来源：沪深交易所 2026 年修订的交易规则，见 https://www.stcn.com/article/detail/3998201.html 。
@@ -339,12 +340,42 @@ const (
 	MainBoardSTLimitDate = "2026-07-06"
 )
 
+// isWideLimitFund 判断场内基金的涨跌幅限制是不是 20%。交易所的规则：跟踪指数的成份股只有创业板、科创板股票的 ETF 和指数 LOF，
+// 以及合同约定这类股票不低于非现金资产 80% 的 LOF 是 20%，其余基金 10%；名单由交易所公布。
+// 来源：深交所交易规则（2026 年修订）3.3.13、上交所“科创板相关基金”（https://www.sse.com.cn/assortment/fund/star/ ）。
+//   - 沪市有专用号段：588、589（科创板、科创创业 ETF），506（科创板封闭与定开基金）。其余号段里名称带“科创”的
+//     （科创主题 LOF、科创债 ETF 等）是 10%，所以沪市不看名称。
+//   - 深市没有专用号段，按简称认：带“创业”“双创”，或以“创50”等创业板指数的缩写开头。“科创债”“创新药”“信创”都不算。
+//
+// 2026-12-24 用全部 2,263 只有涨跌停价的场内基金核对过，和当天的实际涨跌停价全部一致。深市基金没有名称时按 10%。
+func isWideLimitFund(code, name string) bool {
+	if !ds.IsExchangeFund(code) {
+		return false
+	}
+	switch code[:3] {
+	case "588", "589", "506":
+		return true
+	}
+	if code[0] != '1' || strings.Contains(name, "债") {
+		return false
+	}
+	if strings.Contains(name, "创业") || strings.Contains(name, "双创") {
+		return true
+	}
+	for _, prefix := range []string{"创50", "创100", "创中盘", "创科技"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // PriceLimitRate 返回现行规则下的涨跌幅限制，只用在还没到的交易日（读盘风险地图算下一交易日的涨跌停价）。
 // 判断已有的行情一律用 PriceLimitRateOn，传行情所属的交易日。
 func PriceLimitRate(code, name string) float64 { return PriceLimitRateOn(code, name, "") }
 
 // PriceLimitRateOn 返回证券在 date（YYYY-MM-DD，行情所属的交易日）的涨跌幅限制：北交所 30%，科创板 20%，
-// 创业板 20%，沪深主板 10%；创业板与主板 ST 更早的规则见上面两个生效日。date 为空表示现行规则。
+// 创业板 20%，沪深主板 10%，场内基金见 isWideLimitFund；创业板（含相关基金）与主板 ST 更早的规则见上面两个生效日。date 为空表示现行规则。
 // ST 状态只能按现在的简称判断（历史上戴帽摘帽的日期不在本地库里）。
 func PriceLimitRateOn(code, name, date string) float64 {
 	before := func(day string) bool { return date != "" && date < day }
@@ -354,7 +385,7 @@ func PriceLimitRateOn(code, name, date string) float64 {
 		return .30
 	case strings.HasPrefix(code, "688"), strings.HasPrefix(code, "689"):
 		return .20
-	case ds.IsChiNext(code) && !before(ChiNextRegistrationDate):
+	case (ds.IsChiNext(code) || isWideLimitFund(code, name)) && !before(ChiNextRegistrationDate):
 		return .20
 	}
 	if before(MainBoardSTLimitDate) {
