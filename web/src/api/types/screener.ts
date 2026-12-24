@@ -95,5 +95,11 @@ export type ScreenerBacktestJob = {
 export type ScreenerBacktestRequest = { filters: Record<string, string>; sort: string; factorWeights?: Record<string, number>; replaces?: string }
 
 // v7-W5 ----
-/** 因子研究接口的附加字段：stale 表示这是上一次算好的结果（数据日期 asOf），updating 表示后台正在算最新一期。 */
-export type FactorResearchFreshness = { stale?: boolean; updating?: boolean; updateError?: string; computedAt?: string }
+/**
+ * 因子研究接口的附加字段：stale 表示这是上一次算好的结果（数据日期 asOf），updating 表示后台正在算最新一期。
+ * pending 表示还没有任何结果可给（其余字段没有意义），隔几秒再取；queuedBehind 非空时还在排队，写的是前面在算什么。
+ */
+export type FactorResearchFreshness = {
+  stale?: boolean; updating?: boolean; updateError?: string; computedAt?: string
+  pending?: boolean; queuedBehind?: string; waitedSec?: number
+}

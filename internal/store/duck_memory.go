@@ -18,7 +18,7 @@ import (
 // 有容器 CPU 限制时线程数跟随限制（向上取整）：每个线程都有自己的哈希表与排序缓冲，--cpus 1 的容器开 4 个线程只多占内存。
 // MT_DUCKDB_MEMORY_LIMIT（如 2GB，两个库都用这个值）与 MT_DUCKDB_THREADS 可以直接指定。启动日志打印两个库最终的设置。
 
-// SmallContainerMemory：容器内存限制低于它时按“小内存容器”收紧（盘口库份额、多因子回测排队，见 job.multiFactorSlots）。
+// SmallContainerMemory：容器内存限制低于它时按“小内存容器”收紧（盘口库份额、因子研究与多因子回测排队，见 job/compute_gate.go）。
 const SmallContainerMemory = 3 << 30
 
 // analyticalDB 区分两个 DuckDB 库：份额与下限不同。
