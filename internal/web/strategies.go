@@ -1219,6 +1219,10 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	if ctx.Err() != nil {
 		return
 	}
+	if errors.Is(err, job.ErrComputeBusy) {
+		log.Printf("web: strategy stat %s: %v", j.key, err)
+		return // 没轮到不是算不出来：不写结果，下次打开策略库重新排
+	}
 	if err != nil {
 		summary = registry.BacktestSummary{Available: false, Reason: "回测没有算出结果：" + err.Error()}
 	}
@@ -1540,12 +1544,15 @@ func (s *Server) compareStrategies(w http.ResponseWriter, r *http.Request) {
 		targets[i] = it
 		heavy = heavy || it.env.Kind == registry.KindMultiFactor
 	}
-	timeout := 90 * time.Second
+	var ctx context.Context
+	var cancel context.CancelFunc
 	if heavy {
-		timeout = 170 * time.Second
+		ctx, cancel = job.WithComputeLimits(r.Context(), multiFactorQueueLimit, multiFactorRunLimit)
+	} else {
+		ctx, cancel = context.WithTimeout(r.Context(), 90*time.Second)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
+	const tooSlow = "回测超时，请缩短区间或减少对比的策略"
 	ov := compareOverrides{From: req.From, To: req.To, CostBps: req.CostBps, ExecLag: req.ExecLag}
 	runs := make([]strategyRun, len(targets))
 	var wg sync.WaitGroup
@@ -1557,14 +1564,17 @@ func (s *Server) compareStrategies(w http.ResponseWriter, r *http.Request) {
 			select {
 			case compareSlots <- struct{}{}:
 			case <-ctx.Done():
-				runs[i].curve.Err = "回测超时，请缩短区间或减少对比的策略"
+				runs[i].curve.Err = tooSlow
+				if cause := context.Cause(ctx); errors.Is(cause, job.ErrComputeBusy) {
+					runs[i].curve.Err = cause.Error()
+				}
 				return
 			}
 			defer func() { <-compareSlots }()
 			run, err := s.runStrategyEngine(ctx, it, ov, false)
 			switch {
-			case errors.Is(ctx.Err(), context.DeadlineExceeded):
-				run.curve.Err = "回测超时，请缩短区间或减少对比的策略"
+			case errors.Is(context.Cause(ctx), context.DeadlineExceeded):
+				run.curve.Err = tooSlow
 			case err != nil:
 				run.curve.Err = err.Error()
 			}
