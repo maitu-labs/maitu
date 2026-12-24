@@ -292,7 +292,7 @@ type StockStats struct {
 	Delisted int    `json:"delisted"`
 	Funds    int    `json:"funds"`
 	First    string `json:"first"`
-	Last     string `json:"last"`
+	Last     string `json:"last"` // 全市场日线到哪天：当天只有一部分股票时是上一个够数的交易日（见 fullMarketDay）
 }
 
 func (s *Store) StockStats(ctx context.Context) (StockStats, error) {
@@ -307,6 +307,9 @@ func (s *Store) StockStats(ctx context.Context) (StockStats, error) {
 		return st, err
 	}
 	if last > 0 {
+		if last, err = s.marketCutoff(ctx, last); err != nil {
+			return st, err
+		}
 		st.Last = intDate(last)
 		if first, _, err := s.barDays(ctx); err == nil && first > 0 {
 			st.First = intDate(first)

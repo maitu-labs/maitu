@@ -38,9 +38,9 @@ const (
 
 	// HealthStockUniverseMin：A 股在市股票约 5000 只以上。证券清单比这个少时按这个数算覆盖率，
 	// 避免清单里只有自选的 6 只、6 只都有日线就显示“全市场日线 100%”。
-	HealthStockUniverseMin = 4000
+	HealthStockUniverseMin = store.StockUniverseMin
 	// HealthStockCoverageOK：全市场日线覆盖率门槛（方案 14.2）。
-	HealthStockCoverageOK = 0.95
+	HealthStockCoverageOK = store.StockCoverageOK
 	// HealthNameCoverageOK：证券名称覆盖率门槛（方案 14.2）。
 	HealthNameCoverageOK = 0.99
 	// HealthQuoteSuccessOK：实时行情最近 10 分钟成功率门槛（方案 14.2）。

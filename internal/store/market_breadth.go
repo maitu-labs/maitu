@@ -55,14 +55,19 @@ func CoreThemeETFs() []ThemeETF { return slices.Clone(coreThemeETFs) }
 // 历史北交所存量代码与换号后的 920 代码都参与市场行情统计。
 const activeMarketStockCode = `'(?:000|001|002|003|300|301|302|600|601|603|605|688|689|920)[0-9]{3}|(?:43|83|87|88)[0-9]{4}'`
 
-// MarketBreadthDetail aggregates the latest locally available session through cutoff.
+// MarketBreadthDetail aggregates the latest sufficiently covered session through cutoff.
 func (s *Store) MarketBreadthDetail(ctx context.Context, cutoff string) (MarketBreadth, error) {
 	out := MarketBreadth{
 		Distribution:  []BreadthBucket{{Key: "limitUp"}, {Key: "aboveFive"}, {Key: "up"}, {Key: "flat"}, {Key: "down"}, {Key: "belowFive"}, {Key: "limitDown"}},
 		MovingAverage: []MABreadth{{Period: 20}, {Period: 60}, {Period: 200}},
 		Themes:        append([]ThemeETF{}, coreThemeETFs...),
 	}
-	rows, err := s.breadthRows(ctx, dateInt(cutoff))
+	// 股票只统计到全市场日线够数的那一天；主题 ETF 各取自己的最新一天。
+	market, err := s.marketCutoff(ctx, dateInt(cutoff))
+	if err != nil {
+		return MarketBreadth{}, err
+	}
+	rows, err := s.breadthRows(ctx, market, dateInt(cutoff))
 	if err != nil {
 		return MarketBreadth{}, err
 	}
@@ -118,20 +123,21 @@ type breadthRow struct {
 	averages                   [3]float64
 }
 
-func (s *Store) breadthRows(ctx context.Context, cutoff int) ([]breadthRow, error) {
+// breadthRows 统计股票截至 market、主题 ETF 截至 cutoff 的最新一天。
+func (s *Store) breadthRows(ctx context.Context, market, cutoff int) ([]breadthRow, error) {
 	if !duckDialect() {
 		themes := make([]string, len(coreThemeETFs))
 		for i, t := range coreThemeETFs {
 			themes[i] = t.Code
 		}
-		return s.sqliteScan().breadth(ctx, cutoff, themes)
+		return s.sqliteScan().breadth(ctx, market, cutoff, themes)
 	}
-	return s.breadthRowsSQL(ctx, cutoff)
+	return s.breadthRowsSQL(ctx, market, cutoff)
 }
 
 // breadthRowsSQL 用一条查询统计全市场（DuckDB 版的取法；测试里也用来核对逐只取数的结果）。
-func (s *Store) breadthRowsSQL(ctx context.Context, cutoff int) ([]breadthRow, error) {
-	args := []any{cutoff, cutoff}
+func (s *Store) breadthRowsSQL(ctx context.Context, market, cutoff int) ([]breadthRow, error) {
+	args := []any{market, cutoff}
 	vars := make([]string, len(coreThemeETFs))
 	for i, row := range coreThemeETFs {
 		vars[i] = "?"

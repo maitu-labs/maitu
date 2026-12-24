@@ -215,7 +215,7 @@ func TestSQLiteScanMatchesSQL(t *testing.T) {
 				themes = append(themes, e.Code)
 			}
 			byCode := func(a, b breadthRow) int { return strings.Compare(a.code, b.code) }
-			gotB, wantB := must(f.scan.breadth(ctx, asOf, themes))(t), must(f.s.breadthRowsSQL(ctx, asOf))(t)
+			gotB, wantB := must(f.scan.breadth(ctx, asOf, asOf, themes))(t), must(f.s.breadthRowsSQL(ctx, asOf, asOf))(t)
 			slices.SortFunc(gotB, byCode)
 			slices.SortFunc(wantB, byCode)
 			sameRows(t, "广度", gotB, wantB)
@@ -288,7 +288,7 @@ func TestSQLiteScanEmpty(t *testing.T) {
 	if d := must(c.maxDay(ctx, 20260101))(t); d != 0 {
 		t.Errorf("空库最新交易日 = %d", d)
 	}
-	if rows := must(c.breadth(ctx, 20260101, []string{"510300"}))(t); len(rows) != 0 {
+	if rows := must(c.breadth(ctx, 20260101, 20260101, []string{"510300"}))(t); len(rows) != 0 {
 		t.Errorf("空库广度 = %v", rows)
 	}
 	if ends := must(c.monthEnds(ctx, []string{"600000"}, 20250101, 20260101))(t); len(ends) != 0 {

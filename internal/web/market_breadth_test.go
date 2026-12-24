@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/store/storetest"
 )
@@ -113,4 +115,53 @@ func TestMarketBreadthExpiresOnNewCloseAndStockUpdate(t *testing.T) {
 	seed("600002", "2026-12-01")
 	now = now.AddDate(0, 0, 1)
 	get("2026-12-01", 1)
+}
+
+// 收盘后、同步做完前看过一只股票的 K 线：市场广度仍是上一交易日的完整结果，同步够数了再切到当天。
+func TestMarketBreadthKeepsPreviousDayWhileSyncing(t *testing.T) {
+	srv, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	const before, prev, today = "2026-12-22", "2026-12-23", "2026-12-24"
+	srv.now = func() time.Time { return at(today, 16, 0) }
+	codes := make([]string, job.HealthStockUniverseMin)
+	list := make([]ds.Stock, len(codes))
+	for i := range codes {
+		codes[i] = fmt.Sprintf("%s%03d", []string{"000", "001", "600", "601"}[i/1000], i%1000)
+		list[i] = ds.Stock{Code: codes[i], Kind: ds.KindStock}
+	}
+	if err := st.UpsertStockList(t.Context(), list, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	save := func(codes []string, days ...string) {
+		t.Helper()
+		bars := map[string][]ds.StockBar{}
+		for _, c := range codes {
+			for _, d := range days {
+				bars[c] = append(bars[c], ds.StockBar{Date: d, Close: 10, Mult: 1})
+			}
+		}
+		if err := st.SaveStockBars(t.Context(), "fixture", bars); err != nil {
+			t.Fatal(err)
+		}
+		srv.invalidateMarketBreadth() // 写完日线后 OnStocksUpdated 会调
+	}
+	check := func(step, asOf string) {
+		t.Helper()
+		w := do(h, http.MethodGet, "/api/market/breadth-detail", "", cookies, "")
+		var out store.MarketBreadth
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s：%d %s %v", step, w.Code, w.Body, err)
+		}
+		if out.AsOf != asOf || out.StockCount != len(codes) || !out.Sufficient {
+			t.Fatalf("%s：%s %d %v %q，应为 %s", step, out.AsOf, out.StockCount, out.Sufficient, out.Reason, asOf)
+		}
+	}
+	save(codes, before, prev)
+	check("同步前", prev)
+	save([]string{"000001"}, today)
+	check("看过一只", prev)
+	save(codes[:2500], today)
+	check("同步到一半", prev)
+	save(codes, today)
+	check("同步做完", today)
 }

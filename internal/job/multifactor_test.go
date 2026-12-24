@@ -2,6 +2,7 @@ package job
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
@@ -225,5 +226,47 @@ func TestMultiFactorScreenAppliesToBacktestAndSimProposal(t *testing.T) {
 		if pick.Code == "600001" {
 			t.Fatalf("proposal must apply the same screen: %+v", p.Picks)
 		}
+	}
+}
+
+// 指数当天的点位已到、个股只到了几只：回测算到上一交易日；要下单的预览直接说明，不按这几只换仓。
+func TestMultiFactorWaitsForFullMarketDay(t *testing.T) {
+	r, days, now := multiFactorFixture(t) // 夹具里 5 只在市股票有当天日线
+	ctx := t.Context()
+	today, prev := days[len(days)-1], days[len(days)-2]
+	var list []ds.Stock
+	bars := map[string][]ds.StockBar{}
+	for i := range HealthStockUniverseMin {
+		code := fmt.Sprintf("00%04d", i)
+		list = append(list, ds.Stock{Code: code, Kind: ds.KindStock})
+		bars[code] = []ds.StockBar{{Date: prev, Close: 10, Mult: 1}}
+	}
+	if err := r.store.UpsertStockList(ctx, list, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	spec := backtest.MultiFactorSpec{From: days[0], Weights: map[string]float64{"momentum": 100}, TopN: 3, CostBps: 10, StampDutyBps: 5}
+	end := func(want string) {
+		t.Helper()
+		res, err := r.RunMultiFactorBacktest(ctx, spec)
+		if err != nil || res.Dates[len(res.Dates)-1] != want {
+			t.Fatalf("回测截止日应为 %s：%v %v", want, res.Dates, err)
+		}
+	}
+	end(prev)
+	if _, _, _, err := r.mfTarget(ctx, spec, now); err == nil || !strings.Contains(err.Error(), today+" 的全市场日线还没同步完（完整的到 "+prev+"）") {
+		t.Fatalf("当天日线不全时不给调仓目标：%v", err)
+	}
+	for code := range bars {
+		bars[code] = []ds.StockBar{{Date: today, Close: 10, Mult: 1}}
+	}
+	if err := r.store.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	end(today)
+	if target, _, _, err := r.mfTarget(ctx, spec, now); err != nil || target.Date != today {
+		t.Fatalf("同步做完后照常：%+v %v", target, err)
 	}
 }
