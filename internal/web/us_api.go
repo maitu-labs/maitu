@@ -214,8 +214,23 @@ type usIntradayCache struct {
 }
 
 type usIntradayEntry struct {
-	at   time.Time
-	body map[string]any
+	at    time.Time
+	close time.Time // 最后一个时段的收盘时刻
+	body  map[string]any
+}
+
+// usIntradaySettle：收盘后上游要过几分钟才补齐最后一分钟和官方收盘价，这段时间里取到的分钟 K 可能还差一截。
+const usIntradaySettle = 15 * time.Minute
+
+// ttl 返回这份缓存能用多久：盘中 10 秒；收盘前和收盘后 15 分钟内取的 30 秒（可能缺最后一分钟）；其余 10 分钟。
+func (e usIntradayEntry) ttl(trading bool) time.Duration {
+	switch {
+	case trading:
+		return 10 * time.Second
+	case e.at.Before(e.close.Add(usIntradaySettle)):
+		return 30 * time.Second
+	}
+	return 10 * time.Minute
 }
 
 // usSessionDays 返回不晚于 now 的最近 n 个已开盘的常规时段（按时间升序；当天还没开盘的不算）。
@@ -263,12 +278,8 @@ func (s *Server) securityUSIntraday(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	trading := s.us.InRegularSession(ctx, now)
 	key := code + "|" + period
-	ttl := 10 * time.Minute
-	if trading {
-		ttl = 10 * time.Second
-	}
 	s.usIntraday.mu.Lock()
-	if e, hit := s.usIntraday.items[key]; hit && now.Sub(e.at) < ttl && now.Sub(e.at) >= 0 {
+	if e, hit := s.usIntraday.items[key]; hit && now.Sub(e.at) < e.ttl(trading) && now.Sub(e.at) >= 0 {
 		s.usIntraday.mu.Unlock()
 		writeJSON(w, http.StatusOK, e.body)
 		return
@@ -296,12 +307,13 @@ func (s *Server) securityUSIntraday(w http.ResponseWriter, r *http.Request) {
 		sess = append(sess, map[string]int64{"open": iv.Open.UnixMilli(), "close": iv.Close.UnixMilli()})
 	}
 	body := map[string]any{"code": code, "period": period, "bars": bars, "sessions": sess, "trading": trading,
-		"date": market.USMeta.LocalDate(last.Open)}
+		"settling": !trading && now.Before(last.Close.Add(usIntradaySettle)), // 刚收盘，最后一分钟可能还没补齐：前端接着轮询
+		"date":     market.USMeta.LocalDate(last.Open)}
 	s.usIntraday.mu.Lock()
 	if len(s.usIntraday.items) > 200 {
 		clear(s.usIntraday.items)
 	}
-	s.usIntraday.items[key] = usIntradayEntry{at: now, body: body}
+	s.usIntraday.items[key] = usIntradayEntry{at: now, close: last.Close, body: body}
 	s.usIntraday.mu.Unlock()
 	writeJSON(w, http.StatusOK, body)
 }

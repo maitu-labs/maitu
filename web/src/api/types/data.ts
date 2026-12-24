@@ -74,6 +74,8 @@ export type EngineStats = {
   tickPath: string
   tickBytes: number
   snapshots?: SnapshotInfo[]
+  /** 能不能导出、导入行情快照：只有 DuckDB 版能，普通版为 false。 */
+  snapshotSupported?: boolean
 }
 
 export type QRun = { from: string; to: string; days: number }

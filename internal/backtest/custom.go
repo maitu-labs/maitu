@@ -77,6 +77,7 @@ type CustomSeriesPoint struct {
 	PB                                     float64 // 标的 PB（NaN 表示无）
 	BenchmarkClose                         float64 // 截至该交易日可用的自选基准收盘价
 	ROE, DivYieldTTM, ProfitYoY, DebtRatio *float64
+	Name                                   string `json:"-"` // 本地证券简称，轮动回测判断涨跌停用（深市的创业板 ETF 只能按简称认）
 }
 
 // CustomTrade 是一笔完整的建仓→清仓往返交易（或期末未平仓持仓）。

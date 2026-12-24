@@ -13,6 +13,9 @@ import { compactSummary, formatBytes } from './storageCompactText'
 
 const COMPACT_POLL_MS = 5000
 
+/** 普通版（SQLite）没有快照功能：说明要用哪个版本、怎么换。 */
+const SNAPSHOT_NEEDS_DUCKDB = '现在运行的是普通版，快照要用 DuckDB 版。换法：先备份 data 目录，再把镜像 :latest 换成 :latest-duckdb 重建容器，第一次启动会自动转换行情库。换过去以后不能直接换回来。只想留一份行情数据的话，停止程序后复制整个 data 目录即可。'
+
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : String(e))
 
 /**
@@ -143,6 +146,7 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
   }
 
   const snapshots = eng?.snapshots ?? []
+  const noSnapshot = eng?.snapshotSupported === false
   const overview = settingText('storage.overview')
   const backup = settingText('storage.backupMeta')
   const compactText = settingText('storage.compact')
@@ -190,8 +194,8 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
           control={<button type="button" className="btn h-8 px-3 text-xs" disabled={!!busy || compacting} onClick={() => { void compact() }}><Sparkles className="h-3.5 w-3.5" aria-hidden />{busy === 'compact' || compacting ? '整理中…' : '开始整理'}</button>}>
           {compactLine && <p className={`m-0 text-xs ${compactLine.failed ? 'text-[var(--danger)]' : 'text-[var(--ink-2)]'}`} role="status" data-compact={compactState?.state}>{compactLine.text}</p>}
         </SettingRow>
-        <SettingRow settingKey="storage.snapshot" title={snapshot.title} description={<Desc text={snapshot.desc} more={`${snapshot.more ?? ''}只含行情历史，个人数据用上面的备份；保存在 data/snapshots/（Parquet 列式压缩）。`} />}
-          control={<span className="setting-inline">
+        <SettingRow settingKey="storage.snapshot" title={snapshot.title} description={<Desc text={snapshot.desc} more={noSnapshot ? SNAPSHOT_NEEDS_DUCKDB : `${snapshot.more ?? ''}只含行情历史，个人数据用上面的备份；保存在 data/snapshots/（Parquet 列式压缩）。`} />}
+          control={noSnapshot ? <span className="text-xs text-[var(--ink-3)]" data-snapshot="unsupported">需要 DuckDB 版</span> : <span className="setting-inline">
             <input className="setting-input w-40" placeholder="备注（英文，可不填）" aria-label="快照备注" value={snapLabel} onChange={(e) => setSnapLabel(e.target.value.replace(/[^A-Za-z0-9._-]/g, ''))} />
             <button type="button" className="btn h-8 px-3 text-xs" disabled={!!busy} onClick={() => { void exportSnapshot() }}><PackagePlus className="h-3.5 w-3.5" aria-hidden />{busy === 'export' ? '正在导出…' : '导出快照'}</button>
           </span>}>
@@ -206,7 +210,7 @@ export function StorageGroup({ resp, onAudit }: { resp: AppConfigResp; onAudit: 
                       <td className="mono muted">{bjDateTime(sn.createdAt, { seconds: false })}</td>
                       <td className="num mono">{formatBytes(sn.bytes)}</td>
                       <td className="num nowrap">
-                        <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={!!busy} onClick={() => { void importSnapshot(sn.name) }}><HardDriveDownload className="h-3 w-3" aria-hidden />{busy === `import:${sn.name}` ? '导入中…' : '导入'}</button>
+                        <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={!!busy || noSnapshot} title={noSnapshot ? '导入需要 DuckDB 版' : undefined} onClick={() => { void importSnapshot(sn.name) }}><HardDriveDownload className="h-3 w-3" aria-hidden />{busy === `import:${sn.name}` ? '导入中…' : '导入'}</button>
                         <button type="button" className="btn btn-ghost h-7 px-2 text-xs text-[var(--bad)]" disabled={!!busy} aria-label={`删除快照 ${sn.name}`} title="删除快照" onClick={() => { void removeSnapshot(sn.name) }}><Trash2 className="h-3 w-3" /></button>
                       </td>
                     </tr>

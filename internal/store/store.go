@@ -171,12 +171,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 	}
 	duckPath, tickPath := AnalyticalPaths(path, tickOverride)
 	openSQLite := func(p string, pragmas string) (*sql.DB, error) {
-		if p != ":memory:" && !strings.HasPrefix(p, "file::memory:") {
-			if dir := filepath.Dir(p); dir != "." {
-				if err := os.MkdirAll(dir, 0o755); err != nil {
-					return nil, err
-				}
-			}
+		if !isMemoryPath(p) {
 			p = "file:" + filepath.ToSlash(p) + "?" + pragmas
 		}
 		db, err := sql.Open("sqlite", p)
@@ -186,6 +181,12 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		db.SetMaxOpenConns(1)
 		return db, nil
 	}
+	if dir := filepath.Dir(path); !isMemoryPath(path) && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	restrictMetaFile(path)
 	db, err := openSQLite(path, "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err

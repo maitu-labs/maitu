@@ -16,6 +16,8 @@ docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$
 sleep 5; sudo cat data/setup-token
 ```
 
+If the last command says the file does not exist, wait a few seconds and run it again.
+
 Open <http://127.0.0.1:8080>, paste the token printed by the last command, and set a password. Maitu then starts downloading data by itself. The home page is usable after a few minutes; history for the whole market takes from under an hour to several hours in the background, depending mostly on your network.
 
 **Port 8080 already in use?** Run `docker rm maitu`, change `-p 127.0.0.1:8080:8080` to `-p 127.0.0.1:8090:8080`, and open port 8090 instead.
