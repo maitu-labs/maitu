@@ -67,6 +67,12 @@ export function initHeadline(status: InitStatus): string {
   }
 }
 
+/** 进度带里补的一句：估值阶段先下载几十个财报文件，百分比看不出来，写明做到哪了。 */
+export function initNow(status: InitStatus): string {
+  const phase = status.phases.find((p) => p.key === 'valuation' && p.state === 'running')
+  return status.state === 'running' && phase?.detail?.startsWith('正在') ? phase.detail : ''
+}
+
 /** 某个阶段的说明：进度、预计耗时或最近的结果。 */
 export function initPhaseNote(phase: InitPhase, status: InitStatus): string {
   if (phase.key === 'stocks' && phase.total && phase.state !== 'done' && phase.state !== 'skipped') {

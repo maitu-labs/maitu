@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatDuration, initHasProgress, initHeadline, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
+import { formatDuration, initHasProgress, initHeadline, initNow, initPhaseNote, initPhasePercent, initSettledSignature, initVisible } from './initModel.ts'
 
 const phase = (key, state, extra = {}) => ({ key, label: key, unlocks: '', estimate: '约 1 分钟', state, ...extra })
 const status = (state, phases, extra = {}) => ({ state, phases, needed: false, ...extra })
@@ -48,6 +48,16 @@ test('v9 L13-C: industry classification shows its own progress and note', () => 
   assert.equal(initHasProgress(phase('boards', 'running')), false, 'no bar before the list is in')
   assert.equal(initHasProgress(phase('boards', 'done', { done: 160, total: 160 })), false)
   assert.equal(initHasProgress(phase('core', 'running', { done: 1, total: 2 })), false)
+})
+
+test('估值阶段写明正在下载第几个财报文件，做完或暂停就不写', () => {
+  const valuation = phase('valuation', 'running', { detail: '正在下载财报文件 12 / 55' })
+  assert.equal(initNow(status('running', [phase('stocks', 'done'), valuation])), '正在下载财报文件 12 / 55')
+  assert.equal(initPhaseNote(valuation, status('running', [valuation])), '正在下载财报文件 12 / 55')
+  assert.equal(initNow(status('running', [phase('valuation', 'running', { detail: '本片结束，稍后继续' })])), '')
+  assert.equal(initNow(status('running', [phase('valuation', 'done', { detail: '个股估值已完成' })])), '')
+  assert.equal(initNow(status('paused', [phase('valuation', 'pending', { detail: '已暂停' })])), '')
+  assert.equal(initNow(status('running', [])), '')
 })
 
 test('durations', () => {
