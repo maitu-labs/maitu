@@ -272,8 +272,15 @@ func TestDataHealthReportsCloseOnlyBars(t *testing.T) {
 	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {{Date: "2026-09-18", Open: 1490, High: 1510, Low: 1480, Volume: 1}}}); err != nil {
 		t.Fatal(err)
 	}
-	res := getHealth(t, h, testAdminCookies(t, h))
-	d := healthDomain(t, res, job.HealthDomainOHLC)
+	// 要数两张全市场的表，重启后可能要一分多钟：第一次请求不等它，后台数完后再给结果。
+	cookies := testAdminCookies(t, h)
+	d := healthDomain(t, getHealth(t, h, cookies), job.HealthDomainOHLC)
+	if d.Status != job.HealthIdle || !strings.Contains(d.Detail, "正在检查") {
+		t.Fatalf("first request must not wait for the full scan: %+v", d)
+	}
+	for deadline := time.Now().Add(10 * time.Second); d.Status == job.HealthIdle && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		d = healthDomain(t, getHealth(t, h, cookies), job.HealthDomainOHLC)
+	}
 	if d.Status != job.HealthPartial || !strings.Contains(d.Detail, "1 只证券共 2 根日线只有收盘价") || !strings.Contains(d.Detail, "002594") {
 		t.Fatalf("close-only bars: %+v", d)
 	}

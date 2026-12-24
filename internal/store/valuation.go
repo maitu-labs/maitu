@@ -441,20 +441,9 @@ func monthsBefore(date string, n int) int {
 // ValuationCoverageAt 统计 date 当天的估值覆盖。
 func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (ValuationCoverage, error) {
 	cov := ValuationCoverage{Date: date}
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, e.total_mv IS NOT NULL, e.pb IS NOT NULL, e.pe_ttm IS NOT NULL
-		FROM `+sqlByCode("stock_bar", "b")+` LEFT JOIN stock_daily_ext e ON e.code=b.code AND e.d=b.d WHERE b.d=?`, dateInt(date))
-	if err != nil {
-		return cov, err
-	}
-	for rows.Next() {
-		var c string
-		var mv, pb, pe bool
-		if err := rows.Scan(&c, &mv, &pb, &pe); err != nil {
-			rows.Close()
-			return cov, err
-		}
-		if ds.KindOf(c) != ds.KindStock {
-			continue
+	add := func(code string, mv, pb, pe bool) {
+		if ds.KindOf(code) != ds.KindStock {
+			return
 		}
 		cov.Stocks++
 		if mv {
@@ -467,13 +456,34 @@ func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (Valuation
 			cov.PE++
 		}
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if duckDialect() {
+		rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, e.total_mv IS NOT NULL, e.pb IS NOT NULL, e.pe_ttm IS NOT NULL
+			FROM stock_bar b LEFT JOIN stock_daily_ext e ON e.code=b.code AND e.d=b.d WHERE b.d=?`, dateInt(date))
+		if err != nil {
+			return cov, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c string
+			var mv, pb, pe bool
+			if err := rows.Scan(&c, &mv, &pb, &pe); err != nil {
+				return cov, err
+			}
+			add(c, mv, pb, pe)
+		}
+		if err := rows.Err(); err != nil {
+			return cov, err
+		}
+	} else if err := s.sqliteScan().valuationOn(ctx, dateInt(date), add); err != nil {
 		return cov, err
 	}
 	var last sql.NullInt64
 	// 先只看最近两个月，没有再查全部：基金没有估值，不加下界时每只都要翻完全部历史。
-	for _, since := range []int{monthsBefore(date, 2), 0} {
+	from := monthsBefore(date, 2)
+	if cov.MV > 0 { // 当天就有估值：最后一天不会早于它，只看这天以后的
+		from = dateInt(date)
+	}
+	for _, since := range []int{from, 0} {
 		if err := s.duckRead.QueryRowContext(ctx, sqlEdgeDay("MAX", "stock_daily_ext", "d>=? AND total_mv IS NOT NULL"), since).Scan(&last); err != nil {
 			return cov, err
 		}
@@ -484,6 +494,7 @@ func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (Valuation
 	if last.Valid && last.Int64 > 0 {
 		cov.Latest = intDate(int(last.Int64))
 	}
+	var err error
 	if cov.FinCodes, cov.FinLatest, err = s.FinReportStats(ctx); err != nil {
 		return cov, err
 	}

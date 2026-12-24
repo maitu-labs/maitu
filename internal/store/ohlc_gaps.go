@@ -32,8 +32,20 @@ func (s OHLCGapSummary) Missing() int {
 
 // StockOHLCGapSummary 按代码比较日线根数与有开高低的扩展行数（两次分组计数，不联表：
 // SQLite 回退下联表 1700 万行要几十秒）。扩展行几乎总有对应日线，计数差就是缺开高低的根数。
+// 普通版逐只数：ctx 标成后台扫描（WithBackgroundScan）时，用户在等别的全市场结果就先让路。
 func (s *Store) StockOHLCGapSummary(ctx context.Context) (OHLCGapSummary, error) {
 	var out OHLCGapSummary
+	add := func(code string, bars, ohlc int) {
+		out.Bars += bars
+		if bars > ohlc {
+			out.Codes = append(out.Codes, OHLCGapCount{Code: code, Missing: bars - ohlc})
+		}
+	}
+	if !duckDialect() {
+		err := s.sqliteScan().ohlcCounts(ctx, add)
+		sortOHLCGaps(out.Codes)
+		return out, err
+	}
 	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, b.n, COALESCE(e.n, 0) FROM
 		(SELECT code, COUNT(*) AS n FROM stock_bar GROUP BY code) b
 		LEFT JOIN (SELECT code, COUNT(*) AS n FROM stock_daily_ext WHERE high > 0 GROUP BY code) e ON e.code = b.code`)
@@ -47,21 +59,20 @@ func (s *Store) StockOHLCGapSummary(ctx context.Context) (OHLCGapSummary, error)
 		if err := rows.Scan(&code, &bars, &ohlc); err != nil {
 			return out, err
 		}
-		out.Bars += bars
-		if bars > ohlc {
-			out.Codes = append(out.Codes, OHLCGapCount{Code: code, Missing: bars - ohlc})
-		}
+		add(code, bars, ohlc)
 	}
-	if err := rows.Err(); err != nil {
-		return out, err
-	}
-	sort.Slice(out.Codes, func(i, j int) bool {
-		if out.Codes[i].Missing != out.Codes[j].Missing {
-			return out.Codes[i].Missing > out.Codes[j].Missing
+	sortOHLCGaps(out.Codes)
+	return out, rows.Err()
+}
+
+// sortOHLCGaps 把缺得多的排在前面，一样多的按代码。
+func sortOHLCGaps(gaps []OHLCGapCount) {
+	sort.Slice(gaps, func(i, j int) bool {
+		if gaps[i].Missing != gaps[j].Missing {
+			return gaps[i].Missing > gaps[j].Missing
 		}
-		return out.Codes[i].Code < out.Codes[j].Code
+		return gaps[i].Code < gaps[j].Code
 	})
-	return out, nil
 }
 
 // OHLCGap 是一只证券缺开高低的日线区间（逐日联表得出，供补齐任务确定请求范围）。
