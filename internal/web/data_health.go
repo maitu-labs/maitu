@@ -43,10 +43,14 @@ type dataHealthCache struct {
 	// 覆盖率骤降检查要按日期数全市场日线（SQLite 回退下要扫全表），只在日线有变化时重算。
 	dayKey    string
 	dayCounts map[string]int
-	// “只有收盘价”的日线要按代码数全表（两次分组计数），10 分钟或任务状态变化时重算。
-	ohlcKey string
-	ohlcAt  time.Time
-	ohlc    store.OHLCGapSummary
+	// gen 每次作废时加 1：正在算的那一份若开始于作废之前，算完只给当次请求用，不当成新结果缓存。
+	gen int
+	// “只有收盘价”的日线要按代码数全表（两次分组计数），10 分钟或任务状态变化时在后台重算（见 ohlcSummary）。
+	ohlcKey     string
+	ohlcAt      time.Time
+	ohlc        store.OHLCGapSummary
+	ohlcErr     error
+	ohlcRunning bool
 }
 
 const ohlcHealthTTL = 10 * time.Minute
@@ -54,6 +58,7 @@ const ohlcHealthTTL = 10 * time.Minute
 func (s *Server) invalidateDataHealth() {
 	s.dataHealth.mu.Lock()
 	s.dataHealth.at = time.Time{}
+	s.dataHealth.gen++
 	s.dataHealth.mu.Unlock()
 }
 
@@ -86,12 +91,15 @@ func (s *Server) cachedDataHealth(ctx context.Context) dataHealthResponse {
 		s.dataHealth.mu.Unlock()
 		return v
 	}
+	gen := s.dataHealth.gen
 	s.dataHealth.mu.Unlock()
 	v, _, _ := s.dataHealthGroup.Do(key, func() (any, error) {
 		// 与请求无关的计算：请求取消（例如顶栏切页）不应中断它，否则下一次请求还要从头算。
 		res := s.buildDataHealth(context.WithoutCancel(ctx), now)
 		s.dataHealth.mu.Lock()
-		s.dataHealth.value, s.dataHealth.at, s.dataHealth.key = res, now, key
+		if s.dataHealth.gen == gen {
+			s.dataHealth.value, s.dataHealth.at, s.dataHealth.key = res, now, key
+		}
 		s.dataHealth.mu.Unlock()
 		return res, nil
 	})
@@ -341,20 +349,42 @@ func (s *Server) stockHealth(ctx context.Context, expected string, hasStocks boo
 	return d
 }
 
+// ohlcSummary 返回最近一次“只有收盘价”的日线统计，不等它算完：要数两张一千七百多万行的表，普通版重启后磁盘是冷的，
+// 实测要一分多钟，会把整页数据健康拖住。过期时在后台重算，还没算过时 ready=false。
+func (s *Server) ohlcSummary(ctx context.Context, now time.Time) (sum store.OHLCGapSummary, ready bool, err error) {
+	key := s.dataHealthKey(ctx)
+	h := &s.dataHealth
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.ohlcRunning && (h.ohlcAt.IsZero() || h.ohlcKey != key || now.Sub(h.ohlcAt) >= ohlcHealthTTL) {
+		h.ohlcRunning = s.goBackground(func(ctx context.Context) {
+			ctx, _ = store.WithBackgroundScan(ctx) // 页面在等的几项先取
+			sum, err := s.store.StockOHLCGapSummary(ctx)
+			h.mu.Lock()
+			changed := err == nil && sum.Missing() != h.ohlc.Missing()
+			h.ohlcRunning, h.ohlcErr = false, err
+			if err == nil { // 失败时保留原来的时间：下一次重算健康结果时再试
+				h.ohlc, h.ohlcKey, h.ohlcAt = sum, key, now
+			}
+			h.mu.Unlock()
+			if changed { // 查出缺口、或缺口补上了，马上反映；没有变化时等健康结果自己到期
+				s.invalidateDataHealth()
+			}
+		})
+	}
+	return h.ohlc, !h.ohlcAt.IsZero(), h.ohlcErr
+}
+
 // ohlcHealth：日线里“只有收盘价、没有开高低与成交量”的部分（K 线画不出蜡烛）。
 func (s *Server) ohlcHealth(ctx context.Context, now time.Time, hasStocks bool) job.HealthDomain {
-	key := s.dataHealthKey(ctx)
-	s.dataHealth.mu.Lock()
-	sum, fresh := s.dataHealth.ohlc, s.dataHealth.ohlcKey == key && now.Sub(s.dataHealth.ohlcAt) < ohlcHealthTTL
-	s.dataHealth.mu.Unlock()
-	if !fresh {
-		var err error
-		if sum, err = s.store.StockOHLCGapSummary(ctx); err != nil {
-			return readFailure(job.HealthDomainOHLC, "日线开高低与成交量", job.HealthGroupStocks, err)
-		}
-		s.dataHealth.mu.Lock()
-		s.dataHealth.ohlc, s.dataHealth.ohlcKey, s.dataHealth.ohlcAt = sum, key, now
-		s.dataHealth.mu.Unlock()
+	sum, ready, err := s.ohlcSummary(ctx, now)
+	switch {
+	case err != nil:
+		return readFailure(job.HealthDomainOHLC, "日线开高低与成交量", job.HealthGroupStocks, err)
+	case !ready:
+		d := job.OHLCHealthDomain(job.OHLCHealthInput{})
+		d.Status, d.Detail, d.Source = job.HealthIdle, "正在检查本地日线，稍后刷新", s.stockSource
+		return d
 	}
 	in := job.OHLCHealthInput{Summary: sum, HasSource: hasStocks}
 	var last job.OHLCBackfillResult

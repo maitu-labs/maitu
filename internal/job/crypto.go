@@ -156,6 +156,13 @@ func (c *CryptoSyncer) Primary() string {
 	return c.primary
 }
 
+// Every 返回两轮同步的间隔。
+func (c *CryptoSyncer) Every() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.every
+}
+
 // Intervals 返回同步的周期（按时长升序）。
 func (c *CryptoSyncer) Intervals() []string {
 	c.mu.Lock()

@@ -2,7 +2,7 @@
 # 备份数据目录为 backup/<kind>-<时间>.tar.zst，成功后在 stdout 输出归档路径（唯一一行 stdout）。
 #
 # 用法：sudo /srv/mt/backup.sh [daily|predeploy]
-#   daily      每日备份（systemd timer 23:30 Asia/Shanghai 触发），保留 14 天
+#   daily      每日备份（systemd timer 05:30 Asia/Shanghai 触发），保留 14 天
 #   predeploy  deploy.sh 拉新镜像后、切换前的快照，保留最近 5 份
 #
 # DuckDB 文件在进程打开期间不能直接复制，所以采用“冷备”：容器在运行就先停止，复制到暂存目录后立即
