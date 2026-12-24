@@ -171,6 +171,25 @@ export function usTodayText(t: USSessionToday): string {
   return `${t.earlyClose ? `美东 ${t.earlyClose} 提前收盘${t.reason ? `（${t.reason}）` : ''}` : '开市'}${range}${t.trading ? ' · 正在交易' : ''}`
 }
 
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
+
+/** 抽屉里“下一个休市或提前收盘”的一句，如“美东 12-25（周五）休市：圣诞节”。 */
+export function usNextSpecialText(next: USSessionToday | null | undefined): string {
+  if (!next?.date) return ''
+  const day = `美东 ${next.date.slice(5)}（周${WEEKDAYS[new Date(`${next.date}T00:00:00Z`).getUTCDay()]}）`
+  const reason = next.reason ? `：${next.reason}` : ''
+  if (!next.open) return `${day}休市${reason}`
+  return `${day}${next.earlyClose} 提前收盘${reason}${next.closeAt ? `，北京时间 ${next.closeAt.slice(5)} 收盘` : ''}`
+}
+
+/** 时段条的预告：下一个休市日或提前收盘日在 7 天以内才写，平时不占地方。 */
+export function usNextSpecialLine(today: USSessionToday | null | undefined, next: USSessionToday | null | undefined): string {
+  if (!today?.date || !next?.date) return ''
+  const days = (Date.parse(next.date) - Date.parse(today.date)) / 86_400_000
+  if (!(days > 0 && days <= 7)) return ''
+  return `美东 ${next.date.slice(5)} · ${next.open ? `${next.earlyClose} 提前收盘` : '休市'}${next.reason ? `（${next.reason}）` : ''}`
+}
+
 /** 抽屉里“交易规则”的一句（与原看盘页右栏同一口径）。 */
 export function usRulesText(rules: USSecurityStatus['rules']): string {
   return `${rules.lotSize} 股起买；${rules.priceLimit ? '有涨跌停' : '没有涨跌停'}；${rules.sameDaySell ? '当天买入当天可卖' : '当天买入次日才能卖'}；价格单位 ${rules.currency}`
