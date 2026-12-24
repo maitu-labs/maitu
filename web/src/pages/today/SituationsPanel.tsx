@@ -53,7 +53,7 @@ export function SituationsList({ initial, live, onUnavailable }: { initial: Situ
               <div className="flex min-w-0 items-baseline gap-1.5">
                 <SecName code={it.code} name={it.name} href={quoteHash({ kind: 'stock', code: it.code })} />
                 {it.mine && <span className="tag tag-info shrink-0">我的</span>}
-                {it.st && <span className="tag tag-warn shrink-0" title="ST 股涨跌幅限制 5%">ST</span>}
+                {it.st && <span className="tag tag-warn shrink-0" title="风险警示股票。主板 ST 涨跌幅限制 10%（2026-07-06 前为 5%）">ST</span>}
                 {it.isNew && <span className="tag tag-muted shrink-0" title="上市后还没开过板的新股，涨停不代表资金认可">新股</span>}
               </div>
               <div className="flex shrink-0 items-baseline justify-end gap-1">

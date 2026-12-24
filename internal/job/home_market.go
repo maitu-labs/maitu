@@ -81,17 +81,19 @@ type HomeBreadth struct {
 
 // HomeMarketSnapshot 是最近一轮成功扫描的结果。
 type HomeMarketSnapshot struct {
-	AsOf    time.Time
-	Day     string // 数据所属交易日（北京时间日期）：盘中为今天，非交易时段为扫描时刻所在的日期
-	Breadth HomeBreadth
-	Stocks  map[string]HomeStock // 六位代码 → 行情（A 股代码三市场不重叠）
-	Boards  []tdx.BoardQuote     // MAC 行业板块行情；取失败时为空
-	Pages   int
+	AsOf time.Time
+	Day  string // 数据所属交易日（北京时间日期）：盘中为今天，非交易时段为扫描时刻所在的日期
+	// QuoteDay 是这些行情所属的交易日：休市日、开盘前扫到的是上一交易日的收盘。涨跌停按这一天的规则判断。
+	QuoteDay string
+	Breadth  HomeBreadth
+	Stocks   map[string]HomeStock // 六位代码 → 行情（A 股代码三市场不重叠）
+	Boards   []tdx.BoardQuote     // MAC 行业板块行情；取失败时为空
+	Pages    int
 	// v4 P4：一级行业板块（类型 7）行情；取失败时为空（云图按成分估算并标“估算”）。
 	BoardsL1 []tdx.BoardQuote
 	// CapsDay 是市值换算基数所在的交易日（YYYYMMDD）中最常见的一天；为 0 表示没有估值数据。
 	CapsDay int
-	// named 是汇总时查得到名称的股票数：判断 ST 的 5% 涨跌停要靠名称。
+	// named 是汇总时查得到名称的股票数：2026-07-06 前主板 ST 的 5% 涨跌停要靠名称判断。
 	named int
 	// capped 是有总市值的股票数。
 	capped int
@@ -291,6 +293,25 @@ func (h *HomeMarket) tradingDay(ctx context.Context, now time.Time) bool {
 	return open || err != nil
 }
 
+// quoteDay 返回 at 这一刻扫到的行情属于哪个交易日：交易日 9:25（集合竞价撮合）起是当天，之前和休市日是上一交易日。
+func (h *HomeMarket) quoteDay(ctx context.Context, at time.Time) string {
+	at = at.In(ds.Shanghai)
+	day := at.Format(time.DateOnly)
+	if h.tradingDay(ctx, at) && minuteOf(at) >= 9*60+25 {
+		return day
+	}
+	if h.st != nil {
+		if prev, err := h.st.PrevTradingDay(ctx, day); err == nil {
+			return prev
+		}
+	}
+	prev := at.AddDate(0, 0, -1)
+	for prev.Weekday() == time.Saturday || prev.Weekday() == time.Sunday {
+		prev = prev.AddDate(0, 0, -1)
+	}
+	return prev.Format(time.DateOnly)
+}
+
 func (h *HomeMarket) inSession(ctx context.Context, now time.Time) bool {
 	m := minuteOf(now)
 	return m >= 9*60+15 && m <= 15*60+5 && h.tradingDay(ctx, now)
@@ -422,7 +443,8 @@ func (h *HomeMarket) summarize(ctx context.Context, snap *HomeMarketSnapshot, al
 			}
 		}
 	}
-	snap.Stocks, snap.Breadth = SummarizeMarket(all, names)
+	snap.QuoteDay = h.quoteDay(ctx, snap.AsOf)
+	snap.Stocks, snap.Breadth = SummarizeMarket(all, names, snap.QuoteDay)
 	snap.named = len(names)
 	caps, capsDay := h.capBases(ctx, snap.Day)
 	ApplyIntradayCaps(snap.Stocks, caps)
@@ -436,7 +458,7 @@ func (h *HomeMarket) summarize(ctx context.Context, snap *HomeMarketSnapshot, al
 }
 
 // fillBases 补算“扫得太早”的快照：新装当天，收盘后的行情只扫一轮，那时证券名称和估值往往还没同步，
-// ST 股会按 10% 判断涨跌停，云图面积只能用成交额。等本地有了，用同一份行情重新汇总，不联网、不改数据时间。
+// 靠名称判断的 ST 涨跌停会算错，云图面积只能用成交额。等本地有了，用同一份行情重新汇总，不联网、不改数据时间。
 // 估值分很多批入库，补算可能赶在中途，所以有市值的股票还会变多时接着补（见 capBases）。
 func (h *HomeMarket) fillBases(ctx context.Context) {
 	h.mu.RLock()
@@ -554,9 +576,9 @@ func ApplyIntradayCaps(stocks map[string]HomeStock, caps map[string]store.Market
 }
 
 // SummarizeMarket 把排序行情列表汇总成个股表与市场宽度（纯函数）。
-// 涨跌停按交易所涨跌幅限制（主板 10%、ST 5%、创业板与科创板 20%、北交所 30%）算出的价格判定，
+// 涨跌停按 day（行情所属的交易日）的交易所涨跌幅限制（sim.PriceLimitRateOn）算出的价格判定，
 // 与模拟盘撮合同一口径（sim.AtPriceLimit）；上市初期不设涨跌幅的新股不会被误判（价格不会恰好落在限价上）。
-func SummarizeMarket(items []tdx.ListQuote, names map[string]string) (map[string]HomeStock, HomeBreadth) {
+func SummarizeMarket(items []tdx.ListQuote, names map[string]string, day string) (map[string]HomeStock, HomeBreadth) {
 	stocks := make(map[string]HomeStock, len(items))
 	var b HomeBreadth
 	for _, q := range items {
@@ -580,11 +602,11 @@ func SummarizeMarket(items []tdx.ListQuote, names map[string]string) (map[string
 		}
 		name := names[q.Code]
 		switch {
-		case sim.AtPriceLimit(q.Code, name, sim.Buy, q.PreClose, q.Price, 1):
+		case sim.AtPriceLimit(q.Code, name, day, sim.Buy, q.PreClose, q.Price, 1):
 			b.LimitUp++
-		case sim.AtPriceLimit(q.Code, name, sim.Sell, q.PreClose, q.Price, 1):
+		case sim.AtPriceLimit(q.Code, name, day, sim.Sell, q.PreClose, q.Price, 1):
 			b.LimitDown++
-		case q.High > 0 && sim.AtPriceLimit(q.Code, name, sim.Buy, q.PreClose, q.High, 1):
+		case q.High > 0 && sim.AtPriceLimit(q.Code, name, day, sim.Buy, q.PreClose, q.High, 1):
 			b.Broken++
 		}
 		diff := math.Round((q.Price-q.PreClose)*1000) / 1000

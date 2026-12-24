@@ -596,7 +596,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 					prev = b.Close
 				}
 				b := bars[code][d]
-				return sim.AtPriceLimit(code, names[code], side, prev, b.Close, b.Mult)
+				return sim.AtPriceLimit(code, names[code], d, side, prev, b.Close, b.Mult)
 			}
 			traded, cost := 0.0, 0.0
 			codes := make([]string, 0, len(holdings))

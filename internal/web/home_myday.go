@@ -383,7 +383,7 @@ func (s *Server) loadMyDay(ctx context.Context) (*mydayResponse, error) {
 		if row.QuoteNote != "" {
 			price, pre = 0, 0 // 涨跌、均线等原因不按估值用的收盘价算
 		}
-		row.Reasons = append(row.Reasons, moveReasons(m.Code, row.Name, price, pre)...)
+		row.Reasons = append(row.Reasons, moveReasons(m.Code, row.Name, mark.Day, price, pre)...)
 		row.Reasons = append(row.Reasons, reasons[m.Code]...)
 		row.Reasons = append(row.Reasons, maReasons(base[m.Code], price, pre)...)
 		vr, ratio, ok := base[m.Code].volume(m.Code, vmode, quotes[m.Kind+":"+m.Code])
@@ -523,16 +523,16 @@ func mergeReasons(dst, src map[string][]mydayReason) map[string][]mydayReason {
 	return dst
 }
 
-// moveReasons：涨跌停（按交易所涨跌幅限制）3 级，涨跌 ≥5% 2 级，≥3% 1 级。
-func moveReasons(code, name string, price, pre float64) []mydayReason {
+// moveReasons：涨跌停（按 day 这个行情所属交易日的涨跌幅限制）3 级，涨跌 ≥5% 2 级，≥3% 1 级。
+func moveReasons(code, name, day string, price, pre float64) []mydayReason {
 	if price <= 0 || pre <= 0 {
 		return nil
 	}
 	pct := price/pre - 1
 	switch {
-	case sim.AtPriceLimit(code, name, sim.Buy, pre, price, 1):
+	case sim.AtPriceLimit(code, name, day, sim.Buy, pre, price, 1):
 		return []mydayReason{{Kind: "move", Tone: "up", Text: "涨停", Sev: 3}}
-	case sim.AtPriceLimit(code, name, sim.Sell, pre, price, 1):
+	case sim.AtPriceLimit(code, name, day, sim.Sell, pre, price, 1):
 		return []mydayReason{{Kind: "move", Tone: "down", Text: "跌停", Sev: 3}}
 	case pct >= 0.05:
 		return []mydayReason{{Kind: "move", Tone: "up", Text: fmt.Sprintf("大涨 %.1f%%", pct*100), Sev: 2}}

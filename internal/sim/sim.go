@@ -201,7 +201,7 @@ func replay(in Input, journal *journalAccumulator) ([]Order, State) {
 					}
 					continue
 				}
-				if in.Params.CheckPriceLimit && AtPriceLimit(o.Code, in.Names[o.Code], o.Side, prevClose[o.Code][d], b.Close, b.Mult) {
+				if in.Params.CheckPriceLimit && AtPriceLimit(o.Code, in.Names[o.Code], d, o.Side, prevClose[o.Code][d], b.Close, b.Mult) {
 					waited[i]++
 					if waited[i] >= in.Params.ExpireDays {
 						dirText := "涨停无法买入"
@@ -329,53 +329,54 @@ func round(x float64, digits int) float64 {
 	return math.Round(x*f) / f
 }
 
-// PriceLimitRate 返回证券当日涨跌幅限制（0.1 / 0.2 / 0.3 / 0.05），看盘读盘与风险地图用它标涨跌停。
-func PriceLimitRate(code, name string) float64 { return priceLimitRate(code, name) }
+// 涨跌幅限制的历次变化（生效日为首个交易日）。规则只写在 PriceLimitRateOn 一处。
+const (
+	// ChiNextRegistrationDate：创业板改革并试点注册制，涨跌幅由 10%（ST 5%）放宽到 20%。
+	ChiNextRegistrationDate = "2020-08-24"
+	// MainBoardSTLimitDate：沪深主板 ST、*ST 由 5% 放宽到 10%，与主板其他股票一致。
+	// 来源：沪深交易所 2026 年修订的交易规则，见 https://www.stcn.com/article/detail/3998201.html 。
+	// 创业板、科创板、北交所的 ST 这次没有变，仍按各自板块的幅度。
+	MainBoardSTLimitDate = "2026-07-06"
+)
 
-// ChiNextRegistrationDate 是创业板改革并试点注册制、涨跌幅放宽到 20% 的首个交易日。
-const ChiNextRegistrationDate = "2020-08-24"
+// PriceLimitRate 返回现行规则下的涨跌幅限制，只用在还没到的交易日（读盘风险地图算下一交易日的涨跌停价）。
+// 判断已有的行情一律用 PriceLimitRateOn，传行情所属的交易日。
+func PriceLimitRate(code, name string) float64 { return PriceLimitRateOn(code, name, "") }
 
-// PriceLimitRateOn 是按日期的涨跌幅限制（回测与读盘历史 K 线用）：创业板在 2020-08-24 之前是 10%（ST 5%）。
+// PriceLimitRateOn 返回证券在 date（YYYY-MM-DD，行情所属的交易日）的涨跌幅限制：北交所 30%，科创板 20%，
+// 创业板 20%，沪深主板 10%；创业板与主板 ST 更早的规则见上面两个生效日。date 为空表示现行规则。
 // ST 状态只能按现在的简称判断（历史上戴帽摘帽的日期不在本地库里）。
 func PriceLimitRateOn(code, name, date string) float64 {
-	if ds.IsChiNext(code) && date != "" && date < ChiNextRegistrationDate {
-		n := strings.TrimSpace(strings.ToUpper(name))
-		for _, prefix := range []string{"ST", "*ST", "SST", "S*ST"} {
-			if strings.HasPrefix(n, prefix) {
-				return .05
-			}
-		}
-		return .10
-	}
-	return priceLimitRate(code, name)
-}
-
-func priceLimitRate(code, name string) float64 {
-	name = strings.TrimSpace(strings.ToUpper(name))
-	// 板块幅度优先于简称中的 ST，创业板、科创板和北交所的 ST 仍按板块规则。
-	if ds.IsBeijingShare(code) {
+	before := func(day string) bool { return date != "" && date < day }
+	// 板块幅度优先于简称中的 ST：创业板、科创板和北交所的 ST 按板块规则。
+	switch {
+	case ds.IsBeijingShare(code):
 		return .30
-	}
-	if ds.IsChiNext(code) || strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689") {
+	case strings.HasPrefix(code, "688"), strings.HasPrefix(code, "689"):
+		return .20
+	case ds.IsChiNext(code) && !before(ChiNextRegistrationDate):
 		return .20
 	}
-	for _, prefix := range []string{"ST", "*ST", "SST", "S*ST"} {
-		if strings.HasPrefix(name, prefix) {
-			return .05
+	if before(MainBoardSTLimitDate) {
+		name = strings.TrimSpace(strings.ToUpper(name))
+		for _, prefix := range []string{"ST", "*ST", "SST", "S*ST"} {
+			if strings.HasPrefix(name, prefix) {
+				return .05
+			}
 		}
 	}
 	return .10
 }
 
-// AtPriceLimit 判断不复权收盘价是否触及对应方向的涨跌停价格。
-func AtPriceLimit(code, name, side string, previous, close, mult float64) bool {
+// AtPriceLimit 判断 date（行情所属的交易日，不是当前时间）的不复权收盘价是否触及对应方向的涨跌停价格。
+func AtPriceLimit(code, name, date, side string, previous, close, mult float64) bool {
 	if !(previous > 0 && close > 0) {
 		return false
 	}
 	if !(mult > 0) {
 		mult = 1
 	}
-	rate := priceLimitRate(code, name)
+	rate := PriceLimitRateOn(code, name, date)
 	base := previous / mult
 	precision := 2
 	if ds.IsExchangeFund(code) {
