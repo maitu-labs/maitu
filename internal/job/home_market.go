@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
 	"sort"
@@ -96,6 +97,12 @@ type HomeMarketSnapshot struct {
 // lacksBases 报告汇总这份快照时，本地是不是还缺大半证券名称或全部市值基数（新装当天还没同步到）。
 func (s *HomeMarketSnapshot) lacksBases() bool {
 	return s.named*10 < len(s.Stocks)*9 || s.CapsDay == 0
+}
+
+// Version 标识这份快照的内容，给按快照缓存结果的地方用：补算（fillBases）只补名称与市值、不改行情时间，
+// 只看 AsOf 会一直用补算前的结果。补算只在名称变多或市值换了一天时才换快照，所以这三项合起来不会重复。
+func (s *HomeMarketSnapshot) Version() string {
+	return fmt.Sprintf("%s/%d/%d", s.AsOf.Format(time.RFC3339Nano), s.CapsDay, s.named)
 }
 
 // HomeMarketStatus 是扫描器的状态（接口里写清楚数据新不新、为什么）。
@@ -651,3 +658,11 @@ func (h *HomeMarket) Minutes() *MinuteBook { return h.minutes }
 
 // ScanNow 同步扫一轮（测试与命令行用）。
 func (h *HomeMarket) ScanNow(ctx context.Context) { h.scanOnce(ctx) }
+
+// FillNow 立即补算一次名称与市值，不等重试间隔（测试用）。
+func (h *HomeMarket) FillNow(ctx context.Context) {
+	h.capsMu.Lock()
+	h.capsTry = time.Time{}
+	h.capsMu.Unlock()
+	h.fillBases(ctx)
+}
