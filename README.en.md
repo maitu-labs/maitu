@@ -8,7 +8,7 @@ US stocks (via a plugin), crypto and an AI assistant are optional. Maitu is sing
 
 ## Quick start
 
-You need a Linux machine (x86 or ARM) with Docker, at least 2 GB of memory, and free disk space of at least twice the size of the data. The full market history takes several GB, and you need room for a backup before each upgrade.
+You need a Linux machine (x86 or ARM) with Docker, 2 GB of memory (4 GB for the DuckDB build described below), and 10 GB of free disk space. The full market history takes a few GB, and you need room for another copy or two when you back up before an upgrade or compact the database.
 
 ```bash
 mkdir -p maitu/data && cd maitu && sudo chown 65532:65532 data
@@ -19,13 +19,13 @@ sleep 5; sudo cat data/setup-token
 <!-- Remove this paragraph when v1.0.0 is released -->
 > **`:latest` is not available until v1.0.0 is released.** To try Maitu earlier, use `:nightly` in the command above.
 
-Open <http://127.0.0.1:8080>, paste the token printed by the last command, and set a password. Maitu then starts downloading data by itself. The home page is usable after a few minutes; history for the whole market takes several hours in the background.
+Open <http://127.0.0.1:8080>, paste the token printed by the last command, and set a password. Maitu then starts downloading data by itself. The home page is usable after a few minutes; history for the whole market takes from under an hour to several hours in the background, depending mostly on your network.
 
 **Port 8080 already in use?** Run `docker rm maitu`, change `-p 127.0.0.1:8080:8080` to `-p 127.0.0.1:8090:8080`, and open port 8090 instead.
 
 **Page does not open?** Run `docker logs --tail 20 maitu` first; the last lines give the reason (in Chinese).
 
-**Which image?** Use the default `:latest` (SQLite engine) unless you keep a lot of whole-market data and often run backtests and multi-factor research; in that case use the DuckDB build, `:latest-duckdb`. The two builds cannot share data files. Moving from the default image to DuckDB converts your data on first start, which can take hours. Until it finishes, the page shows a “please wait” notice in Chinese, then opens by itself. Follow the progress with `docker logs -f maitu`, and do not stop it or switch back halfway. You cannot simply switch back to the default image afterwards. Back up the `data` directory first.
+**Which image?** Use the default `:latest` (SQLite engine). It needs 2 GB of memory and can run screening, market breadth, factor research and backtests on the whole market. If you run backtests and factor research often and want them faster, use the DuckDB build, `:latest-duckdb`, with 4 GB of memory. The two builds cannot share data files. Moving from the default image to DuckDB converts your data on first start, which usually takes a few minutes to a quarter of an hour for whole-market data, depending on your machine, and needs free disk space for another copy of the market database. Until it finishes, the page shows a “please wait” notice in Chinese, then opens by itself. Follow the progress with `docker logs -f maitu`, and do not stop it or switch back halfway. You cannot simply switch back to the default image afterwards. Switch to the DuckDB build of v1.0.0 or later: earlier DuckDB builds cannot convert a default-image database that has been compacted. Back up the `data` directory first.
 
 Do not expose the port to the internet before you have set a password.
 
