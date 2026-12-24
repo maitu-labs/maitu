@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,5 +265,135 @@ func TestWatchComputeReportsQueue(t *testing.T) {
 	recv(t, done, "结束")
 	if behind, _ := wait.Queued(); behind != "" {
 		t.Fatalf("名额空了就不算排队：%q", behind)
+	}
+}
+
+func useHeavyGate(t *testing.T) *computeGate {
+	t.Helper()
+	prev := heavyGate
+	heavyGate = &computeGate{}
+	t.Cleanup(func() { heavyGate = prev })
+	return heavyGate
+}
+
+// 排队比计算上限还久，轮到以后仍有完整的计算时间。
+func TestComputeLimitsLongQueueStillRuns(t *testing.T) {
+	g := useHeavyGate(t)
+	in, finish, done := hold(t, testTask(g, "因子研究", false))
+	recv(t, in, "占住名额")
+	const run = 500 * time.Millisecond
+	ctx, cancel := WithComputeLimits(context.Background(), time.Minute, run)
+	defer cancel()
+	task := testTask(g, "多因子回测", false)
+	got := make(chan error, 1)
+	go func() { got <- task.Run(ctx, func(ctx context.Context) error { return ctx.Err() }) }()
+	waitQueued(t, task)
+	time.Sleep(run + 100*time.Millisecond)
+	finish()
+	recv(t, done, "前一份结束")
+	if err := recv(t, got, "轮到后算完"); err != nil {
+		t.Fatalf("排队的时间不应算进计算上限：%v", err)
+	}
+}
+
+// 排队到点：说明是排队太久、前面在算什么，不叫人改条件；并从队里撤掉。
+func TestComputeLimitsQueueExpires(t *testing.T) {
+	g := useHeavyGate(t)
+	in, finish, done := hold(t, testTask(g, "因子研究", false))
+	recv(t, in, "占住名额")
+	ctx, cancel := WithComputeLimits(context.Background(), 20*time.Millisecond, time.Minute)
+	defer cancel()
+	err := testTask(g, "多因子回测", false).Run(ctx, func(context.Context) error { t.Error("没轮到就开始了"); return nil })
+	if !errors.Is(err, ErrComputeBusy) || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "因子研究") || !strings.Contains(err.Error(), "稍后再试") {
+		t.Fatalf("应说明排队太久：%v", err)
+	}
+	if !errors.Is(context.Cause(ctx), ErrComputeBusy) {
+		t.Fatalf("同一请求里别的计算也应知道原因：%v", context.Cause(ctx))
+	}
+	g.mu.Lock()
+	n := len(g.waiting)
+	g.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("还留在队里：%d", n)
+	}
+	finish()
+	recv(t, done, "结束")
+	if got := (&computeBusyError{"因子研究", 5 * time.Minute}).Error(); !strings.HasPrefix(got, "排队等了 5 分钟还没轮到") {
+		t.Fatal(got)
+	}
+}
+
+// 计算到点：报计算超时，不报排队；同一请求里还在排队的另一份也一样。名额让出来。
+func TestComputeLimitsRunExpires(t *testing.T) {
+	g := useHeavyGate(t)
+	ctx, cancel := WithComputeLimits(context.Background(), time.Minute, 50*time.Millisecond)
+	defer cancel()
+	first, second := make(chan error, 1), make(chan error, 1)
+	started := make(chan struct{})
+	go func() {
+		first <- testTask(g, "多因子回测", false).Run(ctx, func(ctx context.Context) error { close(started); <-ctx.Done(); return ctx.Err() })
+	}()
+	recv(t, started, "开始计算")
+	go func() {
+		second <- testTask(g, "多因子回测", false).Run(ctx, func(context.Context) error { return errors.New("不应轮到") })
+	}()
+	for _, ch := range []chan error{first, second} {
+		if err := recv(t, ch, "计算到点"); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrComputeBusy) {
+			t.Fatalf("应报计算超时：%v", err)
+		}
+	}
+	if err := testTask(g, "x", false).Run(context.Background(), func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("名额没有让出：%v", err)
+	}
+}
+
+// 后台任务让路后从头再算：回到排队计时，不接着用上一轮剩下的计算时间。
+func TestComputeLimitsRestartAfterYield(t *testing.T) {
+	g := useHeavyGate(t)
+	ctx, cancel := WithComputeLimits(context.Background(), time.Minute, time.Minute)
+	defer cancel()
+	limits := computeLimitsOf(ctx)
+	started := func() bool { limits.mu.Lock(); defer limits.mu.Unlock(); return limits.started }
+	entered, stop, got := make(chan struct{}, 4), make(chan struct{}), make(chan error, 1)
+	bg := testTask(g, "后台", true)
+	go func() {
+		got <- bg.Run(ctx, func(ctx context.Context) error {
+			entered <- struct{}{}
+			select {
+			case <-stop:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	recv(t, entered, "后台开始")
+	if !started() {
+		t.Fatal("轮到后应开始计算计时")
+	}
+	in, finish, done := hold(t, testTask(g, "用户", false))
+	recv(t, in, "用户开始")
+	waitQueued(t, bg)
+	if started() {
+		t.Fatal("重新排队时应停下计算计时")
+	}
+	finish()
+	recv(t, done, "用户算完")
+	recv(t, entered, "后台重新开始")
+	close(stop)
+	if err := recv(t, got, "后台算完"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 不经排队的部署：就是普通的计算超时。
+func TestComputeLimitsWithoutGate(t *testing.T) {
+	prev := heavyGate
+	heavyGate = nil
+	t.Cleanup(func() { heavyGate = prev })
+	ctx, cancel := WithComputeLimits(context.Background(), time.Hour, time.Minute)
+	defer cancel()
+	if d, ok := ctx.Deadline(); !ok || time.Until(d) > time.Minute {
+		t.Fatalf("应从现在起计 1 分钟：%v %v", d, ok)
 	}
 }

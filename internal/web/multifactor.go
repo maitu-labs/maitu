@@ -17,13 +17,21 @@ import (
 
 // 多因子截面回测（P9-C4）：回测、方案保存与模拟盘调仓提案（预览 → 确认，强制经过 sim.Checkers 与熔断）。
 
+// 用户点了在等的多因子计算（回测、策略对比）：小内存部署要排队，排队和计算分开计时。
+// 前端对这两个接口的时限（web/src/api/timeouts.ts 的 QUEUED_TIMEOUT_MS）要大于两者之和，改这里时一起改；
+// TestQueuedTimeoutsMatchFrontend 会核对。
+var (
+	multiFactorQueueLimit = 5 * time.Minute
+	multiFactorRunLimit   = 170 * time.Second
+)
+
 func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {
 	var spec backtest.MultiFactorSpec
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&spec); err != nil {
 		writeErr(w, http.StatusBadRequest, "多因子回测参数格式无效")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 170*time.Second)
+	ctx, cancel := job.WithComputeLimits(r.Context(), multiFactorQueueLimit, multiFactorRunLimit)
 	defer cancel()
 	began := time.Now()
 	ctx, wait := job.WatchCompute(ctx)
@@ -33,6 +41,10 @@ func (s *Server) multiFactorBacktest(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.runner.RunMultiFactorBacktest(ctx, spec)
 	if err != nil {
+		if errors.Is(err, job.ErrComputeBusy) {
+			writeErr(w, http.StatusGatewayTimeout, err.Error())
+			return
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			writeErr(w, http.StatusGatewayTimeout, "回测超时：请缩短区间或降低调仓频率")
 			return

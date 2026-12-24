@@ -32,9 +32,9 @@ import (
 const (
 	sbtYears    = 3
 	sbtTopN     = 10
-	sbtMaxQueue = 4  // 排队中的任务上限（不含正在跑的）
-	sbtMaxKept  = 32 // 保留的已完成任务（结果缓存）
-	sbtTimeout  = 10 * time.Minute
+	sbtMaxQueue = 4                // 排队中的任务上限（不含正在跑的）
+	sbtMaxKept  = 32               // 保留的已完成任务（结果缓存）
+	sbtTimeout  = 10 * time.Minute // 计算的上限；轮到之前排队另计，同样长（页面定时来问，等久一点不要紧）
 	// sbtEstimate 是界面上写的预计耗时（秒）：测试机临时实例（2 核上限、真实数据）带筛选条件的 3 年月度截面回测约 3.5 分钟。
 	sbtEstimate = 210
 	// sbtMinUniverse：有日线的股票少于这么多时（全市场日线还没同步完）不回测。
@@ -137,7 +137,7 @@ func (q *screenerBacktestQueue) snapshot(j *screenerBacktestJob, now time.Time) 
 
 var errSBTQueueFull = errors.New("回测排队的任务太多了，请过一两分钟再试")
 
-// submit 登记任务；同一 id 已有（排队、运行或已完成）时直接复用。
+// submit 登记任务；同一 id 已有（排队、运行或已完成）时直接复用，没算成的重新排。
 func (q *screenerBacktestQueue) submit(id string, spec backtest.MultiFactorSpec, ranking, replaces string, now time.Time) (screenerBacktestJob, bool, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -147,7 +147,10 @@ func (q *screenerBacktestQueue) submit(id string, spec backtest.MultiFactorSpec,
 			delete(q.jobs, replaces)
 		}
 	}
-	if j, ok := q.jobs[id]; ok {
+	if j, ok := q.jobs[id]; ok && j.State == "failed" {
+		delete(q.jobs, id)
+		q.kept = slices.DeleteFunc(q.kept, func(x string) bool { return x == id })
+	} else if ok {
 		return q.snapshot(j, now), false, nil
 	}
 	if len(q.pending) >= sbtMaxQueue {
@@ -222,16 +225,18 @@ func (s *Server) runScreenerBacktests() {
 			if j == nil {
 				return
 			}
-			bctx, cancel := context.WithTimeout(ctx, sbtTimeout)
+			bctx, cancel := job.WithComputeLimits(ctx, sbtTimeout, sbtTimeout)
 			bctx, wait := job.WatchCompute(bctx)
 			q.watch(j, wait)
 			res, err := s.runner.RunMultiFactorBacktest(bctx, j.spec)
-			timedOut := errors.Is(bctx.Err(), context.DeadlineExceeded)
+			timedOut := errors.Is(context.Cause(bctx), context.DeadlineExceeded)
 			cancel()
 			switch {
 			case err != nil && ctx.Err() != nil:
 				q.finish(j, nil, "", s.now(), false)
 				return
+			case errors.Is(err, job.ErrComputeBusy):
+				q.finish(j, nil, err.Error(), s.now(), true)
 			case timedOut:
 				q.finish(j, nil, "回测超过 10 分钟仍未完成（条件太宽或数据量太大），可以在多因子回测页缩短区间再试", s.now(), true)
 			case err != nil:

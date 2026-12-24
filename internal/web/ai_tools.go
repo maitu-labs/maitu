@@ -527,10 +527,17 @@ func (b aiToolBackend) MultiFactorPreview(ctx context.Context, spec backtest.Mul
 	if b.s.runner == nil {
 		return nil, &tools.UserError{Msg: "回测引擎不可用"}
 	}
-	res, err := b.s.runner.RunMultiFactorBacktest(ctx, spec)
+	lctx, cancel := job.WithComputeLimits(ctx, tools.MultiFactorQueueLimit, tools.MultiFactorRunLimit)
+	defer cancel()
+	res, err := b.s.runner.RunMultiFactorBacktest(lctx, spec)
 	if err != nil {
-		if ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
 			return nil, ctx.Err()
+		case errors.Is(err, job.ErrComputeBusy):
+			return nil, &tools.UserError{Msg: err.Error()}
+		case errors.Is(context.Cause(lctx), context.DeadlineExceeded):
+			return nil, &tools.UserError{Msg: "工具执行超时"}
 		}
 		return nil, &tools.UserError{Msg: "多因子回测失败：" + tools.SanitizeUntrustedText(err.Error(), 160)}
 	}
