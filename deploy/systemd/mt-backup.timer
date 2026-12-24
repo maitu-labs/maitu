@@ -1,9 +1,10 @@
 [Unit]
-Description=market-thermometer daily backup at 23:30 Asia/Shanghai
+Description=market-thermometer daily backup at 05:30 Asia/Shanghai
 
 [Timer]
-# 内置调度 22:00 截止，23:30 没有写任务。服务器时区是 UTC，这里显式写北京时间。
-OnCalendar=*-*-* 23:30:00 Asia/Shanghai
+# 备份会停一会儿容器（数据越多越久，几分钟）。05:30 时美股已收盘（冬令时 05:00、夏令时 04:00），
+# 又早于 06:00 起的海外指数补齐、A 股开盘和 17:30 起的每日同步。服务器时区是 UTC，这里显式写北京时间。
+OnCalendar=*-*-* 05:30:00 Asia/Shanghai
 Persistent=true
 
 [Install]

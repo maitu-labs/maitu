@@ -102,6 +102,8 @@ class ReleaseNotes(unittest.TestCase):
         out = release_notes.render(CHANGELOG, README, "v1.1.0", "ghcr.io/a/b", "abc", "now")
         self.assertIn("-p 127.0.0.1:8080:8080 ghcr.io/a/b:v1.1.0", out)
         self.assertIn("setup-token", out)
+        self.assertIn("等几秒令牌文件才会出现", out)
+        self.assertIn("先运行 `docker rm maitu`", out)
         self.assertIn("`ghcr.io/a/b:v1.1.0-duckdb`", out)
         self.assertNotIn("预发布", out)
         rc = release_notes.render(CHANGELOG, README, "v1.0.0-rc.1", "ghcr.io/a/b", "abc", "now")
