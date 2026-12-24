@@ -145,6 +145,13 @@ func (s *Store) factorResearchQuery(ctx context.Context, from, to string) (facto
 	if maxBar > 0 {
 		q.asOf, q.hasBar = intDate(int(maxBar)), true
 	}
+	if to != "" { // 指定的终点晚于全市场日线够数的那一天时，月末截面同样只算到那一天
+		if d, err := s.marketCutoff(ctx, dateInt(to)); err != nil {
+			return q, err
+		} else if d < dateInt(to) {
+			q.to = intDate(d)
+		}
+	}
 	if q.to == "" {
 		q.to = q.asOf
 	} else if q.to < q.asOf {
@@ -153,7 +160,7 @@ func (s *Store) factorResearchQuery(ctx context.Context, from, to string) (facto
 	q.key = version + "|" + q.from + "|" + q.to
 	q.rangeKey = q.from + "|latest"
 	if q.explicitTo {
-		q.rangeKey = q.from + "|" + q.to
+		q.rangeKey = q.from + "|" + to
 	}
 	return q, nil
 }
@@ -174,9 +181,12 @@ func (s *Store) factorResearchCacheHit(ctx context.Context, q factorResearchQuer
 	return out, true
 }
 
-// factorResearchDataVersion 由日线、财报、分红的最新日期组成缓存版本，新数据同步后自动失效；同时返回日线最新一天（yyyymmdd）。
+// factorResearchDataVersion 由日线、财报、分红的最新日期组成缓存版本，新数据同步后自动失效；同时返回日线最新一天（yyyymmdd，见 marketCutoff）。
 func (s *Store) factorResearchDataVersion(ctx context.Context) (int64, string, error) {
 	_, last, err := s.barDays(ctx)
+	if err == nil {
+		last, err = s.marketCutoff(ctx, last)
+	}
 	if err != nil {
 		return 0, "", err
 	}

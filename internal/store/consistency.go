@@ -43,8 +43,12 @@ func (s *Store) ZeroVolumeCryptoBars(ctx context.Context, since, before int64, i
 // ZeroVolumeStockDays 返回本地最新一个交易日里“有开盘价或成交额、成交量却 ≤0”的个股日线（前后矛盾），
 // 最多给 limit 个代码作样例。停牌股没有扩展行，不会被算进来。
 func (s *Store) ZeroVolumeStockDays(ctx context.Context, limit int) (string, int, []string, error) {
+	upTo, err := s.marketCutoff(ctx, 99991231)
+	if err != nil {
+		return "", 0, nil, err
+	}
 	var last sql.NullInt64
-	if err := s.duckRead.QueryRowContext(ctx, sqlEdgeDay("MAX", "stock_daily_ext", "")).Scan(&last); err != nil || last.Int64 == 0 {
+	if err := s.duckRead.QueryRowContext(ctx, sqlEdgeDay("MAX", "stock_daily_ext", "d<=?"), upTo).Scan(&last); err != nil || last.Int64 == 0 {
 		return "", 0, nil, err
 	}
 	d := int(last.Int64)

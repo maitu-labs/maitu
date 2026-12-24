@@ -82,7 +82,10 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 	}
 	var asOfInt int
 	if asOfOverride != "" {
-		reqD := dateInt(asOfOverride)
+		reqD, err := s.marketCutoff(ctx, dateInt(asOfOverride))
+		if err != nil {
+			return nil, "", err
+		}
 		snapD, err := s.maxBarDay(ctx, reqD)
 		if err != nil {
 			return nil, "", err
@@ -99,7 +102,9 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 		if !maxD.Valid || maxD.Int64 == 0 {
 			return []ScreenerRow{}, "", nil
 		}
-		asOfInt = int(maxD.Int64)
+		if asOfInt, err = s.marketCutoff(ctx, int(maxD.Int64)); err != nil {
+			return nil, "", err
+		}
 	}
 	asOf := intDate(asOfInt)
 
