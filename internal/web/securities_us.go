@@ -63,7 +63,15 @@ func (s *Server) usMarketDay(ctx context.Context, date string) market.Day {
 func usSessionToday(now time.Time, dayOf func(date string) market.Day) usSessionView {
 	m := &market.USMeta
 	day := dayOf(m.LocalDate(now))
-	out := usSessionView{Date: day.Date, Open: day.Open, EarlyClose: day.EarlyClose, Reason: day.Note, Trading: m.InRegularSession(now, day)}
+	out := usSessionOn(day)
+	out.Trading = m.InRegularSession(now, day)
+	return out
+}
+
+// usSessionOn 返回某一天的开市情况与北京时间的开收盘时刻。
+func usSessionOn(day market.Day) usSessionView {
+	m := &market.USMeta
+	out := usSessionView{Date: day.Date, Open: day.Open, EarlyClose: day.EarlyClose, Reason: day.Note}
 	if ivs := m.SessionsOn(day); len(ivs) > 0 {
 		out.OpenAt = ivs[0].Open.In(ds.Shanghai).Format("2006-01-02 15:04")
 		out.CloseAt = ivs[len(ivs)-1].Close.In(ds.Shanghai).Format("2006-01-02 15:04")
@@ -177,6 +185,9 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 		"market": m.ID,
 		"rules":  usRules(),
 		"today":  s.usToday(ctx),
+	}
+	if next, ok := s.us.NextSpecialDay(ctx, m.LocalDate(s.now())); ok {
+		out["nextSpecialDay"] = usSessionOn(next) // 下一个休市日或提前收盘日：时段条与规则抽屉提前写出来
 	}
 	st := s.us.Status(ctx)
 	if !st.Installed {
