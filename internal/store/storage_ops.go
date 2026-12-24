@@ -224,10 +224,16 @@ func (s *Store) ListSnapshots() ([]SnapshotInfo, error) {
 	return out, nil
 }
 
+// SnapshotSupported 报告这个版本能不能导出、导入行情快照：普通版没有 DuckDB，写不了也读不了 Parquet。
+const SnapshotSupported = AnalyticalEngine == "duckdb"
+
+// errSnapshotNeedsDuckDB 直接显示给用户。
+var errSnapshotNeedsDuckDB = errors.New("行情快照要用 DuckDB 版，现在运行的是普通版。换法：先备份 data 目录，再把镜像 :latest 换成 :latest-duckdb 重建容器，第一次启动会自动转换行情库；换过去以后不能直接换回来")
+
 // ExportParquetSnapshot 利用 DuckDB 原生 ZSTD 压缩 Parquet 极速导出核心投研时序库快照。
 func (s *Store) ExportParquetSnapshot(ctx context.Context, label string, now time.Time) (SnapshotInfo, error) {
-	if AnalyticalEngine != "duckdb" {
-		return SnapshotInfo{}, errors.New("当前为无 CGO 模式，不支持原生 Parquet 快照导出")
+	if !SnapshotSupported {
+		return SnapshotInfo{}, errSnapshotNeedsDuckDB
 	}
 	root := s.snapshotsDir()
 	if root == "" {
@@ -281,8 +287,8 @@ func (s *Store) ExportParquetSnapshot(ctx context.Context, label string, now tim
 
 // ImportParquetSnapshot 从本地 data/snapshots/<name> 快速导入 Parquet 数据包并自动补齐证券列表元数据。
 func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time.Time) (map[string]int, error) {
-	if AnalyticalEngine != "duckdb" {
-		return nil, errors.New("当前为无 CGO 模式，不支持原生 Parquet 快照导入")
+	if !SnapshotSupported {
+		return nil, errSnapshotNeedsDuckDB
 	}
 	root := s.snapshotsDir()
 	if root == "" {

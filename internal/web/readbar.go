@@ -90,12 +90,13 @@ func (s *Server) loadReadbarBars(ctx context.Context, kind, code, name string) (
 	return readbar.AdjustWith(days, limitOn, digits), rate, digits, nil
 }
 
-// readbarLimits 返回涨跌停幅度、价格小数位与按日期取涨跌停幅度的函数（场内基金统一 10%、3 位小数）。
+// readbarLimits 返回涨跌停幅度、价格小数位与按日期取涨跌停幅度的函数（场内基金 3 位小数，股票 2 位）。
 func readbarLimits(kind, code, name string) (float64, int, func(string) float64) {
+	digits := 2
 	if kind == store.SecFund {
-		return 0.1, 3, func(string) float64 { return 0.1 }
+		digits = 3
 	}
-	return sim.PriceLimitRate(code, name), 2, func(date string) float64 { return sim.PriceLimitRateOn(code, name, date) }
+	return sim.PriceLimitRate(code, name), digits, func(date string) float64 { return sim.PriceLimitRateOn(code, name, date) }
 }
 
 // readbarRawDays 把不复权日线与扩展字段（开高低、成交量）拼成读盘输入，只保留 last 及以前、收盘价有效的日子。

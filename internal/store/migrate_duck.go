@@ -434,6 +434,8 @@ type DBEngineStats struct {
 	TickPath   string         `json:"tickPath"`
 	TickBytes  int64          `json:"tickBytes"`
 	Snapshots  []SnapshotInfo `json:"snapshots,omitempty"`
+	// SnapshotSupported：这个版本能不能导出、导入行情快照（只有 DuckDB 版能）。
+	SnapshotSupported bool `json:"snapshotSupported"`
 }
 
 func fileWithWALSize(p string) int64 {
@@ -462,6 +464,8 @@ func (s *Store) EngineStats() DBEngineStats {
 		TickPath:   s.tickPath,
 		TickBytes:  fileWithWALSize(s.tickPath),
 		Snapshots:  snaps,
+
+		SnapshotSupported: SnapshotSupported,
 	}
 }
 

@@ -42,7 +42,7 @@ type Session struct {
 type LimitRule string
 
 const (
-	// LimitRuleCNBoard：按板块涨跌幅（主板 10%、创业板与科创板 20%、北交所 30%），历次变化与 ST 的规则见 sim.PriceLimitRateOn。
+	// LimitRuleCNBoard：按板块涨跌幅（主板 10%、创业板与科创板 20%、北交所 30%），历次变化、ST 与基金的规则见 sim.PriceLimitRateOn。
 	LimitRuleCNBoard LimitRule = "cn_board"
 	// LimitRuleNone：没有日内涨跌停价格上下限（美股只有个股熔断 LULD 与全市场熔断，不当作价格上下限）。
 	LimitRuleNone LimitRule = "none"
