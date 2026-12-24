@@ -63,5 +63,5 @@ func (s CustomSpec) stockOrderBlocked(points []CustomSeriesPoint, i int, side st
 func priceLimitBlocked(code, name, side string, prev, p CustomSeriesPoint) bool {
 	tolerance := math.Abs(p.Close) * 1e-9
 	atClose := (side == sim.Buy && p.High <= p.Close+tolerance) || (side == sim.Sell && (p.Low <= 0 || p.Low >= p.Close-tolerance))
-	return atClose && sim.AtPriceLimit(code, name, side, prev.executionPrice(), p.executionPrice(), p.Mult)
+	return atClose && sim.AtPriceLimit(code, name, p.Date, side, prev.executionPrice(), p.executionPrice(), p.Mult)
 }

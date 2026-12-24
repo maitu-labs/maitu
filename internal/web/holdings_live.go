@@ -26,6 +26,7 @@ type holdingMark struct {
 	Price    float64 // 估值价；取不到为 0
 	PreClose float64 // 昨收；取不到为 0
 	Time     string  // 行情时间（北京时间 YYYY-MM-DD HH:MM:SS）；报价待核时为空
+	Day      string  // 行情所属的交易日（YYYY-MM-DD），涨跌停按这一天的规则判断
 	// Suspect：报价待核（行情源价格不可信）。Price、PreClose 都是本地收盘，只够按收盘估市值，今日盈亏为 0；
 	// 页面不显示现价与涨跌。
 	Suspect bool
@@ -74,12 +75,12 @@ func markHolding(q LiveQuote, quoted bool, snap *job.HomeMarketSnapshot, code st
 	m := holdingMark{}
 	switch {
 	case quoted && q.Price > 0:
-		m = holdingMark{Price: q.Price, PreClose: q.PreClose, Time: q.Time}
+		m = holdingMark{Price: q.Price, PreClose: q.PreClose, Time: q.Time, Day: q.Date}
 	case quoted && q.Suspect && q.PreClose > 0:
 		return holdingMark{Price: q.PreClose, PreClose: q.PreClose, Suspect: true}
 	case snap != nil:
 		if hs, ok := snap.Stocks[code]; ok && hs.Price > 0 {
-			m = holdingMark{Price: hs.Price, PreClose: hs.PreClose, Time: snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04:05")}
+			m = holdingMark{Price: hs.Price, PreClose: hs.PreClose, Time: snap.AsOf.In(ds.Shanghai).Format("2006-01-02 15:04:05"), Day: snap.QuoteDay}
 		}
 	}
 	if m.Price > 0 && ref.Close > 0 {

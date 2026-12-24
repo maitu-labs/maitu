@@ -93,7 +93,7 @@ func (g *priceGuard) refClose(k Key, now time.Time) (refInfo, bool) {
 }
 
 // DailyLimit 返回一只个股或场内基金的日涨跌幅限制（小数）：北交所 30%，创业板（30 开头）与科创板（688/689）20%，
-// 其余（主板、场内基金）10%。ST 股实际是 5%，按 10% 算只会更宽松，不会误拦。
+// 其余（主板、场内基金）10%。主板 ST 在 2026-07-06 前是 5%，按 10% 算只会更宽松，不会误拦。
 func DailyLimit(market uint8, code string) float64 {
 	switch {
 	case market == MarketBJ:

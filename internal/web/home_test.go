@@ -87,13 +87,20 @@ func TestRankWatchworthy(t *testing.T) {
 }
 
 func TestMyDayReasonRules(t *testing.T) {
-	if r := moveReasons("600519", "贵州茅台", 1650, 1500); len(r) != 1 || r[0].Text != "涨停" || r[0].Sev != 3 {
+	if r := moveReasons("600519", "贵州茅台", "2026-12-24", 1650, 1500); len(r) != 1 || r[0].Text != "涨停" || r[0].Sev != 3 {
 		t.Fatalf("涨停：%+v", r)
 	}
-	if r := moveReasons("300750", "宁德时代", 94, 100); len(r) != 1 || r[0].Sev != 2 || r[0].Tone != "down" {
+	if r := moveReasons("300750", "宁德时代", "2026-12-24", 94, 100); len(r) != 1 || r[0].Sev != 2 || r[0].Tone != "down" {
 		t.Fatalf("大跌：%+v", r)
 	}
-	if r := moveReasons("600036", "招商银行", 40.4, 40); len(r) != 0 {
+	// 主板 ST 跌 7%：2026-07-06 起是大跌，之前是跌停
+	if r := moveReasons("002514", "*ST宝馨", "2026-07-06", 9.3, 10); len(r) != 1 || r[0].Text != "大跌 7.0%" {
+		t.Fatalf("放宽后：%+v", r)
+	}
+	if r := moveReasons("002514", "*ST宝馨", "2026-07-03", 9.3, 10); len(r) != 1 || r[0].Text != "跌停" {
+		t.Fatalf("放宽前：%+v", r)
+	}
+	if r := moveReasons("600036", "招商银行", "2026-12-24", 40.4, 40); len(r) != 0 {
 		t.Fatalf("涨 1%% 不算情况：%+v", r)
 	}
 	closes := make([]float64, 60)

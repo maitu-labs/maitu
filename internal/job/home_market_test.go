@@ -64,19 +64,22 @@ func TestSummarizeMarketLimitsAndBreadth(t *testing.T) {
 		{Market: tdx.MarketSZ, Code: "000001", Price: 9.00, PreClose: 10.00, High: 10.00, Amount: 2e8},  // 主板跌停
 		{Market: tdx.MarketSZ, Code: "300001", Price: 12.00, PreClose: 10.00, High: 12.00, Amount: 1e8}, // 创业板 20% 涨停
 		{Market: tdx.MarketSZ, Code: "300002", Price: 11.00, PreClose: 10.00, High: 11.00, Amount: 1e8}, // 创业板涨 10% 不是涨停
-		{Market: tdx.MarketSZ, Code: "000002", Price: 10.50, PreClose: 10.00, High: 10.50, Amount: 1e8}, // ST 5% 涨停
+		{Market: tdx.MarketSZ, Code: "000002", Price: 10.50, PreClose: 10.00, High: 10.50, Amount: 1e8}, // ST 涨 5%：2026-07-06 前是涨停
 		{Market: tdx.MarketBJ, Code: "920001", Price: 13.00, PreClose: 10.00, High: 13.00, Amount: 5e7}, // 北交所 30% 涨停
 		{Market: tdx.MarketSH, Code: "600002", Price: 10.00, PreClose: 10.00, High: 10.00, Amount: 1e7}, // 平盘
 		{Market: tdx.MarketSH, Code: "600003", Price: 0, PreClose: 10.00, Amount: 0},                    // 停牌
 		{Market: tdx.MarketSH, Code: "600004", Price: 10, PreClose: 0, Amount: 1},                       // 无昨收（新股首日前）不计
 		{Market: tdx.MarketSH, Code: "600000", Price: 11.00, PreClose: 10.00, Amount: 1e8},              // 重复，不计
 	}
-	stocks, b := SummarizeMarket(items, map[string]string{"000002": "*ST 测试"})
+	stocks, b := SummarizeMarket(items, map[string]string{"000002": "*ST 测试"}, "2026-07-03")
 	if b.Total != 9 || len(stocks) != 9 {
 		t.Fatalf("total=%d stocks=%d", b.Total, len(stocks))
 	}
 	if b.LimitUp != 4 || b.LimitDown != 1 || b.Broken != 1 {
 		t.Fatalf("涨停 %d 跌停 %d 炸板 %d", b.LimitUp, b.LimitDown, b.Broken)
+	}
+	if _, after := SummarizeMarket(items, map[string]string{"000002": "*ST 测试"}, "2026-07-06"); after.LimitUp != 3 || after.LimitDown != 1 || after.Broken != 1 {
+		t.Fatalf("主板 ST 放宽到 10%% 之后：%+v", after)
 	}
 	if b.Up != 6 || b.Down != 1 || b.Flat != 1 || b.Halted != 1 {
 		t.Fatalf("up %d down %d flat %d halted %d", b.Up, b.Down, b.Flat, b.Halted)
@@ -311,7 +314,7 @@ func TestHomeMarketFillsNamesAndCapsAfterEarlyScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	now := time.Date(2026, 12, 23, 23, 39, 0, 0, ds.Shanghai)
+	now := time.Date(2026, 7, 3, 23, 39, 0, 0, ds.Shanghai) // 主板 ST 还是 5% 的最后一个交易日：名称影响涨跌停判断
 	h := NewHomeMarket(st)
 	h.gap = 0
 	h.logf = func(string, ...any) {}
@@ -346,10 +349,10 @@ func TestHomeMarketFillsNamesAndCapsAfterEarlyScan(t *testing.T) {
 
 	mv := 1e9
 	bar := func(code string) map[string][]ds.StockBar {
-		return map[string][]ds.StockBar{code: {{Date: "2026-12-22", Close: 10, Mult: 1}}}
+		return map[string][]ds.StockBar{code: {{Date: "2026-07-02", Close: 10, Mult: 1}}}
 	}
 	for _, code := range []string{"600000", "000002"} {
-		if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"test": bar(code)}, map[string][]ds.StockExt{code: {{Date: "2026-12-22", TotalMV: &mv, FloatMV: &mv}}}); err != nil {
+		if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"test": bar(code)}, map[string][]ds.StockExt{code: {{Date: "2026-07-02", TotalMV: &mv, FloatMV: &mv}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -360,7 +363,7 @@ func TestHomeMarketFillsNamesAndCapsAfterEarlyScan(t *testing.T) {
 	now = now.Add(homeCapsRetry)
 	h.fillBases(ctx)
 	third := h.Status().Snapshot
-	if third.CapsDay != 20261222 || third.Stocks["600000"].TotalMV <= 0 || third.Breadth.LimitDown != 1 || third.lacksNames() || third.LacksCaps() || pushed != 3 {
+	if third.CapsDay != 20260702 || third.Stocks["600000"].TotalMV <= 0 || third.Breadth.LimitDown != 1 || third.lacksNames() || third.LacksCaps() || pushed != 3 {
 		t.Fatalf("有估值后应补上市值：%+v %+v", third, third.Stocks)
 	}
 	h.fillBases(ctx)
@@ -500,5 +503,43 @@ func TestHomeMarketCapBasesRefreshDuringSession(t *testing.T) {
 	step(3)
 	if want := []int{20261221, 20261221, 20261222, 20261222, 20261222}; !slices.Equal(modes, want) {
 		t.Fatalf("市值日期 %v，应为 %v", modes, want)
+	}
+}
+
+// 首页涨跌停按行情所属的交易日判断，不按扫描时刻：周末、开盘前扫到的是上一交易日的收盘。
+func TestHomeMarketLimitsUseQuoteDay(t *testing.T) {
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "quoteday.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := t.Context()
+	if err := st.SaveNames(ctx, map[string]string{"002514": "*ST宝馨"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		at   time.Time
+		day  string
+		down int
+	}{
+		{time.Date(2026, 7, 3, 15, 6, 0, 0, ds.Shanghai), "2026-07-03", 1},
+		{time.Date(2026, 7, 4, 10, 0, 0, 0, ds.Shanghai), "2026-07-03", 1}, // 周六
+		{time.Date(2026, 7, 5, 22, 0, 0, 0, ds.Shanghai), "2026-07-03", 1}, // 周日
+		{time.Date(2026, 7, 6, 8, 30, 0, 0, ds.Shanghai), "2026-07-03", 1}, // 周一开盘前，还是周五的收盘
+		{time.Date(2026, 7, 6, 9, 24, 0, 0, ds.Shanghai), "2026-07-03", 1}, // 集合竞价撮合前
+		{time.Date(2026, 7, 6, 9, 25, 0, 0, ds.Shanghai), "2026-07-06", 0},
+		{time.Date(2026, 7, 6, 23, 0, 0, 0, ds.Shanghai), "2026-07-06", 0},
+		{time.Date(2026, 10, 3, 12, 0, 0, 0, ds.Shanghai), "2026-09-30", 0}, // 国庆休市
+	} {
+		h := NewHomeMarket(st)
+		h.gap = 0
+		h.now = func() time.Time { return c.at }
+		h.SetNewClient(func() tdx.MarketScanClient {
+			return &fakeScanClient{pages: [][]tdx.ListQuote{{{Market: tdx.MarketSZ, Code: "002514", Price: 9.5, PreClose: 10, High: 10, Low: 9.5, Amount: 1e6}}}}
+		})
+		h.ScanNow(ctx)
+		if s := h.Status().Snapshot; s == nil || s.QuoteDay != c.day || s.Breadth.LimitDown != c.down {
+			t.Errorf("%s：%+v，应为 %s、跌停 %d", c.at.Format(time.DateTime), s, c.day, c.down)
+		}
 	}
 }
