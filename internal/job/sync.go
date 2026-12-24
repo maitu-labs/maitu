@@ -78,6 +78,7 @@ type Runner struct {
 	jobStopLife          func() bool // 解除“生命周期结束即取消任务”的挂钩
 	phaseStartedAt       time.Time
 	onStocksUpdated      []func()
+	onValuationUpdated   []func()
 	prefixedNameMiss     map[string]time.Time // 东财 F10 没给出完整简称的代码 → 下次再查的时间（expandPrefixedNames）
 	onStocksSyncComplete []func(string)
 	onDailySync          []func(string)
@@ -108,6 +109,13 @@ func (r *Runner) OnStocksUpdated(fn func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onStocksUpdated = append(r.onStocksUpdated, fn)
+}
+
+// OnValuationUpdated 注册估值写入一段（一次计算结束，或分片到时、被取消）之后的回调。
+func (r *Runner) OnValuationUpdated(fn func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onValuationUpdated = append(r.onValuationUpdated, fn)
 }
 
 // OnStocksSyncComplete registers a callback after the full-market stock sync and derived data finish.

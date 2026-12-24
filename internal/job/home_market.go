@@ -8,6 +8,7 @@ import (
 	"math"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -92,17 +93,21 @@ type HomeMarketSnapshot struct {
 	CapsDay int
 	// named 是汇总时查得到名称的股票数：判断 ST 的 5% 涨跌停要靠名称。
 	named int
+	// capped 是有总市值的股票数。
+	capped int
 }
 
-// lacksBases 报告汇总这份快照时，本地是不是还缺大半证券名称或全部市值基数（新装当天还没同步到）。
-func (s *HomeMarketSnapshot) lacksBases() bool {
-	return s.named*10 < len(s.Stocks)*9 || s.CapsDay == 0
-}
+// lacksNames 报告汇总这份快照时，本地是不是还缺一成以上的证券名称（新装当天还没同步到）。
+func (s *HomeMarketSnapshot) lacksNames() bool { return s.named*10 < len(s.Stocks)*9 }
+
+// LacksCaps 报告还有没有股票没有市值。刚上市、停牌很久的可能一直没有，所以平常日子也常为真，
+// 要不要接着补看 HomeMarketStatus.CapsPending。
+func (s *HomeMarketSnapshot) LacksCaps() bool { return s.capped < len(s.Stocks) }
 
 // Version 标识这份快照的内容，给按快照缓存结果的地方用：补算（fillBases）只补名称与市值、不改行情时间，
-// 只看 AsOf 会一直用补算前的结果。补算只在名称变多或市值换了一天时才换快照，所以这三项合起来不会重复。
+// 只看 AsOf 会一直用补算前的结果。补算只在名称或有市值的股票变多、或市值换了一天时才换快照，所以这几项合起来不会重复。
 func (s *HomeMarketSnapshot) Version() string {
-	return fmt.Sprintf("%s/%d/%d", s.AsOf.Format(time.RFC3339Nano), s.CapsDay, s.named)
+	return fmt.Sprintf("%s/%d/%d/%d", s.AsOf.Format(time.RFC3339Nano), s.CapsDay, s.capped, s.named)
 }
 
 // HomeMarketStatus 是扫描器的状态（接口里写清楚数据新不新、为什么）。
@@ -113,6 +118,8 @@ type HomeMarketStatus struct {
 	Scanning  bool
 	// NoTrades：最近一轮扫描时全市场都还没有成交（开盘前），Snapshot 仍是上一轮（上一交易日收盘）的数据。
 	NoTrades bool
+	// CapsPending：市值基数可能还会变多（估值刚写入过，或上次重取时还在变多），过几分钟会再取一次。
+	CapsPending bool
 }
 
 // AmountPoint 是成交额曲线的一点：当天分钟数（北京时间）与截至该时刻的累计成交额（元，沪深两市）。
@@ -155,13 +162,15 @@ type HomeMarket struct {
 	loaded   bool
 	onSnap   []func(*HomeMarketSnapshot)
 
-	// v4 P4：每分钟一点的价格缓冲与市值换算基数（基数每个扫描日加载一次，只在扫描协程里读写）。
+	// v4 P4：每分钟一点的价格缓冲与市值换算基数（只在扫描协程里读写，见 capBases）。
 	minutes  *MinuteBook
 	capsMu   sync.Mutex // 保护下面四项（扫描协程与 ScanNow 可能并发）
 	caps     map[string]store.MarketCapBase
 	capsFor  string    // 基数对应的扫描日
-	capsTry  time.Time // 最近一次加载尝试（失败或为空时隔 homeCapsRetry 再试）
+	capsTry  time.Time // 最近一次加载尝试（要重取时隔 homeCapsRetry 再试）
 	capsMode int       // 基数里最常见的基数日
+	// capsSettled：上次重取没有再变多，不用再取，直到换了扫描日或又有估值写入（CapsUpdated）。
+	capsSettled atomic.Bool
 }
 
 func NewHomeMarket(st *store.Store) *HomeMarket {
@@ -183,7 +192,8 @@ func (h *HomeMarket) OnSnapshot(fn func(*HomeMarketSnapshot)) {
 func (h *HomeMarket) Status() HomeMarketStatus {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return HomeMarketStatus{Snapshot: h.snap, LastError: h.lastErr, LastTry: h.lastTry, Scanning: h.scanning, NoTrades: h.noTrades}
+	return HomeMarketStatus{Snapshot: h.snap, LastError: h.lastErr, LastTry: h.lastTry, Scanning: h.scanning, NoTrades: h.noTrades,
+		CapsPending: !h.capsSettled.Load()}
 }
 
 // AmountCompare 在早于 dataDay（快照数据所属的交易日）的最近一条分钟成交曲线上，取 asOf 同一时刻的累计成交额与全天成交额。
@@ -417,15 +427,22 @@ func (h *HomeMarket) summarize(ctx context.Context, snap *HomeMarketSnapshot, al
 	caps, capsDay := h.capBases(ctx, snap.Day)
 	ApplyIntradayCaps(snap.Stocks, caps)
 	snap.CapsDay = capsDay
+	snap.capped = 0
+	for _, s := range snap.Stocks {
+		if s.TotalMV > 0 {
+			snap.capped++
+		}
+	}
 }
 
 // fillBases 补算“扫得太早”的快照：新装当天，收盘后的行情只扫一轮，那时证券名称和估值往往还没同步，
 // ST 股会按 10% 判断涨跌停，云图面积只能用成交额。等本地有了，用同一份行情重新汇总，不联网、不改数据时间。
+// 估值分很多批入库，补算可能赶在中途，所以有市值的股票还会变多时接着补（见 capBases）。
 func (h *HomeMarket) fillBases(ctx context.Context) {
 	h.mu.RLock()
 	snap := h.snap
 	h.mu.RUnlock()
-	if h.st == nil || snap == nil || !snap.lacksBases() {
+	if h.st == nil || snap == nil || !snap.lacksNames() && !(snap.LacksCaps() && h.capsDue(snap.Day)) {
 		return
 	}
 	all := make([]tdx.ListQuote, 0, len(snap.Stocks))
@@ -434,7 +451,7 @@ func (h *HomeMarket) fillBases(ctx context.Context) {
 	}
 	next := *snap
 	h.summarize(ctx, &next, all)
-	if next.named <= snap.named && next.CapsDay == snap.CapsDay {
+	if next.named <= snap.named && next.capped <= snap.capped && next.CapsDay == snap.CapsDay {
 		return
 	}
 	h.mu.Lock()
@@ -450,19 +467,48 @@ func (h *HomeMarket) fillBases(ctx context.Context) {
 	}
 }
 
-// capBases 返回扫描日 day 的市值换算基数：每个扫描日加载一次（扫描协程内，不在请求路径上），
-// 加载失败或为空时隔 homeCapsRetry 再试，期间沿用上一份。
+// CapsUpdated 在估值写入一段之后调用：下一次扫描或补算时重新取市值基数。
+func (h *HomeMarket) CapsUpdated() {
+	h.capsMu.Lock()
+	h.capsTry = time.Time{}
+	h.capsSettled.Store(false)
+	h.capsMu.Unlock()
+}
+
+// capsDue 报告现在要不要重取 day 的市值基数。
+func (h *HomeMarket) capsDue(day string) bool {
+	h.capsMu.Lock()
+	defer h.capsMu.Unlock()
+	return h.capsDueLocked(day)
+}
+
+func (h *HomeMarket) capsDueLocked(day string) bool {
+	if h.capsFor != day {
+		return true
+	}
+	if len(h.caps) > 0 && h.capsSettled.Load() {
+		return false
+	}
+	return h.now().Sub(h.capsTry) >= homeCapsRetry
+}
+
+// capBases 返回扫描日 day 的市值换算基数（扫描协程内，不在请求路径上）。换了扫描日就取；估值可能还在分批入库，
+// 取到的比上次多时隔 homeCapsRetry 再取一次，没有再变多就停，有新的估值写入（CapsUpdated）再接着取。
+// 加载失败或为空时也隔 homeCapsRetry 再试，期间沿用上一份。
 func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store.MarketCapBase, int) {
 	if h.st == nil {
 		return nil, 0
 	}
 	h.capsMu.Lock()
 	defer h.capsMu.Unlock()
-	if h.capsFor == day && len(h.caps) > 0 {
+	if !h.capsDueLocked(day) {
 		return h.caps, h.capsMode
 	}
-	if h.capsFor == day && h.now().Sub(h.capsTry) < homeCapsRetry {
-		return h.caps, h.capsMode
+	before, beforeMode := 0, 0
+	if h.capsFor == day {
+		before, beforeMode = len(h.caps), h.capsMode
+	} else {
+		h.capsSettled.Store(false)
 	}
 	h.capsTry = h.now()
 	h.capsFor = day
@@ -474,6 +520,7 @@ func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store
 		return h.caps, h.capsMode
 	}
 	if len(got) == 0 {
+		h.capsSettled.Store(true)
 		return h.caps, h.capsMode
 	}
 	counts := map[int]int{}
@@ -486,6 +533,7 @@ func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store
 			mode, best = d, n
 		}
 	}
+	h.capsSettled.Store(len(got) <= before && mode == beforeMode)
 	h.caps, h.capsMode = got, mode
 	return got, mode
 }
@@ -661,8 +709,6 @@ func (h *HomeMarket) ScanNow(ctx context.Context) { h.scanOnce(ctx) }
 
 // FillNow 立即补算一次名称与市值，不等重试间隔（测试用）。
 func (h *HomeMarket) FillNow(ctx context.Context) {
-	h.capsMu.Lock()
-	h.capsTry = time.Time{}
-	h.capsMu.Unlock()
+	h.CapsUpdated()
 	h.fillBases(ctx)
 }

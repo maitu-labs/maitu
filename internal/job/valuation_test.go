@@ -110,9 +110,11 @@ func newValuationRunner(t *testing.T) (*Runner, *store.Store, *valSource) {
 func TestRunValuationBackfillAndIncremental(t *testing.T) {
 	ctx := context.Background()
 	r, st, src := newValuationRunner(t)
+	updated := 0
+	r.OnValuationUpdated(func() { updated++ }) // 云图据此接着补市值
 	status, err := r.RunValuation(ctx, false)
-	if err != nil || status.State != "done" {
-		t.Fatalf("run: %+v %v", status, err)
+	if err != nil || status.State != "done" || updated != 1 {
+		t.Fatalf("run: %+v %v updated=%d", status, err, updated)
 	}
 	slices.Sort(src.downloads)
 	if !slices.Equal(src.downloads, []string{"gpcw20230930.zip", "gpcw20231231.zip", "gpcw20240930.zip"}) {

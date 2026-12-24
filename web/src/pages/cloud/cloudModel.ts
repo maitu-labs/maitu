@@ -458,15 +458,15 @@ export function cloudCompactKey(): string {
 
 /**
  * 轮询间隔：交易时段 60 秒（与全市场扫描同频）；还在扫描（没有快照）时 10 秒；缺行业分类时同步中 10 秒、等重试或等人点 30 秒
- * （板块同步不是任务槽里的任务，没有结束事件，靠轮询自动出现）；图已画出、还没有市值时 60 秒
- * （新装当天收盘后，估值同步完由后端补算，同样没有结束事件）；其余不轮询。
+ * （板块同步不是任务槽里的任务，没有结束事件，靠轮询自动出现）；图已画出、市值还在补时 60 秒
+ * （新装当天收盘后，估值分批入库、由后端补算，补完或不再变多时 capsFilling 变回 false）；其余不轮询。
  */
-export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf' | 'boards' | 'capsDay'> | null | undefined): number | null {
+export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf' | 'boards' | 'capsFilling'> | null | undefined): number | null {
   if (!data) return null
   if (data.phase === 'trading') return 60_000
   if (!data.available && data.fix && data.boards?.enabled) return data.boards.running ? 10_000 : 30_000
   if (!data.available && !data.fix && !data.asOf) return 10_000
-  if (data.available && !data.capsDay) return 60_000
+  if (data.available && data.capsFilling) return 60_000
   return null
 }
 

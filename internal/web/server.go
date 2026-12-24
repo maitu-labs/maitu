@@ -253,6 +253,7 @@ func New(opt Options, st *store.Store, hub *ds.Hub, runner *job.Runner) *Server 
 		runner.OnStocksUpdated(srv.invalidateScreenerCache)
 		runner.OnStocksUpdated(srv.invalidateMarketBreadth)
 		runner.OnStocksUpdated(srv.home.prevAmt.invalidate)
+		runner.OnValuationUpdated(srv.home.market.CapsUpdated)
 		job.RegisterFactorRankSync(runner, st)
 		runner.OnDailySync(srv.priceAlerts.QueueDaily)
 		runner.OnDailySync(srv.indexWarmup.QueueDaily)

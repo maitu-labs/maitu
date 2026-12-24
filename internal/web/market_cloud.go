@@ -590,11 +590,13 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 	// 其他范围下传进 cloudKeepers 的是空集，左栏就写成“没有自选”（12-21 主实例 10 只自选、5 只持仓）。
 	mine := s.mineStockCodes(ctx)
 	keepers, views, idxStamp := s.cloudKeepers(ctx, mine)
+	// 市值还会不会变多：估值刚写入过，或首次初始化的估值阶段没做完。页面据此决定要不要接着重取。
+	capsFilling := snap.LacksCaps() && (st.CapsPending || s.domainFilling(ctx, job.HealthDomainValuation, "valuation"))
 	cacheKey := ""
 	if scopeKey != "mine" {
 		// 第一段是快照版本：补算名称与市值后行情时间不变，也要换新键；writeCloudJSON 按这一段清掉旧结果。
 		// 缓存的整包里有左栏范围列表（含“自选与持仓”），自选变了要换新键。
-		cacheKey = strings.Join([]string{snap.Version(), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades), strconv.Itoa(top), codeSetStamp(mine)}, "|")
+		cacheKey = strings.Join([]string{snap.Version(), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades, capsFilling), strconv.Itoa(top), codeSetStamp(mine)}, "|")
 		if p := cs.payload(cacheKey); p != nil {
 			writeCloudPayload(w, r, p)
 			return
@@ -606,7 +608,7 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 		"scope": scopeKey, "size": size, "fields": cloudFields, "scanning": st.Scanning, "fix": "",
 		"asOf": rfc3339OrEmpty(snap.AsOf), "day": snap.Day, "phase": cloudPhase(now, snap),
 		"boardsLive": len(snap.Boards) > 0, "l1Live": len(snap.BoardsL1) > 0,
-		"capsDay": formatDayInt(snap.CapsDay), "units": map[string]string{"pct": "小数", "amount": "元", "mv": "元", "amp": "小数"},
+		"capsDay": formatDayInt(snap.CapsDay), "capsFilling": capsFilling, "units": map[string]string{"pct": "小数", "amount": "元", "mv": "元", "amp": "小数"},
 	}
 	if st.LastError != "" {
 		payload["stale"] = true
