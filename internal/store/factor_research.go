@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"math"
 	"slices"
@@ -89,10 +90,25 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 	out := gateFactorResearch(aggregateFactorResearch(q.from, q.to, rows))
 	out.AsOf = q.asOf
 	if encoded, err := json.Marshal(out); err == nil {
-		s.saveFactorResearchCache(ctx, q.version, q.key, string(encoded))
-		s.saveFactorResearchLast(ctx, q.rangeKey, q.asOf, string(encoded))
+		s.saveFactorResearch(ctx, q, string(encoded))
 	}
 	return out, nil
+}
+
+// factorResearchSaveTimeout 是落结果的时间上限。
+const factorResearchSaveTimeout = 10 * time.Second
+
+// saveFactorResearch 落下算好的结果。这时才取消（给用户的计算让路、停机）也写完：算了几十秒到几分钟，不能白算。
+// 写不进去不影响这次返回，只记日志：下次进页要重算。
+func (s *Store) saveFactorResearch(ctx context.Context, q factorResearchQueryKey, payload string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), factorResearchSaveTimeout)
+	defer cancel()
+	if err := s.saveFactorResearchCache(ctx, q.version, q.key, payload); err != nil {
+		log.Printf("store: 因子研究结果没有写进缓存，下次进页要重算：%v", err)
+	}
+	if err := s.saveFactorResearchLast(ctx, q.rangeKey, q.asOf, payload); err != nil {
+		log.Printf("store: 因子研究的上次结果没有保存：%v", err)
+	}
 }
 
 // FactorResearchCached 只查缓存、不计算：当前数据版本已经算过这段区间时返回结果和 true（v7-W5）。
@@ -197,13 +213,14 @@ func (s *Store) ensureFactorResearchLast(ctx context.Context) error {
 	return err
 }
 
-func (s *Store) saveFactorResearchLast(ctx context.Context, rangeKey, asOf, payload string) {
+func (s *Store) saveFactorResearchLast(ctx context.Context, rangeKey, asOf, payload string) error {
 	if err := s.ensureFactorResearchLast(ctx); err != nil {
-		return
+		return err
 	}
-	_, _ = s.db.ExecContext(ctx, `INSERT INTO factor_research_last(range_key,as_of,payload,computed_at) VALUES(?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO factor_research_last(range_key,as_of,payload,computed_at) VALUES(?,?,?,?)
 		ON CONFLICT(range_key) DO UPDATE SET as_of=excluded.as_of, payload=excluded.payload, computed_at=excluded.computed_at`,
 		rangeKey, asOf, payload, time.Now().UTC().Format(time.RFC3339))
+	return err
 }
 
 // FactorResearchLastResult 读这段区间最近一次算好的结果（不管数据版本）；没有时 ok=false。
@@ -245,15 +262,18 @@ func (s *Store) ensureFactorResearchCache(ctx context.Context) error {
 }
 
 // saveFactorResearchCache 写入当前版本结果并清理旧数据版本的缓存（写锁内执行）。
-func (s *Store) saveFactorResearchCache(ctx context.Context, version, key, payload string) {
+func (s *Store) saveFactorResearchCache(ctx context.Context, version, key, payload string) error {
 	if err := s.ensureFactorResearchCache(ctx); err != nil {
-		return
+		return err
 	}
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
 	prefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(version+"|") + "%"
-	_, _ = s.duck.ExecContext(ctx, `DELETE FROM factor_research_cache WHERE cache_key NOT LIKE ? ESCAPE '\'`, prefix)
-	_, _ = s.duck.ExecContext(ctx, `INSERT INTO factor_research_cache(cache_key,payload,created_at) VALUES(?,?,current_timestamp) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,created_at=excluded.created_at`, key, payload)
+	if _, err := s.duck.ExecContext(ctx, `DELETE FROM factor_research_cache WHERE cache_key NOT LIKE ? ESCAPE '\'`, prefix); err != nil {
+		return err
+	}
+	_, err := s.duck.ExecContext(ctx, `INSERT INTO factor_research_cache(cache_key,payload,created_at) VALUES(?,?,current_timestamp) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,created_at=excluded.created_at`, key, payload)
+	return err
 }
 
 // stockCodesOfKind 读取 stock_list 中指定类型的代码集合（SQLite 元数据库）。

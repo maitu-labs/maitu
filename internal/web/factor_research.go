@@ -49,6 +49,7 @@ type factorResearchResponse struct {
 
 // factorResearchFlight 是一段区间正在进行的计算。
 type factorResearchFlight struct {
+	key     string
 	task    *job.ComputeTask
 	done    chan struct{}
 	started time.Time
@@ -85,7 +86,7 @@ func (s *Server) startFactorResearch(from, to string, waiting bool) *factorResea
 	f.mu.Lock()
 	fl, ok := f.running[key]
 	if !ok {
-		fl = &factorResearchFlight{task: job.NewFactorResearchTask(!waiting), done: make(chan struct{}), started: time.Now()}
+		fl = &factorResearchFlight{key: key, task: job.NewFactorResearchTask(!waiting), done: make(chan struct{}), started: time.Now()}
 		f.running[key] = fl
 	}
 	if waiting {
@@ -100,11 +101,13 @@ func (s *Server) startFactorResearch(from, to string, waiting bool) *factorResea
 	}
 	finish := func(errText string) {
 		f.mu.Lock()
-		delete(f.running, key)
-		if errText == "" {
-			delete(f.errs, key)
-		} else {
-			f.errs[key] = factorResearchFailure{errText, time.Now()}
+		if f.running[key] == fl { // 撤掉的那份已经不在表里，同一区间可能又排了新的一份
+			delete(f.running, key)
+			if errText == "" {
+				delete(f.errs, key)
+			} else {
+				f.errs[key] = factorResearchFailure{errText, time.Now()}
+			}
 		}
 		f.mu.Unlock()
 		close(fl.done)
@@ -148,7 +151,8 @@ func (f *factorResearchFlights) watchLease(ctx context.Context, cancel context.C
 	}
 }
 
-// expire 处理等的人已经走了的计算；返回 true 表示还没轮到、可以撤掉。
+// expire 处理等的人已经走了的计算；返回 true 表示还没轮到、可以撤掉。撤掉的当场从表里删除：
+// 等它自己退出再删的话，这中间来的请求会接到一份正在结束的计算，拿不到结果。
 func (f *factorResearchFlights) expire(fl *factorResearchFlight, now time.Time) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -156,6 +160,7 @@ func (f *factorResearchFlights) expire(fl *factorResearchFlight, now time.Time) 
 		return false
 	}
 	if queued, _ := fl.task.Queued(); queued {
+		delete(f.running, fl.key)
 		return true
 	}
 	fl.asked = time.Time{}

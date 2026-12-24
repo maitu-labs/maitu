@@ -123,4 +123,5 @@ test('progress text says “正在回测（约 2 分钟）” with queue positio
   assert.equal(backtestProgressText('queued', 2, 0, 120), '正在回测（约 2 分钟）· 排队中，前面还有 2 个')
   assert.equal(backtestProgressText('running', 0, 75_000, 120), '正在回测（约 2 分钟）· 已用 1 分 15 秒')
   assert.equal(backtestProgressText('running', 0, 9_400, 120), '正在回测（约 2 分钟）· 已用 9 秒')
+  assert.equal(backtestProgressText('running', 0, 17_200, 120, '因子研究'), '正在回测（约 2 分钟）· 前面还有一份因子研究在算，这一份在排队，已等 17 秒')
 })

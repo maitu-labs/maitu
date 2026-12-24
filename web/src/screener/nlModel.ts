@@ -2,6 +2,7 @@
 // 条件片、“已选 N 个条件”、“我理解的是”和发给后端的参数都从同一份 ScreenerFilter 算出来，保证看到的就是要筛的。
 // 注意：本文件需能被 node --test 直接导入（只用可擦除的类型语法，运行时导入写 .ts 扩展名）。
 import type { ScreenerBacktestRequest, ScreenerNLResp } from '../api'
+import { queueWaitText } from '../computeWait.ts'
 import { SCREENER_INIT, type ScreenerFilter } from '../screenerFilters.ts'
 
 /** 自定义条件的分组（方案 7.5）。 */
@@ -247,10 +248,11 @@ export function backtestKey(req: ScreenerBacktestRequest): string {
 }
 
 /** 回测状态的一行文字（结果出来前写“正在回测（约 N 分钟）”，N 由后端按实测给出）。 */
-export function backtestProgressText(state: 'queued' | 'running', position: number, elapsedMs: number, estimateSec: number): string {
+export function backtestProgressText(state: 'queued' | 'running', position: number, elapsedMs: number, estimateSec: number, queuedBehind = ''): string {
   const est = estimateSec >= 60 ? `约 ${Math.round(estimateSec / 60)} 分钟` : `约 ${estimateSec} 秒`
   if (state === 'queued') return `正在回测（${est}）· 排队中${position > 0 ? `，前面还有 ${position} 个` : ''}`
   const sec = Math.max(0, Math.round(elapsedMs / 1000))
+  if (queuedBehind) return `正在回测（${est}）· ${queueWaitText(queuedBehind, sec)}`
   const used = sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`
   return `正在回测（${est}）· 已用 ${used}`
 }

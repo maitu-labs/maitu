@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"market-thermometer/internal/store"
 )
@@ -69,6 +70,43 @@ type ComputeTask struct {
 // NewFactorResearchTask 建一份因子研究的排队任务；background 表示没有用户在等。
 func NewFactorResearchTask(background bool) *ComputeTask {
 	return &ComputeTask{gate: factorGate, label: "因子研究", background: background}
+}
+
+// ComputeWait 供页面查询一次计算是不是在排队。
+type ComputeWait struct {
+	mu    sync.Mutex
+	task  *ComputeTask
+	since time.Time
+}
+
+type computeWaitKey struct{}
+
+// WatchCompute 返回的 ctx 交给 RunMultiFactorBacktest 后，可以从 ComputeWait 查它排队的情况。
+func WatchCompute(ctx context.Context) (context.Context, *ComputeWait) {
+	w := &ComputeWait{since: time.Now()}
+	return context.WithValue(ctx, computeWaitKey{}, w), w
+}
+
+// Watch 改为看着 t；一次请求里先后排几次队时，看最近的一次。
+func (w *ComputeWait) Watch(t *ComputeTask) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.task = t
+}
+
+// Queued 在还没轮到时返回前面在算什么、已经等了多久；没有在排队时 behind 为空。
+func (w *ComputeWait) Queued() (behind string, waited time.Duration) {
+	w.mu.Lock()
+	t := w.task
+	w.mu.Unlock()
+	if t == nil {
+		return "", 0
+	}
+	queued, behind := t.Queued()
+	if !queued {
+		return "", 0
+	}
+	return behind, time.Since(w.since)
 }
 
 // Run 排到名额后执行 fn，返回后让出名额。后台任务被打断时重新排队、从头再算；ctx 取消时放弃排队或中断计算。

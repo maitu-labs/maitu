@@ -132,7 +132,7 @@ export default function ConditionBacktest({ filter, ready, disabledReason, total
   } else if (view.k === 'loading') {
     body = <span className="text-[var(--ink-2)]" role="status">{view.text}</span>
   } else if (job && (job.state === 'queued' || job.state === 'running')) {
-    body = <span className="text-[var(--ink-2)]" role="status">{backtestProgressText(job.state, job.position, job.elapsedMs, job.estimateSec)}</span>
+    body = <span className="text-[var(--ink-2)]" role="status">{backtestProgressText(job.state, job.position, job.elapsedMs, job.estimateSec, job.queuedBehind)}</span>
   } else if (job?.state === 'failed') {
     body = <><span className="text-[var(--ink-2)]">{job.error}</span>{retry}</>
   } else if (r && !r.usable) {

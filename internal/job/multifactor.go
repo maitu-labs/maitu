@@ -23,7 +23,11 @@ func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.Multi
 
 // multiFactorTask 是多因子类计算的排队任务；ctx 带 BackgroundCompute 标记时按后台任务排。
 func multiFactorTask(ctx context.Context, label string) *ComputeTask {
-	return &ComputeTask{gate: heavyGate, label: label, background: isBackgroundCompute(ctx)}
+	t := &ComputeTask{gate: heavyGate, label: label, background: isBackgroundCompute(ctx)}
+	if w, ok := ctx.Value(computeWaitKey{}).(*ComputeWait); ok {
+		w.Watch(t)
+	}
+	return t
 }
 
 // preparePresetScreens 在回测之前，把预设回测各决策日的筛选结果逐期算好并落库。这一步最慢，每一期单独排一次队：

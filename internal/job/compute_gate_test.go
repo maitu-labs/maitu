@@ -225,3 +225,44 @@ func TestRunMultiFactorBacktestValidatesBeforeQueueing(t *testing.T) {
 	finish()
 	recv(t, done, "结束")
 }
+
+// 多因子回测排队时能查到前面在算什么、等了多久；取消以后不再算排队。
+func TestWatchComputeReportsQueue(t *testing.T) {
+	prev := heavyGate
+	heavyGate = &computeGate{}
+	t.Cleanup(func() { heavyGate = prev })
+	in, finish, done := hold(t, testTask(heavyGate, "因子研究", false))
+	recv(t, in, "占住名额")
+	ctx, wait := WatchCompute(context.Background())
+	if behind, _ := wait.Queued(); behind != "" {
+		t.Fatalf("还没提交时不算排队：%q", behind)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	got := make(chan error, 1)
+	go func() {
+		_, err := (&Runner{}).RunMultiFactorBacktest(ctx, backtest.MultiFactorSpec{From: "2024-01-01", Weights: map[string]float64{"value": 1}, Rebalance: "monthly", TopN: 10, Weighting: "equal"})
+		got <- err
+	}()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if behind, waited := wait.Queued(); behind == "因子研究" && waited > 0 {
+			break
+		}
+		select {
+		case err := <-got:
+			t.Fatalf("应在排队，却结束了：%v", err)
+		default:
+		}
+		if time.Now().After(end) {
+			t.Fatal("查不到排队情况")
+		}
+	}
+	cancel()
+	if err := recv(t, got, "取消后退出"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消应立即放弃，得到 %v", err)
+	}
+	finish()
+	recv(t, done, "结束")
+	if behind, _ := wait.Queued(); behind != "" {
+		t.Fatalf("名额空了就不算排队：%q", behind)
+	}
+}
