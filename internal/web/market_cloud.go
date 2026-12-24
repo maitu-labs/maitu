@@ -28,7 +28,7 @@ import (
 //     没有主行业的股票、推不出一级的二级行业都归“其他”，保证只数与涨跌家数对得上；
 //   - 行业涨跌：全市场范围优先用通达信板块指数（二级类型 0、一级类型 7），取不到或非全市场范围时
 //     用所示成分按流通市值加权（est=true）；
-//   - 结果按（快照时间、板块版本、指数名单版本、范围、面积口径）缓存成 JSON 与 gzip 字节，同一轮扫描内重复请求不再计算。
+//   - 结果按（快照版本、板块版本、指数名单版本、范围、面积口径）缓存成 JSON 与 gzip 字节，同一轮扫描内重复请求不再计算。
 
 const (
 	cloudOther     = "other" // “其他”分组的代码
@@ -343,7 +343,7 @@ type cloudState struct {
 	l1Names  map[string]string
 	l2Names  map[string]string
 	l2Level  map[string]int // 行业代码 → 层级（sector 接口校验）
-	namesAt  time.Time      // names 对应的快照时间
+	namesFor string         // names 对应的快照版本（HomeMarketSnapshot.Version）
 	names    map[string]string
 	payloads map[string]*cloudPayload
 	syncer   *job.IndexMemberSyncer
@@ -407,7 +407,7 @@ func (s *Server) cloudIndustry(ctx context.Context, cs *cloudState) (map[string]
 // cloudNames 每轮快照批量查一次全部名称（缺名的交给后台补名）。
 func (s *Server) cloudNames(ctx context.Context, cs *cloudState, snap *job.HomeMarketSnapshot) map[string]string {
 	cs.mu.Lock()
-	if cs.names != nil && cs.namesAt.Equal(snap.AsOf) {
+	if cs.names != nil && cs.namesFor == snap.Version() {
 		n := cs.names
 		cs.mu.Unlock()
 		return n
@@ -424,7 +424,7 @@ func (s *Server) cloudNames(ctx context.Context, cs *cloudState, snap *job.HomeM
 		names[strings.TrimPrefix(k, prefix)] = v
 	}
 	cs.mu.Lock()
-	cs.names, cs.namesAt = names, snap.AsOf
+	cs.names, cs.namesFor = names, snap.Version()
 	cs.mu.Unlock()
 	return names
 }
@@ -592,8 +592,9 @@ func (s *Server) marketCloud(w http.ResponseWriter, r *http.Request) {
 	keepers, views, idxStamp := s.cloudKeepers(ctx, mine)
 	cacheKey := ""
 	if scopeKey != "mine" {
+		// 第一段是快照版本：补算名称与市值后行情时间不变，也要换新键；writeCloudJSON 按这一段清掉旧结果。
 		// 缓存的整包里有左栏范围列表（含“自选与持仓”），自选变了要换新键。
-		cacheKey = strings.Join([]string{snap.AsOf.Format(time.RFC3339Nano), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades), strconv.Itoa(top), codeSetStamp(mine)}, "|")
+		cacheKey = strings.Join([]string{snap.Version(), cs.stampValue(), idxStamp, scopeKey, size, fmt.Sprint(st.LastError != "", st.NoTrades), strconv.Itoa(top), codeSetStamp(mine)}, "|")
 		if p := cs.payload(cacheKey); p != nil {
 			writeCloudPayload(w, r, p)
 			return
