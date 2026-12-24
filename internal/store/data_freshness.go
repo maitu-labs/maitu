@@ -21,9 +21,11 @@ func (s *Store) FreshStockCoverage(ctx context.Context, expected string) (FreshS
 	err := s.db.QueryRowContext(ctx, `SELECT max(last_date), count(*),count(NULLIF(last_date,0)),
 		coalesce(sum(CASE WHEN last_date>=? THEN 1 ELSE 0 END),0) FROM stock_list WHERE kind='stock' AND delisted=0`, dateInt(expected)).
 		Scan(&date, &out.Total, &out.Covered, &out.Current)
-	if date.Valid && date.Int64 > 0 {
-		out.Latest = intDate(int(date.Int64))
+	if err != nil || !date.Valid || date.Int64 <= 0 {
+		return out, err
 	}
+	day, err := s.marketCutoff(ctx, int(date.Int64))
+	out.Latest = intDate(day)
 	return out, err
 }
 

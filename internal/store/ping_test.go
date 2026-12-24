@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -76,5 +79,56 @@ func TestPingTimeoutIsBusy(t *testing.T) {
 	}
 	if err := s.Ping(context.Background()); err == nil {
 		t.Error("连接已关闭时应报错")
+	}
+}
+
+// stuckPool 是一个连接池：没占满，但 Ping 一直等到超时才返回 err，模拟机器很忙。
+type stuckPool struct{ err error }
+
+func (p stuckPool) Connect(context.Context) (driver.Conn, error) { return stuckConn(p), nil }
+func (p stuckPool) Driver() driver.Driver                        { return nil }
+
+type stuckConn stuckPool
+
+func (stuckConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("用不到") }
+func (stuckConn) Begin() (driver.Tx, error)           { return nil, errors.New("用不到") }
+func (stuckConn) Close() error                        { return nil }
+func (c stuckConn) Ping(ctx context.Context) error {
+	<-ctx.Done()
+	return c.err
+}
+
+// 机器很忙：mt.db 的连接池没占满，但探测等到超时。文件是好的就算正常，不管驱动返回的是超时还是“被打断”。
+// 文件坏了、或连接池已关闭时照样报错。
+func TestPingStuckSQLitePool(t *testing.T) {
+	ctx := context.Background()
+	for _, stuck := range []error{context.DeadlineExceeded, errors.New("interrupted (9)")} {
+		s := openTemp(t)
+		db, path := s.db, s.path
+		s.db = sql.OpenDB(stuckPool{stuck})
+		if err := s.Ping(ctx); err != nil {
+			t.Errorf("忙不等于坏（驱动返回 %v）：%v", stuck, err)
+		}
+		s.path = path + ".none"
+		if err := s.Ping(ctx); err == nil {
+			t.Error("忙的时候文件不在，仍应报错")
+		}
+		s.path = path
+		s.db.Close()
+		if err := s.Ping(ctx); err == nil {
+			t.Error("mt.db 的连接池已关闭时应报错")
+		}
+		s.db = db
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := s.Ping(canceled); !errors.Is(err, context.Canceled) {
+			t.Errorf("上层请求已取消，应返回取消，得到 %v", err)
+		}
+	}
+	// DuckDB 与内存库的探测不变：没占满却超时，仍算错误。
+	pool := sql.OpenDB(stuckPool{context.DeadlineExceeded})
+	defer pool.Close()
+	if err := pingPool(ctx, pool, 10*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("没占满却超时应报错，得到 %v", err)
 	}
 }

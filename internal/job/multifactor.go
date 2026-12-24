@@ -33,7 +33,7 @@ func multiFactorTask(ctx context.Context, label string) *ComputeTask {
 // preparePresetScreens 在回测之前，把预设回测各决策日的筛选结果逐期算好并落库。这一步最慢，每一期单独排一次队：
 // 小内存容器里不和别的计算叠着占内存，用户点了什么就让路，算好的期数留着。返回这次算出（或已经有）的期数与总期数；同一期重复调用直接用库里的结果。
 func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFactorSpec) (done, total int, err error) {
-	cal, bench, err := r.multiFactorCalendar(ctx)
+	cal, bench, err := r.multiFactorBacktestCalendar(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -59,7 +59,7 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 	}
 	var out backtest.MultiFactorResult
 	err := multiFactorTask(ctx, "多因子回测").Run(ctx, func(ctx context.Context) error {
-		cal, bench, err := r.multiFactorCalendar(ctx)
+		cal, bench, err := r.multiFactorBacktestCalendar(ctx)
 		if err != nil {
 			return err
 		}
@@ -84,6 +84,23 @@ func (r *Runner) multiFactorCalendar(ctx context.Context) ([]string, map[string]
 	for _, p := range points {
 		cal = append(cal, p.Date)
 		bench[p.Date] = p.Value
+	}
+	return cal, bench, nil
+}
+
+// multiFactorBacktestCalendar 是回测用的交易日历：只到全市场日线够数的那一天。指数当天的点位先到、股票还没同步完时，
+// 按当天那几只选股会把整期换错。
+func (r *Runner) multiFactorBacktestCalendar(ctx context.Context) ([]string, map[string]float64, error) {
+	cal, bench, err := r.multiFactorCalendar(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	full, err := r.store.FullMarketDay(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if full != "" {
+		cal = slices.DeleteFunc(cal, func(d string) bool { return d > full })
 	}
 	return cal, bench, nil
 }
@@ -169,6 +186,12 @@ func (r *Runner) mfTarget(ctx context.Context, spec backtest.MultiFactorSpec, no
 	}
 	if date == "" {
 		return strategyTarget{}, nil, 0, errors.New("本地还没有已收盘的交易日")
+	}
+	// 要下单的不退回上一天：当天日线不够数时直接说明，免得按只到了几只的截面换仓。
+	if full, err := r.store.FullMarketDay(ctx); err != nil {
+		return strategyTarget{}, nil, 0, err
+	} else if full != "" && full < date {
+		return strategyTarget{}, nil, 0, fmt.Errorf("%s 的全市场日线还没同步完（完整的到 %s），同步做完后再试", date, full)
 	}
 	// 与回测同一入口：方案带选股筛选条件时，按最新截面同口径过滤股票池
 	cross, err := backtest.MultiFactorCross(ctx, r.store.MultiFactorSource(date, date), spec, date)

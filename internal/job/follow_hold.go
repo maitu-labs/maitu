@@ -150,6 +150,14 @@ func (r *Runner) followGap(ctx context.Context, def StrategyDef, day string) (da
 				last = max(last, c.Last)
 			}
 		}
+		// 广度只要求过半，调仓截面要全市场够数（见 store.FullMarketDay）；不够时同样先等，不然 mfTarget 报错后这一期就漏了。
+		full, err := r.store.FullMarketDay(ctx)
+		if err != nil {
+			return dataGap{}, err
+		}
+		if full != "" && (last == "" || full < last) {
+			last = full
+		}
 		if last != "" && last < day { // 从没算过广度的库不判断
 			return dataGap{Text: "全市场日线没到齐", Long: longGap([]string{"全市场日线"}, []int{tradingDaysAfter(last, day)}), Bars: true}, nil
 		}

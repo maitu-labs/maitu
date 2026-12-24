@@ -47,8 +47,12 @@ const (
 	breadthMaxNeed     = 4000
 )
 
+func breadthNeed(listed int) int {
+	return max(breadthMinStocks, min(breadthMaxNeed, int(float64(listed)*breadthMinCoverage+0.999)))
+}
+
 func breadthSufficiency(compared, listed int) Sufficiency {
-	need := max(breadthMinStocks, min(breadthMaxNeed, int(float64(listed)*breadthMinCoverage+0.999)))
+	need := breadthNeed(listed)
 	if compared >= need {
 		return Enough()
 	}

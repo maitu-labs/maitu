@@ -35,8 +35,8 @@ func (s *Store) Ping(ctx context.Context) error {
 		wg.Go(func() {
 			var err error
 			if d.sqlite && !isMemoryPath(d.path) {
-				// 先看连接池有没有关掉（关了立刻报错；忙就不等），再用独立的连接读文件。
-				if err = pingPool(ctx, d.db, 50*time.Millisecond); err == nil {
+				// 先看连接池有没有关掉，再用独立的连接读文件。
+				if err = poolClosed(ctx, d.db); err == nil {
 					err = pingSQLiteFile(ctx, d.path, pingTimeout)
 				}
 			} else {
@@ -90,6 +90,21 @@ func readSQLiteSchema(ctx context.Context, path string) error {
 	return err
 }
 
+// poolClosed 在连接池已经关闭时返回错误，不等连接、也不执行语句：机器再忙也不会超时，不会把忙误报成坏。
+// 做法是用一个已取消的 ctx 去 Ping：database/sql 先看池子关没关，再看 ctx，没关就只返回“已取消”。
+func poolClosed(ctx context.Context, db *sql.DB) error {
+	if err := ctx.Err(); err != nil {
+		return err // 上层请求自己取消或到点了
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := db.PingContext(canceled); !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
+}
+
+// pingPool 探测 DuckDB 与内存库：连接池占满算忙；没占满却超时算错误。
 func pingPool(ctx context.Context, db *sql.DB, wait time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()

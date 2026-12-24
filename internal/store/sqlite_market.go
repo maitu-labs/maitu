@@ -297,7 +297,7 @@ func (c *sqliteScan) multEvents(ctx context.Context, from, to int, add func(code
 }
 
 // breadth 计算市场广度的逐只统计，口径见 MarketBreadthDetail 里的 SQL。
-func (c *sqliteScan) breadth(ctx context.Context, cutoff int, themes []string) ([]breadthRow, error) {
+func (c *sqliteScan) breadth(ctx context.Context, market, cutoff int, themes []string) ([]breadthRow, error) {
 	all, err := c.codes(ctx, "stock_bar")
 	if err != nil {
 		return nil, err
@@ -311,7 +311,7 @@ func (c *sqliteScan) breadth(ctx context.Context, cutoff int, themes []string) (
 			return nil, err
 		}
 		return func(i int, code string) error {
-			if err := st[0].QueryRowContext(ctx, code, cutoff).Scan(&lastDay[i]); err != nil && err != sql.ErrNoRows {
+			if err := st[0].QueryRowContext(ctx, code, market).Scan(&lastDay[i]); err != nil && err != sql.ErrNoRows {
 				return err
 			}
 			return nil

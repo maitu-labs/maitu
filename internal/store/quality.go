@@ -66,13 +66,20 @@ func (s *Store) StockDates(ctx context.Context, kind, from string) (map[string][
 	return out, rows.Err()
 }
 
+// KindLastDate 返回这一类证券的日线到哪天；股票按全市场够数的那一天算（见 fullMarketDay）。
 func (s *Store) KindLastDate(ctx context.Context, kind string) (string, error) {
 	var last sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT MAX(last_date) FROM stock_list WHERE kind=?`, kind).Scan(&last)
 	if err != nil || !last.Valid {
 		return "", err
 	}
-	return intDate(int(last.Int64)), nil
+	day := int(last.Int64)
+	if kind == ds.KindStock {
+		if day, err = s.marketCutoff(ctx, day); err != nil {
+			return "", err
+		}
+	}
+	return intDate(day), nil
 }
 
 func (s *Store) SaveJSON(ctx context.Context, key string, v any) error {
