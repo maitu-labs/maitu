@@ -75,11 +75,19 @@ func (p *Process) CheckHealth(ctx context.Context) (HealthState, bool) {
 	if p.disabled {
 		return p.LastHealth(), false
 	}
-	worker := p.tryBorrowRunning()
-	if worker == nil {
-		return p.LastHealth(), false
+	worker, roundTrip := p.workers[0], (func(context.Context, string, any, any) error)(nil)
+	if p.mux != nil {
+		if !p.mux.running() {
+			return p.LastHealth(), false
+		}
+		roundTrip = p.mux.call
+	} else {
+		if worker = p.tryBorrowRunning(); worker == nil {
+			return p.LastHealth(), false
+		}
+		defer p.release(worker)
+		roundTrip = worker.roundTrip
 	}
-	defer p.release(worker)
 	p.infoMu.Lock()
 	pid := worker.pid
 	live := map[int]bool{}
@@ -91,7 +99,7 @@ func (p *Process) CheckHealth(ctx context.Context) (HealthState, bool) {
 	p.infoMu.Unlock()
 
 	var rep HealthReport
-	err := worker.roundTrip(ctx, "health.check", map[string]any{}, &rep)
+	err := roundTrip(ctx, "health.check", map[string]any{}, &rep)
 	var re *rpcError
 	if err == nil || errors.As(err, &re) {
 		p.clearLastError() // 进程能正常应答 health.check：之前的进程级错误已恢复（v5 终审 P1-1）
