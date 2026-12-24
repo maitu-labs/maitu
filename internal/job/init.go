@@ -240,10 +240,19 @@ func (in *Initializer) Needed(ctx context.Context) bool {
 
 // Filling 报告首次初始化正在进行、并且 key 这一阶段还没做完。只看内存里的状态，不像 Status 那样查库，可以每次请求都问。
 func (in *Initializer) Filling(ctx context.Context, key string) bool {
+	return in.unfinished(ctx, key, InitRunning)
+}
+
+// Unfinished 同 Filling，但暂停也算：用户点“继续”就会接着做。
+func (in *Initializer) Unfinished(ctx context.Context, key string) bool {
+	return in.unfinished(ctx, key, InitRunning, InitPaused)
+}
+
+func (in *Initializer) unfinished(ctx context.Context, key string, states ...string) bool {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	in.load(ctx)
-	return in.status.State == InitRunning && slices.ContainsFunc(in.status.Phases, func(p InitPhase) bool {
+	return slices.Contains(states, in.status.State) && slices.ContainsFunc(in.status.Phases, func(p InitPhase) bool {
 		return p.Key == key && (p.State == PhasePending || p.State == PhaseRunning || p.State == PhasePartial)
 	})
 }

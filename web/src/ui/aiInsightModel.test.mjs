@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
-import { factValue, fallbackNote, formatCount, formatMoney, formatSigned, insightBadge, insightTitle, shouldPoll, shortTime, splitCites } from './aiInsightModel.ts'
+import { factValue, fallbackNote, formatCount, formatMoney, formatSigned, insightBadge, insightTitle, shouldPoll, shouldReloadEmpty, shortTime, splitCites } from './aiInsightModel.ts'
 
 const { AIInsightView } = await import('./AIInsight.tsx')
 
@@ -131,4 +131,13 @@ test('cards whose title says “AI” also give a rule-mode title', () => {
       if (/title="[^"]*AI/.test(m[0])) assert.match(m[0], /ruleTitle="[^"]*"/, `${file}: ${m[0]}`)
     }
   }
+})
+
+test('卡片写着“数据没准备好”时，页面数据一到就重新取一次；已有内容时不跟着刷新', () => {
+  const empty = { empty: true }
+  assert.equal(shouldReloadEmpty(empty, '', '2026-12-24T21:44:00+08:00'), true, '云图画出来了，一句话还停在旧进度')
+  assert.equal(shouldReloadEmpty(empty, '2026-12-24T21:44:00+08:00', '2026-12-24T21:44:00+08:00'), false, '同一份数据取过了，不反复取')
+  assert.equal(shouldReloadEmpty(empty, '', ''), false, '页面数据也还没到')
+  assert.equal(shouldReloadEmpty({ empty: false }, '', 'x'), false, '盘中每分钟换一次数据，不能每次都去要解读')
+  assert.equal(shouldReloadEmpty(null, '', 'x'), false, '第一次还没取回来')
 })

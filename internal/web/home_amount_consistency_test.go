@@ -146,8 +146,27 @@ func TestHomeAmountDataDayBeforeOpen(t *testing.T) {
 		if a.DataDay != c.dataDay || a.Final != c.final || a.Today != 1.36e12 {
 			t.Errorf("%s：%+v，数据日应为 %s、全天=%v", c.name, a, c.dataDay, c.final)
 		}
-		if _, ok := a.Change(); ok && scanBeforeOpen(snap) {
-			t.Errorf("%s：开盘前不比放量缩量", c.name)
+	}
+}
+
+// v1.0.0 验收：零点后重启、补扫了一轮，行情还是上一交易日的，成交额仍和它的上一交易日比，不能因为过了零点就没了。
+func TestHomeAmountComparesAfterMidnightRescan(t *testing.T) {
+	srv, _, _ := newTestServerWithStore(t)
+	pts := func(total float64) []job.AmountPoint {
+		return []job.AmountPoint{{Minute: 10 * 60, Amount: total / 3}, {Minute: 15 * 60, Amount: total}}
+	}
+	srv.home.market.SeedAmountCurves("2026-12-24", pts(1.2e12), "2026-12-23", pts(1.3128e12))
+	snap := func(asOf time.Time) *job.HomeMarketSnapshot {
+		srv.now = func() time.Time { return asOf }
+		return &job.HomeMarketSnapshot{AsOf: asOf, Day: asOf.Format(time.DateOnly), QuoteDay: "2026-12-24", Breadth: job.HomeBreadth{AmountSH: 5e11, AmountSZ: 7e11}}
+	}
+	for _, asOf := range []time.Time{at("2026-12-24", 21, 32), at("2026-12-25", 0, 20), at("2026-12-25", 9, 10)} {
+		a := srv.homeAmountFor(snap(asOf))
+		if !a.Final || a.Comparable || a.DataDay != "2026-12-24" || a.PrevDay != "2026-12-23" || a.PrevTotal != 1.3128e12 {
+			t.Errorf("%s：%+v", asOf.Format(time.DateTime), a)
+		}
+		if cmp := srv.cloudAmountCompare(snap(asOf)); cmp["final"] != true || cmp["prevTotal"] != 1.3128e12 {
+			t.Errorf("%s 云图：%v", asOf.Format(time.DateTime), cmp)
 		}
 	}
 }
