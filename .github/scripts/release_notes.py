@@ -5,7 +5,8 @@
       [--changelog CHANGELOG.md] [--readme README.md]
 
 - 正式版必须有自己的“## [1.2.3]”一段，且标题里不能还写着“待发布”；
-- 预发布（v1.2.3-rc.1）没有自己的一段时，用 1.2.3 那段。
+- 预发布（v1.2.3-rc.1）没有自己的一段时，用 1.2.3 那段；
+- CHANGELOG 里的相对链接在 Release 页面点不开，换成指向这个版本 tag 的完整地址。
 """
 import argparse
 import re
@@ -40,20 +41,36 @@ def changelog_body(changelog, tag):
     return body
 
 
+def absolute_links(text, repo_url, tag):
+    """把 Markdown 里的相对链接换成 <repo_url>/blob/<tag>/…；完整地址、页内锚点和代码不动。"""
+
+    def link(m):
+        if m.group("code"):
+            return m.group(0)
+        target = m.group("target")
+        if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|//|#", target):
+            return m.group(0)
+        path = target.removeprefix("./").lstrip("/")
+        return f"]({repo_url}/blob/{tag}/{path}"
+
+    return re.sub(r"(?P<code>```.*?```|`[^`\n]+`)|\]\((?P<target>[^)\s]+)", link, text, flags=re.S)
+
+
 def render(changelog, readme, tag, image, commit, build_date):
     parts = []
     if "-" in tag:
         parts.append("> 这是预发布版本，供试用和验证，`:latest` 和 `:latest-duckdb` 不会指向它。\n")
-    parts.append(changelog_body(changelog, tag) + "\n")
+    repo_url = "https://github.com/" + image.split("/", 1)[1]  # 镜像名就是仓库名：ghcr.io/<owner>/<repo>
+    parts.append(absolute_links(changelog_body(changelog, tag), repo_url, tag) + "\n")
     run = quickstart.with_image(quickstart.extract(readme), f"{image}:{tag}")
     parts.append(
         "## 安装\n\n"
         "Docker（linux/amd64、linux/arm64）。只允许本机访问，最后一行打印初始化令牌，"
         "打开 <http://127.0.0.1:8080> 填上令牌、设置口令：\n\n"
         f"```bash\n{run.rstrip()}\n```\n\n"
-        f"全市场数据多、常跑回测和多因子的，可以用 DuckDB 版，镜像换成 `{image}:{tag}-duckdb`。"
-        "两种的数据文件不能直接互换：普通版换到 DuckDB 版会自动转换，但可能要几个小时；"
-        "DuckDB 版不能换回普通版。\n\n"
+        f"经常跑回测和因子研究、想更快的，可以用 DuckDB 版（内存 4 GB），镜像换成 `{image}:{tag}-duckdb`。"
+        "两种的数据文件不能直接互换：普通版换到 DuckDB 版，第一次启动会自动转换，全市场数据通常几分钟到十几分钟；"
+        "DuckDB 版不能直接换回普通版。\n\n"
         "已经在用旧版本的，先看 README 的“升级与备份”。\n\n"
         "单文件程序：下方附件有 Linux（amd64、arm64）、Windows（amd64）、macOS（arm64），"
         "都是普通版，用 `SHA256SUMS.txt` 核对。压缩包和两种镜像（`/usr/share/doc/maitu/`）里都附有 "

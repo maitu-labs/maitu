@@ -7,7 +7,7 @@ import { formatDuration, initPhasePercent, initVisible } from './initModel.ts'
 /** 全市场个股日线回填：因子研究、市场广度、选股样本池都依赖它。 */
 export const FULL_MARKET_BACKFILL = {
   remedy: '回填全市场个股日线（后台运行，可以离开本页；完成后回到这里自动用新数据计算）',
-  eta: '首次要几个小时（全市场约 5000 只个股逐只拉取），之后每天收盘后增量更新几分钟',
+  eta: '首次要几十分钟到几小时，看网络快慢（全市场约 5000 只个股逐只拉取），之后每天收盘后增量更新几分钟',
 } as const
 
 /** 首次初始化期间“怎么补、预计多久、按钮”换成的说法。 */

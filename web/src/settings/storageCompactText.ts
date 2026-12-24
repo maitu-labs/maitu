@@ -14,7 +14,7 @@ const duration = (ms: number) => ms >= 60_000 ? `${Math.floor(ms / 60_000)} 分 
 export function compactSummary(st: StorageCompact | null, now = Date.now()): { text: string; failed: boolean } | null {
   if (st?.state === 'running') {
     const used = st.startedAt ? now - Date.parse(st.startedAt) : 0
-    return { failed: false, text: `正在后台整理${used >= 5000 ? `，已用 ${duration(used)}` : ''}。数据多时要十几分钟，页面照常能看，新行情等整理完再写入。` }
+    return { failed: false, text: `正在后台整理${used >= 5000 ? `，已用 ${duration(used)}` : ''}。数据多时要十几分钟到半小时（看机器忙不忙），页面照常能看，新行情等整理完再写入。` }
   }
   if (st?.state === 'failed') return { failed: true, text: st.error || '整理没有做完，数据没有丢，可以再试一次。' }
   if (st?.state !== 'done' || !st.report) return null
