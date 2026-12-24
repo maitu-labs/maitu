@@ -261,14 +261,7 @@ func (s *Server) homeMarket(w http.ResponseWriter, r *http.Request) {
 	if st.Snapshot == nil {
 		s.home.market.Kick()
 		payload["sufficient"] = false
-		reason := "正在扫描全市场行情（约 1 分钟），扫完就显示涨跌家数和成交额"
-		if st.NoTrades {
-			reason = "今天还没有成交，集合竞价撮合（9:25）后显示涨跌家数和成交额"
-		}
-		if st.LastError != "" {
-			reason = "全市场行情暂时取不到（通达信排序行情），稍后自动重试"
-		}
-		payload["reason"] = reason
+		payload["reason"] = noSnapshotReason(st, "显示涨跌家数和成交额")
 		if st.LastError != "" {
 			payload["detail"] = st.LastError
 		}
@@ -386,4 +379,16 @@ func (c *prevAmountCache) invalidate() {
 	c.mu.Lock()
 	c.day = ""
 	c.mu.Unlock()
+}
+
+// noSnapshotReason 说明为什么还没有全市场快照（市场带、云图、行业热力、云图一句话共用）；then 是有了之后会怎样，如“画出云图”。
+// 开盘前重启时没有上一轮数据，扫到的全是零成交：要写等 9:25，不能写“约 1 分钟”。
+func noSnapshotReason(st job.HomeMarketStatus, then string) string {
+	switch {
+	case st.LastError != "":
+		return "全市场行情暂时取不到（通达信排序行情），稍后自动重试"
+	case st.NoTrades:
+		return "今天还没有成交，集合竞价撮合（9:25）后" + then
+	}
+	return "正在扫描全市场行情（约 1 分钟），扫完就" + then
 }

@@ -43,12 +43,12 @@ const MARKET_TAG = (kind: string, code: string) => {
 }
 
 /** 价格旁的状态（自己每 0.5 秒刷新“N 秒前”，不带动整个报价头重绘）。 */
-const QuoteStatus = memo(function QuoteStatus({ snap, realtime }: { snap: QuoteSnap | undefined; realtime: boolean }) {
+const QuoteStatus = memo(function QuoteStatus({ snap, realtime, closeDay }: { snap: QuoteSnap | undefined; realtime: boolean; closeDay?: string }) {
   const now = useNow(500)
   const stream = useStreamStatus()
   const { status: market } = useMarketStatus()
   if (!realtime) return <span className="qstatus" data-tone="closed" data-ux-block="quote-status"><span className="dot" />没有盘中实时行情，显示最近收盘</span>
-  const view = statusView(snap, stream, now, shanghaiToday(), market)
+  const view = statusView(snap, stream, now, shanghaiToday(), market, closeDay)
   return (
     <span className="qstatus" data-tone={view.tone} data-ux-block="quote-status" title={[view.text, view.detail].filter(Boolean).join(' · ')} role="status">
       <span className="dot" aria-hidden />{view.text}{view.detail && view.tone !== 'live' ? <span className="sub">· {view.detail}</span> : null}
@@ -143,7 +143,7 @@ export function QuoteHeader({ sec, snap, realtime, extra, extraPending = false, 
             {change !== null && pct !== null && (
               <span className={`qchg ${tone}`}>{change > 0 ? '▲' : change < 0 ? '▼' : ''} {sign(change)}{Math.abs(change).toFixed(d)} {sign(pct)}{Math.abs(pct * 100).toFixed(2)}%</span>
             )}
-            <QuoteStatus snap={snap} realtime={realtime} />
+            <QuoteStatus snap={snap} realtime={realtime} closeDay={extra.lastClose?.date} />
           </div>
         </div>
         {sec.kind !== 'index' && <div className="qhead-act">

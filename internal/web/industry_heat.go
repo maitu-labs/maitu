@@ -164,10 +164,7 @@ func (s *Server) industryHeat(w http.ResponseWriter, r *http.Request) {
 	if st.Snapshot == nil {
 		s.home.market.Kick()
 		payload["available"] = false
-		payload["reason"] = "正在扫描全市场行情（约 1 分钟），扫完就画出行业热力"
-		if st.LastError != "" {
-			payload["reason"] = "全市场行情暂时取不到（通达信排序行情），稍后自动重试"
-		}
+		payload["reason"] = noSnapshotReason(st, "画出行业热力")
 		writeJSON(w, http.StatusOK, payload)
 		return
 	}
