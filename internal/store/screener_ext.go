@@ -97,21 +97,8 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 	}
 	asOfInt := dateInt(asOf)
 	horizons := []int{20, 60, 120}
-	calendar := make([]int, 0, 120)
-	calRows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT d FROM stock_bar WHERE d > ? ORDER BY d LIMIT 120`, asOfInt)
+	calendar, err := s.barDaysAfter(ctx, asOfInt, 120)
 	if err != nil {
-		return nil, err
-	}
-	for calRows.Next() {
-		var d int
-		if err := calRows.Scan(&d); err != nil {
-			calRows.Close()
-			return nil, err
-		}
-		calendar = append(calendar, d)
-	}
-	calRows.Close()
-	if err := calRows.Err(); err != nil {
 		return nil, err
 	}
 	targets := make([]int, len(horizons)) // 0 表示该期限尚未走完
@@ -284,6 +271,31 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 			summarize(120, rets[2], benchAt(2)),
 		},
 	}, nil
+}
+
+// barDaysAfter 返回 after 之后全市场有日线的前 limit 个交易日。
+func (s *Store) barDaysAfter(ctx context.Context, after, limit int) ([]int, error) {
+	if !duckDialect() {
+		return s.sqliteScan().daysAfter(ctx, after, limit)
+	}
+	return s.barDaysAfterSQL(ctx, after, limit)
+}
+
+func (s *Store) barDaysAfterSQL(ctx context.Context, after, limit int) ([]int, error) {
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT d FROM stock_bar WHERE d > ? ORDER BY d LIMIT ?`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]int, 0, limit)
+	for rows.Next() {
+		var d int
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 // SectorETFRow 是基于本地场内 ETF 日线计算的行业/主题热度与趋势快照。

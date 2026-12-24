@@ -32,7 +32,7 @@ func (s *Store) SaveFundamentals(ctx context.Context, items []ds.Fundamental, no
 	}); err != nil {
 		return err
 	}
-	return s.bumpScreenerDataVersion(ctx)
+	return s.bumpScreenerDataVersion(ctx, 0)
 }
 
 // writeDuckBatch 在投研主库写锁与单事务内执行一批写入。
@@ -109,7 +109,7 @@ func (s *Store) SaveCashDividends(ctx context.Context, items []ds.CashDividend) 
 	}); err != nil {
 		return err
 	}
-	return s.bumpScreenerDataVersion(ctx)
+	return s.bumpScreenerDataVersion(ctx, 0)
 }
 
 // pendingDividendUpsertSQL 返回「未确认分红」批量写入语句的前后缀（中间由 bulkUpsert 填入 VALUES 元组）。

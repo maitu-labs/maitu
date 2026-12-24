@@ -10,6 +10,7 @@ import (
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 )
@@ -52,6 +53,30 @@ func acquireMultiFactorSlot(ctx context.Context, slots chan struct{}) (func(), e
 
 // RunMultiFactorBacktest 用本地数据运行多因子截面回测；交易日历与基准为沪深 300。小内存容器里同一时刻只跑一次（见 multiFactorSlots）。
 func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.MultiFactorSpec) (backtest.MultiFactorResult, error) {
+	return r.runMultiFactor(ctx, spec, nil)
+}
+
+// preparePresetScreens 在占用回测名额之前，把预设回测各决策日的筛选结果逐期算好并落库：这一步最慢，放在名额外面，
+// 小内存容器里用户自己的回测不用等它。返回这次算出（或已经有）的期数与总期数；同一期重复调用直接用库里的结果。
+func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFactorSpec) (done, total int, err error) {
+	cal, bench, err := r.multiFactorCalendar(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	days := backtest.DecisionDays(spec, cal, bench)
+	src := r.store.MultiFactorSource(spec.From, spec.To)
+	src.SaveScreens(presetScreenFilters())
+	for _, d := range days {
+		if _, err := src.ScreenCodes(ctx, d, *spec.Screen); err != nil {
+			return done, len(days), err
+		}
+		done++
+	}
+	return done, len(days), nil
+}
+
+// runMultiFactor 同 RunMultiFactorBacktest；saved 里的筛选条件逐期结果落库复用（见 store.SaveScreens）。
+func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSpec, saved []screen.Filter) (backtest.MultiFactorResult, error) {
 	if err := spec.Validate(); err != nil {
 		return backtest.MultiFactorResult{}, err
 	}
@@ -64,7 +89,9 @@ func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.Multi
 	if err != nil {
 		return backtest.MultiFactorResult{}, err
 	}
-	return backtest.RunMultiFactor(ctx, r.store.MultiFactorSource(spec.From, spec.To), spec, cal, bench)
+	src := r.store.MultiFactorSource(spec.From, spec.To)
+	src.SaveScreens(saved)
+	return backtest.RunMultiFactor(ctx, src, spec, cal, bench)
 }
 
 func (r *Runner) multiFactorCalendar(ctx context.Context) ([]string, map[string]float64, error) {

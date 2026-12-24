@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -188,7 +190,7 @@ func (s *Store) SaveFinFile(ctx context.Context, f ds.FinFile, reports []ds.FinR
 	if err != nil || len(funds) == 0 {
 		return err
 	}
-	return s.bumpScreenerDataVersion(ctx)
+	return s.bumpScreenerDataVersion(ctx, 0)
 }
 
 // finFundamentalRows 把财报摘要里的财务指标转成 stock_fundamental 行（来源 tdx）。公告日缺失时用法定披露截止日，
@@ -231,50 +233,53 @@ type ValuationTarget struct {
 
 // ValuationTargets 返回 from 之后有日线的股票（只含 A 股，不含场内基金）及其估值进度，按代码排序。
 func (s *Store) ValuationTargets(ctx context.Context, from string) ([]ValuationTarget, error) {
-	bars := map[string]int{}
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, MAX(b.d) FROM `+sqlByCode("stock_bar", "b")+` WHERE b.d >= ? GROUP BY b.code`, dateInt(from))
+	var bars, vals map[string]int
+	var err error
+	if duckDialect() {
+		if bars, err = s.lastBarDaysSQL(ctx, dateInt(from)); err == nil {
+			vals, err = s.lastValuationDaysSQL(ctx)
+		}
+	} else if bars, err = s.sqliteScan().lastBarDays(ctx, dateInt(from)); err == nil {
+		vals, err = s.sqliteScan().lastValuationDays(ctx, slices.Sorted(maps.Keys(bars)))
+	}
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var c string
-		var d int
-		if err := rows.Scan(&c, &d); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if ds.KindOf(c) == ds.KindStock {
-			bars[c] = d
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	vals := map[string]int{}
-	rows, err = s.duckRead.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_daily_ext WHERE total_mv IS NOT NULL GROUP BY code`)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var c string
-		var d int
-		if err := rows.Scan(&c, &d); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		vals[c] = d
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	maps.DeleteFunc(bars, func(code string, _ int) bool { return ds.KindOf(code) != ds.KindStock })
 	out := make([]ValuationTarget, 0, len(bars))
 	for c, d := range bars {
 		out = append(out, ValuationTarget{Code: c, LastBar: d, LastVal: vals[c]})
 	}
 	slices.SortFunc(out, func(a, b ValuationTarget) int { return strings.Compare(a.Code, b.Code) })
 	return out, nil
+}
+
+// lastValuationDaysSQL 返回每只证券最后一天有估值（总市值）的日期。
+func (s *Store) lastValuationDaysSQL(ctx context.Context) (map[string]int, error) {
+	return s.lastDaysSQL(ctx, `SELECT code, MAX(d) FROM stock_daily_ext WHERE total_mv IS NOT NULL GROUP BY code`)
+}
+
+// lastBarDaysSQL 返回 from（YYYYMMDD）起有日线的证券各自的最后一天。
+func (s *Store) lastBarDaysSQL(ctx context.Context, from int) (map[string]int, error) {
+	return s.lastDaysSQL(ctx, `SELECT code, MAX(d) FROM stock_bar WHERE d >= ? GROUP BY code`, from)
+}
+
+func (s *Store) lastDaysSQL(ctx context.Context, query string, args ...any) (map[string]int, error) {
+	rows, err := s.duckRead.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var c string
+		var d int
+		if err := rows.Scan(&c, &d); err != nil {
+			return nil, err
+		}
+		out[c] = d
+	}
+	return out, rows.Err()
 }
 
 // ValuationInputs 是一批股票的估值原料。
@@ -403,7 +408,15 @@ func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.R
 	if err != nil {
 		return 0, err
 	}
-	return updated, s.bumpScreenerDataVersion(ctx)
+	minDay := math.MaxInt
+	for _, v := range values {
+		if d, ok := v[1].(int); ok {
+			minDay = min(minDay, d)
+		} else {
+			minDay = 0
+		}
+	}
+	return updated, s.bumpScreenerDataVersion(ctx, minDay)
 }
 
 // ValuationCoverage 是某个交易日的估值覆盖：当天有日线的 A 股里，有总市值、有 PB、有 PE 的各多少只。

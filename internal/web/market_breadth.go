@@ -32,6 +32,7 @@ func (s *Server) invalidateMarketBreadth() {
 }
 
 func (s *Server) marketBreadthDetail(w http.ResponseWriter, r *http.Request) {
+	s.promoteWarmup()
 	result, err := s.loadMarketBreadth(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "本地市场广度计算失败")

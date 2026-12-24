@@ -574,3 +574,28 @@ func TestLiveTrackRecordTimingThirtyMaturedAgainstBase(t *testing.T) {
 		t.Fatalf("excess rewritten: %v", *got.AvgExcess)
 	}
 }
+
+// 一轮没算完：有进展就照常下一轮接着算，原地不动才拉长间隔，恢复进展后回到正常节奏。
+func TestPresetBacktestBackoff(t *testing.T) {
+	now := shAt("2026-12-10", "02:00")
+	tr := &TrackRecorder{}
+	for i, step := range []struct {
+		done int
+		wait time.Duration
+	}{{5, 0}, {20, 0}, {20, 30 * time.Minute}, {20, time.Hour}, {0, 2 * time.Hour}, {8, 0}, {8, 30 * time.Minute}} {
+		tr.backoff("garp", step.done, now)
+		want := time.Time{}
+		if step.wait > 0 {
+			want = now.Add(step.wait)
+		}
+		if !tr.retryAt.Equal(want) {
+			t.Errorf("第 %d 轮算到 %d 期：下次 %v，应为 %v", i, step.done, tr.retryAt, want)
+		}
+	}
+	for range 20 {
+		tr.backoff("garp", 0, now)
+	}
+	if d := tr.retryAt.Sub(now); d != 24*time.Hour {
+		t.Errorf("间隔上限 = %v", d)
+	}
+}

@@ -18,6 +18,9 @@ import (
 
 const AnalyticalEngine = "duckdb"
 
+// marketSchema 是新建行情库用的建表语句。
+func marketSchema() string { return duckSchema }
+
 // openAnalyticalReadPool：DuckDB 的连接池本来就能并发读，不另开只读池。
 func openAnalyticalReadPool(string) (*sql.DB, error) { return nil, nil }
 

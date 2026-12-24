@@ -60,6 +60,7 @@ type Store struct {
 	tick              *sql.DB    // DuckDB 高频盘口专用库（pm_book / pm_spot）
 	duckRead          *sql.DB    // 行情库读取：普通版（SQLite）的文件库是独立只读连接池，其余情况与 duck 相同
 	tickRead          *sql.DB    // 盘口库读取，同上
+	scans             *scanGate  // 普通版全市场扫描的名额（sqlite_scan.go）
 	duckWriteMu       sync.Mutex // 串行化投研主库写入事务
 	tickWriteMu       sync.Mutex // 独立串行化高频盘口库写入事务（不阻塞主库）
 	simOrdersMu       sync.Mutex // 模拟盘的风控快照与委托提交必须串行
@@ -127,6 +128,7 @@ func (st *Store) migrations() []migrationStep {
 		{"pmwhale", st.migratePMWhale},
 		{"stockwatch", st.migrateStockWatch},
 		{"screener-preset", st.migrateScreenerPresets},
+		{"preset-screen-step", st.migratePresetScreenSteps}, // 内置选股方案回测的逐期筛选结果，超时后接着算
 		{"custom-strategy", st.migrateCustomStrategy},
 		{"price-alerts", st.migrateAlerts},
 		{"composite-alerts", st.migrateCompositeAlerts},
@@ -204,7 +206,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		return nil, fmt.Errorf("open tick db (%s): %w", AnalyticalEngine, err)
 	}
 	st := &Store{db: db, readDB: db, duck: duck, tick: tick, duckRead: duck, tickRead: tick,
-		path: path, duckPath: duckPath, tickPath: tickPath}
+		scans: newScanGate(1), path: path, duckPath: duckPath, tickPath: tickPath}
 	closeAll := func() {
 		tick.Close()
 		duck.Close()
@@ -225,7 +227,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 		closeAll()
 		return nil, fmt.Errorf("记录数据结构升级开始: %w", err)
 	}
-	if _, err := duck.Exec(duckSchema); err != nil {
+	if _, err := duck.Exec(marketSchema()); err != nil {
 		closeAll()
 		return nil, fmt.Errorf("migrate analytical schema: %w", err)
 	}
@@ -260,7 +262,7 @@ func OpenWithTick(path, tickOverride string) (*Store, error) {
 	if duckRead != nil {
 		duckRead.SetMaxOpenConns(marketReadConns)
 		duckRead.SetMaxIdleConns(marketReadConns / 2)
-		st.duckRead = duckRead
+		st.duckRead, st.scans = duckRead, newScanGate(scanWorkers())
 	}
 	tickRead, err := openAnalyticalReadPool(tickPath)
 	if err != nil {

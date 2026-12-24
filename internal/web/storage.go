@@ -1,14 +1,20 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
 // storageState 返回三库冷热分层存储统计、高频盘口统计与本地 Parquet 快照列表。
@@ -25,6 +31,7 @@ func (s *Server) storageState(w http.ResponseWriter, r *http.Request) {
 		"engineStats":      stats,
 		"tickStats":        tickStats,
 		"migrationBackups": backups,
+		"compact":          s.compact.status(),
 	})
 }
 
@@ -45,19 +52,98 @@ func (s *Server) storageCleanupBackups(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, report)
 }
 
-// storageCompact 执行三库空间整理（SQLite VACUUM + DuckDB CHECKPOINT）。
-func (s *Server) storageCompact(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	rep, err := s.store.CompactStorage(ctx)
-	if err != nil {
-		writeInternal(w, http.StatusInternalServerError, err)
+// compactWait：整理超过这么久就先告诉页面“在后台继续”，不让请求一直挂着；结果由 GET /api/storage 的 compact 查询。
+var compactWait = 10 * time.Second
+
+// compactStatus 是最近一次“整理空间”的状态：正在做、做完了（report）、还是没做成（error，可以直接给用户看）。
+type compactStatus struct {
+	State      string               `json:"state"` // running | done | failed；程序启动后还没整理过为空
+	StartedAt  string               `json:"startedAt,omitempty"`
+	FinishedAt string               `json:"finishedAt,omitempty"`
+	Report     *store.CompactReport `json:"report,omitempty"`
+	Error      string               `json:"error,omitempty"`
+}
+
+type compactJob struct {
+	mu sync.Mutex
+	st compactStatus
+}
+
+func (c *compactJob) status() compactStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.st
+}
+
+// start 登记开始；已经在做时返回 false。
+func (c *compactJob) start(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.st.State == "running" {
+		return false
+	}
+	c.st = compactStatus{State: "running", StartedAt: now.UTC().Format(time.RFC3339)}
+	return true
+}
+
+func (c *compactJob) finish(now time.Time, rep store.CompactReport, errText string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.st.State, c.st.FinishedAt = "done", now.UTC().Format(time.RFC3339)
+	if errText != "" {
+		c.st.State, c.st.Error = "failed", errText
 		return
 	}
-	s.audit(ctx, "storage.compact", "all", map[string]any{"savedBytes": rep.SavedBytes, "elapsedMs": rep.ElapsedMs})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"report":      rep,
-		"engineStats": s.store.EngineStats(),
-	})
+	c.st.Report = &rep
+}
+
+// compactErrorText 把整理失败的原因写成用户能看懂的话；细节在日志里。
+func compactErrorText(err error) string {
+	var space *store.DiskSpaceError
+	switch {
+	case errors.As(err, &space):
+		return space.Error()
+	case errors.Is(err, context.Canceled):
+		return "程序退出，整理没有做完。数据没有丢，重新启动后再点一次即可"
+	case store.IsDiskFull(err):
+		return "整理到一半磁盘写满了，没有做完。数据没有丢，清理磁盘后再试"
+	}
+	return "整理没有做完，数据没有丢，可以再试一次；原因见程序日志"
+}
+
+// storageCompact 执行三库空间整理（SQLite VACUUM + DuckDB CHECKPOINT；普通版的旧库还会改造行情库的存法，全市场数据要十几分钟）。
+// 在后台跑完：页面中途关掉也不白做，程序退出时取消并退回原样。很快做完就直接返回结果，否则返回 running，页面再查状态。
+func (s *Server) storageCompact(w http.ResponseWriter, r *http.Request) {
+	if !s.compact.start(s.now()) {
+		writeJSON(w, http.StatusAccepted, map[string]any{"compact": s.compact.status()})
+		return
+	}
+	done := make(chan struct{})
+	if !s.goBackground(func(ctx context.Context) {
+		defer close(done)
+		rep, err := s.store.CompactStorage(ctx)
+		detail, errText := map[string]any{"savedBytes": rep.SavedBytes, "elapsedMs": rep.ElapsedMs, "market": rep.Market}, ""
+		if err != nil {
+			log.Printf("web: 整理存储失败：%v", err)
+			errText = compactErrorText(err)
+			detail = map[string]any{"error": errText}
+		}
+		s.compact.finish(s.now(), rep, errText)
+		s.audit(ctx, "storage.compact", "all", detail) // 页面不在了、程序正在退出，也要在操作记录里留下结果
+	}) {
+		s.compact.finish(s.now(), store.CompactReport{}, "服务正在关闭，没有开始整理")
+		writeErr(w, http.StatusServiceUnavailable, "服务正在关闭")
+		return
+	}
+	code := http.StatusOK
+	select {
+	case <-done:
+	case <-time.After(compactWait):
+		code = http.StatusAccepted
+	case <-r.Context().Done():
+		return
+	}
+	writeJSON(w, code, map[string]any{"compact": s.compact.status(), "engineStats": s.store.EngineStats()})
 }
 
 // storagePruneTick 独立清理高频盘口库（tick.duckdb）历史数据。

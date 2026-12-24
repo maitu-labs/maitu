@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -229,7 +230,16 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 	for _, b := range batches {
 		err = errors.Join(err, s.advanceStockLastDates(ctx, b.source, b.last))
 	}
-	return errors.Join(err, s.bumpScreenerDataVersion(ctx))
+	minDay := math.MaxInt
+	for _, b := range batches {
+		for _, r := range b.flat {
+			minDay = min(minDay, r.d)
+		}
+	}
+	for _, r := range extRows {
+		minDay = min(minDay, r.d)
+	}
+	return errors.Join(err, s.bumpScreenerDataVersion(ctx, minDay))
 }
 
 // advanceStockLastDates 推进 SQLite 里的日期索引（供下次增量续传）。DuckDB 已提交：即使请求同时取消也要写完。

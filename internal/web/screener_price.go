@@ -141,6 +141,7 @@ func (s *Server) runScreen(ctx context.Context, filter screen.Filter, asOf strin
 		res.Rows, res.AsOf, err = s.store.BuildScreenerSnapshotAt(ctx, asOf)
 		res.ElapsedMs = time.Since(began).Milliseconds()
 	} else {
+		s.promoteWarmup()
 		res.Rows, res.AsOf, res.ElapsedMs, err = s.loadScreener(ctx, refresh)
 	}
 	if err != nil {

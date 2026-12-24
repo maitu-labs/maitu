@@ -85,6 +85,7 @@ const (
 	trackBacktestYears       = 3                     // 预设回测区间（年）
 	trackBacktestMaxAge      = 7 * 24 * time.Hour    // 预设回测缓存的有效期
 	trackTickEvery           = 15 * time.Minute
+	trackBacktestBudget      = 10 * time.Minute // 每轮用在预设回测上的时间上限；没算完的下一轮接着算
 )
 
 // TrackRecorder 是信号战绩的后台任务：收盘且全市场日线到齐后记录选股预设前 N 只、评估到期信号、按周刷新预设回测。
@@ -93,6 +94,11 @@ type TrackRecorder struct {
 	now    func() time.Time
 	logf   func(string, ...any)
 	every  time.Duration
+
+	// 预设回测连续几轮一期都没算出来时，拉长到下次尝试的间隔（只在内存里，重启后从头计）。
+	stalls  int
+	retryAt time.Time
+	reached map[string]int // 预设 → 上次没算完时算到第几期
 }
 
 func NewTrackRecorder(r *Runner) *TrackRecorder {
@@ -252,7 +258,7 @@ func (b *PresetBacktest) Usable() (bool, string) {
 	case b == nil:
 		return false, "回测在后台计算中（收盘后全市场日线到齐时自动开始）"
 	case b.Version < PresetBacktestVersion:
-		return false, "回测口径已更新，后台正在重算（每 15 分钟算一个方案，约 1.5 小时内全部出结果）"
+		return false, "回测口径已更新，后台正在重算（数据齐全时约半小时内全部出结果）"
 	case b.From == "":
 		reason := "回测没有算出结果"
 		if len(b.Warnings) > 0 {
@@ -319,11 +325,18 @@ func pickedPeriods(rebalances []backtest.MFRebalance) int {
 	return n
 }
 
-// refreshPresetBacktests 每轮最多刷新一个过期（或从未算过）的预设回测：带筛选条件的截面回测较慢，摊到多轮里做。
+// refreshPresetBacktests 刷新过期（或从未算过）的预设回测，每轮最多用 trackBacktestBudget，没算完的下一轮接着算：
+// 逐期的筛选结果已经落库（store.SaveScreens），不会从头再来。全程按后台任务取数，用户在等结果时让路。
 // 只在全市场日线覆盖充分时运行。
 func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 	st := t.runner.store
 	now := t.now()
+	if now.Before(t.retryAt) {
+		return nil
+	}
+	ctx, _ = store.WithBackgroundScan(ctx)
+	bctx, cancel := context.WithTimeout(ctx, trackBacktestBudget)
+	defer cancel()
 	stats, err := st.StockStats(ctx)
 	if err != nil || stats.WithBars < trackScreenerMinUniverse || stats.Last == "" {
 		return err
@@ -342,20 +355,22 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		to := stats.Last
 		from := shiftDate(to, -365*trackBacktestYears)
 		spec, _ := PresetBacktestSpec(p, from, to)
-		bctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		res, err := t.runner.RunMultiFactorBacktest(bctx, spec)
-		timedOut := bctx.Err() != nil
-		cancel()
+		done, total, err := t.runner.preparePresetScreens(bctx, spec)
+		var res backtest.MultiFactorResult
+		if err == nil {
+			res, err = t.runner.runMultiFactor(bctx, spec, presetScreenFilters())
+		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return err // 服务关停：下次启动再算
+				return err // 服务关停：下次启动接着算
 			}
-			// 数据不足、超时等：写一条空结果，一周内不再重试，也不挡住后面的方案。
-			reason := err.Error()
-			if timedOut {
-				reason = "回测超过 10 分钟仍未完成"
+			if bctx.Err() != nil {
+				t.backoff(p.ID, done, now)
+				t.logf("信号表现：选股预设 %s 回测这一轮没算完（逐期截面 %d / %d），已算好的留着，约 %v 之后接着算", p.ID, done, total, max(t.every, t.retryAt.Sub(now)))
+				return nil
 			}
-			res = backtest.MultiFactorResult{Warnings: []string{reason}}
+			// 数据不足等：写一条空结果，一周内不再重试，也不挡住后面的方案。
+			res = backtest.MultiFactorResult{Warnings: []string{err.Error()}}
 			t.logf("信号表现：选股预设 %s 回测失败：%v", p.ID, err)
 		}
 		eligible, _ := backtest.EligiblePeriods(res)
@@ -372,8 +387,36 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if err := st.SetSetting(ctx, settingTrackBacktestPre+store.SignalScreener+"."+p.ID, string(raw)); err != nil {
 			return err
 		}
+		t.stalls, t.retryAt = 0, time.Time{}
+		delete(t.reached, p.ID)
 		t.logf("信号表现：选股预设 %s 回测完成（%s ~ %s）", p.ID, summary.From, summary.To)
-		return nil // 每轮只算一个
 	}
 	return nil
+}
+
+// backoff 在一轮没算完时决定下次什么时候再试：比上次多算出几期就照常下一轮接着算；没有往前走（单期太慢，或历史数据一直在变、
+// 存下的结果反复作废）就把间隔从半小时起翻倍，最长一天。
+func (t *TrackRecorder) backoff(preset string, done int, now time.Time) {
+	if t.reached == nil {
+		t.reached = map[string]int{}
+	}
+	progressed := done > t.reached[preset]
+	t.reached[preset] = done
+	if progressed {
+		t.stalls, t.retryAt = 0, time.Time{}
+		return
+	}
+	t.stalls++
+	t.retryAt = now.Add(min(24*time.Hour, trackTickEvery<<min(t.stalls, 7)))
+}
+
+// presetScreenFilters 是支持回测的内置预设的筛选条件：同一天的截面一次把它们都筛好。
+func presetScreenFilters() []screen.Filter {
+	var out []screen.Filter
+	for _, p := range screen.Presets {
+		if p.Factor != "" {
+			out = append(out, p.Filter())
+		}
+	}
+	return out
 }

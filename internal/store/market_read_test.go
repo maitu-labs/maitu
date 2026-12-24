@@ -245,7 +245,7 @@ func TestDataVersionSurvivesCancel(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := s.bumpScreenerDataVersion(ctx); err != nil {
+	if err := s.bumpScreenerDataVersion(ctx, 0); err != nil {
 		t.Fatal(err)
 	}
 	if after, err := s.screenerDataVersion(context.Background()); err != nil || after == before {

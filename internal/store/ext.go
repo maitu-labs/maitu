@@ -96,7 +96,8 @@ func (s *Store) saveStockExt(ctx context.Context, ext map[string][]ds.StockExt, 
 	if err != nil {
 		return err
 	}
-	return s.bumpScreenerDataVersion(ctx)
+	minDay, _ := extRowsDateRange(flat)
+	return s.bumpScreenerDataVersion(ctx, minDay)
 }
 
 type extRow struct {
