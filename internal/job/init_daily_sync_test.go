@@ -197,3 +197,47 @@ func TestInitBackfillDoesNotWaitWithoutDailySync(t *testing.T) {
 		})
 	}
 }
+
+// 22:00 最后一次撞上初始化里不能中途让出的阶段（财报与分红）：等它做完就补上，当天不跳过。
+func TestFinalDailySyncWaitsForInitPhase(t *testing.T) {
+	clock := time.Date(2026, 12, 24, 22, 0, 0, 0, ds.Shanghai)
+	in, s, pr, slices := newInitWithScheduler(t, &clock)
+	pr.have = true
+	_, id, err := in.runner.begin(t.Context(), "init-fundamentals")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := func() string {
+		v, _ := in.store.Setting(t.Context(), SettingScheduleDone)
+		return v
+	}
+	for range 20 {
+		s.tick(t.Context())
+		clock = clock.Add(time.Minute)
+	}
+	if pr.syncs != 0 || done() != "" {
+		t.Fatalf("还没轮到，不能记成当天已处理：%d 次，%q", pr.syncs, done())
+	}
+	in.runner.finish(id, "done", "")
+	in.step(t.Context())
+	if slices() != 0 {
+		t.Fatal("每日同步还等着，分片应让它先跑")
+	}
+	s.tick(t.Context())
+	if pr.syncs != 1 || done() != "2026-12-24" {
+		t.Fatalf("做完后应补上：%d 次，%q", pr.syncs, done())
+	}
+}
+
+// 一直占到 23:30 还没让出来：照原来的办法收尾，不拖过零点。
+func TestFinalDailySyncGivesUpBeforeMidnight(t *testing.T) {
+	clock := time.Date(2026, 12, 24, 23, 30, 0, 0, ds.Shanghai)
+	in, s, pr, _ := newInitWithScheduler(t, &clock)
+	if _, _, err := in.runner.begin(t.Context(), "init-fundamentals"); err != nil {
+		t.Fatal(err)
+	}
+	s.tick(t.Context())
+	if done, _ := in.store.Setting(t.Context(), SettingScheduleDone); pr.syncs != 0 || done != "2026-12-24" {
+		t.Fatalf("应收尾：%d 次，%q", pr.syncs, done)
+	}
+}

@@ -126,8 +126,13 @@ const (
 	defaultScheduleDeadline = 22 * time.Hour
 )
 
-// initBusyRetry：每日同步撞上首次初始化时隔多久再试。比调度的一分钟节拍短，保证下一次检查就试。
-const initBusyRetry = 30 * time.Second
+const (
+	// initBusyRetry：每日同步撞上首次初始化时隔多久再试。比调度的一分钟节拍短，保证下一次检查就试。
+	initBusyRetry = 30 * time.Second
+	// initBusyUntil：撞上首次初始化里不能中途让出的阶段（财报与分红要 10–30 分钟）时，过了截止时间还接着试到这个时刻，
+	// 不然当天的同步就跳过了；留半小时在零点前跑完。
+	initBusyUntil = 23*time.Hour + 30*time.Minute
+)
 
 func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	s := &Scheduler{
@@ -562,8 +567,8 @@ func (s *Scheduler) tick(ctx context.Context) {
 	}
 	if err := syncErr; err != nil {
 		if errors.Is(err, ErrBusy) {
-			if cur := s.runner.Current(); !final && cur != nil && strings.HasPrefix(cur.Kind, "init-") {
-				// 撞上首次初始化的一段：它每段几分钟，马上到点时会让出来（见 Initializer.dailySyncDue），下一分钟就再试。
+			if cur := s.runner.Current(); now.Before(midnight.Add(max(dl, initBusyUntil))) && cur != nil && strings.HasPrefix(cur.Kind, "init-") {
+				// 撞上首次初始化的一段：能分片的马上会让出来（见 Initializer.dailySyncDue），不能分片的等它做完，下一分钟就再试。
 				s.logf("调度：首次初始化正在运行，下一分钟再试")
 				s.retryAfter(now, deadline, initBusyRetry)
 				return
