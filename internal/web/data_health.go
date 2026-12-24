@@ -358,6 +358,7 @@ func (s *Server) ohlcSummary(ctx context.Context, now time.Time) (sum store.OHLC
 	defer h.mu.Unlock()
 	if !h.ohlcRunning && (h.ohlcAt.IsZero() || h.ohlcKey != key || now.Sub(h.ohlcAt) >= ohlcHealthTTL) {
 		h.ohlcRunning = s.goBackground(func(ctx context.Context) {
+			ctx, _ = store.WithBackgroundScan(ctx) // 页面在等的几项先取
 			sum, err := s.store.StockOHLCGapSummary(ctx)
 			h.mu.Lock()
 			changed := err == nil && sum.Missing() != h.ohlc.Missing()
