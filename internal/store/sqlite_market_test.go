@@ -101,7 +101,7 @@ func newScanFixture(t testing.TB) scanFixture {
 	}
 	n := len(f.days)
 	for i := range 60 {
-		prefix := []string{"600", "000", "300", "688", "920", "83", "200", "510"}[i%8]
+		prefix := []string{"600", "000", "300", "688", "920", "83", "302", "200", "510"}[i%9]
 		code := prefix + fmt.Sprintf("%0*d", 6-len(prefix), i+100)
 		first, last := 0, n
 		switch i % 5 {
