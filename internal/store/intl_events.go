@@ -244,7 +244,7 @@ func scanIntlEvents(rows *sql.Rows) ([]IntlEvent, error) {
 
 // IntlEarnings 读一只证券还没过去的财报日（日期或预估区间结束日不早于 from），按日期升序。
 func (s *Store) IntlEarnings(ctx context.Context, market, symbol, from string) ([]IntlEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+intlEventCols+` FROM intl_event WHERE market=? AND symbol=? AND event_type=? AND `+intlEventNotPast+`
+	rows, err := s.readDB.QueryContext(ctx, `SELECT `+intlEventCols+` FROM intl_event WHERE market=? AND symbol=? AND event_type=? AND `+intlEventNotPast+`
 		ORDER BY event_date`, market, symbol, ds.MarketEventEarnings, from, from)
 	if err != nil {
 		return nil, err
@@ -265,7 +265,7 @@ func (s *Store) IntlEarningsBetween(ctx context.Context, market string, symbols 
 	for _, sym := range symbols {
 		args = append(args, sym)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+intlEventCols+` FROM intl_event WHERE market=? AND event_type=? AND `+intlEventNotPast+` AND event_date<=?
+	rows, err := s.readDB.QueryContext(ctx, `SELECT `+intlEventCols+` FROM intl_event WHERE market=? AND event_type=? AND `+intlEventNotPast+` AND event_date<=?
 		AND symbol IN (`+strings.TrimSuffix(strings.Repeat("?,", len(symbols)), ",")+`) ORDER BY event_date, symbol`, args...)
 	if err != nil {
 		return nil, err
@@ -311,7 +311,7 @@ func (s *Store) IntlEstimate(ctx context.Context, market, symbol string) (IntlEs
 	var e IntlEstimate
 	var eps, rev, tm, th, tl sql.NullFloat64
 	var r [5]sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT market,symbol,period,eps_estimate,revenue_estimate,currency,
+	err := s.readDB.QueryRowContext(ctx, `SELECT market,symbol,period,eps_estimate,revenue_estimate,currency,
 		rating_strong_buy,rating_buy,rating_hold,rating_sell,rating_strong_sell,target_mean,target_high,target_low,target_currency,as_of,source,fetched_at
 		FROM intl_estimate WHERE market=? AND symbol=?`, market, symbol).Scan(&e.Market, &e.Symbol, &e.Period, &eps, &rev, &e.Currency,
 		&r[0], &r[1], &r[2], &r[3], &r[4], &tm, &th, &tl, &e.TargetCurrency, &e.AsOf, &e.Source, &e.FetchedAt)
@@ -379,7 +379,7 @@ func scanIntlFetchState(sc interface{ Scan(...any) error }) (IntlFetchState, err
 
 // IntlFetchStateOf 读一只证券某类数据的同步状态；从没同步过时 found 为 false、err 为 nil。
 func (s *Store) IntlFetchStateOf(ctx context.Context, market, symbol, dataset string) (IntlFetchState, bool, error) {
-	st, err := scanIntlFetchState(s.db.QueryRowContext(ctx, `SELECT `+intlFetchStateCols+` FROM intl_fetch_state
+	st, err := scanIntlFetchState(s.readDB.QueryRowContext(ctx, `SELECT `+intlFetchStateCols+` FROM intl_fetch_state
 		WHERE market=? AND symbol=? AND dataset=?`, market, symbol, dataset))
 	if err == sql.ErrNoRows {
 		return IntlFetchState{}, false, nil
@@ -392,7 +392,7 @@ func (s *Store) IntlFetchStateOf(ctx context.Context, market, symbol, dataset st
 
 // IntlFetchStates 读一个市场某类数据的全部同步状态，键为代码。
 func (s *Store) IntlFetchStates(ctx context.Context, market, dataset string) (map[string]IntlFetchState, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+intlFetchStateCols+` FROM intl_fetch_state WHERE market=? AND dataset=?`, market, dataset)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT `+intlFetchStateCols+` FROM intl_fetch_state WHERE market=? AND dataset=?`, market, dataset)
 	if err != nil {
 		return nil, err
 	}

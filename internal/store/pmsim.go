@@ -205,7 +205,7 @@ func (q pmSimDB) PMSimMarkets(ctx context.Context, account int64) (map[string]pm
 // ---- 全局开关（meta 表） ----
 
 func (s *Store) Meta(ctx context.Context, key string) (string, error) {
-	return pmSimDB{s.db}.Meta(ctx, key)
+	return pmSimDB{s.readDB}.Meta(ctx, key)
 }
 
 func (q pmSimDB) Meta(ctx context.Context, key string) (string, error) {

@@ -272,13 +272,13 @@ FROM f %s`
 	scan := func(row interface{ Scan(...any) error }, c *NewsCount, since *int) error {
 		return row.Scan(&c.Total, &c.Unread, &c.Important, &c.Urgent, &c.UnreadNotable, since)
 	}
-	if err := scan(s.db.QueryRowContext(ctx, fmt.Sprintf(base, "", ""), windowStart), &out.All, &out.NotableSince); err != nil {
+	if err := scan(s.readDB.QueryRowContext(ctx, fmt.Sprintf(base, "", ""), windowStart), &out.All, &out.NotableSince); err != nil {
 		return out, err
 	}
-	if err := scan(s.db.QueryRowContext(ctx, fmt.Sprintf(base, "", "WHERE mine"), windowStart), &out.Mine, &ignore); err != nil {
+	if err := scan(s.readDB.QueryRowContext(ctx, fmt.Sprintf(base, "", "WHERE mine"), windowStart), &out.Mine, &ignore); err != nil {
 		return out, err
 	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(base, "cat,", "GROUP BY cat"), windowStart)
+	rows, err := s.readDB.QueryContext(ctx, fmt.Sprintf(base, "cat,", "GROUP BY cat"), windowStart)
 	if err != nil {
 		return out, err
 	}

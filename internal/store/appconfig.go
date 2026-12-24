@@ -27,7 +27,7 @@ func (s *Store) migrateAppConfig() error {
 // LoadAppConfig 读取持久化在数据库中的主配置；若尚无记录则 exists=false。
 func (s *Store) LoadAppConfig(ctx context.Context) (cfg *config.Config, source, updatedAt string, exists bool, err error) {
 	var raw string
-	err = s.db.QueryRowContext(ctx, `SELECT value_json, source, updated_at FROM app_config WHERE key='main'`).Scan(&raw, &source, &updatedAt)
+	err = s.readDB.QueryRowContext(ctx, `SELECT value_json, source, updated_at FROM app_config WHERE key='main'`).Scan(&raw, &source, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", "", false, nil
 	}
@@ -133,7 +133,7 @@ func (s *Store) saveAppConfig(ctx context.Context, cfg *config.Config, source st
 // LoadAIAPIKey 读取单独保存的 AI 密钥；未设置时返回空字符串。调用方不得把它写入日志或响应。
 func (s *Store) LoadAIAPIKey(ctx context.Context) (string, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value_json FROM app_config WHERE key='ai_secret'`).Scan(&raw)
+	err := s.readDB.QueryRowContext(ctx, `SELECT value_json FROM app_config WHERE key='ai_secret'`).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -152,7 +152,8 @@ func (s *Store) LoadAIAPIKey(ctx context.Context) (string, error) {
 // LoadAdminPasswordHash 读取库内保存的管理员 bcrypt 口令哈希；未设置时返回空字符串。
 func (s *Store) LoadAdminPasswordHash(ctx context.Context) (string, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value_json FROM app_config WHERE key='auth'`).Scan(&raw)
+	// 登录状态检查和首屏都要读它：走只读池，不排在等落盘的写入后面
+	err := s.readDB.QueryRowContext(ctx, `SELECT value_json FROM app_config WHERE key='auth'`).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

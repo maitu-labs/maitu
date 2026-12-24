@@ -201,3 +201,32 @@ func TestServerWarmsDataHealthAtStartup(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// 2026-12-24 22:19、23:33 首屏接口 504：磁盘忙时一次提交要等几百毫秒到几秒的落盘，元数据库只有一条写连接，
+// 登录状态检查和首屏各项的只读查询也排在它后面。只读查询走只读连接池，写连接被占住时首屏照常返回。
+func TestBootstrapNotBlockedByBusyWriteConn(t *testing.T) {
+	_, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	do(h, http.MethodGet, "/api/bootstrap", "", cookies, "") // 数据健康第一次现算可能超过每项限时，先热一次
+	release, err := st.HoldWriteConn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	w := do(h, http.MethodGet, "/api/bootstrap", "", cookies, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("写连接被占住时首屏 %d：%s", w.Code, w.Body)
+	}
+	var resp bootstrapResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Items) == 0 {
+		t.Fatal("已登录却没有首屏数据")
+	}
+	for name, item := range resp.Items {
+		if item.Error != "" {
+			t.Errorf("%s：%d %s", name, item.Status, item.Error)
+		}
+	}
+}

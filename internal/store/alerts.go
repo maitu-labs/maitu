@@ -303,7 +303,7 @@ func alertMetricLabel(metric string) string {
 }
 
 func (s *Store) PriceAlertLogs(ctx context.Context, limit int) ([]PriceAlertLog, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,alert_id,kind,code,name,metric,value,message,triggered_at FROM price_alert_log ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT id,alert_id,kind,code,name,metric,value,message,triggered_at FROM price_alert_log ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}

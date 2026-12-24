@@ -105,7 +105,7 @@ func (s *Store) ClaimDeliveryByID(ctx context.Context, id int64, now, lease time
 
 // LastDeliveredAt 返回各渠道最近一次发成功的时间（毫秒，含测试）。站内提示据此判断渠道是不是恢复过。
 func (s *Store) LastDeliveredAt(ctx context.Context) (map[int64]int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT channel_id, MAX(updated_at) FROM notify_delivery WHERE status='sent' AND category<>'legacy' GROUP BY channel_id`)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT channel_id, MAX(updated_at) FROM notify_delivery WHERE status='sent' AND category<>'legacy' GROUP BY channel_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -130,25 +130,25 @@ func (s *Store) FinishDelivery(ctx context.Context, d NotifyDelivery) error {
 
 // FailLostDeliveries 把认领过期（进程在发送途中没了）的消息记为失败并返回：对方可能已经收到，不重发。
 func (s *Store) FailLostDeliveries(ctx context.Context, reason string, now time.Time) ([]NotifyDelivery, error) {
-	return s.deliveries(ctx, `UPDATE notify_delivery SET status='failed', error=?, message='', updated_at=?
+	return s.deliveries(ctx, s.db, `UPDATE notify_delivery SET status='failed', error=?, message='', updated_at=?
 		WHERE status='sending' AND next_at<=? RETURNING `+deliveryColumns, reason, now.UnixMilli(), now.UnixMilli())
 }
 
 // RecentDeliveries 返回最近 limit 条发送记录，新的在前；failedSince 之后没发出去的一律带上，不会被大量资讯推送挤掉。
 func (s *Store) RecentDeliveries(ctx context.Context, limit int, failedSince time.Time) ([]NotifyDelivery, error) {
-	return s.deliveries(ctx, `SELECT `+deliveryColumns+` FROM notify_delivery
+	return s.deliveries(ctx, s.readDB, `SELECT `+deliveryColumns+` FROM notify_delivery
 		WHERE id IN (SELECT id FROM notify_delivery ORDER BY created_at DESC, id DESC LIMIT ?) OR (status='failed' AND category<>'test' AND updated_at>=?)
 		ORDER BY created_at DESC, id DESC`, limit, failedSince.UnixMilli())
 }
 
 // FailedDeliveries 返回 since 之后放弃的消息，最近放弃的在前；用户自己点的测试、试发当场就能看到结果，不算。
 func (s *Store) FailedDeliveries(ctx context.Context, since time.Time, limit int) ([]NotifyDelivery, error) {
-	return s.deliveries(ctx, `SELECT `+deliveryColumns+` FROM notify_delivery WHERE status='failed' AND category<>'test' AND updated_at>=?
+	return s.deliveries(ctx, s.readDB, `SELECT `+deliveryColumns+` FROM notify_delivery WHERE status='failed' AND category<>'test' AND updated_at>=?
 		ORDER BY updated_at DESC, id DESC LIMIT ?`, since.UnixMilli(), limit)
 }
 
-func (s *Store) deliveries(ctx context.Context, q string, args ...any) ([]NotifyDelivery, error) {
-	rows, err := s.db.QueryContext(ctx, q, args...)
+func (s *Store) deliveries(ctx context.Context, db *sql.DB, q string, args ...any) ([]NotifyDelivery, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func (s *Store) deliveries(ctx context.Context, q string, args ...any) ([]Notify
 
 // FailingChannels 返回最近一次真正发送（含测试）没成功的渠道 ID；还在重试的、没发就放弃的（渠道停用、过了时限）不算。
 func (s *Store) FailingChannels(ctx context.Context) (map[int64]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT channel_id FROM notify_delivery WHERE status='failed' AND id IN (
+	rows, err := s.readDB.QueryContext(ctx, `SELECT channel_id FROM notify_delivery WHERE status='failed' AND id IN (
 		SELECT MAX(id) FROM notify_delivery WHERE status IN ('sent','failed') AND attempts>0 AND category<>'legacy' GROUP BY channel_id)`)
 	if err != nil {
 		return nil, err
