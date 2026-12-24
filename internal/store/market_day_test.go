@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -53,6 +54,13 @@ func TestFullMarketDay(t *testing.T) {
 		n   int
 		day int
 	}
+	// 完整同步的一天：40 只停牌，最后日期分散在近五周；234 只早已退市，还留在清单里。
+	leftovers := []group{{4926, 20261224}}
+	for i := range 40 {
+		d, _ := strconv.Atoi(time.Date(2026, 12, 23-i*35/40, 0, 0, 0, 0, time.UTC).Format("20060102"))
+		leftovers = append(leftovers, group{1, d})
+	}
+	leftovers = append(leftovers, group{234, 20250601})
 	for _, c := range []struct {
 		name   string
 		groups []group
@@ -70,6 +78,8 @@ func TestFullMarketDay(t *testing.T) {
 		{"隔了几天才同步，做到八成多", []group{{4300, 20261224}, {900, 20261217}}, 20261217},
 		{"跨周末", []group{{4500, 20261221}, {700, 20261218}}, 20261218},
 		{"停牌和退市残留不到 5%", []group{{5000, 20261224}, {200, 20250601}}, 20261224},
+		{"同步完整，停牌加退市残留超过 5%", leftovers, 20261224},
+		{"有退市残留，同步到九成多", []group{{4600, 20261224}, {366, 20261223}, {234, 20250601}}, 20261223},
 		{"超过 5% 一直取不到：不停在很久以前", []group{{4800, 20261224}, {400, 20250601}}, 20261224},
 		{"超过 5% 一直取不到，当天只有几只", []group{{3, 20261224}, {4797, 20261223}, {400, 20250601}}, 20261223},
 	} {

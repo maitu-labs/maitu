@@ -42,14 +42,19 @@ func (s *Store) fullMarketDay(ctx context.Context) (int, error) {
 		}
 		return days[i]
 	}
-	full := dayFor(int(math.Ceil(StockCoverageOK * float64(total))))
-	// 早就没有新日线的股票（退市后还留在清单里、数据源没有）超过 5% 时，上面会停在很久以前：
-	// 比“市场广度够用”的那一天还早 screenerMaxStaleDays 天以上，就用那一天。
-	usable := dayFor(breadthNeed(total))
-	if asOf, err := time.Parse(time.DateOnly, intDate(usable)); err == nil && staleDays(asOf, full) > screenerMaxStaleDays {
-		return usable, nil
+	// 退市后从清单源消失的代码一直是 delisted=0，数据源也可能不再提供某些股票：最后日期比“市场广度够用”的那一天
+	// 早 screenerMaxStaleDays 天以上的不算进分母，不然它们越攒越多，完整同步的日子也到不了 95%。
+	usable, err := time.Parse(time.DateOnly, intDate(dayFor(breadthNeed(total))))
+	if err != nil {
+		return 0, err
 	}
-	return full, nil
+	active := total
+	for i, d := range days {
+		if staleDays(usable, d) <= screenerMaxStaleDays {
+			active = reached[i]
+		}
+	}
+	return dayFor(int(math.Ceil(StockCoverageOK * float64(active)))), nil
 }
 
 // marketCutoff 把全市场统计的截止日收到 fullMarketDay；还没补齐时原样返回。
