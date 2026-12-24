@@ -24,6 +24,22 @@ type ConvertProgress struct {
 	Remaining time.Duration // 估计还要多久；刚开始、还估不出来时为 0
 }
 
+// String 是写给人看的一句进度，日志和等待页共用。
+func (p ConvertProgress) String() string {
+	used := "不到 1 分钟"
+	if p.Elapsed >= time.Minute {
+		used = " " + convertDuration(p.Elapsed.Truncate(time.Minute))
+	}
+	text := fmt.Sprintf("%s已完成 %d%%，已用%s", p.Library, p.Percent, used)
+	switch {
+	case p.Remaining <= 0:
+		return text
+	case p.Remaining < time.Minute:
+		return text + "，还要不到 1 分钟"
+	}
+	return text + "，大约还要 " + convertDuration(p.Remaining)
+}
+
 // OnConvertProgress 在转换过程中大约每秒调用一次（mt serve 借此在等待页上写进度）；可以为 nil。
 var OnConvertProgress func(ConvertProgress)
 
@@ -79,20 +95,14 @@ func (m *convertMeter) step(table string, current int64) {
 	}
 	if now.Sub(m.logged) >= convertLogEvery {
 		m.logged = now
-		left := ""
-		if p.Remaining > 0 {
-			left = "，大约还要 " + FormatConvertDuration(p.Remaining)
-		}
-		log.Printf("store/duckdb: 正在转换%s %d%%（%s），已用 %s%s", p.Library, p.Percent, table, FormatConvertDuration(p.Elapsed), left)
+		log.Printf("store/duckdb: 正在转换：%s（%s）", p, table)
 	}
 }
 
-// FormatConvertDuration 把时长写成“3 分钟”“1 小时 5 分钟”；不到一分钟写“不到 1 分钟”。
-func FormatConvertDuration(d time.Duration) string {
+// convertDuration 把一分钟以上的时长写成“3 分钟”“1 小时 5 分钟”，零头进位。
+func convertDuration(d time.Duration) string {
 	minutes := int(math.Ceil(d.Minutes()))
 	switch {
-	case d < time.Minute:
-		return "不到 1 分钟"
 	case minutes < 60:
 		return strconv.Itoa(minutes) + " 分钟"
 	case minutes%60 == 0:

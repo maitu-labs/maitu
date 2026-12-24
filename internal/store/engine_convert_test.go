@@ -44,12 +44,27 @@ func TestConvertMeter(t *testing.T) {
 	}
 }
 
-func TestFormatConvertDuration(t *testing.T) {
+func TestConvertDuration(t *testing.T) {
 	for d, want := range map[time.Duration]string{
-		20 * time.Second: "不到 1 分钟", time.Minute: "1 分钟", 125 * time.Second: "3 分钟", time.Hour: "1 小时", 64 * time.Minute: "1 小时 4 分钟",
+		time.Minute: "1 分钟", 125 * time.Second: "3 分钟", time.Hour: "1 小时", 64 * time.Minute: "1 小时 4 分钟",
 	} {
-		if got := FormatConvertDuration(d); got != want {
+		if got := convertDuration(d); got != want {
 			t.Errorf("%v = %q，应为 %q", d, got, want)
+		}
+	}
+}
+
+func TestConvertProgressText(t *testing.T) {
+	for _, c := range []struct {
+		p    ConvertProgress
+		want string
+	}{
+		{ConvertProgress{Library: "行情库", Percent: 3, Elapsed: 4 * time.Second}, "行情库已完成 3%，已用不到 1 分钟"},
+		{ConvertProgress{Library: "行情库", Percent: 23, Elapsed: 61 * time.Second, Remaining: 200 * time.Second}, "行情库已完成 23%，已用 1 分钟，大约还要 4 分钟"},
+		{ConvertProgress{Library: "盘口库", Percent: 90, Elapsed: 3 * time.Minute, Remaining: 20 * time.Second}, "盘口库已完成 90%，已用 3 分钟，还要不到 1 分钟"},
+	} {
+		if got := c.p.String(); got != c.want {
+			t.Errorf("得到 %q，应为 %q", got, c.want)
 		}
 	}
 }

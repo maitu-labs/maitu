@@ -78,12 +78,8 @@ type convertingStatus struct {
 }
 
 func (s *convertingStatus) update(p store.ConvertProgress) {
-	text := fmt.Sprintf("%s已完成 %d%%，已用 %s", p.Library, p.Percent, store.FormatConvertDuration(p.Elapsed))
-	if p.Remaining > 0 {
-		text += "，大约还要 " + store.FormatConvertDuration(p.Remaining)
-	}
 	s.mu.Lock()
-	s.text = text
+	s.text = p.String()
 	s.mu.Unlock()
 }
 
