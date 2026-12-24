@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -151,27 +152,11 @@ func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActio
 	if t, err := time.Parse(time.DateOnly, intDate(fromD)); err == nil {
 		lookbackD = dateInt(t.AddDate(0, 0, -30).Format(time.DateOnly))
 	}
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, mult, COALESCE(prev_close, 0) FROM (
-		SELECT code, d, mult, LAG(close) OVER (PARTITION BY code ORDER BY d) AS prev_close
-		FROM stock_bar WHERE d >= ? AND d <= ?
-	) q WHERE mult > 0 AND ABS(mult - 1) > 1e-9`, lookbackD, toD)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var code string
-		var d int
-		var mult, prev float64
-		if err := rows.Scan(&code, &d, &mult, &prev); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	if err := s.multEvents(ctx, lookbackD, toD, func(code string, d int, mult, prev float64) {
 		if d >= fromD {
 			out.addBarInt(code, d, mult, prev)
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	}); err != nil {
 		return nil, err
 	}
 	divs, err := s.duckRead.QueryContext(ctx, `SELECT code, ex_date, cash_per_share FROM stock_cash_dividend WHERE ex_date >= ? AND ex_date <= ?`, intDate(fromD), intDate(toD))
@@ -188,4 +173,64 @@ func (s *Store) loadCorpActions(ctx context.Context, fromD, toD int) (*CorpActio
 		out.AddDividend(code, ex, cash)
 	}
 	return out, divs.Err()
+}
+
+// multEventsBatch 是 DuckDB 版取除权日时每批的证券数。
+const multEventsBatch = 600
+
+// multEvents 逐行给出 [fromD, toD] 内复权系数不为 1 的日子（除权日）与前一交易日收盘。
+// DuckDB 做窗口计算要把整个分区范围放进内存，memory_limit 又管不住这部分：全市场十几年一次算完，单这一条就要约 1GB，
+// 2GB 的容器里会把程序撑到被系统杀掉。按证券分批，窗口本来就按证券分区，结果相同，内存降到约 400MB，也不更慢（2026-12-24 实测）。
+func (s *Store) multEvents(ctx context.Context, fromD, toD int, add func(code string, d int, mult, prev float64)) error {
+	query := func(cond string, args ...any) error {
+		rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d, mult, COALESCE(prev_close, 0) FROM (
+			SELECT code, d, mult, LAG(close) OVER (PARTITION BY code ORDER BY d) AS prev_close
+			FROM stock_bar WHERE d >= ? AND d <= ?`+cond+`
+		) q WHERE mult > 0 AND ABS(mult - 1) > 1e-9`, append([]any{fromD, toD}, args...)...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var code string
+			var d int
+			var mult, prev float64
+			if err := rows.Scan(&code, &d, &mult, &prev); err != nil {
+				return err
+			}
+			add(code, d, mult, prev)
+		}
+		return rows.Err()
+	}
+	if !duckDialect() {
+		return query("")
+	}
+	codes, err := s.barCodes(ctx)
+	if err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(codes, multEventsBatch) {
+		if err := query(" AND code BETWEEN ? AND ?", batch[0], batch[len(batch)-1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// barCodes 返回有日线的全部证券代码，从小到大。
+func (s *Store) barCodes(ctx context.Context) ([]string, error) {
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT DISTINCT code FROM stock_bar ORDER BY code`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var codes []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		codes = append(codes, code)
+	}
+	return codes, rows.Err()
 }
