@@ -453,12 +453,18 @@ func defaultLogic(v string) string {
 	return v
 }
 
+// 多因子试算的时限：小内存部署要排队，排队和计算分开计（Backend 用这两个值）。
+const (
+	MultiFactorQueueLimit = 2 * time.Minute
+	MultiFactorRunLimit   = 2 * time.Minute
+)
+
 func multiFactorTool(b Backend) Tool {
 	return Tool{
 		Name: "run_multifactor_preview",
 		Description: fmt.Sprintf("只读试算多因子截面选股回测（本地数据，不落库）：因子权重 value/pb/quality/dividend/growth/lowVol/momentum（0–100），按月/双周/周调仓，最多 %d 个调仓期（如月频约 3 年）。"+
 			"可选 screen 为与选股页同口径的选股条件（键名同选股页查询参数，如 q/board/watched，aboveMa200 为 \"1\"/\"0\"），每个调仓决策日只用当日及以前的数据过滤股票池（行业/板块/自选按当前成分），带 screen 时最多 %d 期。", maxMultiFactorPer, maxMultiFactorScreenPer),
-		Timeout: 120 * time.Second,
+		Timeout: MultiFactorQueueLimit + MultiFactorRunLimit + 5*time.Second,
 		Parameters: schema(`{"type":"object","properties":{
 "from":{"type":"string","description":"YYYY-MM-DD"},"to":{"type":"string","description":"默认今天"},
 "weights":{"type":"object","properties":{"value":{"type":"number"},"pb":{"type":"number"},"quality":{"type":"number"},"dividend":{"type":"number"},"growth":{"type":"number"},"lowVol":{"type":"number"},"momentum":{"type":"number"}},"additionalProperties":false},

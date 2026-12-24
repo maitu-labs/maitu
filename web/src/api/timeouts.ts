@@ -4,6 +4,15 @@
 export const DEFAULT_TIMEOUT_MS: number = 30_000
 export const LONG_TIMEOUT_MS: number = 180_000
 
+/**
+ * 小内存部署上要排队的多因子计算：后端排队和计算分开计时（internal/web/multifactor.go 的 multiFactorQueueLimit、multiFactorRunLimit），
+ * 前端从点击算起，要大于两者之和。改一处就要改另一处，后端 TestQueuedTimeoutsMatchFrontend 会核对。
+ */
+export const COMPUTE_QUEUE_LIMIT_MS: number = 300_000
+export const COMPUTE_RUN_LIMIT_MS: number = 170_000
+export const QUEUED_TIMEOUT_MS: number = COMPUTE_QUEUE_LIMIT_MS + COMPUTE_RUN_LIMIT_MS + 30_000
+export const QUEUED_REQUEST_PATHS: string[] = ['/api/multifactor/backtest', '/api/strategies/compare']
+
 export const LONG_REQUEST_PREFIXES: string[] = [
   '/api/backtest', // 含 temperature-lab / custom / scan / rotation / combo / robust / ablation
   '/api/multifactor/', // P9-C4 多因子截面回测（逐期截面在 DuckDB 中聚合）
@@ -46,6 +55,7 @@ export const LONG_REQUEST_PREFIXES: string[] = [
 /** 按路径（忽略查询串）决定超时。 */
 export function requestTimeoutMs(path: string): number {
   const pathname = String(path).split('?')[0]
+  if (QUEUED_REQUEST_PATHS.includes(pathname)) return QUEUED_TIMEOUT_MS
   return LONG_REQUEST_PREFIXES.some(prefix => pathname.startsWith(prefix)) ? LONG_TIMEOUT_MS : DEFAULT_TIMEOUT_MS
 }
 

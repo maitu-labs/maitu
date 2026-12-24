@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS, requestTimeoutMs, withTimeout } from './timeouts.ts'
+import { COMPUTE_QUEUE_LIMIT_MS, COMPUTE_RUN_LIMIT_MS, DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS, QUEUED_TIMEOUT_MS, requestTimeoutMs, withTimeout } from './timeouts.ts'
 
 test('long-running endpoints get a relaxed timeout, everything else 30s', () => {
   for (const path of ['/api/backtest', '/api/backtest/temperature-lab', '/api/backtest/custom/scan', '/api/jobs/sync', '/api/screener?refresh=1', '/api/screener/factor-research?from=2020', '/api/ai/research-brief', '/api/storage/compact', '/api/securities/stock/600519/series', '/api/portfolios/3/analysis', '/api/indices/history?code=000300', '/api/crypto/klines?symbol=BTCUSDT', '/api/plugins/stock/tdx/test', '/api/sim/accounts/1/rebalance']) {
@@ -11,6 +11,13 @@ test('long-running endpoints get a relaxed timeout, everything else 30s', () => 
   }
   assert.equal(DEFAULT_TIMEOUT_MS, 30_000)
   assert.equal(LONG_TIMEOUT_MS, 180_000)
+})
+
+test('要排队的多因子计算：时限大于后端排队加计算的上限，查排队情况的请求不放宽', () => {
+  for (const path of ['/api/multifactor/backtest?run=1', '/api/strategies/compare']) assert.equal(requestTimeoutMs(path), QUEUED_TIMEOUT_MS, path)
+  assert.ok(QUEUED_TIMEOUT_MS > COMPUTE_QUEUE_LIMIT_MS + COMPUTE_RUN_LIMIT_MS)
+  assert.equal(requestTimeoutMs('/api/multifactor/backtest/wait?run=1'), LONG_TIMEOUT_MS)
+  assert.equal(requestTimeoutMs('/api/strategies'), DEFAULT_TIMEOUT_MS)
 })
 
 function fakeTimers() {

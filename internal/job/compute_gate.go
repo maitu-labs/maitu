@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -37,6 +38,95 @@ var errComputeYield = errors.New("让路给用户在等的计算")
 
 // ErrComputeBusy：排队等到请求超时仍没轮到（前面还有一份计算在跑），不是这次计算本身太慢。
 var ErrComputeBusy = errors.New("前面还有一份计算在跑（小内存部署同一时刻只算一份），排队超时，请稍后再试")
+
+// computeBusyError 是 ErrComputeBusy 的具体说法：等了多久、前面在算什么。
+type computeBusyError struct {
+	behind string
+	waited time.Duration
+}
+
+func (e *computeBusyError) Is(target error) bool { return target == ErrComputeBusy }
+
+func (e *computeBusyError) Error() string {
+	waited := fmt.Sprintf("%d 秒", int(e.waited.Seconds()))
+	if e.waited >= time.Minute {
+		waited = fmt.Sprintf("%d 分钟", int(e.waited.Round(time.Minute).Minutes()))
+	}
+	return fmt.Sprintf("排队等了 %s还没轮到：前面还有一份%s在算，这台机器内存小，同一时间只算一份。不用改条件，请稍后再试", waited, e.behind)
+}
+
+// computeLimits 把一次请求的排队和计算分开计时：排队时用 queue，轮到以后才开始计 run。
+type computeLimits struct {
+	queue, run time.Duration
+	cancel     context.CancelCauseFunc
+	mu         sync.Mutex
+	timer      *time.Timer
+	round      int // 换一次计时加 1，旧计时器到点不算数
+	started    bool
+}
+
+type computeLimitsKey struct{}
+
+// WithComputeLimits 给 ctx 里的多因子计算设时限：排队最多 queue，第一份轮到以后整个请求再有 run 的时间（一次请求里几份计算共用）。
+// 排队到点时 context.Cause 是 ErrComputeBusy，计算到点时是 context.DeadlineExceeded。不经排队的部署就是普通的 run 超时。
+func WithComputeLimits(ctx context.Context, queue, run time.Duration) (context.Context, context.CancelFunc) {
+	if heavyGate == nil {
+		return context.WithTimeout(ctx, run)
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	l := &computeLimits{queue: queue, run: run, cancel: cancel}
+	l.requeued()
+	return context.WithValue(ctx, computeLimitsKey{}, l), func() {
+		l.mu.Lock()
+		l.timer.Stop()
+		l.mu.Unlock()
+		cancel(nil)
+	}
+}
+
+func computeLimitsOf(ctx context.Context) *computeLimits {
+	l, _ := ctx.Value(computeLimitsKey{}).(*computeLimits)
+	return l
+}
+
+// granted：轮到了，开始计算时间；同一请求里后面几份不重新计。
+func (l *computeLimits) granted() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.started {
+		l.started = true
+		l.armLocked(l.run, context.DeadlineExceeded)
+	}
+}
+
+// requeued：开始排队，或后台任务让路后重新排队（会从头再算）。
+func (l *computeLimits) requeued() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.started = false
+	l.armLocked(l.queue, ErrComputeBusy)
+}
+
+func (l *computeLimits) armLocked(d time.Duration, cause error) {
+	if l.timer != nil {
+		l.timer.Stop()
+	}
+	l.round++
+	round := l.round
+	l.timer = time.AfterFunc(d, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.round == round {
+			l.cancel(cause)
+		}
+	})
+}
 
 type backgroundComputeKey struct{}
 
@@ -110,7 +200,7 @@ func (w *ComputeWait) Queued() (behind string, waited time.Duration) {
 }
 
 // Run 排到名额后执行 fn，返回后让出名额。后台任务被打断时重新排队、从头再算；ctx 取消时放弃排队或中断计算。
-// 排队等到 ctx 超时返回 ErrComputeBusy。
+// 排队到点（ctx 超时，或 WithComputeLimits 的排队上限）返回 ErrComputeBusy，计算到点返回 context.DeadlineExceeded。
 func (t *ComputeTask) Run(ctx context.Context, fn func(ctx context.Context) error) error {
 	g := t.gate
 	if g == nil {
@@ -120,10 +210,16 @@ func (t *ComputeTask) Run(ctx context.Context, fn func(ctx context.Context) erro
 		if err := g.acquire(ctx, t); err != nil {
 			return err
 		}
+		limits := computeLimitsOf(ctx)
+		limits.granted()
 		err := t.runGranted(ctx, fn)
+		if cause := computeStopped(ctx); err != nil && (errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, ErrComputeBusy)) {
+			return cause // 计算到点；或排队到点的同时刚好轮到
+		}
 		if err == nil || ctx.Err() != nil || !errors.Is(err, errComputeYield) {
 			return err
 		}
+		limits.requeued()
 	}
 }
 
@@ -165,9 +261,10 @@ func (t *ComputeTask) Queued() (queued bool, behind string) {
 }
 
 func (g *computeGate) acquire(ctx context.Context, t *ComputeTask) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	if ctx.Err() != nil {
+		return computeStopped(ctx)
 	}
+	began := time.Now()
 	g.mu.Lock()
 	t.granted = make(chan struct{})
 	granted := t.granted
@@ -183,14 +280,23 @@ func (g *computeGate) acquire(ctx context.Context, t *ComputeTask) error {
 	g.mu.Lock()
 	if i := slices.Index(g.waiting, t); i >= 0 {
 		g.waiting = slices.Delete(g.waiting, i, i+1)
+		busy := &computeBusyError{behind: g.running.label, waited: time.Since(began)}
 		g.mu.Unlock()
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return ErrComputeBusy
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), ErrComputeBusy) {
+			return busy
 		}
-		return ctx.Err()
+		return computeStopped(ctx)
 	}
 	g.mu.Unlock()
 	g.release(t) // 取消的同时刚好轮到：名额还回去
+	return computeStopped(ctx)
+}
+
+// computeStopped 是 ctx 结束的原因：排队到点、计算到点，或取消。
+func computeStopped(ctx context.Context) error {
+	if cause := context.Cause(ctx); errors.Is(cause, ErrComputeBusy) || errors.Is(cause, context.DeadlineExceeded) {
+		return cause
+	}
 	return ctx.Err()
 }
 

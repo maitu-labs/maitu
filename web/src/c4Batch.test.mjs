@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { carriedFromScreener, cleanWeights, defaultMultiFactorSpec, multiFactorHref, parsePrefill, prefillFromScreener, summaryTiles, totalWeight, MF_FACTORS } from './multiFactor.ts'
 import { SCREENER_INIT } from './screenerFilters.ts'
-import { requestTimeoutMs, LONG_TIMEOUT_MS } from './api/timeouts.ts'
+import { requestTimeoutMs, LONG_TIMEOUT_MS, QUEUED_TIMEOUT_MS } from './api/timeouts.ts'
 
 test('多因子默认方案与权重清洗', () => {
   const spec = defaultMultiFactorSpec(new Date('2026-12-05T00:00:00Z'))
@@ -57,7 +57,7 @@ test('结果摘要卡片', () => {
 })
 
 test('多因子回测与模拟盘多因子建仓走长超时', () => {
-  assert.equal(requestTimeoutMs('/api/multifactor/backtest'), LONG_TIMEOUT_MS)
+  assert.equal(requestTimeoutMs('/api/multifactor/backtest?run=1'), QUEUED_TIMEOUT_MS)
   assert.equal(requestTimeoutMs('/api/sim/accounts/1/from-multifactor'), LONG_TIMEOUT_MS)
 })
 
