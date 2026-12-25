@@ -111,14 +111,14 @@ export type CustomStrategyItem = { id: number; name: string; description: string
 export type StrategyIndex = { code: string; name: string }
 export type CustomTrade = {
   buyDate: string; buyPrice: number; sellDate: string; sellPrice: number
-  holdDays: number; ret: number; buyWhy: string; sellWhy: string; tranches?: number; open?: boolean
+  holdDays: number; ret: number; buyWhy: string; sellWhy: string; tranches?: number; open?: boolean; crossSplit?: boolean
 }
-export type CustomSignalMark = { date: string; side: 'buy' | 'sell'; price: number; reason: string }
+export type CustomSignalMark = { date: string; signalDate?: string; side: 'buy' | 'sell' | 'cancel'; price: number; reason: string }
 export type CustomMetrics = {
   period: string; from: string; to: string; days: number
-  totalRet: number; cagr: number; maxDD: number; sharpe: number; exposure: number
+  totalRet: number; cagr: Num; maxDD: number; sharpe: number; exposure: number
   trades: number; winRate: number; profitFactor: number
-  benchRet: number; benchCAGR: number; benchMaxDD: number
+  benchRet: number; benchCAGR: Num; benchMaxDD: number
 }
 export type CustomBacktestResult = {
   ohlcFallbackDays?: number
@@ -360,7 +360,7 @@ export type StrategyCheckItem = {
 }
 export type StrategyCheckBacktest = {
   from: string; to: string; split: string
-  cagr: number; benchCagr: number; oosCagr: number | null; oosBenchCagr: number | null
+  cagr: Num; benchCagr: Num; oosCagr: number | null; oosBenchCagr: number | null
   maxDD: number; benchMaxDD: number; trades: number; oosTrades: number; unit: string; exposure: number
 }
 export type StrategyCheckResult = {

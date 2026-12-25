@@ -150,3 +150,68 @@ func TestWorkspaceInvalidAssetRollsBackOtherGroups(t *testing.T) {
 		t.Fatalf("invalid or previewed archive committed data: %v %v", rows, err)
 	}
 }
+
+func TestLegacyCustomStrategyRoundTrip(t *testing.T) {
+	for _, target := range []backtest.CustomTarget{{Kind: "fund", Code: "510300"}, {Kind: "stock", Code: "920001"}} {
+		t.Run(target.Code, func(t *testing.T) {
+			st, ctx, now := openTemp(t), t.Context(), time.Now()
+			// 旧版只会把股票的默认资金写进参数。
+			spec := backtest.CustomSpec{Target: target, BuyLogic: "and", SellLogic: "or", PositionPct: 1, From: "2018-01-01",
+				BuyRules: []backtest.CustomRule{{Type: "roc", Param1: 1, Op: "gt"}}, StopLossPct: 10}
+			if target.Kind == "stock" {
+				spec.InitialCash = 1e6
+			}
+			item := CustomStrategyItem{Name: "旧规则", Spec: spec}
+			id, err := st.SaveCustomStrategy(ctx, item, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := fmt.Sprintf("cs:%d", id)
+			account, err := st.CreateSimAccount(ctx, SimAccount{Name: "跟踪", Cash: 1e5, Start: "2026-11-01"}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = st.ReplaceSimBindings(ctx, account, []SimBinding{{StrategyKey: key, Mode: SimFollowProposal, AllocPct: .3}}, now); err != nil {
+				t.Fatal(err)
+			}
+			backup, err := st.ExportWorkspace(ctx, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(backup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restore := func(preview bool, confirm string) (WorkspaceReport, error) {
+				var copy WorkspaceBackup
+				if err := json.Unmarshal(raw, &copy); err != nil {
+					t.Fatal(err)
+				}
+				return st.RestoreWorkspace(ctx, copy, nil, preview, confirm, now)
+			}
+			preview, err := restore(true, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = restore(false, preview.Confirm); err != nil {
+				t.Fatal(err)
+			}
+			if items, err := st.ListCustomStrategies(ctx); err != nil || len(items) != 1 {
+				t.Errorf("恢复后策略数=%d err=%v", len(items), err)
+			}
+			if bs, err := st.SimBindings(ctx, account); err != nil || len(bs) != 1 || bs[0].StrategyKey != key || bs[0].AllocPct != .3 {
+				t.Errorf("恢复后绑定=%+v err=%v", bs, err)
+			}
+			item.ID = id
+			if err := backtest.ValidateCustomSpec(&item.Spec); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.SaveCustomStrategy(ctx, item, now); err != nil {
+				t.Fatal(err)
+			}
+			if vs, err := st.StrategyVersions(ctx, key, ""); err != nil || len(vs) != 1 || vs[0].SpecVersion != CustomSpecVersion(spec) {
+				t.Errorf("原参数重存后版本数=%d err=%v", len(vs), err)
+			}
+		})
+	}
+}

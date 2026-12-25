@@ -92,7 +92,7 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 	if in.Params.CheckPriceLimit {
 		var items []store.Security
 		for code := range in.Bars {
-			items = append(items, store.Security{Kind: simSecurityKind(code), Code: code})
+			items = append(items, store.Security{Kind: ds.TradingKind(code), Code: code})
 		}
 		names, err := st.SecurityNames(ctx, items)
 		if err != nil {
@@ -104,13 +104,6 @@ func simInputs(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Mar
 		}
 	}
 	return in, prices, benchAt, cutoff, nil
-}
-
-func simSecurityKind(code string) string {
-	if ds.IsBeijingShare(code) {
-		return ds.KindStock
-	}
-	return ds.KindOf(code)
 }
 
 func LoadSimJournal(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, now time.Time) (sim.JournalStats, error) {
@@ -356,7 +349,7 @@ func checkSimOrders(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 	for i := range orders {
 		o := &orders[i]
 		o.Code = strings.TrimSpace(o.Code)
-		o.Kind = simSecurityKind(o.Code)
+		o.Kind = ds.TradingKind(o.Code)
 		if o.Kind == "" {
 			return nil, nil, fmt.Errorf("%q 不是沪深京 A 股或场内基金代码（场外基金不支持模拟交易）", o.Code)
 		}
@@ -572,7 +565,7 @@ type PlanOptions struct {
 func PlanRebalance(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, id int64, targets []sim.Target, note string, now time.Time, opt PlanOptions) (*RebalancePlan, error) {
 	var codes []string
 	for i := range targets {
-		targets[i].Kind = simSecurityKind(targets[i].Code)
+		targets[i].Kind = ds.TradingKind(targets[i].Code)
 		if targets[i].Kind == "" {
 			return nil, fmt.Errorf("%s 不是沪深京 A 股或场内基金（场外基金不支持模拟交易）", targets[i].Code)
 		}
