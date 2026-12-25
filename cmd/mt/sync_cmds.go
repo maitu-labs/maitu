@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"time"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/importer"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
@@ -301,4 +302,36 @@ func cmdValuation(args []string) error {
 		return fmt.Errorf("结束状态：%s", st.State)
 	}
 	return nil
+}
+
+func cmdAuditBars(args []string) error {
+	fs := flag.NewFlagSet("audit-bars", flag.ExitOnError)
+	from := fs.String("from", "", "核对起日（含）")
+	to := fs.String("to", "", "核对止日（含）")
+	apply := fs.Bool("apply", false, "写入核对通过的修复项，仅限显式列出的代码")
+	all := fs.Bool("all", false, "逐只核对本地股票清单，只报告差异")
+	a, err := setup(fs, args)
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	defer ext.CloseAll()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	codes := fs.Args()
+	if *all {
+		if *apply || len(codes) > 0 {
+			return errors.New("-all 仅限单独核对，不与 -apply 或代码同时使用")
+		}
+		list, err := a.store.StockList(ctx)
+		if err != nil {
+			return err
+		}
+		for _, item := range list {
+			if item.Kind == ds.KindStock {
+				codes = append(codes, item.Code)
+			}
+		}
+	}
+	return a.runner.AuditBars(ctx, codes, *from, *to, *apply, os.Stdout)
 }

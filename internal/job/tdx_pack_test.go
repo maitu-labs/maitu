@@ -108,3 +108,26 @@ func TestTDXPackSyncerP10(t *testing.T) {
 		t.Fatalf("fetches=%d", fetches)
 	}
 }
+
+func TestTDXPackExtFailureRollsBackBar(t *testing.T) {
+	ctx := t.Context()
+	_, st, _ := newValuationRunner(t)
+	const code = "600'00" // 扩展行批量写入拒绝带引号的代码，在日线写入后触发失败。
+	if err := st.EnsureStocks(ctx, []string{code}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "seed", map[string][]ds.StockBar{code: {{Date: "2024-10-31", Close: 10, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	s := NewTDXPackSyncer(st, func(context.Context, string) ([]tdxpack.Row, error) {
+		return []tdxpack.Row{{Code: code, Market: "sh", Date: "2024-11-01", PrevClose: 10, Close: 11, Volume: 1}}, nil
+	})
+	if _, err := s.SyncDate(ctx, "2024-11-01", false); err == nil {
+		t.Fatal("应当写入失败")
+	}
+	got, err := st.StockBars(ctx, code, "")
+	list, listErr := st.StockList(ctx)
+	if err != nil || listErr != nil || len(got) != 1 || len(list) != 1 || list[0].LastDate != "2024-10-31" {
+		t.Fatalf("日线或进度未回滚 %v %v %v %v", got, list, err, listErr)
+	}
+}

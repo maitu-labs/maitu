@@ -101,7 +101,7 @@ func (s *Store) LoadJSON(ctx context.Context, key string, v any) (bool, error) {
 	return true, nil
 }
 
-func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars []ds.StockBar) (int, error) {
+func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars []ds.StockBar, ext []ds.StockExt) (int, error) {
 	if len(bars) == 0 {
 		return 0, nil
 	}
@@ -113,23 +113,36 @@ func (s *Store) InsertMissingBars(ctx context.Context, code, source string, bars
 		return 0, err
 	}
 	defer tx.Rollback()
-	st, err := tx.PrepareContext(ctx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES(?,?,?,?,?) ON CONFLICT(code,d) DO NOTHING`)
+	st, err := tx.PrepareContext(ctx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES(?,?,?,?,?) ON CONFLICT(code,d) DO NOTHING RETURNING d`)
 	if err != nil {
 		return 0, err
 	}
 	defer st.Close()
-	n := 0
+	inserted := map[int]bool{}
 	for _, b := range bars {
-		r, err := st.ExecContext(ctx, code, dateInt(b.Date), b.Close, b.Mult, source)
+		var d int
+		err := st.QueryRowContext(ctx, code, dateInt(b.Date), b.Close, b.Mult, source).Scan(&d)
+		if err == sql.ErrNoRows {
+			continue
+		}
 		if err != nil {
 			return 0, err
 		}
-		k, _ := r.RowsAffected()
-		n += int(k)
-		if err := noteBarDaysTx(ctx, tx, dateInt(b.Date), dateInt(b.Date)); err != nil {
+		inserted[d] = true
+		if err := noteBarDaysTx(ctx, tx, d, d); err != nil {
 			return 0, err
 		}
 	}
+	var matched []ds.StockExt
+	for _, e := range ext {
+		if inserted[dateInt(e.Date)] {
+			matched = append(matched, e)
+		}
+	}
+	if err := upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: matched}), true); err != nil {
+		return 0, err
+	}
+	n := len(inserted)
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -158,4 +171,44 @@ func (s *Store) EnsureStocks(ctx context.Context, codes []string, now time.Time)
 		}
 	}
 	return tx.Commit()
+}
+
+// AuditBars 读取指定区间内的日线和写入来源，用于停服核对。乘数为 1 的腾讯日线可能丢失窗口首日的除权。
+func (s *Store) AuditBars(ctx context.Context, code, from, to string) (map[string]ds.StockBar, map[string]string, error) {
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT d,close,mult,source FROM stock_bar WHERE code=? AND d BETWEEN ? AND ?`, code, dateInt(from), dateInt(to))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	bars, sources := map[string]ds.StockBar{}, map[string]string{}
+	for rows.Next() {
+		var d int
+		var b ds.StockBar
+		var source string
+		if err := rows.Scan(&d, &b.Close, &b.Mult, &source); err != nil {
+			return nil, nil, err
+		}
+		b.Date = intDate(d)
+		bars[b.Date], sources[b.Date] = b, source
+	}
+	return bars, sources, rows.Err()
+}
+
+// RepairBars 只改腾讯漏记的乘数与已核对的开高低、成交，不改日线来源和同步进度。
+func (s *Store) RepairBars(ctx context.Context, code string, mult map[string]float64, ext []ds.StockExt) error {
+	if len(mult)+len(ext) == 0 {
+		return nil
+	}
+	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+		for day, m := range mult {
+			if _, err := tx.ExecContext(ctx, `UPDATE stock_bar SET mult=? WHERE code=? AND d=? AND source='tencent' AND mult=1`, m, code, dateInt(day)); err != nil {
+				return err
+			}
+		}
+		return upsertStockExtTx(ctx, tx, flattenStockExt(map[string][]ds.StockExt{code: ext}), false)
+	})
+	if err != nil {
+		return err
+	}
+	return s.bumpScreenerDataVersion(ctx, 0)
 }

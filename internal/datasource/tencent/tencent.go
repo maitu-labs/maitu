@@ -124,11 +124,7 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar
 	}
 	var all []rawBar
 	for end := to; ; {
-		body, err := s.get(ctx, fmt.Sprintf(klineURL, prefix+code, from, end, pageSize))
-		if err != nil {
-			return nil, fmt.Errorf("tencent %s: %w", code, err)
-		}
-		page, err := parseKline(body, prefix+code)
+		page, err := s.page(ctx, prefix+code, from, end)
 		if err != nil {
 			return nil, fmt.Errorf("tencent %s: %w", code, err)
 		}
@@ -139,13 +135,30 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar
 		t, _ := time.Parse("2006-01-02", page[0].date)
 		end = t.AddDate(0, 0, -1).Format("2006-01-02")
 	}
-	bars, ext := toBarsExt(all, code)
-	last := ds.LatestFinalDate(s.now())
-	n := 0
-	for n < len(bars) && bars[n].Date <= last {
-		n++
+	// 只在第一根有效日线带除权标记时补查，不能用停牌占位行当昨收。
+	last := min(to, ds.LatestFinalDate(s.now()))
+	for _, first := range all {
+		if !first.traded() {
+			continue
+		}
+		if first.date >= from && first.date <= last && first.fh != "" {
+			prev, err := s.previousTrade(ctx, prefix+code, first.date)
+			if err != nil {
+				return nil, fmt.Errorf("tencent %s: %w", code, err)
+			}
+			all = append([]rawBar{prev}, all...)
+		}
+		break
 	}
-	bars, ext = bars[:n], ext[:n]
+	bars, ext := toBarsExt(all, code)
+	start, end := 0, len(bars)
+	for start < end && bars[start].Date < from {
+		start++
+	}
+	for end > start && bars[end-1].Date > last {
+		end--
+	}
+	bars, ext = bars[start:end], ext[start:end]
 	if len(ext) > 0 {
 		s.extMu.Lock()
 		if s.ext == nil {
@@ -156,6 +169,39 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) ([]ds.StockBar
 	}
 	return bars, nil
 }
+
+func (s *Source) page(ctx context.Context, key, from, to string) ([]rawBar, error) {
+	body, err := s.get(ctx, fmt.Sprintf(klineURL, key, from, to, pageSize))
+	if err != nil {
+		return nil, err
+	}
+	return parseKline(body, key)
+}
+
+func (s *Source) previousTrade(ctx context.Context, key, date string) (rawBar, error) {
+	for before := date; ; {
+		d, err := time.Parse(time.DateOnly, before)
+		if err != nil {
+			return rawBar{}, err
+		}
+		end := d.AddDate(0, 0, -1).Format(time.DateOnly)
+		page, err := s.page(ctx, key, "1990-01-01", end)
+		if err != nil {
+			return rawBar{}, err
+		}
+		for i := len(page) - 1; i >= 0; i-- {
+			if page[i].date <= end && page[i].traded() {
+				return page[i], nil
+			}
+		}
+		if len(page) < pageSize || page[0].date >= before {
+			return rawBar{}, fmt.Errorf("%s 除权缺少上一交易日收盘价", date)
+		}
+		before = page[0].date
+	}
+}
+
+func (r rawBar) traded() bool { return r.close > 0 && r.volume > 0 }
 
 type rawBar struct {
 	date   string
@@ -232,7 +278,7 @@ func toBarsExt(raw []rawBar, code string) ([]ds.StockBar, []ds.StockExt) {
 	ext := make([]ds.StockExt, 0, len(raw))
 	prev := 0.0
 	for _, r := range raw {
-		if r.close <= 0 || r.volume <= 0 || (len(out) > 0 && r.date <= out[len(out)-1].Date) {
+		if !r.traded() || (len(out) > 0 && r.date <= out[len(out)-1].Date) {
 			continue
 		}
 		mult := 1.0
