@@ -174,6 +174,50 @@ func TestUSWithPluginSecurityAndBadge(t *testing.T) {
 	}
 }
 
+// 两个插件请求均已发出才允许返回，避免靠一次运行的耗时判断是否并发。
+type parallelWebUS struct {
+	webFakeUS
+	searching, quoting chan struct{}
+}
+
+func (f parallelWebUS) SearchSecurities(ctx context.Context, market, q string, limit int) ([]ds.Security, error) {
+	close(f.searching)
+	select {
+	case <-f.quoting:
+		return f.webFakeUS.SearchSecurities(ctx, market, q, limit)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (f parallelWebUS) Quotes(ctx context.Context, market string, symbols []string) (ds.QuoteSnapshot, error) {
+	close(f.quoting)
+	select {
+	case <-f.searching:
+		return f.webFakeUS.Quotes(ctx, market, symbols)
+	case <-ctx.Done():
+		return ds.QuoteSnapshot{}, ctx.Err()
+	}
+}
+
+func TestUSSecurityParallel(t *testing.T) {
+	_, h, st := newTestServerWithStore(t)
+	cookies := testAdminCookies(t, h)
+	f := parallelWebUS{searching: make(chan struct{}), quoting: make(chan struct{})}
+	ds.UpsertMarket(f.Name(), func(ds.Env) (ds.MarketSource, error) { return f, nil })
+	t.Cleanup(func() { ds.UnregisterMarket(f.Name()) })
+	if err := st.WatchStock(t.Context(), store.SecUS, "BABA", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/securities/us/BABA", "", cookies, "")
+	body := usDecode(t, w.Body.String())
+	sec, _ := body["security"].(map[string]any)
+	quote, _ := body["quote"].(map[string]any)
+	if w.Code != http.StatusOK || sec["name"] != "阿里巴巴" || body["watched"] != true || quote["price"] != 202.0 {
+		t.Fatalf("missing concurrent result: %s", w.Body)
+	}
+}
+
 func TestUSDelayedBadge(t *testing.T) {
 	_, h, _ := newTestServerWithStore(t)
 	cookies := testAdminCookies(t, h)
@@ -459,3 +503,35 @@ func TestPendingSplitRatio(t *testing.T) {
 }
 
 func usNear(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+
+func TestOvernightMatchesFullHistoryWithSplit(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	bars := []store.IntlBar{
+		{Date: "2026-12-10", Close: 80}, {Date: "2026-12-11", Close: 100},
+		{Date: "2026-12-14", Close: 51}, {Date: "2026-12-15", Close: 53},
+	}
+	if _, err := st.UpsertIntlBars(ctx, job.USMarketID, "AAA", "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	actions := []store.IntlAction{{ExDate: "2026-12-14", SplitRatio: 2}}
+	if _, err := st.UpsertIntlActions(ctx, job.USMarketID, "AAA", "fixture", actions); err != nil {
+		t.Fatal(err)
+	}
+	date := "2026-12-14"
+	full, err := st.IntlBars(ctx, job.USMarketID, "AAA", "", date)
+	if err != nil || len(full) != 3 {
+		t.Fatalf("full=%+v err=%v", full, err)
+	}
+	adj, _ := adjustSplits(full[len(full)-2:], actions)
+	got, ok := srv.usOvernightItem(ctx, "AAA", date, map[string]job.USQuote{"AAA": {Date: "2026-12-15", Price: 53, PrevClose: 51}})
+	want := usOvernightItem{Code: "AAA", Date: date, Close: 51, PrevClose: adj[0].Close, Pct: (51/adj[0].Close - 1) * 100}
+	if !ok || got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for _, missing := range []string{"2026-12-10", "2026-12-13"} {
+		if _, ok := srv.usOvernightItem(ctx, "AAA", missing, nil); ok {
+			t.Fatalf("no valid pair for %s", missing)
+		}
+	}
+}

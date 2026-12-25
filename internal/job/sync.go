@@ -291,7 +291,11 @@ func (r *Runner) RunSyncCore(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.runSync(ctx, id, false, true), nil
+	st := r.runSync(ctx, id, false, true)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return st, fmt.Errorf("核心同步超时：%w", ctx.Err())
+	}
+	return st, nil
 }
 
 func syncKind(full bool) string {
@@ -609,7 +613,14 @@ func (r *Runner) finishHeld(id int64, state, detail string) *Status {
 	}
 	finished := r.now()
 	if r.jobContext.Err() != nil {
-		state, detail = "canceled", "任务已取消，已提交的数据可继续使用"
+		switch {
+		case errors.Is(r.jobContext.Err(), context.DeadlineExceeded):
+			state, detail = "failed", "任务执行超时，已提交的数据可继续使用"
+		case r.life.Closing():
+			state, detail = "canceled", "服务正在关闭，已提交的数据可继续使用"
+		default:
+			state, detail = "canceled", "任务已取消，已提交的数据可继续使用"
+		}
 		appendJobLog(r.cur, finished.In(ds.Shanghai).Format("15:04:05 ")+detail)
 	}
 	if err := r.store.JobFinish(context.Background(), id, state, detail, finished); err != nil {
@@ -706,7 +717,8 @@ func (r *Runner) fillMetricTail(ctx context.Context, m ds.Metric, to time.Time) 
 		return
 	}
 	last, err := r.store.LastDate(ctx, m.ID)
-	expected := expectedTradingDate(r.now())
+	day, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(r.now()))
+	expected, _ := r.store.PrevTradingDay(ctx, day.AddDate(0, 0, 1).Format(time.DateOnly))
 	if err != nil || last == "" || expected == "" || last >= expected {
 		return
 	}

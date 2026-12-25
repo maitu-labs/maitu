@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -206,18 +207,25 @@ func (s *Server) securityUS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out["state"], out["source"] = usStateReady, st.Source
-	info := s.usEnsureInfo(ctx, code)
-	out["security"] = info
-	watched, _ := s.store.IntlWatched(ctx, store.SecUS)
-	out["watched"] = false
-	for _, w := range watched {
-		if w.Code == code {
-			out["watched"] = true
+	// 新代码可能需要向插件补名称。让查名、查自选和取报价同时进行，最后统一写响应。
+	var wg sync.WaitGroup
+	var info usSecurityInfo
+	var watched bool
+	wg.Go(func() { info = s.usEnsureInfo(ctx, code) })
+	wg.Go(func() {
+		items, _ := s.store.IntlWatched(ctx, store.SecUS)
+		for _, item := range items {
+			if item.Code == code {
+				watched = true
+				break
+			}
 		}
-	}
+	})
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	quotes, hint, err := s.us.Quotes(qctx, []string{code})
 	cancel()
+	wg.Wait()
+	out["security"], out["watched"] = info, watched
 	var q *job.USQuote
 	if v, ok := quotes[code]; ok {
 		q = &v

@@ -3,7 +3,7 @@ import type { AIInsight } from './ai.ts'
 import type { MarketCloud } from './cloud.ts'
 import type { DataHealth, MarketStatus } from './data.ts'
 import type { NewsItem } from './news.ts'
-import type { TdxTopBoardResp, TdxUnusualResp } from './stock.ts'
+import type { TdxUnusualResp } from './stock.ts'
 import type { StrategyItem } from './strategy.ts'
 import type { Overview } from './valuation.ts'
 
@@ -82,7 +82,6 @@ export type HomeBundle = {
     cloud: HomeBundleItem<MarketCloud>
     brief: HomeBundleItem<AIInsight>
     // ?part=lower：第三行
-    rank: HomeBundleItem<TdxTopBoardResp>
     unusual: HomeBundleItem<TdxUnusualResp>
     watchworthy: HomeBundleItem<Watchworthy>
     news: HomeBundleItem<NewsItem[]>

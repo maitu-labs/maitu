@@ -97,6 +97,9 @@ func dirDigest(t *testing.T, dir string) map[string][32]byte {
 
 func TestSchemaVersionNewDatabase(t *testing.T) {
 	path := newSchemaFixture(t)
+	if _, err := os.Stat(path + ".before-v0"); !os.IsNotExist(err) {
+		t.Fatalf("新装不应备份: %v", err)
+	}
 	want := schemaState{version: SchemaVersion}
 	if got := schemaStateOf(t, path); got != want {
 		t.Fatalf("new database schema = %+v, want %+v", got, want)
@@ -193,6 +196,11 @@ func TestSchemaVersionStampFailureIsRecoverable(t *testing.T) {
 	if err := got.check(SchemaVersion - 1); err == nil {
 		t.Fatal("an older program must refuse a half-upgraded database")
 	}
+	backup := path + ".before-v0"
+	before, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
 	editMeta(t, path, `DROP TRIGGER no_stamp`)
 	st, err := Open(path)
 	if err != nil {
@@ -202,6 +210,9 @@ func TestSchemaVersionStampFailureIsRecoverable(t *testing.T) {
 	assertFixtureData(t, st)
 	if got := schemaStateOf(t, path); got != (schemaState{version: SchemaVersion}) {
 		t.Fatalf("after retry = %+v", got)
+	}
+	if after, err := os.ReadFile(backup); err != nil || sha256.Sum256(before) != sha256.Sum256(after) {
+		t.Fatalf("重启覆盖了升级前的备份: %v", err)
 	}
 }
 

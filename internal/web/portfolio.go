@@ -447,13 +447,12 @@ func (s *Server) strategyIndexSeries(w http.ResponseWriter, r *http.Request, cod
 	}
 	needsRefresh := false
 	if localOnly {
-		now := s.now()
-		end, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
-		if def.Global != nil {
-			end = now.UTC().AddDate(0, 0, -1)
+		end, err := s.runner.StrategyIndexEnd(r.Context(), code, "", s.now())
+		if err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
 		}
-		end = latestWeekday(end)
-		needsRefresh = len(dates) == 0 || dates[len(dates)-1] < end.Format(time.DateOnly) || (from != "" && dates[0] > from)
+		needsRefresh = len(dates) == 0 || dates[len(dates)-1] < end || (from != "" && dates[0] > from)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"kind": "index", "code": code, "name": def.Name, "dates": dates, "close": close, "adjusted": close, "needsRefresh": needsRefresh,
