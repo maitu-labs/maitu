@@ -9,6 +9,7 @@ import LwcKline from '../../kline/LwcKline'
 import type { KlineData } from '../../kline/kline'
 import { withTechnicalIndicators, type useTechnicalSettings } from '../../kline/TechnicalControls'
 import { bjEtLabel, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDigits, usIntradayPollMs, type USBar } from '../watch/usWatchModel'
+import type { USLoad } from './usInitial'
 import { useUSDayMinute } from './USDayMinute'
 
 const NO_DATES: readonly string[] = []
@@ -17,7 +18,7 @@ export type USPeriod = '1m' | '5m' | '1d'
 export const US_PERIODS: { id: USPeriod; label: string }[] = [{ id: '1m', label: '分时（1 分）' }, { id: '5m', label: '5 分（五日）' }, { id: '1d', label: '日 K' }]
 export const parseUSPeriod = (v: string | null): USPeriod => (v === '5m' || v === '1d' ? v : '1m')
 
-type ChartProps = { code: string; quote: USQuote | null; technical: ReturnType<typeof useTechnicalSettings>[0]; palette: 'cn' | 'us' }
+type ChartProps = { load: USLoad; code: string; quote: USQuote | null; technical: ReturnType<typeof useTechnicalSettings>[0]; palette: 'cn' | 'us' }
 
 const Message = ({ children }: { children: ReactNode }) => <div className="us-chart"><div className="us-chart-msg" role="status">{children}</div></div>
 
@@ -25,15 +26,16 @@ export function USChart({ period, trading, ...props }: ChartProps & { period: US
   return period === '1d' ? <USDailyChart {...props} /> : <USIntradayChart {...props} period={period} trading={trading} />
 }
 
-function USIntradayChart({ code, period, quote, trading, technical, palette }: ChartProps & { period: '1m' | '5m'; trading: boolean }) {
+function USIntradayChart({ load: initial, code, period, quote, trading, technical, palette }: ChartProps & { period: '1m' | '5m'; trading: boolean }) {
   const [res, setRes] = useState<USIntraday | null>(null)
   const [error, setError] = useState('')
   const req = useRef(0)
   const load = useCallback((first: boolean) => {
     const id = ++req.current
     if (first) { setRes(null); setError('') }
-    api.usIntraday(code, period).then((r) => { if (id === req.current) { setRes(r); setError('') } }, (e: Error) => { if (id === req.current && first) setError(e.message) })
-  }, [code, period])
+    const request = first ? initial.intraday(period) : api.usIntraday(code, period)
+    request.then((r) => { if (id === req.current) { setRes(r); setError('') } }, (e: Error) => { if (id === req.current && first) setError(e.message) })
+  }, [code, period, initial])
   useEffect(() => { load(true) }, [load])
   useVisibilityPoll(() => load(false), usIntradayPollMs(trading, res))
   const periodMs = period === '1m' ? 60_000 : 300_000
@@ -55,16 +57,16 @@ function USIntradayChart({ code, period, quote, trading, technical, palette }: C
   return <div className="us-chart"><LwcKline data={data} height={0} seriesKey={`us:${code}:${period}`} palette={palette} fill /></div>
 }
 
-function USDailyChart({ code, quote, technical, palette }: ChartProps) {
+function USDailyChart({ load, code, quote, technical, palette }: ChartProps) {
   const [res, setRes] = useState<USDaily | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
     let alive = true
     setRes(null)
     setError('')
-    api.usDaily(code).then((r) => { if (alive) setRes(r) }, (e: Error) => { if (alive) setError(e.message) })
+    load.daily().then((r) => { if (alive) setRes(r) }, (e: Error) => { if (alive) setError(e.message) })
     return () => { alive = false }
-  }, [code])
+  }, [load])
   // 报价换到新的一天：重取日线，页面开着过夜时才不会缺中间那根。第一次拿到报价日期不算。
   const quoteDay = quote?.date ?? ''
   const seenDay = useRef<SeenDay>({ key: '', day: '' })

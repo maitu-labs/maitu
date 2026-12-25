@@ -24,3 +24,16 @@ for t in "$@"; do
 	}
 	echo "$t → $got ✓"
 done
+
+# 首次组合时，核对索引中的平台和子摘要，并匿名拉取每个子镜像的所有层。
+# 后续移动 latest 时只需确认索引摘要没有变。
+if [[ -n "${EXPECTED_DIGESTS:-}" ]]; then
+	ref="${1%:*}@$digest"
+	manifest="$(docker buildx imagetools inspect "$ref" --raw)"
+	jq -e '.manifests | length == 2' <<<"$manifest" >/dev/null
+	for arch in amd64 arm64; do
+		child="$(jq -er --arg arch "$arch" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' <<<"$manifest")"
+		[[ "$child" == "$(cat "$EXPECTED_DIGESTS/$arch")" ]] || exit 1
+		docker pull --platform "linux/$arch" "${1%:*}@$child"
+	done
+fi
