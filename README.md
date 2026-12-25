@@ -145,25 +145,16 @@ tar -xzf mt_*_linux_amd64.tar.gz
 
 ## 升级与备份
 
-升级时程序会自动转换数据，**之后旧版本可能拒绝打开这份数据**，所以先备份。在快速开始建的 `maitu` 目录里：
+数据结构升级前，程序会自动备份个人数据（自选、策略、模拟盘、设置等），保留最近两份。[找回个人数据](docs/deploy.md#找回升级前的个人数据)时要用空目录。**想保留行情或退回旧版本，仍须先停机备份整个目录。** 在快速开始建的 `maitu` 目录里：
 
 ```bash
-docker stop maitu && sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"
-docker pull ghcr.io/maitu-labs/maitu:latest && docker rm maitu
+docker pull ghcr.io/maitu-labs/maitu:latest && docker stop maitu
+sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"  # 需要完整备份时执行
+docker rm maitu
 docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
 ```
 
-要恢复时，把第二行的目录名换成你的备份：
-
-```bash
-docker stop maitu && sudo mv data data-old
-sudo cp -a data-backup-20260101-0930 data
-docker start maitu
-```
-
-确认没问题后再删 `data-old`。如果是升级后想退回旧版本，恢复之后还要用旧版本的镜像（例如 `:v1.0.0`）重建容器，否则新版本一启动又会转换一次。
-
-备份里有你的 AI 密钥和机器人地址，存到别处之前先加密。反向代理、HTTPS、每天自动备份见[部署说明](docs/deploy.md)。
+备份里有你的 AI 密钥和机器人地址，转存前先加密。恢复整个目录和退回旧版本见[部署说明](docs/deploy.md#3-数据备份)。
 
 ## 接入外部 AI 工具（MCP）
 
