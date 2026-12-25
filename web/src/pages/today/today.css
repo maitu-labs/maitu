@@ -243,6 +243,6 @@
     .myday-kpis > div { padding-inline: 8px; }
     .myday-kpis .v { overflow: visible; font-size: 13px; }
     .myday-kpis .v .pct { display: block; }
-    .myday-kpis .v .block { white-space: normal; }
+    .myday-kpis .v .block, .myday-kpis .v-note { white-space: normal; }
   }
 }

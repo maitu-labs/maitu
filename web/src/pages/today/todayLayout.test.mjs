@@ -99,6 +99,6 @@ test('手机宽度“我的”三格：盈亏百分比另起一行、建议仓�
   const phone = css.slice(css.indexOf('@media (max-width: 767px)'))
   assert.match(phone, /\.myday-kpis \.v \{ overflow: visible;/)
   assert.match(phone, /\.myday-kpis \.v \.pct \{ display: block; \}/)
-  assert.match(phone, /\.myday-kpis \.v \.block \{ white-space: normal; \}/)
+  assert.match(phone, /\.myday-kpis \.v \.block, \.myday-kpis \.v-note \{ white-space: normal; \}/)
   assert.match(readFileSync(new URL('./MyDayPanel.tsx', import.meta.url), 'utf8'), /className="xs pct"/)
 })

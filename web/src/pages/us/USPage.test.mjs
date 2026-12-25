@@ -130,7 +130,7 @@ test('v5 W4: US readbar states', () => {
 test('休市时右栏和规则抽屉都写下次开市；开市日自己提前收盘时不重复写两行', () => {
   const rail = (over) => html(h(USRightRail, { status: { ...ready, ...over }, quotes: {}, overnight: null, active: 'SPX', tone, palette: 'cn', onOpenRules: () => {} }))
   const closed = { today: { date: '2026-12-25', open: false, reason: '圣诞节' }, nextOpenDay: { date: '2026-12-28', open: true, openAt: '2026-12-28 22:30' }, nextSpecialDay: { date: '2027-01-01', open: false, reason: '元旦' } }
-  assert.match(rail(closed), /下次开市<\/span><span class="mono">美东 12-28（周一）· 北京 12-28 22:30 开盘/)
+  assert.match(rail(closed), /下次开市<\/span><span class="mono">美东 12-28（周一）· 北京 22:30/)
   assert.match(rail(closed), /接下来<\/span><span class="mono">美东 01-01 · 休市（元旦）/)
   assert.match(html(h(USRulesBody, { status: { ...ready, ...closed } })), /下次开市<\/dt><dd>美东 12-28（周一）/)
   assert.doesNotMatch(rail({}), /下次开市/)

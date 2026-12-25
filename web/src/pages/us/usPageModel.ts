@@ -175,10 +175,10 @@ const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
 const usDayText = (date: string) => `美东 ${date.slice(5)}（周${WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]}）`
 
-/** 休市时写下一个开市日和北京时间开盘时刻，如“美东 12-28（周一）· 北京 12-28 22:30 开盘”。开市的日子为空。 */
+/** 休市时写下一个开市日和北京时间开盘时刻，如“美东 12-28（周一）· 北京 22:30”（开盘时两地是同一天，日期只写一次）。开市的日子为空。 */
 export function usNextOpenLine(today: USSessionToday | null | undefined, next: USSessionToday | null | undefined): string {
   if (!today?.date || today.open || !next?.date) return ''
-  return `${usDayText(next.date)}${next.openAt ? `· 北京 ${next.openAt.slice(5)} 开盘` : ''}${next.earlyClose ? ` · ${next.earlyClose} 提前收盘` : ''}`
+  return `${usDayText(next.date)}${next.openAt ? `· 北京 ${hhmm(next.openAt)}` : ''}${next.earlyClose ? ` · ${next.earlyClose} 提前收盘` : ''}`
 }
 
 /** 抽屉里“下一个休市或提前收盘”的一句，如“美东 12-25（周五）休市：圣诞节”。 */

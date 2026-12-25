@@ -15,5 +15,5 @@ test('北交所代码与后端 ds.IsBeijingShare 同一口径', () => {
 test('没有北交所日线时直说，并给出导入说明的链接', () => {
   const markup = ReactDOMServer.renderToStaticMarkup(React.createElement(NoBeijingDaily))
   assert.equal(markup.replace(/<[^>]+>/g, ''), '内置数据源没有北交所的历史日线，可以自己导入')
-  assert.match(markup, /href="https:\/\/github\.com\/maitu-labs\/maitu\/blob\/main\/docs\/import\.md" target="_blank" rel="noreferrer noopener"/)
+  assert.match(markup, /href="https:\/\/github\.com\/maitu-labs\/maitu\/blob\/main\/docs\/import\.md" target="_blank" rel="noreferrer noopener" class="[^"]*underline/)
 })
