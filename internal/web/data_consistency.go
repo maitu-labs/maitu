@@ -654,7 +654,7 @@ func (s *Server) probeIntradayCounts(ctx context.Context, now time.Time) []intra
 	var out []intradayCount
 	local := now.In(ds.Shanghai)
 	isOpen := func(date string) bool {
-		open, err := s.store.IsTradingDay(ctx, date)
+		open, err := s.store.IsTradingDayReadOnly(ctx, date)
 		return err == nil && open
 	}
 	if s.intraday != nil && cnIntradayProbeAllowed(local, isOpen) {
