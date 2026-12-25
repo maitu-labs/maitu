@@ -692,6 +692,7 @@ func (s *Store) StrategyVersions(ctx context.Context, key, since string) ([]Stra
 
 // StrategyStat 是一条策略某个版本的回测摘要与体检结果缓存。
 type StrategyStat struct {
+	Outdated    bool            `json:"-"`
 	Key         string          `json:"key"`
 	SpecVersion string          `json:"specVersion"`
 	DataTo      string          `json:"dataTo"`
@@ -700,11 +701,42 @@ type StrategyStat struct {
 	ComputedAt  string          `json:"computedAt"`
 }
 
+// 只给缓存键加计算版本，保持策略、跟踪与历史版本的标识不变。
+// 旧版摘要和体检失效，自动跟踪的策略启动时重算，其余在访问策略库时重算。
+const strategyStatPrefix = "v2:"
+
 // StrategyStats 返回某些 key 的全部缓存行（按 key 分组，新的在前）。
 func (s *Store) StrategyStats(ctx context.Context, keys []string) (map[string][]StrategyStat, error) {
 	out := map[string][]StrategyStat{}
+	err := s.readStrategyStats(ctx, keys, func(st StrategyStat) {
+		if !st.Outdated {
+			out[st.Key] = append(out[st.Key], st)
+		}
+	})
+	return out, err
+}
+
+// CurrentStrategyStats 只取指定参数版本。旧口径仅用于提示重算，不返回其成绩或体检结论。
+func (s *Store) CurrentStrategyStats(ctx context.Context, versions map[string]string) (map[string]StrategyStat, error) {
+	keys := make([]string, 0, len(versions))
+	for k := range versions {
+		keys = append(keys, k)
+	}
+	current := make(map[string]StrategyStat, len(keys))
+	err := s.readStrategyStats(ctx, keys, func(st StrategyStat) {
+		if versions[st.Key] != st.SpecVersion {
+			return
+		}
+		if _, ok := current[st.Key]; !st.Outdated || !ok {
+			current[st.Key] = st
+		}
+	})
+	return current, err
+}
+
+func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func(StrategyStat)) error {
 	if len(keys) == 0 {
-		return out, nil
+		return nil
 	}
 	args := make([]any, len(keys))
 	for i, k := range keys {
@@ -713,19 +745,25 @@ func (s *Store) StrategyStats(ctx context.Context, keys []string) (map[string][]
 	rows, err := s.db.QueryContext(ctx, `SELECT key, spec_version, data_to, backtest_json, check_json, computed_at FROM strategy_stat
 		WHERE key IN (?`+strings.Repeat(",?", len(keys)-1)+`) ORDER BY computed_at DESC`, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var st StrategyStat
 		var bt, ck string
 		if err := rows.Scan(&st.Key, &st.SpecVersion, &st.DataTo, &bt, &ck, &st.ComputedAt); err != nil {
-			return nil, err
+			return err
 		}
+		version, ok := strings.CutPrefix(st.SpecVersion, strategyStatPrefix)
+		if !ok {
+			visit(StrategyStat{Key: st.Key, SpecVersion: st.SpecVersion, Outdated: true})
+			continue
+		}
+		st.SpecVersion = version
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
-		out[st.Key] = append(out[st.Key], st)
+		visit(st)
 	}
-	return out, rows.Err()
+	return rows.Err()
 }
 
 // SaveStrategyBacktestStat 写入回测摘要缓存（保留已有的体检结果，除非数据日期变了）。
@@ -736,7 +774,7 @@ func (s *Store) SaveStrategyBacktestStat(ctx context.Context, key, specVersion, 
 	_, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,?,?,'null',?)
 		ON CONFLICT(key,spec_version) DO UPDATE SET backtest_json=excluded.backtest_json, computed_at=excluded.computed_at,
 		check_json=CASE WHEN strategy_stat.data_to=excluded.data_to THEN strategy_stat.check_json ELSE 'null' END,
-		data_to=excluded.data_to`, key, specVersion, dataTo, string(backtest), ts(now))
+		data_to=excluded.data_to`, key, strategyStatPrefix+specVersion, dataTo, string(backtest), ts(now))
 	return err
 }
 
@@ -748,7 +786,7 @@ func (s *Store) SaveStrategyCheckStat(ctx context.Context, key, specVersion, dat
 	_, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,?,'null',?,?)
 		ON CONFLICT(key,spec_version) DO UPDATE SET check_json=excluded.check_json, computed_at=excluded.computed_at,
 		backtest_json=CASE WHEN strategy_stat.data_to=excluded.data_to THEN strategy_stat.backtest_json ELSE 'null' END,
-		data_to=excluded.data_to`, key, specVersion, dataTo, string(check), ts(now))
+		data_to=excluded.data_to`, key, strategyStatPrefix+specVersion, dataTo, string(check), ts(now))
 	return err
 }
 
@@ -763,7 +801,7 @@ func (s *Store) SaveStrategyStat(ctx context.Context, key, specVersion, dataTo s
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,?,?,?,?)
 		ON CONFLICT(key,spec_version) DO UPDATE SET backtest_json=excluded.backtest_json, check_json=excluded.check_json,
-		data_to=excluded.data_to, computed_at=excluded.computed_at`, key, specVersion, dataTo, string(backtest), string(check), ts(now))
+		data_to=excluded.data_to, computed_at=excluded.computed_at`, key, strategyStatPrefix+specVersion, dataTo, string(backtest), string(check), ts(now))
 	return err
 }
 

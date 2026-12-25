@@ -28,3 +28,24 @@ func TestCloseIntentSeparateFromFills(t *testing.T) {
 		t.Fatalf("plugin=%+v", plugin)
 	}
 }
+
+func TestCloseIntentAccumulatesWholeLotWithExecutionLag(t *testing.T) {
+	// 次日成交：第一笔减半不足一手，最后收盘不应提前告警。第二笔减半累计清仓。
+	spec := CustomSpec{Target: CustomTarget{Kind: "fund", Code: "510300"}, InitialCash: 400, PositionPct: 1, ExecLag: 1, SellStepPct: .5,
+		BuyRules: []CustomRule{{Type: "pe", Op: "lt", Value: 2}}, SellRules: []CustomRule{{Type: "pe", Op: "gt", Value: 2}}}
+	pts := rawSeries(4, 4, 4, 3.6, 3.6)
+	for i, pe := range []float64{2, 1, 3, 3, 2} {
+		pts[i].PE = pe
+	}
+	for i, tc := range []struct {
+		weight float64
+		side   string
+		fills  int
+	}{{1, "buy", 0}, {1, "", 1}, {0, "sell", 1}, {0, "", 2}} {
+		res := RunCustom(pts[:i+2], spec)
+		weight, mark := res.CloseIntent()
+		if weight != tc.weight || mark.Side != tc.side || len(res.Marks) != tc.fills {
+			t.Errorf("第 %d 日目标 %v 信号 %q 成交 %+v", i+2, weight, mark.Side, res.Marks)
+		}
+	}
+}
