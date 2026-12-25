@@ -32,7 +32,7 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'riskMap.targets', group: 'general', title: '两个目标', desc: '目标价 = 入场价加几倍 R', more: '第一、第二目标，默认 1.5R 与 3R；R 是每股风险。', keywords: '风险地图 目标 止盈 盈亏比 R' },
 
   // ---- 通知 ----
-  { key: 'notify.signals', group: 'notify', title: '盘后择时信号提醒', desc: '出现择时信号时推送到机器人', more: '每个交易日收盘同步完成后，出现底部观察区、顶部警戒区、正式买卖信号或估值档切换时推送。', keywords: '信号 推送 提醒 买卖点' },
+  { key: 'notify.signals', group: 'notify', title: '盘后信号推送总开关', desc: '估值档切换提醒和择时信号推送', more: '每个交易日收盘同步完成后推送估值档切换。择时信号还需在“信号表现”单独开启，默认关闭。', keywords: '信号 推送 提醒 买卖点' },
   { key: 'notify.daily', group: 'notify', title: '每日收盘简报', desc: '盘后大盘、温度与自选汇总', more: '汇总大盘涨跌、市场温度、估值水位、参考仓位和自选表现，推送到机器人。', keywords: '日报 收盘 简报 推送' },
   { key: 'notify.dailyBrief', group: 'notify', title: '每日投研简报', desc: '保存并推送每日投研简报', more: '收盘巡检后保存大盘温度、估值、自选异动和策略信号，并推送到机器人。', keywords: '投研 简报 归档' },
   { key: 'notify.dailyBriefModel', group: 'notify', title: '用 AI 模型整理投研简报', desc: '配了模型时用 AI 整理文字', more: '没配置模型时发规则版。', keywords: 'ai 模型 简报 整理' },

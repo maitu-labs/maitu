@@ -1,6 +1,7 @@
 // 信号战绩条（TrackRecordChip）的文案逻辑：纯函数，可在 Node 里直接测试。
 // 规则（方案第 10 节）：回测与上线分开写；跑输基线要直接说；样本不足只写累计次数，不用 0 或“—”冒充比率。
 import type { MultiFactorSpec, TrackRecord } from '../api/types'
+import { VERDICT_LABEL } from '../strategyVerdict.ts'
 import { replayPrefill } from '../multiFactor.ts'
 
 export type TrackTone = 'warn' | 'ok' | 'muted'
@@ -119,28 +120,28 @@ export type TrackCompactView = {
  * v5 战绩徽章的紧凑形态（方案 4.6）：回测超额 + 上线情况，一行写完，完整战绩放进悬停。
  * 上线样本不足时写成进度“上线 7/30”（到期样本 live.n / 需要）；够了写上线后的平均超额（没有就写命中率或次数）。
  * v5 W11：上线超额只写“上线 +0.4%”，“上线 20 日平均超额”在悬停里。
- * v6-W3（方案 4.6 第 5 条、6.4）：回测的数字前加“回测”二字（“回测超额 +1.9% · 上线 0/30”），回测和上线各写一次，不会把回测超额看成上线战绩。
+ * v6-W3（方案 4.6 第 5 条、6.4）：回测的数字前加“回测”二字（没有到期样本时隐藏上线进度），回测和上线各写一次，不会把回测超额看成上线战绩。
  */
 export function compactTrackView(data: TrackRecord, now: Date): TrackCompactView {
   const view = trackRecordView(data, now)
   const parts: string[] = []
   if (data.backtest) parts.push(`回测超额 ${signedPct(data.backtest.excess)}`)
   const live = data.live
-  let progress: TrackCompactView['progress'] = null
-  if (!data.sufficient) {
-    if (data.minSamples > 0) {
-      parts.push(`上线 ${live.n}/${data.minSamples}`)
-      progress = { count: Math.min(live.n, data.minSamples), min: data.minSamples }
-    } else {
-      parts.push(`上线 ${live.count} 次`)
-    }
-  } else if (live.avgExcess != null) {
-    parts.push(`上线 ${signedPct(live.avgExcess)}`)
-  } else if (live.hitRate != null) {
-    parts.push(`上线命中 ${Math.round(live.hitRate * 100)}%`)
-  } else {
-    parts.push(`上线 ${live.n} 次`)
-  }
-  const title = [view.backtest, view.live, view.title].filter(Boolean).join('\n')
+  const { text, progress } = compactLiveView(data)
+  if (text) parts.push(text)
+  if (!parts.length) parts.push(VERDICT_LABEL.none)
+  const title = [view.backtest, live.n ? view.live : '', view.title].filter(Boolean).join('\n')
   return { tone: view.tone, text: parts.join(' · '), progress, title }
+}
+
+/** 预设和其他紧凑徽章共用。未到期的记录不占上线样本进度。 */
+export function compactLiveView(data: TrackRecord): Pick<TrackCompactView, 'text' | 'progress'> {
+  const { live, minSamples } = data
+  if (!live.n) return { text: '', progress: null }
+  if (!data.sufficient && minSamples > 0) {
+    return { text: `上线 ${live.n}/${minSamples}`, progress: { count: Math.min(live.n, minSamples), min: minSamples } }
+  }
+  if (data.sufficient && live.avgExcess != null) return { text: `上线 ${signedPct(live.avgExcess)}`, progress: null }
+  if (data.sufficient && live.hitRate != null) return { text: `上线命中 ${Math.round(live.hitRate * 100)}%`, progress: null }
+  return { text: `上线 ${live.n} 次`, progress: null }
 }

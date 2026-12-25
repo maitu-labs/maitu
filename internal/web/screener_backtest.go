@@ -25,8 +25,8 @@ import (
 //	POST /api/screener/backtest {filters, sort, desc, factorWeights?, replaces?} → 任务状态
 //	GET  /api/screener/backtest/{id}                                        → 任务状态（排队位置、已用时间、结果）
 //
-// 复用多因子截面回测（job.Runner.RunMultiFactorBacktest，与选股方案战绩同一口径：同一筛选条件，每月按一个因子
-// 或综合打分取前 10 只等权持有）。一次只跑一个，其余排队；条件、数据日和日历修订号都相同时复用结果。
+// 复用多因子截面回测（job.Runner.RunMultiFactorBacktest）。内置股票方案按页面原列与方向排序，其余用单因子
+// 或综合打分取前 10 只等权持有。一次只跑一个，其余排队；条件、数据日和日历修订号都相同时复用结果。
 // 选股页每次改条件都可能发起一个新任务：带上 replaces 时，被取代的任务如果还在排队就撤掉（已在跑的跑完留作缓存）。
 
 const (
@@ -41,7 +41,7 @@ const (
 	sbtMinUniverse = 1000
 )
 
-// 排序键 → 多因子回测里最接近的单一因子（与 screen.Presets 的 Factor 同一思路）；不在表里的用综合打分。
+// 排序键 → 多因子回测里最接近的单一因子（仅用于非内置条件）；不在表里的用综合打分。
 var sbtSortFactor = map[string]string{
 	"divYieldTtm": "dividend", "profitYoY": "growth", "pe": "value", "pePct": "value", "industryPePct": "value",
 	"pb": "pb", "pbPct": "pb", "ret20": "momentum", "ret60": "momentum", "distMa200": "momentum",
@@ -265,6 +265,9 @@ func sbtSummarize(res backtest.MultiFactorResult, spec backtest.MultiFactorSpec,
 	}
 	out.Note = "多因子截面回测：每个月按当时的数据重新筛选这组条件，" + ranking + "挑前 " + strconv.Itoa(sbtTopN) +
 		" 只等权持有，剔除 ST，计佣金滑点 10bp 与印花税 5bp；对照沪深300"
+	if spec.PresetID != "" {
+		out.Note = "每月按页面条件与原排序取前 10 只等权，次日收盘调仓。单边成本 10bp，卖出另收印花税 5bp，对照沪深300"
+	}
 	if spec.Screen != nil && spec.Screen.UsesCurrentState() {
 		out.Note += "。行业、板块与自选只有当前名单，历史上按当前名单筛选，含后视信息"
 	}
@@ -319,6 +322,7 @@ func sbtWeights(factorWeights map[string]float64, sortKey string) (map[string]fl
 type screenerBacktestRequest struct {
 	Filters       map[string]string  `json:"filters"`
 	Sort          string             `json:"sort"`
+	Desc          string             `json:"desc"`
 	FactorWeights map[string]float64 `json:"factorWeights"`
 	Replaces      string             `json:"replaces"`
 }
@@ -335,6 +339,7 @@ func sbtSpec(req screenerBacktestRequest, last string) (backtest.MultiFactorSpec
 	if f.Kind == "fund" {
 		return backtest.MultiFactorSpec{}, "", http.StatusBadRequest, "场内基金没有估值和财报数据，多因子回测只覆盖股票"
 	}
+	preset, matched := screen.StockPresetFor(f)
 	f.Kind = ""
 	minAmt := 0.0
 	if f.AmtMin != nil { // 成交额下限按近 20 日日均带入（与“带入多因子回测”一致），不再按单日成交额过滤
@@ -347,6 +352,10 @@ func sbtSpec(req screenerBacktestRequest, last string) (backtest.MultiFactorSpec
 	to, err := time.Parse(time.DateOnly, last)
 	if err != nil {
 		return backtest.MultiFactorSpec{}, "", http.StatusConflict, "还没有全市场日线，暂时不能回测"
+	}
+	if matched && req.Sort == preset.Query.Get("sort") && req.Desc == preset.Query.Get("desc") && len(req.FactorWeights) == 0 {
+		spec, _ := job.PresetBacktestSpec(preset, to.AddDate(-sbtYears, 0, 0).Format(time.DateOnly), last)
+		return spec, "按「" + preset.Label + "」原排序", 0, ""
 	}
 	weights, ranking := sbtWeights(req.FactorWeights, req.Sort)
 	spec := backtest.MultiFactorSpec{From: to.AddDate(-sbtYears, 0, 0).Format(time.DateOnly), To: last, Weights: weights,

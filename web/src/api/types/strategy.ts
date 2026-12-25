@@ -6,6 +6,12 @@ export type TrackRecordKind = 'position' | 'timing' | 'alert' | 'screener' | 'ne
 export type TrackRecordVerdict = 'beats_baseline' | 'lags_baseline' | 'insufficient'
 export type TrackRecordStrategy = { name: string; label: string; cagr: number; totalRet: number; maxDD: number }
 /** 单类信号的回测与上线（V6 /api/track-record，战绩徽章用）：两段分开；样本不足时上线部分只有次数。 */
+export type PresetTrack = TrackRecord & {
+  status: 'matched' | 'pending' | 'insufficient' | 'unsupported' | 'mismatch' | 'error'
+  from?: string
+  to?: string
+}
+
 export type TrackRecord = {
   kind: TrackRecordKind
   subject: string
@@ -148,6 +154,7 @@ export type MultiFactorScreen = {
   industryPePctMax?: number; aboveMa200?: '1' | '0'; watched?: boolean
 }
 export type MultiFactorSpec = {
+  presetId?: string
   from: string; to: string; weights: Record<string, number>
   rebalance: 'monthly' | 'biweekly' | 'weekly'; topN: number; weighting: 'equal' | 'inv_vol'
   excludeST: boolean; minAvgAmount: number; maxPerIndustry: number; costBps: number; stampDutyBps: number

@@ -367,6 +367,10 @@ func TestPresetBacktestSpecsValidateAndFreshness(t *testing.T) {
 
 // 回测从头到尾一只股票都没选出（全市场日线回填期间常见）时，不能当成“年化 0%、跑输沪深300”展示。
 func TestPresetBacktestUsable(t *testing.T) {
+	p, _ := screen.FindPreset("big-value")
+	spec, _ := PresetBacktestSpec(p, "2023-12-01", "2026-12-09")
+	old := spec
+	old.ExcludeST = true
 	cases := []struct {
 		name   string
 		b      *PresetBacktest
@@ -380,8 +384,9 @@ func TestPresetBacktestUsable(t *testing.T) {
 		{"never picked", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Version: PresetBacktestVersion}, false, "一只股票也没选出"},
 		// 每期都选出了股票，但候选不够持股数的 2 倍：排序没有意义，与多因子回测页同一规则判为样本不足
 		{"too few eligible periods", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: 5, Version: PresetBacktestVersion}, false, "37 次调仓里只有 5 次符合条件的股票够 20 只"},
-		{"just enough", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: backtest.MFMinPeriods, Version: PresetBacktestVersion}, true, ""},
-		{"ok", &PresetBacktest{From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, true, ""},
+		{"extra ST filter", &PresetBacktest{Preset: p.ID, Spec: &old, From: "2023-12-01", To: "2026-12-09", Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, false, "口径不同"},
+		{"just enough", &PresetBacktest{Preset: p.ID, Spec: &spec, From: "2023-12-01", To: "2026-12-09", Rebalances: 37, Picked: 37, Eligible: backtest.MFMinPeriods, Version: PresetBacktestVersion}, true, ""},
+		{"ok", &PresetBacktest{Preset: p.ID, Spec: &spec, From: "2023-12-01", To: "2026-12-09", Rebalances: 36, Picked: 36, Eligible: 36, Version: PresetBacktestVersion}, true, ""},
 	}
 	for _, c := range cases {
 		ok, reason := c.b.Usable()

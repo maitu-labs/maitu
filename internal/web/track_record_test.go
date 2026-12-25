@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"market-thermometer/internal/engine"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 )
 
@@ -170,5 +172,49 @@ func TestTimingPeakUsesSameBaselineForLiveAndBacktest(t *testing.T) {
 	live := job.TrackLiveAgainst(job.TrackLive{N: job.TrackMinSamples, AvgRet: f64(.01)}, f64(.02))
 	if reason != "" || bt == nil || !near(bt.Excess, -.01) || live.AvgExcess == nil || !near(bt.Excess, *live.AvgExcess) || timingOverviewStats(res, "", 20).Verdict != btLose {
 		t.Fatalf("bt=%+v reason=%s live=%+v", bt, reason, live)
+	}
+}
+
+func TestPresetTracksBatch(t *testing.T) {
+	h, st := newTestServerStore(t)
+	ck := testAdminCookies(t, h)
+	ctx := t.Context()
+	now := time.Now()
+	for i := range job.TrackMinSamples + 1 {
+		id, _, err := st.AppendSignal(ctx, store.SignalRecord{Kind: store.SignalScreener, Subject: "ma200-up", EmittedAt: now,
+			TradeDate: "2026-12-01", DedupKey: "batch:" + strconv.Itoa(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i < job.TrackMinSamples {
+			if err := st.SaveSignalOutcomes(ctx, []store.SignalOutcome{
+				{SignalID: id, Horizon: 20, EntryDate: "2026-12-01", ExitDate: "2026-12-25", Ret: 0.1, Excess: f64(0.01)},
+				{SignalID: id, Horizon: 5, EntryDate: "2026-12-01", ExitDate: "2026-12-08", Ret: -0.2},
+			}, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	p, _ := screen.FindPreset("ma200-up")
+	spec, _ := job.PresetBacktestSpec(p, "2023-12-11", "2026-12-10")
+	raw, _ := json.Marshal(job.PresetBacktest{Preset: p.ID, Version: job.PresetBacktestVersion, Spec: &spec, From: spec.From, To: spec.To,
+		Rebalances: 37, Picked: 37, Eligible: 37, CAGR: 0.1, BenchCAGR: 0.08, ExcessCAGR: 0.02})
+	if err := st.SetSettings(ctx, map[string]string{
+		"track.backtest.screener.ma200-up": string(raw),
+		"track.backtest.screener.garp":     "{",
+		"track.backtest.screener.deep-pb":  `{"preset":"deep-pb","version":4,"eligible":37,"picked":37,"from":"2023-01-01"}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/track-record/presets", "", ck, "")
+	var rows map[string]presetTrack
+	if err := json.Unmarshal(w.Body.Bytes(), &rows); w.Code != http.StatusOK || err != nil || len(rows) != len(screen.Presets) {
+		t.Fatalf("batch: %d %s (%v)", w.Code, w.Body, err)
+	}
+	r := rows[p.ID]
+	if r.Status != "matched" || r.Backtest == nil || r.Backtest.Excess != 0.02 || !r.Sufficient || r.Live.N != job.TrackMinSamples ||
+		r.Live.Count != job.TrackMinSamples+1 || r.Live.AvgExcess == nil || !near(*r.Live.AvgExcess, 0.01) || rows["garp"].Status != "error" ||
+		rows["deep-pb"].Backtest != nil || rows["deep-pb"].Status != "pending" || rows["etf-mom"].Status != "unsupported" || rows["big-value"].Live.Count != 0 {
+		t.Fatal(w.Body.String())
 	}
 }

@@ -89,3 +89,25 @@ func (s *Store) EarliestSignalEmitted(ctx context.Context, kind, subject, versio
 	t, err := time.Parse(time.RFC3339, first.String)
 	return t, err == nil, err
 }
+
+// ScreenerSignalStats 一次汇总所有内置方案。期限条件放在 JOIN 中，让尚未到期的信号仍计入记录数。
+func (s *Store) ScreenerSignalStats(ctx context.Context, horizon int) (map[string]SignalStats, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT s.subject, COUNT(*), MIN(s.trade_date), COUNT(o.signal_id),
+		AVG(o.ret), AVG(o.excess), AVG(o.hit), COUNT(o.hit), AVG(o.max_dd), COUNT(CASE WHEN o.equal_estimate=1 THEN 1 END)
+		FROM signal_log s LEFT JOIN signal_outcome o ON o.signal_id=s.id AND o.horizon=? AND `+currentOutcome+`
+		WHERE s.source=? AND s.kind=? AND `+signalActive+` GROUP BY s.subject`, horizon, SignalSourceLive, SignalScreener)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]SignalStats{}
+	for rows.Next() {
+		var id string
+		var st SignalStats
+		if err := rows.Scan(&id, &st.Count, &st.Since, &st.N, &st.AvgRet, &st.AvgExcess, &st.HitRate, &st.HitN, &st.MaxDD, &st.Estimated); err != nil {
+			return nil, err
+		}
+		out[id] = st
+	}
+	return out, rows.Err()
+}

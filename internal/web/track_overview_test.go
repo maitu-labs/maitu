@@ -73,8 +73,8 @@ func TestTrackOverviewEndpoint(t *testing.T) {
 		if lv.HitRate != nil || lv.AvgExcess != nil || row.Backtest.AvgExcess != nil {
 			t.Fatalf("empty row must not carry ratios: %+v", row)
 		}
-		// 只有择时信号一行有推送开关，默认开（方案 0.5 C1）
-		if want := row.Kind == store.SignalTiming; row.Push.Configurable != want || row.Push.Enabled != want || row.Push.Master {
+		// 只有择时信号一行有推送开关，默认关
+		if want := row.Kind == store.SignalTiming; row.Push.Configurable != want || row.Push.Enabled || row.Push.Master {
 			t.Fatalf("push = %+v for %s", row.Push, row.Kind)
 		}
 		if (row.Kind == store.SignalPosition || row.Kind == store.SignalTiming) != row.Live.Versioned {
@@ -239,7 +239,7 @@ func TestPresetBacktestWithoutPicksIsNotATrackRecord(t *testing.T) {
 	}
 }
 
-// 有足够样本的方案回测：总表里是近似回测、按期计样本、年化超额、结论跑赢；战绩条带上调仓次数、选出股票的次数和原样方案。
+// 有足够样本的方案回测：总表里是同条件同排序回测、按期计样本、年化超额、结论跑赢；战绩条带上调仓次数、选出股票的次数和原样方案。
 func TestPresetBacktestCarriesReplayableSpec(t *testing.T) {
 	h, st := newTestServerStore(t)
 	ck := testAdminCookies(t, h)
@@ -259,7 +259,7 @@ func TestPresetBacktestCarriesReplayableSpec(t *testing.T) {
 	for _, row := range overview.Rows {
 		if row.Subject == "big-value" {
 			bt := row.Backtest
-			if !bt.Available || !bt.Approx || !bt.Annual || bt.Unit != "期" || bt.N != 37 || bt.Verdict != btWin || bt.Baseline != "沪深300" ||
+			if !bt.Available || bt.Approx || !bt.Annual || bt.Unit != "期" || bt.N != 37 || bt.Verdict != btWin || bt.Baseline != "沪深300" ||
 				bt.AvgExcess == nil || !near(*bt.AvgExcess, 0.025) {
 				t.Fatalf("preset backtest = %+v", bt)
 			}
@@ -271,7 +271,7 @@ func TestPresetBacktestCarriesReplayableSpec(t *testing.T) {
 		t.Fatalf("track record: %d %s (%v)", w.Code, w.Body, err)
 	}
 	bt := rec.Backtest
-	if bt.Periods != 37 || bt.Picked != 35 || bt.Spec == nil || bt.Spec.From != "2023-12-11" || bt.Spec.Weights["value"] != 100 ||
+	if bt.Periods != 37 || bt.Picked != 35 || bt.Spec == nil || bt.Spec.From != "2023-12-11" || bt.Spec.PresetID != p.ID || bt.Spec.ExcludeST || len(bt.Spec.Weights) != 0 ||
 		bt.Spec.Screen == nil || bt.Spec.Screen.PEMax == nil || *bt.Spec.Screen.PEMax != 15 {
 		t.Fatalf("backtest = %+v spec = %+v", bt, bt.Spec)
 	}

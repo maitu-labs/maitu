@@ -31,16 +31,17 @@ import (
 type MultiFactorSpec struct {
 	From           string             `json:"from"`
 	To             string             `json:"to"`
-	Weights        map[string]float64 `json:"weights"`          // 因子权重 0–100：value/pb/quality/dividend/growth/lowVol/momentum
-	Rebalance      string             `json:"rebalance"`        // monthly | biweekly | weekly
-	TopN           int                `json:"topN"`             // 持股数量 3–50，默认 10
-	Weighting      string             `json:"weighting"`        // equal | inv_vol
-	ExcludeST      bool               `json:"excludeST"`        // 剔除 ST / *ST / 退市整理（按当前简称）
-	MinAvgAmount   float64            `json:"minAvgAmount"`     // 近 20 日日均成交额下限（万元），0 不限
-	MaxPerIndustry int                `json:"maxPerIndustry"`   // 单一主行业最多持股数，0 不限
-	CostBps        float64            `json:"costBps"`          // 单边佣金 + 滑点（基点），买卖都收
-	StampDutyBps   float64            `json:"stampDutyBps"`     // 卖出印花税（基点）
-	Screen         *screen.Filter     `json:"screen,omitempty"` // 选股器筛选条件，每个决策日按当日截面过滤股票池；nil 不过滤
+	PresetID       string             `json:"presetId,omitempty"` // 内置选股按页面顺序取前 N，不走因子打分
+	Weights        map[string]float64 `json:"weights"`            // 因子权重 0–100：value/pb/quality/dividend/growth/lowVol/momentum
+	Rebalance      string             `json:"rebalance"`          // monthly | biweekly | weekly
+	TopN           int                `json:"topN"`               // 持股数量 3–50，默认 10
+	Weighting      string             `json:"weighting"`          // equal | inv_vol
+	ExcludeST      bool               `json:"excludeST"`          // 剔除 ST / *ST / 退市整理（按当前简称）
+	MinAvgAmount   float64            `json:"minAvgAmount"`       // 近 20 日日均成交额下限（万元），0 不限
+	MaxPerIndustry int                `json:"maxPerIndustry"`     // 单一主行业最多持股数，0 不限
+	CostBps        float64            `json:"costBps"`            // 单边佣金 + 滑点（基点），买卖都收
+	StampDutyBps   float64            `json:"stampDutyBps"`       // 卖出印花税（基点）
+	Screen         *screen.Filter     `json:"screen,omitempty"`   // 选股器筛选条件，每个决策日按当日截面过滤股票池；nil 不过滤
 }
 
 // MultiFactorKeys 是支持的因子。
@@ -75,7 +76,14 @@ func (s *MultiFactorSpec) Validate() error {
 		}
 		total += v
 	}
-	if total <= 0 {
+	if s.PresetID != "" {
+		if s.Screen == nil || len(s.Weights) != 0 || s.ExcludeST || s.MinAvgAmount != 0 || s.MaxPerIndustry != 0 || s.Weighting != "equal" {
+			return errors.New("内置选股方案只支持原条件、原排序和等权持有")
+		}
+		if p, ok := screen.StockPresetFor(*s.Screen); !ok || p.ID != s.PresetID {
+			return errors.New("内置选股方案与筛选条件不一致")
+		}
+	} else if total <= 0 {
 		return errors.New("至少一个因子权重须大于 0")
 	}
 	norm := map[string]float64{}
@@ -191,6 +199,15 @@ type MultiFactorScreener interface {
 // MultiFactorCross 读取决策日 date 的截面，并按 spec.screen（如有）过滤；回测与模拟盘调仓提案共用。
 // 方案带筛选条件而数据源不支持时报错，不会静默忽略条件。
 func MultiFactorCross(ctx context.Context, data MultiFactorData, spec MultiFactorSpec, date string) ([]MFStock, error) {
+	if spec.PresetID != "" {
+		src, ok := data.(interface {
+			PresetStocks(context.Context, string, screen.Filter) ([]MFStock, error)
+		})
+		if !ok || spec.Screen == nil {
+			return nil, errors.New("当前数据源不支持内置选股方案排序")
+		}
+		return src.PresetStocks(ctx, date, *spec.Screen)
+	}
 	cross, err := data.CrossSection(ctx, date)
 	if err != nil || spec.Screen == nil {
 		return cross, err
@@ -362,6 +379,15 @@ func ScoreMultiFactor(stocks []MFStock, weights map[string]float64) ([]float64, 
 
 // SelectMultiFactor 按过滤条件、综合得分与行业上限选出持仓并计算目标权重；返回入选、候选数与无数据（中性）因子。
 func SelectMultiFactor(stocks []MFStock, spec MultiFactorSpec) ([]MFPick, int, []string) {
+	// PresetStocks 已按页面条件和原列排序。停牌等成交限制由次日撮合处理，不递补其他股票。
+	if spec.PresetID != "" {
+		n := min(len(stocks), spec.TopN)
+		picks := make([]MFPick, n)
+		for i, s := range stocks[:n] {
+			picks[i] = MFPick{Code: s.Code, Name: s.Name, Industry: s.Industry, Weight: 1 / float64(n)}
+		}
+		return picks, len(stocks), nil
+	}
 	var pool []MFStock
 	for _, s := range stocks {
 		if !s.Traded || !(s.Close > 0) {
@@ -718,7 +744,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			}
 			// 基准序列里偶尔混进节假日（例如 2021-01-01 有沪深300 点位，但没有任何股票日线）：截面里没有一只当天有日线，
 			// 当作休市，决策顺延到下一天，免得这一期整期空仓（v6.1 P2-8 核对时发现）。
-			if i+2 < n && len(cross) > 0 && !slices.ContainsFunc(cross, func(s MFStock) bool { return s.Traded }) {
+			if spec.PresetID == "" && i+2 < n && len(cross) > 0 && !slices.ContainsFunc(cross, func(s MFStock) bool { return s.Traded }) {
 				// 原来那条“明天成交第 k 期”作废（这天没选股，明天不会有第 k 期可成交）；顺延后的决策会重新登记成交日。
 				if v, ok := execAt[i+1]; ok && v == k {
 					delete(execAt, i+1)

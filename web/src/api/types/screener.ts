@@ -95,7 +95,7 @@ export type ScreenerBacktestJob = {
   error?: string
   result?: ScreenerConditionBacktest
 }
-export type ScreenerBacktestRequest = { filters: Record<string, string>; sort: string; factorWeights?: Record<string, number>; replaces?: string }
+export type ScreenerBacktestRequest = { filters: Record<string, string>; sort: string; desc: '1' | '0'; factorWeights?: Record<string, number>; replaces?: string }
 
 // v7-W5 ----
 /**

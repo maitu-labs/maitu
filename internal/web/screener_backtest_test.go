@@ -11,6 +11,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/screen"
 	"market-thermometer/internal/store"
 )
 
@@ -239,5 +240,25 @@ func TestScreenerHistoryUsesConfiguredRoute(t *testing.T) {
 	}
 	if res.CalendarRevision == nil || *res.CalendarRevision != 0 {
 		t.Error("缺少日历修订号")
+	}
+}
+
+func TestScreenerBacktestMatchesStockPresets(t *testing.T) {
+	for _, p := range screen.Presets {
+		if p.Factor == "" {
+			continue
+		}
+		req := screenerBacktestRequest{Filters: map[string]string{}, Sort: p.Query.Get("sort"), Desc: p.Query.Get("desc")}
+		for key := range p.Query {
+			req.Filters[key] = p.Query.Get(key)
+		}
+		spec, _, code, msg := sbtSpec(req, "2026-12-25")
+		if code != 0 || spec.PresetID != p.ID || spec.ExcludeST || len(spec.Weights) != 0 || spec.Validate() != nil {
+			t.Errorf("%s: %+v %s", p.ID, spec, msg)
+		}
+		req.Desc = map[string]string{"0": "1", "1": "0"}[req.Desc]
+		if other, _, _, _ := sbtSpec(req, "2026-12-25"); other.PresetID != "" || sbtID(spec, 0) == sbtID(other, 0) {
+			t.Errorf("%s: 反向排序误用预设", p.ID)
+		}
 	}
 }

@@ -61,6 +61,7 @@ import type {
   Metric,
   ModelHealth,
   TrackRecord,
+  PresetTrack,
   TrackRecordKind,
   NotifyChannel,
   NotifyDelivery,
@@ -335,6 +336,7 @@ export const api = {
   cancelJob: (id: number) => request<{ ok: boolean }>('POST', '/api/jobs/cancel', { id }),
   overview: () => request<Overview>('GET', '/api/overview'),
   modelHealth: () => request<ModelHealth>('GET', '/api/model/health'),
+  presetTracks: () => request<Record<string, PresetTrack>>('GET', '/api/track-record/presets'),
   trackRecord: (kind: TrackRecordKind, subject = '', horizon = 20) =>
     request<TrackRecord>('GET', `/api/track-record?kind=${encodeURIComponent(kind)}&subject=${encodeURIComponent(subject)}&horizon=${horizon}`),
   radar: (refresh = false, signal?: AbortSignal) => request<RadarResp>('GET', `/api/radar${refresh ? '?refresh=1' : ''}`, undefined, signal),

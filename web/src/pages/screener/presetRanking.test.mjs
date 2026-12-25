@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { rankPresets } from './presetRanking.ts'
+import { PRESETS } from '../../screenerPresets.ts'
+
+const record = (id, excess, n = 0) => ({
+  status: 'matched', subject: id, live: { count: 24, n }, minSamples: 30,
+  backtest: { kind: 'screener', from: '2023-12-25', to: '2026-12-25', excess, periods: 37, spec: { presetId: id },
+    strategy: { label: id, cagr: 0.05 + excess, maxDD: -0.1 }, baseline: { label: '沪深300', cagr: 0.05 } },
+})
+
+test('只展示同口径且达到共用跑赢门槛的方案，按年化超额降序', () => {
+  const { winners, more } = rankPresets({
+    garp: record('garp', 0.001, 7), 'ma200-up': record('ma200-up', 0.05), 'big-value': record('big-value', -0.2),
+    'low-pct': record('low-pct', 0.0009), 'deep-pb': record('garp', 0.4),
+    'etf-mom': { status: 'unsupported' }, 'dividend-low-vol': { status: 'insufficient' },
+  })
+  assert.deepEqual(winners.map((v) => v.p.id), ['ma200-up', 'garp'])
+  assert.equal(winners[0].label, '只供参考')
+  assert.equal(winners[0].period, '2023–2026')
+  assert.deepEqual(winners[0].factors, ['momentum'])
+  assert.match(winners[0].result, /回测年化跑赢 5.0 个百分点/)
+  assert.doesNotMatch(winners[0].tip + winners[0].result, /0\/30/)
+  assert.match(winners[1].result, /上线 7\/30/)
+  assert.equal(more.length + winners.length, PRESETS.length)
+  const row = (id) => more.find((v) => v.p.id === id)
+  assert.equal(row('big-value').label, '不建议')
+  assert.match(row('big-value').result, /跑输/)
+  assert.match(row('dividend-low-vol').result, /样本不足/)
+  assert.match(row('low-pct').result, /差不多/)
+  for (const id of ['deep-pb', 'etf-mom']) {
+    assert.match(row(id).result, /口径不同/)
+    assert.doesNotMatch(row(id).result + row(id).tip, /跑赢|跑输/)
+  }
+})
+
+test('没有跑赢的方案或尚无回测，保留全部入口且说明不同原因', () => {
+  const { winners, more, empty } = rankPresets({ garp: record('garp', -0.01) })
+  assert.deepEqual(winners, [])
+  assert.equal(more.length, 7)
+  assert.match(empty, /暂无方案跑赢/)
+  assert.match(rankPresets({}).empty, /暂无可与沪深300 比较/)
+})

@@ -70,6 +70,7 @@ func (s *Server) registerResearchRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/markets/history", s.auth(s.globalMarketHistory))
 	api.HandleFunc("GET /api/signals", s.auth(s.signals))
 	api.HandleFunc("GET /api/track-record", s.auth(s.trackRecord))
+	api.HandleFunc("GET /api/track-record/presets", s.auth(s.presetTracks))
 	api.HandleFunc("GET /api/track-record/overview", s.auth(s.trackOverview))
 	api.HandleFunc("GET /api/params", s.auth(s.params))
 	api.HandleFunc("POST /api/params", s.auth(s.saveParams))

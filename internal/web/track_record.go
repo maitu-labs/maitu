@@ -218,20 +218,11 @@ func (s *Server) trackBacktestFor(ctx context.Context, kind, subject string, hor
 		if !ok {
 			return nil, "只有内置选股方案有回测"
 		}
-		if p.Factor == "" {
-			return nil, "多因子截面回测只覆盖 A 股，ETF 方案没有回测"
-		}
 		cached, err := job.CachedPresetBacktest(ctx, s.store, p.ID)
 		if err != nil {
 			cached = nil
 		}
-		if ok, reason := cached.Usable(); !ok {
-			return nil, reason
-		}
-		return &trackBacktest{Kind: store.SignalScreener, From: cached.From, To: cached.To,
-			Strategy: &trackStrategy{Name: p.ID, Label: p.Label, CAGR: cached.CAGR, MaxDD: cached.MaxDD},
-			Baseline: &trackStrategy{Name: "hs300", Label: "沪深300", CAGR: cached.BenchCAGR},
-			Excess:   cached.ExcessCAGR, Note: cached.Note, Periods: cached.Rebalances, Picked: cached.Picked, Spec: cached.Spec}, ""
+		return presetTrackBacktest(p, cached)
 	}
 	return nil, "这类信号没有历史回放，战绩从上线开始累计"
 }
@@ -363,4 +354,64 @@ func timingBacktest(res backtest.Result, horizon int) (*trackBacktest, string) {
 		out.HitRate = &v
 	}
 	return out, ""
+}
+
+func presetTrackBacktest(p screen.Preset, cached *job.PresetBacktest) (*trackBacktest, string) {
+	if p.Factor == "" {
+		return nil, "回测只覆盖 A 股，场内基金不在回测范围内"
+	}
+	if ok, reason := cached.Usable(); !ok {
+		return nil, reason
+	}
+	return &trackBacktest{Kind: store.SignalScreener, From: cached.From, To: cached.To,
+		Strategy: &trackStrategy{Name: p.ID, Label: p.Label, CAGR: cached.CAGR, MaxDD: cached.MaxDD},
+		Baseline: &trackStrategy{Name: "hs300", Label: "沪深300", CAGR: cached.BenchCAGR},
+		Excess:   cached.ExcessCAGR, Note: cached.Note, Periods: cached.Rebalances, Picked: cached.Picked, Spec: cached.Spec}, ""
+}
+
+type presetTrack struct {
+	trackRecordResponse
+	Status string `json:"status"`
+	From   string `json:"from,omitempty"`
+	To     string `json:"to,omitempty"`
+}
+
+// presetTracks 只读缓存，不在选股页触发回测。所有方案共用一次上线汇总和一次摘要读取。
+func (s *Server) presetTracks(w http.ResponseWriter, r *http.Request) {
+	const horizon = 20
+	stats, err := s.store.ScreenerSignalStats(r.Context(), horizon)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	all, err := job.CachedPresetBacktests(r.Context(), s.store)
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := map[string]presetTrack{}
+	for _, p := range screen.Presets {
+		live, sufficient := job.LiveFromStats(stats[p.ID], horizon)
+		row := presetTrack{trackRecordResponse: trackRecordResponse{Kind: store.SignalScreener, Subject: p.ID, Horizon: horizon,
+			Live: live, Sufficient: sufficient, MinSamples: job.TrackMinSamples, Verdict: verdictInsufficient}}
+		b := all[p.ID]
+		row.Backtest, row.Reason = presetTrackBacktest(p, b)
+		switch {
+		case p.Factor == "":
+			row.Status = "unsupported"
+		case b == nil || b.Version < job.PresetBacktestVersion:
+			row.Status = "pending"
+		case b.From == "":
+			row.Status = "error"
+		case b.Picked > 0 && b.Eligible >= backtest.MFMinPeriods && !b.MatchesPreset():
+			row.Status, row.From, row.To = "mismatch", b.From, b.To
+		case row.Backtest == nil:
+			row.Status, row.From, row.To = "insufficient", b.From, b.To
+		default:
+			row.Status = "matched"
+			row.Verdict = trackVerdict(row.Backtest, live, sufficient)
+		}
+		out[p.ID] = row
+	}
+	writeJSON(w, http.StatusOK, out)
 }

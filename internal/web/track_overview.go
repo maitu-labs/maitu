@@ -49,7 +49,7 @@ type trackOverviewBacktest struct {
 	MaxDD     *float64 `json:"maxDD"`
 	Baseline  string   `json:"baseline,omitempty"` // 对比谁：买入持有 / 只看估值 / 随机买入 / 沪深300
 	Annual    bool     `json:"annual"`             // 超额是年化差（仓位、选股）；否则是前瞻期内的平均超额（择时）
-	Approx    bool     `json:"approx"`             // 近似回测（选股方案用最接近的单因子近似）
+	Approx    bool     `json:"approx"`             // 旧版近似回测标志，原列排序的方案为 false
 	Verdict   string   `json:"verdict"`            // win | lose | none
 	SampleOf  string   `json:"sampleOf,omitempty"`
 	HitOf     string   `json:"hitOf,omitempty"`
@@ -431,9 +431,9 @@ func (s *Server) presetOverviewStats(ctx context.Context, preset screen.Preset) 
 		return trackOverviewBacktest{Verdict: btNone, Note: reason}
 	}
 	out := trackOverviewBacktest{Available: true, From: cached.From, To: cached.To, Unit: "期", N: cached.Rebalances, Baseline: "沪深300",
-		Annual: true, Approx: true, AvgExcess: floatOrNil(cached.ExcessCAGR), MaxDD: floatOrNil(cached.MaxDD),
+		Annual: true, AvgExcess: floatOrNil(cached.ExcessCAGR), MaxDD: floatOrNil(cached.MaxDD),
 		SampleOf: "回测区间里的调仓次数（每期选出前几只等权持有）",
-		ExcessOf: "组合年化收益减去沪深300 年化收益；近似回测：用最接近这个方案的单因子打分选股",
+		ExcessOf: "组合年化收益减去沪深300 年化收益；按选股页条件和排序取前 10 只等权，每月调仓",
 		MaxDDOf:  "组合净值最大回撤"}
 	out.Verdict = backtestVerdict(out.AvgExcess)
 	return out

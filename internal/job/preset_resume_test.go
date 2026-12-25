@@ -42,7 +42,7 @@ func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 		list = append(list, ds.Stock{Code: code, Kind: store.SecStock})
 		for k, day := range days {
 			c := math.Round((10+float64(i)/7+3*math.Sin(float64(k+i*11)/25))*100) / 100
-			pe, pb, mv := c, 0.4+0.6*math.Abs(math.Sin(float64(k+i*17)/60)), c*1e9
+			pe, pb, mv := c, 0.4+0.6*math.Abs(math.Sin(float64(k+i*17)/60)), c*2e9
 			bars[code] = append(bars[code], ds.StockBar{Date: day, Close: c, Mult: 1})
 			ext[code] = append(ext[code], ds.StockExt{Date: day, Open: c, High: c, Low: c, Volume: 1e6, Amount: 1e8, PETTM: &pe, PB: &pb, TotalMV: &mv})
 		}
@@ -58,15 +58,31 @@ func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 	}
 	hub, _ := ds.NewHub(ds.Env{}, []string{}, nil, nil)
 	r := NewRunner(st, hub, market.CN, time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC))
-	preset, ok := screen.FindPreset("deep-pb") // 股价低于净资产：每期入选的股票都在变
+	preset, ok := screen.FindPreset("ma200-up") // 大盘股走强：每期入选的股票都在变
 	if !ok {
 		t.Fatal("没有这个预设")
 	}
-	spec, _ := PresetBacktestSpec(preset, "2023-06-01", "2024-11-29")
+	spec, _ := PresetBacktestSpec(preset, "2023-11-01", "2024-11-29")
 
 	full, err := r.RunMultiFactorBacktest(ctx, spec) // 对照：不存逐期结果，一次跑完
 	if err != nil {
 		t.Fatal(err)
+	}
+	// 以页面历史截面排序为对照，逐期核对候选和前十名，避免把同一套错误排序跑两遍。
+	for _, reb := range full.Rebalances {
+		rows, _, err := st.BuildScreenerSnapshotAt(ctx, reb.Decision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matched, err := PresetTop(ctx, st, preset, rows, len(rows))
+		if err != nil || len(matched) != reb.Universe || min(len(matched), spec.TopN) != len(reb.Picks) {
+			t.Fatalf("%s 页面 %d / 回测 %d，%v", reb.Decision, len(matched), reb.Universe, err)
+		}
+		for i, pick := range reb.Picks {
+			if pick.Code != matched[i].Code {
+				t.Fatalf("%s 第 %d 名：页面 %s / 回测 %s", reb.Decision, i+1, matched[i].Code, pick.Code)
+			}
+		}
 	}
 	picked := map[string]bool{}
 	for _, reb := range full.Rebalances {

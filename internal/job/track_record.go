@@ -816,7 +816,7 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 	if err != nil {
 		return TrackLive{}, false, err
 	}
-	live := TrackLive{Estimated: stats.Estimated, Count: stats.Count, N: stats.N, Since: stats.Since, Horizon: horizon}
+	live, sufficient := LiveFromStats(stats, horizon)
 	if stats.Count > 0 {
 		if live.FirstEmitted, _, err = st.EarliestSignalEmitted(ctx, kind, subject, version, filter); err != nil {
 			return TrackLive{}, false, err
@@ -829,6 +829,12 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 		}
 		live.Observed = max(0, all.Count-stats.Count)
 	}
+	return live, sufficient, nil
+}
+
+// LiveFromStats 单条和批量徽章共用到期样本门槛。
+func LiveFromStats(stats store.SignalStats, horizon int) (TrackLive, bool) {
+	live := TrackLive{Estimated: stats.Estimated, Count: stats.Count, N: stats.N, Since: stats.Since, Horizon: horizon}
 	sufficient := stats.N >= TrackMinSamples
 	if sufficient {
 		live.AvgRet, live.AvgExcess, live.MaxDD = stats.AvgRet, stats.AvgExcess, stats.MaxDD
@@ -836,7 +842,7 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 			live.HitRate = stats.HitRate
 		}
 	}
-	return live, sufficient, nil
+	return live, sufficient
 }
 
 // TimingExcess 以无条件买入为基线。顶部信号只反转标的收益的方向。

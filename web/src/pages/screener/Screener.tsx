@@ -13,10 +13,10 @@ import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
 import { currentResult, priceDigits, screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
-import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
+import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, VALUATION_FILL, dataGaps, findPreset, type DataGap } from '../../screenerPresets'
 import { SecName } from '../../ui/SecName'
 import { secLabel } from '../../ui/secNameModel'
-import { TrackRecordChip } from '../../ui/TrackRecordChip'
+import { PresetBar } from './PresetBar'
 import { pageHref, resolveHash } from '../../navigationModel'
 import { replaceHashQuery } from '../../hashRoute'
 import { glossary } from '../../glossary'
@@ -292,6 +292,7 @@ export default function Screener() {
   }
 
   const toggleSort = (column: string) => {
+    setActivePreset('')
     const key = plainKey(column) // 被条件带出的列（need:pb 等）按原列排序
     setF((cur) => ({ ...cur, sort: key, desc: cur.sort === key && cur.desc === '1' ? '0' : '1' }))
   }
@@ -542,21 +543,8 @@ export default function Screener() {
         </div>
       )}
 
-      {/* v5 W8（方案 6.6、U6）：方案卡改成一行可选的方案标签，每个标签只带一个紧凑战绩徽章；方案说明在悬停里，战绩口径在 ⓘ 里。 */}
       <section className="panel overflow-hidden" aria-label="选股方案" data-help-key="preset">
-        <div className="screener-presets">
-          <span className="screener-presets-label">方案<HelpTip helpKey="preset" label="选股方案" /></span>
-          {PRESETS.map((p) => {
-            const on = activePreset === p.id
-            return (
-              <div key={p.id} data-ux-block="preset" data-preset={p.id} data-on={on ? '' : undefined} title={p.desc}
-                onClick={() => applyPreset(p.id, p.patch)} className="screener-preset">
-                <button type="button" aria-pressed={on} className="screener-preset-name">{p.name}</button>
-                <TrackRecordChip kind="screener" subject={p.id} compact />
-              </div>
-            )
-          })}
-        </div>
+        <PresetBar active={activePreset} apply={applyPreset} />
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2">
           <span className="text-xs text-[var(--ink-2)]" title={customPresets.length ? '自己收藏的条件没有战绩' : undefined}>我收藏的</span>
           {customPresets.map((cp) => {
@@ -924,7 +912,7 @@ export default function Screener() {
                 type="checkbox"
                 className="accent-[var(--accent)]"
                 checked={f.watched}
-                onChange={(e) => patchFilter({ watched: e.target.checked, mvMin: e.target.checked ? '' : f.mvMin }, false)}
+                onChange={(e) => patchFilter({ watched: e.target.checked, mvMin: e.target.checked ? '' : f.mvMin })}
               />
               只看自选 ({data?.watched ?? 0})
             </label>

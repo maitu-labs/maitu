@@ -4,7 +4,7 @@ import { api, type FactorResearchResp } from '../../api'
 import type { FactorResearchFreshness } from '../../api/types'
 import FactorResearchPanel from './FactorResearchPanel'
 import { ErrorState, LoadingState } from '../../ui/StateViews'
-import { pageHref } from '../../navigationModel'
+import { pageHref, resolveHash } from '../../navigationModel'
 import { PageHeader } from '../../ui/PageHeader'
 import { factorAsOfText, factorWaitText, nextFactorPoll, POLL_MAX, type FactorPolls } from './factorsModel'
 
@@ -81,7 +81,7 @@ export default function FactorsPage() {
         ? <ErrorState title="因子研究计算失败" error={error} onRetry={() => load(true)} />
         : busy && !research
           ? <section className="panel"><LoadingState inline className="px-4 py-5" label="正在逐只统计全市场各月的因子和之后的收益，第一次要一两分钟（之后进页直接显示上次的结果）…" />{waitText && <p className="m-0 px-4 pb-4 text-xs text-[var(--ink-2)]" data-factor-wait="" role="status">{waitText}</p>}</section>
-          : research && <FactorResearchPanel research={research} />}
+          : research && <FactorResearchPanel research={research} focus={new URLSearchParams(resolveHash(location.hash).query).get('factor') ?? ''} />}
     </div>
   )
 }

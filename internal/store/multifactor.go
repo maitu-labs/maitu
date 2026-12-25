@@ -215,6 +215,18 @@ func (s *Store) crossRowsSQL(ctx context.Context, at time.Time) ([]crossRow, err
 // 截面与选股页「历史截面 = date」同一构建（行情 d ≤ date、财报 published_at < date、估值分位窗口止于 date），
 // 过滤与选股页同一份 ScreenerMatcher；行业 / 板块成分与自选清单只有当前值。
 func (m *MultiFactorSource) ScreenCodes(ctx context.Context, date string, f screen.Filter) (map[string]bool, error) {
+	codes, err := m.screenCodes(ctx, date, f)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(codes))
+	for _, code := range codes {
+		out[code] = true
+	}
+	return out, nil
+}
+
+func (m *MultiFactorSource) screenCodes(ctx context.Context, date string, f screen.Filter) ([]string, error) {
 	// 空日期会让 BuildScreenerSnapshotAt 返回最新快照（含未来数据），必须拒绝
 	if _, err := time.Parse(time.DateOnly, date); err != nil {
 		return nil, errors.New("选股筛选的决策日无效")
@@ -249,11 +261,7 @@ func (m *MultiFactorSource) ScreenCodes(ctx context.Context, date string, f scre
 		return nil, errors.New("选股截面晚于决策日")
 	}
 	matched, _ := matcher.Apply(rows, m.primary)
-	out := make(map[string]bool, len(matched))
-	for _, row := range matched {
-		out[row.Code] = true
-	}
-	return out, nil
+	return orderedCodes(matched, f), nil
 }
 
 // Bars 返回指定股票在 [from, to] 的不复权日线与除权乘数。
