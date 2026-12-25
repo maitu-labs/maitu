@@ -27,9 +27,9 @@ func (s *Store) migrateStockWatch() error {
 		return err
 	}
 	// 自动把历史 fund_watch 中的自选场外基金同步进统一自选表
-	_, _ = s.db.Exec(`INSERT INTO stock_watch(kind, code, added_at)
-		SELECT 'ofund', code, added_at FROM fund_watch ON CONFLICT(kind, code) DO NOTHING`)
-	return nil
+	_, err := s.db.Exec(`INSERT INTO stock_watch(kind, code, added_at)
+		SELECT 'ofund', code, added_at FROM fund_watch WHERE TRUE ON CONFLICT(kind, code) DO NOTHING`)
+	return err
 }
 
 // StockWatched 返回 A 股自选（stock、fund、ofund）。美股自选（kind=us）不在这里：选股、广度、因子、首页“我的今天”、
@@ -59,14 +59,23 @@ func (s *Store) StockWatched(ctx context.Context) ([]StockWatch, error) {
 }
 
 func (s *Store) WatchStock(ctx context.Context, kind, code string, now time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO stock_watch(kind, code, added_at) VALUES(?,?,?)
-		ON CONFLICT(kind, code) DO UPDATE SET added_at=excluded.added_at`, kind, code, ts(now)); err != nil {
+	const q = `INSERT INTO stock_watch(kind, code, added_at) VALUES(?,?,?) ON CONFLICT(kind, code) DO UPDATE SET added_at=excluded.added_at`
+	if kind != SecOFund {
+		_, err := s.db.ExecContext(ctx, q, kind, code, ts(now))
 		return err
 	}
-	if kind == SecOFund {
-		_, _ = s.db.ExecContext(ctx, `INSERT INTO fund_watch(code,added_at) VALUES(?,?) ON CONFLICT(code) DO NOTHING`, code, ts(now))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, q, kind, code, ts(now)); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO fund_watch(code,added_at) VALUES(?,?) ON CONFLICT(code) DO NOTHING`, code, ts(now)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // WatchMarketStocks 批量加入股票与场内基金，并保留已有记录的加入时间。
@@ -100,13 +109,23 @@ func (s *Store) WatchMarketStocks(ctx context.Context, items []StockWatch, now t
 }
 
 func (s *Store) UnwatchStock(ctx context.Context, kind, code string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM stock_watch WHERE kind=? AND code=?`, kind, code); err != nil {
+	const q = `DELETE FROM stock_watch WHERE kind=? AND code=?`
+	if kind != SecOFund {
+		_, err := s.db.ExecContext(ctx, q, kind, code)
 		return err
 	}
-	if kind == SecOFund {
-		_, _ = s.db.ExecContext(ctx, `DELETE FROM fund_watch WHERE code=?`, code)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, q, kind, code); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM fund_watch WHERE code=?`, code); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // IntlWatched 返回某个海外证券类别（目前只有美股 us）的自选，按加入时间倒序。名称在分析库的 intl_security 里，

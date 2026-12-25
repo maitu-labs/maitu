@@ -63,6 +63,15 @@ func TestPMBookCollector(t *testing.T) {
 	if s := c.Status(); s.Books != 4 {
 		t.Fatalf("after change %+v", s)
 	}
+	if _, err := st.PruneTickHistory(ctx, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.PMBooks(ctx, "up-1", 0, 0, 0); err != nil || len(got) != 1 {
+		t.Fatalf("after prune %+v %v", got, err)
+	}
 	f.bookErr = errors.New("boom")
 	if err := c.Tick(ctx); err == nil {
 		t.Fatal("want error")

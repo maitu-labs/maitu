@@ -26,6 +26,14 @@ func AnalyticalPaths(path, tickOverride string) (duckPath, tickPath string) {
 	return duckPath, tickPath
 }
 
+func explicitLegacyTick(override string) string {
+	path := strings.TrimSpace(override)
+	if strings.HasSuffix(strings.ToLower(path), ".duckdb") {
+		return ""
+	}
+	return path
+}
+
 // 诊断状态，与 internal/doctor 的状态取值一致。
 const (
 	DiagOK   = "ok"
@@ -51,6 +59,14 @@ func DiagnoseFiles(path, tickOverride string) []FileDiagnosis {
 	out := []FileDiagnosis{diagnoseMetaFile(path)}
 	for _, f := range []struct{ role, path string }{{"market", duckPath}, {"tick", tickPath}} {
 		out = append(out, diagnoseAnalyticalFile(f.role, f.path))
+	}
+	if legacy := explicitLegacyTick(tickOverride); legacy != "" {
+		d := diagnoseMetaFile(legacy)
+		d.Role = "legacy-tick"
+		if !d.Exists && d.Status == DiagWarn {
+			d.Status, d.Detail = DiagFail, "未找到指定的旧盘口库，请核对 -tick-db 或移除已完成的迁移配置"
+		}
+		out = append(out, d)
 	}
 	return out
 }
