@@ -5,7 +5,7 @@ import type { InitStatus } from '../../api/types'
 import { bjDateTime } from '../../fmt.ts'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
-import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayReason, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
+import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayProposal, MyDayQuote, MyDayReason, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
 
 export function showInitProgress(initializing: boolean, init?: InitStatus) {
   return initializing || initVisible(init)
@@ -284,6 +284,21 @@ export function staleDay(quoteTime: string | undefined, day: string): string {
  */
 export function reasonText(r: Pick<MyDayReason, 'kind' | 'text'>, stale: string): string {
   return stale && (r.kind === 'move' || r.kind === 'ma') ? `${stale} ${r.text}` : r.text
+}
+
+/** 悬停里一条原因的完整写法：时间、文字、细节。异动的标签本来就写了时间和内容，这里只写带价格的原句，不说两遍。 */
+export function reasonLine(r: Pick<MyDayReason, 'kind' | 'text' | 'detail' | 'time'>, stale: string): string {
+  return [r.time, r.kind === 'unusual' && r.detail ? '' : reasonText(r, stale), r.detail].filter(Boolean).join(' ')
+}
+
+/** 待处理提案那一行；没有提案时为空，页面不留位置。 */
+export function proposalTodoText(items: readonly MyDayProposal[] | null | undefined): { head: string; names: string; title: string } | null {
+  if (!items?.length) return null
+  return {
+    head: `${items.length} 条提案待处理`,
+    names: [...new Set(items.map((p) => p.strategy || '调仓'))].join('、'),
+    title: items.map((p) => `${p.strategy || '调仓'} · ${p.signalDate.slice(5)} 收盘后生成 · ${p.orders} 笔委托`).join('\n'),
+  }
 }
 
 /** 值得关注的战绩一句话：“方案回测年化超额 +4.1%（2014–2026，148 次调仓）”。 */

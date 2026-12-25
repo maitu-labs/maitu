@@ -447,6 +447,21 @@ func (s *Server) listStrategies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "hiddenCount": hidden, "dataDate": dataDate, "homeVersion": env.homeVersion})
 }
 
+// GET /api/strategies/home：首页在用的那条策略。首页仓位建议的依据用它，和策略库卡片是同一份数据；没有对应的策略时 404。
+func (s *Server) homeStrategy(w http.ResponseWriter, r *http.Request) {
+	all, _, err := s.loadStrategies(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	i := slices.IndexFunc(all, func(it *resolvedStrategy) bool { return it.env.Home })
+	if i < 0 {
+		writeErr(w, http.StatusNotFound, "首页在用的参数没有对应的策略")
+		return
+	}
+	s.writeStrategy(w, r, all[i])
+}
+
 // GET /api/strategies/{key}：单条，含完整 spec、formula、uses。
 func (s *Server) getStrategy(w http.ResponseWriter, r *http.Request) {
 	it, _, _, err := s.findStrategy(r.Context(), r.PathValue("key"))
@@ -454,6 +469,10 @@ func (s *Server) getStrategy(w http.ResponseWriter, r *http.Request) {
 		s.writeStrategyLookupErr(w, err)
 		return
 	}
+	s.writeStrategy(w, r, it)
+}
+
+func (s *Server) writeStrategy(w http.ResponseWriter, r *http.Request, it *resolvedStrategy) {
 	if _, err := s.attachStrategyStats(r.Context(), []*resolvedStrategy{it}, true); err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return

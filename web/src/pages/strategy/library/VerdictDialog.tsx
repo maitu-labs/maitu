@@ -1,5 +1,6 @@
 import { Modal } from '../../../ui/Modal'
 import { VERDICT_CAVEAT, VERDICT_LABEL, VERDICT_RULES, type Verdict, type VerdictCheck } from '../../../strategyVerdict'
+import './library.css' // 今日页也开这个弹窗，那里没有加载策略库的样式
 
 const STATE_TEXT: Record<VerdictCheck['state'], string> = { ok: '满足', no: '不满足', missing: '待接上' }
 

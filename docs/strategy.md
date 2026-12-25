@@ -111,6 +111,7 @@ Strategy {
 |---|---|
 | `GET /api/strategies?hidden=0\|1` | 列表：`{items, hiddenCount, dataDate, homeVersion}`。默认不含已隐藏的；`hidden=1` 时一并返回（`hidden=true`）。**不同步跑回测**：摘要没算出来时 `backtest` 为 `null`、`pending=true`，后台单线程排队计算 |
 | `GET /api/strategies/{key}` | 单条，含完整 `spec`、`formula`、`uses` |
+| `GET /api/strategies/home` | 首页在用的那条，字段同上；今日页“仓位建议”的依据用它，和策略库卡片是同一份数据。没有对应的策略时 404 |
 | `POST /api/strategies` | 新建：`{kind, name, spec, description?, origin?}`，返回 `201 {key, strategy}`。服务端按 kind 校验 spec；`thermo` 的 spec 以内置参数为底合并（只传改动的字段即可）；`origin.type=ai` 时 `source=ai` |
 | `PUT /api/strategies/{key}` | 修改：`{name?, spec?, description?, note?}`。内置返回 403；不能改 kind；spec 变了就写一行 `strategy_version`（`note` 写进版本备注） |
 | `DELETE /api/strategies/{key}` | 删除。内置 403；首页在用、开着跟随或绑定、有待成交的带标记委托、名下还有持仓的 409 并说明（见下文“删除保护”） |

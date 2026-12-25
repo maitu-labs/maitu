@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { api, type NewsItem } from '../../api'
-import type { AIInsight, DataHealth, DataHealthDomain, HomeBreadthEvent, HomeIndicesEvent, HomeMarket, MarketStatus, MyDay, MyDayQuote, Overview, Situations, TdxTopBoardResp, TdxUnusualResp, TrackRecord, Watchworthy } from '../../api/types'
+import { api, ApiError, type NewsItem } from '../../api'
+import { strategyApi } from '../../api/endpoints'
+import type { AIInsight, DataHealth, DataHealthDomain, HomeBreadthEvent, HomeIndicesEvent, HomeMarket, MarketStatus, MyDay, MyDayQuote, Overview, Situations, StrategyItem, TdxTopBoardResp, TdxUnusualResp, Watchworthy } from '../../api/types'
 import { QUERY_KEYS, queryCache, useQuery } from '../../hooks/useQuery'
 import { useJobFinished } from '../../hooks/useJobFinished'
 import { useLiveStream } from '../../hooks/useLiveStream'
@@ -27,6 +28,7 @@ import { OvernightUSLine, useOvernightUS } from './OvernightUSCard'
 import { SituationsList } from './SituationsPanel'
 import { situationsReady } from './situationsModel'
 import { PositionPanel } from './PositionPanel'
+import { ProposalTodo } from './ProposalTodo'
 import { TodayBrief } from './TodayBrief'
 import { TodayNews } from './TodayNews'
 import { TodoTabs } from './TodoTabs'
@@ -48,14 +50,14 @@ const PHASE_NOTE: Record<string, string> = {
 }
 
 /** 首屏 bundle 取到的、只在挂载时用一次的数据（之后各面板自己刷新）。 */
-type Primed = { brief?: AIInsight | null; track?: TrackRecord }
+type Primed = { brief?: AIInsight | null }
 /** 第二个 bundle（?part=lower）取到的右栏与涨跌榜数据。 */
 type LowerPrimed = { rank?: TdxTopBoardResp; unusual?: TdxUnusualResp; watch?: Watchworthy; news?: NewsItem[]; situations?: Situations }
 
 /**
  * v5 首页“今日”（方案 6.1、D3）：按“我的 / 市场 / 该做什么”三栏，1440×900 首屏不滚动回答三问——
  * 哪些股票有情况（左栏）、哪些数据不对（顶部横幅，有问题才出现）、今天该看什么（右栏：仓位建议、本周事件、重要资讯等标签）。
- * 取数沿用两个 bundle：/api/home/bundle（市场带、速览、我的、云图小图、仓位与战绩、数据健康）和 ?part=lower
+ * 取数沿用两个 bundle：/api/home/bundle（市场带、速览、我的、云图小图、仓位与它在用的策略、数据健康）和 ?part=lower
  * （涨跌榜、异动、值得关注、重要资讯、涨停连板）；本周事件取自“我的”里的事件原因，不另发请求。
  * 数据健康和顶栏状态胶囊共用一份缓存（QUERY_KEYS.dataHealth），bundle 回来时直接填进去，横幅不再单独请求。
  */
@@ -72,6 +74,8 @@ export default function TodayPage() {
   const [mydayError, setMyDayError] = useState('')
   const [overview, setOverview] = useState<Overview>()
   const [overviewError, setOverviewError] = useState('')
+  const [strategy, setStrategy] = useState<StrategyItem>()
+  const [strategyNote, setStrategyNote] = useState('')
   const [fixing, setFixing] = useState('')
   const [primed, setPrimed] = useState<Primed | null>(null)
   const [lower, setLower] = useState<LowerPrimed | null>(null)
@@ -97,12 +101,19 @@ export default function TodayPage() {
   const loadMyDay = useCallback(() => api.homeMyDay().then((d) => { setMyDay(d); setMyDayError('') }, (e) => setMyDayError(errText(e))), [])
   // 仓位卡只用近 60 个交易日（研究页的估值走势照常取全量）。
   const loadOverview = useCallback(() => api.overviewRecent(60).then((d) => { setOverview(d); publishOverview(d); setOverviewError('') }, (e) => setOverviewError(errText(e))), [publishOverview])
+  // 仓位建议的依据：首页在用的那条策略，和策略库同一份数据。404 是首页参数没有对应的策略，不写依据。
+  const loadStrategy = useCallback(() => strategyApi.home().then((d) => { setStrategy(d); setStrategyNote('') }, (e) => {
+    const gone = e instanceof ApiError && e.status === 404
+    if (gone) setStrategy(undefined)
+    setStrategyNote(gone ? '' : '这条规则的回测暂时读不到')
+  }), [])
   const reloadAll = useCallback(() => {
     void loadMarket()
     void loadMyDay()
     void loadOverview()
+    void loadStrategy()
     queryCache.invalidate(QUERY_KEYS.dataHealth)
-  }, [loadMarket, loadMyDay, loadOverview])
+  }, [loadMarket, loadMyDay, loadOverview, loadStrategy])
 
   // 旧首页的 tab 书签（#/today?tab=brief 等）现在在研究区“估值与温度计”。
   useEffect(() => {
@@ -127,13 +138,16 @@ export default function TodayPage() {
       if (md) { setMyDay(md); setMyDayError('') } else void loadMyDay()
       const ov = bundleData(it.overview)
       if (ov) { setOverview(ov); publishOverview(ov); setOverviewError('') } else void loadOverview()
+      const sg = bundleData(it.strategy)
+      if (sg) setStrategy(sg)
+      else void loadStrategy()
       const hl = bundleData(it.health)
       if (hl) queryCache.set(QUERY_KEYS.dataHealth, hl)
       // 云图小图与云图页共用同一个缓存 key（同一接口、同一参数的完整数据），挂载时不再取一次。
       const cloud = bundleData(it.cloud)
       if (cloud) queryCache.set(cloudCompactKey(), cloud)
       setCloudFix(cloudFixOf(cloud))
-      setPrimed({ brief: bundleData(it.brief) ?? null, track: bundleData(it.track) })
+      setPrimed({ brief: bundleData(it.brief) ?? null })
     }, () => {
       if (!alive) return
       void loadStatus()
@@ -141,7 +155,7 @@ export default function TodayPage() {
       setPrimed({ brief: null })
     })
     return () => { alive = false; ctrl.abort() }
-  }, [loadStatus, loadMarket, loadMyDay, loadOverview, reloadAll, publishOverview])
+  }, [loadStatus, loadMarket, loadMyDay, loadOverview, loadStrategy, reloadAll, publishOverview])
   useEffect(() => () => window.clearTimeout(mydayTimer.current), [])
   // 已登录才显示快照（bootstrap 确认）；会话过期时外壳直接回登录页，快照不露出来。
   useEffect(() => {
@@ -166,6 +180,8 @@ export default function TodayPage() {
   // v9 L13-C：行业分类由后台单独同步，没有任务结束事件：缺的时候定时看，进度随之更新，取完自动换成云图。
   useVisibilityPoll(() => retryCloud(), cloudFix ? cloudFix.pollMs : null)
   useVisibilityPoll(() => loadStatus(), 60_000)
+  // 收盘同步后策略的回测在后台重算，算完换成结论。
+  useVisibilityPoll(() => loadStrategy(), strategy?.pending ? 30_000 : null)
 
   const live = !!status?.live || status?.phase === 'auction' || status?.phase === 'preopen'
   // 推送：指数 3 秒一跳、每轮全市场扫描后的家数；断线时每 12 秒兜底拉一次。
@@ -278,7 +294,8 @@ export default function TodayPage() {
           {modules?.tdxTopBoard !== false && lower && <RankPanel breadth={market?.sufficient ? market.breadth : undefined} live={live} initial={lower.rank} />}
         </div>
         <div className="today-col today-todo">
-          <PositionPanel data={overview} error={overviewError} track={primed?.track} onFix={() => { void coreFix.start().then(() => queryCache.invalidate(QUERY_KEYS.dataHealth)) }} fixBusy={coreFix.busy} fixMessage={coreFix.message} />
+          <ProposalTodo items={myday?.proposals ?? []} onChanged={() => void loadMyDay()} />
+          <PositionPanel data={overview} error={overviewError} strategy={strategy} strategyNote={strategyNote} onFix={() => { void coreFix.start().then(() => queryCache.invalidate(QUERY_KEYS.dataHealth)) }} fixBusy={coreFix.busy} fixMessage={coreFix.message} />
           <WeekEventsBlock events={events} />
           <TodoTabs tabs={tabs} render={renderTab} picked={todoTab} onPick={setTodoTab} />
         </div>
