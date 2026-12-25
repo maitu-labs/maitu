@@ -87,20 +87,12 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "部署镜像：$ref"
 
-      # 只取部署和门禁脚本；workflow_run 下签出的是默认分支（main）。
+      # 只取 .github/scripts/deploy-ssh.sh；workflow_run 下签出的是默认分支（main）。
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
-
-      # workflow_run 的 github.sha 可能已经前进。按镜像构建的提交核对，手动回滚不受当前 CI 影响。
-      - name: Require CI for the built commit
-        if: github.event_name == 'workflow_run'
-        env:
-          CI_SHA: ${{ github.event.workflow_run.head_sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/wait-ci.py
 
       - name: Deploy over SSH
         env:

@@ -9,7 +9,8 @@ name: Build & Release
 #   - 手动触发：发正式版。先把 CHANGELOG 里对应版本那一段写好，发版说明取自那里。不要手工建同名草稿，
 #     发版时会把它删掉重建。勾选 dry_run 只演练，不推送任何东西；
 #   - 候选版（v1.0.0-rc.1）不动 :latest 和 :latest-duckdb。
-# 发到一半失败：到那次运行里点“重跑失败任务”；产物过期（1 天）后点“重跑所有任务”，用的还是当时那个提交。
+# 失败后在原运行里点“重跑失败任务”。Release 已发布、只剩 latest 失败时，隔日仍只重跑失败任务。
+# 只有 Release 尚未发布且所需中间产物已过期（1 天）才点“重跑所有任务”。
 on:
   push:
     branches: [master, main]
@@ -115,6 +116,11 @@ jobs:
             [[ "${MANUAL}" == v* ]] || MANUAL="v${MANUAL}"
             if [[ ! "${MANUAL}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
               echo "::error::非法版本号 '${INPUT_VERSION}'，请使用 SemVer 格式（例如 v1.2.3 或 1.2.3-rc.1）"
+              exit 1
+            fi
+            # 正式版和候选版都要给 DuckDB 镜像保留同版本的 -duckdb 标签。
+            if [[ "$MANUAL" == *-duckdb ]]; then
+              echo "::error::-duckdb 是 DuckDB 镜像专用后缀，请填写不带该后缀的版本号，例如 v1.2.3 或 v1.2.3-rc.1。"
               exit 1
             fi
             NEXT_TAG="${MANUAL}"
