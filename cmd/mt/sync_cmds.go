@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"time"
 
 	"market-thermometer/internal/config"
@@ -48,6 +49,7 @@ func cmdBreadth(args []string) error {
 	fs := flag.NewFlagSet("breadth", flag.ExitOnError)
 	full := fs.Bool("full", false, "清空后从头回填")
 	local := fs.Bool("local", false, "不同步个股日线，只从本地数据重算派生指标（市场广度）")
+	refetch := fs.String("refetch", "", "逗号分隔的证券代码：这次同步把它们的日线从头取一遍（补回早期缺失的历史）")
 	a, err := setup(fs, args)
 	if err != nil {
 		return err
@@ -56,6 +58,16 @@ func cmdBreadth(args []string) error {
 	defer ext.CloseAll()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if codes := splitCodes(*refetch); len(codes) > 0 {
+		if *local {
+			return errors.New("-refetch 要向数据源取数，不能和 -local 一起用")
+		}
+		n, err := a.store.MarkHistoryShallow(ctx, codes)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("已标记 %d / %d 只证券从头取日线（不在清单里、还没有日线或已退市的不标）\n", n, len(codes))
+	}
 	done := make(chan struct{})
 	go func() {
 		printed := 0
@@ -91,6 +103,17 @@ func cmdBreadth(args []string) error {
 		return fmt.Errorf("结束状态：%s", st.State)
 	}
 	return nil
+}
+
+// splitCodes 把逗号分隔的代码拆开，去掉空白与空项。
+func splitCodes(s string) []string {
+	var out []string
+	for code := range strings.SplitSeq(s, ",") {
+		if code = strings.TrimSpace(code); code != "" {
+			out = append(out, code)
+		}
+	}
+	return out
 }
 
 func cmdImportBars(args []string) error {
