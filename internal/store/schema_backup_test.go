@@ -117,20 +117,102 @@ func TestSchemaBackupStorageErrors(t *testing.T) {
 	}
 }
 
-func TestSchemaBackupRetention(t *testing.T) {
-	dir := t.TempDir()
-	for _, suffix := range []string{"0", "2", "9", "10", "02", "9.keep"} {
-		if err := os.WriteFile(filepath.Join(dir, "mt.db.before-v"+suffix), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+func TestSchemaBackupRestartBeforeUpgradeMarker(t *testing.T) {
+	path := newSchemaFixture(t)
+	editMeta(t, path, `DELETE FROM meta WHERE key='schema_version'`)
+	// 备份已经发布，但指定的旧盘口库不存在，升级还没写入开始标记。
+	if st, err := OpenWithTick(path, filepath.Join(t.TempDir(), "missing.db")); err == nil {
+		st.Close()
+		t.Fatal("应在写入升级标记前失败")
 	}
-	if err := pruneSchemaBackups(filepath.Join(dir, "mt.db"), 10); err != nil {
+	if got := schemaStateOf(t, path); got != (schemaState{}) {
+		t.Fatalf("已有升级标记: %+v", got)
+	}
+	backup := path + ".before-v0"
+	before, err := os.Stat(backup)
+	if err != nil {
 		t.Fatal(err)
 	}
-	files := dirDigest(t, dir)
-	for _, suffix := range []string{"9", "10", "02", "9.keep"} {
-		if _, ok := files["mt.db.before-v"+suffix]; !ok || len(files) != 4 {
-			t.Fatalf("保留的备份不对: %v", files)
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	assertFixtureData(t, st)
+	if after, err := os.Stat(backup); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("没有复用备份: %v", err)
+	}
+}
+
+func TestSchemaBackupReceipt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	editMeta(t, path, `CREATE TABLE x(a)`)
+	check := func() error {
+		_, err := checkSchemaBeforeOpen(t.Context(), path)
+		return err
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	backup := path + ".before-v0"
+	// 模拟只写完了登记文件。
+	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[len(b)-1] ^= 1
+	if err := os.WriteFile(backup, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err == nil || !strings.Contains(err.Error(), "登记") {
+		t.Fatalf("同大小但内容被替换的副本必须拒绝: %v", err)
+	}
+}
+
+func TestSchemaBackupRetention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE x(a)`); err != nil {
+		t.Fatal(err)
+	}
+	prefix := path + ".before-v"
+	if err := os.WriteFile(prefix+"0", []byte("manual"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []int{1, 2, 9, 10} {
+		if err := backupBeforeUpgrade(t.Context(), db, path, v); err != nil {
+			t.Fatal(err)
+		}
+		if v == 2 {
+			// 已登记的备份被替换，后续轮换应告警并跳过，不能影响新备份。
+			if err := os.WriteFile(prefix+"2", []byte("changed"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for suffix, want := range map[string]string{"0": "manual", "2": "changed"} {
+		if b, err := os.ReadFile(prefix + suffix); err != nil || string(b) != want {
+			t.Fatalf("误删或覆盖文件 %s: %v", suffix, err)
+		}
+	}
+	for _, suffix := range []string{"1", "1" + receiptSuffix} {
+		if _, err := os.Stat(prefix + suffix); !os.IsNotExist(err) {
+			t.Fatalf("未清理旧副本 %s: %v", suffix, err)
+		}
+	}
+	for _, suffix := range []string{"9", "10"} {
+		if err := checkBackupReceipt(prefix + suffix); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

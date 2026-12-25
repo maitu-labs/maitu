@@ -2,10 +2,16 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,13 +30,27 @@ func backupBeforeUpgrade(ctx context.Context, db *sql.DB, path string, version i
 	}
 	dst := path + ".before-v" + strconv.Itoa(version)
 	if _, err := os.Lstat(dst); err == nil {
-		return fmt.Errorf("%s 已存在，请先移到别处保存再启动", dst)
+		// 副本就绪后、写入升级标记前，分析库可能暂时被占用，也可能中断。
+		if err := checkBackupReceipt(dst); err != nil {
+			return fmt.Errorf("%s 已存在，无法确认是本程序的完整备份，请先移到别处保存再启动：%w", dst, err)
+		}
+		if err := verifyMetaBackup(ctx, "file:"+filepath.ToSlash(dst), tables); err != nil {
+			return err
+		}
 	} else if !os.IsNotExist(err) {
 		return err
+	} else if err := createSchemaBackup(ctx, db, dst, tables); err != nil {
+		return err
 	}
+	if err := pruneSchemaBackups(path, version); err != nil {
+		log.Printf("警告：升级前备份已就绪，清理旧备份失败：%v", err)
+	}
+	return nil
+}
 
+func createSchemaBackup(ctx context.Context, db *sql.DB, dst string, tables int) error {
 	// 临时文件与目标同目录，创建时就是 0600。校验前不暴露正式文件名。
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(dst)+".tmp-*")
+	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -46,11 +66,97 @@ func backupBeforeUpgrade(ctx context.Context, db *sql.DB, path string, version i
 	if err := verifyMetaBackup(ctx, uri, tables); err != nil {
 		return err
 	}
-	// 同时启动的另一进程可能已经写好了备份，不能覆盖。
-	if err := os.Link(tmp, dst); err != nil {
+	// 先发布登记文件，再发布数据库。中断在两次发布之间时可复用同一份登记。
+	receipt, err := backupReceipt(tmp, dst)
+	if err != nil {
 		return err
 	}
-	return pruneSchemaBackups(path, version)
+	record := dst + receiptSuffix
+	if err := writeBackupReceipt(record, receipt); err != nil {
+		return err
+	}
+	return publishBackupFile(tmp, dst)
+}
+
+const receiptSuffix = ".maitu"
+
+func backupReceipt(path, dst string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	size, err := io.Copy(h, f)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("maitu-backup-v1 %q %d %x\n", filepath.Base(dst), size, h.Sum(nil)), nil
+}
+
+func writeBackupReceipt(path, receipt string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.WriteString(receipt); err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := publishBackupFile(f.Name(), path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return matchBackupReceipt(path, receipt)
+		}
+		return err
+	}
+	return nil
+}
+
+// 使用硬链接原子发布，不覆盖其他进程刚刚生成的文件。
+func publishBackupFile(tmp, dst string) error {
+	if err := os.Link(tmp, dst); err != nil {
+		return fmt.Errorf("无法发布 %s，请确认数据目录支持硬链接（部分共享目录不支持）：%w", dst, err)
+	}
+	return nil
+}
+
+func checkBackupReceipt(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		return fmt.Errorf("%s 文件类型或权限不符", path)
+	}
+	receipt, err := backupReceipt(path, path)
+	if err != nil {
+		return err
+	}
+	return matchBackupReceipt(path+receiptSuffix, receipt)
+}
+
+func matchBackupReceipt(path, want string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() && info.Size() == int64(len(want)) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if string(raw) == want {
+			return nil
+		}
+	}
+	return fmt.Errorf("与备份登记 %s 不符", path)
 }
 
 // SQLite Online Backup API 会读到已提交、还在 WAL 里的数据。
@@ -93,30 +199,44 @@ func verifyMetaBackup(ctx context.Context, uri string, want int) error {
 	return nil
 }
 
-// 版本号单调递增，保留本次和上一次。只处理本库精确命名的旧版本普通文件。
+// 版本号单调递增，保留本次和上一次。未登记的文件及后来被替换的副本不参与轮换。
 func pruneSchemaBackups(path string, version int) error {
 	dir, prefix := filepath.Dir(path), filepath.Base(path)+".before-v"
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
-	previous := -1
+	var versions []int
 	for _, entry := range entries {
-		suffix, ok := strings.CutPrefix(entry.Name(), prefix)
+		name, ok := strings.CutSuffix(entry.Name(), receiptSuffix)
 		if !ok || !entry.Type().IsRegular() {
 			continue
 		}
+		suffix, ok := strings.CutPrefix(name, prefix)
 		v, err := strconv.Atoi(suffix)
-		if err != nil || v < 0 || v >= version || suffix != strconv.Itoa(v) {
+		if !ok || err != nil || v < 0 || v >= version || suffix != strconv.Itoa(v) {
 			continue
 		}
-		if v > previous {
-			previous, v = v, previous
+		versions = append(versions, v)
+	}
+	slices.Sort(versions)
+	slices.Reverse(versions)
+	kept := false
+	for _, v := range versions {
+		old := filepath.Join(dir, prefix+strconv.Itoa(v))
+		if err := checkBackupReceipt(old); err != nil {
+			log.Printf("警告：旧备份 %s 无法核实，保留原件：%v", old, err)
+			continue
 		}
-		if v >= 0 {
-			if err := os.Remove(filepath.Join(dir, prefix+strconv.Itoa(v))); err != nil {
-				return err
-			}
+		if !kept {
+			kept = true
+			continue
+		}
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+		if err := os.Remove(old + receiptSuffix); err != nil {
+			return err
 		}
 	}
 	return nil
