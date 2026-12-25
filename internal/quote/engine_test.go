@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -359,6 +361,7 @@ func TestEngineClosedFirstFrameBackoff(t *testing.T) {
 		}
 	}
 	h.tdx.fail, h.tencent.fail = false, false
+	h.clock.set(h.clock.now().Add(downFor)) // 两个源均连续失败三次，须等冷却结束
 	h.pollList()
 	qs := h.rec.quotes(h.rec.take())
 	if len(qs) != 1 || qs[0].Source != "tencent" || qs[0].Feed != "closed" || qs[0].Trading {
@@ -921,5 +924,78 @@ func TestTDXQueuedCancellation(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("dialed %d times", calls)
+	}
+}
+
+type recoveringSource struct {
+	*fakeSource
+	requests atomic.Int32
+	delay    time.Duration
+}
+
+func (s *recoveringSource) MaxBatch() int { return 1 }
+func (s *recoveringSource) Quotes(ctx context.Context, l Lane, keys []Key) (map[Key]Quote, error) {
+	s.requests.Add(1)
+	time.Sleep(s.delay)
+	return s.fakeSource.Quotes(ctx, l, keys)
+}
+
+func TestRecoveryOneProbeAcrossLanes(t *testing.T) {
+	for _, slow := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			h := newHarness(t, "10:00:00")
+			h.both(pingan, 10, 100)
+			h.both(moutai, 10, 100)
+			h.tdx.fail = !slow
+			src := &recoveringSource{fakeSource: h.tdx, delay: 2 * time.Second}
+			e := h.engine
+			e.sel = newSelector([]Source{src, h.tencent})
+			for range 5 {
+				e.sel.health["tdx"].record(h.clock.now(), 2*time.Second, nil)
+			}
+			h.clock.set(h.clock.now().Add(downFor))
+			fetch := func(l Lane) { e.fetch(t.Context(), l, []Key{pingan, moutai}, false, nil) }
+			done := make(chan struct{})
+			go func() { fetch(LaneList); close(done) }()
+			synctest.Wait()
+			fetch(LaneFocus)
+			<-done
+			h.clock.set(h.clock.now().Add(downFor - time.Second))
+			fetch(LaneList)
+			if got := src.requests.Load(); got != 1 {
+				t.Errorf("slow=%v: got %d requests during recovery", slow, got)
+			}
+			h.clock.set(h.clock.now().Add(time.Second))
+			src.delay = 0
+			h.tdx.fail = false
+			fetch(LaneList)
+			if got := src.requests.Load(); got != 3 {
+				t.Errorf("healthy probe should resume remaining batch, total=%d", got)
+			}
+		})
+	}
+}
+
+type reusableTDX struct{ tdxClient }
+
+func (*reusableTDX) Disconnect() error { return nil }
+
+func TestTDXShortBudgetDoesNotStick(t *testing.T) {
+	s := NewTDXSource([]string{"fake"})
+	defer s.Close()
+	var timeouts []time.Duration
+	s.dial = func(_ string, timeout time.Duration) (tdxClient, error) {
+		timeouts = append(timeouts, timeout)
+		return &reusableTDX{}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	for _, call := range []context.Context{ctx, t.Context()} {
+		if err := s.do(call, LaneList, func(tdxClient) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(timeouts) != 1 || timeouts[0] != s.timeout {
+		t.Errorf("reused client initialized with %v", timeouts)
 	}
 }

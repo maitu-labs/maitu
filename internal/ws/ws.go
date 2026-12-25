@@ -216,10 +216,11 @@ func (c *Conn) ReadMessage(timeout time.Duration) (msg []byte, err error) {
 		}
 	}()
 	fragmented := false
-	if timeout > 0 {
-		_ = c.netConn.SetReadDeadline(time.Now().Add(timeout))
-	}
 	for {
+		// 低频流空闲时控制帧保活，首段数据到达后整条消息共用同一期限。
+		if timeout > 0 && !fragmented {
+			_ = c.netConn.SetReadDeadline(time.Now().Add(timeout))
+		}
 		var h [2]byte
 		if _, err := io.ReadFull(c.br, h[:]); err != nil {
 			return nil, err

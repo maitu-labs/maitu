@@ -182,14 +182,11 @@ func (s *TDXSource) do(ctx context.Context, lane Lane, fn func(c tdxClient) erro
 		if host == "" {
 			return errors.New("无可用通达信行情主站")
 		}
-		timeout := s.timeout
-		if dl, ok := ctx.Deadline(); ok {
-			timeout = min(timeout, time.Until(dl))
-			if timeout <= 0 {
-				return context.DeadlineExceeded
-			}
+		// gotdx 的超时用于这条连接上的每次请求，不能固化本次剩余预算。
+		if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+			return context.DeadlineExceeded
 		}
-		c, err := s.dial(host, timeout)
+		c, err := s.dial(host, s.timeout)
 		if err != nil {
 			s.recordHost(host, 0, err)
 			return fmt.Errorf("连接通达信主站失败：%w", err)

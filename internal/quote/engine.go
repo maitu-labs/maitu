@@ -593,7 +593,7 @@ func (e *Engine) markFirstFrames(lane Lane, keys []Key, result map[Key]Quote, tr
 // preferStamped 时带交易所时间的源（腾讯）排前：非交易时段的首帧需要真实快照时间（“已收盘 15:00:03”）。
 // primaryOK 表示首选源这一轮的请求都成功（个别代码缺失不算失败）。
 func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped bool, emit func(map[Key]Quote)) (map[Key]Quote, bool) {
-	order := e.sel.order(e.now())
+	order := slices.Clone(e.sel.sources)
 	if preferStamped {
 		sort.SliceStable(order, func(i, j int) bool { return order[i].Stamped() && !order[j].Stamped() })
 	}
@@ -609,6 +609,13 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 			break
 		}
 		for start := 0; start < len(remaining); start += src.MaxBatch() {
+			probe, allowed := e.sel.reserve(src.Name(), e.now())
+			if !allowed {
+				if src.Name() == preferred {
+					primaryOK = false
+				}
+				break
+			}
 			chunk := remaining[start:min(start+src.MaxBatch(), len(remaining))]
 			reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			started := time.Now()
@@ -617,6 +624,9 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 			latency := time.Since(started)
 			cancel()
 			if ctx.Err() != nil {
+				if probe {
+					e.sel.record(src.Name(), e.now(), latency, ctx.Err(), true)
+				}
 				return result, false
 			}
 			if err == nil {
@@ -628,7 +638,7 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 			if err != nil && src.Name() == preferred {
 				primaryOK = false
 			}
-			e.sel.record(src.Name(), e.now(), latency, err)
+			e.sel.record(src.Name(), e.now(), latency, err, probe)
 			if err == nil || len(got) > 0 {
 				haltAsk = append(haltAsk, e.markHalts(got, src.Stamped())...)
 			}

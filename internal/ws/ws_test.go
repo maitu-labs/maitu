@@ -157,3 +157,13 @@ func TestFragmentBounds(t *testing.T) {
 		t.Fatalf("%s %v deadlines=%d", msg, err, nc.deadlines)
 	}
 }
+
+func TestIdleControlRenewsOnlyBeforeFragment(t *testing.T) {
+	nc := &frameConn{}
+	// 前两次心跳各续一次，分片中的心跳不能再续。
+	frames := []byte{0x8a, 0, 0x8a, 0, 1, 1, 'a', 0x8a, 0, 0x80, 1, 'b'}
+	c := &Conn{netConn: nc, br: bufio.NewReader(bytes.NewReader(frames))}
+	if msg, err := c.ReadMessage(time.Second); err != nil || string(msg) != "ab" || nc.deadlines != 3 {
+		t.Fatalf("msg=%s err=%v deadlines=%d", msg, err, nc.deadlines)
+	}
+}
