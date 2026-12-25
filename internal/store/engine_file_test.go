@@ -82,7 +82,7 @@ func TestOpenRejectsDuckDBFileInSQLiteFallback(t *testing.T) {
 				st.Close()
 				t.Fatal("SQLite 回退版本打开 DuckDB 文件应拒绝启动")
 			}
-			if !strings.Contains(err.Error(), "DuckDB 版写的") || !strings.Contains(err.Error(), "办法一") || !strings.Contains(err.Error(), "整目录备份") {
+			if !strings.Contains(err.Error(), "DuckDB 版写的") || !strings.Contains(err.Error(), "办法一") || !strings.Contains(err.Error(), "重新同步") {
 				t.Fatalf("错误信息应说明文件由 DuckDB 版创建并给出办法：%v", err)
 			}
 			got, readErr := os.ReadFile(target)
