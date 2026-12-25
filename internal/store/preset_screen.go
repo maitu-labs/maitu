@@ -41,7 +41,7 @@ func screenStepKey(f screen.Filter) (string, error) {
 	return string(raw), err
 }
 
-// savedScreen 返回 date 当天条件 f 的筛选结果：库里有就用，没有就建一次截面，把 saved 里全部条件的结果一起存下。
+// savedScreen 返回 date 当天条件 f 的筛选结果：库里有就用，没有就建截面，把 saved 里全部条件（连同计划里后面的决策日）的结果一起存下。
 // 不在 saved 里的条件、以及最近 30 天内的日子（当天的数据还可能补齐）返回 ok=false，由调用方照常计算。
 func (m *MultiFactorSource) savedScreen(ctx context.Context, date string, f screen.Filter) ([]string, bool, error) {
 	key, err := screenStepKey(f)
@@ -73,23 +73,14 @@ func (m *MultiFactorSource) savedScreen(ctx context.Context, date string, f scre
 	if err != sql.ErrNoRows {
 		return nil, false, err
 	}
-	rows, _, err := m.s.BuildScreenerSnapshotAt(ctx, date)
+	out, err := m.screenPlanned(ctx, date, m.saved, keys)
 	if err != nil {
 		return nil, false, err
 	}
-	var out []string
-	values := make([][]any, len(keys))
-	for i, other := range m.saved {
-		matcher, err := m.s.NewScreenerMatcher(ctx, other, nil)
-		if err != nil {
-			return nil, false, err
-		}
-		matched, _ := matcher.Apply(rows, m.primary)
-		list := orderedCodes(matched, other)
-		joined := strings.Join(list, ",")
-		values[i] = []any{date, keys[i], version, joined}
-		if keys[i] == key {
-			out = list
+	var values [][]any
+	for step, list := range out {
+		if dateInt(step.date) < screenerHistoryBefore(time.Now()) {
+			values = append(values, []any{step.date, step.filter, version, strings.Join(list, ",")})
 		}
 	}
 	tx, err := m.s.db.BeginTx(ctx, nil)
@@ -104,7 +95,7 @@ func (m *MultiFactorSource) savedScreen(ctx context.Context, date string, f scre
 		` ON CONFLICT(d,filter) DO UPDATE SET version=excluded.version, codes=excluded.codes`, 4, values, sqliteBulkChunk); err != nil {
 		return nil, false, err
 	}
-	return out, true, tx.Commit()
+	return out[screenStep{date, key}], true, tx.Commit()
 }
 
 func orderedCodes(matched []ScreenerRow, f screen.Filter) []string {

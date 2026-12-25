@@ -18,7 +18,11 @@ import (
 // RunMultiFactorBacktest 用本地数据运行多因子截面回测；沪深 300 交易日历，对照中证发布的全收益实值。小内存容器里和因子研究共用一个名额，
 // 同一时刻只算一份（见 compute_gate.go）。
 func (r *Runner) RunMultiFactorBacktest(ctx context.Context, spec backtest.MultiFactorSpec) (backtest.MultiFactorResult, error) {
-	return r.runMultiFactor(ctx, spec, nil)
+	var saved []screen.Filter
+	if spec.PresetID != "" { // 内置方案和后台重算共用已存下的逐期结果
+		saved = presetScreenFilters()
+	}
+	return r.runMultiFactor(ctx, spec, saved)
 }
 
 // multiFactorTask 是多因子类计算的排队任务；ctx 带 BackgroundCompute 标记时按后台任务排。
@@ -30,6 +34,9 @@ func multiFactorTask(ctx context.Context, label string) *ComputeTask {
 	return t
 }
 
+// presetScreenBlock 是后台准备内置方案时几期共用一遍取数：越多越省，但一块算完才落库，中途让路或超时要重算这一块。
+const presetScreenBlock = 12
+
 // preparePresetScreens 在回测之前，把预设回测各决策日的筛选结果逐期算好并落库。这一步最慢，每一期单独排一次队：
 // 小内存容器里不和别的计算叠着占内存，用户点了什么就让路，算好的期数留着。返回这次算出（或已经有）的期数与总期数；同一期重复调用直接用库里的结果。
 func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFactorSpec) (done, total int, err error) {
@@ -40,7 +47,10 @@ func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFa
 	days := backtest.DecisionDays(spec, cal, bench)
 	src := r.store.MultiFactorSource(spec.From, spec.To)
 	src.SaveScreens(presetScreenFilters())
-	for _, d := range days {
+	for i, d := range days {
+		if i%presetScreenBlock == 0 {
+			src.Plan(days[i:min(i+presetScreenBlock, len(days))])
+		}
 		if err := multiFactorTask(ctx, "选股预设回测").Run(ctx, func(ctx context.Context) error {
 			_, err := src.ScreenCodes(ctx, d, *spec.Screen)
 			return err
