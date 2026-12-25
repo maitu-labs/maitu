@@ -599,3 +599,29 @@ func TestPresetBacktestBackoff(t *testing.T) {
 		t.Errorf("间隔上限 = %v", d)
 	}
 }
+
+func TestStrategyOutcomeUsesWeightsAndFullBenchmark(t *testing.T) {
+	in := trackInput{cal: trackCal[:3], bench: benchSeries(100, 98, 90), stocks: map[string]trackSeries{
+		"510300": benchSeries(100, 90, 110), "510500": benchSeries(100, 100, 80), "159915": benchSeries(100, 101, 100),
+	}}
+	for _, tt := range []struct {
+		payload         string
+		ret, excess, dd float64
+		estimated       bool
+	}{
+		{`{"kind":"rotation","weight":1,"codes":["510300","510500"],"targets":[{"code":"510500","weight":0.2},{"code":"510300","weight":0.8}],"pool":["159915"]}`, .04, .04, -.08, false},
+		{`{"kind":"rotation","weight":0,"codes":["600000"],"targets":[],"pool":["510500"]}`, 0, .20, 0, false},
+		{`{"kind":"multifactor","weight":0.5,"codes":["510300","510500"],"targets":[{"code":"510300","weight":0.4},{"code":"510500","weight":0.1}]}`, .02, .12, -.04, false},
+		{`{"kind":"multifactor","weight":1,"codes":["510300","510500"]}`, -.05, .05, -.05, true},
+		{`{"kind":"multifactor","weight":0,"codes":["510300"]}`, 0, .10, 0, false},
+	} {
+		spec, ok := specOf(store.SignalRecord{Kind: store.SignalStrategy, Payload: json.RawMessage(tt.payload)})
+		if !ok {
+			t.Fatalf("invalid %s", tt.payload)
+		}
+		o, ok := evaluateHorizon(spec, in, 0, 2)
+		if !ok || o.EqualEstimate != tt.estimated || !near(o.Ret, tt.ret) || o.Excess == nil || !near(*o.Excess, tt.excess) || o.Hit == nil || !*o.Hit || !near(o.MaxDD, tt.dd) {
+			t.Errorf("%s => %+v", tt.payload, o)
+		}
+	}
+}
