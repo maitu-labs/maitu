@@ -126,6 +126,148 @@ func TestTransferInterruptedConversion(t *testing.T) {
 	}
 }
 
+func TestTransferDamagedConversion(t *testing.T) {
+	main := filepath.Join(t.TempDir(), "mt.db")
+	path := DefaultDuckPath(main)
+	if err := os.WriteFile(path+sqliteFallbackBackupSuffix, []byte(sqliteFileMagic), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{"", "unknown format"} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		d := diagByRole(t, DiagnoseFiles(main, ""), "market")
+		if d.Status != DiagFail || !d.Exists || strings.Contains(d.Detail, "可删除") || !strings.Contains(d.Detail, "保留") {
+			t.Error(d)
+		}
+	}
+}
+
+func TestTransferHistory(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	first := engine.CalibratedParams()
+	first.CheapBelow = 21
+	current := first
+	current.CheapBelow++
+	if first.Version() > current.Version() {
+		first, current = current, first
+	}
+	sid := first.Version()
+	key := StrategyKeyThermo + sid
+	account := SimAccount{Name: "账户", Cash: 10000, Start: "2026-01-01", Params: sim.DefaultParams()}
+	src := openTemp(t)
+	if err := src.SaveParams(ctx, "首版", first, false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.syncThermoStrategies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	name := "当前策略"
+	if _, err := src.UpdateThermoStrategy(ctx, sid, &name, &current, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.SetStrategyHidden(ctx, key, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.CreateSimAccount(ctx, account, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.ReplaceSimBindings(ctx, 1, []SimBinding{{StrategyKey: key, AllocPct: 1, Mode: SimFollowProposal}}, now); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := src.ExportWorkspace(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// v1.0.0 和 v1.0.1 的参数行没有身份列表，只有当前行有 strategy，sid 只见于跟踪。
+	legacy := `{"schemaVersion":1,"params":[{"name":"首版","params":` + mustJSON(first) + `},{"name":"当前策略","strategy":"当前策略","hidden":true,"params":` + mustJSON(current) + `}],"simBindings":[{"accountName":"账户","strategyName":"当前策略","strategyKey":"` + key + `","allocPct":1,"mode":"` + SimFollowProposal + `"}]}`
+	for format, raw := range map[string]string{"current": mustJSON(backup), "v1.0.x": legacy} {
+		t.Run(format, func(t *testing.T) {
+			var b WorkspaceBackup
+			if err := json.Unmarshal([]byte(raw), &b); err != nil {
+				t.Fatal(err)
+			}
+			dst := openTemp(t)
+			if _, err := dst.CreateSimAccount(ctx, account, now); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				pv, err := dst.RestoreWorkspace(ctx, b, nil, true, "", now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := dst.RestoreWorkspace(ctx, b, nil, false, pv.Confirm, now); err != nil {
+					t.Fatal(err)
+				}
+				if err := dst.syncThermoStrategies(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			list, err := dst.ThermoStrategies(ctx)
+			if err != nil || len(list) != 1 || list[0].SID != sid || list[0].Name != name || list[0].Version != current.Version() {
+				t.Errorf("wrong identities: %d %v", len(list), err)
+			}
+			versions, err := dst.StrategyVersions(ctx, key, "")
+			if err != nil || len(versions) != 2 || versions[0].SpecVersion != sid || versions[1].SpecVersion != current.Version() {
+				t.Errorf("wrong history: %d %v", len(versions), err)
+			}
+			bindings, err := dst.SimBindings(ctx, 1)
+			hidden, _ := dst.HiddenStrategies(ctx)
+			if err != nil || len(bindings) != 1 || bindings[0].StrategyKey != key || !hidden[key] {
+				t.Errorf("bindings %+v hidden %v %v", bindings, hidden, err)
+			}
+		})
+	}
+}
+
+func TestTransferLegacyUnknownHistory(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	dst := openTemp(t)
+	first := engine.CalibratedParams()
+	first.CheapBelow = 21
+	current := first
+	current.CheapBelow++
+	b := WorkspaceBackup{SchemaVersion: 1, Params: []WorkspaceParams{{Name: "历史参数", Params: first}, {Name: "策略", Strategy: "策略", Params: current}}}
+	pv, err := dst.RestoreWorkspace(ctx, b, nil, true, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dst.RestoreWorkspace(ctx, b, nil, false, pv.Confirm, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.syncThermoStrategies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := dst.ThermoStrategies(ctx); err != nil || len(list) != 1 || list[0].Version != current.Version() {
+		t.Errorf("wrong identities: %d %v", len(list), err)
+	}
+	if list, err := dst.ListParams(ctx); err != nil || len(list) != 2 {
+		t.Errorf("lost parameters: %d %v", len(list), err)
+	}
+}
+
+func TestTransferStrategyCounts(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	dst := openTemp(t)
+	p := engine.CalibratedParams()
+	if err := dst.SaveParams(ctx, "已有", p, false, now); err != nil {
+		t.Fatal(err)
+	}
+	b := WorkspaceBackup{SchemaVersion: 1, Params: []WorkspaceParams{{Name: "已有", Params: p, Identities: []WorkspaceThermo{{SID: "111111111111", Name: "新策略"}}}}}
+	for i := range 2 {
+		pv, err := dst.RestoreWorkspace(ctx, b, nil, true, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pv.Groups["params"].Skipped != 1 || pv.Groups["thermoStrategies"] != (WorkspaceCount{Added: 1 - i, Skipped: i}) {
+			t.Error(pv.Groups)
+		}
+		if _, err := dst.RestoreWorkspace(ctx, b, nil, false, pv.Confirm, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestTransferFiniteBars(t *testing.T) {
 	s := openTemp(t)
 	for _, v := range []float64{math.Inf(1), math.NaN(), 0, -1} {

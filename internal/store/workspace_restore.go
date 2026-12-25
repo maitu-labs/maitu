@@ -102,7 +102,7 @@ func (s *Store) RestoreWorkspace(ctx context.Context, backup WorkspaceBackup, se
 		case "rotations":
 			err = m.strategies(group, backup.Rotations)
 		case "params":
-			err = m.params(backup.Params)
+			err = m.params(backup.Params, backup.SimBindings)
 		case "portfolios":
 			err = m.portfolios(backup.Portfolios, true)
 		case "watchlist":
@@ -171,8 +171,8 @@ func (m *workspaceMerge) simBindings(items []WorkspaceBinding, selected []string
 				return err
 			}
 		case strings.HasPrefix(v.StrategyKey, "thermo:") && slices.Contains(selected, "params"):
-			// 只有这次恢复中核实了身份与参数版本的策略才可跟踪。旧备份没有身份映射，不能猜。
-			if ref, ok := m.thermoRefs[v.StrategyKey]; ok && ref.Name == v.StrategyName {
+			// 只有这次恢复中核实了身份与参数版本的策略才可跟踪。旧备份只接受唯一匹配。
+			if ref, ok := m.thermoRefs[v.StrategyKey]; ok && ref.SID != "" && ref.Name == v.StrategyName {
 				key = StrategyKeyThermo + ref.SID
 			}
 		default:
@@ -328,73 +328,89 @@ func (m *workspaceMerge) hiddenBuiltins(keys []string) error {
 
 var workspaceSID = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
-// 先按独立身份恢复。旧备份没有 sid，才沿用按参数版本去重的兼容路径。
-func (m *workspaceMerge) thermoStrategy(v WorkspaceParams, params string) error {
-	version := v.Params.Version()
-	if len(v.Identities) > 0 {
-		for _, ref := range v.Identities {
-			if !workspaceSID.MatchString(ref.SID) || !validWorkspaceName(strings.TrimSpace(ref.Name), 40) {
-				return invalidWorkspace("备份中的温度计策略标识或名称无效")
-			}
-			key := StrategyKeyThermo + ref.SID
-			if _, exists := m.thermoRefs[key]; exists {
-				return invalidWorkspace("备份中有重复的温度计策略标识")
-			}
-			var localName, localVersion string
-			err := m.tx.QueryRowContext(m.ctx, "SELECT name,version FROM strategy_thermo WHERE sid=?", ref.SID).Scan(&localName, &localVersion)
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-				if err := m.addThermo(ref, version, params); err != nil {
-					return err
-				}
-			case err != nil:
-				return err
-			case localName != ref.Name || localVersion != version:
-				// 本地策略已经修改，不能覆盖，也不能将原跟踪挂到其他参数上。
-				continue
-			}
-			m.thermoRefs[key] = ref
+// 旧备份只在当前版本上保存策略名，原 sid 仅见于跟踪。只接受名称和跟踪键一一对应的匹配。
+// 如果 sid 恰为旧参数的哈希，它是升级前的首版。其他历史归属无法从旧文件可靠推断。
+func legacyThermoIDs(items []WorkspaceParams, bindings []WorkspaceBinding) map[string]string {
+	names := map[string]int{}
+	for _, v := range items {
+		if v.Identities == nil && v.Strategy != "" {
+			names[v.Strategy]++
 		}
-		return nil
 	}
-	if isBuiltinThermoVersion(version) {
-		return nil
+	ids := map[string]string{}
+	owners := map[string]string{}
+	for _, b := range bindings {
+		sid, ok := strings.CutPrefix(b.StrategyKey, StrategyKeyThermo)
+		if !ok || !workspaceSID.MatchString(sid) || names[b.StrategyName] != 1 {
+			continue
+		}
+		if prev, seen := ids[b.StrategyName]; seen && prev != sid {
+			ids[b.StrategyName] = ""
+		} else {
+			ids[b.StrategyName] = sid
+		}
+		if prev, seen := owners[sid]; seen && prev != b.StrategyName {
+			owners[sid] = ""
+		} else {
+			owners[sid] = b.StrategyName
+		}
 	}
-	var used int
-	if err := m.tx.QueryRowContext(m.ctx, `SELECT (SELECT COUNT(*) FROM strategy_thermo WHERE version=?) +
-		(SELECT COUNT(*) FROM strategy_version v JOIN strategy_thermo t ON v.key='thermo:'||t.sid WHERE v.spec_version=?)`, version, version).Scan(&used); err != nil || used > 0 {
-		return err
+	for name, id := range ids {
+		if owners[id] != name {
+			delete(ids, name)
+		}
 	}
-	name := strings.TrimSpace(v.Strategy)
-	if !validWorkspaceName(name, 40) {
-		name = v.Name
-	}
-	sid := version
-	var taken int
-	if err := m.tx.QueryRowContext(m.ctx, `SELECT COUNT(*) FROM strategy_thermo WHERE sid=?`, sid).Scan(&taken); err != nil {
-		return err
-	}
-	if taken > 0 {
-		sid = newStrategySID()
-	}
-	return m.addThermo(WorkspaceThermo{SID: sid, Name: name, Hidden: v.Hidden}, version, params)
+	return ids
 }
 
-func (m *workspaceMerge) addThermo(ref WorkspaceThermo, version, params string) error {
-	sid, name := ref.SID, ref.Name
-	if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO strategy_thermo(sid,name,version,created_at,updated_at) VALUES(?,?,?,?,?)`, sid, name, version, ts(m.now), ts(m.now)); err != nil {
+func (m *workspaceMerge) thermoStrategy(ref WorkspaceThermo, version string, params map[string]string) error {
+	if !workspaceSID.MatchString(ref.SID) || !validWorkspaceName(strings.TrimSpace(ref.Name), 40) {
+		return invalidWorkspace("备份中的温度计策略标识或名称无效")
+	}
+	key := StrategyKeyThermo + ref.SID
+	if _, exists := m.thermoRefs[key]; exists {
+		return invalidWorkspace("备份中有重复的温度计策略标识")
+	}
+	var localName, localVersion string
+	err := m.tx.QueryRowContext(m.ctx, "SELECT name,version FROM strategy_thermo WHERE sid=?", ref.SID).Scan(&localName, &localVersion)
+	added := errors.Is(err, sql.ErrNoRows)
+	m.count("thermoStrategies", added, false)
+	if added {
+		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO strategy_thermo(sid,name,version,created_at,updated_at) VALUES(?,?,?,?,?)`, ref.SID, ref.Name, version, ts(m.now), ts(m.now)); err != nil {
+			return err
+		}
+		if ref.Hidden {
+			if err := m.hide(key); err != nil {
+				return err
+			}
+		}
+	} else if err != nil {
 		return err
+	} else if localName != ref.Name || localVersion != version {
+		// 占住冲突键，但不把跟踪挂到已修改的本地策略上。
+		m.thermoRefs[key] = WorkspaceThermo{}
+		return nil
 	}
-	if _, err := appendStrategyVersion(m.ctx, m.tx, StrategyKeyThermo+sid, version, params, "", "{}", m.now); err != nil {
-		return err
+	if !added {
+		m.thermoRefs[key] = ref
+		return nil
 	}
-	if ref.Hidden {
-		return m.hide(StrategyKeyThermo + sid)
+	for _, v := range append(slices.Clone(ref.History), version) {
+		raw, ok := params[v]
+		if !ok {
+			return invalidWorkspace("备份中的温度计策略缺少历史参数")
+		}
+		if _, err := appendStrategyVersion(m.ctx, m.tx, key, v, raw, "", "{}", m.now); err != nil {
+			return err
+		}
 	}
+	m.thermoRefs[key] = ref
 	return nil
 }
 
-func (m *workspaceMerge) params(items []WorkspaceParams) error {
+func (m *workspaceMerge) params(items []WorkspaceParams, bindings []WorkspaceBinding) error {
+	params := map[string]string{}
+	var added []string
 	for _, v := range items {
 		v.Name = strings.TrimSpace(v.Name)
 		if !validWorkspaceName(v.Name, 80) {
@@ -403,15 +419,66 @@ func (m *workspaceMerge) params(items []WorkspaceParams) error {
 		if err := v.Params.Validate(); err != nil {
 			return invalidWorkspace("备份中有无效参数集：%s", err)
 		}
-		params, err := json.Marshal(v.Params)
+		raw, err := json.Marshal(v.Params)
 		if err != nil {
 			return err
 		}
-		if err := m.insert("params", `INSERT INTO param_set(version,name,params_json,is_active,created_at) VALUES(?,?,?,0,?) ON CONFLICT(version) DO NOTHING`,
-			v.Params.Version(), v.Name, string(params), ts(m.now)); err != nil {
+		version := v.Params.Version()
+		params[version] = string(raw)
+		result, err := m.tx.ExecContext(m.ctx, `INSERT INTO param_set(version,name,params_json,is_active,created_at) VALUES(?,?,?,0,?) ON CONFLICT(version) DO NOTHING`, version, v.Name, string(raw), ts(m.now))
+		if err != nil {
 			return err
 		}
-		if err := m.thermoStrategy(v, string(params)); err != nil {
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		m.count("params", n > 0, false)
+		if n > 0 {
+			added = append(added, version)
+		}
+	}
+	// 参数行的顺序与身份无关。先收齐各版本，再恢复当前身份和历史，最后才允许解析跟踪。
+	ids := legacyThermoIDs(items, bindings)
+	m.report.Groups["thermoStrategies"] = WorkspaceCount{}
+	for _, v := range items {
+		version := v.Params.Version()
+		refs := v.Identities
+		if refs == nil && v.Strategy != "" {
+			sid := ids[v.Strategy]
+			if sid == "" {
+				var exists bool
+				if err := m.tx.QueryRowContext(m.ctx, "SELECT EXISTS(SELECT 1 FROM strategy_thermo WHERE version=? AND name=?)", version, v.Strategy).Scan(&exists); err != nil {
+					return err
+				}
+				if exists {
+					m.count("thermoStrategies", false, false)
+					continue
+				}
+				sid = version
+			}
+			ref := WorkspaceThermo{SID: sid, Name: v.Strategy, Hidden: v.Hidden}
+			if sid != version && params[sid] != "" {
+				ref.History = []string{sid}
+			}
+			refs = []WorkspaceThermo{ref}
+		}
+		for _, ref := range refs {
+			if err := m.thermoStrategy(ref, version, params); err != nil {
+				return err
+			}
+			if v.Identities == nil && ids[v.Strategy] == "" {
+				m.thermoRefs[StrategyKeyThermo+ref.SID] = WorkspaceThermo{}
+			}
+		}
+	}
+	// 旧文件中无法归属的历史、跳过的冲突及未绑定参数仍可查看，后续对账不能将其注册成新策略。
+	for _, version := range added {
+		if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO meta(key,value)
+ SELECT 'workspace.param_only.'||version,created_at FROM param_set p
+ WHERE version=? AND NOT EXISTS (SELECT 1 FROM strategy_thermo WHERE version=p.version)
+ AND NOT EXISTS(SELECT 1 FROM strategy_version v JOIN strategy_thermo t ON v.key='thermo:'||t.sid WHERE v.spec_version=p.version)
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value`, version); err != nil {
 			return err
 		}
 	}

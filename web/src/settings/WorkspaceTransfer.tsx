@@ -13,6 +13,8 @@ const groups: { key: WorkspaceGroup; label: string }[] = [
   { key: 'alerts', label: '盯盘告警' }, { key: 'notes', label: '研究笔记' },
 ]
 
+const reportGroups = [...groups, { key: 'thermoStrategies' as const, label: '温度计策略' }]
+
 const MAX_BYTES = 5 * 1024 * 1024
 
 /**
@@ -87,7 +89,7 @@ export default function WorkspaceTransfer({ onRestored }: { onRestored: () => vo
         {preview && <div className="table-scroll"><table className="table static text-xs">
           <caption className="text-left text-xs">{merged ? '合并结果' : '预览：合并后会怎样'}</caption>
           <thead><tr><th>类别</th><th className="num">{merged ? '已新增' : '将新增'}</th><th className="num">跳过</th></tr></thead>
-          <tbody>{groups.map(({ key, label }) => {
+          <tbody>{reportGroups.map(({ key, label }) => {
             const row = preview.groups[key]
             return row && <tr key={key}><th scope="row">{label}</th><td className="num mono">{row.added}</td><td className="num mono">{row.skipped}{row.unlinked ? `（${row.unlinked} 条缺少绑定的组合）` : ''}</td></tr>
           })}</tbody>

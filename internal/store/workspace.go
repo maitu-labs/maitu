@@ -62,16 +62,17 @@ type WorkspaceParams struct {
 	Name   string        `json:"name"`
 	Params engine.Params `json:"params"`
 	// 同一参数版本可以被多个独立策略引用。旧备份只有下面两个单策略字段。
-	Identities []WorkspaceThermo `json:"identities,omitempty"`
+	Identities []WorkspaceThermo `json:"identities"` // 新导出的非当前参数行也写空数组，区别于旧备份。
 	// v6-W2：这组参数是某条用户温度计策略的当前版本时，记下策略名与隐藏状态，恢复时重建策略身份。
 	Strategy string `json:"strategy,omitempty"`
 	Hidden   bool   `json:"hidden,omitempty"`
 }
 
 type WorkspaceThermo struct {
-	SID    string `json:"sid"`
-	Name   string `json:"name"`
-	Hidden bool   `json:"hidden,omitempty"`
+	SID     string   `json:"sid"`
+	History []string `json:"history,omitempty"` // 按登记顺序引用同一备份中的参数版本。
+	Name    string   `json:"name"`
+	Hidden  bool     `json:"hidden,omitempty"`
 }
 
 type WorkspacePortfolio struct {
@@ -194,6 +195,25 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 			out.Strategies = append(out.Strategies, item)
 		}
 	}
+	history := map[string][]string{}
+	versions, err := tx.QueryContext(ctx, `SELECT t.sid,v.spec_version FROM strategy_thermo t
+ JOIN strategy_version v ON v.key='thermo:'||t.sid
+ JOIN param_set p ON p.version=v.spec_version
+ WHERE v.spec_version<>t.version ORDER BY v.created_at,v.rowid`)
+	if err != nil {
+		return out, err
+	}
+	defer versions.Close()
+	for versions.Next() {
+		var sid, version string
+		if err := versions.Scan(&sid, &version); err != nil {
+			return out, err
+		}
+		history[sid] = append(history[sid], version)
+	}
+	if err := versions.Err(); err != nil {
+		return out, err
+	}
 	identities := map[string][]WorkspaceThermo{}
 	rows, err := tx.QueryContext(ctx, `SELECT t.version,t.sid,t.name,COALESCE(f.hidden,0)
  FROM strategy_thermo t LEFT JOIN strategy_pref f ON f.key='thermo:'||t.sid ORDER BY t.sid`)
@@ -207,6 +227,7 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 		if err := rows.Scan(&version, &v.SID, &v.Name, &v.Hidden); err != nil {
 			return out, err
 		}
+		v.History = history[v.SID]
 		identities[version] = append(identities[version], v)
 	}
 	if err := rows.Err(); err != nil {
@@ -219,6 +240,9 @@ func (s *Store) ExportWorkspace(ctx context.Context, now time.Time) (WorkspaceBa
 			return v, err
 		}
 		v.Identities = identities[version]
+		if v.Identities == nil {
+			v.Identities = []WorkspaceThermo{}
+		}
 		v.Params = engine.DefaultParams()
 		return v, json.Unmarshal([]byte(raw), &v.Params)
 	})

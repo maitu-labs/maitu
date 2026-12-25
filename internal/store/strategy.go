@@ -304,6 +304,7 @@ func (s *Store) syncThermoStrategies(ctx context.Context) error {
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT version, COALESCE(name,''), params_json, COALESCE(created_at,'') FROM param_set
 		WHERE version NOT IN (SELECT version FROM strategy_thermo)
+ AND NOT EXISTS (SELECT 1 FROM meta WHERE key='workspace.param_only.'||param_set.version AND value=param_set.created_at)
 		  AND version NOT IN (SELECT v.spec_version FROM strategy_version v JOIN strategy_thermo t ON v.key='thermo:'||t.sid)
 		ORDER BY created_at, version`)
 	if err != nil {

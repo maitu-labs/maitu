@@ -96,6 +96,11 @@ func diagnoseAnalyticalFile(role, path string) FileDiagnosis {
 		d.Status, d.Detail = DiagFail, "转换中断，请保留唯一原件。用 DuckDB 版重启续转，或停机后将 "+f.restoreHint()+"，再用普通版启动"
 		return d
 	}
+	if f.backup && f.format == analyticalFileUnknown {
+		d.Exists, d.Bytes = true, fileWithWALSize(path)
+		d.Status, d.Detail = DiagFail, "主文件为空或格式未知，请保留转换备份和主文件。停机后另存整个目录，移开异常主文件再检查或续转"
+		return d
+	}
 	var notes []string
 	hasBackup := f.backup
 	if hasBackup {
