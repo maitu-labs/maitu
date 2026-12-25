@@ -53,9 +53,17 @@ func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFa
 }
 
 // runMultiFactor 同 RunMultiFactorBacktest；saved 里的筛选条件逐期结果落库复用（见 store.SaveScreens）。
+// 参数和数据都没变时直接返回上次的结果（multifactor_cache.go），不排队。
 func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSpec, saved []screen.Filter) (backtest.MultiFactorResult, error) {
 	if err := spec.Validate(); err != nil {
 		return backtest.MultiFactorResult{}, err
+	}
+	// 算之前取键：算的过程中数据又变了的话，算完时键对不上，这份结果不存
+	key := r.multiFactorResultKey(ctx, spec)
+	if fresh, _ := ctx.Value(freshMultiFactorKey{}).(bool); key != "" && !fresh {
+		if out, ok := r.mfResults.get(key); ok {
+			return out, nil
+		}
 	}
 	var out backtest.MultiFactorResult
 	err := multiFactorTask(ctx, "多因子回测").Run(ctx, func(ctx context.Context) error {
@@ -70,6 +78,9 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 	})
 	if err != nil {
 		return backtest.MultiFactorResult{}, err
+	}
+	if key != "" && r.multiFactorResultKey(ctx, spec) == key {
+		r.mfResults.put(key, out)
 	}
 	return out, nil
 }

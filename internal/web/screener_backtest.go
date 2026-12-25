@@ -90,6 +90,7 @@ type screenerBacktestJob struct {
 
 	spec        backtest.MultiFactorSpec
 	ranking     string
+	force       bool // 显式重算：不用存下来的多因子结果
 	queuedAt    time.Time
 	startedAt   time.Time
 	finishedAt  time.Time
@@ -157,7 +158,7 @@ func (q *screenerBacktestQueue) submit(id string, spec backtest.MultiFactorSpec,
 	if len(q.pending) >= sbtMaxQueue {
 		return screenerBacktestJob{}, false, errSBTQueueFull
 	}
-	j := &screenerBacktestJob{ID: id, State: "queued", spec: spec, ranking: ranking, queuedAt: now}
+	j := &screenerBacktestJob{ID: id, State: "queued", spec: spec, ranking: ranking, force: force, queuedAt: now}
 	q.jobs[id] = j
 	q.pending = append(q.pending, id)
 	return q.snapshot(j, now), q.running == "", nil
@@ -230,6 +231,9 @@ func (s *Server) runScreenerBacktests() {
 			bctx, cancel := job.WithComputeLimits(ctx, sbtTimeout, sbtTimeout)
 			bctx, wait := job.WatchCompute(bctx)
 			q.watch(j, wait)
+			if j.force {
+				bctx = job.WithFreshMultiFactor(bctx)
+			}
 			res, err := s.runner.RunMultiFactorBacktest(bctx, j.spec)
 			timedOut := errors.Is(context.Cause(bctx), context.DeadlineExceeded)
 			cancel()
