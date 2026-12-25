@@ -8,7 +8,7 @@ import { ErrorState } from '../../ui/StateViews'
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || '未知错误'
 
 function pausedPhase(phase: InitPhase, status: InitStatus) {
-  return status.state === 'paused' && phase.state === 'running'
+  return status.state === 'paused' && phase.key !== 'boards' && phase.state === 'running'
 }
 
 function PhaseIcon({ phase, status }: { phase: InitPhase; status: InitStatus }) {
@@ -39,6 +39,7 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
     }
   }
 
+  const waiting = status.state === 'paused' ? '' : status.waiting
   const needsStart = status.state === 'idle' && status.needed
   if (variant === 'compact' && !initVisible(status)) return null
   if (variant === 'full' && !initVisible(status) && !needsStart && status.state !== 'done') return null
@@ -77,7 +78,7 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
             </li>
           ))}
         </ol>
-        {(status.waiting || initNow(status)) && <span className="muted text-xs tabular-nums">{status.waiting || initNow(status)}</span>}
+        {(waiting || initNow(status)) && <span className="muted text-xs tabular-nums">{waiting || initNow(status)}</span>}
         <div className="ml-auto">{controls}</div>
         {error && <span className="error text-xs" role="alert">{error}</span>}
       </section>
@@ -118,7 +119,7 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
           )
         })}
       </ol>
-      {status.waiting && <p className="muted mt-3 mb-0 text-xs" role="status">{status.waiting}</p>}
+      {waiting && <p className="muted mt-3 mb-0 text-xs" role="status">{waiting}</p>}
       {error && <ErrorState error={error} className="mt-3 mb-0" />}
     </section>
   )

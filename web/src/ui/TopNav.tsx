@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, CircleHelp, Database, ListChecks, LogOut, Puzzle, Rows3, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, Copy, CircleHelp, Database, ListChecks, LogOut, Puzzle, Rows3, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react'
 import { api, type DataHealth } from '../api'
 import { versionApi } from '../api/endpoints'
 import type { VersionInfo } from '../api/types'
@@ -14,6 +14,8 @@ import { onboardingProgress } from '../onboarding/onboardingModel'
 import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT, useOnboarding } from '../onboarding/useOnboarding'
 import { safeHref } from './markdownModel'
 import { feedbackHref, sourceHref, versionText } from '../sourceLink'
+import { useToast } from './Feedback'
+import { Modal } from './Modal'
 import { fetchDataHealth } from './HealthDot'
 import { systemMenuProgress } from '../topBarModel'
 import './shell.css'
@@ -138,6 +140,28 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
   const problems = groupDomains(health?.domains).problems.length
   // v6.1 P2-9：菜单底部一行版本号（打开菜单时才取，1 小时内不重取），右侧是这个版本的源码链接（AGPL-3.0 第 13 条）和“反馈问题”。
   const build = useQuery<VersionInfo>(open ? 'app-version' : null, () => versionApi.get(), { staleMs: 3_600_000 }).data
+  const [copying, setCopying] = useState(false)
+  const [manualCopy, setManualCopy] = useState('')
+  const toast = useToast()
+
+  async function copyDiagnostics() {
+    setCopying(true)
+    try {
+      const { text } = await versionApi.diagnostics()
+      try {
+        await navigator.clipboard.writeText(text)
+        toast.success('诊断信息已复制，可粘贴到问题反馈中')
+      } catch {
+        setOpen(false)
+        setManualCopy(text)
+      }
+    } catch {
+      toast.warn('没能生成诊断信息，请稍后再试')
+    } finally {
+      setCopying(false)
+    }
+  }
+
   const fire = (event: string) => { setOpen(false); window.dispatchEvent(new CustomEvent(event)) }
   return (
     <div ref={box} className="relative">
@@ -176,6 +200,10 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
           <button type="button" role="menuitem" className="topbar-menu-item w-full text-left hover:text-[var(--bad)]" onClick={() => { setOpen(false); onLogout() }}>
             <LogOut className="h-3.5 w-3.5" aria-hidden />退出登录
           </button>
+          <button type="button" role="menuitem" className="topbar-menu-item w-full text-left" disabled={copying}
+            title="复制版本、数据库大小、异常项和最近错误摘要，供你自行粘贴" onClick={() => void copyDiagnostics()}>
+            <Copy className="h-3.5 w-3.5" aria-hidden />{copying ? '正在生成…' : '复制诊断信息'}
+          </button>
           {build && (
             <div className="flex flex-wrap items-baseline gap-x-2 px-2 pt-1 text-[11px] text-[var(--ink-3)]" data-app-version={build.version} data-app-commit={build.commit}>
               <span className="mono" title={`构建于 ${build.buildDate} · 分析引擎 ${build.engine}`}>
@@ -191,6 +219,11 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
             </div>
           )}
         </div>
+      )}
+      {manualCopy && (
+        <Modal title="请手动复制诊断信息" onClose={() => setManualCopy('')}>
+          <textarea readOnly aria-label="诊断信息" className="input h-64 w-full" value={manualCopy} onFocus={(e) => e.currentTarget.select()} />
+        </Modal>
       )}
     </div>
   )

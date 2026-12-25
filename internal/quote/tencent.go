@@ -106,6 +106,15 @@ func ParseTencentBatch(body string, lookup map[string][]Key, now time.Time) map[
 	return out
 }
 
+// TencentExchangeTime 校验字段 30。接收时间不能用来判断交易日或除权衔接。
+func TencentExchangeTime(raw string) (time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if len(raw) != 14 {
+		return time.Time{}, fmt.Errorf("腾讯报价快照时间无效")
+	}
+	return time.ParseInLocation("20060102150405", raw, Shanghai)
+}
+
 // parseTencentFields 解析一行腾讯报价字段。成交量：科创板为股，其余为手（统一换算为股）；
 // 快照时间取字段 30（交易所快照时间，精确到秒）。
 func parseTencentFields(k Key, f []string, now time.Time) (Quote, bool) {
@@ -154,10 +163,11 @@ func parseTencentFields(k Key, f []string, now time.Time) (Quote, bool) {
 	if q.Price <= 0 {
 		return Quote{}, false
 	}
-	sh := now.In(Shanghai)
-	q.Date, q.Time = sh.Format("2006-01-02"), sh.Format("2006-01-02 15:04:05")
-	if dt, err := time.ParseInLocation("20060102150405", strings.TrimSpace(f[30]), Shanghai); err == nil {
-		q.Date, q.Time = dt.Format("2006-01-02"), dt.Format("2006-01-02 15:04:05")
+	dt, err := TencentExchangeTime(f[30])
+	if err != nil {
+		return Quote{}, false
 	}
+	q.Date, q.Time = dt.Format(time.DateOnly), dt.Format(time.DateTime)
+	q.ExchangeTime, q.RecvAt = true, now.UnixMilli()
 	return q, true
 }

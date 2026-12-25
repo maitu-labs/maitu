@@ -10,10 +10,10 @@ func TestMydaySummary(t *testing.T) {
 	semi := mydayIndustry{Name: "半导体", Pct: -0.033, OK: true}
 	row := mydayRow{Pct: fp(-0.061), Flagged: true, Reasons: []mydayReason{
 		{Kind: "move", Text: "大跌 6.1%", Sev: 2},
-		{Kind: "unusual", Text: "异动 ×15", Detail: "大单卖出", Time: "14:52", Sev: 2},
+		{Kind: "unusual", Text: "14:52 大单卖出 等 15 条", Detail: "8.98 元大单卖出（共 15 条盘中异动）", Time: "14:52", Sev: 2},
 	}}
 	got := mydaySummary(row, semi)
-	want := "大跌 6.1%：同行业半导体也跌 3.3%，异动 ×15（最新 14:52 大单卖出），没查到今天的相关公告"
+	want := "大跌 6.1%：同行业半导体也跌 3.3%，盘中异动 14:52 大单卖出 等 15 条，没查到今天的相关公告"
 	if got != want {
 		t.Fatalf("跟随行业：\n%s\n%s", got, want)
 	}
