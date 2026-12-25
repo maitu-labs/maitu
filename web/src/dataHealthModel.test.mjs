@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { coverageText, domainReason, groupDomains, healthSummary, healthTone, isProblem } from './dataHealthModel.ts'
+import { coverageText, domainReason, groupDomains, healthProgress, healthSummary, healthTone, isProblem } from './dataHealthModel.ts'
 
 const d = (domain, status, extra = {}) => ({ domain, label: domain, group: 'g', status, coverage: null, affects: [], ...extra })
 const health = (domains, extra = {}) => {
@@ -89,4 +89,15 @@ test('影响很小的项（minor）只进数据健康页：不算问题，横幅
   assert.match(healthSummary(health), /^数据完整/)
   assert.deepEqual(groupDomains([{ ...us, syncing: true }]).syncing.length, 1)
   assert.deepEqual(groupDomains([{ ...us, minor: false }]).problems.length, 1)
+})
+
+test('初始化、暂停、历史重算和后台补齐分别说明，不算异常', () => {
+  const h = health([d('stocks', 'missing', { syncing: true })])
+  assert.equal(groupDomains(h.domains).problems.length, 0)
+  assert.equal(healthProgress(h), '1 项正在后台补齐')
+  assert.match(healthProgress({ ...h, initializing: true, initPhase: '全市场日线' }), /首次初始化中.*全市场日线/)
+  assert.match(healthProgress({ ...h, initPaused: true }), /已暂停/)
+  assert.match(healthSummary({ ...h, initPaused: true }), /继续初始化/)
+  assert.match(healthProgress(h, { state: 'running', phase: 'derived' }), /重算历史数据/)
+  assert.equal(healthProgress(health([]), { state: 'done', phase: 'derived' }), '')
 })
