@@ -96,8 +96,8 @@ export function multiFactorReport(result: MultiFactorResult): ResearchDocument {
     meta: [`回测区间 ${range(spec.from, spec.to)} · ${spec.rebalance} 调仓 ${result.rebalances.length} 次 · Top${spec.topN} ${spec.weighting === 'inv_vol' ? '逆波动加权' : '等权'}`,
       `因子权重 ${weights || '—'} · 剔除 ST ${spec.excludeST ? '是' : '否'} · 行业上限 ${spec.maxPerIndustry || '不限'} · 成本 ${spec.costBps}bp + 印花税 ${spec.stampDutyBps}bp`],
     sections: [{ title: '组合表现', table: {
-      columns: ['累计收益', '年化收益', '年化波动', '最大回撤', '夏普', '信息比率', '年化换手', '累计成本', '基准年化', '超额年化'],
+      columns: ['累计收益', '年化收益', '年化波动', '最大回撤', '夏普', '信息比率', '年化换手', '累计成本', '沪深300 全收益（含分红）年化', '超额年化'],
       rows: [[signedPct(s.totalRet), signedPct(s.cagr), signedPct(s.vol), signedPct(s.maxDD), fmt(s.sharpe), fmt(s.infoRatio), fmt(s.annualTurnover), signedPct(s.totalCost), signedPct(s.benchCAGR), signedPct(s.excessCAGR)]],
-    } }, ...yearlySection(result.yearly, '沪深300')],
+    } }, ...yearlySection(result.yearly, '沪深300 全收益（含分红）')],
   }
 }
