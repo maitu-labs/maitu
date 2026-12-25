@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canReplaceDaily, keepVisibleRange, rollDay } from './dailyReload.ts'
+import { canReplaceDaily, dailyRequests, refreshDaily, keepVisibleRange, rollDay } from './dailyReload.ts'
 
 test('报价换到新的一天才重取：换证券、第一次有日期、日期变早都不算', () => {
   let seen = { key: '', day: '' }
@@ -40,4 +40,33 @@ test('换数据后画面不跳', () => {
   assert.deepEqual(keepVisibleRange(back, { sameFirst: false, oldFirstAt: 500, prevLen: 1000, len: 1501 }), { from: 800, to: 920 }, '两头都多，在回看历史')
   assert.deepEqual(keepVisibleRange(right, { sameFirst: false, oldFirstAt: 500, prevLen: 1000, len: 1501 }), { from: 1401, to: 1505 }, '两头都多，看着最右侧')
   assert.deepEqual(keepVisibleRange(back, { sameFirst: false, oldFirstAt: undefined, prevLen: 1000, len: 1300 }), { from: 600, to: 720 }, '找不到原来的第一根：按根数差移')
+})
+
+test('跨日补线未返回时，报价回跳或短暂为空不取消请求，切股才取消', async () => {
+  const daily = dailyRequests('stock:600519')
+  const calls = []
+  let current = { dates: ['2026-12-22', '2026-12-23'] }
+  const step = (day) => {
+    const signal = daily.rollover(day)
+    if (!signal) return
+    const first = current.dates[0]
+    const pending = Promise.withResolvers()
+    calls.push({ signal, ...pending })
+    pending.promise.then((next) => {
+      if (!signal.aborted) current = refreshDaily(current, next, first)
+    })
+  }
+  for (const day of ['2026-12-24', '2026-12-25', '2026-12-24', '', '2026-12-25']) step(day)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].signal.aborted, false)
+  const updated = { dates: [...current.dates, '2026-12-24'], nextSession: '2026-12-25' }
+  calls[0].resolve(updated)
+  await Promise.resolve()
+  assert.deepEqual(current, updated)
+  step('2026-12-28')
+  daily.cancel()
+  assert.equal(calls[1].signal.aborted, true)
+  calls[1].resolve({ dates: [...updated.dates, '2026-12-25'] })
+  await Promise.resolve()
+  assert.deepEqual(current, updated)
 })
