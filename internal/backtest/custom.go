@@ -872,7 +872,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	res.Equity = make([]float64, n)
 	res.BenchEquity = make([]float64, n)
 	res.Position = make([]float64, n)
-	risk := perf.Config{BondYields: spec.BondYields, Turnover: make([]float64, n), Periods: spec.periods()}
+	risk := perf.Config{BondYields: spec.BondYields, Turnover: make([]float64, n), Periods: spec.Periods()}
 
 	buyStep := spec.BuyStepPct
 	if buyStep <= 0 || buyStep > spec.PositionPct {
