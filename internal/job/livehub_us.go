@@ -80,64 +80,62 @@ func (h *LiveQuoteHub) stopUSPollerIfIdleLocked() {
 	h.usCancel = nil
 }
 
-func (h *LiveQuoteHub) usSymbolsLocked() []string {
-	var out []string
-	for key := range h.topics {
-		if sym, ok := IsUSQuoteTopic(key); ok {
-			out = append(out, sym)
-		}
-	}
-	return out
-}
-
 func (h *LiveQuoteHub) pollUS(ctx context.Context, wake <-chan struct{}) {
-	attempted := map[string]bool{}
+	// 同一代码退订后立刻重订也需要首帧。标记与退避均只属于本次主题实例。
+	type firstFrame struct {
+		topic   *liveTopic
+		done    bool
+		retryAt time.Time
+		delay   time.Duration
+	}
+	frames := map[string]*firstFrame{}
 	interval := usPollDefault
 	failures := 0
 	for ctx.Err() == nil {
 		h.mu.Lock()
-		symbols := h.usSymbolsLocked()
-		u := h.us
-		h.mu.Unlock()
-		current := make(map[string]bool, len(symbols))
-		for _, s := range symbols {
-			current[s] = true
-		}
-		for s := range attempted {
-			if !current[s] {
-				delete(attempted, s)
+		for sym, frame := range frames {
+			if h.topics[USQuoteTopicPrefix+sym] != frame.topic {
+				delete(frames, sym)
 			}
 		}
+		for key, topic := range h.topics {
+			if sym, ok := IsUSQuoteTopic(key); ok && frames[sym] == nil {
+				frames[sym] = &firstFrame{topic: topic}
+			}
+		}
+		u := h.us
+		h.mu.Unlock()
 		now := u.now()
 		trading := u.InRegularSession(ctx, now)
-		requests := symbols
-		// 刚收盘时照常取全部（间隔放慢到休市的 60 秒）：最后一次盘中报价还写着“盘中”，价格也不是收盘价。
-		if !trading && !u.InRegularSession(ctx, now.Add(-usPollAfterClose)) {
-			requests = requests[:0:0]
-			for _, s := range symbols {
-				if !attempted[s] {
-					requests = append(requests, s)
-				}
+		// 刚收盘时照常取全部，之后只补缺失的首帧。
+		idle := !trading && !u.InRegularSession(ctx, now.Add(-usPollAfterClose))
+		var requests []string
+		for sym, frame := range frames {
+			if !idle || (!frame.done && !now.Before(frame.retryAt)) {
+				requests = append(requests, sym)
 			}
 		}
 		if len(requests) > 0 {
-			for _, s := range requests {
-				attempted[s] = true
-			}
 			quotes, hint, err := u.Quotes(ctx, requests)
 			if ctx.Err() != nil {
 				return
 			}
 			if err != nil {
 				failures++
-				for _, s := range requests {
-					delete(attempted, s) // 失败的下一轮再补首帧
-				}
 			} else {
 				failures = 0
-				for sym, q := range quotes {
-					h.publish(USQuoteTopicPrefix+sym, nil, LiveEvent{USQuoteEvent, q}, "")
+			}
+			for _, sym := range requests {
+				frame := frames[sym]
+				q, ok := quotes[sym]
+				frame.done = ok
+				if !ok {
+					frame.delay = min(max(frame.delay*2, usPollDefault), usPollBackoffMax)
+					frame.retryAt = now.Add(frame.delay)
+					continue
 				}
+				frame.delay = 0
+				h.publish(USQuoteTopicPrefix+sym, frame.topic, LiveEvent{USQuoteEvent, q}, "")
 			}
 			if hint > 0 {
 				interval = min(max(time.Duration(hint)*time.Second, usPollMin), usPollMax)
@@ -150,6 +148,13 @@ func (h *LiveQuoteHub) pollUS(ctx context.Context, wake <-chan struct{}) {
 		}
 		for range min(failures, 5) {
 			wait = min(wait*2, usPollBackoffMax)
+		}
+		if idle {
+			for _, frame := range frames {
+				if !frame.done {
+					wait = min(wait, frame.retryAt.Sub(now))
+				}
+			}
 		}
 		timer := time.NewTimer(wait)
 		select {

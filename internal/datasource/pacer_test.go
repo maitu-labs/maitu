@@ -3,6 +3,7 @@ package datasource
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -28,4 +29,25 @@ func TestPacerSerializesRejectsLateAndBlocks(t *testing.T) {
 	if err := p.Wait(context.Background()); err == nil {
 		t.Fatal("403 后应熔断")
 	}
+}
+
+func TestPacerQueuedCooldown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &Pacer{Interval: time.Second, Cooldown: time.Minute}
+		if err := p.Wait(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- p.Wait(t.Context()) }()
+		synctest.Wait()
+		p.Observe(&HTTPError{Status: 429})
+		if err := <-done; err == nil {
+			t.Fatal("released queued request during cooldown")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := new(Pacer).Wait(ctx); err != context.Canceled {
+			t.Fatalf("err=%v", err)
+		}
+	})
 }

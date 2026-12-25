@@ -295,6 +295,7 @@ func (s *Server) registerCryptoRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/pm/sim/accounts", s.auth(s.createPMSimAccount))
 	api.HandleFunc("GET /api/pm/sim/accounts/{id}", s.auth(s.pmSimAccount))
 	api.HandleFunc("PUT /api/pm/sim/accounts/{id}/params", s.auth(s.setPMSimParams))
+	api.HandleFunc("PATCH /api/pm/sim/accounts/{id}/params", s.auth(s.setPMSimParams))
 	api.HandleFunc("DELETE /api/pm/sim/accounts/{id}", s.auth(s.deletePMSimAccount))
 	api.HandleFunc("POST /api/pm/sim/orders", s.auth(s.placePMSimOrder))
 	api.HandleFunc("POST /api/pm/halt", s.auth(s.setPMHalt))

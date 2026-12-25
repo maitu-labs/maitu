@@ -30,6 +30,17 @@ var Eastmoney = &Pacer{Name: "东财", Interval: 1200 * time.Millisecond, Jitter
 // （腾讯个股源的 interval_ms 配置），这里只共享熔断状态。
 var TencentKline = &Pacer{Name: "腾讯", Cooldown: 30 * time.Minute}
 
+// checkLocked 在预约和实际放行时都检查，排队期间也可能发生熔断。
+func (p *Pacer) checkLocked(ctx context.Context, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if now.Before(p.blockedUntil) {
+		return fmt.Errorf("%s接口疑似限流，%s 前暂停请求", p.Name, p.blockedUntil.In(Shanghai).Format("15:04"))
+	}
+	return nil
+}
+
 // Wait 预约下一个请求时隙并等待。熔断期内直接报错；若 ctx 截止时间早于时隙则不预约、立即报错，
 // 避免排队请求堆积。nil Pacer 不限速。
 func (p *Pacer) Wait(ctx context.Context) error {
@@ -38,10 +49,9 @@ func (p *Pacer) Wait(ctx context.Context) error {
 	}
 	p.mu.Lock()
 	now := time.Now()
-	if now.Before(p.blockedUntil) {
-		until := p.blockedUntil
+	if err := p.checkLocked(ctx, now); err != nil {
 		p.mu.Unlock()
-		return fmt.Errorf("%s接口疑似限流，%s 前暂停请求", p.Name, until.In(Shanghai).Format("15:04"))
+		return err
 	}
 	wait := max(p.next.Sub(now), 0)
 	if dl, ok := ctx.Deadline(); ok && now.Add(wait).After(dl) {
@@ -63,7 +73,9 @@ func (p *Pacer) Wait(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-t.C:
-		return nil
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.checkLocked(ctx, time.Now())
 	}
 }
 
