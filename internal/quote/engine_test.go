@@ -887,3 +887,44 @@ func TestSeriesCalibrationAheadOfSnapshot(t *testing.T) {
 		t.Fatalf("校准的量不应在后续快照重复累计: %+v %+v", s.points, s.bars["1m"])
 	}
 }
+
+func TestPreAuctionAndPreviousDayVolume(t *testing.T) {
+	for _, tc := range []struct{ at, date string }{
+		{"09:15:00", "2026-12-10"},
+		{"09:20:00", ""},
+		{"09:24:59", "2026-12-11"},
+		{"09:25:01", "2026-12-10"},
+	} {
+		h := newHarness(t, tc.at)
+		h.engine.SetInterest(nil, []Key{moutai})
+		h.engine.ingest(map[Key]Quote{moutai: {Price: 99, Volume: 10000, Amount: 990000, Date: tc.date, Source: "tencent"}}, true, time.Second)
+		for i, at := range []string{"09:30:01", "09:30:04"} {
+			h.clock.set(sh(at))
+			h.both(moutai, 100, float64((i+1)*100))
+			h.pollFocus()
+		}
+		b, ok := h.engine.CurrentBar(moutai, "1m")
+		if !ok || b.Bar.V != 100 {
+			t.Errorf("%+v 今日两笔间应增加 100 股: %+v", tc, b)
+		}
+	}
+}
+
+func TestCalibrationCannotImportYesterdayVolume(t *testing.T) {
+	h := newHarness(t, "09:16:00")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.detail.minute = []RawMinute{{Price: 99, Lots: 100}}
+	h.engine.detailOne(t.Context(), moutai)
+	h.clock.set(sh("09:30:01"))
+	h.both(moutai, 100, 100)
+	h.pollFocus()
+	s := h.engine.series[moutai]
+	// 前一交易日发起的分时校准，比今天的第一笔快照晚到。
+	s.calibrate(h.detail.minute, h.clock.now().AddDate(0, 0, -1))
+	h.clock.set(sh("09:30:04"))
+	h.both(moutai, 101, 200)
+	h.pollFocus()
+	if s.lastVol != 200 || s.points[0].Vol != 100 || s.bars["1m"].V != 100 {
+		t.Fatalf("昨量污染今日高水位或分时: %v %v %+v", s.lastVol, s.points[0], s.bars["1m"])
+	}
+}

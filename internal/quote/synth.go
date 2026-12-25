@@ -43,6 +43,9 @@ type applyResult struct {
 // 集合竞价撮合（9:25）之前的虚拟价不进分时与 K 线。
 func (s *series) apply(q Quote, at time.Time) applyResult {
 	var res applyResult
+	if beforeAuctionMatch(at) || q.Volume <= 0 || (q.Date != "" && q.Date != s.date) {
+		return res
+	}
 	if q.PreClose > 0 {
 		s.preClose = q.PreClose
 	}
@@ -61,9 +64,6 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 		}
 	}
 	s.lastVol, s.lastAmt, s.haveLast = max(s.lastVol, q.Volume), max(s.lastAmt, q.Amount), true
-	if beforeAuctionMatch(at) || q.Volume <= 0 {
-		return res
-	}
 	idx := MinuteIndex(at)
 	avg := 0.0
 	if q.Volume > 0 && q.Kind != KindIndex {
@@ -172,7 +172,7 @@ func (s *series) seedBar(period string, b Bar) (BarEvent, bool) {
 // calibrate 用通达信当日分时替换合成分时（第 i 点对应第 i 个交易分钟，最后一点是正在走的这一分钟），
 // 并用分钟量校准各周期当前这根 K 的量与高低。返回需要推送的 K 线事件。
 func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
-	if len(raw) == 0 {
+	if len(raw) == 0 || tradingDate(at) != s.date {
 		return nil
 	}
 	if len(raw) == 1 && raw[0].Lots == 0 && beforeAuctionMatch(at) {
@@ -189,10 +189,12 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 		total += points[i].Vol
 	}
 	// 分时校准可能领先或落后于最近的快照。只抬高同单位的基线，避免再次计入已校准的量。
-	if s.key.Kind == KindIndex {
-		s.lastAmt = max(s.lastAmt, total)
-	} else {
-		s.lastVol = max(s.lastVol, total)
+	if !beforeAuctionMatch(at) {
+		if s.key.Kind == KindIndex {
+			s.lastAmt = max(s.lastAmt, total)
+		} else {
+			s.lastVol = max(s.lastVol, total)
+		}
 	}
 	// 合成侧已走到更后面的分钟（校准请求期间又来了快照）就保留这些点。
 	if len(s.points) > n {

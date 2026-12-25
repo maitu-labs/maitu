@@ -676,8 +676,10 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 		e.annotateLocked(k, &q, trading, preferred)
 		prev, had := e.last[k]
 		keepAlive := now.Sub(e.lastPub[k]) >= keepAliveEvery
-		sameDay := had && prev.Trading == trading && (prev.Date == "" || q.Date == "" || prev.Date == q.Date) &&
-			tradingDate(time.UnixMilli(prev.RecvAt)) == tradingDate(time.UnixMilli(q.RecvAt))
+		at, prevAt := time.UnixMilli(q.RecvAt), time.UnixMilli(prev.RecvAt)
+		// 跨过 9:25 后，不能把盘前的昨量当成快源，压住今天第一笔成交。
+		sameDay := had && prev.Trading == trading && prev.Date == q.Date &&
+			tradingDate(prevAt) == tradingDate(at) && beforeAuctionMatch(prevAt) == beforeAuctionMatch(at)
 		if sameDay && trading && !q.Suspect && !prev.Suspect && prev.Source != q.Source && q.Volume < prev.Volume-100 {
 			if !keepAlive {
 				continue
@@ -704,7 +706,6 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 			continue
 		}
 		// 合成统一用服务端收到的时间：通达信没有快照时间，两个源混用时也保证时间单调，不把新快照归到上一分钟。
-		at := time.UnixMilli(q.RecvAt)
 		if d := tradingDate(at); d != s.date {
 			s = newSeries(k, d)
 			e.series[k] = s

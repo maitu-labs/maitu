@@ -58,11 +58,14 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 		if t, err := time.ParseInLocation("2006-01-02", q.Date, Shanghai); err == nil {
 			calibAt = t
 			if s.date != q.Date {
-				s.date = q.Date
+				s = newSeries(k, q.Date)
+				e.series[k] = s
 			}
 		}
 	}
-	needCalib := !s.calibrated || (trading && now.Sub(s.calibAt) >= e.cfg.CalibrateEvery)
+	// 撮合前的分时可能仍是昨日整天的数据；休市回看已确认的历史交易日除外。
+	needCalib := (!beforeAuctionMatch(now) || (!trading && s.date != tradingDate(now))) &&
+		(!s.calibrated || (trading && now.Sub(s.calibAt) >= e.cfg.CalibrateEvery))
 	ticksSupported := k.Kind != KindIndex
 	needTicks := ticksSupported && (s.tickAt.IsZero() || (trading && now.Sub(s.tickAt) >= e.cfg.TickEvery))
 	firstTicks := len(s.ticks) == 0 && s.tickAt.IsZero()
@@ -85,7 +88,8 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 			e.mu.Lock()
 			var bars []BarEvent
 			var minute MinuteEvent
-			if s = e.series[k]; s != nil {
+			// 拉取期间可能换日或切走再切回，不把旧请求挂到新序列。
+			if e.series[k] == s && s.date == tradingDate(calibAt) {
 				if q, ok := e.last[k]; ok && s.preClose == 0 {
 					s.preClose = q.PreClose
 				}
@@ -97,7 +101,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 			}
 			publish := e.publish
 			e.mu.Unlock()
-			if s != nil && publish != nil {
+			if minute.Date != "" && publish != nil {
 				publish(MinuteTopic(k), EventMinute, minute)
 				for _, ev := range bars {
 					publish(BarTopic(k, ev.Period), EventBar, ev)

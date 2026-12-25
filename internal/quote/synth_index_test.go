@@ -84,7 +84,7 @@ func TestCalibrateSkipsPreOpenPlaceholder(t *testing.T) {
 		{"开盘第一分钟有成交", at(9, 30), []RawMinute{{Price: 1531, Avg: 1531, Lots: 20}}, 1},
 		{"收盘后整天", at(16, 0), make([]RawMinute, 240), 240},
 	} {
-		s := newSeries(k, "2026-12-23")
+		s := newSeries(k, tradingDate(c.at))
 		s.calibrate(c.raw, c.at)
 		if len(s.points) != c.want || !s.calibrated {
 			t.Errorf("%s：%d 个点，应为 %d（calibrated=%v）", c.name, len(s.points), c.want, s.calibrated)
