@@ -447,6 +447,7 @@ func (m *Manager) RefreshSource(ctx context.Context, id string) (RegistryIndex, 
 	if err != nil {
 		return RegistryIndex{}, err
 	}
+	before := *target
 	target.CachedJSON = string(rawBytes)
 	target.Signed = signed
 	if signed {
@@ -456,7 +457,7 @@ func (m *Manager) RefreshSource(ctx context.Context, id string) (RegistryIndex, 
 	if target.Name == "" && idx.Name != "" {
 		target.Name = idx.Name
 	}
-	return idx, m.store.SavePluginSource(ctx, *target)
+	return idx, m.store.RefreshPluginSource(ctx, before, *target)
 }
 
 // fetchRegistry 拉取 registry.json 与同目录的 registry.json.minisig，并按该源的信任设置验签、检查 serial。
@@ -572,7 +573,23 @@ func (m *Manager) httpGet(ctx context.Context, targetURL string) ([]byte, error)
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if resp.ContentLength > maxDownloadBytes {
+		return nil, fmt.Errorf("下载内容超过 %d MiB", maxDownloadBytes>>20)
+	}
+	return readLimited(resp.Body, maxDownloadBytes, "下载")
+}
+
+const (
+	maxDownloadBytes    = 64 << 20
+	maxExtractFileBytes = 64 << 20
+)
+
+func readLimited(r io.Reader, limit int64, stage string) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("%s内容超过 %d MiB", stage, limit>>20)
+	}
+	return raw, err
 }
 
 // InstallRequest 描述一次安装 / 升级 / 安装指定版本。
@@ -801,7 +818,7 @@ func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRec
 		rec.PreviousDir = existing.InstallDir
 		res.Previous = existing.Version
 	}
-	if err := m.switchTo(ctx, rec, existing, hasExisting); err != nil {
+	if err := m.switchTo(ctx, rec); err != nil {
 		_ = os.RemoveAll(versionDir)
 		if hasExisting {
 			return res, fmt.Errorf("新版本 %s 没有通过检查，仍使用 %s：%w", mf.Version, existing.Version, err)
@@ -820,25 +837,20 @@ func (m *Manager) installInternal(ctx context.Context, src store.PluginSourceRec
 	return res, nil
 }
 
-// switchTo 先对目标版本做健康检查，通过后挂载并写库；挂载失败时恢复到原来的版本。
-func (m *Manager) switchTo(ctx context.Context, rec, old store.InstalledPluginRecord, hasOld bool) error {
+// switchTo 先做健康检查，再校验挂载条件、写库，最后替换运行中的版本。
+func (m *Manager) switchTo(ctx context.Context, rec store.InstalledPluginRecord) error {
 	if m.probe != nil {
 		if err := m.probe(ctx, rec); err != nil {
 			return fmt.Errorf("健康检查未通过：%w", err)
 		}
 	}
-	if err := m.mountInstalled(rec); err != nil {
-		if hasOld {
-			if rerr := m.mountInstalled(old); rerr != nil {
-				log.Printf("pmarket: 恢复插件 %s 的版本 %s 失败: %v", old.ID, old.Version, rerr)
-			}
-		}
-		return err
-	}
-	if err := m.store.SaveInstalledPlugin(ctx, rec, time.Now()); err != nil {
-		if hasOld {
-			_ = m.mountInstalled(old)
-		}
+	spec, cfg := m.processSpec(rec)
+	_, err := ext.InstallAfterCheck(spec, func(proc *ext.Process) error {
+		proc.SetConfig(cfg)
+		proc.SetEnabled(rec.Enabled)
+		return m.store.SaveInstalledPlugin(ctx, rec, time.Now())
+	})
+	if err != nil {
 		return err
 	}
 	m.setChecked(rec.ID, m.probe != nil)
@@ -912,7 +924,7 @@ func (m *Manager) rollback(ctx context.Context, pluginID string) (InstallResult,
 	next.Command = cmd
 	next.PreviousVersion = cur.Version
 	next.PreviousDir = cur.InstallDir
-	if err := m.switchTo(ctx, next, cur, true); err != nil {
+	if err := m.switchTo(ctx, next); err != nil {
 		return InstallResult{Previous: cur.Version}, fmt.Errorf("回滚到 %s 没有通过检查，仍使用 %s：%w", mf.Version, cur.Version, err)
 	}
 	if m.onReload != nil {
@@ -928,9 +940,12 @@ func (m *Manager) processSpec(rec store.InstalledPluginRecord) (ext.Spec, map[st
 	for k, v := range rec.Config {
 		cfg[k] = v
 	}
-	if m.proxyAddr != nil {
+	delete(cfg, "_http_proxy")
+	if m.proxyAddr != nil && rec.ID != "dataset_source/ths-finance" {
 		if p := m.proxyAddr(); p != "" {
-			env = append(env, "MT_HTTP_PROXY="+p)
+			if rec.ID != "market_source/us-market" {
+				env = append(env, "MT_HTTP_PROXY="+p)
+			}
 			cfg["_http_proxy"] = p
 		}
 	}
@@ -966,15 +981,15 @@ func (m *Manager) Uninstall(ctx context.Context, pluginID string) error {
 	if !exists {
 		return fmt.Errorf("插件 %q 尚未安装", pluginID)
 	}
+	if err := m.store.DeleteInstalledPlugin(ctx, pluginID); err != nil {
+		return err
+	}
 	ext.Uninstall(pluginID)
 	if root, rerr := m.pluginRoot(pluginID); rerr == nil && isSubPath(m.baseDir, root) && !samePath(root, m.baseDir) {
 		_ = os.RemoveAll(root)
 	}
 	if rec.InstallDir != "" && isSubPath(m.baseDir, rec.InstallDir) && !samePath(rec.InstallDir, m.baseDir) {
 		_ = os.RemoveAll(rec.InstallDir)
-	}
-	if err := m.store.DeleteInstalledPlugin(ctx, pluginID); err != nil {
-		return err
 	}
 	m.setLastErr(pluginID, nil)
 	m.setSetupHint(pluginID, "")
@@ -1016,15 +1031,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, enabled boo
 	m.setSetupHint(pluginID, "") // 改了配置：下次握手由插件重新报告是否已配置
 	m.setChecked(pluginID, false)
 
-	runCfg := map[string]string{}
-	for k, v := range merged {
-		runCfg[k] = v
-	}
-	if m.proxyAddr != nil {
-		if p := m.proxyAddr(); p != "" {
-			runCfg["_http_proxy"] = p
-		}
-	}
+	_, runCfg := m.processSpec(rec)
 	proc.SetConfig(runCfg)
 	proc.SetEnabled(enabled)
 
@@ -1372,11 +1379,14 @@ func (m *Manager) downloadAndExtract(ctx context.Context, dl DownloadSpec, destD
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
+		if f.UncompressedSize64 > maxExtractFileBytes {
+			return fmt.Errorf("解压单个文件超过 %d MiB", maxExtractFileBytes>>20)
+		}
 		rc, err := f.Open()
 		if err != nil {
 			return err
 		}
-		data, rerr := io.ReadAll(io.LimitReader(rc, 64<<20))
+		data, rerr := readLimited(rc, maxExtractFileBytes, "解压单个文件")
 		rc.Close()
 		if rerr != nil {
 			return rerr

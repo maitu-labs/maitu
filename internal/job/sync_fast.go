@@ -172,7 +172,7 @@ func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 	for _, item := range local {
 		byCode[item.Code] = item
 	}
-	latest := ds.LatestFinalDate(r.now())
+	latest := r.latestBarDay(ctx)
 	start := min(cfg.start.Format(time.DateOnly), stockFetchFrom)
 	var tasks []stockBarTask
 	var newCodes []string
@@ -182,6 +182,8 @@ func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 			continue
 		}
 		info, exists := byCode[code]
+		// 只有近期一段的也只补最近几天：极速同步只有几秒，从头取一只要十几页日线，会把后面持仓、
+		// 待成交单当天的更新挤掉。更早的历史交给首次初始化和全市场同步去补。
 		if info.Delisted || info.LastDate >= latest {
 			continue
 		}
