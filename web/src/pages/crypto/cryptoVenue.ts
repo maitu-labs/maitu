@@ -134,6 +134,14 @@ export function matchesChartSource(
   return !!eff && !!event && event.venue === eff && event.market === market && event.symbol === symbol
 }
 
+export function acceptChartTick(
+  tick: CryptoTick, prev: CryptoTick | null, meta: CryptoKlineMeta | null, market: string, symbol: string,
+): boolean {
+  return Number.isFinite(Date.parse(tick.time)) && Number.isFinite(tick.price) && tick.price > 0 &&
+    matchesChartSource(tick, meta, market, symbol) &&
+    (!prev || !matchesChartSource(prev, meta, market, symbol) || Date.parse(tick.time) >= Date.parse(prev.time))
+}
+
 // 报价头只使用当前图表的数据。同一笔报价没有 24h 涨跌时留空，不能从现货目录补。
 export function chartQuote({ symbol, market, meta, tick, bar, now }: {
   symbol: string; market: string; meta: CryptoKlineMeta | null; tick: CryptoTick | null; bar?: Kline; now: number

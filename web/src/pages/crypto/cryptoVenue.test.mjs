@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, chartQuote, cryptoTopic, effectiveVenue, fallbackNotice,
+  acceptChartTick, applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, chartQuote, cryptoTopic, effectiveVenue, fallbackNotice,
   hashVenueMarketChange, matchesChartSource, parseVenueParams, perpSupported, readStoredVenueMarket, resolveVenueMarket,
   venueOptions, writeStoredVenueMarket,
 } from './cryptoVenue.ts'
@@ -193,4 +193,14 @@ test('永续报价头整笔选取，不能混用现货、其他交易所或过�
   assert.equal(live.pct24h, undefined)
   assert.equal(live.tickTime, tick.time)
   assert.equal(chartQuote({ ...data, tick, now: now + 60_000 }).stale, true)
+})
+
+test('同一 5 分钟桶的旧 tick 不能更新报价、可用状态或本根收盘价', () => {
+  const meta = { venue: 'okx' }
+  const tick = { venue: 'okx', market: 'perp', symbol: 'BTCUSDT', time: '2026-12-25T02:02:00Z', price: 101 }
+  const older = { ...tick, time: '2026-12-25T02:01:00Z', price: 99 }
+  assert.ok(acceptChartTick(tick, null, meta, 'perp', tick.symbol))
+  assert.equal(acceptChartTick(older, tick, meta, 'perp', tick.symbol), false)
+  assert.equal(acceptChartTick(tick, null, meta, 'spot', tick.symbol), false)
+  assert.ok(acceptChartTick(older, { ...tick, venue: 'binance' }, meta, 'perp', tick.symbol))
 })

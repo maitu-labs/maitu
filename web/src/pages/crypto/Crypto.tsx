@@ -28,7 +28,7 @@ import { cryptoHash, rememberPaletteVisit } from '../../paletteRoutes'
 import { marketPalette, useCryptoPalette } from '../../marketPalette'
 import { safeLocalStorage } from '../../safeStorage'
 import {
-  applyVenueMarket, backfillDays, backfillVenue, chartQuote, cryptoTopic, fallbackNotice, hashVenueMarketChange, matchesChartSource,
+  acceptChartTick, applyVenueMarket, backfillDays, backfillVenue, chartQuote, cryptoTopic, fallbackNotice, hashVenueMarketChange, matchesChartSource,
   perpSupported, readStoredVenueMarket, resolveVenueMarket, venueLabel, venueOptions, writeStoredVenueMarket,
   type StoredVenueMarket,
 } from './cryptoVenue'
@@ -131,6 +131,7 @@ export default function Crypto() {
   const now = useNow(5000)
   const [loadedMeta, setMeta] = useState<(CryptoKlineMeta & { key: string }) | null>(null)
   const meta = loadedMeta?.key === `${symbol}:${interval}:${venue}:${market}` ? loadedMeta : null
+  const lastChartTick = useRef<CryptoTick | null>(null)
   const [liveTick, setLiveTick] = useState<CryptoTick | null>(null)
   const [unavailable, setUnavailable] = useState<CryptoUnavailable | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
@@ -395,6 +396,7 @@ export default function Crypto() {
     setBars([])
     setError('')
     setMeta(null)
+    lastChartTick.current = null
     setLiveTick(null)
     setUnavailable(null)
     setBarsLoading(true)
@@ -425,11 +427,8 @@ export default function Crypto() {
 
   // 图表实时价：只接收与当前实际来源（venue/market/symbol）一致的事件。
   const applyChartTick = (tick: CryptoTick) => {
+    if (!acceptChartTick(tick, lastChartTick.current, meta, market, symbol)) return
     const time = Date.parse(tick.time)
-    if (!Number.isFinite(time) || !Number.isFinite(tick.price) || tick.price <= 0) return
-    if (!matchesChartSource(tick, meta, market, symbol)) return
-    setUnavailable(null)
-    setLiveTick(prev => prev && matchesChartSource(prev, meta, market, symbol) && Date.parse(prev.time) > time ? prev : tick)
     const key = `${symbol}:${interval}:${venue}:${market}`
     if (activeKeyRef.current !== key) return
     const duration = IV_MS[interval] ?? 60_000
@@ -437,6 +436,10 @@ export default function Crypto() {
     if (formedRef.current.key !== key) formedRef.current = { key, bucket: 0, exactMinute: 0 }
     const formed = formedRef.current
     if (bucket < formed.bucket) return
+    // 同批推流在 React 提交前就可能乱序，三个显示位置共用同步记录的时间。
+    lastChartTick.current = tick
+    setLiveTick(tick)
+    setUnavailable(null)
     if (formed.bucket && bucket > formed.bucket && (interval !== '1m' || formed.exactMinute !== formed.bucket)) {
       syncTail(symbol, interval, venue, market, key)
     }
