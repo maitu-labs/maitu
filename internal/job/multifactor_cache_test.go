@@ -73,6 +73,50 @@ func TestMultiFactorBacktestReusesResult(t *testing.T) {
 	}
 }
 
+// 小内存部署同一时刻只算一份：两个同参请求一前一后排队，后一个轮到时直接用前一个刚算好的结果，不再算一遍。
+func TestMultiFactorBacktestQueuedTwinReuses(t *testing.T) {
+	r, days, _ := multiFactorFixture(t)
+	prev := heavyGate
+	heavyGate = &computeGate{}
+	t.Cleanup(func() { heavyGate = prev })
+	in, finish, done := hold(t, testTask(heavyGate, "占位", false))
+	recv(t, in, "占住名额")
+	spec := mfCacheSpec(days)
+	results := make(chan string, 2)
+	for range 2 {
+		go func() {
+			res, err := r.RunMultiFactorBacktest(context.Background(), spec)
+			if err != nil {
+				results <- err.Error()
+				return
+			}
+			raw, _ := json.Marshal(res)
+			results <- string(raw)
+		}()
+	}
+	// 等两个请求都查过一遍（都没有现成结果）再放行
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		r.mfResults.mu.Lock()
+		misses := r.mfResults.misses
+		r.mfResults.mu.Unlock()
+		if misses >= 2 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("两个请求没有都进到排队")
+		}
+	}
+	finish()
+	recv(t, done, "结束")
+	a, b := recv(t, results, "第一个结果"), recv(t, results, "第二个结果")
+	if a != b || len(a) < 100 {
+		t.Fatalf("两个同参请求的结果应完全相同（后一个复用前一个）：%.80s / %.80s", a, b)
+	}
+	if r.mfResults.hits != 1 {
+		t.Fatalf("后一个请求应在轮到时命中一次：%d", r.mfResults.hits)
+	}
+}
+
 // 参数、日线、估值、财报、分红、除权修正、对照指数、交易日历、股票清单任何一项变了，都要重算。
 func TestMultiFactorResultInvalidation(t *testing.T) {
 	r, days, now := multiFactorFixture(t)

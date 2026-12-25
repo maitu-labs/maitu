@@ -161,14 +161,19 @@ func (s *Store) crossBlockSQL(ctx context.Context, codes []string, windows []mfW
 	var exts []panelExt
 	var adj []float64
 	for batch := range slices.Chunk(codes, mfPanelBatch(barFrom, to)) {
-		first, last := batch[0], batch[len(batch)-1]
+		// 只取这一批里的代码：两头的范围条件让库跳过无关的数据块，IN 把夹在中间的场内基金挡在外面
+		in := `code >= ? AND code <= ? AND code IN (` + strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",") + `)`
+		barArgs, extArgs := []any{barFrom, to, batch[0], batch[len(batch)-1]}, []any{extFrom, to, batch[0], batch[len(batch)-1]}
+		for _, code := range batch {
+			barArgs, extArgs = append(barArgs, code), append(extArgs, code)
+		}
 		bars, exts = bars[:0], exts[:0]
 		barAt, extAt := make([][2]int, len(batch)), make([][2]int, len(batch)) // 第 i 只的行的起止位置
 		// 每只证券的行拼成几个等长的列表一次取回：比一行一行取快四五倍。列表里的顺序不保证，取回后按日期排。
 		// ln 交给库算，表达式与 crossRowsSQL 相同；没有除权的日子是 ln(1)=0
 		if err := loadLists(ctx, s.duckRead, batch, `SELECT code, list(d), list(close), list(ln(CASE WHEN mult > 0 THEN mult ELSE 1 END))
-			FROM stock_bar WHERE d > ? AND d <= ? AND close > 0 AND code >= ? AND code <= ? GROUP BY code`,
-			[]any{barFrom, to, first, last}, 3, func(i int, cols [][]any) error {
+			FROM stock_bar WHERE d > ? AND d <= ? AND close > 0 AND `+in+` GROUP BY code`,
+			barArgs, 3, func(i int, cols [][]any) error {
 				start := len(bars)
 				for k := range cols[0] {
 					d, ok := listInt(cols[0][k])
@@ -186,8 +191,8 @@ func (s *Store) crossBlockSQL(ctx context.Context, codes []string, windows []mfW
 			return nil, err
 		}
 		if err := loadLists(ctx, s.duckRead, batch, `SELECT code, list(d), list(pe_ttm), list(pb), list(amount)
-			FROM stock_daily_ext WHERE d > ? AND d <= ? AND code >= ? AND code <= ? GROUP BY code`,
-			[]any{extFrom, to, first, last}, 4, func(i int, cols [][]any) error {
+			FROM stock_daily_ext WHERE d > ? AND d <= ? AND `+in+` GROUP BY code`,
+			extArgs, 4, func(i int, cols [][]any) error {
 				start := len(exts)
 				for k := range cols[0] {
 					d, ok := listInt(cols[0][k])
@@ -243,7 +248,7 @@ func (s *Store) crossBlockSQL(ctx context.Context, codes []string, windows []mfW
 var errPanelValue = errors.New("多因子取数：列表里的值类型不对")
 
 // loadLists 执行“每只证券一行、各列是等长列表”的查询，对 batch（升序）里的证券调用 add：i 是它在 batch 里的位置，
-// cols 是它的各列。行序不保证；落在 batch 首尾之间、但不在 batch 里的代码（例如场内基金）跳过。
+// cols 是它的各列。行序不保证；不在 batch 里的代码跳过。
 func loadLists(ctx context.Context, db *sql.DB, batch []string, query string, args []any, n int, add func(i int, cols [][]any) error) error {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
