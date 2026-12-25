@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { api } from '../../api/endpoints.ts'
 import { PREFETCH_TTL_MS } from '../../api/prefetch.ts'
-import { quoteWaitText, startUSLoad } from './usInitial.ts'
+import { openUSSymbol, quoteWaitText, startUSLoad } from './usInitial.ts'
 
 test('quote, preferred minutes and daily start together and the chart reuses its first request', async (t) => {
   const ctrl = new AbortController()
@@ -74,4 +74,72 @@ test('the slow quote message starts after three seconds and uses whole elapsed s
   assert.equal(quoteWaitText(2999), '')
   assert.equal(quoteWaitText(3000), '正在向行情源取，已等 3 秒')
   assert.equal(quoteWaitText(7900), '正在向行情源取，已等 7 秒')
+})
+
+test('switching from ready A to B: status failure leaves charts usable and retry refreshes B', async (t) => {
+  const bStatus = Promise.withResolvers()
+  const bDaily = Promise.withResolvers()
+  let first = true
+  t.mock.method(api, 'securityUS', async code => {
+    if (code === 'B' && first) {
+      first = false
+      return bStatus.promise
+    }
+    return { state: 'ready', code }
+  })
+  t.mock.method(api, 'usIntraday', async (code, period, signal) => {
+    signal.throwIfAborted()
+    return { code, period }
+  })
+  t.mock.method(api, 'usDaily', async (code, signal) => {
+    if (code === 'B') await bDaily.promise
+    signal.throwIfAborted()
+    return { code }
+  })
+  let load, status, failure
+  const open = code => openUSSymbol(code, {
+    period: () => '1m', prefetchCharts: true,
+    onLoad: value => { load = value },
+    onStatus: value => { status = value },
+    onFailure: value => { failure = value },
+  })
+  const leaveA = open('A')
+  await load.status
+  assert.equal(status.code, 'A')
+  leaveA()
+  const leaveB = open('B')
+  const initialB = load
+  const dailySignal = api.usDaily.mock.calls[1].arguments[1]
+  bStatus.reject(new Error('offline'))
+  await assert.rejects(load.status, /offline/)
+  assert.equal(failure.code, 'B')
+  assert.equal(dailySignal.aborted, false)
+  bDaily.resolve()
+  assert.equal((await load.daily()).code, 'B')
+  assert.equal((await load.intraday('5m')).period, '5m')
+  failure.retry()
+  await load.status
+  assert.notEqual(load, initialB)
+  assert.equal(failure, null)
+  assert.equal(status.code, 'B')
+  assert.equal((await load.daily()).code, 'B')
+  assert.equal(dailySignal.aborted, false)
+  leaveB()
+  assert.equal(dailySignal.aborted, true)
+})
+
+test('confirmed missing or disabled plugin stops charts, an unknown status does not', async (t) => {
+  t.mock.method(api, 'securityUS', async code => ({ state: code }))
+  t.mock.method(api, 'usIntraday', async () => ({}))
+  t.mock.method(api, 'usDaily', async () => ({}))
+  for (const state of ['plugin_missing', 'plugin_disabled', 'unknown']) {
+    let load
+    const leave = openUSSymbol(state, {
+      period: () => null, prefetchCharts: true,
+      onLoad: value => { load = value }, onStatus: () => {}, onFailure: () => {},
+    })
+    await load.status
+    assert.equal(api.usDaily.mock.calls.at(-1).arguments[1].aborted, state !== 'unknown')
+    leave()
+  }
 })

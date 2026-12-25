@@ -14,7 +14,16 @@ export function USQuoteWait({ fullPage = false }: { fullPage?: boolean }) {
   return text || '正在取报价…'
 }
 
-export function USUnavailable({ code, status, error, onRetry }: { code: string; status: USSecurityStatus | null; error: unknown; onRetry: () => void }) {
+export function USStatusRetry({ onRetry }: { onRetry: () => void }) {
+  return (
+    <span className="us-status" data-tone="warn" role="status">
+      美股状态读取失败
+      <button type="button" className="us-link-btn" onClick={onRetry}>重试</button>
+    </span>
+  )
+}
+
+export function USUnavailable({ code, status, error, onRetry }: { code: string; status: USSecurityStatus | null; error: unknown; onRetry?: () => void }) {
   let body
   if (!code) {
     body = <EmptyState title="这个美股代码不对" hint="美股代码是字母，例如 AAPL、NVDA、BRK.B。" action={{ label: '打开纳指100ETF QQQ', href: '#/us?code=QQQ' }} />

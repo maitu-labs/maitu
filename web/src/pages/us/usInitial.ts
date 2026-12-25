@@ -1,3 +1,4 @@
+import type { USSecurityStatus } from '../../api'
 import { api } from '../../api/endpoints.ts'
 import { PREFETCH_TTL_MS } from '../../api/prefetch.ts'
 
@@ -15,7 +16,7 @@ function firstChart<T>(request: Promise<T>) {
   }
 }
 
-// 不等待报价或另一张图。共用页面的取消信号，切换代码、重试或离开页面时一起停止。
+// 报价和两张图并行取数，同一代码的所有请求共用取消信号。
 export function startUSLoad(code: string, period: string | null, signal: AbortSignal, prefetchCharts = true) {
   const minutes = period === '5m' ? '5m' : '1m'
   const status = api.securityUS(code, signal)
@@ -29,6 +30,34 @@ export function startUSLoad(code: string, period: string | null, signal: AbortSi
 }
 
 export type USLoad = ReturnType<typeof startUSLoad>
+
+export type USLoadFailure = { code: string; error: unknown; retry: () => void }
+
+// 重试重新取状态和图表，不能中断同一代码的在途图表。换股或离开时由调用方清理。
+export function openUSSymbol(code: string, options: {
+  period: () => string | null
+  prefetchCharts: boolean
+  onLoad: (load: USLoad) => void
+  onStatus: (status: USSecurityStatus) => void
+  onFailure: (failure: USLoadFailure | null) => void
+}) {
+  const ctrl = new AbortController()
+  const request = () => {
+    if (ctrl.signal.aborted) return
+    options.onFailure(null)
+    const next = startUSLoad(code, options.period(), ctrl.signal, options.prefetchCharts)
+    options.onLoad(next)
+    next.status.then((s) => {
+      if (ctrl.signal.aborted) return
+      options.onStatus(s)
+      if (s.state === 'plugin_missing' || s.state === 'plugin_disabled') ctrl.abort()
+    }, (error: unknown) => {
+      if (!ctrl.signal.aborted) options.onFailure({ code, error, retry: request })
+    })
+  }
+  request()
+  return () => ctrl.abort()
+}
 
 export function quoteWaitText(elapsedMs: number) {
   return elapsedMs >= 3000 ? `正在向行情源取，已等 ${Math.floor(elapsedMs / 1000)} 秒` : ''
