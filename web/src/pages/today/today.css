@@ -129,11 +129,12 @@
   .myday-list .reasons { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
   .myday-list .reasons .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .myday-list .reasons > .tag { display: block; } /* .tag 默认是 inline-flex，省略号不生效 */
-  /* v11-P2：宽屏一行放完，放不下时只截资讯标题（悬停有全文）；窄屏照常换行。 */
-  @media (min-width: 768px) {
+  /* v11-P2：1280 起一行放完，放不下先截资讯标题，再截异动（悬停有全文）；更窄的照常换行。 */
+  @media (min-width: 1280px) {
     .myday-list .reasons { flex-wrap: nowrap; }
     .myday-list .reasons > * { flex: none; }
-    .myday-list .reasons > [data-kind="news"], .myday-list .reasons > [data-kind="alert"] { flex: 0 1 auto; min-width: 0; }
+    .myday-list .reasons > [data-kind="news"], .myday-list .reasons > [data-kind="alert"] { flex: 0 1000 auto; min-width: 0; }
+    .myday-list .reasons > [data-kind="unusual"] { flex: 0 1 auto; min-width: 0; }
   }
   .myday-list .myday-more { text-decoration: none; }
   /* v8-G6：A 股各行下面的“美股 · 加密”（有情况才渲染）。标题在被挤出滚动区时吸底；整行可点：名称链接的 ::after 铺满一行，“详情”浮在上面照常能悬停和聚焦。 */
