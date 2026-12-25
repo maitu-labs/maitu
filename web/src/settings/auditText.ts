@@ -255,6 +255,7 @@ export function auditPhrase(entry: AuditLike): string {
     case 'sim.follow.submit': return '提交了一批跟单委托'
     case 'sim.follow.reject': return '拒绝了一批跟单委托'
     case 'pm.order': case 'pm.auto_order': return '在 Polymarket 模拟盘下了一笔单'
+    case 'pm.execution_paused': return `暂停了 Polymarket 模拟账户 ${target} 的策略执行，${str(d.reason)}`
     case 'pm.halt': return d.on === false ? '恢复了 Polymarket 模拟交易' : '暂停了 Polymarket 模拟交易'
     case 'pm.exec': return '调整了 Polymarket 自动执行设置'
     case 'pm.account.params': return '调整了 Polymarket 模拟账户参数'

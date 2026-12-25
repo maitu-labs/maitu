@@ -9,6 +9,8 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/pmsim"
+	"market-thermometer/internal/pmtrade"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/store/storetest"
 )
@@ -93,5 +95,52 @@ func TestPMShadow(t *testing.T) {
 	sh.Tick(ctx, now.Add(40*time.Second), []PMBookTarget{target}, books, nil)
 	if e := sh.Status().Evals[0]; e.KSrc != "exact" || e.K != 60010 {
 		t.Fatalf("exact %+v", e)
+	}
+}
+
+type shadowSizingBroker struct {
+	view    pmtrade.AccountView
+	amounts []float64
+}
+
+func (b *shadowSizingBroker) Account(context.Context, int64) (pmtrade.AccountView, error) {
+	return b.view, nil
+}
+func (b *shadowSizingBroker) Place(_ context.Context, req pmtrade.OrderReq) (pmsim.Order, error) {
+	b.amounts = append(b.amounts, req.Amount)
+	return pmsim.Order{}, fmt.Errorf("仅记录试算金额")
+}
+func TestPMShadowRequiresCompleteEquity(t *testing.T) {
+	broker := &shadowSizingBroker{}
+	sh := NewPMShadow(nil, .03).WithBroker(broker, nil)
+	cfg := PMExecConfig{Mode: "auto_sim", AccountID: 1, Sizing: "fixed", OrderUSD: 20}
+	run := func() { sh.dispatchExec(t.Context(), cfg, []store.PMSignal{{P: .7, Ask: .5, Edge: .2}}, time.Now()) }
+	run()
+	if len(broker.amounts) != 0 {
+		t.Fatalf("missing equity generated orders: %v", broker.amounts)
+	}
+	broker.view.Equity = new(30.0)
+	run()
+	if len(broker.amounts) != 1 || broker.amounts[0] != 15 {
+		t.Fatalf("orders: %v", broker.amounts)
+	}
+}
+
+func TestPMShadowAuditsMissingPricePause(t *testing.T) {
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "pause.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	broker := &shadowSizingBroker{}
+	sh := NewPMShadow(st, .03).WithBroker(broker, nil)
+	cfg := PMExecConfig{Mode: "auto_sim", AccountID: 7, Sizing: "fixed", OrderUSD: 20}
+	now := time.Now()
+	for _, delay := range []time.Duration{0, 10 * time.Second, time.Minute} {
+		sh.dispatchExec(t.Context(), cfg, []store.PMSignal{{P: .7, Ask: .5, Edge: .2}}, now.Add(delay))
+	}
+	entries, err := st.RecentAudits(t.Context(), "pm.execution_paused", 10)
+	if err != nil || len(entries) != 2 || entries[0].Target != "7" || entries[0].Detail["reason"] != "持仓缺价，无法计算账户权益" || len(broker.amounts) != 0 {
+		t.Fatalf("audits=%+v orders=%v err=%v", entries, broker.amounts, err)
 	}
 }

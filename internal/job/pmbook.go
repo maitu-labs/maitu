@@ -35,6 +35,7 @@ type PMBookCollector struct {
 	wsFeed       *PMWSFeed
 	life         *Lifecycle    // 告警 goroutine 登记在此，关停时等待；nil 为不跟踪
 	refreshEvery time.Duration // 目标市场列表多久从本地库刷新一次
+	pruneGen     uint64
 	lastHash     map[string]string
 	keys         map[string]int64
 
@@ -222,7 +223,7 @@ func (c *PMBookCollector) refreshTargets(ctx context.Context) error {
 	for _, t := range out {
 		keep[t.Token] = true
 	}
-	for tok := range c.lastHash { // 只留当前目标的缓存（refreshTargets 与 Tick 在同一个 goroutine 里调用）
+	for tok := range c.keys { // 只留当前目标的缓存（refreshTargets 与 Tick 在同一个 goroutine 里调用）
 		if !keep[tok] {
 			delete(c.lastHash, tok)
 			delete(c.keys, tok)
@@ -283,6 +284,10 @@ func (c *PMBookCollector) Tick(ctx context.Context) error {
 			return fmt.Errorf("订单簿：%w", err)
 		}
 		books = append(books, rb...)
+	}
+	if gen := c.store.TickPruneGeneration(); gen != c.pruneGen {
+		clear(c.lastHash)
+		c.pruneGen = gen
 	}
 	var rows []store.PMBookRow
 	var hashes [][2]string

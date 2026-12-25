@@ -148,3 +148,38 @@ func TestPendingSignalsPagingAndVersionStats(t *testing.T) {
 		t.Fatalf("missing day: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestStrategyOutcomesRequeueOldMethod(t *testing.T) {
+	s, ctx := openTestStore(t), t.Context()
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	id, _, err := s.AppendSignal(ctx, SignalRecord{Kind: SignalStrategy, Subject: "cs:1", EmittedAt: now.AddDate(-2, 0, 0), TradeDate: "2024-12-25", DedupKey: "old", Payload: json.RawMessage(`{"kind":"rotation","weight":1,"codes":["510300"]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,max_dd,evaluated_at) VALUES(?,20,'2024-12-26','2025-01-23',0.5,0,'old')`, id); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.PendingSignals(ctx, 1, now.AddDate(-1, 0, 0), 0, 20)
+	if err != nil || len(pending) != 1 || pending[0].ID != id {
+		t.Fatalf("pending=%v err=%v", pending, err)
+	}
+	done, err := s.EvaluatedHorizons(ctx, []int64{id})
+	if err != nil || done[id][20] {
+		t.Fatalf("done=%v err=%v", done, err)
+	}
+	stats, err := s.SignalStats(ctx, SignalStrategy, "cs:1", "", 20)
+	if err != nil || stats.Count != 1 || stats.N != 0 {
+		t.Fatalf("old stats=%+v err=%v", stats, err)
+	}
+	if err := s.SaveSignalOutcomes(ctx, []SignalOutcome{{SignalID: id, Horizon: 20, Ret: .04, EqualEstimate: true}}, now); err != nil {
+		t.Fatal(err)
+	}
+	stats, err = s.SignalStats(ctx, SignalStrategy, "cs:1", "", 20)
+	if err != nil || stats.N != 1 || stats.Estimated != 1 || stats.AvgRet == nil || *stats.AvgRet != .04 {
+		t.Fatalf("new stats=%+v err=%v", stats, err)
+	}
+	pending, err = s.PendingSignals(ctx, 1, now.AddDate(-1, 0, 0), 0, 20)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending after recompute=%v err=%v", pending, err)
+	}
+}

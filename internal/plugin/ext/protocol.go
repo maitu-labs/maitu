@@ -133,6 +133,15 @@ func (p *Process) ensureNegotiated(ctx context.Context) error {
 	if done {
 		return nil
 	}
+	if p.mux != nil {
+		p.mu.RLock()
+		defer p.mu.RUnlock()
+		if p.disabled {
+			return ErrDisabled
+		}
+		_, err := p.mux.ensure(ctx)
+		return err
+	}
 	worker, err := p.borrow(ctx)
 	if err != nil {
 		return err

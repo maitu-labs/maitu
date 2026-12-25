@@ -56,7 +56,7 @@ const (
 // CheckThresholds 是每一项的判定原文（体检卡 ⓘ 显示）。
 var CheckThresholds = map[string]string{
 	checkItemTrades:  "通过：全区间完整买卖 ≥ 10 轮且样本外 ≥ 3 轮（轮动、多因子：调仓 ≥ 24 次，多因子只数候选股不少于持股数 2 倍的调仓期）；谨慎：6–9 轮（轮动、多因子 12–23 次）；未通过：< 6 轮（轮动、多因子 < 12 次）或样本外 0 轮",
-	checkItemOOS:     "通过：样本外年化 ≥ 基准；谨慎：年化低于基准但最大回撤比基准小三成以上；未通过：年化低于基准，回撤也没有明显改善",
+	checkItemOOS:     fmt.Sprintf("至少需要 %d 个样本外交易日。通过：样本外年化 ≥ 基准；谨慎：年化低于基准但最大回撤比基准小三成以上；未通过：样本不足，或年化低于基准且回撤没有明显改善", minAnnualDays),
 	checkItemPerturb: "全区间分三档：跑赢（年化 ≥ 基准）、少赚但更稳（年化低于基准，但为正且最大回撤比基准小三成以上）、跑输（其余）。每个数值参数单独 ±20%（整数至少 ±1），买卖共用的同一个数一起动，最多 24 组。通过：≥ 80% 的组没有掉到跑输档，且最差一组年化比原参数低不超过 3 个百分点；谨慎：60%–80%；未通过：< 60% 或最差一组低 3 个百分点以上。组数少于 5 时：全部守住通过；有掉档但最差一组低不超过 3 个百分点谨慎，超过未通过。原参数本身跑输时只看最差一组：低不超过 3 个百分点谨慎，超过未通过",
 	checkItemCost:    "成本和滑点翻倍，全区间按同样三档。通过：翻倍后仍跑赢；谨慎：原成本跑赢、翻倍后不再跑赢，或原成本就是少赚但更稳、翻倍后没掉到跑输，或成本已到上限、实际没能翻倍；未通过：原成本就跑输，或原成本少赚但更稳、翻倍后掉到跑输",
 	checkItemSanity:  "通过：持仓时间占比 5%–95%、买入条件历史上触发过、止损幅度不小于标的日波动中位数的 2 倍；谨慎：有一项不满足；未通过：买入条件从未触发或持仓占比 > 99%",
@@ -87,8 +87,8 @@ type CheckBacktest struct {
 	From         string   `json:"from"`
 	To           string   `json:"to"`
 	Split        string   `json:"split"`
-	CAGR         float64  `json:"cagr"`
-	BenchCAGR    float64  `json:"benchCagr"`
+	CAGR         *float64 `json:"cagr"`
+	BenchCAGR    *float64 `json:"benchCagr"`
 	OOSCAGR      *float64 `json:"oosCagr"`
 	OOSBenchCAGR *float64 `json:"oosBenchCagr"`
 	MaxDD        float64  `json:"maxDD"`
@@ -156,6 +156,9 @@ func gradeOOS(out *CustomMetrics) (string, string, string) {
 	if out == nil || out.Days < 2 {
 		return CheckStatusFail, "样本外区间没有行情，无法检验", "样本外没有行情"
 	}
+	if !CanAnnualize(out.Days) {
+		return CheckStatusFail, fmt.Sprintf("样本外只有 %d 个交易日，至少需要 %d 个才能比较年化收益", out.Days, minAnnualDays), "样本外天数不足"
+	}
 	excess := (out.CAGR - out.BenchCAGR) * checkPP
 	if out.CAGR >= out.BenchCAGR {
 		return CheckStatusPass, fmt.Sprintf("样本外年化 %s，基准 %s，多 %.1f 个百分点", pctText(out.CAGR), pctText(out.BenchCAGR), excess), ""
@@ -166,6 +169,18 @@ func gradeOOS(out *CustomMetrics) (string, string, string) {
 			fmt.Sprintf("样本外少赚 %.1f 个百分点，但回撤更小", -excess)
 	}
 	return CheckStatusFail, fmt.Sprintf("样本外年化比基准少 %.1f 个百分点，回撤也没有明显改善", -excess), fmt.Sprintf("样本外跑输基准 %.1f 个百分点", -excess)
+}
+
+// 三种引擎共用样本外评级、差额和体检摘要，缺少年化时三处都不给数。
+func (bt *CheckBacktest) oosItem(all CustomMetrics, out *CustomMetrics) CheckItem {
+	bt.CAGR, bt.BenchCAGR = all.AnnualizedReturns()
+	bt.OOSCAGR, bt.OOSBenchCAGR = out.AnnualizedReturns()
+	status, detail, reason := gradeOOS(out)
+	var excess *float64
+	if bt.OOSCAGR != nil && bt.OOSBenchCAGR != nil {
+		excess = new(math.Round((*bt.OOSCAGR-*bt.OOSBenchCAGR)*1000) / 10)
+	}
+	return newCheckItem(checkItemOOS, status, detail, reason, excess, "pp")
 }
 
 // 全区间三档（③④ 共用）。
@@ -374,13 +389,9 @@ func CheckCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, 
 	if len(base.Dates) < 2 {
 		return CheckResult{}, fmt.Errorf("回测区间内有效行情不足两日")
 	}
-	closed, oos := 0, 0
+	closed, oos := base.Summary.Trades, 0
 	for _, tr := range base.Trades {
-		if tr.Open {
-			continue
-		}
-		closed++
-		if tr.SellDate >= spec.Split {
+		if tr.closedBetween(spec.Split, base.To) {
 			oos++
 		}
 	}
@@ -388,12 +399,9 @@ func CheckCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, 
 	status, detail, reason := gradeTrades(closed, oos, false)
 	items = append(items, newCheckItem(checkItemTrades, status, detail, reason, new(float64(closed)), "轮"))
 
-	status, detail, reason = gradeOOS(base.OutSample)
-	var oosValue *float64
-	if base.OutSample != nil && base.OutSample.Days >= 2 {
-		oosValue = new(math.Round((base.OutSample.CAGR-base.OutSample.BenchCAGR)*1000) / 10)
-	}
-	items = append(items, newCheckItem(checkItemOOS, status, detail, reason, oosValue, "pp"))
+	bt := &CheckBacktest{From: base.From, To: base.To, Split: spec.Split,
+		MaxDD: base.Summary.MaxDD, BenchMaxDD: base.Summary.BenchMaxDD, Trades: closed, OOSTrades: oos, Unit: "轮", Exposure: base.Summary.Exposure}
+	items = append(items, bt.oosItem(base.Summary, base.OutSample))
 
 	variants := customPerturbations(spec)
 	var vm []CustomMetrics
@@ -422,11 +430,6 @@ func CheckCustom(ctx context.Context, pts []CustomSeriesPoint, spec CustomSpec, 
 	status, detail, reason = gradeSanity(facts)
 	items = append(items, newCheckItem(checkItemSanity, status, detail, reason, new(math.Round(base.Summary.Exposure*1000)/10), "%"))
 
-	bt := &CheckBacktest{From: base.From, To: base.To, Split: spec.Split, CAGR: base.Summary.CAGR, BenchCAGR: base.Summary.BenchCAGR,
-		MaxDD: base.Summary.MaxDD, BenchMaxDD: base.Summary.BenchMaxDD, Trades: closed, OOSTrades: oos, Unit: "轮", Exposure: base.Summary.Exposure}
-	if base.OutSample != nil && base.OutSample.Days >= 2 {
-		bt.OOSCAGR, bt.OOSBenchCAGR = new(base.OutSample.CAGR), new(base.OutSample.BenchCAGR)
-	}
 	return CheckResult{Status: overallStatus(items), Headline: checkHeadline(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: runs}, nil
 }
 
@@ -447,8 +450,14 @@ func doubledCost(bps, limit float64) (float64, bool) {
 
 // perturbItem 汇总参数扰动：没有掉到跑输档的组数、最差一组的降幅。
 func perturbItem(base CustomMetrics, variants []CustomMetrics) CheckItem {
+	if !CanAnnualize(base.Days) {
+		return shortAnnualItem(checkItemPerturb, "%")
+	}
 	held, worst := 0, 0.0
 	for i, m := range variants {
+		if !CanAnnualize(m.Days) {
+			return shortAnnualItem(checkItemPerturb, "%")
+		}
 		if fullTier(m) != tierLose {
 			held++
 		}
@@ -460,7 +469,14 @@ func perturbItem(base CustomMetrics, variants []CustomMetrics) CheckItem {
 	return newCheckItem(checkItemPerturb, status, detail, reason, shareValue(held, len(variants)), "%")
 }
 
+func shortAnnualItem(id, unit string) CheckItem {
+	return newCheckItem(id, CheckStatusFail, fmt.Sprintf("至少需要 %d 个交易日才能比较年化收益", minAnnualDays), "回测天数不足", nil, unit)
+}
+
 func costItem(orig, doubled CustomMetrics, capped bool) CheckItem {
+	if !CanAnnualize(orig.Days) || !CanAnnualize(doubled.Days) {
+		return shortAnnualItem(checkItemCost, "pp")
+	}
 	status, detail, reason := gradeCost(orig, doubled, capped)
 	return newCheckItem(checkItemCost, status, detail, reason, new(math.Round((doubled.CAGR-doubled.BenchCAGR)*1000)/10), "pp")
 }
@@ -657,12 +673,9 @@ func CheckRotation(ctx context.Context, universe map[string][]CustomSeriesPoint,
 	status, detail, reason := gradeTrades(total, oos, true)
 	items = append(items, newCheckItem(checkItemTrades, status, detail, reason, new(float64(total)), "次"))
 
-	status, detail, reason = gradeOOS(base.OutSample)
-	var oosValue *float64
-	if base.OutSample != nil && base.OutSample.Days >= 2 {
-		oosValue = new(math.Round((base.OutSample.CAGR-base.OutSample.BenchCAGR)*1000) / 10)
-	}
-	items = append(items, newCheckItem(checkItemOOS, status, detail, reason, oosValue, "pp"))
+	bt := &CheckBacktest{From: base.Summary.From, To: base.Summary.To, Split: spec.Split,
+		MaxDD: base.Summary.MaxDD, BenchMaxDD: base.Summary.BenchMaxDD, Trades: total, OOSTrades: oos, Unit: "次", Exposure: base.Summary.Exposure}
+	items = append(items, bt.oosItem(base.Summary, base.OutSample))
 
 	variants := rotationPerturbations(spec)
 	var vm []CustomMetrics
@@ -687,11 +700,6 @@ func CheckRotation(ctx context.Context, universe map[string][]CustomSeriesPoint,
 	status, detail, reason = gradeSanity(sanityFacts{Exposure: base.Summary.Exposure, Triggered: total > 0, Rotation: true})
 	items = append(items, newCheckItem(checkItemSanity, status, detail, reason, nil, ""))
 
-	bt := &CheckBacktest{From: base.Summary.From, To: base.Summary.To, Split: spec.Split, CAGR: base.Summary.CAGR, BenchCAGR: base.Summary.BenchCAGR,
-		MaxDD: base.Summary.MaxDD, BenchMaxDD: base.Summary.BenchMaxDD, Trades: total, OOSTrades: oos, Unit: "次", Exposure: base.Summary.Exposure}
-	if base.OutSample != nil && base.OutSample.Days >= 2 {
-		bt.OOSCAGR, bt.OOSBenchCAGR = new(base.OutSample.CAGR), new(base.OutSample.BenchCAGR)
-	}
 	return CheckResult{Status: overallStatus(items), Headline: checkHeadline(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: runs}, nil
 }
 
@@ -799,24 +807,17 @@ func CheckMultiFactor(base, doubled MultiFactorResult, capped bool, split string
 		m := multiFactorMetrics("out", base, lo, n)
 		out = &m
 	}
-	status, detail, reason = gradeOOS(out)
+	bt := &CheckBacktest{From: base.Dates[0], To: base.Dates[n-1], Split: split,
+		MaxDD: all.MaxDD, BenchMaxDD: all.BenchMaxDD, Trades: total, OOSTrades: oos, Unit: "次", Exposure: 1}
+	oosCheck := bt.oosItem(all, out)
 	if lo == 0 && out != nil {
-		detail = "回测从 " + base.Dates[0] + " 开始，整段都在样本外：" + detail
+		oosCheck.Detail = "回测从 " + base.Dates[0] + " 开始，整段都在样本外：" + oosCheck.Detail
 	}
-	var oosValue *float64
-	if out != nil && out.Days >= 2 {
-		oosValue = new(math.Round((out.CAGR-out.BenchCAGR)*1000) / 10)
-	}
-	items = append(items, newCheckItem(checkItemOOS, status, detail, reason, oosValue, "pp"))
+	items = append(items, oosCheck)
 
 	dn := len(doubled.Dates)
 	dm := multiFactorMetrics("all", doubled, 0, dn)
 	items = append(items, costItem(all, dm, capped))
 
-	bt := &CheckBacktest{From: base.Dates[0], To: base.Dates[n-1], Split: split, CAGR: all.CAGR, BenchCAGR: all.BenchCAGR,
-		MaxDD: all.MaxDD, BenchMaxDD: all.BenchMaxDD, Trades: total, OOSTrades: oos, Unit: "次", Exposure: 1}
-	if out != nil && out.Days >= 2 {
-		bt.OOSCAGR, bt.OOSBenchCAGR = new(out.CAGR), new(out.BenchCAGR)
-	}
 	return CheckResult{Status: overallStatus(items), Headline: checkHeadline(items), Items: items, Hints: checkHints(opts), Backtest: bt, Runs: 2}, nil
 }
