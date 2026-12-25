@@ -481,12 +481,12 @@ func TestFundingHistoryYieldsToNewSettlement(t *testing.T) {
 		t.Errorf("未退避 %v", src.fWindows)
 	}
 	now = now.Add(time.Hour)
-	run(nil)
+	run(oldErr) // 先写最新结算，再重试到期的历史窗
 	if got, err := st.LastFundingRateT(ctx, src.name, "BTCUSDT"); err != nil || got != now.Truncate(time.Hour).UnixMilli() {
 		t.Errorf("最新结算=%d err=%v windows=%v", got, err, src.fWindows)
 	}
-	run(oldErr)
-	if src.fWindows[len(src.fWindows)-1] != src.fWindows[1] {
+	run(nil) // 再次失败后重新退避
+	if len(src.fWindows) != 4 || src.fWindows[len(src.fWindows)-1] != src.fWindows[1] {
 		t.Errorf("旧窗丢失 %v", src.fWindows)
 	}
 }
@@ -520,5 +520,62 @@ func TestFundingHistoryCrashBeforeCursorAdvance(t *testing.T) {
 	run()
 	if src.fWindows[len(src.fWindows)-1][1] > src.fWindows[0][0] {
 		t.Fatalf("重启后漏掉旧窗 %v", src.fWindows)
+	}
+}
+
+func TestFundingHistoryTwoHourInterval(t *testing.T) {
+	checkFundingTwoHourHistory(t, false)
+}
+
+func TestFundingHistoryTwoHourRestart(t *testing.T) {
+	checkFundingTwoHourHistory(t, true)
+}
+
+func checkFundingTwoHourHistory(t *testing.T, restart bool) {
+	t.Helper()
+	const interval = 120 * time.Minute
+	now := time.Date(2026, 12, 25, 12, 5, 0, 0, time.UTC)
+	ctx := t.Context()
+	_, st := newPerpSyncer(t, now, nil, enabledPerp(), nil)
+	fresh := func() *CryptoSyncer {
+		c := NewCryptoSyncer(st, nil, []string{"BTCUSDT"}, map[string]int{"1h": 7}, interval)
+		c.now = func() time.Time { return now }
+		return c
+	}
+	c := fresh()
+	src := &fakePerpSource{name: "binance", funding: func(from, to int64) ([]ds.FundingRate, error) {
+		return []ds.FundingRate{{T: time.UnixMilli(to - 1).Truncate(time.Hour).UnixMilli(), Rate: .0001}}, nil
+	}}
+	run := func() [][2]int64 {
+		t.Helper()
+		start := len(src.fWindows)
+		n, err := c.perpSyncFunding(ctx, src, src.name, "BTCUSDT", 180)
+		if err != nil || n != len(src.fWindows)-start {
+			t.Fatalf("n=%d err=%v", n, err)
+		}
+		return src.fWindows[start:]
+	}
+	first := run()
+	if len(first) != 1 || first[0][1] != now.UnixMilli() {
+		t.Fatalf("首轮只恢复近端 %v", first)
+	}
+	before := first[0][0]
+	for range 2 { // 180 天减去近端 2000 小时，剩余缺口分两轮补齐。
+		now = now.Add(interval)
+		if restart {
+			c = fresh()
+		}
+		windows := run()
+		if len(windows) != 2 || windows[0][1] != now.UnixMilli() || windows[1][1] != before || windows[1][0] >= before {
+			t.Fatalf("近端优先后应再补一段，游标 %d，请求 %v", before, windows)
+		}
+		before = windows[1][0]
+	}
+	if before != now.AddDate(0, 0, -180).UnixMilli() {
+		t.Fatalf("历史未补到保留期边界 %d", before)
+	}
+	now = now.Add(interval)
+	if got := run(); len(got) != 1 || got[0][1] != now.UnixMilli() {
+		t.Fatalf("补齐后应仅取增量 %v", got)
 	}
 }

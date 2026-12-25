@@ -307,7 +307,7 @@ func (c *CryptoSyncer) perpSyncKlines(ctx context.Context, src ds.PerpSource, ve
 	return len(ks), nil
 }
 
-// perpHistory 每轮只取一段。大缺口先恢复最近一段，再逐轮往前补。
+// perpHistory 大缺口先恢复最近一段。此后每轮最多补一段历史，资金费率有新结算时先做增量。
 // 游标只在落库成功后推进，空窗口也算扫过，重启后可以续扫。
 func (c *CryptoSyncer) perpHistory(ctx context.Context, venue, sym, kind, period string, days int, last int64, fetchSave func(from, to int64) (int, error)) (int, error) {
 	now := c.now().UnixMilli()
@@ -340,17 +340,34 @@ func (c *CryptoSyncer) perpHistory(ctx context.Context, venue, sym, kind, period
 	}
 	pending := ok && scan.Before > max(floor, scan.Start) && scan.Before <= now
 	history := pending
-	if kind == "funding" && pending {
-		// 至少跨过一个可能的新结算点就让近端先行。用检查时间而非最后一条的时间，
-		// 避免八小时结算的合约在中间七个小时一直挤占历史窗口。
-		history = scan.Recent > 0 && (now-1)/step <= (scan.Recent-1)/step
-		if !history && scan.Recent > 0 {
+	recent := 0
+	saveCtx := context.WithoutCancel(ctx)
+	// 按上次检查时间判断是否跨过可能的结算点，避免在同一小时内反复查增量。
+	if kind == "funding" && pending && (scan.Recent == 0 || (now-1)/step > (scan.Recent-1)/step) {
+		if scan.Recent > 0 {
 			from = max(from, scan.Recent-step) // 留一个结算周期重叠，容纳延迟发布
+		}
+		switch {
+		case from < now-window:
+			history = false // 长停机后近端本身就超过一窗，先按下方逻辑登记扩大后的缺口。
+		case from < now:
+			recent, err = fetchSave(from, now)
+			if err != nil {
+				return 0, err
+			}
+			scan.Recent = now
+			if err := c.store.SaveJSON(saveCtx, key, scan); err != nil {
+				return recent, err
+			}
+			// 同一轮仍允许补一段，否则每两小时采集一次会永远只取近端。
+			if err := ctx.Err(); err != nil {
+				return recent, err
+			}
 		}
 	}
 	if history {
 		if now < scan.RetryAt {
-			return 0, nil
+			return recent, nil
 		}
 		from, to = max(floor, scan.Start), scan.Before
 	}
@@ -371,13 +388,12 @@ func (c *CryptoSyncer) perpHistory(ctx context.Context, venue, sym, kind, period
 		pending = true
 	}
 	n, err := fetchSave(from, to)
-	saveCtx := context.WithoutCancel(ctx)
 	if err != nil {
 		if history && kind == "funding" {
 			scan.RetryAt = now + time.Hour.Milliseconds()
 			err = errors.Join(err, c.store.SaveJSON(saveCtx, key, scan))
 		}
-		return 0, err
+		return recent, err
 	}
 	if kind == "funding" && !history && pending {
 		scan.Recent = now
@@ -389,7 +405,7 @@ func (c *CryptoSyncer) perpHistory(ctx context.Context, venue, sym, kind, period
 	} else if ok {
 		err = c.store.SetSetting(saveCtx, key, "")
 	}
-	return n, err
+	return recent + n, err
 }
 
 // perpSyncFunding 增量从最后一条结算时间之后开始。
