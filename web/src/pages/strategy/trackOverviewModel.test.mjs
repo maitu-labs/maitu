@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   backtestEmptyText, backtestExcessCell, backtestHitCell, backtestSamplesCell, backtestVerdictCell, collectingTip, GROUP_LABEL, headlineText,
-  liveCollectingCell, liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, positionNoteText, pushHint, shortDate, sortRows, zeroSignalReason,
+  liveCollectingCell, liveExcessCell, liveRecordCell, liveSettled, liveAnswers, liveVerdictCell, pushHint, settledText, shortDate, sortRows, zeroSignalReason,
 } from './trackOverviewModel.ts'
 
 const NOW = new Date('2026-12-19T12:00:00+08:00')
@@ -107,18 +107,46 @@ test('上线段：择时满 30 个到期样本但随机买入基线拿不到时�
   assert.doesNotMatch(cell.text + cell.tip, /跑赢|跑输/)
 })
 
-test('页顶一句写记录起始日和首批到期日；仓位一句带“回测”二字', () => {
+test('页顶一句写记录起始日和首批到期日', () => {
   assert.equal(headlineText(overview({ liveSince: '2026-12-10', firstDue: '2027-01-08' }), NOW),
     '本机从 12-10 开始记录。20 日口径的第一批样本约 2027-01-08 到期，在那之前只有回测可看。')
   assert.match(headlineText(overview(), NOW), /还没有上线记录/)
   assert.match(headlineText(overview({ liveSince: '2026-10-09', firstDue: '2026-11-06', anyMatured: true }), NOW), /满 30 个到期样本才给结论/)
-  assert.equal(positionNoteText(overview()), '首页仓位建议的规则，2014–2026 回测年化比买入持有高 1.9 个百分点')
-  const lag = overview({ rows: [row({ backtest: { ...row().backtest, avgExcess: -0.026, baseline: '只看估值' } })] })
-  assert.equal(positionNoteText(lag), '首页仓位建议的规则，2014–2026 回测年化比只看估值低 2.6 个百分点')
-  const pending = overview({ rows: [row({ backtest: { available: false, n: 0, hitRate: null, avgExcess: null, maxDD: null, annual: false, approx: false, verdict: 'none', note: '历史数据补齐后计算' } })] })
-  assert.equal(positionNoteText(pending), '首页仓位建议：历史数据补齐后计算')
   assert.equal(shortDate('2026-12-10', NOW), '12-10')
   assert.equal(shortDate('2027-01-08', NOW), '2027-01-08')
+})
+
+test('第一屏两问：到期不满 30 次写“样本还少，先看回测”，差距标明是回测', () => {
+  const at = (n, patch = {}) => liveAnswers(overview({ rows: [row({ live: live({ recorded: 40, matured: n, ...patch }) })] }), NOW)
+  assert.equal(liveAnswers(overview(), NOW).hit.text, '还没有上线记录')
+  const few = at(29)
+  assert.deepEqual([few.hit.text, few.hit.evidence], ['样本还少，先看回测', 'live'])
+  assert.match(few.hit.sub, /有 29 次，满 30 次才下结论/)
+  assert.deepEqual([few.money.text, few.money.evidence], ['回测里每年多赚 1.9 个百分点', 'backtest'])
+  assert.match(few.money.sub, /不是上线成绩/)
+  assert.match(at(0, { firstDue: '2027-01-08' }).hit.sub, /首批约 2027-01-08 到期/)
+
+  const win = at(30, { hitRate: 0.6, avgExcess: 0.004, verdict: 'win' })
+  assert.deepEqual([win.hit.text, win.money.text, win.money.evidence], ['对了 60%，错了 40%', '平均每次多赚 0.4 个百分点', 'live'])
+  assert.match(win.hit.sub, /缺参与统计的次数/, '接口没给次数就写缺，不拿到期次数去乘')
+  const lose = at(30, { hitRate: null, avgExcess: -0.004, verdict: 'lose' })
+  assert.deepEqual([lose.hit.text, lose.money.text, lose.money.tone], ['算不出', '平均每次少赚 0.4 个百分点', 'warn'])
+  assert.equal(at(30, { hitRate: 0.5, avgExcess: null, verdict: 'unknown' }).money.text, '算不出')
+})
+
+test('第一屏第二问：回测没有、或没和拿着沪深300 比过时写还不知道；没有仓位行时不出', () => {
+  const withBt = (patch) => liveAnswers(overview({ rows: [row({ backtest: { ...row().backtest, ...patch } })] }), NOW).money
+  assert.deepEqual([withBt({ avgExcess: -0.026 }).text, withBt({ avgExcess: -0.026 }).tone], ['回测里每年少赚 2.6 个百分点', 'warn'])
+  assert.equal(withBt({ avgExcess: 0.0001 }).text, '回测里差不多')
+  assert.match(withBt({ baseline: '只看估值' }).sub, /回测只和“只看估值”比过/)
+  assert.match(withBt({ available: false, avgExcess: null, note: '历史数据补齐后计算' }).sub, /历史数据补齐后计算/)
+  assert.equal(liveAnswers(overview({ rows: [] }), NOW), null)
+})
+
+test('其他信号只列上线已经有结论的', () => {
+  const other = (label, verdict) => row({ key: label, kind: 'news', group: 'event', label, live: live({ matured: 31, verdict }) })
+  assert.equal(settledText(overview()), '')
+  assert.equal(settledText(overview({ rows: [row(), other('甲', 'win'), other('乙', 'lose'), other('丙', 'collecting')] })), '其他上线满 30 次的信号，跑赢各自基准：甲；跑输：乙。')
 })
 
 test('排序：按组排列，大盘组保持后端顺序；其余组“上线跑输 → 回测跑输 → 其余”沉底；没有我的策略时不出这一组', () => {
@@ -156,7 +184,8 @@ test('全部文案不出现合成分档的词', () => {
     backtestSamplesCell(r), backtestHitCell(r), backtestExcessCell(r), backtestVerdictCell(r), liveRecordCell(r, 20, NOW),
     liveSettled(r) ? liveExcessCell(r) : liveCollectingCell(r, 20, NOW), liveSettled(r) ? liveVerdictCell(r) : null,
   ]).filter(Boolean).flatMap((c) => [c.text, c.tip, c.sub ?? ''])
-  texts.push(headlineText(overview({ liveSince: '2026-12-10', firstDue: '2027-01-08' }), NOW), positionNoteText(overview()))
+  texts.push(headlineText(overview({ liveSince: '2026-12-10', firstDue: '2027-01-08' }), NOW))
+  for (const r of rows) { const a = liveAnswers(overview({ rows: [r] }), NOW); texts.push(a.hit.text, a.hit.sub, a.money.text, a.money.sub) }
   for (const text of texts) assert.doesNotMatch(text, /值得信|待观察|不建议参考|分档/, text)
 })
 

@@ -1,16 +1,17 @@
 // v6-W6（方案 6.1、附录 C）：策略库的纯函数：筛选、排序、折叠、卡片上每一格的文字。
-// 数字全部来自 GET /api/strategies，这里只排版：不相减、不估算、不打“推荐”一类的标签。
+// 数字全部来自 GET /api/strategies，这里只排版、不估算；每条策略的结论（可以跟 / 只供参考 / 不建议）由 strategyVerdict.ts 给，这里只拿它排序和折叠。
 // 本文件能被 node --test 直接导入（只用可擦除的类型语法）。
 import type { StrategyBacktestSummary, StrategyCheckSummary, StrategyItem, StrategyLiveSummary, StrategyPendingInfo } from '../../../api/types'
+import { strategyVerdict, VERDICT_RANK } from './strategyVerdict.ts'
 
-/** 附录 C：默认只摊开这 4 条核心内置；其余模板类内置（6 条条件择时 + 3 条轮动）折叠成一行。 */
+/** 还没有结论时（新装、正在算）只摊开这 4 条核心内置，其余模板类内置折叠；有结论后按结论折叠，见 splitFolded。 */
 export const CORE_BUILTIN_KEYS: readonly string[] = ['builtin:thermo-valuation', 'builtin:thermo-layered', 'builtin:thermo-signal', 'builtin:ma200']
 
 export type LibraryFilter = 'all' | 'user' | 'ai' | 'builtin'
 export type LibrarySort = 'default' | 'oos' | 'maxdd'
 
 export const FILTER_LABEL: Record<LibraryFilter, string> = { all: '全部', user: '我的', ai: 'AI', builtin: '内置' }
-export const SORT_LABEL: Record<LibrarySort, string> = { default: '默认顺序', oos: '按样本外年化', maxdd: '按最大回撤' }
+export const SORT_LABEL: Record<LibrarySort, string> = { default: '按结论', oos: '按样本外年化', maxdd: '按最大回撤' }
 export const SOURCE_LABEL: Record<string, string> = { builtin: '内置', user: '我的', ai: 'AI' }
 
 export function isTemplateBuiltin(item: Pick<StrategyItem, 'key' | 'source'>): boolean {
@@ -27,7 +28,7 @@ export function filterItems(items: readonly StrategyItem[], filter: LibraryFilte
   return filter === 'all' ? [...items] : items.filter((it) => it.source === filter)
 }
 
-/** 默认顺序（方案 6.1）：首页在用 → 有模拟盘绑定的 → 我的 → AI → 内置（内置保持接口给的固定顺序）。 */
+/** 同一档结论里的顺序（方案 6.1）：首页在用 → 有模拟盘绑定的 → 我的 → AI → 内置（内置保持接口给的固定顺序）。 */
 export function defaultRank(item: StrategyItem): number {
   if (item.home) return 0
   if (item.bindings?.length) return 1
@@ -45,12 +46,12 @@ function nullsLast(a: number | null | undefined, b: number | null | undefined): 
   return null
 }
 
-/** 排序：稳定排序；样本外年化从高到低，最大回撤从浅到深（回撤是负数），没有数字的沉底。 */
+/** 排序：稳定排序；默认先按结论（可以跟 → 只供参考 → 暂无结论 → 不建议）；样本外年化从高到低，最大回撤从浅到深（回撤是负数），没有数字的沉底。 */
 export function sortItems(items: readonly StrategyItem[], sort: LibrarySort): StrategyItem[] {
-  const indexed = items.map((it, i) => ({ it, i }))
+  const indexed = items.map((it, i) => ({ it, i, rank: sort === 'default' ? VERDICT_RANK[strategyVerdict(it).level] : 0 }))
   indexed.sort((x, y) => {
     let d = 0
-    if (sort === 'default') d = defaultRank(x.it) - defaultRank(y.it)
+    if (sort === 'default') d = x.rank - y.rank || defaultRank(x.it) - defaultRank(y.it)
     else {
       const a = sort === 'oos' ? x.it.backtest?.oosCagr : x.it.backtest?.maxDD
       const b = sort === 'oos' ? y.it.backtest?.oosCagr : y.it.backtest?.maxDD
@@ -62,15 +63,19 @@ export function sortItems(items: readonly StrategyItem[], sort: LibrarySort): St
   return indexed.map((x) => x.it)
 }
 
-/**
- * 附录 C 的默认展示：“全部”“内置”两个视图里模板类内置折叠成一行（expanded 后摊开）；“我的”“AI”视图没有可折叠的。
- * 不自动隐藏、不按收益筛：折叠的只是模板类内置，与数字无关。
- */
+/** 这条要不要折叠：只折内置的。“不建议”的折；还没有结论的只折模板类。首页在用、绑在模拟盘上的始终摊开。 */
+export function isFoldable(item: StrategyItem): boolean {
+  if (item.source !== 'builtin' || item.home || item.bindings?.length) return false
+  const level = strategyVerdict(item).level
+  return level === 'avoid' || (level === 'none' && isTemplateBuiltin(item))
+}
+
+/** “全部”“内置”两个视图里把该折的内置收成一行（expanded 后摊开）；你自己的和 AI 生成的不折叠，结论再差也看得到。 */
 export function splitFolded(items: readonly StrategyItem[], filter: LibraryFilter, expanded: boolean): { shown: StrategyItem[]; folded: StrategyItem[] } {
   if (expanded || (filter !== 'all' && filter !== 'builtin')) return { shown: [...items], folded: [] }
   const shown: StrategyItem[] = []
   const folded: StrategyItem[] = []
-  for (const it of items) (isTemplateBuiltin(it) ? folded : shown).push(it)
+  for (const it of items) (isFoldable(it) ? folded : shown).push(it)
   return { shown, folded }
 }
 
@@ -94,15 +99,6 @@ export function backtestSpan(bt: Pick<StrategyBacktestSummary, 'from' | 'to'> | 
   const y2 = bt?.to?.slice(0, 4)
   if (!y1 || !y2) return '回测'
   return y1 === y2 ? `回测 ${y1}` : `回测 ${y1}–${y2}`
-}
-
-/** 回测摘要不可用时那一行写什么（方案 6.1：null 时“尚未回测 · 打开后自动计算”）。可用时返回 null。 */
-export function backtestEmptyText(item: Pick<StrategyItem, 'backtest' | 'pending'> & StrategyPendingInfo): string | null {
-  const bt = item.backtest
-  if (bt?.available) return null
-  if (bt && !bt.available) return bt.reason ? `算不出：${bt.reason}` : '历史数据补齐后可回测'
-  if (!item.pending) return '尚未回测 · 打开后自动计算'
-  return item.pendingNote ? `尚未回测 · ${item.pendingNote}` : '尚未回测 · 正在后台计算'
 }
 
 /**
@@ -195,6 +191,18 @@ export function summaryBody(summary: string, target: { name: string; code: strin
     }
   }
   return summary
+}
+
+/** 折叠行的文字：都是“不建议”的就直说，混着没算完的只写条数。 */
+export function foldText(folded: readonly StrategyItem[]): string {
+  const names = folded.slice(0, 3).map((it) => it.name).join('、')
+  const head = folded.every((it) => strategyVerdict(it).level === 'avoid') ? `另有 ${folded.length} 条内置策略不建议` : `另有 ${folded.length} 条内置策略`
+  return `${head}（${names}${folded.length > 3 ? ' 等' : ''}）`
+}
+
+/** 卡片上要不要给“开始跟踪”：已经在记录的不给；只作参照的内置策略（温度计信号持仓）上不了模拟盘，也不给。 */
+export function canStartTracking(item: Pick<StrategyItem, 'live' | 'kind' | 'source' | 'copyable'>): boolean {
+  return !item.live?.tracking && !(item.source === 'builtin' && item.kind === 'thermo' && !item.copyable)
 }
 
 /** “已隐藏 n 条”入口要不要出现。 */

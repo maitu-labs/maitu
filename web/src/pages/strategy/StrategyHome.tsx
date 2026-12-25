@@ -11,7 +11,7 @@ import { PageHeader } from '../../ui/PageHeader'
 import { Panel } from '../../ui/Panel'
 import {
   backtestEmptyText, backtestExcessCell, backtestHitCell, backtestSamplesCell, backtestVerdictCell, GROUP_LABEL, headlineText, liveCollectingCell,
-  liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, positionNoteText, pushHint, sessionWithPreset, shortDate, signalRowLink, sortRows, type SignalCell,
+  liveAnswers, liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, pushHint, sessionWithPreset, settledText, shortDate, signalRowLink, sortRows, type LiveAnswer, type SignalCell,
 } from './trackOverviewModel'
 import { findPreset } from '../../screenerPresets'
 import { SCREENER_INIT, readScreenerSession, writeScreenerSession } from '../../screenerFilters'
@@ -139,7 +139,20 @@ function OverviewTable({ data, onPush }: { data: SignalOverview; onPush: (row: S
   )
 }
 
-/** 策略 · 信号表现（#/strategy/signals）：两段表在首屏；其下是“AI 解读这张表”和默认折叠的择时信号明细。读表说明在 ⓘ 里（L3）。 */
+/** v11-P1：一个问题一个答案，下面一行小字写依据。 */
+function Answer({ question, answer }: { question: string; answer: LiveAnswer }) {
+  return (
+    <div>
+      <dt>{question}</dt>
+      <dd>
+        <strong data-evidence={answer.evidence} className={answer.tone === 'warn' ? 'text-[var(--warn)]' : ''}>{answer.text}</strong>
+        <span>{answer.sub}</span>
+      </dd>
+    </div>
+  )
+}
+
+/** 策略 · 信号表现（#/strategy/signals）：先答两个问题（对错、比拿着沪深300 多赚还是少赚），再是两段表；其下是“AI 解读这张表”和默认折叠的择时信号明细。读表说明在 ⓘ 里（L3）。 */
 export default function StrategyHome() {
   const [horizon, setHorizon] = useState<(typeof HORIZONS)[number]>(20)
   const [data, setData] = useState<SignalOverview | null>(null)
@@ -161,7 +174,8 @@ export default function StrategyHome() {
     )
   }, [])
 
-  const positionText = useMemo(() => (data ? positionNoteText(data) : ''), [data])
+  const answers = useMemo(() => (data ? liveAnswers(data) : null), [data])
+  const settled = useMemo(() => (data ? settledText(data) : ''), [data])
 
   return (
     <div className="page">
@@ -180,8 +194,18 @@ export default function StrategyHome() {
         </p>
       )}
 
+      {answers && (
+        <section className="panel track-answers" aria-label="首页仓位建议的上线表现" data-ux-block="position-verdict">
+          <h2>首页仓位建议，上线以来</h2>
+          <dl>
+            <Answer question="对了几次，错了几次" answer={answers.hit} />
+            <Answer question="和一直拿着沪深300 比" answer={answers.money} />
+          </dl>
+          {settled && <p>{settled}</p>}
+        </section>
+      )}
+
       <Panel title="各类信号" meta={`看 ${horizon} 日后`} className="track-panel" aria-label="信号表现" data-ux-block="track-overview" helpKey="signal-overview"
-        conclusion={positionText ? <span data-ux-block="position-verdict">{positionText}</span> : undefined}
         error={error || undefined} onRetry={() => load(horizon)}
         loading={!error && !data} loadingLabel="正在汇总信号表现…">
         {data && <OverviewTable data={data} onPush={onPush} />}
