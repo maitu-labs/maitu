@@ -474,6 +474,8 @@ type roundStockSource struct {
 	perSlice int
 	answered int
 	calls    map[string]int
+	// onBlocked 在本片答复够数、下一只开始挂起时调用一次（模拟这时点了暂停）。
+	onBlocked func()
 }
 
 func (*roundStockSource) Name() string { return "test-round-stock" }
@@ -489,8 +491,15 @@ func (s *roundStockSource) Bars(ctx context.Context, code, _, _ string) ([]ds.St
 		s.answered++
 		s.calls[code]++
 	}
+	hook := s.onBlocked
+	if blocked {
+		s.onBlocked = nil
+	}
 	s.mu.Unlock()
 	if blocked {
+		if hook != nil {
+			hook()
+		}
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
@@ -580,5 +589,72 @@ func TestInitStocksSlicesFinishWhenNoNewBars(t *testing.T) {
 	src.mu.Unlock()
 	if res = slice(); res.state != "done" || res.more || src.total() != 8 {
 		t.Fatalf("新的一轮：%+v，请求 %v", res, src.calls)
+	}
+}
+
+// R2-07 复审：取到日线的证券要等这一批写成功才记“这一轮问过”。暂停（任务被取消）时这一批没落库，
+// 继续之后要重新取，不能跳过它们、缺着数报完成。
+func TestInitStocksRefetchesBarsLostToPause(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &roundStockSource{last: "2026-12-09", perSlice: 2, calls: map[string]int{}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	ctx, id, err := r.begin(t.Context(), "init-stocks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.onBlocked = func() { _ = r.Cancel(id) } // 取到 2 只、还没凑满一批时暂停
+	res := r.initStocks(ctx, time.Minute, nil)
+	r.finish(id, "canceled", "")
+	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 0 {
+		t.Fatalf("暂停时这一批不该落库（落库用的是任务自己的 ctx）：%+v %+v", stats, res)
+	}
+	// 继续
+	src.mu.Lock()
+	src.perSlice = 0
+	src.mu.Unlock()
+	ctx, id, err = r.begin(t.Context(), "init-stocks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res = r.initStocks(ctx, time.Minute, nil)
+	r.finish(id, "done", "")
+	if stats, _ := st.StockStats(t.Context()); res.state != "done" || res.more || stats.WithBars != 4 {
+		t.Fatalf("继续之后应把没落库的重新取回来：%+v %+v，请求 %v", res, stats, src.calls)
+	}
+	if src.calls["600001"] != 2 || src.calls["600002"] != 2 || src.calls["600003"] != 1 || src.calls["600004"] != 1 {
+		t.Fatalf("没落库的 2 只应各再取一次：%v", src.calls)
+	}
+}
+
+// R2-07 复审：整批写库失败时同样不记，下一片重新取。
+func TestInitStocksRefetchesAfterSaveFailure(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &roundStockSource{last: "2026-12-09", calls: map[string]int{}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	list, _ := src.ListStocks(t.Context()) // 清单先入库，下面直接用本地清单
+	if err := r.saveStockList(t.Context(), list); err != nil {
+		t.Fatal(err)
+	}
+	ctx, id, err := r.begin(t.Context(), "init-stocks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken, cancel := context.WithCancel(ctx)
+	cancel() // 落库用的 ctx 已失效：4 只都取到了，写库失败
+	if err := r.syncStocksWith(ctx, broken, true); err == nil {
+		t.Fatal("写库失败应返回错误")
+	}
+	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 0 || src.total() != 4 {
+		t.Fatalf("写库失败后：%+v，请求 %v", stats, src.calls)
+	}
+	// 下一片：重新取，写成功
+	if err := r.syncStocksWith(ctx, ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	r.finish(id, "done", "")
+	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 4 || src.total() != 8 {
+		t.Fatalf("重试后应 4 只都有日线、各取两次：%+v %v", stats, src.calls)
 	}
 }
