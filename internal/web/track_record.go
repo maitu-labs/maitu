@@ -250,7 +250,10 @@ func (s *Server) thermometerBacktest(ctx context.Context) (backtest.Result, stri
 		return backtest.Result{}, "历史还在补，市场广度补上之后才有回测"
 	}
 	latest, _ := s.store.LastDate(ctx, ds.CNHS300Close)
-	key := p.Version() + "|" + latest
+	// 广度序列的最后一天也进缓存键：长历史就绪之后广度要过几分钟才算出来，这中间按三维算出的结果
+	// 不能在广度补上之后还沿用 6 小时。
+	breadth, _ := s.store.LastDate(ctx, ds.CNBreadthMA200)
+	key := p.Version() + "|" + latest + "|" + breadth
 	c := &s.trackBacktest
 	read := func() (backtest.Result, string, bool) {
 		c.mu.Lock()
