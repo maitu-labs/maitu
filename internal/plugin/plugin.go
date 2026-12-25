@@ -91,6 +91,7 @@ type Manifest struct {
 	Provides        []Kind   `json:"provides,omitempty"`        // 同一进程挂载的全部角色，须包含 kind；缺省只有 kind
 	Markets         []string `json:"markets,omitempty"`         // 覆盖的市场代码（大写，如 US、HK、CN），market_source 必填
 	MaxBatch        int      `json:"maxBatch,omitempty"`        // quotes.snapshot / fundamentals.snapshot 单次最多代码数，缺省 50
+	MaxConcurrency  int      `json:"maxConcurrency,omitempty"`  // 一个进程能同时处理几个请求，缺省 1（一次一个）
 }
 
 func (m Manifest) ID() string { return string(m.Kind) + "/" + m.Name }
@@ -132,6 +133,17 @@ func (m Manifest) Batch() int {
 		return DefaultMaxBatch
 	}
 	return m.MaxBatch
+}
+
+// MaxConcurrencyLimit 是 maxConcurrency 的上限。
+const MaxConcurrencyLimit = 16
+
+// Concurrency 返回一个插件进程能同时处理几个请求（缺省 1；只对协议 v2 的插件生效）。
+func (m Manifest) Concurrency() int {
+	if m.Protocol() < ProtocolV2 {
+		return 1
+	}
+	return max(m.MaxConcurrency, 1)
 }
 
 // ValidateID 只校验插件 ID 的名称与类型（还没拿到完整清单时用，如插件市场按索引条目安装）。
@@ -234,6 +246,9 @@ func (m Manifest) validateV2() []error {
 	}
 	if m.MaxBatch < 0 || m.MaxBatch > MaxBatchLimit {
 		errs = append(errs, fmt.Errorf("maxBatch %d 须在 0–%d 之间", m.MaxBatch, MaxBatchLimit))
+	}
+	if m.MaxConcurrency < 0 || m.MaxConcurrency > MaxConcurrencyLimit {
+		errs = append(errs, fmt.Errorf("maxConcurrency %d 须在 0–%d 之间", m.MaxConcurrency, MaxConcurrencyLimit))
 	}
 	return errs
 }
