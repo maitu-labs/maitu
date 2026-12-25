@@ -8,9 +8,12 @@ export const emptyTicks = (loading: boolean): TickFeed => ({ ticks: [], availabl
 export function tickSession(readTicks: (since: number) => Promise<TicksResp>, publish: (f: TickFeed) => void) {
   let feed = emptyTicks(true)
   let generation = '', date = '', cursor = 0
+  let revision = 0, temporary = false
   let active = true, loading = false, catchUp = false, focused = false
   const show = (next: TickFeed) => { feed = next; publish(feed) }
   const reset = (day = '', stream = '') => {
+    revision++
+    temporary = false
     date = day
     generation = stream
     focused = false
@@ -22,12 +25,14 @@ export function tickSession(readTicks: (since: number) => Promise<TicksResp>, pu
     loading = true
     const since = cursor
     const started = generation
+    const requested = revision
     try {
       const r = await readTicks(since)
-      if (!active) return
+      if (!active || (since > 0 && requested !== revision)) return
       if (!r.focus) {
-        if (generation && catchUp) return
+        if (catchUp) return
         reset()
+        temporary = true
         show({ ...emptyTicks(false), ticks: mergeTicks([], r.ticks), available: r.available, reason: r.reason ?? '' })
         return
       }
@@ -38,14 +43,14 @@ export function tickSession(readTicks: (since: number) => Promise<TicksResp>, pu
         catchUp = true
         return
       }
-      if (generation !== stream || date !== day) reset(day, stream)
+      if (temporary || generation !== stream || date !== day) reset(day, stream)
       const last = r.last ?? 0
       const replace = !since || !!r.truncated
       const tail = replace ? feed.ticks.filter(t => t.id > last) : feed.ticks
       const ticks = mergeTicks(r.ticks, tail)
       cursor = catchUp ? last : Math.max(last, ticks.at(-1)?.id ?? 0)
       focused = true
-      show({ ...emptyTicks(false), ticks, gap: !!r.truncated || feed.gap })
+      show({ ...emptyTicks(false), ticks, gap: (since > 0 && !!r.truncated) || feed.gap })
     } catch (e) {
       if (active) show({ ...feed, loading: false, reason: e instanceof Error ? e.message : String(e) })
     } finally {
@@ -54,8 +59,10 @@ export function tickSession(readTicks: (since: number) => Promise<TicksResp>, pu
     }
   }
   const push = (ev: TickEvent) => {
-    if (!active || date > ev.date || (date === ev.date && generation > ev.generation)) return
-    if (generation !== ev.generation || date !== ev.date || ev.last < cursor) reset(ev.date, ev.generation)
+    // 旧版服务端的 REST 和 SSE 都不带交易日和代次，统一用空串并靠游标回退识别换日。
+    const day = ev.date ?? '', stream = ev.generation ?? ''
+    if (!active || date > day || (date === day && generation > stream)) return
+    if (temporary || generation !== stream || date !== day || ev.last < cursor) reset(day, stream)
     show({ ...emptyTicks(false), ticks: mergeTicks(feed.ticks, ev.ticks), gap: feed.gap || !!ev.gap })
     if (focused) cursor = ev.last
     else if (loading) catchUp = true

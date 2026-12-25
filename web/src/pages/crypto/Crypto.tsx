@@ -8,7 +8,7 @@ import {
   type CryptoUnavailable, type Kline,
 } from '../../api'
 import { useChartTheme } from '../../hooks/useChartTheme'
-import { mergeTail, recoverTail } from '../../kline/recoverTail'
+import { mergeTail, recoverClosedTail } from '../../kline/recoverTail'
 import { RENDERERS, knownVolume, useKlineRenderer, type KlineData } from '../../kline/kline'
 import { useToast } from '../../ui/Feedback'
 import { useLiveStream } from '../../hooks/useLiveStream'
@@ -355,36 +355,39 @@ export default function Crypto() {
   }, [running, bars.length])
 
   // 订阅恢复时从实际交易所补到断线前，最新未收盘的一根仍由推送维护。
-  const syncing = useRef('')
+  const syncing = useRef<AbortController | null>(null)
+  const missingFrom = useRef(0)
   const history = useRef(bars)
   useEffect(() => { history.current = bars }, [bars])
   const actual = effectiveVenue(meta)
   const syncTail = useCallback(async () => {
     const key = activeKeyRef.current
-    if (!actual || !key || syncing.current === key) return
-    syncing.current = key
+    if (!actual || !key || syncing.current) return
+    const controller = new AbortController()
+    syncing.current = controller
     const before = history.current
     const duration = IV_MS[interval] ?? 60_000
-    const anchor = before.at(-1)?.t ?? 0
+    const anchor = missingFrom.current || before.at(-1)?.t || 0
+    missingFrom.current = anchor
     try {
-      const result = await recoverTail(anchor, async to => {
+      const result = await recoverClosedTail(anchor, duration, async to => {
         const r = await api.cryptoKlines(symbol, interval, to, to ? 500 : 20, !to, actual, market)
-        if (activeKeyRef.current !== key || effectiveVenue(r) !== actual) throw new Error()
+        if (controller.signal.aborted || activeKeyRef.current !== key || effectiveVenue(r) !== actual) throw new Error()
         return { bars: r.klines, more: r.more, next: r.klines[0]?.t ?? 0 }
-      })
-      if (activeKeyRef.current !== key) return
-      const tail = result.bars.filter(b => b.t + duration <= Date.now())
+      }, { signal: controller.signal })
+      if (controller.signal.aborted || activeKeyRef.current !== key) return
+      const tail = result.bars
       const last = tail.at(-1)?.t
-      const gap = result.bars.some((b, i, xs) => i > 0 && b.t > anchor && b.t - xs[i - 1].t > duration)
-      if (gap || (result.gap && anchor + duration <= Date.now())) toast.error('交易所 K 线未补齐，部分时段缺失')
+      if (result.gap) toast.error('交易所 K 线未补齐，部分时段缺失')
+      else missingFrom.current = 0
       if (last) {
         setMeta(prev => ({ ...prev, lastT: last }))
         if (!earliestRef.current) earliestRef.current = tail[0].t
         setBars(prev => mergeTail(prev, before, tail))
       }
     } catch {
-      if (activeKeyRef.current === key) toast.error('未能从当前交易所补齐 K 线')
-    } finally { if (syncing.current === key) syncing.current = '' }
+      if (!controller.signal.aborted && activeKeyRef.current === key) toast.error('未能从当前交易所补齐 K 线')
+    } finally { if (syncing.current === controller) syncing.current = null }
   }, [actual, symbol, interval, market, toast])
 
   useEffect(() => {
@@ -418,7 +421,13 @@ export default function Crypto() {
         setError(e.message)
       },
     )
-    return () => { valid = false; activeKeyRef.current = '' }
+    return () => {
+      valid = false
+      activeKeyRef.current = ''
+      syncing.current?.abort()
+      syncing.current = null
+      missingFrom.current = 0
+    }
   }, [symbol, interval, venue, market, venueReady, reloadKey])
 
   // 左栏现价：沿用旧主题（首选交易所现货），只更新列表，不参与图表合并。

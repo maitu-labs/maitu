@@ -5,6 +5,7 @@
 //   - 逐笔 id 当日单调递增，时间只到分钟。
 
 import type { SecuritySeries } from '../../api'
+import type { QuoteSnap } from '../../hooks/quoteStoreCore'
 import { qfqCloses } from './watchModel.ts'
 
 export type MinutePoint = { i: number; t: number; label: string; price: number; avg: number; vol: number }
@@ -12,7 +13,7 @@ export type MinuteEvent = { generation?: string; kind: string; code: string; dat
 export type MinuteState = { generation?: string; seq?: number; date: string; preClose: number; synthetic: boolean; points: MinutePoint[] }
 
 export type Tick = { id: number; time: string; price: number; lots: number; num: number; side: 'buy' | 'sell' | 'neutral' | string }
-export type TickEvent = { generation: string; date: string; kind: string; code: string; last: number; gap?: boolean; ticks: Tick[] | null }
+export type TickEvent = { generation?: string; date?: string; kind: string; code: string; last: number; gap?: boolean; ticks: Tick[] | null }
 
 export type LiveBar = { t: number; label: string; o: number; h: number; l: number; c: number; v: number }
 export type BarEvent = { kind: string; code: string; period: string; bar: LiveBar; closed?: LiveBar | null; synthetic?: boolean; recvAt?: number }
@@ -181,13 +182,28 @@ export function mergeBars(history: LiveBar[], live: LiveBar[]): LiveBar[] {
   return [...byT.values()].sort((a, b) => a.t - b.t)
 }
 
-/** 日线接口确认相邻交易日后，报价昨收就是今天的除权参考价。缺少依据时不在复权图上拼接。 */
-export function dailyBasis(data: SecuritySeries, mode: 'none' | 'qfq' | 'hfq', live: { date: string; pc?: number; suspect?: boolean } | null) {
+/** 同一份快照依据同时供 K 线、报价头、概况使用。通达信时间是接收时间，不能单独证明除权。 */
+export function dailySnapshot(snap: QuoteSnap) {
+  const { date, time, source, suspect, open, volume, preClose: pc } = snap
+  return { date, time, source, suspect, open, volume, pc }
+}
+
+export function dailyCaption(title: string, defer: boolean, live: boolean) {
+  return defer ? { title: title + ' · 日线衔接待确认，暂不拼接实时价' }
+    : { title, liveNote: live ? '当前这根实时' : undefined }
+}
+
+export function dailyBasis(data: SecuritySeries, mode: 'none' | 'qfq' | 'hfq', live: ReturnType<typeof dailySnapshot> | null) {
   const last = data.close.at(-1) ?? 0
   const pc = live?.pc ?? 0
   const append = !!live && live.date > (data.dates.at(-1) ?? '') && (data.kind === 'stock' || data.kind === 'fund')
   const validAnchor = data.adjusted.length === data.close.length && (data.adjusted.at(-1) ?? 0) > 0
-  const defer = mode !== 'none' && append && (live.date !== data.nextSession || !!live.suspect || !(pc > 0) || !(last > 0) || !validAnchor)
+  const clock = live?.time?.startsWith(live.date + ' ') ? live.time.slice(11, 16) : ''
+  // 盘前带量的快照可能是昨收。无交易所时间时只允许开盘后、有成交且无需重新定锚的行情。
+  const confirmed = live?.source === 'tencent' ? clock >= '09:25'
+    : live?.source === 'tdx' && clock >= '09:30' && live.open > 0 && live.volume > 0 && pc === last
+  const defer = append && (!confirmed || live.suspect || (mode !== 'none' &&
+    (live.date !== data.nextSession || !(pc > 0) || !(last > 0) || !validAnchor)))
   const anchor = append && !defer ? pc : last
   const prices = mode === 'none' ? data.close : mode === 'hfq' || data.kind === 'ofund' ? data.adjusted
     : qfqCloses(data.close, data.adjusted, anchor)

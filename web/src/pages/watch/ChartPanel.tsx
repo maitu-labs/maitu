@@ -16,7 +16,7 @@ import { beijingDate } from '../../tdxView'
 import { mergeTail, recoverTail } from '../../kline/recoverTail'
 import { useBarFeed, useMinuteFeed } from './feeds'
 import {
-  aggregateDaily, applyBarEvent, closeOnlyFlags, dailyBasis, minuteBuffer, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily, withLiveToday, withoutDay,
+  aggregateDaily, applyBarEvent, closeOnlyFlags, dailyBasis, dailyCaption, dailySnapshot, minuteBuffer, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily, withLiveToday, withoutDay,
   type BarEvent, type DailyRow, type LiveBar, type FiveDay,
 } from './liveModel'
 import { PERIODS, isDailyPeriod, isMinutePeriod, noTrade, noTradeNote, priceDigits, type WatchPeriod } from './watchModel'
@@ -261,8 +261,8 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     if (!snap || !(snap.price > 0) || !snap.date || noTrade(snap)) return null
     const lastDate = data.dates[data.dates.length - 1] ?? ''
     if (!(snap.date > lastDate || (snap.date === lastDate && snap.trading))) return null
-    if (barLive && barLive.label === snap.date) return { date: snap.date, o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume), a: snap.amount, pc: snap.preClose, suspect: snap.suspect }
-    return { date: snap.date, o: snap.open, h: snap.high, l: snap.low, c: snap.price, v: snap.volume, a: snap.amount, pc: snap.preClose, suspect: snap.suspect }
+    if (barLive && barLive.label === snap.date) return { ...dailySnapshot(snap), o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume), a: snap.amount }
+    return { ...dailySnapshot(snap), o: snap.open, h: snap.high, l: snap.low, c: snap.price, v: snap.volume, a: snap.amount }
   }, [snap, barLive, data.dates])
   const kline = useMemo<KlineData | null>(() => {
     void chartTheme
@@ -308,7 +308,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
       volume: ohlc ? rows.map((r) => r.v) : null, amount: data.kind !== 'index' && rows.some((r) => r.a != null) ? rows.map((r) => r.a ?? null) : null,
       prevClose: pcs ? rows.map((r) => r.pc ?? null) : null,
       currency: data.kind === 'index' ? undefined : '元', closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
-      title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）`, liveNote: defer ? '日线衔接待确认，暂不拼接实时价' : live && data.kind !== 'index' ? '当前这根实时' : undefined, digits: priceDigits(data.kind),
+      ...dailyCaption(data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）`, defer, !!live && data.kind !== 'index'), digits: priceDigits(data.kind),
       priceLevels: mode !== 'hfq' && levels?.length ? levels : undefined,
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical, period === '1d' ? benchmark : undefined)

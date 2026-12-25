@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
-import { canReplaceDaily, rollDay, type SeenDay } from '../../kline/dailyReload'
+import { refreshDaily, rollDay, type SeenDay } from '../../kline/dailyReload'
 import type { PriceAlert, StockSituations } from '../../api/types'
 import { PriceAlertDialog } from '../../PriceAlerts'
 import { stalledNote } from '../../alertTargetModel'
@@ -33,7 +33,7 @@ import { useBottomPanel } from './BottomTabs'
 import { ChartPanel, type AdjustMode, type Fill } from './ChartPanel'
 import { OrderBook, TickList } from './DepthPanels'
 import { useTickFeed } from './feeds'
-import { acceptsSearchKey, dailyBasis, engineCode, hasDepth, hasRealtime, prevCloseColumn } from './liveModel'
+import { acceptsSearchKey, dailyBasis, dailySnapshot, engineCode, hasDepth, hasRealtime, prevCloseColumn } from './liveModel'
 import { useOtcFunds } from './otcFunds'
 import { QuickOrder, useSimAccount } from './QuickOrder'
 import { QuoteHeader, type HeaderExtra } from './QuoteHeader'
@@ -127,7 +127,7 @@ function useDailySeries(target: Target | null, quoteDay: string) {
     }, (e: Error) => { if (id === req.current) setError(e.message) })
   }, [kind, code, from])
   // 报价换到新的一天：按第一次打开的方式重取（先本地，不全再向行情源取；北交所和部分指数本地不一定有前一天）。
-  // 页面开着过夜时，日 K 才不会缺前一天那根。只在 canReplaceDaily 允许时换，图上已有的历史只多不少。
+  // 页面开着过夜时，日 K 才不会缺前一天那根。同尾日仅更新衔接标记，图上已有的历史只多不少。
   const latest = useRef<SecuritySeries | null>(null)
   useEffect(() => { latest.current = series })
   const seenDay = useRef<SeenDay>({ key: '', day: '' })
@@ -139,13 +139,22 @@ function useDailySeries(target: Target | null, quoteDay: string) {
     const id = req.current
     const askedFirst = more.current.earliest
     const swap = (r: SecuritySeries) => {
-      if (id !== req.current || !canReplaceDaily(latest.current, r, askedFirst)) return
+      if (id !== req.current) return
+      const next = refreshDaily(latest.current, r, askedFirst)
+      if (!next || next === latest.current) return
+      if (next !== r) {
+        setSeries(current => refreshDaily(current, r, askedFirst))
+        return
+      }
       setSeries(r)
       more.current.earliest = r.dates[0]
       if (r.dates[0] < askedFirst) more.current.hasMore = !!r.hasMore
     }
     api.securitySeries(kind, code, { from: askedFirst || from, local: true }).then((r) => {
-      if (r.needsRefresh && id === req.current) return api.securitySeries(kind, code, { from: askedFirst || from }).then(swap)
+      if (r.needsRefresh && id === req.current) {
+        if (r.nextSession && r.dates.at(-1) === latest.current?.dates.at(-1)) swap(r)
+        return api.securitySeries(kind, code, { from: askedFirst || from }).then(swap)
+      }
       swap(r)
     }).catch(() => {}) // 取不到就维持原样
   }, [kind, code, from, quoteDay])
@@ -555,7 +564,7 @@ function CNWatchPage() {
     const today = snap?.date ?? ''
     const vols = data.volume ? (data.dates[n - 1] === today ? data.volume.slice(0, -1) : data.volume) : []
     // v7-W7：52 周区间按前复权收盘（与概况同一口径，除权除息前的高点按今天的价位折算）。
-    const basis = dailyBasis(data, 'qfq', today ? { date: today, pc: snap?.preClose, suspect: snap?.suspect } : null)
+    const basis = dailyBasis(data, 'qfq', snap ? dailySnapshot(snap) : null)
     const r52 = basis.defer ? null : range52(data.kind === 'ofund' ? data.close : basis.prices)
     const prev = data.kind === 'ofund' ? data.close[n - 2] : prevCloseColumn(data.close, data.adjusted)[n - 1]
     return {
@@ -563,7 +572,7 @@ function CNWatchPage() {
       hi52: r52?.hi ?? null, lo52: r52?.lo ?? null,
       pastVols: vols.slice(-5), peTtm: pe.value, peDate: pe.date, lastDate: data.dates[n - 1], totalMv: last(data.totalMv), floatMv: last(data.floatMv),
     }
-  }, [data, snap?.date, snap?.preClose, snap?.suspect])
+  }, [data, snap])
 
   // 自选开关
   const isWatched = sec && watched ? watched.some((it) => it.kind === sec.kind && it.code === sec.code) : null

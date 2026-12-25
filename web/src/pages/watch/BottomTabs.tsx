@@ -23,7 +23,7 @@ import { liveText } from '../../ui/trackRecordModel'
 import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { ReadbarTab } from './tabs/ReadbarTab'
 import type { Fill } from './ChartPanel'
-import { dailyBasis, engineCode } from './liveModel'
+import { dailyBasis, dailySnapshot, engineCode } from './liveModel'
 import { quoteKey, useQuoteSnap } from '../../hooks/quoteStore'
 import { priceDigits, range52, rangePosition } from './watchModel'
 import { activeBottom, bottomTabsFor, maxDrawdown, type BottomKey } from './watchTerminalModel'
@@ -53,7 +53,7 @@ function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; cod
   }
   // v7-W7（v5 盘中补测 P2-4）：涨跌幅、52 周最高最低、区间位置都用前复权收盘（按最后一天折算到今天的价位），同一块里不混口径。
   // 场外基金的累计净值不是乘法复权，照旧整条用累计净值。
-  const basis = dailyBasis(data, 'qfq', snap ? { date: snap.date, pc: snap.preClose, suspect: snap.suspect } : null)
+  const basis = dailyBasis(data, 'qfq', snap ? dailySnapshot(snap) : null)
   const close = sec.kind === 'ofund' ? (data.adjusted.length === data.close.length ? data.adjusted : data.close) : basis.prices
   const last = close.length - 1
   const y1 = retOver(close, 250)

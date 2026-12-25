@@ -176,3 +176,27 @@ test('hashVenueMarketChange：URL 永续不支持退回现货并提示；切到�
   r = hashVenueMarketChange({ venue: 'okx', market: 'spot' }, { hash: '#/crypto?symbol=BTCUSDT&market=perp', symbol: 'BTCUSDT', perpEnabled: false, perpSymbols: [] })
   assert.equal(r.market, 'spot'); assert.ok(r.notice.includes('已退回现货'))
 })
+test('reconnect waits for the latest closed bucket and retries old local tails from the original anchor', async () => {
+  const { recoverClosedTail } = await import('../../kline/recoverTail.ts')
+  const calls = [], waits = []
+  const bars = (...times) => times.map(t => ({ t }))
+  const page = async cursor => {
+    calls.push(cursor)
+    if (calls.length === 1) return { bars: bars(100, 200), more: true, next: 100 }
+    return cursor ? { bars: bars(100, 200, 300), more: false, next: 100 } : { bars: bars(400, 500), more: true, next: 400 }
+  }
+  const result = await recoverClosedTail(200, 100, page, { now: () => 620, wait: async ms => waits.push(ms) })
+  assert.deepEqual(calls, [0, 0, 400])
+  assert.equal(waits.length, 1)
+  assert.equal(result.gap, false)
+  assert.deepEqual(result.bars.map(b => b.t), [100, 200, 300, 400, 500])
+})
+
+test('stale local crypto tail eventually reports a gap even if the anchor is present', async () => {
+  const { recoverClosedTail } = await import('../../kline/recoverTail.ts')
+  let attempts = 0
+  const page = async () => { attempts++; return { bars: [{ t: 100 }, { t: 200 }], more: false, next: 100 } }
+  const result = await recoverClosedTail(200, 100, page, { now: () => 620, wait: async () => {} })
+  assert.ok(attempts > 1 && attempts <= 5)
+  assert.equal(result.gap, true)
+})

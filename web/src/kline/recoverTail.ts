@@ -24,3 +24,21 @@ export function mergeTail<T extends Timed>(current: T[], before: T[], fresh: T[]
   }
   return [...merged.values()].sort((a, b) => a.t - b.t)
 }
+
+/** 慢源可能先给出包含锚点的旧库存。只有最新应收盘的一根也已返回，才算追上。
+ * 等待期间实时推送可以继续，但不能用新活动根替代断线前的锚点。 */
+export async function recoverClosedTail<T extends Timed>(anchor: number, duration: number, page: (cursor: number) => Promise<Page<T>>,
+  { now = Date.now, wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)), signal }:
+  { now?: () => number; wait?: (ms: number) => Promise<void>; signal?: AbortSignal } = {}) {
+  const delays = [2000, 6000, 15000]
+  for (let i = 0; ; i++) {
+    signal?.throwIfAborted()
+    const result = await recoverTail(anchor, page)
+    const expected = (Math.floor(now() / duration) - 1) * duration
+    const bars = result.bars.filter(b => b.t <= expected)
+    const stale = (bars.at(-1)?.t ?? 0) < expected
+    const gap = (result.gap && anchor <= expected) || bars.some((b, j) => j > 0 && b.t > anchor && b.t - bars[j - 1].t > duration)
+    if (!stale || i >= delays.length) return { bars, gap: gap || stale }
+    await wait(delays[i])
+  }
+}

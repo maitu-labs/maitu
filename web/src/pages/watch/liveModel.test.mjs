@@ -300,7 +300,7 @@ test('late snapshot cannot undo newer minutes, new day and new stream reset the 
 test('adjusted live bars and 52-week prices share one ex-rights reference', async () => {
   const { dailyBasis } = await import('./liveModel.ts')
   const data = { kind: 'stock', close: [9, 10], adjusted: [18, 20], dates: ['2026-12-09', '2026-12-10'], nextSession: '2026-12-11' }
-  const live = { date: '2026-12-11', pc: 5 }
+  const live = { date: '2026-12-11', pc: 5, source: 'tencent', time: '2026-12-11 09:31:00' }
   const q = dailyBasis(data, 'qfq', live)
   assert.deepEqual(q.prices, [4.5, 5])
   const h = dailyBasis(data, 'hfq', live)
@@ -400,4 +400,104 @@ test('an older REST frame cannot drop the live minute before the most recent pus
   const push = { ...frame, seq: 5, full: false, points: [{ i: 2, price: 11 }] }
   const result = minuteSnapshot(mergeMinute(prior, push), frame, mergeMinute(null, push))
   assert.deepEqual(result.points.map(p => p.price), [9, 10, 11])
+})
+
+test('legacy REST and SSE share an empty session and still reset when last rolls back', async () => {
+  const { tickSession } = await import('./tickSession.ts')
+  const requests = []
+  let feed
+  const tick = id => ({ last: id, ticks: [{ id }] })
+  const session = tickSession(async since => {
+    requests.push(since)
+    return { available: true, focus: true, ...tick(requests.length === 1 ? 500 : 1) }
+  }, next => { feed = next })
+  await session.load()
+  for (let i = 501; i <= 503; i++) session.push(tick(i))
+  assert.deepEqual(feed.ticks.map(t => t.id), [500, 501, 502, 503])
+  assert.deepEqual(requests, [0])
+  session.push(tick(1))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(feed.ticks.map(t => t.id), [1])
+  assert.deepEqual(requests, [0, 0])
+})
+
+test('a normal limited initial tick window is not an incremental gap', async () => {
+  const { tickSession } = await import('./tickSession.ts')
+  let feed
+  const session = tickSession(async since => ({
+    focus: true, available: true, date: '2026-12-25', generation: 'a',
+    last: since + 500, truncated: true, ticks: [{ id: since + 500 }],
+  }), next => { feed = next })
+  await session.load()
+  assert.equal(feed.gap, false)
+  await session.load()
+  assert.equal(feed.gap, true)
+})
+
+test('closing-day history retains older pages when only nextSession changes overnight', async () => {
+  const { refreshDaily } = await import('../../kline/dailyReload.ts')
+  const { dailyBasis } = await import('./liveModel.ts')
+  const current = { kind: 'stock', dates: ['2025-12-22', '2026-12-24'], adjusted: [9, 10], close: [9, 10] }
+  const next = { ...current, dates: ['2026-12-24'], nextSession: '2026-12-25' }
+  const updated = refreshDaily(current, next, '2026-12-24')
+  assert.equal(updated.nextSession, '2026-12-25')
+  assert.equal(updated.dates, current.dates)
+  assert.equal(updated.close, current.close)
+  const quote = { date: '2026-12-25', time: '2026-12-25 09:32:00', source: 'tencent', pc: 5 }
+  assert.deepEqual(dailyBasis(updated, 'qfq', quote).prices, [4.5, 5])
+  assert.equal(refreshDaily(updated, { ...next, dates: ['2026-12-23'] }, '2026-12-24'), updated)
+})
+
+test('unreliable pre-open receipt dates do not re-anchor historical prices or invent a daily return', async () => {
+  const { dailyBasis } = await import('./liveModel.ts')
+  const data = { kind: 'stock', close: [9.5, 10], adjusted: [19, 20], dates: ['2026-12-23', '2026-12-24'], nextSession: '2026-12-25' }
+  const snapshot = { date: '2026-12-25', time: '2026-12-25 08:56:30', source: 'tdx', pc: 9.5, volume: 900, price: 10 }
+  for (const mode of ['none', 'qfq', 'hfq']) {
+    const result = dailyBasis(data, mode, snapshot)
+    assert.equal(result.defer, true)
+    assert.equal(result.prices.at(-1), mode === 'hfq' ? 20 : 10)
+  }
+  assert.equal(dailyBasis(data, 'qfq', { ...snapshot, source: '' }).defer, true)
+})
+
+test('deferred stitching labels the last historical bar as close, never current price', async () => {
+  const { dailyCaption } = await import('./liveModel.ts')
+  const { hoverRows, hoverBarAt } = await import('../../kline/hoverBar.ts')
+  const data = { dates: ['2026-12-24'], close: [10], open: [9], high: [11], low: [8] }
+  const caption = dailyCaption('日 K', true, true)
+  assert.match(caption.title, /暂不拼接/)
+  const rows = hoverRows(hoverBarAt(data, 0), 2, { live: !!caption.liveNote })
+  assert.match(JSON.stringify(rows), /收盘/)
+  assert.doesNotMatch(JSON.stringify(rows), /现价/)
+  assert.ok(dailyCaption('日 K', false, true).liveNote)
+})
+
+test('legacy temporary tick IDs are discarded before the first focused push', async () => {
+  const { tickSession } = await import('./tickSession.ts')
+  let feed, n = 0
+  const session = tickSession(async () => ++n === 1
+    ? { available: true, focus: false, ticks: [{ id: 200 }] }
+    : { available: true, focus: true, last: 1, ticks: [{ id: 1 }] }, next => { feed = next })
+  await session.load()
+  session.push({ last: 1, ticks: [{ id: 1 }] })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(feed.ticks.map(t => t.id), [1])
+})
+
+test('legacy late response cannot repopulate a window after its cursor rolled back', async () => {
+  const { tickSession } = await import('./tickSession.ts')
+  let feed
+  const pending = []
+  const session = tickSession(since => new Promise(resolve => pending.push({ since, resolve })), next => { feed = next })
+  const tick = id => ({ focus: true, available: true, last: id, ticks: [{ id }] })
+  const first = session.load()
+  pending.shift().resolve(tick(401))
+  await first
+  const late = session.load()
+  session.push(tick(1))
+  pending.shift().resolve(tick(402))
+  await late
+  assert.deepEqual(feed.ticks.map(t => t.id), [1])
+  assert.equal(pending[0].since, 0)
+  pending.shift().resolve(tick(1))
 })
