@@ -36,8 +36,7 @@
 .track-answers dt { color: var(--ink-3); font-size: 13px; }
 .track-answers dd { display: grid; gap: 2px; margin: 2px 0 0; }
 .track-answers dd strong { font-size: 18px; font-weight: 600; line-height: 1.4; }
-.track-answers dd span { color: var(--ink-3); font-size: 12px; }
-.track-answers p { margin: 0; color: var(--ink-2); font-size: 13px; }
+.track-answers dd small { color: var(--ink-3); font-size: 12px; }
 
 /* ---- 策略回测工作台：统一“左参数（可收起）+ 右结果” ---- */
 .bt-workbench {

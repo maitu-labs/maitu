@@ -137,7 +137,7 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
   const benchDD = finite(bt.benchMaxDD) ? Math.abs(bt.benchMaxDD) : null
 
   const checks: VerdictCheck[] = []
-  /** 不满足的理由。结论只写最要紧的一条：rank 越小越要紧。 */
+  /** 不满足的理由。结论只写最要紧的一条（rank 越小越要紧），整句不超过 2 个数字，其余数字在 detail 里。 */
   const gaps: { rank: number; text: string; gap: string }[] = []
   const add = (id: string, label: string, state: VerdictCheck['state'], detail: string, gap?: { rank: number; text: string; gap: string }) => {
     checks.push({ id, label, state, detail })
@@ -148,10 +148,10 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
 
   const lost = bt.cagr <= 0
   if (!finite(oos)) add('earn', '全程和样本外都赚钱', lost ? 'no' : 'missing', `全程 ${pct(bt.cagr)}，缺样本外年化`, lost ? { rank: 4, text: '全程没赚钱', gap: '全程没赚钱' } : { rank: 6, text: '缺样本外的数字', gap: '缺样本外的数字' })
-  else add('earn', '全程和样本外都赚钱', !lost && oos > 0 ? 'ok' : 'no', `全程 ${pct(bt.cagr)}，${since} ${pct(oos)}`, lost ? { rank: 4, text: '全程没赚钱', gap: '全程没赚钱' } : { rank: 4, text: `${since}没赚钱（${pct(oos)}）`, gap: '样本外没赚钱' })
+  else add('earn', '全程和样本外都赚钱', !lost && oos > 0 ? 'ok' : 'no', `全程 ${pct(bt.cagr)}，${since} ${pct(oos)}`, lost ? { rank: 4, text: '全程没赚钱', gap: '全程没赚钱' } : { rank: 4, text: `${since}没赚钱`, gap: '样本外没赚钱' })
 
   if (!finite(oos) || !finite(oosBench)) add('oos', '样本外不输基准', 'missing', '缺样本外的数字', { rank: 6, text: '缺样本外的数字', gap: '缺样本外的数字' })
-  else add('oos', '样本外不输基准', oos >= oosBench ? 'ok' : 'no', `${since}策略 ${pct(oos)}，基准 ${pct(oosBench)}`, { rank: 2, text: `${since}跑输基准 ${points(oos - oosBench)}`, gap: '样本外跑输基准' })
+  else add('oos', '样本外不输基准', oos >= oosBench ? 'ok' : 'no', `${since}策略 ${pct(oos)}，基准 ${pct(oosBench)}`, { rank: 2, text: `${since}跑输基准`, gap: '样本外跑输基准' })
 
   if (dd == null || benchDD == null) add('dd', '最大回撤不比基准大', 'missing', dd == null ? '缺最大回撤' : `策略 ${pct(-dd)}，缺基准的回撤`, { rank: 9, text: '缺基准的回撤，比不了风险', gap: '缺基准的回撤' })
   else add('dd', '最大回撤不比基准大', dd <= benchDD ? 'ok' : 'no', `策略 ${pct(-dd)}，基准 ${pct(-benchDD)}`, { rank: 3, text: `最大回撤大 ${points(dd - benchDD)}`, gap: '回撤比基准大' })
@@ -171,7 +171,7 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
   else {
     const failed = check.status === 'fail'
     const headline = (check.headline ?? '').trim()
-    const why = CHECK_PLAIN[check.items?.find((it) => it.status === check.status)?.id ?? ''] || headline
+    const why = CHECK_PLAIN[check.items?.find((it) => it.status === check.status)?.id ?? '']
     const head = failed ? '体检没通过' : '体检有疑点'
     add('check', '体检全部通过', 'no', headline || head, { rank: failed ? 5 : 8.5, text: why ? `${head}：${why}` : head, gap: head })
   }

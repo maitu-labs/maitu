@@ -11,7 +11,7 @@ import { PageHeader } from '../../ui/PageHeader'
 import { Panel } from '../../ui/Panel'
 import {
   backtestEmptyText, backtestExcessCell, backtestHitCell, backtestSamplesCell, backtestVerdictCell, GROUP_LABEL, headlineText, liveCollectingCell,
-  liveAnswers, liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, pushHint, sessionWithPreset, settledText, shortDate, signalRowLink, sortRows, type LiveAnswer, type SignalCell,
+  liveAnswers, liveExcessCell, liveRecordCell, liveSettled, liveVerdictCell, pushHint, sessionWithPreset, shortDate, signalRowLink, sortRows, type LiveAnswer, type SignalCell,
 } from './trackOverviewModel'
 import { findPreset } from '../../screenerPresets'
 import { SCREENER_INIT, readScreenerSession, writeScreenerSession } from '../../screenerFilters'
@@ -145,8 +145,10 @@ function Answer({ question, answer }: { question: string; answer: LiveAnswer }) 
     <div>
       <dt>{question}</dt>
       <dd>
-        <strong data-evidence={answer.evidence} className={answer.tone === 'warn' ? 'text-[var(--warn)]' : ''}>{answer.text}</strong>
-        <span>{answer.sub}</span>
+        <strong className={answer.tone === 'warn' ? 'text-[var(--warn)]' : ''}>
+          {answer.tip ? <HoverTip tip={<span className="whitespace-pre-line">{answer.tip}</span>} data-evidence={answer.evidence}>{answer.text}</HoverTip> : answer.text}
+        </strong>
+        <small>{answer.sub}</small>
       </dd>
     </div>
   )
@@ -175,7 +177,6 @@ export default function StrategyHome() {
   }, [])
 
   const answers = useMemo(() => (data ? liveAnswers(data) : null), [data])
-  const settled = useMemo(() => (data ? settledText(data) : ''), [data])
 
   return (
     <div className="page">
@@ -201,7 +202,6 @@ export default function StrategyHome() {
             <Answer question="对了几次，错了几次" answer={answers.hit} />
             <Answer question="和一直拿着沪深300 比" answer={answers.money} />
           </dl>
-          {settled && <p>{settled}</p>}
         </section>
       )}
 

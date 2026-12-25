@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   backtestEmptyText, backtestExcessCell, backtestHitCell, backtestSamplesCell, backtestVerdictCell, collectingTip, GROUP_LABEL, headlineText,
-  liveCollectingCell, liveExcessCell, liveRecordCell, liveSettled, liveAnswers, liveVerdictCell, pushHint, settledText, shortDate, sortRows, zeroSignalReason,
+  liveCollectingCell, liveExcessCell, liveRecordCell, liveSettled, liveAnswers, liveVerdictCell, pushHint, shortDate, sortRows, zeroSignalReason,
 } from './trackOverviewModel.ts'
 
 const NOW = new Date('2026-12-19T12:00:00+08:00')
@@ -124,6 +124,7 @@ test('第一屏两问：到期不满 30 次写“样本还少，先看回测”�
   assert.match(few.hit.sub, /有 29 次，满 30 次才下结论/)
   assert.deepEqual([few.money.text, few.money.evidence], ['回测里每年多赚 1.9 个百分点', 'backtest'])
   assert.match(few.money.sub, /不是上线成绩/)
+  assert.deepEqual([few.money.tip, few.hit.tip.slice(0, 3)], ['回测：年化收益差', '上线：'], '每个数字悬停能看到口径')
   assert.match(at(0, { firstDue: '2027-01-08' }).hit.sub, /首批约 2027-01-08 到期/)
 
   const win = at(30, { hitRate: 0.6, avgExcess: 0.004, verdict: 'win' })
@@ -141,12 +142,6 @@ test('第一屏第二问：回测没有、或没和拿着沪深300 比过时写�
   assert.match(withBt({ baseline: '只看估值' }).sub, /回测只和“只看估值”比过/)
   assert.match(withBt({ available: false, avgExcess: null, note: '历史数据补齐后计算' }).sub, /历史数据补齐后计算/)
   assert.equal(liveAnswers(overview({ rows: [] }), NOW), null)
-})
-
-test('其他信号只列上线已经有结论的', () => {
-  const other = (label, verdict) => row({ key: label, kind: 'news', group: 'event', label, live: live({ matured: 31, verdict }) })
-  assert.equal(settledText(overview()), '')
-  assert.equal(settledText(overview({ rows: [row(), other('甲', 'win'), other('乙', 'lose'), other('丙', 'collecting')] })), '其他上线满 30 次的信号，跑赢各自基准：甲；跑输：乙。')
 })
 
 test('排序：按组排列，大盘组保持后端顺序；其余组“上线跑输 → 回测跑输 → 其余”沉底；没有我的策略时不出这一组', () => {

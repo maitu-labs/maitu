@@ -10,6 +10,8 @@ const bt = (patch = {}) => ({
 const check = (patch = {}) => ({ status: 'pass', dataTo: '2026-01-02', items: [], backtest: { benchMaxDD: -0.45 }, ...patch })
 const item = (patch = {}) => ({ kind: 'rule', source: 'builtin', target: { kind: 'index', code: '000300', name: '沪深300' }, backtest: bt(), check: check(), live: null, pending: false, ...patch })
 const level = (patch) => strategyVerdict(item(patch)).level
+/** 一句话里有几个数字；“沪深300”是名字，不算。 */
+const numbers = (text) => (text.replaceAll('沪深300', '').match(/\d+(\.\d+)?/g) ?? []).length
 const state = (v, id) => v.checks.find((c) => c.id === id)?.state
 
 test('每一条都满足才写“可以跟”，理由写年化差和回撤差', () => {
@@ -21,8 +23,8 @@ test('每一条都满足才写“可以跟”，理由写年化差和回撤差',
 
 test('任何一条不满足或缺数据都不能写“可以跟”', () => {
   const cases = {
-    样本外跑输: [{ backtest: bt({ oosCagr: 0.019 }) }, /2021 年以来跑输基准 0\.1 个百分点/],
-    样本外没赚钱: [{ backtest: bt({ oosCagr: 0, oosBenchCagr: -0.05 }) }, /2021 年以来没赚钱（0\.0%）/],
+    样本外跑输: [{ backtest: bt({ oosCagr: 0.019 }) }, /但 2021 年以来跑输基准$/],
+    样本外没赚钱: [{ backtest: bt({ oosCagr: 0, oosBenchCagr: -0.05 }) }, /但 2021 年以来没赚钱$/],
     全程没赚钱: [{ backtest: bt({ cagr: -0.01, benchCagr: -0.03 }) }, /全程没赚钱/],
     回撤更大: [{ backtest: bt({ maxDD: -0.46 }) }, /最大回撤大 1\.0 个百分点/],
     回测太短: [{ backtest: bt({ from: '2021-06-01', split: '2023-01-01' }) }, /回测只有 4\.6 年/],
@@ -30,7 +32,7 @@ test('任何一条不满足或缺数据都不能写“可以跟”', () => {
     调仓太少: [{ backtest: bt({ trades: 9 }) }, /只调仓 9 次，样本太少/],
     缺调仓次数: [{ backtest: bt({ trades: null }) }, /缺调仓次数/],
     体检没通过: [{ check: check({ status: 'fail', items: [{ id: 'trades', status: 'fail' }] }) }, /体检没通过：交易次数太少/],
-    体检有疑点: [{ check: check({ status: 'caution', headline: '某项：某原因' }) }, /体检有疑点：某项：某原因/],
+    体检有疑点: [{ check: check({ status: 'caution', items: [{ id: 'cost', status: 'caution' }] }) }, /体检有疑点：交易成本高一点就跑不赢/],
     没有体检: [{ check: null }, /缺基准的回撤/],
     不做体检: [{ kind: 'thermo', check: { status: 'unsupported', dataTo: '2026-01-02' } }, /缺基准的回撤/],
     缺样本外: [{ backtest: bt({ oosCagr: null, oosBenchCagr: null }) }, /缺样本外的数字/],
@@ -45,6 +47,7 @@ test('任何一条不满足或缺数据都不能写“可以跟”', () => {
     assert.equal(v.level, 'reference', name)
     assert.match(v.text, text, name)
     assert.ok(v.gap, `${name}：要有“差在哪”`)
+    assert.ok(numbers(v.text) <= 2, `${name}：一句结论不超过 2 个数字：${v.text}`)
     assert.ok(v.checks.some((c) => c.state !== 'ok'), name)
   }
 })
@@ -68,6 +71,7 @@ test('跑输基准：少 0.5 个百分点以内且回撤小三分之一以上归
   assert.equal(lag(0.0449, -0.3).level, 'avoid', '多差一点')
   assert.equal(lag(0.045, -0.301).level, 'avoid', '回撤没小到三分之一')
   assert.equal(lag(0.02, -0.05).level, 'avoid', '差太多，回撤再小也不建议')
+  assert.ok(numbers(lag(0.02, -0.05).text) <= 2 && numbers(steady.text) <= 2)
   assert.match(lag(0.02, -0.05).text, /^年化比一直拿着沪深300 低 3\.0 个百分点，最大回撤小 40\.0 个百分点$/)
   assert.equal(level({ backtest: bt({ cagr: -0.001, benchCagr: 0.002, maxDD: -0.1 }) }), 'avoid', '自己都没赚钱不算稳')
   const missing = strategyVerdict(item({ kind: 'thermo', backtest: bt({ cagr: 0.047, benchmark: '沪深300 买入持有' }), check: { status: 'unsupported' } }))
