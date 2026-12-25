@@ -157,7 +157,30 @@ func (p *Process) Manifest() plugin.Manifest { return p.manifest }
 func (p *Process) SetConfig(cfg map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.config = maps.Clone(cfg)
+	p.setConfigLocked(maps.Clone(cfg))
+}
+
+// SetHTTPProxy 只更新宿主下发的代理，不覆盖同时修改的其他设置。下次请求重新握手。
+func (p *Process) SetHTTPProxy(addr string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.config["_http_proxy"] == addr {
+		return
+	}
+	cfg := maps.Clone(p.config)
+	if cfg == nil {
+		cfg = map[string]string{}
+	}
+	if addr == "" {
+		delete(cfg, "_http_proxy")
+	} else {
+		cfg["_http_proxy"] = addr
+	}
+	p.setConfigLocked(cfg)
+}
+
+func (p *Process) setConfigLocked(cfg map[string]string) {
+	p.config = cfg
 	p.resetProtocolState(cfg) // 改了配置（如填了 Key）：清掉“未配置 / 未授权 / 冷却”与协商结果，下次调用重新握手
 	p.infoMu.Lock()
 	for _, worker := range p.workers {

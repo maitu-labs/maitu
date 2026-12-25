@@ -32,6 +32,7 @@ test('search finds settings by title, synonym and description, best match first'
   assert.equal(first('通知阈值'), 'news.notify.thresholds', 'the ⌘K phrase from scenario S19')
   assert.equal(first('密码'), 'security.password')
   assert.equal(first('模拟交易'), 'module.sim', 'module switches are searchable one by one')
+  assert.match(settingText('httpProxy').more, /Yahoo.*Nasdaq.*同花顺.*直连/)
   assert.equal(first('PROXY'), 'httpProxy', 'case-insensitive')
   assert.equal(first('加密 交易所'), 'crypto.primary', 'every word must match')
   assert.ok(searchSettings('用量').some((item) => item.key === 'ai.usage'))

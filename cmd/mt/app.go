@@ -368,6 +368,10 @@ func (a *app) Reload(ctx context.Context) error {
 }
 
 func (a *app) applyRuntime(ctx context.Context, cfg *config.Config) error {
+	// 官方美股插件只通过握手接收代理。更新已挂载进程，避免替换其他组件持有的适配器。
+	if p := ext.Get("market_source/us-market"); p != nil {
+		p.SetHTTPProxy(cfg.HTTPProxy)
+	}
 	// 热重载复用同一个直连 Transport（M：避免每次重载遗留一批无超时的空闲连接）。
 	env := ds.Env{HTTP: &http.Client{Timeout: 60 * time.Second, Transport: directTransport()}, Now: time.Now}
 
