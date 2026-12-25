@@ -79,6 +79,12 @@ func TestMinuteVolumeTimeline(t *testing.T) {
 			{"10:00:03", "校准", 10100, 10200, 10200}, // 10100 + 已收到的 100
 			{"10:00:04", "快照", 10300, 10300, 10300},
 		}},
+		{"跨分钟校准高于前一快照", moutai, []step{
+			{"09:30:58", "快照", 10000, 0, 0},
+			{"09:31:01", "快照", 10300, 300, 300},
+			{"09:31:02", "上分钟校准", 10100, 10300, 200}, // 10300 - 10100
+			{"09:31:03", "快照", 10400, 10400, 300},    // 10400 - 10100
+		}},
 		{"迟到校准不重算下一分钟", moutai, []step{
 			{"09:30:01", "快照", 10000, 0, 0},
 			{"09:30:55", "快照", 10200, 200, 200},
@@ -136,7 +142,7 @@ func TestMinuteVolumeTimeline(t *testing.T) {
 				}
 				s := h.engine.series[k]
 				var total float64
-				for _, p := range s.points {
+				for _, p := range s.minuteEvent(true, nil).Points {
 					total += p.Vol
 				}
 				bar := -1.0
@@ -187,8 +193,113 @@ func TestMinuteDayTrust(t *testing.T) {
 		h.engine.detailOne(t.Context(), moutai)
 		focus, _ := h.engine.MinuteSnapshot(moutai)
 		s := h.engine.series[moutai]
-		if err != nil || len(once.Points) != tc.want || len(focus.Points) != tc.want || once.Date != wantDate || focus.Date != wantDate || (tc.want == 0 && (s.lastVol != 0 || s.calibrated)) {
-			t.Errorf("%s %d 点应取 %s 的 %d 点，REST %s/%d，焦点 %s/%d，基线 %v，错误 %v", tc.at, tc.n, wantDate, tc.want, once.Date, len(once.Points), focus.Date, len(focus.Points), s.lastVol, err)
+		if err != nil || len(once.Points) != tc.want || len(focus.Points) != tc.want || once.Date != wantDate || focus.Date != wantDate || (tc.want == 0 && (s.shares.end[sessionMinutes] != 0 || s.calibrated)) {
+			t.Errorf("%s %d 点应取 %s 的 %d 点，REST %s/%d，焦点 %s/%d，基线 %v，错误 %v", tc.at, tc.n, wantDate, tc.want, once.Date, len(once.Points), focus.Date, len(focus.Points), s.shares.end[sessionMinutes], err)
+		}
+	}
+}
+
+// 快照与两次校准覆盖同一组分钟，穷举 5! 种到达顺序。股量和指数金额应各自收敛。
+func TestMinuteTotalsAllOrders(t *testing.T) {
+	for _, key := range []Key{moutai, shIdx} {
+		t.Run(key.Code, func(t *testing.T) {
+			snapshot := func(at string, v float64) func(*series) {
+				return func(s *series) {
+					s.apply(Quote{Kind: key.Kind, Price: 100, Volume: v, Amount: v * 100}, sh(at))
+				}
+			}
+			events := []func(*series){
+				snapshot("09:30:58", 10000),
+				snapshot("09:31:01", 10300),
+				snapshot("09:32:01", 10600),
+				func(s *series) { s.calibrate([]RawMinute{{Price: 100, Lots: 101}}, sh("09:30:59")) },
+				func(s *series) {
+					s.calibrate([]RawMinute{{Price: 100, Lots: 100}, {Price: 100, Lots: 4}}, sh("09:31:59"))
+				},
+			}
+			order := []int{0, 1, 2, 3, 4}
+			var visit func(int)
+			visit = func(i int) {
+				if i < len(order) {
+					for j := i; j < len(order); j++ {
+						order[i], order[j] = order[j], order[i]
+						visit(i + 1)
+						order[i], order[j] = order[j], order[i]
+					}
+					return
+				}
+				s := newSeries(key, "2026-12-11")
+				for _, j := range order {
+					events[j](s)
+				}
+				points := s.minuteEvent(true, nil).Points
+				if len(points) != 3 {
+					t.Fatalf("%v 分时点 %v", order, points)
+				}
+				// 累计取大为 10100、10400、10600 股。指数分时每股 100 元，K 线只看快照股量。
+				scale, wantK := 1.0, 200.0
+				if key.Kind == KindIndex {
+					scale, wantK = 100, 300
+				}
+				var sum float64
+				for j, want := range []float64{10100, 300, 200} {
+					sum += points[j].Vol
+					if points[j].Vol != want*scale {
+						t.Fatalf("顺序 %v，第 %d 分钟 %v 应为 %v", order, j+1, points[j].Vol, want*scale)
+					}
+				}
+				if sum != 10600*scale || s.bars["1m"].V != wantK {
+					t.Fatalf("顺序 %v，合计 %v，当前 1m 量 %v", order, sum, s.bars["1m"].V)
+				}
+			}
+			visit(0)
+		})
+	}
+}
+
+type minuteReply struct {
+	*fakeDetail
+	clock   *fakeClock
+	receive time.Time
+}
+
+func (d minuteReply) Minute(ctx context.Context, k Key) ([]RawMinute, error) {
+	d.clock.set(d.receive)
+	return d.fakeDetail.Minute(ctx, k)
+}
+
+func TestMinuteLimitAtReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		start       string
+		end         time.Time
+		count, want int
+	}{
+		{"10:00:59", sh("10:01:00"), 32, 32},
+		{"10:00:59", sh("10:01:00"), 33, 0},
+		{"10:00:59", sh("10:01:00").AddDate(0, 0, 3), 31, 0},
+	} {
+		for _, focus := range []bool{true, false} {
+			h := newHarness(t, tc.start)
+			h.detail.minute = make([]RawMinute, tc.count)
+			for i := range h.detail.minute {
+				h.detail.minute[i] = RawMinute{Price: 100, Lots: 1}
+			}
+			h.engine.detail = minuteReply{h.detail, h.clock, tc.end}
+			var ev MinuteEvent
+			if focus {
+				h.engine.SetInterest(nil, []Key{moutai})
+				h.engine.detailOne(t.Context(), moutai)
+				ev, _ = h.engine.MinuteSnapshot(moutai)
+			} else {
+				var err error
+				ev, err = h.engine.MinuteOnce(t.Context(), moutai)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(ev.Points) != tc.want {
+				t.Errorf("焦点 %v，收到于 %v，返回 %d 点，采纳 %d 应为 %d", focus, tc.end, tc.count, len(ev.Points), tc.want)
+			}
 		}
 	}
 }

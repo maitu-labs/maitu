@@ -871,7 +871,7 @@ func TestSeriesVolumeHighWater(t *testing.T) {
 		if key.Kind == KindIndex {
 			want = 1000
 		}
-		if got := s.points[len(s.points)-1].Vol; got != want {
+		if got := s.minutePoint(len(s.points) - 1).Vol; got != want {
 			t.Errorf("%v 分时增量 %v, want %v", key, got, want)
 		}
 	}
@@ -913,7 +913,7 @@ func TestCalibrationCannotImportYesterdayVolume(t *testing.T) {
 	h.clock.set(sh("09:30:04"))
 	h.both(moutai, 101, 200)
 	h.pollFocus()
-	if s.lastVol != 200 || s.points[0].Vol != 100 || s.bars["1m"].V != 100 {
-		t.Fatalf("昨量污染今日高水位或分时: %v %v %+v", s.lastVol, s.points[0], s.bars["1m"])
+	if s.shares.end[sessionMinutes] != 200 || s.minutePoint(0).Vol != 100 || s.bars["1m"].V != 100 {
+		t.Fatalf("昨量污染今日高水位或分时: %v %v %+v", s.shares.end[sessionMinutes], s.points[0], s.bars["1m"])
 	}
 }

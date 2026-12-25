@@ -24,7 +24,7 @@ func TestIndexMinuteVolumeIsAmount(t *testing.T) {
 		raw[i] = RawMinute{Price: 3600, Avg: 3590, Lots: 25000}
 	}
 	s.calibrate(raw, at.Add(5*time.Second))
-	if got := s.points[0].Vol; got != 25000*1e4 {
+	if got := s.minutePoint(0).Vol; got != 25000*1e4 {
 		t.Fatalf("calibrated index point = amount in yuan: %v", got)
 	}
 	if b := s.bars["1m"]; b.V != 3e7 {
@@ -43,8 +43,8 @@ func TestIndexMinuteVolumeIsAmount(t *testing.T) {
 		raw[i] = RawMinute{Price: 1500, Avg: 1500, Lots: 7}
 	}
 	s.calibrate(raw, at.Add(5*time.Second))
-	if s.points[0].Vol != 700 || s.bars["1m"].V != 700 {
-		t.Fatalf("stock calibration: point %v bar %v", s.points[0].Vol, s.bars["1m"].V)
+	if s.minutePoint(0).Vol != 700 || s.bars["1m"].V != 700 {
+		t.Fatalf("stock calibration: point %v bar %v", s.minutePoint(0).Vol, s.bars["1m"].V)
 	}
 }
 
@@ -57,6 +57,14 @@ func TestIndexAmountJumpOnSourceSwitchIsCapped(t *testing.T) {
 	res := s.apply(Quote{Kind: KindIndex, Price: 3601, Volume: 1e10 + 1e6, Amount: 1.2e11 + 5e9}, at.Add(3*time.Second))
 	if len(res.points) != 1 || res.points[0].Vol < 1.1e7 || res.points[0].Vol > 1.3e7 {
 		t.Fatalf("amount jump must be estimated from volume × average: %+v", res.points)
+	}
+	// 校准累计只增加 1200 万元，不能把原始源多报的 49.88 亿元补回当前分钟。
+	raw := make([]RawMinute, 31)
+	raw[29] = RawMinute{Price: 3600, Lots: 12000000}
+	raw[30] = RawMinute{Price: 3601, Lots: 1200}
+	s.calibrate(raw, at.Add(4*time.Second))
+	if got := s.minuteEvent(true, nil).Points; len(got) != 2 || got[1].Vol != 1.2e7 {
+		t.Fatalf("校准后不应出现跳变: %v", got)
 	}
 	// 之后正常增量照常累计（基线已跟上新源）
 	res = s.apply(Quote{Kind: KindIndex, Price: 3602, Volume: 1e10 + 2e6, Amount: 1.2e11 + 5e9 + 1.25e7}, at.Add(6*time.Second))

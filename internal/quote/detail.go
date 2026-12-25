@@ -47,15 +47,19 @@ func minuteWindow(now time.Time, trading bool, q Quote) (time.Time, int) {
 	return now, MinuteIndex(now) + 1
 }
 
-func (e *Engine) readMinutes(ctx context.Context, k Key, limit int) ([]RawMinute, error) {
-	if limit == 0 {
-		return nil, nil
-	}
+// 分时在请求期间可能多出新的一分钟。以收到时刻复核上限，换日的响应留给下一次请求重取。
+func (e *Engine) readMinutes(ctx context.Context, k Key, started, day time.Time) ([]RawMinute, error) {
 	raw, err := e.detail.Minute(ctx, k)
-	if len(raw) > limit {
+	if err != nil {
 		return nil, err
 	}
-	return raw, err
+	received := e.now()
+	q, _ := e.Latest(k)
+	at, limit := minuteWindow(received, e.trading(received), q)
+	if tradingDate(received) != tradingDate(started) || tradingDate(at) != tradingDate(day) || len(raw) > limit {
+		return nil, nil
+	}
+	return raw, nil
 }
 
 // detailOne 处理一只焦点证券，返回距它下一项到期的时间。
@@ -98,7 +102,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 
 	var failed bool
 	if needCalib {
-		raw, err := e.readMinutes(ctx, k, limit)
+		raw, err := e.readMinutes(ctx, k, now, calibAt)
 		if err != nil || len(raw) == 0 {
 			failed = err != nil
 		} else {
@@ -273,13 +277,15 @@ func (e *Engine) MinuteOnce(ctx context.Context, k Key) (MinuteEvent, error) {
 	now := e.now()
 	q, _ := e.Latest(k)
 	at, limit := minuteWindow(now, e.trading(now), q)
-	raw, err := e.readMinutes(ctx, k, limit)
-	if err != nil {
-		return MinuteEvent{}, err
-	}
 	s := newSeries(k, tradingDate(at))
 	s.preClose = q.PreClose
-	s.calibrate(raw, at)
+	if limit > 0 {
+		raw, err := e.readMinutes(ctx, k, now, at)
+		if err != nil {
+			return MinuteEvent{}, err
+		}
+		s.calibrate(raw, at)
+	}
 	return s.minuteEvent(true, nil), nil
 }
 

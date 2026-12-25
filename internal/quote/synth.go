@@ -18,10 +18,9 @@ type series struct {
 	seeded  map[string]bool // 当前这根是否已用通达信分钟 K 补过开高低
 	noTrade map[string]bool // 当前这根确定还没有成交（建出时增量已知为 0）
 
-	lastVol float64 // 当日累计成交量高水位
-	lastAmt float64 // 当日累计成交额高水位（指数分时的量柱是成交额）
-	haveVol bool    // 股量和指数成交额可能先后由不同来源建立基线
-	haveAmt bool
+	shares      minuteTotals // 股量，所有 K 线和个股、基金分时
+	amount      minuteTotals // 指数分时使用成交额
+	indexSource indexAmount
 
 	ticks    []Tick
 	tickNext uint64 // 下一笔逐笔的 ID（从 1 开始）
@@ -50,41 +49,21 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 	if q.PreClose > 0 {
 		s.preClose = q.PreClose
 	}
-	// 慢源回落时不下调基线，否则切回快源会重复计量。换日由引擎新建 series。
-	known := s.haveVol // 分时可能在第一笔快照之前已经提供了股量基线
-	dv, da := 0.0, 0.0
-	if s.haveVol {
-		dv = max(0, q.Volume-s.lastVol)
+	idx := MinuteIndex(at)
+	known := s.shares.calibrated || !s.shares.firstAt.IsZero()
+	s.shares.snapshot(idx, at, q.Volume)
+	if s.key.Kind == KindIndex && q.Amount > 0 {
+		s.amount.snapshot(idx, at, s.indexSource.accept(q))
 	}
-	if s.haveAmt {
-		da = max(0, q.Amount-s.lastAmt)
-		// 换源的那一刻两个源的累计成交额可能差一截（成交量那边按手对齐，差得很小）：
-		// 成交额增量明显超出“成交量增量 × 累计均价”时按后者估，避免指数分时某一分钟的成交额柱突高（下次校准会盖掉）。
-		if s.lastVol > 0 && s.lastAmt > 0 {
-			if est := dv * s.lastAmt / s.lastVol; da > 3*est+1 {
-				da = est
-			}
+	s.touchPoint(idx, at, q)
+	// 迟到的快照也可能修正后一柱的起点，推送受影响的后续分钟。
+	for i := idx; i < len(s.points); i++ {
+		if s.points[i].Price > 0 {
+			res.points = append(res.points, s.minutePoint(i))
 		}
 	}
-	s.lastVol, s.haveVol = max(s.lastVol, q.Volume), true
-	if q.Amount > 0 {
-		s.lastAmt, s.haveAmt = max(s.lastAmt, q.Amount), true
-	}
-	idx := MinuteIndex(at)
-	avg := 0.0
-	if q.Volume > 0 && q.Kind != KindIndex {
-		avg = q.Amount / q.Volume
-	}
-	// 分时点的量：个股、基金为成交量（股）；指数为成交额（元），与通达信指数分时同口径（见 minuteVol）。
-	pv := dv
-	if q.Kind == KindIndex {
-		pv = da
-	}
-	if p := s.touchPoint(idx, at, q.Price, avg, pv); p != nil {
-		res.points = append(res.points, *p)
-	}
 	for _, period := range Periods {
-		if ev, ok := s.applyBar(period, q, at, dv, known); ok {
+		if ev, ok := s.applyBar(period, q, at, known); ok {
 			res.bars = append(res.bars, ev)
 		}
 	}
@@ -92,29 +71,48 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 }
 
 // touchPoint 更新第 idx 分钟的点；中间缺的分钟（例如引擎刚启动、尚未校准）不补，等校准。
-func (s *series) touchPoint(idx int, at time.Time, price, avg, dv float64) *MinutePoint {
+func (s *series) touchPoint(idx int, at time.Time, q Quote) {
 	for len(s.points) <= idx {
 		i := len(s.points)
 		end := minuteEnd(at, i+1)
 		s.points = append(s.points, MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04")})
 	}
 	p := &s.points[idx]
-	p.Price = price
-	if avg > 0 {
-		p.Avg = avg
+	p.Price = q.Price
+	if q.Amount > 0 && s.key.Kind != KindIndex {
+		p.Avg = q.Amount / q.Volume
 	} else if p.Avg == 0 {
-		p.Avg = price
+		p.Avg = q.Price
 	}
-	p.Vol += dv
 	s.minuteSeq++
+}
+
+func (s *series) minuteTotals() *minuteTotals {
+	if s.key.Kind == KindIndex {
+		return &s.amount
+	}
+	return &s.shares
+}
+
+func (s *series) minutePoint(i int) MinutePoint {
+	p := s.points[i]
+	p.Vol = s.minuteTotals().between(i, i+1)
 	return p
 }
 
-func (s *series) applyBar(period string, q Quote, at time.Time, dv float64, known bool) (BarEvent, bool) {
-	ev := BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Synthetic: !s.calibrated, RecvAt: q.RecvAt}
+func (s *series) barVolume(end time.Time, period string) float64 {
 	if period == "1d" {
-		end := BarEnd(at, period)
-		b := &Bar{T: end.Unix(), Label: barLabel(end, period), O: q.Open, H: q.High, L: q.Low, C: q.Price, V: q.Volume}
+		return s.shares.end[sessionMinutes]
+	}
+	return s.shares.between(minuteRange(end, period))
+}
+
+func (s *series) applyBar(period string, q Quote, at time.Time, known bool) (BarEvent, bool) {
+	ev := BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Synthetic: !s.calibrated, RecvAt: q.RecvAt}
+	end := BarEnd(at, period)
+	volume := s.barVolume(end, period)
+	if period == "1d" {
+		b := &Bar{T: end.Unix(), Label: barLabel(end, period), O: q.Open, H: q.High, L: q.Low, C: q.Price, V: volume}
 		if b.O <= 0 {
 			b.O = q.Price
 		}
@@ -129,44 +127,38 @@ func (s *series) applyBar(period string, q Quote, at time.Time, dv float64, know
 		ev.Synthetic = false
 		return ev, true
 	}
-	end := BarEnd(at, period)
 	cur := s.bars[period]
 	if cur == nil || cur.T != end.Unix() {
 		if cur != nil && cur.T < end.Unix() {
 			closed := *cur
 			ev.Closed = &closed
 		} else if cur != nil && cur.T > end.Unix() {
-			return ev, false // 乱序的旧快照
+			// 较早分钟的累计可能抬高了当前柱的起点，价格仍取当前快照。
+			cur.V = s.barVolume(time.Unix(cur.T, 0), period)
+			ev.Bar = *cur
+			return ev, true
 		}
 		// 引擎看到的第一根是从中途开始的，需要用通达信分钟 K 补开高低；之后换出的新根从头看到，不用补。
 		s.seeded[period] = cur != nil
 		cur = &Bar{T: end.Unix(), Label: barLabel(end, period), O: q.Price, H: q.Price, L: q.Price, C: q.Price}
 		s.bars[period] = cur
-		// 分时先到时，新建的股票 K 要包含这一周期已有的量。touchPoint 已经加过本笔。
-		if s.calibrated && s.key.Kind != KindIndex {
-			from, to := minuteRange(end, period)
-			dv = 0
-			for i := from; i < min(to, len(s.points)); i++ {
-				dv += s.points[i].Vol
-			}
-		}
-		s.noTrade[period] = known && dv == 0
+		s.noTrade[period] = known && volume == 0
 	}
 	// 这根还没有成交（例如收盘集合竞价 14:57–15:00 期间建出的 15:00 那根，价格只是停在最后成交价），
 	// 第一笔成交到来时开高低从这笔重新算，与通达信分钟 K 一致（实测 15:00 那根开盘应是集合竞价成交价）。
-	if s.noTrade[period] && dv > 0 {
+	if s.noTrade[period] && volume > 0 {
 		cur.O, cur.H, cur.L = q.Price, q.Price, q.Price
 		s.noTrade[period] = false
 	}
 	cur.C = q.Price
 	cur.H = max(cur.H, q.Price)
 	cur.L = min(cur.L, q.Price)
-	cur.V += dv
+	cur.V = volume
 	ev.Bar = *cur
 	return ev, true
 }
 
-// seedBar 用通达信分钟 K 的同一根补齐开高低量（焦点开始于这根中途时，合成值只从当时开始）。
+// seedBar 用通达信分钟 K 补齐开高低。单根 K 的量不是累计值，不能覆盖分钟边界做差的结果。
 func (s *series) seedBar(period string, b Bar) (BarEvent, bool) {
 	cur := s.bars[period]
 	if cur == nil || cur.T != b.T || s.seeded[period] {
@@ -175,11 +167,7 @@ func (s *series) seedBar(period string, b Bar) (BarEvent, bool) {
 	cur.O = b.O
 	cur.H = max(cur.H, b.H)
 	cur.L = min(cur.L, b.L)
-	cur.V = max(cur.V, b.V)
 	s.seeded[period] = true
-	if b.V > 0 {
-		s.noTrade[period] = false
-	}
 	return BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Bar: *cur, Synthetic: !s.calibrated}, true
 }
 
@@ -195,30 +183,16 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 		return nil
 	}
 	n := min(len(raw), sessionMinutes)
-	points := make([]MinutePoint, n, max(n, len(s.points)))
-	var total float64
-	for i := range n {
+	s.minuteTotals().calibrate(s.key, raw[:n])
+	for i, p := range raw[:n] {
 		end := minuteEnd(at, i+1)
-		points[i] = MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04"), Price: raw[i].Price, Avg: raw[i].Avg, Vol: minuteVol(s.key, raw[i].Lots)}
-		total += points[i].Vol
-	}
-	// 保留请求期间合成的后续分钟。落后的校准只能补齐已覆盖的部分，不能抹掉快照已到的增量。
-	if len(s.points) > n {
-		points = append(points, s.points[n:]...)
-		for _, p := range points[n:] {
-			total += p.Vol
+		point := MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04"), Price: p.Price, Avg: p.Avg}
+		if i < len(s.points) {
+			s.points[i] = point
+		} else {
+			s.points = append(s.points, point)
 		}
 	}
-	if !beforeAuctionMatch(at) {
-		base, known := &s.lastVol, &s.haveVol
-		if s.key.Kind == KindIndex {
-			base, known = &s.lastAmt, &s.haveAmt
-		}
-		// total 已包括保留的后续分钟，只补校准末分钟尚未反映的差额。
-		points[n-1].Vol += max(0, *base-total)
-		*base, *known = max(*base, total), true
-	}
-	s.points = points
 	s.calibrated, s.calibAt = true, at
 	s.minuteSeq++
 	var out []BarEvent
@@ -231,19 +205,16 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 		if from >= len(s.points) {
 			continue
 		}
-		vol := 0.0
 		for i := from; i < min(to, len(s.points)); i++ {
 			p := s.points[i]
-			vol += p.Vol
 			if p.Price > 0 {
 				cur.H = max(cur.H, p.Price)
 				cur.L = min(cur.L, p.Price)
 			}
 		}
-		// 指数分时点的量是成交额，不能拿来校准分钟 K 的成交量（指数分钟 K 的量仍按快照累计的成交量）。
-		// 已知局限：一根分钟 K 走到一半才开始看这只指数时，这一根的量只从开始看的那笔快照累计，偏小；换到下一根就正常。
-		if s.key.Kind != KindIndex {
-			cur.V = vol
+		cur.V = s.shares.between(from, to)
+		if cur.V > 0 {
+			s.noTrade[period] = false
 		}
 		out = append(out, BarEvent{Kind: s.key.Kind, Code: s.key.Code, Period: period, Bar: *cur})
 	}
@@ -255,9 +226,9 @@ func (s *series) minuteEvent(full bool, points []MinutePoint) MinuteEvent {
 	if full {
 		// 引擎中途开始合成、尚未校准时，前面的分钟只是占位（价格为 0），全量里不带，等校准补齐。
 		points = make([]MinutePoint, 0, len(s.points))
-		for _, p := range s.points {
+		for i, p := range s.points {
 			if p.Price > 0 {
-				points = append(points, p)
+				points = append(points, s.minutePoint(i))
 			}
 		}
 	}
