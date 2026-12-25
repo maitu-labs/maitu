@@ -113,6 +113,18 @@ func TestLoadScreenerWaiterHonorsContextWhileBuilding(t *testing.T) {
 	}
 }
 
+// sharedLoad 在注册 singleflight 后才读取等待方的 Done，此时已捕获缓存代际。
+type screenerWaitContext struct {
+	context.Context
+	once  sync.Once
+	ready chan struct{}
+}
+
+func (c *screenerWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.ready) })
+	return c.Context.Done()
+}
+
 func TestLoadScreenerInvalidationDropsInFlightResult(t *testing.T) {
 	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "s.db"), store.Open)
 	if err != nil {
@@ -132,13 +144,24 @@ func TestLoadScreenerInvalidationDropsInFlightResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
-	wg.Go(func() { _, _, _, _ = s.loadScreener(ctx, false) })
-	time.Sleep(100 * time.Millisecond)
+	waiter := &screenerWaitContext{Context: ctx, ready: make(chan struct{})}
+	var rows []store.ScreenerRow
+	wg.Go(func() { rows, _, _, err = s.loadScreener(waiter, false) })
+	select {
+	case <-waiter.ready:
+	case <-time.After(5 * time.Second):
+		unlock()
+		wg.Wait()
+		t.Fatal("选股构建未进入等待阶段")
+	}
 	s.screenerCache.mu.Lock()
 	s.screenerCache.gen++ // 等价于 invalidateScreenerCache 的代际推进（不触碰写锁）
 	s.screenerCache.mu.Unlock()
 	unlock()
 	wg.Wait()
+	if err != nil || len(rows) != 1 || rows[0].Code != "600000" {
+		t.Fatalf("旧代际构建应成功返回指定证券，rows=%v err=%v", rows, err)
+	}
 	s.screenerCache.mu.Lock()
 	cached := len(s.screenerCache.rows)
 	s.screenerCache.mu.Unlock()

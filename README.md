@@ -55,7 +55,7 @@ sleep 5; sudo cat data/setup-token
 ```bash
 (
   set -eu
-  version=v1.0.1
+  version=v1.0.2
   archive="mt_${version}_linux_amd64.tar.gz"
   repo=maitu-labs/maitu
   sha=$(gh api "repos/$repo/commits/$version" --jq .sha)
@@ -86,7 +86,8 @@ sleep 5; sudo cat data/setup-token
 | 看日志 | `docker compose logs --tail 20 mt`，持续看加 `-f` |
 | 自检 | `docker compose exec mt /usr/local/bin/mt healthcheck` |
 | 升级 | 先 `docker compose stop` 并备份 `data`，再 `docker compose pull && docker compose up -d` |
-| 忘了登录口令、恢复备份 | 步骤相同，只把其中的 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
+| 忘了登录口令 | 步骤相同，只把其中的 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
+| 恢复备份 | 按[部署说明第 3 节](docs/deploy.md#3-数据备份)操作 |
 | 换端口 | 把 `docker-compose.yml` 里的 `127.0.0.1:8080:8080` 改成 `127.0.0.1:8090:8080`，再 `docker compose up -d` |
 
 </details>
@@ -158,11 +159,13 @@ sleep 5; sudo cat data/setup-token
 数据结构升级前，程序会自动备份个人数据（自选、策略、模拟盘、设置等），保留最近两份。[找回个人数据](docs/deploy.md#找回升级前的个人数据)时要用空目录。**想保留行情或退回旧版本，仍须先停机备份整个目录。** 在快速开始建的 `maitu` 目录里：
 
 ```bash
-docker pull ghcr.io/maitu-labs/maitu:latest && docker stop maitu
-sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"  # 需要完整备份时执行
-docker rm maitu
+docker pull ghcr.io/maitu-labs/maitu:latest && docker stop maitu &&
+sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)" &&  # 需要完整备份时执行
+docker rm maitu &&
 docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
 ```
+
+用 DuckDB 版的，把两处 `latest` 换成 `latest-duckdb`，否则会切错引擎。改过端口、挂载、环境变量的，最后一行换成自己当初的命令。中途报错会停住，数据还在 `data` 里；旧容器还没删的，运行 `docker start maitu` 就能恢复。
 
 备份里有你的 AI 密钥和机器人地址，转存前先加密。恢复整个目录和退回旧版本见[部署说明](docs/deploy.md#3-数据备份)。
 

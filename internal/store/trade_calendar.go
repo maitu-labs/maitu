@@ -62,7 +62,17 @@ func IsBuiltInClosure(date string) bool {
 	return ok
 }
 
+// IsTradingDay 在日历缺失时会保存内置推算结果。只读调用方用 IsTradingDayReadOnly。
 func (s *Store) IsTradingDay(ctx context.Context, date string) (bool, error) {
+	return s.isTradingDay(ctx, date, true)
+}
+
+// IsTradingDayReadOnly 优先采用已有日历，缺失时只推算，不补写 trade_calendar。
+func (s *Store) IsTradingDayReadOnly(ctx context.Context, date string) (bool, error) {
+	return s.isTradingDay(ctx, date, false)
+}
+
+func (s *Store) isTradingDay(ctx context.Context, date string, persist bool) (bool, error) {
 	var open int
 	err := s.readDB.QueryRowContext(ctx, `SELECT is_open FROM trade_calendar WHERE trade_date=?`, date).Scan(&open)
 	if err == nil {
@@ -76,6 +86,9 @@ func (s *Store) IsTradingDay(ctx context.Context, date string) (bool, error) {
 		return false, parseErr
 	}
 	isOpen := TradingCalendar(nil).Open(day)
+	if !persist {
+		return isOpen, nil
+	}
 	_, err = s.db.ExecContext(ctx, `INSERT OR IGNORE INTO trade_calendar(trade_date,is_open,source,updated_at) VALUES(?,?,?,?)`, date, boolInt(isOpen), "builtin", time.Now().UTC().Format(time.RFC3339))
 	return isOpen, err
 }

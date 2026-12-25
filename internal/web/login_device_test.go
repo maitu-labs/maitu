@@ -181,7 +181,33 @@ func TestLoginDuringDistributedAttack(t *testing.T) {
 	attack(h, 10) // 进入放慢
 	var checks atomic.Int64
 	check := s.checkPassword
-	s.checkPassword = func(hash, pw []byte) error { checks.Add(1); return check(hash, pw) }
+	// 占住公共校验名额，已知设备必须能在释放前用独立名额登录。
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	s.checkPassword = func(hash, pw []byte) error {
+		checks.Add(1)
+		if string(pw) == "wrong-password" {
+			<-release
+		}
+		return check(hash, pw)
+	}
+	ready := make(chan struct{})
+	signal := sync.OnceFunc(func() { close(ready) })
+	s.loginGate.mu.Lock()
+	pace := s.loginGate.pace
+	s.loginGate.pace = func() (int, time.Duration) {
+		// dispatch 在持有 gate.mu 时调用，已经记下了本次入队。
+		if s.loginGate.waiting >= gateMaxWaiting/2 {
+			signal()
+		}
+		return pace()
+	}
+	s.loginGate.mu.Unlock()
+	timeout := func(phase string) {
+		t.Helper()
+		live, waiting, running, turns := gateState(s.loginGate)
+		t.Fatalf("%s timeout: live=%d waiting=%d running=%d turns=%d checks=%d", phase, live, waiting, running, turns, checks.Load())
+	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
@@ -196,12 +222,11 @@ func TestLoginDuringDistributedAttack(t *testing.T) {
 			}
 		})
 	}
-	defer func() { cancel(); wg.Wait() }()
-	for {
-		if _, waiting, _, _ := gateState(s.loginGate); waiting >= gateMaxWaiting/2 {
-			break
-		}
-		time.Sleep(time.Millisecond)
+	defer func() { cancel(); unblock(); wg.Wait() }()
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		timeout("queue")
 	}
 	before := checks.Load()
 	if w := deviceLogin(h, "203.0.113.61", rightLogin, device); w.Code != http.StatusOK {
@@ -211,7 +236,12 @@ func TestLoginDuringDistributedAttack(t *testing.T) {
 		t.Fatalf("known device waited behind %d checks", n)
 	}
 	before = checks.Load()
+	unblock()
+	deadline := time.Now().Add(5 * time.Second)
 	for try := 1; ; try++ {
+		if time.Now().After(deadline) {
+			timeout("new device")
+		}
 		w := loginFrom(h, "203.0.113.62", rightLogin)
 		if w.Code == http.StatusOK {
 			break

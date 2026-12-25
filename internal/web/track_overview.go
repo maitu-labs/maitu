@@ -22,7 +22,7 @@ import (
 // v6-W3 信号表现（方案 4.6、6.4）：“策略 · 信号表现”页的总表，每类信号一行，回测和上线分成两段、各写各的结论：
 //
 //	backtest { available, from, to, unit, n, hitRate, avgExcess, maxDD, baseline, approx, verdict: win|lose|none }
-//	live     { since, recorded, matured, minSamples, firstDue, hitRate, avgExcess, maxDD, observed, verdict: collecting|win|lose|none }
+//	live     { since, recorded, matured, minSamples, firstDue, hitN, hits, hitRate, avgExcess, maxDD, observed, verdict: collecting|win|lose|none }
 //
 // 不再合成分档。v5 的旧字段 tier、tierReason、counts（以及 liveCount、since、sufficient、verdict）保留了一个版本，
 // v6-W7 全局搜索确认没有页面、AI 工具和推送再读它们后删除。
@@ -58,7 +58,7 @@ type trackOverviewBacktest struct {
 	Note      string   `json:"note,omitempty"` // 没有回测时的白话原因
 }
 
-// trackOverviewLive 是一行的上线段。到期样本不足 minSamples 时比率为 nil，只给记录数与到期数。
+// trackOverviewLive 是一行的上线段。到期样本不足 minSamples 时比率为 nil，只给次数。
 type trackOverviewLive struct {
 	Estimated  int      `json:"estimated,omitempty"`
 	Since      string   `json:"since,omitempty"` // 计入样本的最早一条记录的交易日
@@ -66,6 +66,8 @@ type trackOverviewLive struct {
 	Matured    int      `json:"matured"`         // 已满前瞻期并评估
 	MinSamples int      `json:"minSamples"`
 	FirstDue   string   `json:"firstDue,omitempty"` // 最早一条记录的预计到期日（未来日历按工作日估算，界面写“约”）
+	HitN       int      `json:"hitN"`
+	Hits       int      `json:"hits"`
 	HitRate    *float64 `json:"hitRate"`
 	AvgExcess  *float64 `json:"avgExcess"` // 平均超额；没有超额的信号（择时）是方向化平均收益，见 excessOf
 	MaxDD      *float64 `json:"maxDD"`
@@ -286,7 +288,7 @@ func (s *Server) fillTrackLive(ctx context.Context, cal *job.TrackCalendar, row 
 func liveOverviewStats(live job.TrackLive, sufficient bool, horizon int, kind string) trackOverviewLive {
 	h := strconv.Itoa(horizon)
 	out := trackOverviewLive{Estimated: live.Estimated, Since: live.Since, Recorded: live.Count, Matured: live.N, MinSamples: job.TrackMinSamples,
-		Observed: live.Observed, Verdict: job.TrackLiveVerdict(live),
+		HitN: live.HitN, Hits: live.Hits, Observed: live.Observed, Verdict: job.TrackLiveVerdict(live),
 		HitOf: "满 " + h + " 个交易日后方向对了的比例", MaxDDOf: "持有 " + h + " 个交易日内的最大回撤（平均）"}
 	switch kind {
 	case store.SignalPosition:

@@ -50,9 +50,9 @@ func (s *Store) SignalStatsFiltered(ctx context.Context, kind, subject, version 
 		return st, nil
 	}
 	var avgRet, avgExcess, hitRate, maxDD sql.NullFloat64
-	err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), AVG(o.ret), AVG(o.excess), AVG(o.hit), COUNT(o.hit), AVG(o.max_dd), COUNT(CASE WHEN o.equal_estimate=1 THEN 1 END)
+	err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), AVG(o.ret), AVG(o.excess), AVG(o.hit), COUNT(o.hit), COUNT(CASE WHEN o.hit=1 THEN 1 END), AVG(o.max_dd), COUNT(CASE WHEN o.equal_estimate=1 THEN 1 END)
 		FROM signal_outcome o JOIN signal_log s ON s.id=o.signal_id WHERE o.horizon=? AND `+currentOutcome+` AND `+where,
-		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &hitRate, &st.HitN, &maxDD, &st.Estimated)
+		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &hitRate, &st.HitN, &st.Hits, &maxDD, &st.Estimated)
 	if err != nil {
 		return st, err
 	}

@@ -278,6 +278,7 @@ type SignalStats struct {
 	AvgExcess *float64 // 平均超额（只统计有超额的信号）
 	HitRate   *float64 // 方向命中率（只统计有方向的信号）
 	HitN      int      // 参与命中率统计的次数
+	Hits      int      // 其中方向命中的次数
 	MaxDD     *float64 // 平均期间最大回撤
 }
 
