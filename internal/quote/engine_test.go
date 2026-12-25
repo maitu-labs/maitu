@@ -3,6 +3,7 @@ package quote
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -998,4 +999,51 @@ func TestTDXShortBudgetDoesNotStick(t *testing.T) {
 	if len(timeouts) != 1 || timeouts[0] != s.timeout {
 		t.Errorf("reused client initialized with %v", timeouts)
 	}
+}
+
+type slowListSource struct{ *fakeSource }
+
+func (s *slowListSource) Quotes(ctx context.Context, lane Lane, keys []Key) (map[Key]Quote, error) {
+	time.Sleep(2 * time.Second)
+	return s.fakeSource.Quotes(ctx, lane, keys)
+}
+
+func TestSlowSingleSourceRotatesAllowedBatches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, "10:00:00")
+		e := h.engine
+		e.sel = newSelector([]Source{&slowListSource{h.tdx}})
+		keys := make([]Key, 160)
+		for i := range keys {
+			keys[i] = Key{KindStock, fmt.Sprintf("%06d", i+1)}
+		}
+		e.SetInterest(keys, nil)
+		for range 5 {
+			e.sel.health["tdx"].record(h.clock.now(), 2*time.Second, nil)
+		}
+		for round := 1; round <= 4; round++ {
+			for _, k := range keys {
+				h.tdx.set(k, 100+float64(round), 100)
+			}
+			h.clock.set(h.clock.now().Add(downFor - time.Second))
+			h.pollList()
+			if h.tdx.calls != round-1 {
+				t.Fatalf("冷却未到就探测，轮次 %d 请求 %d", round, h.tdx.calls)
+			}
+			h.clock.set(h.clock.now().Add(time.Second))
+			if wait := h.pollList(); wait < e.cfg.ListEvery {
+				t.Fatalf("轮询间隔缩短 %v", wait)
+			}
+			if h.tdx.calls != round {
+				t.Fatalf("每次恢复只应探测一批，轮次 %d 请求 %d", round, h.tdx.calls)
+			}
+			if round%2 == 0 {
+				for _, k := range keys {
+					if got := e.last[k].Price; got < 100+float64(round-1) {
+						t.Fatalf("轮次 %d，%v 未轮到，价格 %v", round, k, got)
+					}
+				}
+			}
+		}
+	})
 }
