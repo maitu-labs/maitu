@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -462,10 +463,10 @@ func TestFinFilesInterruptedDownloadIsNotAFailure(t *testing.T) {
 	r, st, src := newValuationRunner(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	src.waitCtx = map[string]bool{"gpcw20231231.zip": true} // 这一个一直没下完
-	var once sync.Once
-	src.onDownload = func(f ds.FinFile) {
-		if f.Name == "gpcw20231231.zip" {
-			once.Do(cancel)
+	var started atomic.Int32
+	src.onDownload = func(ds.FinFile) {
+		if started.Add(1) == 3 { // 三个都开始了再打断：否则第三个可能还没派出去
+			cancel()
 		}
 	}
 	var res valuationResult
@@ -545,9 +546,9 @@ func TestInitValuationStalledSliceBacksOff(t *testing.T) {
 	}
 }
 
-// #280 复审：财报文件服务器拒绝之后的冷却期内不发请求，这段时间不能按 1、5、15 分钟去重试并各记一次失败。
-// 估值阶段记成“到冷却结束再试”，不计次数。
-func TestInitValuationWaitsOutCooldownWithoutUsingAttempts(t *testing.T) {
+// valuationOnlyInit 建一个只剩估值阶段要做的初始化（其余阶段标成跳过）。
+func valuationOnlyInit(t *testing.T) (*Initializer, *Runner, *store.Store, *valSource, *time.Time) {
+	t.Helper()
 	r, st, src := newValuationRunner(t)
 	if err := st.UpsertStockList(t.Context(), []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}}, r.now()); err != nil {
 		t.Fatal(err)
@@ -567,27 +568,124 @@ func TestInitValuationWaitsOutCooldownWithoutUsingAttempts(t *testing.T) {
 		}
 	}
 	in.mu.Unlock()
+	return in, r, st, src, &now
+}
+
+// #280 复审：被拒绝的那一次算一次失败；之后还在冷却期、一个请求也没发的推进不计次数，等到冷却结束再试。
+func TestInitValuationCooldownCountsOnlyRealRefusals(t *testing.T) {
+	in, _, _, src, now := valuationOnlyInit(t)
+	start := *now
 	src.httpErr = map[string]int{"gpcw20230930.zip": 403, "gpcw20231231.zip": 403, "gpcw20240930.zip": 403}
 	in.step(t.Context())
 	phase := phaseState(in.Status(t.Context()), "valuation")
-	want := now.Add(finBlockCooldown).UTC().Format(time.RFC3339)
-	if phase.State != PhasePartial || phase.Attempts != 0 || phase.RetryAt != want || !strings.Contains(phase.Detail, "拒绝了请求（HTTP 403）") {
-		t.Fatalf("被拒绝后应等到冷却结束、不计次数：%+v（应在 %s 再试）", phase, want)
+	if phase.State != PhasePartial || phase.Attempts != 1 || !strings.Contains(phase.Detail, "拒绝了请求（HTTP 403）") {
+		t.Fatalf("真被拒绝的一次要计次：%+v", phase)
 	}
-	// 冷却期内再推进：不到时间不启动，次数仍是 0
+	// 冷却期内到了退避时间：不发请求，不计次数，下次重试时间改成冷却结束
 	downloads := len(src.downloads)
-	now = now.Add(10 * time.Minute)
+	*now = start.Add(2 * time.Minute)
 	in.step(t.Context())
-	if phase := phaseState(in.Status(t.Context()), "valuation"); phase.Attempts != 0 || len(src.downloads) != downloads {
-		t.Fatalf("冷却期内不该再请求：%+v，下载 %d → %d", phase, downloads, len(src.downloads))
+	phase = phaseState(in.Status(t.Context()), "valuation")
+	if want := start.Add(finBlockCooldown).UTC().Format(time.RFC3339); phase.Attempts != 1 || phase.RetryAt != want || len(src.downloads) != downloads {
+		t.Fatalf("冷却期内：%+v（应在 %s 再试），下载 %d → %d", phase, want, downloads, len(src.downloads))
 	}
 	// 冷却结束：照常做完
-	now = now.Add(finBlockCooldown)
+	*now = start.Add(finBlockCooldown + time.Minute)
 	src.mu.Lock()
 	src.httpErr = nil
 	src.mu.Unlock()
 	in.step(t.Context())
 	if phase := phaseState(in.Status(t.Context()), "valuation"); phase.State != PhaseDone {
 		t.Fatalf("冷却之后：%+v", phase)
+	}
+}
+
+// #280 复审：服务器一直拒绝时，连续被拒到上限就停下、写明原因，初始化照常结束；不能每半小时试一次、永远不完。
+func TestInitValuationStopsAfterRepeatedRefusals(t *testing.T) {
+	in, _, _, src, now := valuationOnlyInit(t)
+	src.httpErr = map[string]int{"gpcw20230930.zip": 429, "gpcw20231231.zip": 429, "gpcw20240930.zip": 429}
+	real := 0
+	for range 200 {
+		before := len(src.downloads)
+		in.step(t.Context())
+		if len(src.downloads) > before {
+			real++
+		}
+		st := in.Status(t.Context())
+		if st.State == InitDone {
+			break
+		}
+		*now = now.Add(5 * time.Minute)
+	}
+	st := in.Status(t.Context())
+	phase := phaseState(st, "valuation")
+	if st.State != InitDone || phase.State != PhaseFailed || !strings.Contains(phase.Detail, "拒绝了请求（HTTP 429）") {
+		t.Fatalf("连续被拒后应停下并写明原因、初始化结束：%s %+v", st.State, phase)
+	}
+	if real != initMaxAttempts {
+		t.Fatalf("真正发出请求的轮数 %d，应为 %d（每个冷却期一次）", real, initMaxAttempts)
+	}
+}
+
+// #280 复审：清单被拒绝也要冷却，并且不能拿不齐的财报做首次估值。
+func TestFinFileListRefusedCoolsDownAndBlocksFirstCompute(t *testing.T) {
+	ctx := t.Context()
+	r, st, src := newValuationRunner(t)
+	now := r.now()
+	r.now = func() time.Time { return now }
+	// 上一片只下好了三个里的一个
+	if err := st.SaveFinFile(ctx, ds.FinFile{Name: "gpcw20230930.zip", Period: "2023-09-30", Hash: finParseVersion + "a"}, src.reports["gpcw20230930.zip"], now); err != nil {
+		t.Fatal(err)
+	}
+	src.listErr = fmt.Errorf("tdxfin 文件清单：%w", &ds.HTTPError{Status: 403})
+	status, err := r.RunValuation(ctx, false)
+	if err != nil || status.State != "partial" || !jobLogContains(status, "财报文件清单：服务器拒绝了请求（HTTP 403）") {
+		t.Fatalf("清单被拒：%+v %v", status, err)
+	}
+	if ext, _ := st.StockExt(ctx, "600519"); slices.ContainsFunc(ext, func(e ds.StockExt) bool { return e.TotalMV != nil }) {
+		t.Fatalf("财报只有三分之一时不该做首次估值：%+v", ext)
+	}
+	if until, _ := r.finBlocked(); !until.Equal(now.Add(finBlockCooldown)) {
+		t.Fatalf("清单被拒也要冷却：%v", until)
+	}
+	// 清单只是暂时取不到（不是被拒）、本地财报又没下齐过：同样不做首次估值
+	now = now.Add(finBlockCooldown + time.Minute)
+	src.listErr = errors.New("timeout")
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "partial" {
+		t.Fatalf("清单超时：%+v %v", status, err)
+	}
+	if ext, _ := st.StockExt(ctx, "600519"); slices.ContainsFunc(ext, func(e ds.StockExt) bool { return e.TotalMV != nil }) {
+		t.Fatalf("财报没下齐过、清单又取不到时不该做首次估值：%+v", ext)
+	}
+	// 清单恢复，下齐并算完；之后清单再取不到，沿用本地财报照常算新的一天
+	src.listErr = nil
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
+		t.Fatalf("恢复之后：%+v %v", status, err)
+	}
+	src.listErr = errors.New("timeout")
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600519": {{Date: "2024-11-04", Close: 13, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {{Date: "2024-11-04", Open: 13, High: 13, Low: 13, Volume: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RunValuation(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if ext, _ := st.StockExt(ctx, "600519"); len(ext) != 4 || ext[3].TotalMV == nil {
+		t.Fatalf("下齐过之后清单取不到，新的一天照常算：%+v", ext)
+	}
+}
+
+// #280 复审：主动让路（一键修复要任务槽）提前结束的一片不算“没有进展”。
+func TestInitValuationYieldIsNotAStall(t *testing.T) {
+	_, r, _, src, _ := valuationOnlyInit(t)
+	src.waitCtx = map[string]bool{"gpcw20230930.zip": true, "gpcw20231231.zip": true, "gpcw20240930.zip": true}
+	yield := make(chan struct{}, 1)
+	var once sync.Once
+	src.onDownload = func(ds.FinFile) { once.Do(func() { yield <- struct{}{} }) }
+	res := r.initValuation(t.Context(), time.Minute, yield)
+	if !res.more || res.state != "done" {
+		t.Fatalf("让路的一片应是“稍后继续”：%+v", res)
 	}
 }

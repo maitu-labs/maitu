@@ -881,6 +881,7 @@ func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <
 	before, _ := r.store.ValuationTargets(ctx, ValuationFrom)
 	sliceCtx, cancel := context.WithTimeout(ctx, slice)
 	defer cancel()
+	var yielded atomic.Bool
 	if yield != nil {
 		stop := make(chan struct{})
 		defer close(stop)
@@ -888,6 +889,7 @@ func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <
 			select {
 			case <-yield:
 				r.logf("个股估值：让出任务槽给一键修复，本片提前结束，稍后继续")
+				yielded.Store(true)
 				cancel()
 			case <-stop:
 			case <-sliceCtx.Done():
@@ -897,17 +899,26 @@ func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <
 	r.update(func(s *Status) { s.Phase = "valuation" })
 	res, err := r.syncValuation(sliceCtx, ctx, valuationOpts{})
 	after, _ := r.store.ValuationTargets(ctx, ValuationFrom)
-	progress := valuedCount(after) > valuedCount(before) || res.files > 0 || res.shares > 0
+	// 有进展：新算出估值的股票、下好的财报文件、补到的股本，或者写入了估值行（只续算老股票时前三个都不变）。
+	progress := valuedCount(after) > valuedCount(before) || res.files > 0 || res.shares > 0 || res.rows > 0
 	detail := fmt.Sprintf("已有估值 %d / %d 只；%s", valuedCount(after), len(after), res.summary())
 	r.noteDomainResult(ctx, HealthDomainValuation, err)
-	if until, why := r.finBlocked(); err == nil && r.now().Before(until) {
+	until, why := r.finBlocked()
+	switch {
+	case err == nil && res.finCooling && r.now().Before(until):
+		// 还在冷却期、这次一个请求也没发：到冷却结束再试，不算一次失败（否则按 1、5、15 分钟去试，白白用掉次数）。
 		return phaseResult{state: "partial", progress: progress, retryAt: until,
 			detail: fmt.Sprintf("财报文件服务器%s，%s 之后再试；%s", why, until.In(ds.Shanghai).Format("15:04"), detail)}
+	case err == nil && res.finRefused:
+		// 这次真的被拒绝了：算一次失败。连续被拒到上限（initMaxAttempts 次，每次隔一个冷却期）就停下，
+		// 后面的阶段照常进行；不设上限的话初始化会每半小时试一次、永远结束不了。
+		return phaseResult{state: "partial", progress: progress,
+			detail: fmt.Sprintf("财报文件服务器%s，%s 之后再试，连续 %d 次被拒后停止；%s", why, until.In(ds.Shanghai).Format("15:04"), initMaxAttempts, detail)}
 	}
 	switch {
 	case err == nil && res.complete:
 		return phaseResult{state: "done", detail: "个股估值已完成，" + detail, progress: progress}
-	case ctx.Err() == nil && sliceCtx.Err() != nil && progress: // 到时，或让路给一键修复
+	case ctx.Err() == nil && sliceCtx.Err() != nil && (progress || yielded.Load()): // 到时，或让路给一键修复（让路不算没有进展）
 		return phaseResult{state: "done", detail: "本片结束，" + detail + "，稍后继续", more: true, progress: progress}
 	case ctx.Err() == nil && sliceCtx.Err() != nil:
 		// 整片没有进展（财报文件一个也没下完）：不算“稍后继续”。那样不累计次数，会每 15 秒从头再来一遍、
