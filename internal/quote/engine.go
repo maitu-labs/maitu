@@ -630,8 +630,18 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 			attempted = max(attempted, len(keys)-len(remaining)+end)
 			reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			started := time.Now()
+			sent := e.now()
 			got, err := src.Quotes(reqCtx, lane, chunk)
-			recv := e.now().UnixMilli()
+			received := e.now()
+			// 没有交易所时间的源按收到时刻补日期。跨过竞价撮合点的在途昨量无法辨认，整批丢弃重取。
+			if !src.Stamped() && beforeAuctionMatch(sent) && !beforeAuctionMatch(received) {
+				got, err = nil, reqCtx.Err()
+				if err == nil {
+					got, err = src.Quotes(reqCtx, lane, chunk)
+					received = e.now()
+				}
+			}
+			recv := received.UnixMilli()
 			latency := time.Since(started)
 			cancel()
 			if ctx.Err() != nil {
@@ -718,9 +728,19 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 		e.annotateLocked(k, &q, trading, preferred)
 		prev, had := e.last[k]
 		keepAlive := now.Sub(e.lastPub[k]) >= keepAliveEvery
-		if had && !keepAlive && trading && !q.Suspect && (sameContent(prev, q) || sameSnapshot(prev, q) ||
-			(prev.Source != q.Source && q.Volume < prev.Volume-100)) {
-			continue // 没变、换源后的同一笔、或落后于已推送的那笔（另一个源慢了）：不推
+		at, prevAt := time.UnixMilli(q.RecvAt), time.UnixMilli(prev.RecvAt)
+		// 跨过 9:25 后，不能把盘前的昨量当成快源，压住今天第一笔成交。
+		sameDay := had && prev.Trading == trading && prev.Date == q.Date &&
+			tradingDate(prevAt) == tradingDate(at) && beforeAuctionMatch(prevAt) == beforeAuctionMatch(at)
+		if sameDay && trading && !q.Suspect && !prev.Suspect && prev.Source != q.Source && q.Volume < prev.Volume-100 {
+			if !keepAlive {
+				continue
+			}
+			// 慢源还没追平。保活只重发上次快照，保留原来的收到时间和来源。
+			q = prev
+		}
+		if sameDay && !keepAlive && trading && !q.Suspect && (sameContent(prev, q) || sameSnapshot(prev, q)) {
+			continue
 		}
 		if had && !trading && sameContent(prev, q) && !keepAlive {
 			continue
@@ -730,7 +750,7 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 		e.last[k] = q
 		e.lastPub[k] = now
 		out = append(out, pending{QuoteTopic(k), EventQuote, q})
-		if had && (sameContent(prev, q) || sameSnapshot(prev, q)) {
+		if sameDay && (sameContent(prev, q) || sameSnapshot(prev, q)) {
 			continue // 只是保活：不重复驱动合成
 		}
 		s := e.series[k]
@@ -738,7 +758,6 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 			continue
 		}
 		// 合成统一用服务端收到的时间：通达信没有快照时间，两个源混用时也保证时间单调，不把新快照归到上一分钟。
-		at := time.UnixMilli(q.RecvAt)
 		if d := tradingDate(at); d != s.date {
 			s = newSeries(k, d)
 			e.series[k] = s
