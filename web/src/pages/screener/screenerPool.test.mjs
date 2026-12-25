@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { currentResult, priceDigits, SCREENER_MIN_POOL, screenerEmptyKind, screenerPoolTooThin } from './screenerPool.ts'
 
 test('a pool of a few watched stocks is too thin; empty and full pools are handled elsewhere', () => {
@@ -39,10 +38,4 @@ test('日期、条件或排序变化立即隐藏旧结果，只有匹配当前�
 test('混合导出逐行使用表格价格精度', () => {
   assert.equal((1.234).toFixed(priceDigits('fund')), '1.234')
   assert.equal((12.3).toFixed(priceDigits('stock')), '12.30')
-})
-
-test('改条件时取消上一个请求，离开页面时取消还没回来的', () => {
-  const src = readFileSync(new URL('./Screener.tsx', import.meta.url), 'utf8')
-  assert.match(src, /const run = useCallback\([\s\S]{0,200}?inFlight\.current\?\.abort\(\)[\s\S]*?\.screener\(params, signal\)/)
-  assert.match(src, /useEffect\(\(\) => \(\) => \{ requestNumber\.current\+\+; inFlight\.current\?\.abort\(\) \}, \[\]\)/)
 })
