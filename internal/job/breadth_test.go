@@ -84,7 +84,7 @@ func TestBreadthSyncIncrementalAndOffline(t *testing.T) {
 	if err := r.syncStocks(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.computeDerived(ctx, false); err != nil {
+	if _, err := r.computeDerived(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	full, err := st.Series(ctx, ds.CNBreadthMA200, ma200.Source, "", "")
@@ -97,7 +97,7 @@ func TestBreadthSyncIncrementalAndOffline(t *testing.T) {
 	if err := r.syncStocks(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.computeDerived(ctx, false); err != nil {
+	if _, err := r.computeDerived(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	if src.calls["600087"] != 1 {
@@ -107,7 +107,7 @@ func TestBreadthSyncIncrementalAndOffline(t *testing.T) {
 
 	// 数据源下线：只用本地日线全量重算，结果与增量一致
 	src.down = true
-	if err := r.computeDerived(ctx, true); err != nil {
+	if _, err := r.computeDerived(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	offline, _ := st.Series(ctx, ds.CNBreadthMA200, ma200.Source, "", "")

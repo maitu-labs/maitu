@@ -172,10 +172,8 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 	}
 	// 长历史还没就绪：近 5 年估值分位这类要长历史的列写“历史不足”；条件用到了它们时 historyLacking 给出原因，
 	// 页面整块显示“历史不足”，不把空结果当成“没有符合条件的”。
-	if s.runner != nil {
-		if pending, deep, all := s.runner.HistoryPending(ctx); pending {
-			response["historyPending"] = map[string]int{"done": deep, "total": all}
-		}
+	if pending, shallow, all, herr := s.store.HistoryPending(ctx); herr == nil && pending {
+		response["historyPending"] = map[string]int{"done": all - shallow, "total": all}
 	}
 	if res.HistoryLacking != "" {
 		response["historyLacking"] = res.HistoryLacking

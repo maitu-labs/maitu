@@ -770,6 +770,9 @@ func TestInitStocksRefetchesAfterSaveFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.MarkLongHistoryPending(ctx, clock); err != nil { // 标记先置好：这里要验的是日线那一批写不进去
+		t.Fatal(err)
+	}
 	broken, cancel := context.WithCancel(ctx)
 	cancel() // 落库用的 ctx 已失效：4 只都取到了，写库失败
 	if err := r.syncStocksWith(ctx, broken, true, stockSyncRecent); err == nil {
@@ -1020,7 +1023,7 @@ func TestInitStocksTwoPasses(t *testing.T) {
 	if err := r.historyPending(t.Context()); !errors.As(err, &pendingErr) || pendingErr.Shallow != 4 || pendingErr.WithBars != 4 {
 		t.Fatalf("第一遍后应判为历史没补完（只数股票 4 只）：%v", err)
 	}
-	if res := r.initDerived(t.Context()); res.state != PhaseSkipped || !strings.Contains(res.detail, "历史日线还在补") {
+	if res := r.initDerived(t.Context()); res.state != PhaseSkipped || !strings.Contains(res.detail, "历史还在补") {
 		t.Fatalf("历史没补完时不算广度：%+v", res)
 	}
 	if pts, _ := st.LatestMetricPoints(t.Context(), ds.CNBreadthMA200, "local", 5); len(pts) != 0 {
@@ -1029,7 +1032,7 @@ func TestInitStocksTwoPasses(t *testing.T) {
 	if _, err := r.RunMultiFactorBacktest(t.Context(), backtest.MultiFactorSpec{From: "2020-01-01", To: "2026-12-10", TopN: 3, Weights: map[string]float64{"momentum": 100}}); !errors.As(err, &pendingErr) {
 		t.Fatalf("历史没补完时多因子回测应说明原因：%v", err)
 	}
-	if fr, err := st.FactorResearchMonthly(t.Context(), "", ""); err != nil || fr.Sufficient || !strings.Contains(fr.Reason, "历史日线还在补") || len(fr.Factors) != 0 {
+	if fr, err := st.FactorResearchMonthly(t.Context(), "", ""); err != nil || fr.Sufficient || !strings.Contains(fr.Reason, "历史还在补") || len(fr.Factors) != 0 {
 		t.Fatalf("历史没补完时因子研究应写样本不足：%+v %v", fr, err)
 	}
 

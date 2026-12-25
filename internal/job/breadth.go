@@ -78,6 +78,12 @@ func (r *Runner) settleLongHistory(ctx context.Context) bool {
 		return true
 	}
 	before, _, _, _ := r.store.HistoryPending(ctx)
+	if before && r.valuationSource(r.withRuntime(ctx)) == nil {
+		// 没有能算估值的数据源：没有估值可重算，不让“待重算”的标记一直挡着。
+		if redo, err := r.store.ValuationRedoCodes(ctx); err == nil && len(redo) > 0 {
+			_ = r.store.ClearValuationRedo(ctx, slices.Collect(maps.Keys(redo)))
+		}
+	}
 	ready, err := r.store.SettleLongHistory(ctx)
 	if err != nil {
 		r.logf("长历史就绪检查失败：%v", err)
@@ -531,7 +537,7 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool, mo
 	// 第一遍要只取近期一段了：先把“长历史还没就绪”置上，再去取。先取后置的话，中间重启会留下
 	// 只有一年多日线、却没有任何标记的库。
 	if mode == stockSyncRecent && slices.ContainsFunc(tasks, func(t stockBarTask) bool { return empty[t.code] }) {
-		if err := r.store.MarkLongHistoryPending(saveCtx, r.now()); err != nil {
+		if err := r.store.MarkLongHistoryPending(context.WithoutCancel(ctx), r.now()); err != nil {
 			return err
 		}
 	}

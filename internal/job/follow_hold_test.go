@@ -155,7 +155,7 @@ func followHoldFixture(t *testing.T) *holdEnv {
 	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600010": all[:len(all)-1]}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.r.computeDerived(ctx, true); err != nil {
+	if _, err := e.r.computeDerived(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	e.score(t)
@@ -561,7 +561,7 @@ func TestRecheckHeldFollowsOnStart(t *testing.T) {
 		if err := e.r.store.SaveStockBars(t.Context(), "fixture", map[string][]ds.StockBar{"600010": bars[len(bars)-1:]}); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.r.computeDerived(t.Context(), true); err != nil {
+		if _, err := e.r.computeDerived(t.Context(), true); err != nil {
 			t.Fatal(err)
 		}
 	}
