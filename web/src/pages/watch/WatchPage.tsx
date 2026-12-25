@@ -555,7 +555,7 @@ function CNWatchPage() {
     const today = snap?.date ?? ''
     const vols = data.volume ? (data.dates[n - 1] === today ? data.volume.slice(0, -1) : data.volume) : []
     // v7-W7：52 周区间按前复权收盘（与概况同一口径，除权除息前的高点按今天的价位折算）。
-    const basis = dailyBasis(data, 'qfq', today ? { date: today, pc: snap?.preClose } : null)
+    const basis = dailyBasis(data, 'qfq', today ? { date: today, pc: snap?.preClose, suspect: snap?.suspect } : null)
     const r52 = basis.defer ? null : range52(data.kind === 'ofund' ? data.close : basis.prices)
     const prev = data.kind === 'ofund' ? data.close[n - 2] : prevCloseColumn(data.close, data.adjusted)[n - 1]
     return {
@@ -563,7 +563,7 @@ function CNWatchPage() {
       hi52: r52?.hi ?? null, lo52: r52?.lo ?? null,
       pastVols: vols.slice(-5), peTtm: pe.value, peDate: pe.date, lastDate: data.dates[n - 1], totalMv: last(data.totalMv), floatMv: last(data.floatMv),
     }
-  }, [data, snap?.date, snap?.preClose])
+  }, [data, snap?.date, snap?.preClose, snap?.suspect])
 
   // 自选开关
   const isWatched = sec && watched ? watched.some((it) => it.kind === sec.kind && it.code === sec.code) : null

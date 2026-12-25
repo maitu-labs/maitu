@@ -44,19 +44,23 @@ func (e *Engine) detailTime(now time.Time, q Quote) time.Time {
 		morning := time.Date(d.Year(), d.Month(), d.Day(), 10, 0, 0, 0, Shanghai)
 		return InSession(morning) && e.trading(morning)
 	}
+	// 保留接收时刻的盘前语义，calibrate 据此过滤零量占位点。
+	atDay := func(d time.Time) time.Time {
+		return time.Date(d.Year(), d.Month(), d.Day(), local.Hour(), local.Minute(), local.Second(), 0, Shanghai)
+	}
 	latest := local
 	if beforeAuctionMatch(local) {
 		latest = local.AddDate(0, 0, -1)
 	}
 	if q.Source != "tdx" && !q.Suspect && q.Date <= tradingDate(latest) {
 		if at, err := time.ParseInLocation(time.DateOnly, q.Date, Shanghai); err == nil && open(at) {
-			return at.Add(15 * time.Hour)
+			return atDay(at)
 		}
 	}
 	for i := 0; i < 30; i++ {
 		d := latest.AddDate(0, 0, -i)
 		if open(d) {
-			return time.Date(d.Year(), d.Month(), d.Day(), 15, 0, 0, 0, Shanghai)
+			return atDay(d)
 		}
 	}
 	return latest
@@ -136,7 +140,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 		}
 		e.mu.Lock()
 		var events []BarEvent
-		if s = e.series[k]; s != nil {
+		if s == e.series[k] {
 			matched := false
 			for _, b := range bars {
 				if ev, ok := s.seedBar(p, b); ok {
@@ -157,7 +161,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 		}
 	}
 	if needTicks {
-		if err := e.pullTicks(ctx, k, firstTicks); err != nil {
+		if err := e.pullTicks(ctx, s, firstTicks); err != nil {
 			failed = true
 		}
 	}
@@ -184,7 +188,9 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 
 // pullTicks 拉一次逐笔：首次往回翻页加载当日逐笔；之后取最新 100 条按末尾对齐，对不齐再取 500 条，
 // 仍对不齐就整页追加并标记可能有缺口。
-func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
+func (e *Engine) pullTicks(ctx context.Context, s *series, first bool) error {
+	// 翻页期间可能切日或重新订阅同一证券，只写回发起请求的序列。
+	k := s.key
 	var added []Tick
 	gap := false
 	if first {
@@ -205,7 +211,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 			}
 		}
 		e.mu.Lock()
-		if s := e.series[k]; s != nil {
+		if s == e.series[k] {
 			if len(s.ticks) == 0 {
 				added = s.appendGap(all)
 			} else {
@@ -219,8 +225,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 			return err
 		}
 		e.mu.Lock()
-		s := e.series[k]
-		if s == nil {
+		if s != e.series[k] {
 			e.mu.Unlock()
 			return nil
 		}
@@ -234,7 +239,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 			}
 		}
 		e.mu.Lock()
-		if s = e.series[k]; s != nil {
+		if s == e.series[k] {
 			if !ok {
 				if added, ok = s.mergeTicks(rows, len(rows) < tickCatchUp); !ok {
 					// 新页少于请求的条数说明数据源已回当天全部逐笔，整页追加也不会漏，不标缺口（H4 P1-2）。
@@ -245,7 +250,7 @@ func (e *Engine) pullTicks(ctx context.Context, k Key, first bool) error {
 		}
 	}
 	var ev TickEvent
-	if s := e.series[k]; s != nil && len(added) > 0 {
+	if s == e.series[k] && len(added) > 0 {
 		ev = TickEvent{Date: s.date, Generation: s.generation, Kind: k.Kind, Code: k.Code, Last: added[len(added)-1].ID, Gap: gap, Ticks: added}
 	}
 	publish := e.publish

@@ -877,3 +877,37 @@ func TestTickGeneration(t *testing.T) {
 		t.Fatalf("next session: %+v", next)
 	}
 }
+
+func TestMinuteRestDayPreOpenPlaceholder(t *testing.T) {
+	h := newHarness(t, "09:02:00")
+	h.engine.trading = InSession
+	h.detail.minute = []RawMinute{{Price: 10}}
+	got, err := h.engine.MinuteOnce(t.Context(), moutai)
+	if err != nil || len(got.Points) != 0 {
+		t.Fatalf("pre-open placeholder: %+v %v", got, err)
+	}
+}
+
+type switchTicks struct {
+	DetailSource
+	change func()
+}
+
+func (d switchTicks) Ticks(ctx context.Context, k Key, start, count int) ([]RawTick, error) {
+	d.change()
+	return d.DetailSource.Ticks(ctx, k, start, count)
+}
+
+func TestTickGenerationChangesDuringPull(t *testing.T) {
+	h := newHarness(t, "10:00:00")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.detail.ticks = []RawTick{{Time: "09:31", Price: 10, Lots: 1}}
+	h.engine.detail = switchTicks{h.detail, func() {
+		h.engine.SetInterest(nil, nil)
+		h.engine.SetInterest(nil, []Key{moutai})
+	}}
+	h.engine.detailOne(t.Context(), moutai)
+	if ev, _, ok := h.engine.TickSnapshot(moutai, 0, 20); ok {
+		t.Fatalf("old tick entered new session: %+v", ev)
+	}
+}

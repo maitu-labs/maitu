@@ -157,7 +157,7 @@ function MinuteKlinePanel({ sec, period, technical, levels }: { sec: Sec; period
       pending.current.fail()
       setState('error')
     })
-    return () => { req.current++ }
+    return () => { req.current = id + 1 }
   }, [sec.kind, sec.code, period, retry])
   const onEvent = useCallback((ev: BarEvent) => {
     if (state === 'loading') pending.current.push(ev)
@@ -261,8 +261,8 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     if (!snap || !(snap.price > 0) || !snap.date || noTrade(snap)) return null
     const lastDate = data.dates[data.dates.length - 1] ?? ''
     if (!(snap.date > lastDate || (snap.date === lastDate && snap.trading))) return null
-    if (barLive && barLive.label === snap.date) return { date: snap.date, o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume), a: snap.amount, pc: snap.preClose }
-    return { date: snap.date, o: snap.open, h: snap.high, l: snap.low, c: snap.price, v: snap.volume, a: snap.amount, pc: snap.preClose }
+    if (barLive && barLive.label === snap.date) return { date: snap.date, o: barLive.o, h: barLive.h, l: barLive.l, c: snap.price, v: Math.max(barLive.v, snap.volume), a: snap.amount, pc: snap.preClose, suspect: snap.suspect }
+    return { date: snap.date, o: snap.open, h: snap.high, l: snap.low, c: snap.price, v: snap.volume, a: snap.amount, pc: snap.preClose, suspect: snap.suspect }
   }, [snap, barLive, data.dates])
   const kline = useMemo<KlineData | null>(() => {
     void chartTheme

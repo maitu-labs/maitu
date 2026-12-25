@@ -113,7 +113,11 @@ export function minuteSnapshot(state: MinuteState | null, ev: MinuteEvent, updat
   if (ev.date < updates.date) return state
   if (ev.generation && ev.generation === updates.generation && (ev.seq ?? 0) >= (updates.seq ?? 0)) return mergeMinute(state, ev)
   if (state && ev.generation && state.generation && ev.generation !== state.generation) return state
-  const base = mergeMinute(null, ev)
+  // 同流旧帧只补缺失的分钟。不同来源没有可比序号，快照补底，再重放在途推送。
+  if (state && ev.generation && ev.generation === state.generation) {
+    return mergeMinute(mergeMinute(null, ev), { ...ev, ...state, full: false })
+  }
+  const base = mergeMinute(state, { ...ev, full: false })
   return mergeMinute(base, { ...ev, ...updates, full: false })
 }
 
@@ -177,13 +181,13 @@ export function mergeBars(history: LiveBar[], live: LiveBar[]): LiveBar[] {
   return [...byT.values()].sort((a, b) => a.t - b.t)
 }
 
-/** a：成交额（元），数据源没给时缺省或为 null。pc：前收（与 c 同一复权口径），缺省表示没给，null 表示算不出。 */
 /** 日线接口确认相邻交易日后，报价昨收就是今天的除权参考价。缺少依据时不在复权图上拼接。 */
-export function dailyBasis(data: SecuritySeries, mode: 'none' | 'qfq' | 'hfq', live: { date: string; pc?: number } | null) {
+export function dailyBasis(data: SecuritySeries, mode: 'none' | 'qfq' | 'hfq', live: { date: string; pc?: number; suspect?: boolean } | null) {
   const last = data.close.at(-1) ?? 0
   const pc = live?.pc ?? 0
   const append = !!live && live.date > (data.dates.at(-1) ?? '') && (data.kind === 'stock' || data.kind === 'fund')
-  const defer = mode !== 'none' && append && (live.date !== data.nextSession || !(pc > 0) || !(last > 0))
+  const validAnchor = data.adjusted.length === data.close.length && (data.adjusted.at(-1) ?? 0) > 0
+  const defer = mode !== 'none' && append && (live.date !== data.nextSession || !!live.suspect || !(pc > 0) || !(last > 0) || !validAnchor)
   const anchor = append && !defer ? pc : last
   const prices = mode === 'none' ? data.close : mode === 'hfq' || data.kind === 'ofund' ? data.adjusted
     : qfqCloses(data.close, data.adjusted, anchor)
@@ -191,6 +195,7 @@ export function dailyBasis(data: SecuritySeries, mode: 'none' | 'qfq' | 'hfq', l
   return { prices, ratio, defer }
 }
 
+/** a：成交额（元），数据源没给时缺省或为 null。pc：前收（与 c 同一复权口径），缺省表示没给，null 表示算不出。 */
 export type DailyRow = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null; a?: number | null; pc?: number | null }
 export type PeriodBar = { date: string; o: number | null; h: number | null; l: number | null; c: number; v: number | null; a?: number | null; pc?: number | null }
 

@@ -307,6 +307,8 @@ test('adjusted live bars and 52-week prices share one ex-rights reference', asyn
   assert.equal(h.ratio * 5, 20)
   assert.equal(dailyBasis(data, 'qfq', { ...live, date: '2026-12-14' }).defer, true)
   assert.equal(dailyBasis(data, 'hfq', { ...live, pc: 0 }).defer, true)
+  assert.equal(dailyBasis(data, 'qfq', { ...live, suspect: true }).defer, true)
+  assert.equal(dailyBasis({ ...data, adjusted: [18, 0] }, 'qfq', live).defer, true)
   assert.equal(dailyBasis(data, 'none', live).ratio, 1)
 })
 
@@ -389,4 +391,13 @@ test('one-shot REST can fill the morning but cannot overwrite intervening push p
   const result = minuteSnapshot(during, frame, during)
   assert.deepEqual(result.points.map(p => p.price), [9, 11])
   assert.equal(result.seq, 20)
+})
+
+test('an older REST frame cannot drop the live minute before the most recent push', async () => {
+  const { minuteSnapshot } = await import('./liveModel.ts')
+  const frame = { date: '2026-12-10', generation: 'a', seq: 3, full: true, preClose: 10, points: [{ i: 0, price: 9 }] }
+  const prior = mergeMinute(null, { ...frame, seq: 4, points: [{ i: 1, price: 10 }] })
+  const push = { ...frame, seq: 5, full: false, points: [{ i: 2, price: 11 }] }
+  const result = minuteSnapshot(mergeMinute(prior, push), frame, mergeMinute(null, push))
+  assert.deepEqual(result.points.map(p => p.price), [9, 10, 11])
 })
