@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -255,6 +256,7 @@ type slowStockSource struct {
 	fast     map[string]bool
 	listDown bool
 	onBars   func(string, bool)
+	blockErr error
 }
 
 func (*slowStockSource) Name() string { return "test-slow-stock" }
@@ -278,6 +280,9 @@ func (s *slowStockSource) Bars(ctx context.Context, code, _, _ string) ([]ds.Sto
 	}
 	if !fast {
 		<-ctx.Done()
+		s.mu.Lock()
+		s.blockErr = ctx.Err()
+		s.mu.Unlock()
 		return nil, ctx.Err()
 	}
 	return []ds.StockBar{{Date: "2026-12-09", Close: 10, Mult: 1}, {Date: "2026-12-10", Close: 10.5, Mult: 1}}, nil
@@ -323,20 +328,23 @@ func TestInitStocksSliceKeepsFetchedBars(t *testing.T) {
 	_, r, st, _ := newTestInitializer(t, &clock)
 	src := &slowStockSource{fast: map[string]bool{"600001": true, "600002": true}}
 	r.SetStocks([]ds.StockSource{src}, 1)
-	res := src.runSlice(t, t.Context(), r, "600003", nil)
-	if !res.more || res.state != "done" {
-		t.Fatalf("slice result: %+v", res)
-	}
+	// 假时钟只在抓取第三只证券阻塞后前进，覆盖真实的分片截止分支。
+	synctest.Test(t, func(t *testing.T) {
+		res := r.initStocks(t.Context(), time.Second, nil)
+		if !res.more || res.state != "done" || !res.progress || !errors.Is(src.blockErr, context.DeadlineExceeded) {
+			t.Fatalf("slice result: %+v, blocked fetch: %v", res, src.blockErr)
+		}
+	})
 	stats, err := st.StockStats(t.Context())
-	if err != nil || stats.Stocks != 4 || stats.WithBars != 2 || !res.progress {
-		t.Fatalf("bars fetched before the slice ended must be saved: %+v %v %+v", stats, err, res)
+	if err != nil || stats.Stocks != 4 || stats.WithBars != 2 {
+		t.Fatalf("bars fetched before the slice ended must be saved: %+v %v", stats, err)
 	}
 	// 下一片：清单源挂了也不影响，直接沿用本地清单接着回填。
 	src.mu.Lock()
 	src.listDown = true
 	src.fast["600003"], src.fast["600004"] = true, true
 	src.mu.Unlock()
-	res = r.initStocks(t.Context(), time.Minute, nil)
+	res := r.initStocks(t.Context(), time.Minute, nil)
 	if res.state != "done" || res.more {
 		t.Fatalf("second slice with the list source down: %+v", res)
 	}
