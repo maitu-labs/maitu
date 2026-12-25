@@ -1,4 +1,5 @@
-import { cssVar, type EChartsOption } from './EChart'
+import type { EChartsOption } from './EChart'
+import { cssVar } from './cssVar'
 import { markPointDateNameTooltip } from './ui/escapeHtml'
 import type { Point, SignalEvent } from './api'
 import type { Theme } from './theme'

@@ -59,44 +59,111 @@
           if (/(^|[?&])r=/.test(location.search)) history.replaceState(history.state, '', location.pathname + location.hash)
         } catch (e) {}
 
-        // 2. 外壳首屏数据：不等入口分块，先发 /api/bootstrap（src/api/bootstrap.ts 接管结果）。
+        // 2. 首屏数据先发：先 /api/bootstrap，再本页的首个数据请求，最后才插脚本预加载（第 3 步）。
+        //    HTTP/1.1 同时只有 6 个连接，排在几十个脚本后面的请求要等好几秒才真正发出。
+        var m = w.__MT_PRELOAD_TABLE__
+        var parts = location.hash.replace(/^#\/?/, '').split('?')
+        var seg = parts[0].split('/')
+        var page = m && m.r && (m.r[seg.slice(0, 2).join('/')] || m.r[seg[0]] || m.r[''])
+        function stored(key) {
+          try { return localStorage.getItem(key) } catch (e) { return null }
+        }
+        var signedIn = null // 启动包回来后是否已登录
         try {
-          var stored = null
-          try { stored = localStorage.getItem('mt-news-bell-seen-at') } catch (e) {}
-          var since = Math.floor(Number(stored))
+          var since = Math.floor(Number(stored('mt-news-bell-seen-at')))
           if (!(since > 0)) since = Math.floor((Date.now() - 7200000) / 60000) * 60000
-          w.__MT_BOOTSTRAP__ = {
-            since: since,
-            promise: fetch('/api/bootstrap?since=' + since, { credentials: 'same-origin' }).then(
-              function (r) { return r.ok ? r.json() : r.text().then(function () { return null }) },
-              function () { return null }
-            )
+          var boot = fetch('/api/bootstrap?since=' + since, { credentials: 'same-origin', priority: 'high' }).then(
+            function (r) { return r.ok ? r.json() : r.text().then(function () { return null }) },
+            function () { return null }
+          )
+          w.__MT_BOOTSTRAP__ = { since: since, promise: boot }
+          signedIn = boot.then(function (b) { return b && b.auth && b.auth.authenticated ? b : null }, function () { return null })
+        } catch (e) {}
+
+        //    本页首个数据请求（固定地址见 src/earlyRequests.ts）。结果由请求层取走（src/api/prefetch.ts），失败当没有，页面照常自己请求。
+        //    这个浏览器上次是登录状态（src/shellSnapshot.ts）就马上发；没有记录时等启动包确认已登录再发，不给登录页添 401。
+        try {
+          var early = (w.__MT_EARLY__ = {})
+          var known = false
+          try {
+            var snap = JSON.parse(stored('mt-shell-snapshot-v1'))
+            known = snap.v === 1 && snap.authenticated === true && snap.at <= Date.now() + 60000 && Date.now() - snap.at <= 1209600000
+          } catch (e) {}
+          var get = function (path) {
+            var init = { credentials: 'same-origin', priority: 'high' }
+            if (w.AbortSignal && AbortSignal.timeout) init.signal = AbortSignal.timeout(30000)
+            return fetch(path, init).then(function (r) {
+              return r.ok ? r.json().then(function (data) { return { data: data } }) : r.text().then(function () {})
+            }).catch(function () {})
+          }
+          var ask = function (path) {
+            early[path] = known ? get(path) : signedIn.then(function (b) { return b ? get(path) : undefined })
+          }
+          var paths = (m && m.a && m.a[page]) || []
+          // 选股：地址带条件、或本标签页改过条件时，页面请求的不是默认条件。
+          if (page === 'screener') try { if (parts[1] || sessionStorage.getItem('mt-screener-session-v1')) paths = [] } catch (e) {}
+          for (var k = 0; k < paths.length; k++) {
+            ask(paths[k].replace(/\{([^|}]+)\|([^}]+)\}/g, function (_, key, fallback) { return encodeURIComponent(stored(key) || fallback) }))
+          }
+          // 看盘：日线与报价，标的规则同 src/pages/watch/watchTarget.ts；只写 #/watch 时是上次停留的标签或最近看过的一只。
+          if (page === 'quote') {
+            var kind = '', code = ''
+            if (seg.length > 1 && seg[1]) {
+              code = seg[2] === undefined ? seg[1] : seg[2]
+              kind = seg[2] === undefined ? 'stock' : seg[1]
+              if (seg.length > 3) kind = ''
+            } else if (parts[1]) {
+              var q = new URLSearchParams(parts[1])
+              if (!q.has('date')) { kind = q.get('kind') || ''; code = q.get('code') || '' } // 带日期的要从那天取起，留给页面
+            } else {
+              var last = function (key, at) {
+                try { var list = JSON.parse(stored(key)); return at < 0 ? list[Math.min(list.length, 8) - 1] : list[at] } catch (e) { return null }
+              }
+              var pick = last('mt-watch-tabs', -1) || last('mt-recent-securities', 0) || {}
+              kind = String(pick.kind); code = String(pick.code)
+            }
+            if (kind === 'stock' && /^(15|16|18|50|51|52|53|55|56|58)/.test(code)) kind = 'fund'
+            if (/^(stock|fund|ofund|index)$/.test(kind) && /^\d{6}$/.test(code)) {
+              ask('/api/securities/' + kind + '/' + code + '/series?local=1')
+              if (kind === 'stock' || kind === 'fund') ask('/api/securities/' + kind + '/' + code + '/quote')
+            }
+          }
+          // 资讯：没指定分类时看上次停留的分类；没有记录就等启动包的计数，有与我相关的看“与我相关”，否则看全部。
+          if (page === 'news' && !seg[1] && !parts[1]) {
+            var list = function (category) { ask('/api/news?limit=50&collapse=cluster&category=' + category) }
+            var category = stored('mt-news-category')
+            if (category) { if (/^[a-z]+$/.test(category)) list(category) } else if (signedIn) signedIn.then(function (b) {
+              var counts = b && b.items && b.items.newsCounts && b.items.newsCounts.data
+              if (counts) list(counts.mine && counts.mine.total > 0 ? 'mine' : 'all')
+            })
           }
         } catch (e) {}
 
-        // 3. 当前页面的分块与入口同层下载：构建时在本脚本之前注入预加载表（mt-route-preload，见 src/routePreload.ts）。
+        // 3. 入口的依赖与当前页面的分块同一层下载：构建时在本脚本之前注入预加载表（mt-route-preload，见 src/routePreload.ts）。
         //    本脚本必须在所有样式表之前：样式表之后的内联脚本要等样式表下载完才执行。
-        var m = w.__MT_PRELOAD_TABLE__
-        if (m && m.r && m.p && m.f) {
+        if (m && m.p && m.f) {
           try {
-            var seg = location.hash.replace(/^#\/?/, '').split('?')[0].split('/')
-            var page = m.r[seg.slice(0, 2).join('/')] || m.r[seg[0]] || m.r['']
-            var list = (page && m.p[page]) || []
-            for (var i = 0; i < list.length; i++) {
-              var href = m.f[list[i]]
-              if (!href) continue
-              var link = document.createElement('link')
-              // 样式表与模块都按 CORS 方式取（Vite 插入的 <link rel="stylesheet"> 带 crossorigin），预加载要一致，否则取了不用还报警告。
-              link.crossOrigin = ''
-              if (/\.css$/.test(href)) {
-                link.rel = 'preload'
-                link.as = 'style'
-              } else {
-                link.rel = 'modulepreload'
+            var add = function (list, low) {
+              for (var i = 0; list && i < list.length; i++) {
+                var href = m.f[list[i]]
+                if (!href) continue
+                var link = document.createElement('link')
+                // 样式表与模块都按 CORS 方式取（Vite 插入的 <link rel="stylesheet"> 带 crossorigin），预加载要一致，否则取了不用还报警告。
+                link.crossOrigin = ''
+                if (/\.css$/.test(href)) {
+                  link.rel = 'preload'
+                  link.as = 'style'
+                } else {
+                  link.rel = 'modulepreload'
+                }
+                if (low) link.fetchPriority = 'low'
+                link.href = href
+                document.head.appendChild(link)
               }
-              link.href = href
-              document.head.appendChild(link)
             }
+            add(m.e)
+            add(m.p[page])
+            add(m.l && m.l[page], true) // 图表库：页面不等它，排在最后
           } catch (e) {}
         }
       })()
