@@ -12,8 +12,9 @@ import { ActivateDialog } from '../edit/ActivateDialog'
 import { Menu } from './Menu'
 import { StrategyCard, type CardActions } from './StrategyCard'
 import {
-  FILTER_LABEL, SORT_LABEL, STAT_NOW_AFTER_MS, filterCounts, filterItems, hiddenLabel, showStatNow, sortItems, splitFolded, type LibraryFilter, type LibrarySort,
+  FILTER_LABEL, SORT_LABEL, STAT_NOW_AFTER_MS, filterCounts, filterItems, hiddenLabel, foldText, showStatNow, sortItems, splitFolded, type LibraryFilter, type LibrarySort,
 } from './libraryModel'
+import { noFollowText, strategyVerdict, VERDICT_CAVEAT } from '../../../strategyVerdict'
 import './library.css'
 
 // v6-W6（方案 6.1、附录 C）：#/strategy/library 策略库。首屏只有三样：一句话输入框、筛选行、策略卡；没有说明段落。
@@ -59,7 +60,7 @@ export default function LibraryPage() {
   const [expanded, setExpanded] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const [activating, setActivating] = useState<StrategyItem | null>(null)
-  const [binding, setBinding] = useState<StrategyItem | null>(null)
+  const [binding, setBinding] = useState<{ item: StrategyItem; trackOnly: boolean } | null>(null)
   const [polls, setPolls] = useState(0)
   const [statBusy, setStatBusy] = useState<Record<string, boolean>>({})
   const pendingSince = useRef(0)
@@ -97,6 +98,7 @@ export default function LibraryPage() {
   const counts = filterCounts(visible)
   const sorted = sortItems(filterItems(visible, filter), sort)
   const { shown, folded } = splitFolded(sorted, filter, expanded)
+  const noFollow = noFollowText(sorted.map(strategyVerdict))
 
   const actions: CardActions = {
     onCopy: async (item) => {
@@ -121,7 +123,7 @@ export default function LibraryPage() {
       } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) } // 409 的白话原因原样显示
     },
     onActivate: (item) => setActivating(item),
-    onBind: (item) => setBinding(item),
+    onBind: (item, trackOnly = false) => setBinding({ item, trackOnly }),
     onStatNow: async (item) => {
       setStatBusy((m) => ({ ...m, [item.key]: true }))
       try {
@@ -167,6 +169,9 @@ export default function LibraryPage() {
           </select>
         </label>
       </div>
+      {data && sorted.length > 0 && (
+        <p className="strat-note" role="note">{noFollow && <b>{noFollow}</b>}{VERDICT_CAVEAT}</p>
+      )}
       {error && <ErrorState error={error} onRetry={() => void load()} />}
       {!data && !error && <div className="panel p-5 text-sm text-[var(--ink-2)]" aria-live="polite">正在读取策略库…</div>}
       {data && shown.length === 0 && folded.length === 0 && (
@@ -179,12 +184,12 @@ export default function LibraryPage() {
       </div>
       {folded.length > 0 && (
         <button type="button" className="strat-fold" aria-expanded={false} onClick={() => setExpanded(true)}>
-          <ChevronRight className="h-4 w-4" />另有 {folded.length} 条内置模板策略（{folded.map((it) => it.name).slice(0, 3).join('、')} 等）· 展开
+          <ChevronRight className="h-4 w-4" />{foldText(folded)}· 展开
         </button>
       )}
-      {expanded && (filter === 'all' || filter === 'builtin') && (
+      {expanded && splitFolded(sorted, filter, false).folded.length > 0 && (
         <button type="button" className="strat-fold" aria-expanded onClick={() => setExpanded(false)}>
-          <ChevronDown className="h-4 w-4" />收起内置模板策略
+          <ChevronDown className="h-4 w-4" />收起这些内置策略
         </button>
       )}
       {hidden.length > 0 && (
@@ -195,7 +200,7 @@ export default function LibraryPage() {
           {showHidden && <div className="strat-grid">{hidden.map((it) => <StrategyCard key={it.key} item={it} actions={actions} {...cardProps(it)} />)}</div>}
         </div>
       )}
-      {binding && <BindStrategyDialog strategyKey={binding.key} onClose={() => setBinding(null)} onSaved={() => void load()} />}
+      {binding && <BindStrategyDialog strategyKey={binding.item.key} initialMode={binding.trackOnly ? 'track' : undefined} onClose={() => setBinding(null)} onSaved={() => void load()} />}
       {activating && <ActivateDialog strategyKey={activating.key} name={activating.name} onClose={() => setActivating(null)}
         onDone={() => { setActivating(null); void load() }} />}
     </div>

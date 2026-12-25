@@ -226,6 +226,10 @@ export type StrategyCheckSummary = {
   /** 顶层 reason 只在 status=unsupported 时有：本轮为什么不做体检（每项的原因在 items[].reason）。 */
   reason?: string
   items?: { id: string; label?: string; status?: string; reason?: string }[]
+  /** 体检按哪天的数据算的；和回测摘要的 dataTo 不同就不能放在一起比。 */
+  dataTo?: string
+  /** 体检那次回测的数字（服务端一直有下发）；卡片上的回测摘要没有基准回撤，从这里取。大盘择时不做体检，没有这一段。 */
+  backtest?: { split?: string; oosCagr?: number | null; oosBenchCagr?: number | null; benchMaxDD?: number | null } | null
 } | null
 /** 上线摘要（W1b / W3）：未接入前为 null。 */
 export type StrategyLiveSummary = {
