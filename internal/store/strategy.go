@@ -704,7 +704,7 @@ type StrategyStat struct {
 
 // 只给缓存键加计算版本，保持策略、跟踪与历史版本的标识不变。
 // 旧版摘要和体检失效，自动跟踪的策略启动时重算，其余在访问策略库时重算。
-const strategyStatPrefix = "v2:"
+const strategyStatPrefix = "v3:"
 
 // 多因子单独隔离价格指数时代的摘要和体检，不改变策略版本或其他引擎的缓存。
 func statPrefixFor(key string) string {
@@ -770,7 +770,14 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		}
 		version, ok := strings.CutPrefix(st.SpecVersion, statPrefixFor(st.Key))
 		if !ok {
-			visit(StrategyStat{Key: st.Key, SpecVersion: strings.TrimPrefix(st.SpecVersion, strategyStatPrefix), Outdated: true})
+			// 旧版和多因子价格指数版都需要重算。仅还原参数版本，避免复用旧摘要或体检。
+			for _, prefix := range []string{"execution-v2:", "v2:", strategyStatPrefix} {
+				if raw, found := strings.CutPrefix(st.SpecVersion, prefix); found {
+					version = raw
+					break
+				}
+			}
+			visit(StrategyStat{Key: st.Key, SpecVersion: version, Outdated: true})
 			continue
 		}
 		st.SpecVersion = version

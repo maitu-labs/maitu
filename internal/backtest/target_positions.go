@@ -18,7 +18,7 @@ func RunTargetPositions(points []CustomSeriesPoint, target []TargetPosition, spe
 	previousWeight, previousClose, bench := 0.0, 0.0, 1.0
 	capital := spec.startingCapital()
 	ledger := positionLedger{cash: capital}
-	risk := perf.Config{BondYields: spec.BondYields, Periods: spec.periods()}
+	risk := perf.Config{BondYields: spec.BondYields, Periods: spec.Periods()}
 	lag := min(1, max(0, spec.ExecLag))
 	benchmarkBase := 0.0
 	for i, point := range points {

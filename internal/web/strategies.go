@@ -1577,7 +1577,8 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 			return out, err
 		}
 		out.curve.Dates, out.curve.Equity = res.Dates, res.Equity
-		out.bench = registry.Curve{Name: it.env.Target.Name + " 买入持有", Dates: res.Dates, Equity: res.BenchEquity}
+		out.curve.Periods = spec.Periods()
+		out.bench = registry.Curve{Periods: out.curve.Periods, Name: it.env.Target.Name + " 买入持有", Dates: res.Dates, Equity: res.BenchEquity}
 		out.summary = registry.FromCustomResult(res)
 	case registry.KindRotation:
 		spec := *it.rotationSpec()

@@ -556,21 +556,33 @@ func TestSyncStrategyRegistryIfChangedSkipsWhenSourcesUnchanged(t *testing.T) {
 }
 
 func TestStrategyStatsExcludeOldCalculation(t *testing.T) {
-	s, ctx := openTemp(t), t.Context()
-	const key = "cs:1"
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at)
-		VALUES('cs:1','v1','2026-12-18','{"available":true}','{"status":"pass"}','2026-12-18')`); err != nil {
-		t.Fatal(err)
-	}
-	if stats, err := s.StrategyStats(ctx, []string{key}); err != nil || len(stats[key]) != 0 {
-		t.Fatalf("旧口径不应参与展示或自动模拟判断: %+v %v", stats, err)
-	}
-	if err := s.SaveStrategyBacktestStat(ctx, key, "v1", "2026-12-18", json.RawMessage(`{"available":true}`), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	stats, err := s.StrategyStats(ctx, []string{key})
-	if err != nil || len(stats[key]) != 1 || stats[key][0].SpecVersion != "v1" || string(stats[key][0].Check) != "null" {
-		t.Fatalf("只刷新摘要不能复用旧体检: %+v %v", stats, err)
+	for _, prefix := range []string{"", "execution-v2:", "v2:"} {
+		t.Run(prefix+"v1", func(t *testing.T) {
+			s, ctx := openTemp(t), t.Context()
+			const key = "cs:1"
+			if _, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at)
+				VALUES('cs:1',?,'2026-12-18','{"available":true}','{"status":"pass"}','2026-12-18')`, prefix+"v1"); err != nil {
+				t.Fatal(err)
+			}
+			if stats, err := s.StrategyStats(ctx, []string{key}); err != nil || len(stats[key]) != 0 {
+				t.Fatalf("旧口径不应参与展示或自动模拟判断: %+v %v", stats, err)
+			}
+			current, err := s.CurrentStrategyStats(ctx, map[string]string{key: "v1"})
+			if st := current[key]; err != nil || !st.Outdated || len(st.Backtest) != 0 || len(st.Check) != 0 {
+				t.Fatalf("旧缓存只能提示重算: %+v %v", current, err)
+			}
+			if err := s.SaveStrategyBacktestStat(ctx, key, "v1", "2026-12-18", json.RawMessage(`{"available":true}`), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			stats, err := s.StrategyStats(ctx, []string{key})
+			if err != nil || len(stats[key]) != 1 || stats[key][0].SpecVersion != "v1" || string(stats[key][0].Check) != "null" {
+				t.Fatalf("只刷新摘要不能复用旧体检: %+v %v", stats, err)
+			}
+			current, err = s.CurrentStrategyStats(ctx, map[string]string{key: "v1"})
+			if st := current[key]; err != nil || st.Outdated || string(st.Backtest) != `{"available":true}` || string(st.Check) != "null" {
+				t.Fatalf("新摘要应覆盖重算提示: %+v %v", current, err)
+			}
+		})
 	}
 }
 
@@ -578,8 +590,8 @@ func TestBuiltinStatVersionUpgrade(t *testing.T) {
 	s, ctx := openTemp(t), t.Context()
 	const key = "builtin:rsi-dip"
 	versions := map[string]string{key: "next"}
-	// 旧版的当日成交缓存既可能没有计算前缀，也可能已经用了 v2。
-	for _, version := range []string{"same", "v2:same"} {
+	// 即使计算前缀已更新，旧模板参数的成绩也只能提示重算。
+	for _, version := range []string{"same", "v2:same", "execution-v2:same", strategyStatPrefix + "same"} {
 		if _, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at) VALUES(?,?,'2026-12-18','{"available":true}','{"status":"pass"}','2026-12-18')`, key, version); err != nil {
 			t.Fatal(err)
 		}
@@ -593,7 +605,7 @@ func TestBuiltinStatVersionUpgrade(t *testing.T) {
 	}
 	stats, err := s.CurrentStrategyStats(ctx, versions)
 	if st := stats[key]; err != nil || st.Outdated || st.SpecVersion != "next" || string(st.Check) != `{"status":"fail"}` {
-		t.Fatalf("应优先使用 v2 下的新参数成绩：%+v %v", st, err)
+		t.Fatalf("应优先使用当前口径下的新参数成绩：%+v %v", st, err)
 	}
 }
 
