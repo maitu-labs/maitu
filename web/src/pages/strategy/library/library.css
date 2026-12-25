@@ -1,6 +1,6 @@
 /* v6-W6：策略库、策略编辑页、高级工具页的样式（方案 6.1、6.2）。本轮不改 styles.css，颜色一律取 CSS 变量。 */
 
-/* ---- 小下拉菜单（卡片 ⋯、+ 新建 ▾、高级工具 ▾） ---- */
+/* ---- 小下拉菜单（卡片和编辑页的 ⋯、+ 新建 ▾） ---- */
 .strat-menu { position: relative; display: inline-flex; }
 .strat-menu-list {
   position: absolute;
@@ -34,6 +34,7 @@
 .strat-menu-list button:hover:not(:disabled) { background: var(--panel-2); }
 .strat-menu-list button:disabled { color: var(--ink-3); cursor: not-allowed; }
 .strat-menu-list .is-danger { color: var(--bad); }
+.strat-menu-list .is-divided:not(:first-child) { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
 
 /* ---- 一句话输入框 ---- */
 .strat-nl { display: grid; gap: 8px; padding: 12px; }
