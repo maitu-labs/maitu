@@ -347,3 +347,48 @@ func TestMultiFactorSameSpecComputesOnce(t *testing.T) {
 		t.Fatalf("同参请求应只算一份：算了 %d 遍", runs)
 	}
 }
+
+// 领头的计算中途 panic 时，等着的同参请求不能一直卡住：放行后由它自己接着算。
+func TestMultiFactorWaiterSurvivesLeaderPanic(t *testing.T) {
+	r, days, _ := multiFactorFixture(t)
+	prev := heavyGate
+	heavyGate = nil
+	t.Cleanup(func() { heavyGate = prev })
+	spec := mfCacheSpec(days)
+	runs, release := 0, make(chan struct{})
+	r.mfResults.computed = func() {
+		if runs++; runs == 1 {
+			<-release
+			panic("计算出错")
+		}
+	}
+	crashed := make(chan any, 1)
+	go func() {
+		defer func() { crashed <- recover() }()
+		r.RunMultiFactorBacktest(context.Background(), spec)
+	}()
+	misses := func() int { r.mfResults.mu.Lock(); defer r.mfResults.mu.Unlock(); return r.mfResults.misses }
+	wait := func(n int) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); misses() < n; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("等不到第 %d 次查询", n)
+			}
+		}
+	}
+	wait(2)
+	got := make(chan error, 1)
+	go func() {
+		_, err := r.RunMultiFactorBacktest(context.Background(), spec)
+		got <- err
+	}()
+	wait(3)
+	time.Sleep(20 * time.Millisecond) // 让后一个请求走到等待
+	close(release)
+	if recv(t, crashed, "领头的 panic") == nil {
+		t.Fatal("领头的计算应当 panic")
+	}
+	if err := recv(t, got, "等着的请求接手算完"); err != nil || runs != 2 {
+		t.Fatalf("等着的请求应自己算完：err=%v runs=%d", err, runs)
+	}
+}

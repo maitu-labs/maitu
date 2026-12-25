@@ -94,9 +94,10 @@ test('旧口径的选股条件回测不从本地缓存恢复', () => {
 test('v7 W4 条件回测本地记录：读写、删除、按时间只留最近 32 组，坏数据当没有', () => {
   const s = memory()
   writeBacktestEntry(s.get, s.set, 'k1', { id: 'a', at: 1 })
-  writeBacktestEntry(s.get, s.set, 'k2', { id: 'b', at: 2, doneAt: '2026-12-21', result: { cagr: 0.1 } })
+  writeBacktestEntry(s.get, s.set, 'k2', { id: 'b', at: 2, done: true })
   assert.deepEqual(Object.keys(readBacktestCache(s.get)).sort(), ['k1', 'k2'])
-  assert.equal(readBacktestCache(s.get).k2.doneAt, '2026-12-21')
+  assert.deepEqual(readBacktestCache(s.get), { k1: { id: 'a', done: false, at: 1 }, k2: { id: 'b', done: true, at: 2 } })
+  assert.ok(!s.m.get(BACKTEST_CACHE_KEY).includes('result'), '本地只记键和“算过”，不记结果')
   writeBacktestEntry(s.get, s.set, 'k1', null)
   assert.deepEqual(Object.keys(readBacktestCache(s.get)), ['k2'])
   for (let i = 0; i < 40; i++) writeBacktestEntry(s.get, s.set, `n${i}`, { id: `x${i}`, at: 100 + i })
@@ -104,7 +105,9 @@ test('v7 W4 条件回测本地记录：读写、删除、按时间只留最近 3
   assert.equal(Object.keys(kept).length, BACKTEST_CACHE_MAX)
   assert.ok(kept.n39 && !kept.k2 && !kept.n0, '丢最旧的')
   assert.deepEqual(readBacktestCache(memory({ [BACKTEST_CACHE_KEY]: '[1,2]' }).get), {})
-  assert.deepEqual(readBacktestCache(memory({ [BACKTEST_CACHE_KEY]: '{"k":{"id":""},"j":{"id":"ok"}}' }).get), { j: { id: 'ok', result: undefined, doneAt: undefined, at: 0 } })
+  assert.deepEqual(readBacktestCache(memory({ [BACKTEST_CACHE_KEY]: '{"k":{"id":""},"j":{"id":"ok"}}' }).get), { j: { id: 'ok', done: false, at: 0 } })
+  // 旧版本存过结果的记录：当作“算过”，结果丢掉
+  assert.deepEqual(readBacktestCache(memory({ [BACKTEST_CACHE_KEY]: '{"k":{"id":"old","at":3,"result":{"cagr":0.1}}}' }).get), { k: { id: 'old', done: true, at: 3 } })
   assert.deepEqual(readBacktestCache(() => { throw new Error('denied') }), {})
 })
 
@@ -117,7 +120,7 @@ test('v7 W4 回测日期按北京时间；命中超过 500 只提示先收窄', 
   assert.equal(wideHint(undefined), '')
 })
 
-test('v7 W4 进页、改条件、刷新列表都不自动发起回测：只有点击（start）发请求，一次点击一次请求', async () => {
+test('v7 W4 没点过的条件进页、改条件、刷新列表都不自动发起回测；发请求只有一处', async () => {
   const fs = await import('node:fs')
   const src = fs.readFileSync(new URL('./ConditionBacktest.tsx', import.meta.url), 'utf8')
   assert.ok(!/SETTLE_MS/.test(src), '不再有“条件停下来几秒后自动开始”')
@@ -126,19 +129,23 @@ test('v7 W4 进页、改条件、刷新列表都不自动发起回测：只有�
   const startFn = src.indexOf('const start = () => {')
   const call = src.indexOf('api.startScreenerBacktest(')
   const nextFn = src.indexOf('\n  const job = ', startFn)
-  assert.ok(startFn > 0 && call > startFn && call < nextFn, '发起回测只在点击处理 start 里')
+  assert.ok(startFn > 0 && call > startFn && call < nextFn, '发起回测只在 start 之后的 submit 里')
   assert.match(src, /\}, \[key, disabledReason\]\)/, '进页 / 换条件的副作用不依赖 ready，列表刷新不会重新发起')
   assert.ok(!/useEffect\([^]*?startScreenerBacktest[^]*?\}, \[/.test(src.slice(0, startFn)), '副作用里没有发起回测')
   assert.match(src, /status === 404\) \{ remember\(k, null\); setView\(\{ k: 'idle' \}\)/, '接着查的任务没了时回到按钮，不卡在“正在查询”')
   assert.match(src, /回测这组条件（过去 3 年，约 3–4 分钟）/)
 })
 
-test('v11 条件回测跑完的结果不记在本地，也不从本地恢复：只接续还在排队或在跑的任务', async () => {
+test('v11 条件回测算完只记“算过”：回到同一组条件自动提交一次非强制回测，失败回到按钮；没点过、键变了的不自动跑', async () => {
   const fs = await import('node:fs')
   const src = fs.readFileSync(new URL('./ConditionBacktest.tsx', import.meta.url), 'utf8')
-  assert.ok(!/remember\(k, \{[^}]*result/.test(src), '跑完的结果不写进本地记录')
-  assert.ok(!/entry\?\.result\) \{\s*setView/.test(src), '进页时不拿本地存的结果直接显示')
-  assert.match(src, /if \(entry && !entry\.result\) \{/, '只有没跑完的记录才接着查')
+  assert.ok(!/remember\(k, \{[^}]*result:/.test(src), '跑完的结果不写进本地记录')
+  assert.match(src, /remember\(k, j\.state === 'done' && j\.result \? \{ id: j\.id, done: true, at: Date\.now\(\) \} : null\)/, '算完只记键和“算过”，失败的不记')
+  assert.match(src, /if \(entry\?\.done\) \{\s*setView\(\{ k: 'loading', text: '正在取上次的回测…' \}\)\s*setRevisit\(key\)/, '只有本地记着“算过”的键才自动提交；记录按键存，数据版本或日历变了键就变')
+  assert.match(src, /\} else \{\s*setView\(\{ k: 'idle' \}\)/, '没点过的条件停在按钮')
+  assert.match(src, /force: !auto && view\.k === 'job'/, '自动提交不强制重算')
+  assert.match(src, /setView\(auto \? \{ k: 'idle' \} : \{ k: 'error'/, '自动提交失败回到按钮，不弹错误')
+  assert.match(src, /if \(revisit === key && !disabledReason\) again\(\)/, '条件已经换掉时不提交')
 })
 
 test('v7 W4 快速翻页不泄漏订阅：推流里始终只有当前页的行情主题（最多 25 个），离开页面后全部退订', async () => {
