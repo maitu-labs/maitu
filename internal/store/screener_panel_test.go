@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"maps"
 	"math"
+	"math/rand"
 	"reflect"
 	"slices"
 	"testing"
@@ -21,8 +22,23 @@ func panelFixture(t *testing.T) scanFixture {
 	if duckDialect() {
 		targets = append(targets, f.scan.db)
 	}
-	var funds [][]any
-	var divs [][]any
+	var bars, exts, funds, divs [][]any
+	// 夹具只有三年：另加几只九年的，近 5 年分位的窗口两头才都有数据。有些日子只有成交量没有成交额。
+	rnd := rand.New(rand.NewSource(11))
+	for _, code := range []string{"600777", "000777", "300777"} {
+		f.codes = append(f.codes, code)
+		px := 20.0
+		for d := time.Date(2017, 1, 2, 0, 0, 0, 0, time.UTC); d.Year() < 2026; d = d.AddDate(0, 0, 1+int(d.Weekday()/5)*2) {
+			px = max(1, px*(1+rnd.NormFloat64()*0.02))
+			day, amount := dateInt(d.Format(time.DateOnly)), any(px*1e6)
+			if rnd.Intn(4) == 0 {
+				amount = nil
+			}
+			bars = append(bars, []any{code, day, px, 1.0, "test"})
+			exts = append(exts, []any{code, day, px, px, px, 1e6, amount, px - 5, px / 8, px * 1e8, px * 9e7})
+		}
+	}
+	slices.Sort(f.codes)
 	seen := map[string]bool{}
 	for i, code := range f.codes {
 		kind := SecStock
@@ -69,6 +85,12 @@ func panelFixture(t *testing.T) scanFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := bulkInsertLiteral(ctx, tx, `INSERT INTO stock_bar(code,d,close,mult,source) VALUES `, bars, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := bulkInsertLiteral(ctx, tx, `INSERT INTO stock_daily_ext(code,d,open,high,low,volume,amount,pe_ttm,pb,total_mv,float_mv) VALUES `, exts, 0); err != nil {
+			t.Fatal(err)
+		}
 		if err := bulkInsertLiteral(ctx, tx, `INSERT INTO stock_fundamental(code,report_date,published_at,roe,net_profit_yoy,rev_yoy,div_yield_ttm,debt_ratio,updated_at) VALUES `, funds, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -107,8 +129,13 @@ func TestScreenerPanelMatchesSnapshot(t *testing.T) {
 		readers["DuckDB 取法"] = func(p *screenPanel) error { return p.readDuck(ctx, f.s.duckRead) }
 	}
 	filled := map[string]int{}
+	late := dates[len(dates)-4:] // 只取靠后几期：近 5 年分位要另外往前读一段
 	for name, read := range readers {
-		for _, need := range []screenNeed{{pct: true, div: true}, {}} {
+		for _, c := range []struct {
+			need  screenNeed
+			dates []int
+		}{{screenNeed{pct: true, div: true}, dates}, {screenNeed{pct: true, div: true}, late}, {screenNeed{}, late}} {
+			need, dates := c.need, c.dates
 			got, err := m.runScreenPanel(ctx, dates, need, read)
 			if err != nil {
 				t.Fatal(name, err)

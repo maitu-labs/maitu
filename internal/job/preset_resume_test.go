@@ -67,7 +67,7 @@ func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 	}
 	spec, _ := PresetBacktestSpec(preset, "2023-11-01", "2024-11-29")
 
-	full, err := r.RunMultiFactorBacktest(ctx, spec) // 对照：不存逐期结果，一次跑完
+	full, err := r.runMultiFactor(ctx, spec, nil) // 对照：不存逐期结果，一次跑完
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestPresetBacktestResumeMatchesFullRun(t *testing.T) {
 	if done, _, err := r.preparePresetScreens(ctx, spec); err != nil || done != total || saved() != total {
 		t.Fatalf("接着算：%d / %d 期，存了 %d 期，err=%v", done, total, saved(), err)
 	}
-	resumed, err := r.runMultiFactor(ctx, spec, presetScreenFilters())
+	resumed, err := r.runMultiFactor(WithFreshMultiFactor(ctx), spec, presetScreenFilters()) // 不拿内存里对照那次的结果
 	if err != nil {
 		t.Fatal(err)
 	}
