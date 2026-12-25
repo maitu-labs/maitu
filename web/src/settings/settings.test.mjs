@@ -32,6 +32,7 @@ test('search finds settings by title, synonym and description, best match first'
   assert.equal(first('通知阈值'), 'news.notify.thresholds', 'the ⌘K phrase from scenario S19')
   assert.equal(first('密码'), 'security.password')
   assert.equal(first('模拟交易'), 'module.sim', 'module switches are searchable one by one')
+  assert.match(settingText('httpProxy').more, /Yahoo.*Nasdaq.*同花顺.*直连/)
   assert.equal(first('PROXY'), 'httpProxy', 'case-insensitive')
   assert.equal(first('加密 交易所'), 'crypto.primary', 'every word must match')
   assert.ok(searchSettings('用量').some((item) => item.key === 'ai.usage'))
@@ -296,4 +297,9 @@ test('v5 W11：通知设置的每一行（含 7 个分类阈值行）都是“�
   }
   assert.doesNotMatch(src, /className="setting-note"/)
   assert.doesNotMatch(src, /右下角|铃铛/, 'v5: notices drop under the top bar and fold into the message center')
+})
+
+test('模拟盘缺价暂停记录展示账户与原因', () => {
+  const text = auditPhrase({ action: 'pm.execution_paused', target: '7', detail: { reason: '持仓缺价，无法计算账户权益' } })
+  assert.match(text, /账户 7.*持仓缺价/)
 })

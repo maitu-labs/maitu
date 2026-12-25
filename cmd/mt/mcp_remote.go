@@ -239,6 +239,9 @@ func (b *mcpBridge) serve(ctx context.Context, in io.Reader, out io.Writer) erro
 				case sem <- struct{}{}:
 					defer func() { <-sem }()
 				case <-callCtx.Done():
+					if isRequest && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+						b.write(mcpserver.ErrorResponse(msg.ID, mcpBridgeErrCode, "远程 MCP 请求排队超时"))
+					}
 					return
 				}
 				b.forward(callCtx, line, msg.ID, isRequest)

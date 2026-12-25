@@ -50,6 +50,7 @@ type factorResearchResponse struct {
 // factorResearchFlight 是一段区间正在进行的计算。
 type factorResearchFlight struct {
 	key     string
+	result  *store.FactorResearch // done 关闭后可读，不依赖可选缓存落盘
 	task    *job.ComputeTask
 	done    chan struct{}
 	started time.Time
@@ -117,7 +118,10 @@ func (s *Server) startFactorResearch(from, to string, waiting bool) *factorResea
 		defer cancel()
 		go f.watchLease(ctx, cancel, fl)
 		err := fl.task.Run(ctx, func(ctx context.Context) error {
-			_, err := s.store.FactorResearchMonthly(ctx, from, to)
+			out, err := s.store.FactorResearchMonthly(ctx, from, to)
+			if err == nil {
+				fl.result = &out
+			}
 			return err
 		})
 		switch {
@@ -247,9 +251,9 @@ func (s *Server) factorResearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, factorResearchResponse{FactorResearch: out})
 		return
 	}
-	// 算的过程中数据又更新了（版本变了）：先给刚算完的这份，标成上一次的结果。
-	if last, ok, err := s.store.FactorResearchLastResult(ctx, from, to); err == nil && ok {
-		writeJSON(w, http.StatusOK, factorResearchResponse{FactorResearch: last.Result, Stale: true, ComputedAt: last.ComputedAt})
+	// 版本已变化或缓存写入失败时，当前请求仍能直接取得本次算完的结果。
+	if fl.result != nil {
+		writeJSON(w, http.StatusOK, factorResearchResponse{FactorResearch: *fl.result, Stale: true})
 		return
 	}
 	errText := s.recentFactorResearchError(from, to)

@@ -1,3 +1,4 @@
+import { sellFraction } from '../../sellFraction.ts'
 import type { GlossaryKey } from '../../glossary'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import { blankBefore, changeValue, clockOf, noTrade } from '../../quoteChange.ts'
@@ -246,15 +247,13 @@ export function stepIndex(len: number, current: number, delta: number): number {
 }
 
 /** 快捷下单的数量：买入按可用资金 × 比例 ÷ 参考价，卖出按可卖数量 × 比例；买入向下取整到整手，卖出全部时允许零股。 */
-export function quickQty(o: { side: 'buy' | 'sell'; fraction: number; cash: number; price: number; position: number; lot: number }): number {
+export function quickQty(o: { side: 'buy' | 'sell'; fraction: number; cash: number; price: number; sellable?: number; lot: number }): number {
   const lot = o.lot > 0 ? o.lot : 100
   if (o.side === 'buy') {
     if (!(o.price > 0) || !(o.cash > 0)) return 0
     return Math.floor((o.cash * o.fraction) / o.price / lot) * lot
   }
-  if (!(o.position > 0)) return 0
-  if (o.fraction >= 1) return o.position
-  return Math.floor((o.position * o.fraction) / lot) * lot
+  return sellFraction(o.sellable ?? 0, o.fraction, lot)
 }
 
 // ---- 多标的标签页 ----
@@ -463,12 +462,12 @@ export function compactLots(n: number): string {
  * 52 周最高、最低、区间位置都用这一条（以前位置用复权、最高最低用不复权，茅台除息后写“100% 位置”而最高是 1555）。
  * 复权序列缺失或长度不一致时退回不复权收盘。
  */
-export function qfqCloses(close: readonly number[], adjusted: readonly (number | null | undefined)[] | null | undefined): number[] {
+export function qfqCloses(close: readonly number[], adjusted: readonly (number | null | undefined)[] | null | undefined, anchor = close.at(-1)): number[] {
   const n = close.length
   if (!adjusted || adjusted.length !== n || !n) return [...close]
   const lastAdj = adjusted[n - 1]
   if (!(typeof lastAdj === 'number' && lastAdj > 0) || !(close[n - 1] > 0)) return [...close]
-  const k = close[n - 1] / lastAdj
+  const k = (anchor ?? close[n - 1]) / lastAdj
   return adjusted.map((x, i) => (typeof x === 'number' && x > 0 ? x * k : close[i]))
 }
 

@@ -554,3 +554,22 @@ func TestSyncStrategyRegistryIfChangedSkipsWhenSourcesUnchanged(t *testing.T) {
 		t.Fatalf("旧页面新存的参数集被认成温度计策略：%+v", thermos)
 	}
 }
+
+func TestStrategyStatsExcludeOldCalculation(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	const key = "cs:1"
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at)
+		VALUES('cs:1','v1','2026-12-18','{"available":true}','{"status":"pass"}','2026-12-18')`); err != nil {
+		t.Fatal(err)
+	}
+	if stats, err := s.StrategyStats(ctx, []string{key}); err != nil || len(stats[key]) != 0 {
+		t.Fatalf("旧口径不应参与展示或自动模拟判断: %+v %v", stats, err)
+	}
+	if err := s.SaveStrategyBacktestStat(ctx, key, "v1", "2026-12-18", json.RawMessage(`{"available":true}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := s.StrategyStats(ctx, []string{key})
+	if err != nil || len(stats[key]) != 1 || stats[key][0].SpecVersion != "v1" || string(stats[key][0].Check) != "null" {
+		t.Fatalf("只刷新摘要不能复用旧体检: %+v %v", stats, err)
+	}
+}

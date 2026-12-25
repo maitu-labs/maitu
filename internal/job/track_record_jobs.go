@@ -239,7 +239,8 @@ type PresetBacktest struct {
 	// Eligible 是候选股达到持股数 2 倍的调仓期数（与多因子回测页的样本判定同一规则，见 backtest.EligiblePeriods）。
 	Eligible int `json:"eligible"`
 	// Universe 是计算时有日线的股票数：全市场日线回填期间算出的结果，回填完成后要重算。
-	Universe int `json:"universe"`
+	Universe         int   `json:"universe"`
+	CalendarRevision int64 `json:"calendarRevision"`
 	// Spec 是这次回测实际用的多因子方案（原样，未归一化；区间、因子、筛选条件、成本），前端据此提供“在多因子回测里复算”。
 	Spec       *backtest.MultiFactorSpec `json:"spec,omitempty"`
 	Version    int                       `json:"version"`
@@ -251,7 +252,8 @@ type PresetBacktest struct {
 // PresetBacktestVersion 是预设回测摘要的口径版本；低于它的缓存视为没算过。
 // v2 加 Picked、Universe；v3 加 Spec、Eligible，并按多因子回测页同一规则判断样本是否足够
 // （v2 缓存多是估值、财报历史回填前算出的空仓结果，升版本后立即重算）。
-const PresetBacktestVersion = 3
+// v4 按清理后的沪深 300 交易日历重算，避免把休市日当成调仓成交日。
+const PresetBacktestVersion = 4
 
 // Usable 判断摘要能否作为方案战绩展示；不能时给出白话原因。
 func (b *PresetBacktest) Usable() (bool, string) {
@@ -295,6 +297,10 @@ func CachedPresetBacktest(ctx context.Context, st *store.Store, presetID string)
 	var out PresetBacktest
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		return nil, nil
+	}
+	rev, err := st.HS300CalendarRevision(ctx)
+	if err != nil || rev != out.CalendarRevision {
+		return nil, err
 	}
 	return &out, nil
 }
@@ -353,6 +359,11 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		if presetBacktestFresh(cached, stats.Last, stats.WithBars, now) {
 			continue
 		}
+		// 在读取交易日历之前取版本，避免清理时正在计算的旧结果覆盖新版。
+		rev, err := st.HS300CalendarRevision(bctx)
+		if err != nil {
+			return err
+		}
 		to := stats.Last
 		from := shiftDate(to, -365*trackBacktestYears)
 		spec, _ := PresetBacktestSpec(p, from, to)
@@ -378,7 +389,7 @@ func (t *TrackRecorder) refreshPresetBacktests(ctx context.Context) error {
 		summary := PresetBacktest{Preset: p.ID, Factor: p.Factor, CAGR: res.Summary.CAGR, BenchCAGR: res.Summary.BenchCAGR,
 			ExcessCAGR: res.Summary.ExcessCAGR, MaxDD: res.Summary.MaxDD, Rebalances: len(res.Rebalances), Picked: pickedPeriods(res.Rebalances),
 			Eligible: eligible,
-			Universe: stats.WithBars, Spec: &spec, Version: PresetBacktestVersion, Warnings: res.Warnings,
+			Universe: stats.WithBars, Spec: &spec, Version: PresetBacktestVersion, CalendarRevision: rev, Warnings: res.Warnings,
 			Note:       "多因子截面回测近似：同一筛选条件，按「" + p.Factor + "」因子取前 " + strconv.Itoa(trackScreenerTopN) + " 只、月度调仓、计佣金滑点 10bp 与印花税 5bp",
 			ComputedAt: now.UTC().Format(time.RFC3339)}
 		if len(res.Dates) > 0 {

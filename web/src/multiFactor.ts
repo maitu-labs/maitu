@@ -1,4 +1,5 @@
 // 多因子截面回测前端纯函数（node --test 见 c4Batch.test.mjs）。
+import { beijingDate } from './tdxView.ts'
 import type { MultiFactorSpec, MultiFactorSummary } from './api'
 import type { ScreenerFilter } from './screenerFilters'
 import { cleanScreen, screenConditionCount, screenFromScreenerFilter } from './multiFactorScreen.ts'
@@ -10,8 +11,10 @@ export const MF_FACTORS: [string, string][] = [
 ]
 
 function yearsAgo(n: number, now = new Date()) {
-  const d = new Date(now)
-  d.setFullYear(d.getFullYear() - n)
+  const d = new Date(beijingDate(now.getTime()))
+  const month = d.getUTCMonth()
+  d.setUTCFullYear(d.getUTCFullYear() - n)
+  if (d.getUTCMonth() !== month) d.setUTCDate(0) // 闰日落在非闰年，取二月末
   return d.toISOString().slice(0, 10)
 }
 

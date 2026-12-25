@@ -47,6 +47,11 @@ func (l *positionLedger) rebalance(price, target, cost float64) float64 {
 	return l.rebalanceLots(price, target, cost, 0)
 }
 
+// 用账本副本试算，沿用实际成交的费用和整手取整规则。清仓允许卖出零股。
+func (l positionLedger) belowSellLot(price, target, cost, lot float64) bool {
+	return target > 0 && lot > 0 && l.rebalanceLots(price, target, cost, lot) >= 0
+}
+
 func (l *positionLedger) rebalanceLots(price, target, cost, lot float64) float64 {
 	if price <= 0 || math.IsNaN(price) || math.IsInf(price, 0) {
 		return 0

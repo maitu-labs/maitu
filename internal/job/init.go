@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
@@ -100,6 +101,8 @@ type phaseResult struct {
 	state, detail string
 	more          bool
 	progress      bool // 本次有实际进展（全市场日线覆盖增加）：失败计数从头算，只数连续无进展的失败
+	// retryAt 不为零：这次没做完是因为在等（例如数据源拒绝后的冷却），到这个时间再试，不算一次失败。
+	retryAt time.Time
 }
 
 // Initializer 驱动首次初始化。所有阶段都经 Runner 的任务槽执行，与其他任务串行。
@@ -121,12 +124,15 @@ type Initializer struct {
 	stockETA int64         // 最近一次估出的全市场日线剩余秒数：两片之间沿用
 	valuing  string        // 最近一次的估值进度（valuationProgress）：两片之间沿用
 	slice    time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
+	control  int           // 每次开始、暂停、继续加 1：正在收尾的旧阶段据此知道之后又有过操作，不覆盖它
 	wake     chan struct{}
 	yield    chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
 
 	// boards 在后台单独同步行业分类（不占任务槽）；只在状态里多列一行进度，不参与阶段推进。nil 表示没有启用。
 	boards *TDXBoardSyncer
 
+	// beforeBegin 在选好阶段之后、占任务槽之前调用（只给测试用，模拟这时点了暂停）。
+	beforeBegin func()
 	// run 执行一个阶段（测试可替换）；默认调用 Runner 上的实现。
 	run func(ctx context.Context, key string) phaseResult
 	// scheduleDue 报告每日同步是否正等着任务槽（全市场分片在此期间让路）。
@@ -369,6 +375,7 @@ func (in *Initializer) Start(ctx context.Context, reason string) InitStatus {
 			}
 		}
 		in.status.State, in.status.Reason = InitRunning, reason
+		in.control++
 		if in.status.StartedAt == "" {
 			in.status.StartedAt = in.ts()
 		}
@@ -386,9 +393,11 @@ func (in *Initializer) Pause(ctx context.Context) InitStatus {
 	in.load(ctx)
 	if in.status.State == InitRunning {
 		in.status.State = InitPaused
+		in.control++
 		in.save(ctx)
 	}
 	in.mu.Unlock()
+	// step 在持有 in.mu 时占任务槽：到这里，要么它看到了“已暂停”没有启动，要么任务已经登记、下面取消得到。
 	if job := in.runner.Current(); job != nil && job.State == "running" && strings.HasPrefix(job.Kind, "init-") {
 		_ = in.runner.Cancel(job.ID)
 	}
@@ -521,23 +530,34 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 		in.slice = in.stockSliceLimit(ctx, idx)
 		in.mu.Unlock()
 	}
+	if in.beforeBegin != nil {
+		in.beforeBegin()
+	}
 	parent := in.runner.life.Context()
+	// 核对状态和占任务槽在同一把锁里做：选好阶段之后才点的暂停，要么在这之前生效（不启动），
+	// 要么在任务登记之后生效（Pause 取消得到它），不会出现“已暂停、任务却启动了”。
+	in.mu.Lock()
+	if in.status.State != InitRunning || idx >= len(in.status.Phases) || in.status.Phases[idx].Key != key {
+		in.mu.Unlock()
+		return 0
+	}
 	jobCtx, id, err := in.runner.begin(parent, "init-"+key)
 	if err != nil {
 		if errors.Is(err, ErrBusy) {
-			in.setWaiting("其他后台任务正在运行，结束后自动继续")
+			in.waiting = "其他后台任务正在运行，结束后自动继续"
 		} else if !errors.Is(err, ErrShuttingDown) {
-			in.setWaiting(err.Error())
+			in.waiting = err.Error()
 		}
+		in.mu.Unlock()
 		return 0
 	}
-	in.mu.Lock()
 	phase := &in.status.Phases[idx]
 	phase.State, phase.RetryAt = PhaseRunning, ""
 	if phase.StartedAt == "" {
 		phase.StartedAt = in.ts()
 	}
 	in.current, in.waiting = key, ""
+	control := in.control
 	in.save(ctx)
 	in.mu.Unlock()
 
@@ -560,11 +580,16 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 		phase.Detail = "服务重启，启动后接着做，已写入的数据保留"
 	case finished.State == "canceled":
 		// 用户在任务进度里取消，或点了暂停：整体暂停，等用户继续。
+		// 这个阶段启动之后又有过暂停、继续（control 变了）：整体状态以那次操作为准，这里只把自己的阶段放回排队。
+		// 否则“暂停后马上点继续”会被这里晚到的收尾改回暂停。
 		phase.State = PhasePending
-		if in.status.State == InitRunning {
+		if in.status.State == InitRunning && in.control == control {
 			in.status.State = InitPaused
 		}
 		phase.Detail = "已暂停，已写入的数据保留"
+		if in.status.State == InitRunning {
+			phase.Detail = "已写入的数据保留，接着做"
+		}
 	case res.more:
 		phase.State, phase.Attempts = PhaseRunning, 0
 		in.save(ctx)
@@ -574,6 +599,9 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 		if phase.State == "done" {
 			phase.State = PhaseDone
 		}
+	case !res.retryAt.IsZero() && res.retryAt.After(in.now()):
+		// 在等冷却结束：这段时间本来就不发请求，按退避间隔去试只会白白用掉重试次数。
+		phase.State, phase.RetryAt = PhasePartial, res.retryAt.UTC().Format(time.RFC3339)
 	default:
 		if res.progress {
 			phase.Attempts = 0
@@ -853,6 +881,7 @@ func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <
 	before, _ := r.store.ValuationTargets(ctx, ValuationFrom)
 	sliceCtx, cancel := context.WithTimeout(ctx, slice)
 	defer cancel()
+	var yielded atomic.Bool
 	if yield != nil {
 		stop := make(chan struct{})
 		defer close(stop)
@@ -860,6 +889,7 @@ func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <
 			select {
 			case <-yield:
 				r.logf("个股估值：让出任务槽给一键修复，本片提前结束，稍后继续")
+				yielded.Store(true)
 				cancel()
 			case <-stop:
 			case <-sliceCtx.Done():
@@ -869,14 +899,31 @@ func (r *Runner) initValuation(ctx context.Context, slice time.Duration, yield <
 	r.update(func(s *Status) { s.Phase = "valuation" })
 	res, err := r.syncValuation(sliceCtx, ctx, valuationOpts{})
 	after, _ := r.store.ValuationTargets(ctx, ValuationFrom)
-	progress := valuedCount(after) > valuedCount(before) || res.files > 0 || res.shares > 0
+	// 有进展：新算出估值的股票、下好的财报文件、补到的股本，或者写入了估值行（只续算老股票时前三个都不变）。
+	progress := valuedCount(after) > valuedCount(before) || res.files > 0 || res.shares > 0 || res.rows > 0
 	detail := fmt.Sprintf("已有估值 %d / %d 只；%s", valuedCount(after), len(after), res.summary())
 	r.noteDomainResult(ctx, HealthDomainValuation, err)
+	until, why := r.finBlocked()
+	switch {
+	case err == nil && res.finCooling && r.now().Before(until):
+		// 还在冷却期、这次一个请求也没发：到冷却结束再试，不算一次失败（否则按 1、5、15 分钟去试，白白用掉次数）。
+		return phaseResult{state: "partial", progress: progress, retryAt: until,
+			detail: fmt.Sprintf("财报文件服务器%s，%s 之后再试；%s", why, until.In(ds.Shanghai).Format("15:04"), detail)}
+	case err == nil && res.finRefused:
+		// 这次真的被拒绝了：算一次失败。连续被拒到上限（initMaxAttempts 次，每次隔一个冷却期）就停下，
+		// 后面的阶段照常进行；不设上限的话初始化会每半小时试一次、永远结束不了。
+		return phaseResult{state: "partial", progress: progress,
+			detail: fmt.Sprintf("财报文件服务器%s，%s 之后再试，连续 %d 次被拒后停止；%s", why, until.In(ds.Shanghai).Format("15:04"), initMaxAttempts, detail)}
+	}
 	switch {
 	case err == nil && res.complete:
 		return phaseResult{state: "done", detail: "个股估值已完成，" + detail, progress: progress}
-	case ctx.Err() == nil && sliceCtx.Err() != nil: // 到时，或让路给一键修复
+	case ctx.Err() == nil && sliceCtx.Err() != nil && (progress || yielded.Load()): // 到时，或让路给一键修复（让路不算没有进展）
 		return phaseResult{state: "done", detail: "本片结束，" + detail + "，稍后继续", more: true, progress: progress}
+	case ctx.Err() == nil && sliceCtx.Err() != nil:
+		// 整片没有进展（财报文件一个也没下完）：不算“稍后继续”。那样不累计次数，会每 15 秒从头再来一遍、
+		// 一直不停；按部分完成处理，退避重试，连续几次都没有进展就停下并在清单里写明。
+		return phaseResult{state: "partial", detail: "这一片没有进展（财报文件一个也没下完，可能是下载被卡住），稍后重试；" + detail}
 	case err != nil:
 		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, detail), progress: progress}
 	default:
