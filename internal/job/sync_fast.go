@@ -182,12 +182,13 @@ func (r *Runner) syncWatchlist(ctx, saveCtx context.Context) error {
 			continue
 		}
 		info, exists := byCode[code]
-		shallow := info.Shallow() // 只有近期一段：从头补一遍
-		if info.Delisted || (info.LastDate >= latest && !shallow) {
+		// 只有近期一段的也只补最近几天：极速同步只有几秒，从头取一只要十几页日线，会把后面持仓、
+		// 待成交单当天的更新挤掉。更早的历史交给首次初始化和全市场同步去补。
+		if info.Delisted || info.LastDate >= latest {
 			continue
 		}
 		from := start
-		if info.LastDate != "" && !shallow {
+		if info.LastDate != "" {
 			previous, err := time.Parse(time.DateOnly, info.LastDate)
 			if err != nil {
 				return err

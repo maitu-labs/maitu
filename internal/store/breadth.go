@@ -78,6 +78,27 @@ type StockInfo struct {
 // Shallow 表示这只证券本地只有近期一段日线，更早的历史还没取（见 stock_list.hist_from）。
 func (x StockInfo) Shallow() bool { return x.LastDate != "" && x.HistFrom > HistDeepBefore }
 
+// MarkHistoryShallow 把这些证券标成“只有近期一段”，下一次全市场同步会把它们的日线从头取一遍。
+// 用来修这一列出现之前就被按需取数截短的证券（库里是 NULL，程序认不出来）。只动有日线、没退市的；返回标了几只。
+func (s *Store) MarkHistoryShallow(ctx context.Context, codes []string) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	n := 0
+	for _, code := range codes {
+		res, err := tx.ExecContext(ctx, `UPDATE stock_list SET hist_from=last_date WHERE code=? AND last_date IS NOT NULL AND delisted=0`, code)
+		if err != nil {
+			return 0, err
+		}
+		if k, _ := res.RowsAffected(); k > 0 {
+			n++
+		}
+	}
+	return n, tx.Commit()
+}
+
 // BarCover 是一次取数覆盖的日期范围：From 起、To 止（含）都向数据源要过；To 为空表示一直到最新。
 type BarCover struct{ From, To string }
 
