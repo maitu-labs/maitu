@@ -31,6 +31,7 @@ export type SimStats = {
   totalRet: number; cagr: Num; vol: Num; maxDD: number; sharpe: Num; benchRet: Num; excessRet: Num; filledOrders: number; tradingDays: number
 }
 export type SimView = {
+  replayVersion: string
   account: SimAccount
   state: { cash: number; positions: SimPosition[] | null; equity: number; realized: number; fees: number; curve: { date: string; equity: number; cash: number }[] | null; asOf: string }
   stats?: SimStats
@@ -166,6 +167,7 @@ export type SimLiveRow = {
   noTrade?: boolean
 }
 export type SimLive = {
+  replayVersion: string
   asOf: string
   /** 与 /api/market/status 的 phase 同一套。 */
   phase: string; phaseLabel: string
