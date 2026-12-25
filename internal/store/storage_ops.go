@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -236,25 +237,43 @@ func (s *Store) ExportParquetSnapshot(ctx context.Context, label string, now tim
 	if clean := strings.TrimSpace(label); reSnapshotName.MatchString(clean) && reSnapshotName.MatchString(name+"-"+clean) {
 		name = name + "-" + clean
 	}
-	dir := filepath.Join(root, name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(root, 0700); err != nil {
 		return SnapshotInfo{}, err
 	}
-
+	final := filepath.Join(root, name)
+	if _, err := os.Lstat(final); !os.IsNotExist(err) {
+		return SnapshotInfo{}, errors.New("快照包已存在或路径不可用")
+	}
+	dir, err := os.MkdirTemp(root, ".export-")
+	if err != nil {
+		return SnapshotInfo{}, err
+	}
+	defer os.RemoveAll(dir)
+	tx, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		return SnapshotInfo{}, err
+	}
+	defer tx.Rollback()
 	tables := map[string]int{}
 	for _, tbl := range parquetTables {
 		var cnt int
-		if err := s.duckRead.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl.name).Scan(&cnt); err != nil || cnt == 0 {
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl.name).Scan(&cnt); err != nil {
+			return SnapshotInfo{}, err
+		}
+		if cnt == 0 {
 			continue
 		}
-		outFile := filepath.ToSlash(filepath.Join(dir, tbl.name+".parquet"))
-		escaped := strings.ReplaceAll(outFile, "'", "''")
-		q := fmt.Sprintf("COPY %s TO '%s' (FORMAT PARQUET, COMPRESSION ZSTD)", tbl.name, escaped)
-		if _, err := s.duck.ExecContext(ctx, q); err != nil {
-			_ = os.RemoveAll(dir)
+		path := parquetPath(dir, tbl.name)
+		if _, err := tx.ExecContext(ctx, "COPY "+tbl.name+" TO "+path+" (FORMAT PARQUET, COMPRESSION ZSTD)"); err != nil {
 			return SnapshotInfo{}, fmt.Errorf("导出 %s 失败: %w", tbl.name, err)
 		}
+		if err := checkParquet(ctx, tx, tbl.name, path, cnt); err != nil {
+			return SnapshotInfo{}, err
+		}
 		tables[tbl.name] = cnt
+	}
+	if err := tx.Commit(); err != nil {
+		return SnapshotInfo{}, err
 	}
 
 	info := SnapshotInfo{
@@ -275,73 +294,177 @@ func (s *Store) ExportParquetSnapshot(ctx context.Context, label string, now tim
 		}
 	}
 	info.Bytes = sum
+	if err := os.Rename(dir, final); err != nil {
+		return SnapshotInfo{}, err
+	}
 	return info, nil
 }
 
-// ImportParquetSnapshot 从本地 data/snapshots/<name> 快速导入 Parquet 数据包并自动补齐证券列表元数据。
+func parquetPath(dir, table string) string {
+	return "'" + strings.ReplaceAll(filepath.ToSlash(filepath.Join(dir, table+".parquet")), "'", "''") + "'"
+}
+
+// 快照只接受白名单中的表，按列名与类型校验，防止列顺序变化时把同类型的数据写错位置。
+func checkParquet(ctx context.Context, tx *sql.Tx, table, path string, want int) error {
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM read_parquet("+path+")").Scan(&count); err != nil {
+		return fmt.Errorf("检查 %s 失败: %w", table, err)
+	}
+	if count != want {
+		return fmt.Errorf("%s 行数与快照清单不符", table)
+	}
+	columns := func(from string) ([]*sql.ColumnType, error) {
+		rows, err := tx.QueryContext(ctx, "SELECT * FROM "+from+" LIMIT 0")
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		return rows.ColumnTypes()
+	}
+	dst, err := columns(table)
+	if err != nil {
+		return err
+	}
+	src, err := columns("read_parquet(" + path + ")")
+	if err != nil {
+		return err
+	}
+	if len(src) != len(dst) {
+		return fmt.Errorf("%s 列数不符", table)
+	}
+	for i, c := range src {
+		if c.Name() != dst[i].Name() || c.DatabaseTypeName() != dst[i].DatabaseTypeName() {
+			return fmt.Errorf("%s 第 %d 列与本地结构不符", table, i+1)
+		}
+	}
+	return nil
+}
+
+type SnapshotImport struct {
+	Imported map[string]int `json:"imported"`
+	Skipped  map[string]int `json:"skipped"`
+}
+
 func (s *Store) ImportParquetSnapshot(ctx context.Context, name string, now time.Time) (map[string]int, error) {
+	result, err := s.ImportSnapshot(ctx, name, now)
+	return result.Imported, err
+}
+
+// ImportSnapshot 在同一事务中导入全部行情。元数据失败后可重导同一份快照补齐。
+func (s *Store) ImportSnapshot(ctx context.Context, name string, now time.Time) (SnapshotImport, error) {
+	var report SnapshotImport
 	if !SnapshotSupported {
-		return nil, errSnapshotNeedsDuckDB
+		return report, errSnapshotNeedsDuckDB
 	}
 	root := s.snapshotsDir()
 	if root == "" {
-		return nil, errors.New("内存数据库不支持磁盘快照导入")
+		return report, errors.New("内存数据库不支持磁盘快照导入")
 	}
 	dir, err := snapshotPath(root, name)
 	if err != nil {
-		return nil, err
+		return report, err
 	}
-	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
-		return nil, errors.New("快照包不存在或已损坏")
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	var info SnapshotInfo
+	if err != nil || json.Unmarshal(raw, &info) != nil || info.Name != name || info.Tables == nil {
+		return report, errors.New("快照包不存在或清单已损坏")
 	}
+	report, err = s.importSnapshotTables(ctx, dir, info.Tables)
+	if err != nil {
+		return SnapshotImport{}, err
+	}
+	s.bumpData()
+	if err := s.bumpScreenerDataVersion(ctx, 0); err != nil {
+		return report, fmt.Errorf("行情已导入，版本未更新，请重新导入同一快照: %w", err)
+	}
+	if info.Tables["stock_bar"] > 0 {
+		if err := s.syncSnapshotStocks(ctx, now); err != nil {
+			return report, fmt.Errorf("行情已导入，证券清单未更新，请重新导入同一快照: %w", err)
+		}
+	}
+	return report, nil
+}
 
+func (s *Store) importSnapshotTables(ctx context.Context, dir string, tables map[string]int) (SnapshotImport, error) {
+	result := SnapshotImport{map[string]int{}, map[string]int{}}
 	s.duckWriteMu.Lock()
 	defer s.duckWriteMu.Unlock()
-
-	imported := map[string]int{}
+	tx, err := s.duck.BeginTx(ctx, nil)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	checked := 0
 	for _, tbl := range parquetTables {
-		pFile := filepath.Join(dir, tbl.name+".parquet")
-		if _, err := os.Stat(pFile); err != nil {
+		n, declared := tables[tbl.name]
+		file, err := os.Lstat(filepath.Join(dir, tbl.name+".parquet"))
+		if !declared && os.IsNotExist(err) {
 			continue
 		}
-		escaped := strings.ReplaceAll(filepath.ToSlash(pFile), "'", "''")
-		q := fmt.Sprintf("INSERT INTO %s SELECT * FROM read_parquet('%s') ON CONFLICT (%s) DO NOTHING", tbl.name, escaped, tbl.pk)
-		if _, err := s.duck.ExecContext(ctx, q); err != nil {
-			return imported, fmt.Errorf("导入 %s 失败: %w", tbl.name, err)
+		if !declared || n <= 0 || err != nil || !file.Mode().IsRegular() {
+			return result, fmt.Errorf("快照文件 %s 缺失或与清单不符", tbl.name)
 		}
-		var cnt int
-		_ = s.duckRead.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM read_parquet('%s')", escaped)).Scan(&cnt)
-		imported[tbl.name] = cnt
+		if err := checkParquet(ctx, tx, tbl.name, parquetPath(dir, tbl.name), n); err != nil {
+			return result, err
+		}
+		checked++
 	}
+	if checked != len(tables) {
+		return result, errors.New("快照清单含有未知表")
+	}
+	for _, tbl := range parquetTables {
+		n := tables[tbl.name]
+		if n == 0 {
+			continue
+		}
+		count := "SELECT COUNT(*) FROM " + tbl.name
+		var before, after int
+		if err := tx.QueryRowContext(ctx, count).Scan(&before); err != nil {
+			return result, err
+		}
+		q := fmt.Sprintf("INSERT INTO %s SELECT * FROM read_parquet(%s) ON CONFLICT (%s) DO NOTHING", tbl.name, parquetPath(dir, tbl.name), tbl.pk)
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return result, fmt.Errorf("导入 %s 失败: %w", tbl.name, err)
+		}
+		if err := tx.QueryRowContext(ctx, count).Scan(&after); err != nil {
+			return result, err
+		}
+		result.Imported[tbl.name] = after - before
+		result.Skipped[tbl.name] = n - (after - before)
+	}
+	return result, tx.Commit()
+}
 
-	// 若导入了 stock_bar，自动同步更新 SQLite stock_list 的最新交易日，确保选股器立即可用
-	if imported["stock_bar"] > 0 {
-		rows, err := s.duckRead.QueryContext(ctx, `SELECT code, MAX(d) FROM stock_bar GROUP BY code`)
-		if err == nil {
-			tx, txErr := s.db.BeginTx(ctx, nil)
-			if txErr == nil {
-				nowStr := ts(now)
-				for rows.Next() {
-					var code string
-					var maxD int
-					if rows.Scan(&code, &maxD) == nil {
-						kind := "stock"
-						if ds.IsExchangeFund(code) {
-							kind = "fund"
-						}
-						_, _ = tx.ExecContext(ctx, `INSERT INTO stock_list(code,kind,delisted,last_date,source,updated_at)
-							VALUES(?,?,0,?,'parquet',?)
-							ON CONFLICT(code) DO UPDATE SET last_date=MAX(COALESCE(stock_list.last_date,0), excluded.last_date), updated_at=excluded.updated_at`,
-							code, kind, maxD, nowStr)
-					}
-				}
-				_ = tx.Commit()
-			}
-			rows.Close()
+func (s *Store) syncSnapshotStocks(ctx context.Context, now time.Time) error {
+	rows, err := s.duckRead.QueryContext(ctx, "SELECT code, MAX(d) FROM stock_bar GROUP BY code")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for rows.Next() {
+		var code string
+		var maxD int
+		if err := rows.Scan(&code, &maxD); err != nil {
+			return err
+		}
+		kind := "stock"
+		if ds.IsExchangeFund(code) {
+			kind = "fund"
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO stock_list(code,kind,delisted,last_date,source,updated_at)
+ VALUES(?,?,0,?,'parquet',?) ON CONFLICT(code) DO UPDATE SET last_date=MAX(COALESCE(stock_list.last_date,0),excluded.last_date),updated_at=excluded.updated_at`, code, kind, maxD, ts(now)); err != nil {
+			return err
 		}
 	}
-	_, _ = s.duck.ExecContext(ctx, `CHECKPOINT`)
-	return imported, nil
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // DeleteSnapshot 删除指定的本地 Parquet 快照包。

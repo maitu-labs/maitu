@@ -243,3 +243,11 @@ test('v7-W5：挑刺回复里“修改建议”一节的条目做成“按这条
   assert.deepEqual(reviewSuggestions(`## 修改建议\n- ${'很长'.repeat(50)}\n- [止损](https://x.example) 放宽到 10%`), ['止损 放宽到 10%'])
   assert.deepEqual(reviewSuggestions('### 修改建议\n- 同一条\n- 同一条'), ['同一条'])
 })
+
+test('年化样本不足时不显示零收益或虚构的超额', () => {
+  const c = conclusionParts(check({ backtest: { ...check().backtest, cagr: null, benchCagr: null, oosCagr: null, oosBenchCagr: null } }))
+  assert.equal(c.cagr, '—')
+  assert.equal(c.bench, '—')
+  assert.equal(c.excessPP, null)
+  assert.equal(c.oos, null)
+})
