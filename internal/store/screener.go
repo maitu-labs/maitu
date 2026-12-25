@@ -231,7 +231,7 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 			}
 		}
 		if ea, ok := extByCode[m.code]; ok {
-			if ea.amount.Valid && ea.amount.Float64 > 0 {
+			if ea.amount.Valid && ea.amount.Float64 > 0 && int(ea.amtD.Int64) == asOfInt && buf[n-1].d == asOfInt {
 				v := math.Round(ea.amount.Float64/1e4*10) / 10
 				row.Amount = &v
 			}
@@ -470,13 +470,13 @@ func (s *Store) saveScreenerSnapshot(ctx context.Context, asOf string, rows []Sc
 		pos[row.Code] = len(values)
 		values = append(values, item)
 	}
-	if err := s.writeScreenerSnapshot(ctx, asOf, values); err != nil {
+	if err := s.writeScreenerSnapshot(ctx, values); err != nil {
 		return err
 	}
 	return s.SetSettings(ctx, map[string]string{"screener.snapshot_version": version, "screener.snapshot_rows": strconv.Itoa(len(values))})
 }
 
-func (s *Store) writeScreenerSnapshot(ctx context.Context, asOf string, values [][]any) error {
+func (s *Store) writeScreenerSnapshot(ctx context.Context, values [][]any) error {
 	if !s.duckWriteMu.TryLock() {
 		return errors.New("行情库正在写入，跳过选股快照缓存")
 	}
@@ -486,11 +486,12 @@ func (s *Store) writeScreenerSnapshot(ctx context.Context, asOf string, values [
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot WHERE as_of<>?`, asOf); err != nil {
+	// 只保留一份完整快照。同日重算也可能缩小或替换股票池。
+	if _, err := tx.ExecContext(ctx, `DELETE FROM screener_snapshot`); err != nil {
 		return err
 	}
 	if err := bulkUpsert(ctx, tx, `INSERT INTO screener_snapshot(as_of,code,row_json) VALUES `,
-		` ON CONFLICT(as_of,code) DO UPDATE SET row_json=excluded.row_json`, 3, values, duckBulkChunk); err != nil {
+		``, 3, values, duckBulkChunk); err != nil {
 		return err
 	}
 	return tx.Commit()

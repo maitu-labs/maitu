@@ -35,6 +35,34 @@ type fixture struct {
 	ticks [][2]int
 }
 
+func TestRebuildReplacesOnlyPublishedBreadth(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	for _, src := range []string{Source, "other"} {
+		if _, err := f.st.UpsertPoints(ctx, ds.CNBreadthMA200, src, []ds.Point{{Date: "2019-12-31", Value: 90}}, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := f.env()
+	cancelled, cancel := context.WithCancel(ctx)
+	env.Progress = func(done, total int) { cancel() }
+	if err := (Plugin{}).Compute(cancelled, env, true); err == nil || len(f.series()) != 1 {
+		t.Fatal("中断应保留原序列")
+	}
+	if err := (Plugin{}).Compute(ctx, f.env(), true); err != nil {
+		t.Fatal(err)
+	}
+	if pts := f.series(); len(pts) == 0 || pts[0].Date == "2019-12-31" {
+		t.Fatalf("旧点未清除 %v", pts)
+	}
+	if pts, err := f.st.Series(ctx, ds.CNBreadthMA200, "other", "", ""); err != nil || len(pts) != 1 {
+		t.Fatalf("其他来源 %v %v", pts, err)
+	}
+	if err := f.st.ReplacePoints(ctx, ds.CNBreadthMA200, Source, nil, f.now); err != nil || len(f.series()) != 0 {
+		t.Fatalf("空序列替换失败 %v", err)
+	}
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)

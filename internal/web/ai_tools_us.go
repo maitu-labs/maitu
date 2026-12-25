@@ -54,29 +54,64 @@ func (b aiToolBackend) USSecurity(ctx context.Context, code string) (any, error)
 	if len(bars) == 0 {
 		out["daily"] = map[string]any{"available": false, "reason": "本地还没有这只美股的日线（在美股看盘页打开它的日 K 后会补上）"}
 	} else {
-		actions, _ := s.store.IntlActions(ctx, job.USMarketID, code)
+		actions, err := s.store.IntlActions(ctx, job.USMarketID, code)
+		if err != nil {
+			out["daily"] = map[string]any{"available": false, "reason": "公司行动读取失败，无法核对拆股复权"}
+			return out, nil
+		}
 		bars, _ = adjustSplits(bars, actions)
 		out["daily"] = usDailySummary(bars)
 	}
 	return out, nil
 }
 
-func usQuoteView(q job.USQuote) map[string]any {
-	session := "常规时段实时"
-	if q.Session != "regular" {
-		session = "最近一次常规时段收盘（休市、盘前或盘后）"
+const usMissingPrev = "缺少昨收，涨跌不可用"
+
+// 单股工具、大盘工具和页面事实共用报价状态与时间，避免把延迟报价称为实时。
+func usQuoteStatus(q job.USQuote) (session, stamp string) {
+	switch {
+	case q.Session != "regular":
+		session = "最近一次常规时段收盘"
+	case q.Delayed:
+		session = "常规时段"
+	default:
+		session = "常规时段实时"
 	}
-	v := map[string]any{"price": q.Price, "change": q.Change, "changePct": q.Pct, "date": q.Date, "session": session}
+	if q.Delayed {
+		session += "（延迟报价）"
+	}
+	if q.TS > 0 {
+		stamp = time.UnixMilli(q.TS).In(ds.Shanghai).Format("2006-01-02 15:04:05") + "（北京时间）"
+	}
+	return
+}
+
+func addUSQuote(v map[string]any, q job.USQuote) {
+	session, stamp := usQuoteStatus(q)
+	v["price"], v["date"], v["session"] = q.Price, q.Date, session
+	if q.PrevClose > 0 {
+		v["changePct"] = q.Pct
+	} else {
+		v["changeUnavailable"] = usMissingPrev
+	}
+	if stamp != "" {
+		v["time"] = stamp
+	}
+	if q.Delayed {
+		v["delayed"] = true
+	}
+}
+
+func usQuoteView(q job.USQuote) map[string]any {
+	v := map[string]any{}
+	addUSQuote(v, q)
+	if q.PrevClose > 0 {
+		v["change"] = q.Change
+	}
 	for k, x := range map[string]float64{"prevClose": q.PrevClose, "open": q.Open, "high": q.High, "low": q.Low, "volume": q.Volume} {
 		if x > 0 {
 			v[k] = x
 		}
-	}
-	if q.TS > 0 {
-		v["time"] = time.UnixMilli(q.TS).In(ds.Shanghai).Format("2006-01-02 15:04:05") + "（北京时间）"
-	}
-	if q.Delayed {
-		v["delayed"] = true
 	}
 	return v
 }
@@ -92,7 +127,7 @@ func usDailySummary(bars []store.IntlBar) map[string]any {
 		}
 	}
 	out["returnPct"] = ret
-	ma := map[string]any{}
+	ma := map[string]any{"baseDate": last.Date, "baseClose": last.Close}
 	for _, n := range []int{20, 60, 200} {
 		if len(bars) >= n {
 			sum := 0.0
@@ -169,21 +204,26 @@ func (b aiToolBackend) USMarketOverview(ctx context.Context) (any, error) {
 				row["name"] = name
 			}
 			if q, ok := quotes[code]; ok && q.Price > 0 {
-				row["price"], row["changePct"], row["date"] = q.Price, round2(q.Pct), q.Date
+				addUSQuote(row, q)
 				row["source"] = "插件报价"
-				if q.Session == "regular" {
-					row["source"] = "插件报价（常规时段实时）"
+			} else if bars, err := s.store.IntlBars(ctx, job.USMarketID, code, from, ""); err == nil && len(bars) >= 2 {
+				item, err := s.usCloseChange(ctx, code, bars)
+				row["price"], row["date"], row["source"] = item.Close, item.Date, "本地日线收盘"
+				if err != nil {
+					row["changeUnavailable"] = "无法核对公司行动或昨收，涨跌不可用"
+				} else {
+					row["changePct"] = item.Pct
 				}
-			} else if bars, err := s.store.IntlBars(ctx, job.USMarketID, code, from, ""); err == nil && len(bars) >= 2 && bars[len(bars)-2].Close > 0 {
-				last, prev := bars[len(bars)-1], bars[len(bars)-2]
-				row["price"], row["changePct"], row["date"], row["source"] = last.Close, round2(100*(last.Close/prev.Close-1)), last.Date, "本地日线收盘"
 			} else {
 				continue
 			}
-			if p, _ := row["changePct"].(float64); p > 0 {
-				up++
-			} else if p < 0 {
-				down++
+			if p, ok := row["changePct"].(float64); ok {
+				if p > 0 {
+					up++
+				} else if p < 0 {
+					down++
+				}
+				row["changePct"] = round2(p)
 			}
 			items = append(items, row)
 			total++
@@ -207,13 +247,15 @@ func (b aiToolBackend) USMarketOverview(ctx context.Context) (any, error) {
 	return out, nil
 }
 
+const cryptoCollectionOff = "加密行情采集已关闭，本地历史数据没有继续更新，请检查功能模块和采集设置"
+
 func (b aiToolBackend) CryptoMarketOverview(ctx context.Context) (any, error) {
 	s := b.s
 	if !s.opt.Crypto.Configured() {
 		return map[string]any{"available": false, "reason": "加密行情没有开启（设置里没有数据源或关注的交易对），本地没有加密数据"}, nil
 	}
 	if !s.opt.Modules.Crypto(ctx) {
-		return map[string]any{"available": false, "reason": "加密行情模块没有打开，后台没有在更新加密数据；在“系统设置 → 功能模块”打开后自动开始"}, nil
+		return map[string]any{"available": false, "reason": cryptoCollectionOff}, nil
 	}
 	symbols := s.opt.Crypto.Symbols()
 	rows := []map[string]any{}

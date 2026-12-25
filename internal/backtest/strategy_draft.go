@@ -116,7 +116,12 @@ var draftMetricType = map[string]string{"温度": "thermo", "大盘温度": "the
 var draftValueRules = map[string]bool{"rsi": true, "roc": true, "bias": true, "kdj": true, "drawdown": true, "vol_ratio": true, "atr_pct": true,
 	"thermo": true, "valuation": true, "pe": true, "pb": true, "roe": true, "div_yield": true, "profit_yoy": true, "debt_ratio": true}
 
-// DraftPeriodRules 是 Param1 表示周期的规则类型（ma_cross 另有 Param2）；这些规则的周期必须是 1–500。
+// NeedsThreshold 区分比较数值的规则和比较两条线的规则。KDJ 交叉比较 K、D，不用 J 值。
+func (r CustomRule) NeedsThreshold() bool {
+	return draftValueRules[r.Type] && !(r.Type == "kdj" && (r.Op == "cross_up" || r.Op == "cross_down"))
+}
+
+// DraftPeriodRules 是 Param1 表示周期的规则类型（ma_cross 另有 Param2）。
 var DraftPeriodRules = map[string]bool{"ma_cross": true, "price_ma": true, "rsi": true, "boll": true, "roc": true, "bias": true, "kdj": true,
 	"drawdown": true, "breakout": true, "vol_ratio": true, "atr_pct": true}
 
@@ -711,6 +716,81 @@ var (
 	DraftRuleOps   = []string{"gt", "gte", "lt", "lte", "cross_up", "cross_down"}
 )
 
+// 与 indicatorCache 各指标的下限一致，避免引擎悄悄改用其他周期。
+func draftMinPeriod(typ string) int {
+	switch typ {
+	case "roc":
+		return 1
+	case "kdj":
+		return 3
+	case "boll":
+		return 5
+	default:
+		if DraftPeriodRules[typ] {
+			return 2
+		}
+		return 0
+	}
+}
+
+// DraftRuleGuide 供模型生成规则和只读试算共用。回撤幅度的方向和成交说明共用映射。
+func DraftRuleGuide() string {
+	var periods, ops, thresholds []string
+	for _, typ := range DraftRuleTypes {
+		if (CustomRule{Type: typ}).NeedsThreshold() {
+			thresholds = append(thresholds, typ)
+		}
+		if lo := draftMinPeriod(typ); lo > 0 {
+			periods = append(periods, fmt.Sprintf("%s ≥ %d", typ, lo))
+		}
+	}
+	for _, op := range DraftRuleOps {
+		ops = append(ops, op+" 表示回撤 "+ruleOpText(CustomRule{Type: "drawdown", Op: op}))
+	}
+	return fmt.Sprintf("周期上限 %d。param1 必填的规则及最小值为 %s。ma_cross 还需 param2 ≥ 2。其余周期省略或填 0。%s 必须写数字 value（允许 0，不能填 null），kdj 的 cross_up、cross_down 除外。drawdown 的 value 填正数百分比（如 12.5），op 比较带符号跌幅，%s。", DraftMaxPeriod, strings.Join(periods, "、"), strings.Join(thresholds, "、"), strings.Join(ops, "、"))
+}
+
+// ValidateDraftRules 只校验新草稿及试算输入，不改变已保存策略的兼容行为。
+func ValidateDraftRules(side string, rules []CustomRule) error {
+	for i, r := range rules {
+		at := fmt.Sprintf("%s[%d]", side, i)
+		if !slices.Contains(DraftRuleTypes, r.Type) {
+			return fmt.Errorf("%s.type 不在白名单", at)
+		}
+		if !slices.Contains(DraftRuleOps, r.Op) {
+			return fmt.Errorf("%s.op 不在白名单", at)
+		}
+		lo := draftMinPeriod(r.Type)
+		if lo == 0 && r.Param1 != 0 {
+			return fmt.Errorf("%s 不使用 param1", at)
+		}
+		if r.Param1 < lo || r.Param1 > DraftMaxPeriod {
+			return fmt.Errorf("%s.param1=%d 超出 %d–%d", at, r.Param1, lo, DraftMaxPeriod)
+		}
+		if r.Type == "ma_cross" {
+			if r.Param2 < lo || r.Param2 > DraftMaxPeriod {
+				return fmt.Errorf("%s.param2=%d 超出 %d–%d", at, r.Param2, lo, DraftMaxPeriod)
+			}
+		} else if r.Param2 != 0 {
+			return fmt.Errorf("%s 不使用 param2", at)
+		}
+		if !finiteDraftValue(r.Value) || math.Abs(r.Value) > 1e6 {
+			return fmt.Errorf("%s.value 不是有效数字", at)
+		}
+		switch r.Type {
+		case "thermo", "valuation", "rsi":
+			if r.Value < 0 || r.Value > 100 {
+				return fmt.Errorf("%s.value=%g 超出 0–100", at, r.Value)
+			}
+		case "drawdown":
+			if math.Abs(r.Value) > 100 {
+				return fmt.Errorf("%s.value 回撤幅度超过 100%%", at)
+			}
+		}
+	}
+	return nil
+}
+
 func ValidateStrategyDraft(d StrategyDraft) error {
 	if len(d.BuyRules) < 1 || len(d.BuyRules) > DraftMaxRules || len(d.SellRules) > DraftMaxRules || (len(d.SellRules) == 0 && d.StopLossPct == 0 && d.TakeProfitPct == 0 && d.TrailingPct == 0) {
 		return fmt.Errorf("草稿需要买入规则及卖出规则或止盈止损")
@@ -723,15 +803,10 @@ func ValidateStrategyDraft(d StrategyDraft) error {
 			return fmt.Errorf("止盈止损百分比超出范围")
 		}
 	}
-	for _, set := range [][]CustomRule{d.BuyRules, d.SellRules} {
-		for _, r := range set {
-			if !slices.Contains(DraftRuleTypes, r.Type) ||
-				!slices.Contains(DraftRuleOps, r.Op) || !finiteDraftValue(r.Value) || r.Param1 < 0 || r.Param1 > DraftMaxPeriod || r.Param2 < 0 || r.Param2 > DraftMaxPeriod {
-				return fmt.Errorf("草稿包含不支持的指标、比较符或周期")
-			}
-		}
+	if err := ValidateDraftRules("buyRules", d.BuyRules); err != nil {
+		return err
 	}
-	return nil
+	return ValidateDraftRules("sellRules", d.SellRules)
 }
 
 func finiteDraftValue(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
