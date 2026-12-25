@@ -96,6 +96,7 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
               ? '定时任务未开启，需要手动开始。初始化会分阶段补齐数据，每完成一个阶段就解锁对应功能。'
               : '不需要点任何按钮：系统会自动分阶段补齐数据，每完成一个阶段就解锁对应功能，本页自动刷新。'}
           </p>
+          {initScreenerReady(status) && <p className="mt-1.5 mb-0 text-xs" role="status">选股已经可以用了，<a className="link" href="#/screener">去选股 →</a></p>}
         </div>
         {controls}
       </div>
@@ -120,7 +121,6 @@ export function InitProgress({ variant, status }: { variant: 'full' | 'compact';
           )
         })}
       </ol>
-      {initScreenerReady(status) && <p className="mt-3 mb-0 text-xs" role="status">选股已经可以用了，<a className="link" href="#/screener">去选股 →</a></p>}
       {waiting && <p className="muted mt-3 mb-0 text-xs" role="status">{waiting}</p>}
       {error && <ErrorState error={error} className="mt-3 mb-0" />}
     </section>
