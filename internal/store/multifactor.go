@@ -30,6 +30,7 @@ type MultiFactorSource struct {
 	toD     int
 	once    sync.Once
 	err     error
+	version string            // init 读数据之前的历史版本：分红、财报读进来就一直用，逐期结果按它存取
 	meta    map[string]mfMeta // 股票（含已退市）→ 简称、行业
 	primary map[string]Board  // 股票 → 当前通达信主行业（选股筛选的行业条件与行业内分位用）
 	action  *CorpActions
@@ -62,6 +63,9 @@ func (s *Store) MultiFactorSource(from, to string) *MultiFactorSource {
 
 func (m *MultiFactorSource) init(ctx context.Context) error {
 	m.once.Do(func() {
+		if m.version, m.err = m.s.screenerHistoryVersion(ctx); m.err != nil {
+			return
+		}
 		m.meta = map[string]mfMeta{}
 		rows, err := m.s.db.QueryContext(ctx, `SELECT l.code, COALESCE(n.name, '') FROM stock_list l
 			LEFT JOIN security_name n ON n.code=l.code WHERE l.kind='stock'`)

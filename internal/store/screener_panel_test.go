@@ -237,3 +237,68 @@ func TestPlannedScreensMatchPerDay(t *testing.T) {
 		}
 	}
 }
+
+// 同一个数据源算到一半时历史数据变了：它手里的财报、分红还是旧的，按旧数据算的结果不能存成新版本，
+// 也不能把别的计算按新版本存好的行删掉；新建的数据源取到的是按新数据算的结果。
+func TestSavedScreensKeepVersionOfLoadedData(t *testing.T) {
+	f, ctx := panelFixture(t), context.Background()
+	day := func(i int) string { return intDate(f.days[i]) }
+	first, second, third := []string{day(300), day(320)}, []string{day(460), day(480)}, []string{day(490), day(500)}
+	flt := screen.Filter{ROEMin: ptr(30)}
+	open := func(save bool, days []string) *MultiFactorSource {
+		m := f.s.MultiFactorSource("2023-01-01", "2025-12-31")
+		if save {
+			m.SaveScreens([]screen.Filter{flt})
+		}
+		m.Plan(days)
+		return m
+	}
+	running := open(true, first)
+	must(running.screenCodes(ctx, first[0], flt))(t)
+	before := must(open(false, second).screenCodes(ctx, second[0], flt))(t)
+
+	var items []ds.Fundamental
+	for i, code := range f.codes {
+		items = append(items, ds.Fundamental{Code: code, ReportDate: "2024-06-30", Published: "2024-08-01", ROE: ptr(float64(60 - i))})
+	}
+	if err := f.s.SaveFundamentals(ctx, items, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{}
+	for _, d := range slices.Concat(second, third) {
+		want[d] = must(open(false, nil).screenCodes(ctx, d, flt))(t)
+	}
+	if len(before) == 0 || len(want[second[0]]) == 0 || slices.Equal(before, want[second[0]]) {
+		t.Fatalf("改财报前后选出的应不同：%v / %v", before, want[second[0]])
+	}
+	must(open(true, third).screenCodes(ctx, third[0], flt))(t) // 别的计算已按新数据存好后面两期
+
+	running.Plan(second)
+	must(running.screenCodes(ctx, second[0], flt))(t)
+	version := must(f.s.screenerHistoryVersion(ctx))(t)
+	stored := map[string][]string{}
+	rows, err := f.s.db.Query(`SELECT d, codes FROM preset_screen_step WHERE version=?`, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d, codes string
+		if err := rows.Scan(&d, &codes); err != nil {
+			t.Fatal(err)
+		}
+		if stored[d] = screen.SplitList(codes); !slices.Equal(stored[d], want[d]) {
+			t.Errorf("%s 按旧数据算的结果存成了新版本：%v，应为 %v", d, stored[d], want[d])
+		}
+	}
+	for _, d := range third {
+		if _, ok := stored[d]; !ok {
+			t.Errorf("%s 按新版本存好的结果被删掉了", d)
+		}
+	}
+	for d, codes := range want {
+		if got := must(open(true, nil).screenCodes(ctx, d, flt))(t); !slices.Equal(got, codes) {
+			t.Errorf("%s 新建的数据源取到 %v，应为 %v", d, got, codes)
+		}
+	}
+}

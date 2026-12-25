@@ -45,13 +45,15 @@ func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFa
 		return 0, 0, err
 	}
 	days := backtest.DecisionDays(spec, cal, bench)
-	src := r.store.MultiFactorSource(spec.From, spec.To)
-	src.SaveScreens(presetScreenFilters())
+	var src *store.MultiFactorSource
 	for i, d := range days {
-		if i%presetScreenBlock == 0 {
-			src.Plan(days[i:min(i+presetScreenBlock, len(days))])
-		}
 		if err := multiFactorTask(ctx, "选股预设回测").Run(ctx, func(ctx context.Context) error {
+			// 每块轮到时新建数据源：块与块之间可能隔很久，要用当时的数据和版本；中途让路、重算时也从新的开始
+			if i%presetScreenBlock == 0 {
+				src = r.store.MultiFactorSource(spec.From, spec.To)
+				src.SaveScreens(presetScreenFilters())
+				src.Plan(days[i:min(i+presetScreenBlock, len(days))])
+			}
 			_, err := src.ScreenCodes(ctx, d, *spec.Screen)
 			return err
 		}); err != nil {
