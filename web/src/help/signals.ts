@@ -38,12 +38,13 @@ export const SIGNALS_PAGES: Record<string, PageHelpEntry> = {
     title: '信号表现',
     summary: '系统给出的每一种提示（仓位、择时、选股、资讯），回测和上线以来分别表现怎样。',
     steps: [
-      '先看页顶一句：本机从哪天开始记录、所选期限的第一批样本约哪天到期；在那之前只有回测可看。',
+      '先看最上面两个答案：首页仓位建议上线以来对错各多少，和一直拿着沪深300 比多赚还是少赚；上线不满 30 次时写“样本还少，先看回测”。',
+      '页顶一句写本机从哪天开始记录、所选期限的第一批样本约哪天到期；在那之前只有回测可看。',
       '表格左边一组是历史回测（样本、命中率、平均超额、跑赢还是跑输基准），右边一组是上线以来（记录 / 到期、满 30 个到期样本后的平均超额与结论）。',
       '每个数字悬停看口径；右上角切换 5 / 20 / 60 日，看信号多久见效。',
       '择时信号一行可以开关推送；表下“这张表说明了什么”是规则摘要（配了模型时是 AI 解读），择时信号明细默认折叠。',
     ],
-    blocks: ['signal-overview', 'signal-live-since', 'signal-push', 'timing-signals'],
+    blocks: ['position-verdict', 'signal-overview', 'signal-live-since', 'signal-push', 'timing-signals'],
   },
   // v6-W6：策略库、策略编辑、高级工具三页的“这页怎么用”在 help/strategy.ts；一句话建策略的在 W4b 的帮助文件里。
 }

@@ -150,18 +150,21 @@ func (s *Server) storageCompact(w http.ResponseWriter, r *http.Request) {
 func (s *Server) storagePruneTick(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req struct {
-		KeepDays int `json:"keepDays"`
+		KeepDays *int `json:"keepDays"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad request")
+	if !decodeJSON(w, r, &req, 0) {
 		return
 	}
-	deleted, err := s.store.PruneTickHistory(ctx, req.KeepDays, s.now())
+	if req.KeepDays == nil || *req.KeepDays < 0 {
+		writeErr(w, http.StatusBadRequest, "请明确指定非负保留天数")
+		return
+	}
+	deleted, err := s.store.PruneTickHistory(ctx, *req.KeepDays, s.now())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.audit(ctx, "storage.prune_tick", "tick.duckdb", map[string]any{"keepDays": req.KeepDays, "deleted": deleted})
+	s.audit(ctx, "storage.prune_tick", "tick.duckdb", map[string]any{"keepDays": *req.KeepDays, "deleted": deleted})
 	tickStats, _ := s.store.PMBookStatsAll(ctx)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"deleted":     deleted,
@@ -242,18 +245,20 @@ func (s *Server) storageImportParquet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请指定要导入的快照包名称")
 		return
 	}
-	imported, err := s.store.ImportParquetSnapshot(ctx, strings.TrimSpace(req.Name), s.now())
+	result, err := s.store.ImportSnapshot(ctx, strings.TrimSpace(req.Name), s.now())
+	if result.Imported != nil {
+		// 行情已提交。跨库补齐元数据失败时也要使旧缓存失效。
+		s.invalidateScreenerCache()
+		s.invalidateMarketBreadth()
+	}
 	if err != nil {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
-	// 清空选股器缓存使新导入的数据立即生效
-	s.invalidateScreenerCache()
-	s.invalidateMarketBreadth()
 
-	s.audit(ctx, "storage.import_parquet", req.Name, map[string]any{"imported": imported})
+	s.audit(ctx, "storage.import_parquet", req.Name, map[string]any{"imported": result.Imported, "skipped": result.Skipped})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"imported":    imported,
+		"imported": result.Imported, "skipped": result.Skipped,
 		"engineStats": s.store.EngineStats(),
 	})
 }

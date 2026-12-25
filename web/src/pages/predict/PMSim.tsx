@@ -10,6 +10,7 @@ import { useConfirm, useToast } from '../../ui/Feedback'
 import DataTable, { type DataColumn } from '../../ui/DataTable'
 import { KpiStrip } from '../../ui/KpiStrip'
 import { ErrorState } from '../../ui/StateViews'
+import { simReadOnly } from './simTotals'
 
 const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
 const signed = (x: number) => (
@@ -75,9 +76,11 @@ const PM_ORDER_COLUMNS: DataColumn<PMOrder>[] = [
 ]
 
 /** 预测页首页的模拟盘面板。 */
-export function SimPanel() {
+export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[] }) {
   const [accts, setAccts] = useState<PMAccountView[] | null>(null)
   const [halt, setHalt] = useState(false)
+  const [canWrite, setCanWrite] = useState(false)
+  const readOnly = !!offlineAccounts || !canWrite
   const [name, setName] = useState('')
   const [cash, setCash] = useState('1000')
   const [error, setError] = useState('')
@@ -89,14 +92,19 @@ export function SimPanel() {
         (r) => {
           setAccts(r.accounts)
           setHalt(r.globalHalt)
+          setCanWrite(!simReadOnly(r))
+          setError('')
         },
-        (e: Error) => setError(e.message),
+        (e: Error) => {
+          setCanWrite(false)
+          setError(e.message)
+        },
       ),
     [],
   )
   useEffect(() => {
-    load()
-  }, [load])
+    if (!offlineAccounts) load()
+  }, [load, offlineAccounts])
 
   const create = () => {
     const c = Number(cash)
@@ -131,20 +139,22 @@ export function SimPanel() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <strong className="text-sm font-semibold">二元结果模拟盘</strong>
-          <span className="text-xs text-[var(--ink-2)]">按实时盘口逐档吃单（IOC），按市场结果结算</span>
+          <span className="text-xs text-[var(--ink-2)]">{readOnly ? '只读' : '按实时盘口逐档吃单（IOC），按市场结果结算'}</span>
         </div>
-        <button
-          className={
-            halt
-              ? 'btn border-[var(--bad)] bg-[var(--bad)] text-white hover:opacity-90'
-              : 'btn text-[var(--warn)]'
-          }
-          onClick={toggleHalt}
-          title="全局熔断开关"
-        >
-          <ShieldAlert className="h-3.5 w-3.5" />
-          {halt ? '全局熔断中 · 点击解除' : '全局熔断'}
-        </button>
+        {!readOnly && (
+          <button
+            className={
+              halt
+                ? 'btn border-[var(--bad)] bg-[var(--bad)] text-white hover:opacity-90'
+                : 'btn text-[var(--warn)]'
+            }
+            onClick={toggleHalt}
+            title="全局熔断开关"
+          >
+            <ShieldAlert className="h-3.5 w-3.5" />
+            {halt ? '全局熔断中 · 点击解除' : '全局熔断'}
+          </button>
+        )}
       </div>
 
       {error && (
@@ -170,17 +180,17 @@ export function SimPanel() {
             </tr>
           </thead>
           <tbody>
-            {accts?.map((v) => (
+            {(offlineAccounts ?? accts)?.map((v) => (
               <tr
                 key={v.account.id}
                 onClick={() => {
                   location.hash = `#/predict/acct/${v.account.id}`
                 }}
               >
-                <td className="font-medium text-[var(--accent)]">{v.account.name}</td>
-                <td className="num mono font-semibold">{usdMoney(v.equity)}</td>
+                <td className="min-w-24 font-medium text-[var(--accent)]">{v.account.name}</td>
+                <td className="num mono font-semibold">{v.equity == null ? '估值不全' : usdMoney(v.equity)}</td>
                 <td className="num mono">{usdMoney(v.state.cash)}</td>
-                <td className="num mono">{signed(v.unrealized)}</td>
+                <td className="num mono">{v.unrealized == null ? '—' : signed(v.unrealized)}</td>
                 <td className="num mono">{signed(v.state.realized)}</td>
                 <td className="num mono text-[var(--ink-2)]">{usdMoney(v.state.fees)}</td>
                 <td className="num mono">{v.state.orders}</td>
@@ -198,23 +208,25 @@ export function SimPanel() {
         </table>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-3">
-        <span className="text-xs font-medium text-[var(--ink-2)]">新建账户</span>
-        <input className={`${inputCls} w-40`} placeholder="账户名称" value={name} onChange={(e) => setName(e.target.value)} />
-        <input className={`${inputCls} w-36 mono`} placeholder="初始资金 (USDC)" value={cash} onChange={(e) => setCash(e.target.value)} />
-        <button className="btn btn-primary" onClick={create}>
-          <Plus className="h-3.5 w-3.5" />
-          新建
-        </button>
-        <span className="text-xs text-[var(--ink-3)]">默认风控：单笔 $50、单日 $500、单市场 $100</span>
-      </div>
+      {!readOnly && (
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-3">
+          <span className="text-xs font-medium text-[var(--ink-2)]">新建账户</span>
+          <input className={`${inputCls} w-40`} placeholder="账户名称" value={name} onChange={(e) => setName(e.target.value)} />
+          <input className={`${inputCls} w-36 mono`} placeholder="初始资金 (USDC)" value={cash} onChange={(e) => setCash(e.target.value)} />
+          <button className="btn btn-primary" onClick={create}>
+            <Plus className="h-3.5 w-3.5" />
+            新建
+          </button>
+          <span className="text-xs text-[var(--ink-3)]">默认风控：单笔 $50、单日 $500、单市场 $100</span>
+        </div>
+      )}
     </section>
   )
 }
 
 /** 账户详情页。 */
 export function AccountPage({ id }: { id: number }) {
-  const [v, setV] = useState<PMAccountView | null>(null)
+  const [v, setV] = useState<(PMAccountView & { readOnly: boolean }) | null>(null)
   const [p, setP] = useState<PMSimParams | null>(null)
   const [error, setError] = useState('')
   const [msg, setMsg] = useState('')
@@ -226,8 +238,12 @@ export function AccountPage({ id }: { id: number }) {
         (r) => {
           setV(r)
           setP(r.account.params)
+          setError('')
         },
-        (e: Error) => setError(e.message),
+        (e: Error) => {
+          setV((prev) => prev && { ...prev, readOnly: true })
+          setError(e.message)
+        },
       ),
     [id],
   )
@@ -240,6 +256,8 @@ export function AccountPage({ id }: { id: number }) {
     return <div className="page">{error ? <ErrorState error={error} /> : <div className="panel empty">加载中…</div>}</div>
   }
 
+  // 权限随账本轮询刷新。离线或刷新失败时，只保留上次成功读取的数据。
+  const readOnly = simReadOnly(v)
   const save = (next: PMSimParams) =>
     api.pmSimParams(id, next).then(
       () => {
@@ -289,14 +307,17 @@ export function AccountPage({ id }: { id: number }) {
           </a>
           <div className="flex items-center gap-2.5">
             <h1 className="m-0">{v.account.name}</h1>
+            {readOnly && <span className="tag tag-muted" title="行情未启用或无法确认配置，暂时不可修改或删除账户">只读</span>}
             {v.globalHalt && <span className="tag tag-bad">全局熔断中</span>}
             {p.halted && <span className="tag tag-bad">账户熔断中</span>}
           </div>
         </div>
-        <button className="btn btn-ghost text-[var(--bad)]" onClick={del}>
-          <Trash2 className="h-3.5 w-3.5" />
-          删除账户
-        </button>
+        {!readOnly && (
+          <button className="btn btn-ghost text-[var(--bad)]" onClick={del}>
+            <Trash2 className="h-3.5 w-3.5" />
+            删除账户
+          </button>
+        )}
       </div>
 
       {/* 账户 KPI 条 */}
@@ -305,9 +326,9 @@ export function AccountPage({ id }: { id: number }) {
         size="md"
         className="grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
         items={[
-          { label: '账户权益', value: usdMoney(v.equity), sub: <span className="text-xs">{signed(v.equity - v.account.cash)}</span> },
+          { label: '账户权益', value: v.equity == null ? '估值不全' : usdMoney(v.equity), sub: v.equity == null ? '部分持仓缺少盘口' : <span className="text-xs">{signed(v.equity - v.account.cash)}</span> },
           { label: '可用现金', value: usdMoney(v.state.cash), sub: `初始 ${usdMoney(v.account.cash)}` },
-          { label: '浮动盈亏', value: signed(v.unrealized), sub: '按买一估值' },
+          { label: '浮动盈亏', value: v.unrealized == null ? '—' : signed(v.unrealized), sub: '按买一估值' },
           { label: '已实现盈亏', value: signed(v.state.realized), sub: `成交额 ${usdMoney(v.state.volume)}` },
           { label: '累计手续费', value: usdMoney(v.state.fees), sub: `${v.state.orders} 笔成交` },
         ]}
@@ -319,33 +340,35 @@ export function AccountPage({ id }: { id: number }) {
         </div>
       )}
 
-      <section className="panel overflow-hidden">
-        <div className="panel-head border-b border-[var(--line)]">
-          <strong>风控参数</strong>
-          <span className="muted small">核心强制执行；买入金额按成交额（不含手续费）计</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 px-5 py-3.5">
-          {num('maxOrderUsd')}
-          {num('maxDailyUsd')}
-          {num('maxMarketUsd')}
-          {num('maxAssetUsd')}
-          <button className="btn btn-primary" onClick={() => save(p)}>
-            保存
-          </button>
-          <button
-            className={p.halted ? 'btn border-[var(--bad)] bg-[var(--bad)] text-white' : 'btn text-[var(--warn)]'}
-            onClick={() => save({ ...p, halted: !p.halted })}
-          >
-            {p.halted ? '账户熔断中 · 点击解除' : '账户熔断'}
-          </button>
-          {msg && <span className="tag tag-ok">{msg}</span>}
-        </div>
-      </section>
+      {!readOnly && (
+        <section className="panel overflow-hidden">
+          <div className="panel-head border-b border-[var(--line)]">
+            <strong>风控参数</strong>
+            <span className="muted small">单笔、单日按成交额，市场、资产按含费成本</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 px-5 py-3.5">
+            {num('maxOrderUsd')}
+            {num('maxDailyUsd')}
+            {num('maxMarketUsd')}
+            {num('maxAssetUsd')}
+            <button className="btn btn-primary" onClick={() => save(p)}>
+              保存
+            </button>
+            <button
+              className={p.halted ? 'btn border-[var(--bad)] bg-[var(--bad)] text-white' : 'btn text-[var(--warn)]'}
+              onClick={() => save({ ...p, halted: !p.halted })}
+            >
+              {p.halted ? '账户熔断中 · 点击解除' : '账户熔断'}
+            </button>
+            {msg && <span className="tag tag-ok">{msg}</span>}
+          </div>
+        </section>
+      )}
 
       <section className="panel overflow-hidden">
         <div className="panel-head border-b border-[var(--line)]">
           <strong>持仓</strong>
-          <span className="muted small">未结算按买一估值，每 15 秒自动刷新</span>
+          <span className="muted small">{readOnly ? '只读账本' : '未结算按买一估值，每 15 秒自动刷新'}</span>
         </div>
         <div className="table-scroll">
           <table className="table">
@@ -364,24 +387,24 @@ export function AccountPage({ id }: { id: number }) {
             </thead>
             <tbody>
               {open.map((x) => {
-                const val = x.shares * (x.mark ?? 0)
+                const val = x.mark == null ? null : x.shares * x.mark
                 return (
-                  <tr key={x.token} onClick={() => { location.hash = `#/predict/${x.slug}` }}>
-                    <td className="font-medium">{x.question}</td>
+                  <tr key={x.token} onClick={readOnly ? undefined : () => { location.hash = `#/predict/${x.slug}` }}>
+                    <td className="min-w-28 font-medium">{x.question}</td>
                     <td><span className="tag tag-cold">{x.outcomeName}</span></td>
                     <td className="num mono">{fmtNumber(x.shares,2)}</td>
                     <td className="num mono">{usdMoney(x.cost)}</td>
                     <td className="num mono">{cents(x.cost / x.shares)}</td>
-                    <td className="num mono">{x.mark ? cents(x.mark) : '—'}</td>
-                    <td className="num mono">{usdMoney(val)}</td>
-                    <td className="num mono">{signed(val - x.cost)}</td>
+                    <td className="num mono" title={x.markTime ? hms(x.markTime) : undefined}>{x.mark == null ? '缺价' : cents(x.mark)}</td>
+                    <td className="num mono">{val == null ? '—' : usdMoney(val)}</td>
+                    <td className="num mono">{val == null ? '—' : signed(val - x.cost)}</td>
                     <td className="mono small text-[var(--ink-2)]">{hms(x.end)}</td>
                   </tr>
                 )
               })}
               {settled.map((x) => (
-                <tr key={x.token} onClick={() => { location.hash = `#/predict/${x.slug}` }}>
-                  <td>{x.question}</td>
+                <tr key={x.token} onClick={readOnly ? undefined : () => { location.hash = `#/predict/${x.slug}` }}>
+                  <td className="min-w-28">{x.question}</td>
                   <td><span className="tag tag-muted">{x.outcomeName}</span></td>
                   <td className="num mono">{fmtNumber(x.shares,2)}</td>
                   <td className="num mono">{usdMoney(x.cost)}</td>
@@ -395,7 +418,7 @@ export function AccountPage({ id }: { id: number }) {
               {positions.length === 0 && (
                 <tr>
                   <td colSpan={9} className="muted">
-                    没有持仓。在事件详情页下单。
+                    {readOnly ? '没有持仓。' : '没有持仓。在事件详情页下单。'}
                   </td>
                 </tr>
               )}

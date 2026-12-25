@@ -98,7 +98,8 @@ export function collectingTip(row: SignalRow, horizon: number, now: Date = new D
 /** 记录 / 到期格：“记录 563 · 到期 0/30”；择时有观察事件时下一行小字“另有观察事件 n 次，不计入”。 */
 export function liveRecordCell(row: SignalRow, horizon: number, now: Date = new Date()): SignalCell {
   const lv = row.live
-  const sub = lv.observed > 0 ? `另有观察事件 ${group(lv.observed)} 次，不计入` : undefined
+  const sub = lv.estimated ? `其中 ${group(lv.estimated)} 次按等权估算`
+    : lv.observed > 0 ? `另有观察事件 ${group(lv.observed)} 次，不计入` : undefined
   if (lv.verdict === 'none') return { text: '未跟踪', tone: 'muted', tip: '上线：这条还没有开始记录', sub }
   return { text: `记录 ${group(lv.recorded)} · 到期 ${group(lv.matured)}/${lv.minSamples}`, tip: collectingTip(row, horizon, now), sub }
 }
@@ -153,15 +154,40 @@ export function headlineText(data: SignalOverview, now: Date = new Date()): stri
   return `${since}上线一组满 ${data.minSamples} 个到期样本才给结论，之前写“积累中”。`
 }
 
-/** 首页仓位建议这一行的一句话，明确带“回测”二字（方案 6.4）。 */
-export function positionNoteText(data: SignalOverview): string {
+/** 页面第一屏两个问题之一的答案。evidence 标明数字来自回测还是上线，tip 是悬停里的口径（接口给的原话）；没有数字时都不写。 */
+export type LiveAnswer = { text: string; sub: string; tip?: string; evidence?: 'backtest' | 'live'; tone?: 'warn' }
+
+/**
+ * v11-P1：第一屏只回答首页仓位建议的两件事：上线以来对了几次、错了几次；和一直拿着沪深300 比多赚还是少赚。
+ * 到期不满 minSamples 次时不下结论，写“样本还少，先看回测”，第二问改写回测的差距并标明是回测。
+ * 接口只给命中率，没给参与统计的次数（到期次数里有的不算方向），所以只写比例，不拿到期次数去乘。
+ */
+export function liveAnswers(data: SignalOverview, now: Date = new Date()): { hit: LiveAnswer; money: LiveAnswer } | null {
   const row = data.rows.find((item) => item.kind === 'position')
-  if (!row) return ''
+  if (!row) return null
+  const lv = row.live
+  const enough = lv.matured >= lv.minSamples
+  const progress = `满 ${data.horizon} 个交易日的有 ${group(lv.matured)} 次，满 ${lv.minSamples} 次才下结论`
+  const due = lv.matured === 0 && lv.firstDue ? `，首批约 ${shortDate(lv.firstDue, now)} 到期` : ''
+  let hit: LiveAnswer
+  if (lv.recorded === 0) hit = { text: '还没有上线记录', sub: '收盘后开始自动记录' }
+  else if (!enough) hit = { text: '样本还少，先看回测', sub: `${progress}${due}`, tip: collectingTip(row, data.horizon, now), evidence: 'live' }
+  else if (lv.hitRate == null) hit = { text: '算不出', sub: `上线 ${group(lv.matured)} 次到期，缺命中率` }
+  else hit = { text: `对了 ${pct(lv.hitRate, 0, false)}，错了 ${pct(1 - lv.hitRate, 0, false)}`, sub: `上线 ${group(lv.matured)} 次到期；缺参与统计的次数，只写比例`, tip: `上线：${lv.hitOf ?? '方向对了的比例'}`, evidence: 'live' }
+
+  if (enough) {
+    if (lv.avgExcess == null) return { hit, money: { text: '算不出', sub: '上线缺和沪深300 的收益差' } }
+    const gap = Math.abs(lv.avgExcess * 100).toFixed(1)
+    const text = Number(gap) === 0 ? '差不多' : `平均每次${lv.avgExcess > 0 ? '多赚' : '少赚'} ${gap} 个百分点`
+    return { hit, money: { text, sub: `上线 ${group(lv.matured)} 次到期，每次看 ${data.horizon} 个交易日`, tip: `上线：${lv.excessOf ?? '平均超额'}`, evidence: 'live', tone: lv.avgExcess < 0 && Number(gap) > 0 ? 'warn' : undefined } }
+  }
   const bt = row.backtest
-  if (!bt.available || bt.avgExcess == null) return `首页仓位建议：${bt.note ?? '暂时没有回测'}`
-  const years = span(bt.from, bt.to)
-  const points = `${Math.abs(bt.avgExcess * 100).toFixed(1)} 个百分点`
-  return `首页仓位建议的规则，${years ? `${years} ` : ''}回测年化比${bt.baseline ?? '基准'}${bt.avgExcess < 0 ? '低' : '高'} ${points}`
+  if (!bt.available || bt.avgExcess == null) return { hit, money: { text: '还不知道', sub: `上线样本还少；${bt.note ?? '暂时没有回测'}` } }
+  // 首页换成别的规则时，回测对比的可能是“只看估值”：那回答不了“和拿着沪深300 比”，照实写没比过。
+  if (bt.baseline !== '买入持有') return { hit, money: { text: '还不知道', sub: `上线样本还少；回测只和“${bt.baseline ?? '基准'}”比过` } }
+  const gap = Math.abs(bt.avgExcess * 100).toFixed(1)
+  const text = Number(gap) === 0 ? '回测里差不多' : `回测里每年${bt.avgExcess > 0 ? '多赚' : '少赚'} ${gap} 个百分点`
+  return { hit, money: { text, sub: `${[span(bt.from, bt.to), '回测'].filter(Boolean).join(' ')}，不是上线成绩`, tip: `回测：${bt.excessOf ?? '年化收益差'}`, evidence: 'backtest', tone: bt.avgExcess < 0 && Number(gap) > 0 ? 'warn' : undefined } }
 }
 
 /** 沉底顺序（方案 4.6）：上线跑输最靠下，其次回测跑输，其余在前。 */
