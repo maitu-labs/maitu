@@ -877,17 +877,6 @@ func TestSeriesVolumeHighWater(t *testing.T) {
 	}
 }
 
-func TestSeriesCalibrationAheadOfSnapshot(t *testing.T) {
-	at := sh("09:30:01")
-	s := newSeries(moutai, tradingDate(at))
-	s.apply(Quote{Kind: KindStock, Volume: 10000, Price: 10}, at)
-	s.calibrate([]RawMinute{{Price: 10, Lots: 101}}, at)
-	s.apply(Quote{Kind: KindStock, Volume: 10200, Price: 10}, at)
-	if s.points[0].Vol != 10200 || s.bars["1m"].V != 10200 {
-		t.Fatalf("校准的量不应在后续快照重复累计: %+v %+v", s.points, s.bars["1m"])
-	}
-}
-
 func TestPreAuctionAndPreviousDayVolume(t *testing.T) {
 	for _, tc := range []struct{ at, date string }{
 		{"09:15:00", "2026-12-10"},

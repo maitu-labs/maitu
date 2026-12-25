@@ -591,8 +591,18 @@ func (e *Engine) fetch(ctx context.Context, lane Lane, keys []Key, preferStamped
 			chunk := remaining[start:min(start+src.MaxBatch(), len(remaining))]
 			reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			started := time.Now()
+			sent := e.now()
 			got, err := src.Quotes(reqCtx, lane, chunk)
-			recv := e.now().UnixMilli()
+			received := e.now()
+			// 没有交易所时间的源按收到时刻补日期。跨过竞价撮合点的在途昨量无法辨认，整批丢弃重取。
+			if !src.Stamped() && beforeAuctionMatch(sent) && !beforeAuctionMatch(received) {
+				got, err = nil, reqCtx.Err()
+				if err == nil {
+					got, err = src.Quotes(reqCtx, lane, chunk)
+					received = e.now()
+				}
+			}
+			recv := received.UnixMilli()
 			latency := time.Since(started)
 			cancel()
 			if ctx.Err() != nil {

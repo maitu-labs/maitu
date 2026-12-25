@@ -33,8 +33,9 @@ func TestIndexMinuteVolumeIsAmount(t *testing.T) {
 
 	stock := Key{KindStock, "600519"}
 	s = newSeries(stock, "2026-12-21")
-	s.apply(Quote{Kind: KindStock, Price: 1500, PreClose: 1490, Volume: 1e6, Amount: 1.5e9}, at)
-	res = s.apply(Quote{Kind: KindStock, Price: 1501, PreClose: 1490, Volume: 1e6 + 300, Amount: 1.5e9 + 450300}, at.Add(3*time.Second))
+	// 与下面 31 分钟 × 700 股的校准总量一致，避免把单位测试变成迟到校准。
+	s.apply(Quote{Kind: KindStock, Price: 1500, PreClose: 1490, Volume: 21400, Amount: 21400 * 1500}, at)
+	res = s.apply(Quote{Kind: KindStock, Price: 1501, PreClose: 1490, Volume: 21400 + 300, Amount: 21400*1500 + 450300}, at.Add(3*time.Second))
 	if len(res.points) != 1 || res.points[0].Vol != 300 {
 		t.Fatalf("stock point keeps the share delta: %+v", res.points)
 	}

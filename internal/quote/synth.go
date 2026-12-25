@@ -18,9 +18,10 @@ type series struct {
 	seeded  map[string]bool // 当前这根是否已用通达信分钟 K 补过开高低
 	noTrade map[string]bool // 当前这根确定还没有成交（建出时增量已知为 0）
 
-	lastVol  float64 // 当日累计成交量高水位
-	lastAmt  float64 // 当日累计成交额高水位（指数分时的量柱是成交额）
-	haveLast bool
+	lastVol float64 // 当日累计成交量高水位
+	lastAmt float64 // 当日累计成交额高水位（指数分时的量柱是成交额）
+	haveVol bool    // 股量和指数成交额可能先后由不同来源建立基线
+	haveAmt bool
 
 	ticks    []Tick
 	tickNext uint64 // 下一笔逐笔的 ID（从 1 开始）
@@ -50,10 +51,12 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 		s.preClose = q.PreClose
 	}
 	// 慢源回落时不下调基线，否则切回快源会重复计量。换日由引擎新建 series。
-	known := s.haveLast // 第一笔快照的增量未知（不是 0）
+	known := s.haveVol // 分时可能在第一笔快照之前已经提供了股量基线
 	dv, da := 0.0, 0.0
-	if s.haveLast {
+	if s.haveVol {
 		dv = max(0, q.Volume-s.lastVol)
+	}
+	if s.haveAmt {
 		da = max(0, q.Amount-s.lastAmt)
 		// 换源的那一刻两个源的累计成交额可能差一截（成交量那边按手对齐，差得很小）：
 		// 成交额增量明显超出“成交量增量 × 累计均价”时按后者估，避免指数分时某一分钟的成交额柱突高（下次校准会盖掉）。
@@ -63,7 +66,10 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 			}
 		}
 	}
-	s.lastVol, s.lastAmt, s.haveLast = max(s.lastVol, q.Volume), max(s.lastAmt, q.Amount), true
+	s.lastVol, s.haveVol = max(s.lastVol, q.Volume), true
+	if q.Amount > 0 {
+		s.lastAmt, s.haveAmt = max(s.lastAmt, q.Amount), true
+	}
 	idx := MinuteIndex(at)
 	avg := 0.0
 	if q.Volume > 0 && q.Kind != KindIndex {
@@ -136,6 +142,14 @@ func (s *series) applyBar(period string, q Quote, at time.Time, dv float64, know
 		s.seeded[period] = cur != nil
 		cur = &Bar{T: end.Unix(), Label: barLabel(end, period), O: q.Price, H: q.Price, L: q.Price, C: q.Price}
 		s.bars[period] = cur
+		// 分时先到时，新建的股票 K 要包含这一周期已有的量。touchPoint 已经加过本笔。
+		if s.calibrated && s.key.Kind != KindIndex {
+			from, to := minuteRange(end, period)
+			dv = 0
+			for i := from; i < min(to, len(s.points)); i++ {
+				dv += s.points[i].Vol
+			}
+		}
 		s.noTrade[period] = known && dv == 0
 	}
 	// 这根还没有成交（例如收盘集合竞价 14:57–15:00 期间建出的 15:00 那根，价格只是停在最后成交价），
@@ -188,17 +202,21 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 		points[i] = MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04"), Price: raw[i].Price, Avg: raw[i].Avg, Vol: minuteVol(s.key, raw[i].Lots)}
 		total += points[i].Vol
 	}
-	// 分时校准可能领先或落后于最近的快照。只抬高同单位的基线，避免再次计入已校准的量。
-	if !beforeAuctionMatch(at) {
-		if s.key.Kind == KindIndex {
-			s.lastAmt = max(s.lastAmt, total)
-		} else {
-			s.lastVol = max(s.lastVol, total)
-		}
-	}
-	// 合成侧已走到更后面的分钟（校准请求期间又来了快照）就保留这些点。
+	// 保留请求期间合成的后续分钟。落后的校准只能补齐已覆盖的部分，不能抹掉快照已到的增量。
 	if len(s.points) > n {
 		points = append(points, s.points[n:]...)
+		for _, p := range points[n:] {
+			total += p.Vol
+		}
+	}
+	if !beforeAuctionMatch(at) {
+		base, known := &s.lastVol, &s.haveVol
+		if s.key.Kind == KindIndex {
+			base, known = &s.lastAmt, &s.haveAmt
+		}
+		// total 已包括保留的后续分钟，只补校准末分钟尚未反映的差额。
+		points[n-1].Vol += max(0, *base-total)
+		*base, *known = max(*base, total), true
 	}
 	s.points = points
 	s.calibrated, s.calibAt = true, at
