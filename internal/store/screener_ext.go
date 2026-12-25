@@ -128,8 +128,18 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, cal
 
 	idxMap := make(map[string]int, len(rows))
 	placeholders := make([]string, len(rows))
+	// 截面里的行带着截面日前最后一根日线的日期，更早的不用读（普通版从 2005 年读起，几百只要好几秒）；
+	// 有一行说不清（没有日期、收盘价无效）就照旧全读。
+	from := asOfInt
+	for _, r := range rows {
+		if r.Date == "" || r.Close <= 0 {
+			from = 0
+			break
+		}
+		from = min(from, dateInt(r.Date))
+	}
 	args := make([]any, 0, len(rows)+3)
-	args = append(args, asOfInt, maxTarget)
+	args = append(args, asOfInt, from, maxTarget)
 	for i, r := range rows {
 		rows[i].Ret20Fwd, rows[i].Ret60Fwd, rows[i].Ret120Fwd = nil, nil, nil
 		idxMap[r.Code] = i
@@ -142,7 +152,7 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, cal
 			SELECT code, d, close, mult,
 				ROW_NUMBER() OVER (PARTITION BY code, d <= ? ORDER BY d DESC) AS rn
 			FROM stock_bar
-			WHERE d <= ? AND code IN (%s) AND close > 0
+			WHERE d >= ? AND d <= ? AND code IN (%s) AND close > 0
 		) t WHERE d > %d OR rn = 1 ORDER BY code, d ASC`, strings.Join(placeholders, ","), asOfInt)
 	bRows, err := s.duckRead.QueryContext(ctx, q, args...)
 	if err != nil {
