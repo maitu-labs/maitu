@@ -554,3 +554,20 @@ func TestSyncStrategyRegistryIfChangedSkipsWhenSourcesUnchanged(t *testing.T) {
 		t.Fatalf("旧页面新存的参数集被认成温度计策略：%+v", thermos)
 	}
 }
+
+func TestStrategyStatsSkipLegacyEngine(t *testing.T) {
+	s, ctx := openTemp(t), t.Context()
+	if _, err := s.db.Exec(`INSERT INTO strategy_stat(key,spec_version,computed_at) VALUES('cs:1','v1','2026-01-01')`); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := s.StrategyStats(ctx, []string{"cs:1"}); err != nil || len(old["cs:1"]) != 0 {
+		t.Fatalf("legacy stat visible: %+v %v", old, err)
+	}
+	if err := s.SaveStrategyStat(ctx, "cs:1", "v1", "2026-01-01", nil, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := s.StrategyStats(ctx, []string{"cs:1"})
+	if err != nil || len(stats["cs:1"]) != 1 || stats["cs:1"][0].SpecVersion != "v1" || stats["cs:1"][0].DataTo != "2026-01-01" {
+		t.Fatalf("stats=%+v err=%v", stats, err)
+	}
+}

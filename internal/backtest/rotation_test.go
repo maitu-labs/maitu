@@ -26,7 +26,7 @@ func TestRotationEqualWeightAndCost(t *testing.T) {
 	}
 	spec.CostBps = 10
 	paid := RunRotation(spec, prices)
-	if paid.Equity[3] != .999 || paid.Equity[6] >= free.Equity[6] || paid.InSample == nil || paid.OutSample == nil || len(paid.Yearly) != 1 {
+	if math.Abs(paid.Equity[3]-1/1.001) > 1e-12 || paid.Equity[6] >= free.Equity[6] || paid.InSample == nil || paid.OutSample == nil || len(paid.Yearly) != 1 {
 		t.Fatalf("cost and period stats: %+v", paid)
 	}
 }

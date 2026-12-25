@@ -19,7 +19,7 @@ type YearReturn struct {
 
 // Rebalance 是一次调仓（目标仓位变化）以及之后持有到下一次调仓的表现。
 type Rebalance struct {
-	Date  string   `json:"date"`  // 发出新目标仓位的交易日
+	Date  string   `json:"date"`  // 调仓成交日
 	Until string   `json:"until"` // 这段持有期的结束日（下一次调仓生效或区间末）
 	From  float64  `json:"from"`  // 调整前仓位（0–1）
 	To    float64  `json:"to"`    // 调整后仓位（0–1）
@@ -47,9 +47,8 @@ const (
 )
 
 // Decompose 把策略净值按年拆收益，并找出贡献最大的 3 次调仓与拖累最大的 1 次。
-// position[i] 是第 i 个交易日收盘后的目标仓位，lag 为成交滞后（0：当日收盘；1：下一交易日收盘），
-// 新仓位从第 i+lag 个交易日收盘之后开始承担涨跌；bench 与 dates 不等长时不给同期基准。
-func Decompose(dates []string, equity, position, bench []float64, lag int) Breakdown {
+// position 为已成交目标，按生效日期与净值对齐。bench 与 dates 不等长时不给同期基准。
+func Decompose(dates []string, equity, position, bench []float64) Breakdown {
 	out := Breakdown{Years: []YearReturn{}, Top: []Rebalance{}}
 	n := len(dates)
 	if n == 0 || len(equity) != n {
@@ -58,7 +57,7 @@ func Decompose(dates []string, equity, position, bench []float64, lag int) Break
 	if len(bench) != n {
 		bench = nil
 	}
-	lag = min(1, max(0, lag))
+
 	ratio := func(xs []float64, a, b int) (float64, bool) {
 		if xs == nil || a < 0 || b >= len(xs) || !(xs[a] > 0) || math.IsNaN(xs[b]) || math.IsInf(xs[b], 0) {
 			return 0, false
@@ -119,7 +118,7 @@ func Decompose(dates []string, equity, position, bench []float64, lag int) Break
 		if k+1 < len(changes) {
 			next = changes[k+1]
 		}
-		a, b := min(i+lag, n-1), min(next+lag, n-1)
+		a, b := i, next
 		if b <= a {
 			continue
 		}

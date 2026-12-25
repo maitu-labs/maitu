@@ -132,7 +132,16 @@ func Analyze(in Input) Output {
 			cal = append(cal, d)
 		}
 	}
-	for len(cal) > 0 && in.Bench[cal[0]] == 0 {
+	// 前值只用于估值。建仓和整组再平衡必须等每个持仓都有当日价格。
+	canTrade := func(date string) bool {
+		for _, a := range assets {
+			if !(a.Prices[date] > 0) {
+				return false
+			}
+		}
+		return true
+	}
+	for len(cal) > 0 && (!(in.Bench[cal[0]] > 0) || !canTrade(cal[0])) {
 		cal = cal[1:]
 	}
 	if len(cal) < 2 {
@@ -145,8 +154,10 @@ func Analyze(in Input) Output {
 	// 前值填充到日历上：停牌日价格不变（收益为 0）
 	series := func(m map[string]float64) []float64 {
 		var keys []string
-		for d := range m {
-			keys = append(keys, d)
+		for d, p := range m {
+			if p > 0 {
+				keys = append(keys, d)
+			}
 		}
 		sort.Strings(keys)
 		s := make([]float64, n)
@@ -181,6 +192,7 @@ func Analyze(in Input) Output {
 	turnover := make([]float64, n)
 	contrib := make([]float64, len(assets))
 	costRate := out.CostBps / 10000
+	pending := false
 	for i := range cal {
 		val := 0.0
 		for k := range assets {
@@ -192,6 +204,10 @@ func Analyze(in Input) Output {
 		}
 		out.NAV[i] = val
 		if i > 0 && val > 0 && shouldRebalance(rebal, cal[i-1], cal[i], units, px, weights, i, val) {
+			pending = true
+		}
+		if pending && canTrade(cal[i]) {
+			pending = false
 			post, cost := rebalanceValue(val, units, px, weights, i, costRate)
 			for k := range assets {
 				if px[k][i] > 0 {

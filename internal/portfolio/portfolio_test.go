@@ -80,3 +80,24 @@ func TestHFQ(t *testing.T) {
 		t.Fatalf("hfq: %v", h)
 	}
 }
+
+func TestPortfolioSuspendedRebalance(t *testing.T) {
+	d := []string{"2026-01-30", "2026-02-02", "2026-02-03", "2026-02-04"}
+	in := Input{Calendar: d, Bench: map[string]float64{d[0]: 1, d[1]: 1, d[2]: 1, d[3]: 1}, Rebalance: "monthly", Assets: []Asset{
+		{Key: "A", Weight: 1, Prices: map[string]float64{d[0]: 10, d[2]: 9, d[3]: 9}},
+		{Key: "B", Weight: 1, Prices: map[string]float64{d[0]: 10, d[1]: 12, d[2]: 12, d[3]: 12}},
+	}}
+	out := Analyze(in)
+	if len(out.NAV) != 4 || !near(out.NAV[2], 1.05) || out.Rebalances != 1 || !near(out.Assets[0].EndWeight, .5) {
+		t.Errorf("deferred trade: %+v", out)
+	}
+	in.CostBps = 10
+	out = Analyze(in)
+	if !near(out.NAV[1], 1.1) || !near(out.TotalCost, .00015) {
+		t.Errorf("fees: %+v", out)
+	}
+	in.Start = d[1]
+	if out = Analyze(in); out.From != d[2] {
+		t.Errorf("stale first fill: %s", out.From)
+	}
+}

@@ -4,18 +4,20 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"market-thermometer/internal/perf"
 )
 
 // Curve 是某条策略用自己的引擎跑出来的净值（或基准的价格序列）。
 type Curve struct {
-	Key    string
-	Name   string
-	Kind   string
-	Dates  []string
-	Equity []float64
-	Err    string
+	Key     string
+	Name    string
+	Kind    string
+	Dates   []string
+	Equity  []float64
+	Err     string
+	Periods int // 0 按 A 股交易日历
 }
 
 // CompareSeries 是对齐、起点归一后的一条曲线及其指标（比率为小数）。
@@ -53,9 +55,15 @@ func Align(curves []Curve, bench *Curve) CompareResult {
 	out := CompareResult{Dates: []string{}, Series: make([]CompareSeries, 0, len(curves))}
 	from, to := "", ""
 	var late []string
+	var crypto, stock bool
 	for _, c := range curves {
 		if !valid(c) {
 			continue
+		}
+		if c.Periods == perf.CryptoPeriods {
+			crypto = true
+		} else {
+			stock = true
 		}
 		if c.Dates[0] > from {
 			from = c.Dates[0]
@@ -89,6 +97,21 @@ func Align(curves []Curve, bench *Curve) CompareResult {
 	if len(out.Dates) > 0 {
 		out.From, out.To = out.Dates[0], out.Dates[len(out.Dates)-1]
 	}
+	// 所有序列（含基准）共用对齐后的年化分母。混合日历按首尾自然日差，
+	// 避免把周末未采样的加密收益当作单日收益。
+	periods, intervals := perf.CNPeriods, len(out.Dates)-1
+	if crypto && intervals > 0 {
+		periods = perf.CryptoPeriods
+		out.Note = "加密日线按每年 365 天年化"
+		if stock {
+			start, e1 := time.Parse(time.DateOnly, out.From)
+			end, e2 := time.Parse(time.DateOnly, out.To)
+			if e1 == nil && e2 == nil {
+				intervals = int(end.Sub(start) / (24 * time.Hour))
+				out.Note = "跨市场仅采样共同交易日，按首尾相隔自然日数和每年 365 天年化"
+			}
+		}
+	}
 	for _, c := range curves {
 		s := CompareSeries{Key: c.Key, Name: c.Name, Kind: c.Kind, Equity: []float64{}}
 		if len(c.Dates) > 0 {
@@ -103,14 +126,14 @@ func Align(curves []Curve, bench *Curve) CompareResult {
 			s.Error = "和其他策略没有共同的交易日"
 		default:
 			s.Equity = pick(c, out.Dates)
-			fill(&s)
+			fill(&s, intervals, periods)
 		}
 		out.Series = append(out.Series, s)
 	}
 	if bench != nil && valid(*bench) && len(out.Dates) >= 2 {
 		if eq := pick(*bench, out.Dates); eq != nil {
 			b := CompareSeries{Key: bench.Key, Name: bench.Name, Kind: bench.Kind, Equity: eq, OwnFrom: bench.Dates[0], OwnTo: bench.Dates[len(bench.Dates)-1]}
-			fill(&b)
+			fill(&b, intervals, periods)
 			out.Benchmark = &b
 			for i := range out.Series {
 				if s := &out.Series[i]; s.CAGR != nil && b.CAGR != nil {
@@ -127,7 +150,10 @@ func Align(curves []Curve, bench *Curve) CompareResult {
 			}
 		}
 		if started {
-			out.Note = fmt.Sprintf("各条策略的回测区间不同，按共同区间 %s 至 %s 对齐（%s 起始最晚）", out.From, out.To, strings.Join(late, "、"))
+			if out.Note != "" {
+				out.Note += "。"
+			}
+			out.Note += fmt.Sprintf("各条策略的回测区间不同，按共同区间 %s 至 %s 对齐（%s 起始最晚）", out.From, out.To, strings.Join(late, "、"))
 		}
 	}
 	return out
@@ -156,13 +182,13 @@ func pick(c Curve, dates []string) []float64 {
 	return out
 }
 
-func fill(s *CompareSeries) {
+func fill(s *CompareSeries, intervals, periods int) {
 	eq := s.Equity
 	if len(eq) < 2 {
 		return
 	}
 	s.TotalRet = fptr(eq[len(eq)-1]/eq[0] - 1)
-	s.CAGR = fptr(perf.Annualized(eq[0], eq[len(eq)-1], len(eq)-1, perf.CNPeriods))
+	s.CAGR = fptr(perf.Annualized(eq[0], eq[len(eq)-1], intervals, periods))
 	peak, dd := eq[0], 0.0
 	for _, v := range eq {
 		peak = max(peak, v)
