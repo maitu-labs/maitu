@@ -1,4 +1,5 @@
 import { fmtNumber, signedPct } from '../../../fmt'
+import { toneOf } from '../library/libraryModel'
 import { markPointNameTooltip } from '../../../ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ResearchReportActions from '../../../ResearchReport'
@@ -269,7 +270,7 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
       symbolSize: 10,
       symbolOffset: [0, m.side === 'buy' ? 11 : -11],
       itemStyle: { color: m.side === 'buy' ? buyColor : sellColor },
-      name: `${m.date} ${m.side === 'buy' ? '买' : '卖'} · ${m.reason}`,
+      name: `${m.date}${m.signalDate && m.signalDate !== m.date ? `（信号 ${m.signalDate}）` : ''} ${m.side === 'buy' ? '买' : '卖'} · ${m.reason}`,
     }))
     return {
       animation: false,
@@ -460,7 +461,7 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
                 <option value="bond10y">本地十年期国债</option>
               </select>
             </label>
-            {spec.target.kind === 'stock' && <>
+            {(spec.target.kind === 'stock' || spec.target.kind === 'fund') && <>
               <label className="inline-flex items-center gap-1.5 text-[var(--ink-2)]">
                 <span>初始资金</span>
                 <span className="bt-unit"><input type="number" min={1} step={10000} value={spec.initialCash ?? 1000000}
@@ -468,7 +469,7 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
               </label>
               <label className="field-check self-end text-[var(--ink-2)]">
                 <input type="checkbox" checked={spec.roundLots ?? true} onChange={(e) => setSpec((s) => ({ ...s, roundLots: e.target.checked }))} />
-                按 100 股取整
+                按 100 {spec.target.kind === 'fund' ? '份' : '股'}取整
               </label>
             </>}
           </div>
@@ -729,10 +730,10 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
               { label: '累计收益', val: signedPct(result.summary.totalRet, 1), sub: `基准 ${signedPct(result.summary.benchRet, 1)}`, cls: result.summary.totalRet >= 0 ? 'up' : 'down' },
-              { label: '年化收益', val: signedPct(result.summary.cagr, 1), sub: `基准 ${signedPct(result.summary.benchCAGR, 1)}`, cls: result.summary.cagr >= 0 ? 'up' : 'down' },
+              { label: '年化收益', val: signedPct(result.summary.cagr, 1), sub: `基准 ${signedPct(result.summary.benchCAGR, 1)}`, cls: toneOf(result.summary.cagr) },
               { label: '最大回撤', val: signedPct(result.summary.maxDD, 1), sub: `基准 ${signedPct(result.summary.benchMaxDD, 1)}`, cls: 'down' },
               { label: '夏普比率', val: fmtNumber(result.summary.sharpe,2), sub: `耗时 ${elapsedMs}ms`, cls: '' },
-              { label: '交易胜率', val: signedPct(result.summary.winRate, 0), sub: `盈亏比 ${fmtNumber(result.summary.profitFactor,2)}`, cls: '' },
+              { label: '交易胜率', val: result.summary.trades ? signedPct(result.summary.winRate, 0) : '—', sub: result.summary.trades ? `盈亏比 ${fmtNumber(result.summary.profitFactor,2)}` : '尚无平仓', cls: '' },
               { label: '轮次 / 仓位', val: `${result.summary.trades} 轮`, sub: `平均仓位 ${signedPct(result.summary.exposure, 0)}`, cls: '' },
             ].map((k) => (
               <div key={k.label} className="panel p-3.5">
@@ -771,7 +772,6 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
             <section className="panel overflow-hidden">
               <div className="panel-head border-b border-[var(--line)]">
                 <strong>全区间 / 样本内 / 样本外分段检验</strong>
-                <span className="muted text-xs">样本外表现同样跑赢基准，说明策略未过拟合</span>
               </div>
               <div className="table-scroll">
                 <table className="table static">
@@ -785,22 +785,22 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
                       <th className="num">最大回撤</th>
                       <th className="num">夏普</th>
                       <th className="num">胜率</th>
-                      <th className="num">交易轮次</th>
+                      <th className="num" title="按平仓日归属样本，未平仓不计入胜率">平仓轮次</th>
                     </tr>
                   </thead>
                   <tbody>
                     {periodRows.map(({ label, m }) => (
                       <tr key={label}>
-                        <td className="font-medium">{label}</td>
-                        <td className="mono small text-[var(--ink-2)]">
+                        <td className="font-medium nowrap">{label}</td>
+                        <td className="mono small nowrap text-[var(--ink-2)]">
                           {m.from} ~ {m.to}
                         </td>
                         <td className={`num mono font-semibold ${m.totalRet >= 0 ? 'up' : 'down'}`}>{signedPct(m.totalRet, 1)}</td>
                         <td className="num mono text-[var(--ink-2)]">{signedPct(m.benchRet, 1)}</td>
-                        <td className={`num mono ${m.cagr >= 0 ? 'up' : 'down'}`}>{signedPct(m.cagr, 1)}</td>
+                        <td className={`num mono ${toneOf(m.cagr)}`}>{signedPct(m.cagr, 1)}</td>
                         <td className="num mono down">{signedPct(m.maxDD, 1)}</td>
                         <td className="num mono">{fmtNumber(m.sharpe,2)}</td>
-                        <td className="num mono">{signedPct(m.winRate, 0)}</td>
+                        <td className="num mono">{m.trades ? signedPct(m.winRate, 0) : '—'}</td>
                         <td className="num mono">{m.trades}</td>
                       </tr>
                     ))}

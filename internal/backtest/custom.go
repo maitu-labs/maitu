@@ -1,6 +1,7 @@
 package backtest
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -55,7 +56,7 @@ type CustomSpec struct {
 	ExecLag        int                `json:"execLag"` // 0 信号日收盘，1 下一交易日收盘
 	RiskFree       string             `json:"riskFree,omitempty"`
 	BondYields     []perf.BondYield   `json:"-"`
-	InitialCash    float64            `json:"initialCash,omitempty"` // 股票回测初始资金，默认 100 万元
+	InitialCash    float64            `json:"initialCash,omitempty"` // 股票和场内基金回测初始资金，默认 100 万元
 	RoundLots      *bool              `json:"roundLots,omitempty"`   // 默认按 100 股一手
 	ExecutionName  string             `json:"-"`                     // 本地证券简称，用于识别 ST
 }
@@ -82,24 +83,30 @@ type CustomSeriesPoint struct {
 
 // CustomTrade 是一笔完整的建仓→清仓往返交易（或期末未平仓持仓）。
 type CustomTrade struct {
-	BuyDate   string  `json:"buyDate"`
-	BuyPrice  float64 `json:"buyPrice"` // 加权平均建仓成本
-	SellDate  string  `json:"sellDate"`
-	SellPrice float64 `json:"sellPrice"`
-	HoldDays  int     `json:"holdDays"`
-	Ret       float64 `json:"ret"`
-	BuyWhy    string  `json:"buyWhy"`
-	SellWhy   string  `json:"sellWhy"`
-	Tranches  int     `json:"tranches,omitempty"` // 本轮分批买入次数
-	Open      bool    `json:"open,omitempty"`
+	BuyDate    string  `json:"buyDate"`
+	BuyPrice   float64 `json:"buyPrice"` // 加权平均建仓成本
+	SellDate   string  `json:"sellDate"`
+	SellPrice  float64 `json:"sellPrice"`
+	HoldDays   int     `json:"holdDays"`
+	Ret        float64 `json:"ret"`
+	BuyWhy     string  `json:"buyWhy"`
+	SellWhy    string  `json:"sellWhy"`
+	Tranches   int     `json:"tranches,omitempty"` // 本轮分批买入次数
+	Open       bool    `json:"open,omitempty"`
+	CrossSplit bool    `json:"crossSplit,omitempty"` // 样本内建仓，样本外平仓
+}
+
+func (tr CustomTrade) closedBetween(from, to string) bool {
+	return !tr.Open && tr.SellDate >= from && tr.SellDate <= to
 }
 
 // CustomSignalMark 是图表上的买卖点标注。
 type CustomSignalMark struct {
-	Date   string  `json:"date"`
-	Side   string  `json:"side"` // buy | sell
-	Price  float64 `json:"price"`
-	Reason string  `json:"reason"`
+	SignalDate string  `json:"signalDate,omitempty"`
+	Date       string  `json:"date"`
+	Side       string  `json:"side"` // buy | sell
+	Price      float64 `json:"price"`
+	Reason     string  `json:"reason"`
 }
 
 // CustomMetrics 是某区间（全区间 / 样本内 / 样本外）的策略与基准对比统计。
@@ -120,6 +127,29 @@ type CustomMetrics struct {
 	BenchCAGR    float64 `json:"benchCAGR"`
 	BenchMaxDD   float64 `json:"benchMaxDD"`
 	perf.Ratios
+}
+
+const minAnnualDays = 26
+
+// CanAnnualize 判断回测区间是否有足够的净值点计算年化收益。
+func CanAnnualize(days int) bool { return days >= minAnnualDays }
+
+// AnnualizedReturns 将短区间与真实零收益区分开，供回测、体检及策略库展示。
+func (m *CustomMetrics) AnnualizedReturns() (*float64, *float64) {
+	if m == nil || !CanAnnualize(m.Days) {
+		return nil, nil
+	}
+	return ptr(m.CAGR), ptr(m.BenchCAGR)
+}
+
+func (m CustomMetrics) MarshalJSON() ([]byte, error) {
+	type metrics CustomMetrics
+	cagr, bench := m.AnnualizedReturns()
+	return json.Marshal(struct {
+		metrics
+		CAGR      *float64 `json:"cagr"`
+		BenchCAGR *float64 `json:"benchCAGR"`
+	}{metrics(m), cagr, bench})
 }
 
 // CustomResult 是自定义可视化策略的完整回测结果。
@@ -150,9 +180,6 @@ func ValidateCustomSpec(s *CustomSpec) error {
 	if math.IsNaN(s.InitialCash) || math.IsInf(s.InitialCash, 0) || s.InitialCash < 0 {
 		return fmt.Errorf("初始资金须为正数")
 	}
-	if s.Target.Kind == "stock" && s.InitialCash == 0 {
-		s.InitialCash = defaultStockCapital
-	}
 	if !perf.ValidRiskFree(s.RiskFree) {
 		return fmt.Errorf("无风险利率须为固定 2%% 或本地十年期国债")
 	}
@@ -162,18 +189,26 @@ func ValidateCustomSpec(s *CustomSpec) error {
 	if s.Rotation != nil {
 		return ValidateRotationSpec(s.Rotation)
 	}
-	if s.Target.IsCrypto() {
+	switch {
+	case s.Target.isExchangeSecurity():
+		s.Target.Code = strings.TrimSpace(s.Target.Code)
+		if !validRotationCode(s.Target.Code) || datasource.KindOf(s.Target.Code) != s.Target.Kind {
+			return fmt.Errorf("请输入与标的类型匹配的 6 位股票或场内基金代码")
+		}
+		s.InitialCash = s.startingCapital()
+	case s.Target.IsCrypto():
 		if err := validateCryptoTarget(s); err != nil {
 			return err
 		}
-	}
-	if s.Target.Kind == "" || s.Target.Kind == "index" {
+	case s.Target.Kind == "" || s.Target.Kind == "index":
 		code := strings.TrimSpace(s.Target.Code)
 		if code != "" {
 			if _, ok := datasource.LookupStrategyIndex(code); !ok {
 				return fmt.Errorf("未知的回测指数：%s", code)
 			}
 		}
+	default:
+		return fmt.Errorf("未知的回测标的类型：%s", s.Target.Kind)
 	}
 	s.Benchmark = strings.TrimSpace(s.Benchmark)
 	if s.Benchmark != "" {
@@ -830,6 +865,11 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	lastBuyIdx, lastBuyPrice, lastSellIdx := -999999, 0.0, -999999
 	tranches := 0
 	entryWhy := ""
+	// 逐轮按账本的实际现金变化统计，包含双边费用。剩余持仓成本仍只用于止盈止损和显示均价。
+	var spent, received float64
+	roundReturn := func() float64 {
+		return round4((received+ledger.markedValue)/spent - 1)
+	}
 	var pending *customOrder
 
 	for k := 0; k < n; k++ {
@@ -865,7 +905,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 					reason, target = fmt.Sprintf("触发止盈（+%.1f%%）", gain), 0
 				case spec.TrailingPct > 0 && drawdown >= spec.TrailingPct:
 					reason, target = fmt.Sprintf("移动止盈回撤（-%.1f%%）", drawdown), 0
-				case signalIdx-lastSellIdx >= spec.CooldownDays:
+				case i-lastSellIdx >= spec.CooldownDays:
 					_, reason = evalGroup(cache, spec.SellRules, spec.SellLogic, signalIdx)
 				}
 				if reason != "" {
@@ -894,9 +934,9 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 				}
 			}
 			if order == nil && pending == nil && pos < spec.PositionPct-1e-4 {
-				canAdd := signalIdx-lastSellIdx >= spec.CooldownDays
+				canAdd := i-lastSellIdx >= spec.CooldownDays
 				if pos > 1e-6 {
-					canAdd = signalIdx-lastBuyIdx >= spec.CooldownDays && (spec.AddDropPct <= 0 || lastBuyPrice <= 0 || (1-signal.Close/lastBuyPrice)*100 >= spec.AddDropPct)
+					canAdd = i-lastBuyIdx >= spec.CooldownDays && (spec.AddDropPct <= 0 || lastBuyPrice <= 0 || (1-signal.Close/lastBuyPrice)*100 >= spec.AddDropPct)
 				}
 				if canAdd {
 					if hit, why := evalGroup(cache, spec.BuyRules, spec.BuyLogic, signalIdx); hit {
@@ -915,25 +955,28 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 			} else {
 				weight := ledger.position(p.Close)
 				lot := spec.executionLot(p)
+				cashBefore := ledger.cash
 				switch {
 				case order.side == "sell" && order.target < weight:
 					cost := ledger.avgCost()
 					if ledger.rebalanceLots(p.Close, order.target, costRate, lot) < 0 {
-						pos, lastSellIdx = order.target, order.placedIdx
+						received += ledger.cash - cashBefore
+						pos, lastSellIdx = order.target, i
 						label := order.reason
 						if pos > 1e-6 {
 							label = fmt.Sprintf("减仓至 %.0f%%（%s）", pos*100, order.reason)
 						}
-						res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "sell", Price: round4(p.Close), Reason: label})
+						res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, SignalDate: pts[order.placedIdx].Date, Side: "sell", Price: round4(p.Close), Reason: label})
 						if ledger.units == 0 {
 							res.Trades = append(res.Trades, CustomTrade{BuyDate: pts[entryIdx].Date, BuyPrice: round4(cost), SellDate: p.Date, SellPrice: round4(p.Close),
-								HoldDays: i - entryIdx, Ret: round4(p.Close/cost - 1), BuyWhy: entryWhy, SellWhy: order.reason, Tranches: tranches})
+								HoldDays: i - entryIdx, Ret: roundReturn(), CrossSplit: pts[entryIdx].Date < spec.Split && p.Date >= spec.Split, BuyWhy: entryWhy, SellWhy: order.reason, Tranches: tranches})
 							entryIdx, entryPeak, entryWhy, tranches = -1, 0, "", 0
-							lastBuyPrice = 0
+							spent, received, lastBuyPrice = 0, 0, 0
 						}
 					}
 				case order.side == "buy" && order.target > weight:
 					if ledger.rebalanceLots(p.Close, order.target, costRate, lot) > 0 {
+						spent += cashBefore - ledger.cash
 						pos = order.target
 						if entryIdx < 0 {
 							entryIdx, entryPeak, entryWhy, tranches = i, p.Close, order.reason, 1
@@ -941,12 +984,12 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 							entryPeak = max(entryPeak, p.Close)
 							tranches++
 						}
-						lastBuyIdx, lastBuyPrice = order.placedIdx, pts[order.placedIdx].Close
+						lastBuyIdx, lastBuyPrice = i, p.Close
 						label := order.reason
 						if tranches > 1 || pos < spec.PositionPct-1e-4 {
 							label = fmt.Sprintf("第%d批建仓至 %.0f%%（%s）", tranches, pos*100, order.reason)
 						}
-						res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, Side: "buy", Price: round4(p.Close), Reason: label})
+						res.Marks = append(res.Marks, CustomSignalMark{Date: p.Date, SignalDate: pts[order.placedIdx].Date, Side: "buy", Price: round4(p.Close), Reason: label})
 					}
 				}
 			}
@@ -966,7 +1009,7 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 			SellDate:  last.Date,
 			SellPrice: round4(last.Close),
 			HoldDays:  hi - 1 - entryIdx,
-			Ret:       round4(last.Close/avgCost - 1),
+			Ret:       roundReturn(),
 			BuyWhy:    entryWhy,
 			SellWhy:   fmt.Sprintf("期末持仓 %.0f%%", ledger.position(last.Close)*100),
 			Tranches:  tranches,
@@ -1007,7 +1050,7 @@ func calcCustomMetrics(period string, dates []string, eq, bench, pos []float64, 
 	baseline := perf.Analyze(bench[lo:hi], nil, perf.Config{Periods: cfg.Periods})
 	m.TotalRet = round4(eq[hi-1]/eq[lo] - 1)
 	m.BenchRet = round4(bench[hi-1]/bench[lo] - 1)
-	if hi-lo > 25 {
+	if CanAnnualize(m.Days) {
 		m.CAGR, m.BenchCAGR = round4(stats.CAGR), round4(baseline.CAGR)
 	}
 	m.MaxDD, m.BenchMaxDD = round4(stats.MaxDD), round4(baseline.MaxDD)
@@ -1024,7 +1067,7 @@ func calcCustomMetrics(period string, dates []string, eq, bench, pos []float64, 
 	var wins int
 	var gainSum, lossSum float64
 	for _, tr := range trades {
-		if tr.BuyDate < dates[lo] || tr.BuyDate > dates[hi-1] {
+		if !tr.closedBetween(m.From, m.To) {
 			continue
 		}
 		m.Trades++
