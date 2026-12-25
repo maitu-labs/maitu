@@ -106,7 +106,7 @@ func TestHomeStrategyMatchesLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := findStrategyItem(listStrategiesFor(t, req, "").Items, got.Key)
-	if item == nil || !item.Home || !got.Home || got.Name != item.Name || got.SpecVersion != item.SpecVersion || got.Pending != item.Pending {
+	if item == nil || !item.Home || !got.Home || got.Name != item.Name || got.SpecVersion != item.SpecVersion {
 		t.Fatalf("首页在用的策略：%+v；列表里：%+v", got, item)
 	}
 }

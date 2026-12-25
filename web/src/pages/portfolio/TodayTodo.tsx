@@ -8,7 +8,7 @@ import { safeExternalURL } from '../../newsLogic'
 import { eventTypeLabel, syncSummary } from '../../eventCalendarView'
 import { holdingEventsView } from './simHoldings'
 import { NOTHING_TODO, holdingFeed, proposalTitle, todayTodo, type SourcedProposal } from './portfolioModel'
-import { ProposalPreview } from './ProposalPreview'
+import { ProposalPreview } from '../../ProposalPreview'
 
 const qtyText = (x: number) => x.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 const FEED_LIMIT = 5

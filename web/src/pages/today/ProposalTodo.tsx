@@ -6,7 +6,7 @@ import { useToast } from '../../ui/Feedback'
 import type { SourcedProposal } from '../portfolio/portfolioModel'
 import { proposalTodoText } from './todayModel'
 
-const ProposalPreview = lazy(() => import('../portfolio/ProposalPreview').then((m) => ({ default: m.ProposalPreview })))
+const ProposalPreview = lazy(() => import('../../ProposalPreview').then((m) => ({ default: m.ProposalPreview })))
 
 type Opened = { accountId: number; proposal: SourcedProposal; names: Record<string, string>; matchDate?: string }
 

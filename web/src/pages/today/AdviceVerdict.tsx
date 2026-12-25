@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 import type { StrategyItem, StrategyPendingInfo } from '../../api/types'
 import { strategyVerdict } from '../../strategyVerdict'
 
-const VerdictDialog = lazy(() => import('../strategy/library/VerdictDialog').then((m) => ({ default: m.VerdictDialog })))
+const VerdictDialog = lazy(() => import('../../ui/VerdictDialog').then((m) => ({ default: m.VerdictDialog })))
 
 /** v11-P2：仓位建议的依据一句话。结论和理由原样用 strategyVerdict，和策略库里这条策略的卡片一字不差；点开看逐条判断（含最大回撤、上线样本）。 */
 export function AdviceVerdict({ item }: { item: StrategyItem & StrategyPendingInfo }) {
