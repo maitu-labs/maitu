@@ -53,11 +53,12 @@ func (s *Store) LoadAppConfig(ctx context.Context) (cfg *config.Config, source, 
 	if hash, herr := s.LoadAdminPasswordHash(ctx); herr == nil && hash != "" {
 		cfg.AdminPasswordHash = hash
 	}
-	// 密钥行损坏或读取失败时按未设置处理（不含内容的日志），不影响服务启动。
+	// 读取失败仍能启动；保留失败标记，避免保存时把故障当成未设置。
 	if key, kerr := s.LoadAIAPIKey(ctx); kerr == nil {
 		cfg.AI.APIKey = key
 	} else {
-		log.Printf("读取 AI 密钥失败，按未设置处理")
+		cfg.AI.APIKeyReadFailed = true
+		log.Printf("读取 AI 密钥失败，暂停使用已存密钥")
 	}
 	return cfg, source, updatedAt, true, nil
 }
@@ -87,6 +88,13 @@ func PeekListen(ctx context.Context, path string) string {
 // AI 密钥单独存放：cfg.AI.APIKey 非空时写入，为空时保留库中已有密钥（清空须用 SaveAppConfigWithAIKey）。
 func (s *Store) SaveAppConfig(ctx context.Context, cfg *config.Config, source string, now time.Time) error {
 	return s.saveAppConfig(ctx, cfg, source, now, false)
+}
+
+// SaveAppConfigKeepAIKey 只写主配置，不覆盖或删除独立密钥行。
+func (s *Store) SaveAppConfigKeepAIKey(ctx context.Context, cfg *config.Config, source string, now time.Time) error {
+	copy := *cfg
+	copy.AI.APIKey = ""
+	return s.SaveAppConfig(ctx, &copy, source, now)
 }
 
 // SaveAppConfigWithAIKey 与 SaveAppConfig 相同，但把 cfg.AI.APIKey 精确写入（为空即删除已存密钥），同一事务完成。

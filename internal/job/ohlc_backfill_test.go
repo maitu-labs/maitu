@@ -138,13 +138,13 @@ func TestStockSyncSavesOHLCWithBars(t *testing.T) {
 	canceled, cancel := context.WithCancel(r.withRuntime(ctx))
 	cancel()
 	batch := map[string]map[string][]ds.StockBar{"tdx": {"600002": bars}}
-	if err := r.saveStockBatch(canceled, batch); err == nil {
+	if err := r.saveStockBatch(canceled, batch, nil); err == nil {
 		t.Fatal("save with canceled ctx should fail")
 	}
 	if b, _ := st.StockBars(ctx, "600002", ""); len(b) != 0 {
 		t.Fatalf("bars written despite failure: %+v", b)
 	}
-	if err := r.saveStockBatch(r.withRuntime(ctx), batch); err != nil {
+	if err := r.saveStockBatch(r.withRuntime(ctx), batch, nil); err != nil {
 		t.Fatal(err)
 	}
 	if e, _ := st.StockExt(ctx, "600002"); len(e) != 2 || e[1].High != 11 {

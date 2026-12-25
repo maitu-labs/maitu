@@ -77,6 +77,12 @@ func TestGateFactorResearchKeepsFactorsWhenSufficient(t *testing.T) {
 	if !out.Sufficient || out.Stocks != factorResearchMinStocks || out.EligibleMonths != factorResearchMinMonths || len(out.Factors) != len(factorResearchSpecs) {
 		t.Fatalf("充足样本应保留因子统计：sufficient=%v stocks=%d eligible=%d factors=%d", out.Sufficient, out.Stocks, out.EligibleMonths, len(out.Factors))
 	}
+	// 把起点移进第二个月，首月仍可供滚动计算，但不能让 23 个月通过门槛。
+	rows = researchRange(rows, "2022-02-01", "2023-12-31")
+	short := gateFactorResearch(aggregateFactorResearch("2022-02-01", "2023-12-31", rows))
+	if short.Sufficient || short.EligibleMonths != 23 {
+		t.Fatalf("区间内合格月=%d，预热不应参与门槛", short.EligibleMonths)
+	}
 }
 
 func TestFactorResearchOnEmptyStoreIsInsufficient(t *testing.T) {

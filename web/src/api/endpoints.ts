@@ -296,8 +296,9 @@ export const api = {
   changePassword: (oldPassword: string, newPassword: string) =>
     request<{ ok: boolean }>('POST', '/api/auth/password', { oldPassword, newPassword }),
   appConfig: () => request<AppConfigResp>('GET', '/api/config'),
+  // AI 设置由独立接口保存。其他分区不回传快照中的 AI，避免覆盖或读取损坏的密钥。
   saveAppConfig: (cfg: AppConfig, confirmPublic = false) =>
-    request<AppConfigSaveResp>('PUT', '/api/config', { ...cfg, confirmPublic }),
+    request<AppConfigSaveResp>('PUT', '/api/config', { ...cfg, ai: undefined, confirmPublic }),
   aiConfig: () => request<AIConfigResp>('GET', '/api/ai/config'),
   saveAIConfig: (body: AIConfigSaveBody) => request<AIConfigResp>('PUT', '/api/ai/config', body),
   testAI: (body: AIProbeBody) => request<AIProbeResult>('POST', '/api/ai/test', body),

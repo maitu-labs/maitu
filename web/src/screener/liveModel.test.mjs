@@ -86,6 +86,11 @@ test('v7 W4 非交易时段的价格列写明收盘日', () => {
   assert.equal(liveBasisText(''), '筛选条件按上一交易日收盘，现价为实时')
 })
 
+test('旧口径的选股条件回测不从本地缓存恢复', () => {
+  const old = memory({ 'mt-screener-backtests': '{"old":{"id":"previous","result":{"cagr":0.1}}}' })
+  assert.deepEqual(readBacktestCache(old.get), {})
+})
+
 test('v7 W4 条件回测本地记录：读写、删除、按时间只留最近 32 组，坏数据当没有', () => {
   const s = memory()
   writeBacktestEntry(s.get, s.set, 'k1', { id: 'a', at: 1 })

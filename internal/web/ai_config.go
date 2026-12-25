@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +65,11 @@ type aiSecretFields struct {
 	ClearAPIKey bool   `json:"clearApiKey"`
 }
 
+func (f aiSecretFields) changesKey() bool {
+	key := strings.TrimSpace(f.APIKey)
+	return f.ClearAPIKey || key != "" && !ai.IsMasked(key)
+}
+
 func (s *Server) aiConfigSave(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		config.AI
@@ -81,6 +87,10 @@ func (s *Server) aiConfigSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prev := cfg.AI
+	if prev.APIKeyReadFailed && !req.changesKey() {
+		writeErr(w, http.StatusInternalServerError, "读取原 AI 密钥失败，配置未保存")
+		return
+	}
 	next := req.AI
 	if err := next.Normalize(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -95,7 +105,11 @@ func (s *Server) aiConfigSave(w http.ResponseWriter, r *http.Request) {
 	if req.NewsLLMTags != nil {
 		cfg.News.LLMTags = *req.NewsLLMTags
 	}
-	if err := s.store.SaveAppConfigWithAIKey(r.Context(), cfg, "db", s.now()); err != nil {
+	save := s.store.SaveAppConfigKeepAIKey
+	if req.changesKey() {
+		save = s.store.SaveAppConfigWithAIKey
+	}
+	if err := save(r.Context(), cfg, "db", s.now()); err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
