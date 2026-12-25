@@ -30,7 +30,7 @@ func TestHomeBundle(t *testing.T) {
 	items, _ := resp["items"].(map[string]any)
 	want := map[string]string{
 		"status": "/api/market/status", "market": "/api/home/market", "myday": "/api/home/my-day",
-		"overview": "/api/overview?recent=60", "track": "/api/track-record?horizon=20&kind=position&subject=",
+		"overview": "/api/overview?recent=60", "strategy": "/api/strategies/home",
 		"health": "/api/data/health", "cloud": "/api/market/cloud?scope=all&size=mv&top=12",
 		"brief": "/api/ai/insight?kind=today_brief&subject=auto",
 	}

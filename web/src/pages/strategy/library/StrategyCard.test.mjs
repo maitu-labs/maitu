@@ -52,5 +52,5 @@ test('旧大盘择时摘要等待重算，零回撤是有效值', () => {
   const m = html({ backtest: { ...backtest, benchMaxDD: undefined } })
   assert.match(m, /正在重算/)
   assert.doesNotMatch(m, /<details|data-evidence="backtest"/)
-  assert.match(html({ backtest: { ...backtest, benchMaxDD: 0 } }), /基准 [^0]*0\.0%/)
+  assert.match(html({ backtest: { ...backtest, benchMaxDD: 0 } }), /基准 0\.0%/)
 })

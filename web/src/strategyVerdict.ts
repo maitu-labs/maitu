@@ -172,7 +172,7 @@ export function judgeBacktest(bt: VerdictInput): Verdict {
   else add('oos', `${since}不输基准`, oos >= oosBench ? 'ok' : 'no', `策略 ${pct(oos)}，基准 ${pct(oosBench)}`, { rank: 2, text: `${since}跑输基准`, gap: `${since}跑输基准` })
 
   // 大盘择时直接用同次回测的买入持有线，其他策略沿用同日体检。
-  const ddTodo = dd == null ? '最大回撤还没算出来' : check ? '基准回撤正在重算' : '回撤对比要等体检做完'
+  const ddTodo = dd == null ? '最大回撤还没算出来' : check ? '基准回撤还没算出来' : '回撤对比要等体检做完'
   if (dd == null || benchDD == null) add('dd', '最大回撤不比基准大', 'missing', dd == null ? ddTodo : `策略 ${pct(-dd)}；${ddTodo}`, { rank: dd == null || check ? 9 : 10.5, text: ddTodo, gap: ddTodo })
   else add('dd', '最大回撤不比基准大', dd <= benchDD ? 'ok' : 'no', `策略 ${pct(-dd)}，基准 ${pct(-benchDD)}`, { rank: 3, text: `最大回撤大 ${points(dd - benchDD)}`, gap: '回撤比基准大' })
 
