@@ -89,7 +89,10 @@ func (Plugin) Compute(ctx context.Context, env derived.Env, full bool) error {
 			return err
 		}
 		st := breadth.Feed(t.st, bars, MA, CountFrom, counts)
-		b, _ := json.Marshal(st)
+		b, err := json.Marshal(st)
+		if err != nil {
+			return fmt.Errorf("%s 广度状态无法保存：%w", t.code, err)
+		}
 		states[t.code] = string(b)
 		if (i+1)%500 == 0 {
 			if err := flush(); err != nil {

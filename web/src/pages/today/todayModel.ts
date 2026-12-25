@@ -1,9 +1,15 @@
 // V8 首页“今日”的纯逻辑（可被 node --test 直接导入）：状态判定、数字格式、每个面板第一行的一句结论。
 // 原则（方案第 4 节）：结论先行；不用 0 和“—”冒充数据；真实的 0 要配时间戳。
+import { initVisible } from '../../initModel.ts'
+import type { InitStatus } from '../../api/types'
 import { bjDateTime } from '../../fmt.ts'
 import { isPreOpenQuote } from '../../preOpenQuote.ts'
 import { quoteChange, type QuoteChange } from '../../quoteChange.ts'
 import type { DataBlocked, DayScore, HeatGroup, HomeAmountV4, HomeBreadth, HomeBundleItem, HomeMarket, MarketStatus, MyDay, MyDayQuote, MyDayReason, MyDayRow, MyDayRowV4, Watchworthy } from '../../api/types'
+
+export function showInitProgress(initializing: boolean, init?: InitStatus) {
+  return initializing || initVisible(init)
+}
 
 export type TodayPhase = 'init' | 'pre' | 'live' | 'lunch' | 'post' | 'holiday'
 
