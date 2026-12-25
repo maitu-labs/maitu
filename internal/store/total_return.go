@@ -13,15 +13,20 @@ type TotalReturnCoverage struct {
 }
 
 func (s *Store) HS300TotalReturnCoverage(ctx context.Context) (TotalReturnCoverage, error) {
+	return s.HS300TotalReturnRange(ctx, "0001-01-01", "9999-12-31")
+}
+
+// HS300TotalReturnRange 用相同日历核对某段，断点续补时不再请求已齐的区间。
+func (s *Store) HS300TotalReturnRange(ctx context.Context, from, to string) (TotalReturnCoverage, error) {
 	var c TotalReturnCoverage
 	err := s.duckRead.QueryRowContext(ctx, `
- WITH cal AS (SELECT DISTINCT trade_date AS d FROM raw_metric WHERE metric=?),
+ WITH cal AS (SELECT DISTINCT trade_date AS d FROM raw_metric WHERE metric=? AND trade_date BETWEEN ? AND ?),
  tr AS (SELECT trade_date AS d FROM raw_metric WHERE metric=? AND source='csindex' AND value>0)
  SELECT COALESCE(MIN(cal.d),''), COALESCE(MAX(cal.d),''), COUNT(*), COUNT(tr.d),
  COALESCE(MAX(tr.d),''), COALESCE(MIN(CASE WHEN tr.d IS NULL THEN cal.d END),''),
  COALESCE(MAX(CASE WHEN tr.d IS NULL THEN cal.d END),''),
- (SELECT COALESCE(MAX(trade_date),'') FROM raw_metric WHERE metric=? AND source=?)
- FROM cal LEFT JOIN tr ON tr.d=cal.d`, string(ds.CNHS300Close), string(ds.CNHS300TRClose), string(ds.CNHS300TRClose), ds.HS300TREstimatedSource).
+ (SELECT COALESCE(MAX(trade_date),'') FROM raw_metric WHERE metric=? AND source=? AND trade_date BETWEEN ? AND ?)
+ FROM cal LEFT JOIN tr ON tr.d=cal.d`, string(ds.CNHS300Close), from, to, string(ds.CNHS300TRClose), string(ds.CNHS300TRClose), ds.HS300TREstimatedSource, from, to).
 		Scan(&c.First, &c.Last, &c.Required, &c.Real, &c.Latest, &c.GapFrom, &c.GapTo, &c.Estimated)
 	return c, err
 }

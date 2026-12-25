@@ -41,12 +41,24 @@ func TestTotalReturnBackfillAndRetry(t *testing.T) {
 		}
 	}
 	var calls atomic.Int32
+	var r *Runner
 	client := &http.Client{Transport: trTransport(func(req *http.Request) (*http.Response, error) {
 		q := req.URL.Query()
-		if q.Get("startDate") != "20050408" || q.Get("endDate") != "20261225" || q.Get("indexCode") != "H00300" {
-			return nil, fmt.Errorf("unexpected request %v", q)
+		n := calls.Add(1)
+		want := []struct{ from, end, progress string }{
+			{"20050408", "20070408", "已补 0 / 2 段"},
+			{"20250408", "20261225", "已补 1 / 2 段"},
+			{"20261224", "20261225", "已补 1 / 2 段"},
 		}
-		if calls.Add(1) == 1 {
+		if n > int32(len(want)) || q.Get("indexCode") != "H00300" || q.Get("startDate") != want[n-1].from || q.Get("endDate") != want[n-1].end || !strings.Contains(r.TotalReturnProgress().Message, want[n-1].progress) {
+			return nil, fmt.Errorf("unexpected request %d: %v %+v", n, q, r.TotalReturnProgress())
+		}
+		if n == 2 {
+			// 下一段请求发出前必须已经提交第一段。第一段响应越界的点不能混进来。
+			c, err := st.HS300TotalReturnCoverage(ctx)
+			if err != nil || c.Real != 3 || c.GapFrom != dates[2] {
+				t.Errorf("first segment not committed: %+v %v", c, err)
+			}
 			return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":"200","data":[{"tradeDate":"20050408","close":200},{"tradeDate":"20161209","close":210},{"tradeDate":"20261224","close":220}]}`))}, nil
@@ -60,18 +72,18 @@ func TestTotalReturnBackfillAndRetry(t *testing.T) {
 		r.now = func() time.Time { return now }
 		return r
 	}
-	r := newRunner()
+	r = newRunner()
 	if err := r.fillTotalReturn(ctx); err != nil || calls.Load() != 0 {
 		t.Fatal("must wait for price calendar")
 	}
 	save(ds.CNHS300Close, "tdx", price)
 	save(ds.CNHS300TRClose, ds.HS300TREstimatedSource, price)
 	save(ds.CNHS300TRClose, "csindex", []ds.Point{price[1], price[3]})
-	if err := r.syncCoreTotalReturn(ctx, coreParallel); err == nil || calls.Load() != 1 {
+	if err := r.syncCoreTotalReturn(ctx, coreParallel); err == nil || calls.Load() != 2 || !strings.Contains(r.TotalReturnProgress().Message, "已补 1 / 2 段") {
 		t.Fatalf("blocked %v, calls %d", err, calls.Load())
 	}
 	r = newRunner()
-	if err := r.fillTotalReturn(ctx); err != nil || calls.Load() != 1 || r.TotalReturnProgress().RetryAt.IsZero() {
+	if err := r.fillTotalReturn(ctx); err != nil || calls.Load() != 2 || r.TotalReturnProgress().RetryAt.IsZero() || !strings.Contains(r.TotalReturnProgress().Message, "已补 1 / 2 段") {
 		t.Fatalf("restart ignored backoff: %v %+v", err, r.TotalReturnProgress())
 	}
 	now = now.Add(5 * time.Minute)
@@ -94,7 +106,7 @@ func TestTotalReturnBackfillAndRetry(t *testing.T) {
 	if err != nil || c.Real != 4 || c.Required != 4 || c.GapFrom != "" || c.Estimated != dates[3] || r.TotalReturnProgress().Message != "" || len(r.tr.changed) != 1 || changed.Load() != 1 {
 		t.Fatalf("after fill: %+v %+v %v", c, r.TotalReturnProgress(), err)
 	}
-	if err := r.fillTotalReturn(ctx); err != nil || calls.Load() != 2 || changed.Load() != 1 {
+	if err := r.fillTotalReturn(ctx); err != nil || calls.Load() != 3 || changed.Load() != 1 {
 		t.Fatalf("repeated request %v %d", err, calls.Load())
 	}
 }

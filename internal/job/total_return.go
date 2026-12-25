@@ -9,6 +9,7 @@ import (
 	"time"
 
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/datasource/csindex"
 )
 
 // TotalReturnProgress 只报告真正缺点位的区间，不阻塞已能比较的较短回测。
@@ -32,6 +33,7 @@ const trRetryKey = "sync.hs300tr.retry"
 type trRetry struct {
 	Failures int
 	Next     time.Time
+	Done     int // 只用于显示进度，续补范围以库里的真实缺口为准
 }
 
 func (r *Runner) hasTotalReturnSource(ctx context.Context) bool {
@@ -121,6 +123,29 @@ func (r *Runner) syncCoreTotalReturn(ctx context.Context, mode coreMode) error {
 	return r.fillTotalReturn(ctx)
 }
 
+// 与中证源的 FetchPerfSegments 共用两年边界。逐段调用源，才能在下一次请求前提交上一段。
+func (r *Runner) totalReturnSegments(ctx context.Context, p TotalReturnProgress) ([][2]time.Time, error) {
+	from, err := time.Parse(time.DateOnly, p.From)
+	if err != nil {
+		return nil, err
+	}
+	to, err := time.Parse(time.DateOnly, p.To)
+	if err != nil {
+		return nil, err
+	}
+	var pending [][2]time.Time
+	for _, seg := range csindex.PerfSegments(from, to) {
+		c, err := r.store.HS300TotalReturnRange(ctx, seg[0].Format(time.DateOnly), seg[1].Format(time.DateOnly))
+		if err != nil {
+			return nil, err
+		}
+		if c.GapFrom != "" {
+			pending = append(pending, seg)
+		}
+	}
+	return pending, nil
+}
+
 func (r *Runner) fillTotalReturn(ctx context.Context) error {
 	r.tr.mu.Lock()
 	if r.tr.running {
@@ -149,9 +174,15 @@ func (r *Runner) fillTotalReturn(ctx context.Context) error {
 		return err
 	}
 	p := TotalReturnProgress{From: before.GapFrom, To: before.GapTo}
+	segments, err := r.totalReturnSegments(ctx, p)
+	if err != nil {
+		return err
+	}
+	total := retry.Done + len(segments)
+	progress := func() string { return fmt.Sprintf("已补 %d / %d 段", retry.Done, total) }
 	waiting := func() {
 		p.RetryAt = retry.Next
-		p.Message = "缺沪深300 全收益实值，中证暂无可用数据"
+		p.Message = "缺沪深300 全收益实值，" + progress() + "，中证暂无可用数据"
 		r.tr.mu.Lock()
 		if r.tr.scheduled {
 			p.Message += retry.Next.In(ds.Shanghai).Format("，01-02 15:04 自动再试")
@@ -164,20 +195,28 @@ func (r *Runner) fillTotalReturn(ctx context.Context) error {
 		return nil
 	}
 
-	from, err := time.Parse(time.DateOnly, p.From)
-	if err != nil {
-		return err
-	}
-	to, err := time.Parse(time.DateOnly, p.To)
-	if err != nil {
-		return err
-	}
-	p.Message = "对照数据正在补，约 2 分钟"
-	set(p)
-	pts, err := r.runtime(ctx).hub.FetchFrom(ctx, "csindex", ds.CNHS300TRClose, from, to)
-	if err == nil {
-		pts = slices.DeleteFunc(pts, func(pt ds.Point) bool { return pt.Date < p.From || pt.Date > p.To || !(pt.Value > 0) })
+	for i, seg := range segments {
+		p.Message = fmt.Sprintf("对照数据正在补，%s，约 %d 分钟", progress(), (len(segments)-i+2)/3)
+		set(p)
+		var pts []ds.Point
+		pts, err = r.runtime(ctx).hub.FetchFrom(ctx, "csindex", ds.CNHS300TRClose, seg[0], seg[1])
+		if err != nil {
+			break
+		}
+		start, end := seg[0].Format(time.DateOnly), seg[1].Format(time.DateOnly)
+		pts = slices.DeleteFunc(pts, func(pt ds.Point) bool { return pt.Date < start || pt.Date > end || !(pt.Value > 0) })
 		_, err = r.store.UpsertPoints(ctx, ds.CNHS300TRClose, "csindex", pts, r.now())
+		if err != nil {
+			break
+		}
+		c, readErr := r.store.HS300TotalReturnRange(ctx, start, end)
+		if readErr != nil {
+			err = readErr
+			break
+		}
+		if c.GapFrom == "" {
+			retry.Done++
+		}
 	}
 	if ctx.Err() != nil {
 		set(TotalReturnProgress{})

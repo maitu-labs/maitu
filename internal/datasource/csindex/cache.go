@@ -77,18 +77,11 @@ func (c *PerfCache) fetchCached(ctx context.Context, code string, from, to time.
 		if len(backoff) == 0 {
 			backoff = perfRetryBackoff
 		}
-		if once {
+		// 全收益按段落库，失败交给核心指标同步退避，不在请求内重试。
+		if once || code == "H00300" {
 			backoff = backoff[:1]
 		}
-		// H00300 历史只发一整段，不做请求内重试，由核心指标同步按缺口退避。
-		timeout := perfAttemptTimeout
-		if code == "H00300" {
-			backoff = backoff[:1]
-			if to.After(from.AddDate(2, 0, 0)) {
-				timeout = 2 * time.Minute
-			}
-		}
-		rows, err := c.fetchWithRetry(context.WithoutCancel(ctx), backoff, timeout, fetch)
+		rows, err := c.fetchWithRetry(context.WithoutCancel(ctx), backoff, fetch)
 		if err == nil && len(rows) > 0 {
 			c.mu.Lock()
 			if c.items == nil {
@@ -111,7 +104,7 @@ func (c *PerfCache) fetchCached(ctx context.Context, code string, from, to time.
 }
 
 // fetchWithRetry 按退避表重试临时失败（超时、网络错误、5xx）；封禁与其他确定性错误直接返回。
-func (c *PerfCache) fetchWithRetry(ctx context.Context, backoff []time.Duration, timeout time.Duration, fetch func(context.Context) ([]Row, error)) ([]Row, error) {
+func (c *PerfCache) fetchWithRetry(ctx context.Context, backoff []time.Duration, fetch func(context.Context) ([]Row, error)) ([]Row, error) {
 	var lastErr error
 	for i, wait := range backoff {
 		if wait > 0 {
@@ -128,7 +121,7 @@ func (c *PerfCache) fetchWithRetry(ctx context.Context, backoff []time.Duration,
 		case <-ctx.Done():
 			return nil, errors.Join(lastErr, ctx.Err())
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+		attemptCtx, cancel := context.WithTimeout(ctx, perfAttemptTimeout)
 		err := ds.PaceCSIndex(attemptCtx)
 		var rows []Row
 		if err == nil {
