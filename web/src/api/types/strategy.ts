@@ -180,7 +180,7 @@ export type SignalBacktest = {
 export type SignalLive = {
   since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string
   hitRate: number | null; avgExcess: number | null; maxDD: number | null
-  observed: number; versioned: boolean; verdict: 'collecting' | 'win' | 'lose' | 'unknown' | 'none'
+  observed: number; estimated?: number; versioned: boolean; verdict: 'collecting' | 'win' | 'lose' | 'unknown' | 'none'
   hitOf?: string; excessOf?: string; maxDDOf?: string
 }
 /** 推送开关：master 是信号推送总开关（关着时这一行开着也不推）。 */

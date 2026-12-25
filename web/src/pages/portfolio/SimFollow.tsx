@@ -26,7 +26,7 @@ export function bindingLiveText(b: Pick<SimBindingInfo, 'live'> & { kind?: strin
   switch (l.verdict) {
     case 'win':
     case 'lose':
-      return `上线以来${l.verdict === 'win' ? '跑赢' : '跑输'}${LIVE_BASELINE[b.kind ?? ''] ?? '满仓持有标的'} ${l.avgExcess == null ? '' : signedPct(l.avgExcess)}（${l.horizon} 日口径，到期 ${l.matured} 次）`
+      return `上线以来${l.verdict === 'win' ? '跑赢' : '跑输'}${LIVE_BASELINE[b.kind ?? ''] ?? '满仓持有标的'} ${l.avgExcess == null ? '' : signedPct(l.avgExcess)}（${l.horizon} 日口径，到期 ${l.matured} 次${l.estimated ? `，其中 ${l.estimated} 次按等权估算` : ''}）`
     case 'unknown':
       return `上线以来到期 ${l.matured} 次，算不出可比的超额`
     case 'collecting':

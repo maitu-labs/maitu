@@ -165,14 +165,30 @@ type CustomResult struct {
 	BenchEquity         []float64          `json:"benchEquity"`
 	Position            []float64          `json:"position"`
 	TargetWeight        float64            `json:"-"` // 最后的策略目标，用于模拟盘跟随。
-	PendingTargetWeight float64            `json:"-"` // 最后一个被交易约束顺延的目标，用于模拟盘跟随。
-	HasPending          bool               `json:"-"` // 期末仍有顺延委托时为 true，目标可以明确为 0。
+	PendingTargetWeight float64            `json:"-"` // 最后一个待执行目标，含次日执行和顺延。
+	HasPending          bool               `json:"-"` // 期末仍有待执行委托时为 true，目标可以明确为 0。
 	Marks               []CustomSignalMark `json:"marks"`
 	Trades              []CustomTrade      `json:"trades"`
 	Summary             CustomMetrics      `json:"summary"`
 	InSample            *CustomMetrics     `json:"inSample,omitempty"`
 	OutSample           *CustomMetrics     `json:"outSample,omitempty"`
 	Yearly              []YearlyStat       `json:"yearly"`
+
+	closeSignal CustomSignalMark
+}
+
+// CloseIntent 返回策略组合在最后收盘的目标和当天新信号。顺延目标仍有效，但不重复告警。
+func (r CustomResult) CloseIntent() (float64, CustomSignalMark) {
+	weight, mark := r.TargetWeight, r.closeSignal
+	if r.HasPending {
+		weight = r.PendingTargetWeight
+	}
+	if r.Spec.ExecLag == 0 && len(r.Marks) > 0 {
+		if last := r.Marks[len(r.Marks)-1]; last.Date == r.To && last.Side != "cancel" {
+			mark = last
+		}
+	}
+	return weight, mark
 }
 
 // ValidateCustomSpec 校验并补齐自定义策略默认值。
@@ -876,24 +892,8 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 	}
 	var pending *customOrder
 
-	for k := 0; k < n; k++ {
-		i := lo + k
-		p := pts[i]
-		if p.OHLCFallback {
-			res.OHLCFallbackDays++
-		}
-		ledger.mark(p.Close)
-		preTrade, oldUnits := ledger.equity(p.Close), ledger.units
-		res.Dates[k] = p.Date
-		res.Close[k] = round4(p.Close)
-		if k > 0 && pts[i-1].Close > 0 {
-			dayRet := p.Close/pts[i-1].Close - 1
-			bench *= 1 + dayRet
-		}
-		if spec.Benchmark != "" && pts[lo].BenchmarkClose > 0 {
-			bench = p.BenchmarkClose / pts[lo].BenchmarkClose
-		}
-
+	// i 是下一次可执行的下标。最后一次仅评估收盘信号，不虚构下一根行情或成交。
+	orderFor := func(i int, p CustomSeriesPoint) *customOrder {
 		order := pending
 		if signalIdx := i - lag; signalIdx >= lo {
 			signal := pts[signalIdx]
@@ -949,19 +949,43 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 				}
 			}
 		}
+		// 不足整手只累计减仓目标。历史成交与末日意图都不能向跟随账户发布这种待卖单。
+		if order != nil && order.side == "sell" && ledger.belowSellLot(p.Close, order.target, costRate, spec.executionLot(p)) {
+			sellTarget, pending = order.target, nil
+			return nil
+		}
+		return order
+	}
+
+	for k := 0; k < n; k++ {
+		i := lo + k
+		p := pts[i]
+		if p.OHLCFallback {
+			res.OHLCFallbackDays++
+		}
+		ledger.mark(p.Close)
+		preTrade, oldUnits := ledger.equity(p.Close), ledger.units
+		res.Dates[k] = p.Date
+		res.Close[k] = round4(p.Close)
+		if k > 0 && pts[i-1].Close > 0 {
+			dayRet := p.Close/pts[i-1].Close - 1
+			bench *= 1 + dayRet
+		}
+		if spec.Benchmark != "" && pts[lo].BenchmarkClose > 0 {
+			bench = p.BenchmarkClose / pts[lo].BenchmarkClose
+		}
+
+		order := orderFor(i, p)
 		if order != nil {
 			pending = nil
-			lot := spec.executionLot(p)
-			// 不足整手时仅累计减仓目标。即使封板，也不能向跟随账户发布无法成交的待卖单。
-			if order.side == "sell" && ledger.belowSellLot(p.Close, order.target, costRate, lot) {
-				sellTarget = order.target
-			} else if spec.stockOrderBlocked(pts, i, order.side) {
+			if spec.stockOrderBlocked(pts, i, order.side) {
 				if order.side == "buy" && !strings.Contains(order.reason, "顺延") {
 					order.reason += "（顺延）"
 				}
 				pending = order
 			} else {
 				weight := ledger.position(p.Close)
+				lot := spec.executionLot(p)
 				cashBefore := ledger.cash
 				switch {
 				case order.side == "sell" && order.target < weight:
@@ -1024,6 +1048,15 @@ func RunCustom(pts []CustomSeriesPoint, spec CustomSpec) CustomResult {
 		})
 	}
 	res.TargetWeight = pos
+	if lag == 1 {
+		// 尚未到执行日，买单作废等标记也不能写入历史成交序列。
+		marks := res.Marks
+		pending = orderFor(hi, pts[hi-1])
+		res.Marks = marks
+		if pending != nil && pending.placedIdx == hi-1 {
+			res.closeSignal = CustomSignalMark{Date: res.To, Side: pending.side, Price: res.Close[n-1], Reason: pending.reason}
+		}
+	}
 	if pending != nil {
 		res.HasPending = true
 		res.PendingTargetWeight = pending.target

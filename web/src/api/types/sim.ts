@@ -31,6 +31,7 @@ export type SimStats = {
   totalRet: number; cagr: Num; vol: Num; maxDD: number; sharpe: Num; benchRet: Num; excessRet: Num; filledOrders: number; tradingDays: number
 }
 export type SimView = {
+  replayVersion: string
   account: SimAccount
   state: { cash: number; positions: SimPosition[] | null; equity: number; realized: number; fees: number; curve: { date: string; equity: number; cash: number }[] | null; asOf: string }
   stats?: SimStats
@@ -103,7 +104,7 @@ export type SimBindingMode = 'track' | 'proposal' | 'auto_sim'
 export type SimCheckStatus = 'updating' | 'pass' | 'caution' | 'fail' | 'unsupported' | 'none'
 /** 策略的上线记录摘要（按当前版本统计，超额相对满仓持有标的自身）。 */
 export type SimStrategyLive = {
-  tracking: boolean; since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string; horizon: number
+  tracking: boolean; since?: string; recorded: number; matured: number; estimated?: number; minSamples: number; firstDue?: string; horizon: number
   hitRate: number | null; avgExcess: number | null; verdict: 'none' | 'collecting' | 'win' | 'lose' | 'unknown'
 }
 /** 最近一次收盘评估的目标（权重相对资金上限）。 */
@@ -167,6 +168,7 @@ export type SimLiveRow = {
   noTrade?: boolean
 }
 export type SimLive = {
+  replayVersion: string
   asOf: string
   /** 与 /api/market/status 的 phase 同一套。 */
   phase: string; phaseLabel: string

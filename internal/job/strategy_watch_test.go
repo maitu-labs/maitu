@@ -126,3 +126,35 @@ func TestCustomWatchIgnoresCancelledBuy(t *testing.T) {
 		t.Errorf("北交所本地回测天数=%d err=%v", res.Days, err)
 	}
 }
+
+func TestStrategyCloseIntentUsesExecutionCost(t *testing.T) {
+	ctx, st := t.Context(), openNamesStore(t)
+	now := time.Date(2026, 12, 2, 18, 0, 0, 0, ds.Shanghai)
+	runner := NewRunner(st, nil, market.CN, now)
+	runner.now = func() time.Time { return now }
+	watcher := NewStrategyWatcher(runner, nil)
+	item := store.CustomStrategyItem{Spec: backtest.CustomSpec{
+		Target: backtest.CustomTarget{Kind: "stock", Code: "600519"}, From: "2026-11-26",
+		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 5, ExecLag: 1,
+	}}
+	for _, tt := range []struct {
+		date          string
+		close, weight float64
+		side          string
+	}{
+		{"2026-11-26", 98, 0, ""}, {"2026-11-27", 100, 1, "buy"},
+		{"2026-11-30", 94, 1, ""}, {"2026-12-01", 88, 0, "sell"},
+	} {
+		if err := st.SaveStockBars(ctx, "mock", map[string][]ds.StockBar{"600519": {{Date: tt.date, Close: tt.close, Mult: 1}}}); err != nil {
+			t.Fatal(err)
+		}
+		target, err := runner.customTarget(ctx, item.Spec)
+		if err != nil || target.Date != tt.date || target.Weight() != tt.weight {
+			t.Errorf("%s target=%+v err=%v", tt.date, target, err)
+		}
+		side, summary, err := watcher.signal(ctx, item, tt.date)
+		if err != nil || side != tt.side {
+			t.Errorf("%s signal=%s %s err=%v", tt.date, side, summary, err)
+		}
+	}
+}
