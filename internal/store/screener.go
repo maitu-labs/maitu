@@ -72,7 +72,20 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 // buildScreenerSnapshot 同 BuildScreenerSnapshotAt；withPct 为 false 时普通版不算近 5 年 PE / PB 分位（占大半时间），
 // 只给筛选条件用不到分位的历史截面用。
 func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, withPct bool) ([]ScreenerRow, string, error) {
-	if asOfOverride == "" {
+	return s.buildScreenerSnapshotFrom(ctx, asOfOverride, withPct, false)
+}
+
+// buildScreenerSnapshotFrom：prep 为 true 时日线、成交与当天估值取自选股预备的临时表（见 screener_prep.go），
+// 只用于选股页“最新一天”的截面，不读也不写快照缓存；其余和正式快照是同一段代码。
+func (s *Store) buildScreenerSnapshotFrom(ctx context.Context, asOfOverride string, withPct, prep bool) ([]ScreenerRow, string, error) {
+	var prepBars map[string][]screenerBar
+	prepLast := 0
+	if prep {
+		var err error
+		if prepBars, prepLast, err = s.prepScreenerBars(ctx); err != nil || prepLast == 0 {
+			return []ScreenerRow{}, "", err
+		}
+	} else if asOfOverride == "" {
 		if rows, asOf, ok, err := s.LoadScreenerSnapshot(ctx); err != nil || ok {
 			return rows, asOf, err
 		}
@@ -95,6 +108,8 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 			return []ScreenerRow{}, asOfOverride, nil
 		}
 		asOfInt = snapD
+	} else if prep {
+		asOfInt = prepLast
 	} else {
 		var maxD sql.NullInt64
 		if err := s.db.QueryRowContext(ctx, `SELECT MAX(last_date) FROM stock_list WHERE delisted=0 AND last_date IS NOT NULL`).Scan(&maxD); err != nil {
@@ -112,7 +127,7 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 	qList := `SELECT l.code, l.kind, COALESCE(n.name, ''), COALESCE(l.last_date, 0)
 		FROM stock_list l LEFT JOIN security_name n ON n.code=l.code
 		WHERE l.delisted=0 AND l.last_date IS NOT NULL ORDER BY l.code`
-	if asOfOverride != "" {
+	if asOfOverride != "" || prep { // 预备：正式的 last_date 还是空的，有没有日线看临时表
 		// 历史截面回测包含后来退市的股票，杜绝幸存者偏差
 		qList = `SELECT l.code, l.kind, COALESCE(n.name, ''), COALESCE(l.last_date, 0)
 			FROM stock_list l LEFT JOIN security_name n ON n.code=l.code
@@ -147,11 +162,12 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 	for i, m := range metas {
 		codes[i] = m.code
 	}
-	barsByCode, err := s.screenerBars(ctx, codes, asOfInt)
-	if err != nil {
-		return nil, "", err
+	barsByCode, extByCode := prepBars, map[string]screenerExt(nil)
+	if prep {
+		extByCode, err = s.prepScreenerExts(ctx)
+	} else if barsByCode, err = s.screenerBars(ctx, codes, asOfInt); err == nil {
+		extByCode, err = s.screenerExts(ctx, codes, asOfInt, withPct || asOfOverride == "")
 	}
-	extByCode, err := s.screenerExts(ctx, codes, asOfInt, withPct || asOfOverride == "")
 	if err != nil {
 		return nil, "", err
 	}
@@ -272,7 +288,7 @@ func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, 
 		}
 		out = append(out, row)
 	}
-	if asOfOverride == "" && len(out) > 0 {
+	if asOfOverride == "" && !prep && len(out) > 0 {
 		_ = s.saveScreenerSnapshot(ctx, asOf, out, dataVersion)
 	}
 	return out, asOf, nil

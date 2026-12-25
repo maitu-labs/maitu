@@ -96,6 +96,7 @@ type Runner struct {
 	finBlockMu    sync.Mutex
 	finBlockUntil time.Time
 	finBlockWhy   string
+	finSlot       chan struct{} // 下载财报文件的互斥名额，见 finSem
 
 	// 首次回填这一轮（目标日 stockRoundDay）里已经问过数据源的证券，见 syncStocksWith。
 	stockRoundMu    sync.Mutex

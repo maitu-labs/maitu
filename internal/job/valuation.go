@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -222,14 +223,27 @@ func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts)
 // syncFinFiles 下载哈希变了的报告期文件。返回财报是否齐全：每个报告期本地都有某个版本（更新失败的沿用旧版本；
 // 清单暂时不可用时沿用本地财报）。清单不可用、本地也没有任何财报时报错。
 func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSource, res *valuationResult) (bool, error) {
+	// 同一时刻只有一处在下财报文件：选股预备取日线时就在后台先下（PrefetchFinFiles），轮到要用时等它，不各下一遍。
+	select {
+	case r.finSem() <- struct{}{}:
+		defer func() { <-r.finSem() }()
+	case <-ctx.Done():
+		return false, nil
+	}
+	// 后台预取不属于当前任务：不动任务的进度，日志也不写进任务记录。
+	update, logf := r.update, r.logf
+	if quiet, _ := ctx.Value(finQuietKey{}).(bool); quiet {
+		update = func(func(*Status)) {}
+		logf = func(format string, args ...any) { log.Printf("财报文件预取："+format, args...) }
+	}
 	if until, why := r.finBlocked(); r.now().Before(until) {
 		// 不知道清单就不知道财报齐不齐：按“不齐”返回，只续算已有估值的股票，不做首次计算。
 		res.filesFailed++
 		res.finCooling = true
-		r.logf("财报文件服务器之前%s，%s 之前不再请求", why, until.In(ds.Shanghai).Format("15:04"))
+		logf("财报文件服务器之前%s，%s 之前不再请求", why, until.In(ds.Shanghai).Format("15:04"))
 		return false, nil
 	}
-	r.update(func(s *Status) { s.Current = "财报文件清单" })
+	update(func(s *Status) { s.Current = "财报文件清单" })
 	files, err := src.FinFiles(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -240,7 +254,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 			until := r.blockFin(why)
 			res.filesFailed++
 			res.finRefused = true
-			r.logf("✗ 财报文件清单：服务器%s，%s 之前不再请求", why, until.In(ds.Shanghai).Format("15:04"))
+			logf("✗ 财报文件清单：服务器%s，%s 之前不再请求", why, until.In(ds.Shanghai).Format("15:04"))
 			return false, nil
 		}
 		// 清单暂时取不到：本地财报曾经下齐过才沿用（之后只会多出新的报告期）。没下齐过的（首次回填中途）
@@ -248,7 +262,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		codes, _, serr := r.store.FinReportStats(saveCtx)
 		complete, _ := r.store.Setting(saveCtx, settingFinFilesComplete)
 		if serr == nil && codes > 0 {
-			r.logf("✗ 财报文件清单不可用，沿用本地财报：%v", err)
+			logf("✗ 财报文件清单不可用，沿用本地财报：%v", err)
 			res.filesFailed++
 			return complete != "", nil
 		}
@@ -272,10 +286,10 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	if len(todo) == 0 {
 		return true, r.noteFinFilesComplete(saveCtx)
 	}
-	r.logf("个股估值：财报文件 %d 个需要下载（%s 至 %s）", len(todo), todo[0].Period, todo[len(todo)-1].Period)
+	logf("个股估值：财报文件 %d 个需要下载（%s 至 %s）", len(todo), todo[0].Period, todo[len(todo)-1].Period)
 	// 进度按全部报告期算：首次回填分片执行，每片从头数的话数字会倒退。剩余时间仍按这次要下载的估。
-	r.update(func(s *Status) { s.Total, s.Done, s.planned, s.processed = total, total-len(todo), len(todo), 0 })
-	defer r.update(func(s *Status) { s.planned, s.processed = 0, 0 })
+	update(func(s *Status) { s.Total, s.Done, s.planned, s.processed = total, total-len(todo), len(todo), 0 })
+	defer update(func(s *Status) { s.planned, s.processed = 0, 0 })
 	// 下载与解析并行，入库仍然一个一个来（写库本来就串行）。下好的结果一定交到下面的循环里：
 	// 分片到时、让路时别的文件正在入库，这个结果只是在排队，丢掉的话下一片要整个重下。
 	type fetched struct {
@@ -289,7 +303,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	for range min(finFileConc, len(todo)) {
 		wg.Go(func() {
 			for f := range jobs {
-				r.update(func(s *Status) { s.Current = finFileCurrent + f.Period })
+				update(func(s *Status) { s.Current = finFileCurrent + f.Period })
 				reports, err := src.FinReports(fetchCtx, f)
 				if err == nil && len(reports) == 0 {
 					err = errors.New("文件里没有任何股票")
@@ -328,14 +342,14 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 				stop()
 				res.filesFailed++
 				res.finRefused = true
-				r.logf("✗ 财报 %s：服务器%s，已停掉其余下载，%s 之前不再请求", f.Period, why, until.In(ds.Shanghai).Format("15:04"))
+				logf("✗ 财报 %s：服务器%s，已停掉其余下载，%s 之前不再请求", f.Period, why, until.In(ds.Shanghai).Format("15:04"))
 				continue
 			}
 			res.filesFailed++
 			if known[f.Name].Hash == "" {
 				missing++ // 这个报告期本地还没有任何版本
 			}
-			r.logf("✗ 财报 %s：%v", f.Period, got.err)
+			logf("✗ 财报 %s：%v", f.Period, got.err)
 			continue
 		}
 		stored := f
@@ -344,7 +358,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 			return false, err
 		}
 		res.files++
-		r.update(func(s *Status) { s.Done, s.processed = s.Done+1, s.processed+1 })
+		update(func(s *Status) { s.Done, s.processed = s.Done+1, s.processed+1 })
 	}
 	if ctx.Err() != nil || blocked {
 		return false, nil
@@ -353,6 +367,34 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		return false, nil
 	}
 	return true, r.noteFinFilesComplete(saveCtx)
+}
+
+type finQuietKey struct{}
+
+// finSem 是下载财报文件的互斥名额（容量 1 的通道：等的时候可以被 ctx 打断）。
+func (r *Runner) finSem() chan struct{} {
+	r.finBlockMu.Lock()
+	defer r.finBlockMu.Unlock()
+	if r.finSlot == nil {
+		r.finSlot = make(chan struct{}, 1)
+	}
+	return r.finSlot
+}
+
+// PrefetchFinFiles 在后台把个股估值要用的财报文件先下好：它走 HTTP，不占通达信的行情连接，也不占任务槽。
+// 首次初始化的选股预备阶段调用。失败只记日志：之后要用的地方自己还会走一遍同样的下载（已下好的跳过）。
+func (r *Runner) PrefetchFinFiles(ctx context.Context) {
+	ctx = r.withRuntime(ctx)
+	src := r.valuationSource(ctx)
+	if src == nil {
+		return
+	}
+	var res valuationResult
+	if _, err := r.syncFinFiles(context.WithValue(ctx, finQuietKey{}, true), context.WithoutCancel(ctx), src, &res); err != nil {
+		log.Printf("财报文件预取：%v", err)
+	} else if res.files > 0 || res.filesFailed > 0 {
+		log.Printf("财报文件预取：下好 %d 个，失败 %d 个", res.files, res.filesFailed)
+	}
 }
 
 // settingFinFilesComplete：清单里每个报告期本地都有某个版本时记下时间。之后清单暂时取不到时，据此判断本地财报

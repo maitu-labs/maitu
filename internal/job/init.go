@@ -90,7 +90,8 @@ var initPhaseDefs = []InitPhase{
 	{Key: "names", Label: "证券清单与名称", Unlocks: "证券名称、搜索", Estimate: "约 1 分钟"},
 	{Key: "watchlist", Label: "自选、持仓与核心 ETF", Unlocks: "看盘、首页“我的”", Estimate: "1–2 分钟"},
 	{Key: "indices", Label: "指数日线", Unlocks: "指数走势、风格罗盘、全球市场", Estimate: "约 1 分钟"},
-	{Key: "stocks", Label: "全市场日线", Unlocks: "选股、市场广度、因子", Estimate: "几十分钟到几小时，看网络快慢（后台进行）"},
+	{Key: "prep", Label: "选股预备（最近一年多的日线）", Unlocks: "选股先用近期数据：涨跌、均线、成交额、当天市值与估值", Estimate: "约 25–35 分钟（后台进行）"},
+	{Key: "stocks", Label: "全市场日线", Unlocks: "选股的完整历史、市场广度、因子", Estimate: "几十分钟到几小时，看网络快慢（后台进行）"},
 	{Key: "valuation", Label: "个股估值", Unlocks: "选股市值与 PE/PB、价值因子、预设回测", Estimate: "约 1–1.5 小时（后台进行）"},
 	{Key: "fundamentals", Label: "财报与分红（东财）", Unlocks: "重点股票最近几期财报、确认的现金分红", Estimate: "约 10–30 分钟（后台进行）"},
 	{Key: "derived", Label: "广度与因子快照", Unlocks: "温度第四维、选股方案", Estimate: "几分钟"},
@@ -125,8 +126,10 @@ type Initializer struct {
 	valuing  string        // 最近一次的估值进度（valuationProgress）：两片之间沿用
 	slice    time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
 	control  int           // 每次开始、暂停、继续加 1：正在收尾的旧阶段据此知道之后又有过操作，不覆盖它
-	wake     chan struct{}
-	yield    chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
+	// 财报文件后台预取（选股预备取日线时顺便下，见 startFinPrefetch）：正在下时 prefetchStop 不为 nil。
+	prefetchStop context.CancelFunc
+	wake         chan struct{}
+	yield        chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
 
 	// boards 在后台单独同步行业分类（不占任务槽）；只在状态里多列一行进度，不参与阶段推进。nil 表示没有启用。
 	boards *TDXBoardSyncer
@@ -152,7 +155,7 @@ func NewInitializer(r *Runner) *Initializer {
 // 让一键修复等短任务在两片之间的间隔里拿到任务槽。当前不是全市场分片时返回 false。
 func (in *Initializer) YieldSlot() bool {
 	cur := in.runner.Current()
-	if cur == nil || cur.State != "running" || (cur.Kind != "init-stocks" && cur.Kind != "init-valuation") {
+	if cur == nil || cur.State != "running" || (cur.Kind != "init-stocks" && cur.Kind != "init-valuation" && cur.Kind != "init-prep") {
 		return false
 	}
 	select {
@@ -207,6 +210,16 @@ func (in *Initializer) load(ctx context.Context) {
 					old.State = PhasePending
 				}
 				saved.Phases[i] = old
+			}
+		}
+		// 升级前的版本没有“选股预备”：全市场日线已经开始或做完的，这一步没有意义，直接记成跳过。
+		if _, had := byKey["prep"]; !had {
+			if stocks, ok := byKey["stocks"]; ok && (stocks.State != PhasePending || stocks.StartedAt != "") {
+				for i := range saved.Phases {
+					if saved.Phases[i].Key == "prep" {
+						saved.Phases[i].State, saved.Phases[i].Detail = PhaseSkipped, "全市场日线已经在取，不需要预备"
+					}
+				}
 			}
 		}
 		in.status = saved
@@ -309,10 +322,21 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 				st.Phases[i].Detail = now
 			}
 		}
-		if st.Phases[i].Key != "stocks" || (st.Phases[i].State != PhaseRunning && st.Phases[i].State != PhasePending && st.Phases[i].State != PhasePartial) {
+		if st.Phases[i].State != PhaseRunning && st.Phases[i].State != PhasePending && st.Phases[i].State != PhasePartial {
 			continue
 		}
-		st.Phases[i].Done, st.Phases[i].Total, st.EtaSec = in.stockProgress(ctx)
+		switch st.Phases[i].Key {
+		case "prep": // 选股预备正在跑时带上它的进度与剩余时间
+			if cur := in.runner.Current(); cur != nil && cur.State == "running" && cur.Kind == "init-prep" && cur.planned > 0 {
+				st.Phases[i].Done, st.Phases[i].Total, st.EtaSec = cur.Done, cur.Total, cur.EtaSec
+			}
+		case "stocks":
+			if done, total, eta := in.stockProgress(ctx); st.Phases[i].State != PhasePending || st.EtaSec == 0 {
+				st.Phases[i].Done, st.Phases[i].Total, st.EtaSec = done, total, eta
+			} else {
+				st.Phases[i].Done, st.Phases[i].Total = done, total // 预备还在跑：剩余时间是预备的
+			}
+		}
 	}
 	if in.boards != nil {
 		// 排在“全市场日线”之前：它几分钟就好，全市场日线要几十分钟到几小时。
@@ -396,6 +420,9 @@ func (in *Initializer) Pause(ctx context.Context) InitStatus {
 		in.control++
 		in.save(ctx)
 	}
+	if in.prefetchStop != nil {
+		in.prefetchStop() // 暂停时后台的财报预取也停
+	}
 	in.mu.Unlock()
 	// step 在持有 in.mu 时占任务槽：到这里，要么它看到了“已暂停”没有启动，要么任务已经登记、下面取消得到。
 	if job := in.runner.Current(); job != nil && job.State == "running" && strings.HasPrefix(job.Kind, "init-") {
@@ -423,6 +450,7 @@ func (in *Initializer) Run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		delay := in.step(ctx)
+		in.dropScreenerPrepIfDone(ctx)
 		if delay > 0 {
 			timer := time.NewTimer(delay)
 			select {
@@ -516,7 +544,7 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	key := in.status.Phases[idx].Key
 	in.mu.Unlock()
 
-	sliced := key == "stocks" || key == "valuation"
+	sliced := key == "stocks" || key == "valuation" || key == "prep"
 	if sliced && in.scheduleDue(ctx) {
 		if cur := in.runner.Current(); cur != nil && cur.State == "running" {
 			in.setWaiting("其他后台任务正在运行，结束后自动继续")
@@ -559,6 +587,9 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	in.current, in.waiting = key, ""
 	control := in.control
 	in.save(ctx)
+	if key == "prep" {
+		in.startFinPrefetch()
+	}
 	in.mu.Unlock()
 
 	res := in.run(jobCtx, key)
@@ -619,6 +650,39 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	return 0
 }
 
+// startFinPrefetch 在选股预备开始时，后台先下个股估值要用的财报文件（约 55 个，走 HTTP，不占任务槽）：
+// 预备的日线取完时财报多半已经在本地，可以马上算当天的市值与估值。每片开始都会走到这里，正在下就不再启动；
+// 已经下齐时它只取一次清单就结束。调用方持有 in.mu。
+func (in *Initializer) startFinPrefetch() {
+	if in.prefetchStop != nil {
+		return
+	}
+	ctx, stop := context.WithCancel(in.runner.life.Context())
+	in.prefetchStop = stop
+	if !in.runner.life.Go(func(context.Context) {
+		in.runner.PrefetchFinFiles(ctx)
+		stop()
+		in.mu.Lock()
+		in.prefetchStop = nil
+		in.mu.Unlock()
+	}) {
+		stop()
+		in.prefetchStop = nil
+	}
+}
+
+// dropScreenerPrepIfDone：正式的全市场日线和个股估值都有了结果（或初始化已经结束）就删掉选股预备的临时表，
+// 选股切回正式数据。调用方不持有 in.mu。
+func (in *Initializer) dropScreenerPrepIfDone(ctx context.Context) {
+	in.mu.Lock()
+	in.load(ctx)
+	done := in.status.State == InitDone || (in.phaseSettled("stocks") && in.phaseSettled("valuation"))
+	in.mu.Unlock()
+	if done {
+		in.runner.dropScreenerPrep(ctx)
+	}
+}
+
 func (in *Initializer) setWaiting(reason string) {
 	in.mu.Lock()
 	in.waiting = reason
@@ -668,6 +732,18 @@ func (in *Initializer) runPhase(ctx context.Context, key string) phaseResult {
 		return r.initWatchlist(ctx)
 	case "indices":
 		return r.initIndices(ctx)
+	case "prep":
+		in.mu.Lock()
+		slice := in.slice
+		in.mu.Unlock()
+		if slice <= 0 {
+			slice = initStockSlice
+		}
+		select {
+		case <-in.yield:
+		default:
+		}
+		return r.initScreenerPrep(ctx, slice, in.yield)
 	case "stocks":
 		in.mu.Lock()
 		slice := in.slice
