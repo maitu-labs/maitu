@@ -252,7 +252,7 @@ type PresetBacktest struct {
 // PresetBacktestVersion 是预设回测摘要的口径版本；低于它的缓存视为没算过。
 // v2 加 Picked、Universe；v3 加 Spec、Eligible，并按多因子回测页同一规则判断样本是否足够
 // （v2 缓存多是估值、财报历史回填前算出的空仓结果，升版本后立即重算）。
-// v4 按清理后的沪深 300 交易日历重算，避免把休市日当成调仓成交日。
+// v4 纳入北交所涨跌停成交限制，按清理后的沪深 300 交易日历重算，避免在休市日调仓。
 const PresetBacktestVersion = 4
 
 // Usable 判断摘要能否作为方案战绩展示；不能时给出白话原因。

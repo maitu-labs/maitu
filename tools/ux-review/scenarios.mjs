@@ -186,19 +186,15 @@ const V4_SCENARIOS = [
     dims: ['A', 'B', 'C', 'E'],
     title: '判断首页的仓位建议该不该信',
     phase: 'any',
-    pass: '不离开首页就能看到回测与上线战绩，以及和基线的对比；徽章把回测数字写成“回测超额 …”，和“上线 n/30”分开（v6 6.4 节）',
+    pass: '不离开首页就能看到一句结论加理由（和策略库里这条策略的卡片一字不差），点开能看到回测、最大回撤和上线样本的逐条判断',
     async run(h) {
       await h.goto('#/today')
       const block = await h.find(POSITION, { timeout: 10000 })
       if (!block) return h.note('首页找不到仓位建议')
       await h.shot('position', { locator: block })
-      const chip = block.locator('[data-ux-block="track-record"]').first()
-      const chipText = (await chip.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      const verdict = (await block.locator('.advice-verdict').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
       const nearby = await block.innerText().catch(() => '')
-      if (chipText) h.note(`战绩徽章「${chipText}」：${BADGE_NOTE[badgeWording(chipText)]}`)
-      else h.note(`战绩徽章：${TRACK_RECORD.test(nearby) ? '没有 data-ux-block=track-record，仓位区块里有战绩相关文字' : '仓位区块旁没有战绩与基线对比'}`)
-      const tip = chipText ? ((await chip.getAttribute('title').catch(() => '')) || '') : ''
-      if (tip) h.note(`徽章悬停：${tip.replace(/\s+/g, ' ').slice(0, 120)}`)
+      h.note(verdict ? `依据「${verdict}」` : '仓位区块里没有依据一句话')
       h.note(`仓位区块文字：${nearby.replace(/\s+/g, ' ').slice(0, 160)}`)
     },
   },
