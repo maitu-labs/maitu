@@ -8,6 +8,8 @@ export type USSecurityStatus = {
   today: USSessionToday
   /** 下一个休市日或提前收盘日（普通周末不算）。 */
   nextSpecialDay?: USSessionToday
+  /** 今天不开市时：下一个开市日。 */
+  nextOpenDay?: USSessionToday
   source?: string; security?: USSecurityInfo; watched?: boolean; quote?: USQuote; quoteError?: string; pollHintSec?: number; badge?: USBadge
   /** 插件自己的数据授权说明、最近一次同步的问题、插件规则与宿主不一致之处（页面“数据”一栏显示）。 */
   dataLicense?: string; syncError?: string; metaDiffs?: string[]
@@ -21,7 +23,7 @@ export type USQuote = {
 }
 export type USBadge = { kind: 'license' | 'delayed'; text: string; title: string }
 /** GET /api/us/status：installed=false 时前端隐藏全部美股入口。 */
-export type USStatus = { installed: boolean; source?: string; dataLicense?: string; lastSync?: string; syncError?: string; metaDiffs?: string[]; today?: USSessionToday; nextSpecialDay?: USSessionToday }
+export type USStatus = { installed: boolean; source?: string; dataLicense?: string; lastSync?: string; syncError?: string; metaDiffs?: string[]; today?: USSessionToday; nextSpecialDay?: USSessionToday; nextOpenDay?: USSessionToday }
 /** 美股日 K：日期为美东当地日期，价格按拆股前复权。 */
 export type USDaily = { code: string; dates: string[]; open: number[]; high: number[]; low: number[]; close: number[]; volume: number[]; adjusted: string; splits?: { date: string; ratio: number; estimated?: boolean }[]; note?: string }
 export type USIntradayBar = { t: number; o: number; h: number; l: number; c: number; v: number }

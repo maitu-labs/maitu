@@ -239,6 +239,10 @@
     /* 结论单独占一行：和时段、时刻、按钮挤在一行时只剩几个字宽 */
     .today-brief-row { flex-wrap: wrap; }
     .today-brief-head { flex-basis: 100%; order: 1; }
-    .myday-kpis .v { font-size: 13px; }
+    /* 三格各只有一百来像素宽：盈亏百分比另起一行，建议仓位放不下就折行，都不截断。 */
+    .myday-kpis > div { padding-inline: 8px; }
+    .myday-kpis .v { overflow: visible; font-size: 13px; }
+    .myday-kpis .v .pct { display: block; }
+    .myday-kpis .v .block { white-space: normal; }
   }
 }

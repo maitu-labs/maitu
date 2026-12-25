@@ -4,6 +4,8 @@
 import type { SecurityReadbar } from '../../../api'
 import { CitedText } from '../../../ui/AIInsight'
 import { factMap } from '../../../ui/aiInsightModel'
+import { NoBeijingDaily } from '../../../ui/NoBeijingDaily'
+import { isBeijingShare } from '../../../dailySource'
 import { readbarAsOfText, recentRows, scoreChips } from '../readbarModel'
 import { RiskMapCard, useReadbar } from '../RiskMapCard'
 
@@ -12,6 +14,7 @@ export function ReadbarView({ data, error }: { data: SecurityReadbar | null; err
   if (error && !data) return <div className="wpad muted">K 线读盘暂时读不到，稍后再试。</div>
   if (!data) return <div className="wpad muted">正在读最近一根已收盘的日 K…</div>
   if (!data.reading || data.lines.length === 0) {
+    if (data.kind === 'stock' && isBeijingShare(data.code)) return <div className="wpad muted">K 线读盘暂缺：<NoBeijingDaily />。</div>
     return <div className="wpad muted">本地还没有这只证券的日线（或只有收盘价），K 线读盘暂缺；打开日 K 会自动向行情源补齐。</div>
   }
   const facts = factMap(data.facts)

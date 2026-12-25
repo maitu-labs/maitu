@@ -48,7 +48,7 @@ func (s *Server) marketCloudKline(w http.ResponseWriter, r *http.Request) {
 	for i, b := range bars {
 		dates[i], closes[i] = b.Date, b.Close
 	}
-	needsRefresh := s.runner != nil && s.runner.HasStockSource() && (n == 0 || dates[n-1] < ds.LatestFinalDate(s.now()))
+	needsRefresh := s.runner.CanFetchBars(code, store.SecStock) && (n == 0 || dates[n-1] < ds.LatestFinalDate(s.now()))
 	out := map[string]any{
 		"code": code, "name": name, "needsRefresh": needsRefresh, "source": "本地日线库（不复权）",
 		"dates": dates, "close": closes,

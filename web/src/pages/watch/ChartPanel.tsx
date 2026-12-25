@@ -12,6 +12,8 @@ import { DayMinuteCard } from '../../charts/DayMinuteCard'
 import { INDEX_AMOUNT_VOLUME } from '../../charts/dayMinuteModel'
 import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
+import { NoBeijingDaily } from '../../ui/NoBeijingDaily'
+import { isBeijingShare } from '../../dailySource'
 import { beijingDate } from '../../tdxView'
 import { mergeTail, recoverTail } from '../../kline/recoverTail'
 import { useBarFeed, useMinuteFeed } from './feeds'
@@ -313,6 +315,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical, period === '1d' ? benchmark : undefined)
   }, [data, mode, live, period, fills, news, situations, tradeFocus, technical, benchmark, chartTheme, levels])
+  if (!kline && isBeijingShare(sec.code)) return <Message><NoBeijingDaily /></Message>
   if (!kline) return <Message>本地还没有这只证券的日线（首次打开会自动向行情源补齐）。</Message>
   return (
     <div className="wchart">

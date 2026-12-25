@@ -62,7 +62,7 @@ export function MyDayPanel({ data, error, onRetry, suggested, today }: {
         <div>
           <div className="k">{past ? `持仓 ${past} 盈亏` : '持仓今日盈亏'}</div>
           {holdingsWaiting(all) ? <div className="v v-note" title="集合竞价 9:15 开始后才有今天的报价">等待开盘</div> : h?.available && h.count > 0 && h.dayPnL != null
-            ? <div className={`v ${toneOf(h.dayPnL)}`} title={past ? `今天还没有报价：这是 ${past} 收盘相对它前一天的变动` : '模拟盘持仓按昨收到现价的变动计算'}>{signedMoney(h.dayPnL)}{h.dayPnLPct != null && <span className="xs"> {pctText(h.dayPnLPct)}</span>}</div>
+            ? <div className={`v ${toneOf(h.dayPnL)}`} title={past ? `今天还没有报价：这是 ${past} 收盘相对它前一天的变动` : '模拟盘持仓按昨收到现价的变动计算'}>{signedMoney(h.dayPnL)}{h.dayPnLPct != null && <span className="xs pct"> {pctText(h.dayPnLPct)}</span>}</div>
             : <div className="v v-note" title={h?.note || undefined}>{h ? (h.accounts ? '模拟盘空仓' : '没有模拟盘账户') : ''}</div>}
         </div>
         <div>
