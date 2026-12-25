@@ -33,16 +33,12 @@ archive="$BACKUP_DIR/$kind-$ts.tar.zst"
 [[ ! -e "$archive" ]] || die "同一秒已有备份，未覆盖 $archive"
 command -v sqlite3 >/dev/null || die "需要 sqlite3 才能检查备份"
 stage="$(mktemp -d "$BACKUP_DIR/.staging-$kind-$ts.XXXXXX")"
-restart_needed=0
+restart_image=""
 restart_failed=0
 restart_container() {
-	if [[ $restart_needed == 1 ]]; then
-		log "重新启动容器 $CONTAINER"
-		if ! docker start "$CONTAINER" >/dev/null; then
-			restart_failed=1
-			log "ERROR: 容器重新启动失败，请立即手动检查"
-		fi
-		restart_needed=0
+	if [[ -n "$restart_image" ]]; then
+		start_healthy "$restart_image" || restart_failed=1
+		restart_image=""
 	fi
 }
 cleanup() {
@@ -51,8 +47,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if container_running; then
-	restart_needed=1
+load_health_config
+restart_image="$(running_image)"
+if [[ -n "$restart_image" ]]; then
 	stop_container
 fi
 

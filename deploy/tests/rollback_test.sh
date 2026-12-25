@@ -71,14 +71,21 @@ cp)
 	;;
 image) ;;
 stop)
+	echo stop >>"$s/stops"
 	[[ ! -e "$s/slow_stop" ]] || sleep 3
 	put running false
+	[[ ! -e "$s/stop_fail" ]] || exit 1
 	;;
 start)
 	[[ ! -e "$s/start_fail" ]] || exit 1
 	boot
+	if [[ -e "$s/start_unhealthy" || -e "$SBX/home/data/broken" ]]; then
+		put healthy 0
+		put restarts 3
+	fi
 	;;
 inspect)
+	[[ ! -e "$s/inspect_fail" ]] || exit 1
 	[[ -e "$s/image" ]] || exit 1
 	case "$*" in
 	*State.Status*) echo "status=restarting exit=1 restarts=$(get restarts)" ;;
@@ -103,6 +110,7 @@ exec /bin/mv "$@"
 EOS
 cat >"$sbx/bin/curl" <<'EOS'
 #!/usr/bin/env bash
+echo probe >>"$SBX/state/probes"
 [[ "$(cat "$SBX/state/running")" == true && "$(cat "$SBX/state/healthy")" == 1 ]] &&
 	(($(date +%s) >= $(cat "$SBX/state/healthy_at")))
 EOS
@@ -336,6 +344,71 @@ MT_DETACHED=1 bash "$sbx/home/restore.sh" "$snap" >"$sbx/out.log" 2>&1
 check "切换失败" 1 "$?"
 check "旧目录复位" original "$(cat "$sbx/home/data/marker")"
 expect "切换失败" "$old" 1
+
+# 12. 状态不明时不能复制、停机或替换，部署也不能切换镜像。
+new_case ok
+tar -C "$sbx/home/data" -cf - . | zstd -q -o "$sbx/good.tar.zst"
+touch "$sbx/state/inspect_fail"
+bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+check "inspect 失败拒绝备份" 1 "$?"
+MT_DETACHED=1 bash "$sbx/home/restore.sh" "$sbx/good.tar.zst" >"$sbx/out.log" 2>&1
+check "inspect 失败拒绝恢复" 1 "$?"
+check "inspect 失败未替换" 0 "$(replaced)"
+check "inspect 失败拒绝部署" 1 "$(MT_HEALTH_TIMEOUT=1 deploy "$new")"
+check "inspect 失败未停机" no "$([[ -f "$sbx/state/stops" ]] && echo yes || echo no)"
+check "inspect 失败未归档" 0 "$(find "$sbx/home/backup" -name '*.tar.zst' | wc -l)"
+
+# 13. 两字节假库、长度足够但文件头错误、截断的 DuckDB 都不能参与轮换和恢复。
+for mode in tiny unknown truncated; do
+	new_case ok
+	file="$sbx/home/data/tick.duckdb"
+	case "$mode" in
+	tiny) printf 'xx' >"$file" ;;
+	unknown) truncate -s 0 "$file"; truncate -s 16384 "$file" ;;
+	truncated) printf '12345678DUCK' >"$file" ;;
+	esac
+	tar -C "$sbx/home/data" -cf - . | zstd -q -f -o "$sbx/invalid.tar.zst"
+	bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+	check "$mode 假库拒绝备份" 1 "$?"
+	cp "$sbx/home/data/market.duckdb" "$file"
+	MT_DETACHED=1 bash "$sbx/home/restore.sh" "$sbx/invalid.tar.zst" >"$sbx/out.log" 2>&1
+	check "$mode 假库拒绝恢复" 1 "$?"
+	check "$mode 原目录未替换" 0 "$(replaced)"
+done
+
+# 14. 部署前快照失败必须恢复旧服务，并确认健康。
+for mode in start_fail start_unhealthy ok; do
+	new_case ok
+	rm "$sbx/home/data/tick.duckdb"
+	touch "$sbx/state/$mode"
+	if [[ $mode == ok ]]; then
+		check "备份失败旧服务已恢复" 1 "$(deploy "$new")"
+		expect "备份失败" "$old" 1
+		check "恢复后做了健康检查" yes "$([[ -s "$sbx/state/probes" ]] && echo yes || echo no)"
+	else
+		check "$mode 旧服务未恢复" 2 "$(deploy "$new")"
+		check "$mode 记录恢复失败" 1 "$(grep -c 'service recovery failed' "$sbx/home/deploy/history.log")"
+	fi
+done
+new_case ok
+touch "$sbx/state/stop_fail"
+check "停止命令报错" 1 "$(deploy "$new")"
+expect "停止后报错仍恢复服务" "$old" 1
+
+# 15. 恢复副本启动不健康时，停止副本，复位原目录并验证原服务。
+new_case ok
+touch "$sbx/home/data/broken"
+tar -C "$sbx/home/data" -cf - . | zstd -q -o "$sbx/unhealthy.tar.zst"
+rm "$sbx/home/data/broken"
+echo original >"$sbx/home/data/marker"
+MT_DETACHED=1 bash "$sbx/home/restore.sh" "$sbx/unhealthy.tar.zst" >"$sbx/out.log" 2>&1
+check "副本不健康返回失败" 1 "$?"
+check "副本不健康恢复原件" original "$(cat "$sbx/home/data/marker")"
+expect "原服务健康" "$old" 1
+new_case ok
+touch "$sbx/state/start_unhealthy"
+bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+check "每日备份重启不健康" 1 "$?"
 
 printf 'rollback_test: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

@@ -26,22 +26,31 @@ zstd -q -t "$archive" || die "归档损坏：$archive"
 ts="$(date +%Y%m%d-%H%M%S)"
 staging="$(mktemp -d "$MT_HOME/data.restoring-$ts.XXXXXX")"
 replaced="$MT_HOME/data.replaced-$ts"
-was_running=0
+old_image=""
+moved=0
 switched=0
 cleanup() {
-	local rc=$?
-	if [[ $switched == 0 ]]; then
-		if [[ ! -d "$DATA_DIR" && -d "$replaced" && $moved == 1 ]]; then
-			mv -T "$replaced" "$DATA_DIR" || die "切换失败，原目录仍在 $replaced，请手动复位"
+	local rc=$? active
+	if ((rc != 0)); then
+		# 新目录启动失败：先确认副本已停，不能在状态未知时挪动运行中的数据库。
+		if [[ $switched == 1 && $moved == 1 ]]; then
+			active="$(running_image)" || die "无法安全回退，原目录保留在 $replaced" 2
+			if [[ -n "$active" ]]; then
+				stop_container || die "无法停止恢复副本，原目录保留在 $replaced" 2
+			fi
+			mv -T "$DATA_DIR" "$staging" || die "无法移开恢复副本，原目录保留在 $replaced" 2
 		fi
-		if [[ $was_running == 1 && $start_after == 1 ]]; then
-			docker start "$CONTAINER" >/dev/null || die "原目录已保留，服务重启失败，请立即手动检查"
+		if [[ ! -d "$DATA_DIR" && -d "$replaced" && $moved == 1 ]]; then
+			mv -T "$replaced" "$DATA_DIR" || die "切换失败，原目录仍在 $replaced，请手动复位" 2
+		fi
+		if [[ -n "$old_image" ]] && ! start_healthy "$old_image"; then
+			log "ERROR: 原服务未恢复，请立即检查"
+			rc=2
 		fi
 	fi
 	rm -rf "$staging"
 	exit "$rc"
 }
-moved=0
 trap cleanup EXIT
 
 log "解压到 $staging"
@@ -51,8 +60,9 @@ chown "$APP_UID:$APP_GID" "$staging"
 chmod 750 "$staging"
 
 [[ ! -e "$replaced" ]] || die "已有同名原目录 $replaced，未切换"
-if container_running; then
-	was_running=1
+load_health_config
+old_image="$(running_image)"
+if [[ -n "$old_image" ]]; then
 	stop_container
 fi
 
@@ -63,10 +73,8 @@ if [[ -d "$DATA_DIR" ]]; then
 fi
 mv -T "$staging" "$DATA_DIR"
 switched=1
+if [[ $start_after == 1 && -n "$old_image" ]]; then
+	start_healthy "$old_image"
+fi
 [[ $moved == 0 ]] || log "原数据目录已保留为 $replaced"
 log "已从 $archive 恢复 $DATA_DIR"
-
-if [[ $start_after == 1 && $was_running == 1 ]]; then
-	log "重新启动容器 $CONTAINER"
-	docker start "$CONTAINER" >/dev/null || die "数据已恢复，容器启动失败，请立即手动检查"
-fi

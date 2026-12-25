@@ -65,35 +65,9 @@ if [[ ! -d "$DATA_DIR" ]]; then
 	install -d -m 750 -o "$APP_UID" -g "$APP_GID" "$DATA_DIR"
 fi
 
-port="$(env_get MT_HOST_PORT)"
-port="${port:-8080}"
-health_timeout="${MT_HEALTH_TIMEOUT:-$(env_get MT_HEALTH_TIMEOUT)}"
-health_timeout="${health_timeout:-180}"
-[[ "$health_timeout" =~ ^[1-9][0-9]{0,4}$ ]] || die "MT_HEALTH_TIMEOUT 应为 1–99999 的整数秒，未做任何改动" 64
+load_health_config
 current="$(cat "$STATE_DIR/current" 2>/dev/null || true)"
 previous="$(cat "$STATE_DIR/previous" 2>/dev/null || true)"
-
-# wait_healthy <ref>：等待容器以指定镜像运行且 /healthz 返回 2xx。
-wait_healthy() {
-	local want="$1" deadline image restarts
-	deadline=$((SECONDS + health_timeout))
-	while ((SECONDS < deadline)); do
-		image="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null || true)"
-		if [[ "$image" == "$want" ]]; then
-			if curl -fsS --max-time 5 "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then
-				return 0
-			fi
-			restarts="$(docker inspect -f '{{.RestartCount}}' "$CONTAINER" 2>/dev/null || echo 0)"
-			if ((restarts >= 3)); then
-				log "容器已重启 $restarts 次，判定启动失败"
-				return 1
-			fi
-		fi
-		sleep 3
-	done
-	log "等待 /healthz 超过 ${health_timeout} 秒"
-	return 1
-}
 
 # up_and_check <ref>：切换 .env 的 MT_IMAGE 并启动，返回是否健康。
 up_and_check() {
@@ -103,12 +77,12 @@ up_and_check() {
 		log "compose up 失败"
 		return 1
 	fi
-	if wait_healthy "$1"; then
+	if wait_main_healthy "$1"; then
 		log "健康检查通过：http://127.0.0.1:$port/healthz"
 		return 0
 	fi
 	# 仓库公开、Actions 日志公开：这里只输出容器状态和服务器上的日志路径，完整日志留在服务器（root 600）。
-	log "健康检查失败：$(docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}}' "$CONTAINER" 2>/dev/null || echo '容器不存在')"
+	log "健康检查失败：$(docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}}' "$CONTAINER" 2>/dev/null || echo '无法查询容器状态')"
 	log "容器日志已保存到服务器 $(save_failure_logs "$1")"
 	return 1
 }
@@ -154,12 +128,11 @@ pull_image "$ref" || die "拉取 $ref 失败，未做任何改动"
 
 snapshot=""
 if [[ -n "$current" || -n "$(find "$DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
-	was_running=0
-	container_running && was_running=1
-	stop_container
-	if ! snapshot="$("$MT_HOME/backup.sh" predeploy)"; then
-		if [[ $was_running == 1 ]]; then
-			docker start "$CONTAINER" >/dev/null || true
+	old_image="$(running_image)"
+	if { [[ -n "$old_image" ]] && ! stop_container; } || ! snapshot="$("$MT_HOME/backup.sh" predeploy)"; then
+		if [[ -n "$old_image" ]] && ! start_healthy "$old_image"; then
+			record "$ref" "aborted: predeploy backup failed, service recovery failed"
+			die "部署前备份失败，旧服务未恢复，请立即检查容器及健康检查日志" 2
 		fi
 		record "$ref" "aborted: predeploy backup failed"
 		die "部署前备份失败，已放弃本次部署"
@@ -199,7 +172,6 @@ fi
 
 if [[ -n "$snapshot" ]]; then
 	log "旧版本也无法启动（新版本可能已迁移表结构），恢复部署前快照 $snapshot"
-	stop_container
 	if "$MT_HOME/restore.sh" "$snapshot" --no-start && up_and_check "$current"; then
 		record "$ref" "failed: rolled back to $current after restoring $snapshot"
 		die "部署失败，已恢复部署前快照并回滚到 $current，请检查数据" 2
