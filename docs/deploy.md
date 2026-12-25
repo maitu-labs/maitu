@@ -193,7 +193,7 @@ done
 - 接口：`GET /api/init` 查看进度，`POST /api/init/start|pause|resume` 开始、暂停、继续。`-schedule=false` 时不自动开始，只响应手动开始（首页与新手向导会给出“开始初始化”按钮）。
 - 初始化进行中，调度器不再启动整段的全市场同步（交给初始化分片），每日同步到点时分片让路。22:00 的最后一次如果撞上不能分片的阶段（例如财报与分红），每分钟再试一次，直到 23:30。
 - 升级：已完成初始化的实例换到加了新阶段的版本后，启动时只补做新阶段（不重跑已完成的），不需要手动触发。
-- 内存：DuckDB 默认按本机内存的 80% 设上限、按本机核数开线程，看不到容器限制；有 cgroup 内存限制时自动把行情库（`market.duckdb`）设为限制的 45%、盘口库（`tick.duckdb`）也是 45%，小于 3GB 的容器（评审、预览）里盘口库只取 10%（超出时落盘），
+- 内存：DuckDB 默认按本机内存的 80% 设上限、按本机核数开线程，看不到容器限制；有 cgroup 内存限制时自动把行情库（`market.duckdb`）设为限制的 45%、盘口库（`tick.duckdb`）也是 45%，小于 3GB 的容器（评审）里盘口库只取 10%（超出时落盘），
   有 CPU 限制（`--cpus`）时线程数跟随限制。也可以用环境变量 `MT_DUCKDB_MEMORY_LIMIT`（如 `2GB`，两个库都用这个值）与 `MT_DUCKDB_THREADS` 指定；启动日志会打印两个库最终的上限与线程数。4GB 的容器实测：全市场因子研究峰值约 1.9GB，同时打开别的页面时最高 2.2GB。普通版在 2GB 的容器里，同样的情况最高约 1.3GB。
 - 首次要多久（只是我们测试机上的数字，快慢取决于网络和机器）：核心指标 1–4 分钟；全市场日线约 7,900 只，2026-12-24 用普通版空库测了两次，全部阶段做完分别用了 1 小时 48 分（零点开始）和 3 小时 34 分（21:42 开始）。慢的那次晚上到通达信的网络慢：日线用了 2 小时 20 分，另一次是 1 小时 23 分；估值阶段下载 55 个财报文件又用了 52 分钟。瓶颈是到通达信服务器的往返延迟，不是 CPU 或内存：境内网络好时只同步日线可以快到 9 分钟（见下一节），延迟高的境外机器曾要 7–10 小时。
 - 中证官网对部分出口 IP 会整段 403（WAF）。长历史按 2 年一段、同一时刻只发一个请求，已拿到的分段先落库、下次续拉；全市场成交额另有东财中证全指日 K 作备用源。沪深300 PE 目前没有可用的免费日频历史备用源，中证官网不可达时首页显示“缺沪深300 市盈率 → 补齐”，不给仓位建议。
@@ -339,14 +339,12 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 
 | Workflow | 触发 | 作用 |
 |---|---|---|
-| `image.yml`（*Image (DuckDB)*） | push main、PR、手动 | 用 `Dockerfile.duckdb` 在 `ubuntu-24.04-arm` / `ubuntu-latest` 上原生构建 `CGO_ENABLED=1` 镜像（运行时 `distroless/cc-debian12:nonroot`），每个架构先冒烟（`/healthz`、启动日志 `分析引擎: duckdb`、`setup-token`、`mt healthcheck`、`mt mcp` 的 `tools/list`），通过后才推送。main 推 `:main` 和 `:sha-<7位>`，同仓库 PR 推 `:pr-<编号>`，fork PR 只构建不推送 |
-| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；手动指定 digest（迁移前的 digest 要在“镜像地址”里选旧地址） | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
-| `preview.yml`（*Preview (test server)*） | 同仓库 PR 打上 / 去掉 `preview` 标签、关闭 PR | 打标签时部署该 PR 头提交的镜像为 `mt-pr-<编号>`，去标签或关闭时销毁；之后的 push 由 `image.yml` 的 preview job 更新 |
+| `image.yml`（*Image (DuckDB)*） | push main、PR、手动 | 用 `Dockerfile.duckdb` 在 `ubuntu-24.04-arm` / `ubuntu-latest` 上原生构建 `CGO_ENABLED=1` 镜像（运行时 `distroless/cc-debian12:nonroot`），每个架构先冒烟（`/healthz`、启动日志 `分析引擎: duckdb`、`setup-token`、`mt healthcheck`、`mt mcp` 的 `tools/list`），通过后才推送。main 推 `:main` 和 `:sha-<7位>`，所有 PR 只构建和冒烟，不推送 |
+| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；在 main 上手动指定 digest（迁移前的 digest 要在“镜像地址”里选旧地址） | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
 
 - 部署脚本、compose 文件、服务器初始化和恢复步骤见 [`deploy/README-deploy.md`](../deploy/README-deploy.md)。`deploy.sh` 部署前先冷备，`/healthz` 180 秒内不通就切回上一个 digest，旧版本也起不来时恢复部署前快照。
-- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`、`preview-up <PR> <ref>`、`preview-down <PR>` 三种严格格式，`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`。
+- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`（兼容旧写法 `<ref>`），`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`。
 - `deploy.sh` 部署成功后会从新镜像的 `/app/deploy` 校验并原子替换服务器上的脚本与 compose 文件（失败只告警，不影响部署），服务器脚本不用再手动更新。
-- PR 预览：同仓库 PR 打上 `preview` 标签后，`preview.yml` / `image.yml` 在测试机上部署 `mt-pr-<编号>`（127.0.0.1 独立端口、空库、`-schedule=false -news=off`、最多 2 个），去掉标签或关闭 PR 时销毁。
 - 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。Variables 只有可选的 `IMAGE_CLEANUP_DELETE`（见 7.2 节），不使用 Environment 审批（无人值守部署）。
 - `:sha-<7位>` 和 `:main` 只属于开发版 DuckDB 镜像；nightly 只推 `:nightly`，不出 DuckDB 版。DuckDB 镜像的数据文件与 CGO=0 镜像互不兼容（见第 3 节）。
 - 部署成功后，`deploy.yml` 把测试机当前和上一个版本标为 `:test-server`、`:test-server-previous`，清理时据此保留。在服务器上手工执行 `deploy.sh` 或 `restore.sh` 不会更新这两个标签。
@@ -356,7 +354,7 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 
 | Workflow | 触发 | 作用 |
 |---|---|---|
-| `image-cleanup.yml`（*Image cleanup*） | PR 关闭、每天、手动 | `:pr-<编号>` 在 PR 关闭时删；`:sha-*` 留最近 20 个；无标签的超过 7 天删（多架构镜像的组成部分除外）；其他标签（两种镜像的正式版、`latest`、`latest-duckdb`、`nightly`、`main`、`test-server*`）永不删 |
+| `image-cleanup.yml`（*Image cleanup*） | 每天、手动 | 清理已关闭 PR 的历史标签；`:sha-*` 留最近 20 个；无标签的超过 7 天删（多架构镜像的组成部分除外）；其他标签（两种镜像的正式版、`latest`、`latest-duckdb`、`nightly`、`main`、`test-server*`）永不删 |
 | `vuln.yml`（*Vulnerabilities*） | PR 改到依赖、push main、每周一、手动 | `govulncheck`（两种引擎）与 `pnpm audit`（high 以上才失败） |
 | `quickstart.yml`（*Quickstart*） | 每个 PR、手动 | 从源码构建镜像，原样执行 README“快速开始”，再用真实浏览器设登录口令、登录。它的检查 `README quickstart` 是合入 `main` 的必需检查。手动运行时勾选 `published` 时直接拉已发布的 `:latest` |
 

@@ -4,8 +4,8 @@ name: Deploy (test server)
 #   - image.yml 在 main 的 push 上成功完成后自动触发（workflow_run），部署它产出的 manifest digest；
 #   - 也可以手动触发（workflow_dispatch），指定 digest（sha256:<64 位十六进制>），用于回滚或重新部署。
 # 连接方式：用专用部署密钥 SSH 到测试机。服务器 authorized_keys 用强制命令把这把密钥限定为只能执行
-# /srv/mt/deploy-wrapper.sh，wrapper 只接受 deploy <ref> / preview-up <PR> <ref> / preview-down <PR> 三种严格格式，
-# <ref> 必须是 ghcr.io/maitu-labs/maitu 或迁移前的旧地址加 @sha256:<digest>（见 deploy/README-deploy.md）。PR 预览见 preview.yml。
+# /srv/mt/deploy-wrapper.sh，wrapper 只接受 deploy <ref>（兼容旧写法 <ref>），
+# <ref> 必须是 ghcr.io/maitu-labs/maitu 或迁移前的旧地址加 @sha256:<digest>（见 deploy/README-deploy.md）。
 # 需要的 Secrets（只写名字，值在仓库 Settings → Secrets and variables → Actions）：
 #   DEPLOY_SSH_KEY  DEPLOY_HOST  DEPLOY_PORT  DEPLOY_USER  DEPLOY_KNOWN_HOSTS
 on:
@@ -42,11 +42,14 @@ jobs:
     name: Deploy to test server
     # workflow_run 只接受本仓库 main 分支 push 触发且成功的 image.yml（fork 的分支也可能叫 main）。
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.path == '.github/workflows/image.yml' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -91,6 +94,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           sparse-checkout: .github/scripts
           persist-credentials: false
 
