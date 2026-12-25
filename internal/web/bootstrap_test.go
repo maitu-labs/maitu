@@ -141,7 +141,7 @@ func TestBootstrapHealthServesRecentCacheAndRefreshes(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil)
 	now := time.Now()
 	srv.now = func() time.Time { return now }
-	key := srv.dataHealthKey(r.Context())
+	key := srv.healthProgress(r.Context()).key
 	marker := dataHealthResponse{GeneratedAt: "2026-12-11T00:00:00Z", Status: "ok", Expected: "缓存标记", Domains: []job.HealthDomain{}}
 	srv.dataHealth.mu.Lock()
 	srv.dataHealth.value, srv.dataHealth.at, srv.dataHealth.key = marker, now.Add(-90*time.Second), key
