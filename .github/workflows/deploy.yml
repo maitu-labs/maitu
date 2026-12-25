@@ -3,7 +3,11 @@ name: Deploy (test server)
 # 把 DuckDB 镜像部署到测试机：
 #   - image.yml 在 main 的 push 上成功完成后自动触发（workflow_run），部署它产出的 manifest digest；
 #   - 也可以手动触发（workflow_dispatch），指定 digest（sha256:<64 位十六进制>），用于回滚或重新部署。
-# 仅 deployment 环境可用主密钥，服务器校验 main 工作流签名。
+# 连接方式：用专用部署密钥 SSH 到测试机。服务器 authorized_keys 用强制命令把这把密钥限定为只能执行
+# /srv/mt/deploy-wrapper.sh，wrapper 只接受 deploy <ref>（兼容旧写法 <ref>），
+# <ref> 必须是 ghcr.io/maitu-labs/maitu 或迁移前的旧地址加 @sha256:<digest>（见 deploy/README-deploy.md）。
+# 需要的 Secrets（只写名字，值在仓库 Settings → Secrets and variables → Actions）：
+#   DEPLOY_SSH_KEY  DEPLOY_HOST  DEPLOY_PORT  DEPLOY_USER  DEPLOY_KNOWN_HOSTS
 on:
   workflow_run:
     workflows: ["Image (DuckDB)"]
@@ -15,6 +19,14 @@ on:
         description: '要部署的镜像 digest（sha256:<64 位十六进制>，从 image.yml 运行摘要或 GHCR 包页面复制）'
         required: true
         type: string
+      image:
+        description: '镜像地址。迁移前构建的 digest 只在旧地址里，回滚到那些版本时选旧地址'
+        required: false
+        type: choice
+        default: 本仓库
+        options:
+          - 本仓库
+          - ghcr.io/mistquay/market-thermometer
 
 permissions:
   contents: read
@@ -30,12 +42,14 @@ jobs:
     name: Deploy to test server
     # workflow_run 只接受本仓库 main 分支 push 触发且成功的 image.yml（fork 的分支也可能叫 main）。
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
-    environment: deployment
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.path == '.github/workflows/image.yml' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -55,6 +69,7 @@ jobs:
         shell: bash
         env:
           INPUT_DIGEST: ${{ inputs.digest }}
+          INPUT_IMAGE: ${{ inputs.image }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
@@ -67,6 +82,10 @@ jobs:
             exit 1
           fi
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          # 镜像包不随仓库转移：迁移前的 digest 只能从旧地址拉取。自动部署时 INPUT_IMAGE 为空，始终用本仓库。
+          if [[ "$INPUT_IMAGE" == ghcr.io/mistquay/market-thermometer ]]; then
+            image="$INPUT_IMAGE"
+          fi
           ref="$image@$digest"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "部署镜像：$ref"
@@ -75,17 +94,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           sparse-checkout: .github/scripts
           persist-credentials: false
 
       - name: Deploy over SSH
         env:
           REF: ${{ steps.ref.outputs.ref }}
-          DEPLOY_SSH_KEY: ${{ secrets.MAIN_DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.MAIN_DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.MAIN_DEPLOY_PORT }}
-          DEPLOY_USER: ${{ secrets.MAIN_DEPLOY_USER }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.MAIN_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: bash .github/scripts/deploy-ssh.sh deploy "$REF"
 
       - name: Summary

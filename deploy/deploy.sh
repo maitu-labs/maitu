@@ -2,9 +2,6 @@
 # 部署指定 digest 的镜像，失败自动回滚；成功后从新镜像同步服务器脚本。
 #
 # 用法：sudo /srv/mt/deploy.sh <registry/owner/repo@sha256:<64 位十六进制>>
-#       sudo /srv/mt/deploy.sh preview-up <PR 编号> <ref>     转交 preview.sh up（PR 预览实例，见 README-deploy.md）
-#       sudo /srv/mt/deploy.sh preview-down <PR 编号>         转交 preview.sh down
-# sudoers 只放行本脚本，所以预览也经由这里进入；参数在这里和 preview.sh 里各校验一次。
 #
 # 流程：
 #   1. 拉取新镜像（有超时，重试一次；仍失败则什么都不改，退出 1）；
@@ -26,24 +23,11 @@ set -euo pipefail
 export LC_ALL=C
 
 readonly REF_RE='^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$'
-readonly PR_RE='^[1-9][0-9]{0,5}$'
 
 usage() {
 	echo "用法：$0 <registry/owner/repo@sha256:<64 位十六进制>>（只接受 digest，不接受 tag）" >&2
-	echo "      $0 preview-up <PR 编号> <ref> | preview-down <PR 编号>" >&2
 	exit 64
 }
-
-case "${1:-}" in
-preview-up)
-	[[ $# -eq 3 && "$2" =~ $PR_RE && "$3" =~ $REF_RE ]] || usage
-	exec "$(dirname "$(readlink -f "$0")")/preview.sh" up "$2" "$3"
-	;;
-preview-down)
-	[[ $# -eq 2 && "$2" =~ $PR_RE ]] || usage
-	exec "$(dirname "$(readlink -f "$0")")/preview.sh" down "$2"
-	;;
-esac
 
 ref="${1:-}"
 if [[ $# -ne 1 || ! "$ref" =~ $REF_RE ]]; then

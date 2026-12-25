@@ -1,14 +1,11 @@
 name: Image cleanup
 
 # 清理镜像包里的旧版本，规则见 .github/scripts/image_cleanup.py 开头：
-#   - 关闭 PR：删 :pr-<编号>；
-#   - 每天一次：补删漏掉的 pr-*，sha-* 留最近 20 个和测试机在用的，无标签的超过 7 天删；
+#   - 每天一次：清理已关闭 PR 的历史标签，sha-* 留最近 20 个和测试机在用的，无标签的超过 7 天删；
 #   - 正式版标签、nightly、main、test-server* 永不删。
 # 默认只列不删。看过几次清单没问题后，把仓库变量 IMAGE_CLEANUP_DELETE 设为 true 才真删；
 # 手动运行时由 delete 选项决定，不看这个变量。
 on:
-  pull_request:
-    types: [closed]
   schedule:
     - cron: '37 19 * * *' # 北京时间 03:37
   workflow_dispatch:
@@ -24,7 +21,7 @@ permissions:
   packages: write
   pull-requests: read
 
-# 不和自己并行；PR 关闭的那次各自排队，被顶掉的由每天那次补上。
+# 不和自己并行。
 concurrency:
   group: image-cleanup
   cancel-in-progress: false
@@ -32,16 +29,12 @@ concurrency:
 jobs:
   cleanup:
     name: Clean up old images
-    # fork 的 PR 没有推过镜像，也拿不到写权限。
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # PR 事件下也用默认分支上的脚本：这个 job 能删镜像，不执行 PR 里改过的版本。
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.repository.default_branch || github.ref }}
           sparse-checkout: .github/scripts
           persist-credentials: false
 
@@ -49,11 +42,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           DELETE: ${{ github.event_name == 'workflow_dispatch' && inputs.delete || github.event_name != 'workflow_dispatch' && vars.IMAGE_CLEANUP_DELETE == 'true' }}
         run: |
           set -euo pipefail
           args=(--repo "$GITHUB_REPOSITORY")
-          if [[ -n "$PR_NUMBER" ]]; then args+=(--pr "$PR_NUMBER"); fi
           if [[ "$DELETE" == true ]]; then args+=(--delete); fi
           python3 .github/scripts/image_cleanup.py "${args[@]}"

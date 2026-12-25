@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# deploy.sh / backup.sh / restore.sh / preview.sh 共用的路径与小工具。由脚本 source，不单独执行。
+# deploy.sh / backup.sh / restore.sh 共用的路径与小工具。由脚本 source，不单独执行。
 # 约定：调用方先设置 MT_HOME（脚本所在目录，测试机上为 /srv/mt）。
 # shellcheck disable=SC2034  # 这里定义的变量由各脚本使用
 
@@ -123,12 +123,11 @@ record() {
 # 服务器脚本自同步（deploy.sh 部署成功后调用）的白名单：<文件名>:<权限>。
 # 与 Dockerfile.duckdb 复制到 /app/deploy 的清单一致，image-smoke.sh 会核对。只同步这些文件，.env、sudoers、authorized_keys、systemd 单元一律不碰。
 readonly SYNC_FILES=(
-	compose.yaml:644 compose.preview.yaml:644 lib.sh:644
-	deploy.sh:755 backup.sh:755 restore.sh:755 preview.sh:755 deploy-wrapper.sh:755
+	compose.yaml:644 lib.sh:644
+	deploy.sh:755 backup.sh:755 restore.sh:755 deploy-wrapper.sh:755
 )
 
 # sync_scripts <ref>：从镜像 <ref>（刚部署成功的 digest）的 /app/deploy 取出服务器脚本，校验后原子替换 $MT_HOME 下的副本。
-#   - 只在主实例部署成功后调用，绝不从预览镜像（未合入的 PR 代码）同步；
 #   - 从全新 docker create 的容器里取文件，不从运行中的容器复制（运行中的 /app 归应用用户所有）；
 #   - 每个文件必须是普通文件（非符号链接）、非空、小于 1 MiB，脚本先过 bash -n，compose 文件先过 compose config；
 #   - 全部通过后才在 $MT_HOME 内（同一文件系统）逐个 rename 替换，属主固定 root:root、权限按白名单，
@@ -197,14 +196,6 @@ sync_scripts_in() {
 			;;
 		compose.yaml)
 			docker compose --project-directory "$MT_HOME" -f "$src" --env-file "$ENV_FILE" config -q >/dev/null 2>&1 || {
-				log "WARN: 镜像里的 $name 未通过 compose config，放弃同步"
-				return 1
-			}
-			;;
-		compose.preview.yaml)
-			env MT_IMAGE="example.invalid/mt@sha256:$(printf '0%.0s' {1..64})" MT_PREVIEW_NAME=mt-pr-0 MT_PREVIEW_PR=0 \
-				MT_HOST_PORT=1 MT_MEM_LIMIT=1g MT_CPUS=1 MT_PREVIEW_DATA=/nonexistent \
-				docker compose -p mt-pr-0 -f "$src" --env-file /dev/null config -q >/dev/null 2>&1 || {
 				log "WARN: 镜像里的 $name 未通过 compose config，放弃同步"
 				return 1
 			}

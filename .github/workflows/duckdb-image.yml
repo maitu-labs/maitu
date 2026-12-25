@@ -1,7 +1,7 @@
 name: DuckDB image (reusable)
 
 # DuckDB 版（CGO_ENABLED=1）多架构镜像的构建、冒烟和发布，由两处调用：
-#   - image.yml：push main、PR、手动，出 :main / :sha-<7 位>，PR 只做冒烟；
+#   - image.yml：main 分支推送 :main 和 :sha-<7 位>，PR 只构建和冒烟；
 #   - build-release.yml：正式发版，出 :vX.Y.Z-duckdb（:latest-duckdb 由它最后统一移动）。
 # 步骤：
 #   - arm64 在 ubuntu-24.04-arm、amd64 在 ubuntu-latest 上原生构建（Dockerfile.duckdb），不交叉编译、不用 QEMU；
@@ -21,7 +21,7 @@ on:
         type: string
         default: ''
       tags:
-        description: '要打的标签，空格分隔，不带镜像地址。留空时 PR 打 pr-<编号>，其他打 sha-<7 位>，main 分支再加 main'
+        description: '要打的标签，空格分隔，不带镜像地址。留空时打 sha-<7 位>，main 分支再加 main'
         required: false
         type: string
         default: ''
@@ -131,7 +131,7 @@ jobs:
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::非法 digest: $DIGEST"; exit 1; }
           mkdir -p "$RUNNER_TEMP/digests"
-          echo "$DIGEST" > "$RUNNER_TEMP/digests/${{ matrix.arch }}"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
 
       - name: Upload digest
         if: inputs.push
@@ -139,22 +139,6 @@ jobs:
         with:
           name: digests-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Export preview for trusted publisher
-        if: >-
-          github.event_name == 'pull_request' && matrix.arch == 'arm64' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          contains(github.event.pull_request.labels.*.name, 'preview')
-        id: preview
-        run: docker save mt-smoke:arm64 -o "$RUNNER_TEMP/preview.tar"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.preview.outcome == 'success'
-        with:
-          name: preview-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-          path: ${{ runner.temp }}/preview.tar
           if-no-files-found: error
           retention-days: 1
 
@@ -201,10 +185,8 @@ jobs:
         id: manifest
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
           TAGS: ${{ inputs.tags }}
           VERSION: ${{ inputs.version }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
@@ -216,12 +198,33 @@ jobs:
           elif [[ -n "$TAGS" ]]; then
             # 发版：只打传进来的标签，不动 :main 和 :sha-*。
             for t in $TAGS; do tags+=("$image:$t"); done
-          elif [[ "$EVENT_NAME" == "pull_request" ]]; then
-            tags+=("$image:pr-$PR_NUMBER")
           else
             tags+=("$image:sha-${HEAD_SHA::7}")
             if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
               tags+=("$image:main")
             fi
           fi
-          bash .github/scripts/publish-index.sh "$image" "${tags[@]}"
+          sources=()
+          cd "$RUNNER_TEMP/digests"
+          for d in *; do
+            sources+=("$image@sha256:$d")
+          done
+          [[ ${#sources[@]} -eq 2 ]] || { echo "::error::需要 2 个架构的 digest，实际 ${#sources[@]} 个"; exit 1; }
+          args=()
+          for t in "${tags[@]}"; do args+=(-t "$t"); done
+          docker buildx imagetools create "${args[@]}" "${sources[@]}"
+          digest="$(docker buildx imagetools inspect "${tags[0]}" --format '{{json .Manifest}}' | jq -r .digest)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::无法解析 manifest digest: $digest"; exit 1; }
+          docker buildx imagetools inspect "$image@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          if [[ -n "$VERSION" ]]; then
+            # 只在发版时查：测试机部署自己会拉镜像，拉不到会报错，不用在这里多一道关卡。
+            bash "$GITHUB_WORKSPACE/.github/scripts/verify-public.sh" "$digest" "${tags[@]}"
+          fi
+          {
+            echo "### 镜像已发布"
+            echo ""
+            echo "- 引用：\`$image@$digest\`"
+            printf -- '- 标签：%s\n' "$(printf '`%s` ' "${tags[@]}")"
+            echo "- 引擎：DuckDB（CGO_ENABLED=1），linux/amd64 + linux/arm64"
+          } >> "$GITHUB_STEP_SUMMARY"

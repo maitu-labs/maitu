@@ -1,42 +1,52 @@
-"""逐个检查预览入口、发布权限和部署签名。"""
+"""部署凭据只在 main 上的部署步骤使用，所有 PR 只构建和冒烟。"""
 from pathlib import Path
+import re
 import unittest
 
-ROOT = Path(__file__).resolve().parents[3]
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
 
 
-def workflow(name):
-    return (ROOT / ".github/workflows" / (name + ".yml")).read_text(encoding="utf-8")
+class DeployPolicyTest(unittest.TestCase):
+    def test_only_main_deploy_can_read_credentials(self):
+        deploy = (WORKFLOWS / "deploy.yml").read_text()
+        self.assertNotIn("pull_request", deploy)
+        job = deploy.split("\n  deploy:\n")[1].split("\n  record:\n")[0]
+        guard = job.split("    if: >-\n")[1].split("    runs-on:")[0]
+        self.assertEqual(" ".join(guard.split()), (
+            "github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || "
+            "(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && "
+            "github.event.workflow_run.conclusion == 'success' && "
+            "github.event.workflow_run.path == '.github/workflows/image.yml' && "
+            "github.event.workflow_run.head_branch == 'main' && "
+            "github.event.workflow_run.head_repository.full_name == github.repository))"
+        ))
+        self.assertIn("ref: ${{ github.sha }}", job)
+        ssh = job.split("      - name: Deploy over SSH\n")[1].split("\n      - ")[0]
+        for key in ("SSH_KEY", "HOST", "PORT", "USER", "KNOWN_HOSTS"):
+            line = "          DEPLOY_%s: ${{ secrets.DEPLOY_%s }}" % (key, key)
+            self.assertIn(line, ssh)
+            deploy = deploy.replace(line, "", 1)
 
+        # 除上述五处，只允许显式读取 GITHUB_TOKEN。也禁用动态索引、整个上下文和继承。
+        for path in WORKFLOWS.iterdir():
+            if path.suffix not in (".yml", ".yaml"):
+                continue
+            with self.subTest(workflow=path.name):
+                source = deploy if path.name == "deploy.yml" else path.read_text()
+                source = re.sub(r"(?m)^\s*#.*$", "", source)
+                source = source.replace("secrets.GITHUB_TOKEN", "")
+                self.assertNotRegex(source, r"(?i)\bsecrets\b\s*:\s*inherit")
+                for expr in re.findall(r"\$\{\{(.*?)\}\}", source, re.S):
+                    self.assertNotRegex(expr, r"(?i)\bsecrets\b")
+                self.assertNotRegex(source, r"(?i)\bsecrets\s*[.\[]|\bDEPLOY_")
 
-class DeployPolicy(unittest.TestCase):
-    def test_pr_has_no_deployment_credentials_or_package_write(self):
-        image = workflow("image")
-        self.assertNotRegex(image, r"secrets\.(MAIN_)?DEPLOY_")
-        self.assertNotIn("secrets.PREVIEW_", image)
-        self.assertIn("if: github.event_name != 'pull_request'", image)
-        self.assertNotIn("packages: write", image.split("  publish:")[0])
-        self.assertIn("push: false", image)
-
-    def test_preview_uses_main_scripts_and_preview_key(self):
-        preview = workflow("preview")
-        self.assertIn("workflow_run:", preview)
-        self.assertIn("pull_request_target:", preview)
-        self.assertIn("unlabeled, closed", preview)
-        self.assertIn("workflow_run.head_repository.full_name == github.repository", preview)
-        self.assertIn("workflow_run.pull_requests[0].number", preview)
-        self.assertIn("workflow_run.head_sha", preview)
-        self.assertIn("environment: preview", preview)
-        self.assertNotRegex(preview, r"secrets\.(MAIN_)?DEPLOY_")
-        self.assertIn("secrets.PREVIEW_SSH_KEY", preview)
-        self.assertEqual(preview.count("uses: actions/checkout@"), 1)
-        self.assertIn("ref: ${{ github.sha }}", preview)
-        self.assertIn("preview-up", preview)
-        self.assertIn("preview-down", preview)
-
-    def test_deploy_requires_main_signature(self):
-        self.assertIn("environment: deployment", workflow("deploy"))
-        self.assertIn("cosign sign", workflow("image"))
-        wrapper = (ROOT / "deploy/deploy-wrapper.sh").read_text(encoding="utf-8")
-        self.assertIn("image.yml@refs/heads/main", wrapper)
-        self.assertLess(wrapper.index("cosign verify"), wrapper.index("exec sudo"))
+    def test_pr_smoke_has_no_write_permission(self):
+        image = (WORKFLOWS / "image.yml").read_text()
+        smoke, publish = image.split("\n  publish:\n")
+        self.assertIn("pull_request:", smoke)
+        self.assertIn("push: false", smoke)
+        self.assertNotIn(": write", smoke)
+        self.assertIn("if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'", publish)
+        self.assertIn("push: true", publish)
+        self.assertNotIn("cosign", image)
