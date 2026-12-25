@@ -15,10 +15,12 @@ services:
       MT_LISTEN: 0.0.0.0:8080
       # 反向代理域名按逗号分隔，IP 字面量会自动允许
       # MT_ALLOWED_HOSTS: research.example.com
+      # 宿主机 Caddy 反代时一并填写这三项，网关地址按 docs/deploy.md 第 2 节查询。
+      # MT_TRUST_PROXY: "true"
+      # MT_TRUSTED_PROXIES: "<容器网络的网关 IP>"
+      # MT_CLIENT_IP_HEADER: X-Real-IP
     volumes:
       # 持久化主库（mt.db）、分析库（market.duckdb）、高频盘口库（tick.duckdb）与日志
       # :latest 是普通版（SQLite），market.duckdb / tick.duckdb 实际是 SQLite 格式，和 DuckDB 版（:latest-duckdb）的数据文件不能直接互换
       # 镜像以 distroless nonroot (65532:65532) 运行；若宿主机挂载目录无写权限可执行: chown -R 65532:65532 ./data
       - ./data:/app/data
-    # 若部署在 Caddy / Nginx 反向代理之后，可取消下方注释启用 -trust-proxy
-    # command: ["serve", "-trust-proxy", "-log", "/app/data/serve.log"]
