@@ -65,11 +65,11 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 		}
 	}
 	var out backtest.MultiFactorResult
-	key := ""
 	err := multiFactorTask(ctx, "多因子回测").Run(ctx, func(ctx context.Context) error {
 		// 轮到之后再取一次键：排队时同一组参数可能已经有人算完；也以这一刻的数据版本为准——
 		// 算的过程中数据又变了的话，算完时键对不上，这份结果不存
-		if key = r.multiFactorResultKey(ctx, spec); key != "" && !fresh {
+		key := r.multiFactorResultKey(ctx, spec)
+		if key != "" && !fresh {
 			if cached, ok := r.mfResults.get(key); ok {
 				out = cached
 				return nil
@@ -82,13 +82,14 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 		src := r.store.MultiFactorSource(spec.From, spec.To)
 		src.SaveScreens(saved)
 		out, err = backtest.RunMultiFactor(ctx, src, spec, cal, bench)
+		// 名额还没放手就存好：排在后面的同参请求轮到时一定看得到
+		if err == nil && key != "" && r.multiFactorResultKey(ctx, spec) == key {
+			r.mfResults.put(key, out)
+		}
 		return err
 	})
 	if err != nil {
 		return backtest.MultiFactorResult{}, err
-	}
-	if key != "" && r.multiFactorResultKey(ctx, spec) == key {
-		r.mfResults.put(key, out)
 	}
 	return out, nil
 }
