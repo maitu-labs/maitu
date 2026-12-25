@@ -18,6 +18,7 @@ import {
   BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudCodeParam, cloudCompactKey, cloudKey, cloudPollMs, cloudQueryKey, deepLinkAction, locateTarget, cloudStatus, indexPctOf, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
   type CloudHit, type KeyState, type SortKey,
 } from './cloudModel'
+import { useCloudReady } from './useCloudReady'
 import './cloud.css'
 
 // v4 P6 云图页（方案 7.1，决策 D1 一级导航）：左栏范围与汇总 + Canvas 三层云图 + 分档图例 + 悬停浮窗。
@@ -79,6 +80,7 @@ export default function CloudPage() {
   const data = cloudQ.data ?? placeholder ?? null
   const error: unknown = cloudQ.error ?? null
   useEffect(() => { setPollMs(cloudPollMs(data)) }, [data])
+  const waited = useCloudReady(cloudQ.data ?? null, cloudQ.refetch)
   const trading = data?.phase === 'trading'
   // 左栏指数涨跌：与首页同一个接口、同一个缓存 key（指数取不到时左栏用成分加权，不报错）。
   const homeQ = useQuery<HomeMarket>(HOME_MARKET_KEY, () => api.homeMarket(), { staleMs: 30_000, intervalMs: trading ? 60_000 : null })
@@ -307,7 +309,7 @@ export default function CloudPage() {
           {error && !data ? (
             <ErrorState error={error} title="云图加载失败" onRetry={() => void cloudQ.refetch()} />
           ) : status?.kind === 'scanning' ? (
-            <div className="cloud-state" role="status"><Spinner label={status.text} /><span>{status.text}</span></div>
+            <div className="cloud-state" role="status"><Spinner label={status.text} /><span>{status.text}{waited && `，${waited}`}</span></div>
           ) : status?.kind === 'fix' ? (
             <InsufficientState title={status.running ? '正在同步行业分类，马上就能画出云图' : '缺行业分类，画不出云图'} missing={status.text} impact="云图、行业热力与按行业选股都要用通达信行业板块成分"
               remedy={status.running ? '不用操作，等它在后台取完' : status.canSync ? '不用等自动重试，可以点“立即同步”' : '这台实例没有启用后台同步，去掉 -schedule=false 后重启'} eta="行业分类取完后本页自动出现"
