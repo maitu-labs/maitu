@@ -91,11 +91,6 @@ type Runner struct {
 	extMu      sync.Mutex
 	extPending map[string][]ds.StockExt
 
-	// 财报文件服务器拒绝或限速后的冷却（见 syncFinFiles）。
-	finBlockMu    sync.Mutex
-	finBlockUntil time.Time
-	finBlockWhy   string
-
 	// 首次回填这一轮（目标日 stockRoundDay）里已经问过数据源的证券，见 syncStocksWith。
 	stockRoundMu    sync.Mutex
 	stockRoundDay   string
