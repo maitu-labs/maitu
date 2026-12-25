@@ -45,7 +45,7 @@ Strategy {
 
 ## 2. 内置目录
 
-内置策略只写在代码里（`internal/strategy/registry/builtin.go`），不入库，用户删不掉也改不坏，按下表的固定顺序排，不打“推荐”标签。
+内置策略只写在代码里（`internal/strategy/registry/builtin.go`），不入库，用户删不掉也改不坏，接口按下表的固定顺序返回。策略库页面给每条写一句结论（可以跟 / 只供参考 / 不建议），规则在 `web/src/strategyVerdict.ts`，只用接口已有的字段算；默认按结论排序，“不建议”的内置策略折叠。
 
 | key | 名称 | kind | 能否复制 | 能否设为首页在用 | 公式 |
 |---|---|---|---|---|---|
