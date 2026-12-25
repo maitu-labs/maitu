@@ -338,7 +338,7 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 	}
 	if in.boards != nil {
 		// 排在“全市场日线”之前：它几分钟就好，全市场日线要几十分钟到几小时。
-		at := slices.IndexFunc(st.Phases, func(p InitPhase) bool { return p.Key == "stocks" })
+		at := slices.IndexFunc(st.Phases, func(p InitPhase) bool { return p.Key == "prep" })
 		st.Phases = slices.Insert(st.Phases, max(at, 0), in.boards.InitPhase(ctx))
 	}
 	return st

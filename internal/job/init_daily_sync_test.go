@@ -37,8 +37,8 @@ func newInitWithScheduler(t *testing.T, clock *time.Time) (in *Initializer, s *S
 		fake.results["stocks"] = append(fake.results["stocks"], phaseResult{state: "done", more: true})
 	}
 	in.Start(t.Context(), "测试")
-	for range 4 {
-		in.step(t.Context()) // core、names、watchlist、indices
+	for range 5 {
+		in.step(t.Context()) // core、names、watchlist、indices、prep
 	}
 	return in, s, pr, func() int {
 		n := 0
