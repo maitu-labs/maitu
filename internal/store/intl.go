@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -233,11 +234,24 @@ func (s *Store) UpsertIntlBars(ctx context.Context, market, symbol, source strin
 
 // IntlBars 读一只证券 [from, to] 的日线（按日期升序）；from / to 为空表示不限。读时同样夹紧高低价。
 func (s *Store) IntlBars(ctx context.Context, market, symbol, from, to string) ([]IntlBar, error) {
+	return s.intlBars(ctx, market, symbol, from, to, false)
+}
+
+// IntlLastTwoBars 只读截至目标交易日的最后两根线，仍按日期升序返回。
+func (s *Store) IntlLastTwoBars(ctx context.Context, market, symbol, to string) ([]IntlBar, error) {
+	return s.intlBars(ctx, market, symbol, "", to, true)
+}
+
+func (s *Store) intlBars(ctx context.Context, market, symbol, from, to string, lastTwo bool) ([]IntlBar, error) {
 	if to == "" {
 		to = "9999-12-31"
 	}
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT d,COALESCE(open,0),COALESCE(high,0),COALESCE(low,0),close,COALESCE(volume,0),COALESCE(amount,0),source
-		FROM intl_bar WHERE market=? AND symbol=? AND d>=? AND d<=? ORDER BY d`, market, symbol, from, to)
+	query := `SELECT d,COALESCE(open,0),COALESCE(high,0),COALESCE(low,0),close,COALESCE(volume,0),COALESCE(amount,0),source
+		FROM intl_bar WHERE market=? AND symbol=? AND d>=? AND d<=? ORDER BY d`
+	if lastTwo {
+		query += " DESC LIMIT 2"
+	}
+	rows, err := s.duckRead.QueryContext(ctx, query, market, symbol, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -257,6 +271,9 @@ func (s *Store) IntlBars(ctx context.Context, market, symbol, from, to string) (
 			b.Low = math.Min(b.Low, math.Min(o, b.Close))
 		}
 		out = append(out, b)
+	}
+	if lastTwo {
+		slices.Reverse(out)
 	}
 	return out, rows.Err()
 }

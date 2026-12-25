@@ -307,59 +307,143 @@ func (c *CryptoSyncer) perpSyncKlines(ctx context.Context, src ds.PerpSource, ve
 	return len(ks), nil
 }
 
-// perpSyncFunding 增量从最后一条结算时间之后开始；缺口过大时按保守窗口分轮推进。
-func (c *CryptoSyncer) perpSyncFunding(ctx context.Context, src ds.PerpSource, venue, sym string, days int) (int, error) {
+// perpHistory 大缺口先恢复最近一段。此后每轮最多补一段历史，资金费率有新结算时先做增量。
+// 游标只在落库成功后推进，空窗口也算扫过，重启后可以续扫。
+func (c *CryptoSyncer) perpHistory(ctx context.Context, venue, sym, kind, period string, days int, last int64, fetchSave func(from, to int64) (int, error)) (int, error) {
 	now := c.now().UnixMilli()
+	step := ds.FlowPeriods[period].Milliseconds()
+	if kind == "funding" {
+		step = time.Hour.Milliseconds() // 最短结算周期
+	} else if venue == "binance" {
+		days = min(days, ds.BinanceStatsDays)
+	}
+	floor := now - int64(days)*24*time.Hour.Milliseconds()
+	window := int64(ds.PerpMaxPages) * 100 * step
+	from, to := max(floor, last+1), now
+	if window <= 0 {
+		return 0, fmt.Errorf("不支持的周期 %s", period)
+	}
+	if now-floor <= window {
+		if from >= to {
+			return 0, nil
+		}
+		return fetchSave(from, to)
+	}
+	key := "crypto.perp.history." + venue + "." + sym + "." + kind + "." + period
+	var scan struct {
+		Start, Before   int64 // 尚未扫描的历史区间 [Start,Before)
+		Recent, RetryAt int64 // 近端已检查到的时刻、历史失败后的重试时刻
+	}
+	ok, err := c.store.LoadJSON(ctx, key, &scan)
+	if err != nil {
+		return 0, err
+	}
+	pending := ok && scan.Before > max(floor, scan.Start) && scan.Before <= now
+	history := pending
+	recent := 0
+	saveCtx := context.WithoutCancel(ctx)
+	// 按上次检查时间判断是否跨过可能的结算点，避免在同一小时内反复查增量。
+	if kind == "funding" && pending && (scan.Recent == 0 || (now-1)/step > (scan.Recent-1)/step) {
+		if scan.Recent > 0 {
+			from = max(from, scan.Recent-step) // 留一个结算周期重叠，容纳延迟发布
+		}
+		switch {
+		case from < now-window:
+			history = false // 长停机后近端本身就超过一窗，先按下方逻辑登记扩大后的缺口。
+		case from < now:
+			recent, err = fetchSave(from, now)
+			if err != nil {
+				return 0, err
+			}
+			scan.Recent = now
+			if err := c.store.SaveJSON(saveCtx, key, scan); err != nil {
+				return recent, err
+			}
+			// 同一轮仍允许补一段，否则每两小时采集一次会永远只取近端。
+			if err := ctx.Err(); err != nil {
+				return recent, err
+			}
+		}
+	}
+	if history {
+		if now < scan.RetryAt {
+			return recent, nil
+		}
+		from, to = max(floor, scan.Start), scan.Before
+	}
+	if from >= to {
+		return 0, nil
+	}
+	start := from
+	from = max(start, to-window)
+	if kind == "funding" && !history && from > start {
+		// 先登记近端之外的缺口。即使行情已提交、进度尚未提交时断电，旧段也不会失踪。
+		if pending {
+			start = min(start, scan.Start)
+		}
+		scan.Start, scan.Before = start, from
+		if err := c.store.SaveJSON(ctx, key, scan); err != nil {
+			return 0, err
+		}
+		pending = true
+	}
+	n, err := fetchSave(from, to)
+	if err != nil {
+		if history && kind == "funding" {
+			scan.RetryAt = now + time.Hour.Milliseconds()
+			err = errors.Join(err, c.store.SaveJSON(saveCtx, key, scan))
+		}
+		return recent, err
+	}
+	if kind == "funding" && !history && pending {
+		scan.Recent = now
+		return n, c.store.SaveJSON(saveCtx, key, scan)
+	}
+	if from > start {
+		scan.Start, scan.Before, scan.RetryAt = start, from, 0
+		err = c.store.SaveJSON(saveCtx, key, scan)
+	} else if ok {
+		err = c.store.SetSetting(saveCtx, key, "")
+	}
+	return recent + n, err
+}
+
+// perpSyncFunding 增量从最后一条结算时间之后开始。
+func (c *CryptoSyncer) perpSyncFunding(ctx context.Context, src ds.PerpSource, venue, sym string, days int) (int, error) {
 	last, err := c.store.LastFundingRateT(ctx, venue, sym)
 	if err != nil {
 		return 0, err
 	}
-	from := now - int64(days)*24*time.Hour.Milliseconds()
-	if last > 0 {
-		from = last + 1
-	}
-	to := now
-	// 20 页 × 100 条 × 1h（最短结算间隔）的保守窗口。
-	if window := int64(ds.PerpMaxPages) * 100 * time.Hour.Milliseconds(); to-from > window {
-		to = from + window
-	}
-	rates, err := src.FundingHistory(ctx, sym, from, to)
-	if err != nil {
-		return 0, err
-	}
-	if err := c.store.SaveFundingRates(context.WithoutCancel(ctx), venue, sym, rates); err != nil {
-		return 0, err
-	}
-	return len(rates), nil
+	return c.perpHistory(ctx, venue, sym, "funding", "", days, last, func(from, to int64) (int, error) {
+		rates, err := src.FundingHistory(ctx, sym, from, to)
+		if err != nil {
+			return 0, err
+		}
+		if err := c.store.SaveFundingRates(context.WithoutCancel(ctx), venue, sym, rates); err != nil {
+			return 0, err
+		}
+		return len(rates), nil
+	})
 }
 
 var perpOIPeriodMS = map[string]int64{"5m": 5 * 60_000, "1H": 3600_000, "1D": 86400_000}
 
 // perpSyncOI 增量从最后一条快照之后开始；窗口按粒度换算，不超过配置天数。
 func (c *CryptoSyncer) perpSyncOI(ctx context.Context, src ds.PerpSource, venue, sym, period string, days int) (int, error) {
-	now := c.now().UnixMilli()
 	last, err := c.store.LastOpenInterestT(ctx, venue, sym, period)
 	if err != nil {
 		return 0, err
 	}
-	from := now - int64(days)*24*time.Hour.Milliseconds()
-	if last > 0 {
-		from = last + 1
-	}
-	to := now
-	if periodMS := perpOIPeriodMS[period]; periodMS > 0 {
-		if window := int64(ds.PerpMaxPages) * 100 * periodMS; to-from > window {
-			to = from + window
+	return c.perpHistory(ctx, venue, sym, "oi", period, days, last, func(from, to int64) (int, error) {
+		obs, err := src.OpenInterestHistory(ctx, sym, period, from, to)
+		if err != nil {
+			return 0, err
 		}
-	}
-	obs, err := src.OpenInterestHistory(ctx, sym, period, from, to)
-	if err != nil {
-		return 0, err
-	}
-	if err := c.store.SaveOpenInterest(context.WithoutCancel(ctx), venue, sym, period, obs); err != nil {
-		return 0, err
-	}
-	return len(obs), nil
+		if err := c.store.SaveOpenInterest(context.WithoutCancel(ctx), venue, sym, period, obs); err != nil {
+			return 0, err
+		}
+		return len(obs), nil
+	})
 }
 
 // perpSyncLSR 增量从最后一条多空比之后开始；粒度与天数复用 oiPeriod/oiDays（受 rubik 窗口校验）。
@@ -369,29 +453,20 @@ func (c *CryptoSyncer) perpSyncLSR(ctx context.Context, src ds.PerpSource, venue
 	if !ok {
 		return 0, nil
 	}
-	now := c.now().UnixMilli()
 	last, err := c.store.LastLongShortT(ctx, venue, sym, period)
 	if err != nil {
 		return 0, err
 	}
-	from := now - int64(days)*24*time.Hour.Milliseconds()
-	if last > 0 {
-		from = last + 1
-	}
-	to := now
-	if periodMS := perpOIPeriodMS[period]; periodMS > 0 {
-		if window := int64(ds.PerpMaxPages) * 100 * periodMS; to-from > window {
-			to = from + window
+	return c.perpHistory(ctx, venue, sym, "lsr", period, days, last, func(from, to int64) (int, error) {
+		pts, err := ls.LongShortRatio(ctx, sym, period, from, to)
+		if err != nil {
+			return 0, err
 		}
-	}
-	pts, err := ls.LongShortRatio(ctx, sym, period, from, to)
-	if err != nil {
-		return 0, err
-	}
-	if err := c.store.SaveLongShort(context.WithoutCancel(ctx), venue, sym, period, pts); err != nil {
-		return 0, err
-	}
-	return len(pts), nil
+		if err := c.store.SaveLongShort(context.WithoutCancel(ctx), venue, sym, period, pts); err != nil {
+			return 0, err
+		}
+		return len(pts), nil
+	})
 }
 
 // FetchPerpRange 按需从永续数据源拉取 [from,to) 并写入 market='perp'（REST 左拖翻页与实时补最新用）。

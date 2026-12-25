@@ -61,6 +61,7 @@ func (s *Server) registerResearchRoutes(api *http.ServeMux) {
 	api.HandleFunc("PUT /api/data/freshness/settings", s.auth(s.saveFreshnessSettings))
 	api.HandleFunc("POST /api/data/freshness/{scope}/sync", s.auth(s.startIndexWarmup))
 	api.HandleFunc("GET /api/data/source-health", s.auth(s.sourceHealth))
+	api.HandleFunc("GET /api/diagnostics", s.auth(s.diagnostics))
 	api.HandleFunc("GET /api/data/health", s.auth(s.dataHealthGet))
 	api.HandleFunc("POST /api/data/health/fix", s.auth(s.dataHealthFix))
 	api.HandleFunc("GET /api/calendar/events", s.auth(s.eventCalendar))
@@ -292,6 +293,7 @@ func (s *Server) registerCryptoRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/pm/sim/accounts", s.auth(s.createPMSimAccount))
 	api.HandleFunc("GET /api/pm/sim/accounts/{id}", s.auth(s.pmSimAccount))
 	api.HandleFunc("PUT /api/pm/sim/accounts/{id}/params", s.auth(s.setPMSimParams))
+	api.HandleFunc("PATCH /api/pm/sim/accounts/{id}/params", s.auth(s.setPMSimParams))
 	api.HandleFunc("DELETE /api/pm/sim/accounts/{id}", s.auth(s.deletePMSimAccount))
 	api.HandleFunc("POST /api/pm/sim/orders", s.auth(s.placePMSimOrder))
 	api.HandleFunc("POST /api/pm/halt", s.auth(s.setPMHalt))
@@ -351,6 +353,7 @@ func (s *Server) registerAdminRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sim/accounts/{id}/bindings/{key}/preview", s.auth(s.previewSimBinding))
 	// v6.1 P2-9：当前运行的版本号、提交号、构建时间与分析引擎（系统菜单底部显示；评审脚本用它确认部署到哪个提交，见 version.go）。
 	api.HandleFunc("GET /api/version", s.auth(s.versionInfo))
+	api.HandleFunc("POST /api/version/check", s.auth(s.checkRelease))
 	// v7-W5：策略库卡片“立即计算”——不等后台队列和数据同步，当场算这一条的回测摘要和体检并落库（见 strategies.go）。
 	api.HandleFunc("POST /api/strategies/{key}/stat", s.auth(s.computeStrategyStatNow))
 

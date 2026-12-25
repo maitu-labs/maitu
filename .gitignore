@@ -3,6 +3,7 @@ config.yaml
 data/
 *.db
 *.db-*
+*.db.before-v*
 *.duckdb
 !/Dockerfile.duckdb
 *.duckdb.*

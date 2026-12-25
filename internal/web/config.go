@@ -146,7 +146,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 //   - polymarket 的 source/series/historyDays/everyMin/proxy 经 applyRuntimePM 热重建，strategy.minEdge/df 经 UpdateParams 热更新；
 //   - 盘口、套利监控与影子策略仅在启动时构建，需检查它们依赖的系列、来源与代理。
 var (
-	configHotReloadKeys = []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket", "news", "ai"}
+	configHotReloadKeys = []string{"httpProxy", "disableUpdateCheck", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket", "news", "ai"}
 	configRestartKeys   = []string{"listen", "allowedHosts", "polymarket.book", "polymarket.arb", "polymarket.strategy.shadow"}
 )
 

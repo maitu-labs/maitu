@@ -85,6 +85,8 @@ type BacktestSummary struct {
 	Benchmark    string   `json:"benchmark,omitempty"`
 	DataTo       string   `json:"dataTo,omitempty"`
 	ComputedAt   string   `json:"computedAt,omitempty"`
+
+	IndexRows map[string]int `json:"indexRows,omitempty"` // 自选基准和标的指数的本地覆盖行数
 }
 
 // Binding 是策略与模拟盘账户的绑定摘要。

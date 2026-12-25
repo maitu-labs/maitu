@@ -228,12 +228,12 @@ const bootstrapHealthStale = 5 * time.Minute
 // 顶栏只能再单独请求一次；顶栏状态点每分钟本来就会刷新，先显示稍旧的结果再更新不影响判断。
 func (s *Server) bootstrapHealth(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
-	key := s.dataHealthKey(r.Context())
+	progress := s.healthProgress(r.Context())
 	s.dataHealth.mu.Lock()
 	value, at, cachedKey := s.dataHealth.value, s.dataHealth.at, s.dataHealth.key
 	s.dataHealth.mu.Unlock()
-	if at.IsZero() || cachedKey != key || now.Before(at) || now.Sub(at) >= bootstrapHealthStale {
-		s.dataHealthGet(w, r)
+	if at.IsZero() || cachedKey != progress.key || now.Before(at) || now.Sub(at) >= bootstrapHealthStale {
+		writeJSON(w, http.StatusOK, s.healthFor(r.Context(), now, progress))
 		return
 	}
 	if now.Sub(at) >= dataHealthTTL {

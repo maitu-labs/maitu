@@ -98,7 +98,7 @@ func (r *Runner) saveStockList(ctx context.Context, list []ds.Stock) error {
 
 // StockListReuse 返回正在沿用的旧证券清单的日期，与最近一次沿用时它已旧了几个交易日；没有沿用时 day 为空。
 // 按交易日算：周一沿用上周五的清单只算 1 天。
-func StockListReuse(ctx context.Context, st *store.Store) (day string, behind int) {
+func (cal HealthCalendar) StockListReuse(ctx context.Context, st *store.Store) (day string, behind int) {
 	reused, err := st.Setting(ctx, settingStockListReused)
 	if err != nil || reused == "" {
 		return "", 0
@@ -113,7 +113,7 @@ func StockListReuse(ctx context.Context, st *store.Store) (day string, behind in
 		return "", 0
 	}
 	day = from.In(ds.Shanghai).Format(time.DateOnly)
-	return day, tradingDaysAfter(day, to.In(ds.Shanghai).Format(time.DateOnly))
+	return day, cal.daysAfter(day, to.In(ds.Shanghai).Format(time.DateOnly))
 }
 
 // cachedStockList 返回最近一次成功的证券清单与它的日期；没有记录过时 day 为空，超过 stockListMaxAge 时 list 为空。
