@@ -79,6 +79,7 @@ type BacktestSummary struct {
 	OOSCAGR      *float64 `json:"oosCagr"`
 	OOSBenchCAGR *float64 `json:"oosBenchCagr"`
 	MaxDD        *float64 `json:"maxDD"`
+	BenchMaxDD   *float64 `json:"benchMaxDD,omitempty"` // 大盘择时使用同次回测的沪深300买入持有线
 	Trades       *int     `json:"trades"`
 	Turnover     *float64 `json:"turnover"` // 年化单边换手（成交额 / 净值）
 	Benchmark    string   `json:"benchmark,omitempty"`

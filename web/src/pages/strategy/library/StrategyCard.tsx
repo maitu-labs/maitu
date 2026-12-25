@@ -57,8 +57,7 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
   const checkPending = pendingCheckText(item)
   const target = targetLabel(item)
   const profile = tradeProfile(bt?.available ? bt : null)
-  // 和结论用同一条规则取：体检和摘要不是同一天的数据就不写基准回撤。
-  const benchDD = item.check?.dataTo && bt?.dataTo && item.check.dataTo !== bt.dataTo ? null : item.check?.backtest?.benchMaxDD
+  const benchDD = bt?.benchMaxDD ?? (item.check?.dataTo && bt?.dataTo && item.check.dataTo !== bt.dataTo ? null : item.check?.backtest?.benchMaxDD)
   const usesThermo = item.kind !== 'thermo' && item.uses?.includes('thermo')
   const href = pageHref('strategy-edit', { key: item.key })
   return (

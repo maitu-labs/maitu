@@ -420,3 +420,41 @@ func TestBuiltinNextClosePendingNote(t *testing.T) {
 		}
 	}
 }
+
+func TestThermoSummaryCacheUpgrade(t *testing.T) {
+	srv, st := newToolServer(t)
+	ctx := t.Context()
+	date, err := st.StrategyDataDate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := srv.strategyStatQueue()
+	q.running = true // 固定在入队后，确认只重算缺基准回撤的有效摘要。
+	for _, tc := range []struct {
+		key, raw string
+		stale    bool
+	}{
+		{"builtin:thermo-layered", `{"available":true,"maxDD":-0.2}`, true},
+		{"builtin:thermo-valuation", `{"available":true,"benchMaxDD":0}`, false},
+		{"builtin:thermo-signal", `{"available":false,"reason":"样本不足"}`, false},
+		{"builtin:dual-ma", `{"available":true}`, false},
+	} {
+		it, _, _, err := srv.findStrategy(ctx, tc.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SaveStrategyBacktestStat(ctx, tc.key, it.env.SpecVersion, date, json.RawMessage(tc.raw), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := srv.attachStrategyStats(ctx, []*resolvedStrategy{it}, true); err != nil {
+			t.Fatal(err)
+		}
+		e := it.env
+		if e.Pending != tc.stale || (e.Backtest == nil) != tc.stale || tc.stale && !strings.Contains(e.PendingNote, "正在重算") {
+			t.Errorf("%s pending=%v note=%q backtest=%+v", tc.key, e.Pending, e.PendingNote, e.Backtest)
+		}
+	}
+	if len(q.pending) != 1 {
+		t.Errorf("排队任务：%v", q.pending)
+	}
+}
