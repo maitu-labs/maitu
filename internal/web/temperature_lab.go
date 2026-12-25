@@ -153,6 +153,11 @@ func (s *Server) temperatureLab(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
+	// 温度实验室拿整段温度历史做滚动训练和检验：参数用到市场广度、长历史又没就绪时不做。
+	if err := job.BreadthHistoryPending(r.Context(), s.store, active); err != nil {
+		writeErr(w, http.StatusConflict, "生效参数用到了市场广度。"+err.Error())
+		return
+	}
 	grid := normalizeTemperatureGrid(req.Grid, active)
 	count := gridSize(grid)
 	if count == 0 || count > 2000 {

@@ -89,12 +89,18 @@ func TestLongHistoryGuardNoNumbersWhilePending(t *testing.T) {
 		{"多因子回测", http.MethodPost, "/api/multifactor/backtest", mf, func(code int, _ string) bool { return code >= 400 }},
 		{"温度计回测（参数用到市场广度）", http.MethodPost, "/api/backtest", `{}`, func(code int, _ string) bool { return code == http.StatusConflict }},
 		{"温度计稳健性", http.MethodPost, "/api/backtest/robust", `{}`, func(code int, _ string) bool { return code >= 400 }},
-		{"模型体检", http.MethodGet, "/api/model/health", "", func(code int, _ string) bool { return code == http.StatusConflict }},
+		{"温度计消融", http.MethodPost, "/api/backtest/ablation", `{}`, func(code int, _ string) bool { return code == http.StatusConflict }},
+		{"温度实验室", http.MethodPost, "/api/backtest/temperature-lab", `{}`, func(code int, _ string) bool { return code == http.StatusConflict }},
 	} {
 		code, body := call(c.method, c.path, c.body)
 		if !c.ok(code, body) || !strings.Contains(body, why) {
 			t.Errorf("%s：没就绪时不该给数，并且要说明“%s”：%d %s", c.name, why, code, truncate(body, 300))
 		}
+	}
+	// 模型体检：这份夹具里没有指数数据，走的是更早的“数据不足”分支；有指数数据时由 LoadDaysHistory 返回 409。
+	// 两种都不给数。
+	if code, body := call(http.MethodGet, "/api/model/health", ""); code != http.StatusConflict && !strings.Contains(body, `"sufficient":false`) {
+		t.Errorf("模型体检：没就绪时不该给数：%d %s", code, truncate(body, 300))
 	}
 	// 二、普通筛选照常，但近 5 年分位这一列一律为空。
 	if v := screenerPct(); v != nil {

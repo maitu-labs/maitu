@@ -202,6 +202,11 @@ func (s *Server) backtestRequest(w http.ResponseWriter, r *http.Request) (p, act
 		}
 	}
 	cfg.Position = p.Position
+	// 参数用到市场广度、长历史又没就绪：温度历史里一天广度都没有，回测、稳健性、消融都不给（见 job.LoadDaysHistory）。
+	if err := job.BreadthHistoryPending(r.Context(), s.store, p); err != nil {
+		writeErr(w, http.StatusConflict, "这套参数用到了市场广度。"+err.Error())
+		return p, active, cfg, false
+	}
 	return p, active, cfg, true
 }
 
