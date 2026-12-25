@@ -324,33 +324,34 @@ func TestInitStocksSliceDeadline(t *testing.T) {
 
 // V3：全市场分片到时只停止拉取，已拉到、还没凑满一批（100 只）的日线照样写入，下一片接着做。
 func TestInitStocksSliceKeepsFetchedBars(t *testing.T) {
-	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
-	_, r, st, _ := newTestInitializer(t, &clock)
-	src := &slowStockSource{fast: map[string]bool{"600001": true, "600002": true}}
-	r.SetStocks([]ds.StockSource{src}, 1)
-	// 假时钟只在抓取第三只证券阻塞后前进，覆盖真实的分片截止分支。
+	// 临时库的连接池也要在虚拟时钟内创建和关闭。
 	synctest.Test(t, func(t *testing.T) {
+		clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+		_, r, st, _ := newTestInitializer(t, &clock)
+		src := &slowStockSource{fast: map[string]bool{"600001": true, "600002": true}}
+		r.SetStocks([]ds.StockSource{src}, 1)
+		// 假时钟只在抓取第三只证券阻塞后前进，覆盖真实的分片截止分支。
 		res := r.initStocks(t.Context(), time.Second, nil)
 		if !res.more || res.state != "done" || !res.progress || !errors.Is(src.blockErr, context.DeadlineExceeded) {
 			t.Fatalf("slice result: %+v, blocked fetch: %v", res, src.blockErr)
 		}
+		stats, err := st.StockStats(t.Context())
+		if err != nil || stats.Stocks != 4 || stats.WithBars != 2 {
+			t.Fatalf("bars fetched before the slice ended must be saved: %+v %v", stats, err)
+		}
+		// 下一片：清单源挂了也不影响，直接沿用本地清单接着回填。
+		src.mu.Lock()
+		src.listDown = true
+		src.fast["600003"], src.fast["600004"] = true, true
+		src.mu.Unlock()
+		res = r.initStocks(t.Context(), time.Minute, nil)
+		if res.state != "done" || res.more {
+			t.Fatalf("second slice with the list source down: %+v", res)
+		}
+		if stats, _ := st.StockStats(t.Context()); stats.WithBars != 4 {
+			t.Fatalf("after second slice: %+v", stats)
+		}
 	})
-	stats, err := st.StockStats(t.Context())
-	if err != nil || stats.Stocks != 4 || stats.WithBars != 2 {
-		t.Fatalf("bars fetched before the slice ended must be saved: %+v %v", stats, err)
-	}
-	// 下一片：清单源挂了也不影响，直接沿用本地清单接着回填。
-	src.mu.Lock()
-	src.listDown = true
-	src.fast["600003"], src.fast["600004"] = true, true
-	src.mu.Unlock()
-	res := r.initStocks(t.Context(), time.Minute, nil)
-	if res.state != "done" || res.more {
-		t.Fatalf("second slice with the list source down: %+v", res)
-	}
-	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 4 {
-		t.Fatalf("after second slice: %+v", stats)
-	}
 }
 
 // 全市场日线覆盖不足时不计算广度（避免几十只股票算出的“全市场广度”写进温度）。
