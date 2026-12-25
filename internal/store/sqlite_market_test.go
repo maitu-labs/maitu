@@ -255,6 +255,11 @@ func TestSQLiteScanMatchesSQL(t *testing.T) {
 				return out
 			}
 			sameRows(t, "除权事件", collect(f.scan.multEvents), collect(f.s.multEventsSQL))
+			if duckDialect() { // DuckDB 正式路径用列表取数，须与窗口查询完全相同
+				if got, want := collect(f.s.multEventsLists), collect(f.s.multEventsSQL); len(want) == 0 || !slices.Equal(got, want) {
+					t.Errorf("列表取的除权事件与窗口查询不同：%d 条，应为 %d 条", len(got), len(want))
+				}
+			}
 
 			if got := must(f.scan.maxDay(ctx, asOf))(t); got != asOf {
 				t.Errorf("最新交易日 = %d，应为 %d", got, asOf)

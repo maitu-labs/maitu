@@ -190,6 +190,12 @@ type MultiFactorData interface {
 	Delistings(ctx context.Context) (map[string]string, error)
 }
 
+// MultiFactorPlanner 由能把多期共用的数据一次备好的数据源实现（store.MultiFactorSource）：回测开始前报上全部决策日。
+// 只是提速，名单外的日子仍可以取，结果与不报名单相同。
+type MultiFactorPlanner interface {
+	Plan(dates []string)
+}
+
 // MultiFactorScreener 由支持选股筛选条件的数据源实现（store.MultiFactorSource）。
 type MultiFactorScreener interface {
 	// ScreenCodes 在决策日 date 的点时截面（只用 date 及以前的数据）上应用筛选条件，返回通过的股票代码。
@@ -549,6 +555,14 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 		if _, ok := data.(MultiFactorScreener); !ok {
 			return MultiFactorResult{}, errors.New("当前数据源不支持选股筛选条件")
 		}
+	}
+	// 内置选股方案不读因子截面，不用备
+	if planner, ok := data.(MultiFactorPlanner); ok && spec.PresetID == "" {
+		planned := make([]string, len(decisions))
+		for k, i := range decisions {
+			planned[k] = days[i]
+		}
+		planner.Plan(planned)
 	}
 	delisted, err := data.Delistings(ctx)
 	if err != nil {
