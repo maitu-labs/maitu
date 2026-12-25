@@ -466,3 +466,119 @@ func TestInitializerCorePendingGatesDailySync(t *testing.T) {
 		}
 	})
 }
+
+// roundStockSource 每只证券都只有到 last 为止的日线；每片最多答复 perSlice 只，之后挂到分片结束。
+type roundStockSource struct {
+	mu       sync.Mutex
+	last     string
+	perSlice int
+	answered int
+	calls    map[string]int
+}
+
+func (*roundStockSource) Name() string { return "test-round-stock" }
+
+func (*roundStockSource) ListStocks(context.Context) ([]ds.Stock, error) {
+	return []ds.Stock{{Code: "600001", Kind: ds.KindStock}, {Code: "600002", Kind: ds.KindStock}, {Code: "600003", Kind: ds.KindStock}, {Code: "600004", Kind: ds.KindStock}}, nil
+}
+
+func (s *roundStockSource) Bars(ctx context.Context, code, _, _ string) ([]ds.StockBar, error) {
+	s.mu.Lock()
+	blocked := s.perSlice > 0 && s.answered >= s.perSlice
+	if !blocked {
+		s.answered++
+		s.calls[code]++
+	}
+	s.mu.Unlock()
+	if blocked {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return []ds.StockBar{{Date: "2026-12-08", Close: 10, Mult: 1}, {Date: s.last, Close: 10.5, Mult: 1}}, nil
+}
+
+func (s *roundStockSource) nextSlice() {
+	s.mu.Lock()
+	s.answered = 0
+	s.mu.Unlock()
+}
+
+func (s *roundStockSource) total() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, c := range s.calls {
+		n += c
+	}
+	return n
+}
+
+// R2-07：周末、节假日新装。日线只到周五，“已到最新”要按最近的开市日判断，不能按自然日把全市场再拉一遍。
+func TestInitStocksWeekendDoesNotRefetch(t *testing.T) {
+	clock := time.Date(2026, 12, 12, 10, 0, 0, 0, ds.Shanghai) // 周六
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &roundStockSource{last: "2026-12-11", calls: map[string]int{}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	if res := r.initStocks(t.Context(), time.Minute, nil); res.state != "done" || res.more {
+		t.Fatalf("第一片：%+v", res)
+	}
+	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 4 || src.total() != 4 {
+		t.Fatalf("第一片后：%+v，请求 %d 次", stats, src.total())
+	}
+	for _, now := range []time.Time{clock, time.Date(2026, 12, 13, 16, 0, 0, 0, ds.Shanghai)} { // 周六上午、周日下午
+		clock = now
+		if res := r.initStocks(t.Context(), time.Minute, nil); res.state != "done" || res.more {
+			t.Fatalf("%s 再跑：%+v", now.Format(time.DateOnly), res)
+		}
+		if src.total() != 4 {
+			t.Fatalf("%s 休市，周五的日线已经齐了，不该再请求：%v", now.Format(time.DateOnly), src.calls)
+		}
+	}
+	if got := r.latestBarDay(t.Context()); got != "2026-12-11" { // 自选同步（syncWatchlist）用的是同一个判断
+		t.Fatalf("周日下午应有的最后一天是 %s，应为周五", got)
+	}
+}
+
+// R2-07：数据源没有目标日的日线（没登记的休市日、整体晚出数）时，一片拉不完全市场也要能收尾：
+// 这一轮问过的下一片不再问，不能每片都从头重拉同一批。
+func TestInitStocksSlicesFinishWhenNoNewBars(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai) // 周四收盘后，数据源只到周三
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &roundStockSource{last: "2026-12-09", perSlice: 2, calls: map[string]int{}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	slice := func() phaseResult {
+		t.Helper()
+		ctx, id, err := r.begin(t.Context(), "init-stocks")
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.nextSlice()
+		res := r.initStocks(ctx, 300*time.Millisecond, nil)
+		r.finish(id, "done", "")
+		return res
+	}
+	var res phaseResult
+	for range 6 {
+		if res = slice(); !res.more {
+			break
+		}
+	}
+	if res.state != "done" || res.more {
+		t.Fatalf("6 片后还没收尾：%+v，请求 %v", res, src.calls)
+	}
+	if stats, _ := st.StockStats(t.Context()); stats.WithBars != 4 {
+		t.Fatalf("收尾时日线不全：%+v", stats)
+	}
+	for code, n := range src.calls {
+		if n != 1 {
+			t.Fatalf("%s 这一轮请求了 %d 次，应为 1 次：%v", code, n, src.calls)
+		}
+	}
+	// 一轮做完后记录清掉：下一轮（例如之后的重试）照常再问一遍。
+	src.mu.Lock()
+	src.perSlice = 0
+	src.mu.Unlock()
+	if res = slice(); res.state != "done" || res.more || src.total() != 8 {
+		t.Fatalf("新的一轮：%+v，请求 %v", res, src.calls)
+	}
+}
