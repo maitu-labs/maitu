@@ -127,11 +127,16 @@ test('第一屏两问：到期不满 30 次写“样本还少，先看回测”�
   assert.deepEqual([few.money.tip, few.hit.tip.slice(0, 3)], ['回测：年化收益差', '上线：'], '每个数字悬停能看到口径')
   assert.match(at(0, { firstDue: '2027-01-08' }).hit.sub, /首批约 2027-01-08 到期/)
 
-  const win = at(30, { hitRate: 0.6, avgExcess: 0.004, verdict: 'win' })
-  assert.deepEqual([win.hit.text, win.money.text, win.money.evidence], ['对了 60%，错了 40%', '平均每次多赚 0.4 个百分点', 'live'])
-  assert.match(win.hit.sub, /缺参与统计的次数/, '接口没给次数就写缺，不拿到期次数去乘')
-  const lose = at(30, { hitRate: null, avgExcess: -0.004, verdict: 'lose' })
-  assert.deepEqual([lose.hit.text, lose.money.text, lose.money.tone], ['算不出', '平均每次少赚 0.4 个百分点', 'warn'])
+  const win = at(37, { hitN: 31, hits: 19, hitRate: 19 / 31, avgExcess: 0.004, verdict: 'win' })
+  assert.deepEqual([win.hit.text, win.money.text, win.money.evidence], ['对 19 次、错 12 次', '平均每次多赚 0.4 个百分点', 'live'])
+  assert.match(win.hit.sub, /37 次到期.*31 次/, '中性信号不计入对错')
+  assert.equal(at(30, { hitN: 30, hits: 0, hitRate: 0 }).hit.text, '对 0 次、错 30 次')
+  assert.equal(at(30, { hitN: 30, hits: 30, hitRate: 1 }).hit.text, '对 30 次、错 0 次')
+  for (const fields of [{}, { hits: 19 }, { hitN: 31 }]) {
+    assert.equal(at(37, { hitRate: 0.6, ...fields }).hit.text, '正在重算')
+  }
+  const lose = at(30, { hitN: 29, hits: 17, hitRate: null, avgExcess: -0.004, verdict: 'lose' })
+  assert.deepEqual([lose.hit.text, lose.money.text, lose.money.tone], ['样本还少，先看回测', '平均每次少赚 0.4 个百分点', 'warn'])
   assert.equal(at(30, { hitRate: 0.5, avgExcess: null, verdict: 'unknown' }).money.text, '算不出')
 })
 

@@ -12,6 +12,21 @@ export function rollDay(prev: SeenDay, key: string, day: string): { seen: SeenDa
   return { seen: { key, day }, rolled: prev.day !== '' }
 }
 
+// 一个证券和历史区间共用同一取消信号。报价回跳或暂时消失时，前一天的补线仍需收尾。
+export function dailyRequests(key: string) {
+  const controller = new AbortController()
+  let seen: SeenDay = { key, day: '' }
+  return {
+    signal: controller.signal,
+    cancel: () => controller.abort(),
+    rollover(day: string) {
+      const next = rollDay(seen, key, day)
+      seen = next.seen
+      return next.rolled && !controller.signal.aborted ? controller.signal : undefined
+    },
+  }
+}
+
 type DateRange = { dates: readonly string[] }
 
 /**

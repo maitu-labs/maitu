@@ -10,10 +10,52 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
+
+func TestPaceIntervalAndCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := new(Source)
+		start := time.Now()
+		for range 2 {
+			if err := s.pace(t.Context(), rubikPace); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if elapsed := time.Since(start); elapsed != rubikPace {
+			t.Fatalf("interval %v, want %v", elapsed, rubikPace)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := s.pace(ctx, rubikPace); err != context.Canceled || time.Since(start) != rubikPace {
+			t.Fatalf("cancelled wait: %v", err)
+		}
+	})
+}
+
+// 只给本地分页服务器使用。每次应答后推进到可以发下一次请求的状态。
+type pageTransport struct {
+	http.RoundTripper
+	source *Source
+}
+
+func (p pageTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := p.RoundTripper.RoundTrip(req)
+	p.source.mu.Lock()
+	p.source.next = time.Time{}
+	p.source.mu.Unlock()
+	return res, err
+}
+
+func offlinePages(srv *httptest.Server, now func() time.Time) *Source {
+	client := *srv.Client()
+	s := &Source{base: srv.URL, http: &client, now: now}
+	client.Transport = pageTransport{client.Transport, s}
+	return s
+}
 
 func TestPerpInstID(t *testing.T) {
 	for in, want := range map[string]string{"BTCUSDT": "BTC-USDT-SWAP", "ETHUSDC": "ETH-USDC-SWAP", "SOLUSDT": "SOL-USDT-SWAP"} {
@@ -50,7 +92,7 @@ func TestPerpKlinesPaging(t *testing.T) {
 		fmt.Fprint(w, `]}`)
 	}))
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: func() time.Time { return time.UnixMilli(to + hour) }}
+	s := offlinePages(srv, func() time.Time { return time.UnixMilli(to + hour) })
 	ks, err := s.PerpKlines(context.Background(), "BTCUSDT", "1h", from, to)
 	if err != nil || len(ks) != 102 {
 		t.Fatalf("klines=%d err=%v", len(ks), err)
@@ -83,7 +125,7 @@ func TestPerpKlinesEmptyPageAndPageCap(t *testing.T) {
 		fmt.Fprint(w, `]}`)
 	}))
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: func() time.Time { return time.UnixMilli(to + hour) }}
+	s := offlinePages(srv, func() time.Time { return time.UnixMilli(to + hour) })
 	ks, err := s.PerpKlines(context.Background(), "BTCUSDT", "1h", to-hour, to)
 	if err != nil || len(ks) != 0 || requests.Load() != 1 {
 		t.Fatalf("empty page: klines=%d requests=%d err=%v", len(ks), requests.Load(), err)
@@ -122,7 +164,7 @@ func TestFundingHistoryPaging(t *testing.T) {
 		fmt.Fprint(w, `]}`)
 	}))
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	s := offlinePages(srv, time.Now)
 	rates, err := s.FundingHistory(context.Background(), "BTCUSDT", from, to)
 	if err != nil || len(rates) != 102 || requests.Load() != 2 {
 		t.Fatalf("rates=%d requests=%d err=%v", len(rates), requests.Load(), err)
@@ -159,7 +201,7 @@ func TestOpenInterestHistory(t *testing.T) {
 		fmt.Fprint(w, `]}`)
 	}))
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	s := offlinePages(srv, time.Now)
 	obs, err := s.OpenInterestHistory(context.Background(), "BTCUSDT", "1H", from, to)
 	if err != nil || len(obs) != 4 || requests.Load() != 2 {
 		t.Fatalf("obs=%d requests=%d err=%v", len(obs), requests.Load(), err)
@@ -178,7 +220,7 @@ func TestPerpBusinessError(t *testing.T) {
 		fmt.Fprint(w, `{"code":"50011","msg":"Rate limit reached","data":[]}`)
 	}))
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	s := offlinePages(srv, time.Now)
 	if _, err := s.FundingHistory(context.Background(), "BTCUSDT", 0, 1); err == nil {
 		t.Fatal("业务错误应返回 error")
 	}
@@ -193,7 +235,7 @@ func TestPerpKlinesVolumeUsesVolCcy(t *testing.T) {
 		fmt.Fprintf(w, `{"code":"0","msg":"","data":[["%d","100","120","90","110","100","1","11000","1"]]}`, after-hour)
 	}))
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: func() time.Time { return time.UnixMilli(to + hour) }}
+	s := offlinePages(srv, func() time.Time { return time.UnixMilli(to + hour) })
 	ks, err := s.PerpKlines(context.Background(), "BTCUSDT", "1h", to-hour, to)
 	if err != nil || len(ks) != 1 {
 		t.Fatalf("klines=%d err=%v", len(ks), err)
@@ -244,7 +286,7 @@ func TestLongShortRatio(t *testing.T) {
 		fmt.Fprint(w, `]}`)
 	}))
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	s := offlinePages(srv, time.Now)
 	from, to := int64(1796331600000), int64(1796353200000)
 	pts, err := s.LongShortRatio(context.Background(), "BTCUSDT", "1H", from, to)
 	if err != nil || len(pts) != 5 || requests.Load() != 2 {
@@ -278,7 +320,7 @@ func TestContractValue(t *testing.T) {
 		fmt.Fprint(w, `{"code":"0","msg":"","data":[{"instId":"BTC-USDT-SWAP","ctVal":"0.01","ctValCcy":"BTC","lotSz":"0.01"}]}`)
 	}))
 	defer srv.Close()
-	s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+	s := offlinePages(srv, time.Now)
 	v, err := s.ContractValue(context.Background(), "BTCUSDT")
 	if err != nil || v != 0.01 {
 		t.Fatalf("ctVal=%v err=%v", v, err)
@@ -298,7 +340,7 @@ func TestContractValueBlockedStops(t *testing.T) {
 			requests.Add(1)
 			w.WriteHeader(status)
 		}))
-		s := &Source{base: srv.URL, http: srv.Client(), now: time.Now}
+		s := offlinePages(srv, time.Now)
 		if _, err := s.ContractValue(context.Background(), "BTCUSDT"); err == nil {
 			t.Fatalf("status %d 应报错", status)
 		}

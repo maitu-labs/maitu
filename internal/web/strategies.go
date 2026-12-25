@@ -20,6 +20,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/strategy"
 	"market-thermometer/internal/strategy/registry"
 )
 
@@ -493,7 +494,12 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 				if bt.DataTo == "" {
 					bt.DataTo = st.DataTo
 				}
-				r.env.Backtest = &bt
+				// 旧版大盘择时摘要缺少同次回测的基准回撤。样本不足的结果无需重算。
+				if r.env.Kind == registry.KindThermo && bt.Available && bt.BenchMaxDD == nil {
+					st.Outdated = true
+				} else {
+					r.env.Backtest = &bt
+				}
 				if spec := r.customSpec(); spec != nil && spec.Benchmark != "" {
 					// 旧版失败摘要没有基准字段。提前入库的行情也须等市场定稿才能用于回测。
 					if len(bt.IndexRows) == 0 {
@@ -509,7 +515,7 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 					}
 				}
 			}
-			if string(st.Check) != "null" && len(st.Check) > 0 {
+			if !st.Outdated && string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
 			}
 		}
@@ -1609,7 +1615,30 @@ func (s *Server) strategyBacktestSummary(ctx context.Context, it *resolvedStrate
 
 // ---- compare ----
 
+type thermoHistory func(engine.Params) (strategy.Result, error)
+
+// 同一份对比请求内，已保存参数和数据代次相同的策略共用打分和信号。
+// 请求结束即释放，费用、执行滞后、区间与策略线仍分别交给回测处理。
+func shareThermoHistory(generation func() uint64, run thermoHistory) thermoHistory {
+	type key struct {
+		params engine.Params
+		gen    uint64
+	}
+	var histories sync.Map
+	return func(p engine.Params) (strategy.Result, error) {
+		load := sync.OnceValues(func() (strategy.Result, error) { return run(p) })
+		k := key{p, generation()}
+		fn, _ := histories.LoadOrStore(k, load)
+		history, err := fn.(func() (strategy.Result, error))()
+		if err != nil {
+			histories.Delete(k)
+		}
+		return history, err
+	}
+}
+
 type compareOverrides struct {
+	history  thermoHistory
 	From, To string
 	CostBps  *float64
 	ExecLag  *int
@@ -1687,11 +1716,16 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 		out.bench = registry.Curve{Name: backtest.MultiFactorBenchmark, Dates: res.Dates, Equity: res.Bench}
 		out.summary = registry.FromMultiFactorResult(res, "")
 	case registry.KindThermo:
-		days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, *it.params)
+		var history strategy.Result
+		var err error
+		if ov.history != nil {
+			history, err = ov.history(*it.params)
+		} else {
+			history, _, err = job.Run(ctx, s.store, s.hub, market.CN, *it.params)
+		}
 		if err != nil {
 			return out, err
 		}
-		_, events := engine.RunSignals(days, it.params.SignalRules())
 		cfg := backtest.DefaultConfig()
 		cfg.CostBps, cfg.ExecLag, cfg.Position = thermoStatCostBps, thermoStatExecLag, it.params.Position
 		if ov.From != "" {
@@ -1704,7 +1738,7 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 		if ov.ExecLag != nil {
 			cfg.ExecLag = *ov.ExecLag
 		}
-		res := backtest.Run(days, events, cfg)
+		res := backtest.Run(history.Days, history.Events, cfg)
 		for _, st := range res.Strategies {
 			switch st.Name {
 			case it.line:
@@ -1796,6 +1830,11 @@ func (s *Server) compareStrategies(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	const tooSlow = "回测超时，请缩短区间或减少对比的策略"
 	ov := compareOverrides{From: req.From, To: req.To, CostBps: req.CostBps, ExecLag: req.ExecLag}
+	hub := s.hub.Snapshot()
+	ov.history = shareThermoHistory(s.store.DataGeneration, func(p engine.Params) (strategy.Result, error) {
+		history, _, err := job.Run(ctx, s.store, hub, market.CN, p)
+		return history, err
+	})
 	runs := make([]strategyRun, len(targets))
 	var wg sync.WaitGroup
 	for i, it := range targets {

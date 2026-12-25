@@ -12,6 +12,7 @@ export type AppConfig = {
   dbPath: string
   tickDbPath: string
   httpProxy: string
+  disableUpdateCheck?: boolean
   backfillStart: string
   sources: { enabled: string[] | null; routes: Record<string, string[]>; options: Record<string, Record<string, unknown>> }
   stocks: { sources: string[] | null; fundSources: string[] | null; skipFunds: boolean; concurrency: number; options: Record<string, Record<string, unknown>> }

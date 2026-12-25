@@ -81,7 +81,7 @@ func TestSignalLogSupersedeAndStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Count != 3 || st.Since != "2026-11-02" || st.N != 3 || st.HitN != 2 {
+	if st.Count != 3 || st.Since != "2026-11-02" || st.N != 3 || st.HitN != 2 || st.Hits != 1 {
 		t.Fatalf("stats = %+v", st)
 	}
 	near := func(p *float64, want float64) bool { return p != nil && *p > want-1e-9 && *p < want+1e-9 }
