@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/store/storetest"
+	"market-thermometer/internal/strategy/registry"
 )
 
 type schedProbe struct {
@@ -895,5 +896,165 @@ func TestScoredTodayTreatsNoScoreAsIncomplete(t *testing.T) {
 	}
 	if got := degradedLine(engine.Day{T: [4]float64{nan, nan, 50, 60}, TS: nan}, [4]float64{1, 1, 1, 1}); !strings.Contains(got, "次日发布") {
 		t.Fatalf("只缺滞后维度时推送说明原因：%s", got)
+	}
+}
+
+func TestCoreDeadlineRetriesWithoutCancelingDay(t *testing.T) {
+	clock := at("2026-12-25", "18:00")
+	s, _ := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	s.sync = func(ctx context.Context) error {
+		_, id, err := s.runner.begin(ctx, "sync-core")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 用已过期的内部期限代替五分钟等待，外层调度仍在运行。
+		expired, cancel := context.WithDeadline(s.runner.jobContext, time.Now().Add(-time.Second))
+		defer cancel()
+		s.runner.jobContext = expired
+		st := s.runner.finish(id, "partial", "")
+		if st.State != "failed" || !strings.Contains(strings.Join(st.Log, ""), "超时") {
+			t.Errorf("status=%+v", st)
+		}
+		return syncStatusErr(st, nil)
+	}
+	s.tick(ctx)
+	if done, _ := s.runner.store.Setting(ctx, SettingScheduleDone); done != "" || !s.nextAttempt().After(clock) {
+		t.Errorf("done=%q next=%v", done, s.nextAttempt())
+	}
+}
+
+func TestCoreRetryRespectsTradingDateAndWindow(t *testing.T) {
+	clock := at("2026-12-25", "22:15")
+	s, pr := newTestScheduler(t, &clock)
+	ctx := t.Context()
+	if err := s.runner.store.SetSetting(ctx, SettingScheduleDeadline, "23:59"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.runner.store.SetSetting(ctx, SettingScheduleDone, clock.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	s.queueCoreRetry(ctx, clock, 1)
+	s.tickCoreRetry(ctx, clock.Add(s.Retry))
+	if pr.coreSyncs != 1 {
+		t.Errorf("same-day retry count %d", pr.coreSyncs)
+	}
+	clock = at("2026-12-25", "23:40")
+	s.queueCoreRetry(ctx, clock, 2)
+	before := pr.coreSyncs
+	s.tickCoreRetry(ctx, clock.Add(s.Retry))
+	if pr.coreSyncs != before {
+		t.Error("retried after midnight")
+	}
+	clock = at("2026-12-25", "20:10")
+	s.queueCoreRetry(ctx, clock, 2)
+	if err := s.runner.store.SetSetting(ctx, SettingScheduleDeadline, "20:30"); err != nil {
+		t.Fatal(err)
+	}
+	s.tickCoreRetry(ctx, clock.Add(s.Retry))
+	if pr.coreSyncs != before {
+		t.Error("ignored changed deadline")
+	}
+	if v, err := s.runner.store.Setting(ctx, settingCoreRetryDue); err != nil || v != "" {
+		t.Errorf("expired retry still queued %q %v", v, err)
+	}
+}
+
+func TestCoreRetryKeepsValuationBlockedUntilLastAttempt(t *testing.T) {
+	clock := at("2026-12-25", "20:50")
+	s, pr := newTestScheduler(t, &clock)
+	ctx, st := t.Context(), s.runner.store
+	if err := st.SetSetting(ctx, SettingScheduleDone, clock.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	s.queueCoreRetry(ctx, clock, 1)
+	pr.syncErr = context.DeadlineExceeded
+	s.tickCoreRetry(ctx, at("2026-12-25", "21:20"))
+	if due, err := st.Setting(ctx, settingCoreRetryDue); err != nil || due == "" {
+		t.Fatalf("超时后应保留重试，阻止估值订正提前启动，due=%q err=%v", due, err)
+	}
+	pr.syncErr = ErrSyncPartial
+	s.tickCoreRetry(ctx, at("2026-12-25", "21:50"))
+	if due, err := st.Setting(ctx, settingCoreRetryDue); err != nil || due != "" {
+		t.Fatalf("下一轮超过截止时间，应允许估值订正，due=%q err=%v", due, err)
+	}
+	s.tickCoreRetry(ctx, at("2026-12-25", "21:51"))
+	if pr.coreSyncs != 2 {
+		t.Fatalf("重复执行 %d 次", pr.coreSyncs)
+	}
+}
+
+func TestCoreUsesOfficialCalendar(t *testing.T) {
+	now := at("2026-12-25", "19:00")
+	s, _ := newTestScheduler(t, &now)
+	st := s.runner.store
+	ctx := t.Context()
+	var days []store.CalendarDay
+	for d := 1; d <= 31; d++ {
+		date := time.Date(2026, 12, d, 0, 0, 0, 0, ds.Shanghai)
+		days = append(days, store.CalendarDay{Date: date.Format(time.DateOnly), Open: d != 25 && d != 23 && date.Weekday() != time.Saturday && date.Weekday() != time.Sunday})
+	}
+	if _, err := st.ApplyOfficialCalendar(ctx, days, store.CalendarSourceOfficial, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "fixture", []ds.Point{{Date: "2026-12-22", Value: 1}}, now); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := CheckCoreInputs(ctx, st, nil, market.CN, now, false)
+	if err != nil || len(inputs) == 0 || inputs[0].Expected != "2026-12-24" || inputs[0].Lag != 1 {
+		t.Fatalf("inputs=%+v err=%v", inputs, err)
+	}
+	if err := st.SetSettings(ctx, map[string]string{settingStockListAt: at("2026-12-22", "19:00").Format(time.RFC3339), settingStockListReused: at("2026-12-24", "19:00").Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	cal, err := st.TradingCalendar(ctx, "", "2026-12-25")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, behind := (HealthCalendar{cal}).StockListReuse(ctx, st); behind != 1 {
+		t.Errorf("证券清单落后 %d 天", behind)
+	}
+	if got, err := tradingCalendar(ctx, st, at("2026-12-23", "00:00"), at("2026-12-24", "00:00")); err != nil || len(got) != 1 || got[0] != "2026-12-24" {
+		t.Errorf("风格日历 %v %v", got, err)
+	}
+	if _, err := st.UpsertPoints(ctx, market.CN.Roles[market.RoleBreadth], "fixture", []ds.Point{{Date: "2026-12-22", Value: 1}}, now); err != nil {
+		t.Fatal(err)
+	}
+	gap, err := s.runner.followGap(ctx, StrategyDef{Kind: registry.KindMultiFactor}, "2026-12-24")
+	if err != nil || !gap.Bars || gap.Long != "" {
+		t.Errorf("跟踪缺数 %+v %v", gap, err)
+	}
+}
+
+func TestSchedulerPartialAndPushShareRetry(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			ctx := t.Context()
+			clock := at("2026-12-24", "17:30")
+			s, pr := newTestScheduler(t, &clock)
+			pr.have = true
+			pr.syncErr = &PartialSyncError{Failed: []string{string(ds.CNMarginBuy)}}
+			pr.dispatchErr = errors.New("push failed")
+			s.tick(ctx)
+			if restart {
+				next := NewScheduler(s.runner, nil)
+				next.now, next.sync, next.syncCore, next.complete, next.dispatch, next.logf = s.now, s.sync, s.syncCore, s.complete, s.dispatch, s.logf
+				s = next
+			}
+			pr.syncErr, pr.dispatchErr = nil, nil
+			clock = at("2026-12-24", "17:40")
+			if due, ok := s.NextSync(ctx); !ok || !due.Equal(at("2026-12-24", "18:00")) {
+				t.Errorf("due %v %v", due, ok)
+			}
+			s.tick(ctx)
+			if pr.syncs != 1 || pr.dispatches != 1 {
+				t.Errorf("提前重试 %+v", pr)
+			}
+			clock = at("2026-12-24", "18:01")
+			s.tick(ctx)
+			if pr.syncs != 2 || pr.coreSyncs != 1 || pr.dispatches != 2 {
+				t.Errorf("重复重试 %+v", pr)
+			}
+		})
 	}
 }

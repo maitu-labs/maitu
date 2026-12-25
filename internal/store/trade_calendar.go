@@ -75,10 +75,7 @@ func (s *Store) IsTradingDay(ctx context.Context, date string) (bool, error) {
 	if parseErr != nil {
 		return false, parseErr
 	}
-	isOpen := day.Weekday() != time.Saturday && day.Weekday() != time.Sunday
-	if _, closed := builtInClosures[date]; closed {
-		isOpen = false
-	}
+	isOpen := TradingCalendar(nil).Open(day)
 	_, err = s.db.ExecContext(ctx, `INSERT OR IGNORE INTO trade_calendar(trade_date,is_open,source,updated_at) VALUES(?,?,?,?)`, date, boolInt(isOpen), "builtin", time.Now().UTC().Format(time.RFC3339))
 	return isOpen, err
 }
@@ -187,35 +184,55 @@ func (s *Store) PrevTradingDay(ctx context.Context, date string) (string, error)
 		return "", err
 	}
 	from := day.AddDate(0, 0, -30).Format(time.DateOnly)
-	known := map[string]bool{}
-	rows, err := s.db.QueryContext(ctx, `SELECT trade_date,is_open FROM trade_calendar WHERE trade_date>=? AND trade_date<?`, from, date)
+	cal, err := s.TradingCalendar(ctx, from, date)
 	if err != nil {
 		return "", err
 	}
+	if prev := cal.Previous(date); prev != "" {
+		return prev, nil
+	}
+	return "", fmt.Errorf("trade_calendar: %s 前 30 天内没有交易日", date)
+}
+
+// TradingCalendar 是只读的交易日历快照。缺失日期才按工作日和内置休市表推算。
+type TradingCalendar map[string]bool
+
+func (s *Store) TradingCalendar(ctx context.Context, from, to string) (TradingCalendar, error) {
+	rows, err := s.readDB.QueryContext(ctx, "SELECT trade_date,is_open FROM trade_calendar WHERE trade_date>=? AND trade_date<=?", from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	known := TradingCalendar{}
 	for rows.Next() {
 		var d string
 		var open int
 		if err := rows.Scan(&d, &open); err != nil {
-			rows.Close()
-			return "", err
+			return nil, err
 		}
 		known[d] = open != 0
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return "", err
+	return known, rows.Err()
+}
+
+func (cal TradingCalendar) Open(day time.Time) bool {
+	key := day.Format(time.DateOnly)
+	if open, ok := cal[key]; ok {
+		return open
 	}
-	for i := 1; i <= 30; i++ {
-		d := day.AddDate(0, 0, -i)
-		key := d.Format(time.DateOnly)
-		open, ok := known[key]
-		if !ok {
-			_, closed := builtInClosures[key]
-			open = d.Weekday() != time.Saturday && d.Weekday() != time.Sunday && !closed
-		}
-		if open {
-			return key, nil
+	return day.Weekday() != time.Saturday && day.Weekday() != time.Sunday && !IsBuiltInClosure(key)
+}
+
+func (cal TradingCalendar) Previous(date string) string {
+	day, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return ""
+	}
+	for range 30 {
+		day = day.AddDate(0, 0, -1)
+		if cal.Open(day) {
+			return day.Format(time.DateOnly)
 		}
 	}
-	return "", fmt.Errorf("trade_calendar: %s 前 30 天内没有交易日", date)
+	return ""
 }
