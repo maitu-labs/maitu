@@ -112,9 +112,10 @@ func (s *Server) simAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, struct {
 		*job.SimView
-		RiskUsage sim.RiskUsage                 `json:"riskUsage"`
-		Owned     map[string][]job.HoldingOwner `json:"owned"`
-	}{v, usage, owned})
+		ReplayVersion string                        `json:"replayVersion"`
+		RiskUsage     sim.RiskUsage                 `json:"riskUsage"`
+		Owned         map[string][]job.HoldingOwner `json:"owned"`
+	}{v, replayVersion(v), usage, owned})
 }
 
 func (s *Server) simErr(w http.ResponseWriter, err error) bool {

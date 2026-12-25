@@ -649,8 +649,8 @@ export const api = {
     request<MarketCloud>('GET', `/api/market/cloud?scope=${encodeURIComponent(scope)}&size=${encodeURIComponent(size)}`, undefined, signal),
   marketCloudSector: (code: string, signal?: AbortSignal) =>
     request<MarketCloudSector>('GET', `/api/market/cloud/sector?code=${encodeURIComponent(code)}`, undefined, signal),
-  marketCloudKline: (code: string, signal?: AbortSignal) =>
-    request<CloudKline>('GET', `/api/market/cloud/kline?code=${encodeURIComponent(code)}`, undefined, signal),
+  marketCloudKline: (code: string, signal?: AbortSignal, revision?: number) =>
+    request<CloudKline>('GET', `/api/market/cloud/kline?code=${encodeURIComponent(code)}${revision ? `&v=${revision}` : ''}`, undefined, signal),
   // ---- v4 P10：资讯 AI 状态与方向判断战绩、“今天与你有关的 3 件事” ----
   newsAI: (signal?: AbortSignal) => request<NewsAIResp>('GET', '/api/news/ai', undefined, signal),
   newsTodayTop: (signal?: AbortSignal) => request<NewsTodayTop>('GET', '/api/news/today-top', undefined, signal),

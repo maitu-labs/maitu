@@ -379,3 +379,53 @@ func TestAtPriceLimitWideFund(t *testing.T) {
 		}
 	}
 }
+
+func TestSellAllAfterRepeatedDistributions(t *testing.T) {
+	for _, mult := range []float64{1.023456, 1.023451} {
+		bars := flat(10)
+		bars[2].Mult, bars[3].Mult = mult, mult
+		in := Input{Cash: 10000, Params: noSlip(), Calendar: cal[:4], Bars: map[string][]ds.StockBar{"600000": bars},
+			Orders: []Order{{ID: 1, Code: "600000", Kind: "stock", Side: Buy, Qty: 100, PlacedDate: cal[0], Status: StatusPending, StrategyKey: "a"}}}
+		filled, st := Replay(in)
+		qty := st.Positions[0].Qty
+		sell := Order{ID: 2, Code: "600000", Kind: "stock", Side: Sell, Qty: qty, PlacedDate: cal[3], Status: StatusPending, StrategyKey: "a"}
+		if err := CheckAll(CheckInput{Order: sell, State: st, Price: 10}, in.Params); err != nil {
+			t.Fatal(err)
+		}
+		in.Calendar = cal[:5]
+		in.Orders = append(filled, sell)
+		got, closed := Replay(in)
+		if got[1].Status != StatusFilled || len(closed.Positions) != 0 || !near(closed.Realized, closed.Cash-in.Cash) || len(StrategyHoldings(in, got)) != 0 {
+			t.Errorf("mult=%g sale=%+v state=%+v", mult, got[1], closed)
+		}
+		in.Orders = got
+		again, replayed := Replay(in)
+		if again[1] != got[1] || !near(replayed.Realized, closed.Realized) {
+			t.Fatal("saved fill changed")
+		}
+		// 两个策略共持时，不能用全卖规则卖掉一个策略的零股。
+		second := filled[0]
+		second.ID, second.StrategyKey = 3, "b"
+		in.Orders = append(in.Orders[:1], sell, second)
+		got, shared := Replay(in)
+		if got[1].Status != StatusRejected || len(StrategyHoldings(in, got)) != 2 || !near(shared.Positions[0].Qty, round(200*mult*mult, 4)) {
+			t.Fatalf("shared: %+v", got)
+		}
+	}
+}
+
+func TestSimMarkAtCloseOnEntryAndReentry(t *testing.T) {
+	in := Input{Cash: 10000, Params: DefaultParams(), Calendar: cal[:5], Bars: map[string][]ds.StockBar{"600000": flat(10, cal[4])}}
+	for i, side := range []string{Buy, Sell, Buy} {
+		in.Orders = append(in.Orders, Order{ID: int64(i + 1), Code: "600000", Kind: "stock", Side: side, Qty: 100, PlacedDate: cal[i], Status: StatusPending})
+	}
+	orders, st := Replay(in)
+	if !near(st.Curve[1].Equity, 9994.5) || !near(st.Curve[3].Equity, st.Curve[2].Cash-5.5) || st.Positions[0].Price != 10 || !near(st.Equity, st.Curve[3].Equity) {
+		t.Fatalf("state=%+v", st)
+	}
+	in.Orders = orders
+	saved, replayed := Replay(in)
+	if saved[0] != orders[0] || saved[0].FillPrice != 10.005 || !near(replayed.Curve[1].Equity, 9994.5) {
+		t.Fatalf("orders=%+v replay=%+v", saved, replayed)
+	}
+}
