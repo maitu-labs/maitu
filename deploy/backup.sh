@@ -2,8 +2,9 @@
 # 备份数据目录为 backup/<kind>-<时间>.tar.zst，成功后在 stdout 输出归档路径（唯一一行 stdout）。
 #
 # 用法：sudo /srv/mt/backup.sh [daily|predeploy]
-#   daily      每日备份（systemd timer 05:30 Asia/Shanghai 触发），保留 14 天
-#   predeploy  deploy.sh 拉新镜像后、切换前的快照，保留最近 5 份
+#   daily      每日备份（systemd timer 05:30 Asia/Shanghai 触发），保留最近 3 份
+#   predeploy  deploy.sh 拉新镜像后、切换前的快照，保留最近 2 份
+# 两类各自按文件名（带时间戳）从新到旧数份数，不按天数删：备份连续失败时，旧的不会被删光。
 #
 # DuckDB 文件在进程打开期间不能直接复制，所以采用“冷备”：容器在运行就先停止，复制到暂存目录后立即
 # 重新启动（停机时间只有复制耗时），再在容器外做 mt.db 完整性检查和 zstd 压缩。
@@ -16,7 +17,8 @@ MT_HOME="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 
 kind="${1:-daily}"
 case "$kind" in
-daily | predeploy) ;;
+daily) keep=3 ;;
+predeploy) keep=2 ;;
 *) die "用法：$0 [daily|predeploy]" 64 ;;
 esac
 
@@ -73,13 +75,8 @@ chmod 600 "$archive.part"
 mv -f "$archive.part" "$archive"
 rm -rf "$stage"
 
-case "$kind" in
-daily) find "$BACKUP_DIR" -maxdepth 1 -name 'daily-*.tar.zst' -mtime +13 -delete ;;
-predeploy)
-	# 文件名带时间戳，按名字倒序即按时间倒序。
-	find "$BACKUP_DIR" -maxdepth 1 -name 'predeploy-*.tar.zst' | sort -r | tail -n +6 | xargs -r rm -f --
-	;;
-esac
+# 新备份已经写好，才删同类里多出来的旧备份。文件名带时间戳，按名字倒序即按时间倒序。
+find "$BACKUP_DIR" -maxdepth 1 -name "$kind-*.tar.zst" | sort -r | tail -n +"$((keep + 1))" | xargs -r rm -f --
 
 log "备份完成：$archive（$(du -h "$archive" | cut -f1)）"
 printf '%s\n' "$archive"

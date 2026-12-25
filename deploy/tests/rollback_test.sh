@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # deploy.sh 遇到“新库给旧程序开”（v9 L10 数据结构版本号）的离线演练：真跑 deploy-wrapper.sh / deploy.sh / backup.sh / restore.sh，docker、curl、sudo 用假实现。
 # 需要 root（restore.sh 要 chown），由 scripts_test.sh 在有 root 或免密 sudo 时调用。
-# 另外覆盖：SSH 断线后照样跑完、健康等待上限、备份到升级到一半的库时告警。
+# 另外覆盖：SSH 断线后照样跑完、健康等待上限、备份到升级到一半的库时告警、旧备份按份数清理。
 # 假程序：数据目录里的 schema 文件是库的版本，rows 是用户数据；旧镜像认识到 1，新镜像认识到 2，库更新时旧镜像一直重启。
 set -uo pipefail
 
@@ -251,6 +251,38 @@ sqlite3 "$sbx/home/data/mt.db" "INSERT INTO meta VALUES('schema_upgrading_to','2
 bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
 check "升级到一半的库照常备份" 0 "$?"
 check "升级到一半的库告警一行" 1 "$(grep -c 'WARN: .*结构版本 2' "$sbx/out.log")"
+
+# 9. 旧备份按份数清理：每日留 3 份、部署前快照留 2 份，留最新的，两类互不影响；备份失败时一份都不删。
+# 修改时间故意和文件名相反（越旧的名字越新），并且都在一个月以前：只看文件名，不看修改时间。
+new_case ok
+bk="$sbx/home/backup"
+install -d -m 700 "$bk"
+for d in 1 2 3 4 5; do
+	touch -d "$((40 - d)) days ago" "$bk/daily-2026010$((6 - d))-053000.tar.zst"
+done
+for d in 1 2 3 4; do
+	touch -d "$((40 - d)) days ago" "$bk/predeploy-2026010$((5 - d))-120000.tar.zst"
+done
+# backups <类型>：现有备份的文件名，从新到旧，空格分隔。
+backups() { find "$bk" -maxdepth 1 -name "$1-*" -printf '%f\n' | sort -r | paste -sd' '; }
+all_daily="$(backups daily)"
+all_predeploy="$(backups predeploy)"
+
+echo "这不是数据库" >"$sbx/home/data/mt.db"
+bash "$sbx/home/backup.sh" daily >"$sbx/out.log" 2>&1
+check "备份失败：退出码" 1 "$?"
+check "备份失败：是完整性检查没通过" 1 "$(grep -c 'mt.db 完整性检查失败' "$sbx/out.log")"
+check "备份失败：不删每日备份" "$all_daily" "$(backups daily)"
+check "备份失败：不删部署前快照" "$all_predeploy" "$(backups predeploy)"
+rm "$sbx/home/data/mt.db"
+
+made="$(bash "$sbx/home/backup.sh" daily 2>"$sbx/out.log")"
+check "每日备份：留下新的和最近两份旧的" "${made##*/} daily-20260105-053000.tar.zst daily-20260104-053000.tar.zst" "$(backups daily)"
+check "每日备份：不动部署前快照" "$all_predeploy" "$(backups predeploy)"
+kept_daily="$(backups daily)"
+made="$(bash "$sbx/home/backup.sh" predeploy 2>"$sbx/out.log")"
+check "部署前快照：留下新的和最近一份旧的" "${made##*/} predeploy-20260104-120000.tar.zst" "$(backups predeploy)"
+check "部署前快照：不动每日备份" "$kept_daily" "$(backups daily)"
 
 printf 'rollback_test: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]
