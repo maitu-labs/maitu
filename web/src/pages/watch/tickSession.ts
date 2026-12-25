@@ -5,11 +5,12 @@ export type TickFeed = { ticks: Tick[]; available: boolean; reason: string; gap:
 export const emptyTicks = (loading: boolean): TickFeed => ({ ticks: [], available: true, reason: '', gap: false, loading })
 
 /** 每次订阅独立维护游标。首包在途时仍接收推送，临时 REST 编号永不混入焦点流。 */
-export function tickSession(readTicks: (since: number) => Promise<TicksResp>, publish: (f: TickFeed) => void) {
+export function tickSession(readTicks: (since: number, signal: AbortSignal) => Promise<TicksResp>, publish: (f: TickFeed) => void) {
   let feed = emptyTicks(true)
   let generation = '', date = '', cursor = 0
   let revision = 0, temporary = false
-  let active = true, loading = false, catchUp = false, focused = false
+  let active = true, firstFrame = false, catchUp = false, focused = false
+  let loading: AbortController | null = null
   const show = (next: TickFeed) => { feed = next; publish(feed) }
   const reset = (day = '', stream = '') => {
     revision++
@@ -20,15 +21,24 @@ export function tickSession(readTicks: (since: number) => Promise<TicksResp>, pu
     cursor = 0
     show(emptyTicks(true))
   }
+  // 重连后的首个焦点包可以来自另一版本。只有这一帧允许从带日期的流退到旧版空日期。
+  const accept = (day: string, stream: string) => {
+    if (firstFrame) {
+      firstFrame = false
+      if (!!day !== !!date || !!stream !== !!generation) reset(day, stream)
+    }
+    return date < day || (date === day && generation <= stream)
+  }
   const load = async () => {
     if (!active || loading) return
-    loading = true
+    const request = new AbortController()
+    loading = request
     const since = cursor
     const started = generation
     const requested = revision
     try {
-      const r = await readTicks(since)
-      if (!active || (since > 0 && requested !== revision)) return
+      const r = await readTicks(since, request.signal)
+      if (loading !== request || (since > 0 && requested !== revision)) return
       if (!r.focus) {
         if (catchUp) return
         reset()
@@ -37,7 +47,8 @@ export function tickSession(readTicks: (since: number) => Promise<TicksResp>, pu
         return
       }
       const stream = r.generation ?? '', day = r.date ?? ''
-      if (date > day || (date === day && generation > stream)) return
+      if (!accept(day, stream)) return
+      if (since && requested !== revision) { catchUp = true; return }
       if (since && (started !== stream || (r.last ?? 0) < since)) {
         if (generation !== stream || generation === started) reset(day, stream)
         catchUp = true
@@ -52,21 +63,33 @@ export function tickSession(readTicks: (since: number) => Promise<TicksResp>, pu
       focused = true
       show({ ...emptyTicks(false), ticks, gap: (since > 0 && !!r.truncated) || feed.gap })
     } catch (e) {
-      if (active) show({ ...feed, loading: false, reason: e instanceof Error ? e.message : String(e) })
+      if (loading === request) show({ ...feed, loading: false, reason: e instanceof Error ? e.message : String(e) })
     } finally {
-      loading = false
-      if (active && catchUp) { catchUp = false; void load() }
+      if (loading === request) {
+        loading = null
+        if (catchUp) { catchUp = false; void load() }
+      }
     }
   }
   const push = (ev: TickEvent) => {
     // 旧版服务端的 REST 和 SSE 都不带交易日和代次，统一用空串并靠游标回退识别换日。
     const day = ev.date ?? '', stream = ev.generation ?? ''
-    if (!active || date > day || (date === day && generation > stream)) return
+    if (!active || !accept(day, stream)) return
     if (temporary || generation !== stream || date !== day || ev.last < cursor) reset(day, stream)
     show({ ...emptyTicks(false), ticks: mergeTicks(feed.ticks, ev.ticks), gap: feed.gap || !!ev.gap })
     if (focused) cursor = ev.last
     else if (loading) catchUp = true
     else void load()
   }
-  return { push, load, stop: () => { active = false } }
+  const cancel = () => {
+    loading?.abort()
+    loading = null
+    catchUp = false
+  }
+  const reconnect = () => {
+    cancel()
+    firstFrame = true
+    return load()
+  }
+  return { push, load, reconnect, stop: () => { active = false; cancel() } }
 }

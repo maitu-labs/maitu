@@ -501,3 +501,61 @@ test('legacy late response cannot repopulate a window after its cursor rolled ba
   assert.equal(pending[0].since, 0)
   pending.shift().resolve(tick(1))
 })
+
+test('reconnect accepts a downgraded REST window, ignores old requests and resumes incremental ticks', async () => {
+  const { tickSession } = await import('./tickSession.ts')
+  const pending = []
+  let feed
+  const s = tickSession((since, signal) => new Promise(resolve => pending.push({ since, signal, resolve })), value => { feed = value })
+  const tick = id => ({ focus: true, available: true, last: id, ticks: [{ id }] })
+  const full = { date: '2026-12-25', generation: 'a' }
+  const init = s.load()
+  pending.shift().resolve({ ...tick(500), ...full })
+  await init
+  const late = s.load()
+  const old = pending.shift()
+  const connected = s.reconnect()
+  assert.equal(old.signal.aborted, true)
+  assert.equal(pending[0].since, 500)
+  pending.shift().resolve(tick(510))
+  await connected
+  assert.equal(pending[0].since, 0)
+  pending.shift().resolve(tick(510))
+  await new Promise(resolve => setImmediate(resolve))
+  s.push(tick(511))
+  old.resolve({ ...tick(700), ...full })
+  await late
+  assert.deepEqual(feed.ticks.map(t => t.id), [510, 511])
+  assert.equal(pending.length, 0)
+  const again = s.reconnect()
+  assert.equal(pending[0].since, 511)
+  pending.shift().resolve(tick(512))
+  await again
+  assert.deepEqual(feed.ticks.map(t => t.id), [510, 511, 512])
+})
+
+test('a changed first SSE frame rolls over once and preserves pushes during the zero-based fetch', async () => {
+  const { tickSession } = await import('./tickSession.ts')
+  for (const downgrade of [true, false]) {
+    const pending = []
+    let feed
+    const s = tickSession(since => new Promise(resolve => pending.push({ since, resolve })), value => { feed = value })
+    const tick = (id, stamped) => ({ focus: true, available: true, last: id, ticks: [{ id }], ...(stamped ? { date: '2026-12-25', generation: 'a' } : {}) })
+    const init = s.load()
+    pending.shift().resolve(tick(500, downgrade))
+    await init
+    const connected = s.reconnect()
+    const incremental = pending.shift()
+    s.push(tick(501, !downgrade))
+    s.push(tick(502, !downgrade))
+    incremental.resolve(tick(700, downgrade))
+    await connected
+    assert.equal(pending.length, 1)
+    assert.equal(pending[0].since, 0)
+    pending.shift().resolve(tick(501, !downgrade))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(feed.ticks.map(t => t.id), [501, 502])
+    assert.ok(pending.every(p => p.since > 0))
+    s.stop()
+  }
+})

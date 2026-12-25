@@ -61,18 +61,17 @@ export function useTickFeed(kind: string, ecode: string, enabled: boolean): Tick
   useEffect(() => {
     setFeed(emptyTicks(!!key))
     if (!key) return
-    const controller = new AbortController()
-    const next = tickSession(since => api.securityTicks(kind, ecode, since, 200, controller.signal), setFeed)
+    const next = tickSession((since, signal) => api.securityTicks(kind, ecode, since, 200, signal), setFeed)
     session.current = next
     void next.load()
-    return () => { next.stop(); controller.abort(); session.current = null }
+    return () => { next.stop(); session.current = null }
   }, [key, kind, ecode])
   useLiveStream<{ tick: TickEvent }>(key ? `tick:${key}` : null, {
     tick: ev => { if (`${ev.kind}:${ev.code}` === key) session.current?.push(ev) },
   }, async () => { await session.current?.load(); return {} }, {
     fallbackMs: FOCUS_FALLBACK_MS,
     priority: STREAM_PRIORITY.focus,
-    onReconnect: ({ first }) => { if (!first) void session.current?.load() },
+    onReconnect: ({ first }) => { if (!first) void session.current?.reconnect() },
   })
   return feed
 }
