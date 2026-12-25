@@ -7,13 +7,17 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"time"
 
+	"market-thermometer/internal/config"
+	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/importer"
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/plugin/ext"
+	"market-thermometer/internal/store"
 )
 
 func cmdSync(args []string) error {
@@ -343,4 +347,70 @@ func cmdValuation(args []string) error {
 		return fmt.Errorf("结束状态：%s", st.State)
 	}
 	return nil
+}
+
+func cmdAuditBars(args []string) error {
+	fs := flag.NewFlagSet("audit-bars", flag.ContinueOnError)
+	path := fs.String("db", defaultDBPath(), "已有的 mt.db 路径")
+	from := fs.String("from", "", "核对起日（含）")
+	to := fs.String("to", "", "核对止日（含）")
+	apply := fs.Bool("apply", false, "修复核对通过的腾讯除权乘数")
+	confirmed := fs.Bool("confirm-backup", false, "确认已停服并备份整个数据目录")
+	ohlcv := fs.Bool("with-ohlcv", false, "同时覆盖已核对的开高低与成交量额，可能替换手工或盘后包数据")
+	all := fs.Bool("all", false, "逐只核对本地股票清单，只报告差异")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	codes := fs.Args()
+	if err := job.CheckAuditRange(codes, *from, *to, *all); err != nil {
+		return err
+	}
+	if *all && *apply {
+		return errors.New("-all 仅限预览，写入时请指定股票代码")
+	}
+	if *apply && !*confirmed {
+		return errors.New("写入前请先停服并备份整个数据目录，再加 -confirm-backup 确认")
+	}
+	if !*apply && (*ohlcv || *confirmed) {
+		return errors.New("预览不接受写入确认参数")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	st, err := store.OpenBarAudit(ctx, *path, *apply)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if *all {
+		list, err := st.StockList(ctx)
+		if err != nil {
+			return err
+		}
+		for _, item := range list {
+			if item.Kind == ds.KindStock {
+				codes = append(codes, item.Code)
+			}
+		}
+		if len(codes) == 0 {
+			fmt.Println("本地清单没有股票")
+			return nil
+		}
+	}
+	cfg, _, _, ok, err := st.LoadAppConfig(ctx)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		cfg = config.Default()
+	}
+	if !slices.Contains(cfg.Stocks.SourceList(), "tdx") {
+		return errors.New("请先启用通达信个股数据源")
+	}
+	src, err := ds.BuildStock("tdx", ds.Env{Now: time.Now, Options: cfg.Stocks.Options["tdx"]})
+	if err != nil {
+		return err
+	}
+	r := job.NewRunner(st, nil, market.CN, cfg.BackfillStartTime())
+	r.SetStocks([]ds.StockSource{src}, 1)
+	return r.AuditBars(ctx, codes, *from, *to, job.BarAuditOptions{Apply: *apply, WithOHLCV: *ohlcv}, os.Stdout)
 }

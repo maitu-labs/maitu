@@ -169,3 +169,14 @@ test('规则说明覆盖每一档，不写行话', () => {
   assert.doesNotMatch(JSON.stringify(VERDICT_RULES), /样本外|缺/)
   assert.deepEqual(VERDICT_RULES.map((r) => r.level), Object.keys(VERDICT_LABEL))
 })
+
+test('内置规则正在重算时不沿用旧结论，同版行情更新时仍可看上次成绩', () => {
+  const pendingNote = '规则更新，正在重算'
+  for (const backtest of [null, bt()]) {
+    const v = strategyVerdict(item({ pending: true, pendingNote, backtest }))
+    assert.deepEqual([v.level, v.text, v.gap, v.checks], ['none', pendingNote, '', []])
+  }
+  const direct = judgeBacktest({ ...bt(), bench: '沪深300', pending: true, pendingNote })
+  assert.deepEqual([direct.level, direct.text, direct.checks], ['none', pendingNote, []])
+  assert.equal(level({ pending: true, pendingNote: '数据同步进行中' }), 'follow')
+})

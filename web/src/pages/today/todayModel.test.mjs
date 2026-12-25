@@ -231,3 +231,32 @@ test('a paused phase never claims to be running, in compact or full progress', a
     assert.match(html, /43/)
   }
 })
+
+test('independent industry sync keeps running when initialization pauses and stale waiting disappears', async () => {
+  await import('../../test/registerTsx.mjs')
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { InitProgress } = await import('./InitProgress.tsx')
+  const status = { state: 'paused', waiting: '稍后自动继续', phases: [
+    { key: 'boards', label: '行业同步', state: 'running', estimate: '几分钟', done: 12, total: 100 },
+  ] }
+  for (const variant of ['compact', 'full']) {
+    const html = renderToStaticMarkup(createElement(InitProgress, { status, variant }))
+    assert.match(html, /进行中/)
+    assert.match(html, /animate-spin/)
+    assert.doesNotMatch(html, /稍后自动继续/)
+  }
+})
+
+test('cold init request failure schedules a retry even if health is not initializing', async () => {
+  const { initPollMs } = await import('../../initModel.ts')
+  const { createQueryCache } = await import('../../hooks/queryCacheCore.ts')
+  const cache = createQueryCache()
+  await assert.rejects(cache.fetch('init-status', async () => { throw new Error('offline') }))
+  const retry = initPollMs(cache.get('init-status'), false)
+  assert.ok(retry >= 5000 && retry <= 30000)
+  cache.set('init-status', { state: 'paused' })
+  assert.equal(initPollMs(cache.get('init-status'), false), 5000)
+  cache.set('init-status', { state: 'done' })
+  assert.equal(initPollMs(cache.get('init-status'), false), null)
+})

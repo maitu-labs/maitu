@@ -159,7 +159,8 @@ func (r *Runner) valuationAfterSync(ctx context.Context) {
 }
 
 type valuationOpts struct {
-	full bool
+	full    bool
+	history bool // 升级订正，每批最多 20 只，批间让路
 }
 
 type valuationResult struct {
@@ -211,7 +212,7 @@ func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts)
 	if ctx.Err() != nil {
 		return res, nil
 	}
-	if err := r.computeValuation(ctx, saveCtx, targets, opts.full, finOK, &res); err != nil {
+	if err := r.computeValuation(ctx, saveCtx, targets, opts, finOK, &res); err != nil {
 		return res, err
 	}
 	res.complete = ctx.Err() == nil && res.pending == 0 && res.filesFailed == 0 && res.sharesFailed == 0
@@ -528,12 +529,12 @@ func (r *Runner) recomputeValuationCodes(ctx, saveCtx context.Context, only map[
 		targets = slices.DeleteFunc(targets, func(t store.ValuationTarget) bool { return !only[t.Code] })
 	}
 	complete, _ := r.store.Setting(saveCtx, settingFinFilesComplete)
-	err = r.computeValuation(ctx, saveCtx, targets, false, complete != "", &res)
+	err = r.computeValuation(ctx, saveCtx, targets, valuationOpts{}, complete != "", &res)
 	return res, err
 }
 
 // computeValuation 逐批计算并写入。finOK=false（财报文件没下全）时不做首次计算，只续算已有估值的股票。
-func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.ValuationTarget, full, finOK bool, res *valuationResult) error {
+func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.ValuationTarget, opts valuationOpts, finOK bool, res *valuationResult) error {
 	have, err := r.store.ShareCodes(saveCtx)
 	if err != nil {
 		return err
@@ -562,24 +563,30 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 	}
 	start := dateInt(ValuationFrom)
 	from := map[string]int{}
+	versions := map[string]int64{}
 	var codes []string
 	for _, t := range targets {
-		if !have[t.Code] {
+		if !have[t.Code] && !opts.history {
 			continue // 股本还没取到：下次再算，不用财报期末股本凑数
 		}
 		f := start
 		switch {
-		case full:
-		case t.LastVal == 0:
-			if !finOK {
-				continue
-			}
+		case t.LastVal == 0 && !finOK:
+			continue
+		case opts.full, t.LastVal == 0:
 		case redo[t.Code]:
-			// 从头重算（f 保持 start）
-		case t.LastVal >= t.LastBar:
+			// 日线补上了更早的历史：从头重算（f 保持 start）
+		case t.LastVal >= t.LastBar && (t.DirtyAfter == 0 || t.DirtyAfter >= t.LastBar):
 			continue
 		default:
 			f = max(start, addDaysInt(t.LastVal, -valuationRevisitDays))
+		}
+		// 日常增量保留升级订正任务（DirtyAfter=0），只有整段重算才能清掉。
+		if t.Revision != 0 && (opts.full || t.DirtyAfter != 0) {
+			versions[t.Code] = t.Revision
+			if t.DirtyAfter != 0 {
+				f = min(f, max(start, addDaysInt(t.DirtyAfter, 1)))
+			}
 		}
 		from[t.Code] = f
 		codes = append(codes, t.Code)
@@ -601,7 +608,11 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 			}
 		}
 	}()
-	for part := range slices.Chunk(codes, valuationBatch) {
+	batch := valuationBatch
+	if opts.history {
+		batch = 20
+	}
+	for part := range slices.Chunk(codes, batch) {
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -611,11 +622,13 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 		}
 		out := make(map[string][]stockval.Row, len(part))
 		for _, code := range part {
-			if bars := in.Bars[code]; len(bars) > 0 {
-				out[code] = stockval.Compute(bars, in.Shares[code], in.Reports[code])
+			if have[code] {
+				out[code] = stockval.Compute(in.Bars[code], in.Shares[code], in.Reports[code])
+			} else {
+				out[code] = nil
 			}
 		}
-		n, err := r.store.SaveValuation(saveCtx, out)
+		n, err := r.store.SaveComputedValuation(saveCtx, out, versions)
 		if err != nil {
 			return err
 		}
@@ -632,7 +645,14 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 		res.rows += n
 		res.codes += len(part)
 		res.pending -= len(part)
-		r.update(func(s *Status) { s.Done += len(part) })
+		var yield bool
+		r.update(func(s *Status) {
+			s.Done += len(part)
+			yield = s.yield
+		})
+		if yield {
+			break
+		}
 	}
 	return nil
 }

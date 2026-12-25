@@ -265,8 +265,6 @@ func TestSQLiteScanMatchesSQL(t *testing.T) {
 		})
 	}
 	for _, from := range []int{f.days[0], f.days[200]} {
-		ends := must(f.scan.monthEnds(ctx, must(f.scan.codes(ctx, "stock_bar"))(t), from, last))(t)
-		sameRows(t, "月末", slices.Sorted(maps.Values(ends)), must(f.s.factorMonthEndsSQL(ctx, from, last))(t))
 		got, want := must(f.scan.factorRows(ctx, f.codes, from, last))(t), must(f.s.factorRowsSQL(ctx, f.codes, from, last))(t)
 		key := func(a, b factorResearchRow) int { return strings.Compare(a.code+a.date, b.code+b.date) }
 		slices.SortFunc(want, key) // DuckDB 不保证行序
@@ -291,7 +289,7 @@ func TestSQLiteScanEmpty(t *testing.T) {
 	if rows := must(c.breadth(ctx, 20260101, 20260101, []string{"510300"}))(t); len(rows) != 0 {
 		t.Errorf("空库广度 = %v", rows)
 	}
-	if ends := must(c.monthEnds(ctx, []string{"600000"}, 20250101, 20260101))(t); len(ends) != 0 {
+	if ends := must(factorTargets(ctx, db, 20250101, 20260101))(t); len(ends) != 0 {
 		t.Errorf("空库月末 = %v", ends)
 	}
 }

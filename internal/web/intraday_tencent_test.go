@@ -142,3 +142,17 @@ func TestLoadSecurityQuotesSkipsEmptyChunk(t *testing.T) {
 		t.Fatalf("all-empty batch must fail: %v", err)
 	}
 }
+
+func TestTencentExchangeClockREST(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 31, 0, 0, ds.Shanghai)
+	line, _, _ := strings.Cut(tencentBatchSample, "\n")
+	for _, stamp := range []string{"", "broken", "20261214093190"} {
+		if q, err := parseTencentQuote("stock", "600519", strings.Replace(line, "20261211101025", stamp, 1), now); err == nil {
+			t.Errorf("bad source time %q became %s", stamp, q.Time)
+		}
+	}
+	q, err := parseTencentQuote("stock", "600519", line, now)
+	if err != nil || !q.ExchangeTime || q.Time != "2026-12-11 10:10:25" {
+		t.Fatalf("valid exchange time: %+v %v", q, err)
+	}
+}

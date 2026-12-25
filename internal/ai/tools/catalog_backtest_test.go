@@ -102,3 +102,53 @@ func TestMultiFactorPreviewAcceptsScreen(t *testing.T) {
 		t.Fatalf("empty screen: %v %+v", err, b.spec)
 	}
 }
+
+func TestPreviewRejectsInvalidAssumptions(t *testing.T) {
+	b := &previewBackend{}
+	tool := customBacktestTool(b)
+	const base = `{"target":{"kind":"index","code":"000300"},"from":"2020-01-01","buyRules":[{"type":"rsi","op":"lt","param1":14,"value":30}],"stopLossPct":10`
+	for _, extra := range []string{
+		`"positionPct":30`, `"positionPct":0`, `"positionPct":null`, `"positionPct":-1`, `"buyLogic":"xor"`,
+		`"costBps":201`, `"trailingPct":-1`, `"takeProfitPct":301`,
+		`"sellRules":[{"type":"breakout","op":"bad","param1":20}]`,
+		`"sellRules":[{"type":"unknown","op":"lt"}]`,
+		`"sellRules":[{"type":"rsi","op":"gt","param1":1,"value":70}]`,
+		`"sellRules":[{"type":"thermo","op":"gt","value":101}]`,
+		`"sellRules":[{"type":"ma_cross","op":"cross_up","param1":10}]`,
+	} {
+		b.spec = backtest.CustomSpec{}
+		if _, err := tool.Execute(t.Context(), json.RawMessage(base+","+extra+"}")); err == nil || b.spec.From != "" {
+			t.Errorf("错误参数进入了回测：%s", extra)
+		}
+	}
+	for extra, want := range map[string]float64{"": 1, `,"positionPct":0.3`: 0.3} {
+		if _, err := tool.Execute(t.Context(), json.RawMessage(base+extra+"}")); err != nil || b.spec.PositionPct != want {
+			t.Fatalf("仓位 %s 得到 %v, %v", extra, b.spec.PositionPct, err)
+		}
+	}
+	if !strings.Contains(string(tool.Parameters), "0.3") || !strings.Contains(string(tool.Parameters), "回撤 ≥") {
+		t.Fatal("缺少仓位或回撤方向说明")
+	}
+}
+
+func TestPreviewRequiresNumericThreshold(t *testing.T) {
+	b := &previewBackend{}
+	tool := customBacktestTool(b)
+	for rule, valid := range map[string]bool{
+		`{"type":"rsi","op":"gt","param1":14,"value":null}`:     false,
+		`{"type":"thermo","op":"gt"}`:                           false,
+		`{"type":"kdj","op":"gt","param1":9}`:                   false,
+		`{"type":"roc","op":"cross_up","param1":3,"value":"0"}`: false,
+		`{"type":"rsi","op":"gt","param1":14,"value":0}`:        true,
+		`{"type":"kdj","op":"cross_up","param1":9}`:             true,
+		`{"type":"breakout","op":"lt","param1":5}`:              true,
+		`{"type":"macd","op":"cross_down"}`:                     true,
+		`{"type":"price_ma","op":"gt","param1":60,"unknown":1}`: false,
+	} {
+		b.spec = backtest.CustomSpec{}
+		_, err := tool.Execute(t.Context(), json.RawMessage(`{"target":{"kind":"index","code":"000300"},"from":"2020-01-01","buyRules":[`+rule+`],"stopLossPct":8}`))
+		if (err == nil) != valid || (b.spec.From != "") != valid {
+			t.Errorf("规则 %s, valid=%v, err=%v", rule, valid, err)
+		}
+	}
+}

@@ -3,6 +3,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Ban, BookmarkPlus, CandlestickChart, ChevronLeft, ChevronRight, Download, FlaskConical, History, RefreshCw, RotateCcw, SlidersHorizontal, Star, Wallet, X } from 'lucide-react'
 import { api, ApiError, type ScreenerPreset, type ScreenerResp, type ScreenerRow, type BoardWithCount } from '../../api'
 import { useConfirm, useToast } from '../../ui/Feedback'
+import { useCurrentJob } from '../../hooks/jobStatus'
+import { marketWait } from '../../insufficientCopy'
 import { useJobFinished } from '../../hooks/useJobFinished'
 import { SetAlertButton } from '../../PriceAlerts'
 import ScreenerFactors, { DEFAULT_FACTOR_WEIGHTS, FACTORS } from './ScreenerFactors'
@@ -11,7 +13,7 @@ import DataTable, { type DataColumn } from '../../ui/DataTable'
 import { EmptyState, InsufficientState, LoadingState, type InsufficientStateProps } from '../../ui/StateViews'
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
 import { useValuationFill } from './useValuationFill'
-import { screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
+import { currentResult, priceDigits, screenerEmptyKind, screenerPoolTooThin } from './screenerPool'
 import { SCREENER_DEFAULT_TOP_N, SCREENER_INIT, readScreenerSession, writeScreenerSession, type ScreenerFilter } from '../../screenerFilters'
 import { DATA_NEED_TEXT, FUNDAMENTALS_SYNC, PRESETS, VALUATION_FILL, dataGaps, findPreset, historyPendingText, type DataGap } from '../../screenerPresets'
 import { useInitStatus } from '../../hooks/useInitStatus'
@@ -60,9 +62,6 @@ function endedReportQuarters(now: Date) {
   return Array.from({ length: 24 }, (_, i) => new Date(Date.UTC(year, quarterStartMonth - 3 * i, 0)).toISOString().slice(0, 10))
 }
 
-// 快照还没建好时第一次筛选要等一会儿：说明在算什么。
-const SCREEN_SLOW = '正在汇总全市场近一年日线和近 5 年估值分位，第一次可能要十几秒，之后直接用算好的结果…'
-
 const inputCls =
   'h-8.5 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--bg-subtle)] px-2.5 text-xs mono text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] focus:outline-none'
 
@@ -109,13 +108,15 @@ export default function Screener() {
   const [customPresets, setCustomPresets] = useState<ScreenerPreset[]>([])
   const [savingOpen, setSavingOpen] = useState(false)
   const [presetName, setPresetName] = useState('')
-  const [data, setData] = useState<ScreenerResp | null>(null)
+  const [result, setData] = useState<(ScreenerResp & { filters: FilterState }) | null>(null)
+  const data = currentResult(result, f)
   const [busy, setBusy] = useState(false)
   const [fundamentalBusy, setFundamentalBusy] = useState(false)
   const [fundamentalFrom, setFundamentalFrom] = useState('')
   const reportQuarters = endedReportQuarters(new Date())
   const reportFrom = reportQuarters.includes(fundamentalFrom) ? fundamentalFrom : ''
   const [error, setError] = useState('')
+  const currentJob = useCurrentJob()
   const backfill = useFullMarketBackfill()
   const valuationFill = useValuationFill()
   const [page, setPage] = useState(1)
@@ -156,7 +157,6 @@ export default function Screener() {
   }, [])
   const mounted = useRef(false)
   const requestNumber = useRef(0)
-  const appliedFilters = useRef('')
   const toast = useToast()
   const confirm = useConfirm()
 
@@ -213,11 +213,14 @@ export default function Screener() {
       .then(
         (res) => {
           if (request !== requestNumber.current) return
-          appliedFilters.current = JSON.stringify(st)
-          setData(res)
+          setData({ ...res, filters: st })
           setPage(1)
         },
-        (e: Error) => { if (request === requestNumber.current) setError(e.message) },
+        (e: Error) => {
+          if (request !== requestNumber.current) return
+          setData(null)
+          setError(e.message)
+        },
       )
       .finally(() => { if (request === requestNumber.current) setBusy(false) })
   }, [])
@@ -316,7 +319,7 @@ export default function Screener() {
   }, [toast])
 
   const exportCSV = () => {
-    if (!data?.items?.length) return
+    if (busy || !data?.items?.length) return
     const head = ['代码', '类别', '名称', '日期', '收盘价', '总市值(亿)', 'PE(TTM)', '5年PE分位(%)', 'PB', '5年PB分位(%)', '20日涨跌(%)', '60日涨跌(%)', '相对MA200(%)', '成交额(万)', '后20日收益(%)', '后60日收益(%)', '后120日收益(%)']
     if (data.factorWeights) head.push('综合得分', ...FACTORS.map(({ label }) => `${label}得分`))
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
@@ -325,7 +328,7 @@ export default function Screener() {
       r.kind,
       r.name,
       r.date,
-      fmtNumber(r.close,2),
+      fmtNumber(r.close, priceDigits(r.kind)),
       fmtNumber(r.totalMv,2) ?? '',
       fmtNumber(r.peTtm,2) ?? '',
       fmtNumber(r.pePct5Y,1) ?? '',
@@ -351,7 +354,7 @@ export default function Screener() {
   }
 
   const applyTop = async (destination: 'watch' | 'portfolio') => {
-    if (!data?.factorWeights || appliedFilters.current !== JSON.stringify(f) || applyingTop) return
+    if (!data?.factorWeights || busy || applyingTop) return
     const top = data.items.slice(0, topN)
     if (!top.length) return
     setApplyingTop(true)
@@ -383,7 +386,7 @@ export default function Screener() {
   // V5：样本池只有几只（全市场日线没回填）时，“没命中”不代表条件太严，要说清缺数据。
   const thinPool = !!data && !isBacktest && screenerPoolTooThin(data.universe, isFundOnly)
   const emptyKind = screenerEmptyKind(busy, !!data, error)
-  const resultEmpty = emptyKind === 'loading' ? <LoadingState inline label="正在筛选…" slowLabel={SCREEN_SLOW} className="justify-center" />
+  const resultEmpty = emptyKind === 'loading' ? <LoadingState inline label="正在筛选…" slowLabel={marketWait('screener', currentJob)} className="justify-center" />
     : emptyKind === 'failed' ? '这次没有筛出结果（见上方错误提示），可点右上角“刷新”重试'
     : data?.noDataMarkets?.length ? `本地还没有${data.noDataMarkets.join('、')}股票的日线，暂时筛不了`
     : '没有符合条件的证券，可放宽筛选条件后重试'
@@ -423,14 +426,14 @@ export default function Screener() {
       title: isBacktest ? '历史截面那天的收盘价'
         : closeFromQuote ? '今天 15:00 的收盘报价，当晚日线同步后换成入库的收盘价；没入库的只取当前页前 25 只'
           : '截面日的收盘价（筛选和排序都按它）；交易时段这一列换成“现价、今日涨跌”',
-      render: (r) => (rowNeedsQuote(price.mode, r.date, price.today) ? <LivePrice kind={r.kind} code={r.code} feed={feed} /> : <span className="mono" title={r.noTrade ? `停牌或当天没有成交，这是 ${r.date} 的收盘价` : undefined}>{fmtNumber(r.close, r.kind === 'fund' ? 3 : 2)}{r.noTrade && !isBacktest && <span className="muted ml-1 text-[11px]">{r.date.slice(5)}</span>}</span>),
+      render: (r) => (rowNeedsQuote(price.mode, r.date, price.today) ? <LivePrice kind={r.kind} code={r.code} feed={feed} /> : <span className="mono" title={r.noTrade ? `停牌或当天没有成交，这是 ${r.date} 的收盘价` : undefined}>{fmtNumber(r.close, priceDigits(r.kind))}{r.noTrade && !isBacktest && <span className="muted ml-1 text-[11px]">{r.date.slice(5)}</span>}</span>),
       sortValue: (r) => r.close, sortable: closeFromQuote ? false : undefined, className: 'num',
     }
     // 按价格筛或排、且用的是实时价时，把筛选那一刻的价单独列出来：“现价”只订阅前 25 只，而且之后还会变。
     const pricedAt = pricedBy(f) && data?.pricing?.basis === 'live' ? data.pricing.at.slice(11, 16) : ''
     const pricedColumn: DataColumn<ScreenerRow>[] = pricedAt ? [{
       key: 'filterPrice', label: `筛选价（${pricedAt}）`, title: '筛选用的价：全市场每分钟扫一轮；停牌或当天没有成交的是更早那天的收盘价',
-      render: (r) => <span className="mono">{fmtNumber(r.price ?? r.close, r.kind === 'fund' ? 3 : 2)}{r.priceAt && r.priceAt.length <= 10 && <span className="muted ml-1 text-[11px]">{r.priceAt.slice(5)}</span>}</span>,
+      render: (r) => <span className="mono">{fmtNumber(r.price ?? r.close, priceDigits(r.kind))}{r.priceAt && r.priceAt.length <= 10 && <span className="muted ml-1 text-[11px]">{r.priceAt.slice(5)}</span>}</span>,
       sortValue: (r) => r.price ?? r.close, className: 'num', sortable: false,
     }] : []
     if (isRanked) {
@@ -668,7 +671,7 @@ export default function Screener() {
         </div>
         {f.factorWeights && <div className="border-t border-[var(--line)] p-3"><ScreenerFactors weights={f.factorWeights} onChange={factorWeights => patchFilter({ factorWeights })}
           count={isRanked ? allItems.length : 0} topN={topN} setTopN={setTopN} onWatch={() => void applyTop('watch')} onPortfolio={() => void applyTop('portfolio')}
-          pending={busy || applyingTop || appliedFilters.current !== JSON.stringify(f)} neutralFactors={data?.neutralFactors} /></div>}
+          pending={busy || applyingTop || !data} neutralFactors={data?.neutralFactors} /></div>}
 
         <fieldset className={groupCls}>
           {groupHead('price')}
@@ -932,7 +935,7 @@ export default function Screener() {
               />
               只看自选 ({data?.watched ?? 0})
             </label>
-            <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={!data?.items?.length} onClick={exportCSV}>
+            <button type="button" className="btn btn-ghost h-7 px-2 text-xs" disabled={busy || !data?.items?.length} onClick={exportCSV}>
               <Download className="h-3.5 w-3.5" />
               导出
             </button>
@@ -943,7 +946,7 @@ export default function Screener() {
           </div>
         </div>
         {/* v4 P11：这组条件过去 3 年回测（内置方案的战绩已在卡片上，选了方案时不重复）；v7 W4 起点按钮才跑 */}
-        {!activeDef && <ConditionBacktest filter={f} total={data?.total} ready={!!data && !busy && appliedFilters.current === JSON.stringify(f)}
+        {!activeDef && <ConditionBacktest filter={f} calendarRevision={data?.calendarRevision} total={data?.total} ready={!!data && !busy}
           disabledReason={isFundOnly ? '场内基金没有估值和财报，多因子回测只覆盖股票' : isBacktest ? '正在回看历史截面，回到“最新实时截面”后再回测这组条件' : noMarketData || thinPool ? '全市场日线还没同步完，暂时不能回测' : undefined} />}
         {(noMarketData || thinPool) && !isBacktest ? (
           <div className="grid gap-1.5 p-3">

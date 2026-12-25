@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -433,6 +434,225 @@ func TestValuationRecomputesAfterHistoryDeepens(t *testing.T) {
 	src.downloads = nil
 	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" || jobLogContains(status, "需要计算") {
 		t.Fatalf("重算之后不该再算：%+v %v", status, err)
+	}
+}
+
+func TestLateReportRecomputesWithoutNewBars(t *testing.T) {
+	r, st, src := newValuationRunner(t)
+	ctx := t.Context()
+	run := func(full bool) {
+		t.Helper()
+		if status, err := r.RunValuation(ctx, full); err != nil || status.State != "done" {
+			t.Fatalf("%v %v", status, err)
+		}
+	}
+	// 年报漏了一只，11 月日线、市值都已写完，次月才补到。
+	file := src.files[2]
+	original := src.reports[file.Name]
+	src.reports[file.Name] = original[1:]
+	run(false)
+	src.reports[file.Name] = original
+	src.files[2].Hash = "b2"
+	now := r.now().AddDate(0, 0, 31)
+	r.now = func() time.Time { return now }
+	run(false)
+	check := func(index int, wantPE, wantPB float64) {
+		t.Helper()
+		e, err := st.StockExt(ctx, "600519")
+		if err != nil || len(e) <= index || e[index].PETTM == nil || *e[index].PETTM != wantPE || e[index].PB == nil || *e[index].PB != wantPB {
+			t.Errorf("第 %d 根应为 PE %g PB %g，实际 %+v %v", index, wantPE, wantPB, e, err)
+		}
+	}
+	check(0, 1000.0/40, 1000.0/420)
+	check(2, 1200.0/46, 1200.0/500)
+	// 同一公告日的数字事后更正，不能回写到更正前。全量重算也要一致。
+	src.files[2].Hash = "b3"
+	profit := 44.0
+	original[0].NetProfitParent = &profit
+	now = now.AddDate(0, 0, 31)
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600519": {{Date: now.Format(time.DateOnly), Close: 12, Mult: 1}, {Date: now.AddDate(0, 0, 1).Format(time.DateOnly), Close: 12, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, full := range []bool{false, true} {
+		run(full)
+		check(3, 1200.0/46, 1200.0/500)
+		check(4, 1200.0/50, 1200.0/500)
+	}
+}
+
+func upgradeValuationFixture(t *testing.T, emptyBatch bool) (*Runner, *store.Store, *valSource) {
+	t.Helper()
+	ctx := t.Context()
+	_, st, src := newValuationRunner(t)
+	if err := st.SaveShareChanges(ctx, src.shares); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range src.files[1:] {
+		if err := st.SaveFinFile(ctx, f, src.reports[f.Name], time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phases := freshPhases()
+	for i := range phases {
+		phases[i].State = PhaseDone
+	}
+	if err := st.SaveJSON(ctx, SettingInitState, InitStatus{State: InitDone, Phases: phases}); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟升级前已存财报和股本，初始化也已经完成。
+	path, marketPath, _ := st.AllPaths()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	driver := store.AnalyticalEngine
+	if driver != "duckdb" {
+		driver = "sqlite"
+	}
+	db, err := sql.Open(driver, marketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmts := []string{"UPDATE stock_daily_ext SET total_mv=1, pb=1", "DELETE FROM valuation_pending", "DELETE FROM analytical_migration WHERE name='valuation_pending_v1'"}
+	if emptyBatch {
+		// 模拟入队后丢失了日线的股票，队尾只留一只可算的 600519。
+		stmts = append(stmts, "DELETE FROM stock_daily_ext WHERE code='000001'", "DELETE FROM stock_bar WHERE code='000001'")
+		var values []string
+		for i := 1; i <= 20; i++ {
+			values = append(values, fmt.Sprintf("('%06d',0,1)", i))
+		}
+		stmts = append(stmts, "INSERT INTO valuation_pending(code,after_day,revision) VALUES "+strings.Join(values, ","))
+	}
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reopened.Close() })
+	r := NewRunner(reopened, nil, market.CN, time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC))
+	return r, reopened, src
+}
+
+func TestDailyValuationWaitsForMissingPeriods(t *testing.T) {
+	ctx := t.Context()
+	r, st, src := newValuationRunner(t)
+	if err := st.SaveShareChanges(ctx, src.shares); err != nil {
+		t.Fatal(err)
+	}
+	src.failFiles = map[string]bool{"gpcw20230930.zip": true}
+	r.valuationAfterSync(ctx)
+	if rows, err := st.StockExt(ctx, "600519"); err != nil || len(rows) != 3 || rows[2].TotalMV != nil || rows[2].PETTM != nil {
+		t.Fatalf("财报未齐时不能预写首次估值 %+v %v", rows, err)
+	}
+	src.failFiles = nil
+	r.valuationAfterSync(ctx)
+	if rows, err := st.StockExt(ctx, "600519"); err != nil || len(rows) != 3 || rows[2].PETTM == nil || *rows[2].PETTM != 1200.0/46 {
+		t.Fatalf("补齐财报后应按完整 TTM 计算 %+v %v", rows, err)
+	}
+}
+
+func TestUpgradeValuationEmptyFirstBatch(t *testing.T) {
+	ctx := t.Context()
+	r, st, _ := upgradeValuationFixture(t, true)
+	const today = "2024-11-04"
+	s := NewScheduler(r, nil)
+	s.now = func() time.Time { return at(today, "18:00") }
+	if err := st.SetSettings(ctx, map[string]string{SettingScheduleDone: today, settingStocksSuccess: today}); err != nil {
+		t.Fatal(err)
+	}
+	s.tickValuationHistory(ctx, today)
+	if job := r.Current(); job == nil || job.Done != 21 || job.State != "done" {
+		t.Fatalf("一片内应越过前 20 只空结果，处理第 21 只：%+v", job)
+	}
+	if pending, err := st.ValuationHistoryTargets(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("空结果也应出队：%+v %v", pending, err)
+	}
+	if rows, err := st.StockExt(ctx, "600519"); err != nil || len(rows) != 3 || rows[2].PETTM == nil || *rows[2].PETTM != 1200.0/46 {
+		t.Fatalf("第 21 只估值未订正：%+v %v", rows, err)
+	}
+}
+
+func TestUpgradeValuationYieldsAfterBatch(t *testing.T) {
+	ctx := t.Context()
+	r, st, _ := upgradeValuationFixture(t, true)
+	targets, err := st.ValuationHistoryTargets(ctx)
+	if err != nil || len(targets) != 21 {
+		t.Fatalf("targets=%+v %v", targets, err)
+	}
+	jobCtx, id, err := r.begin(ctx, valuationHistoryJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.finish(id, "done", "")
+	if _, _, err := r.begin(ctx, "sync"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("同步应先请求让路：%v", err)
+	}
+	var res valuationResult
+	if err := r.computeValuation(jobCtx, jobCtx, targets, valuationOpts{full: true, history: true}, true, &res); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := st.ValuationHistoryTargets(ctx); err != nil || len(left) != 1 || left[0].Code != "600519" {
+		t.Fatalf("应只提交第一批，保留第 21 只：%v %v", left, err)
+	}
+}
+
+func TestUpgradeValuationAfterRetries(t *testing.T) {
+	ctx := t.Context()
+	r, st, src := upgradeValuationFixture(t, false)
+	if in := NewInitializer(r); in.Status(ctx).State != InitDone || in.Filling(ctx, "valuation") {
+		t.Fatal("升级不能重开初始化")
+	}
+	const today = "2024-11-04"
+	now := at(today, "18:00")
+	s := NewScheduler(r, nil)
+	s.now = func() time.Time { return now }
+	r.SetStocks([]ds.StockSource{src}, 1)
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600519": {{Date: today, Close: 13, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.valuationAfterSync(ctx)
+	if rows, err := st.StockExt(ctx, "600519"); err != nil || len(rows) != 4 || rows[3].PETTM == nil || *rows[3].PETTM != 1300.0/46 {
+		t.Fatalf("日常增量未更新 %+v %v", rows, err)
+	}
+	if err := st.SetSettings(ctx, map[string]string{settingFullStocksDue: now.Format(time.RFC3339Nano), settingFullStocksDate: today,
+		settingFullStocksDone: today, settingStocksSuccess: today, settingMaintenanceDone: today, SettingFirstBackfill: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantPending bool) {
+		t.Helper()
+		s.tickStocks(ctx)
+		if pending, err := st.ValuationHistoryTargets(ctx); err != nil || (len(pending) > 0) != wantPending {
+			t.Fatalf("pending=%v, want %v: %v", pending, wantPending, err)
+		}
+	}
+	check(true) // 极速同步的核心重试还没结束
+	if rows, err := st.StockExt(ctx, "000001"); err != nil || len(rows) != 2 || rows[0].PB == nil || *rows[0].PB != 1 || rows[1].PB == nil || *rows[1].PB != 1 {
+		t.Fatalf("没有新日线时应保留已提交的整段估值 %+v %v", rows, err)
+	}
+	if err := st.SetSettings(ctx, map[string]string{SettingScheduleDone: today, settingCoreRetryDue: now.Add(time.Minute).Format(time.RFC3339Nano)}); err != nil {
+		t.Fatal(err)
+	}
+	check(true) // 仍有后台核心重试
+	if err := st.SetSetting(ctx, settingCoreRetryDue, ""); err != nil {
+		t.Fatal(err)
+	}
+	_, id, err := r.begin(ctx, "sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	r.finish(id, "done", "")
+	check(false)
+	rows, err := st.StockExt(ctx, "000001")
+	if err != nil || len(rows) != 2 || rows[0].PB == nil || *rows[0].PB != 100.0/90 || rows[1].PB == nil || *rows[1].PB != 100.0/80 {
+		t.Fatalf("老值和最新日应一起订正 %+v %v", rows, err)
 	}
 }
 

@@ -15,6 +15,12 @@ export function initVisible(status: InitStatus | null | undefined): boolean {
   return status?.state === 'running' || status?.state === 'paused'
 }
 
+/** 冷开时健康检查不能区分暂停与已完成，状态读取失败后降频重取。 */
+export function initPollMs(query: { data?: InitStatus; error?: unknown }, initializing: boolean) {
+  if (query.error) return 15_000
+  return initializing || initVisible(query.data) ? 5_000 : null
+}
+
 /**
  * 各阶段“有结果”的状态签名：某个阶段结束（含部分完成），或部分完成的阶段重试后变成完成时签名会变，
  * 页面据此重新加载数据。只比较数量会漏掉“部分完成 → 完成”。

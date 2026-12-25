@@ -2,8 +2,10 @@ package job
 
 import (
 	"context"
+	"database/sql"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,5 +108,59 @@ func TestTDXPackSyncerP10(t *testing.T) {
 	}
 	if fetches != 3 {
 		t.Fatalf("fetches=%d", fetches)
+	}
+}
+
+func TestTDXPackExtFailureRollsBackBar(t *testing.T) {
+	ctx := t.Context()
+	const code = "600000"
+	path := filepath.Join(t.TempDir(), "pack.db")
+	seed, err := storetest.Open(t, path, store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// 只给测试库加约束，使第二天的同量成交在扩展表落库时才失败。
+	// 证券代码和日线必须合法，才能走到事务内先写日线再写扩展的路径。
+	driver := "sqlite"
+	if store.AnalyticalEngine == "duckdb" {
+		driver = "duckdb"
+	}
+	db, err := sql.Open(driver, store.DefaultDuckPath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("CREATE UNIQUE INDEX pack_test_volume ON stock_daily_ext(code,volume)")
+	if closeErr := db.Close(); err != nil || closeErr != nil {
+		t.Fatalf("加测试约束 %v %v", err, closeErr)
+	}
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.EnsureStocks(ctx, []string{code}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"seed": {code: {{Date: "2024-10-31", Close: 10, Mult: 1}}}}, map[string][]ds.StockExt{code: {{Date: "2024-10-31", Volume: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	row := tdxpack.Row{Code: code, Market: "sh", Date: "2024-11-01", PrevClose: 10, Close: 11, Volume: 1}
+	s := NewTDXPackSyncer(st, func(context.Context, string) ([]tdxpack.Row, error) { return []tdxpack.Row{row}, nil })
+	rep, err := s.SyncDate(ctx, row.Date, false)
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "constraint") || rep.BarsInserted != 1 || rep.ExtSaved != 1 {
+		t.Fatalf("应在扩展写入时触发约束冲突 %+v %v", rep, err)
+	}
+	got, err := st.StockBars(ctx, code, "")
+	ext, extErr := st.StockExt(ctx, code)
+	list, listErr := st.StockList(ctx)
+	if err != nil || extErr != nil || listErr != nil || len(got) != 1 || len(ext) != 1 || len(list) != 1 || got[0].Date != "2024-10-31" || ext[0].Date != "2024-10-31" || list[0].LastDate != "2024-10-31" {
+		t.Fatalf("日线、扩展或进度未回滚 %v %v %v %v %v %v", got, ext, list, err, extErr, listErr)
+	}
+	row.Volume = 2
+	if rep, err := s.SyncDate(ctx, row.Date, false); err != nil || rep.BarsInserted != 1 || rep.ExtSaved != 1 {
+		t.Fatalf("修正成交量后应能重试 %+v %v", rep, err)
 	}
 }

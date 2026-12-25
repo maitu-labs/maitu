@@ -1,25 +1,27 @@
 import { Wallet } from 'lucide-react'
-import type { Overview, TrackRecord } from '../../api/types'
+import type { Overview, StrategyItem } from '../../api/types'
 import { pageHref } from '../../navigationModel'
 import { TIER_COLOR, TIER_SHORT, VALUATION_ANCHORS, temperatureMissingLine, valuationWindowLabel, zoneOf } from '../../temperature'
 import { Panel } from '../../ui/Panel'
 import { InsufficientState } from '../../ui/StateViews'
 import { HoverTip, Term } from '../../ui/Term'
-import { TrackRecordChip, TrackRecordChipView } from '../../ui/TrackRecordChip'
 import { positionRuleNote } from '../../ui/trackRecordModel'
+import { AdviceVerdict } from './AdviceVerdict'
 import { blockedRemedy, temperatureDimsNote, temperatureMissingDims } from './todayModel'
 
 /**
- * v5 右栏“仓位建议”（方案 6.1）：大字建议仓位 + 估值档 + 温度、一个紧凑战绩徽章、“按此调模拟盘”。
+ * v5 右栏“仓位建议”（方案 6.1）：大字建议仓位 + 估值档 + 温度、一句依据（v11-P2，和策略库同一句）、“按此调模拟盘”。
  * 估值依据、仓位构成、规则说明放进悬停（L1）和 ⓘ（L2），不常驻；估值缺失时不给仓位（不按“合理”档冒充 50%），写清缺什么、一键补齐。
  * “按此调模拟盘”只打开模拟盘的调仓预览，确认后才下单，所有委托经核心风控。
  */
-export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track, historyFilling }: {
+export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, strategy, strategyNote, historyFilling }: {
   data: Overview | undefined
-  /** 首次安装的第二遍（更早的历史日线）还没做完：缺广度时写“广度还在补历史”。 */
+  /** 长历史还没就绪（首次安装的第二遍没做完）：缺广度时写“广度还在补历史”。 */
   historyFilling?: boolean
-  /** 首页 bundle 里已取到的仓位战绩（有就直接画，不再单独请求）。 */
-  track?: TrackRecord
+  /** 首页在用的那条策略；没取到、或和这个仓位不是同一版参数时为空（adviceBasis）。 */
+  strategy?: StrategyItem
+  /** 依据写不出来时的一句话。 */
+  strategyNote?: string
   error: string
   onFix: () => void
   fixBusy: boolean
@@ -67,9 +69,7 @@ export function PositionPanel({ data, error, onFix, fixBusy, fixMessage, track, 
                 <span style={{ width: `${Math.max(0, Math.min(100, pct))}%`, background: 'var(--accent)' }} />
               </span>
             </HoverTip>
-            <div className="today-position-foot">
-              {track ? <TrackRecordChipView data={track} compact /> : <TrackRecordChip kind="position" compact />}
-            </div>
+            {strategy ? <AdviceVerdict item={strategy} /> : strategyNote ? <p className="advice-verdict m-0 text-[var(--ink-3)]">{strategyNote}</p> : null}
             <div className="mt-2 flex flex-wrap gap-2">
               <a className="btn h-7 no-underline" href={pageHref('valuation')} title={basis ? `${basis}；点开看估值雷达、温度计四维与算法推导` : '估值雷达、温度计四维、算法推导'}>为什么是 {pct}%？</a>
               <a className="btn btn-primary h-7 no-underline" href={pageHref('sim', { action: 'rebalance' })} data-ux-block="rebalance" title="按这个建议仓位测算模拟盘调仓清单，预览确认后才下单（经风控）"><Wallet size={13} />按此调模拟盘 →</a>

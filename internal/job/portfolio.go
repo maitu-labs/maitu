@@ -64,6 +64,16 @@ func portfolioInput(ctx context.Context, st *store.Store, hub *ds.Hub, mkt marke
 				dates[i], closes[i], mults[i] = b.Date, b.Close, b.Mult
 			}
 			a.Prices = portfolio.HFQ(dates, closes, mults)
+			exts, err := st.StockExt(ctx, it.Code)
+			if err != nil {
+				return portfolio.Input{}, err
+			}
+			a.Blocked = map[string]bool{}
+			for _, e := range exts {
+				if e.VolumeKnown() && e.Volume <= 0 {
+					a.Blocked[e.Date] = true
+				}
+			}
 		case store.SecOFund:
 			navs, err := st.FundNAV(ctx, it.Code)
 			if err != nil {

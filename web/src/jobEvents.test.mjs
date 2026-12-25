@@ -53,3 +53,13 @@ test('full-market backfill slices finish quietly; other init phases still toast'
   assert.equal(jobFinishQuiet(job(1, 'done', 'init-core')), false)
   assert.equal(jobFinishQuiet(job(1, 'done')), false)
 })
+
+test('后台订正结束不触发页面刷新，手动估值保持原样', () => {
+  for (const state of ['done', 'failed', 'canceled', 'partial']) {
+    const slice = job(3, state, 'valuation-history')
+    assert.equal(jobFinishTransition(job(3, 'running', slice.kind), slice), null)
+    assert.equal(jobFinishTransition(job(2, 'done'), slice), null)
+  }
+  const manual = job(4, 'done', 'valuation')
+  assert.equal(jobFinishTransition(job(4, 'running', manual.kind), manual), manual)
+})

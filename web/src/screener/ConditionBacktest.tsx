@@ -27,6 +27,7 @@ type View = { k: 'idle' } | { k: 'loading'; text: string } | { k: 'job'; job: Sc
 
 type Props = {
   filter: ScreenerFilter
+  calendarRevision: number | undefined
   /** 当前结果已按这组条件筛完（没有在加载）；没筛完时按钮不可点。 */
   ready: boolean
   /** 不回测的原因（场内基金、历史截面等）；为空时可以回测。 */
@@ -35,9 +36,9 @@ type Props = {
   total?: number
 }
 
-export default function ConditionBacktest({ filter, ready, disabledReason, total }: Props) {
+export default function ConditionBacktest({ filter, calendarRevision, ready, disabledReason, total }: Props) {
   const req = useMemo(() => backtestRequest(filter), [filter])
-  const key = useMemo(() => backtestKey(req), [req])
+  const key = useMemo(() => calendarRevision == null ? '' : backtestKey(req, calendarRevision), [req, calendarRevision])
   const [view, setView] = useState<View>({ k: 'idle' })
   const [doneAt, setDoneAt] = useState('')
   const lastId = useRef('')
@@ -75,7 +76,7 @@ export default function ConditionBacktest({ filter, ready, disabledReason, total
   useEffect(() => {
     stop()
     setDoneAt('')
-    const entry = disabledReason ? undefined : cached(key)
+    const entry = disabledReason || !key ? undefined : cached(key)
     if (entry?.result) {
       setView({ k: 'job', job: { id: entry.id, state: 'done', position: 0, elapsedMs: 0, estimateSec: 0, result: entry.result } })
       setDoneAt(entry.doneAt ?? '')
@@ -92,7 +93,7 @@ export default function ConditionBacktest({ filter, ready, disabledReason, total
 
   /** 点“回测这组条件”、重试、重新回测：一次点击发一次请求。 */
   const start = () => {
-    if (!ready || disabledReason) return
+    if (!ready || !key || disabledReason) return
     stop()
     remember(key, null)
     setDoneAt('')

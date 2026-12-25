@@ -30,6 +30,7 @@ type dataHealthResponse struct {
 	Problems     int                `json:"problems"` // 有问题的数据域数（正在补齐的不算）
 	Critical     bool               `json:"critical"` // 仓位建议依赖的数据缺失（顶栏状态点显示红色）
 	Initializing bool               `json:"initializing"`
+	InitPaused   bool               `json:"initPaused,omitempty"`
 	InitPhase    string             `json:"initPhase,omitempty"`
 	Expected     string             `json:"expected"`
 	Domains      []job.HealthDomain `json:"domains"`
@@ -67,6 +68,9 @@ func (s *Server) dataHealthKey(ctx context.Context) string {
 	key := "-"
 	if cur := s.runner.Current(); cur != nil {
 		key = fmt.Sprintf("%d:%s", cur.ID, cur.State)
+		if cur.Phase == "derived" {
+			key += ":derived"
+		}
 	}
 	if s.opt.Init != nil {
 		st := s.opt.Init.Status(ctx)
@@ -726,7 +730,9 @@ func syncingDomains(kind string) []string {
 		return append(core, job.HealthDomainStocks, "core.breadth", job.HealthDomainNames)
 	case "sync-core", "sync-fast", "init-core":
 		return core
-	case "breadth", "breadth-backfill", "init-stocks", "init-history", "init-derived", "init-watchlist":
+	case "derived", "init-derived":
+		return initPhaseDomains("derived")
+	case "breadth", "breadth-backfill", "init-stocks", "init-history", "init-watchlist":
 		return []string{job.HealthDomainStocks, "core.breadth"}
 	case "names", "init-names", "daily-maintenance":
 		return []string{job.HealthDomainNames}
@@ -750,6 +756,7 @@ func syncingDomains(kind string) []string {
 
 // markSyncing 标出正在由后台任务（含首次初始化）补齐的数据域：不计入总体状态，修复按钮暂不显示。
 func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domains []job.HealthDomain) {
+	const paused = "首次初始化已暂停"
 	busy := map[string]string{}
 	for domain := range s.fixPending() {
 		busy[domain] = "修复已排队，等首次初始化让出后台任务后自动开始"
@@ -758,14 +765,24 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 		for _, key := range syncingDomains(cur.Kind) {
 			busy[key] = "后台正在同步"
 		}
+		if cur.Phase == "derived" {
+			for _, key := range initPhaseDomains("derived") {
+				busy[key] = "正在重算历史数据"
+			}
+		}
 	}
 	if s.opt.Boards != nil && s.opt.Boards.Progress(ctx).Running {
 		busy[job.HealthDomainBoards] = "后台正在同步"
 	}
 	if s.opt.Init != nil {
 		st := s.opt.Init.Status(ctx)
-		if st.State == job.InitRunning {
-			res.Initializing = true
+		if st.State == job.InitRunning || st.State == job.InitPaused {
+			res.Initializing = st.State == job.InitRunning
+			res.InitPaused = st.State == job.InitPaused
+			reason := "首次初始化正在补齐"
+			if res.InitPaused {
+				reason = paused
+			}
 			for _, p := range st.Phases {
 				if p.Key == st.Current {
 					res.InitPhase = p.Label
@@ -778,13 +795,13 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 				}
 				for _, key := range initPhaseDomains(p.Key) {
 					if _, ok := busy[key]; !ok {
-						busy[key] = "首次初始化正在补齐"
+						busy[key] = reason
 					}
 				}
 			}
 			// 指数阶段做过一轮仍有缺的（多半是境外行情源连不上）：初始化期间不算异常，例行同步之后会自动再试。
 			for _, key := range []string{job.HealthDomainCNIndices, job.HealthDomainGlobal} {
-				if _, ok := busy[key]; !ok {
+				if _, ok := busy[key]; !ok && res.Initializing {
 					busy[key] = "还没有全部更新到最新，之后会自动再试"
 				}
 			}
@@ -797,6 +814,9 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 		}
 		domains[i].Syncing = true
 		domains[i].Fix = nil
+		if reason == paused {
+			domains[i].Recover = "点“继续初始化”后接着补齐"
+		}
 		if !strings.Contains(domains[i].Detail, reason) {
 			domains[i].Detail = strings.TrimSpace(reason + "。" + domains[i].Detail)
 		}
@@ -812,8 +832,10 @@ func initPhaseDomains(phase string) []string {
 		return []string{job.HealthDomainNames}
 	case "indices":
 		return []string{job.HealthDomainCNIndices, job.HealthDomainGlobal}
-	case "stocks", "history", "derived":
-		return []string{job.HealthDomainStocks, "core.breadth"}
+	case "stocks", "history":
+		return []string{job.HealthDomainStocks, job.HealthDomainOHLC, "core.breadth"}
+	case "derived":
+		return []string{"core.breadth", healthDomainTemperature}
 	case "valuation":
 		return []string{job.HealthDomainValuation, job.HealthDomainFundamental}
 	case "fundamentals":

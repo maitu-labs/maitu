@@ -36,7 +36,7 @@ const (
 )
 
 // cloudFields 是个股数组每一列的含义（接口里一并返回，前端按名取列）。
-var cloudFields = []string{"code", "name", "pct", "price", "amount", "mv", "floatMv", "amp"}
+var cloudFields = []string{"code", "name", "pct", "price", "amount", "mv", "floatMv", "amp", "sharesPending"}
 
 // cloudScope 是云图左栏的一个范围。
 type cloudScope struct {
@@ -308,7 +308,7 @@ func sortCloudNodes(nodes []*cloudNode) {
 	})
 }
 
-// cloudStockRow 把一只股票压成数组：[代码, 名称, 涨跌(小数，停牌为 null), 现价, 成交额(元), 总市值(元), 流通市值(元), 振幅(小数)]。
+// cloudStockRow 把一只股票压成数组：[代码, 名称, 涨跌(小数，停牌为 null), 现价, 成交额(元), 总市值(元), 流通市值(元), 振幅(小数), 股本待核(1/0)]。
 // 没有的数值写 null（不用 0 冒充）。
 func cloudStockRow(code, name string, st job.HomeStock) []any {
 	var pct, amp, mv, fmv any
@@ -328,7 +328,11 @@ func cloudStockRow(code, name string, st job.HomeStock) []any {
 	if price <= 0 {
 		price = st.PreClose
 	}
-	return []any{code, name, pct, roundTo(price, 3), math.Round(st.Amount), mv, fmv, amp}
+	pending := 0
+	if st.SharesPending {
+		pending = 1
+	}
+	return []any{code, name, pct, roundTo(price, 3), math.Round(st.Amount), mv, fmv, amp, pending}
 }
 
 // ---- 状态与缓存 ----
@@ -716,7 +720,7 @@ func (s *Server) cloudAmountCompare(snap *job.HomeMarketSnapshot) map[string]any
 const cloudTopMax = 50
 
 // cloudTopFields 是 top=N 时个股数组的列（小图不用流通市值与振幅）。
-var cloudTopFields = []string{"code", "name", "pct", "price", "amount", "mv"}
+var cloudTopFields = []string{"code", "name", "pct", "price", "amount", "mv", "sharesPending"}
 
 // trimCloudStocks 每个二级行业只留面积最大的前 top 只（行已按面积降序），并去掉小图用不到的列。
 // 行业的只数、成交额、涨跌家数仍是全部成分的。

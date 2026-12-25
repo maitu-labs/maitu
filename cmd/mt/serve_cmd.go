@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -103,6 +104,10 @@ func cmdServe(args []string) error {
 		defer rf.Close()
 		log.SetOutput(rf)
 	}
+	diagnostics := &web.DiagnosticLog{}
+	output := log.Writer()
+	log.SetOutput(io.MultiWriter(output, diagnostics))
+	defer log.SetOutput(output)
 	// 关停顺序（defer 后进先出）：取消信号 → 后台任务 Shutdown 并等待 → webSrv.Close → 插件 → 关库。
 	defer a.store.Close()
 	defer ext.CloseAll()
@@ -179,6 +184,7 @@ func cmdServe(args []string) error {
 		return err != nil || open // 查日历失败按交易日处理（宁可多轮询，不能盘中停推）
 	}, localRefClose(a.store))
 	webSrv := web.New(web.Options{
+		DiagnosticLog:      diagnostics,
 		Quote:              quoteEngine,
 		PasswordHash:       a.cfg.AdminPasswordHash,
 		TrustProxy:         trust,

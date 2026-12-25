@@ -75,12 +75,17 @@ func (r *Runner) rotationUniverse(ctx context.Context, spec backtest.RotationSpe
 				dates[i], close[i], mult[i] = b.Date, b.Close, b.Mult
 			}
 			adjusted := portfolio.HFQ(dates, close, mult)
+			byDate, extErr := r.stockExtByDate(ctx, code)
+			if extErr != nil {
+				return nil, extErr
+			}
 			names, _ := r.store.SecurityNames(ctx, []store.Security{{Kind: store.SecFund, Code: code}}) // 读不到名称时按没有名称判断
 			name := names[store.SecFund+":"+code]
 			for i, date := range dates {
 				if date <= end {
+					e := byDate[date]
 					// 不复权收盘、除权乘数与名称供轮动回测判断涨跌停
-					universe[code] = append(universe[code], backtest.CustomSeriesPoint{Date: date, Close: adjusted[date], RawClose: close[i], Mult: mult[i], Name: name})
+					universe[code] = append(universe[code], backtest.CustomSeriesPoint{Date: date, Close: adjusted[date], RawClose: close[i], Mult: mult[i], Name: name, Volume: e.Volume, VolumeKnown: e.VolumeKnown()})
 				}
 			}
 		} else {

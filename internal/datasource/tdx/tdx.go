@@ -392,7 +392,7 @@ func (s *Source) Bars(ctx context.Context, code, from, to string) (bars []ds.Sto
 		}
 	}
 	bars, outExt := window(all, ext, from, to, ds.LatestFinalDate(s.now()))
-	if len(outExt) > 0 {
+	if len(outExt) > 0 && !ds.ReturnRequestExt(ctx, outExt) {
 		s.mu.Lock()
 		if s.ext == nil {
 			s.ext = map[string][]ds.StockExt{}

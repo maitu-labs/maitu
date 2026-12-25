@@ -14,7 +14,8 @@ export type JobFinishedDetail = { id: number; kind: string; state: Exclude<JobSt
  * prev 为 null 表示上次轮询时服务端还没有任何任务：此时出现的已结束任务是两次轮询之间新启动且已结束的任务。
  */
 export function jobFinishTransition<T extends JobLike>(prev: T | null | undefined, next: T | null): T | null {
-  if (prev === undefined || !next || next.state === 'running') return null
+  // 后台估值订正按片运行，结束时不通知页面重新拉取数据。
+  if (prev === undefined || !next || next.state === 'running' || next.kind === 'valuation-history') return null
   if (prev === null) return next
   if (prev.id === next.id) return prev.state === 'running' ? next : null
   return next.id > prev.id ? next : null
