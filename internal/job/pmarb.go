@@ -149,6 +149,8 @@ func (m *PMArbMonitor) Scan(ctx context.Context, targetShares float64, discover 
 			bookMap[b.Token] = b
 		}
 	}
+	// 分批请求盘口可能跨过子市场的截止时间，按取完盘口的时间复核。
+	now = m.now()
 	opps := []pmarb.Opportunity{}
 	pos := 0
 	for _, e := range events {

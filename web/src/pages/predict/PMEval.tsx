@@ -280,7 +280,7 @@ export function EvalPanel({ seriesList }: { seriesList: string[] }) {
         <div className="panel-head border-b border-[var(--line)]">
           <FlaskConical className="h-4 w-4 text-[var(--accent)]" />
           <strong>信号评估与历史盘口回放</strong>
-          <span className="muted" title="信号延迟后优先使用当时已有的盘口，缺少快照才等下一张。现货心跳超时则跳过。">
+          <span className="muted" title="信号延迟后优先使用当时已有的盘口，缺少快照才等下一张并复核现货心跳。心跳超时则跳过，同一快照的可见深度由多笔成交共用。">
             按执行时可见盘口定价
             {elapsedMs > 0 && ` · 耗时 ${elapsedMs}ms`}
           </span>

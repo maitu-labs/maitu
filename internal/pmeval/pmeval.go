@@ -452,6 +452,52 @@ func calcCalibration(list []Signal) []CalibBin {
 	return out
 }
 
+// 心跳用于区分盘口未变和采集中断。等到新盘口才定价时，需要按实际时点再检查。
+func (f *Feed) stale(s Signal, at, age int64) (bool, error) {
+	sym := symbolOf(s.Series, s.Slug)
+	if f.LastSpotT == nil || sym == "" {
+		return false, nil
+	}
+	st, ok, err := f.LastSpotT(sym, at)
+	if err != nil {
+		return false, fmt.Errorf("读取信号 %d 的现货心跳: %w", s.ID, err)
+	}
+	return !ok || at-st > age, nil
+}
+
+// 同一代币、方向和快照的多笔委托共用可见卖盘。风控通过后才扣减，不改动原始行情。
+type replayQuote struct {
+	token   string
+	outcome int
+	at      int64
+}
+
+type replayDepth map[replayQuote][]ds.BookLevel
+
+func (d replayDepth) asks(key replayQuote, levels []ds.BookLevel) []ds.BookLevel {
+	if remaining, ok := d[key]; ok {
+		return remaining
+	}
+	return levels
+}
+
+func (d replayDepth) consume(key replayQuote, asks []ds.BookLevel, fill pmsim.Fill) {
+	if _, ok := d[key]; !ok {
+		asks = append([]ds.BookLevel(nil), asks...)
+	}
+	for i, j := 0, 0; i < len(asks) && j < len(fill.Levels); i++ {
+		if asks[i].Size > 0 {
+			asks[i].Size -= fill.Levels[j].Size
+			j++
+		}
+	}
+	// 撮合的最小步长是 0.01 股，耗尽后下一档成为卖一。
+	for len(asks) > 0 && asks[0].Size < .01-1e-9 {
+		asks = asks[1:]
+	}
+	d[key] = asks
+}
+
 func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 	res := ReplaySummary{InitialCash: cfg.InitialCash, FinalEquity: cfg.InitialCash, Curve: []EquityPoint{}, Trades: []ReplayTrade{}}
 	if feed == nil || len(list) == 0 {
@@ -535,19 +581,13 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 			allTrades = append(allTrades, tr)
 			continue
 		}
-		// 心跳检查（防止盘口 hash 去重把采集中断误当成盘口未变）
-		sym := symbolOf(s.Series, s.Slug)
-		if feed.LastSpotT != nil && sym != "" {
-			st, ok, err := feed.LastSpotT(sym, execMs)
-			if err != nil {
-				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的现货心跳: %w", s.ID, err)
-			}
-			if !ok || execMs-st > cfg.HeartbeatMs {
-				res.SkippedStale++
-				tr.SkipReason = "stale"
-				allTrades = append(allTrades, tr)
-				continue
-			}
+		if stale, err := feed.stale(s, execMs, cfg.HeartbeatMs); err != nil {
+			return ReplaySummary{}, err
+		} else if stale {
+			res.SkippedStale++
+			tr.SkipReason = "stale"
+			allTrades = append(allTrades, tr)
+			continue
 		}
 		// 先使用执行时已知的盘口。没有历史快照时才等待新盘口，按实际定价时刻占款。
 		var book ds.Book
@@ -590,6 +630,16 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 			tr.SkipReason = "expired"
 			allTrades = append(allTrades, tr)
 			continue
+		}
+		if at > execMs {
+			if stale, err := feed.stale(s, at, cfg.HeartbeatMs); err != nil {
+				return ReplaySummary{}, err
+			} else if stale {
+				res.SkippedStale++
+				tr.SkipReason = "stale"
+				allTrades = append(allTrades, tr)
+				continue
+			}
 		}
 		priced = append(priced, pricedOrder{signal: s, asset: assetOf(s.Series, s.Slug), index: len(allTrades), at: at, endMs: endMs, book: ob})
 		allTrades = append(allTrades, tr)
@@ -650,15 +700,9 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 	}
 	var pending []makerEvent
 	var frozen float64
+	depth := replayDepth{}
 	advance := func(now int64) {
 		sort.SliceStable(pending, func(i, j int) bool { return pending[i].at < pending[j].at })
-		// 同一快照同一方向的可见深度只能用一次。按挂单先后估算，真实队列未知。
-		type quote struct {
-			token   string
-			outcome int
-			at      int64
-		}
-		remaining := map[quote][]ds.BookLevel{}
 		for len(pending) > 0 && pending[0].at <= now {
 			e := pending[0]
 			pending = pending[1:]
@@ -666,23 +710,15 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 			frozen -= e.budget
 			reservedByAsset[e.order.asset] -= e.budget
 			s := e.order.signal
-			key := quote{s.Token0, s.Outcome, e.at}
-			if _, ok := remaining[key]; !ok {
-				remaining[key] = append([]ds.BookLevel(nil), e.asks...)
-			}
-			asks := remaining[key]
+			key := replayQuote{s.Token0, s.Outcome, e.at}
+			asks := depth.asks(key, e.asks)
 			fill := pmsim.Match(ds.Book{Asks: asks}, pmsim.Buy, e.shares, 0, e.bid, pmsim.Fee{})
 			if fill.Shares <= 0 {
 				res.SkippedNoFill++
 				allTrades[e.order.index].SkipReason = "no_fill"
 				continue
 			}
-			for i, j := 0, 0; i < len(asks) && j < len(fill.Levels); i++ {
-				if asks[i].Size > 0 {
-					asks[i].Size -= fill.Levels[j].Size
-					j++
-				}
-			}
+			depth.consume(key, asks, fill)
 			// 被动成交按自己的挂价，允许合法挂单只成交一部分。
 			fill.Gross = round4(fill.Shares * e.bid)
 			recordFill(e.order, fill)
@@ -700,6 +736,15 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 				return true
 			}
 			return false
+		}
+		key := replayQuote{s.Token0, s.Outcome, ob.Time.UnixMilli()}
+		if cfg.ExecMode != "maker" {
+			ob.Asks = depth.asks(key, ob.Asks)
+			if len(ob.Asks) == 0 {
+				res.SkippedNoFill++
+				tr.SkipReason = "no_fill"
+				continue
+			}
 		}
 		bestAsk := ob.Asks[0].Price
 		// 仓位计算
@@ -789,6 +834,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 			continue
 		}
 		if !overCap(fill.Gross + fill.Fee) {
+			depth.consume(key, ob.Asks, fill)
 			recordFill(order, fill)
 		}
 	}
