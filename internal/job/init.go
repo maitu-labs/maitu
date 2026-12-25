@@ -301,16 +301,21 @@ func (in *Initializer) CorePending(ctx context.Context) bool {
 	return false
 }
 
-// Status 返回当前状态快照。
-func (in *Initializer) Status(ctx context.Context) InitStatus {
+// Snapshot 只复制初始化自身的阶段状态，不查指标覆盖、日线进度或独立运行的板块任务。
+func (in *Initializer) Snapshot(ctx context.Context) InitStatus {
 	in.mu.Lock()
 	in.load(ctx)
 	st := in.status
 	st.Phases = slices.Clone(in.status.Phases)
 	st.Current, st.Waiting = in.current, in.waiting
-	state := st.State
 	in.mu.Unlock()
-	if state != InitRunning {
+	return st
+}
+
+// Status 返回带实时进度的完整状态。
+func (in *Initializer) Status(ctx context.Context) InitStatus {
+	st := in.Snapshot(ctx)
+	if st.State != InitRunning {
 		st.Needed = in.Needed(ctx)
 	}
 	// 正在执行的阶段带上实时进度；全市场日线额外估算剩余时间。

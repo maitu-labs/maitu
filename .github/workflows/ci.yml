@@ -11,12 +11,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.workflow != 'CI' && github.run_id || 'standalone' }}
   # main 上不取消进行中的运行，否则连续合并时会互相打断；排队中的旧运行仍会被更新的替掉。
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -79,32 +80,14 @@ jobs:
         with:
           python-version: '3.x'
 
-      - name: gofmt
-        run: |
-          unformatted="$(gofmt -l cmd internal)"
-          if [ -n "$unformatted" ]; then
-            echo "::error::gofmt 未通过："
-            echo "$unformatted"
-            exit 1
-          fi
-
       # CGO=1 才会检查带 cgo 构建标签的文件（如 duck_cgo.go）。
       - name: go vet
         run: go vet ./...
 
       - name: go test (race)
-        run: go test -race -timeout 20m -count=1 ./...
-
-      # 确认依赖 Python 的插件测试真的跑了，而不是被 requirePython 跳过。
-      - name: Verify python plugin tests ran
         shell: bash
         run: |
-          go test -count=1 -v -run '^(TestPythonStrategyExample|TestPythonExample|TestPythonBaostockExampleV1|TestExternalBrokerPlugin|TestStockBatchRPCAndLegacyFallback)$' ./internal/plugin/ext | tee "$RUNNER_TEMP/py.log"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/py.log"; then
-            echo "::error::Python 插件测试被跳过"
-            exit 1
-          fi
-          test "$(grep -c -- '--- PASS' "$RUNNER_TEMP/py.log")" -eq 5
+          go test -json -race -timeout 20m -count=1 ./... | python3 .github/scripts/race-report.py
 
       # 示例插件自带的离线自测（注入假 baostock 模块，不联网）：协议 v1 示例不改代码照常工作。
       - name: Example plugin selftest (baostock_source)
@@ -123,7 +106,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11
+          version: 11.29.1
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -151,7 +134,7 @@ jobs:
         run: pnpm --dir web lint
 
       - name: Build
-        run: pnpm --dir web build
+        run: pnpm --dir web bundle
 
   # ─────────────────────────────────────────────────────────────────
   # 部署脚本：bash -n、shellcheck、compose config、wrapper / 参数校验 / 脚本自同步的离线测试

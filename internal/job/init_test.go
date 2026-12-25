@@ -856,3 +856,49 @@ func TestInitializerCancelFromTasksStillPauses(t *testing.T) {
 		t.Fatalf("在任务进度里取消后应暂停：%+v", st)
 	}
 }
+
+func TestInitializerSnapshotMatchesStatus(t *testing.T) {
+	now := time.Now()
+	in, _, _, _ := newTestInitializer(t, &now)
+	ctx := t.Context()
+	in.load(ctx)
+	for _, state := range []string{InitIdle, InitRunning, InitPaused, InitDone} {
+		in.status.State, in.current = state, "stocks"
+		full, got := in.Status(ctx), in.Snapshot(ctx)
+		if got.State != full.State || got.Current != full.Current || len(got.Phases) != len(full.Phases) {
+			t.Fatalf("snapshot = %+v, status = %+v", got, full)
+		}
+		for i, p := range full.Phases {
+			q := got.Phases[i]
+			if p.Key != q.Key || p.Label != q.Label || p.State != q.State {
+				t.Fatalf("phase = %+v, want %+v", q, p)
+			}
+		}
+		got.Phases[0].State = "changed"
+		if in.Snapshot(ctx).Phases[0].State == "changed" {
+			t.Fatal("snapshot shares mutable phases")
+		}
+	}
+}
+
+func TestInitializerSnapshotSkipsProgressChecks(t *testing.T) {
+	now := time.Now()
+	in, _, st, _ := newTestInitializer(t, &now)
+	boards := NewTDXBoardSyncer(st)
+	in.SetBoards(boards)
+	in.load(t.Context())
+	in.status.State = InitDone
+	// Needed 每次调用 CheckCoreInputs 时取一次当前时间，Progress 同理。
+	core, board := 0, 0
+	in.now = func() time.Time { core++; return now }
+	boards.now = func() time.Time { board++; return now }
+	in.Status(t.Context())
+	if core != 1 || board != 1 {
+		t.Fatalf("full checks: core=%d board=%d", core, board)
+	}
+	core, board = 0, 0
+	in.Snapshot(t.Context())
+	if core != 0 || board != 0 {
+		t.Fatalf("snapshot checks: core=%d board=%d", core, board)
+	}
+}

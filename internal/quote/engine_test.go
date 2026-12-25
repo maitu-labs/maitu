@@ -1120,3 +1120,82 @@ func TestTickGenerationChangesDuringPull(t *testing.T) {
 		t.Fatalf("old tick entered new session: %+v", ev)
 	}
 }
+
+func TestKeepAliveDoesNotRewindVolume(t *testing.T) {
+	h := newHarness(t, "10:00:01")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.both(moutai, 100, 10000)
+	h.pollFocus()
+	h.rec.take()
+	h.tdx.fail = true
+	h.tencent.set(moutai, 99, 9000)
+	h.clock.set(sh("10:00:04"))
+	h.pollFocus()
+	if qs := h.rec.quotes(h.rec.take()); len(qs) != 1 || qs[0].Volume != 10000 || qs[0].Price != 100 {
+		t.Errorf("保活不应发布落后快照: %+v", qs)
+	}
+	h.tdx.fail = false
+	h.tdx.set(moutai, 101, 10100)
+	h.clock.set(sh("10:00:07"))
+	h.pollFocus()
+	if b, ok := h.engine.CurrentBar(moutai, "1m"); !ok || b.Bar.V != 100 {
+		t.Fatalf("回切只增加 100 股: %+v", b)
+	}
+}
+
+func TestSeriesVolumeHighWater(t *testing.T) {
+	for _, key := range []Key{moutai, shIdx} {
+		s := newSeries(key, "2026-12-11")
+		for _, v := range []float64{10000, 9000, 10100} {
+			s.apply(Quote{Kind: key.Kind, Volume: v, Amount: v * 10, Price: 10}, sh("10:00:01"))
+		}
+		want := 100.0
+		if key.Kind == KindIndex {
+			want = 1000
+		}
+		if got := s.minutePoint(len(s.points) - 1).Vol; got != want {
+			t.Errorf("%v 分时增量 %v, want %v", key, got, want)
+		}
+	}
+}
+
+func TestPreAuctionAndPreviousDayVolume(t *testing.T) {
+	for _, tc := range []struct{ at, date string }{
+		{"09:15:00", "2026-12-10"},
+		{"09:20:00", ""},
+		{"09:24:59", "2026-12-11"},
+		{"09:25:01", "2026-12-10"},
+	} {
+		h := newHarness(t, tc.at)
+		h.engine.SetInterest(nil, []Key{moutai})
+		h.engine.ingest(map[Key]Quote{moutai: {Price: 99, Volume: 10000, Amount: 990000, Date: tc.date, Source: "tencent"}}, true, time.Second)
+		for i, at := range []string{"09:30:01", "09:30:04"} {
+			h.clock.set(sh(at))
+			h.both(moutai, 100, float64((i+1)*100))
+			h.pollFocus()
+		}
+		b, ok := h.engine.CurrentBar(moutai, "1m")
+		if !ok || b.Bar.V != 100 {
+			t.Errorf("%+v 今日两笔间应增加 100 股: %+v", tc, b)
+		}
+	}
+}
+
+func TestCalibrationCannotImportYesterdayVolume(t *testing.T) {
+	h := newHarness(t, "09:16:00")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.detail.minute = []RawMinute{{Price: 99, Lots: 100}}
+	h.engine.detailOne(t.Context(), moutai)
+	h.clock.set(sh("09:30:01"))
+	h.both(moutai, 100, 100)
+	h.pollFocus()
+	s := h.engine.series[moutai]
+	// 前一交易日发起的分时校准，比今天的第一笔快照晚到。
+	s.calibrate(h.detail.minute, h.clock.now().AddDate(0, 0, -1))
+	h.clock.set(sh("09:30:04"))
+	h.both(moutai, 101, 200)
+	h.pollFocus()
+	if s.shares.end[sessionMinutes] != 200 || s.minutePoint(0).Vol != 100 || s.bars["1m"].V != 100 {
+		t.Fatalf("昨量污染今日高水位或分时: %v %v %+v", s.shares.end[sessionMinutes], s.points[0], s.bars["1m"])
+	}
+}

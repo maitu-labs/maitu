@@ -50,12 +50,21 @@ sleep 5; sudo cat data/setup-token
 <details>
 <summary><b>不用 Docker：直接运行单个程序文件</b></summary>
 
-从 [Releases](https://github.com/maitu-labs/maitu/releases) 下载对应系统的压缩包（Linux、Windows、Apple 芯片的 macOS）和 `SHA256SUMS.txt`，核对后解压运行。压缩包里有三个文件：程序 `mt`（Windows 是 `mt.exe`）、`LICENSE` 和 `THIRD_PARTY_NOTICES`。以 Linux 为例，ARM 机器把 `linux_amd64` 换成 `linux_arm64`：
+从 [Releases](https://github.com/maitu-labs/maitu/releases) 下载对应系统的压缩包（Linux、Windows、Apple 芯片的 macOS）和 `SHA256SUMS.txt`，核对后解压运行。压缩包里有三个文件：程序 `mt`（Windows 是 `mt.exe`）、`LICENSE` 和 `THIRD_PARTY_NOTICES`。以下示例用于有来源证明的正式版，需先登录 GitHub CLI（`gh`）。在空目录放好同一版的两个下载文件，按实际版本修改 `version`。Linux ARM 机器把 `linux_amd64` 换成 `linux_arm64`。校验和能发现文件损坏，来源证明还会核对仓库、main 发布工作流和版本对应的提交。老版本没有证明，无法完成这一步。
 
 ```bash
-sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf mt_*_linux_amd64.tar.gz
-./mt serve
+(
+  set -eu
+  version=v1.0.1
+  archive="mt_${version}_linux_amd64.tar.gz"
+  repo=maitu-labs/maitu
+  sha=$(gh api "repos/$repo/commits/$version" --jq .sha)
+  test -n "$sha"
+  awk -v f="$archive" '$2 == f { print }' SHA256SUMS.txt | sha256sum -c -
+  gh attestation verify "$archive" --repo "$repo" --signer-workflow "$repo/.github/workflows/build-release.yml" --source-ref refs/heads/main --source-digest "$sha"
+  tar -xzf "$archive"
+  ./mt serve
+)
 ```
 
 浏览器打开 <http://127.0.0.1:8080>。在本机直接访问不需要初始化令牌。数据存在当前目录的 `data/` 里。
