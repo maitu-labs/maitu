@@ -168,6 +168,9 @@ type valuationResult struct {
 	codes                int   // 本次计算的股票数
 	rows                 int64 // 写入的行数
 	pending              int   // 还没算到最新日线的股票数
+	// finCooling：这次因为还在冷却期，一个请求也没向财报文件服务器发。
+	// finRefused：这次真的发了请求，被服务器拒绝（403 / 429）。
+	finCooling, finRefused bool
 }
 
 func (v valuationResult) summary() string {
@@ -221,6 +224,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	if until, why := r.finBlocked(); r.now().Before(until) {
 		// 不知道清单就不知道财报齐不齐：按“不齐”返回，只续算已有估值的股票，不做首次计算。
 		res.filesFailed++
+		res.finCooling = true
 		r.logf("财报文件服务器之前%s，%s 之前不再请求", why, until.In(ds.Shanghai).Format("15:04"))
 		return false, nil
 	}
@@ -230,11 +234,22 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		if ctx.Err() != nil {
 			return false, nil
 		}
+		// 清单被拒绝或限速：和文件被拒一样冷却，这段时间不再向它发请求。
+		if why, refused := finRefusal(err); refused {
+			until := r.blockFin(why)
+			res.filesFailed++
+			res.finRefused = true
+			r.logf("✗ 财报文件清单：服务器%s，%s 之前不再请求", why, until.In(ds.Shanghai).Format("15:04"))
+			return false, nil
+		}
+		// 清单暂时取不到：本地财报曾经下齐过才沿用（之后只会多出新的报告期）。没下齐过的（首次回填中途）
+		// 不能当成齐了：拿缺了几个报告期的财报做首次估值，TTM 会算错，而且之后只回看十天，改不回来。
 		codes, _, serr := r.store.FinReportStats(saveCtx)
+		complete, _ := r.store.Setting(saveCtx, settingFinFilesComplete)
 		if serr == nil && codes > 0 {
 			r.logf("✗ 财报文件清单不可用，沿用本地财报：%v", err)
 			res.filesFailed++
-			return true, nil
+			return complete != "", nil
 		}
 		return false, fmt.Errorf("财报文件清单：%w", err)
 	}
@@ -254,7 +269,7 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 		}
 	}
 	if len(todo) == 0 {
-		return true, nil
+		return true, r.noteFinFilesComplete(saveCtx)
 	}
 	r.logf("个股估值：财报文件 %d 个需要下载（%s 至 %s）", len(todo), todo[0].Period, todo[len(todo)-1].Period)
 	// 进度按全部报告期算：首次回填分片执行，每片从头数的话数字会倒退。剩余时间仍按这次要下载的估。
@@ -305,14 +320,13 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 			if fetchCtx.Err() != nil {
 				continue // 分片到时、取消，或服务器拒绝后停掉的下载：不算失败
 			}
-			var he *ds.HTTPError
-			if errors.As(got.err, &he) && (he.Status == http.StatusForbidden || he.Status == http.StatusTooManyRequests) {
+			if why, refused := finRefusal(got.err); refused {
 				// 被拒绝或限速：其余几个同时在下的也停掉，过一阵再来。
 				blocked = true
-				why := fmt.Sprintf("拒绝了请求（HTTP %d）", he.Status)
 				until := r.blockFin(why)
 				stop()
 				res.filesFailed++
+				res.finRefused = true
 				r.logf("✗ 财报 %s：服务器%s，已停掉其余下载，%s 之前不再请求", f.Period, why, until.In(ds.Shanghai).Format("15:04"))
 				continue
 			}
@@ -334,7 +348,30 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	if ctx.Err() != nil || blocked {
 		return false, nil
 	}
-	return missing == 0, nil
+	if missing > 0 {
+		return false, nil
+	}
+	return true, r.noteFinFilesComplete(saveCtx)
+}
+
+// settingFinFilesComplete：清单里每个报告期本地都有某个版本时记下时间。之后清单暂时取不到时，据此判断本地财报
+// 是不是可以沿用（见 syncFinFiles）。
+const settingFinFilesComplete = "valuation.fin_files_complete_at"
+
+func (r *Runner) noteFinFilesComplete(ctx context.Context) error {
+	if at, err := r.store.Setting(ctx, settingFinFilesComplete); err == nil && at != "" {
+		return nil
+	}
+	return r.store.SetSetting(ctx, settingFinFilesComplete, r.now().UTC().Format(time.RFC3339))
+}
+
+// finRefusal 判断错误是不是服务器明确拒绝或限速（403 / 429），返回给用户看的原因。
+func finRefusal(err error) (string, bool) {
+	var he *ds.HTTPError
+	if errors.As(err, &he) && (he.Status == http.StatusForbidden || he.Status == http.StatusTooManyRequests) {
+		return fmt.Sprintf("拒绝了请求（HTTP %d）", he.Status), true
+	}
+	return "", false
 }
 
 // finBlocked 返回财报文件服务器的冷却截止时间与原因（没有在冷却时截止时间为零值）。
