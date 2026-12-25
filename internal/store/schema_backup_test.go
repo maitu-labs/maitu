@@ -1,0 +1,218 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"modernc.org/sqlite"
+)
+
+func TestSchemaBackupWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+		CREATE TABLE watchlist(code TEXT); INSERT INTO watchlist VALUES('600000');
+		CREATE TABLE sim_account(name TEXT); INSERT INTO sim_account VALUES('旧账户')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + "-wal"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkSchemaBeforeOpen(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	backup := path + ".before-v0"
+	info, err := os.Stat(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("权限 %v", info.Mode())
+	}
+	restored := filepath.Join(t.TempDir(), "mt.db")
+	if err := os.Rename(backup, restored); err != nil {
+		t.Fatal(err)
+	}
+	copyDB, err := sql.Open("sqlite", restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copyDB.Close()
+	var code, name string
+	if err := copyDB.QueryRow(`SELECT code,name FROM watchlist,sim_account`).Scan(&code, &name); err != nil || code != "600000" || name != "旧账户" {
+		t.Fatalf("恢复后自选或模拟账户丢失: %q %q %v", code, name, err)
+	}
+	if err := verifyMetaBackup(t.Context(), "file:"+filepath.ToSlash(restored), 3); err == nil {
+		t.Fatal("表数不符应拒绝")
+	}
+}
+
+func TestSchemaBackupConflict(t *testing.T) {
+	path := newSchemaFixture(t)
+	editMeta(t, path, `DELETE FROM meta WHERE key='schema_version'`)
+	backup := path + ".before-v0"
+	if err := os.WriteFile(backup, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := Open(path); err == nil {
+		st.Close()
+		t.Fatal("已有备份应停止")
+	} else if !strings.Contains(err.Error(), "MT_SKIP_UPGRADE_BACKUP=1") {
+		t.Fatal(err)
+	}
+	if got := schemaStateOf(t, path); got != (schemaState{}) {
+		t.Fatalf("备份失败修改了原库: %+v", got)
+	}
+	t.Setenv("MT_SKIP_UPGRADE_BACKUP", "1")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	assertFixtureData(t, st)
+	if b, err := os.ReadFile(backup); err != nil || string(b) != "keep" {
+		t.Fatalf("旧备份被修改: %v", err)
+	}
+}
+
+func TestSchemaBackupStorageErrors(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE x(a); INSERT INTO x VALUES(zeroblob(65536))`); err != nil {
+		t.Fatal(err)
+	}
+	// 限制目标库页数，让 SQLite 自己返回 SQLITE_FULL。
+	err = onlineMetaBackup(t.Context(), db, "file:"+filepath.ToSlash(filepath.Join(dir, "full"))+"?_pragma=max_page_count(1)")
+	var sqlErr *sqlite.Error
+	if !errors.As(err, &sqlErr) || sqlErr.Code() != 13 {
+		t.Fatalf("want SQLITE_FULL, got %v", err)
+	}
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		// /sys 在测试容器里即使以 root 运行也不能创建普通文件。
+		dir = "/sys"
+	} else {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			return
+		}
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(dir, 0o700)
+	}
+	if err := backupBeforeUpgrade(t.Context(), db, filepath.Join(dir, "mt.db"), 1); err == nil {
+		t.Fatal("只读目录应拒绝备份")
+	}
+}
+
+func TestSchemaBackupRestartBeforeUpgradeMarker(t *testing.T) {
+	path := newSchemaFixture(t)
+	editMeta(t, path, `DELETE FROM meta WHERE key='schema_version'`)
+	// 备份已经发布，但指定的旧盘口库不存在，升级还没写入开始标记。
+	if st, err := OpenWithTick(path, filepath.Join(t.TempDir(), "missing.db")); err == nil {
+		st.Close()
+		t.Fatal("应在写入升级标记前失败")
+	}
+	if got := schemaStateOf(t, path); got != (schemaState{}) {
+		t.Fatalf("已有升级标记: %+v", got)
+	}
+	backup := path + ".before-v0"
+	before, err := os.Stat(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	assertFixtureData(t, st)
+	if after, err := os.Stat(backup); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("没有复用备份: %v", err)
+	}
+}
+
+func TestSchemaBackupReceipt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	editMeta(t, path, `CREATE TABLE x(a)`)
+	check := func() error {
+		_, err := checkSchemaBeforeOpen(t.Context(), path)
+		return err
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	backup := path + ".before-v0"
+	// 模拟只写完了登记文件。
+	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[len(b)-1] ^= 1
+	if err := os.WriteFile(backup, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err == nil || !strings.Contains(err.Error(), "登记") {
+		t.Fatalf("同大小但内容被替换的副本必须拒绝: %v", err)
+	}
+}
+
+func TestSchemaBackupRetention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE x(a)`); err != nil {
+		t.Fatal(err)
+	}
+	prefix := path + ".before-v"
+	if err := os.WriteFile(prefix+"0", []byte("manual"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []int{1, 2, 9, 10} {
+		if err := backupBeforeUpgrade(t.Context(), db, path, v); err != nil {
+			t.Fatal(err)
+		}
+		if v == 2 {
+			// 已登记的备份被替换，后续轮换应告警并跳过，不能影响新备份。
+			if err := os.WriteFile(prefix+"2", []byte("changed"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for suffix, want := range map[string]string{"0": "manual", "2": "changed"} {
+		if b, err := os.ReadFile(prefix + suffix); err != nil || string(b) != want {
+			t.Fatalf("误删或覆盖文件 %s: %v", suffix, err)
+		}
+	}
+	for _, suffix := range []string{"1", "1" + receiptSuffix} {
+		if _, err := os.Stat(prefix + suffix); !os.IsNotExist(err) {
+			t.Fatalf("未清理旧副本 %s: %v", suffix, err)
+		}
+	}
+	for _, suffix := range []string{"9", "10"} {
+		if err := checkBackupReceipt(prefix + suffix); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

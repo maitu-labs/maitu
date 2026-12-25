@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
 // v4 P6：云图浮窗的迷你日 K（方案 7.1）。
@@ -15,25 +18,6 @@ const (
 	cloudKlineMin     = 30
 	cloudKlineMax     = 250
 )
-
-type cloudKlineSeries struct {
-	Name         string     `json:"name"`
-	Dates        []string   `json:"dates"`
-	Close        []float64  `json:"close"`
-	Open         []*float64 `json:"open"`
-	High         []*float64 `json:"high"`
-	Low          []*float64 `json:"low"`
-	Volume       []*float64 `json:"volume"`
-	NeedsRefresh bool       `json:"needsRefresh"`
-}
-
-// tailOf 取切片最后 n 个；切片比 dates 短（没有扩展数据）时返回 nil，前端按“只有收盘价”画。
-func tailOf[T any](items []T, total, n int) []T {
-	if len(items) != total {
-		return nil
-	}
-	return items[total-n:]
-}
 
 // marketCloudKline GET /api/market/cloud/kline?code=600519&n=150
 func (s *Server) marketCloudKline(w http.ResponseWriter, r *http.Request) {
@@ -52,29 +36,30 @@ func (s *Server) marketCloudKline(w http.ResponseWriter, r *http.Request) {
 		}
 		n = min(max(parsed, cloudKlineMin), cloudKlineMax)
 	}
-	var full cloudKlineSeries
-	if err := s.innerGET(r.Context(), s.securitySeries, "/api/securities/stock/"+code+"/series?local=1", map[string]string{"kind": "stock", "code": code}, &full); err != nil {
+	ctx := r.Context()
+	name := s.secName(ctx, store.SecStock, code)
+	bars, ext, err := s.store.StockKlineTail(ctx, code, n)
+	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	total := len(full.Dates)
-	if len(full.Close) != total {
-		total = min(total, len(full.Close))
-		full.Dates, full.Close = full.Dates[:total], full.Close[:total]
+	n = len(bars)
+	dates, closes := make([]string, n), make([]float64, n)
+	for i, b := range bars {
+		dates[i], closes[i] = b.Date, b.Close
 	}
-	if full.Dates == nil || full.Close == nil {
-		full.Dates, full.Close = []string{}, []float64{}
-	}
-	n = min(n, total)
+	needsRefresh := s.runner != nil && s.runner.HasStockSource() && (n == 0 || dates[n-1] < ds.LatestFinalDate(s.now()))
 	out := map[string]any{
-		"code": code, "name": full.Name, "needsRefresh": full.NeedsRefresh, "source": "本地日线库（不复权）",
-		"dates": full.Dates[total-n:], "close": full.Close[total-n:],
+		"code": code, "name": name, "needsRefresh": needsRefresh, "source": "本地日线库（不复权）",
+		"dates": dates, "close": closes,
 	}
-	// 没有扩展数据（或长度对不齐）时不给这几列：writeJSON 会把 nil 切片写成 []，前端会误以为有开高低。
-	for key, col := range map[string][]*float64{"open": full.Open, "high": full.High, "low": full.Low, "volume": full.Volume} {
-		if t := tailOf(col, total, n); t != nil && total > 0 {
-			out[key] = t
+	if len(ext) > 0 {
+		open, high, low, vol := make([]*float64, n), make([]*float64, n), make([]*float64, n), make([]*float64, n)
+		for i, e := range ext {
+			// 同一条 SQL 已按该收盘价夹紧高低价，不会触发跨快照倒挂修正，无需算整段复权价。
+			open[i], high[i], low[i], vol[i] = stockOHLC(e, closes[i], 0)
 		}
+		out["open"], out["high"], out["low"], out["volume"] = open, high, low, vol
 	}
 	w.Header().Set("Cache-Control", "private, max-age=60")
 	writeJSON(w, http.StatusOK, out)

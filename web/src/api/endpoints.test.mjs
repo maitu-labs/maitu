@@ -45,6 +45,32 @@ test('a request that outlives its default timeout fails with ApiError 408', asyn
   await assert.rejects(pending, (err) => err instanceof ApiError && err.status === 408)
 })
 
+test('切股时日线、成交、资讯、公司事件与异动请求均可取消', async () => {
+  const requests = []
+  globalThis.fetch = (url, { signal }) => new Promise((_, reject) => {
+    requests.push({ url, signal })
+    signal.addEventListener('abort', () => reject(signal.reason))
+  })
+  const controller = new AbortController()
+  const { signal } = controller
+  const pending = [
+    api.securitySeries('stock', '600519', { local: true, signal }),
+    api.securitySeries('stock', '600519', { before: '2020-01-01', signal }),
+    api.securityFills('stock', '600519', signal),
+    api.securityNews('stock', '600519', 100, signal),
+    api.holdingEvents(['600519'], signal),
+    api.stockSituations('600519', signal),
+  ]
+  assert.equal(requests.length, 6)
+  const settled = Promise.allSettled(pending)
+  controller.abort()
+  assert.deepEqual(requests.filter((r) => !r.signal.aborted).map((r) => r.url), [])
+  for (const result of await settled) {
+    assert.equal(result.status, 'rejected')
+    assert.equal(result.reason.name, 'AbortError')
+  }
+})
+
 test('backtest, robustness and ablation runs can be cancelled by the caller (WP-8 U13)', async () => {
   globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
     init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
@@ -100,4 +126,14 @@ test('network save omits the AI section of the GET snapshot without changing the
   assert.equal(config.ai.model, 'preserve')
   assert.equal(body.listen, 'localhost:9001')
   assert.equal(body.news.enabled, true)
+})
+
+test('预测市场只用 PATCH 更新限额，旧服务不支持时不得回退为 PUT', async () => {
+  const calls = respond({ error: '不支持' }, 405)
+  const patch = { maxOrderUsd: 25, maxDailyUsd: 500, maxMarketUsd: 100 }
+  await assert.rejects(api.pmSimParams(7, patch), err => err instanceof ApiError && err.status === 405)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/api/pm/sim/accounts/7/params')
+  assert.equal(calls[0].init.method, 'PATCH')
+  assert.deepEqual(JSON.parse(calls[0].init.body), patch)
 })

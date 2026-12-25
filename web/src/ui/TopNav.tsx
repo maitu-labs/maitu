@@ -13,7 +13,7 @@ import { hasUnreadWhatsNew } from '../help/whatsNew'
 import { onboardingProgress } from '../onboarding/onboardingModel'
 import { OPEN_HELP_EVENT, OPEN_ONBOARDING_EVENT, useOnboarding } from '../onboarding/useOnboarding'
 import { safeHref } from './markdownModel'
-import { feedbackHref, sourceHref, versionText } from '../sourceLink'
+import { SOURCE_REPO, feedbackHref, sourceHref, versionText } from '../sourceLink'
 import { useToast } from './Feedback'
 import { Modal } from './Modal'
 import { fetchDataHealth } from './HealthDot'
@@ -140,6 +140,13 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
   const problems = groupDomains(health?.domains).problems.length
   // v6.1 P2-9：菜单底部一行版本号（打开菜单时才取，1 小时内不重取），右侧是这个版本的源码链接（AGPL-3.0 第 13 条）和“反馈问题”。
   const build = useQuery<VersionInfo>(open ? 'app-version' : null, () => versionApi.get(), { staleMs: 3_600_000 }).data
+  const [update, setUpdate] = useState('')
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    void versionApi.check().then(tag => { if (active) setUpdate(tag) })
+    return () => { active = false }
+  }, [open])
   const [copying, setCopying] = useState(false)
   const [manualCopy, setManualCopy] = useState('')
   const toast = useToast()
@@ -167,7 +174,7 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
     <div ref={box} className="relative">
       <button type="button" className={`topbar-btn w-8 justify-center px-0 ${active ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={open}
         aria-label={`系统菜单：上手清单、快捷键与帮助、密度、数据健康、插件、系统设置、退出${unreadNews ? '（有没看过的新功能）' : ''}`}
-        title="系统菜单" data-ux-block="system-menu" onClick={() => setOpen((value) => !value)}>
+        title="系统菜单" data-ux-block="system-menu" onClick={() => { setUpdate(''); setOpen((value) => !value) }}>
         <SettingsIcon className="h-4 w-4" aria-hidden />
         {unreadNews && <span className="onb-dot" aria-hidden />}
       </button>
@@ -216,6 +223,10 @@ export function SystemMenu({ path, modules, onLogout }: { path: string; modules:
                 <a role="menuitem" href={safeHref(feedbackHref(build.version, build.commit))} target="_blank" rel="noopener noreferrer" title="打开 GitHub 填写，只自动带上版本号"
                   className="text-inherit underline-offset-2 hover:underline">反馈问题</a>
               </span>
+              {update && (
+                <a role="menuitem" href={safeHref(`${SOURCE_REPO}/releases/tag/${update}`)} target="_blank" rel="noopener noreferrer"
+                  className="mt-1 w-full text-xs text-[var(--accent)] underline-offset-2 hover:underline">有新版本 {update} · 看更新记录</a>
+              )}
             </div>
           )}
         </div>

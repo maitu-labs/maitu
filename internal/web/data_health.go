@@ -63,8 +63,15 @@ func (s *Server) invalidateDataHealth() {
 	s.dataHealth.mu.Unlock()
 }
 
-// dataHealthKey：后台任务开始、结束或初始化状态变化时缓存立即失效。
-func (s *Server) dataHealthKey(ctx context.Context) string {
+type healthProgress struct {
+	key    string
+	init   job.InitStatus
+	boards job.BoardProgress
+}
+
+// healthProgress：后台任务开始、结束或初始化状态变化时缓存立即失效。
+func (s *Server) healthProgress(ctx context.Context) healthProgress {
+	var progress healthProgress
 	key := "-"
 	if cur := s.runner.Current(); cur != nil {
 		key = fmt.Sprintf("%d:%s", cur.ID, cur.State)
@@ -73,22 +80,28 @@ func (s *Server) dataHealthKey(ctx context.Context) string {
 		}
 	}
 	if s.opt.Init != nil {
-		st := s.opt.Init.Status(ctx)
+		st := s.opt.Init.Snapshot(ctx)
+		progress.init = st
 		key += "|" + st.State + ":" + st.Current
 	}
 	if b := s.opt.Boards; b != nil { // 行业板块不是任务槽里的任务：开始、行业分类就绪、结束时也要重算
 		p := b.Progress(ctx)
+		progress.boards = p
 		key += fmt.Sprintf("|b:%v:%v", p.Running, p.Ready)
 	}
 	if n := s.us.Earnings().RetryCount(); n > 0 { // 美股财报日的重试开始、有结果时
 		key += fmt.Sprintf("|us:%d", n)
 	}
-	return key
+	progress.key = key
+	return progress
 }
 
 func (s *Server) cachedDataHealth(ctx context.Context) dataHealthResponse {
-	now := s.now()
-	key := s.dataHealthKey(ctx)
+	return s.healthFor(ctx, s.now(), s.healthProgress(ctx))
+}
+
+func (s *Server) healthFor(ctx context.Context, now time.Time, progress healthProgress) dataHealthResponse {
+	key := progress.key
 	s.dataHealth.mu.Lock()
 	if s.dataHealth.key == key && !s.dataHealth.at.IsZero() && now.Sub(s.dataHealth.at) < dataHealthTTL {
 		v := s.dataHealth.value
@@ -99,7 +112,7 @@ func (s *Server) cachedDataHealth(ctx context.Context) dataHealthResponse {
 	s.dataHealth.mu.Unlock()
 	v, _, _ := s.dataHealthGroup.Do(key, func() (any, error) {
 		// 与请求无关的计算：请求取消（例如顶栏切页）不应中断它，否则下一次请求还要从头算。
-		res := s.buildDataHealth(context.WithoutCancel(ctx), now)
+		res := s.buildDataHealth(context.WithoutCancel(ctx), now, progress)
 		s.dataHealth.mu.Lock()
 		if s.dataHealth.gen == gen {
 			s.dataHealth.value, s.dataHealth.at, s.dataHealth.key = res, now, key
@@ -120,23 +133,28 @@ func readFailure(domain, label, group string, err error) job.HealthDomain {
 		Detail: "读取本地数据失败", LastError: &job.HealthError{Plain: "读取本地数据失败", Raw: job.SanitizeError(err.Error())}}
 }
 
-func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthResponse {
-	expected := job.HealthExpectedDate(now)
+func (s *Server) buildDataHealth(ctx context.Context, now time.Time, progress healthProgress) dataHealthResponse {
+	days, calendarErr := s.store.TradingCalendar(ctx, "", ds.LatestFinalDate(now))
+	cal := job.HealthCalendar{TradingCalendar: days}
+	expected := cal.HealthExpectedDate(now)
 	// 页头与“全市场日线”：当天的全市场同步一完成就按当天算；其余各行仍按宽限，不提前报缺
-	stockDate := job.HealthStockDate(now, s.lastFullStocks(ctx))
+	stockDate := cal.HealthStockDate(now, s.lastFullStocks(ctx))
 	res := dataHealthResponse{GeneratedAt: now.UTC().Format(time.RFC3339), Expected: stockDate}
 	hasStocks := s.runner.HasStockSource()
 	var domains []job.HealthDomain
+	if calendarErr != nil {
+		domains = append(domains, readFailure("calendar", "交易日历", job.HealthGroupCore, calendarErr))
+	}
 
 	// 1. 个股日线（先算：广度的修复动作取决于它）
-	stock := s.stockHealth(ctx, stockDate, hasStocks)
+	stock := s.stockHealth(ctx, stockDate, hasStocks, cal)
 
 	// 2. 核心指标
-	inputs, err := job.CheckCoreInputs(ctx, s.store, s.hub, market.CN, job.HealthNow(now), hasStocks)
+	inputs, err := cal.CheckCoreInputs(ctx, s.store, s.hub, market.CN, job.HealthNow(now), hasStocks)
 	if err != nil {
 		domains = append(domains, readFailure("core", "核心指标", job.HealthGroupCore, err))
 	} else {
-		for _, d := range job.CoreHealthDomains(inputs) {
+		for _, d := range cal.CoreHealthDomains(inputs) {
 			s.decorateCore(ctx, &d, inputs, stock)
 			domains = append(domains, d)
 		}
@@ -147,12 +165,12 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	if d, ok := s.temperatureHealth(ctx, expected); ok {
 		domains = append(domains, d)
 	}
-	if d, ok := s.totalReturnHealth(ctx, expected); ok {
+	if d, ok := s.totalReturnHealth(ctx, expected, cal); ok {
 		domains = append(domains, d)
 	}
 
 	// 3. 证券与日线
-	domains = append(domains, s.nameHealth(ctx), stock, s.ohlcHealth(ctx, now, hasStocks), s.fundamentalHealth(ctx, now, hasStocks), s.valuationHealth(ctx, expected, stock))
+	domains = append(domains, s.nameHealth(ctx, cal), stock, s.ohlcHealth(ctx, now, hasStocks, progress.key), s.fundamentalHealth(ctx, now, hasStocks), s.valuationHealth(ctx, expected, stock))
 
 	// 4. 指数、板块
 	domains = append(domains, s.indexHealth(ctx, now, false, expected), s.indexHealth(ctx, now, true, expected), s.boardHealth(ctx, now))
@@ -172,7 +190,7 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	// 7. 外部插件（协议 v2 的 health.check 与版本不兼容提示）
 	domains = append(domains, pluginHealthDomains()...)
 
-	s.markSyncing(ctx, &res, domains)
+	s.markSyncing(progress, &res, domains)
 	ensureHealthExits(domains)
 	for i := range domains {
 		if domains[i].Affects == nil {
@@ -279,7 +297,7 @@ func (s *Server) decorateCore(ctx context.Context, d *job.HealthDomain, inputs [
 }
 
 // totalReturnHealth：沪深300 全收益指数不参与打分，但回测的“买入持有”收益依赖它。
-func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.HealthDomain, bool) {
+func (s *Server) totalReturnHealth(ctx context.Context, expected string, cal job.HealthCalendar) (job.HealthDomain, bool) {
 	routed := s.hub != nil && len(s.hub.Route(ds.CNHS300TRClose)) > 0
 	cov, err := s.store.Coverage(ctx)
 	if err != nil {
@@ -301,7 +319,7 @@ func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.He
 	}
 	d := job.HealthDomain{Domain: "core.hs300_tr", Label: "沪深300 全收益指数", Group: job.HealthGroupCore, Latest: latest, Expected: expected,
 		Source: metricSourceLabel(source), Affects: []string{"回测收益（含分红）"}}
-	behind := job.TradingDaysBehind(latest, expected)
+	behind := cal.TradingDaysBehind(latest, expected)
 	switch {
 	case count == 0:
 		d.Status, d.Detail = job.HealthMissing, "本地还没有这项数据"
@@ -317,15 +335,15 @@ func (s *Server) totalReturnHealth(ctx context.Context, expected string) (job.He
 	return d, true
 }
 
-func (s *Server) stockHealth(ctx context.Context, expected string, hasStocks bool) job.HealthDomain {
+func (s *Server) stockHealth(ctx context.Context, expected string, hasStocks bool, cal job.HealthCalendar) job.HealthDomain {
 	cov, err := s.store.FreshStockCoverage(ctx, expected)
 	if err != nil {
 		return readFailure(job.HealthDomainStocks, "全市场日线", job.HealthGroupStocks, err)
 	}
 	in := job.StockHealthInput{Expected: expected, Latest: cov.Latest, Listed: cov.Total, Covered: cov.Covered, Current: cov.Current, HasSource: hasStocks}
 	if cov.Covered > 0 {
-		prev := job.PrevTradingDate(expected)
-		dayKey := fmt.Sprintf("%s|%s|%d|%d", expected, cov.Latest, cov.Covered, cov.Current)
+		prev := cal.Previous(expected)
+		dayKey := fmt.Sprintf("%s|%s|%s|%d|%d", prev, expected, cov.Latest, cov.Covered, cov.Current)
 		s.dataHealth.mu.Lock()
 		counts := s.dataHealth.dayCounts
 		if s.dataHealth.dayKey != dayKey {
@@ -355,8 +373,7 @@ func (s *Server) stockHealth(ctx context.Context, expected string, hasStocks boo
 
 // ohlcSummary 返回最近一次“只有收盘价”的日线统计，不等它算完：要数两张一千七百多万行的表，普通版重启后磁盘是冷的，
 // 实测要一分多钟，会把整页数据健康拖住。过期时在后台重算，还没算过时 ready=false。
-func (s *Server) ohlcSummary(ctx context.Context, now time.Time) (sum store.OHLCGapSummary, ready bool, err error) {
-	key := s.dataHealthKey(ctx)
+func (s *Server) ohlcSummary(now time.Time, key string) (sum store.OHLCGapSummary, ready bool, err error) {
 	h := &s.dataHealth
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -380,8 +397,8 @@ func (s *Server) ohlcSummary(ctx context.Context, now time.Time) (sum store.OHLC
 }
 
 // ohlcHealth：日线里“只有收盘价、没有开高低与成交量”的部分（K 线画不出蜡烛）。
-func (s *Server) ohlcHealth(ctx context.Context, now time.Time, hasStocks bool) job.HealthDomain {
-	sum, ready, err := s.ohlcSummary(ctx, now)
+func (s *Server) ohlcHealth(ctx context.Context, now time.Time, hasStocks bool, key string) job.HealthDomain {
+	sum, ready, err := s.ohlcSummary(now, key)
 	switch {
 	case err != nil:
 		return readFailure(job.HealthDomainOHLC, "日线开高低与成交量", job.HealthGroupStocks, err)
@@ -415,7 +432,7 @@ func (s *Server) ohlcHealth(ctx context.Context, now time.Time, hasStocks bool) 
 	return d
 }
 
-func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
+func (s *Server) nameHealth(ctx context.Context, cal job.HealthCalendar) job.HealthDomain {
 	listed, named, err := s.store.NameCoverage(ctx)
 	if err != nil {
 		return readFailure(job.HealthDomainNames, "证券清单与名称", job.HealthGroupStocks, err)
@@ -426,7 +443,7 @@ func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
 			refreshed = t.In(ds.Shanghai).Format("2006-01-02 15:04")
 		}
 	}
-	listDay, behind := job.StockListReuse(ctx, s.store)
+	listDay, behind := cal.StockListReuse(ctx, s.store)
 	d := job.NameHealthDomain(listed, named, refreshed)
 	d.Source = "通达信证券清单"
 	job.MarkStockListReused(&d, listDay, behind)
@@ -752,7 +769,7 @@ func syncingDomains(kind string) []string {
 }
 
 // markSyncing 标出正在由后台任务（含首次初始化）补齐的数据域：不计入总体状态，修复按钮暂不显示。
-func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domains []job.HealthDomain) {
+func (s *Server) markSyncing(progress healthProgress, res *dataHealthResponse, domains []job.HealthDomain) {
 	const paused = "首次初始化已暂停"
 	busy := map[string]string{}
 	for domain := range s.fixPending() {
@@ -768,11 +785,11 @@ func (s *Server) markSyncing(ctx context.Context, res *dataHealthResponse, domai
 			}
 		}
 	}
-	if s.opt.Boards != nil && s.opt.Boards.Progress(ctx).Running {
+	if progress.boards.Running {
 		busy[job.HealthDomainBoards] = "后台正在同步"
 	}
 	if s.opt.Init != nil {
-		st := s.opt.Init.Status(ctx)
+		st := progress.init
 		if st.State == job.InitRunning || st.State == job.InitPaused {
 			res.Initializing = st.State == job.InitRunning
 			res.InitPaused = st.State == job.InitPaused

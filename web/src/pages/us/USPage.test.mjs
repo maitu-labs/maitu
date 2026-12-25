@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import React from 'react'
 import ReactDOMServer from 'react-dom/server'
 
-const { USUnavailable } = await import('./USUnavailable.tsx')
+const { USUnavailable, USStatusRetry } = await import('./USUnavailable.tsx')
 const { USRulesBody } = await import('./USRulesDrawer.tsx')
 const { USReadbarView } = await import('./USReadbar.tsx')
 const { USRightRail } = await import('./USRightRail.tsx')
@@ -43,6 +43,13 @@ test('v5 W4: the other whole-page states (bad code, load error, loading) never r
   assert.match(html(h(USUnavailable, { code: '', status: null, error: null, onRetry: () => {} })), /这个美股代码不对/)
   assert.match(html(h(USUnavailable, { code: 'QQQ', status: null, error: new Error('网络断了'), onRetry: () => {} })), /美股状态读取失败/)
   assert.match(html(h(USUnavailable, { code: 'QQQ', status: null, error: null, onRetry: () => {} })), /正在读取美股状态/)
+})
+
+test('a failed status request offers retry in the terminal even when a live quote is available', () => {
+  const markup = html(h(USStatusRetry, { onRetry: () => {} }))
+  assert.match(markup, /美股状态读取失败/)
+  assert.match(markup, /<button[^>]*>重试<\/button>/)
+  assert.doesNotMatch(markup, /去插件页/)
 })
 
 test('v5 W4: the rules drawer shows API rules first, then LULD / 熔断 / PDT from help/us.ts', () => {

@@ -65,7 +65,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11
+          version: 11.29.1
 
       # 只读 pnpm-lock.yaml，不用安装依赖。
       - name: pnpm audit

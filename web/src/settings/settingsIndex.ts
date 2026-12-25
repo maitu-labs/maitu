@@ -68,7 +68,8 @@ const BASE_ITEMS: SettingItem[] = [
   { key: 'crypto.perp.symbols', group: 'data', title: '永续监控品种', desc: '逗号分隔，如 BTCUSDT', keywords: '永续 品种 btc eth sol' },
 
   // ---- 网络 ----
-  { key: 'httpProxy', group: 'network', title: '海外出站代理', desc: '用于海外服务和美股部分数据源', more: '用于 Telegram、插件下载及已开启代理的资讯、加密行情、预测市场和 AI。美股插件的 Yahoo 和 Nasdaq 请求走代理，同花顺、腾讯和东方财富直连。请更新官方插件后使用。', keywords: '代理 proxy 翻墙 测速 海外 http' },
+  { key: 'httpProxy', group: 'network', title: '海外出站代理', desc: '用于海外服务和美股部分数据源', more: '用于 Telegram、主程序版本查询、插件下载及已开启代理的资讯、加密行情、预测市场和 AI。美股插件的 Yahoo 和 Nasdaq 请求走代理，同花顺、腾讯和东方财富直连。请更新官方插件后使用。', keywords: '代理 proxy 翻墙 测速 海外 http' },
+  { key: 'disableUpdateCheck', group: 'network', title: '主程序新版本提示', desc: '向 GitHub 查询最新正式版', more: '仅在打开系统菜单时查询，24 小时内重启也不会重复查询。关闭后不再查询主程序版本，不影响插件更新。', keywords: '版本 检查更新 升级 GitHub' },
   { key: 'listen', group: 'network', title: '访问地址与端口', desc: '默认只有本机能打开', more: '默认 127.0.0.1:8080；改了要重启才生效。', keywords: '监听 端口 地址 listen ip' },
   { key: 'allowedHosts', group: 'network', title: '允许的主机名', desc: '经反向代理访问时填域名', more: '填域名或 IP，多个用逗号分隔；改了要重启才生效。', keywords: '域名 主机名 反向代理 host' },
 
