@@ -16,8 +16,6 @@ type SignalFilter struct {
 	ExcludeObserve bool     // 排除 payload.observe=true 的记录
 }
 
-func (f SignalFilter) empty() bool { return len(f.Types) == 0 && !f.ExcludeObserve }
-
 // sql 返回追加到 WHERE 的条件与参数（mt.db 是 SQLite，json_extract 两种构建模式都可用）。
 func (f SignalFilter) sql() (string, []any) {
 	var conds []string
@@ -39,9 +37,6 @@ func (f SignalFilter) sql() (string, []any) {
 
 // SignalStatsFiltered 与 SignalStats 同口径（只统计 source=live、未被修正替代的记录），另按 filter 过滤 payload。
 func (s *Store) SignalStatsFiltered(ctx context.Context, kind, subject, version string, horizon int, filter SignalFilter) (SignalStats, error) {
-	if filter.empty() {
-		return s.SignalStats(ctx, kind, subject, version, horizon)
-	}
 	var st SignalStats
 	extra, extraArgs := filter.sql()
 	where := `s.source=? AND s.kind=? AND (?='' OR s.subject=?) AND (?='' OR s.params_version=?) AND ` + signalActive + extra
@@ -55,9 +50,9 @@ func (s *Store) SignalStatsFiltered(ctx context.Context, kind, subject, version 
 		return st, nil
 	}
 	var avgRet, avgExcess, hitRate, maxDD sql.NullFloat64
-	err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), AVG(o.ret), AVG(o.excess), AVG(o.hit), COUNT(o.hit), AVG(o.max_dd)
-		FROM signal_outcome o JOIN signal_log s ON s.id=o.signal_id WHERE o.horizon=? AND `+where,
-		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &hitRate, &st.HitN, &maxDD)
+	err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), AVG(o.ret), AVG(o.excess), AVG(o.hit), COUNT(o.hit), AVG(o.max_dd), COUNT(CASE WHEN o.equal_estimate=1 THEN 1 END)
+		FROM signal_outcome o JOIN signal_log s ON s.id=o.signal_id WHERE o.horizon=? AND `+currentOutcome+` AND `+where,
+		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &hitRate, &st.HitN, &maxDD, &st.Estimated)
 	if err != nil {
 		return st, err
 	}

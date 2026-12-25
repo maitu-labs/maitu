@@ -37,8 +37,8 @@ type OrderReq struct {
 type AccountView struct {
 	Account    store.PMSimAccount `json:"account"`
 	State      pmsim.State        `json:"state"`
-	Equity     float64            `json:"equity"`     // 现金 + 未结算持仓按买一估值
-	Unrealized float64            `json:"unrealized"` // 未结算持仓估值 − 成本
+	Equity     *float64           `json:"equity"`     // 现金 + 未结算持仓按买一估值，任一缺价时权益及浮盈均为空
+	Unrealized *float64           `json:"unrealized"` // 未结算持仓估值 − 成本
 	Orders     []pmsim.Order      `json:"orders"`     // 最近的在前
 	GlobalHalt bool               `json:"globalHalt"`
 }
@@ -279,15 +279,10 @@ func (s *Sim) placeInTx(ctx context.Context, tx *store.PMSimOrderTx, req OrderRe
 		o.Fill = pmsim.Fill{}
 		return reject(reason)
 	}
-	in.Amount = o.Fill.Gross
+	in.Amount, in.Fee = o.Fill.Gross, o.Fill.Fee
 	if err := pmsim.Check(acct.Params, in); err != nil {
 		o.Fill = pmsim.Fill{}
 		return reject(err.Error())
-	}
-	if req.Side == pmsim.Buy && o.Fill.Gross+o.Fill.Fee > view.State.Cash+1e-9 {
-		need := o.Fill.Gross + o.Fill.Fee
-		o.Fill = pmsim.Fill{}
-		return reject(fmt.Sprintf("现金不足：需要 %.2f（含手续费），现金 %.2f", need, view.State.Cash))
 	}
 	if !req.DryRun {
 		// 不在同步系列里的事件（如搜索来的）：自动关注，让同步器刷新它的结果，持仓才能结算
@@ -318,16 +313,24 @@ func (s *Sim) Account(ctx context.Context, id int64) (AccountView, error) {
 	if err != nil {
 		return AccountView{}, err
 	}
-	v.Equity = v.State.Cash
+	equity, unrealized := v.State.Cash, 0.0
+	complete := true
 	s.markPositions(ctx, &v, markets)
 	for i := range v.State.Positions {
 		p := v.State.Positions[i]
 		if !p.Settled {
-			v.Equity += p.Shares * p.Mark
-			v.Unrealized += p.Shares*p.Mark - p.Cost
+			if p.Mark == nil {
+				complete = false
+				break
+			}
+			value := p.Shares * *p.Mark
+			equity += value
+			unrealized += value - p.Cost
 		}
 	}
-	v.Equity, v.Unrealized = round2(v.Equity), round2(v.Unrealized)
+	if complete {
+		v.Equity, v.Unrealized = new(round2(equity)), new(round2(unrealized))
+	}
 	// 最近的委托在前
 	for i, j := 0, len(v.Orders)-1; i < j; i, j = i+1, j-1 {
 		v.Orders[i], v.Orders[j] = v.Orders[j], v.Orders[i]
@@ -371,7 +374,7 @@ func (s *Sim) markPositions(ctx context.Context, v *AccountView, markets map[str
 	}
 	books, err := src.Books(ctx, firsts)
 	if err != nil {
-		return // 估值失败不影响查看：按 0 估值
+		return // 取价失败时保留缺价状态
 	}
 	byTok := map[string]ds.Book{}
 	for _, b := range books {
@@ -384,8 +387,12 @@ func (s *Sim) markPositions(ctx context.Context, v *AccountView, markets map[str
 			continue
 		}
 		if b, ok := byTok[m.Tokens[0]]; ok {
+			p.Mark = new(float64) // 有效盘口无买盘，按零估值。
+			if !b.Time.IsZero() {
+				p.MarkTime = &b.Time
+			}
 			if ob := pmsim.OutcomeBook(b, p.Outcome); len(ob.Bids) > 0 {
-				p.Mark = ob.Bids[0].Price
+				*p.Mark = ob.Bids[0].Price
 			}
 		}
 	}

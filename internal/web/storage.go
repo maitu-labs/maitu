@@ -150,18 +150,21 @@ func (s *Server) storageCompact(w http.ResponseWriter, r *http.Request) {
 func (s *Server) storagePruneTick(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req struct {
-		KeepDays int `json:"keepDays"`
+		KeepDays *int `json:"keepDays"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad request")
+	if !decodeJSON(w, r, &req, 0) {
 		return
 	}
-	deleted, err := s.store.PruneTickHistory(ctx, req.KeepDays, s.now())
+	if req.KeepDays == nil || *req.KeepDays < 0 {
+		writeErr(w, http.StatusBadRequest, "请明确指定非负保留天数")
+		return
+	}
+	deleted, err := s.store.PruneTickHistory(ctx, *req.KeepDays, s.now())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.audit(ctx, "storage.prune_tick", "tick.duckdb", map[string]any{"keepDays": req.KeepDays, "deleted": deleted})
+	s.audit(ctx, "storage.prune_tick", "tick.duckdb", map[string]any{"keepDays": *req.KeepDays, "deleted": deleted})
 	tickStats, _ := s.store.PMBookStatsAll(ctx)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"deleted":     deleted,

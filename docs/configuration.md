@@ -18,7 +18,7 @@
 | `MT_DUCKDB_THREADS` | DuckDB 线程数。同上 | 按 CPU 限制自动算 |
 | `MT_RESEARCH_AI_BASE_URL`、`MT_RESEARCH_AI_MODEL`、`MT_RESEARCH_AI_API_KEY` | AI 模型的接口地址、模型名和密钥。只在网页里没填接口地址和模型名时使用，建议直接在网页里填 | 空 |
 | `MT_MCP_TOKEN` | 只给 `mt mcp -remote` 用：远程令牌，也可以用 `-token-file` | 空 |
-| `MT_TICK_DB` | 旧版盘口库路径，只在从很旧的版本迁移时用 | 空 |
+| `MT_TICK_DB` | 指定旧版 SQLite 盘口库来源，迁移成功后保留原件，可撤下配置。以 `.duckdb` 结尾则指定新盘口库目标 | 空 |
 | `TZ` | 时区，保持 `Asia/Shanghai` | 镜像里已设好 |
 
 镜像里设了 `MT_LISTEN`，所以用 Docker 时在网页里改“访问地址与端口”不起作用，要改 `docker run -p` 或 compose 的 `ports`。

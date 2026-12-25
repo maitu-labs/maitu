@@ -207,3 +207,24 @@ test('holdings PnL names its day when the quotes are not from today', async () =
   assert.equal(pastQuoteDay([{ group: 'watch', quoteTime: '2026-12-22 16:14:21' }], '2026-12-23'), '2026-12-22', '没有持仓时看自选')
   assert.equal(pastQuoteDay([hold('2026-12-22 16:14:21')], ''), '', '还不知道今天是哪天')
 })
+
+test('paused initialization stays visible on reopening even when health.initializing is false', async () => {
+  const { showInitProgress } = await import('./todayModel.ts')
+  assert.equal(showInitProgress(false, { state: 'paused' }), true)
+  assert.equal(showInitProgress(false, { state: 'done' }), false)
+  assert.equal(showInitProgress(true, { state: 'running' }), true)
+})
+
+test('a paused phase never claims to be running, in compact or full progress', async () => {
+  await import('../../test/registerTsx.mjs')
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { InitProgress } = await import('./InitProgress.tsx')
+  const status = { state: 'paused', phases: [{ key: 'stocks', label: '日线', state: 'running', done: 43, total: 100 }] }
+  for (const variant of ['compact', 'full']) {
+    const html = renderToStaticMarkup(createElement(InitProgress, { status, variant }))
+    assert.match(html, /继续/)
+    assert.doesNotMatch(html, /进行中|animate-spin/)
+    assert.match(html, /43/)
+  }
+})

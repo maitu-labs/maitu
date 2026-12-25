@@ -26,6 +26,51 @@ func AnalyticalPaths(path, tickOverride string) (duckPath, tickPath string) {
 	return duckPath, tickPath
 }
 
+func explicitLegacyTick(override string) string {
+	path := strings.TrimSpace(override)
+	if strings.HasSuffix(strings.ToLower(path), ".duckdb") {
+		return ""
+	}
+	return path
+}
+
+// 旧程序迁移后会把默认文件改名，配置却可能仍指向原来的路径。
+// 必须有完成标记和可识别的目标文件，不能因为旁边有个备份就忽略新来源缺失。
+func legacyTickCompleted(path, legacy, target string) bool {
+	abs, err := filepath.Abs(legacy)
+	if err != nil {
+		return false
+	}
+	if f, err := sniffAnalyticalFile(target); err != nil || f == analyticalFileUnknown {
+		return false
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro")
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	var source string
+	var complete bool
+	err = db.QueryRow(`SELECT
+  COALESCE((SELECT value FROM meta WHERE key=?),''),
+  (SELECT value FROM meta WHERE key=?)='1' AND
+  (SELECT value FROM meta WHERE key=?)='1' AND
+  NOT EXISTS(SELECT 1 FROM meta WHERE key=? AND value='1')`,
+		"duckdb.legacy_tick_source", "duckdb.migrated_v1", "duckdb.tick_split_v1", "duckdb.legacy_tick_pending").Scan(&source, &complete)
+	if err != nil || !complete {
+		return false
+	}
+	if source != "" {
+		return source == abs
+	}
+	def, err := filepath.Abs(DefaultLegacyTickSQLitePath(path))
+	if err != nil || abs != def {
+		return false
+	}
+	f, err := sniffAnalyticalFile(abs + ".migrated.bak")
+	return err == nil && f == analyticalFileSQLite
+}
+
 // 诊断状态，与 internal/doctor 的状态取值一致。
 const (
 	DiagOK   = "ok"
@@ -45,12 +90,24 @@ type FileDiagnosis struct {
 }
 
 // DiagnoseFiles 检查三库文件是否存在、文件格式与当前分析引擎（AnalyticalEngine）是否匹配，
-// 以及有没有上次转换遗留的备份或半成品。只读文件头，不打开数据库。
+// 以及有没有上次转换遗留的备份或半成品。读文件头，指定的旧盘口库缺失时只读查询元库的迁移记录。
 func DiagnoseFiles(path, tickOverride string) []FileDiagnosis {
 	duckPath, tickPath := AnalyticalPaths(path, tickOverride)
 	out := []FileDiagnosis{diagnoseMetaFile(path)}
 	for _, f := range []struct{ role, path string }{{"market", duckPath}, {"tick", tickPath}} {
 		out = append(out, diagnoseAnalyticalFile(f.role, f.path))
+	}
+	if legacy := explicitLegacyTick(tickOverride); legacy != "" {
+		d := diagnoseMetaFile(legacy)
+		d.Role = "legacy-tick"
+		if !d.Exists && d.Status == DiagWarn {
+			if legacyTickCompleted(path, legacy, tickPath) {
+				d.Status, d.Detail = DiagOK, "指定的旧盘口库已迁移，可移除 -tick-db 配置"
+			} else {
+				d.Status, d.Detail = DiagFail, "未找到指定的旧盘口库，请核对 -tick-db 配置"
+			}
+		}
+		out = append(out, d)
 	}
 	return out
 }

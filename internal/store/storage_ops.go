@@ -106,25 +106,18 @@ func (s *Store) CompactStorage(ctx context.Context) (CompactReport, error) {
 	}, nil
 }
 
-// PruneTickHistory 清理高频盘口库（tick.duckdb）中指定保留天数之前的数据；keepDays <= 0 时清空全部高频历史。
+// PruneTickHistory 仅显式指定 0 时清空全部高频历史。
 func (s *Store) PruneTickHistory(ctx context.Context, keepDays int, now time.Time) (int64, error) {
-	var deleted int64
-	if keepDays <= 0 {
-		s.tickWriteMu.Lock()
-		r, err := s.tick.ExecContext(ctx, `DELETE FROM pm_book`)
-		if err == nil {
-			deleted, _ = r.RowsAffected()
-			_, _ = s.tick.ExecContext(ctx, `DELETE FROM pm_spot`)
-			_, _ = s.tick.ExecContext(ctx, `DELETE FROM pm_book_token`)
-			if AnalyticalEngine == "duckdb" {
-				_, _ = s.tick.ExecContext(ctx, `CHECKPOINT`)
-			}
-		}
-		s.tickWriteMu.Unlock()
-		return deleted, err
+	var n int64
+	var err error
+	switch {
+	case keepDays < 0:
+		return 0, errors.New("保留天数不能为负数")
+	case keepDays == 0:
+		n, err = s.pruneTicks(ctx, "")
+	default:
+		n, err = s.PrunePMBooks(ctx, now.AddDate(0, 0, -keepDays).UnixMilli())
 	}
-	cutoffMs := now.AddDate(0, 0, -keepDays).UnixMilli()
-	n, err := s.PrunePMBooks(ctx, cutoffMs)
 	if err != nil {
 		return n, err
 	}
