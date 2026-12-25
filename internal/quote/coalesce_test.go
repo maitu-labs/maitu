@@ -140,3 +140,26 @@ func TestDeltaStateForget(t *testing.T) {
 		t.Fatalf("after Forget the next encode must be full: %v", after)
 	}
 }
+
+func TestTencentExchangeClock(t *testing.T) {
+	lookup := map[string][]Key{"sh600519": {moutai}}
+	for _, stamp := range []string{"", "broken", "20261211099601", "20261210093100"} {
+		fields := make([]string, 38)
+		fields[3], fields[4], fields[6], fields[30] = "10", "9.50", "500", stamp
+		out := ParseTencentBatch("v_sh600519=\""+joinTilde(fields)+"\";", lookup, sh("09:31:00"))
+		if stamp != "20261210093100" {
+			if _, ok := out[moutai]; ok {
+				t.Errorf("bad source time %q was accepted: %+v", stamp, out[moutai])
+			}
+			continue
+		}
+		var d DeltaState
+		q := out[moutai]
+		if q.Time != "2026-12-10 09:31:00" || d.Encode("quote", q)["exchangeTime"] != true {
+			t.Errorf("source time not preserved: %+v", q)
+		}
+		if d.Encode("quote", Quote{Source: "tdx"})["exchangeTime"] != false {
+			t.Error("switch to an unstamped source must clear the flag in a delta")
+		}
+	}
+}
