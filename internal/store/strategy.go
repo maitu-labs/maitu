@@ -704,7 +704,7 @@ type StrategyStat struct {
 
 // 只给缓存键加计算版本，保持策略、跟踪与历史版本的标识不变。
 // 旧版摘要和体检失效，自动跟踪的策略启动时重算，其余在访问策略库时重算。
-const strategyStatPrefix = "v2:"
+const strategyStatPrefix = "v3:"
 
 // StrategyStats 返回某些 key 的全部缓存行（按 key 分组，新的在前）。
 func (s *Store) StrategyStats(ctx context.Context, keys []string) (map[string][]StrategyStat, error) {
@@ -726,6 +726,11 @@ func (s *Store) CurrentStrategyStats(ctx context.Context, versions map[string]st
 	current := make(map[string]StrategyStat, len(keys))
 	err := s.readStrategyStats(ctx, keys, func(st StrategyStat) {
 		if versions[st.Key] != st.SpecVersion {
+			// 内置模板升级会同时改变参数版本。只保留“算过旧版”的标记，
+			// 不带出旧成绩，也不覆盖已找到的当前版本。
+			if _, ok := current[st.Key]; !ok && strings.HasPrefix(st.Key, StrategyKeyBuiltin) {
+				current[st.Key] = StrategyStat{Key: st.Key, Outdated: true}
+			}
 			return
 		}
 		if _, ok := current[st.Key]; !st.Outdated || !ok {
@@ -757,7 +762,14 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		}
 		version, ok := strings.CutPrefix(st.SpecVersion, strategyStatPrefix)
 		if !ok {
-			visit(StrategyStat{Key: st.Key, SpecVersion: st.SpecVersion, Outdated: true})
+			// 两个中间版本都需要重算。仅还原参数版本，避免复用旧摘要或体检。
+			for _, prefix := range []string{"execution-v2:", "v2:"} {
+				if raw, found := strings.CutPrefix(st.SpecVersion, prefix); found {
+					version = raw
+					break
+				}
+			}
+			visit(StrategyStat{Key: st.Key, SpecVersion: version, Outdated: true})
 			continue
 		}
 		st.SpecVersion = version

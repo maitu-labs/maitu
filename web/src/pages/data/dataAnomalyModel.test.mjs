@@ -118,3 +118,21 @@ test('a row without a fix says when it recovers by itself; a row with a fix keep
   const syncing = anomalyRow(d('stocks', 'partial', { syncing: true, fix: { action: 'sync.stocks', label: '补齐' }, recover: '后台补齐完成后自动恢复' }))
   assert.equal(syncing.recover, '后台补齐完成后自动恢复')
 })
+
+test('健康页默认只展示异常，正常表点击展开，缺少操作时有反馈办法', () => {
+  const src = readFileSync(new URL('./DataPage.tsx', import.meta.url), 'utf8')
+  assert.match(src, /<details [^>]*data-health-summary=""/)
+  assert.doesNotMatch(src.match(/<details [^>]*data-health-summary[^>]*>/)[0], /\bopen=/)
+  assert.match(src, /anomalySections\(attention\)/)
+  assert.match(anomalyRow(d('other', 'missing')).recover, /重新检查/)
+})
+
+test('只预取健康状态，维护折叠时停止订阅，展开哪个面板才读哪一项', async () => {
+  const { maintenanceKeys } = await import('./maintenanceKeys.ts')
+  const { firstApiFor } = await import('../../hooks/prefetchCore.ts')
+  assert.deepEqual(firstApiFor('data'), ['/api/data/health'])
+  assert.deepEqual(maintenanceKeys(false, true, true), { stocks: null, metrics: null, sources: null })
+  assert.deepEqual(maintenanceKeys(true, false, false), { stocks: 'maintenance:stocks', metrics: null, sources: null })
+  assert.equal(maintenanceKeys(true, true, false).metrics, 'maintenance:metrics')
+  assert.equal(maintenanceKeys(true, false, true).sources, 'maintenance:sources')
+})

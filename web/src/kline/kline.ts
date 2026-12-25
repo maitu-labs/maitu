@@ -179,7 +179,7 @@ export function klineTooltipVol(value: unknown, unit?: string): string {
 }
 
 /** V10：渲染器上一次写入的序列形状（用于判断能否原地更新）。 */
-export type KlineShape = { n: number; first: string; last: string; beforeLast: string; extra: string }
+export type KlineShape = { n: number; first: string; last: string; beforeLast: string; extra: string; data: KlineData }
 
 /**
  * V10：数据变化时怎么写入图表。
@@ -188,9 +188,25 @@ export type KlineShape = { n: number; first: string; last: string; beforeLast: s
  *   - full：其余情况（换标的、加载更早历史、叠加线或标记变化）→ setData。
  * extra 是叠加线名称、标记等结构签名，变化时一律 full。
  */
+// 对照上次真正写入的不可变数组。只比较将被 update 跳过的前缀，避免每帧序列化历史。
+function samePrefix(a: KlineData, b: KlineData, n: number): boolean {
+  const same = (x?: readonly unknown[] | null, y?: readonly unknown[] | null) => {
+    if (x === y) return true
+    if (!x || !y) return false
+    for (let i = 0; i < n; i++) if (x[i] !== y[i] && !Object.is(x[i], y[i])) return false
+    return true
+  }
+  const lines = (x: KlineLine[] = [], y: KlineLine[] = []) =>
+    x.length === y.length && x.every((l, i) => l.color === y[i].color && same(l.data, y[i].data))
+  return same(a.times ?? a.dates, b.times ?? b.dates) && same(a.close, b.close)
+    && same(a.open, b.open) && same(a.high, b.high) && same(a.low, b.low) && same(a.volume, b.volume)
+    && same(a.pane?.bars?.values, b.pane?.bars?.values) && same(a.pane?.bars?.colors, b.pane?.bars?.colors)
+    && lines(a.lines, b.lines) && lines(a.pane?.lines, b.pane?.lines)
+}
+
 export function klineUpdateMode(prev: KlineShape | null, next: KlineShape): 'last' | 'append' | 'full' {
   if (!prev || prev.n === 0 || next.n === 0 || prev.first !== next.first || prev.extra !== next.extra) return 'full'
-  if (next.n === prev.n && next.last === prev.last && next.beforeLast === prev.beforeLast) return 'last'
-  if (next.n === prev.n + 1 && next.beforeLast === prev.last) return 'append'
+  if (next.n === prev.n && next.last === prev.last && next.beforeLast === prev.beforeLast && samePrefix(prev.data, next.data, prev.n - 1)) return 'last'
+  if (next.n === prev.n + 1 && next.beforeLast === prev.last && samePrefix(prev.data, next.data, prev.n)) return 'append'
   return 'full'
 }

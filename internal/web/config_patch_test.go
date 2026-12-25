@@ -231,7 +231,7 @@ func TestConfigPatchRequiresLogin(t *testing.T) {
 	}
 }
 
-// 覆盖全部白名单路径的一次 PATCH：都能热生效（不需要重启），且这份样例确实覆盖了每条白名单——新增白名单必须补样例。
+// 覆盖全部白名单路径的一次 PATCH：同步器能热生效，主系列变化时提示重启监听器，且这份样例确实覆盖了每条白名单——新增白名单必须补样例。
 const configPatchAllPaths = `{
   "backfillStart": "2010-01-04",
   "news": {
@@ -277,8 +277,8 @@ func TestConfigPatchWhitelistIsHotReloadable(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("patch status=%d resp=%+v", code, resp)
 	}
-	if resp.RestartRequired || len(resp.RestartKeys) != 0 {
-		t.Fatalf("whitelisted paths must not need a restart: %+v", resp.RestartKeys)
+	if !resp.RestartRequired || !slices.Equal(resp.RestartKeys, []string{"polymarket.book", "polymarket.arb"}) || !slices.Contains(resp.HotApplied, "runtime") {
+		t.Fatalf("expected hot reload and collector restart: %+v", resp.RestartKeys)
 	}
 	loaded, _, _, _, _ := st.LoadAppConfig(t.Context())
 	if loaded.BackfillStart != "2010-01-04" || loaded.Crypto.Primary != "okx" || !loaded.Crypto.Perp.Enabled ||

@@ -67,8 +67,8 @@ func (c *sqliteScan) valuationOn(ctx context.Context, d int, add func(code strin
 
 // ohlcCounts 报告每只证券的日线根数与有开高低的根数。
 func (c *sqliteScan) ohlcCounts(ctx context.Context, add func(code string, bars, ohlc int)) error {
-	return c.countEach(ctx, "stock_bar", `SELECT (SELECT COUNT(*) FROM stock_bar WHERE code=q.code), (SELECT COUNT(*) FROM stock_daily_ext WHERE code=q.code AND high>0)
-		FROM (SELECT ? AS code) q`, nil, func(row *sql.Row) (func(string), error) {
+	return c.countEach(ctx, "stock_bar", `SELECT COUNT(*), COUNT(e.d) FROM stock_bar b
+		LEFT JOIN stock_daily_ext e ON b.code=e.code AND b.d=e.d AND e.high>0 WHERE b.code=?`, nil, func(row *sql.Row) (func(string), error) {
 		var bars, ohlc int
 		err := row.Scan(&bars, &ohlc)
 		return func(code string) { add(code, bars, ohlc) }, err

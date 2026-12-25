@@ -1,13 +1,17 @@
 package quote
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 // series 是一只焦点证券当日的服务端合成状态：分时、各周期当前这根 K、逐笔缓冲。
 // 只由引擎在持有 Engine.mu 时访问。
 type series struct {
-	key      Key
-	date     string
-	preClose float64
+	generation string
+	key        Key
+	date       string
+	preClose   float64
 
 	points     []MinutePoint // 下标即交易分钟序号
 	minuteSeq  uint64
@@ -29,7 +33,7 @@ type series struct {
 const maxTicks = 6000 // 每只焦点证券当日逐笔缓冲上限（超出丢最早的）
 
 func newSeries(key Key, date string) *series {
-	s := &series{key: key, date: date, bars: map[string]*Bar{}, seeded: map[string]bool{}, noTrade: map[string]bool{}, tickNext: 1}
+	s := &series{generation: strconv.FormatInt(time.Now().UnixNano(), 10), key: key, date: date, bars: map[string]*Bar{}, seeded: map[string]bool{}, noTrade: map[string]bool{}, tickNext: 1}
 	if key.Kind == KindIndex {
 		s.index = &indexAmounts{}
 	}
@@ -243,7 +247,7 @@ func (s *series) minuteEvent(full bool, points []MinutePoint) MinuteEvent {
 			}
 		}
 	}
-	return MinuteEvent{Kind: s.key.Kind, Code: s.key.Code, Date: s.date, PreClose: s.preClose, Seq: s.minuteSeq, Full: full, Synthetic: !s.calibrated, Points: points}
+	return MinuteEvent{Generation: s.generation, Kind: s.key.Kind, Code: s.key.Code, Date: s.date, PreClose: s.preClose, Seq: s.minuteSeq, Full: full, Synthetic: !s.calibrated, Points: points}
 }
 
 // mergeTicks 把一次逐笔拉取（升序）并入缓冲：在新页里找缓冲末尾 k 条（k≤3）按序出现的最后位置，
