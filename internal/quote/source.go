@@ -3,7 +3,6 @@ package quote
 import (
 	"context"
 	"errors"
-	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -63,11 +62,11 @@ type sourceHealth struct {
 	name        string
 	consecutive int // 连续失败次数
 	downUntil   time.Time
+	probing     bool
 	window      []sample // 最近 20 次
 }
 
 type sample struct {
-	at      time.Time
 	ok      bool
 	latency time.Duration
 }
@@ -81,47 +80,43 @@ const (
 )
 
 func (h *sourceHealth) record(at time.Time, latency time.Duration, err error) {
-	h.window = append(h.window, sample{at: at, ok: err == nil, latency: latency})
+	probe := !h.downUntil.IsZero()
+	if probe {
+		h.probing = false
+		if err == nil && latency <= slowLatency {
+			h.window = nil
+			h.downUntil = time.Time{}
+		}
+	}
+	h.window = append(h.window, sample{ok: err == nil, latency: latency})
 	if len(h.window) > healthWindow {
 		h.window = h.window[len(h.window)-healthWindow:]
 	}
-	if err == nil {
+	if err != nil {
+		h.consecutive++
+	} else {
 		h.consecutive = 0
-		h.downUntil = time.Time{}
-		return
 	}
-	h.consecutive++
-	if h.consecutive >= failThreshold {
+	if (probe && (err != nil || latency > slowLatency)) || h.consecutive >= failThreshold || h.poorWindow() {
 		h.downUntil = at.Add(downFor)
 	}
 }
 
-// usable 判断此刻能否把该源当主源：没有处在降级期，且最近成功率不低于一半、P50 延迟不超过 1.5 秒。
-// 降级期满后允许再试一次（试成功就恢复，试失败再降级 30 秒）。
+func (h *sourceHealth) poorWindow() bool {
+	if len(h.window) < 5 {
+		return false
+	}
+	ok := 0
+	for _, x := range h.window {
+		if x.ok {
+			ok++
+		}
+	}
+	return float64(ok)/float64(len(h.window)) < minSuccessToKeep || h.p50() > slowLatency
+}
+
 func (h *sourceHealth) usable(now time.Time) bool {
-	if h.consecutive >= failThreshold {
-		return !now.Before(h.downUntil)
-	}
-	if len(h.window) >= 5 {
-		ok := 0
-		lat := make([]time.Duration, 0, len(h.window))
-		for _, s := range h.window {
-			if s.ok {
-				ok++
-				lat = append(lat, s.latency)
-			}
-		}
-		if float64(ok)/float64(len(h.window)) < minSuccessToKeep {
-			return false
-		}
-		if len(lat) > 0 {
-			slices.Sort(lat)
-			if lat[len(lat)/2] > slowLatency {
-				return false
-			}
-		}
-	}
-	return true
+	return !h.probing && !now.Before(h.downUntil)
 }
 
 func (h *sourceHealth) p50() time.Duration {
@@ -154,27 +149,26 @@ func newSelector(sources []Source) *selector {
 	return s
 }
 
-// order 返回本次请求的尝试顺序：可用的源按偏好在前，不可用的在后（仍作为最后兜底）。
-func (s *selector) order(now time.Time) []Source {
+// 每批发出前再检查一次。冷却到期时所有通道合计只允许一批探测。
+func (s *selector) reserve(name string, now time.Time) (probe, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var good, bad []Source
-	for _, src := range s.sources {
-		if s.health[src.Name()].usable(now) {
-			good = append(good, src)
-		} else {
-			bad = append(bad, src)
-		}
+	h := s.health[name]
+	if !h.usable(now) {
+		return false, false
 	}
-	return append(good, bad...)
+	h.probing = !h.downUntil.IsZero()
+	return h.probing, true
 }
 
-func (s *selector) record(name string, at time.Time, latency time.Duration, err error) {
+func (s *selector) record(name string, at time.Time, latency time.Duration, err error, probe bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if h := s.health[name]; h != nil {
-		h.record(at, latency, err)
-	}
+	h := s.health[name]
+	if !probe && !h.downUntil.IsZero() {
+		return
+	} // 降级前已发出的其他批次不能提前解除冷却
+	h.record(at, latency, err)
 }
 
 // preferred 返回偏好第一的源名（feed 判断：用的是不是首选源）。

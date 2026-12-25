@@ -32,6 +32,9 @@ type TopTraderPositionSource interface {
 	TopTraderPositionRatio(ctx context.Context, symbol, period string, from, to int64) ([]LongShort, error)
 }
 
+// BinanceStatsDays 是币安持仓量、多空比与主动成交数据的保留天数。
+const BinanceStatsDays = 30
+
 // FlowPeriods 是两个新序列支持的统一粒度及其桶长。
 var FlowPeriods = map[string]time.Duration{"5m": 5 * time.Minute, "1H": time.Hour, "1D": 24 * time.Hour}
 

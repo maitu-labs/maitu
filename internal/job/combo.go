@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"market-thermometer/internal/backtest"
-	"market-thermometer/internal/engine"
 	"market-thermometer/internal/store"
 )
 
@@ -63,16 +62,15 @@ func (r *Runner) RunComboBacktest(ctx context.Context, selections []ComboSelecti
 			if err != nil {
 				return backtest.ComboResult{}, err
 			}
-			days, _, err := LoadDays(ctx, r.store, r.runtime(ctx).hub, r.mkt, p)
+			history, _, err := Run(ctx, r.store, r.runtime(ctx).hub, r.mkt, p)
 			if err != nil {
 				return backtest.ComboResult{}, err
 			}
-			_, events := engine.RunSignals(days, p.SignalRules())
 			cfg := backtest.DefaultConfig()
 			cfg.Position = p.Position
 			// 温度计子策略的交易成本与母组合一致（旧版本固定为 0，会高估温度计子策略）
 			cfg.CostBps = period.CostBps
-			thermo = backtest.Run(days, events, cfg)
+			thermo = backtest.Run(history.Days, history.Events, cfg)
 		}
 		found := false
 		for _, strategy := range thermo.Strategies {

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
-import { refreshDaily, rollDay, type SeenDay } from '../../kline/dailyReload'
+import { dailyRequests, refreshDaily } from '../../kline/dailyReload'
 import type { PriceAlert, StockSituations } from '../../api/types'
 import { PriceAlertDialog } from '../../PriceAlerts'
 import { stalledNote } from '../../alertTargetModel'
@@ -99,18 +99,21 @@ function useDailySeries(target: Target | null, quoteDay: string) {
   const [series, setSeries] = useState<SecuritySeries | null>(null)
   const [error, setError] = useState('')
   const [loadingMore, setLoadingMore] = useState(false)
-  const req = useRef(0)
+  const daily = useRef<ReturnType<typeof dailyRequests> | null>(null)
   const more = useRef({ hasMore: false, busy: false, earliest: '', retryAt: 0 })
   const toast = useToast()
   const kind = target?.kind, code = target?.code, from = target?.tradeFocus?.from
   useEffect(() => {
-    const id = ++req.current
     setSeries(null)
+    setLoadingMore(false)
     setError('')
     more.current = { hasMore: false, busy: false, earliest: '', retryAt: 0 }
     if (!kind || !code) return
+    const requests = dailyRequests(`${kind}:${code}`)
+    const { signal } = requests
+    daily.current = requests
     const apply = (r: SecuritySeries) => {
-      if (id !== req.current) return
+      if (signal.aborted) return
       setSeries(r)
       more.current.hasMore = !!r.hasMore
       more.current.earliest = r.dates[0] ?? ''
@@ -120,26 +123,24 @@ function useDailySeries(target: Target | null, quoteDay: string) {
         rememberPaletteVisit({ href: quoteHash(entry), title: secLabel(entry.code, entry.name), detail: '看盘' })
       }
     }
-    api.securitySeries(kind, code, { from, local: true }).then((r) => {
-      if (id !== req.current) return
+    api.securitySeries(kind, code, { from, local: true, signal }).then((r) => {
+      if (signal.aborted) return
       if (!r.needsRefresh || r.dates.length) apply(r)
-      if (r.needsRefresh) api.securitySeries(kind, code, { from }).then(apply, (e: Error) => { if (id === req.current && !r.dates.length) setError(e.message) })
-    }, (e: Error) => { if (id === req.current) setError(e.message) })
+      if (r.needsRefresh) api.securitySeries(kind, code, { from, signal }).then(apply, (e: Error) => { if (!signal.aborted && !r.dates.length) setError(e.message) })
+    }, (e: Error) => { if (!signal.aborted) setError(e.message) })
+    return () => { requests.cancel(); daily.current = null }
   }, [kind, code, from])
   // 报价换到新的一天：按第一次打开的方式重取（先本地，不全再向行情源取；北交所和部分指数本地不一定有前一天）。
   // 页面开着过夜时，日 K 才不会缺前一天那根。同尾日仅更新衔接标记，图上已有的历史只多不少。
   const latest = useRef<SecuritySeries | null>(null)
   useEffect(() => { latest.current = series })
-  const seenDay = useRef<SeenDay>({ key: '', day: '' })
   useEffect(() => {
     if (!kind || !code) return
-    const { seen, rolled } = rollDay(seenDay.current, `${kind}:${code}`, quoteDay)
-    seenDay.current = seen
-    if (!rolled) return
-    const id = req.current
+    const signal = daily.current?.rollover(quoteDay)
+    if (!signal) return
     const askedFirst = more.current.earliest
     const swap = (r: SecuritySeries) => {
-      if (id !== req.current) return
+      if (signal.aborted) return
       const next = refreshDaily(latest.current, r, askedFirst)
       if (!next || next === latest.current) return
       if (next !== r) {
@@ -150,32 +151,33 @@ function useDailySeries(target: Target | null, quoteDay: string) {
       more.current.earliest = r.dates[0]
       if (r.dates[0] < askedFirst) more.current.hasMore = !!r.hasMore
     }
-    api.securitySeries(kind, code, { from: askedFirst || from, local: true }).then((r) => {
-      if (r.needsRefresh && id === req.current) {
+    api.securitySeries(kind, code, { from: askedFirst || from, local: true, signal }).then((r) => {
+      if (!signal.aborted && r.needsRefresh) {
         if (r.nextSession && r.dates.at(-1) === latest.current?.dates.at(-1)) swap(r)
-        return api.securitySeries(kind, code, { from: askedFirst || from }).then(swap)
+        return api.securitySeries(kind, code, { from: askedFirst || from, signal }).then(swap)
       }
       swap(r)
     }).catch(() => {}) // 取不到就维持原样
   }, [kind, code, from, quoteDay])
   const loadOlder = useCallback(() => {
     const m = more.current
-    if (!kind || !code || !m.hasMore || m.busy || !m.earliest || Date.now() < m.retryAt) return
+    const signal = daily.current?.signal
+    if (!signal || !kind || !code || !m.hasMore || m.busy || !m.earliest || Date.now() < m.retryAt) return
     m.busy = true
     setLoadingMore(true)
-    const id = req.current
     const before = m.earliest
-    api.securitySeries(kind, code, { before }).then((r) => {
-      if (id !== req.current) return
+    api.securitySeries(kind, code, { before, signal }).then((r) => {
+      if (signal.aborted) return
       const first = r.dates[0] ?? ''
       if (!first || first >= before) { m.hasMore = false; return }
       m.earliest = first
       m.hasMore = !!r.hasMore
       setSeries(r)
     }, (e: Error) => {
+      if (signal.aborted) return
       m.retryAt = Date.now() + 3000
       toast.error(`加载更早 K 线失败：${e.message}（继续向左拖动可重试）`)
-    }).finally(() => { m.busy = false; if (id === req.current) setLoadingMore(false) })
+    }).finally(() => { m.busy = false; if (!signal.aborted) setLoadingMore(false) })
   }, [kind, code, toast])
   const data = series && series.kind === kind && series.code === code ? series : null
   return { data, error, loadOlder, loadingMore }
@@ -521,7 +523,8 @@ function CNWatchPage() {
   // T2：近 30 天的涨跌停与异动原因（专题数据插件；不可用时 available=false，什么都不显示）。
   const [situations, setSituations] = useState<StockSituations | null>(null)
   useEffect(() => {
-    let alive = true
+    const controller = new AbortController()
+    const { signal } = controller
     setFills([])
     setNews([])
     setSituations(null)
@@ -529,17 +532,17 @@ function CNWatchPage() {
     let retry: ReturnType<typeof setTimeout> | undefined
     if (sec.kind === 'stock') {
       const code = sec.code
-      const load = (left: number) => api.stockSituations(code).then((r) => {
-        if (!alive) return
+      const load = (left: number) => api.stockSituations(code, signal).then((r) => {
+        if (signal.aborted) return
         setSituations(r)
         // 后台正在补取近 30 天的异动原因（第一次打开这只股票时）：过几秒再取，次数有限。
         if (r.pending && left > 0) retry = setTimeout(() => { void load(left - 1) }, SITUATIONS_RETRY_MS)
       }, () => {})
       void load(SITUATIONS_RETRY_MAX)
     }
-    api.securityFills(sec.kind, sec.code).then((r) => { if (alive) setFills(r) }, () => {})
-    api.securityNews(sec.kind, sec.code).then((r) => { if (alive) setNews(r) }, () => {})
-    return () => { alive = false; if (retry) clearTimeout(retry) }
+    api.securityFills(sec.kind, sec.code, signal).then((r) => { if (!signal.aborted) setFills(r) }, () => {})
+    api.securityNews(sec.kind, sec.code, 100, signal).then((r) => { if (!signal.aborted) setNews(r) }, () => {})
+    return () => { controller.abort(); if (retry) clearTimeout(retry) }
   }, [sec?.kind, sec?.code]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 估值通道与“跟随日 K”

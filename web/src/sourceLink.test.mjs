@@ -3,6 +3,14 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { SOURCE_REPO, feedbackHref, sourceHref, versionText } from './sourceLink.ts'
 
+test('主程序版本查询只在打开系统菜单时触发，插件页只检查插件', () => {
+  const menu = readFileSync(new URL('./ui/TopNav.tsx', import.meta.url), 'utf8')
+  const plugins = readFileSync(new URL('./pages/plugins/Plugins.tsx', import.meta.url), 'utf8')
+  assert.match(menu, /if \(!open\) return[^}]*versionApi\.check\(\)/)
+  assert.match(plugins, /api\.refreshPluginSources\(/)
+  assert.doesNotMatch(plugins, /versionApi\.check|\/api\/version\/check/)
+})
+
 test('源码链接指到正在运行的提交；没有注入提交号时指到仓库首页', () => {
   const full = '0123456789abcdef0123456789abcdef01234567'
   assert.equal(sourceHref(full), `${SOURCE_REPO}/tree/${full}`)
