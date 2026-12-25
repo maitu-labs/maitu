@@ -27,7 +27,7 @@ type Config struct {
 	AdminPasswordHash string   `yaml:"admin_password_hash" json:"-"`   // 密码哈希单独存库，绝不通过 /api/config 暴露
 	// HTTPProxy 仅用于需要代理的出站请求（如 Telegram、海外交易所），A股数据源默认直连。
 	HTTPProxy string `yaml:"http_proxy" json:"httpProxy"`
-	// 未配置时允许在打开系统菜单或手动检查插件更新时查询主程序正式版。
+	// 未配置时允许在打开系统菜单时查询主程序正式版。
 	DisableUpdateCheck bool `yaml:"disable_update_check" json:"disableUpdateCheck"`
 	// BackfillStart 是全量回填的起始日期。
 	BackfillStart string  `yaml:"backfill_start" json:"backfillStart"`

@@ -23,7 +23,6 @@ import {
   X,
 } from 'lucide-react'
 import { api, ApiError, type PluginInfo, type PluginSource } from '../../api'
-import { versionApi } from '../../api/endpoints'
 import { bjDateTime } from '../../fmt'
 import { useConfirm, useToast } from '../../ui/Feedback'
 import { Modal } from '../../ui/Modal'
@@ -207,7 +206,6 @@ export default function Plugins() {
   }
 
   const refreshSources = async (id = '') => {
-    if (!id) void versionApi.check()
     setRefreshingSrc(true)
     try {
       await api.refreshPluginSources(id)

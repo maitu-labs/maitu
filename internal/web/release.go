@@ -6,45 +6,71 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sync"
 	"time"
 
 	"market-thermometer/internal/plugin"
 )
 
-// 只供用户操作触发。读取本地构建信息、健康检查和定时任务都不会访问 GitHub。
+// 仅在用户打开系统菜单时触发。插件更新和读取本地构建信息都不触发。
 func (s *Server) checkRelease(w http.ResponseWriter, r *http.Request) {
 	var update string
 	if current, ok := plugin.ParseVersion(s.opt.Version); ok {
 		cfg, err := s.currentConfig(r.Context())
 		if err == nil && !cfg.DisableUpdateCheck {
-			update = s.releases.check(s.now(), current, func() string {
-				return latestRelease(context.WithoutCancel(r.Context()), cfg.HTTPProxy)
+			ctx := context.WithoutCancel(r.Context())
+			update = s.releaseUpdate(ctx, current, func() string {
+				return latestRelease(ctx, cfg.HTTPProxy)
 			})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"update": update})
 }
 
-type releaseCache struct {
-	mu      sync.Mutex
-	expires time.Time
-	update  string
+type releaseAttempt struct {
+	CheckedAt time.Time `json:"checkedAt"`
+	Tag       string    `json:"tag"`
 }
 
-// 同一实例的所有浏览器共用一天的结果。失败也缓存，断网时不随菜单开关反复请求。
-func (c *releaseCache) check(now time.Time, current plugin.Version, fetch func() string) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !now.Before(c.expires) {
-		c.expires = now.Add(24 * time.Hour)
-		c.update = ""
-		tag := fetch()
-		if v, ok := plugin.ParseVersion(tag); ok && v.Pre == "" && tag == "v"+v.String() && v.Compare(current) > 0 {
-			c.update = tag
-		}
+const releaseAttemptKey = "github_release_check"
+
+// 先记下尝试时间，即使查询失败或中途重启，24 小时内也不会再次出站。
+// 缓存的是正式版标签，升级或换用其他版本后仍按当前版本重新比较。
+func (s *Server) releaseUpdate(ctx context.Context, current plugin.Version, fetch func() string) string {
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+	raw, err := s.store.Meta(ctx, releaseAttemptKey)
+	if err != nil {
+		return ""
 	}
-	return c.update
+	var attempt releaseAttempt
+	now := s.now()
+	refresh := json.Unmarshal([]byte(raw), &attempt) != nil || attempt.CheckedAt.After(now) || now.Sub(attempt.CheckedAt) >= 24*time.Hour
+	if refresh {
+		attempt = releaseAttempt{CheckedAt: now}
+		if err := s.saveReleaseAttempt(ctx, attempt); err != nil {
+			return ""
+		}
+		attempt.Tag = fetch()
+	}
+	v, ok := plugin.ParseVersion(attempt.Tag)
+	if !ok || v.Pre != "" || attempt.Tag != "v"+v.String() {
+		return ""
+	}
+	if refresh && s.saveReleaseAttempt(ctx, attempt) != nil {
+		return ""
+	}
+	if v.Compare(current) > 0 {
+		return attempt.Tag
+	}
+	return ""
+}
+
+func (s *Server) saveReleaseAttempt(ctx context.Context, attempt releaseAttempt) error {
+	b, err := json.Marshal(attempt)
+	if err != nil {
+		return err
+	}
+	return s.store.SetMeta(ctx, releaseAttemptKey, string(b))
 }
 
 func latestRelease(ctx context.Context, proxy string) string {

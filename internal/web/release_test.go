@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,9 +13,18 @@ import (
 
 	"market-thermometer/internal/config"
 	"market-thermometer/internal/plugin"
+	"market-thermometer/internal/store"
+	"market-thermometer/internal/store/storetest"
 )
 
 func TestReleaseComparisonAndExpiry(t *testing.T) {
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "mt.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	srv := &Server{store: st, now: func() time.Time { return now }}
 	for _, tc := range []struct{ current, tag, want string }{
 		{"v1.0.9", "v1.0.10", "v1.0.10"},
 		{"v1.1.0-rc.2", "v1.1.0", "v1.1.0"},
@@ -24,13 +34,13 @@ func TestReleaseComparisonAndExpiry(t *testing.T) {
 		{"v1.0.1", "v1.0.2/other", ""},
 		{"v1.0.1", "", ""},
 	} {
-		var c releaseCache
-		now := time.Now()
+		start := now.Add(24 * time.Hour)
 		current, _ := plugin.ParseVersion(tc.current)
 		calls := 0
 		fetch := func() string { calls++; return tc.tag }
 		for _, offset := range []time.Duration{0, 24*time.Hour - time.Second, 24 * time.Hour} {
-			if got := c.check(now.Add(offset), current, fetch); got != tc.want {
+			now = start.Add(offset)
+			if got := srv.releaseUpdate(t.Context(), current, fetch); got != tc.want {
 				t.Errorf("%s → %s: got %q, want %q", tc.current, tc.tag, got, tc.want)
 			}
 		}
@@ -38,6 +48,36 @@ func TestReleaseComparisonAndExpiry(t *testing.T) {
 			t.Errorf("fetch called %d times", calls)
 		}
 	}
+}
+
+func TestReleaseCacheAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mt.db")
+	now := time.Now()
+	check := func(version, want string, fetch func() string) {
+		t.Helper()
+		st, err := storetest.Open(t, path, store.Open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		srv := &Server{store: st, now: func() time.Time { return now }}
+		current, _ := plugin.ParseVersion(version)
+		if got := srv.releaseUpdate(t.Context(), current, fetch); got != want {
+			t.Errorf("%s got %q, want %q", version, got, want)
+		}
+	}
+	noFetch := func() string {
+		t.Fatal("重启后 24 小时内重复查询")
+		return ""
+	}
+	check("v1.0.2", "", func() string { return "v1.0.2" })
+	now = now.Add(time.Hour)
+	check("v1.0.2-rc.1", "v1.0.2", noFetch)
+	check("v1.0.3", "", noFetch)
+	now = now.Add(23 * time.Hour)
+	check("v1.0.0", "", func() string { return "" })
+	now = now.Add(23 * time.Hour)
+	check("v1.0.0", "", noFetch)
 }
 
 type releaseTransport func(*http.Request) (*http.Response, error)
