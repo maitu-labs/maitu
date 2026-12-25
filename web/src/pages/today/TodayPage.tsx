@@ -6,6 +6,8 @@ import { useJobFinished } from '../../hooks/useJobFinished'
 import { useLiveStream } from '../../hooks/useLiveStream'
 import { useUIModules } from '../../hooks/useUIModules'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { useInitStatus } from '../../hooks/useInitStatus'
+import { initSettledSignature } from '../../initModel'
 import { InitProgress } from './InitProgress'
 import { OverviewDataContext } from '../../overviewContext'
 import { pageHref } from '../../navigationModel'
@@ -28,7 +30,7 @@ import { PositionPanel } from './PositionPanel'
 import { TodayBrief } from './TodayBrief'
 import { TodayNews } from './TodayNews'
 import { TodoTabs } from './TodoTabs'
-import { applyQuotes, briefPhaseTitle, bundleData, marketConclusion, todayPhase, todoTabs, weekEvents, type TodoTabKey } from './todayModel'
+import { applyQuotes, briefPhaseTitle, bundleData, marketConclusion, showInitProgress, todayPhase, todoTabs, weekEvents, type TodoTabKey } from './todayModel'
 import { startBootstrap } from '../../api/bootstrap'
 import { readMarketSnapshot, saveMarketSnapshot, shouldWriteMarketSnapshot, snapshotLabel } from '../../shellSnapshot'
 import './today.css'
@@ -215,7 +217,15 @@ export default function TodayPage() {
   // 插件刚装好或服务刚启动、还没同步过（pending）时每 30 秒再取一次，同步好了就换成新标签；没装插件时不轮询。
   useVisibilityPoll(() => api.homeSituations().then((d) => setLower((l) => (l ? { ...l, situations: d } : l)), () => {}),
     lower?.situations?.pending && !situationsReady(lower.situations) ? 30_000 : null)
-  const phase = todayPhase(status, !!health?.initializing)
+  const init = useInitStatus(health?.initializing)
+  const settled = useRef<string | null>(null)
+  useEffect(() => {
+    if (!init) return
+    const signature = initSettledSignature(init)
+    if (settled.current !== null && signature !== settled.current) reloadAll()
+    settled.current = signature
+  }, [init, reloadAll])
+  const phase = todayPhase(status, init ? init.state === 'running' : !!health?.initializing)
   const today = status?.date ?? ''
   const suggested = overview?.position ? overview.position.weight : null
   const events = useMemo(() => weekEvents(myday?.rows ?? [], today), [myday, today])
@@ -246,7 +256,7 @@ export default function TodayPage() {
   return (
     <div className="page today-page" data-phase={phase}>
       <h1 className="sr-only">今日</h1>
-      {phase === 'init' && <InitProgress variant={overview?.last ? 'compact' : 'full'} onPhaseSettled={reloadAll} />}
+      {init && showInitProgress(!!health?.initializing, init) && <InitProgress variant={overview?.last ? 'compact' : 'full'} status={init} />}
       <DataBanner className="today-banner" />
       <MarketStrip data={market ?? (snapAllowed && marketSnap ? marketSnap.market : null)} today={today}
         snapshot={!market && snapAllowed && marketSnap ? snapshotLabel(marketSnap.at, marketFailed) : undefined} onLimit={openLimit} />
