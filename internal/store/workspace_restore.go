@@ -26,8 +26,10 @@ type WorkspaceCount struct {
 }
 
 type WorkspaceReport struct {
-	Groups  map[string]WorkspaceCount `json:"groups"`
-	Confirm string                    `json:"confirm"`
+	SkippedBindings   int                       `json:"skippedBindings,omitempty"`
+	IncompletePresets int                       `json:"incompletePresets,omitempty"`
+	Groups            map[string]WorkspaceCount `json:"groups"`
+	Confirm           string                    `json:"confirm"`
 }
 
 type WorkspaceValidationError struct{ Message string }
@@ -42,7 +44,8 @@ type workspaceMerge struct {
 	ctx           context.Context
 	tx            *sql.Tx
 	now           time.Time
-	report        WorkspaceReport
+	report        *WorkspaceReport
+	thermoRefs    map[string]WorkspaceThermo
 	portfolioRefs map[string]int64
 }
 
@@ -85,7 +88,7 @@ func (s *Store) RestoreWorkspace(ctx context.Context, backup WorkspaceBackup, se
 		return out, err
 	}
 	defer tx.Rollback()
-	m := workspaceMerge{ctx: ctx, tx: tx, now: now, report: out, portfolioRefs: map[string]int64{}}
+	m := workspaceMerge{ctx: ctx, tx: tx, now: now, report: &out, thermoRefs: map[string]WorkspaceThermo{}, portfolioRefs: map[string]int64{}}
 	for _, group := range WorkspaceGroups {
 		if !slices.Contains(selected, group) {
 			continue
@@ -139,13 +142,6 @@ func (m *workspaceMerge) simBindings(items []WorkspaceBinding, selected []string
 		if !validWorkspaceName(strings.TrimSpace(v.AccountName), 40) || !ValidSimBindingMode(v.Mode) || !(v.AllocPct >= 0.01 && v.AllocPct <= 1) {
 			return invalidWorkspace("备份中的策略跟踪设置无效")
 		}
-		var account int64
-		if err := m.tx.QueryRowContext(m.ctx, `SELECT id FROM sim_account WHERE name=? ORDER BY id LIMIT 1`, strings.TrimSpace(v.AccountName)).Scan(&account); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			return err
-		}
 		key := ""
 		switch {
 		case strings.HasPrefix(v.StrategyKey, "builtin:") && slices.Contains(selected, "strategies"):
@@ -168,22 +164,32 @@ func (m *workspaceMerge) simBindings(items []WorkspaceBinding, selected []string
 				return err
 			}
 			var id int64
-			err = m.tx.QueryRowContext(m.ctx, `SELECT id FROM custom_strategy WHERE name=? AND spec_json=? ORDER BY id LIMIT 1`, strings.TrimSpace(v.StrategyName), string(spec)).Scan(&id)
+			err = m.tx.QueryRowContext(m.ctx, `SELECT MIN(id) FROM custom_strategy WHERE name=? AND spec_json=? HAVING COUNT(*)=1`, strings.TrimSpace(v.StrategyName), string(spec)).Scan(&id)
 			if err == nil {
 				key = StrategyKeyCustom + strconv.FormatInt(id, 10)
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 		case strings.HasPrefix(v.StrategyKey, "thermo:") && slices.Contains(selected, "params"):
-			var sid string
-			err := m.tx.QueryRowContext(m.ctx, `SELECT sid FROM strategy_thermo WHERE name=? ORDER BY created_at LIMIT 1`, strings.TrimSpace(v.StrategyName)).Scan(&sid)
-			if err == nil {
-				key = StrategyKeyThermo + sid
-			} else if !errors.Is(err, sql.ErrNoRows) {
+			// 只有这次恢复中核实了身份与参数版本的策略才可跟踪。旧备份没有身份映射，不能猜。
+			if ref, ok := m.thermoRefs[v.StrategyKey]; ok && ref.Name == v.StrategyName {
+				key = StrategyKeyThermo + ref.SID
+			}
+		default:
+			continue
+		}
+		if key == "" {
+			m.report.SkippedBindings++
+			continue
+		}
+		var account int64
+		if err := m.tx.QueryRowContext(m.ctx, `SELECT COALESCE(MIN(id),0) FROM sim_account WHERE name=? HAVING COUNT(*)=1`, strings.TrimSpace(v.AccountName)).Scan(&account); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 		}
-		if key == "" {
+		if account == 0 || v.Ambiguous {
+			m.report.SkippedBindings++
 			continue
 		}
 		var count int
@@ -192,6 +198,7 @@ func (m *workspaceMerge) simBindings(items []WorkspaceBinding, selected []string
 			return err
 		}
 		if count >= SimBindingMax || total+v.AllocPct > 1+1e-9 {
+			m.report.SkippedBindings++
 			continue
 		}
 		mode := v.Mode
@@ -319,9 +326,37 @@ func (m *workspaceMerge) hiddenBuiltins(keys []string) error {
 	return nil
 }
 
-// thermoStrategy 给恢复的参数集重建温度计策略身份（参数集已被某条策略占用或是内置默认值时什么也不做）。
+var workspaceSID = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
+// 先按独立身份恢复。旧备份没有 sid，才沿用按参数版本去重的兼容路径。
 func (m *workspaceMerge) thermoStrategy(v WorkspaceParams, params string) error {
 	version := v.Params.Version()
+	if len(v.Identities) > 0 {
+		for _, ref := range v.Identities {
+			if !workspaceSID.MatchString(ref.SID) || !validWorkspaceName(strings.TrimSpace(ref.Name), 40) {
+				return invalidWorkspace("备份中的温度计策略标识或名称无效")
+			}
+			key := StrategyKeyThermo + ref.SID
+			if _, exists := m.thermoRefs[key]; exists {
+				return invalidWorkspace("备份中有重复的温度计策略标识")
+			}
+			var localName, localVersion string
+			err := m.tx.QueryRowContext(m.ctx, "SELECT name,version FROM strategy_thermo WHERE sid=?", ref.SID).Scan(&localName, &localVersion)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				if err := m.addThermo(ref, version, params); err != nil {
+					return err
+				}
+			case err != nil:
+				return err
+			case localName != ref.Name || localVersion != version:
+				// 本地策略已经修改，不能覆盖，也不能将原跟踪挂到其他参数上。
+				continue
+			}
+			m.thermoRefs[key] = ref
+		}
+		return nil
+	}
 	if isBuiltinThermoVersion(version) {
 		return nil
 	}
@@ -342,13 +377,18 @@ func (m *workspaceMerge) thermoStrategy(v WorkspaceParams, params string) error 
 	if taken > 0 {
 		sid = newStrategySID()
 	}
+	return m.addThermo(WorkspaceThermo{SID: sid, Name: name, Hidden: v.Hidden}, version, params)
+}
+
+func (m *workspaceMerge) addThermo(ref WorkspaceThermo, version, params string) error {
+	sid, name := ref.SID, ref.Name
 	if _, err := m.tx.ExecContext(m.ctx, `INSERT INTO strategy_thermo(sid,name,version,created_at,updated_at) VALUES(?,?,?,?,?)`, sid, name, version, ts(m.now), ts(m.now)); err != nil {
 		return err
 	}
 	if _, err := appendStrategyVersion(m.ctx, m.tx, StrategyKeyThermo+sid, version, params, "", "{}", m.now); err != nil {
 		return err
 	}
-	if v.Hidden {
+	if ref.Hidden {
 		return m.hide(StrategyKeyThermo + sid)
 	}
 	return nil
@@ -462,6 +502,9 @@ func (m *workspaceMerge) watchlist(items []WorkspaceWatch) error {
 func (m *workspaceMerge) presets(items []WorkspacePreset) error {
 	for _, v := range items {
 		v.Name = strings.TrimSpace(v.Name)
+		if v.Omitted {
+			m.report.IncompletePresets++
+		}
 		clean := cleanWorkspaceFilters(v.Filters)
 		if !validWorkspaceName(v.Name, 32) || len(clean) != len(v.Filters) {
 			return invalidWorkspace("备份中的选股方案名称或筛选字段无效")

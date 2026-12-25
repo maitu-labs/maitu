@@ -87,13 +87,17 @@ func diagnoseAnalyticalFile(role, path string) FileDiagnosis {
 		d.Status, d.Detail = DiagOK, "内存库"
 		return d
 	}
-	exists, err := fileExists(path)
+	f, err := inspectAnalyticalFile(path)
 	if err != nil {
 		d.Status, d.Detail = DiagFail, "无法读取："+err.Error()
 		return d
 	}
+	if !f.exists && f.backup {
+		d.Status, d.Detail = DiagFail, "转换中断，请保留唯一原件。用 DuckDB 版重启续转，或停机后将 "+f.restoreHint()+"，再用普通版启动"
+		return d
+	}
 	var notes []string
-	hasBackup, _ := fileExists(path + sqliteFallbackBackupSuffix)
+	hasBackup := f.backup
 	if hasBackup {
 		notes = append(notes, "存在转换备份 "+filepath.Base(path+sqliteFallbackBackupSuffix)+"，确认数据无误后可删除")
 	}
@@ -110,14 +114,11 @@ func diagnoseAnalyticalFile(role, path string) FileDiagnosis {
 		d.Status, d.Detail = status, detail
 		return d
 	}
-	if !exists {
+	if !f.exists {
 		return finish(DiagWarn, "不存在：首次运行 mt serve 时会创建")
 	}
 	d.Exists, d.Bytes = true, fileWithWALSize(path)
-	format, err := sniffAnalyticalFile(path)
-	if err != nil {
-		return finish(DiagFail, "读取文件头失败："+err.Error())
-	}
+	format := f.format
 	d.Format = format.String()
 	switch {
 	case format == analyticalFileUnknown:

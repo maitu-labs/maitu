@@ -80,7 +80,8 @@ type Store struct {
 	newsIndustry      []string
 	newsIndustryAt    time.Time
 	// dataGen：指标原始值、打分、择时事件、参数集每写一次加 1（v4 P18：首页仓位卡等按数据版本缓存，写了就失效）。
-	dataGen atomic.Uint64
+	dataGen        atomic.Uint64
+	factorFallback atomic.Pointer[factorResearchFallback]
 	// offDayStock：指数日线非交易日检查里“某天全市场个股日线有没有数据”的缓存（index_offdays.go）。
 	offDayStock offDayStockCache
 }

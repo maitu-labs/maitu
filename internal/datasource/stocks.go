@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 )
 
@@ -106,6 +107,22 @@ func BuildStock(name string, env Env) (StockSource, error) {
 	return f(env)
 }
 
+// SixDigitCode 判断代码是否由六个 ASCII 数字组成。
+func SixDigitCode(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for i := range len(code) {
+		if code[i] < '0' || code[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidBarValue 用于收盘价与除权乘数，排除 NaN 和无穷值。
+func ValidBarValue(v float64) bool { return v > 0 && !math.IsInf(v, 1) }
+
 // KindOf 按代码判断证券类别；既不是 A 股也不是场内基金时返回 ""。
 func KindOf(code string) string {
 	switch {
@@ -119,7 +136,7 @@ func KindOf(code string) string {
 
 // IsExchangeFund 判断是否为沪深场内基金代码（深市 15/16/18 开头，沪市 50/51/52/53/55/56/58 开头）。
 func IsExchangeFund(code string) bool {
-	if len(code) != 6 {
+	if !SixDigitCode(code) {
 		return false
 	}
 	switch code[:2] {
@@ -145,7 +162,7 @@ func MarketPrefix(code string) string {
 
 // IsAShare 判断是否为沪深 A 股代码（排除基金、B 股、北交所）。
 func IsAShare(code string) bool {
-	if len(code) != 6 {
+	if !SixDigitCode(code) {
 		return false
 	}
 	switch code[:3] {
