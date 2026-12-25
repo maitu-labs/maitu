@@ -80,7 +80,16 @@ const (
 	minSuccessToKeep = 0.5
 )
 
+// 降级后若一直由备源供数，旧样本不能永久阻止主源参与下一轮。
+func (h *sourceHealth) stale(now time.Time) bool {
+	return len(h.window) > 0 && now.Sub(h.window[len(h.window)-1].at) >= downFor
+}
+
 func (h *sourceHealth) record(at time.Time, latency time.Duration, err error) {
+	if h.stale(at) {
+		h.window = nil
+		h.consecutive = 0
+	}
 	h.window = append(h.window, sample{at: at, ok: err == nil, latency: latency})
 	if len(h.window) > healthWindow {
 		h.window = h.window[len(h.window)-healthWindow:]
@@ -99,6 +108,9 @@ func (h *sourceHealth) record(at time.Time, latency time.Duration, err error) {
 // usable 判断此刻能否把该源当主源：没有处在降级期，且最近成功率不低于一半、P50 延迟不超过 1.5 秒。
 // 降级期满后允许再试一次（试成功就恢复，试失败再降级 30 秒）。
 func (h *sourceHealth) usable(now time.Time) bool {
+	if h.stale(now) {
+		return true
+	}
 	if h.consecutive >= failThreshold {
 		return !now.Before(h.downUntil)
 	}

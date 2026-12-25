@@ -838,3 +838,88 @@ func TestEngineHoldAndQuotes(t *testing.T) {
 		t.Fatal("nothing returned must be an error")
 	}
 }
+
+func TestListRotationAndLaneWait(t *testing.T) {
+	for _, trading := range []bool{true, false} {
+		h := newHarness(t, "10:00:00")
+		h.trading = trading
+		h.engine.cfg.MaxList = 1
+		h.engine.SetInterest([]Key{moutai, pingan}, []Key{shIdx})
+		for _, k := range []Key{moutai, pingan, shIdx} {
+			h.both(k, 10, 100)
+		}
+		if !trading && h.pollFocus() != idleWait {
+			t.Error("focus waiting for list")
+		}
+		if wait := h.pollList(); wait < h.engine.cfg.ListEvery {
+			t.Errorf("fast wake %v", wait)
+		}
+		h.clock.set(h.clock.now().Add(h.engine.cfg.ListEvery))
+		h.pollList()
+		if h.engine.last[moutai].Price == 0 || h.engine.last[pingan].Price == 0 {
+			t.Errorf("starvation trading=%v", trading)
+		}
+		if h.tdx.calls+h.tencent.calls > 3 {
+			t.Error("extra requests")
+		}
+	}
+}
+
+func TestHealthStaleSamples(t *testing.T) {
+	now := time.Now()
+	for _, slow := range []bool{true, false} {
+		h := &sourceHealth{}
+		for i := range 5 {
+			if slow {
+				h.record(now, 2*time.Second, nil)
+			} else if i%2 == 0 {
+				h.record(now, 0, errEmpty)
+			} else {
+				h.record(now, time.Millisecond, nil)
+			}
+		}
+		if h.usable(now) || !h.usable(now.Add(downFor)) {
+			t.Errorf("no recovery slow=%v", slow)
+		}
+		h.record(now.Add(downFor), time.Millisecond, nil)
+		if !h.usable(now.Add(downFor)) {
+			t.Error("expired samples still demote source")
+		}
+	}
+}
+
+func TestTDXQueuedCancellation(t *testing.T) {
+	s := NewTDXSource([]string{"fake"})
+	started, release := make(chan struct{}), make(chan struct{})
+	calls := 0
+	s.dial = func(_ string, _ time.Duration) (tdxClient, error) {
+		calls++
+		if calls == 1 {
+			close(started)
+			<-release
+		}
+		return nil, errEmpty
+	}
+	go func() { _, _ = s.Minute(t.Context(), moutai) }()
+	<-started
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { _, err := s.Minute(ctx, pingan); done <- err }()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("blocked behind outstanding request")
+	}
+	close(release)
+	s.Close()
+	if _, err := s.Minute(t.Context(), pingan); err == nil {
+		t.Error("accepted after close")
+	}
+	if calls != 1 {
+		t.Errorf("dialed %d times", calls)
+	}
+}

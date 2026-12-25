@@ -95,6 +95,7 @@ type Engine struct {
 	publish    Publisher
 	want       map[Key]bool // 需要快照的证券（推送中心订阅 ∪ 焦点 ∪ 首页持有）
 	hubQuotes  []Key
+	listAfter  string            // 上次列表轮询的末个代码，不受焦点与明细轮询影响
 	holds      map[Key]time.Time // Hold 持有到期时间
 	focus      []Key             // 焦点证券（按开始时间排序）
 	focusAt    map[Key]time.Time
@@ -427,10 +428,22 @@ func (e *Engine) snapshotInterest() (focus, list []Key) {
 		}
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].String() < list[j].String() })
-	if len(list) > e.cfg.MaxList {
-		list = list[:e.cfg.MaxList]
-	}
 	return focus, list
+}
+
+// listBatch 从前一轮结束处继续，只在列表实际轮询时推进。
+func (e *Engine) listBatch(keys []Key) []Key {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(keys) <= e.cfg.MaxList {
+		e.listAfter = ""
+		return keys
+	}
+	start := sort.Search(len(keys), func(i int) bool { return keys[i].String() > e.listAfter })
+	n := min(len(keys)-start, e.cfg.MaxList)
+	batch := append(slices.Clone(keys[start:start+n]), keys[:e.cfg.MaxList-n]...)
+	e.listAfter = batch[len(batch)-1].String()
+	return batch
 }
 
 func (e *Engine) stepFocus(ctx context.Context) time.Duration {
@@ -460,11 +473,16 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 	}
 	now := e.now()
 	trading := e.trading(now)
+	laneKeys := keys
 	if !trading {
 		keys = e.dueFirstFrames(keys, now)
 		if len(keys) == 0 {
-			return e.nextRetryWait(now)
+			return e.nextRetryWait(laneKeys, now, every)
 		}
+	}
+	limited := lane == LaneList && len(keys) > e.cfg.MaxList
+	if lane == LaneList {
+		keys = e.listBatch(keys)
 	}
 	cycleStart := time.Now()
 	// 焦点证券每轮（1.5 秒）都确认一次：行情没变也补推（只带新的收到时间），看盘页“N 秒前”表示服务端最近一次确认的时间，
@@ -491,7 +509,10 @@ func (e *Engine) pollKeys(ctx context.Context, lane Lane, keys []Key, every time
 	e.stats.record(e.now(), time.Since(cycleStart), err, e.sourceLabel(result))
 	e.markFirstFrames(lane, keys, result, trading, feed)
 	if !trading {
-		return e.nextRetryWait(e.now())
+		if limited {
+			return every
+		}
+		return e.nextRetryWait(laneKeys, e.now(), every)
 	}
 	switch feed {
 	case "live":
@@ -518,17 +539,17 @@ func (e *Engine) dueFirstFrames(keys []Key, now time.Time) []Key {
 	return out
 }
 
-func (e *Engine) nextRetryWait(now time.Time) time.Duration {
+func (e *Engine) nextRetryWait(keys []Key, now time.Time, every time.Duration) time.Duration {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	wait := time.Duration(-1)
-	for k := range e.want {
+	for _, k := range keys {
 		if e.firstOK[k] {
 			continue
 		}
 		r := e.retry[k]
 		if r == nil {
-			return 50 * time.Millisecond
+			return every // 超过单轮上限的首帧留待下一轮
 		}
 		if d := max(0, r.next.Sub(now)); wait < 0 || d < wait {
 			wait = d

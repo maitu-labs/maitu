@@ -48,7 +48,7 @@ type hostScore struct {
 }
 
 type tdxLane struct {
-	mu     sync.Mutex
+	busy   chan struct{}
 	client tdxClient
 	host   string
 	slow   int // 连续慢请求次数（>1.5 秒），连续 3 次换主站
@@ -74,7 +74,11 @@ func NewTDXSource(hosts []string) *TDXSource {
 	}
 	hosts = append([]string(nil), hosts...)
 	rand.Shuffle(len(hosts), func(i, j int) { hosts[i], hosts[j] = hosts[j], hosts[i] })
-	return &TDXSource{dial: dialTDX, timeout: 3 * time.Second, now: time.Now, hosts: hosts, scores: map[string]*hostScore{}}
+	s := &TDXSource{dial: dialTDX, timeout: 3 * time.Second, now: time.Now, hosts: hosts, scores: map[string]*hostScore{}}
+	for i := range s.lanes {
+		s.lanes[i].busy = make(chan struct{}, 1)
+	}
+	return s
 }
 
 func (s *TDXSource) Name() string  { return "tdx" }
@@ -89,12 +93,12 @@ func (s *TDXSource) Close() {
 	s.mu.Unlock()
 	for i := range s.lanes {
 		l := &s.lanes[i]
-		l.mu.Lock()
+		l.busy <- struct{}{}
 		if l.client != nil {
 			_ = l.client.Disconnect()
 			l.client = nil
 		}
-		l.mu.Unlock()
+		<-l.busy
 	}
 }
 
@@ -156,27 +160,44 @@ func (s *TDXSource) recordHost(host string, latency time.Duration, err error) {
 }
 
 // do 在指定通道的连接上执行一次请求；连接不存在就按分数连一台主站；失败断开，下次换主站。
-func (s *TDXSource) do(lane Lane, fn func(c tdxClient) error) error {
+func (s *TDXSource) do(ctx context.Context, lane Lane, fn func(c tdxClient) error) error {
+	l := &s.lanes[lane]
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case l.busy <- struct{}{}:
+	}
+	defer func() { <-l.busy }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	closed := s.closed
 	s.mu.Unlock()
 	if closed {
 		return errors.New("通达信行情源已关闭")
 	}
-	l := &s.lanes[lane]
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.client == nil {
 		host := s.pickHost("")
 		if host == "" {
 			return errors.New("无可用通达信行情主站")
 		}
-		c, err := s.dial(host, s.timeout)
+		timeout := s.timeout
+		if dl, ok := ctx.Deadline(); ok {
+			timeout = min(timeout, time.Until(dl))
+			if timeout <= 0 {
+				return context.DeadlineExceeded
+			}
+		}
+		c, err := s.dial(host, timeout)
 		if err != nil {
 			s.recordHost(host, 0, err)
 			return fmt.Errorf("连接通达信主站失败：%w", err)
 		}
 		l.client, l.host, l.slow = c, host, 0
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	started := time.Now()
 	err := fn(l.client)
@@ -216,7 +237,7 @@ func (s *TDXSource) Quotes(ctx context.Context, lane Lane, keys []Key) (map[Key]
 		lookup[id] = append(lookup[id], k)
 	}
 	var reply *proto.GetSecurityQuotesReply
-	err := s.do(lane, func(c tdxClient) error {
+	err := s.do(ctx, lane, func(c tdxClient) error {
 		var e error
 		reply, e = c.GetSecurityQuotes(markets, codes)
 		return e
@@ -278,7 +299,7 @@ func tdxQuote(k Key, item proto.SecurityQuote, now time.Time) (Quote, bool) {
 // Minute 取当日分时：第 i 个点对应开盘后第 i 个交易分钟，最后一点是正在走的这一分钟（V9a 第 5 节）。
 func (s *TDXSource) Minute(ctx context.Context, key Key) ([]RawMinute, error) {
 	var reply *proto.GetMinuteTimeDataReply
-	err := s.do(LaneDetail, func(c tdxClient) error {
+	err := s.do(ctx, LaneDetail, func(c tdxClient) error {
 		var e error
 		reply, e = c.GetMinuteTimeData(key.Market(), key.Symbol())
 		return e
@@ -296,7 +317,7 @@ func (s *TDXSource) Minute(ctx context.Context, key Key) ([]RawMinute, error) {
 // Ticks 取逐笔（start=0 最新一页，页内升序）。
 func (s *TDXSource) Ticks(ctx context.Context, key Key, start, count int) ([]RawTick, error) {
 	var reply *proto.GetTransactionDataReply
-	err := s.do(LaneDetail, func(c tdxClient) error {
+	err := s.do(ctx, LaneDetail, func(c tdxClient) error {
 		var e error
 		reply, e = c.GetTransactionData(key.Market(), key.Symbol(), uint16(start), uint16(count))
 		return e
@@ -330,7 +351,7 @@ func (s *TDXSource) Bars(ctx context.Context, key Key, period string, count int)
 		return nil, fmt.Errorf("不支持的周期 %s", period)
 	}
 	var reply *proto.GetSecurityBarsReply
-	err := s.do(LaneDetail, func(c tdxClient) error {
+	err := s.do(ctx, LaneDetail, func(c tdxClient) error {
 		var e error
 		reply, e = c.GetKLine(cat, key.Market(), key.Symbol(), 0, uint16(count), 1, types.AdjustNone)
 		return e
