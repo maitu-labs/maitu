@@ -30,6 +30,31 @@ require_root() {
 	[[ ${EUID:-$(id -u)} -eq 0 ]] || die "需要 root 权限运行（sudo $0 …）"
 }
 
+# 只检查冷备副本。主库连同 WAL 再复制一份，避免 root 在待恢复目录里创建日志文件。
+check_backup_data() (
+	local dir="$1" db probe check upgrading
+	for db in mt.db market.duckdb tick.duckdb; do
+		[[ -f "$dir/$db" && -s "$dir/$db" && -r "$dir/$db" && ! -L "$dir/$db" ]] ||
+			die "缺少可读的非空数据库 $db，请核对数据卷。若转换中断，请先单独保留完整目录和转换原件"
+	done
+	command -v sqlite3 >/dev/null || die "需要 sqlite3 才能检查备份"
+	probe="$(mktemp -d)"
+	trap 'rm -rf "$probe"' EXIT
+	cp -- "$dir/mt.db" "$probe/"
+	for db in mt.db-wal mt.db-journal; do
+		if [[ -e "$dir/$db" ]]; then
+			[[ -f "$dir/$db" && ! -L "$dir/$db" ]] || die "无效的数据库日志文件 $db"
+			cp -- "$dir/$db" "$probe/"
+		fi
+	done
+	check="$(sqlite3 "$probe/mt.db" 'PRAGMA quick_check;' 2>/dev/null)" || die "mt.db 完整性检查失败"
+	[[ "$check" == ok ]] || die "mt.db 完整性检查失败"
+	upgrading="$(sqlite3 "$probe/mt.db" "SELECT value FROM meta WHERE key='schema_upgrading_to';" 2>/dev/null)" || die "无法读取 mt.db 的升级状态"
+	if [[ -n "$upgrading" ]]; then
+		log "WARN: 数据正升级到结构版本 ${upgrading//[^0-9]/}，只有认识该版本的程序能打开，不能用来退回旧版本"
+	fi
+)
+
 # 部署、备份、恢复互斥。子脚本通过 MT_LOCK_HELD 继承父脚本已持有的锁，避免自锁。
 acquire_lock() {
 	if [[ ${MT_LOCK_HELD:-} == 1 ]]; then

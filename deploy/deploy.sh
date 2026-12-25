@@ -153,7 +153,7 @@ log "拉取镜像"
 pull_image "$ref" || die "拉取 $ref 失败，未做任何改动"
 
 snapshot=""
-if [[ -n "$(find "$DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+if [[ -n "$current" || -n "$(find "$DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
 	was_running=0
 	container_running && was_running=1
 	stop_container
