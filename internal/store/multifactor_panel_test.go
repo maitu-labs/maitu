@@ -199,3 +199,44 @@ func TestPlannedCrossSectionMatchesUnplanned(t *testing.T) {
 		t.Fatal("没有一行同时带财报和股息率，测试没有意义")
 	}
 }
+
+// 有日线的证券改了股票 / 基金类别，历史行情版本要变：按它存着的逐期筛选结果里还是旧的股票池。
+func TestRetypedSecurityBumpsHistoryVersion(t *testing.T) {
+	st, ctx := openFactorStore(t), context.Background()
+	upsertKinds(t, st, map[string]string{"600001": ds.KindStock, "600002": ds.KindStock})
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600001": {{Date: "2024-01-02", Close: 10, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	version := func() string {
+		return must(st.screenerHistoryVersion(ctx))(t) + "|" + must(st.AnalyticsVersion(ctx))(t)
+	}
+	before := version()
+	upsertKinds(t, st, map[string]string{"600001": ds.KindStock, "600002": ds.KindFund}) // 类别没变；没有日线的改了也不影响历史
+	if got := version(); got != before {
+		t.Fatalf("没有影响历史股票池的清单更新不该动版本：%s → %s", before, got)
+	}
+	upsertKinds(t, st, map[string]string{"600001": ds.KindFund})
+	if got := version(); got == before || strings.Split(got, "|")[0] == strings.Split(before, "|")[0] {
+		t.Fatalf("有日线的证券改了类别，历史行情版本应变：%s → %s", before, got)
+	}
+}
+
+// 行情写进去了、版本号却没加上时要记下来（按版本留着的结果先停用），下一次加上了再恢复。
+func TestAnalyticsVersionLostUntilNextBump(t *testing.T) {
+	st, ctx := openFactorStore(t), context.Background()
+	if st.AnalyticsVersionLost() {
+		t.Fatal("新库不该是丢版本状态")
+	}
+	if _, err := st.db.Exec(`ALTER TABLE meta RENAME TO meta_gone`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.bumpScreenerDataVersion(ctx, 0); err == nil || !st.AnalyticsVersionLost() {
+		t.Fatalf("版本没加上应记下来：err=%v lost=%v", err, st.AnalyticsVersionLost())
+	}
+	if _, err := st.db.Exec(`ALTER TABLE meta_gone RENAME TO meta`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.bumpScreenerDataVersion(ctx, 0); err != nil || st.AnalyticsVersionLost() {
+		t.Fatalf("下一次加上后应恢复：err=%v lost=%v", err, st.AnalyticsVersionLost())
+	}
+}

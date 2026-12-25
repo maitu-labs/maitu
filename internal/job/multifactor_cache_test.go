@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -193,14 +194,17 @@ func TestMultiFactorResultSkipsCurrentStateScreens(t *testing.T) {
 	spec := mfCacheSpec(days)
 	spec.Rebalance = "monthly"
 	spec.Screen = &screen.Filter{Watched: true}
-	if key := r.multiFactorResultKey(t.Context(), spec); key != "" {
-		t.Fatalf("依赖自选名单的方案不该有复用键：%s", key)
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if key, ok := r.multiFactorResultKey(t.Context(), spec); ok || key == "" {
+		t.Fatalf("依赖自选名单的方案不存结果，但仍要有核对数据用的键：%q %v", key, ok)
 	}
 	spec.Screen = &screen.Filter{Ret20Max: new(7.0)}
 	if err := spec.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if key := r.multiFactorResultKey(t.Context(), spec); key == "" {
+	if _, ok := r.multiFactorResultKey(t.Context(), spec); !ok {
 		t.Fatal("只看当时数据的筛选条件应能复用")
 	}
 }
@@ -220,5 +224,126 @@ func TestMultiFactorResultCacheEvicts(t *testing.T) {
 	}
 	if got, ok := c.get(string(rune('a' + mfResultKeep + 2))); !ok || got.Dates[0] != "2026-01-05" {
 		t.Fatal("最新的一份应还在")
+	}
+}
+
+// 有同步、补录任务在写库时不取也不存结果：写到一半的数据算出来的结果不能留下反复返回。
+func TestMultiFactorSkipsCacheWhileJobWrites(t *testing.T) {
+	r, days, _ := multiFactorFixture(t)
+	ctx := t.Context()
+	spec := mfCacheSpec(days)
+	mfCacheRun(t, r, ctx, spec)
+	setJob := func(s *Status) { r.mu.Lock(); r.cur = s; r.mu.Unlock() }
+	setJob(&Status{Kind: "sync", State: "running"})
+	other := spec
+	other.TopN = 4
+	mfCacheRun(t, r, ctx, spec)  // 有现成结果也不取
+	mfCacheRun(t, r, ctx, other) // 这次算出来的不存
+	if r.mfResults.hits != 0 {
+		t.Fatalf("任务在写库时不该取存着的结果：hits=%d", r.mfResults.hits)
+	}
+	setJob(&Status{Kind: "sync", State: "done"})
+	if mfCacheRun(t, r, ctx, other); r.mfResults.hits != 0 {
+		t.Fatal("任务在写库时算出的结果不该存下来")
+	}
+	mfCacheRun(t, r, ctx, other)
+	mfCacheRun(t, r, ctx, spec)
+	if r.mfResults.hits != 2 {
+		t.Fatalf("任务结束后应恢复复用：hits=%d", r.mfResults.hits)
+	}
+}
+
+// 算的过程中数据变了：重算一遍再存；又变了就只返回、不存。依赖当前名单的方案不存结果，但同样要核对、重算。
+func TestMultiFactorRecomputesWhenDataChanges(t *testing.T) {
+	r, days, _ := multiFactorFixture(t)
+	ctx := t.Context()
+	spec := mfCacheSpec(days)
+	runs, changes := 0, 1
+	price := 20.0
+	r.mfResults.computed = func() {
+		if runs++; runs <= changes {
+			price++
+			if err := r.store.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600001": {{Date: days[50], Close: price, Mult: 1}}}); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	mfCacheRun(t, r, ctx, spec)
+	if runs != 2 {
+		t.Fatalf("数据变了一次应重算一遍：算了 %d 遍", runs)
+	}
+	if mfCacheRun(t, r, ctx, spec); r.mfResults.hits != 1 || runs != 2 {
+		t.Fatalf("重算后的结果应存下来：hits=%d runs=%d", r.mfResults.hits, runs)
+	}
+	runs, changes = 0, 99
+	other := spec
+	other.TopN = 4
+	mfCacheRun(t, r, ctx, other)
+	if runs != 2 {
+		t.Fatalf("一直在变时最多算两遍：算了 %d 遍", runs)
+	}
+	changes = 0
+	if mfCacheRun(t, r, ctx, other); r.mfResults.hits != 1 || runs != 3 {
+		t.Fatalf("算的时候数据一直在变的结果不该存：hits=%d runs=%d", r.mfResults.hits, runs)
+	}
+	runs, changes = 0, 1
+	listed := mfCacheSpec(days)
+	listed.Rebalance, listed.Screen = "monthly", &screen.Filter{Q: "6"}
+	if _, err := r.RunMultiFactorBacktest(ctx, listed); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 2 {
+		t.Fatalf("依赖当前名单的方案数据变了也要重算一遍：算了 %d 遍", runs)
+	}
+}
+
+// 没有排队名额限制时，同一组参数同时来三个请求只算一份；等着的那个取消只退出自己。
+func TestMultiFactorSameSpecComputesOnce(t *testing.T) {
+	r, days, _ := multiFactorFixture(t)
+	prev := heavyGate
+	heavyGate = nil
+	t.Cleanup(func() { heavyGate = prev })
+	spec := mfCacheSpec(days)
+	runs, release := 0, make(chan struct{})
+	r.mfResults.computed = func() { runs++; <-release }
+	type reply struct {
+		raw string
+		err error
+	}
+	start := func(ctx context.Context) <-chan reply {
+		ch := make(chan reply, 1)
+		go func() {
+			res, err := r.RunMultiFactorBacktest(ctx, spec)
+			raw, _ := json.Marshal(res)
+			ch <- reply{string(raw), err}
+		}()
+		return ch
+	}
+	misses := func() int { r.mfResults.mu.Lock(); defer r.mfResults.mu.Unlock(); return r.mfResults.misses }
+	wait := func(n int) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); misses() < n; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("等不到第 %d 次查询", n)
+			}
+		}
+	}
+	leader := start(context.Background())
+	wait(2) // 领头的查过两次（排队前、轮到后）
+	quitter, cancel := context.WithCancel(context.Background())
+	a, b := start(quitter), start(context.Background())
+	wait(4)
+	time.Sleep(20 * time.Millisecond) // 让两个跟随的请求走到等待
+	cancel()
+	if got := recv(t, a, "取消的请求退出"); !errors.Is(got.err, context.Canceled) {
+		t.Fatalf("取消的请求应立即退出：%v", got.err)
+	}
+	close(release)
+	first, second := recv(t, leader, "领头的结果"), recv(t, b, "另一个的结果")
+	if first.err != nil || second.err != nil || first.raw != second.raw || len(first.raw) < 100 {
+		t.Fatalf("另外两个请求应拿到同一份结果：%v %v", first.err, second.err)
+	}
+	if runs != 1 {
+		t.Fatalf("同参请求应只算一份：算了 %d 遍", runs)
 	}
 }

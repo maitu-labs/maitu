@@ -133,6 +133,14 @@ test('v7 W4 进页、改条件、刷新列表都不自动发起回测：只有�
   assert.match(src, /回测这组条件（过去 3 年，约 3–4 分钟）/)
 })
 
+test('v11 条件回测跑完的结果不记在本地，也不从本地恢复：只接续还在排队或在跑的任务', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('./ConditionBacktest.tsx', import.meta.url), 'utf8')
+  assert.ok(!/remember\(k, \{[^}]*result/.test(src), '跑完的结果不写进本地记录')
+  assert.ok(!/entry\?\.result\) \{\s*setView/.test(src), '进页时不拿本地存的结果直接显示')
+  assert.match(src, /if \(entry && !entry\.result\) \{/, '只有没跑完的记录才接着查')
+})
+
 test('v7 W4 快速翻页不泄漏订阅：推流里始终只有当前页的行情主题（最多 25 个），离开页面后全部退订', async () => {
   const { createStreamHub } = await import('../hooks/streamHubCore.ts')
   let now = 0, seq = 0

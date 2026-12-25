@@ -21,7 +21,9 @@ const (
 // bumpScreenerDataVersion 在行情库提交之后调用。两个库没法放进同一个事务，所以不跟着请求或同步任务取消：
 // 数据已经写进去了，版本号没加的话，按版本缓存的结果（选股快照、因子研究）会一直是旧的。
 // minDay 是这批数据里最早的日期（YYYYMMDD），说不清时传 0，按改动了历史处理。
-func (s *Store) bumpScreenerDataVersion(ctx context.Context, minDay int) error {
+func (s *Store) bumpScreenerDataVersion(ctx context.Context, minDay int) (err error) {
+	// 没加上的话库已经变了而版本没变：记下来，按版本留着的结果先停用，下一次加上了再恢复
+	defer func() { s.versionLost.Store(err != nil) }()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -72,6 +74,9 @@ func (s *Store) screenerDataVersion(ctx context.Context) (string, error) {
 	}
 	return value + "+" + screenerAlgoVersion, err
 }
+
+// AnalyticsVersionLost 报告最近一次行情写入后版本号是不是没能加上；为 true 时不要按 AnalyticsVersion 复用算好的结果。
+func (s *Store) AnalyticsVersionLost() bool { return s.versionLost.Load() }
 
 // AnalyticsVersion 是选股、市场广度等全市场计算所依赖数据的版本，任何一次写入都会变。
 func (s *Store) AnalyticsVersion(ctx context.Context) (string, error) {

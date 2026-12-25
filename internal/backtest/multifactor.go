@@ -69,12 +69,15 @@ func (s *MultiFactorSpec) Validate() error {
 	if s.To != "" && s.To < s.From {
 		return errors.New("起始日不得晚于结束日")
 	}
-	total := 0.0
 	for k, v := range s.Weights {
 		if !slices.Contains(MultiFactorKeys, k) || math.IsNaN(v) || v < 0 || v > 100 {
 			return fmt.Errorf("因子 %q 的权重无效，须为已支持因子的 0–100 权重", k)
 		}
-		total += v
+	}
+	// 按固定顺序相加：直接遍历 map 的话顺序每次不同，合计的末位跟着变，归一化后的权重（也是结果复用的键）就不稳定
+	total := 0.0
+	for _, k := range MultiFactorKeys {
+		total += s.Weights[k]
 	}
 	if s.PresetID != "" {
 		if s.Screen == nil || len(s.Weights) != 0 || s.ExcludeST || s.MinAvgAmount != 0 || s.MaxPerIndustry != 0 || s.Weighting != "equal" {
@@ -85,6 +88,10 @@ func (s *MultiFactorSpec) Validate() error {
 		}
 	} else if total <= 0 {
 		return errors.New("至少一个因子权重须大于 0")
+	}
+	// 合计已经是 1 的不再除：保存过的方案每次运行都会再校验一遍，重复归一化会让末位来回变
+	if math.Abs(total-1) <= 1e-12 {
+		total = 1
 	}
 	norm := map[string]float64{}
 	for k, v := range s.Weights {

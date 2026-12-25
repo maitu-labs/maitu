@@ -11,7 +11,7 @@ import { backtestedOnText, beijingDay, readBacktestCache, wideHint, writeBacktes
 
 // v4 P11：选股结果表上方“这组条件过去 3 年回测”（方案 7.5）。
 // v7 W4（方案 5.5、C2）：不再进页、改条件后自动排队——只有点“回测这组条件”（或重试、重新回测）才发起，一次点击一次请求。
-// 点过的条件记在本地：跑完的再进来直接显示结果和“回测于 mm-dd”；离开时还在跑的，回来按任务 id 接着查，不重新发起。
+// 离开时还在排队或在跑的条件记在本地，回来按任务 id 接着查，不重新发起；跑完的不记，再点一次由服务端决定用不用上次的结果。
 
 const POLL_MS = 3000
 
@@ -55,13 +55,10 @@ export default function ConditionBacktest({ benchmark, filter, calendarRevision,
     if (t !== token.current) return
     setView({ k: 'job', job: j })
     if (j.state === 'queued' || j.state === 'running') { follow(j.id, k, POLL_MS); return }
-    if (j.state === 'done' && j.result) {
-      const day = j.completedAt ? beijingDay(Date.parse(j.completedAt)) : ''
-      setDoneAt(day)
-      remember(k, { id: j.id, result: j.result, doneAt: day, at: Date.now() })
-    } else {
-      remember(k, null) // 失败的不记，下次再点重新算
-    }
+    if (j.state === 'done' && j.result) setDoneAt(j.completedAt ? beijingDay(Date.parse(j.completedAt)) : '')
+    // 算完的不记在本地：本地的键里没有股票清单、简称这些，改了 ST 之后会一直显示旧结果。
+    // 下次再点重新提交，数据没变的话服务端零点几秒就返回上次的结果。
+    remember(k, null)
   }
   const follow = (id: string, k: string, delay: number) => {
     const t = token.current
@@ -80,10 +77,7 @@ export default function ConditionBacktest({ benchmark, filter, calendarRevision,
     stop()
     setDoneAt('')
     const entry = disabledReason || !key ? undefined : cached(key)
-    if (entry?.result) {
-      setView({ k: 'job', job: { id: entry.id, state: 'done', position: 0, elapsedMs: 0, estimateSec: 0, result: entry.result } })
-      setDoneAt(entry.doneAt ?? '')
-    } else if (entry) {
+    if (entry && !entry.result) {
       setView({ k: 'loading', text: '正在查询上次的回测…' })
       follow(entry.id, key, 0) // 上次离开时还在跑：接着查
     } else {
@@ -104,7 +98,7 @@ export default function ConditionBacktest({ benchmark, filter, calendarRevision,
     setView({ k: 'loading', text: '正在提交回测…' })
     const t = token.current
     const k = key
-    // 撤掉本组件上一次发起、已被这次取代的排队任务（已在跑的服务端会跑完留作缓存；同一任务服务端不撤）。
+    // 撤掉本组件上一次发起、已被这次取代的排队任务（已在跑的服务端会跑完；同一任务服务端不撤）。
     api.startScreenerBacktest({ ...req, force: view.k === 'job' && view.job.state === 'done', replaces: lastId.current || undefined }).then((j) => {
       lastId.current = j.id
       if (j.state === 'queued' || j.state === 'running') remember(k, { id: j.id, at: Date.now() })

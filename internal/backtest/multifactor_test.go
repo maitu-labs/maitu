@@ -354,3 +354,33 @@ func TestMultiFactorResultIsReproducible(t *testing.T) {
 		}
 	}
 }
+
+// 多个权重归一化的结果每次都一样（按固定顺序求和），已经归一化过的再校验一遍也不变。
+func TestMultiFactorWeightsNormalizeStably(t *testing.T) {
+	raw := map[string]float64{"value": 0.1, "quality": 0.2, "momentum": 0.3, "lowVol": 0.7, "growth": 0.11, "dividend": 0.13, "pb": 0.17}
+	normalize := func(in map[string]float64) string {
+		spec := mfSpec()
+		spec.Weights = map[string]float64{}
+		for k, v := range in {
+			spec.Weights[k] = v
+		}
+		if err := spec.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		js, _ := json.Marshal(spec.Weights)
+		return string(js)
+	}
+	first := normalize(raw)
+	for i := range 300 {
+		if got := normalize(raw); got != first {
+			t.Fatalf("第 %d 次归一化的权重不同：\n%s\n%s", i+2, got, first)
+		}
+	}
+	var once map[string]float64
+	if err := json.Unmarshal([]byte(first), &once); err != nil {
+		t.Fatal(err)
+	}
+	if again := normalize(once); again != first {
+		t.Fatalf("归一化过的权重再校验一遍变了：\n%s\n%s", again, first)
+	}
+}

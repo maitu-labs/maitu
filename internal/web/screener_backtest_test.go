@@ -96,9 +96,13 @@ func TestScreenerBacktestQueue(t *testing.T) {
 	if got.State != "done" || got.ElapsedMs != 90000 || got.Result == nil {
 		t.Fatalf("%+v", got)
 	}
-	if again, start, _ := q.submit("a", backtest.MultiFactorSpec{}, "r", "", now, false); start || again.State != "done" {
-		t.Fatal("finished job is reused as cache")
+	q.pending = nil // 腾出排队名额
+	// 算完的任务不按 id 复用（id 里没有股票清单和简称）：再提交就是一个新任务，旧结果不留
+	if again, start, _ := q.submit("a", backtest.MultiFactorSpec{}, "r", "", now, false); !start || again.State != "queued" || again.Result != nil {
+		t.Fatalf("finished job must be resubmitted, got %+v start=%v", again, start)
 	}
+	q.pending = nil
+	delete(q.jobs, "a")
 	for i := 0; i < sbtMaxKept+2; i++ {
 		id := "k" + strconv.Itoa(i)
 		q.jobs[id] = &screenerBacktestJob{ID: id}
@@ -108,7 +112,7 @@ func TestScreenerBacktestQueue(t *testing.T) {
 	if len(q.kept) != sbtMaxKept {
 		t.Fatalf("kept %d", len(q.kept))
 	}
-	if _, ok := q.get("a", now); ok {
+	if _, ok := q.get("k0", now); ok {
 		t.Fatal("oldest finished job must be evicted")
 	}
 }
@@ -206,8 +210,9 @@ func TestScreenerBacktestCalendarRevision(t *testing.T) {
 	req.SetPathValue("id", old)
 	w := httptest.NewRecorder()
 	s.screenerBacktestGet(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Errorf("仍能查询旧任务 %d", w.Code)
+	// 还在排队的旧任务仍可查询：算的时候用的是当时最新的数据，算完的结果不会被后来的提交复用
+	if w.Code != http.StatusOK {
+		t.Errorf("排队中的任务应能查询 %d", w.Code)
 	}
 }
 
@@ -287,10 +292,11 @@ func TestScreenerBacktestForce(t *testing.T) {
 		t.Fatal("不重复启动运行中的任务")
 	}
 	q.finish(j, &screenerBacktestSummary{}, "", now, true)
-	if got := submit(false); got.State != "done" || got.CompletedAt == "" {
+	if got := submit(false); got.State != "queued" || got.Result != nil || len(q.kept) != 0 || q.jobs["a"].force {
 		t.Fatal(got)
 	}
-	if got := submit(true); got.State != "queued" || got.Result != nil || len(q.kept) != 0 {
+	q.finish(q.next(now), &screenerBacktestSummary{}, "", now, true)
+	if got := submit(true); got.State != "queued" || got.Result != nil || len(q.kept) != 0 || !q.jobs["a"].force {
 		t.Fatal(got)
 	}
 }

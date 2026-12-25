@@ -1,5 +1,6 @@
 // v7 W4（方案 5.5、C2）：“这组条件过去 3 年回测”改成点了才跑。点过的条件记在本地：
-// 跑完的直接显示结果和“回测于 mm-dd”；离开页面时还在排队或在跑的，回来按任务 id 接着查，不重新发起。
+// 离开页面时还在排队或在跑的，回来按任务 id 接着查，不重新发起。跑完的不再记（v11：键里没有股票清单和简称，
+// 会显示过时的结果）；旧版本留下的带 result 的记录读到了也不用。
 // node --test 见 backtestCache.test.mjs。只用可擦除的类型语法；storage 读写可注入。
 import type { ScreenerConditionBacktest } from '../api'
 
