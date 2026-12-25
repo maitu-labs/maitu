@@ -1,7 +1,10 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { Pin, X } from 'lucide-react'
 import { api } from '../../api'
 import type { CloudKline, MarketCloudSector } from '../../api/types'
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { JOB_FINISHED_EVENT, jobFinishShouldReload, type JobFinishedDetail } from '../../jobEvents'
+import { dailyJobs, dailyTTL, tooltipCache } from './tooltipCache'
 import { sma } from '../../kline/indicators'
 import type { KlineData } from '../../kline/kline'
 import { HelpTip } from '../../ui/HelpTip'
@@ -28,19 +31,16 @@ const KLINE_HEIGHT = 272
 export function preloadKlineRenderer() {
   void import('../../kline/LwcKline').catch(() => undefined)
 }
-const klineCache = new Map<string, Promise<CloudKline>>()
-const sectorCache = new Map<string, Promise<MarketCloudSector>>()
-
-function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>, limit = 120): Promise<T> {
-  let p = cache.get(key)
-  if (!p) {
-    p = load()
-    p.catch(() => cache.delete(key)) // 失败不缓存，下次悬停再试
-    cache.set(key, p)
-    if (cache.size > limit) cache.delete(cache.keys().next().value as string)
-  }
-  return p
-}
+const klineCache = tooltipCache(dailyTTL)
+const sectorCache = tooltipCache<MarketCloudSector>(() => Infinity)
+// 浮窗已关时也要作废旧日线。打开的浮窗同步重取。
+const refreshers = new Set<() => void>()
+if (typeof window !== 'undefined') window.addEventListener(JOB_FINISHED_EVENT, event => {
+  const detail = (event as CustomEvent<JobFinishedDetail>).detail
+  if (!jobFinishShouldReload(detail) || !dailyJobs.has(detail.kind)) return
+  klineCache.clear()
+  for (const refresh of refreshers) refresh()
+})
 
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 
@@ -104,26 +104,31 @@ export function CloudTooltip({ data, code, asOf, sort, onSort, pinned, live, onO
   const sectorKey = sector ? `${sector.code}|${asOf}` : ''
   const parts = tooltipParts(pinned)
 
-  // 日 K 悬停即取（parts.kline 恒为 true，不看是否固定，见文件头 v7 说明）。
+  const day = asOf.slice(0, 10)
+  const [revision, setRevision] = useState(0)
+  const refresh = useCallback(() => setRevision(n => n + 1), [])
+  useVisibilityPoll(refresh, parts.kline ? 10_000 : null)
   useEffect(() => {
     if (!parts.kline) return
     let alive = true
-    cached(klineCache, code, () => api.marketCloudKline(code)).then(
-      (k) => { if (alive) setKline({ code, data: k, error: false }) },
+    refreshers.add(refresh)
+    // 内存命中时不发请求。过期或任务结束后同步绕开旧的 HTTP 缓存（最长 60 秒）。
+    klineCache.get(code, day, () => api.marketCloudKline(code, undefined, Date.now())).then(
+      (data) => { if (alive) setKline(prev => prev?.data === data ? prev : { code, data, error: false }) },
       () => { if (alive) setKline({ code, data: null, error: true }) },
     )
-    return () => { alive = false }
-  }, [code, parts.kline])
+    return () => { alive = false; refreshers.delete(refresh) }
+  }, [code, day, parts.kline, revision, refresh])
 
   useEffect(() => {
     if (!sector || !parts.sector) return
     let alive = true
-    cached(sectorCache, sectorKey, () => api.marketCloudSector(sector.code)).then(
+    sectorCache.get(sector.code, asOf, () => api.marketCloudSector(sector.code)).then(
       (s) => { if (alive) setMembers({ key: sectorKey, data: s }) },
       () => { if (alive) setMembers({ key: sectorKey, data: null }) },
     )
     return () => { alive = false }
-  }, [sector, sectorKey, parts.sector])
+  }, [sector, sectorKey, asOf, parts.sector])
 
   const k = kline?.code === code ? kline : null
   const kd = useMemo(() => (k?.data ? klineData(k.data) : null), [k])
