@@ -3,7 +3,7 @@ import { escapeHtml } from '../../ui/escapeHtml'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { ArrowLeft, Plus, Radio, ShieldAlert, Trash2 } from 'lucide-react'
-import { api, type PMAccountView, type PMMarket, type PMOrder, type PMOrderReq, type PMShadowStatus, type PMSignal } from '../../api'
+import { api, type PMAccountView, type PMMarket, type PMOrder, type PMShadowStatus, type PMSignal } from '../../api'
 import EChart, { type EChartsOption } from '../../EChart'
 import { useChartTheme } from '../../hooks/useChartTheme'
 import { useConfirm, useToast } from '../../ui/Feedback'
@@ -12,7 +12,7 @@ import { KpiStrip } from '../../ui/KpiStrip'
 import { ErrorState } from '../../ui/StateViews'
 import { useLatest } from '../../hooks/useLatest'
 import { predictRoute } from './predictRoute'
-import { confirmRequest, orderRequest, riskParams, type RiskDraft } from './simActions'
+import { orderRequest, riskParams, submitOrder, type Receipt, type RiskDraft, type Trial } from './simActions'
 import { simReadOnly } from './simTotals'
 
 const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
@@ -273,8 +273,7 @@ export function AccountPage({ id }: { id: number }) {
     setBusy(true)
     setMsg('')
     try {
-      const params = riskParams(p, changes, toggle)
-      await api.pmSimParams(accountId, params)
+      const { params } = await api.pmSimParams(accountId, riskParams(p, changes, toggle))
       if (!active()) return
       if (!toggle) setChanges({})
       setV(prev => prev && { ...prev, account: { ...prev.account, params } })
@@ -479,12 +478,14 @@ export function OrderTicket({
   const [mode, setMode] = useState<'amount' | 'shares'>('amount')
   const [qty, setQty] = useState('10')
   const [limit, setLimit] = useState('')
-  const [trial, setTrial] = useState<{ request: PMOrderReq; order: PMOrder } | null>(null)
+  const [trial, setTrial] = useState<Trial | null>(null)
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
   const latest = useLatest()
   const preview = trial?.order
-  const [result, setResult] = useState<PMOrder | null>(null)
+  const [result, setResult] = useState<Receipt | null>(null)
+  const [ledgerVersion, setLedgerVersion] = useState(0)
+  const toast = useToast()
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -504,17 +505,16 @@ export function OrderTicket({
         setAccts(r.accounts)
         if (r.accounts.length) setAcct(a => r.accounts.some(x => x.account.id === a) ? a : r.accounts[0].account.id)
       },
-      () => {},
+      () => { if (active) toast.warn('模拟账户余额未刷新，请重新核对账本') },
     )
     return () => { active = false }
-  }, [result])
+  }, [ledgerVersion, toast])
 
   const token = m.tokens[outcome]
   useEffect(() => {
     latest.cancel()
     setTrial(null)
     setError('')
-    setResult(null)
   }, [latest, side, mode, qty, limit, outcome, acct, slug, m.conditionId, token, m.closed])
 
   if (m.closed) return null
@@ -531,21 +531,28 @@ export function OrderTicket({
 
   const req = async (dryRun: boolean) => {
     if (inFlight.current || (!dryRun && !trial)) return
-    const pending = latest.start()
     inFlight.current = true
     setBusy(true)
     setTrial(null)
     setError('')
+    const pending = dryRun ? latest.start() : null
     try {
-      const request = dryRun
-        ? orderRequest({ account: acct, slug, conditionId: m.conditionId, outcome, side, mode, qty, limit })
-        : confirmRequest(trial!.request, trial!.order)
-      const order = await api.pmSimOrder(request)
-      if (!pending.current()) return
-      if (dryRun) setTrial({ request, order })
-      else setResult(order)
+      if (pending) {
+        const request = orderRequest({ account: acct, slug, conditionId: m.conditionId, outcome, side, mode, qty, limit })
+        const order = await api.pmSimOrder(request)
+        if (pending.current()) setTrial({ request, order })
+      } else if (trial) {
+        const name = accts.find(a => a.account.id === trial.request.account)?.account.name ?? '模拟账户'
+        const receipt = await submitOrder(trial, name, api.pmSimOrder, () => setLedgerVersion(v => v + 1))
+        setResult(receipt)
+        const { id, status, reason } = receipt.order
+        const message = `${receipt.label} · #${id} ${STATUS[status]}`
+        if (status === 'rejected') toast.warn(`${message} · ${reason}`)
+        else toast.success(message)
+      }
     } catch (e) {
-      if (pending.current()) setError((e as Error).message)
+      if (!pending) toast.error((e as Error).message)
+      if (!pending || pending.current()) setError((e as Error).message)
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -633,7 +640,7 @@ export function OrderTicket({
       </div>
       {error && <p className="bad-text small mt-2 mb-0">{error}</p>}
       {preview && show(preview, '试算（实时盘口）')}
-      {result && show(result, `已提交 #${result.id}`)}
+      {result && show(result.order, `最近委托 #${result.order.id} · ${result.label}`)}
     </div>
   )
 }

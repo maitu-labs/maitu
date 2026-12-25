@@ -139,16 +139,18 @@ func (s *Server) setPMSimParams(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "账户 ID 无效")
 		return
 	}
-	var p pmsim.Params
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求格式错误")
+	var patch store.PMSimParamsPatch
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&patch); err != nil || patch == (store.PMSimParamsPatch{}) {
+		writeErr(w, http.StatusBadRequest, "请提供要修改的风控参数")
 		return
 	}
-	if err := p.Validate(); err != nil {
+	p, err := s.store.UpdatePMSimParams(r.Context(), id, patch)
+	if errors.Is(err, store.ErrInvalidPMSimParams) {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
-	}
-	if err := s.store.SetPMSimParams(r.Context(), id, p); errors.Is(err, sql.ErrNoRows) {
+	} else if errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusNotFound, "账户不存在")
 		return
 	} else if err != nil {
@@ -158,7 +160,7 @@ func (s *Server) setPMSimParams(w http.ResponseWriter, r *http.Request) {
 	s.audit(r.Context(), "pm.account.params", strconv.FormatInt(id, 10), map[string]any{
 		"maxOrderUsd": p.MaxOrderUSD, "maxDailyUsd": p.MaxDailyUSD, "maxMarketUsd": p.MaxMarketUSD, "maxAssetUsd": p.MaxAssetUSD, "halted": p.Halted,
 	})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "params": p})
 }
 
 func (s *Server) deletePMSimAccount(w http.ResponseWriter, r *http.Request) {

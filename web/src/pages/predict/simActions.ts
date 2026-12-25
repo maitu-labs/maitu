@@ -23,13 +23,31 @@ export function confirmRequest(request: PMOrderReq, preview: PMOrder): PMOrderRe
 
 export type RiskDraft = Partial<Record<Exclude<keyof PMSimParams, 'halted'>, string>>
 
-export function riskParams(saved: PMSimParams, changes: RiskDraft, toggle: boolean): PMSimParams {
-  if (toggle) return { ...saved, halted: !saved.halted }
-  const next = { ...saved }
+export function riskParams(saved: PMSimParams, changes: RiskDraft, toggle: boolean): Partial<PMSimParams> {
+  if (toggle) return { halted: !saved.halted }
+  const next: Partial<PMSimParams> = {}
   for (const key of Object.keys(changes) as (keyof RiskDraft)[]) {
     const raw = changes[key]
     if (!raw?.trim() || !Number.isFinite(Number(raw)) || Number(raw) < 0) throw new Error('请填写有效的非负限额')
     next[key] = Number(raw)
   }
   return next
+}
+
+export type Trial = { request: PMOrderReq; order: PMOrder }
+export type Receipt = { label: string; order: PMOrder }
+
+// 输入变化只撤销试算。确认发出后保留提交时的上下文，连网络异常也重新读取账本核对。
+export async function submitOrder(
+  trial: Trial, accountName: string, send: (request: PMOrderReq) => Promise<PMOrder>, refresh: () => void,
+): Promise<Receipt> {
+  const request = confirmRequest(trial.request, trial.order)
+  const label = `${accountName} (#${request.account}) · ${trial.order.question} · ${request.side === 'buy' ? '买' : '卖'} ${trial.order.outcomeName}`
+  try {
+    return { label, order: await send(request) }
+  } catch (e) {
+    throw new Error(`${label} 未收到委托回执，请先核对委托记录。${(e as Error).message}`)
+  } finally {
+    refresh()
+  }
 }

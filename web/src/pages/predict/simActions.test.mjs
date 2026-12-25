@@ -36,9 +36,9 @@ test('风控草稿只覆盖编辑项，熔断只改已保存参数', async () =>
   const { riskParams } = await import('./simActions.ts')
   const saved = { maxOrderUsd: 50, maxDailyUsd: 500, halted: false }
   const changes = { maxOrderUsd: '25' }
-  assert.deepEqual(riskParams(saved, changes, true), { ...saved, halted: true })
+  assert.deepEqual(riskParams(saved, changes, true), { halted: true })
   assert.deepEqual(riskParams({ ...saved, halted: true, maxDailyUsd: 600 }, changes, false),
-    { maxOrderUsd: 25, maxDailyUsd: 600, halted: true })
+    { maxOrderUsd: 25 })
   assert.throws(() => riskParams(saved, { maxOrderUsd: '' }, false))
 })
 
@@ -49,4 +49,24 @@ test('账户有键盘链接，缺价不展示为零权益', async () => {
   const html = renderToStaticMarkup(React.createElement(SimPanel, { offlineAccounts: [{ account, state, equity: null, unrealized: null }] }))
   assert.match(html, /<a [^>]*href="#\/markets\/predict\/acct\/2"[^>]*>模拟账户<\/a>/)
   assert.match(html, /估值不全/)
+})
+
+test('确认后改账户、数量及结果，延迟回执仍属于原委托且刷新余额', async () => {
+  const { orderRequest, submitOrder } = await import('./simActions.ts')
+  const inputs = { ...draft }
+  const trial = { request: orderRequest(inputs), order: { ...fill, question: '问题甲', outcomeName: '红' } }
+  const response = Promise.withResolvers()
+  let refreshes = 0
+  const pending = submitOrder(trial, '一号账户', req => {
+    assert.equal(req.account, 1)
+    assert.equal(req.amount, 10)
+    assert.equal(req.dryRun, false)
+    return response.promise
+  }, () => { refreshes++ })
+  Object.assign(inputs, { account: 2, qty: '100', outcome: 1 })
+  response.resolve({ ...trial.order, id: 31 })
+  const receipt = await pending
+  assert.match(receipt.label, /一号账户.*问题甲.*红/)
+  assert.equal(receipt.order.id, 31)
+  assert.equal(refreshes, 1)
 })

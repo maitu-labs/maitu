@@ -119,6 +119,25 @@ func TestPMProposalApprovalAndSettlementAPI(t *testing.T) {
 	if w = do(h, http.MethodPut, path+"/params", params, cookies, origin); w.Code != http.StatusOK {
 		t.Fatalf("online update %d: %s", w.Code, w.Body)
 	}
+	// 两页交错操作：甲只存限额，不能解除乙刚开启的熔断；乙只解除熔断也不能回写旧限额。
+	for _, tc := range []struct {
+		body               string
+		status             int
+		halted             bool
+		maxOrder, maxAsset float64
+	}{
+		{`{"halted":true}`, 200, true, 12, 150},
+		{`{"maxOrderUsd":25,"maxAssetUsd":0}`, 200, true, 25, 0},
+		{`{"maxDailyUsd":10,"halted":false}`, 400, true, 25, 0},
+		{`{"halted":false}`, 200, false, 25, 0},
+	} {
+		w = do(h, http.MethodPut, path+"/params", tc.body, cookies, origin)
+		a, err := st.PMSimAccountByID(ctx, account.ID)
+		want := pmsim.Params{MaxOrderUSD: tc.maxOrder, MaxMarketUSD: 100, MaxDailyUSD: 500, MaxAssetUSD: tc.maxAsset, Halted: tc.halted}
+		if err != nil || w.Code != tc.status || a.Params != want {
+			t.Fatalf("params %s: HTTP %d, got %+v, want %+v (%v)", tc.body, w.Code, a.Params, want, err)
+		}
+	}
 	event.Closed = true
 	event.Markets[0].Winner, event.Markets[0].Closed = 0, true
 	if err := st.SavePMEvents(ctx, []ds.PMEvent{event}, now.Add(5*time.Minute)); err != nil {
