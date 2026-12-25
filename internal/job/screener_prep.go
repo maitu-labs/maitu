@@ -17,11 +17,9 @@ import (
 //
 // 这一步和正式数据完全隔离：不写 stock_bar、stock_daily_ext，不动 stock_list 的日期，之后的全市场回填照旧
 // 一只一次取全。只有选股页“最新一天”的截面在临时表还在时读它；临时表在正式的日线和估值都做完后删掉。
-const (
-	// screenerPrepDays：预备只取最近这么多自然日（约 385 个交易日），够算 200 日均线和近期涨跌。
-	screenerPrepDays  = 560
-	screenerPrepBatch = 100
-)
+
+// screenerPrepDays：预备只取最近这么多自然日（约 385 个交易日），够算 200 日均线和近期涨跌。
+const screenerPrepDays = 560
 
 // initScreenerPrep 做一片选股预备：最多运行 slice，yield 收到信号时提前结束（下一片接着做，已写入的保留）。
 func (r *Runner) initScreenerPrep(ctx context.Context, slice time.Duration, yield <-chan struct{}) phaseResult {
@@ -32,48 +30,54 @@ func (r *Runner) initScreenerPrep(ctx context.Context, slice time.Duration, yiel
 	if mode, _ := r.store.Setting(ctx, SettingFullStocksMode); mode == FullStocksManual {
 		return phaseResult{state: PhaseSkipped, detail: "全市场日线已设为仅手动同步"}
 	}
-	stats, err := r.store.StockStats(ctx)
-	if err != nil {
+	if stats, err := r.store.StockStats(ctx); err != nil {
 		return phaseResult{state: "partial", detail: err.Error()}
-	}
-	if stats.WithBars*2 > stats.Stocks {
+	} else if stats.WithBars*2 > stats.Stocks {
 		return phaseResult{state: PhaseSkipped, detail: "全市场日线已经取了一多半，不需要预备"}
 	}
 	sliceCtx, cancel := context.WithTimeout(ctx, slice)
 	defer cancel()
 	if yield != nil {
-		stop := make(chan struct{})
-		defer close(stop)
 		go func() {
 			select {
 			case <-yield:
 				cancel()
-			case <-stop:
 			case <-sliceCtx.Done():
 			}
 		}()
 	}
+	// 财报文件（约 55 个，HTTP，不占通达信的连接）和日线同时取：日线取完时财报多半已经在本地，可以马上算估值。
+	finOK := make(chan bool, 1)
+	go func() {
+		src := r.valuationSource(ctx)
+		if src == nil {
+			finOK <- false
+			return
+		}
+		ok, err := r.syncFinFiles(context.WithValue(sliceCtx, finQuietKey{}, true), ctx, src, &valuationResult{})
+		finOK <- ok && err == nil
+	}()
 	done, total, err := r.fetchScreenerPrep(sliceCtx, ctx)
+	fin := <-finOK
 	progress := fmt.Sprintf("已取最近日线 %d / %d 只", done, total)
+	if err == nil && sliceCtx.Err() == nil {
+		var valued int
+		if valued, err = r.valueScreenerPrep(sliceCtx, ctx, fin); err == nil {
+			progress += fmt.Sprintf("，其中 %d 只算出了当天的市值与估值", valued)
+		}
+		r.stocksUpdated() // 选股页重建截面
+	}
 	switch {
 	case ctx.Err() == nil && sliceCtx.Err() != nil:
 		return phaseResult{state: "done", detail: "本片结束，" + progress + "，稍后继续", more: true, progress: true}
 	case err != nil:
-		return phaseResult{state: "partial", detail: fmt.Sprintf("%v（%s）", err, progress)}
+		return phaseResult{state: "partial", progress: done > 0, detail: fmt.Sprintf("%s；%v", progress, err)}
 	}
-	valued, err := r.valueScreenerPrep(sliceCtx, ctx)
-	r.stocksUpdated()
-	switch {
-	case ctx.Err() == nil && sliceCtx.Err() != nil:
-		return phaseResult{state: "done", detail: "本片结束，" + progress + "，正在算当天的市值与估值", more: true, progress: true}
-	case err != nil:
-		return phaseResult{state: "partial", progress: true, detail: fmt.Sprintf("%s，选股可以先用近期涨跌、均线、成交额；市值与估值稍后补：%v", progress, err)}
-	}
-	return phaseResult{state: "done", progress: true, detail: fmt.Sprintf("%s，其中 %d 只算出了当天的市值与估值；选股可以先用，完整历史接着取", progress, valued)}
+	return phaseResult{state: "done", progress: true, detail: progress + "；选股可以先用，完整历史接着取"}
 }
 
 // fetchScreenerPrep 给还没进临时表的股票取最近一段日线。拉取用 ctx（分片到时就停），落库用 saveCtx。
-// 同批取到的股本变迁照常存进正式的股本表（之后的估值本来就要它）；开高低与成交只取成交额、成交量进临时表。
+// 同批取到的股本变迁照常存进正式的股本表（之后的估值本来就要它）；成交额、成交量随日线进临时表。
 func (r *Runner) fetchScreenerPrep(ctx, saveCtx context.Context) (done, total int, err error) {
 	list, err := r.store.StockList(saveCtx)
 	if err != nil {
@@ -85,12 +89,11 @@ func (r *Runner) fetchScreenerPrep(ctx, saveCtx context.Context) (done, total in
 	}
 	var todo []string
 	for _, s := range list {
-		if s.Kind != ds.KindStock || s.Delisted {
-			continue
-		}
-		total++
-		if have[s.Code] == 0 {
-			todo = append(todo, s.Code)
+		if s.Kind == ds.KindStock && !s.Delisted {
+			total++
+			if have[s.Code] == 0 {
+				todo = append(todo, s.Code)
+			}
 		}
 	}
 	done = total - len(todo)
@@ -98,45 +101,12 @@ func (r *Runner) fetchScreenerPrep(ctx, saveCtx context.Context) (done, total in
 		s.Phase, s.Current, s.Total, s.Done, s.planned, s.processed = "stocks", "选股预备", total, done, len(todo), 0
 	})
 	defer r.update(func(s *Status) { s.planned, s.processed = 0, 0 })
-	if len(todo) == 0 {
-		return done, total, nil
-	}
 	r.fallbacks.Store(0)
 	from := r.now().In(ds.Shanghai).AddDate(0, 0, -screenerPrepDays).Format(time.DateOnly)
-	type fetched struct {
-		code string
-		bars []ds.StockBar
-		err  error
-	}
-	fetchCtx, stop := context.WithCancel(ctx)
-	jobs, results := make(chan string), make(chan fetched)
-	var wg sync.WaitGroup
-	for range min(max(1, r.runtime(ctx).stockConc), initStockMaxConc) {
-		wg.Go(func() {
-			for code := range jobs {
-				bars, _, err := r.fetchBars(fetchCtx, code, ds.KindStock, from)
-				results <- fetched{code, bars, err}
-			}
-		})
-	}
-	go func() {
-		defer close(jobs)
-		for _, code := range todo {
-			select {
-			case jobs <- code:
-			case <-fetchCtx.Done():
-				return
-			}
-		}
-	}()
-	go func() { wg.Wait(); close(results) }()
-	defer func() {
-		stop()
-		for range results {
-		}
-	}()
+	var mu sync.Mutex
 	batch := map[string][]ds.StockBar{}
-	flush := func() error {
+	failed, streak := 0, 0
+	flush := func() error { // 调用方持有 mu
 		ext := map[string][]ds.StockExt{}
 		for _, s := range r.runtime(ctx).stocks { // 直接从数据源取走：不经 takeExt，不和正式回填等着落盘的那份混在一起
 			if ec, ok := s.(ds.ExtCollector); ok {
@@ -148,56 +118,70 @@ func (r *Runner) fetchScreenerPrep(ctx, saveCtx context.Context) (done, total in
 		if err := r.store.SaveScreenerPrepBars(saveCtx, batch, ext, r.now()); err != nil {
 			return err
 		}
-		done += len(batch)
-		batch = map[string][]ds.StockBar{}
+		done, batch = done+len(batch), map[string][]ds.StockBar{}
+		r.update(func(s *Status) { s.Done = done })
 		return r.collectShares(saveCtx)
 	}
-	failed, streak := 0, 0
-	for got := range results {
-		switch {
-		case got.err != nil && fetchCtx.Err() != nil:
+	fetchCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	jobs := make(chan string)
+	var wg sync.WaitGroup
+	for range min(max(1, r.runtime(ctx).stockConc), initStockMaxConc) {
+		wg.Go(func() {
+			for code := range jobs {
+				bars, _, ferr := r.fetchBars(fetchCtx, code, ds.KindStock, from)
+				mu.Lock()
+				switch {
+				case fetchCtx.Err() != nil:
+				case ferr != nil:
+					failed++
+					if streak++; streak >= stockMaxFails && err == nil {
+						err = fmt.Errorf("日线数据源不可用，连续 %d 只失败后停止：%w", streak, ferr)
+						stop()
+					}
+				default:
+					streak = 0
+					if len(bars) > 0 {
+						batch[code] = bars
+					}
+					if len(batch) >= stockBatch && err == nil {
+						if err = flush(); err != nil {
+							stop()
+						}
+					}
+				}
+				mu.Unlock()
+				r.update(func(s *Status) { s.processed++ })
+			}
+		})
+	}
+	for _, code := range todo {
+		select {
+		case jobs <- code:
 			continue
-		case got.err != nil:
-			failed++
-			if streak++; streak >= stockMaxFails {
-				_ = flush()
-				return done, total, fmt.Errorf("日线数据源不可用，连续 %d 只失败后停止：%w", streak, got.err)
-			}
-		default:
-			streak = 0
-			if len(got.bars) > 0 {
-				batch[got.code] = got.bars
-			}
+		case <-fetchCtx.Done():
 		}
-		r.update(func(s *Status) { s.processed++; s.Done = done + len(batch) })
-		if len(batch) >= screenerPrepBatch {
-			if err := flush(); err != nil {
-				return done, total, err
-			}
-		}
+		break
 	}
-	if err := flush(); err != nil {
-		return done, total, err
+	close(jobs)
+	wg.Wait()
+	if ferr := flush(); err == nil {
+		err = ferr
 	}
-	if ctx.Err() == nil && failed*20 > len(todo) {
-		return done, total, fmt.Errorf("%d 只股票没取到（超过 5%%）", failed)
+	if err == nil && ctx.Err() == nil && failed*20 > len(todo) {
+		err = fmt.Errorf("%d 只股票没取到（超过 5%%）", failed)
 	}
-	return done, total, nil
+	return done, total, err
 }
 
 // valueScreenerPrep 用临时表里最新的收盘价和已有的股本、财报，算出每只股票最新一天的市值、PE、PB，写进临时表。
-// 财报文件没下齐时不算（缺几个报告期的 TTM 是错的）：返回错误，这一阶段按部分完成稍后重试。返回算出估值的只数。
-func (r *Runner) valueScreenerPrep(ctx, saveCtx context.Context) (int, error) {
-	src := r.valuationSource(ctx)
-	if src == nil {
+// 财报文件没下齐（finOK=false）时不算：缺几个报告期的 TTM 是错的；返回错误，这一阶段按部分完成稍后重试。
+func (r *Runner) valueScreenerPrep(ctx, saveCtx context.Context, finOK bool) (valued int, err error) {
+	if r.valuationSource(ctx) == nil {
 		return 0, nil
 	}
-	var res valuationResult
-	if finOK, err := r.syncFinFiles(ctx, saveCtx, src, &res); err != nil || !finOK {
-		if err == nil {
-			err = fmt.Errorf("财报文件还没下齐（这次下好 %d 个，失败 %d 个）", res.files, res.filesFailed)
-		}
-		return 0, err
+	if !finOK {
+		return 0, fmt.Errorf("财报文件还没下齐，当天的市值与估值稍后补（涨跌、均线、成交额已经可以筛）")
 	}
 	last, err := r.store.ScreenerPrepLast(saveCtx)
 	if err != nil {
@@ -217,7 +201,6 @@ func (r *Runner) valueScreenerPrep(ctx, saveCtx context.Context) (int, error) {
 	}
 	slices.Sort(codes)
 	r.update(func(s *Status) { s.Current = "选股预备：当天估值" })
-	valued := 0
 	for part := range slices.Chunk(codes, 500) {
 		if ctx.Err() != nil {
 			return valued, nil

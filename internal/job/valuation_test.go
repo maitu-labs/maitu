@@ -933,13 +933,14 @@ func TestScreenerPrepValuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	rctx := r.withRuntime(ctx)
-	// 财报有一个没下下来：不算
-	src.failFiles = map[string]bool{"gpcw20231231.zip": true}
-	if n, err := r.valueScreenerPrep(rctx, rctx); err == nil || n != 0 {
+	// 财报没下齐：不算
+	if n, err := r.valueScreenerPrep(rctx, rctx, false); err == nil || n != 0 {
 		t.Fatalf("财报没下齐时不该算：%d %v", n, err)
 	}
-	src.failFiles = nil
-	n, err := r.valueScreenerPrep(rctx, rctx)
+	if ok, err := r.syncFinFiles(rctx, rctx, src, &valuationResult{}); err != nil || !ok {
+		t.Fatalf("下财报：%v %v", ok, err)
+	}
+	n, err := r.valueScreenerPrep(rctx, rctx, true)
 	if err != nil || n != 1 {
 		t.Fatalf("当天估值：%d %v", n, err)
 	}

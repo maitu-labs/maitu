@@ -126,10 +126,8 @@ type Initializer struct {
 	valuing  string        // 最近一次的估值进度（valuationProgress）：两片之间沿用
 	slice    time.Duration // 本次全市场分片的时长上限（step 计算，runPhase 使用）
 	control  int           // 每次开始、暂停、继续加 1：正在收尾的旧阶段据此知道之后又有过操作，不覆盖它
-	// 财报文件后台预取（选股预备取日线时顺便下，见 startFinPrefetch）：正在下时 prefetchStop 不为 nil。
-	prefetchStop context.CancelFunc
-	wake         chan struct{}
-	yield        chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
+	wake     chan struct{}
+	yield    chan struct{} // V4：数据健康中心的一键修复请求全市场分片提前结束、让出任务槽
 
 	// boards 在后台单独同步行业分类（不占任务槽）；只在状态里多列一行进度，不参与阶段推进。nil 表示没有启用。
 	boards *TDXBoardSyncer
@@ -420,9 +418,6 @@ func (in *Initializer) Pause(ctx context.Context) InitStatus {
 		in.control++
 		in.save(ctx)
 	}
-	if in.prefetchStop != nil {
-		in.prefetchStop() // 暂停时后台的财报预取也停
-	}
 	in.mu.Unlock()
 	// step 在持有 in.mu 时占任务槽：到这里，要么它看到了“已暂停”没有启动，要么任务已经登记、下面取消得到。
 	if job := in.runner.Current(); job != nil && job.State == "running" && strings.HasPrefix(job.Kind, "init-") {
@@ -587,9 +582,6 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	in.current, in.waiting = key, ""
 	control := in.control
 	in.save(ctx)
-	if key == "prep" {
-		in.startFinPrefetch()
-	}
 	in.mu.Unlock()
 
 	res := in.run(jobCtx, key)
@@ -648,27 +640,6 @@ func (in *Initializer) step(ctx context.Context) time.Duration {
 	}
 	in.save(ctx)
 	return 0
-}
-
-// startFinPrefetch 在选股预备开始时，后台先下个股估值要用的财报文件（约 55 个，走 HTTP，不占任务槽）：
-// 预备的日线取完时财报多半已经在本地，可以马上算当天的市值与估值。每片开始都会走到这里，正在下就不再启动；
-// 已经下齐时它只取一次清单就结束。调用方持有 in.mu。
-func (in *Initializer) startFinPrefetch() {
-	if in.prefetchStop != nil {
-		return
-	}
-	ctx, stop := context.WithCancel(in.runner.life.Context())
-	in.prefetchStop = stop
-	if !in.runner.life.Go(func(context.Context) {
-		in.runner.PrefetchFinFiles(ctx)
-		stop()
-		in.mu.Lock()
-		in.prefetchStop = nil
-		in.mu.Unlock()
-	}) {
-		stop()
-		in.prefetchStop = nil
-	}
 }
 
 // dropScreenerPrepIfDone：正式的全市场日线和个股估值都有了结果（或初始化已经结束）就删掉选股预备的临时表，
