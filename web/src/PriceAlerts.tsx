@@ -3,7 +3,7 @@ import { BellPlus, X } from 'lucide-react'
 import { api, type AlertMetric, type AlertTarget, type AlertWatchStatus, type CompositeAlert, type CompositeCondition, type CompositeMetric, type PriceAlert, type PriceAlertInput, type PriceAlertLog, type USAlertWatchItem, type USQuote } from './api'
 import { usAlertWatchApi } from './api/endpoints'
 import { useLiveStream } from './hooks/useLiveStream'
-import { useToast } from './ui/Feedback'
+import { useConfirm, useToast } from './ui/Feedback'
 import { useSystemNotifier } from './hooks/useSystemNotifier'
 import { usePushFailureNotice } from './hooks/usePushFailureNotice'
 import { useNotifyStatus } from './hooks/useNotifyStatus'
@@ -12,7 +12,7 @@ import { alertJumpLabel } from './alertNotify'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import CompositeConditionRow from './CompositeConditionRow'
 import { describeCondition, isCloseMetric, isPerpMetric, PERP_NOTE } from './compositeConditions'
-import { mergeWatchSnapshot, missedAlertLogs, watchSnapshot } from './priceAlertsModel'
+import { deleteCompositeRule, mergeWatchSnapshot, missedAlertLogs, watchSnapshot } from './priceAlertsModel'
 import { ErrorState, LoadingState } from './ui/StateViews'
 import { SecName } from './ui/SecName'
 import { ChannelHint } from './ui/ChannelHint'
@@ -32,6 +32,7 @@ type CompositePreset = { name: string; conditions: CompositeCondition[] }
 
 function CompositeAlertPanel({ preset }: { preset?: CompositePreset }) {
   const toast = useToast()
+  const confirm = useConfirm()
   const [items, setItems] = useState<CompositeAlert[]>([])
   const [editing, setEditing] = useState<CompositeAlert | null>(null)
   const [formOpen, setFormOpen] = useState(Boolean(preset))
@@ -54,10 +55,17 @@ function CompositeAlertPanel({ preset }: { preset?: CompositePreset }) {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
-  const remove = async (id: number) => {
+  const remove = async (rule: CompositeAlert) => {
     setBusy(true)
-    try { await api.deleteCompositeAlert(id); setItems((all) => all.filter((item) => item.id !== id)) }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    try {
+      if (!await deleteCompositeRule(rule, confirm, api.deleteCompositeAlert)) return
+      setItems(all => all.filter(item => item.id !== rule.id))
+      if (editing?.id === rule.id) {
+        setEditing(null)
+        setFormOpen(false)
+      }
+      setError('')
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
   return <div className="grid min-w-0 gap-3">
@@ -68,8 +76,8 @@ function CompositeAlertPanel({ preset }: { preset?: CompositePreset }) {
       {conditions.some((condition) => closeCompositeMetrics.has(condition.metric)) && <p className="muted m-0 text-xs">收盘评估：均线、RSI、估值、温度计档位、因子排名和新闻排雷在交易日收盘同步后计算。</p>}
       {conditions.some((condition) => isPerpMetric(condition.metric)) && <p className="muted m-0 text-xs">{PERP_NOTE}</p>}
       <div className="flex flex-wrap justify-between gap-2"><button type="button" className="btn btn-ghost" onClick={() => setConditions((all) => all.length < 8 ? [...all, blank()] : all)}>添加条件</button><div className="flex gap-2"><button type="button" className="btn" onClick={() => { setEditing(null); setFormOpen(false) }}>取消</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? '保存中…' : '保存复合告警'}</button></div></div>
-    </div> : <button type="button" className="btn btn-primary self-start" onClick={() => start()}>新建复合告警</button>}
-    {items.length === 0 ? <p className="muted text-sm">还没有复合告警。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">{items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><strong>{item.name}</strong><div className="muted text-xs">{item.logic.toUpperCase()} · {item.conditions.length} 个条件 · 冷却 {item.cooldownMin} 分钟</div><div className="muted text-xs">{item.conditions.map(describeCondition).join('；')}</div>{item.conditions.some((condition) => closeCompositeMetrics.has(condition.metric)) && <span className="tag tag-muted mt-1">收盘评估</span>}{item.dailyNote && <div className="muted text-xs">{item.dailyNote}</div>}{item.conditions.some((condition) => condition.metric === 'factor_rank') && <div className="muted text-xs">无当日截面排名时不触发</div>}{item.conditions.filter((condition) => condition.metric === 'factor_rank' && condition.kind !== 'stock').map((condition, conditionIndex) => <div className="muted text-xs" key={`${condition.code}-${conditionIndex}`}>综合因子排名条件不适用于此标的</div>)}</div><div className="flex gap-2"><button type="button" className="btn btn-ghost" onClick={() => start(item)}>编辑</button><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void remove(item.id)}>删除</button></div></li>)}</ul>}
+    </div> : <button type="button" className="btn btn-primary self-start" disabled={busy} onClick={() => start()}>新建复合告警</button>}
+    {items.length === 0 ? <p className="muted text-sm">还没有复合告警。</p> : <ul className="m-0 grid list-none divide-y divide-[var(--line)] p-0">{items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><strong>{item.name}</strong><div className="muted text-xs">{item.logic.toUpperCase()} · {item.conditions.length} 个条件 · 冷却 {item.cooldownMin} 分钟</div><div className="muted text-xs">{item.conditions.map(describeCondition).join('；')}</div>{item.conditions.some((condition) => closeCompositeMetrics.has(condition.metric)) && <span className="tag tag-muted mt-1">收盘评估</span>}{item.dailyNote && <div className="muted text-xs">{item.dailyNote}</div>}{item.conditions.some((condition) => condition.metric === 'factor_rank') && <div className="muted text-xs">无当日截面排名时不触发</div>}{item.conditions.filter((condition) => condition.metric === 'factor_rank' && condition.kind !== 'stock').map((condition, conditionIndex) => <div className="muted text-xs" key={`${condition.code}-${conditionIndex}`}>综合因子排名条件不适用于此标的</div>)}</div><div className="flex gap-2"><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => start(item)}>编辑</button><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void remove(item)}>删除</button></div></li>)}</ul>}
   </div>
 }
 

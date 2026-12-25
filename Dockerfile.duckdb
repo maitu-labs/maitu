@@ -33,12 +33,12 @@ RUN mkdir -p /rootfs/app/data /rootfs/usr/local/bin \
 # 测试机服务器脚本（deploy.sh 部署成功后从这里取出、校验并原子替换 /srv/mt 下的副本，见 deploy/README-deploy.md）。
 # 放在 Go 构建之后，改脚本不触发重新编译。归 root 只读；deploy.sh 从新建（未启动）的容器里取文件，运行中的容器改不到它。
 # 文件清单须与 lib.sh 的 SYNC_FILES 一致（image-smoke.sh 会核对）。
-COPY deploy/compose.yaml deploy/compose.preview.yaml deploy/lib.sh deploy/deploy.sh deploy/backup.sh \
-     deploy/restore.sh deploy/preview.sh deploy/deploy-wrapper.sh /rootfs/app/deploy/
+COPY deploy/compose.yaml deploy/lib.sh deploy/deploy.sh deploy/backup.sh \
+     deploy/restore.sh deploy/deploy-wrapper.sh /rootfs/app/deploy/
 RUN chown -R 0:0 /rootfs/app/deploy \
     && chmod 755 /rootfs/app/deploy \
     && chmod 755 /rootfs/app/deploy/*.sh \
-    && chmod 644 /rootfs/app/deploy/compose.yaml /rootfs/app/deploy/compose.preview.yaml /rootfs/app/deploy/lib.sh
+    && chmod 644 /rootfs/app/deploy/compose.yaml /rootfs/app/deploy/lib.sh
 
 FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
 COPY --from=go-builder /rootfs/ /
