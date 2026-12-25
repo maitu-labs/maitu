@@ -15,7 +15,7 @@ import { CloudMap } from './CloudMap'
 import { CloudSidebar } from './CloudSidebar'
 import { CloudTooltip, preloadKlineRenderer } from './CloudTooltip'
 import {
-  BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudCodeParam, cloudCompactKey, cloudKey, cloudPollMs, cloudQueryKey, deepLinkAction, locateTarget, cloudStatus, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
+  BAND_LABELS, SCOPE_ORDER, SIZE_ORDER, cloudCodeParam, cloudCompactKey, cloudKey, cloudPollMs, cloudQueryKey, deepLinkAction, locateTarget, cloudStatus, indexPctOf, decodeCloud, headText, pctText, searchStocks, tooltipPosition,
   type CloudHit, type KeyState, type SortKey,
 } from './cloudModel'
 import './cloud.css'
@@ -89,7 +89,7 @@ export default function CloudPage() {
 
   const decoded = useMemo(() => (data?.available ? decodeCloud(data) : null), [data])
   const status = error && !data ? null : cloudStatus(data)
-  const indexPct = useMemo(() => new Map(indices.filter((q) => q.price > 0 && q.preClose > 0).map((q) => [q.code, { pct: q.pct, name: q.name }])), [indices])
+  const indexPct = useMemo(() => indexPctOf(indices, data?.quoteDay), [indices, data?.quoteDay])
   const availableScopes = useMemo(() => (data?.scopes ?? []).filter((s) => s.available).map((s) => s.key), [data])
   const zoomGroup = zoom && decoded ? decoded.groups.find((g) => g.code === zoom) : undefined
   useEffect(() => { if (zoom && decoded && !zoomGroup) setZoom(null) }, [zoom, decoded, zoomGroup])

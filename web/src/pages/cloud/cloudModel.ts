@@ -476,6 +476,14 @@ export const SIZE_LABEL: Record<CloudSizeKey, string> = { mv: '总市值', float
 export const SIZE_ORDER: CloudSizeKey[] = ['mv', 'float', 'amount']
 export const SCOPE_ORDER: CloudScopeKey[] = ['all', 'sh', 'sz', 'hs300', 'a500', 'cyb', 'kcb', 'bj', 'mine']
 
+/**
+ * 左栏能用的实时指数涨跌。云图还是上一交易日的数据（quoteDay）、指数已经换到今天时（9:10–9:25）不用：
+ * 标题写着“12-24 收盘”，旁边不能是今天的涨跌；这几分钟退回成分加权。没有 quoteDay 时不比日期。
+ */
+export function indexPctOf(indices: readonly { code: string; name: string; price: number; preClose: number; pct: number; time: string }[], quoteDay: string | undefined): Map<string, { pct: number; name: string }> {
+  return new Map(indices.filter((q) => q.price > 0 && q.preClose > 0 && (!quoteDay || !q.time || q.time.slice(0, 10) === quoteDay)).map((q) => [q.code, { pct: q.pct, name: q.name }]))
+}
+
 /** 左栏每个范围的涨跌：有实时指数的用指数（标指数名），否则用成分按流通市值加权（标“成分加权”）。 */
 export function scopeChange(view: CloudScopeView, indexPct: Map<string, { pct: number; name: string }>): { pct: number | null; basis: string } {
   if (!view.available) return { pct: null, basis: '' }
