@@ -300,7 +300,7 @@ test('late snapshot cannot undo newer minutes, new day and new stream reset the 
 test('adjusted live bars and 52-week prices share one ex-rights reference', async () => {
   const { dailyBasis } = await import('./liveModel.ts')
   const data = { kind: 'stock', close: [9, 10], adjusted: [18, 20], dates: ['2026-12-09', '2026-12-10'], nextSession: '2026-12-11' }
-  const live = { date: '2026-12-11', pc: 5, source: 'tencent', time: '2026-12-11 09:31:00' }
+  const live = { date: '2026-12-11', pc: 5, source: 'tencent', exchangeTime: true, time: '2026-12-11 09:31:00' }
   const q = dailyBasis(data, 'qfq', live)
   assert.deepEqual(q.prices, [4.5, 5])
   const h = dailyBasis(data, 'hfq', live)
@@ -443,7 +443,7 @@ test('closing-day history retains older pages when only nextSession changes over
   assert.equal(updated.nextSession, '2026-12-25')
   assert.equal(updated.dates, current.dates)
   assert.equal(updated.close, current.close)
-  const quote = { date: '2026-12-25', time: '2026-12-25 09:32:00', source: 'tencent', pc: 5 }
+  const quote = { date: '2026-12-25', time: '2026-12-25 09:32:00', source: 'tencent', exchangeTime: true, pc: 5 }
   assert.deepEqual(dailyBasis(updated, 'qfq', quote).prices, [4.5, 5])
   assert.equal(refreshDaily(updated, { ...next, dates: ['2026-12-23'] }, '2026-12-24'), updated)
 })
@@ -558,4 +558,21 @@ test('a changed first SSE frame rolls over once and preserves pushes during the 
     assert.ok(pending.every(p => p.since > 0))
     s.stop()
   }
+})
+
+test('Tencent receipt time alone cannot re-anchor a previous close', async () => {
+  const { dailySnapshot, dailyBasis } = await import('./liveModel.ts')
+  const { mergeQuote } = await import('../../hooks/quoteStoreCore.ts')
+  const data = { kind: 'stock', dates: ['2026-12-24'], close: [10], adjusted: [10], nextSession: '2026-12-25' }
+  const q = { kind: 'stock', code: '600519', date: data.nextSession, time: '2026-12-25 09:31:00', source: 'tencent', price: 10, preClose: 9.5, volume: 500 }
+  const check = snap => dailyBasis(data, 'qfq', dailySnapshot(snap))
+  for (const fields of [{}, { exchangeTime: false }, { exchangeTime: true, time: '2026-12-25 09:99:00' }]) {
+    const result = check(mergeQuote(undefined, { ...q, ...fields }, 100))
+    assert.equal(result.defer, true)
+    assert.deepEqual(result.prices, [10])
+  }
+  const valid = mergeQuote(undefined, { ...q, full: true, exchangeTime: true }, 101, true)
+  assert.deepEqual(check(valid).prices, [9.5])
+  const clear = mergeQuote(valid, { kind: q.kind, code: q.code, exchangeTime: false }, 102, true)
+  assert.equal(check(clear).defer, true)
 })

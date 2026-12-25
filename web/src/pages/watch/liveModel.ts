@@ -184,8 +184,8 @@ export function mergeBars(history: LiveBar[], live: LiveBar[]): LiveBar[] {
 
 /** 同一份快照依据同时供 K 线、报价头、概况使用。通达信时间是接收时间，不能单独证明除权。 */
 export function dailySnapshot(snap: QuoteSnap) {
-  const { date, time, source, suspect, open, volume, preClose: pc } = snap
-  return { date, time, source, suspect, open, volume, pc }
+  const { date, time, source, exchangeTime, suspect, open, volume, preClose: pc } = snap
+  return { date, time, source, exchangeTime, suspect, open, volume, pc }
 }
 
 export function dailyCaption(title: string, defer: boolean, live: boolean) {
@@ -198,9 +198,10 @@ export function dailyBasis(data: SecuritySeries, mode: 'none' | 'qfq' | 'hfq', l
   const pc = live?.pc ?? 0
   const append = !!live && live.date > (data.dates.at(-1) ?? '') && (data.kind === 'stock' || data.kind === 'fund')
   const validAnchor = data.adjusted.length === data.close.length && (data.adjusted.at(-1) ?? 0) > 0
-  const clock = live?.time?.startsWith(live.date + ' ') ? live.time.slice(11, 16) : ''
+  const clock = live?.time?.startsWith(live.date + ' ') && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(live.time.slice(11))
+    ? live.time.slice(11, 16) : ''
   // 盘前带量的快照可能是昨收。无交易所时间时只允许开盘后、有成交且无需重新定锚的行情。
-  const confirmed = live?.source === 'tencent' ? clock >= '09:25'
+  const confirmed = live?.source === 'tencent' ? live.exchangeTime === true && clock >= '09:25'
     : live?.source === 'tdx' && clock >= '09:30' && live.open > 0 && live.volume > 0 && pc === last
   const defer = append && (!confirmed || live.suspect || (mode !== 'none' &&
     (live.date !== data.nextSession || !(pc > 0) || !(last > 0) || !validAnchor)))

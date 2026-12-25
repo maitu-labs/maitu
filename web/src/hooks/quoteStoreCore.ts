@@ -22,6 +22,7 @@ export type QuoteSnap = {
   amount: number // 元
   date: string
   time: string // 北京时间 YYYY-MM-DD HH:MM:SS
+  exchangeTime?: boolean // 仅源时间解析成功为真，旧后端未提供时不用于定锚。
   trading: boolean
   /** 报价待核：各源价格都偏离本地收盘过大（疑似单位错误），这笔不带价格。 */
   suspect: boolean
@@ -55,6 +56,7 @@ function pick(msg: Record<string, unknown>): Partial<QuoteSnap> {
   const out: Record<string, unknown> = {}
   for (const k of NUM_FIELDS) if (typeof msg[k] === 'number' && Number.isFinite(msg[k])) out[k] = msg[k]
   for (const k of STR_FIELDS) if (typeof msg[k] === 'string') out[k] = msg[k]
+  if (typeof msg.exchangeTime === 'boolean') out.exchangeTime = msg.exchangeTime
   if (typeof msg.trading === 'boolean') out.trading = msg.trading
   if (typeof msg.suspect === 'boolean') out.suspect = msg.suspect
   if (typeof msg.halted === 'boolean') out.halted = msg.halted

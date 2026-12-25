@@ -212,11 +212,12 @@ type Quote struct {
 	Date      string  `json:"date"`   // YYYY-MM-DD
 	// Time 是快照时间（北京时间 YYYY-MM-DD HH:MM:SS）。腾讯取交易所快照时间；
 	// 通达信报价没有可用的快照时间（ServerTime 不是墙钟，见 docs/realtime-probe.md），取服务端收到的时间。
-	Time    string  `json:"time"`
-	Trading bool    `json:"trading"`
-	Source  string  `json:"source"`
-	Bids    []Level `json:"bids,omitempty"`
-	Asks    []Level `json:"asks,omitempty"`
+	Time         string  `json:"time"`
+	ExchangeTime bool    `json:"exchangeTime"` // 快照时间来自交易所。切回接收时间时增量帧要带 false。
+	Trading      bool    `json:"trading"`
+	Source       string  `json:"source"`
+	Bids         []Level `json:"bids,omitempty"`
+	Asks         []Level `json:"asks,omitempty"`
 	// RecvAt 是服务端收到这笔快照的时间（Unix 毫秒），前端据此显示“N 秒前”与延迟。
 	RecvAt int64 `json:"recvAt"`
 	// Feed：live 主源实时；backup 主源不可用、备源 3 秒；slow 主备都失败、10 秒重试；closed 非交易时段。

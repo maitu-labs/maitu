@@ -21,7 +21,7 @@ export type LiveQuote = {
   kind: string; code: string; name: string
   price: number; preClose: number; open: number; high: number; low: number
   change: number; changePct: number; volume: number; amount: number
-  date: string; time: string; trading: boolean; source: string
+  date: string; time: string; exchangeTime?: boolean; trading: boolean; source: string
   bids?: QuoteLevel[]; asks?: QuoteLevel[]
   /** V9b 行情引擎字段：服务端收到快照的 Unix 毫秒、供数状态（live/backup/slow/closed）、序号。旧链路没有。 */
   recvAt?: number; feed?: string; seq?: number
