@@ -12,10 +12,11 @@ import (
 
 // Asset 是一个持仓。Prices 为复权价格（股票、场内基金用后复权价，场外基金用累计净值），键为 YYYY-MM-DD。
 type Asset struct {
-	Key    string             `json:"key"` // kind:code
-	Label  string             `json:"label"`
-	Weight float64            `json:"weight"`
-	Prices map[string]float64 `json:"-"`
+	Key     string             `json:"key"` // kind:code
+	Label   string             `json:"label"`
+	Weight  float64            `json:"weight"`
+	Prices  map[string]float64 `json:"-"`
+	Blocked map[string]bool    `json:"-"` // 明确零成交量，价格仅供估值
 }
 
 // Input 是一次分析的输入。Calendar 为交易日历（升序，通常是沪深300 有数据的日子）。
@@ -132,7 +133,16 @@ func Analyze(in Input) Output {
 			cal = append(cal, d)
 		}
 	}
-	for len(cal) > 0 && in.Bench[cal[0]] == 0 {
+	// 前值只用于估值。建仓和整组再平衡必须等每个持仓都有当日价格。
+	canTrade := func(date string) bool {
+		for _, a := range assets {
+			if !(a.Prices[date] > 0) || a.Blocked[date] {
+				return false
+			}
+		}
+		return true
+	}
+	for len(cal) > 0 && (!(in.Bench[cal[0]] > 0) || !canTrade(cal[0])) {
 		cal = cal[1:]
 	}
 	if len(cal) < 2 {
@@ -145,8 +155,10 @@ func Analyze(in Input) Output {
 	// 前值填充到日历上：停牌日价格不变（收益为 0）
 	series := func(m map[string]float64) []float64 {
 		var keys []string
-		for d := range m {
-			keys = append(keys, d)
+		for d, p := range m {
+			if p > 0 {
+				keys = append(keys, d)
+			}
 		}
 		sort.Strings(keys)
 		s := make([]float64, n)
@@ -181,6 +193,7 @@ func Analyze(in Input) Output {
 	turnover := make([]float64, n)
 	contrib := make([]float64, len(assets))
 	costRate := out.CostBps / 10000
+	pending := false
 	for i := range cal {
 		val := 0.0
 		for k := range assets {
@@ -192,6 +205,10 @@ func Analyze(in Input) Output {
 		}
 		out.NAV[i] = val
 		if i > 0 && val > 0 && shouldRebalance(rebal, cal[i-1], cal[i], units, px, weights, i, val) {
+			pending = true
+		}
+		if pending && canTrade(cal[i]) {
+			pending = false
 			post, cost := rebalanceValue(val, units, px, weights, i, costRate)
 			for k := range assets {
 				if px[k][i] > 0 {
@@ -211,7 +228,7 @@ func Analyze(in Input) Output {
 		out.BenchNAV[i] = bench[i] / bench[0]
 	}
 	if in.DCA > 0 {
-		out.DCA = simulateDCA(cal, out.NAV, out.BenchNAV, in.DCA)
+		out.DCA = simulateDCA(cal, out.NAV, out.BenchNAV, in.DCA, canTrade)
 	}
 	out.Drawdown = drawdown(out.NAV)
 	out.Stats, out.Bench = stats(out.NAV, out.BenchNAV, turnover), stats(out.BenchNAV, nil, nil)
@@ -427,24 +444,29 @@ func quarterOf(d string) int {
 }
 
 // simulateDCA 每月首个交易日定投固定金额，对比组合与基准的期末市值与累计收益。
-func simulateDCA(cal []string, nav, bench []float64, monthly float64) *DCASummary {
-	var pfUnits, bmUnits float64
+func simulateDCA(cal []string, nav, bench []float64, monthly float64, canTrade func(string) bool) *DCASummary {
+	var pfUnits, bmUnits, pending float64
 	months := 0
 	lastYM := ""
 	for i, d := range cal {
 		ym := d[:7]
 		if ym != lastYM && nav[i] > 0 && bench[i] > 0 {
-			pfUnits += monthly / nav[i]
+			pending += monthly
 			bmUnits += monthly / bench[i]
 			months++
 			lastYM = ym
+		}
+		// 每月照常入金，停牌期间保留现金，复牌后按当天组合净值一次买入。
+		if pending > 0 && canTrade(d) && nav[i] > 0 {
+			pfUnits += pending / nav[i]
+			pending = 0
 		}
 	}
 	if months == 0 {
 		return nil
 	}
 	invested := float64(months) * monthly
-	finalVal := pfUnits * nav[len(nav)-1]
+	finalVal := pending + pfUnits*nav[len(nav)-1]
 	benchVal := bmUnits * bench[len(bench)-1]
 	return &DCASummary{
 		Monthly:    monthly,

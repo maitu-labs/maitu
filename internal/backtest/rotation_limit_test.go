@@ -80,3 +80,33 @@ func TestRotationBeijingRawLimit(t *testing.T) {
 		t.Error("北交所涨停应拦截买入")
 	}
 }
+
+func TestRotationFrozenTargetsIndependentOfOrder(t *testing.T) {
+	date := "2026-01-06"
+	asset := func(code string, value float64) rotationAsset {
+		return rotationAsset{code: code, shares: value / 9, last: 9, prevRaw: 10, bars: map[string]float64{date: 9}, points: map[string]CustomSeriesPoint{date: {Date: date, Close: 9, RawClose: 9, Mult: 1}}}
+	}
+	a, b, c := asset("510300", 40), asset("510500", 60), asset("510050", 0)
+	c.prevRaw = 9 // C 正常交易，A 和 B 同时跌停。
+	for _, assets := range [][]rotationAsset{{a, b, c}, {b, a, c}} {
+		cash, turn, blocked := executeRotation(assets, map[string]float64{a.code: .5, c.code: .5}, date, 1, 0, .001, &[]RotationTrade{})
+		if cash != 0 || turn != 0 || blocked != 1 || assets[2].shares != 0 {
+			t.Errorf("first %s: cash=%g turnover=%g blocked=%d bought=%g", assets[0].code, cash, turn, blocked, assets[2].shares)
+		}
+	}
+}
+
+func TestRotationChargesOnlyFills(t *testing.T) {
+	date := "2026-01-06"
+	assets := []rotationAsset{
+		{code: "A", shares: 6, last: 10, bars: map[string]float64{date: 10}},
+		{code: "B", shares: 4, last: 10},
+		{code: "C", last: 10, bars: map[string]float64{date: 10}},
+		{code: "D", last: 10, bars: map[string]float64{date: 10}},
+	}
+	cash, turn, blocked := executeRotation(assets, map[string]float64{"C": .75, "D": .25}, date, 1, 0, .01, &[]RotationTrade{})
+	bought := 60 * .99 / 1.01
+	if blocked != 0 || !same(cash, 0) || !same(turn, (60+bought)/100) || assets[0].shares != 0 || assets[1].shares != 4 || !same(assets[2].shares*10, bought*.75) || !same(assets[3].trade.cost, 60*.99*.25) {
+		t.Fatalf("cash=%v turn=%v assets=%+v", cash, turn, assets)
+	}
+}
