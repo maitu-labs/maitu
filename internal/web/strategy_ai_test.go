@@ -592,3 +592,20 @@ func TestDraftIndicatorPeriodsMatchEngine(t *testing.T) {
 		}
 	}
 }
+
+func TestModelDraftRequiresNumericThreshold(t *testing.T) {
+	for rule, valid := range map[string]bool{
+		`{"type":"rsi","op":"gt","param1":14,"value":null}`:             false,
+		`{"type":"drawdown","op":"lte","param1":60}`:                    false,
+		`{"type":"roe","op":"lt","value":"0"}`:                          false,
+		`{"type":"rsi","op":"gt","param1":14,"value":0}`:                true,
+		`{"type":"ma_cross","op":"cross_down","param1":20,"param2":60}`: true,
+		`{"type":"kdj","op":"cross_down","param1":9}`:                   true,
+		`{"type":"boll","op":"lt","param1":20}`:                         true,
+	} {
+		_, err := decodeModelDraft(`{"kind":"rule","buyRules":[{"type":"macd","op":"cross_up"}],"sellRules":[` + rule + `]}`)
+		if (err == nil) != valid {
+			t.Errorf("规则 %s, valid=%v, err=%v", rule, valid, err)
+		}
+	}
+}

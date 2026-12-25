@@ -130,3 +130,25 @@ func TestPreviewRejectsInvalidAssumptions(t *testing.T) {
 		t.Fatal("缺少仓位或回撤方向说明")
 	}
 }
+
+func TestPreviewRequiresNumericThreshold(t *testing.T) {
+	b := &previewBackend{}
+	tool := customBacktestTool(b)
+	for rule, valid := range map[string]bool{
+		`{"type":"rsi","op":"gt","param1":14,"value":null}`:     false,
+		`{"type":"thermo","op":"gt"}`:                           false,
+		`{"type":"kdj","op":"gt","param1":9}`:                   false,
+		`{"type":"roc","op":"cross_up","param1":3,"value":"0"}`: false,
+		`{"type":"rsi","op":"gt","param1":14,"value":0}`:        true,
+		`{"type":"kdj","op":"cross_up","param1":9}`:             true,
+		`{"type":"breakout","op":"lt","param1":5}`:              true,
+		`{"type":"macd","op":"cross_down"}`:                     true,
+		`{"type":"price_ma","op":"gt","param1":60,"unknown":1}`: false,
+	} {
+		b.spec = backtest.CustomSpec{}
+		_, err := tool.Execute(t.Context(), json.RawMessage(`{"target":{"kind":"index","code":"000300"},"from":"2020-01-01","buyRules":[`+rule+`],"stopLossPct":8}`))
+		if (err == nil) != valid || (b.spec.From != "") != valid {
+			t.Errorf("规则 %s, valid=%v, err=%v", rule, valid, err)
+		}
+	}
+}

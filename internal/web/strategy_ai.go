@@ -588,21 +588,21 @@ type draftModelRotation struct {
 
 // draftModelOut 是模型唯一允许输出的结构（严格解码，未知字段整份拒绝）。
 type draftModelOut struct {
-	Kind          string                `json:"kind"`
-	Target        *draftModelTarget     `json:"target,omitempty"`
-	BuyLogic      string                `json:"buyLogic,omitempty"`
-	BuyRules      []backtest.CustomRule `json:"buyRules,omitempty"`
-	SellLogic     string                `json:"sellLogic,omitempty"`
-	SellRules     []backtest.CustomRule `json:"sellRules,omitempty"`
-	PositionPct   float64               `json:"positionPct,omitempty"`
-	BuyStepPct    float64               `json:"buyStepPct,omitempty"`
-	SellStepPct   float64               `json:"sellStepPct,omitempty"`
-	CooldownDays  int                   `json:"cooldownDays,omitempty"`
-	AddDropPct    float64               `json:"addDropPct,omitempty"`
-	StopLossPct   float64               `json:"stopLossPct,omitempty"`
-	TakeProfitPct float64               `json:"takeProfitPct,omitempty"`
-	TrailingPct   float64               `json:"trailingPct,omitempty"`
-	Rotation      *draftModelRotation   `json:"rotation,omitempty"`
+	Kind          string              `json:"kind"`
+	Target        *draftModelTarget   `json:"target,omitempty"`
+	BuyLogic      string              `json:"buyLogic,omitempty"`
+	BuyRules      tools.AIRules       `json:"buyRules,omitempty"`
+	SellLogic     string              `json:"sellLogic,omitempty"`
+	SellRules     tools.AIRules       `json:"sellRules,omitempty"`
+	PositionPct   float64             `json:"positionPct,omitempty"`
+	BuyStepPct    float64             `json:"buyStepPct,omitempty"`
+	SellStepPct   float64             `json:"sellStepPct,omitempty"`
+	CooldownDays  int                 `json:"cooldownDays,omitempty"`
+	AddDropPct    float64             `json:"addDropPct,omitempty"`
+	StopLossPct   float64             `json:"stopLossPct,omitempty"`
+	TakeProfitPct float64             `json:"takeProfitPct,omitempty"`
+	TrailingPct   float64             `json:"trailingPct,omitempty"`
+	Rotation      *draftModelRotation `json:"rotation,omitempty"`
 	// Unsupported：转不成规则时的原因（no_strategy | multi_target），有值时其余策略字段必须为空。
 	Unsupported string `json:"unsupported,omitempty"`
 	Note        string `json:"note,omitempty"`
@@ -666,6 +666,10 @@ func decodeModelDraft(content string) (draftModelOut, error) {
 	dec.DisallowUnknownFields()
 	var out draftModelOut
 	if err := dec.Decode(&out); err != nil {
+		var argErr *tools.ArgError
+		if errors.As(err, &argErr) {
+			return draftModelOut{}, errors.New(argErr.Msg)
+		}
 		if strings.Contains(err.Error(), "unknown field") {
 			name := strings.Trim(strings.TrimPrefix(err.Error(), "json: unknown field "), `"`)
 			return draftModelOut{}, errors.New("含未知字段 " + draftSafe(name, 30))
@@ -908,8 +912,8 @@ func draftCacheKey(text string, base *draftBase, model string) (subject, hash st
 		b, _ := json.Marshal(draftBaseForModel(base))
 		baseJSON = string(b)
 	}
-	// v4：回撤方向与指标周期的提示词已变，避免复用旧模型输出。
-	h := sha256.Sum256([]byte("v4|" + model + "|" + baseJSON))
+	// v5：旧响应可能已把缺失阈值或 null 编码成 0，不能再复用。
+	h := sha256.Sum256([]byte("v5|" + model + "|" + baseJSON))
 	return subject, hex.EncodeToString(h[:12])
 }
 

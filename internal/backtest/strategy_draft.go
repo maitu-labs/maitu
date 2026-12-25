@@ -116,6 +116,11 @@ var draftMetricType = map[string]string{"温度": "thermo", "大盘温度": "the
 var draftValueRules = map[string]bool{"rsi": true, "roc": true, "bias": true, "kdj": true, "drawdown": true, "vol_ratio": true, "atr_pct": true,
 	"thermo": true, "valuation": true, "pe": true, "pb": true, "roe": true, "div_yield": true, "profit_yoy": true, "debt_ratio": true}
 
+// NeedsThreshold 区分比较数值的规则和比较两条线的规则。KDJ 交叉比较 K、D，不用 J 值。
+func (r CustomRule) NeedsThreshold() bool {
+	return draftValueRules[r.Type] && !(r.Type == "kdj" && (r.Op == "cross_up" || r.Op == "cross_down"))
+}
+
 // DraftPeriodRules 是 Param1 表示周期的规则类型（ma_cross 另有 Param2）。
 var DraftPeriodRules = map[string]bool{"ma_cross": true, "price_ma": true, "rsi": true, "boll": true, "roc": true, "bias": true, "kdj": true,
 	"drawdown": true, "breakout": true, "vol_ratio": true, "atr_pct": true}
@@ -730,8 +735,11 @@ func draftMinPeriod(typ string) int {
 
 // DraftRuleGuide 供模型生成规则和只读试算共用。回撤幅度的方向和成交说明共用映射。
 func DraftRuleGuide() string {
-	var periods, ops []string
+	var periods, ops, thresholds []string
 	for _, typ := range DraftRuleTypes {
+		if (CustomRule{Type: typ}).NeedsThreshold() {
+			thresholds = append(thresholds, typ)
+		}
 		if lo := draftMinPeriod(typ); lo > 0 {
 			periods = append(periods, fmt.Sprintf("%s ≥ %d", typ, lo))
 		}
@@ -739,7 +747,7 @@ func DraftRuleGuide() string {
 	for _, op := range DraftRuleOps {
 		ops = append(ops, op+" 表示回撤 "+ruleOpText(CustomRule{Type: "drawdown", Op: op}))
 	}
-	return fmt.Sprintf("周期上限 %d。param1 必填的规则及最小值为 %s。ma_cross 还需 param2 ≥ 2。其余周期省略或填 0。drawdown 的 value 填正数百分比（如 12.5），op 比较带符号跌幅，%s。", DraftMaxPeriod, strings.Join(periods, "、"), strings.Join(ops, "、"))
+	return fmt.Sprintf("周期上限 %d。param1 必填的规则及最小值为 %s。ma_cross 还需 param2 ≥ 2。其余周期省略或填 0。%s 必须写数字 value（允许 0，不能填 null），kdj 的 cross_up、cross_down 除外。drawdown 的 value 填正数百分比（如 12.5），op 比较带符号跌幅，%s。", DraftMaxPeriod, strings.Join(periods, "、"), strings.Join(thresholds, "、"), strings.Join(ops, "、"))
 }
 
 // ValidateDraftRules 只校验新草稿及试算输入，不改变已保存策略的兼容行为。

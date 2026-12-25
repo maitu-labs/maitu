@@ -378,6 +378,33 @@ func NewReadOnlyRegistry(b Backend) *Registry {
 	)
 }
 
+// AIRules 只用于模型输出与工具入参。保留原 CustomRule 的存储格式和历史解码行为。
+type AIRules []backtest.CustomRule
+
+func (rules *AIRules) UnmarshalJSON(data []byte) error {
+	// 外层指针遮蔽内嵌的 float64，区分缺失或 null 与真正的 0。
+	var input []struct {
+		backtest.CustomRule
+		Value *float64 `json:"value"`
+	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&input); err != nil {
+		return err
+	}
+	out := make(AIRules, len(input))
+	for i, r := range input {
+		if r.Value != nil {
+			r.CustomRule.Value = *r.Value
+		} else if r.NeedsThreshold() {
+			return &ArgError{Msg: fmt.Sprintf("第 %d 条 %s 规则须提供数字 value，允许 0", i+1, r.Type)}
+		}
+		out[i] = r.CustomRule
+	}
+	*rules = out
+	return nil
+}
+
 func customBacktestTool(b Backend) Tool {
 	types, _ := json.Marshal(backtest.DraftRuleTypes)
 	ops, _ := json.Marshal(backtest.DraftRuleOps)
@@ -403,9 +430,9 @@ func customBacktestTool(b Backend) Tool {
 				To            string                `json:"to"`
 				Split         string                `json:"split"`
 				BuyLogic      string                `json:"buyLogic"`
-				BuyRules      []backtest.CustomRule `json:"buyRules"`
+				BuyRules      AIRules               `json:"buyRules"`
 				SellLogic     string                `json:"sellLogic"`
-				SellRules     []backtest.CustomRule `json:"sellRules"`
+				SellRules     AIRules               `json:"sellRules"`
 				PositionPct   json.RawMessage       `json:"positionPct"`
 				StopLossPct   float64               `json:"stopLossPct"`
 				TakeProfitPct float64               `json:"takeProfitPct"`
