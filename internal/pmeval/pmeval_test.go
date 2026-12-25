@@ -343,3 +343,78 @@ func TestMakerSharedDepthAndRelease(t *testing.T) {
 		t.Fatalf("shared depth and released budget: %+v", r)
 	}
 }
+
+func TestReplayUsesKnownBookBeforeFuture(t *testing.T) {
+	base := int64(1_700_000_000_000)
+	cfg := DefaultConfig()
+	cfg.MaxAssetUSD, cfg.DelayMs = 20, 0
+	a := Signal{ID: 1, T: base, Cond: "a", Token0: "a", Series: "btc-up-or-down-5m", EndT: base/1000 + 60, P: .7, Ask: .55, Edge: .15}
+	b := a
+	b.ID, b.T, b.Cond, b.Token0, b.EndT = 2, base+10_000, "b", "b", base/1000+45
+	book := func(at int64, ask float64) ds.Book {
+		return ds.Book{Time: time.UnixMilli(at), Bids: []ds.BookLevel{{Price: .5, Size: 100}}, Asks: []ds.BookLevel{{Price: ask, Size: 100}}}
+	}
+	var known, future bool
+	feed := &Feed{
+		LastSpotT: func(_ string, at int64) (int64, bool, error) { return at, true, nil },
+		PrevBook: func(token string, at int64) (ds.Book, bool, error) {
+			return book(at-1000, .55), token == "b" || known, nil
+		},
+		NextBook: func(token string, _, _ int64) (ds.Book, bool, error) {
+			return book(base+30000, .58), token == "a" && future, nil
+		},
+		BooksInRange: func(token string, from, _ int64) ([]ds.Book, error) {
+			if token == "b" {
+				return []ds.Book{book(from+1, .49)}, nil
+			}
+			if future && from <= base+30000 {
+				return []ds.Book{book(base+30000, .58)}, nil
+			}
+			return nil, nil
+		},
+	}
+	for _, mode := range []string{"maker", "taker"} {
+		cfg.ExecMode = mode
+		for _, tc := range []struct{ known, future bool }{{true, false}, {true, true}, {false, true}} {
+			known, future = tc.known, tc.future
+			r := requireEvaluation(t, []Signal{a, b}, cfg, feed).Replay
+			if len(r.Trades) != 2 || (r.Trades[0].SkipReason == "risk_cap") != known || (r.Trades[1].SkipReason == "risk_cap") == known || (mode == "taker" && known && r.Trades[1].FillAvg != .55) {
+				t.Errorf("%s known=%t future=%t: %+v", mode, known, future, r.Trades)
+			}
+		}
+	}
+}
+
+func TestReplayUnresolvedReservesBudget(t *testing.T) {
+	base := int64(1_700_000_000_000)
+	cfg := DefaultConfig()
+	cfg.ExecMode, cfg.MaxAssetUSD, cfg.DelayMs = "maker", 20, 0
+	a := Signal{ID: 1, T: base, Cond: "a", Token0: "a", Series: "btc-up-or-down-5m", EndT: base/1000 + 60, P: .7, Ask: .55, Edge: .15}
+	b, c := a, a
+	b.ID, b.T, b.Cond, b.Token0, b.EndT = 2, base+10_000, "b", "b", base/1000+30
+	c.ID, c.T, c.Cond, c.Token0, c.EndT = 3, base+60_000, "c", "c", base/1000+90
+	fillA := false
+	feed := &Feed{
+		PrevBook: func(_ string, at int64) (ds.Book, bool, error) {
+			return ds.Book{Time: time.UnixMilli(at), Bids: []ds.BookLevel{{Price: .5, Size: 40}}, Asks: []ds.BookLevel{{Price: .55, Size: 40}}}, true, nil
+		},
+		BooksInRange: func(token string, from, _ int64) ([]ds.Book, error) {
+			if token == "a" && !fillA {
+				return nil, nil
+			}
+			return []ds.Book{{Time: time.UnixMilli(from + 1), Asks: []ds.BookLevel{{Price: .49, Size: 40}}}}, nil
+		},
+	}
+	for _, winner := range []int{0, -1} {
+		a.Winner = winner
+		r := requireEvaluation(t, []Signal{a, b, c}, cfg, feed).Replay
+		if len(r.Trades) != 3 || r.Trades[2].SkipReason != "no_fill" || r.Trades[1].SkipReason != "risk_cap" || r.Trades[0].Status != "filled" {
+			t.Errorf("winner=%d: %+v", winner, r.Trades)
+		}
+	}
+	fillA = true
+	r := requireEvaluation(t, []Signal{a, b}, cfg, feed).Replay
+	if len(r.Trades) != 2 || r.Pending != 1 || r.PendingCost != 20 || r.Trades[1].Status != "pending" || r.Trades[1].Gross != 20 || r.Trades[0].SkipReason != "risk_cap" || r.Wins+r.Losses != 0 || r.NetPnL != 0 || r.FinalEquity != cfg.InitialCash || len(r.ByDay) != 0 {
+		t.Errorf("unsettled fill: %+v", r)
+	}
+}

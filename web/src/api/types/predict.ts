@@ -66,7 +66,7 @@ export type PMEvalReport = {
   byEdge: PMBucketStat[]; byAsk: PMBucketStat[]
   calibration: PMCalibBin[]
   replay: {
-    executed: number; wins: number; losses: number; winRate: number
+    pending: number; pendingCost: number; executed: number; wins: number; losses: number; winRate: number
     skippedStale: number; skippedNoBook: number; skippedRisk: number; skippedNoFill: number
     initialCash: number; finalEquity: number; netPnl: number; totalGross: number; totalFees: number
     roiOnVolume: number; maxDD: number; avgSlippage: number; clusters: number; clusterWinRate: number; clusterSharpe: number

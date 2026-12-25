@@ -153,7 +153,7 @@ func (m *PMArbMonitor) Scan(ctx context.Context, targetShares float64, discover 
 	pos := 0
 	for _, e := range events {
 		if e.NegRisk && len(e.Markets) >= 2 {
-			if opp, ok := pmarb.ScanNegRisk(e, bookMap, targetShares); ok {
+			if opp, ok := pmarb.ScanNegRisk(e, bookMap, targetShares, now); ok {
 				opps = append(opps, opp)
 				if opp.NetProfit > 0 {
 					pos++

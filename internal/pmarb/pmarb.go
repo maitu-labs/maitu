@@ -8,6 +8,8 @@ package pmarb
 import (
 	"math"
 	"sort"
+	"strings"
+	"time"
 
 	ds "market-thermometer/internal/datasource"
 	"market-thermometer/internal/pmsim"
@@ -96,8 +98,8 @@ func ScanBinary(ev ds.PMEvent, m ds.PMMarket, book ds.Book, targetShares float64
 }
 
 // ScanNegRisk 检测互斥多结果事件（negRisk=true）的“买全 Yes”套利：每个未关闭子市场均须有有效卖盘。
-func ScanNegRisk(ev ds.PMEvent, books map[string]ds.Book, targetShares float64) (Opportunity, bool) {
-	if !ev.NegRisk || ev.Closed || len(ev.Markets) < 2 {
+func ScanNegRisk(ev ds.PMEvent, books map[string]ds.Book, targetShares float64, now time.Time) (Opportunity, bool) {
+	if !ev.NegRisk || ev.Closed || len(ev.Markets) < 2 || (!ev.End.IsZero() && !now.Before(ev.End)) {
 		return Opportunity{}, false
 	}
 	if targetShares <= 0 {
@@ -106,19 +108,30 @@ func ScanNegRisk(ev ds.PMEvent, books map[string]ds.Book, targetShares float64) 
 	minSize := 5.0
 	capShares := targetShares
 	var active []ds.PMMarket
+	seen := map[string]bool{}
 	for _, m := range ev.Markets {
+		// 采集器取第一个代币的盘口。只接受可核实的 Yes/No 顺序，并要求所有代币各自唯一。
+		if len(m.Outcomes) != 2 || m.Outcomes[0] != "Yes" || m.Outcomes[1] != "No" || len(m.Tokens) != 2 {
+			return Opportunity{}, false
+		}
+		for _, token := range m.Tokens {
+			if token == "" || strings.TrimSpace(token) != token || seen[token] {
+				return Opportunity{}, false
+			}
+			seen[token] = true
+		}
 		if m.Closed {
 			// 只有确定 No 胜出的二元子市场才能从买全组合中去掉。
-			if m.Winner != 1 || len(m.Outcomes) != 2 || m.Outcomes[0] != "Yes" || m.Outcomes[1] != "No" {
+			if m.Winner != 1 {
 				return Opportunity{}, false
 			}
 			continue
 		}
-		if len(m.Tokens) == 0 {
+		if !m.End.IsZero() && !now.Before(m.End) {
 			return Opportunity{}, false
 		}
 		b, ok := books[m.Tokens[0]]
-		if !ok || len(b.Asks) == 0 {
+		if !ok || len(b.Asks) == 0 || b.Token != m.Tokens[0] {
 			return Opportunity{}, false // 缺任一腿卖一不能误报套利
 		}
 		minSize = max(minSize, m.MinSize)

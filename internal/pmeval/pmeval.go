@@ -5,7 +5,7 @@
 //   - 默认按“每个市场第一条信号”去重统计，避免 30 秒冷却内重复信号放大样本量；
 //   - 按时间聚类（默认 15 分钟桶）衡量有效独立样本数，消除 BTC/ETH 与多周期高度相关；
 //   - 区分起始价来源（exact / spot / bar）与剩余时间分桶（τ）；
-//   - 回放时按“信号时刻 + 延迟”之后的下一张盘口快照吃单（IOC），并用 pm_spot 作心跳，心跳超时则拒单。
+//   - 按信号加延迟时已知的盘口定价，缺失时等下一张快照，并用 pm_spot 作心跳，心跳超时则拒单。
 package pmeval
 
 import (
@@ -159,9 +159,9 @@ type ReplayTrade struct {
 	Fee        float64 `json:"fee"`
 	PnL        float64 `json:"pnl"`
 	Won        bool    `json:"won"`
-	Status     string  `json:"status"`     // filled | skipped
-	SkipReason string  `json:"skipReason"` // stale | no_book | risk_cap | min_size | no_fill | unresolved | expired
-	BookSource string  `json:"bookSource"` // next | carried
+	Status     string  `json:"status"`     // filled（已结算） | pending（成交未决） | skipped
+	SkipReason string  `json:"skipReason"` // stale | no_book | risk_cap | min_size | no_fill | expired
+	BookSource string  `json:"bookSource"` // next | carried | maker
 }
 
 type ReplayBucket struct {
@@ -172,6 +172,8 @@ type ReplayBucket struct {
 
 // ReplaySummary 是历史盘口回放汇总。
 type ReplaySummary struct {
+	Pending        int            `json:"pending"` // 成交未决，以下业绩统计只计已结算成交
+	PendingCost    float64        `json:"pendingCost"`
 	Executed       int            `json:"executed"`
 	Wins           int            `json:"wins"`
 	Losses         int            `json:"losses"`
@@ -524,11 +526,6 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 			ID: s.ID, T: s.T, Slug: s.Slug, Series: s.Series, Outcome: s.Outcome,
 			KSrc: s.KSrc, Tau: s.Tau, P: round4(s.P), SignalAsk: round4(s.Ask), Status: "skipped",
 		}
-		if s.Winner < 0 {
-			tr.SkipReason = "unresolved"
-			allTrades = append(allTrades, tr)
-			continue
-		}
 		endMs := s.EndT * 1000
 		if endMs <= 0 {
 			endMs = execMs + 60_000
@@ -552,26 +549,26 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 				continue
 			}
 		}
-		// 查盘口：优先取执行时刻之后的下一张快照，若期间无变化（且心跳存活）则沿用执行时刻前的最近快照
+		// 先使用执行时已知的盘口。没有历史快照时才等待新盘口，按实际定价时刻占款。
 		var book ds.Book
 		var ok bool
 		var err error
-		if s.Token0 != "" && feed.NextBook != nil {
-			book, ok, err = feed.NextBook(s.Token0, execMs, endMs-1)
-			if err != nil {
-				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的下一张盘口: %w", s.ID, err)
-			}
-			if ok {
-				tr.BookSource = "next"
-			}
-		}
-		if !ok && s.Token0 != "" && feed.PrevBook != nil {
+		if s.Token0 != "" && feed.PrevBook != nil {
 			book, ok, err = feed.PrevBook(s.Token0, execMs)
 			if err != nil {
 				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的上一张盘口: %w", s.ID, err)
 			}
 			if ok {
 				tr.BookSource = "carried"
+			}
+		}
+		if !ok && s.Token0 != "" && feed.NextBook != nil {
+			book, ok, err = feed.NextBook(s.Token0, execMs, endMs-1)
+			if err != nil {
+				return ReplaySummary{}, fmt.Errorf("读取信号 %d 的下一张盘口: %w", s.ID, err)
+			}
+			if ok {
+				tr.BookSource = "next"
 			}
 		}
 		if !ok {
@@ -587,21 +584,40 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 			allTrades = append(allTrades, tr)
 			continue
 		}
-		at := execMs
-		if cfg.ExecMode == "maker" {
-			at = max(at, book.Time.UnixMilli())
+		at := max(execMs, book.Time.UnixMilli())
+		if at >= endMs {
+			res.SkippedNoFill++
+			tr.SkipReason = "expired"
+			allTrades = append(allTrades, tr)
+			continue
 		}
 		priced = append(priced, pricedOrder{signal: s, asset: assetOf(s.Series, s.Slug), index: len(allTrades), at: at, endMs: endMs, book: ob})
 		allTrades = append(allTrades, tr)
 	}
 	sort.SliceStable(priced, func(i, j int) bool { return priced[i].at < priced[j].at })
 
+	reservedByAsset := map[string]float64{} // 未成交挂单和成交未决的成本
 	recordFill := func(order pricedOrder, fill pmsim.Fill) {
 		s, tr := order.signal, &allTrades[order.index]
 		asset, endMs := order.asset, order.endMs
 		cost := fill.Gross + fill.Fee
 		cash -= cost
 		openCost += cost
+		avg := fill.Avg()
+		slip := avg - s.Ask
+		tr.FillAvg = round4(avg)
+		tr.Slippage = round4(slip)
+		tr.Shares = round2(fill.Shares)
+		tr.Gross = round2(fill.Gross)
+		tr.Fee = round4(fill.Fee)
+		if s.Winner < 0 {
+			// 不虚构结算时点或输赢，按成本保留权益并继续占用额度。
+			tr.Status = "pending"
+			res.Pending++
+			res.PendingCost += cost
+			reservedByAsset[asset] += cost
+			return
+		}
 		won := s.Winner == s.Outcome
 		payout := 0.0
 		if won {
@@ -614,8 +630,6 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 		res.Executed++
 		res.TotalGross += fill.Gross
 		res.TotalFees += fill.Fee
-		avg := fill.Avg()
-		slip := avg - s.Ask
 		slipSum += slip
 		clusterPnL[s.T/clusterSpan] += pnl
 		addReplayPnL(edgePnL, edgeBucket(s.Edge), pnl)
@@ -623,11 +637,6 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 		addReplayPnL(dayPnL, time.UnixMilli(s.T).UTC().Format(time.DateOnly), pnl)
 		open = append(open, openPos{asset: asset, cost: cost, endMs: endMs, pnl: pnl})
 		tr.Status = "filled"
-		tr.FillAvg = round4(avg)
-		tr.Slippage = round4(slip)
-		tr.Shares = round2(fill.Shares)
-		tr.Gross = round2(fill.Gross)
-		tr.Fee = round4(fill.Fee)
 		tr.PnL = round2(pnl)
 		tr.Won = won
 	}
@@ -641,7 +650,6 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 	}
 	var pending []makerEvent
 	var frozen float64
-	byAsset := map[string]float64{}
 	advance := func(now int64) {
 		sort.SliceStable(pending, func(i, j int) bool { return pending[i].at < pending[j].at })
 		// 同一快照同一方向的可见深度只能用一次。按挂单先后估算，真实队列未知。
@@ -656,7 +664,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 			pending = pending[1:]
 			settleUntil(e.at)
 			frozen -= e.budget
-			byAsset[e.order.asset] -= e.budget
+			reservedByAsset[e.order.asset] -= e.budget
 			s := e.order.signal
 			key := quote{s.Token0, s.Outcome, e.at}
 			if _, ok := remaining[key]; !ok {
@@ -686,7 +694,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 		s, ob, asset := order.signal, order.book, order.asset
 		tr := &allTrades[order.index]
 		overCap := func(cost float64) bool {
-			if cfg.MaxAssetUSD > 0 && assetOpenCost(asset)+byAsset[asset]+cost > cfg.MaxAssetUSD+1e-9 {
+			if cfg.MaxAssetUSD > 0 && assetOpenCost(asset)+reservedByAsset[asset]+cost > cfg.MaxAssetUSD+1e-9 {
 				res.SkippedRisk++
 				tr.SkipReason = "risk_cap"
 				return true
@@ -759,7 +767,7 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 				}
 			}
 			frozen += budget
-			byAsset[asset] += budget
+			reservedByAsset[asset] += budget
 			pending = append(pending, e)
 			tr.BookSource = "maker"
 			continue
@@ -786,8 +794,9 @@ func runReplay(list []Signal, cfg Config, feed *Feed) (ReplaySummary, error) {
 	}
 	advance(1 << 62)
 
-	res.FinalEquity = round2(cash)
-	res.NetPnL = round2(cash - cfg.InitialCash)
+	res.FinalEquity = round2(cash + res.PendingCost)
+	res.NetPnL = round2(cash + res.PendingCost - cfg.InitialCash)
+	res.PendingCost = round2(res.PendingCost)
 	res.TotalGross = round2(res.TotalGross)
 	res.TotalFees = round2(res.TotalFees)
 	res.MaxDD = round4(res.MaxDD)

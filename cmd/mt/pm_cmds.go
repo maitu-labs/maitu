@@ -161,7 +161,10 @@ func cmdPMEval(args []string) error {
 	}
 	r := rep.Replay
 	fmt.Printf("--- 盘口回放（%s，延迟 %dms，%s $%.0f）---\n", cfg.ExecMode, cfg.DelayMs, cfg.Sizing, cfg.OrderUSD)
-	fmt.Printf("  成交 %d 笔（胜 %d / 负 %d，胜率 %.1f%%），跳过：心跳超时 %d / 无盘口 %d / 风控 %d / 无法成交 %d\n",
+	if r.Pending > 0 {
+		fmt.Printf("  待结算 %d 笔，成本 $%.2f 计入权益，业绩只统计已结算成交\n", r.Pending, r.PendingCost)
+	}
+	fmt.Printf("  已结算成交 %d 笔（胜 %d / 负 %d，胜率 %.1f%%），跳过：心跳超时 %d / 无盘口 %d / 风控 %d / 无法成交 %d\n",
 		r.Executed, r.Wins, r.Losses, r.WinRate*100, r.SkippedStale, r.SkippedNoBook, r.SkippedRisk, r.SkippedNoFill)
 	fmt.Printf("  净盈亏 %+.2f（期末权益 $%.2f），成交额 $%.2f，手续费 $%.2f，ROI %+.2f%%，最大回撤 %.2f%%，均滑点 %+.2f¢，聚类夏普 %.2f\n",
 		r.NetPnL, r.FinalEquity, r.TotalGross, r.TotalFees, r.ROIOnVolume*100, r.MaxDD*100, r.AvgSlippage*100, r.ClusterSharpe)
