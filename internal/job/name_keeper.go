@@ -107,7 +107,7 @@ func (k *NameKeeper) Pending() int {
 }
 
 func nameFillable(code string) bool {
-	return ds.KindOf(code) != "" || ds.IsBeijingShare(code)
+	return ds.TradingKind(code) != ""
 }
 
 // RunFill 只处理补名请求（不做启动拉取与盘前刷新，用于关闭定时任务的 mt serve -schedule=false）。

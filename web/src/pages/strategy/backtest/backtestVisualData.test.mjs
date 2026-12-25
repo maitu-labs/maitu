@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { drawdownSeries, monthlyReturns, relativeEquity, rollingReturns, tradeDistribution } from './backtestVisualData.ts'
+import { customMark, drawdownSeries, monthlyReturns, relativeEquity, rollingReturns, tradeDistribution } from './backtestVisualData.ts'
 
 const approx = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`)
 
@@ -40,4 +40,13 @@ test('trade distribution excludes open positions and assigns exact bucket edges'
   const result = tradeDistribution([{ holdDays: 7, ret: -.20 }, { holdDays: 3, ret: 0 }, { holdDays: 14, ret: .20 }, { holdDays: 4, ret: .06, open: true }])
   assert.deepEqual(result.points, [[7, -20], [3, 0], [14, 20]])
   assert.deepEqual(result.buckets.map((b) => b.count), [0, 1, 0, 0, 1, 0, 0, 1])
+})
+
+test('撤单显示中性圆点并保留原因，与卖出分开', () => {
+  const m = { date: '2026-11-30', price: 4.3, side: 'cancel', reason: '买入条件已失效' }
+  const point = customMark(m, 'red', 'green', 'gray')
+  assert.equal(point.symbol, 'circle')
+  assert.equal(point.itemStyle.color, 'gray')
+  assert.equal(point.name, '2026-11-30 撤单 · 买入条件已失效')
+  assert.match(customMark({ ...m, side: 'sell' }, 'red', 'green', 'gray').name, / 卖 · /)
 })

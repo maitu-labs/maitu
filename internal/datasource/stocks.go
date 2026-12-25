@@ -117,6 +117,14 @@ func KindOf(code string) string {
 	return ""
 }
 
+// TradingKind 供回测和模拟盘识别交易标的，也接受本地存有日线的北交所股票。
+func TradingKind(code string) string {
+	if IsBeijingShare(code) {
+		return KindStock
+	}
+	return KindOf(code)
+}
+
 // IsExchangeFund 判断是否为沪深场内基金代码（深市 15/16/18 开头，沪市 50/51/52/53/55/56/58 开头）。
 func IsExchangeFund(code string) bool {
 	if len(code) != 6 {
