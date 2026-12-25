@@ -1,12 +1,82 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { loginState } from '../ux-review/perf.mjs'
 import { checkAI, usSymbols } from './browser.mjs'
 import { compare, items, pages, render, summarize } from './report.mjs'
+import { checkCopy, prepareReports, reviewTarget } from './review.mjs'
+
+test('测速只接受专用回环地址和本次命令的副本确认', () => {
+  const confirm = ['--confirm-copy']
+  const local = 'http://127.0.0.1'
+  const env = { MT_PERF_REVIEW_URL: local }
+  assert.deepEqual(reviewTarget(confirm, env), { base: local, mode: 'normal' })
+  assert.deepEqual(reviewTarget(['--restart', ...confirm], { MT_PERF_REVIEW_URL: 'https://[::1]/' }),
+    { base: 'https://[::1]', mode: 'restart' })
+  assert.throws(() => reviewTarget([], env))
+  assert.throws(() => reviewTarget(['--restart'], env))
+  assert.throws(() => reviewTarget(confirm, { MT_BASE_URL: local }))
+  assert.throws(() => reviewTarget([...confirm, '--other'], env))
+  for (const url of ['https://example.invalid', 'http://0.0.0.0', 'http://[::]', 'http://127.0.0.1.invalid',
+    'http://127.0.0.1@example.invalid', 'http://user@127.0.0.1', 'ftp://127.0.0.1', local + '/other', local + '?q', local + '#x']) {
+    assert.throws(() => reviewTarget(confirm, { MT_PERF_REVIEW_URL: url }))
+  }
+})
+
+test('副本标记必须获准且对照 Host 必须被拒绝，禁止重定向', async () => {
+  const probe = (marker, control) => checkCopy({
+    async get(path, options) {
+      assert.equal(path, '/healthz')
+      assert.equal(options.maxRedirects, 0)
+      const status = options.headers.Host === 'mt-perf-copy' ? marker : control
+      return { status: () => status, json: async () => ({ ok: true }) }
+    },
+  })
+  await probe(200, 403)
+  await assert.rejects(probe(403, 403))
+  await assert.rejects(probe(200, 200))
+  await assert.rejects(probe(307, 403))
+})
+
+test('共用登录函数对 307 不跟随、不返回会话，正常登录仍只发一次', async () => {
+  for (const status of [307, 200]) {
+    let calls = 0, closed = false
+    const ctx = {
+      request: {
+        async post(path, options) {
+          calls++
+          assert.equal(path, '/api/auth/login')
+          assert.equal(options.maxRedirects, 0)
+          return { ok: () => status === 200, status: () => status }
+        },
+      },
+      storageState: async () => ({ cookies: [] }),
+      close: async () => { closed = true },
+    }
+    const login = loginState({ newContext: async () => ctx }, {}, '', { MT_PASSWORD: '' })
+    if (status === 307) await assert.rejects(login, /HTTP 307/)
+    else assert.deepEqual(await login, { cookies: [] })
+    assert.equal(calls, 1)
+    assert.ok(closed)
+  }
+})
+
+test('已有任一报告时提前拒绝，检查后出现的文件也不会覆盖', t => {
+  for (const name of ['perf.md', 'perf.json']) {
+    const dir = mkdtempSync(join(tmpdir(), 'mt-perf-output-'))
+    t.after(() => rmSync(dir, { recursive: true }))
+    const write = prepareReports(dir)
+    const old = join(dir, name)
+    writeFileSync(old, 'old')
+    assert.throws(() => prepareReports(dir))
+    assert.throws(() => write({}, 'new'))
+    assert.equal(readFileSync(old, 'utf8'), 'old')
+  }
+})
 
 test('三次取中位数和最慢值，失败时不剔除慢样本', () => {
   const samples = [{ ms: 220, requests: 2, bytes: 30 }, { ms: 10, requests: 3, bytes: 15 }, { ms: 100, requests: 1, bytes: 20 }]
