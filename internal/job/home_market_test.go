@@ -498,7 +498,7 @@ func TestHomeMarketCapBasesRefreshDuringSession(t *testing.T) {
 		h.CapsUpdated()
 		step(3)
 	}
-	land("2026-12-23", all...) // 当天的估值收盘后入库，不用来换算当天
+	land("2026-12-23", all...) // 当天只有估值、缺少同日收盘，不用来换算当天
 	h.CapsUpdated()
 	step(3)
 	if want := []int{20261221, 20261221, 20261222, 20261222, 20261222}; !slices.Equal(modes, want) {
@@ -541,5 +541,58 @@ func TestHomeMarketLimitsUseQuoteDay(t *testing.T) {
 		if s := h.Status().Snapshot; s == nil || s.QuoteDay != c.day || s.Breadth.LimitDown != c.down {
 			t.Errorf("%s：%+v，应为 %s、跌停 %d", c.at.Format(time.DateTime), s, c.day, c.down)
 		}
+	}
+}
+
+func TestHomeMarketRefreshesCompleteCaps(t *testing.T) {
+	ctx := t.Context()
+	_, st, _ := newValuationRunner(t)
+	now := time.Date(2024, 11, 1, 17, 0, 0, 0, ds.Shanghai)
+	h := NewHomeMarket(st)
+	h.now = func() time.Time { return now }
+	if err := st.SaveNames(ctx, map[string]string{"600519": "测试"}, now); err != nil {
+		t.Fatal(err)
+	}
+	mv := 1200.0
+	land := func() {
+		if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {{Date: "2024-11-01", TotalMV: &mv}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	land()
+	h.snap = &HomeMarketSnapshot{Day: "2024-11-01", AsOf: now}
+	h.summarize(ctx, h.snap, []tdx.ListQuote{{Code: "600519", Price: 12, PreClose: 10, Amount: 1}})
+	first := h.snap.Version()
+	mv = 2400
+	land()
+	h.CapsUpdated()
+	h.fillBases(ctx)
+	if h.snap.Version() == first || h.snap.Stocks["600519"].TotalMV != 2400 {
+		t.Fatalf("同日更正应刷新完整快照 %v %+v", h.snap.Version(), h.snap.Stocks)
+	}
+}
+
+func TestHomeMarketShareWriteRefreshesCaps(t *testing.T) {
+	ctx := t.Context()
+	_, st, _ := newValuationRunner(t)
+	now := time.Date(2024, 11, 1, 14, 0, 0, 0, ds.Shanghai)
+	h := NewHomeMarket(st)
+	h.now = func() time.Time { return now }
+	mv := 1000.0
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {{Date: "2024-10-31", TotalMV: &mv}}}); err != nil {
+		t.Fatal(err)
+	}
+	h.snap = &HomeMarketSnapshot{Day: "2024-11-01", AsOf: now}
+	h.summarize(ctx, h.snap, []tdx.ListQuote{{Code: "600519", Price: 5, PreClose: 5, Amount: 1}})
+	first := h.snap.Version()
+	if got := h.snap.Stocks["600519"].TotalMV; got != 0 {
+		t.Errorf("昨收减半、无送转记录时不应给出市值 %v", got)
+	}
+	if err := st.SaveShareChanges(ctx, map[string][]ds.ShareChange{"600519": {{Date: "2024-11-01", Bonus: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	h.fillBases(ctx)
+	if h.snap.Version() == first || h.snap.Stocks["600519"].TotalMV != 1000 {
+		t.Fatalf("补录送转后仍沿用旧值 %+v", h.snap.Stocks)
 	}
 }
