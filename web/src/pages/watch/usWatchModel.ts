@@ -2,7 +2,7 @@
 // 时间口径：分钟 K 与报价时间是 Unix 毫秒，界面按北京时间显示、悬停附美东时间（按 IANA America/New_York 换算夏令时，不写死时差）；
 // 日 K 的日期是美东当地日期，原样显示，不换算成北京日期。
 
-import type { USQuote } from '../../api'
+import type { USQuote, USSessionToday } from '../../api'
 
 /** 首屏、推流和断线兜底共用。同一成交时刻仍可能收到收盘状态或统计修正。 */
 export function mergeUSQuote(quotes: Record<string, USQuote>, next?: USQuote) {
@@ -138,6 +138,11 @@ export function mergeQuoteIntoDaily(d: USDailyRows, q: { price: number; date: st
   return {
     dates: [...d.dates, q.date], open: [...d.open, o], high: [...d.high, h], low: [...d.low, l], close: [...d.close, q.price], volume: [...d.volume, q.volume ?? 0],
   }
+}
+
+// 首屏的盘中标记只在没有更新的收盘报价时有效。
+export function usTrading(today: USSessionToday, quote?: USQuote | null): boolean {
+  return quote?.session === 'regular' || (!!today.trading && !(quote?.session === 'closed' && quote.date >= today.date))
 }
 
 /** 分钟 K 要不要接着轮询、隔多久：盘中 30 秒；刚收盘、最后一分钟可能还没补齐时 60 秒；其余不轮询。 */

@@ -24,7 +24,7 @@ import { HelpTip } from '../../ui/HelpTip'
 import { HoverTip } from '../../ui/Term'
 import { TerminalLayout } from '../../ui/TerminalLayout'
 import { stepItem, stepPeriod, TERMINAL_KEY_BLOCKERS, terminalKey } from '../../ui/terminalKeys'
-import { US_CHINA, US_ETFS, US_INDICES, mergeUSQuote, usDigits, usQuoteStatus, usSourceLabel, type USRef } from '../watch/usWatchModel'
+import { US_CHINA, US_ETFS, US_INDICES, mergeUSQuote, usDigits, usQuoteStatus, usSourceLabel, usTrading, type USRef } from '../watch/usWatchModel'
 import { rememberUSCode } from '../watch/usTarget'
 import { parseUSPeriod, US_PERIODS, USChart, type USPeriod } from './USCharts'
 import { USReadbar } from './USReadbar'
@@ -221,8 +221,7 @@ export function USTerminal({ code, initial }: { code: string; initial: USSecurit
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const [technical, setTechnical] = useTechnicalSettings()
-  const trading = quote?.session === 'regular' || (!!initial.today.trading &&
-    !(quote?.session === 'closed' && quote.date === initial.today.date))
+  const trading = usTrading(initial.today, quote)
 
   // v7（12-21 主人反馈）：告诉 AI 副驾当前是哪只美股、看的周期和图上开着的指标；名称、现价由服务端自己查。
   const indicatorKey = technicalIndicatorTags(technical).join(',')

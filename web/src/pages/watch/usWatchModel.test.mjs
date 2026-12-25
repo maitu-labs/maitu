@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeUSQuote, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usIntradayPollMs, usSourceLabel } from './usWatchModel.ts'
+import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeUSQuote, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usIntradayPollMs, usTrading, usSourceLabel } from './usWatchModel.ts'
 
 test('分钟 K 悬停：北京时间为主，附美东时间；夏令时按时区库换算，不写死时差', () => {
   // 冬令时：北京 12-18 22:31 = 美东 12-18 09:31
@@ -87,4 +87,12 @@ test('美股同一成交时刻仍可收盘和修正量价，迟到的快照不�
   assert.equal(mergeUSQuote(closed, { ...closed.AAPL, volume: 40 }).AAPL.volume, 40)
   assert.equal(mergeUSQuote(current, { ...q, prevClose: 113 }).AAPL.prevClose, 113)
   assert.equal(mergeUSQuote(current, { ...q, symbol: 'QQQ', ts: 1100 }).AAPL, q)
+})
+
+test('跨交易日的收盘报价不沿用首屏的盘中标记', () => {
+  const initial = { trading: true, date: '2026-12-22' }
+  assert.equal(usTrading(initial, { session: 'closed', date: '2026-12-23' }), false)
+  assert.equal(usTrading(initial, { session: 'closed', date: '2026-12-22' }), false)
+  assert.equal(usTrading(initial, { session: 'closed', date: '2026-12-21' }), true)
+  assert.equal(usTrading({ ...initial, trading: false }, { session: 'regular', date: '2026-12-23' }), true)
 })
