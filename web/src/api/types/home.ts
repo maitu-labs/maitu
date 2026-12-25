@@ -4,7 +4,7 @@ import type { MarketCloud } from './cloud.ts'
 import type { DataHealth, MarketStatus } from './data.ts'
 import type { NewsItem } from './news.ts'
 import type { TdxTopBoardResp, TdxUnusualResp } from './stock.ts'
-import type { TrackRecord } from './strategy.ts'
+import type { StrategyItem } from './strategy.ts'
 import type { Overview } from './valuation.ts'
 
 // V8 首页“今日”（方案第 7 节）。金额单位元，涨跌幅为小数。sufficient=false 时 reason 写清缺什么，不用 0 冒充。
@@ -47,10 +47,13 @@ export type MyDayHoldings = {
   available: boolean; count: number; accounts: number
   value: number | null; dayPnL: number | null; dayPnLPct: number | null; equity: number | null; stockWeight: number | null; note?: string
 }
+/** 等主人处理的调仓提案（全部模拟账户，最新的在前）；清单点开预览时再取。 */
+export type MyDayProposal = { id: number; accountId: number; accountName: string; strategy: string; signalDate: string; orders: number }
 export type MyDay = {
   asOf: string; counts: Partial<Record<'mine' | 'hold' | 'watch' | 'flagged', number>>
   rows: MyDayRow[]; holdings: MyDayHoldings
-  sources: Partial<Record<'unusual' | 'quotes', { available: boolean; reason?: string }>>
+  sources: Partial<Record<'unusual' | 'quotes' | 'proposals', { available: boolean; reason?: string }>>
+  proposals?: MyDayProposal[]
 }
 export type MyDayQuote = { kind: string; code: string; price: number; preClose: number; pct?: number; time: string; noTrade?: boolean }
 export type WatchworthyItem = {
@@ -74,7 +77,7 @@ export type HomeBundle = {
     market: HomeBundleItem<HomeMarket>
     myday: HomeBundleItem<MyDay>
     overview: HomeBundleItem<Overview>
-    track: HomeBundleItem<TrackRecord>
+    strategy: HomeBundleItem<StrategyItem>
     health: HomeBundleItem<DataHealth>
     cloud: HomeBundleItem<MarketCloud>
     brief: HomeBundleItem<AIInsight>

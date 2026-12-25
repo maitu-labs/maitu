@@ -4,17 +4,25 @@
 //   - K 线 T 为该根结束时刻的 Unix 秒，日线 T 为当日 15:00，label 为日期；
 //   - 逐笔 id 当日单调递增，时间只到分钟。
 
+import type { SecuritySeries } from '../../api'
+import type { QuoteSnap } from '../../hooks/quoteStoreCore'
+import { qfqCloses } from './watchModel.ts'
+
 export type MinutePoint = { i: number; t: number; label: string; price: number; avg: number; vol: number }
-export type MinuteEvent = { kind: string; code: string; date: string; preClose: number; seq?: number; full: boolean; synthetic?: boolean; points: MinutePoint[] | null }
-export type MinuteState = { date: string; preClose: number; synthetic: boolean; points: MinutePoint[] }
+export type MinuteEvent = { generation?: string; kind: string; code: string; date: string; preClose: number; seq?: number; full: boolean; synthetic?: boolean; points: MinutePoint[] | null }
+export type MinuteState = { generation?: string; seq?: number; date: string; preClose: number; synthetic: boolean; points: MinutePoint[] }
 
 export type Tick = { id: number; time: string; price: number; lots: number; num: number; side: 'buy' | 'sell' | 'neutral' | string }
-export type TickEvent = { kind: string; code: string; last: number; gap?: boolean; ticks: Tick[] | null }
+export type TickEvent = { generation?: string; date?: string; kind: string; code: string; last: number; gap?: boolean; ticks: Tick[] | null }
 
 export type LiveBar = { t: number; label: string; o: number; h: number; l: number; c: number; v: number }
 export type BarEvent = { kind: string; code: string; period: string; bar: LiveBar; closed?: LiveBar | null; synthetic?: boolean; recvAt?: number }
 
 export const SESSION_MINUTES = 240
+
+export function acceptsSearchKey(event: Pick<KeyboardEvent, 'key' | 'isComposing' | 'keyCode'>, query: string, answered: string) {
+  return !event.isComposing && event.keyCode !== 229 && (event.key === 'Escape' || query === answered)
+}
 
 /** 指数在行情引擎里带市场前缀（sh000001 上证指数，与深市 000001 平安银行区分）。399 深、899 北，其余按沪。 */
 export function engineCode(kind: string, code: string): string {
@@ -36,15 +44,20 @@ export const hasDepth = (kind: string): boolean => kind === 'stock' || kind === 
 
 /** 合并一条分时事件：全量替换；增量按分钟序号替换或追加；换了交易日的增量从这一批重新开始。 */
 export function mergeMinute(state: MinuteState | null, ev: MinuteEvent): MinuteState {
+  if (state && ev.date < state.date) return state
+  const sameDay = state?.date === ev.date
+  if (sameDay && state.generation && ev.generation && (ev.generation < state.generation ||
+    (ev.generation === state.generation && (ev.seq ?? 0) < (state.seq ?? 0)))) return state
+  const version = { generation: ev.generation, seq: ev.seq }
   const incoming = (ev.points ?? []).filter((p) => Number.isInteger(p.i) && p.i >= 0 && p.i < SESSION_MINUTES)
   if (ev.full || !state || state.date !== ev.date) {
     const points = [...incoming].sort((a, b) => a.i - b.i)
-    return { date: ev.date, preClose: ev.preClose || state?.preClose || 0, synthetic: !!ev.synthetic, points }
+    return { ...version, date: ev.date, preClose: ev.preClose || (sameDay ? state.preClose : 0), synthetic: !!ev.synthetic, points }
   }
   const byI = new Map(state.points.map((p) => [p.i, p]))
   for (const p of incoming) byI.set(p.i, p)
   return {
-    date: state.date,
+    ...version, date: state.date,
     preClose: ev.preClose || state.preClose,
     synthetic: !!ev.synthetic,
     points: [...byI.values()].sort((a, b) => a.i - b.i),
@@ -94,6 +107,36 @@ export function tickSideTotals(ticks: Tick[]): { buy: number; sell: number; n: n
   return { buy, sell, n: ticks.length }
 }
 
+/** 独立 REST 与焦点流的 seq 不可比。保留请求发出后收到的推送，同时补回早盘历史。 */
+export function minuteSnapshot(state: MinuteState | null, ev: MinuteEvent, updates: MinuteState | null) {
+  if (state && ev.date < state.date) return state
+  if (!updates || ev.date > updates.date) return mergeMinute(state, ev)
+  if (ev.date < updates.date) return state
+  if (ev.generation && ev.generation === updates.generation && (ev.seq ?? 0) >= (updates.seq ?? 0)) return mergeMinute(state, ev)
+  if (state && ev.generation && state.generation && ev.generation !== state.generation) return state
+  // 同流旧帧只补缺失的分钟。不同来源没有可比序号，快照补底，再重放在途推送。
+  if (state && ev.generation && ev.generation === state.generation) {
+    return mergeMinute(mergeMinute(null, ev), { ...ev, ...state, full: false })
+  }
+  const base = mergeMinute(state, { ...ev, full: false })
+  return mergeMinute(base, { ...ev, ...updates, full: false })
+}
+
+export function minuteBuffer(limit = 320) {
+  let pending: LiveBar[] | null = []
+  return {
+    push(ev: BarEvent) {
+      if (pending) pending = applyBarEvent(pending, ev).bars.slice(-limit)
+    },
+    fail() { pending = null },
+    finish(history: LiveBar[]) {
+      const bars = mergeBars(history, pending ?? [])
+      pending = null
+      return bars
+    },
+  }
+}
+
 export type BarOp = 'none' | 'update' | 'append' | 'reset'
 
 /**
@@ -137,6 +180,36 @@ export function mergeBars(history: LiveBar[], live: LiveBar[]): LiveBar[] {
   const byT = new Map(history.map((b) => [b.t, b]))
   for (const b of live) byT.set(b.t, b)
   return [...byT.values()].sort((a, b) => a.t - b.t)
+}
+
+/** 同一份快照依据同时供 K 线、报价头、概况使用。通达信时间是接收时间，不能单独证明除权。 */
+export function dailySnapshot(snap: QuoteSnap) {
+  const { date, time, source, exchangeTime, suspect, open, volume, preClose: pc } = snap
+  return { date, time, source, exchangeTime, suspect, open, volume, pc }
+}
+
+export function dailyCaption(title: string, defer: boolean, live: boolean) {
+  return defer ? { title: title + ' · 日线衔接待确认，暂不拼接实时价' }
+    : { title, liveNote: live ? '当前这根实时' : undefined }
+}
+
+export function dailyBasis(data: SecuritySeries, mode: 'none' | 'qfq' | 'hfq', live: ReturnType<typeof dailySnapshot> | null) {
+  const last = data.close.at(-1) ?? 0
+  const pc = live?.pc ?? 0
+  const append = !!live && live.date > (data.dates.at(-1) ?? '') && (data.kind === 'stock' || data.kind === 'fund')
+  const validAnchor = data.adjusted.length === data.close.length && (data.adjusted.at(-1) ?? 0) > 0
+  const clock = live?.time?.startsWith(live.date + ' ') && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(live.time.slice(11))
+    ? live.time.slice(11, 16) : ''
+  // 盘前带量的快照可能是昨收。无交易所时间时只允许开盘后、有成交且无需重新定锚的行情。
+  const confirmed = live?.source === 'tencent' ? live.exchangeTime === true && clock >= '09:25'
+    : live?.source === 'tdx' && clock >= '09:30' && live.open > 0 && live.volume > 0 && pc === last
+  const defer = append && (!confirmed || live.suspect || (mode !== 'none' &&
+    (live.date !== data.nextSession || !(pc > 0) || !(last > 0) || !validAnchor)))
+  const anchor = append && !defer ? pc : last
+  const prices = mode === 'none' ? data.close : mode === 'hfq' || data.kind === 'ofund' ? data.adjusted
+    : qfqCloses(data.close, data.adjusted, anchor)
+  const ratio = mode === 'hfq' && anchor > 0 ? (prices.at(-1) ?? anchor) / anchor : 1
+  return { prices, ratio, defer }
 }
 
 /** a：成交额（元），数据源没给时缺省或为 null。pc：前收（与 c 同一复权口径），缺省表示没给，null 表示算不出。 */
@@ -317,7 +390,12 @@ export function withLiveToday(days: FiveDay[], live: { date: string; preClose: n
     const volByI = new Map((idx >= 0 ? out[idx].points : []).map((p) => [p.i, p.vol]))
     points = live.points.map((p) => ({ ...p, vol: volByI.get(p.i) ?? 0 }))
   }
-  const today: FiveDay = { date: live.date, preClose: live.preClose || out[idx - 1]?.points.at(-1)?.price || 0, points }
+  if (idx >= 0) {
+    const seen = new Set(points.map(p => p.i))
+    const missing = out[idx].points.filter(p => !seen.has(p.i))
+    if (missing.length) points = [...missing, ...points].sort((a, b) => a.i - b.i)
+  }
+  const today: FiveDay = { date: live.date, preClose: live.preClose || out[idx]?.preClose || 0, points }
   if (idx >= 0) out[idx] = today
   else if (!out.length || live.date > out[out.length - 1].date) { out.push(today); if (out.length > maxDays) out.shift() }
   return out

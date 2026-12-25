@@ -240,11 +240,11 @@ export function backtestRequest(f: ScreenerFilter): ScreenerBacktestRequest {
   return req
 }
 
-/** 回测请求的稳定键（相同条件不重复发起）。 */
-export function backtestKey(req: ScreenerBacktestRequest): string {
+/** 历史日历被修订后，同一组条件也要重新计算。 */
+export function backtestKey(req: ScreenerBacktestRequest, calendarRevision: number): string {
   const filters = Object.keys(req.filters).sort().map((k) => `${k}=${req.filters[k]}`).join('&')
   const weights = req.factorWeights ? Object.keys(req.factorWeights).sort().map((k) => `${k}:${req.factorWeights![k]}`).join(',') : ''
-  return `${filters}|${req.sort}|${weights}`
+  return `${calendarRevision}|${filters}|${req.sort}|${weights}`
 }
 
 /** 回测状态的一行文字（结果出来前写“正在回测（约 N 分钟）”，N 由后端按实测给出）。 */

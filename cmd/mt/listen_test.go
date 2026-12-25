@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"flag"
 	"io"
 	"net"
 	"net/http"
@@ -106,5 +108,57 @@ func TestStartupListen(t *testing.T) {
 	}
 	if got := startupListen("127.0.0.1:1", nil, db); got != "127.0.0.1:1" {
 		t.Errorf("命令行最优先：%q", got)
+	}
+}
+
+func TestLegacyPortFallback(t *testing.T) {
+	t.Setenv("MT_LISTEN", "")
+	t.Setenv("MT_TICK_DB", "")
+	before := store.BeforeConvert
+	t.Cleanup(func() { store.BeforeConvert = before })
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Listen = "localhost:70000"
+	if err = st.SaveAppConfig(t.Context(), cfg, "db", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO app_config(key,value_json,updated_at) VALUES('ai_secret','{','')`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := startupListen("", nil, path); got != config.Default().Listen {
+		t.Errorf("conversion did not use loopback fallback: %s", got)
+	}
+	a, err := setup(flag.NewFlagSet("serve", flag.ContinueOnError), []string{"-db", path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.cfg.Listen != config.Default().Listen {
+		t.Errorf("server did not use loopback fallback: %s", a.cfg.Listen)
+	}
+	stored, _, _, ok, err := a.store.LoadAppConfig(t.Context())
+	a.store.Close()
+	if err != nil || !ok || !stored.AI.APIKeyReadFailed || stored.Listen != cfg.Listen {
+		t.Fatal("fallback overwrote saved address")
+	}
+	for _, args := range [][]string{{"-db", path, "-listen", cfg.Listen}, {"-db", path}} {
+		if len(args) == 2 {
+			t.Setenv("MT_LISTEN", cfg.Listen)
+		}
+		a, err := setup(flag.NewFlagSet("serve", flag.ContinueOnError), args)
+		if err == nil {
+			a.store.Close()
+			t.Error("bad explicit port silently accepted")
+		}
 	}
 }

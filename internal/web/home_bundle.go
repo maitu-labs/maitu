@@ -48,7 +48,7 @@ func (s *Server) homeBundleSources() []homeBundleSource {
 		{"market", "/api/home/market", s.homeMarket},
 		{"myday", "/api/home/my-day", s.homeMyDay},
 		{"overview", fmt.Sprintf("/api/overview?recent=%d", homeBundleOverviewRecent), s.overview},
-		{"track", "/api/track-record?horizon=20&kind=position&subject=", s.trackRecord},
+		{"strategy", "/api/strategies/home", s.homeStrategy},
 		{"health", "/api/data/health", s.bootstrapHealth},
 		{"cloud", fmt.Sprintf("/api/market/cloud?scope=all&size=mv&top=%d", homeBundleCloudTop), s.marketCloud},
 		{"brief", "/api/ai/insight?kind=" + todayBriefKind + "&subject=auto", s.aiInsightGet},

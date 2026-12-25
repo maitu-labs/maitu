@@ -207,7 +207,7 @@ func TestScreenerForwardReturnsUseMarketCalendarAndKeepDelisted(t *testing.T) {
 	insertDatedBars(t, st, "600022", cd, cc, constSeries(len(cd), 1))
 
 	rows := []ScreenerRow{{Code: "600020"}, {Code: "600021"}, {Code: "600022"}}
-	summary, err := st.FillScreenerForwardReturns(ctx, asOf, rows)
+	summary, err := st.FillScreenerForwardReturns(ctx, asOf, rows, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestScreenerForwardReturnsUseMarketCalendarAndKeepDelisted(t *testing.T) {
 	}
 	// 截面后交易日不足 120 天时，120 日后验应为空而非用个股自身稀疏日线拼凑。
 	late := []ScreenerRow{{Code: "600020"}}
-	if _, err := st.FillScreenerForwardReturns(ctx, intDate(all[200]), late); err != nil {
+	if _, err := st.FillScreenerForwardReturns(ctx, intDate(all[200]), late, nil); err != nil {
 		t.Fatal(err)
 	}
 	if late[0].Ret120Fwd != nil || late[0].Ret20Fwd == nil {

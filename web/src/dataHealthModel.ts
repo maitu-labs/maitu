@@ -1,5 +1,5 @@
 // V4 数据健康中心的纯逻辑（可被 node --test 直接导入）：状态文字与色调、问题排序与分组、顶栏状态点、一行摘要。
-import type { DataHealth, DataHealthDomain, DataHealthStatus } from './api/types'
+import type { DataHealth, DataHealthDomain, DataHealthStatus, JobStatus } from './api/types'
 
 export const HEALTH_STATUS_TEXT: Record<DataHealthStatus, string> = {
   ok: '正常', stale: '已过期', missing: '缺失', partial: '不完整', suspect: '可疑', disabled: '未启用', idle: '暂无样本',
@@ -46,11 +46,22 @@ export function groupDomains(domains: DataHealthDomain[] | null | undefined): He
   return out
 }
 
+/** 未完成的工作单列进度，不进入异常表，也不提前报全部正常。 */
+export function healthProgress(health: DataHealth | null | undefined, job?: JobStatus | null): string {
+  if (health?.initPaused) return '初始化已暂停'
+  const history = job?.state === 'running' && (job.phase === 'derived' || job.kind === 'derived' || job.kind === 'init-derived')
+  if (history) return health?.initializing ? '初始化中，正在重算历史数据' : '正在重算历史数据'
+  if (health?.initializing) return health.initPhase ? `首次初始化中 · ${health.initPhase}` : '首次初始化中'
+  const n = health?.domains.filter((d) => d.syncing && isProblem(d.status)).length
+  return n ? `${n} 项正在后台补齐` : ''
+}
+
 /** 首页与数据健康页顶部的一行摘要。 */
 export function healthSummary(health: DataHealth | null | undefined): string {
   if (!health) return ''
   const { problems, syncing } = groupDomains(health.domains)
   if (problems.length === 0) {
+    if (health.initPaused) return '初始化已暂停，到数据健康页继续初始化'
     if (health.initializing) return `首次初始化中${health.initPhase ? `（${health.initPhase}）` : ''}，完成的部分会自动解锁`
     if (syncing.length > 0) return `${syncing.map((d) => d.label).join('、')} 正在后台补齐`
     return `数据完整 · 截至 ${health.expected}`

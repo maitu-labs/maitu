@@ -2,7 +2,7 @@
 // 数字全部来自 GET /api/strategies，这里只排版、不估算；每条策略的结论（可以跟 / 只供参考 / 不建议）由 web/src/strategyVerdict.ts 给，这里只拿它排序和折叠。
 // 本文件能被 node --test 直接导入（只用可擦除的类型语法）。
 import type { StrategyBacktestSummary, StrategyCheckSummary, StrategyItem, StrategyLiveSummary, StrategyPendingInfo } from '../../../api/types'
-import { STRATEGY_UPDATING } from '../../../strategyStatus.ts'
+import { isStrategyUpdating, STRATEGY_UPDATING } from '../../../strategyStatus.ts'
 import { strategyVerdict, VERDICT_RANK } from '../../../strategyVerdict.ts'
 
 /** 还没有结论时（新装、正在算）只摊开这 4 条核心内置，其余模板类内置折叠；有结论后按结论折叠，见 splitFolded。 */
@@ -152,7 +152,7 @@ export function checkText(check: StrategyCheckSummary): { text: string; status: 
  * 不写“未体检”（Fable 评审 #149 建议）。其余情况返回空串，照常用 checkText。
  */
 export function pendingCheckText(item: Pick<StrategyItem, 'kind' | 'pending' | 'check'> & StrategyPendingInfo): string {
-  if (item.pending && item.pendingNote === STRATEGY_UPDATING) return item.pendingNote
+  if (isStrategyUpdating(item)) return STRATEGY_UPDATING
   const status = item.check?.status ?? 'none'
   return item.kind === 'multifactor' && item.pending && status === 'none' ? '体检计算中，约几分钟' : ''
 }

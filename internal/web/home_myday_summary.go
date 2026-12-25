@@ -63,17 +63,11 @@ func (s *Server) mydayIndustries(ctx context.Context, snap *job.HomeMarketSnapsh
 	}
 }
 
-// reasonPhrase 是一条原因在句子里的说法（异动带最新一条、均线带均线价位）。
+// reasonPhrase 是一条原因在句子里的说法（异动写明是盘中异动、均线带均线价位）。
 func reasonPhrase(r mydayReason) string {
 	switch r.Kind {
 	case "unusual":
-		if d := strings.TrimSpace(r.Detail); d != "" {
-			when := ""
-			if r.Time != "" {
-				when = r.Time + " "
-			}
-			return r.Text + "（最新 " + when + clipRunes(d, 26) + "）"
-		}
+		return "盘中异动 " + r.Text
 	case "ma":
 		if r.Detail != "" {
 			return r.Text + "（" + r.Detail + "）"
@@ -120,7 +114,7 @@ func pctWord(x float64) string {
 	return fmt.Sprintf("−%.1f%%", -v)
 }
 
-// mydaySummary 合成一行的原因句（纯函数）：“大跌 6.1%：同行业半导体也跌 3.3%，异动 ×15（最新 14:52 大单卖出），没查到今天的相关公告”。
+// mydaySummary 合成一行的原因句（纯函数）：“大跌 6.1%：同行业半导体也跌 3.3%，盘中异动 14:52 大单卖出 等 15 条，没查到今天的相关公告”。
 func mydaySummary(row mydayRow, ind mydayIndustry) string {
 	if len(row.Reasons) == 0 {
 		return ""

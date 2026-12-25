@@ -359,6 +359,13 @@ func (s *Server) securitySeries(w http.ResponseWriter, r *http.Request) {
 			adj[i] = hfq[d]
 		}
 		out["dates"], out["close"], out["adjusted"] = dates, closes, adj
+		// 只有日线与报价相邻时，快照昨收才能作为复权衔接基准。
+		today := s.now().In(ds.Shanghai).Format(time.DateOnly)
+		if len(dates) > 0 && dates[len(dates)-1] < today && s.cnTradingDay(r.Context(), today) {
+			if prev, err := s.store.PrevTradingDay(r.Context(), today); err == nil && prev == dates[len(dates)-1] {
+				out["nextSession"] = today
+			}
+		}
 		// 扩展字段（OHLC、成交量、估值）按日期对齐；没有的日子为 null
 		ext, err := s.store.StockExt(r.Context(), code)
 		if err != nil {

@@ -960,6 +960,30 @@ func TestCoreRetryRespectsTradingDateAndWindow(t *testing.T) {
 	}
 }
 
+func TestCoreRetryKeepsValuationBlockedUntilLastAttempt(t *testing.T) {
+	clock := at("2026-12-25", "20:50")
+	s, pr := newTestScheduler(t, &clock)
+	ctx, st := t.Context(), s.runner.store
+	if err := st.SetSetting(ctx, SettingScheduleDone, clock.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	s.queueCoreRetry(ctx, clock, 1)
+	pr.syncErr = context.DeadlineExceeded
+	s.tickCoreRetry(ctx, at("2026-12-25", "21:20"))
+	if due, err := st.Setting(ctx, settingCoreRetryDue); err != nil || due == "" {
+		t.Fatalf("超时后应保留重试，阻止估值订正提前启动，due=%q err=%v", due, err)
+	}
+	pr.syncErr = ErrSyncPartial
+	s.tickCoreRetry(ctx, at("2026-12-25", "21:50"))
+	if due, err := st.Setting(ctx, settingCoreRetryDue); err != nil || due != "" {
+		t.Fatalf("下一轮超过截止时间，应允许估值订正，due=%q err=%v", due, err)
+	}
+	s.tickCoreRetry(ctx, at("2026-12-25", "21:51"))
+	if pr.coreSyncs != 2 {
+		t.Fatalf("重复执行 %d 次", pr.coreSyncs)
+	}
+}
+
 func TestCoreUsesOfficialCalendar(t *testing.T) {
 	now := at("2026-12-25", "19:00")
 	s, _ := newTestScheduler(t, &now)

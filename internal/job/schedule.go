@@ -112,10 +112,11 @@ type Scheduler struct {
 	// initCorePending 返回 true 时本轮不做每日同步（首次初始化的核心阶段还没做完一轮，见 Initializer.CorePending）。
 	initCorePending func(ctx context.Context) bool
 
-	tryMu       sync.Mutex // 保护 nextTry：初始化也来问下一次什么时候跑（NextSync）
-	nextTry     time.Time
-	weekMu      sync.Mutex
-	nextWeekTry time.Time
+	tryMu         sync.Mutex // 保护 nextTry：初始化也来问下一次什么时候跑（NextSync）
+	nextTry       time.Time
+	weekMu        sync.Mutex
+	nextWeekTry   time.Time
+	nextValuation time.Time // 只由 runStocks 串行读写，片间让出任务槽
 }
 
 // SetInitGate 让每日同步在首次初始化的核心阶段做完一轮之前让路。
@@ -123,8 +124,8 @@ func (s *Scheduler) SetInitGate(pending func(ctx context.Context) bool) { s.init
 
 // 每日同步默认 17:30 开始、22:00 截止（可在设置里改，见 scheduleWindow）。
 const (
-	defaultScheduleStart    = 17*time.Hour + 30*time.Minute
-	defaultScheduleDeadline = 22 * time.Hour
+	DefaultScheduleStart    = 17*time.Hour + 30*time.Minute
+	DefaultScheduleDeadline = 22 * time.Hour
 )
 
 const (
@@ -137,7 +138,7 @@ const (
 
 func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 	s := &Scheduler{
-		Start: defaultScheduleStart, Deadline: defaultScheduleDeadline, Retry: 30 * time.Minute,
+		Start: DefaultScheduleStart, Deadline: DefaultScheduleDeadline, Retry: 30 * time.Minute,
 		runner: r, pusher: p, now: time.Now, logf: log.Printf,
 		firstBackfillTimeout: 30 * time.Minute,
 	}
@@ -275,6 +276,56 @@ func (s *Scheduler) tickStocks(ctx context.Context) {
 		}
 	}
 	s.tickFirstBackfill(ctx, today)
+	if taskDate == today && !stale && mode != FullStocksManual {
+		s.tickValuationHistory(ctx, today)
+	}
+}
+
+const valuationHistoryJob = "valuation-history"
+
+// 每日同步、当日全市场任务和核心重试全部收尾后才订正。每片重新检查，其他任务先占用时让路。
+func (s *Scheduler) tickValuationHistory(ctx context.Context, today string) {
+	now := s.now().In(ds.Shanghai)
+	if now.Before(s.nextValuation) || now.Format(time.DateOnly) != today || now.Hour() < 15 || !now.Before(atShanghai(today, 24*time.Hour-time.Minute)) {
+		return
+	}
+	r := s.runner
+	for _, key := range []string{SettingScheduleDone, settingStocksSuccess} {
+		if got, err := r.store.Setting(ctx, key); err != nil || got != today {
+			return
+		}
+	}
+	if due, err := r.store.Setting(ctx, settingCoreRetryDue); err != nil || due != "" || InitInProgress(ctx, r.store) {
+		return
+	}
+	targets, err := r.store.ValuationHistoryTargets(ctx)
+	if err != nil {
+		s.logf("读取估值订正任务失败：%v", err)
+		s.nextValuation = now.Add(time.Minute)
+		return
+	}
+	if len(targets) == 0 {
+		s.nextValuation = atShanghai(today, 24*time.Hour)
+		return
+	}
+	jobCtx, id, err := r.begin(ctx, valuationHistoryJob)
+	if err != nil {
+		return
+	}
+	slice, cancel := context.WithTimeout(jobCtx, time.Minute)
+	defer cancel()
+	r.update(func(st *Status) { st.Phase = "valuation" })
+	var res valuationResult
+	err = r.computeValuation(slice, slice, targets, valuationOpts{full: true, history: true}, true, &res)
+	state, detail := "done", res.summary()
+	s.nextValuation = s.now().Add(15 * time.Second)
+	if err != nil && slice.Err() == nil {
+		state, detail = "failed", err.Error()
+		s.nextValuation = s.now().Add(5 * time.Minute)
+	}
+	if r.finish(id, state, detail).State == "canceled" {
+		s.nextValuation = atShanghai(today, 24*time.Hour)
+	}
 }
 
 // settingGlobalDailyTry 记最近一次每日海外指数补齐的尝试时间（RFC3339）。
@@ -511,14 +562,17 @@ func (s *Scheduler) window(ctx context.Context) (start, deadline time.Duration) 
 	if s.runner == nil || s.runner.store == nil {
 		return
 	}
-	return scheduleWindow(ctx, s.runner.store, start, deadline)
+	return ScheduleWindow(ctx, s.runner.store, start, deadline)
 }
 
 // Window 返回当前生效的每日同步开始与截止时间（HH:MM，北京时间），启动日志用。
 func (s *Scheduler) Window(ctx context.Context) (from, until string) {
 	start, deadline := s.window(ctx)
-	hhmm := func(d time.Duration) string { return fmt.Sprintf("%02d:%02d", int(d.Hours()), int(d.Minutes())%60) }
-	return hhmm(start), hhmm(deadline)
+	return FormatHHMM(start), FormatHHMM(deadline)
+}
+
+func FormatHHMM(d time.Duration) string {
+	return fmt.Sprintf("%02d:%02d", int(d.Hours()), int(d.Minutes())%60)
 }
 
 func (s *Scheduler) tick(ctx context.Context) {
@@ -765,6 +819,8 @@ func (s *Scheduler) laggedOnlyDegrade(ctx context.Context, date string) ([]strin
 func (s *Scheduler) queueCoreRetry(ctx context.Context, now time.Time, n int) {
 	due := now.Add(s.Retry)
 	if due.After(s.coreRetryDeadline(ctx, now)) {
+		// 没有下一次重试，清掉本轮到期记录，允许估值订正继续。
+		_ = s.runner.store.SetSetting(ctx, settingCoreRetryDue, "")
 		return
 	}
 	value := now.Format(time.DateOnly) + "|" + due.Format(time.RFC3339Nano)
@@ -824,15 +880,14 @@ func (s *Scheduler) tickCoreRetry(ctx context.Context, now time.Time) {
 	if errors.Is(err, ErrBusy) || ctx.Err() != nil || s.runner.life.Closing() {
 		return // 有别的任务在跑：下一分钟再看
 	}
+	if errors.Is(err, ErrSyncPartial) || errors.Is(err, context.DeadlineExceeded) {
+		if n, ok := s.nextFastPartialRetry(ctx, today); ok {
+			s.queueCoreRetry(ctx, now, n) // 直接更新到下次重试，不留可启动订正的空档。
+			return
+		}
+		s.logf("调度：%s 核心指标后台重试 %d 次后仍%v，等下一个交易日的例行同步", today, FastPartialMaxRetries, err)
+	}
 	_ = st.SetSetting(ctx, settingCoreRetryDue, "")
-	if !errors.Is(err, ErrSyncPartial) && !errors.Is(err, context.DeadlineExceeded) {
-		return
-	}
-	if n, ok := s.nextFastPartialRetry(ctx, today); ok {
-		s.queueCoreRetry(ctx, now, n)
-		return
-	}
-	s.logf("调度：%s 核心指标后台重试 %d 次后仍%v，等下一个交易日的例行同步", today, FastPartialMaxRetries, err)
 }
 
 // fastPartialRetries：今天因极速同步部分失败已经重试了几次。

@@ -1,7 +1,8 @@
 import { fmtNumber } from '../../fmt'
 import { ArrowUpRight } from 'lucide-react'
 import type { MarketBreadth, Num } from '../../api'
-import { BREADTH_IMPACT, missingSummary, splitByData, THEME_ETF_REMEDY } from '../../insufficientCopy'
+import { useCurrentJob } from '../../hooks/jobStatus'
+import { BREADTH_IMPACT, marketWait, missingSummary, splitByData, THEME_ETF_REMEDY } from '../../insufficientCopy'
 import { InsufficientState, ErrorState, LoadingState } from '../../ui/StateViews'
 import { isInsufficient } from '../../ui/stateViewsModel'
 import { useFullMarketBackfill } from '../../useFullMarketBackfill'
@@ -26,6 +27,7 @@ function HeatCell({ value }: { value: Num }) {
 }
 
 export default function MarketBreadthPanel({ data, error }: { data?: MarketBreadth; error: string }) {
+  const currentJob = useCurrentJob()
   const backfill = useFullMarketBackfill()
   // 没有本地日线的主题 ETF 不再逐行显示“—”，合并成一句汇总。
   const themes = splitByData(data?.themes ?? [], (item) => Boolean(item.date))
@@ -36,7 +38,7 @@ export default function MarketBreadthPanel({ data, error }: { data?: MarketBread
       <HelpTip helpKey="market-breadth" label="市场赚钱效应与主题 ETF 热度" />
       {data?.asOf && <span className="muted ml-auto text-xs mono">截至 <time dateTime={data.asOf}>{data.asOf}</time></span>}
     </div>
-    {error ? <ErrorState error={error} className="mx-4 my-3" /> : !data ? <LoadingState inline label="正在汇总本地日线…" slowLabel="正在逐只统计全市场涨跌和近 200 日均线，第一次要几秒到十几秒，之后直接显示…" className="px-3 py-3" /> : (
+    {error ? <ErrorState error={error} className="mx-4 my-3" /> : !data ? <LoadingState inline label="正在汇总本地日线…" slowLabel={marketWait('breadth', currentJob)} className="px-3 py-3" /> : (
       <div className="grid divide-y divide-[var(--line)] xl:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] xl:divide-x xl:divide-y-0">
         {breadthInsufficient ? <div className="grid content-start gap-2 p-4">
           <InsufficientState
