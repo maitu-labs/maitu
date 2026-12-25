@@ -3,9 +3,9 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -53,6 +53,12 @@ func TestMarketCloudKlineReturnsOnlyTheTail(t *testing.T) {
 	if err := st.SaveStockBars(ctx, "test", map[string][]ds.StockBar{"600519": bars}); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("bounded storage rows", func(t *testing.T) {
+		got, _, err := st.StockKlineTail(ctx, "600519", cloudKlineDefault)
+		if err != nil || len(got) != cloudKlineDefault {
+			t.Fatalf("storage returned %d of %d bars: %v", len(got), len(bars), err)
+		}
+	})
 	resp := getJSON(t, h, cookies, "/api/market/cloud/kline?code=600519").(map[string]any)
 	dates := resp["dates"].([]any)
 	closes := resp["close"].([]any)
@@ -91,15 +97,39 @@ func TestMarketCloudKlineReturnsOnlyTheTail(t *testing.T) {
 	}
 }
 
-func TestTailOf(t *testing.T) {
-	a, b := 1.0, 2.0
-	if got := tailOf([]*float64{&a, &b}, 2, 1); len(got) != 1 || *got[0] != 2 {
-		t.Fatalf("tail：%v", got)
+func TestCloudKlineMatchesLocalSeries(t *testing.T) {
+	srv, st, h, cookies := newCloudTestServer(t)
+	srv.runner.SetStocks([]ds.StockSource{&quoteLocalSource{}}, 1)
+	srv.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+	ctx := t.Context()
+	var bars []ds.StockBar
+	for i := range 80 {
+		b := ds.StockBar{Date: time.Date(2024, 1, 1+i*2, 0, 0, 0, 0, time.UTC).Format(time.DateOnly), Close: 10, Mult: 1}
+		if i == 65 {
+			b.Mult = 2
+		}
+		bars = append(bars, b)
 	}
-	if got := tailOf([]*float64{&a}, 2, 1); got != nil {
-		t.Fatalf("长度不齐返回 nil：%v", got)
+	if err := st.SaveStockBars(ctx, "test", map[string][]ds.StockBar{"600519": bars}); err != nil {
+		t.Fatal(err)
 	}
-	if fmt.Sprint(tailOf([]string{}, 0, 0)) != "[]" {
-		t.Fatal("空切片")
+	for _, i := range []int{-1, 0, 60, 79} {
+		if i >= 0 {
+			e := ds.StockExt{Date: bars[i].Date, Open: 12, High: 5, Low: 11, Volume: 100}
+			if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {e}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		full := getJSON(t, h, cookies, "/api/securities/stock/600519/series?local=1").(map[string]any)
+		got := getJSON(t, h, cookies, "/api/market/cloud/kline?code=600519&n=30").(map[string]any)
+		want := map[string]any{"code": "600519", "source": "本地日线库（不复权）", "name": full["name"], "needsRefresh": full["needsRefresh"] == true}
+		for _, key := range []string{"dates", "close", "open", "high", "low", "volume"} {
+			if col, ok := full[key].([]any); ok {
+				want[key] = col[len(col)-30:]
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("ext %d: got %v, want %v", i, got, want)
+		}
 	}
 }
