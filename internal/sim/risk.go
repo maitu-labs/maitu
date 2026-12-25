@@ -107,10 +107,11 @@ func (BasicChecker) Check(in CheckInput, p Params) error {
 		}
 	}
 	avail := held - in.PendingSell[o.Code]
-	if o.Qty > avail+1e-6 {
+	qty := sellQty(o.Qty, avail)
+	if orderQty(o.Qty) <= 0 || qty > avail {
 		return fmt.Errorf("可卖数量不足：持有 %.0f，待成交卖出 %.0f", held, in.PendingSell[o.Code])
 	}
-	if math.Mod(o.Qty, lot) != 0 && math.Abs(o.Qty-avail) > 1e-6 {
+	if math.Mod(o.Qty, lot) != 0 && qty != avail {
 		return fmt.Errorf("卖出数量须为 %d 的整数倍，或一次卖出全部可卖数量", p.LotSize)
 	}
 	return nil
@@ -235,7 +236,7 @@ func rebalanceAll(st State, targets []Target, prices map[string]float64, p Param
 // sellableQty 把想卖的数量规整为可提交的数量：不超过名下数量；没卖光整个持仓时取整手（向下取，宁可少卖）。
 func sellableQty(want, owned, held, lot float64) float64 {
 	q := math.Min(want, owned)
-	if math.Abs(q-held) <= 1e-6 {
+	if orderQty(q) == orderQty(held) {
 		return held
 	}
 	return math.Floor(q/lot+1e-9) * lot
@@ -408,7 +409,7 @@ func StrategyHoldings(in Input, orders []Order) map[string]map[string]float64 {
 			if o.Side == Buy {
 				held[o.Code] += o.Qty
 			} else {
-				held[o.Code] = math.Max(0, held[o.Code]-o.Qty)
+				held[o.Code] = math.Max(0, held[o.Code]-sellQty(o.Qty, held[o.Code]))
 			}
 			if o.StrategyKey != "" {
 				codes := out[o.StrategyKey]
@@ -419,7 +420,7 @@ func StrategyHoldings(in Input, orders []Order) map[string]map[string]float64 {
 				if o.Side == Buy {
 					codes[o.Code] += o.Qty
 				} else {
-					codes[o.Code] = math.Max(0, codes[o.Code]-o.Qty)
+					codes[o.Code] = math.Max(0, codes[o.Code]-sellQty(o.Qty, codes[o.Code]))
 				}
 			}
 			if o.Side == Sell {
@@ -429,7 +430,7 @@ func StrategyHoldings(in Input, orders []Order) map[string]map[string]float64 {
 	}
 	for key, codes := range out {
 		for code, q := range codes {
-			if q = round(q, 4); q <= 1e-9 {
+			if q = orderQty(q); q <= 1e-9 {
 				delete(codes, code)
 			} else {
 				codes[code] = q
