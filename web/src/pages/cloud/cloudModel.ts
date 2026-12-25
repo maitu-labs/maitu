@@ -459,15 +459,29 @@ export function cloudCompactKey(): string {
 /**
  * 轮询间隔：交易时段 60 秒（与全市场扫描同频）；还在扫描（没有快照）时 10 秒；缺行业分类时同步中 10 秒、等重试或等人点 30 秒
  * （板块同步不是任务槽里的任务，没有结束事件，靠轮询自动出现）；图已画出、市值还在补时 60 秒
- * （新装当天收盘后，估值分批入库、由后端补算，补完或不再变多时 capsFilling 变回 false）；其余不轮询。
+ * （新装当天收盘后，估值分批入库、由后端补算，补完或不再变多时 capsFilling 变回 false）；
+ * 图已画出、现在不在交易时段：按 resumeDelay 等下一段开始，页面一直开着也会自己接上。其余不轮询。
  */
-export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf' | 'boards' | 'capsFilling'> | null | undefined): number | null {
+export function cloudPollMs(data: Pick<MarketCloud, 'phase' | 'available' | 'fix' | 'asOf' | 'boards' | 'capsFilling'> | null | undefined, now: number = Date.now()): number | null {
   if (!data) return null
   if (data.phase === 'trading') return 60_000
   if (!data.available && data.fix && data.boards?.enabled) return data.boards.running ? 10_000 : 30_000
   if (!data.available && !data.fix && !data.asOf) return 10_000
   if (data.available && data.capsFilling) return 60_000
-  return null
+  return data.available ? resumeDelay(now) : null
+}
+
+const RESUME_MAX_MS = 600_000
+/** 后端开始算交易时段的时刻（北京时间，分钟）：9:15、12:58。 */
+const SESSION_STARTS = [9 * 60 + 15, 12 * 60 + 58]
+/**
+ * 不在交易时段时隔多久再看一次：离下一段开始不到 10 分钟就等到开始后 20 秒，否则 10 分钟
+ * （请求失败、电脑睡眠也不会一直停在旧数据）。用固定的 +8 小时算北京时间，不看浏览器时区。
+ */
+export function resumeDelay(now: number): number {
+  const bj = (now + 8 * 3600_000) % 86_400_000 // 北京时间当天过了多少毫秒
+  const waits = SESSION_STARTS.map((m) => m * 60_000 + 20_000 - bj).filter((ms) => ms > 0)
+  return Math.min(RESUME_MAX_MS, ...waits)
 }
 
 // ---------- 左栏与状态文案 ----------

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
+import { canReplaceDaily, rollDay, type SeenDay } from '../../kline/dailyReload'
 import type { PriceAlert, StockSituations } from '../../api/types'
 import { PriceAlertDialog } from '../../PriceAlerts'
 import { stalledNote } from '../../alertTargetModel'
@@ -94,7 +95,7 @@ function readTabs(): WatchTab[] {
 }
 
 /** 日线加载（先本地、再按需向行情源补齐）与向左翻更早历史。 */
-function useDailySeries(target: Target | null) {
+function useDailySeries(target: Target | null, quoteDay: string) {
   const [series, setSeries] = useState<SecuritySeries | null>(null)
   const [error, setError] = useState('')
   const [loadingMore, setLoadingMore] = useState(false)
@@ -125,6 +126,29 @@ function useDailySeries(target: Target | null) {
       if (r.needsRefresh) api.securitySeries(kind, code, { from }).then(apply, (e: Error) => { if (id === req.current && !r.dates.length) setError(e.message) })
     }, (e: Error) => { if (id === req.current) setError(e.message) })
   }, [kind, code, from])
+  // 报价换到新的一天：按第一次打开的方式重取（先本地，不全再向行情源取；北交所和部分指数本地不一定有前一天）。
+  // 页面开着过夜时，日 K 才不会缺前一天那根。只在 canReplaceDaily 允许时换，图上已有的历史只多不少。
+  const latest = useRef<SecuritySeries | null>(null)
+  useEffect(() => { latest.current = series })
+  const seenDay = useRef<SeenDay>({ key: '', day: '' })
+  useEffect(() => {
+    if (!kind || !code) return
+    const { seen, rolled } = rollDay(seenDay.current, `${kind}:${code}`, quoteDay)
+    seenDay.current = seen
+    if (!rolled) return
+    const id = req.current
+    const askedFirst = more.current.earliest
+    const swap = (r: SecuritySeries) => {
+      if (id !== req.current || !canReplaceDaily(latest.current, r, askedFirst)) return
+      setSeries(r)
+      more.current.earliest = r.dates[0]
+      if (r.dates[0] < askedFirst) more.current.hasMore = !!r.hasMore
+    }
+    api.securitySeries(kind, code, { from: askedFirst || from, local: true }).then((r) => {
+      if (r.needsRefresh && id === req.current) return api.securitySeries(kind, code, { from: askedFirst || from }).then(swap)
+      swap(r)
+    }).catch(() => {}) // 取不到就维持原样
+  }, [kind, code, from, quoteDay])
   const loadOlder = useCallback(() => {
     const m = more.current
     if (!kind || !code || !m.hasMore || m.busy || !m.earliest || Date.now() < m.retryAt) return
@@ -235,7 +259,8 @@ function CNWatchPage() {
     openRemembered()
   }, [target, openRemembered])
 
-  const { data, error: dataError, loadOlder, loadingMore } = useDailySeries(target)
+  const targetSnap = useQuoteSnap(target && hasRealtime(target.kind, target.code) ? quoteKey(target.kind, engineCode(target.kind, target.code)) : null)
+  const { data, error: dataError, loadOlder, loadingMore } = useDailySeries(target, targetSnap?.date ?? '')
   useEffect(() => { setRecent(readRecentSecurities()) }, [data])
 
   const sec = useMemo(() => {

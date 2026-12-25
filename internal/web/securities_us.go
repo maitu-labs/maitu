@@ -118,6 +118,9 @@ func (s *Server) usStatus(w http.ResponseWriter, r *http.Request) {
 			out["syncError"] = st.SyncError
 		}
 		out["today"] = s.usToday(r.Context())
+		if next, ok := s.us.NextSpecialDay(r.Context(), market.USMeta.LocalDate(s.now())); ok {
+			out["nextSpecialDay"] = usSessionOn(next) // 一直开着的美股页靠这个接口更新时段说明（不调用插件）
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

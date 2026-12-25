@@ -405,7 +405,7 @@ test('polling: every minute while trading, every 10 s while the first scan runs,
   assert.equal(cloudPollMs({ available: false, fix: 'sync.boards', boards: { enabled: true, running: true, ready: false } }), 10_000, 'the map appears by itself once industries are in')
   assert.equal(cloudPollMs({ available: false, fix: 'sync.boards', boards: { enabled: true, running: false, ready: false } }), 30_000)
   assert.equal(cloudPollMs({ phase: 'closed', available: true, fix: '', asOf: 'x', capsDay: '2026-12-23', capsFilling: true }), 60_000, '收盘后市值只补到一部分：接着取')
-  assert.equal(cloudPollMs({ phase: 'closed', available: true, fix: '', asOf: 'x', capsDay: '2026-12-23', capsFilling: false }), null, '补完或不再变多就停')
+  assert.equal(cloudPollMs({ phase: 'closed', available: true, fix: '', asOf: 'x', capsDay: '2026-12-23', capsFilling: false }, Date.parse('2026-12-23T16:00:00+08:00')), 600_000, '补完或不再变多就不再每分钟取')
   assert.equal(cloudPollMs(null), null)
   assert.equal(cloudQueryKey('all', 'mv'), 'market-cloud:all:mv')
 })
@@ -538,4 +538,21 @@ test('云图写的时间：午间休市不写成收盘，15:00 起写当天收�
   assert.deepEqual(at('offhours', `${day}T05:31:12+08:00`, '2026-12-24'), ['12-24 收盘', '12-24 收盘', '非交易时段 · 12-24 收盘定格'], '开盘前')
   assert.deepEqual(at('trading', `${day}T05:31:12+08:00`, '2026-12-24', { note: '今天还没开盘' }), ['12-24 收盘', '12-24 收盘', '今天还没开盘 · 12-24 收盘定格'], '集合竞价')
   assert.deepEqual(at('offhours', `${day}T11:45:50+08:00`, day, { stale: true })[1], '11:45 未更新')
+})
+
+test('页面一直开着：午休、盘前停下的云图到点自己接着刷新', async () => {
+  const { cloudPollMs, resumeDelay } = await import('./cloudModel.ts')
+  const at = (t) => Date.parse(`2026-12-25T${t}+08:00`)
+  const off = { phase: 'offhours', available: true, fix: '', asOf: 'x' }
+  assert.equal(cloudPollMs(off, at('11:33:00')), 600_000, '午休：10 分钟看一次')
+  assert.equal(cloudPollMs(off, at('12:55:00')), 200_000, '12:58:20 那一次拿到的就是交易时段')
+  assert.equal(cloudPollMs(off, at('09:10:00')), 320_000, '9:15:20')
+  assert.equal(cloudPollMs({ ...off, phase: 'closed' }, at('18:00:00')), 600_000)
+  assert.equal(cloudPollMs({ ...off, phase: 'trading' }, at('13:00:00')), 60_000)
+  // 从午休任意时刻开始，按返回的间隔一直等，12:58–12:59 之间必有一次
+  for (let start = at('11:33:00'); start < at('12:57:59'); start += 97_000) {
+    let t = start
+    while (t < at('12:58:00')) t += resumeDelay(t)
+    assert.ok(t < at('12:59:00'), new Date(t).toISOString())
+  }
 })
