@@ -52,9 +52,9 @@ func TestIndexMinuteVolumeIsAmount(t *testing.T) {
 func TestIndexAmountJumpOnSourceSwitchIsCapped(t *testing.T) {
 	at := time.Date(2026, 12, 21, 10, 0, 10, 0, Shanghai)
 	s := newSeries(Key{KindIndex, "sh000001"}, "2026-12-21")
-	s.apply(Quote{Kind: KindIndex, Price: 3600, Volume: 1e10, Amount: 1.2e11}, at)
+	s.apply(Quote{Kind: KindIndex, Source: "tdx", Price: 3600, Volume: 1e10, Amount: 1.2e11}, at)
 	// 另一个源的累计成交额多出 50 亿，但成交量只多 100 万股（按均价 12 元约 1200 万元）
-	res := s.apply(Quote{Kind: KindIndex, Price: 3601, Volume: 1e10 + 1e6, Amount: 1.2e11 + 5e9}, at.Add(3*time.Second))
+	res := s.apply(Quote{Kind: KindIndex, Source: "tencent", Price: 3601, Volume: 1e10 + 1e6, Amount: 1.2e11 + 5e9}, at.Add(3*time.Second))
 	if len(res.points) != 1 || res.points[0].Vol < 1.1e7 || res.points[0].Vol > 1.3e7 {
 		t.Fatalf("amount jump must be estimated from volume × average: %+v", res.points)
 	}
@@ -67,8 +67,8 @@ func TestIndexAmountJumpOnSourceSwitchIsCapped(t *testing.T) {
 		t.Fatalf("校准后不应出现跳变: %v", got)
 	}
 	// 之后正常增量照常累计（基线已跟上新源）
-	res = s.apply(Quote{Kind: KindIndex, Price: 3602, Volume: 1e10 + 2e6, Amount: 1.2e11 + 5e9 + 1.25e7}, at.Add(6*time.Second))
-	if got := res.points[0].Vol; got < 2.3e7 || got > 2.6e7 {
+	res = s.apply(Quote{Kind: KindIndex, Source: "tencent", Price: 3602, Volume: 1e10 + 2e6, Amount: 1.2e11 + 5e9 + 1.25e7}, at.Add(6*time.Second))
+	if got := res.points[0].Vol; got != 1.2e7+1.25e7 {
 		t.Fatalf("normal delta after the switch: %v", got)
 	}
 }

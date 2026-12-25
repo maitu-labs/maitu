@@ -201,11 +201,24 @@ func TestMinuteDayTrust(t *testing.T) {
 
 // 快照与两次校准覆盖同一组分钟，穷举 5! 种到达顺序。股量和指数金额应各自收敛。
 func TestMinuteTotalsAllOrders(t *testing.T) {
-	for _, key := range []Key{moutai, shIdx} {
-		t.Run(key.Code, func(t *testing.T) {
+	for _, tc := range []struct {
+		key  Key
+		jump bool
+	}{{moutai, false}, {shIdx, false}, {shIdx, true}} {
+		key := tc.key
+		name := key.Code
+		if tc.jump {
+			name += "/换源异常"
+		}
+		t.Run(name, func(t *testing.T) {
 			snapshot := func(at string, v float64) func(*series) {
 				return func(s *series) {
-					s.apply(Quote{Kind: key.Kind, Price: 100, Volume: v, Amount: v * 100}, sh(at))
+					q := Quote{Kind: key.Kind, Price: 100, Volume: v, Amount: v * 100, Source: "tdx"}
+					if tc.jump && v > 10000 {
+						q.Source = "tencent"
+						q.Amount += 5e9
+					}
+					s.apply(q, sh(at))
 				}
 			}
 			events := []func(*series){

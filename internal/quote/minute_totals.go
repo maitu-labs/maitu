@@ -1,6 +1,10 @@
 package quote
 
-import "time"
+import (
+	"cmp"
+	"slices"
+	"time"
+)
 
 // minuteTotals 保存交易分钟边界的累计值，end[0] 是开盘前，end[1] 是 09:31。
 // 同一边界只取大，缺失分钟沿用此前累计。先补旧分钟也只会改变相邻柱子的分配。
@@ -40,28 +44,83 @@ func (c *minuteTotals) between(from, to int) float64 {
 	return max(c.initial, c.end[to]) - max(c.initial, c.end[from])
 }
 
-// indexAmount 只跟踪原始快照与采信值的对应关系。分时校准写入分钟累计，不改来源的偏移。
-type indexAmount struct {
-	volume, accepted float64
-	offset           map[string]float64
+// 每个源只留首次读数（换源估算的锚点）及每分钟最大的原始累计，不保留逐笔历史。
+// 先按快照时刻还原采信的累计额，再与独立的分时校准取大。迟到快照也能修正后续换源的偏移。
+type indexReading struct {
+	at          time.Time
+	source      string
+	volume, raw float64
 }
 
-func (a *indexAmount) accept(q Quote) float64 {
-	amount := q.Amount - a.offset[q.Source]
-	if q.Volume < a.volume {
-		return min(amount, a.accepted)
+type indexKey struct {
+	source string
+	minute int
+}
+
+type indexAmounts struct {
+	raw                 map[indexKey]indexReading
+	calibration, merged minuteTotals
+}
+
+func (a *indexAmounts) snapshot(idx int, at time.Time, q Quote) {
+	if a.raw == nil {
+		a.raw = make(map[indexKey]indexReading)
 	}
-	if a.volume > 0 {
-		estimate := (q.Volume - a.volume) * a.accepted / a.volume
-		if amount-a.accepted > 3*estimate+1 {
-			// 换源时累计额异常跳涨，只采信按原均价估算的成交额。下一笔从新源原始值继续。
-			amount = a.accepted + estimate
-			if a.offset == nil {
-				a.offset = make(map[string]float64)
-			}
-			a.offset[q.Source] = q.Amount - amount
+	r := indexReading{at, q.Source, q.Volume, q.Amount}
+	first, end := indexKey{q.Source, -1}, indexKey{q.Source, idx}
+	if prev, ok := a.raw[first]; !ok || at.Before(prev.at) {
+		a.raw[first] = r
+	}
+	if prev := a.raw[end]; r.raw > prev.raw || (r.raw == prev.raw && r.volume > prev.volume) {
+		a.raw[end] = r
+	}
+
+	a.merge()
+}
+
+func (a *indexAmounts) merge() {
+	a.merged = a.calibration
+	if len(a.raw) == 0 {
+		return
+	}
+	// 排序依据事件时刻，不依赖抵达顺序。原始量额只负责识别和延续换源偏移。
+	readings := make([]indexReading, 0, len(a.raw))
+	for _, v := range a.raw {
+		readings = append(readings, v)
+	}
+	slices.SortFunc(readings, func(x, y indexReading) int {
+		if c := x.at.Compare(y.at); c != 0 {
+			return c
 		}
+		if c := cmp.Compare(x.volume, y.volume); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(x.raw, y.raw); c != 0 {
+			return c
+		}
+		return cmp.Compare(x.source, y.source)
+	})
+	if !a.merged.calibrated {
+		a.merged.firstAt, a.merged.initial = readings[0].at, readings[0].raw
 	}
-	a.volume, a.accepted = q.Volume, max(a.accepted, amount)
-	return amount
+	var volume, accepted float64
+	offset := map[string]float64{}
+	for _, v := range readings {
+		if v.volume < volume {
+			continue
+		}
+		amount := v.raw - offset[v.source]
+		if volume > 0 {
+			estimate := (v.volume - volume) * accepted / volume
+			// 本次跳变只认原均价估算的增量，后续该源的原始累计扣除同一个偏移。
+			if amount-accepted > 3*estimate+1 {
+				amount = accepted + estimate
+				offset[v.source] = v.raw - amount
+			}
+		}
+		volume, accepted = v.volume, max(accepted, amount)
+		i := MinuteIndex(v.at) + 1
+		a.merged.end[i] = max(a.merged.end[i], accepted)
+	}
+	a.merged.carry(1)
 }
