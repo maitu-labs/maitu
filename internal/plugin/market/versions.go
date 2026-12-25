@@ -121,39 +121,54 @@ func (m *Manager) migrateLegacyDir(ctx context.Context, rec store.InstalledPlugi
 	if err != nil || !samePath(rec.InstallDir, root) {
 		return rec, err
 	}
-	if _, err := os.Stat(filepath.Join(root, "plugin.json")); err != nil {
-		return rec, nil // 目录里没有清单，不是可迁移的旧布局
-	}
-	tmp := root + ".migrating"
-	_ = os.RemoveAll(tmp)
-	if err := os.Rename(root, tmp); err != nil {
-		return rec, fmt.Errorf("迁移旧插件目录失败：%w", err)
-	}
 	target := filepath.Join(root, versionDirName(rec.Version))
-	restore := func() { _ = os.RemoveAll(root); _ = os.Rename(tmp, root) }
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		restore()
-		return rec, fmt.Errorf("迁移旧插件目录失败：%w", err)
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		restore()
-		return rec, fmt.Errorf("迁移旧插件目录失败：%w", err)
+	tmp := root + ".migrating"
+	_, err = os.Stat(filepath.Join(root, "plugin.json"))
+	moved := err == nil
+	if moved {
+		if err = os.Rename(root, tmp); err != nil {
+			return rec, fmt.Errorf("迁移旧插件目录失败：%w", err)
+		}
+		if err = os.Mkdir(root, 0755); err == nil {
+			err = os.Rename(tmp, target)
+		}
+		if err != nil {
+			_ = os.Remove(root)
+			return rec, errors.Join(err, os.Rename(tmp, root))
+		}
+	} else if !os.IsNotExist(err) {
+		return rec, err
+	} else if _, err = os.Stat(filepath.Join(target, "plugin.json")); os.IsNotExist(err) {
+		return rec, nil // 没有清单，也没有上次迁移留下的同版本目录。
 	}
 	mf, err := readManifest(target)
-	var cmd []string
+	if err == nil && (mf.ID() != rec.ID || mf.Version != rec.Version) {
+		err = errors.New("迁移目录的插件名称或版本与安装记录不符")
+	}
+	next := rec
+	next.InstallDir = target
 	if err == nil {
-		cmd, err = resolveCommand(target, rec.Runtime, mf.Entry)
+		next.Command, err = resolveCommand(target, rec.Runtime, mf.Entry)
+	}
+	if err == nil {
+		err = m.store.SaveInstalledPlugin(ctx, next, time.Now())
 	}
 	if err != nil {
-		// 挪回去，保持旧布局可用。
-		_ = os.Rename(target, tmp)
-		restore()
+		if moved {
+			// 只撤销本次移动，绝不递归删除可能仍含插件文件的目录。
+			if restoreErr := os.Rename(target, tmp); restoreErr != nil {
+				return rec, errors.Join(err, restoreErr)
+			}
+			if restoreErr := os.Remove(root); restoreErr != nil {
+				return rec, errors.Join(err, restoreErr, os.Rename(tmp, target))
+			}
+			if restoreErr := os.Rename(tmp, root); restoreErr != nil {
+				return rec, errors.Join(err, restoreErr)
+			}
+		}
 		return rec, fmt.Errorf("迁移旧插件目录失败：%w", err)
 	}
-	rec.InstallDir, rec.Command = target, cmd
-	if err := m.store.SaveInstalledPlugin(ctx, rec, time.Now()); err != nil {
-		return rec, err
-	}
+	rec = next
 	log.Printf("pmarket: 已把插件 %s 迁移到按版本存放的目录 %s", rec.ID, target)
 	return rec, nil
 }

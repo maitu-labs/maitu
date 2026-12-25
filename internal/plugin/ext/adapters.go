@@ -41,15 +41,21 @@ type Incompatible struct {
 
 // Install 安装（或热替换）一个独立进程插件并桥接到对应业务注册表。
 func Install(spec Spec) (*Process, error) {
-	return install(spec, false)
+	return install(spec, false, nil)
 }
 
 // InstallOrReplace 允许覆盖同名已安装插件（用于插件在线更新或重装）。
 func InstallOrReplace(spec Spec) (*Process, error) {
-	return install(spec, true)
+	return install(spec, true, nil)
 }
 
-func install(spec Spec, replace bool) (*Process, error) {
+// InstallAfterCheck 在清单和全部角色校验通过后、发布新挂载前提交安装记录。
+// commit 在注册表锁内运行，不得回调插件注册表。失败时原挂载（含本地插件）保持原样。
+func InstallAfterCheck(spec Spec, commit func(*Process) error) (*Process, error) {
+	return install(spec, true, commit)
+}
+
+func install(spec Spec, replace bool, commit func(*Process) error) (*Process, error) {
 	p, err := load(spec, 2)
 	if err != nil {
 		return nil, err
@@ -78,6 +84,12 @@ func install(spec Spec, replace bool) (*Process, error) {
 			return nil, fmt.Errorf("插件 %s 的角色 %s 已由插件 %s 提供", m.ID(), roleID, owner)
 		}
 		if err := checkRole(role, m); err != nil {
+			return nil, err
+		}
+	}
+	// load 已验证相同清单，Upsert 只重复该验证并登记。
+	if commit != nil {
+		if err := commit(p); err != nil {
 			return nil, err
 		}
 	}
