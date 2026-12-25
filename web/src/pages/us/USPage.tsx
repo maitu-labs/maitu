@@ -4,6 +4,7 @@
 // 布局高度：页面根元素从自身顶部撑到视口底部（与 A 股看盘页同一套算法），TerminalLayout 填满它，三栏位置在两页之间一致。
 import { useEffect, useState } from 'react'
 import { api, type USSecurityStatus } from '../../api'
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { lastUSCode } from '../watch/usTarget'
 import { USTerminal } from './USTerminal'
@@ -24,6 +25,8 @@ export function USView({ code }: { code: string }) {
     api.securityUS(code, ctrl.signal).then(setStatus, (e: unknown) => { if (!ctrl.signal.aborted) setError(e) })
     return () => ctrl.abort()
   }, [code, attempt])
+  // 时段说明（今天开不开市、是否交易中）只在这个接口里：页面一直开着，跨过开盘、收盘和换日也要更新。取不到就沿用上一次的。
+  useVisibilityPoll(({ active }) => api.securityUS(code).then((s) => { if (active()) setStatus(s) }, () => {}), status?.code === code ? 5 * 60_000 : null, { key: code })
   const host = useTerminalHost()
   // 站内切换代码时三栏不卸载（不整页闪成“正在读取”），但立刻换成新代码：状态没回来之前用 pendingUSStatus，不显示上一只的内容。
   const ready = code !== '' && status && usReady(status) ? (status.code === code ? status : pendingUSStatus(status, code, error)) : null

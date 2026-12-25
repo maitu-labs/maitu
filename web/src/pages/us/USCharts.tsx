@@ -64,6 +64,17 @@ function USDailyChart({ code, quote, technical, palette }: ChartProps) {
     api.usDaily(code).then((r) => { if (alive) setRes(r) }, (e: Error) => { if (alive) setError(e.message) })
     return () => { alive = false }
   }, [code])
+  // 报价换到新的一天：重取日线，页面开着过夜时才不会缺中间那根。第一次拿到报价日期不算。
+  const quoteDay = quote?.date ?? ''
+  const seenDay = useRef({ code, day: quoteDay })
+  useEffect(() => {
+    const prev = seenDay.current
+    seenDay.current = { code, day: quoteDay || (prev.code === code ? prev.day : '') }
+    if (prev.code !== code || !prev.day || !quoteDay || quoteDay <= prev.day) return
+    let alive = true
+    api.usDaily(code).then((r) => { if (alive) setRes(r) }, () => {})
+    return () => { alive = false }
+  }, [code, quoteDay])
   const rows = useMemo(() => (res && res.code === code ? mergeQuoteIntoDaily(res, quote) : null), [res, code, quote])
   const data = useMemo<KlineData | null>(() => {
     if (!rows || !rows.dates.length) return null
