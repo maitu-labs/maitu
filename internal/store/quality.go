@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
@@ -28,23 +30,46 @@ func (s *Store) Calendar(ctx context.Context, mkt, version, from string) ([]stri
 	return out, rows.Err()
 }
 
+const stockDatesByCode = `SELECT d FROM stock_bar WHERE code=? AND d>=? ORDER BY d`
+
 func (s *Store) StockDates(ctx context.Context, kind, from string) (map[string][]string, error) {
-	kRows, err := s.db.QueryContext(ctx, `SELECT code FROM stock_list WHERE kind=?`, kind)
+	allowed, err := s.stockCodesOfKind(ctx, kind)
 	if err != nil {
 		return nil, err
 	}
-	allowed := map[string]bool{}
-	for kRows.Next() {
-		var c string
-		if err := kRows.Scan(&c); err != nil {
-			kRows.Close()
+	out := map[string][]string{}
+	if len(allowed) == 0 {
+		return out, nil
+	}
+	if !duckDialect() {
+		codes := slices.Sorted(maps.Keys(allowed))
+		dates := make([][]string, len(codes))
+		start := dateInt(from)
+		err = s.sqliteScan().each(ctx, codes, func(ctx context.Context, tx *sql.Tx) (func(int, string) error, error) {
+			st, err := tx.PrepareContext(ctx, stockDatesByCode)
+			if err != nil {
+				return nil, err
+			}
+			return func(i int, code string) error {
+				return queryEach(ctx, st, func(rows *sql.Rows) error {
+					var d int
+					if err := rows.Scan(&d); err != nil {
+						return err
+					}
+					dates[i] = append(dates[i], intDate(d))
+					return nil
+				}, code, start)
+			}, nil
+		})
+		if err != nil {
 			return nil, err
 		}
-		allowed[c] = true
-	}
-	kRows.Close()
-	if len(allowed) == 0 {
-		return map[string][]string{}, nil
+		for i, code := range codes {
+			if len(dates[i]) > 0 {
+				out[code] = dates[i]
+			}
+		}
+		return out, nil
 	}
 
 	rows, err := s.duckRead.QueryContext(ctx, `SELECT code, d FROM stock_bar WHERE d>=? ORDER BY code, d`, dateInt(from))
@@ -52,7 +77,6 @@ func (s *Store) StockDates(ctx context.Context, kind, from string) (map[string][
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string][]string{}
 	for rows.Next() {
 		var code string
 		var d int

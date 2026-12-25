@@ -1,13 +1,17 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"market-thermometer/internal/backtest"
+	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/store"
 )
 
 func TestScreenerBacktestSpecFromFilters(t *testing.T) {
@@ -33,12 +37,12 @@ func TestScreenerBacktestSpecFromFilters(t *testing.T) {
 	if _, _, code, _ := sbtSpec(screenerBacktestRequest{Filters: map[string]string{"kind": "fund"}}, "2026-12-11"); code != http.StatusBadRequest {
 		t.Fatalf("fund must be rejected, got %d", code)
 	}
-	// 同一组条件同一数据日 → 同一个任务；数据日变了 → 新任务。
+	// 同一日历修订号下，同一组条件同一数据日复用任务，数据日变了则新建。
 	a, _, _, _ := sbtSpec(screenerBacktestRequest{Filters: map[string]string{"mvMin": "100"}}, "2026-12-11")
 	b, _, _, _ := sbtSpec(screenerBacktestRequest{Filters: map[string]string{"mvMin": "100", "kind": "stock"}}, "2026-12-11")
 	c, _, _, _ := sbtSpec(screenerBacktestRequest{Filters: map[string]string{"mvMin": "100"}}, "2026-12-12")
-	if sbtID(a) != sbtID(b) || sbtID(a) == sbtID(c) {
-		t.Fatal("job id must depend on conditions and data date only")
+	if sbtID(a, 0) != sbtID(b, 0) || sbtID(a, 0) == sbtID(c, 0) {
+		t.Fatal("job id must distinguish data dates for the same conditions")
 	}
 }
 
@@ -144,5 +148,96 @@ func TestScreenerBacktestEndpointNeedsMarketData(t *testing.T) {
 	}
 	if w := do(h, http.MethodGet, "/api/screener/backtest/nope", "", cookies, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("%d", w.Code)
+	}
+}
+
+func TestScreenerBacktestCalendarRevision(t *testing.T) {
+	s, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	stocks := make([]ds.Stock, sbtMinUniverse)
+	bars := make(map[string][]ds.StockBar, len(stocks))
+	for i := range stocks {
+		code := strconv.Itoa(600000 + i)
+		stocks[i] = ds.Stock{Code: code, Kind: ds.KindStock}
+		bars[code] = []ds.StockBar{{Date: "2025-01-02", Close: 10, Mult: 1}}
+	}
+	if err := st.UpsertStockList(ctx, stocks, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStockBars(ctx, "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, "csindex", []ds.Point{{Date: "2025-01-01", Value: 3820.4}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// 占住队列，避免测试真的启动全市场回测。
+	s.screenerBTQueue().running = "busy"
+	defer screenerBTQueues.Delete(s)
+	start := func() string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.screenerBacktestStart(w, httptest.NewRequest(http.MethodPost, "/api/screener/backtest", strings.NewReader("{}")))
+		var j screenerBacktestJob
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &j) != nil || j.ID == "" {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return j.ID
+	}
+	old := start()
+	if start() != old {
+		t.Fatal("同一修订号应复用任务")
+	}
+	if n, err := st.DeleteIndexOffDays(ctx, []store.IndexOffDayRow{{Table: "raw_metric", Key: string(ds.CNHS300Close), Source: "csindex", Date: "2025-01-01"}}); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if start() == old {
+		t.Error("清理后不应复用旧任务")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/screener/backtest/"+old, nil)
+	req.SetPathValue("id", old)
+	w := httptest.NewRecorder()
+	s.screenerBacktestGet(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("仍能查询旧任务 %d", w.Code)
+	}
+}
+
+func TestScreenerHistoryUsesConfiguredRoute(t *testing.T) {
+	s, _, st := newTestServerWithStore(t)
+	ctx, now := t.Context(), time.Now()
+	if err := s.hub.Reload(ds.Env{}, []string{"csindex", "eastmoney"}, map[string][]string{string(ds.CNHS300Close): {"eastmoney", "csindex"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600001", Kind: ds.KindStock}}, now); err != nil {
+		t.Fatal(err)
+	}
+	var bars []ds.StockBar
+	for d := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC); len(bars) < 21; d = d.AddDate(0, 0, 1) {
+		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
+			bars = append(bars, ds.StockBar{Date: d.Format(time.DateOnly), Close: 10, Mult: 1})
+		}
+	}
+	if err := st.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"600001": bars}); err != nil {
+		t.Fatal(err)
+	}
+	for source, price := range map[string]float64{"csindex": 120, "eastmoney": 110} {
+		if _, err := st.UpsertPoints(ctx, ds.CNHS300Close, source, []ds.Point{{Date: bars[0].Date, Value: 100}, {Date: bars[20].Date, Value: price}}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	s.screener(w, httptest.NewRequest(http.MethodGet, "/api/screener?asOf="+bars[0].Date, nil))
+	var res struct {
+		Backtest         store.ScreenerBacktestSummary
+		CalendarRevision *int64
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Backtest.Horizons) == 0 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if got := res.Backtest.Horizons[0].BenchRet; got == nil || *got != .1 {
+		t.Error("未按配置优先取东财收盘价", w.Body.String())
+	}
+	if res.CalendarRevision == nil || *res.CalendarRevision != 0 {
+		t.Error("缺少日历修订号")
 	}
 }
