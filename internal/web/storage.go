@@ -245,18 +245,20 @@ func (s *Server) storageImportParquet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请指定要导入的快照包名称")
 		return
 	}
-	imported, err := s.store.ImportParquetSnapshot(ctx, strings.TrimSpace(req.Name), s.now())
+	result, err := s.store.ImportSnapshot(ctx, strings.TrimSpace(req.Name), s.now())
+	if result.Imported != nil {
+		// 行情已提交。跨库补齐元数据失败时也要使旧缓存失效。
+		s.invalidateScreenerCache()
+		s.invalidateMarketBreadth()
+	}
 	if err != nil {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
-	// 清空选股器缓存使新导入的数据立即生效
-	s.invalidateScreenerCache()
-	s.invalidateMarketBreadth()
 
-	s.audit(ctx, "storage.import_parquet", req.Name, map[string]any{"imported": imported})
+	s.audit(ctx, "storage.import_parquet", req.Name, map[string]any{"imported": result.Imported, "skipped": result.Skipped})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"imported":    imported,
+		"imported": result.Imported, "skipped": result.Skipped,
 		"engineStats": s.store.EngineStats(),
 	})
 }

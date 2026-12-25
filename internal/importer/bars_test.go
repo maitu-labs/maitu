@@ -46,3 +46,11 @@ func TestParseErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectUnsafeCSV(t *testing.T) {
+	for _, row := range []string{"600ABC,20260101,1,1", "51ABCD,20260101,1,1", "600000,20260101,NaN,1", "600000,20260101,1,+Inf"} {
+		if _, err := ParseBars(strings.NewReader("code,date,close,mult\n" + row)); err == nil {
+			t.Error(row)
+		}
+	}
+}
