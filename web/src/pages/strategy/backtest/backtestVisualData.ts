@@ -1,3 +1,21 @@
+import type { CustomSignalMark } from '../../../api/types'
+
+export function customMark(m: CustomSignalMark, buy: string, sell: string, neutral: string) {
+  const style = {
+    buy: { label: '买', symbol: 'triangle', color: buy, offset: 11 },
+    sell: { label: '卖', symbol: 'path://M0,0 L10,0 L5,10 Z', color: sell, offset: -11 },
+    cancel: { label: '撤单', symbol: 'circle', color: neutral, offset: -11 },
+  }[m.side]
+  return {
+    coord: [m.date, m.price],
+    symbol: style.symbol,
+    symbolSize: 10,
+    symbolOffset: [0, style.offset],
+    itemStyle: { color: style.color },
+    name: `${m.date}${m.signalDate && m.signalDate !== m.date ? `（信号 ${m.signalDate}）` : ''} ${style.label} · ${m.reason}`,
+  }
+}
+
 type Value = number | null | undefined
 
 export type MonthlyReturn = { year: string; months: (number | null)[]; total: number | null }

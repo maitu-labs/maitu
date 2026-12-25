@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -8,13 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/job"
+	"market-thermometer/internal/store"
 )
 
-// v7-W5b：多因子体检随卡片摘要在后台算：摘要任务跑完后，库里这条方案有 3 项体检（交易次数、样本外、成本加倍），
-// 体检接口带 key 返回它；还没算出来时回 202 并排队。
-func TestMultiFactorCheckRidesOnStatJob(t *testing.T) {
-	h, cookies, st, srv := newChatServer(t, "", nil)
+func seedStatCheckMarket(t *testing.T, st *store.Store) string {
+	t.Helper()
 	ctx := t.Context()
 	var days []string
 	for d := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC); len(days) < 200; d = d.AddDate(0, 0, 1) {
@@ -51,8 +53,17 @@ func TestMultiFactorCheckRidesOnStatJob(t *testing.T) {
 	if err := st.SaveStockExt(ctx, ext); err != nil {
 		t.Fatal(err)
 	}
+	return days[0]
+}
+
+// v7-W5b：多因子体检随卡片摘要在后台算：摘要任务跑完后，库里这条方案有 3 项体检（交易次数、样本外、成本加倍），
+// 体检接口带 key 返回它；还没算出来时回 202 并排队。
+func TestMultiFactorCheckRidesOnStatJob(t *testing.T) {
+	h, cookies, st, srv := newChatServer(t, "", nil)
+	ctx := t.Context()
+	from := seedStatCheckMarket(t, st)
 	raw, _ := json.Marshal(map[string]any{"kind": "multifactor", "name": "动量体检", "spec": map[string]any{
-		"from": days[0], "weights": map[string]any{"momentum": 100}, "topN": 3, "rebalance": "weekly", "costBps": 5, "stampDutyBps": 5}})
+		"from": from, "weights": map[string]any{"momentum": 100}, "topN": 3, "rebalance": "weekly", "costBps": 5, "stampDutyBps": 5}})
 	rec := do(h, http.MethodPost, "/api/strategies", string(raw), cookies, "http://mt.local")
 	var created struct {
 		Key      string `json:"key"`
@@ -157,4 +168,68 @@ func TestStrategyStatKeepsPreviousCheckWhenCheckFails(t *testing.T) {
 		return
 	}
 	t.Fatalf("no stat row: %+v", stats)
+}
+
+// 第一次排队超时后放开计算名额，不经任何页面请求也应得到完整的体检。
+func TestAutoStrategyRequeuesAfterBusy(t *testing.T) {
+	srv, st := newToolServer(t)
+	ctx, now := t.Context(), time.Now()
+	t.Cleanup(job.ForceComputeGate())
+	release := occupyFactorGate(t)
+	setLimit(t, &multiFactorStatTimeout, time.Second)
+	defer srv.runner.Shutdown(context.Background())
+	spec := backtest.MultiFactorSpec{From: seedStatCheckMarket(t, st), Weights: map[string]float64{"momentum": 100}, TopN: 3, Rebalance: "weekly"}
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := st.SaveMultiFactorStrategy(ctx, store.MultiFactorStrategy{Name: "排队体检", Spec: spec}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := job.MultiFactorKey(saved.ID)
+	account, err := st.CreateSimAccount(ctx, store.SimAccount{Name: "自动跟踪", Cash: 1e5, Start: spec.From}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.ReplaceSimBindings(ctx, account, []store.SimBinding{{StrategyKey: key, Mode: store.SimFollowAuto, AllocPct: .3}}, now); err != nil {
+		t.Fatal(err)
+	}
+	// 当前日期已有摘要，但加倍成本回测或体检曾超时，仍需补算。
+	date, err := st.StrategyDataDate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStrategyBacktestStat(ctx, key, store.MultiFactorSpecVersion(saved.Spec), date, []byte(`{"available":true}`), now); err != nil {
+		t.Fatal(err)
+	}
+	if srv.strategyStatFresh(ctx, key, date) {
+		t.Error("仅有摘要时不能把自动跟踪的体检视为完成")
+	}
+	srv.refreshAutoStrategyStats(ctx)
+	q := srv.strategyStatQueue()
+	for until := time.Now().Add(6 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		q.mu.Lock()
+		running := q.running
+		q.mu.Unlock()
+		if !running {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("第一次忙时不应占住队列等待重试")
+		}
+	}
+	if def, err := srv.runner.ResolveStrategy(ctx, key, now); err != nil || job.AutoSimBlock(def) == "" {
+		t.Fatalf("排队超时后缺体检，自动模拟必须继续拦截: %+v %v", def, err)
+	}
+	release()
+	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+		def, err := srv.runner.ResolveStrategy(ctx, key, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if def.Check == job.CheckPass || def.Check == job.CheckCaution || def.Check == job.CheckFail {
+			return
+		}
+	}
+	t.Fatal("首次排队超时后没有自动补齐体检")
 }

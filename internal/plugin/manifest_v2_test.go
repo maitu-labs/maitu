@@ -21,7 +21,7 @@ func TestManifestV1Unchanged(t *testing.T) {
 	}
 	// v2 字段都是 omitempty：v1 清单重新序列化后不多出任何字段。
 	out, _ := json.Marshal(m)
-	for _, key := range []string{"protocolVersion", "minHostVersion", "provides", "markets", "maxBatch"} {
+	for _, key := range []string{"protocolVersion", "minHostVersion", "provides", "markets", "maxBatch", "maxConcurrency"} {
 		if strings.Contains(string(out), key) {
 			t.Errorf("v1 manifest JSON gained %q: %s", key, out)
 		}
@@ -64,6 +64,7 @@ func TestManifestV2Invalid(t *testing.T) {
 		{Manifest{ProtocolVersion: 2, Markets: []string{"us"}}, "大写"},
 		{Manifest{Markets: []string{"US"}}, "markets 需要 protocolVersion 2"},
 		{Manifest{ProtocolVersion: 2, MaxBatch: 5000}, "maxBatch"},
+		{Manifest{ProtocolVersion: 2, MaxConcurrency: 100}, "maxConcurrency"},
 	}
 	for _, c := range cases {
 		m := c.m

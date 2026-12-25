@@ -87,16 +87,16 @@ export function conclusionParts(check: StrategyCheckResult | undefined) {
   const bt = check?.backtest
   if (!bt) return null
   // 超额用显示出来的两个一位小数相减，免得“5.7% 对 4.2%，多 1.4”这种对不上的 0.1。
-  const shownDiff = (Math.round(bt.cagr * 1000) - Math.round(bt.benchCagr * 1000)) / 10
-  const excess = shownDiff / 100
+  const shownDiff = bt.cagr == null || bt.benchCagr == null ? null : (Math.round(bt.cagr * 1000) - Math.round(bt.benchCagr * 1000)) / 10
+  const excess = shownDiff == null ? null : shownDiff / 100
   return {
     range: `${bt.from} ~ ${bt.to}`,
     cagr: pct(bt.cagr),
     bench: pct(bt.benchCagr),
-    excess: signedPP(excess),
+    excess: excess == null ? '—' : signedPP(excess),
     /** 超额的绝对值（个百分点，一位小数），配合 beat 写“多 / 少 x 个百分点”。 */
-    excessPP: Math.abs(shownDiff).toFixed(1),
-    beat: excess >= 0,
+    excessPP: shownDiff == null ? null : Math.abs(shownDiff).toFixed(1),
+    beat: excess != null && excess >= 0,
     oos: bt.oosCagr == null || bt.oosBenchCagr == null ? null : { cagr: pct(bt.oosCagr), bench: pct(bt.oosBenchCagr), split: bt.split },
     maxDD: pct(bt.maxDD),
     benchMaxDD: pct(bt.benchMaxDD),

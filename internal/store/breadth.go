@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -199,6 +200,19 @@ type barRow struct {
 	mult  float64
 }
 
+// ValidateStockBars 在导入登记证券和写日线之前共用，避免整批中含无效价格或乘数。
+func ValidateStockBars(code string, bars []ds.StockBar) error {
+	if !ds.SixDigitCode(code) {
+		return fmt.Errorf("证券代码 %q 应为六位数字", code)
+	}
+	for _, b := range bars {
+		if !ds.ValidBarValue(b.Close) || !ds.ValidBarValue(b.Mult) {
+			return fmt.Errorf("%s %s 的收盘价或除权乘数不合法", code, b.Date)
+		}
+	}
+	return nil
+}
+
 // flattenStockBars 去重（同一天以后出现的为准）并记下每只的最后日期。
 func flattenStockBars(bars map[string][]ds.StockBar) ([]barRow, map[string]int) {
 	lastByCode := make(map[string]int, len(bars))
@@ -232,6 +246,11 @@ func (s *Store) saveStockBatch(ctx context.Context, bySource map[string]map[stri
 	}
 	var batches []sourceRows
 	for _, source := range slices.Sorted(maps.Keys(bySource)) {
+		for code, bars := range bySource[source] {
+			if err := ValidateStockBars(code, bars); err != nil {
+				return err
+			}
+		}
 		flat, last := flattenStockBars(bySource[source])
 		if len(flat) > 0 {
 			batches = append(batches, sourceRows{source, flat, last})

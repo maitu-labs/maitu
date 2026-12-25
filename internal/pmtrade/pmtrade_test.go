@@ -3,6 +3,7 @@ package pmtrade
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"math"
 	"path/filepath"
@@ -202,7 +203,7 @@ func TestSimBroker(t *testing.T) {
 	if len(v.State.Positions) != 2 || v.State.Orders != 3 || len(v.Orders) != 7 {
 		t.Fatalf("view %+v orders %d", v.State, len(v.Orders))
 	}
-	if math.Abs(v.Equity-(v.State.Cash+v.State.Positions[0].Shares*v.State.Positions[0].Mark+v.State.Positions[1].Shares*v.State.Positions[1].Mark)) > 0.006 {
+	if v.Equity == nil || math.Abs(*v.Equity-(v.State.Cash+v.State.Positions[0].Shares*.49+v.State.Positions[1].Shares*.50)) > 0.006 {
 		// 估值：Up 按买一 0.49，Down 按 1 − 0.50 = 0.50
 		t.Fatalf("equity %+v", v)
 	}
@@ -220,7 +221,7 @@ func TestSimBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, _ = b.Account(ctx, id)
-	if !near(v.State.Cash, cashBefore+upShares) || !v.State.Positions[0].Settled || math.Abs(v.Equity-v.State.Cash) > 0.006 {
+	if !near(v.State.Cash, cashBefore+upShares) || !v.State.Positions[0].Settled || v.Equity == nil || math.Abs(*v.Equity-v.State.Cash) > 0.006 {
 		t.Fatalf("settled %+v", v.State)
 	}
 	if !near(v.State.Cash, 100+v.State.Realized) {
@@ -345,5 +346,83 @@ func TestSimProposalApprovalKeepsOrderAndDecisionTogether(t *testing.T) {
 	p, err = st.PMProposalByID(ctx, haltID)
 	if err != nil || p.Status != "approved" || p.OrderID != o.ID || p.Reason != o.Reason {
 		t.Fatalf("rejected order decision: %+v, %v", p, err)
+	}
+}
+
+type quoteSource struct {
+	fakeSrc
+	batch []ds.Book
+	err   error
+}
+
+func (s *quoteSource) Books(context.Context, []string) ([]ds.Book, error) { return s.batch, s.err }
+
+func TestAccountMissingQuotesAndCostLimits(t *testing.T) {
+	ctx := t.Context()
+	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "pm.db"), store.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	ev := ds.PMEvent{ID: "event", Slug: "btc-updown-5m-1", Markets: []ds.PMMarket{{ConditionID: "m", Tokens: []string{"up", "down"}, Outcomes: []string{"Up", "Down"}, Winner: -1, FeeRate: .05, FeeExp: 1}}}
+	if err := st.SavePMEvents(ctx, []ds.PMEvent{ev}, now); err != nil {
+		t.Fatal(err)
+	}
+	src := &quoteSource{fakeSrc: fakeSrc{book: ds.Book{Time: now, Asks: []ds.BookLevel{{Price: .5, Size: 100}}}}}
+	sim := NewSim(st, src)
+	for _, caps := range [][2]float64{{20, 100}, {100, 20}, {20.5, 20.5}} {
+		params := pmsim.Params{MaxMarketUSD: caps[0], MaxAssetUSD: caps[1], MaxOrderUSD: 20, MaxDailyUSD: 20}
+		id, err := st.CreatePMSimAccount(ctx, store.PMSimAccount{Cash: 100, Params: params}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		order, err := sim.Place(ctx, OrderReq{Account: id, Slug: ev.Slug, Side: pmsim.Buy, Shares: 40})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if caps[0] == 20 || caps[1] == 20 {
+			if order.Status != pmsim.StatusRejected || order.Fill.Gross != 0 {
+				t.Errorf("fee outside cap %v: %+v", caps, order)
+			}
+			continue
+		}
+		if order.Status != pmsim.StatusFilled {
+			t.Fatal(order)
+		}
+		for _, tc := range []struct {
+			name          string
+			source        ds.PredictionSource
+			mark, eq, pnl any
+		}{
+			{"disabled", nil, nil, nil, nil}, {"error", &quoteSource{err: errors.New("offline")}, nil, nil, nil}, {"missing", &quoteSource{batch: []ds.Book{{Token: "other"}}}, nil, nil, nil},
+			{"empty", &quoteSource{batch: []ds.Book{{Token: "up", Time: now}}}, 0., 79.5, -20.5},
+			{"bid", &quoteSource{batch: []ds.Book{{Token: "up", Time: now, Bids: []ds.BookLevel{{Price: .6, Size: 10}}}}}, .6, 103.5, 3.5},
+		} {
+			v, err := NewSim(st, tc.source).Account(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Equity, Unrealized any
+				State              struct {
+					Positions []struct {
+						Mark     any
+						MarkTime *time.Time
+					}
+				}
+			}
+			if err = json.Unmarshal(data, &got); err != nil {
+				t.Fatal(err)
+			}
+			p := got.State.Positions[0]
+			if got.Equity != tc.eq || got.Unrealized != tc.pnl || p.Mark != tc.mark || (p.Mark != nil && (p.MarkTime == nil || !p.MarkTime.Equal(now))) {
+				t.Errorf("%s: %+v", tc.name, got)
+			}
+		}
 	}
 }
