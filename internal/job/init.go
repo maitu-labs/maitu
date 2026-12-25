@@ -23,9 +23,10 @@ import (
 //	2 names     证券清单与名称                             → 名称、搜索
 //	3 watchlist 自选、持仓与核心 ETF 日线                   → 看盘、我的今天
 //	4 indices   境内宽基与海外指数日线                       → 指数走势、风格罗盘、全球市场
-//	5 stocks    全市场日线第一遍：每只只取最近一年多（分片执行、可暂停、可续传、限并发）→ 选股、看盘
-//	5b history  全市场日线第二遍：把更早的历史补全（同样分片）               → 回测、因子、市场广度、多年分位
+//	5 stocks    全市场日线第一遍：每只股票只取最近一年多（分片执行、可暂停、可续传、限并发）→ 选股、看盘
 //	6 valuation 个股估值（股本 × 本地日线、按公告日对齐的财报，分片执行、可暂停）→ 选股市值与 PE/PB、价值因子
+//	7 history   全市场日线第二遍：把股票更早的历史补全、取场内基金（同样分片），补完后把估值从头重算一遍
+//	                                                                   → 回测、因子、市场广度、多年分位
 //	7 fundamentals 东财财报与现金分红（重点股票最近几期；全市场财报历史已在第 6 阶段由通达信写入）
 //	8 derived   广度、温度重算与因子快照                     → 温度第四维、选股方案
 const (
@@ -91,9 +92,9 @@ var initPhaseDefs = []InitPhase{
 	{Key: "names", Label: "证券清单与名称", Unlocks: "证券名称、搜索", Estimate: "约 1 分钟"},
 	{Key: "watchlist", Label: "自选、持仓与核心 ETF", Unlocks: "看盘、首页“我的”", Estimate: "1–2 分钟"},
 	{Key: "indices", Label: "指数日线", Unlocks: "指数走势、风格罗盘、全球市场", Estimate: "约 1 分钟"},
-	{Key: "stocks", Label: "全市场日线（最近一年多）", Unlocks: "选股、看盘", Estimate: "约 20–40 分钟，看网络快慢（后台进行）"},
-	{Key: "history", Label: "更早的历史日线", Unlocks: "回测、因子、市场广度、多年估值分位", Estimate: "1–2 小时，看网络快慢（后台进行）"},
-	{Key: "valuation", Label: "个股估值", Unlocks: "选股市值与 PE/PB、价值因子、预设回测", Estimate: "约 1–1.5 小时（后台进行）"},
+	{Key: "stocks", Label: "全市场股票日线（最近一年多）", Unlocks: "选股、看盘", Estimate: "约 15–30 分钟，看网络快慢（后台进行）"},
+	{Key: "valuation", Label: "个股估值", Unlocks: "选股市值与 PE/PB、价值因子", Estimate: "几分钟到十几分钟（后台进行）"},
+	{Key: "history", Label: "更早的历史日线与场内基金", Unlocks: "回测、因子、市场广度、多年估值分位、场内基金", Estimate: "1.5–2.5 小时，看网络快慢（后台进行）"},
 	{Key: "fundamentals", Label: "财报与分红（东财）", Unlocks: "重点股票最近几期财报、确认的现金分红", Estimate: "约 10–30 分钟（后台进行）"},
 	{Key: "derived", Label: "广度与因子快照", Unlocks: "温度第四维、选股方案", Estimate: "几分钟"},
 }
@@ -361,7 +362,8 @@ func (in *Initializer) valuationNow() string {
 // key 是 "stocks"（第一遍：有日线的 / 全部）或 "history"（第二遍：历史已补全的 / 有日线的）。
 func (in *Initializer) stockProgress(ctx context.Context, key string) (done, total int, eta int64) {
 	if in.runner != nil {
-		if cur := in.runner.Current(); cur != nil && cur.State == "running" && cur.Kind == "init-"+key && cur.planned > 0 {
+		// 只在任务正在取日线时用它的数：第二遍收尾时同一个任务还会重算估值，那时的数是估值的。
+		if cur := in.runner.Current(); cur != nil && cur.State == "running" && cur.Kind == "init-"+key && cur.Phase == "stocks" && cur.planned > 0 {
 			in.mu.Lock()
 			defer in.mu.Unlock()
 			if cur.EtaSec > 0 {
@@ -373,11 +375,9 @@ func (in *Initializer) stockProgress(ctx context.Context, key string) (done, tot
 	funds := in.runner == nil || !in.runner.runtime(ctx).skipFunds
 	var err error
 	if key == "history" {
-		var shallow int
-		shallow, total, err = in.store.HistoryCoverage(ctx, funds)
-		done = total - shallow
+		done, total, err = in.store.HistoryProgress(ctx, funds)
 	} else {
-		done, total, err = in.store.BarCoverage(ctx, funds)
+		done, total, err = in.store.BarCoverage(ctx, false) // 第一遍只做股票
 	}
 	if err != nil {
 		return 0, 0, 0
@@ -510,11 +510,11 @@ func (in *Initializer) next() (idx int, ok bool) {
 			continue
 		}
 		open = true
-		if phase.Key == "history" && !in.phaseSettled("stocks") {
-			continue // 第二遍等第一遍结束
+		if (phase.Key == "valuation" || phase.Key == "history") && !in.phaseSettled("stocks") {
+			continue // 估值、第二遍等第一遍结束。第二遍不等估值：估值在等重试时不该挡住它。
 		}
-		if (phase.Key == "derived" || phase.Key == "valuation" || phase.Key == "fundamentals") && !(in.phaseSettled("stocks") && in.phaseSettled("history")) {
-			continue // 估值、广度与因子要等全市场日线两遍都结束
+		if (phase.Key == "derived" || phase.Key == "fundamentals") && !(in.phaseSettled("stocks") && in.phaseSettled("history")) {
+			continue // 财报、广度与因子要等全市场日线两遍都结束
 		}
 		if phase.RetryAt != "" {
 			if at, err := time.Parse(time.RFC3339, phase.RetryAt); err == nil && now.Before(at) {
@@ -887,9 +887,24 @@ func (r *Runner) initStocks(ctx context.Context, slice time.Duration, yield <-ch
 	return r.initStockPass(ctx, slice, yield, stockSyncRecent)
 }
 
-// initHistory 做一片第二遍：把只有近期一段的证券从头取一遍（stockSyncDeepen）。同样分片、可让路、可续传。
+// initHistory 做一片第二遍（stockSyncDeepen）：把只有近期一段的股票从头取一遍、取场内基金、其余追到最新。
+// 同样分片、可让路、可续传。日线都取完之后，补上了更早历史的股票要把估值从头重算（只读本地数据，
+// 全市场约几分钟）：这一步也在这个阶段里做，一片做不完就“稍后继续”。重算没做完不挡住阶段结束，
+// 标记留在库里，之后每日同步的估值步骤接着算。
 func (r *Runner) initHistory(ctx context.Context, slice time.Duration, yield <-chan struct{}) phaseResult {
-	return r.initStockPass(ctx, slice, yield, stockSyncDeepen)
+	res := r.initStockPass(ctx, slice, yield, stockSyncDeepen)
+	if res.state != "done" || res.more || r.valuationSource(ctx) == nil {
+		return res
+	}
+	if redo, err := r.store.ValuationRedoCodes(ctx); err != nil || len(redo) == 0 {
+		return res
+	}
+	v := r.initValuation(ctx, slice, yield)
+	if v.more {
+		return phaseResult{state: "done", more: true, progress: true, detail: res.detail + "；正在把估值按完整历史重算"}
+	}
+	res.detail += "；估值重算：" + v.detail
+	return res
 }
 
 func (r *Runner) initStockPass(ctx context.Context, slice time.Duration, yield <-chan struct{}, mode stockSyncMode) phaseResult {
@@ -900,11 +915,11 @@ func (r *Runner) initStockPass(ctx context.Context, slice time.Duration, yield <
 	if mode, _ := r.store.Setting(ctx, SettingFullStocksMode); mode == FullStocksManual {
 		return phaseResult{state: PhaseSkipped, detail: "全市场日线已设为仅手动同步"}
 	}
-	// 进展：第一遍看有日线的证券数，第二遍看历史已补全的证券数。
+	// 进展：第一遍看有日线的股票数，第二遍看历史已取全的证券数。
 	measure := func() (done, total int) {
 		if mode == stockSyncDeepen {
-			shallow, n, _ := r.store.HistoryCoverage(ctx, !cfg.skipFunds)
-			return n - shallow, n
+			deep, n, _ := r.store.HistoryProgress(ctx, !cfg.skipFunds)
+			return deep, n
 		}
 		st, _ := r.store.StockStats(ctx)
 		return st.WithBars, st.Stocks
@@ -935,10 +950,10 @@ func (r *Runner) initStockPass(ctx context.Context, slice time.Duration, yield <
 	err := r.syncStocksWith(sliceCtx, runCtx, stats.Stocks > 0, mode)
 	after, total := measure()
 	progress := fmt.Sprintf("已有日线 %d / %d 只", after, total)
-	finished := "最近一年多的日线取完，" + progress + "；更早的历史接着补"
+	finished := "股票最近一年多的日线取完，" + progress + "；更早的历史和场内基金接着补"
 	if mode == stockSyncDeepen {
-		progress = fmt.Sprintf("历史已补全 %d / %d 只", after, total)
-		finished = "更早的历史日线补完，" + progress
+		progress = fmt.Sprintf("历史已取全 %d / %d 只", after, total)
+		finished = "更早的历史日线与场内基金取完，" + progress
 	}
 	grew := after > before
 	switch {

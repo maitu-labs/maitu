@@ -22,13 +22,16 @@ DROP TABLE IF EXISTS stock_meta;
 CREATE TABLE IF NOT EXISTS stock_list (
   code TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'stock', delisted INT NOT NULL DEFAULT 0,
   last_date INT, source TEXT, updated_at TEXT,
-  hist_from INT
+  hist_from INT, val_redo INT
 ) WITHOUT ROWID;
 `
 
 // stock_list.hist_from：本地日线从哪天起是连续取全的（YYYYMMDD）。只在知道取了哪一段时才写（全市场同步、
 // 按需取一段）；NULL 表示不知道，按“历史已取全”对待（这一列出现之前的库、导入的数据都是这样）。
 // 晚于 HistDeepBefore 的算“只有近期一段”：全市场同步会把它从头补一遍。
+//
+// stock_list.val_redo：这只股票的估值要从头重算（1）。日线的起点前移时（补上了更早的历史）和 hist_from
+// 在同一条语句里置位：估值平时只从上次算到的日期往后算，不置位的话，补上的更早日线永远没有市值和 PE。
 
 func (s *Store) migrateBreadth() error {
 	if _, err := s.db.Exec(breadthMetaSchema); err != nil {
@@ -47,7 +50,15 @@ func (s *Store) migrateBreadth() error {
 		return err
 	}
 	if n == 0 {
-		_, err := s.db.Exec(`ALTER TABLE stock_list ADD COLUMN hist_from INT`)
+		if _, err := s.db.Exec(`ALTER TABLE stock_list ADD COLUMN hist_from INT`); err != nil {
+			return err
+		}
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('stock_list') WHERE name='val_redo'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		_, err := s.db.Exec(`ALTER TABLE stock_list ADD COLUMN val_redo INT`)
 		return err
 	}
 	return nil
@@ -319,6 +330,8 @@ func (s *Store) advanceStockLastDates(ctx context.Context, source string, lastBy
 			WHEN hist_from IS NULL THEN NULL
 			WHEN ?1<hist_from AND ?2>=hist_from THEN ?1
 			ELSE hist_from END,
+		val_redo=CASE WHEN ?1<>0 AND last_date IS NOT NULL AND hist_from IS NOT NULL AND ?1<hist_from AND ?2>=hist_from THEN 1
+			ELSE val_redo END,
 		last_date=MAX(COALESCE(last_date,0), ?3), source=?4 WHERE code=?5`)
 	if err != nil {
 		return err
@@ -412,6 +425,18 @@ func (s *Store) HistoryCoverage(ctx context.Context, funds bool) (shallow, withB
 	return shallow, withBars, err
 }
 
+// HistoryProgress 是“历史取全了的 / 清单里要取日线的”证券数（首次初始化第二遍的进度）：有日线、
+// 并且不是只有近期一段的算取全；已退市且已有日线的不会再取，两边都不算。funds 为 true 时加场内基金。
+func (s *Store) HistoryProgress(ctx context.Context, funds bool) (deep, total int, err error) {
+	q := `SELECT COALESCE(SUM(last_date IS NOT NULL AND (hist_from IS NULL OR hist_from <= ?)),0), COUNT(*)
+		FROM stock_list WHERE NOT (delisted=1 AND last_date IS NOT NULL)`
+	if !funds {
+		q += ` AND kind='stock'`
+	}
+	err = s.db.QueryRowContext(ctx, q, dateInt(HistDeepBefore)).Scan(&deep, &total)
+	return deep, total, err
+}
+
 // HistoryPending 报告全市场个股的更早历史是不是还没补完：只有近期一段的股票超过 5%。
 // 这时凡是要用多年历史的全市场计算（广度、因子、全市场回测、多年分位）都不能出数。
 // 容忍 5% 与全市场同步容忍的失败比例一致：个别新加进来、当晚才补的股票不应该把这些功能全部拦住。
@@ -436,6 +461,42 @@ func (s *Store) ShallowCodes(ctx context.Context) (map[string]bool, error) {
 		out[code] = true
 	}
 	return out, rows.Err()
+}
+
+// ValuationRedoCodes 返回估值要从头重算的股票（日线补上了更早的历史）。
+func (s *Store) ValuationRedoCodes(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT code FROM stock_list WHERE val_redo=1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		out[code] = true
+	}
+	return out, rows.Err()
+}
+
+// ClearValuationRedo 在这些股票的估值从头算完并落库之后清掉标记。
+func (s *Store) ClearValuationRedo(ctx context.Context, codes []string) error {
+	if len(codes) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, code := range codes {
+		if _, err := tx.ExecContext(ctx, `UPDATE stock_list SET val_redo=NULL WHERE code=?`, code); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // HistoryPendingReason 是历史没补完时给用户看的一句话。

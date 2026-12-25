@@ -65,11 +65,22 @@ func TestStockHistFrom(t *testing.T) {
 		{"全市场同步从头取", BarCover{From: "2005-01-01"}, []string{"2010-01-04", "2026-12-25"}, "2005-01-01", false},
 		{"取全之后不会再变浅", BarCover{From: "2026-12-10"}, []string{"2026-12-25"}, "2005-01-01", false},
 	}
+	redoAfter := map[string]bool{"K 线向左翻一页，正好接上": true, "全市场同步从头取": true, "取全之后不会再变浅": true}
 	for _, s := range steps {
 		save("600001", &s.cover, s.dates...)
+		// 起点前移（补上了更早的日线）时标记“估值从头重算”；首次写入、普通增量、接不上的一段都不标。
+		if redo, err := st.ValuationRedoCodes(ctx); err != nil || redo["600001"] != redoAfter[s.name] {
+			t.Fatalf("%s：估值重算标记 %v（%v），应为 %v", s.name, redo, err, redoAfter[s.name])
+		}
 		if x := info("600001"); x.HistFrom != s.want || x.Shallow() != s.shallow || x.LastDate != "2026-12-25" && x.LastDate != "2026-12-24" {
 			t.Fatalf("%s：%+v，起点应为 %s、只有近期一段=%v", s.name, x, s.want, s.shallow)
 		}
+	}
+	if err := st.ClearValuationRedo(ctx, []string{"600001"}); err != nil {
+		t.Fatal(err)
+	}
+	if redo, _ := st.ValuationRedoCodes(ctx); len(redo) != 0 {
+		t.Fatalf("清掉之后：%v", redo)
 	}
 	// 不知道取了哪一段的写入（导入、盘后包）：不记起点，按取全对待；之后的同步也不会把它标成只有近期一段。
 	save("600002", nil, "2026-12-24")

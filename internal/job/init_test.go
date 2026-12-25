@@ -93,11 +93,11 @@ func TestInitializerAutoStartsOnEmptyCoreAndRunsPhasesInOrder(t *testing.T) {
 		t.Fatalf("auto start: %+v", in.Status(t.Context()))
 	}
 	stepUntilDone(t, in, 14)
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "history", "valuation", "fundamentals", "derived"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "valuation", "history", "fundamentals", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	jobs, err := st.RecentJobs(t.Context(), 10)
-	if err != nil || len(jobs) != 9 || jobs[0].Job != "init-derived" || jobs[1].Job != "init-fundamentals" || jobs[2].Job != "init-valuation" || jobs[3].Job != "init-history" || jobs[8].Job != "init-core" {
+	if err != nil || len(jobs) != 9 || jobs[0].Job != "init-derived" || jobs[1].Job != "init-fundamentals" || jobs[2].Job != "init-history" || jobs[3].Job != "init-valuation" || jobs[8].Job != "init-core" {
 		t.Fatalf("each phase is its own job: %+v %v", jobs, err)
 	}
 	// 重启后读到“已完成”，不会再次自动开始。
@@ -123,7 +123,7 @@ func TestInitializerRetriesPartialPhaseAndResumesAfterRestart(t *testing.T) {
 		t.Fatalf("names: %+v", names)
 	}
 	// 全市场第一片没做完，第二片完成；广度与因子要等全市场结束。
-	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "stocks", "history", "valuation", "fundamentals", "derived"}) {
+	if got := fake.calls(); !slices.Equal(got, []string{"core", "names", "watchlist", "indices", "stocks", "stocks", "valuation", "history", "fundamentals", "derived"}) {
 		t.Fatalf("order: %v", got)
 	}
 	if st.State != InitRunning {
@@ -989,10 +989,16 @@ func TestInitStocksTwoPasses(t *testing.T) {
 	if res := run("init-stocks", r.initStocks, time.Minute); res.state != "done" || res.more {
 		t.Fatalf("第一遍：%+v", res)
 	}
-	if !slices.Equal(src.order, []string{"600001", "600002", "600003", "600004", "510300"}) {
-		t.Fatalf("第一遍应先股票后基金：%v", src.order)
+	if !slices.Equal(src.order, []string{"600001", "600002", "600003", "600004"}) {
+		t.Fatalf("第一遍只做股票，场内基金留给第二遍：%v", src.order)
+	}
+	if len(rows("510300")) != 0 {
+		t.Fatal("第一遍不该取场内基金")
 	}
 	for code := range src.full {
+		if code == "510300" {
+			continue
+		}
 		if got := src.froms[code]; len(got) != 1 || got[0] != recentFrom {
 			t.Fatalf("%s 第一遍应只请求一次、从 %s 起：%v", code, recentFrom, got)
 		}
@@ -1005,8 +1011,8 @@ func TestInitStocksTwoPasses(t *testing.T) {
 	}
 	list, _ := st.StockList(t.Context())
 	for _, x := range list {
-		if !x.Shallow() {
-			t.Fatalf("第一遍后都应记为只有近期一段：%+v", x)
+		if x.Kind == ds.KindStock && !x.Shallow() {
+			t.Fatalf("第一遍后股票都应记为只有近期一段：%+v", x)
 		}
 	}
 	// 这时要长历史的计算都不出数
@@ -1027,25 +1033,25 @@ func TestInitStocksTwoPasses(t *testing.T) {
 		t.Fatalf("历史没补完时因子研究应写样本不足：%+v %v", fr, err)
 	}
 
-	// —— 两遍之间过了一个交易日 ——
-	clock = time.Date(2026, 12, 11, 16, 0, 0, 0, ds.Shanghai)
-
-	// —— 第二遍：每片只来得及补 1 只，中途“重启”一次 ——
+	// —— 第二天盘中开始第二遍（目标日还是前一天），每片只来得及补 1 只 ——
+	clock = time.Date(2026, 12, 11, 10, 0, 0, 0, ds.Shanghai)
 	src.mu.Lock()
 	src.perSlice, src.order = 1, nil
 	src.mu.Unlock()
 	if res := run("init-history", r.initHistory, 300*time.Millisecond); !res.more || !res.progress {
 		t.Fatalf("第二遍第一片应是“稍后继续”并有进展：%+v", res)
 	}
-	if x := rows("600001"); !slices.Equal(x, src.upTo("600001", "")) {
+	if x := rows("600001"); !slices.Equal(x, src.upTo("600001", "")) || x[len(x)-1].Date != "2026-12-10" {
 		t.Fatalf("600001 第二遍后 %d 行，从头取全应为 %d 行", len(x), len(src.upTo("600001", "")))
 	}
 	if err := r.historyPending(t.Context()); err == nil {
 		t.Fatal("只补了 1 只，仍应判为历史没补完")
 	}
-	r.stockRoundAsked("") // 重启：内存里“这一轮问过谁”没有了，只剩库里的记录
+	// —— 第二遍做到一半收盘了、还“重启”了一次：内存里“这一轮问过谁”没有了，只剩库里的记录 ——
+	clock = time.Date(2026, 12, 11, 16, 0, 0, 0, ds.Shanghai)
+	r.stockRoundAsked("")
 	var res phaseResult
-	for range 8 {
+	for range 12 {
 		if res = run("init-history", r.initHistory, 300*time.Millisecond); !res.more {
 			break
 		}
@@ -1053,8 +1059,12 @@ func TestInitStocksTwoPasses(t *testing.T) {
 	if res.state != "done" || res.more {
 		t.Fatalf("第二遍没有收尾：%+v", res)
 	}
-	if !slices.Equal(src.order, []string{"600001", "600002", "600003", "600004", "510300"}) {
-		t.Fatalf("第二遍应先股票后基金、补过的不重复：%v", src.order)
+	// 先补股票的历史，再取基金，最后把收盘前就补完的 600001 追到当天；补过的不重复从头取
+	if !slices.Equal(src.order, []string{"600001", "600002", "600003", "600004", "510300", "600001"}) {
+		t.Fatalf("第二遍的顺序：%v", src.order)
+	}
+	if got := src.froms["600001"]; len(got) != 3 || got[1] != stockFetchFrom || got[2] < "2026-11-01" {
+		t.Fatalf("600001 应是：最近一段、从头取、收盘后追最近几天：%v", got)
 	}
 	// —— 做完后：每一行和一次取全的相同 ——
 	for code := range src.full {

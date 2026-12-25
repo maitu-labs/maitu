@@ -428,23 +428,18 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 	if err != nil {
 		return err
 	}
-	// 只有近期一段日线的股票先不算：估值只从上次算到的日期往后算，先按一年多的日线算过的话，
-	// 之后补上的更早日线就再也不会有市值和 PE。等它的历史补全后从头算。
-	shallow, err := r.store.ShallowCodes(saveCtx)
+	// 日线补上了更早历史的股票（stock_list.val_redo）要从头重算：平时只从上次算到的日期往后算，
+	// 首次初始化第一遍先按最近一年多的日线算过，之后补上的更早日线不重算就一直没有市值和 PE。
+	redo, err := r.store.ValuationRedoCodes(saveCtx)
 	if err != nil {
 		return err
 	}
 	start := dateInt(ValuationFrom)
 	from := map[string]int{}
 	var codes []string
-	waiting := 0
 	for _, t := range targets {
 		if !have[t.Code] {
 			continue // 股本还没取到：下次再算，不用财报期末股本凑数
-		}
-		if shallow[t.Code] && t.LastVal == 0 {
-			waiting++
-			continue
 		}
 		f := start
 		switch {
@@ -453,6 +448,8 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 			if !finOK {
 				continue
 			}
+		case redo[t.Code]:
+			// 从头重算（f 保持 start）
 		case t.LastVal >= t.LastBar:
 			continue
 		default:
@@ -461,10 +458,7 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 		from[t.Code] = f
 		codes = append(codes, t.Code)
 	}
-	res.pending = len(codes) + waiting
-	if waiting > 0 {
-		r.logf("个股估值：%d 只股票更早的历史日线还没补全，补全后再算", waiting)
-	}
+	res.pending = len(codes)
 	if len(codes) == 0 {
 		return nil
 	}
@@ -497,6 +491,16 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 		}
 		n, err := r.store.SaveValuation(saveCtx, out)
 		if err != nil {
+			return err
+		}
+		// 这一批从头算完并落库了：清掉“要从头重算”的标记。清不掉只是下次多算一遍，不丢数。
+		var redone []string
+		for _, code := range part {
+			if redo[code] {
+				redone = append(redone, code)
+			}
+		}
+		if err := r.store.ClearValuationRedo(saveCtx, redone); err != nil {
 			return err
 		}
 		res.rows += n

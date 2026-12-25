@@ -369,9 +369,9 @@ func TestInitValuationShowsFileProgress(t *testing.T) {
 	}
 }
 
-// 只有近期一段日线的股票先不算估值：估值只从上次算到的日期往后算，先算了的话，之后补上的更早日线就一直没有市值。
-// 历史补全后从头算。
-func TestValuationWaitsForDeepHistory(t *testing.T) {
+// 首次初始化第一遍只有最近一段日线时先算这一段的估值（选股的市值、PE 要用）；补上更早的日线之后，
+// 这只股票的估值从头重算，结果和一次取全、整体重算的逐行相同。
+func TestValuationRecomputesAfterHistoryDeepens(t *testing.T) {
 	ctx := context.Background()
 	r, st, src := newValuationRunner(t)
 	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}}, r.now()); err != nil {
@@ -388,31 +388,50 @@ func TestValuationWaitsForDeepHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 第一遍：600519 只取了最近一段
+	// 第一遍：600519 只取了最近一段，估值先按这一段算
 	save("2024-10-30", src.bars["600519"])
-	status, err := r.RunValuation(ctx, false)
-	if err != nil || status.State != "partial" || !jobLogContains(status, "更早的历史日线还没补全") {
-		t.Fatalf("有股票在等历史补全时应是部分完成：%+v %v", status, err)
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
+		t.Fatalf("第一遍之后的估值：%+v %v", status, err)
 	}
-	if ext, _ := st.StockExt(ctx, "600519"); slices.ContainsFunc(ext, func(e ds.StockExt) bool { return e.TotalMV != nil }) {
-		t.Fatalf("只有近期一段时不该先算估值：%+v", ext)
+	recent, _ := st.StockExt(ctx, "600519")
+	if len(recent) != 3 || recent[0].TotalMV == nil || recent[2].TotalMV == nil {
+		t.Fatalf("最近一段应先有市值：%+v", recent)
 	}
-	if ext, _ := st.StockExt(ctx, "000001"); len(ext) == 0 || ext[len(ext)-1].TotalMV == nil {
-		t.Fatalf("历史完整的股票照常算：%+v", ext)
-	}
-	// 第二遍：从头补全，多出两根更早的日线
+	// 第二遍：从头补全，多出两根更早的日线；这只股票标成“估值要从头重算”
 	save(stockFetchFrom, append([]ds.StockBar{{Date: "2024-10-28", Close: 9, Mult: 1}, {Date: "2024-10-29", Close: 9.5, Mult: 1}}, src.bars["600519"]...))
+	if redo, _ := st.ValuationRedoCodes(ctx); len(redo) != 1 || !redo["600519"] {
+		t.Fatalf("补上更早日线后应标记重算：%v", redo)
+	}
 	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
 		t.Fatalf("补全之后：%+v %v", status, err)
 	}
-	ext, _ := st.StockExt(ctx, "600519")
-	if len(ext) != 5 {
-		t.Fatalf("应有 5 根：%+v", ext)
+	if redo, _ := st.ValuationRedoCodes(ctx); len(redo) != 0 {
+		t.Fatalf("重算落库后标记应清掉：%v", redo)
 	}
-	for _, e := range ext {
+	got, _ := st.StockExt(ctx, "600519")
+	if len(got) != 5 {
+		t.Fatalf("应有 5 根：%+v", got)
+	}
+	for _, e := range got {
 		if e.TotalMV == nil {
 			t.Fatalf("%s 没有市值：补上的更早日线也要算到", e.Date)
 		}
+	}
+	// 判据：和整体从头重算（一次取全的做法）逐行相同
+	if status, err := r.RunValuation(ctx, true); err != nil || status.State != "done" {
+		t.Fatalf("整体重算：%+v %v", status, err)
+	}
+	want, _ := st.StockExt(ctx, "600519")
+	same := func(a, b *float64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+	for i := range want {
+		if got[i].Date != want[i].Date || !same(got[i].TotalMV, want[i].TotalMV) || !same(got[i].PETTM, want[i].PETTM) || !same(got[i].PB, want[i].PB) || !same(got[i].FloatMV, want[i].FloatMV) {
+			t.Fatalf("%s 的估值与整体重算不同：%+v / %+v", want[i].Date, got[i], want[i])
+		}
+	}
+	// 再跑一次：没有要算的
+	src.downloads = nil
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" || jobLogContains(status, "需要计算") {
+		t.Fatalf("重算之后不该再算：%+v %v", status, err)
 	}
 }
 

@@ -44,10 +44,11 @@ type stockSyncMode int
 const (
 	// stockSyncAll：日常同步。没有日线的、只有近期一段的都从头取，其余增量。
 	stockSyncAll stockSyncMode = iota
-	// stockSyncRecent：首次初始化第一遍。没有日线的只取最近 stockRecentDays 天，先让选股、看盘能用；
-	// 只有近期一段的留给第二遍。
+	// stockSyncRecent：首次初始化第一遍。只做股票：没有日线的只取最近 stockRecentDays 天，先让选股能用；
+	// 只有近期一段的、场内基金都留给第二遍。
 	stockSyncRecent
-	// stockSyncDeepen：首次初始化第二遍。只把只有近期一段的从头取一遍，其余不动。
+	// stockSyncDeepen：首次初始化第二遍。取数规则和日常同步一样（只有近期一段的从头取、场内基金从头取、
+	// 其余增量追到最新），只是先补股票的历史，进度按“历史已补全的证券数”算。
 	stockSyncDeepen
 )
 
@@ -276,11 +277,11 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 	r.update(func(s *Status) { s.Phase = "stocks" })
 	state, detail := "done", "个股日线同步、市场广度计算完成"
 	err := r.syncStocks(ctx)
-	// 历史没补完（首次初始化第二遍没做完、数据源又一直取不到）时不算广度：只有一年多的日线算出来的
-	// “站上 200 日均线占比”只有几百天，写进温度会像是正常的数。
-	deep := err == nil && r.historyReadyForDerived(ctx)
-	if deep {
-		err = r.computeDerived(ctx, true) // 近期日线可能被修正，总是从本地全量重算（约 20 秒）
+	// 历史没补完（首次初始化第二遍没做完、数据源又一直取不到）时：广度不算（computeDerived 里判断），
+	// 因子排名等“全市场同步完成”的回调也不触发。
+	deep := err == nil && r.historyPending(ctx) == nil
+	if err == nil {
+		err = r.computeDerived(ctx, true) // 近期日线可能被修正，总是从本地全量重算（约 20 秒）；历史没补完时里面会跳过
 	}
 	if err == nil {
 		r.valuationAfterSync(ctx) // 个股估值：在因子排名等回调之前，让它们读到当天的 PE / PB
@@ -424,12 +425,12 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool, mo
 		if !inSource[s.Code] || (s.Delisted && s.LastDate != "") || (cfg.skipFunds && s.Kind == ds.KindFund) {
 			continue
 		}
-		// 只有近期一段的（例如先在个股页打开过，只取了最近几年）：即使已到最新，也要从头补一遍。
-		// 首次初始化第一遍先不补（留给第二遍），第二遍只补它们。
-		shallow := s.Shallow() && mode != stockSyncRecent
-		if mode == stockSyncDeepen && !shallow {
-			continue
+		if mode == stockSyncRecent && s.Kind != ds.KindStock {
+			continue // 第一遍只做股票
 		}
+		// 只有近期一段的（例如先在个股页打开过，只取了最近几年）：即使已到最新，也要从头补一遍。
+		// 首次初始化第一遍先不补，留给第二遍。
+		shallow := s.Shallow() && mode != stockSyncRecent
 		if s.LastDate != "" && s.LastDate >= latestFinal && !shallow {
 			skippedUpToDate++
 			continue
@@ -456,32 +457,39 @@ func (r *Runner) syncStocksWith(ctx, saveCtx context.Context, localList bool, mo
 	for _, s := range local {
 		empty[s.Code] = s.LastDate == ""
 	}
-	// 首次初始化的两遍都先做股票、后做场内基金：选股、广度、回测等的是股票。
+	// 日常：没有日线的排最前。首次初始化第二遍：先补股票的历史（回测、广度、因子等的是它），
+	// 再取场内基金，最后是只差最近几天的增量。
+	deepening := map[string]bool{}
+	for _, t := range tasks {
+		deepening[t.code] = t.from == start && !empty[t.code]
+	}
 	rank := func(t stockBarTask) int {
-		n := 0
-		if !empty[t.code] {
-			n += 2
+		switch {
+		case mode == stockSyncDeepen && deepening[t.code] && t.kind == ds.KindStock:
+			return 0
+		case empty[t.code]:
+			return 1
+		case mode == stockSyncDeepen && deepening[t.code]:
+			return 2
 		}
-		if mode != stockSyncAll && t.kind != ds.KindStock {
-			n++
-		}
-		return n
+		return 3
 	}
 	sort.SliceStable(tasks, func(i, j int) bool { return rank(tasks[i]) < rank(tasks[j]) })
 	var base *stockCoverage
 	if sliced && mode == stockSyncDeepen {
-		// 第二遍的进度是“历史已补全的 / 有日线的”，每补全一只加一。
-		shallow, total, err := r.store.HistoryCoverage(ctx, !cfg.skipFunds)
+		// 第二遍的进度是“历史已取全的 / 清单里要取的”，每取全一只（补全历史的、从头取的基金）加一。
+		deep, total, err := r.store.HistoryProgress(ctx, !cfg.skipFunds)
 		if err != nil {
 			return err
 		}
 		todo := make(map[string]bool, len(tasks))
 		for _, t := range tasks {
-			todo[t.code] = true
+			todo[t.code] = t.from == start
 		}
-		base = &stockCoverage{covered: total - shallow, total: total, empty: todo, asked: r.noteStockAsked}
+		base = &stockCoverage{covered: deep, total: total, empty: todo, asked: r.noteStockAsked}
 	} else if sliced {
-		covered, total, err := r.store.BarCoverage(ctx, !cfg.skipFunds)
+		// 第一遍只做股票，进度也只数股票。
+		covered, total, err := r.store.BarCoverage(ctx, !cfg.skipFunds && mode != stockSyncRecent)
 		if err != nil {
 			return err
 		}
@@ -813,7 +821,12 @@ func (r *Runner) RunDerivedLocal(ctx context.Context) (*Status, error) {
 }
 
 // computeDerived 依次运行全部派生指标（如市场广度），只读本地数据。full=true 时全量重算。
+// 全市场更早的历史日线没补完时不算（沿用已有的结果）：只有一年多的日线算出来的“站上 200 日均线占比”
+// 只有几百天，写进温度会像是正常的数。所有入口（每日同步、完整同步、补缺口、初始化、命令行）都走这里。
 func (r *Runner) computeDerived(ctx context.Context, full bool) error {
+	if !r.historyReadyForDerived(ctx) {
+		return nil
+	}
 	for _, d := range derived.All() {
 		r.update(func(s *Status) { s.Phase, s.Current, s.Total, s.Done = "derived", d.Name(), 0, 0 })
 		env := derived.Env{Store: r.store, Now: r.now, Logf: r.logf, Progress: func(done, total int) {
