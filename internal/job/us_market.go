@@ -608,6 +608,9 @@ func (u *USMarket) fetchBars(ctx context.Context, src ds.MarketSource, name, sym
 	if err != nil {
 		return err
 	}
+	if len(bars) == 0 {
+		return u.checkBars(ctx, sym, final)
+	}
 	// 拆股与日线要一起落库：先取公司行动，取不到（插件出错）就整只不写，免得新的不复权日线配上缺了拆股的记录，
 	// 前复权后在除权日出现一根假暴跌。插件不提供公司行动时照常只写日线。
 	actions, err := src.Actions(cctx, USMarketID, sym, from)
@@ -623,8 +626,28 @@ func (u *USMarket) fetchBars(ctx context.Context, src ds.MarketSource, name, sym
 	for _, b := range bars {
 		rows = append(rows, store.IntlBar{Date: b.Date, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume, Amount: b.Amount})
 	}
-	_, err = u.st.UpsertIntlBars(ctx, USMarketID, sym, "plugin:"+name, rows)
-	return err
+	if _, err = u.st.UpsertIntlBars(ctx, USMarketID, sym, "plugin:"+name, rows); err != nil {
+		return err
+	}
+	return u.checkBars(ctx, sym, final)
+}
+
+var errUSUnpublished = errors.New("美股日线尚未更新")
+
+// 以实际落库日期为准，空响应和只返回重叠旧行都不能标记成功。
+func (u *USMarket) checkBars(ctx context.Context, sym, final string) error {
+	last, err := u.st.IntlLastBarDate(ctx, USMarketID, sym)
+	if err != nil {
+		return err
+	}
+	want := u.lastOpenDay(ctx, final)
+	if last >= want {
+		return nil
+	}
+	if sec, ok, err := u.st.IntlSecurity(ctx, USMarketID, sym); err == nil && ok && sec.Delisted {
+		return nil
+	}
+	return fmt.Errorf("%w：%s 缺少 %s 的收盘数据", errUSUnpublished, sym, want)
 }
 
 // ErrUSEnsuring 表示这只的日线正在向插件补取（另一个请求已经在取）。
@@ -667,7 +690,7 @@ func (u *USMarket) EnsureBars(ctx context.Context, sym string) error {
 	}
 	if st, tried := u.ensured[sym]; tried {
 		wait := usEnsureRetry
-		if st.err != nil {
+		if st.err != nil && !errors.Is(st.err, errUSUnpublished) { // 未发布仍等原来的 10 分钟，避免反复催取
 			wait = usEnsureFailRetry
 		}
 		if u.now().Sub(st.at) < wait {

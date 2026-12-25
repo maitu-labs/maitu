@@ -101,3 +101,13 @@ test('network save omits the AI section of the GET snapshot without changing the
   assert.equal(body.listen, 'localhost:9001')
   assert.equal(body.news.enabled, true)
 })
+
+test('预测市场只用 PATCH 更新限额，旧服务不支持时不得回退为 PUT', async () => {
+  const calls = respond({ error: '不支持' }, 405)
+  const patch = { maxOrderUsd: 25, maxDailyUsd: 500, maxMarketUsd: 100 }
+  await assert.rejects(api.pmSimParams(7, patch), err => err instanceof ApiError && err.status === 405)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/api/pm/sim/accounts/7/params')
+  assert.equal(calls[0].init.method, 'PATCH')
+  assert.deepEqual(JSON.parse(calls[0].init.body), patch)
+})

@@ -80,10 +80,21 @@ func IndexMembersDue(meta store.IndexMemberMeta, now time.Time) bool {
 	return meta.UpdatedAt == 0 || now.Sub(time.UnixMilli(meta.UpdatedAt)) >= indexMembersEvery
 }
 
-// EnsureFresh 检查每个指数，到期的在后台刷新（同一指数同时只跑一份）。goFn 由调用方提供生命周期。
-func (s *IndexMemberSyncer) EnsureFresh(ctx context.Context, goFn func(func(context.Context)) bool) {
+// CloudMembers 是本次请求检查刷新条件时读到的成分与元数据。
+type CloudMembers struct {
+	Codes map[string]bool
+	Meta  store.IndexMemberMeta
+}
+
+// EnsureFresh 返回本次名单，到期的在后台刷新（同一指数同时只跑一份）。
+func (s *IndexMemberSyncer) EnsureFresh(ctx context.Context, goFn func(func(context.Context)) bool) map[string]CloudMembers {
+	members := make(map[string]CloudMembers, len(CloudIndices))
 	for _, idx := range CloudIndices {
-		_, meta, err := s.st.IndexMembers(ctx, idx.Code)
+		codes, meta, err := s.st.IndexMembers(ctx, idx.Code)
+		if err != nil {
+			codes = nil
+		}
+		members[idx.Code] = CloudMembers{Codes: codes, Meta: meta}
 		if err != nil || !IndexMembersDue(meta, s.now()) {
 			continue
 		}
@@ -113,6 +124,7 @@ func (s *IndexMemberSyncer) EnsureFresh(ctx context.Context, goFn func(func(cont
 			s.mu.Unlock()
 		}
 	}
+	return members
 }
 
 // Refresh 刷新一个指数的名单：中证官网 → 东财；都失败时记录原因、旧名单保留。

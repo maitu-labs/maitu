@@ -153,43 +153,29 @@ func HealthRollup(domains []HealthDomain) (status string, problems int) {
 }
 
 // HealthExpectedDate 返回健康判定用的应有交易日（含收盘后宽限，见 healthGrace）。
-func HealthExpectedDate(now time.Time) string { return expectedTradingDate(now.Add(-healthGrace)) }
+func (cal HealthCalendar) HealthExpectedDate(now time.Time) string {
+	return cal.Expected(now.Add(-healthGrace))
+}
 
 // HealthStockDate 是全市场日线的应有交易日：平时同 HealthExpectedDate；synced（最近一次成功的全市场日线任务的开始时刻，
 // 没有时为零值）已经覆盖到更新的交易日时按它算，当天同步完成后不必等到 18:30 才换日。
-func HealthStockDate(now, synced time.Time) string {
-	expected := HealthExpectedDate(now)
+func (cal HealthCalendar) HealthStockDate(now, synced time.Time) string {
+	expected := cal.HealthExpectedDate(now)
 	if synced.IsZero() || synced.After(now) {
 		return expected
 	}
-	return max(expected, expectedTradingDate(synced))
+	return max(expected, cal.Expected(synced))
 }
 
 // HealthNow 是传给 CheckCoreInputs 的判定时刻（含宽限）。
 func HealthNow(now time.Time) time.Time { return now.Add(-healthGrace) }
 
-// PrevTradingDate 返回 date 之前的最近一个交易日（工作日去掉内置休市）。
-func PrevTradingDate(date string) string {
-	day, err := time.Parse(time.DateOnly, date)
-	if err != nil {
-		return ""
-	}
-	for range 15 {
-		day = day.AddDate(0, 0, -1)
-		d := day.Format(time.DateOnly)
-		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday && !store.IsBuiltInClosure(d) {
-			return d
-		}
-	}
-	return ""
-}
-
 // TradingDaysBehind 返回 latest 落后 expected 的交易日数（latest 为空时返回 -1）。
-func TradingDaysBehind(latest, expected string) int {
+func (cal HealthCalendar) TradingDaysBehind(latest, expected string) int {
 	if latest == "" {
 		return -1
 	}
-	return tradingDaysAfter(latest, expected)
+	return cal.daysAfter(latest, expected)
 }
 
 func ratio(n, d int) *float64 {
@@ -240,7 +226,7 @@ func CoreHealthDomainKey(metric ds.MetricID) string {
 
 // CoreHealthDomains 把打分输入完整性检查（V3 CheckCoreInputs）映射为数据域。
 // 广度的修复动作由调用方按全市场日线覆盖率决定。
-func CoreHealthDomains(inputs []CoreInput) []HealthDomain {
+func (cal HealthCalendar) CoreHealthDomains(inputs []CoreInput) []HealthDomain {
 	out := make([]HealthDomain, 0, len(inputs))
 	for _, in := range inputs {
 		d := HealthDomain{
@@ -277,7 +263,7 @@ func CoreHealthDomains(inputs []CoreInput) []HealthDomain {
 				d.Fix.Label, d.Fix.Estimate = "补齐历史", "1–4 分钟"
 			}
 		}
-		laggedDue(&d, in)
+		cal.laggedDue(&d, in)
 		out = append(out, d)
 	}
 	return out
@@ -285,11 +271,11 @@ func CoreHealthDomains(inputs []CoreInput) []HealthDomain {
 
 // laggedDue（v7 H2）：T+1 发布的滞后输入（两融、流通市值）按“应到日期”报——应到前一交易日，缺几天、什么时候自动补，
 // 按钮写“立即补数”（同一个 sync.core 入口）。12-21 前这两项每天在极速同步里超时，本地停在 12-17，健康页却只在 18:30 后才看得出。
-func laggedDue(d *HealthDomain, in CoreInput) {
+func (cal HealthCalendar) laggedDue(d *HealthDomain, in CoreInput) {
 	if !market.LaggedRoles[in.Role] || in.Expected == "" {
 		return
 	}
-	due := PrevTradingDate(in.Expected)
+	due := cal.Previous(in.Expected)
 	if due == "" {
 		return
 	}

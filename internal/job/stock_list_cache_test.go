@@ -85,14 +85,14 @@ func TestSyncUsesRecentStockListWhenListFails(t *testing.T) {
 		t.Fatalf("同步了 %d 只，说明 %q", src.barCalls.Load(), r.stockListNote)
 	}
 
-	if day, behind := StockListReuse(ctx, st); day != "2026-12-21" || behind != 1 {
+	if day, behind := (HealthCalendar{}).StockListReuse(ctx, st); day != "2026-12-21" || behind != 1 {
 		t.Fatalf("沿用 %q，旧了 %d 个交易日", day, behind)
 	}
 	now = time.Date(2026, 12, 23, 17, 32, 0, 0, ds.Shanghai)
 	if err := r.syncStocks(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if day, behind := StockListReuse(ctx, st); day != "2026-12-21" || behind != 2 {
+	if day, behind := (HealthCalendar{}).StockListReuse(ctx, st); day != "2026-12-21" || behind != 2 {
 		t.Fatalf("沿用 %q，旧了 %d 个交易日", day, behind)
 	}
 
@@ -112,7 +112,7 @@ func TestSyncUsesRecentStockListWhenListFails(t *testing.T) {
 	if err := r.syncStocks(ctx); err != nil || r.stockListNote != "" {
 		t.Fatalf("err=%v note=%q", err, r.stockListNote)
 	}
-	if day, _ := StockListReuse(ctx, st); day != "" {
+	if day, _ := (HealthCalendar{}).StockListReuse(ctx, st); day != "" {
 		t.Fatalf("清单恢复后不应再提示沿用：%q", day)
 	}
 }
