@@ -4,16 +4,18 @@ import { api, ApiError, type AppConfigResp, type AppConfigSaveResp } from '../ap
 import { saveResultMessage, withNetworkDraft, type NetworkDraft } from './settingsConfig'
 import { useConfirm, useToast } from '../ui/Feedback'
 import { SettingGroup } from '../ui/SettingGroup'
-import { SettingRow } from '../ui/SettingRow'
+import { SettingRow, SwitchRow } from '../ui/SettingRow'
 import { settingText } from './settingsIndex'
 import { Desc } from './SettingInfo'
 
 const draftOf = (resp: AppConfigResp): NetworkDraft => ({
   httpProxy: resp.config.httpProxy ?? '',
+  disableUpdateCheck: resp.config.disableUpdateCheck ?? false,
   listen: resp.config.listen ?? '',
   allowedHosts: resp.config.allowedHosts?.join(', ') ?? '',
 })
-const sameDraft = (a: NetworkDraft, b: NetworkDraft) => a.httpProxy.trim() === b.httpProxy.trim() && a.listen.trim() === b.listen.trim() && a.allowedHosts.trim() === b.allowedHosts.trim()
+const sameDraft = (a: NetworkDraft, b: NetworkDraft) => a.disableUpdateCheck === b.disableUpdateCheck &&
+  a.httpProxy.trim() === b.httpProxy.trim() && a.listen.trim() === b.listen.trim() && a.allowedHosts.trim() === b.allowedHosts.trim()
 
 /** 网络：代理、访问地址与端口、允许的主机名。改错会打不开页面或断掉推送，所以要显式保存（方案 7.10、决策 D5）。 */
 export function NetworkGroup({ resp, onSaved, onAudit }: { resp: AppConfigResp; onSaved: (r: AppConfigSaveResp) => void; onAudit: () => void }) {
@@ -69,6 +71,7 @@ export function NetworkGroup({ resp, onSaved, onAudit }: { resp: AppConfigResp; 
   }
 
   const proxy = settingText('httpProxy')
+  const updates = settingText('disableUpdateCheck')
   const listen = settingText('listen')
   const hosts = settingText('allowedHosts')
 
@@ -89,6 +92,8 @@ export function NetworkGroup({ resp, onSaved, onAudit }: { resp: AppConfigResp; 
             <Wifi className="h-3.5 w-3.5" aria-hidden />{testing ? '测速中…' : '测速'}
           </button>
         </span>} />
+      <SwitchRow settingKey="disableUpdateCheck" title={updates.title} description={<Desc text={updates.desc} more={updates.more} />}
+        checked={!draft.disableUpdateCheck} onChange={checked => setDraft({ ...draft, disableUpdateCheck: !checked })} />
       <SettingRow settingKey="listen" title={listen.title} description={<Desc text={listen.desc} more={listen.more} />} badge="需重启" htmlFor="net-listen"
         control={<input id="net-listen" className="setting-input mono w-48" value={draft.listen} onChange={(e) => setDraft({ ...draft, listen: e.target.value })} />} />
       <SettingRow settingKey="allowedHosts" title={hosts.title} description={<Desc text={hosts.desc} more={hosts.more} />} badge="需重启" htmlFor="net-hosts"

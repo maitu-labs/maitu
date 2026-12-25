@@ -757,6 +757,7 @@ export const draftApi = {
 
 // ---- v6.1 P2-9：当前运行的版本号、提交号、构建时间（系统菜单底部显示；评审脚本用它确认部署版本） ----
 export const versionApi = {
+  check: () => request<{ update: string }>('POST', '/api/version/check').then(r => r.update).catch(() => ''),
   diagnostics: () => request<{ text: string }>('GET', '/api/diagnostics'),
   get: (signal?: AbortSignal) => request<import('./types').VersionInfo>('GET', '/api/version', undefined, signal),
 }

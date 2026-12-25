@@ -10,7 +10,7 @@ const baseConfig = () => ({
 
 test('cross-card saves merge onto the latest snapshot instead of overwriting each other', () => {
   // 网络分组打开时的草稿
-  const draft = { httpProxy: 'http://127.0.0.1:7890', listen: '127.0.0.1:8080', allowedHosts: 'a.local, b.local' }
+  const draft = { httpProxy: 'http://127.0.0.1:7890', disableUpdateCheck: true, listen: '127.0.0.1:8080', allowedHosts: 'a.local, b.local' }
   // 期间另一张卡片保存了新闻源与默认交易所，共享状态已更新
   let latest = mergeConfigSection(baseConfig(), { news: { enabled: true, sources: ['sina_724', 'ths_724'] } })
   latest = mergeConfigSection(latest, { crypto: { ...latest.crypto, primary: 'okx' } })
@@ -20,6 +20,8 @@ test('cross-card saves merge onto the latest snapshot instead of overwriting eac
   assert.deepEqual(body.news.sources, ['sina_724', 'ths_724'], 'news change survives the network save')
   assert.equal(body.crypto.primary, 'okx')
   assert.equal(body.httpProxy, 'http://127.0.0.1:7890')
+  assert.equal(body.disableUpdateCheck, true)
+  assert.equal(withNetworkDraft(body, { ...draft, disableUpdateCheck: false }).disableUpdateCheck, false)
   assert.deepEqual(body.allowedHosts, ['a.local', 'b.local'])
   assert.equal(body.backfillStart, '2010-01-01')
 })
