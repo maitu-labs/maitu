@@ -877,7 +877,8 @@ func nlUnderstood(res *screenerNLResult) string {
 // ---- 模型兜底 ----
 
 const nlModelSystem = `你是 A 股选股条件解析器。用户的一句话里有一部分规则解析不了，请把这部分翻译成选股条件。
-只能使用下列条件键（数值一律是数字，不带单位）：
+数值条件必须引用待解析片段中的原话，phrase 保留完整数字与单位。没有数字依据的条件放进 unsupported。
+只能使用下列条件键（数值一律是 JSON 数字，不带单位，不得用字符串或 null）：
 peMin/peMax 市盈率 PE(TTM) 倍数；pbMin/pbMax 市净率；pePctMax/pbPctMax PE/PB 在自己近 5 年的分位上限（0–100）；
 industryPePctMax 行业内 PE 分位上限（0–100）；mvMin/mvMax 总市值（亿元）；amtMin/amtMax 最近交易日成交额（万元）；
 priceMin/priceMax 价格（元）；chgMin/chgMax 当日涨跌幅（%，跌为负）；turnoverMin/turnoverMax 换手率（%）；
@@ -910,18 +911,13 @@ type nlModelOut struct {
 
 // nlValidValue 校验模型给的一个条件值；返回规范化后的查询参数值。
 func nlValidValue(key string, raw json.RawMessage) (string, bool) {
+	if strings.TrimSpace(string(raw)) == "null" {
+		return "", false
+	}
 	if bounds, ok := nlNumberKeys[key]; ok {
 		var v float64
 		if err := json.Unmarshal(raw, &v); err != nil {
-			var s string
-			if json.Unmarshal(raw, &s) != nil {
-				return "", false
-			}
-			f, ok := nlParseFloat(strings.TrimSpace(s))
-			if !ok {
-				return "", false
-			}
-			v = f
+			return "", false
 		}
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < bounds[0] || v > bounds[1] {
 			return "", false
@@ -960,6 +956,46 @@ func nlValidValue(key string, raw json.RawMessage) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+var nlModelNumber = regexp.MustCompile(nlNum + nlUnit)
+
+// 在待解析原文上取完整的数字和单位，避免模型只引用“1500 亿”中的“500 亿”或截掉“万元”。
+// 复用规则解析的换算口径，模型只负责理解说法。
+func nlNumberSupported(key, value, phrase string, segments []string) bool {
+	phrase = nlNormalize(phrase)
+	if phrase == "" {
+		return false
+	}
+	for _, m := range nlMetrics {
+		if key != m.min && key != m.max {
+			continue
+		}
+		for _, seg := range segments {
+			seg = nlNormalize(seg)
+			start := strings.Index(seg, phrase)
+			if start < 0 {
+				continue
+			}
+			for _, loc := range nlModelNumber.FindAllStringSubmatchIndex(seg, -1) {
+				if loc[0] < start || loc[1] > start+len(phrase) {
+					continue
+				}
+				num, ok := nlParseFloat(seg[loc[2]:loc[3]])
+				if !ok {
+					continue
+				}
+				unit := seg[loc[3]:loc[1]]
+				if unit == "" && (m.min == "mvMin" || m.min == "amtMin") {
+					continue
+				}
+				if v, ok := m.convert(num, unit); ok && nlFormat(v) == value {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // nlPhrase 只接受原话里真实出现的片段（防止模型编造），否则用兜底文字。
@@ -1028,11 +1064,13 @@ func (p *nlParser) applyModel(out nlModelOut, segments []string) {
 		}
 		v, ok := nlValidValue(c.Key, c.Value)
 		if !ok {
-			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: "取值超出合理范围，已忽略"})
+			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: "类型不对或取值超出合理范围，已忽略"})
 			mark(phrase)
 			continue
 		}
-		if !p.set(c.Key, v, "ai", phrase) {
+		if _, numeric := nlNumberKeys[c.Key]; numeric && p.res.Filters[c.Key] == "" && !nlNumberSupported(c.Key, v, phrase, segments) {
+			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: "原话里没有匹配的数值和单位，已忽略"})
+		} else if !p.set(c.Key, v, "ai", phrase) {
 			p.ignored = append(p.ignored, nlIgnored{Text: label, Reason: nlKeyLabel[c.Key] + "已按前面的说法设置，已忽略"})
 		}
 		mark(phrase)

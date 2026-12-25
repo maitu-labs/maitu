@@ -320,8 +320,8 @@ func TestNLModelOutputIsValidatedAndClipped(t *testing.T) {
 	if res.Filters["pbMax"] != "2" || res.Sources["pbMax"] != "rule" {
 		t.Fatalf("model must not overwrite rule result: %v", res.Filters)
 	}
-	if res.Filters["roeMin"] != "12" || res.Sources["roeMin"] != "ai" || res.Phrases["roeMin"] != "" {
-		t.Fatalf("valid model condition with a made-up phrase: %v %v", res.Filters, res.Phrases)
+	if _, ok := res.Filters["roeMin"]; ok {
+		t.Fatalf("accepted model condition with a made-up phrase: %v %v", res.Filters, res.Phrases)
 	}
 	if _, ok := res.Filters["divYieldMin"]; ok {
 		t.Fatal("out-of-range value must be dropped")
@@ -394,7 +394,7 @@ func TestScreenerNLModelPathBudgetAndCache(t *testing.T) {
 	model = &chatModel{respond: func(n int, w http.ResponseWriter, _ *http.Request) {
 		reply := "我觉得应该选银行"
 		if n == 1 {
-			reply = "```json\n" + `{"conditions":[{"phrase":"换手活跃","key":"amtMin","value":50000},{"phrase":"换手活跃","key":"volRatioMin","value":3}],
+			reply = "```json\n" + `{"conditions":[{"phrase":"成交规模至少5亿元","key":"amtMin","value":50000},{"phrase":"换手活跃","key":"volRatioMin","value":3}],
 				"unsupported":[{"phrase":"管理层靠谱","reason":"没有管理层数据"}]}` + "\n```"
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"model": "chat-model", "choices": []any{map[string]any{"message": map[string]any{"content": reply}}},
@@ -414,7 +414,7 @@ func TestScreenerNLModelPathBudgetAndCache(t *testing.T) {
 		}
 		return res
 	}
-	const s1 = "市值100亿以上，换手活跃，管理层靠谱"
+	const s1 = "市值100亿以上，成交规模至少5亿元，换手活跃，管理层靠谱"
 	res := ask(s1)
 	if res.Mode != "ai" || res.Model != "chat-model" || !res.Configured || res.Filters["amtMin"] != "50000" || res.Sources["amtMin"] != "ai" ||
 		res.Filters["mvMin"] != "100" || res.Sources["mvMin"] != "rule" || res.Fallback != "" {
@@ -471,6 +471,36 @@ func TestNLRulesUnitMismatch(t *testing.T) {
 		delete(res.Filters, "kind")
 		if !maps.Equal(res.Filters, want) {
 			t.Errorf("%q: %v, want %v (ignored %+v, leftover %q)", text, res.Filters, want, res.Ignored, left)
+		}
+	}
+}
+
+func TestNLModelNumberEvidence(t *testing.T) {
+	for _, tc := range []struct{ text, phrase, key, value, want string }{
+		{"价格0元", "价格0元", "priceMax", "null", ""},
+		{"价格0元", "价格0元", "priceMax", "0", "0"},
+		{"价格0元", "价格0元", "priceMax", `"0"`, ""},
+		{"均线下方", "均线下方", "aboveMa200", "null", ""},
+		{"市值大", "市值500亿", "mvMin", "500", ""},
+		{"市值大", "市值大", "mvMin", "500", ""},
+		{"市值1500亿元", "500亿元", "mvMin", "500", ""},
+		{"市值500万元", "市值500", "mvMin", "500", ""},
+		{"市值500万元", "市值500万元", "mvMin", "500", ""},
+		{"市值500亿元", "市值500亿元", "mvMin", "500", "500"},
+		{"市值五百亿", "市值五百亿", "mvMin", "500", "500"},
+		{"成交规模5亿元", "成交规模5亿元", "amtMin", "50000", "50000"},
+		{"股息率3%", "股息率3%", "divYieldMin", "4", ""},
+	} {
+		res, _ := nlParseRules("", nil)
+		res.Text = tc.text
+		p := nlParser{res: res}
+		out, err := nlParseModelOutput(fmt.Sprintf(`{"conditions":[{"phrase":%q,"key":%q,"value":%s}]}`, tc.phrase, tc.key, tc.value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.applyModel(out, []string{nlNormalize(tc.text)})
+		if res.Filters[tc.key] != tc.want || tc.want == "" && len(p.ignored) == 0 {
+			t.Errorf("%+v: filters=%v ignored=%v", tc, res.Filters, p.ignored)
 		}
 	}
 }
