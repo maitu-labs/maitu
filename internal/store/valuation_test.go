@@ -228,3 +228,28 @@ func TestValuationPendingSurvivesRestartAndStaleBatch(t *testing.T) {
 		t.Fatal("已写入，仍重复计算")
 	}
 }
+
+func TestPendingValuationBlocksRank(t *testing.T) {
+	ctx := t.Context()
+	st := openOHLCStore(t)
+	day := "2025-05-06"
+	if err := st.SaveStockBars(ctx, "tdx", map[string][]ds.StockBar{"600000": {{Date: day, Close: 10, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveShareChanges(ctx, map[string][]ds.ShareChange{"600000": {{Date: "2020-01-02", Total: 100}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.duck.Exec("INSERT INTO valuation_pending(code,after_day,revision) VALUES ('600000',0,1)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveFactorRanks(ctx, day, map[string]float64{"600000": 55}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.BuildFactorRanks(ctx, day); n != 0 || err == nil {
+		t.Errorf("历史重算中仍生成排名 %d %v", n, err)
+	}
+	date, _ := time.Parse(time.DateOnly, day)
+	if rank, err := st.StockFactorRank(ctx, "600000", date); err != nil || rank != nil {
+		t.Fatalf("历史重算中仍读出旧排名 %v %v", rank, err)
+	}
+}

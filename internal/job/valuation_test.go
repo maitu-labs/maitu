@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -383,5 +384,92 @@ func TestLateReportRecomputesWithoutNewBars(t *testing.T) {
 		run(full)
 		check(3, 1200.0/46, 1200.0/500)
 		check(4, 1200.0/50, 1200.0/500)
+	}
+}
+
+func TestUpgradeValuationLatestFirst(t *testing.T) {
+	ctx := t.Context()
+	_, st, src := newValuationRunner(t)
+	if err := st.SaveShareChanges(ctx, src.shares); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range src.files[1:] {
+		if err := st.SaveFinFile(ctx, f, src.reports[f.Name], time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phases := freshPhases()
+	for i := range phases {
+		phases[i].State = PhaseDone
+	}
+	if err := st.SaveJSON(ctx, SettingInitState, InitStatus{State: InitDone, Phases: phases}); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟升级前已存财报和股本，初始化也已经完成。
+	path, marketPath, _ := st.AllPaths()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	driver := store.AnalyticalEngine
+	if driver != "duckdb" {
+		driver = "sqlite"
+	}
+	db, err := sql.Open(driver, marketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{"DELETE FROM valuation_pending", "DELETE FROM analytical_migration WHERE name='valuation_pending_v1'"} {
+		if _, err := db.Exec(stmt); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	r := NewRunner(reopened, nil, market.CN, time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC))
+	in := NewInitializer(r)
+	if status := in.Status(ctx); status.State != InitRunning || !in.Filling(ctx, "valuation") {
+		t.Fatalf("已完成的初始化未重排估值 %+v", status)
+	}
+	targets, err := reopened.ValuationTargets(ctx, ValuationFrom)
+	if err != nil || len(targets) != 2 {
+		t.Fatalf("targets %+v %v", targets, err)
+	}
+	// 最新截面刚提交就让出任务槽，下一片才能开始历史。
+	slice, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.OnValuationUpdated(cancel)
+	if err := r.computeValuation(slice, ctx, targets, valuationOpts{}, true, &valuationResult{}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := reopened.ValuationTargets(ctx, ValuationFrom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range after {
+		rows, err := reopened.StockExt(ctx, v.Code)
+		if err != nil || v.LastVal != v.LastBar || v.LatestDay != v.LastBar || v.Revision == 0 || rows[len(rows)-1].PB == nil || rows[0].PB != nil {
+			t.Errorf("最新截面要先完成且保留历史标记 %+v %+v %v", v, rows, err)
+		}
+	}
+	cov, err := reopened.ValuationCoverageAt(ctx, "2024-11-01")
+	if err != nil || !strings.Contains(ValuationHealthDomain(ValuationHealthInput{Coverage: cov}).Detail, "历史重算中") {
+		t.Fatalf("缺少历史重算提示 %+v %v", cov, err)
+	}
+	if got := r.initValuation(ctx, time.Minute, nil); got.state != PhaseDone {
+		t.Fatalf("离线续算失败 %+v", got)
+	}
+	if pending, err := reopened.ValuationHistoryPending(ctx); err != nil || pending {
+		t.Fatalf("历史标记未清理 %v %v", pending, err)
+	}
+	rows, err := reopened.StockExt(ctx, "600519")
+	if err != nil || rows[0].PB == nil {
+		t.Fatalf("历史未补齐 %+v %v", rows, err)
 	}
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"math"
 	"sort"
 	"time"
@@ -155,8 +156,15 @@ func (s *Store) SaveFactorRanks(ctx context.Context, asOf string, ranks map[stri
 	return tx.Commit()
 }
 
+var ErrValuationRebuilding = errors.New("个股估值历史重算中，暂不提供含价值因子的排名")
+
 // BuildFactorRanks computes and stores the full-market rank after a completed stock sync.
 func (s *Store) BuildFactorRanks(ctx context.Context, asOf string) (int, error) {
+	if pending, err := s.ValuationHistoryPending(ctx); err != nil {
+		return 0, err
+	} else if pending {
+		return 0, ErrValuationRebuilding
+	}
 	rows, actual, err := s.BuildScreenerSnapshotAt(ctx, asOf)
 	if err != nil {
 		return 0, err
@@ -173,6 +181,9 @@ func (s *Store) BuildFactorRanks(ctx context.Context, asOf string) (int, error) 
 
 // StockFactorRank returns a rank only for the requested completed cross-section date.
 func (s *Store) StockFactorRank(ctx context.Context, code string, date time.Time) (*float64, error) {
+	if pending, err := s.ValuationHistoryPending(ctx); err != nil || pending {
+		return nil, err
+	}
 	var rank sql.NullFloat64
 	err := s.duckRead.QueryRowContext(ctx, `SELECT rank FROM factor_rank_daily WHERE code=? AND as_of=?`, code, date.Format(time.DateOnly)).Scan(&rank)
 	if err != nil || !rank.Valid {

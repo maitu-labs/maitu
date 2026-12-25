@@ -571,3 +571,28 @@ func TestHomeMarketRefreshesCompleteCaps(t *testing.T) {
 		t.Fatalf("同日更正应刷新完整快照 %v %+v", h.snap.Version(), h.snap.Stocks)
 	}
 }
+
+func TestHomeMarketShareWriteRefreshesCaps(t *testing.T) {
+	ctx := t.Context()
+	_, st, _ := newValuationRunner(t)
+	now := time.Date(2024, 11, 1, 14, 0, 0, 0, ds.Shanghai)
+	h := NewHomeMarket(st)
+	h.now = func() time.Time { return now }
+	mv := 1000.0
+	if err := st.SaveStockExt(ctx, map[string][]ds.StockExt{"600519": {{Date: "2024-10-31", TotalMV: &mv}}}); err != nil {
+		t.Fatal(err)
+	}
+	h.snap = &HomeMarketSnapshot{Day: "2024-11-01", AsOf: now}
+	h.summarize(ctx, h.snap, []tdx.ListQuote{{Code: "600519", Price: 5, PreClose: 5, Amount: 1}})
+	first := h.snap.Version()
+	if got := h.snap.Stocks["600519"].TotalMV; got != 0 {
+		t.Errorf("昨收减半、无送转记录时不应给出市值 %v", got)
+	}
+	if err := st.SaveShareChanges(ctx, map[string][]ds.ShareChange{"600519": {{Date: "2024-11-01", Bonus: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	h.fillBases(ctx)
+	if h.snap.Version() == first || h.snap.Stocks["600519"].TotalMV != 1000 {
+		t.Fatalf("补录送转后仍沿用旧值 %+v", h.snap.Stocks)
+	}
+}

@@ -82,5 +82,5 @@ func markReportChanges(ctx context.Context, tx *sql.Tx, rows [][]any, today int)
 	}
 	return bulkUpsert(ctx, tx, `INSERT INTO valuation_pending(code,after_day,revision) VALUES `,
 		` ON CONFLICT(code) DO UPDATE SET after_day=CASE WHEN excluded.after_day<valuation_pending.after_day THEN excluded.after_day ELSE valuation_pending.after_day END,
-		revision=valuation_pending.revision+1`, 3, pending, duckBulkChunk)
+		latest_day=0, revision=valuation_pending.revision+1`, 3, pending, duckBulkChunk)
 }

@@ -62,7 +62,7 @@ func (s *Store) SaveShareChanges(ctx context.Context, shares map[string][]ds.Sha
 	for _, r := range rows {
 		keep[shareKey{r[0].(string), r[1].(int), r[2].(int)}] = true
 	}
-	return s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
+	err := s.writeDuckBatch(ctx, func(tx *sql.Tx) error {
 		if err := bulkUpsert(ctx, tx, `INSERT INTO stock_share(code,d,kind,total_shares,float_shares,bonus) VALUES `,
 			` ON CONFLICT(code,d,kind) DO UPDATE SET total_shares=excluded.total_shares, float_shares=excluded.float_shares, bonus=excluded.bonus`,
 			6, rows, duckBulkChunk); err != nil {
@@ -100,7 +100,14 @@ func (s *Store) SaveShareChanges(ctx context.Context, shares map[string][]ds.Sha
 		}
 		return nil
 	})
+	if err == nil {
+		s.shareGen.Add(1)
+	}
+	return err
 }
+
+// ShareGeneration 在股本提交成功后递增。
+func (s *Store) ShareGeneration() uint64 { return s.shareGen.Load() }
 
 type shareKey struct {
 	code    string
@@ -232,6 +239,7 @@ func (s *Store) FinReportStats(ctx context.Context) (codes int, latest string, e
 type ValuationTarget struct {
 	Code             string
 	LastBar, LastVal int
+	LatestDay        int   // 已按本次版本单独计算的最新交易日，仍须重算历史
 	DirtyAfter       int   // 实际可用日，次日起重算，0 为升级后全量
 	Revision         int64 // 非零表示尚有未计算的财报
 }
@@ -250,7 +258,7 @@ func (s *Store) ValuationTargets(ctx context.Context, from string) ([]ValuationT
 	if err != nil {
 		return nil, err
 	}
-	pending, err := s.duckRead.QueryContext(ctx, `SELECT code,after_day,revision FROM valuation_pending`)
+	pending, err := s.duckRead.QueryContext(ctx, `SELECT code,after_day,revision,COALESCE(latest_day,0) FROM valuation_pending`)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +266,7 @@ func (s *Store) ValuationTargets(ctx context.Context, from string) ([]ValuationT
 	changed := map[string]ValuationTarget{}
 	for pending.Next() {
 		var t ValuationTarget
-		if err := pending.Scan(&t.Code, &t.DirtyAfter, &t.Revision); err != nil {
+		if err := pending.Scan(&t.Code, &t.DirtyAfter, &t.Revision, &t.LatestDay); err != nil {
 			return nil, err
 		}
 		changed[t.Code] = t
@@ -381,6 +389,15 @@ func (s *Store) SaveValuation(ctx context.Context, rows map[string][]valuation.R
 
 // SaveComputedValuation 仅在估值落库成功时清理本次读取的版本，保留计算期间新到的财报。
 func (s *Store) SaveComputedValuation(ctx context.Context, rows map[string][]valuation.Row, versions map[string]int64) (int64, error) {
+	return s.saveValuation(ctx, rows, versions, false)
+}
+
+// SaveLatestValuation 只推进最新截面，按版本保留历史重算任务。
+func (s *Store) SaveLatestValuation(ctx context.Context, rows map[string][]valuation.Row, versions map[string]int64) (int64, error) {
+	return s.saveValuation(ctx, rows, versions, true)
+}
+
+func (s *Store) saveValuation(ctx context.Context, rows map[string][]valuation.Row, versions map[string]int64, latest bool) (int64, error) {
 	values := make([][]any, 0, 1024)
 	for code, list := range rows {
 		for _, r := range list {
@@ -425,7 +442,11 @@ func (s *Store) SaveComputedValuation(ctx context.Context, rows map[string][]val
 			}
 		}
 		if len(conditions) > 0 {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM valuation_pending WHERE `+strings.Join(conditions, " OR "), args...); err != nil {
+			stmt := `DELETE FROM valuation_pending WHERE `
+			if latest {
+				stmt = `UPDATE valuation_pending SET latest_day=(SELECT MAX(d) FROM valuation_stage v WHERE v.code=valuation_pending.code) WHERE `
+			}
+			if _, err := tx.ExecContext(ctx, stmt+strings.Join(conditions, " OR "), args...); err != nil {
 				return err
 			}
 		}
@@ -449,6 +470,7 @@ func (s *Store) SaveComputedValuation(ctx context.Context, rows map[string][]val
 // ValuationCoverage 是某个交易日的估值覆盖：当天有日线的 A 股里，有总市值、有 PB、有 PE 的各多少只。
 type ValuationCoverage struct {
 	Date               string
+	Rebuilding         bool // 升级后历史重算尚未结束
 	Stocks, MV, PB, PE int
 	Latest             string // 最后一天有估值（总市值）的日期
 	FinCodes           int    // 有财报的股票数
@@ -467,7 +489,11 @@ func monthsBefore(date string, n int) int {
 
 // ValuationCoverageAt 统计 date 当天的估值覆盖。
 func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (ValuationCoverage, error) {
-	cov := ValuationCoverage{Date: date}
+	rebuilding, err := s.ValuationHistoryPending(ctx)
+	if err != nil {
+		return ValuationCoverage{}, err
+	}
+	cov := ValuationCoverage{Date: date, Rebuilding: rebuilding}
 	add := func(code string, mv, pb, pe bool) {
 		if ds.KindOf(code) != ds.KindStock {
 			return
@@ -521,7 +547,6 @@ func (s *Store) ValuationCoverageAt(ctx context.Context, date string) (Valuation
 	if last.Valid && last.Int64 > 0 {
 		cov.Latest = intDate(int(last.Int64))
 	}
-	var err error
 	if cov.FinCodes, cov.FinLatest, err = s.FinReportStats(ctx); err != nil {
 		return cov, err
 	}
@@ -554,4 +579,42 @@ func (s *Store) loadShares(ctx context.Context, where string, args ...any) (map[
 		return nil, err
 	}
 	return out, nil
+}
+
+// ValuationHistoryPending 只统计可重算的 A 股，排除财报里有、行情库里没有的股票。
+func (s *Store) ValuationHistoryPending(ctx context.Context) (bool, error) {
+	var queued bool
+	if err := s.duckRead.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM valuation_pending WHERE after_day=0)`).Scan(&queued); err != nil || !queued {
+		return false, err
+	}
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT p.code FROM valuation_pending p WHERE p.after_day=0
+		AND EXISTS (SELECT 1 FROM stock_share h WHERE h.code=p.code)
+		AND EXISTS (SELECT 1 FROM stock_bar b WHERE b.code=p.code AND b.d>=20150101)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return false, err
+		}
+		if ds.KindOf(code) == ds.KindStock {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// 兼容已有待算记录但没有最新截面进度的库。
+func (s *Store) migrateValuationLatestDay() error {
+	var count int
+	if err := s.duck.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('valuation_pending') WHERE name='latest_day'`).Scan(&count); err != nil {
+		return err
+	}
+	if count != 0 {
+		return nil
+	}
+	_, err := s.duck.Exec(`ALTER TABLE valuation_pending ADD COLUMN latest_day INTEGER DEFAULT 0`)
+	return err
 }

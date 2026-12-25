@@ -167,12 +167,13 @@ type HomeMarket struct {
 	onSnap   []func(*HomeMarketSnapshot)
 
 	// v4 P4：每分钟一点的价格缓冲与市值换算基数（只在扫描协程里读写，见 capBases）。
-	minutes  *MinuteBook
-	capsMu   sync.Mutex // 保护下面四项（扫描协程与 ScanNow 可能并发）
-	caps     map[string]store.MarketCapBase
-	capsFor  string    // 基数对应的扫描日
-	capsTry  time.Time // 最近一次加载尝试（要重取时隔 homeCapsRetry 再试）
-	capsMode int       // 基数里最常见的基数日
+	minutes      *MinuteBook
+	capsMu       sync.Mutex // 保护下面四项（扫描协程与 ScanNow 可能并发）
+	caps         map[string]store.MarketCapBase
+	capsFor      string    // 基数对应的扫描日
+	capsTry      time.Time // 最近一次加载尝试（要重取时隔 homeCapsRetry 再试）
+	capsShareGen uint64    // 上次加载基数时的股本版本
+	capsMode     int       // 基数里最常见的基数日
 	// capsSettled：上次重取没有再变多，不用再取，直到换了扫描日或又有估值写入（CapsUpdated）。
 	capsSettled atomic.Bool
 }
@@ -510,7 +511,7 @@ func (h *HomeMarket) capsDue(day string) bool {
 }
 
 func (h *HomeMarket) capsDueLocked(day string) bool {
-	if h.capsFor != day {
+	if h.capsFor != day || h.st != nil && h.capsShareGen != h.st.ShareGeneration() {
 		return true
 	}
 	if len(h.caps) > 0 && h.capsSettled.Load() {
@@ -541,6 +542,7 @@ func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store
 	}
 	h.capsTry = h.now()
 	h.capsFor = day
+	gen := h.st.ShareGeneration()
 	got, err := h.st.MarketCapBases(ctx, day)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -548,6 +550,7 @@ func (h *HomeMarket) capBases(ctx context.Context, day string) (map[string]store
 		}
 		return h.caps, h.capsMode
 	}
+	h.capsShareGen = gen
 	if len(got) == 0 {
 		h.caps, h.capsMode = nil, 0
 		h.capsSettled.Store(true)

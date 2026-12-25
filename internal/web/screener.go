@@ -72,6 +72,15 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
 	}
+	if weights["value"] > 0 {
+		if pending, err := s.store.ValuationHistoryPending(ctx); err != nil {
+			writeInternal(w, http.StatusInternalServerError, err)
+			return
+		} else if pending {
+			writeErr(w, http.StatusConflict, store.ErrValuationRebuilding.Error())
+			return
+		}
+	}
 	refresh := q.Get("refresh") == "1"
 	asOfReq := strings.TrimSpace(q.Get("asOf"))
 	if asOfReq != "" {

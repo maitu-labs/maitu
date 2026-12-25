@@ -79,3 +79,27 @@ func TestIntradayCapsOnExDate(t *testing.T) {
 		}
 	}
 }
+
+func TestMarketCapUnconfirmedSameDaySplit(t *testing.T) {
+	ctx := t.Context()
+	st := openOHLCStore(t)
+	if err := st.SaveStockBatch(ctx, map[string]map[string][]ds.StockBar{"tdx": {"600000": {{Date: "2026-12-10", Close: 10, Mult: 1}, {Date: "2026-12-11", Close: 5, Mult: 1}}}},
+		map[string][]ds.StockExt{"600000": {{Date: "2026-12-11", TotalMV: vf(500)}}}); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(want float64) {
+		t.Helper()
+		bases, err := st.MarketCapBases(ctx, "2026-12-11")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mv, _ := IntradayCaps(bases["600000"], 5, 5); mv != want {
+			t.Fatalf("得到 %v 希望 %v", mv, want)
+		}
+	}
+	verify(0)
+	if err := st.SaveShareChanges(ctx, map[string][]ds.ShareChange{"600000": {{Date: "2025-01-02", Total: 100}, {Date: "2026-12-11", Bonus: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	verify(1000)
+}
