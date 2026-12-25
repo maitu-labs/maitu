@@ -2,7 +2,7 @@
 
 日常设置都在网页 **⚙ → 系统设置** 里改，保存在 `data/mt.db`，大多数立即生效。这份文档讲网页之外的三样：环境变量、启动参数、只能用文件改的高级选项。
 
-同一项在多处都设了时，优先级是：启动参数 → 环境变量 → 网页设置（数据库）→ 内置默认值。
+多数选项优先使用启动参数，其次是环境变量、网页设置和内置默认值。主库路径的顺序是 `-db` → `-c` 文件的 `db_path` → `MT_DB` → `data/mt.db`。显式指定 `-c` 时，省略 `db_path` 也会补成 `data/mt.db`，因此会忽略 `MT_DB`。使用非默认库时建议明确传 `-db`。
 
 ## 1. 环境变量
 
@@ -17,6 +17,7 @@
 | `MT_DUCKDB_MEMORY_LIMIT` | DuckDB 每个库的内存上限，如 `2GB`。只对 DuckDB 版有效（`:latest-duckdb` 这类镜像，或自己用 `CGO_ENABLED=1` 构建的程序） | 按容器或本机内存自动算 |
 | `MT_DUCKDB_THREADS` | DuckDB 线程数。同上 | 按 CPU 限制自动算 |
 | `MT_RESEARCH_AI_BASE_URL`、`MT_RESEARCH_AI_MODEL`、`MT_RESEARCH_AI_API_KEY` | AI 模型的接口地址、模型名和密钥。只在网页里没填接口地址和模型名时使用，建议直接在网页里填 | 空 |
+| `MT_AI_CITE_VOID_RATIO` | AI 解读核对时，按删除句子的比例判断是否作废。仅接受大于 0 且小于 1 的小数，其他值用默认值 | `1/3` |
 | `MT_MCP_TOKEN` | 只给 `mt mcp -remote` 用：远程令牌，也可以用 `-token-file` | 空 |
 | `MT_TICK_DB` | 旧版盘口库路径，只在从很旧的版本迁移时用 | 空 |
 | `TZ` | 时区，保持 `Asia/Shanghai` | 镜像里已设好 |
@@ -36,7 +37,7 @@
 | `-allowed-hosts` | 同 `MT_ALLOWED_HOSTS`，两处的值合并 | |
 | `-trust-proxy`、`-trusted-proxies`、`-client-ip-header` | 同对应的环境变量 | |
 | `-schedule` | 是否每天自动同步、推送，以及首次启动自动取数 | `true` |
-| `-news` | 资讯采集：`auto` 跟随 `-schedule`，`on` 或 `off` 强制开关 | `auto` |
+| `-news` | 资讯采集：`auto` 跟随 `-schedule`，`on` 只覆盖调度开关，`news.enabled=false` 时仍不采集，`off` 关闭采集 | `auto` |
 | `-setup-loopback` | 在本机直接访问时，首次设置登录口令免初始化令牌 | `true` |
 | `-log` | 日志写到文件，按 20 MB 切分，保留 5 份 | 空，输出到终端 |
 | `-c` | 用 YAML 文件的配置运行，见第 3 节 | 空 |
@@ -58,11 +59,11 @@
 
 少数选项网页上没有，例如行情刷新频率、数据源的顺序、单独运行的本机插件。它们可以写在 YAML 文件里，全部字段和说明见 [config.example.yaml](../config.example.yaml)。改的步骤：
 
-1. 停掉服务，备份 `data/mt.db`。
+1. 停掉服务，备份[整个数据目录](deploy.md#3-数据备份)，包括插件。
 2. 复制 `config.example.yaml` 为 `config.yaml`，改成你要的值。请保留完整的文件再改：删掉的段落多半等于“留空、不启用”，不是用默认值。先用 `mt config show` 看一下现在的配置，网页上改过的也要写进文件。
-3. 运行 `mt config import -file config.yaml` 存进数据库，再启动服务。它会覆盖网页上保存的设置；文件里没写口令和密钥时，原来的登录口令和 AI 密钥保留。
+3. 运行 `mt config import -db /path/to/mt.db -file config.yaml`（替换为正在使用的主库路径，导入目标由 `-db` 或 `MT_DB` 决定） 存进数据库，再启动服务。它会覆盖网页上保存的设置；文件里没写口令和密钥时，原来的登录口令和 AI 密钥保留。
 
-也可以每次用 `mt serve -c config.yaml` 启动，直接按文件运行。全新安装时，把 `config.yaml` 放在运行目录下，第一次启动会自动导入一次，之后不再读它。
+也可以每次用 `mt serve -c config.yaml` 启动，即使库里已有设置也会按文件运行。没有指定 `-c`、使用默认路径或 `MT_DB` 指向的库且库中尚无设置时，启动会自动导入工作目录的 `config.yaml` 一次，之后使用库里的设置。
 
 文件里写了 `admin_password_hash` 又用 `-c` 启动时，重设登录口令还要把文件里这一项清空，否则仍用文件里的那个。
 

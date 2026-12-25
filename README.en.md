@@ -34,23 +34,57 @@ If you installed with [Docker Compose](docker-compose.yml), the container is not
 
 ## Back up, upgrade and restore
 
-Run these in the `maitu` directory. An upgrade may convert your data, and older versions may then refuse to open it, so back up first.
+**Upgrade.** Run this from the quick-start directory with a stable image. It preserves the old container, image ID and settings. Keep the original engine. For a custom installation, adapt the last command to preserve your port, mounts, environment and arguments. If you pinned a digest, select the matching engine manually. Resolve any existing `maitu-before` container first.
 
 ```bash
-docker stop maitu && sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"
-docker pull ghcr.io/maitu-labs/maitu:latest && docker rm maitu
-docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
+(
+  set -eu
+  umask 077
+  backup=$(mktemp -d ./maitu-backup.XXXXXXXX)
+  docker inspect maitu > "$backup/container.json"
+  docker inspect -f '{{.Image}}' maitu > "$backup/image"
+  current=$(docker inspect -f '{{.Config.Image}}' maitu)
+  [[ "$current" =~ ^ghcr.io/maitu-labs/maitu:(latest|v[0-9]+\.[0-9]+\.[0-9]+)(-duckdb)?$ ]] || exit 1
+  tag=latest
+  if [[ "$current" == *-duckdb ]]; then tag=latest-duckdb; fi
+  image="ghcr.io/maitu-labs/maitu:$tag"
+  docker pull "$image"
+  docker stop maitu
+  sudo cp -a data "$backup/data"
+  for f in mt.db market.duckdb tick.duckdb; do sudo test -s "$backup/data/$f"; done
+  echo "$backup"
+  docker rename maitu maitu-before
+  docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" "$image"
+)
 ```
 
-To restore, use the name of your own backup in the second line:
+Keep the printed backup path private. Discard incomplete backups. If copying fails, restart the original container with `docker start maitu`. Remove the stopped `maitu-before` only after verifying the upgrade.
+
+**Same-version restore.** Check that your container's image ID matches the saved `image` file. Use the steps below, setting `original=maitu`.
+
+**Downgrade.** Set the backup path below to the pre-upgrade copy. The original container opens the restored files directly. If the new container was never created, skip stopping and renaming it. The newer data stays in `restore.*`.
 
 ```bash
-docker stop maitu && sudo mv data data-old
-sudo cp -a data-backup-20260101-0930 data
-docker start maitu
+(
+  set -eu
+  backup=./maitu-backup.XXXXXXXX
+  original=maitu-before
+  test "$(docker inspect -f '{{.Image}}' "$original")" = "$(cat "$backup/image")"
+  stage=$(mktemp -d ./restore.XXXXXXXX)
+  sudo cp -a "$backup/data" "$stage/data"
+  for f in mt.db market.duckdb tick.duckdb; do sudo test -s "$stage/data/$f"; done
+  docker stop maitu
+  if [[ "$original" == maitu-before ]]; then
+    docker rename maitu "maitu-failed-${stage##*.}"
+    docker rename maitu-before maitu
+  fi
+  sudo mv -T data "$stage/previous"
+  sudo mv -T "$stage/data" data || { sudo mv -T "$stage/previous" data; exit 1; }
+  docker start maitu
+)
 ```
 
-With Docker Compose, upgrade with `docker compose pull && docker compose up -d` after the backup.
+**Compose.** Save the image ID and Compose configuration with a cold backup. For a downgrade, select the original image before running `docker compose up -d`. See [deployment](docs/deploy.md#3-数据备份).
 
 ## Forgot your password?
 

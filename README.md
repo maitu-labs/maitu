@@ -75,7 +75,7 @@ tar -xzf mt_*_linux_amd64.tar.gz
 | 停止、启动 | `docker compose stop`、`docker compose start` |
 | 看日志 | `docker compose logs --tail 20 mt`，持续看加 `-f` |
 | 自检 | `docker compose exec mt /usr/local/bin/mt healthcheck` |
-| 升级 | 先 `docker compose stop` 并备份 `data`，再 `docker compose pull && docker compose up -d` |
+| 升级 | 按[部署说明第 3 节](docs/deploy.md#3-数据备份)备份数据和原镜像信息，再按第 6 节升级 |
 | 忘了登录口令、恢复备份 | 步骤相同，只把其中的 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
 | 换端口 | 把 `docker-compose.yml` 里的 `127.0.0.1:8080:8080` 改成 `127.0.0.1:8090:8080`，再 `docker compose up -d` |
 
@@ -145,23 +145,57 @@ tar -xzf mt_*_linux_amd64.tar.gz
 
 ## 升级与备份
 
-升级时程序会自动转换数据，**之后旧版本可能拒绝打开这份数据**，所以先备份。在快速开始建的 `maitu` 目录里：
+**升级**。以下只适用于快速开始的正式版容器。在 `maitu` 目录运行。会保留原容器、镜像 ID 和启动配置，按原引擎更新。改过端口、挂载、环境变量或启动参数的，先把最后的 `docker run` 换成自己的命令，保留末尾的 `"$image"` 和原来的启动参数。按摘要安装的请手动选同一引擎的版本。确认没有上次留下的 `maitu-before` 再操作。
 
 ```bash
-docker stop maitu && sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"
-docker pull ghcr.io/maitu-labs/maitu:latest && docker rm maitu
-docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
+(
+  set -eu
+  umask 077
+  backup=$(mktemp -d ./maitu-backup.XXXXXXXX)
+  docker inspect maitu > "$backup/container.json"
+  docker inspect -f '{{.Image}}' maitu > "$backup/image"
+  current=$(docker inspect -f '{{.Config.Image}}' maitu)
+  [[ "$current" =~ ^ghcr.io/maitu-labs/maitu:(latest|v[0-9]+\.[0-9]+\.[0-9]+)(-duckdb)?$ ]] || exit 1
+  tag=latest
+  if [[ "$current" == *-duckdb ]]; then tag=latest-duckdb; fi
+  image="ghcr.io/maitu-labs/maitu:$tag"
+  docker pull "$image"
+  docker stop maitu
+  sudo cp -a data "$backup/data"
+  for f in mt.db market.duckdb tick.duckdb; do sudo test -s "$backup/data/$f"; done
+  echo "$backup"
+  docker rename maitu maitu-before
+  docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" "$image"
+)
 ```
 
-要恢复时，把第二行的目录名换成你的备份：
+记下输出的备份目录名。失败的备份不要用于恢复。备份失败时原容器还在，查清原因后用 `docker start maitu` 恢复服务。升级验证无误再移除停着的 `maitu-before`。
+
+**同版本恢复**。确认镜像 ID 与备份的 `image` 文件一致，按下方步骤恢复，把 `original=maitu-before` 改成 `original=maitu`。先在旁路复制并检查，再停机换目录。
+
+**跨版本退回**。升级后数据结构可能改变。把下面的目录名换成升级前的备份，直接启动保留下来的旧容器。升级后的数据保存在 `restore.*` 下。若新版容器未创建，跳过停止和改名新版的两行。
 
 ```bash
-docker stop maitu && sudo mv data data-old
-sudo cp -a data-backup-20260101-0930 data
-docker start maitu
+(
+  set -eu
+  backup=./maitu-backup.XXXXXXXX
+  original=maitu-before
+  test "$(docker inspect -f '{{.Image}}' "$original")" = "$(cat "$backup/image")"
+  stage=$(mktemp -d ./restore.XXXXXXXX)
+  sudo cp -a "$backup/data" "$stage/data"
+  for f in mt.db market.duckdb tick.duckdb; do sudo test -s "$stage/data/$f"; done
+  docker stop maitu
+  if [[ "$original" == maitu-before ]]; then
+    docker rename maitu "maitu-failed-${stage##*.}"
+    docker rename maitu-before maitu
+  fi
+  sudo mv -T data "$stage/previous"
+  sudo mv -T "$stage/data" data || { sudo mv -T "$stage/previous" data; exit 1; }
+  docker start maitu
+)
 ```
 
-确认没问题后再删 `data-old`。如果是升级后想退回旧版本，恢复之后还要用旧版本的镜像（例如 `:v1.0.0`）重建容器，否则新版本一启动又会转换一次。
+**Compose** 用户按[部署说明第 3 节](docs/deploy.md#3-数据备份)恢复，降级时先选定旧镜像再 `up`。
 
 备份里有你的 AI 密钥和机器人地址，存到别处之前先加密。反向代理、HTTPS、每天自动备份见[部署说明](docs/deploy.md)。
 
