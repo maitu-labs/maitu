@@ -31,6 +31,10 @@ const (
 	valuationRevisitDays = 10
 	valuationBatch       = 100
 	valuationShareConc   = 4
+	// finFileConc：同时下载几个财报文件。服务器会把单条连接挂住几十秒（见 tdxfin.Client），一个一个下时
+	// 每次挂起都整段算进总时间。2026-12-25 在测试机上用 curl 量过：4 条同时下 12 个文件全部 200，
+	// 每条 2–4.5 秒，和单条时一样快；其中一条慢到 21 秒时另外三条不受影响。没有试更高的并发，不往上加。
+	finFileConc = 4
 	// valuationDailyBudget：日常同步后顺带做估值的时间上限（首次回填没做完时分几天做完，不长时间占用任务槽）。
 	valuationDailyBudget = 10 * time.Minute
 )
@@ -246,34 +250,71 @@ func (r *Runner) syncFinFiles(ctx, saveCtx context.Context, src ds.ValuationSour
 	// 进度按全部报告期算：首次回填分片执行，每片从头数的话数字会倒退。剩余时间仍按这次要下载的估。
 	r.update(func(s *Status) { s.Total, s.Done, s.planned, s.processed = total, total-len(todo), len(todo), 0 })
 	defer r.update(func(s *Status) { s.planned, s.processed = 0, 0 })
+	// 下载与解析并行，入库仍然一个一个来（写库本来就串行）。workers 只在 fetchCtx 结束时丢结果。
+	type fetched struct {
+		file    ds.FinFile
+		reports []ds.FinReport
+		err     error
+	}
+	fetchCtx, stop := context.WithCancel(ctx)
+	jobs, results := make(chan ds.FinFile), make(chan fetched)
+	var wg sync.WaitGroup
+	for range min(finFileConc, len(todo)) {
+		wg.Go(func() {
+			for f := range jobs {
+				r.update(func(s *Status) { s.Current = finFileCurrent + f.Period })
+				reports, err := src.FinReports(fetchCtx, f)
+				if err == nil && len(reports) == 0 {
+					err = errors.New("文件里没有任何股票")
+				}
+				select {
+				case results <- fetched{f, reports, err}:
+				case <-fetchCtx.Done():
+					return
+				}
+			}
+		})
+	}
+	go func() {
+		defer close(jobs)
+		for _, f := range todo {
+			select {
+			case jobs <- f:
+			case <-fetchCtx.Done():
+				return
+			}
+		}
+	}()
+	go func() { wg.Wait(); close(results) }()
+	defer func() { // 提前返回（入库出错）时等 workers 退出，不留下还在改任务状态的协程
+		stop()
+		for range results {
+		}
+	}()
 	missing := 0
-	for _, f := range todo {
-		if ctx.Err() != nil {
-			return false, nil
-		}
-		r.update(func(s *Status) { s.Current = finFileCurrent + f.Period })
-		reports, err := src.FinReports(ctx, f)
-		if err == nil && len(reports) == 0 {
-			err = errors.New("文件里没有任何股票")
-		}
-		if err != nil {
+	for got := range results {
+		f := got.file
+		if got.err != nil {
 			if ctx.Err() != nil {
-				return false, nil
+				continue // 分片到时或取消打断的下载不算失败
 			}
 			res.filesFailed++
 			if known[f.Name].Hash == "" {
 				missing++ // 这个报告期本地还没有任何版本
 			}
-			r.logf("✗ 财报 %s：%v", f.Period, err)
+			r.logf("✗ 财报 %s：%v", f.Period, got.err)
 			continue
 		}
 		stored := f
 		stored.Hash = finParseVersion + f.Hash
-		if err := r.store.SaveFinFile(saveCtx, stored, reports, r.now()); err != nil {
+		if err := r.store.SaveFinFile(saveCtx, stored, got.reports, r.now()); err != nil {
 			return false, err
 		}
 		res.files++
 		r.update(func(s *Status) { s.Done, s.processed = s.Done+1, s.processed+1 })
+	}
+	if ctx.Err() != nil {
+		return false, nil
 	}
 	return missing == 0, nil
 }

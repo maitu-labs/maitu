@@ -332,13 +332,104 @@ func TestInitValuationShowsFileProgress(t *testing.T) {
 	if err := st.SaveFinFile(t.Context(), ds.FinFile{Name: "gpcw20230930.zip", Period: "2023-09-30", Hash: finParseVersion + "a"}, src.reports["gpcw20230930.zip"], r.now()); err != nil {
 		t.Fatal(err)
 	}
+	// 两个文件同时开始下：第二个等第一个入库后再看说明，顺序才是确定的。
 	var seen []string
-	src.onDownload = func(ds.FinFile) { seen = append(seen, detail()) }
+	var seenMu sync.Mutex
+	src.onDownload = func(f ds.FinFile) {
+		if f.Name == "gpcw20240930.zip" {
+			for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && !strings.Contains(detail(), "2 / 3"); {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		seenMu.Lock()
+		defer seenMu.Unlock()
+		seen = append(seen, detail())
+	}
 	in.step(t.Context())
 	if want := []string{"正在下载财报文件 1 / 3", "正在下载财报文件 2 / 3"}; !slices.Equal(seen, want) {
 		t.Fatalf("下载时的说明 %v，应为 %v；%+v", seen, want, in.Status(t.Context()))
 	}
 	if got := phaseState(in.Status(t.Context()), "valuation"); got.State != PhaseDone || strings.Contains(got.Detail, "正在") {
 		t.Fatalf("做完后：%+v", got)
+	}
+}
+
+// 财报文件同时下 finFileConc 个，不多也不少；入库的结果和一个一个下时一样。
+func TestFinFilesDownloadInParallel(t *testing.T) {
+	r, st, src := newValuationRunner(t)
+	f := func(v float64) *float64 { return &v }
+	src.files, src.reports = nil, map[string][]ds.FinReport{}
+	for _, y := range []string{"2021", "2022", "2023"} {
+		for _, q := range []string{"03-31", "06-30", "09-30", "12-31"} {
+			name := "gpcw" + y + strings.ReplaceAll(q, "-", "") + ".zip"
+			src.files = append(src.files, ds.FinFile{Name: name, Period: y + "-" + q, Hash: "h"})
+			src.reports[name] = []ds.FinReport{{Code: "600519", Period: y + "-" + q, Published: y + "-12-31", NetProfitParent: f(1), EquityParent: f(1)}}
+		}
+	}
+	var mu sync.Mutex
+	inflight, peak := 0, 0
+	full := make(chan struct{})
+	src.onDownload = func(ds.FinFile) {
+		mu.Lock()
+		inflight++
+		peak = max(peak, inflight)
+		if inflight == finFileConc {
+			select {
+			case <-full:
+			default:
+				close(full)
+			}
+		}
+		mu.Unlock()
+		select { // 等到同时在下的够数；一个一个下的话永远等不到
+		case <-full:
+		case <-time.After(2 * time.Second):
+		}
+		mu.Lock()
+		inflight--
+		mu.Unlock()
+	}
+	var res valuationResult
+	ok, err := r.syncFinFiles(t.Context(), t.Context(), src, &res)
+	if err != nil || !ok || res.files != len(src.files) || res.filesFailed != 0 {
+		t.Fatalf("ok=%v err=%v res=%+v", ok, err, res)
+	}
+	select {
+	case <-full:
+	default:
+		t.Fatalf("同时在下的最多 %d 个，应为 %d 个", peak, finFileConc)
+	}
+	if peak != finFileConc {
+		t.Fatalf("同时在下的最多 %d 个，上限是 %d 个", peak, finFileConc)
+	}
+	known, err := st.FinFiles(t.Context())
+	if err != nil || len(known) != len(src.files) {
+		t.Fatalf("入库 %d 个文件，应为 %d 个：%v", len(known), len(src.files), err)
+	}
+}
+
+// 分片到时打断下载：已经下好的照常入库，被打断的不算失败，下一片只下剩下的。
+func TestFinFilesInterruptedKeepsFinished(t *testing.T) {
+	r, st, src := newValuationRunner(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	src.onDownload = func(f ds.FinFile) {
+		if f.Name == "gpcw20231231.zip" {
+			cancel()
+		}
+	}
+	src.failFiles = map[string]bool{"gpcw20231231.zip": true} // 被打断的那个返回错误
+	var res valuationResult
+	ok, err := r.syncFinFiles(ctx, t.Context(), src, &res)
+	if err != nil || ok || res.filesFailed != 0 {
+		t.Fatalf("ok=%v err=%v res=%+v", ok, err, res)
+	}
+	known, _ := st.FinFiles(t.Context())
+	if len(known) != res.files || known["gpcw20231231.zip"].Hash != "" {
+		t.Fatalf("入库 %d 个，结果里记了 %d 个：%+v", len(known), res.files, known)
+	}
+	src.onDownload, src.failFiles, src.downloads = nil, nil, nil
+	res = valuationResult{}
+	if ok, err := r.syncFinFiles(t.Context(), t.Context(), src, &res); err != nil || !ok || res.files+len(known) != 3 {
+		t.Fatalf("续做：ok=%v err=%v res=%+v", ok, err, res)
 	}
 }
