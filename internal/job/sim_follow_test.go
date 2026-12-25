@@ -174,3 +174,61 @@ func seedCheck(t *testing.T, r *Runner, key string, now time.Time, status string
 		t.Fatal(err)
 	}
 }
+
+func TestBeijingStrategyBindingAndRestoredFollow(t *testing.T) {
+	r, now, _ := simFollowFixture(t)
+	ctx := t.Context()
+	spec := backtest.CustomSpec{Target: backtest.CustomTarget{Kind: "stock", Code: "920001"}, From: "2026-11-30",
+		BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1}}, StopLossPct: 10}
+	if err := backtest.ValidateCustomSpec(&spec); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.store.SaveCustomStrategy(ctx, store.CustomStrategyItem{Name: "北交所跟踪", Spec: spec}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := store.SimAccount{Name: "北交所", Cash: 1e5, Start: spec.From, Params: sim.DefaultParams()}
+	account, err := r.store.CreateSimAccount(ctx, a, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := CustomStrategyKey(id)
+	if _, err := r.SetSimBindings(ctx, account, []SimBindingInput{{StrategyKey: key, Mode: store.SimFollowProposal, AllocPct: .3}}, now); err != nil {
+		t.Errorf("北交所绑定失败: %v", err)
+	}
+	if err := validateFollowTarget(backtest.CustomSpec{Rotation: &backtest.RotationSpec{Universe: []string{"510300", "920001"}}}); err == nil {
+		t.Fatal("轮动跟随仍应限制为 ETF")
+	}
+	// 模拟旧账户已有绑定，独立验证恢复路径，即使当前版本拒绝新绑定。
+	if _, err := r.store.ReplaceSimBindings(ctx, account, []store.SimBinding{{StrategyKey: key, Mode: store.SimFollowAuto, AllocPct: .3}}, now); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := r.store.ExportWorkspace(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest, _, _ := simFollowFixture(t)
+	target, err := dest.store.CreateSimAccount(ctx, a, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := dest.store.RestoreWorkspace(ctx, backup, nil, true, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dest.store.RestoreWorkspace(ctx, backup, nil, false, preview.Confirm, now); err != nil {
+		t.Fatal(err)
+	}
+	bs, err := dest.store.SimBindings(ctx, target)
+	if err != nil || len(bs) != 1 || bs[0].Mode != store.SimFollowProposal {
+		t.Fatalf("恢复后绑定 %+v err=%v", bs, err)
+	}
+	if err := dest.store.SaveStockBars(ctx, "fixture", map[string][]ds.StockBar{"920001": {{Date: "2026-11-30", Close: 10, Mult: 1}, {Date: "2026-12-01", Close: 10.5, Mult: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	dest.followSimAccounts(ctx, now)
+	ps, err := dest.store.SimProposals(ctx, target)
+	if err != nil || len(ps) != 1 || ps[0].StrategyKey != bs[0].StrategyKey || ps[0].Status != "pending" || !strings.Contains(string(ps[0].Plan), "920001") {
+		t.Fatalf("恢复后北交所策略未生成提案: %+v err=%v", ps, err)
+	}
+}

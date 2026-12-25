@@ -342,7 +342,7 @@ export const V6_SCENARIOS = [
     dims: ['A', 'B', 'E', 'F', 'H'],
     title: '新用户第一次点“策略”',
     phase: 'any',
-    pass: '落在策略库；首屏只有输入框、筛选行、策略卡；内置卡的回测数字上方有“回测”和区间，上线一栏是“未跟踪”或“积累中 n/30”；没有把“战绩”用在回测数字上，没有“值得信 / 待观察 / 不建议参考”',
+    pass: '落在策略库；首屏只有输入框、筛选行、策略卡；内置卡第一句是结论加理由，写明回测区间，没有“不适用”“未跟踪”；没有把“战绩”用在回测数字上，没有“值得信 / 待观察 / 不建议参考”',
     async run(h) {
       await h.goto('#/today')
       const nav = await h.find(NAV_LINK('策略'), { timeout: 5000 })
@@ -363,8 +363,8 @@ export const V6_SCENARIOS = [
         const builtin = (await h.page.locator(STRATEGY_CARD).evaluateAll((els) => els.map((el) => ({ key: el.getAttribute('data-strategy-card') || '', text: el.innerText.replace(/\s+/g, ' ') }))))
           .filter((c) => /^builtin:/.test(c.key) || /内置/.test(c.text))
         // 4.6 节：历史数据还没补齐时写“历史数据补齐后可回测”，也算合格。
-        const bad = builtin.filter((c) => !(/回测\s*20\d{2}\s*[–\-~至]\s*20\d{2}/.test(c.text) || /历史数据补齐后可回测/.test(c.text)) || !/未跟踪|积累中\s*\d+\s*\/\s*30|跑赢|跑输/.test(c.text))
-        h.record(builtin.length && !bad.length ? 'pass' : 'fail', '内置卡：回测数字上方写“回测 起–止”，上线一栏写“未跟踪 / 积累中 n/30”', `${builtin.length} 张内置卡，不合格 ${bad.length}${bad.length ? `：${bad.slice(0, 2).map((c) => c.key).join('、')}` : ''}`)
+        const bad = builtin.filter((c) => !(/回测\s*20\d{2}\s*[–\-~至]\s*20\d{2}/.test(c.text) || /历史数据补齐后可回测/.test(c.text)) || !/可以跟|只供参考|不建议|暂无结论/.test(c.text) || /不适用|未跟踪/.test(c.text))
+        h.record(builtin.length && !bad.length ? 'pass' : 'fail', '内置卡：有一句结论和“回测 起–止”，没有“不适用”“未跟踪”', `${builtin.length} 张内置卡，不合格 ${bad.length}${bad.length ? `：${bad.slice(0, 2).map((c) => c.key).join('、')}` : ''}`)
         const zhanji = builtin.filter((c) => /战绩/.test(c.text))
         h.record(zhanji.length ? 'fail' : 'pass', '“战绩”不用在回测数字上', zhanji.length ? `${zhanji.length} 张内置卡写了“战绩”` : '内置卡上没有“战绩”')
       }

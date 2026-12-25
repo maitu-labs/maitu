@@ -13,6 +13,8 @@ const groups: { key: WorkspaceGroup; label: string }[] = [
   { key: 'alerts', label: '盯盘告警' }, { key: 'notes', label: '研究笔记' },
 ]
 
+const reportGroups = [...groups, { key: 'thermoStrategies' as const, label: '温度计策略' }]
+
 const MAX_BYTES = 5 * 1024 * 1024
 
 /**
@@ -82,10 +84,16 @@ export default function WorkspaceTransfer({ onRestored }: { onRestored: () => vo
           <button type="button" className="btn h-8 px-3 text-xs" disabled={busy || !selection.length} onClick={() => { void restore('preview') }}>先预览</button>
           <button type="button" className="btn btn-primary h-8 px-3 text-xs" disabled={busy || !preview || merged} onClick={() => { void restore('merge') }}>合并导入</button>
         </div>
+        {preview?.skippedBindings ? <div role="status">跳过 {preview.skippedBindings} 条模拟跟踪，设置无效、账户或策略无法唯一匹配，或已超出跟踪上限。</div> : null}
+        {preview?.thermoWarnings?.length ? <details>
+          <summary>温度计策略恢复说明（{preview.thermoWarnings.length}）</summary>
+          <ul className="m-0 mt-2 grid gap-1 pl-4">{preview.thermoWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+        </details> : null}
+        {preview?.incompletePresets ? <div role="status">有 {preview.incompletePresets} 个选股预设在导出时忽略了不支持的字段，请核对条件。</div> : null}
         {preview && <div className="table-scroll"><table className="table static text-xs">
           <caption className="text-left text-xs">{merged ? '合并结果' : '预览：合并后会怎样'}</caption>
           <thead><tr><th>类别</th><th className="num">{merged ? '已新增' : '将新增'}</th><th className="num">跳过</th></tr></thead>
-          <tbody>{groups.map(({ key, label }) => {
+          <tbody>{reportGroups.map(({ key, label }) => {
             const row = preview.groups[key]
             return row && <tr key={key}><th scope="row">{label}</th><td className="num mono">{row.added}</td><td className="num mono">{row.skipped}{row.unlinked ? `（${row.unlinked} 条缺少绑定的组合）` : ''}</td></tr>
           })}</tbody>
