@@ -159,7 +159,12 @@ func (r *Runner) followGap(ctx context.Context, def StrategyDef, day string) (da
 			last = full
 		}
 		if last != "" && last < day { // 从没算过广度的库不判断
-			return dataGap{Text: "全市场日线没到齐", Long: longGap([]string{"全市场日线"}, []int{tradingDaysAfter(last, day)}), Bars: true}, nil
+			days, err := r.store.TradingCalendar(ctx, last, day)
+			if err != nil {
+				return dataGap{}, err
+			}
+			behind := HealthCalendar{days}.daysAfter(last, day)
+			return dataGap{Text: "全市场日线没到齐", Long: longGap([]string{"全市场日线"}, []int{behind}), Bars: true}, nil
 		}
 		return dataGap{}, nil
 	}

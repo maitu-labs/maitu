@@ -452,3 +452,73 @@ func TestPerpNewContractFundingBackfill(t *testing.T) {
 		t.Errorf("windows=%v", src.fWindows)
 	}
 }
+
+func TestFundingHistoryYieldsToNewSettlement(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 5, 0, 0, time.UTC)
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), nil)
+	c.now = func() time.Time { return now }
+	ctx := t.Context()
+	oldErr := errors.New("old window failed")
+	src := &fakePerpSource{name: "binance", funding: func(from, to int64) ([]ds.FundingRate, error) {
+		if to != now.UnixMilli() {
+			return nil, oldErr
+		}
+		return []ds.FundingRate{{T: now.Truncate(time.Hour).UnixMilli(), Rate: .0001}}, nil
+	}}
+	run := func(want error) {
+		t.Helper()
+		if _, err := c.perpSyncFunding(ctx, src, src.name, "BTCUSDT", 180); !errors.Is(err, want) {
+			t.Errorf("got %v want %v", err, want)
+		}
+	}
+	run(nil)
+	run(oldErr)
+	c = NewCryptoSyncer(st, nil, []string{"BTCUSDT"}, map[string]int{"1h": 7}, time.Minute)
+	c.now = func() time.Time { return now }
+	now = now.Add(time.Minute)
+	run(nil)
+	if len(src.fWindows) != 2 {
+		t.Errorf("未退避 %v", src.fWindows)
+	}
+	now = now.Add(time.Hour)
+	run(nil)
+	if got, err := st.LastFundingRateT(ctx, src.name, "BTCUSDT"); err != nil || got != now.Truncate(time.Hour).UnixMilli() {
+		t.Errorf("最新结算=%d err=%v windows=%v", got, err, src.fWindows)
+	}
+	run(oldErr)
+	if src.fWindows[len(src.fWindows)-1] != src.fWindows[1] {
+		t.Errorf("旧窗丢失 %v", src.fWindows)
+	}
+}
+
+func TestFundingHistoryCrashBeforeCursorAdvance(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 5, 0, 0, time.UTC)
+	c, st := newPerpSyncer(t, now, nil, enabledPerp(), nil)
+	ctx := t.Context()
+	const key = "crypto.perp.history.binance.BTCUSDT.funding."
+	var registered string
+	src := &fakePerpSource{name: "binance", funding: func(from, to int64) ([]ds.FundingRate, error) {
+		registered, _ = st.Setting(ctx, key)
+		return []ds.FundingRate{{T: now.Truncate(time.Hour).UnixMilli(), Rate: .0001}}, nil
+	}}
+	run := func() {
+		t.Helper()
+		if _, err := c.perpSyncFunding(ctx, src, src.name, "BTCUSDT", 180); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	if registered == "" {
+		t.Error("近端入库前未登记待补范围")
+	}
+	// 模拟近端已入库、游标尚未推进即断电。
+	if err := st.SetSetting(ctx, key, registered); err != nil {
+		t.Fatal(err)
+	}
+	src.funding = nil
+	run()
+	run()
+	if src.fWindows[len(src.fWindows)-1][1] > src.fWindows[0][0] {
+		t.Fatalf("重启后漏掉旧窗 %v", src.fWindows)
+	}
+}

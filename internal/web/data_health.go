@@ -153,7 +153,7 @@ func (s *Server) buildDataHealth(ctx context.Context, now time.Time) dataHealthR
 	}
 
 	// 3. 证券与日线
-	domains = append(domains, s.nameHealth(ctx), stock, s.ohlcHealth(ctx, now, hasStocks), s.fundamentalHealth(ctx, now, hasStocks), s.valuationHealth(ctx, expected, stock))
+	domains = append(domains, s.nameHealth(ctx, cal), stock, s.ohlcHealth(ctx, now, hasStocks), s.fundamentalHealth(ctx, now, hasStocks), s.valuationHealth(ctx, expected, stock))
 
 	// 4. 指数、板块
 	domains = append(domains, s.indexHealth(ctx, now, false, expected), s.indexHealth(ctx, now, true, expected), s.boardHealth(ctx, now))
@@ -416,7 +416,7 @@ func (s *Server) ohlcHealth(ctx context.Context, now time.Time, hasStocks bool) 
 	return d
 }
 
-func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
+func (s *Server) nameHealth(ctx context.Context, cal job.HealthCalendar) job.HealthDomain {
 	listed, named, err := s.store.NameCoverage(ctx)
 	if err != nil {
 		return readFailure(job.HealthDomainNames, "证券清单与名称", job.HealthGroupStocks, err)
@@ -427,7 +427,7 @@ func (s *Server) nameHealth(ctx context.Context) job.HealthDomain {
 			refreshed = t.In(ds.Shanghai).Format("2006-01-02 15:04")
 		}
 	}
-	listDay, behind := job.StockListReuse(ctx, s.store)
+	listDay, behind := cal.StockListReuse(ctx, s.store)
 	d := job.NameHealthDomain(listed, named, refreshed)
 	d.Source = "通达信证券清单"
 	job.MarkStockListReused(&d, listDay, behind)

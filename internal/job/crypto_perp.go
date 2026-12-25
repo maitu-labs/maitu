@@ -330,12 +330,28 @@ func (c *CryptoSyncer) perpHistory(ctx context.Context, venue, sym, kind, period
 		return fetchSave(from, to)
 	}
 	key := "crypto.perp.history." + venue + "." + sym + "." + kind + "." + period
-	var scan struct{ Start, Before int64 }
+	var scan struct {
+		Start, Before   int64 // 尚未扫描的历史区间 [Start,Before)
+		Recent, RetryAt int64 // 近端已检查到的时刻、历史失败后的重试时刻
+	}
 	ok, err := c.store.LoadJSON(ctx, key, &scan)
 	if err != nil {
 		return 0, err
 	}
-	if ok && scan.Before > max(floor, scan.Start) && scan.Before <= now {
+	pending := ok && scan.Before > max(floor, scan.Start) && scan.Before <= now
+	history := pending
+	if kind == "funding" && pending {
+		// 至少跨过一个可能的新结算点就让近端先行。用检查时间而非最后一条的时间，
+		// 避免八小时结算的合约在中间七个小时一直挤占历史窗口。
+		history = scan.Recent > 0 && (now-1)/step <= (scan.Recent-1)/step
+		if !history && scan.Recent > 0 {
+			from = max(from, scan.Recent-step) // 留一个结算周期重叠，容纳延迟发布
+		}
+	}
+	if history {
+		if now < scan.RetryAt {
+			return 0, nil
+		}
 		from, to = max(floor, scan.Start), scan.Before
 	}
 	if from >= to {
@@ -343,15 +359,35 @@ func (c *CryptoSyncer) perpHistory(ctx context.Context, venue, sym, kind, period
 	}
 	start := from
 	from = max(start, to-window)
+	if kind == "funding" && !history && from > start {
+		// 先登记近端之外的缺口。即使行情已提交、进度尚未提交时断电，旧段也不会失踪。
+		if pending {
+			start = min(start, scan.Start)
+		}
+		scan.Start, scan.Before = start, from
+		if err := c.store.SaveJSON(ctx, key, scan); err != nil {
+			return 0, err
+		}
+		pending = true
+	}
 	n, err := fetchSave(from, to)
+	saveCtx := context.WithoutCancel(ctx)
 	if err != nil {
+		if history && kind == "funding" {
+			scan.RetryAt = now + time.Hour.Milliseconds()
+			err = errors.Join(err, c.store.SaveJSON(saveCtx, key, scan))
+		}
 		return 0, err
 	}
+	if kind == "funding" && !history && pending {
+		scan.Recent = now
+		return n, c.store.SaveJSON(saveCtx, key, scan)
+	}
 	if from > start {
-		scan.Start, scan.Before = start, from
-		err = c.store.SaveJSON(context.WithoutCancel(ctx), key, scan)
+		scan.Start, scan.Before, scan.RetryAt = start, from, 0
+		err = c.store.SaveJSON(saveCtx, key, scan)
 	} else if ok {
-		err = c.store.SetSetting(context.WithoutCancel(ctx), key, "")
+		err = c.store.SetSetting(saveCtx, key, "")
 	}
 	return n, err
 }

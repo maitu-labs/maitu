@@ -42,8 +42,9 @@ const (
 	fullStocksRetryDelay   = 30 * time.Minute
 
 	// v7 W1：极速同步部分失败（例如 10 年国债、两融没取到）时按 Retry 间隔重试，最多这么多次，之后按已有数据继续推送、收尾。
-	settingFastPartialRetry = "schedule.fast.partial"   // 值是“日期:已重试次数”
-	settingCoreRetryDue     = "schedule.core_retry.due" // 不影响当天打分的部分失败：原交易日|后台同步时刻（RFC3339）
+	settingDailyRetryDue    = "schedule.daily_retry.due" // 前台同步或推送失败的下一次尝试时间
+	settingFastPartialRetry = "schedule.fast.partial"    // 值是“日期:已重试次数”
+	settingCoreRetryDue     = "schedule.core_retry.due"  // 不影响当天打分的部分失败：原交易日|后台同步时刻（RFC3339）
 	// FastPartialMaxRetries：极速同步部分失败后最多再试几次（数据健康“今日例行同步”一行引用）。
 	FastPartialMaxRetries = 3
 )
@@ -139,6 +140,13 @@ func NewScheduler(r *Runner, p *Pusher) *Scheduler {
 		Start: defaultScheduleStart, Deadline: defaultScheduleDeadline, Retry: 30 * time.Minute,
 		runner: r, pusher: p, now: time.Now, logf: log.Printf,
 		firstBackfillTimeout: 30 * time.Minute,
+	}
+	if r != nil && r.store != nil {
+		stamp, err := r.store.Setting(context.Background(), settingDailyRetryDue)
+		if err != nil {
+			s.logf("调度：读取每日重试时间失败：%v", err)
+		}
+		s.nextTry, _ = time.Parse(time.RFC3339Nano, stamp)
 	}
 	s.sync = func(ctx context.Context) error {
 		st, err := r.RunSyncFast(ctx)
@@ -570,7 +578,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 			if cur := s.runner.Current(); now.Before(midnight.Add(max(dl, initBusyUntil))) && cur != nil && strings.HasPrefix(cur.Kind, "init-") {
 				// 撞上首次初始化的一段：能分片的马上会让出来（见 Initializer.dailySyncDue），不能分片的等它做完，下一分钟就再试。
 				s.logf("调度：首次初始化正在运行，下一分钟再试")
-				s.retryAfter(now, deadline, initBusyRetry)
+				s.retryAfter(ctx, now, deadline, initBusyRetry)
 				return
 			}
 			s.logf("调度：已有任务在运行，%v 后重试", s.Retry)
@@ -578,7 +586,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 			s.logf("调度：同步出错：%v", err)
 		}
 		if !final {
-			s.retryLater(now, deadline)
+			s.retryLater(ctx, now, deadline)
 			return
 		}
 		// 截止时仍被其他任务占用（例如首次初始化的全市场回填）不是同步失败：数据由占用中的任务补齐，不发运维告警。
@@ -594,7 +602,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 		if final {
 			s.finish(ctx, today)
 		} else {
-			s.retryLater(now, deadline)
+			s.retryLater(ctx, now, deadline)
 		}
 		return
 	}
@@ -609,6 +617,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 	// v7 H2（Fable 建议的降级推送口径）：分数降级、但缺的维度只来自 T+1 发布的滞后数据（交投热度、两融杠杆）时，
 	// 核心指标同步重试 FastPartialMaxRetries 次（约 19:00）后按降级推送，并写明缺哪个维度；
 	// 缺的是当天直接进打分的输入时照旧等到 22:00。
+	var backgroundRetry int
 	var laggedMissing []string
 	laggedOnly, pushDegraded := false, false
 	if have && degraded && !final && s.laggedOnly != nil {
@@ -627,15 +636,15 @@ func (s *Scheduler) tick(ctx context.Context) {
 			s.logf("调度：%s 重试 %d 次后仍%v，按已有数据继续", today, FastPartialMaxRetries, partialErr)
 		case laggedOnly:
 			s.logf("调度：%s %s；%v 后第 %d 次重试（最多 %d 次，之后按降级推送）", today, why, s.Retry, n, FastPartialMaxRetries)
-			s.retryLater(now, deadline)
+			s.retryLater(ctx, now, deadline)
 			return
 		case partialAffectsScore(partialErr, degraded, s.runner.mkt):
 			s.logf("调度：%s %v，影响今天的打分；%v 后第 %d 次重试（最多 %d 次）", today, partialErr, s.Retry, n, FastPartialMaxRetries)
-			s.retryLater(now, deadline)
+			s.retryLater(ctx, now, deadline)
 			return
 		default:
 			// 不进当天打分：照常推送收尾，缺的项由 tickCoreRetry 在后台按同一间隔、同一次数上限重试。
-			s.queueCoreRetry(ctx, now, n)
+			backgroundRetry = n
 		}
 	}
 	switch {
@@ -653,14 +662,14 @@ func (s *Scheduler) tick(ctx context.Context) {
 		return
 	default:
 		s.logf("调度：%s 数据尚不完整，%v 后重试", today, s.Retry)
-		s.retryLater(now, deadline)
+		s.retryLater(ctx, now, deadline)
 		return
 	}
 	rep, err := s.dispatch(ctx)
 	switch {
 	case err != nil && !final: // 发送失败的消息未记录为已推送，重试时只补发它们
 		s.logf("调度：推送出错，%v 后重试：%v", s.Retry, err)
-		s.retryLater(now, deadline)
+		s.retryLater(ctx, now, deadline)
 		return
 	case err != nil:
 		s.logf("调度：推送出错（已到截止时间，不再重试）：%v", err)
@@ -670,6 +679,10 @@ func (s *Scheduler) tick(ctx context.Context) {
 		s.logf("调度：已推送 %d 条：%v", len(rep.Sent), rep.Sent)
 	case rep.Skipped != "":
 		s.logf("调度：未推送（%s）", rep.Skipped)
+	}
+	// 推送失败时前台重试本身就会补核心，收尾后才交给后台。
+	if backgroundRetry > 0 {
+		s.queueCoreRetry(ctx, now, backgroundRetry)
 	}
 	s.finish(ctx, today)
 }
@@ -800,6 +813,13 @@ func (s *Scheduler) tickCoreRetry(ctx context.Context, now time.Time) {
 		_ = st.SetSetting(ctx, settingCoreRetryDue, "")
 		return
 	}
+	// 兼容旧版同日同时留下前后台两路重试的情况，前台尚未收尾时只执行前台。
+	if done, err := st.Setting(ctx, SettingScheduleDone); err != nil || done != today {
+		if err == nil {
+			_ = st.SetSetting(ctx, settingCoreRetryDue, "")
+		}
+		return
+	}
 	err = s.syncCore(ctx)
 	if errors.Is(err, ErrBusy) || ctx.Err() != nil || s.runner.life.Closing() {
 		return // 有别的任务在跑：下一分钟再看
@@ -863,14 +883,20 @@ func (s *Scheduler) nextFastPartialRetry(ctx context.Context, today string) (int
 }
 
 // retryLater 安排下一次尝试，不晚于截止时间（截止时刻还会再试最后一次）。
-func (s *Scheduler) retryLater(now, deadline time.Time) { s.retryAfter(now, deadline, s.Retry) }
+func (s *Scheduler) retryLater(ctx context.Context, now, deadline time.Time) {
+	s.retryAfter(ctx, now, deadline, s.Retry)
+}
 
-func (s *Scheduler) retryAfter(now, deadline time.Time, d time.Duration) {
+func (s *Scheduler) retryAfter(ctx context.Context, now, deadline time.Time, d time.Duration) {
+	due := now.Add(d)
+	if due.After(deadline) {
+		due = deadline
+	}
 	s.tryMu.Lock()
-	defer s.tryMu.Unlock()
-	s.nextTry = now.Add(d)
-	if s.nextTry.After(deadline) {
-		s.nextTry = deadline
+	s.nextTry = due
+	s.tryMu.Unlock()
+	if err := s.runner.store.SetSettings(ctx, map[string]string{settingDailyRetryDue: due.Format(time.RFC3339Nano), settingCoreRetryDue: ""}); err != nil {
+		s.logf("调度：保存每日重试时间失败：%v", err)
 	}
 }
 
@@ -900,7 +926,7 @@ func (s *Scheduler) NextSync(ctx context.Context) (at time.Time, ok bool) {
 }
 
 func (s *Scheduler) finish(ctx context.Context, today string) {
-	if err := s.runner.store.SetSetting(ctx, SettingScheduleDone, today); err != nil {
+	if err := s.runner.store.SetSettings(ctx, map[string]string{SettingScheduleDone: today, settingDailyRetryDue: ""}); err != nil {
 		s.logf("调度：保存状态失败：%v", err)
 	}
 }

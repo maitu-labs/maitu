@@ -11,6 +11,7 @@ import (
 
 	"market-thermometer/internal/backtest"
 	ds "market-thermometer/internal/datasource"
+	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
 )
 
@@ -21,6 +22,52 @@ const (
 	indexWarmup
 	indexBenchmark
 )
+
+func usStrategyIndex(code string) bool {
+	return code == "global:SPX" || code == "global:NDX" || code == "global:VIX"
+}
+
+func StrategyFinalDate(code string, now time.Time) string {
+	switch {
+	case usStrategyIndex(code):
+		return market.USMeta.LatestFinalDate(now)
+	case strings.HasPrefix(code, "global:"):
+		return GlobalIndexExpected(now)
+	default:
+		return ds.LatestFinalDate(now)
+	}
+}
+
+// StrategyIndexEnd 供本地刷新提示和实际加载共用。只有明确休市时才跳过该日。
+func (r *Runner) StrategyIndexEnd(ctx context.Context, code, to string, now time.Time) (string, error) {
+	end := StrategyFinalDate(code, now)
+	if to != "" {
+		if _, err := time.Parse(time.DateOnly, to); err != nil {
+			return "", fmt.Errorf("回测结束日期格式应为 YYYY-MM-DD")
+		}
+		end = min(end, to)
+	}
+	return r.indexOpenDay(ctx, code, end)
+}
+
+func (r *Runner) indexOpenDay(ctx context.Context, code, to string) (string, error) {
+	end, err := time.Parse(time.DateOnly, to)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case usStrategyIndex(code):
+		return (&USMarket{st: r.store}).lastOpenDay(ctx, to), nil
+	case strings.HasPrefix(code, "global:"):
+		// 其他海外市场没有专用日历，工作日缺数保守报缺。
+		for end.Weekday() == time.Saturday || end.Weekday() == time.Sunday {
+			end = end.AddDate(0, 0, -1)
+		}
+		return end.Format(time.DateOnly), nil
+	default:
+		return r.store.PrevTradingDay(ctx, end.AddDate(0, 0, 1).Format(time.DateOnly))
+	}
+}
 
 // LoadStrategyIndex keeps the index close history in DuckDB and fills missing ranges on demand.
 func (r *Runner) LoadStrategyIndex(ctx context.Context, code, from, to string, refresh bool) ([]ds.IndexDailyBar, error) {
@@ -34,22 +81,11 @@ func (r *Runner) loadStrategyIndex(ctx context.Context, code, from, to string, r
 		return nil, fmt.Errorf("未知指数代码：%s", code)
 	}
 	now := r.now()
-	end, _ := time.Parse(time.DateOnly, ds.LatestFinalDate(now))
-	if def.Global != nil {
-		end = now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
+	lastDay, err := r.StrategyIndexEnd(ctx, def.Code, to, now)
+	if err != nil {
+		return nil, err
 	}
-	if to != "" {
-		wanted, err := time.Parse(time.DateOnly, to)
-		if err != nil {
-			return nil, fmt.Errorf("回测结束日期格式应为 YYYY-MM-DD")
-		}
-		if wanted.Before(end) {
-			end = wanted
-		}
-	}
-	for end.Weekday() == time.Saturday || end.Weekday() == time.Sunday {
-		end = end.AddDate(0, 0, -1)
-	}
+	end, _ := time.Parse(time.DateOnly, lastDay)
 	base := "2005-01-01"
 	if from != "" {
 		if _, err := time.Parse(time.DateOnly, from); err != nil {
@@ -183,55 +219,51 @@ func (r *Runner) fetchGlobalStrategyIndex(ctx context.Context, def ds.GlobalMark
 	return ds.FetchGlobalIndex(ctx, &http.Client{Transport: transport, Timeout: 8 * time.Second}, def, from, to)
 }
 
-func (r *Runner) applyStrategyBenchmark(ctx context.Context, points []backtest.CustomSeriesPoint, spec backtest.CustomSpec, refresh bool) error {
+func (r *Runner) applyStrategyBenchmark(ctx context.Context, points []backtest.CustomSeriesPoint, spec backtest.CustomSpec, refresh bool) ([]backtest.CustomSeriesPoint, error) {
 	if spec.Benchmark == "" || len(points) == 0 {
-		return nil
+		return points, nil
 	}
 	if spec.Target.Kind == "index" && spec.Benchmark == spec.Target.Code {
 		for i := range points {
 			points[i].BenchmarkClose = points[i].Close
 		}
-		return nil
+		return points, nil
 	}
 	from, to := max(spec.From, points[0].Date), points[len(points)-1].Date
 	if spec.To != "" {
 		to = min(to, spec.To)
 	}
 	if to < from {
-		return nil
+		return points, nil
 	}
 	// 基准末尾只允许跨过明确的休市日。不要用目标市场的休市表替代基准市场。
-	end, err := time.Parse(time.DateOnly, to)
+	required, err := r.indexOpenDay(ctx, spec.Benchmark, to)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var required string
-	switch spec.Benchmark {
-	case "global:SPX", "global:NDX", "global:VIX":
-		required = (&USMarket{st: r.store}).lastOpenDay(ctx, to)
-	default:
-		if strings.HasPrefix(spec.Benchmark, "global:") {
-			// 其他海外市场没有专用日历，工作日缺数保守报缺。
-			for end.Weekday() == time.Saturday || end.Weekday() == time.Sunday {
-				end = end.AddDate(0, 0, -1)
-			}
-			required = end.Format(time.DateOnly)
-		} else {
-			required, err = r.store.PrevTradingDay(ctx, end.AddDate(0, 0, 1).Format(time.DateOnly))
-			if err != nil {
-				return err
-			}
+	// 标的日线已按本市场定稿日裁剪。基准还没到定稿时间时，两边一起截断，
+	// 结果 To 取实际末日，保留用户的 spec.To。正常休市仍可沿用已定稿的收盘。
+	if final := StrategyFinalDate(spec.Benchmark, r.now()); required > final {
+		for len(points) > 0 && points[len(points)-1].Date > final {
+			points = points[:len(points)-1]
+		}
+		if len(points) == 0 || points[len(points)-1].Date < from {
+			return nil, fmt.Errorf("回测标的与基准截至 %s 尚无共同定稿数据", final)
+		}
+		required, err = r.indexOpenDay(ctx, spec.Benchmark, points[len(points)-1].Date)
+		if err != nil {
+			return nil, err
 		}
 	}
 	bars, err := r.loadStrategyIndex(ctx, spec.Benchmark, from, required, refresh, indexBenchmark)
 	if err != nil {
-		return fmt.Errorf("读取回测基准 %s：%w", spec.Benchmark, err)
+		return nil, fmt.Errorf("读取回测基准 %s：%w", spec.Benchmark, err)
 	}
 	if len(bars) == 0 || bars[len(bars)-1].Date < required {
-		return fmt.Errorf("基准 %s 缺少 %s 的收盘数据，请同步后重试或缩短区间", spec.Benchmark, required)
+		return nil, fmt.Errorf("基准 %s 缺少 %s 的收盘数据，请同步后重试或缩短区间", spec.Benchmark, required)
 	}
 	if len(bars) < 2 || bars[0].Date > from {
-		return fmt.Errorf("基准 %s 缺少回测区间内可用的日线，请同步后重试或缩短区间", spec.Benchmark)
+		return nil, fmt.Errorf("基准 %s 缺少回测区间内可用的日线，请同步后重试或缩短区间", spec.Benchmark)
 	}
 	var price float64
 	for i, p := range points {
@@ -240,5 +272,5 @@ func (r *Runner) applyStrategyBenchmark(ctx context.Context, points []backtest.C
 		}
 		points[i].BenchmarkClose = price
 	}
-	return nil
+	return points, nil
 }

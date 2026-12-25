@@ -91,8 +91,6 @@ func (cal HealthCalendar) Expected(now time.Time) string {
 	return cal.Previous(day.AddDate(0, 0, 1).Format(time.DateOnly))
 }
 
-func tradingDaysAfter(from, to string) int { return HealthCalendar{}.daysAfter(from, to) }
-
 func (cal HealthCalendar) daysAfter(from, to string) int {
 	a, err1 := time.Parse(time.DateOnly, from)
 	b, err2 := time.Parse(time.DateOnly, to)

@@ -157,13 +157,6 @@ func (s *Server) startIndexWarmup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, status)
 }
 
-func latestWeekday(t time.Time) time.Time {
-	for t.Weekday() == time.Sunday || t.Weekday() == time.Saturday {
-		t = t.AddDate(0, 0, -1)
-	}
-	return t
-}
-
 func (s *Server) loadFreshness(ctx context.Context, now time.Time) ([]freshnessDomain, error) {
 	days, err := s.store.TradingCalendar(ctx, "", ds.LatestFinalDate(now))
 	if err != nil {

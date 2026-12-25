@@ -722,21 +722,49 @@ func (s *Store) StrategyStats(ctx context.Context, keys []string) (map[string][]
 		if err := rows.Scan(&st.Key, &st.SpecVersion, &st.DataTo, &bt, &ck, &st.ComputedAt); err != nil {
 			return nil, err
 		}
-		// 旧版自选指数基准可能把缺失尾段算成零收益。仅让摘要失效，
-		// 由策略库原队列重算，保留策略版本与模拟盘依赖的体检记录。
-		var summary struct {
-			Benchmark        string
-			BenchmarkChecked bool
-		}
-		if json.Unmarshal([]byte(bt), &summary) == nil && !summary.BenchmarkChecked {
-			if _, ok := ds.LookupStrategyIndex(summary.Benchmark); ok {
-				bt = "null"
-			}
-		}
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
 		out[st.Key] = append(out[st.Key], st)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// 海外补数不会推进 A 股数据日。按指数复核行数，补齐头部或尾段都让
+	// 之前的摘要（包括缺数失败）失效，不影响策略版本和模拟盘依赖的体检。
+	counts := map[string]int{}
+	for _, stats := range out {
+		for i := range stats {
+			var summary struct {
+				Benchmark string
+				IndexRows map[string]int
+			}
+			if json.Unmarshal(stats[i].Backtest, &summary) != nil {
+				continue
+			}
+			if _, ok := ds.LookupStrategyIndex(summary.Benchmark); ok && len(summary.IndexRows) == 0 {
+				stats[i].Backtest = json.RawMessage("null") // 旧版可能把缺失尾段算成零收益
+			}
+			for code, want := range summary.IndexRows {
+				if _, ok := counts[code]; !ok {
+					n, err := s.IndexRowCount(ctx, code)
+					if err != nil {
+						return nil, err
+					}
+					counts[code] = n
+				}
+				if counts[code] != want {
+					stats[i].Backtest = json.RawMessage("null")
+					break
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) IndexRowCount(ctx context.Context, code string) (int, error) {
+	var n int
+	err := s.duckRead.QueryRowContext(ctx, `SELECT count(*) FROM index_bar WHERE code=?`, code).Scan(&n)
+	return n, err
 }
 
 // SaveStrategyBacktestStat 写入回测摘要缓存（保留已有的体检结果，除非数据日期变了）。

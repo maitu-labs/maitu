@@ -563,7 +563,7 @@ func TestStrategyStatOldIndexBenchmark(t *testing.T) {
 		hidden  bool
 	}{
 		{`{"benchmark":"000300","benchCagr":0}`, true},
-		{`{"benchmark":"global:NDX","benchmarkChecked":true,"benchCagr":0}`, false},
+		{`{"benchmark":"global:NDX","indexRows":{"global:NDX":0},"benchCagr":0}`, false},
 		{`{"benchmark":"标的买入持有","benchCagr":0}`, false},
 	} {
 		if err := s.SaveStrategyStat(ctx, "cs:1", "v1", "2026-12-25", json.RawMessage(tc.summary), check, time.Now()); err != nil {

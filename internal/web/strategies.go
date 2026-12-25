@@ -377,6 +377,18 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 					bt.DataTo = st.DataTo
 				}
 				r.env.Backtest, fresh = &bt, st.DataTo == dataDate
+				if spec := r.customSpec(); spec != nil && spec.Benchmark != "" {
+					// 旧版失败摘要没有基准字段。即使提前入库，跨过市场定稿时间也要更新。
+					if len(bt.IndexRows) == 0 {
+						r.env.Backtest, fresh = nil, false
+					}
+					computed, _ := time.Parse(time.RFC3339, bt.ComputedAt)
+					for code := range bt.IndexRows {
+						if job.StrategyFinalDate(code, computed) < job.StrategyFinalDate(code, s.now()) && (spec.To == "" || spec.To > job.StrategyFinalDate(code, computed)) {
+							fresh = false
+						}
+					}
+				}
 			}
 			if string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
@@ -1208,6 +1220,25 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 		s.enqueueStrategyStats([]strategyStatJob{j})
 		return
 	}
+	// 在回测前记录本地覆盖。计算中途补齐时，本轮结果在下次读取即失效。
+	var indexRows map[string]int
+	if spec := it.customSpec(); spec != nil && spec.Benchmark != "" {
+		indexRows = map[string]int{spec.Benchmark: 0}
+		if spec.Target.Kind == "index" || spec.Target.Kind == "" {
+			code := spec.Target.Code
+			if code == "" {
+				code = "000300"
+			}
+			indexRows[code] = 0
+		}
+		for code := range indexRows {
+			n, err := s.store.IndexRowCount(ctx, code)
+			if err != nil {
+				return
+			}
+			indexRows[code] = n
+		}
+	}
 	var summary registry.BacktestSummary
 	var check json.RawMessage
 	if it.env.Kind == registry.KindMultiFactor {
@@ -1226,6 +1257,7 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	if err != nil {
 		summary = registry.BacktestSummary{Available: false, Reason: "回测没有算出结果：" + err.Error()}
 	}
+	summary.IndexRows = indexRows
 	summary.DataTo, summary.ComputedAt = j.dataDate, s.now().UTC().Format(time.RFC3339)
 	b, _ := json.Marshal(summary)
 	// v6-W4a：同一个任务里把体检也算了，和回测摘要按同一个数据日期一起写入（体检一次 0.1–0.3 秒）。

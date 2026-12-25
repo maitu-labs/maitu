@@ -290,7 +290,8 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		return nil, spec, fmt.Errorf("不支持的标的类型：%s", kind)
 	}
 
-	return pts, spec, r.applyStrategyBenchmark(ctx, pts, spec, refresh)
+	pts, err = r.applyStrategyBenchmark(ctx, pts, spec, refresh)
+	return pts, spec, err
 }
 
 func (r *Runner) refreshStrategyBars(ctx context.Context, code, kind, to string, bars []datasource.StockBar) ([]datasource.StockBar, error) {

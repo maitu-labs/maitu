@@ -18,6 +18,7 @@ import (
 	"market-thermometer/internal/sim"
 	"market-thermometer/internal/store"
 	"market-thermometer/internal/store/storetest"
+	"market-thermometer/internal/strategy/registry"
 )
 
 type schedProbe struct {
@@ -930,6 +931,9 @@ func TestCoreRetryRespectsTradingDateAndWindow(t *testing.T) {
 	if err := s.runner.store.SetSetting(ctx, SettingScheduleDeadline, "23:59"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.runner.store.SetSetting(ctx, SettingScheduleDone, clock.Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
 	s.queueCoreRetry(ctx, clock, 1)
 	s.tickCoreRetry(ctx, clock.Add(s.Retry))
 	if pr.coreSyncs != 1 {
@@ -975,5 +979,58 @@ func TestCoreUsesOfficialCalendar(t *testing.T) {
 	inputs, err := CheckCoreInputs(ctx, st, nil, market.CN, now, false)
 	if err != nil || len(inputs) == 0 || inputs[0].Expected != "2026-12-24" || inputs[0].Lag != 1 {
 		t.Fatalf("inputs=%+v err=%v", inputs, err)
+	}
+	if err := st.SetSettings(ctx, map[string]string{settingStockListAt: at("2026-12-22", "19:00").Format(time.RFC3339), settingStockListReused: at("2026-12-24", "19:00").Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	cal, err := st.TradingCalendar(ctx, "", "2026-12-25")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, behind := (HealthCalendar{cal}).StockListReuse(ctx, st); behind != 1 {
+		t.Errorf("证券清单落后 %d 天", behind)
+	}
+	if got, err := tradingCalendar(ctx, st, at("2026-12-23", "00:00"), at("2026-12-24", "00:00")); err != nil || len(got) != 1 || got[0] != "2026-12-24" {
+		t.Errorf("风格日历 %v %v", got, err)
+	}
+	if _, err := st.UpsertPoints(ctx, market.CN.Roles[market.RoleBreadth], "fixture", []ds.Point{{Date: "2026-12-22", Value: 1}}, now); err != nil {
+		t.Fatal(err)
+	}
+	gap, err := s.runner.followGap(ctx, StrategyDef{Kind: registry.KindMultiFactor}, "2026-12-24")
+	if err != nil || !gap.Bars || gap.Long != "" {
+		t.Errorf("跟踪缺数 %+v %v", gap, err)
+	}
+}
+
+func TestSchedulerPartialAndPushShareRetry(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			ctx := t.Context()
+			clock := at("2026-12-24", "17:30")
+			s, pr := newTestScheduler(t, &clock)
+			pr.have = true
+			pr.syncErr = &PartialSyncError{Failed: []string{string(ds.CNMarginBuy)}}
+			pr.dispatchErr = errors.New("push failed")
+			s.tick(ctx)
+			if restart {
+				next := NewScheduler(s.runner, nil)
+				next.now, next.sync, next.syncCore, next.complete, next.dispatch, next.logf = s.now, s.sync, s.syncCore, s.complete, s.dispatch, s.logf
+				s = next
+			}
+			pr.syncErr, pr.dispatchErr = nil, nil
+			clock = at("2026-12-24", "17:40")
+			if due, ok := s.NextSync(ctx); !ok || !due.Equal(at("2026-12-24", "18:00")) {
+				t.Errorf("due %v %v", due, ok)
+			}
+			s.tick(ctx)
+			if pr.syncs != 1 || pr.dispatches != 1 {
+				t.Errorf("提前重试 %+v", pr)
+			}
+			clock = at("2026-12-24", "18:01")
+			s.tick(ctx)
+			if pr.syncs != 2 || pr.coreSyncs != 1 || pr.dispatches != 2 {
+				t.Errorf("重复重试 %+v", pr)
+			}
+		})
 	}
 }
