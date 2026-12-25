@@ -64,8 +64,8 @@ func validateCryptoTarget(s *CustomSpec) error {
 // IsCrypto 表示回测标的为加密交易对。
 func (t CustomTarget) IsCrypto() bool { return t.Kind == "crypto" }
 
-// periods 返回年化周期：加密 7×24 交易按 365 天，其余按 A 股 242 个交易日。
-func (s CustomSpec) periods() int {
+// Periods 返回年化周期：加密 7×24 交易按 365 天，其余按 A 股 242 个交易日。
+func (s CustomSpec) Periods() int {
 	if s.Target.IsCrypto() {
 		return perf.CryptoPeriods
 	}

@@ -12,6 +12,21 @@ export function rollDay(prev: SeenDay, key: string, day: string): { seen: SeenDa
   return { seen: { key, day }, rolled: prev.day !== '' }
 }
 
+// 一个证券和历史区间共用同一取消信号。报价回跳或暂时消失时，前一天的补线仍需收尾。
+export function dailyRequests(key: string) {
+  const controller = new AbortController()
+  let seen: SeenDay = { key, day: '' }
+  return {
+    signal: controller.signal,
+    cancel: () => controller.abort(),
+    rollover(day: string) {
+      const next = rollDay(seen, key, day)
+      seen = next.seen
+      return next.rolled && !controller.signal.aborted ? controller.signal : undefined
+    },
+  }
+}
+
 type DateRange = { dates: readonly string[] }
 
 /**
@@ -22,6 +37,16 @@ export function canReplaceDaily(current: DateRange | null, next: DateRange, aske
   if (!current?.dates.length || !next.dates.length) return false
   const first = current.dates[0]
   return first === askedFirst && next.dates[0] <= first && next.dates[next.dates.length - 1] > current.dates[current.dates.length - 1]
+}
+
+// 过夜时日线可能仍截至昨天，只有接口确认的下一交易日发生变化。保留等待期间向左翻出的历史。
+export function refreshDaily<T extends DateRange & { nextSession?: string }>(current: T | null, next: T, askedFirst: string) {
+  if (canReplaceDaily(current, next, askedFirst)) return next
+  const last = current?.dates.at(-1)
+  if (current && last && last === next.dates.at(-1) && next.nextSession && next.nextSession > last && next.nextSession !== current.nextSession) {
+    return { ...current, nextSession: next.nextSession }
+  }
+  return current
 }
 
 export type LogicalRange = { from: number; to: number }

@@ -194,12 +194,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 			dates[i], closes[i], mults[i] = b.Date, b.Close, b.Mult
 		}
 		hfq := portfolio.HFQ(dates, closes, mults)
-		extMap := map[string]datasource.StockExt{}
-		if exts, eerr := r.store.StockExt(ctx, code); eerr == nil {
-			for _, e := range exts {
-				extMap[e.Date] = e
-			}
-		}
+		extMap, _ := r.stockExtByDate(ctx, code) // 扩展行情缺失时沿用已有收盘价
 		pts = make([]backtest.CustomSeriesPoint, 0, len(bars))
 		reports, err := r.store.FundamentalsForStock(ctx, code)
 		if err != nil {
@@ -254,7 +249,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 				}
 				hi, lo = adjustedStockRange(e, b.Close, hfq[b.Date])
 				vol = e.Volume
-				volumeKnown = e.Open > 0 || e.Volume > 0 || e.Amount > 0
+				volumeKnown = e.VolumeKnown()
 			}
 			pts = append(pts, backtest.CustomSeriesPoint{
 				Date:        b.Date,
@@ -281,7 +276,8 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		return nil, spec, fmt.Errorf("不支持的标的类型：%s", kind)
 	}
 
-	return pts, spec, r.applyStrategyBenchmark(ctx, pts, spec, refresh)
+	pts, err = r.applyStrategyBenchmark(ctx, pts, spec, refresh)
+	return pts, spec, err
 }
 
 func (r *Runner) refreshStrategyBars(ctx context.Context, code, kind, to string, bars []datasource.StockBar) ([]datasource.StockBar, error) {

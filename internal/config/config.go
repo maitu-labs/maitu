@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +27,8 @@ type Config struct {
 	AdminPasswordHash string   `yaml:"admin_password_hash" json:"-"`   // 密码哈希单独存库，绝不通过 /api/config 暴露
 	// HTTPProxy 仅用于需要代理的出站请求（如 Telegram、海外交易所），A股数据源默认直连。
 	HTTPProxy string `yaml:"http_proxy" json:"httpProxy"`
+	// 未配置时允许在打开系统菜单时查询主程序正式版。
+	DisableUpdateCheck bool `yaml:"disable_update_check" json:"disableUpdateCheck"`
 	// BackfillStart 是全量回填的起始日期。
 	BackfillStart string  `yaml:"backfill_start" json:"backfillStart"`
 	Sources       Sources `yaml:"sources" json:"sources"`
@@ -46,6 +49,8 @@ type Config struct {
 // APIKey 不参与 JSON 序列化：主配置 JSON 会原样返回给前端，密钥单独存库（app_config key='ai_secret'），
 // 由 store.LoadAppConfig 回填、仅在显式保存密钥时写入，避免任何整份配置往返把密钥泄漏或覆盖。
 type AI struct {
+	APIKeyReadFailed bool `yaml:"-" json:"-"` // 读取失败时可启动，但不能把旧密钥当作未设置
+
 	Enabled      bool    `yaml:"enabled" json:"enabled"`
 	Provider     string  `yaml:"provider" json:"provider"` // 恒为 custom（或空）：通用 OpenAI 兼容接口，见 AIProviders
 	BaseURL      string  `yaml:"base_url" json:"baseUrl"`
@@ -381,8 +386,46 @@ func Default() *Config {
 	}
 }
 
+// ParseProxy 校验非空出站代理。错误中不能带原始 URL 或凭据。
+func ParseProxy(raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") || (u.Port() != "" && !validPort(u.Port())) ||
+		(u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5" && u.Scheme != "socks5h") {
+		return nil, errors.New("代理地址须包含 http、https、socks5 或 socks5h 协议和主机，端口范围为 1 到 65535")
+	}
+	return u, nil
+}
+
+func validPort(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 16)
+	return err == nil && n > 0
+}
+
+// ValidateListen 检查监听地址和端口，供启动与保存共用。
+func ValidateListen(addr string) error {
+	if _, port, err := net.SplitHostPort(addr); err != nil || !validPort(port) {
+		return errors.New("监听端口须为 1 到 65535 的整数")
+	}
+	return nil
+}
+
+// ValidateNetwork 只校验本次修改的网络字段，允许逐项修正旧库。导入时传 nil 全量校验。
+func (c *Config) ValidateNetwork(prev *Config) error {
+	if prev == nil || c.Listen != prev.Listen {
+		if err := ValidateListen(c.Listen); err != nil {
+			return err
+		}
+	}
+	if c.HTTPProxy != "" && (prev == nil || c.HTTPProxy != prev.HTTPProxy) {
+		_, err := ParseProxy(c.HTTPProxy)
+		return err
+	}
+	return nil
+}
+
 // Normalize 补全缺省字段并校验合法性。
 func (c *Config) Normalize() error {
+	c.HTTPProxy = strings.TrimSpace(c.HTTPProxy)
 	c.Listen = strings.TrimSpace(c.Listen)
 	if c.Listen == "" {
 		c.Listen = "127.0.0.1:8080"
@@ -592,6 +635,7 @@ func (c *Config) Clone() *Config {
 	_ = json.Unmarshal(b, out)
 	out.AdminPasswordHash = c.AdminPasswordHash
 	out.AI.APIKey = c.AI.APIKey
+	out.AI.APIKeyReadFailed = c.AI.APIKeyReadFailed
 	out.newsConfigured = c.newsConfigured
 	return out
 }

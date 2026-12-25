@@ -5,7 +5,8 @@ import { pageHref } from '../../../navigationModel'
 import { SecName } from '../../../ui/SecName'
 import { HoverTip } from '../../../ui/Term'
 import { Menu, type MenuItem } from './Menu'
-import { VerdictDialog } from './VerdictDialog'
+import { VerdictDialog } from '../../../ui/VerdictDialog'
+import { isStrategyUpdating } from '../../../strategyStatus'
 import { strategyVerdict } from '../../../strategyVerdict'
 import {
   backtestSpan, canStartTracking, checkText, liveText, pctText, pendingCheckText, SOURCE_LABEL, staleSummaryText, summaryBody, targetLabel, toneOf, tradeProfile, USES_THERMO_TIP,
@@ -47,11 +48,12 @@ export function StrategyCard({ item, actions, statNow = false, statBusy = false 
   statNow?: boolean
   statBusy?: boolean
 }) {
-  const bt = item.backtest
+  const updating = isStrategyUpdating(item)
+  const bt = updating ? null : item.backtest
   const [showRule, setShowRule] = useState(false)
   const verdict = strategyVerdict(item)
-  const stale = staleSummaryText(item)
-  const check = checkText(item.check)
+  const stale = updating ? '' : staleSummaryText(item)
+  const check = checkText(updating ? null : item.check)
   const checkPending = pendingCheckText(item)
   const target = targetLabel(item)
   const profile = tradeProfile(bt?.available ? bt : null)

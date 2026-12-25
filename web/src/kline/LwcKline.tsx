@@ -303,7 +303,7 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
     const t = (i: number) => timeAt(data, i)
     const n = data.dates.length
     const shape: KlineShape = {
-      n, first: timeKey(t(0)), last: timeKey(t(n - 1)), beforeLast: n > 1 ? timeKey(t(n - 2)) : '',
+      data, n, first: timeKey(t(0)), last: timeKey(t(n - 1)), beforeLast: n > 1 ? timeKey(t(n - 2)) : '',
       extra: [digits, data.lines.map((l) => l.name).join(','), pane?.name ?? '', pane?.lines.map((l) => l.name).join(',') ?? '',
         (pane?.levels ?? []).join(','), (data.markers ?? []).map((m) => `${m.date}${m.side}${m.text}`).join(',')].join('|'),
     }

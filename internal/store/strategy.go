@@ -704,7 +704,7 @@ type StrategyStat struct {
 
 // 只给缓存键加计算版本，保持策略、跟踪与历史版本的标识不变。
 // 旧版摘要和体检失效，自动跟踪的策略启动时重算，其余在访问策略库时重算。
-const strategyStatPrefix = "v2:"
+const strategyStatPrefix = "v3:"
 
 // StrategyStats 返回某些 key 的全部缓存行（按 key 分组，新的在前）。
 func (s *Store) StrategyStats(ctx context.Context, keys []string) (map[string][]StrategyStat, error) {
@@ -726,6 +726,11 @@ func (s *Store) CurrentStrategyStats(ctx context.Context, versions map[string]st
 	current := make(map[string]StrategyStat, len(keys))
 	err := s.readStrategyStats(ctx, keys, func(st StrategyStat) {
 		if versions[st.Key] != st.SpecVersion {
+			// 内置模板升级会同时改变参数版本。只保留“算过旧版”的标记，
+			// 不带出旧成绩，也不覆盖已找到的当前版本。
+			if _, ok := current[st.Key]; !ok && strings.HasPrefix(st.Key, StrategyKeyBuiltin) {
+				current[st.Key] = StrategyStat{Key: st.Key, Outdated: true}
+			}
 			return
 		}
 		if _, ok := current[st.Key]; !st.Outdated || !ok {
@@ -749,6 +754,7 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		return err
 	}
 	defer rows.Close()
+	counts := map[string]int{}
 	for rows.Next() {
 		var st StrategyStat
 		var bt, ck string
@@ -757,14 +763,51 @@ func (s *Store) readStrategyStats(ctx context.Context, keys []string, visit func
 		}
 		version, ok := strings.CutPrefix(st.SpecVersion, strategyStatPrefix)
 		if !ok {
-			visit(StrategyStat{Key: st.Key, SpecVersion: st.SpecVersion, Outdated: true})
+			// 两个中间版本都需要重算。仅还原参数版本，避免复用旧摘要或体检。
+			for _, prefix := range []string{"execution-v2:", "v2:"} {
+				if raw, found := strings.CutPrefix(st.SpecVersion, prefix); found {
+					version = raw
+					break
+				}
+			}
+			visit(StrategyStat{Key: st.Key, SpecVersion: version, Outdated: true})
 			continue
 		}
 		st.SpecVersion = version
 		st.Backtest, st.Check = json.RawMessage(bt), json.RawMessage(ck)
+		// 海外补数不会推进 A 股数据日。按指数复核行数，补齐头部或尾段都让
+		// 之前的摘要（包括缺数失败）失效，不影响策略版本和模拟盘依赖的体检。
+		var summary struct {
+			Benchmark string
+			IndexRows map[string]int
+		}
+		if json.Unmarshal(st.Backtest, &summary) == nil {
+			if _, ok := ds.LookupStrategyIndex(summary.Benchmark); ok && len(summary.IndexRows) == 0 {
+				st.Backtest = json.RawMessage("null") // 旧版可能把缺失尾段算成零收益
+			}
+			for code, want := range summary.IndexRows {
+				if _, ok := counts[code]; !ok {
+					n, err := s.IndexRowCount(ctx, code)
+					if err != nil {
+						return err
+					}
+					counts[code] = n
+				}
+				if counts[code] != want {
+					st.Backtest = json.RawMessage("null")
+					break
+				}
+			}
+		}
 		visit(st)
 	}
 	return rows.Err()
+}
+
+func (s *Store) IndexRowCount(ctx context.Context, code string) (int, error) {
+	var n int
+	err := s.duckRead.QueryRowContext(ctx, `SELECT count(*) FROM index_bar WHERE code=?`, code).Scan(&n)
+	return n, err
 }
 
 // SaveStrategyBacktestStat 写入回测摘要缓存（保留已有的体检结果，除非数据日期变了）。

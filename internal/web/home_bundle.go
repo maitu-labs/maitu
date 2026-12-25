@@ -19,8 +19,8 @@ import (
 //   - 每一项独立限时 homeBundleItemTimeout，超时或失败只在该项写 error，前端对这一项回落单独请求，
 //     不拖垮整页；超时的计算在后台继续（不随本请求取消），结果进各自的缓存，回落请求能更快拿到；
 //   - 仓位卡的近期走势只要 60 个交易日（/api/overview?recent=60），研究页的估值走势照常取全量。
-//   - 第三行（涨跌榜、盘中异动、值得关注、重要资讯）用 ?part=lower 再取一次（首屏数据回来、第三行进入视口时），
-//     本周事件、今日复盘由各自的组件在进入视口时取。
+//   - 第三行（盘中异动、值得关注、重要资讯）用 ?part=lower 再取一次（首屏数据回来、第三行进入视口时），
+//     涨跌榜展开时单独取，本周事件、今日复盘由各自的组件在进入视口时取。
 
 const (
 	homeBundleItemTimeout = 2500 * time.Millisecond
@@ -48,18 +48,17 @@ func (s *Server) homeBundleSources() []homeBundleSource {
 		{"market", "/api/home/market", s.homeMarket},
 		{"myday", "/api/home/my-day", s.homeMyDay},
 		{"overview", fmt.Sprintf("/api/overview?recent=%d", homeBundleOverviewRecent), s.overview},
-		{"track", "/api/track-record?horizon=20&kind=position&subject=", s.trackRecord},
+		{"strategy", "/api/strategies/home", s.homeStrategy},
 		{"health", "/api/data/health", s.bootstrapHealth},
 		{"cloud", fmt.Sprintf("/api/market/cloud?scope=all&size=mv&top=%d", homeBundleCloudTop), s.marketCloud},
 		{"brief", "/api/ai/insight?kind=" + todayBriefKind + "&subject=auto", s.aiInsightGet},
 	}
 }
 
-// homeBundleLowerSources 是第三行：涨跌榜（涨幅前 8）、盘中异动（我的优先，前 8 条）、值得关注、重要资讯（重要度 ≥2 的最新 5 条）。
-// 路径与前端各面板首次请求一致（web/src/api/endpoints.ts 的 tdxTopBoard / tdxUnusual / homeWatchworthy）。
+// homeBundleLowerSources 是第三行：盘中异动（我的优先，前 8 条）、值得关注、重要资讯（重要度 ≥2 的最新 5 条）。
+// 路径与前端各面板首次请求一致（web/src/api/endpoints.ts 的 tdxUnusual / homeWatchworthy）。
 func (s *Server) homeBundleLowerSources() []homeBundleSource {
 	return []homeBundleSource{
-		{"rank", "/api/tdx/top-board?type=rise&limit=8", s.tdxTopBoard},
 		{"unusual", "/api/tdx/unusual?limit=8&mine=1", s.tdxUnusual},
 		{"watchworthy", "/api/home/watchworthy", s.homeWatchworthy},
 		{"news", "/api/news?category=all&collapse=cluster&limit=5&minImportance=2", s.news},

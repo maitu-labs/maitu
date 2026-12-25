@@ -100,3 +100,64 @@ func TestStrategyIndexFetchesAndPersistsMissingGlobalHistory(t *testing.T) {
 		t.Fatalf("global history fetched %d times", calls.Load())
 	}
 }
+
+func TestBenchmarkRejectsStaleTail(t *testing.T) {
+	now := at("2026-12-25", "18:00")
+	s, _ := newTestScheduler(t, &now)
+	r := s.runner
+	r.now = func() time.Time { return now }
+	ctx := t.Context()
+	failed := errors.New("upstream unavailable")
+	r.indexFallback = func(context.Context, string, bool, time.Time, time.Time, time.Time) (string, []ds.IndexDailyBar, error) {
+		return "", nil, failed
+	}
+	for _, code := range []string{"399006", "global:NDX"} {
+		if err := r.store.UpsertIndexBars(ctx, code, "fixture", []ds.IndexDailyBar{{Date: "2026-12-23", Close: 95}, {Date: "2026-12-24", Close: 100}}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pts := []backtest.CustomSeriesPoint{{Date: "2026-12-24"}, {Date: "2026-12-25"}}
+	spec := backtest.CustomSpec{Benchmark: "399006"}
+	if _, err := r.applyStrategyBenchmark(ctx, pts, spec, true); !errors.Is(err, failed) {
+		t.Errorf("lost cause: %v", err)
+	}
+	if _, err := r.applyStrategyBenchmark(ctx, pts, spec, false); err == nil {
+		t.Error("missing benchmark silently carried")
+	}
+	spec.Benchmark = "global:NDX"
+	if _, err := r.applyStrategyBenchmark(ctx, pts, spec, false); err != nil || pts[1].BenchmarkClose != 100 {
+		t.Errorf("holiday: %v %v", pts, err)
+	}
+}
+
+func TestBenchmarkCommonFinalDate(t *testing.T) {
+	now := at("2026-12-24", "18:00")
+	s, _ := newTestScheduler(t, &now)
+	r, ctx := s.runner, t.Context()
+	r.now = func() time.Time { return now }
+	bars := []ds.IndexDailyBar{{Date: "2026-12-21", Close: 100}, {Date: "2026-12-22", Close: 101}, {Date: "2026-12-23", Close: 102}, {Date: "2026-12-24", Close: 103}}
+	put := func(code string, rows []ds.IndexDailyBar) {
+		if err := r.store.UpsertIndexBars(ctx, code, "fixture", rows, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("399006", bars)
+	put("global:NDX", bars[:3])
+	spec := backtest.CustomSpec{Target: backtest.CustomTarget{Kind: "index", Code: "399006"}, Benchmark: "global:NDX", From: bars[0].Date, To: bars[3].Date, BuyRules: []backtest.CustomRule{{Type: "roc", Op: "gt", Param1: 1, Value: 0}}, StopLossPct: 8}
+	check := func(want string) {
+		t.Helper()
+		res, err := r.RunCustomBacktest(ctx, spec, false)
+		if err != nil || res.To != want || res.Spec.To != spec.To {
+			t.Errorf("截止日=%s 配置=%s err=%v，期望 %s", res.To, res.Spec.To, err, want)
+		}
+	}
+	check("2026-12-23")
+	now = at("2026-12-25", "04:30")
+	check("2026-12-23")
+	now = at("2026-12-25", "08:00")
+	if _, err := r.RunCustomBacktest(ctx, spec, false); err == nil {
+		t.Error("定稿后缺数仍被沿用")
+	}
+	put("global:NDX", bars[3:])
+	check("2026-12-24")
+}

@@ -30,66 +30,33 @@ Do not expose the port to the internet before you have set a password.
 
 Single-file builds for Linux (`linux_amd64`, or `linux_arm64` for ARM machines), Windows and macOS (Apple silicon) are on the [Releases](https://github.com/maitu-labs/maitu/releases) page. Each archive contains the program `mt`, `LICENSE` and `THIRD_PARTY_NOTICES`. If port 8080 is in use, the program exits at once and says so (in Chinese); run `./mt serve -listen 127.0.0.1:8090` instead.
 
-For [Docker Compose](docker-compose.yml), use `docker compose stop`, `docker compose start` and `docker compose logs --tail 20 mt` for routine operations. Follow [section 3 of the deployment guide](docs/deploy.md#3-数据备份) for backups and restores. Skip the single-container upgrade and restore commands below.
+If you installed with [Docker Compose](docker-compose.yml), the container is not called `maitu`. Use `docker compose stop`, `docker compose start` and `docker compose logs --tail 20 mt` instead of the commands on this page.
 
 ## Back up, upgrade and restore
 
-**Upgrade.** Run this from the quick-start directory with a stable image. It preserves the old container, image ID and settings. Keep the original engine. For a custom installation, adapt the last command to preserve your port, mounts, environment and arguments. If you pinned a digest, select the matching engine manually. Resolve any existing `maitu-before` container first.
+Before it changes the data structure, Maitu backs up your personal data (watchlists, strategies, simulated accounts, settings) and keeps the two latest copies. To keep market data or to return to an older version, you still need to stop Maitu and back up the whole directory. Run these in the `maitu` directory:
 
 ```bash
-(
-  set -eu
-  umask 077
-  backup=$(mktemp -d ./maitu-backup.XXXXXXXX)
-  docker inspect maitu > "$backup/container.json"
-  docker inspect -f '{{.Image}}' maitu > "$backup/image"
-  current=$(docker inspect -f '{{.Config.Image}}' maitu)
-  [[ "$current" =~ ^ghcr.io/maitu-labs/maitu:(latest|v[0-9]+\.[0-9]+\.[0-9]+)(-duckdb)?$ ]] || exit 1
-  tag=latest
-  if [[ "$current" == *-duckdb ]]; then tag=latest-duckdb; fi
-  image="ghcr.io/maitu-labs/maitu:$tag"
-  docker pull "$image"
-  docker stop maitu
-  sudo cp -a data "$backup/data"
-  for f in mt.db market.duckdb tick.duckdb; do sudo test -s "$backup/data/$f"; done
-  echo "$backup"
-  docker rename maitu maitu-before
-  docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" "$image"
-)
+docker pull ghcr.io/maitu-labs/maitu:latest && docker stop maitu &&
+sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)" &&  # full backup
+docker rm maitu &&
+docker run -d --name maitu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" ghcr.io/maitu-labs/maitu:latest
 ```
 
-Keep the printed backup path private. Discard incomplete backups. If copying fails, restart the original container with `docker start maitu`. Remove the stopped `maitu-before` only after verifying the upgrade.
+For the DuckDB build, change both `latest` tags to `latest-duckdb`, or you will switch engines. If you changed the port, mounts or environment variables, use your own command as the last line. If a step fails, the rest is skipped and your data stays in `data`. If the old container still exists, `docker start maitu` brings it back.
 
-**Same-version restore.** Check that your container's image ID matches the saved `image` file. Use the steps below, setting `original=maitu`.
-
-**Downgrade.** Set the backup path below to the pre-upgrade copy. The original container opens the restored files directly. If the new container was never created, skip stopping and renaming it. The newer data stays in `restore.*`.
+To restore, first make sure there is no `data-old` left from last time, then use the name of your own backup in the third line:
 
 ```bash
-(
-  set -eu
-  backup=./maitu-backup.XXXXXXXX
-  original=maitu-before
-  saved=$(cat "$backup/image")
-  actual=$(docker inspect -f '{{.Image}}' "$original")
-  [[ "$saved" =~ ^sha256:[0-9a-f]{64}$ && "$saved" == "$actual" ]] || exit 1
-  stage=$(mktemp -d ./restore.XXXXXXXX)
-  sudo cp -a "$backup/data" "$stage/data"
-  for f in mt.db market.duckdb tick.duckdb; do sudo test -s "$stage/data/$f"; done
-  docker stop maitu
-  if [[ "$original" == maitu-before ]]; then
-    docker rename maitu "maitu-failed-${stage##*.}"
-    docker rename maitu-before maitu
-  fi
-  sudo mv -T data "$stage/previous"
-  sudo mv -T "$stage/data" data || { sudo mv -T "$stage/previous" data; exit 1; }
-  if ! docker start maitu; then
-    docker stop maitu
-    sudo mv -T data "$stage/failed"
-    sudo mv -T "$stage/previous" data
-    exit 1
-  fi
-)
+docker stop maitu &&
+sudo mv -T data data-old &&
+sudo cp -a data-backup-20260101-0930 data &&
+docker start maitu
 ```
+
+To return to an older version, replace the last line with `docker rm maitu`, then run your `docker run` command with the image version you used when you made the backup. Delete `data-old` only after you have checked the result.
+
+With Docker Compose, upgrade with `docker compose pull && docker compose up -d` after the backup.
 
 ## Forgot your password?
 

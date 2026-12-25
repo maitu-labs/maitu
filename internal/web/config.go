@@ -144,32 +144,43 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 
 // configHotReloadKeys / configRestartKeys 声明配置分区的生效方式，必须与 cmd/mt 的 applyRuntime 实际行为一致：
 //   - polymarket 的 source/series/historyDays/everyMin/proxy 经 applyRuntimePM 热重建，strategy.minEdge/df 经 UpdateParams 热更新；
-//   - polymarket.book（盘口采集器）与 polymarket.strategy.shadow（影子策略）只在启动时构建，修改后需重启。
+//   - 盘口、套利监控与影子策略仅在启动时构建，需检查它们依赖的系列、来源与代理。
 var (
-	configHotReloadKeys = []string{"httpProxy", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket", "news", "ai"}
-	configRestartKeys   = []string{"listen", "allowedHosts", "polymarket.book", "polymarket.strategy.shadow"}
+	configHotReloadKeys = []string{"httpProxy", "disableUpdateCheck", "backfillStart", "sources", "stocks", "funds", "crypto", "polymarket", "news", "ai"}
+	configRestartKeys   = []string{"listen", "allowedHosts", "polymarket.book", "polymarket.arb", "polymarket.strategy.shadow"}
 )
 
 // restartKeysChanged 返回本次保存中变更了的「需重启生效」配置项。
 func restartKeysChanged(prev, next *config.Config) []string {
 	var changed []string
-	prevListen := config.Default().Listen
-	var prevHosts []string
-	var prevBook config.PMBook
-	prevShadow := false
-	if prev != nil {
-		prevListen, prevHosts, prevBook, prevShadow = prev.Listen, prev.AllowedHosts, prev.Polymarket.Book, prev.Polymarket.Strategy.Shadow
+
+	if prev == nil {
+		prev = config.Default()
 	}
+	prevListen, prevHosts := prev.Listen, prev.AllowedHosts
 	if prevListen != next.Listen {
 		changed = append(changed, "listen")
 	}
 	if !slices.Equal(prevHosts, next.AllowedHosts) {
 		changed = append(changed, "allowedHosts")
 	}
-	if prev != nil && !reflect.DeepEqual(normalizedBook(prevBook), normalizedBook(next.Polymarket.Book)) {
+	a, b := prev.Polymarket, next.Polymarket
+	proxy := func(c *config.Config, enabled bool) string {
+		if enabled {
+			return c.HTTPProxy
+		}
+		return ""
+	}
+	sourceChanged := a.Source != b.Source || proxy(prev, a.Proxy) != proxy(next, b.Proxy)
+	seriesChanged := !slices.Equal(a.Series, b.Series)
+	spotChanged := b.Book.WS && proxy(prev, prev.Crypto.Proxy) != proxy(next, next.Crypto.Proxy)
+	if !reflect.DeepEqual(normalizedBook(a.Book), normalizedBook(b.Book)) || b.Book.EveryMs > 0 && (sourceChanged || seriesChanged && len(b.Book.Series) == 0 || spotChanged) {
 		changed = append(changed, "polymarket.book")
 	}
-	if prev != nil && prevShadow != next.Polymarket.Strategy.Shadow {
+	if sourceChanged || seriesChanged {
+		changed = append(changed, "polymarket.arb")
+	}
+	if a.Strategy.Shadow != b.Strategy.Shadow {
 		changed = append(changed, "polymarket.strategy.shadow")
 	}
 	return changed
@@ -272,10 +283,18 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 	}
 	// 前端原样回传的掩码值（代理凭据、options 密钥字段）还原为库内真实值。
 	next.RestoreMasked(prev)
+	if err := next.ValidateNetwork(prev); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	// AI 密钥：未提交 ai 分区时整块保留；提交了但密钥为空或掩码时保留原密钥，显式 clearApiKey 才清空。
 	var prevAI config.AI
 	if prev != nil {
 		prevAI = prev.AI
+	}
+	if aiSubmitted && prevAI.APIKeyReadFailed && !secret.AI.changesKey() {
+		writeErr(w, http.StatusInternalServerError, "读取原 AI 密钥失败，配置未保存")
+		return
 	}
 	if !aiSubmitted {
 		next.AI = prevAI
@@ -292,7 +311,7 @@ func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pinProtectedConfig(&next, prev)
-	hotApplied, warnings, err := s.commitConfig(r.Context(), &next, "config.save", true)
+	hotApplied, warnings, err := s.commitConfig(r.Context(), &next, "config.save", aiSubmitted && secret.AI.changesKey())
 	if err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
@@ -335,17 +354,16 @@ func pinProtectedConfig(next, prev *config.Config) {
 // commitConfig 是 PUT 与 PATCH /api/config 共用的落库与热生效：写库（含 AI 密钥）、应用 AI 配置、
 // 热更新 Polymarket 影子策略参数并触发运行时热重载。返回已热生效的部分与热重载失败时的提示。
 // 调用方须持有 configSaveMu，且 next 已通过 Normalize 与 pinProtectedConfig。
-// aiTouched 为 true（PUT）时按 next.AI.APIKey 精确写入密钥（为空即删除）并重新应用 AI 配置；
-// 为 false（PATCH，白名单不含 ai 与 httpProxy）时空密钥保留库内已有值、不重建 AI 客户端，避免读取密钥失败时误删。
-func (s *Server) commitConfig(ctx context.Context, next *config.Config, reason string, aiTouched bool) (hotApplied, warnings []string, err error) {
-	save := s.store.SaveAppConfig
-	if aiTouched {
+// 只有显式替换或清除密钥才精确写入；PATCH 不重建 AI 客户端。
+func (s *Server) commitConfig(ctx context.Context, next *config.Config, reason string, changeKey bool) (hotApplied, warnings []string, err error) {
+	save := s.store.SaveAppConfigKeepAIKey
+	if changeKey {
 		save = s.store.SaveAppConfigWithAIKey
 	}
 	if err := save(ctx, next, "db", s.now()); err != nil {
 		return nil, nil, err
 	}
-	if aiTouched {
+	if reason == "config.save" && !next.AI.APIKeyReadFailed {
 		s.ai.Apply(next.AI, next.HTTPProxy)
 	}
 	if s.opt.PMShadow != nil {
@@ -365,21 +383,31 @@ func (s *Server) commitConfig(ctx context.Context, next *config.Config, reason s
 // configReset 将数据库配置重置为内置零配置默认值并热更新。
 func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 	def := config.Default()
-	var restartRequired bool
+
 	s.configSaveMu.Lock()
 	defer s.configSaveMu.Unlock()
-	if prev, _, _, ok, err := s.store.LoadAppConfig(r.Context()); err == nil && ok {
-		restartRequired = prev.Listen != def.Listen || len(prev.AllowedHosts) != 0
+	prev, _, _, ok, err := s.store.LoadAppConfig(r.Context())
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !ok {
+		prev = s.opt.Config
+	}
+	if prev != nil {
 		def.Plugins = prev.Plugins
 		def.DBPath = prev.DBPath
 		def.TickDBPath = prev.TickDBPath
 		def.AI = prev.AI // AI 配置与密钥在独立 Tab 管理，重置系统配置不清除
 	}
-	if err := s.store.SaveAppConfig(r.Context(), def, "default", s.now()); err != nil {
+	restartChanged := restartKeysChanged(prev, def)
+	if err := s.store.SaveAppConfigKeepAIKey(r.Context(), def, "default", s.now()); err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.ai.Apply(def.AI, def.HTTPProxy)
+	if !def.AI.APIKeyReadFailed {
+		s.ai.Apply(def.AI, def.HTTPProxy)
+	}
 	if s.opt.PMShadow != nil {
 		s.opt.PMShadow.UpdateParams(def.Polymarket.Strategy.MinEdge, def.Polymarket.Strategy.DF)
 	}
@@ -388,7 +416,7 @@ func (s *Server) configReset(w http.ResponseWriter, r *http.Request) {
 		warnings = append(warnings, reloadFailedWarning)
 	}
 	s.audit(r.Context(), "config.reset", "app_config", map[string]any{"resetTo": "default", "reloadFailed": len(warnings) > 0})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def.Masked(), "restartRequired": restartRequired, "warnings": warnings})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": def.Masked(), "restartRequired": len(restartChanged) > 0, "restartKeys": restartChanged, "warnings": warnings})
 }
 
 // configTestProxy 一键检测出站代理连通性。
@@ -414,8 +442,8 @@ func (s *Server) configTestProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请先填写代理地址（如 http://127.0.0.1:7890）")
 		return
 	}
-	u, err := url.Parse(proxyStr)
-	if err != nil || u.Host == "" {
+	u, err := config.ParseProxy(proxyStr)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, "代理地址格式不正确")
 		return
 	}

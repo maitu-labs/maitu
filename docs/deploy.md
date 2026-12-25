@@ -126,100 +126,93 @@ Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可�
 
 ## 3. 数据备份
 
-**升级前用整目录冷备**。两种引擎都适用，插件和数据库一起保存。以下命令在 Compose 项目目录用 Bash 运行，针对仓库默认的三库和 `./data` 挂载。自定义路径、独立卷、正在转换的实例要先核对实际文件布局。用 `docker run` 安装的按 [README](../README.md#升级与备份) 操作。
+### 找回升级前的个人数据
 
-**在线备份**只适用于普通版。宿主机先安装 `sqlite3`，把下面的 `mode=cold` 改成 `mode=online`。即使后缀是 `.duckdb`，普通版的分析库也是 SQLite。每个在线副本各自一致，三个库和插件不保证属于同一批同步。备份期间暂停同步和插件变更，升级、降级前仍要冷备。不要直接复制运行中的数据库。
+只有数据结构版本号要升高时，程序才会在改动数据前用 SQLite 在线备份保存 `data/mt.db.before-v旧版本号`（无版本号的旧库为 `v0`）。备份包含已提交到 WAL 的内容，写完会重新打开并核对表数。文件权限为 0600，仅保留最近两份。新装、普通重启和单独重算估值不触发备份。升级中断后再启动会接着升级，保留原副本。
 
-```bash
-(
-  set -euo pipefail
-  umask 077
-  mode=cold
-  mkdir -p backup
-  chmod 700 backup
-  batch=$(mktemp -d backup/.partial.XXXXXXXX)
-  ready=backup/"$mode-${batch##*.}"
-  cid=$(docker compose ps -a -q mt)
-  [[ -n "$cid" && "$cid" != *$'\n'* ]] || exit 1
-  state=$(docker inspect -f '{{.State.Status}}' "$cid")
-  [[ "$state" == running || "$state" == exited ]] || exit 1
-  docker inspect -f '{{.Image}}' "$cid" > "$batch/image"
-  docker compose config > "$batch/compose.yaml"
-  if [[ "$mode" == cold ]]; then
-    if [[ "$state" == running ]]; then
-      docker compose stop mt
-      trap 'docker compose start mt' EXIT
-    fi
-    sudo cp -a data "$batch/data"
-  else
-    mkdir "$batch/data"
-    for f in mt.db market.duckdb tick.duckdb; do
-      sudo test -s "data/$f"
-      sudo sqlite3 -readonly "data/$f" ".backup '$batch/data/$f'"
-      test "$(sudo sqlite3 -readonly "$batch/data/$f" 'PRAGMA quick_check')" = ok
-    done
-    if sudo test -d data/plugins; then sudo cp -a data/plugins "$batch/data/"; fi
-  fi
-  for f in mt.db market.duckdb tick.duckdb; do sudo test -s "$batch/data/$f"; done
-  (cd "$batch" && sudo find data -type f -print0 | sudo xargs -0 sha256sum > SHA256SUMS)
-  test -s "$batch/SHA256SUMS"
-  test ! -e "$ready"
-  mv -T "$batch" "$ready"
-  echo "$ready"
-)
-```
+每份备份旁的 `.maitu` 文件记录文件名、大小和 SHA-256。备份完成后、升级开始前中断，再启动时会核对登记信息和表数，验证通过就复用。轮换只清理已登记且仍匹配的旧副本，清理失败只告警。请勿单独删除登记文件。恢复个人数据时只需数据库副本。
 
-只用成功后打印的目录，`.partial.*` 不可恢复。冷备只会重启原本在运行的服务。为导入配置而提前停机时，备份后仍保持停机。请保存旧镜像，别清理掉备份中 `image` 指向的本地镜像。配置文件中可能有凭据，保护好整个备份目录。
+备份失败会停止升级。请检查磁盘空间、数据目录写权限和硬链接支持（部分共享挂载不支持）。同名文件无法核实时，请把副本和对应的 `.maitu` 一起移到别处保管。已经另行备份整个目录时，可以临时设置环境变量 `MT_SKIP_UPGRADE_BACKUP=1` 跳过这一步，升级后撤下。
 
-**恢复**。把 `batch` 改为实际目录名。先确认备份可信且完整，核对 `compose.yaml` 中的挂载、端口和环境变量。示例从当前 Compose 配置启动，用临时覆盖文件明确指定备份对应的本地镜像。跨版本退回也按这个顺序，恢复后要把常用 Compose 文件的 `image` 固定为旧版本，避免下次又升级。恢复时禁止并发管理容器。若原配置还有自定义覆盖文件，请在 `COMPOSE_FILE` 中保留它们，把镜像覆盖文件放在最后。
+要找回当时的自选、策略、模拟盘、设置和笔记，先停服务，把原目录完整留在一边，**只把备份复制到空数据目录，改名为 `mt.db`**。下面用 Compose 举例，把 `v1` 换成实际的文件后缀，先确认 `data-old` 不存在，并选好升级前的镜像版本。
 
 ```bash
-(
-  set -euo pipefail
-  umask 077
-  batch=backup/cold-XXXXXXXX
-  [[ "$batch" =~ ^backup/(cold|online)-[a-zA-Z0-9]+$ ]] || exit 1
-  id=$(cat "$batch/image")
-  [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
-  stage=$(mktemp -d ./restore.XXXXXXXX)
-  tag="maitu-restore:${stage##*.}"
-  docker image tag "$id" "$tag"
-  printf 'services:\n  mt:\n    image: %s\n    pull_policy: never\n' "$tag" > "$stage/override.yaml"
-  export COMPOSE_FILE="docker-compose.yml:$stage/override.yaml"
-  docker compose config -q
-  sudo cp -a "$batch/data" "$stage/data"
-  (cd "$stage" && sudo sha256sum -c "../$batch/SHA256SUMS")
-  for f in mt.db market.duckdb tick.duckdb; do
-    sudo test -s "$stage/data/$f"
-    if [[ "$batch" == backup/online-* ]]; then
-      test "$(sudo sqlite3 -readonly "$stage/data/$f" 'PRAGMA quick_check')" = ok
-    fi
-  done
-  sudo chown -R 65532:65532 "$stage/data"
-  docker compose stop mt
-  sudo mv -T data "$stage/previous"
-  if ! sudo mv -T "$stage/data" data; then
-    sudo mv -T "$stage/previous" data
-    exit 1
-  fi
-  if ! docker compose up -d --wait mt; then
-    docker compose stop mt
-    sudo mv -T data "$stage/failed"
-    sudo mv -T "$stage/previous" data
-    exit 1
-  fi
-)
+docker compose stop &&
+sudo mv -T data data-old &&
+sudo install -d -m 700 -o 65532 -g 65532 data &&
+sudo install -m 600 -o 65532 -g 65532 data-old/mt.db.before-v1 data/mt.db &&
+docker compose up -d
 ```
 
-校验清单覆盖备份中的插件文件。正式切换前请按安装记录核对插件目录，缺少插件、发现不明文件或校验失败就停止。切换后先检查日志和登录，再清理 `restore.*/previous`。启动失败会停掉新容器、把失败副本留在 `restore.*/failed`，并放回原数据。若停机或移动目录失败，立即停止操作，先确认容器已停，再核对 `data` 和 `restore.*/previous`。排除故障并选对原数据对应的镜像后再启动。
+行情和盘口需要重新获取，插件文件需另行恢复。副本含登录信息和密钥，转存前要加密。**不要用这份文件回滚原目录**。三个库共用版本号，把它和已升级的行情库混用会让版本检查失效。要退回旧版本并保留行情，按下面的办法备份和恢复整个目录。
+
+### 备份和恢复整个目录
+
+**最简单的办法是停下来整个目录一起备份**，两种镜像都适用，也包含插件。在 compose 所在的目录里：
+
+```bash
+docker compose stop &&
+sudo cp -a data "data-backup-$(date +%Y%m%d-%H%M)"
+docker compose start
+```
+
+复制时报错（例如磁盘满了）的那份不完整，不要用来恢复，原数据没有动。升级前顺便记下 ⚙ 菜单底部的版本号，退回时要用同一版本、同一引擎的镜像。
+
+恢复时先把现在的目录改名留着，再放回备份。第三行的目录名换成你的，先确认没有上次留下的 `data-old`：
+
+```bash
+docker compose stop &&
+sudo mv -T data data-old &&
+sudo cp -a data-backup-20260101-0930 data &&
+docker compose start
+```
+
+哪一步报错都会停住，原来的数据在 `data` 或 `data-old` 里。已经改过名的，把没复制完的 `data` 移走，再把 `data-old` 改回 `data` 就复原了。确认恢复没问题后再删 `data-old`。
+
+**退回旧版本**时，先把 compose 里的 `image` 固定为备份时的版本（例如 `:v1.0.1`，DuckDB 版是 `:v1.0.1-duckdb`），最后一行换成 `docker compose up -d`。用 `start` 会启动原来的新版容器，把刚放回的数据又升级一次。
+
+用 README 的 `docker run` 安装的，把 `docker compose stop` / `start` 换成 `docker stop maitu` / `docker start maitu`；退回旧版本时，最后一行换成 `docker rm maitu`，再用旧版本的镜像运行当初的 `docker run`。
+
+不想停服务时，普通版可以逐个备份数据库文件，也适合每天自动跑。三个文件不是同一时刻的，备份时不要跑同步；升级、退回之前仍用上面的整目录备份。数据目录下有三个库：
+
+| 文件 | 内容 | 备份方式 |
+|---|---|---|
+| `mt.db`（SQLite WAL） | 配置、AI 密钥、推送渠道、策略、模拟盘、新闻、会话等 | 在线 `sqlite3 .backup` |
+| `market.duckdb` | 全市场日线、估值、财报分红、加密 K 线、因子截面 | CGO=0 镜像下实际是 SQLite 文件，可同样 `.backup`；DuckDB 构建下进程打开期间不能直接复制，需先停服务 |
+| `tick.duckdb` | Polymarket 高频盘口与现货快照 | 同上 |
+
+**不要直接 `cp` 正在使用的数据库文件**（可能拷到不一致的状态）。镜像是 distroless，容器里没有 shell，备份在宿主机上执行：
+
+```bash
+sudo apt install sqlite3
+cd /srv/mt   # compose 所在目录，按实际调整
+mkdir -p backup
+for f in mt market tick; do
+  src=data/$f.db; [ "$f" != mt ] && src=data/$f.duckdb
+  sudo sqlite3 -readonly "$src" ".backup 'backup/$f-$(date +%F).db'"   # 数据目录属于 65532，需要 sudo
+done
+```
 
 - 每天 05:30（北京时间）备份：这时美股已收盘，A 股没开盘，也避开了 17:30 起的每日同步。保留 14 天，异地保存前用 `zstd -T0` 压缩。
 - **备份文件含敏感数据**：`mt.db` 中有 AI 密钥、推送渠道的 Webhook 与 Secret、登录口令哈希。异地备份必须先加密（例如 `age` 或 `rclone crypt`）。
 - Web 设置页的「备份个人配置与笔记」需要再次输入登录口令，默认剔除 AI 密钥、推送渠道、登录会话、代理凭据与插件配置中的密钥字段；勾选「包含密钥」并二次确认后才导出完整库。AI 副驾会话（包括为后续轮次回传而保存的模型思考内容）存在 `mt.db` 里，会随这两种备份一起导出。
+- 用上面逐个备份出来的文件恢复（日期换成你的，三个库用同一天的）：
+
+  ```bash
+  docker compose stop &&
+  sudo mv -T data data-old && sudo mkdir data &&
+  sudo cp backup/mt-2026-01-01.db data/mt.db &&
+  sudo cp backup/market-2026-01-01.db data/market.duckdb &&
+  sudo cp backup/tick-2026-01-01.db data/tick.duckdb &&
+  { sudo cp -a data-old/plugins data/ || true; } &&   # 没装过插件会提示找不到，忽略即可
+  sudo chown -R 65532:65532 data &&
+  docker compose start
+  ```
+
 - 升级前先备份一次：启动时会自动升级数据结构，之后旧版本可能拒绝打开（第 6 节）。三个库要一起备份、一起恢复，不要只换回其中一个。
 - 两种引擎的数据文件格式不同。从 CGO=0 镜像换成 DuckDB 构建时，先备份整个数据目录，DuckDB 版第一次启动会自动转换 `market.duckdb` / `tick.duckdb`，原文件留为 `*.sqlite-fallback.bak`。全市场数据通常几分钟到十几分钟（2026-12-24 在我们的测试机上，2 核、2 GB 内存，3,600 万行用了不到 4 分钟；磁盘慢会更久），转换期间要再空出一份行情库的大小。每张表转完都核对，对不上就停下，原文件不动。要换到 v1.0.0 或更新的 DuckDB 版：更早的 DuckDB 构建转换不了整理过的普通版数据库（新装的普通版也是这种存法）。期间网页显示“正在转换行情库，请等待”，转完自动打开，`/healthz` 返回 503；进度看 `docker compose logs -f mt`。中途停掉后，再用 DuckDB 版启动会从备份重新转换；这时改用 CGO=0 版会拒绝启动，数据还在 `.bak` 里。
 - 用旧版本建的普通版行情库，升级后可以在“系统设置 → 存储与备份”点一次“整理空间”，换成更小、更快的存法（实测 3.1 GB 变 2.2 GB）；新装的不用点。全市场数据要十几分钟到半小时（看机器忙不忙），期间能看页面，新行情等整理完再写入；要空出的磁盘大约是现在行情库的两倍，不够时不会开始。
-- **换回普通版只有一种做法**。按本节恢复转换前的整套冷备，使用该批备份对应的普通版镜像。三个库共用数据结构版本，不能只换两个分析库，也不能用转换过程留下的单库文件拼凑。转换后新增的配置、持仓和行情不在旧备份中，回退前先另做一次整套冷备。找不到完整冷备或对应镜像时，请继续使用 DuckDB 版。
+- **换回普通版只有一种做法**。按本节“退回旧版本”的步骤，恢复转换前的整目录备份，并换回当时的普通版镜像。三个库共用数据结构版本，不能只换两个分析库，也不能用转换过程留下的单库文件拼凑。转换后新增的配置、持仓和行情不在旧备份中，回退前先另做一次整目录备份。找不到完整备份或对应镜像时，请继续使用 DuckDB 版。
 
 ## 4. 首次启动自动初始化（V3）
 
@@ -247,7 +240,7 @@ Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可�
 
 ## 5. 服务器上的个股数据源（2026-11-26 改为通达信）
 
-服务器上没有 stockdb，个股和场内基金用通达信行情插件 `tdx`。它是纯 Go 实现，免注册，首次启动可以自己回填。内置默认配置的 `stocks.sources` 已是 `[tdx, stockdb, tencent]`（按顺序回退），一般不用改。需要调整时，先停服务并按第 3 节做整套冷备，再按[配置说明](configuration.md#3-高级选项)操作。查看与导入都要用同版本、同引擎的程序，显式指定同一个主库路径。下面只展示完整 YAML 中要改的部分，**不要单独导入**。导入会整份替换配置，省略的代理、插件、AI 接口等可能丢失。
+服务器上没有 stockdb，个股和场内基金用通达信行情插件 `tdx`。它是纯 Go 实现，免注册，首次启动可以自己回填。内置默认配置的 `stocks.sources` 已是 `[tdx, stockdb, tencent]`（按顺序回退），一般不用改。需要调整时，先停服务并按第 3 节备份整个数据目录，再按[配置说明](configuration.md#3-高级选项)操作。查看与导入都要用同版本、同引擎的程序，显式指定同一个主库路径。下面只展示完整 YAML 中要改的部分，**不要单独导入**。导入会整份替换配置，省略的代理、插件、AI 接口等可能丢失。
 
 ```yaml
 stocks:
@@ -260,12 +253,13 @@ stocks:
 
 - 实测（2026-11-26）：全量同步 7,820 只股票和场内基金用时约 9 分钟，没有被断开；与 stockdb 重叠的日线收盘价和除权乘数一致。
 - 服务器上**没有已退市股票的历史**，也没有 PE / PB（tdx 能提供扩展字段中的开高低收，但不含估值）。要让市场广度不带幸存者偏差，第一次部署时从本机拷一份库上去，之后只做增量。注意本机库与服务器的引擎必须一致（见第 3 节）。
+- 个别证券缺早期日线（例如全市场回填之前先打开过它的个股页，旧版本只取了最近五年就不再补）：运行 `mt breadth -refetch 600519,000001`，这次同步会把列出的证券从头取一遍。先停掉服务再运行（同一个行情库不要两个进程同时写）。新版本里按需只取过一段的证券会自动记下，下一次全市场同步自己补，不用手动处理。
 - 通达信协议是逆向得来的，数据没有使用授权，服务器地址也可能变化。自用没问题；对外商用应换成有授权的付费源。
 - `http_proxy` 只用于需要出境的请求（Telegram、加密行情、Polymarket、AI、插件下载等，插件见第 9 节），大陆服务器直连不了 `api.telegram.org`。可以填海外 HTTP 代理，或者不用 Telegram 渠道。A 股数据源一律直连。
 
 ## 6. 升级与降级
 
-**升级**。先按第 3 节完成冷备，确认有完整目录和旧镜像 ID。检查 Compose 的 `image` 使用原引擎，普通版用 `:latest`，DuckDB 版用 `:latest-duckdb`。保留原端口、挂载和环境变量，再执行下面的命令。
+**升级**。先按第 3 节备份整个数据目录，并记下现在的版本号。检查 Compose 的 `image` 使用原引擎，普通版用 `:latest`，DuckDB 版用 `:latest-duckdb`。保留原端口、挂载和环境变量，再执行下面的命令。
 
 ```bash
 docker compose pull && docker compose up -d

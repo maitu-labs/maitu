@@ -3,7 +3,11 @@
 // 标签栏放进 TerminalLayout 的 bottomBar，正文放进 bottom；每个页签第一行是结论，只在打开时请求；
 // 没有数据时写一行原因加一个动作（MissingBlock），不用 0 或“—”占位。说明文字收进各页签的 ⓘ（help/watch.ts）。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, type CalendarEvent, type NewsItem, type PriceAlertLog, type SecuritySeries, type StockFundamentals, type TdxCapitalFlow, type TrackRecord } from '../../api'
+import { api, type CalendarEvent, type NewsItem, type SecuritySeries, type StockFundamentals, type TdxCapitalFlow, type TrackRecord } from '../../api'
+import { useAlertFeed } from '../../PriceAlerts'
+import { alertPollMs, alertsForSecurity, createWatchAlerts, initialAlerts } from './watchAlerts'
+import { useStreamStatus } from '../../hooks/streamHub'
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
 import { NotesBox } from '../../NotesBox'
 import { bjClock, bjDateTime } from '../../fmt'
 import QuoteResearchExt from './QuoteResearchExt'
@@ -23,7 +27,9 @@ import { liveText } from '../../ui/trackRecordModel'
 import { ValuationTab, type ValuationModel, type ValTab, type ValWin } from './tabs/ValuationTab'
 import { ReadbarTab } from './tabs/ReadbarTab'
 import type { Fill } from './ChartPanel'
-import { priceDigits, qfqCloses, range52, rangePosition } from './watchModel'
+import { dailyBasis, dailySnapshot, engineCode } from './liveModel'
+import { quoteKey, useQuoteSnap } from '../../hooks/quoteStore'
+import { priceDigits, range52, rangePosition } from './watchModel'
 import { activeBottom, bottomTabsFor, maxDrawdown, type BottomKey } from './watchTerminalModel'
 import type { echarts } from '../../echarts'
 
@@ -45,16 +51,18 @@ function retOver(close: number[], n: number): number | null {
 }
 
 function OverviewTab({ sec, data, fills, valuation }: { sec: { kind: string; code: string; name: string }; data: SecuritySeries | null; fills: Fill[]; valuation: ValuationModel | null }) {
+  const snap = useQuoteSnap(sec.kind === 'ofund' ? null : quoteKey(sec.kind, engineCode(sec.kind, sec.code)))
   if (!data || !data.dates.length) {
     return <MissingBlock className="m-3" reason={sec.kind === 'ofund' ? '本地还没有这只基金的净值' : '本地还没有这只证券的日线，正在向行情源补齐'} action={{ label: '去数据健康', href: dataHref }} />
   }
   // v7-W7（v5 盘中补测 P2-4）：涨跌幅、52 周最高最低、区间位置都用前复权收盘（按最后一天折算到今天的价位），同一块里不混口径。
   // 场外基金的累计净值不是乘法复权，照旧整条用累计净值。
-  const close = sec.kind === 'ofund' ? (data.adjusted.length === data.close.length ? data.adjusted : data.close) : qfqCloses(data.close, data.adjusted)
+  const basis = dailyBasis(data, 'qfq', snap ? dailySnapshot(snap) : null)
+  const close = sec.kind === 'ofund' ? (data.adjusted.length === data.close.length ? data.adjusted : data.close) : basis.prices
   const last = close.length - 1
   const y1 = retOver(close, 250)
   const window = close.slice(-250)
-  const r52 = range52(close)
+  const r52 = basis.defer ? null : range52(close)
   const pos = r52 ? rangePosition(close[last], r52.lo, r52.hi) : null
   const d = sec.kind === 'ofund' ? 4 : priceDigits(sec.kind)
   // 场外基金沿用场外基金页的“区间最大回撤”（近 1 年，按累计净值）。
@@ -134,36 +142,55 @@ function FinanceSection({ code }: { code: string }) {
 
 // ---------------- 今日事件（资讯事件的上半部分） ----------------
 
-function useEvents(sec: { kind: string; code: string } | null) {
+function useEvents(sec: { kind: string; code: string } | null, open: boolean) {
   const [events, setEvents] = useState<CalendarEvent[] | null>(null)
-  const [alerts, setAlerts] = useState<PriceAlertLog[]>([])
+  const [alertState, setAlertState] = useState(initialAlerts)
+  const feed = useMemo(() => createWatchAlerts(api.priceAlertLogs, setAlertState), [])
   const kind = sec?.kind ?? '', code = sec?.code ?? ''
+  const supported = kind === 'stock' || kind === 'fund'
   useEffect(() => {
-    let alive = true
     setEvents(null)
-    setAlerts([])
-    if (kind !== 'stock' && kind !== 'fund') { setEvents([]); return }
-    api.holdingEvents([code]).then((r) => { if (alive) setEvents(r.items.filter((e) => !e.code || e.code === code)) }, () => { if (alive) setEvents([]) })
-    api.priceAlertLogs(50).then((items) => { if (alive) setAlerts(items.filter((it) => it.kind === kind && it.code === code).slice(0, 10)) }, () => {})
-    return () => { alive = false }
-  }, [kind, code])
-  return { events, alerts }
+    if (!supported) { setEvents([]); return }
+    const controller = new AbortController()
+    const { signal } = controller
+    api.holdingEvents([code], signal).then((r) => { if (!signal.aborted) setEvents(r.items.filter((e) => !e.code || e.code === code)) }, () => { if (!signal.aborted) setEvents([]) })
+    return () => controller.abort()
+  }, [supported, code])
+  // 全局日志只在资讯事件打开期间复用。推流或重连补回新告警时重新取最近 50 条。
+  const { recent } = useAlertFeed()
+  const connected = useStreamStatus() === 'connected'
+  const enabled = open && supported
+  useEffect(() => feed.open(enabled), [enabled, recent, feed])
+  useEffect(() => { if (enabled) feed.retryFailed() }, [enabled, kind, code, feed])
+  useVisibilityPoll(feed.refresh, alertPollMs(enabled, alertState.status, connected))
+  const alerts = alertsForSecurity(alertState.logs ?? [], kind, code)
+  return { events, alerts, alertState, retry: feed.retryFailed }
 }
 
 const eventDate = (e: CalendarEvent) => (e.date || e.start || '').slice(0, 10)
 
-function EventsSection({ events, alerts }: { events: CalendarEvent[] | null; alerts: PriceAlertLog[] }) {
+export function EventsSection({ events, alerts, alertState, retry }: ReturnType<typeof useEvents>) {
   const today = shanghaiToday()
   if (events === null) return <div className="wpad muted" role="status">正在读取公司事件…</div>
   const todays = events.filter((e) => eventDate(e) === today)
   const upcoming = events.filter((e) => eventDate(e) > today).slice(0, 6)
   const todayAlerts = alerts.filter((a) => new Date(a.triggeredAt + 8 * 3600_000).toISOString().slice(0, 10) === today)
-  const concl = todays.length || todayAlerts.length
-    ? `今天有 ${todays.length} 个公司事件${todayAlerts.length ? `、触发 ${todayAlerts.length} 次价格告警` : ''}`
-    : `今天没有公司事件或价格告警${upcoming.length ? `；接下来 ${upcoming.length} 个事件` : ''}`
+  const eventCount = todays.length ? `今天有 ${todays.length} 个公司事件` : '今天没有公司事件'
+  const concl = todayAlerts.length
+    ? `${eventCount}，触发 ${todayAlerts.length} 次价格告警`
+    : alertState.status === 'ready' && !todays.length
+      ? `今天没有公司事件或价格告警${upcoming.length ? `；接下来 ${upcoming.length} 个事件` : ''}`
+      : eventCount
   return (
     <section aria-label="今日事件">
-      <p className="wconcl"><b>{concl}</b></p>
+      <p className="wconcl">
+        <b>{concl}</b>
+        {alertState.status === 'loading' && <span role="status">{alertState.logs ? ' · 正在更新告警…' : ' · 正在读取告警…'}</span>}
+        {alertState.status === 'failed' && <span role="status">
+          {alertState.logs ? ' · 告警更新失败，显示上次结果' : ' · 告警读取失败'}
+          <button type="button" className="btn btn-ghost ml-1" onClick={retry}>重试</button>
+        </span>}
+      </p>
       <ul className="wlist">
         {todays.map((e) => <li key={`t${e.id}`}><span className="tag tag-warn mr-1">今天</span>{e.title}{e.source ? <span className="muted"> · {eventSourceLabel(e)}</span> : null}</li>)}
         {todayAlerts.map((a) => <li key={`a${a.id}`}><span className="t">{bjClock(a.triggeredAt)}</span>价格告警：{a.message}</li>)}
@@ -300,10 +327,10 @@ export type BottomPanelProps = {
 /** 下方面板：返回标签栏（放进 TerminalLayout 的 bottomBar）与正文（bottom）。没有打开证券时两者都为 null。 */
 export function useBottomPanel(props: BottomPanelProps): { bar: ReactNode; body: ReactNode; active: BottomKey } {
   const { sec, tab } = props
-  const { events, alerts } = useEvents(sec)
   const kind = sec?.kind ?? 'stock'
   const tabs = bottomTabsFor(kind)
   const active = activeBottom(kind, tab)
+  const { events, alerts, alertState, retry } = useEvents(sec, active === 'newsev')
   if (!sec) return { bar: null, body: null, active }
   const today = shanghaiToday()
   const eventCount = (events ?? []).filter((e) => eventDate(e) === today).length
@@ -316,7 +343,7 @@ export function useBottomPanel(props: BottomPanelProps): { bar: ReactNode; body:
     case 'flowchips': body = <><FlowSection code={sec.code} /><div className="wsub">筹码</div><QuoteResearchExt code={sec.code} keys={['cyq']} /></>; break
     // 指数没有公司事件，资讯接口也只收个股和基金：一行原因 + 去资讯页，不画两个空列表。
     case 'newsev': body = sec.kind === 'index' ? <MissingBlock className="m-3" reason="指数没有公司事件和关联资讯，看市场资讯去资讯页" action={{ label: '去资讯页', href: hashHref(pageHref('news')) }} />
-      : <><EventsSection events={events} alerts={alerts} /><NewsSection code={sec.code} kind={sec.kind} news={props.news} focus={props.focusNews} /></>; break
+      : <><EventsSection events={events} alerts={alerts} alertState={alertState} retry={retry} /><NewsSection code={sec.code} kind={sec.kind} news={props.news} focus={props.focusNews} /></>; break
     case 'research': body = <QuoteResearchExt code={sec.code} keys={['reports', 'qa', 'lhb']} />; break
     case 'notes': body = <div className="wpad"><NotesBox target={`${sec.kind}:${sec.code}`} label={`${sec.name || sec.code} ${sec.code}`} /></div>; break
     case 'track': body = <TrackTab code={sec.code} />; break

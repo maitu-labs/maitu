@@ -57,6 +57,9 @@ export default function Home() {
       api.pmSim().then(setSimSummary, () => setSimSummary(null))
     }, (e: Error) => setError(e.message))
   }, [])
+  const refreshAccounts = useCallback((accounts: PMAccountView[]) => {
+    setSimSummary(prev => prev && { ...prev, accounts })
+  }, [])
   const [refreshTick, setRefreshTick] = useState(0)
   useEffect(() => {
     load()
@@ -517,7 +520,7 @@ export default function Home() {
           </LabSection>
           <LabSection id="sim" open={lab.sim} onToggle={(v) => setLab((cur) => ({ ...cur, sim: v }))} icon={<Wallet className="h-4 w-4" />} title="模拟盘与风控"
             badge={simSummary ? <span className="tag tag-muted">{simSummary.accounts.length} 个账户</span> : undefined}>
-            <SimPanel />
+            <SimPanel onRefresh={refreshAccounts} />
           </LabSection>
         </div>
       )}

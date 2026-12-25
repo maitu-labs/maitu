@@ -187,3 +187,34 @@ func TestSyncSkipsUpToDateAndOnDemandFetch(t *testing.T) {
 		t.Fatalf("FetchStockRange n=%d err=%v", n, err)
 	}
 }
+
+type cancelAtStockSave struct {
+	*fakeStocks
+	cancel context.CancelFunc
+}
+
+func (s cancelAtStockSave) TakeExt() map[string][]ds.StockExt {
+	s.cancel() // saveStockBatch 已开始收集同批扩展数据，此时看盘页切股。
+	return map[string][]ds.StockExt{"600000": {{Date: s.dates[0], Open: 9, High: 11, Low: 8, Volume: 100}}}
+}
+
+func TestFetchStockRangeFinishesSaveAfterCancel(t *testing.T) {
+	r, st, _ := newFastSyncRunner(t, time.Now(), time.Now())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	dates := tradingDays(1)
+	src := cancelAtStockSave{&fakeStocks{dates: dates, upTo: 1, calls: map[string]int{}}, cancel}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	n, err := r.FetchStockRange(ctx, "600000", ds.KindStock, dates[0], dates[0])
+	if n != 1 || err != nil || ctx.Err() == nil {
+		t.Fatalf("fetch after switch: n=%d err=%v ctx=%v", n, err, ctx.Err())
+	}
+	bars, err := st.StockBars(t.Context(), "600000", "")
+	if err != nil || len(bars) != 1 || bars[0].Close != 10 {
+		t.Fatalf("bars=%v err=%v", bars, err)
+	}
+	ext, err := st.StockExt(t.Context(), "600000")
+	if err != nil || len(ext) != 1 || ext[0].Volume != 100 {
+		t.Fatalf("ext=%v err=%v", ext, err)
+	}
+}

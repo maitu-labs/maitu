@@ -20,6 +20,7 @@ import (
 	"market-thermometer/internal/job"
 	"market-thermometer/internal/market"
 	"market-thermometer/internal/store"
+	"market-thermometer/internal/strategy"
 	"market-thermometer/internal/strategy/registry"
 )
 
@@ -204,18 +205,16 @@ func (s *Server) loadStrategies(ctx context.Context) ([]*resolvedStrategy, *stra
 	var out []*resolvedStrategy
 	for i := range builtins {
 		b := builtins[i]
+		if b.Kind == registry.KindThermo {
+			out = append(out, thermoBuiltin(b, env.homeVersion))
+			continue
+		}
 		r := &resolvedStrategy{builtin: &b}
 		e := registry.Strategy{
 			Key: b.Key(), Kind: b.Kind, Source: registry.SourceBuiltin, Name: b.Name, Description: b.Description,
 			Formula: b.Formula, Copyable: b.Copyable, Homeable: b.Homeable,
 		}
 		switch b.Kind {
-		case registry.KindThermo:
-			r.params, r.line, r.specHash = b.Params, b.Line, b.Params.Version()
-			e.Target, e.Summary = &thermoTarget, registry.ThermoSummary(*b.Params)
-			e.Execution = registry.Execution(thermoStatExecLag, thermoStatCostBps)
-			// 两条能设为首页在用的内置策略按参数版本认“首页在用”；温度计信号持仓只作参照。
-			e.Home = b.Homeable && r.specHash == env.homeVersion
 		case registry.KindRule:
 			r.specHash = store.CustomSpecVersion(*b.Custom)
 			e.Target, e.Summary, e.Execution = ruleTarget(*b.Custom, env.names), registry.RuleSummary(*b.Custom), registry.Execution(b.Custom.ExecLag, b.Custom.CostBps)
@@ -271,19 +270,9 @@ func (s *Server) loadStrategies(ctx context.Context) ([]*resolvedStrategy, *stra
 		out = append(out, r)
 	}
 	for i := range thermos {
-		t := thermos[i]
-		key := registry.KeyPrefixThermo + t.SID
-		r := &resolvedStrategy{thermo: &t, params: &t.Params, specHash: t.Version, line: registry.LineLayered}
-		if t.Params.Position.Rule == engine.PositionRuleValuation {
-			r.line = registry.LineValuation
-		}
-		e := registry.Strategy{
-			Key: key, Kind: registry.KindThermo, Source: registry.SourceUser, Name: t.Name, Editable: true, Copyable: true, Homeable: true,
-			Target: &thermoTarget, Summary: registry.ThermoSummary(t.Params), Execution: registry.Execution(thermoStatExecLag, thermoStatCostBps),
-			Uses: registry.Uses(registry.KindThermo, nil), Home: t.Version == env.homeVersion, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
-		}
-		if !e.Home {
-			versions, err := s.store.StrategyVersions(ctx, key, "")
+		r := thermoUser(thermos[i], env.homeVersion)
+		if e := &r.env; !e.Home {
+			versions, err := s.store.StrategyVersions(ctx, e.Key, "")
 			if err != nil {
 				return nil, nil, err
 			}
@@ -293,10 +282,48 @@ func (s *Server) loadStrategies(ctx context.Context) ([]*resolvedStrategy, *stra
 				}
 			}
 		}
-		r.env = e
 		out = append(out, r)
 	}
-	for _, r := range out {
+	if err := s.finishStrategies(ctx, out, env); err != nil {
+		return nil, nil, err
+	}
+	return out, env, nil
+}
+
+// thermoBuiltin 是一条内置大盘择时的信封。能设为首页在用的按参数版本认“首页在用”；温度计信号持仓只作参照。
+func thermoBuiltin(b registry.Builtin, homeVersion string) *resolvedStrategy {
+	r := &resolvedStrategy{builtin: &b, params: b.Params, line: b.Line, specHash: b.Params.Version()}
+	r.env = registry.Strategy{
+		Key: b.Key(), Kind: b.Kind, Source: registry.SourceBuiltin, Name: b.Name, Description: b.Description,
+		Formula: b.Formula, Copyable: b.Copyable, Homeable: b.Homeable, Home: b.Homeable && r.specHash == homeVersion,
+		Target: &thermoTarget, Summary: registry.ThermoSummary(*b.Params), Execution: registry.Execution(thermoStatExecLag, thermoStatCostBps),
+		Uses: registry.Uses(b.Kind, nil),
+	}
+	if b.Summary != "" {
+		r.env.Summary = b.Summary
+	}
+	return r
+}
+
+// thermoUser 是一条用户大盘择时的信封。
+func thermoUser(t store.ThermoStrategy, homeVersion string) *resolvedStrategy {
+	r := &resolvedStrategy{thermo: &t, params: &t.Params, specHash: t.Version, line: registry.LineLayered}
+	if t.Params.Position.Rule == engine.PositionRuleValuation {
+		r.line = registry.LineValuation
+	}
+	r.env = registry.Strategy{
+		Key: registry.KeyPrefixThermo + t.SID, Kind: registry.KindThermo, Source: registry.SourceUser, Name: t.Name, Editable: true, Copyable: true, Homeable: true,
+		Target: &thermoTarget, Summary: registry.ThermoSummary(t.Params), Execution: registry.Execution(thermoStatExecLag, thermoStatCostBps),
+		Uses: registry.Uses(registry.KindThermo, nil), Home: t.Version == homeVersion, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+	}
+	return r
+}
+
+// finishStrategies 补上各类策略共有的字段：版本、隐藏、绑定和上线记录。
+func (s *Server) finishStrategies(ctx context.Context, rs []*resolvedStrategy, env *strategyEnv) error {
+	// v6-W1b：上线记录（按当前版本统计 strategy 信号，20 日口径）。没绑模拟盘、也没有记录时保持 null（界面写“未跟踪”）。
+	cal := job.NewTrackCalendar(s.store)
+	for _, r := range rs {
 		e := &r.env
 		e.KindLabel = registry.KindLabel(e.Kind)
 		e.SpecVersion = registry.SpecVersion(e.Kind, r.specHash, e.Uses, env.homeVersion)
@@ -305,21 +332,51 @@ func (s *Server) loadStrategies(ctx context.Context) ([]*resolvedStrategy, *stra
 		for _, b := range env.bindings[e.Key] {
 			e.Bindings = append(e.Bindings, registry.Binding{AccountID: b.AccountID, AccountName: b.AccountName, AllocPct: b.AllocPct, Mode: b.Mode})
 		}
-	}
-	// v6-W1b：上线记录（按当前版本统计 strategy 信号，20 日口径）。没绑模拟盘、也没有记录时保持 null（界面写“未跟踪”）。
-	cal := job.NewTrackCalendar(s.store)
-	for _, r := range out {
-		live, err := job.LiveStrategyRecord(ctx, s.store, cal, r.env.Key, r.env.SpecVersion, len(r.env.Bindings) > 0, job.TrackDefaultHorizon)
+		live, err := job.LiveStrategyRecord(ctx, s.store, cal, e.Key, e.SpecVersion, len(e.Bindings) > 0, job.TrackDefaultHorizon)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		if live.Tracking || live.Recorded > 0 {
-			if r.env.Live, err = json.Marshal(live); err != nil {
-				return nil, nil, err
+			if e.Live, err = json.Marshal(live); err != nil {
+				return err
 			}
 		}
 	}
-	return out, env, nil
+	return nil
+}
+
+// loadHomeStrategy 只组装首页在用的那条策略（首屏用，不去查别的策略）；内置的优先，和策略库的先后一致。没有对应的返回 errStrategyNotFound。
+func (s *Server) loadHomeStrategy(ctx context.Context) (*resolvedStrategy, error) {
+	home, err := s.store.ActiveParams(ctx, s.now())
+	if err != nil {
+		return nil, err
+	}
+	env := &strategyEnv{homeVersion: home.Version()}
+	var found *resolvedStrategy
+	for _, b := range registry.Builtins() {
+		if b.Kind == registry.KindThermo && b.Homeable && b.Params.Version() == env.homeVersion {
+			found = thermoBuiltin(b, env.homeVersion)
+			break
+		}
+	}
+	if found == nil {
+		thermos, err := s.store.ThermoStrategies(ctx)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(thermos, func(t store.ThermoStrategy) bool { return t.Version == env.homeVersion })
+		if i < 0 {
+			return nil, errStrategyNotFound
+		}
+		found = thermoUser(thermos[i], env.homeVersion)
+	}
+	if env.hidden, err = s.store.HiddenStrategies(ctx); err != nil {
+		return nil, err
+	}
+	if env.bindings, err = s.store.StrategyBindings(ctx); err != nil {
+		return nil, err
+	}
+	return found, s.finishStrategies(ctx, []*resolvedStrategy{found}, env)
 }
 
 var errStrategyNotFound = errors.New("策略不存在")
@@ -416,6 +473,20 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 					bt.DataTo = st.DataTo
 				}
 				r.env.Backtest = &bt
+				if spec := r.customSpec(); spec != nil && spec.Benchmark != "" {
+					// 旧版失败摘要没有基准字段。提前入库的行情也须等市场定稿才能用于回测。
+					if len(bt.IndexRows) == 0 {
+						r.env.Backtest = nil
+					}
+					computed, _ := time.Parse(time.RFC3339, bt.ComputedAt)
+					for code := range bt.IndexRows {
+						prev := job.StrategyFinalDate(code, computed)
+						if (spec.To == "" || spec.To > prev) && prev < job.StrategyFinalDate(code, s.now()) {
+							r.env.Backtest = nil
+							break
+						}
+					}
+				}
 			}
 			if string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
@@ -488,6 +559,20 @@ func (s *Server) listStrategies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "hiddenCount": hidden, "dataDate": dataDate, "homeVersion": env.homeVersion})
 }
 
+// GET /api/strategies/home：首页在用的那条策略。首页仓位建议的依据用它，和策略库卡片是同一份数据；没有对应的策略时 404。
+func (s *Server) homeStrategy(w http.ResponseWriter, r *http.Request) {
+	it, err := s.loadHomeStrategy(r.Context())
+	if errors.Is(err, errStrategyNotFound) {
+		writeErr(w, http.StatusNotFound, "首页在用的参数没有对应的策略")
+		return
+	}
+	if err != nil {
+		writeInternal(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.writeStrategy(w, r, it)
+}
+
 // GET /api/strategies/{key}：单条，含完整 spec、formula、uses。
 func (s *Server) getStrategy(w http.ResponseWriter, r *http.Request) {
 	it, _, _, err := s.findStrategy(r.Context(), r.PathValue("key"))
@@ -495,6 +580,10 @@ func (s *Server) getStrategy(w http.ResponseWriter, r *http.Request) {
 		s.writeStrategyLookupErr(w, err)
 		return
 	}
+	s.writeStrategy(w, r, it)
+}
+
+func (s *Server) writeStrategy(w http.ResponseWriter, r *http.Request, it *resolvedStrategy) {
 	if _, err := s.attachStrategyStats(r.Context(), []*resolvedStrategy{it}, true); err != nil {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
@@ -1303,6 +1392,25 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 		s.enqueueStrategyStats([]strategyStatJob{j})
 		return false
 	}
+	// 在回测前记录本地覆盖。计算中途补齐时，本轮结果在下次读取即失效。
+	var indexRows map[string]int
+	if spec := it.customSpec(); spec != nil && spec.Benchmark != "" {
+		indexRows = map[string]int{spec.Benchmark: 0}
+		if spec.Target.Kind == "index" || spec.Target.Kind == "" {
+			code := spec.Target.Code
+			if code == "" {
+				code = "000300"
+			}
+			indexRows[code] = 0
+		}
+		for code := range indexRows {
+			n, err := s.store.IndexRowCount(ctx, code)
+			if err != nil {
+				return true
+			}
+			indexRows[code] = n
+		}
+	}
 	var summary registry.BacktestSummary
 	var check json.RawMessage
 	if it.env.Kind == registry.KindMultiFactor {
@@ -1321,6 +1429,7 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) boo
 	if err != nil {
 		summary = registry.BacktestSummary{Available: false, Reason: "回测没有算出结果：" + err.Error()}
 	}
+	summary.IndexRows = indexRows
 	summary.DataTo, summary.ComputedAt = j.dataDate, s.now().UTC().Format(time.RFC3339)
 	b, _ := json.Marshal(summary)
 	// v6-W4a：同一个任务里把体检也算了，和回测摘要按同一个数据日期一起写入（体检一次 0.1–0.3 秒）。
@@ -1465,7 +1574,30 @@ func (s *Server) strategyBacktestSummary(ctx context.Context, it *resolvedStrate
 
 // ---- compare ----
 
+type thermoHistory func(engine.Params) (strategy.Result, error)
+
+// 同一份对比请求内，已保存参数和数据代次相同的策略共用打分和信号。
+// 请求结束即释放，费用、执行滞后、区间与策略线仍分别交给回测处理。
+func shareThermoHistory(generation func() uint64, run thermoHistory) thermoHistory {
+	type key struct {
+		params engine.Params
+		gen    uint64
+	}
+	var histories sync.Map
+	return func(p engine.Params) (strategy.Result, error) {
+		load := sync.OnceValues(func() (strategy.Result, error) { return run(p) })
+		k := key{p, generation()}
+		fn, _ := histories.LoadOrStore(k, load)
+		history, err := fn.(func() (strategy.Result, error))()
+		if err != nil {
+			histories.Delete(k)
+		}
+		return history, err
+	}
+}
+
 type compareOverrides struct {
+	history  thermoHistory
 	From, To string
 	CostBps  *float64
 	ExecLag  *int
@@ -1503,7 +1635,8 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 			return out, err
 		}
 		out.curve.Dates, out.curve.Equity = res.Dates, res.Equity
-		out.bench = registry.Curve{Name: it.env.Target.Name + " 买入持有", Dates: res.Dates, Equity: res.BenchEquity}
+		out.curve.Periods = spec.Periods()
+		out.bench = registry.Curve{Periods: out.curve.Periods, Name: it.env.Target.Name + " 买入持有", Dates: res.Dates, Equity: res.BenchEquity}
 		out.summary = registry.FromCustomResult(res)
 	case registry.KindRotation:
 		spec := *it.rotationSpec()
@@ -1542,11 +1675,16 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 		out.bench = registry.Curve{Name: "沪深300", Dates: res.Dates, Equity: res.Bench}
 		out.summary = registry.FromMultiFactorResult(res, "")
 	case registry.KindThermo:
-		days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, *it.params)
+		var history strategy.Result
+		var err error
+		if ov.history != nil {
+			history, err = ov.history(*it.params)
+		} else {
+			history, _, err = job.Run(ctx, s.store, s.hub, market.CN, *it.params)
+		}
 		if err != nil {
 			return out, err
 		}
-		_, events := engine.RunSignals(days, it.params.SignalRules())
 		cfg := backtest.DefaultConfig()
 		cfg.CostBps, cfg.ExecLag, cfg.Position = thermoStatCostBps, thermoStatExecLag, it.params.Position
 		if ov.From != "" {
@@ -1559,7 +1697,7 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 		if ov.ExecLag != nil {
 			cfg.ExecLag = *ov.ExecLag
 		}
-		res := backtest.Run(days, events, cfg)
+		res := backtest.Run(history.Days, history.Events, cfg)
 		for _, st := range res.Strategies {
 			switch st.Name {
 			case it.line:
@@ -1651,6 +1789,11 @@ func (s *Server) compareStrategies(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	const tooSlow = "回测超时，请缩短区间或减少对比的策略"
 	ov := compareOverrides{From: req.From, To: req.To, CostBps: req.CostBps, ExecLag: req.ExecLag}
+	hub := s.hub.Snapshot()
+	ov.history = shareThermoHistory(s.store.DataGeneration, func(p engine.Params) (strategy.Result, error) {
+		history, _, err := job.Run(ctx, s.store, hub, market.CN, p)
+		return history, err
+	})
 	runs := make([]strategyRun, len(targets))
 	var wg sync.WaitGroup
 	for i, it := range targets {

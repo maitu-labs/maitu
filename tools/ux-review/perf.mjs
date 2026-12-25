@@ -65,11 +65,11 @@ export async function loginState(browser, contextOptions, base, env = process.en
     if (env.MT_SESSION) {
       const url = new URL(base)
       await ctx.addCookies([{ name: 'mt_session', value: env.MT_SESSION, domain: url.hostname, path: '/', secure: url.protocol === 'https:', httpOnly: true, sameSite: 'Lax' }])
-      const res = await ctx.request.get(`${base}/api/auth/status`)
+      const res = await ctx.request.get(`${base}/api/auth/status`, { maxRedirects: 0 })
       const status = res.ok() ? await res.json() : {}
       if (status.authenticated !== true) throw new Error('MT_SESSION 无效或已过期，请重新用 curl 换一个会话')
     } else {
-      const res = await ctx.request.post(`${base}/api/auth/login`, { data: { password: env.MT_PASSWORD } })
+      const res = await ctx.request.post(`${base}/api/auth/login`, { data: { password: env.MT_PASSWORD }, maxRedirects: 0 })
       if (!res.ok()) throw new Error(`登录失败：HTTP ${res.status()}（429 表示失败次数过多，请稍后再试）`)
     }
     return await ctx.storageState()

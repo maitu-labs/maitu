@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, cryptoTopic, effectiveVenue, fallbackNotice,
+  acceptChartTick, applyVenueMarket, BACKFILL_DAYS, backfillDays, backfillVenue, chartQuote, cryptoTopic, effectiveVenue, fallbackNotice,
   hashVenueMarketChange, matchesChartSource, parseVenueParams, perpSupported, readStoredVenueMarket, resolveVenueMarket,
   venueOptions, writeStoredVenueMarket,
 } from './cryptoVenue.ts'
@@ -175,4 +175,86 @@ test('hashVenueMarketChange：URL 永续不支持退回现货并提示；切到�
   // 永续未启用
   r = hashVenueMarketChange({ venue: 'okx', market: 'spot' }, { hash: '#/crypto?symbol=BTCUSDT&market=perp', symbol: 'BTCUSDT', perpEnabled: false, perpSymbols: [] })
   assert.equal(r.market, 'spot'); assert.ok(r.notice.includes('已退回现货'))
+})
+test('reconnect waits for the latest closed bucket and retries old local tails from the original anchor', async () => {
+  const { recoverClosedTail } = await import('../../kline/recoverTail.ts')
+  const calls = [], waits = []
+  const bars = (...times) => times.map(t => ({ t }))
+  const page = async cursor => {
+    calls.push(cursor)
+    if (calls.length === 1) return { bars: bars(100, 200), more: true, next: 100 }
+    return cursor ? { bars: bars(100, 200, 300), more: false, next: 100 } : { bars: bars(400, 500), more: true, next: 400 }
+  }
+  const result = await recoverClosedTail(200, 100, page, { now: () => 620, wait: async ms => waits.push(ms) })
+  assert.deepEqual(calls, [0, 0, 400])
+  assert.equal(waits.length, 1)
+  assert.equal(result.gap, false)
+  assert.deepEqual(result.bars.map(b => b.t), [100, 200, 300, 400, 500])
+})
+
+test('stale local crypto tail eventually reports a gap even if the anchor is present', async () => {
+  const { recoverClosedTail } = await import('../../kline/recoverTail.ts')
+  let attempts = 0
+  const page = async () => { attempts++; return { bars: [{ t: 100 }, { t: 200 }], more: false, next: 100 } }
+  const result = await recoverClosedTail(200, 100, page, { now: () => 620, wait: async () => {} })
+  assert.ok(attempts > 1 && attempts <= 5)
+  assert.equal(result.gap, true)
+})
+
+test('eight-page cap and interior holes advance the live anchor instead of repeatedly scanning history', async () => {
+  const { recoverClosedTail } = await import('../../kline/recoverTail.ts')
+  for (const hole of [false, true]) {
+    let calls = 0
+    const result = await recoverClosedTail(100, 100, async cursor => {
+      calls++
+      const t = cursor || 1000
+      return { bars: hole ? [{ t: 100 }, { t: 900 }, { t }] : [{ t }], more: true, next: t - 100 }
+    }, { now: () => 1150 })
+    assert.equal(calls, hole ? 1 : 8)
+    assert.equal(result.historyGap, true)
+    assert.equal(result.nextAnchor, 1000)
+    const next = await recoverClosedTail(result.nextAnchor, 100, async () => {
+      calls++
+      return { bars: [{ t: 1000 }, { t: 1100 }], more: true, next: 900 }
+    }, { now: () => 1250 })
+    assert.equal(calls, hole ? 2 : 9)
+    assert.equal(next.gap, false)
+  }
+})
+
+test('a merely delayed exchange keeps the old live anchor without reporting a permanent hole', async () => {
+  const { recoverClosedTail } = await import('../../kline/recoverTail.ts')
+  const result = await recoverClosedTail(100, 100, async () => ({ bars: [{ t: 100 }, { t: 200 }], more: false, next: 100 }),
+    { now: () => 420, wait: async () => {} })
+  assert.equal(result.historyGap, false)
+  assert.equal(result.nextAnchor, 100)
+})
+
+test('永续报价头整笔选取，不能混用现货、其他交易所或过期推流', () => {
+  const now = Date.UTC(2026, 11, 25, 9)
+  const data = { symbol: 'BTCUSDT', market: 'perp', meta: { venue: 'okx' }, now, bar: { c: 222, t: now - 60_000 } }
+  const tick = { symbol: data.symbol, time: new Date(now).toISOString(), price: 223, market: 'perp', venue: 'okx' }
+  for (const other of [null, { ...tick, market: 'spot' }, { ...tick, venue: 'binance' }, { ...tick, symbol: 'ETHUSDT' }]) {
+    const q = chartQuote({ ...data, tick: other })
+    assert.equal(q.price, 222)
+    assert.equal(q.lastT, data.bar.t)
+    assert.equal(q.pct24h, undefined)
+    assert.equal(q.tickTime, undefined)
+  }
+  assert.equal(chartQuote({ ...data, meta: null, tick }).price, null)
+  const live = chartQuote({ ...data, tick })
+  assert.equal(live.price, 223)
+  assert.equal(live.pct24h, undefined)
+  assert.equal(live.tickTime, tick.time)
+  assert.equal(chartQuote({ ...data, tick, now: now + 60_000 }).stale, true)
+})
+
+test('同一 5 分钟桶的旧 tick 不能更新报价、可用状态或本根收盘价', () => {
+  const meta = { venue: 'okx' }
+  const tick = { venue: 'okx', market: 'perp', symbol: 'BTCUSDT', time: '2026-12-25T02:02:00Z', price: 101 }
+  const older = { ...tick, time: '2026-12-25T02:01:00Z', price: 99 }
+  assert.ok(acceptChartTick(tick, null, meta, 'perp', tick.symbol))
+  assert.equal(acceptChartTick(older, tick, meta, 'perp', tick.symbol), false)
+  assert.equal(acceptChartTick(tick, null, meta, 'spot', tick.symbol), false)
+  assert.ok(acceptChartTick(older, { ...tick, venue: 'binance' }, meta, 'perp', tick.symbol))
 })

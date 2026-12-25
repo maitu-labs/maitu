@@ -75,32 +75,20 @@ func (c *CryptoSyncer) perpSyncFlow(ctx context.Context, src ds.PerpSource, venu
 	default:
 		return 0, fmt.Errorf("未知序列 %q", kind)
 	}
-	now := c.now().UnixMilli()
 	last, err := c.store.LastCryptoFlowT(ctx, venue, sym, kind, period)
 	if err != nil {
 		return 0, err
 	}
-	from := now - int64(days)*24*time.Hour.Milliseconds()
-	if last > 0 {
-		from = last + 1
-	}
-	to := now
-	if periodMS := perpOIPeriodMS[period]; periodMS > 0 {
-		if window := int64(ds.PerpMaxPages) * 100 * periodMS; to-from > window {
-			to = from + window
+	return c.perpHistory(ctx, venue, sym, kind, period, days, last, func(from, to int64) (int, error) {
+		pts, err := fetch(from, to)
+		if err != nil {
+			return 0, err
 		}
-	}
-	if to <= from {
-		return 0, nil
-	}
-	pts, err := fetch(from, to)
-	if err != nil {
-		return 0, err
-	}
-	if err := c.store.SaveCryptoFlow(context.WithoutCancel(ctx), venue, sym, kind, period, pts); err != nil {
-		return 0, err
-	}
-	return len(pts), nil
+		if err := c.store.SaveCryptoFlow(context.WithoutCancel(ctx), venue, sym, kind, period, pts); err != nil {
+			return 0, err
+		}
+		return len(pts), nil
+	})
 }
 
 // loadDerivativesFlow 读取 [from,now] 内两条序列；最新一点超过 flowMaxAge 的整条不返回（面板不显示、理由不引用）。
@@ -193,15 +181,9 @@ func (c *CryptoSyncer) checkTakerAgreement(ctx context.Context, sym, period stri
 	logf("⚠ 永续 %s 主动买卖比自检：最近 24 小时 OKX 与币安方向一致的只有 %.0f%%（%d 个时间桶），低于一半，可能是交易所改了返回列序，请核对 OKX taker-volume-contract 的文档", sym, rate*100, n)
 }
 
-// binanceStatsDays 是币安持仓量、多空比、主动买卖比、大户持仓多空比能取到的天数（更早的起点报 -1130）。
-const binanceStatsDays = 30
-
-// binanceRetentionNote 在币安首次回填且设置的天数超过 30 时说明“已按 30 天取”，免得用户以为数据不全是故障。
-// 四条序列里任何一条还没有数据就算首次回填；之后的增量轮不再提示。
+// binanceRetentionNote 提示首轮超出保留期的配置，以及停机后无法补回的历史。
 func (c *CryptoSyncer) binanceRetentionNote(ctx context.Context, perp config.CryptoPerp, logf func(string, ...any)) {
-	if perp.OIDays <= binanceStatsDays {
-		return
-	}
+	floor := c.now().AddDate(0, 0, -ds.BinanceStatsDays).UnixMilli()
 	for _, sym := range perp.Symbols {
 		lasts := []func() (int64, error){
 			func() (int64, error) { return c.store.LastOpenInterestT(ctx, "binance", sym, perp.OIPeriod) },
@@ -214,8 +196,16 @@ func (c *CryptoSyncer) binanceRetentionNote(ctx context.Context, perp config.Cry
 			},
 		}
 		for _, last := range lasts {
-			if t, err := last(); err == nil && t == 0 {
-				logf("ℹ 币安持仓量、多空比、主动买卖比、大户持仓多空比只提供最近 %d 天，设置的 %d 天已按 %d 天取", binanceStatsDays, perp.OIDays, binanceStatsDays)
+			t, err := last()
+			if err != nil {
+				continue
+			}
+			if t > 0 && t < floor {
+				logf("ℹ 币安 %s 的衍生品统计缺口超过 %d 天，超出保留期的历史无法补回，按配置恢复近期数据", sym, ds.BinanceStatsDays)
+				break
+			}
+			if t == 0 && perp.OIDays > ds.BinanceStatsDays {
+				logf("ℹ 币安持仓量、多空比、主动买卖比、大户持仓多空比只提供最近 %d 天，设置的 %d 天已按 %d 天取", ds.BinanceStatsDays, perp.OIDays, ds.BinanceStatsDays)
 				return
 			}
 		}

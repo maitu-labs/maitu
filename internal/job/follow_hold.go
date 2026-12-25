@@ -159,7 +159,12 @@ func (r *Runner) followGap(ctx context.Context, def StrategyDef, day string) (da
 			last = full
 		}
 		if last != "" && last < day { // 从没算过广度的库不判断
-			return dataGap{Text: "全市场日线没到齐", Long: longGap([]string{"全市场日线"}, []int{tradingDaysAfter(last, day)}), Bars: true}, nil
+			days, err := r.store.TradingCalendar(ctx, last, day)
+			if err != nil {
+				return dataGap{}, err
+			}
+			behind := HealthCalendar{days}.daysAfter(last, day)
+			return dataGap{Text: "全市场日线没到齐", Long: longGap([]string{"全市场日线"}, []int{behind}), Bars: true}, nil
 		}
 		return dataGap{}, nil
 	}
@@ -183,7 +188,7 @@ func (r *Runner) followGap(ctx context.Context, def StrategyDef, day string) (da
 
 // followClosed：day 的评估截止了没有（调度截止时间加上最后一次重试的时间）。
 func (r *Runner) followClosed(ctx context.Context, day string, now time.Time) bool {
-	_, deadline := scheduleWindow(ctx, r.store, defaultScheduleStart, defaultScheduleDeadline)
+	_, deadline := ScheduleWindow(ctx, r.store, DefaultScheduleStart, DefaultScheduleDeadline)
 	return !now.Before(atShanghai(day, deadline+followCloseGrace))
 }
 
@@ -313,7 +318,7 @@ func (r *Runner) followHoldInfo(ctx context.Context, b store.SimBinding, specVer
 	if err != nil || !ok || (h.Date != latestFinalTradingDay(ctx, r.store, now) && h.Date != latestFinalTradingDay(ctx, r.store, now.Add(-followHoldLinger))) {
 		return nil, err
 	}
-	_, deadline := scheduleWindow(ctx, r.store, defaultScheduleStart, defaultScheduleDeadline)
+	_, deadline := ScheduleWindow(ctx, r.store, DefaultScheduleStart, DefaultScheduleDeadline)
 	until := atShanghai(h.Date, deadline).Format("15:04")
 	what := "出提案"
 	if b.Mode == store.SimFollowTrack {
@@ -382,8 +387,8 @@ func (r *Runner) approveBlock(ctx context.Context, def StrategyDef, p store.SimP
 	return fmt.Sprintf("%s 的%s，到截止没补齐，那天没有重新评估，这份提案不能再核对；等%s收盘评估后的新提案", day[5:], gap.Text, next), nil
 }
 
-// scheduleWindow 读调度的开始与截止时间（距当日 0 点）；没设置或无效时用给的默认值。
-func scheduleWindow(ctx context.Context, st *store.Store, start, deadline time.Duration) (time.Duration, time.Duration) {
+// ScheduleWindow 读调度的开始与截止时间（距当日 0 点）；没设置或无效时用给的默认值。
+func ScheduleWindow(ctx context.Context, st *store.Store, start, deadline time.Duration) (time.Duration, time.Duration) {
 	if v, err := st.Setting(ctx, SettingScheduleStart); err == nil {
 		if d, ok := ParseHHMM(v); ok {
 			start = d

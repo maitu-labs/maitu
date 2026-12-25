@@ -19,7 +19,7 @@ const SchemaVersion = 1
 
 // schemaFingerprint 是建表语句（metaSchema、duckSchema、tickSchema、notifySchema）与迁移名单的指纹，只给 TestSchemaFingerprint 用：改了结构或迁移却没想过要不要加版本号时，
 // 测试会失败。它看不到迁移函数内部的改动，那部分仍要靠上面的规则自己判断。
-const schemaFingerprint = "b824842ab73cb03f"
+const schemaFingerprint = "2bebbc67ca8cada3"
 
 const (
 	schemaVersionKey = "schema_version"
@@ -91,7 +91,7 @@ func readSchemaState(ctx context.Context, db *sql.DB) (schemaState, error) {
 	return st, rows.Err()
 }
 
-// checkSchemaBeforeOpen 在打开、转换、迁移任何文件之前只读检查 mt.db 的结构版本。
+// checkSchemaBeforeOpen 只读检查 mt.db 的结构版本，需要升级时先备份。
 // 必须最先执行：分析库的格式转换会改名和重写文件，被拒绝的库要原样留给新版程序。
 func checkSchemaBeforeOpen(ctx context.Context, path string) (schemaState, error) {
 	var st schemaState
@@ -111,7 +111,16 @@ func checkSchemaBeforeOpen(ctx context.Context, path string) (schemaState, error
 	if st, err = readSchemaState(ctx, db); err != nil {
 		return st, fmt.Errorf("读取数据结构版本（%s）: %w", path, err)
 	}
-	return st, st.check(SchemaVersion)
+	if err := st.check(SchemaVersion); err != nil {
+		return st, err
+	}
+	// 已经留下升级标记时，库可能只迁移了一半，不能用它覆盖升级前的副本。
+	if st.version < SchemaVersion && st.upgradingTo == 0 {
+		if err := backupBeforeUpgrade(ctx, db, path, st.version); err != nil {
+			return st, fmt.Errorf("升级前备份个人数据失败，已停止升级：%w。请检查磁盘空间和目录权限；已另行备份时可临时设置 MT_SKIP_UPGRADE_BACKUP=1 跳过", err)
+		}
+	}
+	return st, nil
 }
 
 // beginSchemaUpgrade 在第一步迁移之前留下“正在升级”的标记；版本已是最新时什么都不写。
