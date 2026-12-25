@@ -60,3 +60,10 @@ test('v7：当天分数不完整时，策略跟踪那一行只写一句，解释
   assert.match(src, /b\.hold\?\.long && <span className="tag tag-bad"[^>]*title="[^"]*数据健康/, '连续多天取不到时单独醒目提示')
   assert.match(src, /pv\.gap && /, '立即试算写明那天的数据不完整')
 })
+
+test('规则更新时自动模拟保持拦截并说明原因', () => {
+  const pendingNote = '规则更新，正在重算'
+  assert.equal(bindingCheckTag({ checkStatus: 'updating' })?.text, pendingNote)
+  assert.equal(autoSimBlockReason(rule(), 'updating'), pendingNote)
+  assert.equal(autoSimBlockReason(rule({ pendingNote }), undefined), pendingNote)
+})

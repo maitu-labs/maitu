@@ -348,44 +348,85 @@ func (s *Server) writeStrategyLookupErr(w http.ResponseWriter, err error) {
 	writeInternal(w, http.StatusInternalServerError, err)
 }
 
+func (r *resolvedStrategy) autoBound() bool {
+	return slices.ContainsFunc(r.env.Bindings, func(b registry.Binding) bool { return b.Mode == store.SimFollowAuto })
+}
+
+// 自动模拟还要拿到体检结论。温度计无需体检，其他策略保留原有摘要缓存规则。
+func (r *resolvedStrategy) statFresh(date string) bool {
+	return r.env.Backtest != nil && r.env.Backtest.DataTo == date &&
+		(!r.autoBound() || r.env.Kind == registry.KindThermo || len(r.env.Check) > 0)
+}
+
+// 自动模拟在收盘时必须有有效体检，升级后不能依赖用户打开策略库才重算。
+func (s *Server) refreshAutoStrategyStats(ctx context.Context) {
+	bindings, err := s.store.AllSimBindings(ctx)
+	if err != nil {
+		log.Printf("读取自动跟踪绑定失败：%v", err)
+		return
+	}
+	if !slices.ContainsFunc(bindings, func(b store.SimBinding) bool { return b.Mode == store.SimFollowAuto }) {
+		return
+	}
+	date, err := s.store.StrategyDataDate(ctx)
+	if err != nil {
+		log.Printf("读取自动跟踪数据日期失败：%v", err)
+		return
+	}
+	var jobs []strategyStatJob
+	for _, b := range bindings {
+		if b.Mode != store.SimFollowAuto {
+			continue
+		}
+		def, err := job.ResolveStrategy(ctx, s.store, b.StrategyKey, s.now())
+		if err != nil {
+			log.Printf("自动跟踪策略 %s 重算排队失败：%v", b.StrategyKey, err)
+			continue
+		}
+		if def.Check == job.CheckUpdating || def.Check == job.CheckNone {
+			jobs = append(jobs, strategyStatJob{key: def.Key, specVersion: def.SpecVersion, dataDate: date, kind: def.Kind, auto: true})
+		}
+	}
+	s.enqueueStrategyStats(jobs)
+}
+
 // attachStrategyStats 把 strategy_stat 里当前版本、当前数据日期的摘要挂到信封上；没有或过期的放进后台队列，字段保持 null。
 func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy, enqueue bool) (string, error) {
 	dataDate, err := s.store.StrategyDataDate(ctx)
 	if err != nil {
 		return "", err
 	}
-	keys := make([]string, len(rs))
-	for i, r := range rs {
-		keys[i] = r.env.Key
+	versions := make(map[string]string, len(rs))
+	for _, r := range rs {
+		versions[r.env.Key] = r.env.SpecVersion
 	}
-	stats, err := s.store.StrategyStats(ctx, keys)
+	stats, err := s.store.CurrentStrategyStats(ctx, versions)
 	if err != nil {
 		return "", err
 	}
 	var jobs []strategyStatJob
 	for _, r := range rs {
-		fresh := false
-		for _, st := range stats[r.env.Key] {
+		st, ok := stats[r.env.Key]
+		if ok && !st.Outdated {
 			// v7-W5：同一版本、旧数据日期的摘要也先挂上（卡片写“数据截至 mm-dd · 正在更新”），不让卡片在重算期间空着；
 			// 回测摘要里的 dataTo 就是它的数据日期，页面据此区分。
-			if st.SpecVersion != r.env.SpecVersion {
-				continue
-			}
 			var bt registry.BacktestSummary
 			if string(st.Backtest) != "null" && json.Unmarshal(st.Backtest, &bt) == nil {
 				if bt.DataTo == "" {
 					bt.DataTo = st.DataTo
 				}
-				r.env.Backtest, fresh = &bt, st.DataTo == dataDate
+				r.env.Backtest = &bt
 				if spec := r.customSpec(); spec != nil && spec.Benchmark != "" {
-					// 旧版失败摘要没有基准字段。即使提前入库，跨过市场定稿时间也要更新。
+					// 旧版失败摘要没有基准字段。提前入库的行情也须等市场定稿才能用于回测。
 					if len(bt.IndexRows) == 0 {
-						r.env.Backtest, fresh = nil, false
+						r.env.Backtest = nil
 					}
 					computed, _ := time.Parse(time.RFC3339, bt.ComputedAt)
 					for code := range bt.IndexRows {
-						if job.StrategyFinalDate(code, computed) < job.StrategyFinalDate(code, s.now()) && (spec.To == "" || spec.To > job.StrategyFinalDate(code, computed)) {
-							fresh = false
+						prev := job.StrategyFinalDate(code, computed)
+						if (spec.To == "" || spec.To > prev) && prev < job.StrategyFinalDate(code, s.now()) {
+							r.env.Backtest = nil
+							break
 						}
 					}
 				}
@@ -393,18 +434,20 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 			if string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
 			}
-			break
 		}
-		if !fresh && enqueue {
+		if enqueue && !r.statFresh(dataDate) {
 			r.env.Pending = true
-			jobs = append(jobs, strategyStatJob{key: r.env.Key, specVersion: r.env.SpecVersion, dataDate: dataDate, kind: r.env.Kind})
+			if st.Outdated {
+				r.env.PendingNote = job.StrategyUpdatingText
+			}
+			jobs = append(jobs, strategyStatJob{auto: r.autoBound(), key: r.env.Key, specVersion: r.env.SpecVersion, dataDate: dataDate, kind: r.env.Kind})
 		}
 	}
 	s.enqueueStrategyStats(jobs)
 	if len(jobs) > 0 {
 		if note := s.strategyStatPendingNote(); note != "" {
 			for _, r := range rs {
-				if r.env.Pending {
+				if r.env.Pending && r.env.PendingNote == "" {
 					r.env.PendingNote = note
 				}
 			}
@@ -1093,15 +1136,24 @@ func (s *Server) activateStrategy(w http.ResponseWriter, r *http.Request) {
 // ---- 卡片摘要：后台排队计算（列表接口不同步跑回测） ----
 
 // strategyStatJob 是一条摘要任务；kind 只用来排序（多因子一条要几分钟，排在其余之后，v7-W5）。
-type strategyStatJob struct{ key, specVersion, dataDate, kind string }
+type strategyStatJob struct {
+	key, specVersion, dataDate, kind string
+	auto                             bool
+	retries                          int
+}
 
 // slow 报告这条任务是不是慢的那一类（多因子：每期要读全市场截面）。
 func (j strategyStatJob) slow() bool { return j.kind == registry.KindMultiFactor }
 
-// orderStrategyStatJobs 把快的排前面、同类保持原顺序：一条多因子要算几分钟，不能让后面十几条零点几秒的规则策略陪着等（v7-W5）。
+// 自动跟踪优先，同组内把快的排在多因子之前。
 func orderStrategyStatJobs(jobs []strategyStatJob) {
 	slices.SortStableFunc(jobs, func(a, b strategyStatJob) int {
 		switch {
+		case a.auto != b.auto:
+			if a.auto {
+				return -1
+			}
+			return 1
 		case a.slow() == b.slow():
 			return 0
 		case b.slow():
@@ -1157,7 +1209,7 @@ func (s *Server) enqueueStrategyStats(jobs []strategyStatJob) {
 }
 
 // runStrategyStats 是单个后台工作者：逐条算摘要并写入 strategy_stat。算不出来的也写一条 available=false 的摘要（带原因），
-// 同一数据日期内不再重试。
+// 自动跟踪缺少有效体检时另行安排重试，等待期间不占用队列工作者。
 func (s *Server) runStrategyStats(ctx context.Context) {
 	q := s.strategyStatQueue()
 	for {
@@ -1179,12 +1231,53 @@ func (s *Server) runStrategyStats(ctx context.Context) {
 			q.mu.Unlock()
 			return
 		}
-		s.computeStrategyStat(job.BackgroundCompute(ctx), j)
+		retry := s.computeStrategyStat(job.BackgroundCompute(ctx), j)
+		waiting := retry && j.auto && s.goBackground(func(ctx context.Context) { s.retryAutoStat(ctx, j) })
 		q.mu.Lock()
-		delete(q.queued, j.id())
+		if !waiting {
+			delete(q.queued, j.id())
+		}
 		q.current = ""
 		q.mu.Unlock()
 	}
+}
+
+// 首次失败后短暂退避两次，仍失败则等到交易日 14:30 补试，给收盘前留出计算时间。
+func (s *Server) autoStatRetryDelay(ctx context.Context, now time.Time, retries int) time.Duration {
+	switch retries {
+	case 0:
+		return 2 * time.Second
+	case 1:
+		return 30 * time.Second
+	}
+	local := now.In(ds.Shanghai)
+	next := time.Date(local.Year(), local.Month(), local.Day(), 14, 30, 0, 0, ds.Shanghai)
+	for !next.After(local) || !s.tradingDayAt(ctx, next) {
+		if ctx.Err() != nil {
+			return 0
+		}
+		next = next.AddDate(0, 0, 1)
+	}
+	return next.Sub(local)
+}
+
+func (s *Server) retryAutoStat(ctx context.Context, j strategyStatJob) {
+	// 退避期间保留 queued 标记，页面轮询不会触发另一轮重试。
+	timer := time.NewTimer(s.autoStatRetryDelay(ctx, s.now(), j.retries))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	q := s.strategyStatQueue()
+	q.mu.Lock()
+	delete(q.queued, j.id())
+	q.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
+	j.retries++
+	s.enqueueStrategyStats([]strategyStatJob{j})
 }
 
 // strategyStatIdlePoll 是同步 / 打分任务进行中时，后台摘要队列再看一次的间隔。
@@ -1208,17 +1301,21 @@ func (s *Server) waitForIdleJobs(ctx context.Context) bool {
 	}
 }
 
-func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
+// computeStrategyStat 返回是否需要补算体检，由后台队列安排自动跟踪的重试。
+func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) bool {
 	it, _, _, err := s.findStrategy(ctx, j.key)
 	if err != nil || it.env.SpecVersion != j.specVersion {
-		return // 已删除或已改过：下一次列表会按新版本排队
+		return false // 已删除或已改过：下一次列表会按新版本排队
+	}
+	if j.retries > 0 && (!it.autoBound() || len(s.previousStrategyCheck(ctx, j.key, j.specVersion)) > 0) {
+		return false // 等待期间已解绑或手工补齐体检。
 	}
 	// v6-W4a：排队期间数据日期已经变了的旧任务不再按旧日期写入，免得把新日期的摘要和体检覆盖回旧日期。
 	// v7-W5：改成按新日期重新排队，不再悄悄丢掉（原来要等下一次打开策略库才会补算，页面停止轮询后就一直空着）。
 	if cur, err := s.store.StrategyDataDate(ctx); err == nil && cur != j.dataDate {
 		j.dataDate = cur
 		s.enqueueStrategyStats([]strategyStatJob{j})
-		return
+		return false
 	}
 	// 在回测前记录本地覆盖。计算中途补齐时，本轮结果在下次读取即失效。
 	var indexRows map[string]int
@@ -1234,7 +1331,7 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 		for code := range indexRows {
 			n, err := s.store.IndexRowCount(ctx, code)
 			if err != nil {
-				return
+				return true
 			}
 			indexRows[code] = n
 		}
@@ -1248,11 +1345,11 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 		summary, err = s.strategyBacktestSummary(ctx, it)
 	}
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	if errors.Is(err, job.ErrComputeBusy) {
 		log.Printf("web: strategy stat %s: %v", j.key, err)
-		return // 没轮到不是算不出来：不写结果，下次打开策略库重新排
+		return true // 未轮到，不写入失败摘要。
 	}
 	if err != nil {
 		summary = registry.BacktestSummary{Available: false, Reason: "回测没有算出结果：" + err.Error()}
@@ -1266,7 +1363,7 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 		check = s.strategyStatCheck(ctx, it, j.dataDate)
 	}
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	// v7-W5b：这次体检没算出来（回测超时、引擎出错）时保留同一版本上一次的体检结论，不用空值覆盖：
 	// 自动模拟按体检结论拦，多因子又没有“重新体检”按钮，一次偶发超时不该把通过的结论抹成“未体检”。
@@ -1276,7 +1373,9 @@ func (s *Server) computeStrategyStat(ctx context.Context, j strategyStatJob) {
 	}
 	if err := s.store.SaveStrategyStat(ctx, j.key, j.specVersion, j.dataDate, b, check, s.now()); err != nil && ctx.Err() == nil {
 		log.Printf("web: strategy stat %s: %v", j.key, err)
+		return true
 	}
+	return len(check) == 0
 }
 
 // previousStrategyCheck 读同一版本上一次落库的体检结果；没有时返回 nil。
@@ -1310,7 +1409,7 @@ func (s *Server) strategyStatFresh(ctx context.Context, key, dataDate string) bo
 	if _, err := s.attachStrategyStats(ctx, []*resolvedStrategy{it}, false); err != nil {
 		return false
 	}
-	return it.env.Backtest != nil && it.env.Backtest.DataTo == dataDate
+	return it.statFresh(dataDate)
 }
 
 // strategyStatNowSlot 限制“立即计算”同时只跑一条（全进程共享），连点或多个标签页不会把回测叠起来。
@@ -1343,7 +1442,7 @@ func (s *Server) computeStrategyStatNow(w http.ResponseWriter, r *http.Request) 
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	if it.env.Backtest == nil || it.env.Backtest.DataTo != dataDate {
+	if !it.statFresh(dataDate) {
 		j := strategyStatJob{key: key, specVersion: it.env.SpecVersion, dataDate: dataDate, kind: it.env.Kind}
 		// 后台队列正在算同一条（多因子一条要几分钟）：不再另开一份，回 202 让页面照常轮询（Fable 评审 #148 建议）。
 		if s.strategyStatComputing(j.id()) {

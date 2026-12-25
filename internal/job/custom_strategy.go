@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
 	"time"
 
@@ -18,10 +17,6 @@ import (
 	"market-thermometer/internal/portfolio"
 	"market-thermometer/internal/store"
 )
-
-var strategyCode = regexp.MustCompile(`^[0-9]{6}$`)
-
-func validSixDigitCode(code string) bool { return strategyCode.MatchString(code) }
 
 func (r *Runner) RunCustomBacktest(ctx context.Context, spec backtest.CustomSpec, refresh bool) (backtest.CustomResult, error) {
 	if err := backtest.ValidateCustomSpec(&spec); err != nil {
@@ -174,11 +169,7 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 			})
 		}
 	} else if kind == store.SecStock || kind == store.SecFund {
-		code := strings.TrimSpace(spec.Target.Code)
-		if !validSixDigitCode(code) {
-			return nil, spec, fmt.Errorf("请输入 6 位股票或场内基金代码")
-		}
-		spec.Target.Code = code
+		code := spec.Target.Code
 		bars, err := r.store.StockBars(ctx, code, "")
 		if err != nil {
 			return nil, spec, err
