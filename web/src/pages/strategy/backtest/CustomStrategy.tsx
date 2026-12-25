@@ -299,7 +299,7 @@ export default function CustomStrategy({ edit, initialTarget, customId }: { edit
           data: result.close,
           showSymbol: false,
           lineStyle: { width: 1.5, color: inkMain, opacity: 0.85 },
-          markPoint: marks.length ? { data: marks, tooltip: { formatter: markPointNameTooltip } } : undefined,
+          markPoint: marks.length ? { data: marks, tooltip: { trigger: 'item', formatter: markPointNameTooltip } } : undefined,
         },
         {
           name: '分批持仓仓位%',

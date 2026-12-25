@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import { api, type SimBindingInfo, type SimBindingMode, type SimBindingPreview, type SimBindingsResp, type SimProposalV6, type SimView } from '../../api'
-import { STRATEGY_UPDATING } from '../strategy/library/libraryModel'
+import { STRATEGY_UPDATING } from '../../strategyStatus'
 import { money, pct, signedPct } from '../../fmt'
 import { useConfirm, useToast } from '../../ui/Feedback'
 import { AIScreenButton } from '../../ui/AIWorkflowButtons'

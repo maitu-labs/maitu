@@ -2,6 +2,7 @@
 // 数字全部来自 GET /api/strategies，这里只排版：不相减、不估算、不打“推荐”一类的标签。
 // 本文件能被 node --test 直接导入（只用可擦除的类型语法）。
 import type { StrategyBacktestSummary, StrategyCheckSummary, StrategyItem, StrategyLiveSummary, StrategyPendingInfo } from '../../../api/types'
+import { STRATEGY_UPDATING } from '../../../strategyStatus.ts'
 
 /** 附录 C：默认只摊开这 4 条核心内置；其余模板类内置（6 条条件择时 + 3 条轮动）折叠成一行。 */
 export const CORE_BUILTIN_KEYS: readonly string[] = ['builtin:thermo-valuation', 'builtin:thermo-layered', 'builtin:thermo-signal', 'builtin:ma200']
@@ -95,8 +96,6 @@ export function backtestSpan(bt: Pick<StrategyBacktestSummary, 'from' | 'to'> | 
   if (!y1 || !y2) return '回测'
   return y1 === y2 ? `回测 ${y1}` : `回测 ${y1}–${y2}`
 }
-
-export const STRATEGY_UPDATING = '规则更新，正在重算'
 
 /** 回测摘要不可用时那一行写什么（方案 6.1：null 时“尚未回测 · 打开后自动计算”）。可用时返回 null。 */
 export function backtestEmptyText(item: Pick<StrategyItem, 'backtest' | 'pending'> & StrategyPendingInfo): string | null {

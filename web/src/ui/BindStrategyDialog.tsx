@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import { api, type SimAccount, type SimBindableStrategy, type SimBindingInfo, type SimBindingMode, type SimBindingPreview, type SimBindingsResp, type SimCheckStatus } from '../api'
-import { STRATEGY_UPDATING } from '../pages/strategy/library/libraryModel'
+import { STRATEGY_UPDATING } from '../strategyStatus'
 import { money } from '../fmt'
 import { Modal } from './Modal'
 import { RebalancePreview } from './RebalancePreview'
