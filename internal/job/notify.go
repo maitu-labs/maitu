@@ -341,24 +341,33 @@ type keyed struct {
 
 // SetSignals 打开或关闭信号推送；打开时把水位线设为当前最新交易日，更早的事件永不推送。
 func (p *Pusher) SetSignals(ctx context.Context, on bool) error {
-	if !on {
-		return p.store.SetSetting(ctx, SettingSignals, "")
+	return p.SaveNotifySettings(ctx, &on, map[string]string{})
+}
+
+// SaveNotifySettings 将推送开关与水位线、调度窗口放进同一事务。重复开启不移动水位线。
+func (p *Pusher) SaveNotifySettings(ctx context.Context, signals *bool, values map[string]string) error {
+	if signals != nil {
+		values[SettingSignals] = ""
+		if *signals {
+			values[SettingSignals] = "on"
+			already, err := p.on(ctx, SettingSignals)
+			if err != nil {
+				return err
+			}
+			if !already {
+				params, err := p.store.ActiveParams(ctx, p.now())
+				if err != nil {
+					return err
+				}
+				last, _, err := p.store.LatestPhase(ctx, p.mkt.ID, params.Version())
+				if err != nil {
+					return err
+				}
+				values[SettingSignalsSince] = last
+			}
+		}
 	}
-	if already, err := p.on(ctx, SettingSignals); err != nil || already {
-		return err // 已开启：不移动水位线，否则会漏推
-	}
-	params, err := p.store.ActiveParams(ctx, p.now())
-	if err != nil {
-		return err
-	}
-	last, _, err := p.store.LatestPhase(ctx, p.mkt.ID, params.Version())
-	if err != nil {
-		return err
-	}
-	if err := p.store.SetSetting(ctx, SettingSignalsSince, last); err != nil {
-		return err
-	}
-	return p.store.SetSetting(ctx, SettingSignals, "on")
+	return p.store.SetSettings(ctx, values)
 }
 
 func (p *Pusher) on(ctx context.Context, key string) (bool, error) {
