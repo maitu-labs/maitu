@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type USDaily, type USIntraday, type USQuote } from '../../api'
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll'
+import { canReplaceDaily, rollDay, type SeenDay } from '../../kline/dailyReload'
 import LwcKline from '../../kline/LwcKline'
 import type { KlineData } from '../../kline/kline'
 import { withTechnicalIndicators, type useTechnicalSettings } from '../../kline/TechnicalControls'
@@ -64,6 +65,17 @@ function USDailyChart({ code, quote, technical, palette }: ChartProps) {
     api.usDaily(code).then((r) => { if (alive) setRes(r) }, (e: Error) => { if (alive) setError(e.message) })
     return () => { alive = false }
   }, [code])
+  // 报价换到新的一天：重取日线，页面开着过夜时才不会缺中间那根。第一次拿到报价日期不算。
+  const quoteDay = quote?.date ?? ''
+  const seenDay = useRef<SeenDay>({ key: '', day: '' })
+  useEffect(() => {
+    const { seen, rolled } = rollDay(seenDay.current, code, quoteDay)
+    seenDay.current = seen
+    if (!rolled) return
+    let alive = true
+    api.usDaily(code).then((r) => { if (alive) setRes((cur) => (cur?.code === code && !canReplaceDaily(cur, r, cur.dates[0] ?? '') ? cur : r)) }, () => {})
+    return () => { alive = false }
+  }, [code, quoteDay])
   const rows = useMemo(() => (res && res.code === code ? mergeQuoteIntoDaily(res, quote) : null), [res, code, quote])
   const data = useMemo<KlineData | null>(() => {
     if (!rows || !rows.dates.length) return null

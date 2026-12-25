@@ -10,6 +10,7 @@ import {
 import { cssVar } from '../EChart'
 import { useTheme } from '../theme'
 import { marketPalette } from '../marketPalette'
+import { keepVisibleRange } from './dailyReload'
 import { initialVisibleFrom, klineUpdateMode, rafThrottle, tradeFocusBounds, type KlineData, type KlineProps, type KlineShape, type Num } from './kline'
 import { ChartAttribution } from '../charts/ChartAttribution'
 import { priceOverlays } from './priceOverlays'
@@ -400,24 +401,11 @@ export default function LwcKline({ data, height, seriesKey, onReachLeft, loading
           ? { from: Math.max(0, focus.first - 14), to: Math.min(n + 5, focus.last + 14) }
           : { from: initialVisibleFrom(n, data.initialBars), to: n + 5 })
         initializedRangeRef.current = true
-      } else if (prevRange && prevFirstKey && newFirstKey !== prevFirstKey) {
-        // 左侧追加更早历史：平移逻辑视口保持画面不动
-        const shiftedIdx = idxMap.get(prevFirstKey)
-        const shift = shiftedIdx !== undefined ? shiftedIdx : Math.max(0, n - prevLen)
-        if (shift > 0) {
-          chart.timeScale().setVisibleLogicalRange({ from: prevRange.from + shift, to: prevRange.to + shift })
-        }
-      } else if (prevRange && n > prevLen && prevFirstKey === newFirstKey) {
-        // 右侧追加实时新 K 线：若用户正停留在最右侧则自动跟随，若在回看历史则保持不动
-        const added = n - prevLen
-        const atRightEdge = prevRange.to >= prevLen - 2
-        if (atRightEdge) {
-          chart.timeScale().setVisibleLogicalRange({ from: prevRange.from + added, to: prevRange.to + added })
-        } else {
-          chart.timeScale().setVisibleLogicalRange(prevRange)
-        }
       } else if (prevRange) {
-        chart.timeScale().setVisibleLogicalRange(prevRange)
+        // 左侧追加更早历史、右侧追加新 K 线、中间补上前一天：画面都不跳（keepVisibleRange）
+        chart.timeScale().setVisibleLogicalRange(keepVisibleRange(prevRange, {
+          sameFirst: !prevFirstKey || newFirstKey === prevFirstKey, oldFirstAt: prevFirstKey ? idxMap.get(prevFirstKey) : undefined, prevLen, len: n,
+        }))
       }
 
       prevFirstKeyRef.current = newFirstKey
