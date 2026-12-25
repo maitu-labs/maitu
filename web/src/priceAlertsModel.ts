@@ -1,5 +1,6 @@
 // 告警铃铛的状态合并纯逻辑（无 DOM / 网络依赖），行为测试见 priceAlertsModel.test.mjs。
-import type { AlertWatchStatus, PriceAlertLog } from './api'
+import type { AlertWatchStatus, CompositeAlert, PriceAlertLog } from './api'
+import type { ConfirmOptions } from './ui/Feedback'
 
 /**
  * 初次加载的监控状态快照：已经收到过 SSE 暂停/恢复事件的主题以事件为准（快照可能比事件旧），
@@ -20,4 +21,20 @@ export function mergeWatchSnapshot(snapshot: Record<string, AlertWatchStatus>, c
  */
 export function missedAlertLogs(items: PriceAlertLog[], baseline: number, lastSeenId: number): PriceAlertLog[] {
   return items.filter((item) => item.id > baseline && item.id > lastSeenId).sort((a, b) => a.id - b.id)
+}
+
+export async function deleteCompositeRule(
+  rule: Pick<CompositeAlert, 'id' | 'name'>,
+  confirm: (options: ConfirmOptions) => Promise<boolean>,
+  remove: (id: number) => Promise<unknown>,
+) {
+  const ok = await confirm({
+    title: '删除复合告警',
+    message: `确认删除「${rule.name}」及其全部条件？删除后不可恢复。`,
+    confirmText: '删除告警',
+    danger: true,
+  })
+  if (!ok) return false
+  await remove(rule.id)
+  return true
 }

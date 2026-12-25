@@ -1,11 +1,6 @@
 name: Image (DuckDB)
 
-# 开发用的 DuckDB 版（CGO_ENABLED=1）多架构镜像，构建和冒烟的步骤在 duckdb-image.yml（发版也用它）：
-#       push main          → :main、:sha-<7 位>，并上传 deploy-image artifact（manifest digest），供 deploy.yml 部署；
-#       workflow_dispatch  → :sha-<7 位>（在 main 上运行时再加 :main）；
-#       同仓库 PR          → :pr-<编号>；PR 带 preview 标签时 preview job 把这次的 digest 部署成预览实例 mt-pr-<编号>
-#                            （打标签 / 去标签 / 关闭 PR 由 preview.yml 处理）；fork PR 只构建和冒烟，不推送、不预览。
-# nightly 和正式版的镜像（含正式的 DuckDB 版 :vX.Y.Z-duckdb、:latest-duckdb）由 build-release.yml 负责。
+# PR 和非 main 手动构建只跑双架构冒烟，不推送镜像。
 on:
   push:
     branches: [main]
@@ -14,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -23,26 +17,37 @@ concurrency:
 jobs:
   image:
     name: DuckDB image
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') ||
+      github.event_name == 'pull_request'
     uses: ./.github/workflows/duckdb-image.yml
     with:
-      # fork PR 和 dependabot 拿不到可写 token，只构建和冒烟。
-      push: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' }}
+      push: false
+
+  publish:
+    name: Publish DuckDB
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/duckdb-image.yml
+    with:
+      push: true
 
   digest:
     name: Save digest for deploy
-    needs: image
-    if: needs.image.outputs.digest != ''
+    needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Write digest
         env:
-          DIGEST: ${{ needs.image.outputs.digest }}
-        run: printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest"
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest"
 
-      # deploy.yml 在 workflow_run 中下载这个 artifact，按 digest 部署，不按标签解析；
-      # preview.yml 在 PR 打标签时也来取，那时可能已过去很多天，所以留 30 天。只有约 200 字节，不占空间。
       - name: Upload deploy-image artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -50,63 +55,3 @@ jobs:
           path: ${{ runner.temp }}/digest
           if-no-files-found: error
           retention-days: 30
-
-  # PR 预览：同仓库 PR 的新镜像发布后，若 PR 此刻（实时查询，不用触发时的快照）仍开着、带 preview 标签、
-  # 且头提交没变，就把这次的 manifest digest 部署成 mt-pr-<编号>。与 preview.yml 共用并发组，按顺序执行。
-  preview:
-    name: Update PR preview
-    needs: image
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      issues: read
-      pull-requests: read
-    concurrency:
-      group: preview-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
-    steps:
-      - name: Check preview label
-        id: gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
-          state="$(jq -r .state <<<"$pr")"
-          head="$(jq -r .head.sha <<<"$pr")"
-          labeled="$(jq -r '[.labels[].name] | index("preview") != null' <<<"$pr")"
-          if [[ "$state" == open && "$labeled" == true && "$head" == "$HEAD_SHA" ]]; then
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "跳过预览：state=$state preview 标签=$labeled 头提交一致=$([[ "$head" == "$HEAD_SHA" ]] && echo 是 || echo 否)"
-            echo "deploy=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Checkout repository
-        if: steps.gate.outputs.deploy == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: .github/scripts
-          persist-credentials: false
-
-      - name: Deploy preview over SSH
-        if: steps.gate.outputs.deploy == 'true'
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          DIGEST: ${{ needs.image.outputs.digest }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::非法 digest: $DIGEST"; exit 1; }
-          ref="ghcr.io/${GITHUB_REPOSITORY,,}@$DIGEST"
-          bash .github/scripts/deploy-ssh.sh preview-up "$PR_NUMBER" "$ref"
-          echo "### PR 预览已更新：mt-pr-$PR_NUMBER" >> "$GITHUB_STEP_SUMMARY"
-          echo "\`$ref\`" >> "$GITHUB_STEP_SUMMARY"

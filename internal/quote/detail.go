@@ -66,6 +66,33 @@ func (e *Engine) detailTime(now time.Time, q Quote) time.Time {
 	return latest
 }
 
+// 先按交易日历确定分时归属日。历史交易日可取全天，当天只取撮合后已到的交易分钟。
+func (e *Engine) minuteWindow(now time.Time, q Quote) (time.Time, int) {
+	at := e.detailTime(now, q)
+	if tradingDate(at) < tradingDate(now) {
+		return at, sessionMinutes
+	}
+	if beforeAuctionMatch(now) {
+		return at, 0
+	}
+	return at, MinuteIndex(now) + 1
+}
+
+// 分时在请求期间可能多出新的一分钟。以收到时刻复核上限，换日的响应留给下一次请求重取。
+func (e *Engine) readMinutes(ctx context.Context, k Key, started, day time.Time) ([]RawMinute, error) {
+	raw, err := e.detail.Minute(ctx, k)
+	if err != nil {
+		return nil, err
+	}
+	received := e.now()
+	q, _ := e.Latest(k)
+	at, limit := e.minuteWindow(received, q)
+	if tradingDate(received) != tradingDate(started) || tradingDate(at) != tradingDate(day) || len(raw) > limit {
+		return nil, nil
+	}
+	return raw, nil
+}
+
 // detailOne 处理一只焦点证券，返回距它下一项到期的时间。
 func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 	now := e.now()
@@ -74,7 +101,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 	if !trading && !ok {
 		return 500 * time.Millisecond
 	}
-	calibAt := e.detailTime(now, q)
+	calibAt, limit := e.minuteWindow(now, q)
 	e.mu.Lock()
 	s := e.series[k]
 	if s == nil {
@@ -89,7 +116,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 		s = newSeries(k, date)
 		e.series[k] = s
 	}
-	needCalib := !s.calibrated || (trading && now.Sub(s.calibAt) >= e.cfg.CalibrateEvery)
+	needCalib := limit > 0 && (!s.calibrated || (trading && now.Sub(s.calibAt) >= e.cfg.CalibrateEvery))
 	ticksSupported := k.Kind != KindIndex
 	needTicks := ticksSupported && (s.tickAt.IsZero() || (trading && now.Sub(s.tickAt) >= e.cfg.TickEvery))
 	firstTicks := len(s.ticks) == 0 && s.tickAt.IsZero()
@@ -105,7 +132,7 @@ func (e *Engine) detailOne(ctx context.Context, k Key) time.Duration {
 
 	var failed bool
 	if needCalib {
-		raw, err := e.detail.Minute(ctx, k)
+		raw, err := e.readMinutes(ctx, k, now, calibAt)
 		if err != nil || len(raw) == 0 {
 			failed = err != nil
 		} else {
@@ -277,19 +304,21 @@ func (e *Engine) MinuteOnce(ctx context.Context, k Key) (MinuteEvent, error) {
 	if e.detail == nil {
 		return MinuteEvent{}, errors.New("分时数据源未启用")
 	}
-	raw, err := e.detail.Minute(ctx, k)
-	if err != nil {
-		return MinuteEvent{}, err
-	}
 	now := e.now()
 	q, _ := e.Latest(k)
-	at := e.detailTime(now, q)
+	at, limit := e.minuteWindow(now, q)
 	s := newSeries(k, tradingDate(at))
 	s.generation = "" // 独立快照无焦点流序号
 	if q.Date == s.date {
 		s.preClose = q.PreClose
 	}
-	s.calibrate(raw, at)
+	if limit > 0 {
+		raw, err := e.readMinutes(ctx, k, now, at)
+		if err != nil {
+			return MinuteEvent{}, err
+		}
+		s.calibrate(raw, at)
+	}
 	return s.minuteEvent(true, nil), nil
 }
 
