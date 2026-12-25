@@ -30,7 +30,7 @@ Do not expose the port to the internet before you have set a password.
 
 Single-file builds for Linux (`linux_amd64`, or `linux_arm64` for ARM machines), Windows and macOS (Apple silicon) are on the [Releases](https://github.com/maitu-labs/maitu/releases) page. Each archive contains the program `mt`, `LICENSE` and `THIRD_PARTY_NOTICES`. If port 8080 is in use, the program exits at once and says so (in Chinese); run `./mt serve -listen 127.0.0.1:8090` instead.
 
-If you installed with [Docker Compose](docker-compose.yml), the container is not called `maitu`. Use `docker compose stop`, `docker compose start` and `docker compose logs --tail 20 mt` instead of the commands on this page.
+For [Docker Compose](docker-compose.yml), use `docker compose stop`, `docker compose start` and `docker compose logs --tail 20 mt` for routine operations. Follow [section 3 of the deployment guide](docs/deploy.md#3-数据备份) for backups and restores. Skip the single-container upgrade and restore commands below.
 
 ## Back up, upgrade and restore
 
@@ -69,7 +69,9 @@ Keep the printed backup path private. Discard incomplete backups. If copying fai
   set -eu
   backup=./maitu-backup.XXXXXXXX
   original=maitu-before
-  test "$(docker inspect -f '{{.Image}}' "$original")" = "$(cat "$backup/image")"
+  saved=$(cat "$backup/image")
+  actual=$(docker inspect -f '{{.Image}}' "$original")
+  [[ "$saved" =~ ^sha256:[0-9a-f]{64}$ && "$saved" == "$actual" ]] || exit 1
   stage=$(mktemp -d ./restore.XXXXXXXX)
   sudo cp -a "$backup/data" "$stage/data"
   for f in mt.db market.duckdb tick.duckdb; do sudo test -s "$stage/data/$f"; done
@@ -80,11 +82,14 @@ Keep the printed backup path private. Discard incomplete backups. If copying fai
   fi
   sudo mv -T data "$stage/previous"
   sudo mv -T "$stage/data" data || { sudo mv -T "$stage/previous" data; exit 1; }
-  docker start maitu
+  if ! docker start maitu; then
+    docker stop maitu
+    sudo mv -T data "$stage/failed"
+    sudo mv -T "$stage/previous" data
+    exit 1
+  fi
 )
 ```
-
-**Compose.** Save the image ID and Compose configuration with a cold backup. For a downgrade, select the original image before running `docker compose up -d`. See [deployment](docs/deploy.md#3-数据备份).
 
 ## Forgot your password?
 

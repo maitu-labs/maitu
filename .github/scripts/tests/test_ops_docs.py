@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -41,6 +42,52 @@ class OpsDocs(unittest.TestCase):
         self.commands(DEPLOY, "sha256sum -c", "cp -a", "sha256sum -c", "quick_check", "chown",
                       "docker compose stop", "mv -T data", "docker compose up")
 
+    def test_compose_restore_only_from_complete_backup(self):
+        self.assertNotIn("duckdb-old", DEPLOY)
+        self.assertIn("转换前的整套冷备", DEPLOY)
+        self.assertRegex(read("README.md"), r"(?m)^\| 恢复备份 \| .*docs/deploy.md#3-数据备份")
+        self.assertIn("docs/deploy.md#3-数据备份", read("README.en.md").split("## Back up")[0])
+
+    def test_compose_preserves_stopped_state_and_recovers_from_failed_start(self):
+        backup = self.commands(DEPLOY, "sqlite3 -readonly")
+        restore = self.commands(DEPLOY, "sha256sum -c")
+        # 运行原文，用假 Docker 记录命令；只在临时目录里移动夹具，不提权。
+        fake = r"""
+        sudo() { if [[ "$1" != chown ]]; then "$@"; fi; }
+        docker() {
+          echo "$*" >> calls
+          case "$*" in
+            "compose ps -a -q mt") echo container ;;
+            "inspect -f {{.State.Status}} container") echo "$state" ;;
+            "inspect -f {{.Image}} container") printf 'sha256:%064d\n' 1 ;;
+            "compose config"*) echo services ;;
+            "compose up "*) return 1 ;;
+            "compose stop mt"|"compose start mt"|"image tag "*) ;;
+            *) return 2 ;;
+          esac
+        }
+        """
+        for state in ("exited", "running"):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+                data = Path(tmp) / "data"
+                data.mkdir()
+                for name in ("mt.db", "market.duckdb", "tick.duckdb"):
+                    (data / name).write_text("before")
+                def run(script):
+                    return subprocess.run(["bash", "-c", fake + f"state={state}\n" + script],
+                                          cwd=tmp, capture_output=True, text=True)
+                result = run(backup)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = (Path(tmp) / "calls").read_text().splitlines()
+                self.assertEqual(calls.count("compose start mt"), int(state == "running"))
+                self.assertEqual(calls.count("compose stop mt"), int(state == "running"))
+                batch = next(Path(tmp).glob("backup/cold-*"))
+                (data / "mt.db").write_text("current")
+                result = run(restore.replace("cold-XXXXXXXX", batch.name))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("compose up ", (Path(tmp) / "calls").read_text())
+                self.assertEqual((data / "mt.db").read_text(), "current")
+
     def test_proxy_install(self):
         self.assertLess(DEPLOY.index(".Gateway"), DEPLOY.index("### 2.1"))
         self.assertIn("MT_TRUSTED_PROXIES:", DEPLOY)
@@ -51,7 +98,9 @@ class OpsDocs(unittest.TestCase):
     def test_config_import(self):
         self.assertIn("不要单独导入", DEPLOY.split("## 5.")[1].split("## 6.")[0])
         self.assertIn("`-db` → `-c` 文件的 `db_path` → `MT_DB`", CONFIG)
-        self.assertIn("config import -db", CONFIG)
+        self.commands(CONFIG, "config import -db", "set -e", 'test -s "$db"', 'config show -db "$db"',
+                      'config import -db "$db"')
+        self.assertIn("同版本、同引擎", CONFIG)
 
     def test_news_and_ai(self):
         self.assertIn("MT_AI_CITE_VOID_RATIO", CONFIG)

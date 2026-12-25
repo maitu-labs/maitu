@@ -139,12 +139,17 @@ Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可�
   chmod 700 backup
   batch=$(mktemp -d backup/.partial.XXXXXXXX)
   ready=backup/"$mode-${batch##*.}"
-  cid=$(docker compose ps -q mt)
+  cid=$(docker compose ps -a -q mt)
+  [[ -n "$cid" && "$cid" != *$'\n'* ]] || exit 1
+  state=$(docker inspect -f '{{.State.Status}}' "$cid")
+  [[ "$state" == running || "$state" == exited ]] || exit 1
   docker inspect -f '{{.Image}}' "$cid" > "$batch/image"
   docker compose config > "$batch/compose.yaml"
   if [[ "$mode" == cold ]]; then
-    docker compose stop mt
-    trap 'docker compose start mt' EXIT
+    if [[ "$state" == running ]]; then
+      docker compose stop mt
+      trap 'docker compose start mt' EXIT
+    fi
     sudo cp -a data "$batch/data"
   else
     mkdir "$batch/data"
@@ -164,7 +169,7 @@ Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可�
 )
 ```
 
-只用成功后打印的目录，`.partial.*` 不可恢复。冷备结束会重新启动原服务，若重启失败请检查日志。请保存旧镜像，别清理掉备份中 `image` 指向的本地镜像。配置文件中可能有凭据，保护好整个备份目录。
+只用成功后打印的目录，`.partial.*` 不可恢复。冷备只会重启原本在运行的服务。为导入配置而提前停机时，备份后仍保持停机。请保存旧镜像，别清理掉备份中 `image` 指向的本地镜像。配置文件中可能有凭据，保护好整个备份目录。
 
 **恢复**。把 `batch` 改为实际目录名。先确认备份可信且完整，核对 `compose.yaml` 中的挂载、端口和环境变量。示例从当前 Compose 配置启动，用临时覆盖文件明确指定备份对应的本地镜像。跨版本退回也按这个顺序，恢复后要把常用 Compose 文件的 `image` 固定为旧版本，避免下次又升级。恢复时禁止并发管理容器。若原配置还有自定义覆盖文件，请在 `COMPOSE_FILE` 中保留它们，把镜像覆盖文件放在最后。
 
@@ -192,17 +197,21 @@ Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可�
   done
   sudo chown -R 65532:65532 "$stage/data"
   docker compose stop mt
-  sudo mv -T data "$stage/previous" || { docker compose start mt; exit 1; }
-  sudo mv -T "$stage/data" data || {
+  sudo mv -T data "$stage/previous"
+  if ! sudo mv -T "$stage/data" data; then
     sudo mv -T "$stage/previous" data
-    docker compose start mt
     exit 1
-  }
-  docker compose up -d mt
+  fi
+  if ! docker compose up -d --wait mt; then
+    docker compose stop mt
+    sudo mv -T data "$stage/failed"
+    sudo mv -T "$stage/previous" data
+    exit 1
+  fi
 )
 ```
 
-校验清单覆盖备份中的插件文件。正式切换前请按安装记录核对插件目录，缺少插件、发现不明文件或校验失败就停止。切换后先检查日志和登录，再清理 `restore.*/previous`。启动失败时保留现场，用原镜像和 `previous` 恢复。
+校验清单覆盖备份中的插件文件。正式切换前请按安装记录核对插件目录，缺少插件、发现不明文件或校验失败就停止。切换后先检查日志和登录，再清理 `restore.*/previous`。启动失败会停掉新容器、把失败副本留在 `restore.*/failed`，并放回原数据。若停机或移动目录失败，立即停止操作，先确认容器已停，再核对 `data` 和 `restore.*/previous`。排除故障并选对原数据对应的镜像后再启动。
 
 - 每天 05:30（北京时间）备份：这时美股已收盘，A 股没开盘，也避开了 17:30 起的每日同步。保留 14 天，异地保存前用 `zstd -T0` 压缩。
 - **备份文件含敏感数据**：`mt.db` 中有 AI 密钥、推送渠道的 Webhook 与 Secret、登录口令哈希。异地备份必须先加密（例如 `age` 或 `rclone crypt`）。
@@ -210,14 +219,7 @@ Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可�
 - 升级前先备份一次：启动时会自动升级数据结构，之后旧版本可能拒绝打开（第 6 节）。三个库要一起备份、一起恢复，不要只换回其中一个。
 - 两种引擎的数据文件格式不同。从 CGO=0 镜像换成 DuckDB 构建时，先备份整个数据目录，DuckDB 版第一次启动会自动转换 `market.duckdb` / `tick.duckdb`，原文件留为 `*.sqlite-fallback.bak`。全市场数据通常几分钟到十几分钟（2026-12-24 在我们的测试机上，2 核、2 GB 内存，3,600 万行用了不到 4 分钟；磁盘慢会更久），转换期间要再空出一份行情库的大小。每张表转完都核对，对不上就停下，原文件不动。要换到 v1.0.0 或更新的 DuckDB 版：更早的 DuckDB 构建转换不了整理过的普通版数据库（新装的普通版也是这种存法）。期间网页显示“正在转换行情库，请等待”，转完自动打开，`/healthz` 返回 503；进度看 `docker compose logs -f mt`。中途停掉后，再用 DuckDB 版启动会从备份重新转换；这时改用 CGO=0 版会拒绝启动，数据还在 `.bak` 里。
 - 用旧版本建的普通版行情库，升级后可以在“系统设置 → 存储与备份”点一次“整理空间”，换成更小、更快的存法（实测 3.1 GB 变 2.2 GB）；新装的不用点。全市场数据要十几分钟到半小时（看机器忙不忙），期间能看页面，新行情等整理完再写入；要空出的磁盘大约是现在行情库的两倍，不够时不会开始。
-- 转换完成后想换回普通版（CGO=0）：它读不了 DuckDB 文件，会拒绝启动并写明办法。可以改用转换前的备份，转换之后新取的行情不在里面，启动后会自动补。先备份整个数据目录，再运行下面几行，然后把镜像换回 `:latest`，`docker compose up -d`：
-
-  ```bash
-  docker compose stop
-  mkdir -p duckdb-old && sudo mv data/market.duckdb* data/tick.duckdb* duckdb-old/
-  sudo mv duckdb-old/market.duckdb.sqlite-fallback.bak data/market.duckdb
-  sudo mv duckdb-old/tick.duckdb.sqlite-fallback.bak data/tick.duckdb
-  ```
+- **换回普通版只有一种做法**。按本节恢复转换前的整套冷备，使用该批备份对应的普通版镜像。三个库共用数据结构版本，不能只换两个分析库，也不能用转换过程留下的单库文件拼凑。转换后新增的配置、持仓和行情不在旧备份中，回退前先另做一次整套冷备。找不到完整冷备或对应镜像时，请继续使用 DuckDB 版。
 
 ## 4. 首次启动自动初始化（V3）
 
@@ -238,14 +240,14 @@ Cloudflare 边缘会覆盖 `Cf-Connecting-IP`，所以经隧道到达的值可�
 - 接口：`GET /api/init` 查看进度，`POST /api/init/start|pause|resume` 开始、暂停、继续。`-schedule=false` 时不自动开始，只响应手动开始（首页与新手向导会给出“开始初始化”按钮）。
 - 初始化进行中，调度器不再启动整段的全市场同步（交给初始化分片），每日同步到点时分片让路。22:00 的最后一次如果撞上不能分片的阶段（例如财报与分红），每分钟再试一次，直到 23:30。
 - 升级：已完成初始化的实例换到加了新阶段的版本后，启动时只补做新阶段（不重跑已完成的），不需要手动触发。
-- 内存：DuckDB 默认按本机内存的 80% 设上限、按本机核数开线程，看不到容器限制；有 cgroup 内存限制时自动把行情库（`market.duckdb`）设为限制的 45%、盘口库（`tick.duckdb`）也是 45%，小于 3GB 的容器（评审、预览）里盘口库只取 10%（超出时落盘），
+- 内存：DuckDB 默认按本机内存的 80% 设上限、按本机核数开线程，看不到容器限制；有 cgroup 内存限制时自动把行情库（`market.duckdb`）设为限制的 45%、盘口库（`tick.duckdb`）也是 45%，小于 3GB 的容器（评审）里盘口库只取 10%（超出时落盘），
   有 CPU 限制（`--cpus`）时线程数跟随限制。也可以用环境变量 `MT_DUCKDB_MEMORY_LIMIT`（如 `2GB`，两个库都用这个值）与 `MT_DUCKDB_THREADS` 指定；启动日志会打印两个库最终的上限与线程数。4GB 的容器实测：全市场因子研究峰值约 1.9GB，同时打开别的页面时最高 2.2GB。普通版在 2GB 的容器里，同样的情况最高约 1.3GB。
 - 首次要多久（只是我们测试机上的数字，快慢取决于网络和机器）：核心指标 1–4 分钟；全市场日线约 7,900 只，2026-12-24 用普通版空库测了两次，全部阶段做完分别用了 1 小时 48 分（零点开始）和 3 小时 34 分（21:42 开始）。慢的那次晚上到通达信的网络慢：日线用了 2 小时 20 分，另一次是 1 小时 23 分；估值阶段下载 55 个财报文件又用了 52 分钟。瓶颈是到通达信服务器的往返延迟，不是 CPU 或内存：境内网络好时只同步日线可以快到 9 分钟（见下一节），延迟高的境外机器曾要 7–10 小时。
 - 中证官网对部分出口 IP 会整段 403（WAF）。长历史按 2 年一段、同一时刻只发一个请求，已拿到的分段先落库、下次续拉；全市场成交额另有东财中证全指日 K 作备用源。沪深300 PE 目前没有可用的免费日频历史备用源，中证官网不可达时首页显示“缺沪深300 市盈率 → 补齐”，不给仓位建议。
 
 ## 5. 服务器上的个股数据源（2026-11-26 改为通达信）
 
-服务器上没有 stockdb，个股和场内基金用通达信行情插件 `tdx`。它是纯 Go 实现，免注册，首次启动可以自己回填。内置默认配置的 `stocks.sources` 已是 `[tdx, stockdb, tencent]`（按顺序回退），一般不用改。需要调整时，先停服务并备份整个数据目录，再按[配置说明](configuration.md#3-高级选项)核对主库路径和完整配置。下面只展示完整 YAML 中要改的部分，**不要单独导入**。导入会整份替换配置，省略的代理、插件、AI 接口等可能丢失。
+服务器上没有 stockdb，个股和场内基金用通达信行情插件 `tdx`。它是纯 Go 实现，免注册，首次启动可以自己回填。内置默认配置的 `stocks.sources` 已是 `[tdx, stockdb, tencent]`（按顺序回退），一般不用改。需要调整时，先停服务并按第 3 节做整套冷备，再按[配置说明](configuration.md#3-高级选项)操作。查看与导入都要用同版本、同引擎的程序，显式指定同一个主库路径。下面只展示完整 YAML 中要改的部分，**不要单独导入**。导入会整份替换配置，省略的代理、插件、AI 接口等可能丢失。
 
 ```yaml
 stocks:
@@ -363,12 +365,12 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
    - **默认推送 `master` / `main`**：仅打 `nightly` 滚动版本（Docker 标签 `:nightly`；GitHub Release 滚动覆盖 `nightly` Pre-release）。
    - **手动运行 Action（`workflow_dispatch`）**：
      - `version` 留空：基于仓库最新正式 SemVer tag（`vX.Y.Z`）按 `bump`（`patch` / `minor` / `major`，无历史 tag 时默认 `v0.1.0`）自动递增，自动打 tag、发正式 Release 并推送 `:vX.Y.Z`、`:X.Y.Z`、`:X.Y`、`:latest` 镜像，以及 DuckDB 版的 `:vX.Y.Z-duckdb`、`:latest-duckdb`；
-     - `version` 填写指定版本号（如 `v1.2.0` 或 `1.2.0`）：校验格式与去重后直接按指定版本发布；
+     - `version` 填写指定版本号（如 `v1.2.0` 或 `1.2.0`）：校验格式与去重后直接按指定版本发布。尾部的 `-duckdb` 保留给镜像，正式版和候选版的版本号都不能以它结尾。
      - 勾选预发布时必须手填带后缀的版本号。带后缀的版本（如 `v1.0.0-rc.1`）自动标为预发布，不移动 `:latest` 和 `:latest-duckdb`；正式版只能从 `main` 发；
      - 勾选 `dry_run` 只演练：照常构建、打包、冒烟、生成说明，不推镜像、不打 tag、不建 Release。
    - 发正式版之前：在 `CHANGELOG.md` 写好这一版，把标题里的“待发布”改成日期。没写或没改，流水线第一步就会失败。
    - 一次只发一个正式版。正在发时再触发的会排队，只留最后触发的那一个，中间的会被取消。
-   - **发到一半失败**：先看失败原因，处理好后到那次运行里点“重跑失败任务”（Re-run failed jobs）。已经推送的镜像、打好的 git tag、建好的 Release 会跳过或接着用。中间产物只留 1 天，过期后改点“重跑所有任务”（Re-run all jobs），它用的还是当时那个提交。不要重新手动触发：那会用 main 的最新提交。
+   - **发到一半失败**。排除故障后，在原运行里点“重跑失败任务”（Re-run failed jobs）。如果 Release 已发布，只有移动 latest 失败，隔日仍只重跑失败任务。这一步使用已有镜像摘要，不需要中间产物，重跑所有任务会被已发布检查拦截。只有 Release 尚未发布且所需中间产物已过期（1 天）时，才在原运行里点“重跑所有任务”（Re-run all jobs），确保沿用原提交。
    - **流水线说 git tag 或镜像标签已存在、属于别的提交**：上次没发完，之后代码又变了。换一个新版本号发；已经推出去的版本号不要覆盖。
 
 3. **镜像说明**
@@ -383,23 +385,22 @@ sudo sh -c 'tail -f "$(ls -t /srv/mt/deploy/logs/run-*.log | head -1)"'   # 过�
 
 | Workflow | 触发 | 作用 |
 |---|---|---|
-| `image.yml`（*Image (DuckDB)*） | push main、PR、手动 | 用 `Dockerfile.duckdb` 在 `ubuntu-24.04-arm` / `ubuntu-latest` 上原生构建 `CGO_ENABLED=1` 镜像（运行时 `distroless/cc-debian12:nonroot`），原生冒烟通过并等同一提交 CI 成功后，main 才发布和签名。PR 构建只读 |
-| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；手动指定 digest（主机核验 main 签名） | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
-| `preview.yml`（*Preview (test server)*） | 同仓库 PR 打上 / 去掉 `preview` 标签、关闭 PR | 默认分支核对 PR 头提交和实时标签，复制预览构建并按摘要部署。撤标签或关闭时销毁 |
+| `image.yml`（*Image (DuckDB)*） | push main、PR、手动 | 用 `Dockerfile.duckdb` 在 `ubuntu-24.04-arm` / `ubuntu-latest` 上原生构建 `CGO_ENABLED=1` 镜像（运行时 `distroless/cc-debian12:nonroot`），每个架构先冒烟（`/healthz`、启动日志 `分析引擎: duckdb`、`setup-token`、`mt healthcheck`、`mt mcp` 的 `tools/list`），通过后才推送。main 推 `:main` 和 `:sha-<7位>`，所有 PR 只构建和冒烟，不推送 |
+| `deploy.yml`（*Deploy (test server)*） | `image.yml` 在 main push 上成功后（`workflow_run`）；在 main 上手动指定 digest（迁移前的 digest 要在“镜像地址”里选旧地址） | 按 `image.yml` 产出的 manifest digest（不按标签）SSH 到测试机执行 `deploy.sh` |
 
 - 部署脚本、compose 文件、服务器初始化和恢复步骤见 [`deploy/README-deploy.md`](../deploy/README-deploy.md)。`deploy.sh` 部署前先冷备，`/healthz` 180 秒内不通就切回上一个 digest，旧版本也起不来时恢复部署前快照。
-- 主部署和预览分别使用限 main 的 `deployment`、`preview` 环境。两把 SSH 密钥分别限制为主部署或预览操作，切换步骤见上方部署文档。
+- 部署密钥在服务器上被 `authorized_keys` 的强制命令限定为只能执行 `deploy-wrapper.sh`，wrapper 只接受 `deploy <ref>`（兼容旧写法 `<ref>`），`<ref>` 必须是 `ghcr.io/maitu-labs/maitu@sha256:<64 位十六进制>`，过渡期也接受迁移前的旧地址 `ghcr.io/mistquay/market-thermometer@sha256:…`。
 - `deploy.sh` 部署成功后会从新镜像的 `/app/deploy` 校验并原子替换服务器上的脚本与 compose 文件（失败只告警，不影响部署），服务器脚本不用再手动更新。
-- PR 预览：同仓库 PR 打上 `preview` 标签后，`preview.yml` / `image.yml` 在测试机上部署 `mt-pr-<编号>`（127.0.0.1 独立端口、空库、`-schedule=false -news=off`、最多 2 个），去掉标签或关闭 PR 时销毁。
+- 需要在仓库 **Settings → Secrets and variables → Actions** 配置的 Secrets（只列名字）：`DEPLOY_SSH_KEY`、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`、`DEPLOY_KNOWN_HOSTS`。Variables 只有可选的 `IMAGE_CLEANUP_DELETE`（见 7.2 节），不使用 Environment 审批（无人值守部署）。
 - `:sha-<7位>` 和 `:main` 只属于开发版 DuckDB 镜像；nightly 只推 `:nightly`，不出 DuckDB 版。DuckDB 镜像的数据文件与 CGO=0 镜像互不兼容（见第 3 节）。
 - 部署成功后，`deploy.yml` 把测试机当前和上一个版本标为 `:test-server`、`:test-server-previous`，清理时据此保留。在服务器上手工执行 `deploy.sh` 或 `restore.sh` 不会更新这两个标签。
-- 2026-12-23 起，仓库在 `maitu-labs/maitu`，上面这些工作流构建的镜像推到 `ghcr.io/maitu-labs/maitu`。迁移前的仓库地址 `mistquay/market-thermometer` 由 GitHub 自动跳转到新地址；迁移前构建的镜像仍留在 `ghcr.io/mistquay/market-thermometer`，新地址里没有，无签名旧版本须管理员独立核验后在主机恢复。
+- 2026-12-23 起，仓库在 `maitu-labs/maitu`，上面这些工作流构建的镜像推到 `ghcr.io/maitu-labs/maitu`。迁移前的仓库地址 `mistquay/market-thermometer` 由 GitHub 自动跳转到新地址；迁移前构建的镜像仍留在 `ghcr.io/mistquay/market-thermometer`，新地址里没有，回滚到那些版本时按上表在“镜像地址”里选旧地址。
 
 ### 7.2 镜像清理、漏洞检查与依赖更新
 
 | Workflow | 触发 | 作用 |
 |---|---|---|
-| `image-cleanup.yml`（*Image cleanup*） | PR 关闭、每天、手动 | `:pr-<编号>` 在 PR 关闭时删；`:sha-*` 留最近 20 个；无标签的超过 7 天删（多架构镜像的组成部分除外）；其他标签（两种镜像的正式版、`latest`、`latest-duckdb`、`nightly`、`main`、`test-server*`）永不删 |
+| `image-cleanup.yml`（*Image cleanup*） | 每天、手动 | 清理已关闭 PR 的历史标签；`:sha-*` 留最近 20 个；无标签的超过 7 天删（多架构镜像的组成部分除外）；其他标签（两种镜像的正式版、`latest`、`latest-duckdb`、`nightly`、`main`、`test-server*`）永不删 |
 | `vuln.yml`（*Vulnerabilities*） | PR 改到依赖、push main、每周一、手动 | `govulncheck`（两种引擎）与 `pnpm audit`（high 以上才失败） |
 | `quickstart.yml`（*Quickstart*） | 每个 PR、手动 | 从源码构建镜像，原样执行 README“快速开始”，再用真实浏览器设登录口令、登录。它的检查 `README quickstart` 是合入 `main` 的必需检查。手动运行时勾选 `published` 时直接拉已发布的 `:latest` |
 

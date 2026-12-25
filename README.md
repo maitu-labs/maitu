@@ -76,7 +76,8 @@ tar -xzf mt_*_linux_amd64.tar.gz
 | 看日志 | `docker compose logs --tail 20 mt`，持续看加 `-f` |
 | 自检 | `docker compose exec mt /usr/local/bin/mt healthcheck` |
 | 升级 | 按[部署说明第 3 节](docs/deploy.md#3-数据备份)备份数据和原镜像信息，再按第 6 节升级 |
-| 忘了登录口令、恢复备份 | 步骤相同，只把其中的 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
+| 忘了登录口令 | 按下方重置口令步骤操作，把 `docker stop maitu`、`docker start maitu` 换成上面的停止、启动 |
+| 恢复备份 | 直接按[部署说明第 3 节](docs/deploy.md#3-数据备份)恢复，不执行下方针对单容器的改名命令 |
 | 换端口 | 把 `docker-compose.yml` 里的 `127.0.0.1:8080:8080` 改成 `127.0.0.1:8090:8080`，再 `docker compose up -d` |
 
 </details>
@@ -171,7 +172,7 @@ tar -xzf mt_*_linux_amd64.tar.gz
 
 记下输出的备份目录名。失败的备份不要用于恢复。备份失败时原容器还在，查清原因后用 `docker start maitu` 恢复服务。升级验证无误再移除停着的 `maitu-before`。
 
-**同版本恢复**。确认镜像 ID 与备份的 `image` 文件一致，按下方步骤恢复，把 `original=maitu-before` 改成 `original=maitu`。先在旁路复制并检查，再停机换目录。
+**同版本恢复**。以下恢复命令只用于快速开始的单容器安装，Compose 用户请按[部署说明第 3 节](docs/deploy.md#3-数据备份)恢复。确认镜像 ID 与备份的 `image` 文件一致，把 `original=maitu-before` 改成 `original=maitu`。先在旁路复制并检查，再停机换目录。
 
 **跨版本退回**。升级后数据结构可能改变。把下面的目录名换成升级前的备份，直接启动保留下来的旧容器。升级后的数据保存在 `restore.*` 下。若新版容器未创建，跳过停止和改名新版的两行。
 
@@ -180,7 +181,9 @@ tar -xzf mt_*_linux_amd64.tar.gz
   set -eu
   backup=./maitu-backup.XXXXXXXX
   original=maitu-before
-  test "$(docker inspect -f '{{.Image}}' "$original")" = "$(cat "$backup/image")"
+  saved=$(cat "$backup/image")
+  actual=$(docker inspect -f '{{.Image}}' "$original")
+  [[ "$saved" =~ ^sha256:[0-9a-f]{64}$ && "$saved" == "$actual" ]] || exit 1
   stage=$(mktemp -d ./restore.XXXXXXXX)
   sudo cp -a "$backup/data" "$stage/data"
   for f in mt.db market.duckdb tick.duckdb; do sudo test -s "$stage/data/$f"; done
@@ -191,11 +194,14 @@ tar -xzf mt_*_linux_amd64.tar.gz
   fi
   sudo mv -T data "$stage/previous"
   sudo mv -T "$stage/data" data || { sudo mv -T "$stage/previous" data; exit 1; }
-  docker start maitu
+  if ! docker start maitu; then
+    docker stop maitu
+    sudo mv -T data "$stage/failed"
+    sudo mv -T "$stage/previous" data
+    exit 1
+  fi
 )
 ```
-
-**Compose** 用户按[部署说明第 3 节](docs/deploy.md#3-数据备份)恢复，降级时先选定旧镜像再 `up`。
 
 备份里有你的 AI 密钥和机器人地址，存到别处之前先加密。反向代理、HTTPS、每天自动备份见[部署说明](docs/deploy.md)。
 

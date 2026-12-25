@@ -59,9 +59,24 @@
 
 少数选项网页上没有，例如行情刷新频率、数据源的顺序、单独运行的本机插件。它们可以写在 YAML 文件里，全部字段和说明见 [config.example.yaml](../config.example.yaml)。改的步骤：
 
-1. 停掉服务，备份[整个数据目录](deploy.md#3-数据备份)，包括插件。
-2. 复制 `config.example.yaml` 为 `config.yaml`，改成你要的值。请保留完整的文件再改：删掉的段落多半等于“留空、不启用”，不是用默认值。先用 `mt config show` 看一下现在的配置，网页上改过的也要写进文件。
-3. 运行 `mt config import -db /path/to/mt.db -file config.yaml`（替换为正在使用的主库路径，导入目标由 `-db` 或 `MT_DB` 决定） 存进数据库，再启动服务。它会覆盖网页上保存的设置；文件里没写口令和密钥时，原来的登录口令和 AI 密钥保留。
+1. 确认服务实际使用的主库绝对路径，停掉服务，冷备[整个数据目录](deploy.md#3-数据备份)，包括插件。备份失败就停下。查看和导入都要用与服务**同版本、同引擎**的程序，指向同一个主库。不要用普通版单文件程序打开 DuckDB 版的数据。
+2. 对照 `config.example.yaml` 准备完整的 `config.yaml`。导入会整份覆盖网页上的配置，省略的段落可能被清空或关闭。文件中没有登录口令哈希和 AI 密钥时，原来的这两项会保留。
+3. 以下 Bash 命令适用于本机程序，先把 `db` 换成上面核实的路径。核对显示的现有配置，特别是网页上改过的代理、数据源和插件。发现差异就直接回车退出，补全文件后重新运行。不要把输出发给别人。
+
+```bash
+(
+  set -eu
+  db=/path/to/mt.db
+  test -s "$db"
+  test -s config.yaml
+  mt config show -db "$db"
+  read -r -p '已核对完整配置，输入 import 才覆盖：' answer
+  test "$answer" = import
+  mt config import -db "$db" -file config.yaml
+)
+```
+
+只在导入成功后启动原服务。容器安装时用原容器的镜像 ID、原数据挂载和容器内的主库路径执行这两条配置命令。
 
 也可以每次用 `mt serve -c config.yaml` 启动，即使库里已有设置也会按文件运行。没有指定 `-c`、使用默认路径或 `MT_DB` 指向的库且库中尚无设置时，启动会自动导入工作目录的 `config.yaml` 一次，之后使用库里的设置。
 
