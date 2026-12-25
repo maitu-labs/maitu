@@ -146,7 +146,12 @@ func (s *Server) setPMSimParams(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请提供要修改的风控参数")
 		return
 	}
-	p, err := s.store.UpdatePMSimParams(r.Context(), id, patch)
+	replace := r.Method == http.MethodPut
+	p, err := s.store.UpdatePMSimParams(r.Context(), id, patch, replace)
+	if errors.Is(err, store.ErrPMSimHaltConflict) {
+		writeErr(w, http.StatusConflict, "旧版风控表单不能改变账户熔断状态，请刷新页面后重试")
+		return
+	}
 	if errors.Is(err, store.ErrInvalidPMSimParams) {
 		writeInternal(w, http.StatusBadRequest, err)
 		return
@@ -160,6 +165,10 @@ func (s *Server) setPMSimParams(w http.ResponseWriter, r *http.Request) {
 	s.audit(r.Context(), "pm.account.params", strconv.FormatInt(id, 10), map[string]any{
 		"maxOrderUsd": p.MaxOrderUSD, "maxDailyUsd": p.MaxDailyUSD, "maxMarketUsd": p.MaxMarketUSD, "maxAssetUsd": p.MaxAssetUSD, "halted": p.Halted,
 	})
+	if replace {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "params": p})
 }
 

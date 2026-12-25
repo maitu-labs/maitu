@@ -88,3 +88,13 @@ test('thermometer backtest bodies keep explicit rule and anchor, and omit params
   assert.equal(withParams.params.valuationMode, 'pe')
   assert.equal('params' in active, false, 'null params still means “use the active set”')
 })
+
+test('预测市场只用 PATCH 更新限额，旧服务不支持时不得回退为 PUT', async () => {
+  const calls = respond({ error: '不支持' }, 405)
+  const patch = { maxOrderUsd: 25, maxDailyUsd: 500, maxMarketUsd: 100 }
+  await assert.rejects(api.pmSimParams(7, patch), err => err instanceof ApiError && err.status === 405)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/api/pm/sim/accounts/7/params')
+  assert.equal(calls[0].init.method, 'PATCH')
+  assert.deepEqual(JSON.parse(calls[0].init.body), patch)
+})
