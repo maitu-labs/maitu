@@ -101,6 +101,13 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 	if err != nil {
 		return nil, err
 	}
+	if len(calendar) > 0 {
+		cutoff, err := s.marketCutoff(ctx, calendar[len(calendar)-1])
+		if err != nil {
+			return nil, err
+		}
+		calendar = calendar[:sort.SearchInts(calendar, cutoff+1)]
+	}
 	targets := make([]int, len(horizons)) // 0 表示该期限尚未走完
 	maxTarget := asOfInt
 	for i, h := range horizons {
@@ -115,6 +122,7 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 	args := make([]any, 0, len(rows)+3)
 	args = append(args, asOfInt, maxTarget)
 	for i, r := range rows {
+		rows[i].Ret20Fwd, rows[i].Ret60Fwd, rows[i].Ret120Fwd = nil, nil, nil
 		idxMap[r.Code] = i
 		placeholders[i] = "?"
 		args = append(args, r.Code)
@@ -193,42 +201,29 @@ func (s *Store) FillScreenerForwardReturns(ctx context.Context, asOf string, row
 		}
 	}
 
-	// 计算同期沪深300基准收益：基准价取截面日（含）前最后一点，目标价取目标日（含）前最后一点
-	var benchPts []ds.Point
-	benchFrom := asOf
-	if at, err := time.Parse(time.DateOnly, asOf); err == nil {
-		benchFrom = at.AddDate(0, 0, -15).Format(time.DateOnly)
-	}
-	for _, src := range []string{"csindex", "eastmoney"} {
-		if pts, err := s.Series(ctx, ds.CNHS300Close, src, benchFrom, "9999-12-31"); err == nil && len(pts) > len(benchPts) {
-			benchPts = pts
+	// 基准只用截面日和目标日的有效收盘价，不把缺失点前填成零收益。
+	bench := map[int]float64{}
+	if maxTarget > asOfInt {
+		cov, err := s.Coverage(ctx)
+		if err != nil {
+			return nil, err
 		}
-	}
-	benchValueAt := func(d int) (float64, bool) {
-		date := intDate(d)
-		v, ok := 0.0, false
-		for _, p := range benchPts {
-			if p.Date > date {
-				break
-			}
-			v, ok = p.Value, true
+		to := intDate(maxTarget)
+		order := MetricSourceOrder(ds.CNHS300Close, nil, cov, asOf, to)
+		pts, _, err := s.metricRange(ctx, ds.CNHS300Close, order, asOf, to, func(v float64) bool { return v > 0 && finite(v) })
+		if err != nil {
+			return nil, err
 		}
-		return v, ok
+		for _, p := range pts {
+			bench[dateInt(p.Date)] = p.Value
+		}
 	}
 	benchAt := func(hi int) *float64 {
-		if targets[hi] == 0 {
+		base, end := bench[asOfInt], bench[targets[hi]]
+		if base <= 0 || end <= 0 {
 			return nil
 		}
-		baseV, ok := benchValueAt(asOfInt)
-		if !ok || baseV <= 0 {
-			return nil
-		}
-		v, ok := benchValueAt(targets[hi])
-		if !ok {
-			return nil
-		}
-		r := round4(v/baseV - 1)
-		return &r
+		return new(round4(end/base - 1))
 	}
 
 	summarize := func(days int, xs []float64, bench *float64) ScreenerHorizonStat {
