@@ -3,6 +3,7 @@ package backtest
 import (
 	"math"
 
+	"market-thermometer/internal/datasource"
 	"market-thermometer/internal/sim"
 )
 
@@ -15,8 +16,12 @@ type customOrder struct {
 	placedIdx int
 }
 
+func (t CustomTarget) isExchangeSecurity() bool {
+	return t.Kind == datasource.KindStock || t.Kind == datasource.KindFund
+}
+
 func (s CustomSpec) startingCapital() float64 {
-	if s.Target.Kind != "stock" {
+	if !s.Target.isExchangeSecurity() {
 		return 1
 	}
 	if s.InitialCash > 0 {
@@ -26,7 +31,7 @@ func (s CustomSpec) startingCapital() float64 {
 }
 
 func (s CustomSpec) executionLot(point CustomSeriesPoint) float64 {
-	if s.Target.Kind != "stock" || (s.RoundLots != nil && !*s.RoundLots) || point.Close <= 0 {
+	if !s.Target.isExchangeSecurity() || (s.RoundLots != nil && !*s.RoundLots) || point.Close <= 0 {
 		return 0
 	}
 	return 100 * point.executionPrice() / point.Close
@@ -40,7 +45,7 @@ func (p CustomSeriesPoint) executionPrice() float64 {
 }
 
 func (s CustomSpec) stockOrderBlocked(points []CustomSeriesPoint, i int, side string) bool {
-	if s.Target.Kind != "stock" {
+	if !s.Target.isExchangeSecurity() {
 		return false
 	}
 	p := points[i]

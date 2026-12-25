@@ -48,9 +48,7 @@ func FromCustomResult(res backtest.CustomResult) BacktestSummary {
 	if res.Spec.Benchmark != "" {
 		out.Benchmark = res.Spec.Benchmark
 	}
-	if res.OutSample != nil {
-		out.OOSCAGR, out.OOSBenchCAGR = fptr(res.OutSample.CAGR), fptr(res.OutSample.BenchCAGR)
-	}
+	out.OOSCAGR, out.OOSBenchCAGR = res.OutSample.AnnualizedReturns()
 	return out
 }
 
@@ -70,9 +68,7 @@ func FromRotationResult(res backtest.RotationResult) BacktestSummary {
 		CAGR: fptr(m.CAGR), BenchCAGR: fptr(m.BenchCAGR), MaxDD: fptr(m.MaxDD), Trades: iptr(res.Rebalances),
 		Turnover: annualTurnover(fptr(res.Turnover), days, perf.CNPeriods), Benchmark: "标的池等权买入持有",
 	}
-	if res.OutSample != nil {
-		out.OOSCAGR, out.OOSBenchCAGR = fptr(res.OutSample.CAGR), fptr(res.OutSample.BenchCAGR)
-	}
+	out.OOSCAGR, out.OOSBenchCAGR = res.OutSample.AnnualizedReturns()
 	return out
 }
 
@@ -127,7 +123,7 @@ func oos(dates []string, equity, bench []float64, split string) (*float64, *floa
 		return nil, nil
 	}
 	sp := sort.SearchStrings(dates, split)
-	if sp <= 0 || len(dates)-sp < 26 {
+	if sp <= 0 || !backtest.CanAnnualize(len(dates)-sp) {
 		return nil, nil
 	}
 	cfg := perf.Config{Dates: dates[sp:]}

@@ -35,6 +35,31 @@ func TestCryptoAnnualization(t *testing.T) {
 		}
 	}
 	check(Align([]Curve{c}, &c))
-	stock := Curve{Dates: []string{c.Dates[0], c.Dates[365]}, Equity: []float64{1, 1.1}}
+	stock := Curve{}
+	for i := range 26 {
+		j := i * 365 / 25
+		stock.Dates = append(stock.Dates, c.Dates[j])
+		stock.Equity = append(stock.Equity, c.Equity[j])
+	}
 	check(Align([]Curve{stock, c}, &stock))
+}
+
+func TestCompareAnnualizationAfterAlignment(t *testing.T) {
+	c := Curve{Periods: 365}
+	for i := range 30 {
+		c.Dates = append(c.Dates, time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly))
+		c.Equity = append(c.Equity, 1+.01*float64(i))
+	}
+	for _, n := range []int{2, 25, 26} {
+		short := Curve{Dates: c.Dates[:n], Equity: c.Equity[:n], Periods: c.Periods}
+		out := Align([]Curve{c, short}, &c)
+		if out.Benchmark == nil || (out.Benchmark.CAGR != nil) != (n >= 26) {
+			t.Errorf("benchmark n=%d: %+v", n, out.Benchmark)
+		}
+		for _, s := range out.Series {
+			if s.TotalRet == nil || s.MaxDD == nil || (s.CAGR != nil) != (n >= 26) || (s.Excess != nil) != (n >= 26) {
+				t.Errorf("n=%d: %+v", n, s)
+			}
+		}
+	}
 }

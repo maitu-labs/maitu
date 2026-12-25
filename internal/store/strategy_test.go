@@ -555,19 +555,33 @@ func TestSyncStrategyRegistryIfChangedSkipsWhenSourcesUnchanged(t *testing.T) {
 	}
 }
 
-func TestStrategyStatsSkipLegacyEngine(t *testing.T) {
-	s, ctx := openTemp(t), t.Context()
-	if _, err := s.db.Exec(`INSERT INTO strategy_stat(key,spec_version,computed_at) VALUES('cs:1','v1','2026-01-01')`); err != nil {
-		t.Fatal(err)
-	}
-	if old, err := s.StrategyStats(ctx, []string{"cs:1"}); err != nil || len(old["cs:1"]) != 0 {
-		t.Fatalf("legacy stat visible: %+v %v", old, err)
-	}
-	if err := s.SaveStrategyStat(ctx, "cs:1", "v1", "2026-01-01", nil, nil, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	stats, err := s.StrategyStats(ctx, []string{"cs:1"})
-	if err != nil || len(stats["cs:1"]) != 1 || stats["cs:1"][0].SpecVersion != "v1" || stats["cs:1"][0].DataTo != "2026-01-01" {
-		t.Fatalf("stats=%+v err=%v", stats, err)
+func TestStrategyStatsExcludeOldCalculation(t *testing.T) {
+	for _, prefix := range []string{"", "execution-v2:", "v2:"} {
+		t.Run(prefix+"v1", func(t *testing.T) {
+			s, ctx := openTemp(t), t.Context()
+			const key = "cs:1"
+			if _, err := s.db.ExecContext(ctx, `INSERT INTO strategy_stat(key,spec_version,data_to,backtest_json,check_json,computed_at)
+				VALUES('cs:1',?,'2026-12-18','{"available":true}','{"status":"pass"}','2026-12-18')`, prefix+"v1"); err != nil {
+				t.Fatal(err)
+			}
+			if stats, err := s.StrategyStats(ctx, []string{key}); err != nil || len(stats[key]) != 0 {
+				t.Fatalf("旧口径不应参与展示或自动模拟判断: %+v %v", stats, err)
+			}
+			current, err := s.CurrentStrategyStats(ctx, map[string]string{key: "v1"})
+			if st := current[key]; err != nil || !st.Outdated || len(st.Backtest) != 0 || len(st.Check) != 0 {
+				t.Fatalf("旧缓存只能提示重算: %+v %v", current, err)
+			}
+			if err := s.SaveStrategyBacktestStat(ctx, key, "v1", "2026-12-18", json.RawMessage(`{"available":true}`), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			stats, err := s.StrategyStats(ctx, []string{key})
+			if err != nil || len(stats[key]) != 1 || stats[key][0].SpecVersion != "v1" || string(stats[key][0].Check) != "null" {
+				t.Fatalf("只刷新摘要不能复用旧体检: %+v %v", stats, err)
+			}
+			current, err = s.CurrentStrategyStats(ctx, map[string]string{key: "v1"})
+			if st := current[key]; err != nil || st.Outdated || string(st.Backtest) != `{"available":true}` || string(st.Check) != "null" {
+				t.Fatalf("新摘要应覆盖重算提示: %+v %v", current, err)
+			}
+		})
 	}
 }

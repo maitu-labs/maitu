@@ -191,7 +191,7 @@ func TestAlignUsesCommonRangeAndNormalizes(t *testing.T) {
 	if res.Series[1].MaxDD == nil || math.Abs(*res.Series[1].MaxDD+0.5) > 1e-9 || res.Series[0].TotalRet == nil || *res.Series[0].TotalRet != 3 {
 		t.Fatalf("对齐后重算指标：%+v %+v", res.Series[0], res.Series[1])
 	}
-	if res.Series[0].Excess == nil || res.Series[0].OwnFrom != "2020-01-01" {
+	if res.Series[0].Excess != nil || res.Series[0].OwnFrom != "2020-01-01" {
 		t.Fatalf("超额与自身区间：%+v", res.Series[0])
 	}
 	if !strings.Contains(res.Note, "2020-01-02 至 2020-01-06") || !strings.Contains(res.Note, "晚") {

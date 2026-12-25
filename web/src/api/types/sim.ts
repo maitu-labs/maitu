@@ -31,6 +31,7 @@ export type SimStats = {
   totalRet: number; cagr: Num; vol: Num; maxDD: number; sharpe: Num; benchRet: Num; excessRet: Num; filledOrders: number; tradingDays: number
 }
 export type SimView = {
+  replayVersion: string
   account: SimAccount
   state: { cash: number; positions: SimPosition[] | null; equity: number; realized: number; fees: number; curve: { date: string; equity: number; cash: number }[] | null; asOf: string }
   stats?: SimStats
@@ -100,10 +101,10 @@ export type SimHoldingOwners = Record<string, SimHoldingOwner[]>
 // v6-W1b：多策略跟踪（一个账户至多 4 条绑定，资金上限合计 ≤100%；方式：只记录 / 提案审批 / 自动模拟）。
 export type SimBindingMode = 'track' | 'proposal' | 'auto_sim'
 /** 体检结论：none 为当前版本还没有体检；温度计为 unsupported（不拦自动模拟）。多因子 v7 起有 3 项体检，按结论拦。 */
-export type SimCheckStatus = 'pass' | 'caution' | 'fail' | 'unsupported' | 'none'
+export type SimCheckStatus = 'updating' | 'pass' | 'caution' | 'fail' | 'unsupported' | 'none'
 /** 策略的上线记录摘要（按当前版本统计，超额相对满仓持有标的自身）。 */
 export type SimStrategyLive = {
-  tracking: boolean; since?: string; recorded: number; matured: number; minSamples: number; firstDue?: string; horizon: number
+  tracking: boolean; since?: string; recorded: number; matured: number; estimated?: number; minSamples: number; firstDue?: string; horizon: number
   hitRate: number | null; avgExcess: number | null; verdict: 'none' | 'collecting' | 'win' | 'lose' | 'unknown'
 }
 /** 最近一次收盘评估的目标（权重相对资金上限）。 */
@@ -143,6 +144,7 @@ export type SimBindableStrategy = {
   key: string; kind: string; kindLabel: string; source: 'builtin' | 'user' | 'ai'; name: string; summary: string
   target: { kind: string; code?: string; name: string; codes?: string[] } | null
   copyable: boolean; hidden: boolean
+  pendingNote?: string
   check: { status?: SimCheckStatus } | null
   bindings: { accountId: number; accountName: string; allocPct: number; mode: string }[]
 }
@@ -166,6 +168,7 @@ export type SimLiveRow = {
   noTrade?: boolean
 }
 export type SimLive = {
+  replayVersion: string
   asOf: string
   /** 与 /api/market/status 的 phase 同一套。 */
   phase: string; phaseLabel: string

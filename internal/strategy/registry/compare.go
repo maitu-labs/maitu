@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"market-thermometer/internal/backtest"
 	"market-thermometer/internal/perf"
 )
 
@@ -188,7 +189,9 @@ func fill(s *CompareSeries, intervals, periods int) {
 		return
 	}
 	s.TotalRet = fptr(eq[len(eq)-1]/eq[0] - 1)
-	s.CAGR = fptr(perf.Annualized(eq[0], eq[len(eq)-1], intervals, periods))
+	if backtest.CanAnnualize(len(eq)) {
+		s.CAGR = fptr(perf.Annualized(eq[0], eq[len(eq)-1], intervals, periods))
+	}
 	peak, dd := eq[0], 0.0
 	for _, v := range eq {
 		peak = max(peak, v)

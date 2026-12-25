@@ -74,6 +74,13 @@ func TestRotationChiNextFundUsesWideLimit(t *testing.T) {
 	}
 }
 
+func TestRotationBeijingRawLimit(t *testing.T) {
+	a := rotationAsset{code: "920001", prevRaw: 10, points: map[string]CustomSeriesPoint{"2026-12-01": {Close: 13, RawClose: 13, Mult: 1}}}
+	if !a.limitBlocked("2026-12-01", "buy") {
+		t.Error("北交所涨停应拦截买入")
+	}
+}
+
 func TestRotationFrozenTargetsIndependentOfOrder(t *testing.T) {
 	date := "2026-01-06"
 	asset := func(code string, value float64) rotationAsset {

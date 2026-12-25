@@ -178,7 +178,8 @@ func Run(days []engine.Day, events []engine.Event, cfg Config) Result {
 		res.Signals = append(res.Signals, signalAt(e, "ma200", side, closes, hi, cfg))
 	}
 
-	res.Groups = groups(res.Signals, cfg)
+	split := sort.Search(hi, func(i int) bool { return days[i].Date >= cfg.Split })
+	res.Groups = groups(res.Signals, cfg, split)
 	res.BaseRate = baseRate(closes, lo, hi, cfg)
 	res.Dates = make([]string, 0, hi-lo)
 	for i := lo; i < hi; i++ {
@@ -214,7 +215,7 @@ func signalAt(e engine.Event, source string, side int, closes []float64, hi int,
 	return s
 }
 
-func groups(sigs []Signal, cfg Config) []Group {
+func groups(sigs []Signal, cfg Config, split int) []Group {
 	type key struct {
 		src    string
 		side   int
@@ -246,7 +247,7 @@ func groups(sigs []Signal, cfg Config) []Group {
 		for hIdx := range cfg.Horizons {
 			var rs []float64
 			for _, s := range ss {
-				if r := s.Rets[hIdx]; r != nil {
+				if r := s.Rets[hIdx]; r != nil && (k.period != "in" || s.Idx+cfg.Horizons[hIdx] < split) {
 					rs = append(rs, *r)
 				}
 			}
@@ -254,7 +255,7 @@ func groups(sigs []Signal, cfg Config) []Group {
 		}
 		var maes []float64
 		for _, s := range ss {
-			if s.MAE != nil {
+			if s.MAE != nil && (k.period != "in" || s.Idx+cfg.MAEWindow < split) {
 				maes = append(maes, *s.MAE)
 			}
 		}
