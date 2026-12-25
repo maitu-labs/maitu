@@ -1,6 +1,6 @@
 // X3：加密页交易所/市场切换纯逻辑——URL 与本地设置优先级、永续退回、主题拼接、
 // 实时事件按 venue/market 过滤、回退提示文案与回填参数。UI 组件只消费这些结果。
-import type { CryptoKlineMeta } from '../../api'
+import type { CryptoKlineMeta, CryptoTick, Kline } from '../../api'
 
 export type { CryptoKlineMeta }
 export type StoredVenueMarket = { venue: string | null; market: string | null }
@@ -132,6 +132,19 @@ export function matchesChartSource(
 ): boolean {
   const eff = effectiveVenue(meta)
   return !!eff && !!event && event.venue === eff && event.market === market && event.symbol === symbol
+}
+
+// 报价头只使用当前图表的数据。同一笔报价没有 24h 涨跌时留空，不能从现货目录补。
+export function chartQuote({ symbol, market, meta, tick, bar, now }: {
+  symbol: string; market: string; meta: CryptoKlineMeta | null; tick: CryptoTick | null; bar?: Kline; now: number
+}) {
+  const venue = effectiveVenue(meta)
+  if (tick && matchesChartSource(tick, meta, market, symbol)) {
+    return { price: tick.price, pct24h: tick.pct24h, tickTime: tick.time, source: venueLabel(venue),
+      stale: now - Date.parse(tick.time) >= 30_000 }
+  }
+  if (venue && bar) return { price: bar.c, lastT: bar.t, source: `${venueLabel(venue)} K 线收盘` }
+  return { price: null, source: '' }
 }
 
 // BACKFILL_DAYS：各周期「回填更早历史」默认天数；不支持的周期（如 4h）返回 null，隐藏入口。

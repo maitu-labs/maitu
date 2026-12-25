@@ -243,14 +243,23 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 		}()
 	}
 	received = feed.liq // X4：强平 feed 订阅成功即视为可用（无强平消息属正常，不触发 watchdog/误报不可用）
-	// RO2：连接正常但 watchdog 窗口内没有任何一条消息解析成功（订阅回执不算）时，
-	// 推送一次 crypto_unavailable 并记入源健康，日志只打一次；不断开，继续等可解析消息。
+	// 独立于读帧超时。仅有效报价和 K 线续期，回执、心跳和混合流里的强平都不算。
+	var timer *time.Timer
 	watchdog := h.parseWatchdog
-	if watchdog <= 0 {
-		watchdog = 30 * time.Second
+	if !feed.liq {
+		if watchdog <= 0 {
+			watchdog = 30 * time.Second
+		}
+		timer = time.AfterFunc(watchdog, func() {
+			if ctx.Err() == nil {
+				h.publishUnavailable(feed.source, feed.market, feed.symbols, "已连接但无可解析行情")
+				ds.RecordSourceHealth(url, http.StatusOK, watchdog, true)
+				log.Printf("live: %s %s 已连接但 %s 内无可解析行情", feed.source, url, watchdog)
+			}
+			_ = conn.Close()
+		})
+		defer timer.Stop()
 	}
-	connected := time.Now()
-	warned := false
 	staleWarned := false
 	for ctx.Err() == nil {
 		raw, err := conn.ReadMessage(35 * time.Second)
@@ -269,15 +278,15 @@ func (h *LiveQuoteHub) dialExchange(ctx context.Context, feed exchangeFeed, url,
 					h.publishLiquidation(feed.source, symbol, event)
 				}
 			} else {
+				if timer != nil {
+					if !timer.Stop() {
+						return received, false // 已触发断开，不再给旧连接续期
+					}
+					timer.Reset(watchdog)
+				}
 				h.publishCrypto(feed.source, feed.market, symbol, event)
+				received = true
 			}
-			received = true
-		}
-		if !received && !warned && time.Since(connected) > watchdog {
-			warned = true
-			h.publishUnavailable(feed.source, feed.market, feed.symbols, "已连接但无可解析行情")
-			ds.RecordSourceHealth(url, http.StatusOK, time.Since(connected), true)
-			log.Printf("live: %s %s 已连接但 %s 内无可解析行情", feed.source, url, watchdog)
 		}
 	}
 	return received, false

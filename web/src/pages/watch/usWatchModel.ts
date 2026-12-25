@@ -2,6 +2,23 @@
 // 时间口径：分钟 K 与报价时间是 Unix 毫秒，界面按北京时间显示、悬停附美东时间（按 IANA America/New_York 换算夏令时，不写死时差）；
 // 日 K 的日期是美东当地日期，原样显示，不换算成北京日期。
 
+import type { USQuote } from '../../api'
+
+/** 首屏、推流和断线兜底共用。同一成交时刻仍可能收到收盘状态或统计修正。 */
+export function mergeUSQuote(quotes: Record<string, USQuote>, next?: USQuote) {
+  if (!next) return quotes
+  const prev = quotes[next.symbol]
+  if (prev) {
+    if (prev.ts > next.ts) return quotes
+    if (prev.ts === next.ts) {
+      if (prev.session === 'closed' && next.session === 'regular') return quotes
+      const keys = Object.keys(next) as (keyof USQuote)[]
+      if (keys.length === Object.keys(prev).length && keys.every(key => next[key] === prev[key])) return quotes
+    }
+  }
+  return { ...quotes, [next.symbol]: next }
+}
+
 export type USRef = { code: string; name: string }
 
 /** 默认分组（与后端 job.USOvernight* 同一组代码；U1 的写法：指数不带 ^）。名称只是插件清单还没同步时的兜底。 */

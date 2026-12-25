@@ -18,8 +18,8 @@ type series struct {
 	seeded  map[string]bool // 当前这根是否已用通达信分钟 K 补过开高低
 	noTrade map[string]bool // 当前这根确定还没有成交（建出时增量已知为 0）
 
-	lastVol  float64 // 上一笔快照的累计成交量（算本笔增量）
-	lastAmt  float64 // 上一笔快照的累计成交额（指数分时的量柱是成交额，算本笔增量）
+	lastVol  float64 // 当日累计成交量高水位
+	lastAmt  float64 // 当日累计成交额高水位（指数分时的量柱是成交额）
 	haveLast bool
 
 	ticks    []Tick
@@ -46,7 +46,7 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 	if q.PreClose > 0 {
 		s.preClose = q.PreClose
 	}
-	// 量额增量：换源时两边累计量可能差 1 手，负增量按 0 处理并重设基线。
+	// 慢源回落时不下调基线，否则切回快源会重复计量。换日由引擎新建 series。
 	known := s.haveLast // 第一笔快照的增量未知（不是 0）
 	dv, da := 0.0, 0.0
 	if s.haveLast {
@@ -60,7 +60,7 @@ func (s *series) apply(q Quote, at time.Time) applyResult {
 			}
 		}
 	}
-	s.lastVol, s.lastAmt, s.haveLast = q.Volume, q.Amount, true
+	s.lastVol, s.lastAmt, s.haveLast = max(s.lastVol, q.Volume), max(s.lastAmt, q.Amount), true
 	if beforeAuctionMatch(at) || q.Volume <= 0 {
 		return res
 	}
@@ -182,9 +182,17 @@ func (s *series) calibrate(raw []RawMinute, at time.Time) []BarEvent {
 	}
 	n := min(len(raw), sessionMinutes)
 	points := make([]MinutePoint, n, max(n, len(s.points)))
+	var total float64
 	for i := range n {
 		end := minuteEnd(at, i+1)
 		points[i] = MinutePoint{I: i, T: end.Unix(), Label: end.Format("15:04"), Price: raw[i].Price, Avg: raw[i].Avg, Vol: minuteVol(s.key, raw[i].Lots)}
+		total += points[i].Vol
+	}
+	// 分时校准可能领先或落后于最近的快照。只抬高同单位的基线，避免再次计入已校准的量。
+	if s.key.Kind == KindIndex {
+		s.lastAmt = max(s.lastAmt, total)
+	} else {
+		s.lastVol = max(s.lastVol, total)
 	}
 	// 合成侧已走到更后面的分钟（校准请求期间又来了快照）就保留这些点。
 	if len(s.points) > n {

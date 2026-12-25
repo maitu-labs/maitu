@@ -676,9 +676,17 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 		e.annotateLocked(k, &q, trading, preferred)
 		prev, had := e.last[k]
 		keepAlive := now.Sub(e.lastPub[k]) >= keepAliveEvery
-		if had && !keepAlive && trading && !q.Suspect && (sameContent(prev, q) || sameSnapshot(prev, q) ||
-			(prev.Source != q.Source && q.Volume < prev.Volume-100)) {
-			continue // 没变、换源后的同一笔、或落后于已推送的那笔（另一个源慢了）：不推
+		sameDay := had && prev.Trading == trading && (prev.Date == "" || q.Date == "" || prev.Date == q.Date) &&
+			tradingDate(time.UnixMilli(prev.RecvAt)) == tradingDate(time.UnixMilli(q.RecvAt))
+		if sameDay && trading && !q.Suspect && !prev.Suspect && prev.Source != q.Source && q.Volume < prev.Volume-100 {
+			if !keepAlive {
+				continue
+			}
+			// 慢源还没追平。保活只重发上次快照，保留原来的收到时间和来源。
+			q = prev
+		}
+		if sameDay && !keepAlive && trading && !q.Suspect && (sameContent(prev, q) || sameSnapshot(prev, q)) {
+			continue
 		}
 		if had && !trading && sameContent(prev, q) && !keepAlive {
 			continue
@@ -688,7 +696,7 @@ func (e *Engine) ingest(quotes map[Key]Quote, trading bool, keepAliveEvery time.
 		e.last[k] = q
 		e.lastPub[k] = now
 		out = append(out, pending{QuoteTopic(k), EventQuote, q})
-		if had && (sameContent(prev, q) || sameSnapshot(prev, q)) {
+		if sameDay && (sameContent(prev, q) || sameSnapshot(prev, q)) {
 			continue // 只是保活：不重复驱动合成
 		}
 		s := e.series[k]

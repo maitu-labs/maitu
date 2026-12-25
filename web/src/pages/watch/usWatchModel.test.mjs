@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usIntradayPollMs, usSourceLabel } from './usWatchModel.ts'
+import { bjEtLabel, fmtSignedPct, fmtUSPrice, mergeUSQuote, mergeQuoteIntoBars, mergeQuoteIntoDaily, usDisplayName, usQuoteStatus, usIntradayPollMs, usSourceLabel } from './usWatchModel.ts'
 
 test('分钟 K 悬停：北京时间为主，附美东时间；夏令时按时区库换算，不写死时差', () => {
   // 冬令时：北京 12-18 22:31 = 美东 12-18 09:31
@@ -74,4 +74,17 @@ test('报价来源写中文或品牌名，认不出的原样显示', () => {
   assert.equal(usSourceLabel('EastMoney'), '东财')
   assert.equal(usSourceLabel('polygon'), 'polygon')
   assert.equal(usSourceLabel(undefined), '')
+})
+
+test('美股同一成交时刻仍可收盘和修正量价，迟到的快照不能让状态回退', () => {
+  const q = { symbol: 'AAPL', ts: 1300, price: 110, session: 'regular', volume: 30 }
+  const current = mergeUSQuote({}, q)
+  assert.equal(mergeUSQuote(current, { ...q }), current)
+  assert.equal(mergeUSQuote(current, { ...q, ts: 1200, price: 99 }), current)
+  const closed = mergeUSQuote(current, { ...q, session: 'closed' })
+  assert.equal(closed.AAPL.session, 'closed')
+  assert.equal(mergeUSQuote(closed, q), closed)
+  assert.equal(mergeUSQuote(closed, { ...closed.AAPL, volume: 40 }).AAPL.volume, 40)
+  assert.equal(mergeUSQuote(current, { ...q, prevClose: 113 }).AAPL.prevClose, 113)
+  assert.equal(mergeUSQuote(current, { ...q, symbol: 'QQQ', ts: 1100 }).AAPL, q)
 })

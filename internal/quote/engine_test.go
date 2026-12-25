@@ -838,3 +838,52 @@ func TestEngineHoldAndQuotes(t *testing.T) {
 		t.Fatal("nothing returned must be an error")
 	}
 }
+
+func TestKeepAliveDoesNotRewindVolume(t *testing.T) {
+	h := newHarness(t, "10:00:01")
+	h.engine.SetInterest(nil, []Key{moutai})
+	h.both(moutai, 100, 10000)
+	h.pollFocus()
+	h.rec.take()
+	h.tdx.fail = true
+	h.tencent.set(moutai, 99, 9000)
+	h.clock.set(sh("10:00:04"))
+	h.pollFocus()
+	if qs := h.rec.quotes(h.rec.take()); len(qs) != 1 || qs[0].Volume != 10000 || qs[0].Price != 100 {
+		t.Errorf("保活不应发布落后快照: %+v", qs)
+	}
+	h.tdx.fail = false
+	h.tdx.set(moutai, 101, 10100)
+	h.clock.set(sh("10:00:07"))
+	h.pollFocus()
+	if b, ok := h.engine.CurrentBar(moutai, "1m"); !ok || b.Bar.V != 100 {
+		t.Fatalf("回切只增加 100 股: %+v", b)
+	}
+}
+
+func TestSeriesVolumeHighWater(t *testing.T) {
+	for _, key := range []Key{moutai, shIdx} {
+		s := newSeries(key, "2026-12-11")
+		for _, v := range []float64{10000, 9000, 10100} {
+			s.apply(Quote{Kind: key.Kind, Volume: v, Amount: v * 10, Price: 10}, sh("10:00:01"))
+		}
+		want := 100.0
+		if key.Kind == KindIndex {
+			want = 1000
+		}
+		if got := s.points[len(s.points)-1].Vol; got != want {
+			t.Errorf("%v 分时增量 %v, want %v", key, got, want)
+		}
+	}
+}
+
+func TestSeriesCalibrationAheadOfSnapshot(t *testing.T) {
+	at := sh("09:30:01")
+	s := newSeries(moutai, tradingDate(at))
+	s.apply(Quote{Kind: KindStock, Volume: 10000, Price: 10}, at)
+	s.calibrate([]RawMinute{{Price: 10, Lots: 101}}, at)
+	s.apply(Quote{Kind: KindStock, Volume: 10200, Price: 10}, at)
+	if s.points[0].Vol != 10200 || s.bars["1m"].V != 10200 {
+		t.Fatalf("校准的量不应在后续快照重复累计: %+v %+v", s.points, s.bars["1m"])
+	}
+}
