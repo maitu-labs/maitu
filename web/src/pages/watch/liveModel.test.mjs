@@ -286,3 +286,107 @@ test('withLiveToday keeps one volume unit across five days for indices', async (
   assert.deepEqual(appended[1].points.map((p) => p.vol), [0, 0, 0])
   assert.equal(withLiveToday(days, null, true), days)
 })
+
+test('late snapshot cannot undo newer minutes, new day and new stream reset the sequence', () => {
+  const frame = (date, seq, price, generation = 'a') => ({ date, seq, generation, full: true, preClose: 10, points: [{ i: 0, price }] })
+  const s = mergeMinute(null, frame('2026-12-10', 12, 11))
+  assert.equal(mergeMinute(s, frame(s.date, 11, 10)).points[0].price, 11)
+  const next = mergeMinute(s, { ...frame('2026-12-11', 1, 12), preClose: 0 })
+  assert.equal(next.preClose, 0)
+  assert.equal(mergeMinute(next, frame(s.date, 20, 11)), next)
+  assert.equal(mergeMinute(s, frame(s.date, 1, 12, 'b')).points[0].price, 12)
+})
+
+test('adjusted live bars and 52-week prices share one ex-rights reference', async () => {
+  const { dailyBasis } = await import('./liveModel.ts')
+  const data = { kind: 'stock', close: [9, 10], adjusted: [18, 20], dates: ['2026-12-09', '2026-12-10'], nextSession: '2026-12-11' }
+  const live = { date: '2026-12-11', pc: 5 }
+  const q = dailyBasis(data, 'qfq', live)
+  assert.deepEqual(q.prices, [4.5, 5])
+  const h = dailyBasis(data, 'hfq', live)
+  assert.equal(h.ratio * 5, 20)
+  assert.equal(dailyBasis(data, 'qfq', { ...live, date: '2026-12-14' }).defer, true)
+  assert.equal(dailyBasis(data, 'hfq', { ...live, pc: 0 }).defer, true)
+  assert.equal(dailyBasis(data, 'none', live).ratio, 1)
+})
+
+test('five-day rollover keeps the live afternoon, calibration fills missing morning points', async () => {
+  const { withLiveToday } = await import('./liveModel.ts')
+  const p = i => ({ i, price: i, vol: 100 })
+  const first = { date: '2026-12-10', points: [p(0), p(1)], preClose: 12 }
+  const session = withLiveToday([first], { ...first, points: [p(239)] }, false)
+  const result = withLiveToday(session, { ...first, date: '2026-12-11', points: [p(0)] }, false)
+  assert.deepEqual(result[0].points.map(p => p.i), [0, 1, 239])
+})
+
+test('minute startup holds at most one update per bar, clears the buffer on failure', async () => {
+  const { minuteBuffer } = await import('./liveModel.ts')
+  const q = minuteBuffer(2)
+  for (let i = 1; i <= 500; i++) q.push({ bar: bar(i, i) })
+  q.push({ bar: bar(500, 501) })
+  assert.deepEqual(q.finish([]).map(b => b.c), [499, 501])
+  q.push({ bar: bar(501, 502) })
+  q.fail()
+  q.push({ bar: bar(502, 503) })
+  assert.deepEqual(q.finish([]), [])
+})
+
+test('a slow first tick request coalesces pushes, discards temporary IDs and handles rollover and truncation', async () => {
+  const { tickSession } = await import('./tickSession.ts')
+  const pending = []
+  let feed
+  const s = tickSession(since => new Promise(resolve => pending.push({ since, resolve })), x => { feed = x })
+  const push = (id, date = '2026-12-10') => ({ last: id, date, generation: date, ticks: [{ id }] })
+  const first = s.load()
+  for (let i = 1; i < 20; i++) s.push(push(i))
+  assert.equal(pending.length, 1)
+  pending.shift().resolve({ available: true, focus: false, ticks: [{ id: 500 }] })
+  await first
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].since, 0)
+  pending.shift().resolve({ available: true, focus: true, ...push(19) })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(feed.ticks.map(x => x.id), [19])
+  for (let i = 20; i <= 500; i++) s.push(push(i))
+  s.push(push(1, '2026-12-11'))
+  assert.deepEqual(feed.ticks.map(x => x.id), [1])
+  assert.equal(pending[0].since, 0)
+  pending.shift().resolve({ available: true, focus: true, ...push(1, '2026-12-11') })
+  await new Promise(resolve => setImmediate(resolve))
+  const refresh = s.load()
+  assert.equal(pending[0].since, 1)
+  pending.shift().resolve({ available: true, focus: true, truncated: true, ...push(500, '2026-12-11') })
+  await refresh
+  assert.equal(feed.gap, true)
+  assert.deepEqual(feed.ticks.map(x => x.id), [500])
+})
+
+test('recovery pages back to overlap, preserves a newer live bar, reports missing history', async () => {
+  const { recoverTail, mergeTail } = await import('../../kline/recoverTail.ts')
+  const page = async offset => ({ bars: [9, 10].map(t => bar(t - offset, 8)), next: offset + 2, more: true })
+  const recovered = await recoverTail(3, page)
+  assert.deepEqual(recovered.bars.map(x => x.t), [3,4,5,6,7,8,9,10])
+  assert.equal(recovered.gap, false)
+  const old = [bar(3, 1)]
+  assert.deepEqual(mergeTail([...old, bar(10, 12)], old, recovered.bars).map(x => x.c), [8,8,8,8,8,8,8,12])
+  assert.equal((await recoverTail(3, page, 2)).gap, true)
+  assert.equal((await recoverTail(3, async () => ({ ...await page(0), more: false }))).gap, true)
+})
+
+test('search ignores stale answers and IME keystrokes', async () => {
+  const { acceptsSearchKey } = await import('./liveModel.ts')
+  const enter = { key: 'Enter' }
+  assert.equal(acceptsSearchKey(enter, 'B', 'A'), false)
+  assert.equal(acceptsSearchKey({ ...enter, isComposing: true }, 'A', 'A'), false)
+  assert.equal(acceptsSearchKey({ key: 'ArrowDown', keyCode: 229 }, 'A', 'A'), false)
+  assert.equal(acceptsSearchKey(enter, 'A', 'A'), true)
+})
+
+test('one-shot REST can fill the morning but cannot overwrite intervening push prices', async () => {
+  const { minuteSnapshot } = await import('./liveModel.ts')
+  const frame = { date: '2026-12-10', full: true, preClose: 10, points: [{ i: 0, price: 9 }, { i: 1, price: 10 }] }
+  const during = mergeMinute(null, { ...frame, seq: 20, generation: 'b', full: false, points: [{ i: 1, price: 11 }] })
+  const result = minuteSnapshot(during, frame, during)
+  assert.deepEqual(result.points.map(p => p.price), [9, 11])
+  assert.equal(result.seq, 20)
+})

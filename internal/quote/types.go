@@ -307,14 +307,15 @@ type MinutePoint struct {
 
 // MinuteEvent 是 minute 主题的事件：Full 为 true 时 Points 是全天全量（校准后），否则只含变化的点。
 type MinuteEvent struct {
-	Kind      string        `json:"kind"`
-	Code      string        `json:"code"`
-	Date      string        `json:"date"`
-	PreClose  float64       `json:"preClose"`
-	Seq       uint64        `json:"seq"`
-	Full      bool          `json:"full"`
-	Synthetic bool          `json:"synthetic"`
-	Points    []MinutePoint `json:"points"`
+	Generation string        `json:"generation,omitempty"`
+	Kind       string        `json:"kind"`
+	Code       string        `json:"code"`
+	Date       string        `json:"date"`
+	PreClose   float64       `json:"preClose"`
+	Seq        uint64        `json:"seq"`
+	Full       bool          `json:"full"`
+	Synthetic  bool          `json:"synthetic"`
+	Points     []MinutePoint `json:"points"`
 }
 
 // Tick 是一笔逐笔成交。通达信逐笔时间只到分钟；ID 在当日内单调递增，用于 since 补齐。
@@ -329,9 +330,11 @@ type Tick struct {
 
 // TickEvent 是 tick 主题的事件：本次新增的逐笔；Gap 为 true 表示两次拉取之间新增过多、可能漏数。
 type TickEvent struct {
-	Kind  string `json:"kind"`
-	Code  string `json:"code"`
-	Last  uint64 `json:"last"`
-	Gap   bool   `json:"gap,omitempty"`
-	Ticks []Tick `json:"ticks"`
+	Date       string `json:"date"`
+	Generation string `json:"generation"`
+	Kind       string `json:"kind"`
+	Code       string `json:"code"`
+	Last       uint64 `json:"last"`
+	Gap        bool   `json:"gap,omitempty"`
+	Ticks      []Tick `json:"ticks"`
 }

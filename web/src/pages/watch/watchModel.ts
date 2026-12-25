@@ -463,12 +463,12 @@ export function compactLots(n: number): string {
  * 52 周最高、最低、区间位置都用这一条（以前位置用复权、最高最低用不复权，茅台除息后写“100% 位置”而最高是 1555）。
  * 复权序列缺失或长度不一致时退回不复权收盘。
  */
-export function qfqCloses(close: readonly number[], adjusted: readonly (number | null | undefined)[] | null | undefined): number[] {
+export function qfqCloses(close: readonly number[], adjusted: readonly (number | null | undefined)[] | null | undefined, anchor = close.at(-1)): number[] {
   const n = close.length
   if (!adjusted || adjusted.length !== n || !n) return [...close]
   const lastAdj = adjusted[n - 1]
   if (!(typeof lastAdj === 'number' && lastAdj > 0) || !(close[n - 1] > 0)) return [...close]
-  const k = close[n - 1] / lastAdj
+  const k = (anchor ?? close[n - 1]) / lastAdj
   return adjusted.map((x, i) => (typeof x === 'number' && x > 0 ? x * k : close[i]))
 }
 

@@ -13,10 +13,11 @@ import { INDEX_AMOUNT_VOLUME } from '../../charts/dayMinuteModel'
 import { newsMarkerDate } from '../../newsLogic'
 import { useToast } from '../../ui/Feedback'
 import { beijingDate } from '../../tdxView'
+import { mergeTail, recoverTail } from '../../kline/recoverTail'
 import { useBarFeed, useMinuteFeed } from './feeds'
 import {
-  aggregateDaily, applyBarEvent, closeOnlyFlags, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily, withLiveToday, withoutDay,
-  type BarEvent, type DailyRow, type LiveBar,
+  aggregateDaily, applyBarEvent, closeOnlyFlags, dailyBasis, minuteBuffer, daysFromMinuteBars, liveSlotLabel, mergeBars, prevCloseColumn, withLiveDaily, withLiveToday, withoutDay,
+  type BarEvent, type DailyRow, type LiveBar, type FiveDay,
 } from './liveModel'
 import { PERIODS, isDailyPeriod, isMinutePeriod, noTrade, noTradeNote, priceDigits, type WatchPeriod } from './watchModel'
 import { readStorage, writeStorage } from '../../safeStorage'
@@ -48,11 +49,11 @@ function useIdleDay(sec: Sec): string {
   return snap && noTrade(snap) ? snap.date : ''
 }
 
-function TimeSharePanel({ sec, preCloseHint, levels }: { sec: Sec; preCloseHint: number; levels: PriceLevel[] }) {
+function TimeSharePanel({ sec, levels }: { sec: Sec; levels: PriceLevel[] }) {
   const { state, error, loading } = useMinuteFeed(sec.kind, sec.ecode, true)
   const snap = useQuoteSnap(quoteKey(sec.kind, sec.ecode))
   const date = state?.date || snap?.date || ''
-  const pre = state?.preClose || snap?.preClose || preCloseHint
+  const pre = state?.preClose || (snap?.date === date ? snap.preClose : 0)
   const days = useMemo<TsDay[]>(() => (date ? [{ date, preClose: pre, points: state?.points ?? [] }] : []), [date, pre, state])
   const slotLabel = useSlotLabel(sec, date)
   if (snap && noTrade(snap)) return <Message>{noTradeNote(snap, beijingDate(Date.now())).chart}</Message>
@@ -67,25 +68,36 @@ function TimeSharePanel({ sec, preCloseHint, levels }: { sec: Sec; preCloseHint:
 // ---------------- 五日 ----------------
 
 function FiveDayPanel({ sec, daily, levels }: { sec: Sec; daily: SecuritySeries | null; levels: PriceLevel[] }) {
-  const [bars, setBars] = useState<{ label: string; c: number; v: number }[] | null>(null)
-  const [error, setError] = useState('')
+  const [pages, setPages] = useState<(LiveBar[] | null)[] | null>(null)
+  const [retry, setRetry] = useState(0)
   const { state } = useMinuteFeed(sec.kind, sec.ecode, true)
   const slotLabel = useSlotLabel(sec, state?.date ?? '')
   const idleDay = useIdleDay(sec)
+  const lastPages = useRef<(LiveBar[] | null)[] | null>(null)
+  const [previous, setPrevious] = useState<FiveDay | null>(null)
+  const latest = useRef<FiveDay | null>(null)
+  useEffect(() => {
+    const last = latest.current
+    if (state && last && state.date > last.date) { lastPages.current = null; setPrevious(last) }
+    if (state?.points.length) latest.current = state
+  }, [state])
   useEffect(() => {
     let alive = true
-    setBars(null)
-    setError('')
-    // 五日约 1200 根 1 分钟 K：分 3 页取（每页 ≤400）
-    Promise.all([0, 400, 800].map((off) => api.securityIntraday(sec.kind, sec.code, '1m', off, 400).catch(() => null))).then((pages) => {
+    const cached = lastPages.current
+    const offsets = [0, 400, 800]
+    Promise.all(offsets.map(async (off, i) => {
+      if (cached?.[i]) return cached[i]
+      try { return (await api.securityIntraday(sec.kind, sec.code, '1m', off, 400)).bars }
+      catch { return null }
+    })).then(next => {
       if (!alive) return
-      const all = pages.flatMap((p) => p?.bars ?? [])
-      if (!all.length) setError('1 分钟 K 线暂时取不到')
-      const seen = new Set<number>()
-      setBars(all.filter((b) => (seen.has(b.t) ? false : (seen.add(b.t), true))).sort((a, b) => a.t - b.t))
+      lastPages.current = next
+      setPages(next)
     })
     return () => { alive = false }
-  }, [sec.kind, sec.code])
+  }, [sec.kind, sec.code, previous, retry])
+  const missing = pages?.flatMap((p, i) => p ? [] : [i + 1]) ?? []
+  const bars = useMemo(() => pages?.reduce<LiveBar[]>((recent, page) => mergeBars(page ?? [], recent), []) ?? null, [pages])
   const days = useMemo(() => {
     if (!bars) return []
     const closeBefore = (date: string) => {
@@ -95,10 +107,14 @@ function FiveDayPanel({ sec, daily, levels }: { sec: Sec; daily: SecuritySeries 
     }
     // 今天用实时分时替换（更及时，且带真实均价）；指数的量沿用 1 分钟 K（实时点的量是成交额），见 withLiveToday。
     const real = withoutDay(bars, idleDay)
-    return withLiveToday(daysFromMinuteBars(real, closeBefore, 5), idleDay ? null : state, sec.kind === 'index')
-  }, [bars, daily, state, sec.kind, idleDay])
+    const history = daysFromMinuteBars(real, closeBefore, 5)
+    const index = sec.kind === 'index'
+    const saved = withLiveToday(history, previous, index)
+    return withLiveToday(saved, idleDay ? null : state, index)
+  }, [bars, daily, state, previous, sec.kind, idleDay])
   if (!bars) return <Message>正在取五日分时…</Message>
-  if (!days.length) return <Message>{error || '没有最近 5 个交易日的分钟数据'}</Message>
+  if (missing.length) return <Message>五日分时第 {missing.join('、')} 页缺失 <button className="btn" onClick={() => setRetry(n => n + 1)}>重试缺失页</button></Message>
+  if (!days.length) return <Message>没有最近 5 个交易日的分钟数据</Message>
   return <TimeShareChart days={days} basePreClose={days[0].preClose} digits={priceDigits(sec.kind)} avgNote="前几日均价按分钟收盘价估算" levels={levels} slotLabel={slotLabel} />
 }
 
@@ -117,40 +133,55 @@ function MinuteKlinePanel({ sec, period, technical, levels }: { sec: Sec; period
   const [loadingMore, setLoadingMore] = useState(false)
   const req = useRef(0)
   const paging = useRef({ next: 0, hasMore: false, busy: false, retryAt: 0 })
-  const pending = useRef<BarEvent[]>([])
+  const pending = useRef(minuteBuffer())
+  const [retry, setRetry] = useState(0)
+  const current = useRef(allBars)
+  useEffect(() => { current.current = allBars }, [allBars])
+  const recovering = useRef(false)
   useEffect(() => {
     const id = ++req.current
     setBars([])
     setState('loading')
     setError('')
-    pending.current = []
+    pending.current = minuteBuffer()
     paging.current = { next: 0, hasMore: false, busy: false, retryAt: 0 }
     api.securityIntraday(sec.kind, sec.code, period, 0, 320).then((r) => {
       if (id !== req.current) return
       paging.current.next = r.nextOffset
       paging.current.hasMore = r.hasMore
-      let out: LiveBar[] = r.bars
-      for (const ev of pending.current) out = applyBarEvent(out, ev).bars // 历史回来之前到达的推送
-      pending.current = []
-      setBars(out)
+      setBars(pending.current.finish(r.bars))
       setState('ready')
     }, (e: Error) => {
       if (id !== req.current) return
       setError(e.message)
+      pending.current.fail()
       setState('error')
     })
-  }, [sec.kind, sec.code, period])
-  const ready = state === 'ready'
+    return () => { req.current++ }
+  }, [sec.kind, sec.code, period, retry])
   const onEvent = useCallback((ev: BarEvent) => {
-    if (!ready) { pending.current.push(ev); return }
-    setBars((prev) => applyBarEvent(prev, ev).bars)
-  }, [ready])
+    if (state === 'loading') pending.current.push(ev)
+    if (state === 'ready') setBars((prev) => applyBarEvent(prev, ev).bars)
+  }, [state])
   const refreshTail = useCallback(async () => {
+    if (state !== 'ready' || recovering.current) return
     const id = req.current
-    const r = await api.securityIntraday(sec.kind, sec.code, period, 0, 5).catch(() => null)
-    if (r && id === req.current) setBars((prev) => mergeBars(prev, r.bars))
-  }, [sec.kind, sec.code, period])
-  useBarFeed(sec.kind, sec.ecode, period, true, onEvent, refreshTail, refreshTail)
+    const before = current.current
+    recovering.current = true
+    try {
+      const result = await recoverTail(before.at(-1)?.t ?? 0, async offset => {
+        const r = await api.securityIntraday(sec.kind, sec.code, period, offset, offset ? 320 : 20)
+        return { bars: r.bars, next: r.nextOffset, more: id === req.current && r.hasMore }
+      })
+      if (id !== req.current) return
+      setBars(prev => mergeTail(prev, before, result.bars))
+      if (result.gap) toast.error('分钟 K 线未补到断线前，部分时段缺失')
+    } catch {
+      if (id === req.current) toast.error('分钟 K 线补取失败，部分时段可能缺失')
+    } finally { recovering.current = false }
+  }, [sec.kind, sec.code, period, state, toast])
+  const reconnect = () => state === 'error' ? setRetry(n => n + 1) : void refreshTail()
+  useBarFeed(sec.kind, sec.ecode, period, true, onEvent, refreshTail, reconnect)
   const loadOlder = useCallback(() => {
     const p = paging.current
     if (!p.hasMore || p.busy || Date.now() < p.retryAt) return
@@ -186,7 +217,7 @@ function MinuteKlinePanel({ sec, period, technical, levels }: { sec: Sec; period
     }, technical)
   }, [bars, idleDay, technical, period, sec.kind, chartTheme, levels])
   if (state === 'loading') return <Message>正在取 {MINUTE_LABEL[period]} K 线…</Message>
-  if (state === 'error') return <Message>{MINUTE_LABEL[period]} K 线暂时取不到：{error}</Message>
+  if (state === 'error') return <Message>{MINUTE_LABEL[period]} K 线暂时取不到：{error} <button className="btn" onClick={() => setRetry(n => n + 1)}>重试</button></Message>
   if (!data) return <Message>还没有 {MINUTE_LABEL[period]} K 线</Message>
   return <div className="wchart"><LwcKline data={data} height={0} seriesKey={`${sec.kind}:${sec.code}:${period}`} onReachLeft={loadOlder} loadingMore={loadingMore} fill /></div>
 }
@@ -219,15 +250,6 @@ type DailyProps = {
   onOpenDay?: (date: string, at: { x: number; y: number }) => void
 }
 
-function adjustedPrices(data: SecuritySeries, mode: AdjustMode): number[] {
-  if (data.kind === 'ofund') return mode === 'none' ? data.close : data.adjusted
-  if (mode === 'none') return data.close
-  if (mode === 'hfq') return data.adjusted
-  const n = data.adjusted.length
-  const k = n > 0 && data.adjusted[n - 1] > 0 ? data.close[n - 1] / data.adjusted[n - 1] : 1
-  return data.adjusted.map((x) => x * k)
-}
-
 function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situations, tradeFocus, benchmark, onReachLeft, loadingMore, onVisibleRange, onCrosshairDate, realtime, levels, onOpenDay }: DailyProps) {
   const chartTheme = useChartTheme()
   const snap = useQuoteSnap(realtime ? quoteKey(sec.kind, sec.ecode) : null)
@@ -245,16 +267,14 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
   const kline = useMemo<KlineData | null>(() => {
     void chartTheme
     if (!data.dates.length) return null
-    const prices = adjustedPrices(data, mode)
+    const { prices, ratio, defer } = dailyBasis(data, mode, live)
     const hasK = !!data.high
     const scale = (xs: (number | null)[] | undefined) => (hasK && xs ? xs.map((x, i) => (x === null ? null : (x * prices[i]) / data.close[i])) : null)
     const o = scale(data.open), h = scale(data.high), l = scale(data.low)
     // 前收按复权因子折算（不复权口径下除权除息日不会算出不存在的跌幅）；场外基金的累计净值不是乘法复权，不给，退回上一根收盘。
     const pcs = data.kind === 'ofund' ? null : prevCloseColumn(prices, data.adjusted)
     let rows: DailyRow[] = data.dates.map((date, i) => ({ date, o: o?.[i] ?? null, h: h?.[i] ?? null, l: l?.[i] ?? null, c: prices[i], v: hasK ? data.volume?.[i] ?? null : null, a: data.amount?.[i] ?? null, ...(pcs ? { pc: pcs[i] } : {}) }))
-    const n = data.close.length
-    const ratio = mode === 'hfq' && n > 0 && data.close[n - 1] > 0 ? prices[n - 1] / data.close[n - 1] : 1
-    if (live && data.kind !== 'ofund') rows = withLiveDaily(rows, live, ratio)
+    if (!defer && live && data.kind !== 'ofund') rows = withLiveDaily(rows, live, ratio)
     if (period !== '1d') rows = aggregateDaily(rows, period === '1w' ? 'week' : 'month')
     const ohlc = hasK // 指数等只有收盘价的画折线，当日实时只更新最后一个点
     const markers: KlineMarker[] = []
@@ -288,7 +308,7 @@ function DailyKlinePanel({ sec, period, data, mode, technical, fills, news, situ
       volume: ohlc ? rows.map((r) => r.v) : null, amount: data.kind !== 'index' && rows.some((r) => r.a != null) ? rows.map((r) => r.a ?? null) : null,
       prevClose: pcs ? rows.map((r) => r.pc ?? null) : null,
       currency: data.kind === 'index' ? undefined : '元', closeOnly: ohlc ? closeOnlyFlags(rows) : undefined, markers, tradeFocus: period === '1d' ? tradeFocus : undefined,
-      title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）`, liveNote: live && data.kind !== 'index' ? '当前这根实时' : undefined, digits: priceDigits(data.kind),
+      title: data.kind === 'index' ? `${label}（指数）` : `${label}（${modeText}）`, liveNote: defer ? '日线衔接待确认，暂不拼接实时价' : live && data.kind !== 'index' ? '当前这根实时' : undefined, digits: priceDigits(data.kind),
       priceLevels: mode !== 'hfq' && levels?.length ? levels : undefined,
     }
     return data.kind === 'ofund' ? { ...base, lines: [] } : withTechnicalIndicators(base, technical, period === '1d' ? benchmark : undefined)
@@ -363,7 +383,6 @@ export function ChartPanel(props: {
     }, () => {})
     return () => { alive = false }
   }, [compareFrom])
-  const preCloseHint = data && data.close.length > 1 ? data.close[data.close.length - 1] : 0
   const showAdjust = isDailyPeriod(period) && data && data.kind !== 'index'
   // 日 K 双击某一根：弹出这一天的分时卡片；当天直接切到“分时”页（实时分时）。换标的、换周期时关掉。
   const [dayCard, setDayCard] = useState<{ date: string; at: { x: number; y: number } } | null>(null)
@@ -376,9 +395,9 @@ export function ChartPanel(props: {
   }, [hasTs, onPeriod])
   const loadDay = useCallback((date: string, signal: AbortSignal) => api.securityMinuteDay(sec.kind, sec.ecode, date, signal), [sec.kind, sec.ecode])
   let body: React.ReactNode
-  if (period === 'ts') body = <TimeSharePanel sec={sec} preCloseHint={preCloseHint} levels={decision} />
-  else if (period === '5d') body = <FiveDayPanel sec={sec} daily={data} levels={decision} />
-  else if (isMinutePeriod(period)) body = <MinuteKlinePanel sec={sec} period={period} technical={technical} levels={decision} />
+  if (period === 'ts') body = <TimeSharePanel key={sec.ecode} sec={sec} levels={decision} />
+  else if (period === '5d') body = <FiveDayPanel key={sec.ecode} sec={sec} daily={data} levels={decision} />
+  else if (isMinutePeriod(period)) body = <MinuteKlinePanel key={`${sec.ecode}:${period}`} sec={sec} period={period} technical={technical} levels={decision} />
   else if (!data) body = <Message>{props.dataError ? `日线加载失败：${props.dataError}` : '正在加载日线…'}</Message>
   else body = <DailyKlinePanel sec={sec} period={period} data={data} mode={props.mode} technical={technical} fills={props.fills} news={props.news} situations={props.situations}
     tradeFocus={props.tradeFocus} benchmark={compareFrom && benchmark?.from === compareFrom ? benchmark.closes : undefined}
