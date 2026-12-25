@@ -459,3 +459,35 @@ func TestPendingSplitRatio(t *testing.T) {
 }
 
 func usNear(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+
+func TestOvernightMatchesFullHistoryWithSplit(t *testing.T) {
+	srv, _, st := newTestServerWithStore(t)
+	ctx := t.Context()
+	bars := []store.IntlBar{
+		{Date: "2026-12-10", Close: 80}, {Date: "2026-12-11", Close: 100},
+		{Date: "2026-12-14", Close: 51}, {Date: "2026-12-15", Close: 53},
+	}
+	if _, err := st.UpsertIntlBars(ctx, job.USMarketID, "AAA", "fixture", bars); err != nil {
+		t.Fatal(err)
+	}
+	actions := []store.IntlAction{{ExDate: "2026-12-14", SplitRatio: 2}}
+	if _, err := st.UpsertIntlActions(ctx, job.USMarketID, "AAA", "fixture", actions); err != nil {
+		t.Fatal(err)
+	}
+	date := "2026-12-14"
+	full, err := st.IntlBars(ctx, job.USMarketID, "AAA", "", date)
+	if err != nil || len(full) != 3 {
+		t.Fatalf("full=%+v err=%v", full, err)
+	}
+	adj, _ := adjustSplits(full[len(full)-2:], actions)
+	got, ok := srv.usOvernightItem(ctx, "AAA", date, map[string]job.USQuote{"AAA": {Date: "2026-12-15", Price: 53, PrevClose: 51}})
+	want := usOvernightItem{Code: "AAA", Date: date, Close: 51, PrevClose: adj[0].Close, Pct: (51/adj[0].Close - 1) * 100}
+	if !ok || got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for _, missing := range []string{"2026-12-10", "2026-12-13"} {
+		if _, ok := srv.usOvernightItem(ctx, "AAA", missing, nil); ok {
+			t.Fatalf("no valid pair for %s", missing)
+		}
+	}
+}
