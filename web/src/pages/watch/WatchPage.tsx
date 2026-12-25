@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTerminalHost } from '../../ui/useTerminalHost'
 import { Plus, Search, X } from 'lucide-react'
 import { api, type MyDay, type NewsItem, type SecurityHit, type SecuritySeries } from '../../api'
+import { useJobFinished } from '../../hooks/useJobFinished'
 import type { PriceAlert, StockSituations } from '../../api/types'
 import { PriceAlertDialog } from '../../PriceAlerts'
 import { stalledNote } from '../../alertTargetModel'
@@ -125,6 +126,17 @@ function useDailySeries(target: Target | null) {
       if (r.needsRefresh) api.securitySeries(kind, code, { from }).then(apply, (e: Error) => { if (id === req.current && !r.dates.length) setError(e.message) })
     }, (e: Error) => { if (id === req.current) setError(e.message) })
   }, [kind, code, from])
+  // 收盘后的日线同步完成：重取一次，保留已经翻出来的更早历史。页面开着过夜时，第二天才不会缺前一天那根。
+  useJobFinished(() => {
+    if (!kind || !code) return
+    const id = req.current
+    api.securitySeries(kind, code, { from: more.current.earliest || from, local: true }).then((r) => {
+      if (id !== req.current || !r.dates.length) return
+      setSeries(r)
+      more.current.hasMore = !!r.hasMore
+      more.current.earliest = r.dates[0]
+    }, () => {})
+  })
   const loadOlder = useCallback(() => {
     const m = more.current
     if (!kind || !code || !m.hasMore || m.busy || !m.earliest || Date.now() < m.retryAt) return
