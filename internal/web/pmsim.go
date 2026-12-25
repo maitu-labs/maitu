@@ -22,31 +22,31 @@ func (s *Server) configuredPMSim() *pmtrade.Sim {
 	s.mu.RLock()
 	broker, pm := s.pmSim, s.opt.PM
 	s.mu.RUnlock()
-	if pm != nil && !pm.Configured() {
+	if !pm.Configured() {
 		return nil
 	}
 	return broker
 }
 
 // 关闭行情后只回放本地账本，未结算持仓不尝试取价。
-func (s *Server) readPMSim() *pmtrade.Sim {
+func (s *Server) readPMSim() (broker *pmtrade.Sim, readOnly bool) {
 	if broker := s.configuredPMSim(); broker != nil {
-		return broker
+		return broker, false
 	}
-	return pmtrade.NewSim(s.store, nil)
+	return pmtrade.NewSim(s.store, nil), true
 }
 
 func (s *Server) getPMSim(w http.ResponseWriter) *pmtrade.Sim {
 	broker := s.configuredPMSim()
 	if broker == nil {
-		writeErr(w, http.StatusBadRequest, "未配置预测市场数据源")
+		writeErr(w, http.StatusBadRequest, "预测市场行情未启用或不可用，模拟账户当前只读。请启用行情后再操作。")
 		return nil
 	}
 	return broker
 }
 
 func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
-	broker := s.readPMSim()
+	broker, readOnly := s.readPMSim()
 	ctx := r.Context()
 	accts, err := s.store.PMSimAccounts(ctx)
 	if err != nil {
@@ -68,7 +68,7 @@ func (s *Server) pmSimState(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": views, "globalHalt": halt, "defaults": pmsim.DefaultParams()})
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": views, "readOnly": readOnly, "globalHalt": halt, "defaults": pmsim.DefaultParams()})
 }
 
 func (s *Server) createPMSimAccount(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +107,7 @@ func (s *Server) createPMSimAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pmSimAccount(w http.ResponseWriter, r *http.Request) {
-	broker := s.readPMSim()
+	broker, readOnly := s.readPMSim()
 	id, ok := pathID(r, "id")
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "账户 ID 无效")
@@ -124,10 +124,16 @@ func (s *Server) pmSimAccount(w http.ResponseWriter, r *http.Request) {
 	if len(v.Orders) > 300 {
 		v.Orders = v.Orders[:300]
 	}
-	writeJSON(w, http.StatusOK, v)
+	writeJSON(w, http.StatusOK, struct {
+		pmtrade.AccountView
+		ReadOnly bool `json:"readOnly"`
+	}{v, readOnly})
 }
 
 func (s *Server) setPMSimParams(w http.ResponseWriter, r *http.Request) {
+	if s.getPMSim(w) == nil {
+		return
+	}
 	id, ok := pathID(r, "id")
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "账户 ID 无效")
@@ -156,6 +162,9 @@ func (s *Server) setPMSimParams(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deletePMSimAccount(w http.ResponseWriter, r *http.Request) {
+	if s.getPMSim(w) == nil {
+		return
+	}
 	id, ok := pathID(r, "id")
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "账户 ID 无效")

@@ -11,3 +11,8 @@ export function simTotals(accounts: PMAccountView[]) {
   }
   return { equity, pnl: equity - initial }
 }
+
+/** 旧版账本没有权限字段，配置未知时保留只读访问。 */
+export function simReadOnly(ledger: { readOnly?: boolean } | null) {
+  return ledger?.readOnly !== false
+}

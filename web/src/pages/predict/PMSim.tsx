@@ -10,6 +10,7 @@ import { useConfirm, useToast } from '../../ui/Feedback'
 import DataTable, { type DataColumn } from '../../ui/DataTable'
 import { KpiStrip } from '../../ui/KpiStrip'
 import { ErrorState } from '../../ui/StateViews'
+import { simReadOnly } from './simTotals'
 
 const cents = (p: number) => `${fmtNumber(p * 100,1)}¢`
 const signed = (x: number) => (
@@ -78,6 +79,8 @@ const PM_ORDER_COLUMNS: DataColumn<PMOrder>[] = [
 export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[] }) {
   const [accts, setAccts] = useState<PMAccountView[] | null>(null)
   const [halt, setHalt] = useState(false)
+  const [canWrite, setCanWrite] = useState(false)
+  const readOnly = !!offlineAccounts || !canWrite
   const [name, setName] = useState('')
   const [cash, setCash] = useState('1000')
   const [error, setError] = useState('')
@@ -89,8 +92,13 @@ export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[
         (r) => {
           setAccts(r.accounts)
           setHalt(r.globalHalt)
+          setCanWrite(!simReadOnly(r))
+          setError('')
         },
-        (e: Error) => setError(e.message),
+        (e: Error) => {
+          setCanWrite(false)
+          setError(e.message)
+        },
       ),
     [],
   )
@@ -131,9 +139,9 @@ export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <strong className="text-sm font-semibold">二元结果模拟盘</strong>
-          <span className="text-xs text-[var(--ink-2)]">{offlineAccounts ? '行情已关闭 · 只读' : '按实时盘口逐档吃单（IOC），按市场结果结算'}</span>
+          <span className="text-xs text-[var(--ink-2)]">{readOnly ? '只读' : '按实时盘口逐档吃单（IOC），按市场结果结算'}</span>
         </div>
-        {!offlineAccounts && (
+        {!readOnly && (
           <button
             className={
               halt
@@ -200,7 +208,7 @@ export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[
         </table>
       </div>
 
-      {!offlineAccounts && (
+      {!readOnly && (
         <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--line)] bg-[var(--bg-subtle)] px-5 py-3">
           <span className="text-xs font-medium text-[var(--ink-2)]">新建账户</span>
           <input className={`${inputCls} w-40`} placeholder="账户名称" value={name} onChange={(e) => setName(e.target.value)} />
@@ -217,8 +225,8 @@ export function SimPanel({ offlineAccounts }: { offlineAccounts?: PMAccountView[
 }
 
 /** 账户详情页。 */
-export function AccountPage({ id, readOnly = false }: { id: number; readOnly?: boolean }) {
-  const [v, setV] = useState<PMAccountView | null>(null)
+export function AccountPage({ id }: { id: number }) {
+  const [v, setV] = useState<(PMAccountView & { readOnly: boolean }) | null>(null)
   const [p, setP] = useState<PMSimParams | null>(null)
   const [error, setError] = useState('')
   const [msg, setMsg] = useState('')
@@ -230,8 +238,12 @@ export function AccountPage({ id, readOnly = false }: { id: number; readOnly?: b
         (r) => {
           setV(r)
           setP(r.account.params)
+          setError('')
         },
-        (e: Error) => setError(e.message),
+        (e: Error) => {
+          setV((prev) => prev && { ...prev, readOnly: true })
+          setError(e.message)
+        },
       ),
     [id],
   )
@@ -244,6 +256,8 @@ export function AccountPage({ id, readOnly = false }: { id: number; readOnly?: b
     return <div className="page">{error ? <ErrorState error={error} /> : <div className="panel empty">加载中…</div>}</div>
   }
 
+  // 权限随账本轮询刷新。离线或刷新失败时，只保留上次成功读取的数据。
+  const readOnly = simReadOnly(v)
   const save = (next: PMSimParams) =>
     api.pmSimParams(id, next).then(
       () => {
@@ -293,7 +307,7 @@ export function AccountPage({ id, readOnly = false }: { id: number; readOnly?: b
           </a>
           <div className="flex items-center gap-2.5">
             <h1 className="m-0">{v.account.name}</h1>
-            {readOnly && <span className="tag tag-muted">只读</span>}
+            {readOnly && <span className="tag tag-muted" title="行情未启用或无法确认配置，暂时不可修改或删除账户">只读</span>}
             {v.globalHalt && <span className="tag tag-bad">全局熔断中</span>}
             {p.halted && <span className="tag tag-bad">账户熔断中</span>}
           </div>
@@ -354,7 +368,7 @@ export function AccountPage({ id, readOnly = false }: { id: number; readOnly?: b
       <section className="panel overflow-hidden">
         <div className="panel-head border-b border-[var(--line)]">
           <strong>持仓</strong>
-          <span className="muted small">{readOnly ? '行情已关闭' : '未结算按买一估值，每 15 秒自动刷新'}</span>
+          <span className="muted small">{readOnly ? '只读账本' : '未结算按买一估值，每 15 秒自动刷新'}</span>
         </div>
         <div className="table-scroll">
           <table className="table">

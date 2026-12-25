@@ -19,21 +19,21 @@ export default function Predict() {
   const [configured, setConfigured] = useState<boolean | null>(null)
   useEffect(() => { const on = () => setSlug(slugFromHash()); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on) }, [])
   useEffect(() => {
-    if (!slug) return
+    if (!slug || slug === 'acct') return
     let alive = true
     api.pm().then((s) => { if (alive) setConfigured(s.configured) }, () => { if (alive) setConfigured(true) }) // 查询失败时照常打开，由子页显示错误
     return () => { alive = false }
   }, [slug])
   const rest = predictRest()
   const acctId = rest[0] === 'acct' && /^\d+$/.test(rest[1] ?? '') ? Number(rest[1]) : 0
-  if (slug && configured === null) return <PanelFallback />
+  if (slug && slug !== 'acct' && configured === null) return <PanelFallback />
   const deep = slug && configured
   // v5 W11b：“加密行情 ｜ Polymarket”分段由页面自己画（外壳不再渲染加密工作区的二级导航），位置和原来的二级导航一样在页面最上面。
   return (
     <>
       <WorkspaceSegment path="predict" className="mb-3" />
       <Suspense fallback={<PanelFallback />}>
-        {acctId ? <AccountPage id={acctId} readOnly={!configured} /> : deep ? <EventDetail key={slug} slug={slug} /> : <Home />}
+        {acctId ? <AccountPage key={acctId} id={acctId} /> : deep ? <EventDetail key={slug} slug={slug} /> : <Home />}
       </Suspense>
     </>
   )
