@@ -52,6 +52,8 @@ func customDefaults(s backtest.CustomSpec) *backtest.CustomSpec {
 	if s.PositionPct == 0 {
 		s.PositionPct = 1
 	}
+	// 只设置内置条件模板。用户副本和已保存的策略从库中按原值读取。
+	s.ExecLag = 1
 	return &s
 }
 
@@ -99,10 +101,9 @@ func Builtins() []Builtin {
 			Custom: customDefaults(backtest.CustomSpec{
 				BuyLogic: "and", BuyRules: []backtest.CustomRule{{Type: "price_ma", Op: "gt", Param1: 200}},
 				SellLogic: "or", SellRules: []backtest.CustomRule{{Type: "price_ma", Op: "lt", Param1: 200}},
-				ExecLag: 1,
 			}),
 		},
-		// 以下 6 条原是 GET /api/custom-strategies 的内置模板（internal/web/custom_strategy.go），原样搬来；“越跌越买”去掉了“（推荐）”。
+		// 以下 6 条原是 GET /api/custom-strategies 的内置模板（internal/web/custom_strategy.go）；“越跌越买”去掉了“（推荐）”。
 		{
 			Slug: "phased-dip", Name: "越跌越买 · 分批建仓", Kind: KindRule, Copyable: true,
 			Description: "大盘温度 ≤ 30° 或距 60 日高点回撤 ≥ 12% 时每次分批建仓 30%（间隔 5 日、再跌 4% 补仓），温度 ≥ 75° 分批止盈 50%",

@@ -10,6 +10,17 @@ import (
 	"market-thermometer/internal/market"
 )
 
+func TestAlignFastRolesRequireSameDay(t *testing.T) {
+	raw := map[market.Role][]ds.Point{
+		market.RoleClose:  {{Date: "2025-01-03"}, {Date: "2025-01-07"}},
+		market.RoleAmount: {{Date: "2025-01-02", Value: 100}, {Date: "2025-01-06", Value: 123}},
+	}
+	got := Align(raw, 5).Series[market.RoleAmount]
+	if !math.IsNaN(got[0]) || !math.IsNaN(got[1]) {
+		t.Fatalf("跨日成交额 %v", got)
+	}
+}
+
 func TestAlignFillAndCalendar(t *testing.T) {
 	raw := map[market.Role][]ds.Point{
 		market.RoleClose:     {{Date: "2026-01-05", Value: 1}, {Date: "2026-01-06", Value: 2}, {Date: "2026-01-07", Value: 3}, {Date: "2026-01-08", Value: 4}},

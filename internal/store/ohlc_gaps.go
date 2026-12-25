@@ -9,10 +9,10 @@ import (
 // （没有扩展行，或者只有估值推算补的行）。K 线上这些日子画不出蜡烛和量柱。
 // 一字板（开高低收相同）是真实行情，不算缺失。
 
-// OHLCGapCount 是一只证券缺开高低的根数（只按计数比较，不联表，供数据健康页快速统计）。
+// OHLCGapCount 是一只证券缺开高低的根数。
 type OHLCGapCount struct {
 	Code    string
-	Missing int // 日线根数 − 有开高低的扩展行数
+	Missing int // 缺少同日开高低的日线根数
 }
 
 // OHLCGapSummary 是全库“只有收盘价”日线的统计。
@@ -30,8 +30,7 @@ func (s OHLCGapSummary) Missing() int {
 	return n
 }
 
-// StockOHLCGapSummary 按代码比较日线根数与有开高低的扩展行数（两次分组计数，不联表：
-// SQLite 回退下联表 1700 万行要几十秒）。扩展行几乎总有对应日线，计数差就是缺开高低的根数。
+// StockOHLCGapSummary 按代码与日期匹配，避免孤立的扩展行抵消缺口。
 // 普通版逐只数：ctx 标成后台扫描（WithBackgroundScan）时，用户在等别的全市场结果就先让路。
 func (s *Store) StockOHLCGapSummary(ctx context.Context) (OHLCGapSummary, error) {
 	var out OHLCGapSummary
@@ -46,9 +45,8 @@ func (s *Store) StockOHLCGapSummary(ctx context.Context) (OHLCGapSummary, error)
 		sortOHLCGaps(out.Codes)
 		return out, err
 	}
-	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, b.n, COALESCE(e.n, 0) FROM
-		(SELECT code, COUNT(*) AS n FROM stock_bar GROUP BY code) b
-		LEFT JOIN (SELECT code, COUNT(*) AS n FROM stock_daily_ext WHERE high > 0 GROUP BY code) e ON e.code = b.code`)
+	rows, err := s.duckRead.QueryContext(ctx, `SELECT b.code, COUNT(*), COUNT(e.d) FROM stock_bar b
+		LEFT JOIN stock_daily_ext e ON b.code=e.code AND b.d=e.d AND e.high>0 GROUP BY b.code`)
 	if err != nil {
 		return out, err
 	}
