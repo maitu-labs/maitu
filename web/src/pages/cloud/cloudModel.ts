@@ -20,6 +20,7 @@ export type CloudStock = {
   amount: number
   mv: number | null
   floatMv: number | null
+  sharesPending?: boolean
   amp: number | null
   /** 画图用的面积权重（按所选口径；缺值时按成交额折算，见 approx）。 */
   weight: number
@@ -55,6 +56,8 @@ export type CloudData = {
   approx: number
   /** 缺所选口径且没有成交额（停牌）、没法画出的只数。 */
   hidden: number
+  pendingApprox: number
+  pendingHidden: number
   size: CloudSizeKey
 }
 
@@ -92,7 +95,7 @@ export function exchangePrefixNote(st: { exName?: string; prefix?: string }): st
 export function rowReader(fields: string[] | undefined, plain?: Record<string, string>) {
   const list = fields?.length ? fields : DEFAULT_FIELDS
   const at = (name: string) => list.indexOf(name)
-  const idx = { code: at('code'), name: at('name'), pct: at('pct'), price: at('price'), amount: at('amount'), mv: at('mv'), floatMv: at('floatMv'), amp: at('amp') }
+  const idx = { code: at('code'), name: at('name'), pct: at('pct'), price: at('price'), amount: at('amount'), mv: at('mv'), floatMv: at('floatMv'), amp: at('amp'), sharesPending: at('sharesPending') }
   return (row: CloudStockRow) => {
     const code = String(row[idx.code] ?? '')
     const nm = splitExchangeName(String((idx.name >= 0 ? row[idx.name] : '') ?? ''), plain?.[code])
@@ -105,6 +108,7 @@ export function rowReader(fields: string[] | undefined, plain?: Record<string, s
     amount: (idx.amount >= 0 ? numOrNull(row[idx.amount]) : null) ?? 0,
     mv: idx.mv >= 0 ? numOrNull(row[idx.mv]) : null,
     floatMv: idx.floatMv >= 0 ? numOrNull(row[idx.floatMv]) : null,
+    ...(row[idx.sharesPending] === 1 ? { sharesPending: true } : {}),
     amp: idx.amp >= 0 ? numOrNull(row[idx.amp]) : null,
     }
   }
@@ -148,6 +152,8 @@ export function decodeCloud(data: Pick<MarketCloud, 'groups' | 'fields' | 'size'
   const stocks = new Map<string, CloudStock>()
   let approx = 0
   let hidden = 0
+  let pendingApprox = 0
+  let pendingHidden = 0
   for (const { s, l1, l2 } of raw) {
     const v = sizeValue(size, s)
     let weight = v ?? 0
@@ -157,8 +163,10 @@ export function decodeCloud(data: Pick<MarketCloud, 'groups' | 'fields' | 'size'
         weight = s.amount * ratio
         isApprox = true
         approx++
+        if (s.sharesPending) pendingApprox++
       } else {
         hidden++
+        if (size !== 'amount' && s.sharesPending) pendingHidden++
       }
     }
     stocks.set(s.code, { ...s, weight, approx: isApprox, l1, l2 })
@@ -190,7 +198,7 @@ export function decodeCloud(data: Pick<MarketCloud, 'groups' | 'fields' | 'size'
     })
   }
   groups.sort((a, b) => (a.code === 'other') !== (b.code === 'other') ? (a.code === 'other' ? 1 : -1) : b.weight - a.weight)
-  return { groups, stocks, sectors, approx, hidden, size }
+  return { groups, stocks, sectors, approx, hidden, pendingApprox, pendingHidden, size }
 }
 
 // ---------- 颜色分档 ----------
@@ -631,11 +639,18 @@ export function cloudFixOf(data: MarketCloud | null | undefined): CloudFix | nul
   return { text: status.text, canSync: status.canSync, pollMs: data.boards?.enabled ? (data.boards.running ? 10_000 : 30_000) : null }
 }
 
-/** 面积口径的说明：有折算或画不出的股票时写清只数（P4 遗留：北交所缺估值）。 */
-export function sizeNote(data: Pick<CloudData, 'approx' | 'hidden' | 'size'>): string {
+/** 面积口径的说明，股本待核与缺估值分别计数。 */
+export function sizeNote(data: Pick<CloudData, 'approx' | 'hidden' | 'pendingApprox' | 'pendingHidden' | 'size'>): string {
   const parts: string[] = []
-  if (data.approx > 0) parts.push(`${countText(data.approx)} 只缺${SIZE_LABEL[data.size]}（多为北交所），面积按成交额折算，格子带斜纹`)
-  if (data.hidden > 0) parts.push(`${countText(data.hidden)} 只停牌且缺${SIZE_LABEL[data.size]}，没有画出`)
+  const reasons = (all: number, pending: number, hidden: boolean) => {
+    const missing = all - pending
+    return [
+      pending > 0 ? `${countText(pending)} 只股本待核` : '',
+      missing > 0 ? `${countText(missing)} 只${hidden ? '停牌且' : ''}缺${SIZE_LABEL[data.size]}` : '',
+    ].filter(Boolean).join('、')
+  }
+  if (data.approx > 0) parts.push(`${reasons(data.approx, data.pendingApprox, false)}，面积按成交额折算，格子带斜纹`)
+  if (data.hidden > 0) parts.push(`${reasons(data.hidden, data.pendingHidden, true)}，没有画出`)
   return parts.join('；')
 }
 

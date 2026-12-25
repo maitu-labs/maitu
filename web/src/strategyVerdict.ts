@@ -4,6 +4,7 @@
 // 规则偏保守：“可以跟”要每一条都满足，缺数据也算不满足。
 // 本文件能被 node --test 直接导入（只用可擦除的类型语法）。
 import type { StrategyCheckSummary, StrategyItem, StrategyPendingInfo } from './api/types'
+import { isStrategyUpdating, STRATEGY_UPDATING } from './strategyStatus.ts'
 
 export type VerdictLevel = 'follow' | 'reference' | 'avoid' | 'none'
 /** 一条判断：ok 满足 / no 不满足 / missing 我们的数据还没接上，判断不了（按不满足算）。 */
@@ -84,7 +85,7 @@ const CHECK_PLAIN: Record<string, string> = {
 }
 
 /** 判断要用的字段。比率都是小数；没有的留空，会按“还没接上”处理，不要填 0。 */
-export type VerdictInput = {
+export type VerdictInput = Pick<StrategyItem, 'pending'> & StrategyPendingInfo & {
   cagr: number
   benchCagr: number
   /** 基准的白话，例如“一直拿着沪深300”。 */
@@ -118,7 +119,7 @@ function make(level: VerdictLevel, text: string, gap: string, checks: VerdictChe
 
 /** 策略库里一条策略的结论。 */
 export function strategyVerdict(item: VerdictFacts): Verdict {
-  const bt = item.backtest
+  const bt = isStrategyUpdating(item) ? null : item.backtest
   if (!bt) return make('none', item.pending ? (item.pendingNote || '回测正在后台计算') : '还没有回测', '', [])
   if (!bt.available) return make('none', bt.reason || '历史数据补齐后可回测', '', [])
   if (!finite(bt.cagr) || !finite(bt.benchCagr)) return make('none', '回测的年化还没算出来', '', [])
@@ -137,6 +138,7 @@ export function strategyVerdict(item: VerdictFacts): Verdict {
 
 /** 按一次回测（加体检、上线）下结论。纯函数：同样的输入永远得到同样的结论。 */
 export function judgeBacktest(bt: VerdictInput): Verdict {
+  if (isStrategyUpdating(bt)) return make('none', STRATEGY_UPDATING, '', [])
   const { bench, split, live } = bt
   const check = bt.check ?? null
   const waiting = !check && !!bt.checkPending

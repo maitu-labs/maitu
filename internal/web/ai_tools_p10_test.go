@@ -277,3 +277,17 @@ func TestExternalResearchStructsAreFullyWrapped(t *testing.T) {
 		t.Fatalf("structural keys or url handling wrong: %s", body)
 	}
 }
+
+func TestPreviewReturnsActualAssumptions(t *testing.T) {
+	srv, st := newToolServer(t)
+	seedIndexBars(t, st, "000300")
+	out, err := srv.AIToolRegistry().Call(t.Context(), "run_custom_backtest_preview", json.RawMessage(`{"target":{"kind":"index","code":"000300"},"from":"2014-01-01","buyRules":[{"type":"rsi","op":"lt","param1":14,"value":30}],"stopLossPct":10,"positionPct":0.3}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"positionPct":0.3`, `"stopLossPct":10`, `"costBps":10`, `"execLag":1`, `"param1":14`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("缺少实际参数 %s", want)
+		}
+	}
+}

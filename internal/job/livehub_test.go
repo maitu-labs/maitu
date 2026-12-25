@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	ds "market-thermometer/internal/datasource"
+	"slices"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -174,91 +175,56 @@ func TestLiveQuoteHubStockInitialSnapshotOutsideSession(t *testing.T) {
 	}
 }
 
-// RN3：首帧在订阅时立即发出（可能只含先订阅的主题，属有意设计）；
-// 之后的周期性批量拉取必须同时包含两个主题，且每个周期只发一次批量请求。
-// 批量回调只记录结果，断言放回测试 goroutine（回调里 t.Fatalf 并发不安全）。
+// 首帧只含先订阅的股票，基金加入后每个周期合并拉取一次，两个订阅各收到一条。
 func TestLiveQuoteHubBatchesStockTopics(t *testing.T) {
-	var mu sync.Mutex
-	var batches [][]StockQuoteRequest
-	h := NewLiveQuoteHub(nil, nil, func() bool { return true })
-	h.SetStockBatch(func(_ context.Context, requests []StockQuoteRequest) (map[string]any, error) {
-		mu.Lock()
-		batches = append(batches, append([]StockQuoteRequest(nil), requests...))
-		mu.Unlock()
-		return map[string]any{"stock:600519": 1, "fund:513180": 2}, nil
-	})
-	h.stockEvery = 30 * time.Millisecond
-	h.quoteIdleGrace = 10 * time.Millisecond // 下面的 wg.Wait 要等轮询器停，默认宽限 5 秒
-	t.Cleanup(h.Close)
-	a, stopA := h.Subscribe("quote:stock:600519")
-	b, stopB := h.Subscribe("quote:fund:513180")
-	// 等待首个同时包含两个主题的批量请求。
-	deadline := time.Now().Add(2 * time.Second)
-	firstFull := -1
-	for firstFull < 0 {
-		mu.Lock()
-		for i, reqs := range batches {
-			if len(reqs) == 2 {
-				firstFull = i
-				break
+	synctest.Test(t, func(t *testing.T) {
+		h := NewLiveQuoteHub(nil, nil, func() bool { return true })
+		defer h.Close()
+		batches := make(chan []StockQuoteRequest, 4)
+		var calls int // 只由轮询协程访问
+		h.SetStockBatch(func(_ context.Context, requests []StockQuoteRequest) (map[string]any, error) {
+			calls++
+			batches <- requests
+			return map[string]any{"stock:600519": calls, "fund:513180": -calls}, nil
+		})
+		nextBatch := func() []StockQuoteRequest {
+			t.Helper()
+			synctest.Wait() // 整批发布完再检查，避免在两个主题发布之间退订。
+			if len(batches) != 1 {
+				t.Fatalf("本轮批量请求数=%d，期望 1", len(batches))
+			}
+			return <-batches
+		}
+		checkQuote := func(ch <-chan LiveEvent, want int) {
+			t.Helper()
+			if len(ch) != 1 {
+				t.Fatalf("quote %d: events=%d, want 1", want, len(ch))
+			}
+			if got := <-ch; got.Type != "stock_quote" || got.Data != want {
+				t.Fatalf("event=%+v, want stock_quote %d", got, want)
 			}
 		}
-		mu.Unlock()
-		if firstFull >= 0 {
-			break
+		stock := StockQuoteRequest{Kind: "stock", Code: "600519"}
+		fund := StockQuoteRequest{Kind: "fund", Code: "513180"}
+		a, stopA := h.Subscribe("quote:stock:600519")
+		defer stopA()
+		if batch := nextBatch(); len(batch) != 1 || batch[0] != stock {
+			t.Fatalf("首帧 requests=%+v", batch)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("periodic batch never included both topics")
+		checkQuote(a, 1)
+
+		b, stopB := h.Subscribe("quote:fund:513180")
+		defer stopB()
+		for cycle := 2; cycle <= 3; cycle++ {
+			time.Sleep(h.stockEvery)
+			batch := nextBatch()
+			if len(batch) != 2 || !slices.Contains(batch, stock) || !slices.Contains(batch, fund) {
+				t.Fatalf("batch %d: requests=%+v", cycle, batch)
+			}
+			checkQuote(a, cycle)
+			checkQuote(b, -cycle)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	// 再观察两个周期：每个周期每个主题各发布一条事件。
-	received := 0
-	for range 2 {
-		select {
-		case <-a:
-			received++
-		case <-time.After(time.Second):
-			t.Fatal("missing batched quote")
-		}
-	}
-	stopA()
-	stopB()
-	h.wg.Wait()
-	count := func(ch <-chan LiveEvent) int {
-		n := 0
-		for range ch {
-			n++
-		}
-		return n
-	}
-	events := received + count(a) + count(b)
-	mu.Lock()
-	defer mu.Unlock()
-	wantEvents, lastFull := 0, firstFull
-	for i, reqs := range batches {
-		wantEvents += len(reqs)
-		if len(reqs) != 2 {
-			continue
-		}
-		lastFull = i
-		hasStock, hasFund := false, false
-		for _, r := range reqs {
-			hasStock = hasStock || r == (StockQuoteRequest{Kind: "stock", Code: "600519"})
-			hasFund = hasFund || r == (StockQuoteRequest{Kind: "fund", Code: "513180"})
-		}
-		if !hasStock || !hasFund {
-			t.Fatalf("batch %d requests=%+v", i, reqs)
-		}
-	}
-	if events != wantEvents {
-		t.Fatalf("events=%d want %d（每周期一次批量请求、每主题一条事件）", events, wantEvents)
-	}
-	for i := firstFull; i <= lastFull; i++ {
-		if len(batches[i]) != 2 {
-			t.Fatalf("batch %d size=%d, want 2（周期批量必须合并两个主题）", i, len(batches[i]))
-		}
-	}
+	})
 }
 
 func TestLiveExchangeReconnectsAndCancels(t *testing.T) {
