@@ -84,19 +84,23 @@ type SignalRecord struct {
 
 // SignalOutcome 是一条信号在某个前瞻期（交易日数）的表现。收益为小数。
 type SignalOutcome struct {
-	SignalID  int64
-	Horizon   int
-	EntryDate string
-	ExitDate  string
-	Ret       float64  // 按信号方向 / 仓位折算后的收益
-	Excess    *float64 // 相对沪深300 的超额；标的就是沪深300 的方向信号没有超额
-	Hit       *bool    // 方向是否命中；没有方向的信号为 nil
-	MaxDD     float64  // 期间最大回撤（≤0）
+	EqualEstimate bool // 缺少原始目标权重的策略按等权估算
+	SignalID      int64
+	Horizon       int
+	EntryDate     string
+	ExitDate      string
+	Ret           float64  // 按信号方向 / 仓位折算后的收益
+	Excess        *float64 // 相对沪深300 的超额；标的就是沪深300 的方向信号没有超额
+	Hit           *bool    // 方向是否命中；没有方向的信号为 nil
+	MaxDD         float64  // 期间最大回撤（≤0）
 }
 
 func (s *Store) migrateSignalLog() error {
-	_, err := s.db.Exec(signalLogSchema)
-	return err
+	if _, err := s.db.Exec(signalLogSchema); err != nil {
+		return err
+	}
+	// 旧策略结果没有计算口径，保留到重新评估完成，期间不参与汇总。
+	return s.addColumnIfMissing("signal_outcome", "equal_estimate", "INTEGER")
 }
 
 var errSignalInvalid = errors.New("signal_log: kind、subject、trade_date、dedup_key 不能为空")
@@ -134,6 +138,9 @@ func (s *Store) AppendSignal(ctx context.Context, rec SignalRecord) (id int64, i
 	return id, err == nil, err
 }
 
+// 只重评轮动、多因子，保留单标的择时及其他无关结果。
+const currentOutcome = `(s.kind!='strategy' OR o.equal_estimate IS NOT NULL OR COALESCE(json_extract(s.payload,'$.kind'),'') NOT IN ('rotation','multifactor'))`
+
 const signalActive = `NOT EXISTS (SELECT 1 FROM signal_log c WHERE c.supersedes = s.id)`
 
 func scanSignal(row interface{ Scan(...any) error }) (SignalRecord, error) {
@@ -152,14 +159,15 @@ func scanSignal(row interface{ Scan(...any) error }) (SignalRecord, error) {
 const signalColumns = `s.id,s.kind,s.subject,s.emitted_at,s.trade_date,s.params_version,s.source,s.dedup_key,s.supersedes,s.payload`
 
 // PendingSignals 返回 emitted_at ≥ since、id > afterID 的上线信号中还缺少某些前瞻期结果的记录（按 id 升序，最多 limit 条；
-// 被修正替代的旧记录不再评估）。调用方按 afterID 翻页取完，避免永远评估不了的旧记录堵住新记录。
+// 被修正替代的旧记录不再评估，未升级口径的策略结果不受起始时间限制）。调用方按 afterID 翻页取完，避免永远评估不了的旧记录堵住新记录。
 func (s *Store) PendingSignals(ctx context.Context, horizons int, since time.Time, afterID int64, limit int) ([]SignalRecord, error) {
 	if limit <= 0 {
 		limit = 2000
 	}
 	rows, err := s.readDB.QueryContext(ctx, `SELECT `+signalColumns+` FROM signal_log s
-		WHERE s.source=? AND s.emitted_at>=? AND s.id>? AND `+signalActive+`
-		AND (SELECT COUNT(*) FROM signal_outcome o WHERE o.signal_id=s.id) < ?
+		WHERE s.source=? AND (s.emitted_at>=? OR (s.kind='strategy' AND EXISTS
+          (SELECT 1 FROM signal_outcome o WHERE o.signal_id=s.id AND NOT `+currentOutcome+`))) AND s.id>? AND `+signalActive+`
+		AND (SELECT COUNT(*) FROM signal_outcome o WHERE o.signal_id=s.id AND `+currentOutcome+`) < ?
 		ORDER BY s.id LIMIT ?`, SignalSourceLive, ts(since), afterID, horizons, limit)
 	if err != nil {
 		return nil, err
@@ -196,7 +204,7 @@ func (s *Store) EvaluatedHorizons(ctx context.Context, ids []int64) (map[int64]m
 		for i, id := range chunk {
 			args[i] = id
 		}
-		rows, err := s.readDB.QueryContext(ctx, `SELECT signal_id, horizon FROM signal_outcome WHERE signal_id IN (`+placeholders(len(chunk))+`)`, args...)
+		rows, err := s.readDB.QueryContext(ctx, `SELECT o.signal_id, o.horizon FROM signal_outcome o JOIN signal_log s ON s.id=o.signal_id WHERE `+currentOutcome+` AND o.signal_id IN (`+placeholders(len(chunk))+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -235,9 +243,9 @@ func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, n
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,excess,hit,max_dd,evaluated_at)
-		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(signal_id,horizon) DO UPDATE SET entry_date=excluded.entry_date, exit_date=excluded.exit_date,
-		ret=excluded.ret, excess=excluded.excess, hit=excluded.hit, max_dd=excluded.max_dd, evaluated_at=excluded.evaluated_at`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO signal_outcome(signal_id,horizon,entry_date,exit_date,ret,excess,hit,max_dd,evaluated_at,equal_estimate)
+		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(signal_id,horizon) DO UPDATE SET entry_date=excluded.entry_date, exit_date=excluded.exit_date,
+		ret=excluded.ret, excess=excluded.excess, hit=excluded.hit, max_dd=excluded.max_dd, evaluated_at=excluded.evaluated_at, equal_estimate=excluded.equal_estimate`)
 	if err != nil {
 		return err
 	}
@@ -253,7 +261,7 @@ func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, n
 				hit = 1
 			}
 		}
-		if _, err := stmt.ExecContext(ctx, o.SignalID, o.Horizon, o.EntryDate, o.ExitDate, nf(o.Ret), excess, hit, nf(o.MaxDD), ts(now)); err != nil {
+		if _, err := stmt.ExecContext(ctx, o.SignalID, o.Horizon, o.EntryDate, o.ExitDate, nf(o.Ret), excess, hit, nf(o.MaxDD), ts(now), o.EqualEstimate); err != nil {
 			return err
 		}
 	}
@@ -262,6 +270,7 @@ func (s *Store) SaveSignalOutcomes(ctx context.Context, items []SignalOutcome, n
 
 // SignalStats 是某类信号在某个前瞻期的上线战绩汇总（只统计 source=live、未被修正替代的记录）。
 type SignalStats struct {
+	Estimated int      // 本期限内按等权估算的到期样本数
 	Count     int      // 已累计的信号次数（含尚未到期的）
 	Since     string   // 最早一条的交易日；没有记录时为空
 	N         int      // 该前瞻期已到期、已评估的次数
@@ -274,34 +283,7 @@ type SignalStats struct {
 
 // SignalStats 汇总上线战绩。subject 为空表示该类别全部标的；version 非空时只统计该参数版本发出的信号。
 func (s *Store) SignalStats(ctx context.Context, kind, subject, version string, horizon int) (SignalStats, error) {
-	var st SignalStats
-	where := `s.source=? AND s.kind=? AND (?='' OR s.subject=?) AND (?='' OR s.params_version=?) AND ` + signalActive
-	args := []any{SignalSourceLive, kind, subject, subject, version, version}
-	var since sql.NullString
-	if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), MIN(s.trade_date) FROM signal_log s WHERE `+where, args...).Scan(&st.Count, &since); err != nil {
-		return st, err
-	}
-	st.Since = since.String
-	if st.Count == 0 {
-		return st, nil
-	}
-	var avgRet, avgExcess, hitRate, maxDD sql.NullFloat64
-	err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*), AVG(o.ret), AVG(o.excess), AVG(o.hit), COUNT(o.hit), AVG(o.max_dd)
-		FROM signal_outcome o JOIN signal_log s ON s.id=o.signal_id WHERE o.horizon=? AND `+where,
-		append([]any{horizon}, args...)...).Scan(&st.N, &avgRet, &avgExcess, &hitRate, &st.HitN, &maxDD)
-	if err != nil {
-		return st, err
-	}
-	for _, pair := range []struct {
-		src sql.NullFloat64
-		dst **float64
-	}{{avgRet, &st.AvgRet}, {avgExcess, &st.AvgExcess}, {hitRate, &st.HitRate}, {maxDD, &st.MaxDD}} {
-		if pair.src.Valid {
-			v := pair.src.Float64
-			*pair.dst = &v
-		}
-	}
-	return st, nil
+	return s.SignalStatsFiltered(ctx, kind, subject, version, horizon, SignalFilter{})
 }
 
 // RecentSignals 返回某类信号最近的记录（倒序）。

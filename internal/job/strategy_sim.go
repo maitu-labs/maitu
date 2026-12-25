@@ -116,15 +116,13 @@ func (r *Runner) customTarget(ctx context.Context, spec backtest.CustomSpec) (st
 		}
 		slices.Sort(codes)
 		for _, code := range codes {
-			if ds.KindOf(code) != ds.KindFund {
+			if ds.TradingKind(code) != ds.KindFund {
 				return strategyTarget{}, fmt.Errorf("轮动目标 %s 为指数，请使用对应的场内 ETF 生成委托", code)
 			}
 			targets = append(targets, sim.Target{Code: code, Weight: result.Target[code]})
 		}
 	} else {
 		spec.To, spec.Benchmark = "", ""
-		// 执行路径由模拟盘撮合负责次日成交，回测只需要计算最新信号。
-		spec.ExecLag = 0
 		var etf string
 		if spec.Target.Kind == "" || spec.Target.Kind == "index" {
 			code := strings.TrimSpace(spec.Target.Code)
@@ -148,10 +146,7 @@ func (r *Runner) customTarget(ctx context.Context, spec backtest.CustomSpec) (st
 			code = etf
 		}
 		date = result.To
-		weight := result.TargetWeight
-		if result.HasPending {
-			weight = result.PendingTargetWeight
-		}
+		weight, _ := result.CloseIntent()
 		targets = []sim.Target{{Code: code, Weight: weight}}
 		scope = []string{code}
 	}

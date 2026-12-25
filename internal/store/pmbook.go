@@ -43,6 +43,11 @@ func decodeLevels(s string) []ds.BookLevel {
 	return out
 }
 
+// 旧版清理可能只删除映射，孤立盘口的键也不能再分配给其他合约。
+const nextBookKey = `SELECT COALESCE(MAX(k),0)+1 FROM (
+ SELECT MAX(id) AS k FROM pm_book_token UNION ALL SELECT MAX(k) FROM pm_book
+) AS used_keys`
+
 // PMBookKey 返回代币在盘口表里的短键（运行在独立高频库 s.tick 上，不占用主投研库写锁）。
 func (s *Store) PMBookKey(ctx context.Context, token string) (int64, error) {
 	var id int64
@@ -54,7 +59,7 @@ func (s *Store) PMBookKey(ctx context.Context, token string) (int64, error) {
 	if err := s.tickRead.QueryRowContext(ctx, `SELECT id FROM pm_book_token WHERE token=?`, token).Scan(&id); err == nil {
 		return id, nil
 	}
-	if err := s.tickRead.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM pm_book_token`).Scan(&id); err != nil {
+	if err := s.tickRead.QueryRowContext(ctx, nextBookKey).Scan(&id); err != nil {
 		return 0, err
 	}
 	if _, err := s.tick.ExecContext(ctx, `INSERT INTO pm_book_token(id, token) VALUES(?, ?) ON CONFLICT(token) DO NOTHING`, id, token); err != nil {
@@ -227,20 +232,38 @@ func (s *Store) PMSpots(ctx context.Context, symbol string, from, to int64) ([]P
 	return out, rows.Err()
 }
 
+// TickPruneGeneration 供采集器在清理后重新保存摘要未变的首个盘口。
+func (s *Store) TickPruneGeneration() uint64 { return s.tickPruneGen.Load() }
+
 func (s *Store) PrunePMBooks(ctx context.Context, before int64) (int64, error) {
+	return s.pruneTicks(ctx, " WHERE t<?", before)
+}
+
+// 在线清理保留短键。采集器可能已取到键、还没写快照，不能把它分给新合约。
+func (s *Store) pruneTicks(ctx context.Context, where string, args ...any) (int64, error) {
 	s.tickWriteMu.Lock()
 	defer s.tickWriteMu.Unlock()
-
-	r, err := s.tick.ExecContext(ctx, `DELETE FROM pm_book WHERE t<?`, before)
+	tx, err := s.tick.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := r.RowsAffected()
-	if _, err := s.tick.ExecContext(ctx, `DELETE FROM pm_spot WHERE t<?`, before); err != nil {
-		return n, err
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, "DELETE FROM pm_book"+where, args...)
+	if err != nil {
+		return 0, err
 	}
-	_, err = s.tick.ExecContext(ctx, `DELETE FROM pm_book_token WHERE id NOT IN (SELECT DISTINCT k FROM pm_book)`)
-	return n, err
+	n, err := r.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM pm_spot"+where, args...); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	s.tickPruneGen.Add(1)
+	return n, nil
 }
 
 type PMBookStats struct {
