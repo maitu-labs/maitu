@@ -19,8 +19,9 @@ import (
 )
 
 // P9-C4 多因子截面回测的本地数据读取与方案存储。
-// 截面在 DuckDB 中按决策日窗口聚合（只取 d ≤ 决策日的行情、published_at < 决策日的财报、除权日 ≤ 决策日的分红），
-// 不把全市场日线装入内存。
+// 截面按决策日点时计算（只取 d ≤ 决策日的行情、published_at < 决策日的财报、除权日 ≤ 决策日的分红）。
+// 只取一天时在库里按窗口聚合；回测报过多期名单（Plan）时按证券分批读一段区间、在内存里逐期算，见 multifactor_panel.go。
+// 两条路都不把全市场日线一次装进内存。
 
 // MultiFactorSource 实现 backtest.MultiFactorData。
 type MultiFactorSource struct {
