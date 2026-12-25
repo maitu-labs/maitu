@@ -105,7 +105,11 @@ func (s *Server) modelHealth(w http.ResponseWriter, r *http.Request) {
 		s.modelHealthCache.computing = false
 		s.modelHealthCache.mu.Unlock()
 	}()
-	days, _, err := job.LoadDays(r.Context(), s.store, s.hub, market.CN, p)
+	days, _, err := job.LoadDaysHistory(r.Context(), s.store, s.hub, market.CN, p)
+	if job.IsHistoryPending(err) {
+		writeErr(w, http.StatusConflict, "模型体检要用完整的温度历史，这套参数用到了市场广度。"+err.Error())
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取模型回测数据失败")
 		return

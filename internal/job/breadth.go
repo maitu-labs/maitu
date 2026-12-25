@@ -52,57 +52,49 @@ const (
 	stockSyncDeepen
 )
 
-// ErrHistoryPending 表示全市场更早的历史日线还没补完，要用多年历史的全市场计算现在不能出数。
-// Code 不为空时是单只证券：它本地只有近期一段日线。
-type ErrHistoryPending struct {
-	Shallow, WithBars int
-	Code              string
-}
-
-func (e ErrHistoryPending) Error() string {
-	if e.Code != "" {
-		return e.Code + " 更早的历史日线还没取到（本地只有最近一年多），补完后才能回测；全市场历史补完后会自动补上"
-	}
-	return store.HistoryPendingReason(e.Shallow, e.WithBars)
-}
+// ErrHistoryPending 是 store.HistoryPendingError：长历史还没就绪，要用多年历史的计算现在不能出数。
+type ErrHistoryPending = store.HistoryPendingError
 
 // IsHistoryPending 判断错误是不是“历史还在补”。这是暂时的状态：调用方不该把它当成算不出来的结果缓存下来。
-func IsHistoryPending(err error) bool {
-	var e ErrHistoryPending
-	return errors.As(err, &e)
-}
+func IsHistoryPending(err error) bool { return store.IsHistoryPending(err) }
 
-// settleLongHistory 检查“长历史还没就绪”能不能清掉（第二遍取完、估值按完整历史重算完）。清掉后选股等自动恢复。
-func (r *Runner) settleLongHistory(ctx context.Context) bool {
+// finishLongHistory 是“长历史还没就绪”唯一的收尾：首次初始化的第二遍、每日同步、手动全市场同步、估值任务做完都走这里。
+// 日线和场内基金都取完了、只差估值时，先把估值按完整历史重算（只读本地数据：不看现在配没配估值数据源，
+// 只看本地有没有待算的）；然后一件不剩才清掉记录。ctx 到时（分片结束）就停，下次接着做；落库用 saveCtx。
+// 返回现在是不是就绪。
+func (r *Runner) finishLongHistory(ctx, saveCtx context.Context) (bool, error) {
 	if r.store == nil {
-		return true
+		return true, nil
 	}
-	before, _, _, _ := r.store.HistoryPending(ctx)
-	if before && r.valuationSource(r.withRuntime(ctx)) == nil {
-		// 没有能算估值的数据源：没有估值可重算，不让“待重算”的标记一直挡着。
-		if redo, err := r.store.ValuationRedoCodes(ctx); err == nil && len(redo) > 0 {
-			_ = r.store.ClearValuationRedo(ctx, slices.Collect(maps.Keys(redo)))
+	lh, err := r.store.LongHistoryState(saveCtx)
+	if err != nil || !lh.Pending {
+		return err == nil, err
+	}
+	funds := !r.runtime(r.withRuntime(ctx)).skipFunds
+	if lh.Redo > 0 && lh.Remaining(funds) == lh.Redo {
+		r.update(func(s *Status) { s.Phase = "valuation" })
+		if _, err := r.recomputeValuationLocal(ctx, saveCtx); err != nil {
+			return false, fmt.Errorf("估值按完整历史重算：%w", err)
 		}
 	}
-	ready, err := r.store.SettleLongHistory(ctx)
+	ready, err := r.store.SettleLongHistory(saveCtx, funds)
 	if err != nil {
-		r.logf("长历史就绪检查失败：%v", err)
-		return false
+		return false, err
 	}
-	if ready && before {
+	if ready {
 		r.logf("✓ 更早的历史日线已取全、估值已按完整历史重算：回测、因子研究、市场广度和多年分位可以用了")
 		r.stocksUpdated()
 	}
-	return ready
+	return ready, nil
 }
 
-// historyPending 在全市场历史没补完时返回 ErrHistoryPending；查不出来时按“已补完”放行（与这一列出现之前一致）。
+// historyPending 在长历史没就绪时返回 ErrHistoryPending；查不出来时按“已就绪”放行（与这条记录出现之前一致）。
 func (r *Runner) historyPending(ctx context.Context) error {
 	if r.store == nil {
 		return nil // 零值 Runner（测试）
 	}
-	if pending, shallow, n, err := r.store.HistoryPending(ctx); err == nil && pending {
-		return ErrHistoryPending{Shallow: shallow, WithBars: n}
+	if err := r.store.RequireLongHistory(ctx); IsHistoryPending(err) {
+		return err
 	}
 	return nil
 }
@@ -318,6 +310,12 @@ func (r *Runner) runBreadthJob(ctx context.Context, id int64) *Status {
 	err := r.syncStocks(ctx)
 	// 历史没补完（首次初始化第二遍没做完、数据源又一直取不到）时：广度不算（computeDerived 里判断），
 	// 因子排名等“全市场同步完成”的回调也不触发。
+	if err == nil {
+		// 手动或定时的全市场同步把剩下的历史补完了：在这里收尾（重算估值、清掉“未就绪”），和初始化第二遍走同一个函数。
+		if _, ferr := r.finishLongHistory(ctx, ctx); ferr != nil {
+			r.logf("✗ %v", ferr)
+		}
+	}
 	deep := false
 	if err == nil {
 		deep, err = r.computeDerived(ctx, true) // 近期日线可能被修正，总是从本地全量重算（约 20 秒）；长历史没就绪时里面会跳过
@@ -720,7 +718,12 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 		batch, cover, pending = map[string]map[string][]ds.StockBar{}, map[string]store.BarCover{}, 0
 		return nil
 	}
-	var failed []string
+	var failed, checked []string
+	defer func() {
+		if err := r.store.MarkHistoryChecked(context.WithoutCancel(saveCtx), checked, stockFetchFrom); err != nil {
+			r.logf("记录“数据源没有更多日线”失败：%v", err)
+		}
+	}()
 	failedStocks, stockTasks, streak, handled := 0, 0, 0, 0
 	for _, t := range tasks {
 		if t.kind == ds.KindStock {
@@ -763,6 +766,10 @@ func (r *Runner) syncStockTasksUntil(ctx, saveCtx context.Context, tasks []stock
 		}
 		if base != nil && base.asked != nil && res.err == nil && len(res.bars) == 0 {
 			base.asked(res.code) // 数据源答复了、但没有日线：没有东西要落库，直接记
+		}
+		if res.err == nil && len(res.bars) == 0 && fromOf[res.code] <= stockFetchFrom {
+			// 从头问过、数据源明确没有（更多）日线：记下来，这只不再挡着“长历史就绪”。
+			checked = append(checked, res.code)
 		}
 		handled++
 		r.update(func(s *Status) {

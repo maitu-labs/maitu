@@ -215,7 +215,12 @@ func (r *Runner) syncValuation(ctx, saveCtx context.Context, opts valuationOpts)
 		return res, err
 	}
 	res.complete = ctx.Err() == nil && res.pending == 0 && res.filesFailed == 0 && res.sharesFailed == 0
-	r.settleLongHistory(saveCtx) // 估值按完整历史重算完了的话，长历史就绪
+	if res.complete {
+		// 估值任务把待重算的也算完了：收尾（日线、基金没取完时它什么也不会清）。
+		if _, ferr := r.finishLongHistory(ctx, saveCtx); ferr != nil {
+			r.logf("✗ %v", ferr)
+		}
+	}
 	r.logf("✓ 个股估值：%s，耗时 %v", res.summary(), r.now().Sub(began).Round(time.Second))
 	return res, nil
 }
@@ -509,10 +514,18 @@ func (r *Runner) syncShares(ctx, saveCtx context.Context, src ds.ValuationSource
 // recomputeValuationLocal 只做估值计算这一步：不取财报清单、不补股本，只读本地数据。首次初始化第二遍把日线取完后用它
 // 把估值按完整历史重算；财报没下齐过时不做首次计算（与 syncFinFiles 的口径一致）。返回还没算完的股票数。
 func (r *Runner) recomputeValuationLocal(ctx, saveCtx context.Context) (valuationResult, error) {
+	return r.recomputeValuationCodes(ctx, saveCtx, nil)
+}
+
+// recomputeValuationCodes 同 recomputeValuationLocal，only 不为 nil 时只算其中的股票（单只策略回测前补这一只）。
+func (r *Runner) recomputeValuationCodes(ctx, saveCtx context.Context, only map[string]bool) (valuationResult, error) {
 	var res valuationResult
 	targets, err := r.store.ValuationTargets(saveCtx, ValuationFrom)
 	if err != nil {
 		return res, err
+	}
+	if only != nil {
+		targets = slices.DeleteFunc(targets, func(t store.ValuationTarget) bool { return !only[t.Code] })
 	}
 	complete, _ := r.store.Setting(saveCtx, settingFinFilesComplete)
 	err = r.computeValuation(ctx, saveCtx, targets, false, complete != "", &res)
@@ -529,6 +542,22 @@ func (r *Runner) computeValuation(ctx, saveCtx context.Context, targets []store.
 	// 首次初始化第一遍先按最近一年多的日线算过，之后补上的更早日线不重算就一直没有市值和 PE。
 	redo, err := r.store.ValuationRedoCodes(saveCtx)
 	if err != nil {
+		return err
+	}
+	// “要从头重算”只对已经算过估值的股票有意义：从来没算过的，第一次算本来就从头算；不在估值范围里的
+	//（基金、2015 年以后没有日线的）没有估值可重算。这两种的标记直接清掉，不让它们挡着长历史就绪。
+	valued := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		valued[t.Code] = t.LastVal > 0
+	}
+	var moot []string
+	for code := range redo {
+		if !valued[code] {
+			moot = append(moot, code)
+			delete(redo, code)
+		}
+	}
+	if err := r.store.ClearValuationRedo(saveCtx, moot); err != nil {
 		return err
 	}
 	start := dateInt(ValuationFrom)

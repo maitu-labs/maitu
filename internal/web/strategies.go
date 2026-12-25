@@ -1544,7 +1544,7 @@ func (s *Server) runStrategyEngine(ctx context.Context, it *resolvedStrategy, ov
 		out.bench = registry.Curve{Name: "沪深300", Dates: res.Dates, Equity: res.Bench}
 		out.summary = registry.FromMultiFactorResult(res, "")
 	case registry.KindThermo:
-		days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, *it.params)
+		days, _, err := job.LoadDaysHistory(ctx, s.store, s.hub, market.CN, *it.params)
 		if err != nil {
 			return out, err
 		}

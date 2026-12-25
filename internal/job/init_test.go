@@ -885,6 +885,7 @@ type passSource struct {
 	answered int
 	froms    map[string][]string
 	order    []string
+	fail     map[string]bool // 这些代码的请求报错
 }
 
 func (*passSource) Name() string { return "test-pass-stock" }
@@ -921,6 +922,12 @@ func (s *passSource) Bars(ctx context.Context, code, from, _ string) ([]ds.Stock
 	if blocked {
 		<-ctx.Done()
 		return nil, ctx.Err()
+	}
+	s.mu.Lock()
+	failing := s.fail[code]
+	s.mu.Unlock()
+	if failing {
+		return nil, errors.New("timeout")
 	}
 	return s.upTo(code, from), nil
 }

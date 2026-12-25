@@ -70,14 +70,15 @@ export function initHeadline(status: InitStatus): string {
 const settled = (phase: InitPhase | undefined) => !phase || phase.state === 'done' || phase.state === 'skipped' || phase.state === 'failed'
 
 /**
- * 全市场日线第一遍（最近一年多）做完、第二遍（更早的历史）还没做完：选股、看盘已经能用，
- * 回测、因子、市场广度和多年分位还要等。返回还在补的那个阶段；不在这个状态时返回 null。
+ * 长历史还没就绪（接口的 longHistoryPending，后端唯一的判断），并且第一遍（最近一年多）已经做完：选股、看盘能用，
+ * 回测、因子、市场广度和多年分位还要等。返回“更早的历史日线”这个阶段（给进度用）；不在这个状态时返回 null。
+ * 不从各阶段的状态去猜是否就绪：第二遍重试用尽、或初始化已结束而每日同步还在补时，阶段状态和实际不一致。
  */
 export function initHistoryPending(status: InitStatus | null | undefined): InitPhase | null {
-  if (!status || (status.state !== 'running' && status.state !== 'paused')) return null
+  if (!status?.longHistoryPending) return null
   const stocks = status.phases.find((p) => p.key === 'stocks')
   const history = status.phases.find((p) => p.key === 'history')
-  if (!stocks || !history || !settled(stocks) || stocks.state === 'failed' || settled(history)) return null
+  if (!history || (stocks && !settled(stocks))) return null
   return history
 }
 
@@ -85,8 +86,8 @@ export function initHistoryPending(status: InitStatus | null | undefined): InitP
 export function initHistoryNote(status: InitStatus | null | undefined): string {
   const history = initHistoryPending(status)
   if (!history || !status) return ''
-  const eta = formatDuration(status.etaSec)
-  const progress = history.total ? `（已补全 ${history.done ?? 0} / ${history.total} 只）` : ''
+  const eta = status.state === 'running' && !settled(history) ? formatDuration(status.etaSec) : ''
+  const progress = history.total && !settled(history) ? `（已补全 ${history.done ?? 0} / ${history.total} 只）` : ''
   return `选股、看盘可以用了；更早的历史日线还在补${progress}，回测、因子、市场广度和多年估值分位${eta ? `${eta.replace('约 ', '约还要 ')}` : '要等它补完'}`
 }
 

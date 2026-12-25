@@ -120,6 +120,11 @@ func RecordScoreSignals(ctx context.Context, st *store.Store, mktID string, p en
 	if st == nil || n == 0 {
 		return 0
 	}
+	// 参数用到市场广度、长历史又没就绪：这时温度只按三维算，据此留档的仓位和择时事件等广度补上、
+	// 整段重算之后可能就不存在了，而留档不会撤回。不记，就绪后的下一次打分补上。
+	if BreadthHistoryPending(ctx, st, p) != nil {
+		return 0
+	}
 	last := days[n-1]
 	if last.Date != latestFinalTradingDay(ctx, st, now) {
 		return 0

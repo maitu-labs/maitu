@@ -37,6 +37,9 @@ func (r *Runner) preparePresetScreens(ctx context.Context, spec backtest.MultiFa
 	if err != nil {
 		return 0, 0, err
 	}
+	if err := r.historyPending(ctx); err != nil {
+		return 0, 0, err // 逐期截面要用完整历史：没就绪时不算，也不落库
+	}
 	days := backtest.DecisionDays(spec, cal, bench)
 	src := r.store.MultiFactorSource(spec.From, spec.To)
 	src.SaveScreens(presetScreenFilters())

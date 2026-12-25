@@ -95,9 +95,8 @@ func (s *Server) screener(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		var lacking *screenHistoryError
-		if errors.As(err, &lacking) {
-			writeErr(w, http.StatusConflict, err.Error())
+		if store.IsHistoryPending(err) {
+			writeErr(w, http.StatusConflict, "历史截面要用完整的历史日线。"+err.Error())
 			return
 		}
 		writeInternal(w, http.StatusInternalServerError, err)

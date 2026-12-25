@@ -64,6 +64,20 @@ func (s *Store) BuildScreenerSnapshot(ctx context.Context) ([]ScreenerRow, strin
 	return s.BuildScreenerSnapshotAt(ctx, "")
 }
 
+// ScreenerNeedsLongHistory 报告筛选条件或排序是不是用到了要多年历史的字段（近 5 年 PE / PB 分位）。
+func ScreenerNeedsLongHistory(f screen.Filter, sortKey string) bool {
+	return f.PEPctMax != nil || f.PBPctMax != nil || sortKey == "pePct" || sortKey == "pbPct"
+}
+
+// CheckScreenerHistory：筛选或排序用到近 5 年分位、而长历史还没就绪时返回 HistoryPendingError。
+// 这时分位一律是空的，照常筛会得到“0 只”，照常排是在一列空值上排，都不能当结论。
+func (s *Store) CheckScreenerHistory(ctx context.Context, f screen.Filter, sortKey string) error {
+	if !ScreenerNeedsLongHistory(f, sortKey) {
+		return nil
+	}
+	return s.RequireLongHistory(ctx)
+}
+
 // BuildScreenerSnapshotAt 按指定历史交易日截面（asOfOverride 为空时取最新交易日）构建全市场无未来函数快照。
 func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string) ([]ScreenerRow, string, error) {
 	return s.buildScreenerSnapshot(ctx, asOfOverride, true)
@@ -72,6 +86,13 @@ func (s *Store) BuildScreenerSnapshotAt(ctx context.Context, asOfOverride string
 // buildScreenerSnapshot 同 BuildScreenerSnapshotAt；withPct 为 false 时普通版不算近 5 年 PE / PB 分位（占大半时间），
 // 只给筛选条件用不到分位的历史截面用。
 func (s *Store) buildScreenerSnapshot(ctx context.Context, asOfOverride string, withPct bool) ([]ScreenerRow, string, error) {
+	// 历史截面要用完整的历史日线和估值：长历史没就绪时只有一部分股票补齐了，在它们里面选出来的不是那天的全市场。
+	// 选股页的历史截面、多因子与预设回测的逐期筛选、因子排名都从这里取数。
+	if asOfOverride != "" {
+		if err := s.RequireLongHistory(ctx); err != nil {
+			return nil, "", err
+		}
+	}
 	if asOfOverride == "" {
 		if rows, asOf, ok, err := s.LoadScreenerSnapshot(ctx); err != nil || ok {
 			return rows, asOf, err

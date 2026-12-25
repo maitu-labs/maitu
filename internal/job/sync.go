@@ -352,6 +352,11 @@ func (r *Runner) runSync(ctx context.Context, id int64, full, skipStocks bool) *
 			} else {
 				r.logf("未配置个股数据源，跳过个股日线同步，广度只用本地已有数据")
 			}
+			if err == nil {
+				if _, ferr := r.finishLongHistory(ctx, ctx); ferr != nil { // 剩下的历史补完了就在这里收尾
+					r.logf("✗ %v", ferr)
+				}
+			}
 			derivedUpdated := false
 			if err == nil {
 				derivedUpdated, err = r.computeDerived(ctx, true) // 近期日线可能被修正，从本地全量重算

@@ -206,9 +206,9 @@ func (s *Server) factorResearch(w http.ResponseWriter, r *http.Request) {
 		from = "" // 和不填是同一段区间，共用一份
 	}
 	// 全市场更早的历史还在补：直接说明，不排队去算，也不拿上一次的结果顶着。
-	if pending, shallow, n, err := s.store.HistoryPending(ctx); err == nil && pending {
+	if err := s.store.RequireLongHistory(ctx); store.IsHistoryPending(err) {
 		writeJSON(w, http.StatusOK, factorResearchResponse{FactorResearch: store.FactorResearch{From: from, To: to,
-			Sufficiency: store.Lacking("%s", store.HistoryPendingReason(shallow, n)), Factors: []store.FactorResearchFactor{}}})
+			Sufficiency: store.Lacking("%s", err.Error()), Factors: []store.FactorResearchFactor{}}})
 		return
 	}
 	if out, ok, err := s.store.FactorResearchCached(ctx, from, to); err != nil {

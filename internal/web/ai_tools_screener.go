@@ -160,6 +160,11 @@ func (b aiToolBackend) QueryScreener(ctx context.Context, q tools.ScreenerQuery)
 	cond.Offset, cond.Limit = 0, 0
 	raw, _ := json.Marshal(cond)
 	key, now := string(raw), s.now()
+	// 用到近 5 年分位的筛选或排序、而长历史还没就绪：在读翻页缓存之前就拒绝，原话告诉用户在补历史。
+	// 照常筛会得到“共 0 只，没有符合条件的证券”，那不是事实。
+	if err := s.store.CheckScreenerHistory(ctx, filter, q.Sort); store.IsHistoryPending(err) {
+		return nil, &tools.UserError{Msg: "现在回答不了：条件或排序用到了近 5 年估值分位。" + err.Error() + "。这不代表没有符合条件的证券；可以先去掉分位条件，按市值、市盈率、涨跌幅等近期指标筛"}
+	}
 	var res *screenResult
 	recomputed := false
 	if q.Offset > 0 {

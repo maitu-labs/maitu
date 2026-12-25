@@ -212,8 +212,12 @@ func (s *Server) runBacktest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := time.Now()
-	days, _, err := job.LoadDays(r.Context(), s.store, s.hub, market.CN, p)
+	days, _, err := job.LoadDaysHistory(r.Context(), s.store, s.hub, market.CN, p)
 	if err != nil {
+		if job.IsHistoryPending(err) {
+			writeErr(w, http.StatusConflict, "这套参数用到了市场广度。"+err.Error())
+			return
+		}
 		if strings.Contains(err.Error(), "尚未同步") {
 			empty := backtest.Run(nil, nil, cfg)
 			sufficiency := backtestSufficiency(empty.Days, 0)
@@ -323,7 +327,7 @@ func (s *Server) runRobust(w http.ResponseWriter, r *http.Request) {
 		if d, ok := cache[k.Version()]; ok {
 			return d, nil
 		}
-		d, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, q)
+		d, _, err := job.LoadDaysHistory(ctx, s.store, s.hub, market.CN, q)
 		if err == nil {
 			cache[k.Version()] = d
 		}
@@ -381,7 +385,7 @@ func (s *Server) runAblation(w http.ResponseWriter, r *http.Request) {
 		if err := cs.Params.Validate(); err != nil {
 			continue
 		}
-		days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, cs.Params)
+		days, _, err := job.LoadDaysHistory(ctx, s.store, s.hub, market.CN, cs.Params)
 		if err != nil {
 			continue
 		}

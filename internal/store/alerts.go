@@ -323,7 +323,15 @@ func (s *Store) PriceAlertLogs(ctx context.Context, limit int) ([]PriceAlertLog,
 	return out, rows.Err()
 }
 
+// StockPEPercentile 是个股当天 PE 在自己近 5 年里的分位。长历史没就绪时返回空值：这时库里只有一年多的估值，
+// 凑得出 60 个样本也不是“5 年分位”。告警拿到空值不触发，复合告警也不认领当天，就绪后照常评估。
 func (s *Store) StockPEPercentile(ctx context.Context, code string, date time.Time) (*float64, error) {
+	if err := s.RequireLongHistory(ctx); err != nil {
+		if IsHistoryPending(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
 	var rank sql.NullFloat64
 	err := s.duckRead.QueryRowContext(ctx, `WITH current_pe AS (
 		SELECT pe_ttm FROM stock_daily_ext WHERE code=? AND d=? AND pe_ttm>0

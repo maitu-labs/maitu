@@ -34,6 +34,8 @@ export type InitPhase = {
 export type InitStatus = {
   state: 'idle' | 'running' | 'paused' | 'done'; reason?: string; startedAt?: string; finishedAt?: string
   phases: InitPhase[]; current?: string; waiting?: string; etaSec?: number; needed: boolean
+  /** 长历史还没就绪（后端唯一的判断）：回测、因子、市场广度、多年分位这时不出数。 */
+  longHistoryPending?: boolean
 }
 export type DataBlocked = {
   reason: string; missing: string[]; fix: { action: 'sync-core'; label: string; estimate?: string }

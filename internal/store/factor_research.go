@@ -84,8 +84,8 @@ func (s *Store) FactorResearchMonthly(ctx context.Context, from, to string) (Fac
 		return out, nil
 	}
 	// 全市场更早的历史还没补完：本地只有一年多的日线，算出来的 Rank IC 只有十几个月。不算、也不落缓存。
-	if pending, shallow, n, err := s.HistoryPending(ctx); err == nil && pending {
-		return FactorResearch{AsOf: q.asOf, From: q.from, To: q.to, Sufficiency: Lacking("%s", HistoryPendingReason(shallow, n)), Factors: []FactorResearchFactor{}}, nil
+	if err := s.RequireLongHistory(ctx); err != nil {
+		return FactorResearch{}, err
 	}
 	rows, err := s.loadFactorResearchRows(ctx, q.from, q.to)
 	if err != nil {

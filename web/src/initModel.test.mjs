@@ -69,22 +69,26 @@ test('durations', () => {
 
 test('after the first pass the page says what already works and what still waits for older history', () => {
   const history = phase('history', 'running', { done: 1200, total: 7800 })
-  const filling = status('running', [phase('stocks', 'done'), history, phase('valuation', 'pending')], { etaSec: 3000 })
+  const filling = status('running', [phase('stocks', 'done'), history, phase('valuation', 'pending')], { etaSec: 3000, longHistoryPending: true })
   assert.equal(initHistoryPending(filling), history)
   assert.equal(initHistoryNote(filling), '选股、看盘可以用了；更早的历史日线还在补（已补全 1200 / 7800 只），回测、因子、市场广度和多年估值分位约还要 50 分钟')
   assert.equal(initNow(filling), initHistoryNote(filling), 'the progress band carries the same sentence')
   assert.equal(initPhaseNote(history, filling), '历史已补全 1200 / 7800 只（含场内基金） · 预计还需约 50 分钟')
   assert.equal(initHasProgress(history), true)
-  assert.match(initHistoryNote(status('paused', [phase('stocks', 'done'), phase('history', 'pending')])), /要等它补完$/, 'no speed to estimate from yet')
+  assert.match(initHistoryNote(status('paused', [phase('stocks', 'done'), phase('history', 'pending')], { longHistoryPending: true })), /要等它补完$/, 'no speed to estimate from yet')
 
-  // 第一遍还在做：etaSec 是第一遍的，第二遍那一行不能拿来用
-  const first = status('running', [phase('stocks', 'running', { done: 10, total: 7800 }), phase('history', 'pending', { done: 0, total: 10 })], { etaSec: 600 })
+  // 第一遍还在做：还没到“选股可以用了”，etaSec 也是第一遍的
+  const first = status('running', [phase('stocks', 'running', { done: 10, total: 7800 }), phase('history', 'pending', { done: 0, total: 10 })], { etaSec: 600, longHistoryPending: true })
   assert.equal(initHistoryPending(first), null)
   assert.equal(initHistoryNote(first), '')
   assert.equal(initPhaseNote(first.phases[1], first), '历史已补全 0 / 10 只（含场内基金）')
 
-  for (const done of [status('running', [phase('stocks', 'done'), phase('history', 'done')]), status('done', [phase('stocks', 'done'), phase('history', 'pending')]),
-    status('running', [phase('stocks', 'failed'), phase('history', 'pending')]), status('running', [phase('stocks', 'done')])]) {
-    assert.equal(initHistoryNote(done), '')
+  // 以后端的 longHistoryPending 为准，不从阶段状态去猜：
+  // 第二遍重试用尽（阶段记成失败）但历史其实还没补完，仍然要写；阶段都完成而后端说没就绪也要写；后端说就绪就不写。
+  const exhausted = status('done', [phase('stocks', 'done'), phase('history', 'failed', { done: 5000, total: 7800 })], { longHistoryPending: true, etaSec: 999 })
+  assert.match(initHistoryNote(exhausted), /^选股、看盘可以用了；更早的历史日线还在补，.*要等它补完$/)
+  for (const ready of [status('running', [phase('stocks', 'done'), phase('history', 'running')]), status('done', [phase('stocks', 'done'), phase('history', 'pending')]),
+    status('running', [phase('stocks', 'done')], { longHistoryPending: true })]) {
+    assert.equal(initHistoryNote(ready), '')
   }
 })

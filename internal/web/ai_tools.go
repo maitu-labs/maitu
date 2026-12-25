@@ -512,6 +512,9 @@ func (b aiToolBackend) CustomBacktestPreview(ctx context.Context, spec backtest.
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if job.IsHistoryPending(err) {
+			return nil, &tools.UserError{Msg: "现在回答不了：" + err.Error() + "。这不是回测结果，不要据此下结论"}
+		}
 		return nil, &tools.UserError{Msg: "回测失败：" + tools.SanitizeUntrustedText(err.Error(), 160)}
 	}
 	trades := res.Trades
@@ -540,6 +543,8 @@ func (b aiToolBackend) MultiFactorPreview(ctx context.Context, spec backtest.Mul
 			return nil, ctx.Err()
 		case errors.Is(err, job.ErrComputeBusy):
 			return nil, &tools.UserError{Msg: err.Error()}
+		case job.IsHistoryPending(err):
+			return nil, &tools.UserError{Msg: "现在回答不了：" + err.Error() + "。这不是回测结果，不要据此下结论"}
 		case errors.Is(context.Cause(lctx), context.DeadlineExceeded):
 			return nil, &tools.UserError{Msg: "工具执行超时"}
 		}

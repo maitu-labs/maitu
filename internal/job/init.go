@@ -85,6 +85,9 @@ type InitStatus struct {
 	Waiting    string      `json:"waiting,omitempty"` // 为什么暂时没有推进（例如其他任务占用）
 	EtaSec     int64       `json:"etaSec,omitempty"`  // 全市场日线剩余时间估算
 	Needed     bool        `json:"needed"`            // 核心历史不全（空闲时用来提示“需要初始化”）
+	// LongHistoryPending：长历史还没就绪（见 store 的 stocks.long_history_pending）。页面据此写“历史还在补”，
+	// 不从各阶段的状态去猜；剩余时间仍看 EtaSec（第二遍正在做时才有）。
+	LongHistoryPending bool `json:"longHistoryPending,omitempty"`
 }
 
 var initPhaseDefs = []InitPhase{
@@ -319,6 +322,9 @@ func (in *Initializer) Status(ctx context.Context) InitStatus {
 	in.mu.Unlock()
 	if state != InitRunning {
 		st.Needed = in.Needed(ctx)
+	}
+	if pending, _, _, err := in.store.HistoryPending(ctx); err == nil {
+		st.LongHistoryPending = pending
 	}
 	// 正在执行的阶段带上实时进度；全市场日线额外估算剩余时间。
 	for i := range st.Phases {
@@ -928,44 +934,41 @@ func (r *Runner) initHistory(ctx context.Context, slice time.Duration, yield <-c
 	if res.state != "done" || res.more {
 		return res
 	}
-	lh, err := r.store.LongHistoryState(ctx)
-	if err != nil {
-		return phaseResult{state: "partial", detail: err.Error()}
+	// 日线、场内基金这一片都处理完了：收尾。只差估值时在剩下的时间里重算（共用这一片的截止时间）。
+	left := slice - time.Since(began)
+	if lh, _ := r.store.LongHistoryState(ctx); lh.Pending && lh.Redo > 0 && left < min(10*time.Second, slice/2) {
+		return phaseResult{state: "done", more: true, progress: true, detail: res.detail + "；下一片把估值按完整历史重算"}
 	}
-	if lh.Redo > 0 && r.valuationSource(ctx) != nil {
-		left := slice - time.Since(began)
-		if left < 10*time.Second {
-			return phaseResult{state: "done", more: true, progress: true, detail: res.detail + "；下一片把估值按完整历史重算"}
-		}
-		sliceCtx, cancel := context.WithTimeout(ctx, left)
-		defer cancel()
-		if yield != nil {
-			stop := make(chan struct{})
-			defer close(stop)
-			go func() {
-				select {
-				case <-yield:
-					cancel()
-				case <-stop:
-				case <-sliceCtx.Done():
-				}
-			}()
-		}
-		r.update(func(s *Status) { s.Phase = "valuation" })
-		v, err := r.recomputeValuationLocal(sliceCtx, ctx)
-		switch {
-		case err != nil:
-			return phaseResult{state: "partial", progress: v.rows > 0, detail: res.detail + "；估值按完整历史重算出错：" + err.Error()}
-		case ctx.Err() == nil && sliceCtx.Err() != nil:
-			return phaseResult{state: "done", more: true, progress: true, detail: res.detail + "；正在把估值按完整历史重算"}
-		}
+	sliceCtx, cancel := context.WithTimeout(ctx, max(left, time.Second))
+	defer cancel()
+	if yield != nil {
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			select {
+			case <-yield:
+				cancel()
+			case <-stop:
+			case <-sliceCtx.Done():
+			}
+		}()
 	}
-	if !r.settleLongHistory(ctx) {
-		after, _ := r.store.LongHistoryState(ctx)
-		return phaseResult{state: "partial", detail: fmt.Sprintf("%s；还有 %d 只股票只有近期日线、%d 只的估值没按完整历史重算，稍后重试", res.detail, after.Shallow, after.Redo)}
+	ready, err := r.finishLongHistory(sliceCtx, ctx)
+	lh, _ := r.store.LongHistoryState(ctx)
+	left2 := fmt.Sprintf("还有 %d 只股票、%d 只基金只有近期日线，%d 只股票、%d 只基金还没取到日线，%d 只股票的估值没按完整历史重算",
+		lh.Shallow, lh.ShallowFunds, lh.UnfetchedStocks, lh.UnfetchedFunds, lh.Redo)
+	switch {
+	case ready:
+		res.detail += "；估值已按完整历史重算，长历史就绪"
+		return res
+	case err != nil:
+		return phaseResult{state: "partial", detail: fmt.Sprintf("%s；%v（%s）", res.detail, err, left2)}
+	case ctx.Err() == nil && sliceCtx.Err() != nil:
+		return phaseResult{state: "done", more: true, progress: true, detail: res.detail + "；正在把估值按完整历史重算"}
+	default:
+		// 这一片没出错，却还有没做完的（个别证券这次没取到）：阶段不算完成，按退避重试；长历史保持未就绪。
+		return phaseResult{state: "partial", detail: res.detail + "；长历史还没就绪：" + left2 + "，稍后重试"}
 	}
-	res.detail += "；估值已按完整历史重算"
-	return res
 }
 
 func (r *Runner) initStockPass(ctx context.Context, slice time.Duration, yield <-chan struct{}, mode stockSyncMode) phaseResult {

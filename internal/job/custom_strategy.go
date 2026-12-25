@@ -107,7 +107,11 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 		var indexedPE []float64
 		if def.Code == "000300" {
 			if r.runtime(ctx).hub != nil {
-				if days, _, err := LoadDays(ctx, r.store, r.runtime(ctx).hub, market.CN, p); err == nil {
+				days, _, err := LoadDaysHistory(ctx, r.store, r.runtime(ctx).hub, market.CN, p)
+				if IsHistoryPending(err) {
+					return nil, spec, err // 温度历史还缺广度：不拿三维的温度去回测带温度条件的策略
+				}
+				if err == nil {
 					for _, d := range days {
 						thermoByDate[d.Date] = [2]float64{d.TS, d.V}
 					}
@@ -180,11 +184,11 @@ func (r *Runner) customBacktestPoints(ctx context.Context, spec backtest.CustomS
 				return nil, spec, err
 			}
 		}
+		if err := r.ensureCodeHistory(ctx, code, len(bars) > 0); err != nil {
+			return nil, spec, err
+		}
 		if len(bars) == 0 {
 			return nil, spec, fmt.Errorf("未找到该标的的历史日线数据")
-		}
-		if err := r.codeHistoryPending(ctx, code); err != nil {
-			return nil, spec, err
 		}
 		if names, nerr := r.store.SecurityNames(ctx, []store.Security{{Kind: kind, Code: code}}); nerr == nil {
 			spec.ExecutionName = names[kind+":"+code]
@@ -321,14 +325,35 @@ func (r *Runner) refreshStrategyBars(ctx context.Context, code, kind, to string,
 	return r.store.StockBars(ctx, code, "")
 }
 
-// codeHistoryPending：这只证券本地只有近期一段日线（更早的还没取到）时返回错误。策略回测与信号要用长历史，
-// 拿一年多的日线算出来的结果看上去正常、其实只覆盖了很短一段。
-func (r *Runner) codeHistoryPending(ctx context.Context, code string) error {
-	codes, err := r.store.ShallowCodes(ctx)
-	if err != nil || !codes[code] {
+// ensureCodeHistory 在读本地数据做回测之前确认这只证券的历史是完整的；不完整时返回 ErrHistoryPending（暂时的状态，
+// 调用方不该把它存成“不可用”）：
+//   - 只有近期一段日线（按需取数、首次初始化第一遍留下的）；
+//   - 长历史还没就绪、本地一根日线都没有（例如第一遍不取的场内基金）：不报“未找到日线”，那会被当成算不出来；
+//   - 日线补全了、估值还没按完整历史重算：先在本地把这一只重算掉（不联网），算不完才报。早期的 PE / PB
+//     是空的时候，带估值条件的策略会当成“不满足”，回测照样出一份看上去正常的结果。
+//
+// 手动回测（refresh）在这之前已经当场把日线从头取过一遍（refreshStrategyBars），取下来了这里就放行。
+func (r *Runner) ensureCodeHistory(ctx context.Context, code string, hasBars bool) error {
+	if !hasBars {
+		if r.historyPending(ctx) != nil {
+			return ErrHistoryPending{Code: code}
+		}
 		return nil
 	}
-	return ErrHistoryPending{Code: code}
+	if codes, err := r.store.ShallowCodes(ctx); err == nil && codes[code] {
+		return ErrHistoryPending{Code: code}
+	}
+	redo, err := r.store.ValuationRedoCodes(ctx)
+	if err != nil || !redo[code] {
+		return nil
+	}
+	if _, err := r.recomputeValuationCodes(ctx, context.WithoutCancel(ctx), map[string]bool{code: true}); err != nil {
+		return err
+	}
+	if redo, err := r.store.ValuationRedoCodes(ctx); err == nil && redo[code] {
+		return ErrHistoryPending{Code: code}
+	}
+	return nil
 }
 
 func adjustedStockRange(ext datasource.StockExt, close, adjustedClose float64) (float64, float64) {

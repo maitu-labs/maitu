@@ -58,7 +58,7 @@ func TestScreenerWhileLongHistoryPending(t *testing.T) {
 		t.Fatalf("没就绪时的历史截面：%d %v", code, out)
 	}
 	// 就绪之后恢复
-	if ready, err := st.SettleLongHistory(ctx); err != nil || !ready {
+	if ready, err := st.SettleLongHistory(ctx, true); err != nil || !ready {
 		t.Fatalf("没有只有近期一段的股票、也没有待重算的估值，应能就绪：%v %v", ready, err)
 	}
 	if code, out := get("limit=5&asOf=" + day); code != http.StatusOK || out["historyPending"] != nil {

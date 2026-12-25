@@ -31,6 +31,27 @@ type ScoreResult struct {
 }
 
 // LoadDays 读取该市场各角色的原始数据，按参数 p 计算全部交易日得分（只读，不写库）。
+// LoadDaysHistory 给回测、模型体检这类要用温度历史的地方用：参数启用了市场广度（第三维权重大于 0）、
+// 而长历史还没就绪时返回 ErrHistoryPending。这时广度一天都没有，温度只按三维算；拿它回测出来的年化、
+// 择时事件看上去正常，等广度补上、整段重算之后就变了。当天的打分和仓位建议不走这里（仍按三维算并注明）。
+func LoadDaysHistory(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p engine.Params) ([]engine.Day, map[market.Role]string, error) {
+	if err := BreadthHistoryPending(ctx, st, p); err != nil {
+		return nil, nil, err
+	}
+	return LoadDays(ctx, st, hub, mkt, p)
+}
+
+// BreadthHistoryPending：参数用到市场广度、长历史又没就绪时返回 ErrHistoryPending。
+func BreadthHistoryPending(ctx context.Context, st *store.Store, p engine.Params) error {
+	if st == nil || p.Weights[2] <= 0 {
+		return nil
+	}
+	if err := st.RequireLongHistory(ctx); IsHistoryPending(err) {
+		return err
+	}
+	return nil
+}
+
 func LoadDays(ctx context.Context, st *store.Store, hub *ds.Hub, mkt market.Market, p engine.Params) ([]engine.Day, map[market.Role]string, error) {
 	inputs, sources, err := LoadInputs(ctx, st, hub, mkt, p)
 	if err != nil {

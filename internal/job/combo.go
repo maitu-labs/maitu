@@ -63,7 +63,7 @@ func (r *Runner) RunComboBacktest(ctx context.Context, selections []ComboSelecti
 			if err != nil {
 				return backtest.ComboResult{}, err
 			}
-			days, _, err := LoadDays(ctx, r.store, r.runtime(ctx).hub, r.mkt, p)
+			days, _, err := LoadDaysHistory(ctx, r.store, r.runtime(ctx).hub, r.mkt, p)
 			if err != nil {
 				return backtest.ComboResult{}, err
 			}

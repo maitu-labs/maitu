@@ -138,8 +138,8 @@ func TestStockHistFromUpgrade(t *testing.T) {
 	}
 }
 
-// “长历史还没就绪”的总开关：置上之后，只有近期一段的股票和估值待重算的股票都降到 5% 以内才清得掉；
-// 从来没置过的库（已完成初始化的老实例）一直是就绪。
+// “长历史还没就绪”是明确的记录：写下之后，该补的日线、该取的场内基金、该重算的估值一件不剩才清得掉，不按比例估。
+// 从来没写过的库（已完成初始化的老实例）一直是就绪。
 func TestLongHistoryPendingFlag(t *testing.T) {
 	ctx := t.Context()
 	st, err := storetest.Open(t, filepath.Join(t.TempDir(), "h.db"), Open)
@@ -151,9 +151,11 @@ func TestLongHistoryPendingFlag(t *testing.T) {
 	for i := range 40 {
 		list = append(list, ds.Stock{Code: "6000" + string(rune('0'+i/10)) + string(rune('0'+i%10)), Kind: ds.KindStock})
 	}
+	list = append(list, ds.Stock{Code: "510300", Kind: ds.KindFund})
 	if err := st.UpsertStockList(ctx, list, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	stocks := list[:40]
 	save := func(code, from string) {
 		t.Helper()
 		if err := st.SaveStockBatchCovering(ctx, map[string]map[string][]ds.StockBar{"tdx": {code: {{Date: "2026-12-25", Close: 10, Mult: 1}}}}, nil,
@@ -161,46 +163,74 @@ func TestLongHistoryPendingFlag(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, x := range list {
-		save(x.Code, "2025-06-01") // 第一遍：都只有近期一段
+	for _, x := range stocks {
+		save(x.Code, "2025-06-01") // 第一遍：股票都只有近期一段，基金还没取
 	}
-	// 老实例的口径：没置过标记就是就绪，哪怕库里有只取了一段的证券
-	if pending, _, _, err := st.HistoryPending(ctx); err != nil || pending {
-		t.Fatalf("没置过标记：%v %v", pending, err)
+	// 老实例的口径：没写过记录就是就绪，哪怕库里有只取了一段的证券
+	if err := st.RequireLongHistory(ctx); err != nil {
+		t.Fatalf("没写过记录：%v", err)
 	}
-	if ready, err := st.SettleLongHistory(ctx); err != nil || !ready {
-		t.Fatalf("没置过标记时本来就是就绪：%v %v", ready, err)
+	if ready, err := st.SettleLongHistory(ctx, true); err != nil || !ready {
+		t.Fatalf("没写过记录时本来就是就绪：%v %v", ready, err)
 	}
 	if err := st.MarkLongHistoryPending(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if lh, err := st.LongHistoryState(ctx); err != nil || !lh.Pending || lh.Shallow != 40 || lh.WithBars != 40 || lh.Redo != 0 {
-		t.Fatalf("置上之后：%+v %v", lh, err)
+	lh, err := st.LongHistoryState(ctx)
+	if err != nil || !lh.Pending || lh.Shallow != 40 || lh.WithBars != 40 || lh.UnfetchedFunds != 1 || lh.Redo != 0 || lh.Remaining(true) != 41 {
+		t.Fatalf("写下之后：%+v %v", lh, err)
 	}
-	if ready, _ := st.SettleLongHistory(ctx); ready {
-		t.Fatal("都只有近期一段：不能就绪")
+	if err := st.RequireLongHistory(ctx); !IsHistoryPending(err) {
+		t.Fatalf("没就绪时应返回 HistoryPendingError：%v", err)
 	}
-	for _, x := range list[:38] {
-		save(x.Code, "2005-01-01") // 第二遍补了 38 只：剩 2 只（5%）
+	notReady := func(why string) {
+		t.Helper()
+		if ready, err := st.SettleLongHistory(ctx, true); err != nil || ready {
+			t.Fatalf("%s：不能就绪（%v %v）", why, ready, err)
+		}
 	}
-	lh, _ := st.LongHistoryState(ctx)
-	if lh.Shallow != 2 || lh.Redo != 38 {
-		t.Fatalf("补了 38 只：%+v", lh)
+	notReady("都只有近期一段")
+	for _, x := range stocks[:39] {
+		save(x.Code, "2005-01-01")
 	}
-	if ready, _ := st.SettleLongHistory(ctx); ready {
-		t.Fatal("日线补完了、估值还没重算：不能就绪")
-	}
-	var redone []string
-	for _, x := range list[:36] {
-		redone = append(redone, x.Code)
-	}
-	if err := st.ClearValuationRedo(ctx, redone); err != nil {
+	if err := st.ClearValuationRedo(ctx, codesOf(stocks[:39])); err != nil {
 		t.Fatal(err)
 	}
-	if ready, err := st.SettleLongHistory(ctx); err != nil || !ready {
-		t.Fatalf("各剩 2 只（5%%）：可以就绪：%v %v", ready, err)
+	notReady("还剩 1 只股票只有近期一段（不到 5% 也不行）")
+	save(stocks[39].Code, "2005-01-01")
+	notReady("日线都补完了，还有 1 只的估值没重算")
+	if err := st.ClearValuationRedo(ctx, codesOf(stocks[39:])); err != nil {
+		t.Fatal(err)
 	}
-	if pending, _, _, _ := st.HistoryPending(ctx); pending {
-		t.Fatal("清掉之后应是就绪")
+	notReady("股票都好了，场内基金还没开始取")
+	// 配置了不同步场内基金：基金不算
+	if lh, _ := st.LongHistoryState(ctx); lh.Remaining(false) != 0 || lh.Remaining(true) != 1 {
+		t.Fatalf("只差基金：%+v", lh)
 	}
+	// 数据源明确答复这只基金没有日线：确定不适用，不再挡着
+	if err := st.MarkHistoryChecked(ctx, []string{"510300"}, HistDeepBefore); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := st.SettleLongHistory(ctx, true); err != nil || !ready {
+		t.Fatalf("一件不剩：应就绪（%v %v）", ready, err)
+	}
+	if err := st.RequireLongHistory(ctx); err != nil {
+		t.Fatalf("清掉之后：%v", err)
+	}
+	// 问过没有的那只，之后真取到日线时照常按取到的范围记
+	save("510300", "2025-06-01")
+	list2, _ := st.StockList(ctx)
+	for _, x := range list2 {
+		if x.Code == "510300" && !x.Shallow() {
+			t.Fatalf("之后只取到近期一段的要照常记成只有近期一段：%+v", x)
+		}
+	}
+}
+
+func codesOf(list []ds.Stock) []string {
+	out := make([]string, len(list))
+	for i, x := range list {
+		out[i] = x.Code
+	}
+	return out
 }

@@ -44,7 +44,7 @@ func TestTrackScreenerWaitsForLongHistory(t *testing.T) {
 		t.Fatalf("没就绪时不该留档、也不该记完成：n=%d done=%q err=%v", n, done, err)
 	}
 	// 就绪之后：同一天补记，并记成完成
-	if ready, err := st.SettleLongHistory(ctx); err != nil || !ready {
+	if ready, err := st.SettleLongHistory(ctx, true); err != nil || !ready {
 		t.Fatalf("就绪：%v %v", ready, err)
 	}
 	n, err = tr.recordScreener(ctx)
@@ -72,7 +72,7 @@ func TestStrategyBarsFirstFetchIsDeep(t *testing.T) {
 	if got := src.froms["510300"]; len(got) != 1 || got[0] != stockFetchFrom {
 		t.Fatalf("应从 %s 取：%v", stockFetchFrom, got)
 	}
-	if err := r.codeHistoryPending(ctx, "510300"); err != nil {
+	if err := r.ensureCodeHistory(ctx, "510300", true); err != nil {
 		t.Fatalf("取完不该再判成只有近期一段：%v", err)
 	}
 	// 再回测一次：已到最新，不再请求
@@ -83,11 +83,11 @@ func TestStrategyBarsFirstFetchIsDeep(t *testing.T) {
 	if _, err := r.FetchStockRange(ctx, "600001", ds.KindStock, "2021-12-10", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.codeHistoryPending(ctx, "600001"); !IsHistoryPending(err) || !strings.Contains(err.Error(), "600001") {
+	if err := r.ensureCodeHistory(ctx, "600001", true); !IsHistoryPending(err) || !strings.Contains(err.Error(), "600001") {
 		t.Fatalf("只有近期一段：%v", err)
 	}
 	local, _ := st.StockBars(ctx, "600001", "")
-	if bars, err := r.refreshStrategyBars(ctx, "600001", store.SecStock, "", local); err != nil || len(bars) != 6 || r.codeHistoryPending(ctx, "600001") != nil {
+	if bars, err := r.refreshStrategyBars(ctx, "600001", store.SecStock, "", local); err != nil || len(bars) != 6 || r.ensureCodeHistory(ctx, "600001", true) != nil {
 		t.Fatalf("回测前补全：%d 根 %v", len(bars), err)
 	}
 	if IsHistoryPending(context.Canceled) || !IsHistoryPending(fmt.Errorf("回测：%w", ErrHistoryPending{Shallow: 3, WithBars: 4})) {
@@ -95,12 +95,12 @@ func TestStrategyBarsFirstFetchIsDeep(t *testing.T) {
 	}
 }
 
-// 第二遍的日线取完后，估值要按完整历史重算成功，长历史才算就绪；没算成时阶段不算完成、标记保留、可以重试。
-// 日线和重算共用一片的时间：剩下不到 10 秒就留到下一片，不各拿一整片。
-func TestInitHistoryReadyOnlyAfterValuationRecompute(t *testing.T) {
+// 第二遍的日线取完后，估值要按完整历史重算成功，长历史才算就绪；重算被打断（分片到时）时记录保留，下次接着算。
+// 估值任务自己做完（哪怕这时场内基金还没取）也不能提前清掉记录。
+func TestLongHistoryReadyOnlyAfterEverythingFinishes(t *testing.T) {
 	ctx := context.Background()
 	r, st, src := newValuationRunner(t)
-	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}}, r.now()); err != nil {
+	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}, {Code: "510300", Kind: ds.KindFund}}, r.now()); err != nil {
 		t.Fatal(err)
 	}
 	save := func(code, from string, bars []ds.StockBar) {
@@ -114,52 +114,65 @@ func TestInitHistoryReadyOnlyAfterValuationRecompute(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 第一遍：两只都只有最近一段，标记置上；估值先按这一段算
+	pending := func() bool { p, _, _, _ := st.HistoryPending(ctx); return p }
+	// 第一遍：两只股票都只有最近一段，记录写下；估值先按这一段算（估值任务是“完成”）
 	if err := st.MarkLongHistoryPending(ctx, r.now()); err != nil {
 		t.Fatal(err)
 	}
-	for code, bars := range src.bars {
-		save(code, "2024-10-30", bars)
+	for _, code := range []string{"600519", "000001"} {
+		save(code, "2024-10-30", src.bars[code])
 	}
 	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
 		t.Fatalf("第一遍之后的估值：%+v %v", status, err)
 	}
-	if pending, _, _, _ := st.HistoryPending(ctx); !pending {
+	if !pending() {
 		t.Fatal("估值算完了、但历史还没补：不能就绪")
 	}
-	// 第二遍：数据源按 from 返回日线，把两只从头取一遍（各多两根更早的）
-	for code, bars := range src.bars {
-		src.bars[code] = append([]ds.StockBar{{Date: "2024-10-28", Close: 9, Mult: 1}, {Date: "2024-10-29", Close: 9.5, Mult: 1}}, bars...)
+	// 第二遍补完了两只股票的日线（各多两根更早的），基金还没开始取
+	older := func(code string) []ds.StockBar {
+		return append([]ds.StockBar{{Date: "2024-10-28", Close: 9, Mult: 1}, {Date: "2024-10-29", Close: 9.5, Mult: 1}}, src.bars[code]...)
 	}
-	now := time.Date(2024, 11, 1, 20, 0, 0, 0, ds.Shanghai) // 日线已到最新，第二遍只剩补历史
-	r.now = func() time.Time { return now }
-	// 这一片只有 5 秒：日线取完后剩下不到 10 秒，重算留到下一片
-	res := r.initHistory(ctx, 5*time.Second, nil)
-	if !res.more || res.state != "done" {
-		t.Fatalf("时间不够重算时应是“稍后继续”：%+v", res)
+	for _, code := range []string{"600519", "000001"} {
+		save(code, stockFetchFrom, older(code))
 	}
-	if lh, _ := st.LongHistoryState(ctx); !lh.Pending || lh.Shallow != 0 || lh.Redo != 2 {
-		t.Fatalf("日线补完、估值待重算：%+v", lh)
+	if lh, _ := st.LongHistoryState(ctx); lh.Shallow != 0 || lh.Redo != 2 || lh.UnfetchedFunds != 1 {
+		t.Fatalf("股票日线补完、估值待重算、基金没取：%+v", lh)
 	}
-	if bars, _ := st.StockBars(ctx, "600519", ""); len(bars) != 5 {
-		t.Fatalf("日线应已补到 5 根：%+v", bars)
+	// 这时估值任务又跑了一次并且“完成”（把两只重算了）：基金还没取，不能清掉记录
+	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
+		t.Fatalf("估值重算：%+v %v", status, err)
 	}
-	if ext, _ := st.StockExt(ctx, "600519"); len(ext) != 3 {
-		t.Fatalf("重算之前更早的两根还没有估值行：%+v", ext)
+	if lh, _ := st.LongHistoryState(ctx); !lh.Pending || lh.Redo != 0 {
+		t.Fatalf("估值重算完、基金没取：应仍未就绪：%+v", lh)
 	}
-	// 下一片：重算、就绪
-	res = r.initHistory(ctx, time.Minute, nil)
-	if res.more || res.state != "done" || !strings.Contains(res.detail, "估值已按完整历史重算") {
-		t.Fatalf("重算完成：%+v", res)
+	// 再补一轮更早的日线，让估值又有待重算的；这次收尾时重算被打断（分片已到时）
+	for _, code := range []string{"600519", "000001"} {
+		if _, err := st.MarkHistoryShallow(ctx, []string{code}); err != nil {
+			t.Fatal(err)
+		}
+		save(code, stockFetchFrom, older(code))
 	}
-	if lh, _ := st.LongHistoryState(ctx); lh.Pending || lh.Redo != 0 {
-		t.Fatalf("应已就绪：%+v", lh)
+	save("510300", stockFetchFrom, []ds.StockBar{{Date: "2024-11-01", Close: 4, Mult: 1}}) // 基金也取到了
+	expired, cancel := context.WithCancel(ctx)
+	cancel()
+	if ready, err := r.finishLongHistory(expired, ctx); ready || err != nil {
+		t.Fatalf("重算被打断：不能就绪，也不算出错（%v %v）", ready, err)
 	}
-	if ext, _ := st.StockExt(ctx, "600519"); len(ext) != 5 {
-		t.Fatalf("重算之后更早的两根也要有估值：%+v", ext)
+	if lh, _ := st.LongHistoryState(ctx); !lh.Pending || lh.Redo != 2 {
+		t.Fatalf("重算被打断后待算的还在：%+v", lh)
+	}
+	// 下次接着算完：就绪，补上的更早日线都有市值
+	if ready, err := r.finishLongHistory(ctx, ctx); !ready || err != nil {
+		t.Fatalf("接着算完应就绪：%v %v", ready, err)
+	}
+	if pending() {
+		t.Fatal("应已就绪")
 	}
 	for _, code := range []string{"600519", "000001"} {
 		ext, _ := st.StockExt(ctx, code)
+		if len(ext) != 5 {
+			t.Fatalf("%s 应有 5 天的估值：%+v", code, ext)
+		}
 		for _, e := range ext {
 			if e.TotalMV == nil {
 				t.Fatalf("%s %s 没有市值", code, e.Date)
@@ -168,45 +181,35 @@ func TestInitHistoryReadyOnlyAfterValuationRecompute(t *testing.T) {
 	}
 }
 
-// 估值重算没成（这里是财报从来没下齐过，还没有估值的股票不能做首次计算）：阶段不算完成，标记保留，补上之后重试成功。
-func TestInitHistoryStaysPendingWhenRecomputeCannotFinish(t *testing.T) {
-	ctx := context.Background()
-	r, st, src := newValuationRunner(t)
-	if err := st.UpsertStockList(ctx, []ds.Stock{{Code: "600519", Kind: ds.KindStock}, {Code: "000001", Kind: ds.KindStock}}, r.now()); err != nil {
-		t.Fatal(err)
+// 第二遍剩 1 只股票一直取不到（数据源报错，不是“没有”）：阶段不算完成、长历史保持未就绪；取到之后重试成功。
+// 源被换成只供日线的（不再提供估值原料）也照样在本地把估值重算掉，不会把待重算的任务删了了事。
+func TestInitHistoryNotReadyWhileOneStockIsMissing(t *testing.T) {
+	clock := time.Date(2026, 12, 10, 16, 0, 0, 0, ds.Shanghai)
+	_, r, st, _ := newTestInitializer(t, &clock)
+	src := &passSource{now: func() time.Time { return clock }, froms: map[string][]string{}, full: map[string][]ds.StockBar{
+		"600001": passBars(800, "2026-12-10"), "600002": passBars(800, "2026-12-10"), "600003": passBars(800, "2026-12-10"),
+	}}
+	r.SetStocks([]ds.StockSource{src}, 1)
+	if res := r.initStocks(t.Context(), time.Minute, nil); res.state != "done" {
+		t.Fatalf("第一遍：%+v", res)
 	}
-	if err := st.MarkLongHistoryPending(ctx, r.now()); err != nil {
-		t.Fatal(err)
+	src.mu.Lock()
+	src.fail = map[string]bool{"600003": true}
+	src.mu.Unlock()
+	res := r.initHistory(t.Context(), time.Minute, nil)
+	if res.state != "partial" || res.more {
+		t.Fatalf("剩 1 只没补：阶段不能算完成：%+v", res)
 	}
-	for code, bars := range src.bars {
-		var ext []ds.StockExt
-		for _, b := range bars {
-			ext = append(ext, ds.StockExt{Date: b.Date, Open: b.Close, High: b.Close, Low: b.Close, Volume: 1})
-		}
-		for _, from := range []string{"2024-10-30", stockFetchFrom} { // 先近期一段，再从头取：标成估值待重算
-			if err := st.SaveStockBatchCovering(ctx, map[string]map[string][]ds.StockBar{"tdx": {code: bars}}, map[string][]ds.StockExt{code: ext},
-				map[string]store.BarCover{code: {From: from}}); err != nil {
-				t.Fatal(err)
-			}
-		}
+	if err := r.historyPending(t.Context()); !IsHistoryPending(err) {
+		t.Fatalf("剩 1 只没补：长历史不能就绪：%v", err)
 	}
-	now := time.Date(2024, 11, 1, 20, 0, 0, 0, ds.Shanghai)
-	r.now = func() time.Time { return now }
-	res := r.initHistory(ctx, time.Minute, nil)
-	if res.state != "partial" || res.more || !strings.Contains(res.detail, "2 只的估值没按完整历史重算") {
-		t.Fatalf("重算没成时阶段不能算完成：%+v", res)
+	src.mu.Lock()
+	src.fail = nil
+	src.mu.Unlock()
+	if res := r.initHistory(t.Context(), time.Minute, nil); res.state != "done" || res.more {
+		t.Fatalf("取到之后重试：%+v", res)
 	}
-	if pending, _, _, _ := st.HistoryPending(ctx); !pending {
-		t.Fatal("重算没成：标记要保留")
-	}
-	// 财报下齐、估值算出来之后重试
-	if status, err := r.RunValuation(ctx, false); err != nil || status.State != "done" {
-		t.Fatalf("估值：%+v %v", status, err)
-	}
-	if res := r.initHistory(ctx, time.Minute, nil); res.state != "done" || res.more {
-		t.Fatalf("重试：%+v", res)
-	}
-	if pending, _, _, _ := st.HistoryPending(ctx); pending {
-		t.Fatal("重试成功后应就绪")
+	if err := r.historyPending(t.Context()); err != nil {
+		t.Fatalf("都补完了应就绪：%v", err)
 	}
 }

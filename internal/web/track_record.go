@@ -245,6 +245,10 @@ func (s *Server) thermometerBacktest(ctx context.Context) (backtest.Result, stri
 	if err != nil {
 		return backtest.Result{}, "读取生效参数失败"
 	}
+	// 参数用到市场广度、长历史又没就绪：不读缓存、不计算、也不写缓存（就绪后第一次请求才算并缓存）。
+	if err := job.BreadthHistoryPending(ctx, s.store, p); err != nil {
+		return backtest.Result{}, "历史还在补，市场广度补上之后才有回测"
+	}
 	latest, _ := s.store.LastDate(ctx, ds.CNHS300Close)
 	key := p.Version() + "|" + latest
 	c := &s.trackBacktest
@@ -283,7 +287,7 @@ func trackBacktestConfig(p engine.Params) backtest.Config {
 }
 
 func runThermometerBacktest(ctx context.Context, s *Server, p engine.Params) (backtest.Result, string) {
-	days, _, err := job.LoadDays(ctx, s.store, s.hub, market.CN, p)
+	days, _, err := job.LoadDaysHistory(ctx, s.store, s.hub, market.CN, p)
 	if err != nil || len(days) == 0 {
 		return backtest.Result{}, "核心指标历史还没同步完，暂时没有回测"
 	}
