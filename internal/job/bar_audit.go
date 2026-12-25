@@ -6,39 +6,53 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strings"
 	"time"
 
 	ds "market-thermometer/internal/datasource"
 )
 
-// AuditBars 仅供独占数据库的 CLI 使用。逐只向通达信核对，未显式要求写入时只报告差异。
-func (r *Runner) AuditBars(ctx context.Context, codes []string, from, to string, apply bool, w io.Writer) error {
+// CheckAuditRange 在开库前校验日期和显式指定的代码。
+func CheckAuditRange(codes []string, from, to string, all bool) error {
 	_, e1 := time.Parse(time.DateOnly, from)
 	_, e2 := time.Parse(time.DateOnly, to)
-	if e1 != nil || e2 != nil || from > to || len(codes) == 0 {
-		return errors.New("用法：mt audit-bars -from YYYY-MM-DD -to YYYY-MM-DD [-apply] 600000 ...")
+	if e1 != nil || e2 != nil || from > to || (len(codes) == 0) != all {
+		return errors.New("用法：mt audit-bars -from YYYY-MM-DD -to YYYY-MM-DD [-apply -confirm-backup] 600000 ...")
 	}
 	for _, code := range codes {
-		if !ds.IsAShare(code) {
+		if !ds.IsAShare(code) || strings.Trim(code, "0123456789") != "" {
 			return fmt.Errorf("无效股票代码 %q", code)
 		}
+	}
+	return nil
+}
+
+type BarAuditOptions struct {
+	Apply     bool
+	WithOHLCV bool
+}
+
+// AuditBars 逐只向通达信核对。成交量额可能来自盘后包或手工导入，须单独选择修复。
+func (r *Runner) AuditBars(ctx context.Context, codes []string, from, to string, opts BarAuditOptions, w io.Writer) error {
+	if err := CheckAuditRange(codes, from, to, false); err != nil {
+		return err
 	}
 	for _, src := range r.runtime(ctx).stocks {
 		if src.Name() != "tdx" {
 			continue
 		}
 		for _, code := range codes {
-			if err := r.auditStock(ctx, src, code, from, to, apply, w); err != nil {
+			if err := r.auditStock(ctx, src, code, from, to, opts, w); err != nil {
 				return fmt.Errorf("%s 核对中断：%w", code, err)
 			}
 		}
-		fmt.Fprintf(w, "核对完成，共 %d 只，写入模式 %t\n", len(codes), apply)
+		fmt.Fprintf(w, "核对完成，共 %d 只，写入模式 %t\n", len(codes), opts.Apply)
 		return nil
 	}
 	return errors.New("请先启用通达信个股数据源")
 }
 
-func (r *Runner) auditStock(ctx context.Context, src ds.StockSource, code, from, to string, apply bool, w io.Writer) error {
+func (r *Runner) auditStock(ctx context.Context, src ds.StockSource, code, from, to string, opts BarAuditOptions, w io.Writer) error {
 	local, sources, err := r.store.AuditBars(ctx, code, from, to)
 	if err != nil {
 		return err
@@ -60,16 +74,12 @@ func (r *Runner) auditStock(ctx context.Context, src ds.StockSource, code, from,
 	if len(local) == 0 {
 		return nil
 	}
-	bars, err := src.Bars(ctx, code, from, to)
+	bars, ext, err := ds.BarsWithExt(ctx, src, code, from, to)
 	if err != nil {
 		return err
 	}
-	ec, ok := src.(ds.ExtCollector)
-	if !ok {
-		return errors.New("来源缺少扩展字段")
-	}
 	fresh := map[string]ds.StockExt{}
-	for _, e := range ec.TakeExt()[code] {
+	for _, e := range ext {
 		fresh[e.Date] = e
 	}
 	mult := map[string]float64{}
@@ -94,9 +104,6 @@ func (r *Runner) auditStock(ctx context.Context, src ds.StockSource, code, from,
 			fmt.Fprintf(w, "%s %s 来源开高低或成交不完整，跳过扩展行\n", code, d)
 			continue
 		}
-		if sources[d] == TDXPackSource && a.Volume > 0 {
-			e.Volume, e.Amount = a.Volume, a.Amount // 保留盘后包的精确成交
-		}
 		if math.Abs(a.Open-e.Open) > closeTolerance || math.Abs(a.High-e.High) > closeTolerance || math.Abs(a.Low-e.Low) > closeTolerance || a.Volume != e.Volume || e.Amount > 0 && a.Amount != e.Amount {
 			fmt.Fprintf(w, "%s %s 开高低、量额 %g %g %g %g %g → %g %g %g %g %g\n", code, d, a.Open, a.High, a.Low, a.Volume, a.Amount, e.Open, e.High, e.Low, e.Volume, e.Amount)
 			fix = append(fix, ds.StockExt{Date: d, Open: e.Open, High: e.High, Low: e.Low, Volume: e.Volume, Amount: e.Amount})
@@ -105,7 +112,10 @@ func (r *Runner) auditStock(ctx context.Context, src ds.StockSource, code, from,
 	if len(local) > 0 {
 		fmt.Fprintf(w, "%s 有 %d 天来源无日线，未核对\n", code, len(local))
 	}
-	if !apply {
+	if !opts.WithOHLCV {
+		fix = nil
+	}
+	if !opts.Apply {
 		return nil
 	}
 	return r.store.RepairBars(ctx, code, mult, fix)

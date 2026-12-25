@@ -449,6 +449,9 @@ func (s *stockSource) Bars(ctx context.Context, code, from, to string) ([]ds.Sto
 	if err := s.p.Call(ctx, "stocks.bars", map[string]string{"code": code, "from": from, "to": to}, &res); err != nil {
 		return nil, unwrapRPC(err)
 	}
+	if ds.ReturnRequestExt(ctx, res.Ext) {
+		res.Ext = nil
+	}
 	s.recordBars(code, res)
 	return res.Bars, nil
 }

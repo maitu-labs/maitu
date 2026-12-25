@@ -261,13 +261,17 @@ func (e *extStocks) Bars(ctx context.Context, code, from, to string) ([]ds.Stock
 	if e.ext == nil {
 		e.ext = map[string][]ds.StockExt{}
 	}
+	var rows []ds.StockExt
 	for _, b := range bars {
 		row := ds.StockExt{Date: b.Date, Open: b.Close, High: b.Close, Low: b.Close, Volume: 1}
 		if !e.noValuation {
 			pe, pb := 10*b.Close, b.Close
 			row.PETTM, row.PB = &pe, &pb
 		}
-		e.ext[code] = append(e.ext[code], row)
+		rows = append(rows, row)
+	}
+	if !ds.ReturnRequestExt(ctx, rows) {
+		e.ext[code] = append(e.ext[code], rows...)
 	}
 	return bars, err
 }
@@ -378,8 +382,13 @@ func TestGapFillIsolatesExt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	src.ext = map[string][]ds.StockExt{"600519": {{Date: "2024-11-01", Open: 42}}}
+	r.SetStocks([]ds.StockSource{src}, 1)
 	if n, err := r.gapFill(ctx, src, []string{"600000", "600001"}); err != nil || n != 1 {
 		t.Fatalf("gapFill %d %v", n, err)
+	}
+	if pending := src.TakeExt(); len(pending) != 1 || len(pending["600519"]) != 1 {
+		t.Errorf("补缺污染了并发详情的扩展行 %v", pending)
 	}
 	for i, c := range []string{"600000", "600001"} {
 		e, err := st.StockExt(ctx, c)
@@ -403,7 +412,7 @@ func TestAuditBarsPreviewApply(t *testing.T) {
 	}
 	for _, apply := range []bool{false, true, true} {
 		var out bytes.Buffer
-		if err := r.AuditBars(ctx, []string{code}, from, to, apply, &out); err != nil {
+		if err := r.AuditBars(ctx, []string{code}, from, to, BarAuditOptions{Apply: apply}, &out); err != nil {
 			t.Fatal(err)
 		}
 		bars, err := st.StockBars(ctx, code, "")
@@ -411,8 +420,15 @@ func TestAuditBarsPreviewApply(t *testing.T) {
 		if err != nil || extErr != nil || len(bars) != 2 || len(e) != 2 || bars[1].Mult != 1 || e[1].Open != 6 || e[0].PETTM == nil || *e[0].PETTM != pe || bars[0].Close != 5 {
 			t.Fatalf("%v %v %v %v", bars, e, err, extErr)
 		}
-		if !apply && (bars[0].Mult != 1 || e[0].Volume != 1 || !bytes.Contains(out.Bytes(), []byte("乘数"))) || apply && (bars[0].Mult != 2 || e[0].Volume != 123 || e[0].Open != 5) {
+		if !apply && (bars[0].Mult != 1 || e[0].Volume != 1 || !bytes.Contains(out.Bytes(), []byte("乘数"))) || apply && (bars[0].Mult != 2 || e[0].Volume != 1 || e[0].Open != 7) {
 			t.Fatalf("%v %v %s", bars, e, out.String())
 		}
+	}
+	var report bytes.Buffer
+	if err := r.AuditBars(ctx, []string{code}, from, to, BarAuditOptions{Apply: true, WithOHLCV: true}, &report); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := st.StockExt(ctx, code); err != nil || len(e) != 2 || e[0].Open != 5 || e[0].Volume != 123 || e[1].Volume != 2 {
+		t.Fatalf("单独修复开高低和成交 %v %v", e, err)
 	}
 }

@@ -447,12 +447,7 @@ func (r *Runner) gapFill(ctx context.Context, src ds.StockSource, codes []string
 		if len(local) < 2 {
 			continue
 		}
-		sb, err := src.Bars(ctx, code, from, "")
-		// 每次请求后立即取走，包括将被跳过的股票。不要带上其他源或待重试批次的扩展行。
-		var ext []ds.StockExt
-		if ec, ok := src.(ds.ExtCollector); ok {
-			ext = ec.TakeExt()[code]
-		}
+		sb, ext, err := ds.BarsWithExt(ctx, src, code, from, "")
 		if err != nil {
 			fails++
 			r.logf("✗ %s：%v", code, err)
