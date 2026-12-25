@@ -137,6 +137,25 @@ func (s *Store) SavePluginSource(ctx context.Context, r PluginSourceRecord) erro
 	return err
 }
 
+// RefreshPluginSource 仅当拉取期间原记录未变更时提交缓存。不能用新增路径复活已删除的源。
+func (s *Store) RefreshPluginSource(ctx context.Context, old, next PluginSourceRecord) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE plugin_source SET name=?,cached_json=?,updated_at=?,serial=?,signed=?
+ WHERE id=? AND name=? AND url=? AND builtin=? AND cached_json=? AND updated_at=? AND pubkey=? AND serial=? AND signed=?`,
+		next.Name, next.CachedJSON, next.UpdatedAt, next.Serial, next.Signed,
+		old.ID, old.Name, old.URL, old.Builtin, old.CachedJSON, old.UpdatedAt, old.PubKey, old.Serial, old.Signed)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New("插件源已删除或变更，本次刷新未保存")
+	}
+	return nil
+}
+
 // ResetPluginSourceCache 清空插件源的缓存索引与签名状态（官方源地址变更时使用；serial 保留）。
 func (s *Store) ResetPluginSourceCache(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE plugin_source SET cached_json='', signed=0, updated_at='' WHERE id=?`, id)
