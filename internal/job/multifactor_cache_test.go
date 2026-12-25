@@ -67,9 +67,9 @@ func TestMultiFactorBacktestReusesResult(t *testing.T) {
 	if got := mfCacheRun(t, r, ctx, scaled); got != first || r.mfResults.hits != 3 {
 		t.Fatalf("等价权重应复用：hits=%d", r.mfResults.hits)
 	}
-	// 重算的结果不和第一次逐字节比：持仓市值按 map 的遍历顺序相加，两次计算的浮点末位本来就可能不同
-	if mfCacheRun(t, r, WithFreshMultiFactor(ctx), spec); r.mfResults.hits != 3 {
-		t.Fatalf("显式重算不该用存下来的结果：hits=%d", r.mfResults.hits)
+	// 重算一遍也应逐字节相同：持仓市值按代码顺序相加，多期取数在 Go 里按固定顺序算
+	if got := mfCacheRun(t, r, WithFreshMultiFactor(ctx), spec); got != first || r.mfResults.hits != 3 {
+		t.Fatalf("显式重算不该用存下来的结果，且应与第一次相同：hits=%d same=%v", r.mfResults.hits, got == first)
 	}
 }
 

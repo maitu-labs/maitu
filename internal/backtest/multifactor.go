@@ -533,6 +533,17 @@ type mfHolding struct {
 	lastDate  string // 最后一根已计价日线的日期（长期停牌 / 数据截断提示用）
 }
 
+// heldCodes 返回持仓代码（升序）。市值求和与退市清算都按这个顺序做：直接遍历 map 的话顺序每次不同，
+// 浮点加法的末位跟着变，同一份数据两次回测的净值就不逐位相同。
+func heldCodes(holdings map[string]*mfHolding) []string {
+	codes := make([]string, 0, len(holdings))
+	for code := range holdings {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes
+}
+
 const MultiFactorBenchmark = "沪深300 全收益（含分红）"
 
 // RunMultiFactor 运行多因子截面回测。cal 为交易日历（升序），bench 为基准收盘价。
@@ -602,7 +613,8 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 			}
 		}
 		// 2. 退市清算：最后交易日之后按最后可用价格转为现金
-		for code, h := range holdings {
+		for _, code := range heldCodes(holdings) {
+			h := holdings[code]
 			if last, ok := delisted[code]; ok && d > last {
 				cash += h.value
 				res.Liquidations = append(res.Liquidations, MFLiquidation{Code: code, LastDate: last, Date: d, Value: h.value})
@@ -613,8 +625,8 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 		if k, ok := execAt[i]; ok && pendingRebalance == k {
 			reb := &res.Rebalances[len(res.Rebalances)-1]
 			equity := cash
-			for _, h := range holdings {
-				equity += h.value
+			for _, code := range heldCodes(holdings) {
+				equity += holdings[code].value
 			}
 			target := map[string]float64{}
 			for _, p := range pending {
@@ -631,12 +643,7 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 				return sim.AtPriceLimit(code, names[code], d, side, prev, b.Close, b.Mult)
 			}
 			traded, cost := 0.0, 0.0
-			codes := make([]string, 0, len(holdings))
-			for code := range holdings {
-				codes = append(codes, code)
-			}
-			sort.Strings(codes)
-			for _, code := range codes {
+			for _, code := range heldCodes(holdings) {
 				h := holdings[code]
 				tv := target[code] * equity
 				if h.value <= tv+1e-12 {
@@ -726,8 +733,8 @@ func RunMultiFactor(ctx context.Context, data MultiFactorData, spec MultiFactorS
 		}
 		// 4. 净值
 		equity := cash
-		for _, h := range holdings {
-			equity += h.value
+		for _, code := range heldCodes(holdings) {
+			equity += holdings[code].value
 		}
 		res.Equity[i] = equity
 		res.Bench[i] = bench[d] / bench[days[0]]

@@ -2,6 +2,8 @@ package backtest
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -313,5 +315,42 @@ func TestMultiFactorDropsDeferredDecisionWhenNextDecisionArrives(t *testing.T) {
 	}
 	if slices.Contains(f.calls, days[2]) {
 		t.Fatalf("the dropped deferred decision ran on %s: calls %v", days[2], f.calls)
+	}
+}
+
+// 同一份数据回测两次，结果逐字节相同：持仓市值按代码顺序相加，不跟着 map 的遍历顺序变。
+func TestMultiFactorResultIsReproducible(t *testing.T) {
+	days := mfDays(60)
+	f := &fakeMF{cross: map[string][]MFStock{}, bars: map[string][]MFBar{}, delisted: map[string]string{"C03": days[20], "C07": days[20]}}
+	var cross []MFStock
+	for i := range 12 {
+		code := fmt.Sprintf("C%02d", i)
+		cross = append(cross, stock(code, float64(i)/100))
+		prices := map[int]float64{}
+		for d := range days {
+			prices[d] = 10 * (1 + 0.37*math.Sin(float64(d*(i+3))/7.3)) // 各不相同、除不尽的价格
+		}
+		f.bars[code] = flatBars(days, prices, 10)
+	}
+	for _, d := range days {
+		f.cross[d] = cross
+	}
+	spec := mfSpec()
+	spec.Rebalance, spec.TopN, spec.CostBps = "weekly", 10, 7
+	first := ""
+	for i := range 8 {
+		res, err := RunMultiFactor(t.Context(), f, spec, days, benchOf(days))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(res)
+		if i == 0 {
+			first = string(raw)
+			if len(res.Liquidations) < 2 || len(res.Rebalances) < 5 {
+				t.Fatalf("夹具没有走到清算和多次调仓：%d / %d", len(res.Liquidations), len(res.Rebalances))
+			}
+		} else if string(raw) != first {
+			t.Fatalf("第 %d 次回测的结果与第一次不同", i+1)
+		}
 	}
 }
