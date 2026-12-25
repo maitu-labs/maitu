@@ -524,3 +524,18 @@ test('左栏指数涨跌：云图还是 12-24 的、指数已换到 12-25 时不
   assert.equal(change('2026-12-24 16:14:09', '2026-12-24').pct, -0.0016, '盘前、周末都是上一交易日的')
   assert.equal(change('2026-12-25 09:31:00', undefined).pct, -0.0016, '旧接口没有 quoteDay')
 })
+
+test('云图写的时间：午间休市不写成收盘，15:00 起写当天收盘，看上一交易日写上一交易日', () => {
+  const at = (phase, asOf, quoteDay, extra = {}) => { const d = { phase, asOf, quoteDay, ...extra }; return [compactAsOf(d), sideStatus(d).text, refreshText(d)] }
+  const day = '2026-12-25'
+  assert.deepEqual(at('trading', `${day}T11:29:40+08:00`, day), ['11:29', '盘中 11:29', '最近刷新 11:29 · 每分钟一次'])
+  assert.deepEqual(at('offhours', `${day}T11:45:50+08:00`, day), ['午间休市', '午间休市', '午间休市 · 上午收盘时的数据'], '今天 11:45')
+  assert.deepEqual(at('trading', `${day}T13:00:20+08:00`, day), ['13:00', '盘中 13:00', '最近刷新 13:00 · 每分钟一次'], '今天 13:00 刚开盘')
+  assert.deepEqual(at('trading', `${day}T15:03:10+08:00`, day), ['12-25 收盘', '12-25 收盘', '已收盘 · 12-25 收盘定格'], '15:00–15:05 后端还算交易时段')
+  assert.deepEqual(at('closed', `${day}T15:05:30+08:00`, day), ['12-25 收盘', '12-25 收盘', '已收盘 · 12-25 收盘定格'], '今天 15:00 之后')
+  assert.deepEqual(at('offhours', `${day}T15:05:30+08:00`, day), ['12-25 收盘', '12-25 收盘', '非交易时段 · 12-25 收盘定格'], '过了零点、还没重新扫描')
+  assert.deepEqual(at('offhours', '2026-12-26T12:10:00+08:00', day), ['12-25 收盘', '12-25 收盘', '非交易时段 · 12-25 收盘定格'], '周末中午扫到的是周五的')
+  assert.deepEqual(at('offhours', `${day}T05:31:12+08:00`, '2026-12-24'), ['12-24 收盘', '12-24 收盘', '非交易时段 · 12-24 收盘定格'], '开盘前')
+  assert.deepEqual(at('trading', `${day}T05:31:12+08:00`, '2026-12-24', { note: '今天还没开盘' }), ['12-24 收盘', '12-24 收盘', '今天还没开盘 · 12-24 收盘定格'], '集合竞价')
+  assert.deepEqual(at('offhours', `${day}T11:45:50+08:00`, day, { stale: true })[1], '11:45 未更新')
+})
