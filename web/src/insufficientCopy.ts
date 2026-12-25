@@ -1,5 +1,14 @@
-import type { InitStatus } from './api/types'
+import type { InitStatus, JobStatus } from './api/types'
 import { formatDuration, initPhasePercent, initVisible } from './initModel.ts'
+
+// 查询本身没有耗时预报。只给正在处理日线或广度的后台任务标注其剩余时间。
+export function marketWait(view: 'screener' | 'breadth', job?: JobStatus | null): string {
+  const what = view === 'screener' ? '选股指标' : '涨跌家数和均线'
+  const reason = `正在汇总${what}。首次打开或收盘后日线更新时，需要重新计算`
+  if (job?.state !== 'running' || job.cancelRequested || !job.etaSec || job.etaSec <= 0) return reason
+  const task = job.phase === 'stocks' ? '日线同步' : job.phase === 'derived' && view === 'breadth' ? '广度重算' : ''
+  return task ? `${reason}。后台${task}还需${formatDuration(job.etaSec)}` : reason
+}
 
 // “数据不足”状态（方案 11.4）里各面板共用的白话文案与纯函数，可在 Node 里直接测试。
 // 规范：缺什么用后端返回的 reason；这里只写“影响什么 · 怎么补 · 预计多久”。
