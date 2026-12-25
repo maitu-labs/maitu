@@ -790,6 +790,8 @@ type TrackLive struct {
 	N         int      `json:"n"`     // 该期限已到期、已评估的次数
 	Since     string   `json:"since,omitempty"`
 	Horizon   int      `json:"horizon"`
+	HitN      int      `json:"hitN"` // 有方向的到期样本
+	Hits      int      `json:"hits"` // 其中命中的次数
 	HitRate   *float64 `json:"hitRate"`
 	AvgRet    *float64 `json:"avgRet"`
 	AvgExcess *float64 `json:"avgExcess"`
@@ -816,7 +818,7 @@ func LiveTrackRecord(ctx context.Context, st *store.Store, kind, subject, versio
 	if err != nil {
 		return TrackLive{}, false, err
 	}
-	live := TrackLive{Estimated: stats.Estimated, Count: stats.Count, N: stats.N, Since: stats.Since, Horizon: horizon}
+	live := TrackLive{Estimated: stats.Estimated, Count: stats.Count, N: stats.N, HitN: stats.HitN, Hits: stats.Hits, Since: stats.Since, Horizon: horizon}
 	if stats.Count > 0 {
 		if live.FirstEmitted, _, err = st.EarliestSignalEmitted(ctx, kind, subject, version, filter); err != nil {
 			return TrackLive{}, false, err

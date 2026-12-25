@@ -415,9 +415,14 @@ func (s *Server) attachStrategyStats(ctx context.Context, rs []*resolvedStrategy
 				if bt.DataTo == "" {
 					bt.DataTo = st.DataTo
 				}
-				r.env.Backtest = &bt
+				// 旧版大盘择时摘要缺少同次回测的基准回撤。样本不足的结果无需重算。
+				if r.env.Kind == registry.KindThermo && bt.Available && bt.BenchMaxDD == nil {
+					st.Outdated = true
+				} else {
+					r.env.Backtest = &bt
+				}
 			}
-			if string(st.Check) != "null" && len(st.Check) > 0 {
+			if !st.Outdated && string(st.Check) != "null" && len(st.Check) > 0 {
 				r.env.Check = st.Check
 			}
 		}
