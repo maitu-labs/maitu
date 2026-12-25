@@ -558,3 +558,13 @@ test('页面一直开着：午休、盘前停下的云图到点自己接着刷�
     assert.ok(t < at('12:59:00'), new Date(t).toISOString())
   }
 })
+
+test('待核股本与缺估值分别计数，旧数据仍可用', () => {
+  const raw = sample()
+  raw.fields = [...FIELDS, 'sharesPending']
+  raw.groups[0].children[0].stocks[2].push(1)
+  const d = decodeCloud(raw)
+  assert.equal(d.stocks.get('920001').sharesPending, true)
+  assert.match(sizeNote(d), /1 只股本待核/)
+  assert.match(sizeNote(d), /1 只缺总市值/)
+})
