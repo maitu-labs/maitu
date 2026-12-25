@@ -81,9 +81,8 @@ func (r *Runner) runMultiFactor(ctx context.Context, spec backtest.MultiFactorSp
 				return backtest.MultiFactorResult{}, ctx.Err()
 			}
 		}
-		out, err := r.computeMultiFactor(ctx, spec, saved, fresh)
-		r.mfResults.leave(key)
-		return out, err
+		defer r.mfResults.leave(key) // 计算中途 panic 也要放行等着的请求
+		return r.computeMultiFactor(ctx, spec, saved, fresh)
 	}
 }
 
