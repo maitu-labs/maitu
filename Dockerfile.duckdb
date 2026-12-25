@@ -1,19 +1,19 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # DuckDB 版镜像（CGO_ENABLED=1），供 .github/workflows/image.yml 在原生 runner 上构建：
 #   - arm64 在 ubuntu-24.04-arm、amd64 在 ubuntu-latest 上各自原生构建，不交叉编译、不用 QEMU；
 #   - 构建阶段与运行阶段都基于 Debian 12（bookworm），保证 glibc / libstdc++ 版本一致；
 #   - 运行时 gcr.io/distroless/cc-debian12:nonroot 自带 glibc、libgcc、libstdc++ 与 CA 证书，非 root（65532）、无 shell。
 # 数据文件与 CGO=0 镜像（Dockerfile / Dockerfile.runtime）互不兼容，见 docs/deploy.md。
 
-FROM node:24-alpine AS web-builder
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web-builder
 WORKDIR /src/web
-RUN corepack enable && corepack prepare pnpm@11 --activate
+RUN corepack enable && corepack prepare pnpm@11.29.1 --activate
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM golang:1.27.5-bookworm AS go-builder
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS go-builder
 ARG VERSION=dev
 ARG COMMIT=none
 ARG BUILD_DATE=unknown
@@ -40,7 +40,7 @@ RUN chown -R 0:0 /rootfs/app/deploy \
     && chmod 755 /rootfs/app/deploy/*.sh \
     && chmod 644 /rootfs/app/deploy/compose.yaml /rootfs/app/deploy/compose.preview.yaml /rootfs/app/deploy/lib.sh
 
-FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f AS runtime
 COPY --from=go-builder /rootfs/ /
 # 随附许可证：AGPL-3.0 全文，以及内嵌第三方组件的许可证原文。
 COPY LICENSE THIRD_PARTY_NOTICES /usr/share/doc/maitu/
